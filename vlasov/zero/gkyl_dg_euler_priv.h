@@ -72,8 +72,8 @@ typedef double (*euler_mapped_flux_surf_t)(
 );
 typedef double (*euler_mapped_edge_flux_surf_t)(
   const gkyl_euler_inp *par, const double *dx, const struct gkyl_gr_face_frame *frame,
-  const struct gkyl_dg_map_face *map, int edge_sign, double ext_sign, const double *fluid_skin,
-  double *GKYL_RESTRICT flux
+  const struct gkyl_dg_map_face *map, const struct gkyl_dg_map_face *map_ext, int edge_sign,
+  int ext_side, double ext_sign, const double *fluid_skin, double *GKYL_RESTRICT flux
 );
 // The same (isothermal Euler).
 typedef double (*iso_euler_mapped_flux_surf_t)(
@@ -83,8 +83,8 @@ typedef double (*iso_euler_mapped_flux_surf_t)(
 );
 typedef double (*iso_euler_mapped_edge_flux_surf_t)(
   const gkyl_iso_euler_inp *par, const double *dx, const struct gkyl_gr_face_frame *frame,
-  const struct gkyl_dg_map_face *map, int edge_sign, double ext_sign, const double *fluid_skin,
-  double *GKYL_RESTRICT flux
+  const struct gkyl_dg_map_face *map, const struct gkyl_dg_map_face *map_ext, int edge_sign,
+  int ext_side, double ext_sign, const double *fluid_skin, double *GKYL_RESTRICT flux
 );
 
 struct dg_euler {
@@ -111,8 +111,10 @@ struct dg_euler {
   gkyl_iso_euler_inp iso_euler_par;
   double param;
   enum gkyl_dg_fluid_flux_bc bc[2 * GKYL_MAX_CDIM]; // Flux boundary condition of each edge.
-  // Sign of the normal momentum of the exterior state of each edge of a mapped grid: +1 on a copy
-  // edge, -1 on a reflecting wall.
+  // Exterior state of each edge of a mapped grid: the trace of the boundary cell on its face on the
+  // side ext_side (-1 lower, +1 upper), with its normal momentum times ext_sign. A copy edge takes
+  // the face opposite to the edge and +1, a reflecting wall the face of the edge and -1.
+  int ext_side[2 * GKYL_MAX_CDIM];
   double ext_sign[2 * GKYL_MAX_CDIM];
   // Wave geometry of the faces (acquired; host pointer on the host struct, device pointer on the
   // device copy); 0 on a grid mapped by mapc2p.
@@ -440,8 +442,8 @@ dg_iso_euler_mapped_face_flux(
 }
 
 // Riemann flux of a face of a copy or reflecting edge of a grid mapped by mapc2p (Euler), between
-// the trace of the boundary cell and its exterior state. edge = -1 on a lower edge (the face is
-// the lower face of the boundary cell), +1 on an upper edge (the lower face of the ghost cell).
+// the trace of the boundary cell and the exterior state, its trace on the face ext_side of the
+// edge. edge = -1 on a lower edge, +1 on an upper edge.
 GKYL_CU_D static double
 dg_euler_mapped_edge_face_flux(
   const struct gkyl_dg_eqn *eqn, int dir, int edge, const double *dx, const int *idx_face,
@@ -450,10 +452,13 @@ dg_euler_mapped_edge_face_flux(
 {
   const struct dg_euler *euler = container_of(eqn, struct dg_euler, eqn);
   int e = edge < 0 ? dir : dir + euler->cdim;
-  long loc_face = edge < 0 ? loc_skin : loc_ghost;
+  int ext_side = euler->ext_side[e];
+  long loc_face = gkyl_dg_metric_records_skin_face_loc(edge, edge, loc_skin, loc_ghost);
+  long loc_ext = gkyl_dg_metric_records_skin_face_loc(edge, ext_side, loc_skin, loc_ghost);
   return euler->mapped_edge_flux_surf[dir](
     &euler->euler_par, dx, dg_euler_face_frames(euler, dir, loc_face),
-    dg_euler_face_map(euler, dir, loc_face), edge, euler->ext_sign[e], q_skin, flux
+    dg_euler_face_map(euler, dir, loc_face), dg_euler_face_map(euler, dir, loc_ext), edge, ext_side,
+    euler->ext_sign[e], q_skin, flux
   );
 }
 
@@ -466,10 +471,13 @@ dg_iso_euler_mapped_edge_face_flux(
 {
   const struct dg_euler *euler = container_of(eqn, struct dg_euler, eqn);
   int e = edge < 0 ? dir : dir + euler->cdim;
-  long loc_face = edge < 0 ? loc_skin : loc_ghost;
+  int ext_side = euler->ext_side[e];
+  long loc_face = gkyl_dg_metric_records_skin_face_loc(edge, edge, loc_skin, loc_ghost);
+  long loc_ext = gkyl_dg_metric_records_skin_face_loc(edge, ext_side, loc_skin, loc_ghost);
   return euler->iso_mapped_edge_flux_surf[dir](
     &euler->iso_euler_par, dx, dg_euler_face_frames(euler, dir, loc_face),
-    dg_euler_face_map(euler, dir, loc_face), edge, euler->ext_sign[e], q_skin, flux
+    dg_euler_face_map(euler, dir, loc_face), dg_euler_face_map(euler, dir, loc_ext), edge, ext_side,
+    euler->ext_sign[e], q_skin, flux
   );
 }
 

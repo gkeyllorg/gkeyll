@@ -22,6 +22,11 @@
 //              that vanishes to round-off; with reflecting edges, so does a gas at rest, and no
 //              mass crosses the walls for a state with a different value in every coefficient.
 //              The ghost cells of the edges hold NaN.
+//   copy_edge: on the Kerr spacetime on a wavy map, for a state with a different value in every
+//              coefficient, the right side with copy edges is that of the interface fluxes with
+//              ghost cells whose state at the nodes of the edge is the state of the boundary cell
+//              at the same nodes of its opposite face, to round-off. The ghost cells of the copy
+//              edges hold NaN.
 #include <acutest.h>
 
 #include <math.h>
@@ -73,9 +78,7 @@ box_map(double t, const double *xc, double *xp, void *ctx)
   double u = xc[0], v = xc[1], w = xc[2], a = bm->amp;
   double su = sin(2 * M_PI * u), sv = sin(2 * M_PI * v), sw = sin(2 * M_PI * w);
   double unit[3] = {
-    u + a * su * sv * sw,
-    v + a * su * sin(4 * M_PI * v) * sw,
-    w + a * su * sv * sin(4 * M_PI * w),
+    u + a * su * sv * sw, v + a * su * sin(4 * M_PI * v) * sw, w + a * su * sv * sin(4 * M_PI * w)
   };
   for (int d = 0; d < 3; ++d) {
     xp[d] = bm->lower[d] + (bm->upper[d] - bm->lower[d]) * unit[d];
@@ -96,8 +99,7 @@ box_map_2x(double t, const double *xc, double *xp, void *ctx)
   const struct box_map_ctx *bm = ctx;
   double u = xc[0], v = xc[1], a = bm->amp;
   double unit[2] = {
-    u + a * sin(2 * M_PI * u) * sin(2 * M_PI * v),
-    v - a * sin(2 * M_PI * u) * sin(4 * M_PI * v),
+    u + a * sin(2 * M_PI * u) * sin(2 * M_PI * v), v - a * sin(2 * M_PI * u) * sin(4 * M_PI * v)
   };
   for (int d = 0; d < 2; ++d) {
     xp[d] = bm->lower[d] + (bm->upper[d] - bm->lower[d]) * unit[d];
@@ -234,7 +236,8 @@ gr_solve_init(
   });
   s->calc_flux = gkyl_dg_conf_flux_surf_new(&s->grid, s->eqn, false);
   int up_dirs[GKYL_MAX_DIM] = {0, 1, 2}, zero_flux_flags[2 * GKYL_MAX_DIM] = {0};
-  s->slvr = gkyl_hyper_dg_new(&s->grid, &s->basis, s->eqn, cdim, up_dirs, zero_flux_flags, 1, false);
+  s->slvr =
+    gkyl_hyper_dg_new(&s->grid, &s->basis, s->eqn, cdim, up_dirs, zero_flux_flags, 1, false);
 }
 
 // The right side of the state fluid (its ghost cells set) and the CFL rates of the cells: the
@@ -373,6 +376,67 @@ nan_ghost(const struct gr_solve *s, int dir, struct gkyl_array *fluid)
     double *f = gkyl_array_fetch(fluid, gkyl_range_idx(&s->local_ext, iter.idx));
     for (int k = 0; k < fluid->ncomp; ++k) {
       f[k] = NAN;
+    }
+  }
+}
+
+// Fill the ghost cells of the two edges of direction 0 with the exterior state of a copy edge: at
+// each surface node of the edge, the trace of the ghost cell over its trace of the projection of J
+// is the state of the boundary cell at the same node of its face opposite to the edge (the trace
+// there over the trace there of the projection of J). The state of a ghost cell does not depend on
+// the coordinate of direction 0.
+static void
+copy_edge_ghost(const struct gr_solve *s, struct gkyl_array *fluid)
+{
+  int cdim = s->cdim, nb = s->num_basis, nsn = s->records->num_surf_nodes;
+  struct gkyl_range_iter iter;
+  gkyl_range_iter_init(&iter, &s->local);
+  while (gkyl_range_iter_next(&iter)) {
+    for (int side = 0; side < 2; ++side) {
+      if (iter.idx[0] != (side == 0 ? s->local.lower[0] : s->local.upper[0])) {
+        continue;
+      }
+      // The cells whose lower faces are the edge and the opposite face of the boundary cell. The
+      // ghost cell is below the face of a lower edge and the boundary cell below its upper face
+      // (rjac[0]); at an upper edge each is above the face (rjac[1]).
+      int idx_ghost[GKYL_MAX_DIM], idx_edge[GKYL_MAX_DIM], idx_opp[GKYL_MAX_DIM];
+      gkyl_copy_int_arr(cdim, iter.idx, idx_ghost);
+      gkyl_copy_int_arr(cdim, iter.idx, idx_edge);
+      gkyl_copy_int_arr(cdim, iter.idx, idx_opp);
+      idx_ghost[0] += side == 0 ? -1 : 1;
+      idx_edge[0] += side == 0 ? 0 : 1;
+      idx_opp[0] += side == 0 ? 1 : 0;
+      const struct gkyl_dg_map_face *map_edge =
+        gkyl_array_cfetch(s->records->face_map, gkyl_range_idx(&s->local_ext, idx_edge));
+      const struct gkyl_dg_map_face *map_opp =
+        gkyl_array_cfetch(s->records->face_map, gkyl_range_idx(&s->local_ext, idx_opp));
+      const double *in = gkyl_array_cfetch(fluid, gkyl_range_idx(&s->local_ext, iter.idx));
+      double *out = gkyl_array_fetch(fluid, gkyl_range_idx(&s->local_ext, idx_ghost));
+      for (int k = 0; k < fluid->ncomp; ++k) {
+        out[k] = 0.0;
+      }
+      for (int n = 0; n < nsn; ++n) {
+        double eta_opp[3], eta_mid[3], phi_opp[8], phi_mid[8];
+        eta_opp[0] = side == 0 ? 1.0 : -1.0;
+        eta_mid[0] = 0.0;
+        for (int d = 1; d < cdim; ++d) {
+          eta_opp[d] = eta_mid[d] = s->dg_geom->surf_ords[(cdim - 1) * n + d - 1];
+        }
+        s->basis.eval(eta_opp, phi_opp);
+        s->basis.eval(eta_mid, phi_mid);
+        double fac = map_opp[n].rjac[side] / map_edge[n].rjac[side];
+        for (int c = 0; c < s->num_eq; ++c) {
+          double trace = 0.0;
+          for (int k = 0; k < nb; ++k) {
+            trace += phi_opp[k] * in[c * nb + k];
+          }
+          // The projection of the values at the surface nodes (Gauss-Legendre weights of 1),
+          // constant along direction 0 (length 2).
+          for (int k = 0; k < nb; ++k) {
+            out[c * nb + k] += 2.0 * fac * trace * phi_mid[k];
+          }
+        }
+      }
     }
   }
 }
@@ -703,10 +767,63 @@ test_edges(void)
   }
 }
 
-TEST_LIST = {
-  {"uniform", test_uniform},
-  {"identity", test_identity},
-  {"balance", test_balance},
-  {"edges", test_edges},
-  {NULL, NULL},
-};
+// Copy edges of direction 0 on the Kerr spacetime on a wavy map, against the interface fluxes with
+// the ghost cells of copy_edge_ghost.
+static void
+test_copy_edge_case(int cdim, bool is_ultra_rel, int rp)
+{
+  struct gr_solve s, ref;
+  struct box_map_ctx bm = {.lower = {1.3, 0.4, -0.5}, .upper = {3.3, 1.3, 0.3}, .amp = 0.04};
+  double lower[3] = {0.0, 0.0, 0.0}, upper[3] = {1.0, 1.0, 1.0};
+  int cells[3] = {6, 5, 4};
+  enum gkyl_dg_fluid_flux_bc bc[6] = {GKYL_DG_FLUID_FLUX_BC_NONE};
+  bc[0] = bc[cdim] = GKYL_DG_FLUID_FLUX_BC_COPY;
+  gr_solve_init(&s, cdim, is_ultra_rel, rp, true, lower, upper, cells, box_map_func(cdim), &bm, bc);
+  gr_solve_init(&ref, cdim, is_ultra_rel, rp, true, lower, upper, cells, box_map_func(cdim), &bm, 0);
+  int ncomp = s.num_eq * s.num_basis;
+  struct gkyl_array *fluid = gkyl_array_new(GKYL_DOUBLE, ncomp, s.local_ext.volume);
+  struct gkyl_array *rhs = gkyl_array_new(GKYL_DOUBLE, ncomp, s.local_ext.volume);
+  struct gkyl_array *rhs_ref = gkyl_array_new(GKYL_DOUBLE, ncomp, s.local_ext.volume);
+  uint64_t st = 53 + cdim;
+  random_fill(&s, 0.02, &st, fluid);
+  nan_ghost(&s, 0, fluid);
+  gr_solve_rhs(&s, fluid, rhs);
+  copy_edge_ghost(&ref, fluid);
+  gr_solve_rhs(&ref, fluid, rhs_ref);
+
+  double scale = max_abs(rhs_ref, &s.local), max_err = 0.0;
+  struct gkyl_range_iter iter;
+  gkyl_range_iter_init(&iter, &s.local);
+  while (gkyl_range_iter_next(&iter)) {
+    long loc = gkyl_range_idx(&s.local, iter.idx);
+    const double *r = gkyl_array_cfetch(rhs, loc), *r_ref = gkyl_array_cfetch(rhs_ref, loc);
+    for (int k = 0; k < ncomp; ++k) {
+      max_err = fmax(max_err, isfinite(r[k]) ? fabs(r[k] - r_ref[k]) : INFINITY);
+    }
+  }
+  TEST_CHECK(scale > 0.0 && max_err < 1.0e-12 * scale);
+  TEST_MSG(
+    "%dx %s rp %d: largest difference %.3e of %.3e", cdim, is_ultra_rel ? "ultra_rel" : "euler", rp,
+    max_err, scale
+  );
+
+  gkyl_array_release(fluid);
+  gkyl_array_release(rhs);
+  gkyl_array_release(rhs_ref);
+  gr_solve_release(&s);
+  gr_solve_release(&ref);
+}
+
+static void
+test_copy_edge(void)
+{
+  for (int cdim = 1; cdim <= 3; ++cdim) {
+    for (int rp = 0; rp < 3; ++rp) {
+      test_copy_edge_case(cdim, false, rp);
+      test_copy_edge_case(cdim, true, rp);
+    }
+  }
+}
+
+TEST_LIST = {{"uniform", test_uniform}, {"identity", test_identity},   {"balance", test_balance},
+             {"edges", test_edges},     {"copy_edge", test_copy_edge}, {NULL, NULL}};

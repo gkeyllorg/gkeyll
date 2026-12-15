@@ -10,11 +10,16 @@
 //                   on the grid of spacing s_d dx_d, with the momentum in the rotated axes:
 //                   d(J Q)/dt = J [rho', R S', E']. Direction 0 is periodic, or has copy,
 //                   reflecting or absorbing edges on the mapped grid, whose counterparts without
-//                   the map are the interface fluxes with the mirror image of the boundary cell
-//                   in the ghost cell (copy), with the ghost cell of the reflecting wall
+//                   the map are the interface fluxes with the expansion of the boundary cell
+//                   copied into the ghost cell (copy), with the ghost cell of the reflecting wall
 //                   (GKYL_BC_EULER_REFLECT of gkyl_bc_basic), and the absorbing wall flux. The
 //                   ghost cells of the mapped grid hold NaN on these edges, and the mass flux
 //                   through a reflecting wall vanishes to round-off.
+//   copy_edge     : on a wavy map, for a state with a different value in every coefficient, the
+//                   right side with copy edges is that of the interface fluxes with ghost cells
+//                   whose state at the nodes of the edge is the state of the boundary cell at the
+//                   same nodes of its opposite face, to round-off, with every Riemann solver. The
+//                   ghost cells of the copy edges hold NaN.
 //   chart         : the kernels read the inverse metric and the frames of the records. With the
 //                   records of a wavy map rewritten in the chart y = A x of a constant matrix A
 //                   (metric A^-T A^-1, frames A n, J e^a and lenr times det A, reciprocals of J
@@ -409,7 +414,7 @@ random_state(const struct fluid_solve *s, bool is_iso, double gas_gamma, struct 
 // Kinds of the ghost cells of the two edges of a direction.
 enum ghost_kind {
   GHOST_PERIODIC, // the periodic image
-  GHOST_MIRROR, // the mirror image of the boundary cell
+  GHOST_COPY, // the expansion of the boundary cell
   GHOST_REFLECT, // the mirror image with the momentum of the direction odd (GKYL_BC_EULER_REFLECT)
   GHOST_NAN // not a number: the cell must not be read
 };
@@ -438,7 +443,7 @@ fill_ghost(const struct fluid_solve *s, const enum ghost_kind *kind, struct gkyl
       double *out = gkyl_array_fetch(fluid, gkyl_range_idx(&s->local_ext, iter.idx));
       const double *in = gkyl_array_cfetch(fluid, gkyl_range_idx(&s->local_ext, src_idx));
       for (int c = 0; c < num_eq; ++c) {
-        if (kind[d] == GHOST_PERIODIC) {
+        if (kind[d] == GHOST_PERIODIC || kind[d] == GHOST_COPY) {
           for (int k = 0; k < nb; ++k) {
             out[c * nb + k] = in[c * nb + k];
           }
@@ -446,10 +451,71 @@ fill_ghost(const struct fluid_solve *s, const enum ghost_kind *kind, struct gkyl
           for (int k = 0; k < nb; ++k) {
             out[c * nb + k] = NAN;
           }
-        } else if (kind[d] == GHOST_REFLECT && c == d + 1) {
+        } else if (c == d + 1) {
           s->basis.flip_even_sign(d, &in[c * nb], &out[c * nb]);
         } else {
           s->basis.flip_odd_sign(d, &in[c * nb], &out[c * nb]);
+        }
+      }
+    }
+  }
+}
+
+// Fill the ghost cells of the two edges of direction 0 with the exterior state of a copy edge: at
+// each surface node of the edge, the trace of the ghost cell over its trace of the projection of J
+// is the state of the boundary cell at the same node of its face opposite to the edge (the trace
+// there over the trace there of the projection of J). The state of a ghost cell does not depend on
+// the coordinate of direction 0.
+static void
+copy_edge_ghost(const struct fluid_solve *s, struct gkyl_array *fluid)
+{
+  int cdim = s->cdim, nb = s->num_basis, nsn = s->records->num_surf_nodes;
+  struct gkyl_range_iter iter;
+  gkyl_range_iter_init(&iter, &s->local);
+  while (gkyl_range_iter_next(&iter)) {
+    for (int side = 0; side < 2; ++side) {
+      if (iter.idx[0] != (side == 0 ? s->local.lower[0] : s->local.upper[0])) {
+        continue;
+      }
+      // The cells whose lower faces are the edge and the opposite face of the boundary cell. The
+      // ghost cell is below the face of a lower edge and the boundary cell below its upper face
+      // (rjac[0]); at an upper edge each is above the face (rjac[1]).
+      int idx_ghost[GKYL_MAX_DIM], idx_edge[GKYL_MAX_DIM], idx_opp[GKYL_MAX_DIM];
+      gkyl_copy_int_arr(cdim, iter.idx, idx_ghost);
+      gkyl_copy_int_arr(cdim, iter.idx, idx_edge);
+      gkyl_copy_int_arr(cdim, iter.idx, idx_opp);
+      idx_ghost[0] += side == 0 ? -1 : 1;
+      idx_edge[0] += side == 0 ? 0 : 1;
+      idx_opp[0] += side == 0 ? 1 : 0;
+      const struct gkyl_dg_map_face *map_edge =
+        gkyl_array_cfetch(s->records->face_map, gkyl_range_idx(&s->local_ext, idx_edge));
+      const struct gkyl_dg_map_face *map_opp =
+        gkyl_array_cfetch(s->records->face_map, gkyl_range_idx(&s->local_ext, idx_opp));
+      const double *in = gkyl_array_cfetch(fluid, gkyl_range_idx(&s->local_ext, iter.idx));
+      double *out = gkyl_array_fetch(fluid, gkyl_range_idx(&s->local_ext, idx_ghost));
+      for (int k = 0; k < fluid->ncomp; ++k) {
+        out[k] = 0.0;
+      }
+      for (int n = 0; n < nsn; ++n) {
+        double eta_opp[3], eta_mid[3], phi_opp[8], phi_mid[8];
+        eta_opp[0] = side == 0 ? 1.0 : -1.0;
+        eta_mid[0] = 0.0;
+        for (int d = 1; d < cdim; ++d) {
+          eta_opp[d] = eta_mid[d] = s->dg_geom->surf_ords[(cdim - 1) * n + d - 1];
+        }
+        s->basis.eval(eta_opp, phi_opp);
+        s->basis.eval(eta_mid, phi_mid);
+        double fac = map_opp[n].rjac[side] / map_edge[n].rjac[side];
+        for (int c = 0; c < s->num_eq; ++c) {
+          double trace = 0.0;
+          for (int k = 0; k < nb; ++k) {
+            trace += phi_opp[k] * in[c * nb + k];
+          }
+          // The projection of the values at the surface nodes (Gauss-Legendre weights of 1),
+          // constant along direction 0 (length 2).
+          for (int k = 0; k < nb; ++k) {
+            out[c * nb + k] += 2.0 * fac * trace * phi_mid[k];
+          }
         }
       }
     }
@@ -569,6 +635,74 @@ test_uniform(void)
   }
 }
 
+// Copy edges of direction 0 (the other directions periodic) on the wavy map, against the interface
+// fluxes with the ghost cells of copy_edge_ghost.
+static void
+test_copy_edge_case(int cdim, bool is_iso, int rp)
+{
+  double lower[] = {0.0, 0.0, 0.0}, upper[] = {1.0, 1.0, 1.0};
+  struct gkyl_wv_eqn *wv_eqn = fluid_wv_eqn_new(is_iso, rp);
+  enum gkyl_dg_fluid_flux_bc bc[2 * GKYL_MAX_CDIM] = {0};
+  bc[0] = bc[cdim] = GKYL_DG_FLUID_FLUX_BC_COPY;
+  struct fluid_solve s, ref;
+  fluid_solve_geom_init(&s, cdim, lower, upper, wavy_map(cdim), 0);
+  fluid_solve_eqn_init(&s, wv_eqn, bc, s.records, false);
+  fluid_solve_geom_init(&ref, cdim, lower, upper, wavy_map(cdim), 0);
+  fluid_solve_eqn_init(&ref, wv_eqn, 0, ref.records, false);
+  int ncomp = s.num_eq * s.num_basis;
+  struct gkyl_array *fluid = gkyl_array_new(GKYL_DOUBLE, ncomp, s.local_ext.volume);
+  struct gkyl_array *rhs = gkyl_array_new(GKYL_DOUBLE, ncomp, s.local_ext.volume);
+  struct gkyl_array *rhs_ref = gkyl_array_new(GKYL_DOUBLE, ncomp, s.local_ext.volume);
+
+  gkyl_array_clear(fluid, 0.0);
+  random_state(&s, is_iso, 1.4, fluid);
+  enum ghost_kind ghost[3] = {GHOST_NAN, GHOST_PERIODIC, GHOST_PERIODIC};
+  fill_ghost(&s, ghost, fluid);
+  fluid_solve_rhs(&s, fluid, rhs);
+  copy_edge_ghost(&ref, fluid);
+  fluid_solve_rhs(&ref, fluid, rhs_ref);
+
+  double scale = max_abs(rhs_ref, &s.local), max_err = 0.0;
+  struct gkyl_range_iter iter;
+  gkyl_range_iter_init(&iter, &s.local);
+  while (gkyl_range_iter_next(&iter)) {
+    long loc = gkyl_range_idx(&s.local, iter.idx);
+    const double *r = gkyl_array_cfetch(rhs, loc), *r_ref = gkyl_array_cfetch(rhs_ref, loc);
+    for (int k = 0; k < ncomp; ++k) {
+      max_err = fmax(max_err, isfinite(r[k]) ? fabs(r[k] - r_ref[k]) : INFINITY);
+    }
+  }
+  TEST_CHECK(scale > 0.0 && max_err < 1.0e-12 * scale);
+  TEST_MSG(
+    "%dx %s rp %d: largest difference %.3e of %.3e", cdim, is_iso ? "iso" : "euler", rp, max_err,
+    scale
+  );
+
+  gkyl_array_release(fluid);
+  gkyl_array_release(rhs);
+  gkyl_array_release(rhs_ref);
+  fluid_solve_eqn_release(&s);
+  fluid_solve_geom_release(&s);
+  fluid_solve_eqn_release(&ref);
+  fluid_solve_geom_release(&ref);
+  gkyl_wv_eqn_release(wv_eqn);
+}
+
+static void
+test_copy_edge(void)
+{
+  int euler_rp[4] = {WV_EULER_RP_ROE, WV_EULER_RP_HLLC, WV_EULER_RP_LAX, WV_EULER_RP_HLL};
+  int iso_rp[2] = {WV_ISO_EULER_RP_LAX, WV_ISO_EULER_RP_ROE};
+  for (int cdim = 1; cdim <= 3; ++cdim) {
+    for (int r = 0; r < 4; ++r) {
+      test_copy_edge_case(cdim, false, euler_rp[r]);
+    }
+    for (int r = 0; r < 2; ++r) {
+      test_copy_edge_case(cdim, true, iso_rp[r]);
+    }
+  }
+}
+
 // The solve on the affine map against the solve without the map on the stretched grid, with the
 // edges of direction 0 periodic (GKYL_DG_FLUID_FLUX_BC_NONE) or of the flux boundary condition
 // edge_bc on the mapped grid.
@@ -600,7 +734,7 @@ test_affine_case(int cdim, bool is_iso, int rp, enum gkyl_dg_fluid_flux_bc edge_
       bc_ref[0] = bc_ref[cdim] = GKYL_DG_FLUID_FLUX_BC_ABSORB;
       ghost_ref[0] = GHOST_NAN;
     } else {
-      ghost_ref[0] = edge_bc == GKYL_DG_FLUID_FLUX_BC_COPY ? GHOST_MIRROR : GHOST_REFLECT;
+      ghost_ref[0] = edge_bc == GKYL_DG_FLUID_FLUX_BC_COPY ? GHOST_COPY : GHOST_REFLECT;
     }
   }
 
@@ -2094,6 +2228,7 @@ test_flat_chart_vars(void)
 TEST_LIST = {
   {"uniform", test_uniform},
   {"affine", test_affine},
+  {"copy_edge", test_copy_edge},
   {"chart", test_chart},
   {"wedge", test_wedge},
   {"positive_nodes", test_positive_nodes},

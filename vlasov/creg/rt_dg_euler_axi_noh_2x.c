@@ -17,7 +17,7 @@
 // r < 0.15 the ring densities average 15.53 and lie in [15.37, 15.60], and the pressure averages
 // 5.226; the ring at the wall has the density 12.67; the L1 error of the ring densities in r < 0.35
 // against the exact solution is 4.1%, and in 0.25 < r < 0.35 they differ from 1 + t / r by at most
-// 0.0015; the cell values of the density of the two cells at one radius differ by less than 1e-7.
+// 0.0015; the cell values of the density of the two cells at one radius differ by less than 2e-7.
 // On the same cells, with one value per cell instead of four, the finite-volume counterpart (HLLC
 // flux) has the shock at r = 0.2041, the average 15.37 in [15.15, 15.46] at the pressure 5.190, the
 // wall ring at 11.16, the L1 error 4.8% and at most 0.0040 ahead of the shock.

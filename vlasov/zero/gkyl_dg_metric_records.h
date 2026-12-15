@@ -214,6 +214,23 @@ gkyl_dg_metric_records_face_map(
 }
 
 /**
+ * Linear index of the cell whose lower face is a given face of a boundary cell: the boundary cell
+ * for its lower face, the cell above it for its upper face (the ghost cell at an upper edge, the
+ * neighbor inside the domain at a lower edge).
+ *
+ * @param edge -1 for a boundary cell at a lower edge, +1 at an upper edge.
+ * @param side Face of the boundary cell: -1 for its lower face, +1 for its upper face.
+ * @param loc_skin Linear index of the boundary cell.
+ * @param loc_ghost Linear index of its neighbor beyond the edge, in the same range.
+ * @return Linear index of the cell that holds the records of the face.
+ */
+GKYL_CU_DH static inline long
+gkyl_dg_metric_records_skin_face_loc(int edge, int side, long loc_skin, long loc_ghost)
+{
+  return side < 0 ? loc_skin : loc_skin + edge * (loc_ghost - loc_skin);
+}
+
+/**
  * Acquire a pointer to the records.
  *
  * @param rec Records.

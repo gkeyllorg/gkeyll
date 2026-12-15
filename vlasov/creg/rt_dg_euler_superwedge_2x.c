@@ -13,13 +13,13 @@
 // Mn^2 + 2) with Mn = M sin(beta) and M = 8: the shock angle beta = 20.860 degrees, p2 = 9.3013 and
 // rho2 = 3.7126. The geometry of the DG solver is a C^1 cubic of the map, which rounds the foot of
 // the ramp over the neighbouring cells, so the figures are read in 0.3 < x < 0.9. Figures of merit
-// (serendipity p1, 100 x 50 cells, 5448 steps): the line through the heights at which the pressure
-// of the cells of a column crosses (1 + p2) / 2 has the angle 20.830 degrees; between the ramp and
-// the shock, leaving out the three cells next to each, the pressure of the cells averages 9.3081
-// and lies in [9.3015, 9.3133], and the density averages 3.7147 and lies in [3.6749, 3.7229]; the
-// density of the cells on the ramp averages 3.648. With twice the cells per direction and one value
-// per cell instead of four, the finite-volume counterpart (HLLC flux) has the angle 20.834 degrees,
-// the averages 9.3073 and 3.7180, and 3.575 on the ramp.
+// (serendipity p1, 100 x 50 cells, about 5450 steps): the line through the heights at which the
+// pressure of the cells of a column crosses (1 + p2) / 2 has the angle 20.830 degrees; between the
+// ramp and the shock, leaving out the three cells next to each, the pressure of the cells averages
+// 9.3081 and lies in [9.3015, 9.3133], and the density averages 3.7147 and lies in [3.6749,
+// 3.7229]; the density of the cells on the ramp averages 3.648. With twice the cells per direction
+// and one value per cell instead of four, the finite-volume counterpart (HLLC flux) has the angle
+// 20.834 degrees, the averages 9.3073 and 3.7180, and 3.575 on the ramp.
 
 #include <math.h>
 #include <stdio.h>

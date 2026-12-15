@@ -86,6 +86,7 @@ dg_euler_face_flux_setup(struct dg_euler *euler, const struct gkyl_dg_euler_inp 
   // without the map they are ghost-cell boundary conditions).
   for (int e = 0; e < 2 * GKYL_MAX_CDIM; ++e) {
     euler->bc[e] = GKYL_DG_FLUID_FLUX_BC_NONE;
+    euler->ext_side[e] = 1;
     euler->ext_sign[e] = 1.0;
   }
   for (int e = 0; e < 2 * euler->cdim; ++e) {
@@ -94,7 +95,11 @@ dg_euler_face_flux_setup(struct dg_euler *euler, const struct gkyl_dg_euler_inp 
     assert(euler->is_mapped || !is_ext);
     assert(euler->is_chart || bc != GKYL_DG_FLUID_FLUX_BC_AXIS);
     euler->bc[e] = bc;
-    euler->ext_sign[e] = bc == GKYL_DG_FLUID_FLUX_BC_REFLECT ? -1.0 : 1.0;
+    // The reflection takes the trace on the edge, the copy that on the opposite face of the cell.
+    int edge = e < euler->cdim ? -1 : 1;
+    bool is_reflect = bc == GKYL_DG_FLUID_FLUX_BC_REFLECT;
+    euler->ext_side[e] = is_reflect ? edge : -edge;
+    euler->ext_sign[e] = is_reflect ? -1.0 : 1.0;
   }
   euler->eqn.num_face_flux = euler->eqn.num_equations * euler->num_surf;
 }

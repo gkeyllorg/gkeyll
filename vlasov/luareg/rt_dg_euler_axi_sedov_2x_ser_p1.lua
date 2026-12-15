@@ -21,8 +21,8 @@
 -- 1e-12 of their initial values. On the same cells, with one value per cell instead of four, the
 -- finite-volume counterpart (HLLC flux) has the ring density 3.5 at r = 1.0038, the largest density
 -- 4.682 and the L1 error 9.5%, and loses 5.3e-4 of its mass and 1.5% of its energy; the mean
--- densities of the rings of the two differ by 0.017 on average. This run gives the same figures; it
--- differs from the C run by less than 1e-13 in the cell values of the density.
+-- densities of the rings of the two differ by 0.017 on average. This run gives the same figures;
+-- it differs from the C run by less than 1e-12 in the cell values of the density.
 local Vlasov = G0.Vlasov
 local Euler = G0.Vlasov.Eq.Euler
 

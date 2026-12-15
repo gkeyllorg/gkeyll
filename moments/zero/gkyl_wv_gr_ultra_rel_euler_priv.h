@@ -168,9 +168,9 @@ gr_ultra_rel_euler_numerical_flux(
 }
 
 /**
- * Numerical flux through a face on an edge of a domain (gr_ultra_rel_euler_numerical_flux) between a state
- * and its exterior state: the state with its normal momentum times ext_sign (+1: a copy of the
- * state; -1: its mirror image in the frame of the face).
+ * Numerical flux through a face on an edge of a domain (gr_ultra_rel_euler_numerical_flux)
+ * between a state and the exterior state: the state q_ext with its normal momentum times ext_sign
+ * (-1: the mirror image in the frame of the face).
  *
  * @param rp_type Riemann solver.
  * @param gas_gamma Adiabatic index.
@@ -178,20 +178,21 @@ gr_ultra_rel_euler_numerical_flux(
  * @param shift_n Shift through the face.
  * @param edge_sign -1: the state is right of the face (the exterior state left of it); +1: the
  *   state is left of the face.
- * @param ext_sign Sign of the normal momentum of the exterior state.
+ * @param ext_sign Factor of the normal momentum of the exterior state.
  * @param q State in the frame of the face.
+ * @param q_ext Exterior state in the frame of the face, before the factor of its normal momentum.
  * @param flux On output, the numerical flux in the frame.
  * @return Largest absolute wave speed through the face, |lenr s_k - shift|.
  */
 GKYL_CU_DH static inline double
 gr_ultra_rel_euler_edge_numerical_flux(
   enum gkyl_wv_gr_ultra_rel_euler_rp rp_type, double gas_gamma, double lenr, double shift_n,
-  int edge_sign, double ext_sign, const double *q, double *flux
+  int edge_sign, double ext_sign, const double *q, const double *q_ext, double *flux
 )
 {
-  const double q_ext[4] = {q[0], ext_sign * q[1], q[2], q[3]};
-  const double *ql = edge_sign < 0 ? q_ext : q;
-  const double *qr = edge_sign < 0 ? q : q_ext;
+  const double qe[4] = {q_ext[0], ext_sign * q_ext[1], q_ext[2], q_ext[3]};
+  const double *ql = edge_sign < 0 ? qe : q;
+  const double *qr = edge_sign < 0 ? q : qe;
   return gr_ultra_rel_euler_numerical_flux(rp_type, gas_gamma, ql, qr, lenr, shift_n, flux);
 }
 

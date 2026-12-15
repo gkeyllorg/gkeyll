@@ -56,13 +56,13 @@ typedef double (*gr_ultra_rel_euler_mapped_flux_surf_t)(
 );
 typedef double (*gr_euler_mapped_edge_flux_surf_t)(
   const gkyl_gr_euler_inp *par, const double *dx, const struct gkyl_gr_face_frame *frame,
-  const struct gkyl_dg_map_face *map, int edge_sign, double ext_sign, const double *fluid_skin,
-  double *GKYL_RESTRICT flux
+  const struct gkyl_dg_map_face *map, const struct gkyl_dg_map_face *map_ext, int edge_sign,
+  int ext_side, double ext_sign, const double *fluid_skin, double *GKYL_RESTRICT flux
 );
 typedef double (*gr_ultra_rel_euler_mapped_edge_flux_surf_t)(
   const gkyl_gr_ultra_rel_euler_inp *par, const double *dx, const struct gkyl_gr_face_frame *frame,
-  const struct gkyl_dg_map_face *map, int edge_sign, double ext_sign, const double *fluid_skin,
-  double *GKYL_RESTRICT flux
+  const struct gkyl_dg_map_face *map, const struct gkyl_dg_map_face *map_ext, int edge_sign,
+  int ext_side, double ext_sign, const double *fluid_skin, double *GKYL_RESTRICT flux
 );
 
 // For use in kernel tables: polynomial order 1 only (the serendipity and tensor bases coincide).
@@ -128,9 +128,12 @@ struct dg_gr_euler {
   const struct gkyl_array *face_map;
   const struct gkyl_array *vol_map;
   int num_face_map_rec;
-  // Flux boundary condition of each edge ([d] lower, [d + cdim] upper), and the sign of the
-  // normal momentum of the exterior state of a copy (+1) or reflecting (-1) edge.
+  // Flux boundary condition of each edge ([d] lower, [d + cdim] upper), and the exterior state of a
+  // copy or reflecting edge: the trace of the boundary cell on its face on the side ext_side (-1
+  // lower, +1 upper), with its normal momentum times ext_sign. A copy edge takes the face opposite
+  // to the edge and +1, a reflecting edge the face of the edge and -1.
   enum gkyl_dg_fluid_flux_bc bc[2 * GKYL_MAX_CDIM];
+  int ext_side[2 * GKYL_MAX_CDIM];
   double ext_sign[2 * GKYL_MAX_CDIM];
   int cdim; // Configuration-space dimensions.
   struct gkyl_range conf_range; // Configuration-space range.
@@ -404,9 +407,8 @@ dg_gr_ultra_rel_euler_mapped_face_flux(
 }
 
 // Riemann flux of a face of a copy or reflecting edge of a grid mapped by mapc2p (the gas with a
-// rest-mass density), between the trace of the boundary cell and its exterior state. edge = -1 on
-// a lower edge (the face is the lower face of the boundary cell), +1 on an upper edge (the lower
-// face of the ghost cell).
+// rest-mass density), between the trace of the boundary cell and the exterior state, its trace on
+// the face ext_side of the edge. edge = -1 on a lower edge, +1 on an upper edge.
 GKYL_CU_D static double
 dg_gr_euler_mapped_edge_face_flux(
   const struct gkyl_dg_eqn *eqn, int dir, int edge, const double *dx, const int *idx_face,
@@ -415,10 +417,13 @@ dg_gr_euler_mapped_edge_face_flux(
 {
   const struct dg_gr_euler *gr_euler = container_of(eqn, struct dg_gr_euler, eqn);
   int e = edge < 0 ? dir : dir + gr_euler->cdim;
-  long loc_face = edge < 0 ? loc_skin : loc_ghost;
+  int ext_side = gr_euler->ext_side[e];
+  long loc_face = gkyl_dg_metric_records_skin_face_loc(edge, edge, loc_skin, loc_ghost);
+  long loc_ext = gkyl_dg_metric_records_skin_face_loc(edge, ext_side, loc_skin, loc_ghost);
   return gr_euler->mapped_edge_flux_surf[dir](
     &gr_euler->par, dx, dg_gr_euler_face_frames(gr_euler, dir, loc_face),
-    dg_gr_euler_face_map(gr_euler, dir, loc_face), edge, gr_euler->ext_sign[e], q_skin, flux
+    dg_gr_euler_face_map(gr_euler, dir, loc_face), dg_gr_euler_face_map(gr_euler, dir, loc_ext),
+    edge, ext_side, gr_euler->ext_sign[e], q_skin, flux
   );
 }
 
@@ -431,9 +436,12 @@ dg_gr_ultra_rel_euler_mapped_edge_face_flux(
 {
   const struct dg_gr_euler *gr_euler = container_of(eqn, struct dg_gr_euler, eqn);
   int e = edge < 0 ? dir : dir + gr_euler->cdim;
-  long loc_face = edge < 0 ? loc_skin : loc_ghost;
+  int ext_side = gr_euler->ext_side[e];
+  long loc_face = gkyl_dg_metric_records_skin_face_loc(edge, edge, loc_skin, loc_ghost);
+  long loc_ext = gkyl_dg_metric_records_skin_face_loc(edge, ext_side, loc_skin, loc_ghost);
   return gr_euler->ultra_rel_mapped_edge_flux_surf[dir](
     &gr_euler->ultra_rel_par, dx, dg_gr_euler_face_frames(gr_euler, dir, loc_face),
-    dg_gr_euler_face_map(gr_euler, dir, loc_face), edge, gr_euler->ext_sign[e], q_skin, flux
+    dg_gr_euler_face_map(gr_euler, dir, loc_face), dg_gr_euler_face_map(gr_euler, dir, loc_ext),
+    edge, ext_side, gr_euler->ext_sign[e], q_skin, flux
   );
 }

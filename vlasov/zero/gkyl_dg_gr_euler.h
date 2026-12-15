@@ -51,7 +51,7 @@ struct gkyl_dg_gr_euler_inp {
   // chart (GKYL_DG_FLUID_FLUX_BC_AXIS): the faces have no area, take no flux, and no state is
   // formed on them. On a grid mapped by mapc2p, a copy (GKYL_DG_FLUID_FLUX_BC_COPY) or reflecting
   // (GKYL_DG_FLUID_FLUX_BC_REFLECT) edge: the Riemann flux between the trace of the boundary cell
-  // and its exterior state.
+  // and the exterior state (see gkyl_dg_gr_euler_inew).
   enum gkyl_dg_fluid_flux_bc bc[2 * GKYL_MAX_CDIM];
   bool use_gpu; // Must be false: the object is host only.
 };
@@ -86,9 +86,11 @@ struct gkyl_dg_gr_euler_inp {
  * momentum source are those of the weak divergence of alpha J sqrt(gamma) e^a_i (press_fac of the
  * records). The CFL rate of a face is the largest over its nodes of (2p+1) s max(rjac_l, rjac_r)
  * / dx, s the largest |lenr lambda - shift| of the solver there. The flux of a copy or reflecting
- * edge is that of the Riemann solver between the trace of the boundary cell and its exterior
- * state, the trace with its normal momentum in the frame of the node reversed for a reflecting
- * edge.
+ * edge is that of the Riemann solver between the trace of the boundary cell and the exterior state.
+ * On a copy edge the exterior state is the state of the boundary cell at the same nodes of its face
+ * opposite to the edge (the trace there over the trace there of that projection), with the momentum
+ * components as they are, in the basis of the chart; on a reflecting edge it is the trace of the
+ * boundary cell on the edge with its normal momentum in the frame of the node reversed.
  *
  * @param inp Input parameters defined in gkyl_dg_gr_euler_inp struct.
  * @return Pointer to the equation object.

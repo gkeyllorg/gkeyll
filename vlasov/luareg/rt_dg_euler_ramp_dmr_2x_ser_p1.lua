@@ -25,9 +25,9 @@
 -- twice the cells per direction and one value per cell instead of four, the finite-volume
 -- counterpart (HLLC flux) has the shock at x = 1.0013, the Mach stem at x = 1.1333 and the largest
 -- density 18.25 at (0.910, 0.527); its density, averaged over the cells of this grid, differs by
--- 0.60% of the mean density on average. This run gives the same figures; it differs from the C run
--- by 2.6e-8 on average in the cell values of the density, and by at most 1.1e-4, in a cell of the
--- incident shock near the upper wall.
+-- 0.60% of the mean density on average. This run gives the same figures; the cell values of the
+-- density differ from those of the C run by less than 1e-6 on average and by less than 1e-3 in
+-- every cell, the most in a cell of the incident shock near the upper wall.
 local Vlasov = G0.Vlasov
 local Euler = G0.Vlasov.Eq.Euler
 

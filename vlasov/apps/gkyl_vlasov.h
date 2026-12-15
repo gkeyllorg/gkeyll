@@ -369,11 +369,12 @@ struct gkyl_vlasov_geometry {
   // physical space. The evolved state is the state times the Jacobian of the map; every frame is
   // written with it in <name>-<species>_restart_<frame>.gkyl, which a restart reads. The physical
   // edges take copy, reflecting or absorbing boundary conditions, each a boundary flux: at a copy
-  // edge that of the state of the boundary cell at the edge, at a reflecting wall that of the
-  // Riemann solver between that state and the same state with the momentum along the normal of the
-  // face reversed. With limit_fluid the characteristic slope limiter acts on the state without the
-  // Jacobian of the map and keeps the cell averages of the evolved state. Such a species takes no
-  // position map, diffusion, sources, collisions or forces.
+  // edge that of the Riemann solver between the state of the boundary cell at the edge and its
+  // state at the opposite face (a ghost cell that repeats the boundary cell), at a reflecting wall
+  // that of the Riemann solver between the state at the edge and the same state with the momentum
+  // along the normal of the face reversed. With limit_fluid the characteristic slope limiter acts
+  // on the state without the Jacobian of the map and keeps the cell averages of the evolved state.
+  // Such a species takes no position map, diffusion, sources, collisions or forces.
   void (*mapc2p)(double t, const double *xc, double *xp, void *ctx);
 
   // Per-direction non-uniform configuration-space mapping (C^0 piecewise

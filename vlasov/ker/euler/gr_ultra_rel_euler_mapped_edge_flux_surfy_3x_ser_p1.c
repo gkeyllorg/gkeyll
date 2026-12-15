@@ -1,8 +1,9 @@
 #include <gkyl_gr_ultra_rel_euler_kernels.h> 
 #include <gkyl_basis_ser_3x_p1_upwind_quad_to_modal.h> 
 GKYL_CU_DH double gr_ultra_rel_euler_mapped_edge_flux_surfy_3x_ser_p1(const gkyl_gr_ultra_rel_euler_inp *par, const double *dx, 
-  const struct gkyl_gr_face_frame *frame, const struct gkyl_dg_map_face *map, int edge_sign, 
-  double ext_sign, const double *fluid_skin, double* GKYL_RESTRICT flux) 
+  const struct gkyl_gr_face_frame *frame, const struct gkyl_dg_map_face *map, 
+  const struct gkyl_dg_map_face *map_ext, int edge_sign, int ext_side, double ext_sign, 
+  const double *fluid_skin, double* GKYL_RESTRICT flux) 
 { 
   // par:        Riemann solver and adiabatic index of the flux at the face.
   // dx[NDIM]:   Cell spacing (computational).
@@ -11,10 +12,14 @@ GKYL_CU_DH double gr_ultra_rel_euler_mapped_edge_flux_surfy_3x_ser_p1(const gkyl
   //             of the face and sqrt(gamma)).
   // map:        Terms of the map of the grid at the nodes of the face: node i takes map[i]
   //             (rjac[0] of the cell left of the face, rjac[1] of the cell right of it).
+  // map_ext:    Terms of the map of the grid at the same nodes of the face of the boundary cell
+  //             on its side ext_side.
   // edge_sign:  -1: the face is on the lower edge (the boundary cell is right of it); +1: on
   //             the upper edge (the boundary cell is left of it).
-  // ext_sign:   Sign of the normal momentum of the exterior state (+1: a copy of the trace of
-  //             the boundary cell; -1: its mirror image in the frame of the face).
+  // ext_side:   Face of the boundary cell whose trace gives the exterior state (-1: its lower
+  //             face; +1: its upper face).
+  // ext_sign:   Factor of the normal momentum of the exterior state (-1: the mirror image in
+  //             the frame of the face).
   // fluid_skin: J [E, S_x, S_y, S_z], Fluid state of the boundary cell (momentum
   //             with the index down in the basis of the chart).
   // flux:       Output surface expansion of the flux, along the direction of the grid
@@ -25,6 +30,10 @@ GKYL_CU_DH double gr_ultra_rel_euler_mapped_edge_flux_surfy_3x_ser_p1(const gkyl
   // The boundary cell takes rjac[1] of the terms of the map on the lower edge, rjac[0] on the
   // upper edge.
   const int side = (1 - edge_sign)/2; 
+  // The same for the face of the exterior trace: rjac[1] on the lower face of the cell, rjac[0]
+  // on its upper face.
+  const double es_ext = ext_side; 
+  const int side_ext = (1 - ext_side)/2; 
 
   const double *E_skin = &fluid_skin[0]; 
   const double *Sx_skin = &fluid_skin[8]; 
@@ -32,34 +41,54 @@ GKYL_CU_DH double gr_ultra_rel_euler_mapped_edge_flux_surfy_3x_ser_p1(const gkyl
   const double *Sz_skin = &fluid_skin[24]; 
 
   double q[4][4]; 
+  double q_ext[4][4]; 
   q[0][0] = (0.3535533905932737*E_skin[5]-0.3535533905932737*E_skin[3]-0.3535533905932737*E_skin[1]+0.3535533905932737*E_skin[0])+es*(0.6123724356957944*E_skin[7]-0.6123724356957944*E_skin[6]-0.6123724356957944*E_skin[4]+0.6123724356957944*E_skin[2]); 
+  q_ext[0][0] = (0.3535533905932737*E_skin[5]-0.3535533905932737*E_skin[3]-0.3535533905932737*E_skin[1]+0.3535533905932737*E_skin[0])+es_ext*(0.6123724356957944*E_skin[7]-0.6123724356957944*E_skin[6]-0.6123724356957944*E_skin[4]+0.6123724356957944*E_skin[2]); 
   q[1][0] = (-(0.3535533905932737*E_skin[5])+0.3535533905932737*E_skin[3]-0.3535533905932737*E_skin[1]+0.3535533905932737*E_skin[0])+es*(-(0.6123724356957944*E_skin[7])+0.6123724356957944*E_skin[6]-0.6123724356957944*E_skin[4]+0.6123724356957944*E_skin[2]); 
+  q_ext[1][0] = (-(0.3535533905932737*E_skin[5])+0.3535533905932737*E_skin[3]-0.3535533905932737*E_skin[1]+0.3535533905932737*E_skin[0])+es_ext*(-(0.6123724356957944*E_skin[7])+0.6123724356957944*E_skin[6]-0.6123724356957944*E_skin[4]+0.6123724356957944*E_skin[2]); 
   q[2][0] = (-(0.3535533905932737*E_skin[5])-0.3535533905932737*E_skin[3]+0.3535533905932737*E_skin[1]+0.3535533905932737*E_skin[0])+es*(-(0.6123724356957944*E_skin[7])-0.6123724356957944*E_skin[6]+0.6123724356957944*E_skin[4]+0.6123724356957944*E_skin[2]); 
+  q_ext[2][0] = (-(0.3535533905932737*E_skin[5])-0.3535533905932737*E_skin[3]+0.3535533905932737*E_skin[1]+0.3535533905932737*E_skin[0])+es_ext*(-(0.6123724356957944*E_skin[7])-0.6123724356957944*E_skin[6]+0.6123724356957944*E_skin[4]+0.6123724356957944*E_skin[2]); 
   q[3][0] = (0.3535533905932737*E_skin[5]+0.3535533905932737*E_skin[3]+0.3535533905932737*E_skin[1]+0.3535533905932737*E_skin[0])+es*(0.6123724356957944*E_skin[7]+0.6123724356957944*E_skin[6]+0.6123724356957944*E_skin[4]+0.6123724356957944*E_skin[2]); 
+  q_ext[3][0] = (0.3535533905932737*E_skin[5]+0.3535533905932737*E_skin[3]+0.3535533905932737*E_skin[1]+0.3535533905932737*E_skin[0])+es_ext*(0.6123724356957944*E_skin[7]+0.6123724356957944*E_skin[6]+0.6123724356957944*E_skin[4]+0.6123724356957944*E_skin[2]); 
   q[0][1] = (0.3535533905932737*Sx_skin[5]-0.3535533905932737*Sx_skin[3]-0.3535533905932737*Sx_skin[1]+0.3535533905932737*Sx_skin[0])+es*(0.6123724356957944*Sx_skin[7]-0.6123724356957944*Sx_skin[6]-0.6123724356957944*Sx_skin[4]+0.6123724356957944*Sx_skin[2]); 
+  q_ext[0][1] = (0.3535533905932737*Sx_skin[5]-0.3535533905932737*Sx_skin[3]-0.3535533905932737*Sx_skin[1]+0.3535533905932737*Sx_skin[0])+es_ext*(0.6123724356957944*Sx_skin[7]-0.6123724356957944*Sx_skin[6]-0.6123724356957944*Sx_skin[4]+0.6123724356957944*Sx_skin[2]); 
   q[1][1] = (-(0.3535533905932737*Sx_skin[5])+0.3535533905932737*Sx_skin[3]-0.3535533905932737*Sx_skin[1]+0.3535533905932737*Sx_skin[0])+es*(-(0.6123724356957944*Sx_skin[7])+0.6123724356957944*Sx_skin[6]-0.6123724356957944*Sx_skin[4]+0.6123724356957944*Sx_skin[2]); 
+  q_ext[1][1] = (-(0.3535533905932737*Sx_skin[5])+0.3535533905932737*Sx_skin[3]-0.3535533905932737*Sx_skin[1]+0.3535533905932737*Sx_skin[0])+es_ext*(-(0.6123724356957944*Sx_skin[7])+0.6123724356957944*Sx_skin[6]-0.6123724356957944*Sx_skin[4]+0.6123724356957944*Sx_skin[2]); 
   q[2][1] = (-(0.3535533905932737*Sx_skin[5])-0.3535533905932737*Sx_skin[3]+0.3535533905932737*Sx_skin[1]+0.3535533905932737*Sx_skin[0])+es*(-(0.6123724356957944*Sx_skin[7])-0.6123724356957944*Sx_skin[6]+0.6123724356957944*Sx_skin[4]+0.6123724356957944*Sx_skin[2]); 
+  q_ext[2][1] = (-(0.3535533905932737*Sx_skin[5])-0.3535533905932737*Sx_skin[3]+0.3535533905932737*Sx_skin[1]+0.3535533905932737*Sx_skin[0])+es_ext*(-(0.6123724356957944*Sx_skin[7])-0.6123724356957944*Sx_skin[6]+0.6123724356957944*Sx_skin[4]+0.6123724356957944*Sx_skin[2]); 
   q[3][1] = (0.3535533905932737*Sx_skin[5]+0.3535533905932737*Sx_skin[3]+0.3535533905932737*Sx_skin[1]+0.3535533905932737*Sx_skin[0])+es*(0.6123724356957944*Sx_skin[7]+0.6123724356957944*Sx_skin[6]+0.6123724356957944*Sx_skin[4]+0.6123724356957944*Sx_skin[2]); 
+  q_ext[3][1] = (0.3535533905932737*Sx_skin[5]+0.3535533905932737*Sx_skin[3]+0.3535533905932737*Sx_skin[1]+0.3535533905932737*Sx_skin[0])+es_ext*(0.6123724356957944*Sx_skin[7]+0.6123724356957944*Sx_skin[6]+0.6123724356957944*Sx_skin[4]+0.6123724356957944*Sx_skin[2]); 
   q[0][2] = (0.3535533905932737*Sy_skin[5]-0.3535533905932737*Sy_skin[3]-0.3535533905932737*Sy_skin[1]+0.3535533905932737*Sy_skin[0])+es*(0.6123724356957944*Sy_skin[7]-0.6123724356957944*Sy_skin[6]-0.6123724356957944*Sy_skin[4]+0.6123724356957944*Sy_skin[2]); 
+  q_ext[0][2] = (0.3535533905932737*Sy_skin[5]-0.3535533905932737*Sy_skin[3]-0.3535533905932737*Sy_skin[1]+0.3535533905932737*Sy_skin[0])+es_ext*(0.6123724356957944*Sy_skin[7]-0.6123724356957944*Sy_skin[6]-0.6123724356957944*Sy_skin[4]+0.6123724356957944*Sy_skin[2]); 
   q[1][2] = (-(0.3535533905932737*Sy_skin[5])+0.3535533905932737*Sy_skin[3]-0.3535533905932737*Sy_skin[1]+0.3535533905932737*Sy_skin[0])+es*(-(0.6123724356957944*Sy_skin[7])+0.6123724356957944*Sy_skin[6]-0.6123724356957944*Sy_skin[4]+0.6123724356957944*Sy_skin[2]); 
+  q_ext[1][2] = (-(0.3535533905932737*Sy_skin[5])+0.3535533905932737*Sy_skin[3]-0.3535533905932737*Sy_skin[1]+0.3535533905932737*Sy_skin[0])+es_ext*(-(0.6123724356957944*Sy_skin[7])+0.6123724356957944*Sy_skin[6]-0.6123724356957944*Sy_skin[4]+0.6123724356957944*Sy_skin[2]); 
   q[2][2] = (-(0.3535533905932737*Sy_skin[5])-0.3535533905932737*Sy_skin[3]+0.3535533905932737*Sy_skin[1]+0.3535533905932737*Sy_skin[0])+es*(-(0.6123724356957944*Sy_skin[7])-0.6123724356957944*Sy_skin[6]+0.6123724356957944*Sy_skin[4]+0.6123724356957944*Sy_skin[2]); 
+  q_ext[2][2] = (-(0.3535533905932737*Sy_skin[5])-0.3535533905932737*Sy_skin[3]+0.3535533905932737*Sy_skin[1]+0.3535533905932737*Sy_skin[0])+es_ext*(-(0.6123724356957944*Sy_skin[7])-0.6123724356957944*Sy_skin[6]+0.6123724356957944*Sy_skin[4]+0.6123724356957944*Sy_skin[2]); 
   q[3][2] = (0.3535533905932737*Sy_skin[5]+0.3535533905932737*Sy_skin[3]+0.3535533905932737*Sy_skin[1]+0.3535533905932737*Sy_skin[0])+es*(0.6123724356957944*Sy_skin[7]+0.6123724356957944*Sy_skin[6]+0.6123724356957944*Sy_skin[4]+0.6123724356957944*Sy_skin[2]); 
+  q_ext[3][2] = (0.3535533905932737*Sy_skin[5]+0.3535533905932737*Sy_skin[3]+0.3535533905932737*Sy_skin[1]+0.3535533905932737*Sy_skin[0])+es_ext*(0.6123724356957944*Sy_skin[7]+0.6123724356957944*Sy_skin[6]+0.6123724356957944*Sy_skin[4]+0.6123724356957944*Sy_skin[2]); 
   q[0][3] = (0.3535533905932737*Sz_skin[5]-0.3535533905932737*Sz_skin[3]-0.3535533905932737*Sz_skin[1]+0.3535533905932737*Sz_skin[0])+es*(0.6123724356957944*Sz_skin[7]-0.6123724356957944*Sz_skin[6]-0.6123724356957944*Sz_skin[4]+0.6123724356957944*Sz_skin[2]); 
+  q_ext[0][3] = (0.3535533905932737*Sz_skin[5]-0.3535533905932737*Sz_skin[3]-0.3535533905932737*Sz_skin[1]+0.3535533905932737*Sz_skin[0])+es_ext*(0.6123724356957944*Sz_skin[7]-0.6123724356957944*Sz_skin[6]-0.6123724356957944*Sz_skin[4]+0.6123724356957944*Sz_skin[2]); 
   q[1][3] = (-(0.3535533905932737*Sz_skin[5])+0.3535533905932737*Sz_skin[3]-0.3535533905932737*Sz_skin[1]+0.3535533905932737*Sz_skin[0])+es*(-(0.6123724356957944*Sz_skin[7])+0.6123724356957944*Sz_skin[6]-0.6123724356957944*Sz_skin[4]+0.6123724356957944*Sz_skin[2]); 
+  q_ext[1][3] = (-(0.3535533905932737*Sz_skin[5])+0.3535533905932737*Sz_skin[3]-0.3535533905932737*Sz_skin[1]+0.3535533905932737*Sz_skin[0])+es_ext*(-(0.6123724356957944*Sz_skin[7])+0.6123724356957944*Sz_skin[6]-0.6123724356957944*Sz_skin[4]+0.6123724356957944*Sz_skin[2]); 
   q[2][3] = (-(0.3535533905932737*Sz_skin[5])-0.3535533905932737*Sz_skin[3]+0.3535533905932737*Sz_skin[1]+0.3535533905932737*Sz_skin[0])+es*(-(0.6123724356957944*Sz_skin[7])-0.6123724356957944*Sz_skin[6]+0.6123724356957944*Sz_skin[4]+0.6123724356957944*Sz_skin[2]); 
+  q_ext[2][3] = (-(0.3535533905932737*Sz_skin[5])-0.3535533905932737*Sz_skin[3]+0.3535533905932737*Sz_skin[1]+0.3535533905932737*Sz_skin[0])+es_ext*(-(0.6123724356957944*Sz_skin[7])-0.6123724356957944*Sz_skin[6]+0.6123724356957944*Sz_skin[4]+0.6123724356957944*Sz_skin[2]); 
   q[3][3] = (0.3535533905932737*Sz_skin[5]+0.3535533905932737*Sz_skin[3]+0.3535533905932737*Sz_skin[1]+0.3535533905932737*Sz_skin[0])+es*(0.6123724356957944*Sz_skin[7]+0.6123724356957944*Sz_skin[6]+0.6123724356957944*Sz_skin[4]+0.6123724356957944*Sz_skin[2]); 
+  q_ext[3][3] = (0.3535533905932737*Sz_skin[5]+0.3535533905932737*Sz_skin[3]+0.3535533905932737*Sz_skin[1]+0.3535533905932737*Sz_skin[0])+es_ext*(0.6123724356957944*Sz_skin[7]+0.6123724356957944*Sz_skin[6]+0.6123724356957944*Sz_skin[4]+0.6123724356957944*Sz_skin[2]); 
 
   double flux_n[4][4]; 
   double rate = 0.0; 
   for (int i = 0; i < 4; ++i) { 
     const double rjac = map[i].rjac[side]; 
-    double q_local[4], fhat_local[4], fhat[4]; 
+    const double rjac_ext = map_ext[i].rjac[side_ext]; 
+    double q_local[4], q_ext_local[4], fhat_local[4], fhat[4]; 
     for (int k = 0; k < 4; ++k) { 
       q[i][k] *= rjac; 
+      q_ext[i][k] *= rjac_ext; 
     } 
     gr_ultra_rel_euler_frame_rot_to_local(frame[i].tau1, frame[i].tau2, frame[i].norm, q[i], q_local); 
+    gr_ultra_rel_euler_frame_rot_to_local(frame[i].tau1, frame[i].tau2, frame[i].norm, q_ext[i], q_ext_local); 
     double s = gr_ultra_rel_euler_edge_numerical_flux(par->rp_type, par->gas_gamma, frame[i].lenr, frame[i].shift[0], 
-      edge_sign, ext_sign, q_local, fhat_local); 
+      edge_sign, ext_sign, q_local, q_ext_local, fhat_local); 
     rate = fmax(rate, rjac*s); 
     gr_ultra_rel_euler_frame_rot_to_global(frame[i].tau1, frame[i].tau2, frame[i].norm, fhat_local, fhat); 
     for (int k = 0; k < 4; ++k) { 

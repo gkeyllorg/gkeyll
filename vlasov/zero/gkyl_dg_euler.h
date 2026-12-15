@@ -19,7 +19,9 @@ enum gkyl_dg_fluid_flux_bc {
   // of the boundary cell that move toward the wall.
   GKYL_DG_FLUID_FLUX_BC_ABSORB,
   // Copy (Euler and isothermal Euler on a grid mapped by mapc2p): the flux of the Riemann solver
-  // between the trace of the boundary cell and a copy of it.
+  // between the trace of the boundary cell on the edge and its trace on its opposite face, at the
+  // same surface nodes. On a uniform grid this is the flux with the expansion of the boundary cell
+  // copied into the ghost cell.
   GKYL_DG_FLUID_FLUX_BC_COPY,
   // Reflecting wall (Euler and isothermal Euler on a grid mapped by mapc2p): the flux of the
   // Riemann solver between the trace of the boundary cell and its reflection, the trace with the
@@ -92,8 +94,12 @@ struct gkyl_dg_euler_inp {
  * projection of J at the node; at a node of a face each cell divides its trace by its own trace of
  * the projection of J, the two states are taken to the frame of the node, and the flux of the
  * Riemann solver returns to the basis of the chart. The flux of a copy or reflecting edge is that
- * of the Riemann solver between the trace of the boundary cell and its exterior state. The CFL
- * rate of a face is the largest over its nodes of (2p+1) s A max(1/J_l, 1/J_r)/dx, with A the area
+ * of the Riemann solver between the trace of the boundary cell and the exterior state. On a copy
+ * edge the exterior state is the physical state of the boundary cell at the same nodes of its
+ * face opposite to the edge (the trace there over the trace there of the projection of J), with
+ * the momentum components as they are, in the basis of the chart; on a reflecting edge it is the
+ * trace of the boundary cell on the edge with its normal momentum reversed. The CFL rate of a
+ * face is the largest over its nodes of (2p+1) s A max(1/J_l, 1/J_r)/dx, with A the area
  * element of the face and J_l, J_r the traces of the projections of J of its two cells.
  *
  * @param inp Input parameters defined in gkyl_dg_euler_inp struct.
