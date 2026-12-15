@@ -1860,6 +1860,7 @@ struct gk_field {
   struct gkyl_array *apardot_host; // Host copy for use IO.
   struct gkyl_array *amperesol; // Array for Ampere's law solution.
   struct gkyl_array *amperesol_host; // Host copy for use IO.
+  struct gkyl_array *apar_bg; // Solution of Ampere's law for the initial condition.
   struct gkyl_array *currentDens; // Current density.
   struct gkyl_array *currentDens_global; // Current density.
   struct gkyl_array *currentDensdot; // Time derivative of current density.
@@ -5777,8 +5778,10 @@ void gk_field_accumulate_ohms_kSq(
 );
 
 /**
- * Compute initial magnetic vector parallel component
- * 
+ * Compute the parallel component of the magnetic vector potential with Ampere's
+ * law, minus the static background if there is one (zero_init_apar). The current
+ * density must have been accumulated (gk_field_accumulate_current_dens).
+ *
  * @param app gyrokinetic app object.
  * @param field Pointer to field.
  * @param out Output array. (apar)
@@ -5786,6 +5789,16 @@ void gk_field_accumulate_ohms_kSq(
 void gk_field_calc_apar_ic(
   gkyl_gyrokinetic_app *app, struct gk_field *field, struct gkyl_array *out
 );
+
+/**
+ * Set the static background of A_parallel to the solution of Ampere's law for
+ * the current density accumulated in the field (zero_init_apar). Does nothing
+ * if the field has no background.
+ *
+ * @param app gyrokinetic app object.
+ * @param field Pointer to field.
+ */
+void gk_field_calc_apar_bg(gkyl_gyrokinetic_app *app, struct gk_field *field);
 
 /**
  * Step the parallel component of the magnetic vector potential, apar, forward in time.

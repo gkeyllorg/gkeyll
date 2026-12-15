@@ -636,6 +636,10 @@ struct gkyl_gyrokinetic_field {
   bool zero_init_field; // =true doesn't compute the initial field.
   bool
     calc_init_apar; // Whether to calculate the initial Apar from the initial condition of the distribution function.
+  // =true starts A_parallel at zero: the solution of Ampere's law for the initial
+  // condition is taken as a static background and A_parallel is the departure from it. 
+  // The background is written to <name>-apar_background.gkyl (needed to restart) and subtracted from amperesol.
+  bool zero_init_apar; // =true starts A_parallel at zero. 
 
   double polarization_bmag; // B factor in the polarization density.
   double kperpSq; // kperp^2 parameter for 1D field equations

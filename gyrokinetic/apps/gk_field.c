@@ -527,6 +527,10 @@ gk_field_new(struct gkyl_gk *gk, struct gkyl_gyrokinetic_app *app)
     gkf->em_copy_func = gk_field_copy_range_disabled;
   }
   gkf->calc_init_apar = gkf->info.calc_init_apar;
+  // Static background of A_parallel, removed from Ampere's law.
+  gkf->apar_bg = gkf->is_em && gkf->info.zero_init_apar ?
+                   mkarr(app->use_gpu, app->basis.num_basis, app->local_ext.volume) :
+                   0;
 
   gkf->calc_init_field = !gkf->info.zero_init_field;
   gkf->update_field = !gkf->info.is_static;
@@ -654,7 +658,20 @@ gk_field_calc_apar_ic(gkyl_gyrokinetic_app *app, struct gk_field *field, struct 
 {
   struct timespec wst = gkyl_wall_clock();
   field->ampere_solve(app, field, out);
+  if (field->apar_bg) {
+    gkyl_array_accumulate(out, -1.0, field->apar_bg);
+  }
   app->stat.field_apar_solve_tm += gkyl_time_diff_now_sec(wst);
+}
+
+void
+gk_field_calc_apar_bg(gkyl_gyrokinetic_app *app, struct gk_field *field)
+{
+  if (field->apar_bg) {
+    struct timespec wst = gkyl_wall_clock();
+    field->ampere_solve(app, field, field->apar_bg);
+    app->stat.field_apar_solve_tm += gkyl_time_diff_now_sec(wst);
+  }
 }
 
 void
@@ -884,6 +901,10 @@ gk_field_release(const gkyl_gyrokinetic_app *app, struct gk_field *gkf)
 
   if (gkf->has_adiabatic_species) {
     gk_field_adiabatic_release(app, gkf);
+  }
+
+  if (gkf->apar_bg) {
+    gkyl_array_release(gkf->apar_bg);
   }
 
   // Release energy diagnostics.

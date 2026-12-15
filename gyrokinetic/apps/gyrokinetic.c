@@ -1728,6 +1728,52 @@ gyrokinetic_check_deltaf_background(gkyl_gyrokinetic_app *app)
   }
 }
 
+// Write (fresh start) or read (restart) the static background of A_parallel, if the
+// field has one (zero_init_apar).
+static void
+gyrokinetic_apar_bg_io(gkyl_gyrokinetic_app *app, bool write)
+{
+  struct gk_field *field = app->field;
+  if (!field->apar_bg) {
+    return;
+  }
+
+  cstr fileNm = cstr_from_fmt("%s-apar_background.gkyl", app->name);
+  struct gkyl_array *bg_ho = app->use_gpu ?
+                               mkarr(false, field->apar_bg->ncomp, field->apar_bg->size) :
+                               gkyl_array_acquire(field->apar_bg);
+  if (write) {
+    struct gkyl_msgpack_map_elem custom_meta[] = {
+      {
+        .key = "Description",
+        .elem_type = GKYL_MP_STRING,
+        .cval =
+          "Solution of the Ampere's law for the initial condition (static background of A_parallel).",
+      },
+    };
+    int io_meta_len[] = {app->io_meta_dg_len, app->gk_geom->io_meta_basic_len, 1};
+    const struct gkyl_msgpack_map_elem *io_meta[] = {
+      app->io_meta_dg, app->gk_geom->io_meta_basic, custom_meta
+    };
+    struct gkyl_msgpack_data *mt_data =
+      gkyl_msgpack_create_union(sizeof(io_meta_len) / sizeof(int), io_meta_len, io_meta);
+    gkyl_array_copy(bg_ho, field->apar_bg);
+    gkyl_comm_array_write(app->comm, &app->grid, &app->local, mt_data, bg_ho, fileNm.str);
+    gkyl_msgpack_data_release(mt_data);
+  } else {
+    int status = gkyl_comm_array_read(app->comm, &app->grid, &app->local, bg_ho, fileNm.str);
+    if (status != GKYL_ARRAY_RIO_SUCCESS) {
+      gkyl_exit(
+        "zero_init_apar: could not read the background of A_parallel (apar_background file)."
+      );
+    }
+    gkyl_array_copy(field->apar_bg, bg_ho);
+    gkyl_comm_array_sync(app->comm, &app->local, &app->local_ext, field->apar_bg);
+  }
+  gkyl_array_release(bg_ho);
+  cstr_drop(&fileNm);
+}
+
 void
 gkyl_gyrokinetic_app_apply_ic(gkyl_gyrokinetic_app *app, double t0)
 {
@@ -1782,6 +1828,10 @@ gkyl_gyrokinetic_app_apply_ic(gkyl_gyrokinetic_app *app, double t0)
       // It benign because this will be overwritten by the first RHS calls.
       if (app->field->is_em) {
         gk_field_accumulate_current_dens(app, app->field, (const struct gkyl_array **)distf);
+        // Take Ampere's law solution as a static background if requested: A_parallel
+        // then starts at zero.
+        gk_field_calc_apar_bg(app, app->field);
+        gyrokinetic_apar_bg_io(app, true);
         gk_field_calc_apar_ic(app, app->field, app->field->apar);
         for (int i = 0; i < app->num_species; ++i) {
           struct gk_species *gk_s = &app->species[i];
@@ -2568,7 +2618,11 @@ gkyl_gyrokinetic_app_write_field(gkyl_gyrokinetic_app *app, double tm, int frame
       );
 
       write_field_with_metadata(
-        app, frame, "amperesol", "Solution of the Ampere's law.", app->field->amperesol_host
+        app, frame, "amperesol",
+        app->field->apar_bg ?
+          "Solution of the Ampere's law minus its solution for the initial condition." :
+          "Solution of the Ampere's law.",
+        app->field->amperesol_host
       );
     }
 
@@ -5368,6 +5422,8 @@ gkyl_gyrokinetic_app_read_from_frame(gkyl_gyrokinetic_app *app, int frame)
       gyrokinetic_calc_field(app, rstat.stime, (const struct gkyl_array **)distf);
 
       if (app->field->is_em) {
+        // Static background of A_parallel written by the run we restart from.
+        gyrokinetic_apar_bg_io(app, false);
         if (app->field->calc_init_apar) {
           // Compute Apar.
           gk_field_accumulate_current_dens(app, app->field, (const struct gkyl_array **)distf);
