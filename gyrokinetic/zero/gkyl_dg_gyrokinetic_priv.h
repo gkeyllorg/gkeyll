@@ -58,6 +58,7 @@ struct dg_gyrokinetic {
   const struct gk_geometry *gk_geom; // Pointer to geometry struct
   const struct gkyl_velocity_map *vel_map; // Velocity space mapping object.
   struct gkyl_dg_gyrokinetic_auxfields auxfields; // Auxiliary fields.
+  double nonlin_fac; // Delta-f types: =1 to include the nonlinear term, =0 otherwise.
 };
 
 //
@@ -252,6 +253,139 @@ GKYL_CU_D static const gkyl_dg_gyrokinetic_vol_kern_list ser_no_by_vol_kernels[]
   {NULL, kernel_dg_gyrokinetic_no_by_vol_2x2v_ser_p1, NULL}, // 2
   // 3x kernels
   {NULL, kernel_dg_gyrokinetic_no_by_vol_3x2v_ser_p1, NULL} // 3
+};
+
+//
+// Serendipity volume kernels general geometry, evolving the perturbation around a
+// static background (delta-f).
+// Need to be separated like this for GPU build
+//
+
+GKYL_CU_DH static double
+kernel_dg_gyrokinetic_deltaf_vol_1x1v_ser_p1(
+  const struct gkyl_dg_eqn *eqn, const double *xc, const double *dx, const int *idx,
+  const double *qIn, double *GKYL_RESTRICT qRhsOut
+)
+{
+  struct dg_gyrokinetic *gyrokinetic = container_of(eqn, struct dg_gyrokinetic, eqn);
+
+  int vel_idx[2];
+  for (int d = gyrokinetic->cdim; d < gyrokinetic->pdim; d++) {
+    vel_idx[d - gyrokinetic->cdim] = idx[d];
+  }
+
+  long cidx = gkyl_range_idx(&gyrokinetic->conf_range, idx);
+  long vidx = gkyl_range_idx(&gyrokinetic->vel_map->local_vel, vel_idx);
+  long pidx = gkyl_range_idx(&gyrokinetic->phase_range, idx);
+  return dg_gyrokinetic_deltaf_vol_1x1v_ser_p1(
+    xc, dx, (const double *)gkyl_array_cfetch(gyrokinetic->vel_map->vmap, vidx),
+    (const double *)gkyl_array_cfetch(gyrokinetic->vel_map->vmap_sq, vidx), gyrokinetic->charge,
+    gyrokinetic->mass, (const double *)gkyl_array_cfetch(gyrokinetic->gk_geom->geo_corn.bmag, cidx),
+    (const double *)gkyl_array_cfetch(gyrokinetic->auxfields.phi, cidx),
+    (const double *)gkyl_array_cfetch(gyrokinetic->gk_geom->geo_int.dualcurlbhatoverB, cidx),
+    (const double *)gkyl_array_cfetch(gyrokinetic->gk_geom->geo_int.B3overB, cidx),
+    (const double *)gkyl_array_cfetch(gyrokinetic->gk_geom->geo_int.bioverJB, cidx),
+    gyrokinetic->nonlin_fac, (const double *)gkyl_array_cfetch(gyrokinetic->auxfields.f0, pidx),
+    qIn, qRhsOut
+  );
+}
+
+GKYL_CU_DH static double
+kernel_dg_gyrokinetic_deltaf_vol_1x2v_ser_p1(
+  const struct gkyl_dg_eqn *eqn, const double *xc, const double *dx, const int *idx,
+  const double *qIn, double *GKYL_RESTRICT qRhsOut
+)
+{
+  struct dg_gyrokinetic *gyrokinetic = container_of(eqn, struct dg_gyrokinetic, eqn);
+
+  int vel_idx[2];
+  for (int d = gyrokinetic->cdim; d < gyrokinetic->pdim; d++) {
+    vel_idx[d - gyrokinetic->cdim] = idx[d];
+  }
+
+  long cidx = gkyl_range_idx(&gyrokinetic->conf_range, idx);
+  long vidx = gkyl_range_idx(&gyrokinetic->vel_map->local_vel, vel_idx);
+  long pidx = gkyl_range_idx(&gyrokinetic->phase_range, idx);
+  return dg_gyrokinetic_deltaf_vol_1x2v_ser_p1(
+    xc, dx, (const double *)gkyl_array_cfetch(gyrokinetic->vel_map->vmap, vidx),
+    (const double *)gkyl_array_cfetch(gyrokinetic->vel_map->vmap_sq, vidx), gyrokinetic->charge,
+    gyrokinetic->mass, (const double *)gkyl_array_cfetch(gyrokinetic->gk_geom->geo_corn.bmag, cidx),
+    (const double *)gkyl_array_cfetch(gyrokinetic->auxfields.phi, cidx),
+    (const double *)gkyl_array_cfetch(gyrokinetic->gk_geom->geo_int.dualcurlbhatoverB, cidx),
+    (const double *)gkyl_array_cfetch(gyrokinetic->gk_geom->geo_int.B3overB, cidx),
+    (const double *)gkyl_array_cfetch(gyrokinetic->gk_geom->geo_int.bioverJB, cidx),
+    gyrokinetic->nonlin_fac, (const double *)gkyl_array_cfetch(gyrokinetic->auxfields.f0, pidx),
+    qIn, qRhsOut
+  );
+}
+
+GKYL_CU_DH static double
+kernel_dg_gyrokinetic_deltaf_vol_2x2v_ser_p1(
+  const struct gkyl_dg_eqn *eqn, const double *xc, const double *dx, const int *idx,
+  const double *qIn, double *GKYL_RESTRICT qRhsOut
+)
+{
+  struct dg_gyrokinetic *gyrokinetic = container_of(eqn, struct dg_gyrokinetic, eqn);
+
+  int vel_idx[2];
+  for (int d = gyrokinetic->cdim; d < gyrokinetic->pdim; d++) {
+    vel_idx[d - gyrokinetic->cdim] = idx[d];
+  }
+
+  long cidx = gkyl_range_idx(&gyrokinetic->conf_range, idx);
+  long vidx = gkyl_range_idx(&gyrokinetic->vel_map->local_vel, vel_idx);
+  long pidx = gkyl_range_idx(&gyrokinetic->phase_range, idx);
+  return dg_gyrokinetic_deltaf_vol_2x2v_ser_p1(
+    xc, dx, (const double *)gkyl_array_cfetch(gyrokinetic->vel_map->vmap, vidx),
+    (const double *)gkyl_array_cfetch(gyrokinetic->vel_map->vmap_sq, vidx), gyrokinetic->charge,
+    gyrokinetic->mass, (const double *)gkyl_array_cfetch(gyrokinetic->gk_geom->geo_corn.bmag, cidx),
+    (const double *)gkyl_array_cfetch(gyrokinetic->auxfields.phi, cidx),
+    (const double *)gkyl_array_cfetch(gyrokinetic->gk_geom->geo_int.dualcurlbhatoverB, cidx),
+    (const double *)gkyl_array_cfetch(gyrokinetic->gk_geom->geo_int.B3overB, cidx),
+    (const double *)gkyl_array_cfetch(gyrokinetic->gk_geom->geo_int.bioverJB, cidx),
+    gyrokinetic->nonlin_fac, (const double *)gkyl_array_cfetch(gyrokinetic->auxfields.f0, pidx),
+    qIn, qRhsOut
+  );
+}
+
+GKYL_CU_DH static double
+kernel_dg_gyrokinetic_deltaf_vol_3x2v_ser_p1(
+  const struct gkyl_dg_eqn *eqn, const double *xc, const double *dx, const int *idx,
+  const double *qIn, double *GKYL_RESTRICT qRhsOut
+)
+{
+  struct dg_gyrokinetic *gyrokinetic = container_of(eqn, struct dg_gyrokinetic, eqn);
+
+  int vel_idx[2];
+  for (int d = gyrokinetic->cdim; d < gyrokinetic->pdim; d++) {
+    vel_idx[d - gyrokinetic->cdim] = idx[d];
+  }
+
+  long cidx = gkyl_range_idx(&gyrokinetic->conf_range, idx);
+  long vidx = gkyl_range_idx(&gyrokinetic->vel_map->local_vel, vel_idx);
+  long pidx = gkyl_range_idx(&gyrokinetic->phase_range, idx);
+  return dg_gyrokinetic_deltaf_vol_3x2v_ser_p1(
+    xc, dx, (const double *)gkyl_array_cfetch(gyrokinetic->vel_map->vmap, vidx),
+    (const double *)gkyl_array_cfetch(gyrokinetic->vel_map->vmap_sq, vidx), gyrokinetic->charge,
+    gyrokinetic->mass, (const double *)gkyl_array_cfetch(gyrokinetic->gk_geom->geo_corn.bmag, cidx),
+    (const double *)gkyl_array_cfetch(gyrokinetic->auxfields.phi, cidx),
+    (const double *)gkyl_array_cfetch(gyrokinetic->gk_geom->geo_int.dualcurlbhatoverB, cidx),
+    (const double *)gkyl_array_cfetch(gyrokinetic->gk_geom->geo_int.B3overB, cidx),
+    (const double *)gkyl_array_cfetch(gyrokinetic->gk_geom->geo_int.bioverJB, cidx),
+    gyrokinetic->nonlin_fac, (const double *)gkyl_array_cfetch(gyrokinetic->auxfields.f0, pidx),
+    qIn, qRhsOut
+  );
+}
+
+// Volume kernel list.
+GKYL_CU_D static const gkyl_dg_gyrokinetic_vol_kern_list ser_deltaf_vol_kernels[] = {
+  // 1x kernels
+  {NULL, kernel_dg_gyrokinetic_deltaf_vol_1x1v_ser_p1, NULL}, // 0
+  {NULL, kernel_dg_gyrokinetic_deltaf_vol_1x2v_ser_p1, NULL}, // 1
+  // 2x kernels
+  {NULL, kernel_dg_gyrokinetic_deltaf_vol_2x2v_ser_p1, NULL}, // 2
+  // 3x kernels
+  {NULL, kernel_dg_gyrokinetic_deltaf_vol_3x2v_ser_p1, NULL} // 3
 };
 
 //

@@ -242,13 +242,26 @@ gk_field_adiabatic_new(struct gkyl_gyrokinetic_app *app, struct gk_field *gkf)
   ad->rho_bg = mkarr(app->use_gpu, app->basis.num_basis, app->local_ext.volume);
   ad->kJ = mkarr(app->use_gpu, app->basis.num_basis, app->local_ext.volume);
 
-  gkf->accumulate_rhoc_bg_func = gk_field_adiabatic_accumulate_rho_c_bg;
+  // Species evolving a perturbation (delta-f) only contribute the charge density of the
+  // perturbation, and their background is assumed to neutralize that of the adiabatic
+  // species. Hence the background charge density is left out of the field equation.
+  bool is_deltaf = gkf->num_rhoc_species > 0;
+  for (int k = 0; k < gkf->num_rhoc_species; k++) {
+    const struct gkyl_gyrokinetic_species *info = &app->species[gkf->rhoc_species_idx[k]].info;
+    is_deltaf = is_deltaf && gk_collisionless_type_is_deltaf(info->collisionless.type);
+  }
+
+  if (!is_deltaf) {
+    gkf->accumulate_rhoc_bg_func = gk_field_adiabatic_accumulate_rho_c_bg;
+  }
   if (gkf->energy_balance) {
     ad->rho_bg_phi = mkarr(app->use_gpu, app->basis.num_basis, app->local_ext.volume);
     ad->calc_bg_energy = gkyl_array_integrate_new(
       &app->grid, &app->basis, 1, GKYL_ARRAY_INTEGRATE_OP_NONE, app->use_gpu
     );
-    gkf->energy_bg_func = gk_field_adiabatic_energy_bg;
+    if (!is_deltaf) {
+      gkf->energy_bg_func = gk_field_adiabatic_energy_bg;
+    }
   }
   if (app->cdim > 1) {
     // Adiabatic electrons respond to phi - <phi>, only valid on closed field lines.

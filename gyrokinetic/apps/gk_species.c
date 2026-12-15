@@ -648,6 +648,8 @@ gk_species_apply_ic(gkyl_gyrokinetic_app *app, struct gk_species *gks, double t0
   }
   if (gks->info.init_from_file.type == 0) {
     gk_species_projection_calc(app, gks, &gks->proj_init, gks->f, t0);
+    // Delta-f species evolve the perturbation around their background.
+    gk_species_collisionless_subtract_background(&gks->collisionless, gks->f, &gks->local);
   }
 
   // We are pre-computing source for now as it is time-independent.

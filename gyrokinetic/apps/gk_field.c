@@ -344,6 +344,15 @@ gk_field_new(struct gkyl_gk *gk, struct gkyl_gyrokinetic_app *app)
     }
   }
   gkf->has_adiabatic_species = gkf->gk_adiab.num_species > 0;
+  // The charge density is either that of full distributions or that of perturbations.
+  int num_deltaf_species = 0;
+  for (int k = 0; k < gkf->num_rhoc_species; k++) {
+    const struct gkyl_gyrokinetic_species *info = &app->species[gkf->rhoc_species_idx[k]].info;
+    num_deltaf_species += gk_collisionless_type_is_deltaf(info->collisionless.type) ? 1 : 0;
+  }
+  if (num_deltaf_species > 0 && num_deltaf_species != gkf->num_rhoc_species) {
+    gkyl_exit("Delta-f species cannot be mixed with species evolving their full distribution.");
+  }
   gkf->accumulate_rhoc_bg_func = gk_field_accumulate_rho_c_bg_none;
   gkf->energy_adiab_func = gk_field_adiabatic_energy_none;
 

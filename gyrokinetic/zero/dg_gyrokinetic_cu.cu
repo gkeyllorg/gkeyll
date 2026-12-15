@@ -16,7 +16,7 @@ extern "C" {
 __global__ static void
 gkyl_gyrokinetic_set_auxfields_cu_kernel(
   const struct gkyl_dg_eqn *eqn, const struct gkyl_array *flux_surf, const struct gkyl_array *phi,
-  const struct gkyl_array *apar, const struct gkyl_array *apardot
+  const struct gkyl_array *apar, const struct gkyl_array *apardot, const struct gkyl_array *f0
 )
 {
   struct dg_gyrokinetic *gyrokinetic = container_of(eqn, struct dg_gyrokinetic, eqn);
@@ -24,6 +24,7 @@ gkyl_gyrokinetic_set_auxfields_cu_kernel(
   gyrokinetic->auxfields.phi = phi;
   gyrokinetic->auxfields.apar = apar;
   gyrokinetic->auxfields.apardot = apardot;
+  gyrokinetic->auxfields.f0 = f0;
 }
 
 // Host-side wrapper for set_auxfields_cu_kernel
@@ -32,8 +33,11 @@ gkyl_gyrokinetic_set_auxfields_cu(
   const struct gkyl_dg_eqn *eqn, struct gkyl_dg_gyrokinetic_auxfields auxin
 )
 {
+  // The background distribution is only given for delta-f types.
+  const struct gkyl_array *f0_dev = auxin.f0 ? auxin.f0->on_dev : 0;
   gkyl_gyrokinetic_set_auxfields_cu_kernel<<<1, 1>>>(
-    eqn, auxin.flux_surf->on_dev, auxin.phi->on_dev, auxin.apar->on_dev, auxin.apardot->on_dev
+    eqn, auxin.flux_surf->on_dev, auxin.phi->on_dev, auxin.apar->on_dev, auxin.apardot->on_dev,
+    f0_dev
   );
 }
 
@@ -49,12 +53,13 @@ dg_gyrokinetic_set_cu_dev_ptrs(
   gyrokinetic->auxfields.phi = 0;
   gyrokinetic->auxfields.apar = 0;
   gyrokinetic->auxfields.apardot = 0;
+  gyrokinetic->auxfields.f0 = 0;
 
   gyrokinetic->eqn.surf_term = surf;
   gyrokinetic->eqn.boundary_surf_term = boundary_surf;
   gyrokinetic->eqn.boundary_diag_term = boundary_diag;
 
-  const gkyl_dg_gyrokinetic_vol_kern_list *vol_kernels, *vol_no_by_kernels;
+  const gkyl_dg_gyrokinetic_vol_kern_list *vol_kernels, *vol_no_by_kernels, *vol_deltaf_kernels;
   const gkyl_dg_gyrokinetic_surf_kern_list *surf_x_kernels;
   const gkyl_dg_gyrokinetic_surf_kern_list *surf_y_kernels;
   const gkyl_dg_gyrokinetic_surf_kern_list *surf_z_kernels;
@@ -77,6 +82,7 @@ dg_gyrokinetic_set_cu_dev_ptrs(
       boundary_surf_vpar_kernels = ser_boundary_surf_vpar_kernels;
 
       vol_no_by_kernels = ser_no_by_vol_kernels;
+      vol_deltaf_kernels = ser_deltaf_vol_kernels;
 
       break;
 
@@ -89,6 +95,9 @@ dg_gyrokinetic_set_cu_dev_ptrs(
     gyrokinetic->eqn.vol_term = vol_kernels[cv_index].kernels[poly_order];
   } else if (collless_type == GKYL_GK_COLLISIONLESS_ES_NO_BY) {
     gyrokinetic->eqn.vol_term = vol_no_by_kernels[cv_index].kernels[poly_order];
+  } else if (collless_type == GKYL_GK_COLLISIONLESS_ES_DELTAF ||
+             collless_type == GKYL_GK_COLLISIONLESS_ES_DELTAF_LINEAR) {
+    gyrokinetic->eqn.vol_term = vol_deltaf_kernels[cv_index].kernels[poly_order];
   }
 
   gyrokinetic->surf[0] = surf_x_kernels[cv_index].kernels[poly_order];
@@ -128,6 +137,7 @@ gkyl_dg_gyrokinetic_cu_dev_new(
 
   gyrokinetic->charge = charge;
   gyrokinetic->mass = mass;
+  gyrokinetic->nonlin_fac = collless_type == GKYL_GK_COLLISIONLESS_ES_DELTAF ? 1.0 : 0.0;
 
   gyrokinetic->eqn.num_equations = 1;
 

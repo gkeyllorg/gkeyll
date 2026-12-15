@@ -130,6 +130,12 @@ struct gkyl_gyrokinetic_collisionless {
   // Assumes no advection/dependence on vpar/mu. Should return cdim values.
   evalf_t passive_speeds;
   void *passive_speeds_ctx; // Context for passive_speeds.
+  // Static background distribution F0 (for GKYL_GK_COLLISIONLESS_ES_DELTAF and
+  // GKYL_GK_COLLISIONLESS_ES_DELTAF_LINEAR), assumed to be an equilibrium in the absence
+  // of a potential. The species then evolves the perturbation df = f - F0. Other inputs
+  // (initial condition, fixed-function BCs, target of a static BGK source) are still given
+  // as full distributions, from which F0 is subtracted.
+  struct gkyl_gyrokinetic_projection background;
 };
 
 // Parameters for species collisions

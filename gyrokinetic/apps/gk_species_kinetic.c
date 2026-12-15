@@ -342,6 +342,53 @@ gk_species_kinetic_release_dynamic(const gkyl_gyrokinetic_app *app, const struct
 }
 
 static void
+gk_species_kinetic_fill_background_ghosts(struct gkyl_gyrokinetic_app *app, struct gk_species *gks)
+{
+  // Fill the conf-space ghost cells of the static background of a delta-f species,
+  // needed to compute the flux of the background due to the potential at domain
+  // boundaries. Periodic and twist-shift BCs are applied as to the distribution
+  // itself, and other boundaries are given the value of the background at the boundary.
+  struct gkyl_array *f0 = gks->collisionless.f0;
+  int cdim = app->cdim;
+
+  gkyl_comm_array_per_sync(
+    gks->comm, &gks->local, &gks->local_ext, gks->num_periodic_dir, gks->periodic_dirs, f0
+  );
+
+  long buff_sz = 1;
+  for (int d = 0; d < cdim; ++d) {
+    long vol = GKYL_MAX2(gks->local_lower_skin[d].volume, gks->local_upper_skin[d].volume);
+    buff_sz = buff_sz > vol ? buff_sz : vol;
+  }
+  struct gkyl_array *bc_buffer = mkarr(app->use_gpu, gks->basis.num_basis, buff_sz);
+
+  for (int d = 0; d < cdim; ++d) {
+    if (gks->bc_is_np[d]) {
+      enum gkyl_edge_loc edges[] = {GKYL_LOWER_EDGE, GKYL_UPPER_EDGE};
+      enum gkyl_gyrokinetic_bc_type bc_types[] = {gks->lower_bc[d].type, gks->upper_bc[d].type};
+      struct gkyl_bc_twistshift *bc_ts[] = {gks->bc_ts_lo, gks->bc_ts_up};
+      struct gkyl_range *skin[] = {&gks->local_lower_skin[d], &gks->local_upper_skin[d]};
+      struct gkyl_range *ghost[] = {&gks->local_lower_ghost[d], &gks->local_upper_ghost[d]};
+      for (int e = 0; e < 2; ++e) {
+        if (bc_types[e] == GKYL_BC_GK_SPECIES_TWISTSHIFT) {
+          gkyl_bc_twistshift_advance(bc_ts[e], f0, f0);
+        } else {
+          struct gkyl_bc_basic_gyrokinetic *bc_op = gkyl_bc_basic_gyrokinetic_new(
+            d, edges[e], GKYL_BC_GK_SPECIES_BOUNDARY_VALUE, gks->basis_on_dev, skin[e], ghost[e],
+            f0->ncomp, cdim, app->use_gpu
+          );
+          gkyl_bc_basic_gyrokinetic_advance(bc_op, bc_buffer, f0);
+          gkyl_bc_basic_gyrokinetic_release(bc_op);
+        }
+      }
+    }
+  }
+  gkyl_array_release(bc_buffer);
+
+  gkyl_comm_array_sync(gks->comm, &gks->local, &gks->local_ext, f0);
+}
+
+static void
 gk_species_kinetic_init_dynamic(
   struct gkyl_gk *gk_app_inp, struct gkyl_gyrokinetic_app *app, struct gk_species *gks
 )
@@ -502,6 +549,8 @@ gk_species_kinetic_init_dynamic(
         struct gk_proj gk_proj_bc_lo;
         gk_species_projection_init(app, gks, gks->lower_bc[d].projection, &gk_proj_bc_lo);
         gk_species_projection_calc(app, gks, &gk_proj_bc_lo, gks->f1, 0.0); // Temporarily use f1.
+        // Delta-f species need the perturbation in the ghost cell.
+        gk_species_collisionless_subtract_background(&gks->collisionless, gks->f1, &gks->local);
         // Fill ghost cell with the boundary value.
         struct gkyl_bc_basic_gyrokinetic *gfss_bc_op = gkyl_bc_basic_gyrokinetic_new(
           d, GKYL_LOWER_EDGE, GKYL_BC_GK_SPECIES_BOUNDARY_VALUE, gks->basis_on_dev,
@@ -577,6 +626,8 @@ gk_species_kinetic_init_dynamic(
         struct gk_proj gk_proj_bc_up;
         gk_species_projection_init(app, gks, gks->upper_bc[d].projection, &gk_proj_bc_up);
         gk_species_projection_calc(app, gks, &gk_proj_bc_up, gks->f1, 0.0); // Temporarily use f1.
+        // Delta-f species need the perturbation in the ghost cell.
+        gk_species_collisionless_subtract_background(&gks->collisionless, gks->f1, &gks->local);
         // Fill ghost cell with the boundary value.
         struct gkyl_bc_basic_gyrokinetic *gfss_bc_op = gkyl_bc_basic_gyrokinetic_new(
           d, GKYL_UPPER_EDGE, GKYL_BC_GK_SPECIES_BOUNDARY_VALUE, gks->basis_on_dev,
@@ -682,6 +733,11 @@ gk_species_kinetic_init_dynamic(
     gks->calc_integ_mom_dt_func = gk_species_calc_integ_mom_dt_enabled;
   } else {
     gks->calc_integ_mom_dt_func = gk_species_calc_integ_mom_dt_disabled;
+  }
+
+  if (gk_collisionless_type_is_deltaf(gks->collisionless.collisionless_id)) {
+    // Needs the BC objects created above.
+    gk_species_kinetic_fill_background_ghosts(app, gks);
   }
 }
 

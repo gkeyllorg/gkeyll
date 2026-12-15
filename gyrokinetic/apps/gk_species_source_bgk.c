@@ -538,6 +538,9 @@ gk_species_source_bgk_init(
         );
       }
 
+      // Delta-f species relax their perturbation towards feq minus their background.
+      gk_species_collisionless_subtract_background(&gks->collisionless, src->Jrate_df, &gks->local);
+
       // Multiply feq by the rate to get Jrate_df = nu*feq.
       gkyl_dg_mul_conf_phase_op_range(
         &app->basis, &gks->basis, src->Jrate_df, src->rate, src->Jrate_df, &app->local, &gks->local

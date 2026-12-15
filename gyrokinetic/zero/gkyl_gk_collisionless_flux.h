@@ -65,6 +65,36 @@ void gkyl_gk_collisionless_flux_surf(
 );
 
 /**
+ * Compute the surface expansion of the phase space flux for an updater created with a
+ * delta-f collisionless type. The distribution is split as f = f0 + df and the
+ * Hamiltonian as H = H0 + q*phi, so the phase space speed is alpha = alpha0 + alpha1
+ * (with alpha0 = {z, H0} and alpha1 = {z, q*phi}), and the flux computed is that of
+ *   alpha0*df + alpha1*f0 + nonlin_fac*alpha1*df,
+ * i.e. the full-f flux minus that of the background, alpha0*f0 (nonlin_fac=1), or
+ * its linearization about (f0, phi=0) (nonlin_fac=0).
+ *
+ * Note: Each cell stores the surface expansion on the *lower* edge of the cell.
+ *
+ * @param up Updater for computing the surface flux.
+ * @param conf_range Configuration space range (should only be local range because geometry only defined on local range).
+ * @param phase_range Phase space range.
+ * @param conf_ext_range Extended configuration space range (so we obtain geo quantities at all the needed surfaces).
+ * @param phase_ext_range Extended Phase space range (so we obtain the flux at all the needed surfaces).
+ * @param phi Electrostatic potential.
+ * @param f0 Background distribution function (with conf-space ghost cells filled).
+ * @param fin Perturbed distribution function.
+ * @param flux_surf Output surface expansion in a cell on the *lower* edge in each direction.
+ * @param cflrate Output CFL rate.
+ */
+void gkyl_gk_collisionless_flux_surf_deltaf(
+  struct gkyl_gk_collisionless_flux *up, const struct gkyl_range *conf_range,
+  const struct gkyl_range *phase_range, const struct gkyl_range *conf_ext_range,
+  const struct gkyl_range *phase_ext_range, const struct gkyl_array *phi,
+  const struct gkyl_array *f0, const struct gkyl_array *fin, struct gkyl_array *flux_surf,
+  struct gkyl_array *cflrate
+);
+
+/**
  * Delete pointer to updater to compute gyrokinetic variables.
  *
  * @param up Updater to delete.

@@ -15,6 +15,8 @@ struct gkyl_dg_gyrokinetic_auxfields {
   const struct gkyl_array *phi; // Pointer to electrostatic potential.
   const struct gkyl_array *apar; // Pointer to A_\parallel.
   const struct gkyl_array *apardot; // Pointer to d(A_parallel)/dt.
+  // Pointer to the background distribution (only used by, and required for, delta-f types).
+  const struct gkyl_array *f0;
 };
 
 /**

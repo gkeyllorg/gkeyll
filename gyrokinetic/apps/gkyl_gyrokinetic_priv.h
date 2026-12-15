@@ -360,10 +360,18 @@ struct gk_collisionless {
       struct gkyl_gk_collisionless_passive_flux *passive_surf_flux_op; // Passive flux updater.
       gkyl_dg_updater_gyrokinetic_passive *passive_slvr; // Passive collisionless solver.
 
+      // Static background distribution, with conf-space ghost cells filled (only for the
+      // delta-f types, which evolve the perturbation around it).
+      struct gkyl_array *f0;
+
       // Methods chosen at runtime.
       void (*flux_func)(
         gkyl_gyrokinetic_app *app, struct gk_species *species, struct gk_collisionless *gkcls,
         const struct gkyl_array *fin
+      );
+      void (*subtract_background_func)(
+        const struct gk_collisionless *gkcls, struct gkyl_array *fin,
+        const struct gkyl_range *phase_rng
       );
     };
     // Neutral (Vlasov) species ............................................ //
@@ -2894,6 +2902,31 @@ void gk_species_collisionless_flux(
 void gk_species_collisionless_rhs(
   gkyl_gyrokinetic_app *app, struct gk_species *gks, struct gk_collisionless *gkcls,
   const struct gkyl_array *fin, struct gkyl_array *rhs
+);
+
+/**
+ * Whether a type of collisionless terms evolves the perturbation around a static
+ * background (delta-f) rather than the full distribution.
+ *
+ * @param type Type of collisionless terms.
+ * @return True for delta-f types.
+ */
+static inline bool
+gk_collisionless_type_is_deltaf(enum gkyl_gk_collisionless_type type)
+{
+  return type == GKYL_GK_COLLISIONLESS_ES_DELTAF || type == GKYL_GK_COLLISIONLESS_ES_DELTAF_LINEAR;
+}
+
+/**
+ * Subtract the static background distribution of a delta-f species from a (full)
+ * distribution, turning it into a perturbation. It does nothing for other species.
+ *
+ * @param gkcls Species collisionless object.
+ * @param fin Distribution function to subtract the background from.
+ * @param phase_rng Phase-space range to operate in.
+ */
+void gk_species_collisionless_subtract_background(
+  const struct gk_collisionless *gkcls, struct gkyl_array *fin, const struct gkyl_range *phase_rng
 );
 
 /**

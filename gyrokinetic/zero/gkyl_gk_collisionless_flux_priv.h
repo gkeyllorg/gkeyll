@@ -24,6 +24,23 @@ typedef double (*gk_collisionless_flux_surfvpar_t)(
   const double *phi, const double *JfL, const double *JfR, double *GKYL_RESTRICT flux_surf
 );
 
+// Kernels that evolve the perturbation around a static background (delta-f).
+typedef double (*gk_collisionless_flux_deltaf_surf_t)(
+  const double *w, const double *dxv, const double *vmap, const double *vmapSq, const double q_,
+  const double m_, const struct gkyl_dg_surf_geom *dgs, const struct gkyl_gk_dg_surf_geom *gkdgs,
+  const double *bmag, const double *jacobgeo_rat_surfL, const double *jacobgeo_rat_surfR,
+  const double *phi, const double nonlin_fac, const double *Jf0L, const double *Jf0R,
+  const double *JfL, const double *JfR, double *GKYL_RESTRICT flux_surf
+);
+
+typedef double (*gk_collisionless_flux_deltaf_surfvpar_t)(
+  const double *w, const double *dxv, const double *vmap_prime_l, const double *vmap_prime_r,
+  const double *vmap, const double *vmapSq, const double q_, const double m_,
+  const struct gkyl_dg_vol_geom *dgv, const struct gkyl_gk_dg_vol_geom *gkdgv, const double *bmag,
+  const double *phi, const double nonlin_fac, const double *Jf0L, const double *Jf0R,
+  const double *JfL, const double *JfR, double *GKYL_RESTRICT flux_surf
+);
+
 // The cv_index[cd].vdim[vd] is used to index the various list of
 // kernels below.
 GKYL_CU_D static struct {
@@ -42,6 +59,12 @@ typedef struct {
 typedef struct {
   gk_collisionless_flux_surfvpar_t kernels[3];
 } gkyl_gk_collisionless_flux_surfvpar_kern_list;
+typedef struct {
+  gk_collisionless_flux_deltaf_surf_t kernels[3];
+} gkyl_gk_collisionless_flux_deltaf_surf_kern_list;
+typedef struct {
+  gk_collisionless_flux_deltaf_surfvpar_t kernels[3];
+} gkyl_gk_collisionless_flux_deltaf_surfvpar_kern_list;
 
 struct gkyl_gk_collisionless_flux {
   struct gkyl_rect_grid phase_grid; // Phase space grid for cell spacing and cell center
@@ -56,6 +79,11 @@ struct gkyl_gk_collisionless_flux {
   // at upper configuration space edge
   gk_collisionless_flux_surfvpar_t
     flux_surfvpar[1]; // kernel for computing surface expansion of phase space flux alpha
+  // Kernels for delta-f types, at lower cell surfaces and at the upper conf-space edge.
+  gk_collisionless_flux_deltaf_surf_t deltaf_flux_surf[GKYL_MAX_CDIM];
+  gk_collisionless_flux_deltaf_surf_t deltaf_flux_surf_edge_up[GKYL_MAX_CDIM];
+  gk_collisionless_flux_deltaf_surfvpar_t deltaf_flux_surfvpar[1];
+  double nonlin_fac; // Delta-f types: =1 to include the nonlinear term, =0 otherwise.
   double charge, mass;
   const struct gk_geometry *gk_geom; // Pointer to geometry struct.
   const struct gkyl_dg_geom *dg_geom; // Pointer to vol dg geometry struct.
@@ -314,6 +342,72 @@ GKYL_CU_D static const gkyl_gk_collisionless_flux_surf_kern_list
     {NULL, gk_collisionless_flux_no_by_multib_boundary_edge_surfz_3x2v_ser_p1, NULL} // 3
 };
 
+//
+// Serendipity surface kernels evolving the perturbation around a static background (delta-f).
+//
+// Delta-f gyrokinetic phase space flux surface expansions in x (Serendipity kernels)
+GKYL_CU_D static const gkyl_gk_collisionless_flux_deltaf_surf_kern_list
+  ser_gk_collisionless_flux_deltaf_surfx_kernels[] = {
+    {NULL, gk_collisionless_flux_deltaf_surfx_1x1v_ser_p1, NULL}, // 0
+    {NULL, gk_collisionless_flux_deltaf_surfx_1x2v_ser_p1, NULL}, // 1
+    {NULL, gk_collisionless_flux_deltaf_surfx_2x2v_ser_p1, NULL}, // 2
+    {NULL, gk_collisionless_flux_deltaf_surfx_3x2v_ser_p1, NULL} // 3
+};
+
+// Delta-f gyrokinetic phase space flux surface expansions in y (Serendipity kernels)
+GKYL_CU_D static const gkyl_gk_collisionless_flux_deltaf_surf_kern_list
+  ser_gk_collisionless_flux_deltaf_surfy_kernels[] = {
+    {NULL, NULL, NULL}, // 0
+    {NULL, NULL, NULL}, // 1
+    {NULL, gk_collisionless_flux_deltaf_surfy_2x2v_ser_p1, NULL}, // 2
+    {NULL, gk_collisionless_flux_deltaf_surfy_3x2v_ser_p1, NULL} // 3
+};
+
+// Delta-f gyrokinetic phase space flux surface expansions in z (Serendipity kernels)
+GKYL_CU_D static const gkyl_gk_collisionless_flux_deltaf_surf_kern_list
+  ser_gk_collisionless_flux_deltaf_surfz_kernels[] = {
+    {NULL, NULL, NULL}, // 0
+    {NULL, NULL, NULL}, // 1
+    {NULL, NULL, NULL}, // 2
+    {NULL, gk_collisionless_flux_deltaf_surfz_3x2v_ser_p1, NULL} // 3
+};
+
+// Delta-f gyrokinetic phase space flux edge surface expansions in x (Serendipity kernels)
+GKYL_CU_D static const gkyl_gk_collisionless_flux_deltaf_surf_kern_list
+  ser_gk_collisionless_flux_deltaf_edge_surfx_kernels[] = {
+    {NULL, gk_collisionless_flux_deltaf_edge_surfx_1x1v_ser_p1, NULL}, // 0
+    {NULL, gk_collisionless_flux_deltaf_edge_surfx_1x2v_ser_p1, NULL}, // 1
+    {NULL, gk_collisionless_flux_deltaf_edge_surfx_2x2v_ser_p1, NULL}, // 2
+    {NULL, gk_collisionless_flux_deltaf_edge_surfx_3x2v_ser_p1, NULL} // 3
+};
+
+// Delta-f gyrokinetic phase space flux edge surface expansions in y (Serendipity kernels)
+GKYL_CU_D static const gkyl_gk_collisionless_flux_deltaf_surf_kern_list
+  ser_gk_collisionless_flux_deltaf_edge_surfy_kernels[] = {
+    {NULL, NULL, NULL}, // 0
+    {NULL, NULL, NULL}, // 1
+    {NULL, gk_collisionless_flux_deltaf_edge_surfy_2x2v_ser_p1, NULL}, // 2
+    {NULL, gk_collisionless_flux_deltaf_edge_surfy_3x2v_ser_p1, NULL} // 3
+};
+
+// Delta-f gyrokinetic phase space flux edge surface expansions in z (Serendipity kernels)
+GKYL_CU_D static const gkyl_gk_collisionless_flux_deltaf_surf_kern_list
+  ser_gk_collisionless_flux_deltaf_edge_surfz_kernels[] = {
+    {NULL, NULL, NULL}, // 0
+    {NULL, NULL, NULL}, // 1
+    {NULL, NULL, NULL}, // 2
+    {NULL, gk_collisionless_flux_deltaf_edge_surfz_3x2v_ser_p1, NULL} // 3
+};
+
+// Delta-f gyrokinetic phase space flux surface expansions in vpar (Serendipity kernels)
+GKYL_CU_D static const gkyl_gk_collisionless_flux_deltaf_surfvpar_kern_list
+  ser_gk_collisionless_flux_deltaf_surfvpar_kernels[] = {
+    {NULL, gk_collisionless_flux_deltaf_surfvpar_1x1v_ser_p1, NULL}, // 0
+    {NULL, gk_collisionless_flux_deltaf_surfvpar_1x2v_ser_p1, NULL}, // 1
+    {NULL, gk_collisionless_flux_deltaf_surfvpar_2x2v_ser_p1, NULL}, // 2
+    {NULL, gk_collisionless_flux_deltaf_surfvpar_3x2v_ser_p1, NULL} // 3
+};
+
 GKYL_CU_D static gk_collisionless_flux_surf_t
 choose_gk_collisionless_flux_surf_conf_kern(
   int dir, int cdim, int vdim, int poly_order, enum gkyl_gyrokinetic_bc_type bc
@@ -463,6 +557,47 @@ choose_gk_collisionless_flux_no_by_surf_vpar_kern(int cdim, int vdim, int poly_o
     .kernels[poly_order];
 }
 
+GKYL_CU_D static gk_collisionless_flux_deltaf_surf_t
+choose_gk_collisionless_flux_deltaf_surf_conf_kern(int dir, int cdim, int vdim, int poly_order)
+{
+  if (dir == 0) {
+    return ser_gk_collisionless_flux_deltaf_surfx_kernels[cv_index[cdim].vdim[vdim]]
+      .kernels[poly_order];
+  } else if (dir == 1) {
+    return ser_gk_collisionless_flux_deltaf_surfy_kernels[cv_index[cdim].vdim[vdim]]
+      .kernels[poly_order];
+  } else if (dir == 2) {
+    return ser_gk_collisionless_flux_deltaf_surfz_kernels[cv_index[cdim].vdim[vdim]]
+      .kernels[poly_order];
+  } else {
+    return NULL;
+  }
+}
+
+GKYL_CU_D static gk_collisionless_flux_deltaf_surf_t
+choose_gk_collisionless_flux_deltaf_edge_surf_conf_kern(int dir, int cdim, int vdim, int poly_order)
+{
+  if (dir == 0) {
+    return ser_gk_collisionless_flux_deltaf_edge_surfx_kernels[cv_index[cdim].vdim[vdim]]
+      .kernels[poly_order];
+  } else if (dir == 1) {
+    return ser_gk_collisionless_flux_deltaf_edge_surfy_kernels[cv_index[cdim].vdim[vdim]]
+      .kernels[poly_order];
+  } else if (dir == 2) {
+    return ser_gk_collisionless_flux_deltaf_edge_surfz_kernels[cv_index[cdim].vdim[vdim]]
+      .kernels[poly_order];
+  } else {
+    return NULL;
+  }
+}
+
+GKYL_CU_D static gk_collisionless_flux_deltaf_surfvpar_t
+choose_gk_collisionless_flux_deltaf_surf_vpar_kern(int cdim, int vdim, int poly_order)
+{
+  return ser_gk_collisionless_flux_deltaf_surfvpar_kernels[cv_index[cdim].vdim[vdim]]
+    .kernels[poly_order];
+}
+
 #ifdef GKYL_HAVE_CUDA
 /**
  * Create new updater to compute gyrokinetic variables on
@@ -484,5 +619,17 @@ void gkyl_gk_collisionless_flux_surf_cu(
   const struct gkyl_range *phase_range, const struct gkyl_range *conf_ext_range,
   const struct gkyl_range *phase_ext_range, const struct gkyl_array *phi,
   const struct gkyl_array *fin, struct gkyl_array *flux_surf, struct gkyl_array *cflrate
+);
+
+/**
+ * Host-side wrapper for computing the delta-f surface flux on device. See
+ * gkyl_gk_collisionless_flux_surf_deltaf for documentation.
+ */
+void gkyl_gk_collisionless_flux_surf_deltaf_cu(
+  struct gkyl_gk_collisionless_flux *up, const struct gkyl_range *conf_range,
+  const struct gkyl_range *phase_range, const struct gkyl_range *conf_ext_range,
+  const struct gkyl_range *phase_ext_range, const struct gkyl_array *phi,
+  const struct gkyl_array *f0, const struct gkyl_array *fin, struct gkyl_array *flux_surf,
+  struct gkyl_array *cflrate
 );
 #endif

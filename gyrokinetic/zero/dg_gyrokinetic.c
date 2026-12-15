@@ -44,6 +44,7 @@ gkyl_gyrokinetic_set_auxfields(
   gyrokinetic->auxfields.phi = auxin.phi;
   gyrokinetic->auxfields.apar = auxin.apar;
   gyrokinetic->auxfields.apardot = auxin.apardot;
+  gyrokinetic->auxfields.f0 = auxin.f0;
 }
 
 struct gkyl_dg_eqn *
@@ -78,7 +79,7 @@ gkyl_dg_gyrokinetic_new(
   gyrokinetic->eqn.boundary_surf_term = boundary_surf;
   gyrokinetic->eqn.boundary_diag_term = boundary_diag;
 
-  const gkyl_dg_gyrokinetic_vol_kern_list *vol_kernels, *vol_no_by_kernels;
+  const gkyl_dg_gyrokinetic_vol_kern_list *vol_kernels, *vol_no_by_kernels, *vol_deltaf_kernels;
   const gkyl_dg_gyrokinetic_surf_kern_list *surf_x_kernels;
   const gkyl_dg_gyrokinetic_surf_kern_list *surf_y_kernels;
   const gkyl_dg_gyrokinetic_surf_kern_list *surf_z_kernels;
@@ -101,6 +102,7 @@ gkyl_dg_gyrokinetic_new(
       boundary_surf_vpar_kernels = ser_boundary_surf_vpar_kernels;
 
       vol_no_by_kernels = ser_no_by_vol_kernels;
+      vol_deltaf_kernels = ser_deltaf_vol_kernels;
       break;
 
     default:
@@ -112,7 +114,12 @@ gkyl_dg_gyrokinetic_new(
     gyrokinetic->eqn.vol_term = CK(vol_kernels, cdim, vdim, poly_order);
   } else if (collless_type == GKYL_GK_COLLISIONLESS_ES_NO_BY) {
     gyrokinetic->eqn.vol_term = CK(vol_no_by_kernels, cdim, vdim, poly_order);
+  } else if (collless_type == GKYL_GK_COLLISIONLESS_ES_DELTAF ||
+             collless_type == GKYL_GK_COLLISIONLESS_ES_DELTAF_LINEAR) {
+    gyrokinetic->eqn.vol_term = CK(vol_deltaf_kernels, cdim, vdim, poly_order);
+    assert(gyrokinetic->eqn.vol_term);
   }
+  gyrokinetic->nonlin_fac = collless_type == GKYL_GK_COLLISIONLESS_ES_DELTAF ? 1.0 : 0.0;
 
   gyrokinetic->surf[0] = CK(surf_x_kernels, cdim, vdim, poly_order);
   if (cdim > 1) {
@@ -149,6 +156,7 @@ gkyl_dg_gyrokinetic_new(
   gyrokinetic->auxfields.phi = 0;
   gyrokinetic->auxfields.apar = 0;
   gyrokinetic->auxfields.apardot = 0;
+  gyrokinetic->auxfields.f0 = 0;
 
   gyrokinetic->eqn.flags = 0;
   GKYL_CLEAR_CU_ALLOC(gyrokinetic->eqn.flags);
