@@ -2,6 +2,7 @@
 
 #include <math.h>
 #include <stdlib.h>
+#include <string.h>
 
 #include <gkyl_alloc.h>
 #include <gkyl_array.h>
@@ -17,6 +18,7 @@
 #include <gkyl_dg_maxwell_divide_map_jac.h>
 #include <gkyl_dg_maxwell_priv.h>
 #include <gkyl_dg_metric_records.h>
+#include <gkyl_gr_metric_point.h>
 #include <gkyl_hyper_dg.h>
 #include <gkyl_range.h>
 #include <gkyl_rect_decomp.h>
@@ -1810,62 +1812,30 @@ gr_store_geom(struct gkyl_array *const *geo, long loc, int num_nodes, const stru
   }
 }
 
-// Frames of the faces of direction dir at their nodes, from the geometry of the nodes, with the
-// records (one cell; the same geometry on the faces of every direction).
+// Frames of a face normal to direction dir at its nodes: those of the metric of each node and the
+// triple of the directions dir, dir + 1 and dir + 2 (cyclic).
 static void
 gr_face_frames(
-  int cdim, int poly_order, int bidx, int dir, int num_nodes, const struct gr_node_geom *geo,
-  struct gkyl_gr_face_frame *frames
+  int dir, int num_nodes, const struct gr_node_geom *geo, struct gkyl_gr_face_frame *frames
 )
 {
-  double lower[3] = {0.0}, upper[3] = {1.0, 1.0, 1.0};
-  int cells[3] = {1, 1, 1}, idx_lo[3] = {0}, idx_up[3] = {0};
-  struct gkyl_rect_grid grid;
-  gkyl_rect_grid_init(&grid, cdim, lower, upper, cells);
-  struct gkyl_range range;
-  gkyl_range_init(&range, cdim, idx_lo, idx_up);
-  struct gkyl_basis basis;
-  make_basis(&basis, bidx, cdim, poly_order);
-  int num_vol_nodes = num_nodes * (poly_order + 1);
-
-  const int ncomp[5] = {1, 3, 6, 6, 1};
-  struct gkyl_array *surf[5], *vol[5];
-  struct gkyl_surf_and_vol_node_arrays nodes[5];
-  for (int k = 0; k < 5; ++k) {
-    surf[k] = gkyl_array_new(GKYL_DOUBLE, ncomp[k] * num_nodes, 1);
-    vol[k] = gkyl_array_new(GKYL_DOUBLE, ncomp[k] * num_vol_nodes, 1);
-    gkyl_array_clear(vol[k], 0.0);
-    nodes[k] = (struct gkyl_surf_and_vol_node_arrays){0};
-    nodes[k].nodal_arr_surf_x_host = nodes[k].nodal_arr_surf_y_host =
-      nodes[k].nodal_arr_surf_z_host = surf[k];
-    nodes[k].nodal_arr_vol_host = vol[k];
-  }
-  gr_store_geom(surf, 0, num_nodes, geo);
-  struct gkyl_dg_metric_records *records =
-    gkyl_dg_metric_records_new(&(struct gkyl_dg_metric_records_inp){
-      .grid = &grid,
-      .conf_basis = &basis,
-      .range = &range,
-      .lapse = &nodes[0],
-      .shift = &nodes[1],
-      .h_ij = &nodes[2],
-      .h_ij_inv = &nodes[3],
-      .det_h = &nodes[4],
-      .use_gpu = false,
-    });
-  TEST_CHECK(records->stride == 1);
-  const struct gkyl_gr_face_frame *all = gkyl_array_cfetch(records->face, 0);
+  const int comp[6][2] = {{0, 0}, {0, 1}, {0, 2}, {1, 1}, {1, 2}, {2, 2}};
+  double norm[3] = {0.0}, tau1[3] = {0.0}, tau2[3] = {0.0};
+  norm[dir] = tau1[(dir + 1) % 3] = tau2[(dir + 2) % 3] = 1.0;
   for (int n = 0; n < num_nodes; ++n) {
-    frames[n] = all[dir * records->num_face_rec + n];
-  }
-  gkyl_dg_metric_records_release(records);
-  for (int k = 0; k < 5; ++k) {
-    gkyl_array_release(vol[k]);
-    gkyl_array_release(surf[k]);
+    struct gkyl_gr_metric_point mp = {.lapse = geo->lapse[n]};
+    for (int i = 0; i < 3; ++i) {
+      mp.shift[i] = geo->shift[i * num_nodes + n];
+    }
+    for (int c = 0; c < 6; ++c) {
+      int i = comp[c][0], j = comp[c][1];
+      mp.metric[i][j] = mp.metric[j][i] = geo->h_ij[c * num_nodes + n];
+    }
+    gkyl_gr_metric_point_face_frame(&mp, norm, tau1, tau2, &frames[n]);
   }
 }
 
-// The Lax flux in the frame of each face (the face kernels of the updater with the records of a
+// The Lax flux in the frame of each face (the face kernels of the updater with the frames of a
 // metric) is the Lax flux of the coordinate fluxes and speeds at the nodes (the coordinate kernels
 // of the theta poles off a pole: dg_gr_maxwell_alpha_quad with theta_pole = 0, and
 // gr_maxwell_pole_flux, which then takes the fields themselves in place of the fields without the
@@ -1915,7 +1885,7 @@ test_dg_maxwell_gr_lax_equals_coord(void)
             struct gr_node_geom geo;
             gr_random_geom(&geo, num_nodes);
             struct gkyl_gr_face_frame frames[GR_MAX_NODES];
-            gr_face_frames(cdim, poly_order, bidx, dir, num_nodes, &geo, frames);
+            gr_face_frames(dir, num_nodes, &geo, frames);
 
             double flux_l[8 * GR_MAX_NODES] = {0.0}, flux_r[8 * GR_MAX_NODES] = {0.0};
             double alpha_quad[GR_MAX_NODES] = {0.0};
@@ -2005,7 +1975,7 @@ test_dg_maxwell_gr_roe_conformal(void)
         }
       }
       struct gkyl_gr_face_frame frames[GR_MAX_NODES];
-      gr_face_frames(cdim, poly_order, 0, dir, num_nodes, &geo, frames);
+      gr_face_frames(dir, num_nodes, &geo, frames);
 
       for (int n = 0; n < num_nodes; ++n) {
         double ql[8], qr[8], dq[8];
@@ -2059,13 +2029,38 @@ test_dg_maxwell_gr_roe_conformal(void)
   }
 }
 
-// Lapse at node n of the face that the cell idx owns (its lower face) in either direction. Its
-// irregular pattern puts the larger lapse of a cell on its lower face in some cells and on its
-// upper face in others, in the last cells of each direction too.
+// Lapse between 1.1 and 2.3 whose irregular pattern puts the larger lapse of a cell on its lower
+// face in some cells and on its upper face in others, in the last cells of each direction too.
 static double
-gr_cfl_lapse(const int *idx, int n)
+gr_cfl_lapse(const double *x)
 {
-  return 1.0 + 0.5 * ((7 * idx[0] * idx[0] + 3 * idx[1] + idx[0] * idx[1]) % 5) + 0.1 * n;
+  return 1.7 + 0.6 * sin(17.3 * x[0] + 5.1 * x[1] + 0.4) * cos(11.0 * x[1] - 3.0 * x[0]);
+}
+
+// Flat metric with this lapse and no shift (the members of a struct gkyl_gr_metric_point).
+static void
+gr_cfl_metric(double t, const double *x, double *fout, void *ctx)
+{
+  struct gkyl_gr_metric_point mp = {
+    .lapse = gr_cfl_lapse(x),
+    .metric = {{1.0, 0.0, 0.0}, {0.0, 1.0, 0.0}, {0.0, 0.0, 1.0}},
+  };
+  memcpy(fout, &mp, sizeof(mp));
+}
+
+// Largest lapse at the two Gauss-Legendre nodes of the lower face of a cell in direction dir (2D).
+static double
+gr_cfl_face_lapse(const struct gkyl_rect_grid *grid, const int *idx, int dir)
+{
+  double xc[2], lapse = 0.0;
+  gkyl_rect_grid_cell_center(grid, idx, xc);
+  for (int n = 0; n < 2; ++n) {
+    double x[2];
+    x[dir] = xc[dir] - 0.5 * grid->dx[dir];
+    x[1 - dir] = xc[1 - dir] + (2 * n - 1) * 0.5 * grid->dx[1 - dir] / sqrt(3.0);
+    lapse = fmax(lapse, gr_cfl_lapse(x));
+  }
+  return lapse;
 }
 
 // The CFL rate of a cell is the sum over the directions of the larger of the rates of its two
@@ -2084,53 +2079,12 @@ test_dg_maxwell_gr_cfl_face_max(void)
   struct gkyl_basis basis;
   gkyl_cart_modal_serendip(&basis, cdim, poly_order);
 
-  // Lapse, shift, metric, inverse metric and sqrt(det) at the surface nodes of each direction
-  // (geo[dir]) and at the volume nodes (geo[cdim]).
-  const int ncomp[5] = {1, 3, 6, 6, 1};
-  int num_vol_nodes = num_nodes * num_nodes;
-  struct gkyl_array *geo[3][5];
-  struct gkyl_surf_and_vol_node_arrays nodes[5] = {{0}};
-  for (int k = 0; k < 5; ++k) {
-    for (int dir = 0; dir < cdim + 1; ++dir) {
-      int nn = dir < cdim ? num_nodes : num_vol_nodes;
-      geo[dir][k] = gkyl_array_new(GKYL_DOUBLE, ncomp[k] * nn, local_ext.volume);
-      gkyl_array_clear(geo[dir][k], 0.0);
-    }
-    nodes[k].nodal_arr_surf_x = nodes[k].nodal_arr_surf_x_host = geo[0][k];
-    nodes[k].nodal_arr_surf_y = nodes[k].nodal_arr_surf_y_host = geo[1][k];
-    nodes[k].nodal_arr_vol = nodes[k].nodal_arr_vol_host = geo[cdim][k];
-  }
-  struct gkyl_range_iter iter;
-  gkyl_range_iter_init(&iter, &local_ext);
-  while (gkyl_range_iter_next(&iter)) {
-    long loc = gkyl_range_idx(&local_ext, iter.idx);
-    for (int dir = 0; dir < cdim + 1; ++dir) {
-      int nn = dir < cdim ? num_nodes : num_vol_nodes;
-      double *lapse = gkyl_array_fetch(geo[dir][0], loc);
-      double *h_ij = gkyl_array_fetch(geo[dir][2], loc);
-      double *h_ij_inv = gkyl_array_fetch(geo[dir][3], loc);
-      double *det_h = gkyl_array_fetch(geo[dir][4], loc);
-      for (int n = 0; n < nn; ++n) {
-        lapse[n] = dir < cdim ? gr_cfl_lapse(iter.idx, n) : 1.0;
-        // Components xx, yy, zz of the layout [xx, xy, xz, yy, yz, zz].
-        const int diag[3] = {0, 3, 5};
-        for (int d = 0; d < 3; ++d) {
-          h_ij[diag[d] * nn + n] = h_ij_inv[diag[d] * nn + n] = 1.0;
-        }
-        det_h[n] = 1.0;
-      }
-    }
-  }
   struct gkyl_dg_metric_records *records =
     gkyl_dg_metric_records_new(&(struct gkyl_dg_metric_records_inp){
       .grid = &grid,
       .conf_basis = &basis,
       .range = &local_ext,
-      .lapse = &nodes[0],
-      .shift = &nodes[1],
-      .h_ij = &nodes[2],
-      .h_ij_inv = &nodes[3],
-      .det_h = &nodes[4],
+      .metric_func = gr_cfl_metric,
     });
 
   struct gkyl_array *em = gkyl_array_new(GKYL_DOUBLE, 8 * basis.num_basis, local_ext.volume);
@@ -2165,14 +2119,15 @@ test_dg_maxwell_gr_cfl_face_max(void)
 
     // Last cells of a direction whose larger rate is on the lower or on the upper face.
     int last_lower = 0, last_upper = 0;
+    struct gkyl_range_iter iter;
     gkyl_range_iter_init(&iter, &local);
     while (gkyl_range_iter_next(&iter)) {
       double expected = 0.0;
       for (int dir = 0; dir < cdim; ++dir) {
         int face_up[2] = {iter.idx[0], iter.idx[1]};
         face_up[dir] += 1;
-        double lapse_lo = gr_cfl_lapse(iter.idx, num_nodes - 1);
-        double lapse_up = gr_cfl_lapse(face_up, num_nodes - 1);
+        double lapse_lo = gr_cfl_face_lapse(&grid, iter.idx, dir);
+        double lapse_up = gr_cfl_face_lapse(&grid, face_up, dir);
         expected += (2 * poly_order + 1) * fmax(lapse_lo, lapse_up) / grid.dx[dir];
         if (iter.idx[dir] == local.upper[dir]) {
           last_lower += lapse_lo > lapse_up;
@@ -2193,11 +2148,6 @@ test_dg_maxwell_gr_cfl_face_max(void)
   gkyl_array_release(jacob);
   gkyl_array_release(em);
   gkyl_dg_metric_records_release(records);
-  for (int k = 0; k < 5; ++k) {
-    for (int dir = 0; dir < cdim + 1; ++dir) {
-      gkyl_array_release(geo[dir][k]);
-    }
-  }
 }
 
 // A theta-pole face (both edges of the theta direction, the second one) takes the Lax flux of the
@@ -2207,6 +2157,7 @@ test_dg_maxwell_gr_cfl_face_max(void)
 // that owns it: the boundary cell on the lower edge, the ghost cell beyond it on the upper edge)
 // and the position-map Jacobian of the boundary cell on both sides. Every cell has its own
 // geometry and Jacobian, and the ghost cells of the fields hold large values that must not enter.
+// The records of the other faces, not read here, are those of flat space.
 static void
 test_dg_maxwell_gr_theta_pole(int bidx, int poly_order, bool use_gpu)
 {
@@ -2254,11 +2205,6 @@ test_dg_maxwell_gr_theta_pole(int bidx, int poly_order, bool use_gpu)
       .grid = &grid,
       .conf_basis = &basis,
       .range = &local_ext,
-      .lapse = &nodes[0],
-      .shift = &nodes[1],
-      .h_ij = &nodes[2],
-      .h_ij_inv = &nodes[3],
-      .det_h = &nodes[4],
       .use_gpu = use_gpu,
     });
 

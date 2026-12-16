@@ -370,16 +370,17 @@ dg_geom_surf_eta(const struct gkyl_dg_geom *dgg, int d, long q, double *eta)
 // and e_0 on the faces normal to directions 0, 1 and 2.
 static const int dg_geom_tau1_dir[3][3] = {{1}, {1, 0}, {1, 2, 0}};
 
-// Frame of a surface node, as gkyl_wave_geom makes the frame of a face: from J e^d at the node
-// (jac_dual) and the tangent e_k of dg_geom_tau1_dir (tang), the normal J e^d / |J e^d|, tau1 the
-// tangent projected on the face and normalized, tau2 = norm x tau1, and the area element |J e^d|.
-static void
-dg_geom_face_frame(struct gkyl_vec3 jac_dual, struct gkyl_vec3 tang, struct gkyl_dg_surf_geom *sg)
+void
+gkyl_dg_geom_surf_frame(
+  int ndim, int d, struct gkyl_vec3 jac_dual, const struct gkyl_vec3 tang[3],
+  struct gkyl_dg_surf_geom *sg
+)
 {
+  struct gkyl_vec3 tang_k = tang[dg_geom_tau1_dir[ndim - 1][d]];
   double area = gkyl_vec3_len(jac_dual);
   struct gkyl_vec3 norm = gkyl_vec3_scale(1.0 / area, jac_dual);
-  double tang_n = gkyl_vec3_dot(tang, norm);
-  struct gkyl_vec3 tau1 = gkyl_vec3_norm(gkyl_vec3_sub(tang, gkyl_vec3_scale(tang_n, norm)));
+  double tang_n = gkyl_vec3_dot(tang_k, norm);
+  struct gkyl_vec3 tau1 = gkyl_vec3_norm(gkyl_vec3_sub(tang_k, gkyl_vec3_scale(tang_n, norm)));
   sg->area_elem = area;
   sg->norm = norm;
   sg->tau1 = tau1;
@@ -460,7 +461,7 @@ dg_geom_populate(struct gkyl_dg_geom *dgg, const struct gkyl_dg_geom_inp *inp)
         dg_geom_tangents(ndim, dx, &corner_range, cvd, eta, &sg[q].x, tang);
         struct gkyl_vec3 jac_dual =
           dg_geom_metric(ndim, &curl_range, curl_ords, dx, curl_pot, tang, eta, d);
-        dg_geom_face_frame(jac_dual, tang[dg_geom_tau1_dir[ndim - 1][d]], &sg[q]);
+        gkyl_dg_geom_surf_frame(ndim, d, jac_dual, tang, &sg[q]);
       }
     }
   }

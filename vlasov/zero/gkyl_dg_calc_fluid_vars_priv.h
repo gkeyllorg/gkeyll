@@ -89,11 +89,11 @@ struct gkyl_dg_calc_fluid_vars {
   const struct gkyl_array *vol_map;
   struct gkyl_array *phys;
   // The frames of the faces and the metric at the volume nodes (borrowed from the records;
-  // device pointers on the device copy), and the frames per direction in an element of the
-  // frames, for the positivity limiter of a chart.
+  // device pointers on the device copy), and the surface nodes of a face, for the positivity
+  // limiter of a chart.
   const struct gkyl_array *face_frame;
   const struct gkyl_array *metric_vol;
-  int num_face_rec;
+  int num_surf_nodes;
   // Edges of the range that lie on an axis of the chart ([dir] lower, [dir + cdim] upper).
   bool axis[2 * GKYL_MAX_CDIM];
   // Direction whose dual vector gives the first tangent of the frame of the center of a cell of
@@ -114,7 +114,7 @@ fluid_vars_chart_positivity_cell(
   double eps, struct gkyl_array *fluid
 )
 {
-  int cdim = conf_range->ndim, num_face_rec = up->num_face_rec;
+  int cdim = conf_range->ndim, num_surf_nodes = up->num_surf_nodes;
   long loc = gkyl_range_idx(conf_range, idx);
   const struct gkyl_gr_face_frame *frame_lo[GKYL_MAX_CDIM], *frame_up[GKYL_MAX_CDIM];
   const struct gkyl_gr_face_frame *frame_c =
@@ -137,8 +137,8 @@ fluid_vars_chart_positivity_cell(
     );
     bool is_axis_lo = up->axis[d] && idx[d] == conf_range->lower[d];
     bool is_axis_up = up->axis[d + cdim] && idx[d] == conf_range->upper[d];
-    frame_lo[d] = is_axis_lo ? no_face : &frame_c[d * num_face_rec];
-    frame_up[d] = is_axis_up ? no_face : &frame_n[d * num_face_rec];
+    frame_lo[d] = is_axis_lo ? no_face : &frame_c[d * num_surf_nodes];
+    frame_up[d] = is_axis_up ? no_face : &frame_n[d * num_surf_nodes];
   }
   up->fluid_chart_positivity(
     eps, (const struct gkyl_gr_node_metric *)gkyl_array_cfetch(up->metric_vol, loc), frame_lo,

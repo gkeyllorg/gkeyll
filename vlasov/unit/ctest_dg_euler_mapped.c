@@ -1072,10 +1072,10 @@ sector_rotation(const struct fluid_solve *s, double rot[3][3])
     gkyl_copy_int_arr(s->cdim, iter.idx, idx_up);
     idx_up[1] = s->local.upper[1] + 1;
     const struct gkyl_gr_face_frame *f_lo = gkyl_dg_metric_records_face_frames(
-      rec->face, rec->stride, rec->num_face_rec, 1, gkyl_range_idx(&s->local_ext, iter.idx)
+      rec->face, rec->stride, rec->num_surf_nodes, 1, gkyl_range_idx(&s->local_ext, iter.idx)
     );
     const struct gkyl_gr_face_frame *f_up = gkyl_dg_metric_records_face_frames(
-      rec->face, rec->stride, rec->num_face_rec, 1, gkyl_range_idx(&s->local_ext, idx_up)
+      rec->face, rec->stride, rec->num_surf_nodes, 1, gkyl_range_idx(&s->local_ext, idx_up)
     );
     for (int n = 0; n < rec->num_surf_nodes; ++n) {
       const double *lo[3] = {f_lo[n].norm, f_lo[n].tau1, f_lo[n].tau2};
@@ -1954,7 +1954,7 @@ test_flat_chart_positivity_case(enum gkyl_chart_kind chart, int cdim, double amp
         gkyl_copy_int_arr(cdim, iter.idx, idx_f);
         idx_f[d] += side;
         const struct gkyl_gr_face_frame *frame = gkyl_dg_metric_records_face_frames(
-          rec->face, rec->stride, rec->num_face_rec, d, gkyl_range_idx(&s->local_ext, idx_f)
+          rec->face, rec->stride, rec->num_surf_nodes, d, gkyl_range_idx(&s->local_ext, idx_f)
         );
         bool on_edge = side == 0 ? iter.idx[d] == s->local.lower[d] :
                                    iter.idx[d] == s->local.upper[d];

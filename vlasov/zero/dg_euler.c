@@ -59,7 +59,7 @@ dg_euler_face_flux_setup(struct dg_euler *euler, const struct gkyl_dg_euler_inp 
   euler->face_frame = euler->face_map = euler->metric_vol = euler->vol_map = 0;
   euler->chart_src = 0;
   euler->is_chart = false;
-  euler->num_face_rec = euler->num_face_map_rec = 0;
+  euler->num_surf_nodes = 0;
   if (euler->is_mapped) {
     const struct gkyl_dg_metric_records *records = inp->records;
     int num_vol_nodes = 1;
@@ -76,8 +76,7 @@ dg_euler_face_flux_setup(struct dg_euler *euler, const struct gkyl_dg_euler_inp 
     euler->vol_map = records->vol_map;
     euler->chart_src = records->chart_src;
     euler->is_chart = records->chart_src != 0;
-    euler->num_face_rec = records->num_face_rec;
-    euler->num_face_map_rec = records->num_face_map_rec;
+    euler->num_surf_nodes = records->num_surf_nodes;
   } else {
     assert(inp->geom);
     euler->geom = gkyl_wave_geom_acquire(inp->geom);

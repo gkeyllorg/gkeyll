@@ -443,20 +443,16 @@ vm_field_new(struct gkyl_vm *vm, struct gkyl_vlasov_app *app)
     gkyl_exit("vm_field: the Maxwell field needs polyOrder = 1 to 3 in 1x and 2x, and polyOrder = 1 "
               "or 2 in 3x.");
   }
-  // Records of the geometry at the nodes: from the GR geometry, the geometry of the mapped grid, or
-  // the Minkowski spacetime in the Cartesian chart; with the frames of the cell centers for the
-  // limiter of the field (limit_em), from the metric of the GR geometry at the centers.
+  // Records of the geometry at the nodes: the metric of the spacetime (Minkowski for the standard
+  // Maxwell field) on the mapping mapc2p, or at the physical positions of the position map, whose
+  // Jacobian the kernels take themselves; with the frames of the cell centers for the limiter of
+  // the field (limit_em).
   bool is_gr = f->field_id == GKYL_FIELD_GR_D_B;
   f->limit_em = f->info.limit_em == 0 ? false : true;
   f->records = gkyl_dg_metric_records_new(&(struct gkyl_dg_metric_records_inp){
     .grid = &app->grid,
     .conf_basis = &app->basis,
     .range = &app->local_ext,
-    .lapse = is_gr ? app->vm_geom->lapse_init : 0,
-    .shift = is_gr ? app->vm_geom->shift_init : 0,
-    .h_ij = is_gr ? app->vm_geom->h_ij_init : 0,
-    .h_ij_inv = is_gr ? app->vm_geom->h_ij_inv_init : 0,
-    .det_h = is_gr ? app->vm_geom->det_h_init : 0,
     .dg_geom = f->dg_geom,
     .metric_func = is_gr ? app->vm_geom->metric_func : 0,
     .metric_ctx = is_gr ? app->vm_geom->metric_ctx : 0,

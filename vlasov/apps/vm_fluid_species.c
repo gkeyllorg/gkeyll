@@ -2495,9 +2495,9 @@ vm_fluid_species_check_mapped(const struct gkyl_vlasov_app *app, const struct vm
               "species use a position map).");
   }
   // Deferred, not fundamental: the characteristic slope limiter of a general relativistic fluid
-  // works in the frames of the cell centers, which the geometry of the mapping (at the nodes)
-  // does not hold. Lifting it takes the frames of the centers in the records of a mapped grid
-  // and the mapped ghost averages of gkyl_dg_limiter_ghost in the metric of the spacetime.
+  // has no ghost averages on the mapping. Lifting it takes those of gkyl_dg_limiter_ghost for the
+  // state without the Jacobian of the map, in the metric of the spacetime (the records hold the
+  // frames of the cell centers with with_center).
   if (is_gr_fluid && f->info.limit_fluid) {
     gkyl_exit("vm_fluid_species: on the mapping mapc2p a general relativistic fluid takes no "
               "limit_fluid (the positivity limiter acts).");

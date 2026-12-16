@@ -110,9 +110,8 @@ struct dg_maxwell {
 
   // Records of the geometry (acquired; host pointer) and their metric at the volume nodes (host
   // pointer on the host struct, device pointer on the device copy): a cell takes element
-  // metric_stride*cidx, and its volume node i the record metric_stride*i of the element. On a grid
-  // mapped by mapc2p (metric_stride 1), the terms of the map at the volume nodes of the cell are
-  // element cidx of vol_map (host or device pointer, as metric_vol).
+  // metric_stride*cidx. On a grid mapped by mapc2p (metric_stride 1), the terms of the map at the
+  // volume nodes of the cell are element cidx of vol_map (host or device pointer, as metric_vol).
   const struct gkyl_dg_metric_records *records;
   const struct gkyl_array *metric_vol;
   int metric_stride;
@@ -123,16 +122,14 @@ struct dg_maxwell {
   bool is_mapped;
   // Prepared faces of the Maxwell solve (struct gkyl_maxwell_frame_face; owned), one per record of
   // the face frames: a cell takes element metric_stride*loc of face, and the node i of its lower
-  // face in direction d the face d*num_face_rec + metric_stride*i of the element.
+  // face in direction d the face d*num_surf_nodes + i of the element.
   struct gkyl_array *face;
-  int num_face_rec;
   // Terms of the map of the grid at the nodes of the lower faces (struct gkyl_dg_map_face of the
-  // records; host or device pointer, as metric_vol): a cell takes element map_stride*loc of
-  // face_map, and the node i of its lower face in direction d the record d*num_face_map_rec +
-  // map_stride*i of the element.
+  // records; host or device pointer, as metric_vol), in the order of face: a cell takes element
+  // map_stride*loc of face_map.
   const struct gkyl_array *face_map;
   int map_stride;
-  int num_face_map_rec;
+  int num_surf_nodes; // Surface nodes of a face.
 
   maxwell_flux_surf_t flux_surf[3]; // Interface flux kernels by direction.
   // Interface and wall flux kernels of a mapped grid by direction (0 without a map).
@@ -174,6 +171,10 @@ struct dg_maxwell {
   double mirror_sign[GKYL_MAX_CDIM][MAXWELL_FLUX_MAX_CONF_BASIS];
 };
 
+// Stride from one node to the next in the records of a cell, as the kernels of a grid without a map
+// take it.
+#define DG_MAXWELL_NODE_STRIDE 1
+
 // Volume terms from the metric at the nodes (the CFL rate comes from the face fluxes), one per
 // kernel: each calls its kernel directly. An indirect call through a kernel pointer would make the
 // device linker size the stack of every kernel calling volume terms (gkyl_hyper_dg_advance_cu_kernel)
@@ -191,7 +192,7 @@ struct dg_maxwell {
     maxwell_vol_##suffix(                                                                      \
       &maxwell->maxwell_data, dx, (const double *)gkyl_array_cfetch(maxwell->jacob_pos, cidx), \
       (const struct gkyl_gr_node_metric *)gkyl_array_cfetch(maxwell->metric_vol, midx),        \
-      maxwell->metric_stride, qIn, qRhsOut                                                     \
+      DG_MAXWELL_NODE_STRIDE, qIn, qRhsOut                                                     \
     );                                                                                         \
     return 0.0;                                                                                \
   }
@@ -619,20 +620,17 @@ void dg_maxwell_prepare_faces_cu(
 );
 
 // Prepare the face of the Maxwell solve of record r of element loc from its frame and the area of
-// the face in the terms of the map (num_face_rec frames and num_face_map_rec terms of the map per
-// direction, the terms of the map with the stride map_stride).
+// the face in the terms of the map, whose cell stride is map_stride.
 GKYL_CU_DH static inline void
 dg_maxwell_prepare_face(
   double e_fact, double b_fact, const struct gkyl_array *frames, const struct gkyl_array *face_map,
-  int num_face_rec, int map_stride, int num_face_map_rec, struct gkyl_array *faces, long loc, int r
+  int map_stride, struct gkyl_array *faces, long loc, int r
 )
 {
   const struct gkyl_gr_face_frame *frame =
     &((const struct gkyl_gr_face_frame *)gkyl_array_cfetch(frames, loc))[r];
-  int d = r / num_face_rec, i = r % num_face_rec;
-  const struct gkyl_dg_map_face *map = &gkyl_dg_metric_records_face_map(
-    face_map, map_stride, num_face_map_rec, d, loc
-  )[map_stride * i];
+  const struct gkyl_dg_map_face *map =
+    &((const struct gkyl_dg_map_face *)gkyl_array_cfetch(face_map, map_stride * loc))[r];
   struct gkyl_maxwell_frame_face *face =
     &((struct gkyl_maxwell_frame_face *)gkyl_array_fetch(faces, loc))[r];
   gkyl_maxwell_frame_face_init(
@@ -674,7 +672,7 @@ dg_maxwell_faces(const struct dg_maxwell *maxwell, int dir, long loc)
 {
   const struct gkyl_maxwell_frame_face *face = (const struct gkyl_maxwell_frame_face *)
     gkyl_array_cfetch(maxwell->face, maxwell->metric_stride * loc);
-  return &face[dir * maxwell->num_face_rec];
+  return &face[dir * maxwell->num_surf_nodes];
 }
 
 // Terms of the map at the nodes of the lower face of direction dir of the cell at loc.
@@ -682,7 +680,7 @@ GKYL_CU_DH static inline const struct gkyl_dg_map_face *
 dg_maxwell_face_map(const struct dg_maxwell *maxwell, int dir, long loc)
 {
   return gkyl_dg_metric_records_face_map(
-    maxwell->face_map, maxwell->map_stride, maxwell->num_face_map_rec, dir, loc
+    maxwell->face_map, maxwell->map_stride, maxwell->num_surf_nodes, dir, loc
   );
 }
 
@@ -697,7 +695,7 @@ dg_maxwell_face_flux(
   const struct dg_maxwell *maxwell = container_of(eqn, struct dg_maxwell, eqn);
   return maxwell->flux_surf[dir](
     &maxwell->maxwell_data, dx, dg_maxwell_jacob(maxwell, loc_l), dg_maxwell_jacob(maxwell, loc_r),
-    dg_maxwell_faces(maxwell, dir, loc_r), maxwell->metric_stride, q_l, q_r, flux
+    dg_maxwell_faces(maxwell, dir, loc_r), DG_MAXWELL_NODE_STRIDE, q_l, q_r, flux
   );
 }
 
@@ -754,7 +752,7 @@ dg_maxwell_exterior_flux(
   const double *em_r = edge < 0 ? em_skin : em_ext;
   return maxwell->flux_surf[dir](
     &maxwell->params_bc, dx, jacob_skin, jacob_skin, dg_maxwell_faces(maxwell, dir, loc_face),
-    maxwell->metric_stride, em_l, em_r, flux
+    DG_MAXWELL_NODE_STRIDE, em_l, em_r, flux
   );
 }
 

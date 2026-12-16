@@ -545,7 +545,7 @@ test_identity_case(int cdim, bool is_ultra_rel, int rp)
   // of the node; without a map the speed is that of lenr alone. The ratio of the rates of a face
   // lies between the smallest and the largest over its nodes of sqrt(gamma) of the node over that
   // trace (the larger of the two face_dens of the node without a map), and equals it in 1x.
-  int nsn = ref.records->num_face_rec;
+  int nsn = ref.records->num_surf_nodes;
   double scale = max_abs(rhs_ref, &ref.local), max_err = 0.0, max_rate_err = 0.0;
   struct gkyl_range_iter iter;
   gkyl_range_iter_init(&iter, &ref.local);

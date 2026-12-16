@@ -50,7 +50,7 @@ gkyl_dg_calc_fluid_vars_inew(const struct gkyl_dg_calc_fluid_vars_inp *inp)
   up->vol_map = 0;
   up->phys = 0;
   up->face_frame = up->metric_vol = 0;
-  up->num_face_rec = 0;
+  up->num_surf_nodes = 0;
   for (int e = 0; e < 2 * GKYL_MAX_CDIM; ++e) {
     up->axis[e] = inp->axis[e];
   }
@@ -60,7 +60,7 @@ gkyl_dg_calc_fluid_vars_inew(const struct gkyl_dg_calc_fluid_vars_inp *inp)
     up->vol_map = inp->records->vol_map;
     up->face_frame = inp->records->face;
     up->metric_vol = inp->records->vol;
-    up->num_face_rec = inp->records->num_face_rec;
+    up->num_surf_nodes = inp->records->num_surf_nodes;
     up->phys = gkyl_array_new(GKYL_DOUBLE, up->num_equations * nc, up->vol_map->size);
   }
 

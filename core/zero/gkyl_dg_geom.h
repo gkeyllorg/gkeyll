@@ -102,6 +102,24 @@ void gkyl_dg_geom_map_cell_eval(
 );
 
 /**
+ * Frame and area element of a surface node of a face normal to direction d, as gkyl_wave_geom
+ * makes the frame of a face: the normal J e^d / |J e^d|, the first tangent tau1 that a tangent
+ * vector of the map gives, projected on the face and normalized (e_1 in 1D; e_1 and e_0 on the
+ * faces normal to directions 0 and 1 in 2D; e_1, e_2 and e_0 on the faces normal to directions 0, 1
+ * and 2 in 3D), tau2 = norm x tau1, and the area element |J e^d|.
+ *
+ * @param ndim Number of dimensions of the grid.
+ * @param d Direction the face is normal to.
+ * @param jac_dual J e^d at the node.
+ * @param tang Tangent vectors e_i at the node.
+ * @param sg On output, norm, tau1, tau2 and area_elem (the position x is not set).
+ */
+void gkyl_dg_geom_surf_frame(
+  int ndim, int d, struct gkyl_vec3 jac_dual, const struct gkyl_vec3 tang[3],
+  struct gkyl_dg_surf_geom *sg
+);
+
+/**
  * Create a new DG geometry object from mapc2p.
  *
  * Unless skip_geometry_creation is set, the geometry is computed in every cell of the range at
@@ -114,11 +132,8 @@ void gkyl_dg_geom_map_cell_eval(
  * cubic's tangents; in 3D, it is the invariant curl form of Kopriva (2006), interpolated on
  * ncurl Gauss-Lobatto nodes in each direction (nquad + 1 if ncurl is 0), so that the geometry of
  * a rotated map is the rotated geometry of the map in every dimension. The face normal is
- * J e^d / |J e^d| and its area element |J e^d|. The frame (norm, tau1, tau2) of a face is made as
- * gkyl_wave_geom makes it: tau1 is the tangent e_1 in 1D; e_1 and e_0 on the faces normal to
- * directions 0 and 1 in 2D; e_1, e_2 and e_0 on the faces normal to directions 0, 1 and 2 in 3D,
- * projected on the face and normalized, and tau2 = norm x tau1 (in 2D, ez and -ez on the faces
- * normal to directions 0 and 1).
+ * J e^d / |J e^d| and its area element |J e^d|. The frame (norm, tau1, tau2) of a face is that of
+ * gkyl_dg_geom_surf_frame (in 2D, tau2 is ez and -ez on the faces normal to directions 0 and 1).
  *
  * @param inp Inputs for use in constructing geometry
  */

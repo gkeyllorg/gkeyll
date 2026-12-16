@@ -121,8 +121,8 @@ struct dg_euler {
   const struct gkyl_wave_geom *geom;
   // Grid mapped by mapc2p: the records of the geometry (acquired; host pointer, 0 on the device
   // copy and on a grid without the map), their arrays (borrowed from the records; device pointers
-  // on the device copy) and the records per direction in an element of the face arrays. The
-  // records of a mapped grid have one element per cell.
+  // on the device copy) and the surface nodes of a face. The records of a mapped grid have one
+  // element per cell.
   bool is_mapped;
   const struct gkyl_dg_metric_records *records;
   const struct gkyl_array *face_frame;
@@ -133,8 +133,7 @@ struct dg_euler {
   // map_with_sqrt_det; 0 otherwise), and whether the records hold them.
   const struct gkyl_array *chart_src;
   bool is_chart;
-  int num_face_rec;
-  int num_face_map_rec;
+  int num_surf_nodes;
   enum gkyl_eqn_type eqn_type; // Equation type
   int cdim; // configuration-space dimensions
   struct gkyl_range conf_range; // configuration space range
@@ -403,13 +402,13 @@ dg_euler_absorb_face_flux(
 GKYL_CU_D static inline const struct gkyl_gr_face_frame *
 dg_euler_face_frames(const struct dg_euler *euler, int dir, long loc)
 {
-  return gkyl_dg_metric_records_face_frames(euler->face_frame, 1, euler->num_face_rec, dir, loc);
+  return gkyl_dg_metric_records_face_frames(euler->face_frame, 1, euler->num_surf_nodes, dir, loc);
 }
 
 GKYL_CU_D static inline const struct gkyl_dg_map_face *
 dg_euler_face_map(const struct dg_euler *euler, int dir, long loc)
 {
-  return gkyl_dg_metric_records_face_map(euler->face_map, 1, euler->num_face_map_rec, dir, loc);
+  return gkyl_dg_metric_records_face_map(euler->face_map, 1, euler->num_surf_nodes, dir, loc);
 }
 
 // Riemann flux of an interface of a grid mapped by mapc2p (Euler), in the frames of its surface

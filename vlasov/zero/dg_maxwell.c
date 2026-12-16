@@ -46,7 +46,7 @@ dg_maxwell_faces_new(const struct gkyl_dg_maxwell_inp *inp)
 {
   const struct gkyl_dg_metric_records *rec = inp->records;
   const struct gkyl_array *frames = rec->face;
-  int num_rec = inp->cbasis->ndim * rec->num_face_rec;
+  int num_rec = inp->cbasis->ndim * rec->num_surf_nodes;
   size_t esz = num_rec * sizeof(struct gkyl_maxwell_frame_face);
   if (inp->use_gpu) {
     struct gkyl_array *faces = gkyl_array_cu_dev_new(GKYL_USER, esz, frames->size);
@@ -57,8 +57,8 @@ dg_maxwell_faces_new(const struct gkyl_dg_maxwell_inp *inp)
   for (long loc = 0; loc < frames->size; ++loc) {
     for (int r = 0; r < num_rec; ++r) {
       dg_maxwell_prepare_face(
-        inp->elcErrorSpeedFactor, inp->mgnErrorSpeedFactor, frames, rec->face_map,
-        rec->num_face_rec, rec->map_stride, rec->num_face_map_rec, faces, loc, r
+        inp->elcErrorSpeedFactor, inp->mgnErrorSpeedFactor, frames, rec->face_map, rec->map_stride,
+        faces, loc, r
       );
     }
   }
@@ -102,9 +102,8 @@ dg_maxwell_setup(struct dg_maxwell *maxwell, const struct gkyl_dg_maxwell_inp *i
   assert(inp->records->cdim == cdim);
   maxwell->records = gkyl_dg_metric_records_acquire(inp->records);
   maxwell->metric_stride = inp->records->stride;
-  maxwell->num_face_rec = inp->records->num_face_rec;
   maxwell->map_stride = inp->records->map_stride;
-  maxwell->num_face_map_rec = inp->records->num_face_map_rec;
+  maxwell->num_surf_nodes = inp->records->num_surf_nodes;
   maxwell->is_mapped = inp->records->is_mapped;
   // The kernels of a mapped grid read poly_order + 2 nodes per direction.
   int num_vol_nodes_mapped = 1;

@@ -12,6 +12,7 @@
 #include <gkyl_gr_metric_point.h>
 #include <gkyl_gr_minkowski.h>
 #include <gkyl_gr_spacetime_eval.h>
+#include <gkyl_gauss_quad_data.h>
 #include <gkyl_maxwell_frame.h>
 #include <gkyl_rect_decomp.h>
 #include <gkyl_rect_grid.h>
@@ -34,127 +35,187 @@ make_grid(int cdim, struct gkyl_rect_grid *grid, struct gkyl_range *local_ext)
   gkyl_create_grid_ranges(grid, nghost, local_ext, &local);
 }
 
-// The terms of the map of a grid without a map in every element of the records: unit reciprocals
-// of the Jacobian and J e^a_i the identity.
+// Largest difference of two arrays of n numbers.
+static double
+max_abs_diff(int n, const double *a, const double *b)
+{
+  double err = 0.0;
+  for (int i = 0; i < n; ++i) {
+    err = fmax(err, fabs(a[i] - b[i]));
+  }
+  return err;
+}
+
+// The terms of the map of a grid without a map, one element for all cells: at every node, unit
+// reciprocals of the Jacobian and J e^a_i the identity.
 static void
 check_unmapped_terms(const struct gkyl_dg_metric_records *rec)
 {
   TEST_CHECK(!rec->is_mapped);
   TEST_CHECK(rec->map_stride == 0);
-  TEST_CHECK(rec->num_face_map_rec == 1 && rec->num_vol_map_rec == 1);
   TEST_CHECK(rec->face_map->size == 1 && rec->vol_map->size == 1);
   const struct gkyl_dg_map_face *fmap = gkyl_array_cfetch(rec->face_map, 0);
-  for (int d = 0; d < rec->cdim; ++d) {
-    TEST_CHECK(fmap[d].rjac[0] == 1.0 && fmap[d].rjac[1] == 1.0 && fmap[d].area == 1.0);
+  for (int f = 0; f < rec->cdim * rec->num_surf_nodes; ++f) {
+    TEST_CHECK(fmap[f].rjac[0] == 1.0 && fmap[f].rjac[1] == 1.0 && fmap[f].area == 1.0);
   }
   const struct gkyl_dg_map_vol *vmap = gkyl_array_cfetch(rec->vol_map, 0);
-  TEST_CHECK(vmap->rjac == 1.0);
-  for (int a = 0; a < 3; ++a) {
-    for (int i = 0; i < 3; ++i) {
-      TEST_CHECK(vmap->jac_dual[a][i] == (a == i ? 1.0 : 0.0));
+  for (int n = 0; n < rec->num_vol_nodes; ++n) {
+    TEST_CHECK(vmap[n].rjac == 1.0);
+    for (int a = 0; a < 3; ++a) {
+      for (int i = 0; i < 3; ++i) {
+        TEST_CHECK(vmap[n].jac_dual[a][i] == (a == i ? 1.0 : 0.0));
+      }
     }
   }
 }
 
-// Uniform records: one face element holding the flat triple of each direction with lapse and lenr
-// 1 and no shift, and one volume record with the identity metric.
+// Uniform records: one element for all cells, whose face nodes hold the flat triple of their
+// direction with lapse and lenr 1 and no shift, and whose volume nodes the identity metric, with
+// the p + 1 nodes per direction of the default and with p + 2.
 static void
 test_uniform(void)
 {
   for (int cdim = 1; cdim <= 3; ++cdim) {
     for (int poly_order = 1; poly_order <= 2; ++poly_order) {
-      struct gkyl_rect_grid grid;
-      struct gkyl_range local_ext;
-      make_grid(cdim, &grid, &local_ext);
-      struct gkyl_basis basis;
-      gkyl_cart_modal_serendip(&basis, cdim, poly_order);
-      struct gkyl_dg_metric_records *rec =
-        gkyl_dg_metric_records_new(&(struct gkyl_dg_metric_records_inp){
-          .grid = &grid,
-          .conf_basis = &basis,
-          .range = &local_ext,
-          .with_center = true,
-        });
-      TEST_CHECK(rec->stride == 0);
-      TEST_CHECK(rec->node_geom == 0);
-      TEST_CHECK(rec->center->size == 1);
-      TEST_CHECK(rec->num_face_rec == 1);
-      TEST_CHECK(rec->num_vol_rec == 1);
-      TEST_CHECK(rec->num_surf_nodes == (int)pow(poly_order + 1, cdim - 1));
-      TEST_CHECK(rec->num_vol_nodes == (int)pow(poly_order + 1, cdim));
-      TEST_CHECK(rec->face->size == 1);
-      TEST_CHECK(rec->vol->size == 1);
+      for (int num_quad = poly_order + 1; num_quad <= poly_order + 2; ++num_quad) {
+        struct gkyl_rect_grid grid;
+        struct gkyl_range local_ext;
+        make_grid(cdim, &grid, &local_ext);
+        struct gkyl_basis basis;
+        gkyl_cart_modal_serendip(&basis, cdim, poly_order);
+        int nsn = (int)pow(num_quad, cdim - 1), nvn = (int)pow(num_quad, cdim);
+        struct gkyl_dg_metric_records *rec =
+          gkyl_dg_metric_records_new(&(struct gkyl_dg_metric_records_inp){
+            .grid = &grid,
+            .conf_basis = &basis,
+            .range = &local_ext,
+            .num_quad = num_quad == poly_order + 1 ? 0 : num_quad,
+            .with_center = true,
+          });
+        TEST_CHECK(rec->stride == 0);
+        TEST_CHECK(rec->num_quad == num_quad);
+        TEST_CHECK(rec->num_surf_nodes == nsn && rec->num_vol_nodes == nvn);
+        TEST_CHECK(rec->face->size == 1 && rec->vol->size == 1 && rec->center->size == 1);
+        TEST_CHECK(rec->node_geom == 0 && rec->chart_src == 0);
+        TEST_CHECK(rec->face_dens == 0 && rec->press_fac == 0);
 
-      struct gkyl_wave_geom *wg = gkyl_wave_geom_new(&grid, &local_ext, 0, 0, false);
-      const struct gkyl_wave_cell_geom *flat = gkyl_wave_geom_get(wg, local_ext.lower);
-      const struct gkyl_gr_face_frame *frame = gkyl_array_cfetch(rec->face, 0);
-      for (int dir = 0; dir < cdim; ++dir) {
-        for (int i = 0; i < 3; ++i) {
-          TEST_CHECK(frame[dir].norm[i] == flat->norm[dir][i]);
-          TEST_CHECK(frame[dir].tau1[i] == flat->tau1[dir][i]);
-          TEST_CHECK(frame[dir].tau2[i] == flat->tau2[dir][i]);
-          TEST_CHECK(frame[dir].shift[i] == 0.0);
+        struct gkyl_wave_geom *wg = gkyl_wave_geom_new(&grid, &local_ext, 0, 0, false);
+        const struct gkyl_wave_cell_geom *flat = gkyl_wave_geom_get(wg, local_ext.lower);
+        const struct gkyl_gr_face_frame *center = gkyl_array_cfetch(rec->center, 0);
+        for (int dir = 0; dir < cdim; ++dir) {
+          const struct gkyl_gr_face_frame *frame =
+            gkyl_dg_metric_records_face_frames(rec->face, rec->stride, nsn, dir, 3);
+          for (int s = 0; s < nsn; ++s) {
+            for (int i = 0; i < 3; ++i) {
+              TEST_CHECK(frame[s].norm[i] == flat->norm[dir][i]);
+              TEST_CHECK(frame[s].tau1[i] == flat->tau1[dir][i]);
+              TEST_CHECK(frame[s].tau2[i] == flat->tau2[dir][i]);
+              TEST_CHECK(frame[s].shift[i] == 0.0);
+            }
+            TEST_CHECK(frame[s].lapse == 1.0);
+            TEST_CHECK(frame[s].lenr == 1.0);
+            // The frame of the cell center is that of the faces.
+            TEST_CHECK(
+              max_abs_diff(
+                sizeof(frame[s]) / sizeof(double), (const double *)&center[dir],
+                (const double *)&frame[s]
+              ) == 0.0
+            );
+          }
         }
-        TEST_CHECK(frame[dir].lapse == 1.0);
-        TEST_CHECK(frame[dir].lenr == 1.0);
-      }
-      // The frames of the cell centers are those of the faces.
-      const struct gkyl_gr_face_frame *center = gkyl_array_cfetch(rec->center, 0);
-      TEST_CHECK(memcmp(center, frame, cdim * sizeof(struct gkyl_gr_face_frame)) == 0);
-      gkyl_wave_geom_release(wg);
+        gkyl_wave_geom_release(wg);
 
-      const struct gkyl_gr_node_metric *metric = gkyl_array_cfetch(rec->vol, 0);
-      const double ident[6] = {1.0, 0.0, 0.0, 1.0, 0.0, 1.0};
-      TEST_CHECK(metric->lapse == 1.0);
-      TEST_CHECK(metric->sqrt_det == 1.0);
-      for (int i = 0; i < 3; ++i) {
-        TEST_CHECK(metric->shift[i] == 0.0);
+        const struct gkyl_gr_node_metric *metric = gkyl_array_cfetch(rec->vol, 0);
+        const double ident[6] = {1.0, 0.0, 0.0, 1.0, 0.0, 1.0};
+        for (int n = 0; n < nvn; ++n) {
+          TEST_CHECK(metric[n].lapse == 1.0);
+          TEST_CHECK(metric[n].sqrt_det == 1.0);
+          for (int i = 0; i < 3; ++i) {
+            TEST_CHECK(metric[n].shift[i] == 0.0);
+          }
+          for (int c = 0; c < 6; ++c) {
+            TEST_CHECK(metric[n].metric[c] == ident[c]);
+            TEST_CHECK(metric[n].metric_inv[c] == ident[c]);
+          }
+        }
+        check_unmapped_terms(rec);
+        gkyl_dg_metric_records_release(rec);
       }
-      check_unmapped_terms(rec);
-      for (int c = 0; c < 6; ++c) {
-        TEST_CHECK(metric->metric[c] == ident[c]);
-        TEST_CHECK(metric->metric_inv[c] == ident[c]);
-      }
-      gkyl_dg_metric_records_release(rec);
     }
   }
 }
 
-// Random geometry at num_nodes nodes, in the layout of the node arrays (value c of node n at
-// n + num_nodes c): a metric with diagonal in [1, 2] and off-diagonal in [-0.45, 0.45] (a
-// non-orthogonal chart, positive definite by diagonal dominance), its inverse and sqrt(det), lapse
-// in [0.5, 1.5], shift in [-0.3, 0.3].
+// Metric that varies from node to node without a pattern (the values of a struct
+// gkyl_gr_metric_point, with no gradient): diagonal in [1, 2] and off-diagonal in [-0.45, 0.45] (a
+// non-orthogonal chart, positive definite by diagonal dominance), lapse in [0.5, 1.5], shift in
+// [-0.3, 0.3].
 static void
-random_geom(
-  int num_nodes, double *lapse, double *shift, double *h_ij, double *h_ij_inv, double *det_h
-)
+scattered_metric(double t, const double *x, double *fout, void *ctx)
+{
+  int ndim = *(const int *)ctx;
+  const double freq[3] = {137.1, 91.7, 53.3};
+  double arg = 0.0, rnd[10];
+  for (int d = 0; d < ndim; ++d) {
+    arg += freq[d] * x[d];
+  }
+  for (int m = 0; m < 10; ++m) {
+    rnd[m] = sin((1.0 + 0.37 * m) * arg + 2.4 * m);
+  }
+  struct gkyl_gr_metric_point mp = {.lapse = 1.0 + 0.5 * rnd[0]};
+  for (int i = 0; i < 3; ++i) {
+    mp.shift[i] = 0.3 * rnd[1 + i];
+    mp.metric[i][i] = 1.5 + 0.5 * rnd[4 + i];
+    for (int j = i + 1; j < 3; ++j) {
+      mp.metric[i][j] = mp.metric[j][i] = 0.45 * rnd[6 + i + j];
+    }
+  }
+  memcpy(fout, &mp, sizeof(mp));
+}
+
+// Metric of the function metric_func at the position x.
+static struct gkyl_gr_metric_point
+metric_point_at(evalf_t metric_func, void *metric_ctx, const double *x)
+{
+  struct gkyl_gr_metric_point mp;
+  double vals[GKYL_GR_SPACETIME_EVAL_METRIC_POINT_NUM];
+  metric_func(0.0, x, vals, metric_ctx);
+  memcpy(&mp, vals, sizeof(mp));
+  return mp;
+}
+
+// Largest difference of the metric of a volume node from that of a metric point.
+static double
+node_metric_error(const struct gkyl_gr_metric_point *mp, const struct gkyl_gr_node_metric *node)
 {
   const int comp[6][2] = {{0, 0}, {0, 1}, {0, 2}, {1, 1}, {1, 2}, {2, 2}};
-  for (int n = 0; n < num_nodes; ++n) {
-    double g[3][3];
-    for (int i = 0; i < 3; ++i) {
-      g[i][i] = rand_range(1.0, 2.0);
-      for (int j = i + 1; j < 3; ++j) {
-        g[i][j] = g[j][i] = rand_range(-0.45, 0.45);
-      }
-    }
-    double cof[3][3];
-    for (int i = 0; i < 3; ++i) {
-      for (int j = 0; j < 3; ++j) {
-        int i1 = (i + 1) % 3, i2 = (i + 2) % 3, j1 = (j + 1) % 3, j2 = (j + 2) % 3;
-        cof[i][j] = g[i1][j1] * g[i2][j2] - g[i1][j2] * g[i2][j1];
-      }
-    }
-    double det = g[0][0] * cof[0][0] + g[0][1] * cof[0][1] + g[0][2] * cof[0][2];
-    for (int c = 0; c < 6; ++c) {
-      h_ij[c * num_nodes + n] = g[comp[c][0]][comp[c][1]];
-      h_ij_inv[c * num_nodes + n] = cof[comp[c][1]][comp[c][0]] / det;
-    }
-    det_h[n] = sqrt(det);
-    lapse[n] = rand_range(0.5, 1.5);
-    for (int i = 0; i < 3; ++i) {
-      shift[i * num_nodes + n] = rand_range(-0.3, 0.3);
-    }
+  double inv[3][3];
+  double det = gkyl_gr_metric_point_inv(mp, inv);
+  double err = fmax(fabs(node->lapse - mp->lapse), fabs(node->sqrt_det - sqrt(det)));
+  err = fmax(err, max_abs_diff(3, node->shift, mp->shift));
+  for (int c = 0; c < 6; ++c) {
+    err = fmax(err, fabs(node->metric[c] - mp->metric[comp[c][0]][comp[c][1]]));
+    err = fmax(err, fabs(node->metric_inv[c] - inv[comp[c][0]][comp[c][1]]));
+  }
+  return err;
+}
+
+// Position of node n of block d of a cell with center xmid (d < cdim: the surface nodes of its
+// lower face of direction d; d = cdim: its volume nodes), with num_quad nodes per direction.
+static void
+node_position(
+  int num_quad, const struct gkyl_rect_grid *grid, const double *xmid, int d, int n, double x[3]
+)
+{
+  int cdim = grid->ndim, ndim = d < cdim ? cdim - 1 : cdim;
+  double ords[3 * 64], weights[64];
+  gkyl_ndim_ordinates_weights(ndim, ords, weights, num_quad);
+  for (int k = 0; k < 3; ++k) {
+    x[k] = 0.0;
+  }
+  for (int k = 0, count = 0; k < cdim; ++k) {
+    double eta = k == d ? -1.0 : ords[ndim * n + count];
+    count += k == d ? 0 : 1;
+    x[k] = xmid[k] + 0.5 * grid->dx[k] * eta;
   }
 }
 
@@ -173,15 +234,14 @@ frame_face_flux(
   return gkyl_maxwell_frame_face_flux(rp_type, tau, c, &face, ql, qr, flux);
 }
 
-// Records of a random geometry. The fluxes through the frames of the records agree to round-off
-// with the fluxes through the frames of the cyclic triple (e_d, e_(d+1), e_(d+2)) of each face,
-// for the Lax and Roe solvers, c = 2 and random states; the volume records hold the values of the
-// node arrays.
+// Records of a metric that varies from node to node. The fluxes through the frames of the records
+// agree to round-off with the fluxes through the frames of the cyclic triple (e_d, e_(d+1),
+// e_(d+2)) of each face, for the Lax and Roe solvers, c = 2 and random states; the volume records
+// hold the metric of the node.
 static void
 test_frames_and_metric(void)
 {
   srand(5);
-  const int ncomp[5] = {1, 3, 6, 6, 1};
   for (int cdim = 1; cdim <= 3; ++cdim) {
     for (int poly_order = 1; poly_order <= 2; ++poly_order) {
       struct gkyl_rect_grid grid;
@@ -190,72 +250,35 @@ test_frames_and_metric(void)
       struct gkyl_basis basis;
       gkyl_cart_modal_serendip(&basis, cdim, poly_order);
       int nsn = (int)pow(poly_order + 1, cdim - 1), nvn = (int)pow(poly_order + 1, cdim);
-
-      // Node arrays: k = 0..4 for lapse, shift, h_ij, h_ij_inv, det_h; block d < cdim for the
-      // surface nodes of direction d, block cdim for the volume nodes.
-      struct gkyl_array *arr[4][5];
-      struct gkyl_surf_and_vol_node_arrays nodes[5];
-      for (int k = 0; k < 5; ++k) {
-        nodes[k] = (struct gkyl_surf_and_vol_node_arrays){0};
-        for (int d = 0; d <= cdim; ++d) {
-          int nn = d < cdim ? nsn : nvn;
-          arr[d][k] = gkyl_array_new(GKYL_DOUBLE, ncomp[k] * nn, local_ext.volume);
-        }
-        nodes[k].nodal_arr_surf_x_host = arr[0][k];
-        nodes[k].nodal_arr_surf_y_host = cdim > 1 ? arr[1][k] : 0;
-        nodes[k].nodal_arr_surf_z_host = cdim > 2 ? arr[2][k] : 0;
-        nodes[k].nodal_arr_vol_host = arr[cdim][k];
-      }
-      for (long loc = 0; loc < local_ext.volume; ++loc) {
-        for (int d = 0; d <= cdim; ++d) {
-          int nn = d < cdim ? nsn : nvn;
-          double *v[5];
-          for (int k = 0; k < 5; ++k) {
-            v[k] = gkyl_array_fetch(arr[d][k], loc);
-          }
-          random_geom(nn, v[0], v[1], v[2], v[3], v[4]);
-        }
-      }
-
       struct gkyl_dg_metric_records *rec =
         gkyl_dg_metric_records_new(&(struct gkyl_dg_metric_records_inp){
           .grid = &grid,
           .conf_basis = &basis,
           .range = &local_ext,
-          .lapse = &nodes[0],
-          .shift = &nodes[1],
-          .h_ij = &nodes[2],
-          .h_ij_inv = &nodes[3],
-          .det_h = &nodes[4],
+          .metric_func = scattered_metric,
+          .metric_ctx = &cdim,
         });
       TEST_CHECK(rec->stride == 1);
-      TEST_CHECK(rec->num_face_rec == nsn);
-      TEST_CHECK(rec->num_vol_rec == nvn);
+      TEST_CHECK(rec->num_surf_nodes == nsn && rec->num_vol_nodes == nvn);
       TEST_CHECK(rec->face->size == local_ext.volume);
       TEST_CHECK(rec->vol->size == local_ext.volume);
       check_unmapped_terms(rec);
 
-      const int comp[6][2] = {{0, 0}, {0, 1}, {0, 2}, {1, 1}, {1, 2}, {2, 2}};
       const enum gkyl_maxwell_frame_rp rps[2] = {
         GKYL_MAXWELL_FRAME_RP_LAX, GKYL_MAXWELL_FRAME_RP_ROE
       };
-      double c = 2.0, e_fact = 1.3, b_fact = 0.7;
-      for (long loc = 0; loc < local_ext.volume; ++loc) {
+      double c = 2.0, e_fact = 1.3, b_fact = 0.7, err_metric = 0.0;
+      struct gkyl_range_iter iter;
+      gkyl_range_iter_init(&iter, &local_ext);
+      while (gkyl_range_iter_next(&iter)) {
+        long loc = gkyl_range_idx(&local_ext, iter.idx);
+        double xmid[3] = {0.0}, x[3];
+        gkyl_rect_grid_cell_center(&grid, iter.idx, xmid);
         const struct gkyl_gr_face_frame *frame = gkyl_array_cfetch(rec->face, loc);
         for (int dir = 0; dir < cdim; ++dir) {
-          const double *lapse = gkyl_array_cfetch(arr[dir][0], loc);
-          const double *shift = gkyl_array_cfetch(arr[dir][1], loc);
-          const double *h_ij = gkyl_array_cfetch(arr[dir][2], loc);
           for (int n = 0; n < nsn; ++n) {
-            struct gkyl_gr_metric_point mp = {0};
-            mp.lapse = lapse[n];
-            for (int i = 0; i < 3; ++i) {
-              mp.shift[i] = shift[i * nsn + n];
-            }
-            for (int cc = 0; cc < 6; ++cc) {
-              int i = comp[cc][0], j = comp[cc][1];
-              mp.metric[i][j] = mp.metric[j][i] = h_ij[cc * nsn + n];
-            }
+            node_position(poly_order + 1, &grid, xmid, dir, n, x);
+            struct gkyl_gr_metric_point mp = metric_point_at(scattered_metric, &cdim, x);
             double norm[3] = {0.0}, tau1[3] = {0.0}, tau2[3] = {0.0};
             norm[dir] = 1.0;
             tau1[(dir + 1) % 3] = 1.0;
@@ -264,7 +287,7 @@ test_frames_and_metric(void)
             gkyl_gr_metric_point_face_frame(&mp, norm, tau1, tau2, &cyc);
 
             const struct gkyl_gr_face_frame *fr = &frame[dir * nsn + n];
-            TEST_CHECK(fr->lapse == cyc.lapse);
+            TEST_CHECK(fabs(fr->lapse - cyc.lapse) < 1.0e-14);
             TEST_CHECK(fabs(fr->lenr - cyc.lenr) < 1.0e-14 * cyc.lenr);
             TEST_CHECK(fabs(fr->shift[0] - cyc.shift[0]) < 1.0e-14);
             for (int i = 0; i < 3; ++i) {
@@ -297,32 +320,16 @@ test_frames_and_metric(void)
             }
           }
         }
-
         const struct gkyl_gr_node_metric *metric = gkyl_array_cfetch(rec->vol, loc);
-        const double *lapse = gkyl_array_cfetch(arr[cdim][0], loc);
-        const double *shift = gkyl_array_cfetch(arr[cdim][1], loc);
-        const double *h_ij = gkyl_array_cfetch(arr[cdim][2], loc);
-        const double *h_ij_inv = gkyl_array_cfetch(arr[cdim][3], loc);
-        const double *det_h = gkyl_array_cfetch(arr[cdim][4], loc);
         for (int n = 0; n < nvn; ++n) {
-          TEST_CHECK(metric[n].lapse == lapse[n]);
-          TEST_CHECK(metric[n].sqrt_det == det_h[n]);
-          for (int i = 0; i < 3; ++i) {
-            TEST_CHECK(metric[n].shift[i] == shift[i * nvn + n]);
-          }
-          for (int cc = 0; cc < 6; ++cc) {
-            TEST_CHECK(metric[n].metric[cc] == h_ij[cc * nvn + n]);
-            TEST_CHECK(metric[n].metric_inv[cc] == h_ij_inv[cc * nvn + n]);
-          }
+          node_position(poly_order + 1, &grid, xmid, cdim, n, x);
+          struct gkyl_gr_metric_point mp = metric_point_at(scattered_metric, &cdim, x);
+          err_metric = fmax(err_metric, node_metric_error(&mp, &metric[n]));
         }
       }
-
+      TEST_CHECK(err_metric < 1.0e-13);
+      TEST_MSG("metric of the volume nodes, %dx p%d: %.3e", cdim, poly_order, err_metric);
       gkyl_dg_metric_records_release(rec);
-      for (int k = 0; k < 5; ++k) {
-        for (int d = 0; d <= cdim; ++d) {
-          gkyl_array_release(arr[d][k]);
-        }
-      }
     }
   }
 }
@@ -364,124 +371,126 @@ make_blackhole(void)
   return gkyl_gr_blackhole_new(false, 1.0, 0.5, -2.0, -1.5, -1.0);
 }
 
-static double
-max_abs_diff(int n, const double *a, const double *b)
+// Largest differences of the records of two geometries of the same grid with the same nodes, array
+// by array: the triples and lapses of the frames of the faces, their lenr and shifts (face), the
+// metric of the volume nodes (vol), the terms of the map (map), the frames of the centers
+// (center), and the gradient of the metric, the frame of the coordinate directions and the pressure
+// factor (fluid, where the records have them).
+struct records_error {
+  double triple, face, vol, map, center, fluid;
+};
+
+static struct records_error
+compare_records(
+  const struct gkyl_dg_metric_records *ra, const struct gkyl_dg_metric_records *rb,
+  const struct gkyl_range *range
+)
 {
-  double err = 0.0;
-  for (int i = 0; i < n; ++i) {
-    err = fmax(err, fabs(a[i] - b[i]));
+  TEST_CHECK(ra->num_surf_nodes == rb->num_surf_nodes && ra->num_vol_nodes == rb->num_vol_nodes);
+  int cdim = ra->cdim, nsn = ra->num_surf_nodes, nvn = ra->num_vol_nodes;
+  struct records_error err = {0.0};
+  for (long loc = 0; loc < range->volume; ++loc) {
+    for (int d = 0; d < cdim; ++d) {
+      const struct gkyl_gr_face_frame *fa =
+        gkyl_dg_metric_records_face_frames(ra->face, ra->stride, nsn, d, loc);
+      const struct gkyl_gr_face_frame *fb =
+        gkyl_dg_metric_records_face_frames(rb->face, rb->stride, nsn, d, loc);
+      const struct gkyl_dg_map_face *ma =
+        gkyl_dg_metric_records_face_map(ra->face_map, ra->map_stride, nsn, d, loc);
+      const struct gkyl_dg_map_face *mb =
+        gkyl_dg_metric_records_face_map(rb->face_map, rb->map_stride, nsn, d, loc);
+      for (int s = 0; s < nsn; ++s) {
+        err.triple = fmax(err.triple, max_abs_diff(3, fa[s].norm, fb[s].norm));
+        err.triple = fmax(err.triple, max_abs_diff(3, fa[s].tau1, fb[s].tau1));
+        err.triple = fmax(err.triple, max_abs_diff(3, fa[s].tau2, fb[s].tau2));
+        err.triple = fmax(err.triple, fabs(fa[s].lapse - fb[s].lapse));
+        err.face = fmax(err.face, fabs(fa[s].lenr - fb[s].lenr));
+        err.face = fmax(err.face, max_abs_diff(3, fa[s].shift, fb[s].shift));
+        err.map = fmax(err.map, max_abs_diff(2, ma[s].rjac, mb[s].rjac));
+        err.map = fmax(err.map, fabs(ma[s].area - mb[s].area));
+      }
+    }
+    const struct gkyl_gr_node_metric *va = gkyl_array_cfetch(ra->vol, ra->stride * loc);
+    const struct gkyl_gr_node_metric *vb = gkyl_array_cfetch(rb->vol, rb->stride * loc);
+    const struct gkyl_dg_map_vol *ma = gkyl_array_cfetch(ra->vol_map, ra->map_stride * loc);
+    const struct gkyl_dg_map_vol *mb = gkyl_array_cfetch(rb->vol_map, rb->map_stride * loc);
+    int num_vol = nvn * sizeof(*va) / sizeof(double), num_map = nvn * sizeof(*ma) / sizeof(double);
+    err.vol = fmax(err.vol, max_abs_diff(num_vol, (const double *)va, (const double *)vb));
+    err.map = fmax(err.map, max_abs_diff(num_map, (const double *)ma, (const double *)mb));
+    const double *ca = gkyl_array_cfetch(ra->center, ra->stride * loc);
+    const double *cb = gkyl_array_cfetch(rb->center, rb->stride * loc);
+    int num_center = cdim * sizeof(struct gkyl_gr_face_frame) / sizeof(double);
+    err.center = fmax(err.center, max_abs_diff(num_center, ca, cb));
+    if (ra->node_geom) {
+      int num_node = nvn * sizeof(struct gkyl_gr_node_geom) / sizeof(double);
+      err.fluid = fmax(
+        err.fluid,
+        max_abs_diff(
+          num_node, gkyl_array_cfetch(ra->node_geom, loc), gkyl_array_cfetch(rb->node_geom, loc)
+        )
+      );
+      err.fluid = fmax(
+        err.fluid,
+        max_abs_diff(
+          3 * nvn, gkyl_array_cfetch(ra->press_fac, loc), gkyl_array_cfetch(rb->press_fac, loc)
+        )
+      );
+    }
   }
   return err;
 }
 
-// Records of the identity map: the frames of the uniform records with lenr 1 and no shift, the
-// metric of the Minkowski spacetime, and J e^a_i and the reciprocals of the Jacobian the identity
-// and 1, to round-off.
+// Map of each coordinate on its own: x_d = shift_d + scale_d xi_d + bend_d xi_d^2.
+struct sep_map_ctx {
+  int ndim;
+  double shift[3], scale[3], bend[3];
+};
+
 static void
-test_mapped_identity(void)
+sep_c2p(const double *xc, double *xp, void *ctx)
 {
-  for (int cdim = 1; cdim <= 3; ++cdim) {
-    for (int poly_order = 1; poly_order <= 2; ++poly_order) {
-      struct gkyl_rect_grid grid;
-      struct gkyl_range local_ext;
-      make_grid(cdim, &grid, &local_ext);
-      struct gkyl_basis basis;
-      gkyl_cart_modal_serendip(&basis, cdim, poly_order);
-      int nsn = (int)pow(poly_order + 2, cdim - 1), nvn = (int)pow(poly_order + 2, cdim);
-      struct gkyl_dg_metric_records *rec_u =
-        gkyl_dg_metric_records_new(&(struct gkyl_dg_metric_records_inp){
-          .grid = &grid,
-          .conf_basis = &basis,
-          .range = &local_ext,
-        });
-      struct gkyl_dg_geom *dgg = make_geom(&grid, &local_ext, poly_order, 0, 0);
-      struct gkyl_dg_metric_records *rec =
-        gkyl_dg_metric_records_new(&(struct gkyl_dg_metric_records_inp){
-          .grid = &grid,
-          .conf_basis = &basis,
-          .range = &local_ext,
-          .dg_geom = dgg,
-        });
-      TEST_CHECK(rec->is_mapped && rec->stride == 1 && rec->map_stride == 1);
-      TEST_CHECK(rec->num_face_rec == nsn && rec->num_face_map_rec == nsn);
-      TEST_CHECK(rec->num_vol_rec == nvn && rec->num_vol_map_rec == nvn);
-      TEST_CHECK(rec->face->size == local_ext.volume);
-      TEST_CHECK(rec->face_map->size == local_ext.volume);
-      TEST_CHECK(rec->vol_map->size == local_ext.volume);
-
-      const struct gkyl_gr_face_frame *frame_u = gkyl_array_cfetch(rec_u->face, 0);
-      const struct gkyl_gr_node_metric *flat = gkyl_array_cfetch(rec_u->vol, 0);
-      double err = 0.0;
-      for (long loc = 0; loc < local_ext.volume; ++loc) {
-        const struct gkyl_gr_face_frame *frame = gkyl_array_cfetch(rec->face, loc);
-        const struct gkyl_dg_map_face *fmap = gkyl_array_cfetch(rec->face_map, loc);
-        for (int dir = 0; dir < cdim; ++dir) {
-          for (int s = 0; s < nsn; ++s) {
-            const struct gkyl_gr_face_frame *fr = &frame[dir * nsn + s];
-            TEST_CHECK(fr->lapse == 1.0);
-            err = fmax(err, max_abs_diff(3, fr->norm, frame_u[dir].norm));
-            err = fmax(err, max_abs_diff(3, fr->tau1, frame_u[dir].tau1));
-            err = fmax(err, max_abs_diff(3, fr->tau2, frame_u[dir].tau2));
-            err = fmax(err, max_abs_diff(3, fr->shift, frame_u[dir].shift));
-            err = fmax(err, fabs(fr->lenr - 1.0));
-            err = fmax(err, fabs(fmap[dir * nsn + s].rjac[0] - 1.0));
-            err = fmax(err, fabs(fmap[dir * nsn + s].rjac[1] - 1.0));
-            err = fmax(err, fabs(fmap[dir * nsn + s].area - 1.0));
-          }
-        }
-        const struct gkyl_gr_node_metric *metric = gkyl_array_cfetch(rec->vol, loc);
-        const struct gkyl_dg_map_vol *vmap = gkyl_array_cfetch(rec->vol_map, loc);
-        for (int n = 0; n < nvn; ++n) {
-          TEST_CHECK(memcmp(&metric[n], flat, sizeof(*flat)) == 0);
-          for (int a = 0; a < 3; ++a) {
-            for (int i = 0; i < 3; ++i) {
-              err = fmax(err, fabs(vmap[n].jac_dual[a][i] - (a == i ? 1.0 : 0.0)));
-            }
-          }
-          err = fmax(err, fabs(vmap[n].rjac - 1.0));
-        }
-      }
-      TEST_CHECK(err < 1.0e-12);
-      TEST_MSG("identity map, %dx p%d: largest error %.3e", cdim, poly_order, err);
-
-      gkyl_dg_metric_records_release(rec);
-      gkyl_dg_geom_release(dgg);
-      gkyl_dg_metric_records_release(rec_u);
-    }
+  const struct sep_map_ctx *map = ctx;
+  for (int d = 0; d < map->ndim; ++d) {
+    xp[d] = map->shift[d] + map->scale[d] * xc[d] + map->bend[d] * xc[d] * xc[d];
   }
 }
 
-// Values of the metric of a spacetime at a point, in the layout of the node arrays: lapse, shift,
-// h_ij, h_ij_inv, det_h of node n of num_nodes at v[k] + n + num_nodes c.
 static void
-spacetime_node_values(
-  const struct gkyl_gr_spacetime *st, const double *x, int num_nodes, int n, double *v[5]
+sep_map(double t, const double *xc, double *xp, void *ctx)
+{
+  sep_c2p(xc, xp, ctx);
+}
+
+// Jacobian of the map in each direction at the center of every cell, in both entries of the
+// direction (the mean over the cell of that of a quadratic map).
+static struct gkyl_array *
+sep_jacob_pos(
+  const struct sep_map_ctx *map, const struct gkyl_rect_grid *grid, const struct gkyl_range *range
 )
 {
-  const int comp[6][2] = {{0, 0}, {0, 1}, {0, 2}, {1, 1}, {1, 2}, {2, 2}};
-  struct gkyl_gr_metric_point mp;
-  gkyl_gr_spacetime_metric_point(st, 0.0, x[0], x[1], x[2], &mp);
-  double inv[3][3];
-  double det = gkyl_gr_metric_point_inv(&mp, inv);
-  v[0][n] = mp.lapse;
-  for (int i = 0; i < 3; ++i) {
-    v[1][i * num_nodes + n] = mp.shift[i];
+  struct gkyl_array *jacob = gkyl_array_new(GKYL_DOUBLE, 2 * map->ndim, range->volume);
+  struct gkyl_range_iter iter;
+  gkyl_range_iter_init(&iter, range);
+  while (gkyl_range_iter_next(&iter)) {
+    double xc[3], *jac = gkyl_array_fetch(jacob, gkyl_range_idx(range, iter.idx));
+    gkyl_rect_grid_cell_center(grid, iter.idx, xc);
+    for (int d = 0; d < map->ndim; ++d) {
+      jac[2 * d] = jac[2 * d + 1] = map->scale[d] + 2.0 * map->bend[d] * xc[d];
+    }
   }
-  for (int c = 0; c < 6; ++c) {
-    v[2][c * num_nodes + n] = mp.metric[comp[c][0]][comp[c][1]];
-    v[3][c * num_nodes + n] = inv[comp[c][0]][comp[c][1]];
-  }
-  v[4][n] = sqrt(det);
+  return jacob;
 }
 
-// Records of the identity map in the spacetime of a Kerr black hole against the records of the
-// node arrays of the same spacetime at the nodes of the grid (those of a basis of one order more,
-// which have the p + 2 nodes per direction of the mapped records): equal to round-off.
+// The records of a grid do not depend on how its map is given: those of the identity and of an
+// affine map of each coordinate, given as a position map (a Jacobian per direction in each cell,
+// nothing for the identity) and as the geometry of a mapping, agree to round-off in every array, in
+// flat space and in the spacetime of a Kerr black hole, with the terms of a relativistic fluid in
+// the latter (where the frames of the records with a dg_geom also carry the area element of the
+// face times sqrt(det gamma_ij)).
 static void
-test_mapped_spacetime(void)
+test_map_sources(void)
 {
   struct gkyl_gr_spacetime *st = make_blackhole();
-  const int ncomp[5] = {1, 3, 6, 6, 1};
   for (int cdim = 1; cdim <= 3; ++cdim) {
     for (int poly_order = 1; poly_order <= 2; ++poly_order) {
       struct gkyl_rect_grid grid;
@@ -489,107 +498,139 @@ test_mapped_spacetime(void)
       make_grid(cdim, &grid, &local_ext);
       struct gkyl_basis basis;
       gkyl_cart_modal_serendip(&basis, cdim, poly_order);
-      struct gkyl_basis basis_n;
-      gkyl_cart_modal_serendip(&basis_n, cdim, poly_order + 1);
-      int nsn = (int)pow(poly_order + 2, cdim - 1), nvn = (int)pow(poly_order + 2, cdim);
-      struct gkyl_dg_geom *dgg = make_geom(&grid, &local_ext, poly_order, 0, 0);
-
-      // Node arrays of the spacetime at the nodes of the grid: block d < cdim for the surface
-      // nodes of the lower faces of direction d, block cdim for the volume nodes.
-      struct gkyl_array *arr[4][5];
-      struct gkyl_surf_and_vol_node_arrays nodes[5];
-      for (int k = 0; k < 5; ++k) {
-        nodes[k] = (struct gkyl_surf_and_vol_node_arrays){0};
-        for (int d = 0; d <= cdim; ++d) {
-          arr[d][k] =
-            gkyl_array_new(GKYL_DOUBLE, ncomp[k] * (d < cdim ? nsn : nvn), local_ext.volume);
-        }
-        nodes[k].nodal_arr_surf_x_host = arr[0][k];
-        nodes[k].nodal_arr_surf_y_host = cdim > 1 ? arr[1][k] : 0;
-        nodes[k].nodal_arr_surf_z_host = cdim > 2 ? arr[2][k] : 0;
-        nodes[k].nodal_arr_vol_host = arr[cdim][k];
-      }
-      struct gkyl_range_iter iter;
-      gkyl_range_iter_init(&iter, &local_ext);
-      while (gkyl_range_iter_next(&iter)) {
-        long loc = gkyl_range_idx(&local_ext, iter.idx);
-        double xmid[3] = {0.0};
-        gkyl_rect_grid_cell_center(&grid, iter.idx, xmid);
-        for (int d = 0; d <= cdim; ++d) {
-          int nn = d < cdim ? nsn : nvn;
-          double *v[5];
-          for (int k = 0; k < 5; ++k) {
-            v[k] = gkyl_array_fetch(arr[d][k], loc);
-          }
-          for (int n = 0; n < nn; ++n) {
-            double x[3] = {0.0, 0.0, 0.0};
-            for (int k = 0, count = 0; k < cdim; ++k) {
-              double eta = d < cdim ? (k == d ? -1.0 : dgg->surf_ords[(cdim - 1) * n + count]) :
-                                      dgg->vol_ords[cdim * n + k];
-              count += k == d ? 0 : 1;
-              x[k] = xmid[k] + 0.5 * grid.dx[k] * eta;
-            }
-            spacetime_node_values(st, x, nn, n, v);
-          }
-        }
-      }
-
-      struct gkyl_dg_metric_records *rec_n =
-        gkyl_dg_metric_records_new(&(struct gkyl_dg_metric_records_inp){
-          .grid = &grid,
-          .conf_basis = &basis_n,
-          .range = &local_ext,
-          .lapse = &nodes[0],
-          .shift = &nodes[1],
-          .h_ij = &nodes[2],
-          .h_ij_inv = &nodes[3],
-          .det_h = &nodes[4],
-        });
+      struct sep_map_ctx maps[2] = {
+        {.ndim = cdim, .scale = {1.0, 1.0, 1.0}},
+        {.ndim = cdim, .shift = {0.3, -0.2, 0.5}, .scale = {1.4, 0.8, 1.1}},
+      };
       struct gkyl_gr_spacetime_eval_ctx eval_ctx = {.spacetime = st, .ndim = cdim};
-      struct gkyl_dg_metric_records *rec =
-        gkyl_dg_metric_records_new(&(struct gkyl_dg_metric_records_inp){
-          .grid = &grid,
-          .conf_basis = &basis,
-          .range = &local_ext,
-          .dg_geom = dgg,
-          .metric_func = gkyl_gr_spacetime_eval_metric_point,
-          .metric_ctx = &eval_ctx,
-        });
-
-      double err = 0.0;
-      for (long loc = 0; loc < local_ext.volume; ++loc) {
-        const struct gkyl_gr_face_frame *frame = gkyl_array_cfetch(rec->face, loc);
-        const struct gkyl_gr_face_frame *frame_n = gkyl_array_cfetch(rec_n->face, loc);
-        for (int r = 0; r < cdim * nsn; ++r) {
-          err = fmax(err, max_abs_diff(3, frame[r].norm, frame_n[r].norm));
-          err = fmax(err, max_abs_diff(3, frame[r].tau1, frame_n[r].tau1));
-          err = fmax(err, max_abs_diff(3, frame[r].tau2, frame_n[r].tau2));
-          err = fmax(err, max_abs_diff(3, frame[r].shift, frame_n[r].shift));
-          err = fmax(err, fabs(frame[r].lapse - frame_n[r].lapse));
-          err = fmax(err, fabs(frame[r].lenr - frame_n[r].lenr));
+      for (int m = 0; m < 2; ++m) {
+        struct gkyl_dg_geom *dgg = make_geom(&grid, &local_ext, poly_order, sep_map, &maps[m]);
+        struct gkyl_array *jacob = sep_jacob_pos(&maps[m], &grid, &local_ext);
+        // Flat space, the spacetime, and the spacetime with the terms of a fluid.
+        for (int k = 0; k < 3; ++k) {
+          struct gkyl_dg_metric_records_inp inp = {
+            .grid = &grid,
+            .conf_basis = &basis,
+            .range = &local_ext,
+            .num_quad = poly_order + 2,
+            .metric_func = k == 0 ? 0 : gkyl_gr_spacetime_eval_metric_point,
+            .metric_ctx = &eval_ctx,
+            .with_center = true,
+            .with_fluid_terms = k == 2,
+          };
+          struct gkyl_dg_metric_records_inp inp_pos = inp, inp_geom = inp;
+          inp_pos.c2p_func = m == 0 ? 0 : sep_c2p;
+          inp_pos.c2p_func_ctx = &maps[m];
+          inp_pos.jacob_pos = m == 0 ? 0 : jacob;
+          inp_geom.dg_geom = dgg;
+          struct gkyl_dg_metric_records *rec_pos = gkyl_dg_metric_records_new(&inp_pos);
+          struct gkyl_dg_metric_records *rec_geom = gkyl_dg_metric_records_new(&inp_geom);
+          TEST_CHECK(!rec_pos->is_mapped && rec_geom->is_mapped);
+          TEST_CHECK(rec_pos->stride == (m == 0 && k == 0 ? 0 : 1));
+          TEST_CHECK(rec_pos->map_stride == (m == 0 && k < 2 ? 0 : 1));
+          TEST_CHECK(rec_geom->stride == 1 && rec_geom->map_stride == 1);
+          struct records_error err = compare_records(rec_pos, rec_geom, &local_ext);
+          TEST_CHECK(err.triple < 1.0e-13);
+          TEST_CHECK(k == 2 || err.face < 1.0e-13);
+          TEST_CHECK(err.vol < 1.0e-13);
+          TEST_CHECK(err.map < 1.0e-12);
+          TEST_CHECK(err.center < 1.0e-13);
+          TEST_CHECK(err.fluid < 1.0e-12);
+          TEST_MSG(
+            "%dx p%d map %d case %d: triple %.1e face %.1e vol %.1e map %.1e center %.1e fluid %.1e",
+            cdim, poly_order, m, k, err.triple, err.face, err.vol, err.map, err.center, err.fluid
+          );
+          gkyl_dg_metric_records_release(rec_geom);
+          gkyl_dg_metric_records_release(rec_pos);
         }
-        const struct gkyl_gr_node_metric *metric = gkyl_array_cfetch(rec->vol, loc);
-        const struct gkyl_gr_node_metric *metric_n = gkyl_array_cfetch(rec_n->vol, loc);
-        for (int n = 0; n < nvn; ++n) {
-          err = fmax(err, fabs(metric[n].lapse - metric_n[n].lapse));
-          err = fmax(err, fabs(metric[n].sqrt_det - metric_n[n].sqrt_det));
-          err = fmax(err, max_abs_diff(3, metric[n].shift, metric_n[n].shift));
-          err = fmax(err, max_abs_diff(6, metric[n].metric, metric_n[n].metric));
-          err = fmax(err, max_abs_diff(6, metric[n].metric_inv, metric_n[n].metric_inv));
-        }
+        gkyl_array_release(jacob);
+        gkyl_dg_geom_release(dgg);
       }
-      TEST_CHECK(err < 1.0e-12);
+    }
+  }
+  gkyl_gr_spacetime_release(st);
+}
+
+// A quadratic map of each coordinate, given as a position map (its mean Jacobian in each cell) and
+// as the geometry of a mapping, which reproduces it, in the spacetime of a Kerr black hole: the
+// nodes are the same points, with the same metric and the same triples of the faces to round-off,
+// and J e^a_i and the area elements of the position map are the means over the nodes of those of the
+// geometry.
+static void
+test_map_sources_separable(void)
+{
+  struct gkyl_gr_spacetime *st = make_blackhole();
+  for (int cdim = 1; cdim <= 3; ++cdim) {
+    for (int poly_order = 1; poly_order <= 2; ++poly_order) {
+      struct gkyl_rect_grid grid;
+      struct gkyl_range local_ext;
+      make_grid(cdim, &grid, &local_ext);
+      struct gkyl_basis basis;
+      gkyl_cart_modal_serendip(&basis, cdim, poly_order);
+      struct sep_map_ctx map = {
+        .ndim = cdim,
+        .shift = {0.3, -0.2, 0.5},
+        .scale = {1.4, 0.8, 1.1},
+        .bend = {0.2, -0.1, 0.15},
+      };
+      struct gkyl_gr_spacetime_eval_ctx eval_ctx = {.spacetime = st, .ndim = cdim};
+      struct gkyl_dg_geom *dgg = make_geom(&grid, &local_ext, poly_order, sep_map, &map);
+      struct gkyl_array *jacob = sep_jacob_pos(&map, &grid, &local_ext);
+      struct gkyl_dg_metric_records_inp inp = {
+        .grid = &grid,
+        .conf_basis = &basis,
+        .range = &local_ext,
+        .num_quad = poly_order + 2,
+        .metric_func = gkyl_gr_spacetime_eval_metric_point,
+        .metric_ctx = &eval_ctx,
+        .with_center = true,
+      };
+      struct gkyl_dg_metric_records_inp inp_pos = inp, inp_geom = inp;
+      inp_pos.c2p_func = sep_c2p;
+      inp_pos.c2p_func_ctx = &map;
+      inp_pos.jacob_pos = jacob;
+      inp_geom.dg_geom = dgg;
+      struct gkyl_dg_metric_records *rec_pos = gkyl_dg_metric_records_new(&inp_pos);
+      struct gkyl_dg_metric_records *rec_geom = gkyl_dg_metric_records_new(&inp_geom);
+      struct records_error err = compare_records(rec_pos, rec_geom, &local_ext);
+      TEST_CHECK(err.triple < 1.0e-13);
+      TEST_CHECK(err.vol < 1.0e-13);
+      TEST_CHECK(err.center < 1.0e-13);
       TEST_MSG(
-        "identity map in a black hole spacetime, %dx p%d: largest error %.3e", cdim, poly_order, err
+        "%dx p%d: triple %.1e vol %.1e center %.1e", cdim, poly_order, err.triple, err.vol,
+        err.center
       );
 
-      gkyl_dg_metric_records_release(rec);
-      gkyl_dg_metric_records_release(rec_n);
-      for (int k = 0; k < 5; ++k) {
-        for (int d = 0; d <= cdim; ++d) {
-          gkyl_array_release(arr[d][k]);
+      int nsn = rec_pos->num_surf_nodes, nvn = rec_pos->num_vol_nodes;
+      double err_mean = 0.0;
+      for (long loc = 0; loc < local_ext.volume; ++loc) {
+        const struct gkyl_dg_map_vol *vm_pos = gkyl_array_cfetch(rec_pos->vol_map, loc);
+        const struct gkyl_dg_map_vol *vm_geom = gkyl_array_cfetch(rec_geom->vol_map, loc);
+        double mean[3][3] = {{0.0}}, vol_ref = pow(2.0, cdim), surf_ref = pow(2.0, cdim - 1);
+        for (int n = 0; n < nvn; ++n) {
+          for (int a = 0; a < 3; ++a) {
+            for (int i = 0; i < 3; ++i) {
+              mean[a][i] += dgg->vol_weights[n] / vol_ref * vm_geom[n].jac_dual[a][i];
+            }
+          }
+        }
+        err_mean = fmax(err_mean, max_abs_diff(9, &mean[0][0], &vm_pos[0].jac_dual[0][0]));
+        const struct gkyl_dg_map_face *fm_pos = gkyl_array_cfetch(rec_pos->face_map, loc);
+        const struct gkyl_dg_map_face *fm_geom = gkyl_array_cfetch(rec_geom->face_map, loc);
+        for (int d = 0; d < cdim; ++d) {
+          double area = 0.0;
+          for (int s = 0; s < nsn; ++s) {
+            area += dgg->surf_weights[s] / surf_ref * fm_geom[d * nsn + s].area;
+          }
+          err_mean = fmax(err_mean, fabs(area - fm_pos[d * nsn].area));
         }
       }
+      TEST_CHECK(err_mean < 1.0e-13);
+      TEST_MSG("%dx p%d: largest difference of the means %.3e", cdim, poly_order, err_mean);
+
+      gkyl_dg_metric_records_release(rec_geom);
+      gkyl_dg_metric_records_release(rec_pos);
+      gkyl_array_release(jacob);
       gkyl_dg_geom_release(dgg);
     }
   }
@@ -1008,8 +1049,6 @@ test_mapped_geom_nodes(void)
     int nsn = cdim == 2 ? 2 : 4, nvn = cdim == 2 ? 4 : 8;
     TEST_CHECK(rec->is_mapped && rec->stride == 1 && rec->map_stride == 1);
     TEST_CHECK(rec->num_surf_nodes == nsn && rec->num_vol_nodes == nvn);
-    TEST_CHECK(rec->num_face_rec == nsn && rec->num_face_map_rec == nsn);
-    TEST_CHECK(rec->num_vol_rec == nvn && rec->num_vol_map_rec == nvn);
 
     double err_rjac = 0.0, err_dual = 0.0, err_area = 0.0;
     struct gkyl_range_iter iter;
@@ -1029,9 +1068,9 @@ test_mapped_geom_nodes(void)
       for (int d = 0; d < cdim; ++d) {
         const struct gkyl_dg_surf_geom *sg = gkyl_dg_geom_get_surf(dgg, d, iter.idx);
         const struct gkyl_gr_face_frame *frame =
-          gkyl_dg_metric_records_face_frames(rec->face, rec->stride, rec->num_face_rec, d, loc);
+          gkyl_dg_metric_records_face_frames(rec->face, rec->stride, rec->num_surf_nodes, d, loc);
         const struct gkyl_dg_map_face *fmap = gkyl_dg_metric_records_face_map(
-          rec->face_map, rec->map_stride, rec->num_face_map_rec, d, loc
+          rec->face_map, rec->map_stride, rec->num_surf_nodes, d, loc
         );
         for (int s = 0; s < nsn; ++s) {
           err_area = fmax(err_area, fabs(fmap[s].area - sg[s].area_elem));
@@ -1078,38 +1117,13 @@ frame_error(const struct gkyl_gr_metric_point *mp, const struct gkyl_gr_face_fra
   return err;
 }
 
-// Position of node n of block d of a cell with center xmid (d < cdim: the surface nodes of its
-// lower face of direction d; d = cdim: its volume nodes), in the node order of a geometry with the
-// same nodes per direction.
+// Records of a Kerr black hole on the grid without a map: at the nodes of the faces and at the cell
+// centers, the frames of the spacetime there; at the volume nodes, its metric and, with the terms
+// of a fluid, the metric with the gradient of the slab and the frame of the coordinate directions.
 static void
-node_position(
-  const struct gkyl_dg_geom *dgg, const struct gkyl_rect_grid *grid, const double *xmid, int d,
-  int n, double x[3]
-)
-{
-  int cdim = grid->ndim;
-  for (int k = 0; k < 3; ++k) {
-    x[k] = 0.0;
-  }
-  for (int k = 0, count = 0; k < cdim; ++k) {
-    double eta = d < cdim ? (k == d ? -1.0 : dgg->surf_ords[(cdim - 1) * n + count]) :
-                            dgg->vol_ords[cdim * n + k];
-    count += k == d ? 0 : 1;
-    x[k] = xmid[k] + 0.5 * grid->dx[k] * eta;
-  }
-}
-
-// Records of the metric function of a Kerr black hole on the grid without a map:
-// - equal to the records of the node arrays of the same spacetime at the same nodes;
-// - at the volume nodes, the metric of the spacetime with the gradient of the slab, and the
-//   frame of the coordinate directions;
-// - at the cell centers, the frames of the spacetime there, which the records of the node arrays
-//   with the same metric function also hold.
-static void
-test_sampled(void)
+test_spacetime(void)
 {
   struct gkyl_gr_spacetime *st = make_blackhole();
-  const int ncomp[5] = {1, 3, 6, 6, 1};
   for (int cdim = 1; cdim <= 3; ++cdim) {
     for (int poly_order = 1; poly_order <= 2; ++poly_order) {
       struct gkyl_rect_grid grid;
@@ -1118,158 +1132,184 @@ test_sampled(void)
       struct gkyl_basis basis;
       gkyl_cart_modal_serendip(&basis, cdim, poly_order);
       int nsn = (int)pow(poly_order + 1, cdim - 1), nvn = (int)pow(poly_order + 1, cdim);
-      // Geometry with the p + 1 nodes per direction of the records, for the positions of the nodes.
-      struct gkyl_dg_geom *dgg = gkyl_dg_geom_new(&(struct gkyl_dg_geom_inp){
-        .grid = &grid,
-        .range = &local_ext,
-        .nquad = poly_order + 1,
-        .ncurl = poly_order + 2,
-      });
-
-      // Node arrays of the spacetime at the nodes of the grid: block d < cdim for the surface
-      // nodes of the lower faces of direction d, block cdim for the volume nodes.
-      struct gkyl_array *arr[4][5];
-      struct gkyl_surf_and_vol_node_arrays nodes[5];
-      for (int k = 0; k < 5; ++k) {
-        nodes[k] = (struct gkyl_surf_and_vol_node_arrays){0};
-        for (int d = 0; d <= cdim; ++d) {
-          arr[d][k] =
-            gkyl_array_new(GKYL_DOUBLE, ncomp[k] * (d < cdim ? nsn : nvn), local_ext.volume);
-        }
-        nodes[k].nodal_arr_surf_x_host = arr[0][k];
-        nodes[k].nodal_arr_surf_y_host = cdim > 1 ? arr[1][k] : 0;
-        nodes[k].nodal_arr_surf_z_host = cdim > 2 ? arr[2][k] : 0;
-        nodes[k].nodal_arr_vol_host = arr[cdim][k];
+      struct gkyl_gr_spacetime_eval_ctx eval_ctx = {.spacetime = st, .ndim = cdim};
+      struct gkyl_dg_metric_records *rec[2];
+      for (int k = 0; k < 2; ++k) {
+        rec[k] = gkyl_dg_metric_records_new(&(struct gkyl_dg_metric_records_inp){
+          .grid = &grid,
+          .conf_basis = &basis,
+          .range = &local_ext,
+          .metric_func = gkyl_gr_spacetime_eval_metric_point,
+          .metric_ctx = &eval_ctx,
+          .with_center = true,
+          .with_fluid_terms = k == 1,
+        });
+        TEST_CHECK(rec[k]->stride == 1);
+        TEST_CHECK(rec[k]->num_surf_nodes == nsn && rec[k]->num_vol_nodes == nvn);
       }
+      TEST_CHECK(rec[0]->node_geom == 0);
+      TEST_CHECK(rec[1]->node_geom->size == local_ext.volume);
+      check_unmapped_terms(rec[0]);
+
+      double err_face = 0.0, err_metric = 0.0, err_node = 0.0, err_frame = 0.0, err_center = 0.0;
       struct gkyl_range_iter iter;
       gkyl_range_iter_init(&iter, &local_ext);
       while (gkyl_range_iter_next(&iter)) {
         long loc = gkyl_range_idx(&local_ext, iter.idx);
-        double xmid[3] = {0.0};
+        double xmid[3] = {0.0}, x[3];
         gkyl_rect_grid_cell_center(&grid, iter.idx, xmid);
-        for (int d = 0; d <= cdim; ++d) {
-          int nn = d < cdim ? nsn : nvn;
-          double *v[5];
-          for (int k = 0; k < 5; ++k) {
-            v[k] = gkyl_array_fetch(arr[d][k], loc);
+        struct gkyl_gr_metric_point mp;
+        for (int k = 0; k < 2; ++k) {
+          const struct gkyl_gr_face_frame *frame = gkyl_array_cfetch(rec[k]->face, loc);
+          const struct gkyl_gr_node_metric *metric = gkyl_array_cfetch(rec[k]->vol, loc);
+          const struct gkyl_gr_face_frame *center = gkyl_array_cfetch(rec[k]->center, loc);
+          for (int d = 0; d < cdim; ++d) {
+            for (int s = 0; s < nsn; ++s) {
+              node_position(poly_order + 1, &grid, xmid, d, s, x);
+              gkyl_gr_spacetime_metric_point(st, 0.0, x[0], x[1], x[2], &mp);
+              err_face = fmax(err_face, frame_error(&mp, &frame[d * nsn + s], d));
+            }
+            gkyl_gr_spacetime_metric_point(st, 0.0, xmid[0], xmid[1], xmid[2], &mp);
+            err_center = fmax(err_center, frame_error(&mp, &center[d], d));
           }
-          for (int n = 0; n < nn; ++n) {
-            double x[3];
-            node_position(dgg, &grid, xmid, d, n, x);
-            spacetime_node_values(st, x, nn, n, v);
+          for (int n = 0; n < nvn; ++n) {
+            node_position(poly_order + 1, &grid, xmid, cdim, n, x);
+            gkyl_gr_spacetime_metric_point(st, 0.0, x[0], x[1], x[2], &mp);
+            err_metric = fmax(err_metric, node_metric_error(&mp, &metric[n]));
           }
         }
-      }
-
-      struct gkyl_gr_spacetime_eval_ctx eval_ctx = {.spacetime = st, .ndim = cdim};
-      struct gkyl_dg_metric_records *rec_n =
-        gkyl_dg_metric_records_new(&(struct gkyl_dg_metric_records_inp){
-          .grid = &grid,
-          .conf_basis = &basis,
-          .range = &local_ext,
-          .lapse = &nodes[0],
-          .shift = &nodes[1],
-          .h_ij = &nodes[2],
-          .h_ij_inv = &nodes[3],
-          .det_h = &nodes[4],
-          .metric_func = gkyl_gr_spacetime_eval_metric_point,
-          .metric_ctx = &eval_ctx,
-          .with_center = true,
-        });
-      struct gkyl_dg_metric_records *rec =
-        gkyl_dg_metric_records_new(&(struct gkyl_dg_metric_records_inp){
-          .grid = &grid,
-          .conf_basis = &basis,
-          .range = &local_ext,
-          .metric_func = gkyl_gr_spacetime_eval_metric_point,
-          .metric_ctx = &eval_ctx,
-          .with_center = true,
-        });
-      TEST_CHECK(rec->stride == 1 && rec->num_face_rec == nsn && rec->num_vol_rec == nvn);
-      TEST_CHECK(rec->node_geom->size == local_ext.volume);
-      TEST_CHECK(rec_n->node_geom == 0);
-      check_unmapped_terms(rec);
-
-      double err_rec = 0.0, err_metric = 0.0, err_frame = 0.0, err_center = 0.0;
-      bool same_center = true;
-      gkyl_range_iter_init(&iter, &local_ext);
-      while (gkyl_range_iter_next(&iter)) {
-        long loc = gkyl_range_idx(&local_ext, iter.idx);
-        const struct gkyl_gr_face_frame *frame = gkyl_array_cfetch(rec->face, loc);
-        const struct gkyl_gr_face_frame *frame_n = gkyl_array_cfetch(rec_n->face, loc);
-        for (int r = 0; r < cdim * nsn; ++r) {
-          err_rec = fmax(err_rec, max_abs_diff(3, frame[r].norm, frame_n[r].norm));
-          err_rec = fmax(err_rec, max_abs_diff(3, frame[r].tau1, frame_n[r].tau1));
-          err_rec = fmax(err_rec, max_abs_diff(3, frame[r].tau2, frame_n[r].tau2));
-          err_rec = fmax(err_rec, max_abs_diff(3, frame[r].shift, frame_n[r].shift));
-          err_rec = fmax(err_rec, fabs(frame[r].lapse - frame_n[r].lapse));
-          err_rec = fmax(err_rec, fabs(frame[r].lenr - frame_n[r].lenr));
-        }
-        const struct gkyl_gr_node_metric *metric = gkyl_array_cfetch(rec->vol, loc);
-        const struct gkyl_gr_node_metric *metric_n = gkyl_array_cfetch(rec_n->vol, loc);
-        const struct gkyl_gr_node_geom *node = gkyl_array_cfetch(rec->node_geom, loc);
-        double xmid[3] = {0.0};
-        gkyl_rect_grid_cell_center(&grid, iter.idx, xmid);
+        const struct gkyl_gr_node_geom *node = gkyl_array_cfetch(rec[1]->node_geom, loc);
         for (int n = 0; n < nvn; ++n) {
-          err_rec = fmax(err_rec, fabs(metric[n].lapse - metric_n[n].lapse));
-          err_rec = fmax(err_rec, fabs(metric[n].sqrt_det - metric_n[n].sqrt_det));
-          err_rec = fmax(err_rec, max_abs_diff(3, metric[n].shift, metric_n[n].shift));
-          err_rec = fmax(err_rec, max_abs_diff(6, metric[n].metric, metric_n[n].metric));
-          err_rec = fmax(err_rec, max_abs_diff(6, metric[n].metric_inv, metric_n[n].metric_inv));
-
-          double x[3];
-          node_position(dgg, &grid, xmid, cdim, n, x);
-          struct gkyl_gr_metric_point mp;
+          node_position(poly_order + 1, &grid, xmid, cdim, n, x);
           gkyl_gr_spacetime_metric_point(st, 0.0, x[0], x[1], x[2], &mp);
           gkyl_gr_metric_point_slab(cdim, &mp);
-          err_metric = fmax(
-            err_metric,
+          err_node = fmax(
+            err_node,
             max_abs_diff(
               sizeof(mp) / sizeof(double), (const double *)&node[n].metric, (const double *)&mp
             )
           );
           err_frame = fmax(err_frame, frame_error(&mp, &node[n].frame, 0));
         }
-        const struct gkyl_gr_face_frame *center = gkyl_array_cfetch(rec->center, loc);
-        const struct gkyl_gr_face_frame *center_n = gkyl_array_cfetch(rec_n->center, loc);
-        struct gkyl_gr_metric_point mp_c;
-        gkyl_gr_spacetime_metric_point(st, 0.0, xmid[0], xmid[1], xmid[2], &mp_c);
-        for (int dir = 0; dir < cdim; ++dir) {
-          err_center = fmax(err_center, frame_error(&mp_c, &center[dir], dir));
-        }
-        same_center = same_center &&
-                      memcmp(center, center_n, cdim * sizeof(struct gkyl_gr_face_frame)) == 0;
       }
-      TEST_CHECK(err_rec < 1.0e-14);
-      TEST_MSG(
-        "against the node arrays, %dx p%d: largest difference %.3e", cdim, poly_order, err_rec
-      );
+      TEST_CHECK(err_face < 1.0e-13);
+      TEST_MSG("frames of the faces, %dx p%d: %.3e", cdim, poly_order, err_face);
       TEST_CHECK(err_metric < 1.0e-14);
       TEST_MSG("metric of the volume nodes, %dx p%d: %.3e", cdim, poly_order, err_metric);
+      TEST_CHECK(err_node < 1.0e-14);
+      TEST_MSG("gradient at the volume nodes, %dx p%d: %.3e", cdim, poly_order, err_node);
       TEST_CHECK(err_frame < 1.0e-13);
       TEST_MSG("frames of the volume nodes, %dx p%d: %.3e", cdim, poly_order, err_frame);
       TEST_CHECK(err_center < 1.0e-13);
       TEST_MSG("frames of the cell centers, %dx p%d: %.3e", cdim, poly_order, err_center);
-      TEST_CHECK(same_center);
 
-      gkyl_dg_metric_records_release(rec);
-      gkyl_dg_metric_records_release(rec_n);
-      for (int k = 0; k < 5; ++k) {
-        for (int d = 0; d <= cdim; ++d) {
-          gkyl_array_release(arr[d][k]);
-        }
-      }
-      gkyl_dg_geom_release(dgg);
+      gkyl_dg_metric_records_release(rec[0]);
+      gkyl_dg_metric_records_release(rec[1]);
     }
   }
   gkyl_gr_spacetime_release(st);
+}
+
+// Frames of the cell centers of mapped grids:
+// - of an affine map with non-orthogonal tangents in the spacetime of a Kerr black hole, that of
+//   gkyl_gr_metric_point_face_frame for the metric at the image of the center and the triple of the
+//   faces of the geometry, which is the same at every node;
+// - of the polar map in flat space, the radial and azimuthal directions at the angle of the center
+//   with lenr 1.
+static void
+test_mapped_center(void)
+{
+  struct gkyl_gr_spacetime *st = make_blackhole();
+  for (int cdim = 1; cdim <= 3; ++cdim) {
+    struct gkyl_rect_grid grid;
+    struct gkyl_range local_ext;
+    make_grid(cdim, &grid, &local_ext);
+    struct gkyl_basis basis;
+    gkyl_cart_modal_serendip(&basis, cdim, 1);
+    struct gkyl_dg_geom *dgg = make_geom(&grid, &local_ext, 1, affine_map, &cdim);
+    struct gkyl_gr_spacetime_eval_ctx eval_ctx = {.spacetime = st, .ndim = cdim};
+    struct gkyl_dg_metric_records *rec =
+      gkyl_dg_metric_records_new(&(struct gkyl_dg_metric_records_inp){
+        .grid = &grid,
+        .conf_basis = &basis,
+        .range = &local_ext,
+        .dg_geom = dgg,
+        .metric_func = gkyl_gr_spacetime_eval_metric_point,
+        .metric_ctx = &eval_ctx,
+        .with_center = true,
+      });
+    double err = 0.0;
+    struct gkyl_range_iter iter;
+    gkyl_range_iter_init(&iter, &local_ext);
+    while (gkyl_range_iter_next(&iter)) {
+      double xmid[3] = {0.0}, x[3] = {0.0};
+      gkyl_rect_grid_cell_center(&grid, iter.idx, xmid);
+      affine_map(0.0, xmid, x, &cdim);
+      struct gkyl_gr_metric_point mp;
+      gkyl_gr_spacetime_metric_point(st, 0.0, x[0], x[1], x[2], &mp);
+      const struct gkyl_gr_face_frame *center =
+        gkyl_array_cfetch(rec->center, gkyl_range_idx(&local_ext, iter.idx));
+      for (int d = 0; d < cdim; ++d) {
+        const struct gkyl_dg_surf_geom *sg = gkyl_dg_geom_get_surf(dgg, d, iter.idx);
+        struct gkyl_gr_face_frame frame;
+        gkyl_gr_metric_point_face_frame(&mp, sg->norm.x, sg->tau1.x, sg->tau2.x, &frame);
+        err = fmax(
+          err, max_abs_diff(
+                 sizeof(frame) / sizeof(double), (const double *)&center[d], (const double *)&frame
+               )
+        );
+      }
+    }
+    TEST_CHECK(err < 1.0e-12);
+    TEST_MSG("affine map in a black hole spacetime, %dx: %.3e", cdim, err);
+    gkyl_dg_metric_records_release(rec);
+    gkyl_dg_geom_release(dgg);
+  }
+  gkyl_gr_spacetime_release(st);
+
+  struct gkyl_rect_grid grid;
+  struct gkyl_range local, local_ext;
+  make_grid_on(
+    2, (double[]){0.5, 0.0}, (double[]){1.5, 0.5 * M_PI}, (int[]){4, 5}, &grid, &local, &local_ext
+  );
+  struct gkyl_basis basis;
+  gkyl_cart_modal_serendip(&basis, 2, 1);
+  struct gkyl_dg_geom *dgg = make_geom(&grid, &local_ext, 1, polar_map, 0);
+  struct gkyl_dg_metric_records *rec =
+    gkyl_dg_metric_records_new(&(struct gkyl_dg_metric_records_inp){
+      .grid = &grid,
+      .conf_basis = &basis,
+      .range = &local_ext,
+      .dg_geom = dgg,
+      .with_center = true,
+    });
+  double err = 0.0;
+  struct gkyl_range_iter iter;
+  gkyl_range_iter_init(&iter, &local);
+  while (gkyl_range_iter_next(&iter)) {
+    double xmid[2];
+    gkyl_rect_grid_cell_center(&grid, iter.idx, xmid);
+    const struct gkyl_gr_face_frame *center =
+      gkyl_array_cfetch(rec->center, gkyl_range_idx(&local_ext, iter.idx));
+    const double norm[2][3] = {
+      {cos(xmid[1]), sin(xmid[1]), 0.0}, {-sin(xmid[1]), cos(xmid[1]), 0.0}
+    };
+    for (int d = 0; d < 2; ++d) {
+      err = fmax(err, max_abs_diff(3, center[d].norm, norm[d]));
+      err = fmax(err, fabs(center[d].lenr - 1.0));
+    }
+  }
+  TEST_CHECK(err < 1.0e-12);
+  TEST_MSG("polar map: %.3e", err);
+  gkyl_dg_metric_records_release(rec);
+  gkyl_dg_geom_release(dgg);
 }
 
 // The volume nodes of the records are in the node order of gkyl_dg_conf_nodal: the node values of
 // the expansion of x in a cell are the positions of the nodes whose metric the records hold, which
 // the lapse of the Kerr hole identifies along the x axis.
 static void
-test_sampled_node_order(void)
+test_node_order(void)
 {
   struct gkyl_gr_spacetime *st = make_blackhole();
   struct gkyl_rect_grid grid;
@@ -1293,12 +1333,12 @@ test_sampled_node_order(void)
   f[0] = xc[0] * sqrt(2.0);
   f[1] = 0.5 * grid.dx[0] * sqrt(2.0 / 3.0);
   dg_conf_nodal_conf_to_nodal_1x_ser_p1(f, fn);
-  const struct gkyl_gr_node_geom *node =
-    gkyl_array_cfetch(rec->node_geom, gkyl_range_idx(&local_ext, idx));
+  const struct gkyl_gr_node_metric *metric =
+    gkyl_array_cfetch(rec->vol, gkyl_range_idx(&local_ext, idx));
   for (int n = 0; n < 2; ++n) {
     struct gkyl_gr_metric_point mp;
     gkyl_gr_spacetime_metric_point(st, 0.0, fn[n], 0.0, 0.0, &mp);
-    TEST_CHECK(fabs(node[n].metric.lapse - mp.lapse) < 1.0e-14);
+    TEST_CHECK(fabs(metric[n].lapse - mp.lapse) < 1.0e-14);
   }
   TEST_CHECK(fn[0] < fn[1]);
   gkyl_dg_metric_records_release(rec);
@@ -1310,7 +1350,7 @@ test_sampled_node_order(void)
 // last bit in 1x and 2x; in 3x the flat normals are unit vectors only to round-off, and the frame
 // normalises them. The frames of the volume nodes are the coordinate triple.
 static void
-test_sampled_flat(void)
+test_minkowski(void)
 {
   struct gkyl_gr_spacetime *st = gkyl_gr_minkowski_new(false);
   for (int cdim = 1; cdim <= 3; ++cdim) {
@@ -1329,6 +1369,7 @@ test_sampled_flat(void)
         .metric_func = gkyl_gr_spacetime_eval_metric_point,
         .metric_ctx = &eval_ctx,
         .with_center = true,
+        .with_fluid_terms = true,
       });
     struct gkyl_wave_geom *wg = gkyl_wave_geom_new(&grid, &local_ext, 0, 0, false);
     double tol = cdim < 3 ? 0.0 : 4.0e-16;
@@ -1372,13 +1413,14 @@ test_sampled_flat(void)
 TEST_LIST = {
   {"uniform", test_uniform},
   {"frames_and_metric", test_frames_and_metric},
-  {"sampled", test_sampled},
-  {"sampled_node_order", test_sampled_node_order},
-  {"sampled_flat", test_sampled_flat},
-  {"mapped_identity", test_mapped_identity},
-  {"mapped_spacetime", test_mapped_spacetime},
+  {"spacetime", test_spacetime},
+  {"node_order", test_node_order},
+  {"minkowski", test_minkowski},
+  {"map_sources", test_map_sources},
+  {"map_sources_separable", test_map_sources_separable},
   {"mapped_affine_fv", test_mapped_affine_fv},
   {"mapped_free_stream", test_mapped_free_stream},
   {"mapped_geom_nodes", test_mapped_geom_nodes},
+  {"mapped_center", test_mapped_center},
   {NULL, NULL}
 };

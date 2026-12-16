@@ -113,21 +113,19 @@ struct dg_gr_euler {
   gkyl_gr_euler_inp par;
   gkyl_gr_ultra_rel_euler_inp ultra_rel_par;
   // Frames of the nodes of the lower faces of each cell (face of the records), with the stride of
-  // the records and the records per direction in an element.
+  // the records and the surface nodes of a face.
   const struct gkyl_array *face_frame;
   int face_stride;
-  int num_face_rec;
+  int num_surf_nodes;
   // Factors of the traces of the two cells at the nodes of the lower faces of each cell (face_dens
   // of the records; 0 on a mapped grid), and pressure factor at the interior nodes (press_fac).
   const struct gkyl_array *face_dens;
   const struct gkyl_array *press_fac;
   // Grid mapped by mapc2p: the terms of the map at the nodes of the faces and of the cells
-  // (face_map and vol_map of the records; 0 on a grid without a map), and the records per
-  // direction in an element of face_map.
+  // (face_map and vol_map of the records; 0 on a grid without a map).
   bool is_mapped;
   const struct gkyl_array *face_map;
   const struct gkyl_array *vol_map;
-  int num_face_map_rec;
   // Flux boundary condition of each edge ([d] lower, [d + cdim] upper), and the exterior state of a
   // copy or reflecting edge: the trace of the boundary cell on its face on the side ext_side (-1
   // lower, +1 upper), with its normal momentum times ext_sign. A copy edge takes the face opposite
@@ -286,7 +284,7 @@ GKYL_CU_D static inline const struct gkyl_gr_face_frame *
 dg_gr_euler_face_frames(const struct dg_gr_euler *gr_euler, int dir, long loc_r)
 {
   return gkyl_dg_metric_records_face_frames(
-    gr_euler->face_frame, gr_euler->face_stride, gr_euler->num_face_rec, dir, loc_r
+    gr_euler->face_frame, gr_euler->face_stride, gr_euler->num_surf_nodes, dir, loc_r
   );
 }
 
@@ -297,7 +295,7 @@ GKYL_CU_D static inline const double *
 dg_gr_euler_face_dens(const struct dg_gr_euler *gr_euler, int dir, long loc_r)
 {
   return (const double *)gkyl_array_cfetch(gr_euler->face_dens, loc_r) +
-         dir * gr_euler->num_face_rec * 2;
+         dir * gr_euler->num_surf_nodes * 2;
 }
 
 // Riemann flux of an interface in the frames of its surface nodes (the gas with a rest-mass
@@ -373,7 +371,7 @@ GKYL_CU_D static inline const struct gkyl_dg_map_face *
 dg_gr_euler_face_map(const struct dg_gr_euler *gr_euler, int dir, long loc_r)
 {
   return gkyl_dg_metric_records_face_map(
-    gr_euler->face_map, 1, gr_euler->num_face_map_rec, dir, loc_r
+    gr_euler->face_map, 1, gr_euler->num_surf_nodes, dir, loc_r
   );
 }
 

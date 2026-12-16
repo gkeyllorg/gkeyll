@@ -52,7 +52,7 @@ dg_gr_euler_setup(struct dg_gr_euler *gr_euler, const struct gkyl_dg_gr_euler_in
   for (int d = 0; d < cdim; ++d) {
     num_kernel_nodes *= inp->cbasis->poly_order + 1;
   }
-  assert(!gr_euler->is_mapped || inp->records->num_vol_nodes == num_kernel_nodes);
+  assert(inp->records->num_vol_nodes == num_kernel_nodes);
 
   gr_euler->eqn.num_equations = inp->wv_eqn->num_equations;
   gr_euler->conf_range = *inp->conf_range;
@@ -65,19 +65,17 @@ dg_gr_euler_setup(struct dg_gr_euler *gr_euler, const struct gkyl_dg_gr_euler_in
   gr_euler->jacob_pos = inp->pos_map->jacob_pos;
   gr_euler->eqn.boundary_surf_term = 0;
   // The interface fluxes: the Riemann solver of the wave equation object in the frames of the
-  // nodes of the faces. The kernels take a frame per node: a record per node of every cell.
+  // nodes of the faces (the records of the metric of a spacetime: an element per cell).
   gr_euler->eqn.num_face_flux = gr_euler->eqn.num_equations * gr_euler->num_surf;
   assert(inp->records->stride == 1);
   gr_euler->face_frame = gkyl_array_acquire(inp->records->face);
   gr_euler->face_stride = inp->records->stride;
-  gr_euler->num_face_rec = inp->records->num_face_rec;
+  gr_euler->num_surf_nodes = inp->records->num_surf_nodes;
   gr_euler->face_dens = 0;
   gr_euler->face_map = gr_euler->vol_map = 0;
-  gr_euler->num_face_map_rec = 0;
   if (gr_euler->is_mapped) {
     gr_euler->face_map = gkyl_array_acquire(inp->records->face_map);
     gr_euler->vol_map = gkyl_array_acquire(inp->records->vol_map);
-    gr_euler->num_face_map_rec = inp->records->num_face_map_rec;
   } else {
     gr_euler->face_dens = gkyl_array_acquire(inp->records->face_dens);
   }
