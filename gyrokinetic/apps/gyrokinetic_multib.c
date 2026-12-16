@@ -594,7 +594,7 @@ gyrokinetic_multib_opoint_preflight(const struct gkyl_gyrokinetic_multib *inp)
       return false;
     }
     const struct gkyl_position_map_inp *map = &bi->geometry.position_map_info;
-    bool deferred = map->id != GKYL_PMAP_USER_INPUT && map->id != GKYL_PMAP_USER_INPUT_W_DERIVATIVE;
+    bool deferred = tok_preflight_map_unresolved(bi);
     bool ok = true;
     if (deferred) {
       if (verbose) {
