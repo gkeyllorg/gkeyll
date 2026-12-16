@@ -155,21 +155,6 @@ snvec_destroy(N_Vector nvin)
 }
 
 /**
- * Set some entries 0. Needed by SUNDIALS but may be removed in
- * future SUNDIALS releases.
- *
- * @param v Input Nvector.
- * @param x Input index.
- * @param y Input index.
- */
-static void
-snvec_space(N_Vector v, sunindextype* x, sunindextype* y)
-{
-  *x = 0;
-  *y = 0;
-}
-
-/**
  * Return the number of DOF wrapped by the nvector, excluding ghost cells.
  * future SUNDIALS releases.
  *
@@ -553,7 +538,6 @@ snvec_new_empty(SUNContext sunctx)
   nvec->ops->nvdestroy    = snvec_destroy;
 
   // Data operations.
-  nvec->ops->nvspace     = snvec_space;
   nvec->ops->nvgetlength = snvec_get_length;
   nvec->ops->nvlinearsum = snvec_linear_sum;
   nvec->ops->nvconst     = snvec_const;
