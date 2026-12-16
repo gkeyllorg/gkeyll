@@ -424,6 +424,10 @@ struct gkyl_gyrokinetic_positivity {
   bool
     quasineutrality_rescale; // Whether to rescale this species to enforce quasineutrality in the simulation.
   bool write_diagnostics; // Whether to output diagnostics.
+  // For charged kinetic species, apply bounded velocity-space drags after the
+  // shift and density rescaling to remove parallel and perpendicular energy
+  // injection independently in each configuration cell (Shi 2017, Sec. 2.4).
+  bool energy_drag;
 };
 
 enum gkyl_gyrokinetic_damping_type { GKYL_GK_DAMPING_NONE = 0, GKYL_GK_DAMPING_USER_INPUT };

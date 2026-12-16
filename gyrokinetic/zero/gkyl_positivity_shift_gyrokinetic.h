@@ -70,6 +70,24 @@ void gkyl_positivity_shift_gyrokinetic_quasineutrality_scale(
 );
 
 /**
+ * Remove parallel and perpendicular energy added by the positivity operation,
+ * including any density rescaling. Each direction uses a zero-boundary-flux
+ * upwind drag, limited to keep the shifted distribution positive.
+ *
+ * @param up Positivity shift updater.
+ * @param conf_rng Local configuration-space range.
+ * @param phase_rng Local phase-space range, spanning the full velocity grid.
+ * @param deltaf Shifted minus original distribution, updated to include drag.
+ * @param distf Shifted distribution, corrected in place.
+ * @param buffer Distinct phase-space work array with the same layout as distf.
+ */
+void gkyl_positivity_shift_gyrokinetic_drag(
+  gkyl_positivity_shift_gyrokinetic *up, const struct gkyl_range *conf_rng,
+  const struct gkyl_range *phase_rng, struct gkyl_array *deltaf, struct gkyl_array *distf,
+  struct gkyl_array *buffer
+);
+
+/**
  * Release the memory associated with this positivity shift updater.
  *
  * @param up Positivity shift updater.

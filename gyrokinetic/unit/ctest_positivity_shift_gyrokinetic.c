@@ -89,6 +89,122 @@ eval_distf_1x2v(double t, const double *xn, double *restrict fout, void *ctx)
   }
 }
 
+static void
+map_drag_velocity(double t, const double *vc, double *vp, void *ctx)
+{
+  vp[0] = vc[0] * (1.0 + 0.02 * vc[0] * vc[0]);
+  vp[1] = vc[1] * (1.0 + 0.01 * vc[1]);
+}
+
+// In the 1x2v hybrid basis, mode 8 is quadratic in v_parallel and mode 3
+// is linear in mu. Each changes only its own energy moment.
+static void
+check_drag_1x2v(
+  struct gkyl_positivity_shift_gyrokinetic *shift, struct gkyl_mom_gyrokinetic *int_mom,
+  const struct gkyl_basis *basis, const struct gkyl_range *conf_rng,
+  const struct gkyl_range *phase_rng, size_t phase_size, size_t conf_size, bool use_gpu
+)
+{
+  struct gkyl_array *shifted = mkarr(false, basis->num_basis, phase_size);
+  struct gkyl_array *injection = mkarr(false, basis->num_basis, phase_size);
+  struct gkyl_array *distf = mkarr(use_gpu, basis->num_basis, phase_size);
+  struct gkyl_array *deltaf = mkarr(use_gpu, basis->num_basis, phase_size);
+  struct gkyl_array *buffer = mkarr(use_gpu, basis->num_basis, phase_size);
+  struct gkyl_array *moments = mkarr(use_gpu, 4, conf_size);
+  struct gkyl_array *before = mkarr(false, 4, conf_size);
+  struct gkyl_array *after = mkarr(false, 4, conf_size);
+  struct gkyl_array *corrected = mkarr(false, basis->num_basis, phase_size);
+  struct gkyl_array *net_delta = mkarr(false, basis->num_basis, phase_size);
+
+  // Check feasible cooling, positivity-limited cooling and zero injection.
+  const double amplitude[] = {0.01, 1.e4, 0.0, 0.01, 0.01};
+  for (unsigned trial = 0; trial < sizeof(amplitude) / sizeof(amplitude[0]); ++trial) {
+    struct gkyl_range_iter iter;
+    gkyl_range_iter_init(&iter, phase_rng);
+    while (gkyl_range_iter_next(&iter)) {
+      long loc = gkyl_range_idx(phase_rng, iter.idx);
+      double *fc = gkyl_array_fetch(shifted, loc);
+      double *df = gkyl_array_fetch(injection, loc);
+      fc[0] = 1.0 + 0.03 * iter.idx[1];
+      fc[1] = 0.1;
+      fc[2] = -0.05;
+      fc[3] = 0.01;
+      fc[8] = 0.03;
+      if (trial == 4 && iter.idx[1] == phase_rng->lower[1] + 2 &&
+          iter.idx[2] == phase_rng->lower[2] + 2) {
+        // Check that an empty velocity cell permits feasible donor-transfer cooling.
+        memset(fc, 0, basis->num_basis * sizeof(double));
+      }
+      // Parallel energy increases in the first configuration cell and
+      // perpendicular energy increases in the second. The other direction cools.
+      double sign = iter.idx[0] == conf_rng->lower[0] ? 1.0 : -1.0;
+      df[8] = sign * amplitude[trial];
+      // Trial 3 injects both energies into the same configuration cell.
+      df[3] = (trial == 3 ? sign : -sign) * amplitude[trial];
+    }
+    gkyl_array_copy(distf, shifted);
+    gkyl_array_copy(deltaf, injection);
+    gkyl_mom_gyrokinetic_advance(int_mom, phase_rng, conf_rng, NULL, deltaf, moments);
+    gkyl_array_copy(before, moments);
+    gkyl_positivity_shift_gyrokinetic_drag(shift, conf_rng, phase_rng, deltaf, distf, buffer);
+    gkyl_mom_gyrokinetic_advance(int_mom, phase_rng, conf_rng, NULL, deltaf, moments);
+    gkyl_array_copy(after, moments);
+    gkyl_array_copy(corrected, distf);
+    gkyl_array_copy(net_delta, deltaf);
+
+    gkyl_range_iter_init(&iter, conf_rng);
+    while (gkyl_range_iter_next(&iter)) {
+      long loc = gkyl_range_idx(conf_rng, iter.idx);
+      const double *input_mom = gkyl_array_cfetch(before, loc);
+      const double *net_mom = gkyl_array_cfetch(after, loc);
+      TEST_CHECK(gkyl_compare(net_mom[0], input_mom[0], 1.e-10));
+      for (int k = 2; k <= 3; ++k) {
+        bool injected = input_mom[k] > 0.0;
+        if (trial == 1 && injected) {
+          TEST_CHECK(net_mom[k] > 0.0 && net_mom[k] < input_mom[k]);
+        } else {
+          double expected = injected ? 0.0 : input_mom[k];
+          TEST_CHECK(gkyl_compare(net_mom[k], expected, 1.e-10));
+        }
+        TEST_MSG(
+          "trial %u, cell %d, moment %d, input %.15g, net %.15g", trial, iter.idx[0], k,
+          input_mom[k], net_mom[k]
+        );
+      }
+    }
+    gkyl_range_iter_init(&iter, phase_rng);
+    while (gkyl_range_iter_next(&iter)) {
+      long loc = gkyl_range_idx(phase_rng, iter.idx);
+      const double *fc = gkyl_array_cfetch(corrected, loc);
+      const double *df = gkyl_array_cfetch(net_delta, loc);
+      const double *fc0 = gkyl_array_cfetch(shifted, loc);
+      const double *df0 = gkyl_array_cfetch(injection, loc);
+      for (unsigned k = 0; k < basis->num_basis; ++k) {
+        TEST_CHECK(gkyl_compare(df[k], df0[k] + (fc[k] - fc0[k]), 1.e-13));
+        if (trial == 2) {
+          TEST_CHECK(fc[k] == fc0[k]);
+        }
+      }
+      double fnodes[basis->num_quad];
+      for (unsigned n = 0; n < basis->num_quad; ++n) {
+        basis->modal_to_quad_nodal(fc, fnodes, n);
+        TEST_CHECK(fnodes[n] >= -1.e-13);
+      }
+    }
+  }
+
+  gkyl_array_release(shifted);
+  gkyl_array_release(injection);
+  gkyl_array_release(distf);
+  gkyl_array_release(deltaf);
+  gkyl_array_release(buffer);
+  gkyl_array_release(moments);
+  gkyl_array_release(before);
+  gkyl_array_release(after);
+  gkyl_array_release(corrected);
+  gkyl_array_release(net_delta);
+}
+
 void
 test_1x2v(int poly_order, bool use_gpu)
 {
@@ -369,6 +485,27 @@ test_1x2v(int poly_order, bool use_gpu)
   TEST_MSG(
     "intmom_shift[3]: produced: %.14e | expected: %.14e", intmom_shift[3], 4.58457166783993e+02
   );
+
+  // Use nonuniform physical velocity cells to check the drag against Gkeyll's
+  // mapped energy moments.
+  struct gkyl_mapc2p_inp drag_velocity_input = {.mapping = map_drag_velocity};
+  struct gkyl_velocity_map *drag_map = gkyl_velocity_map_new(
+    drag_velocity_input, grid, velGrid, local, local_ext, velLocal, velLocal_ext, use_gpu
+  );
+  struct gkyl_positivity_shift_gyrokinetic *drag = gkyl_positivity_shift_gyrokinetic_new(
+    confBasis, basis, grid, proj_ctx.mass, gk_geom, drag_map, &confLocal_ext, use_gpu
+  );
+  struct gkyl_mom_gyrokinetic *drag_moms = gkyl_mom_gyrokinetic_new(
+    proj_ctx.mass, 0, &confBasis, &basis, &grid, drag_map, gk_geom, GKYL_F_MOMENT_M0M1M2PARM2PERP,
+    true, use_gpu
+  );
+  check_drag_1x2v(
+    drag, drag_moms, &basis, &confLocal, &local, local_ext.volume, confLocal_ext.volume, use_gpu
+  );
+
+  gkyl_mom_gyrokinetic_release(drag_moms);
+  gkyl_positivity_shift_gyrokinetic_release(drag);
+  gkyl_velocity_map_release(drag_map);
 
   gkyl_array_release(bmag);
   gkyl_array_release(distf);

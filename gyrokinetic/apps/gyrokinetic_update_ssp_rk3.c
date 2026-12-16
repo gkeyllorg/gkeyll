@@ -355,6 +355,11 @@ gyrokinetic_update_ssp_rk3(gkyl_gyrokinetic_app *app, double dt0)
 
           // Enforce quasineutrality of the positivity shifts.
           gyrokinetic_post_positivity_quasineut(app, fout);
+          for (int i = 0; i < app->num_species; ++i) {
+            // The last RK stage is complete, so f1 is available as a work array.
+            struct gk_species *gks = &app->species[i];
+            gk_species_positivity_apply_drag(app, gks, gks->f1, fout[i]);
+          }
 
           // Compute the fields and apply BCs
           gyrokinetic_calc_field_and_apply_bc(app, tcurr + dt, fout, fout_neut);
