@@ -168,9 +168,58 @@ gr_ultra_rel_euler_numerical_flux(
 }
 
 /**
- * Numerical flux through a face on an edge of a domain (gr_ultra_rel_euler_numerical_flux)
- * between a state and the exterior state: the state q_ext with its normal momentum times ext_sign
- * (-1: the mirror image in the frame of the face).
+ * Numerical flux through a face on a wall at rest in the coordinates of the spacetime. The wall
+ * moves at v = shift_n/lenr along the normal in the frame of the face (below the speed of light:
+ * the face is outside of every horizon). The Riemann problem is solved in the rest frame of the
+ * wall, between the state and its mirror image there: by symmetry nothing crosses the wall but
+ * the momentum along its normal, at the rate p_w of the solver. Back in the frame of the face and
+ * through the face at rest in the coordinates, the flux lenr f - shift q is lenr p_w for the
+ * normal momentum, shift_n p_w for the energy and zero for the tangential momentum.
+ *
+ * @param rp_type Riemann solver.
+ * @param gas_gamma Adiabatic index.
+ * @param lenr lenr of the face, above |shift_n|.
+ * @param shift_n Shift through the face.
+ * @param edge_sign -1: the state is right of the face (its mirror image left of it); +1: the state
+ *   is left of the face.
+ * @param q State in the frame of the face.
+ * @param flux On output, the numerical flux in the frame.
+ * @return Largest absolute wave speed through the face, |lenr s_k - shift| (the speeds s_k of the
+ *   solver in the rest frame of the wall, at most that of light, seen in the frame of the face).
+ */
+GKYL_CU_DH static inline double
+gr_ultra_rel_euler_wall_numerical_flux(
+  enum gkyl_wv_gr_ultra_rel_euler_rp rp_type, double gas_gamma, double lenr, double shift_n,
+  int edge_sign, const double *q, double *flux
+)
+{
+  // The state in the rest frame of the wall and its mirror image. The boost multiplies
+  // E + p = (e + p) W^2 by a^2 and the tangential momentum (E + p) v_t by a, with
+  // a = (1 - v v_n)/sqrt(1 - v^2).
+  struct sr_ultra_rel_euler_prim pv;
+  sr_ultra_rel_euler_prim_vars(gas_gamma, q, &pv);
+  double v = shift_n / lenr, winv2 = (1.0 - v) * (1.0 + v);
+  double a = (1.0 - v * pv.v[0]) / sqrt(winv2), enth = q[0] + pv.p;
+  const double qw[4] = {
+    enth * a * a - pv.p, enth * a * (pv.v[0] - v) / sqrt(winv2), a * q[2], a * q[3]
+  };
+  const double qm[4] = {qw[0], -qw[1], qw[2], qw[3]};
+  const double *ql = edge_sign < 0 ? qm : qw;
+  const double *qr = edge_sign < 0 ? qw : qm;
+  double fw[4];
+  double s = fmin(gr_ultra_rel_euler_numerical_flux(rp_type, gas_gamma, ql, qr, 1.0, 0.0, fw), 1.0);
+
+  flux[0] = shift_n * fw[1];
+  flux[1] = lenr * fw[1];
+  flux[2] = 0.0;
+  flux[3] = 0.0;
+  return lenr * s * winv2 / (1.0 - s * fabs(v));
+}
+
+/**
+ * Numerical flux through a face on an edge of a domain: that of a wall
+ * (gr_ultra_rel_euler_wall_numerical_flux) or that between the state and an exterior state
+ * (gr_ultra_rel_euler_numerical_flux).
  *
  * @param rp_type Riemann solver.
  * @param gas_gamma Adiabatic index.
@@ -178,21 +227,25 @@ gr_ultra_rel_euler_numerical_flux(
  * @param shift_n Shift through the face.
  * @param edge_sign -1: the state is right of the face (the exterior state left of it); +1: the
  *   state is left of the face.
- * @param ext_sign Factor of the normal momentum of the exterior state.
+ * @param is_wall 1: the edge is a wall (q_ext is not used); 0: it is open to the exterior state.
  * @param q State in the frame of the face.
- * @param q_ext Exterior state in the frame of the face, before the factor of its normal momentum.
+ * @param q_ext Exterior state in the frame of the face.
  * @param flux On output, the numerical flux in the frame.
  * @return Largest absolute wave speed through the face, |lenr s_k - shift|.
  */
 GKYL_CU_DH static inline double
 gr_ultra_rel_euler_edge_numerical_flux(
   enum gkyl_wv_gr_ultra_rel_euler_rp rp_type, double gas_gamma, double lenr, double shift_n,
-  int edge_sign, double ext_sign, const double *q, const double *q_ext, double *flux
+  int edge_sign, int is_wall, const double *q, const double *q_ext, double *flux
 )
 {
-  const double qe[4] = {q_ext[0], ext_sign * q_ext[1], q_ext[2], q_ext[3]};
-  const double *ql = edge_sign < 0 ? qe : q;
-  const double *qr = edge_sign < 0 ? q : qe;
+  if (is_wall) {
+    return gr_ultra_rel_euler_wall_numerical_flux(
+      rp_type, gas_gamma, lenr, shift_n, edge_sign, q, flux
+    );
+  }
+  const double *ql = edge_sign < 0 ? q_ext : q;
+  const double *qr = edge_sign < 0 ? q : q_ext;
   return gr_ultra_rel_euler_numerical_flux(rp_type, gas_gamma, ql, qr, lenr, shift_n, flux);
 }
 

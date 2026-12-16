@@ -490,11 +490,78 @@ test_numerical_flux(void)
   gkyl_gr_spacetime_release(spacetime);
 }
 
+// The flux of a wall. A state is chosen in the rest frame of the wall, where the flux of the
+// solver between the state and its mirror image has the normal momentum alone, p_w (the pressure
+// for a gas at rest with the wall), and boosted to the frame of the face, in which the wall moves
+// at shift/lenr. There the flux through the face is lenr p_w for the normal momentum and shift p_w
+// for tau, with no flux of mass and of tangential momentum, and the speed is the largest of the solver
+// taken to the frame of the face.
+void
+test_wall_flux(void)
+{
+  srand(23);
+  struct gkyl_gr_metric_point flat_mp = {
+    .lapse = 1.0,
+    .metric = {{1.0, 0.0, 0.0}, {0.0, 1.0, 0.0}, {0.0, 0.0, 1.0}},
+  };
+  for (int r = 0; r < NUM_RP; ++r) {
+    struct gkyl_wv_eqn *gr = new_gr(gr_rps[r]);
+    const struct sr_euler_eos *eos = &container_of(gr, struct wv_gr_euler, sr.eqn)->sr.eos;
+    double worst_sym = 0.0, worst_rest = 0.0, worst_flux = 0.0, worst_speed = 0.0;
+    bool is_zero = true;
+    for (int n = 0; n < 400; ++n) {
+      double rho, pr, vel_w[3], vel[3], qw[5], q[5], fw[5], flux[5];
+      rand_prim(&flat_mp, &rho, &pr, vel_w);
+      bool at_rest = n % 3 == 0;
+      for (int i = 0; at_rest && i < 3; ++i) {
+        vel_w[i] = 0.0;
+      }
+      int edge = n % 2 ? 1 : -1;
+      double lenr = rand_in(0.1, 2.0), v = rand_in(-0.95, 0.95), shift = v * lenr;
+
+      // In the rest frame of the wall.
+      gkyl_wv_gr_euler_cons_vars(gr, &flat_mp, rho, pr, vel_w, qw);
+      double qm[5] = {qw[0], -qw[1], qw[2], qw[3], qw[4]};
+      const double *ql = edge < 0 ? qm : qw, *qr = edge < 0 ? qw : qm;
+      double s_w = fmin(gr_euler_numerical_flux(gr_rps[r], eos, ql, qr, 1.0, 0.0, fw), 1.0);
+      for (int i = 0; i < 5; ++i) {
+        worst_sym = fmax(worst_sym, i == 1 ? 0.0 : fabs(fw[i]) / (qw[0] + qw[4] + fw[1]));
+      }
+      worst_rest = fmax(worst_rest, at_rest ? fabs(fw[1] / pr - 1.0) : 0.0);
+
+      // In the frame of the face.
+      double den = 1.0 + v * vel_w[0];
+      vel[0] = (vel_w[0] + v) / den;
+      vel[1] = vel_w[1] * sqrt(1.0 - v * v) / den;
+      vel[2] = vel_w[2] * sqrt(1.0 - v * v) / den;
+      gkyl_wv_gr_euler_cons_vars(gr, &flat_mp, rho, pr, vel, q);
+      double s = gr_euler_wall_numerical_flux(gr_rps[r], eos, lenr, shift, edge, q, flux);
+      is_zero = is_zero && flux[0] == 0.0 && flux[2] == 0.0 && flux[3] == 0.0;
+      worst_flux = fmax(worst_flux, fabs(flux[1] / (lenr * fw[1]) - 1.0));
+      worst_flux = fmax(worst_flux, fabs(flux[4] - shift * fw[1]) / (lenr * fw[1]));
+      double lm = (-s_w + v) / (1.0 - s_w * v), lp = (s_w + v) / (1.0 + s_w * v);
+      double s_ref = fmax(fabs(lenr * lm - shift), fabs(lenr * lp - shift));
+      worst_speed = fmax(worst_speed, fabs(s / s_ref - 1.0));
+    }
+    TEST_CHECK(worst_sym < 1.0e-13);
+    TEST_MSG("fluxes that vanish by symmetry, solver %d: %g", r, worst_sym);
+    TEST_CHECK(worst_rest < 1.0e-9);
+    TEST_MSG("pressure of a gas at rest, solver %d: %g", r, worst_rest);
+    TEST_CHECK(is_zero);
+    TEST_CHECK(worst_flux < 1.0e-9);
+    TEST_MSG("flux of the wall, solver %d: %g", r, worst_flux);
+    TEST_CHECK(worst_speed < 1.0e-9);
+    TEST_MSG("speed of the wall, solver %d: %g", r, worst_speed);
+    gkyl_wv_eqn_release(gr);
+  }
+}
+
 TEST_LIST = {
   {"flat", test_flat},
   {"kerr_faces", test_kerr_faces},
   {"source", test_source},
   {"lax_limiter", test_lax_limiter},
   {"numerical_flux", test_numerical_flux},
+  {"wall_flux", test_wall_flux},
   {NULL, NULL}
 };

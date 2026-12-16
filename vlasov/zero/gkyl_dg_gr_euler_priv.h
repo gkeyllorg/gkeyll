@@ -33,12 +33,12 @@ typedef double (*gr_ultra_rel_euler_flux_surf_t)(
 typedef double (*gr_euler_edge_flux_surf_t)(
   const gkyl_gr_euler_inp *par, const double *dx, const struct gkyl_gr_face_frame *frame,
   const struct gkyl_dg_map_face *map, const struct gkyl_dg_map_face *map_ext, int edge_sign,
-  int ext_side, double ext_sign, const double *fluid_skin, double *GKYL_RESTRICT flux
+  int ext_side, int is_wall, const double *fluid_skin, double *GKYL_RESTRICT flux
 );
 typedef double (*gr_ultra_rel_euler_edge_flux_surf_t)(
   const gkyl_gr_ultra_rel_euler_inp *par, const double *dx, const struct gkyl_gr_face_frame *frame,
   const struct gkyl_dg_map_face *map, const struct gkyl_dg_map_face *map_ext, int edge_sign,
-  int ext_side, double ext_sign, const double *fluid_skin, double *GKYL_RESTRICT flux
+  int ext_side, int is_wall, const double *fluid_skin, double *GKYL_RESTRICT flux
 );
 typedef double (*gr_euler_surf_t)(
   const double *w, const double *dxv, const double *jacob_pos, const double *flux_l,
@@ -87,13 +87,13 @@ struct dg_gr_euler {
   const struct gkyl_array *node_geom;
   const struct gkyl_array *vol_map;
   const struct gkyl_array *press_fac;
-  // Flux boundary condition of each edge ([d] lower, [d + cdim] upper), and the exterior state of a
-  // copy or reflecting edge: the trace of the boundary cell on its face on the side ext_side (-1
-  // lower, +1 upper), with its normal momentum times ext_sign. A copy edge takes the face opposite
-  // to the edge and +1, a reflecting edge the face of the edge and -1.
+  // Flux boundary condition of each edge ([d] lower, [d + cdim] upper), whether it is a wall (a
+  // reflecting edge), and the exterior state of a copy edge: the trace of the boundary cell on its
+  // face on the side ext_side (-1 lower, +1 upper), the one opposite to the edge. A wall does not
+  // use the exterior state (its ext_side is that of the edge).
   enum gkyl_dg_fluid_flux_bc bc[2 * GKYL_MAX_CDIM];
   int ext_side[2 * GKYL_MAX_CDIM];
-  double ext_sign[2 * GKYL_MAX_CDIM];
+  int is_wall[2 * GKYL_MAX_CDIM];
   int cdim; // Configuration-space dimensions.
   struct gkyl_range conf_range; // Configuration-space range.
   // Node primitive variables [v^x, v^y, v^z, J p, cs^2, 1/W^2].
@@ -280,9 +280,10 @@ dg_gr_euler_axis_face_flux(
   return 0.0;
 }
 
-// Riemann flux of a face of a copy or reflecting edge (the gas with a rest-mass density), between
-// the trace of the boundary cell and the exterior state, its trace on the face ext_side of the
-// edge. edge = -1 on a lower edge, +1 on an upper edge.
+// Riemann flux of a face of a copy or reflecting edge (the gas with a rest-mass density): between
+// the trace of the boundary cell and the exterior state, its trace on its face on the side
+// ext_side, or at a wall at rest in the coordinates of the spacetime. edge = -1 on a lower edge,
+// +1 on an upper edge.
 GKYL_CU_D static double
 dg_gr_euler_edge_face_flux(
   const struct gkyl_dg_eqn *eqn, int dir, int edge, const double *dx, const int *idx_face,
@@ -297,7 +298,7 @@ dg_gr_euler_edge_face_flux(
   return gr_euler->edge_flux_surf[dir](
     &gr_euler->par, dx, dg_gr_euler_face_frames(gr_euler, dir, loc_face),
     dg_gr_euler_face_map(gr_euler, dir, loc_face), dg_gr_euler_face_map(gr_euler, dir, loc_ext),
-    edge, ext_side, gr_euler->ext_sign[e], q_skin, flux
+    edge, ext_side, gr_euler->is_wall[e], q_skin, flux
   );
 }
 
@@ -316,6 +317,6 @@ dg_gr_ultra_rel_euler_edge_face_flux(
   return gr_euler->ultra_rel_edge_flux_surf[dir](
     &gr_euler->ultra_rel_par, dx, dg_gr_euler_face_frames(gr_euler, dir, loc_face),
     dg_gr_euler_face_map(gr_euler, dir, loc_face), dg_gr_euler_face_map(gr_euler, dir, loc_ext),
-    edge, ext_side, gr_euler->ext_sign[e], q_skin, flux
+    edge, ext_side, gr_euler->is_wall[e], q_skin, flux
   );
 }

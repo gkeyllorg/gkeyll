@@ -2,7 +2,7 @@
 #include <gkyl_basis_ser_3x_p1_upwind_quad_to_modal.h> 
 GKYL_CU_DH double gr_euler_edge_flux_surfy_3x_ser_p1(const gkyl_gr_euler_inp *par, const double *dx, 
   const struct gkyl_gr_face_frame *frame, const struct gkyl_dg_map_face *map, 
-  const struct gkyl_dg_map_face *map_ext, int edge_sign, int ext_side, double ext_sign, 
+  const struct gkyl_dg_map_face *map_ext, int edge_sign, int ext_side, int is_wall, 
   const double *fluid_skin, double* GKYL_RESTRICT flux) 
 { 
   // par:        Riemann solver and equation of state of the flux at the face.
@@ -18,8 +18,8 @@ GKYL_CU_DH double gr_euler_edge_flux_surfy_3x_ser_p1(const gkyl_gr_euler_inp *pa
   //             the upper edge (the boundary cell is left of it).
   // ext_side:   Face of the boundary cell whose trace gives the exterior state (-1: its lower
   //             face; +1: its upper face).
-  // ext_sign:   Factor of the normal momentum of the exterior state (-1: the mirror image in
-  //             the frame of the face).
+  // is_wall:    1: the edge is a wall at rest in the coordinates of the spacetime; 0: it is open
+  //             to the exterior state.
   // fluid_skin: J [D, S_x, S_y, S_z, tau], Fluid state of the boundary cell (momentum
   //             with the index down in the basis of the chart).
   // flux:       Output surface expansion of the flux, along the direction of the grid
@@ -97,7 +97,7 @@ GKYL_CU_DH double gr_euler_edge_flux_surfy_3x_ser_p1(const gkyl_gr_euler_inp *pa
     gr_euler_frame_rot_to_local(frame[i].tau1, frame[i].tau2, frame[i].norm, q[i], q_local); 
     gr_euler_frame_rot_to_local(frame[i].tau1, frame[i].tau2, frame[i].norm, q_ext[i], q_ext_local); 
     double s = gr_euler_edge_numerical_flux(par->rp_type, &par->eos, frame[i].lenr, frame[i].shift[0], 
-      edge_sign, ext_sign, q_local, q_ext_local, fhat_local); 
+      edge_sign, is_wall, q_local, q_ext_local, fhat_local); 
     rate = fmax(rate, rjac*s); 
     gr_euler_frame_rot_to_global(frame[i].tau1, frame[i].tau2, frame[i].norm, fhat_local, fhat); 
     for (int k = 0; k < 5; ++k) { 

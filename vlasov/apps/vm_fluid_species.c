@@ -970,6 +970,40 @@ vm_fluid_species_gr_euler_slope_limiter(
   );
 }
 
+// Check the reflecting edges this rank holds: walls at rest in the coordinates of the spacetime.
+// Fundamental: in the frame of the Eulerian observer such a wall moves at shift/lenr along its
+// normal, which is below the speed of light only where lenr > |shift|, outside of the horizons.
+static void
+vm_fluid_species_gr_euler_check_walls(
+  const struct gkyl_vlasov_app *app, const struct vm_fluid_species *f
+)
+{
+  const struct gkyl_dg_metric_records *rec = f->map_records;
+  int cdim = app->cdim;
+  for (int e = 0; e < 2 * cdim; ++e) {
+    if (f->flux_bc[e] != GKYL_DG_FLUID_FLUX_BC_REFLECT) {
+      continue;
+    }
+    int d = e % cdim, is_upper = e / cdim;
+    struct gkyl_range_iter iter;
+    gkyl_range_iter_init(&iter, is_upper ? &app->upper_skin[d] : &app->lower_skin[d]);
+    while (gkyl_range_iter_next(&iter)) {
+      int idx[GKYL_MAX_DIM];
+      gkyl_copy_int_arr(cdim, iter.idx, idx);
+      idx[d] += is_upper; // the upper face of a cell is the lower face of the next
+      const struct gkyl_gr_face_frame *frame = gkyl_dg_metric_records_face_frames(
+        rec->face, rec->stride, rec->num_surf_nodes, d, gkyl_range_idx(&app->local_ext, idx)
+      );
+      for (int s = 0; s < rec->num_surf_nodes; ++s) {
+        if (!(frame[s].lenr > fabs(frame[s].shift[0]))) {
+          gkyl_exit("vm_fluid_species: a reflecting edge of a GR Euler fluid is a wall at rest in "
+                    "the coordinates of the spacetime, which must lie outside of the horizons.");
+        }
+      }
+    }
+  }
+}
+
 // Initialize the necessary pieces to solve the general relativistic Euler equations (the gas with
 // a rest-mass density or the ultra-relativistic gas) with DG on the spacetime of the app, with the
 // records of the map of the grid in it (map_records). The kernels are those of polynomial order 1;
@@ -1002,6 +1036,8 @@ vm_fluid_species_gr_euler_init(
     gkyl_exit("vm_fluid_species: a GR Euler fluid cannot be static (nothing couples to its state)."
     );
   }
+
+  vm_fluid_species_gr_euler_check_walls(app, f);
 
   int nb = app->basis.num_basis;
   f->gr_prim = mkarr(false, 6 * nb, app->local_ext.volume);
@@ -2171,9 +2207,11 @@ vm_fluid_species_init_static(struct gkyl_vlasov_app *app, struct vm_fluid_specie
 // every momentum component, is mirrored (odd). On the mapping mapc2p the momentum is mirrored
 // along the normal of each face of a reflecting wall (the wave geometry of the map). In a chart of
 // flat space a reflecting wall and an axis mirror the covariant momentum component of their
-// direction; for the general relativistic fluids, the momentum component along the leg of that
-// direction of the frames of the nodes (gkyl_dg_calc_gr_fluid_vars_limiter). The edge is then a
-// coordinate surface of the chart (checked in vm_fluid_species_init).
+// direction; for the general relativistic fluids an axis mirrors the momentum component along the
+// leg of that direction of the frames of the nodes (gkyl_dg_calc_gr_fluid_vars_limiter). The edge
+// is then a coordinate surface of the chart (checked in vm_fluid_species_init). A reflecting wall
+// of a general relativistic fluid is at rest in the coordinates: with a shift through it a gas at
+// rest has a normal momentum there, and every component is extrapolated.
 // Periodic edges, the edges between ranks and fixed-function, inflow and open edges (whose ghost
 // cells hold the exterior state) keep their ghost cells.
 static void
@@ -2198,7 +2236,7 @@ vm_fluid_species_limiter_ghost_init(
           break;
         case GKYL_SPECIES_REFLECT:
           is_mapped_wall = f->is_mapped && !f->is_chart && !is_gr_fluid;
-          is_odd[1 + d] = !is_mapped_wall;
+          is_odd[1 + d] = !is_mapped_wall && !is_gr_fluid;
           break;
         case GKYL_SPECIES_AXIS:
           is_odd[1 + d] = true;
@@ -2775,11 +2813,11 @@ vm_fluid_species_init(struct gkyl_vm *vm, struct gkyl_vlasov_app *app, struct vm
   // relativistic fluid and on the mapping mapc2p the copy and reflecting edges too (the Riemann
   // flux between the trace of the boundary cell and its exterior state; their ghost cells are not
   // read), and the axis of a chart (no flux).
-  // With limit_fluid in a chart or for a general relativistic fluid, the ghost averages of the
-  // limiter mirror the momentum component of the direction of a reflecting edge or an axis: the
-  // coordinate of that direction must be constant on the edge. Deferred, not fundamental: a surface
-  // of another coordinate needs the index of that coordinate in the ghost averages, other walls the
-  // frames of their faces in the metric in gkyl_dg_limiter_ghost.
+  // With limit_fluid the ghost averages of the limiter mirror the momentum component of the
+  // direction of an axis, and in a chart of flat space that of a reflecting edge: the coordinate of
+  // that direction must be constant on the edge. Deferred, not fundamental: a surface of another
+  // coordinate needs the index of that coordinate in the ghost averages, other walls the frames of
+  // their faces in the metric in gkyl_dg_limiter_ghost.
   for (int e = 0; e < 2 * GKYL_MAX_CDIM; ++e) {
     f->flux_bc[e] = GKYL_DG_FLUID_FLUX_BC_NONE;
   }
@@ -2853,11 +2891,12 @@ vm_fluid_species_init(struct gkyl_vm *vm, struct gkyl_vlasov_app *app, struct vm
                     "closer to r = 0 than 0.41 cells): put the edge on the axis or further from "
                     "it.");
         }
-        bool is_mirror = bc == GKYL_SPECIES_REFLECT || bc == GKYL_SPECIES_AXIS;
+        bool is_mirror = bc == GKYL_SPECIES_AXIS || (bc == GKYL_SPECIES_REFLECT && f->is_chart);
         if (f->info.limit_fluid && is_mirror && !is_coord) {
           gkyl_exit("vm_fluid_species: limit_fluid in a chart of flat space or for a general "
-                    "relativistic fluid on the mapping mapc2p needs reflecting edges and axes on "
-                    "which the chart coordinate of their direction is constant.");
+                    "relativistic fluid on the mapping mapc2p needs axes, and in a chart of flat "
+                    "space reflecting edges, on which the chart coordinate of their direction is "
+                    "constant.");
         }
       }
     }

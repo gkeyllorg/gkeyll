@@ -29,6 +29,9 @@
 //              ghost cells whose state at the nodes of the edge is the state of the boundary cell
 //              at the same nodes of its opposite face, to round-off. The ghost cells of the copy
 //              edges hold NaN.
+//   wall     : on the Kerr spacetime (outside the horizon) on a wavy map, no rest mass and no
+//              energy at infinity cross a reflecting edge, at each of its nodes, for a state with a
+//              different value in every coefficient. The ghost cells of the edges hold NaN.
 //   limiter  : on the Kerr spacetime on a wavy map, the characteristic limiter keeps to round-off
 //              a state linear in the computational coordinates after the division by J sqrt(gamma)
 //              at the nodes (the momentum by its components along the legs of the frames of the
@@ -562,11 +565,12 @@ scaled_diff(
 
 // The affine map of the unit cube onto a box, as mapc2p and as a position map, against the grid of
 // the box without a map, on the Kerr spacetime. The edges of direction 0 have the flux boundary
-// condition edge_bc.
+// condition edge_bc; reflecting edges need a box outside of the horizon (r = 1.87).
 static void
 test_affine_case(int cdim, bool is_ultra_rel, int rp, enum gkyl_dg_fluid_flux_bc edge_bc)
 {
-  struct box_map_ctx bm = {.lower = {1.3, 0.4, -0.5}, .upper = {3.3, 1.3, 0.3}, .amp = 0.0};
+  double x_lo = edge_bc == GKYL_DG_FLUID_FLUX_BC_REFLECT ? 2.3 : 1.3;
+  struct box_map_ctx bm = {.lower = {x_lo, 0.4, -0.5}, .upper = {x_lo + 2.0, 1.3, 0.3}, .amp = 0.0};
   double lower[3] = {0.0, 0.0, 0.0}, upper[3] = {1.0, 1.0, 1.0}, edges[3][2], jac = 1.0;
   int cells[3] = {4, 3, 2};
   struct gkyl_vlasov_position_map_inp pmap[GKYL_MAX_CDIM] = {0};
@@ -876,6 +880,95 @@ test_copy_edge(void)
   }
 }
 
+// Reflecting edges of direction 0 on the Kerr spacetime on a wavy map.
+static void
+test_wall_case(int cdim, bool is_ultra_rel, int rp)
+{
+  struct gr_solve s;
+  struct box_map_ctx bm = {.lower = {2.3, 0.4, -0.5}, .upper = {4.3, 1.3, 0.3}, .amp = 0.04};
+  double lower[3] = {0.0, 0.0, 0.0}, upper[3] = {1.0, 1.0, 1.0};
+  int cells[3] = {6, 5, 4};
+  enum gkyl_dg_fluid_flux_bc bc[6] = {GKYL_DG_FLUID_FLUX_BC_NONE};
+  bc[0] = bc[cdim] = GKYL_DG_FLUID_FLUX_BC_REFLECT;
+  gr_solve_init(
+    &s, cdim, is_ultra_rel, rp, true, lower, upper, cells, box_map_func(cdim), &bm, 0, bc
+  );
+  int ncomp = s.num_eq * s.num_basis;
+  struct gkyl_array *fluid = gkyl_array_new(GKYL_DOUBLE, ncomp, s.local_ext.volume);
+  struct gkyl_array *rhs = gkyl_array_new(GKYL_DOUBLE, ncomp, s.local_ext.volume);
+  uint64_t st = 59 + cdim;
+  random_fill(&s, 0.05, &st, fluid);
+  nan_ghost(&s, 0, fluid);
+  gr_solve_rhs(&s, fluid, rhs);
+  TEST_CHECK(isfinite(max_abs(rhs, &s.local)));
+
+  // The stored fluxes at the nodes of the wall faces (those of the lowest cells and of the upper
+  // ghost layer of direction 0): that of the energy at infinity is
+  // alpha (F_tau + F_D) - beta^i F_S_i, with F_E for F_tau + F_D of the ultra-relativistic gas.
+  int num_surf = gkyl_dg_conf_flux_surf_num_surf_basis(&s.basis);
+  struct gkyl_basis surf_basis;
+  gkyl_cart_modal_serendip(&surf_basis, cdim > 1 ? cdim - 1 : 1, 1);
+  double max_mass = 0.0, max_energy = 0.0, scale = 0.0;
+  struct gkyl_range_iter iter;
+  gkyl_range_iter_init(&iter, &s.local);
+  while (gkyl_range_iter_next(&iter)) {
+    if (iter.idx[0] != s.local.lower[0]) {
+      continue;
+    }
+    for (int e = 0; e < 2; ++e) {
+      int idx_face[GKYL_MAX_DIM];
+      gkyl_copy_int_arr(cdim, iter.idx, idx_face);
+      idx_face[0] = e == 0 ? s.local.lower[0] : s.local.upper[0] + 1;
+      const double *flux =
+        gkyl_array_cfetch(s.conf_flux_surf, gkyl_range_idx(&s.local_ext, idx_face));
+      const struct gkyl_dg_surf_geom *sg = gkyl_dg_geom_get_surf(s.dg_geom, 0, idx_face);
+      for (int n = 0; n < s.records->num_surf_nodes; ++n) {
+        // In 1x the stored flux is the value at the face.
+        double phi[4] = {1.0}, fn[5] = {0.0};
+        if (cdim > 1) {
+          surf_basis.eval(&s.dg_geom->surf_ords[(cdim - 1) * n], phi);
+        }
+        for (int c = 0; c < s.num_eq; ++c) {
+          for (int k = 0; k < num_surf; ++k) {
+            fn[c] += phi[k] * flux[c * num_surf + k];
+          }
+        }
+        struct gkyl_gr_metric_point mp;
+        const double *xp = sg[n].x.x;
+        gkyl_gr_spacetime_metric_point(s.spacetime, 0.0, xp[0], xp[1], xp[2], &mp);
+        double f_energy = mp.lapse * (is_ultra_rel ? fn[0] : fn[4] + fn[0]);
+        for (int i = 0; i < 3; ++i) {
+          f_energy -= mp.shift[i] * fn[1 + i];
+          scale = fmax(scale, fabs(fn[1 + i]));
+        }
+        max_energy = fmax(max_energy, fabs(f_energy));
+        max_mass = fmax(max_mass, is_ultra_rel ? 0.0 : fabs(fn[0]));
+      }
+    }
+  }
+  TEST_CHECK(max_mass == 0.0);
+  TEST_CHECK(max_energy < 1.0e-13 * scale);
+  TEST_MSG(
+    "%dx %s rp %d: wall fluxes of mass %.3e and of energy at infinity %.3e, of momentum %.3e", cdim,
+    is_ultra_rel ? "ultra_rel" : "euler", rp, max_mass, max_energy, scale
+  );
+
+  gkyl_array_release(fluid);
+  gkyl_array_release(rhs);
+  gr_solve_release(&s);
+}
+
+static void
+test_wall(void)
+{
+  for (int cdim = 1; cdim <= 3; ++cdim) {
+    for (int rp = 0; rp < 3; ++rp) {
+      test_wall_case(cdim, false, rp);
+      test_wall_case(cdim, true, rp);
+    }
+  }
+}
+
 // The characteristic limiter on the Kerr spacetime on a wavy map: it keeps a state whose q (the
 // state over J at the interior nodes, with the momentum by its components along the legs of the
 // frame of each node) is linear in the computational coordinates, and the cell averages of a state
@@ -1001,12 +1094,7 @@ test_limiter(void)
   }
 }
 
-TEST_LIST = {
-  {"uniform", test_uniform},
-  {"affine", test_affine},
-  {"balance", test_balance},
-  {"edges", test_edges},
-  {"copy_edge", test_copy_edge},
-  {"limiter", test_limiter},
-  {NULL, NULL}
-};
+TEST_LIST = {{"uniform", test_uniform},     {"affine", test_affine},
+             {"balance", test_balance},     {"edges", test_edges},
+             {"copy_edge", test_copy_edge}, {"wall", test_wall},
+             {"limiter", test_limiter},     {NULL, NULL}};

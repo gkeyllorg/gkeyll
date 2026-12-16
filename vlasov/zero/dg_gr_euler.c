@@ -63,17 +63,16 @@ dg_gr_euler_setup(struct dg_gr_euler *gr_euler, const struct gkyl_dg_gr_euler_in
   for (int e = 0; e < 2 * GKYL_MAX_CDIM; ++e) {
     gr_euler->bc[e] = GKYL_DG_FLUID_FLUX_BC_NONE;
     gr_euler->ext_side[e] = 1;
-    gr_euler->ext_sign[e] = 1.0;
+    gr_euler->is_wall[e] = 0;
   }
   for (int e = 0; e < 2 * cdim; ++e) {
     enum gkyl_dg_fluid_flux_bc bc = inp->bc[e];
     assert(bc != GKYL_DG_FLUID_FLUX_BC_ABSORB);
     gr_euler->bc[e] = bc;
-    // The reflection takes the trace on the edge, the copy that on the opposite face of the cell.
+    // The exterior state of a copy is the trace on the face of the cell opposite to the edge.
     int edge = e < cdim ? -1 : 1;
-    bool is_reflect = bc == GKYL_DG_FLUID_FLUX_BC_REFLECT;
-    gr_euler->ext_side[e] = is_reflect ? edge : -edge;
-    gr_euler->ext_sign[e] = is_reflect ? -1.0 : 1.0;
+    gr_euler->is_wall[e] = bc == GKYL_DG_FLUID_FLUX_BC_REFLECT;
+    gr_euler->ext_side[e] = gr_euler->is_wall[e] ? edge : -edge;
   }
   gr_euler->par = (gkyl_gr_euler_inp){.rp_type = WV_GR_EULER_RP_LAX};
   gr_euler->ultra_rel_par =

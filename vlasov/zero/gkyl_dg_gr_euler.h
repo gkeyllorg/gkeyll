@@ -73,12 +73,15 @@ struct gkyl_dg_gr_euler_inp {
  * of the frame carry the area element of the face and sqrt(gamma). The CFL rate of a face is the
  * largest over its nodes of (2p+1) s max(rjac_l, rjac_r)/dx, s the largest |lenr lambda - shift| of
  * the solver there. A face on an axis of the chart has no flux and no CFL rate. The flux of a copy
- * or reflecting edge is that of the Riemann solver between the trace of the boundary cell and the
- * exterior state. On a copy edge the exterior state is the state of the boundary cell at the same
- * nodes of its face opposite to the edge (the trace there over the trace there of the projection of
- * J), with the momentum components as they are, in the basis of the chart; on a reflecting edge it
- * is the trace of the boundary cell on the edge with its normal momentum in the frame of the node
- * reversed. There is no boundary surface term.
+ * edge is that of the Riemann solver between the trace of the boundary cell and the exterior
+ * state, the state of the boundary cell at the same nodes of its face opposite to the edge (the
+ * trace there over the trace there of the projection of J), with the momentum components as they
+ * are, in the basis of the chart. A reflecting edge is a wall at rest in the coordinates of the
+ * spacetime: its flux is that of the Riemann solver between the trace of the boundary cell and its
+ * mirror image in the rest frame of the wall, which moves at shift/lenr along the normal in the
+ * frame of the node. No rest mass and no energy at infinity cross it, with every solver. Such a
+ * wall needs lenr > |shift| on its faces, that is faces outside of the horizons.
+ * There is no boundary surface term.
  *
  * @param inp Input parameters defined in gkyl_dg_gr_euler_inp struct.
  * @return Pointer to the equation object.

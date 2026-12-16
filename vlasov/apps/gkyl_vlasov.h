@@ -325,8 +325,10 @@ struct gkyl_vlasov_geometry {
   //   to the chart, without a field. They evolve J sqrt(gamma) [D, S_i, tau] (or [E, S_i]), with
   //   sqrt(gamma) the volume element of that metric and J the Jacobian of mapc2p or mapc2p_pos (1
   //   without them); the initial condition gives sqrt(gamma) [D, S_i, tau] at the coordinates of
-  //   the chart, and the output is the same. With or without a map, their copy and reflecting
-  //   edges are the boundary fluxes of an Euler fluid on the mapping mapc2p (see mapc2p).
+  //   the chart, and the output is the same. With or without a map, their copy edges are those
+  //   of an Euler fluid on the mapping mapc2p (see mapc2p), and their reflecting edges are walls at
+  //   rest in the coordinates of the spacetime: no rest mass and no energy at infinity cross them.
+  //   Such a wall must lie outside of the horizons.
   // - The field (D, B) (GKYL_FIELD_GR_D_B) without species, in flat space or in the spacetime of
   //   the app, whose metric is taken to the chart: the components of D and B are those of the
   //   coordinate basis of the chart.
@@ -558,13 +560,15 @@ struct gkyl_vlasov_fluid_species {
   // and normal velocity. At a copy, absorbing, reflecting or no-slip edge of the domain the
   // neighbor of a boundary cell is the linear extrapolation of the averages of the two cells next
   // to the edge, with the momentum normal to a reflecting wall (every momentum component at a
-  // no-slip wall) mirrored instead, so a linear profile keeps its slope there; at the other edges
-  // it is the ghost cell of the boundary condition. The vertex positivity limiter of an SR Euler
-  // fluid acts on D and on q = tau - |S|^2/(D + sqrt(D^2 + |S|^2)), which keeps the state
-  // admissible everywhere in the cell, and that of an ultra-relativistic gas on q = E - |S|. The
-  // positivity limiter of a GR Euler fluid acts on the same quantities at the interior and surface
-  // Gauss-Legendre nodes, each in the orthonormal frame of its node, and its characteristic limiter
-  // works in the orthonormal frame of the cell center.
+  // no-slip wall) mirrored instead, so a linear profile keeps its slope there (a reflecting wall
+  // of a GR Euler fluid, where a gas at rest has a normal momentum if the metric has a shift, has
+  // the extrapolation of every component); at the other edges it is the ghost cell of the boundary
+  // condition. The vertex positivity limiter of an SR Euler fluid acts on D and on
+  // q = tau - |S|^2/(D + sqrt(D^2 + |S|^2)), which keeps the state admissible everywhere in the
+  // cell, and that of an ultra-relativistic gas on q = E - |S|. The positivity limiter of a GR
+  // Euler fluid acts on the same quantities at the interior and surface Gauss-Legendre nodes, each
+  // in the orthonormal frame of its node, and its characteristic limiter works in the orthonormal
+  // frame of the cell center.
   bool limit_fluid; // Apply the characteristic slope limiter (default false).
   // A static fluid keeps its initial condition: it is never advanced and nothing adds to it, while
   // the other species and the field read its state (a collision partner that gives and takes
