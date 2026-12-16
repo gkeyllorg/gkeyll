@@ -23,7 +23,6 @@ gkyl_dg_calc_fluid_vars_inew(const struct gkyl_dg_calc_fluid_vars_inp *inp)
 
   up->eqn_type = inp->wv_eqn->type;
   assert(up->eqn_type == GKYL_EQN_EULER || up->eqn_type == GKYL_EQN_ISO_EULER);
-  up->geom = gkyl_wave_geom_acquire(inp->geom);
   up->param = up->eqn_type == GKYL_EQN_EULER ? gkyl_wv_euler_gas_gamma(inp->wv_eqn) :
                                                gkyl_wv_iso_euler_vt(inp->wv_eqn);
 
@@ -43,12 +42,10 @@ gkyl_dg_calc_fluid_vars_inew(const struct gkyl_dg_calc_fluid_vars_inp *inp)
   assert(up->num_nodes == nc);
 
   fluid_vars_set_kernels(up, cdim);
-  assert(5 * nc <= DG_CALC_FLUID_VARS_LIMITER_MAX_NCOMP);
 
   // Grid mapped by mapc2p: the records have the nodes of the updater, in every cell.
   up->records = 0;
   up->vol_map = 0;
-  up->phys = 0;
   up->face_frame = up->metric_vol = 0;
   up->num_surf_nodes = 0;
   for (int e = 0; e < 2 * GKYL_MAX_CDIM; ++e) {
@@ -61,19 +58,6 @@ gkyl_dg_calc_fluid_vars_inew(const struct gkyl_dg_calc_fluid_vars_inp *inp)
     up->face_frame = inp->records->face;
     up->metric_vol = inp->records->vol;
     up->num_surf_nodes = inp->records->num_surf_nodes;
-    up->phys = gkyl_array_new(GKYL_DOUBLE, up->num_equations * nc, up->vol_map->size);
-  }
-
-  // Limiter factor for relationship between slopes and cell average differences
-  // By default, this factor is 1/sqrt(3) because cell_avg(f) = f0/sqrt(2^cdim)
-  // and a cell slope estimate from two adjacent cells is (for the x variation):
-  // integral(psi_1 [cell_avg(f_{i+1}) - cell_avg(f_{i})]*x) = sqrt(2^cdim)/sqrt(3)*[cell_avg(f_{i+1}) - cell_avg(f_{i})]
-  // where psi_1 is the x cell slope basis in our orthonormal expansion psi_1 = sqrt(3)/sqrt(2^cdim)*x
-  // This factor can be made smaller (larger) to increase (decrease) the diffusion from the slope limiter
-  if (inp->limiter_fac == 0.0) {
-    up->limiter_fac = 0.5773502691896258;
-  } else {
-    up->limiter_fac = inp->limiter_fac;
   }
 
   up->flags = 0;
@@ -101,59 +85,6 @@ gkyl_dg_calc_fluid_vars_advance(
     fluid_vars_prim_cell(
       up, gkyl_array_cfetch(fluid, loc), gkyl_array_fetch(u, loc), gkyl_array_fetch(p, loc)
     );
-  }
-}
-
-void
-gkyl_dg_calc_fluid_vars_limiter(
-  struct gkyl_dg_calc_fluid_vars *up, const struct gkyl_range *conf_range, struct gkyl_array *fluid
-)
-{
-#ifdef GKYL_HAVE_CUDA
-  if (gkyl_array_is_cu_dev(fluid)) {
-    return gkyl_dg_calc_fluid_vars_limiter_cu(up, conf_range, fluid);
-  }
-#endif
-  struct gkyl_range_iter iter;
-  gkyl_range_iter_init(&iter, conf_range);
-  while (gkyl_range_iter_next(&iter)) {
-    fluid_vars_limiter_cell(up, conf_range, iter.idx, fluid);
-  }
-}
-
-void
-gkyl_dg_calc_fluid_vars_limiter_mapped(
-  struct gkyl_dg_calc_fluid_vars *up, const struct gkyl_range *conf_range, int num_ghost,
-  struct gkyl_dg_limiter_ghost *const *ghost, struct gkyl_array *fluid
-)
-{
-  assert(up->records);
-#ifdef GKYL_HAVE_CUDA
-  if (gkyl_array_is_cu_dev(fluid)) {
-    return gkyl_dg_calc_fluid_vars_limiter_mapped_cu(up, conf_range, num_ghost, ghost, fluid);
-  }
-#endif
-  // The physical state, in the cells of the limiter and their neighbors.
-  int ext[GKYL_MAX_DIM];
-  for (int d = 0; d < GKYL_MAX_DIM; ++d) {
-    ext[d] = 1;
-  }
-  struct gkyl_range ext_range;
-  gkyl_range_extend(&ext_range, conf_range, ext, ext);
-  struct gkyl_range_iter iter;
-  gkyl_range_iter_init(&iter, &ext_range);
-  while (gkyl_range_iter_next(&iter)) {
-    long loc = gkyl_range_idx(conf_range, iter.idx);
-    fluid_vars_physical_cell(
-      up, loc, gkyl_array_cfetch(fluid, loc), gkyl_array_fetch(up->phys, loc)
-    );
-  }
-  for (int i = 0; i < num_ghost; ++i) {
-    gkyl_dg_limiter_ghost_advance(ghost[i], up->phys);
-  }
-  gkyl_range_iter_init(&iter, conf_range);
-  while (gkyl_range_iter_next(&iter)) {
-    fluid_vars_limiter_mapped_cell(up, conf_range, iter.idx, fluid);
   }
 }
 
@@ -324,48 +255,9 @@ gkyl_dg_calc_fluid_vars_physical(
 }
 
 void
-gkyl_dg_calc_fluid_vars_limiter_chart(
-  struct gkyl_dg_calc_fluid_vars *up, const struct gkyl_range *conf_range, int num_ghost,
-  struct gkyl_dg_limiter_ghost *const *ghost, struct gkyl_array *fluid
-)
-{
-  assert(up->records);
-#ifdef GKYL_HAVE_CUDA
-  if (gkyl_array_is_cu_dev(fluid)) {
-    return gkyl_dg_calc_fluid_vars_limiter_chart_cu(up, conf_range, num_ghost, ghost, fluid);
-  }
-#endif
-  // The physical state with the momentum in its orthonormal components, in the cells of the
-  // limiter and their neighbors.
-  int ext[GKYL_MAX_DIM];
-  for (int d = 0; d < GKYL_MAX_DIM; ++d) {
-    ext[d] = 1;
-  }
-  struct gkyl_range ext_range;
-  gkyl_range_extend(&ext_range, conf_range, ext, ext);
-  struct gkyl_range_iter iter;
-  gkyl_range_iter_init(&iter, &ext_range);
-  while (gkyl_range_iter_next(&iter)) {
-    long loc = gkyl_range_idx(conf_range, iter.idx);
-    fluid_vars_physical_chart_cell(
-      up, loc, gkyl_array_cfetch(fluid, loc), gkyl_array_fetch(up->phys, loc)
-    );
-  }
-  for (int i = 0; i < num_ghost; ++i) {
-    gkyl_dg_limiter_ghost_advance(ghost[i], up->phys);
-  }
-  gkyl_range_iter_init(&iter, conf_range);
-  while (gkyl_range_iter_next(&iter)) {
-    fluid_vars_limiter_chart_cell(up, conf_range, iter.idx, fluid);
-  }
-}
-
-void
 gkyl_dg_calc_fluid_vars_release(gkyl_dg_calc_fluid_vars *up)
 {
-  gkyl_wave_geom_release(up->geom);
   if (up->records) {
-    gkyl_array_release(up->phys);
     gkyl_dg_metric_records_release(up->records);
   }
 

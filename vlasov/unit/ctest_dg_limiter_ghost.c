@@ -19,8 +19,9 @@
 #include <gkyl_array.h>
 #include <gkyl_array_ops.h>
 #include <gkyl_basis.h>
-#include <gkyl_dg_calc_fluid_vars.h>
+#include <gkyl_dg_fluid_limiter.h>
 #include <gkyl_dg_limiter_ghost.h>
+#include <gkyl_dg_metric_records.h>
 #include <gkyl_range.h>
 #include <gkyl_rect_decomp.h>
 #include <gkyl_rect_grid.h>
@@ -144,18 +145,24 @@ test_linear(int cdim)
   gkyl_rect_grid_init(&grid, cdim, lower, upper, cells);
   struct gkyl_range local, local_ext;
   gkyl_create_grid_ranges(&grid, nghost, &local_ext, &local);
-  struct gkyl_wave_geom *geom = gkyl_wave_geom_new(&grid, &local_ext, NULL, NULL, false);
+  struct gkyl_dg_metric_records *records =
+    gkyl_dg_metric_records_new(&(struct gkyl_dg_metric_records_inp){
+      .grid = &grid,
+      .conf_basis = &basis,
+      .range = &local_ext,
+      .with_center = true,
+    });
   struct gkyl_wv_eqn *eqn = gkyl_wv_euler_inew(&(struct gkyl_wv_euler_inp){
     .gas_gamma = 5.0 / 3.0,
     .rp_type = WV_EULER_RP_ROE,
     .use_gpu = false,
   });
-  struct gkyl_dg_calc_fluid_vars *calc =
-    gkyl_dg_calc_fluid_vars_inew(&(struct gkyl_dg_calc_fluid_vars_inp){
+  struct gkyl_dg_fluid_limiter *limiter =
+    gkyl_dg_fluid_limiter_inew(&(struct gkyl_dg_fluid_limiter_inp){
       .wv_eqn = eqn,
-      .geom = geom,
       .cbasis = &basis,
-      .use_gpu = false,
+      .range = &local_ext,
+      .records = records,
     });
 
   // State q_c(x) = a_c + sum_d b_{c,d} x_d: cell average c0 q_c(x_center), slope along d
@@ -201,27 +208,29 @@ test_linear(int cdim)
   for (int with_ghost = 0; with_ghost < 2; ++with_ghost) {
     struct gkyl_array *state = gkyl_array_new(GKYL_DOUBLE, ncomp * nb, local_ext.volume);
     gkyl_array_copy(state, ref);
+    int num_ghost = 0;
+    struct gkyl_dg_limiter_ghost *ghost[4];
     for (int dir = 0; dir < cdim && with_ghost; ++dir) {
       for (int e = 0; e < 2; ++e) {
         enum gkyl_edge_loc edge = e == 0 ? GKYL_LOWER_EDGE : GKYL_UPPER_EDGE;
         struct gkyl_range skin_r, ghost_r;
         gkyl_skin_ghost_ranges(&skin_r, &ghost_r, dir, edge, &local_ext, nghost);
-        struct gkyl_dg_limiter_ghost *up =
-          gkyl_dg_limiter_ghost_inew(&(struct gkyl_dg_limiter_ghost_inp){
-            .dir = dir,
-            .edge = edge,
-            .num_comp = ncomp,
-            .num_basis = nb,
-            .range = &local,
-            .range_ext = &local_ext,
-            .ghost_r = &ghost_r,
-            .use_gpu = false,
-          });
-        gkyl_dg_limiter_ghost_advance(up, state);
-        gkyl_dg_limiter_ghost_release(up);
+        ghost[num_ghost++] = gkyl_dg_limiter_ghost_inew(&(struct gkyl_dg_limiter_ghost_inp){
+          .dir = dir,
+          .edge = edge,
+          .num_comp = ncomp,
+          .num_basis = nb,
+          .range = &local,
+          .range_ext = &local_ext,
+          .ghost_r = &ghost_r,
+          .use_gpu = false,
+        });
       }
     }
-    gkyl_dg_calc_fluid_vars_limiter(calc, &local, state);
+    gkyl_dg_fluid_limiter_advance(limiter, &local, num_ghost, ghost, state);
+    for (int i = 0; i < num_ghost; ++i) {
+      gkyl_dg_limiter_ghost_release(ghost[i]);
+    }
 
     // Largest change of a slope over the interior cells and over the boundary cells.
     double max_int = 0.0, max_bnd = 0.0;
@@ -255,9 +264,9 @@ test_linear(int cdim)
   }
 
   gkyl_array_release(ref);
-  gkyl_dg_calc_fluid_vars_release(calc);
+  gkyl_dg_fluid_limiter_release(limiter);
   gkyl_wv_eqn_release(eqn);
-  gkyl_wave_geom_release(geom);
+  gkyl_dg_metric_records_release(records);
 }
 
 static void

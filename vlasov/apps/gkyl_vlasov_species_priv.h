@@ -40,6 +40,7 @@
 #include <gkyl_dg_sr_euler.h>
 #include <gkyl_dg_sr_ultra_rel_euler.h>
 #include <gkyl_dg_gaussian_filter.h>
+#include <gkyl_dg_fluid_limiter.h>
 #include <gkyl_dg_limiter_ghost.h>
 #include <gkyl_dg_maxwell.h>
 #include <gkyl_dg_updater_fluid.h>
@@ -1431,7 +1432,7 @@ struct vm_fluid_species {
       // [e, v^x, v^y, v^z] written with each frame.
       struct gkyl_array *gr_prim;
       struct gkyl_array *gr_prim_out;
-      // Recovery, limiters and integrated quantities.
+      // Recovery, positivity limiter and integrated quantities.
       struct gkyl_dg_calc_gr_fluid_vars *calc_gr_fluid_vars;
     };
     // Canonical PB Fluid such as incompressible Euler or Hasegawa-Wakatani
@@ -1495,9 +1496,10 @@ struct vm_fluid_species {
   // Held state of the inflow and open BCs: the initial condition, read in the ghost cells (NULL
   // without such an edge).
   struct gkyl_array *bc_inflow_fixed;
-  // Ghost cell averages read by the characteristic slope limiter at the edges of the global domain
-  // whose ghost cells hold a copy or a mirror image of the boundary cells (copy, absorbing,
-  // reflecting and no-slip edges), set before the limiter and replaced by the BCs after it.
+  // Characteristic slope limiter of an Euler-family fluid (0 without limit_fluid), and the rules of
+  // the ghost cell averages it reads at the edges of the global domain whose ghost cells hold a
+  // copy or a mirror image of the boundary cells (copy, absorbing, reflecting and no-slip edges).
+  struct gkyl_dg_fluid_limiter *slope_limiter;
   int num_lim_ghost; // number of such edges this rank holds
   struct gkyl_dg_limiter_ghost *lim_ghost[2 * GKYL_MAX_CDIM];
   // Absorbing walls of an Euler or isothermal Euler fluid: the wall flux stored on the faces of
@@ -1544,10 +1546,10 @@ struct vm_fluid_species {
   bool is_chart; // the coordinates are those of a chart of flat space other than the Cartesian
   struct gkyl_chart_metric_ctx chart_ctx; // context of the metric of the chart
   struct gkyl_dg_geom *dg_geom; // geometry of the map (0 without the map)
-  // Records of the geometry of the grid for the solvers of the Euler, isothermal Euler and general
-  // relativistic fluids (0 for the other fluids): those of mapc2p, of the position map or of the
-  // identity, for a general relativistic fluid in the spacetime of the app, with the frames of the
-  // cell centers for limit_fluid.
+  // Records of the geometry of the grid for the Euler-family fluids (0 for the other fluids): those
+  // of mapc2p, of the position map or of the identity, for a general relativistic fluid in the
+  // spacetime of the app. The solvers of the Euler, isothermal Euler and general relativistic fluids
+  // read them, and the slope limiter of every one of them, with the frames of the cell centers.
   struct gkyl_dg_metric_records *map_records;
   struct gkyl_array *fluid_no_J_host; // host array of fluid_no_J (0 without the map)
   // The physical state of a state for the output and its primitive variables: the state itself on
@@ -1603,11 +1605,6 @@ struct vm_fluid_species {
   // relative floor of the vertex density (and of the internal energy, or q for SR Euler)
   double positivity_eps;
   void (*positivity_func)(
-    gkyl_vlasov_app *app, struct vm_fluid_species *f, struct gkyl_array *fluid
-  );
-  // Characteristic slope limiter of the physical fluid state (Euler, isothermal Euler, SR Euler
-  // and ultra-relativistic SR Euler with limit_fluid).
-  void (*slope_limiter_func)(
     gkyl_vlasov_app *app, struct vm_fluid_species *f, struct gkyl_array *fluid
   );
 
@@ -4001,7 +3998,7 @@ void vm_fluid_species_prim_vars(
 
 /**
  * Limit the slopes of the fluid state, apply the vertex positivity limiter and
- * reapply the BCs (Euler and isothermal Euler; no-op for other equations).
+ * reapply the BCs (Euler-family fluids; no-op for other equations).
  *
  * @param app Vlasov app object
  * @param fluid_species Pointer to fluid species

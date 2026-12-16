@@ -13,11 +13,11 @@
 // behind it, and the density 1 + t / r ahead of it. The wall at r = 0.01 makes it approximate
 // behind the shock, which leaves the wall with the density 4 behind it; ahead of the shock 1 + t /
 // r stays exact in r < 0.40, which the copy edge has not reached. Figures of merit (serendipity p1,
-// 128 x 2 cells, 1627 steps): the mean density of a ring rises through 10 at r = 0.2043; in 0.05 <
+// 128 x 2 cells, 1632 steps): the mean density of a ring rises through 10 at r = 0.2043; in 0.05 <
 // r < 0.15 the ring densities average 15.53 and lie in [15.37, 15.60], and the pressure averages
-// 5.226; the ring at the wall has the density 12.67; the L1 error of the ring densities in r < 0.35
+// 5.226; the ring at the wall has the density 12.62; the L1 error of the ring densities in r < 0.35
 // against the exact solution is 4.1%, and in 0.25 < r < 0.35 they differ from 1 + t / r by at most
-// 0.0015; the cell values of the density of the two cells at one radius differ by less than 2e-7.
+// 0.0015; the cell values of the density of the two cells at one radius differ by less than 1e-6.
 // On the same cells, with one value per cell instead of four, the finite-volume counterpart (HLLC
 // flux) has the shock at r = 0.2041, the average 15.37 in [15.15, 15.46] at the pressure 5.190, the
 // wall ring at 11.16, the L1 error 4.8% and at most 0.0040 ahead of the shock.

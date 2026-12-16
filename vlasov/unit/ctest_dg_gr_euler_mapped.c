@@ -33,10 +33,11 @@
 //              energy at infinity cross a reflecting edge, at each of its nodes, for a state with a
 //              different value in every coefficient. The ghost cells of the edges hold NaN.
 //   limiter  : on the Kerr spacetime on a wavy map, the characteristic limiter keeps to round-off
-//              a state linear in the computational coordinates after the division by J sqrt(gamma)
-//              at the nodes (the momentum by its components along the legs of the frames of the
-//              nodes), and it keeps the cell averages of a state that it limits bitwise. The
-//              frames it takes the eigenvectors in are those of the cell centers.
+//              a state linear in the computational coordinates, with similar slopes per cell in
+//              every direction, after the division by J sqrt(gamma) at the nodes (the momentum by
+//              its components along the legs of the frames of the nodes), and it keeps the cell
+//              averages of a state that it limits bitwise. The frames it takes the eigenvectors in
+//              are those of the cell centers.
 #include <acutest.h>
 
 #include <math.h>
@@ -48,6 +49,8 @@
 #include <gkyl_dg_calc_gr_fluid_vars.h>
 #include <gkyl_dg_calc_gr_fluid_vars_priv.h>
 #include <gkyl_dg_conf_flux_surf.h>
+#include <gkyl_dg_fluid_limiter.h>
+#include <gkyl_dg_fluid_limiter_priv.h>
 #include <gkyl_dg_geom.h>
 #include <gkyl_dg_gr_euler.h>
 #include <gkyl_dg_metric_records.h>
@@ -155,6 +158,7 @@ struct gr_solve {
   struct gkyl_wv_eqn *wv;
   struct gkyl_array *prim, *conf_flux_surf, *rate_surf, *cflrate;
   struct gkyl_dg_calc_gr_fluid_vars *calc;
+  struct gkyl_dg_fluid_limiter *limiter;
   struct gkyl_dg_conf_flux_surf *calc_flux;
   struct gkyl_dg_eqn *eqn;
   struct gkyl_hyper_dg *slvr;
@@ -255,6 +259,12 @@ gr_solve_init(
     .cbasis = &s->basis,
     .records = s->records,
   });
+  s->limiter = gkyl_dg_fluid_limiter_inew(&(struct gkyl_dg_fluid_limiter_inp){
+    .wv_eqn = s->wv,
+    .cbasis = &s->basis,
+    .range = &s->local_ext,
+    .records = s->records,
+  });
   s->calc_flux = gkyl_dg_conf_flux_surf_new(&s->grid, s->eqn, false);
   int up_dirs[GKYL_MAX_DIM] = {0, 1, 2}, zero_flux_flags[2 * GKYL_MAX_DIM] = {0};
   s->slvr =
@@ -281,6 +291,7 @@ gr_solve_release(struct gr_solve *s)
   gkyl_hyper_dg_release(s->slvr);
   gkyl_dg_conf_flux_surf_release(s->calc_flux);
   gkyl_dg_calc_gr_fluid_vars_release(s->calc);
+  gkyl_dg_fluid_limiter_release(s->limiter);
   gkyl_dg_eqn_release(s->eqn);
   gkyl_array_release(s->prim);
   gkyl_array_release(s->conf_flux_surf);
@@ -599,7 +610,7 @@ test_affine_case(int cdim, bool is_ultra_rel, int rp, enum gkyl_dg_fluid_flux_bc
   random_fill(&box, 0.05, &st, fluid);
   gr_solve_rhs(&box, fluid, rhs);
   gkyl_array_copy(limited, fluid);
-  gkyl_dg_calc_gr_fluid_vars_limiter(box.calc, &box.local, 0, 0, limited);
+  gkyl_dg_fluid_limiter_advance(box.limiter, &box.local, 0, 0, limited);
   double scale = max_abs(rhs, &box.local), scale_rate = max_abs(box.rate_surf, &box.local);
   double scale_fluid = max_abs(fluid, &box.local);
   double change = scaled_diff(limited, 1.0, fluid, &box.local);
@@ -610,7 +621,7 @@ test_affine_case(int cdim, bool is_ultra_rel, int rp, enum gkyl_dg_fluid_flux_bc
     struct gr_solve *s = &map_solve[k];
     gkyl_array_set(fluid_map, jac, fluid);
     gr_solve_rhs(s, fluid_map, rhs_map);
-    gkyl_dg_calc_gr_fluid_vars_limiter(s->calc, &s->local, 0, 0, fluid_map);
+    gkyl_dg_fluid_limiter_advance(s->limiter, &s->local, 0, 0, fluid_map);
     double err = scaled_diff(rhs_map, jac, rhs, &box.local);
     double err_rate = scaled_diff(s->rate_surf, 1.0, box.rate_surf, &box.local);
     double err_limited = scaled_diff(fluid_map, jac, limited, &box.local);
@@ -995,10 +1006,10 @@ test_limiter_case(int cdim, bool is_ultra_rel)
   while (gkyl_range_iter_next(&iter)) {
     long loc = gkyl_range_idx(&s.local, iter.idx);
     const struct gkyl_gr_face_frame *center = gkyl_array_cfetch(s.records->center, loc);
-    const struct gkyl_gr_face_frame *frame = gkyl_array_cfetch(s.calc->limiter_frame, loc);
+    const struct gkyl_wave_cell_geom *frame = gkyl_array_cfetch(s.limiter->frame, loc);
     const double *coord[3] = {center[cdim].norm, center[cdim].tau1, center[cdim].tau2};
     for (int d = 0; d < cdim; ++d) {
-      const double *comp[3] = {frame[d].norm, frame[d].tau1, frame[d].tau2};
+      const double *comp[3] = {frame->norm[d], frame->tau1[d], frame->tau2[d]};
       const double *leg[3] = {center[d].norm, center[d].tau1, center[d].tau2};
       for (int a = 0; a < 3; ++a) {
         for (int b = 0; b < 3; ++b) {
@@ -1016,12 +1027,15 @@ test_limiter_case(int cdim, bool is_ultra_rel)
   TEST_CHECK(err_ortho < 1.0e-13 && err_legs < 1.0e-13);
   TEST_MSG("%dx %s: frames of the limiter, %.3e and %.3e", cdim, name, err_ortho, err_legs);
 
-  // q of a gas in the flat metric, of slopes 0.1 q[0] (d + 1) over the length of the grid along d.
+  // q of a gas in the flat metric, of slopes 0.1 slope[d] q[0] over the length of the grid along
+  // d: close to the same difference between neighboring cells in every direction. The cell average
+  // of a scalar of q is its value at the center of mass of J in the cell, and the differences of
+  // the averages support the slopes.
   struct gkyl_gr_metric_point flat = {
     .lapse = 1.0,
     .metric = {{1.0, 0.0, 0.0}, {0.0, 1.0, 0.0}, {0.0, 0.0, 1.0}},
   };
-  double vel[3] = {0.1, 0.05, -0.05}, q0[5];
+  double vel[3] = {0.1, 0.05, -0.05}, slope[3] = {1.0, 0.8, 0.6}, q0[5];
   cons_state(&s, &flat, 1.0, 0.5, vel, q0);
   gr_fluid_vars_nodal_t to_modal = gr_fluid_vars_to_modal_kernels[cdim - 1];
   gkyl_range_iter_init(&iter, &s.local_ext);
@@ -1037,7 +1051,7 @@ test_limiter_case(int cdim, bool is_ultra_rel)
         qn[m] = q0[m];
         for (int d = 0; d < cdim; ++d) {
           double x = xc[d] + 0.5 * s.grid.dx[d] * s.dg_geom->vol_ords[cdim * n + d];
-          qn[m] += (m % 2 ? -0.1 : 0.1) * q0[0] * (d + 1) * (x - 0.5);
+          qn[m] += (m % 2 ? -0.1 : 0.1) * q0[0] * slope[d] * (x - 0.5);
         }
       }
       gkyl_gr_metric_point_recip_triple(
@@ -1056,7 +1070,7 @@ test_limiter_case(int cdim, bool is_ultra_rel)
     }
   }
   gkyl_array_copy(limited, fluid);
-  gkyl_dg_calc_gr_fluid_vars_limiter(s.calc, &s.local, 0, 0, limited);
+  gkyl_dg_fluid_limiter_advance(s.limiter, &s.local, 0, 0, limited);
   double scale = max_abs(fluid, &s.local), change = scaled_diff(limited, 1.0, fluid, &s.local);
   TEST_CHECK(change < 1.0e-13 * scale);
   TEST_MSG("%dx %s: linear q, the state changes by %.3e of %.3e", cdim, name, change, scale);
@@ -1064,7 +1078,7 @@ test_limiter_case(int cdim, bool is_ultra_rel)
   uint64_t st = 67 + cdim;
   random_fill(&s, 0.05, &st, fluid);
   gkyl_array_copy(limited, fluid);
-  gkyl_dg_calc_gr_fluid_vars_limiter(s.calc, &s.local, 0, 0, limited);
+  gkyl_dg_fluid_limiter_advance(s.limiter, &s.local, 0, 0, limited);
   bool avg_kept = true;
   gkyl_range_iter_init(&iter, &s.local);
   while (gkyl_range_iter_next(&iter)) {

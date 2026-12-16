@@ -375,8 +375,7 @@ struct gkyl_vlasov_geometry {
   // edge that of the Riemann solver between the state of the boundary cell at the edge and its
   // state at the opposite face (a ghost cell that repeats the boundary cell), at a reflecting wall
   // that of the Riemann solver between the state at the edge and the same state with the momentum
-  // along the normal of the face reversed. With limit_fluid the characteristic slope limiter acts
-  // on the state without the Jacobian of the map and keeps the cell averages of the evolved state.
+  // along the normal of the face reversed.
   // Such a species takes no position map, diffusion, sources, collisions or forces.
   void (*mapc2p)(double t, const double *xc, double *xp, void *ctx);
 
@@ -556,21 +555,23 @@ struct gkyl_vlasov_fluid_species {
   // keeps the cell averages, and acts only in cells with a vertex value below that floor. With
   // limit_fluid the characteristic (minmod) slope limiter is applied before it in every stage: the
   // slopes of the characteristic variables are bounded by limiter_fac times the differences of the
-  // neighboring cell averages, which also flattens smooth extrema. Its middle wave is limited by
-  // the changes of the density (the rest-frame density of a relativistic gas; none in the
-  // isothermal and ultra-relativistic gases) and of the two tangential velocities at fixed pressure
-  // and normal velocity. At a copy, absorbing, reflecting or no-slip edge of the domain the
-  // neighbor of a boundary cell is the linear extrapolation of the averages of the two cells next
-  // to the edge, with the momentum normal to a reflecting wall (every momentum component at a
-  // no-slip wall) mirrored instead, so a linear profile keeps its slope there (a reflecting wall
-  // of a GR Euler fluid, where a gas at rest has a normal momentum if the metric has a shift, has
-  // the extrapolation of every component); at the other edges it is the ghost cell of the boundary
-  // condition. The vertex positivity limiter of an SR Euler fluid acts on D and on
+  // neighboring cell averages, which also flattens smooth extrema. On every grid it acts on the
+  // physical state, without the Jacobian of the map and the volume element of the chart and with
+  // the momentum in the orthonormal frame of each node, takes the characteristic variables in the
+  // orthonormal frame of the cell center, and keeps the cell averages of the evolved state. Its
+  // middle wave is limited by the changes of the density (the rest-frame density of a relativistic
+  // gas; none in the isothermal and ultra-relativistic gases) and of the two tangential velocities
+  // at fixed pressure and normal velocity. At a copy, absorbing, reflecting or no-slip edge of the
+  // domain the neighbor of a boundary cell is the linear extrapolation of the averages of the two
+  // cells next to the edge, with the momentum normal to a reflecting wall (every momentum component
+  // at a no-slip wall) mirrored instead, so a linear profile keeps its slope there (a reflecting
+  // wall of a GR Euler fluid, where a gas at rest has a normal momentum if the metric has a shift,
+  // has the extrapolation of every component); at the other edges it is the ghost cell of the
+  // boundary condition. The vertex positivity limiter of an SR Euler fluid acts on D and on
   // q = tau - |S|^2/(D + sqrt(D^2 + |S|^2)), which keeps the state admissible everywhere in the
   // cell, and that of an ultra-relativistic gas on q = E - |S|. The positivity limiter of a GR
   // Euler fluid acts on the same quantities at the interior and surface Gauss-Legendre nodes, each
-  // in the orthonormal frame of its node, and its characteristic limiter works in the orthonormal
-  // frame of the cell center.
+  // in the orthonormal frame of its node.
   bool limit_fluid; // Apply the characteristic slope limiter (default false).
   // A static fluid keeps its initial condition: it is never advanced and nothing adds to it, while
   // the other species and the field read its state (a collision partner that gives and takes

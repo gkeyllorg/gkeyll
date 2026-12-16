@@ -77,6 +77,7 @@
 #include <gkyl_chart.h>
 #include <gkyl_dg_eqn.h>
 #include <gkyl_dg_euler.h>
+#include <gkyl_dg_fluid_limiter.h>
 #include <gkyl_dg_geom.h>
 #include <gkyl_dg_metric_records.h>
 #include <gkyl_euler_frame.h>
@@ -87,7 +88,6 @@
 #include <gkyl_rect_decomp.h>
 #include <gkyl_rect_grid.h>
 #include <gkyl_util.h>
-#include <gkyl_wave_geom.h>
 #include <gkyl_wv_euler.h>
 #include <gkyl_wv_iso_euler.h>
 
@@ -1785,6 +1785,7 @@ chart_rhs_case(
     .metric_func = gkyl_chart_eval_metric_point,
     .metric_ctx = &c->chart_ctx,
     .map_with_sqrt_det = true,
+    .with_center = true,
   });
   fluid_solve_eqn_init(&c->s, wv_eqn, bc, c->records, false);
   int ncomp = c->s.num_eq * c->s.num_basis;
@@ -2009,7 +2010,6 @@ test_flat_chart_positivity_case(enum gkyl_chart_kind chart, int cdim, double amp
   int nb = s->num_basis, ncomp = 5 * nb, nvn = rec->num_vol_nodes, nsn = rec->num_surf_nodes;
 
   struct gkyl_wv_eqn *wv_eqn = fluid_wv_eqn_new(false, WV_EULER_RP_HLLC);
-  struct gkyl_wave_geom *geom = gkyl_wave_geom_new(&c.s.grid, &c.s.local_ext, NULL, NULL, false);
   // The axis edges of the configuration (as chart_rhs_case sets them).
   enum gkyl_dg_fluid_flux_bc bc[2 * GKYL_MAX_CDIM] = {0};
   chart_edges(
@@ -2017,7 +2017,6 @@ test_flat_chart_positivity_case(enum gkyl_chart_kind chart, int cdim, double amp
   );
   struct gkyl_dg_calc_fluid_vars_inp up_inp = {
     .wv_eqn = wv_eqn,
-    .geom = geom,
     .cbasis = &s->basis,
     .records = rec,
   };
@@ -2149,7 +2148,6 @@ test_flat_chart_positivity_case(enum gkyl_chart_kind chart, int cdim, double amp
   gkyl_array_release(fluid);
   gkyl_array_release(rhs);
   gkyl_dg_calc_fluid_vars_release(up);
-  gkyl_wave_geom_release(geom);
   gkyl_wv_eqn_release(wv_eqn);
   chart_solve_release(&c);
 }
@@ -2172,11 +2170,11 @@ test_flat_chart_positivity(void)
 // components at every node (covariant momentum rho v h_i, h_i the scale factors of the chart).
 //  - gkyl_dg_calc_fluid_vars_advance_chart gives u^i = v_i / h_i and J sqrt(gamma) p at the nodes;
 //  - gkyl_dg_calc_fluid_vars_physical gives the physical state at the nodes;
-//  - gkyl_dg_calc_fluid_vars_limiter_chart leaves the state as it is in the cells away from the
-//    edges (uniform in the orthonormal components), and with slopes of every size added to the
-//    state in every cell it keeps the averages of the state and removes the pure slopes of the
-//    physical density and energy of those cells (the average physical state the averages give
-//    is uniform); the state returns to the uniform one in 1x, where no coefficient is mixed.
+//  - gkyl_dg_fluid_limiter leaves the state as it is in the cells away from the edges (uniform in
+//    the orthonormal components), and with slopes of every size added to the state in every cell it
+//    keeps the averages of the state and removes the pure slopes of the physical density and energy
+//    of those cells (the physical state that the averages give is uniform); the state returns to
+//    the uniform one in 1x, where no coefficient is mixed.
 static void
 test_flat_chart_vars_case(enum gkyl_chart_kind chart, int cdim, double amp, double r_min)
 {
@@ -2191,12 +2189,14 @@ test_flat_chart_vars_case(enum gkyl_chart_kind chart, int cdim, double amp, doub
   int nb = s->num_basis, ncomp = 5 * nb, nvn = rec->num_vol_nodes;
 
   struct gkyl_wv_eqn *wv_eqn = fluid_wv_eqn_new(false, WV_EULER_RP_HLLC);
-  struct gkyl_wave_geom *geom = gkyl_wave_geom_new(&c.s.grid, &c.s.local_ext, NULL, NULL, false);
-  struct gkyl_dg_calc_fluid_vars *up =
-    gkyl_dg_calc_fluid_vars_inew(&(struct gkyl_dg_calc_fluid_vars_inp){
+  struct gkyl_dg_calc_fluid_vars *up = gkyl_dg_calc_fluid_vars_inew(
+    &(struct gkyl_dg_calc_fluid_vars_inp){.wv_eqn = wv_eqn, .cbasis = &s->basis, .records = rec}
+  );
+  struct gkyl_dg_fluid_limiter *limiter =
+    gkyl_dg_fluid_limiter_inew(&(struct gkyl_dg_fluid_limiter_inp){
       .wv_eqn = wv_eqn,
-      .geom = geom,
       .cbasis = &s->basis,
+      .range = &s->local_ext,
       .records = rec,
     });
 
@@ -2282,7 +2282,7 @@ test_flat_chart_vars_case(enum gkyl_chart_kind chart, int cdim, double amp, doub
   }
   struct gkyl_range inner;
   gkyl_sub_range_init(&inner, &s->local_ext, inner_lo, inner_up);
-  gkyl_dg_calc_fluid_vars_limiter_chart(up, &inner, 0, 0, fluid);
+  gkyl_dg_fluid_limiter_advance(limiter, &inner, 0, 0, fluid);
   unsigned long long seed = 97531;
   double err_uniform = 0.0, err_avg = 0.0;
   gkyl_range_iter_init(&iter, &inner);
@@ -2318,7 +2318,7 @@ test_flat_chart_vars_case(enum gkyl_chart_kind chart, int cdim, double amp, doub
   }
   struct gkyl_array *phys_in = gkyl_array_new(GKYL_DOUBLE, ncomp, s->local_ext.volume);
   gkyl_dg_calc_fluid_vars_physical(up, &s->local, fluid, phys_in);
-  gkyl_dg_calc_fluid_vars_limiter_chart(up, &inner, 0, 0, fluid);
+  gkyl_dg_fluid_limiter_advance(limiter, &inner, 0, 0, fluid);
   gkyl_dg_calc_fluid_vars_physical(up, &s->local, fluid, phys);
   double err_slopes = 0.0, err_state = 0.0, slope_in = 0.0;
   bool is_finite = true;
@@ -2359,8 +2359,8 @@ test_flat_chart_vars_case(enum gkyl_chart_kind chart, int cdim, double amp, doub
   gkyl_array_release(p);
   gkyl_array_release(fluid);
   gkyl_array_release(rhs);
+  gkyl_dg_fluid_limiter_release(limiter);
   gkyl_dg_calc_fluid_vars_release(up);
-  gkyl_wave_geom_release(geom);
   gkyl_wv_eqn_release(wv_eqn);
   chart_solve_release(&c);
 }

@@ -8,7 +8,7 @@
 -- without the Jacobian, in the frames of the centers of the cells, and keeps the cell averages
 -- of the evolved state. Figures of merit (serendipity p1, 64 x 384 cells, 121 steps): the cell
 -- values of the density at one radius differ over the angle by less than 1e-11 and lie in
--- [1.0000, 3.0002] ([0.951, 3.035] without the limiter); the shock (rho = 1.2) is at r = 0.9013;
+-- [1.0000, 3.0004] ([0.951, 3.035] without the limiter); the shock (rho = 1.2) is at r = 0.9012;
 -- mass and energy change by less than 1e-12 of their initial values through the copy boundaries.
 -- On the same cells, with one value per cell instead of four, the finite-volume counterpart
 -- (HLLC flux) has its shock at r = 0.8991; the two radial density profiles differ by 4.5e-3 on

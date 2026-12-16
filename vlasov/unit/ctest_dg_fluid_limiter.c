@@ -1,0 +1,1402 @@
+// Tests of the characteristic slope limiter of the DG fluids (gkyl_dg_fluid_limiter) at p = 1 for
+// the systems of flat space: Euler, isothermal Euler, the SR Euler equations of a gas with a
+// rest-mass density and those of an ultra-relativistic gas. ctest_dg_gr_euler and
+// ctest_dg_gr_euler_mapped test it in curved spacetimes, and ctest_dg_euler_mapped in charts of
+// flat space.
+//   waves    : on single cells, for random states with tangential velocities, the limiter acts on
+//              the amplitudes of the eigenvectors of the flux Jacobian: of a slope in two of them
+//              it keeps the one that the neighbors support, up to what they support, and removes
+//              the other; a slope whose amplitudes are all supported is kept bitwise, and one
+//              without support is removed.
+//   mixed    : Euler and isothermal Euler. A slope along the sweep direction of the momentum along
+//              it that the neighbors do not support is removed: the sound waves that carry it lose
+//              all of their slope and the fraction |removed| / (|slope| + sum |beta|) of each
+//              amplitude beta of the mixed coefficients, which changes those of the density, of
+//              that momentum and of the energy and leaves those of the tangential momenta. A
+//              density slope above the support of the neighbors by a relative 1e-9 loses the
+//              excess, and no mixed coefficient changes by more than twice the excess (the limiter
+//              is continuous).
+//   mirror   : random cells and their images under x -> -x (1x) and under the exchange of x and y
+//              (2x and 3x) give limited states that are images of each other to round-off: the
+//              limiter does not depend on the order of the directions.
+//   maps     : on grids with a position map and mapped by a smooth mapc2p, a uniform physical state
+//              does not change, and random states keep every cell average of the evolved state
+//              bitwise while the limiter acts. With reflecting walls on the edges of direction 0
+//              the cell averages are kept too.
+//   average  : on a mapped grid in 1x, a steep density of an Euler gas at rest with a uniform
+//              pressure, and a steep tangential momentum of an isothermal gas of uniform density,
+//              each in one linearly degenerate wave: the limited difference between the two nodes
+//              of a cell is 2/sqrt(3) times the smaller difference of its cell average with those
+//              of its neighbors, the average of the values at the nodes with the Jacobian there as
+//              the weight.
+//   no_waves : random states on a smoothly mapped grid, with the cell averages of one cell outside
+//              the admissible set (no real characteristic speeds): that cell takes the constant
+//              physical state of its averages, every cell average is kept bitwise, and all cells
+//              stay finite.
+//   affine   : on the map x = b + R diag(s) xi, with a different stretch s_d in every direction and
+//              a rotation R, the limited state is J times that of the grid without a map, with the
+//              momentum rotated, to round-off, with and without reflecting walls on the edges of
+//              direction 0.
+//   polar    : on a polar grid, an axisymmetric state with a jump along the radius stays
+//              axisymmetric to round-off: the frames of the limiter are those of the cell centers.
+//   device   : on the GPU, the limited states of the uniform and of the smoothly mapped grid are
+//              those of the host.
+#include <acutest.h>
+
+#include <float.h>
+#include <math.h>
+#include <stdint.h>
+
+#include <gkyl_array.h>
+#include <gkyl_array_ops.h>
+#include <gkyl_basis.h>
+#include <gkyl_dg_fluid_limiter.h>
+#include <gkyl_dg_geom.h>
+#include <gkyl_dg_limiter_ghost.h>
+#include <gkyl_dg_metric_records.h>
+#include <gkyl_range.h>
+#include <gkyl_rect_decomp.h>
+#include <gkyl_rect_grid.h>
+#include <gkyl_util.h>
+#include <gkyl_wave_geom.h>
+#include <gkyl_wv_euler.h>
+#include <gkyl_wv_iso_euler.h>
+#include <gkyl_wv_sr_euler.h>
+#include <gkyl_wv_sr_euler_priv.h>
+#include <gkyl_wv_sr_ultra_rel_euler.h>
+#include <gkyl_wv_sr_ultra_rel_euler_priv.h>
+
+// Systems of the tests: [rho, S_i, E], [rho, S_i], [D, S_i, tau] and [E, S_i].
+enum lim_system { LIM_EULER, LIM_ISO_EULER, LIM_SR_EULER, LIM_ULTRA_REL, LIM_NUM_SYSTEMS };
+static const char *lim_system_names[LIM_NUM_SYSTEMS] = {
+  "euler", "iso_euler", "sr_euler", "sr_ultra_rel_euler"
+};
+
+// Adiabatic index of the gases (the ultra-relativistic gas and Euler) and thermal speed of
+// isothermal Euler; the relativistic gas has the equation of state of Synge.
+static const double gas_gamma = 4.0 / 3.0, vt = 0.7;
+
+// Uniform random number in [0, 1) (linear congruential generator).
+static double
+rnd(uint64_t *s)
+{
+  *s = *s * 6364136223846793005ULL + 1442695040888963407ULL;
+  return (*s >> 11) * 0x1.0p-53;
+}
+
+static struct gkyl_wv_eqn *
+lim_eqn_new(enum lim_system sys, bool use_gpu)
+{
+  switch (sys) {
+    case LIM_EULER:
+      return gkyl_wv_euler_new(gas_gamma, use_gpu);
+    case LIM_ISO_EULER:
+      return gkyl_wv_iso_euler_new(vt, use_gpu);
+    case LIM_SR_EULER:
+      return gkyl_wv_sr_euler_inew(&(struct gkyl_wv_sr_euler_inp){
+        .eos = WV_SR_EULER_EOS_SYNGE,
+        .gas_gamma = gas_gamma,
+        .vdim = 3,
+        .rp_type = WV_SR_EULER_RP_HLLC,
+        .use_gpu = use_gpu,
+      });
+    default:
+      return gkyl_wv_sr_ultra_rel_euler_inew(&(struct gkyl_wv_sr_ultra_rel_euler_inp){
+        .gas_gamma = gas_gamma,
+        .rp_type = WV_SR_ULTRA_REL_EULER_RP_ROE,
+        .use_gpu = use_gpu,
+      });
+  }
+}
+
+// Primitive variables of a state: the rest-frame density (the energy density of the
+// ultra-relativistic gas), the velocity and the pressure (Euler and the relativistic gas).
+struct lim_prim {
+  double dens, v[3], p;
+};
+
+// Random primitive variables: a density in [0.5, 1.5], a temperature p/rho in [0.05, 5], and
+// velocity components up to 1 (Euler systems) or a proper velocity up to 1.5 along x and 1 along y
+// and z (relativistic systems).
+static struct lim_prim
+random_prim(enum lim_system sys, uint64_t *st)
+{
+  struct lim_prim w = {.dens = 0.5 + rnd(st)};
+  w.p = w.dens * 0.05 * pow(100.0, rnd(st));
+  bool is_rel = sys == LIM_SR_EULER || sys == LIM_ULTRA_REL;
+  double u[3] = {3.0 * (rnd(st) - 0.5), 2.0 * (rnd(st) - 0.5), 2.0 * (rnd(st) - 0.5)};
+  double gam = is_rel ? sqrt(1.0 + u[0] * u[0] + u[1] * u[1] + u[2] * u[2]) : 1.0;
+  for (int i = 0; i < 3; ++i) {
+    w.v[i] = u[i] / gam;
+  }
+  return w;
+}
+
+// State of primitive variables.
+static void
+lim_cons(enum lim_system sys, const struct gkyl_wv_eqn *eqn, const struct lim_prim *w, double *q)
+{
+  double v2 = w->v[0] * w->v[0] + w->v[1] * w->v[1] + w->v[2] * w->v[2];
+  if (sys == LIM_SR_EULER) {
+    double gam = 1.0 / sqrt(1.0 - v2);
+    double u[3] = {gam * w->v[0], gam * w->v[1], gam * w->v[2]};
+    gkyl_wv_sr_euler_cons_vars(eqn, w->dens, w->p / w->dens, u, q);
+  } else if (sys == LIM_ULTRA_REL) {
+    gkyl_wv_sr_ultra_rel_euler_cons_vars(eqn, w->dens, w->v, q);
+  } else {
+    q[0] = w->dens;
+    for (int i = 0; i < 3; ++i) {
+      q[1 + i] = w->dens * w->v[i];
+    }
+    if (sys == LIM_EULER) {
+      q[4] = w->p / (gas_gamma - 1.0) + 0.5 * w->dens * v2;
+    }
+  }
+}
+
+// Flux along x of a state.
+static void
+lim_flux(enum lim_system sys, const struct gkyl_wv_eqn *eqn, const double *q, double *flux)
+{
+  if (sys == LIM_SR_EULER) {
+    struct sr_euler_prim prim;
+    sr_euler_prim_vars(&container_of(eqn, struct wv_sr_euler, eqn)->eos, q, &prim);
+    sr_euler_flux(q, &prim, flux);
+  } else if (sys == LIM_ULTRA_REL) {
+    struct sr_ultra_rel_euler_prim prim;
+    sr_ultra_rel_euler_prim_vars(gas_gamma, q, &prim);
+    sr_ultra_rel_euler_flux(q, &prim, flux);
+  } else {
+    double vx = q[1] / q[0], p = vt * vt * q[0];
+    if (sys == LIM_EULER) {
+      p = (gas_gamma - 1.0) * (q[4] - 0.5 * (q[1] * q[1] + q[2] * q[2] + q[3] * q[3]) / q[0]);
+      flux[4] = (q[4] + p) * vx;
+    }
+    flux[0] = q[1];
+    flux[1] = q[1] * vx + p;
+    flux[2] = q[2] * vx;
+    flux[3] = q[3] * vx;
+  }
+}
+
+// Eigenvectors of the flux Jacobian along x at a state, as rows r[k], with their speeds lam[k]:
+// r[0], r[1] the acoustic eigenvectors (for the relativistic gas those of Donat, Font, Ibanez &
+// Marquina 1998), and the others the derivatives of the state along the density (not for the
+// systems without an energy of their own, whose pressure follows from the density), v_y and v_z
+// at fixed pressure and other velocity components (central differences). Returns their number.
+static int
+lim_eigvecs(
+  enum lim_system sys, const struct gkyl_wv_eqn *eqn, const struct lim_prim *w, double r[5][5],
+  double lam[5]
+)
+{
+  const double *v = w->v;
+  double v2 = v[0] * v[0] + v[1] * v[1] + v[2] * v[2];
+  if (sys == LIM_SR_EULER) {
+    const struct sr_euler_eos *eos = &container_of(eqn, struct wv_sr_euler, eqn)->eos;
+    double hm1, dh, theta = w->p / w->dens, gam = 1.0 / sqrt(1.0 - v2);
+    sr_euler_eos_hm1_dh(eos, theta, &hm1, &dh);
+    double h = 1.0 + hm1;
+    struct sr_euler_prim prim = {
+      .rho = w->dens,
+      .theta = theta,
+      .u = {gam * v[0], gam * v[1], gam * v[2]},
+      .w = gam,
+      .h = h,
+      .cs2 = sr_euler_cs2(theta, h, dh),
+    };
+    sr_euler_speeds(&prim, &lam[0], &lam[1]);
+    for (int s = 0; s < 2; ++s) {
+      double a = (1.0 - v[0] * v[0]) / (1.0 - v[0] * lam[s]);
+      double rs[5] = {1.0, h * gam * a * lam[s], h * gam * v[1], h * gam * v[2], h * gam * a - 1.0};
+      gkyl_copy_double_arr(5, rs, r[s]);
+    }
+  } else if (sys == LIM_ULTRA_REL) {
+    struct sr_ultra_rel_euler_prim prim = {
+      .e = w->dens,
+      .p = (gas_gamma - 1.0) * w->dens,
+      .v = {v[0], v[1], v[2]},
+      .w2inv = 1.0 - v2,
+    };
+    double mid, half;
+    sr_ultra_rel_euler_speeds_mid(gas_gamma, &prim, &mid, &half);
+    for (int s = 0; s < 2; ++s) {
+      lam[s] = s == 0 ? mid - half : mid + half;
+      double t = (1.0 - lam[s] * v[0]) / (1.0 - v[0] * v[0]);
+      double rs[4] = {1.0, lam[s], v[1] * t, v[2] * t};
+      gkyl_copy_double_arr(4, rs, r[s]);
+    }
+  } else {
+    double cs = sys == LIM_EULER ? sqrt(gas_gamma * w->p / w->dens) : vt;
+    double enth = cs * cs / (gas_gamma - 1.0) + 0.5 * v2;
+    for (int s = 0; s < 2; ++s) {
+      double sgn = s == 0 ? -1.0 : 1.0;
+      lam[s] = v[0] + sgn * cs;
+      double rs[5] = {1.0, lam[s], v[1], v[2], enth + sgn * cs * v[0]};
+      gkyl_copy_double_arr(sys == LIM_EULER ? 5 : 4, rs, r[s]);
+    }
+  }
+
+  int num_eq = eqn->num_equations, num_vec = 2;
+  for (int k = sys == LIM_EULER || sys == LIM_SR_EULER ? 0 : 1; k < 3; ++k) {
+    double eps = 1.0e-5, qp[5], qm[5];
+    struct lim_prim wp = *w, wm = *w;
+    if (k == 0) {
+      wp.dens += eps;
+      wm.dens -= eps;
+    } else {
+      wp.v[k] += eps;
+      wm.v[k] -= eps;
+    }
+    lim_cons(sys, eqn, &wp, qp);
+    lim_cons(sys, eqn, &wm, qm);
+    for (int m = 0; m < num_eq; ++m) {
+      r[num_vec][m] = (qp[m] - qm[m]) / (2.0 * eps);
+    }
+    lam[num_vec] = v[0];
+    num_vec += 1;
+  }
+  return num_vec;
+}
+
+// Largest magnitude of n values.
+static double
+max_of(int n, const double *a)
+{
+  double val = 0.0;
+  for (int i = 0; i < n; ++i) {
+    val = fmax(val, fabs(a[i]));
+  }
+  return val;
+}
+
+// |A r - lambda r| (largest component) by central differences of the flux along r, against the
+// largest component of r.
+static double
+lim_eig_residual(
+  enum lim_system sys, const struct gkyl_wv_eqn *eqn, const double *q, const double *r, double lam
+)
+{
+  int num_eq = eqn->num_equations;
+  double rmax = max_of(num_eq, r), eps = 1.0e-6 * max_of(num_eq, q) / rmax, res = 0.0;
+  double qp[5], qm[5], fp[5], fm[5];
+  for (int m = 0; m < num_eq; ++m) {
+    qp[m] = q[m] + eps * r[m];
+    qm[m] = q[m] - eps * r[m];
+  }
+  lim_flux(sys, eqn, qp, fp);
+  lim_flux(sys, eqn, qm, fm);
+  for (int m = 0; m < num_eq; ++m) {
+    res = fmax(res, fabs((fp[m] - fm[m]) / (2.0 * eps) - lam * r[m]));
+  }
+  return res / rmax;
+}
+
+// Input of a grid and its limiter. Without map and jacob_pos the grid has no map.
+struct lim_test_inp {
+  enum lim_system sys;
+  int cdim;
+  double lower[3], upper[3];
+  int cells[3];
+  evalf_t map; // Map of the grid (mapc2p) and its context.
+  void *map_ctx;
+  bool has_pos_map; // Whether the grid has a position map, of a random Jacobian in every cell.
+  double limiter_fac;
+  bool has_walls; // Whether the edges of direction 0 have the ghost averages of reflecting walls.
+  bool use_gpu;
+};
+
+// The grid, its geometry and its limiter.
+struct lim_test {
+  enum lim_system sys;
+  int cdim, num_eq, num_basis, num_ghost;
+  struct gkyl_basis basis;
+  struct gkyl_rect_grid grid;
+  struct gkyl_range local, local_ext;
+  double node[8][3], psi[8][8]; // Interior nodes of the reference cell and basis functions there.
+  struct gkyl_wv_eqn *eqn;
+  struct gkyl_wave_geom *geom;
+  struct gkyl_dg_geom *dg_geom; // 0 without mapc2p.
+  struct gkyl_array *jacob_pos; // 0 without a position map.
+  struct gkyl_dg_metric_records *records;
+  struct gkyl_dg_fluid_limiter *up;
+  struct gkyl_dg_limiter_ghost *lim_ghost[2];
+};
+
+static void
+lim_test_init(struct lim_test *lt, const struct lim_test_inp *inp)
+{
+  int cdim = inp->cdim, nghost[3] = {1, 1, 1};
+  *lt = (struct lim_test){.sys = inp->sys, .cdim = cdim};
+  gkyl_cart_modal_serendip(&lt->basis, cdim, 1);
+  lt->num_basis = lt->basis.num_basis;
+  gkyl_rect_grid_init(&lt->grid, cdim, inp->lower, inp->upper, inp->cells);
+  gkyl_create_grid_ranges(&lt->grid, nghost, &lt->local_ext, &lt->local);
+  for (int n = 0; n < lt->num_basis; ++n) {
+    for (int d = 0; d < cdim; ++d) {
+      lt->node[n][d] = (n / (1 << (cdim - 1 - d))) % 2 ? 1.0 / sqrt(3.0) : -1.0 / sqrt(3.0);
+    }
+    lt->basis.eval(lt->node[n], lt->psi[n]);
+  }
+  lt->eqn = lim_eqn_new(inp->sys, inp->use_gpu);
+  lt->num_eq = lt->eqn->num_equations;
+  lt->geom = gkyl_wave_geom_new(&lt->grid, &lt->local_ext, inp->map, inp->map_ctx, inp->use_gpu);
+  if (inp->map) {
+    lt->dg_geom = gkyl_dg_geom_new(&(struct gkyl_dg_geom_inp){
+      .grid = &lt->grid,
+      .range = &lt->local_ext,
+      .nquad = 2,
+      .ncurl = 3,
+      .mapc2p = inp->map,
+      .ctx = inp->map_ctx,
+    });
+  }
+  if (inp->has_pos_map) {
+    uint64_t st = 3;
+    double jac[3][16];
+    for (int d = 0; d < cdim; ++d) {
+      for (int i = 0; i < 16; ++i) {
+        jac[d][i] = 0.6 + rnd(&st);
+      }
+    }
+    lt->jacob_pos = gkyl_array_new(GKYL_DOUBLE, cdim * lt->num_basis, lt->local_ext.volume);
+    struct gkyl_range_iter iter;
+    gkyl_range_iter_init(&iter, &lt->local_ext);
+    while (gkyl_range_iter_next(&iter)) {
+      double *jac_d = gkyl_array_fetch(lt->jacob_pos, gkyl_range_idx(&lt->local_ext, iter.idx));
+      for (int d = 0; d < cdim; ++d) {
+        for (int k = 0; k < lt->num_basis; ++k) {
+          jac_d[d * lt->num_basis + k] = jac[d][iter.idx[d]];
+        }
+      }
+    }
+  }
+  lt->records = gkyl_dg_metric_records_new(&(struct gkyl_dg_metric_records_inp){
+    .grid = &lt->grid,
+    .conf_basis = &lt->basis,
+    .range = &lt->local_ext,
+    .dg_geom = lt->dg_geom,
+    .jacob_pos = lt->jacob_pos,
+    .with_center = true,
+    .use_gpu = inp->use_gpu,
+  });
+  lt->up = gkyl_dg_fluid_limiter_inew(&(struct gkyl_dg_fluid_limiter_inp){
+    .wv_eqn = lt->eqn,
+    .cbasis = &lt->basis,
+    .range = &lt->local_ext,
+    .records = lt->records,
+    .limiter_fac = inp->limiter_fac,
+    .use_gpu = inp->use_gpu,
+  });
+  for (int e = 0; e < 2 && inp->has_walls; ++e) {
+    enum gkyl_edge_loc edge = e == 0 ? GKYL_LOWER_EDGE : GKYL_UPPER_EDGE;
+    struct gkyl_range skin_r, ghost_r;
+    gkyl_skin_ghost_ranges(&skin_r, &ghost_r, 0, edge, &lt->local_ext, nghost);
+    lt->lim_ghost[lt->num_ghost++] = gkyl_dg_limiter_ghost_inew(&(struct gkyl_dg_limiter_ghost_inp){
+      .dir = 0,
+      .edge = edge,
+      .num_comp = lt->num_eq,
+      .num_basis = lt->num_basis,
+      .wall_geom = lt->geom,
+      .wall_vec_comp = 1,
+      .range = &lt->local,
+      .range_ext = &lt->local_ext,
+      .ghost_r = &ghost_r,
+      .use_gpu = inp->use_gpu,
+    });
+  }
+}
+
+static void
+lim_test_release(struct lim_test *lt)
+{
+  for (int i = 0; i < lt->num_ghost; ++i) {
+    gkyl_dg_limiter_ghost_release(lt->lim_ghost[i]);
+  }
+  gkyl_dg_fluid_limiter_release(lt->up);
+  gkyl_dg_metric_records_release(lt->records);
+  if (lt->jacob_pos) {
+    gkyl_array_release(lt->jacob_pos);
+  }
+  if (lt->dg_geom) {
+    gkyl_dg_geom_release(lt->dg_geom);
+  }
+  gkyl_wave_geom_release(lt->geom);
+  gkyl_wv_eqn_release(lt->eqn);
+}
+
+static struct gkyl_array *
+lim_array_new(const struct lim_test *lt)
+{
+  return gkyl_array_new(GKYL_DOUBLE, lt->num_eq * lt->num_basis, lt->local_ext.volume);
+}
+
+static void
+lim_apply(const struct lim_test *lt, const struct gkyl_range *range, struct gkyl_array *fluid)
+{
+  gkyl_dg_fluid_limiter_advance(lt->up, range, lt->num_ghost, lt->lim_ghost, fluid);
+}
+
+// Evolved state of a cell whose physical state takes the values phys (its momentum along the
+// Cartesian axes) at the nodes: the expansion that takes the values J phys there.
+static void
+lim_set_cell(
+  const struct lim_test *lt, long loc, const double phys[8][5], double *GKYL_RESTRICT fluid
+)
+{
+  int nb = lt->num_basis;
+  const struct gkyl_dg_map_vol *map =
+    gkyl_array_cfetch(lt->records->vol_map, lt->records->map_stride * loc);
+  for (int m = 0; m < lt->num_eq; ++m) {
+    for (int k = 0; k < nb; ++k) {
+      fluid[m * nb + k] = 0.0;
+      for (int n = 0; n < nb; ++n) {
+        fluid[m * nb + k] += phys[n][m] / map[n].rjac * lt->psi[n][k];
+      }
+    }
+  }
+}
+
+// States of random primitive variables at every node of every cell, also of the ghost cells.
+static void
+lim_random_state(const struct lim_test *lt, uint64_t seed, struct gkyl_array *fluid)
+{
+  for (long loc = 0; loc < lt->local_ext.volume; ++loc) {
+    double phys[8][5];
+    for (int n = 0; n < lt->num_basis; ++n) {
+      struct lim_prim w = random_prim(lt->sys, &seed);
+      lim_cons(lt->sys, lt->eqn, &w, phys[n]);
+    }
+    lim_set_cell(lt, loc, phys, gkyl_array_fetch(fluid, loc));
+  }
+}
+
+// Largest difference of two arrays over a range.
+static double
+max_diff(const struct gkyl_range *range, const struct gkyl_array *a, const struct gkyl_array *b)
+{
+  double diff = 0.0;
+  struct gkyl_range_iter iter;
+  gkyl_range_iter_init(&iter, range);
+  while (gkyl_range_iter_next(&iter)) {
+    long loc = gkyl_range_idx(range, iter.idx);
+    const double *a_d = gkyl_array_cfetch(a, loc), *b_d = gkyl_array_cfetch(b, loc);
+    for (int k = 0; k < a->ncomp; ++k) {
+      diff = fmax(diff, fabs(a_d[k] - b_d[k]));
+    }
+  }
+  return diff;
+}
+
+// Largest magnitude in an array.
+static double
+max_abs(const struct gkyl_array *a)
+{
+  double val = 0.0;
+  for (long loc = 0; loc < a->size; ++loc) {
+    val = fmax(val, max_of(a->ncomp, gkyl_array_cfetch(a, loc)));
+  }
+  return val;
+}
+
+// Limit the middle cell of a grid of 3^cdim cells without a map, in which the slope along d is
+// slope, all cells carrying the average q except the two neighbors along d, whose averages are
+// offset so that fac times their differences with the middle cell are diff. Returns the limited
+// slope; checks that every other coefficient of the middle cell is untouched.
+static void
+waves_run_cell(
+  const struct lim_test *lt, double fac, int d, const double *q, const double *slope,
+  const double *diff, struct gkyl_array *fluid, double *out
+)
+{
+  int nb = lt->num_basis, ncomp = lt->num_eq * nb, mid[3] = {2, 2, 2}, idx_nb[3] = {2, 2, 2};
+  for (long loc = 0; loc < fluid->size; ++loc) {
+    double *fluid_d = gkyl_array_fetch(fluid, loc);
+    for (int k = 0; k < ncomp; ++k) {
+      fluid_d[k] = k % nb == 0 ? q[k / nb] * sqrt((double)nb) : 0.0;
+    }
+  }
+  double *fluid_c = gkyl_array_fetch(fluid, gkyl_range_idx(&lt->local_ext, mid)), before[5 * 8];
+  for (int e = -1; e <= 1; e += 2) {
+    idx_nb[d] = 2 + e;
+    double *fluid_n = gkyl_array_fetch(fluid, gkyl_range_idx(&lt->local_ext, idx_nb));
+    for (int m = 0; m < lt->num_eq; ++m) {
+      fluid_n[m * nb] += e * diff[m] / fac;
+    }
+  }
+  for (int m = 0; m < lt->num_eq; ++m) {
+    fluid_c[m * nb + 1 + d] = slope[m];
+  }
+  gkyl_copy_double_arr(ncomp, fluid_c, before);
+  struct gkyl_range middle;
+  gkyl_sub_range_init(&middle, &lt->local_ext, mid, mid);
+  lim_apply(lt, &middle, fluid);
+  double others = 0.0;
+  for (int k = 0; k < ncomp; ++k) {
+    if (k % nb == 1 + d) {
+      out[k / nb] = fluid_c[k];
+    } else {
+      others = fmax(others, fabs(fluid_c[k] - before[k]));
+    }
+  }
+  TEST_CHECK(others < 1.0e-15 * max_of(ncomp, before));
+}
+
+// Random sign times a magnitude in [0.5, 1.5].
+static double
+random_amp(uint64_t *st)
+{
+  double sgn = rnd(st) < 0.5 ? -1.0 : 1.0;
+  return sgn * (0.5 + rnd(st));
+}
+
+// Characteristic limiter on single cells, for random states with tangential velocities in every
+// direction, with limiter_fac = 0.4:
+// - the vectors of lim_eigvecs are eigenvectors (central differences of the flux, 1e-6);
+// - for every pair of them (a, b), the slope alpha r_a + beta r_b with neighbor differences
+//   0.5 alpha r_a - beta r_b keeps 0.5 alpha r_a (the minmod of the amplitudes of b, of differing
+//   signs, is zero): the limiter decomposes on these eigenvectors, the middle wave by its
+//   primitive amplitudes;
+// - a slope with all amplitudes and neighbor differences of the same signs and larger is kept
+//   bitwise, and with zero neighbor differences it is removed to round-off.
+static void
+test_waves_case(enum lim_system sys, int cdim)
+{
+  double fac = 0.4;
+  struct lim_test lt;
+  lim_test_init(
+    &lt,
+    &(struct lim_test_inp){
+      .sys = sys,
+      .cdim = cdim,
+      .upper = {1.0, 1.0, 1.0},
+      .cells = {3, 3, 3},
+      .limiter_fac = fac,
+    }
+  );
+  struct gkyl_array *fluid = lim_array_new(&lt);
+  // Frames of the directions (one element for all cells of a grid without a map).
+  const struct gkyl_gr_face_frame *frame = gkyl_array_cfetch(lt.records->center, 0);
+
+  int ne = lt.num_eq, n_kept = 0, n_cases = 0;
+  uint64_t st = 17 + cdim;
+  double max_eig = 0.0, max_pair = 0.0, max_zero = 0.0;
+  for (int t = 0; t < 20; ++t) {
+    struct lim_prim w = random_prim(sys, &st);
+    double q_loc[5], r[5][5], lam[5];
+    lim_cons(sys, lt.eqn, &w, q_loc);
+    int num_vec = lim_eigvecs(sys, lt.eqn, &w, r, lam);
+    TEST_CHECK(num_vec == ne);
+    for (int k = 0; k < ne; ++k) {
+      max_eig = fmax(max_eig, lim_eig_residual(sys, lt.eqn, q_loc, r[k], lam[k]));
+      double scale = 0.01 * max_of(ne, q_loc) / max_of(ne, r[k]);
+      for (int m = 0; m < ne; ++m) {
+        r[k][m] *= scale;
+      }
+    }
+    for (int d = 0; d < cdim; ++d) {
+      // The state and the vectors, from the frame of the direction to the Cartesian axes.
+      const double *legs[3] = {frame[d].norm, frame[d].tau1, frame[d].tau2};
+      double q[5], rg[5][5];
+      for (int k = 0; k <= ne; ++k) {
+        const double *in = k < ne ? r[k] : q_loc;
+        double *out = k < ne ? rg[k] : q;
+        gkyl_copy_double_arr(ne, in, out);
+        for (int i = 0; i < 3; ++i) {
+          out[1 + i] = in[1] * legs[0][i] + in[2] * legs[1][i] + in[3] * legs[2][i];
+        }
+      }
+      double slope[5], diff[5], out[5];
+      for (int ab = 0; ab < ne * ne; ++ab) {
+        int a = ab / ne, b = ab % ne;
+        if (a == b) {
+          continue;
+        }
+        double alpha = random_amp(&st), beta = random_amp(&st), err = 0.0;
+        for (int m = 0; m < ne; ++m) {
+          slope[m] = alpha * rg[a][m] + beta * rg[b][m];
+          diff[m] = 0.5 * alpha * rg[a][m] - beta * rg[b][m];
+        }
+        waves_run_cell(&lt, fac, d, q, slope, diff, fluid, out);
+        for (int m = 0; m < ne; ++m) {
+          err = fmax(err, fabs(out[m] - 0.5 * alpha * rg[a][m]));
+        }
+        max_pair = fmax(max_pair, err / max_of(ne, slope));
+      }
+      // All amplitudes: neighbor differences 1.5 to 2.5 times larger, then zero.
+      for (int m = 0; m < ne; ++m) {
+        slope[m] = diff[m] = 0.0;
+      }
+      for (int k = 0; k < ne; ++k) {
+        double c = random_amp(&st), g = 1.5 + rnd(&st);
+        for (int m = 0; m < ne; ++m) {
+          slope[m] += c * rg[k][m];
+          diff[m] += g * c * rg[k][m];
+        }
+      }
+      waves_run_cell(&lt, fac, d, q, slope, diff, fluid, out);
+      bool is_kept = true;
+      for (int m = 0; m < ne; ++m) {
+        is_kept = is_kept && out[m] == slope[m];
+        diff[m] = 0.0;
+      }
+      n_kept += is_kept;
+      n_cases += 1;
+      waves_run_cell(&lt, fac, d, q, slope, diff, fluid, out);
+      max_zero = fmax(max_zero, max_of(ne, out) / max_of(ne, slope));
+    }
+  }
+  const char *name = lim_system_names[sys];
+  TEST_CHECK(max_eig < 1.0e-6);
+  TEST_MSG("%dx %s: eigenvector residual %g", cdim, name, max_eig);
+  TEST_CHECK(max_pair < 1.0e-8);
+  TEST_MSG("%dx %s: pair limiting error %g of the slope", cdim, name, max_pair);
+  TEST_CHECK(n_kept == n_cases);
+  TEST_MSG("%dx %s: %d of %d supported slopes kept bitwise", cdim, name, n_kept, n_cases);
+  TEST_CHECK(max_zero < 1.0e-11);
+  TEST_MSG("%dx %s: %g of the slope left without support", cdim, name, max_zero);
+
+  gkyl_array_release(fluid);
+  lim_test_release(&lt);
+}
+
+static void
+test_waves(void)
+{
+  for (int sys = 0; sys < LIM_NUM_SYSTEMS; ++sys) {
+    for (int cdim = 1; cdim <= 3; ++cdim) {
+      test_waves_case(sys, cdim);
+    }
+  }
+}
+
+// Mixed coefficients that the limiter leaves after removing an unsupported slope s of the normal
+// momentum of a uniform state at rest with the same mixed coefficients h in every component: the
+// two sound waves (amplitudes -+ s / (2 a) of the slope and beta_m, beta_p of each mixed
+// coefficient) lose the fraction (s / (2 a)) / (s / (2 a) + num_mixed |beta|) of each mixed
+// amplitude. out: [density, normal momentum, energy] (the tangential momenta keep h). a is the
+// sound speed, enth the enthalpy per mass (energy row of the sound eigenvectors).
+static void
+mixed_expected(
+  double s, double h, int num_mixed, double a, double beta_m, double beta_p, double enth,
+  double out[3]
+)
+{
+  double amp = s / (2.0 * a);
+  double dbeta_m = amp / (amp + num_mixed * fabs(beta_m)) * beta_m;
+  double dbeta_p = amp / (amp + num_mixed * fabs(beta_p)) * beta_p;
+  out[0] = h - (dbeta_m + dbeta_p);
+  out[1] = h - a * (dbeta_p - dbeta_m);
+  out[2] = h - enth * (dbeta_m + dbeta_p);
+}
+
+static void
+test_mixed_case(enum lim_system sys, int cdim)
+{
+  struct lim_test lt;
+  lim_test_init(
+    &lt,
+    &(struct lim_test_inp){.sys = sys, .cdim = cdim, .upper = {1.0, 1.0, 1.0}, .cells = {4, 4, 4}}
+  );
+  int nb = lt.num_basis, ne = lt.num_eq, num_mixed = nb - 1 - cdim, idx_cell[3] = {2, 2, 2};
+  double c0 = sqrt((double)nb), slope = 0.05, mixed = 0.1;
+  struct gkyl_array *fluid = lim_array_new(&lt);
+  double *fluid_d = gkyl_array_fetch(fluid, gkyl_range_idx(&lt.local_ext, idx_cell));
+
+  // Sound speed and enthalpy of the gas at rest with rho = 1 (and E = 1), and the sound amplitudes
+  // of mixed coefficients that are all equal to mixed.
+  double g1 = gas_gamma - 1.0, enth = gas_gamma, a = sqrt(g1 * enth), a4 = 0.0;
+  if (sys == LIM_ISO_EULER) {
+    a = vt;
+  } else {
+    a4 = g1 / (a * a) * (enth - 1.0) * mixed;
+  }
+  double beta_m = 0.5 * (a * mixed - mixed - a * a4) / a;
+  double beta_p = 0.5 * (a * mixed + mixed - a * a4) / a;
+  double expected[3];
+  mixed_expected(slope, mixed, num_mixed, a, beta_m, beta_p, enth, expected);
+
+  for (int dir = 0; dir < cdim; ++dir) {
+    // A uniform gas at rest, and in one cell a slope along dir of the momentum along dir, which its
+    // neighbors do not support, and the same mixed coefficients in all components.
+    for (long loc = 0; loc < fluid->size; ++loc) {
+      double *q = gkyl_array_fetch(fluid, loc);
+      for (int k = 0; k < ne * nb; ++k) {
+        q[k] = k == 0 || k == 4 * nb ? c0 : 0.0;
+      }
+    }
+    fluid_d[(1 + dir) * nb + 1 + dir] = slope;
+    for (int m = 0; m < ne; ++m) {
+      for (int k = cdim + 1; k < nb; ++k) {
+        fluid_d[m * nb + k] = mixed;
+      }
+    }
+    lim_apply(&lt, &lt.local, fluid);
+
+    TEST_CHECK(fabs(fluid_d[(1 + dir) * nb + 1 + dir]) < 1.0e-15);
+    for (int m = 0; m < ne; ++m) {
+      for (int k = cdim + 1; k < nb; ++k) {
+        double ex = m == 0       ? expected[0] :
+                    m == 1 + dir ? expected[1] :
+                    m == 4       ? expected[2] :
+                                   mixed;
+        TEST_CHECK(fabs(fluid_d[m * nb + k] - ex) < 1.0e-14);
+        TEST_MSG(
+          "%s sweep %d, component %d, coefficient %d: %.17g, expected %.17g", lim_system_names[sys],
+          dir, m, k, fluid_d[m * nb + k], ex
+        );
+      }
+    }
+    TEST_CHECK(fluid_d[0] == c0 && (ne == 4 || fluid_d[4 * nb] == c0));
+
+    // A density ramp along dir across all cells (the differences of neighboring averages over
+    // sqrt(3), the estimate of a slope of the limiter, are support) and in the cell a density slope
+    // above the support by a relative 1e-9: the slope loses the excess, and no mixed coefficient
+    // changes by more than twice the excess (to round-off: the excess is in one wave with an
+    // energy of its own, and in the two sound waves without one).
+    double ramp = 0.02, support = ramp * c0 / sqrt(3.0), excess = 1.0e-9 * support;
+    struct gkyl_range_iter iter;
+    gkyl_range_iter_init(&iter, &lt.local_ext);
+    while (gkyl_range_iter_next(&iter)) {
+      double *q = gkyl_array_fetch(fluid, gkyl_range_idx(&lt.local_ext, iter.idx));
+      for (int k = 0; k < ne * nb; ++k) {
+        q[k] = k == 4 * nb ? c0 : 0.0;
+      }
+      q[0] = (1.0 + ramp * iter.idx[dir]) * c0;
+    }
+    fluid_d[1 + dir] = support + excess;
+    for (int m = 0; m < ne; ++m) {
+      for (int k = cdim + 1; k < nb; ++k) {
+        fluid_d[m * nb + k] = mixed;
+      }
+    }
+    lim_apply(&lt, &lt.local, fluid);
+    TEST_CHECK(fabs(fluid_d[1 + dir] - support) < 1.0e-15 * c0);
+    TEST_MSG("sweep %d: density slope %.17g of %.17g", dir, fluid_d[1 + dir], support);
+    for (int m = 0; m < ne; ++m) {
+      for (int k = cdim + 1; k < nb; ++k) {
+        double change = fabs(fluid_d[m * nb + k] - mixed);
+        TEST_CHECK(change <= 2.0 * excess + 1.0e-15);
+        TEST_MSG("sweep %d, component %d, coefficient %d: %g, %g", dir, m, k, change, excess);
+      }
+    }
+  }
+  gkyl_array_release(fluid);
+  lim_test_release(&lt);
+}
+
+static void
+test_mixed(void)
+{
+  for (int cdim = 1; cdim <= 3; ++cdim) {
+    test_mixed_case(LIM_EULER, cdim);
+    test_mixed_case(LIM_ISO_EULER, cdim);
+  }
+}
+
+// Image of a state on a range of equal extents: in 1x under x -> -x, in 2x and 3x under the
+// exchange of x and y.
+static void
+mirror_image(const struct lim_test *lt, const struct gkyl_array *in, struct gkyl_array *out)
+{
+  int cdim = lt->cdim, nb = lt->num_basis;
+  // The image of the basis function k is sgn[k] times the function perm[k]: a generic point and its
+  // image identify the functions.
+  double z[3] = {0.31, -0.67, 0.43}, zm[3] = {-0.67, 0.31, 0.43}, b[8], bm[8], sgn[8];
+  zm[0] = cdim == 1 ? -0.31 : zm[0];
+  int perm[8], comp[5] = {0, 2, 1, 3, 4};
+  lt->basis.eval(z, b);
+  lt->basis.eval(zm, bm);
+  for (int k = 0; k < nb; ++k) {
+    for (int j = 0; j < nb; ++j) {
+      if (fabs(fabs(bm[k]) - fabs(b[j])) < 1.0e-12) {
+        perm[k] = j;
+        sgn[k] = bm[k] * b[j] > 0.0 ? 1.0 : -1.0;
+      }
+    }
+  }
+  struct gkyl_range_iter iter;
+  gkyl_range_iter_init(&iter, &lt->local_ext);
+  while (gkyl_range_iter_next(&iter)) {
+    int idx_m[GKYL_MAX_DIM];
+    gkyl_copy_int_arr(cdim, iter.idx, idx_m);
+    if (cdim == 1) {
+      idx_m[0] = lt->local_ext.lower[0] + lt->local_ext.upper[0] - iter.idx[0];
+    } else {
+      idx_m[0] = iter.idx[1];
+      idx_m[1] = iter.idx[0];
+    }
+    const double *in_d = gkyl_array_cfetch(in, gkyl_range_idx(&lt->local_ext, idx_m));
+    double *out_d = gkyl_array_fetch(out, gkyl_range_idx(&lt->local_ext, iter.idx));
+    for (int m = 0; m < lt->num_eq; ++m) {
+      int m_out = cdim == 1 ? m : comp[m];
+      double sgn_m = cdim == 1 && m == 1 ? -1.0 : 1.0;
+      for (int k = 0; k < nb; ++k) {
+        out_d[m_out * nb + perm[k]] = sgn_m * sgn[k] * in_d[m * nb + k];
+      }
+    }
+  }
+}
+
+static void
+test_mirror_case(enum lim_system sys, int cdim)
+{
+  struct lim_test lt;
+  lim_test_init(
+    &lt,
+    &(struct lim_test_inp){
+      .sys = sys,
+      .cdim = cdim,
+      .upper = {1.0, 1.0, 1.0},
+      .cells = {cdim == 1 ? 200 : 5, 5, 5},
+    }
+  );
+  struct gkyl_array *fluid = lim_array_new(&lt), *before = lim_array_new(&lt);
+  struct gkyl_array *image = lim_array_new(&lt), *image_out = lim_array_new(&lt);
+  lim_random_state(&lt, 6 + 3 * cdim, fluid);
+  gkyl_array_copy(before, fluid);
+  mirror_image(&lt, fluid, image);
+  lim_apply(&lt, &lt.local, fluid);
+  lim_apply(&lt, &lt.local, image);
+  mirror_image(&lt, fluid, image_out);
+
+  // Cells in which the last coefficient of the momentum along x, a slope in 1x and a mixed one in
+  // 2x and 3x, changed.
+  int num_changed = 0, kc = 2 * lt.num_basis - 1;
+  struct gkyl_range_iter iter;
+  gkyl_range_iter_init(&iter, &lt.local);
+  while (gkyl_range_iter_next(&iter)) {
+    long loc = gkyl_range_idx(&lt.local, iter.idx);
+    const double *f = gkyl_array_cfetch(fluid, loc), *f0 = gkyl_array_cfetch(before, loc);
+    num_changed += f[kc] != f0[kc];
+  }
+  double diff = max_diff(&lt.local, image, image_out), scale = max_abs(before);
+  TEST_CHECK(2 * num_changed > lt.local.volume);
+  TEST_CHECK(diff < 1.0e-13 * scale);
+  TEST_MSG(
+    "%dx %s: images differ by %g of %g, limited in %d of %ld cells", cdim, lim_system_names[sys],
+    diff, scale, num_changed, lt.local.volume
+  );
+
+  gkyl_array_release(fluid);
+  gkyl_array_release(before);
+  gkyl_array_release(image);
+  gkyl_array_release(image_out);
+  lim_test_release(&lt);
+}
+
+static void
+test_mirror(void)
+{
+  for (int sys = 0; sys < LIM_NUM_SYSTEMS; ++sys) {
+    for (int cdim = 1; cdim <= 3; ++cdim) {
+      test_mirror_case(sys, cdim);
+    }
+  }
+}
+
+// Smooth maps of the unit cube.
+static void
+wavy1_map(double t, const double *xc, double *xp, void *ctx)
+{
+  xp[0] = xc[0] + 0.05 * sin(2 * M_PI * xc[0]);
+}
+
+static void
+wavy2_map(double t, const double *xc, double *xp, void *ctx)
+{
+  double u = xc[0], v = xc[1], a = 0.05;
+  xp[0] = u + a * sin(2 * M_PI * u) * sin(2 * M_PI * v);
+  xp[1] = v - a * sin(2 * M_PI * u) * sin(4 * M_PI * v);
+}
+
+static void
+wavy3_map(double t, const double *xc, double *xp, void *ctx)
+{
+  double u = xc[0], v = xc[1], w = xc[2], a = 0.03;
+  double su = sin(2 * M_PI * u), sv = sin(2 * M_PI * v), sw = sin(2 * M_PI * w);
+  xp[0] = u + a * su * sv * sw;
+  xp[1] = v + a * su * sin(4 * M_PI * v) * sw;
+  xp[2] = w + a * su * sv * sin(4 * M_PI * w);
+}
+
+static const evalf_t wavy_maps[3] = {wavy1_map, wavy2_map, wavy3_map};
+
+static void
+test_maps_case(enum lim_system sys, int cdim, bool has_pos_map, bool has_walls)
+{
+  struct lim_test lt;
+  lim_test_init(
+    &lt,
+    &(struct lim_test_inp){
+      .sys = sys,
+      .cdim = cdim,
+      .upper = {1.0, 1.0, 1.0},
+      .cells = {6, 5, 4},
+      .map = has_pos_map ? 0 : wavy_maps[cdim - 1],
+      .has_pos_map = has_pos_map,
+      .has_walls = has_walls,
+    }
+  );
+  int nb = lt.num_basis;
+  struct gkyl_array *fluid = lim_array_new(&lt), *before = lim_array_new(&lt);
+  char name[128];
+  snprintf(
+    name, sizeof(name), "%dx %s, %s, walls %d", cdim, lim_system_names[sys],
+    has_pos_map ? "position map" : "mapc2p", has_walls
+  );
+
+  // A uniform physical state. With walls the limiter may act on it in the boundary cells, whose
+  // ghost averages mirror the momentum of the flow.
+  uint64_t st = 11;
+  struct lim_prim w = random_prim(sys, &st);
+  double phys[8][5];
+  for (int n = 0; n < nb; ++n) {
+    lim_cons(sys, lt.eqn, &w, phys[n]);
+  }
+  for (long loc = 0; loc < fluid->size; ++loc) {
+    lim_set_cell(&lt, loc, phys, gkyl_array_fetch(fluid, loc));
+  }
+  gkyl_array_copy(before, fluid);
+  lim_apply(&lt, &lt.local, fluid);
+  double change = max_diff(&lt.local, fluid, before), scale = max_abs(before);
+  TEST_CHECK(has_walls || change < 1.0e-13 * scale);
+  TEST_MSG("%s: a uniform state changes by %g of %g", name, change, scale);
+
+  // Random states.
+  lim_random_state(&lt, 41 + cdim, fluid);
+  gkyl_array_copy(before, fluid);
+  lim_apply(&lt, &lt.local, fluid);
+  bool is_avg_kept = true;
+  struct gkyl_range_iter iter;
+  gkyl_range_iter_init(&iter, &lt.local);
+  while (gkyl_range_iter_next(&iter)) {
+    long loc = gkyl_range_idx(&lt.local, iter.idx);
+    const double *f = gkyl_array_cfetch(fluid, loc), *f0 = gkyl_array_cfetch(before, loc);
+    for (int m = 0; m < lt.num_eq; ++m) {
+      is_avg_kept = is_avg_kept && f[m * nb] == f0[m * nb];
+    }
+  }
+  change = max_diff(&lt.local, fluid, before);
+  scale = max_abs(before);
+  TEST_CHECK(is_avg_kept && change > 1.0e-2 * scale);
+  TEST_MSG("%s: averages kept %d, a random state changes by %g", name, is_avg_kept, change);
+
+  gkyl_array_release(fluid);
+  gkyl_array_release(before);
+  lim_test_release(&lt);
+}
+
+static void
+test_maps(void)
+{
+  for (int sys = 0; sys < LIM_NUM_SYSTEMS; ++sys) {
+    for (int cdim = 1; cdim <= 3; ++cdim) {
+      for (int opt = 0; opt < 4; ++opt) {
+        test_maps_case(sys, cdim, opt % 2 == 1, opt / 2 == 1);
+      }
+    }
+  }
+}
+
+// Component comp of the physical state takes the values base_i -+ 1 at the two nodes of cell i, with
+// base_i rising from cell to cell by a varying step below 0.5, in a gas at rest along x of uniform
+// density (but for comp = 0) and pressure: a single wave of speed 0.
+static void
+test_average_case(enum lim_system sys, int comp)
+{
+  struct lim_test lt;
+  lim_test_init(
+    &lt,
+    &(struct lim_test_inp){.sys = sys, .cdim = 1, .upper = {1.0}, .cells = {6}, .map = wavy1_map}
+  );
+  struct gkyl_array *fluid = lim_array_new(&lt);
+  double avg[8], jac[8][2]; // by the index of the cell: 0 to 7 with the ghost cells
+  for (int i = 0; i < 8; ++i) {
+    long loc = gkyl_range_idx(&lt.local_ext, &i);
+    const struct gkyl_dg_map_vol *map = gkyl_array_cfetch(lt.records->vol_map, loc);
+    double base = 5.0 + 0.3 * i + 0.1 * sin(2.0 * i), phys[8][5];
+    for (int n = 0; n < 2; ++n) {
+      struct lim_prim w = {.dens = 1.0, .p = 0.5};
+      lim_cons(sys, lt.eqn, &w, phys[n]);
+      phys[n][comp] = base + (n == 0 ? -1.0 : 1.0);
+      jac[i][n] = 1.0 / map[n].rjac;
+    }
+    lim_set_cell(&lt, loc, phys, gkyl_array_fetch(fluid, loc));
+    avg[i] = (jac[i][0] * phys[0][comp] + jac[i][1] * phys[1][comp]) / (jac[i][0] + jac[i][1]);
+  }
+  lim_apply(&lt, &lt.local, fluid);
+  for (int i = 1; i < 7; ++i) {
+    const double *f = gkyl_array_cfetch(fluid, gkyl_range_idx(&lt.local_ext, &i));
+    const double *fc = &f[comp * lt.num_basis];
+    double val[2];
+    for (int n = 0; n < 2; ++n) {
+      val[n] = (fc[0] * lt.psi[n][0] + fc[1] * lt.psi[n][1]) / jac[i][n];
+    }
+    double limit = 2.0 / sqrt(3.0) * fmin(avg[i] - avg[i - 1], avg[i + 1] - avg[i]);
+    TEST_CHECK(limit > 0.0 && limit < 1.0);
+    TEST_CHECK(gkyl_compare(val[1] - val[0], limit, 1.0e-13));
+    TEST_MSG(
+      "%s, cell %d: limited difference %.16g, expected %.16g", lim_system_names[sys], i,
+      val[1] - val[0], limit
+    );
+  }
+  gkyl_array_release(fluid);
+  lim_test_release(&lt);
+}
+
+static void
+test_average(void)
+{
+  test_average_case(LIM_EULER, 0);
+  test_average_case(LIM_ISO_EULER, 2);
+}
+
+// Random states, with the cell average of the energy (for the isothermal gas of the density) of one
+// cell lowered to leave the admissible set.
+static void
+test_no_waves_case(enum lim_system sys, int cdim)
+{
+  struct lim_test lt;
+  lim_test_init(
+    &lt,
+    &(struct lim_test_inp){
+      .sys = sys,
+      .cdim = cdim,
+      .upper = {1.0, 1.0, 1.0},
+      .cells = {6, 5, 4},
+      .map = wavy_maps[cdim - 1],
+    }
+  );
+  int nb = lt.num_basis, ne = lt.num_eq, idx[3] = {3, 3, 2}, comp = ne == 5 ? 4 : 0;
+  struct gkyl_array *fluid = lim_array_new(&lt), *before = lim_array_new(&lt);
+  lim_random_state(&lt, 71 + cdim, fluid);
+  long loc = gkyl_range_idx(&lt.local_ext, idx);
+  double *fluid_d = gkyl_array_fetch(fluid, loc);
+  fluid_d[comp * nb] = sys == LIM_ISO_EULER ? -0.1 * fluid_d[0] : 0.0;
+  gkyl_array_copy(before, fluid);
+  lim_apply(&lt, &lt.local, fluid);
+
+  // The physical state at the nodes of the cell.
+  const struct gkyl_dg_map_vol *map = gkyl_array_cfetch(lt.records->vol_map, loc);
+  double spread = 0.0, scale = max_abs(before), val[8][5] = {{0.0}};
+  for (int n = 0; n < nb; ++n) {
+    for (int k = 0; k < ne * nb; ++k) {
+      val[n][k / nb] += map[n].rjac * fluid_d[k] * lt.psi[n][k % nb];
+    }
+    for (int m = 0; m < ne; ++m) {
+      spread = fmax(spread, fabs(val[n][m] - val[0][m]));
+    }
+  }
+  TEST_CHECK(spread < 1.0e-13 * scale);
+  TEST_MSG(
+    "%dx %s: the physical state varies by %g of %g", cdim, lim_system_names[sys], spread, scale
+  );
+
+  struct gkyl_range_iter iter;
+  gkyl_range_iter_init(&iter, &lt.local);
+  while (gkyl_range_iter_next(&iter)) {
+    const double *f = gkyl_array_cfetch(fluid, gkyl_range_idx(&lt.local, iter.idx));
+    const double *b = gkyl_array_cfetch(before, gkyl_range_idx(&lt.local, iter.idx));
+    for (int k = 0; k < ne * nb; ++k) {
+      TEST_CHECK(isfinite(f[k]));
+      TEST_CHECK(k % nb != 0 || f[k] == b[k]);
+    }
+  }
+  gkyl_array_release(fluid);
+  gkyl_array_release(before);
+  lim_test_release(&lt);
+}
+
+static void
+test_no_waves(void)
+{
+  for (int sys = 0; sys < LIM_NUM_SYSTEMS; ++sys) {
+    for (int cdim = 1; cdim <= 3; ++cdim) {
+      test_no_waves_case(sys, cdim);
+    }
+  }
+}
+
+// The affine map x = shift + rot diag(stretch) xi of the first cdim coordinates: no rotation in
+// 1x, about z in 2x, about three axes in 3x.
+struct affine_map_ctx {
+  int cdim;
+  double rot[3][3], stretch[3], shift[3];
+};
+
+static void
+affine_map(double t, const double *xc, double *xp, void *ctx)
+{
+  const struct affine_map_ctx *am = ctx;
+  for (int i = 0; i < am->cdim; ++i) {
+    xp[i] = am->shift[i];
+    for (int j = 0; j < am->cdim; ++j) {
+      xp[i] += am->rot[i][j] * am->stretch[j] * xc[j];
+    }
+  }
+}
+
+static struct affine_map_ctx
+affine_map_ctx_new(int cdim)
+{
+  struct affine_map_ctx am = {.cdim = cdim, .stretch = {0.7, 1.6, 1.25}, .shift = {0.3, -0.2, 0.15}};
+  double cz = cos(0.35), sz = sin(0.35), cy = cos(-0.5), sy = sin(-0.5), cx = cos(0.2),
+         sx = sin(0.2);
+  double rot_z[3][3] = {{cz, -sz, 0.0}, {sz, cz, 0.0}, {0.0, 0.0, 1.0}};
+  double rot_y[3][3] = {{cy, 0.0, sy}, {0.0, 1.0, 0.0}, {-sy, 0.0, cy}};
+  double rot_x[3][3] = {{1.0, 0.0, 0.0}, {0.0, cx, -sx}, {0.0, sx, cx}};
+  for (int i = 0; i < 3; ++i) {
+    for (int j = 0; j < 3; ++j) {
+      am.rot[i][j] = cdim == 2 ? rot_z[i][j] : (i == j ? 1.0 : 0.0);
+      for (int kl = 0; kl < 9 && cdim == 3; ++kl) {
+        int k = kl / 3, l = kl % 3;
+        am.rot[i][j] = (kl == 0 ? 0.0 : am.rot[i][j]) + rot_z[i][k] * rot_y[k][l] * rot_x[l][j];
+      }
+    }
+  }
+  return am;
+}
+
+// J times a state with its momentum rotated.
+static void
+affine_state(
+  const struct lim_test *lt, const struct affine_map_ctx *am, double jac,
+  const struct gkyl_array *in, struct gkyl_array *out
+)
+{
+  int nb = lt->num_basis;
+  for (long loc = 0; loc < in->size; ++loc) {
+    const double *in_d = gkyl_array_cfetch(in, loc);
+    double *out_d = gkyl_array_fetch(out, loc);
+    for (int m = 0; m < lt->num_eq; ++m) {
+      for (int k = 0; k < nb; ++k) {
+        double val = in_d[m * nb + k];
+        if (m >= 1 && m <= 3) {
+          val = am->rot[m - 1][0] * in_d[nb + k] + am->rot[m - 1][1] * in_d[2 * nb + k] +
+                am->rot[m - 1][2] * in_d[3 * nb + k];
+        }
+        out_d[m * nb + k] = jac * val;
+      }
+    }
+  }
+}
+
+static void
+test_affine_case(enum lim_system sys, int cdim, bool has_walls)
+{
+  struct affine_map_ctx am = affine_map_ctx_new(cdim);
+  struct lim_test_inp inp = {
+    .sys = sys,
+    .cdim = cdim,
+    .upper = {1.0, 1.0, 1.0},
+    .cells = {6, 5, 4},
+    .has_walls = has_walls,
+  };
+  struct lim_test_inp inp_map = inp;
+  inp_map.map = affine_map;
+  inp_map.map_ctx = &am;
+  double jac = 1.0;
+  for (int d = 0; d < cdim; ++d) {
+    inp.upper[d] = am.stretch[d];
+    jac *= am.stretch[d];
+  }
+  struct lim_test lt, lt_map;
+  lim_test_init(&lt, &inp);
+  lim_test_init(&lt_map, &inp_map);
+  struct gkyl_array *fluid = lim_array_new(&lt), *before = lim_array_new(&lt);
+  struct gkyl_array *fluid_map = lim_array_new(&lt), *expected = lim_array_new(&lt);
+
+  lim_random_state(&lt, 91 + cdim, fluid);
+  gkyl_array_copy(before, fluid);
+  affine_state(&lt, &am, jac, fluid, fluid_map);
+  lim_apply(&lt, &lt.local, fluid);
+  lim_apply(&lt_map, &lt_map.local, fluid_map);
+  affine_state(&lt, &am, jac, fluid, expected);
+  double change = max_diff(&lt.local, fluid, before);
+  double diff = max_diff(&lt.local, fluid_map, expected), scale = max_abs(expected);
+  TEST_CHECK(change > 1.0e-2 * max_abs(before));
+  TEST_CHECK(diff < 1.0e-12 * scale);
+  TEST_MSG(
+    "%dx %s walls %d: largest difference %g of %g (the limiter changes %g)", cdim,
+    lim_system_names[sys], has_walls, diff, scale, change
+  );
+
+  gkyl_array_release(fluid);
+  gkyl_array_release(before);
+  gkyl_array_release(fluid_map);
+  gkyl_array_release(expected);
+  lim_test_release(&lt);
+  lim_test_release(&lt_map);
+}
+
+static void
+test_affine(void)
+{
+  for (int sys = 0; sys < LIM_NUM_SYSTEMS; ++sys) {
+    for (int cdim = 1; cdim <= 3; ++cdim) {
+      test_affine_case(sys, cdim, false);
+      test_affine_case(sys, cdim, true);
+    }
+  }
+}
+
+// Polar map of (r, theta) onto an annulus.
+static void
+polar_map(double t, const double *xc, double *xp, void *ctx)
+{
+  xp[0] = xc[0] * cos(xc[1]);
+  xp[1] = xc[0] * sin(xc[1]);
+}
+
+// State of the node n of a cell, with its momentum turned by the angle th from (or, with a minus
+// sign, to) the axes of the radius and of the angle.
+static void
+polar_turn(int num_eq, double th, const double *in, double *out)
+{
+  gkyl_copy_double_arr(num_eq, in, out);
+  out[1] = cos(th) * in[1] - sin(th) * in[2];
+  out[2] = sin(th) * in[1] + cos(th) * in[2];
+}
+
+// An axisymmetric state with a swirling flow and a jump of the density and of the pressure at the
+// radius 0.9, inside a cell: the limited physical states at the nodes of all cells of a ring, by
+// their components along the radius and the angle of the center of the cell, are equal.
+static void
+test_polar_case(enum lim_system sys)
+{
+  struct lim_test lt;
+  lim_test_init(
+    &lt,
+    &(struct lim_test_inp){
+      .sys = sys,
+      .cdim = 2,
+      .lower = {0.5, 0.0},
+      .upper = {1.5, 2.0 * M_PI},
+      .cells = {6, 12},
+      .map = polar_map,
+    }
+  );
+  int nb = lt.num_basis, ne = lt.num_eq;
+  struct gkyl_array *fluid = lim_array_new(&lt), *before = lim_array_new(&lt);
+  double xc[2], phys[8][5];
+  struct gkyl_range_iter iter;
+  gkyl_range_iter_init(&iter, &lt.local_ext);
+  while (gkyl_range_iter_next(&iter)) {
+    long loc = gkyl_range_idx(&lt.local_ext, iter.idx);
+    gkyl_rect_grid_cell_center(&lt.grid, iter.idx, xc);
+    for (int n = 0; n < nb; ++n) {
+      double r = xc[0] + 0.5 * lt.grid.dx[0] * lt.node[n][0], q[5];
+      double th = xc[1] + 0.5 * lt.grid.dx[1] * lt.node[n][1], val = r < 0.9 ? 3.0 : 1.0;
+      struct lim_prim w = {.dens = val, .v = {0.4, 0.2, 0.1}, .p = val};
+      lim_cons(sys, lt.eqn, &w, q);
+      polar_turn(ne, th, q, phys[n]);
+    }
+    lim_set_cell(&lt, loc, phys, gkyl_array_fetch(fluid, loc));
+  }
+  gkyl_array_copy(before, fluid);
+  lim_apply(&lt, &lt.local, fluid);
+
+  double spread = 0.0;
+  gkyl_range_iter_init(&iter, &lt.local);
+  while (gkyl_range_iter_next(&iter)) {
+    double ring[2][8][5];
+    for (int c = 0; c < 2; ++c) {
+      int idx[2] = {iter.idx[0], c == 0 ? lt.local.lower[1] : iter.idx[1]};
+      long loc = gkyl_range_idx(&lt.local, idx);
+      const struct gkyl_dg_map_vol *map = gkyl_array_cfetch(lt.records->vol_map, loc);
+      const double *f = gkyl_array_cfetch(fluid, loc);
+      gkyl_rect_grid_cell_center(&lt.grid, idx, xc);
+      for (int n = 0; n < nb; ++n) {
+        double q[5] = {0.0};
+        for (int k = 0; k < ne * nb; ++k) {
+          q[k / nb] += map[n].rjac * f[k] * lt.psi[n][k % nb];
+        }
+        polar_turn(ne, -xc[1], q, ring[c][n]);
+      }
+    }
+    for (int n = 0; n < nb; ++n) {
+      for (int m = 0; m < ne; ++m) {
+        spread = fmax(spread, fabs(ring[1][n][m] - ring[0][n][m]));
+      }
+    }
+  }
+  double change = max_diff(&lt.local, fluid, before), scale = max_abs(before);
+  TEST_CHECK(change > 1.0e-2 * scale);
+  TEST_CHECK(spread < 1.0e-12);
+  TEST_MSG(
+    "%s: physical states of a ring differ by %g (the limiter changes %g of %g)",
+    lim_system_names[sys], spread, change, scale
+  );
+
+  gkyl_array_release(fluid);
+  gkyl_array_release(before);
+  lim_test_release(&lt);
+}
+
+static void
+test_polar(void)
+{
+  for (int sys = 0; sys < LIM_NUM_SYSTEMS; ++sys) {
+    test_polar_case(sys);
+  }
+}
+
+#ifdef GKYL_HAVE_CUDA
+// Random states limited on the device against the host, on the uniform and on the smoothly mapped
+// grid, with walls. The recovery of the primitive variables of the relativistic gas is an
+// iteration, exact to 1e-9 of the pressure: the two agree to a part of that.
+static void
+test_device(void)
+{
+  enum lim_system systems[3] = {LIM_EULER, LIM_SR_EULER, LIM_ULTRA_REL};
+  for (int opt = 0; opt < 18; ++opt) {
+    int cdim = 1 + opt % 3;
+    struct lim_test_inp inp = {
+      .sys = systems[opt / 6],
+      .cdim = cdim,
+      .upper = {1.0, 1.0, 1.0},
+      .cells = {6, 5, 4},
+      .map = (opt / 3) % 2 ? wavy_maps[cdim - 1] : 0,
+      .has_walls = true,
+    };
+    struct lim_test lt, lt_dev;
+    lim_test_init(&lt, &inp);
+    inp.use_gpu = true;
+    lim_test_init(&lt_dev, &inp);
+    struct gkyl_array *fluid = lim_array_new(&lt), *fluid_ho = lim_array_new(&lt);
+    struct gkyl_array *fluid_dev = gkyl_array_cu_dev_new(GKYL_DOUBLE, fluid->ncomp, fluid->size);
+    lim_random_state(&lt, 41 + cdim, fluid);
+    gkyl_array_copy(fluid_dev, fluid);
+    lim_apply(&lt, &lt.local, fluid);
+    lim_apply(&lt_dev, &lt_dev.local, fluid_dev);
+    gkyl_array_copy(fluid_ho, fluid_dev);
+    double diff = max_diff(&lt.local, fluid, fluid_ho), scale = max_abs(fluid);
+    TEST_CHECK(diff < 1.0e-10 * scale);
+    TEST_MSG(
+      "%dx %s map %d: device differs from host by %g of %g", cdim, lim_system_names[inp.sys],
+      inp.map != 0, diff, scale
+    );
+    gkyl_array_release(fluid);
+    gkyl_array_release(fluid_ho);
+    gkyl_array_release(fluid_dev);
+    lim_test_release(&lt);
+    lim_test_release(&lt_dev);
+  }
+}
+#endif
+
+TEST_LIST = {
+  {"waves", test_waves},
+  {"mixed", test_mixed},
+  {"mirror", test_mirror},
+  {"maps", test_maps},
+  {"average", test_average},
+  {"no_waves", test_no_waves},
+  {"affine", test_affine},
+  {"polar", test_polar},
+#ifdef GKYL_HAVE_CUDA
+  {"device", test_device},
+#endif
+  {NULL, NULL}
+};

@@ -14,7 +14,7 @@
 -- at t = 1, with alpha = 0.984041, and the density behind it is 6. The inner radius makes it
 -- approximate: the energy starts in the ring 0.05 < r < 0.061 instead of a point, and the gas of r
 -- < 0.05, 0.25% of the gas inside R, is absent. Figures of merit (serendipity p1, 100 x 16 cells,
--- 4866 steps): the mean density of a ring falls through 3.5 at r = 1.0057; the largest density of a
+-- 4867 steps): the mean density of a ring falls through 3.5 at r = 1.0057; the largest density of a
 -- cell is 4.715; the L1 error of the density of the cells against the similarity solution is 10.8%
 -- of the summed exact density; the cell values of the density at one radius differ over the angle
 -- by less than 1e-12; the energy is 0.2448159 at t = 0, and mass and energy change by less than

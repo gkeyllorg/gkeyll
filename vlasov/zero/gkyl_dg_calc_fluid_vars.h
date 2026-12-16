@@ -2,11 +2,9 @@
 
 #include <gkyl_array.h>
 #include <gkyl_basis.h>
-#include <gkyl_dg_limiter_ghost.h>
 #include <gkyl_dg_metric_records.h>
 #include <gkyl_range.h>
 #include <gkyl_rect_grid.h>
-#include <gkyl_wave_geom.h>
 #include <gkyl_wv_eqn.h>
 
 // Object type
@@ -14,25 +12,14 @@ typedef struct gkyl_dg_calc_fluid_vars gkyl_dg_calc_fluid_vars;
 
 // Input packaged as a struct
 struct gkyl_dg_calc_fluid_vars_inp {
-  // Wave equation object: gkyl_wv_euler or gkyl_wv_iso_euler, which selects the system; the
-  // characteristic slope limiter takes its eigensystem.
+  // Wave equation object: gkyl_wv_euler or gkyl_wv_iso_euler, which selects the system.
   const struct gkyl_wv_eqn *wv_eqn;
-  // Wave geometry object for computing waves in local coordinate system.
-  const struct gkyl_wave_geom *geom;
   const struct gkyl_basis *cbasis; // Configuration-space basis functions (polynomial order 1).
-  // Optional parameter for changing diffusion in sloper limiter by changing relationship between
-  // slopes and cell average differences. By default (0), this factor is 1/sqrt(3) because
-  // cell_avg(f) = f0/sqrt(2^cdim) and a cell slope estimate from two adjacent cells is (for the x
-  // variation): integral(psi_1 [cell_avg(f_{i+1}) - cell_avg(f_{i})]*x) =
-  // sqrt(2^cdim)/sqrt(3)*[cell_avg(f_{i+1}) - cell_avg(f_{i})] where psi_1 is the x cell slope
-  // basis in our orthonormal expansion psi_1 = sqrt(3)/sqrt(2^cdim)*x. This factor can be made
-  // smaller (larger) to increase (decrease) the diffusion from the slope limiter.
-  double limiter_fac;
   // Records of the geometry of a grid mapped by mapc2p, of a gkyl_dg_geom with 2 nodes per
-  // direction, or 0 on a grid without that map: the slope limiter of the mapped grid
-  // (gkyl_dg_calc_fluid_vars_limiter_mapped) reads the Jacobian of the map at the nodes.
+  // direction, or 0 on a grid without that map: the physical state, and in a chart the primitive
+  // variables and the positivity limiter, read the geometry at the nodes.
   const struct gkyl_dg_metric_records *records;
-  // Edges of the range of the limiters that lie on an axis of the chart of the records, [dir]
+  // Edges of the range of the positivity limiter that lie on an axis of the chart of the records, [dir]
   // for the lower and [dir + cdim] for the upper edge of a direction: their faces have no area,
   // and the positivity limiter of a chart leaves out their nodes.
   bool axis[2 * GKYL_MAX_CDIM];
@@ -43,8 +30,7 @@ struct gkyl_dg_calc_fluid_vars_inp {
  * Create new updater to compute fluid variables needed in update of DG fluid equations
  * (isothermal Euler, Euler) at polynomial order 1: the flow velocity and the pressure, at the
  * 2^cdim interior Gauss-Legendre nodes of each cell. The updater also stores the kernels to
- * compute fluid source terms, integrated moments, the slope limiter and the vertex positivity
- * limiter.
+ * compute fluid source terms, integrated moments and the vertex positivity limiter.
  *
  * @param inp Input parameters defined in gkyl_dg_calc_fluid_vars_inp struct.
  * @return New updater pointer.
@@ -77,40 +63,6 @@ struct gkyl_dg_calc_fluid_vars *gkyl_dg_calc_fluid_vars_cu_dev_inew(
 void gkyl_dg_calc_fluid_vars_advance(
   struct gkyl_dg_calc_fluid_vars *up, const struct gkyl_range *conf_range,
   const struct gkyl_array *fluid, struct gkyl_array *u, struct gkyl_array *p
-);
-
-/**
- * Limit slopes for fluid variables
- *
- * @param up         Updater for computing fluid variables 
- * @param conf_range Configuration space range
- * @param fluid      Input (and Output after limiting) array of fluid variables [rho, rho ux, rho uy, rho uz, ...]
- */
-void gkyl_dg_calc_fluid_vars_limiter(
-  struct gkyl_dg_calc_fluid_vars *up, const struct gkyl_range *conf_range, struct gkyl_array *fluid
-);
-
-/**
- * Limit slopes for fluid variables on a grid mapped by mapc2p (an updater with records), where the
- * state is J times the physical state, with J the Jacobian of the map. The limiter acts on the
- * physical state, the expansion of the state times the reciprocal of the projection of J at the
- * nodes, in the cells of the range and their neighbors, in the frames of the centers of the cells
- * (for each direction d the normal along the sum over the nodes of J e^d), so that cells a
- * reflection or a rotation of the grid takes to each other are limited alike. It adds to the state the change J (Q_lim - Q - beta) at the nodes, where
- * the constant beta of each component keeps the cell average of the state: the limiter conserves,
- * and a uniform physical state has no slope to limit.
- *
- * @param up         Updater for computing fluid variables
- * @param conf_range Configuration space range (a sub-range of the range of the records, which
- *                   holds its neighbors)
- * @param num_ghost  Number of updaters of the ghost averages
- * @param ghost      Updaters of the ghost averages of the physical state at the edges of the
- *                   domain, applied before the limiter
- * @param fluid      Input (and Output after limiting) array of fluid variables J [rho, rho ux, rho uy, rho uz, ...]
- */
-void gkyl_dg_calc_fluid_vars_limiter_mapped(
-  struct gkyl_dg_calc_fluid_vars *up, const struct gkyl_range *conf_range, int num_ghost,
-  struct gkyl_dg_limiter_ghost *const *ghost, struct gkyl_array *fluid
 );
 
 /**
@@ -246,31 +198,6 @@ void gkyl_dg_calc_fluid_vars_physical(
 );
 
 /**
- * Characteristic slope limiter of the fluid state in an orthogonal chart (records made with
- * map_with_sqrt_det), where the momentum is covariant in the basis of the chart. As
- * gkyl_dg_calc_fluid_vars_limiter_mapped, on the physical state with the momentum in its
- * orthonormal components S_i / h_i at the nodes, h_i = sqrt(gamma_ii) (the covariant components
- * of a smooth vector field vanish with h_i at an axis of the chart; the orthonormal ones do not),
- * in the frames of the centers of the cells in those components. It adds to the state the change
- * J h (P_lim - P - beta) at the nodes, where the constant beta of each component keeps the cell
- * average of the state.
- *
- * @param up         Updater for computing fluid variables (made with records)
- * @param conf_range Configuration space range (a sub-range of the range of the records, which
- *                   holds its neighbors)
- * @param num_ghost  Number of updaters of the ghost averages
- * @param ghost      Updaters of the ghost averages of the physical state (momentum in its
- *                   orthonormal components) at the edges of the domain, applied before the
- *                   limiter
- * @param fluid      Input (and Output after limiting) array of fluid variables J sqrt(gamma)
- *                   [rho, S_1, S_2, S_3, ...]
- */
-void gkyl_dg_calc_fluid_vars_limiter_chart(
-  struct gkyl_dg_calc_fluid_vars *up, const struct gkyl_range *conf_range, int num_ghost,
-  struct gkyl_dg_limiter_ghost *const *ghost, struct gkyl_array *fluid
-);
-
-/**
  * Delete pointer to updater to compute fluid variables.
  *
  * @param up Updater to delete.
@@ -284,15 +211,6 @@ void gkyl_dg_calc_fluid_vars_release(struct gkyl_dg_calc_fluid_vars *up);
 void gkyl_dg_calc_fluid_vars_advance_cu(
   struct gkyl_dg_calc_fluid_vars *up, const struct gkyl_range *conf_range,
   const struct gkyl_array *fluid, struct gkyl_array *u, struct gkyl_array *p
-);
-
-void gkyl_dg_calc_fluid_vars_limiter_cu(
-  struct gkyl_dg_calc_fluid_vars *up, const struct gkyl_range *conf_range, struct gkyl_array *fluid
-);
-
-void gkyl_dg_calc_fluid_vars_limiter_mapped_cu(
-  struct gkyl_dg_calc_fluid_vars *up, const struct gkyl_range *conf_range, int num_ghost,
-  struct gkyl_dg_limiter_ghost *const *ghost, struct gkyl_array *fluid
 );
 
 void gkyl_dg_calc_fluid_integrated_vars_cu(
@@ -325,11 +243,6 @@ void gkyl_dg_calc_fluid_vars_advance_chart_cu(
 void gkyl_dg_calc_fluid_vars_physical_cu(
   struct gkyl_dg_calc_fluid_vars *up, const struct gkyl_range *conf_range,
   const struct gkyl_array *fluid, struct gkyl_array *phys
-);
-
-void gkyl_dg_calc_fluid_vars_limiter_chart_cu(
-  struct gkyl_dg_calc_fluid_vars *up, const struct gkyl_range *conf_range, int num_ghost,
-  struct gkyl_dg_limiter_ghost *const *ghost, struct gkyl_array *fluid
 );
 
 void gkyl_dg_calc_fluid_vars_positivity_cu(

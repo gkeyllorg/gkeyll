@@ -15,8 +15,8 @@
 // rt_dg_gr_euler_ks_inflow_1x with the slope limiter; variant of
 // rt_dg_gr_euler_ks_inflow_limited_tetrad_1x with the other Riemann solver. Figures of merit (64
 // cells, polynomial order 1, to t = 20): the cell averages of D differ from the exact ones by
-// 8.48e-5 in L1, relative to the L1 norm of the exact D; by the same measure S_x 4.90e-5 and tau
-// 5.74e-6. They differ from those of rt_dg_gr_euler_ks_inflow_1x by 7.48e-5 in L1, relative to the
+// 8.26e-5 in L1, relative to the L1 norm of the exact D; by the same measure S_x 4.77e-5 and tau
+// 5.60e-6. They differ from those of rt_dg_gr_euler_ks_inflow_1x by 7.26e-5 in L1, relative to the
 // L1 norm of D there.
 
 #include <math.h>

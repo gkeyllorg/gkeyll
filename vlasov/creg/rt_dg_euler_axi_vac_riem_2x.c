@@ -14,9 +14,9 @@
 // = 0.632, is undisturbed; the gas that started inside r = 0.75 keeps its p / rho^gamma as long as
 // no shock forms in it, and moves no faster than 2 c0 / (gamma - 1) = 5.92. Figures of merit
 // (serendipity p1, 64 x 384 cells, 121 steps): the cell values of the density at one radius differ
-// over the angle by less than 1e-12 and lie in [1.0000e-6, 3.0002], and those of the pressure are
+// over the angle by less than 1e-12 and lie in [1.0000e-6, 3.0004], and those of the pressure are
 // at least 1.0000e-10; inside the head of the rarefaction the density of the cells differs from 3
-// by at most 0.031; in the rings with density above 1e-2 (r < 1.109) p / rho^gamma is within 22% of
+// by at most 0.030; in the rings with density above 1e-2 (r < 1.109) p / rho^gamma is within 22% of
 // its initial value; the mean density of a ring is 0.3 at r = 0.8795; the largest radial speed of a
 // cell is 3.97 and the outermost ring whose density differs from 1e-6 by more than 1% ends at r =
 // 1.203, so nothing has reached the outer edge, and mass and energy change by less than 2e-14 of

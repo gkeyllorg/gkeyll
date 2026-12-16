@@ -14,9 +14,9 @@
 -- sqrt(gamma) at the nodes, with the momentum in the orthonormal frames of the nodes.
 -- rt_dg_gr_euler_ks_inflow_tetrad_1x with the slope limiter; variant of
 -- rt_dg_gr_euler_ks_inflow_limited_1x with the other Riemann solver. Figures of merit (64 cells,
--- polynomial order 1, to t = 20): the cell averages of D differ from the exact ones by 8.57e-5 in
--- L1, relative to the L1 norm of the exact D; by the same measure S_x 3.69e-5 and tau 6.09e-6. They
--- differ from those of rt_dg_gr_euler_ks_inflow_tetrad_1x by 5.63e-5 in L1, relative to the L1 norm
+-- polynomial order 1, to t = 20): the cell averages of D differ from the exact ones by 8.59e-5 in
+-- L1, relative to the L1 norm of the exact D; by the same measure S_x 3.70e-5 and tau 6.10e-6. They
+-- differ from those of rt_dg_gr_euler_ks_inflow_tetrad_1x by 5.65e-5 in L1, relative to the L1 norm
 -- of D there.
 
 local Vlasov = G0.Vlasov

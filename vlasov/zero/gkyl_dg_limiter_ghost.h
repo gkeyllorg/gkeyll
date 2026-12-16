@@ -16,10 +16,10 @@ struct gkyl_dg_limiter_ghost_inp {
   // Components odd across the edge (num_comp flags; NULL if none): their ghost average is minus
   // the boundary-cell average.
   const bool *is_odd;
-  // Wall whose normal is not a coordinate direction (a grid mapped by mapc2p): the wave geometry
-  // of the grid, on the extended range, and the first of the three components of a vector whose
-  // part along the normal of each face of the edge is odd across it (its is_odd flags are false);
-  // 0 without such a wall.
+  // Wall across which a vector given by its Cartesian components has an odd normal part: the wave
+  // geometry of the grid, on the extended range, for the normal of each face of the edge, and the
+  // first of the three components of the vector (its is_odd flags are false); 0 without such a
+  // wall.
   const struct gkyl_wave_geom *wall_geom;
   int wall_vec_comp;
   const struct gkyl_range *range; // Local range (at least two cells along dir).
@@ -40,9 +40,8 @@ struct gkyl_dg_limiter_ghost_inp {
  * v - 2 (v . n) n of v = v_b + sum_k (v_b . t_k - v_i . t'_k) t_k, with v_b and v_i the averages
  * of the boundary cell and of the cell next to it. A flow that turns with the grid along dir
  * (radial on a polar grid) then has the ghost average of its continuation across a wall along a
- * ray. The other coefficients of the ghost cells are left as they are. The
- * ghost averages may be unphysical (a negative density): the limiter must read them only through
- * differences of averages.
+ * ray. The other coefficients of the ghost cells are left as they are. The ghost averages may be
+ * unphysical (a negative density): the limiter must read them only through differences of averages.
  *
  * @param inp Input parameters.
  * @return New updater pointer.

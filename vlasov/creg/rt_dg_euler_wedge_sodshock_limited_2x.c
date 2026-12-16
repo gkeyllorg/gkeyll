@@ -12,7 +12,7 @@
 // of Washington. The limiter acts on the state without the Jacobian, in the frames of the
 // centers of the cells, and reads the averages of the rotated ghost cells across the wedge
 // edges. Figures of merit (serendipity p1, 64 x 2 cells, 337 steps): the cell values of the
-// density of the two cells at one radius differ by less than 1e-12 and lie in [1.0000, 3.0002],
+// density of the two cells at one radius differ by less than 1e-12 and lie in [1.0000, 3.0004],
 // and the momentum of a cell along the angle is below 1e-11; the shock (rho = 1.2) is at
 // r = 0.9012; mass and energy change by less than 1e-12 of their initial values. The radial
 // density profile differs from that of rt_dg_euler_axi_sodshock_limited_2x (the full annulus,
