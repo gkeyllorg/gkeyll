@@ -170,6 +170,36 @@ gklbo_alpha_E_normNu(
 }
 
 static void
+gklbo_cross_nu_moms_disabled(
+  gkyl_gyrokinetic_app *app, const struct gk_species *gks, struct gk_lbo_collisions *lbo
+)
+{
+  // Empty method.
+}
+
+static void
+gklbo_cross_nu_moms_enabled(
+  gkyl_gyrokinetic_app *app, const struct gk_species *gks, struct gk_lbo_collisions *lbo
+)
+{
+  // Compute cross-species collision frequencies and the moments multiplied by them. Both species of
+  // each pair read these, so this runs for every kinetic and fluid species before any
+  // gklbo_cross_moms_enabled.
+  struct timespec wst = gkyl_wall_clock();
+
+  for (int i = 0; i < lbo->num_cross_collisions; ++i) {
+    // Compute the cross-species collision frequency.
+    lbo->cross_nu_func(app, gks, lbo, i);
+
+    // Multiply moments by cross nu.
+    for (int d = 0; d < 3; d++) {
+      gkyl_dg_mul_op(&app->basis, d, lbo->cross_nu_moms[i], d, lbo->moms.marr, 0, lbo->cross_nu[i]);
+    }
+  }
+  app->stat.species_coll_mom_tm += gkyl_time_diff_now_sec(wst);
+}
+
+static void
 gklbo_cross_moms_disabled(
   gkyl_gyrokinetic_app *app, const struct gk_species *gks, struct gk_lbo_collisions *lbo
 )
@@ -186,16 +216,10 @@ gklbo_cross_moms_enabled(
   struct timespec wst = gkyl_wall_clock();
 
   for (int i = 0; i < lbo->num_cross_collisions; ++i) {
-    // Compute the cross-species collision frequency.
-    lbo->cross_nu_func(app, gks, lbo, i);
-
     // Compute alpha_E.
     lbo->alpha_E_func(app, gks, lbo, i);
 
-    // Multiply moments and boundary corrections by cross nu.
-    for (int d = 0; d < 3; d++) {
-      gkyl_dg_mul_op(&app->basis, d, lbo->nu_moms, d, lbo->moms.marr, 0, lbo->cross_nu[i]);
-    }
+    // Multiply boundary corrections by cross nu.
     for (int d = 0; d < 2; d++) {
       gkyl_dg_mul_op(
         &app->basis, d, lbo->nu_boundary_corrections, d, lbo->boundary_corrections, 0,
@@ -203,12 +227,13 @@ gklbo_cross_moms_enabled(
       );
     }
 
-    // Compute cross primitive moments.
+    // Compute cross primitive moments. The other species' nu-weighted moments only choose the
+    // cell-average branch of the kernel, the same choice the other species makes for this pair.
     // Recycle the boundary_corrections array because we don't need those anymore.
     struct gkyl_array *cross_prim_moms = lbo->nu_boundary_corrections;
     gkyl_prim_lbo_cross_calc_advance(
-      lbo->cross_calc, &app->local, lbo->alpha_E, gks->info.mass, lbo->nu_moms, lbo->prim_moms,
-      lbo->other_m[i], lbo->collide_with[i]->lbo.moms.marr, lbo->other_prim_moms[i],
+      lbo->cross_calc, &app->local, lbo->alpha_E, gks->info.mass, lbo->cross_nu_moms[i],
+      lbo->prim_moms, lbo->other_m[i], lbo->other_cross_nu_moms[i], lbo->other_prim_moms[i],
       lbo->nu_boundary_corrections, lbo->cross_nu[i], cross_prim_moms
     );
 
@@ -399,6 +424,11 @@ gk_species_lbo_init(
       app, gks, &lbo->moms, GKYL_F_MOMENT_M0M1M2, GKYL_F_MOMENT_WEIGHT_NONE, false
     );
     lbo->nu_moms = mkarr(app->use_gpu, lbo->moms.marr->ncomp, lbo->moms.marr->size);
+    // Moments times each cross-species collision frequency, allocated here so that every species
+    // colliding with this one can point to them in gk_species_lbo_cross_init.
+    for (int i = 0; i < lbo->num_cross_collisions; ++i) {
+      lbo->cross_nu_moms[i] = mkarr(app->use_gpu, lbo->moms.marr->ncomp, lbo->moms.marr->size);
+    }
 
     // Edge of velocity space corrections to momentum and energy.
     if (!gks->is_fluid) {
@@ -472,6 +502,7 @@ gk_species_lbo_cross_init(
 {
   // Empty methods.
   lbo->cross_nu_func = gklbo_cross_nu_calc_constNu;
+  lbo->cross_nu_moms_func = gklbo_cross_nu_moms_disabled;
   lbo->cross_moms_func = gklbo_cross_moms_disabled;
 
   if (lbo->collision_id == GKYL_LBO_COLLISIONS) {
@@ -504,6 +535,11 @@ gk_species_lbo_cross_init(
         lbo->cross_nu[i] = mkarr(app->use_gpu, app->basis.num_basis, app->local_ext.volume);
         lbo->other_m[i] = lbo->collide_with[i]->info.mass;
         lbo->other_prim_moms[i] = lbo->collide_with[i]->lbo.prim_moms;
+        // Partner's moments times its nu_rs, so both species test the same fields for the
+        // cell-average branch. Without a reciprocal partner, fall back to its unweighted moments.
+        lbo->other_cross_nu_moms[i] =
+          my_idx_in_other[i] >= 0 ? lbo->collide_with[i]->lbo.cross_nu_moms[my_idx_in_other[i]] :
+                                    lbo->collide_with[i]->lbo.moms.marr;
       }
 
       double nu_frac = gks->info.collisions.nu_frac ? gks->info.collisions.nu_frac : 1.0;
@@ -602,6 +638,7 @@ gk_species_lbo_cross_init(
       gkyl_prim_lbo_type_release(prim);
 
       // Methods chosen at runtime.
+      lbo->cross_nu_moms_func = gklbo_cross_nu_moms_enabled;
       lbo->cross_moms_func = gklbo_cross_moms_enabled;
     }
   }
@@ -614,6 +651,14 @@ gk_species_lbo_moms(
 )
 {
   lbo->moms_func(app, species, lbo, fin);
+}
+
+void
+gk_species_lbo_cross_nu_moms(
+  gkyl_gyrokinetic_app *app, const struct gk_species *species, struct gk_lbo_collisions *lbo
+)
+{
+  lbo->cross_nu_moms_func(app, species, lbo);
 }
 
 void
@@ -680,6 +725,9 @@ gk_species_lbo_release(const struct gkyl_gyrokinetic_app *app, const struct gk_l
       gkyl_prim_lbo_calc_release(lbo->coll_pcalc);
     }
 
+    for (int i = 0; i < lbo->num_cross_collisions; ++i) {
+      gkyl_array_release(lbo->cross_nu_moms[i]);
+    }
     gkyl_array_release(lbo->nu_moms);
     gk_species_moment_release(app, &lbo->moms);
 

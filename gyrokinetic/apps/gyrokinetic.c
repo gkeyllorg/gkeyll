@@ -3118,6 +3118,13 @@ gyrokinetic_dfdt(
     gk_neut_species_bgk_moms(app, gkns, &gkns->bgk, fin_neut[i]);
   }
 
+  // Cross-species LBO collision frequencies and nu-weighted moments of every species, which the
+  // cross-primitive moments of both species of a pair read.
+  for (int i = 0; i < app->num_species; ++i) {
+    struct gk_species *gk_s = &app->species[i];
+    gk_species_lbo_cross_nu_moms(app, gk_s, &gk_s->lbo);
+  }
+
   // Compute cross-species moments needed by various modules.
   for (int i = 0; i < app->num_species; ++i) {
     struct gk_species *gk_s = &app->species[i];

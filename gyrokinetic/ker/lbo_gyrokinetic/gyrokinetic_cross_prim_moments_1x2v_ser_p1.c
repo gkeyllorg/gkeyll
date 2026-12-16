@@ -9,7 +9,8 @@ GKYL_CU_DH void gyrokinetic_cross_prim_moments_1x2v_ser_p1(struct gkyl_mat *A, s
   // moms_self:            self moments of the distribution function. 
   // prim_mom_self:        self primitive moments: mean flow velocity and thermal speed squared. 
   // m_other:              mass of other species. 
-  // moms_other:           moments of the other distribution function. 
+  // moms_other:           other species' moments times its cross-species collision frequency (only used to
+  //                       choose the cell-average branch, so both species of a pair take the same branch).
   // prim_mom_other:       cross primitive moments: mean flow velocity and thermal speed squared. 
   // boundary_corrections: corrections to momentum and energy conservation due to finite velocity space. 
   // nu:                   Cross-species collision frequency. 
@@ -27,10 +28,14 @@ GKYL_CU_DH void gyrokinetic_cross_prim_moments_1x2v_ser_p1(struct gkyl_mat *A, s
   double cEr[2] = {0.0}; 
   double u_selfr[2] = {0.0}; 
   double u_otherr[2] = {0.0}; 
+  double alphaEr[2] = {0.0}; 
+  double vtsq_selfr[2] = {0.0}; 
+  double vtsq_otherr[2] = {0.0}; 
  
   if (nu[0] > 0.0 && moms_self[4] > 0.0) { 
   
-  // If a corner value is below zero, use cell average m0.
+  // If a corner value is below zero, use the cell averages of all inputs of the moment equations,
+  // so that the solution is constant in the cell.
   bool notCellAvg = true;
   if (notCellAvg && (-(0.5*(2.4494897427831783*moms_self[1]-1.4142135623730951*moms_self[0])) < 0)) notCellAvg = false; 
   if (notCellAvg && (0.5*(2.4494897427831783*moms_self[1]+1.4142135623730951*moms_self[0]) < 0)) notCellAvg = false; 
@@ -63,6 +68,12 @@ GKYL_CU_DH void gyrokinetic_cross_prim_moments_1x2v_ser_p1(struct gkyl_mat *A, s
     u_selfr[1] = u_self[1]; 
     u_otherr[0] = u_other[0]; 
     u_otherr[1] = u_other[1]; 
+    alphaEr[0] = alphaE[0]; 
+    alphaEr[1] = alphaE[1]; 
+    vtsq_selfr[0] = vtsq_self[0]; 
+    vtsq_selfr[1] = vtsq_self[1]; 
+    vtsq_otherr[0] = vtsq_other[0]; 
+    vtsq_otherr[1] = vtsq_other[1]; 
   } else { 
     m0r[0] = moms_self[0]; 
     m0r[1] = 0.0; 
@@ -78,6 +89,12 @@ GKYL_CU_DH void gyrokinetic_cross_prim_moments_1x2v_ser_p1(struct gkyl_mat *A, s
     u_selfr[1] = 0.0; 
     u_otherr[0] = u_other[0]; 
     u_otherr[1] = 0.0; 
+    alphaEr[0] = alphaE[0]; 
+    alphaEr[1] = 0.0; 
+    vtsq_selfr[0] = vtsq_self[0]; 
+    vtsq_selfr[1] = 0.0; 
+    vtsq_otherr[0] = vtsq_other[0]; 
+    vtsq_otherr[1] = 0.0; 
   } 
  
   } else { 
@@ -96,6 +113,12 @@ GKYL_CU_DH void gyrokinetic_cross_prim_moments_1x2v_ser_p1(struct gkyl_mat *A, s
     u_selfr[1] = 0.0; 
     u_otherr[0] = 1.0; 
     u_otherr[1] = 0.0; 
+    alphaEr[0] = alphaE[0]; 
+    alphaEr[1] = alphaE[1]; 
+    vtsq_selfr[0] = vtsq_self[0]; 
+    vtsq_selfr[1] = vtsq_self[1]; 
+    vtsq_otherr[0] = vtsq_other[0]; 
+    vtsq_otherr[1] = vtsq_other[1]; 
   
   }
   
@@ -119,8 +142,8 @@ GKYL_CU_DH void gyrokinetic_cross_prim_moments_1x2v_ser_p1(struct gkyl_mat *A, s
   gkyl_mat_set(A,3,0,-(0.5*m0r[0]*u_selfr[1])-0.5*m0r[0]*u_otherr[1]+1.4142135623730951*m1r[1]-0.5*u_selfr[0]*m0r[1]-0.5*u_otherr[0]*m0r[1]); 
   gkyl_mat_set(A,3,1,-(0.9*m0r[1]*u_selfr[1])-0.9*m0r[1]*u_otherr[1]-0.5*m0r[0]*u_selfr[0]-0.5*m0r[0]*u_otherr[0]+1.4142135623730951*m1r[0]); 
  
-  momRHS[0] += -(0.7071067811865475*((alphaE[1]*u_selfr[1]-1.0*alphaE[1]*u_otherr[1]+alphaE[0]*u_selfr[0]-1.0*alphaE[0]*u_otherr[0])*m_sumDms-2.8284271247461907*m1r[0])); 
-  momRHS[1] += -(0.7071067811865475*((alphaE[0]*u_selfr[1]-1.0*alphaE[0]*u_otherr[1]+(u_selfr[0]-1.0*u_otherr[0])*alphaE[1])*m_sumDms-2.8284271247461907*m1r[1])); 
+  momRHS[0] += -(0.7071067811865475*((alphaEr[1]*u_selfr[1]-1.0*alphaEr[1]*u_otherr[1]+alphaEr[0]*u_selfr[0]-1.0*alphaEr[0]*u_otherr[0])*m_sumDms-2.8284271247461907*m1r[0])); 
+  momRHS[1] += -(0.7071067811865475*((alphaEr[0]*u_selfr[1]-1.0*alphaEr[0]*u_otherr[1]+(u_selfr[0]-1.0*u_otherr[0])*alphaEr[1])*m_sumDms-2.8284271247461907*m1r[1])); 
  
   double ucMSelf[2] = {0.0}; 
   double ucMOther[2] = {0.0}; 
@@ -162,8 +185,8 @@ GKYL_CU_DH void gyrokinetic_cross_prim_moments_1x2v_ser_p1(struct gkyl_mat *A, s
  
   double m_diff = m_other-m_self;
   double enRHS[2] = {0.0}; 
-  enRHS[0] = (2.1213203435596424*alphaE[1]*vtsq_other[1]*m_other)/m_self+(2.1213203435596424*alphaE[0]*vtsq_other[0]*m_other)/m_self+(0.3535533905932737*alphaE[1]*uSumSq[1]*m_diff)/m_self+(0.3535533905932737*alphaE[0]*uSumSq[0]*m_diff)/m_self-2.1213203435596424*alphaE[1]*vtsq_self[1]-2.1213203435596424*alphaE[0]*vtsq_self[0]-1.0*uM1Self[0]-1.0*uM1Other[0]+2.0*m2r[0]; 
-  enRHS[1] = (2.1213203435596424*alphaE[0]*vtsq_other[1]*m_other)/m_self+(2.1213203435596424*vtsq_other[0]*alphaE[1]*m_other)/m_self+(0.3535533905932737*alphaE[0]*uSumSq[1]*m_diff)/m_self+(0.3535533905932737*uSumSq[0]*alphaE[1]*m_diff)/m_self-2.1213203435596424*alphaE[0]*vtsq_self[1]-1.0*uM1Self[1]-1.0*uM1Other[1]+2.0*m2r[1]-2.1213203435596424*vtsq_self[0]*alphaE[1]; 
+  enRHS[0] = (2.1213203435596424*alphaEr[1]*vtsq_otherr[1]*m_other)/m_self+(2.1213203435596424*alphaEr[0]*vtsq_otherr[0]*m_other)/m_self+(0.3535533905932737*alphaEr[1]*uSumSq[1]*m_diff)/m_self+(0.3535533905932737*alphaEr[0]*uSumSq[0]*m_diff)/m_self-2.1213203435596424*alphaEr[1]*vtsq_selfr[1]-2.1213203435596424*alphaEr[0]*vtsq_selfr[0]-1.0*uM1Self[0]-1.0*uM1Other[0]+2.0*m2r[0]; 
+  enRHS[1] = (2.1213203435596424*alphaEr[0]*vtsq_otherr[1]*m_other)/m_self+(2.1213203435596424*vtsq_otherr[0]*alphaEr[1]*m_other)/m_self+(0.3535533905932737*alphaEr[0]*uSumSq[1]*m_diff)/m_self+(0.3535533905932737*uSumSq[0]*alphaEr[1]*m_diff)/m_self-2.1213203435596424*alphaEr[0]*vtsq_selfr[1]-1.0*uM1Self[1]-1.0*uM1Other[1]+2.0*m2r[1]-2.1213203435596424*vtsq_selfr[0]*alphaEr[1]; 
  
   gkyl_mat_set(rhs,0,0,momRHS[0]); 
   gkyl_mat_set(rhs,1,0,momRHS[1]); 

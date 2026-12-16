@@ -440,6 +440,11 @@ struct gk_lbo_collisions {
     *other_prim_moms[GKYL_MAX_SPECIES]; // Self-primitive moments of species colliding with.
   struct gkyl_array *cross_prim_moms[GKYL_MAX_SPECIES]; // Cross-primitive moments.
   struct gkyl_array *cross_nu[GKYL_MAX_SPECIES]; // Cross-species collision frequencies.
+  // M0, M1, M2 of this species times each cross-species collision frequency, nu_sr.
+  struct gkyl_array *cross_nu_moms[GKYL_MAX_SPECIES];
+  // Partner's moments times its nu_rs (or unweighted M0, M1, M2 if it does not cross-collide back),
+  // used only to choose the cell-average branch so both species of a pair choose alike.
+  struct gkyl_array *other_cross_nu_moms[GKYL_MAX_SPECIES];
   struct gkyl_array
     *cross_nu_prim_moms; // Weak multiplication of collision frequency and primitive moments.
   struct gkyl_array *alpha_E; // Morse's alpha_E factor.
@@ -465,6 +470,9 @@ struct gk_lbo_collisions {
   void (*alpha_E_func)(
     gkyl_gyrokinetic_app *app, const struct gk_species *gks, struct gk_lbo_collisions *lbo,
     int coll_idx
+  );
+  void (*cross_nu_moms_func)(
+    gkyl_gyrokinetic_app *app, const struct gk_species *species, struct gk_lbo_collisions *lbo
   );
   void (*cross_moms_func)(
     gkyl_gyrokinetic_app *app, const struct gk_species *species, struct gk_lbo_collisions *lbo
@@ -3127,6 +3135,18 @@ void gk_species_lbo_cross_init(
 void gk_species_lbo_moms(
   gkyl_gyrokinetic_app *app, const struct gk_species *gks, struct gk_lbo_collisions *lbo,
   const struct gkyl_array *fin
+);
+
+/**
+ * Compute the cross-species collision frequencies of LBO collisions and the moments times each of
+ * them. Must be called for every species before gk_species_lbo_cross_moms is called for any.
+ *
+ * @param app gyrokinetic app object.
+ * @param species Pointer to species.
+ * @param lbo Pointer to LBO.
+ */
+void gk_species_lbo_cross_nu_moms(
+  gkyl_gyrokinetic_app *app, const struct gk_species *species, struct gk_lbo_collisions *lbo
 );
 
 /**

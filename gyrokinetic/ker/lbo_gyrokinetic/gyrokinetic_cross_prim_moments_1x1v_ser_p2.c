@@ -9,7 +9,8 @@ GKYL_CU_DH void gyrokinetic_cross_prim_moments_1x1v_ser_p2(struct gkyl_mat *A, s
   // moms_self:            self moments of the distribution function. 
   // prim_mom_self:        self primitive moments: mean flow velocity and thermal speed squared. 
   // m_other:              mass of other species. 
-  // moms_other:           moments of the other distribution function. 
+  // moms_other:           other species' moments times its cross-species collision frequency (only used to
+  //                       choose the cell-average branch, so both species of a pair take the same branch).
   // prim_mom_other:       cross primitive moments: mean flow velocity and thermal speed squared. 
   // boundary_corrections: corrections to momentum and energy conservation due to finite velocity space. 
   // nu:                   Cross-species collision frequency. 
@@ -27,10 +28,14 @@ GKYL_CU_DH void gyrokinetic_cross_prim_moments_1x1v_ser_p2(struct gkyl_mat *A, s
   double cEr[3] = {0.0}; 
   double u_selfr[3] = {0.0}; 
   double u_otherr[3] = {0.0}; 
+  double alphaEr[3] = {0.0}; 
+  double vtsq_selfr[3] = {0.0}; 
+  double vtsq_otherr[3] = {0.0}; 
  
   if (nu[0] > 0.0 && moms_self[6] > 0.0) { 
   
-  // If a corner value is below zero, use cell average m0.
+  // If a corner value is below zero, use the cell averages of all inputs of the moment equations,
+  // so that the solution is constant in the cell.
   bool notCellAvg = true;
   if (notCellAvg && (0.7071067811865475*(2.23606797749979*moms_self[2]-1.7320508075688772*moms_self[1]+moms_self[0]) < 0)) notCellAvg = false; 
   if (notCellAvg && (0.7071067811865475*(2.23606797749979*moms_self[2]+1.7320508075688772*moms_self[1]+moms_self[0]) < 0)) notCellAvg = false; 
@@ -70,6 +75,15 @@ GKYL_CU_DH void gyrokinetic_cross_prim_moments_1x1v_ser_p2(struct gkyl_mat *A, s
     u_otherr[0] = u_other[0]; 
     u_otherr[1] = u_other[1]; 
     u_otherr[2] = u_other[2]; 
+    alphaEr[0] = alphaE[0]; 
+    alphaEr[1] = alphaE[1]; 
+    alphaEr[2] = alphaE[2]; 
+    vtsq_selfr[0] = vtsq_self[0]; 
+    vtsq_selfr[1] = vtsq_self[1]; 
+    vtsq_selfr[2] = vtsq_self[2]; 
+    vtsq_otherr[0] = vtsq_other[0]; 
+    vtsq_otherr[1] = vtsq_other[1]; 
+    vtsq_otherr[2] = vtsq_other[2]; 
   } else { 
     m0r[0] = moms_self[0]; 
     m0r[1] = 0.0; 
@@ -92,6 +106,15 @@ GKYL_CU_DH void gyrokinetic_cross_prim_moments_1x1v_ser_p2(struct gkyl_mat *A, s
     u_otherr[0] = u_other[0]; 
     u_otherr[1] = 0.0; 
     u_otherr[2] = 0.0; 
+    alphaEr[0] = alphaE[0]; 
+    alphaEr[1] = 0.0; 
+    alphaEr[2] = 0.0; 
+    vtsq_selfr[0] = vtsq_self[0]; 
+    vtsq_selfr[1] = 0.0; 
+    vtsq_selfr[2] = 0.0; 
+    vtsq_otherr[0] = vtsq_other[0]; 
+    vtsq_otherr[1] = 0.0; 
+    vtsq_otherr[2] = 0.0; 
   } 
  
   } else { 
@@ -117,6 +140,15 @@ GKYL_CU_DH void gyrokinetic_cross_prim_moments_1x1v_ser_p2(struct gkyl_mat *A, s
     u_otherr[0] = 1.0; 
     u_otherr[1] = 0.0; 
     u_otherr[2] = 0.0; 
+    alphaEr[0] = alphaE[0]; 
+    alphaEr[1] = alphaE[1]; 
+    alphaEr[2] = alphaE[2]; 
+    vtsq_selfr[0] = vtsq_self[0]; 
+    vtsq_selfr[1] = vtsq_self[1]; 
+    vtsq_selfr[2] = vtsq_self[2]; 
+    vtsq_otherr[0] = vtsq_other[0]; 
+    vtsq_otherr[1] = vtsq_other[1]; 
+    vtsq_otherr[2] = vtsq_other[2]; 
   
   }
   
@@ -155,9 +187,9 @@ GKYL_CU_DH void gyrokinetic_cross_prim_moments_1x1v_ser_p2(struct gkyl_mat *A, s
   gkyl_mat_set(A,5,1,-(0.7857142857142857*m0r[1]*u_selfr[2])-0.7857142857142857*m0r[1]*u_otherr[2]-0.7857142857142857*u_selfr[1]*m0r[2]-0.7857142857142857*u_otherr[1]*m0r[2]-0.4472135954999579*m0r[0]*u_selfr[1]-0.4472135954999579*m0r[0]*u_otherr[1]+1.264911064067352*m1r[1]-0.4472135954999579*u_selfr[0]*m0r[1]-0.4472135954999579*u_otherr[0]*m0r[1]); 
   gkyl_mat_set(A,5,2,-(1.0714285714285714*m0r[2]*u_selfr[2])-0.31943828249996997*m0r[0]*u_selfr[2]-1.0714285714285714*m0r[2]*u_otherr[2]-0.31943828249996997*m0r[0]*u_otherr[2]+0.9035079029052515*m1r[2]-0.31943828249996997*u_selfr[0]*m0r[2]-0.31943828249996997*u_otherr[0]*m0r[2]-0.7857142857142857*m0r[1]*u_selfr[1]-0.7857142857142857*m0r[1]*u_otherr[1]-0.5*m0r[0]*u_selfr[0]-0.5*m0r[0]*u_otherr[0]+1.4142135623730951*m1r[0]); 
  
-  momRHS[0] += -(0.7071067811865475*((alphaE[2]*u_selfr[2]-1.0*alphaE[2]*u_otherr[2]+alphaE[1]*u_selfr[1]-1.0*alphaE[1]*u_otherr[1]+alphaE[0]*u_selfr[0]-1.0*alphaE[0]*u_otherr[0])*m_sumDms-2.8284271247461907*m1r[0])); 
-  momRHS[1] += -(0.1414213562373095*((4.47213595499958*alphaE[1]*u_selfr[2]-4.47213595499958*alphaE[1]*u_otherr[2]+(4.47213595499958*u_selfr[1]-4.47213595499958*u_otherr[1])*alphaE[2]+5.0*alphaE[0]*u_selfr[1]-5.0*alphaE[0]*u_otherr[1]+(5.0*u_selfr[0]-5.0*u_otherr[0])*alphaE[1])*m_sumDms-14.142135623730955*m1r[1])); 
-  momRHS[2] += -(0.020203050891044214*(((22.3606797749979*alphaE[2]+35.0*alphaE[0])*u_selfr[2]+(-(22.3606797749979*alphaE[2])-35.0*alphaE[0])*u_otherr[2]+(35.0*u_selfr[0]-35.0*u_otherr[0])*alphaE[2]+31.304951684997057*alphaE[1]*u_selfr[1]-31.304951684997057*alphaE[1]*u_otherr[1])*m_sumDms-98.99494936611667*m1r[2])); 
+  momRHS[0] += -(0.7071067811865475*((alphaEr[2]*u_selfr[2]-1.0*alphaEr[2]*u_otherr[2]+alphaEr[1]*u_selfr[1]-1.0*alphaEr[1]*u_otherr[1]+alphaEr[0]*u_selfr[0]-1.0*alphaEr[0]*u_otherr[0])*m_sumDms-2.8284271247461907*m1r[0])); 
+  momRHS[1] += -(0.1414213562373095*((4.47213595499958*alphaEr[1]*u_selfr[2]-4.47213595499958*alphaEr[1]*u_otherr[2]+(4.47213595499958*u_selfr[1]-4.47213595499958*u_otherr[1])*alphaEr[2]+5.0*alphaEr[0]*u_selfr[1]-5.0*alphaEr[0]*u_otherr[1]+(5.0*u_selfr[0]-5.0*u_otherr[0])*alphaEr[1])*m_sumDms-14.142135623730955*m1r[1])); 
+  momRHS[2] += -(0.020203050891044214*(((22.3606797749979*alphaEr[2]+35.0*alphaEr[0])*u_selfr[2]+(-(22.3606797749979*alphaEr[2])-35.0*alphaEr[0])*u_otherr[2]+(35.0*u_selfr[0]-35.0*u_otherr[0])*alphaEr[2]+31.304951684997057*alphaEr[1]*u_selfr[1]-31.304951684997057*alphaEr[1]*u_otherr[1])*m_sumDms-98.99494936611667*m1r[2])); 
  
   double ucMSelf[3] = {0.0}; 
   double ucMOther[3] = {0.0}; 
@@ -211,9 +243,9 @@ GKYL_CU_DH void gyrokinetic_cross_prim_moments_1x1v_ser_p2(struct gkyl_mat *A, s
  
   double m_diff = m_other-m_self;
   double enRHS[3] = {0.0}; 
-  enRHS[0] = (0.7071067811865475*alphaE[2]*vtsq_other[2]*m_other)/m_self+(0.7071067811865475*alphaE[1]*vtsq_other[1]*m_other)/m_self+(0.7071067811865475*alphaE[0]*vtsq_other[0]*m_other)/m_self+(0.3535533905932737*alphaE[2]*uSumSq[2]*m_diff)/m_self+(0.3535533905932737*alphaE[1]*uSumSq[1]*m_diff)/m_self+(0.3535533905932737*alphaE[0]*uSumSq[0]*m_diff)/m_self-0.7071067811865475*alphaE[2]*vtsq_self[2]-0.7071067811865475*alphaE[1]*vtsq_self[1]-0.7071067811865475*alphaE[0]*vtsq_self[0]-1.0*uM1Self[0]-1.0*uM1Other[0]+2.0*m2r[0]; 
-  enRHS[1] = (0.6324555320336759*alphaE[1]*vtsq_other[2]*m_other)/m_self+(0.6324555320336759*vtsq_other[1]*alphaE[2]*m_other)/m_self+(0.7071067811865475*alphaE[0]*vtsq_other[1]*m_other)/m_self+(0.7071067811865475*vtsq_other[0]*alphaE[1]*m_other)/m_self+(0.3162277660168379*alphaE[1]*uSumSq[2]*m_diff)/m_self+(0.3162277660168379*uSumSq[1]*alphaE[2]*m_diff)/m_self+(0.3535533905932737*alphaE[0]*uSumSq[1]*m_diff)/m_self+(0.3535533905932737*uSumSq[0]*alphaE[1]*m_diff)/m_self-0.6324555320336759*alphaE[1]*vtsq_self[2]-0.6324555320336759*vtsq_self[1]*alphaE[2]-0.7071067811865475*alphaE[0]*vtsq_self[1]-1.0*uM1Self[1]-1.0*uM1Other[1]+2.0*m2r[1]-0.7071067811865475*vtsq_self[0]*alphaE[1]; 
-  enRHS[2] = (0.45175395145262565*alphaE[2]*vtsq_other[2]*m_other)/m_self+(0.7071067811865475*alphaE[0]*vtsq_other[2]*m_other)/m_self+(0.7071067811865475*vtsq_other[0]*alphaE[2]*m_other)/m_self+(0.6324555320336759*alphaE[1]*vtsq_other[1]*m_other)/m_self+(0.22587697572631277*alphaE[2]*uSumSq[2]*m_diff)/m_self+(0.3535533905932737*alphaE[0]*uSumSq[2]*m_diff)/m_self+(0.3535533905932737*uSumSq[0]*alphaE[2]*m_diff)/m_self+(0.3162277660168379*alphaE[1]*uSumSq[1]*m_diff)/m_self-0.45175395145262565*alphaE[2]*vtsq_self[2]-0.7071067811865475*alphaE[0]*vtsq_self[2]-1.0*uM1Self[2]-1.0*uM1Other[2]+2.0*m2r[2]-0.7071067811865475*vtsq_self[0]*alphaE[2]-0.6324555320336759*alphaE[1]*vtsq_self[1]; 
+  enRHS[0] = (0.7071067811865475*alphaEr[2]*vtsq_otherr[2]*m_other)/m_self+(0.7071067811865475*alphaEr[1]*vtsq_otherr[1]*m_other)/m_self+(0.7071067811865475*alphaEr[0]*vtsq_otherr[0]*m_other)/m_self+(0.3535533905932737*alphaEr[2]*uSumSq[2]*m_diff)/m_self+(0.3535533905932737*alphaEr[1]*uSumSq[1]*m_diff)/m_self+(0.3535533905932737*alphaEr[0]*uSumSq[0]*m_diff)/m_self-0.7071067811865475*alphaEr[2]*vtsq_selfr[2]-0.7071067811865475*alphaEr[1]*vtsq_selfr[1]-0.7071067811865475*alphaEr[0]*vtsq_selfr[0]-1.0*uM1Self[0]-1.0*uM1Other[0]+2.0*m2r[0]; 
+  enRHS[1] = (0.6324555320336759*alphaEr[1]*vtsq_otherr[2]*m_other)/m_self+(0.6324555320336759*vtsq_otherr[1]*alphaEr[2]*m_other)/m_self+(0.7071067811865475*alphaEr[0]*vtsq_otherr[1]*m_other)/m_self+(0.7071067811865475*vtsq_otherr[0]*alphaEr[1]*m_other)/m_self+(0.3162277660168379*alphaEr[1]*uSumSq[2]*m_diff)/m_self+(0.3162277660168379*uSumSq[1]*alphaEr[2]*m_diff)/m_self+(0.3535533905932737*alphaEr[0]*uSumSq[1]*m_diff)/m_self+(0.3535533905932737*uSumSq[0]*alphaEr[1]*m_diff)/m_self-0.6324555320336759*alphaEr[1]*vtsq_selfr[2]-0.6324555320336759*vtsq_selfr[1]*alphaEr[2]-0.7071067811865475*alphaEr[0]*vtsq_selfr[1]-1.0*uM1Self[1]-1.0*uM1Other[1]+2.0*m2r[1]-0.7071067811865475*vtsq_selfr[0]*alphaEr[1]; 
+  enRHS[2] = (0.45175395145262565*alphaEr[2]*vtsq_otherr[2]*m_other)/m_self+(0.7071067811865475*alphaEr[0]*vtsq_otherr[2]*m_other)/m_self+(0.7071067811865475*vtsq_otherr[0]*alphaEr[2]*m_other)/m_self+(0.6324555320336759*alphaEr[1]*vtsq_otherr[1]*m_other)/m_self+(0.22587697572631277*alphaEr[2]*uSumSq[2]*m_diff)/m_self+(0.3535533905932737*alphaEr[0]*uSumSq[2]*m_diff)/m_self+(0.3535533905932737*uSumSq[0]*alphaEr[2]*m_diff)/m_self+(0.3162277660168379*alphaEr[1]*uSumSq[1]*m_diff)/m_self-0.45175395145262565*alphaEr[2]*vtsq_selfr[2]-0.7071067811865475*alphaEr[0]*vtsq_selfr[2]-1.0*uM1Self[2]-1.0*uM1Other[2]+2.0*m2r[2]-0.7071067811865475*vtsq_selfr[0]*alphaEr[2]-0.6324555320336759*alphaEr[1]*vtsq_selfr[1]; 
  
   gkyl_mat_set(rhs,0,0,momRHS[0]); 
   gkyl_mat_set(rhs,1,0,momRHS[1]); 
