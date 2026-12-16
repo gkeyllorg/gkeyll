@@ -276,11 +276,14 @@ def saveObservations(String root, String role = '', boolean reuse = false) {
     if (!root) return
     withEnv(["CI_OBS_ROOT=${root}", "CI_OBS_ROLE=${role}", "CI_OBS_REUSE=${reuse ? '--reuse' : ''}"]) {
         sh '''#!/bin/bash
-            args=()
-            if [[ -n "$CI_OBS_ROLE" ]]; then
-                args=(--output "ci-$CI_OBS_ROLE-observations.json" --logs-dir "ci-observation-logs/$CI_OBS_ROLE")
+            args=(observations --root "$CI_OBS_ROOT")
+            if [[ -n "${CI_OBS_ROLE:-}" ]]; then
+                args+=(--output "ci-$CI_OBS_ROLE-observations.json" --logs-dir "ci-observation-logs/$CI_OBS_ROLE")
             fi
-            python3 -I "$CI_OBSERVATION_REPORTER" observations --root "$CI_OBS_ROOT" $CI_OBS_REUSE "${args[@]}" || echo 'WARNING: saved observations unavailable'
+            if [[ -n "${CI_OBS_REUSE:-}" ]]; then
+                args+=("$CI_OBS_REUSE")
+            fi
+            python3 -I "$CI_OBSERVATION_REPORTER" "${args[@]}" || echo 'WARNING: saved observations unavailable'
         '''
     }
 }
