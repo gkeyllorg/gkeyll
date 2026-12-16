@@ -1048,6 +1048,149 @@ nccl_n2_per_sync_2d_dev()
   nccl_n2_per_sync_2d_tests(cuts_12, 2, per_dirs_01);
 }
 
+// Check that a communicator that syncs corners fills every ghost cell that is the image of
+// a cell of the domain, corners included. Each cell stores its own index, so a ghost cell
+// must end up with the index of the cell it is an image of. All combinations of periodic
+// directions are tested, with the sync and the periodic sync called in either order (apps
+// use both orders).
+void
+nccl_sync_corner_test(int nrank, int ndim, const int *cuts)
+{
+  int m_sz;
+  MPI_Comm_size(MPI_COMM_WORLD, &m_sz);
+  if (m_sz != nrank) {
+    return;
+  }
+
+  // Different number of cells in each direction, to catch directions being mixed up.
+  int lower[GKYL_MAX_DIM], upper[GKYL_MAX_DIM], nghost[GKYL_MAX_DIM];
+  for (int d = 0; d < ndim; ++d) {
+    lower[d] = 1;
+    upper[d] = 6 + 2 * d;
+    nghost[d] = 1;
+  }
+  struct gkyl_range range;
+  gkyl_range_init(&range, ndim, lower, upper);
+
+  struct gkyl_rect_decomp *decomp = gkyl_rect_decomp_new_from_cuts(ndim, cuts, &range);
+
+  struct gkyl_comm *comm = gkyl_nccl_comm_new(&(struct gkyl_nccl_comm_inp){
+    .mpi_comm = MPI_COMM_WORLD,
+    .decomp = decomp,
+    .sync_corners = true,
+  });
+
+  int rank;
+  gkyl_comm_get_rank(comm, &rank);
+
+  struct gkyl_range local, local_ext;
+  gkyl_create_ranges(&decomp->ranges[rank], nghost, &local_ext, &local);
+
+  struct gkyl_array *arr = gkyl_array_cu_dev_new(GKYL_DOUBLE, ndim, local_ext.volume);
+  struct gkyl_array *arr_ho = gkyl_array_new(GKYL_DOUBLE, ndim, local_ext.volume);
+
+  for (int per_mask = 0; per_mask < (1 << ndim); ++per_mask) {
+    int num_per_dirs = 0, per_dirs[GKYL_MAX_DIM];
+    for (int d = 0; d < ndim; ++d) {
+      if (per_mask & (1 << d)) {
+        per_dirs[num_per_dirs++] = d;
+      }
+    }
+
+    for (int per_sync_first = 0; per_sync_first < 2; ++per_sync_first) {
+      gkyl_array_clear(arr_ho, 200005);
+
+      struct gkyl_range_iter iter;
+      gkyl_range_iter_init(&iter, &local);
+      while (gkyl_range_iter_next(&iter)) {
+        double *f = gkyl_array_fetch(arr_ho, gkyl_range_idx(&local, iter.idx));
+        for (int d = 0; d < ndim; ++d) {
+          f[d] = iter.idx[d];
+        }
+      }
+      gkyl_array_copy(arr, arr_ho);
+
+      if (per_sync_first) {
+        gkyl_comm_array_per_sync(comm, &local, &local_ext, num_per_dirs, per_dirs, arr);
+        gkyl_comm_array_sync(comm, &local, &local_ext, arr);
+      } else {
+        gkyl_comm_array_sync(comm, &local, &local_ext, arr);
+        gkyl_comm_array_per_sync(comm, &local, &local_ext, num_per_dirs, per_dirs, arr);
+      }
+
+      gkyl_array_copy(arr_ho, arr);
+
+      gkyl_range_iter_init(&iter, &local_ext);
+      while (gkyl_range_iter_next(&iter)) {
+        // Index of the cell this one is an image of, if it is the image of any.
+        int idx[GKYL_MAX_DIM];
+        bool is_image = true;
+        for (int d = 0; d < ndim; ++d) {
+          idx[d] = iter.idx[d];
+          if (idx[d] < range.lower[d] || idx[d] > range.upper[d]) {
+            if (per_mask & (1 << d)) {
+              int ncell = gkyl_range_shape(&range, d);
+              idx[d] += idx[d] < range.lower[d] ? ncell : -ncell;
+            } else {
+              is_image = false;
+            }
+          }
+        }
+
+        if (is_image) {
+          const double *f = gkyl_array_cfetch(arr_ho, gkyl_range_idx(&local_ext, iter.idx));
+          for (int d = 0; d < ndim; ++d) {
+            TEST_CHECK(idx[d] == f[d]);
+            TEST_MSG(
+              "rank:%d | periodic dirs mask:%d | per_sync first:%d | At idx=(%d,%d,%d) comp %d | "
+              "Expected: %d | Produced: %.13e",
+              rank, per_mask, per_sync_first, iter.idx[0], iter.idx[1], ndim > 2 ? iter.idx[2] : 0,
+              d, idx[d], f[d]
+            );
+          }
+        }
+      }
+    }
+  }
+
+  gkyl_array_release(arr);
+  gkyl_array_release(arr_ho);
+  gkyl_comm_release(comm);
+  gkyl_rect_decomp_release(decomp);
+}
+
+void
+nccl_n1_sync_corner_dev()
+{
+  nccl_sync_corner_test(1, 2, (int[]){1, 1});
+  nccl_sync_corner_test(1, 3, (int[]){1, 1, 1});
+}
+
+void
+nccl_n2_sync_corner_dev()
+{
+  nccl_sync_corner_test(2, 2, (int[]){2, 1});
+  nccl_sync_corner_test(2, 2, (int[]){1, 2});
+  nccl_sync_corner_test(2, 3, (int[]){2, 1, 1});
+  nccl_sync_corner_test(2, 3, (int[]){1, 2, 1});
+  nccl_sync_corner_test(2, 3, (int[]){1, 1, 2});
+}
+
+void
+nccl_n4_sync_corner_dev()
+{
+  nccl_sync_corner_test(4, 2, (int[]){2, 2});
+  nccl_sync_corner_test(4, 2, (int[]){4, 1});
+  nccl_sync_corner_test(4, 3, (int[]){2, 1, 2});
+  nccl_sync_corner_test(4, 3, (int[]){1, 2, 2});
+}
+
+void
+nccl_n8_sync_corner_dev()
+{
+  nccl_sync_corner_test(8, 3, (int[]){2, 2, 2});
+}
+
 void
 nccl_n4_multicomm_2d_dev()
 {
@@ -1578,6 +1721,10 @@ TEST_LIST = {
   {"nccl_n4_sync_1x1v_dev", nccl_n4_sync_1x1v_dev},
   {"nccl_n1_per_sync_2d_dev", nccl_n1_per_sync_2d_dev},
   {"nccl_n2_per_sync_2d_dev", nccl_n2_per_sync_2d_dev},
+  {"nccl_n1_sync_corner_dev", nccl_n1_sync_corner_dev},
+  {"nccl_n2_sync_corner_dev", nccl_n2_sync_corner_dev},
+  {"nccl_n4_sync_corner_dev", nccl_n4_sync_corner_dev},
+  {"nccl_n8_sync_corner_dev", nccl_n8_sync_corner_dev},
   {"nccl_n4_multicomm_2d_dev", nccl_n4_multicomm_2d_dev},
   {"nccl_n4_create_comm_from_ranks_1_dev", nccl_n4_create_comm_from_ranks_1_dev},
   {"nccl_n4_create_comm_from_ranks_2_dev", nccl_n4_create_comm_from_ranks_2_dev},
