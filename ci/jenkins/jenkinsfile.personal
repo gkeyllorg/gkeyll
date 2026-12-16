@@ -256,10 +256,10 @@ def publishReport(String statusCredentialsId, String context, String platform, S
     withEnv(["CI_REPORT_GITHUB_FLAG=${statusCredentialsId ? '--github-reporting' : ''}",
              "CI_REPORT_CONTEXT=${context}", "CI_REPORT_PLATFORM=${platform}", "CI_REPORT_RESULT=${state}",
              "CI_REPORT_PR=${candidatePr ?: ''}", "CI_REPORT_COMMIT=${commit}", "CI_CHECK_CONCLUSION=${env.CI_CHECK_TIMEOUT == 'true' ? 'timed_out' : ((env.CI_CHECK_INTERRUPTED == 'true' || currentBuild.currentResult == 'ABORTED') ? 'cancelled' : (state == 'success' ? 'success' : 'failure'))}"]) {
-        sh "python3 -I ${script} build --platform \"\$CI_REPORT_PLATFORM\" --context \"\$CI_REPORT_CONTEXT\" --result \"\$CI_REPORT_RESULT\" --pr \"\$CI_REPORT_PR\" --output ci-report.md \$CI_REPORT_GITHUB_FLAG"
+        sh "python3 -I ${script} build --platform \"\$CI_REPORT_PLATFORM\" --context \"\$CI_REPORT_CONTEXT\" --result \"\$CI_REPORT_RESULT\" --pr \"\${CI_REPORT_PR:-}\" --output ci-report.md \${CI_REPORT_GITHUB_FLAG:-}"
         if (statusCredentialsId && commit) {
             withCredentials([usernamePassword(credentialsId: statusCredentialsId, usernameVariable: 'GITHUB_USERNAME', passwordVariable: 'GITHUB_TOKEN')]) {
-                sh "python3 -I ${script} publish --report ci-report.md --commit \"\$CI_REPORT_COMMIT\" --context \"\$CI_REPORT_CONTEXT\" --pr \"\$CI_REPORT_PR\" --platform \"\$CI_REPORT_PLATFORM\" --result \"\$CI_CHECK_CONCLUSION\""
+                sh "python3 -I ${script} publish --report ci-report.md --commit \"\$CI_REPORT_COMMIT\" --context \"\$CI_REPORT_CONTEXT\" --pr \"\${CI_REPORT_PR:-}\" --platform \"\$CI_REPORT_PLATFORM\" --result \"\$CI_CHECK_CONCLUSION\""
             }
         }
     }

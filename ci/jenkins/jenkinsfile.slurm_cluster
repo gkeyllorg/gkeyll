@@ -333,7 +333,7 @@ def buildGitHubReport(String state, String candidatePr) {
         sh '''#!/bin/bash -l
             set -euo pipefail
             . "$(dirname "$CI_CACHE_MANAGER")/module_load.sh" >&2
-            python3 -I "$CI_REPORT_SCRIPT" build --platform "$CI_REPORT_PLATFORM" --context "$CI_REPORT_CONTEXT" --result "$CI_REPORT_RESULT" --pr "${CI_REPORT_PR:-}" --output ci-report.md $CI_REPORT_GITHUB_FLAG
+            python3 -I "$CI_REPORT_SCRIPT" build --platform "$CI_REPORT_PLATFORM" --context "$CI_REPORT_CONTEXT" --result "$CI_REPORT_RESULT" --pr "${CI_REPORT_PR:-}" --output ci-report.md ${CI_REPORT_GITHUB_FLAG:-}
         '''
     }
 }
