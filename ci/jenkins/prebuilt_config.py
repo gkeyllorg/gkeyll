@@ -79,6 +79,93 @@ def remap(path, mappings):
     return path
 
 
+MACHO_MAGIC = {bytes.fromhex(value) for value in (
+    'feedface', 'cefaedfe', 'feedfacf', 'cffaedfe',
+    'cafebabe', 'bebafeca', 'cafebabf', 'bfbafeca')}
+
+
+def macho_files(root):
+    """Yield copied Mach-O images, excluding static archives and source files."""
+    for path in root.rglob('*'):
+        if path.is_file() and not path.is_symlink():
+            with path.open('rb') as stream:
+                if stream.read(4) in MACHO_MAGIC:
+                    yield path
+
+
+def macho_load_commands(path):
+    libraries = subprocess.run(['otool', '-L', str(path)], check=True,
+                               capture_output=True, text=True).stdout
+    references = list(dict.fromkeys(
+        line.strip().split(' (', 1)[0] for line in libraries.splitlines()[1:]
+        if ' (compatibility version ' in line))
+    identity = subprocess.run(['otool', '-D', str(path)], capture_output=True,
+                              text=True)
+    header = re.compile(r'^' + re.escape(str(path)) + r'(?: \(architecture [^)]+\))?:$')
+    ids = [line.strip() for line in identity.stdout.splitlines()[1:]
+           if line.strip() and not header.fullmatch(line.strip())]
+    if len(set(ids)) > 1:
+        raise ValueError(f'Universal Mach-O library has differing install names: {path}: {ids}')
+    library_id = ids[0] if identity.returncode == 0 and ids else ''
+    commands = subprocess.run(['otool', '-l', str(path)], check=True,
+                              capture_output=True, text=True).stdout
+    rpaths = list(dict.fromkeys(re.findall(
+        r'(?m)^\s*cmd LC_RPATH\s*\n\s*cmdsize \d+\s*\n\s*path (.*?) \(offset \d+\)', commands)))
+    return references, library_id, rpaths
+
+
+def relocate_macho(stage, destination, mappings):
+    """Give copied macOS libraries load commands independent of their build tree."""
+    if sys.platform != 'darwin':
+        return
+    for image in macho_files(stage):
+        references, library_id, rpaths = macho_load_commands(image)
+        final_image = destination / image.relative_to(stage)
+        changes = []
+        if library_id and remap(library_id, mappings) != library_id:
+            changes.extend(('-id', '@rpath/' + Path(library_id).name))
+        for reference in references:
+            if reference == library_id:
+                continue
+            target = remap(reference, mappings)
+            if target != reference:
+                target_path = Path(target)
+                if not (stage / target_path.relative_to(destination)).is_file():
+                    raise ValueError(f'Missing copied Mach-O dependency: {reference} ({image})')
+                relative = os.path.relpath(target_path, final_image.parent)
+                changes.extend(('-change', reference, '@loader_path/' + relative))
+        for rpath in rpaths:
+            target = remap(rpath, mappings)
+            if target != rpath:
+                relative = os.path.relpath(target, final_image.parent)
+                changes.extend(('-rpath', rpath, '@loader_path/' + relative))
+        if changes:
+            subprocess.run(['install_name_tool', *changes, str(image)], check=True)
+        references, library_id, rpaths = macho_load_commands(image)
+        if any(remap(path, mappings) != path for path in (*references, library_id, *rpaths)):
+            raise ValueError(f'Mach-O image still references its source tree: {image}')
+
+
+def macho_runtime_valid(root):
+    """Reject a cache whose copied images require removed install paths."""
+    if sys.platform != 'darwin':
+        return True
+    manifest = json.loads((root / 'manifest.json').read_text())
+    mappings = manifest['mappings']
+    for image in macho_files(root):
+        references, library_id, rpaths = macho_load_commands(image)
+        for path in (*references, library_id, *rpaths):
+            if remap(path, mappings) != path:
+                return False
+            # Shared-cache dylibs need not appear as ordinary files. /usr/local
+            # is not part of that cache and must still be checked.
+            shared_cache = any(path == directory or path.startswith(directory + '/')
+                               for directory in ('/usr/lib', '/System/Library'))
+            if path.startswith('/') and not shared_cache and not Path(path).exists():
+                return False
+    return True
+
+
 def prepare_dependencies(source, destination, mpiexec):
     source_text = source.read_text()
     path_names = set(re.findall(r'(?m)^([A-Z][A-Z0-9_]*(?:_INC_DIR|_LIB_DIR))\s*[:?+]?=', source_text))
@@ -179,6 +266,7 @@ def prepare_dependencies(source, destination, mpiexec):
             relative = Path('data/adas')
             shutil.copytree(adas_source, stage / relative, symlinks=False)
             adas_dir = str(destination / relative)
+        relocate_macho(stage, destination, mappings)
         paths = {name: remap(value.rstrip('/'), mappings) for name, value in paths.items()}
         libdirs = list(dict.fromkeys(value for name, value in paths.items() if 'LIB_DIR' in name))
         mpi_home = ''

@@ -120,7 +120,11 @@ the baseline cache also records the dependency key. Candidate changes to a build
 script cause a private build until that revision becomes the reviewed baseline.
 Candidate and baseline check the dependency key independently. On a miss, each
 builds under its own `gkylsoft`; a completed baseline build can publish a
-relocated snapshot for later runs.
+relocated snapshot for later runs. On macOS, publication rewrites copied library
+references so the snapshot remains usable after an older baseline is removed;
+reuse rejects a snapshot with missing absolute non-system library references.
+This change invalidates earlier macOS dependency snapshots once; Linux cache
+keys remain unchanged.
 These integrity checks detect changed files; they do not provide isolation from
 code deliberately run under the same OS account as the shared cache.
 

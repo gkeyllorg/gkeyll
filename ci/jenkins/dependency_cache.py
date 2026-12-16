@@ -10,7 +10,7 @@ import shutil
 import subprocess
 import sys
 
-from prebuilt_config import GROUPS, evaluate_config, replace_file, write_config
+from prebuilt_config import GROUPS, evaluate_config, macho_runtime_valid, replace_file, write_config
 
 
 BUILD_FILES = ('install-deps/mkdeps.sh', 'install-deps/build-cudss.sh',
@@ -21,8 +21,13 @@ BUILD_FILES = ('install-deps/mkdeps.sh', 'install-deps/build-cudss.sh',
                'configure', 'Makefile')
 
 
+def cache_version():
+    # Mach-O relocation changes only macOS snapshots; retain Linux cache keys.
+    return 4 if sys.platform == 'darwin' else 3
+
+
 def fingerprint(source, scripts, platform, trusted_scripts=(), trusted_root=None):
-    h = hashlib.sha256(b'dependency-cache-v3\0' + platform.encode())
+    h = hashlib.sha256(f'dependency-cache-v{cache_version()}\0'.encode() + platform.encode())
     for name in (*BUILD_FILES, *scripts):
         path = source / name
         h.update(name.encode() + b'\0' + path.read_bytes())
@@ -60,11 +65,12 @@ def valid(entry, key):
         data = json.loads((entry / 'manifest.json').read_text())
         config = entry / 'config.mak'
         targets = entry / 'alltargets.mak'
-        if (data != {'version': 3, 'key': key,
+        if (data != {'version': cache_version(), 'key': key,
                      'config_sha256': hashlib.sha256(config.read_bytes()).hexdigest(),
                      'alltargets_sha256': hashlib.sha256(targets.read_bytes()).hexdigest(),
                      'installed_files': installed_files(entry)}
-                or not (entry / 'gkylsoft').is_dir()):
+                or not (entry / 'gkylsoft').is_dir()
+                or not macho_runtime_valid(entry / 'dependencies')):
             return False
         values = evaluate_config(config)
         if Path(values['PREFIX']) != entry / 'gkylsoft':
@@ -120,7 +126,7 @@ def main():
                              entry / 'dependencies', entry / 'config.mak')
                 shutil.copyfile(source / 'alltargets.mak', entry / 'alltargets.mak')
                 (entry / 'manifest.json').write_text(json.dumps({
-                    'version': 3, 'key': key,
+                    'version': cache_version(), 'key': key,
                     'config_sha256': hashlib.sha256((entry / 'config.mak').read_bytes()).hexdigest(),
                     'alltargets_sha256': hashlib.sha256((entry / 'alltargets.mak').read_bytes()).hexdigest(),
                     'installed_files': installed_files(entry)}))
