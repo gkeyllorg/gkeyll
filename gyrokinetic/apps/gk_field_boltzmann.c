@@ -216,17 +216,15 @@ gk_field_accumulate_rho_c_boltzmann(
   }
 }
 
-static void
-gk_field_rhs_boltzmann(
+void
+gk_field_boltzmann_calc_reference(
   gkyl_gyrokinetic_app *app, struct gk_field *field, double tcurr, const struct gkyl_array *fin[]
 )
 {
   struct gk_field_boltzmann *boltz = field->boltzmann;
   if (!boltz->num_ions) {
-    gkyl_array_clear(field->phi_smooth, 0.0);
     return;
   }
-
   int par_dir = app->cdim - 1;
   for (int edge = 0; edge < 2; ++edge) {
     if (boltz->is_boundary_rank[edge]) {
@@ -259,6 +257,20 @@ gk_field_rhs_boltzmann(
 
   // Determine the normalization using the selected closure.
   boltz->reference_func(boltz, &app->local_lower_ghost[par_dir]);
+}
+
+static void
+gk_field_rhs_boltzmann(
+  gkyl_gyrokinetic_app *app, struct gk_field *field, double tcurr, const struct gkyl_array *fin[]
+)
+{
+  struct gk_field_boltzmann *boltz = field->boltzmann;
+  if (!boltz->num_ions) {
+    gkyl_array_clear(field->phi_smooth, 0.0);
+    return;
+  }
+
+  gk_field_boltzmann_calc_reference(app, field, tcurr, fin);
 
   // Recover the potential from the local density, then enforce parallel continuity.
   boltz->phi_func(boltz, app, field);
