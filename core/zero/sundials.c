@@ -459,20 +459,20 @@ snvec_l1_norm(N_Vector x)
 /**
  * Compute the WRMS norm of a Nvector x (typically the error in the solution
  * vector) given the weight w. The norm is
- *   out = sqrt( (1/N) * sum_i^N w_i |x_i|_C^2 ),
+ *   out = sqrt( (1/N_c) * sum_{i=1}^{N_c} w_i^2 |x_i|_C^2 ),
  * where
- *   |x_i|_C^2 = (1/N_b) * sum_{k=1}^{N_b} x_i^{(k)},
- *   N = number of cells,
+ *   |x_i|_C^2 = (1/N_b) * sum_{k=1}^{N_b} ( x_i^{(k)} )^2,
+ *   N_c = global number of cells,
  *   N_b = number of basis functions per cell,
  *   x_i^{(k)} = k-th coefficient in the i-th cell.
  * The weight w is computed externally, e.g.
  *   w_i = 1/[eps_rel*|y_i|_C+eps_abs]
  * where eps_rel and eps_abs are the relative and absolute tolerance,
- * respectively, and y is the solution vector at some stage.
+ * respectively, and y is the solution vector at the beginning of the step.
  *
- * @param c Scalar value.
- * @param x Nvector to multiply by c.
- * @param z Output Nvector.
+ * @param nvx Nvector to take the norm of.
+ * @param nvwgt Nvector with the error weights.
+ * @return WRMS norm of nvx, or 0 if nvx is excluded from the error norm.
  */
 static sunrealtype
 snvec_wrms_norm(N_Vector nvx, N_Vector nvwgt)
@@ -1783,6 +1783,41 @@ gkyl_sundials_nvec_release(struct gkyl_sundials_nvec *gsnv)
   gkyl_free(gsnv);
 }
 
+/**
+ * Compute the WRMS norm of a ManyVector made of Gkeyll Nvectors,
+ *   out = sqrt( (1/N_c) * sum_{i=1}^{N_c} w_i^2 |x_i|_C^2 ),
+ * where the sum is over the cells of all the subvectors that take part in the
+ * error norm, and N_c is the global number of those cells (see
+ * snvec_wrms_norm for w_i and |x_i|_C). Subvectors flagged no_error_norm are
+ * left out of both the sum and N_c. The combination is done in doubles with
+ * global cell counts, so the result is the same on every rank.
+ *
+ * This replaces the ManyVector's own N_VWrmsNorm, which weights each subvector
+ * by its local length (N_VGetLength, in a sunindextype) and counts the length
+ * of the subvectors excluded from the norm.
+ *
+ * @param x ManyVector to take the norm of.
+ * @param w ManyVector with the error weights.
+ * @return WRMS norm of x.
+ */
+static sunrealtype
+smanynvec_wrms_norm(N_Vector x, N_Vector w)
+{
+  double sum = 0.0, num_cells = 0.0;
+  sunindextype num_subvec = N_VGetNumSubvectors_ManyVector(x);
+  for (sunindextype i=0; i<num_subvec; ++i) {
+    N_Vector xs = N_VGetSubvector_ManyVector(x, i);
+    if (NV_CONTENT_GKZ(xs)->no_error_norm)
+      continue;
+
+    double cells = NV_CONTENT_GKZ(xs)->global_volume;
+    double nrm = snvec_wrms_norm(xs, N_VGetSubvector_ManyVector(w, i));
+    sum += cells*nrm*nrm;
+    num_cells += cells;
+  }
+  return num_cells > 0.0 ? SUNRsqrt(sum/num_cells) : 0.0;
+}
+
 struct gkyl_sundials_nvec*
 gkyl_sundials_many_nvec_new(struct gkyl_sundials *gksun, int num_nvector,
   struct gkyl_sundials_nvec *gsnv_arr[])
@@ -1801,6 +1836,10 @@ gkyl_sundials_many_nvec_new(struct gkyl_sundials *gksun, int num_nvector,
     fprintf(stderr, "Error: Creating new many nvector.\n");
     assert(false);
   }
+
+  // Gkeyll's WRMS norm for the ManyVector, 
+  // overriding the default non-many-vector WRMS norm attached to the ops table above.
+  nvout->ops->nvwrmsnorm = smanynvec_wrms_norm;
 
   gsmanynv->nvec = nvout;
 

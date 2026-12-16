@@ -242,9 +242,9 @@ void test_array_reduce_weighted_rms_range_ho()
   gkyl_array_reduce_weighted_range(asum, arr, brr, GKYL_RMS, &range);
 
   double rms = sqrt((0.5*0.5 + 1.5*1.5 + 2.5*2.5)/ncomp);
-  TEST_CHECK( gkyl_compare(asum[0], 0.05*rms*range.volume, 1e-12) );
-  TEST_CHECK( gkyl_compare(asum[1], 0.15*rms*range.volume, 1e-12) );
-  TEST_CHECK( gkyl_compare(asum[2], 0.25*rms*range.volume, 1e-12) );
+  TEST_CHECK( gkyl_compare(asum[0], 0.05*0.05*rms*rms*range.volume, 1e-12) );
+  TEST_CHECK( gkyl_compare(asum[1], 0.15*0.15*rms*rms*range.volume, 1e-12) );
+  TEST_CHECK( gkyl_compare(asum[2], 0.25*0.25*rms*rms*range.volume, 1e-12) );
 
   gkyl_array_release(arr);
   gkyl_array_release(brr);
@@ -702,9 +702,9 @@ void test_array_reduce_weighted_rms_range_dev()
   gkyl_cu_memcpy(asum_ho, asum, ncomp*sizeof(double), GKYL_CU_MEMCPY_D2H);
 
   double rms = sqrt((0.5*0.5 + 1.5*1.5 + 2.5*2.5)/ncomp);
-  TEST_CHECK( gkyl_compare(asum_ho[0], 0.05*rms*range.volume, 1e-12) );
-  TEST_CHECK( gkyl_compare(asum_ho[1], 0.15*rms*range.volume, 1e-12) );
-  TEST_CHECK( gkyl_compare(asum_ho[2], 0.25*rms*range.volume, 1e-12) );
+  TEST_CHECK( gkyl_compare(asum_ho[0], 0.05*0.05*rms*rms*range.volume, 1e-12) );
+  TEST_CHECK( gkyl_compare(asum_ho[1], 0.15*0.15*rms*rms*range.volume, 1e-12) );
+  TEST_CHECK( gkyl_compare(asum_ho[2], 0.25*0.25*rms*rms*range.volume, 1e-12) );
 
   gkyl_array_release(arr);
   gkyl_array_release(arr_ho);

@@ -1033,7 +1033,7 @@ arrayRMS_weighted_blockRedAtomic_cub(const struct gkyl_array* inp, const struct 
   for (size_t k = 0; k < nComp; ++k) {
     double f = 0;
     if (linc < nCells) {
-      f = wgt_d[linc*nComp+k]*rms;
+      f = wgt_d[linc*nComp+k]*wgt_d[linc*nComp+k]*rms*rms;
     }
     double bResult = 0;
     bResult = BlockReduceT(temp).Reduce(f,
@@ -1081,7 +1081,7 @@ arrayRMS_weighted_range_blockRedAtomic_cub(const struct gkyl_array* inp, const s
 
   for (size_t k = 0; k < nComp; ++k) {
     double f = 0;
-    if (linc < nCells) f = wptr[k]*rms;
+    if (linc < nCells) f = wptr[k]*wptr[k]*rms*rms;
     double bResult = 0;
     bResult = BlockReduceT(temp).Reduce(f, 
 #if CUDART_VERSION > 12090

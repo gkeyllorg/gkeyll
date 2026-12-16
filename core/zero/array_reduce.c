@@ -303,7 +303,7 @@ gkyl_array_reduce_weighted(double *out, const struct gkyl_array *arr,
 
 	rms = sqrt(rms/nc);
         for (long k=0; k<nc; ++k)
-          out[k] += wgt_c[k]*rms;
+          out[k] += wgt_c[k]*wgt_c[k]*rms*rms;
       }
       break;
     case GKYL_ABS:
@@ -428,7 +428,7 @@ gkyl_array_reduce_weighted_range(double *res, const struct gkyl_array *arr,
 
 	rms = sqrt(rms/n);
         for (long i=0; i<n; ++i)
-          res[i] += wgt_c[i]*rms*rms;
+          res[i] += wgt_c[i]*wgt_c[i]*rms*rms;
       }
       break;
     case GKYL_ABS:
