@@ -77,6 +77,28 @@ vm_field_bc_is_open(enum gkyl_field_bc_type bc)
   return bc == GKYL_FIELD_OPEN || bc == GKYL_FIELD_OPEN_RELAX;
 }
 
+// The conducting and symmetry walls of the GR field mirror the components of D and B normal and
+// tangent to the wall, the boundary condition of a wall at rest in the coordinates where the shift
+// and the other directions are tangent to the wall (vm_geom_wall_mixing).
+static void
+vm_field_check_gr_walls(const struct gkyl_vlasov_app *app, const struct vm_field *f)
+{
+  struct gkyl_vlasov_chart_geom_ctx geom_ctx = {.chart_ctx = app->vm_geom->chart_ctx, .vdim = 3};
+  for (int d = 0; d < app->cdim; ++d) {
+    enum gkyl_field_bc_type bc[2] = {f->lower_bc[d], f->upper_bc[d]};
+    for (int e = 0; e < 2; ++e) {
+      bool is_wall = bc[e] == GKYL_FIELD_PEC_WALL || bc[e] == GKYL_FIELD_SYM_WALL;
+      if (is_wall && vm_geom_wall_mixing(app, &geom_ctx, d, e) > 1.0e-8) {
+        gkyl_exit("vm_field: GKYL_FIELD_PEC_WALL and GKYL_FIELD_SYM_WALL of the GR field are those "
+                  "of a wall at rest in the coordinates only where the shift and the other "
+                  "directions are tangent to the wall (deferred, not fundamental: outside a "
+                  "horizon the wall moves in the frame of the normal observers, and its flux "
+                  "carries that velocity).");
+      }
+    }
+  }
+}
+
 // initialize field object
 // The Maxwell field on the grid mapped by mapc2p: the standard field (E_B) without species or with
 // fluid species, with perfect electrical conductor or symmetry walls or absorbing edges on the
@@ -658,6 +680,9 @@ vm_field_new(struct gkyl_vm *vm, struct gkyl_vlasov_app *app)
       f->lower_bc[dir] = bc[0];
       f->upper_bc[dir] = bc[1];
     }
+  }
+  if (is_gr) {
+    vm_field_check_gr_walls(app, f);
   }
 
   f->use_ghost_current = false;

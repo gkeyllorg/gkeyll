@@ -736,6 +736,24 @@ void vm_geom_check_chart_axis_edge(
 );
 
 /**
+ * How far the normal of an edge of the grid is from being orthogonal to the shift and to the
+ * other directions, at the centers of the faces of the edge this rank holds: the largest
+ * gkyl_vlasov_chart_geom_wall_mixing.
+ *
+ * @param app Vlasov app.
+ * @param geom_ctx Chart, spacetime, mapping and number of directions of the state (3 for the
+ *   field, vdim for a kinetic species).
+ * @param dir Direction of the edge.
+ * @param edge Edge: 0 lower, 1 upper.
+ * @return Largest measure (0: the shift and the other directions are tangent to the edge, or
+ *   this rank does not hold the edge).
+ */
+double vm_geom_wall_mixing(
+  const struct gkyl_vlasov_app *app, const struct gkyl_vlasov_chart_geom_ctx *geom_ctx, int dir,
+  int edge
+);
+
+/**
  * Delete resources used in geom.
  *
  * @param app Vlasov app object

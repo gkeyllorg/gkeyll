@@ -556,6 +556,62 @@ test_wall_flux(void)
   }
 }
 
+// The image of a state in a wall. The image of the image is the state, a gas at rest with the wall is
+// its own image, and the flux of the solver between a state and its image, through the face in
+// which the wall moves at shift/lenr, is that of the wall: no mass and no tangential momentum.
+// HLLC and HLL only: the Lax flux depends on the frame it is taken in. Their outer speeds are widened
+// by 1e-8 of the largest speed, in either frame, which bounds the agreement of the fluxes.
+void
+test_wall_image(void)
+{
+  srand(29);
+  struct gkyl_gr_metric_point flat_mp = {
+    .lapse = 1.0,
+    .metric = {{1.0, 0.0, 0.0}, {0.0, 1.0, 0.0}, {0.0, 0.0, 1.0}},
+  };
+  struct gkyl_wv_eqn *gr = new_gr(WV_GR_EULER_RP_HLLC);
+  const struct sr_euler_eos *eos = &container_of(gr, struct wv_gr_euler, sr.eqn)->sr.eos;
+  const enum gkyl_wv_gr_euler_rp rps[2] = {WV_GR_EULER_RP_HLLC, WV_GR_EULER_RP_HLL};
+  double worst_twice = 0.0, worst_rest = 0.0, worst_flux = 0.0;
+  for (int n = 0; n < 400; ++n) {
+    double rho, pr, vel[3], q[5], q_image[5], q_twice[5];
+    rand_prim(&flat_mp, &rho, &pr, vel);
+    int edge = n % 2 ? 1 : -1;
+    double lenr = rand_in(0.1, 2.0), v = rand_in(-0.8, 0.8), shift = v * lenr;
+    gkyl_wv_gr_euler_cons_vars(gr, &flat_mp, rho, pr, vel, q);
+    gr_euler_wall_image(eos, lenr, shift, q, q_image);
+    gr_euler_wall_image(eos, lenr, shift, q_image, q_twice);
+    double scale = q_image[0] + q_image[4] + pr;
+    for (int i = 0; i < 5; ++i) {
+      worst_twice = fmax(worst_twice, fabs(q_twice[i] - q[i]) / scale);
+    }
+
+    const double *ql = edge < 0 ? q_image : q, *qr = edge < 0 ? q : q_image;
+    for (int r = 0; r < 2; ++r) {
+      double flux[5], flux_wall[5];
+      gr_euler_numerical_flux(rps[r], eos, ql, qr, lenr, shift, flux);
+      gr_euler_wall_numerical_flux(rps[r], eos, lenr, shift, edge, q, flux_wall);
+      for (int i = 0; i < 5; ++i) {
+        worst_flux = fmax(worst_flux, fabs(flux[i] - flux_wall[i]) / (lenr * scale));
+      }
+    }
+
+    double vel_wall[3] = {v, 0.5 * vel[1] * sqrt(1.0 - v * v), 0.5 * vel[2] * sqrt(1.0 - v * v)};
+    gkyl_wv_gr_euler_cons_vars(gr, &flat_mp, rho, pr, vel_wall, q);
+    gr_euler_wall_image(eos, lenr, shift, q, q_image);
+    for (int i = 0; i < 5; ++i) {
+      worst_rest = fmax(worst_rest, fabs(q_image[i] - q[i]) / (q[0] + q[4] + pr));
+    }
+  }
+  TEST_CHECK(worst_twice < 1.0e-9);
+  TEST_MSG("image of the image: %g", worst_twice);
+  TEST_CHECK(worst_rest < 1.0e-9);
+  TEST_MSG("gas at rest with the wall: %g", worst_rest);
+  TEST_CHECK(worst_flux < 1.0e-7);
+  TEST_MSG("flux between a state and its image: %g", worst_flux);
+  gkyl_wv_eqn_release(gr);
+}
+
 TEST_LIST = {
   {"flat", test_flat},
   {"kerr_faces", test_kerr_faces},
@@ -563,5 +619,6 @@ TEST_LIST = {
   {"lax_limiter", test_lax_limiter},
   {"numerical_flux", test_numerical_flux},
   {"wall_flux", test_wall_flux},
+  {"wall_image", test_wall_image},
   {NULL, NULL}
 };

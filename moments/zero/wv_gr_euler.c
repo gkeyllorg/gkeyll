@@ -200,6 +200,18 @@ gr_euler_lax_limiter(
   gkyl_wv_eqn_lax_limit_vars(3, var_start, limiter, type, jumpl, jump, jumpr, waves);
 }
 
+// Reflecting wall at rest in the coordinates of the spacetime, on the face of the last call of
+// gr_euler_set_face_geom: the image of the state in the wall, in the frame of the face.
+static void
+gr_euler_wall(
+  const struct gkyl_wv_eqn *eqn, double t, int nc, const double *skin, double *GKYL_RESTRICT ghost,
+  void *ctx
+)
+{
+  const struct wv_gr_euler *gr_euler = container_of(eqn, struct wv_gr_euler, sr.eqn);
+  gr_euler_wall_image(&gr_euler->sr.eos, gr_euler->lenr, gr_euler->shift_n, skin, ghost);
+}
+
 struct gkyl_wv_eqn *
 gkyl_wv_gr_euler_inew(const struct gkyl_wv_gr_euler_inp *inp)
 {
@@ -244,7 +256,8 @@ gkyl_wv_gr_euler_inew(const struct gkyl_wv_gr_euler_inp *inp)
   eqn->rotate_to_local_func = gr_euler_rot_to_local;
   eqn->rotate_to_global_func = gr_euler_rot_to_global;
 
-  eqn->wall_bc_func = sr_euler_wall;
+  eqn->wall_bc_func = gr_euler_wall;
+  // A no-slip wall at rest with the Eulerian observers: that of a metric without a shift.
   eqn->no_slip_bc_func = sr_euler_no_slip;
 
   eqn->cons_to_riem = sr_euler_cons_to_riem;

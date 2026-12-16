@@ -194,3 +194,21 @@ void gkyl_vlasov_chart_geom_eval_shift_potential(
 double gkyl_vlasov_chart_geom_shift_off_surface(
   const struct gkyl_vlasov_chart_geom_ctx *geom_ctx, double t, const double *xn
 );
+
+/**
+ * How far the reversal of the momentum of one direction is from the specular reflection of a wall
+ * at rest in the coordinates, the surface of constant coordinate of that direction. The reflection
+ * keeps the Hamiltonian and the covariant momenta along the wall, p_dir -> -p_dir + 2 (beta^dir -
+ * sum_j h^{dir j} p_j)/h^{dir dir} without relativity: it is the reversal where the shift and the
+ * other directions are tangent to the wall.
+ *
+ * @param geom_ctx Chart, spacetime, mapping and number of velocity directions.
+ * @param dir Direction of the wall.
+ * @param t Time.
+ * @param xn Coordinates of a point of the wall (ndim of them).
+ * @return Largest of |h^{dir j}|/sqrt(h^{dir dir} h^{jj}) over the other directions and of the
+ *   cosine of the angle between the shift and the normal of the wall (0: the two are the same).
+ */
+double gkyl_vlasov_chart_geom_wall_mixing(
+  const struct gkyl_vlasov_chart_geom_ctx *geom_ctx, int dir, double t, const double *xn
+);

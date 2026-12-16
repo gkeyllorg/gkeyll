@@ -32,7 +32,8 @@ struct geom_case {
 static const struct geom_case geom_cases[] = {
   {"flat 1x1v", TRIAD_PRESET_FLAT, GKYL_CHART_CART, {0}, 1, 1, false, true, {-1.0}, {1.0}},
   {"flat 1x2v", TRIAD_PRESET_FLAT, GKYL_CHART_CART, {0}, 1, 2, false, true, {-1.0}, {1.0}},
-  {"flat 2x3v", TRIAD_PRESET_FLAT, GKYL_CHART_CART, {0}, 2, 3, false, true, {-1.0, -1.0}, {1.0, 1.0}},
+  {"flat 2x3v", TRIAD_PRESET_FLAT, GKYL_CHART_CART, {0}, 2, 3, false, true, {-1.0, -1.0}, {1.0, 1.0}
+  },
   {"annulus 1x2v", TRIAD_PRESET_ANNULUS, GKYL_CHART_CYL, {0, 2}, 1, 2, false, false, {0.5}, {5.0}},
   {"annulus 2x2v",
    TRIAD_PRESET_ANNULUS,
@@ -598,6 +599,104 @@ test_mapped(void)
   );
 }
 
-TEST_LIST = {{"pointwise", test_pointwise}, {"discrete", test_discrete},
-             {"canonical", test_canonical}, {"rotating_frame", test_rotating_frame},
-             {"mapped", test_mapped},       {NULL, NULL}};
+// Linear shear of the plane, x = z1, y = z2 + slope z1.
+static void
+linear_shear_map(double t, const double *xc, double *xp, void *ctx)
+{
+  double slope = *(const double *)ctx;
+  xp[0] = xc[0];
+  xp[1] = xc[1] + slope * xc[0];
+}
+
+// The measure of how far the reversal of the momentum normal to a wall is from the reflection of a
+// wall at rest in the coordinates: the plane in polar coordinates in a rotating frame (0 for a wall
+// of constant radius, 1 for one of constant angle), a black hole in the coordinates (r, theta, phi)
+// with and without spin, and a sheared grid (the sine of the shear, for both directions). Where
+// the measure is zero the reversal conserves the Hamiltonian.
+static void
+test_wall_mixing(void)
+{
+  struct gkyl_vlasov_chart_geom_ctx plane = {
+    .chart_ctx = {.chart = GKYL_CHART_CYL, .ndim = 2, .coords = {0, 2}, .frame_rotation = 0.7},
+    .vdim = 2,
+  };
+  double slope = 0.3, sin_shear = slope / sqrt(1.0 + slope * slope);
+  struct gkyl_rect_grid grid;
+  gkyl_rect_grid_init(&grid, 2, (double[]){-1.0, 0.0}, (double[]){1.0, 1.0}, (int[]){8, 2});
+  struct gkyl_vlasov_chart_geom_ctx shear = {
+    .chart_ctx = {.chart = GKYL_CHART_CART, .ndim = 2},
+    .vdim = 2,
+    .map_grid = &grid,
+    .mapc2p = linear_shear_map,
+    .mapc2p_ctx = &slope,
+  };
+  double worst = 0.0;
+  for (int n = 0; n < 100; ++n) {
+    double frac[2] = {fmod(n * 0.6180339887, 1.0), fmod(n * 0.7548776662, 1.0)};
+    double xn_plane[2] = {0.5 + 4.5 * frac[0], 6.0 * frac[1]};
+    worst = fmax(worst, gkyl_vlasov_chart_geom_wall_mixing(&plane, 0, 0.0, xn_plane));
+    worst = fmax(worst, fabs(gkyl_vlasov_chart_geom_wall_mixing(&plane, 1, 0.0, xn_plane) - 1.0));
+    double xn_shear[2] = {-1.0 + 2.0 * frac[0], frac[1]};
+    for (int d = 0; d < 2; ++d) {
+      double mixing = gkyl_vlasov_chart_geom_wall_mixing(&shear, d, 0.0, xn_shear);
+      worst = fmax(worst, fabs(mixing - sin_shear));
+    }
+  }
+  TEST_CHECK(worst < 1.0e-13);
+  TEST_MSG("rotating frame and sheared grid: %g", worst);
+
+  for (int p = 0; p < 2; ++p) {
+    double mass = hole_params[p][0], kerr_a = hole_params[p][1];
+    struct gkyl_gr_spacetime *spacetime =
+      gkyl_gr_blackhole_new(false, mass, kerr_a / mass, 0.0, 0.0, 0.0);
+    struct gkyl_vlasov_chart_geom_ctx hole = {
+      .chart_ctx =
+        {.chart = GKYL_CHART_SPHEROIDAL, .chart_param = kerr_a, .ndim = 2, .spacetime = spacetime},
+      .vdim = 3,
+    };
+    double worst_mixing = 0.0, worst_hamil = 0.0;
+    for (int n = 0; n < 500; ++n) {
+      double frac[5] = {
+        fmod(n * 0.6180339887, 1.0), fmod(n * 0.7548776662, 1.0), fmod(n * 0.5698402910, 1.0),
+        fmod(n * 0.8191725134, 1.0), fmod(n * 0.6710436067, 1.0)
+      };
+      double xn[5] = {
+        2.5 + 7.5 * frac[0], 0.3 + 2.5 * frac[1], 6.0 * frac[2] - 3.0, 6.0 * frac[3] - 3.0,
+        6.0 * frac[4] - 3.0
+      };
+      // The shift is radial and the radius and phi are oblique with spin. The cosine of the angle
+      // between the normals of their surfaces is that between their tangents in the plane of the
+      // two.
+      double h_ij[6];
+      gkyl_vlasov_chart_geom_eval_h_ij(0.0, xn, h_ij, &hole);
+      double cos_rphi = fabs(h_ij[2]) / sqrt(h_ij[0] * h_ij[5]);
+      double ref[3] = {fmax(cos_rphi, sqrt(1.0 - cos_rphi * cos_rphi)), 0.0, cos_rphi};
+      for (int d = 0; d < 3; ++d) {
+        double mixing = gkyl_vlasov_chart_geom_wall_mixing(&hole, d, 0.0, xn);
+        worst_mixing = fmax(worst_mixing, fabs(mixing - ref[d]));
+      }
+      TEST_CHECK(kerr_a > 0.0 ? cos_rphi > 1.0e-3 : cos_rphi < 1.0e-14);
+      // A wall of constant theta.
+      double hamil, hamil_rev;
+      gkyl_vlasov_chart_geom_eval_canonical_gr_hamil(0.0, xn, &hamil, &hole);
+      xn[3] = -xn[3];
+      gkyl_vlasov_chart_geom_eval_canonical_gr_hamil(0.0, xn, &hamil_rev, &hole);
+      worst_hamil = fmax(worst_hamil, fabs(hamil_rev - hamil));
+    }
+    TEST_CHECK(worst_mixing < 1.0e-14);
+    TEST_MSG("hole %d: mixing %g", p, worst_mixing);
+    TEST_CHECK(worst_hamil < 1.0e-14);
+    TEST_MSG("hole %d: Hamiltonian of the reversed momentum %g", p, worst_hamil);
+    gkyl_gr_spacetime_release(spacetime);
+  }
+}
+
+TEST_LIST = {
+  {"pointwise", test_pointwise},
+  {"discrete", test_discrete},
+  {"canonical", test_canonical},
+  {"rotating_frame", test_rotating_frame},
+  {"mapped", test_mapped},
+  {"wall_mixing", test_wall_mixing},
+  {NULL, NULL}
+};

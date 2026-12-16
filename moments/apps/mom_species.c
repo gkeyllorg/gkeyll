@@ -3,6 +3,49 @@
 #include <gkyl_util.h>
 #include <gkyl_wv_euler.h>
 
+// Check the walls of a general relativistic Euler species on the faces of the edges this rank
+// holds (those of masked cells have no flux).
+static void
+moment_species_check_gr_walls(const struct gkyl_moment_app *app, const struct moment_species *sp)
+{
+  for (int d = 0; d < app->ndim; ++d) {
+    for (int e = 0; e < 2; ++e) {
+      enum gkyl_species_bc_type bct = e == 0 ? sp->lower_bct[d] : sp->upper_bct[d];
+      int edge_idx = e == 0 ? app->global.lower[d] : app->global.upper[d];
+      if (bct != GKYL_SPECIES_REFLECT && bct != GKYL_SPECIES_NO_SLIP) {
+        continue;
+      }
+      struct gkyl_range_iter iter;
+      gkyl_range_iter_init(&iter, &app->local);
+      while (gkyl_range_iter_next(&iter)) {
+        const double *mask =
+          gkyl_array_cfetch(sp->embed_mask, gkyl_range_idx(&app->local_ext, iter.idx));
+        if (iter.idx[d] != edge_idx || mask[0] < 0.0) {
+          continue;
+        }
+        int idx[GKYL_MAX_DIM];
+        gkyl_copy_int_arr(app->ndim, iter.idx, idx);
+        idx[d] += e; // the upper face of a cell is the lower face of the next
+        const struct gkyl_wave_cell_geom *cg = gkyl_wave_geom_get(app->geom, idx);
+        const double *shift = cg->shift[d];
+        // Fundamental: in the frame of the Eulerian observer the wall moves at shift/lenr along its
+        // normal, which is below the speed of light only outside of the horizons.
+        if (bct == GKYL_SPECIES_REFLECT && !(cg->lenr[d] > fabs(shift[0]))) {
+          gkyl_exit("moment_species: a reflecting edge of a GR Euler species is a wall at rest in "
+                    "the coordinates of the spacetime, which must lie outside of the horizons.");
+        }
+        // Deferred, not fundamental: the gas at a no-slip wall has the velocity of the wall, with
+        // the tangential parts of the shift, which the equation objects do not take.
+        if (bct == GKYL_SPECIES_NO_SLIP &&
+            (shift[0] != 0.0 || shift[1] != 0.0 || shift[2] != 0.0)) {
+          gkyl_exit("moment_species: a no-slip edge of a GR Euler species needs a spacetime "
+                    "without a shift there (deferred, not fundamental).");
+        }
+      }
+    }
+  }
+}
+
 // initialize species
 void
 moment_species_init(
@@ -389,6 +432,11 @@ moment_species_init(
         mask[0] = -1.0;
       }
     }
+  }
+
+  if (mom_sp->equation->type == GKYL_EQN_GR_EULER ||
+      mom_sp->equation->type == GKYL_EQN_GR_ULTRA_REL_EULER) {
+    moment_species_check_gr_walls(app, sp);
   }
 
   // State held in the ghost cells of the edges with a fixed boundary condition: the initial

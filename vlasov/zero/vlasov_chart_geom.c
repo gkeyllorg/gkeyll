@@ -1,4 +1,5 @@
 #include <assert.h>
+#include <float.h>
 #include <math.h>
 
 #include <gkyl_vlasov_chart_geom.h>
@@ -365,4 +366,27 @@ gkyl_vlasov_chart_geom_shift_off_surface(
     off = fmax(off, fabs(mp.shift[i]) * sqrt(mp.metric[i][i]));
   }
   return off;
+}
+
+double
+gkyl_vlasov_chart_geom_wall_mixing(
+  const struct gkyl_vlasov_chart_geom_ctx *geom_ctx, int dir, double t, const double *xn
+)
+{
+  int vdim = geom_ctx->vdim;
+  struct gkyl_gr_metric_point mp;
+  chart_geom_metric_point(geom_ctx, t, xn, &mp);
+  double inv[3][3];
+  chart_geom_block_inv(vdim, mp.metric, inv);
+  double mixing = 0.0, shift_sq = 0.0;
+  for (int i = 0; i < vdim; ++i) {
+    if (i != dir) {
+      mixing = fmax(mixing, fabs(inv[dir][i]) / sqrt(inv[dir][dir] * inv[i][i]));
+    }
+    for (int j = 0; j < vdim; ++j) {
+      shift_sq += mp.metric[i][j] * mp.shift[i] * mp.shift[j];
+    }
+  }
+  // Cosine of the angle between the shift and the normal (zero without a shift).
+  return fmax(mixing, fabs(mp.shift[dir]) / sqrt(inv[dir][dir] * shift_sq + DBL_MIN));
 }

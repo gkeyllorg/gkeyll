@@ -11,7 +11,8 @@
 typedef struct gkyl_wv_apply_bc gkyl_wv_apply_bc;
 
 /**
- * Create new updater to apply set of boundary conditions.
+ * Create new updater to apply set of boundary conditions. An equation that takes the geometry of
+ * the face (set_face_geom_func) is given that of the boundary face before each call of bcfunc.
  *
  * @param grid Grid object
  * @param eqn Equation object to use

@@ -507,7 +507,9 @@ struct gkyl_vlasov_kinetic_species {
   // least 3).
   int num_face_nodes;
 
-  // Boundary conditions.
+  // Boundary conditions. A reflecting wall (GKYL_SPECIES_REFLECT) reverses the momentum normal to
+  // it: with the triad and canonical Poisson-bracket models the shift of the spacetime and the
+  // other directions of the species must be tangent to the wall.
   struct gkyl_vlasov_bcs bcx, bcy, bcz;
 };
 
@@ -809,7 +811,9 @@ struct gkyl_vlasov_field {
   // GKYL_FIELD_OPEN_RELAX (the Maxwell field E_B) are upwind fluxes through the boundary face:
   // with ABSORB the outgoing waves leave and no wave enters; with OPEN (on the identity map) the
   // incoming waves are those of the initial condition; with OPEN_RELAX those of a held field that
-  // starts as the initial condition and relaxes to the field of the boundary cells.
+  // starts as the initial condition and relaxes to the field of the boundary cells. At a
+  // conducting or symmetry wall (GKYL_FIELD_PEC_WALL, GKYL_FIELD_SYM_WALL) of the GR Maxwell (D, B)
+  // field the shift of the spacetime and the other directions must be tangent to the wall.
   struct gkyl_vlasov_field_bcs bcx, bcy, bcz;
   // Time over which the held field of the GKYL_FIELD_OPEN_RELAX boundaries relaxes to the field
   // of the boundary cells (needed, and positive, with such a boundary). The held field is not

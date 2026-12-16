@@ -1289,7 +1289,9 @@ vm_species_release_static(const gkyl_vlasov_app *app, const struct vm_species *v
 
 // A reflecting wall mirrors the cells of the velocity grid normal to it, so that grid (and its
 // velocity map, if any) must be symmetric about zero: otherwise the mirrored cells hold other
-// velocities and the wall neither conserves particles nor reverses their velocity.
+// velocities and the wall neither conserves particles nor reverses their velocity. With a geometry
+// of the chart the mirrored momentum has the same Hamiltonian only where the shift and the other
+// directions are tangent to the wall (vm_geom_wall_mixing).
 static void
 vm_species_check_reflect(const gkyl_vlasov_app *app, const struct vm_species *vms, int dir)
 {
@@ -1319,6 +1321,20 @@ vm_species_check_reflect(const gkyl_vlasov_app *app, const struct vm_species *vm
       "vm_species: a reflecting boundary needs a velocity grid (and velocity map) symmetric about "
       "zero in the direction normal to it."
     );
+  }
+  // The geometry of the triad and canonical Poisson-bracket models at the walls.
+  bool has_chart_geom = vms->model_id == GKYL_MODEL_TRIAD || vms->model_id == GKYL_MODEL_TRIAD_GR ||
+                        vms->model_id == GKYL_MODEL_CANONICAL_PB ||
+                        vms->model_id == GKYL_MODEL_CANONICAL_PB_GR;
+  const struct gkyl_vlasov_bc *bc[2] = {&vms->lower_bc[dir], &vms->upper_bc[dir]};
+  for (int e = 0; e < 2; ++e) {
+    if (has_chart_geom && bc[e]->type == GKYL_SPECIES_REFLECT &&
+        vm_geom_wall_mixing(app, &vms->chart_geom_ctx, dir, e) > 1.0e-8) {
+      gkyl_exit("vm_species: GKYL_SPECIES_REFLECT reverses the momentum normal to the wall, which "
+                "is the reflection of a wall at rest in the coordinates only where the shift and "
+                "the other directions are tangent to the wall (deferred, not fundamental: outside "
+                "a horizon the reflection maps the momentum at a fixed Hamiltonian).");
+    }
   }
 }
 

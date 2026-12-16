@@ -162,6 +162,38 @@ gr_euler_numerical_flux(
 }
 
 /**
+ * Mirror image of a state in a wall at rest in the coordinates of the spacetime, the exterior state
+ * of the wall for solvers that hold it in ghost cells. The wall moves at v = shift_n/lenr along the
+ * normal in the frame of the face (below the speed of light: the face is outside of every horizon).
+ * In the rest frame of the wall the image has the opposite normal four-velocity and the same density
+ * and pressure. Back in the frame of the face its normal four-velocity is
+ * (2 v W - (1 + v^2) u_n)/(1 - v^2); the tangential one is the same in both frames. An empty state
+ * is its own image.
+ *
+ * @param eos Equation of state.
+ * @param lenr lenr of the face, above |shift_n|.
+ * @param shift_n Shift through the face.
+ * @param q State in the frame of the face.
+ * @param q_image On output, its image in the frame of the face.
+ */
+GKYL_CU_DH static inline void
+gr_euler_wall_image(
+  const struct sr_euler_eos *eos, double lenr, double shift_n, const double *q, double *q_image
+)
+{
+  for (int i = 0; i < 5; ++i) {
+    q_image[i] = q[i];
+  }
+  if (q[0] > 0.0) {
+    struct sr_euler_prim pv;
+    sr_euler_prim_vars(eos, q, &pv);
+    double v = shift_n / lenr, winv2 = (1.0 - v) * (1.0 + v);
+    const double u[3] = {(2.0 * v * pv.w - (1.0 + v * v) * pv.u[0]) / winv2, pv.u[1], pv.u[2]};
+    sr_euler_cons_vars(eos, pv.rho, pv.theta, u, q_image);
+  }
+}
+
+/**
  * Numerical flux through a face on a wall at rest in the coordinates of the spacetime. The wall
  * moves at v = shift_n/lenr along the normal in the frame of the face (below the speed of light:
  * the face is outside of every horizon). The Riemann problem is solved in the rest frame of the

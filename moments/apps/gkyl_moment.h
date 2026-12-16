@@ -121,7 +121,9 @@ struct gkyl_moment_species {
   void (*nT_source_func)(double t, const double *xn, double *fout, void *ctx);
   bool nT_source_set_only_once;
 
-  // Boundary conditions of the physical edges (see the topology of the geometry).
+  // Boundary conditions of the physical edges (see the topology of the geometry). A wall of a
+  // general relativistic fluid is at rest in the coordinates: a reflecting wall must lie outside of
+  // the horizons, a no-slip wall where the spacetime has no shift.
   struct gkyl_moment_species_bcs bcx, bcy, bcz;
 };
 

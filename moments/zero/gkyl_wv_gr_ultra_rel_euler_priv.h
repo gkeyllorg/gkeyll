@@ -168,6 +168,41 @@ gr_ultra_rel_euler_numerical_flux(
 }
 
 /**
+ * Mirror image of a state in a wall at rest in the coordinates of the spacetime, the exterior state
+ * of the wall for solvers that hold it in ghost cells. The wall moves at v = shift_n/lenr along the
+ * normal in the frame of the face (below the speed of light: the face is outside of every horizon).
+ * In the rest frame of the wall the image has the opposite normal velocity and the same pressure.
+ * Back in the frame of the face E + p = (e + p) W^2 is multiplied by a^2, the tangential momentum by
+ * a, and the normal momentum is (E + p) a (2 v - (1 + v^2) v_n)/(1 - v^2), with
+ * a = (1 + v^2 - 2 v v_n)/(1 - v^2). An empty state is its own image.
+ *
+ * @param gas_gamma Adiabatic index.
+ * @param lenr lenr of the face, above |shift_n|.
+ * @param shift_n Shift through the face.
+ * @param q State in the frame of the face.
+ * @param q_image On output, its image in the frame of the face.
+ */
+GKYL_CU_DH static inline void
+gr_ultra_rel_euler_wall_image(
+  double gas_gamma, double lenr, double shift_n, const double *q, double *q_image
+)
+{
+  for (int i = 0; i < 4; ++i) {
+    q_image[i] = q[i];
+  }
+  if (q[0] > 0.0) {
+    struct sr_ultra_rel_euler_prim pv;
+    sr_ultra_rel_euler_prim_vars(gas_gamma, q, &pv);
+    double v = shift_n / lenr, winv2 = (1.0 - v) * (1.0 + v);
+    double a = (1.0 + v * v - 2.0 * v * pv.v[0]) / winv2, enth = q[0] + pv.p;
+    q_image[0] = enth * a * a - pv.p;
+    q_image[1] = enth * a * (2.0 * v - (1.0 + v * v) * pv.v[0]) / winv2;
+    q_image[2] = a * q[2];
+    q_image[3] = a * q[3];
+  }
+}
+
+/**
  * Numerical flux through a face on a wall at rest in the coordinates of the spacetime. The wall
  * moves at v = shift_n/lenr along the normal in the frame of the face (below the speed of light:
  * the face is outside of every horizon). The Riemann problem is solved in the rest frame of the
