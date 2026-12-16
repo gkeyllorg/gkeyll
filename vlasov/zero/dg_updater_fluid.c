@@ -99,7 +99,6 @@ gkyl_dg_updater_fluid_inew(const struct gkyl_dg_updater_fluid_inp *inp)
       .cbasis = inp->cbasis,
       .conf_range = inp->conf_range,
       .wv_eqn = inp->wv_eqn,
-      .pos_map = inp->pos_map,
       .records = gr_euler_in->records,
       .prim = gr_euler_in->prim,
       .conf_flux_surf = up->conf_flux_surf,

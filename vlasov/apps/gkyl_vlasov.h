@@ -323,9 +323,10 @@ struct gkyl_vlasov_geometry {
   //   variables (written without sqrt(gamma)) contravariant.
   // - General relativistic Euler fluid species in the spacetime of the app, whose metric is taken
   //   to the chart, without a field. They evolve J sqrt(gamma) [D, S_i, tau] (or [E, S_i]), with
-  //   sqrt(gamma) the volume element of that metric and J the Jacobian of mapc2p_pos; the initial
-  //   condition gives sqrt(gamma) [D, S_i, tau] at the coordinates of the chart, and the output is
-  //   the same.
+  //   sqrt(gamma) the volume element of that metric and J the Jacobian of mapc2p or mapc2p_pos (1
+  //   without them); the initial condition gives sqrt(gamma) [D, S_i, tau] at the coordinates of
+  //   the chart, and the output is the same. With or without a map, their copy and reflecting
+  //   edges are the boundary fluxes of an Euler fluid on the mapping mapc2p (see mapc2p).
   // - The field (D, B) (GKYL_FIELD_GR_D_B) without species, in flat space or in the spacetime of
   //   the app, whose metric is taken to the chart: the components of D and B are those of the
   //   coordinate basis of the chart.

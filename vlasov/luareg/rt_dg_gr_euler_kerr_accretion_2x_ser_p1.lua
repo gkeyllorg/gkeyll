@@ -15,7 +15,7 @@
 -- chart. Variant of rt_dg_gr_euler_kerr_accretion_tetrad_2x with the other Riemann solver.
 -- At t = 100 the rest-mass flux through the cells of each radius, the sum over theta of (alpha v^r -
 -- beta^r) sqrt(gamma) D dtheta of the cell averages, is -126.58 on average, with (max - min)/|mean|
--- over the radii 6.8e-4; sqrt(gamma) S_phi, zero at t = 0 and conserved, stays below 1e-14.
+-- over the radii 6.7e-4; sqrt(gamma) S_phi, zero at t = 0 and conserved, stays below 1e-14.
 
 local Vlasov = G0.Vlasov
 local GREuler = G0.Vlasov.Eq.GREuler

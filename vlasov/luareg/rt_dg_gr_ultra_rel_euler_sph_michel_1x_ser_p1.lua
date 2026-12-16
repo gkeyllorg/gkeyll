@@ -17,7 +17,7 @@
 -- The state is sqrt(gamma) [E, S_r, S_theta, S_phi], momentum index down in the basis of the chart.
 -- Variant of rt_dg_gr_ultra_rel_euler_sph_michel_tetrad_1x with the other Riemann solver.
 -- At t = 60 the L1 difference between the cell averages and the cell averages of the exact solution,
--- over the L1 norm of the latter, is 5.6e-6 (sqrt(gamma) E) and 8.2e-6 (sqrt(gamma) S_r).
+-- over the L1 norm of the latter, is 1.1e-5 (sqrt(gamma) E) and 2.8e-5 (sqrt(gamma) S_r).
 
 local Vlasov = G0.Vlasov
 local GRUltraRelEuler = G0.Vlasov.Eq.GRUltraRelEuler

@@ -16,12 +16,12 @@ struct gkyl_dg_calc_gr_fluid_vars_inp {
   // system.
   const struct gkyl_wv_eqn *wv_eqn;
   const struct gkyl_basis *cbasis; // Configuration-space basis functions (polynomial order 1).
-  // Records of the geometry from the metric of the spacetime (gkyl_dg_metric_records with
-  // metric_func on the grid without a map): the metric, its gradient and an orthonormal frame at
-  // the 2^cdim interior Gauss-Legendre nodes of each cell (node_geom) and sqrt(gamma) there (vol),
-  // the frames of the 2^(cdim-1) surface Gauss-Legendre nodes of the lower faces of each cell
-  // (face), and with gkyl_dg_calc_gr_fluid_vars_limiter the orthonormal frames of the center of
-  // each cell to which the characteristic limiter rotates (center, with with_center).
+  // Records of the geometry of the grid in the spacetime (gkyl_dg_metric_records with metric_func
+  // and with_fluid_terms): the metric, its gradient and an orthonormal frame at the 2^cdim interior
+  // Gauss-Legendre nodes of each cell (node_geom) and the terms of the map there (vol_map), the
+  // frames of the 2^(cdim-1) surface Gauss-Legendre nodes of the lower faces of each cell (face),
+  // and with gkyl_dg_calc_gr_fluid_vars_limiter the orthonormal frames of the center of each cell
+  // to which the characteristic limiter rotates (center, with with_center).
   const struct gkyl_dg_metric_records *records;
   // Factor of the differences of the neighboring cell averages in the characteristic limiter
   // (0: the default, 1/sqrt(3)).
@@ -34,13 +34,13 @@ struct gkyl_dg_calc_gr_fluid_vars_inp {
 
 /**
  * Create an updater for the variables of the general relativistic Euler equations at polynomial
- * order 1, in the state sqrt(gamma) [D, S_x, S_y, S_z, tau] (gkyl_wv_gr_euler.h) or
- * sqrt(gamma) [E, S_x, S_y, S_z] (gkyl_wv_gr_ultra_rel_euler.h): the primitive variables at the
- * 2^cdim interior Gauss-Legendre nodes of each cell (the node order of gkyl_dg_conf_nodal), their
- * expansions for output, the characteristic slope limiter, the positivity limiter and the
- * integrated quantities. Every node takes
- * one primitive recovery, that of the special relativistic system from the components of its own
- * node value of the state in the orthonormal frame of the node.
+ * order 1, in the state J [D, S_x, S_y, S_z, tau] (gkyl_wv_gr_euler.h) or J [E, S_x, S_y, S_z]
+ * (gkyl_wv_gr_ultra_rel_euler.h), J the Jacobian of the map of the grid times sqrt(gamma): the
+ * primitive variables at the 2^cdim interior Gauss-Legendre nodes of each cell (the node order of
+ * gkyl_dg_conf_nodal), their expansions for output, the characteristic slope limiter, the
+ * positivity limiter and the integrated quantities. Every node takes one primitive recovery, that
+ * of the special relativistic system from the components of its own node value of the state in the
+ * orthonormal frame of the node.
  *
  * @param inp Input parameters defined in gkyl_dg_calc_gr_fluid_vars_inp struct.
  * @return New updater pointer.
@@ -60,9 +60,9 @@ int gkyl_dg_calc_gr_fluid_vars_num_integrated(const struct gkyl_dg_calc_gr_fluid
 
 /**
  * Primitive variables at the interior Gauss-Legendre nodes, as the volume term of the equation
- * object takes them: six blocks of 2^cdim node values, [v^x, v^y, v^z, sqrt(gamma) p, cs^2, 1/W^2],
- * with v^i the velocity seen by the Eulerian observer (index up, coordinate basis), p the
- * pressure, cs the sound speed and W the Lorentz factor.
+ * object takes them: six blocks of 2^cdim node values, [v^x, v^y, v^z, J p, cs^2, 1/W^2], with v^i
+ * the velocity seen by the Eulerian observer (index up, coordinate basis), p the pressure, cs the
+ * sound speed and W the Lorentz factor.
  *
  * @param up Updater.
  * @param conf_range Configuration-space range.
@@ -75,14 +75,15 @@ void gkyl_dg_calc_gr_fluid_vars_advance(
 );
 
 /**
- * Primitive variables for output, without the factor sqrt(gamma) of the state: the expansions
+ * Primitive variables for output from the state without the Jacobian of the map,
+ * sqrt(gamma) [D, S_i, tau] or sqrt(gamma) [E, S_i], without its factor sqrt(gamma): the expansions
  * that take the recovered values at the interior Gauss-Legendre nodes, [rho, v^x, v^y, v^z, p]
  * for the gas with a rest-mass density (rho) and [e, v^x, v^y, v^z] for the ultra-relativistic
  * gas (e the rest-frame energy density).
  *
  * @param up Updater.
  * @param conf_range Configuration-space range.
- * @param fluid Input state (admissible at the nodes).
+ * @param fluid Input state without the Jacobian of the map (admissible at the nodes).
  * @param prim_out Output expansions (one block per equation of the system).
  */
 void gkyl_dg_calc_gr_fluid_vars_prim_out(
@@ -113,18 +114,19 @@ void gkyl_dg_calc_gr_fluid_vars_positivity(
 
 /**
  * Characteristic slope limiter (Cockburn & Shu 1998), direction by direction: in the orthonormal
- * frame of the center of a cell for the direction, the slope of the cell and limiter_fac times the
- * differences of its cell average with those of its two neighbors are decomposed on the
- * eigenvectors of the flux Jacobian of the special relativistic system at the primitive variables
- * of the cell average, for any equation of state: the two acoustic waves by their amplitudes and
- * the middle wave by the changes of the rest-frame density (with a rest-mass density only) and of
- * the two tangential velocities at fixed pressure and normal velocity. The limiter acts on q, the
- * state divided by sqrt(gamma) at the interior nodes with the momentum by its components along the
- * legs of the orthonormal frame of each node, so that the differences of the cell averages of q are
- * those of the states the observers of the frames measure and carry no difference of the metric.
- * Each amplitude is limited by minmod, and the cell loses the eigenvectors times the removed
- * amplitudes; the mixed coefficients lose the same fraction of their amplitudes. The state gains
- * the change of sqrt(gamma) (q_lim - beta) at the nodes, its momentum with the index down in the
+ * frame of the center of a cell for the direction of the grid, the slope of the cell and
+ * limiter_fac times the differences of its cell average with those of its two neighbors are
+ * decomposed on the eigenvectors of the flux Jacobian of the special relativistic system at the
+ * primitive variables of the cell average, for any equation of state: the two acoustic waves by
+ * their amplitudes and the middle wave by the changes of the rest-frame density (with a rest-mass
+ * density only) and of the two tangential velocities at fixed pressure and normal velocity. The
+ * limiter acts on q, the state times rjac of the terms of the map (over J) at the interior nodes
+ * with the momentum by its components along the legs of the orthonormal frame of each node, so that
+ * the differences of the cell averages of q are those of the states the observers of the frames
+ * measure and carry no difference of the metric or of the map. Each amplitude is limited by
+ * minmod, and the cell loses the eigenvectors times the removed amplitudes; the mixed
+ * coefficients lose the same fraction of their amplitudes. The state gains
+ * the change of J (q_lim - beta) at the nodes, its momentum with the index down in the
  * coordinate basis (the reciprocal triple of the frame of each node), where the constant beta of
  * each component of q keeps the cell averages of the state: the cell averages of the state are
  * untouched, and a cell in which no amplitude is limited keeps its coefficients exactly. The ghost
@@ -146,8 +148,8 @@ void gkyl_dg_calc_gr_fluid_vars_limiter(
 
 /**
  * Cell averages of the conserved densities: the components of the state, then the energy at
- * infinity sqrt(gamma) (alpha E - beta^i S_i) by quadrature at the interior Gauss-Legendre nodes,
- * with E = tau + D for the gas with a rest-mass density.
+ * infinity J (alpha E - beta^i S_i) by quadrature at the interior Gauss-Legendre nodes, with
+ * E = tau + D for the gas with a rest-mass density.
  *
  * @param up Updater.
  * @param conf_range Configuration-space range.

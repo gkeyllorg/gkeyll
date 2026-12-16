@@ -1,6 +1,6 @@
 #include <gkyl_gr_euler_kernels.h> 
 #include <gkyl_basis_ser_2x_p1_upwind_quad_to_modal.h> 
-GKYL_CU_DH double gr_euler_mapped_edge_flux_surfx_2x_ser_p1(const gkyl_gr_euler_inp *par, const double *dx, 
+GKYL_CU_DH double gr_euler_edge_flux_surfy_2x_ser_p1(const gkyl_gr_euler_inp *par, const double *dx, 
   const struct gkyl_gr_face_frame *frame, const struct gkyl_dg_map_face *map, 
   const struct gkyl_dg_map_face *map_ext, int edge_sign, int ext_side, double ext_sign, 
   const double *fluid_skin, double* GKYL_RESTRICT flux) 
@@ -43,26 +43,26 @@ GKYL_CU_DH double gr_euler_mapped_edge_flux_surfx_2x_ser_p1(const gkyl_gr_euler_
 
   double q[2][5]; 
   double q_ext[2][5]; 
-  q[0][0] = (0.5*D_skin[0]-0.5*D_skin[2])+es*(0.8660254037844386*D_skin[1]-0.8660254037844386*D_skin[3]); 
-  q_ext[0][0] = (0.5*D_skin[0]-0.5*D_skin[2])+es_ext*(0.8660254037844386*D_skin[1]-0.8660254037844386*D_skin[3]); 
-  q[1][0] = (0.5*D_skin[2]+0.5*D_skin[0])+es*(0.8660254037844386*D_skin[3]+0.8660254037844386*D_skin[1]); 
-  q_ext[1][0] = (0.5*D_skin[2]+0.5*D_skin[0])+es_ext*(0.8660254037844386*D_skin[3]+0.8660254037844386*D_skin[1]); 
-  q[0][1] = (0.5*Sx_skin[0]-0.5*Sx_skin[2])+es*(0.8660254037844386*Sx_skin[1]-0.8660254037844386*Sx_skin[3]); 
-  q_ext[0][1] = (0.5*Sx_skin[0]-0.5*Sx_skin[2])+es_ext*(0.8660254037844386*Sx_skin[1]-0.8660254037844386*Sx_skin[3]); 
-  q[1][1] = (0.5*Sx_skin[2]+0.5*Sx_skin[0])+es*(0.8660254037844386*Sx_skin[3]+0.8660254037844386*Sx_skin[1]); 
-  q_ext[1][1] = (0.5*Sx_skin[2]+0.5*Sx_skin[0])+es_ext*(0.8660254037844386*Sx_skin[3]+0.8660254037844386*Sx_skin[1]); 
-  q[0][2] = (0.5*Sy_skin[0]-0.5*Sy_skin[2])+es*(0.8660254037844386*Sy_skin[1]-0.8660254037844386*Sy_skin[3]); 
-  q_ext[0][2] = (0.5*Sy_skin[0]-0.5*Sy_skin[2])+es_ext*(0.8660254037844386*Sy_skin[1]-0.8660254037844386*Sy_skin[3]); 
-  q[1][2] = (0.5*Sy_skin[2]+0.5*Sy_skin[0])+es*(0.8660254037844386*Sy_skin[3]+0.8660254037844386*Sy_skin[1]); 
-  q_ext[1][2] = (0.5*Sy_skin[2]+0.5*Sy_skin[0])+es_ext*(0.8660254037844386*Sy_skin[3]+0.8660254037844386*Sy_skin[1]); 
-  q[0][3] = (0.5*Sz_skin[0]-0.5*Sz_skin[2])+es*(0.8660254037844386*Sz_skin[1]-0.8660254037844386*Sz_skin[3]); 
-  q_ext[0][3] = (0.5*Sz_skin[0]-0.5*Sz_skin[2])+es_ext*(0.8660254037844386*Sz_skin[1]-0.8660254037844386*Sz_skin[3]); 
-  q[1][3] = (0.5*Sz_skin[2]+0.5*Sz_skin[0])+es*(0.8660254037844386*Sz_skin[3]+0.8660254037844386*Sz_skin[1]); 
-  q_ext[1][3] = (0.5*Sz_skin[2]+0.5*Sz_skin[0])+es_ext*(0.8660254037844386*Sz_skin[3]+0.8660254037844386*Sz_skin[1]); 
-  q[0][4] = (0.5*tau_skin[0]-0.5*tau_skin[2])+es*(0.8660254037844386*tau_skin[1]-0.8660254037844386*tau_skin[3]); 
-  q_ext[0][4] = (0.5*tau_skin[0]-0.5*tau_skin[2])+es_ext*(0.8660254037844386*tau_skin[1]-0.8660254037844386*tau_skin[3]); 
-  q[1][4] = (0.5*tau_skin[2]+0.5*tau_skin[0])+es*(0.8660254037844386*tau_skin[3]+0.8660254037844386*tau_skin[1]); 
-  q_ext[1][4] = (0.5*tau_skin[2]+0.5*tau_skin[0])+es_ext*(0.8660254037844386*tau_skin[3]+0.8660254037844386*tau_skin[1]); 
+  q[0][0] = (0.5*D_skin[0]-0.5*D_skin[1])+es*(0.8660254037844386*D_skin[2]-0.8660254037844386*D_skin[3]); 
+  q_ext[0][0] = (0.5*D_skin[0]-0.5*D_skin[1])+es_ext*(0.8660254037844386*D_skin[2]-0.8660254037844386*D_skin[3]); 
+  q[1][0] = (0.5*D_skin[1]+0.5*D_skin[0])+es*(0.8660254037844386*D_skin[3]+0.8660254037844386*D_skin[2]); 
+  q_ext[1][0] = (0.5*D_skin[1]+0.5*D_skin[0])+es_ext*(0.8660254037844386*D_skin[3]+0.8660254037844386*D_skin[2]); 
+  q[0][1] = (0.5*Sx_skin[0]-0.5*Sx_skin[1])+es*(0.8660254037844386*Sx_skin[2]-0.8660254037844386*Sx_skin[3]); 
+  q_ext[0][1] = (0.5*Sx_skin[0]-0.5*Sx_skin[1])+es_ext*(0.8660254037844386*Sx_skin[2]-0.8660254037844386*Sx_skin[3]); 
+  q[1][1] = (0.5*Sx_skin[1]+0.5*Sx_skin[0])+es*(0.8660254037844386*Sx_skin[3]+0.8660254037844386*Sx_skin[2]); 
+  q_ext[1][1] = (0.5*Sx_skin[1]+0.5*Sx_skin[0])+es_ext*(0.8660254037844386*Sx_skin[3]+0.8660254037844386*Sx_skin[2]); 
+  q[0][2] = (0.5*Sy_skin[0]-0.5*Sy_skin[1])+es*(0.8660254037844386*Sy_skin[2]-0.8660254037844386*Sy_skin[3]); 
+  q_ext[0][2] = (0.5*Sy_skin[0]-0.5*Sy_skin[1])+es_ext*(0.8660254037844386*Sy_skin[2]-0.8660254037844386*Sy_skin[3]); 
+  q[1][2] = (0.5*Sy_skin[1]+0.5*Sy_skin[0])+es*(0.8660254037844386*Sy_skin[3]+0.8660254037844386*Sy_skin[2]); 
+  q_ext[1][2] = (0.5*Sy_skin[1]+0.5*Sy_skin[0])+es_ext*(0.8660254037844386*Sy_skin[3]+0.8660254037844386*Sy_skin[2]); 
+  q[0][3] = (0.5*Sz_skin[0]-0.5*Sz_skin[1])+es*(0.8660254037844386*Sz_skin[2]-0.8660254037844386*Sz_skin[3]); 
+  q_ext[0][3] = (0.5*Sz_skin[0]-0.5*Sz_skin[1])+es_ext*(0.8660254037844386*Sz_skin[2]-0.8660254037844386*Sz_skin[3]); 
+  q[1][3] = (0.5*Sz_skin[1]+0.5*Sz_skin[0])+es*(0.8660254037844386*Sz_skin[3]+0.8660254037844386*Sz_skin[2]); 
+  q_ext[1][3] = (0.5*Sz_skin[1]+0.5*Sz_skin[0])+es_ext*(0.8660254037844386*Sz_skin[3]+0.8660254037844386*Sz_skin[2]); 
+  q[0][4] = (0.5*tau_skin[0]-0.5*tau_skin[1])+es*(0.8660254037844386*tau_skin[2]-0.8660254037844386*tau_skin[3]); 
+  q_ext[0][4] = (0.5*tau_skin[0]-0.5*tau_skin[1])+es_ext*(0.8660254037844386*tau_skin[2]-0.8660254037844386*tau_skin[3]); 
+  q[1][4] = (0.5*tau_skin[1]+0.5*tau_skin[0])+es*(0.8660254037844386*tau_skin[3]+0.8660254037844386*tau_skin[2]); 
+  q_ext[1][4] = (0.5*tau_skin[1]+0.5*tau_skin[0])+es_ext*(0.8660254037844386*tau_skin[3]+0.8660254037844386*tau_skin[2]); 
 
   double flux_n[5][2]; 
   double rate = 0.0; 
@@ -91,5 +91,5 @@ GKYL_CU_DH double gr_euler_mapped_edge_flux_surfx_2x_ser_p1(const gkyl_gr_euler_
   ser_2x_p1_upwind_quad_to_modal(flux_n[3], &flux[6]); 
   ser_2x_p1_upwind_quad_to_modal(flux_n[4], &flux[8]); 
 
-  return 3.0*rate/dx[0]; 
+  return 3.0*rate/dx[1]; 
 } 

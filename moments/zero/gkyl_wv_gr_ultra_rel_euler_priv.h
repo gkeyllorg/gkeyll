@@ -228,55 +228,9 @@ gr_ultra_rel_euler_node_prim(
 }
 
 /**
- * Flux of a state through the coordinate surfaces of direction dir at a point, in the coordinates
- * of the spacetime, lapse f^dir - shift^dir q in closed form:
- * q (lapse v^dir - shift^dir) + lapse p [v^dir, delta^dir_j], and the two acoustic characteristic
- * speeds through those surfaces, lenr lambda-+ - shift^dir with lambda-+ the speeds along the
- * unit normal of the surfaces and lenr = lapse sqrt(gamma^dir,dir).
- *
- * @param lapse Lapse at the point.
- * @param shift Shift at the point.
- * @param inv_dd gamma^dir,dir at the point.
- * @param dir Direction.
- * @param q State sqrt(gamma) [E, S_i].
- * @param prim Its primitive variables (see gr_ultra_rel_euler_node_prim).
- * @param flux On output, the flux.
- * @param lm On output, the smaller speed.
- * @param lp On output, the larger speed.
- */
-GKYL_CU_DH static inline void
-gr_ultra_rel_euler_node_flux(
-  double lapse, const double *shift, double inv_dd, int dir, const double *q, const double *prim,
-  double *flux, double *lm, double *lp
-)
-{
-  double adv = lapse * prim[dir] - shift[dir], lapse_p = lapse * prim[3];
-  flux[0] = q[0] * adv + lapse_p * prim[dir];
-  flux[1] = q[1] * adv;
-  flux[2] = q[2] * adv;
-  flux[3] = q[3] * adv;
-  flux[1 + dir] += lapse_p;
-
-  // Speeds in the frame whose normal is the unit normal of the surface: the velocity along it is
-  // v^dir / sqrt(gamma^dir,dir), and the speeds depend on the tangential velocity through its
-  // length only.
-  double len = sqrt(inv_dd);
-  double vn = prim[dir] / len;
-  struct sr_ultra_rel_euler_prim pv;
-  pv.v[0] = vn;
-  pv.v[1] = sqrt(fmax(1.0 - prim[5] - vn * vn, 0.0));
-  pv.v[2] = 0.0;
-  pv.w2inv = prim[5];
-  double lm_frame, lp_frame;
-  sr_ultra_rel_euler_speeds(1.0 + prim[4], &pv, &lm_frame, &lp_frame);
-  *lm = lapse * len * lm_frame - shift[dir];
-  *lp = lapse * len * lp_frame - shift[dir];
-}
-
-/**
- * Flux of a state along a direction a of a grid mapped by mapc2p at a point, in the coordinates of
- * the spacetime: rjac sum_i jac_dual[i] (lapse f^i - shift^i q), with jac_dual[i] = J e^a_i (J the
- * Jacobian of the map times sqrt(gamma), e^a the dual vector of direction a) and rjac the
+ * Flux of a state along a direction a of a grid at a point, in the coordinates of the spacetime:
+ * rjac sum_i jac_dual[i] (lapse f^i - shift^i q), with jac_dual[i] = J e^a_i (J the Jacobian of
+ * the map of the grid times sqrt(gamma), e^a the dual vector of direction a) and rjac the
  * reciprocal of the projection of J at the point. f^i is homogeneous of degree one in the state,
  * so that a state densitized by 1/rjac gives the flux of the state densitized by J.
  *
@@ -289,7 +243,7 @@ gr_ultra_rel_euler_node_flux(
  * @param flux On output, the flux.
  */
 GKYL_CU_DH static inline void
-gr_ultra_rel_euler_node_flux_mapped(
+gr_ultra_rel_euler_node_flux(
   double lapse, const double *shift, double rjac, const double *jac_dual, const double *q,
   const double *prim, double *flux
 )

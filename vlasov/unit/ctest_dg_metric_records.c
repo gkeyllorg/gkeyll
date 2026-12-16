@@ -97,7 +97,7 @@ test_uniform(void)
         TEST_CHECK(rec->num_surf_nodes == nsn && rec->num_vol_nodes == nvn);
         TEST_CHECK(rec->face->size == 1 && rec->vol->size == 1 && rec->center->size == 1);
         TEST_CHECK(rec->node_geom == 0 && rec->chart_src == 0);
-        TEST_CHECK(rec->face_dens == 0 && rec->press_fac == 0);
+        TEST_CHECK(rec->press_fac == 0);
 
         struct gkyl_wave_geom *wg = gkyl_wave_geom_new(&grid, &local_ext, 0, 0, false);
         const struct gkyl_wave_cell_geom *flat = gkyl_wave_geom_get(wg, local_ext.lower);
@@ -124,6 +124,12 @@ test_uniform(void)
           }
         }
         gkyl_wave_geom_release(wg);
+        // The last frame of the cell center: the coordinate directions.
+        for (int i = 0; i < 3; ++i) {
+          TEST_CHECK(center[cdim].norm[i] == (i == 0 ? 1.0 : 0.0));
+          TEST_CHECK(center[cdim].tau1[i] == (i == 1 ? 1.0 : 0.0));
+          TEST_CHECK(center[cdim].tau2[i] == (i == 2 ? 1.0 : 0.0));
+        }
 
         const struct gkyl_gr_node_metric *metric = gkyl_array_cfetch(rec->vol, 0);
         const double ident[6] = {1.0, 0.0, 0.0, 1.0, 0.0, 1.0};
@@ -419,7 +425,7 @@ compare_records(
     err.map = fmax(err.map, max_abs_diff(num_map, (const double *)ma, (const double *)mb));
     const double *ca = gkyl_array_cfetch(ra->center, ra->stride * loc);
     const double *cb = gkyl_array_cfetch(rb->center, rb->stride * loc);
-    int num_center = cdim * sizeof(struct gkyl_gr_face_frame) / sizeof(double);
+    int num_center = (cdim + 1) * sizeof(struct gkyl_gr_face_frame) / sizeof(double);
     err.center = fmax(err.center, max_abs_diff(num_center, ca, cb));
     if (ra->node_geom) {
       int num_node = nvn * sizeof(struct gkyl_gr_node_geom) / sizeof(double);
@@ -1118,8 +1124,10 @@ frame_error(const struct gkyl_gr_metric_point *mp, const struct gkyl_gr_face_fra
 }
 
 // Records of a Kerr black hole on the grid without a map: at the nodes of the faces and at the cell
-// centers, the frames of the spacetime there; at the volume nodes, its metric and, with the terms
-// of a fluid, the metric with the gradient of the slab and the frame of the coordinate directions.
+// centers, the frames of the spacetime there, and at the centers also that of the coordinate
+// directions; at the volume nodes, its metric and, with the terms of a fluid, the metric with the
+// gradient of the slab and the frame of the coordinate directions. With the terms of a fluid the
+// lenr and shift of the frames of the faces carry sqrt(gamma) of the node.
 static void
 test_spacetime(void)
 {
@@ -1167,11 +1175,18 @@ test_spacetime(void)
             for (int s = 0; s < nsn; ++s) {
               node_position(poly_order + 1, &grid, xmid, d, s, x);
               gkyl_gr_spacetime_metric_point(st, 0.0, x[0], x[1], x[2], &mp);
-              err_face = fmax(err_face, frame_error(&mp, &frame[d * nsn + s], d));
+              double inv[3][3], area = k == 1 ? sqrt(gkyl_gr_metric_point_inv(&mp, inv)) : 1.0;
+              struct gkyl_gr_face_frame unit = frame[d * nsn + s];
+              unit.lenr = unit.lenr / area;
+              for (int i = 0; i < 3; ++i) {
+                unit.shift[i] = unit.shift[i] / area;
+              }
+              err_face = fmax(err_face, frame_error(&mp, &unit, d));
             }
             gkyl_gr_spacetime_metric_point(st, 0.0, xmid[0], xmid[1], xmid[2], &mp);
             err_center = fmax(err_center, frame_error(&mp, &center[d], d));
           }
+          err_center = fmax(err_center, frame_error(&mp, &center[cdim], 0));
           for (int n = 0; n < nvn; ++n) {
             node_position(poly_order + 1, &grid, xmid, cdim, n, x);
             gkyl_gr_spacetime_metric_point(st, 0.0, x[0], x[1], x[2], &mp);

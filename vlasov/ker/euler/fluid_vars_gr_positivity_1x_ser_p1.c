@@ -8,7 +8,8 @@ GKYL_CU_DH int fluid_vars_gr_positivity_1x_ser_p1(double eps, const struct gkyl_
   // frame_lo: [d] Frames of the 1 surface Gauss-Legendre nodes of the lower face of direction d. 
   // frame_up: [d] Frames of the 1 surface Gauss-Legendre nodes of the upper face of direction d. 
   //           A face on an axis of the chart has frames with lenr = 0: its nodes are left out. 
-  // fluid:    In/out fluid state sqrt(gamma) [D, S_x, S_y, S_z, tau]; the slopes are scaled toward the cell averages. 
+  // fluid:    In/out fluid state J [D, S_x, S_y, S_z, tau] (J the Jacobian of the map times sqrt(gamma)); the slopes are 
+  //           scaled toward the cell averages. 
   // Returns -1 (cell average inadmissible at a point: nothing done), or the sum of 1 (D slopes 
   // scaled) and 2 (all slopes scaled for q), 0 when untouched. 
   double *D = &fluid[0]; 

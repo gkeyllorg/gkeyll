@@ -1426,14 +1426,12 @@ struct vm_fluid_species {
     // GR Euler and ultra-relativistic GR Euler
     struct {
       // Primitive variables at the interior Gauss-Legendre nodes,
-      // [v^x, v^y, v^z, sqrt(gamma) p, cs^2, 1/W^2] (read by the volume term), and the expansions
-      // [rho, v^x, v^y, v^z, p] or [e, v^x, v^y, v^z] written with each frame.
+      // [v^x, v^y, v^z, J sqrt(gamma) p, cs^2, 1/W^2] with J the Jacobian of the map of the grid
+      // (read by the volume term), and the expansions [rho, v^x, v^y, v^z, p] or
+      // [e, v^x, v^y, v^z] written with each frame.
       struct gkyl_array *gr_prim;
       struct gkyl_array *gr_prim_out;
-      // Records of the geometry from the metric of the spacetime, with the frames of the cell
-      // centers for the slope limiter (limit_fluid).
-      struct gkyl_dg_metric_records *gr_records;
-      // Recovery, positivity limiter and integrated quantities.
+      // Recovery, limiters and integrated quantities.
       struct gkyl_dg_calc_gr_fluid_vars *calc_gr_fluid_vars;
     };
     // Canonical PB Fluid such as incompressible Euler or Hasegawa-Wakatani
@@ -1515,16 +1513,22 @@ struct vm_fluid_species {
   // Position map: the state carries the position-map Jacobian J (constant in a cell) on a
   // non-identity map, and the physical state (fluid_no_J, over the extended range) gives the
   // primitive variables, the DG operator and the forces; the right-hand side is the physical rate
-  // times J. On the identity map the state is the physical one (fluid_no_J is NULL).
+  // times J. The solver of a general relativistic fluid takes the evolved state, with the records
+  // of the map (map_records). On the identity map the state is the physical one (fluid_no_J is
+  // NULL).
   bool weight_by_pos_jacob; // the state carries the position-map Jacobian
   struct gkyl_array *fluid_no_J; // physical state (NULL on the identity map)
   struct gkyl_array *em_no_J; // physical field of the explicit Lorentz force on a position map
-  // The physical state of a state: the state itself (identity map) or its division by J into
-  // fluid_no_J (over the extended range).
+  // The state the solver takes from a state: the state itself (identity map, general relativistic
+  // fluid) or its division by J into fluid_no_J (over the extended range).
   const struct gkyl_array *(*physical_func)(
     gkyl_vlasov_app *app, struct vm_fluid_species *f, const struct gkyl_array *fluid
   );
-  // Multiply a physical state or rate by J in place over a range (no-op on the identity map).
+  // Multiply the rate of that state by J in place over a range (no-op where it is the state).
+  void (*rate_weight_func)(
+    gkyl_vlasov_app *app, struct gkyl_array *arr, const struct gkyl_range *range
+  );
+  // Multiply a physical state by J in place over a range (no-op on the identity map).
   void (*weight_func)(gkyl_vlasov_app *app, struct gkyl_array *arr, const struct gkyl_range *range);
 
   // Mapping mapc2p (an Euler or isothermal Euler fluid): the state is J times the physical state,
@@ -1540,10 +1544,14 @@ struct vm_fluid_species {
   bool is_chart; // the coordinates are those of a chart of flat space other than the Cartesian
   struct gkyl_chart_metric_ctx chart_ctx; // context of the metric of the chart
   struct gkyl_dg_geom *dg_geom; // geometry of the map (0 without the map)
-  struct gkyl_dg_metric_records *map_records; // its records (0 without the map)
+  // Records of the geometry of the grid: on the mapping mapc2p those of its map; for a general
+  // relativistic fluid those of the map of every grid in the spacetime of the app, with the frames
+  // of the cell centers for limit_fluid (0 for the other fluids without the map).
+  struct gkyl_dg_metric_records *map_records;
   struct gkyl_array *fluid_no_J_host; // host array of fluid_no_J (0 without the map)
-  // The physical state of a state for the output and its primitive variables: physical_func, or
-  // on the mapping mapc2p the division into fluid_no_J (over the local range).
+  // The physical state of a state for the output and its primitive variables: the state itself on
+  // the identity map, or its division by J into fluid_no_J (on the mapping mapc2p over the local
+  // range).
   const struct gkyl_array *(*physical_out_func)(
     gkyl_vlasov_app *app, struct vm_fluid_species *f, const struct gkyl_array *fluid
   );
@@ -1559,8 +1567,8 @@ struct vm_fluid_species {
     gkyl_vlasov_app *app, struct vm_fluid_species *f, const struct gkyl_array *fluid_phys
   );
   // Flux boundary condition of each edge this rank holds ([d] lower, [d + cdim] upper edge of
-  // d): the absorbing walls, and on the mapping mapc2p the copy and reflecting edges and the
-  // axis of a chart.
+  // d): the absorbing walls, for a general relativistic fluid and on the mapping mapc2p the copy
+  // and reflecting edges, and the axis of a chart.
   enum gkyl_dg_fluid_flux_bc flux_bc[2 * GKYL_MAX_CDIM];
   // Wedge directions of the mapping mapc2p (the map repeats up to a rotation over their extent):
   // their ghost cells take the periodic image, and on the ranks that hold the edge the momentum

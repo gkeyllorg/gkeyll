@@ -162,7 +162,6 @@ gr_eqn_test_new(int cdim, bool is_ultra_rel, int rp, bool is_curved)
     .cbasis = &et.basis,
     .conf_range = &et.local_ext,
     .wv_eqn = et.wv,
-    .pos_map = et.pos_map,
     .records = et.records,
     .prim = et.prim,
     .conf_flux_surf = et.conf_flux_surf,
@@ -758,7 +757,7 @@ test_horizon_flux(bool is_ultra_rel)
       par_euler.eos = container_of(et.wv, struct wv_gr_euler, sr.eqn)->sr.eos;
     }
     const double ex[3] = {1.0, 0.0, 0.0}, ey[3] = {0.0, 1.0, 0.0}, ez[3] = {0.0, 0.0, 1.0};
-    const double dx[1] = {1.0}, jacob_pos[2] = {1.0, 1.0};
+    const double dx[1] = {1.0};
     uint64_t st = 19;
     double worst = 0.0, lax_diff = 0.0;
     for (int trial = 0; trial < 50; ++trial) {
@@ -767,8 +766,9 @@ test_horizon_flux(bool is_ultra_rel)
       gkyl_gr_spacetime_metric_point(et.spacetime, 0.0, 0.5 + rnd(&st), 0.0, 0.0, &mp);
       gkyl_gr_metric_point_face_frame(&mp, ex, ey, ez, &frame);
       double ql[5], qr[5], fl[10] = {0.0}, fr[10] = {0.0}, flux[5], ref[5];
-      // The states of the two sides carry sqrt(gamma) of the node: unit factors of the traces.
-      const double dens[2] = {1.0, 1.0};
+      // The states of the two sides and of the reference flux carry sqrt(gamma) of the node: unit
+      // reciprocal traces with the frame of unit area.
+      const struct gkyl_dg_map_face map = {.rjac = {1.0, 1.0}, .area = 1.0};
       random_state(&et, &mp, &st, ql);
       random_state(&et, &mp, &st, qr);
       for (int m = 0; m < et.num_eq; ++m) {
@@ -777,12 +777,10 @@ test_horizon_flux(bool is_ultra_rel)
       }
       if (is_ultra_rel) {
         dg_gr_ultra_rel_euler_flux_surf_kernels[0].kernels[0](
-          &par_ultra_rel, dx, jacob_pos, jacob_pos, &frame, dens, fl, fr, flux
+          &par_ultra_rel, dx, &frame, &map, fl, fr, flux
         );
       } else {
-        dg_gr_euler_flux_surf_kernels[0].kernels[0](
-          &par_euler, dx, jacob_pos, jacob_pos, &frame, dens, fl, fr, flux
-        );
+        dg_gr_euler_flux_surf_kernels[0].kernels[0](&par_euler, dx, &frame, &map, fl, fr, flux);
       }
       coord_flux(&et, &mp, 0, qr, ref);
       for (int m = 0; m < et.num_eq; ++m) {

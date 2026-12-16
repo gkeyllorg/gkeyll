@@ -16,7 +16,7 @@
 // chart. Variant of rt_dg_gr_euler_sph_michel_tetrad_2x with the other Riemann solver.
 // At t = 20 the L1 difference between the cell averages and the cell averages of the exact solution,
 // over the L1 norm of the latter (weights dr dtheta), is 4.1e-4 (sqrt(gamma) D), 7.2e-4 (sqrt(gamma)
-// S_r) and 4.0e-4 (sqrt(gamma) tau), and the same to two digits over the cells next to the axis
+// S_r) and 4.0e-4 (sqrt(gamma) tau), and within 1% of these over the cells next to the axis
 // alone. The cell average of S_theta / r stays below 1e-13 of that of S_r.
 
 #include <math.h>

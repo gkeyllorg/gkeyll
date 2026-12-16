@@ -27,8 +27,8 @@ struct gkyl_dg_updater_fluid_inp {
   // Wave geometry of the faces, on the range of the arrays (the Euler equations in flat space, on
   // a grid without the map mapc2p).
   const struct gkyl_wave_geom *geom;
-  // Position map (REQUIRED for Euler, isothermal Euler, SR Euler, ultra-relativistic SR Euler and
-  // the GR Euler equations).
+  // Position map (REQUIRED for Euler, isothermal Euler, SR Euler and ultra-relativistic SR Euler;
+  // the records of the GR Euler equations hold the map).
   const struct gkyl_vlasov_position_map *pos_map;
   // Auxiliary arrays: struct gkyl_dg_advection_auxfields, gkyl_dg_euler_auxfields,
   // gkyl_dg_sr_euler_auxfields, gkyl_dg_sr_ultra_rel_euler_auxfields, gkyl_dg_gr_euler_auxfields or

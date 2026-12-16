@@ -38,16 +38,12 @@ struct gkyl_dg_metric_records {
   // coordinates (gkyl_gr_metric_point_slab) and the frame of the coordinate directions, struct
   // gkyl_gr_node_geom.
   struct gkyl_array *node_geom;
-  // With with_center: frames of the center of a cell, cdim struct gkyl_gr_face_frame.
+  // With with_center: frames of the center of a cell, cdim + 1 struct gkyl_gr_face_frame: one per
+  // direction of the grid, then that of the coordinate directions.
   struct gkyl_array *center;
   // With map_with_sqrt_det: gradient of the metric and pressure factor at the volume nodes, struct
   // gkyl_dg_chart_source.
   struct gkyl_array *chart_src;
-  // With with_fluid_terms and without a dg_geom: at the surface nodes of the lower faces, a pair of
-  // doubles, sqrt(det gamma_ij) of the node over the trace there of the expansion of
-  // sqrt(det gamma_ij) of the cell below the face ([0]) and of the cell ([1]); 0 where that trace
-  // is not positive.
-  struct gkyl_array *face_dens;
   // With with_fluid_terms: at the volume nodes, three doubles, for each momentum component i the
   // weak divergence g_i of alpha J e^a_i times rjac of the terms of the map, minus
   // alpha gamma^jk d_i gamma_jk / 2 + d_i alpha = d_i (alpha sqrt(gamma)) / sqrt(gamma) of the
@@ -84,7 +80,7 @@ struct gkyl_dg_metric_records_inp {
   // Whether the state of the fluid the records serve carries sqrt(det gamma_ij) (metric_func is
   // required): J is then everywhere the Jacobian of the map times sqrt(det gamma_ij) at the node.
   // map_with_sqrt_det: a Newtonian fluid in a chart of flat space (chart_src).
-  // with_fluid_terms: a relativistic fluid (node_geom, press_fac, and face_dens without a dg_geom).
+  // with_fluid_terms: a relativistic fluid (node_geom and press_fac).
   bool map_with_sqrt_det;
   bool with_fluid_terms;
   bool use_gpu; // Whether the records are read on the GPU.
@@ -105,16 +101,16 @@ struct gkyl_dg_metric_records_inp {
  *   the map. On the lower faces of the lowest cells of the range, rjac[0] is the trace from the
  *   cell itself.
  * - The frame of the center of a cell in a direction is that of the metric at the mean position of
- *   its volume nodes and of the triple of the mean J e^d and tangent vectors, without an area.
+ *   its volume nodes and of the triple of the mean J e^d and tangent vectors, without an area. The
+ *   last frame of the center is that of the metric there and of the coordinate directions, as the
+ *   frames of node_geom at the volume nodes.
  *
  * For a state that carries sqrt(det gamma_ij) (map_with_sqrt_det, with_fluid_terms), J is the
  * Jacobian of the map times sqrt(det gamma_ij) at the node: in J e^a_i, in the projection, and in
  * lenr and shift of the frames. Where the projection is not positive, or sqrt(det gamma_ij) of a
  * face node vanishes (a face on an axis of the chart), the reciprocal and lenr are 0: no state is
- * formed there. The frames of a relativistic fluid without a dg_geom carry neither the area element
- * nor sqrt(det gamma_ij), which its kernels take from jacob_pos and face_dens. The pressure factors
- * are computed in the cells that have an upper neighbor in the range in every direction (0 in the
- * others).
+ * formed there. The pressure factors are computed in the cells that have an upper neighbor in the
+ * range in every direction (0 in the others).
  *
  * @param inp Input parameters defined in gkyl_dg_metric_records_inp struct.
  * @return New records.

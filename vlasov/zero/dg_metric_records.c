@@ -14,9 +14,8 @@ static void
 dg_metric_records_free(const struct gkyl_ref_count *ref)
 {
   struct gkyl_dg_metric_records *rec = container_of(ref, struct gkyl_dg_metric_records, ref_count);
-  struct gkyl_array *arrs[] = {rec->face,      rec->vol,       rec->face_map,
-                               rec->vol_map,   rec->node_geom, rec->center,
-                               rec->chart_src, rec->face_dens, rec->press_fac};
+  struct gkyl_array *arrs[] = {rec->face,      rec->vol,    rec->face_map,  rec->vol_map,
+                               rec->node_geom, rec->center, rec->chart_src, rec->press_fac};
   for (int i = 0; i < (int)(sizeof(arrs) / sizeof(arrs[0])); ++i) {
     if (arrs[i]) {
       gkyl_array_release(arrs[i]);
@@ -271,14 +270,6 @@ dg_metric_records_carries_sqrt_det(const struct gkyl_dg_metric_records_inp *inp)
   return inp->map_with_sqrt_det || inp->with_fluid_terms;
 }
 
-// Whether the records serve the kernels of a relativistic fluid that take the Jacobian of the
-// position map and sqrt(gamma) of the faces themselves (face_dens): the frames carry neither.
-static bool
-dg_metric_records_has_face_dens(const struct gkyl_dg_metric_records_inp *inp)
-{
-  return inp->with_fluid_terms && !inp->dg_geom;
-}
-
 // Records of the volume nodes of the cell at loc from the geometry of the map there (vol), and the
 // expansion of J in the cell (jac_c): its value at the first node (the last entry) and the
 // projection of the difference from it, so that a constant J has exactly its value everywhere.
@@ -338,8 +329,7 @@ dg_metric_records_vol_nodes(
 // there (surf), and, where face_press is given, the flux alpha J e^d_i of a unit pressure at rest
 // through each node, with J the Jacobian of the map times sqrt(det gamma_ij) (cdim blocks of
 // num_surf_nodes triples). On an axis of the chart sqrt(det gamma_ij) vanishes and the inverse
-// metric is not finite: the face has lenr 0 and no state is formed there. face_dens, where the
-// records have it, takes sqrt(det gamma_ij) of the node in both entries.
+// metric is not finite: the face has lenr 0 and no state is formed there.
 static void
 dg_metric_records_surf_nodes(
   const struct gkyl_dg_metric_records_inp *inp, const struct dg_metric_records_quad *quad,
@@ -350,15 +340,12 @@ dg_metric_records_surf_nodes(
   bool carries_sqrt_det = dg_metric_records_carries_sqrt_det(inp);
   struct gkyl_gr_face_frame *frame = gkyl_array_fetch(rec->face, rec->stride * loc);
   struct gkyl_dg_map_face *fmap = gkyl_array_fetch(rec->face_map, rec->map_stride * loc);
-  double *dens = rec->face_dens ? gkyl_array_fetch(rec->face_dens, rec->stride * loc) : 0;
   for (int f = 0; f < quad->cdim * quad->num_surf_nodes; ++f) {
     struct gkyl_gr_metric_point mp = dg_metric_records_metric_at(inp, surf[f].x);
     double sqrt_det = dg_metric_records_sqrt_det(&mp);
     gkyl_gr_metric_point_face_frame(&mp, surf[f].norm.x, surf[f].tau1.x, surf[f].tau2.x, &frame[f]);
     fmap[f].area = surf[f].area_elem;
-    double fac = dg_metric_records_has_face_dens(inp) ?
-                   1.0 :
-                   surf[f].area_elem * (carries_sqrt_det ? sqrt_det : 1.0);
+    double fac = surf[f].area_elem * (carries_sqrt_det ? sqrt_det : 1.0);
     frame[f].lenr = carries_sqrt_det && !(sqrt_det > 0.0) ? 0.0 : fac * frame[f].lenr;
     for (int i = 0; i < 3; ++i) {
       frame[f].shift[i] *= fac;
@@ -368,15 +355,12 @@ dg_metric_records_surf_nodes(
         face_press[3 * f + i] = mp.lapse * surf[f].area_elem * sqrt_det * surf[f].norm.x[i];
       }
     }
-    if (dens) {
-      dens[2 * f] = dens[2 * f + 1] = sqrt_det;
-    }
   }
 }
 
-// Frames of the center of a cell, one per direction, from the geometry of the map at its volume
-// nodes (vol): that of the metric at the mean position of the nodes and the triple of the mean
-// J e^d and tangent vectors of the map.
+// Frames of the center of a cell from the geometry of the map at its volume nodes (vol): for each
+// direction that of the metric at the mean position of the nodes and the triple of the mean J e^d
+// and tangent vectors of the map, and last that of the metric there and the coordinate directions.
 static void
 dg_metric_records_center(
   const struct gkyl_dg_metric_records_inp *inp, const struct dg_metric_records_quad *quad,
@@ -405,6 +389,8 @@ dg_metric_records_center(
     gkyl_dg_geom_surf_frame(quad->cdim, d, jac_dual[d], tang, &sg);
     gkyl_gr_metric_point_face_frame(&mp, sg.norm.x, sg.tau1.x, sg.tau2.x, &frame[d]);
   }
+  const double ex[3] = {1.0, 0.0, 0.0}, ey[3] = {0.0, 1.0, 0.0}, ez[3] = {0.0, 0.0, 1.0};
+  gkyl_gr_metric_point_face_frame(&mp, ex, ey, ez, &frame[quad->cdim]);
 }
 
 // Reciprocal of the trace of the expansion of J of a cell (dg_metric_records_vol_nodes) at a
@@ -422,8 +408,7 @@ dg_metric_records_rtrace(
 
 // Reciprocals of the traces of J (jac, its expansion in every cell of range) at the surface nodes
 // of the lower faces of a cell, from the cell below the face and from the cell; on a face without
-// a cell below it in range, the trace from the cell on both sides. face_dens, where the records
-// have it, is sqrt(det gamma_ij) of the node (set before) times those of sqrt(det gamma_ij) alone.
+// a cell below it in range, the trace from the cell on both sides.
 static void
 dg_metric_records_face_traces(
   const struct gkyl_dg_metric_records_inp *inp, const struct dg_metric_records_quad *quad,
@@ -434,7 +419,6 @@ dg_metric_records_face_traces(
   int nsn = quad->num_surf_nodes, nb = quad->num_basis;
   long loc = gkyl_range_idx(range, idx);
   struct gkyl_dg_map_face *fmap = gkyl_array_fetch(rec->face_map, rec->map_stride * loc);
-  double *dens = rec->face_dens ? gkyl_array_fetch(rec->face_dens, rec->stride * loc) : 0;
   const double *jac_c = gkyl_array_cfetch(jac, loc);
   for (int d = 0; d < quad->cdim; ++d) {
     int idx_l[GKYL_MAX_CDIM];
@@ -444,19 +428,12 @@ dg_metric_records_face_traces(
     const double *jac_l = has_lower ? gkyl_array_cfetch(jac, gkyl_range_idx(range, idx_l)) : 0;
     const double *phi_lo = &quad->phi_surf[(d * 2 + 0) * nsn * nb];
     const double *phi_up = &quad->phi_surf[(d * 2 + 1) * nsn * nb];
-    double jac_pos[3];
-    double pos_c = dg_metric_records_pos_jac(inp, idx, jac_pos);
-    double pos_l = has_lower ? dg_metric_records_pos_jac(inp, idx_l, jac_pos) : pos_c;
     for (int s = 0; s < nsn; ++s) {
       int f = d * nsn + s;
       double rjac_c = dg_metric_records_rtrace(inp, nb, jac_c, &phi_lo[s * nb]);
       fmap[f].rjac[1] = rjac_c;
       fmap[f].rjac[0] = has_lower ? dg_metric_records_rtrace(inp, nb, jac_l, &phi_up[s * nb]) :
                                     rjac_c;
-      if (dens) {
-        dens[2 * f] *= pos_l * fmap[f].rjac[0];
-        dens[2 * f + 1] *= pos_c * fmap[f].rjac[1];
-      }
     }
   }
 }
@@ -690,13 +667,11 @@ gkyl_dg_metric_records_new(const struct gkyl_dg_metric_records_inp *inp)
   rec->vol_map = dg_metric_records_mkarr(true, sizeof(struct gkyl_dg_map_vol[nvn]), num_map_elem);
   rec->node_geom =
     dg_metric_records_mkarr(inp->with_fluid_terms, sizeof(struct gkyl_gr_node_geom[nvn]), num_elem);
-  rec->center =
-    dg_metric_records_mkarr(inp->with_center, sizeof(struct gkyl_gr_face_frame[cdim]), num_elem);
+  rec->center = dg_metric_records_mkarr(
+    inp->with_center, sizeof(struct gkyl_gr_face_frame[cdim + 1]), num_elem
+  );
   rec->chart_src = dg_metric_records_mkarr(
     inp->map_with_sqrt_det, sizeof(struct gkyl_dg_chart_source[nvn]), num_elem
-  );
-  rec->face_dens = dg_metric_records_mkarr(
-    dg_metric_records_has_face_dens(inp), sizeof(double[2 * nfn]), num_elem
   );
   rec->press_fac =
     dg_metric_records_mkarr(inp->with_fluid_terms, sizeof(double[3 * nvn]), num_elem);
@@ -704,9 +679,8 @@ gkyl_dg_metric_records_new(const struct gkyl_dg_metric_records_inp *inp)
   dg_metric_records_fill(inp, &range, rec);
 
   if (inp->use_gpu) {
-    struct gkyl_array **arrs[] = {&rec->face,      &rec->vol,       &rec->face_map,
-                                  &rec->vol_map,   &rec->node_geom, &rec->center,
-                                  &rec->chart_src, &rec->face_dens, &rec->press_fac};
+    struct gkyl_array **arrs[] = {&rec->face,      &rec->vol,    &rec->face_map,  &rec->vol_map,
+                                  &rec->node_geom, &rec->center, &rec->chart_src, &rec->press_fac};
     for (int i = 0; i < (int)(sizeof(arrs) / sizeof(arrs[0])); ++i) {
       dg_metric_records_to_dev(arrs[i]);
     }

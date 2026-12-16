@@ -1,23 +1,23 @@
 #include <gkyl_gr_euler_kernels.h> 
-GKYL_CU_DH void gr_euler_vol_1x_ser_p1(const double *w, const double *dxv, const double *jacob_pos, 
-  const struct gkyl_gr_node_geom *geom, const double *press_fac, const double *prim, const double *fluid, 
+GKYL_CU_DH void gr_euler_vol_1x_ser_p1(const double *dxv, const struct gkyl_gr_node_geom *geom, 
+  const struct gkyl_dg_map_vol *map, const double *press_fac, const double *prim, const double *fluid, 
   double* GKYL_RESTRICT out) 
 { 
-  // w[NDIM]:   Cell-center coordinates.
   // dxv[NDIM]: Cell spacing (computational).
-  // jacob_pos: Position-map Jacobian per configuration direction (cdim blocks of 2 equal
-  //            entries): the physical size of the cell in direction d is J_d dxv[d].
-  // geom:      Metric, its gradient and an orthonormal frame at the 2 interior Gauss-Legendre
+  // geom:      Metric, its gradient and an orthonormal frame at the 2 volume Gauss-Legendre
   //            nodes (node order of gkyl_dg_conf_nodal).
-  // press_fac: At each node, 3 values: for each momentum component, the weak derivative of
-  //            alpha sqrt(gamma) (nodes of the fluxes of the solve) minus its derivative at
-  //            the node, over sqrt(gamma).
+  // map:       Terms of the map of the grid at the same nodes (J e^a_i and rjac, J the
+  //            Jacobian of the map times sqrt(gamma)): node q takes map[q].
+  // press_fac: At each node, 3 values: for each momentum component, rjac times the weak
+  //            divergence of alpha J e^a_i (nodes of the fluxes of the solve) minus
+  //            d_i (alpha sqrt(gamma)) / sqrt(gamma) at the node.
   // prim:      Primitive variables at the same nodes, in blocks
-  //            [v^x, v^y, v^z, sqrt(gamma) p, cs^2, 1/W^2].
-  // fluid:     sqrt(gamma) [D, S_x, S_y, S_z, tau], Fluid input state vector.
+  //            [v^x, v^y, v^z, p/rjac, cs^2, 1/W^2].
+  // fluid:     J [D, S_x, S_y, S_z, tau], Fluid input state vector (momentum with the index
+  //            down in the basis of the chart).
   // out:       Incremented output.
 
-  const double dx10 = 2.0/(dxv[0]*jacob_pos[0]); 
+  const double dx10 = 2.0/dxv[0]; 
 
   double qn[10]; 
   dg_conf_nodal_conf_to_nodal_1x_ser_p1(&fluid[0], &qn[0]); 
@@ -42,9 +42,9 @@ GKYL_CU_DH void gr_euler_vol_1x_ser_p1(const double *w, const double *dxv, const
     src[4 + q] = rate_mom[1] + pv[3]*press_fac[3*q + 1]; 
     src[6 + q] = rate_mom[2] + pv[3]*press_fac[3*q + 2]; 
 
-    double f[5], lm, lp; 
-    // Direction x: gamma^xx = sum_a e_a^x e_a^x. 
-    gr_euler_node_flux(mp->lapse, mp->shift, fr->norm[0]*fr->norm[0] + fr->tau1[0]*fr->tau1[0] + fr->tau2[0]*fr->tau2[0], 0, qv, pv, f, &lm, &lp); 
+    double f[5]; 
+    // Direction x of the grid: rjac J e^x_i (alpha f^i - beta^i q). 
+    gr_euler_node_flux(mp->lapse, mp->shift, map[q].rjac, map[q].jac_dual[0], qv, pv, f); 
     fluxx[q] = f[0]; 
     fluxx[2 + q] = f[1]; 
     fluxx[4 + q] = f[2]; 

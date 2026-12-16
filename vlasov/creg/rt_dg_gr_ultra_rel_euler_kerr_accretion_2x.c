@@ -20,9 +20,9 @@
 // momentum index down in the basis of the chart. Variant of
 // rt_dg_gr_ultra_rel_euler_kerr_accretion_tetrad_2x with the other Riemann solver.
 // At t = 60 the L1 difference between the cell averages and the cell averages of the exact solution,
-// over the L1 norm of the latter (weights dr dtheta), is 9.2e-4 (sqrt(gamma) E) and 1.9e-3
-// (sqrt(gamma) S_r), and 7.3e-4 and 1.7e-3 over the cells next to the axis alone. The exact flow has
-// no momentum along theta or phi: the largest cell average of sqrt(gamma) S_theta / r is 5.4e-4 of
+// over the L1 norm of the latter (weights dr dtheta), is 1.5e-3 (sqrt(gamma) E) and 3.3e-3
+// (sqrt(gamma) S_r), and 1.2e-3 and 2.8e-3 over the cells next to the axis alone. The exact flow has
+// no momentum along theta or phi: the largest cell average of sqrt(gamma) S_theta / r is 1.0e-3 of
 // the largest of sqrt(gamma) S_r, and sqrt(gamma) S_phi stays below 1e-13 of it.
 
 #include <math.h>

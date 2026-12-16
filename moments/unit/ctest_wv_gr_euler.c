@@ -431,21 +431,22 @@ test_numerical_flux(void)
             worst_fluct = fmax(worst_fluct, fabs(flux[i] - (fl[i] + amdq[i])) / scale);
           }
 
-          // Equal states: the flux of the state through the face.
-          gr_euler_numerical_flux(gr_rps[r], gr_eos, qll, qll, lenr, shift, flux);
+          // Equal states: the flux of the state through the face, and its largest speed.
+          double speed = gr_euler_numerical_flux(gr_rps[r], gr_eos, qll, qll, lenr, shift, flux);
           for (int i = 0; i < 5; ++i) {
             worst_same = fmax(worst_same, fabs(flux[i] - fl[i]) / (1.0 + fabs(qll[i])));
           }
 
           // Node functions.
-          double prim[6], pv[5], fnode[5], fback[5], lm, lp;
+          double prim[6], pv[5], fnode[5], fback[5], jac_dual[3] = {0.0};
           gr_euler_node_prim(gr_eos, node.frame.norm, node.frame.tau1, node.frame.tau2, ql, prim);
           gkyl_wv_gr_euler_prim_vars(gr, &mp, ql, pv);
           for (int i = 0; i < 3; ++i) {
             worst_prim = fmax(worst_prim, fabs(prim[i] - pv[1 + i]));
           }
           worst_prim = fmax(worst_prim, fabs(prim[3] - sqrt_det * pv[4]) / (ql[0] + ql[4]));
-          gr_euler_node_flux(mp.lapse, mp.shift, inv[dir][dir], dir, ql, prim, fnode, &lm, &lp);
+          jac_dual[dir] = 1.0;
+          gr_euler_node_flux(mp.lapse, mp.shift, 1.0, jac_dual, ql, prim, fnode);
           gkyl_wv_eqn_rotate_to_global(gr, tau1, tau2, norm, fl, fback);
           for (int i = 0; i < 5; ++i) {
             worst_node = fmax(worst_node, fabs(fnode[i] - fback[i]) / (1.0 + fabs(ql[i])));
@@ -454,8 +455,8 @@ test_numerical_flux(void)
           struct sr_euler_prim pframe;
           sr_euler_prim_vars(&eos, qll, &pframe);
           sr_euler_speeds(&pframe, &lm_frame, &lp_frame);
-          worst_speed = fmax(worst_speed, fabs(lm - (lenr * lm_frame - shift)));
-          worst_speed = fmax(worst_speed, fabs(lp - (lenr * lp_frame - shift)));
+          double lam = fmax(fabs(lenr * lm_frame - shift), fabs(lenr * lp_frame - shift));
+          worst_speed = fmax(worst_speed, fabs(speed - lam));
 
           double rate[5], rate_mom[3];
           gr_euler_source_rate(&eos, &mp, ql, rate);
@@ -479,8 +480,9 @@ test_numerical_flux(void)
     TEST_MSG("node primitive variables: %g", worst_prim);
     TEST_CHECK(worst_node < 1.0e-12);
     TEST_MSG("node flux: %g", worst_node);
-    TEST_CHECK(worst_speed < 1.0e-12);
-    TEST_MSG("node speeds: %g", worst_speed);
+    // The solvers with two acoustic speeds widen them by 1e-8 of the largest.
+    TEST_CHECK(worst_speed < (gr_rps[r] == WV_GR_EULER_RP_LAX ? 1.0e-12 : 1.0e-8));
+    TEST_MSG("largest speed of equal states, solver %d: %g", r, worst_speed);
     TEST_CHECK(worst_src < 1.0e-12);
     TEST_MSG("node source: %g", worst_src);
     gkyl_wv_eqn_release(gr);

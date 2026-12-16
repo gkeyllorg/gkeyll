@@ -13,7 +13,7 @@
 // Largest number of interior Gauss-Legendre nodes of a cell (3x, p = 1) and of equations.
 #define DG_CALC_GR_FLUID_VARS_MAX_NODES 8
 #define DG_CALC_GR_FLUID_VARS_MAX_EQNS 5
-// Node primitive variables [v^x, v^y, v^z, sqrt(gamma) p, cs^2, 1/W^2].
+// Node primitive variables [v^x, v^y, v^z, J p, cs^2, 1/W^2].
 #define DG_CALC_GR_FLUID_VARS_NUM_PRIM 6
 
 typedef void (*gr_fluid_vars_nodal_t)(const double *in, double *GKYL_RESTRICT out);
@@ -92,17 +92,17 @@ struct gkyl_dg_calc_gr_fluid_vars {
   // rest_fac times its component 0 (tau + D, or E).
   int energy_comp;
   double rest_fac;
-  // Geometry of the records, a record per node of every cell (acquired): the geometry of the
-  // interior nodes, their metric, and the frames of the nodes of the lower faces.
+  // Geometry of the records, an element per cell (acquired): the geometry and the terms of the map
+  // at the interior nodes, and the frames of the nodes of the lower faces.
   const struct gkyl_array *node_geom;
-  const struct gkyl_array *vol;
+  const struct gkyl_array *vol_map;
   const struct gkyl_array *face_frame;
   // Frames of the characteristic limiter, cdim per cell (with the frames of the cell centers in
-  // the records, or NULL): the legs of the frame of the center of the cell for each direction, by
-  // their components along the legs of its frame for the first direction.
+  // the records, or NULL): the legs of the frame of the center of the cell for each direction of
+  // the grid, by their components along the legs of its frame of the coordinate directions.
   struct gkyl_array *limiter_frame;
-  // State divided by sqrt(gamma) at the interior nodes, with the momentum by its components along
-  // the legs of the frame of each node (with limiter_frame).
+  // State times rjac of the terms of the map (over J) at the interior nodes, with the momentum by
+  // its components along the legs of the frame of each node (with limiter_frame).
   struct gkyl_array *q;
   double limiter_fac; // Factor of the neighbor differences in the characteristic limiter.
   // Edges of the range that lie on an axis of the chart ([dir] lower, [dir + cdim] upper).
@@ -181,12 +181,12 @@ gr_fluid_vars_limit_ultra_rel(
 }
 
 /**
- * Characteristic limiter of one cell of q (the state of struct gkyl_dg_calc_gr_fluid_vars), in the
- * orthonormal frame of the cell center for each direction (limiter_frame). The first
- * direction limits the cell in place; every other direction limits a copy of the unlimited cell
- * and adds its change, so each direction sees the same cell and the result does not depend on the
- * order of the directions. The kernels read only the cell averages of the neighbors, which the
- * limiter does not change.
+ * Characteristic limiter of one cell of q (struct gkyl_dg_calc_gr_fluid_vars), in the orthonormal
+ * frame of the cell center for each direction of the grid (limiter_frame). The first direction
+ * limits the cell in place; every other direction limits a copy of the unlimited cell and adds its
+ * change, so each direction sees the same cell and the result does not depend on the order of the
+ * directions. The kernels read only the cell averages of the neighbors, which the limiter does not
+ * change.
  *
  * @param up Updater.
  * @param range Range of the state array.
@@ -241,8 +241,8 @@ gr_fluid_vars_cell_nodal(
   }
 }
 
-// Primitive variables [v^x, v^y, v^z, sqrt(gamma) p, cs^2, 1/W^2] at the interior nodes of a cell
-// from its state and the geometry of its nodes.
+// Primitive variables [v^x, v^y, v^z, J p, cs^2, 1/W^2] at the interior nodes of a cell from its
+// state and the geometry of its nodes.
 GKYL_CU_DH static inline void
 gr_fluid_vars_advance_cell(
   const struct gkyl_dg_calc_gr_fluid_vars *up, const struct gkyl_gr_node_geom *geom,
@@ -291,7 +291,7 @@ gr_fluid_vars_prim_out_cell(
 }
 
 // Cell averages of the components of the state of a cell and of its energy at infinity,
-// sqrt(gamma) (alpha E - beta^i S_i), the mean of its values at the interior nodes.
+// J (alpha E - beta^i S_i), the mean of its values at the interior nodes.
 GKYL_CU_DH static inline void
 gr_fluid_vars_integrated_cell(
   const struct gkyl_dg_calc_gr_fluid_vars *up, const struct gkyl_gr_node_geom *geom,
@@ -319,19 +319,19 @@ gr_fluid_vars_integrated_cell(
 }
 
 /**
- * Node values of q (the state of struct gkyl_dg_calc_gr_fluid_vars) of a cell from its state: the
- * state divided by sqrt(gamma), with the momentum S_i by its components S_i e_a^i along the legs
- * of the frame of each node.
+ * Node values of q (struct gkyl_dg_calc_gr_fluid_vars) of a cell from its state: the state times
+ * rjac of the terms of the map (over J), with the momentum S_i by its components S_i e_a^i along
+ * the legs of the frame of each node.
  *
  * @param up Updater.
- * @param metric Metric of the interior nodes of the cell.
+ * @param map Terms of the map at the interior nodes of the cell.
  * @param geom Geometry of the interior nodes of the cell.
  * @param fluid State of the cell.
  * @param qnodal On output, node values of q: num_equations blocks of num_nodes.
  */
 GKYL_CU_DH static inline void
 gr_fluid_vars_limiter_q_nodal(
-  const struct gkyl_dg_calc_gr_fluid_vars *up, const struct gkyl_gr_node_metric *metric,
+  const struct gkyl_dg_calc_gr_fluid_vars *up, const struct gkyl_dg_map_vol *map,
   const struct gkyl_gr_node_geom *geom, const double *fluid, double *qnodal
 )
 {
@@ -346,17 +346,18 @@ gr_fluid_vars_limiter_q_nodal(
     qnodal[3 * nn + n] =
       mom[0] * frame->tau2[0] + mom[1] * frame->tau2[1] + mom[2] * frame->tau2[2];
     for (int m = 0; m < ne; ++m) {
-      qnodal[m * nn + n] = qnodal[m * nn + n] / metric[n].sqrt_det;
+      qnodal[m * nn + n] = qnodal[m * nn + n] * map[n].rjac;
     }
   }
 }
 
 /**
- * Characteristic limiter of one cell of q (the state of struct gkyl_dg_calc_gr_fluid_vars): limits
- * q in place (gr_fluid_vars_limiter_cell) and adds to the state the change of sqrt(gamma) (q_lim -
- * beta) at the nodes, its momentum with the index down in the coordinate basis (the reciprocal
- * triple of the frame of each node), where the constant beta of each component of q keeps the cell
- * averages of the state. Only the coefficients above the cell average of the state change.
+ * Characteristic limiter of one cell of q (struct gkyl_dg_calc_gr_fluid_vars): limits q in place
+ * (gr_fluid_vars_limiter_cell) and adds to the state the change of J (q_lim - beta) at the nodes
+ * (J the reciprocal of rjac), its momentum with the index down in the coordinate basis (the
+ * reciprocal triple of the frame of each node), where the constant beta of each component of q
+ * keeps the cell averages of the state. Only the coefficients above the cell average of the state
+ * change.
  *
  * @param up Updater.
  * @param range Range of the arrays.
@@ -373,15 +374,15 @@ gr_fluid_vars_limiter_q_cell(
   double q_unlim[DG_CALC_GR_FLUID_VARS_MAX_EQNS * DG_CALC_GR_FLUID_VARS_MAX_NODES];
   double dq_nodal[DG_CALC_GR_FLUID_VARS_MAX_EQNS * DG_CALC_GR_FLUID_VARS_MAX_NODES];
   double dq[DG_CALC_GR_FLUID_VARS_MAX_NODES], nodal[DG_CALC_GR_FLUID_VARS_MAX_NODES];
-  double dfluid[DG_CALC_GR_FLUID_VARS_MAX_NODES], sqrt_det_modal[DG_CALC_GR_FLUID_VARS_MAX_NODES];
-  double sqrt_det[DG_CALC_GR_FLUID_VARS_MAX_NODES];
+  double dfluid[DG_CALC_GR_FLUID_VARS_MAX_NODES], jac_modal[DG_CALC_GR_FLUID_VARS_MAX_NODES];
+  double jac[DG_CALC_GR_FLUID_VARS_MAX_NODES];
   long loc = gkyl_range_idx(range, idx);
-  const struct gkyl_gr_node_metric *metric =
-    (const struct gkyl_gr_node_metric *)gkyl_array_cfetch(up->vol, loc);
+  const struct gkyl_dg_map_vol *map =
+    (const struct gkyl_dg_map_vol *)gkyl_array_cfetch(up->vol_map, loc);
   const struct gkyl_gr_node_geom *geom =
     (const struct gkyl_gr_node_geom *)gkyl_array_cfetch(up->node_geom, loc);
   for (int n = 0; n < nn; ++n) {
-    sqrt_det[n] = metric[n].sqrt_det;
+    jac[n] = 1.0 / map[n].rjac;
   }
   const double *q_c = (const double *)gkyl_array_cfetch(up->q, loc);
   double *fluid_c = (double *)gkyl_array_fetch(fluid, loc);
@@ -389,7 +390,7 @@ gr_fluid_vars_limiter_q_cell(
     q_unlim[k] = q_c[k];
   }
   gr_fluid_vars_limiter_cell(up, range, idx, up->q);
-  up->to_modal(sqrt_det, sqrt_det_modal);
+  up->to_modal(jac, jac_modal);
   // Change of q at the nodes.
   for (int m = 0; m < ne; ++m) {
     for (int k = 0; k < nn; ++k) {
@@ -399,24 +400,23 @@ gr_fluid_vars_limiter_q_cell(
   }
 
   // The components that are not the momentum (the first one, and the energy where it is not the
-  // first): sqrt(gamma) (dq - beta).
+  // first): J (dq - beta).
   int scalar_comp[2] = {0, up->energy_comp}, num_scalar = ne - 3;
   for (int j = 0; j < num_scalar; ++j) {
     int m = scalar_comp[j];
     for (int n = 0; n < nn; ++n) {
-      nodal[n] = sqrt_det[n] * dq_nodal[m * nn + n];
+      nodal[n] = jac[n] * dq_nodal[m * nn + n];
     }
     up->to_modal(nodal, dfluid);
-    double beta = dfluid[0] / sqrt_det_modal[0];
+    double beta = dfluid[0] / jac_modal[0];
     for (int k = 1; k < nn; ++k) {
-      fluid_c[m * nn + k] += dfluid[k] - beta * sqrt_det_modal[k];
+      fluid_c[m * nn + k] += dfluid[k] - beta * jac_modal[k];
     }
   }
 
-  // The momentum: S_i gains sqrt(gamma) sum_a e^a_i (dq_a - beta_a), with e^a_i the reciprocal
-  // triple of the frame of each node. leg_modal[a][i] is the expansion of sqrt(gamma) e^a_i and
-  // dmom[i] that of sqrt(gamma) sum_a e^a_i dq_a; beta_a solves sum_a beta_a leg_modal[a][i][0] =
-  // dmom[i][0].
+  // The momentum: S_i gains J sum_a e^a_i (dq_a - beta_a), with e^a_i the reciprocal triple of the
+  // frame of each node. leg_modal[a][i] is the expansion of J e^a_i and dmom[i] that of
+  // J sum_a e^a_i dq_a; beta_a solves sum_a beta_a leg_modal[a][i][0] = dmom[i][0].
   double leg[3][3][DG_CALC_GR_FLUID_VARS_MAX_NODES],
     leg_modal[3][3][DG_CALC_GR_FLUID_VARS_MAX_NODES];
   double dmom[3][DG_CALC_GR_FLUID_VARS_MAX_NODES];
@@ -428,7 +428,7 @@ gr_fluid_vars_limiter_q_cell(
     );
     for (int a = 0; a < 3; ++a) {
       for (int i = 0; i < 3; ++i) {
-        leg[a][i][n] = sqrt_det[n] * recip[a][i];
+        leg[a][i][n] = jac[n] * recip[a][i];
       }
     }
   }
