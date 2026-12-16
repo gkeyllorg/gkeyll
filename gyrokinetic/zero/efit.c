@@ -324,6 +324,8 @@ efit_new_impl(const struct gkyl_efit_inp *inp, bool flip_z)
   up->current *= f_factor;
 
   const double zmid_file = up->zmid;
+  // Preserve the physical axis independently of the artificial geometry midplane.
+  up->zmaxis_source = up->reflect ? (flip_z ? -1.0 : 1.0) * (up->zmaxis - zmid_file) : up->zmaxis;
   // Each reconstruction keeps the file boundary flux until its search finds an X-point.
   up->psisep = up->sibry;
   up->psisep_cubic = up->sibry;

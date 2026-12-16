@@ -7855,17 +7855,27 @@ tok_reference_theta_idx(const struct gkyl_tok_geo *geo, const struct gkyl_range 
   return geo->theta_orientation > 0 ? idx : range->lower[2] + range->upper[2] - idx;
 }
 
-void
-tok_optional_calc(
+/**
+ * Construct corner maps, optionally omitting containment and wall diagnostics for boundary queries.
+ *
+ * @param up Corner-array owner.
+ * @param nrange Local corner-node range.
+ * @param geo Equilibrium and tracing state.
+ * @param inp Block endpoints and optional construction rules.
+ * @param position_map Resolved position map.
+ * @param boundary_only Skip containment enforcement and wall-trial capture.
+ */
+static void
+tok_optional_calc_impl(
   struct gk_geometry *up, struct gkyl_range *nrange, struct gkyl_tok_geo *geo,
-  struct gkyl_tok_geo_grid_inp *inp, struct gkyl_position_map *position_map
+  struct gkyl_tok_geo_grid_inp *inp, struct gkyl_position_map *position_map, bool boundary_only
 )
 {
   struct gkyl_tok_geo_grid_inp reference_inp = tok_reference_grid_inp(inp, geo);
   inp = &reference_inp;
 
   // Vessel-outline policy for this block, decided once.
-  const bool enforce_wall = tok_wall_enforced(geo, inp);
+  const bool enforce_wall = !boundary_only && tok_wall_enforced(geo, inp);
 
   geo->rleft = inp->rleft;
   geo->rright = inp->rright;
@@ -8148,7 +8158,9 @@ tok_optional_calc(
       }
     }
   }
-  tok_theta_arc_diag(up, nrange, geo, inp);
+  if (!boundary_only) {
+    tok_theta_arc_diag(up, nrange, geo, inp);
+  }
 
   // Populate other alpha indices by using axisymmetry
   for (int ia = nrange->lower[AL_IDX] + 1; ia <= nrange->upper[AL_IDX]; ++ia) {
@@ -8199,7 +8211,7 @@ tok_optional_calc(
   // target uses its native material arc; all other edges retain chord checks.
   // Capture only diagnostic requested-boundary curves from the native corner
   // array. Reduced-dimensional app arrays have not retained these nodal data.
-  if (wall_trial_active && wall_trial_capture && geo->is_verbose) {
+  if (!boundary_only && wall_trial_active && wall_trial_capture && geo->is_verbose) {
     int ip = wall_trial_movable_edge ? nrange->upper[PSI_IDX] : nrange->lower[PSI_IDX];
     for (int it = nrange->lower[TH_IDX]; it <= nrange->upper[TH_IDX]; ++it) {
       int idx[3] = {ip, nrange->lower[AL_IDX], it};
@@ -8226,7 +8238,9 @@ tok_optional_calc(
       inp, geo, (const bool[2]){plate_row_lo, plate_row_up}, up->geo_corn.mc2p_nodal, nrange, pocket
     );
   }
-  tok_wall_pockets_set(&pocket[0], &pocket[1]);
+  if (!boundary_only) {
+    tok_wall_pockets_set(&pocket[0], &pocket[1]);
+  }
   if (enforce_wall) {
     for (int ip = nrange->lower[PSI_IDX]; ip <= nrange->upper[PSI_IDX]; ++ip) {
       for (int it = nrange->lower[TH_IDX]; it <= nrange->upper[TH_IDX]; ++it) {
@@ -8321,7 +8335,9 @@ tok_optional_calc(
       }
     }
   }
-  tok_wall_pockets_set(0, 0);
+  if (!boundary_only) {
+    tok_wall_pockets_set(0, 0);
+  }
 
   // A folded cell is a grid that is wrong, not merely poor: the map from
   // computational to physical coordinates has reversed orientation there, so
@@ -8512,7 +8528,9 @@ tok_optional_calc(
     );
     abort();
   }
-  tok_wall_pockets_set(&pocket[0], &pocket[1]);
+  if (!boundary_only) {
+    tok_wall_pockets_set(&pocket[0], &pocket[1]);
+  }
   if (enforce_wall) {
     for (int side = 0; side < 2; ++side) {
       int idx[3] = {
@@ -8545,7 +8563,9 @@ tok_optional_calc(
       }
     }
   }
-  tok_wall_pockets_set(0, 0);
+  if (!boundary_only) {
+    tok_wall_pockets_set(0, 0);
+  }
   tok_wall_pocket_release(&pocket[0]);
   tok_wall_pocket_release(&pocket[1]);
 
@@ -8573,6 +8593,24 @@ tok_optional_calc(
   gkyl_free(arc_ctx.ext_ladder_w);
   gkyl_free(arc_ctx.ext_ladder_rf);
   gkyl_free(ordered_trace_storage);
+}
+
+void
+tok_optional_calc(
+  struct gk_geometry *up, struct gkyl_range *nrange, struct gkyl_tok_geo *geo,
+  struct gkyl_tok_geo_grid_inp *inp, struct gkyl_position_map *position_map
+)
+{
+  tok_optional_calc_impl(up, nrange, geo, inp, position_map, false);
+}
+
+void
+tok_optional_calc_boundary(
+  struct gk_geometry *up, struct gkyl_range *nrange, struct gkyl_tok_geo *geo,
+  struct gkyl_tok_geo_grid_inp *inp, struct gkyl_position_map *position_map
+)
+{
+  tok_optional_calc_impl(up, nrange, geo, inp, position_map, true);
 }
 
 // Slope of a position map for a block's computational grid. A block whose psi falls outward (TCV) is declared

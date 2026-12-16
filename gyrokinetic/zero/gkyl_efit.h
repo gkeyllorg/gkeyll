@@ -39,6 +39,7 @@ struct gkyl_efit {
   int nr, nz;
   double rdim, zdim, rcentr, rleft, zmid, rmaxis, zmaxis, simag, sibry, bcentr, current, xdum;
   double rmin, rmax, zmin, zmax;
+  double zmaxis_source; // File axis height after source translation/reversal, before mirroring [m].
 
   // Actual EQDSK limiter polyline, in file order (not xpt_bound_*).
   // The outline closes last-to-first and follows the retained source-half transform.

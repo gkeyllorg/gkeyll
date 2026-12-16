@@ -11,6 +11,7 @@
 #include <gkyl_rho_wall_adjust_priv.h>
 #include <gkyl_tok_geo_wall_trial_priv.h>
 #include <gkyl_tok_geo_priv.h>
+#include <gkyl_gk_geometry_tok_opoint_priv.h>
 
 #include <mpack.h>
 #include <errno.h>
@@ -160,6 +161,10 @@ singleb_app_new_geom_from_block(
 
   // Store the arc interval on the geometry used to construct this block.
   app_inp->geometry = bgi->geometry;
+  // Built-in maps are finalized only during geometry construction.
+  app_inp->geometry.tok_grid_info.check_opoints =
+    bgi->geometry.position_map_info.id != GKYL_PMAP_USER_INPUT &&
+    bgi->geometry.position_map_info.id != GKYL_PMAP_USER_INPUT_W_DERIVATIVE;
   if (app_inp->geometry.geometry_id == GKYL_GEOMETRY_TOKAMAK ||
       app_inp->geometry.geometry_id == GKYL_GEOMETRY_FROMFILE) {
     gkyl_gk_geometry_tok_set_grid_extents(
@@ -555,130 +560,72 @@ tok_preflight_map_unresolved(const struct gkyl_gk_block_geom_info *bi)
   return pmi->id != GKYL_PMAP_USER_INPUT && pmi->id != GKYL_PMAP_USER_INPUT_W_DERIVATIVE;
 }
 
-// Strict point-in-polygon against the stored vessel outline: no tolerance.
-// tok_wall_point_inside grants each outline edge a slack derived from the
-// neighbouring corners (up to 138 mm on NSTX-U), which is far too loose to say
-// whether a critical point lies in the machine.
-static bool
-gyrokinetic_multib_inside_outline(const struct gkyl_efit *e, double R, double Z)
-{
-  bool inside = false;
-  for (int i = 0, j = e->limiter_n - 1; i < e->limiter_n; j = i++) {
-    double Ri = e->limiter_R[i], Zi = e->limiter_Z[i], Rj = e->limiter_R[j], Zj = e->limiter_Z[j];
-    if ((Zi > Z) != (Zj > Z) && R < Ri + (Z - Zi) / (Zj - Zi) * (Rj - Ri)) {
-      inside = !inside;
-    }
-  }
-  return inside;
-}
-
-// The very first gate after the equilibrium and the rho bounds are supplied
-// (user and adviser, 2026-09-30): is there an O point between rho_min and
-// rho_max? A flux map with an extremum, other than the magnetic axis, inside
-// the requested flux range and inside the machine describes a domain the
-// grid cannot represent (204502: an O point 50 mm from the lower X point at
-// rho 1.0006, with a second saddle beside it). Such a shot is refused here,
-// before any block is built, rather than failing later in some block.
-//
-// The search covers the half the grid uses (reflect: the lower half, mirrored),
-// so an extremum in the discarded half does not refuse a shot.
-//
-// "Inside the machine" is the vessel outline when the file has a usable one,
-// otherwise the union of the R-Z boxes the blocks declare. Without the spatial
-// part the test is useless: NSTX-U files carry 4 to 5 extrema of the vacuum
-// field near the poloidal field coils, outside the vessel, and 419 of 450
-// have one in the requested flux range.
+// Check each equilibrium and physical block independently. Built-in position maps
+// are checked after initialization; an unresolved early check is never a PASS.
 static bool
 gyrokinetic_multib_opoint_preflight(const struct gkyl_gyrokinetic_multib *inp)
 {
   const struct gkyl_gk_block_geom *bg = inp->gk_block_geom;
-  const bool verbose = gkyl_gk_block_geom_is_verbose(bg);
-  const int n = gkyl_gk_block_geom_num_blocks(bg);
-  const struct gkyl_gk_block_geom_info *first = 0;
-  double psi_lo = DBL_MAX, psi_hi = -DBL_MAX;
-  double box_rlo = DBL_MAX, box_rhi = -DBL_MAX, box_zlo = DBL_MAX, box_zhi = -DBL_MAX;
-  for (int b = 0; b < n; ++b) {
+  bool verbose = gkyl_gk_block_geom_is_verbose(bg);
+  int ndim = gkyl_gk_block_geom_ndim(bg);
+  for (int b = 0; b < gkyl_gk_block_geom_num_blocks(bg); ++b) {
     const struct gkyl_gk_block_geom_info *bi = gkyl_gk_block_geom_get_block(bg, b);
     if (bi->geometry.geometry_id != GKYL_GEOMETRY_TOKAMAK) {
       continue;
     }
-    if (!first) {
-      first = bi;
-    }
-    psi_lo = fmin(psi_lo, fmin(bi->lower[0], bi->upper[0]));
-    psi_hi = fmax(psi_hi, fmax(bi->lower[0], bi->upper[0]));
-    const struct gkyl_tok_geo_grid_inp *ti = &bi->geometry.tok_grid_info;
-    box_rlo = fmin(box_rlo, ti->rmin);
-    box_rhi = fmax(box_rhi, ti->rmax);
-    const double zs[6] = {ti->zmin,       ti->zmax,      ti->zmin_left,
-                          ti->zmin_right, ti->zmax_left, ti->zmax_right};
-    for (int k = 0; k < 6; ++k) {
-      box_zlo = fmin(box_zlo, zs[k]);
-      box_zhi = fmax(box_zhi, zs[k]);
-    }
-  }
-  if (!first) {
-    return true;
-  }
-  gkyl_efit *e = gkyl_efit_new(&first->geometry.efit_info);
-  const int nmax = 25 * (int)e->rzlocal_cubic.volume;
-  double *R = gkyl_malloc(nmax * sizeof(double)), *Z = gkyl_malloc(nmax * sizeof(double)),
-         *psi = gkyl_malloc(nmax * sizeof(double));
-  int *iso = gkyl_malloc(nmax * sizeof(int));
-  int nc = gkyl_efit_critical_points(e, nmax, R, Z, psi, iso);
-  if (nc > nmax) {
-    nc = nmax;
-  }
-  // The magnetic axis is the O point nearest the axis flux; it is exempt.
-  int axis = -1;
-  for (int k = 0; k < nc; ++k) {
-    if (iso[k] && (axis < 0 || fabs(psi[k] - e->simag) < fabs(psi[axis] - e->simag))) {
-      axis = k;
-    }
-  }
-  const bool outline = gkyl_tok_wall_usable(e);
-  const double sep = e->num_xpts_cubic > 0 ? e->psisep_cubic : e->psisep;
-  int nopts = 0, offenders = 0;
-  for (int k = 0; k < nc; ++k) {
-    if (!iso[k] || k == axis) {
-      continue;
-    }
-    ++nopts;
-    bool in_range = psi[k] >= psi_lo && psi[k] <= psi_hi;
-    bool inside = outline ?
-                    gyrokinetic_multib_inside_outline(e, R[k], Z[k]) :
-                    (R[k] >= box_rlo && R[k] <= box_rhi && Z[k] >= box_zlo && Z[k] <= box_zhi);
-    double psin = (psi[k] - e->simag) / (sep - e->simag);
-    if (verbose) {
+    // The EFIT reader historically asserts on missing files. Refuse cleanly here.
+    FILE *input = fopen(bi->geometry.efit_info.filepath, "r");
+    if (!input) {
       fprintf(
         stderr,
-        "TOK_GEO_OPOINT name=%s R=%.17g Z=%.17g psi=%.17g rho=%.17g in_requested_range=%d inside_machine=%d spatial_test=%s\n",
-        e->name, R[k], Z[k], psi[k], psin > 0.0 ? sqrt(psin) : -1.0, (int)in_range, (int)inside,
-        outline ? "vessel_outline" : "declared_boxes"
+        "GKYL_OPOINT_PREFLIGHT status=FAIL block=%d reason=equilibrium_unreadable file=%s\n", b,
+        bi->geometry.efit_info.filepath
       );
+      return false;
     }
-    if (in_range && inside) {
-      ++offenders;
+    fclose(input);
+    struct gkyl_tok_geo_grid_inp block = bi->geometry.tok_grid_info;
+    block.is_verbose |= verbose;
+    struct gkyl_tok_geo *geo = gkyl_tok_geo_new(&bi->geometry.efit_info, &block);
+    if (!geo) {
+      fprintf(
+        stderr, "GKYL_OPOINT_PREFLIGHT status=FAIL block=%d reason=equilibrium_construction\n", b
+      );
+      return false;
+    }
+    const struct gkyl_position_map_inp *map = &bi->geometry.position_map_info;
+    bool deferred = map->id != GKYL_PMAP_USER_INPUT && map->id != GKYL_PMAP_USER_INPUT_W_DERIVATIVE;
+    bool ok = true;
+    if (deferred) {
+      if (verbose) {
+        fprintf(
+          stderr,
+          "GKYL_OPOINT_PREFLIGHT status=DEFERRED block=%d reason=position_map_not_resolved_yet\n", b
+        );
+      }
+    } else {
+      double lower[3] = {bi->lower[0], 0.0, bi->lower[ndim - 1]};
+      double upper[3] = {bi->upper[0], 1.0, bi->upper[ndim - 1]};
+      int cells[3] = {bi->cells[0], 1, bi->cells[ndim - 1]};
+      gkyl_rect_grid_init(&block.cgrid, 3, lower, upper, cells);
+      gkyl_cart_modal_serendip(&block.cbasis, 3, 1);
+      struct gkyl_position_map *pmap = gkyl_position_map_null_new();
+      for (int d = 0; d < 3; ++d) {
+        if (map->maps[d]) {
+          pmap->maps[d] = map->maps[d];
+          pmap->ctxs[d] = map->ctxs[d];
+        }
+      }
+      ok = tok_geometry_check_opoints(geo, &block, pmap, true);
+      gkyl_position_map_release(pmap);
+    }
+    gkyl_tok_geo_release(geo);
+    if (!ok) {
+      fprintf(stderr, "GKYL_OPOINT_PREFLIGHT status=FAIL block=%d\n", b);
+      return false;
     }
   }
-  const bool refuse = offenders > 0;
-  // Its own marker: the harness validator requires every GKYL_GEOMETRY_PREFLIGHT
-  // line to be the declaration record and calls the log malformed otherwise.
-  if (refuse || verbose) {
-    fprintf(
-      stderr,
-      "GKYL_OPOINT_PREFLIGHT status=%s scope=opoint name=%s critical_points=%d o_points_besides_axis=%d in_range_and_inside=%d psi_lo=%.17g psi_hi=%.17g%s\n",
-      refuse ? "FAIL" : "PASS", e->name, nc, nopts, offenders, psi_lo, psi_hi,
-      refuse ? " reason=o_point_in_requested_range" : ""
-    );
-    fflush(stderr);
-  }
-  gkyl_free(R);
-  gkyl_free(Z);
-  gkyl_free(psi);
-  gkyl_free(iso);
-  gkyl_efit_release(e);
-  return !refuse;
+  return true;
 }
 
 // Cheap material-domain rejection before allocating/writing any block. The
@@ -730,7 +677,8 @@ gyrokinetic_multib_material_preflight(const struct gkyl_gyrokinetic_multib *inp)
     for (int i = 0; i <= 32 && ok && !unresolved && policy == GKYL_TOK_WALL_ENFORCE; ++i) {
       double psi = bi->lower[0] + (bi->upper[0] - bi->lower[0]) * i / 32.0;
       if (pmap) {
-        pmap(0.0, &psi, &psi, pmctx);
+        double computational_psi = psi;
+        pmap(0.0, &computational_psi, &psi, pmctx);
       }
       ok = gkyl_tok_geo_check_plate_coverage(geo, ti, psi);
     }
@@ -976,7 +924,8 @@ gyrokinetic_multib_adjust_wall(const struct gkyl_gyrokinetic_multib *inp)
       for (int j = 0; j <= 32; ++j) {
         double psi = bi->lower[0] + (bi->upper[0] - bi->lower[0]) * j / 32.0;
         if (pmap) {
-          pmap(0.0, &psi, &psi, pmctx);
+          double computational_psi = psi;
+          pmap(0.0, &computational_psi, &psi, pmctx);
         }
         int status = tok_plate_coverage_status(geo, ti, psi);
         if (!status) {

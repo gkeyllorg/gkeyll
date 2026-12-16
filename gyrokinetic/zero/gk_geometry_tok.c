@@ -13,6 +13,7 @@
 #include <gkyl_util.h>
 #include <gkyl_gk_geometry_priv.h>
 #include <gkyl_gk_geometry_tok.h>
+#include <gkyl_gk_geometry_tok_opoint_priv.h>
 #include <gkyl_math.h>
 #include <gkyl_nodal_ops.h>
 
@@ -548,6 +549,12 @@ gk_geometry_tok_init(struct gkyl_gk_geometry_inp *geometry_inp, bool optimize_ma
     gkyl_position_map_optimize(geometry_inp->position_map, up->grid, up->global);
   }
 
+  // Complete multiblock checks against this block's resolved map, before deriving metrics.
+  if (ginp.check_opoints &&
+      !tok_geometry_check_opoints(geo, &ginp, geometry_inp->position_map, false)) {
+    gkyl_exit("Tokamak O-point validation failed for the mapped physical block.");
+  }
+
   bool optimizer_trial = tok_xpt_trial_active(&ginp);
   struct gkyl_tok_geo_xpt_seam_trial_status *trial_status = ginp.relaxed_xpt_seam_trial_status;
   bool straight_placeholder = false, geometry_built = false;
@@ -789,6 +796,8 @@ gkyl_gk_geometry_tok_new(struct gkyl_gk_geometry_inp *geometry_inp)
              geometry_inp->position_map->id == GKYL_PMAP_CONSTANT_DB_NUMERIC) {
     // First construct the uniform 3d geometry
     struct gkyl_gk_geometry_inp uniform_inp = *geometry_inp;
+    uniform_inp.tok_grid_info.check_opoints =
+      false; // This auxiliary grid is not the requested mapped domain.
     uniform_inp.tok_grid_info.relaxed_xpt_seam_optimizer_trial = false;
     uniform_inp.tok_grid_info.relaxed_xpt_seam_trial_status = 0;
     gk_geom_3d = gk_geometry_tok_init(&uniform_inp, true);

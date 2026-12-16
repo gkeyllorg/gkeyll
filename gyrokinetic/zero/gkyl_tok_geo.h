@@ -259,6 +259,7 @@ struct gkyl_tok_geo_grid_inp {
   // warnings are printed. The gyrokinetic app sets it from
   // gkyl_gyrokinetic_geometry.is_verbose.
   bool is_verbose;
+  bool check_opoints; // Internal: finish multiblock O-point validation after resolving built-in maps.
   bool
     redistribute_theta; // Opt in to retained radial-row redistribution for straight_xpt_ray (components 4--6).
   bool relaxed_xpt_seam; // Route supported half-domain X-point seams through

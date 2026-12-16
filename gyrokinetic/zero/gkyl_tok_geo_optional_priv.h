@@ -407,3 +407,18 @@ void set_upper_iwl_plate(
  * Release retained feature caches after a geometry or sizing pass.
  */
 void tok_optional_cache_clear(void);
+
+/**
+ * Sample the production corner map without wall containment enforcement or wall-trial capture.
+ * Endpoint and optional tracer selection remain unchanged.
+ *
+ * @param up Corner-array owner.
+ * @param nrange Local corner-node range.
+ * @param geo Equilibrium and tracing state.
+ * @param inp Block endpoint and optional construction rules.
+ * @param position_map Resolved position map.
+ */
+void tok_optional_calc_boundary(
+  struct gk_geometry *up, struct gkyl_range *nrange, struct gkyl_tok_geo *geo,
+  struct gkyl_tok_geo_grid_inp *inp, struct gkyl_position_map *position_map
+);

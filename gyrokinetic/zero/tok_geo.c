@@ -986,6 +986,10 @@ gkyl_tok_geo_new(const struct gkyl_efit_inp *inp, const struct gkyl_tok_geo_grid
   *geo = (struct gkyl_tok_geo){};
 
   geo->efit = gkyl_efit_new(inp);
+  if (!geo->efit) {
+    gkyl_free(geo);
+    return NULL;
+  }
   const struct gkyl_cocos *cocos = &gkyl_cocos_tokamak;
   geo->cocos_psi_factor =
     cocos->sigma_RvarphiZ_cocos * cocos->sigma_Bp_cocos / pow(2 * M_PI, cocos->e_Bp_cocos);
