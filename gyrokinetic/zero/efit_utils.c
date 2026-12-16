@@ -25,47 +25,161 @@ efit_clamp(double x, double lo, double hi)
   return x < lo ? lo : (x > hi ? hi : x);
 }
 
-// Check the reflected-pair and optional vessel constraints before ranking candidates.
+/**
+ * Test a finite segment, including its endpoints, to coordinate roundoff.
+ *
+ * @param R Query radius [m].
+ * @param Z Query height [m].
+ * @param ra First endpoint radius [m].
+ * @param za First endpoint height [m].
+ * @param rb Second endpoint radius [m].
+ * @param zb Second endpoint height [m].
+ * @param rtol Radius roundoff allowance [m].
+ * @param ztol Height roundoff allowance [m].
+ * @return True on the segment, including a zero-length segment.
+ */
+static bool
+efit_on_segment(
+  double R, double Z, double ra, double za, double rb, double zb, double rtol, double ztol
+)
+{
+  double dr = rb - ra, dz = zb - za;
+  return R >= fmin(ra, rb) - rtol && R <= fmax(ra, rb) + rtol && Z >= fmin(za, zb) - ztol &&
+         Z <= fmax(za, zb) + ztol &&
+         fabs(dr * (Z - za) - dz * (R - ra)) <= fabs(dr) * ztol + fabs(dz) * rtol;
+}
+
+bool
+efit_outline_contains(
+  int n, const double *r, const double *z, double R, double Z, double rtol, double ztol
+)
+{
+  bool inside = false;
+  for (int i = 0, j = n - 1; i < n; j = i++) {
+    if ((r[i] != r[j] || z[i] != z[j]) &&
+        efit_on_segment(R, Z, r[i], z[i], r[j], z[j], rtol, ztol)) {
+      return true;
+    }
+    if ((z[i] > Z) != (z[j] > Z) && R < r[i] + (Z - z[i]) / (z[j] - z[i]) * (r[j] - r[i])) {
+      inside = !inside;
+    }
+  }
+  return inside;
+}
+
+const char *
+efit_limiter_filter_reason(const struct gkyl_efit *up)
+{
+  if (up->limiter_status == 0) {
+    return "missing_outline";
+  }
+  if (up->limiter_status < 0) {
+    return "malformed_outline";
+  }
+  if (up->limiter_status != 1 || up->limiter_n < 3 || !up->limiter_R || !up->limiter_Z) {
+    return "degenerate_outline";
+  }
+
+  // Normalize only an index list: preserve the original vessel and segment IDs.
+  const double *r = up->limiter_R, *z = up->limiter_Z;
+  int *vertices = gkyl_malloc(up->limiter_n * sizeof(int));
+  int n = 0;
+  double rscale = 0.0, zscale = 0.0;
+  const char *reason = NULL;
+  for (int i = 0; i < up->limiter_n; ++i) {
+    if (!gkyl_is_dfinite(r[i]) || !gkyl_is_dfinite(z[i])) {
+      reason = "nonfinite_outline";
+      goto done;
+    }
+    rscale = fmax(rscale, fabs(r[i]));
+    zscale = fmax(zscale, fabs(z[i]));
+    if (n == 0 || r[i] != r[vertices[n - 1]] || z[i] != z[vertices[n - 1]]) {
+      vertices[n++] = i;
+    }
+  }
+  if (n > 1 && r[vertices[n - 1]] == r[vertices[0]] && z[vertices[n - 1]] == z[vertices[0]]) {
+    --n;
+  }
+  if (n < 3) {
+    reason = "degenerate_outline";
+    goto done;
+  }
+
+  double rtol = 8 * DBL_EPSILON * rscale, ztol = 8 * DBL_EPSILON * zscale;
+  double area = 0.0, area_scale = 0.0;
+  for (int i = 0; i < n; ++i) {
+    int a = vertices[i], b = vertices[(i + 1) % n], c = vertices[(i + 2) % n];
+    // Adjacent edges may meet, but must not retrace each other.
+    if (efit_on_segment(r[c], z[c], r[a], z[a], r[b], z[b], rtol, ztol) ||
+        efit_on_segment(r[a], z[a], r[b], z[b], r[c], z[c], rtol, ztol)) {
+      reason = "self_intersecting_outline";
+      goto done;
+    }
+    // Use a local origin so a translation does not cause area cancellation.
+    double cross = (r[a] - r[vertices[0]]) * (z[b] - z[vertices[0]]) -
+                   (r[b] - r[vertices[0]]) * (z[a] - z[vertices[0]]);
+    area += cross;
+    area_scale += fabs(cross);
+    for (int j = i + 2; j < n; ++j) {
+      if (i == 0 && j == n - 1) {
+        continue;
+      }
+      int c = vertices[j], d = vertices[(j + 1) % n];
+      double ac = (r[b] - r[a]) * (z[c] - z[a]) - (z[b] - z[a]) * (r[c] - r[a]);
+      double ad = (r[b] - r[a]) * (z[d] - z[a]) - (z[b] - z[a]) * (r[d] - r[a]);
+      double ca = (r[d] - r[c]) * (z[a] - z[c]) - (z[d] - z[c]) * (r[a] - r[c]);
+      double cb = (r[d] - r[c]) * (z[b] - z[c]) - (z[d] - z[c]) * (r[b] - r[c]);
+      // Nonadjacent crossings, touches and overlaps all make the outline nonsimple.
+      if (((ac > 0 && ad < 0) || (ac < 0 && ad > 0)) &&
+          ((ca > 0 && cb < 0) || (ca < 0 && cb > 0))) {
+        reason = "self_intersecting_outline";
+        goto done;
+      }
+      if (efit_on_segment(r[c], z[c], r[a], z[a], r[b], z[b], rtol, ztol) ||
+          efit_on_segment(r[d], z[d], r[a], z[a], r[b], z[b], rtol, ztol) ||
+          efit_on_segment(r[a], z[a], r[c], z[c], r[d], z[d], rtol, ztol) ||
+          efit_on_segment(r[b], z[b], r[c], z[c], r[d], z[d], rtol, ztol)) {
+        reason = "self_intersecting_outline";
+        goto done;
+      }
+    }
+  }
+  if (!gkyl_is_dfinite(area) || fabs(area) <= 16 * DBL_EPSILON * area_scale) {
+    reason = "degenerate_outline";
+  }
+
+done:
+  gkyl_free(vertices);
+  return reason;
+}
+
+// Check the reflected-pair and optional outline constraints before ranking candidates.
 static bool
 efit_xpt_in_bounds(const struct gkyl_efit *up, double R, double Z)
 {
-  // Mirroring one half can create a saddle on Z=0. Its mirror is the same point.
-  // Allow for roundoff in the conversion from cell coordinates to physical Z.
   if (up->reflect && fabs(Z) <= 8 * DBL_EPSILON * up->zdim) {
     return false;
   }
+
+  double rtol = 8 * DBL_EPSILON * fmax(fabs(up->rmin), fabs(up->rmax));
+  double ztol = 8 * DBL_EPSILON * fmax(fabs(up->zmin), fabs(up->zmax));
+  // Both reflected candidates originate in the oriented lower source half.
+  double source_Z = up->reflect ? -fabs(Z) : Z;
+  if (up->limiter_xpt_filter &&
+      !efit_outline_contains(up->limiter_n, up->limiter_R, up->limiter_Z, R, source_Z, rtol, ztol)) {
+    return false;
+  }
+
   if (up->xpt_bound_n <= 0 || !up->xpt_bound_R || !up->xpt_bound_Z) {
     return true;
   }
   if (up->xpt_bound_n < 3) {
     return false;
   }
-
-  double z = -fabs(Z);
-  // Allow a few units of roundoff when converting a root to physical coordinates.
-  double rtol = 8 * DBL_EPSILON * fmax(fabs(up->rmin), fabs(up->rmax));
-  double ztol = 8 * DBL_EPSILON * fmax(fabs(up->zmin), fabs(up->zmax));
-  bool inside = false;
-  for (int i = 0, j = up->xpt_bound_n - 1; i < up->xpt_bound_n; j = i++) {
-    double Ri = up->xpt_bound_R[i], Zi = up->xpt_bound_Z[i];
-    double Rj = up->xpt_bound_R[j], Zj = up->xpt_bound_Z[j];
-    double dr = Rj - Ri, dz = Zj - Zi;
-    // Include the finite segment when the cross product is zero to coordinate roundoff.
-    // Repeating the first vertex to close the polygon adds a zero-length edge.
-    if ((dr != 0.0 || dz != 0.0) && R >= fmin(Ri, Rj) - rtol && R <= fmax(Ri, Rj) + rtol &&
-        z >= fmin(Zi, Zj) - ztol && z <= fmax(Zi, Zj) + ztol &&
-        fabs(dr * (z - Zi) - dz * (R - Ri)) <= fabs(dr) * ztol + fabs(dz) * rtol) {
-      return true;
-    }
-    // Standard crossing-number test: count edges the rightward ray from (R,z) crosses.
-    if ((Zi > z) != (Zj > z)) {
-      double Rcross = Ri + (z - Zi) / (Zj - Zi) * (Rj - Ri);
-      if (R < Rcross) {
-        inside = !inside;
-      }
-    }
-  }
-  return inside;
+  // Preserve the existing lower-half convention of the explicit search polygon.
+  return efit_outline_contains(
+    up->xpt_bound_n, up->xpt_bound_R, up->xpt_bound_Z, R, -fabs(Z), rtol, ztol
+  );
 }
 
 // Evaluate psi from the quadratic DG representation at (R,Z).  This mirrors

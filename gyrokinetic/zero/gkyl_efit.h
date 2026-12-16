@@ -25,8 +25,8 @@ struct gkyl_efit_inp {
   // psi has real saddle points outside the machine (coil-induced); the search picks
   // the critical point closest in flux to sibry, which without a spatial constraint
   // can select one of those instead of the plasma X-point.  When xpt_bound_n > 0,
-  // the search includes the polygon interior, edges and vertices. Leave unset (0/NULL) to search
-  // the whole domain, which is the previous behaviour.
+  // the search includes the polygon interior, edges and vertices. A valid GEQDSK limiter also restricts the search; leaving
+  // this polygon unset (0/NULL) disables only the explicit restriction.
   int xpt_bound_n; // number of polygon vertices (0 disables the filter)
   const double *xpt_bound_R; // vertex R coordinates
   const double *xpt_bound_Z; // vertex Z coordinates (all <= 0)
@@ -41,7 +41,7 @@ struct gkyl_efit {
   double rmin, rmax, zmin, zmax;
 
   // Actual EQDSK limiter polyline, in file order (not xpt_bound_*).
-  // The outline closes last-to-first; reflection does not alter these vertices.
+  // The outline closes last-to-first and follows the retained source-half transform.
   // Owned by this object.
   // 1: usable -- >=3 finite vertices, enough to bound a region.
   // 0: absent -- the file supplies no limiter record, or declares zero vertices.
@@ -51,19 +51,20 @@ struct gkyl_efit {
   //    stays un-declarable.
   // -1: malformed -- counts or coordinates could not be read, were out of range,
   //    or were non-finite. Says nothing about polygon SHAPE: convexity,
-  //    self-intersection and winding are not examined here or anywhere else.
+  //    self-intersection and winding are classified separately below.
   int limiter_status;
   int limiter_n;
   double *limiter_R, *limiter_Z;
 
   // Outline SHAPE, examined separately from the vertex-count classification
-  // above. Reported, never enforced: a self-intersecting outline is still
+  // above. Does not alter wall enforcement: a self-intersecting outline is still
   // limiter_status = 1, because the one real instance we have measured
   // (tcv_upper_SN.geqdsk) is a degenerate pinch that encloses no area and
   // changes no containment answer. Refusing on that evidence would reject
   // usable data; saying nothing would let a genuinely overlapping outline be
   // handed an arbitrary interior by the crossing-number test.
   int limiter_self_intersections; // 0 for a well-formed outline
+  bool limiter_xpt_filter; // Simple, nondegenerate outline eligible for saddle filtering.
 
   double psisep; // Separatrix psi for our DG representation
   double psisep_cubic; // Separatrix psi for our cubic DG representation

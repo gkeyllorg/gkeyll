@@ -659,6 +659,18 @@ efit_new_impl(const struct gkyl_efit_inp *inp, bool flip_z)
     }
   }
 
+  // Only a simple vessel can restrict critical points unambiguously. This is
+  // independent of wall enforcement and does not modify the stored outline.
+  const char *filter_reason = efit_limiter_filter_reason(up);
+  up->limiter_xpt_filter = filter_reason == NULL;
+  if (up->is_verbose) {
+    fprintf(
+      stderr, "EFIT_XPT_VESSEL_FILTER name=%s status=%s reason=%s\n", up->name,
+      up->limiter_xpt_filter ? "enabled" : "unavailable",
+      filter_reason ? filter_reason : "simple_outline"
+    );
+  }
+
   // Make the cubic interpolator
   up->evf = gkyl_dg_basis_ops_evalf_new(&up->rzgrid_cubic, psizr_n);
   gkyl_dg_basis_op_mem *mem = 0;
