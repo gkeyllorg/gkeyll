@@ -604,10 +604,12 @@ gyrokinetic_multib_opoint_preflight(const struct gkyl_gyrokinetic_multib *inp)
         );
       }
     } else {
-      double lower[3] = {bi->lower[0], 0.0, bi->lower[ndim - 1]};
-      double upper[3] = {bi->upper[0], 1.0, bi->upper[ndim - 1]};
-      int cells[3] = {bi->cells[0], 1, bi->cells[ndim - 1]};
-      gkyl_rect_grid_init(&block.cgrid, 3, lower, upper, cells);
+      // Use the same augmentation as construction: 1x supplies psi through world[0].
+      struct gkyl_rect_grid grid;
+      gkyl_rect_grid_init(&grid, ndim, bi->lower, bi->upper, bi->cells);
+      struct gkyl_gk_geometry_inp geometry = {0};
+      memcpy(geometry.world, bi->geometry.world, sizeof geometry.world);
+      block.cgrid = ndim == 3 ? grid : gkyl_gk_geometry_augment_grid(grid, geometry);
       gkyl_cart_modal_serendip(&block.cbasis, 3, 1);
       struct gkyl_position_map *pmap = gkyl_position_map_null_new();
       for (int d = 0; d < 3; ++d) {
@@ -616,7 +618,7 @@ gyrokinetic_multib_opoint_preflight(const struct gkyl_gyrokinetic_multib *inp)
           pmap->ctxs[d] = map->ctxs[d];
         }
       }
-      ok = tok_geometry_check_opoints(geo, &block, pmap, true);
+      ok = tok_geometry_check_opoints(geo, &block, pmap, ndim, true);
       gkyl_position_map_release(pmap);
     }
     gkyl_tok_geo_release(geo);

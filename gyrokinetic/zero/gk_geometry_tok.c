@@ -551,7 +551,7 @@ gk_geometry_tok_init(struct gkyl_gk_geometry_inp *geometry_inp, bool optimize_ma
 
   // Complete multiblock checks against this block's resolved map, before deriving metrics.
   if (ginp.check_opoints &&
-      !tok_geometry_check_opoints(geo, &ginp, geometry_inp->position_map, false)) {
+      !tok_geometry_check_opoints(geo, &ginp, geometry_inp->position_map, up->world_dim, false)) {
     gkyl_exit("Tokamak O-point validation failed for the mapped physical block.");
   }
 
