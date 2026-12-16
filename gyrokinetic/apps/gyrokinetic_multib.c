@@ -637,6 +637,7 @@ gyrokinetic_multib_material_preflight(const struct gkyl_gyrokinetic_multib *inp)
 {
   const struct gkyl_gk_block_geom *bg = inp->gk_block_geom;
   const bool verbose = gkyl_gk_block_geom_is_verbose(bg);
+  const int ndim = gkyl_gk_block_geom_ndim(bg);
   for (int b = 0; b < gkyl_gk_block_geom_num_blocks(bg); ++b) {
     const struct gkyl_gk_block_geom_info *bi = gkyl_gk_block_geom_get_block(bg, b);
     if (bi->geometry.geometry_id != GKYL_GEOMETRY_TOKAMAK) {
@@ -659,7 +660,7 @@ gyrokinetic_multib_material_preflight(const struct gkyl_gyrokinetic_multib *inp)
         geo->efit->limiter_status, geo->efit->limiter_n, gkyl_tok_wall_policy_reason(policy)
       );
     }
-    // Includes both radial bounds. This early check does not substitute for
+    // Includes both radial bounds, or the fixed world flux in 1x. This does not substitute for
     // checks at the actual mapped radial coordinates during construction.
     // Plate coverage is a material-target question, so it is only meaningful
     // where a wall is enforced.
@@ -676,8 +677,11 @@ gyrokinetic_multib_material_preflight(const struct gkyl_gyrokinetic_multib *inp)
     }
     // An advisory check cannot reject based on raw surfaces the resolved map
     // may never use. Actual mapped geometry still enforces plate/wall limits.
-    for (int i = 0; i <= 32 && ok && !unresolved && policy == GKYL_TOK_WALL_ENFORCE; ++i) {
-      double psi = bi->lower[0] + (bi->upper[0] - bi->lower[0]) * i / 32.0;
+    const int last_sample = ndim == 1 ? 0 : 32;
+    for (int i = 0; i <= last_sample && ok && !unresolved && policy == GKYL_TOK_WALL_ENFORCE; ++i) {
+      // As in production dimensional augmentation, coordinate 0 is theta in 1x.
+      double psi = ndim == 1 ? bi->geometry.world[0] :
+                               bi->lower[0] + (bi->upper[0] - bi->lower[0]) * i / 32.0;
       if (pmap) {
         double computational_psi = psi;
         pmap(0.0, &computational_psi, &psi, pmctx);
