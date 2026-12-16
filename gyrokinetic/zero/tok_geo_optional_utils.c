@@ -1035,140 +1035,102 @@ tok_limiter_plate_intersection(
   return true;
 }
 
-// Find the unique intersection of psi=psi0 with a shaped plate.  The search
-// uses only the fixed target surface, so the cached X-point ray is identical
-// in corner, interior, and surface geometry passes.
+/**
+ * Whether the block can obtain a missing DN strike from the opposite half-plane.
+ *
+ * @param inp Block topology and half-domain flag. PF callbacks name opposite legs,
+ *   so they cannot replace one another by reflection.
+ */
 static bool
-tok_plate_intersection(
-  const struct gkyl_tok_geo *geo, plate_func plate, double psi0, double *rplate, double *zplate
+tok_optional_reflect_plate(const struct gkyl_tok_geo_grid_inp *inp)
+{
+  switch (inp->ftype) {
+    case GKYL_GEOMETRY_TOKAMAK_DN_SOL_OUT:
+    case GKYL_GEOMETRY_TOKAMAK_DN_SOL_IN:
+    case GKYL_GEOMETRY_TOKAMAK_DN_SOL_OUT_LO:
+    case GKYL_GEOMETRY_TOKAMAK_DN_SOL_OUT_MID:
+    case GKYL_GEOMETRY_TOKAMAK_DN_SOL_OUT_UP:
+    case GKYL_GEOMETRY_TOKAMAK_DN_SOL_IN_LO:
+    case GKYL_GEOMETRY_TOKAMAK_DN_SOL_IN_MID:
+    case GKYL_GEOMETRY_TOKAMAK_DN_SOL_IN_UP:
+      return inp->half_domain;
+    default:
+      return false;
+  }
+}
+
+/**
+ * Reject incomplete plate declarations before legacy setup evaluates callbacks.
+ *
+ * @param inp Block topology and half-domain flag.
+ * @param geo Equilibrium containing the supplied callbacks.
+ */
+static void
+tok_require_plate_pair(const struct gkyl_tok_geo_grid_inp *inp, const struct gkyl_tok_geo *geo)
+{
+  // Core blocks have no material endpoint; IWL decides per row whether plates are needed.
+  if (!geo->plate_spec || inp->ftype == GKYL_GEOMETRY_TOKAMAK_IWL ||
+      inp->ftype == GKYL_GEOMETRY_TOKAMAK_CORE || inp->ftype == GKYL_GEOMETRY_TOKAMAK_CORE_L ||
+      inp->ftype == GKYL_GEOMETRY_TOKAMAK_CORE_R) {
+    return;
+  }
+  bool pair = geo->plate_func_lower && geo->plate_func_upper;
+  bool reflected = tok_optional_reflect_plate(inp) &&
+                   (geo->plate_func_lower || geo->plate_func_upper);
+  if (!pair && !reflected) {
+    fprintf(
+      stderr, "TOK_GEO_PLATE_REJECTED reason=missing_callback ftype=%d half_domain=%d\n",
+      inp->ftype, inp->half_domain
+    );
+    exit(EXIT_FAILURE);
+  }
+}
+
+/**
+ * Check a resolved material point against the block's radial window and leg.
+ *
+ * @param inp Block topology and radial search bounds.
+ * @param geo Equilibrium used to identify the unfiltered contour branches.
+ * @param lower Whether this is the lower callback slot.
+ * @param psi Requested flux.
+ * @param rz Resolved plate or target point [m].
+ * @return True when the point belongs to the requested leg inside the window.
+ */
+static bool
+tok_optional_plate_on_leg(
+  const struct gkyl_tok_geo_grid_inp *inp, const struct gkyl_tok_geo *geo, bool lower, double psi,
+  const double rz[2]
 )
 {
-  int slot = tok_divertor_wall_slot(geo, plate);
-  if (slot != -1) {
-    return tok_divertor_wall_intersection(geo, slot, psi0, rplate, zplate);
+  bool outboard;
+  switch (inp->ftype) {
+    case GKYL_GEOMETRY_TOKAMAK_DN_SOL_OUT:
+    case GKYL_GEOMETRY_TOKAMAK_DN_SOL_OUT_LO:
+    case GKYL_GEOMETRY_TOKAMAK_DN_SOL_OUT_MID:
+    case GKYL_GEOMETRY_TOKAMAK_DN_SOL_OUT_UP:
+      outboard = true;
+      break;
+    case GKYL_GEOMETRY_TOKAMAK_DN_SOL_IN:
+    case GKYL_GEOMETRY_TOKAMAK_DN_SOL_IN_LO:
+    case GKYL_GEOMETRY_TOKAMAK_DN_SOL_IN_MID:
+    case GKYL_GEOMETRY_TOKAMAK_DN_SOL_IN_UP:
+    case GKYL_GEOMETRY_TOKAMAK_IWL:
+      outboard = false;
+      break;
+    case GKYL_GEOMETRY_TOKAMAK_PF_UP_L:
+    case GKYL_GEOMETRY_TOKAMAK_PF_UP_R:
+      outboard = !lower;
+      break;
+    default: // Lower private flux and lower-single-null SOL.
+      outboard = lower;
+      break;
   }
-  if (!plate) {
-    return false;
-  }
-  const int nsamp = 512;
-  const double flux_tol = 1e-10 * fmax(1.0, fabs(psi0));
-  int nroot = 0;
-  double last_root = -DBL_MAX, root_s = 0.0;
-  double roots[8];
-  double rz0[2], rz1[2];
-  plate(0.0, rz0);
-  double f0 = tok_eval_psi_rz(geo, rz0[0], rz0[1]) - psi0;
-  if (gkyl_is_dfinite(f0) && fabs(f0) <= flux_tol) {
-    root_s = 0.0;
-    last_root = 0.0;
-    roots[0] = 0.0;
-    nroot = 1;
-  }
-  for (int i = 1; i <= nsamp; ++i) {
-    double s1 = i / (double)nsamp;
-    plate(s1, rz1);
-    double f1 = tok_eval_psi_rz(geo, rz1[0], rz1[1]) - psi0;
-    bool endpoint = gkyl_is_dfinite(f1) && fabs(f1) <= flux_tol;
-    bool bracket = gkyl_is_dfinite(f0) && gkyl_is_dfinite(f1) && f0 * f1 < 0.0;
-    if (endpoint || bracket) {
-      double sr = s1;
-      if (!endpoint) {
-        double lo = (i - 1) / (double)nsamp, hi = s1, flo = f0;
-        for (int k = 0; k < 64; ++k) {
-          double mid = 0.5 * (lo + hi), rzm[2];
-          plate(mid, rzm);
-          double fm = tok_eval_psi_rz(geo, rzm[0], rzm[1]) - psi0;
-          if (!gkyl_is_dfinite(fm)) {
-            return false;
-          }
-          if (flo * fm <= 0.0) {
-            hi = mid;
-          } else {
-            lo = mid;
-            flo = fm;
-          }
-        }
-        sr = 0.5 * (lo + hi);
-      }
-      if (fabs(sr - last_root) > 2e-10) {
-        root_s = sr;
-        last_root = sr;
-        if (nroot < (int)(sizeof(roots) / sizeof(roots[0]))) {
-          roots[nroot] = sr;
-        }
-        ++nroot;
-      }
-    }
-    rz0[0] = rz1[0];
-    rz0[1] = rz1[1];
-    f0 = f1;
-  }
-  if (nroot > 1) {
-    // A plate long enough to reach past the X-point (an inner plate continued
-    // onto the floor) is crossed twice by one surface: once by the main-SOL
-    // boundary and once by the divertor leg. Rejecting outright would discard
-    // the perfectly good leg strike, so select it the same way
-    // tok_plate_select_leg_root does -- the crossing beyond the X-point in |Z|
-    // that is nearest to it. Falls back to the old rejection when no crossing
-    // lies beyond the X-point, and the nroot==1 path below is untouched.
-    int nbeyond = 0;
-    double best_s = 0.0, best_absz = 0.0;
-    int navail = nroot < (int)(sizeof(roots) / sizeof(roots[0])) ?
-                   nroot :
-                   (int)(sizeof(roots) / sizeof(roots[0]));
-    for (int k = 0; k < navail; ++k) {
-      double rzk[2];
-      plate(roots[k], rzk);
-      double zxpt = rzk[1] < 0.0 ?
-                      (geo->use_cubics ? geo->efit->Zxpt_cubic[0] : geo->efit->Zxpt[0]) :
-                      ((geo->efit->num_xpts > 1 ?
-                          (geo->use_cubics ? geo->efit->Zxpt_cubic[1] : geo->efit->Zxpt[1]) :
-                          (geo->use_cubics ? geo->efit->Zxpt_cubic[0] : geo->efit->Zxpt[0])));
-      if (fabs(rzk[1]) > fabs(zxpt)) {
-        if (nbeyond == 0 || fabs(rzk[1]) < best_absz) {
-          best_absz = fabs(rzk[1]);
-          best_s = roots[k];
-        }
-        ++nbeyond;
-      }
-    }
-    if (nbeyond == 0) {
-      return false;
-    }
-    root_s = best_s;
-  } else if (nroot != 1) {
-    return tok_limiter_plate_intersection(geo, plate, psi0, rplate, zplate);
-  }
-
-  // The sign-change test cannot tell a crossing from a DISCONTINUITY in the
-  // plate. plate_func is not required to be continuous -- two separate divertor
-  // tiles are an ordinary thing to describe -- and where two disjoint pieces
-  // sit on opposite sides of the surface, f changes sign with no root between
-  // them. Bisection then converges onto the gap, and every value it evaluates
-  // stays on one piece, so it never notices.
-  //
-  // Measured before this check existed: a plate split by a gap spanning 40% of
-  // its length reported a strike point about 55 mm from the requested surface
-  // AND reported success -- a false acceptance, where every other failure mode
-  // in this routine refuses. So confirm the point actually lies on the surface
-  // before accepting it. A genuine bisected root converges to ~1e-23 here and a
-  // root found by the endpoint test satisfies this by construction, so the
-  // existing tolerance is the right bar rather than a new tuned one.
-  double rz[2];
-  plate(root_s, rz);
-  double resid = tok_eval_psi_rz(geo, rz[0], rz[1]) - psi0;
-  if (!gkyl_is_dfinite(resid) || fabs(resid) > flux_tol) {
-    fprintf(
-      stderr,
-      "TOK_GEO_PLATE_ROOT_REJECTED reason=residual s=%.17g psi_target=%.17g "
-      "residual=%.17g tol=%.17g\n",
-      root_s, psi0, resid, flux_tol
-    );
-    return false;
-  }
-  *rplate = rz[0];
-  *zplate = rz[1];
-  return gkyl_is_dfinite(*rplate) && gkyl_is_dfinite(*zplate);
+  struct gkyl_tok_geo bounded = *geo;
+  bounded.rmin = inp->rmin;
+  bounded.rmax = inp->rmax;
+  return tok_plate_on_expected_leg(
+    &bounded, psi, rz, outboard ? inp->rright : inp->rleft, outboard ? inp->rleft : inp->rright
+  );
 }
 
 // Only material endpoints actually owned by this block are mandatory. In
@@ -1208,6 +1170,237 @@ tok_plate_slot_required(
   return side ? upper : lower;
 }
 
+/**
+ * Scan a supplied or reflected callback and select its requested contour leg.
+ *
+ * @param ctx Callback slot, reflection flag, equilibrium and requested flux.
+ * @param inp Optional block input for leg selection; NULL tests reachability only.
+ * @param lower Requested material slot (distinct from ctx->lower when reflected).
+ * @param rz Output physical intersection [m].
+ * @param has_crossing Whether the scan found a root or sign change. A wrong-leg
+ *   crossing or discontinuity must not trigger automatic wall continuation.
+ * @return True if an admissible intersection was found.
+ */
+static bool
+tok_callback_intersection(
+  const struct plate_ctx *ctx, const struct gkyl_tok_geo_grid_inp *inp, bool lower, double rz[2],
+  bool *has_crossing
+)
+{
+  const struct gkyl_tok_geo *geo = ctx->geo;
+  double psi0 = ctx->psi_curr;
+  plate_func plate = ctx->lower ? geo->plate_func_lower : geo->plate_func_upper;
+  *has_crossing = false;
+  if (!plate) {
+    return false;
+  }
+  const int nsamp = 512;
+  const double flux_tol = 1e-10 * fmax(1.0, fabs(psi0));
+  int nroot = 0;
+  double last_root = -DBL_MAX, root_s = 0.0;
+  double roots[16];
+  double rz0[2], rz1[2];
+  tok_plate_coords(ctx, 0.0, rz0);
+  double f0 = tok_eval_psi_rz(geo, rz0[0], rz0[1]) - psi0;
+  if (gkyl_is_dfinite(f0) && fabs(f0) <= flux_tol) {
+    *has_crossing = true;
+    root_s = 0.0;
+    last_root = 0.0;
+    roots[0] = 0.0;
+    nroot = 1;
+  }
+  for (int i = 1; i <= nsamp; ++i) {
+    double s1 = i / (double)nsamp;
+    tok_plate_coords(ctx, s1, rz1);
+    double f1 = tok_eval_psi_rz(geo, rz1[0], rz1[1]) - psi0;
+    bool endpoint = gkyl_is_dfinite(f1) && fabs(f1) <= flux_tol;
+    bool bracket = gkyl_is_dfinite(f0) && gkyl_is_dfinite(f1) && f0 * f1 < 0.0;
+    if (endpoint || bracket) {
+      *has_crossing = true;
+      double sr = s1;
+      if (!endpoint) {
+        double lo = (i - 1) / (double)nsamp, hi = s1, flo = f0;
+        for (int k = 0; k < 64; ++k) {
+          double mid = 0.5 * (lo + hi), rzm[2];
+          tok_plate_coords(ctx, mid, rzm);
+          double fm = tok_eval_psi_rz(geo, rzm[0], rzm[1]) - psi0;
+          if (!gkyl_is_dfinite(fm)) {
+            return false;
+          }
+          if (flo * fm <= 0.0) {
+            hi = mid;
+          } else {
+            lo = mid;
+            flo = fm;
+          }
+        }
+        sr = 0.5 * (lo + hi);
+      }
+      if (fabs(sr - last_root) > 2e-10) {
+        root_s = sr;
+        last_root = sr;
+        if (nroot < (int)(sizeof(roots) / sizeof(roots[0]))) {
+          roots[nroot] = sr;
+        }
+        ++nroot;
+      }
+    }
+    rz0[0] = rz1[0];
+    rz0[1] = rz1[1];
+    f0 = f1;
+  }
+  if (nroot == 0 || nroot > sizeof(roots) / sizeof(roots[0])) {
+    return false;
+  }
+
+  // Identify the requested leg before imposing its radial window. A clipped
+  // strike must not be replaced by an available root on the opposite leg.
+  struct gkyl_tok_geo_grid_inp unbounded = inp ? *inp : (struct gkyl_tok_geo_grid_inp){0};
+  unbounded.rmin = -DBL_MAX;
+  unbounded.rmax = DBL_MAX;
+  int selected = -1;
+  double best_height = DBL_MAX;
+  for (int k = 0; k < nroot; ++k) {
+    double point[2];
+    tok_plate_coords(ctx, roots[k], point);
+    double residual = tok_eval_psi_rz(geo, point[0], point[1]) - psi0;
+    if (!gkyl_is_dfinite(residual) || fabs(residual) > flux_tol ||
+        (inp && !tok_optional_plate_on_leg(&unbounded, geo, lower, psi0, point))) {
+      continue;
+    }
+
+    // For a plate crossing the same surface more than once, keep the first
+    // divertor strike beyond the X-point, not a crossing in the main SOL.
+    double height = fabs(point[1] - geo->zmaxis);
+    if (nroot > 1) {
+      const double *rx, *zx;
+      int nx = tok_geo_xpts(geo, &rx, &zx);
+      if (nx < 1) {
+        continue;
+      }
+      double zxpt = point[1] < geo->zmaxis ? zx[0] : zx[nx - 1];
+      if (height <= fabs(zxpt - geo->zmaxis)) {
+        continue;
+      }
+    }
+    if (selected < 0 || height < best_height) {
+      selected = k;
+      best_height = height;
+    }
+  }
+  if (selected < 0) {
+    return false;
+  }
+  root_s = roots[selected];
+
+  tok_plate_coords(ctx, root_s, rz);
+  return gkyl_is_dfinite(rz[0]) && gkyl_is_dfinite(rz[1]);
+}
+
+/**
+ * Resolve an unreflected plate for reachability or an auxiliary trace anchor.
+ *
+ * @param geo Equilibrium and material targets.
+ * @param plate Supplied callback belonging to geo.
+ * @param psi Requested flux.
+ * @param r Output major radius [m].
+ * @param z Output height [m].
+ * @return True if the callback or its enabled material continuation intersects.
+ */
+static bool
+tok_plate_intersection(
+  const struct gkyl_tok_geo *geo, plate_func plate, double psi, double *r, double *z
+)
+{
+  int slot = tok_divertor_wall_slot(geo, plate);
+  if (slot != -1) {
+    return tok_divertor_wall_intersection(geo, slot, psi, r, z);
+  }
+  if (!plate) {
+    return false;
+  }
+  struct plate_ctx ctx = {.geo = geo, .psi_curr = psi, .lower = plate == geo->plate_func_lower};
+  double rz[2];
+  bool has_crossing;
+  if (tok_callback_intersection(&ctx, NULL, ctx.lower, rz, &has_crossing)) {
+    *r = rz[0];
+    *z = rz[1];
+    return true;
+  }
+  return !has_crossing && tok_limiter_plate_intersection(geo, plate, psi, r, z);
+}
+
+/**
+ * Resolve an optional material endpoint, including a missing half-domain partner.
+ *
+ * @param inp Block topology, half-domain flag and radial bounds.
+ * @param geo Equilibrium, callbacks and optional wall targets.
+ * @param lower Requested callback slot.
+ * @param psi Requested flux.
+ * @param rz Output physical strike [m].
+ * @return True if a strike exists on the requested leg inside the window.
+ */
+bool
+tok_optional_plate_point(
+  const struct gkyl_tok_geo_grid_inp *inp, const struct gkyl_tok_geo *geo, bool lower, double psi,
+  double rz[2]
+)
+{
+  int slot = lower ? 0 : 1;
+  plate_func plate = lower ? geo->plate_func_lower : geo->plate_func_upper;
+  if (geo->extend_to_limiter && geo->divertor_wall[slot].num_segments) {
+    if (tok_divertor_wall_intersection(geo, slot, psi, &rz[0], &rz[1]) &&
+        tok_optional_plate_on_leg(inp, geo, lower, psi, rz)) {
+      return true;
+    }
+    if (tok_plate_slot_required(geo, inp->ftype, psi, slot)) {
+      return false;
+    }
+    // A missing root or one outside this leg/window cannot supply the auxiliary
+    // endpoint. An inactive target may fall back to its callback; an active one
+    // must retain the target and reject, even if its callback has a valid root.
+  }
+
+  struct plate_ctx ctx = {.geo = geo, .psi_curr = psi, .lower = lower};
+  if (!plate) {
+    if (!tok_optional_reflect_plate(inp)) {
+      return false;
+    }
+    ctx.lower = !lower;
+    ctx.reflect = true;
+  }
+  bool has_crossing;
+  bool found = tok_callback_intersection(&ctx, inp, lower, rz, &has_crossing);
+  if (!found && !has_crossing && plate) {
+    found = tok_limiter_plate_intersection(geo, plate, psi, &rz[0], &rz[1]);
+  }
+  return found && tok_optional_plate_on_leg(inp, geo, lower, psi, rz);
+}
+
+/**
+ * Resolve a material endpoint or reject construction with a diagnostic.
+ *
+ * @param inp Block topology and radial bounds.
+ * @param geo Equilibrium, callbacks and wall targets.
+ * @param lower Requested material slot.
+ * @param psi Requested flux.
+ * @param rz Output physical strike [m].
+ */
+static void
+tok_require_plate_point(
+  const struct gkyl_tok_geo_grid_inp *inp, const struct gkyl_tok_geo *geo, bool lower, double psi,
+  double rz[2]
+)
+{
+  if (!tok_optional_plate_point(inp, geo, lower, psi, rz)) {
+    fprintf(
+      stderr, "TOK_GEO_PLATE_REJECTED reason=no_admissible_strike ftype=%d plate=%s psi=%.17g\n",
+      inp->ftype, lower ? "lower" : "upper", psi
+    );
+    exit(EXIT_FAILURE);
+  }
+}
+
 int
 tok_plate_coverage_status(
   const struct gkyl_tok_geo *geo, const struct gkyl_tok_geo_grid_inp *inp, double psi
@@ -1222,9 +1415,14 @@ tok_plate_coverage_status(
       continue;
     }
     double r, z;
-    if (!tok_plate_intersection(
-          geo, side ? geo->plate_func_upper : geo->plate_func_lower, psi, &r, &z
-        )) {
+    plate_func plate = side ? geo->plate_func_upper : geo->plate_func_lower;
+    struct plate_ctx ctx = {.geo = geo, .psi_curr = psi, .lower = side != 0, .reflect = true};
+    double rz[2];
+    bool has_crossing;
+    bool covered = plate ? tok_plate_intersection(geo, plate, psi, &r, &z) :
+                           (tok_optional_reflect_plate(inp) &&
+                            tok_callback_intersection(&ctx, NULL, side == 0, rz, &has_crossing));
+    if (!covered) {
       fprintf(
         stderr,
         "TOK_GEO_ACTIVE_PLATE_FAILED ftype=%d plate=%s psi=%.17g extend_to_limiter=%d limiter_status=%d\n",
@@ -2173,359 +2371,13 @@ tok_check_xpt_span(
   );
 }
 
-// A divertor plate that reaches past the X-point in |Z| (e.g. an inner plate
-// continued onto the floor) can be crossed by one flux surface more than once:
-// once by the main-SOL boundary and once by the divertor leg itself. gkyl_ridders
-// is only given the whole [0,1] bracket and returns an arbitrary one of them.
-//
-// Select deterministically instead: among crossings that lie *beyond* the
-// X-point in |Z| -- the only ones that can be a leg strike -- take the one
-// nearest the X-point, i.e. the first material surface the leg reaches.
-//
-// This is a no-op unless the plate really is crossed more than once, and even
-// then it can only ever prefer a crossing at smaller |Z|, so adding plate
-// length further out (larger |Z|) cannot change a shot that already had a valid
-// crossing. Returns true and writes *s_out when it selects a root; false leaves
-// the caller's existing gkyl_ridders answer in place.
-// Note the X-point to compare against is chosen from each candidate root's own
-// Z sign, not from the caller's upper/lower naming: PF_LO_L legitimately passes
-// the *lower* inner plate as its plate_func_upper.
-static bool
-tok_plate_select_leg_root(
-  struct gkyl_tok_geo *geo, struct plate_ctx *pctx, double s_ridders, double *s_out
-)
-{
-  double zxpt_lo = geo->use_cubics ? geo->efit->Zxpt_cubic[0] : geo->efit->Zxpt[0];
-  double zxpt_up =
-    (geo->efit->num_xpts > 1 ? (geo->use_cubics ? geo->efit->Zxpt_cubic[1] : geo->efit->Zxpt[1]) :
-                               (geo->use_cubics ? geo->efit->Zxpt_cubic[0] : geo->efit->Zxpt[0]));
-  enum { NSAMP = 801 };
-  double rzplate[2];
-  double s_prev = 0.0, f_prev = tok_plate_psi_func(0.0, pctx);
-  double best_s = 0.0, best_absz = 0.0;
-  int nroots = 0, nbeyond = 0;
-  for (int i = 1; i < NSAMP; ++i) {
-    double s = (double)i / (NSAMP - 1);
-    double f = tok_plate_psi_func(s, pctx);
-    if (f_prev == 0.0 || (f_prev < 0.0) != (f < 0.0)) {
-      double a = s_prev, b = s, fa = f_prev;
-      for (int it = 0; it < 60; ++it) {
-        double m = 0.5 * (a + b), fm = tok_plate_psi_func(m, pctx);
-        if ((fa < 0.0) != (fm < 0.0)) {
-          b = m;
-        } else {
-          a = m;
-          fa = fm;
-        }
-      }
-      double sroot = 0.5 * (a + b);
-      nroots++;
-      if (pctx->lower) {
-        geo->plate_func_lower(sroot, rzplate);
-      } else {
-        geo->plate_func_upper(sroot, rzplate);
-      }
-      // "Beyond the X-point" means further from the midplane on this root's own
-      // side of the machine.
-      double zxpt = rzplate[1] < 0.0 ? zxpt_lo : zxpt_up;
-      if (fabs(rzplate[1]) > fabs(zxpt)) {
-        if (nbeyond == 0 || fabs(rzplate[1]) < best_absz) {
-          best_absz = fabs(rzplate[1]);
-          best_s = sroot;
-        }
-        nbeyond++;
-      }
-    }
-    s_prev = s;
-    f_prev = f;
-  }
-  if (nroots <= 1 || nbeyond == 0) {
-    return false;
-  }
-  // Only override when we actually land on a *different* crossing than
-  // gkyl_ridders found. Where the two agree, returning false keeps the original
-  // value bit-for-bit, so this cannot perturb zmin/zmax by root-finder rounding
-  // on the shots that were already correct.
-  if (pctx->lower) {
-    geo->plate_func_lower(s_ridders, rzplate);
-  } else {
-    geo->plate_func_upper(s_ridders, rzplate);
-  }
-  if (fabs(fabs(rzplate[1]) - best_absz) < 1e-8) {
-    return false;
-  }
-  *s_out = best_s;
-  return true;
-}
-
-// Sets zmax if plate is specified
-// gkyl_ridders reports an invalid bracket rather than iterating on one, and
-// every plate solve below took its result on faith.  status != 0 means
-// psi(plate(s)) never reaches the requested surface's psi for any s in [0,1]
-// -- the divertor plate does not span that surface, which is exactly what
-// asking the SOL to reach past the plate looks like.  The reported root is
-// DBL_MAX there, and it was fed straight into the plate parameterization: on
-// a straight plate Z_lo + (Z_up-Z_lo)*s that returns DBL_MAX scaled by the
-// plate's extent, poisoning zmin/zmax.  The run then died far downstream in a
-// wild psi fetch, with nothing said about the geometry that caused it.
-static double
-tok_plate_root_s(const struct gkyl_qr_res *res, bool lower, double psi)
-{
-  // NOT keyed on status, and not on isfinite either: gkyl_ridders reports
-  // status=2 both for an invalid bracket and for a solve that stopped before
-  // meeting eps, and the latter still returns a usable root these callers have
-  // always relied on.  Its unusable value is the DBL_MAX the search starts
-  // from -- a finite double, so gkyl_is_dfinite() does not see it.  Every plate solve
-  // here brackets s on [0,1], so a usable root lies in it and the sentinel
-  // does not.
-  if (res->res >= 0.0 && res->res <= 1.0) {
-    return res->res;
-  }
-  // No usable root.  ABORT by default rather than substitute a plate end.
-  //
-  // This was a CLAMP until 2026-09-14, added 2026-08-26 because 12 NSTX-U shots
-  // aborted here (203963_ms457, 204046_ms433, 204051_ms450, 204076_ms193,
-  // 204077_ms187, 204080_ms193, 204112_ms907, 204118_ms553, 204170_ms580,
-  // 205017_ms205, 205050_ms219, 205088_ms195), all with plate=upper at psisep
-  // from the PF_LO extent setup.  Every one of those was a plate the surface
-  // crosses an EVEN number of times, which gkyl_ridders rightly refuses; they
-  // are now resolved by tok_plate_extent_root_s and none of them reaches here.
-  // Re-measured with the abort restored: 0 aborts and 0 clamps on all 12, plus
-  // 20 extent plate solves on TCV and 116 on STEP with no unusable root.
-  //
-  // The clamp's own premise was false -- it read a refused bracket as "the
-  // plate does not span this surface", conflating zero crossings with an even
-  // number of them -- and it was not even consistent: on 204051 it substituted
-  // the WRONG crossing and inverted the private-flux theta split, while on
-  // 203963 it happened to substitute the right one.  A silently wrong grid is
-  // worse than a stopped run, so what is left here is a stop with a diagnosis.
-  //
-  fprintf(
-    stderr,
-    "TOK_GEO_PLATE_ROOT_FAILED plate=%s psi=%.17g status=%d res=%.17g\n"
-    "  psi(plate(s)) has no usable crossing with this surface for s in [0,1],\n"
-    "  and no crossing beyond the X point was found either.  Either the plate\n"
-    "  does not reach this flux surface, or it is crossed in a way this\n"
-    "  selection does not cover.\n"
-    "  There is deliberately no override: the behaviour this replaced\n"
-    "  substituted a plate end and could build a WRONG grid without saying so.\n",
-    lower ? "lower" : "upper", psi, res->status, res->res
-  );
-  abort();
-}
-
-static void
-tok_legacy_plate_point(
-  struct gkyl_tok_geo *geo, bool lower, enum gkyl_tok_geo_type ftype, double psi,
-  const struct gkyl_qr_res *res, double *s, double rz[2]
-)
-{
-  plate_func plate = lower ? geo->plate_func_lower : geo->plate_func_upper;
-  int slot = lower ? 0 : 1;
-  if (geo->extend_to_limiter && geo->divertor_wall[slot].num_segments) {
-    if (tok_divertor_wall_intersection(geo, slot, psi, &rz[0], &rz[1])) {
-      *s = -1.0;
-      return;
-    }
-    if (tok_plate_slot_required(geo, ftype, psi, slot)) {
-      fprintf(stderr, "TOK_GEO_DIVERTOR_ROOT_FAILED slot=%d psi=%.17g\n", slot, psi);
-      abort();
-    }
-    // Inactive half-domain endpoints retain the existing auxiliary fallback;
-    // this point is never granted ownership of a material face.
-  }
-  if (res->res >= 0.0 && res->res <= 1.0) {
-    *s = res->res;
-    plate(*s, rz);
-    return;
-  }
-  if (tok_plate_intersection(geo, plate, psi, &rz[0], &rz[1])) {
-    *s = -1.0; // resolved R,Z may be on the wall, outside the callback's domain
-    return;
-  }
-  // This can only serve an auxiliary endpoint: active endpoints are checked
-  // before contour construction. Keep the historical half-domain clamp here.
-  *s = tok_plate_root_s(res, lower, psi);
-  plate(*s, rz);
-}
-
-// gkyl_ridders requires a sign-changing bracket and reports status=2 with
-// nevals=0 when it is not handed one.  A plate that the requested surface
-// crosses an EVEN number of times produces exactly that, and it is NOT the
-// "plate does not span this surface" case tok_plate_root_s clamps for.  On
-// NSTX-U the inner plate runs down the inboard wall and then turns outboard
-// along the floor, so psisep crosses it twice: once at the leg strike and once
-// further out on the floor.  f(0) and f(1) are then both positive with two
-// interior sign changes between them.
-//
-// Enumerate every crossing and take the one whose R lies nearest the end of the
-// block this plate is setting.  That is the rule the ordered-map node placement
-// already applies (tok_plate_flux_intersection), and the two are computing the
-// same strike point, so they are expected to agree.  Returns false only when
-// there is no crossing at all, which is the case the clamp exists for.
-static bool
-tok_plate_root_s_hinted(
-  struct gkyl_tok_geo *geo, struct plate_ctx *pctx, double hint_r, double *s_out
-)
-{
-  // Two filters, and BOTH are needed.  Restricting to crossings beyond the
-  // X-point in |Z| is what makes a crossing a leg strike at all: a plate that
-  // runs up the inboard wall is also cut by the same surface ABOVE the X point,
-  // and that crossing is the main-SOL boundary, not a strike point.  Taking it
-  // as an extent endpoint puts the end of a private-flux block on the wrong
-  // side of the saddle.  On 203963_ms457 the two differ by 0.9 mm -- the
-  // above-X-point crossing sits at Z=-1.37065 against Zxpt=-1.37158 -- and
-  // selecting it builds a grid that dies downstream with no diagnostic.
-  //
-  // Among the crossings that survive that filter, the R hint picks which half
-  // of a shared private-flux plate this block owns.
-  double zxpt_lo = geo->use_cubics ? geo->efit->Zxpt_cubic[0] : geo->efit->Zxpt[0];
-  double zxpt_up =
-    (geo->efit->num_xpts > 1 ? (geo->use_cubics ? geo->efit->Zxpt_cubic[1] : geo->efit->Zxpt[1]) :
-                               (geo->use_cubics ? geo->efit->Zxpt_cubic[0] : geo->efit->Zxpt[0]));
-  enum { NSAMP = 801 };
-  double rzplate[2];
-  double s_prev = 0.0, f_prev = tok_plate_psi_func(0.0, pctx);
-  double best_s = 0.0, best_dr = 0.0;
-  int nroots = 0, nbeyond = 0;
-  for (int i = 1; i < NSAMP; ++i) {
-    double s = (double)i / (NSAMP - 1);
-    double f = tok_plate_psi_func(s, pctx);
-    if (f_prev == 0.0 || (f_prev < 0.0) != (f < 0.0)) {
-      double a = s_prev, b = s, fa = f_prev;
-      for (int it = 0; it < 60; ++it) {
-        double m = 0.5 * (a + b), fm = tok_plate_psi_func(m, pctx);
-        if ((fa < 0.0) != (fm < 0.0)) {
-          b = m;
-        } else {
-          a = m;
-          fa = fm;
-        }
-      }
-      double sroot = 0.5 * (a + b);
-      if (pctx->lower) {
-        geo->plate_func_lower(sroot, rzplate);
-      } else {
-        geo->plate_func_upper(sroot, rzplate);
-      }
-      nroots++;
-      // Compare against the X point on this root's OWN side of the machine:
-      // PF_LO_L legitimately passes the lower inner plate as plate_func_upper.
-      double zxpt = rzplate[1] < 0.0 ? zxpt_lo : zxpt_up;
-      if (fabs(rzplate[1]) > fabs(zxpt)) {
-        double dr = fabs(rzplate[0] - hint_r);
-        if (nbeyond == 0 || dr < best_dr) {
-          best_dr = dr;
-          best_s = sroot;
-        }
-        nbeyond++;
-      }
-    }
-    s_prev = s;
-    f_prev = f;
-  }
-  // No crossing beyond the X point means no leg strike on this plate for this
-  // surface.  That is the case the clamp exists for, so leave it to the caller.
-  if (nbeyond == 0) {
-    return false;
-  }
-  *s_out = best_s;
-  return true;
-}
-
-// Resolve the plate parameter for one end of a block's extent.  gkyl_ridders'
-// answer is preferred wherever it produced one, so every plate crossed exactly
-// once is bit-for-bit unchanged; the hinted enumeration is tried only where the
-// clamp would otherwise have fired, so it can only replace a substituted plate
-// end with an actual crossing.
-static double
-tok_plate_extent_root_s(
-  struct gkyl_tok_geo *geo, struct plate_ctx *pctx, const struct gkyl_qr_res *res, bool lower,
-  double psi, double hint_r
-)
-{
-  if (res->res >= 0.0 && res->res <= 1.0) {
-    return res->res;
-  }
-  double s_hint;
-  if (tok_plate_root_s_hinted(geo, pctx, hint_r, &s_hint)) {
-    double rz[2];
-    if (lower) {
-      geo->plate_func_lower(s_hint, rz);
-    } else {
-      geo->plate_func_upper(s_hint, rz);
-    }
-    if (geo->is_verbose) {
-      fprintf(
-        stderr,
-        "TOK_GEO_PLATE_ROOT_MULTI plate=%s psi=%.17g hint_r=%.17g s=%.17g "
-        "rz=(%.17g,%.17g)\n",
-        lower ? "lower" : "upper", psi, hint_r, s_hint, rz[0], rz[1]
-      );
-    }
-    return s_hint;
-  }
-  return tok_plate_root_s(res, lower, psi);
-}
-
-void
-set_upper_plate(
-  struct gkyl_tok_geo *geo, struct arc_length_ctx *arc_ctx, struct plate_ctx *pctx, double psi_curr
-)
-{
-  double rzplate[2];
-  pctx->psi_curr = psi_curr;
-  pctx->lower = false;
-  double a = 0;
-  double b = 1;
-  double fa = tok_plate_psi_func(a, pctx);
-  double fb = tok_plate_psi_func(b, pctx);
-  struct gkyl_qr_res res =
-    gkyl_ridders(tok_plate_psi_func, pctx, a, b, fa, fb, geo->root_param.max_iter, 1e-10);
-  double smax;
-  tok_legacy_plate_point(geo, false, arc_ctx->ftype, psi_curr, &res, &smax, rzplate);
-  double s_leg;
-  if (smax >= 0.0 && smax <= 1.0 && tok_plate_select_leg_root(geo, pctx, smax, &s_leg)) {
-    smax = s_leg;
-    geo->plate_func_upper(smax, rzplate);
-  }
-  arc_ctx->zmax = rzplate[1];
-}
-
-// Sets zmin if plate is specified
-void
-set_lower_plate(
-  struct gkyl_tok_geo *geo, struct arc_length_ctx *arc_ctx, struct plate_ctx *pctx, double psi_curr
-)
-{
-  double rzplate[2];
-  pctx->psi_curr = psi_curr;
-  pctx->lower = true;
-  double a = 0;
-  double b = 1;
-  double fa = tok_plate_psi_func(a, pctx);
-  double fb = tok_plate_psi_func(b, pctx);
-  struct gkyl_qr_res res =
-    gkyl_ridders(tok_plate_psi_func, pctx, a, b, fa, fb, geo->root_param.max_iter, 1e-10);
-  double smin;
-  tok_legacy_plate_point(geo, true, arc_ctx->ftype, psi_curr, &res, &smin, rzplate);
-  double s_leg;
-  if (smin >= 0.0 && smin <= 1.0 && tok_plate_select_leg_root(geo, pctx, smin, &s_leg)) {
-    smin = s_leg;
-    geo->plate_func_lower(smin, rzplate);
-  }
-  arc_ctx->zmin = rzplate[1];
-}
-
-// Sets zmax if plate is specified
-
-// Sets zmin if plate is specified
-
 void
 tok_optional_geo_set_extent(
   struct gkyl_tok_geo_grid_inp *inp, struct gkyl_tok_geo *geo, double *theta_lo, double *theta_up
 )
 {
+  tok_require_plate_pair(inp, geo);
+
   geo->rleft = inp->rleft;
   geo->rright = inp->rright;
 
@@ -2551,7 +2403,6 @@ tok_optional_geo_set_extent(
     .ftype = inp->ftype,
     .zmaxis = geo->zmaxis,
   };
-  struct plate_ctx pctx = {.geo = geo};
 
   double del = 1.0e-14;
 
@@ -2563,8 +2414,13 @@ tok_optional_geo_set_extent(
     arc_ctx.rclose = inp->rright;
     // Set zmin and zmax either fixed or with plate
     if (geo->plate_spec) {
-      set_upper_plate(geo, &arc_ctx, &pctx, geo->psisep);
-      set_lower_plate(geo, &arc_ctx, &pctx, geo->psisep);
+      double rzplate[2];
+      tok_require_plate_point(inp, geo, false, geo->psisep, rzplate);
+      arc_ctx.rplate_upper = rzplate[0];
+      arc_ctx.zmax = rzplate[1];
+      tok_require_plate_point(inp, geo, true, geo->psisep, rzplate);
+      arc_ctx.rplate = rzplate[0];
+      arc_ctx.zmin = rzplate[1];
     } else {
       arc_ctx.zmin = inp->zmin;
       arc_ctx.zmax = inp->zmax;
@@ -2612,8 +2468,13 @@ tok_optional_geo_set_extent(
     arc_ctx.rclose = inp->rleft;
     // Set zmin and zmax either fixed or with plate
     if (geo->plate_spec) {
-      set_upper_plate(geo, &arc_ctx, &pctx, geo->psisep);
-      set_lower_plate(geo, &arc_ctx, &pctx, geo->psisep);
+      double rzplate[2];
+      tok_require_plate_point(inp, geo, false, geo->psisep, rzplate);
+      arc_ctx.rplate_upper = rzplate[0];
+      arc_ctx.zmax = rzplate[1];
+      tok_require_plate_point(inp, geo, true, geo->psisep, rzplate);
+      arc_ctx.rplate = rzplate[0];
+      arc_ctx.zmin = rzplate[1];
     } else {
       arc_ctx.zmin = inp->zmin;
       arc_ctx.zmax = inp->zmax;
@@ -2709,37 +2570,9 @@ tok_optional_geo_set_extent(
     // This one can't be used with the general func for setting upper and lower plates because it uses zmin left and zmin right
     if (geo->plate_spec) {
       double rzplate[2];
-      pctx.psi_curr = geo->psisep;
-      pctx.lower = false;
-
-      double a = 0;
-      double b = 1;
-      double fa = tok_plate_psi_func(a, &pctx);
-      double fb = tok_plate_psi_func(b, &pctx);
-      struct gkyl_qr_res res =
-        gkyl_ridders(tok_plate_psi_func, &pctx, a, b, fa, fb, geo->root_param.max_iter, 1e-10);
-      double smax;
-      if (geo->extend_to_limiter && geo->divertor_wall[1].num_segments) {
-        tok_legacy_plate_point(geo, false, inp->ftype, geo->psisep, &res, &smax, rzplate);
-      } else {
-        smax = tok_plate_extent_root_s(geo, &pctx, &res, false, geo->psisep, inp->rleft);
-        geo->plate_func_upper(smax, rzplate);
-      }
+      tok_require_plate_point(inp, geo, false, geo->psisep, rzplate);
       arc_ctx.zmin_left = rzplate[1];
-
-      pctx.lower = true;
-      a = 0;
-      b = 1;
-      fa = tok_plate_psi_func(a, &pctx);
-      fb = tok_plate_psi_func(b, &pctx);
-      res = gkyl_ridders(tok_plate_psi_func, &pctx, a, b, fa, fb, geo->root_param.max_iter, 1e-10);
-      double smin;
-      if (geo->extend_to_limiter && geo->divertor_wall[0].num_segments) {
-        tok_legacy_plate_point(geo, true, inp->ftype, geo->psisep, &res, &smin, rzplate);
-      } else {
-        smin = tok_plate_extent_root_s(geo, &pctx, &res, true, geo->psisep, inp->rright);
-        geo->plate_func_lower(smin, rzplate);
-      }
+      tok_require_plate_point(inp, geo, true, geo->psisep, rzplate);
       arc_ctx.zmin_right = rzplate[1];
     } else {
       arc_ctx.zmin_left = inp->zmin_left;
@@ -2810,37 +2643,9 @@ tok_optional_geo_set_extent(
     // This one can't be used with the general func for setting upper and lower plates because it uses zmin left and zmin right
     if (geo->plate_spec) {
       double rzplate[2];
-      pctx.psi_curr = geo->psisep;
-      pctx.lower = false;
-
-      double a = 0;
-      double b = 1;
-      double fa = tok_plate_psi_func(a, &pctx);
-      double fb = tok_plate_psi_func(b, &pctx);
-      struct gkyl_qr_res res =
-        gkyl_ridders(tok_plate_psi_func, &pctx, a, b, fa, fb, geo->root_param.max_iter, 1e-10);
-      double smax;
-      if (geo->extend_to_limiter && geo->divertor_wall[1].num_segments) {
-        tok_legacy_plate_point(geo, false, inp->ftype, geo->psisep, &res, &smax, rzplate);
-      } else {
-        smax = tok_plate_extent_root_s(geo, &pctx, &res, false, geo->psisep, inp->rleft);
-        geo->plate_func_upper(smax, rzplate);
-      }
+      tok_require_plate_point(inp, geo, false, geo->psisep, rzplate);
       arc_ctx.zmin_left = rzplate[1];
-
-      pctx.lower = true;
-      a = 0;
-      b = 1;
-      fa = tok_plate_psi_func(a, &pctx);
-      fb = tok_plate_psi_func(b, &pctx);
-      res = gkyl_ridders(tok_plate_psi_func, &pctx, a, b, fa, fb, geo->root_param.max_iter, 1e-10);
-      double smin;
-      if (geo->extend_to_limiter && geo->divertor_wall[0].num_segments) {
-        tok_legacy_plate_point(geo, true, inp->ftype, geo->psisep, &res, &smin, rzplate);
-      } else {
-        smin = tok_plate_extent_root_s(geo, &pctx, &res, true, geo->psisep, inp->rright);
-        geo->plate_func_lower(smin, rzplate);
-      }
+      tok_require_plate_point(inp, geo, true, geo->psisep, rzplate);
       arc_ctx.zmin_right = rzplate[1];
     } else {
       arc_ctx.zmin_left = inp->zmin_left;
@@ -2893,37 +2698,9 @@ tok_optional_geo_set_extent(
     // This one can't be used with the general func for setting upper and lower plates because it uses zmax left and zmax right
     if (geo->plate_spec) {
       double rzplate[2];
-      pctx.psi_curr = geo->psisep;
-      pctx.lower = false;
-
-      double a = 0;
-      double b = 1;
-      double fa = tok_plate_psi_func(a, &pctx);
-      double fb = tok_plate_psi_func(b, &pctx);
-      struct gkyl_qr_res res =
-        gkyl_ridders(tok_plate_psi_func, &pctx, a, b, fa, fb, geo->root_param.max_iter, 1e-10);
-      double smax;
-      if (geo->extend_to_limiter && geo->divertor_wall[1].num_segments) {
-        tok_legacy_plate_point(geo, false, inp->ftype, geo->psisep, &res, &smax, rzplate);
-      } else {
-        smax = tok_plate_extent_root_s(geo, &pctx, &res, false, geo->psisep, inp->rleft);
-        geo->plate_func_upper(smax, rzplate);
-      }
+      tok_require_plate_point(inp, geo, false, geo->psisep, rzplate);
       arc_ctx.zmax_right = rzplate[1];
-
-      pctx.lower = true;
-      a = 0;
-      b = 1;
-      fa = tok_plate_psi_func(a, &pctx);
-      fb = tok_plate_psi_func(b, &pctx);
-      res = gkyl_ridders(tok_plate_psi_func, &pctx, a, b, fa, fb, geo->root_param.max_iter, 1e-10);
-      double smin;
-      if (geo->extend_to_limiter && geo->divertor_wall[0].num_segments) {
-        tok_legacy_plate_point(geo, true, inp->ftype, geo->psisep, &res, &smin, rzplate);
-      } else {
-        smin = tok_plate_extent_root_s(geo, &pctx, &res, true, geo->psisep, inp->rright);
-        geo->plate_func_lower(smin, rzplate);
-      }
+      tok_require_plate_point(inp, geo, true, geo->psisep, rzplate);
       arc_ctx.zmax_left = rzplate[1];
     } else {
       arc_ctx.zmax_left = inp->zmax_left;
@@ -2983,6 +2760,8 @@ tok_optional_find_endpoints(
   double *arc_memo_left, double *arc_memo_right
 )
 {
+  tok_require_plate_pair(inp, geo);
+
   enum { PH_IDX, AL_IDX, TH_IDX }; // arrangement of computational coordinates
   enum { X_IDX, Y_IDX, Z_IDX }; // arrangement of cartesian coordinates
 
@@ -3073,26 +2852,9 @@ tok_optional_find_endpoints(
     // This one can't be used with the general func for setting upper and lower plates because it uses zmin left and zmin right
     if (geo->plate_spec) {
       double rzplate[2];
-      pctx->psi_curr = psi_curr;
-      pctx->lower = false;
-      double a = 0;
-      double b = 1;
-      double fa = tok_plate_psi_func(a, pctx);
-      double fb = tok_plate_psi_func(b, pctx);
-      struct gkyl_qr_res res =
-        gkyl_ridders(tok_plate_psi_func, pctx, a, b, fa, fb, geo->root_param.max_iter, 1e-10);
-      double smax;
-      tok_legacy_plate_point(geo, false, arc_ctx->ftype, psi_curr, &res, &smax, rzplate);
+      tok_require_plate_point(inp, geo, false, psi_curr, rzplate);
       arc_ctx->zmin_left = rzplate[1];
-
-      pctx->lower = true;
-      a = 0;
-      b = 1;
-      fa = tok_plate_psi_func(a, pctx);
-      fb = tok_plate_psi_func(b, pctx);
-      res = gkyl_ridders(tok_plate_psi_func, pctx, a, b, fa, fb, geo->root_param.max_iter, 1e-10);
-      double smin;
-      tok_legacy_plate_point(geo, true, arc_ctx->ftype, psi_curr, &res, &smin, rzplate);
+      tok_require_plate_point(inp, geo, true, psi_curr, rzplate);
       arc_ctx->zmin_right = rzplate[1];
     } else {
       arc_ctx->zmin_left = inp->zmin_left;
@@ -3141,26 +2903,9 @@ tok_optional_find_endpoints(
     // This one can't be used with the general func for setting upper and lower plates because it uses zmax left and zmax right
     if (geo->plate_spec) {
       double rzplate[2];
-      pctx->psi_curr = psi_curr;
-      pctx->lower = false;
-      double a = 0;
-      double b = 1;
-      double fa = tok_plate_psi_func(a, pctx);
-      double fb = tok_plate_psi_func(b, pctx);
-      struct gkyl_qr_res res =
-        gkyl_ridders(tok_plate_psi_func, pctx, a, b, fa, fb, geo->root_param.max_iter, 1e-10);
-      double smax;
-      tok_legacy_plate_point(geo, false, arc_ctx->ftype, psi_curr, &res, &smax, rzplate);
+      tok_require_plate_point(inp, geo, false, psi_curr, rzplate);
       arc_ctx->zmax_right = rzplate[1];
-
-      pctx->lower = true;
-      a = 0;
-      b = 1;
-      fa = tok_plate_psi_func(a, pctx);
-      fb = tok_plate_psi_func(b, pctx);
-      res = gkyl_ridders(tok_plate_psi_func, pctx, a, b, fa, fb, geo->root_param.max_iter, 1e-10);
-      double smin;
-      tok_legacy_plate_point(geo, true, arc_ctx->ftype, psi_curr, &res, &smin, rzplate);
+      tok_require_plate_point(inp, geo, true, psi_curr, rzplate);
       arc_ctx->zmax_left = rzplate[1];
     } else {
       arc_ctx->zmax_left = inp->zmax_left;
@@ -3199,8 +2944,13 @@ tok_optional_find_endpoints(
     arc_ctx->rclose = inp->rright;
     // Set zmin and zmax either fixed or with plate
     if (geo->plate_spec) {
-      set_upper_plate(geo, arc_ctx, pctx, arc_ctx->psi);
-      set_lower_plate(geo, arc_ctx, pctx, arc_ctx->psi);
+      double rzplate[2];
+      tok_require_plate_point(inp, geo, false, arc_ctx->psi, rzplate);
+      arc_ctx->rplate_upper = rzplate[0];
+      arc_ctx->zmax = rzplate[1];
+      tok_require_plate_point(inp, geo, true, arc_ctx->psi, rzplate);
+      arc_ctx->rplate = rzplate[0];
+      arc_ctx->zmin = rzplate[1];
     } else {
       arc_ctx->zmin = inp->zmin;
       arc_ctx->zmax = inp->zmax;
@@ -3219,8 +2969,13 @@ tok_optional_find_endpoints(
     arc_ctx->rclose = inp->rleft;
     // Set zmin and zmax either fixed or with plate
     if (geo->plate_spec) {
-      set_upper_plate(geo, arc_ctx, pctx, arc_ctx->psi);
-      set_lower_plate(geo, arc_ctx, pctx, arc_ctx->psi);
+      double rzplate[2];
+      tok_require_plate_point(inp, geo, false, arc_ctx->psi, rzplate);
+      arc_ctx->rplate_upper = rzplate[0];
+      arc_ctx->zmax = rzplate[1];
+      tok_require_plate_point(inp, geo, true, arc_ctx->psi, rzplate);
+      arc_ctx->rplate = rzplate[0];
+      arc_ctx->zmin = rzplate[1];
     } else {
       arc_ctx->zmin = inp->zmin;
       arc_ctx->zmax = inp->zmax;
@@ -3250,26 +3005,9 @@ tok_optional_find_endpoints(
     // This one can't be used with the general func for setting upper and lower plates because it uses zmin left and zmin right
     if (geo->plate_spec) {
       double rzplate[2];
-      pctx->psi_curr = psi_curr;
-      pctx->lower = false;
-      double a = 0;
-      double b = 1;
-      double fa = tok_plate_psi_func(a, pctx);
-      double fb = tok_plate_psi_func(b, pctx);
-      struct gkyl_qr_res res =
-        gkyl_ridders(tok_plate_psi_func, pctx, a, b, fa, fb, geo->root_param.max_iter, 1e-10);
-      double smax;
-      tok_legacy_plate_point(geo, false, arc_ctx->ftype, psi_curr, &res, &smax, rzplate);
+      tok_require_plate_point(inp, geo, false, psi_curr, rzplate);
       arc_ctx->zmin_left = rzplate[1];
-
-      pctx->lower = true;
-      a = 0;
-      b = 1;
-      fa = tok_plate_psi_func(a, pctx);
-      fb = tok_plate_psi_func(b, pctx);
-      res = gkyl_ridders(tok_plate_psi_func, pctx, a, b, fa, fb, geo->root_param.max_iter, 1e-10);
-      double smin;
-      tok_legacy_plate_point(geo, true, arc_ctx->ftype, psi_curr, &res, &smin, rzplate);
+      tok_require_plate_point(inp, geo, true, psi_curr, rzplate);
       arc_ctx->zmin_right = rzplate[1];
     } else {
       arc_ctx->zmin_left = inp->zmin_left;

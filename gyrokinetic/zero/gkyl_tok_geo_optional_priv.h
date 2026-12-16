@@ -143,6 +143,21 @@ int tok_plate_coverage_status(
   const struct gkyl_tok_geo *geo, const struct gkyl_tok_geo_grid_inp *inp, double psi
 );
 
+/**
+ * Resolve a material point with common root selection and inactive-target fallback.
+ *
+ * @param inp Block topology, radial window and half-domain flag.
+ * @param geo Equilibrium with callbacks and optional targets.
+ * @param lower Requested material callback slot.
+ * @param psi Requested flux.
+ * @param rz Output physical strike [m].
+ * @return True for a strike on the requested leg inside the radial window.
+ */
+bool tok_optional_plate_point(
+  const struct gkyl_tok_geo_grid_inp *inp, const struct gkyl_tok_geo *geo, bool lower, double psi,
+  double rz[2]
+);
+
 // Hard material-domain guard. On-wall points are accepted to roundoff tolerance.
 bool tok_wall_point_inside(const struct gkyl_efit *efit, const double p[2]);
 // Every outline edge is judged to roundoff, except in tests the caller marks

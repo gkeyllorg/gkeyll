@@ -681,116 +681,6 @@ tok_fixed_edge_uses_lower_plate(enum gkyl_tok_geo_type ftype)
          ftype == GKYL_GEOMETRY_TOKAMAK_DN_SOL_IN_LO;
 }
 
-// Which side of the machine a plate-anchored block's strike point sits on.  The two
-// halves of a private-flux region share one plate, so a flux surface crossing it twice
-// yields one root per half; this picks the half that belongs to this block.
-static bool
-tok_plate_edge_is_outboard(enum gkyl_tok_geo_type ftype)
-{
-  return ftype == GKYL_GEOMETRY_TOKAMAK_PF_LO_R || ftype == GKYL_GEOMETRY_TOKAMAK_PF_UP_R ||
-         ftype == GKYL_GEOMETRY_TOKAMAK_DN_SOL_OUT_LO || ftype == GKYL_GEOMETRY_TOKAMAK_LSN_SOL_LO;
-}
-
-static bool
-tok_plate_flux_intersection(
-  const struct gkyl_tok_geo *geo, plate_func plate, double psi, int ftype, double *r, double *z
-)
-{
-  int wall_slot = tok_divertor_wall_slot(geo, plate);
-  if (wall_slot != -1) {
-    return tok_divertor_wall_intersection(geo, wall_slot, psi, r, z);
-  }
-  if (!plate) {
-    return false;
-  }
-
-  const int nsamp = TOK_PLATE_NSAMP;
-  double roots_s[16] = {0.0}, roots_r[16] = {0.0};
-  double roots_z[16] = {0.0};
-  int nroots = 0;
-  double rz0[2] = {0.0}, rz1[2] = {0.0};
-  plate(0.0, rz0);
-  double f0 = tok_eval_psi_rz_local(geo, rz0[0], rz0[1]) - psi;
-  double flux_tol = 1e-10 * fmax(1.0, fabs(psi));
-  if (gkyl_is_dfinite(f0) && fabs(f0) <= flux_tol) {
-    roots_s[nroots] = 0.0;
-    roots_r[nroots] = rz0[0];
-    roots_z[nroots++] = rz0[1];
-  }
-  for (int i = 1; i <= nsamp; ++i) {
-    double s1 = i / (double)nsamp;
-    plate(s1, rz1);
-    double f1 = tok_eval_psi_rz_local(geo, rz1[0], rz1[1]) - psi;
-    bool endpoint_root = gkyl_is_dfinite(f1) && fabs(f1) <= flux_tol;
-    bool bracket = gkyl_is_dfinite(f0) && gkyl_is_dfinite(f1) && f0 * f1 < 0.0;
-    if ((endpoint_root || bracket) && nroots < 16) {
-      double sr = s1;
-      if (!endpoint_root) {
-        double slo = (i - 1) / (double)nsamp, shi = s1, flo = f0;
-        for (int k = 0; k < 64; ++k) {
-          double smid = 0.5 * (slo + shi), rzm[2];
-          plate(smid, rzm);
-          double fm = tok_eval_psi_rz_local(geo, rzm[0], rzm[1]) - psi;
-          if (!gkyl_is_dfinite(fm)) {
-            return false;
-          }
-          if (flo * fm <= 0.0) {
-            shi = smid;
-          } else {
-            slo = smid;
-            flo = fm;
-          }
-        }
-        sr = 0.5 * (slo + shi);
-      }
-      double rzr[2];
-      plate(sr, rzr);
-      if (nroots == 0 || fabs(sr - roots_s[nroots - 1]) > 2e-10) {
-        roots_s[nroots] = sr;
-        roots_r[nroots] = rzr[0];
-        roots_z[nroots++] = rzr[1];
-      }
-    }
-    rz0[0] = rz1[0];
-    rz0[1] = rz1[1];
-    f0 = f1;
-  }
-  if (nroots == 0) {
-    if (tok_limiter_plate_intersection(geo, plate, psi, r, z)) {
-      return true;
-    }
-    fprintf(stderr, "TOK_ORDERED_MAP plate root count=0 ftype=%d psi=%.17g\n", ftype, psi);
-    return false;
-  }
-  int pick = 0;
-  if (nroots > 1) {
-    // The two halves of a private-flux region share this plate, so a surface that
-    // crosses it twice gives one root per half.  Select the half this block owns
-    // using the same side hint the midplane path uses, rather than rejecting.
-    double hint = tok_plate_edge_is_outboard(ftype) ? geo->rright : geo->rleft;
-    double best = fabs(roots_r[0] - hint);
-    for (int k = 1; k < nroots; ++k) {
-      double d = fabs(roots_r[k] - hint);
-      if (d < best) {
-        best = d;
-        pick = k;
-      }
-    }
-    if (geo->is_verbose) {
-      fprintf(
-        stderr,
-        "TOK_ORDERED_MAP plate root count=%d ftype=%d psi=%.17g hint=%.17g picked=%d rz=(%.17g,%.17g)\n",
-        nroots, ftype, psi, hint, pick, roots_r[pick], roots_z[pick]
-      );
-    }
-  }
-  *r = roots_r[pick];
-  *z = roots_z[pick];
-  double residual = tok_eval_psi_rz_local(geo, *r, *z) - psi;
-  return gkyl_is_dfinite(*r) && gkyl_is_dfinite(*z) && gkyl_is_dfinite(residual) &&
-         fabs(residual) <= 1e-9 * fmax(1.0, fabs(psi));
-}
-
 // Locate the physical (plate or midplane) end of a block at a specified psi.
 // Plate intersections are scanned before refinement so an exact endpoint is
 // returned directly and an ambiguous multi-intersection plate is rejected.
@@ -814,13 +704,17 @@ tok_fixed_edge_point(
     return gkyl_is_dfinite(*r);
   }
 
-  plate_func plate = 0;
-  if (tok_fixed_edge_uses_lower_plate(inp->ftype)) {
-    plate = geo->plate_func_lower;
-  } else if (inp->ftype == GKYL_GEOMETRY_TOKAMAK_PF_LO_L) {
-    plate = geo->plate_func_upper;
+  bool lower = tok_fixed_edge_uses_lower_plate(inp->ftype);
+  if (!lower && inp->ftype != GKYL_GEOMETRY_TOKAMAK_PF_LO_L) {
+    return false;
   }
-  return tok_plate_flux_intersection(geo, plate, psi, inp->ftype, r, z);
+  double rz[2];
+  if (!tok_optional_plate_point(inp, geo, lower, psi, rz)) {
+    return false;
+  }
+  *r = rz[0];
+  *z = rz[1];
+  return true;
 }
 
 enum tok_ext_endpoint_kind {
@@ -2057,16 +1951,14 @@ tok_ext_endpoint_point(
     outboard = inp->ftype == GKYL_GEOMETRY_TOKAMAK_DN_SOL_OUT_LO ||
                inp->ftype == GKYL_GEOMETRY_TOKAMAK_DN_SOL_OUT_UP;
   }
-  plate_func plate = endpoint->plate_slot == TOK_EXT_PLATE_LOWER ? geo->plate_func_lower :
-                                                                   geo->plate_func_upper;
-  if (geo->plate_spec && plate) {
-    if (!tok_plate_flux_intersection(geo, plate, psi, inp->ftype, r, z)) {
+  if (geo->plate_spec) {
+    double rz[2];
+    if (!tok_optional_plate_point(inp, geo, endpoint->plate_slot == TOK_EXT_PLATE_LOWER, psi, rz)) {
       return false;
     }
-    double rz[] = {*r, *z};
-    return tok_plate_on_expected_leg(
-      geo, psi, rz, outboard ? inp->rright : inp->rleft, outboard ? inp->rleft : inp->rright
-    );
+    *r = rz[0];
+    *z = rz[1];
+    return true;
   }
 
   *z = tok_ext_fixed_z(inp, endpoint->fixed_z_slot);
@@ -7084,7 +6976,7 @@ tok_logical_trace_sample(
 }
 
 // The plate a block end lies on, as its root finder resolves it: a declared
-// plate function at the TOK_PLATE_NSAMP+1 points tok_plate_flux_intersection
+// plate function at the TOK_PLATE_NSAMP+1 points tok_callback_intersection
 // brackets on; an outline target's segments, in list order, at the step
 // tok_divertor_wall_intersection scans them with. Returns the number of
 // points (0 on failure); the caller frees *rz (R,Z pairs).
@@ -9676,6 +9568,13 @@ tok_optional_separatrix_arc(const struct gkyl_tok_geo_grid_inp *inp, struct gkyl
   if (!tok_ext_construction(inp) ||
       !tok_ext_topology_from_ftype(inp->ftype, inp->half_domain, &top)) {
     return -1.0;
+  }
+  if (geo->plate_spec && !top.closed && top.route != TOK_EXT_ROUTE_CORE_HALF) {
+    double rz[2];
+    if (!tok_optional_plate_point(inp, geo, true, geo->psisep, rz) ||
+        !tok_optional_plate_point(inp, geo, false, geo->psisep, rz)) {
+      return -1.0;
+    }
   }
   // the geometry state tok_optional_geo_set_extent sets before any block is traced
   struct gkyl_tok_geo_grid_inp tmp = *inp;
