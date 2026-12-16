@@ -24,11 +24,10 @@ struct gkyl_dg_updater_fluid_inp {
   const struct gkyl_basis *cbasis; // Configuration-space basis functions.
   const struct gkyl_range *conf_range; // Configuration-space range.
   const struct gkyl_wv_eqn *wv_eqn; // Wave equation object: selects the fluid equation.
-  // Wave geometry of the faces, on the range of the arrays (the Euler equations in flat space, on
-  // a grid without the map mapc2p).
+  // Wave geometry of the faces, on the range of the arrays, and position map (both REQUIRED for SR
+  // Euler and ultra-relativistic SR Euler; the records of the other Euler equations hold the
+  // geometry of the grid).
   const struct gkyl_wave_geom *geom;
-  // Position map (REQUIRED for Euler, isothermal Euler, SR Euler and ultra-relativistic SR Euler;
-  // the records of the GR Euler equations hold the map).
   const struct gkyl_vlasov_position_map *pos_map;
   // Auxiliary arrays: struct gkyl_dg_advection_auxfields, gkyl_dg_euler_auxfields,
   // gkyl_dg_sr_euler_auxfields, gkyl_dg_sr_ultra_rel_euler_auxfields, gkyl_dg_gr_euler_auxfields or

@@ -8,25 +8,25 @@
 //                      3 (|u| + c) / dx.
 //   wall_integral_2x : the stored wall flux integrated over the wall face of each boundary cell,
 //                      with the physical face length on a position map.
-//   mapped_terms_1x  : on a position map the volume and surface terms, of an interior cell and of
-//                      the boundary cell of a wall, and the CFL rates of their faces are those of
-//                      the cell with its physical size J dx.
+//   mapped_terms_1x  : on a position map with one Jacobian J the volume and surface terms of J times
+//                      a state, of an interior cell and of the boundary cell of a wall, are those of
+//                      the state on the uniform grid (d(J q)/dt with q the state), and the CFL rates
+//                      of their faces are those of the cell with its physical size J dx.
 #include <acutest.h>
 
 #include <math.h>
 
 #include <gkyl_array.h>
 #include <gkyl_basis.h>
-#include <gkyl_dg_euler.h>
 #include <gkyl_dg_conf_flux_surf.h>
-#include <gkyl_dg_euler_priv.h>
+#include <gkyl_dg_euler.h>
+#include <gkyl_dg_metric_records.h>
 #include <gkyl_euler_frame.h>
 #include <gkyl_range.h>
 #include <gkyl_rect_decomp.h>
 #include <gkyl_rect_grid.h>
 #include <gkyl_util.h>
 #include <gkyl_vlasov_position_map.h>
-#include <gkyl_wave_geom.h>
 #include <gkyl_wv_euler.h>
 
 // Euler flux along x of q = [rho, rho ux, rho uy, rho uz, E].
@@ -54,16 +54,15 @@ euler_state(double gas_gamma, double rho, double un, double ut1, double ut2, dou
 }
 
 // Grid, ranges and geometry of a p = 1 test, an equation object on a position map (identity where
-// pmap is NULL) and the updater of the face fluxes its surface term reads, with absorbing walls
+// pmap is NULL), the records of the geometry of the map and the updater of the face fluxes its surface term reads, with absorbing walls
 // on the lower and upper edges of direction 0.
 struct wall_test {
   struct gkyl_basis basis;
   struct gkyl_rect_grid grid;
   struct gkyl_range local, local_ext;
-  struct gkyl_wave_geom *geom;
   struct gkyl_wv_eqn *wv_eqn;
   struct gkyl_vlasov_position_map *pos_map;
-  struct gkyl_array *u, *p;
+  struct gkyl_dg_metric_records *records;
   struct gkyl_array *conf_flux_surf; // numerical fluxes on the lower faces of each cell
   struct gkyl_array *rate_surf, *cflrate; // CFL rates of the lower faces and of the cells
   struct gkyl_dg_conf_flux_surf *flux_slvr;
@@ -79,7 +78,6 @@ wall_test_new(int cdim, const int *cells, evalf_t pmap[GKYL_MAX_CDIM])
   gkyl_cart_modal_serendip(&wt.basis, cdim, 1);
   gkyl_rect_grid_init(&wt.grid, cdim, lower, upper, cells);
   gkyl_create_grid_ranges(&wt.grid, nghost, &wt.local_ext, &wt.local);
-  wt.geom = gkyl_wave_geom_new(&wt.grid, &wt.local_ext, NULL, NULL, false);
   wt.wv_eqn = gkyl_wv_euler_inew(&(struct gkyl_wv_euler_inp){
     .gas_gamma = 5.0 / 3.0,
     .rp_type = WV_EULER_RP_HLLC,
@@ -90,8 +88,12 @@ wall_test_new(int cdim, const int *cells, evalf_t pmap[GKYL_MAX_CDIM])
   }
   wt.pos_map =
     gkyl_vlasov_position_map_new(&wt.grid, &wt.local, &wt.local_ext, &wt.basis, inp_pmap, false);
-  wt.u = gkyl_array_new(GKYL_DOUBLE, 3 * wt.basis.num_basis, wt.local_ext.volume);
-  wt.p = gkyl_array_new(GKYL_DOUBLE, wt.basis.num_basis, wt.local_ext.volume);
+  wt.records = gkyl_dg_metric_records_new(&(struct gkyl_dg_metric_records_inp){
+    .grid = &wt.grid,
+    .conf_basis = &wt.basis,
+    .range = &wt.local_ext,
+    .jacob_pos = wt.pos_map->jacob_pos,
+  });
   wt.conf_flux_surf =
     gkyl_array_new(GKYL_DOUBLE, gkyl_dg_conf_flux_surf_num_comp(&wt.basis, 5), wt.local_ext.volume);
   wt.rate_surf = gkyl_array_new(GKYL_DOUBLE, cdim, wt.local_ext.volume);
@@ -100,10 +102,7 @@ wall_test_new(int cdim, const int *cells, evalf_t pmap[GKYL_MAX_CDIM])
     .cbasis = &wt.basis,
     .conf_range = &wt.local,
     .wv_eqn = wt.wv_eqn,
-    .geom = wt.geom,
-    .pos_map = wt.pos_map,
-    .u = wt.u,
-    .p = wt.p,
+    .records = wt.records,
     .conf_flux_surf = wt.conf_flux_surf,
     .use_gpu = false,
   };
@@ -121,11 +120,9 @@ wall_test_release(struct wall_test *wt)
   gkyl_array_release(wt->conf_flux_surf);
   gkyl_array_release(wt->rate_surf);
   gkyl_array_release(wt->cflrate);
-  gkyl_array_release(wt->u);
-  gkyl_array_release(wt->p);
+  gkyl_dg_metric_records_release(wt->records);
   gkyl_vlasov_position_map_release(wt->pos_map);
   gkyl_wv_eqn_release(wt->wv_eqn);
-  gkyl_wave_geom_release(wt->geom);
 }
 
 // DG coefficients of a uniform state (orthonormal basis: the first function is 2^(-cdim/2)).
@@ -141,16 +138,19 @@ uniform_coeffs(int cdim, int nb, int ncomp, const double *q, double *coeffs)
   }
 }
 
-// Fill every cell of an array (ghost cells too) with the same coefficients.
+// Fill every cell of a fluid array (ghost cells too) with the same state, n coefficients, times the
+// Jacobian of the position map of the cell, the product of those of the directions.
 static void
-fill_cells(struct gkyl_array *arr, const struct gkyl_range *range_ext, int n, const double *coeffs)
+fill_cells(const struct wall_test *wt, int n, const double *coeffs, struct gkyl_array *fluid)
 {
   struct gkyl_range_iter iter;
-  gkyl_range_iter_init(&iter, range_ext);
+  gkyl_range_iter_init(&iter, &wt->local_ext);
   while (gkyl_range_iter_next(&iter)) {
-    double *d = gkyl_array_fetch(arr, gkyl_range_idx(range_ext, iter.idx));
+    long loc = gkyl_range_idx(&wt->local_ext, iter.idx);
+    const double *jac_gauss = gkyl_array_cfetch(wt->pos_map->jacob_pos_gauss, loc);
+    double *d = gkyl_array_fetch(fluid, loc);
     for (int k = 0; k < n; ++k) {
-      d[k] = coeffs[k];
+      d[k] = jac_gauss[0] * coeffs[k];
     }
   }
 }
@@ -166,7 +166,7 @@ test_wall_surf_1x()
   double coeffs[10];
   uniform_coeffs(1, nb, 5, q, coeffs);
   struct gkyl_array *fluid = gkyl_array_new(GKYL_DOUBLE, 5 * nb, wt.local_ext.volume);
-  fill_cells(fluid, &wt.local_ext, 5 * nb, coeffs);
+  fill_cells(&wt, 5 * nb, coeffs, fluid);
   double dx = wt.grid.dx[0], xc[1] = {0.5};
 
   // the flux of every face once: the wall flux on the two wall faces, F(q) on the others
@@ -234,7 +234,7 @@ test_wall_integral_2x()
   struct gkyl_array *flux_int = gkyl_array_new(GKYL_DOUBLE, 5, wt.local_ext.volume);
   double coeffs[20];
   uniform_coeffs(2, nb, 5, q, coeffs);
-  fill_cells(fluid, &wt.local_ext, 5 * nb, coeffs);
+  fill_cells(&wt, 5 * nb, coeffs, fluid);
   struct gkyl_range_iter iter;
   // the fluxes of the faces of this state, with the wall flux on the walls in x
   gkyl_dg_conf_flux_surf_advance(
@@ -272,120 +272,71 @@ test_wall_integral_2x()
 static void
 test_mapped_terms_1x()
 {
-  // x_p = 3 x_c: every term of a cell is that of the uniform cell divided by J = 3.
+  // x_p = 3 x_c: the state J q on the mapped mesh has the right side of q on the uniform one.
   evalf_t pmap[GKYL_MAX_CDIM] = {pmap_scale3};
   struct wall_test wm = wall_test_new(1, (int[]){8}, pmap);
   struct wall_test wu = wall_test_new(1, (int[]){8}, 0);
   int nb = wm.basis.num_basis;
-  // one set of terms for both meshes: the kernels take the Jacobian of the cell
+  // one set of terms for both meshes
   TEST_CHECK(wm.eqn->vol_term == wu.eqn->vol_term);
   TEST_CHECK(wm.eqn->surf_term == wu.eqn->surf_term);
 
-  // a state with slopes, its u and p (any values: the terms are linear in the kernels' dx factor)
-  double fl[10], fc[10], fr[10];
-  for (int k = 0; k < 5; ++k) {
-    double base[5] = {1.0, 0.2, -0.1, 0.05, 2.0};
-    fl[k * nb] = base[k] * sqrt(2.0);
-    fl[k * nb + 1] = 0.01 * (k + 1);
-    fc[k * nb] = 1.1 * base[k] * sqrt(2.0);
-    fc[k * nb + 1] = -0.02 * (k + 1);
-    fr[k * nb] = 0.9 * base[k] * sqrt(2.0);
-    fr[k * nb + 1] = 0.015 * (k + 1);
-  }
+  // States with slopes, different in every cell; the ghost cells hold them too, and the fluxes of
+  // the walls do not read them.
   struct wall_test *wts[2] = {&wm, &wu};
+  double jac[2] = {3.0, 1.0};
+  struct gkyl_array *fluid[2];
   for (int i = 0; i < 2; ++i) {
-    struct gkyl_range_iter iter;
-    gkyl_range_iter_init(&iter, &wts[i]->local_ext);
-    while (gkyl_range_iter_next(&iter)) {
-      long loc = gkyl_range_idx(&wts[i]->local_ext, iter.idx);
-      double *ud = gkyl_array_fetch(wts[i]->u, loc), *pd = gkyl_array_fetch(wts[i]->p, loc);
-      ud[0] = 0.25;
-      ud[1] = 0.01;
-      ud[2] = ud[3] = ud[4] = ud[5] = 0.0;
-      pd[0] = 0.8;
-      pd[1] = -0.02;
+    fluid[i] = gkyl_array_new(GKYL_DOUBLE, 5 * nb, wts[i]->local_ext.volume);
+    for (int c = 0; c <= 9; ++c) {
+      double *f = gkyl_array_fetch(fluid[i], gkyl_range_idx(&wts[i]->local_ext, (int[]){c}));
+      double base[5] = {1.0, 0.2, -0.1, 0.05, 2.0};
+      for (int k = 0; k < 5; ++k) {
+        f[k * nb] = jac[i] * (1.0 + 0.1 * cos(2.0 * c)) * base[k] * sqrt(2.0);
+        f[k * nb + 1] = jac[i] * 0.02 * (k + 1) * sin(3.0 * c + 1.0);
+      }
+    }
+    gkyl_array_clear(wts[i]->cflrate, 0.0);
+    gkyl_dg_conf_flux_surf_advance(
+      wts[i]->flux_slvr, &wts[i]->local, fluid[i], wts[i]->rate_surf, wts[i]->cflrate,
+      wts[i]->conf_flux_surf
+    );
+  }
+
+  // The rate of every face, the walls (faces 1 and 9) too.
+  for (int c = 1; c <= 9; ++c) {
+    const double *rate_m = gkyl_array_cfetch(wm.rate_surf, gkyl_range_idx(&wm.local, (int[]){c}));
+    const double *rate_u = gkyl_array_cfetch(wu.rate_surf, gkyl_range_idx(&wu.local, (int[]){c}));
+    TEST_CHECK(rate_u[0] > 0.0 && gkyl_compare(rate_m[0], rate_u[0] / 3.0, 1e-13));
+    TEST_MSG("face %d: rates %.17g (map), %.17g (uniform)", c, rate_m[0], rate_u[0]);
+  }
+  // The volume term and the surface term of every cell.
+  double xc[1] = {0.5};
+  for (int c = 1; c <= 8; ++c) {
+    int idxl[1] = {c - 1}, idxc[1] = {c}, idxr[1] = {c + 1};
+    double out_vol[2][10] = {0}, out_surf[2][10] = {0};
+    for (int i = 0; i < 2; ++i) {
+      const double *fl = gkyl_array_cfetch(fluid[i], gkyl_range_idx(&wts[i]->local, idxl));
+      const double *fc = gkyl_array_cfetch(fluid[i], gkyl_range_idx(&wts[i]->local, idxc));
+      const double *fr = gkyl_array_cfetch(fluid[i], gkyl_range_idx(&wts[i]->local, idxr));
+      const double *dx = wts[i]->grid.dx;
+      wts[i]->eqn->vol_term(wts[i]->eqn, xc, dx, idxc, fc, out_vol[i]);
+      wts[i]->eqn->surf_term(
+        wts[i]->eqn, 0, xc, xc, xc, dx, dx, dx, idxl, idxc, idxr, fl, fc, fr, out_surf[i]
+      );
+    }
+    for (int k = 0; k < 5; ++k) {
+      TEST_CHECK(out_vol[1][k * nb + 1] != 0.0 && out_surf[1][k * nb] != 0.0);
+      for (int m = 0; m < nb; ++m) {
+        TEST_CHECK(gkyl_compare(out_vol[0][k * nb + m], out_vol[1][k * nb + m], 1e-12));
+        TEST_CHECK(gkyl_compare(out_surf[0][k * nb + m], out_surf[1][k * nb + m], 1e-12));
+      }
     }
   }
-  int idxl[1] = {3}, idxc[1] = {4}, idxr[1] = {5};
-  double xc[1] = {0.5}, out_m[10] = {0.0}, out_u[10] = {0.0};
-  wm.eqn->vol_term(wm.eqn, xc, wm.grid.dx, idxc, fc, out_m);
-  wu.eqn->vol_term(wu.eqn, xc, wu.grid.dx, idxc, fc, out_u);
-  for (int k = 0; k < 10; ++k) {
-    TEST_CHECK(gkyl_compare(out_m[k], out_u[k] / 3.0, 1e-13));
-  }
-  // the fluxes of the two faces of the cell, stored as the face-flux updater does: the mapped
-  // and the uniform mesh have the same fluxes, and each cell divides them by its physical size;
-  // the CFL rate of a face is that of the uniform mesh divided by J
-  double rate_lo[2], rate_up[2];
   for (int i = 0; i < 2; ++i) {
-    double *flux_lo =
-      gkyl_array_fetch(wts[i]->conf_flux_surf, gkyl_range_idx(&wts[i]->local, idxc));
-    double *flux_up =
-      gkyl_array_fetch(wts[i]->conf_flux_surf, gkyl_range_idx(&wts[i]->local, idxr));
-    const gkyl_euler_inp par = {
-      .rp_type = gkyl_wv_euler_rp_type(wts[i]->wv_eqn),
-      .gas_gamma = gkyl_wv_euler_gas_gamma(wts[i]->wv_eqn),
-    };
-    const struct gkyl_array *jacob = wts[i]->pos_map->jacob_pos;
-    const double *jac_l = gkyl_array_cfetch(jacob, gkyl_range_idx(&wts[i]->local, idxl));
-    const double *jac_c = gkyl_array_cfetch(jacob, gkyl_range_idx(&wts[i]->local, idxc));
-    const double *jac_r = gkyl_array_cfetch(jacob, gkyl_range_idx(&wts[i]->local, idxr));
-    rate_lo[i] = euler_flux_surfx_1x_ser_p1(
-      &par, wts[i]->grid.dx, jac_l, jac_c, gkyl_wave_geom_get(wts[i]->geom, idxc), fl, fc, flux_lo
-    );
-    rate_up[i] = euler_flux_surfx_1x_ser_p1(
-      &par, wts[i]->grid.dx, jac_c, jac_r, gkyl_wave_geom_get(wts[i]->geom, idxr), fc, fr, flux_up
-    );
+    gkyl_array_release(fluid[i]);
+    wall_test_release(wts[i]);
   }
-  TEST_CHECK(rate_lo[1] > 0.0 && rate_up[1] > 0.0);
-  TEST_CHECK(gkyl_compare(rate_lo[0], rate_lo[1] / 3.0, 1e-14));
-  TEST_CHECK(gkyl_compare(rate_up[0], rate_up[1] / 3.0, 1e-14));
-  wm.eqn->surf_term(
-    wm.eqn, 0, xc, xc, xc, wm.grid.dx, wm.grid.dx, wm.grid.dx, idxl, idxc, idxr, fl, fc, fr, out_m
-  );
-  wu.eqn->surf_term(
-    wu.eqn, 0, xc, xc, xc, wu.grid.dx, wu.grid.dx, wu.grid.dx, idxl, idxc, idxr, fl, fc, fr, out_u
-  );
-  for (int k = 0; k < 10; ++k) {
-    TEST_CHECK(gkyl_compare(out_m[k], out_u[k] / 3.0, 1e-13));
-  }
-  // the boundary cell of the upper wall (its interior neighbor 7): the interface flux on its
-  // lower face and the wall flux on its upper face, which the ghost cell 9 owns
-  int idxe[1] = {7}, idxs[1] = {8}, idxg[1] = {9};
-  double outb_m[10] = {0.0}, outb_u[10] = {0.0}, rate_wall[2];
-  for (int i = 0; i < 2; ++i) {
-    double *flux_lo =
-      gkyl_array_fetch(wts[i]->conf_flux_surf, gkyl_range_idx(&wts[i]->local, idxs));
-    double *flux_up =
-      gkyl_array_fetch(wts[i]->conf_flux_surf, gkyl_range_idx(&wts[i]->local, idxg));
-    const gkyl_euler_inp par = {
-      .rp_type = gkyl_wv_euler_rp_type(wts[i]->wv_eqn),
-      .gas_gamma = gkyl_wv_euler_gas_gamma(wts[i]->wv_eqn),
-    };
-    const struct gkyl_array *jacob = wts[i]->pos_map->jacob_pos;
-    const double *jac_e = gkyl_array_cfetch(jacob, gkyl_range_idx(&wts[i]->local, idxe));
-    const double *jac_s = gkyl_array_cfetch(jacob, gkyl_range_idx(&wts[i]->local, idxs));
-    euler_flux_surfx_1x_ser_p1(
-      &par, wts[i]->grid.dx, jac_e, jac_s, gkyl_wave_geom_get(wts[i]->geom, idxs), fl, fc, flux_lo
-    );
-    rate_wall[i] = euler_wall_fluxx_1x_ser_p1(
-      par.gas_gamma, wts[i]->grid.dx, jac_s, gkyl_wave_geom_get(wts[i]->geom, idxg), 1, fc, flux_up
-    );
-  }
-  TEST_CHECK(rate_wall[1] > 0.0);
-  TEST_CHECK(gkyl_compare(rate_wall[0], rate_wall[1] / 3.0, 1e-14));
-  wm.eqn->surf_term(
-    wm.eqn, 0, xc, xc, xc, wm.grid.dx, wm.grid.dx, wm.grid.dx, idxe, idxs, idxg, fl, fc, fc, outb_m
-  );
-  wu.eqn->surf_term(
-    wu.eqn, 0, xc, xc, xc, wu.grid.dx, wu.grid.dx, wu.grid.dx, idxe, idxs, idxg, fl, fc, fc, outb_u
-  );
-  for (int k = 0; k < 10; ++k) {
-    TEST_CHECK(outb_u[k] != 0.0);
-    TEST_CHECK(gkyl_compare(outb_m[k], outb_u[k] / 3.0, 1e-13));
-  }
-  wall_test_release(&wm);
-  wall_test_release(&wu);
 }
 
 TEST_LIST = {

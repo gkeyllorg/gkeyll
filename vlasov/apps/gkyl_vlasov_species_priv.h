@@ -1511,16 +1511,16 @@ struct vm_fluid_species {
   double wall_loss_rate; // particle loss rate through the absorbing walls (stage), all ranks
 
   // Position map: the state carries the position-map Jacobian J (constant in a cell) on a
-  // non-identity map, and the physical state (fluid_no_J, over the extended range) gives the
-  // primitive variables, the DG operator and the forces; the right-hand side is the physical rate
-  // times J. The solver of a general relativistic fluid takes the evolved state, with the records
-  // of the map (map_records). On the identity map the state is the physical one (fluid_no_J is
-  // NULL).
+  // non-identity map. The solvers of the Euler, isothermal Euler and general relativistic fluids
+  // take the evolved state, with the records of the map (map_records). For a special relativistic
+  // fluid the physical state (fluid_no_J, over the extended range) gives the primitive variables,
+  // the DG operator and the forces; the right-hand side is the physical rate times J. On the
+  // identity map the state is the physical one (fluid_no_J is NULL).
   bool weight_by_pos_jacob; // the state carries the position-map Jacobian
   struct gkyl_array *fluid_no_J; // physical state (NULL on the identity map)
   struct gkyl_array *em_no_J; // physical field of the explicit Lorentz force on a position map
-  // The state the solver takes from a state: the state itself (identity map, general relativistic
-  // fluid) or its division by J into fluid_no_J (over the extended range).
+  // The state the solver takes from a state: the state itself, or for a special relativistic fluid
+  // on a position map its division by J into fluid_no_J (over the extended range).
   const struct gkyl_array *(*physical_func)(
     gkyl_vlasov_app *app, struct vm_fluid_species *f, const struct gkyl_array *fluid
   );
@@ -1544,9 +1544,10 @@ struct vm_fluid_species {
   bool is_chart; // the coordinates are those of a chart of flat space other than the Cartesian
   struct gkyl_chart_metric_ctx chart_ctx; // context of the metric of the chart
   struct gkyl_dg_geom *dg_geom; // geometry of the map (0 without the map)
-  // Records of the geometry of the grid: on the mapping mapc2p those of its map; for a general
-  // relativistic fluid those of the map of every grid in the spacetime of the app, with the frames
-  // of the cell centers for limit_fluid (0 for the other fluids without the map).
+  // Records of the geometry of the grid for the solvers of the Euler, isothermal Euler and general
+  // relativistic fluids (0 for the other fluids): those of mapc2p, of the position map or of the
+  // identity, for a general relativistic fluid in the spacetime of the app, with the frames of the
+  // cell centers for limit_fluid.
   struct gkyl_dg_metric_records *map_records;
   struct gkyl_array *fluid_no_J_host; // host array of fluid_no_J (0 without the map)
   // The physical state of a state for the output and its primitive variables: the state itself on
@@ -1562,13 +1563,14 @@ struct vm_fluid_species {
     gkyl_vlasov_app *app, struct vm_fluid_species *f, const struct gkyl_array *fluid
   );
   // Flow velocity and pressure of a state for the output and the diagnostics of an Euler or
-  // isothermal Euler fluid (in a chart of flat space: the contravariant velocity).
+  // isothermal Euler fluid (in a chart of flat space: the contravariant velocity). The pressure of
+  // the evolved state carries the Jacobian of the map.
   void (*out_prim_vars_func)(
-    gkyl_vlasov_app *app, struct vm_fluid_species *f, const struct gkyl_array *fluid_phys
+    gkyl_vlasov_app *app, struct vm_fluid_species *f, const struct gkyl_array *fluid
   );
   // Flux boundary condition of each edge this rank holds ([d] lower, [d + cdim] upper edge of
-  // d): the absorbing walls, for a general relativistic fluid and on the mapping mapc2p the copy
-  // and reflecting edges, and the axis of a chart.
+  // d): the absorbing walls, the copy and reflecting edges of the Euler, isothermal Euler and
+  // general relativistic fluids, and the axis of a chart.
   enum gkyl_dg_fluid_flux_bc flux_bc[2 * GKYL_MAX_CDIM];
   // Wedge directions of the mapping mapc2p (the map repeats up to a rotation over their extent):
   // their ghost cells take the periodic image, and on the ranks that hold the edge the momentum
@@ -1658,11 +1660,11 @@ struct vm_fluid_species {
     gkyl_vlasov_app *app, struct vm_fluid_species *f, const struct gkyl_array *fluid
   );
   void (*calc_integrated_mom_func)(gkyl_vlasov_app *app, struct vm_fluid_species *f, double tm);
-  // Euler and isothermal Euler: the cell average of the energy density (E, or the kinetic energy
-  // (1/2) rho u.u of component 4 plus the isothermal free energy v_t^2 rho ln rho) of the physical
-  // state, in component 6 of integ_mom.
+  // Euler and isothermal Euler: the cell average of the energy density times the Jacobian of the
+  // map (E, or the kinetic energy (1/2) rho u.u of component 4 plus the isothermal free energy
+  // v_t^2 rho ln rho) of the evolved state, in component 6 of integ_mom.
   void (*integrated_energy_func)(
-    gkyl_vlasov_app *app, struct vm_fluid_species *f, const struct gkyl_array *fluid_phys
+    gkyl_vlasov_app *app, struct vm_fluid_species *f, const struct gkyl_array *fluid
   );
   void (*write_func)(gkyl_vlasov_app *app, struct vm_fluid_species *f, double tm, int frame);
   // Write of the frames after frame 0 (write_func, or nothing for a static species).

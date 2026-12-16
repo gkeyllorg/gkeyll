@@ -8,8 +8,6 @@
 #include <gkyl_eqn_type.h>
 #include <gkyl_range.h>
 #include <gkyl_rect_grid.h>
-#include <gkyl_vlasov_position_map.h>
-#include <gkyl_wave_geom.h>
 #include <gkyl_wv_eqn.h>
 
 // Flux boundary conditions of a face on an edge of the domain.
@@ -18,53 +16,39 @@ enum gkyl_dg_fluid_flux_bc {
   // Absorbing wall (Euler and isothermal Euler): the flux of the particles of the local Maxwellian
   // of the boundary cell that move toward the wall.
   GKYL_DG_FLUID_FLUX_BC_ABSORB,
-  // Copy (Euler and isothermal Euler on a grid mapped by mapc2p): the flux of the Riemann solver
-  // between the trace of the boundary cell on the edge and its trace on its opposite face, at the
-  // same surface nodes. On a uniform grid this is the flux with the expansion of the boundary cell
-  // copied into the ghost cell.
+  // Copy: the flux of the Riemann solver between the trace of the boundary cell on the edge and its
+  // trace on its opposite face, at the same surface nodes. On a uniform grid this is the flux with
+  // the expansion of the boundary cell copied into the ghost cell.
   GKYL_DG_FLUID_FLUX_BC_COPY,
-  // Reflecting wall (Euler and isothermal Euler on a grid mapped by mapc2p): the flux of the
-  // Riemann solver between the trace of the boundary cell and its reflection, the trace with the
-  // momentum along the normal of the face reversed.
+  // Reflecting wall: the flux of the Riemann solver between the trace of the boundary cell and its
+  // reflection, the trace with the momentum along the normal of the face reversed (in a spacetime,
+  // in the rest frame of the wall).
   GKYL_DG_FLUID_FLUX_BC_REFLECT,
-  // Axis of the chart of the records (Euler and isothermal Euler on a grid mapped by mapc2p, in
-  // records with map_with_sqrt_det): an edge whose faces have no area. Its flux and its CFL rate
-  // are zero, and no state is formed there.
+  // Axis of the chart of the records (in records whose terms of the map carry sqrt(gamma)): an edge
+  // whose faces have no area. Its flux and its CFL rate are zero, and no state is formed there.
   GKYL_DG_FLUID_FLUX_BC_AXIS
 };
 
 // Auxiliary arrays of the Euler equations as passed through the fluid updater (aux_inp of
-// gkyl_dg_updater_fluid_inp): the flow velocity and the pressure, or on a grid mapped by mapc2p
-// the records of its geometry (see gkyl_dg_euler_inp).
+// gkyl_dg_updater_fluid_inp).
 struct gkyl_dg_euler_auxfields {
-  const struct gkyl_array *u;
-  const struct gkyl_array *p;
-  const struct gkyl_dg_metric_records *records;
+  const struct gkyl_dg_metric_records *records; // Records of the geometry (see gkyl_dg_euler_inp).
 };
 
 // Input packaged as a struct
 struct gkyl_dg_euler_inp {
-  const struct gkyl_basis *cbasis; // Configuration-space basis functions.
-  const struct gkyl_range
-    *conf_range; // Configuration-space range for indexing u, p and the position-map Jacobian.
+  const struct gkyl_basis *cbasis; // Configuration-space basis functions (polynomial order 1).
+  // Configuration-space range for indexing the stored fluxes and the records.
+  const struct gkyl_range *conf_range;
   // Wave equation object (Euler or isothermal Euler): the system, its adiabatic index or thermal
   // speed, and the Riemann solver of its interfaces.
   const struct gkyl_wv_eqn *wv_eqn;
-  // Wave geometry of the faces, on the range of the arrays (REQUIRED without records).
-  const struct gkyl_wave_geom *geom;
-  // Configuration-space position map (REQUIRED). On a non-identity map the state is the physical
-  // one and each cell has its physical size J_d dx_d (the C^0 linear map has a constant J_d per
-  // cell), so the update is the rate of the physical state.
-  const struct gkyl_vlasov_position_map *pos_map;
-  const struct gkyl_array *u; // Flow velocity [ux, uy, uz] (REQUIRED without records).
-  const struct gkyl_array *p; // Pressure (REQUIRED without records).
-  // Records of the geometry of a grid mapped by mapc2p, of a gkyl_dg_geom with poly_order + 1
-  // nodes per direction on the range of the arrays, or 0 on a grid without that map. With records
-  // the state is J times the physical state, J the Jacobian of the map, with the momentum in the
-  // basis of the chart of the records; the position map is the identity, and geom, u and p are
-  // not read. With records made with map_with_sqrt_det, J is the Jacobian of the map times
-  // sqrt(gamma) of the chart, and the volume term adds the momentum source of the chart, from the
-  // gradient of the metric and the pressure factor of the records.
+  // Records of the geometry of the grid (gkyl_dg_metric_records with poly_order + 1 nodes per
+  // direction on the range of the arrays; REQUIRED): the metric and the terms of the map at the
+  // volume nodes, the frames and the terms of the map at the surface nodes of the faces. The map is
+  // that of mapc2p, a position map or the identity. With records made with map_with_sqrt_det (a
+  // chart of flat space whose metric varies) the volume term adds the momentum source of the
+  // chart, from the gradient of the metric and the pressure factor of the records.
   const struct gkyl_dg_metric_records *records;
   // Numerical fluxes on the lower faces of each cell, filled by gkyl_dg_conf_flux_surf before the
   // surface terms are evaluated (REQUIRED).
@@ -76,31 +60,31 @@ struct gkyl_dg_euler_inp {
 };
 
 /**
- * Create a new Euler equation object: Euler, [rho, rho ux, rho uy, rho uz, energy], or isothermal
- * Euler, [rho, rho ux, rho uy, rho uz], by the type of the wave equation object. Its surface
+ * Create a new Euler equation object: Euler, J [rho, S_x, S_y, S_z, E], or isothermal Euler,
+ * J [rho, S_x, S_y, S_z], by the type of the wave equation object, with J the Jacobian of the map
+ * of the grid (times sqrt(gamma) in a chart whose metric varies) and S the momentum in the basis
+ * of the chart of the records (the Cartesian components rho u in the Cartesian chart). Its surface
  * term reads the numerical fluxes stored on the faces, which gkyl_dg_conf_flux_surf fills with
  * the face-flux terms of the object, so it has no boundary surface term.
  *
- * The flux of an interface is that of the Riemann solver of the wave equation object at the
- * surface Gauss-Legendre points, and the flux of a face of an absorbing wall is that of the
- * particles of the local Maxwellian of the boundary cell that move toward the wall. The CFL rate
- * of a face is (2p+1) s max(1/J_l, 1/J_r)/dx, with J the position-map Jacobian of its two cells
- * and s the largest speed through the face over its surface Gauss-Legendre points: that of the
- * Riemann solver, or the largest characteristic speed of the boundary state along the normal
- * (absorbing wall).
+ * The volume term and the fluxes are evaluated at the nodes of the records. At a volume node the
+ * state is that of the expansion times the reciprocal of the projection of J at the node; at a
+ * node of a face each cell divides its trace by its own trace of the projection of J, the two
+ * states are taken to the frame of the node, and the flux of the Riemann solver of the wave
+ * equation object returns to the basis of the chart.
  *
- * On a grid mapped by mapc2p (records) the volume term and the fluxes are evaluated at the nodes
- * of the records. At a volume node the state is that of the expansion times the reciprocal of the
- * projection of J at the node; at a node of a face each cell divides its trace by its own trace of
- * the projection of J, the two states are taken to the frame of the node, and the flux of the
- * Riemann solver returns to the basis of the chart. The flux of a copy or reflecting edge is that
- * of the Riemann solver between the trace of the boundary cell and the exterior state. On a copy
- * edge the exterior state is the physical state of the boundary cell at the same nodes of its
- * face opposite to the edge (the trace there over the trace there of the projection of J), with
- * the momentum components as they are, in the basis of the chart; on a reflecting edge it is the
- * trace of the boundary cell on the edge with its normal momentum reversed. The CFL rate of a
- * face is the largest over its nodes of (2p+1) s A max(1/J_l, 1/J_r)/dx, with A the area
- * element of the face and J_l, J_r the traces of the projections of J of its two cells.
+ * On an edge of the domain with a flux boundary condition the flux is computed from the boundary
+ * cell alone. On a copy edge it is that of the Riemann solver between the trace of the boundary
+ * cell and the physical state of the boundary cell at the same nodes of its face opposite to the
+ * edge (the trace there over the trace there of the projection of J), with the momentum components
+ * as they are, in the basis of the chart; on a reflecting edge that between the trace of the
+ * boundary cell and the trace with its normal momentum reversed; on an absorbing edge that of the
+ * particles of the local Maxwellian of the boundary cell that move toward the wall.
+ *
+ * The CFL rate of a face is the largest over its nodes of (2p+1) s A max(1/J_l, 1/J_r)/dx, with A
+ * the area element of the face, J_l and J_r the traces of the projections of J of its two cells,
+ * and s the largest speed through the face: that of the Riemann solver, or the largest
+ * characteristic speed of the boundary state along the normal (absorbing wall).
  *
  * @param inp Input parameters defined in gkyl_dg_euler_inp struct.
  * @return Pointer to euler equation object
@@ -114,8 +98,8 @@ struct gkyl_dg_eqn *gkyl_dg_euler_cu_dev_inew(const struct gkyl_dg_euler_inp *in
 
 /**
  * The flux through the absorbing wall at one edge, integrated over the wall face of each
- * boundary cell (with its physical area on a position map): the flux stored on the wall face,
- * which the surface term of the equation object reads. Component k of a cell is the integral of
+ * boundary cell (with the area of the face on a map): the flux stored on the wall face, which
+ * the surface term of the equation object reads. Component k of a cell is the integral of
  * the flux of component k of the state along the coordinate direction (negative when it leaves
  * through a lower wall, positive through an upper wall).
  *

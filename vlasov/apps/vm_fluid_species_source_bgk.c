@@ -26,8 +26,8 @@ eval_temp_source_coeffs(double t, const double *xn, double *restrict fout, void 
   fout[1] = nu;
 }
 
-// Explicit source: d_t E = (nu_Q T_Q/m rho - nu_Q p)/(gas_gamma - 1) of the physical state and
-// pressure, and its rate in the time step.
+// Explicit source: d_t E = (nu_Q T_Q/m rho - nu_Q p)/(gas_gamma - 1) of the state and its
+// pressure, which carry the Jacobian of the map, and its rate in the time step.
 static void
 fluid_temp_source_rhs_explicit(
   gkyl_vlasov_app *app, struct vm_fluid_species *f, const struct gkyl_array *fluid,
@@ -36,6 +36,7 @@ fluid_temp_source_rhs_explicit(
 {
   struct vm_fluid_temp_source *tsrc = &f->tsrc;
   int nb = app->basis.num_basis;
+  gkyl_dg_calc_fluid_vars_advance(f->calc_fluid_vars, &app->local, fluid, f->u, f->p);
   gkyl_dg_mul_op_range(&app->basis, 0, tsrc->buf, 0, tsrc->nu_temp, 0, fluid, &app->local);
   gkyl_array_accumulate_offset_range(rhs, tsrc->inv_gamma_m1, tsrc->buf, 4 * nb, &app->local);
   gkyl_dg_mul_op_range(&app->basis, 0, tsrc->buf, 0, tsrc->nu, 0, f->p, &app->local);
@@ -91,9 +92,9 @@ vm_fluid_species_temp_source_init(
     );
   }
   // Deferred, not fundamental: in a chart the thermal energy needs the metric (the kinetic energy
-  // of the covariant momentum). On the mapping mapc2p the stages do not form the pressure, which
-  // the explicit form reads; the implicit step forms it at the nodes from the state, and is
-  // homogeneous in the Jacobian of the map.
+  // of the covariant momentum). The explicit form samples its coefficients at the corners of the
+  // cells at the coordinates of a position map, not at those of the mapping mapc2p; both forms are
+  // homogeneous in the Jacobian the state carries.
   if (f->is_chart || (f->is_mapped && !info->is_implicit)) {
     gkyl_exit("vm_fluid_species: a fluid temperature source on the mapping mapc2p is implicit "
               "(is_implicit), and a chart of flat space (geometry.chart) takes none.");

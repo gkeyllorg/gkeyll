@@ -255,6 +255,68 @@ test_split_flux_supersonic(void)
   }
 }
 
+// The flux through a face on an edge of a domain. An open edge: the flux of the Riemann solver
+// between the state and the exterior state, in the order of the side of the edge. A reflecting wall:
+// no flux of mass, of tangential momentum, and the pressure for a gas at rest. An absorbing
+// wall: the flux of the particles that move toward the wall, with the speed |u_n| + c.
+static void
+test_edge_flux(void)
+{
+  double vt = 0.8, lenr = 0.7;
+  for (int r = 0; r < NUM_RP_TYPES; ++r) {
+    for (int p = 0; p < NUM_PAIRS; ++p) {
+      for (int side = 0; side < 2; ++side) {
+        for (int edge = -1; edge <= 1; edge += 2) {
+          double q[4], q_ext[4], flux[4], ref[4];
+          cons_from_prim(prim_pairs[p][side], q);
+          cons_from_prim(prim_pairs[p][1 - side], q_ext);
+
+          double s = gkyl_iso_euler_frame_edge_numerical_flux(
+            rp_types[r], vt, lenr, edge, GKYL_FLUID_EDGE_OPEN, q, q_ext, flux
+          );
+          double s_ref = gkyl_iso_euler_frame_numerical_flux(
+            rp_types[r], vt, lenr, edge < 0 ? q_ext : q, edge < 0 ? q : q_ext, ref
+          );
+          TEST_CHECK(s == s_ref);
+          for (int m = 0; m < 4; ++m) {
+            TEST_CHECK(flux[m] == ref[m]);
+          }
+
+          // The exterior state of a wall is not used.
+          for (int m = 0; m < 4; ++m) {
+            q_ext[m] = NAN;
+          }
+          s = gkyl_iso_euler_frame_edge_numerical_flux(
+            rp_types[r], vt, lenr, edge, GKYL_FLUID_EDGE_REFLECT, q, q_ext, flux
+          );
+          TEST_CHECK(s > 0.0);
+          for (int m = 0; m < 4; ++m) {
+            TEST_CHECK(m == 1 || fabs(flux[m]) <= 1e-13 * s * max_abs(4, q));
+            TEST_MSG("rp %d, pair %d, edge %d: component %d of the wall %g", r, p, edge, m, flux[m]);
+          }
+          double q_rest[4];
+          double prim[4] = {prim_pairs[p][side][0], 0.0, 0.3, -0.2};
+          cons_from_prim(prim, q_rest);
+          gkyl_iso_euler_frame_edge_numerical_flux(
+            rp_types[r], vt, lenr, edge, GKYL_FLUID_EDGE_REFLECT, q_rest, q_ext, flux
+          );
+          TEST_CHECK(gkyl_compare(flux[1], lenr * vt * vt * q[0], 1e-13));
+
+          s = gkyl_iso_euler_frame_edge_numerical_flux(
+            rp_types[r], vt, lenr, edge, GKYL_FLUID_EDGE_ABSORB, q, q_ext, flux
+          );
+          gkyl_iso_euler_frame_split_flux(vt, edge, q, ref);
+          TEST_CHECK(edge * flux[0] > 0.0);
+          TEST_CHECK(gkyl_compare(s, lenr * (fabs(q[1] / q[0]) + vt), 1e-14));
+          for (int m = 0; m < 4; ++m) {
+            TEST_CHECK(gkyl_compare(flux[m], lenr * ref[m], 1e-15));
+          }
+        }
+      }
+    }
+  }
+}
+
 TEST_LIST = {
   {"consistency", test_consistency},
   {"conservation", test_conservation},
@@ -264,5 +326,6 @@ TEST_LIST = {
   {"split_flux_sum", test_split_flux_sum},
   {"split_flux_rest", test_split_flux_rest},
   {"split_flux_supersonic", test_split_flux_supersonic},
+  {"edge_flux", test_edge_flux},
   {NULL, NULL}
 };

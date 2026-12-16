@@ -61,7 +61,6 @@
 #include <gkyl_rect_decomp.h>
 #include <gkyl_rect_grid.h>
 #include <gkyl_util.h>
-#include <gkyl_vlasov_position_map.h>
 #include <gkyl_wave_geom.h>
 #include <gkyl_wv_euler.h>
 #include <gkyl_wv_iso_euler.h>
@@ -365,20 +364,18 @@ test_lax_flux_1x()
   int nb = ft.basis.num_basis;
   double c0 = avg_coeff(1), gas_gamma = 5.0 / 3.0;
 
-  struct gkyl_vlasov_position_map_inp inp_pmap[GKYL_MAX_CDIM] = {0};
-  struct gkyl_vlasov_position_map *pos_map =
-    gkyl_vlasov_position_map_new(&ft.grid, &ft.local, &ft.local_ext, &ft.basis, inp_pmap, false);
-  struct gkyl_array *u = gkyl_array_new(GKYL_DOUBLE, 3 * nb, ft.local_ext.volume);
-  struct gkyl_array *p = gkyl_array_new(GKYL_DOUBLE, nb, ft.local_ext.volume);
+  struct gkyl_dg_metric_records *records =
+    gkyl_dg_metric_records_new(&(struct gkyl_dg_metric_records_inp){
+      .grid = &ft.grid,
+      .conf_basis = &ft.basis,
+      .range = &ft.local_ext,
+    });
   struct gkyl_array *conf_flux_surf = gkyl_array_new(GKYL_DOUBLE, 5, ft.local_ext.volume);
   struct gkyl_dg_eqn *eqn = gkyl_dg_euler_inew(&(struct gkyl_dg_euler_inp){
     .cbasis = &ft.basis,
     .conf_range = &ft.local,
     .wv_eqn = ft.wv_eqn,
-    .geom = ft.geom,
-    .pos_map = pos_map,
-    .u = u,
-    .p = p,
+    .records = records,
     .conf_flux_surf = conf_flux_surf,
     .use_gpu = false,
   });
@@ -393,8 +390,11 @@ test_lax_flux_1x()
     fluid_l[m * nb] = ql[m] * c0;
     fluid_r[m * nb] = qr[m] * c0;
   }
-  double xc[1] = {0.5}, dx[1] = {0.25}, jac[2] = {1.0, 1.0};
-  const struct gkyl_wave_cell_geom *cgeom = gkyl_wave_geom_get(ft.geom, (int[]){2});
+  double xc[1] = {0.5}, dx[1] = {0.25};
+  const struct gkyl_gr_face_frame *frame =
+    gkyl_dg_metric_records_face_frames(records->face, records->stride, 1, 0, 0);
+  const struct gkyl_dg_map_face *map =
+    gkyl_dg_metric_records_face_map(records->face_map, records->map_stride, 1, 0, 0);
 
   // Fluxes of the interfaces l | l, l | r and r | r.
   double fhat_ll[5], fhat_lr[5], fhat_rr[5];
@@ -402,21 +402,21 @@ test_lax_flux_1x()
     .rp_type = gkyl_wv_euler_rp_type(ft.wv_eqn),
     .gas_gamma = gkyl_wv_euler_gas_gamma(ft.wv_eqn),
   };
-  euler_flux_surfx_1x_ser_p1(&par, dx, jac, jac, cgeom, fluid_l, fluid_l, fhat_ll);
-  double rate_lr = euler_flux_surfx_1x_ser_p1(&par, dx, jac, jac, cgeom, fluid_l, fluid_r, fhat_lr);
-  euler_flux_surfx_1x_ser_p1(&par, dx, jac, jac, cgeom, fluid_r, fluid_r, fhat_rr);
+  euler_flux_surfx_1x_ser_p1(&par, dx, frame, map, fluid_l, fluid_l, fhat_ll);
+  double rate_lr = euler_flux_surfx_1x_ser_p1(&par, dx, frame, map, fluid_l, fluid_r, fhat_lr);
+  euler_flux_surfx_1x_ser_p1(&par, dx, frame, map, fluid_r, fluid_r, fhat_rr);
 
   // A uniform state: no rate of the cell averages.
   double out[10] = {0.0};
-  euler_surfx_1x_ser_p1(xc, dx, jac, fhat_ll, fhat_ll, out);
+  euler_surfx_1x_ser_p1(xc, dx, fhat_ll, fhat_ll, out);
   for (int m = 0; m < 5; ++m) {
     TEST_CHECK(gkyl_compare(out[m * nb], 0.0, 1e-13));
   }
 
   // States l | l | r and l | r | r: the interface between the two middle cells.
   double out_l[10] = {0.0}, out_r[10] = {0.0};
-  euler_surfx_1x_ser_p1(xc, dx, jac, fhat_ll, fhat_lr, out_l);
-  euler_surfx_1x_ser_p1(xc, dx, jac, fhat_lr, fhat_rr, out_r);
+  euler_surfx_1x_ser_p1(xc, dx, fhat_ll, fhat_lr, out_l);
+  euler_surfx_1x_ser_p1(xc, dx, fhat_lr, fhat_rr, out_r);
 
   // Lax-Friedrichs flux (F(ql) + F(qr))/2 - max(|u| + c_s) (qr - ql)/2.
   double flux_l[5], flux_r[5], amax = 0.0;
@@ -443,10 +443,8 @@ test_lax_flux_1x()
   TEST_CHECK(gkyl_compare(rate_lr, 3.0 * amax / dx[0], 1e-13));
 
   gkyl_dg_eqn_release(eqn);
-  gkyl_array_release(u);
-  gkyl_array_release(p);
   gkyl_array_release(conf_flux_surf);
-  gkyl_vlasov_position_map_release(pos_map);
+  gkyl_dg_metric_records_release(records);
   fluid_vars_test_release(&ft);
 }
 

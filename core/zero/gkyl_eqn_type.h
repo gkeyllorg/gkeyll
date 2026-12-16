@@ -227,6 +227,13 @@ enum gkyl_vel_edge {
   GKYL_VEL_EDGE_NONE // Not at a velocity-space boundary (ordinary moments).
 };
 
+// Kind of an edge of the domain for the flux of a fluid through a face on it.
+enum gkyl_fluid_edge_type {
+  GKYL_FLUID_EDGE_OPEN = 0, // Open to an exterior state.
+  GKYL_FLUID_EDGE_REFLECT, // Wall that reflects the fluid.
+  GKYL_FLUID_EDGE_ABSORB // Wall that takes every particle that reaches it and returns none.
+};
+
 // Identifiers for FLR models (in gyrokinetics).
 enum gkyl_gk_flr_type {
   GKYL_GK_FLR_NONE = 0, // No FLR effects.

@@ -571,33 +571,6 @@ gkyl_euler_frame_numerical_flux(
 }
 
 /**
- * Numerical flux through a face on an edge of a domain, between a state and the exterior state:
- * the state q_ext with its normal momentum times ext_sign (-1: the reflection in a wall).
- *
- * @param rp_type Riemann solver.
- * @param gas_gamma Adiabatic index.
- * @param lenr Scale of the flux and of the wave speeds.
- * @param edge_sign -1: the state is right of the face (the exterior state left of it); +1: the
- *   state is left of the face.
- * @param ext_sign Factor of the normal momentum of the exterior state.
- * @param q State in the frame.
- * @param q_ext Exterior state in the frame, before the factor of its normal momentum.
- * @param flux On output, the flux in the frame.
- * @return Largest absolute speed times lenr.
- */
-GKYL_CU_DH static inline double
-gkyl_euler_frame_edge_numerical_flux(
-  enum gkyl_wv_euler_rp rp_type, double gas_gamma, double lenr, int edge_sign, double ext_sign,
-  const double *q, const double *q_ext, double *flux
-)
-{
-  const double qe[5] = {q_ext[0], ext_sign * q_ext[1], q_ext[2], q_ext[3], q_ext[4]};
-  const double *ql = edge_sign < 0 ? qe : q;
-  const double *qr = edge_sign < 0 ? q : qe;
-  return gkyl_euler_frame_numerical_flux(rp_type, gas_gamma, lenr, ql, qr, flux);
-}
-
-/**
  * Flux along the normal of the particles of the local Maxwellian whose normal velocity has the
  * sign sgn (kinetic flux splitting). The Maxwellian has the density, flow and temperature
  * T/m = p/rho of q. The normal translational degree of freedom is kinetic (half-range moments of
@@ -631,4 +604,42 @@ gkyl_euler_frame_split_flux(double gas_gamma, double sgn, const double *q, doubl
   flux[3] = ut2 * flux[0];
   flux[4] = sgn * 0.5 * rho * m3 +
             flux[0] * (0.5 * (ut1 * ut1 + ut2 * ut2) + vtsq * (1.0 / (gas_gamma - 1.0) - 0.5));
+}
+
+/**
+ * Numerical flux through a face on an edge of a domain, from the state next to the edge. Through
+ * an open edge it is the flux of the Riemann solver between the state and an exterior state, at a
+ * reflecting wall that between the state and its mirror image (the state with its normal momentum
+ * reversed), and at an absorbing wall the flux of the particles that move toward the wall
+ * (gkyl_euler_frame_split_flux), with the largest characteristic speed of the state.
+ *
+ * @param rp_type Riemann solver.
+ * @param gas_gamma Adiabatic index.
+ * @param lenr Scale of the flux and of the speeds.
+ * @param edge_sign -1: the state is right of the face (the exterior left of it); +1: the state is
+ *   left of the face.
+ * @param edge_type Open edge, reflecting wall or absorbing wall.
+ * @param q State in the frame.
+ * @param q_ext Exterior state of an open edge in the frame (not used at a wall).
+ * @param flux On output, the flux in the frame.
+ * @return Largest absolute speed times lenr.
+ */
+GKYL_CU_DH static inline double
+gkyl_euler_frame_edge_numerical_flux(
+  enum gkyl_wv_euler_rp rp_type, double gas_gamma, double lenr, int edge_sign,
+  enum gkyl_fluid_edge_type edge_type, const double *q, const double *q_ext, double *flux
+)
+{
+  if (edge_type == GKYL_FLUID_EDGE_ABSORB) {
+    gkyl_euler_frame_split_flux(gas_gamma, edge_sign, q, flux);
+    for (int i = 0; i < 5; ++i) {
+      flux[i] *= lenr;
+    }
+    return lenr * gkyl_euler_frame_max_abs_speed(gas_gamma, q);
+  }
+  const double q_mirror[5] = {q[0], -q[1], q[2], q[3], q[4]};
+  const double *q_out = edge_type == GKYL_FLUID_EDGE_REFLECT ? q_mirror : q_ext;
+  const double *ql = edge_sign < 0 ? q_out : q;
+  const double *qr = edge_sign < 0 ? q : q_out;
+  return gkyl_euler_frame_numerical_flux(rp_type, gas_gamma, lenr, ql, qr, flux);
 }

@@ -1,7 +1,14 @@
-// Tests of the DG Euler equation object (Euler and isothermal Euler) on a grid mapped by mapc2p:
-// the records of a gkyl_dg_geom with p + 1 nodes per direction, the face fluxes through
-// gkyl_dg_conf_flux_surf and the volume and surface terms through gkyl_hyper_dg, at p = 1 in 1x,
-// 2x and 3x. The evolved state is J [rho, S_i, E], with J the Jacobian of the map.
+// Tests of the DG Euler equation object (Euler and isothermal Euler) with the records of a uniform
+// grid and of grids mapped by mapc2p: the records of a gkyl_dg_geom with p + 1 nodes per direction,
+// the face fluxes through gkyl_dg_conf_flux_surf and the volume and surface terms through
+// gkyl_hyper_dg, at p = 1 in 1x, 2x and 3x. The evolved state is J [rho, S_i, E], with J the
+// Jacobian of the map.
+//   terms         : on a uniform grid and on a periodic wavy map, for a state with a different
+//                   value in every coefficient, the right side is the one the test computes from
+//                   the basis functions: at every Gauss-Legendre node of a cell the physical flux
+//                   of the state there along each direction, and at every node of a face the flux
+//                   of the Riemann solver between the states of its two cells in the frame of the
+//                   node, to round-off, with every Riemann solver.
 //   uniform       : on a periodic wavy map the right side of a uniform state (the projection of
 //                   the state times J) vanishes to round-off, with every Riemann solver.
 //   affine        : on the affine map x = b + R diag(s) xi, with a different stretch s_d in every
@@ -72,13 +79,14 @@
 #include <gkyl_dg_euler.h>
 #include <gkyl_dg_geom.h>
 #include <gkyl_dg_metric_records.h>
+#include <gkyl_euler_frame.h>
 #include <gkyl_eval_on_nodes.h>
 #include <gkyl_hyper_dg.h>
+#include <gkyl_iso_euler_frame.h>
 #include <gkyl_range.h>
 #include <gkyl_rect_decomp.h>
 #include <gkyl_rect_grid.h>
 #include <gkyl_util.h>
-#include <gkyl_vlasov_position_map.h>
 #include <gkyl_wave_geom.h>
 #include <gkyl_wv_euler.h>
 #include <gkyl_wv_iso_euler.h>
@@ -178,21 +186,16 @@ rand_unit(unsigned long long *state)
   return (double)(*state >> 11) / 9007199254740992.0;
 }
 
-// The Euler or isothermal Euler solve of a p = 1 grid: without the map mapc2p (wave geometry,
-// flow velocity and pressure), or mapped (geometry with p + 1 nodes per direction and its
-// records), with the face fluxes, the equation object and the solver of the volume and surface
-// terms.
+// The Euler or isothermal Euler solve of a p = 1 grid: the records of its geometry with p + 1 nodes
+// per direction (that of the map mapc2p, or the identity without it), the face fluxes, the equation
+// object and the solver of the volume and surface terms.
 struct fluid_solve {
   int cdim, num_eq, num_basis;
   bool is_mapped;
   struct gkyl_basis basis;
   struct gkyl_rect_grid grid;
   struct gkyl_range local, local_ext;
-  struct gkyl_vlasov_position_map *pos_map;
-  struct gkyl_wave_geom *geom;
-  struct gkyl_dg_calc_fluid_vars *calc_vars;
-  struct gkyl_array *u, *p;
-  struct gkyl_dg_geom *dg_geom;
+  struct gkyl_dg_geom *dg_geom; // geometry of the map (0 without it)
   struct gkyl_dg_metric_records *records;
   struct gkyl_array *conf_flux_surf, *rate_surf, *cflrate;
   struct gkyl_dg_conf_flux_surf *calc_flux;
@@ -200,8 +203,8 @@ struct fluid_solve {
   struct gkyl_hyper_dg *slvr;
 };
 
-// The geometry of a solve on a grid of the given cells: the grid, the ranges, the position map
-// (identity), and the wave geometry or, with a map, the geometry of the map and its records.
+// The geometry of a solve on a grid of the given cells: the grid, the ranges, with a map its
+// geometry, and the records.
 static void
 fluid_solve_geom_init_cells(
   struct fluid_solve *s, int cdim, const double *lower, const double *upper, const int *cells,
@@ -215,12 +218,7 @@ fluid_solve_geom_init_cells(
   int ghost[] = {1, 1, 1};
   gkyl_rect_grid_init(&s->grid, cdim, lower, upper, cells);
   gkyl_create_grid_ranges(&s->grid, ghost, &s->local_ext, &s->local);
-  struct gkyl_vlasov_position_map_inp inp_pmap[GKYL_MAX_CDIM] = {0};
-  s->pos_map =
-    gkyl_vlasov_position_map_new(&s->grid, &s->local, &s->local_ext, &s->basis, inp_pmap, false);
-  s->geom = 0;
   s->dg_geom = 0;
-  s->records = 0;
   if (s->is_mapped) {
     s->dg_geom = gkyl_dg_geom_new(&(struct gkyl_dg_geom_inp){
       .grid = &s->grid,
@@ -230,15 +228,13 @@ fluid_solve_geom_init_cells(
       .mapc2p = map,
       .ctx = map_ctx,
     });
-    s->records = gkyl_dg_metric_records_new(&(struct gkyl_dg_metric_records_inp){
-      .grid = &s->grid,
-      .conf_basis = &s->basis,
-      .range = &s->local_ext,
-      .dg_geom = s->dg_geom,
-    });
-  } else {
-    s->geom = gkyl_wave_geom_new(&s->grid, &s->local_ext, NULL, NULL, false);
   }
+  s->records = gkyl_dg_metric_records_new(&(struct gkyl_dg_metric_records_inp){
+    .grid = &s->grid,
+    .conf_basis = &s->basis,
+    .range = &s->local_ext,
+    .dg_geom = s->dg_geom,
+  });
 }
 
 // The same on a grid of 6 x 5 x 4 cells.
@@ -260,7 +256,7 @@ fluid_solve_eqn_init(
   const struct gkyl_dg_metric_records *records, bool use_gpu
 )
 {
-  int cdim = s->cdim, nb = s->num_basis;
+  int cdim = s->cdim;
   s->num_eq = wv_eqn->num_equations;
   long ncells = s->local_ext.volume;
   int num_flux = gkyl_dg_conf_flux_surf_num_comp(&s->basis, s->num_eq);
@@ -270,26 +266,11 @@ fluid_solve_eqn_init(
                            gkyl_array_new(GKYL_DOUBLE, cdim, ncells);
   s->cflrate = use_gpu ? gkyl_array_cu_dev_new(GKYL_DOUBLE, 1, ncells) :
                          gkyl_array_new(GKYL_DOUBLE, 1, ncells);
-  s->u = s->p = 0;
-  s->calc_vars = 0;
-  if (!s->is_mapped) {
-    s->u = gkyl_array_new(GKYL_DOUBLE, 3 * nb, ncells);
-    s->p = gkyl_array_new(GKYL_DOUBLE, nb, ncells);
-    s->calc_vars = gkyl_dg_calc_fluid_vars_inew(&(struct gkyl_dg_calc_fluid_vars_inp){
-      .wv_eqn = wv_eqn,
-      .geom = s->geom,
-      .cbasis = &s->basis,
-    });
-  }
   struct gkyl_dg_euler_inp eqn_inp = {
     .cbasis = &s->basis,
     .conf_range = &s->local,
     .wv_eqn = wv_eqn,
-    .geom = s->geom,
-    .pos_map = s->pos_map,
-    .u = s->u,
-    .p = s->p,
-    .records = s->is_mapped ? records : 0,
+    .records = records,
     .conf_flux_surf = s->conf_flux_surf,
     .use_gpu = use_gpu,
   };
@@ -303,15 +284,11 @@ fluid_solve_eqn_init(
     gkyl_hyper_dg_new(&s->grid, &s->basis, s->eqn, cdim, up_dirs, zero_flux_flags, 1, use_gpu);
 }
 
-// The right side of the state fluid (its ghost cells set) and the CFL rates of the cells: the
-// flow velocity and the pressure of a grid without the map, the face fluxes, and the volume and
-// surface terms.
+// The right side of the state fluid (its ghost cells set) and the CFL rates of the cells: the face
+// fluxes, and the volume and surface terms.
 static void
 fluid_solve_rhs(struct fluid_solve *s, const struct gkyl_array *fluid, struct gkyl_array *rhs)
 {
-  if (!s->is_mapped) {
-    gkyl_dg_calc_fluid_vars_advance(s->calc_vars, &s->local, fluid, s->u, s->p);
-  }
   gkyl_array_clear(rhs, 0.0);
   gkyl_array_clear(s->cflrate, 0.0);
   gkyl_dg_conf_flux_surf_advance(
@@ -329,23 +306,15 @@ fluid_solve_eqn_release(struct fluid_solve *s)
   gkyl_array_release(s->conf_flux_surf);
   gkyl_array_release(s->rate_surf);
   gkyl_array_release(s->cflrate);
-  if (!s->is_mapped) {
-    gkyl_array_release(s->u);
-    gkyl_array_release(s->p);
-    gkyl_dg_calc_fluid_vars_release(s->calc_vars);
-  }
 }
 
 static void
 fluid_solve_geom_release(struct fluid_solve *s)
 {
+  gkyl_dg_metric_records_release(s->records);
   if (s->is_mapped) {
-    gkyl_dg_metric_records_release(s->records);
     gkyl_dg_geom_release(s->dg_geom);
-  } else {
-    gkyl_wave_geom_release(s->geom);
   }
-  gkyl_vlasov_position_map_release(s->pos_map);
 }
 
 // Wave equation object of a system: Euler with the adiabatic index 1.4 (rp one of the Riemann
@@ -548,11 +517,6 @@ test_uniform_case(int cdim, bool is_iso, int rp, bool use_gpu)
   struct gkyl_wv_eqn *wv_eqn = fluid_wv_eqn_new(is_iso, rp);
   struct gkyl_dg_metric_records *records = s.records;
   if (use_gpu) {
-    // The device equation object reads the position-map Jacobian on the device.
-    gkyl_vlasov_position_map_release(s.pos_map);
-    struct gkyl_vlasov_position_map_inp inp_pmap[GKYL_MAX_CDIM] = {0};
-    s.pos_map =
-      gkyl_vlasov_position_map_new(&s.grid, &s.local, &s.local_ext, &s.basis, inp_pmap, true);
     records = gkyl_dg_metric_records_new(&(struct gkyl_dg_metric_records_inp){
       .grid = &s.grid,
       .conf_basis = &s.basis,
@@ -631,6 +595,200 @@ test_uniform(void)
     }
     for (int r = 0; r < 2; ++r) {
       test_uniform_case(cdim, true, iso_rp[r], false);
+    }
+  }
+}
+
+// Physical flux along the component i of the Cartesian chart of a state q: param is the adiabatic
+// index or the thermal speed.
+static void
+cart_flux(bool is_iso, double param, int i, const double *q, double *flux)
+{
+  double u_i = q[1 + i] / q[0];
+  double kin = 0.5 * (q[1] * q[1] + q[2] * q[2] + q[3] * q[3]) / q[0];
+  double pr = is_iso ? param * param * q[0] : (param - 1.0) * (q[4] - kin);
+  flux[0] = q[1 + i];
+  for (int j = 0; j < 3; ++j) {
+    flux[1 + j] = q[1 + j] * u_i + (i == j ? pr : 0.0);
+  }
+  if (!is_iso) {
+    flux[4] = (q[4] + pr) * u_i;
+  }
+}
+
+// The state of a cell at the reference coordinates eta: the expansion times rjac.
+static void
+node_state(
+  const struct fluid_solve *s, const double *fluid, const double *eta, double rjac, double *q
+)
+{
+  for (int c = 0; c < s->num_eq; ++c) {
+    q[c] = rjac * s->basis.eval_expand(eta, &fluid[c * s->num_basis]);
+  }
+}
+
+// The right side of one cell from the basis functions, the records of the geometry and the states
+// of the cell and of its neighbors, in the Cartesian chart. The nodes are the points
+// -+1/sqrt(3) of each direction, the first direction slowest, with weights of 1.
+static void
+reference_rhs(
+  const struct fluid_solve *s, bool is_iso, int rp, double param, const int *idx,
+  const struct gkyl_array *fluid, double *rhs
+)
+{
+  int cdim = s->cdim, nb = s->num_basis, num_eq = s->num_eq;
+  const struct gkyl_dg_metric_records *rec = s->records;
+  const double xi = 1.0 / sqrt(3.0);
+  long loc = gkyl_range_idx(&s->local_ext, idx);
+  for (int k = 0; k < num_eq * nb; ++k) {
+    rhs[k] = 0.0;
+  }
+
+  // Volume term: the gradient of each basis function along direction a (2/dx_a times that in the
+  // reference coordinate) times sum_i J e^a_i F^i.
+  const struct gkyl_dg_map_vol *vol_map = gkyl_array_cfetch(rec->vol_map, rec->map_stride * loc);
+  for (int n = 0; n < rec->num_vol_nodes; ++n) {
+    double eta[3] = {0.0}, q[5], flux[3][5];
+    for (int d = 0, m = n; d < cdim; ++d, m /= 2) {
+      eta[cdim - 1 - d] = m % 2 == 0 ? -xi : xi;
+    }
+    node_state(s, gkyl_array_cfetch(fluid, loc), eta, vol_map[n].rjac, q);
+    for (int i = 0; i < 3; ++i) {
+      cart_flux(is_iso, param, i, q, flux[i]);
+    }
+    for (int k = 0; k < nb; ++k) {
+      double unit[8] = {0.0};
+      unit[k] = 1.0;
+      for (int a = 0; a < cdim; ++a) {
+        double grad = 2.0 / s->grid.dx[a] * s->basis.eval_grad_expand(a, eta, unit);
+        for (int c = 0; c < num_eq; ++c) {
+          for (int i = 0; i < 3; ++i) {
+            rhs[c * nb + k] += grad * vol_map[n].jac_dual[a][i] * flux[i][c];
+          }
+        }
+      }
+    }
+  }
+
+  // Surface terms: the flux of the Riemann solver at the nodes of the two faces of each direction.
+  for (int dir = 0; dir < cdim; ++dir) {
+    for (int side = -1; side <= 1; side += 2) {
+      int idx_l[GKYL_MAX_DIM], idx_r[GKYL_MAX_DIM];
+      gkyl_copy_int_arr(cdim, idx, idx_l);
+      gkyl_copy_int_arr(cdim, idx, idx_r);
+      idx_l[dir] -= side < 0 ? 1 : 0;
+      idx_r[dir] += side < 0 ? 0 : 1;
+      long loc_l = gkyl_range_idx(&s->local_ext, idx_l);
+      long loc_r = gkyl_range_idx(&s->local_ext, idx_r);
+      const struct gkyl_gr_face_frame *frame =
+        gkyl_dg_metric_records_face_frames(rec->face, rec->stride, rec->num_surf_nodes, dir, loc_r);
+      const struct gkyl_dg_map_face *map = gkyl_dg_metric_records_face_map(
+        rec->face_map, rec->map_stride, rec->num_surf_nodes, dir, loc_r
+      );
+      for (int n = 0; n < rec->num_surf_nodes; ++n) {
+        double eta[3] = {0.0}, q[2][5], q_frame[2][5], flux_frame[5], flux[5];
+        for (int d = cdim - 1, m = n; d >= 0; --d) {
+          if (d != dir) {
+            eta[d] = m % 2 == 0 ? -xi : xi;
+            m /= 2;
+          }
+        }
+        const double *vecs[3] = {frame[n].norm, frame[n].tau1, frame[n].tau2};
+        for (int lr = 0; lr < 2; ++lr) {
+          eta[dir] = lr == 0 ? 1.0 : -1.0;
+          node_state(
+            s, gkyl_array_cfetch(fluid, lr == 0 ? loc_l : loc_r), eta, map[n].rjac[lr], q[lr]
+          );
+          q_frame[lr][0] = q[lr][0];
+          q_frame[lr][4] = is_iso ? 0.0 : q[lr][4];
+          for (int v = 0; v < 3; ++v) {
+            q_frame[lr][1 + v] =
+              vecs[v][0] * q[lr][1] + vecs[v][1] * q[lr][2] + vecs[v][2] * q[lr][3];
+          }
+        }
+        if (is_iso) {
+          gkyl_iso_euler_frame_numerical_flux(
+            (enum gkyl_wv_iso_euler_rp)rp, param, frame[n].lenr, q_frame[0], q_frame[1], flux_frame
+          );
+        } else {
+          gkyl_euler_frame_numerical_flux(
+            (enum gkyl_wv_euler_rp)rp, param, frame[n].lenr, q_frame[0], q_frame[1], flux_frame
+          );
+        }
+        flux[0] = flux_frame[0];
+        flux[4] = is_iso ? 0.0 : flux_frame[4];
+        for (int i = 0; i < 3; ++i) {
+          flux[1 + i] =
+            vecs[0][i] * flux_frame[1] + vecs[1][i] * flux_frame[2] + vecs[2][i] * flux_frame[3];
+        }
+        double phi[8];
+        eta[dir] = side;
+        s->basis.eval(eta, phi);
+        for (int c = 0; c < num_eq; ++c) {
+          for (int k = 0; k < nb; ++k) {
+            rhs[c * nb + k] -= side * 2.0 / s->grid.dx[dir] * phi[k] * flux[c];
+          }
+        }
+      }
+    }
+  }
+}
+
+// The right side of the solve on a uniform grid or on the wavy map against reference_rhs.
+static void
+test_terms_case(int cdim, bool is_mapped, bool is_iso, int rp)
+{
+  double lower[] = {0.0, 0.0, 0.0}, upper[] = {1.0, 1.3, 0.7};
+  struct gkyl_wv_eqn *wv_eqn = fluid_wv_eqn_new(is_iso, rp);
+  struct fluid_solve s;
+  fluid_solve_geom_init(&s, cdim, lower, upper, is_mapped ? wavy_map(cdim) : 0, 0);
+  fluid_solve_eqn_init(&s, wv_eqn, 0, s.records, false);
+  int ncomp = s.num_eq * s.num_basis;
+  struct gkyl_array *fluid = gkyl_array_new(GKYL_DOUBLE, ncomp, s.local_ext.volume);
+  struct gkyl_array *rhs = gkyl_array_new(GKYL_DOUBLE, ncomp, s.local_ext.volume);
+  gkyl_array_clear(fluid, 0.0);
+  random_state(&s, is_iso, 1.4, fluid);
+  enum ghost_kind ghost[3] = {GHOST_PERIODIC, GHOST_PERIODIC, GHOST_PERIODIC};
+  fill_ghost(&s, ghost, fluid);
+  fluid_solve_rhs(&s, fluid, rhs);
+
+  double scale = max_abs(rhs, &s.local), max_err = 0.0;
+  struct gkyl_range_iter iter;
+  gkyl_range_iter_init(&iter, &s.local);
+  while (gkyl_range_iter_next(&iter)) {
+    const double *r = gkyl_array_cfetch(rhs, gkyl_range_idx(&s.local, iter.idx));
+    double expected[40];
+    reference_rhs(&s, is_iso, rp, is_iso ? 0.8 : 1.4, iter.idx, fluid, expected);
+    for (int k = 0; k < ncomp; ++k) {
+      max_err = fmax(max_err, fabs(r[k] - expected[k]));
+    }
+  }
+  TEST_CHECK(scale > 0.0 && max_err < 1.0e-12 * scale);
+  TEST_MSG(
+    "%dx %s %s rp %d: largest difference %.3e of %.3e", cdim, is_mapped ? "wavy" : "uniform",
+    is_iso ? "iso" : "euler", rp, max_err, scale
+  );
+
+  gkyl_array_release(fluid);
+  gkyl_array_release(rhs);
+  fluid_solve_eqn_release(&s);
+  fluid_solve_geom_release(&s);
+  gkyl_wv_eqn_release(wv_eqn);
+}
+
+static void
+test_terms(void)
+{
+  int euler_rp[4] = {WV_EULER_RP_ROE, WV_EULER_RP_HLLC, WV_EULER_RP_LAX, WV_EULER_RP_HLL};
+  int iso_rp[2] = {WV_ISO_EULER_RP_LAX, WV_ISO_EULER_RP_ROE};
+  for (int cdim = 1; cdim <= 3; ++cdim) {
+    for (int m = 0; m < 2; ++m) {
+      for (int r = 0; r < 4; ++r) {
+        test_terms_case(cdim, m == 1, false, euler_rp[r]);
+      }
+      for (int r = 0; r < 2; ++r) {
+        test_terms_case(cdim, m == 1, true, iso_rp[r]);
+      }
     }
   }
 }
@@ -740,7 +898,7 @@ test_affine_case(int cdim, bool is_iso, int rp, enum gkyl_dg_fluid_flux_bc edge_
 
   struct fluid_solve ref, map;
   fluid_solve_geom_init(&ref, cdim, lower_ref, upper_ref, 0, 0);
-  fluid_solve_eqn_init(&ref, wv_eqn, bc_ref, 0, false);
+  fluid_solve_eqn_init(&ref, wv_eqn, bc_ref, ref.records, false);
   fluid_solve_geom_init(&map, cdim, lower, upper, affine_map, &am);
   fluid_solve_eqn_init(&map, wv_eqn, bc_map, map.records, false);
   int nb = ref.num_basis, num_eq = ref.num_eq, ncomp = num_eq * nb;
@@ -1361,13 +1519,8 @@ test_wavy_dev_case(int cdim, int rp, enum gkyl_dg_fluid_flux_bc edge_bc)
   struct fluid_solve s_ho, s_dev;
   fluid_solve_geom_init(&s_ho, cdim, lower, upper, wavy_map(cdim), 0);
   fluid_solve_eqn_init(&s_ho, wv_eqn, bc, s_ho.records, false);
-  // The device solve: the position map and the records of the geometry on the device.
+  // The device solve: the records of the geometry on the device.
   fluid_solve_geom_init(&s_dev, cdim, lower, upper, wavy_map(cdim), 0);
-  gkyl_vlasov_position_map_release(s_dev.pos_map);
-  struct gkyl_vlasov_position_map_inp inp_pmap[GKYL_MAX_CDIM] = {0};
-  s_dev.pos_map = gkyl_vlasov_position_map_new(
-    &s_dev.grid, &s_dev.local, &s_dev.local_ext, &s_dev.basis, inp_pmap, true
-  );
   struct gkyl_dg_metric_records *records_dev =
     gkyl_dg_metric_records_new(&(struct gkyl_dg_metric_records_inp){
       .grid = &s_dev.grid,
@@ -2226,6 +2379,7 @@ test_flat_chart_vars(void)
 }
 
 TEST_LIST = {
+  {"terms", test_terms},
   {"uniform", test_uniform},
   {"affine", test_affine},
   {"copy_edge", test_copy_edge},

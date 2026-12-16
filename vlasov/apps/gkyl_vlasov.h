@@ -628,7 +628,9 @@ struct gkyl_vlasov_fluid_species {
   void (*app_accel)(double t, const double *xn, double *aout, void *ctx);
   bool app_accel_evolve; // set to true if applied acceleration function is time dependent
 
-  // Boundary conditions. An absorbing wall (GKYL_SPECIES_ABSORB) of an Euler or isothermal Euler
+  // Boundary conditions. The copy and reflecting edges of an Euler, isothermal Euler or general
+  // relativistic fluid are boundary fluxes on every grid (see mapc2p and chart of struct
+  // gkyl_vlasov_geometry). An absorbing wall (GKYL_SPECIES_ABSORB) of an Euler or isothermal Euler
   // fluid is a boundary flux: that of the particles of the Maxwellian of the boundary cell (its
   // density, flow and temperature) that move toward the wall, none coming back, the fluid
   // counterpart of the kinetic flux of a kinetic or PKPM species against the empty ghost cells of

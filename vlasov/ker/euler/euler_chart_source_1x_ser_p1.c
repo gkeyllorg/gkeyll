@@ -1,0 +1,56 @@
+#include <gkyl_euler_kernels.h> 
+GKYL_CU_DH void euler_chart_source_1x_ser_p1(double gas_gamma,
+    const struct gkyl_gr_node_metric *metric, const struct gkyl_dg_map_vol *map,
+    const struct gkyl_dg_chart_source *src, const double *fluid,
+    double* GKYL_RESTRICT out) 
+{ 
+  // gas_gamma: Adiabatic index.
+  // metric:    Metric of the chart at the 2 volume Gauss-Legendre nodes (node order of
+  //            gkyl_dg_conf_nodal): node n takes metric[n].
+  // map:       Terms of the map of the grid at the same nodes: node n takes map[n].
+  // src:       Gradient of the metric of the chart and pressure factor at the same
+  //            nodes: node n takes src[n].
+  // fluid:     J [rho, S_x, S_y, S_z, E], Fluid input state vector (momentum with the
+  //            index down in the basis of the chart; J that of the map times
+  //            sqrt(gamma)).
+  // out:       Incremented output.
+
+  double qn[10]; 
+  dg_conf_nodal_conf_to_nodal_1x_ser_p1(&fluid[0], &qn[0]); 
+  dg_conf_nodal_conf_to_nodal_1x_ser_p1(&fluid[2], &qn[2]); 
+  dg_conf_nodal_conf_to_nodal_1x_ser_p1(&fluid[4], &qn[4]); 
+  dg_conf_nodal_conf_to_nodal_1x_ser_p1(&fluid[6], &qn[6]); 
+  dg_conf_nodal_conf_to_nodal_1x_ser_p1(&fluid[8], &qn[8]); 
+
+  double source[6]; 
+  for (int n = 0; n < 2; ++n) { 
+    const double *gi = metric[n].metric_inv; 
+    const double rho = qn[n], sx = qn[2 + n], sy = qn[4 + n], sz = qn[6 + n]; 
+    const double en = qn[8 + n]; 
+    // Velocity with the index up, v^j = gamma^jk S_k / rho, and the pressure. 
+    const double rrho = 1.0/rho; 
+    const double vx = (gi[0]*sx + gi[1]*sy + gi[2]*sz)*rrho; 
+    const double vy = (gi[1]*sx + gi[3]*sy + gi[4]*sz)*rrho; 
+    const double vz = (gi[2]*sx + gi[4]*sy + gi[5]*sz)*rrho; 
+    const double pr = map[n].rjac*(gas_gamma - 1.0)*(en - 0.5*(sx*vx + sy*vy + sz*vz)); 
+    for (int i = 0; i < 3; ++i) { 
+      // d_i gamma_jk in the order xx, xy, xz, yy, yz, zz. 
+      const double *dg = src[n].dmetric[i]; 
+      const double vdgv = dg[0]*vx*vx + dg[3]*vy*vy + dg[5]*vz*vz + 2.0*(dg[1]*vx*vy + dg[2]*vx*vz + dg[4]*vy*vz); 
+      source[i*2 + n] = 0.5*rho*vdgv + pr*src[n].press_fac[i]; 
+    } 
+  } 
+
+  double *outrhoux = &out[2]; 
+  outrhoux[0] += 0.7071067811865475*source[1]+0.7071067811865475*source[0]; 
+  outrhoux[1] += 0.7071067811865475*source[1]-0.7071067811865475*source[0]; 
+
+  double *outrhouy = &out[4]; 
+  outrhouy[0] += 0.7071067811865475*source[3]+0.7071067811865475*source[2]; 
+  outrhouy[1] += 0.7071067811865475*source[3]-0.7071067811865475*source[2]; 
+
+  double *outrhouz = &out[6]; 
+  outrhouz[0] += 0.7071067811865475*source[5]+0.7071067811865475*source[4]; 
+  outrhouz[1] += 0.7071067811865475*source[5]-0.7071067811865475*source[4]; 
+
+} 
