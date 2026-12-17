@@ -39,6 +39,10 @@
 //              its components along the legs of the frames of the nodes), and it keeps the cell
 //              averages of a state that it limits bitwise. The frames it takes the eigenvectors in
 //              are those of the cell centers.
+//   device   : on the Kerr spacetime on a wavy map with reflecting and copy edges, the positivity
+//              limiter, the node primitive variables, the right side and the CFL rates, the
+//              characteristic limiter, the output expansions and the integrated quantities on the
+//              device are those on the host to round-off (CUDA builds).
 #include <acutest.h>
 
 #include <math.h>
@@ -141,6 +145,14 @@ position_map_c2p(const double *xcomp, double *xphys, void *ctx)
   gkyl_vlasov_position_map_eval_mc2p(ctx, xcomp, xphys);
 }
 
+// An array of doubles on the host or on the device.
+static struct gkyl_array *
+mkarr(bool use_gpu, long ncomp, long size)
+{
+  return use_gpu ? gkyl_array_cu_dev_new(GKYL_DOUBLE, ncomp, size) :
+                   gkyl_array_new(GKYL_DOUBLE, ncomp, size);
+}
+
 // The GR solve of a p = 1 grid in a spacetime: mapped by mapc2p (the records of the geometry of
 // the map with 2 nodes per direction) or not (the records of the position map, the identity
 // without one), with the primitive variables, the face fluxes, the equation object and the solver
@@ -168,12 +180,14 @@ struct gr_solve {
 // Solver rp of the system: 0 HLLC, 1 HLL, 2 Lax. The spacetime is Minkowski space or a Kerr hole
 // of mass 1 and spin 0.5 at the origin (Kerr-Schild coordinates). The grid of the given cells
 // spans [lower, upper]; map is the mapping mapc2p (0: none) and pmap the position map of each
-// direction (0: none). The flux boundary conditions bc of the edges (0: none).
+// direction (0: none). The flux boundary conditions bc of the edges (0: none). With use_gpu the
+// records, the objects and the arrays of the solve are on the device.
 static void
 gr_solve_init(
   struct gr_solve *s, int cdim, bool is_ultra_rel, int rp, bool is_curved, const double *lower,
   const double *upper, const int *cells, evalf_t map, void *map_ctx,
-  const struct gkyl_vlasov_position_map_inp *pmap, const enum gkyl_dg_fluid_flux_bc *bc
+  const struct gkyl_vlasov_position_map_inp *pmap, const enum gkyl_dg_fluid_flux_bc *bc,
+  bool use_gpu
 )
 {
   s->cdim = cdim;
@@ -217,6 +231,7 @@ gr_solve_init(
     .jacob_pos = s->is_mapped ? 0 : s->pos_map->jacob_pos_host,
     .c2p_func = position_map_c2p,
     .c2p_func_ctx = s->pos_map,
+    .use_gpu = use_gpu,
   });
 
   if (is_ultra_rel) {
@@ -226,6 +241,7 @@ gr_solve_init(
     s->wv = gkyl_wv_gr_ultra_rel_euler_inew(&(struct gkyl_wv_gr_ultra_rel_euler_inp){
       .gas_gamma = gas_gamma_ultra_rel,
       .rp_type = rps[rp],
+      .use_gpu = use_gpu,
     });
   } else {
     enum gkyl_wv_gr_euler_rp rps[3] = {WV_GR_EULER_RP_HLLC, WV_GR_EULER_RP_HLL, WV_GR_EULER_RP_LAX};
@@ -233,16 +249,16 @@ gr_solve_init(
       .eos = WV_SR_EULER_EOS_IDEAL,
       .gas_gamma = gas_gamma_euler,
       .rp_type = rps[rp],
+      .use_gpu = use_gpu,
     });
   }
 
   int nb = s->num_basis;
   long vol = s->local_ext.volume;
-  s->prim = gkyl_array_new(GKYL_DOUBLE, 6 * nb, vol);
-  s->conf_flux_surf =
-    gkyl_array_new(GKYL_DOUBLE, gkyl_dg_conf_flux_surf_num_comp(&s->basis, s->num_eq), vol);
-  s->rate_surf = gkyl_array_new(GKYL_DOUBLE, cdim, vol);
-  s->cflrate = gkyl_array_new(GKYL_DOUBLE, 1, vol);
+  s->prim = mkarr(use_gpu, 6 * nb, vol);
+  s->conf_flux_surf = mkarr(use_gpu, gkyl_dg_conf_flux_surf_num_comp(&s->basis, s->num_eq), vol);
+  s->rate_surf = mkarr(use_gpu, cdim, vol);
+  s->cflrate = mkarr(use_gpu, 1, vol);
   struct gkyl_dg_gr_euler_inp eqn_inp = {
     .cbasis = &s->basis,
     .conf_range = &s->local_ext,
@@ -250,6 +266,7 @@ gr_solve_init(
     .records = s->records,
     .prim = s->prim,
     .conf_flux_surf = s->conf_flux_surf,
+    .use_gpu = use_gpu,
   };
   for (int e = 0; e < 2 * cdim; ++e) {
     eqn_inp.bc[e] = bc ? bc[e] : GKYL_DG_FLUID_FLUX_BC_NONE;
@@ -259,17 +276,19 @@ gr_solve_init(
     .wv_eqn = s->wv,
     .cbasis = &s->basis,
     .records = s->records,
+    .use_gpu = use_gpu,
   });
   s->limiter = gkyl_dg_fluid_limiter_inew(&(struct gkyl_dg_fluid_limiter_inp){
     .wv_eqn = s->wv,
     .cbasis = &s->basis,
     .range = &s->local_ext,
     .records = s->records,
+    .use_gpu = use_gpu,
   });
-  s->calc_flux = gkyl_dg_conf_flux_surf_new(&s->grid, s->eqn, false);
+  s->calc_flux = gkyl_dg_conf_flux_surf_new(&s->grid, s->eqn, use_gpu);
   int up_dirs[GKYL_MAX_DIM] = {0, 1, 2}, zero_flux_flags[2 * GKYL_MAX_DIM] = {0};
   s->slvr =
-    gkyl_hyper_dg_new(&s->grid, &s->basis, s->eqn, cdim, up_dirs, zero_flux_flags, 1, false);
+    gkyl_hyper_dg_new(&s->grid, &s->basis, s->eqn, cdim, up_dirs, zero_flux_flags, 1, use_gpu);
 }
 
 // The right side of the state fluid (its ghost cells set) and the CFL rates of the cells: the
@@ -544,7 +563,8 @@ test_uniform_case(int cdim, bool is_ultra_rel, int rp)
   struct box_map_ctx bm = {.lower = {0.0, 0.0, 0.0}, .upper = {1.0, 1.0, 1.0}, .amp = 0.04};
   int cells[3] = {6, 5, 4};
   gr_solve_init(
-    &s, cdim, is_ultra_rel, rp, false, bm.lower, bm.upper, cells, box_map_func(cdim), &bm, 0, 0
+    &s, cdim, is_ultra_rel, rp, false, bm.lower, bm.upper, cells, box_map_func(cdim), &bm, 0, 0,
+    false
   );
   int ncomp = s.num_eq * s.num_basis;
   struct gkyl_array *fluid = gkyl_array_new(GKYL_DOUBLE, ncomp, s.local_ext.volume);
@@ -631,9 +651,13 @@ test_affine_case(int cdim, bool is_ultra_rel, int rp, enum gkyl_dg_fluid_flux_bc
   bc[0] = bc[cdim] = edge_bc;
   evalf_t map = box_map_func(cdim);
   struct gr_solve box, map_solve[2];
-  gr_solve_init(&box, cdim, is_ultra_rel, rp, true, bm.lower, bm.upper, cells, 0, 0, 0, bc);
-  gr_solve_init(&map_solve[0], cdim, is_ultra_rel, rp, true, lower, upper, cells, map, &bm, 0, bc);
-  gr_solve_init(&map_solve[1], cdim, is_ultra_rel, rp, true, lower, upper, cells, 0, 0, pmap, bc);
+  gr_solve_init(&box, cdim, is_ultra_rel, rp, true, bm.lower, bm.upper, cells, 0, 0, 0, bc, false);
+  gr_solve_init(
+    &map_solve[0], cdim, is_ultra_rel, rp, true, lower, upper, cells, map, &bm, 0, bc, false
+  );
+  gr_solve_init(
+    &map_solve[1], cdim, is_ultra_rel, rp, true, lower, upper, cells, 0, 0, pmap, bc, false
+  );
 
   int ncomp = box.num_eq * box.num_basis;
   long vol = box.local_ext.volume;
@@ -707,7 +731,7 @@ test_balance_case(int cdim, bool is_ultra_rel, int rp)
   double lower[3] = {0.0, 0.0, 0.0}, upper[3] = {1.0, 1.0, 1.0};
   int cells[3] = {5, 4, 3};
   gr_solve_init(
-    &s, cdim, is_ultra_rel, rp, true, lower, upper, cells, box_map_func(cdim), &bm, 0, 0
+    &s, cdim, is_ultra_rel, rp, true, lower, upper, cells, box_map_func(cdim), &bm, 0, 0, false
   );
   int nb = s.num_basis, ne = s.num_eq, ncomp = ne * nb;
   struct gkyl_array *fluid = gkyl_array_new(GKYL_DOUBLE, ncomp, s.local_ext.volume);
@@ -788,7 +812,8 @@ test_edges_case(int cdim, bool is_ultra_rel, int rp, enum gkyl_dg_fluid_flux_bc 
   enum gkyl_dg_fluid_flux_bc bc[6] = {GKYL_DG_FLUID_FLUX_BC_NONE};
   bc[0] = bc[cdim] = edge_bc;
   gr_solve_init(
-    &s, cdim, is_ultra_rel, rp, false, bm.lower, bm.upper, cells, box_map_func(cdim), &bm, 0, bc
+    &s, cdim, is_ultra_rel, rp, false, bm.lower, bm.upper, cells, box_map_func(cdim), &bm, 0, bc,
+    false
   );
   int nb = s.num_basis, ncomp = s.num_eq * nb;
   struct gkyl_array *fluid = gkyl_array_new(GKYL_DOUBLE, ncomp, s.local_ext.volume);
@@ -880,8 +905,8 @@ test_copy_edge_case(int cdim, bool is_ultra_rel, int rp)
   enum gkyl_dg_fluid_flux_bc bc[6] = {GKYL_DG_FLUID_FLUX_BC_NONE};
   bc[0] = bc[cdim] = GKYL_DG_FLUID_FLUX_BC_COPY;
   evalf_t map = box_map_func(cdim);
-  gr_solve_init(&s, cdim, is_ultra_rel, rp, true, lower, upper, cells, map, &bm, 0, bc);
-  gr_solve_init(&ref, cdim, is_ultra_rel, rp, true, lower, upper, cells, map, &bm, 0, 0);
+  gr_solve_init(&s, cdim, is_ultra_rel, rp, true, lower, upper, cells, map, &bm, 0, bc, false);
+  gr_solve_init(&ref, cdim, is_ultra_rel, rp, true, lower, upper, cells, map, &bm, 0, 0, false);
   int ncomp = s.num_eq * s.num_basis;
   struct gkyl_array *fluid = gkyl_array_new(GKYL_DOUBLE, ncomp, s.local_ext.volume);
   struct gkyl_array *rhs = gkyl_array_new(GKYL_DOUBLE, ncomp, s.local_ext.volume);
@@ -938,7 +963,7 @@ test_wall_case(int cdim, bool is_ultra_rel, int rp)
   enum gkyl_dg_fluid_flux_bc bc[6] = {GKYL_DG_FLUID_FLUX_BC_NONE};
   bc[0] = bc[cdim] = GKYL_DG_FLUID_FLUX_BC_REFLECT;
   gr_solve_init(
-    &s, cdim, is_ultra_rel, rp, true, lower, upper, cells, box_map_func(cdim), &bm, 0, bc
+    &s, cdim, is_ultra_rel, rp, true, lower, upper, cells, box_map_func(cdim), &bm, 0, bc, false
   );
   int ncomp = s.num_eq * s.num_basis;
   struct gkyl_array *fluid = gkyl_array_new(GKYL_DOUBLE, ncomp, s.local_ext.volume);
@@ -1027,7 +1052,9 @@ test_limiter_case(int cdim, bool is_ultra_rel)
   struct box_map_ctx bm = {.lower = {1.3, 0.4, -0.5}, .upper = {3.3, 1.3, 0.3}, .amp = 0.04};
   double lower[3] = {0.0, 0.0, 0.0}, upper[3] = {1.0, 1.0, 1.0};
   int cells[3] = {6, 5, 4};
-  gr_solve_init(&s, cdim, is_ultra_rel, 0, true, lower, upper, cells, box_map_func(cdim), &bm, 0, 0);
+  gr_solve_init(
+    &s, cdim, is_ultra_rel, 0, true, lower, upper, cells, box_map_func(cdim), &bm, 0, 0, false
+  );
   int nb = s.num_basis, ne = s.num_eq, ncomp = ne * nb;
   struct gkyl_array *fluid = gkyl_array_new(GKYL_DOUBLE, ncomp, s.local_ext.volume);
   struct gkyl_array *limited = gkyl_array_new(GKYL_DOUBLE, ncomp, s.local_ext.volume);
@@ -1144,7 +1171,128 @@ test_limiter(void)
   }
 }
 
-TEST_LIST = {{"uniform", test_uniform},     {"affine", test_affine},
-             {"balance", test_balance},     {"edges", test_edges},
-             {"copy_edge", test_copy_edge}, {"wall", test_wall},
-             {"limiter", test_limiter},     {NULL, NULL}};
+#ifdef GKYL_HAVE_CUDA
+// Largest difference over the cells of a range of a device array with a host array, relative to
+// the largest entry of the host array.
+static double
+device_diff(
+  const struct gkyl_array *arr_dev, const struct gkyl_array *ref, const struct gkyl_range *range
+)
+{
+  struct gkyl_array *arr_ho = gkyl_array_new(GKYL_DOUBLE, arr_dev->ncomp, arr_dev->size);
+  gkyl_array_copy(arr_ho, arr_dev);
+  double diff = scaled_diff(arr_ho, 1.0, ref, range) / max_abs(ref, range);
+  gkyl_array_release(arr_ho);
+  return diff;
+}
+
+// The solve on the device against the host on the Kerr spacetime on a wavy map, with reflecting
+// edges in direction 0 and copy edges in direction 1, for a state with a different value in every
+// coefficient whose slopes leave nodes of the interior inadmissible: the positivity limiter, the node primitive
+// variables, the right side and the CFL rates, the characteristic limiter, the output expansions
+// and the integrated quantities, all to round-off.
+static void
+test_device_case(int cdim, bool is_ultra_rel, int rp)
+{
+  struct gr_solve s, s_dev;
+  struct box_map_ctx bm = {.lower = {2.3, 0.4, -0.5}, .upper = {4.3, 1.3, 0.3}, .amp = 0.04};
+  double lower[3] = {0.0, 0.0, 0.0}, upper[3] = {1.0, 1.0, 1.0};
+  int cells[3] = {6, 5, 4};
+  enum gkyl_dg_fluid_flux_bc bc[6] = {GKYL_DG_FLUID_FLUX_BC_NONE};
+  bc[0] = bc[cdim] = GKYL_DG_FLUID_FLUX_BC_REFLECT;
+  if (cdim > 1) {
+    bc[1] = bc[cdim + 1] = GKYL_DG_FLUID_FLUX_BC_COPY;
+  }
+  evalf_t map = box_map_func(cdim);
+  gr_solve_init(&s, cdim, is_ultra_rel, rp, true, lower, upper, cells, map, &bm, 0, bc, false);
+  gr_solve_init(&s_dev, cdim, is_ultra_rel, rp, true, lower, upper, cells, map, &bm, 0, bc, true);
+  int ncomp = s.num_eq * s.num_basis, num_integ = gkyl_dg_calc_gr_fluid_vars_num_integrated(s.calc);
+  long vol = s.local_ext.volume;
+  struct gkyl_array *fluid = mkarr(false, ncomp, vol), *fluid_dev = mkarr(true, ncomp, vol);
+  struct gkyl_array *rhs = mkarr(false, ncomp, vol), *rhs_dev = mkarr(true, ncomp, vol);
+  struct gkyl_array *out = mkarr(false, ncomp, vol), *out_dev = mkarr(true, ncomp, vol);
+  struct gkyl_array *integ = mkarr(false, num_integ, vol), *integ_dev = mkarr(true, num_integ, vol);
+  // Slopes of a relative 0.4 in the interior and of 0.05 in the ghost cells, which the faces
+  // without flux boundary conditions take.
+  uint64_t st = 71 + cdim;
+  random_fill(&s, 0.05, &st, fluid);
+  random_fill(&s, 0.4, &st, out);
+  gkyl_array_copy_range(fluid, out, &s.local);
+  gkyl_array_copy(fluid_dev, fluid);
+  const char *name = is_ultra_rel ? "ultra_rel" : "euler";
+
+  gkyl_array_copy(rhs, fluid);
+  gkyl_dg_fluid_limiter_positivity(s.limiter, &s.local, fluid, 0);
+  double change_pos = scaled_diff(fluid, 1.0, rhs, &s.local) / max_abs(rhs, &s.local);
+  gkyl_dg_fluid_limiter_positivity(s_dev.limiter, &s.local, fluid_dev, 0);
+  double diff_pos = device_diff(fluid_dev, fluid, &s.local);
+  gkyl_array_copy(fluid_dev, fluid);
+
+  gr_solve_rhs(&s, fluid, rhs);
+  gr_solve_rhs(&s_dev, fluid_dev, rhs_dev);
+  double diff_prim = device_diff(s_dev.prim, s.prim, &s.local);
+  double diff_rhs = device_diff(rhs_dev, rhs, &s.local);
+  double diff_rate = device_diff(s_dev.cflrate, s.cflrate, &s.local);
+
+  gkyl_dg_calc_gr_fluid_vars_prim_out(s.calc, &s.local, fluid, out);
+  gkyl_dg_calc_gr_fluid_vars_prim_out(s_dev.calc, &s.local, fluid_dev, out_dev);
+  double diff_out = device_diff(out_dev, out, &s.local);
+  gkyl_dg_calc_gr_fluid_vars_integrated(s.calc, &s.local, fluid, integ);
+  gkyl_dg_calc_gr_fluid_vars_integrated(s_dev.calc, &s.local, fluid_dev, integ_dev);
+  double diff_integ = device_diff(integ_dev, integ, &s.local);
+
+  gkyl_array_copy(rhs, fluid);
+  gkyl_dg_fluid_limiter_slope(s.limiter, &s.local, 0, 0, fluid);
+  gkyl_dg_fluid_limiter_slope(s_dev.limiter, &s.local, 0, 0, fluid_dev);
+  double change_lim = scaled_diff(fluid, 1.0, rhs, &s.local) / max_abs(rhs, &s.local);
+  double diff_lim = device_diff(fluid_dev, fluid, &s.local);
+
+  double tol = 1.0e-13;
+  TEST_CHECK(change_pos > 1.0e-3 && change_lim > 1.0e-3);
+  TEST_CHECK(diff_pos < tol && diff_lim < tol);
+  TEST_CHECK(diff_prim < tol && diff_rhs < tol && diff_rate < tol);
+  TEST_CHECK(diff_out < tol && diff_integ < tol);
+  TEST_MSG(
+    "%dx %s rp %d: device against host, positivity %.2e (change %.2e), prim %.2e, rhs %.2e, "
+    "rate %.2e, limiter %.2e (change %.2e), output %.2e, integrated %.2e",
+    cdim, name, rp, diff_pos, change_pos, diff_prim, diff_rhs, diff_rate, diff_lim, change_lim,
+    diff_out, diff_integ
+  );
+
+  gkyl_array_release(fluid);
+  gkyl_array_release(fluid_dev);
+  gkyl_array_release(rhs);
+  gkyl_array_release(rhs_dev);
+  gkyl_array_release(out);
+  gkyl_array_release(out_dev);
+  gkyl_array_release(integ);
+  gkyl_array_release(integ_dev);
+  gr_solve_release(&s);
+  gr_solve_release(&s_dev);
+}
+
+static void
+test_device(void)
+{
+  for (int cdim = 1; cdim <= 3; ++cdim) {
+    for (int rp = 0; rp < 3; ++rp) {
+      test_device_case(cdim, false, rp);
+      test_device_case(cdim, true, rp);
+    }
+  }
+}
+#endif
+
+TEST_LIST = {
+  {"uniform", test_uniform},
+  {"affine", test_affine},
+  {"balance", test_balance},
+  {"edges", test_edges},
+  {"copy_edge", test_copy_edge},
+  {"wall", test_wall},
+  {"limiter", test_limiter},
+#ifdef GKYL_HAVE_CUDA
+  {"device", test_device},
+#endif
+  {NULL, NULL}
+};

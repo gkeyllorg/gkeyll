@@ -81,6 +81,25 @@ void gkyl_dg_calc_fluid_integrated_vars(
 );
 
 /**
+ * Isothermal Euler: the cell average of the energy J ((1/2) rho u.u + v_t^2 rho ln rho) in
+ * component 6 of the integrated variables, whose components 0-5 hold the output of
+ * gkyl_dg_calc_fluid_integrated_vars (rho u.u in component 4). The free energy is the quadrature
+ * at the interior Gauss-Legendre nodes, with J rho the density of the state and rho that of the
+ * physical state (the state itself without a map).
+ *
+ * @param up Updater for computing fluid variables (isothermal Euler).
+ * @param conf_range Configuration-space range.
+ * @param fluid Input state [J rho, J rho ux, J rho uy, J rho uz].
+ * @param fluid_phys Input physical state.
+ * @param fluid_int_vars In/out integrated variables (7 components).
+ */
+void gkyl_dg_calc_fluid_vars_iso_energy(
+  struct gkyl_dg_calc_fluid_vars *up, const struct gkyl_range *conf_range,
+  const struct gkyl_array *fluid, const struct gkyl_array *fluid_phys,
+  struct gkyl_array *fluid_int_vars
+);
+
+/**
  * Compute fluid model source terms.
  *
  * @param up         Updater for computing fluid variables 
@@ -168,6 +187,12 @@ void gkyl_dg_calc_fluid_vars_release(struct gkyl_dg_calc_fluid_vars *up);
 void gkyl_dg_calc_fluid_vars_advance_cu(
   struct gkyl_dg_calc_fluid_vars *up, const struct gkyl_range *conf_range,
   const struct gkyl_array *fluid, struct gkyl_array *u, struct gkyl_array *p
+);
+
+void gkyl_dg_calc_fluid_vars_iso_energy_cu(
+  struct gkyl_dg_calc_fluid_vars *up, const struct gkyl_range *conf_range,
+  const struct gkyl_array *fluid, const struct gkyl_array *fluid_phys,
+  struct gkyl_array *fluid_int_vars
 );
 
 void gkyl_dg_calc_fluid_integrated_vars_cu(

@@ -359,8 +359,7 @@ eqn_euler_lw_new(lua_State *L)
 
   struct wv_eqn_lw *euler_lw = gkyl_malloc(sizeof(*euler_lw));
 
-  // The fluid-species limiter dereferences the equation on the device, so the
-  // equation needs its device copy whenever the run is on the GPU.
+  // On the GPU the equation of a fluid species needs its device copy.
   euler_lw->magic = VLASOV_EQN_DEFAULT;
   euler_lw->eqn = gkyl_wv_euler_inew(&(struct gkyl_wv_euler_inp){
     .gas_gamma = gas_gamma,
@@ -388,7 +387,7 @@ static struct luaL_Reg eqn_euler_ctor[] = {{"new", eqn_euler_lw_new}, {0, 0}};
 
 // IsoEuler.new { vThermal = 1.0, rpType = G0.IsoEulerRP.Roe }
 // where rpType is one of G0.IsoEulerRP.Roe or G0.IsoEulerRP.Lax (default Roe): the Riemann
-// solver of the numerical flux of the DG isothermal Euler fluid. Not available on the GPU.
+// solver of the numerical flux of the DG isothermal Euler fluid.
 static int
 eqn_iso_euler_lw_new(lua_State *L)
 {
@@ -406,7 +405,7 @@ eqn_iso_euler_lw_new(lua_State *L)
   iso_euler_lw->eqn = gkyl_wv_iso_euler_inew(&(struct gkyl_wv_iso_euler_inp){
     .vt = vt,
     .rp_type = rp_type,
-    .use_gpu = false,
+    .use_gpu = vm_lw_use_gpu(L),
   });
 
   // Create Lua userdata.
@@ -668,6 +667,7 @@ eqn_gr_euler_lw_new(lua_State *L)
     .eos = WV_SR_EULER_EOS_IDEAL,
     .gas_gamma = gas_gamma,
     .rp_type = rp_type,
+    .use_gpu = vm_lw_use_gpu(L),
   });
 
   // Create Lua userdata.
@@ -698,9 +698,12 @@ eqn_gr_ultra_rel_euler_lw_new(lua_State *L)
     vm_gr_rp_type(L, vm_gr_ultra_rel_euler_rp_type, "hllc", "GRUltraRelEuler");
 
   gr_ultra_rel_euler_lw->magic = VLASOV_EQN_DEFAULT;
-  gr_ultra_rel_euler_lw->eqn = gkyl_wv_gr_ultra_rel_euler_inew(
-    &(struct gkyl_wv_gr_ultra_rel_euler_inp){.gas_gamma = gas_gamma, .rp_type = rp_type}
-  );
+  gr_ultra_rel_euler_lw->eqn =
+    gkyl_wv_gr_ultra_rel_euler_inew(&(struct gkyl_wv_gr_ultra_rel_euler_inp){
+      .gas_gamma = gas_gamma,
+      .rp_type = rp_type,
+      .use_gpu = vm_lw_use_gpu(L),
+    });
 
   // Create Lua userdata.
   struct wv_eqn_lw **l_gr_ultra_rel_euler_lw = lua_newuserdata(L, sizeof(struct wv_eqn_lw *));
@@ -1194,11 +1197,10 @@ vlasov_species_lw_new(lua_State *L)
   }
 
   // The geometry of the triad and canonical Poisson-bracket models is that of the app.
-  const char *retired_geom_keys[] = {
-    "covTangentBasis", "triadBasis", "triadBasisGradient", "vierbein", "vierbeinGradient",
-    "useVierbein", "hamiltonian", "metric", "inverseMetric", "metricDeterminant",
-    "backgroundFlows", "effectivePotential"
-  };
+  const char *retired_geom_keys[] = {"covTangentBasis",   "triadBasis",       "triadBasisGradient",
+                                     "vierbein",          "vierbeinGradient", "useVierbein",
+                                     "hamiltonian",       "metric",           "inverseMetric",
+                                     "metricDeterminant", "backgroundFlows",  "effectivePotential"};
   for (int k = 0; k < sizeof(retired_geom_keys) / sizeof(retired_geom_keys[0]); ++k) {
     if (glua_tbl_has_key(L, retired_geom_keys[k])) {
       return luaL_error(

@@ -47,7 +47,9 @@ struct gkyl_dg_gr_euler_inp {
   // (GKYL_DG_FLUID_FLUX_BC_REFLECT) edge: the Riemann flux between the trace of the boundary cell
   // and the exterior state (see gkyl_dg_gr_euler_inew).
   enum gkyl_dg_fluid_flux_bc bc[2 * GKYL_MAX_CDIM];
-  bool use_gpu; // Must be false: the object is host only.
+  // Whether the object lives on the device. The arrays above are then device arrays, and the wave
+  // equation object must have been created with use_gpu (its equation of state on the device).
+  bool use_gpu;
 };
 
 /**
@@ -87,3 +89,11 @@ struct gkyl_dg_gr_euler_inp {
  * @return Pointer to the equation object.
  */
 struct gkyl_dg_eqn *gkyl_dg_gr_euler_inew(const struct gkyl_dg_gr_euler_inp *inp);
+
+/**
+ * Create the equation object of gkyl_dg_gr_euler_inew on the device.
+ *
+ * @param inp Input parameters defined in gkyl_dg_gr_euler_inp struct.
+ * @return Pointer to the equation object (a host object whose on_dev is its device copy).
+ */
+struct gkyl_dg_eqn *gkyl_dg_gr_euler_cu_dev_inew(const struct gkyl_dg_gr_euler_inp *inp);

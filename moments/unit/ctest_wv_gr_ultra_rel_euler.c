@@ -861,6 +861,51 @@ test_wall_image(void)
   gkyl_wv_eqn_release(gr);
 }
 
+#ifdef GKYL_HAVE_CUDA
+#include "ctest_wv_eqn_eval.h"
+
+// The device copy of the object (both adiabatic indices, every solver) gives the wave functions of
+// the host object at the faces of a point of a Kerr spacetime.
+void
+test_dev(void)
+{
+  srand(7);
+  struct gkyl_gr_spacetime *spacetime = gkyl_gr_blackhole_new(false, 1.0, 0.9, 0.0, 0.0, 0.0);
+  double xp[3] = {2.5, 0.4, 0.3};
+  enum { NPAIRS = 20 };
+  for (int g = 0; g < NUM_GAS_GAMMA; ++g) {
+    for (int r = 0; r < NUM_RP; ++r) {
+      struct gkyl_wv_eqn *gr =
+        gkyl_wv_gr_ultra_rel_euler_inew(&(struct gkyl_wv_gr_ultra_rel_euler_inp){
+          .gas_gamma = gas_gammas[g],
+          .rp_type = gr_rps[r],
+          .use_gpu = true,
+        });
+      TEST_CHECK(gkyl_wv_eqn_is_cu_dev(gr));
+      double worst = 0.0;
+      for (int dir = 0; dir < 3; ++dir) {
+        struct gkyl_gr_metric_point mp;
+        struct gkyl_wave_cell_geom cg;
+        face_geom(spacetime, xp, dir, &mp, &cg);
+        double ql[4 * NPAIRS], qr[4 * NPAIRS];
+        for (int p = 0; p < NPAIRS; ++p) {
+          double e, vel[3];
+          rand_prim(&mp, 0.8, &e, vel);
+          gkyl_wv_gr_ultra_rel_euler_cons_vars(gr, &mp, e, vel, ql + 4 * p);
+          rand_prim(&mp, 0.8, &e, vel);
+          gkyl_wv_gr_ultra_rel_euler_cons_vars(gr, &mp, e, vel, qr + 4 * p);
+        }
+        worst = fmax(worst, wv_eqn_eval_dev_diff(gr, &cg, dir, NPAIRS, ql, qr));
+      }
+      TEST_CHECK(worst < 1.0e-12);
+      TEST_MSG("gas_gamma %g solver %d: device difference %.3e", gas_gammas[g], r, worst);
+      gkyl_wv_eqn_release(gr);
+    }
+  }
+  gkyl_gr_spacetime_release(spacetime);
+}
+#endif
+
 TEST_LIST = {
   {"flat", test_flat},
   {"kerr_faces", test_kerr_faces},
@@ -873,5 +918,8 @@ TEST_LIST = {
   {"numerical_flux", test_numerical_flux},
   {"wall_flux", test_wall_flux},
   {"wall_image", test_wall_image},
+#ifdef GKYL_HAVE_CUDA
+  {"dev", test_dev},
+#endif
   {NULL, NULL}
 };

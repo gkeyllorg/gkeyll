@@ -1432,6 +1432,7 @@ struct vm_fluid_species {
       // [e, v^x, v^y, v^z] written with each frame.
       struct gkyl_array *gr_prim;
       struct gkyl_array *gr_prim_out;
+      struct gkyl_array *gr_prim_out_host; // Output expansions on the host (I/O).
       // Recovery and integrated quantities.
       struct gkyl_dg_calc_gr_fluid_vars *calc_gr_fluid_vars;
     };

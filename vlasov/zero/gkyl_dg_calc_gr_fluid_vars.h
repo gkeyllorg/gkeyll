@@ -19,7 +19,9 @@ struct gkyl_dg_calc_gr_fluid_vars_inp {
   // and with_fluid_terms): the metric, its gradient and an orthonormal frame at the 2^cdim interior
   // Gauss-Legendre nodes of each cell (node_geom).
   const struct gkyl_dg_metric_records *records;
-  bool use_gpu; // Must be false: the updater is host only.
+  // Whether the updater runs on the device: the records are then device records, and the wave
+  // equation object must have been created with use_gpu (its equation of state on the device).
+  bool use_gpu;
 };
 
 /**
@@ -101,3 +103,52 @@ void gkyl_dg_calc_gr_fluid_vars_integrated(
  * @param up Updater to delete.
  */
 void gkyl_dg_calc_gr_fluid_vars_release(struct gkyl_dg_calc_gr_fluid_vars *up);
+
+/**
+ * Create the updater of gkyl_dg_calc_gr_fluid_vars_inew on the device.
+ *
+ * @param inp Input parameters defined in gkyl_dg_calc_gr_fluid_vars_inp struct.
+ * @return New updater (a host object whose on_dev is its device copy).
+ */
+struct gkyl_dg_calc_gr_fluid_vars *gkyl_dg_calc_gr_fluid_vars_cu_dev_inew(
+  const struct gkyl_dg_calc_gr_fluid_vars_inp *inp
+);
+
+/**
+ * Device implementation of gkyl_dg_calc_gr_fluid_vars_advance.
+ *
+ * @param up Updater (created on the device).
+ * @param conf_range Configuration-space range.
+ * @param fluid Input state (device array).
+ * @param prim Output node primitive variables (device array).
+ */
+void gkyl_dg_calc_gr_fluid_vars_advance_cu(
+  const struct gkyl_dg_calc_gr_fluid_vars *up, const struct gkyl_range *conf_range,
+  const struct gkyl_array *fluid, struct gkyl_array *prim
+);
+
+/**
+ * Device implementation of gkyl_dg_calc_gr_fluid_vars_prim_out.
+ *
+ * @param up Updater (created on the device).
+ * @param conf_range Configuration-space range.
+ * @param fluid Input state without the Jacobian of the map (device array).
+ * @param prim_out Output expansions (device array).
+ */
+void gkyl_dg_calc_gr_fluid_vars_prim_out_cu(
+  const struct gkyl_dg_calc_gr_fluid_vars *up, const struct gkyl_range *conf_range,
+  const struct gkyl_array *fluid, struct gkyl_array *prim_out
+);
+
+/**
+ * Device implementation of gkyl_dg_calc_gr_fluid_vars_integrated.
+ *
+ * @param up Updater (created on the device).
+ * @param conf_range Configuration-space range.
+ * @param fluid Input state (device array).
+ * @param integ Output cell averages (device array).
+ */
+void gkyl_dg_calc_gr_fluid_vars_integrated_cu(
+  const struct gkyl_dg_calc_gr_fluid_vars *up, const struct gkyl_range *conf_range,
+  const struct gkyl_array *fluid, struct gkyl_array *integ
+);

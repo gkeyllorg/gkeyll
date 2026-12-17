@@ -160,6 +160,38 @@ gkyl_dg_calc_fluid_integrated_vars_cu(
   );
 }
 
+__global__ static void
+gkyl_dg_calc_fluid_vars_iso_energy_cu_kernel(
+  const struct gkyl_dg_calc_fluid_vars *up, struct gkyl_range conf_range,
+  const struct gkyl_array *fluid, const struct gkyl_array *fluid_phys,
+  struct gkyl_array *int_fluid_vars
+)
+{
+  int idx[GKYL_MAX_DIM];
+  for (unsigned long linc = threadIdx.x + blockIdx.x * blockDim.x; linc < conf_range.volume;
+       linc += gridDim.x * blockDim.x) {
+    gkyl_sub_range_inv_idx(&conf_range, linc, idx);
+    long loc = gkyl_range_idx(&conf_range, idx);
+    fluid_vars_iso_energy_cell(
+      up, (const double *)gkyl_array_cfetch(fluid, loc),
+      (const double *)gkyl_array_cfetch(fluid_phys, loc),
+      (double *)gkyl_array_fetch(int_fluid_vars, loc)
+    );
+  }
+}
+
+void
+gkyl_dg_calc_fluid_vars_iso_energy_cu(
+  struct gkyl_dg_calc_fluid_vars *up, const struct gkyl_range *conf_range,
+  const struct gkyl_array *fluid, const struct gkyl_array *fluid_phys,
+  struct gkyl_array *fluid_int_vars
+)
+{
+  gkyl_dg_calc_fluid_vars_iso_energy_cu_kernel<<<conf_range->nblocks, conf_range->nthreads>>>(
+    up->on_dev, *conf_range, fluid->on_dev, fluid_phys->on_dev, fluid_int_vars->on_dev
+  );
+}
+
 __global__ void
 gkyl_dg_calc_fluid_vars_source_cu_kernel(
   struct gkyl_dg_calc_fluid_vars *up, struct gkyl_range conf_range,

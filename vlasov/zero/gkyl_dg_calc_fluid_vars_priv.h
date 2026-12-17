@@ -139,6 +139,35 @@ fluid_vars_set_kernels(struct gkyl_dg_calc_fluid_vars *up, int cdim)
 }
 
 /**
+ * Isothermal energy of one cell: component 6 of integ, whose component 4 holds the weak product
+ * rho u.u of gkyl_dg_calc_fluid_integrated_vars, becomes the cell average of
+ * J ((1/2) rho u.u + v_t^2 rho ln rho), the free energy by the quadrature of the interior
+ * Gauss-Legendre nodes (weights 1 at p = 1), with J rho the density of the state and rho that of
+ * the physical state.
+ *
+ * @param up Updater (isothermal Euler).
+ * @param fluid State of the cell.
+ * @param phys Physical state of the cell.
+ * @param integ In/out integrated variables of the cell (7 components).
+ */
+GKYL_CU_DH static inline void
+fluid_vars_iso_energy_cell(
+  const struct gkyl_dg_calc_fluid_vars *up, const double *fluid, const double *phys,
+  double *GKYL_RESTRICT integ
+)
+{
+  int nn = up->num_nodes;
+  double weight[DG_CALC_FLUID_VARS_MAX_NODES], rho[DG_CALC_FLUID_VARS_MAX_NODES];
+  up->to_nodal(fluid, weight);
+  up->to_nodal(phys, rho);
+  double free_energy = 0.0;
+  for (int n = 0; n < nn; ++n) {
+    free_energy += weight[n] * log(rho[n]);
+  }
+  integ[6] = 0.5 * integ[4] + up->param * up->param * free_energy / nn;
+}
+
+/**
  * Physical state of one cell of a grid mapped by mapc2p: the expansion that takes the node values
  * of the state times the reciprocal of the projection of the Jacobian of the map at the nodes.
  *

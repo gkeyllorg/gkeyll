@@ -73,19 +73,16 @@ typedef void (*dg_fluid_limiter_positivity_t)(
 );
 
 // Characteristic limiter of the cell q_c in one direction, from the cell averages of its neighbors
-// q_l and q_r, for a system with a parameter and for the gas with an equation of state.
-typedef void (*dg_fluid_limiter_param_t)(
-  double limiter_fac, double param, const struct gkyl_wave_cell_geom *geom, double *q_l,
-  double *q_c, double *q_r
-);
-typedef void (*dg_fluid_limiter_eos_t)(
-  double limiter_fac, const struct sr_euler_eos *eos, const struct gkyl_wave_cell_geom *geom,
-  double *q_l, double *q_c, double *q_r
-);
-// The same for the system of the updater in direction dir.
+// q_l and q_r, with the parameter or the equation of state of the updater: a wrapper of one
+// generated kernel (dg_fluid_limiter_param_kernels, dg_fluid_limiter_eos_kernels). The wrappers keep
+// the argument types of the kernels (a double and five pointers). nvlink bounds an indirect device
+// call by every address-taken device function of the same PTX prototype, and a register-capped
+// kernel family (MOM_MAX_REGS in the top-level Makefile) must not reach the large kernels of this
+// one: other prototypes, such as a pointer and an int first, match the indirect calls of the moment
+// kernels.
 typedef void (*dg_fluid_limiter_dir_t)(
-  const struct gkyl_dg_fluid_limiter *up, int dir, const struct gkyl_wave_cell_geom *geom,
-  double *q_l, double *q_c, double *q_r
+  double limiter_fac, const struct gkyl_dg_fluid_limiter *up,
+  const struct gkyl_wave_cell_geom *geom, double *q_l, double *q_c, double *q_r
 );
 
 // Kernels by cdim (polynomial order 1).
@@ -189,29 +186,6 @@ dg_fluid_limiter_margin_poly(
   }
 }
 
-// Characteristic limiter by system, cdim and direction.
-GKYL_CU_D static const dg_fluid_limiter_param_t
-  dg_fluid_limiter_param_kernels[DG_FLUID_LIMITER_NUM_PARAM][3][3] = {
-    {{fluid_vars_limiterx_1x_ser_p1, NULL, NULL},
-     {fluid_vars_limiterx_2x_ser_p1, fluid_vars_limitery_2x_ser_p1, NULL},
-     {fluid_vars_limiterx_3x_ser_p1, fluid_vars_limitery_3x_ser_p1, fluid_vars_limiterz_3x_ser_p1}},
-    {{fluid_vars_iso_limiterx_1x_ser_p1, NULL, NULL},
-     {fluid_vars_iso_limiterx_2x_ser_p1, fluid_vars_iso_limitery_2x_ser_p1, NULL},
-     {fluid_vars_iso_limiterx_3x_ser_p1, fluid_vars_iso_limitery_3x_ser_p1,
-      fluid_vars_iso_limiterz_3x_ser_p1}},
-    {{fluid_vars_sr_ultra_rel_limiterx_1x_ser_p1, NULL, NULL},
-     {fluid_vars_sr_ultra_rel_limiterx_2x_ser_p1, fluid_vars_sr_ultra_rel_limitery_2x_ser_p1, NULL},
-     {fluid_vars_sr_ultra_rel_limiterx_3x_ser_p1, fluid_vars_sr_ultra_rel_limitery_3x_ser_p1,
-      fluid_vars_sr_ultra_rel_limiterz_3x_ser_p1}}
-};
-// Characteristic limiter of the gas with an equation of state by cdim and direction.
-GKYL_CU_D static const dg_fluid_limiter_eos_t dg_fluid_limiter_eos_kernels[3][3] = {
-  {fluid_vars_sr_limiterx_1x_ser_p1, NULL, NULL},
-  {fluid_vars_sr_limiterx_2x_ser_p1, fluid_vars_sr_limitery_2x_ser_p1, NULL},
-  {fluid_vars_sr_limiterx_3x_ser_p1, fluid_vars_sr_limitery_3x_ser_p1,
-   fluid_vars_sr_limiterz_3x_ser_p1}
-};
-
 // Geometry of a cell between the evolved state [s, S_i] (s a scalar density) and the physical state
 // [s/J, S_i e_a^i/J] at its nodes, with J the Jacobian of the records, e_a the legs of the frame of
 // the node and e^a their reciprocals: an array of num_nodes values per entry and node, and the
@@ -261,33 +235,79 @@ struct gkyl_dg_fluid_limiter {
   dg_fluid_limiter_change_vector_t change_vector;
   dg_fluid_limiter_point_vals_t point_vals; // Values of a component at the points.
   dg_fluid_limiter_positivity_t positivity; // Positivity limiter of a cell.
-  dg_fluid_limiter_dir_t limit; // Characteristic limiter of a direction.
-  dg_fluid_limiter_param_t limit_param[3]; // Its kernels by direction, for a system with a
-  dg_fluid_limiter_eos_t limit_eos[3]; // parameter and for the gas with an equation of state.
+  dg_fluid_limiter_dir_t limit[3]; // Characteristic limiter of each direction.
 
   uint32_t flags;
   struct gkyl_dg_fluid_limiter *on_dev; // pointer to itself or device data
 };
 
-// Characteristic limiter of direction dir of a system with a parameter.
-GKYL_CU_DH static inline void
-dg_fluid_limiter_limit_param(
-  const struct gkyl_dg_fluid_limiter *up, int dir, const struct gkyl_wave_cell_geom *geom,
-  double *q_l, double *q_c, double *q_r
-)
-{
-  up->limit_param[dir](up->limiter_fac, up->param, geom, q_l, q_c, q_r);
-}
+#define DG_FLUID_LIMITER_PARAM_DIR(kern)                                          \
+  GKYL_CU_DH static void dg_##kern(                                               \
+    double limiter_fac, const struct gkyl_dg_fluid_limiter *up,                   \
+    const struct gkyl_wave_cell_geom *geom, double *q_l, double *q_c, double *q_r \
+  )                                                                               \
+  {                                                                               \
+    kern(limiter_fac, up->param, geom, q_l, q_c, q_r);                            \
+  }
+#define DG_FLUID_LIMITER_EOS_DIR(kern)                                            \
+  GKYL_CU_DH static void dg_##kern(                                               \
+    double limiter_fac, const struct gkyl_dg_fluid_limiter *up,                   \
+    const struct gkyl_wave_cell_geom *geom, double *q_l, double *q_c, double *q_r \
+  )                                                                               \
+  {                                                                               \
+    kern(limiter_fac, &up->eos, geom, q_l, q_c, q_r);                             \
+  }
+DG_FLUID_LIMITER_PARAM_DIR(fluid_vars_limiterx_1x_ser_p1)
+DG_FLUID_LIMITER_PARAM_DIR(fluid_vars_limiterx_2x_ser_p1)
+DG_FLUID_LIMITER_PARAM_DIR(fluid_vars_limitery_2x_ser_p1)
+DG_FLUID_LIMITER_PARAM_DIR(fluid_vars_limiterx_3x_ser_p1)
+DG_FLUID_LIMITER_PARAM_DIR(fluid_vars_limitery_3x_ser_p1)
+DG_FLUID_LIMITER_PARAM_DIR(fluid_vars_limiterz_3x_ser_p1)
+DG_FLUID_LIMITER_PARAM_DIR(fluid_vars_iso_limiterx_1x_ser_p1)
+DG_FLUID_LIMITER_PARAM_DIR(fluid_vars_iso_limiterx_2x_ser_p1)
+DG_FLUID_LIMITER_PARAM_DIR(fluid_vars_iso_limitery_2x_ser_p1)
+DG_FLUID_LIMITER_PARAM_DIR(fluid_vars_iso_limiterx_3x_ser_p1)
+DG_FLUID_LIMITER_PARAM_DIR(fluid_vars_iso_limitery_3x_ser_p1)
+DG_FLUID_LIMITER_PARAM_DIR(fluid_vars_iso_limiterz_3x_ser_p1)
+DG_FLUID_LIMITER_PARAM_DIR(fluid_vars_sr_ultra_rel_limiterx_1x_ser_p1)
+DG_FLUID_LIMITER_PARAM_DIR(fluid_vars_sr_ultra_rel_limiterx_2x_ser_p1)
+DG_FLUID_LIMITER_PARAM_DIR(fluid_vars_sr_ultra_rel_limitery_2x_ser_p1)
+DG_FLUID_LIMITER_PARAM_DIR(fluid_vars_sr_ultra_rel_limiterx_3x_ser_p1)
+DG_FLUID_LIMITER_PARAM_DIR(fluid_vars_sr_ultra_rel_limitery_3x_ser_p1)
+DG_FLUID_LIMITER_PARAM_DIR(fluid_vars_sr_ultra_rel_limiterz_3x_ser_p1)
+DG_FLUID_LIMITER_EOS_DIR(fluid_vars_sr_limiterx_1x_ser_p1)
+DG_FLUID_LIMITER_EOS_DIR(fluid_vars_sr_limiterx_2x_ser_p1)
+DG_FLUID_LIMITER_EOS_DIR(fluid_vars_sr_limitery_2x_ser_p1)
+DG_FLUID_LIMITER_EOS_DIR(fluid_vars_sr_limiterx_3x_ser_p1)
+DG_FLUID_LIMITER_EOS_DIR(fluid_vars_sr_limitery_3x_ser_p1)
+DG_FLUID_LIMITER_EOS_DIR(fluid_vars_sr_limiterz_3x_ser_p1)
+#undef DG_FLUID_LIMITER_PARAM_DIR
+#undef DG_FLUID_LIMITER_EOS_DIR
 
-// Characteristic limiter of direction dir of the gas with an equation of state.
-GKYL_CU_DH static inline void
-dg_fluid_limiter_limit_eos(
-  const struct gkyl_dg_fluid_limiter *up, int dir, const struct gkyl_wave_cell_geom *geom,
-  double *q_l, double *q_c, double *q_r
-)
-{
-  up->limit_eos[dir](up->limiter_fac, &up->eos, geom, q_l, q_c, q_r);
-}
+// Characteristic limiter by system, cdim and direction.
+GKYL_CU_D static const dg_fluid_limiter_dir_t
+  dg_fluid_limiter_param_kernels[DG_FLUID_LIMITER_NUM_PARAM][3][3] = {
+    {{dg_fluid_vars_limiterx_1x_ser_p1, NULL, NULL},
+     {dg_fluid_vars_limiterx_2x_ser_p1, dg_fluid_vars_limitery_2x_ser_p1, NULL},
+     {dg_fluid_vars_limiterx_3x_ser_p1, dg_fluid_vars_limitery_3x_ser_p1,
+      dg_fluid_vars_limiterz_3x_ser_p1}},
+    {{dg_fluid_vars_iso_limiterx_1x_ser_p1, NULL, NULL},
+     {dg_fluid_vars_iso_limiterx_2x_ser_p1, dg_fluid_vars_iso_limitery_2x_ser_p1, NULL},
+     {dg_fluid_vars_iso_limiterx_3x_ser_p1, dg_fluid_vars_iso_limitery_3x_ser_p1,
+      dg_fluid_vars_iso_limiterz_3x_ser_p1}},
+    {{dg_fluid_vars_sr_ultra_rel_limiterx_1x_ser_p1, NULL, NULL},
+     {dg_fluid_vars_sr_ultra_rel_limiterx_2x_ser_p1, dg_fluid_vars_sr_ultra_rel_limitery_2x_ser_p1,
+      NULL},
+     {dg_fluid_vars_sr_ultra_rel_limiterx_3x_ser_p1, dg_fluid_vars_sr_ultra_rel_limitery_3x_ser_p1,
+      dg_fluid_vars_sr_ultra_rel_limiterz_3x_ser_p1}}
+};
+// Characteristic limiter of the gas with an equation of state by cdim and direction.
+GKYL_CU_D static const dg_fluid_limiter_dir_t dg_fluid_limiter_eos_kernels[3][3] = {
+  {dg_fluid_vars_sr_limiterx_1x_ser_p1, NULL, NULL},
+  {dg_fluid_vars_sr_limiterx_2x_ser_p1, dg_fluid_vars_sr_limitery_2x_ser_p1, NULL},
+  {dg_fluid_vars_sr_limiterx_3x_ser_p1, dg_fluid_vars_sr_limitery_3x_ser_p1,
+   dg_fluid_vars_sr_limiterz_3x_ser_p1}
+};
 
 // System of an equation type.
 static inline enum dg_fluid_limiter_system
@@ -399,7 +419,7 @@ dg_fluid_limiter_slope_cell(
     for (int k = 0; k < ncomp; ++k) {
       phys_dir[k] = phys_c[k];
     }
-    up->limit(up, dir, frame, phys_l, phys_dir, phys_r);
+    up->limit[dir](up->limiter_fac, up, frame, phys_l, phys_dir, phys_r);
     for (int k = 0; k < ncomp; ++k) {
       dphys[k] += phys_dir[k] - phys_c[k];
     }
@@ -699,11 +719,9 @@ dg_fluid_limiter_set_kernels(struct gkyl_dg_fluid_limiter *up)
   up->point_vals = up->num_face_dirs > 0 ? dg_fluid_limiter_nodes_kernels[up->cdim - 1] :
                                            dg_fluid_limiter_vertices_kernels[up->cdim - 1];
   up->positivity = dg_fluid_limiter_positivity_cells[up->system][up->cdim - 1];
-  up->limit = is_eos ? dg_fluid_limiter_limit_eos : dg_fluid_limiter_limit_param;
   for (int d = 0; d < 3; ++d) {
-    up->limit_param[d] = is_eos ? NULL :
-                                  dg_fluid_limiter_param_kernels[up->system][up->cdim - 1][d];
-    up->limit_eos[d] = dg_fluid_limiter_eos_kernels[up->cdim - 1][d];
+    up->limit[d] = is_eos ? dg_fluid_limiter_eos_kernels[up->cdim - 1][d] :
+                            dg_fluid_limiter_param_kernels[up->system][up->cdim - 1][d];
   }
 }
 

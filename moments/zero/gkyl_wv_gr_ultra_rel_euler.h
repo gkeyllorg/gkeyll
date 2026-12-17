@@ -26,7 +26,7 @@ enum gkyl_wv_gr_ultra_rel_euler_rp {
 struct gkyl_wv_gr_ultra_rel_euler_inp {
   double gas_gamma; // Adiabatic index, 1 < gas_gamma <= 2.
   enum gkyl_wv_gr_ultra_rel_euler_rp rp_type; // Riemann solver.
-  bool use_gpu; // Whether the object lives on the device (not supported).
+  bool use_gpu; // Whether the object also has a device copy (on_dev).
 };
 
 /**

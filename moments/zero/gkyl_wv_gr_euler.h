@@ -26,7 +26,7 @@ struct gkyl_wv_gr_euler_inp {
   double gas_gamma; // Adiabatic index (WV_SR_EULER_EOS_IDEAL only).
   int vdim; // Velocity dimensions of the gas (WV_SR_EULER_EOS_SYNGE only).
   enum gkyl_wv_gr_euler_rp rp_type; // Riemann solver.
-  bool use_gpu; // Whether the object lives on the device (not supported).
+  bool use_gpu; // Whether the object also has a device copy (on_dev).
 };
 
 /**
