@@ -1171,13 +1171,12 @@ tok_require_plate_pair(const struct gkyl_tok_geo_grid_inp *inp, const struct gky
  * @param inp Block topology and radial search bounds.
  * @param geo Equilibrium used to identify the unfiltered contour branches.
  * @param lower Whether this is the lower callback slot.
- * @param psi Requested flux.
  * @param rz Resolved plate or target point [m].
  * @return True when the point belongs to the requested leg inside the window.
  */
 static bool
 tok_optional_plate_on_leg(
-  const struct gkyl_tok_geo_grid_inp *inp, const struct gkyl_tok_geo *geo, bool lower, double psi,
+  const struct gkyl_tok_geo_grid_inp *inp, const struct gkyl_tok_geo *geo, bool lower,
   const double rz[2]
 )
 {
@@ -1207,9 +1206,7 @@ tok_optional_plate_on_leg(
   struct gkyl_tok_geo bounded = *geo;
   bounded.rmin = inp->rmin;
   bounded.rmax = inp->rmax;
-  return tok_plate_on_expected_leg(
-    &bounded, psi, rz, outboard ? inp->rright : inp->rleft, outboard ? inp->rleft : inp->rright
-  );
+  return tok_plate_on_expected_leg(&bounded, rz, !outboard);
 }
 
 // Only material endpoints actually owned by this block are mandatory. In
@@ -1344,7 +1341,7 @@ tok_callback_intersection(
     tok_plate_coords(ctx, roots[k], point);
     double residual = tok_eval_psi_rz(geo, point[0], point[1]) - psi0;
     if (!gkyl_is_dfinite(residual) || fabs(residual) > flux_tol ||
-        (inp && !tok_optional_plate_on_leg(&unbounded, geo, lower, psi0, point))) {
+        (inp && !tok_optional_plate_on_leg(&unbounded, geo, lower, point))) {
       continue;
     }
 
@@ -1429,7 +1426,7 @@ tok_optional_plate_point(
   plate_func plate = lower ? geo->plate_func_lower : geo->plate_func_upper;
   if (geo->extend_to_limiter && geo->divertor_wall[slot].num_segments) {
     if (tok_divertor_wall_intersection(geo, slot, psi, &rz[0], &rz[1]) &&
-        tok_optional_plate_on_leg(inp, geo, lower, psi, rz)) {
+        tok_optional_plate_on_leg(inp, geo, lower, rz)) {
       return true;
     }
     if (tok_plate_slot_required(geo, inp->ftype, psi, slot)) {
@@ -1454,7 +1451,7 @@ tok_optional_plate_point(
   if (!found && !has_crossing && plate) {
     found = tok_limiter_plate_intersection_impl(geo, plate, ctx.reflect, psi, &rz[0], &rz[1]);
   }
-  return found && tok_optional_plate_on_leg(inp, geo, lower, psi, rz);
+  return found && tok_optional_plate_on_leg(inp, geo, lower, rz);
 }
 
 /**
@@ -1534,7 +1531,7 @@ tok_fixed_plate_covered(
   double R[8], slopes[8], dR[8], dZ[8];
   int nr = gkyl_tok_geo_R_psiZ(&bounded, psi, z, 8, R, slopes, dR, dZ);
   for (int k = 0; k < nr; ++k) {
-    if (tok_optional_plate_on_leg(inp, geo, side == 0, psi, (double[2]){R[k], z})) {
+    if (tok_optional_plate_on_leg(inp, geo, side == 0, (double[2]){R[k], z})) {
       return true;
     }
   }

@@ -5045,8 +5045,7 @@ test_tok_optional_inactive_target_ho(void)
         struct gkyl_tok_geo bounded = *tok;
         bounded.rmin = block.rmin;
         bounded.rmax = block.rmax;
-        TEST_ASSERT(!tok_plate_on_expected_leg(&bounded, tok->psisep, rz, block.rleft, block.rright)
-        );
+        TEST_ASSERT(!tok_plate_on_expected_leg(&bounded, rz, true));
       }
       gkyl_tok_geo_release(tok);
       double actual = tok_check_optional_inner_plate_grid(eq, block, false, &reference);
@@ -5077,7 +5076,7 @@ test_tok_optional_inactive_target_ho(void)
     struct gkyl_tok_geo bounded = *tok;
     bounded.rmin = block.rmin;
     bounded.rmax = block.rmax;
-    TEST_ASSERT(tok_plate_on_expected_leg(&bounded, tok->psisep, rz, block.rleft, block.rright));
+    TEST_ASSERT(tok_plate_on_expected_leg(&bounded, rz, true));
     // A valid active target is retained before the window excludes it.
     double target_r = rz[0], target_z = rz[1];
     block.ftype = GKYL_GEOMETRY_TOKAMAK_DN_SOL_IN_UP;
@@ -5300,6 +5299,195 @@ test_tok_sol_callback_dg_jump_ho(void)
   tok->rmax = 0.5 * (nearest + row.rplate);
   TEST_CHECK(tok_try_set_sol_strikes(&block, tok, &row));
   gkyl_tok_geo_release(tok);
+}
+
+// Follow both legs of a private-flux surface away from the X-point. Neither a crossing of the same
+// surface behind the inner wall nor the absence of a second crossing may change the leg.
+static void
+test_tok_strike_leg_ho(void)
+{
+  struct gkyl_efit_inp eq = {
+    .filepath = "gyrokinetic/data/eqdsk/nstxu_shot203877_ms655.geqdsk",
+    .reflect = true,
+    .rz_poly_order = 2,
+    .flux_poly_order = 1,
+  };
+  struct gkyl_tok_geo_grid_inp block = {
+    .ftype = GKYL_GEOMETRY_TOKAMAK_PF_LO_R,
+    .half_domain = true,
+    .rleft = 0.3,
+    .rright = 1.6,
+    .rmin = 0.1, // Includes the crossings behind the wall.
+    .rmax = 1.6,
+  };
+  for (int cubic = 0; cubic <= 1; ++cubic) {
+    block.use_cubics = cubic;
+    struct gkyl_tok_geo *tok = gkyl_tok_geo_new(&eq, &block);
+    tok->rmin = block.rmin;
+    tok->rmax = block.rmax;
+    const double *zx = cubic ? tok->efit->Zxpt_cubic : tok->efit->Zxpt;
+    double psi = tok->psisep - 0.01 * (tok->psisep - tok->efit->simag);
+    for (int upper = 0; upper <= 1; ++upper) {
+      TEST_CASE_("cubic=%d upper=%d", cubic, upper);
+      int behind_wall = 0, single = 0;
+      for (int inboard = 0; inboard <= 1; ++inboard) {
+        // Start 0.12 m beyond the X-point, where the legs are near R = 0.48 and 0.68 m. The inboard
+        // leg meets the wall soon after, the outboard leg continues to the floor.
+        double strike[] = {inboard ? 0.48 : 0.68, 0};
+        for (double drop = 0.12; drop < (inboard ? 0.16 : 0.45); drop += 0.005) {
+          double depth = fabs(zx[0] - tok->zmaxis) + drop;
+          strike[1] = tok->zmaxis + (upper ? depth : -depth);
+          double radius[16], slope[16], dr[16], dz[16];
+          int nr = gkyl_tok_geo_R_psiZ(tok, psi, strike[1], 16, radius, slope, dr, dz);
+          TEST_ASSERT(nr > 0);
+          double next = radius[0], innermost = radius[0];
+          for (int root = 1; root < nr; ++root) {
+            if (fabs(radius[root] - strike[0]) < fabs(next - strike[0])) {
+              next = radius[root];
+            }
+            innermost = fmin(innermost, radius[root]);
+          }
+          TEST_CHECK(fabs(next - strike[0]) < 0.02);
+          strike[0] = next;
+          TEST_CHECK(tok_plate_on_expected_leg(tok, strike, inboard));
+          TEST_CHECK(!tok_plate_on_expected_leg(tok, strike, !inboard));
+          TEST_MSG("strike (%g, %g) inboard=%d", strike[0], strike[1], inboard);
+          behind_wall += inboard && innermost < 0.2;
+          single += nr == 1;
+        }
+      }
+      // Both situations must occur for this test to mean anything.
+      TEST_CHECK(behind_wall > 0);
+      TEST_CHECK(single > 0);
+      TEST_MSG("crossings behind the wall %d, single crossings %d", behind_wall, single);
+    }
+    gkyl_tok_geo_release(tok);
+  }
+}
+
+// A separatrix strike faces the magnetic axis whichever side of the separatrix roundoff puts its flux,
+// so it needs no X-point. A strike beyond the accepted flux residual is in the private flux and still
+// faces the X-point.
+static void
+test_tok_strike_separatrix_ho(void)
+{
+  struct gkyl_efit_inp eq = {
+    .filepath = "gyrokinetic/data/eqdsk/nstxu_shot203877_ms655.geqdsk",
+    .reflect = true,
+    .rz_poly_order = 2,
+    .flux_poly_order = 1,
+  };
+  struct gkyl_tok_geo_grid_inp block = {
+    .ftype = GKYL_GEOMETRY_TOKAMAK_PF_LO_R,
+    .half_domain = true,
+    .rleft = 0.3,
+    .rright = 1.6,
+    .rmin = 0.1,
+    .rmax = 1.6,
+  };
+  for (int cubic = 0; cubic <= 1; ++cubic) {
+    block.use_cubics = cubic;
+    struct gkyl_tok_geo *tok = gkyl_tok_geo_new(&eq, &block);
+    tok->rmin = block.rmin;
+    tok->rmax = block.rmax;
+    const double *rx = cubic ? tok->efit->Rxpt_cubic : tok->efit->Rxpt;
+    const double *zx = cubic ? tok->efit->Zxpt_cubic : tok->efit->Zxpt;
+    int *num_xpts = cubic ? &tok->efit->num_xpts_cubic : &tok->efit->num_xpts;
+    int saved = *num_xpts;
+    double to_sol = tok->psisep > tok->efit->simag ? 1 : -1;
+    double accepted = 1e-9 * fmax(1., fabs(tok->psisep));
+    for (int upper = 0; upper <= 1; ++upper) {
+      for (int inboard = 0; inboard <= 1; ++inboard) {
+        TEST_CASE_("cubic=%d upper=%d inboard=%d", cubic, upper, inboard);
+        // The inboard leg meets the crossing behind the wall about 0.27 m beyond the X-point; stop
+        // short of that turning point, where the two legs cannot be told apart.
+        for (double drop = 0.04; drop < (inboard ? 0.24 : 0.48); drop += 0.02) {
+          double depth = fabs(zx[0] - tok->zmaxis) + drop;
+          double strike[] = {0, tok->zmaxis + (upper ? depth : -depth)};
+          double radius[16], slope[16], dr[16], dz[16];
+          int nr = gkyl_tok_geo_R_psiZ(tok, tok->psisep, strike[1], 16, radius, slope, dr, dz);
+          // Each leg is the separatrix crossing nearest the X-point on its side.
+          bool found = false;
+          for (int root = 0; root < nr; ++root) {
+            if ((inboard ? radius[root] < rx[0] : radius[root] > rx[0]) &&
+                (!found || fabs(radius[root] - rx[0]) < fabs(strike[0] - rx[0]))) {
+              strike[0] = radius[root];
+              found = true;
+            }
+          }
+          TEST_ASSERT(found);
+
+          // Move the strike into the private flux by half and by twice the accepted residual.
+          double flux[3];
+          tok_test_flux_gradient(tok, strike, flux);
+          double grad2 = flux[1] * flux[1] + flux[2] * flux[2];
+          for (int beyond = 0; beyond <= 1; ++beyond) {
+            double shift = (beyond ? 2 : 0.5) * accepted;
+            double moved[] = {
+              strike[0] - to_sol * shift * flux[1] / grad2, strike[1] - to_sol * shift * flux[2] / grad2
+            };
+            double offset = to_sol * (tok_eval_psi_rz(tok, moved[0], moved[1]) - tok->psisep);
+            TEST_CHECK(fabs(offset + shift) < 0.1 * accepted);
+            TEST_CHECK(tok_plate_on_expected_leg(tok, moved, inboard));
+            TEST_CHECK(!tok_plate_on_expected_leg(tok, moved, !inboard));
+            *num_xpts = 0;
+            TEST_CHECK(tok_plate_on_expected_leg(tok, moved, inboard) == !beyond);
+            TEST_CHECK(!tok_plate_on_expected_leg(tok, moved, !inboard));
+            *num_xpts = saved;
+            TEST_MSG("strike (%g, %g) flux offset %g", moved[0], moved[1], offset);
+          }
+        }
+      }
+    }
+    gkyl_tok_geo_release(tok);
+  }
+}
+
+// Wide SOL rows can strike tall plates beside or above the X-point, where the leg no longer leads
+// toward it.
+static void
+test_tok_strike_beside_xpt_ho(void)
+{
+  struct gkyl_efit_inp eq = {
+    .filepath = "gyrokinetic/data/eqdsk/asdex.geqdsk",
+    .rz_poly_order = 2,
+    .flux_poly_order = 1,
+  };
+  struct gkyl_tok_geo_grid_inp block = {
+    .ftype = GKYL_GEOMETRY_TOKAMAK_LSN_SOL_LO,
+    .rleft = 0.8,
+    .rright = 2.5,
+    .rmin = 0.8,
+    .rmax = 2.5,
+  };
+  for (int cubic = 0; cubic <= 1; ++cubic) {
+    TEST_CASE_("cubic=%d", cubic);
+    block.use_cubics = cubic;
+    struct gkyl_tok_geo *tok = gkyl_tok_geo_new(&eq, &block);
+    tok->rmin = block.rmin;
+    tok->rmax = block.rmax;
+    double zx = cubic ? tok->efit->Zxpt_cubic[0] : tok->efit->Zxpt[0];
+    double psi = tok->psisep + 0.08 * (tok->psisep - tok->efit->simag);
+    for (double dz = -0.1; dz < 0.16; dz += 0.01) {
+      double radius[16], slope[16], dr[16], dz_root[16];
+      int nr = gkyl_tok_geo_R_psiZ(tok, psi, zx + dz, 16, radius, slope, dr, dz_root);
+      TEST_ASSERT(nr >= 2);
+      for (int inboard = 0; inboard <= 1; ++inboard) {
+        // The plates meet this row near R = 1.2 and 1.7 m.
+        double strike[] = {radius[0], zx + dz}, near = inboard ? 1.2 : 1.7;
+        for (int root = 1; root < nr; ++root) {
+          if (fabs(radius[root] - near) < fabs(strike[0] - near)) {
+            strike[0] = radius[root];
+          }
+        }
+        TEST_CHECK(fabs(strike[0] - near) < 0.1);
+        TEST_CHECK(tok_plate_on_expected_leg(tok, strike, inboard));
+        TEST_CHECK(!tok_plate_on_expected_leg(tok, strike, !inboard));
+        TEST_MSG("strike (%g, %g) inboard=%d", strike[0], strike[1], inboard);
+      }
+    }
+    gkyl_tok_geo_release(tok);
+  }
 }
 
 // Fixed plates outside the active EFIT grid must fail sizing without indexing an invalid cell.
@@ -5773,6 +5961,9 @@ TEST_LIST = {
   {"test_tok_pf_callback_window_ho", test_tok_pf_callback_window_ho},
   {"test_tok_lsn_callback_window_ho", test_tok_lsn_callback_window_ho},
   {"test_tok_sol_callback_dg_jump_ho", test_tok_sol_callback_dg_jump_ho},
+  {"test_tok_strike_leg_ho", test_tok_strike_leg_ho},
+  {"test_tok_strike_separatrix_ho", test_tok_strike_separatrix_ho},
+  {"test_tok_strike_beside_xpt_ho", test_tok_strike_beside_xpt_ho},
   {"test_tok_fixed_plate_bounds_ho", test_tok_fixed_plate_bounds_ho},
   {"test_tok_core_pf_window_ho", test_tok_core_pf_window_ho},
   {"test_tok_block_relative_theta_ho", test_tok_block_relative_theta_ho},

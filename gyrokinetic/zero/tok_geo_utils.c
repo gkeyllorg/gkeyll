@@ -260,12 +260,10 @@ tok_try_set_pf_plates(
   // The lower callback supplies the outboard strike below the axis and the inboard strike above it.
   double first[2], last[2];
   pctx->psi_curr = psi;
-  double first_ref = upper ? inp->rleft : inp->rright;
-  double last_ref = upper ? inp->rright : inp->rleft;
   if (!tok_try_plate_point(pctx, false, false, last) ||
       !tok_try_plate_point(pctx, true, false, first) ||
-      !tok_plate_on_expected_leg(pctx->geo, psi, first, first_ref, last_ref) ||
-      !tok_plate_on_expected_leg(pctx->geo, psi, last, last_ref, first_ref)) {
+      !tok_plate_on_expected_leg(pctx->geo, first, upper) ||
+      !tok_plate_on_expected_leg(pctx->geo, last, !upper)) {
     return false;
   }
   ctx->rplate = first[0];

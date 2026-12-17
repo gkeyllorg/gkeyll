@@ -1557,16 +1557,16 @@ bool tok_try_plate_point(
 /**
  * Check that a callback strike is inside the radial window and on its expected divertor leg.
  *
- * @param geo Equilibrium and allowed radial bounds.
- * @param psi Flux at the strike.
+ * The leg follows from the side of the strike the SOL lies on, seen facing the X-point from a
+ * private-flux row and the magnetic axis from an SOL row or the separatrix. This assumes that the leg
+ * leaves the strike less than 90 degrees from that direction.
+ *
+ * @param geo Equilibrium, its X-points, magnetic axis and allowed radial bounds.
  * @param rz Actual callback strike position (R,Z) [m].
- * @param ref Reference radius selecting the expected divertor leg [m].
- * @param opposite_ref Reference radius selecting the opposite divertor leg [m].
- * @return True if the strike is admissible, allowing nearby DG roots on the same leg.
+ * @param inboard True if the inboard divertor leg is expected, false for the outboard leg.
+ * @return True if the strike is admissible.
  */
-bool tok_plate_on_expected_leg(
-  const struct gkyl_tok_geo *geo, double psi, const double rz[2], double ref, double opposite_ref
-);
+bool tok_plate_on_expected_leg(const struct gkyl_tok_geo *geo, const double rz[2], bool inboard);
 
 /**
  * Find both private-flux or lower-single-null SOL strike heights and prescribed radii.
