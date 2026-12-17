@@ -236,6 +236,7 @@ main(int argc, char **argv)
     gkyl_wv_gr_ultra_rel_euler_inew(&(struct gkyl_wv_gr_ultra_rel_euler_inp){
       .gas_gamma = ctx.gas_gamma,
       .rp_type = WV_GR_ULTRA_REL_EULER_RP_HLLC,
+      .use_gpu = app_args.use_gpu,
     });
 
   struct gkyl_vlasov_fluid_species fluid = {

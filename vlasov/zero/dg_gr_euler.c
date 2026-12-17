@@ -43,6 +43,7 @@ dg_gr_euler_setup(struct dg_gr_euler *gr_euler, const struct gkyl_dg_gr_euler_in
   assert(rec->stride == 1 && rec->map_stride == 1);
   int cdim = inp->cbasis->ndim;
   gr_euler->cdim = cdim;
+  gr_euler->sys = inp->wv_eqn->type == GKYL_EQN_GR_ULTRA_REL_EULER ? 1 : 0;
 
   gr_euler->eqn.num_equations = inp->wv_eqn->num_equations;
   gr_euler->conf_range = *inp->conf_range;
@@ -98,54 +99,17 @@ dg_gr_euler_setup(struct dg_gr_euler *gr_euler, const struct gkyl_dg_gr_euler_in
 struct gkyl_dg_eqn *
 gkyl_dg_gr_euler_inew(const struct gkyl_dg_gr_euler_inp *inp)
 {
-  // The equation object has no device implementation.
-  assert(!inp->use_gpu);
+#ifdef GKYL_HAVE_CUDA
+  if (inp->use_gpu) {
+    return gkyl_dg_gr_euler_cu_dev_inew(inp);
+  }
+#endif
   struct dg_gr_euler *gr_euler = gkyl_malloc(sizeof(struct dg_gr_euler));
   dg_gr_euler_setup(gr_euler, inp);
-  int cdim = inp->cbasis->ndim;
-  int sys = inp->wv_eqn->type == GKYL_EQN_GR_ULTRA_REL_EULER ? 1 : 0;
-
-  gr_euler->vol = dg_gr_euler_vol_kernels[sys].kernels[cdim - 1];
-  for (int d = 0; d < cdim; ++d) {
-    gr_euler->surf[d] = dg_gr_euler_surf_kernels[sys][d].kernels[cdim - 1];
+  dg_gr_euler_set_kernels(gr_euler);
+  for (int d = 0; d < gr_euler->cdim; ++d) {
     assert(gr_euler->surf[d]);
   }
-  for (int d = 0; d < 3; ++d) {
-    gr_euler->flux_surf[d] = 0;
-    gr_euler->ultra_rel_flux_surf[d] = 0;
-    gr_euler->edge_flux_surf[d] = 0;
-    gr_euler->ultra_rel_edge_flux_surf[d] = 0;
-  }
-  for (int d = 0; d < cdim; ++d) {
-    if (sys == 1) {
-      gr_euler->ultra_rel_flux_surf[d] =
-        dg_gr_ultra_rel_euler_flux_surf_kernels[d].kernels[cdim - 1];
-      gr_euler->ultra_rel_edge_flux_surf[d] =
-        dg_gr_ultra_rel_euler_edge_flux_surf_kernels[d].kernels[cdim - 1];
-    } else {
-      gr_euler->flux_surf[d] = dg_gr_euler_flux_surf_kernels[d].kernels[cdim - 1];
-      gr_euler->edge_flux_surf[d] = dg_gr_euler_edge_flux_surf_kernels[d].kernels[cdim - 1];
-    }
-  }
-  gr_euler->eqn.face_flux_term = sys == 1 ? dg_gr_ultra_rel_euler_face_flux : dg_gr_euler_face_flux;
-  for (int e = 0; e < 2 * GKYL_MAX_CDIM; ++e) {
-    gr_euler->eqn.boundary_face_flux_term[e] = 0;
-  }
-  for (int e = 0; e < 2 * cdim; ++e) {
-    enum gkyl_dg_fluid_flux_bc bc = gr_euler->bc[e];
-    if (bc == GKYL_DG_FLUID_FLUX_BC_AXIS) {
-      gr_euler->eqn.boundary_face_flux_term[e] = dg_gr_euler_axis_face_flux;
-    } else if (bc == GKYL_DG_FLUID_FLUX_BC_COPY) {
-      gr_euler->eqn.boundary_face_flux_term[e] = sys == 1 ? dg_gr_ultra_rel_euler_copy_face_flux :
-                                                            dg_gr_euler_copy_face_flux;
-    } else if (bc == GKYL_DG_FLUID_FLUX_BC_REFLECT) {
-      gr_euler->eqn.boundary_face_flux_term[e] = sys == 1 ? dg_gr_ultra_rel_euler_wall_face_flux :
-                                                            dg_gr_euler_wall_face_flux;
-    }
-  }
-
-  gr_euler->eqn.vol_term = dg_gr_euler_vol;
-  gr_euler->eqn.surf_term = dg_gr_euler_surf;
 
   gr_euler->eqn.flags = 0;
   GKYL_CLEAR_CU_ALLOC(gr_euler->eqn.flags);
@@ -153,3 +117,14 @@ gkyl_dg_gr_euler_inew(const struct gkyl_dg_gr_euler_inp *inp)
 
   return &gr_euler->eqn;
 }
+
+#ifndef GKYL_HAVE_CUDA
+
+struct gkyl_dg_eqn *
+gkyl_dg_gr_euler_cu_dev_inew(const struct gkyl_dg_gr_euler_inp *inp)
+{
+  assert(false);
+  return 0;
+}
+
+#endif

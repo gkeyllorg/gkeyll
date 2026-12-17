@@ -1270,7 +1270,10 @@ test_curved_limiter_q(int cdim, bool is_ultra_rel)
       double *ql = gkyl_array_fetch(q, gkyl_range_idx(&et.local, idx_nb));
       idx_nb[d] = iter.idx[d] + 1;
       double *qr = gkyl_array_fetch(q, gkyl_range_idx(&et.local, idx_nb));
-      et.limiter->limit(et.limiter, d, gkyl_array_cfetch(et.limiter->frame, loc), ql, q_dir, qr);
+      et.limiter->limit[d](
+        et.limiter->limiter_fac, et.limiter, gkyl_array_cfetch(et.limiter->frame, loc), ql, q_dir,
+        qr
+      );
       for (int k = 0; k < ncomp; ++k) {
         qc_lim[k] += q_dir[k] - qc[k];
       }

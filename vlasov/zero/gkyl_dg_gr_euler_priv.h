@@ -100,6 +100,7 @@ struct dg_gr_euler {
   int ext_side[2 * GKYL_MAX_CDIM];
   int is_wall[2 * GKYL_MAX_CDIM];
   int cdim; // Configuration-space dimensions.
+  int sys; // System: 0 the gas with a rest-mass density, 1 the ultra-relativistic gas.
   struct gkyl_range conf_range; // Configuration-space range.
   // Node primitive variables [v^x, v^y, v^z, J p, cs^2, 1/W^2].
   const struct gkyl_array *prim;
@@ -384,4 +385,50 @@ dg_gr_ultra_rel_euler_copy_face_flux(
     &gr_euler->ultra_rel_par, dx, frame, dg_gr_euler_face_map(gr_euler, dir, loc_face), frame_ext,
     dg_gr_euler_face_map(gr_euler, dir, loc_ext), edge, ext_side, gr_euler->is_wall[e], q_skin, flux
   );
+}
+
+// Set the kernels and the terms of the equation object for its system, cdim and flux boundary
+// conditions.
+GKYL_CU_D static void
+dg_gr_euler_set_kernels(struct dg_gr_euler *gr_euler)
+{
+  int cdim = gr_euler->cdim, sys = gr_euler->sys;
+  gr_euler->vol = dg_gr_euler_vol_kernels[sys].kernels[cdim - 1];
+  for (int d = 0; d < 3; ++d) {
+    gr_euler->surf[d] = 0;
+    gr_euler->flux_surf[d] = 0;
+    gr_euler->ultra_rel_flux_surf[d] = 0;
+    gr_euler->edge_flux_surf[d] = 0;
+    gr_euler->ultra_rel_edge_flux_surf[d] = 0;
+  }
+  for (int d = 0; d < cdim; ++d) {
+    gr_euler->surf[d] = dg_gr_euler_surf_kernels[sys][d].kernels[cdim - 1];
+    if (sys == 1) {
+      gr_euler->ultra_rel_flux_surf[d] =
+        dg_gr_ultra_rel_euler_flux_surf_kernels[d].kernels[cdim - 1];
+      gr_euler->ultra_rel_edge_flux_surf[d] =
+        dg_gr_ultra_rel_euler_edge_flux_surf_kernels[d].kernels[cdim - 1];
+    } else {
+      gr_euler->flux_surf[d] = dg_gr_euler_flux_surf_kernels[d].kernels[cdim - 1];
+      gr_euler->edge_flux_surf[d] = dg_gr_euler_edge_flux_surf_kernels[d].kernels[cdim - 1];
+    }
+  }
+  gr_euler->eqn.face_flux_term = sys == 1 ? dg_gr_ultra_rel_euler_face_flux : dg_gr_euler_face_flux;
+  for (int e = 0; e < 2 * GKYL_MAX_CDIM; ++e) {
+    gr_euler->eqn.boundary_face_flux_term[e] = 0;
+  }
+  for (int e = 0; e < 2 * cdim; ++e) {
+    enum gkyl_dg_fluid_flux_bc bc = gr_euler->bc[e];
+    if (bc == GKYL_DG_FLUID_FLUX_BC_AXIS) {
+      gr_euler->eqn.boundary_face_flux_term[e] = dg_gr_euler_axis_face_flux;
+    } else if (bc == GKYL_DG_FLUID_FLUX_BC_COPY) {
+      gr_euler->eqn.boundary_face_flux_term[e] = sys == 1 ? dg_gr_ultra_rel_euler_copy_face_flux :
+                                                            dg_gr_euler_copy_face_flux;
+    } else if (bc == GKYL_DG_FLUID_FLUX_BC_REFLECT) {
+      gr_euler->eqn.boundary_face_flux_term[e] = sys == 1 ? dg_gr_ultra_rel_euler_wall_face_flux :
+                                                            dg_gr_euler_wall_face_flux;
+    }
+  }
+  gr_euler->eqn.vol_term = dg_gr_euler_vol;
+  gr_euler->eqn.surf_term = dg_gr_euler_surf;
 }

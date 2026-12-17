@@ -37,6 +37,7 @@ GKYL_CU_D static const gr_fluid_vars_nodal_t gr_fluid_vars_to_modal_kernels[3] =
 };
 
 struct gkyl_dg_calc_gr_fluid_vars {
+  int sys; // System: 0 the gas with a rest-mass density, 1 the ultra-relativistic gas.
   struct sr_euler_eos eos; // Equation of state (gas with a rest-mass density).
   double gas_gamma; // Adiabatic index (ultra-relativistic gas).
   int cdim; // Configuration-space dimensions.
@@ -95,6 +96,18 @@ gr_fluid_vars_node_prim_out_ultra_rel(
 )
 {
   gr_ultra_rel_euler_node_prim_out(up->gas_gamma, node, q, v);
+}
+
+// Set the kernels and the functions of the system of the updater.
+GKYL_CU_D static void
+gr_fluid_vars_set_kernels(struct gkyl_dg_calc_gr_fluid_vars *up)
+{
+  int cdim = up->cdim;
+  up->to_nodal = gr_fluid_vars_to_nodal_kernels[cdim - 1];
+  up->to_modal = gr_fluid_vars_to_modal_kernels[cdim - 1];
+  up->node_prim = up->sys == 1 ? gr_fluid_vars_node_prim_ultra_rel : gr_fluid_vars_node_prim_euler;
+  up->node_prim_out = up->sys == 1 ? gr_fluid_vars_node_prim_out_ultra_rel :
+                                     gr_fluid_vars_node_prim_out_euler;
 }
 
 // Node values of the state of a cell: num_equations blocks of num_nodes.
@@ -185,3 +198,14 @@ gr_fluid_vars_integrated_cell(
   }
   integ[ne] = energy_inf;
 }
+
+/**
+ * Fill the updater (host object, with the host handles of the arrays of the records, acquired)
+ * from the input; the kernels are set by gr_fluid_vars_set_kernels where the object lives.
+ *
+ * @param up Updater to fill.
+ * @param inp Input parameters.
+ */
+void gr_fluid_vars_set(
+  struct gkyl_dg_calc_gr_fluid_vars *up, const struct gkyl_dg_calc_gr_fluid_vars_inp *inp
+);
