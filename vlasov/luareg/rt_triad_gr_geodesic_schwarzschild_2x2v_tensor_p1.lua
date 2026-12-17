@@ -40,9 +40,9 @@ h_rp = -spin_bh * (1.0 + (2.0 * mass_bh / r0)) -- Kerr-Schild spatial metric h_r
 h_pp = (r0 * r0) + (spin_bh * spin_bh * (1.0 + (2.0 * mass_bh / r0)))
 -- Covariant Kerr-Schild p_r of the orbit (nonzero since g_tr != 0).
 p_r_cov = ((2.0 * mass_bh / r0) * p_t_up) + (h_rp * p_phi_up)
-pr0 = p_r_cov / math.sqrt(h_rr) -- Tetrad momentum p_r of the orbit.
--- Tetrad momentum p_phi of the orbit.
-pphi0 = (L_c - ((h_rp / math.sqrt(h_rr)) * pr0)) / math.sqrt(h_pp - (h_rp * h_rp / h_rr))
+-- Tetrad momentum p_r of the orbit.
+pr0 = (p_r_cov - ((h_rp / h_pp) * L_c)) / math.sqrt(h_rr - (h_rp * h_rp / h_pp))
+pphi0 = L_c / math.sqrt(h_pp) -- Tetrad momentum p_phi of the orbit.
 -- Orbital angular frequency dphi/dt of the circular orbit.
 omega_orb = math.sqrt(mass_bh) / ((r0 * math.sqrt(r0)) + (spin_bh * math.sqrt(mass_bh)))
 

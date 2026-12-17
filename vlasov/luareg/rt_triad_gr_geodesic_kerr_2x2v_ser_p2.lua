@@ -3,13 +3,13 @@
 -- the equatorial plane) through the GR triad Vlasov solver (2x2v, collisionless). The blob starts
 -- at r0 = 8 M with the tetrad momenta of the prograde circular orbit (Boyer-Lindquist E and L
 -- converted to the Kerr-Schild covariant momenta, which have a radial component because g_tr is
--- nonzero), so its density centroid must stay at r0 and advance in phi at the orbital frequency
--- Omega = sqrt(M) / (r0^(3/2) + a sqrt(M)) over t = 25 M; the Kerr and Schwarzschild frequencies
--- differ by 3.5 percent. Figures of merit (serendipity p2, 12 x 24 x 6 x 6 cells, 142 steps): at t
--- = 25 M the number-weighted density centroid (int x M0 dr dphi / int M0 dr dphi, cells 0.333 in r
--- and 0.262 in phi) is at (r, phi) = (8.0018, 4.2105) against the exact (8, 4.2087) after Omega t =
--- 1.067 rad, i.e. within 0.006 cells in r and 0.007 cells in phi; mass changes by -3.5e-4 through
--- the absorbing walls.
+-- nonzero) at the centre of the momentum grid, so its density centroid must stay at r0 and advance
+-- in phi at the orbital frequency Omega = sqrt(M) / (r0^(3/2) + a sqrt(M)) over t = 25 M; the Kerr
+-- and Schwarzschild frequencies differ by 3.5 percent. Figures of merit (serendipity p2, 12 x 24 x
+-- 6 x 6 cells, 181 steps): at t = 25 M the number-weighted density centroid (int x M0 dr dphi / int
+-- M0 dr dphi, cells 0.333 in r and 0.262 in phi) is at (r, phi) = (7.9985, 4.2109) against the
+-- exact (8, 4.2087) after Omega t = 1.067 rad, i.e. within 0.005 cells in r and 0.009 cells in phi;
+-- the integrated M0 changes by +3.7e-4 through the absorbing walls.
 local Vlasov = G0.Vlasov
 
 mass = 1.0 -- Neutral mass.
@@ -40,9 +40,9 @@ h_rp = -spin_bh * (1.0 + (2.0 * mass_bh / r0)) -- Kerr-Schild spatial metric h_r
 h_pp = (r0 * r0) + (spin_bh * spin_bh * (1.0 + (2.0 * mass_bh / r0)))
 -- Covariant Kerr-Schild p_r of the orbit (nonzero since g_tr != 0).
 p_r_cov = ((2.0 * mass_bh / r0) * p_t_up) + (h_rp * p_phi_up)
-pr0 = p_r_cov / math.sqrt(h_rr) -- Tetrad momentum p_r of the orbit.
--- Tetrad momentum p_phi of the orbit.
-pphi0 = (L_c - ((h_rp / math.sqrt(h_rr)) * pr0)) / math.sqrt(h_pp - (h_rp * h_rp / h_rr))
+-- Tetrad momentum p_r of the orbit.
+pr0 = (p_r_cov - ((h_rp / h_pp) * L_c)) / math.sqrt(h_rr - (h_rp * h_rp / h_pp))
+pphi0 = L_c / math.sqrt(h_pp) -- Tetrad momentum p_phi of the orbit.
 -- Orbital angular frequency dphi/dt of the circular orbit.
 omega_orb = math.sqrt(mass_bh) / ((r0 * math.sqrt(r0)) + (spin_bh * math.sqrt(mass_bh)))
 
@@ -52,10 +52,10 @@ Nvr = 6 -- Cell count (velocity space: radial momentum).
 Nvphi = 6 -- Cell count (velocity space: azimuthal momentum).
 r_min = 6.0 -- Inner radius of the domain.
 r_max = 10.0 -- Outer radius of the domain.
-pr_lo = 0.1 -- Lower boundary of the radial momentum domain.
-pr_hi = 0.5 -- Upper boundary of the radial momentum domain.
-pphi_lo = 0.3 -- Lower boundary of the azimuthal momentum domain.
-pphi_hi = 0.6 -- Upper boundary of the azimuthal momentum domain.
+pr_lo = pr0 - 0.2 -- Lower boundary of the radial momentum domain.
+pr_hi = pr0 + 0.2 -- Upper boundary of the radial momentum domain.
+pphi_lo = pphi0 - 0.15 -- Lower boundary of the azimuthal momentum domain.
+pphi_hi = pphi0 + 0.15 -- Upper boundary of the azimuthal momentum domain.
 sigma_r = (r_max - r_min) / (2.0 * Nr) -- Blob width in r (half a cell).
 sigma_phi = 2.0 * math.pi / (2.0 * Nphi) -- Blob width in phi (half a cell).
 sigma_pr = (pr_hi - pr_lo) / (4.0 * Nvr) -- Blob width in p_r (a quarter cell).

@@ -123,9 +123,11 @@ gkyl_gr_metric_point_extrinsic_curvature(const struct gkyl_gr_metric_point *mp, 
 }
 
 /**
- * Triad of the spatial metric and its gradient: the lower Cholesky factor, gamma_ij =
- * sum_a triad[i][a] triad[j][a] with triad[i][a] = 0 for a > i. Its gradient is
- * dL = L Phi(L^-1 dgamma L^-T), Phi the strictly lower triangle plus half the diagonal.
+ * Triad of the spatial metric and its gradient: the upper Cholesky factor, gamma_ij =
+ * sum_a triad[i][a] triad[j][a] with triad[i][a] = 0 for a < i: the coordinate basis
+ * orthonormalized from the last direction to the first, whose legs are those of
+ * gkyl_gr_metric_point_face_frame for the coordinate directions. Its gradient is
+ * dU = U Phi(U^-1 dgamma U^-T), Phi the strictly upper triangle plus half the diagonal.
  *
  * @param mp Metric at the point.
  * @param triad On output, triad[i][a].
@@ -137,45 +139,45 @@ gkyl_gr_metric_point_triad(
 )
 {
   const double(*g)[3] = mp->metric;
-  double l00 = sqrt(g[0][0]);
-  double l10 = g[1][0] / l00, l20 = g[2][0] / l00;
-  double l11 = sqrt(g[1][1] - l10 * l10);
-  double l21 = (g[2][1] - l20 * l10) / l11;
-  double l22 = sqrt(g[2][2] - l20 * l20 - l21 * l21);
-  triad[0][0] = l00;
-  triad[0][1] = 0.0;
-  triad[0][2] = 0.0;
-  triad[1][0] = l10;
-  triad[1][1] = l11;
-  triad[1][2] = 0.0;
-  triad[2][0] = l20;
-  triad[2][1] = l21;
-  triad[2][2] = l22;
+  double u22 = sqrt(g[2][2]);
+  double u12 = g[1][2] / u22, u02 = g[0][2] / u22;
+  double u11 = sqrt(g[1][1] - u12 * u12);
+  double u01 = (g[0][1] - u02 * u12) / u11;
+  double u00 = sqrt(g[0][0] - u02 * u02 - u01 * u01);
+  triad[0][0] = u00;
+  triad[0][1] = u01;
+  triad[0][2] = u02;
+  triad[1][0] = 0.0;
+  triad[1][1] = u11;
+  triad[1][2] = u12;
+  triad[2][0] = 0.0;
+  triad[2][1] = 0.0;
+  triad[2][2] = u22;
 
   for (int k = 0; k < 3; ++k) {
     const double(*dg)[3] = mp->dmetric[k];
-    // B = L^-1 dgamma (forward substitution on each column), then A = B L^-T (on each row).
+    // B = U^-1 dgamma (back substitution on each column), then A = B U^-T (on each row).
     double b[3][3], a[3][3];
     for (int j = 0; j < 3; ++j) {
-      b[0][j] = dg[0][j] / l00;
-      b[1][j] = (dg[1][j] - l10 * b[0][j]) / l11;
-      b[2][j] = (dg[2][j] - l20 * b[0][j] - l21 * b[1][j]) / l22;
+      b[2][j] = dg[2][j] / u22;
+      b[1][j] = (dg[1][j] - u12 * b[2][j]) / u11;
+      b[0][j] = (dg[0][j] - u01 * b[1][j] - u02 * b[2][j]) / u00;
     }
     for (int i = 0; i < 3; ++i) {
-      a[i][0] = b[i][0] / l00;
-      a[i][1] = (b[i][1] - l10 * a[i][0]) / l11;
-      a[i][2] = (b[i][2] - l20 * a[i][0] - l21 * a[i][1]) / l22;
+      a[i][2] = b[i][2] / u22;
+      a[i][1] = (b[i][1] - u12 * a[i][2]) / u11;
+      a[i][0] = (b[i][0] - u01 * a[i][1] - u02 * a[i][2]) / u00;
     }
     double p00 = 0.5 * a[0][0], p11 = 0.5 * a[1][1], p22 = 0.5 * a[2][2];
-    dtriad[k][0][0] = l00 * p00;
-    dtriad[k][0][1] = 0.0;
-    dtriad[k][0][2] = 0.0;
-    dtriad[k][1][0] = l10 * p00 + l11 * a[1][0];
-    dtriad[k][1][1] = l11 * p11;
-    dtriad[k][1][2] = 0.0;
-    dtriad[k][2][0] = l20 * p00 + l21 * a[1][0] + l22 * a[2][0];
-    dtriad[k][2][1] = l21 * p11 + l22 * a[2][1];
-    dtriad[k][2][2] = l22 * p22;
+    dtriad[k][0][0] = u00 * p00;
+    dtriad[k][0][1] = u00 * a[0][1] + u01 * p11;
+    dtriad[k][0][2] = u00 * a[0][2] + u01 * a[1][2] + u02 * p22;
+    dtriad[k][1][0] = 0.0;
+    dtriad[k][1][1] = u11 * p11;
+    dtriad[k][1][2] = u11 * a[1][2] + u12 * p22;
+    dtriad[k][2][0] = 0.0;
+    dtriad[k][2][1] = 0.0;
+    dtriad[k][2][2] = u22 * p22;
   }
 }
 
@@ -215,8 +217,11 @@ gkyl_gr_metric_point_recip_triple(
 /**
  * Frame of a face from the metric at a point of the face and the triple of the face in flat
  * space (the triple of gkyl_wave_cell_geom): the normal becomes gamma^ij n_j normalized in the
- * metric, and the two tangents are orthonormalized against it in the metric (Gram-Schmidt, tau1
- * first). With the identity metric the triple is returned unchanged.
+ * metric, and the two tangents are orthonormalized against it in the metric (Gram-Schmidt, tau2
+ * first, so tau2 keeps the direction of the second flat tangent). For the coordinate directions
+ * (ex, ey, ez) the legs are the gradient of the first coordinate, the second direction made
+ * orthogonal to the third, and the third direction. With the identity metric the triple is
+ * returned unchanged.
  *
  * @param mp Metric at the point.
  * @param norm_flat Unit normal of the face in flat space (used as the covector of the face).
@@ -245,30 +250,14 @@ gkyl_gr_metric_point_face_frame(
   }
 
   // Legs with the index lowered as they are built, for the projections.
-  double lnorm[3], ltau1[3];
+  double lnorm[3], ltau2[3];
   for (int i = 0; i < 3; ++i) {
     lnorm[i] = g[i][0] * frame->norm[0] + g[i][1] * frame->norm[1] + g[i][2] * frame->norm[2];
   }
-  double t1n = lnorm[0] * tau1_flat[0] + lnorm[1] * tau1_flat[1] + lnorm[2] * tau1_flat[2];
+  double t2n = lnorm[0] * tau2_flat[0] + lnorm[1] * tau2_flat[1] + lnorm[2] * tau2_flat[2];
   double nrm = 0.0;
   for (int i = 0; i < 3; ++i) {
-    frame->tau1[i] = tau1_flat[i] - t1n * frame->norm[i];
-  }
-  for (int i = 0; i < 3; ++i) {
-    ltau1[i] = g[i][0] * frame->tau1[0] + g[i][1] * frame->tau1[1] + g[i][2] * frame->tau1[2];
-    nrm += ltau1[i] * frame->tau1[i];
-  }
-  nrm = sqrt(nrm);
-  for (int i = 0; i < 3; ++i) {
-    frame->tau1[i] /= nrm;
-    ltau1[i] /= nrm;
-  }
-  double t2n = lnorm[0] * tau2_flat[0] + lnorm[1] * tau2_flat[1] + lnorm[2] * tau2_flat[2];
-  double t2t = ltau1[0] * tau2_flat[0] + ltau1[1] * tau2_flat[1] + ltau1[2] * tau2_flat[2];
-  double ltau2[3];
-  nrm = 0.0;
-  for (int i = 0; i < 3; ++i) {
-    frame->tau2[i] = tau2_flat[i] - t2n * frame->norm[i] - t2t * frame->tau1[i];
+    frame->tau2[i] = tau2_flat[i] - t2n * frame->norm[i];
   }
   for (int i = 0; i < 3; ++i) {
     ltau2[i] = g[i][0] * frame->tau2[0] + g[i][1] * frame->tau2[1] + g[i][2] * frame->tau2[2];
@@ -278,6 +267,22 @@ gkyl_gr_metric_point_face_frame(
   for (int i = 0; i < 3; ++i) {
     frame->tau2[i] /= nrm;
     ltau2[i] /= nrm;
+  }
+  double t1n = lnorm[0] * tau1_flat[0] + lnorm[1] * tau1_flat[1] + lnorm[2] * tau1_flat[2];
+  double t1t = ltau2[0] * tau1_flat[0] + ltau2[1] * tau1_flat[1] + ltau2[2] * tau1_flat[2];
+  double ltau1[3];
+  nrm = 0.0;
+  for (int i = 0; i < 3; ++i) {
+    frame->tau1[i] = tau1_flat[i] - t1n * frame->norm[i] - t1t * frame->tau2[i];
+  }
+  for (int i = 0; i < 3; ++i) {
+    ltau1[i] = g[i][0] * frame->tau1[0] + g[i][1] * frame->tau1[1] + g[i][2] * frame->tau1[2];
+    nrm += ltau1[i] * frame->tau1[i];
+  }
+  nrm = sqrt(nrm);
+  for (int i = 0; i < 3; ++i) {
+    frame->tau1[i] /= nrm;
+    ltau1[i] /= nrm;
   }
 
   frame->lapse = mp->lapse;

@@ -6,6 +6,7 @@
 #include <gkyl_basis.h>
 #include <gkyl_eval_on_nodes.h>
 #include <gkyl_gr_blackhole.h>
+#include <gkyl_gr_metric_point.h>
 #include <gkyl_range.h>
 #include <gkyl_rect_decomp.h>
 #include <gkyl_rect_grid.h>
@@ -164,7 +165,7 @@ test_pointwise(void)
       evalf_t hand_vierbein = choose_vierbein_kern(gc->preset, vdim);
       evalf_t hand_gradient = choose_vierbein_gradient_kern(gc->preset, vdim);
       evalf_t hand_hamil = gc->has_hamil ? choose_hamil_kern(gc->preset, cdim, vdim) : 0;
-      double worst_vierbein = 0.0, worst_gradient = 0.0, worst_hamil = 0.0;
+      double worst_vierbein = 0.0, worst_gradient = 0.0, worst_hamil = 0.0, worst_frame = 0.0;
       for (int n = 0; n < 500; ++n) {
         double frac[6] = {fmod(n * 0.6180339887, 1.0), fmod(n * 0.7548776662, 1.0),
                           fmod(n * 0.5698402910, 1.0), fmod(n * 0.8191725134, 1.0),
@@ -197,11 +198,30 @@ test_pointwise(void)
           vierbein_scale = fmax(vierbein_scale, fabs(vierbein_ref[k]));
         }
         worst_gradient = fmax(worst_gradient, grad_diff * len / vierbein_scale);
-        // The triad is lower triangular and, along the directions the grid does not carry, its
+        // The triad is upper triangular and, along the directions the grid does not carry, its
         // gradient is zero.
         for (int i = 0; i < vdim; ++i) {
-          for (int a = i + 1; a < vdim; ++a) {
+          for (int a = 0; a < i; ++a) {
             TEST_CHECK(vierbein[i * vdim + a] == 0.0);
+          }
+        }
+        // With three velocity directions the legs are those of the frame of the coordinate
+        // directions of the fluid solvers.
+        if (vdim == 3) {
+          double h_ij[6];
+          gkyl_vlasov_chart_geom_eval_h_ij(0.0, xn, h_ij, &geom_ctx);
+          struct gkyl_gr_metric_point mp = {.lapse = 1.0};
+          for (int i = 0, m = 0; i < 3; ++i) {
+            for (int j = i; j < 3; ++j, ++m) {
+              mp.metric[i][j] = mp.metric[j][i] = h_ij[m];
+            }
+          }
+          const double ex[3] = {1.0, 0.0, 0.0}, ey[3] = {0.0, 1.0, 0.0}, ez[3] = {0.0, 0.0, 1.0};
+          struct gkyl_gr_face_frame frame;
+          gkyl_gr_metric_point_face_frame(&mp, ex, ey, ez, &frame);
+          const double *legs[3] = {frame.norm, frame.tau1, frame.tau2};
+          for (int a = 0; a < 3; ++a) {
+            worst_frame = fmax(worst_frame, tuple_diff(3, legs[a], &vierbein_inv[3 * a]));
           }
         }
         for (int k = vdim * vdim * cdim; k < vdim * vdim * vdim; ++k) {
@@ -224,6 +244,10 @@ test_pointwise(void)
       TEST_MSG("%s, hole %d: gradient of the vierbein %g", gc->name, p, worst_gradient);
       TEST_CHECK(worst_hamil < 5.0e-15);
       TEST_MSG("%s, hole %d: Hamiltonian %g", gc->name, p, worst_hamil);
+      TEST_CHECK(worst_frame < 5.0e-15);
+      TEST_MSG(
+        "%s, hole %d: legs against the frame of the fluid solvers %g", gc->name, p, worst_frame
+      );
       if (geom_ctx.chart_ctx.spacetime) {
         gkyl_gr_spacetime_release(geom_ctx.chart_ctx.spacetime);
       }

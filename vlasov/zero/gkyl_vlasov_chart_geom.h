@@ -50,9 +50,12 @@ void gkyl_vlasov_chart_geom_map_eval(
 
 /**
  * Covariant vierbein e_i^a of the triad solvers: the triad made by Gram-Schmidt of the coordinate
- * basis in the order of the directions (the first leg along the first direction), which is the
- * lower triangular Cholesky factor of the spatial metric, h_ij = e_i^a e_j^a. Sets vdim * vdim
- * values, fout[i * vdim + a] = e_i^a (coordinate index i, frame index a).
+ * basis from the last direction to the first (the last leg along the last direction, the first
+ * along the gradient of the first coordinate), which is the upper triangular Cholesky factor of
+ * the spatial metric, h_ij = e_i^a e_j^a with e_i^a = 0 for a < i. With three velocity directions
+ * its legs are those of the frame of gkyl_gr_metric_point_face_frame for the coordinate
+ * directions. Sets vdim * vdim values, fout[i * vdim + a] = e_i^a (coordinate index i, frame
+ * index a).
  *
  * @param t Time.
  * @param xn Coordinates of the point (ndim of them).

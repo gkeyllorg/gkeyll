@@ -353,27 +353,65 @@ eval_flat_hamil_3x3v(double t, const double *GKYL_RESTRICT xn, double *GKYL_REST
   fout[0] = flat_hamil(xn, 3, 3);
 }
 
+// Upper triangular Cholesky factor of the Kerr-Schild spatial metric in the spheroidal chart
+// (r, theta, phi), u[i][a] with u[i][a] = 0 for a < i, and its derivatives in r and theta,
+// du[k][i][a]. With W = rho^2 + 2 M r and Q = rho^4 + a^2 sin^2(theta) W the nonzero entries are
+// u_00 = rho sqrt(W / Q), u_02 = -a sin(theta) W / (rho sqrt(Q)), u_11 = rho and
+// u_22 = sin(theta) sqrt(Q) / rho.
+static void
+ks_upper_triad(double M, double a, double r, double theta, double u[3][3], double du[2][3][3])
+{
+  double s = sin(theta), c = cos(theta);
+  double rho_sq = r * r + a * a * c * c, rho = sqrt(rho_sq);
+  double w = rho_sq + 2.0 * M * r, q = rho_sq * rho_sq + a * a * s * s * w;
+  // Derivatives in r and theta of rho^2, W, sin^2(theta) and log(sin(theta)).
+  const double drho_sq[2] = {2.0 * r, -2.0 * a * a * s * c};
+  const double dw[2] = {2.0 * r + 2.0 * M, -2.0 * a * a * s * c};
+  const double ds_sq[2] = {0.0, 2.0 * s * c};
+  const double dlog_s[2] = {0.0, c / s};
+  for (int i = 0; i < 3; ++i) {
+    for (int b = 0; b < 3; ++b) {
+      u[i][b] = du[0][i][b] = du[1][i][b] = 0.0;
+    }
+  }
+  u[0][0] = rho * sqrt(w / q);
+  u[0][2] = -a * s * w / (rho * sqrt(q));
+  u[1][1] = rho;
+  u[2][2] = s * sqrt(q) / rho;
+  for (int k = 0; k < 2; ++k) {
+    double dq = 2.0 * rho_sq * drho_sq[k] + a * a * (ds_sq[k] * w + s * s * dw[k]);
+    double lr = 0.5 * drho_sq[k] / rho_sq, lw = dw[k] / w, lq = 0.5 * dq / q;
+    du[k][0][0] = u[0][0] * (lr + 0.5 * lw - lq);
+    du[k][0][2] = u[0][2] * (dlog_s[k] + lw - lr - lq);
+    du[k][1][1] = 0.5 * drho_sq[k] / rho;
+    du[k][2][2] = u[2][2] * (dlog_s[k] + lq - lr);
+  }
+}
+
+// Hamiltonian of a unit mass in the Kerr-Schild spacetime with momentum along the legs of
+// ks_upper_triad (mom_sq its square, pr and pphi its components along the legs of u_00 and u_22):
+// alpha sqrt(1 + p^2) - p_a u_ra beta^r, with alpha = rho / sqrt(W) and beta^r = 2 M r / W.
+static double
+ks_upper_hamil(double M, double a, double r, double theta, double mom_sq, double pr, double pphi)
+{
+  double s = sin(theta), c = cos(theta);
+  double rho_sq = r * r + a * a * c * c;
+  double w = rho_sq + 2.0 * M * r, q = rho_sq * rho_sq + a * a * s * s * w;
+  return sqrt(rho_sq / w) *
+         (sqrt(1.0 + mom_sq) - (2.0 * M * r / sqrt(q)) * (pr - a * s * sqrt(w) * pphi / rho_sq));
+}
+
 void
 eval_ks_rphi_hamil_1x2v(
   double t, const double *GKYL_RESTRICT xn, double *GKYL_RESTRICT fout, void *ctx
 )
 {
-  // Grab the geometry
+  // Kerr-Schild in the plane theta = pi/2.
   const struct triad_preset_ctx *geom = ctx;
-  double a = geom->spin_bh;
-  double M = geom->mass_bh;
-
-  double r = xn[0];
-
-  double pr_hat = xn[1];
-  double pphi_hat = xn[2];
-
-  // Build the Hamiltonian for Kerr-Schild in 2D (Assumes theta = pi/2)
-  double rho_sq = r * r;
-  double H = (1.0 / sqrt(1 + 2 * M * r / rho_sq)) *
-             (sqrt(1 + pr_hat * pr_hat + pphi_hat * pphi_hat) - (2 * M * r / rho_sq) * pr_hat);
-
-  fout[0] = H;
+  double pr = xn[1], pphi = xn[2];
+  fout[0] = ks_upper_hamil(
+    geom->mass_bh, geom->spin_bh, xn[0], 0.5 * M_PI, pr * pr + pphi * pphi, pr, pphi
+  );
 }
 
 void
@@ -381,46 +419,22 @@ eval_ks_rphi_hamil_2x2v(
   double t, const double *GKYL_RESTRICT xn, double *GKYL_RESTRICT fout, void *ctx
 )
 {
-  // Grab the geometry
+  // Kerr-Schild in the plane theta = pi/2.
   const struct triad_preset_ctx *geom = ctx;
-  double a = geom->spin_bh;
-  double M = geom->mass_bh;
-
-  double r = xn[0];
-  double phi = xn[1];
-
-  double pr_hat = xn[2];
-  double pphi_hat = xn[3];
-
-  // Build the Hamiltonian for Kerr-Schild in 2D (Assumes theta = pi/2)
-  double rho_sq = r * r;
-  double H = (1.0 / sqrt(1 + 2 * M * r / rho_sq)) *
-             (sqrt(1 + pr_hat * pr_hat + pphi_hat * pphi_hat) - (2 * M * r / rho_sq) * pr_hat);
-
-  fout[0] = H;
+  double pr = xn[2], pphi = xn[3];
+  fout[0] = ks_upper_hamil(
+    geom->mass_bh, geom->spin_bh, xn[0], 0.5 * M_PI, pr * pr + pphi * pphi, pr, pphi
+  );
 }
 
 void
 eval_ks_r_hamil_1x3v(double t, const double *GKYL_RESTRICT xn, double *GKYL_RESTRICT fout, void *ctx)
 {
-  // Grab the geometry
+  // Kerr-Schild at theta = pi/2.
   const struct triad_preset_ctx *geom = ctx;
-  double a = geom->spin_bh;
-  double M = geom->mass_bh;
-
-  double r = xn[0];
-
-  double pr_hat = xn[1];
-  double ptheta_hat = xn[2];
-  double pphi_hat = xn[3];
-
-  // Build the Hamiltonian for Kerr-Schild in 3D
-  double rho_sq = r * r;
-  double H = (1.0 / sqrt(1 + 2 * M * r / rho_sq)) *
-             (sqrt(1 + pr_hat * pr_hat + ptheta_hat * ptheta_hat + pphi_hat * pphi_hat) -
-              (2 * M * r / rho_sq) * pr_hat);
-
-  fout[0] = H;
+  double pr = xn[1], ptheta = xn[2], pphi = xn[3];
+  double mom_sq = pr * pr + ptheta * ptheta + pphi * pphi;
+  fout[0] = ks_upper_hamil(geom->mass_bh, geom->spin_bh, xn[0], 0.5 * M_PI, mom_sq, pr, pphi);
 }
 
 void
@@ -428,25 +442,10 @@ eval_ks_rtheta_hamil_2x3v(
   double t, const double *GKYL_RESTRICT xn, double *GKYL_RESTRICT fout, void *ctx
 )
 {
-  // Grab the geometry
   const struct triad_preset_ctx *geom = ctx;
-  double a = geom->spin_bh;
-  double M = geom->mass_bh;
-
-  double r = xn[0];
-  double theta = xn[1];
-
-  double pr_hat = xn[2];
-  double ptheta_hat = xn[3];
-  double pphi_hat = xn[4];
-
-  // Build the Hamiltonian for Kerr-Schild in 3D
-  double rho_sq = r * r + a * a * cos(theta) * cos(theta);
-  double H = (1.0 / sqrt(1 + 2 * M * r / rho_sq)) *
-             (sqrt(1 + pr_hat * pr_hat + ptheta_hat * ptheta_hat + pphi_hat * pphi_hat) -
-              (2 * M * r / rho_sq) * pr_hat);
-
-  fout[0] = H;
+  double pr = xn[2], ptheta = xn[3], pphi = xn[4];
+  double mom_sq = pr * pr + ptheta * ptheta + pphi * pphi;
+  fout[0] = ks_upper_hamil(geom->mass_bh, geom->spin_bh, xn[0], xn[1], mom_sq, pr, pphi);
 }
 
 void
@@ -454,29 +453,14 @@ eval_ks_rphi_vierbein_2v(
   double t, const double *GKYL_RESTRICT xn, double *GKYL_RESTRICT fout, void *ctx
 )
 {
-  // Parameters
+  // The (r, phi) block of ks_upper_triad at theta = pi/2.
   const struct triad_preset_ctx *geom = ctx;
-  double a = geom->spin_bh;
-  double M = geom->mass_bh;
-
-  // Coordinates
-  double r = xn[0];
-  double phi = xn[1];
-
-  // Intermediate Variables
-  double rho_sq = r * r;
-
-  // Metric spatial covariant components
-  double h_rr = (1.0 + 2.0 * M * r / rho_sq);
-  double h_pp = (rho_sq + a * a * (1.0 + 2.0 * M * r / rho_sq));
-  double h_thth = rho_sq;
-  double h_rp = -a * (1.0 + 2.0 * M * r / rho_sq);
-
-  // Vierbein: e_i^a = g_i . sigma^a
-  fout[0] = sqrt(h_rr);
-  fout[1] = 0.0;
-  fout[2] = h_rp / sqrt(h_rr);
-  fout[3] = sqrt(h_pp - h_rp * h_rp / h_rr);
+  double u[3][3], du[2][3][3];
+  ks_upper_triad(geom->mass_bh, geom->spin_bh, xn[0], 0.5 * M_PI, u, du);
+  fout[0] = u[0][0];
+  fout[1] = u[0][2];
+  fout[2] = 0.0;
+  fout[3] = u[2][2];
 }
 
 void
@@ -484,230 +468,87 @@ eval_ks_rphi_vierbein_gradient_2v(
   double t, const double *GKYL_RESTRICT xn, double *GKYL_RESTRICT fout, void *ctx
 )
 {
+  // Gradient in r of the (r, phi) block of ks_upper_triad at theta = pi/2; none in phi.
   const struct triad_preset_ctx *geom = ctx;
-  double a = geom->spin_bh;
-  double M = geom->mass_bh;
-
-  double r = xn[0];
-  double phi = xn[1];
-
-  // Intermediate Variables
-  double rho_sq = r * r;
-
-  // Gradient w.r.t. r: d(e_i^a)/dr
-  fout[0] = (M * (-r * r)) / (pow(rho_sq, 1.5) * sqrt(rho_sq + 2.0 * M * r));
-  fout[1] = 0.0;
-  fout[2] = -(M * a * (-r * r)) / (pow(rho_sq, 1.5) * sqrt(rho_sq + 2.0 * M * r));
-  fout[3] = r / sqrt(rho_sq);
-
-  // Gradient w.r.t. phi: d(e_i^a)/dphi
-  fout[4] = 0.0;
-  fout[5] = 0.0;
-  fout[6] = 0.0;
-  fout[7] = 0.0;
+  double u[3][3], du[2][3][3];
+  ks_upper_triad(geom->mass_bh, geom->spin_bh, xn[0], 0.5 * M_PI, u, du);
+  fout[0] = du[0][0][0];
+  fout[1] = du[0][0][2];
+  fout[2] = 0.0;
+  fout[3] = du[0][2][2];
+  for (int k = 4; k < 8; ++k) {
+    fout[k] = 0.0;
+  }
 }
 
 void
 eval_ks_r_vierbein_3v(double t, const double *xn, double *restrict fout, void *ctx)
 {
-  // Parameters
+  // ks_upper_triad at theta = pi/2.
   const struct triad_preset_ctx *geom = ctx;
-  double a = geom->spin_bh;
-  double M = geom->mass_bh;
-
-  // Coordinates
-  double r = xn[0];
-
-  // Intermediate Variables
-  double rho_sq = r * r;
-
-  // Metric spatial covariant components
-  double h_rr = (1.0 + 2.0 * M * r / rho_sq);
-  double h_pp = (rho_sq + a * a * (1.0 + 2.0 * M * r / rho_sq));
-  double h_thth = rho_sq;
-  double h_rp = -a * (1.0 + 2.0 * M * r / rho_sq);
-
-  // Vierbein: e_i^a = g_i . sigma^a
-  fout[0] = sqrt(h_rr);
-  fout[1] = 0.0;
-  fout[2] = 0.0;
-  fout[3] = 0.0;
-  fout[4] = sqrt(rho_sq);
-  fout[5] = 0.0;
-  fout[6] = h_rp / sqrt(h_rr);
-  fout[7] = 0.0;
-  fout[8] = sqrt(h_pp - h_rp * h_rp / h_rr);
+  double u[3][3], du[2][3][3];
+  ks_upper_triad(geom->mass_bh, geom->spin_bh, xn[0], 0.5 * M_PI, u, du);
+  for (int i = 0; i < 3; ++i) {
+    for (int b = 0; b < 3; ++b) {
+      fout[3 * i + b] = u[i][b];
+    }
+  }
 }
 
 void
 eval_ks_r_vierbein_gradient_3v(double t, const double *xn, double *restrict fout, void *ctx)
 {
+  // Gradient in r of ks_upper_triad at theta = pi/2; none in theta and phi.
   const struct triad_preset_ctx *geom = ctx;
-  double a = geom->spin_bh;
-  double M = geom->mass_bh;
-
-  double r = xn[0];
-
-  // Intermediate Variables
-  double rho_sq = r * r;
-
-  // Gradient w.r.t. r: d(e_i^a)/dr
-  fout[0] = (M * (-r * r)) / (pow(rho_sq, 1.5) * sqrt(rho_sq + 2.0 * M * r));
-  fout[1] = 0.0;
-  fout[2] = 0.0;
-  fout[3] = 0.0;
-  fout[4] = r / sqrt(rho_sq);
-  fout[5] = 0.0;
-  fout[6] = -(M * a * (-r * r)) / (pow(rho_sq, 1.5) * sqrt(rho_sq + 2.0 * M * r));
-  fout[7] = 0.0;
-  fout[8] = (r) / sqrt(rho_sq);
-
-  // Gradient w.r.t. theta: d(e_i^a)/dtheta
-  fout[9] = 0.0;
-  fout[10] = 0.0;
-  fout[11] = 0.0;
-  fout[12] = 0.0;
-  fout[13] = 0.0;
-  fout[14] = 0.0;
-  fout[15] = 0.0;
-  fout[16] = 0.0;
-  fout[17] = 0.0;
-
-  // Gradient w.r.t. theta: d(e_i^a)/dphi
-  fout[18] = 0.0;
-  fout[19] = 0.0;
-  fout[20] = 0.0;
-  fout[21] = 0.0;
-  fout[22] = 0.0;
-  fout[23] = 0.0;
-  fout[24] = 0.0;
-  fout[25] = 0.0;
-  fout[26] = 0.0;
+  double u[3][3], du[2][3][3];
+  ks_upper_triad(geom->mass_bh, geom->spin_bh, xn[0], 0.5 * M_PI, u, du);
+  for (int i = 0; i < 3; ++i) {
+    for (int b = 0; b < 3; ++b) {
+      fout[3 * i + b] = du[0][i][b];
+    }
+  }
+  for (int k = 9; k < 27; ++k) {
+    fout[k] = 0.0;
+  }
 }
 
 void
 eval_ks_rtheta_vierbein_3v(double t, const double *xn, double *restrict fout, void *ctx)
 {
-  // Parameters
   const struct triad_preset_ctx *geom = ctx;
-  double a = geom->spin_bh;
-  double M = geom->mass_bh;
-
-  // Coordinates
-  double r = xn[0];
-  double theta = xn[1];
-
-  // Intermediate Variables
-  double rho_sq = r * r + a * a * cos(theta) * cos(theta);
-
-  // Metric spatial covariant components
-  double h_rr = (1.0 + 2.0 * M * r / rho_sq);
-  double h_pp = sin(theta) * sin(theta) *
-                (rho_sq + a * a * (1.0 + 2.0 * M * r / rho_sq) * sin(theta) * sin(theta));
-  double h_thth = rho_sq;
-  double h_rp = -a * (1.0 + 2.0 * M * r / rho_sq) * sin(theta) * sin(theta);
-
-  // Vierbein: e_i^a = g_i . sigma^a
-  fout[0] = sqrt(h_rr);
-  fout[1] = 0.0;
-  fout[2] = 0.0;
-  fout[3] = 0.0;
-  fout[4] = sqrt(rho_sq);
-  fout[5] = 0.0;
-  fout[6] = h_rp / sqrt(h_rr);
-  fout[7] = 0.0;
-  fout[8] = sqrt(h_pp - h_rp * h_rp / h_rr);
+  double u[3][3], du[2][3][3];
+  ks_upper_triad(geom->mass_bh, geom->spin_bh, xn[0], xn[1], u, du);
+  for (int i = 0; i < 3; ++i) {
+    for (int b = 0; b < 3; ++b) {
+      fout[3 * i + b] = u[i][b];
+    }
+  }
 }
 
 void
 eval_ks_rtheta_vierbein_gradient_3v(double t, const double *xn, double *restrict fout, void *ctx)
 {
+  // Gradient in r and theta of ks_upper_triad; none in phi.
   const struct triad_preset_ctx *geom = ctx;
-  double a = geom->spin_bh;
-  double M = geom->mass_bh;
-
-  double r = xn[0];
-  double theta = xn[1];
-
-  // Intermediate Variables
-  double rho_sq = r * r + a * a * cos(theta) * cos(theta);
-
-  // Gradient w.r.t. r: d(e_i^a)/dr
-  fout[0] = (M * (a * a * cos(theta) * cos(theta) - r * r)) /
-            (pow(rho_sq, 1.5) * sqrt(rho_sq + 2.0 * M * r));
-  fout[1] = 0.0;
-  fout[2] = 0.0;
-  fout[3] = 0.0;
-  fout[4] = r / sqrt(rho_sq);
-  fout[5] = 0.0;
-  fout[6] = -(M * a * sin(theta) * sin(theta) * (a * a * cos(theta) * cos(theta) - r * r)) /
-            (pow(rho_sq, 1.5) * sqrt(rho_sq + 2.0 * M * r));
-  fout[7] = 0.0;
-  fout[8] = (r * sin(theta)) / sqrt(rho_sq);
-
-  // Gradient w.r.t. theta: d(e_i^a)/dtheta
-  fout[9] = (M * a * a * r * sin(2.0 * theta)) / (pow(rho_sq, 1.5) * sqrt(rho_sq + 2.0 * M * r));
-  fout[10] = 0.0;
-  fout[11] = 0.0;
-  fout[12] = 0.0;
-  fout[13] = -(a * a * sin(2.0 * theta)) / (2.0 * sqrt(rho_sq));
-  fout[14] = 0.0;
-  fout[15] =
-    -(2.0 * a * cos(theta) * sin(theta) *
-      (a * a * a * a * cos(theta) * cos(theta) * cos(theta) * cos(theta) + 2.0 * M * r * r * r +
-       r * r * r * r + 2.0 * a * a * r * r * cos(theta) * cos(theta) +
-       2.0 * M * a * a * r * cos(theta) * cos(theta) + M * a * a * r * sin(theta) * sin(theta))) /
-    (pow(rho_sq, 1.5) * sqrt(rho_sq + 2.0 * M * r));
-  fout[16] = 0.0;
-  fout[17] =
-    (sin(4.0 * theta) * a * a + 2.0 * sin(2.0 * theta) * r * r) /
-    (2.0 * sqrt(1.0 - cos(2.0 * theta)) * sqrt(a * a * cos(2.0 * theta) + a * a + 2.0 * r * r));
-
-  // Gradient w.r.t. theta: d(e_i^a)/dphi
-  fout[18] = 0.0;
-  fout[19] = 0.0;
-  fout[20] = 0.0;
-  fout[21] = 0.0;
-  fout[22] = 0.0;
-  fout[23] = 0.0;
-  fout[24] = 0.0;
-  fout[25] = 0.0;
-  fout[26] = 0.0;
+  double u[3][3], du[2][3][3];
+  ks_upper_triad(geom->mass_bh, geom->spin_bh, xn[0], xn[1], u, du);
+  for (int k = 0; k < 2; ++k) {
+    for (int i = 0; i < 3; ++i) {
+      for (int b = 0; b < 3; ++b) {
+        fout[9 * k + 3 * i + b] = du[k][i][b];
+      }
+    }
+  }
+  for (int k = 18; k < 27; ++k) {
+    fout[k] = 0.0;
+  }
 }
 
 void
 eval_ks_vierbein_3v(double t, const double *xn, double *restrict fout, void *ctx)
 {
-  // Parameters
-  const struct triad_preset_ctx *geom = ctx;
-  double a = geom->spin_bh;
-  double M = geom->mass_bh;
-
-  // Coordinates
-  double r = xn[0];
-  double theta = xn[1];
-  double phi = xn[2];
-
-  // Intermediate Variables
-  double rho_sq = r * r + a * a * cos(theta) * cos(theta);
-
-  // Metric spatial covariant components
-  double h_rr = (1.0 + 2.0 * M * r / rho_sq);
-  double h_pp = sin(theta) * sin(theta) *
-                (rho_sq + a * a * (1.0 + 2.0 * M * r / rho_sq) * sin(theta) * sin(theta));
-  double h_thth = rho_sq;
-  double h_rp = -a * (1.0 + 2.0 * M * r / rho_sq) * sin(theta) * sin(theta);
-
-  // Vierbein: e_i^a = g_i . sigma^a
-  fout[0] = sqrt(h_rr);
-  fout[1] = 0.0;
-  fout[2] = 0.0;
-  fout[3] = 0.0;
-  fout[4] = sqrt(rho_sq);
-  fout[5] = 0.0;
-  fout[6] = h_rp / sqrt(h_rr);
-  fout[7] = 0.0;
-  fout[8] = sqrt(h_pp - h_rp * h_rp / h_rr);
+  // ks_upper_triad at (r, theta); it does not depend on phi.
+  eval_ks_rtheta_vierbein_3v(t, xn, fout, ctx);
 }
 
 void
@@ -742,58 +583,8 @@ eval_ks_vierbein_cart_3v(double t, const double *xn, double *restrict fout, void
 void
 eval_ks_vierbein_gradient_3v(double t, const double *xn, double *restrict fout, void *ctx)
 {
-  const struct triad_preset_ctx *geom = ctx;
-  double a = geom->spin_bh;
-  double M = geom->mass_bh;
-
-  double r = xn[0];
-  double theta = xn[1];
-  double phi = xn[2];
-
-  // Intermediate Variables
-  double rho_sq = r * r + a * a * cos(theta) * cos(theta);
-
-  // Gradient w.r.t. r: d(e_i^a)/dr
-  fout[0] = (M * (a * a * cos(theta) * cos(theta) - r * r)) /
-            (pow(rho_sq, 1.5) * sqrt(rho_sq + 2.0 * M * r));
-  fout[1] = 0.0;
-  fout[2] = 0.0;
-  fout[3] = 0.0;
-  fout[4] = r / sqrt(rho_sq);
-  fout[5] = 0.0;
-  fout[6] = -(M * a * sin(theta) * sin(theta) * (a * a * cos(theta) * cos(theta) - r * r)) /
-            (pow(rho_sq, 1.5) * sqrt(rho_sq + 2.0 * M * r));
-  fout[7] = 0.0;
-  fout[8] = (r * sin(theta)) / sqrt(rho_sq);
-
-  // Gradient w.r.t. theta: d(e_i^a)/dtheta
-  fout[9] = (M * a * a * r * sin(2.0 * theta)) / (pow(rho_sq, 1.5) * sqrt(rho_sq + 2.0 * M * r));
-  fout[10] = 0.0;
-  fout[11] = 0.0;
-  fout[12] = 0.0;
-  fout[13] = -(a * a * sin(2.0 * theta)) / (2.0 * sqrt(rho_sq));
-  fout[14] = 0.0;
-  fout[15] =
-    -(2.0 * a * cos(theta) * sin(theta) *
-      (a * a * a * a * cos(theta) * cos(theta) * cos(theta) * cos(theta) + 2.0 * M * r * r * r +
-       r * r * r * r + 2.0 * a * a * r * r * cos(theta) * cos(theta) +
-       2.0 * M * a * a * r * cos(theta) * cos(theta) + M * a * a * r * sin(theta) * sin(theta))) /
-    (pow(rho_sq, 1.5) * sqrt(rho_sq + 2.0 * M * r));
-  fout[16] = 0.0;
-  fout[17] =
-    (sin(4.0 * theta) * a * a + 2.0 * sin(2.0 * theta) * r * r) /
-    (2.0 * sqrt(1.0 - cos(2.0 * theta)) * sqrt(a * a * cos(2.0 * theta) + a * a + 2.0 * r * r));
-
-  // Gradient w.r.t. theta: d(e_i^a)/dphi
-  fout[18] = 0.0;
-  fout[19] = 0.0;
-  fout[20] = 0.0;
-  fout[21] = 0.0;
-  fout[22] = 0.0;
-  fout[23] = 0.0;
-  fout[24] = 0.0;
-  fout[25] = 0.0;
-  fout[26] = 0.0;
+  // Gradient in r and theta of ks_upper_triad; none in phi.
+  eval_ks_rtheta_vierbein_gradient_3v(t, xn, fout, ctx);
 }
 
 void
@@ -958,26 +749,10 @@ eval_rz_cylindrical_vierbein_gradient_3v(
 void
 eval_ks_hamil_3x3v(double t, const double *GKYL_RESTRICT xn, double *GKYL_RESTRICT fout, void *ctx)
 {
-  // Grab the geometry
   const struct triad_preset_ctx *geom = ctx;
-  double a = geom->spin_bh;
-  double M = geom->mass_bh;
-
-  double r = xn[0];
-  double theta = xn[1];
-  double phi = xn[2];
-
-  double pr_hat = xn[3];
-  double ptheta_hat = xn[4];
-  double pphi_hat = xn[5];
-
-  // Build the Hamiltonian for Kerr-Schild in 3D
-  double rho_sq = r * r + a * a * cos(theta) * cos(theta);
-  double H = (1.0 / sqrt(1 + 2 * M * r / rho_sq)) *
-             (sqrt(1 + pr_hat * pr_hat + ptheta_hat * ptheta_hat + pphi_hat * pphi_hat) -
-              (2 * M * r / rho_sq) * pr_hat);
-
-  fout[0] = H;
+  double pr = xn[3], ptheta = xn[4], pphi = xn[5];
+  double mom_sq = pr * pr + ptheta * ptheta + pphi * pphi;
+  fout[0] = ks_upper_hamil(geom->mass_bh, geom->spin_bh, xn[0], xn[1], mom_sq, pr, pphi);
 }
 
 void
