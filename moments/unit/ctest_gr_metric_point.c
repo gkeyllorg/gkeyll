@@ -252,6 +252,26 @@ test_triad(void)
       }
     }
 
+    // Upper triangular, and its columns are the legs of the frame of the coordinate directions
+    // with the index lowered.
+    const double ex[3] = {1.0, 0.0, 0.0}, ey[3] = {0.0, 1.0, 0.0}, ez[3] = {0.0, 0.0, 1.0};
+    struct gkyl_gr_face_frame frame;
+    gkyl_gr_metric_point_face_frame(&mp, ex, ey, ez, &frame);
+    const double *legs[3] = {frame.norm, frame.tau1, frame.tau2};
+    for (int i = 0; i < 3; ++i) {
+      for (int a = 0; a < 3; ++a) {
+        if (a < i) {
+          TEST_CHECK(triad[i][a] == 0.0);
+        }
+        double low = 0.0;
+        for (int j = 0; j < 3; ++j) {
+          low += mp.metric[i][j] * legs[a][j];
+        }
+        TEST_CHECK(fabs(low - triad[i][a]) < 1.0e-13);
+        TEST_MSG("point %d: leg %d, component %d: %.15e, triad %.15e", p, a, i, low, triad[i][a]);
+      }
+    }
+
     for (int k = 0; k < 3; ++k) {
       double diff[3][3] = {{0.0}};
       for (int m = 0; m < 6; ++m) {
@@ -330,6 +350,19 @@ check_face_frames(const struct gkyl_gr_spacetime *spacetime, int ndim, bool is_f
           }
           TEST_CHECK(fabs(prod - (a == b ? 1.0 : 0.0)) < 1.0e-14);
         }
+      }
+
+      // The second tangent keeps the direction of the second flat tangent.
+      const double *t2 = cell_geom->tau2[d];
+      double cross[3] = {
+        frame.tau2[1] * t2[2] - frame.tau2[2] * t2[1],
+        frame.tau2[2] * t2[0] - frame.tau2[0] * t2[2], frame.tau2[0] * t2[1] - frame.tau2[1] * t2[0]
+      };
+      double t2_dot = frame.tau2[0] * t2[0] + frame.tau2[1] * t2[1] + frame.tau2[2] * t2[2];
+      TEST_CHECK(t2_dot > 0.0);
+      for (int i = 0; i < 3; ++i) {
+        TEST_CHECK(fabs(cross[i]) < 1.0e-14 * t2_dot);
+        TEST_MSG("direction %d: tau2 x flat tau2 component %d: %g", d, i, cross[i]);
       }
 
       // The grid is uniform, so the covector of face d is dx^d: the normal is

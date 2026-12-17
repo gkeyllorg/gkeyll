@@ -122,9 +122,9 @@ create_ctx(void)
   double p_r_cov =
     ((2.0 * mass_bh / r0) * p_t_up) +
     (h_rp * p_phi_up); // Covariant Kerr-Schild p_r of the orbit (nonzero since g_tr != 0).
-  double pr0 = p_r_cov / sqrt(h_rr); // Tetrad momentum p_r of the orbit.
-  double pphi0 = (L_c - ((h_rp / sqrt(h_rr)) * pr0)) /
-                 sqrt(h_pp - (h_rp * h_rp / h_rr)); // Tetrad momentum p_phi of the orbit.
+  double pr0 = (p_r_cov - ((h_rp / h_pp) * L_c)) /
+               sqrt(h_rr - (h_rp * h_rp / h_pp)); // Tetrad momentum p_r of the orbit.
+  double pphi0 = L_c / sqrt(h_pp); // Tetrad momentum p_phi of the orbit.
   double omega_orb = sqrt(mass_bh) / ((r0 * sqrt(r0)) + (spin_bh * sqrt(mass_bh))
                                      ); // Orbital angular frequency dphi/dt of the circular orbit.
 
