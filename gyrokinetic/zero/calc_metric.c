@@ -38,6 +38,7 @@ gkyl_calc_metric_new(
   up->rz_expected_jacobian_sign = 0;
   up->rz_jacobian_valid = true;
   up->rz_jacobian_guard_nonfatal = false;
+  up->wall_trial = NULL;
   up->is_verbose = false;
 
   return up;
@@ -104,7 +105,7 @@ calc_metric_check_tok_jacobian(gkyl_calc_metric *up, double jac, int dir, const 
 {
   if (!gkyl_is_dfinite(jac) || !(jac > 0.0)) {
     up->rz_jacobian_valid = false;
-    if (tok_wall_trial_note_jacobian_invalid() || up->rz_jacobian_guard_nonfatal) {
+    if (tok_wall_trial_note_jacobian_invalid(up->wall_trial) || up->rz_jacobian_guard_nonfatal) {
       return false;
     }
     fprintf(
@@ -929,7 +930,7 @@ gkyl_calc_metric_advance_rz_interior(gkyl_calc_metric *up, struct gk_geometry *g
               tanvecFld_n, dualFld_n, J, -1, cidx, &max_residual, up->exit_at_checks
             )) {
           up->rz_jacobian_valid = false;
-          tok_wall_trial_note_jacobian_invalid();
+          tok_wall_trial_note_jacobian_invalid(up->wall_trial);
           return;
         }
         check_right_handed(tanvecFld_n, dualFld_n, up->exit_at_checks);
@@ -1139,7 +1140,8 @@ gkyl_calc_metric_advance_rz_surface(gkyl_calc_metric *up, int dir, struct gk_geo
               !gkyl_is_dfinite(R) || !gkyl_is_dfinite(bmag_n[0]) || !gkyl_is_dfinite(ddpsi_n[0]) ||
               !(ddpsi_n[0] > 0) || !gkyl_is_dfinite(dphidtheta)) {
             up->rz_jacobian_valid = false;
-            if (tok_wall_trial_note_jacobian_invalid() || up->rz_jacobian_guard_nonfatal) {
+            if (tok_wall_trial_note_jacobian_invalid(up->wall_trial) ||
+                up->rz_jacobian_guard_nonfatal) {
               return;
             }
             fprintf(
@@ -1265,7 +1267,7 @@ gkyl_calc_metric_advance_rz_surface(gkyl_calc_metric *up, int dir, struct gk_geo
               tanvecFld_n, dualFld_n, J, dir, cidx, &max_residual, up->exit_at_checks
             )) {
           up->rz_jacobian_valid = false;
-          tok_wall_trial_note_jacobian_invalid();
+          tok_wall_trial_note_jacobian_invalid(up->wall_trial);
           return;
         }
         check_right_handed(tanvecFld_n, dualFld_n, up->exit_at_checks);

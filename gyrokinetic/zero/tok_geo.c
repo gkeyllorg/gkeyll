@@ -27,11 +27,16 @@
  * @param geo Tokamak equilibrium and its active DG or cubic flux representation.
  * @param R Major radius [m].
  * @param Z Vertical coordinate [m].
- * @return Poloidal flux at (R, Z).
+ * @return Poloidal flux at (R, Z), or NaN for nonfinite coordinates.
  */
 double
 tok_eval_psi_rz(const struct gkyl_tok_geo *geo, double R, double Z)
 {
+  // Plate callbacks can fail before the root scan has a bracket. Reject their
+  // nonfinite coordinates before either interpolator converts them to cell indices.
+  if (!tok_geo_finite(R) || !tok_geo_finite(Z)) {
+    return gk_geometry_unavailable_diagnostic();
+  }
   double rz[] = {R, Z};
   if (geo->use_cubics) {
     double psi;
@@ -4708,7 +4713,7 @@ gkyl_tok_geo_calc(
 )
 {
   if (tok_optional_requested(inp)) {
-    struct tok_optional_workspace *work = tok_optional_workspace_new();
+    struct tok_optional_workspace *work = tok_optional_workspace_new(geo->wall_trial);
     tok_optional_calc(up, nrange, geo, inp, position_map, work);
     tok_optional_workspace_release(work);
     return;
@@ -5013,7 +5018,7 @@ gkyl_tok_geo_calc_interior(
 )
 {
   if (tok_optional_requested(inp)) {
-    struct tok_optional_workspace *work = tok_optional_workspace_new();
+    struct tok_optional_workspace *work = tok_optional_workspace_new(geo->wall_trial);
     tok_optional_calc_interior(up, nrange, dzc, geo, inp, position_map, work);
     tok_optional_workspace_release(work);
     return;
@@ -5307,7 +5312,7 @@ gkyl_tok_geo_calc_surface(
 )
 {
   if (tok_optional_requested(inp)) {
-    struct tok_optional_workspace *work = tok_optional_workspace_new();
+    struct tok_optional_workspace *work = tok_optional_workspace_new(geo->wall_trial);
     tok_optional_calc_surface(up, dir, nrange, dzc, geo, inp, position_map, work);
     tok_optional_workspace_release(work);
     return;
@@ -5664,7 +5669,7 @@ double
 gkyl_tok_geo_separatrix_arc(const struct gkyl_tok_geo_grid_inp *inp, struct gkyl_tok_geo *geo)
 {
   if (tok_optional_requested(inp)) {
-    struct tok_optional_workspace *work = tok_optional_workspace_new();
+    struct tok_optional_workspace *work = tok_optional_workspace_new(geo->wall_trial);
     double length = tok_optional_separatrix_arc(inp, geo, work);
     tok_optional_workspace_release(work);
     return length;
@@ -5713,7 +5718,7 @@ gkyl_tok_geo_set_extent(
 )
 {
   if (tok_optional_requested(inp)) {
-    struct tok_optional_workspace *work = tok_optional_workspace_new();
+    struct tok_optional_workspace *work = tok_optional_workspace_new(geo->wall_trial);
     tok_optional_set_extent(inp, geo, theta_lo, theta_up, work);
     // Shared consumers, including compression, need the measured block labels.
     inp->block_theta_lo = *theta_lo;

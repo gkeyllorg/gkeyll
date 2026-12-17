@@ -26,16 +26,16 @@ static void
 check_point(const struct gkyl_efit *efit, double R, double Z, bool expected)
 {
   const double p[2] = {R, Z};
-  TEST_CHECK(tok_wall_point_inside(efit, p) == expected);
+  TEST_CHECK(tok_wall_point_inside(efit, p, NULL) == expected);
   TEST_MSG("point (%g, %g): expected inside=%d", R, Z, expected);
 }
 
 static void
 check_segment(const struct gkyl_efit *efit, const double a[2], const double b[2], bool expected)
 {
-  TEST_CHECK(tok_wall_segment_inside(efit, a, b) == expected);
+  TEST_CHECK(tok_wall_segment_inside(efit, a, b, NULL) == expected);
   TEST_MSG("segment (%g, %g) -> (%g, %g): expected inside=%d", a[0], a[1], b[0], b[1], expected);
-  TEST_CHECK(tok_wall_segment_inside(efit, b, a) == expected);
+  TEST_CHECK(tok_wall_segment_inside(efit, b, a, NULL) == expected);
   TEST_MSG(
     "reversed segment (%g, %g) -> (%g, %g): expected inside=%d", b[0], b[1], a[0], a[1], expected
   );
@@ -242,26 +242,26 @@ test_tok_wall_quadratic_excursion_between_nodes_ho(void)
   struct gkyl_efit e = wall(4, R, Z);
   // z(t)=1.0625-(t-.25)^2: all three nodes inside, but z(.25)>1.
   double a[] = {1.25, 1.0}, m[] = {2.5, 1.0}, b[] = {3.75, .5};
-  TEST_CHECK(tok_wall_point_inside(&e, a));
-  TEST_CHECK(tok_wall_point_inside(&e, m));
-  TEST_CHECK(tok_wall_point_inside(&e, b));
-  TEST_CHECK(!tok_wall_curve_inside(&e, a, m, b));
-  TEST_CHECK(!tok_wall_curve_inside(&e, b, m, a));
+  TEST_CHECK(tok_wall_point_inside(&e, a, NULL));
+  TEST_CHECK(tok_wall_point_inside(&e, m, NULL));
+  TEST_CHECK(tok_wall_point_inside(&e, b, NULL));
+  TEST_CHECK(!tok_wall_curve_inside(&e, a, m, b, NULL));
+  TEST_CHECK(!tok_wall_curve_inside(&e, b, m, a, NULL));
   // Move down to exact tangency, then further into the vessel.
   a[1] -= .0625;
   m[1] -= .0625;
   b[1] -= .0625;
-  TEST_CHECK(tok_wall_curve_inside(&e, a, m, b));
+  TEST_CHECK(tok_wall_curve_inside(&e, a, m, b, NULL));
   a[1] -= .1;
   m[1] -= .1;
   b[1] -= .1;
-  TEST_CHECK(tok_wall_curve_inside(&e, a, m, b));
+  TEST_CHECK(tok_wall_curve_inside(&e, a, m, b, NULL));
   // Straight edge is a degenerate quadratic and may lie on the wall.
   a[1] = m[1] = b[1] = 0.0;
-  TEST_CHECK(tok_wall_curve_inside(&e, a, m, b));
+  TEST_CHECK(tok_wall_curve_inside(&e, a, m, b, NULL));
   // Collinear nodes in the vessel can still overshoot past a wall vertex.
   double c[] = {4.0, .5}, n[] = {4.0, .5}, d[] = {3.5, .5};
-  TEST_CHECK(!tok_wall_curve_inside(&e, c, n, d));
+  TEST_CHECK(!tok_wall_curve_inside(&e, c, n, d, NULL));
 }
 
 // Containment is opt-in. Without the request no outline is consulted, whatever
@@ -335,15 +335,15 @@ nonfinite_plate(double s, double *rz)
   rz[1] = s;
 }
 
-// Release an active pocket before its stack storage goes out of scope.
+// Release a context's polygon before reusing the same containment scope.
 static void
-build_and_release_pocket(const struct gkyl_efit *efit)
+build_and_release_pocket(const struct gkyl_efit *efit, struct tok_wall_context *context)
 {
-  struct tok_wall_pocket pocket;
   struct tok_wall_plate_report report;
-  TEST_ASSERT(tok_wall_pocket_build(efit, bowed_plate, false, 0, 0, NULL, &pocket, &report));
-  tok_wall_pockets_set(&pocket, NULL);
-  tok_wall_pocket_release(&pocket);
+  TEST_ASSERT(
+    tok_wall_pocket_build(efit, bowed_plate, false, 0, 0, NULL, &context->pockets[0], &report)
+  );
+  tok_wall_context_release(context);
 }
 
 static void
@@ -362,21 +362,23 @@ test_tok_wall_declared_plate_pocket_ho(void)
   plate_bow = 0.5 * sag;
   double node[2];
   bowed_plate(0.3, node);
-  struct tok_wall_pocket pk;
+  struct tok_wall_context context = {0};
+  struct tok_wall_pocket *pk = &context.pockets[0];
+  const struct tok_wall_context *active_wall = NULL;
   struct tok_wall_plate_report rep;
-  TEST_CHECK(tok_wall_pocket_build(&e, bowed_plate, false, 0, 1, node, &pk, &rep));
-  TEST_CHECK(pk.n >= 3);
+  TEST_CHECK(tok_wall_pocket_build(&e, bowed_plate, false, 0, 1, node, pk, &rep));
+  TEST_CHECK(pk->n >= 3);
   TEST_CHECK(!rep.beyond_band);
 
   // Between the chord and the plate: outside the outline, inside the pocket.
   const double between[2] = {2.0, chord - 0.5 * plate_bow};
   const double beyond[2] = {2.0, chord - 1.5 * plate_bow}; // still inside the band
   const double centre[2] = {2.0, 0.0};
-  TEST_CHECK(!tok_wall_point_inside(&e, between));
-  TEST_CHECK(!tok_wall_segment_inside(&e, centre, between));
-  tok_wall_pockets_set(&pk, 0);
-  TEST_CHECK(tok_wall_point_inside(&e, between));
-  TEST_CHECK(tok_wall_segment_inside(&e, centre, between));
+  TEST_CHECK(!tok_wall_point_inside(&e, between, active_wall));
+  TEST_CHECK(!tok_wall_segment_inside(&e, centre, between, active_wall));
+  active_wall = &context;
+  TEST_CHECK(tok_wall_point_inside(&e, between, active_wall));
+  TEST_CHECK(tok_wall_segment_inside(&e, centre, between, active_wall));
 
   // Saddle filtering uses the strict EFIT outline predicate, not the
   // declared-plate region accepted by represented-grid containment.
@@ -388,9 +390,9 @@ test_tok_wall_declared_plate_pocket_ho(void)
   // even when its vessel coordinates are identical.
   struct gkyl_efit other = wall(8, R, Z);
   const double halfway[2] = {2.0, 0.5 * between[1]};
-  TEST_CHECK(!tok_wall_point_inside(&other, between));
-  TEST_CHECK(!tok_wall_segment_inside(&other, centre, between));
-  TEST_CHECK(!tok_wall_curve_inside(&other, centre, halfway, between));
+  TEST_CHECK(!tok_wall_point_inside(&other, between, active_wall));
+  TEST_CHECK(!tok_wall_segment_inside(&other, centre, between, active_wall));
+  TEST_CHECK(!tok_wall_curve_inside(&other, centre, halfway, between, active_wall));
 
   // Building or rejecting another pocket must restore the active region.
   struct tok_wall_pocket failed;
@@ -400,49 +402,50 @@ test_tok_wall_declared_plate_pocket_ho(void)
   );
   TEST_CHECK(failed.n == 0);
   tok_wall_pocket_release(&failed);
-  TEST_CHECK(tok_wall_point_inside(&e, between));
+  TEST_CHECK(tok_wall_point_inside(&e, between, active_wall));
   TEST_ASSERT(tok_wall_pocket_build(&other, bowed_plate, false, 0, 0, NULL, &failed, &failed_report)
   );
-  TEST_CHECK(tok_wall_point_inside(&e, between));
-  TEST_CHECK(!tok_wall_point_inside(&other, between));
+  TEST_CHECK(tok_wall_point_inside(&e, between, active_wall));
+  TEST_CHECK(!tok_wall_point_inside(&other, between, active_wall));
   tok_wall_pocket_release(&failed);
   // Past the plate is outside, though the outline's band would have covered it:
   // grid points are judged to roundoff.
-  TEST_CHECK(!tok_wall_point_inside(&e, beyond));
-  TEST_CHECK(!tok_wall_segment_inside(&e, centre, beyond));
+  TEST_CHECK(!tok_wall_point_inside(&e, beyond, active_wall));
+  TEST_CHECK(!tok_wall_segment_inside(&e, centre, beyond, active_wall));
   // The node on the plate, and segments and curves leaving it inward.
-  TEST_CHECK(tok_wall_point_inside(&e, node));
-  TEST_CHECK(tok_wall_segment_inside(&e, node, centre));
+  TEST_CHECK(tok_wall_point_inside(&e, node, active_wall));
+  TEST_CHECK(tok_wall_segment_inside(&e, node, centre, active_wall));
   const double mid[2] = {0.5 * (node[0] + centre[0]) + 0.01, 0.5 * (node[1] + centre[1])};
-  TEST_CHECK(tok_wall_curve_inside(&e, node, mid, centre));
-  TEST_CHECK(!tok_wall_segment_inside(&e, node, beyond));
+  TEST_CHECK(tok_wall_curve_inside(&e, node, mid, centre, active_wall));
+  TEST_CHECK(!tok_wall_segment_inside(&e, node, beyond, active_wall));
   // Away from the plate the outline alone decides, to roundoff.
   const double side[2] = {2.0 + oct_c + 1e-4, 0.0}; // past the right chord, inside its band
-  TEST_CHECK(!tok_wall_point_inside(&e, side));
-  tok_wall_pockets_set(0, 0);
-  TEST_CHECK(!tok_wall_point_inside(&e, between));
-  tok_wall_pocket_release(&pk);
-  TEST_CHECK(pk.n == 0);
+  TEST_CHECK(!tok_wall_point_inside(&e, side, active_wall));
+  active_wall = NULL;
+  TEST_CHECK(!tok_wall_point_inside(&e, between, active_wall));
+  tok_wall_pocket_release(pk);
+  TEST_CHECK(pk->n == 0);
 
   // A completed scope must not widen subsequent strict wall tests or retain
   // a pointer to released caller storage (also checked under ASan).
-  build_and_release_pocket(&e);
-  TEST_CHECK(!tok_wall_point_inside(&e, between));
-  TEST_CHECK(!tok_wall_point_inside(&e, side));
+  build_and_release_pocket(&e, &context);
+  active_wall = &context;
+  TEST_CHECK(!tok_wall_point_inside(&e, between, active_wall));
+  TEST_CHECK(!tok_wall_point_inside(&e, side, active_wall));
 
   // A plate past the outline's band is reported, and its pocket still built
   // (user decision 2026-10-06): the worst point is the plate's apex, half a
   // sagitta past the band.
   plate_bow = 1.5 * sag;
-  TEST_CHECK(tok_wall_pocket_build(&e, bowed_plate, false, 0, 0, 0, &pk, &rep));
-  TEST_CHECK(pk.n >= 3);
+  TEST_CHECK(tok_wall_pocket_build(&e, bowed_plate, false, 0, 0, 0, pk, &rep));
+  TEST_CHECK(pk->n >= 3);
   TEST_CHECK(rep.beyond_band);
   TEST_CHECK(rep.rz[1] < chord - sag);
   TEST_CHECK(fabs(rep.beyond_m - 0.5 * sag) < 1e-3 * sag);
   TEST_MSG("rz = (%g, %g) beyond %g outside %g", rep.rz[0], rep.rz[1], rep.beyond_m, rep.outside_m);
   const double past[2] = {2.0, chord - 1.2 * sag}; // in the pocket, past the band
-  tok_wall_pockets_set(&pk, 0);
-  TEST_CHECK(tok_wall_point_inside(&e, past));
+  active_wall = &context;
+  TEST_CHECK(tok_wall_point_inside(&e, past, active_wall));
 
   // Reporting must ignore even an active pocket belonging to this equilibrium:
   // the declared plate cannot hide its own excess beyond the outline's band.
@@ -453,12 +456,12 @@ test_tok_wall_declared_plate_pocket_ho(void)
   TEST_CHECK(repeated_report.beyond_band);
   TEST_CHECK(repeated_report.beyond_m == rep.beyond_m);
   TEST_CHECK(repeated_report.outside_m == rep.outside_m);
-  TEST_CHECK(tok_wall_point_inside(&e, past));
-  TEST_CHECK(!tok_wall_point_inside(&e, side));
+  TEST_CHECK(tok_wall_point_inside(&e, past, active_wall));
+  TEST_CHECK(!tok_wall_point_inside(&e, side, active_wall));
   tok_wall_pocket_release(&repeated);
 
-  tok_wall_pockets_set(0, 0);
-  tok_wall_pocket_release(&pk);
+  active_wall = NULL;
+  tok_wall_pocket_release(pk);
 }
 
 TEST_LIST = {

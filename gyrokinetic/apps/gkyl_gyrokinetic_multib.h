@@ -216,7 +216,8 @@ int gkyl_gyrokinetic_multib_app_geometry_preflight(const struct gkyl_gyrokinetic
  * copy. SOL rho decreases; PF rho increases toward 1. Core and fixed-boundary
  * violations reject. Unset, the requested bounds are kept. Adjustment needs
  * every tokamak block to declare enforce_wall, and its present scope is serial
- * p1 with identity or built-in X-point maps.
+ * p1 in 2x/3x with identity or built-in X-point maps. A 1x input has
+ * fixed world flux and no radial grid boundary to adjust.
  * Actual no-output trials are discarded, then hard-guarded geometry is built.
  * Requested/effective bounds are reported as TOK_RHO_WALL_BOUND diagnostics.
  * extend_to_limiter remains a separate plate-coverage policy.

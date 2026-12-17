@@ -20,6 +20,7 @@
 #include <gkyl_tok_geo.h>
 #include <gkyl_rz_calc_derived_geo.h>
 #include <gkyl_calc_metric.h>
+#include <gkyl_calc_metric_priv.h>
 #include <gkyl_calc_bmag.h>
 #include <assert.h>
 #include <float.h>
@@ -473,7 +474,9 @@ tok_xpt_trial_surface_metric_finite(const struct gk_geometry *up)
 }
 
 struct gk_geometry *
-gk_geometry_tok_init(struct gkyl_gk_geometry_inp *geometry_inp, bool optimize_map)
+gk_geometry_tok_init(
+  struct gkyl_gk_geometry_inp *geometry_inp, bool optimize_map, struct tok_wall_trial *trial
+)
 {
   struct gk_geometry *up = gkyl_calloc(1, sizeof(struct gk_geometry));
   up->world_dim = geometry_inp->grid.ndim;
@@ -532,6 +535,7 @@ gk_geometry_tok_init(struct gkyl_gk_geometry_inp *geometry_inp, bool optimize_ma
   ginp.cgrid = up->grid;
   ginp.cbasis = up->basis;
   struct gkyl_tok_geo *geo = gkyl_tok_geo_new(&inp, &ginp);
+  geo->wall_trial = trial;
   up->geqdsk_sign_convention = geo->efit->sibry > geo->efit->simag ? 0 : 1;
   up->half_domain = ginp.half_domain ? 1 : 0;
 
@@ -577,6 +581,12 @@ gk_geometry_tok_init(struct gkyl_gk_geometry_inp *geometry_inp, bool optimize_ma
     // interior, and surface nodes.  Every retry overwrites all three array
     // families so a rejected candidate can never leave a mixed map behind.
     tok_geometry_build_maps(up, geo, &pass_ginp, geometry_inp->position_map);
+    if (tok_wall_trial_row_rule_refused(trial)) {
+      // The map is incomplete. Its owner will reject this disposable object;
+      // deriving metrics from its placeholder rows would not add evidence.
+      geometry_built = true;
+      break;
+    }
     if (candidate_pass && tok_xpt_trial_mapping_valid(trial_status)) {
       tok_xpt_trial_preflight_corner_map(up, trial_status);
       if (tok_xpt_trial_mapping_valid(trial_status)) {
@@ -596,15 +606,16 @@ gk_geometry_tok_init(struct gkyl_gk_geometry_inp *geometry_inp, bool optimize_ma
 
     struct gkyl_calc_metric *mcalc = gkyl_calc_metric_new(
       &up->basis, &up->grid, &up->global, &up->global_ext, &up->local, &up->local_ext,
-      !candidate_pass && !tok_wall_trial_is_active(), false
+      !candidate_pass && !tok_wall_trial_is_active(trial), false
     );
+    mcalc->wall_trial = trial;
     gkyl_calc_metric_set_verbose(mcalc, geometry_inp->tok_grid_info.is_verbose);
     if (candidate_pass) {
       gkyl_calc_metric_set_signed_jacobian_guard_nonfatal(mcalc, true);
     }
     gkyl_calc_metric_advance_rz_interior(mcalc, up);
-    if (tok_wall_trial_is_active() && !gkyl_calc_metric_signed_jacobian_valid(mcalc)) {
-      // This object is disposable and will be rejected by the wall adjuster.
+    if (tok_wall_trial_is_active(trial) && !gkyl_calc_metric_signed_jacobian_valid(mcalc)) {
+      // This disposable object has complete maps but failed metric construction.
       // Do not derive additional metrics from incomplete interior fields.
       gkyl_calc_metric_release(mcalc);
       geometry_built = true;
@@ -713,7 +724,7 @@ gk_geometry_tok_init(struct gkyl_gk_geometry_inp *geometry_inp, bool optimize_ma
 }
 
 struct gk_geometry *
-gkyl_gk_geometry_tok_new(struct gkyl_gk_geometry_inp *geometry_inp)
+tok_geometry_new_trial(struct gkyl_gk_geometry_inp *geometry_inp, struct tok_wall_trial *trial)
 {
   struct gk_geometry *gk_geom_3d;
 
@@ -800,12 +811,12 @@ gkyl_gk_geometry_tok_new(struct gkyl_gk_geometry_inp *geometry_inp)
       false; // This auxiliary grid is not the requested mapped domain.
     uniform_inp.tok_grid_info.relaxed_xpt_seam_optimizer_trial = false;
     uniform_inp.tok_grid_info.relaxed_xpt_seam_trial_status = 0;
-    gk_geom_3d = gk_geometry_tok_init(&uniform_inp, true);
+    gk_geom_3d = gk_geometry_tok_init(&uniform_inp, true, trial);
     gk_geometry_set_position_map_bmag(&uniform_inp, gk_geom_3d);
     gkyl_gk_geometry_release(gk_geom_3d);
   }
   // Construct the non-uniform grid
-  gk_geom_3d = gk_geometry_tok_init(geometry_inp, true);
+  gk_geom_3d = gk_geometry_tok_init(geometry_inp, true, trial);
   return gk_geom_3d;
 }
 
@@ -829,4 +840,10 @@ gkyl_gk_geometry_tok_separatrix_arc(
   double arc = gkyl_tok_geo_separatrix_arc(grid_info, geo);
   gkyl_tok_geo_release(geo);
   return arc;
+}
+
+struct gk_geometry *
+gkyl_gk_geometry_tok_new(struct gkyl_gk_geometry_inp *geometry_inp)
+{
+  return tok_geometry_new_trial(geometry_inp, NULL);
 }

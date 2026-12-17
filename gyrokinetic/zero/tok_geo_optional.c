@@ -88,6 +88,7 @@ struct tok_lsn_row {
 
 // Owned caches and reusable arrays for one optional geometry operation.
 struct tok_optional_workspace {
+  struct tok_wall_trial *trial; // Borrowed trial results; NULL for ordinary construction.
   struct tok_arc_cache_slot arc_cache[4]; // Refined contour arcs reused within this operation.
   unsigned long arc_cache_clock; // Last-access counter shared by the arc-cache slots.
   struct tok_leaves chain_leaves[TOK_EXT_CHAIN_MAX]; // Owned refinements of the current chain row.
@@ -100,12 +101,15 @@ struct tok_optional_workspace {
 /**
  * Allocate an empty workspace for one optional geometry or sizing operation.
  *
+ * @param trial Borrowed trial context; NULL for ordinary construction.
  * @return Owned workspace; release with tok_optional_workspace_release.
  */
 struct tok_optional_workspace *
-tok_optional_workspace_new(void)
+tok_optional_workspace_new(struct tok_wall_trial *trial)
 {
-  return gkyl_calloc(1, sizeof(struct tok_optional_workspace));
+  struct tok_optional_workspace *work = gkyl_calloc(1, sizeof(*work));
+  work->trial = trial;
+  return work;
 }
 
 /**
@@ -129,174 +133,7 @@ tok_optional_contour_derivatives(
   tok_contour_derivatives(z, dr, dz, dTheta_dtheta, ctx, deriv);
 }
 
-static _Thread_local bool wall_trial_active;
-static _Thread_local long wall_trial_failures;
-static _Thread_local int wall_trial_movable_edge;
-static _Thread_local bool wall_trial_fixed_violation;
-// A node of the NON-movable radial boundary lying outside the vessel is a
-// different thing from a fold, a bulge, or a movable boundary that ran out of
-// room: nothing the adjustment is permitted to move can fix it, because that
-// boundary is the separatrix row the block shares with the core. Tracked
-// separately so callers can classify the case instead of reporting a defect.
-static _Thread_local bool wall_trial_fixed_node_outside;
-// Set when a violation lies anywhere but the movable side of the block -- the
-// half of its radial span nearer the edge the trial may move (2026-10-05). A
-// trial whose every violation is on that side failed because the wall cuts the
-// region being shrunk; anything else -- the fixed side, an interior fold, a
-// strike step -- is not something shrinking that edge was ever going to fix.
-// A half span, not a cell count: the wall cuts a fixed physical depth, so a
-// cell layer would decide differently at each resolution (measured, NSTX-U
-// 203532: one cell at coarse, two at phase1).
-static _Thread_local bool wall_trial_outside_movable_side;
-// A construction failure inside a trial (2026-09-30): the row rule refused a
-// block, or the signed-Jacobian guard found a reversal. Both used to end the
-// process from inside a trial that was going to be discarded anyway. Recorded
-// here instead, so the adjuster can say what it means: a region the wall has
-// shrunk until it cannot be built is out of scope (region_degenerate); the
-// same at the requested bounds is the construction failing, reported cleanly.
-static _Thread_local bool wall_trial_row_rule_refused;
-static _Thread_local bool wall_trial_jacobian_invalid;
-// A declared plate that is not finite (tok_wall_block_pockets): a
-// declaration error, not a boundary any adjustment moves, and not the
-// separatrix leaving the machine.
-static _Thread_local bool wall_trial_plate_invalid;
-static _Thread_local bool wall_trial_capture;
-static _Thread_local int wall_trial_block;
-static _Thread_local double wall_trial_rho;
-
-void
-tok_wall_trial_begin(int movable_radial_edge)
-{
-  if (wall_trial_active) {
-    abort();
-  }
-  wall_trial_active = true;
-  wall_trial_failures = 0;
-  wall_trial_movable_edge = movable_radial_edge;
-  wall_trial_fixed_violation = false;
-  wall_trial_fixed_node_outside = false;
-  wall_trial_outside_movable_side = false;
-  wall_trial_row_rule_refused = false;
-  wall_trial_jacobian_invalid = false;
-  wall_trial_plate_invalid = false;
-  wall_trial_capture = false;
-}
-
-bool
-tok_wall_trial_is_active(void)
-{
-  return wall_trial_active;
-}
-
-void
-tok_wall_trial_note_row_rule_refused(void)
-{
-  if (wall_trial_active) {
-    wall_trial_row_rule_refused = true;
-  }
-}
-
-bool
-tok_wall_trial_note_jacobian_invalid(void)
-{
-  if (!wall_trial_active) {
-    return false;
-  }
-  wall_trial_jacobian_invalid = true;
-  return true;
-}
-
-bool
-tok_wall_trial_row_rule_refused(void)
-{
-  return wall_trial_row_rule_refused;
-}
-
-bool
-tok_wall_trial_jacobian_invalid(void)
-{
-  return wall_trial_jacobian_invalid;
-}
-
-void
-tok_wall_trial_capture_requested(int block, double rho)
-{
-  if (!wall_trial_active) {
-    abort();
-  }
-  wall_trial_capture = true;
-  wall_trial_block = block;
-  wall_trial_rho = rho;
-}
-
-long
-tok_wall_trial_end(void)
-{
-  if (!wall_trial_active) {
-    abort();
-  }
-  wall_trial_active = false;
-  return wall_trial_failures;
-}
-
-bool
-tok_wall_trial_record(bool fixed_radial_boundary)
-{
-  return tok_wall_trial_record_scope(fixed_radial_boundary, false);
-}
-
-bool
-tok_wall_trial_record_scope(bool fixed_radial_boundary, bool node_outside)
-{
-  return tok_wall_trial_record_where(fixed_radial_boundary, node_outside, false);
-}
-
-bool
-tok_wall_trial_record_where(bool fixed_radial_boundary, bool node_outside, bool on_movable_side)
-{
-  if (!wall_trial_active) {
-    return false;
-  }
-  ++wall_trial_failures;
-  wall_trial_fixed_violation |= fixed_radial_boundary;
-  wall_trial_fixed_node_outside |= fixed_radial_boundary && node_outside;
-  wall_trial_outside_movable_side |= !on_movable_side;
-  return true;
-}
-
-bool
-tok_wall_trial_only_movable_side(void)
-{
-  return wall_trial_failures > 0 && !wall_trial_outside_movable_side;
-}
-
-bool
-tok_wall_trial_has_fixed_violation(void)
-{
-  return wall_trial_fixed_violation;
-}
-
-bool
-tok_wall_trial_has_fixed_node_outside(void)
-{
-  return wall_trial_fixed_node_outside;
-}
-
-void
-tok_wall_trial_note_plate_invalid(void)
-{
-  if (wall_trial_active) {
-    wall_trial_plate_invalid = true;
-  }
-}
-
-bool
-tok_wall_trial_plate_invalid(void)
-{
-  return wall_trial_plate_invalid;
-}
 #include <gkyl_dg_bin_ops.h>
-
 #include <float.h>
 #include <math.h>
 #include <stdio.h>
@@ -311,18 +148,24 @@ tok_geo_same_flux(double psi_a, double psi_b)
   return fabs(psi_a - psi_b) <= 64.0 * DBL_EPSILON * scale;
 }
 
-// Is a point at computational radial coordinate x on the movable side of the
-// block -- no farther from the edge the current wall trial may move than from
-// the fixed edge? lo and hi are the block's global radial bounds.
+/**
+ * Classify a failure by its distance from the movable radial edge.
+ *
+ * @param trial Borrowed trial context; NULL has no movable side.
+ * @param x Computational radial coordinate of the failure.
+ * @param lo Lower global radial bound.
+ * @param hi Upper global radial bound.
+ * @return True for points in the half nearest the movable edge.
+ */
 static bool
-tok_wall_trial_on_movable_side(double x, double lo, double hi)
+tok_wall_trial_on_movable_side(const struct tok_wall_trial *trial, double x, double lo, double hi)
 {
-  if (wall_trial_movable_edge < 0) {
+  if (!trial || trial->movable_edge < 0) {
     return false;
   }
   const double mid = 0.5 * (lo + hi);
-  return wall_trial_movable_edge ? x >= mid || tok_geo_same_flux(x, mid) :
-                                   x <= mid || tok_geo_same_flux(x, mid);
+  return trial->movable_edge ? x >= mid || tok_geo_same_flux(x, mid) :
+                               x <= mid || tok_geo_same_flux(x, mid);
 }
 
 // Lower bound on the slope of the separatrix->far-boundary correspondence, as
@@ -1480,7 +1323,8 @@ tok_divertor_material_cap(
     fprintf(
       stderr,
       "TOK_GEO_DIVERTOR_CAP trial=%d ftype=%d theta_edge=%d slot=%d psi0=%.17g psi1=%.17g R0=%.17g Z0=%.17g R1=%.17g Z1=%.17g s0=%.17g s1=%.17g straight_chord_outside=1 native_arc=validated\n",
-      wall_trial_active, inp->ftype, theta_edge, slot, psi_p, psi_q, p[0], p[1], q[0], q[1], sp, sq
+      tok_wall_trial_is_active(geo->wall_trial), inp->ftype, theta_edge, slot, psi_p, psi_q, p[0],
+      p[1], q[0], q[1], sp, sq
     );
   }
   return true;
@@ -1500,6 +1344,10 @@ tok_wall_theta_end_on_declared_plate(
   const struct gkyl_tok_geo_grid_inp *inp, const struct gkyl_tok_geo *geo, int theta_edge
 )
 {
+  // Fixed-height cuts have no separately declared curve and need no pocket.
+  if (!geo->plate_spec) {
+    return false;
+  }
   if (geo->theta_orientation < 0) {
     theta_edge = 1 - theta_edge;
   }
@@ -1517,7 +1365,7 @@ tok_wall_theta_end_on_declared_plate(
 }
 
 // The pockets between this block's declared plates and the outline (see
-// tok_wall_pocket_build), set for the wall tests that follow on this thread.
+// tok_wall_pocket_build), owned by the containment context of this operation.
 // `nodal` (or null) holds node positions over `nrange` whose first/last theta
 // rows were placed ON the plates; they become pocket vertices. A plate that
 // leaves the outline by more than the outline resolves is reported, by the
@@ -1566,11 +1414,11 @@ tok_wall_block_pockets(
         "the declared plate is not finite\n",
         inp->ftype, end, rep.rz[0], rep.rz[1]
       );
-      tok_wall_trial_note_plate_invalid();
-      if (!tok_wall_trial_record_where(true, false, false)) {
+      tok_wall_trial_note_plate_invalid(geo->wall_trial);
+      if (!tok_wall_trial_record_where(geo->wall_trial, true, false, false)) {
         abort();
       }
-    } else if (rep.beyond_band && !tok_wall_trial_is_active()) {
+    } else if (rep.beyond_band && !tok_wall_trial_is_active(geo->wall_trial)) {
       if (geo->is_verbose) {
         fprintf(
           stderr,
@@ -5304,7 +5152,7 @@ tok_ext_build_theta_rows(
       stderr, "TOK_EXT_ROW_RULE REFUSED ftype=%d reason=rung_fractions_unavailable rows=%d\n",
       inp->ftype, m
     );
-    tok_wall_trial_note_row_rule_refused();
+    tok_wall_trial_note_row_rule_refused(work->trial);
     gkyl_free(rf);
     return false;
   }
@@ -5350,7 +5198,7 @@ tok_ext_build_theta_rows(
         stderr, "TOK_EXT_ROW_RULE REFUSED ftype=%d reason=row_trace_failed row=%d psi=%.17g\n",
         inp->ftype, k, psi_k
       );
-      tok_wall_trial_note_row_rule_refused();
+      tok_wall_trial_note_row_rule_refused(work->trial);
       ok = false;
       break;
     }
@@ -5364,7 +5212,7 @@ tok_ext_build_theta_rows(
           stderr, "TOK_EXT_ROW_RULE REFUSED ftype=%d reason=prev_sample_failed row=%d i=%d\n",
           inp->ftype, k, i
         );
-        tok_wall_trial_note_row_rule_refused();
+        tok_wall_trial_note_row_rule_refused(work->trial);
         ok = false;
         break;
       }
@@ -5434,7 +5282,7 @@ tok_ext_build_theta_rows(
           inp->ftype, (r1 == 1 || rf0 == 1) ? "no_fold_free_absorption" : "row_not_monotone", k,
           psi_k, off_m, cs[cn - 1] / (n - 1)
         );
-        tok_wall_trial_note_row_rule_refused();
+        tok_wall_trial_note_row_rule_refused(work->trial);
         ok = false;
         break;
       }
@@ -5688,9 +5536,9 @@ tok_build_trace_correspondence(
         // case PASSED silently (1-5 refusals per rung on the 450).  User
         // decision 2026-10-02: a refusal is fatal in a production build, so
         // the next baseline shows every case the rule cannot handle.  Inside
-        // a wall trial it stays a recorded diagnostic (the trial is built
-        // plain and judged on containment), as before.
-        if (!tok_wall_trial_is_active()) {
+        // a wall trial the fallback only permits cleanup; the recorded refusal
+        // prevents this incomplete candidate from certifying containment.
+        if (!tok_wall_trial_is_active(work->trial)) {
           fprintf(stderr, "TOK_EXT_LADDER reason=row_rule_refused_fatal ftype=%d\n", inp->ftype);
           return false;
         }
@@ -7260,7 +7108,7 @@ tok_ext_strike_step_check(
     if (!(rev > 1e-10 * fmax(1.0, fmax(fabs(psi), fabs(psi_nb))))) {
       continue;
     }
-    const bool trial = tok_wall_trial_record_scope(false, false);
+    const bool trial = tok_wall_trial_record_scope(work->trial, false, false);
     if (arc_ctx->geo->is_verbose || !trial) {
       fprintf(
         stderr,
@@ -8180,14 +8028,16 @@ tok_optional_calc_impl(
   // target uses its native material arc; all other edges retain chord checks.
   // Capture only diagnostic requested-boundary curves from the native corner
   // array. Reduced-dimensional app arrays have not retained these nodal data.
-  if (!boundary_only && wall_trial_active && wall_trial_capture && geo->is_verbose) {
-    int ip = wall_trial_movable_edge ? nrange->upper[PSI_IDX] : nrange->lower[PSI_IDX];
+  if (!boundary_only && tok_wall_trial_is_active(work->trial) && work->trial->capture &&
+      geo->is_verbose) {
+    int ip = (work->trial ? work->trial->movable_edge : -1) ? nrange->upper[PSI_IDX] :
+                                                              nrange->lower[PSI_IDX];
     for (int it = nrange->lower[TH_IDX]; it <= nrange->upper[TH_IDX]; ++it) {
       int idx[3] = {ip, nrange->lower[AL_IDX], it};
       const double *p = gkyl_array_cfetch(up->geo_corn.mc2p_nodal, gkyl_range_idx(nrange, idx));
       fprintf(
         stderr, "TOK_RHO_WALL_REQUESTED_CONTOUR block=%d node=%d rho=%.17g R=%.17g Z=%.17g\n",
-        wall_trial_block, it - nrange->lower[TH_IDX], wall_trial_rho, p[0], p[1]
+        work->trial->block, it - nrange->lower[TH_IDX], work->trial->rho, p[0], p[1]
       );
     }
   }
@@ -8201,14 +8051,12 @@ tok_optional_calc_impl(
   // Every test below, and the boundary-curve pass after it, judges against the
   // outline together with the pockets between these plates and the outline;
   // the plate-row nodes are pocket vertices.
-  struct tok_wall_pocket pocket[2] = {{0}};
+  struct tok_wall_context wall = {0};
   if (enforce_wall) {
     tok_wall_block_pockets(
-      inp, geo, (const bool[2]){plate_row_lo, plate_row_up}, up->geo_corn.mc2p_nodal, nrange, pocket
+      inp, geo, (const bool[2]){plate_row_lo, plate_row_up}, up->geo_corn.mc2p_nodal, nrange,
+      wall.pockets
     );
-  }
-  if (!boundary_only) {
-    tok_wall_pockets_set(&pocket[0], &pocket[1]);
   }
   if (enforce_wall) {
     for (int ip = nrange->lower[PSI_IDX]; ip <= nrange->upper[PSI_IDX]; ++ip) {
@@ -8217,15 +8065,16 @@ tok_optional_calc_impl(
         const double *p = gkyl_array_cfetch(up->geo_corn.mc2p_nodal, gkyl_range_idx(nrange, idx));
         const bool on_plate = (plate_row_lo && it == nrange->lower[TH_IDX]) ||
                               (plate_row_up && it == nrange->upper[TH_IDX]);
-        bool ok = tok_wall_point_inside(geo->efit, p);
+        bool ok = tok_wall_point_inside(geo->efit, p, &wall);
         // Report WHICH test failed. The old message printed only the node, so a
         // segment violation looked like a point violation -- and the node it
         // named was often comfortably inside the wall, which is actively
         // misleading when diagnosing a rejection.
         const char *fail_scope = ok ? "none" : "corner_node";
         double fail_q[2] = {p[0], p[1]};
-        bool fixed_row =
-          ip == (wall_trial_movable_edge == 0 ? nrange->upper[PSI_IDX] : nrange->lower[PSI_IDX]);
+        bool fixed_row = ip == ((work->trial ? work->trial->movable_edge : -1) == 0 ?
+                                  nrange->upper[PSI_IDX] :
+                                  nrange->lower[PSI_IDX]);
         bool fixed_failure = !ok && fixed_row;
         for (int d = 0; d < 3 && ok; d += 2) {
           if (idx[d] >= nrange->upper[d]) {
@@ -8239,7 +8088,7 @@ tok_optional_calc_impl(
           }
           idx[d]++;
           const double *q = gkyl_array_cfetch(up->geo_corn.mc2p_nodal, gkyl_range_idx(nrange, idx));
-          ok = tok_wall_segment_inside(geo->efit, p, q);
+          ok = tok_wall_segment_inside(geo->efit, p, q, &wall);
           if (!ok) {
             fail_scope = d == PSI_IDX ? "segment_psi" : "segment_theta";
             fail_q[0] = q[0];
@@ -8268,10 +8117,11 @@ tok_optional_calc_impl(
           // declaration to move; the second is a resolution to refine. They used
           // to print identically, so telling them apart meant running a
           // refinement sweep by hand.
-          bool far_inside = tok_wall_point_inside(geo->efit, fail_q);
+          bool far_inside = tok_wall_point_inside(geo->efit, fail_q, &wall);
           bool segment_bulge = far_inside && strncmp(fail_scope, "segment_", 8) == 0;
-          double excursion = segment_bulge ? tok_wall_segment_excursion(geo->efit, p, fail_q) : 0.0;
-          if (geo->is_verbose || !tok_wall_trial_is_active()) {
+          double excursion =
+            segment_bulge ? tok_wall_segment_excursion(geo->efit, p, fail_q, &wall) : 0.0;
+          if (geo->is_verbose || !tok_wall_trial_is_active(work->trial)) {
             fprintf(
               stderr,
               "TOK_GEO_WALL_DOMAIN_FAILED ftype=%d ip=%d it=%d rz=(%.17g,%.17g) "
@@ -8287,25 +8137,22 @@ tok_optional_calc_impl(
           // no farther from the movable edge's row than from the fixed one: the
           // node itself, both ends of a psi segment, or the row of a theta one.
           bool on_side = false;
-          if (wall_trial_movable_edge >= 0) {
+          if ((work->trial ? work->trial->movable_edge : -1) >= 0) {
             const int lo = nrange->lower[PSI_IDX], span = nrange->upper[PSI_IDX] - lo;
 #define TOK_ROW_ON_MOVABLE_SIDE(r) \
-  (wall_trial_movable_edge ? 2 * ((r) - lo) >= span : 2 * ((r) - lo) <= span)
+  ((work->trial ? work->trial->movable_edge : -1) ? 2 * ((r) - lo) >= span : 2 * ((r) - lo) <= span)
             on_side = TOK_ROW_ON_MOVABLE_SIDE(ip) &&
                       (strcmp(fail_scope, "segment_psi") != 0 || TOK_ROW_ON_MOVABLE_SIDE(ip + 1));
 #undef TOK_ROW_ON_MOVABLE_SIDE
           }
           if (!tok_wall_trial_record_where(
-                fixed_failure, strcmp(fail_scope, "corner_node") == 0, on_side
+                work->trial, fixed_failure, strcmp(fail_scope, "corner_node") == 0, on_side
               )) {
             abort();
           }
         }
       }
     }
-  }
-  if (!boundary_only) {
-    tok_wall_pockets_set(0, 0);
   }
 
   // A folded cell is a grid that is wrong, not merely poor: the map from
@@ -8497,9 +8344,6 @@ tok_optional_calc_impl(
     );
     abort();
   }
-  if (!boundary_only) {
-    tok_wall_pockets_set(&pocket[0], &pocket[1]);
-  }
   if (enforce_wall) {
     for (int side = 0; side < 2; ++side) {
       int idx[3] = {
@@ -8515,8 +8359,8 @@ tok_optional_calc_impl(
             points[k][d] = inp->cbasis.eval_expand(eta, coeff + d * inp->cbasis.num_basis);
           }
         }
-        if (!tok_wall_curve_inside(geo->efit, points[0], points[1], points[2])) {
-          if (geo->is_verbose || !tok_wall_trial_is_active()) {
+        if (!tok_wall_curve_inside(geo->efit, points[0], points[1], points[2], &wall)) {
+          if (geo->is_verbose || !tok_wall_trial_is_active(work->trial)) {
             fprintf(
               stderr,
               "TOK_GEO_WALL_DOMAIN_FAILED ftype=%d scope=radial_boundary_curve side=%d theta_cell=%d\n",
@@ -8524,7 +8368,8 @@ tok_optional_calc_impl(
             );
           }
           if (!tok_wall_trial_record_where(
-                side != wall_trial_movable_edge, false, side == wall_trial_movable_edge
+                work->trial, side != (work->trial ? work->trial->movable_edge : -1), false,
+                side == (work->trial ? work->trial->movable_edge : -1)
               )) {
             abort();
           }
@@ -8532,11 +8377,7 @@ tok_optional_calc_impl(
       }
     }
   }
-  if (!boundary_only) {
-    tok_wall_pockets_set(0, 0);
-  }
-  tok_wall_pocket_release(&pocket[0]);
-  tok_wall_pocket_release(&pocket[1]);
+  tok_wall_context_release(&wall);
 
   gkyl_nodal_ops_n2m(
     n2m, &inp->cbasis, &inp->cgrid, nrange, &up->local, 3, up->geo_corn.mc2nu_pos_nodal,
@@ -8995,7 +8836,7 @@ tok_optional_calc_interior(
   struct gkyl_nodal_ops *n2m = gkyl_nodal_ops_new(&inp->cbasis, &inp->cgrid, false);
   // Judged against the outline together with the pockets of the block's
   // declared plates (see the corner pass); no interior node is on a plate.
-  struct tok_wall_pocket pocket[2] = {{0}};
+  struct tok_wall_context wall = {0};
   if (enforce_wall) {
     tok_wall_block_pockets(
       inp, geo,
@@ -9005,17 +8846,17 @@ tok_optional_calc_interior(
         up->local.upper[TH_IDX] == up->global.upper[TH_IDX] &&
           tok_wall_theta_end_on_declared_plate(inp, geo, 1),
       },
-      0, nrange, pocket
+      0, nrange, wall.pockets
     );
   }
-  tok_wall_pockets_set(&pocket[0], &pocket[1]);
+
   struct gkyl_range_iter wall_iter;
   gkyl_range_iter_init(&wall_iter, nrange);
   while (enforce_wall && gkyl_range_iter_next(&wall_iter)) {
     const double *p =
       gkyl_array_cfetch(up->geo_int.mc2p_nodal, gkyl_range_idx(nrange, wall_iter.idx));
-    if (!tok_wall_point_inside(geo->efit, p)) {
-      if (geo->is_verbose || !tok_wall_trial_is_active()) {
+    if (!tok_wall_point_inside(geo->efit, p, &wall)) {
+      if (geo->is_verbose || !tok_wall_trial_is_active(work->trial)) {
         fprintf(
           stderr, "TOK_GEO_WALL_DOMAIN_FAILED ftype=%d scope=interior rz=(%.17g,%.17g)\n",
           inp->ftype, p[0], p[1]
@@ -9027,16 +8868,17 @@ tok_optional_calc_interior(
         up->basis.poly_order + 1, true
       );
       if (!tok_wall_trial_record_where(
-            false, false,
-            tok_wall_trial_on_movable_side(x, up->grid.lower[PSI_IDX], up->grid.upper[PSI_IDX])
+            work->trial, false, false,
+            tok_wall_trial_on_movable_side(
+              work->trial, x, up->grid.lower[PSI_IDX], up->grid.upper[PSI_IDX]
+            )
           )) {
         abort();
       }
     }
   }
-  tok_wall_pockets_set(0, 0);
-  tok_wall_pocket_release(&pocket[0]);
-  tok_wall_pocket_release(&pocket[1]);
+
+  tok_wall_context_release(&wall);
   gkyl_nodal_ops_n2m(
     n2m, &inp->cbasis, &inp->cgrid, nrange, &up->local, 3, up->geo_int.mc2p_nodal, up->geo_int.mc2p,
     true
@@ -9100,9 +8942,9 @@ tok_optional_calc_surface(
     enforce_wall && up->local.upper[TH_IDX] == up->global.upper[TH_IDX] &&
       tok_wall_theta_end_on_declared_plate(inp, geo, 1)
   };
-  struct tok_wall_pocket pocket[2] = {{0}};
+  struct tok_wall_context wall = {0};
   if (enforce_wall) {
-    tok_wall_block_pockets(inp, geo, plate_end, 0, nrange, pocket);
+    tok_wall_block_pockets(inp, geo, plate_end, 0, nrange, wall.pockets);
   }
 
   // Used for finite differences.
@@ -9405,14 +9247,14 @@ tok_optional_calc_surface(
               // the root finder; the plate was checked against the outline
               // with its pocket. Every other face node is judged against the
               // outline and the pockets.
-              const bool on_plate = dir == 2 &&
-                                    ((it == nrange->lower[TH_IDX] && plate_end[0] && pocket[0].n) ||
-                                     (it == nrange->upper[TH_IDX] && plate_end[1] && pocket[1].n));
-              tok_wall_pockets_set(&pocket[0], &pocket[1]);
-              bool inside = on_plate || tok_wall_point_inside(geo->efit, wall_point);
-              tok_wall_pockets_set(0, 0);
+              const bool on_plate =
+                dir == 2 && ((it == nrange->lower[TH_IDX] && plate_end[0] && wall.pockets[0].n) ||
+                             (it == nrange->upper[TH_IDX] && plate_end[1] && wall.pockets[1].n));
+
+              bool inside = on_plate || tok_wall_point_inside(geo->efit, wall_point, &wall);
+
               if (!inside) {
-                if (geo->is_verbose || !tok_wall_trial_is_active()) {
+                if (geo->is_verbose || !tok_wall_trial_is_active(work->trial)) {
                   fprintf(
                     stderr,
                     "TOK_GEO_WALL_DOMAIN_FAILED ftype=%d scope=face dir=%d rz=(%.17g,%.17g)\n",
@@ -9425,9 +9267,9 @@ tok_optional_calc_surface(
                   dir == 0 ? 1 : up->basis.poly_order + 1, dir != 0
                 );
                 if (!tok_wall_trial_record_where(
-                      false, false,
+                      work->trial, false, false,
                       tok_wall_trial_on_movable_side(
-                        x, up->grid.lower[PSI_IDX], up->grid.upper[PSI_IDX]
+                        work->trial, x, up->grid.lower[PSI_IDX], up->grid.upper[PSI_IDX]
                       )
                     )) {
                   abort();
@@ -9557,8 +9399,7 @@ tok_optional_calc_surface(
   gkyl_free(arc_ctx.ext_ladder_w);
   gkyl_free(arc_ctx.ext_ladder_rf);
   gkyl_free(ordered_trace_storage);
-  tok_wall_pocket_release(&pocket[0]);
-  tok_wall_pocket_release(&pocket[1]);
+  tok_wall_context_release(&wall);
 }
 
 // An extended block's theta interval as exactly its share of its chain's

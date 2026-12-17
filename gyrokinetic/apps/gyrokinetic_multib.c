@@ -133,7 +133,7 @@ static struct gkyl_gyrokinetic_app *
 singleb_app_new_geom_from_block(
   const struct gkyl_gyrokinetic_multib *mbinp, int bid,
   const struct gkyl_gyrokinetic_multib_app *mbapp, const struct gkyl_gk_block_geom_info *bgi,
-  bool write_geometry
+  bool write_geometry, struct tok_wall_trial *trial
 )
 {
   // For kinetic simulations, block dimension defined configuration-space dimensionality.
@@ -212,7 +212,7 @@ singleb_app_new_geom_from_block(
   app_inp->metadata.num_attributes = mbapp->io_meta_basic_len;
   app_inp->metadata.attributes = mbapp->io_meta_basic;
 
-  struct gkyl_gyrokinetic_app *app = gyrokinetic_app_new_geom(app_inp, true, write_geometry);
+  struct gkyl_gyrokinetic_app *app = gyrokinetic_app_new_geom(app_inp, true, write_geometry, trial);
   gkyl_free(app_inp);
   return app;
 }
@@ -225,7 +225,7 @@ singleb_app_new_geom(
 {
   const struct gkyl_gk_block_geom_info *bgi =
     gkyl_gk_block_geom_get_block(mbapp->gk_block_geom, bid);
-  return singleb_app_new_geom_from_block(mbinp, bid, mbapp, bgi, false);
+  return singleb_app_new_geom_from_block(mbinp, bid, mbapp, bgi, false, NULL);
 }
 
 // Construct single-block App solver for given block ID.
@@ -790,11 +790,11 @@ gyrokinetic_multib_adjust_wall(const struct gkyl_gyrokinetic_multib *inp)
   // X-point compression. Other modes need their own trial/transfer contract.
   int ranks = 0;
   gkyl_comm_get_size(inp->comm, &ranks);
-  if (ranks != 1 || inp->poly_order != 1) {
+  if (ranks != 1 || inp->poly_order != 1 || ndim < 2 || ndim > 3) {
     fprintf(
       stderr,
-      "TOK_RHO_WALL_ADJUST_FAILED reason=unsupported_configuration ranks=%d poly_order=%d\n", ranks,
-      inp->poly_order
+      "TOK_RHO_WALL_ADJUST_FAILED reason=unsupported_configuration ranks=%d poly_order=%d ndim=%d\n",
+      ranks, inp->poly_order, ndim
     );
     goto cleanup;
   }
@@ -981,56 +981,48 @@ gyrokinetic_multib_adjust_wall(const struct gkyl_gyrokinetic_multib *inp)
       for (int d = 0; d < ndim; ++d) {
         bi.cuts[d] = 1;
       }
-      // A trial asks ONE question: does this candidate radial boundary keep the
-      // block inside the vessel? That does not depend on the X-point seam
-      // refinement, and running the optimizer here would nest its trial
-      // machinery inside ours -- both drive relaxed_xpt_seam_trial_status, so
-      // the inner search would scribble on the outer one -- and pay a candidate
-      // search per step for an answer it cannot change. Build the trials plain.
-      // The settled boundary is then built normally, optimizer and all, by the
-      // ordinary path below.
+      // Keep radial candidates inexpensive by deferring seam optimization to
+      // the production rebuild. Complete plain maps supply containment evidence;
+      // refused row correspondence cannot certify a bound. Final geometry must
+      // still pass the production wall and metric guards with the requested map.
       bi.geometry.tok_grid_info.relaxed_xpt_seam_optimize = false;
       bi.geometry.tok_grid_info.relaxed_xpt_seam_trial_status = 0;
       if (verbose) {
         fprintf(stderr, "TOK_RHO_WALL_TRIAL iteration=%d block=%d\n", iteration, b);
       }
-      tok_wall_trial_begin(bounds[b].family ? bounds[b].edge : -1);
+      struct tok_wall_trial trial = {0};
+      tok_wall_trial_begin(&trial, bounds[b].family ? bounds[b].edge : -1);
       if (iteration == 0 && bounds[b].family) {
-        tok_wall_trial_capture_requested(b, bounds[b].requested);
+        tok_wall_trial_capture_requested(&trial, b, bounds[b].requested);
       }
       struct gkyl_gyrokinetic_app *app =
-        singleb_app_new_geom_from_block(probe_inp, b, probe, &bi, false);
-      long violations = tok_wall_trial_end();
-      bool fixed_violation = tok_wall_trial_has_fixed_violation();
-      bool separatrix_outside = tok_wall_trial_has_fixed_node_outside();
-      bool plate_invalid = tok_wall_trial_plate_invalid();
-      bool rule_refused = tok_wall_trial_row_rule_refused();
-      bool jac_invalid = tok_wall_trial_jacobian_invalid();
+        singleb_app_new_geom_from_block(probe_inp, b, probe, &bi, false, &trial);
+      long violations = tok_wall_trial_end(&trial);
+      bool fixed_violation = tok_wall_trial_has_fixed_violation(&trial);
+      bool fixed_node_outside = tok_wall_trial_has_fixed_node_outside(&trial);
+      bool plate_invalid = tok_wall_trial_plate_invalid(&trial);
+      bool rule_refused = tok_wall_trial_row_rule_refused(&trial);
+      bool jac_invalid = tok_wall_trial_jacobian_invalid(&trial);
       gkyl_gyrokinetic_app_release_geom(app);
-      // A construction failure inside a trial -- the row rule refused a block
-      // or the signed-Jacobian guard reversed -- is a DIAGNOSTIC, not a
-      // verdict (2026-10-01). A trial is built plain, without the X-point seam
-      // optimizer, and answers one question, containment; its construction can
-      // fail where the production build of the same bounds does not. Measured
-      // on NSTX-U at phase1: 203970's iteration-0 trial of PF_LO_L reverses the
-      // guard at the last row, and the production grid at the same bounds is
-      // sign-definite at every interior Gauss node; 205079's trial 25 of 34
-      // reverses and bound 34 is selected and clean. Before 2026-09-30 such a
-      // trial killed the process (the "Jacobian aborts" of handoff 09); on
-      // 2026-09-30 it was turned into a refusal (region_degenerate at a
-      // stepped bound, construction_failed_at_requested_bounds otherwise), which
-      // refused 203970 and excluded 205079 for geometry neither shot ships.
-      // So the flags are recorded and printed, the wall verdict below stands,
-      // and the production build keeps the fatal guard: a geometry that really
-      // folds still fails, loudly, with the guard's own line.
-      if (rule_refused || jac_invalid) {
-        if (verbose) {
-          fprintf(
-            stderr,
-            "TOK_RHO_WALL_TRIAL_CONSTRUCTION_NOTE iteration=%d block=%d row_rule_refused=%d jacobian_invalid=%d diagnostic_only=1\n",
-            iteration, b, (int)rule_refused, (int)jac_invalid
-          );
-        }
+      // A refused row never completed the map's containment checks. It cannot
+      // certify a candidate, even if it happened to record no outside points.
+      if (rule_refused) {
+        fprintf(
+          stderr,
+          "TOK_RHO_WALL_ADJUST_FAILED reason=trial_containment_incomplete iteration=%d block=%d\n",
+          iteration, b
+        );
+        goto cleanup;
+      }
+      // All corner/interior/surface maps were checked before metrics. A plain
+      // trial's determinant can fail where the final seam-optimized map succeeds;
+      // retain that diagnostic, and rebuild with hard guards before exposing it.
+      if (jac_invalid && verbose) {
+        fprintf(
+          stderr,
+          "TOK_RHO_WALL_TRIAL_CONSTRUCTION_NOTE iteration=%d block=%d jacobian_invalid=1 diagnostic_only=1\n",
+          iteration, b
+        );
       }
       if (violations) {
         if (verbose) {
@@ -1045,18 +1037,15 @@ gyrokinetic_multib_adjust_wall(const struct gkyl_gyrokinetic_multib *inp)
           fprintf(stderr, "TOK_RHO_WALL_ADJUST_FAILED reason=declared_plate_invalid block=%d\n", b);
           goto cleanup;
         }
-        if (separatrix_outside) {
-          // The offending node is on the block's non-movable radial boundary --
-          // the separatrix row it shares with the core -- and the node itself
-          // is outside the vessel, not merely an edge bulging past it. So the
-          // plasma boundary leaves the machine, which makes the configuration
-          // inner-wall-limited rather than diverted. This is a property of the
-          // equilibrium and its own limiter, not a defect and not something a
-          // boundary adjustment can reach: the row is a declared join, and
-          // moving one side of a join would tear the seam.
-          fprintf(
-            stderr, "TOK_RHO_WALL_ADJUST_FAILED reason=separatrix_outside_vessel block=%d\n", b
-          );
+        if (fixed_node_outside) {
+          // Shrinking the opposite edge cannot move this outside node. The
+          // fixed edge may be the separatrix or another declared flux surface;
+          // preserve that distinction in the diagnostic.
+          double fixed_psi = bounds[b].edge ? bi.lower[0] : bi.upper[0];
+          const char *reason = bounds[b].family && rho_wall_same(fixed_psi, bounds[b].sep) ?
+                                 "separatrix_outside_vessel" :
+                                 "fixed_boundary_outside_vessel";
+          fprintf(stderr, "TOK_RHO_WALL_ADJUST_FAILED reason=%s block=%d\n", reason, b);
           goto cleanup;
         }
         if (fixed_violation) {
@@ -1072,7 +1061,7 @@ gyrokinetic_multib_adjust_wall(const struct gkyl_gyrokinetic_multib *inp)
           goto cleanup;
         }
         int g = bounds[b].group;
-        bool on_side = tok_wall_trial_only_movable_side();
+        bool on_side = tok_wall_trial_only_movable_side(&trial);
         bounds[g].reject_on_movable_side = failed[g] ? bounds[g].reject_on_movable_side && on_side :
                                                        on_side;
         failed[g] = true;
@@ -1080,11 +1069,10 @@ gyrokinetic_multib_adjust_wall(const struct gkyl_gyrokinetic_multib *inp)
         any = true;
       }
     }
-    // A group that just became admissible on the COARSE lattice has only
-    // bracketed the answer, not found it. Rewind one coarse step and re-approach
-    // finely before anything is selected, or the reported boundary would sit up
-    // to one coarse increment inside the true limit -- discarding SOL width
-    // that fits, which is the whole reason the fine step exists.
+    // Refine the last coarse interval before selecting a bound. This avoids
+    // coarse-step overshoot for a monotone acceptance transition; arbitrary
+    // discrete grids need not be monotone. The geometry regressions compare
+    // this accelerator with exhaustive fine stepping for SOL and PF cases.
     bool owed_polish = false;
     if (!any) {
       for (int g = 0; g < n; ++g) {
@@ -1328,6 +1316,12 @@ gyrokinetic_multib_app_wall_wrapper(const struct gkyl_gyrokinetic_multib *inp, b
     const struct gkyl_gk_block_geom *bg = inp->gk_block_geom;
     for (int b = 0; b < gkyl_gk_block_geom_num_blocks(bg); ++b) {
       const struct gkyl_gk_block_geom_info *bi = gkyl_gk_block_geom_get_block(bg, b);
+      if (gkyl_gk_block_geom_ndim(bg) > 1 &&
+          (!rho_wall_isfinite(bi->lower[0]) || !rho_wall_isfinite(bi->upper[0]) ||
+           !(bi->upper[0] > bi->lower[0]))) {
+        fprintf(stderr, "TOK_RHO_WALL_ADJUST_FAILED reason=invalid_radial_bounds block=%d\n", b);
+        return 0;
+      }
       if (bi->geometry.geometry_id == GKYL_GEOMETRY_TOKAMAK &&
           !bi->geometry.tok_grid_info.enforce_wall) {
         fprintf(stderr, "TOK_RHO_WALL_ADJUST_FAILED reason=wall_not_enforced block=%d\n", b);
@@ -4583,7 +4577,7 @@ xpt_optimizer_evaluate_candidate(
     trial_inp->relaxed_xpt_seam_optimize = false;
     trial_inp->relaxed_xpt_seam_optimizer_trial = true;
     trial_inp->relaxed_xpt_seam_trial_status = &status[pair_side];
-    trial_apps[b] = singleb_app_new_geom_from_block(mbinp, bid, app, &trial_bgi, false);
+    trial_apps[b] = singleb_app_new_geom_from_block(mbinp, bid, app, &trial_bgi, false, NULL);
     owned[b] = true;
 
     bool status_valid = xpt_optimizer_status_valid(&status[pair_side]);
@@ -4974,7 +4968,8 @@ xpt_optimizer_apply_selection(
     production_inp->relaxed_xpt_seam_optimize = false;
     production_inp->relaxed_xpt_seam_optimizer_trial = true;
     production_inp->relaxed_xpt_seam_trial_status = &status[pair_side];
-    candidate_apps[b] = singleb_app_new_geom_from_block(mbinp, bid, app, &production_bgi, false);
+    candidate_apps[b] =
+      singleb_app_new_geom_from_block(mbinp, bid, app, &production_bgi, false, NULL);
     owned[b] = true;
 
     bool status_valid = xpt_optimizer_status_valid(&status[pair_side]);
@@ -5026,7 +5021,8 @@ xpt_optimizer_apply_selection(
       ginp->relaxed_xpt_seam_optimizer_trial = false;
       ginp->relaxed_xpt_seam_trial_status = NULL;
       gkyl_gyrokinetic_app_release_geom(candidate_apps[b]);
-      candidate_apps[b] = singleb_app_new_geom_from_block(mbinp, bid, app, &production_bgi, true);
+      candidate_apps[b] =
+        singleb_app_new_geom_from_block(mbinp, bid, app, &production_bgi, true, NULL);
       gkyl_gyrokinetic_app_release_geom(app->singleb_apps[b]);
       app->singleb_apps[b] = candidate_apps[b];
     } else {

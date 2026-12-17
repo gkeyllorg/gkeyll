@@ -4624,8 +4624,8 @@ test_tok_optional_workspace_ho(void)
     double expected_b = gkyl_tok_geo_separatrix_arc(&other, geo_b);
     TEST_ASSERT(expected_a > 0 && expected_b > 0);
     TEST_CHECK(fabs(expected_a - expected_b) > 1e-6);
-    struct tok_optional_workspace *work_a = tok_optional_workspace_new();
-    struct tok_optional_workspace *work_b = tok_optional_workspace_new();
+    struct tok_optional_workspace *work_a = tok_optional_workspace_new(NULL);
+    struct tok_optional_workspace *work_b = tok_optional_workspace_new(NULL);
     TEST_CHECK(tok_optional_separatrix_arc(&block, geo_a, work_a) == expected_a);
     TEST_CHECK(tok_optional_separatrix_arc(&other, geo_b, work_b) == expected_b);
 
@@ -4638,7 +4638,7 @@ test_tok_optional_workspace_ho(void)
   }
 
   // An operation that never populates its caches still has a valid release path.
-  tok_optional_workspace_release(tok_optional_workspace_new());
+  tok_optional_workspace_release(tok_optional_workspace_new(NULL));
 }
 
 // Different equilibria, plate callbacks and wall targets must not reuse stale

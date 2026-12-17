@@ -10,10 +10,11 @@
 
 // Inward rho increments for the wall adjustment, searched in two phases.
 //
-// The search walks inward from the requested boundary and takes the FIRST
-// admissible rho, so the increment sets the PRECISION of the answer, not just
-// the speed: with a 1e-3 step the search can overshoot the true limit by up to
-// 1e-3 of rho and discard SOL width that would have fit.
+// The fine increment sets the final search resolution, not just its speed.
+// For monotone containment a coarse step can overshoot the limit by nearly
+// 1e-3 of rho and discard width that would have fit. Arbitrary discrete maps
+// need not have monotone acceptance: coarse bracketing is an accelerator,
+// not a proof that every earlier fine candidate failed.
 //
 // But a single fine step is slow when the request starts far outside. A
 // widened ASDEX declaration beginning 0.02 of rho beyond the admissible
@@ -21,7 +22,7 @@
 // was killed by a 1800 s per-case timeout mid-convergence.
 //
 // So: approach on the COARSE lattice, then polish on the FINE one. When a
-// coarse step first lands admissible, the answer is bracketed within one
+// coarse step first lands admissible, a monotone transition is bracketed within one
 // coarse increment; rewinding one coarse step and re-approaching finely
 // recovers the full 1e-4 precision for ~10 extra trials instead of ~220. The
 // coarse phase is a search accelerator and never the reported answer.

@@ -1,3 +1,5 @@
+#include <gkyl_tok_geo_wall_trial_priv.h>
+#include <gkyl_gk_geometry_priv.h>
 #include <stdarg.h>
 #include <stdint.h>
 
@@ -417,7 +419,9 @@ fail:
 }
 
 gkyl_gyrokinetic_app *
-gyrokinetic_app_new_geom(struct gkyl_gk *gk, bool is_multib, bool write_geometry)
+gyrokinetic_app_new_geom(
+  struct gkyl_gk *gk, bool is_multib, bool write_geometry, struct tok_wall_trial *trial
+)
 {
   if (!is_multib) {
     gyrokinetic_check_input_metadata(&gk->metadata);
@@ -759,7 +763,7 @@ gyrokinetic_app_new_geom(struct gkyl_gk *gk, bool is_multib, bool write_geometry
       gk_geom_3d = gkyl_gk_geometry_new(app->gk_geom, &geometry_inp, false);
       break;
     case GKYL_GEOMETRY_TOKAMAK:
-      gk_geom_3d = gkyl_gk_geometry_tok_new(&geometry_inp);
+      gk_geom_3d = tok_geometry_new_trial(&geometry_inp, trial);
       break;
     case GKYL_GEOMETRY_MIRROR:
       gk_geom_3d = gkyl_gk_geometry_mirror_new(&geometry_inp);
@@ -773,7 +777,7 @@ gyrokinetic_app_new_geom(struct gkyl_gk *gk, bool is_multib, bool write_geometry
   if (geometry_inp.geometry_id != GKYL_GEOMETRY_FROMFILE) {
     // Deflate geometry if necessary.
     if (app->cdim < 3) {
-      app->gk_geom = gkyl_gk_geometry_deflate(gk_geom_3d, &geometry_inp);
+      app->gk_geom = gk_geometry_deflate_trial(gk_geom_3d, &geometry_inp, trial);
     } else {
       app->gk_geom = gkyl_gk_geometry_acquire(gk_geom_3d);
     }
@@ -1130,13 +1134,13 @@ gyrokinetic_app_new_geom(struct gkyl_gk *gk, bool is_multib, bool write_geometry
 gkyl_gyrokinetic_app *
 gkyl_gyrokinetic_app_new_geom(struct gkyl_gk *gk)
 {
-  return gyrokinetic_app_new_geom(gk, false, true);
+  return gyrokinetic_app_new_geom(gk, false, true, NULL);
 }
 
 gkyl_gyrokinetic_app *
 gkyl_gyrokinetic_app_new_geom_no_write(struct gkyl_gk *gk)
 {
-  return gyrokinetic_app_new_geom(gk, false, false);
+  return gyrokinetic_app_new_geom(gk, false, false, NULL);
 }
 
 static void

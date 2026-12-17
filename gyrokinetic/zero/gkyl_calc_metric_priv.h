@@ -2,6 +2,8 @@
 #include <gkyl_rect_grid.h>
 #include <assert.h>
 #include <math.h>
+struct tok_wall_trial;
+
 GKYL_CU_DH
 
 struct gkyl_calc_metric {
@@ -23,6 +25,7 @@ struct gkyl_calc_metric {
   int rz_expected_jacobian_sign;
   bool rz_jacobian_valid;
   bool rz_jacobian_guard_nonfatal;
+  struct tok_wall_trial *wall_trial; // Borrowed construction-only trial context; NULL normally.
   bool is_verbose; // Report metric-identity residuals inside tolerance too.
 };
 

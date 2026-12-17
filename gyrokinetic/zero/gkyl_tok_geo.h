@@ -66,6 +66,8 @@ enum gkyl_tok_geo_type {
   GKYL_GEOMETRY_TOKAMAK_IWL // Inner Wall Limited
 };
 
+struct tok_wall_trial;
+
 struct gkyl_tok_geo {
   struct gkyl_efit *efit;
 
@@ -180,6 +182,7 @@ struct gkyl_tok_geo {
   // permutation was found, and the Z solve then keeps its sampling scan.
   int cubic_transpose[16];
   bool cubic_transpose_ok;
+  struct tok_wall_trial *wall_trial; // Borrowed construction-only trial context; NULL normally.
 };
 
 // Inputs to create a new GK geometry creation object

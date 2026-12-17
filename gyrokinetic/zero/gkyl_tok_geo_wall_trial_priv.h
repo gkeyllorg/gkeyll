@@ -1,52 +1,258 @@
 #pragma once
 #include <stdbool.h>
+#include <assert.h>
 
-// Internal, thread-local collection for a disposable, no-output geometry trial.
-// No environment variable enables collection. The owner MUST discard the trial
-// and perform ordinary hard-guarded construction before exposing any geometry.
-// Non-wall failures retain their normal behavior.
-void tok_wall_trial_begin(int movable_radial_edge);
-void tok_wall_trial_capture_requested(int block, double rho);
-long tok_wall_trial_end(void);
-bool tok_wall_trial_record(bool fixed_radial_boundary);
-bool tok_wall_trial_has_fixed_violation(void);
+// Caller-owned results for one disposable geometry trial. Never attached to
+// an exposed production geometry; final construction retains its hard guards.
+struct tok_wall_trial {
+  bool active; // Whether this disposable trial is collecting failures.
+  long failures; // Number of failed containment checks.
+  int movable_edge; // Movable computational radial edge (0/1), or -1 for a fixed block.
+  bool fixed_violation; // A containment failure touched a fixed radial boundary.
+  bool fixed_node_outside; // A node on a fixed radial boundary lay outside the vessel.
+  bool outside_movable_side; // A failure occurred away from the movable half of the block.
+  bool row_rule_refused; // The requested row correspondence could not be constructed.
+  bool jacobian_invalid; // A production determinant or metric check failed.
+  bool plate_invalid; // A declared plate supplied invalid coordinates.
+  bool capture; // Whether to report the requested radial boundary contour.
+  int block; // Block identifier for requested-contour diagnostics.
+  double rho; // Requested normalized radius for diagnostics.
+};
 
-/** Record a wall violation, saying whether the offending node was itself
- * outside the vessel (as opposed to an edge between two inside nodes bulging
- * out). Only the first kind, on a non-movable radial boundary, means the
- * plasma boundary leaves the machine. */
-bool tok_wall_trial_record_scope(bool fixed_radial_boundary, bool node_outside);
-/** As tok_wall_trial_record_scope, also saying whether the violation lies on
- * the movable side of the block: the half of its radial span nearer the edge
- * the trial may move (2026-10-05). A violation whose location is not known
- * counts as off that side. */
-bool tok_wall_trial_record_where(
-  bool fixed_radial_boundary, bool node_outside, bool on_movable_side
+/**
+ * Initialize an inactive trial context for a new disposable construction.
+ *
+ * @param trial Caller-owned, zero-initialized or previously ended context.
+ * @param movable_radial_edge Movable radial edge (0/1), or -1 when neither edge may move.
+ */
+static inline void
+tok_wall_trial_begin(struct tok_wall_trial *trial, int movable_radial_edge)
+{
+  assert(trial && !trial->active);
+  *trial = (struct tok_wall_trial){.active = true, .movable_edge = movable_radial_edge};
+}
+
+/**
+ * Test whether a trial context is collecting failures.
+ *
+ * @param trial Borrowed context; NULL selects ordinary hard-guarded construction.
+ * @return True only while the supplied trial is active.
+ */
+static inline bool
+tok_wall_trial_is_active(const struct tok_wall_trial *trial)
+{
+  return trial && trial->active;
+}
+
+/**
+ * Enable requested-boundary diagnostics for this trial.
+ *
+ * @param trial Active caller-owned context.
+ * @param block Block identifier for diagnostics.
+ * @param rho Requested normalized radius.
+ */
+static inline void
+tok_wall_trial_capture_requested(struct tok_wall_trial *trial, int block, double rho)
+{
+  assert(tok_wall_trial_is_active(trial));
+  trial->capture = true;
+  trial->block = block;
+  trial->rho = rho;
+}
+
+/**
+ * End collection while retaining the trial results for its owner.
+ *
+ * @param trial Active caller-owned context.
+ * @return Number of failed containment checks.
+ */
+static inline long
+tok_wall_trial_end(struct tok_wall_trial *trial)
+{
+  assert(tok_wall_trial_is_active(trial));
+  trial->active = false;
+  return trial->failures;
+}
+
+/**
+ * Record a containment failure and its physical location.
+ *
+ * @param trial Borrowed context; NULL retains fatal production behavior.
+ * @param fixed_radial_boundary Whether the failure touches a fixed radial boundary.
+ * @param node_outside Whether a node itself lies outside, rather than an intervening edge.
+ * @param on_movable_side Whether the failure lies in the half nearest the movable radial edge.
+ * @return True if collected; false if the caller must retain normal failure handling.
+ */
+static inline bool
+tok_wall_trial_record_where(
+  struct tok_wall_trial *trial, bool fixed_radial_boundary, bool node_outside, bool on_movable_side
+)
+{
+  if (!tok_wall_trial_is_active(trial)) {
+    return false;
+  }
+  ++trial->failures;
+  trial->fixed_violation |= fixed_radial_boundary;
+  trial->fixed_node_outside |= fixed_radial_boundary && node_outside;
+  trial->outside_movable_side |= !on_movable_side;
+  return true;
+}
+
+/**
+ * Record a containment failure whose movable-side location is unknown.
+ *
+ * @param trial Borrowed context; NULL retains fatal production behavior.
+ * @param fixed_radial_boundary Whether the failure touches a fixed radial boundary.
+ * @param node_outside Whether a node itself lies outside the vessel.
+ * @return True if an active trial collected the failure.
+ */
+static inline bool
+tok_wall_trial_record_scope(
+  struct tok_wall_trial *trial, bool fixed_radial_boundary, bool node_outside
+)
+{
+  return tok_wall_trial_record_where(trial, fixed_radial_boundary, node_outside, false);
+}
+
+/**
+ * Record a containment failure whose movable-side location is unknown.
+ *
+ * @param trial Borrowed context; NULL retains fatal production behavior.
+ * @param fixed_radial_boundary Whether the failure touches a fixed radial boundary.
+ * @return True if an active trial collected the failure.
+ */
+static inline bool
+tok_wall_trial_record(struct tok_wall_trial *trial, bool fixed_radial_boundary)
+{
+  return tok_wall_trial_record_where(trial, fixed_radial_boundary, false, false);
+}
+
+/**
+ * Check whether a containment failure touched a fixed radial boundary.
+ *
+ * @param trial Borrowed active or ended context; NULL has no recorded failure.
+ * @return Whether this condition was recorded.
+ */
+static inline bool
+tok_wall_trial_has_fixed_violation(const struct tok_wall_trial *trial)
+{
+  return trial && trial->fixed_violation;
+}
+
+/**
+ * Check whether a node on a fixed radial boundary lies outside the vessel.
+ *
+ * @param trial Borrowed active or ended context; NULL has no recorded failure.
+ * @return Whether this condition was recorded.
+ */
+static inline bool
+tok_wall_trial_has_fixed_node_outside(const struct tok_wall_trial *trial)
+{
+  return trial && trial->fixed_node_outside;
+}
+
+/**
+ * Check whether a declared plate supplied invalid coordinates.
+ *
+ * @param trial Borrowed active or ended context; NULL has no recorded failure.
+ * @return Whether this condition was recorded.
+ */
+static inline bool
+tok_wall_trial_plate_invalid(const struct tok_wall_trial *trial)
+{
+  return trial && trial->plate_invalid;
+}
+
+/**
+ * Check whether row correspondence failed during construction.
+ *
+ * @param trial Borrowed active or ended context; NULL has no recorded failure.
+ * @return Whether this condition was recorded.
+ */
+static inline bool
+tok_wall_trial_row_rule_refused(const struct tok_wall_trial *trial)
+{
+  return trial && trial->row_rule_refused;
+}
+
+/**
+ * Check whether a metric or determinant guard failed.
+ *
+ * @param trial Borrowed active or ended context; NULL has no recorded failure.
+ * @return Whether this condition was recorded.
+ */
+static inline bool
+tok_wall_trial_jacobian_invalid(const struct tok_wall_trial *trial)
+{
+  return trial && trial->jacobian_invalid;
+}
+
+/**
+ * Check whether every recorded containment failure was on the movable side.
+ *
+ * @param trial Borrowed active or ended context; NULL has no recorded failure.
+ * @return True if there are failures and all have known movable-side locations.
+ */
+static inline bool
+tok_wall_trial_only_movable_side(const struct tok_wall_trial *trial)
+{
+  return trial && trial->failures > 0 && !trial->outside_movable_side;
+}
+
+/**
+ * Record invalid declared-plate coordinates in an active trial.
+ *
+ * @param trial Borrowed context; NULL leaves production failure handling unchanged.
+ */
+static inline void
+tok_wall_trial_note_plate_invalid(struct tok_wall_trial *trial)
+{
+  if (!tok_wall_trial_is_active(trial)) {
+    return;
+  }
+  trial->plate_invalid = true;
+}
+
+/**
+ * Record a row-correspondence refusal in an active trial.
+ *
+ * @param trial Borrowed context; NULL leaves production failure handling unchanged.
+ */
+static inline void
+tok_wall_trial_note_row_rule_refused(struct tok_wall_trial *trial)
+{
+  if (!tok_wall_trial_is_active(trial)) {
+    return;
+  }
+  trial->row_rule_refused = true;
+}
+
+/**
+ * Record a metric or determinant failure in an active trial.
+ *
+ * @param trial Borrowed context; NULL leaves production failure handling unchanged.
+ * @return True if the failure was collected.
+ */
+static inline bool
+tok_wall_trial_note_jacobian_invalid(struct tok_wall_trial *trial)
+{
+  if (!tok_wall_trial_is_active(trial)) {
+    return false;
+  }
+  trial->jacobian_invalid = true;
+  return true;
+}
+
+struct gkyl_gk_geometry_inp;
+struct gk_geometry;
+
+/**
+ * Construct disposable tokamak geometry with an explicit wall-trial context.
+ *
+ * @param geometry_inp Geometry inputs, using the ordinary dimensional augmentation.
+ * @param trial Borrowed active context; NULL requests ordinary construction.
+ * @return Owned geometry; trial geometry must be discarded after reading the results.
+ */
+struct gk_geometry *tok_geometry_new_trial(
+  struct gkyl_gk_geometry_inp *geometry_inp, struct tok_wall_trial *trial
 );
-/** True when the trial failed and every violation lay on the movable side:
- * the wall cuts the region being shrunk, and nothing else is wrong. */
-bool tok_wall_trial_only_movable_side(void);
-
-/** True when a node of the NON-movable radial boundary was itself outside the
- * vessel: the separatrix row leaves the machine, so the configuration is
- * inner-wall-limited rather than diverted. No boundary adjustment can change
- * that -- the offending row is a declared join, never a movable edge. */
-bool tok_wall_trial_has_fixed_node_outside(void);
-
-/** A declared plate is not finite: noted inside a trial, read by the
- * adjuster. */
-void tok_wall_trial_note_plate_invalid(void);
-bool tok_wall_trial_plate_invalid(void);
-
-/** Is a disposable wall trial in progress on this thread? */
-bool tok_wall_trial_is_active(void);
-/** Construction failures inside a trial are recorded, not fatal (2026-09-30):
- * the row rule refused, or the signed-Jacobian guard found a reversal. The
- * jacobian note returns false when no trial is active, so the caller keeps its
- * fatal behaviour outside trials. The adjuster reads both after the trial and
- * PRINTS them; they are not a verdict (2026-10-01): a trial is built plain and
- * can fail where the production build of the same bounds does not. */
-void tok_wall_trial_note_row_rule_refused(void);
-bool tok_wall_trial_note_jacobian_invalid(void);
-bool tok_wall_trial_row_rule_refused(void);
-bool tok_wall_trial_jacobian_invalid(void);

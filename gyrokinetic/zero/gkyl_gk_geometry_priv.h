@@ -77,8 +77,18 @@ gk_geometry_node_coord_world(
  */
 void gk_geometry_set_position_map_bmag(struct gkyl_gk_geometry_inp *inp, struct gk_geometry *geo_3d);
 
-// Set optimize_map=false to sample tangents without changing the established position map.
-struct gk_geometry *gk_geometry_tok_init(struct gkyl_gk_geometry_inp *inp, bool optimize_map);
+struct tok_wall_trial;
+/**
+ * Initialize augmented tokamak geometry, optionally collecting wall-trial failures.
+ *
+ * @param inp Geometry and equilibrium inputs.
+ * @param optimize_map Optimize the position map; false preserves an established map.
+ * @param trial Borrowed active trial context; NULL keeps ordinary hard guards.
+ * @return Owned augmented geometry.
+ */
+struct gk_geometry *gk_geometry_tok_init(
+  struct gkyl_gk_geometry_inp *inp, bool optimize_map, struct tok_wall_trial *trial
+);
 struct gk_geometry *gk_geometry_mapc2p_init(struct gkyl_gk_geometry_inp *inp, bool optimize_map);
 struct gk_geometry *gk_geometry_mirror_init(struct gkyl_gk_geometry_inp *inp, bool optimize_map);
 
@@ -462,3 +472,16 @@ gk_geometry_surf_calc_expansions(
 
   gkyl_nodal_ops_release(n2m);
 }
+
+/**
+ * Deflate geometry while retaining a trial context for derivative sampling.
+ *
+ * @param up_3d Borrowed augmented geometry.
+ * @param geometry_inp Inputs describing the physical simulation dimensions.
+ * @param trial Borrowed active context; NULL retains ordinary hard guards.
+ * @return Owned geometry with the simulation dimensionality.
+ */
+struct gk_geometry *gk_geometry_deflate_trial(
+  const struct gk_geometry *up_3d, struct gkyl_gk_geometry_inp *geometry_inp,
+  struct tok_wall_trial *trial
+);

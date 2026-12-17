@@ -2073,7 +2073,37 @@ test_tok_midplane_clustered_trace_ho(void)
   gkyl_array_release(flux);
 }
 
+// Bad plate coordinates must be rejected before either flux interpolator indexes a cell.
+static void
+test_tok_flux_nonfinite_ho(void)
+{
+  struct gkyl_efit_inp eq = {
+    .filepath = "gyrokinetic/data/eqdsk/asdex.geqdsk",
+    .rz_poly_order = 2,
+    .flux_poly_order = 1,
+  };
+  const uint64_t bits[] = {
+    UINT64_C(0x7ff8000000000000), UINT64_C(0x7ff0000000000000), UINT64_C(0xfff0000000000000)
+  };
+  for (int cubic = 0; cubic < 2; ++cubic) {
+    struct gkyl_tok_geo_grid_inp block = {.use_cubics = cubic};
+    struct gkyl_tok_geo *geo = gkyl_tok_geo_new(&eq, &block);
+    TEST_ASSERT(geo != NULL);
+    TEST_CHECK(tok_geo_finite(tok_eval_psi_rz(geo, 1.7, 0.0)));
+
+    // Check each coordinate independently, for NaN and both infinities.
+    for (int k = 0; k < 3; ++k) {
+      double invalid;
+      memcpy(&invalid, &bits[k], sizeof invalid);
+      TEST_CHECK(!tok_geo_finite(tok_eval_psi_rz(geo, invalid, 0.0)));
+      TEST_CHECK(!tok_geo_finite(tok_eval_psi_rz(geo, 1.7, invalid)));
+    }
+    gkyl_tok_geo_release(geo);
+  }
+}
+
 TEST_LIST = {
+  {"test_tok_flux_nonfinite_ho", test_tok_flux_nonfinite_ho},
   {"test_tok_ordered_cocos_ho", test_tok_ordered_cocos_ho},
   {"test_tok_saddle_phase_ho", test_tok_saddle_phase_ho},
   {"test_tok_dg_face_arc_ho", test_tok_dg_face_arc_ho},

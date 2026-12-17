@@ -7,13 +7,15 @@
 
 // Opaque, operation-owned tracing caches; never shared between concurrent operations.
 struct tok_optional_workspace;
+struct tok_wall_trial;
 
 /**
  * Allocate an empty workspace for one optional geometry or sizing operation.
  *
+ * @param trial Borrowed trial context; NULL for ordinary construction.
  * @return Owned workspace; release after the operation completes.
  */
-struct tok_optional_workspace *tok_optional_workspace_new(void);
+struct tok_optional_workspace *tok_optional_workspace_new(struct tok_wall_trial *trial);
 
 /**
  * Release cached traces and all storage owned by a workspace.
@@ -196,15 +198,47 @@ bool tok_optional_plate_point(
   double rz[2]
 );
 
-// Hard material-domain guard. On-wall points are accepted to roundoff tolerance.
-bool tok_wall_point_inside(const struct gkyl_efit *efit, const double p[2]);
-// Reporting only; see the definition. Returns metres outside the outline, 0.0
-// if the segment never leaves it. Never used to decide containment.
-double tok_wall_segment_excursion(
-  const struct gkyl_efit *efit, const double a[2], const double b[2]
+struct tok_wall_context;
+
+/**
+ * Test a point against the vessel and this operation's declared plate regions.
+ *
+ * @param efit Borrowed equilibrium owning the vessel.
+ * @param p Physical R,Z point [m].
+ * @param wall Borrowed containment context; NULL checks the vessel alone.
+ * @return True for an inside or on-boundary point.
+ */
+bool tok_wall_point_inside(
+  const struct gkyl_efit *efit, const double p[2], const struct tok_wall_context *wall
 );
 
-bool tok_wall_segment_inside(const struct gkyl_efit *efit, const double a[2], const double b[2]);
+/**
+ * Estimate a segment's excursion outside the admitted region, for reporting only.
+ *
+ * @param efit Borrowed equilibrium owning the vessel.
+ * @param a First physical R,Z endpoint [m].
+ * @param b Last physical R,Z endpoint [m].
+ * @param wall Borrowed containment context; NULL checks the vessel alone.
+ * @return Estimated distance outside the outline [m]; never a containment verdict.
+ */
+double tok_wall_segment_excursion(
+  const struct gkyl_efit *efit, const double a[2], const double b[2],
+  const struct tok_wall_context *wall
+);
+
+/**
+ * Test an entire straight segment, including crossings of a concave boundary.
+ *
+ * @param efit Borrowed equilibrium owning the vessel.
+ * @param a First physical R,Z endpoint [m].
+ * @param b Last physical R,Z endpoint [m].
+ * @param wall Borrowed containment context; NULL checks the vessel alone.
+ * @return True if the whole represented edge is admitted.
+ */
+bool tok_wall_segment_inside(
+  const struct gkyl_efit *efit, const double a[2], const double b[2],
+  const struct tok_wall_context *wall
+);
 
 // This project builds with -ffast-math, which can erase gkyl_is_dfinite() checks.
 // Inspect the IEEE-754 exponent without floating-point comparisons.
@@ -217,9 +251,19 @@ tok_geo_finite(double value)
   return exponent != UINT64_C(0x7ff0000000000000);
 }
 
-// Contains the entire represented quadratic (or linear) boundary curve.
+/**
+ * Test the entire represented quadratic (or linear) boundary curve.
+ *
+ * @param efit Borrowed equilibrium owning the vessel.
+ * @param p0 First physical R,Z point [m].
+ * @param pm Midpoint of the parameterized curve [m].
+ * @param p1 Last physical R,Z point [m].
+ * @param wall Borrowed containment context; NULL checks the vessel alone.
+ * @return True if the whole curve is admitted.
+ */
 bool tok_wall_curve_inside(
-  const struct gkyl_efit *efit, const double p0[2], const double pm[2], const double p1[2]
+  const struct gkyl_efit *efit, const double p0[2], const double pm[2], const double p1[2],
+  const struct tok_wall_context *wall
 );
 
 /**
@@ -252,9 +296,15 @@ bool tok_optional_lsn_row(
 // The region between a declared plate and the vessel outline, as a closed
 // polygon (see tok_wall_pocket_build). n==0: none.
 struct tok_wall_pocket {
-  int n;
-  double *R, *Z;
+  int n; // Number of polygon vertices; zero for an absent pocket.
+  double *R; // Owned polygon radial coordinates [m].
+  double *Z; // Owned polygon vertical coordinates [m].
   const struct gkyl_efit *owner; // Borrowed equilibrium whose declared plate this pocket represents.
+};
+
+// Declared-plate regions owned by one block containment operation.
+struct tok_wall_context {
+  struct tok_wall_pocket pockets[2]; // Owned lower/upper plate polygons and their borrowed owners.
 };
 
 /** What tok_wall_pocket_build found about the plate itself. */
@@ -289,22 +339,18 @@ bool tok_wall_pocket_build(
 );
 
 /**
- * Detach an active pocket, release its polygon, and clear its borrowed owner.
+ * Release a pocket polygon and clear its borrowed owner.
  *
  * @param pk Pocket to release; its storage remains caller-owned.
  */
 void tok_wall_pocket_release(struct tok_wall_pocket *pk);
 
 /**
- * Select the declared plate regions for wall tests on this thread.
- * Points, segments and curves are tested against the union of the outline and
- * pockets belonging to that equilibrium. The caller clears the scope after
- * testing; releasing an active pocket also detaches it.
+ * Release both polygons and clear the containment context.
  *
- * @param lo Borrowed lower pocket; NULL disables this slot.
- * @param up Borrowed upper pocket; NULL disables this slot.
+ * @param wall Caller-owned context, left empty and reusable.
  */
-void tok_wall_pockets_set(const struct tok_wall_pocket *lo, const struct tok_wall_pocket *up);
+void tok_wall_context_release(struct tok_wall_context *wall);
 
 /* Shared reviewed primitives. */
 double tok_arc_length_func(double Z, void *ctx);

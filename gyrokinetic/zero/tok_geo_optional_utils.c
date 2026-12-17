@@ -143,28 +143,20 @@ tok_wall_edge_tolerance(const struct gkyl_efit *e, int j, int i, enum tok_wall_c
 // (user decision 2026-10-06: ASDEX's inner target lies 0.13 mm past the band
 // along 2 mm of its length; refusing it refused every ASDEX input).
 // ---------------------------------------------------------------------------
-static _Thread_local const struct tok_wall_pocket *tok_wall_pockets[2];
-
-void
-tok_wall_pockets_set(const struct tok_wall_pocket *lo, const struct tok_wall_pocket *up)
-{
-  tok_wall_pockets[0] = lo && lo->n >= 3 ? lo : 0;
-  tok_wall_pockets[1] = up && up->n >= 3 ? up : 0;
-}
-
 /**
  * Count vertices needed to partition queries against this equilibrium's pockets.
  *
  * @param e Equilibrium whose declared pockets may extend its outline.
+ * @param wall Borrowed containment context; NULL has no declared pockets.
  * @return Total vertices in the active pockets owned by e.
  */
 static int
-tok_wall_pocket_vertices(const struct gkyl_efit *e)
+tok_wall_pocket_vertices(const struct gkyl_efit *e, const struct tok_wall_context *wall)
 {
   int n = 0;
-  for (int k = 0; k < 2; ++k) {
-    if (tok_wall_pockets[k] && tok_wall_pockets[k]->owner == e) {
-      n += tok_wall_pockets[k]->n;
+  for (int k = 0; wall && k < 2; ++k) {
+    if (wall->pockets[k].n >= 3 && wall->pockets[k].owner == e) {
+      n += wall->pockets[k].n;
     }
   }
   return n;
@@ -194,11 +186,11 @@ tok_wall_polygon_contains(int n, const double *R, const double *Z, const double 
 }
 
 static bool
-tok_wall_in_pocket(const struct gkyl_efit *e, const double p[2])
+tok_wall_in_pocket(const struct gkyl_efit *e, const double p[2], const struct tok_wall_context *wall)
 {
-  for (int k = 0; k < 2; ++k) {
-    const struct tok_wall_pocket *pk = tok_wall_pockets[k];
-    if (pk && pk->owner == e &&
+  for (int k = 0; wall && k < 2; ++k) {
+    const struct tok_wall_pocket *pk = (&wall->pockets[k]);
+    if (pk->n >= 3 && pk->owner == e &&
         tok_wall_polygon_contains(pk->n, pk->R, pk->Z, p, tok_wall_tolerance(e))) {
       return true;
     }
@@ -212,11 +204,13 @@ tok_wall_in_pocket(const struct gkyl_efit *e, const double p[2])
  * @param e Equilibrium owning the outline.
  * @param p Physical R,Z coordinates [m].
  * @param mode Grid containment or plate discrepancy reporting.
+ * @param wall Borrowed containment context; NULL checks only the vessel.
  * @return True if the point is admitted by the selected policy.
  */
 static bool
 tok_wall_point_inside_impl(
-  const struct gkyl_efit *e, const double p[2], enum tok_wall_check_mode mode
+  const struct gkyl_efit *e, const double p[2], enum tok_wall_check_mode mode,
+  const struct tok_wall_context *wall
 )
 {
   // "No usable outline" answers false here because the question -- is this point
@@ -253,13 +247,15 @@ tok_wall_point_inside_impl(
       inside = !inside;
     }
   }
-  return inside || (mode == TOK_WALL_GRID && tok_wall_in_pocket(e, p));
+  return inside || (mode == TOK_WALL_GRID && tok_wall_in_pocket(e, p, wall));
 }
 
 bool
-tok_wall_point_inside(const struct gkyl_efit *e, const double p[2])
+tok_wall_point_inside(
+  const struct gkyl_efit *e, const double p[2], const struct tok_wall_context *wall
+)
 {
-  return tok_wall_point_inside_impl(e, p, TOK_WALL_GRID);
+  return tok_wall_point_inside_impl(e, p, TOK_WALL_GRID, wall);
 }
 
 static int
@@ -308,14 +304,17 @@ tok_wall_segment_cuts(
  * @param a First physical R,Z endpoint [m].
  * @param b Second physical R,Z endpoint [m].
  * @param mode Grid containment or plate discrepancy reporting.
+ * @param wall Borrowed containment context; NULL checks only the vessel.
  * @return True if every partition of the segment is admitted.
  */
 static bool
 tok_wall_segment_inside_impl(
-  const struct gkyl_efit *e, const double a[2], const double b[2], enum tok_wall_check_mode mode
+  const struct gkyl_efit *e, const double a[2], const double b[2], enum tok_wall_check_mode mode,
+  const struct tok_wall_context *wall
 )
 {
-  if (!tok_wall_point_inside_impl(e, a, mode) || !tok_wall_point_inside_impl(e, b, mode)) {
+  if (!tok_wall_point_inside_impl(e, a, mode, wall) ||
+      !tok_wall_point_inside_impl(e, b, mode, wall)) {
     return false;
   }
   double dx = b[0] - a[0], dy = b[1] - a[1], l2 = dx * dx + dy * dy;
@@ -326,17 +325,16 @@ tok_wall_segment_inside_impl(
   // Partition at EVERY intersection (including collinear wall vertices), then
   // test each open interval. Endpoints alone miss excursions across a concavity.
   // The pockets' edges partition too: the union's boundary is made of both.
-  int pocket_vertices = mode == TOK_WALL_GRID ? tok_wall_pocket_vertices(e) : 0;
+  int pocket_vertices = mode == TOK_WALL_GRID ? tok_wall_pocket_vertices(e, wall) : 0;
   double *cuts = gkyl_malloc((2 * (e->limiter_n + pocket_vertices) + 2) * sizeof(double));
   int n = 0;
   cuts[n++] = 0.0;
   cuts[n++] = 1.0;
   n = tok_wall_segment_cuts(e->limiter_n, e->limiter_R, e->limiter_Z, a, dx, dy, l2, tol, cuts, n);
-  for (int k = 0; k < 2; ++k) {
-    if (mode == TOK_WALL_GRID && tok_wall_pockets[k] && tok_wall_pockets[k]->owner == e) {
+  for (int k = 0; wall && k < 2; ++k) {
+    if (mode == TOK_WALL_GRID && wall->pockets[k].n >= 3 && wall->pockets[k].owner == e) {
       n = tok_wall_segment_cuts(
-        tok_wall_pockets[k]->n, tok_wall_pockets[k]->R, tok_wall_pockets[k]->Z, a, dx, dy, l2, tol,
-        cuts, n
+        wall->pockets[k].n, wall->pockets[k].R, wall->pockets[k].Z, a, dx, dy, l2, tol, cuts, n
       );
     }
   }
@@ -345,16 +343,19 @@ tok_wall_segment_inside_impl(
   for (int i = 1; i < n && ok; ++i) {
     double t = 0.5 * (cuts[i - 1] + cuts[i]);
     double p[2] = {a[0] + t * dx, a[1] + t * dy};
-    ok = tok_wall_point_inside_impl(e, p, mode);
+    ok = tok_wall_point_inside_impl(e, p, mode, wall);
   }
   gkyl_free(cuts);
   return ok;
 }
 
 bool
-tok_wall_segment_inside(const struct gkyl_efit *e, const double a[2], const double b[2])
+tok_wall_segment_inside(
+  const struct gkyl_efit *e, const double a[2], const double b[2],
+  const struct tok_wall_context *wall
+)
 {
-  return tok_wall_segment_inside_impl(e, a, b, TOK_WALL_GRID);
+  return tok_wall_segment_inside_impl(e, a, b, TOK_WALL_GRID, wall);
 }
 
 // Distance from a point to the wall outline, as a positive number. Only
@@ -387,7 +388,10 @@ tok_wall_distance_to_outline(const struct gkyl_efit *e, const double p[2])
 //
 // Runs only on the rejection path, so an O(samples x vertices) scan is cheap.
 double
-tok_wall_segment_excursion(const struct gkyl_efit *e, const double a[2], const double b[2])
+tok_wall_segment_excursion(
+  const struct gkyl_efit *e, const double a[2], const double b[2],
+  const struct tok_wall_context *wall
+)
 {
   if (!gkyl_tok_wall_usable(e)) {
     return 0.0;
@@ -422,13 +426,13 @@ tok_wall_segment_excursion(const struct gkyl_efit *e, const double a[2], const d
     double t0 = cuts[i - 1], t1 = cuts[i];
     double tm = 0.5 * (t0 + t1);
     double pm[2] = {a[0] + tm * dx, a[1] + tm * dy};
-    if (tok_wall_point_inside(e, pm)) {
+    if (tok_wall_point_inside(e, pm, wall)) {
       continue; // this interval is inside
     }
     for (int k = 0; k <= nsample; ++k) {
       double t = t0 + (t1 - t0) * k / (double)nsample;
       double p[2] = {a[0] + t * dx, a[1] + t * dy};
-      if (tok_wall_point_inside(e, p)) {
+      if (tok_wall_point_inside(e, p, wall)) {
         continue;
       }
       double d = tok_wall_distance_to_outline(e, p);
@@ -528,11 +532,12 @@ tok_wall_curve_cuts(
 // t=0,1/2,1. This catches an excursion between all three interpolation nodes.
 bool
 tok_wall_curve_inside(
-  const struct gkyl_efit *e, const double p0[2], const double pm[2], const double p1[2]
+  const struct gkyl_efit *e, const double p0[2], const double pm[2], const double p1[2],
+  const struct tok_wall_context *wall
 )
 {
-  if (!tok_wall_point_inside(e, p0) || !tok_wall_point_inside(e, pm) ||
-      !tok_wall_point_inside(e, p1)) {
+  if (!tok_wall_point_inside(e, p0, wall) || !tok_wall_point_inside(e, pm, wall) ||
+      !tok_wall_point_inside(e, p1, wall)) {
     return false;
   }
   double a[2], b[2];
@@ -542,17 +547,16 @@ tok_wall_curve_inside(
   }
   // The pockets' edges partition too, as in tok_wall_segment_inside.
   double *cuts =
-    gkyl_malloc((4 * (e->limiter_n + tok_wall_pocket_vertices(e)) + 2) * sizeof(double));
+    gkyl_malloc((4 * (e->limiter_n + tok_wall_pocket_vertices(e, wall)) + 2) * sizeof(double));
   int nc = 0;
   cuts[nc++] = 0.0;
   cuts[nc++] = 1.0;
   double tol = tok_wall_tolerance(e);
   nc = tok_wall_curve_cuts(e->limiter_n, e->limiter_R, e->limiter_Z, p0, a, b, tol, cuts, nc);
-  for (int k = 0; k < 2; ++k) {
-    if (tok_wall_pockets[k] && tok_wall_pockets[k]->owner == e) {
+  for (int k = 0; wall && k < 2; ++k) {
+    if (wall->pockets[k].n >= 3 && wall->pockets[k].owner == e) {
       nc = tok_wall_curve_cuts(
-        tok_wall_pockets[k]->n, tok_wall_pockets[k]->R, tok_wall_pockets[k]->Z, p0, a, b, tol, cuts,
-        nc
+        wall->pockets[k].n, wall->pockets[k].R, wall->pockets[k].Z, p0, a, b, tol, cuts, nc
       );
     }
   }
@@ -561,7 +565,7 @@ tok_wall_curve_inside(
   for (int i = 1; i < nc && ok; ++i) {
     double t = 0.5 * (cuts[i - 1] + cuts[i]);
     double p[2] = {p0[0] + t * (b[0] + t * a[0]), p0[1] + t * (b[1] + t * a[1])};
-    ok = tok_wall_point_inside(e, p);
+    ok = tok_wall_point_inside(e, p, wall);
   }
   gkyl_free(cuts);
   return ok;
@@ -690,7 +694,7 @@ tok_wall_pocket_build(
   rep->beyond_m = -DBL_MAX;
   for (int k = 0; k + 1 < m; ++k) {
     double a[2] = {pt[k].r, pt[k].z}, b[2] = {pt[k + 1].r, pt[k + 1].z};
-    if (tok_wall_segment_inside_impl(e, a, b, TOK_WALL_PLATE_REPORT)) {
+    if (tok_wall_segment_inside_impl(e, a, b, TOK_WALL_PLATE_REPORT, NULL)) {
       continue;
     }
     rep->beyond_band = true;
@@ -768,12 +772,6 @@ tok_wall_pocket_build(
 void
 tok_wall_pocket_release(struct tok_wall_pocket *pk)
 {
-  // A released pocket must not leave a thread-local pointer to caller storage.
-  for (int k = 0; k < 2; ++k) {
-    if (tok_wall_pockets[k] == pk) {
-      tok_wall_pockets[k] = NULL;
-    }
-  }
   if (pk->R) {
     gkyl_free(pk->R);
   }
@@ -1483,14 +1481,71 @@ tok_require_plate_point(
   }
 }
 
+/**
+ * Validate a fixed-height material cut without evaluating outside the EFIT grid.
+ *
+ * @param geo Equilibrium supplying radial roots.
+ * @param inp Block topology, fixed heights and radial search bounds.
+ * @param psi Requested flux.
+ * @param side Material slot: zero for lower, one for upper.
+ * @return True if the cut reaches the requested contour leg.
+ */
+static bool
+tok_fixed_plate_covered(
+  const struct gkyl_tok_geo *geo, const struct gkyl_tok_geo_grid_inp *inp, double psi, int side
+)
+{
+  double z;
+  switch (inp->ftype) {
+    case GKYL_GEOMETRY_TOKAMAK_IWL:
+      // Fixed IWL endpoints meet at the magnetic-axis plane; zmin/zmax are
+      // only initial guesses for the contour's lower and upper turning points.
+      z = geo->zmaxis;
+      break;
+    case GKYL_GEOMETRY_TOKAMAK_LSN_SOL:
+    case GKYL_GEOMETRY_TOKAMAK_LSN_SOL_LO:
+    case GKYL_GEOMETRY_TOKAMAK_LSN_SOL_UP:
+    case GKYL_GEOMETRY_TOKAMAK_PF_LO_L:
+    case GKYL_GEOMETRY_TOKAMAK_PF_LO_R:
+      z = side ? inp->zmin_left : inp->zmin_right;
+      break;
+    case GKYL_GEOMETRY_TOKAMAK_PF_UP_L:
+    case GKYL_GEOMETRY_TOKAMAK_PF_UP_R:
+      z = side ? inp->zmax_right : inp->zmax_left;
+      break;
+    default:
+      // A half-domain full SOL only retains the lower fixed-height strike.
+      if (side && inp->half_domain &&
+          (inp->ftype == GKYL_GEOMETRY_TOKAMAK_DN_SOL_IN ||
+           inp->ftype == GKYL_GEOMETRY_TOKAMAK_DN_SOL_OUT)) {
+        return true;
+      }
+      z = side ? inp->zmax : inp->zmin;
+      break;
+  }
+  const struct gkyl_rect_grid *grid = geo->use_cubics ? &geo->rzgrid_cubic : &geo->rzgrid;
+  if (!tok_geo_finite(z) || z < grid->lower[1] || z > grid->upper[1]) {
+    return false;
+  }
+
+  struct gkyl_tok_geo bounded = *geo;
+  bounded.rmin = inp->rmin;
+  bounded.rmax = inp->rmax;
+  double R[8], slopes[8], dR[8], dZ[8];
+  int nr = gkyl_tok_geo_R_psiZ(&bounded, psi, z, 8, R, slopes, dR, dZ);
+  for (int k = 0; k < nr; ++k) {
+    if (tok_optional_plate_on_leg(inp, geo, side == 0, psi, (double[2]){R[k], z})) {
+      return true;
+    }
+  }
+  return false;
+}
+
 int
 tok_plate_coverage_status(
   const struct gkyl_tok_geo *geo, const struct gkyl_tok_geo_grid_inp *inp, double psi
 )
 {
-  if (!geo->plate_spec) {
-    return 0;
-  }
   int status = 0;
   for (int side = 0; side < 2; ++side) {
     if (!tok_plate_slot_required(geo, inp->ftype, psi, side)) {
@@ -1498,7 +1553,8 @@ tok_plate_coverage_status(
     }
     double rz[2];
     // Use construction's leg/window checks for supplied and reflected plates alike.
-    bool covered = tok_optional_plate_point(inp, geo, side == 0, psi, rz);
+    bool covered = geo->plate_spec ? tok_optional_plate_point(inp, geo, side == 0, psi, rz) :
+                                     tok_fixed_plate_covered(geo, inp, psi, side);
     if (!covered) {
       fprintf(
         stderr,
@@ -3396,4 +3452,17 @@ tok_optional_set_ridders(
   arc_ctx->arcL = arcL_curr;
   arc_ctx->rclose =
     *rclose; // This would be unnecessary for all double null block cases. Only needed for SN and full core
+}
+
+/**
+ * Release the declared-plate regions owned by a containment operation.
+ *
+ * @param wall Caller-owned context, left empty and reusable.
+ */
+void
+tok_wall_context_release(struct tok_wall_context *wall)
+{
+  for (int k = 0; k < 2; ++k) {
+    tok_wall_pocket_release(&wall->pockets[k]);
+  }
 }

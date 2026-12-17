@@ -560,10 +560,16 @@ gkyl_gk_geometry_init_nodal_grid(
   gkyl_rect_grid_init(ngrid, nrange->ndim, lower, upper, cells);
 }
 
-// Evaluate tangents on a separate, symmetric stencil about the world slice.
-// Its width controls differentiation, independently of the augmented grid.
+/**
+ * Evaluate tangents on a symmetric stencil about the simulation's world slice.
+ * Its width controls differentiation independently of the augmented grid.
+ *
+ * @param inp Geometry inputs describing the physical simulation dimensions.
+ * @param trial Borrowed trial context; NULL retains ordinary hard guards.
+ * @return Owned geometry sampled in all three directions.
+ */
 static struct gk_geometry *
-gk_geometry_derivative_samples(const struct gkyl_gk_geometry_inp *inp)
+gk_geometry_derivative_samples(const struct gkyl_gk_geometry_inp *inp, struct tok_wall_trial *trial)
 {
   struct gkyl_gk_geometry_inp sample = *inp;
   double lower[3], upper[3];
@@ -598,7 +604,7 @@ gk_geometry_derivative_samples(const struct gkyl_gk_geometry_inp *inp)
   }
   switch (sample.geometry_id) {
     case GKYL_GEOMETRY_TOKAMAK:
-      return gk_geometry_tok_init(&sample, false);
+      return gk_geometry_tok_init(&sample, false, trial);
     case GKYL_GEOMETRY_MIRROR:
       return gk_geometry_mirror_init(&sample, false);
     case GKYL_GEOMETRY_MAPC2P:
@@ -611,7 +617,10 @@ gk_geometry_derivative_samples(const struct gkyl_gk_geometry_inp *inp)
 }
 
 struct gk_geometry *
-gkyl_gk_geometry_deflate(const struct gk_geometry *up_3d, struct gkyl_gk_geometry_inp *geometry_inp)
+gk_geometry_deflate_trial(
+  const struct gk_geometry *up_3d, struct gkyl_gk_geometry_inp *geometry_inp,
+  struct tok_wall_trial *trial
+)
 {
   struct gk_geometry *up = gkyl_malloc(sizeof(struct gk_geometry));
   up->world_dim = geometry_inp->grid.ndim;
@@ -785,7 +794,7 @@ gkyl_gk_geometry_deflate(const struct gk_geometry *up_3d, struct gkyl_gk_geometr
   // The geometry above is evaluated directly on the world slice. Sample a
   // separate symmetric grid for the missing derivatives, then restrict at its
   // center (not at either Gauss node).
-  struct gk_geometry *samples = gk_geometry_derivative_samples(geometry_inp);
+  struct gk_geometry *samples = gk_geometry_derivative_samples(geometry_inp, trial);
   struct gkyl_array *dxdz_grad_nodal_3d =
     gkyl_array_new(GKYL_DOUBLE, 27, samples->nrange_int.volume);
   struct gkyl_rect_grid derivative_grid = samples->grid;
@@ -1469,4 +1478,10 @@ gkyl_gk_geometry_geo_int_comp2miller_coords(
   out[0] = hypot(u, v);
   out[1] = atan2(v, u);
   out[2] = cyl[1];
+}
+
+struct gk_geometry *
+gkyl_gk_geometry_deflate(const struct gk_geometry *up_3d, struct gkyl_gk_geometry_inp *geometry_inp)
+{
+  return gk_geometry_deflate_trial(up_3d, geometry_inp, NULL);
 }

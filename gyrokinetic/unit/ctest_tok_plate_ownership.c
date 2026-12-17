@@ -302,6 +302,57 @@ test_tok_plate_iwl_ownership_flips_across_the_separatrix_ho(void)
   gkyl_tok_geo_release(broken);
 }
 
+/**
+ * Check that fixed IWL endpoints use the magnetic-axis plane, independently of
+ * the turning-point guesses, while retaining the inboard radial constraint.
+ */
+static void
+test_tok_plate_iwl_fixed_midplane_ho(void)
+{
+  const char *files[] = {
+    "gyrokinetic/data/eqdsk/LTX_103955_03.eqdsk", "gyrokinetic/data/eqdsk/LTX_103955_04.eqdsk"
+  };
+  for (int equilibrium = 0; equilibrium < 2; ++equilibrium) {
+    for (int cubic = 0; cubic < 2; ++cubic) {
+      // Exercise both flux representations and the reflected regression input.
+      struct gkyl_efit_inp efit = {
+        .reflect = equilibrium == 1,
+        .rz_poly_order = 2,
+        .flux_poly_order = 1,
+      };
+      snprintf(efit.filepath, sizeof efit.filepath, "%s", files[equilibrium]);
+      struct gkyl_tok_geo_grid_inp inp = {
+        .ftype = GKYL_GEOMETRY_TOKAMAK_IWL,
+        .use_cubics = cubic,
+        .rmin = 0.1,
+        .rmax = 0.7,
+        .rleft = 0.1,
+        .rright = 0.7,
+        .rclose = 0.7,
+      };
+      struct gkyl_tok_geo *geo = gkyl_tok_geo_new(&efit, &inp);
+      double flux_span = geo->sibry - geo->efit->simag;
+
+      // The LCFS and nearby SOL require both material endpoints; core does not.
+      for (int guess = 0; guess < 2; ++guess) {
+        inp.zmin = guess ? -0.4 : -0.3675;
+        inp.zmax = guess ? 0.4 : 0.3675;
+        for (int region = -1; region <= 1; ++region) {
+          double psi = geo->sibry + region * 0.01 * flux_span;
+          TEST_CHECK(gkyl_tok_geo_check_plate_coverage(geo, &inp, psi));
+          TEST_MSG("equilibrium=%d cubic=%d guess=%d region=%d", equilibrium, cubic, guess, region);
+        }
+      }
+
+      // An outboard intersection alone must not satisfy the IWL plate query.
+      inp.rmin = geo->efit->rmaxis;
+      TEST_CHECK(!gkyl_tok_geo_check_plate_coverage(geo, &inp, geo->sibry));
+      TEST_MSG("equilibrium=%d cubic=%d: accepted an excluded inboard endpoint", equilibrium, cubic);
+      gkyl_tok_geo_release(geo);
+    }
+  }
+}
+
 // Guard the sweep itself: if the enum grows, this table must grow with it, or
 // the new type is silently untested and inherits "owns no plate".
 static void
@@ -326,6 +377,7 @@ TEST_LIST = {
   {"test_tok_plate_upper_plate_owners_ho", test_tok_plate_upper_plate_owners_ho},
   {"test_tok_plate_iwl_ownership_flips_across_the_separatrix_ho",
    test_tok_plate_iwl_ownership_flips_across_the_separatrix_ho},
+  {"test_tok_plate_iwl_fixed_midplane_ho", test_tok_plate_iwl_fixed_midplane_ho},
   {"test_tok_plate_every_enum_member_is_covered_ho", test_tok_plate_every_enum_member_is_covered_ho
   },
   {NULL, NULL}

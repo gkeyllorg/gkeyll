@@ -73,10 +73,11 @@ static const struct sol_case historical = {"historical", 0.1600, 0.17501, -1.2, 
  *
  * @param c Physical flux band and leg endpoints.
  * @param ntheta Number of parallel cells.
+ * @param trial Borrowed active wall trial, or NULL for ordinary construction.
  * @return Owned geometry; the caller releases it, including rejected trials.
  */
 static struct gk_geometry *
-tok_build_wall_sol(const struct sol_case *c, int ntheta)
+tok_build_wall_sol(const struct sol_case *c, int ntheta, struct tok_wall_trial *trial)
 {
   double clower[] = {c->psi_lo, -0.01, -M_PI + 1e-14};
   double cupper[] = {c->psi_hi, 0.01, M_PI - 1e-14};
@@ -128,7 +129,7 @@ tok_build_wall_sol(const struct sol_case *c, int ntheta)
     .geo_basis = cbasis,
   };
 
-  struct gk_geometry *geom = gkyl_gk_geometry_tok_new(&geometry_inp);
+  struct gk_geometry *geom = tok_geometry_new_trial(&geometry_inp, trial);
   gkyl_position_map_release(pmap);
   return geom;
 }
@@ -149,7 +150,7 @@ sol_accepted(const struct sol_case *c, int ntheta, char *report, size_t report_s
   if (pid == 0) {
     dup2(errfd, STDERR_FILENO);
 
-    struct gk_geometry *geom = tok_build_wall_sol(c, ntheta);
+    struct gk_geometry *geom = tok_build_wall_sol(c, ntheta, NULL);
     bool built = geom != NULL;
     gkyl_gk_geometry_release(geom);
     _exit(built ? 0 : 1);
@@ -332,28 +333,28 @@ test_tok_wall_chord_and_curve_disagree_on_a_concave_notch_ho(void)
 
   // Both endpoints are inside; that is the whole difficulty -- an endpoint-only
   // test cannot tell these two cases apart.
-  TEST_CHECK(tok_wall_point_inside(&e, a));
+  TEST_CHECK(tok_wall_point_inside(&e, a, NULL));
   TEST_MSG("endpoint a=(%g,%g) should be inside the left prong", a[0], a[1]);
-  TEST_CHECK(tok_wall_point_inside(&e, b));
+  TEST_CHECK(tok_wall_point_inside(&e, b, NULL));
   TEST_MSG("endpoint b=(%g,%g) should be inside the right prong", b[0], b[1]);
-  TEST_CHECK(tok_wall_point_inside(&e, mid));
+  TEST_CHECK(tok_wall_point_inside(&e, mid, NULL));
   TEST_MSG("the curve's middle node (%g,%g) should be inside the body", mid[0], mid[1]);
 
   // The chord crosses the notch, so it must be refused.
-  TEST_CHECK(!tok_wall_segment_inside(&e, a, b));
+  TEST_CHECK(!tok_wall_segment_inside(&e, a, b, NULL));
   TEST_MSG("the straight chord a->b crosses the notch and must NOT be called "
            "contained; if this passes, the fixture is wrong, not the library");
 
   // The actual represented edge does not, so it must be accepted.
-  TEST_CHECK(tok_wall_curve_inside(&e, a, mid, b));
+  TEST_CHECK(tok_wall_curve_inside(&e, a, mid, b, NULL));
   TEST_MSG("the represented edge a->(1.0,0.4)->b stays inside the square and "
            "must be called contained");
 
   // Stated as the thing the gate is about: on this geometry the two predicates
   // give OPPOSITE answers, so which one the containment check calls decides
   // whether a contained domain is accepted.
-  bool chord = tok_wall_segment_inside(&e, a, b);
-  bool curve = tok_wall_curve_inside(&e, a, mid, b);
+  bool chord = tok_wall_segment_inside(&e, a, b, NULL);
+  bool curve = tok_wall_curve_inside(&e, a, mid, b, NULL);
   TEST_CHECK(chord != curve);
   TEST_MSG(
     "chord=%d curve=%d -- these must differ for the false refusal to be "
@@ -366,17 +367,18 @@ test_tok_wall_chord_and_curve_disagree_on_a_concave_notch_ho(void)
 static void
 test_tok_wall_rejected_trial_lifetime_ho(void)
 {
-  struct gk_geometry *reference = tok_build_wall_sol(&contained, 8);
+  struct gk_geometry *reference = tok_build_wall_sol(&contained, 8, NULL);
 
   // Record a real containment failure without terminating this process.
-  tok_wall_trial_begin(1);
-  struct gk_geometry *rejected = tok_build_wall_sol(&historical, 8);
-  TEST_CHECK(tok_wall_trial_end() > 0);
-  TEST_CHECK(!tok_wall_trial_is_active());
+  struct tok_wall_trial trial = {0};
+  tok_wall_trial_begin(&trial, 1);
+  struct gk_geometry *rejected = tok_build_wall_sol(&historical, 8, &trial);
+  TEST_CHECK(tok_wall_trial_end(&trial) > 0);
+  TEST_CHECK(!tok_wall_trial_is_active(&trial));
   gkyl_gk_geometry_release(rejected);
 
   // The next hard-guarded build must reproduce the fresh map and determinants.
-  struct gk_geometry *actual = tok_build_wall_sol(&contained, 8);
+  struct gk_geometry *actual = tok_build_wall_sol(&contained, 8, NULL);
   const struct gkyl_array *a[] = {
     actual->geo_corn.mc2p_nodal, actual->geo_int.mc2p_nodal, actual->geo_int.jacobgeo_nodal
   };
@@ -399,7 +401,39 @@ test_tok_wall_rejected_trial_lifetime_ho(void)
   gkyl_gk_geometry_release(reference);
 }
 
+// Two simultaneous callers must collect only their own construction failures.
+static void
+test_tok_wall_trial_context_isolation_ho(void)
+{
+  struct tok_wall_trial rejected = {0}, accepted = {0};
+  tok_wall_trial_begin(&rejected, 1);
+  tok_wall_trial_begin(&accepted, 1);
+
+  // A rejected build leaves its context active while an independent build runs.
+  struct gk_geometry *bad = tok_build_wall_sol(&historical, 8, &rejected);
+  TEST_ASSERT(bad != NULL);
+  TEST_CHECK(rejected.failures > 0);
+  long failures = rejected.failures;
+  struct gk_geometry *good = tok_build_wall_sol(&contained, 8, &accepted);
+  TEST_ASSERT(good != NULL);
+  TEST_CHECK(tok_wall_trial_end(&accepted) == 0);
+  TEST_CHECK(rejected.active && rejected.failures == failures);
+  TEST_CHECK(tok_wall_trial_end(&rejected) == failures);
+
+  // Reusing a context clears earlier failures; ordinary construction is unaffected.
+  gkyl_gk_geometry_release(bad);
+  gkyl_gk_geometry_release(good);
+  tok_wall_trial_begin(&rejected, 1);
+  good = tok_build_wall_sol(&contained, 8, &rejected);
+  TEST_CHECK(tok_wall_trial_end(&rejected) == 0);
+  gkyl_gk_geometry_release(good);
+  good = tok_build_wall_sol(&contained, 8, NULL);
+  TEST_ASSERT(good != NULL);
+  gkyl_gk_geometry_release(good);
+}
+
 TEST_LIST = {
+  {"test_tok_wall_trial_context_isolation_ho", test_tok_wall_trial_context_isolation_ho},
   {"test_tok_wall_rejected_trial_lifetime_ho", test_tok_wall_rejected_trial_lifetime_ho},
   {"test_tok_wall_refusal_reports_excursion_depth_ho",
    test_tok_wall_refusal_reports_excursion_depth_ho},

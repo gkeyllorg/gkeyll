@@ -1959,16 +1959,19 @@ struct gkyl_msgpack_map_elem *gyrokinetic_app_input_metadata(
   const struct gkyl_gyrokinetic_metadata_inp *input, int *num_metadata
 );
 
+struct tok_wall_trial;
+
 /**
  * Construct geometry with an explicit internal multiblock status.
  *
  * @param gk Input, with already-merged metadata for a multiblock child.
  * @param is_multib True only for a child created by the multiblock app.
  * @param write_geometry Write geometry files after construction.
+ * @param trial Borrowed disposable wall-trial context; NULL for ordinary construction.
  * @return App with initialized geometry.
  */
 gkyl_gyrokinetic_app *gyrokinetic_app_new_geom(
-  struct gkyl_gk *gk, bool is_multib, bool write_geometry
+  struct gkyl_gk *gk, bool is_multib, bool write_geometry, struct tok_wall_trial *trial
 );
 
 /** gkyl_gyrokinetic_app private API */
