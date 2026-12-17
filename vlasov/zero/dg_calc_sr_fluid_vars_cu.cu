@@ -67,32 +67,6 @@ gkyl_dg_calc_sr_fluid_vars_prim_out_cu(
 }
 
 __global__ static void
-gkyl_dg_calc_sr_fluid_vars_positivity_cu_kernel(
-  const struct gkyl_dg_calc_sr_fluid_vars *up, struct gkyl_range conf_range, double eps,
-  struct gkyl_array *fluid
-)
-{
-  int idx[GKYL_MAX_DIM];
-  for (unsigned long linc = threadIdx.x + blockIdx.x * blockDim.x; linc < conf_range.volume;
-       linc += gridDim.x * blockDim.x) {
-    gkyl_sub_range_inv_idx(&conf_range, linc, idx);
-    long loc = gkyl_range_idx(&conf_range, idx);
-    up->positivity(eps, (double *)gkyl_array_fetch(fluid, loc));
-  }
-}
-
-void
-gkyl_dg_calc_sr_fluid_vars_positivity_cu(
-  const struct gkyl_dg_calc_sr_fluid_vars *up, const struct gkyl_range *conf_range, double eps,
-  struct gkyl_array *fluid
-)
-{
-  gkyl_dg_calc_sr_fluid_vars_positivity_cu_kernel<<<conf_range->nblocks, conf_range->nthreads>>>(
-    up->on_dev, *conf_range, eps, fluid->on_dev
-  );
-}
-
-__global__ static void
 gkyl_dg_calc_sr_fluid_vars_em_source_cu_kernel(
   const struct gkyl_dg_calc_sr_fluid_vars *up, struct gkyl_range conf_range,
   const struct gkyl_array *qmem, const struct gkyl_array *omega_p_sq,
@@ -228,7 +202,6 @@ dg_calc_sr_fluid_vars_set_cu_dev_ptrs(struct gkyl_dg_calc_sr_fluid_vars *up, int
 {
   up->to_nodal = sr_fluid_vars_to_nodal_kernels[cdim - 1];
   up->to_modal = sr_fluid_vars_to_modal_kernels[cdim - 1];
-  up->positivity = sr_fluid_vars_positivity_kernels[cdim - 1];
 }
 
 struct gkyl_dg_calc_sr_fluid_vars *
@@ -245,7 +218,6 @@ gkyl_dg_calc_sr_fluid_vars_cu_dev_inew(const struct gkyl_dg_calc_sr_fluid_vars_i
   }
   up->to_nodal = 0;
   up->to_modal = 0;
-  up->positivity = 0;
   up->flags = 0;
   GKYL_SET_CU_ALLOC(up->flags);
 

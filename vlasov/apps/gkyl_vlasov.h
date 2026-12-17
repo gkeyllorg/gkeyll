@@ -569,9 +569,9 @@ struct gkyl_vlasov_fluid_species {
   // has the extrapolation of every component); at the other edges it is the ghost cell of the
   // boundary condition. The vertex positivity limiter of an SR Euler fluid acts on D and on
   // q = tau - |S|^2/(D + sqrt(D^2 + |S|^2)), which keeps the state admissible everywhere in the
-  // cell, and that of an ultra-relativistic gas on q = E - |S|. The positivity limiter of a GR
-  // Euler fluid acts on the same quantities at the interior and surface Gauss-Legendre nodes, each
-  // in the orthonormal frame of its node.
+  // cell, and that of an ultra-relativistic gas on q = E - |S|. In a chart of flat space and for a
+  // GR Euler fluid the positivity limiter acts on the same quantities of each system at the
+  // interior and surface Gauss-Legendre nodes, each in the orthonormal frame of its node.
   bool limit_fluid; // Apply the characteristic slope limiter (default false).
   // A static fluid keeps its initial condition: it is never advanced and nothing adds to it, while
   // the other species and the field read its state (a collision partner that gives and takes

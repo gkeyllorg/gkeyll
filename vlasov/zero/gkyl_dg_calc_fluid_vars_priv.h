@@ -40,14 +40,6 @@ typedef double (*fluid_em_source_t)(
   const double *qmem, const double *omega_p_sq, const double *fluid, double *GKYL_RESTRICT out
 );
 
-typedef int (*fluid_positivity_t)(double eps, double *GKYL_RESTRICT fluid);
-// Positivity limiter in a chart whose metric varies, at the volume and surface nodes.
-typedef int (*fluid_chart_positivity_t)(
-  double eps, const struct gkyl_gr_node_metric *metric,
-  const struct gkyl_gr_face_frame *const *frame_lo,
-  const struct gkyl_gr_face_frame *const *frame_up, double *GKYL_RESTRICT fluid
-);
-
 struct gkyl_dg_calc_fluid_vars {
   enum gkyl_eqn_type eqn_type; // Equation type
   double
@@ -63,68 +55,19 @@ struct gkyl_dg_calc_fluid_vars {
   fluid_int_t fluid_int; // kernel for computing integrated fluid variables
   fluid_source_t fluid_source; // kernel for computing fluid source update
   fluid_em_source_t fluid_em_source; // kernel for the source update with the Lorentz force
-  fluid_positivity_t fluid_positivity; // kernel for the vertex positivity limiter
-  fluid_chart_positivity_t fluid_chart_positivity; // kernel for the positivity limiter of a chart
 
   // Grid mapped by mapc2p: the records of the geometry (acquired; host pointer, 0 on the device
   // copy and on a grid without the map) and the terms of the map at the volume nodes (borrowed from
   // the records; a device pointer on the device copy).
   const struct gkyl_dg_metric_records *records;
   const struct gkyl_array *vol_map;
-  // The frames of the faces and the metric at the volume nodes (borrowed from the records;
-  // device pointers on the device copy), and the surface nodes of a face, for the positivity
-  // limiter of a chart.
-  const struct gkyl_array *face_frame;
+  // The metric at the volume nodes (borrowed from the records; a device pointer on the device
+  // copy), for the primitive variables in a chart.
   const struct gkyl_array *metric_vol;
-  int num_surf_nodes;
-  // Edges of the range that lie on an axis of the chart ([dir] lower, [dir + cdim] upper).
-  bool axis[2 * GKYL_MAX_CDIM];
 
   uint32_t flags;
   struct gkyl_dg_calc_fluid_vars *on_dev; // pointer to itself or device data
 };
-
-// Positivity limiter of a chart in the cell idx of conf_range: the frames of the lower faces of
-// the cell, those of its upper faces (the lower faces of its upper neighbours) and the metric of
-// its volume nodes. A face on an edge of conf_range that is an axis of the chart takes frames
-// with lenr = 0, which the kernel leaves out.
-GKYL_CU_DH static inline void
-fluid_vars_chart_positivity_cell(
-  const struct gkyl_dg_calc_fluid_vars *up, const struct gkyl_range *conf_range, const int *idx,
-  double eps, struct gkyl_array *fluid
-)
-{
-  int cdim = conf_range->ndim, num_surf_nodes = up->num_surf_nodes;
-  long loc = gkyl_range_idx(conf_range, idx);
-  const struct gkyl_gr_face_frame *frame_lo[GKYL_MAX_CDIM], *frame_up[GKYL_MAX_CDIM];
-  const struct gkyl_gr_face_frame *frame_c =
-    (const struct gkyl_gr_face_frame *)gkyl_array_cfetch(up->face_frame, loc);
-  // At most 4 surface nodes per face (p = 1 in 3x).
-  const struct gkyl_gr_face_frame no_face[4] = {
-    {.lenr = 0.0},
-    {.lenr = 0.0},
-    {.lenr = 0.0},
-    {.lenr = 0.0},
-  };
-  int idx_up[GKYL_MAX_DIM];
-  for (int d = 0; d < cdim; ++d) {
-    for (int k = 0; k < cdim; ++k) {
-      idx_up[k] = idx[k];
-    }
-    idx_up[d] = idx_up[d] + 1;
-    const struct gkyl_gr_face_frame *frame_n = (const struct gkyl_gr_face_frame *)gkyl_array_cfetch(
-      up->face_frame, gkyl_range_idx(conf_range, idx_up)
-    );
-    bool is_axis_lo = up->axis[d] && idx[d] == conf_range->lower[d];
-    bool is_axis_up = up->axis[d + cdim] && idx[d] == conf_range->upper[d];
-    frame_lo[d] = is_axis_lo ? no_face : &frame_c[d * num_surf_nodes];
-    frame_up[d] = is_axis_up ? no_face : &frame_n[d * num_surf_nodes];
-  }
-  up->fluid_chart_positivity(
-    eps, (const struct gkyl_gr_node_metric *)gkyl_array_cfetch(up->metric_vol, loc), frame_lo,
-    frame_up, (double *)gkyl_array_fetch(fluid, loc)
-  );
-}
 
 // Kernel tables: polynomial order 1 only (the serendipity and tensor bases coincide), by cdim. The node transforms and integrated-variable
 // kernels do not read the energy and serve both Euler and isothermal Euler.
@@ -140,39 +83,21 @@ GKYL_CU_D static const fluid_int_t fluid_int_kernels[3] = {
   fluid_vars_integrated_1x_ser_p1, fluid_vars_integrated_2x_ser_p1, fluid_vars_integrated_3x_ser_p1
 };
 
-// Euler, [rho, rho ux, rho uy, rho uz, E]: source and vertex positivity limiter kernels.
+// Euler, [rho, rho ux, rho uy, rho uz, E]: source kernels.
 GKYL_CU_D static const fluid_source_t fluid_source_kernels[3] = {
   fluid_vars_source_1x_ser_p1, fluid_vars_source_2x_ser_p1, fluid_vars_source_3x_ser_p1
 };
 GKYL_CU_D static const fluid_em_source_t fluid_em_source_kernels[3] = {
   fluid_vars_em_source_1x_ser_p1, fluid_vars_em_source_2x_ser_p1, fluid_vars_em_source_3x_ser_p1
 };
-GKYL_CU_D static const fluid_positivity_t fluid_positivity_kernels[3] = {
-  fluid_vars_positivity_1x_ser_p1, fluid_vars_positivity_2x_ser_p1, fluid_vars_positivity_3x_ser_p1
-};
 
-GKYL_CU_D static const fluid_chart_positivity_t fluid_chart_positivity_kernels[3] = {
-  fluid_vars_chart_positivity_1x_ser_p1, fluid_vars_chart_positivity_2x_ser_p1,
-  fluid_vars_chart_positivity_3x_ser_p1
-};
-
-// Isothermal Euler, [rho, rho ux, rho uy, rho uz] with p = vt^2 rho: source and vertex
-// positivity limiter kernels.
+// Isothermal Euler, [rho, rho ux, rho uy, rho uz] with p = vt^2 rho: source kernels.
 GKYL_CU_D static const fluid_source_t fluid_iso_source_kernels[3] = {
   fluid_vars_iso_source_1x_ser_p1, fluid_vars_iso_source_2x_ser_p1, fluid_vars_iso_source_3x_ser_p1
 };
 GKYL_CU_D static const fluid_em_source_t fluid_iso_em_source_kernels[3] = {
   fluid_vars_iso_em_source_1x_ser_p1, fluid_vars_iso_em_source_2x_ser_p1,
   fluid_vars_iso_em_source_3x_ser_p1
-};
-GKYL_CU_D static const fluid_positivity_t fluid_iso_positivity_kernels[3] = {
-  fluid_vars_iso_positivity_1x_ser_p1, fluid_vars_iso_positivity_2x_ser_p1,
-  fluid_vars_iso_positivity_3x_ser_p1
-};
-
-GKYL_CU_D static const fluid_chart_positivity_t fluid_iso_chart_positivity_kernels[3] = {
-  fluid_vars_iso_chart_positivity_1x_ser_p1, fluid_vars_iso_chart_positivity_2x_ser_p1,
-  fluid_vars_iso_chart_positivity_3x_ser_p1
 };
 
 // Euler: p = (gas_gamma - 1) (E - (rho u) . u/2), with param = gas_gamma.
@@ -211,10 +136,6 @@ fluid_vars_set_kernels(struct gkyl_dg_calc_fluid_vars *up, int cdim)
   up->fluid_source = is_iso ? fluid_iso_source_kernels[cdim - 1] : fluid_source_kernels[cdim - 1];
   up->fluid_em_source = is_iso ? fluid_iso_em_source_kernels[cdim - 1] :
                                  fluid_em_source_kernels[cdim - 1];
-  up->fluid_positivity = is_iso ? fluid_iso_positivity_kernels[cdim - 1] :
-                                  fluid_positivity_kernels[cdim - 1];
-  up->fluid_chart_positivity = is_iso ? fluid_iso_chart_positivity_kernels[cdim - 1] :
-                                        fluid_chart_positivity_kernels[cdim - 1];
 }
 
 /**

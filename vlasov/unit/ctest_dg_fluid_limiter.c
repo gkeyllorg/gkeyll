@@ -1,8 +1,8 @@
-// Tests of the characteristic slope limiter of the DG fluids (gkyl_dg_fluid_limiter) at p = 1 for
-// the systems of flat space: Euler, isothermal Euler, the SR Euler equations of a gas with a
-// rest-mass density and those of an ultra-relativistic gas. ctest_dg_gr_euler and
-// ctest_dg_gr_euler_mapped test it in curved spacetimes, and ctest_dg_euler_mapped in charts of
-// flat space.
+// Tests of the limiters of the DG fluids (gkyl_dg_fluid_limiter) at p = 1. All but those of the
+// positivity limiter are tests of the characteristic slope limiter for the systems of flat space:
+// Euler, isothermal Euler, the SR Euler equations of a gas with a rest-mass density and those of an
+// ultra-relativistic gas. ctest_dg_gr_euler and ctest_dg_gr_euler_mapped test the slope limiter in
+// curved spacetimes, and ctest_dg_euler_mapped in charts of flat space.
 //   waves    : on single cells, for random states with tangential velocities, the limiter acts on
 //              the amplitudes of the eigenvectors of the flux Jacobian: of a slope in two of them
 //              it keeps the one that the neighbors support, up to what they support, and removes
@@ -39,8 +39,20 @@
 //              direction 0.
 //   polar    : on a polar grid, an axisymmetric state with a jump along the radius stays
 //              axisymmetric to round-off: the frames of the limiter are those of the cell centers.
-//   device   : on the GPU, the limited states of the uniform and of the smoothly mapped grid are
-//              those of the host.
+//   positivity: the positivity limiter against a bisection, on random cells with slopes of every
+//              size. The slopes of the density, then those of every component, are scaled by the
+//              largest factors for which the density and the margin of the system stay above the
+//              floor at the points of the cell: its vertices on a uniform grid and on one with a
+//              mapc2p, its volume and surface nodes, with the metric there, in the cylindrical and
+//              spherical charts of flat space, also next to an axis, the origin and the poles, and
+//              in the Kerr-Schild coordinates of a black hole (the general relativistic systems).
+//              The cell averages, the cells above the floors and the cells with an inadmissible
+//              average are kept bitwise, and the counts are those of the three kinds of cells.
+//   positivity_cold: the same limiter for cold relativistic gases, whose equation for the factor of
+//              the slopes loses digits: the floor is met to a few times the round-off of the energy
+//              and the slopes are not cut below the bound that the concavity of the margin gives.
+//   device   : on the GPU, the states of both limiters on the uniform and on the smoothly mapped
+//              grid are those of the host.
 #include <acutest.h>
 
 #include <float.h>
@@ -50,16 +62,22 @@
 #include <gkyl_array.h>
 #include <gkyl_array_ops.h>
 #include <gkyl_basis.h>
+#include <gkyl_chart.h>
 #include <gkyl_dg_fluid_limiter.h>
 #include <gkyl_dg_geom.h>
 #include <gkyl_dg_limiter_ghost.h>
 #include <gkyl_dg_metric_records.h>
+#include <gkyl_gr_blackhole.h>
+#include <gkyl_gr_metric_point.h>
+#include <gkyl_gr_spacetime_eval.h>
 #include <gkyl_range.h>
 #include <gkyl_rect_decomp.h>
 #include <gkyl_rect_grid.h>
 #include <gkyl_util.h>
 #include <gkyl_wave_geom.h>
 #include <gkyl_wv_euler.h>
+#include <gkyl_wv_gr_euler.h>
+#include <gkyl_wv_gr_ultra_rel_euler.h>
 #include <gkyl_wv_iso_euler.h>
 #include <gkyl_wv_sr_euler.h>
 #include <gkyl_wv_sr_euler_priv.h>
@@ -434,7 +452,7 @@ lim_array_new(const struct lim_test *lt)
 static void
 lim_apply(const struct lim_test *lt, const struct gkyl_range *range, struct gkyl_array *fluid)
 {
-  gkyl_dg_fluid_limiter_advance(lt->up, range, lt->num_ghost, lt->lim_ghost, fluid);
+  gkyl_dg_fluid_limiter_slope(lt->up, range, lt->num_ghost, lt->lim_ghost, fluid);
 }
 
 // Evolved state of a cell whose physical state takes the values phys (its momentum along the
@@ -1342,6 +1360,494 @@ test_polar(void)
   }
 }
 
+// Grids of the positivity limiter: uniform or with a smooth mapc2p, where its points are the
+// vertices of a cell; cylindrical and spherical coordinates with the axis, the origin and the poles
+// in the grid and the Kerr-Schild coordinates of a black hole, where they are the volume and surface
+// Gauss-Legendre nodes.
+enum pos_grid { POS_UNIFORM, POS_MAPC2P, POS_CYL, POS_SPH, POS_KERR, POS_NUM_GRIDS };
+static const char *pos_grid_names[POS_NUM_GRIDS] = {
+  "uniform", "mapc2p", "cylindrical", "spherical", "Kerr-Schild"
+};
+
+// Largest number of points of a cell.
+#define POS_MAX_NPOINT 32
+
+// The grid, the records of its geometry and the updater.
+struct pos_test {
+  enum lim_system sys;
+  int cdim, num_eq;
+  struct gkyl_basis basis;
+  struct gkyl_rect_grid grid;
+  struct gkyl_range local, local_ext;
+  bool axis[2 * GKYL_MAX_CDIM];
+  evalf_t metric_func; // Metric of a chart (0: the points are the vertices).
+  void *metric_ctx;
+  struct gkyl_chart_metric_ctx chart_ctx;
+  struct gkyl_gr_spacetime_eval_ctx spacetime_ctx;
+  struct gkyl_gr_spacetime *spacetime; // 0 in flat space.
+  struct gkyl_wv_eqn *eqn;
+  struct gkyl_dg_geom *dg_geom; // 0 without mapc2p.
+  struct gkyl_dg_metric_records *records;
+  struct gkyl_dg_fluid_limiter *up;
+};
+
+static void
+pos_test_init(
+  struct pos_test *pt, enum lim_system sys, enum pos_grid type, int cdim, double eps, bool use_gpu
+)
+{
+  *pt = (struct pos_test){.sys = sys, .cdim = cdim};
+  double lower[3] = {0.0, 0.0, 0.0}, upper[3] = {1.5, 1.2, 1.1};
+  int cells[3] = {7, 6, 5}, nghost[3] = {1, 1, 1};
+  if (type == POS_SPH) {
+    upper[1] = M_PI;
+  }
+  if (type == POS_KERR) {
+    for (int d = 0; d < 3; ++d) {
+      lower[d] = 1.3 + 0.2 * d;
+      upper[d] = 3.0;
+    }
+  }
+  gkyl_cart_modal_serendip(&pt->basis, cdim, 1);
+  gkyl_rect_grid_init(&pt->grid, cdim, lower, upper, cells);
+  gkyl_create_grid_ranges(&pt->grid, nghost, &pt->local_ext, &pt->local);
+  if (type == POS_MAPC2P) {
+    pt->dg_geom = gkyl_dg_geom_new(&(struct gkyl_dg_geom_inp){
+      .grid = &pt->grid,
+      .range = &pt->local_ext,
+      .nquad = 2,
+      .ncurl = 3,
+      .mapc2p = wavy_maps[cdim - 1],
+    });
+  }
+  if (type == POS_CYL || type == POS_SPH) {
+    pt->chart_ctx = (struct gkyl_chart_metric_ctx){
+      .chart = type == POS_CYL ? GKYL_CHART_CYL : GKYL_CHART_SPH,
+      .ndim = cdim,
+    };
+    pt->metric_func = gkyl_chart_eval_metric_point;
+    pt->metric_ctx = &pt->chart_ctx;
+    pt->axis[0] = true;
+    if (type == POS_SPH && cdim > 1) {
+      pt->axis[1] = true;
+      pt->axis[1 + cdim] = true;
+    }
+  }
+  pt->eqn = lim_eqn_new(sys, use_gpu);
+  if (type == POS_KERR) {
+    pt->spacetime = gkyl_gr_blackhole_new(false, 1.0, 0.5, 0.0, 0.0, 0.0);
+    pt->spacetime_ctx =
+      (struct gkyl_gr_spacetime_eval_ctx){.spacetime = pt->spacetime, .ndim = cdim};
+    pt->metric_func = gkyl_gr_spacetime_eval_metric_point;
+    pt->metric_ctx = &pt->spacetime_ctx;
+    gkyl_wv_eqn_release(pt->eqn);
+    pt->eqn = sys == LIM_SR_EULER ?
+                gkyl_wv_gr_euler_inew(&(struct gkyl_wv_gr_euler_inp){.gas_gamma = gas_gamma}) :
+                gkyl_wv_gr_ultra_rel_euler_inew(&(struct gkyl_wv_gr_ultra_rel_euler_inp){
+                  .gas_gamma = gas_gamma,
+                });
+  }
+  pt->num_eq = pt->eqn->num_equations;
+  pt->records = gkyl_dg_metric_records_new(&(struct gkyl_dg_metric_records_inp){
+    .grid = &pt->grid,
+    .conf_basis = &pt->basis,
+    .range = &pt->local_ext,
+    .dg_geom = pt->dg_geom,
+    .metric_func = pt->metric_func,
+    .metric_ctx = pt->metric_ctx,
+    .map_with_sqrt_det = type == POS_CYL || type == POS_SPH,
+    .with_fluid_terms = type == POS_KERR,
+    .use_gpu = use_gpu,
+  });
+  struct gkyl_dg_fluid_limiter_inp inp = {
+    .wv_eqn = pt->eqn,
+    .cbasis = &pt->basis,
+    .range = &pt->local_ext,
+    .records = pt->records,
+    .positivity_eps = eps,
+    .use_gpu = use_gpu,
+  };
+  for (int e = 0; e < 2 * cdim; ++e) {
+    inp.axis[e] = pt->axis[e];
+  }
+  pt->up = gkyl_dg_fluid_limiter_inew(&inp);
+}
+
+static void
+pos_test_release(struct pos_test *pt)
+{
+  gkyl_dg_fluid_limiter_release(pt->up);
+  gkyl_dg_metric_records_release(pt->records);
+  gkyl_wv_eqn_release(pt->eqn);
+  if (pt->dg_geom) {
+    gkyl_dg_geom_release(pt->dg_geom);
+  }
+  if (pt->spacetime) {
+    gkyl_gr_spacetime_release(pt->spacetime);
+  }
+}
+
+// Metric at the point z of the reference cell idx: 1 for the Cartesian basis.
+static struct gkyl_gr_metric_point
+pos_metric(const struct pos_test *pt, const int *idx, const double *z)
+{
+  struct gkyl_gr_metric_point mp = {.metric = {{1.0, 0.0, 0.0}, {0.0, 1.0, 0.0}, {0.0, 0.0, 1.0}}};
+  if (pt->metric_func) {
+    double x[GKYL_MAX_CDIM];
+    gkyl_rect_grid_cell_center(&pt->grid, idx, x);
+    for (int d = 0; d < pt->cdim; ++d) {
+      x[d] += 0.5 * pt->grid.dx[d] * z[d];
+    }
+    pt->metric_func(0.0, x, (double *)&mp, pt->metric_ctx);
+  }
+  return mp;
+}
+
+// Points of a cell: the values of the basis functions and the inverse metric there.
+struct pos_points {
+  int num;
+  double psi[POS_MAX_NPOINT][8];
+  double inv[POS_MAX_NPOINT][3][3];
+};
+
+static void
+pos_points_add(const struct pos_test *pt, const int *idx, const double *z, struct pos_points *pts)
+{
+  struct gkyl_gr_metric_point mp = pos_metric(pt, idx, z);
+  pt->basis.eval(z, pts->psi[pts->num]);
+  gkyl_gr_metric_point_inv(&mp, pts->inv[pts->num]);
+  pts->num += 1;
+}
+
+// The vertices of a cell, or its volume nodes and the nodes of its faces that are not on an axis.
+static struct pos_points
+pos_points_of(const struct pos_test *pt, const int *idx)
+{
+  struct pos_points pts = {.num = 0};
+  int cdim = pt->cdim, two[3] = {2, 2, 2};
+  double z1 = pt->metric_func ? 1.0 / sqrt(3.0) : 1.0, z[3];
+  struct gkyl_range corners;
+  gkyl_range_init_from_shape(&corners, cdim, two);
+  struct gkyl_range_iter iter;
+  gkyl_range_iter_init(&iter, &corners);
+  while (gkyl_range_iter_next(&iter)) {
+    for (int d = 0; d < cdim; ++d) {
+      z[d] = iter.idx[d] == 0 ? -z1 : z1;
+    }
+    pos_points_add(pt, idx, z, &pts);
+  }
+  for (int dir = 0; dir < cdim && pt->metric_func; ++dir) {
+    // The nodes of the two faces: those of the cell with the coordinate dir at -1 and at 1.
+    gkyl_range_iter_init(&iter, &corners);
+    while (gkyl_range_iter_next(&iter)) {
+      for (int side = 0; side < 2; ++side) {
+        int edge_idx = side == 0 ? pt->local.lower[dir] : pt->local.upper[dir];
+        bool on_axis = pt->axis[dir + side * cdim] && idx[dir] == edge_idx;
+        if (iter.idx[dir] == side && !on_axis) {
+          for (int d = 0; d < cdim; ++d) {
+            z[d] = (iter.idx[d] == 0 ? -1.0 : 1.0) * (d == dir ? 1.0 : z1);
+          }
+          pos_points_add(pt, idx, z, &pts);
+        }
+      }
+    }
+  }
+  return pts;
+}
+
+// Margin of the admissible set of a system (positive in it) for a state with the covariant momentum
+// s[1..3] where the inverse metric is inv: the internal energy of Euler, tau + D - sqrt(D^2 + S^2)
+// and E - |S| of the relativistic gases. Isothermal Euler has the condition on the density alone.
+static double
+pos_margin(enum lim_system sys, const double inv[3][3], const double *s)
+{
+  double mom_sq = 0.0;
+  for (int i = 0; i < 3; ++i) {
+    for (int j = 0; j < 3; ++j) {
+      mom_sq += inv[i][j] * s[1 + i] * s[1 + j];
+    }
+  }
+  switch (sys) {
+    case LIM_EULER:
+      return s[4] - 0.5 * mom_sq / s[0];
+    case LIM_SR_EULER:
+      return s[4] + s[0] - sqrt(s[0] * s[0] + mom_sq);
+    case LIM_ULTRA_REL:
+      return s[0] - sqrt(mom_sq);
+    default:
+      return 1.0;
+  }
+}
+
+// Whether the cell average with th times the slopes of fluid is above the floors, eps times the
+// values of the cell average, at every point of a cell: that of the first component, or that of the
+// margin.
+static bool
+pos_is_above(
+  const struct pos_test *pt, const struct pos_points *pts, const double *fluid, double th,
+  double eps, bool is_margin
+)
+{
+  int nb = pt->basis.num_basis;
+  for (int k = 0; k < pts->num; ++k) {
+    double q[5] = {0.0}, avg[5] = {0.0};
+    for (int m = 0; m < pt->num_eq; ++m) {
+      avg[m] = fluid[m * nb] * pts->psi[k][0];
+      q[m] = avg[m];
+      for (int i = 1; i < nb; ++i) {
+        q[m] += th * fluid[m * nb + i] * pts->psi[k][i];
+      }
+    }
+    double val = is_margin ? pos_margin(pt->sys, pts->inv[k], q) : q[0];
+    double floor = eps * (is_margin ? pos_margin(pt->sys, pts->inv[k], avg) : avg[0]);
+    if (!(val >= floor)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+// Largest factor in [0, 1] of the slopes of fluid for which the cell stays above the floors, by
+// bisection.
+static double
+pos_theta(
+  const struct pos_test *pt, const struct pos_points *pts, const double *fluid, double eps,
+  bool is_margin
+)
+{
+  if (pos_is_above(pt, pts, fluid, 1.0, eps, is_margin)) {
+    return 1.0;
+  }
+  double lo = 0.0, hi = 1.0;
+  for (int it = 0; it < 60; ++it) {
+    double mid = 0.5 * (lo + hi);
+    if (pos_is_above(pt, pts, fluid, mid, eps, is_margin)) {
+      lo = mid;
+    } else {
+      hi = mid;
+    }
+  }
+  return lo;
+}
+
+// Evolved states with slopes from 0.01 to 4 times the cell averages. One cell in ten has an average
+// that is not admissible: no energy, or a negative density in the isothermal gas.
+static void
+pos_random_state(const struct pos_test *pt, uint64_t *st, struct gkyl_array *fluid)
+{
+  int nb = pt->basis.num_basis;
+  double c0 = sqrt(nb), z0[3] = {0.0};
+  struct gkyl_wv_eqn *eqn = lim_eqn_new(pt->sys, false);
+  struct gkyl_range_iter iter;
+  gkyl_range_iter_init(&iter, &pt->local);
+  while (gkyl_range_iter_next(&iter)) {
+    double *fluid_d = gkyl_array_fetch(fluid, gkyl_range_idx(&pt->local_ext, iter.idx)), q[5];
+    struct gkyl_gr_metric_point mp = pos_metric(pt, iter.idx, z0);
+    struct lim_prim w = random_prim(pt->sys, st);
+    lim_cons(pt->sys, eqn, &w, q);
+    double size = 4.0 * pow(400.0, -rnd(st));
+    for (int m = 0; m < pt->num_eq; ++m) {
+      bool is_mom = m >= 1 && m <= 3;
+      double fac = c0 * (is_mom ? sqrt(mp.metric[m - 1][m - 1]) : 1.0);
+      fluid_d[m * nb] = fac * q[m];
+      for (int k = 1; k < nb; ++k) {
+        fluid_d[m * nb + k] =
+          size * fac * (is_mom ? w.dens : fabs(q[m])) * (2.0 * rnd(st) - 1.0) / (nb - 1);
+      }
+    }
+    if (rnd(st) < 0.1) {
+      int m = pt->num_eq == 5 ? 4 : 0;
+      fluid_d[m * nb] = pt->sys == LIM_ISO_EULER ? -0.1 * fluid_d[0] : 0.0;
+    }
+  }
+  gkyl_wv_eqn_release(eqn);
+}
+
+// Random cells against the factors of a bisection.
+static void
+test_positivity_case(enum lim_system sys, enum pos_grid type, int cdim)
+{
+  double eps = cdim == 2 ? 1.0e-3 : 1.0e-2; // 1e-2 is the default
+  struct pos_test pt;
+  pos_test_init(&pt, sys, type, cdim, cdim == 2 ? eps : 0.0, false);
+  int nb = pt.basis.num_basis, ncomp = pt.num_eq * nb;
+  struct gkyl_array *fluid = gkyl_array_new(GKYL_DOUBLE, ncomp, pt.local_ext.volume);
+  struct gkyl_array *before = gkyl_array_new(GKYL_DOUBLE, ncomp, pt.local_ext.volume);
+  struct gkyl_array *count = gkyl_array_new(GKYL_DOUBLE, 3, pt.local_ext.volume);
+
+  // Cells left alone, with scaled slopes of the density, with all slopes scaled, and with an
+  // inadmissible average.
+  long num_alone = 0, num_dens = 0, num_all = 0, num_bad_avg = 0, num_wrong_count = 0;
+  double max_err = 0.0; // of a coefficient above the cell average, relative to its value before
+  bool is_kept = true; // the cell averages and the cells to leave alone, bitwise
+  uint64_t st = 29 + cdim;
+  int num_rep = cdim == 1 ? 60 : cdim == 2 ? 10 : 2;
+  for (int rep = 0; rep < num_rep; ++rep) {
+    pos_random_state(&pt, &st, fluid);
+    gkyl_array_copy(before, fluid);
+    gkyl_array_clear(count, 2.0);
+    gkyl_dg_fluid_limiter_positivity(pt.up, &pt.local, fluid, count);
+
+    struct gkyl_range_iter iter;
+    gkyl_range_iter_init(&iter, &pt.local);
+    while (gkyl_range_iter_next(&iter)) {
+      long loc = gkyl_range_idx(&pt.local_ext, iter.idx);
+      const double *f = gkyl_array_cfetch(fluid, loc), *cnt = gkyl_array_cfetch(count, loc);
+      double ref[40], expected[3] = {2.0, 2.0, 2.0};
+      gkyl_copy_double_arr(ncomp, gkyl_array_cfetch(before, loc), ref);
+      struct pos_points pts = pos_points_of(&pt, iter.idx);
+      double th_dens = 1.0, th_all = 1.0;
+      bool is_admissible = true; // the cell average, at every point
+      for (int k = 0; k < pts.num; ++k) {
+        double avg[5];
+        for (int m = 0; m < pt.num_eq; ++m) {
+          avg[m] = ref[m * nb];
+        }
+        is_admissible = is_admissible && avg[0] > 0.0 && pos_margin(sys, pts.inv[k], avg) > 0.0;
+      }
+      if (is_admissible) {
+        th_dens = sys == LIM_ULTRA_REL ? 1.0 : pos_theta(&pt, &pts, ref, eps, false);
+        for (int k = 1; k < nb; ++k) {
+          ref[k] *= th_dens;
+        }
+        th_all = pos_theta(&pt, &pts, ref, eps, true);
+        for (int k = 0; k < ncomp; ++k) {
+          ref[k] *= k % nb == 0 ? 1.0 : th_all;
+        }
+      }
+      expected[0] += th_dens < 1.0 ? 1.0 : 0.0;
+      expected[1] += th_all < 1.0 ? 1.0 : 0.0;
+      expected[2] += is_admissible ? 0.0 : 1.0;
+      num_dens += th_dens < 1.0 ? 1 : 0;
+      num_all += th_all < 1.0 ? 1 : 0;
+      num_bad_avg += is_admissible ? 0 : 1;
+      num_alone += is_admissible && th_dens == 1.0 && th_all == 1.0 ? 1 : 0;
+      for (int k = 0; k < 3; ++k) {
+        num_wrong_count += cnt[k] == expected[k] ? 0 : 1;
+      }
+      const double *f0 = gkyl_array_cfetch(before, loc);
+      for (int k = 0; k < ncomp; ++k) {
+        double th = k < nb ? th_dens * th_all : th_all;
+        if (k % nb == 0 || th == 1.0) {
+          is_kept = is_kept && f[k] == f0[k];
+        } else {
+          max_err = fmax(max_err, fabs(f[k] - ref[k]) / fabs(f0[k]));
+        }
+      }
+    }
+  }
+  bool has_every_kind = num_alone > 20 && num_bad_avg > 20 &&
+                        (num_dens > 5) == (sys != LIM_ULTRA_REL) &&
+                        (num_all > 50) == (sys != LIM_ISO_EULER);
+  TEST_CHECK(is_kept && num_wrong_count == 0 && max_err < 1.0e-10 && has_every_kind);
+  TEST_MSG(
+    "%dx %s, %s: averages and admissible cells kept %d, %ld wrong counts, largest error of a slope "
+    "%g; cells left alone %ld, density scaled %ld, all scaled %ld, inadmissible average %ld",
+    cdim, lim_system_names[sys], pos_grid_names[type], is_kept, num_wrong_count, max_err, num_alone,
+    num_dens, num_all, num_bad_avg
+  );
+
+  gkyl_array_release(fluid);
+  gkyl_array_release(before);
+  gkyl_array_release(count);
+  pos_test_release(&pt);
+}
+
+static void
+test_positivity(void)
+{
+  for (int sys = 0; sys < LIM_NUM_SYSTEMS; ++sys) {
+    for (int cdim = 1; cdim <= 3; ++cdim) {
+      for (int type = 0; type < POS_NUM_GRIDS; ++type) {
+        if (type != POS_KERR || sys == LIM_SR_EULER || sys == LIM_ULTRA_REL) {
+          test_positivity_case(sys, type, cdim);
+        }
+      }
+    }
+  }
+}
+
+// Cold relativistic gases in 1x, whose margin q at the cell average is 1e-6 to 1e-14 of the energy
+// with the rest mass, with slopes nearly along the state (a uniform velocity): the equation of the
+// factor of the slopes loses digits. The vertices are above the floor to a few times the round-off of
+// the energy, and the factor is not below the smaller of those of the chords of q between the cell
+// average and a vertex, which is a lower bound of the exact one (q is concave).
+static void
+test_positivity_cold_case(enum lim_system sys)
+{
+  struct pos_test pt;
+  pos_test_init(&pt, sys, POS_UNIFORM, 1, 0.0, false);
+  struct gkyl_array *fluid = gkyl_array_new(GKYL_DOUBLE, 2 * pt.num_eq, pt.local_ext.volume);
+  struct gkyl_array *before = gkyl_array_new(GKYL_DOUBLE, 2 * pt.num_eq, pt.local_ext.volume);
+  struct gkyl_array *count = gkyl_array_new(GKYL_DOUBLE, 3, pt.local_ext.volume);
+  const double inv[3][3] = {{1.0, 0.0, 0.0}, {0.0, 1.0, 0.0}, {0.0, 0.0, 1.0}}, eps = 1.0e-2;
+  double max_miss = 0.0, min_ratio = 1.0;
+  long num_scaled = 0;
+  uint64_t st = 5;
+  for (int rep = 0; rep < 5000; ++rep) {
+    for (int i = pt.local.lower[0]; i <= pt.local.upper[0]; ++i) {
+      double *f = gkyl_array_fetch(fluid, gkyl_range_idx(&pt.local_ext, &i));
+      double cold = pow(10.0, -6.0 - 8.0 * rnd(&st)), size = pow(10.0, 2.0 * rnd(&st) - 1.0);
+      double mom[3], mom_sq = 0.0, q[5];
+      for (int a = 0; a < 3; ++a) {
+        mom[a] = size * (2.0 * rnd(&st) - 1.0);
+        mom_sq += mom[a] * mom[a];
+        q[1 + a] = mom[a];
+      }
+      q[0] = sys == LIM_ULTRA_REL ? sqrt(mom_sq) * (1.0 + cold) : 1.0;
+      q[4] = mom_sq / (1.0 + sqrt(1.0 + mom_sq)) + cold * sqrt(1.0 + mom_sq);
+      double along = 0.99 * rnd(&st), off = pow(cold, 1.5 * rnd(&st)) * sqrt(mom_sq);
+      for (int m = 0; m < pt.num_eq; ++m) {
+        double slope = along * q[m] + off * (rnd(&st) - 0.5);
+        f[2 * m] = sqrt(2.0) * q[m];
+        f[2 * m + 1] = sqrt(2.0 / 3.0) * slope;
+      }
+    }
+    gkyl_array_copy(before, fluid);
+    gkyl_array_clear(count, 0.0);
+    gkyl_dg_fluid_limiter_positivity(pt.up, &pt.local, fluid, count);
+    for (int i = pt.local.lower[0]; i <= pt.local.upper[0]; ++i) {
+      const double *f = gkyl_array_cfetch(fluid, gkyl_range_idx(&pt.local_ext, &i));
+      const double *f0 = gkyl_array_cfetch(before, gkyl_range_idx(&pt.local_ext, &i));
+      const double *cnt = gkyl_array_cfetch(count, gkyl_range_idx(&pt.local_ext, &i));
+      double avg[5], chord = 1.0, miss = 0.0;
+      for (int v = 0; v < 2; ++v) {
+        double q[5], q0[5], z = v == 0 ? -1.0 : 1.0;
+        for (int m = 0; m < pt.num_eq; ++m) {
+          avg[m] = f0[2 * m] / sqrt(2.0);
+          q[m] = avg[m] + z * sqrt(1.5) * f[2 * m + 1];
+          q0[m] = avg[m] + z * sqrt(1.5) * f0[2 * m + 1];
+        }
+        double margin = pos_margin(sys, inv, avg), margin0 = pos_margin(sys, inv, q0);
+        chord = fmin(chord, (1.0 - eps) * margin / (margin - fmin(margin0, eps * margin)));
+        miss = fmax(miss, eps * margin - pos_margin(sys, inv, q));
+      }
+      // Cells with slopes scaled for the margin alone.
+      if (cnt[0] == 0.0 && cnt[1] == 1.0) {
+        max_miss = fmax(max_miss, miss / (sys == LIM_ULTRA_REL ? avg[0] : avg[0] + avg[4]));
+        min_ratio = fmin(min_ratio, f[3] / f0[3] / chord);
+        num_scaled += 1;
+      }
+    }
+  }
+  TEST_CHECK(num_scaled > 1000 && max_miss < 10.0 * DBL_EPSILON && min_ratio > 0.8);
+  TEST_MSG(
+    "%s: %ld cells scaled, floor missed by %g of the energy, factor %g of that of the chord",
+    lim_system_names[sys], num_scaled, max_miss, min_ratio
+  );
+  gkyl_array_release(fluid);
+  gkyl_array_release(before);
+  gkyl_array_release(count);
+  pos_test_release(&pt);
+}
+
+static void
+test_positivity_cold(void)
+{
+  test_positivity_cold_case(LIM_SR_EULER);
+  test_positivity_cold_case(LIM_ULTRA_REL);
+}
+
 #ifdef GKYL_HAVE_CUDA
 // Random states limited on the device against the host, on the uniform and on the smoothly mapped
 // grid, with walls. The recovery of the primitive variables of the relativistic gas is an
@@ -1368,15 +1874,33 @@ test_device(void)
     struct gkyl_array *fluid_dev = gkyl_array_cu_dev_new(GKYL_DOUBLE, fluid->ncomp, fluid->size);
     lim_random_state(&lt, 41 + cdim, fluid);
     gkyl_array_copy(fluid_dev, fluid);
-    lim_apply(&lt, &lt.local, fluid);
-    lim_apply(&lt_dev, &lt_dev.local, fluid_dev);
-    gkyl_array_copy(fluid_ho, fluid_dev);
-    double diff = max_diff(&lt.local, fluid, fluid_ho), scale = max_abs(fluid);
-    TEST_CHECK(diff < 1.0e-10 * scale);
-    TEST_MSG(
-      "%dx %s map %d: device differs from host by %g of %g", cdim, lim_system_names[inp.sys],
-      inp.map != 0, diff, scale
-    );
+    // The positivity limiter on the random state, then the slope limiter on the state it leaves.
+    struct gkyl_array *count = gkyl_array_new(GKYL_DOUBLE, 3, fluid->size);
+    struct gkyl_array *count_dev = gkyl_array_cu_dev_new(GKYL_DOUBLE, 3, fluid->size);
+    struct gkyl_array *count_ho = gkyl_array_new(GKYL_DOUBLE, 3, fluid->size);
+    gkyl_array_clear(count, 0.0);
+    gkyl_array_clear(count_dev, 0.0);
+    for (int step = 0; step < 2; ++step) {
+      if (step == 0) {
+        gkyl_dg_fluid_limiter_positivity(lt.up, &lt.local, fluid, count);
+        gkyl_dg_fluid_limiter_positivity(lt_dev.up, &lt_dev.local, fluid_dev, count_dev);
+        gkyl_array_copy(count_ho, count_dev);
+        TEST_CHECK(max_diff(&lt.local, count, count_ho) == 0.0 && max_abs(count) == 1.0);
+      } else {
+        lim_apply(&lt, &lt.local, fluid);
+        lim_apply(&lt_dev, &lt_dev.local, fluid_dev);
+      }
+      gkyl_array_copy(fluid_ho, fluid_dev);
+      double diff = max_diff(&lt.local, fluid, fluid_ho), scale = max_abs(fluid);
+      TEST_CHECK(diff < 1.0e-10 * scale);
+      TEST_MSG(
+        "%dx %s map %d, %s limiter: device differs from host by %g of %g", cdim,
+        lim_system_names[inp.sys], inp.map != 0, step == 0 ? "positivity" : "slope", diff, scale
+      );
+    }
+    gkyl_array_release(count);
+    gkyl_array_release(count_dev);
+    gkyl_array_release(count_ho);
     gkyl_array_release(fluid);
     gkyl_array_release(fluid_ho);
     gkyl_array_release(fluid_dev);
@@ -1395,6 +1919,8 @@ TEST_LIST = {
   {"no_waves", test_no_waves},
   {"affine", test_affine},
   {"polar", test_polar},
+  {"positivity", test_positivity},
+  {"positivity_cold", test_positivity_cold},
 #ifdef GKYL_HAVE_CUDA
   {"device", test_device},
 #endif

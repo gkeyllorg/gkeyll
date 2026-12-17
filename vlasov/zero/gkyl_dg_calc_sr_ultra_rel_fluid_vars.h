@@ -20,9 +20,8 @@ struct gkyl_dg_calc_sr_ultra_rel_fluid_vars_inp {
  * Create an updater for the variables of the special relativistic Euler equations of an
  * ultra-relativistic gas at polynomial order 1, in the state [E, S_x, S_y, S_z]
  * (gkyl_wv_sr_ultra_rel_euler.h): the primitive variables at the 2^cdim interior Gauss-Legendre
- * nodes of each cell (the node order of gkyl_dg_conf_nodal), their expansions for output and
- * the vertex positivity limiter. Every node takes one primitive recovery from its own node value of
- * the state.
+ * nodes of each cell (the node order of gkyl_dg_conf_nodal) and their expansions for output.
+ * Every node takes one primitive recovery from its own node value of the state.
  *
  * @param inp Input parameters defined in gkyl_dg_calc_sr_ultra_rel_fluid_vars_inp struct.
  * @return New updater pointer.
@@ -58,24 +57,6 @@ void gkyl_dg_calc_sr_ultra_rel_fluid_vars_advance(
 void gkyl_dg_calc_sr_ultra_rel_fluid_vars_prim_out(
   const struct gkyl_dg_calc_sr_ultra_rel_fluid_vars *up, const struct gkyl_range *conf_range,
   const struct gkyl_array *fluid, struct gkyl_array *prim_out
-);
-
-/**
- * Vertex positivity limiter of the state (Zhang & Shu 2010): in every cell all slopes are scaled
- * so that q = E - |S| stays above eps times its value at the cell average at every vertex. q is
- * concave and the p = 1 expansion multilinear, so the minimum of q over the cell is at its
- * vertices, and the state is admissible (positive pressure, |v| < 1) at every point of the cell,
- * the Gauss-Legendre nodes included. The cell averages are untouched; a cell whose average is
- * itself inadmissible is left as is.
- *
- * @param up Updater.
- * @param conf_range Configuration-space range.
- * @param eps Relative floor of the vertex q.
- * @param fluid In/out state [E, S_x, S_y, S_z].
- */
-void gkyl_dg_calc_sr_ultra_rel_fluid_vars_positivity(
-  const struct gkyl_dg_calc_sr_ultra_rel_fluid_vars *up, const struct gkyl_range *conf_range,
-  double eps, struct gkyl_array *fluid
 );
 
 /**

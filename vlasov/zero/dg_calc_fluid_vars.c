@@ -46,18 +46,12 @@ gkyl_dg_calc_fluid_vars_inew(const struct gkyl_dg_calc_fluid_vars_inp *inp)
   // Grid mapped by mapc2p: the records have the nodes of the updater, in every cell.
   up->records = 0;
   up->vol_map = 0;
-  up->face_frame = up->metric_vol = 0;
-  up->num_surf_nodes = 0;
-  for (int e = 0; e < 2 * GKYL_MAX_CDIM; ++e) {
-    up->axis[e] = inp->axis[e];
-  }
+  up->metric_vol = 0;
   if (inp->records) {
     assert(inp->records->is_mapped && inp->records->num_vol_nodes == up->num_nodes);
     up->records = gkyl_dg_metric_records_acquire(inp->records);
     up->vol_map = inp->records->vol_map;
-    up->face_frame = inp->records->face;
     up->metric_vol = inp->records->vol;
-    up->num_surf_nodes = inp->records->num_surf_nodes;
   }
 
   up->flags = 0;
@@ -169,46 +163,6 @@ gkyl_dg_calc_fluid_vars_em_source(
     // The step resolves the faster of the hyperbolic terms and the source.
     double rate = up->fluid_em_source(qmem_d, omega_p_sq_d, fluid_d, rhs_d);
     cflrate_d[0] = fmax(cflrate_d[0], rate);
-  }
-}
-
-void
-gkyl_dg_calc_fluid_vars_positivity(
-  struct gkyl_dg_calc_fluid_vars *up, const struct gkyl_range *conf_range, double eps,
-  struct gkyl_array *fluid
-)
-{
-#ifdef GKYL_HAVE_CUDA
-  if (gkyl_array_is_cu_dev(fluid)) {
-    return gkyl_dg_calc_fluid_vars_positivity_cu(up, conf_range, eps, fluid);
-  }
-#endif
-
-  struct gkyl_range_iter iter;
-  gkyl_range_iter_init(&iter, conf_range);
-  while (gkyl_range_iter_next(&iter)) {
-    long loc = gkyl_range_idx(conf_range, iter.idx);
-    up->fluid_positivity(eps, gkyl_array_fetch(fluid, loc));
-  }
-}
-
-void
-gkyl_dg_calc_fluid_vars_positivity_chart(
-  struct gkyl_dg_calc_fluid_vars *up, const struct gkyl_range *conf_range, double eps,
-  struct gkyl_array *fluid
-)
-{
-  assert(up->records);
-#ifdef GKYL_HAVE_CUDA
-  if (gkyl_array_is_cu_dev(fluid)) {
-    return gkyl_dg_calc_fluid_vars_positivity_chart_cu(up, conf_range, eps, fluid);
-  }
-#endif
-
-  struct gkyl_range_iter iter;
-  gkyl_range_iter_init(&iter, conf_range);
-  while (gkyl_range_iter_next(&iter)) {
-    fluid_vars_chart_positivity_cell(up, conf_range, iter.idx, eps, fluid);
   }
 }
 

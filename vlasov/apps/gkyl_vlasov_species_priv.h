@@ -952,7 +952,7 @@ struct vm_pkpm_lbo_collisions {
   struct gkyl_array *nu_self; // self-collision frequency at the nodes (given or computed)
 };
 
-// Records of the fluid positivity limiter (gkyl_dg_calc_pkpm_vars_positivity): the per-cell
+// Records of the fluid positivity limiter (gkyl_dg_fluid_limiter_positivity): the per-cell
 // count [cells scaled for the density, for the internal energy, inadmissible averages], and
 // the statistics per integrated-moment interval, which append the number of limiter
 // applications.
@@ -1090,9 +1090,10 @@ struct vm_pkpm_fluid {
     *pos_io_host; // the record as cell averages of a p=1 field for IO
   long pos_count_since
     [PKPM_POS_NUM_STAT]; // limiter counts [rho, e, avg, applications] since the last integrated-moment call
-  // both records for the step in progress, added to the run when the step completes
+  // the per-cell record and the applications of the limiter in the step in progress, added to the
+  // records of the run when the step completes
   struct gkyl_array *pos_count_step;
-  long pos_count_since_step[PKPM_POS_NUM_STAT];
+  long pos_num_apply_step;
   gkyl_dynvec pos_stat; // the counts per integrated-moment interval, summed over ranks
   bool is_first_pos_stat_write_call; // flag for the positivity statistics dynvec written first time
 
@@ -1412,7 +1413,7 @@ struct vm_fluid_species {
       struct gkyl_array *sr_prim;
       struct gkyl_array *sr_prim_out;
       struct gkyl_array *sr_prim_out_host;
-      struct gkyl_dg_calc_sr_fluid_vars *calc_sr_fluid_vars; // Recovery and positivity limiter.
+      struct gkyl_dg_calc_sr_fluid_vars *calc_sr_fluid_vars; // Recovery.
     };
     // Ultra-relativistic SR Euler
     struct {
@@ -1421,8 +1422,7 @@ struct vm_fluid_species {
       struct gkyl_array *sr_ultra_rel_prim;
       struct gkyl_array *sr_ultra_rel_prim_out;
       struct gkyl_array *sr_ultra_rel_prim_out_host;
-      // Recovery and positivity limiter.
-      struct gkyl_dg_calc_sr_ultra_rel_fluid_vars *calc_sr_ultra_rel_fluid_vars;
+      struct gkyl_dg_calc_sr_ultra_rel_fluid_vars *calc_sr_ultra_rel_fluid_vars; // Recovery.
     };
     // GR Euler and ultra-relativistic GR Euler
     struct {
@@ -1432,7 +1432,7 @@ struct vm_fluid_species {
       // [e, v^x, v^y, v^z] written with each frame.
       struct gkyl_array *gr_prim;
       struct gkyl_array *gr_prim_out;
-      // Recovery, positivity limiter and integrated quantities.
+      // Recovery and integrated quantities.
       struct gkyl_dg_calc_gr_fluid_vars *calc_gr_fluid_vars;
     };
     // Canonical PB Fluid such as incompressible Euler or Hasegawa-Wakatani
@@ -1496,10 +1496,11 @@ struct vm_fluid_species {
   // Held state of the inflow and open BCs: the initial condition, read in the ghost cells (NULL
   // without such an edge).
   struct gkyl_array *bc_inflow_fixed;
-  // Characteristic slope limiter of an Euler-family fluid (0 without limit_fluid), and the rules of
-  // the ghost cell averages it reads at the edges of the global domain whose ghost cells hold a
+  // Positivity limiter and, with limit_fluid, characteristic slope limiter of an Euler-family fluid
+  // or of the fluid aspect of a PKPM species (0 for other fluids), and the rules of the ghost cell
+  // averages the slope limiter reads at the edges of the global domain whose ghost cells hold a
   // copy or a mirror image of the boundary cells (copy, absorbing, reflecting and no-slip edges).
-  struct gkyl_dg_fluid_limiter *slope_limiter;
+  struct gkyl_dg_fluid_limiter *limiter;
   int num_lim_ghost; // number of such edges this rank holds
   struct gkyl_dg_limiter_ghost *lim_ghost[2 * GKYL_MAX_CDIM];
   // Absorbing walls of an Euler or isothermal Euler fluid: the wall flux stored on the faces of
@@ -1600,10 +1601,7 @@ struct vm_fluid_species {
 
   struct vm_coll_cross coll_cross; // collisions of a fluid species with other species (exchange)
 
-  // Vertex positivity limiter of the fluid state (Euler, isothermal Euler and SR Euler at
-  // polynomial order 1; a no-op otherwise).
-  // relative floor of the vertex density (and of the internal energy, or q for SR Euler)
-  double positivity_eps;
+  // Positivity limiter of the fluid state (a no-op without a limiter).
   void (*positivity_func)(
     gkyl_vlasov_app *app, struct vm_fluid_species *f, struct gkyl_array *fluid
   );
@@ -3946,9 +3944,8 @@ void vm_fluid_species_calc_stage_app_accel(
 );
 
 /**
- * Apply the vertex positivity limiter to a fluid state over the local range
- * (Euler and isothermal Euler at polynomial order 1; a no-op otherwise). The
- * boundary conditions are not reapplied.
+ * Apply the positivity limiter to a fluid state over the local range (Euler-family fluids and the
+ * fluid aspect of a PKPM species; a no-op otherwise). The boundary conditions are not reapplied.
  *
  * @param app Vlasov app object
  * @param fluid_species Fluid Species object
@@ -3997,7 +3994,7 @@ void vm_fluid_species_prim_vars(
 );
 
 /**
- * Limit the slopes of the fluid state, apply the vertex positivity limiter and
+ * Limit the slopes of the fluid state (with limit_fluid), apply the positivity limiter and
  * reapply the BCs (Euler-family fluids; no-op for other equations).
  *
  * @param app Vlasov app object

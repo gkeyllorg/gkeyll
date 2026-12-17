@@ -13,7 +13,6 @@
 #define DG_CALC_SR_ULTRA_REL_FLUID_VARS_MAX_NODES 8
 
 typedef void (*sr_ultra_rel_fluid_vars_nodal_t)(const double *in, double *GKYL_RESTRICT out);
-typedef int (*sr_ultra_rel_fluid_vars_positivity_t)(double eps, double *GKYL_RESTRICT fluid);
 // Kernels by cdim (polynomial order 1).
 GKYL_CU_D static const sr_ultra_rel_fluid_vars_nodal_t sr_ultra_rel_fluid_vars_to_nodal_kernels[3] =
   {dg_conf_nodal_conf_to_nodal_1x_ser_p1, dg_conf_nodal_conf_to_nodal_2x_ser_p1,
@@ -21,17 +20,11 @@ GKYL_CU_D static const sr_ultra_rel_fluid_vars_nodal_t sr_ultra_rel_fluid_vars_t
 GKYL_CU_D static const sr_ultra_rel_fluid_vars_nodal_t sr_ultra_rel_fluid_vars_to_modal_kernels[3] =
   {dg_conf_nodal_conf_to_modal_1x_ser_p1, dg_conf_nodal_conf_to_modal_2x_ser_p1,
    dg_conf_nodal_conf_to_modal_3x_ser_p1};
-GKYL_CU_D static const sr_ultra_rel_fluid_vars_positivity_t
-  sr_ultra_rel_fluid_vars_positivity_kernels[3] = {
-    fluid_vars_sr_ultra_rel_positivity_1x_ser_p1, fluid_vars_sr_ultra_rel_positivity_2x_ser_p1,
-    fluid_vars_sr_ultra_rel_positivity_3x_ser_p1
-};
 struct gkyl_dg_calc_sr_ultra_rel_fluid_vars {
   double gas_gamma; // Adiabatic index.
   int num_nodes; // Interior Gauss-Legendre nodes of a cell (2^cdim).
   sr_ultra_rel_fluid_vars_nodal_t to_nodal; // Expansion to node values.
   sr_ultra_rel_fluid_vars_nodal_t to_modal; // Node values to expansion.
-  sr_ultra_rel_fluid_vars_positivity_t positivity; // Vertex positivity limiter.
 
   uint32_t flags;
   struct gkyl_dg_calc_sr_ultra_rel_fluid_vars *on_dev; // pointer to itself or device data
@@ -140,17 +133,4 @@ void gkyl_dg_calc_sr_ultra_rel_fluid_vars_advance_cu(
 void gkyl_dg_calc_sr_ultra_rel_fluid_vars_prim_out_cu(
   const struct gkyl_dg_calc_sr_ultra_rel_fluid_vars *up, const struct gkyl_range *conf_range,
   const struct gkyl_array *fluid, struct gkyl_array *prim_out
-);
-
-/**
- * Device version of gkyl_dg_calc_sr_ultra_rel_fluid_vars_positivity: the array is on the device.
- *
- * @param up Updater.
- * @param conf_range Configuration-space range.
- * @param eps Relative floor of the vertex q.
- * @param fluid State [E, S_x, S_y, S_z], limited in place.
- */
-void gkyl_dg_calc_sr_ultra_rel_fluid_vars_positivity_cu(
-  const struct gkyl_dg_calc_sr_ultra_rel_fluid_vars *up, const struct gkyl_range *conf_range,
-  double eps, struct gkyl_array *fluid
 );

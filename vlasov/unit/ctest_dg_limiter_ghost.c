@@ -227,7 +227,7 @@ test_linear(int cdim)
         });
       }
     }
-    gkyl_dg_fluid_limiter_advance(limiter, &local, num_ghost, ghost, state);
+    gkyl_dg_fluid_limiter_slope(limiter, &local, num_ghost, ghost, state);
     for (int i = 0; i < num_ghost; ++i) {
       gkyl_dg_limiter_ghost_release(ghost[i]);
     }

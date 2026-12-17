@@ -249,72 +249,6 @@ gkyl_dg_calc_fluid_vars_em_source_cu(
   );
 }
 
-__global__ void
-gkyl_dg_calc_fluid_vars_positivity_cu_kernel(
-  struct gkyl_dg_calc_fluid_vars *up, struct gkyl_range conf_range, double eps,
-  struct gkyl_array *fluid
-)
-{
-  int idx[GKYL_MAX_DIM];
-
-  for (unsigned long linc1 = threadIdx.x + blockIdx.x * blockDim.x; linc1 < conf_range.volume;
-       linc1 += gridDim.x * blockDim.x) {
-    // inverse index from linc1 to idx
-    // must use gkyl_sub_range_inv_idx so that linc1=0 maps to idx={1,1,...}
-    // since update_range is a subrange
-    gkyl_sub_range_inv_idx(&conf_range, linc1, idx);
-
-    // convert back to a linear index on the super-range (with ghost cells)
-    // linc will have jumps in it to jump over ghost cells
-    long loc = gkyl_range_idx(&conf_range, idx);
-
-    up->fluid_positivity(eps, (double *)gkyl_array_fetch(fluid, loc));
-  }
-}
-
-// Host-side wrapper for the vertex positivity limiter
-void
-gkyl_dg_calc_fluid_vars_positivity_cu(
-  struct gkyl_dg_calc_fluid_vars *up, const struct gkyl_range *conf_range, double eps,
-  struct gkyl_array *fluid
-)
-{
-  int nblocks = conf_range->nblocks;
-  int nthreads = conf_range->nthreads;
-  gkyl_dg_calc_fluid_vars_positivity_cu_kernel<<<nblocks, nthreads>>>(
-    up->on_dev, *conf_range, eps, fluid->on_dev
-  );
-}
-
-__global__ void
-gkyl_dg_calc_fluid_vars_positivity_chart_cu_kernel(
-  struct gkyl_dg_calc_fluid_vars *up, struct gkyl_range conf_range, double eps,
-  struct gkyl_array *fluid
-)
-{
-  int idx[GKYL_MAX_DIM];
-
-  for (unsigned long linc1 = threadIdx.x + blockIdx.x * blockDim.x; linc1 < conf_range.volume;
-       linc1 += gridDim.x * blockDim.x) {
-    gkyl_sub_range_inv_idx(&conf_range, linc1, idx);
-    fluid_vars_chart_positivity_cell(up, &conf_range, idx, eps, fluid);
-  }
-}
-
-// Host-side wrapper for the positivity limiter of a chart
-void
-gkyl_dg_calc_fluid_vars_positivity_chart_cu(
-  struct gkyl_dg_calc_fluid_vars *up, const struct gkyl_range *conf_range, double eps,
-  struct gkyl_array *fluid
-)
-{
-  int nblocks = conf_range->nblocks;
-  int nthreads = conf_range->nthreads;
-  gkyl_dg_calc_fluid_vars_positivity_chart_cu_kernel<<<nblocks, nthreads>>>(
-    up->on_dev, *conf_range, eps, fluid->on_dev
-  );
-}
-
 // CUDA kernel to set device pointers to fluid vars kernel functions
 // Doing function pointer stuff in here avoids troublesome cudaMemcpyFromSymbol
 __global__ static void
@@ -354,18 +288,12 @@ gkyl_dg_calc_fluid_vars_cu_dev_inew(const struct gkyl_dg_calc_fluid_vars_inp *in
   const struct gkyl_dg_metric_records *records_ho = 0;
   up->records = 0;
   up->vol_map = 0;
-  up->face_frame = up->metric_vol = 0;
-  up->num_surf_nodes = 0;
-  for (int e = 0; e < 2 * GKYL_MAX_CDIM; ++e) {
-    up->axis[e] = inp->axis[e];
-  }
+  up->metric_vol = 0;
   if (inp->records) {
     assert(inp->records->is_mapped && inp->records->num_vol_nodes == up->num_nodes);
     records_ho = gkyl_dg_metric_records_acquire(inp->records);
     up->vol_map = records_ho->vol_map->on_dev;
-    up->face_frame = records_ho->face->on_dev;
     up->metric_vol = records_ho->vol->on_dev;
-    up->num_surf_nodes = records_ho->num_surf_nodes;
   }
 
   up->flags = 0;
@@ -382,7 +310,6 @@ gkyl_dg_calc_fluid_vars_cu_dev_inew(const struct gkyl_dg_calc_fluid_vars_inp *in
 
   up->records = records_ho;
   up->vol_map = records_ho ? records_ho->vol_map : 0;
-  up->face_frame = records_ho ? records_ho->face : 0;
   up->metric_vol = records_ho ? records_ho->vol : 0;
 
   return up;

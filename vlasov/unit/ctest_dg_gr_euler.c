@@ -836,8 +836,8 @@ test_flat_limiter(int cdim, bool is_ultra_rel)
   gkyl_array_copy(f_gr, f_in);
   gkyl_array_copy(f_sr, f_in);
 
-  gkyl_dg_fluid_limiter_advance(et.limiter, &et.local, 0, 0, f_gr);
-  gkyl_dg_fluid_limiter_advance(et.limiter_flat, &et.local, 0, 0, f_sr);
+  gkyl_dg_fluid_limiter_slope(et.limiter, &et.local, 0, 0, f_gr);
+  gkyl_dg_fluid_limiter_slope(et.limiter_flat, &et.local, 0, 0, f_sr);
   double diff = array_diff(&et.local, f_gr, f_sr);
   double change = array_diff(&et.local, f_gr, f_in);
   TEST_CHECK(diff < 1.0e-14);
@@ -1185,7 +1185,7 @@ test_curved_limiter_q(int cdim, bool is_ultra_rel)
     }
   }
   gkyl_array_copy(fluid0, fluid);
-  gkyl_dg_fluid_limiter_advance(et.limiter, &et.local, 0, 0, fluid);
+  gkyl_dg_fluid_limiter_slope(et.limiter, &et.local, 0, 0, fluid);
   double change_linear = array_diff(&et.local, fluid, fluid0);
   TEST_CHECK(change_linear < 1.0e-14);
   TEST_MSG("linear q: W changes by %g", change_linear);
@@ -1226,13 +1226,13 @@ test_curved_limiter_q(int cdim, bool is_ultra_rel)
     }
   }
   gkyl_array_copy(fluid, fluid0);
-  gkyl_dg_fluid_limiter_advance(et.limiter, &et.local, num_ghost, lim_ghost, fluid);
+  gkyl_dg_fluid_limiter_slope(et.limiter, &et.local, num_ghost, lim_ghost, fluid);
   double change_ghost_q = array_diff(&et.local, fluid, fluid0);
   gkyl_array_copy(q, fluid0);
   for (int i = 0; i < num_ghost; ++i) {
     gkyl_dg_limiter_ghost_advance(lim_ghost[i], q);
   }
-  gkyl_dg_fluid_limiter_advance(et.limiter, &et.local, 0, 0, q);
+  gkyl_dg_fluid_limiter_slope(et.limiter, &et.local, 0, 0, q);
   double change_ghost_w = array_diff(&et.local, q, fluid0);
   TEST_CHECK(change_ghost_q < 1.0e-14);
   TEST_MSG("linear q, ghost rules on q: W changes by %g", change_ghost_q);
@@ -1252,7 +1252,7 @@ test_curved_limiter_q(int cdim, bool is_ultra_rel)
     const struct gkyl_gr_node_geom *geom = gkyl_array_cfetch(et.node_geom, loc);
     test_limiter_q_modal(&et, geom, gkyl_array_cfetch(fluid, loc), gkyl_array_fetch(q, loc));
   }
-  gkyl_dg_fluid_limiter_advance(et.limiter, &et.local, 0, 0, fluid);
+  gkyl_dg_fluid_limiter_slope(et.limiter, &et.local, 0, 0, fluid);
   // q of every cell limited in each direction, from the unlimited cell, with the changes added.
   struct gkyl_array *q_lim = gkyl_array_new(GKYL_DOUBLE, ncomp, et.local_ext.volume);
   gkyl_array_copy(q_lim, q);

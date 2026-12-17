@@ -10,6 +10,7 @@
 #include <gkyl_eqn_type.h>
 #include <gkyl_proj_on_basis.h>
 #include <gkyl_vlasov_priv.h>
+#include <gkyl_wv_euler.h>
 
 #include <assert.h>
 #include <time.h>
@@ -125,7 +126,9 @@ static void vm_pkpm_kinetic_species_apply_ic(
 static void vm_pkpm_fluid_species_apply_ic(
   gkyl_vlasov_app *app, struct vm_fluid_species *fl, double t0
 );
-static void vm_pkpm_species_positivity_record_complete(struct vm_fluid_species *fl);
+static void vm_pkpm_species_positivity_record_complete(
+  const gkyl_vlasov_app *app, struct vm_fluid_species *fl
+);
 static void vm_pkpm_kinetic_species_calc_L2(gkyl_vlasov_app *app, struct vm_species *kin, double tm);
 static void vm_pkpm_kinetic_species_write_L2(gkyl_vlasov_app *app, struct vm_species *kin);
 static struct gkyl_app_restart_status vm_pkpm_kinetic_species_from_file(
@@ -394,12 +397,10 @@ vm_pkpm_species_init(struct gkyl_vm *pkpm, struct gkyl_vlasov_app *app, struct v
   assert(s->kinetic->info.num_init == 1);
   assert(s->kinetic->info.projection[0].proj_id == GKYL_PROJ_FUNC);
   assert(s->kinetic->info.projection[0].func && s->fluid->info.init);
-  // defaults of the number of face quadrature nodes and of the fluid positivity floor
+  // default of the number of face quadrature nodes
   s->kinetic->pkpm.num_face_nodes =
     s->kinetic->info.num_face_nodes > 0 ? s->kinetic->info.num_face_nodes : 5;
   assert(s->kinetic->pkpm.num_face_nodes >= 3);
-  s->fluid->positivity_eps = s->fluid->info.positivity_eps > 0.0 ? s->fluid->info.positivity_eps :
-                                                                   1.0e-2;
   // The fluid of a PKPM species has the positivity limiter only: its flux is the moment of the
   // kinetic flux, with no equation object for a characteristic decomposition.
   if (s->fluid->info.limit_fluid) {
@@ -601,9 +602,9 @@ vm_pkpm_species_init(struct gkyl_vm *pkpm, struct gkyl_vlasov_app *app, struct v
   s->kinetic->pkpm.closure_null_warned = false;
 
   // Updaters for the configuration-space variables, one per aspect: the fluid one forms the
-  // primitive variables, their gradients, the limiter, the sources and the diagnostics, the
-  // kinetic one the closures, the constraints and the transverse projection. Every method takes
-  // the range it acts on.
+  // primitive variables, their gradients, the sources and the diagnostics, the kinetic one the
+  // closures, the constraints and the transverse projection. Every method takes the range it acts
+  // on.
   struct gkyl_dg_calc_pkpm_vars_inp calc_pkpm_vars_inp = {
     .conf_grid = &app->grid,
     .conf_basis = &app->basis,
@@ -612,6 +613,26 @@ vm_pkpm_species_init(struct gkyl_vm *pkpm, struct gkyl_vlasov_app *app, struct v
   };
   s->fluid->pkpm.calc_pkpm_vars = gkyl_dg_calc_pkpm_vars_inew(&calc_pkpm_vars_inp);
   s->kinetic->pkpm.calc_pkpm_vars = gkyl_dg_calc_pkpm_vars_inew(&calc_pkpm_vars_inp);
+
+  // Positivity limiter of the fluid state [rho, M, E], that of an Euler fluid whose thermal energy
+  // 3 rho xi^2 / 2 has the adiabatic index 5/3, with the records of the position map.
+  s->fluid->map_records = gkyl_dg_metric_records_new(&(struct gkyl_dg_metric_records_inp){
+    .grid = &app->grid,
+    .conf_basis = &app->basis,
+    .range = &app->local_ext,
+    .jacob_pos = app->pos_map->is_identity ? 0 : app->pos_map->jacob_pos_host,
+    .use_gpu = app->use_gpu,
+  });
+  struct gkyl_wv_eqn *euler = gkyl_wv_euler_new(5.0 / 3.0, app->use_gpu);
+  s->fluid->limiter = gkyl_dg_fluid_limiter_inew(&(struct gkyl_dg_fluid_limiter_inp){
+    .wv_eqn = euler,
+    .cbasis = &app->basis,
+    .range = &app->local_ext,
+    .records = s->fluid->map_records,
+    .positivity_eps = s->fluid->info.positivity_eps,
+    .use_gpu = app->use_gpu,
+  });
+  gkyl_wv_eqn_release(euler);
 
   // Cell integrals of rho, rho u_x, rho u_y, rho u_z, rho u_x^2, rho u_y^2, rho u_z^2, p_par, p_perp
   // and E, which give the integrated moments of vm_pkpm_species_calc_integrated_mom.
@@ -803,8 +824,8 @@ vm_pkpm_species_init(struct gkyl_vm *pkpm, struct gkyl_vlasov_app *app, struct v
   s->fluid->pkpm.is_first_pos_stat_write_call = true;
   for (int c = 0; c < PKPM_POS_NUM_STAT; ++c) {
     s->fluid->pkpm.pos_count_since[c] = 0;
-    s->fluid->pkpm.pos_count_since_step[c] = 0;
   }
+  s->fluid->pkpm.pos_num_apply_step = 0;
   s->kinetic->is_first_integ_L2_write_call = true;
   s->fluid->is_first_integ_write_call = true;
 
@@ -1243,7 +1264,7 @@ vm_pkpm_fluid_species_apply_ic(gkyl_vlasov_app *app, struct vm_fluid_species *fl
 {
   vm_pkpm_fluid_species_project_ic(app, fl, t0);
   vm_pkpm_species_apply_positivity(app, fl, fl->fluid);
-  vm_pkpm_species_positivity_record_complete(fl);
+  vm_pkpm_species_positivity_record_complete(app, fl);
 }
 
 // Kinetic coupling moments [p_par, p_perp, q_par, q_perp, s, r] = [p M2, p M0_G, p xi M3, p xi M1_G,
@@ -1348,19 +1369,25 @@ vm_pkpm_species_calc_pkpm_vars(
 static void
 vm_pkpm_species_positivity_record_discard(struct vm_fluid_species *fl)
 {
-  for (int c = 0; c < PKPM_POS_NUM_STAT; ++c) {
-    fl->pkpm.pos_count_since_step[c] = 0;
-  }
+  fl->pkpm.pos_num_apply_step = 0;
   gkyl_array_clear(fl->pkpm.pos_count_step, 0.0);
 }
 
 // Add the records of the positivity limiter for the step in progress to those of the run.
 static void
-vm_pkpm_species_positivity_record_complete(struct vm_fluid_species *fl)
+vm_pkpm_species_positivity_record_complete(const gkyl_vlasov_app *app, struct vm_fluid_species *fl)
 {
-  for (int c = 0; c < PKPM_POS_NUM_STAT; ++c) {
-    fl->pkpm.pos_count_since[c] += fl->pkpm.pos_count_since_step[c];
+  double num_cells[PKPM_POS_NUM_COUNT];
+  if (app->use_gpu) {
+    gkyl_array_reduce_range(fl->red_integ_diag, fl->pkpm.pos_count_step, GKYL_SUM, &app->local);
+    gkyl_cu_memcpy(num_cells, fl->red_integ_diag, sizeof(num_cells), GKYL_CU_MEMCPY_D2H);
+  } else {
+    gkyl_array_reduce_range(num_cells, fl->pkpm.pos_count_step, GKYL_SUM, &app->local);
   }
+  for (int c = 0; c < PKPM_POS_NUM_COUNT; ++c) {
+    fl->pkpm.pos_count_since[c] += lround(num_cells[c]);
+  }
+  fl->pkpm.pos_count_since[PKPM_POS_NUM_COUNT] += fl->pkpm.pos_num_apply_step;
   gkyl_array_accumulate(fl->pkpm.pos_count, 1.0, fl->pkpm.pos_count_step);
   vm_pkpm_species_positivity_record_discard(fl);
 }
@@ -1371,15 +1398,8 @@ vm_pkpm_species_apply_positivity(
 )
 {
   struct timespec tm = gkyl_wall_clock();
-  int num_rho = 0, num_e = 0, num_avg = 0;
-  gkyl_dg_calc_pkpm_vars_positivity(
-    fl->pkpm.calc_pkpm_vars, &app->local, fl->positivity_eps, fluid, fl->pkpm.pos_count_step,
-    &num_rho, &num_e, &num_avg
-  );
-  fl->pkpm.pos_count_since_step[0] += num_rho;
-  fl->pkpm.pos_count_since_step[1] += num_e;
-  fl->pkpm.pos_count_since_step[2] += num_avg;
-  fl->pkpm.pos_count_since_step[3] += 1;
+  gkyl_dg_fluid_limiter_positivity(fl->limiter, &app->local, fluid, fl->pkpm.pos_count_step);
+  fl->pkpm.pos_num_apply_step += 1;
   app->stat.species_pkpm_vars_tm += gkyl_time_diff_now_sec(tm);
 }
 
@@ -1546,7 +1566,7 @@ vm_pkpm_species_complete_step(gkyl_vlasov_app *app, struct vlasov_species *sp)
   gkyl_array_set_offset(kin->pkpm.closure_step, 1.0, kin->pkpm.alpha_0, 0);
   gkyl_array_set_offset(kin->pkpm.closure_step, 1.0, kin->pkpm.c_h, app->basis.num_basis);
 
-  vm_pkpm_species_positivity_record_complete(sp->fluid);
+  vm_pkpm_species_positivity_record_complete(app, sp->fluid);
   long num_null = kin->pkpm.num_null_closure_step;
   kin->pkpm.num_null_closure += num_null;
   kin->pkpm.closure_cond_min = fmin(kin->pkpm.closure_cond_min, kin->pkpm.closure_cond_min_step);
@@ -2544,6 +2564,8 @@ vm_pkpm_species_release(const gkyl_vlasov_app *app, struct vlasov_species *s)
   if (app->use_gpu) {
     gkyl_array_release(s->fluid->pkpm.pos_io_host);
   }
+  gkyl_dg_fluid_limiter_release(s->fluid->limiter);
+  gkyl_dg_metric_records_release(s->fluid->map_records);
   gkyl_dg_calc_pkpm_vars_release(s->fluid->pkpm.calc_pkpm_vars);
   gkyl_dg_calc_pkpm_vars_release(s->kinetic->pkpm.calc_pkpm_vars);
   gkyl_dg_pkpm_remap_flux_surf_release(s->kinetic->pkpm.calc_face_flux);

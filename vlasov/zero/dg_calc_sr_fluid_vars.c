@@ -27,7 +27,6 @@ gkyl_dg_calc_sr_fluid_vars_inew(const struct gkyl_dg_calc_sr_fluid_vars_inp *inp
   }
   up->to_nodal = sr_fluid_vars_to_nodal_kernels[cdim - 1];
   up->to_modal = sr_fluid_vars_to_modal_kernels[cdim - 1];
-  up->positivity = sr_fluid_vars_positivity_kernels[cdim - 1];
   up->flags = 0;
   GKYL_CLEAR_CU_ALLOC(up->flags);
   up->on_dev = up; // self-reference on host
@@ -184,25 +183,6 @@ gkyl_dg_calc_sr_fluid_vars_prim_out(
 }
 
 void
-gkyl_dg_calc_sr_fluid_vars_positivity(
-  const struct gkyl_dg_calc_sr_fluid_vars *up, const struct gkyl_range *conf_range, double eps,
-  struct gkyl_array *fluid
-)
-{
-#ifdef GKYL_HAVE_CUDA
-  if (gkyl_array_is_cu_dev(fluid)) {
-    return gkyl_dg_calc_sr_fluid_vars_positivity_cu(up, conf_range, eps, fluid);
-  }
-#endif
-  struct gkyl_range_iter iter;
-  gkyl_range_iter_init(&iter, conf_range);
-  while (gkyl_range_iter_next(&iter)) {
-    long loc = gkyl_range_idx(conf_range, iter.idx);
-    up->positivity(eps, (double *)gkyl_array_fetch(fluid, loc));
-  }
-}
-
-void
 gkyl_dg_calc_sr_fluid_vars_release(struct gkyl_dg_calc_sr_fluid_vars *up)
 {
   gkyl_wv_eqn_release(up->wv_eqn);
@@ -234,15 +214,6 @@ void
 gkyl_dg_calc_sr_fluid_vars_prim_out_cu(
   const struct gkyl_dg_calc_sr_fluid_vars *up, const struct gkyl_range *conf_range,
   const struct gkyl_array *fluid, struct gkyl_array *prim_out
-)
-{
-  assert(false);
-}
-
-void
-gkyl_dg_calc_sr_fluid_vars_positivity_cu(
-  const struct gkyl_dg_calc_sr_fluid_vars *up, const struct gkyl_range *conf_range, double eps,
-  struct gkyl_array *fluid
 )
 {
   assert(false);

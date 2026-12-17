@@ -23,9 +23,8 @@ struct gkyl_dg_calc_pkpm_vars_inp {
  * Create new updater for the configuration-space variables of the PKPM
  * solver (p=1 serendipity): the nodal primitive variables (the flow M/rho and the thermal
  * speed; nodal quotients, the weak division at p=1), the closures with the velocity-space
- * edges, the in-cell gradients and grad(ln n), the vertex positivity limiter, the constraints,
- * the transversality projection, the explicit source, the initial-condition normalization and
- * the diagnostics.
+ * edges, the in-cell gradients and grad(ln n), the constraints, the transversality projection, the
+ * explicit source, the initial-condition normalization and the diagnostics.
  *
  * @param inp Input parameters defined in gkyl_dg_calc_pkpm_vars_inp struct.
  * @return New updater pointer.
@@ -241,33 +240,6 @@ int gkyl_dg_calc_pkpm_vars_grad_ln_n(
 );
 
 /**
- * Positivity limiter of the fluid state [rho, M, E] (Zhang-Shu scaling, exact for the
- * p=1 serendipity basis whose extreme values over a cell are its 2^cdim vertex values):
- * in every cell the density slopes are scaled so that the vertex density stays above
- * eps times the cell average, then all slopes are scaled jointly so that the vertex
- * internal energy E - |M|^2/(2 rho) stays above eps times that of the cell average. The
- * state is then admissible at the vertices, hence by convexity at the Gauss-Legendre nodes,
- * where the thermal speed is formed (gkyl_dg_calc_pkpm_vars_prim).
- * The cell averages are untouched. A cell whose average is itself inadmissible is left as is.
- * The per-cell record `count` (3 components: density scalings, energy scalings,
- * inadmissible averages) is incremented where the limiter acted, and the numbers of cells
- * of each kind in this call are returned through num_rho, num_e and num_avg.
- *
- * @param up         Updater for computing pkpm variables
- * @param conf_range Configuration space range
- * @param eps        Relative floor of the vertex density and internal energy
- * @param fluid      In/out fluid state [rho, rho ux, rho uy, rho uz, E]
- * @param count      In/out per-cell record of the limiter actions (3 components)
- * @param num_rho    Output: cells whose density slopes were scaled in this call
- * @param num_e      Output: cells whose slopes were scaled for the internal energy
- * @param num_avg    Output: cells with an inadmissible average (left as is)
- */
-void gkyl_dg_calc_pkpm_vars_positivity(
-  struct gkyl_dg_calc_pkpm_vars *up, const struct gkyl_range *conf_range, double eps,
-  struct gkyl_array *fluid, struct gkyl_array *count, int *num_rho, int *num_e, int *num_avg
-);
-
-/**
  * Rescale the distributions [F, G] to the constraints M0(F) = 1 and M2(F) + 2 M0(G) = 3
  * (initial conditions): fbar = [F/M0, G s/M0] with s = (3 - M2/M0)/(2 M0_G/M0), the factors
  * formed from the moments of f at the 2^cdim Gauss-Legendre nodes of configuration space. At
@@ -386,10 +358,6 @@ void gkyl_dg_calc_pkpm_vars_scale_jacobvel_cu(
 int gkyl_dg_calc_pkpm_vars_grad_ln_n_cu(
   struct gkyl_dg_calc_pkpm_vars *up, const struct gkyl_range *conf_range,
   const struct gkyl_array *rho, const struct gkyl_array *grad_rho, struct gkyl_array *grad_ln_n
-);
-void gkyl_dg_calc_pkpm_vars_positivity_cu(
-  struct gkyl_dg_calc_pkpm_vars *up, const struct gkyl_range *conf_range, double eps,
-  struct gkyl_array *fluid, struct gkyl_array *count, int *num_rho, int *num_e, int *num_avg
 );
 int gkyl_dg_calc_pkpm_vars_normalize_dist_cu(
   struct gkyl_dg_calc_pkpm_vars *up, const struct gkyl_range *conf_range,

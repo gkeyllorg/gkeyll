@@ -17,12 +17,8 @@ struct gkyl_dg_calc_fluid_vars_inp {
   const struct gkyl_basis *cbasis; // Configuration-space basis functions (polynomial order 1).
   // Records of the geometry of a grid mapped by mapc2p, of a gkyl_dg_geom with 2 nodes per
   // direction, or 0 on a grid without that map: the physical state, and in a chart the primitive
-  // variables and the positivity limiter, read the geometry at the nodes.
+  // variables, read the geometry at the nodes.
   const struct gkyl_dg_metric_records *records;
-  // Edges of the range of the positivity limiter that lie on an axis of the chart of the records, [dir]
-  // for the lower and [dir + cdim] for the upper edge of a direction: their faces have no area,
-  // and the positivity limiter of a chart leaves out their nodes.
-  bool axis[2 * GKYL_MAX_CDIM];
   bool use_gpu; // bool to determine if on GPU
 };
 
@@ -30,7 +26,7 @@ struct gkyl_dg_calc_fluid_vars_inp {
  * Create new updater to compute fluid variables needed in update of DG fluid equations
  * (isothermal Euler, Euler) at polynomial order 1: the flow velocity and the pressure, at the
  * 2^cdim interior Gauss-Legendre nodes of each cell. The updater also stores the kernels to
- * compute fluid source terms, integrated moments and the vertex positivity limiter.
+ * compute fluid source terms and integrated moments.
  *
  * @param inp Input parameters defined in gkyl_dg_calc_fluid_vars_inp struct.
  * @return New updater pointer.
@@ -126,45 +122,6 @@ void gkyl_dg_calc_fluid_vars_em_source(
 );
 
 /**
- * Vertex positivity limiter of the fluid state [rho, M, E] (Zhang & Shu 2010; p=1, whose
- * extreme values over a cell are at its vertices): in every cell the density slopes are
- * scaled so that the vertex densities stay above eps times the cell average, then all
- * slopes are scaled so that the vertex internal energies E - |M|^2/(2 rho) stay above eps
- * times that of the cell average. The cell averages are untouched; a cell whose average is
- * itself inadmissible is left as is. Only available for polynomial order 1.
- *
- * @param up         Updater for computing fluid variables
- * @param conf_range Configuration space range
- * @param eps        Relative floor of the vertex density and internal energy
- * @param fluid      In/out fluid state [rho, rhoux, rhouy, rhouz, energy]
- */
-void gkyl_dg_calc_fluid_vars_positivity(
-  struct gkyl_dg_calc_fluid_vars *up, const struct gkyl_range *conf_range, double eps,
-  struct gkyl_array *fluid
-);
-
-/**
- * Positivity limiter of the fluid state in a chart whose metric varies (records made with
- * map_with_sqrt_det; the momentum has the index down in the basis of the chart): the internal
- * energy at a point is E - gamma^ij S_i S_j/(2 rho) with the inverse metric of that point, so the
- * two steps of the vertex limiter act at the points where the solver reads the state, each with
- * its own metric: the volume Gauss-Legendre nodes and the surface Gauss-Legendre nodes of the
- * faces of the cell. The nodes of a face on an axis of the chart (the edges of conf_range named
- * in the input of the updater), where no state is formed, are left out. The cell averages are untouched; a cell whose average is inadmissible in the metric of
- * one of its points is left as is. The range must have, in the range of the records, an upper
- * neighbour of every cell in every direction.
- *
- * @param up         Updater for computing fluid variables (made with records)
- * @param conf_range Configuration space range
- * @param eps        Relative floor of the density and of the internal energy at a point
- * @param fluid      In/out fluid state J sqrt(gamma) [rho, S_x, S_y, S_z, energy]
- */
-void gkyl_dg_calc_fluid_vars_positivity_chart(
-  struct gkyl_dg_calc_fluid_vars *up, const struct gkyl_range *conf_range, double eps,
-  struct gkyl_array *fluid
-);
-
-/**
  * Flow velocity and pressure in a chart (records made with map_with_sqrt_det), where the momentum
  * S_i of the state is covariant in the basis of the chart: u^i = gamma^ij S_j / rho and the
  * pressure (Euler: (gas_gamma - 1) (E - S_i u^i / 2); isothermal Euler: vt^2 rho) at the interior
@@ -230,11 +187,6 @@ void gkyl_dg_calc_fluid_vars_em_source_cu(
   const struct gkyl_array *fluid, struct gkyl_array *cflrate, struct gkyl_array *rhs
 );
 
-void gkyl_dg_calc_fluid_vars_positivity_chart_cu(
-  struct gkyl_dg_calc_fluid_vars *up, const struct gkyl_range *conf_range, double eps,
-  struct gkyl_array *fluid
-);
-
 void gkyl_dg_calc_fluid_vars_advance_chart_cu(
   struct gkyl_dg_calc_fluid_vars *up, const struct gkyl_range *conf_range,
   const struct gkyl_array *fluid, struct gkyl_array *u, struct gkyl_array *p
@@ -243,9 +195,4 @@ void gkyl_dg_calc_fluid_vars_advance_chart_cu(
 void gkyl_dg_calc_fluid_vars_physical_cu(
   struct gkyl_dg_calc_fluid_vars *up, const struct gkyl_range *conf_range,
   const struct gkyl_array *fluid, struct gkyl_array *phys
-);
-
-void gkyl_dg_calc_fluid_vars_positivity_cu(
-  struct gkyl_dg_calc_fluid_vars *up, const struct gkyl_range *conf_range, double eps,
-  struct gkyl_array *fluid
 );

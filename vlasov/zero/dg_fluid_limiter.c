@@ -13,8 +13,10 @@ gkyl_dg_fluid_limiter_inew(const struct gkyl_dg_fluid_limiter_inp *inp)
 #endif
   struct gkyl_dg_fluid_limiter *up = gkyl_malloc(sizeof(*up));
   dg_fluid_limiter_set(up, inp);
-  dg_fluid_limiter_set_kernels(up, inp->wv_eqn->type);
-  up->phys = gkyl_array_new(GKYL_DOUBLE, up->num_equations * up->num_nodes, inp->range->volume);
+  dg_fluid_limiter_set_kernels(up);
+  up->phys = up->frame ?
+               gkyl_array_new(GKYL_DOUBLE, up->num_equations * up->num_nodes, inp->range->volume) :
+               0;
 
   up->flags = 0;
   GKYL_CLEAR_CU_ALLOC(up->flags);
@@ -23,14 +25,15 @@ gkyl_dg_fluid_limiter_inew(const struct gkyl_dg_fluid_limiter_inp *inp)
 }
 
 void
-gkyl_dg_fluid_limiter_advance(
+gkyl_dg_fluid_limiter_slope(
   struct gkyl_dg_fluid_limiter *up, const struct gkyl_range *conf_range, int num_ghost,
   struct gkyl_dg_limiter_ghost *const *ghost, struct gkyl_array *fluid
 )
 {
+  assert(up->frame);
 #ifdef GKYL_HAVE_CUDA
   if (gkyl_array_is_cu_dev(fluid)) {
-    return gkyl_dg_fluid_limiter_advance_cu(up, conf_range, num_ghost, ghost, fluid);
+    return gkyl_dg_fluid_limiter_slope_cu(up, conf_range, num_ghost, ghost, fluid);
   }
 #endif
   // The physical state, in the cells of the limiter and their neighbors.
@@ -49,7 +52,28 @@ gkyl_dg_fluid_limiter_advance(
   }
   gkyl_range_iter_init(&iter, conf_range);
   while (gkyl_range_iter_next(&iter)) {
-    dg_fluid_limiter_cell(up, conf_range, iter.idx, fluid);
+    dg_fluid_limiter_slope_cell(up, conf_range, iter.idx, fluid);
+  }
+}
+
+void
+gkyl_dg_fluid_limiter_positivity(
+  struct gkyl_dg_fluid_limiter *up, const struct gkyl_range *conf_range, struct gkyl_array *fluid,
+  struct gkyl_array *count
+)
+{
+#ifdef GKYL_HAVE_CUDA
+  if (gkyl_array_is_cu_dev(fluid)) {
+    return gkyl_dg_fluid_limiter_positivity_cu(up, conf_range, fluid, count);
+  }
+#endif
+  double no_count[3] = {0.0};
+  struct gkyl_range_iter iter;
+  gkyl_range_iter_init(&iter, conf_range);
+  while (gkyl_range_iter_next(&iter)) {
+    double *count_c = count ? gkyl_array_fetch(count, gkyl_range_idx(conf_range, iter.idx)) :
+                              no_count;
+    up->positivity(up, conf_range, iter.idx, fluid, count_c);
   }
 }
 
@@ -57,9 +81,12 @@ void
 gkyl_dg_fluid_limiter_release(struct gkyl_dg_fluid_limiter *up)
 {
   gkyl_wv_eqn_release(up->wv_eqn);
+  gkyl_array_release(up->face);
   gkyl_array_release(up->geom);
-  gkyl_array_release(up->frame);
-  gkyl_array_release(up->phys);
+  if (up->frame) {
+    gkyl_array_release(up->frame);
+    gkyl_array_release(up->phys);
+  }
   if (GKYL_IS_CU_ALLOC(up->flags)) {
     gkyl_cu_free(up->on_dev);
   }

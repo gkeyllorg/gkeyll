@@ -64,7 +64,6 @@ typedef void (*pkpm_int_t)(
   double *GKYL_RESTRICT int_pkpm_vars
 );
 
-typedef int (*pkpm_fluid_positivity_t)(double eps, double *GKYL_RESTRICT fluid);
 typedef int (*pkpm_grad_ln_n_t)(
   const double *rho, const double *grad_rho, double *GKYL_RESTRICT grad_ln_n
 );
@@ -92,7 +91,6 @@ struct gkyl_dg_calc_pkpm_vars {
   pkpm_prim_t pkpm_prim; // nodal flow and thermal speed [xi, xi^2, p] of the fluid state
   pkpm_int_t pkpm_int; // cell integrals of the diagnostics of the [rho, M, E] state
   pkpm_grad_ln_n_t pkpm_grad_ln_n; // grad(ln n) by nodal quotient of the gradient of rho
-  pkpm_fluid_positivity_t pkpm_fluid_positivity; // vertex positivity limiter of the fluid state
   pkpm_normalize_t pkpm_normalize; // nodal constraint enforcement of the initial distributions
   pkpm_transverse_t pkpm_transverse; // transversality projection of the first-harmonic blocks
   pkpm_source_t pkpm_source; // explicit electromagnetic source of [rho, M, E]
@@ -100,7 +98,6 @@ struct gkyl_dg_calc_pkpm_vars {
   int *num_null_rho_dev; // device counter of the null nodes of the last nodal call (0 on host)
   double closure_cond_min; // smallest det/det0 of the closure solves of the last call (host copy)
   unsigned long long *closure_cond_min_dev; // device minimum (bit pattern of the positive double)
-  int *num_pos_dev; // device counters [rho, e, avg] of the positivity limiter (0 on host)
 
   uint32_t flags;
   struct gkyl_dg_calc_pkpm_vars *on_dev; // pointer to itself or device data
@@ -177,19 +174,6 @@ choose_pkpm_int_kern(enum gkyl_basis_type b_type, int cdim, int poly_order)
   if (poly_order == 1 &&
       (b_type == GKYL_BASIS_MODAL_SERENDIPITY || b_type == GKYL_BASIS_MODAL_TENSOR)) {
     return ser_pkpm_int_kernels[cdim - 1];
-  }
-  return 0;
-}
-// Vertex positivity limiter of the fluid state [rho, M, E] (p=1 serendipity)
-GKYL_CU_D static const pkpm_fluid_positivity_t ser_pkpm_fluid_positivity_kernels[] = {
-  fluid_vars_positivity_1x_ser_p1, fluid_vars_positivity_2x_ser_p1, fluid_vars_positivity_3x_ser_p1
-};
-GKYL_CU_D static pkpm_fluid_positivity_t
-choose_pkpm_fluid_positivity_kern(enum gkyl_basis_type b_type, int cdim, int poly_order)
-{
-  if (poly_order == 1 &&
-      (b_type == GKYL_BASIS_MODAL_SERENDIPITY || b_type == GKYL_BASIS_MODAL_TENSOR)) {
-    return ser_pkpm_fluid_positivity_kernels[cdim - 1];
   }
   return 0;
 }

@@ -17,12 +17,8 @@ struct gkyl_dg_calc_gr_fluid_vars_inp {
   const struct gkyl_basis *cbasis; // Configuration-space basis functions (polynomial order 1).
   // Records of the geometry of the grid in the spacetime (gkyl_dg_metric_records with metric_func
   // and with_fluid_terms): the metric, its gradient and an orthonormal frame at the 2^cdim interior
-  // Gauss-Legendre nodes of each cell (node_geom), and the frames of the 2^(cdim-1) surface
-  // Gauss-Legendre nodes of the lower faces of each cell (face).
+  // Gauss-Legendre nodes of each cell (node_geom).
   const struct gkyl_dg_metric_records *records;
-  // Edges of the range that lie on an axis of the chart ([dir] lower, [dir + cdim] upper): the
-  // positivity limiter leaves the nodes of their faces out.
-  bool axis[2 * GKYL_MAX_CDIM];
   bool use_gpu; // Must be false: the updater is host only.
 };
 
@@ -31,10 +27,9 @@ struct gkyl_dg_calc_gr_fluid_vars_inp {
  * order 1, in the state J [D, S_x, S_y, S_z, tau] (gkyl_wv_gr_euler.h) or J [E, S_x, S_y, S_z]
  * (gkyl_wv_gr_ultra_rel_euler.h), J the Jacobian of the map of the grid times sqrt(gamma): the
  * primitive variables at the 2^cdim interior Gauss-Legendre nodes of each cell (the node order of
- * gkyl_dg_conf_nodal), their expansions for output, the positivity limiter and the integrated
- * quantities. Every node takes one primitive recovery, that
- * of the special relativistic system from the components of its own node value of the state in the
- * orthonormal frame of the node.
+ * gkyl_dg_conf_nodal), their expansions for output and the integrated quantities. Every node takes
+ * one primitive recovery, that of the special relativistic system from the components of its own
+ * node value of the state in the orthonormal frame of the node.
  *
  * @param inp Input parameters defined in gkyl_dg_calc_gr_fluid_vars_inp struct.
  * @return New updater pointer.
@@ -83,27 +78,6 @@ void gkyl_dg_calc_gr_fluid_vars_advance(
 void gkyl_dg_calc_gr_fluid_vars_prim_out(
   const struct gkyl_dg_calc_gr_fluid_vars *up, const struct gkyl_range *conf_range,
   const struct gkyl_array *fluid, struct gkyl_array *prim_out
-);
-
-/**
- * Positivity limiter of the state (Zhang & Shu 2010) at the points where the scheme reads it:
- * in every cell the slopes are scaled so that, at each interior and each surface Gauss-Legendre
- * node, the components of the state in the orthonormal frame of the node stay in the admissible
- * set of the special relativistic system, D (where the system has it) and the concave function q
- * above eps times their values at the cell average. The nodes of a face on an axis of the chart
- * (the axis of the input) are left out: no state is formed there. The cell averages are untouched;
- * a cell whose average is inadmissible in the metric of one of its points is left as is.
- *
- * @param up Updater.
- * @param conf_range Configuration-space range: a sub-range of the range the arrays are defined
- *   on, with one layer of cells beyond it in every direction (the frames of the upper faces of a
- *   cell are those of the lower faces of its upper neighbours).
- * @param eps Relative floor.
- * @param fluid In/out state.
- */
-void gkyl_dg_calc_gr_fluid_vars_positivity(
-  const struct gkyl_dg_calc_gr_fluid_vars *up, const struct gkyl_range *conf_range, double eps,
-  struct gkyl_array *fluid
 );
 
 /**

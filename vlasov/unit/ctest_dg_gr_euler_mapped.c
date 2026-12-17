@@ -610,7 +610,7 @@ test_affine_case(int cdim, bool is_ultra_rel, int rp, enum gkyl_dg_fluid_flux_bc
   random_fill(&box, 0.05, &st, fluid);
   gr_solve_rhs(&box, fluid, rhs);
   gkyl_array_copy(limited, fluid);
-  gkyl_dg_fluid_limiter_advance(box.limiter, &box.local, 0, 0, limited);
+  gkyl_dg_fluid_limiter_slope(box.limiter, &box.local, 0, 0, limited);
   double scale = max_abs(rhs, &box.local), scale_rate = max_abs(box.rate_surf, &box.local);
   double scale_fluid = max_abs(fluid, &box.local);
   double change = scaled_diff(limited, 1.0, fluid, &box.local);
@@ -621,7 +621,7 @@ test_affine_case(int cdim, bool is_ultra_rel, int rp, enum gkyl_dg_fluid_flux_bc
     struct gr_solve *s = &map_solve[k];
     gkyl_array_set(fluid_map, jac, fluid);
     gr_solve_rhs(s, fluid_map, rhs_map);
-    gkyl_dg_fluid_limiter_advance(s->limiter, &s->local, 0, 0, fluid_map);
+    gkyl_dg_fluid_limiter_slope(s->limiter, &s->local, 0, 0, fluid_map);
     double err = scaled_diff(rhs_map, jac, rhs, &box.local);
     double err_rate = scaled_diff(s->rate_surf, 1.0, box.rate_surf, &box.local);
     double err_limited = scaled_diff(fluid_map, jac, limited, &box.local);
@@ -1070,7 +1070,7 @@ test_limiter_case(int cdim, bool is_ultra_rel)
     }
   }
   gkyl_array_copy(limited, fluid);
-  gkyl_dg_fluid_limiter_advance(s.limiter, &s.local, 0, 0, limited);
+  gkyl_dg_fluid_limiter_slope(s.limiter, &s.local, 0, 0, limited);
   double scale = max_abs(fluid, &s.local), change = scaled_diff(limited, 1.0, fluid, &s.local);
   TEST_CHECK(change < 1.0e-13 * scale);
   TEST_MSG("%dx %s: linear q, the state changes by %.3e of %.3e", cdim, name, change, scale);
@@ -1078,7 +1078,7 @@ test_limiter_case(int cdim, bool is_ultra_rel)
   uint64_t st = 67 + cdim;
   random_fill(&s, 0.05, &st, fluid);
   gkyl_array_copy(limited, fluid);
-  gkyl_dg_fluid_limiter_advance(s.limiter, &s.local, 0, 0, limited);
+  gkyl_dg_fluid_limiter_slope(s.limiter, &s.local, 0, 0, limited);
   bool avg_kept = true;
   gkyl_range_iter_init(&iter, &s.local);
   while (gkyl_range_iter_next(&iter)) {

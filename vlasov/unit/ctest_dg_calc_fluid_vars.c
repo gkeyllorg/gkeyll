@@ -9,16 +9,12 @@
 //                uniform flow it is rho a + rho u x (q/m B) and rho u . a, also for a density that
 //                varies in the cell. The CFL rate of a cell becomes the larger of the rate it had
 //                and the rate of the source.
-//   positivity : the limiter scales the slopes of a cell with an inadmissible vertex density or
-//                internal energy until the vertices are at the floor, leaves the cell averages
-//                alone, and does not touch an admissible cell.
 //   lax_flux   : the surface kernels with the Lax solver of the wave equation object leave the
 //                cell averages of a uniform state alone, and across a jump the rates of the cell
 //                averages on the two sides of an interface are those of the Lax-Friedrichs flux
 //                and the CFL rate of the interface is 3 max(|u| + c_s) / dx.
 #include <acutest.h>
 
-#include <float.h>
 #include <math.h>
 
 #include <gkyl_array.h>
@@ -223,105 +219,6 @@ test_em_source(int cdim)
   fluid_vars_test_release(&ft);
 }
 
-// Smallest vertex density and internal energy of a p = 1 cell.
-static void
-vertex_min(int cdim, int nb, const double *fluid_d, double *rho_min, double *e_min)
-{
-  double c0 = avg_coeff(cdim);
-  *rho_min = DBL_MAX;
-  *e_min = DBL_MAX;
-  for (int v = 0; v < (1 << cdim); ++v) {
-    double q[5];
-    for (int m = 0; m < 5; ++m) {
-      // Serendipity p = 1: the constant, then the linear functions of each direction.
-      q[m] = fluid_d[m * nb] / c0;
-      for (int d = 0; d < cdim; ++d) {
-        double sgn = (v >> d) & 1 ? 1.0 : -1.0;
-        q[m] += sgn * sqrt(3.0) * fluid_d[m * nb + 1 + d] / c0;
-      }
-    }
-    double e = q[4] - 0.5 * (q[1] * q[1] + q[2] * q[2] + q[3] * q[3]) / q[0];
-    *rho_min = fmin(*rho_min, q[0]);
-    *e_min = fmin(*e_min, e);
-  }
-}
-
-static void
-test_positivity(int cdim)
-{
-  struct fluid_vars_test ft = fluid_vars_test_new(cdim, WV_EULER_RP_ROE);
-  int nb = ft.basis.num_basis;
-  double c0 = avg_coeff(cdim), eps = 1.0e-2;
-
-  struct gkyl_array *fluid = gkyl_array_new(GKYL_DOUBLE, 5 * nb, ft.local_ext.volume);
-  struct gkyl_array *fluid_in = gkyl_array_new(GKYL_DOUBLE, 5 * nb, ft.local_ext.volume);
-  gkyl_array_clear(fluid, 0.0);
-
-  // Cell averages rho = 1, E = 1 and M = (0.5, 0, 0) (internal energy 0.875), or M = 0 in the
-  // cells of the second kind. Three kinds of cells by the first index: admissible slopes (1), a
-  // negative vertex density in a fluid at rest (2), and a negative vertex internal energy with a
-  // positive density (3, 4). Only the cross terms of the basis are zero.
-  struct gkyl_range_iter iter;
-  gkyl_range_iter_init(&iter, &ft.local);
-  while (gkyl_range_iter_next(&iter)) {
-    double *fluid_d = gkyl_array_fetch(fluid, gkyl_range_idx(&ft.local, iter.idx));
-    fluid_d[0] = c0;
-    fluid_d[nb] = iter.idx[0] == 2 ? 0.0 : 0.5 * c0;
-    fluid_d[4 * nb] = c0;
-    for (int d = 0; d < cdim; ++d) {
-      if (iter.idx[0] == 1) {
-        fluid_d[1 + d] = 0.1 * c0 / sqrt(3.0);
-        fluid_d[4 * nb + 1 + d] = 0.05 * c0 / sqrt(3.0);
-      } else if (iter.idx[0] == 2) {
-        fluid_d[1 + d] = 1.2 * c0 / sqrt(3.0) / cdim;
-      } else {
-        fluid_d[4 * nb + 1 + d] = 1.1 * c0 / sqrt(3.0) / cdim;
-        fluid_d[nb + 1 + d] = -0.3 * c0 / sqrt(3.0) / cdim;
-      }
-    }
-  }
-  gkyl_array_copy(fluid_in, fluid);
-
-  gkyl_dg_calc_fluid_vars_positivity(ft.up, &ft.local, eps, fluid);
-
-  double e_avg = 1.0 - 0.5 * 0.25;
-  gkyl_range_iter_init(&iter, &ft.local);
-  while (gkyl_range_iter_next(&iter)) {
-    long loc = gkyl_range_idx(&ft.local, iter.idx);
-    const double *fluid_d = gkyl_array_cfetch(fluid, loc);
-    const double *fluid_in_d = gkyl_array_cfetch(fluid_in, loc);
-    // The cell averages are untouched.
-    for (int m = 0; m < 5; ++m) {
-      TEST_CHECK(fluid_d[m * nb] == fluid_in_d[m * nb]);
-    }
-    double rho_min, e_min, rho_min_in, e_min_in;
-    vertex_min(cdim, nb, fluid_d, &rho_min, &e_min);
-    vertex_min(cdim, nb, fluid_in_d, &rho_min_in, &e_min_in);
-    if (iter.idx[0] == 1) {
-      // An admissible cell is not touched.
-      for (int k = 0; k < 5 * nb; ++k) {
-        TEST_CHECK(fluid_d[k] == fluid_in_d[k]);
-      }
-    } else if (iter.idx[0] == 2) {
-      // The vertex density was negative and is now at the floor (the internal energy of the
-      // fluid at rest is its energy, uniform in the cell).
-      TEST_CHECK(rho_min_in < 0.0);
-      TEST_CHECK(gkyl_compare(rho_min, eps, 1e-12));
-      TEST_CHECK(gkyl_compare(e_min, 1.0, 1e-12));
-    } else {
-      // The vertex internal energy was negative and is now at the floor.
-      TEST_CHECK(rho_min_in > eps);
-      TEST_CHECK(e_min_in < 0.0);
-      TEST_CHECK(gkyl_compare(e_min, eps * e_avg, 1e-12));
-      TEST_CHECK(rho_min > eps);
-    }
-  }
-
-  gkyl_array_release(fluid);
-  gkyl_array_release(fluid_in);
-  fluid_vars_test_release(&ft);
-}
-
 // The interface-flux and surface kernels in 1x with the Lax solver: a uniform state, and a jump
 // between two cells.
 static void
@@ -431,24 +328,6 @@ void
 test_em_source_3x()
 {
   test_em_source(3);
-}
-
-void
-test_positivity_1x()
-{
-  test_positivity(1);
-}
-
-void
-test_positivity_2x()
-{
-  test_positivity(2);
-}
-
-void
-test_positivity_3x()
-{
-  test_positivity(3);
 }
 
 // Isothermal Euler: the pressure is vt^2 rho, the sources are those of Euler on the density and
@@ -571,71 +450,6 @@ test_iso_sources(int cdim)
   fluid_vars_test_release(&ft_iso);
 }
 
-// Isothermal Euler: the positivity limiter scales the density slopes only, to the floor.
-static void
-test_iso_positivity(int cdim)
-{
-  struct fluid_vars_test ft = fluid_vars_iso_test_new(cdim, 0.7);
-  int nb = ft.basis.num_basis;
-  double c0 = avg_coeff(cdim), eps = 1.0e-2;
-
-  struct gkyl_array *fluid = gkyl_array_new(GKYL_DOUBLE, 4 * nb, ft.local_ext.volume);
-  struct gkyl_array *fluid_in = gkyl_array_new(GKYL_DOUBLE, 4 * nb, ft.local_ext.volume);
-  gkyl_array_clear(fluid, 0.0);
-
-  // Cell averages rho = 1 and M = (0.5, 0, 0) with a momentum slope; admissible density slopes
-  // in the cells of the first kind (by the first index), a negative vertex density in the others.
-  struct gkyl_range_iter iter;
-  gkyl_range_iter_init(&iter, &ft.local);
-  while (gkyl_range_iter_next(&iter)) {
-    double *fluid_d = gkyl_array_fetch(fluid, gkyl_range_idx(&ft.local, iter.idx));
-    fluid_d[0] = c0;
-    fluid_d[nb] = 0.5 * c0;
-    for (int d = 0; d < cdim; ++d) {
-      fluid_d[1 + d] = (iter.idx[0] == 1 ? 0.1 : 1.2 / cdim) * c0 / sqrt(3.0);
-      fluid_d[nb + 1 + d] = -0.3 * c0 / sqrt(3.0);
-    }
-  }
-  gkyl_array_copy(fluid_in, fluid);
-
-  gkyl_dg_calc_fluid_vars_positivity(ft.up, &ft.local, eps, fluid);
-
-  gkyl_range_iter_init(&iter, &ft.local);
-  while (gkyl_range_iter_next(&iter)) {
-    long loc = gkyl_range_idx(&ft.local, iter.idx);
-    const double *fluid_d = gkyl_array_cfetch(fluid, loc);
-    const double *fluid_in_d = gkyl_array_cfetch(fluid_in, loc);
-    // The cell average of the density and the momentum are untouched.
-    TEST_CHECK(fluid_d[0] == fluid_in_d[0]);
-    for (int k = nb; k < 4 * nb; ++k) {
-      TEST_CHECK(fluid_d[k] == fluid_in_d[k]);
-    }
-    double rho_min = DBL_MAX, rho_min_in = DBL_MAX;
-    for (int v = 0; v < (1 << cdim); ++v) {
-      double rho_v = fluid_d[0] / c0, rho_v_in = fluid_in_d[0] / c0;
-      for (int d = 0; d < cdim; ++d) {
-        double sgn = (v >> d) & 1 ? 1.0 : -1.0;
-        rho_v += sgn * sqrt(3.0) * fluid_d[1 + d] / c0;
-        rho_v_in += sgn * sqrt(3.0) * fluid_in_d[1 + d] / c0;
-      }
-      rho_min = fmin(rho_min, rho_v);
-      rho_min_in = fmin(rho_min_in, rho_v_in);
-    }
-    if (iter.idx[0] == 1) {
-      for (int k = 0; k < nb; ++k) {
-        TEST_CHECK(fluid_d[k] == fluid_in_d[k]);
-      }
-    } else {
-      TEST_CHECK(rho_min_in < 0.0);
-      TEST_CHECK(gkyl_compare(rho_min, eps, 1e-12));
-    }
-  }
-
-  gkyl_array_release(fluid);
-  gkyl_array_release(fluid_in);
-  fluid_vars_test_release(&ft);
-}
-
 static void
 test_iso_sources_1x()
 {
@@ -652,24 +466,6 @@ static void
 test_iso_sources_3x()
 {
   test_iso_sources(3);
-}
-
-static void
-test_iso_positivity_1x()
-{
-  test_iso_positivity(1);
-}
-
-static void
-test_iso_positivity_2x()
-{
-  test_iso_positivity(2);
-}
-
-static void
-test_iso_positivity_3x()
-{
-  test_iso_positivity(3);
 }
 
 // Flow velocity and pressure of a state with every coefficient set (Euler: is_iso false;
@@ -806,7 +602,6 @@ test_p1_tensor_kernels(void)
       TEST_CHECK(ser->fluid_int && ser->fluid_int == ten->fluid_int);
       TEST_CHECK(ser->fluid_source && ser->fluid_source == ten->fluid_source);
       TEST_CHECK(ser->fluid_em_source && ser->fluid_em_source == ten->fluid_em_source);
-      TEST_CHECK(ser->fluid_positivity && ser->fluid_positivity == ten->fluid_positivity);
       gkyl_dg_calc_fluid_vars_release(ten);
       fluid_vars_test_release(&ft);
     }
@@ -821,15 +616,9 @@ TEST_LIST = {
   {"em_source_1x", test_em_source_1x},
   {"em_source_2x", test_em_source_2x},
   {"em_source_3x", test_em_source_3x},
-  {"positivity_1x", test_positivity_1x},
-  {"positivity_2x", test_positivity_2x},
-  {"positivity_3x", test_positivity_3x},
   {"lax_flux_1x", test_lax_flux_1x},
   {"iso_sources_1x", test_iso_sources_1x},
   {"iso_sources_2x", test_iso_sources_2x},
   {"iso_sources_3x", test_iso_sources_3x},
-  {"iso_positivity_1x", test_iso_positivity_1x},
-  {"iso_positivity_2x", test_iso_positivity_2x},
-  {"iso_positivity_3x", test_iso_positivity_3x},
   {NULL, NULL}
 };
