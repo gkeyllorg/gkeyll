@@ -73,9 +73,9 @@ fem_poisson_perp_bias_src_enabled(gkyl_fem_poisson_perp *up, struct gkyl_array *
 }
 
 #ifdef GKYL_HAVE_CUDA
-// Row and column of a matrix entry, and its position in the list of triples.
+// Row and column of a matrix entry.
 struct fem_poisson_perp_mat_entry {
-  long row, col, pos;
+  long row, col;
 };
 
 static int
@@ -515,8 +515,7 @@ gkyl_fem_poisson_perp_new(
       for (size_t m = 0; m < nnz; ++m) {
         gkyl_mat_triples_iter_next(mtt_iter); // bump iterator.
         struct gkyl_mtriple mt = gkyl_mat_triples_iter_at(mtt_iter);
-        mat_entries[m] =
-          (struct fem_poisson_perp_mat_entry){.row = mt.row, .col = mt.col, .pos = m};
+        mat_entries[m] = (struct fem_poisson_perp_mat_entry){.row = mt.row, .col = mt.col};
       }
       gkyl_mat_triples_iter_release(mtt_iter);
 
@@ -551,7 +550,7 @@ gkyl_fem_poisson_perp_new(
               &target, mat_entries, nnz, sizeof(struct fem_poisson_perp_mat_entry),
               fem_poisson_perp_mat_entry_cmp
             );
-            long off = found ? found->pos : -1;
+            long off = found ? (long)(found - mat_entries) : -1;
             csr_val_idx_p[k * up->basis.num_basis + l] = paridx * nnz + off;
           }
         }
