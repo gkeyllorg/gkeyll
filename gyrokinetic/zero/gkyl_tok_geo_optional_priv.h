@@ -226,13 +226,14 @@ struct tok_wall_plate_report {
 /** Build the pocket of `plate`. The `nnodes` points of `nodes` (R,Z pairs;
  * may be null when nnodes is 0) lie on the plate and become vertices of the
  * pocket, so a segment or curve leaving one starts exactly on its boundary.
+ * Reflect the callback about zmid when reflect is true; nodes are already physical.
  * Returns false, with pk->n==0, only when the plate is not finite: a
  * declaration error. A plate that leaves the outline by more than the outline
  * resolves is REPORTED in `rep` and its pocket built anyway (user decision
  * 2026-10-06): the driver declared the plate, and the legs end on it. */
 bool tok_wall_pocket_build(
-  const struct gkyl_efit *efit, plate_func plate, int nnodes, const double *nodes,
-  struct tok_wall_pocket *pk, struct tok_wall_plate_report *rep
+  const struct gkyl_efit *efit, plate_func plate, bool reflect, double zmid, int nnodes,
+  const double *nodes, struct tok_wall_pocket *pk, struct tok_wall_plate_report *rep
 );
 void tok_wall_pocket_release(struct tok_wall_pocket *pk);
 /** The pockets the wall tests on this thread judge against together with
@@ -437,3 +438,6 @@ void tok_optional_calc_boundary(
   struct gk_geometry *up, struct gkyl_range *nrange, struct gkyl_tok_geo *geo,
   struct gkyl_tok_geo_grid_inp *inp, struct gkyl_position_map *position_map
 );
+
+// Whether a missing callback can be obtained from the opposite half-domain.
+bool tok_optional_reflect_plate(const struct gkyl_tok_geo_grid_inp *inp);

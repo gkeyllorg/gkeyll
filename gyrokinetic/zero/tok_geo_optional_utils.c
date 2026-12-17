@@ -577,10 +577,28 @@ tok_wall_band_excess(const struct gkyl_efit *e, const double p[2], double *outsi
   return best;
 }
 
+/**
+ * Evaluate a callback in the requested half-plane before walking the physical wall.
+ *
+ * @param zmid Reflection height [m].
+ * @param plate Supplied plate callback.
+ * @param reflect Whether the callback supplies the opposite half-domain plate.
+ * @param s Callback parameter.
+ * @param rz Output physical coordinates [m].
+ */
+static void
+tok_wall_plate_coords(double zmid, plate_func plate, bool reflect, double s, double rz[2])
+{
+  plate(s, rz);
+  if (reflect) {
+    rz[1] = 2 * zmid - rz[1];
+  }
+}
+
 bool
 tok_wall_pocket_build(
-  const struct gkyl_efit *e, plate_func plate, int nnodes, const double *nodes,
-  struct tok_wall_pocket *pk, struct tok_wall_plate_report *rep
+  const struct gkyl_efit *e, plate_func plate, bool reflect, double zmid, int nnodes,
+  const double *nodes, struct tok_wall_pocket *pk, struct tok_wall_plate_report *rep
 )
 {
   pk->n = 0;
@@ -594,7 +612,7 @@ tok_wall_pocket_build(
   struct tok_wall_pocket_pt *pt = gkyl_malloc(m * sizeof *pt);
   for (int k = 0; k <= ns; ++k) {
     double rz[2];
-    plate(k / (double)ns, rz);
+    tok_wall_plate_coords(zmid, plate, reflect, k / (double)ns, rz);
     if (!tok_geo_finite(rz[0]) || !tok_geo_finite(rz[1])) {
       rep->rz[0] = rz[0];
       rep->rz[1] = rz[1];
@@ -935,9 +953,19 @@ tok_wall_walk(
   return false;
 }
 
-bool
-tok_limiter_plate_intersection(
-  const struct gkyl_tok_geo *geo, plate_func plate, double psi, double *r, double *z
+/**
+ * Continue a supplied or reflected callback along its connected physical wall arc.
+ *
+ * @param geo Equilibrium and continuation policy.
+ * @param plate Supplied plate callback.
+ * @param reflect Whether to reflect the callback before locating its wall join.
+ * @param psi Requested flux.
+ * @param r Output strike radius [m].
+ * @param z Output strike height [m].
+ */
+static bool
+tok_limiter_plate_intersection_impl(
+  const struct gkyl_tok_geo *geo, plate_func plate, bool reflect, double psi, double *r, double *z
 )
 {
   const struct gkyl_efit *e = geo->efit;
@@ -951,7 +979,7 @@ tok_limiter_plate_intersection(
   double closest_flux = DBL_MAX;
   for (int i = 0; i <= 512; ++i) {
     double p[2];
-    plate(i / 512.0, p);
+    tok_wall_plate_coords(geo->zmaxis, plate, reflect, i / 512.0, p);
     if (!tok_wall_in_equilibrium(geo, p)) {
       return false;
     }
@@ -966,8 +994,8 @@ tok_limiter_plate_intersection(
   double best_r = 0.0, best_z = 0.0, best_dist = 0.0;
   for (int edge = 0; edge < 2; ++edge) {
     double p[2], inside[2];
-    plate(edge, p);
-    plate(edge ? 1.0 - 1e-4 : 1e-4, inside);
+    tok_wall_plate_coords(geo->zmaxis, plate, reflect, edge, p);
+    tok_wall_plate_coords(geo->zmaxis, plate, reflect, edge ? 1.0 - 1e-4 : 1e-4, inside);
     if (fabs(tok_eval_psi_rz(geo, p[0], p[1]) - psi) > closest_flux + flux_tol) {
       continue;
     }
@@ -1035,13 +1063,21 @@ tok_limiter_plate_intersection(
   return true;
 }
 
+bool
+tok_limiter_plate_intersection(
+  const struct gkyl_tok_geo *geo, plate_func plate, double psi, double *r, double *z
+)
+{
+  return tok_limiter_plate_intersection_impl(geo, plate, false, psi, r, z);
+}
+
 /**
  * Whether the block can obtain a missing DN strike from the opposite half-plane.
  *
  * @param inp Block topology and half-domain flag. PF callbacks name opposite legs,
  *   so they cannot replace one another by reflection.
  */
-static bool
+bool
 tok_optional_reflect_plate(const struct gkyl_tok_geo_grid_inp *inp)
 {
   switch (inp->ftype) {
@@ -1368,11 +1404,12 @@ tok_optional_plate_point(
     }
     ctx.lower = !lower;
     ctx.reflect = true;
+    plate = ctx.lower ? geo->plate_func_lower : geo->plate_func_upper;
   }
   bool has_crossing;
   bool found = tok_callback_intersection(&ctx, inp, lower, rz, &has_crossing);
   if (!found && !has_crossing && plate) {
-    found = tok_limiter_plate_intersection(geo, plate, psi, &rz[0], &rz[1]);
+    found = tok_limiter_plate_intersection_impl(geo, plate, ctx.reflect, psi, &rz[0], &rz[1]);
   }
   return found && tok_optional_plate_on_leg(inp, geo, lower, psi, rz);
 }
@@ -1416,12 +1453,9 @@ tok_plate_coverage_status(
     }
     double r, z;
     plate_func plate = side ? geo->plate_func_upper : geo->plate_func_lower;
-    struct plate_ctx ctx = {.geo = geo, .psi_curr = psi, .lower = side != 0, .reflect = true};
     double rz[2];
-    bool has_crossing;
     bool covered = plate ? tok_plate_intersection(geo, plate, psi, &r, &z) :
-                           (tok_optional_reflect_plate(inp) &&
-                            tok_callback_intersection(&ctx, NULL, side == 0, rz, &has_crossing));
+                           tok_optional_plate_point(inp, geo, side == 0, psi, rz);
     if (!covered) {
       fprintf(
         stderr,

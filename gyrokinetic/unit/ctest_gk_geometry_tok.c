@@ -3610,12 +3610,10 @@ test_tok_half_sol_plates_ho(void)
       inp.efit_info.eqdsk_cocos_index = cubic ? 1 : 3;
       for (int ray = 0; ray <= 1; ++ray) {
         block->straight_xpt_ray = ray;
-        // The optional ordered tracer has a separate known DG outboard-row
-        // failure. Use its valid inboard fixture to test reflected endpoints.
-        bool inner = optional && ray;
-        block->ftype = inner ? GKYL_GEOMETRY_TOKAMAK_DN_SOL_IN_LO :
-                               GKYL_GEOMETRY_TOKAMAK_DN_SOL_OUT_LO;
-        block->rclose = inner ? 0.2 : 1.5;
+        // Keep the sloped outboard plate for both construction paths. Near the
+        // X-point, the DG arc refinement must tolerate modal-sum roundoff.
+        block->ftype = GKYL_GEOMETRY_TOKAMAK_DN_SOL_OUT_LO;
+        block->rclose = 1.5;
         struct gk_geometry *reference = NULL;
         double ref_arc, ref_lo, ref_hi;
         for (int omit = 0; omit < 3; ++omit) {
@@ -3623,10 +3621,8 @@ test_tok_half_sol_plates_ho(void)
             "optional=%d cubic=%d straight ray=%d omit lower=%d upper=%d", optional, cubic, ray,
             omit == 1, omit == 2
           );
-          block->plate_func_lower = omit == 1 ? NULL :
-                                                (inner ? tok_inner_plate : tok_sloped_outer_plate);
-          block->plate_func_upper =
-            omit == 2 ? NULL : (inner ? tok_inner_upper_plate : tok_sloped_upper_plate);
+          block->plate_func_lower = omit == 1 ? NULL : tok_sloped_outer_plate;
+          block->plate_func_upper = omit == 2 ? NULL : tok_sloped_upper_plate;
           struct gkyl_tok_geo *tok = gkyl_tok_geo_new(&inp.efit_info, block);
           TEST_CHECK(gkyl_tok_geo_check_plate_coverage(tok, block, tok->psisep));
           double lower[] = {tok->psisep, -0.01, 0},
@@ -3661,8 +3657,12 @@ test_tok_half_sol_plates_ho(void)
               geo->geo_corn.mc2p_nodal, reference->geo_corn.mc2p_nodal, &geo->nrange_corn,
               &reference->nrange_corn, 0, 0, &error, "half SOL plate corners"
             );
-            compare_interior_geometry(geo, reference, 0, 0, &error);
             TEST_CHECK(error < 1e-11);
+            error = 0;
+            compare_interior_geometry(geo, reference, 0, 0, &error);
+            // Derivatives amplify endpoint roundoff by the finite-difference step.
+            TEST_CHECK(error < 1e-9);
+            TEST_MSG("half SOL metric error %.17g", error);
             gkyl_gk_geometry_release(geo);
           }
         }
@@ -3791,6 +3791,61 @@ tok_check_extent_rejected(struct gkyl_tok_geo_grid_inp *block, struct gkyl_tok_g
   int status;
   TEST_ASSERT(waitpid(child, &status, 0) == child);
   TEST_CHECK(WIFEXITED(status) && WEXITSTATUS(status) == EXIT_FAILURE);
+}
+
+// A required chain must not leave usable legacy extents after its X-point is unavailable.
+static void
+test_tok_optional_extent_chain_ho(void)
+{
+  struct gkyl_efit_inp eq = {
+    .filepath = "gyrokinetic/data/eqdsk/nstxu_DN.geqdsk",
+    .reflect = true,
+    .eqdsk_cocos_index = 3,
+    .rz_poly_order = 2,
+    .flux_poly_order = 1,
+  };
+  struct gkyl_tok_geo_grid_inp block = {
+    .ftype = GKYL_GEOMETRY_TOKAMAK_DN_SOL_OUT_LO,
+    .half_domain = true,
+    .straight_xpt_ray = true,
+    .extend_to_limiter = true,
+    .plate_spec = true,
+    .plate_func_lower = tok_sloped_outer_plate,
+    .plate_func_upper = tok_sloped_upper_plate,
+    .rmin = 0.1,
+    .rmax = 2.,
+    .rleft = 0.2,
+    .rright = 1.5,
+    .rclose = 1.5,
+    .zmin = -1.4,
+    .zmax = 1.4,
+  };
+  for (int cubic = 0; cubic <= 1; ++cubic) {
+    TEST_CASE_("cubic=%d", cubic);
+    block.use_cubics = cubic;
+    struct gkyl_tok_geo *tok = gkyl_tok_geo_new(&eq, &block);
+    double lo, hi;
+    double arc = gkyl_tok_geo_separatrix_arc(&block, tok);
+    TEST_ASSERT(arc > 0);
+    gkyl_tok_geo_set_extent(&block, tok, &lo, &hi);
+    TEST_CHECK(hi > lo);
+
+    // Preserve the legacy coordinates but remove the active reconstruction's
+    // detected saddle. Plate lookup succeeds; required chain measurement fails.
+    int *count = cubic ? &tok->efit->num_xpts_cubic : &tok->efit->num_xpts;
+    int saved = *count;
+    *count = 0;
+    TEST_CHECK(gkyl_tok_geo_check_plate_coverage(tok, &block, tok->psisep));
+    TEST_CHECK(gkyl_tok_geo_separatrix_arc(&block, tok) == -1);
+    tok_check_extent_rejected(&block, tok);
+
+    // A failed query must not poison a later valid construction.
+    *count = saved;
+    TEST_CHECK(gkyl_tok_geo_separatrix_arc(&block, tok) == arc);
+    gkyl_tok_geo_set_extent(&block, tok, &lo, &hi);
+    TEST_CHECK(hi > lo);
+    gkyl_tok_geo_release(tok);
+  }
 }
 
 // Check that block sizing and extent assignment agree on a one-X-point equilibrium.
@@ -4304,6 +4359,206 @@ test_tok_optional_reflected_multi_plate_ho(void)
         }
       }
       gkyl_array_release(reference);
+    }
+  }
+}
+
+// Callback data for a truncated portion of the NSTX lower inboard wall segment.
+static struct {
+  double a[2], b[2], stop;
+  bool reversed;
+} tok_target_plate;
+
+// Follow the selected wall segment up to stop, optionally reversing its parameter.
+static void
+tok_target_lower_plate(double s, double *rz)
+{
+  double t = tok_target_plate.stop * (tok_target_plate.reversed ? 1 - s : s);
+  for (int d = 0; d < 2; ++d) {
+    rz[d] = tok_target_plate.a[d] + t * (tok_target_plate.b[d] - tok_target_plate.a[d]);
+  }
+}
+
+// Provide the reflected partner of the lower wall callback.
+static void
+tok_target_upper_plate(double s, double *rz)
+{
+  tok_target_lower_plate(s, rz);
+  rz[1] = -rz[1];
+}
+
+/**
+ * Construct a complete NSTX SOL leg block for target-description comparisons.
+ *
+ * @param eq Equilibrium and flux reconstruction.
+ * @param block Physical block declaration; the helper sets a local copy's theta extent.
+ * @return Owned geometry, to be released by the caller.
+ */
+static struct gk_geometry *
+tok_build_target_grid(struct gkyl_efit_inp eq, struct gkyl_tok_geo_grid_inp block)
+{
+  struct gkyl_tok_geo *tok = gkyl_tok_geo_new(&eq, &block);
+  double lower[] = {tok->psisep, -0.01, 0};
+  double upper[] = {tok->psisep + tok->theta_orientation * 0.001, 0.01, 0};
+  TEST_ASSERT(gkyl_tok_geo_check_plate_coverage(tok, &block, lower[0]));
+  TEST_ASSERT(gkyl_tok_geo_check_plate_coverage(tok, &block, upper[0]));
+  TEST_ASSERT(gkyl_tok_geo_separatrix_arc(&block, tok) > 0);
+  gkyl_tok_geo_set_extent(&block, tok, &lower[2], &upper[2]);
+
+  // Build the full radial and parallel interval, including its material face.
+  struct gkyl_gk_geometry_inp inp = {
+    .geometry_id = GKYL_GEOMETRY_TOKAMAK,
+    .efit_info = eq,
+    .tok_grid_info = block,
+  };
+  gkyl_rect_grid_init(&inp.grid, 3, lower, upper, (int[]){1, 1, 8});
+  gkyl_cart_modal_serendip(&inp.basis, 3, 1);
+  inp.geo_basis = inp.basis;
+  gkyl_create_grid_ranges(&inp.grid, (int[]){1, 1, 1}, &inp.local_ext, &inp.local);
+  inp.global = inp.geo_local = inp.geo_global = inp.local;
+  inp.global_ext = inp.geo_local_ext = inp.geo_global_ext = inp.local_ext;
+  inp.geo_grid = inp.grid;
+  inp.position_map = gkyl_position_map_null_new();
+  struct gk_geometry *geo = gkyl_gk_geometry_tok_new(&inp);
+
+  // All production interior Jacobians must remain positive and finite.
+  struct gkyl_range_iter it;
+  gkyl_range_iter_init(&it, &geo->nrange_int);
+  while (gkyl_range_iter_next(&it)) {
+    const double *jac =
+      gkyl_array_cfetch(geo->geo_int.jacobgeo_nodal, gkyl_range_idx(&geo->nrange_int, it.idx));
+    TEST_CHECK(gkyl_is_dfinite(jac[0]) && jac[0] > 0);
+  }
+  gkyl_position_map_release(inp.position_map);
+  gkyl_tok_geo_release(tok);
+  return geo;
+}
+
+// Compare full maps from callback continuation and active explicit wall targets.
+static void
+test_tok_optional_target_maps_ho(void)
+{
+  struct gkyl_efit_inp eq = {
+    .filepath = "gyrokinetic/data/eqdsk/nstxu_DN.geqdsk",
+    .reflect = true,
+    .rz_poly_order = 2,
+    .flux_poly_order = 1,
+  };
+  struct gkyl_tok_geo_grid_inp block = {
+    .ftype = GKYL_GEOMETRY_TOKAMAK_DN_SOL_IN_LO,
+    .half_domain = true,
+    .straight_xpt_ray = true,
+    .extend_to_limiter = true,
+    .plate_spec = true,
+    .plate_func_lower = tok_target_lower_plate,
+    .plate_func_upper = tok_target_upper_plate,
+    .rmin = 0.1,
+    .rmax = 2.,
+    .rleft = 0.2,
+    .rright = 1.5,
+    .rclose = 0.2,
+    .zmin = -1.4,
+    .zmax = 1.4,
+  };
+  for (int cubic = 0; cubic <= 1; ++cubic) {
+    block.use_cubics = cubic;
+    for (int cocos = 1; cocos <= 3; cocos += 2) {
+      eq.eqdsk_cocos_index = cocos;
+      struct gkyl_tok_geo *tok = gkyl_tok_geo_new(&eq, &block);
+      int segment = 30;
+      TEST_ASSERT(tok->efit->limiter_n > segment + 1);
+      for (int d = 0; d < 2; ++d) {
+        const double *v = d ? tok->efit->limiter_Z : tok->efit->limiter_R;
+        tok_target_plate.a[d] = v[segment];
+        tok_target_plate.b[d] = v[segment + 1];
+      }
+      // End the callback halfway through the requested radial flux interval.
+      // The last radial nodes therefore require a connected wall continuation.
+      double midpoint = tok->psisep + tok->theta_orientation * 0.0005, rz[2];
+      struct gkyl_tok_geo target = *tok;
+      target.divertor_wall[0] = (struct gkyl_tok_geo_wall_target){1, &segment};
+      TEST_ASSERT(tok_divertor_wall_intersection(&target, 0, midpoint, &rz[0], &rz[1]));
+      double dr = tok_target_plate.b[0] - tok_target_plate.a[0];
+      double dz = tok_target_plate.b[1] - tok_target_plate.a[1];
+      tok_target_plate.stop =
+        ((rz[0] - tok_target_plate.a[0]) * dr + (rz[1] - tok_target_plate.a[1]) * dz) /
+        (dr * dr + dz * dz);
+      TEST_ASSERT(tok_target_plate.stop > 0 && tok_target_plate.stop < 1);
+      double outer = tok->psisep + tok->theta_orientation * 0.001;
+      gkyl_tok_geo_release(tok);
+
+      for (int side = 0; side < 2; ++side) {
+        block.half_domain = side == 0;
+        block.ftype = side ? GKYL_GEOMETRY_TOKAMAK_DN_SOL_IN_UP :
+                             GKYL_GEOMETRY_TOKAMAK_DN_SOL_IN_LO;
+        for (int enforce = 0; enforce <= 1; ++enforce) {
+          block.enforce_wall = enforce;
+          tok_target_plate.reversed = false;
+          struct gk_geometry *reference = tok_build_target_grid(eq, block);
+          for (int variant = 0; variant < (side ? 3 : 5); ++variant) {
+            TEST_CASE_(
+              "cubic=%d cocos=%d side=%d enforce=%d variant=%d", cubic, cocos, side, enforce,
+              variant
+            );
+            struct gkyl_tok_geo_grid_inp candidate = block;
+            tok_target_plate.reversed = variant == 0;
+            int lo[] = {30, 31}, up[] = {0, 1};
+            if (variant == 1 || variant == 2) {
+              // Adjacent segments may be listed in either traversal direction.
+              if (variant == 2) {
+                lo[0] = 31;
+                lo[1] = 30;
+                up[0] = 1;
+                up[1] = 0;
+              }
+              candidate.divertor_wall[0] = (struct gkyl_tok_geo_wall_target){2, lo};
+              candidate.divertor_wall[1] = (struct gkyl_tok_geo_wall_target){2, up};
+            } else if (variant == 3) {
+              candidate.plate_func_lower = NULL;
+            } else if (variant == 4) {
+              candidate.plate_func_upper = NULL;
+            }
+            if (variant == 1) {
+              // The equilibrium owns copies of both caller-provided segment arrays.
+              struct gkyl_tok_geo *owned = gkyl_tok_geo_new(&eq, &candidate);
+              lo[0] = -1;
+              up[1] = -1;
+              TEST_CHECK(owned->divertor_wall[0].segments[0] == 30);
+              TEST_CHECK(owned->divertor_wall[1].segments[1] == 1);
+              TEST_CHECK(tok_optional_plate_point(&candidate, owned, side == 0, outer, rz));
+              lo[0] = 30;
+              up[1] = 1;
+              gkyl_tok_geo_release(owned);
+            }
+            struct gk_geometry *actual = tok_build_target_grid(eq, candidate);
+            double error = 0;
+            compare_nodes(
+              actual->geo_corn.mc2p_nodal, reference->geo_corn.mc2p_nodal, &actual->nrange_corn,
+              &reference->nrange_corn, 0, 0, &error, "active wall target map"
+            );
+            TEST_CHECK(error < 1e-7);
+            TEST_MSG("corner-map error %.17g", error);
+            error = 0;
+            compare_interior_geometry(actual, reference, 0, 0, &error);
+            TEST_CHECK(error < 1e-5);
+            TEST_MSG("interior metric error %.17g", error);
+            gkyl_gk_geometry_release(actual);
+          }
+          gkyl_gk_geometry_release(reference);
+
+          // Wall enforcement alone must not enable continuation or explicit targets.
+          tok_target_plate.reversed = false;
+          struct gkyl_tok_geo_grid_inp disabled = block;
+          disabled.extend_to_limiter = false;
+          int upper_segment = 1;
+          disabled.divertor_wall[1] = (struct gkyl_tok_geo_wall_target){1, &upper_segment};
+          disabled.divertor_wall[0] = (struct gkyl_tok_geo_wall_target){1, &segment};
+          tok = gkyl_tok_geo_new(&eq, &disabled);
+          TEST_CHECK(!gkyl_tok_geo_check_plate_coverage(tok, &disabled, outer));
+          TEST_CHECK(!tok_optional_plate_point(&disabled, tok, side == 0, outer, rz));
+          gkyl_tok_geo_release(tok);
+        }
+      }
     }
   }
 }
@@ -5028,6 +5283,8 @@ TEST_LIST = {
   {"test_tok_optional_plate_window_ho", test_tok_optional_plate_window_ho},
   {"test_tok_optional_pf_multi_plate_ho", test_tok_optional_pf_multi_plate_ho},
   {"test_tok_optional_reflected_multi_plate_ho", test_tok_optional_reflected_multi_plate_ho},
+  {"test_tok_optional_extent_chain_ho", test_tok_optional_extent_chain_ho},
+  {"test_tok_optional_target_maps_ho", test_tok_optional_target_maps_ho},
   {"test_tok_optional_inactive_target_ho", test_tok_optional_inactive_target_ho},
   {"test_tok_sol_strike_window_ho", test_tok_sol_strike_window_ho},
   {"test_tok_sol_callback_window_ho", test_tok_sol_callback_window_ho},

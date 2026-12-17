@@ -1204,6 +1204,56 @@ test_tok_cell_face_arc_ho(void)
   gkyl_free(row.points);
 }
 
+// Refining a DG contour across a cell face must stop at evaluation roundoff.
+static void
+test_tok_arc_roundoff_ho(void)
+{
+  struct gkyl_efit_inp eq = {
+    .filepath = "gyrokinetic/data/eqdsk/nstxu_DN.geqdsk",
+    .reflect = true,
+    .eqdsk_cocos_index = 3,
+    .rz_poly_order = 2,
+    .flux_poly_order = 1,
+  };
+  struct gkyl_tok_geo_grid_inp block = {
+    .ftype = GKYL_GEOMETRY_TOKAMAK_DN_SOL_OUT_LO,
+    .rmin = 0.1,
+    .rmax = 2.,
+    .rleft = 0.2,
+    .rright = 1.5,
+    .zmin = -1.4,
+    .zmax = 1.4,
+  };
+  struct gkyl_tok_geo *geo = gkyl_tok_geo_new(&eq, &block);
+  double psi = geo->psisep + 1e-5;
+  const double a[] = {0.60502791331017902, -1.1004303421646018};
+  const double b[] = {0.60840552736093911, -1.0959866869744554};
+  struct tok_flux_trace row = {0};
+  tok_append_arc(&row, a[0], a[1], 0);
+
+  // This segment crosses Z=-1.1 and formerly failed after about 45 subdivisions.
+  bool ok = tok_contour_leaves(geo, psi, a[0], a[1], b[0], b[1], 0, &row);
+  TEST_CHECK(ok);
+  if (ok) {
+    double chord = hypot(b[0] - a[0], b[1] - a[1]);
+    double arc = row.points[row.count - 1].arc;
+    TEST_CHECK(arc >= chord && arc < 1.1 * chord);
+    for (size_t i = 0; i < row.count; ++i) {
+      double flux = tok_eval_psi_rz(geo, row.points[i].r, row.points[i].z);
+      TEST_CHECK(fabs(flux - psi) < 1e-14);
+      if (i) {
+        TEST_CHECK(row.points[i].arc > row.points[i - 1].arc);
+      }
+    }
+  }
+
+  // A physically missing nearby contour must still refuse the projection.
+  row.count = 0;
+  TEST_CHECK(!tok_contour_leaves(geo, psi + 1, a[0], a[1], b[0], b[1], 0, &row));
+  gkyl_free(row.points);
+  gkyl_tok_geo_release(geo);
+}
+
 // The zero contour crosses R=2 once for linear flux and twice for quadratic flux.
 static void
 tok_test_kinked_flux(double time, const double *rz, double *flux, void *ctx)
@@ -2031,6 +2081,7 @@ TEST_LIST = {
   {"test_tok_arc_slab_cache_ho", test_tok_arc_slab_cache_ho},
   {"test_tok_nstxu_inboard_arc_root_ho", test_tok_nstxu_inboard_arc_root_ho},
   {"test_tok_contour_angle_ho", test_tok_contour_angle_ho},
+  {"test_tok_arc_roundoff_ho", test_tok_arc_roundoff_ho},
   {"test_tok_cell_face_arc_ho", test_tok_cell_face_arc_ho},
   {"test_tok_inflected_arc_ho", test_tok_inflected_arc_ho},
   {"test_tok_lsn_middle_trace_ho", test_tok_lsn_middle_trace_ho},

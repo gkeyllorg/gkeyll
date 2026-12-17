@@ -344,7 +344,7 @@ test_declared_plate_pocket(void)
   bowed_plate(0.3, node);
   struct tok_wall_pocket pk;
   struct tok_wall_plate_report rep;
-  TEST_CHECK(tok_wall_pocket_build(&e, bowed_plate, 1, node, &pk, &rep));
+  TEST_CHECK(tok_wall_pocket_build(&e, bowed_plate, false, 0, 1, node, &pk, &rep));
   TEST_CHECK(pk.n >= 3);
   TEST_CHECK(!rep.beyond_band);
 
@@ -379,7 +379,7 @@ test_declared_plate_pocket(void)
   // (user decision 2026-10-06): the worst point is the plate's apex, half a
   // sagitta past the band.
   plate_bow = 1.5 * sag;
-  TEST_CHECK(tok_wall_pocket_build(&e, bowed_plate, 0, 0, &pk, &rep));
+  TEST_CHECK(tok_wall_pocket_build(&e, bowed_plate, false, 0, 0, 0, &pk, &rep));
   TEST_CHECK(pk.n >= 3);
   TEST_CHECK(rep.beyond_band);
   TEST_CHECK(rep.rz[1] < chord - sag);

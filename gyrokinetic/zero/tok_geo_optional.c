@@ -1448,6 +1448,10 @@ tok_wall_block_pockets(
     const struct tok_ext_endpoint *ep = reference_end ? &top.upper : &top.lower;
     plate_func plate = ep->plate_slot == TOK_EXT_PLATE_LOWER ? geo->plate_func_lower :
                                                                geo->plate_func_upper;
+    bool reflect = !plate && tok_optional_reflect_plate(inp);
+    if (reflect) {
+      plate = ep->plate_slot == TOK_EXT_PLATE_LOWER ? geo->plate_func_upper : geo->plate_func_lower;
+    }
     int nn = 0;
     double *xy = 0;
     if (nodal) {
@@ -1463,7 +1467,7 @@ tok_wall_block_pockets(
       }
     }
     struct tok_wall_plate_report rep;
-    if (!tok_wall_pocket_build(geo->efit, plate, nn, xy, &pocket[end], &rep)) {
+    if (!tok_wall_pocket_build(geo->efit, plate, reflect, geo->zmaxis, nn, xy, &pocket[end], &rep)) {
       fprintf(
         stderr,
         "TOK_GEO_WALL_PLATE_INVALID ftype=%d theta_edge=%d rz=(%.17g,%.17g): "
@@ -9489,7 +9493,7 @@ tok_optional_calc_surface(
 // addressing it -- nodes sit at fractions of the row -- so this moves no node;
 // it rescales d(arc)/d(theta).  The chain keeps its total extent, and the face
 // where theta wraps through +-pi (else the chain's first point) keeps its value.
-static void
+static bool
 tok_ext_set_extent_by_arc(
   struct gkyl_tok_geo_grid_inp *inp, struct gkyl_tok_geo *geo, double *theta_lo, double *theta_up
 )
@@ -9499,11 +9503,11 @@ tok_ext_set_extent_by_arc(
   if (!tok_ext_construction(inp) ||
       !tok_ext_topology_from_ftype(inp->ftype, inp->half_domain, &top) || top.closed ||
       !tok_ext_build_chain(inp->ftype, inp->half_domain, &ch)) {
-    return; // a block with no chain is refused by the cut, loudly, when it is built
+    return true; // a block with no chain is refused by the cut, loudly, when it is built
   }
   for (int j = 0; j < ch.nseg; ++j) {
     if (ch.reversed[j]) {
-      return; // no topology runs a block against its chain's theta
+      return true; // no topology runs a block against its chain's theta
     }
   }
   // every block's extent as tok_optional_geo_set_extent gives it
@@ -9531,7 +9535,7 @@ tok_ext_set_extent_by_arc(
       stderr, "TOK_EXT_ARC_EXTENT REFUSED ftype=%d reason=separatrix_chain_untraceable\n",
       inp->ftype
     );
-    return;
+    return false;
   }
   // Unwrap theta along the chain: it can jump by 2 pi at most once, at a face.
   double off[TOK_EXT_CHAIN_MAX], span = up[0] - lo[0];
@@ -9559,6 +9563,7 @@ tok_ext_set_extent_by_arc(
   inp->arc_frac_hi = (*theta_up + M_PI) / (2.0 * M_PI);
   inp->arc_frac_valid = gkyl_is_dfinite(inp->arc_frac_lo) && gkyl_is_dfinite(inp->arc_frac_hi) &&
                         inp->arc_frac_hi > inp->arc_frac_lo;
+  return inp->arc_frac_valid;
 }
 
 double
@@ -9628,7 +9633,9 @@ tok_optional_set_extent(
 )
 {
   tok_optional_geo_set_extent(inp, geo, theta_lo, theta_up);
-  tok_ext_set_extent_by_arc(inp, geo, theta_lo, theta_up);
+  if (!tok_ext_set_extent_by_arc(inp, geo, theta_lo, theta_up)) {
+    gkyl_exit("Unable to measure the required separatrix chain for block extent");
+  }
   if (geo->theta_orientation < 0) {
     double lo = *theta_lo;
     *theta_lo = -*theta_up;

@@ -2479,12 +2479,12 @@ tok_poloidal_tangent(const struct gkyl_tok_geo *geo, double r, double z, double 
 }
 
 /**
- * Project an angle quadrature point onto the flux surface along the local chord normal.
+ * Project a contour point along the local chord normal, allowing evaluation roundoff.
  *
  * @param geo Equilibrium supplying the flux and gradient.
  * @param psi Requested flux.
- * @param r0 Radius of the quadrature point on the chord [m].
- * @param z0 Height of the quadrature point on the chord [m].
+ * @param r0 Radius of the point on the chord [m].
+ * @param z0 Height of the point on the chord [m].
  * @param dr Radial chord component [m].
  * @param dz Vertical chord component [m].
  * @param r Output radius [m].
@@ -2492,7 +2492,7 @@ tok_poloidal_tangent(const struct gkyl_tok_geo *geo, double r, double z, double 
  * @return True if the flux at the projected point agrees within floating-point resolution.
  */
 static bool
-tok_phi_project(
+tok_contour_project(
   const struct gkyl_tok_geo *geo, double psi, double r0, double z0, double dr, double dz, double *r,
   double *z
 )
@@ -2544,7 +2544,7 @@ tok_phi_piece_eval(
 )
 {
   double dr = b[0] - a[0], dz = b[1] - a[1], chord = hypot(dr, dz);
-  if (!tok_phi_project(
+  if (!tok_contour_project(
         geo, psi, a[0] + 0.5 * dr, a[1] + 0.5 * dz, dr, dz, &piece->mid[0], &piece->mid[1]
       )) {
     return false;
@@ -2564,7 +2564,7 @@ tok_phi_piece_eval(
   double sum = 0;
   for (int k = 0; k < 2; ++k) {
     double t = 0.5 * (1 + gkyl_gauss_ordinates[2][k]), r, z, field[2];
-    if (!tok_phi_project(geo, psi, a[0] + t * dr, a[1] + t * dz, dr, dz, &r, &z)) {
+    if (!tok_contour_project(geo, psi, a[0] + t * dr, a[1] + t * dz, dr, dz, &r, &z)) {
       return false;
     }
     tok_poloidal_tangent(geo, r, z, field);
@@ -2673,7 +2673,7 @@ tok_contour_leaves(
            tok_contour_leaves(geo, psi, split[0], split[1], r1, z1, depth + 1, row);
   }
   double mr, mz;
-  if (!tok_chord_normal_solve(geo, psi, r0 + 0.5 * dr, z0 + 0.5 * dz, dr, dz, &mr, &mz)) {
+  if (!tok_contour_project(geo, psi, r0 + 0.5 * dr, z0 + 0.5 * dz, dr, dz, &mr, &mz)) {
     return false;
   }
   double first = hypot(mr - r0, mz - z0), second = hypot(r1 - mr, z1 - mz), halves = first + second;
@@ -2691,10 +2691,10 @@ tok_contour_leaves(
   const struct gkyl_rect_grid *grid = geo->use_cubics ? &geo->rzgrid_cubic : &geo->rzgrid;
   if (chord <= fmin(grid->dx[0], grid->dx[1]) && halves - chord <= sqrt(DBL_EPSILON) * halves) {
     double ar, az, br, bz;
-    if (tok_chord_normal_solve(
+    if (tok_contour_project(
           geo, psi, 0.5 * (r0 + mr), 0.5 * (z0 + mz), mr - r0, mz - z0, &ar, &az
         ) &&
-        tok_chord_normal_solve(
+        tok_contour_project(
           geo, psi, 0.5 * (mr + r1), 0.5 * (mz + z1), r1 - mr, z1 - mz, &br, &bz
         )) {
       double c1 = hypot(ar - r0, az - z0), c2 = hypot(mr - ar, mz - az);
@@ -3671,7 +3671,7 @@ tok_midplane_phase(
     return true;
   }
   double cross[2], chord = hypot(hi->rz[0] - lo->rz[0], hi->rz[1] - lo->rz[1]);
-  return tok_phi_project(ctx->geo, ctx->psi, seed, zmid, 0, chord, &cross[0], &cross[1]) &&
+  return tok_contour_project(ctx->geo, ctx->psi, seed, zmid, 0, chord, &cross[0], &cross[1]) &&
          tok_phase_in_bracket(ctx, row, lo, hi, cross, reference);
 }
 
