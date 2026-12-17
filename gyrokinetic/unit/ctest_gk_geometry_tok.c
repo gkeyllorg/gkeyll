@@ -4501,6 +4501,186 @@ tok_build_target_grid(struct gkyl_efit_inp eq, struct gkyl_tok_geo_grid_inp bloc
   return geo;
 }
 
+/**
+ * Shift the inboard plate vertically without retaining callback state.
+ *
+ * @param s Plate parameter in [0,1].
+ * @param height Vertical shift [m].
+ * @param rz Output physical R,Z coordinates [m].
+ */
+static void
+tok_shift_inner_plate(double s, double height, double *rz)
+{
+  tok_inner_plate(s, rz);
+  rz[1] += height;
+}
+
+// The plate callback API has no context argument; use a fixed shifted fixture.
+static void
+tok_cache_lower_plate(double s, double *rz)
+{
+  tok_shift_inner_plate(s, 0.03, rz);
+}
+
+// Reflect the same fixed shifted fixture for its upper partner.
+static void
+tok_cache_upper_plate(double s, double *rz)
+{
+  tok_cache_lower_plate(s, rz);
+  rz[1] = -rz[1];
+}
+
+/**
+ * Write an equilibrium with identical flux/grid data and a different toroidal field.
+ *
+ * @param source Original EQDSK filename.
+ * @param target Output filename, owned by the test.
+ * @param nr Number of radial EQDSK samples.
+ * @param nz Number of vertical EQDSK samples.
+ */
+static void
+tok_write_field_variant(const char *source, const char *target, int nr, int nz)
+{
+  FILE *input = fopen(source, "r"), *output = fopen(target, "w");
+  char header[256];
+  TEST_ASSERT(input && output && fgets(header, sizeof header, input));
+  fputs(header, output);
+
+  // Change B_axis and F, with consistent FF' and q scaling. Keep the poloidal
+  // flux samples, dimensions and vessel identical; no COCOS sign is changed.
+  int q_start = 20 + 4 * nr + nr * nz;
+  for (int k = 0; k < q_start + nr; ++k) {
+    double value;
+    TEST_ASSERT(fscanf(input, "%lf", &value) == 1);
+    if (k == 9 || (k >= 20 && k < 20 + nr) || k >= q_start) {
+      value *= 1.1;
+    } else if (k >= 20 + 2 * nr && k < 20 + 3 * nr) {
+      value *= 1.1 * 1.1;
+    }
+    fprintf(output, "%.17e\n", value);
+  }
+  int ch;
+  while ((ch = fgetc(input)) != EOF) {
+    fputc(ch, output);
+  }
+  TEST_CHECK(fclose(input) == 0);
+  TEST_CHECK(fclose(output) == 0);
+}
+
+// Compare independently built maps and metric arrays after another construction.
+static void
+tok_check_repeated_grid(const struct gk_geometry *actual, const struct gk_geometry *reference)
+{
+  double error = 0;
+  compare_nodes(
+    actual->geo_corn.mc2p_nodal, reference->geo_corn.mc2p_nodal, &actual->nrange_corn,
+    &reference->nrange_corn, 0, 0, &error, "repeated construction"
+  );
+  TEST_CHECK(error == 0);
+  error = 0;
+  compare_interior_geometry(actual, reference, 0, 0, &error);
+  TEST_CHECK(error == 0);
+}
+
+// Different equilibria, plate callbacks and wall targets must not reuse stale
+// construction caches. Compare both directions with explicitly cleared references.
+static void
+test_tok_optional_cache_lifetime_ho(void)
+{
+  struct gkyl_efit_inp eq = {
+    .filepath = "gyrokinetic/data/eqdsk/nstxu_DN.geqdsk",
+    .reflect = true,
+    .eqdsk_cocos_index = 3,
+    .rz_poly_order = 2,
+    .flux_poly_order = 1,
+  };
+  struct gkyl_tok_geo_grid_inp block = {
+    .ftype = GKYL_GEOMETRY_TOKAMAK_DN_SOL_IN_LO,
+    .half_domain = true,
+    .straight_xpt_ray = true,
+    .extend_to_limiter = true,
+    .plate_spec = true,
+    .plate_func_lower = tok_inner_plate,
+    .plate_func_upper = tok_inner_upper_plate,
+    .rmin = 0.1,
+    .rmax = 2.0,
+    .rleft = 0.2,
+    .rright = 1.5,
+    .rclose = 0.2,
+    .zmin = -1.4,
+    .zmax = 1.4,
+  };
+  struct gkyl_tok_geo *tok = gkyl_tok_geo_new(&eq, &block);
+  char path[] = "/tmp/gkyl-cache-field-XXXXXX";
+  int fd = mkstemp(path);
+  TEST_ASSERT(fd >= 0);
+  close(fd);
+  tok_write_field_variant(eq.filepath, path, tok->efit->nr, tok->efit->nz);
+  struct gkyl_efit_inp field_eq = eq;
+  snprintf(field_eq.filepath, sizeof field_eq.filepath, "%s", path);
+  struct gkyl_tok_geo *field_tok = gkyl_tok_geo_new(&field_eq, &block);
+  TEST_CHECK(field_tok->efit->nr == tok->efit->nr && field_tok->efit->nz == tok->efit->nz);
+  TEST_CHECK(field_tok->psisep == tok->psisep && field_tok->efit->simag == tok->efit->simag);
+  gkyl_tok_geo_release(field_tok);
+  gkyl_tok_geo_release(tok);
+
+  for (int cubic = 0; cubic <= 1; ++cubic) {
+    block.use_cubics = cubic;
+    for (int variant = 0; variant < 4; ++variant) {
+      TEST_CASE_("cubic=%d variant=%d", cubic, variant);
+      struct gkyl_efit_inp other_eq = eq;
+      struct gkyl_tok_geo_grid_inp other = block;
+      int lower_segments[] = {30, 31}, upper_segments[] = {0, 1};
+      if (variant == 0) {
+        snprintf(other_eq.filepath, sizeof other_eq.filepath, "%s", path);
+      }
+      if (variant == 1) {
+        other.plate_func_lower = tok_cache_lower_plate;
+        other.plate_func_upper = tok_cache_upper_plate;
+      }
+      if (variant >= 2) {
+        other.divertor_wall[0] =
+          (struct gkyl_tok_geo_wall_target){variant == 2 ? 1 : 2, lower_segments};
+        other.divertor_wall[1] = (struct gkyl_tok_geo_wall_target){1, upper_segments + 1};
+      }
+
+      // Fresh references with independently specified, stateless plate callbacks.
+      tok_optional_cache_clear();
+      struct gk_geometry *reference = tok_build_target_grid(eq, block);
+      tok_optional_cache_clear();
+      struct gk_geometry *other_reference = tok_build_target_grid(other_eq, other);
+      double difference = 0;
+      compare_nodes(
+        reference->geo_corn.mc2p_nodal, other_reference->geo_corn.mc2p_nodal,
+        &reference->nrange_corn, &other_reference->nrange_corn, 0, 0, &difference, "distinct inputs"
+      );
+      TEST_CHECK(difference > 1e-6);
+
+      // A -> B -> A, without a test-side cache reset between calls.
+      struct gk_geometry *actual = tok_build_target_grid(eq, block);
+      tok_check_repeated_grid(actual, reference);
+      gkyl_gk_geometry_release(actual);
+      actual = tok_build_target_grid(other_eq, other);
+      tok_check_repeated_grid(actual, other_reference);
+      gkyl_gk_geometry_release(actual);
+
+      // A failed query with a different explicit target must not poison A.
+      struct gkyl_tok_geo_grid_inp rejected = block;
+      int invalid_target = 0;
+      rejected.divertor_wall[0] = (struct gkyl_tok_geo_wall_target){1, &invalid_target};
+      tok = gkyl_tok_geo_new(&eq, &rejected);
+      TEST_CHECK(gkyl_tok_geo_separatrix_arc(&rejected, tok) == -1);
+      gkyl_tok_geo_release(tok);
+      actual = tok_build_target_grid(eq, block);
+      tok_check_repeated_grid(actual, reference);
+      gkyl_gk_geometry_release(actual);
+      gkyl_gk_geometry_release(other_reference);
+      gkyl_gk_geometry_release(reference);
+    }
+  }
+  TEST_CHECK(unlink(path) == 0);
+}
+
 // Compare full maps from callback continuation and active explicit wall targets.
 static void
 test_tok_optional_target_maps_ho(void)
@@ -5339,6 +5519,7 @@ test_tok_signed_face_jacobian_dev(void)
 #endif
 
 TEST_LIST = {
+  {"test_tok_optional_cache_lifetime_ho", test_tok_optional_cache_lifetime_ho},
   {"test_tok_plate_coverage_ho", test_tok_plate_coverage_ho},
   {"test_tok_optional_closed_core_ho", test_tok_optional_closed_core_ho},
   {"test_tok_optional_relative_theta_ho", test_tok_optional_relative_theta_ho},

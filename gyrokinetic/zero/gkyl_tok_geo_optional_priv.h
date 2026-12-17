@@ -160,12 +160,6 @@ bool tok_optional_plate_point(
 
 // Hard material-domain guard. On-wall points are accepted to roundoff tolerance.
 bool tok_wall_point_inside(const struct gkyl_efit *efit, const double p[2]);
-// Every outline edge is judged to roundoff, except in tests the caller marks
-// as touching a plate the driver declared separately from the outline
-// (tok_wall_declared_plate_scope_set(true) around them). Since 2026-10-05 the
-// only such test is a declared plate's own check against the outline, in
-// tok_wall_pocket_build; grid points are judged against the pockets instead.
-void tok_wall_declared_plate_scope_set(bool on);
 // Reporting only; see the definition. Returns metres outside the outline, 0.0
 // if the segment never leaves it. Never used to decide containment.
 double tok_wall_segment_excursion(
@@ -211,6 +205,7 @@ bool tok_optional_lsn_row(
 struct tok_wall_pocket {
   int n;
   double *R, *Z;
+  const struct gkyl_efit *owner; // Borrowed equilibrium whose declared plate this pocket represents.
 };
 
 /** What tok_wall_pocket_build found about the plate itself. */
@@ -223,22 +218,43 @@ struct tok_wall_plate_report {
   double outside_m; // how far outside the outline it lies there
 };
 
-/** Build the pocket of `plate`. The `nnodes` points of `nodes` (R,Z pairs;
- * may be null when nnodes is 0) lie on the plate and become vertices of the
- * pocket, so a segment or curve leaving one starts exactly on its boundary.
- * Reflect the callback about zmid when reflect is true; nodes are already physical.
- * Returns false, with pk->n==0, only when the plate is not finite: a
- * declaration error. A plate that leaves the outline by more than the outline
- * resolves is REPORTED in `rep` and its pocket built anyway (user decision
- * 2026-10-06): the driver declared the plate, and the legs end on it. */
+/**
+ * Build the region between a declared plate and its vessel outline.
+ * Plate nodes become polygon vertices. Excursions beyond the outline's
+ * resolution band are reported, while the driver's declared plate is retained.
+ *
+ * @param efit Borrowed owning equilibrium; it must outlive the pocket.
+ * @param plate Declared plate callback; NULL fails without creating a pocket.
+ * @param reflect Reflect callback coordinates about zmid when true.
+ * @param zmid Reflection height [m].
+ * @param nnodes Number of additional physical plate nodes.
+ * @param nodes Physical R,Z pairs; may be NULL when nnodes is zero.
+ * @param pk Output owned polygon; release before rebuilding in the same storage.
+ * @param rep Output plate/outline discrepancy report.
+ * @return True when a pocket is built; false for missing plate/outline or
+ *   nonfinite callback data, leaving pk empty.
+ */
 bool tok_wall_pocket_build(
   const struct gkyl_efit *efit, plate_func plate, bool reflect, double zmid, int nnodes,
   const double *nodes, struct tok_wall_pocket *pk, struct tok_wall_plate_report *rep
 );
+
+/**
+ * Detach an active pocket, release its polygon, and clear its borrowed owner.
+ *
+ * @param pk Pocket to release; its storage remains caller-owned.
+ */
 void tok_wall_pocket_release(struct tok_wall_pocket *pk);
-/** The pockets the wall tests on this thread judge against together with
- * the outline: a point, segment or curve is contained when it lies in the
- * union. Null for none; the caller clears them after its tests. */
+
+/**
+ * Select the declared plate regions for wall tests on this thread.
+ * Points, segments and curves are tested against the union of the outline and
+ * pockets belonging to that equilibrium. The caller clears the scope after
+ * testing; releasing an active pocket also detaches it.
+ *
+ * @param lo Borrowed lower pocket; NULL disables this slot.
+ * @param up Borrowed upper pocket; NULL disables this slot.
+ */
 void tok_wall_pockets_set(const struct tok_wall_pocket *lo, const struct tok_wall_pocket *up);
 
 /* Shared reviewed primitives. */

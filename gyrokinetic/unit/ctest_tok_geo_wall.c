@@ -1,5 +1,6 @@
 #include <acutest.h>
 #include <gkyl_efit.h>
+#include <gkyl_efit_priv.h>
 #include <gkyl_tok_geo_priv.h>
 
 #include <math.h>
@@ -41,7 +42,7 @@ check_segment(const struct gkyl_efit *efit, const double a[2], const double b[2]
 }
 
 static void
-test_square_points_and_winding(void)
+test_tok_wall_square_points_and_winding_ho(void)
 {
   // No repeated closing vertex: the last-to-first edge must be included.
   double R[] = {1.0, 3.0, 3.0, 1.0};
@@ -70,7 +71,7 @@ test_square_points_and_winding(void)
 }
 
 static void
-test_square_segments(void)
+test_tok_wall_square_segments_ho(void)
 {
   double R[] = {1.0, 3.0, 3.0, 1.0};
   double Z[] = {-1.0, -1.0, 1.0, 1.0};
@@ -95,7 +96,7 @@ test_square_segments(void)
 }
 
 static void
-test_concave_segments(void)
+test_tok_wall_concave_segments_ho(void)
 {
   // A narrow notch removes 2<R<2.2, 1<Z<=3 from a rectangular vessel.
   double R[] = {1.0, 4.0, 4.0, 2.2, 2.2, 2.0, 2.0, 1.0};
@@ -140,7 +141,7 @@ test_concave_segments(void)
 }
 
 static void
-test_collinear_boundary_vertices(void)
+test_tok_wall_collinear_boundary_vertices_ho(void)
 {
   // Extra collinear vertices and an explicitly repeated closing vertex must
   // not create a hole or make a boundary-contained segment leave the vessel.
@@ -157,7 +158,7 @@ test_collinear_boundary_vertices(void)
 }
 
 static void
-test_zero_length_segments(void)
+test_tok_wall_zero_length_segments_ho(void)
 {
   double R[] = {1.0, 3.0, 3.0, 1.0};
   double Z[] = {-1.0, -1.0, 1.0, 1.0};
@@ -171,7 +172,7 @@ test_zero_length_segments(void)
 }
 
 static void
-test_unavailable_and_malformed_walls(void)
+test_tok_wall_unavailable_and_malformed_walls_ho(void)
 {
   double R[] = {1.0, 3.0, 3.0, 1.0};
   double Z[] = {-1.0, -1.0, 1.0, 1.0};
@@ -219,7 +220,7 @@ test_unavailable_and_malformed_walls(void)
 }
 
 static void
-test_nonfinite_query_points(void)
+test_tok_wall_nonfinite_query_points_ho(void)
 {
   double R[] = {1.0, 3.0, 3.0, 1.0};
   double Z[] = {-1.0, -1.0, 1.0, 1.0};
@@ -235,7 +236,7 @@ test_nonfinite_query_points(void)
 }
 
 static void
-test_quadratic_excursion_between_nodes(void)
+test_tok_wall_quadratic_excursion_between_nodes_ho(void)
 {
   double R[] = {1, 4, 4, 1}, Z[] = {0, 0, 1, 1};
   struct gkyl_efit e = wall(4, R, Z);
@@ -266,7 +267,7 @@ test_quadratic_excursion_between_nodes(void)
 // Containment is opt-in. Without the request no outline is consulted, whatever
 // state it is in; with it, only an outline that can bound a region is accepted.
 static void
-test_vessel_outline_declaration(void)
+test_tok_wall_vessel_outline_declaration_ho(void)
 {
   double R[] = {0.0, 1.0, 1.0, 0.0}, Z[] = {0.0, 0.0, 1.0, 1.0};
   struct gkyl_efit usable = wall(4, R, Z); // status 1, 4 vertices
@@ -326,8 +327,27 @@ bowed_plate(double s, double *RZ)
   RZ[1] = -oct_c - 4.0 * s * (1.0 - s) * plate_bow;
 }
 
+// Force the pocket builder's early return before any valid polygon is installed.
 static void
-test_declared_plate_pocket(void)
+nonfinite_plate(double s, double *rz)
+{
+  rz[0] = NAN;
+  rz[1] = s;
+}
+
+// Release an active pocket before its stack storage goes out of scope.
+static void
+build_and_release_pocket(const struct gkyl_efit *efit)
+{
+  struct tok_wall_pocket pocket;
+  struct tok_wall_plate_report report;
+  TEST_ASSERT(tok_wall_pocket_build(efit, bowed_plate, false, 0, 0, NULL, &pocket, &report));
+  tok_wall_pockets_set(&pocket, NULL);
+  tok_wall_pocket_release(&pocket);
+}
+
+static void
+test_tok_wall_declared_plate_pocket_ho(void)
 {
   double R[8], Z[8];
   for (int k = 0; k < 8; ++k) {
@@ -357,6 +377,35 @@ test_declared_plate_pocket(void)
   tok_wall_pockets_set(&pk, 0);
   TEST_CHECK(tok_wall_point_inside(&e, between));
   TEST_CHECK(tok_wall_segment_inside(&e, centre, between));
+
+  // Saddle filtering uses the strict EFIT outline predicate, not the
+  // declared-plate region accepted by represented-grid containment.
+  TEST_CHECK(
+    !efit_outline_contains(e.limiter_n, e.limiter_R, e.limiter_Z, between[0], between[1], 0, 0)
+  );
+
+  // A different equilibrium must not inherit this block's declared plate,
+  // even when its vessel coordinates are identical.
+  struct gkyl_efit other = wall(8, R, Z);
+  const double halfway[2] = {2.0, 0.5 * between[1]};
+  TEST_CHECK(!tok_wall_point_inside(&other, between));
+  TEST_CHECK(!tok_wall_segment_inside(&other, centre, between));
+  TEST_CHECK(!tok_wall_curve_inside(&other, centre, halfway, between));
+
+  // Building or rejecting another pocket must restore the active region.
+  struct tok_wall_pocket failed;
+  struct tok_wall_plate_report failed_report;
+  TEST_CHECK(
+    !tok_wall_pocket_build(&other, nonfinite_plate, false, 0, 0, NULL, &failed, &failed_report)
+  );
+  TEST_CHECK(failed.n == 0);
+  tok_wall_pocket_release(&failed);
+  TEST_CHECK(tok_wall_point_inside(&e, between));
+  TEST_ASSERT(tok_wall_pocket_build(&other, bowed_plate, false, 0, 0, NULL, &failed, &failed_report)
+  );
+  TEST_CHECK(tok_wall_point_inside(&e, between));
+  TEST_CHECK(!tok_wall_point_inside(&other, between));
+  tok_wall_pocket_release(&failed);
   // Past the plate is outside, though the outline's band would have covered it:
   // grid points are judged to roundoff.
   TEST_CHECK(!tok_wall_point_inside(&e, beyond));
@@ -375,6 +424,12 @@ test_declared_plate_pocket(void)
   tok_wall_pocket_release(&pk);
   TEST_CHECK(pk.n == 0);
 
+  // A completed scope must not widen subsequent strict wall tests or retain
+  // a pointer to released caller storage (also checked under ASan).
+  build_and_release_pocket(&e);
+  TEST_CHECK(!tok_wall_point_inside(&e, between));
+  TEST_CHECK(!tok_wall_point_inside(&e, side));
+
   // A plate past the outline's band is reported, and its pocket still built
   // (user decision 2026-10-06): the worst point is the plate's apex, half a
   // sagitta past the band.
@@ -388,20 +443,36 @@ test_declared_plate_pocket(void)
   const double past[2] = {2.0, chord - 1.2 * sag}; // in the pocket, past the band
   tok_wall_pockets_set(&pk, 0);
   TEST_CHECK(tok_wall_point_inside(&e, past));
+
+  // Reporting must ignore even an active pocket belonging to this equilibrium:
+  // the declared plate cannot hide its own excess beyond the outline's band.
+  struct tok_wall_pocket repeated;
+  struct tok_wall_plate_report repeated_report;
+  TEST_ASSERT(tok_wall_pocket_build(&e, bowed_plate, false, 0, 0, NULL, &repeated, &repeated_report)
+  );
+  TEST_CHECK(repeated_report.beyond_band);
+  TEST_CHECK(repeated_report.beyond_m == rep.beyond_m);
+  TEST_CHECK(repeated_report.outside_m == rep.outside_m);
+  TEST_CHECK(tok_wall_point_inside(&e, past));
+  TEST_CHECK(!tok_wall_point_inside(&e, side));
+  tok_wall_pocket_release(&repeated);
+
   tok_wall_pockets_set(0, 0);
   tok_wall_pocket_release(&pk);
 }
 
 TEST_LIST = {
-  {"square_points_and_winding", test_square_points_and_winding},
-  {"square_segments", test_square_segments},
-  {"concave_segments", test_concave_segments},
-  {"collinear_boundary_vertices", test_collinear_boundary_vertices},
-  {"zero_length_segments", test_zero_length_segments},
-  {"unavailable_and_malformed_walls", test_unavailable_and_malformed_walls},
-  {"nonfinite_query_points", test_nonfinite_query_points},
-  {"quadratic_excursion_between_nodes", test_quadratic_excursion_between_nodes},
-  {"vessel_outline_declaration", test_vessel_outline_declaration},
-  {"declared_plate_pocket", test_declared_plate_pocket},
+  {"test_tok_wall_square_points_and_winding_ho", test_tok_wall_square_points_and_winding_ho},
+  {"test_tok_wall_square_segments_ho", test_tok_wall_square_segments_ho},
+  {"test_tok_wall_concave_segments_ho", test_tok_wall_concave_segments_ho},
+  {"test_tok_wall_collinear_boundary_vertices_ho", test_tok_wall_collinear_boundary_vertices_ho},
+  {"test_tok_wall_zero_length_segments_ho", test_tok_wall_zero_length_segments_ho},
+  {"test_tok_wall_unavailable_and_malformed_walls_ho",
+   test_tok_wall_unavailable_and_malformed_walls_ho},
+  {"test_tok_wall_nonfinite_query_points_ho", test_tok_wall_nonfinite_query_points_ho},
+  {"test_tok_wall_quadratic_excursion_between_nodes_ho",
+   test_tok_wall_quadratic_excursion_between_nodes_ho},
+  {"test_tok_wall_vessel_outline_declaration_ho", test_tok_wall_vessel_outline_declaration_ho},
+  {"test_tok_wall_declared_plate_pocket_ho", test_tok_wall_declared_plate_pocket_ho},
   {NULL, NULL}
 };

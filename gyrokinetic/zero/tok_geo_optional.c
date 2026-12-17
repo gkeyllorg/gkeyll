@@ -4334,8 +4334,9 @@ tok_ext_chain_point_at(
 
 // What a chain row's cut depends on besides the chain and psi: the
 // equilibrium, the plates, and the declared sides and fixed Z's.  Keyed by
-// value rather than by the geo object, so that the blocks of a chain -- each
-// built with its own geo -- share one computation of every row.
+// value within one construction/sizing pass. Public entry points clear these
+// caches before and after each pass, so a different equilibrium, explicit
+// target, or callback's changed data cannot reuse a previous pass's entries.
 struct tok_ext_cut_key {
   double psisep, psi0, psi;
   double rleft, rright, zmin, zmax, zmin_left, zmin_right, zmax_left, zmax_right;
@@ -4446,7 +4447,7 @@ static struct tok_ext_cut_slot *
 tok_ext_cut_table_lookup(const struct tok_ext_cut_key *key, bool *hit)
 {
   if (!tok_ext_cut_table) {
-    // per thread, for the life of the process, like the true-arc cache
+    // Per thread; released by tok_optional_cache_clear at the pass boundary.
     tok_ext_cut_table =
       gkyl_calloc((size_t)TOK_EXT_CUT_SETS * TOK_EXT_CUT_WAYS, sizeof(struct tok_ext_cut_slot));
   }

@@ -46,6 +46,8 @@
 #include <gkyl_basis.h>
 #include <gkyl_efit.h>
 #include <gkyl_gk_geometry.h>
+#include <gkyl_gk_geometry_priv.h>
+#include <gkyl_tok_geo_wall_trial_priv.h>
 #include <gkyl_gk_geometry_tok.h>
 #include <gkyl_position_map.h>
 #include <gkyl_range.h>
@@ -66,6 +68,71 @@ struct sol_case {
 static const struct sol_case contained = {"contained", 0.1500, 0.1520, -1.0, -0.9};
 static const struct sol_case historical = {"historical", 0.1600, 0.17501, -1.2, -1.0};
 
+/**
+ * Build an ASDEX SOL grid with wall enforcement at the requested resolution.
+ *
+ * @param c Physical flux band and leg endpoints.
+ * @param ntheta Number of parallel cells.
+ * @return Owned geometry; the caller releases it, including rejected trials.
+ */
+static struct gk_geometry *
+tok_build_wall_sol(const struct sol_case *c, int ntheta)
+{
+  double clower[] = {c->psi_lo, -0.01, -M_PI + 1e-14};
+  double cupper[] = {c->psi_hi, 0.01, M_PI - 1e-14};
+  int ccells[] = {4, 1, ntheta};
+
+  struct gkyl_rect_grid cgrid;
+  struct gkyl_range clocal, clocal_ext;
+  struct gkyl_basis cbasis;
+  int cnghost[GKYL_MAX_CDIM] = {1, 1, 1};
+  gkyl_rect_grid_init(&cgrid, 3, clower, cupper, ccells);
+  gkyl_create_grid_ranges(&cgrid, cnghost, &clocal_ext, &clocal);
+  gkyl_cart_modal_serendip(&cbasis, 3, 1);
+
+  struct gkyl_efit_inp efit_inp = {
+    .filepath = "gyrokinetic/data/eqdsk/asdex.geqdsk",
+    .rz_poly_order = 2,
+    .flux_poly_order = 1,
+  };
+  struct gkyl_tok_geo_grid_inp ginp = {
+    .ftype = GKYL_GEOMETRY_TOKAMAK_LSN_SOL,
+    .enforce_wall = true,
+    .rmin = 0.0,
+    .rmax = 5.0,
+    .rclose = 2.5,
+    .rright = 2.5,
+    .rleft = 0.7,
+    .zmin = -1.3,
+    .zmax = 1.0,
+    .zmin_left = c->zmin_left,
+    .zmin_right = c->zmin_right,
+  };
+  struct gkyl_position_map *pmap = gkyl_position_map_null_new();
+  struct gkyl_gk_geometry_inp geometry_inp = {
+    .geometry_id = GKYL_GEOMETRY_TOKAMAK,
+    .efit_info = efit_inp,
+    .tok_grid_info = ginp,
+    .position_map = pmap,
+    .grid = cgrid,
+    .local = clocal,
+    .local_ext = clocal_ext,
+    .global = clocal,
+    .global_ext = clocal_ext,
+    .basis = cbasis,
+    .geo_grid = cgrid,
+    .geo_local = clocal,
+    .geo_local_ext = clocal_ext,
+    .geo_global = clocal,
+    .geo_global_ext = clocal_ext,
+    .geo_basis = cbasis,
+  };
+
+  struct gk_geometry *geom = gkyl_gk_geometry_tok_new(&geometry_inp);
+  gkyl_position_map_release(pmap);
+  return geom;
+}
+
 // Build one geometry in a child process: a wall violation calls abort(), so a
 // trial cannot share an address space with the test runner.
 // Returns true if the domain was ACCEPTED.
@@ -82,58 +149,10 @@ sol_accepted(const struct sol_case *c, int ntheta, char *report, size_t report_s
   if (pid == 0) {
     dup2(errfd, STDERR_FILENO);
 
-    double clower[] = {c->psi_lo, -0.01, -M_PI + 1e-14};
-    double cupper[] = {c->psi_hi, 0.01, M_PI - 1e-14};
-    int ccells[] = {4, 1, ntheta};
-
-    struct gkyl_rect_grid cgrid;
-    struct gkyl_range clocal, clocal_ext;
-    struct gkyl_basis cbasis;
-    int cnghost[GKYL_MAX_CDIM] = {1, 1, 1};
-    gkyl_rect_grid_init(&cgrid, 3, clower, cupper, ccells);
-    gkyl_create_grid_ranges(&cgrid, cnghost, &clocal_ext, &clocal);
-    gkyl_cart_modal_serendip(&cbasis, 3, 1);
-
-    struct gkyl_efit_inp efit_inp = {
-      .filepath = "gyrokinetic/data/eqdsk/asdex.geqdsk",
-      .rz_poly_order = 2,
-      .flux_poly_order = 1,
-    };
-    struct gkyl_tok_geo_grid_inp ginp = {
-      .ftype = GKYL_GEOMETRY_TOKAMAK_LSN_SOL,
-      .enforce_wall = true,
-      .rmin = 0.0,
-      .rmax = 5.0,
-      .rclose = 2.5,
-      .rright = 2.5,
-      .rleft = 0.7,
-      .zmin = -1.3,
-      .zmax = 1.0,
-      .zmin_left = c->zmin_left,
-      .zmin_right = c->zmin_right,
-    };
-    struct gkyl_position_map *pmap = gkyl_position_map_null_new();
-    struct gkyl_gk_geometry_inp geometry_inp = {
-      .geometry_id = GKYL_GEOMETRY_TOKAMAK,
-      .efit_info = efit_inp,
-      .tok_grid_info = ginp,
-      .position_map = pmap,
-      .grid = cgrid,
-      .local = clocal,
-      .local_ext = clocal_ext,
-      .global = clocal,
-      .global_ext = clocal_ext,
-      .basis = cbasis,
-      .geo_grid = cgrid,
-      .geo_local = clocal,
-      .geo_local_ext = clocal_ext,
-      .geo_global = clocal,
-      .geo_global_ext = clocal_ext,
-      .geo_basis = cbasis,
-    };
-
-    struct gk_geometry *geom = gkyl_gk_geometry_tok_new(&geometry_inp);
-    _exit(geom == NULL ? 1 : 0);
+    struct gk_geometry *geom = tok_build_wall_sol(c, ntheta);
+    bool built = geom != NULL;
+    gkyl_gk_geometry_release(geom);
+    _exit(built ? 0 : 1);
   }
 
   int status = 0;
@@ -177,7 +196,7 @@ static const int resolutions[] = {4, 8, 16, 32};
 //
 // Fails today: no excursion figure is emitted.
 static void
-test_refusal_reports_excursion_depth(void)
+test_tok_wall_refusal_reports_excursion_depth_ho(void)
 {
   char report[16384];
   bool ok = sol_accepted(&contained, 4, report, sizeof(report));
@@ -211,7 +230,7 @@ test_refusal_reports_excursion_depth(void)
 // and the second is declaration -- it is the property a user would otherwise
 // have to discover by hand.
 static void
-test_refinement_separates_discretisation_from_declaration(void)
+test_tok_wall_refinement_separates_discretisation_from_declaration_ho(void)
 {
   char report[16384];
   bool contained_ok[4], historical_ok[4];
@@ -244,7 +263,7 @@ test_refinement_separates_discretisation_from_declaration(void)
 // At p1 the represented edge is straight, so the exact curve test and the chord
 // test cannot disagree. Anyone "fixing" the chord test at p1 is changing nothing.
 static void
-test_curve_and_chord_are_identical_at_p1(void)
+test_tok_wall_curve_and_chord_are_identical_at_p1_ho(void)
 {
   struct gkyl_basis b;
   gkyl_cart_modal_serendip(&b, 3, 1);
@@ -293,7 +312,7 @@ test_curve_and_chord_are_identical_at_p1(void)
 // from a to b crosses it. The quadratic through a, (1.0,0.4), b dives under the
 // notch apex and stays in the body of the square.
 static void
-test_chord_and_curve_disagree_on_a_concave_notch(void)
+test_tok_wall_chord_and_curve_disagree_on_a_concave_notch_ho(void)
 {
   static const double R[] = {0.0, 2.0, 2.0, 1.2, 1.0, 0.8, 0.0};
   static const double Z[] = {0.0, 0.0, 2.0, 2.0, 0.6, 2.0, 2.0};
@@ -343,11 +362,52 @@ test_chord_and_curve_disagree_on_a_concave_notch(void)
   );
 }
 
+// A rejected wall trial must leave the next ordinary construction unchanged.
+static void
+test_tok_wall_rejected_trial_lifetime_ho(void)
+{
+  struct gk_geometry *reference = tok_build_wall_sol(&contained, 8);
+
+  // Record a real containment failure without terminating this process.
+  tok_wall_trial_begin(1);
+  struct gk_geometry *rejected = tok_build_wall_sol(&historical, 8);
+  TEST_CHECK(tok_wall_trial_end() > 0);
+  TEST_CHECK(!tok_wall_trial_is_active());
+  gkyl_gk_geometry_release(rejected);
+
+  // The next hard-guarded build must reproduce the fresh map and determinants.
+  struct gk_geometry *actual = tok_build_wall_sol(&contained, 8);
+  const struct gkyl_array *a[] = {
+    actual->geo_corn.mc2p_nodal, actual->geo_int.mc2p_nodal, actual->geo_int.jacobgeo_nodal
+  };
+  const struct gkyl_array *b[] = {
+    reference->geo_corn.mc2p_nodal, reference->geo_int.mc2p_nodal, reference->geo_int.jacobgeo_nodal
+  };
+  for (int field = 0; field < 3; ++field) {
+    const struct gkyl_range *range = field ? &actual->nrange_int : &actual->nrange_corn;
+    struct gkyl_range_iter iter;
+    gkyl_range_iter_init(&iter, range);
+    while (gkyl_range_iter_next(&iter)) {
+      long loc = gkyl_range_idx(range, iter.idx);
+      const double *av = gkyl_array_cfetch(a[field], loc), *bv = gkyl_array_cfetch(b[field], loc);
+      for (int k = 0; k < a[field]->ncomp; ++k) {
+        TEST_CHECK(av[k] == bv[k]);
+      }
+    }
+  }
+  gkyl_gk_geometry_release(actual);
+  gkyl_gk_geometry_release(reference);
+}
+
 TEST_LIST = {
-  {"refusal_reports_excursion_depth", test_refusal_reports_excursion_depth},
-  {"refinement_separates_discretisation_from_declaration",
-   test_refinement_separates_discretisation_from_declaration},
-  {"curve_and_chord_are_identical_at_p1", test_curve_and_chord_are_identical_at_p1},
-  {"chord_and_curve_disagree_on_a_concave_notch", test_chord_and_curve_disagree_on_a_concave_notch},
+  {"test_tok_wall_rejected_trial_lifetime_ho", test_tok_wall_rejected_trial_lifetime_ho},
+  {"test_tok_wall_refusal_reports_excursion_depth_ho",
+   test_tok_wall_refusal_reports_excursion_depth_ho},
+  {"test_tok_wall_refinement_separates_discretisation_from_declaration_ho",
+   test_tok_wall_refinement_separates_discretisation_from_declaration_ho},
+  {"test_tok_wall_curve_and_chord_are_identical_at_p1_ho",
+   test_tok_wall_curve_and_chord_are_identical_at_p1_ho},
+  {"test_tok_wall_chord_and_curve_disagree_on_a_concave_notch_ho",
+   test_tok_wall_chord_and_curve_disagree_on_a_concave_notch_ho},
   {NULL, NULL}
 };
