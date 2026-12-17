@@ -40,14 +40,18 @@
 //   polar    : on a polar grid, an axisymmetric state with a jump along the radius stays
 //              axisymmetric to round-off: the frames of the limiter are those of the cell centers.
 //   positivity: the positivity limiter against a bisection, on random cells with slopes of every
-//              size. The slopes of the density, then those of every component, are scaled by the
-//              largest factors for which the density and the margin of the system stay above the
-//              floor at the points of the cell: its vertices on a uniform grid and on one with a
-//              mapc2p, its volume and surface nodes, with the metric there, in the cylindrical and
-//              spherical charts of flat space, also next to an axis, the origin and the poles, and
-//              in the Kerr-Schild coordinates of a black hole (the general relativistic systems).
-//              The cell averages, the cells above the floors and the cells with an inadmissible
-//              average are kept bitwise, and the counts are those of the three kinds of cells.
+//              size. The differences of a cell from the constant physical state with its cell
+//              averages, built here from the metric and the Jacobian at the nodes, are scaled by the
+//              largest factors, first that of the density, then that of every component, for which
+//              the density and the margin of the system stay above the floor at the points of the
+//              cell: its vertices on a uniform grid and on one with a mapc2p, its volume and
+//              surface nodes, with the metric there, in the cylindrical and spherical charts of flat
+//              space, also next to an axis, the origin and the poles, and in the Kerr-Schild
+//              coordinates of a black hole (the general relativistic systems). In the last two also
+//              for a cold fast gas, whose constant physical state is inadmissible at some points of
+//              the faces, which set no bound. The cell averages, the cells above the floors and the
+//              cells whose constant physical state is inadmissible are kept bitwise, and the counts
+//              are those of the three kinds of cells.
 //   positivity_cold: the same limiter for cold relativistic gases, whose equation for the factor of
 //              the slopes loses digits: the floor is met to a few times the round-off of the energy
 //              and the slopes are not cut below the bound that the concavity of the margin gives.
@@ -1579,49 +1583,124 @@ pos_margin(enum lim_system sys, const double inv[3][3], const double *s)
   }
 }
 
-// Whether the cell average with th times the slopes of fluid is above the floors, eps times the
-// values of the cell average, at every point of a cell: that of the first component, or that of the
-// margin.
+// Evolved state fluid_const of the constant physical state with the cell averages of fluid: at node
+// n, with the Jacobian J, J b for a scalar b and J e^a_i b_a for the momentum, with e^a the reciprocal
+// legs of the frame of the node. Returns whether b is in the admissible set.
 static bool
-pos_is_above(
-  const struct pos_test *pt, const struct pos_points *pts, const double *fluid, double th,
-  double eps, bool is_margin
+pos_const_state(
+  const struct pos_test *pt, const int *idx, const double *fluid, double *b, double *fluid_const
+)
+{
+  const double ex[3] = {1.0, 0.0, 0.0}, ey[3] = {0.0, 1.0, 0.0}, ez[3] = {0.0, 0.0, 1.0};
+  const double identity[3][3] = {{1.0, 0.0, 0.0}, {0.0, 1.0, 0.0}, {0.0, 0.0, 1.0}};
+  int nb = pt->basis.num_basis, two[3] = {2, 2, 2};
+  struct gkyl_range corners;
+  gkyl_range_init_from_shape(&corners, pt->cdim, two);
+  double jac[8], coleg[8][3][3], psi[8][8], jac_sum = 0.0, sum[3][3] = {{0.0}}, sum_inv[3][3];
+  for (int n = 0; n < nb; ++n) {
+    int node[GKYL_MAX_DIM];
+    double z[3] = {0.0};
+    gkyl_sub_range_inv_idx(&corners, n, node);
+    for (int d = 0; d < pt->cdim; ++d) {
+      z[d] = (node[d] == 0 ? -1.0 : 1.0) / sqrt(3.0);
+    }
+    pt->basis.eval(z, psi[n]);
+    struct gkyl_gr_metric_point mp = pos_metric(pt, idx, z);
+    struct gkyl_gr_face_frame frame;
+    gkyl_gr_metric_point_face_frame(&mp, ex, ey, ez, &frame);
+    gkyl_gr_metric_point_recip_triple(
+      frame.norm, frame.tau1, frame.tau2, coleg[n][0], coleg[n][1], coleg[n][2]
+    );
+    double inv[3][3], det = gkyl_gr_metric_point_inv(&mp, inv);
+    jac[n] = pt->dg_geom ? gkyl_dg_geom_get_vol(pt->dg_geom, idx)[n].Jc : sqrt(det);
+    jac_sum += jac[n];
+    for (int a = 0; a < 3; ++a) {
+      for (int i = 0; i < 3; ++i) {
+        sum[a][i] += jac[n] * coleg[n][a][i];
+      }
+    }
+  }
+  // b: the sum over the nodes of the evolved state is nb fluid[0] psi[0].
+  gkyl_gr_metric_point_recip_triple(sum[0], sum[1], sum[2], sum_inv[0], sum_inv[1], sum_inv[2]);
+  for (int m = 0; m < pt->num_eq; ++m) {
+    b[m] = nb * psi[0][0] * fluid[m * nb] / jac_sum;
+  }
+  for (int a = 0; a < 3; ++a) {
+    b[1 + a] = 0.0;
+    for (int i = 0; i < 3; ++i) {
+      b[1 + a] += nb * psi[0][0] * sum_inv[a][i] * fluid[(1 + i) * nb];
+    }
+  }
+  // The volume of the reference cell is nb, and the weights of its nodes are 1.
+  for (int m = 0; m < pt->num_eq; ++m) {
+    for (int k = 0; k < nb; ++k) {
+      fluid_const[m * nb + k] = 0.0;
+      for (int n = 0; n < nb; ++n) {
+        double val = jac[n] * b[m];
+        if (m >= 1 && m <= 3) {
+          val = jac[n] *
+                (coleg[n][0][m - 1] * b[1] + coleg[n][1][m - 1] * b[2] + coleg[n][2][m - 1] * b[3]);
+        }
+        fluid_const[m * nb + k] += val * psi[n][k];
+      }
+    }
+  }
+  return b[0] > 0.0 && pos_margin(pt->sys, identity, b) > 0.0;
+}
+
+// Values at point k of a cell of fluid_const + th (fluid - fluid_const).
+static void
+pos_eval(
+  const struct pos_test *pt, const struct pos_points *pts, int k, const double *fluid,
+  const double *fluid_const, double th, double *q
 )
 {
   int nb = pt->basis.num_basis;
-  for (int k = 0; k < pts->num; ++k) {
-    double q[5] = {0.0}, avg[5] = {0.0};
-    for (int m = 0; m < pt->num_eq; ++m) {
-      avg[m] = fluid[m * nb] * pts->psi[k][0];
-      q[m] = avg[m];
-      for (int i = 1; i < nb; ++i) {
-        q[m] += th * fluid[m * nb + i] * pts->psi[k][i];
-      }
+  for (int m = 0; m < pt->num_eq; ++m) {
+    q[m] = 0.0;
+    for (int i = 0; i < nb; ++i) {
+      double ref = fluid_const[m * nb + i];
+      q[m] += (ref + th * (fluid[m * nb + i] - ref)) * pts->psi[k][i];
     }
+  }
+}
+
+// Whether fluid_const + th (fluid - fluid_const) is above the floors, eps times the values of
+// fluid_const, at every point of a cell where fluid_const is admissible: that of the first component,
+// or that of the margin.
+static bool
+pos_is_above(
+  const struct pos_test *pt, const struct pos_points *pts, const double *fluid,
+  const double *fluid_const, double th, double eps, bool is_margin
+)
+{
+  for (int k = 0; k < pts->num; ++k) {
+    double q[5], q_const[5];
+    pos_eval(pt, pts, k, fluid, fluid_const, th, q);
+    pos_eval(pt, pts, k, fluid, fluid_const, 0.0, q_const);
+    double margin = q_const[0] > 0.0 ? pos_margin(pt->sys, pts->inv[k], q_const) : 0.0;
     double val = is_margin ? pos_margin(pt->sys, pts->inv[k], q) : q[0];
-    double floor = eps * (is_margin ? pos_margin(pt->sys, pts->inv[k], avg) : avg[0]);
-    if (!(val >= floor)) {
+    if (margin > 0.0 && !(val >= eps * (is_margin ? margin : q_const[0]))) {
       return false;
     }
   }
   return true;
 }
 
-// Largest factor in [0, 1] of the slopes of fluid for which the cell stays above the floors, by
-// bisection.
+// Largest th in [0, 1] for which the cell stays above the floors, by bisection.
 static double
 pos_theta(
-  const struct pos_test *pt, const struct pos_points *pts, const double *fluid, double eps,
-  bool is_margin
+  const struct pos_test *pt, const struct pos_points *pts, const double *fluid,
+  const double *fluid_const, double eps, bool is_margin
 )
 {
-  if (pos_is_above(pt, pts, fluid, 1.0, eps, is_margin)) {
+  if (pos_is_above(pt, pts, fluid, fluid_const, 1.0, eps, is_margin)) {
     return 1.0;
   }
   double lo = 0.0, hi = 1.0;
   for (int it = 0; it < 60; ++it) {
     double mid = 0.5 * (lo + hi);
-    if (pos_is_above(pt, pts, fluid, mid, eps, is_margin)) {
+    if (pos_is_above(pt, pts, fluid, fluid_const, mid, eps, is_margin)) {
       lo = mid;
     } else {
       hi = mid;
@@ -1631,9 +1710,11 @@ pos_theta(
 }
 
 // Evolved states with slopes from 0.01 to 4 times the cell averages. One cell in ten has an average
-// that is not admissible: no energy, or a negative density in the isothermal gas.
+// that is not admissible: no energy, or a negative density in the isothermal gas. With is_cold the
+// constant physical state of a cell has an internal energy (the margin, for a relativistic gas) of
+// 1e-1 to 1e-4 of its kinetic energy (of its energy with the rest mass).
 static void
-pos_random_state(const struct pos_test *pt, uint64_t *st, struct gkyl_array *fluid)
+pos_random_state(const struct pos_test *pt, bool is_cold, uint64_t *st, struct gkyl_array *fluid)
 {
   int nb = pt->basis.num_basis;
   double c0 = sqrt(nb), z0[3] = {0.0};
@@ -1655,6 +1736,20 @@ pos_random_state(const struct pos_test *pt, uint64_t *st, struct gkyl_array *flu
           size * fac * (is_mom ? w.dens : fabs(q[m])) * (2.0 * rnd(st) - 1.0) / (nb - 1);
       }
     }
+    if (is_cold) {
+      double b[5], fluid_const[40], cold = pow(10.0, -1.0 - 3.0 * rnd(st)), energy;
+      pos_const_state(pt, iter.idx, fluid_d, b, fluid_const);
+      double mom_sq = b[1] * b[1] + b[2] * b[2] + b[3] * b[3];
+      if (pt->sys == LIM_EULER) {
+        energy = 0.5 * mom_sq / b[0] * (1.0 + cold);
+      } else if (pt->sys == LIM_SR_EULER) {
+        energy = sqrt(b[0] * b[0] + mom_sq) * (1.0 + cold) - b[0];
+      } else {
+        energy = sqrt(mom_sq) * (1.0 + cold);
+      }
+      int m = pt->num_eq == 5 ? 4 : 0;
+      fluid_d[m * nb] *= energy / b[m];
+    }
     if (rnd(st) < 0.1) {
       int m = pt->num_eq == 5 ? 4 : 0;
       fluid_d[m * nb] = pt->sys == LIM_ISO_EULER ? -0.1 * fluid_d[0] : 0.0;
@@ -1663,9 +1758,10 @@ pos_random_state(const struct pos_test *pt, uint64_t *st, struct gkyl_array *flu
   gkyl_wv_eqn_release(eqn);
 }
 
-// Random cells against the factors of a bisection.
+// Random cells against the factors of a bisection. The constant physical state of a cold fast gas is
+// not admissible at some points of the faces where the frame turns in a cell: they set no bound.
 static void
-test_positivity_case(enum lim_system sys, enum pos_grid type, int cdim)
+test_positivity_case(enum lim_system sys, enum pos_grid type, int cdim, bool is_cold)
 {
   double eps = cdim == 2 ? 1.0e-3 : 1.0e-2; // 1e-2 is the default
   struct pos_test pt;
@@ -1678,12 +1774,14 @@ test_positivity_case(enum lim_system sys, enum pos_grid type, int cdim)
   // Cells left alone, with scaled slopes of the density, with all slopes scaled, and with an
   // inadmissible average.
   long num_alone = 0, num_dens = 0, num_all = 0, num_bad_avg = 0, num_wrong_count = 0;
-  double max_err = 0.0; // of a coefficient above the cell average, relative to its value before
+  long num_no_bound = 0; // points where the constant physical state is not admissible
+  // Error of a coefficient above the cell average, relative to the largest one before the limiter.
+  double max_err = 0.0;
   bool is_kept = true; // the cell averages and the cells to leave alone, bitwise
   uint64_t st = 29 + cdim;
   int num_rep = cdim == 1 ? 60 : cdim == 2 ? 10 : 2;
   for (int rep = 0; rep < num_rep; ++rep) {
-    pos_random_state(&pt, &st, fluid);
+    pos_random_state(&pt, is_cold, &st, fluid);
     gkyl_array_copy(before, fluid);
     gkyl_array_clear(count, 2.0);
     gkyl_dg_fluid_limiter_positivity(pt.up, &pt.local, fluid, count);
@@ -1696,23 +1794,21 @@ test_positivity_case(enum lim_system sys, enum pos_grid type, int cdim)
       double ref[40], expected[3] = {2.0, 2.0, 2.0};
       gkyl_copy_double_arr(ncomp, gkyl_array_cfetch(before, loc), ref);
       struct pos_points pts = pos_points_of(&pt, iter.idx);
-      double th_dens = 1.0, th_all = 1.0;
-      bool is_admissible = true; // the cell average, at every point
-      for (int k = 0; k < pts.num; ++k) {
-        double avg[5];
-        for (int m = 0; m < pt.num_eq; ++m) {
-          avg[m] = ref[m * nb];
-        }
-        is_admissible = is_admissible && avg[0] > 0.0 && pos_margin(sys, pts.inv[k], avg) > 0.0;
-      }
+      double th_dens = 1.0, th_all = 1.0, b[5], ref_const[40];
+      bool is_admissible = pos_const_state(&pt, iter.idx, ref, b, ref_const);
       if (is_admissible) {
-        th_dens = sys == LIM_ULTRA_REL ? 1.0 : pos_theta(&pt, &pts, ref, eps, false);
-        for (int k = 1; k < nb; ++k) {
-          ref[k] *= th_dens;
+        th_dens = sys == LIM_ULTRA_REL ? 1.0 : pos_theta(&pt, &pts, ref, ref_const, eps, false);
+        for (int k = 0; k < nb; ++k) {
+          ref[k] = ref_const[k] + th_dens * (ref[k] - ref_const[k]);
         }
-        th_all = pos_theta(&pt, &pts, ref, eps, true);
+        th_all = pos_theta(&pt, &pts, ref, ref_const, eps, true);
         for (int k = 0; k < ncomp; ++k) {
-          ref[k] *= k % nb == 0 ? 1.0 : th_all;
+          ref[k] = ref_const[k] + th_all * (ref[k] - ref_const[k]);
+        }
+        for (int k = 0; k < pts.num; ++k) {
+          double q_const[5];
+          pos_eval(&pt, &pts, k, ref_const, ref_const, 0.0, q_const);
+          num_no_bound += q_const[0] > 0.0 && pos_margin(sys, pts.inv[k], q_const) > 0.0 ? 0 : 1;
         }
       }
       expected[0] += th_dens < 1.0 ? 1.0 : 0.0;
@@ -1731,20 +1827,25 @@ test_positivity_case(enum lim_system sys, enum pos_grid type, int cdim)
         if (k % nb == 0 || th == 1.0) {
           is_kept = is_kept && f[k] == f0[k];
         } else {
-          max_err = fmax(max_err, fabs(f[k] - ref[k]) / fabs(f0[k]));
+          double scale = 0.0;
+          for (int i = k - k % nb; i < k - k % nb + nb; ++i) {
+            scale = fmax(scale, fabs(f0[i]));
+          }
+          max_err = fmax(max_err, fabs(f[k] - ref[k]) / scale);
         }
       }
     }
   }
-  bool has_every_kind = num_alone > 20 && num_bad_avg > 20 &&
+  bool has_every_kind = (num_alone > 20 || is_cold) && num_bad_avg > 20 &&
                         (num_dens > 5) == (sys != LIM_ULTRA_REL) &&
-                        (num_all > 50) == (sys != LIM_ISO_EULER);
+                        (num_all > 50) == (sys != LIM_ISO_EULER) && (num_no_bound > 10 || !is_cold);
   TEST_CHECK(is_kept && num_wrong_count == 0 && max_err < 1.0e-10 && has_every_kind);
   TEST_MSG(
-    "%dx %s, %s: averages and admissible cells kept %d, %ld wrong counts, largest error of a slope "
-    "%g; cells left alone %ld, density scaled %ld, all scaled %ld, inadmissible average %ld",
-    cdim, lim_system_names[sys], pos_grid_names[type], is_kept, num_wrong_count, max_err, num_alone,
-    num_dens, num_all, num_bad_avg
+    "%dx %s%s, %s: averages and admissible cells kept %d, %ld wrong counts, largest error of a slope "
+    "%g; cells left alone %ld, density scaled %ld, all scaled %ld, inadmissible average %ld, points "
+    "without a bound %ld",
+    cdim, is_cold ? "cold " : "", lim_system_names[sys], pos_grid_names[type], is_kept,
+    num_wrong_count, max_err, num_alone, num_dens, num_all, num_bad_avg, num_no_bound
   );
 
   gkyl_array_release(fluid);
@@ -1760,7 +1861,11 @@ test_positivity(void)
     for (int cdim = 1; cdim <= 3; ++cdim) {
       for (int type = 0; type < POS_NUM_GRIDS; ++type) {
         if (type != POS_KERR || sys == LIM_SR_EULER || sys == LIM_ULTRA_REL) {
-          test_positivity_case(sys, type, cdim);
+          test_positivity_case(sys, type, cdim, false);
+        }
+        bool has_cold = (type == POS_SPH && cdim > 1) || (type == POS_KERR && sys != LIM_EULER);
+        if (has_cold && sys != LIM_ISO_EULER) {
+          test_positivity_case(sys, type, cdim, true);
         }
       }
     }

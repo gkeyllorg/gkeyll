@@ -1,19 +1,18 @@
 -- Simple sound wave of finite amplitude for the general relativistic Euler equations of an ideal
 -- gas, p = K rho^gas_gamma along the flow, gas_gamma = 5/3, with the DG solver (1x, polynomial
--- order 1, vertex positivity limiter, geometric source inside each stage) and HLLC in the locally
--- flat frame of each face, on the Minkowski spacetime: rho = rho0 (1 + 0.1 sin(2 pi x)), p = K
+-- order 1, positivity limiter, geometric source inside each stage) and HLLC in the locally flat
+-- frame of each face, on the Minkowski spacetime: rho = rho0 (1 + 0.1 sin(2 pi x)), p = K
 -- rho^gas_gamma, with atanh(v_x) - (2/sqrt(gas_gamma - 1)) atanh(c_s/sqrt(gas_gamma - 1)), the
 -- Riemann invariant of the left-going characteristics, uniform, so the wave moves to the right
 -- only; rho0 = p0 = 1, one wavelength in a periodic domain of 64 cells, to t = 1/c_s0, one
 -- sound-crossing time of the gas at rest (c_s0 = 0.690). Exact: rho and v_x are constant along x =
--- x0 + lambda_+(x0) t, lambda_+ = (v_x + c_s)/(1 + v_x c_s), until the wave breaks at t = 3.65.
--- The state is sqrt(gamma) [D, S_x, S_y, S_z, tau], momentum index down. Variant of
+-- x0 + lambda_+(x0) t, lambda_+ = (v_x + c_s)/(1 + v_x c_s), until the wave breaks at t = 3.65. The
+-- state is sqrt(gamma) [D, S_x, S_y, S_z, tau], momentum index down. Variant of
 -- rt_dg_gr_euler_sound_wave_1x with the other Riemann solver; DG twin of
--- moments/creg/rt_gr_euler_sound_wave_tetrad.c.
--- Figures of merit (64 cells, polynomial order 1, to t = 1/c_s0): the cell averages of D differ
--- from the exact ones by 1.94e-4 in L1, relative to the L1 norm of the wave (D minus its mean); by
--- the same measure S_x 4.67e-4 and tau 4.84e-4. The finite-volume twin on the same 64 cells gives
--- 1.96e-3 for D.
+-- moments/creg/rt_gr_euler_sound_wave_tetrad.c. Figures of merit (64 cells, polynomial order 1, to
+-- t = 1/c_s0): the cell averages of D differ from the exact ones by 1.94e-4 in L1, relative to the
+-- L1 norm of the wave (D minus its mean); by the same measure S_x 4.67e-4 and tau 4.84e-4. The
+-- finite-volume twin on the same 64 cells gives 1.96e-3 for D.
 
 local Vlasov = G0.Vlasov
 local GREuler = G0.Vlasov.Eq.GREuler

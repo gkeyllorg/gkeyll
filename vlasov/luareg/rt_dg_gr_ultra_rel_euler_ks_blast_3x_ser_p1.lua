@@ -5,18 +5,19 @@
 -- Kerr-Schild coordinates with the hole at the origin; the box [1.2, 5.2] x [-2, 2] x [-2, 2] cuts
 -- into the horizon, the sphere of radius 2, and every edge copies. The gas at rest for the Eulerian
 -- observers has the pressure 1000 in a sphere (of the coordinates) of radius 0.5 around (4, 0, 0)
--- and 0.01 around it; t_end = 1, before the blast reaches the horizon. The state is sqrt(gamma) [E,
--- S_x, S_y, S_z], momentum index down; the slope limiter limits it divided by sqrt(gamma) at the
--- nodes, with the momentum in the orthonormal frames of the nodes. The problem has no closed
+-- and 0.01 around it; t_end = 2, when the blast has crossed the horizon. The state is sqrt(gamma)
+-- [E, S_x, S_y, S_z], momentum index down; the slope limiter limits it divided by sqrt(gamma) at
+-- the nodes, with the momentum in the orthonormal frames of the nodes. The problem has no closed
 -- solution.
 --
--- Figures of merit (serendipity p1, 32 x 32 x 32 cells, 67 steps): the cell averages of E, the
--- written one over sqrt(gamma) at the centre of the cell, lie in [0.0321, 918]; the cell averages
--- of the state are symmetric under the reflections of y and of z to round-off (below 1e-10 of the
--- largest), and those of E change by 0.27% of their mean (L1) under the exchange of y and z; they
--- differ from those of a run with 64 x 64 x 64 cells, averaged over its groups of eight cells, by
--- 8.7% (E), L1, relative to the L1 norm. This Lua input gives the same figures; the coefficients of
--- its final state differ from those of the C run by less than 1e-6 of the largest.
+-- Figures of merit (serendipity p1, 32 x 32 x 32 cells, 129 steps): the cell averages of E, the
+-- written one over sqrt(gamma) at the centre of the cell, lie in [0.0346, 131], and E reaches 43.7
+-- in the cells inside the horizon, where it was 0.03 at t = 0; the cell averages of the state are
+-- symmetric under the reflections of y and of z to round-off (below 1e-10 of the largest), and
+-- those of E change by 2.0% of their mean (L1) under the exchange of y and z; they differ from
+-- those of a run with 64 x 64 x 64 cells, averaged over its groups of eight cells, by 11.4% (E),
+-- L1, relative to the L1 norm. This Lua input gives the same figures; the coefficients of its final
+-- state differ from those of the C run by less than 1e-6 of the largest.
 local Vlasov = G0.Vlasov
 local GRUltraRelEuler = G0.Vlasov.Eq.GRUltraRelEuler
 
@@ -42,7 +43,7 @@ basis_type = "serendipity" -- Basis function set.
 time_stepper = "rk3" -- Time integrator.
 cfl_frac = 0.9 -- CFL coefficient.
 
-t_end = 1.0 -- Final simulation time.
+t_end = 2.0 -- Final simulation time.
 num_frames = 1 -- Number of output frames.
 field_energy_calcs = GKYL_MAX_INT -- Number of times to calculate field energy.
 integrated_mom_calcs = GKYL_MAX_INT -- Number of times to calculate integrated moments.

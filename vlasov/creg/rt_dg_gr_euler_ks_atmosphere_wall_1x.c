@@ -1,15 +1,15 @@
 // Static atmosphere between two walls outside the horizon for the general relativistic Euler
 // equations of an ideal gas, p = K rho^gas_gamma along the flow, gas_gamma = 5/3, with the DG
-// solver (1x, polynomial order 1, vertex positivity limiter, geometric source inside each stage)
-// and the Lax flux with the largest speed in the curved coordinates, on the slab through the x axis
-// of a Schwarzschild hole of mass M = 1 in Cartesian Kerr-Schild coordinates (the metric of the
-// axis, independent of y and z: with H = M/x, alpha = (1 + 2H)^(-1/2), beta^x = 2H/(1 + 2H),
-// gamma_xx = 1 + 2H, sqrt(-g) = 1). The gas is at rest with respect to the static observers (u^i =
-// 0, v^x = beta^x/alpha) with h sqrt(1 - 2M/x) uniform and p = K rho^gas_gamma; rho = 1, p = 0.1 at
-// x = 10. Domain [3, 10], 64 cells, both edges reflecting: walls at rest in the coordinates, which
-// the Eulerian observers see moving at v^x = beta^x/alpha, to t = 20. The state is sqrt(gamma) [D,
-// S_x, S_y, S_z, tau], momentum index down. Variant of rt_dg_gr_euler_ks_atmosphere_1x with walls
-// in place of the held edges. Figures of merit (64 cells, polynomial order 1, to t = 20): the cell
+// solver (1x, polynomial order 1, positivity limiter, geometric source inside each stage) and the
+// Lax flux with the largest speed in the curved coordinates, on the slab through the x axis of a
+// Schwarzschild hole of mass M = 1 in Cartesian Kerr-Schild coordinates (the metric of the axis,
+// independent of y and z: with H = M/x, alpha = (1 + 2H)^(-1/2), beta^x = 2H/(1 + 2H), gamma_xx = 1
+// + 2H, sqrt(-g) = 1). The gas is at rest with respect to the static observers (u^i = 0, v^x =
+// beta^x/alpha) with h sqrt(1 - 2M/x) uniform and p = K rho^gas_gamma; rho = 1, p = 0.1 at x = 10.
+// Domain [3, 10], 64 cells, both edges reflecting: walls at rest in the coordinates, which the
+// Eulerian observers see moving at v^x = beta^x/alpha, to t = 20. The state is sqrt(gamma) [D, S_x,
+// S_y, S_z, tau], momentum index down. Variant of rt_dg_gr_euler_ks_atmosphere_1x with walls in
+// place of the held edges. Figures of merit (64 cells, polynomial order 1, to t = 20): the cell
 // averages of D differ from the exact ones by 3.10e-4 in L1, relative to the L1 norm of the exact
 // D; by the same measure S_x 3.22e-4 and tau 1.83e-4. The integral of D (component 0 of the
 // integrated moments) keeps its initial value to round-off, below 1e-13 of it.

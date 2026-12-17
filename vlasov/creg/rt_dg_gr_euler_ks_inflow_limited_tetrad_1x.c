@@ -1,17 +1,17 @@
 // Stationary supersonic inflow through the horizon for the general relativistic Euler equations of
 // an ideal gas, p = K rho^gas_gamma along the flow, gas_gamma = 5/3, with the DG solver (1x,
-// polynomial order 1, characteristic slope limiter (limit_fluid) and vertex positivity limiter,
-// geometric source inside each stage) and HLLC in the locally flat frame of each face, on the slab
-// through the x axis of a Schwarzschild hole of mass M = 1 in Cartesian Kerr-Schild coordinates
-// (the metric of the axis, independent of y and z: with H = M/x, alpha = (1 + 2H)^(-1/2), beta^x =
-// 2H/(1 + 2H), gamma_xx = 1 + 2H, sqrt(-g) = 1). Stationary flow conserves rho u^x = -Mdot and h
-// u_t = -B, with u_t^2 = 1 - 2M/x + (u^x)^2; the state at x is the root rho in (0, rho_s) of
-// (B/h)^2 - Mdot^2/rho^2 - (1 - 2M/x), increasing below the sonic density rho_s (found by
-// bisection). Upstream state at x = 10: rho = 1, p = 0.05, u^x = -0.4. The flow is supersonic
-// everywhere and crosses the horizon x = 2; domain [1, 10], 64 cells, held at the inflow edge
-// (fixed function), copy at x = 1 (every characteristic leaves there), to t = 20. The state is
-// sqrt(gamma) [D, S_x, S_y, S_z, tau], momentum index down; the slope limiter limits it divided by
-// sqrt(gamma) at the nodes, with the momentum in the orthonormal frames of the nodes.
+// polynomial order 1, characteristic slope limiter (limit_fluid) and positivity limiter, geometric
+// source inside each stage) and HLLC in the locally flat frame of each face, on the slab through
+// the x axis of a Schwarzschild hole of mass M = 1 in Cartesian Kerr-Schild coordinates (the metric
+// of the axis, independent of y and z: with H = M/x, alpha = (1 + 2H)^(-1/2), beta^x = 2H/(1 + 2H),
+// gamma_xx = 1 + 2H, sqrt(-g) = 1). Stationary flow conserves rho u^x = -Mdot and h u_t = -B, with
+// u_t^2 = 1 - 2M/x + (u^x)^2; the state at x is the root rho in (0, rho_s) of (B/h)^2 -
+// Mdot^2/rho^2 - (1 - 2M/x), increasing below the sonic density rho_s (found by bisection).
+// Upstream state at x = 10: rho = 1, p = 0.05, u^x = -0.4. The flow is supersonic everywhere and
+// crosses the horizon x = 2; domain [1, 10], 64 cells, held at the inflow edge (fixed function),
+// copy at x = 1 (every characteristic leaves there), to t = 20. The state is sqrt(gamma) [D, S_x,
+// S_y, S_z, tau], momentum index down; the slope limiter limits it divided by sqrt(gamma) at the
+// nodes, with the momentum in the orthonormal frames of the nodes.
 // rt_dg_gr_euler_ks_inflow_tetrad_1x with the slope limiter; variant of
 // rt_dg_gr_euler_ks_inflow_limited_1x with the other Riemann solver. Figures of merit (64 cells,
 // polynomial order 1, to t = 20): the cell averages of D differ from the exact ones by 8.59e-5 in

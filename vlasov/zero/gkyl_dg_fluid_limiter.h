@@ -20,8 +20,8 @@ struct gkyl_dg_fluid_limiter_inp {
   // Records of the geometry of the grid, at 2 Gauss-Legendre nodes per direction. The slope limiter
   // needs the frames of the cell centers (with_center).
   const struct gkyl_dg_metric_records *records;
-  // Floor of the positivity limiter, relative to the values of the cell average (0: the default,
-  // 1e-2).
+  // Floor of the positivity limiter, relative to the values of the constant physical state with the
+  // cell averages of the cell (0: the default, 1e-2).
   double positivity_eps;
   // Edges of the range of the positivity limiter on an axis of the chart of the records, [dir] lower
   // and [dir + cdim] upper. A face there has no area (to round-off) and no state is formed on it.
@@ -41,29 +41,38 @@ struct gkyl_dg_fluid_limiter_inp {
  * times sqrt(det gamma_ij) where the records carry it, and the momentum S_i with its index down in
  * the basis of the chart. Both limiters keep the cell averages of the evolved state.
  *
+ * The constant physical state of a cell is the one whose evolved state has the cell averages of the
+ * cell: a density and the components of the momentum along the legs of the orthonormal frame of the
+ * coordinate directions at every node. Its evolved state varies in the cell with J and with the
+ * frame; where they do not change in the cell it is the cell average.
+ *
  * Positivity limiter: at a set of points of the cell, each with the components S_i e_a^i of the
  * momentum along the legs of an orthonormal frame there, the density (rho or D) and the margin of
- * the system stay above positivity_eps times the values of the cell average at the same point. The
- * margin is the internal energy E - |S|^2/(2 rho) (Euler), q = tau + D - sqrt(D^2 + |S|^2)
- * (relativistic gas with a rest-mass density, with the admissible set of Wu & Tang 2015) or
- * q = E - |S| (ultra-relativistic gas); an isothermal gas has the density alone. First the slopes
- * of the density are scaled, then those of every component together, by the largest factors that
- * give these bounds. The admissible set is a convex cone: the factor J of the state does not matter,
- * and a state between admissible ones is admissible. The points are:
+ * the system stay above positivity_eps times the values of the constant physical state of the cell
+ * at the same point. The margin is the internal energy E - |S|^2/(2 rho) (Euler),
+ * q = tau + D - sqrt(D^2 + |S|^2) (relativistic gas with a rest-mass density, with the admissible
+ * set of Wu & Tang 2015) or q = E - |S| (ultra-relativistic gas); an isothermal gas has the density
+ * alone. The difference of the evolved state from that of the constant physical state, first in the
+ * density, then in every component together, is scaled by the largest factors that give these
+ * bounds. The admissible set is a convex cone: the factor J of the state does not matter, and a
+ * state between admissible ones is admissible. The points are:
  *
  * - the 2^cdim vertices of the cell in a Cartesian basis (uniform and mapped grids), where the
  *   state is multilinear: it is then admissible everywhere in the cell;
  * - the volume and surface Gauss-Legendre nodes of the cell, where the scheme forms states, in a
  *   chart (the records carry sqrt(det gamma_ij)): the admissible set depends on the metric there.
  *
- * A cell whose average is inadmissible at a point keeps its state.
+ * At the volume nodes the constant physical state is admissible wherever it is at one of them. At
+ * the other points its evolved state is a polynomial of the cell, which for a cold fast gas can be
+ * inadmissible where the metric varies: such a point sets no bound. A cell whose constant physical
+ * state is inadmissible keeps its state.
  *
  * Slope limiter: it acts on the physical state q, at each of the 2^cdim interior Gauss-Legendre
  * nodes of a cell the evolved state over J with the momentum by its components along the legs of
  * the orthonormal frame of the coordinate directions at the node. The cell average of q is the
- * constant physical state whose evolved state has the cell averages of the cell: it depends on
- * these averages alone, not on the slopes of the cell, and its differences between cells hold no
- * difference of the metric or of the map.
+ * constant physical state of the cell: it depends on the cell averages of the evolved state alone,
+ * not on the slopes of the cell, and its differences between cells hold no difference of the metric
+ * or of the map.
  *
  * In every cell and direction of the grid, the slope of q and limiter_fac times the differences
  * of its cell average with those of the two neighbors are decomposed on the eigenvectors of the
@@ -120,8 +129,8 @@ void gkyl_dg_fluid_limiter_slope(
  *   cells beyond its upper edges in it, whose edges are those of the axis entries of the input.
  * @param fluid In/out evolved state.
  * @param count If not 0, three values per cell, increased by one where the limiter scaled the
- *   slopes of the density, scaled those of every component, and kept the state of a cell whose
- *   average is inadmissible.
+ *   density, scaled every component, and kept the state of a cell whose constant physical state is
+ *   inadmissible.
  */
 void gkyl_dg_fluid_limiter_positivity(
   struct gkyl_dg_fluid_limiter *up, const struct gkyl_range *conf_range, struct gkyl_array *fluid,

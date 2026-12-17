@@ -12,11 +12,11 @@
 -- similarity solution: a shock with the density jump (gamma + 1) / (gamma - 1) = 6 at R = (E t^2 /
 -- (alpha rho0))^(1/5) = 1.0000, with alpha = 0.8511 (their Eq. 12 and Table 4).
 --
--- Figures of merit (serendipity p1, 100 cells, 152300 steps), a cell average of the state being the
+-- Figures of merit (serendipity p1, 100 cells, 271835 steps), a cell average of the state being the
 -- integral of the written expansion over the cell, over the volume of the cell, and one of a
 -- primitive variable the same with the volume element r^2: the shock, where the density cell
 -- averages fall through 3.5, is at r = 1.0022; the largest density cell average is 4.407 and the
--- smallest 7.5e-6, in the cell at the origin; the density cell averages differ from those of the
+-- smallest 4.1e-6, in the cell at the origin; the density cell averages differ from those of the
 -- similarity solution by 9.7% of the mean density (L1, weighted with the cell volumes); 4 pi times
 -- the integrated energy at t = 0 is 0.851072, the deposit; mass and energy change by less than
 -- 2e-11 of their initial values. This Lua input reproduces the C run bit for bit.

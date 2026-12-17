@@ -18,7 +18,7 @@
 -- t = 0 exceeds that of the ambient gas by 10.43 (4/3 pi 0.1^3 1000 / 0.4 = 10.47 for the sphere),
 -- which puts the shock of the similarity solution at R = 0.4555; the density cell averages differ
 -- from those of the similarity solution by 13.4% of the mean density (L1, weighted with the cell
--- volumes); the largest is 3.379 and the smallest 0.0237, against 3.698 for the largest of the
+-- volumes); the largest is 3.301 and the smallest 0.0237, against 3.698 for the largest of the
 -- similarity solution; mass and energy are conserved to round-off (below 1e-12 of their initial
 -- values). This Lua input gives the same figures; the coefficients of its final state differ from
 -- those of the C run by less than 1e-9.

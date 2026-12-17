@@ -10,7 +10,7 @@
 // momentum in the orthonormal frames of the nodes. The problem has no closed solution.
 //
 // Figures of merit (serendipity p1, 32 x 32 x 32 cells, 128 steps): the cell averages of D and tau,
-// the written ones over sqrt(gamma) at the centre of the cell, lie in [6.97e-6, 6.63] and [3.62e-5,
+// the written ones over sqrt(gamma) at the centre of the cell, lie in [6.98e-6, 6.62] and [3.64e-5,
 // 76.2], and tau reaches 44.3 in the cells inside the horizon, where it was 0.015 at t = 0; the
 // cell averages of the state are symmetric under the reflections of y and of z to round-off (below
 // 1e-10 of the largest), and those of D change by 0.68% of their mean (L1) under the exchange of y

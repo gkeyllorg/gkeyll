@@ -16,7 +16,7 @@
 -- integral of the written expansion over the cell, over the volume of the cell, and one of a
 -- primitive variable the same with the volume element r^2: over the cells with centres in r < 0.15
 -- the density cell averages have the mean 61.58 and lie in [57.38, 64.84], except in the two cells
--- next to the origin, which have 166.5 and 97.33 at the pressures 20.75 and 20.76; the shock, where
+-- next to the origin, which have 166.4 and 97.35 at the pressures 20.75 and 20.76; the shock, where
 -- they fall through 40, is at r = 0.2028; over r < 0.35 they differ from the exact cell averages by
 -- 3.7% of their mean (L1, weighted with the cell volumes), and between r = 0.25 and 0.35 by up to
 -- 6.9e-4. This Lua input reproduces the C run bit for bit.

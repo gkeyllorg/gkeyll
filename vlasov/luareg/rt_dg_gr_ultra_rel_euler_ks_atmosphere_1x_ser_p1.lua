@@ -1,6 +1,6 @@
 -- Static atmosphere outside the horizon for the general relativistic Euler equations of an ultra-
 -- relativistic gas, p = (gas_gamma - 1) e, gas_gamma = 4/3, with the DG solver (1x, polynomial
--- order 1, vertex positivity limiter, geometric source inside each stage) and the Lax flux with the
+-- order 1, positivity limiter, geometric source inside each stage) and the Lax flux with the
 -- largest speed in the curved coordinates, on the slab through the x axis of a Schwarzschild hole
 -- of mass M = 1 in Cartesian Kerr-Schild coordinates (the metric of the axis, independent of y and
 -- z: with H = M/x, alpha = (1 + 2H)^(-1/2), beta^x = 2H/(1 + 2H), gamma_xx = 1 + 2H, sqrt(-g) = 1).
