@@ -1766,8 +1766,8 @@ void
 gkyl_sundials_nvec_release(struct gkyl_sundials_nvec *gsnv)
 {
   N_Vector nvin = gsnv->nvec;
-  struct gkyl_array *arr = snvec_get_array(nvin);
-  bool use_gpu = gkyl_array_is_cu_dev(arr);
+  // Use the flag stored at creation: the wrapped array may already be released.
+  bool use_gpu = NV_CONTENT_GKZ(nvin)->use_gpu;
 
   if (use_gpu) {
     gkyl_cu_free(gsnv->red_mem.red_local);

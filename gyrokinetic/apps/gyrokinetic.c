@@ -754,7 +754,9 @@ gyrokinetic_fdot_args_release(struct gkyl_gyrokinetic_fdot_args *fdot_args, stru
   // Free space used to hold pointers to arguments to dfdt.
   int ns_charged = app->num_species;
   int ns_neut = app->num_neut_species;
-  int num_fields = app->field->num_fields;
+  // Use the number of fields stored at allocation: app->field is already
+  // released when this is called.
+  int num_fields = fdot_args->num_fields;
 
 #ifdef GKYL_HAVE_SUNDIALS
   if (app->use_sundials) {
@@ -3896,11 +3898,7 @@ gkyl_gyrokinetic_app_release(gkyl_gyrokinetic_app* app)
   gkyl_dg_geom_release(app->dg_geom);
   gkyl_gk_dg_geom_release(app->gk_dg_geom);
 
-  gk_field_release(app, app->field);
-  gk_eirene_release(app, app->eirene);
-
-  gkyl_position_map_release(app->position_map);
-
+  // Release the SUNDIALS objects before the field: they read the field object.
 #ifdef GKYL_HAVE_SUNDIALS
   if (app->use_sundials) {
     for (int i=0; i<ns_charged; ++i) {
@@ -3918,6 +3916,11 @@ gkyl_gyrokinetic_app_release(gkyl_gyrokinetic_app* app)
     gkyl_sundials_release(app->gk_sundials);
   }
 #endif
+
+  gk_field_release(app, app->field);
+  gk_eirene_release(app, app->eirene);
+
+  gkyl_position_map_release(app->position_map);
 
   if (ns_charged > 0) {
     for (int i=0; i<ns_charged; ++i) {
