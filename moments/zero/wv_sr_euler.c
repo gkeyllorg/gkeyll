@@ -155,4 +155,11 @@ gkyl_wv_sr_euler_cu_dev_inew(const struct gkyl_wv_sr_euler_inp *inp)
   return 0;
 }
 
+double *
+gkyl_wv_sr_euler_eos_dev_new(const struct sr_euler_eos *eos, struct sr_euler_eos *eos_dev)
+{
+  assert(false);
+  return 0;
+}
+
 #endif

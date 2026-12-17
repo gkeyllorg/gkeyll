@@ -181,6 +181,7 @@ main(int argc, char **argv)
     .eos = WV_SR_EULER_EOS_IDEAL,
     .gas_gamma = ctx.gas_gamma,
     .rp_type = WV_GR_EULER_RP_LAX,
+    .use_gpu = app_args.use_gpu,
   });
 
   struct gkyl_vlasov_fluid_species fluid = {.equation = gr_euler, .init = evalInit, .ctx = &ctx};

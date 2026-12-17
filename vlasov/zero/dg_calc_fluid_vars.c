@@ -110,6 +110,30 @@ gkyl_dg_calc_fluid_integrated_vars(
 }
 
 void
+gkyl_dg_calc_fluid_vars_iso_energy(
+  struct gkyl_dg_calc_fluid_vars *up, const struct gkyl_range *conf_range,
+  const struct gkyl_array *fluid, const struct gkyl_array *fluid_phys,
+  struct gkyl_array *fluid_int_vars
+)
+{
+  assert(up->eqn_type == GKYL_EQN_ISO_EULER);
+#ifdef GKYL_HAVE_CUDA
+  if (gkyl_array_is_cu_dev(fluid_int_vars)) {
+    return gkyl_dg_calc_fluid_vars_iso_energy_cu(up, conf_range, fluid, fluid_phys, fluid_int_vars);
+  }
+#endif
+  struct gkyl_range_iter iter;
+  gkyl_range_iter_init(&iter, conf_range);
+  while (gkyl_range_iter_next(&iter)) {
+    long loc = gkyl_range_idx(conf_range, iter.idx);
+    fluid_vars_iso_energy_cell(
+      up, gkyl_array_cfetch(fluid, loc), gkyl_array_cfetch(fluid_phys, loc),
+      gkyl_array_fetch(fluid_int_vars, loc)
+    );
+  }
+}
+
+void
 gkyl_dg_calc_fluid_vars_source(
   struct gkyl_dg_calc_fluid_vars *up, const struct gkyl_range *conf_range,
   const struct gkyl_array *app_accel, const struct gkyl_array *fluid, struct gkyl_array *rhs

@@ -13,6 +13,10 @@
 //                cell averages of a uniform state alone, and across a jump the rates of the cell
 //                averages on the two sides of an interface are those of the Lax-Friedrichs flux
 //                and the CFL rate of the interface is 3 max(|u| + c_s) / dx.
+//   iso_energy : the energy of isothermal Euler is (1/2) rho u.u plus v_t^2 times the
+//                Gauss-Legendre quadrature of the interior nodes of J rho ln rho, with the nodes and
+//                the basis functions evaluated by the basis object, and the other integrated
+//                variables are untouched; on the device it is that of the host to round-off.
 #include <acutest.h>
 
 #include <math.h>
@@ -608,6 +612,120 @@ test_p1_tensor_kernels(void)
   }
 }
 
+// The isothermal energy of states J rho and rho with different slopes (positive at the nodes) and
+// integrated variables with rho u.u = 0.8, against the quadrature of the interior Gauss-Legendre
+// nodes; in CUDA builds the same on the device.
+static void
+test_iso_energy(int cdim)
+{
+  double vt = 0.7, rho_u_sq = 0.8, sentinel = -3.25;
+  struct fluid_vars_test ft = fluid_vars_iso_test_new(cdim, vt);
+  int nb = ft.basis.num_basis, nn = 1 << cdim;
+  long vol = ft.local_ext.volume;
+  struct gkyl_array *fluid = gkyl_array_new(GKYL_DOUBLE, 4 * nb, vol);
+  struct gkyl_array *phys = gkyl_array_new(GKYL_DOUBLE, 4 * nb, vol);
+  struct gkyl_array *integ = gkyl_array_new(GKYL_DOUBLE, 7, vol);
+  struct gkyl_array *integ0 = gkyl_array_new(GKYL_DOUBLE, 7, vol);
+
+  double psi[8][8];
+  for (int n = 0; n < nn; ++n) {
+    double z[3];
+    for (int d = 0; d < cdim; ++d) {
+      z[d] = ((n >> d) & 1) ? 1.0 / sqrt(3.0) : -1.0 / sqrt(3.0);
+    }
+    ft.basis.eval(z, psi[n]);
+  }
+
+  double c0 = avg_coeff(cdim);
+  struct gkyl_range_iter iter;
+  gkyl_range_iter_init(&iter, &ft.local_ext);
+  while (gkyl_range_iter_next(&iter)) {
+    long loc = gkyl_range_idx(&ft.local_ext, iter.idx);
+    double *fluid_d = gkyl_array_fetch(fluid, loc), *phys_d = gkyl_array_fetch(phys, loc);
+    double *integ_d = gkyl_array_fetch(integ0, loc);
+    for (int k = 0; k < 4 * nb; ++k) {
+      fluid_d[k] = 0.1 * sin(1.3 * (k + 1) + 0.11 * loc);
+      phys_d[k] = 0.1 * cos(0.9 * (k + 1) + 0.07 * loc);
+    }
+    fluid_d[0] = 1.2 * c0;
+    phys_d[0] = 0.9 * c0;
+    for (int c = 0; c < 7; ++c) {
+      integ_d[c] = c == 4 ? rho_u_sq : (c == 6 ? sentinel : 0.3 + c);
+    }
+  }
+  gkyl_array_copy(integ, integ0);
+  gkyl_dg_calc_fluid_vars_iso_energy(ft.up, &ft.local, fluid, phys, integ);
+
+  double err_max = 0.0;
+  bool others_kept = true;
+  gkyl_range_iter_init(&iter, &ft.local);
+  while (gkyl_range_iter_next(&iter)) {
+    long loc = gkyl_range_idx(&ft.local, iter.idx);
+    const double *fluid_d = gkyl_array_cfetch(fluid, loc), *phys_d = gkyl_array_cfetch(phys, loc);
+    const double *integ_d = gkyl_array_cfetch(integ, loc),
+                 *integ0_d = gkyl_array_cfetch(integ0, loc);
+    double free_energy = 0.0;
+    for (int n = 0; n < nn; ++n) {
+      double dens = 0.0, rho = 0.0;
+      for (int k = 0; k < nb; ++k) {
+        dens += fluid_d[k] * psi[n][k];
+        rho += phys_d[k] * psi[n][k];
+      }
+      free_energy += dens * log(rho);
+    }
+    double ref = 0.5 * rho_u_sq + vt * vt * free_energy / nn;
+    err_max = fmax(err_max, fabs(integ_d[6] - ref) / fabs(ref));
+    for (int c = 0; c < 6; ++c) {
+      others_kept = others_kept && integ_d[c] == integ0_d[c];
+    }
+  }
+  TEST_CHECK(err_max < 1e-14 && others_kept);
+  TEST_MSG("cdim = %d: largest relative difference %.3e", cdim, err_max);
+
+#ifdef GKYL_HAVE_CUDA
+  struct gkyl_dg_calc_fluid_vars *up_dev = gkyl_dg_calc_fluid_vars_inew(
+    &(struct gkyl_dg_calc_fluid_vars_inp){.wv_eqn = ft.wv_eqn, .cbasis = &ft.basis, .use_gpu = true}
+  );
+  struct gkyl_array *fluid_dev = gkyl_array_cu_dev_new(GKYL_DOUBLE, 4 * nb, vol);
+  struct gkyl_array *phys_dev = gkyl_array_cu_dev_new(GKYL_DOUBLE, 4 * nb, vol);
+  struct gkyl_array *integ_dev = gkyl_array_cu_dev_new(GKYL_DOUBLE, 7, vol);
+  gkyl_array_copy(fluid_dev, fluid);
+  gkyl_array_copy(phys_dev, phys);
+  gkyl_array_copy(integ_dev, integ0);
+  gkyl_dg_calc_fluid_vars_iso_energy(up_dev, &ft.local, fluid_dev, phys_dev, integ_dev);
+  gkyl_array_copy(integ0, integ_dev);
+  double diff_dev = 0.0;
+  gkyl_range_iter_init(&iter, &ft.local);
+  while (gkyl_range_iter_next(&iter)) {
+    long loc = gkyl_range_idx(&ft.local, iter.idx);
+    const double *integ_d = gkyl_array_cfetch(integ, loc), *dev_d = gkyl_array_cfetch(integ0, loc);
+    for (int c = 0; c < 7; ++c) {
+      diff_dev = fmax(diff_dev, fabs(dev_d[c] - integ_d[c]) / fabs(integ_d[c]));
+    }
+  }
+  TEST_CHECK(diff_dev < 1e-14);
+  TEST_MSG("cdim = %d: device differs from host by %.3e", cdim, diff_dev);
+  gkyl_array_release(fluid_dev);
+  gkyl_array_release(phys_dev);
+  gkyl_array_release(integ_dev);
+  gkyl_dg_calc_fluid_vars_release(up_dev);
+#endif
+
+  gkyl_array_release(fluid);
+  gkyl_array_release(phys);
+  gkyl_array_release(integ);
+  gkyl_array_release(integ0);
+  fluid_vars_test_release(&ft);
+}
+
+static void
+test_iso_energy_all(void)
+{
+  for (int cdim = 1; cdim <= 3; ++cdim) {
+    test_iso_energy(cdim);
+  }
+}
+
 TEST_LIST = {
   {"p1_tensor_kernels", test_p1_tensor_kernels},
   {"prim_1x", test_prim_1x},
@@ -620,5 +738,6 @@ TEST_LIST = {
   {"iso_sources_1x", test_iso_sources_1x},
   {"iso_sources_2x", test_iso_sources_2x},
   {"iso_sources_3x", test_iso_sources_3x},
+  {"iso_energy", test_iso_energy_all},
   {NULL, NULL}
 };

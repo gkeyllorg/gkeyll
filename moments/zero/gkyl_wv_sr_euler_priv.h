@@ -58,6 +58,16 @@ struct wv_sr_euler {
  */
 void gkyl_wv_sr_euler_free(const struct gkyl_ref_count *ref);
 
+/**
+ * Device copy of the tables of an equation of state (the Synge gas; the ideal gas has none), for
+ * the equation of state that device code reads.
+ *
+ * @param eos Equation of state, with its tables in host memory.
+ * @param eos_dev On output, eos with its tables in device memory.
+ * @return Device memory of the tables (to free with gkyl_cu_free), or NULL without tables.
+ */
+double *gkyl_wv_sr_euler_eos_dev_new(const struct sr_euler_eos *eos, struct sr_euler_eos *eos_dev);
+
 // Primitive variables of a state.
 struct sr_euler_prim {
   double rho; // Rest-frame mass density.

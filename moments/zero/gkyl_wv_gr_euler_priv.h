@@ -2,12 +2,14 @@
 
 // Private header of wv_gr_euler: the object and the functions of the general relativistic Euler
 // equations that take the geometry as arguments, for the state sqrt(gamma) [D, S_x, S_y, S_z, tau]
-// (gkyl_wv_gr_euler.h). The functions are static so that other solvers can include them.
+// (gkyl_wv_gr_euler.h), and the wave functions of the object. The functions are static and
+// GKYL_CU_DH so that other solvers can include them and the object has a device copy.
 
 #include <float.h>
 #include <math.h>
 
 #include <gkyl_gr_metric_point.h>
+#include <gkyl_wave_geom.h>
 #include <gkyl_wv_eqn.h>
 #include <gkyl_wv_gr_euler.h>
 #include <gkyl_wv_sr_euler_priv.h>
@@ -19,6 +21,8 @@ struct wv_gr_euler {
   enum gkyl_wv_gr_euler_rp rp_type; // Riemann solver.
 
   // Geometry of the face of the next calls of the wave functions, set by gr_euler_set_face_geom.
+  // It is state of the object, on the host and in the device copy alike: device code that sets
+  // the face of the device copy must not share it between threads.
   double lenr; // lenr of the face.
   double shift_n; // Shift through the face.
   double norm[3], tau1[3], tau2[3]; // Orthonormal triple of the face.
@@ -367,3 +371,244 @@ gr_euler_node_prim_out(
   }
   v[4] = pv.rho * pv.theta * sqrt_det_inv;
 }
+
+GKYL_CU_DH static inline void
+gr_euler_set_face_geom(
+  const struct gkyl_wv_eqn *eqn, const struct gkyl_wave_cell_geom *geom, int dir
+)
+{
+  // The object is handed the face by the solver that owns it; the face is its only state.
+  struct wv_gr_euler *gr_euler =
+    container_of((struct gkyl_wv_eqn *)eqn, struct wv_gr_euler, sr.eqn);
+  gr_euler->lenr = geom->lenr[dir];
+  gr_euler->shift_n = geom->shift[dir][0];
+  for (int i = 0; i < 3; ++i) {
+    gr_euler->norm[i] = geom->norm[dir][i];
+    gr_euler->tau1[i] = geom->tau1[dir][i];
+    gr_euler->tau2[i] = geom->tau2[dir][i];
+  }
+}
+
+GKYL_CU_DH static inline double
+gr_euler_wave(
+  const struct gkyl_wv_eqn *eqn, enum gkyl_wv_flux_type type, const double *delta, const double *ql,
+  const double *qr, const double phil, const double phir, double *waves, double *s
+)
+{
+  const struct wv_gr_euler *gr_euler = container_of(eqn, struct wv_gr_euler, sr.eqn);
+  int num_waves = eqn->num_waves;
+  for (int i = 0; i < 5 * num_waves; ++i) {
+    waves[i] = 0.0;
+  }
+  for (int k = 0; k < num_waves; ++k) {
+    s[k] = 0.0;
+  }
+  if (phil < 0.0 && phir < 0.0) {
+    return 0.0;
+  }
+
+  // A masked (excised) side is a copy of the other side, an outflow boundary: the face carries
+  // the flux of the live state and no waves.
+  const double *ql_eff = phil < 0.0 ? qr : ql, *qr_eff = phir < 0.0 ? ql : qr;
+  struct sr_euler_prim pl, pr;
+  double fl[5], fr[5], lam[4];
+  sr_euler_riemann_sides(&gr_euler->sr.eos, ql_eff, qr_eff, &pl, &pr, fl, fr, lam);
+  bool masked = phil < 0.0 || phir < 0.0;
+  if (masked) {
+    // Both sides take the one evaluation of the live state, so the jumps are exactly zero.
+    pr = pl;
+    for (int i = 0; i < 5; ++i) {
+      fr[i] = fl[i];
+    }
+    lam[2] = lam[0];
+    lam[3] = lam[1];
+  }
+  double lam_max = fmax(fmax(fabs(lam[0]), fabs(lam[1])), fmax(fabs(lam[2]), fabs(lam[3])));
+
+  if (type == GKYL_WV_LOW_ORDER_FLUX || gr_euler->rp_type == WV_GR_EULER_RP_LAX) {
+    gr_euler_lax_waves(ql_eff, qr_eff, fl, fr, lam, gr_euler->lenr, gr_euler->shift_n, waves, s);
+    // A third wave carries nothing.
+    for (int k = 2; k < num_waves; ++k) {
+      s[k] = s[1];
+    }
+  } else if (gr_euler->rp_type == WV_GR_EULER_RP_HLL || masked) {
+    // Next to a masked cell the two states are equal, and HLL waves are then exactly zero (HLLC's
+    // are round-off). The two outer waves of HLL, put in the first and last places.
+    double w2[10], s2[2];
+    sr_euler_hll_waves(ql_eff, qr_eff, fl, fr, lam, w2, s2);
+    for (int i = 0; i < 5; ++i) {
+      waves[i] = w2[i];
+      waves[5 * (num_waves - 1) + i] = w2[5 + i];
+    }
+    s[0] = s2[0];
+    s[num_waves - 1] = s2[1];
+    for (int k = 1; k < num_waves - 1; ++k) {
+      s[k] = 0.5 * (s2[0] + s2[1]);
+    }
+  } else {
+    sr_euler_hllc_waves(ql_eff, qr_eff, &pl, &pr, fl, fr, lam, waves, s);
+  }
+  return lam_max;
+}
+
+// Fluctuations from the waves and their speeds through the face (none next to a masked cell).
+GKYL_CU_DH static inline void
+gr_euler_qfluct(
+  const struct gkyl_wv_eqn *eqn, enum gkyl_wv_flux_type type, const double *ql, const double *qr,
+  const double phil, const double phir, const double *waves, const double *s, double *amdq,
+  double *apdq
+)
+{
+  sr_euler_qfluct_waves(eqn->num_waves, waves, s, amdq, apdq);
+}
+
+// Flux of a state in the frame of the face through the face, lenr f - shift q. An empty state
+// has no flux.
+GKYL_CU_DH static inline void
+gr_euler_flux(const struct gkyl_wv_eqn *eqn, const double *qlocal, double *flux)
+{
+  const struct wv_gr_euler *gr_euler = container_of(eqn, struct wv_gr_euler, sr.eqn);
+  for (int i = 0; i < 5; ++i) {
+    flux[i] = 0.0;
+  }
+  if (qlocal[0] > 0.0) {
+    struct sr_euler_prim prim;
+    double fsr[5];
+    sr_euler_prim_vars(&gr_euler->sr.eos, qlocal, &prim);
+    sr_euler_flux(qlocal, &prim, fsr);
+    for (int i = 0; i < 5; ++i) {
+      flux[i] = gr_euler->lenr * fsr[i] - gr_euler->shift_n * qlocal[i];
+    }
+  }
+}
+
+GKYL_CU_DH static inline double
+gr_euler_flux_jump(
+  const struct gkyl_wv_eqn *eqn, const double *ql, const double *qr, double *flux_jump
+)
+{
+  const struct wv_gr_euler *gr_euler = container_of(eqn, struct wv_gr_euler, sr.eqn);
+  double fl[5], fr[5], amax = 0.0;
+  gr_euler_flux(eqn, ql, fl);
+  gr_euler_flux(eqn, qr, fr);
+  for (int i = 0; i < 5; ++i) {
+    flux_jump[i] = fr[i] - fl[i];
+  }
+  // Largest speed of the two states through the face (an empty state has none).
+  const double *sides[2] = {ql, qr};
+  for (int k = 0; k < 2; ++k) {
+    if (sides[k][0] > 0.0) {
+      struct sr_euler_prim prim;
+      double lm, lp;
+      sr_euler_prim_vars(&gr_euler->sr.eos, sides[k], &prim);
+      sr_euler_speeds(&prim, &lm, &lp);
+      amax = fmax(amax, fabs(gr_euler->lenr * lm - gr_euler->shift_n));
+      amax = fmax(amax, fabs(gr_euler->lenr * lp - gr_euler->shift_n));
+    }
+  }
+  return amax;
+}
+
+// Frame components of a state in the coordinate basis, with the triple of the current face.
+GKYL_CU_DH static inline void
+gr_euler_to_frame(const struct wv_gr_euler *gr_euler, const double *q, double *qlocal)
+{
+  gr_euler_frame_rot_to_local(gr_euler->tau1, gr_euler->tau2, gr_euler->norm, q, qlocal);
+}
+
+// Invariant domain: D > 0 and tau above the cold limit, with the momentum measured in the
+// orthonormal triple of the current face.
+GKYL_CU_DH static inline bool
+gr_euler_check_inv(const struct gkyl_wv_eqn *eqn, const double *q)
+{
+  const struct wv_gr_euler *gr_euler = container_of(eqn, struct wv_gr_euler, sr.eqn);
+  double qlocal[5];
+  gr_euler_to_frame(gr_euler, q, qlocal);
+  return qlocal[0] > 0.0 && sr_euler_q(qlocal) > 0.0;
+}
+
+// Largest speed of a state through the current face, |lenr lambda - shift|.
+GKYL_CU_DH static inline double
+gr_euler_max_speed(const struct gkyl_wv_eqn *eqn, const double *q)
+{
+  const struct wv_gr_euler *gr_euler = container_of(eqn, struct wv_gr_euler, sr.eqn);
+  if (!(q[0] > 0.0)) {
+    return 0.0;
+  }
+  double qlocal[5], lm, lp;
+  struct sr_euler_prim prim;
+  gr_euler_to_frame(gr_euler, q, qlocal);
+  sr_euler_prim_vars(&gr_euler->sr.eos, qlocal, &prim);
+  sr_euler_speeds(&prim, &lm, &lp);
+  return fmax(
+    fabs(gr_euler->lenr * lm - gr_euler->shift_n), fabs(gr_euler->lenr * lp - gr_euler->shift_n)
+  );
+}
+
+// Joint limiter of the Lax pair: D and tau are scalars, the momentum is one vector.
+GKYL_CU_DH static inline void
+gr_euler_lax_limiter(
+  const struct gkyl_wv_eqn *eqn, wv_limiter_func_t limiter, int type, const double *jumpl,
+  const double *jump, const double *jumpr, double *waves
+)
+{
+  const int var_start[4] = {0, 1, 4, 5};
+  gkyl_wv_eqn_lax_limit_vars(3, var_start, limiter, type, jumpl, jump, jumpr, waves);
+}
+
+// Reflecting wall at rest in the coordinates of the spacetime, on the face of the last call of
+// gr_euler_set_face_geom: the image of the state in the wall, in the frame of the face.
+GKYL_CU_DH static inline void
+gr_euler_wall(
+  const struct gkyl_wv_eqn *eqn, double t, int nc, const double *skin, double *GKYL_RESTRICT ghost,
+  void *ctx
+)
+{
+  const struct wv_gr_euler *gr_euler = container_of(eqn, struct wv_gr_euler, sr.eqn);
+  gr_euler_wall_image(&gr_euler->sr.eos, gr_euler->lenr, gr_euler->shift_n, skin, ghost);
+}
+
+/**
+ * Set the wave functions of a GR Euler object where the caller runs: the host functions on the
+ * host, the device functions on the device (in the device copy).
+ *
+ * @param eqn Base of the GR Euler object.
+ * @param rp_type Riemann solver.
+ */
+GKYL_CU_DH static inline void
+gr_euler_set_funcs(struct gkyl_wv_eqn *eqn, enum gkyl_wv_gr_euler_rp rp_type)
+{
+  eqn->waves_func = gr_euler_wave;
+  eqn->qfluct_func = gr_euler_qfluct;
+  eqn->ffluct_func = 0;
+  eqn->flux_jump = gr_euler_flux_jump;
+
+  eqn->check_inv_func = gr_euler_check_inv;
+  eqn->max_speed_func = gr_euler_max_speed;
+  eqn->rotate_to_local_func = gr_euler_rot_to_local;
+  eqn->rotate_to_global_func = gr_euler_rot_to_global;
+
+  eqn->wall_bc_func = gr_euler_wall;
+  // A no-slip wall at rest with the Eulerian observers: that of a metric without a shift.
+  eqn->no_slip_bc_func = sr_euler_no_slip;
+
+  eqn->cons_to_riem = sr_euler_cons_to_riem;
+  eqn->riem_to_cons = sr_euler_riem_to_cons;
+  eqn->cons_to_diag = gkyl_default_cons_to_diag;
+  eqn->source_func = gkyl_default_source_func;
+
+  eqn->set_face_geom_func = gr_euler_set_face_geom;
+  eqn->flux_func = gr_euler_flux;
+  // The waves of the Lax flux are limited jointly; those of HLL and HLLC one by one.
+  eqn->lax_limiter_func = rp_type == WV_GR_EULER_RP_LAX ? gr_euler_lax_limiter : 0;
+}
+
+/**
+ * Device copy of a GR Euler object built on the host: the copy has the device wave functions and
+ * the equation of state with its tables in device memory, which also becomes eos_dev of the host
+ * object (synge_tables_dev holds that memory).
+ *
+ * @param gr_euler GR Euler object on the host.
+ * @return Base of the device copy.
+ */
+struct gkyl_wv_eqn *gkyl_wv_gr_euler_cu_dev_new(struct wv_gr_euler *gr_euler);

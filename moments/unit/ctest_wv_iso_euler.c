@@ -215,9 +215,64 @@ test_iso_euler_waves_2_ho()
   gkyl_wv_eqn_release(iso_euler);
 }
 
+#ifdef GKYL_HAVE_CUDA
+#include <stdlib.h>
+
+#include "ctest_wv_eqn_eval.h"
+
+// The device copy of the object (every solver) gives the wave functions of the host object on the
+// faces of a cell with a rotated frame.
+void
+test_iso_euler_dev()
+{
+  srand(7);
+  // An orthonormal triple for each face.
+  double c = cos(0.7), s = sin(0.7);
+  struct gkyl_wave_cell_geom cg = {
+    .kappa = 1.0,
+    .lenr = {1.0, 1.0, 1.0},
+    .norm = {{c, s, 0.0}, {0.0, c, s}, {s, 0.0, c}},
+    .tau1 = {{-s, c, 0.0}, {0.0, -s, c}, {c, 0.0, -s}},
+    .tau2 = {{0.0, 0.0, 1.0}, {1.0, 0.0, 0.0}, {0.0, 1.0, 0.0}},
+  };
+  enum gkyl_wv_iso_euler_rp rps[2] = {WV_ISO_EULER_RP_LAX, WV_ISO_EULER_RP_ROE};
+  enum { NPAIRS = 20 };
+  for (int r = 0; r < 2; ++r) {
+    struct gkyl_wv_eqn *iso_euler = gkyl_wv_iso_euler_inew(&(struct gkyl_wv_iso_euler_inp){
+      .vt = 0.7,
+      .rp_type = rps[r],
+      .use_gpu = true,
+    });
+    TEST_CHECK(gkyl_wv_eqn_is_cu_dev(iso_euler));
+    double ql[4 * NPAIRS], qr[4 * NPAIRS];
+    for (int p = 0; p < NPAIRS; ++p) {
+      double pvl[4], pvr[4];
+      pvl[0] = 0.1 + 2.9 * rand() / (double)RAND_MAX;
+      pvr[0] = 0.1 + 2.9 * rand() / (double)RAND_MAX;
+      for (int i = 1; i < 4; ++i) {
+        pvl[i] = -2.0 + 4.0 * rand() / (double)RAND_MAX;
+        pvr[i] = -2.0 + 4.0 * rand() / (double)RAND_MAX;
+      }
+      calcq(pvl, ql + 4 * p);
+      calcq(pvr, qr + 4 * p);
+    }
+    double worst = 0.0;
+    for (int dir = 0; dir < 3; ++dir) {
+      worst = fmax(worst, wv_eqn_eval_dev_diff(iso_euler, &cg, dir, NPAIRS, ql, qr));
+    }
+    TEST_CHECK(worst < 1.0e-12);
+    TEST_MSG("solver %d: device difference %.3e", r, worst);
+    gkyl_wv_eqn_release(iso_euler);
+  }
+}
+#endif
+
 TEST_LIST = {
   {"iso_euler_basic_ho", test_iso_euler_basic_ho},
   {"iso_euler_waves_ho", test_iso_euler_waves_ho},
   {"iso_euler_waves_2_ho", test_iso_euler_waves_2_ho},
+#ifdef GKYL_HAVE_CUDA
+  {"iso_euler_dev", test_iso_euler_dev},
+#endif
   {NULL, NULL}
 };

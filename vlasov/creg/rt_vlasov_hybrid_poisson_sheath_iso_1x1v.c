@@ -385,7 +385,7 @@ main(int argc, char **argv)
   struct gkyl_comm *comm = gkyl_vlasov_comms_new(app_args.use_mpi, app_args.use_gpu, false, stderr);
 
   // Electrons: an isothermal Euler fluid at the thermal speed vte (Roe flux).
-  struct gkyl_wv_eqn *elc_euler = gkyl_wv_iso_euler_new(ctx.vte, false);
+  struct gkyl_wv_eqn *elc_euler = gkyl_wv_iso_euler_new(ctx.vte, app_args.use_gpu);
   struct gkyl_vlasov_fluid_species elc = {
     .equation = elc_euler,
     .init = evalElcFluidInit,

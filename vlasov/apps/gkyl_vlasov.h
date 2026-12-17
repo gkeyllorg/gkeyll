@@ -532,8 +532,8 @@ struct gkyl_vlasov_fluid_species {
   double nuHyp;
 
   // Equation object: Euler (gkyl_wv_euler; polynomial order 1), isothermal Euler
-  // (gkyl_wv_iso_euler; p = vt^2 rho, state [rho, rho ux, rho uy, rho uz], polynomial order 1, not
-  // on the GPU), special relativistic Euler
+  // (gkyl_wv_iso_euler; p = vt^2 rho, state [rho, rho ux, rho uy, rho uz], polynomial order 1),
+  // special relativistic Euler
   // (gkyl_wv_sr_euler; state [D, S_x, S_y, S_z, tau], polynomial order 1; a charged one couples to
   // the Maxwell field through the implicit source step, together with the Euler fluids of the
   // run, or through explicit sources with use_explicit_sources, with any of its equations of

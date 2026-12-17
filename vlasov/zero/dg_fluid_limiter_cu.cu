@@ -108,8 +108,6 @@ dg_fluid_limiter_to_dev(struct gkyl_array **arr)
 struct gkyl_dg_fluid_limiter *
 gkyl_dg_fluid_limiter_cu_dev_inew(const struct gkyl_dg_fluid_limiter_inp *inp)
 {
-  // The general relativistic equation objects live on the host.
-  assert(inp->wv_eqn->type != GKYL_EQN_GR_EULER && inp->wv_eqn->type != GKYL_EQN_GR_ULTRA_REL_EULER);
   struct gkyl_dg_fluid_limiter *up = (struct gkyl_dg_fluid_limiter *)gkyl_malloc(sizeof(*up));
   dg_fluid_limiter_set(up, inp);
   dg_fluid_limiter_to_dev(&up->geom);
@@ -125,16 +123,15 @@ gkyl_dg_fluid_limiter_cu_dev_inew(const struct gkyl_dg_fluid_limiter_inp *inp)
   up->change_vector = 0;
   up->point_vals = 0;
   up->positivity = 0;
-  up->limit = 0;
   for (int d = 0; d < 3; ++d) {
-    up->limit_param[d] = 0;
-    up->limit_eos[d] = 0;
+    up->limit[d] = 0;
   }
   up->flags = 0;
   GKYL_SET_CU_ALLOC(up->flags);
 
   // The device copy holds the device pointers of the arrays and of the equation object, and the
-  // equation of state whose tables are in device memory.
+  // equation of state whose tables are in device memory (the general relativistic object starts
+  // with the flat object, with its equation of state).
   struct gkyl_dg_fluid_limiter up_dev = *up;
   if (up->system == DG_FLUID_LIMITER_SR_EULER) {
     up_dev.eos = container_of(inp->wv_eqn, struct wv_sr_euler, eqn)->eos_dev;
