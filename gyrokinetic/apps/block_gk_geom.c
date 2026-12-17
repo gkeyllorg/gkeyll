@@ -367,11 +367,40 @@ gk_block_geom_check_consistency(
   int topo_ok = 1;
   for (int i = 0; i < bgeom->num_blocks; ++i) {
     for (int d = 0; d < bgeom->ndim; ++d) {
+      const struct gkyl_gk_block_geom_info *block = &bgeom->blocks[i];
+      if (block->cells[d] < 1 || block->cuts[d] < 1 || block->cuts[d] > block->cells[d]) {
+        fprintf(
+          stderr, "GKYL_BLOCK_GEOMETRY_INVALID empty_partition block=%d dir=%d cells=%d cuts=%d\n",
+          i, d, block->cells[d], block->cuts[d]
+        );
+        topo_ok = 0;
+      }
       for (int e = 0; e < 2; ++e) {
         const struct gkyl_target_edge *te = &bgeom->btopo->conn[i].connections[d][e];
+        // Transport preserves tangential index order; reversed connections are unsupported.
+        if (te->edge == GKYL_LOWER_NEGATIVE || te->edge == GKYL_UPPER_NEGATIVE) {
+          fprintf(
+            stderr,
+            "GKYL_BLOCK_GEOMETRY_INVALID unsupported_negative_orientation block=%d dir=%d edge=%d "
+            "target_block=%d target_dir=%d target_edge=%d\n",
+            i, d, e, te->bid, te->dir, (int)te->edge
+          );
+          topo_ok = 0;
+        }
+        // Gyrokinetic ranges require aligned logical axes; the shared core
+        // topology and face matching retain distinct endpoint directions.
+        if (te->edge != GKYL_PHYSICAL && te->dir >= 0 && te->dir < bgeom->ndim && te->dir != d) {
+          fprintf(
+            stderr,
+            "GKYL_BLOCK_GEOMETRY_INVALID unsupported_rotated_direction block=%d dir=%d edge=%d "
+            "target_block=%d target_dir=%d\n",
+            i, d, e, te->bid, te->dir
+          );
+          topo_ok = 0;
+        }
         if (te->edge < GKYL_LOWER_POSITIVE || te->edge > GKYL_PHYSICAL ||
-            (te->edge != GKYL_PHYSICAL &&
-             (te->bid < 0 || te->bid >= bgeom->num_blocks || te->dir != d))) {
+            (te->edge != GKYL_PHYSICAL && (te->bid < 0 || te->bid >= bgeom->num_blocks ||
+                                           te->dir < 0 || te->dir >= bgeom->ndim))) {
           fprintf(
             stderr,
             "GKYL_BLOCK_GEOMETRY_INVALID block=%d dir=%d edge=%d "
@@ -395,9 +424,20 @@ gk_block_geom_check_consistency(
           if (te->edge == GKYL_PHYSICAL) {
             continue;
           }
+          // Index-preserving transfers require the same tangential cell lattice.
+          for (int tangent = 0; tangent < bgeom->ndim; ++tangent) {
+            if (tangent != d &&
+                bgeom->blocks[i].cells[tangent] != bgeom->blocks[te->bid].cells[tangent]) {
+              fprintf(
+                stderr,
+                "GKYL_BLOCK_GEOMETRY_INVALID tangential_cells block=%d target_block=%d dir=%d tangent=%d\n",
+                i, te->bid, d, tangent
+              );
+              topo_ok = 0;
+            }
+          }
           int target_edge = te->edge <= GKYL_LOWER_NEGATIVE ? 0 : 1;
-          bool negative = te->edge == GKYL_LOWER_NEGATIVE || te->edge == GKYL_UPPER_NEGATIVE;
-          int expected_edge = (e ? GKYL_UPPER_POSITIVE : GKYL_LOWER_POSITIVE) + negative;
+          int expected_edge = e ? GKYL_UPPER_POSITIVE : GKYL_LOWER_POSITIVE;
           const struct gkyl_target_edge *back =
             &bgeom->btopo->conn[te->bid].connections[te->dir][target_edge];
           if (back->bid != i || back->dir != d || back->edge != expected_edge) {

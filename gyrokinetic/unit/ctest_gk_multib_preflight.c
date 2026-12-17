@@ -217,20 +217,22 @@ test_orientation_and_rotated_restriction_ho(void)
   gkyl_gk_block_geom_set_block(bgeom, 0, &a);
   gkyl_gk_block_geom_set_block(bgeom, 1, &b);
   struct gkyl_gyrokinetic_multib inp = {.cdim = 2, .gk_block_geom = bgeom};
-  check_preflight_report(
-    &inp, 1,
-    "GKYL_GEOMETRY_PREFLIGHT status=PASS scope=declaration num_blocks=2 "
-    "strict=1 interfaces_examined=1 mixed=0"
-  );
+  check_preflight_report(&inp, 0, "GKYL_BLOCK_GEOMETRY_INVALID unsupported_negative_orientation");
+  check_constructors_reject(bgeom);
+  TEST_CHECK(memcmp(&a, gkyl_gk_block_geom_get_block(bgeom, 0), sizeof a) == 0);
+  TEST_CHECK(memcmp(&b, gkyl_gk_block_geom_get_block(bgeom, 1), sizeof b) == 0);
 
-  // This connection is reciprocal but rotates logical directions. Preserve
-  // the core topology restriction: gyrokinetic ranges assume aligned axes.
+  // This connection is reciprocal but rotates logical directions. The
+  // aligned-axis restriction belongs to gyrokinetic preflight, not core matching.
   a.connections[0][1] = (struct gkyl_target_edge){.bid = 1, .dir = 1, .edge = GKYL_LOWER_POSITIVE};
   b.connections[0][0].edge = GKYL_PHYSICAL;
   b.connections[1][0] = (struct gkyl_target_edge){.bid = 0, .dir = 0, .edge = GKYL_UPPER_POSITIVE};
   gkyl_gk_block_geom_set_block(bgeom, 0, &a);
   gkyl_gk_block_geom_set_block(bgeom, 1, &b);
+  check_preflight_report(&inp, 0, "GKYL_BLOCK_GEOMETRY_INVALID unsupported_rotated_direction");
   check_constructors_reject(bgeom);
+  TEST_CHECK(memcmp(&a, gkyl_gk_block_geom_get_block(bgeom, 0), sizeof a) == 0);
+  TEST_CHECK(memcmp(&b, gkyl_gk_block_geom_get_block(bgeom, 1), sizeof b) == 0);
   gkyl_gk_block_geom_release(bgeom);
 }
 
@@ -317,7 +319,47 @@ test_main_straight_ray_dispatch_ho(void)
   TEST_CHECK(gkyl_tok_geo_uses_extended_construction(&inp));
 }
 
+/**
+ * Reject empty rank ranges and incompatible tangential lattices before communicator access.
+ */
+static void
+test_partition_shape_ho(void)
+{
+  for (int defect = 0; defect < 4; ++defect) {
+    struct gkyl_gk_block_geom *bgeom = make_pair(false, false);
+    struct gkyl_gk_block_geom_info info = *gkyl_gk_block_geom_get_block(bgeom, 0);
+    if (defect == 0) {
+      info.cells[0] = 0;
+    }
+    if (defect == 1) {
+      info.cells[0] = -1;
+    }
+    if (defect == 2) {
+      info.cuts[0] = 3;
+    }
+    if (defect == 3) {
+      info.cells[1] = 3;
+    }
+    gkyl_gk_block_geom_set_block(bgeom, 0, &info);
+    struct gkyl_gyrokinetic_multib inp = {.cdim = 2, .gk_block_geom = bgeom};
+    check_preflight_report(&inp, 0, defect == 3 ? "tangential_cells" : "empty_partition");
+    check_constructors_reject(bgeom);
+    TEST_CHECK(memcmp(&info, gkyl_gk_block_geom_get_block(bgeom, 0), sizeof info) == 0);
+    gkyl_gk_block_geom_release(bgeom);
+  }
+
+  // Normal cell counts may differ, as for TCV's radial core/SOL connection.
+  struct gkyl_gk_block_geom *bgeom = make_pair(false, false);
+  struct gkyl_gk_block_geom_info info = *gkyl_gk_block_geom_get_block(bgeom, 0);
+  info.cells[0] = 3;
+  gkyl_gk_block_geom_set_block(bgeom, 0, &info);
+  struct gkyl_gyrokinetic_multib inp = {.cdim = 2, .gk_block_geom = bgeom};
+  check_preflight_report(&inp, 1, "GKYL_GEOMETRY_PREFLIGHT status=PASS");
+  gkyl_gk_block_geom_release(bgeom);
+}
+
 TEST_LIST = {
+  {"test_partition_shape_ho", test_partition_shape_ho},
   {"test_main_straight_ray_dispatch_ho", test_main_straight_ray_dispatch_ho},
   {"uniform_ho", test_uniform_ho},
   {"mixed_unshared_ho", test_mixed_unshared_ho},

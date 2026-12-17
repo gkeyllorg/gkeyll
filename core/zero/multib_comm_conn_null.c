@@ -41,7 +41,9 @@ gkyl_multib_comm_conn_array_transfer_null(
       struct gkyl_multib_comm_conn *mbcc_s = mbcc_send[bid_src_idx];
       int conn_src_idx = -1;
       for (int ns = 0; ns < mbcc_s->num_comm_conn; ++ns) {
-        if (mbcc_s->comm_conn[ns].block_id == bid && mbcc_s->comm_conn[ns].src_edge == e) {
+        if (mbcc_s->comm_conn[ns].block_id == bid && mbcc_s->comm_conn[ns].src_edge == e &&
+            mbcc_s->comm_conn[ns].src_dir == mbcc_r->comm_conn[nr].tar_dir &&
+            mbcc_s->comm_conn[ns].tar_dir == mbcc_r->comm_conn[nr].src_dir) {
           conn_src_idx = ns;
           break;
         }
@@ -49,15 +51,15 @@ gkyl_multib_comm_conn_array_transfer_null(
       assert(
         (conn_src_idx >= 0) &&
         "gkyl_multib_comm_conn_array_transfer_null: no send connection matches "
-        "this recv connection's (block_id, tar_edge) -- the block_geom_info "
+        "this recv connection's donor block, face and endpoint directions -- the block_geom_info "
         "connections[][] entries for this pair of blocks are not mutually "
         "consistent (e.g. one side's declared target edge doesn't match the "
         "local edge the other side actually uses for this connection)"
       );
 
-      struct gkyl_range *range_src = &mbcc_s->comm_conn[conn_src_idx].range;
-
-      gkyl_array_copy_range_to_range(arr_recv[bI], arr_send[bid_src_idx], range_dest, range_src);
+      gkyl_multib_comm_conn_copy(
+        arr_recv[bI], arr_send[bid_src_idx], range_dest, &mbcc_s->comm_conn[conn_src_idx]
+      );
     }
   }
 
