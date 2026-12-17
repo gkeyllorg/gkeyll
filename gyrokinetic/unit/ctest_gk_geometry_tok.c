@@ -4188,6 +4188,73 @@ tok_floor_plate_reversed(double s, double *rz)
   tok_floor_plate(1 - s, rz);
 }
 
+// Coverage must reject wrong-leg and clipped strikes identically for supplied
+// callbacks and either reflected half-domain partner.
+static void
+test_tok_plate_coverage_ho(void)
+{
+  struct gkyl_efit_inp eq = {
+    .filepath = "gyrokinetic/data/eqdsk/nstxu_DN.geqdsk",
+    .reflect = true,
+    .rz_poly_order = 2,
+    .flux_poly_order = 1,
+  };
+  for (int cubic = 0; cubic <= 1; ++cubic) {
+    for (int cocos = 1; cocos <= 3; cocos += 2) {
+      eq.eqdsk_cocos_index = cocos;
+      for (int outer = 0; outer <= 1; ++outer) {
+        for (int bad = 0; bad < 3; ++bad) {
+          for (int omit = 0; omit < 3; ++omit) {
+            TEST_CASE_(
+              "cubic=%d cocos=%d outer=%d invalid=%d omit=%d", cubic, cocos, outer, bad, omit
+            );
+
+            // Keep the physical plate unchanged when omitting either callback.
+            bool plate_outer = bad == 1 ? !outer : outer;
+            struct gkyl_tok_geo_grid_inp block = {
+              .ftype = outer ? GKYL_GEOMETRY_TOKAMAK_DN_SOL_OUT_LO :
+                               GKYL_GEOMETRY_TOKAMAK_DN_SOL_IN_LO,
+              .half_domain = true,
+              .extend_to_limiter = true,
+              .use_cubics = cubic,
+              .plate_spec = true,
+              .rmin = 0.1,
+              .rmax = 2.,
+              .rleft = 0.2,
+              .rright = 1.5,
+              .rclose = outer ? 1.5 : 0.2,
+              .zmin = -1.4,
+              .zmax = 1.4,
+              .plate_func_lower = omit == 1 ? NULL :
+                                              (plate_outer ? tok_outer_plate : tok_inner_plate),
+              .plate_func_upper =
+                omit == 2 ? NULL : (plate_outer ? tok_outer_upper_plate : tok_inner_upper_plate),
+            };
+            struct gkyl_tok_geo *tok = gkyl_tok_geo_new(&eq, &block);
+
+            // Exclude a previously admissible strike, testing both radial bounds.
+            if (bad == 2) {
+              double rz[2];
+              TEST_ASSERT(tok_optional_plate_point(&block, tok, true, tok->psisep, rz));
+              if (outer) {
+                block.rmax = rz[0] - 1e-4;
+              } else {
+                block.rmin = rz[0] + 1e-4;
+              }
+            }
+
+            // Original callback failures retain status 2; only explicit-target
+            // failures are eligible for the radial-adjustment retry (status 1).
+            TEST_CHECK(tok_plate_coverage_status(tok, &block, tok->psisep) == (bad ? 2 : 0));
+            TEST_CHECK(gkyl_tok_geo_check_plate_coverage(tok, &block, tok->psisep) == !bad);
+            gkyl_tok_geo_release(tok);
+          }
+        }
+      }
+    }
+  }
+}
+
 // Traverse the inner plate twice, giving same-sign endpoint residuals and two interior roots.
 static void
 tok_retraced_inner_plate(double s, double *rz)
@@ -4604,6 +4671,7 @@ test_tok_optional_inactive_target_ho(void)
       double rz[2];
       bool found = tok_divertor_wall_intersection(tok, 1, tok->psisep, &rz[0], &rz[1]);
       TEST_ASSERT(found == (kind == 1));
+      TEST_CHECK(tok_plate_coverage_status(tok, &block, tok->psisep) == 0);
       if (found) {
         struct gkyl_tok_geo bounded = *tok;
         bounded.rmin = block.rmin;
@@ -4620,6 +4688,7 @@ test_tok_optional_inactive_target_ho(void)
       block.ftype = GKYL_GEOMETRY_TOKAMAK_DN_SOL_IN_UP;
       tok = gkyl_tok_geo_new(&eq, &block);
       TEST_CHECK(!tok_optional_plate_point(&block, tok, false, tok->psisep, rz));
+      TEST_CHECK(tok_plate_coverage_status(tok, &block, tok->psisep) == 1);
       TEST_CHECK(gkyl_tok_geo_separatrix_arc(&block, tok) == -1);
       tok_check_extent_rejected(&block, tok);
       gkyl_tok_geo_release(tok);
@@ -4644,6 +4713,7 @@ test_tok_optional_inactive_target_ho(void)
     double target_r = rz[0], target_z = rz[1];
     block.ftype = GKYL_GEOMETRY_TOKAMAK_DN_SOL_IN_UP;
     TEST_CHECK(tok_optional_plate_point(&block, tok, false, tok->psisep, rz));
+    TEST_CHECK(tok_plate_coverage_status(tok, &block, tok->psisep) == 0);
     TEST_CHECK(fabs(rz[0] - target_r) < 1e-12 && fabs(rz[1] - target_z) < 1e-12);
     block.ftype = GKYL_GEOMETRY_TOKAMAK_DN_SOL_IN_LO;
     block.rmax = 0.3;
@@ -4652,6 +4722,7 @@ test_tok_optional_inactive_target_ho(void)
     TEST_CHECK(rz[0] > block.rmin && rz[0] < block.rmax && fabs(rz[1] - 1.4) < 1e-12);
     block.ftype = GKYL_GEOMETRY_TOKAMAK_DN_SOL_IN_UP;
     TEST_CHECK(!tok_optional_plate_point(&block, tok, false, tok->psisep, rz));
+    TEST_CHECK(tok_plate_coverage_status(tok, &block, tok->psisep) == 1);
     gkyl_tok_geo_release(tok);
   }
 }
@@ -5268,6 +5339,7 @@ test_tok_signed_face_jacobian_dev(void)
 #endif
 
 TEST_LIST = {
+  {"test_tok_plate_coverage_ho", test_tok_plate_coverage_ho},
   {"test_tok_optional_closed_core_ho", test_tok_optional_closed_core_ho},
   {"test_tok_optional_relative_theta_ho", test_tok_optional_relative_theta_ho},
   {"test_tok_trial_jacobian_ho", test_tok_trial_jacobian_ho},

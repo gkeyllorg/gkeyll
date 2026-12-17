@@ -91,8 +91,8 @@ covered(plate_func p)
   if (!geo) {
     return false;
   }
-  struct gkyl_tok_geo_grid_inp q = {.ftype = GKYL_GEOMETRY_TOKAMAK_LSN_SOL_LO};
-  bool ok = gkyl_tok_geo_check_plate_coverage(geo, &q, psi0);
+  // Coverage validates the strike against the same block bounds as construction.
+  bool ok = gkyl_tok_geo_check_plate_coverage(geo, &ginp, psi0);
   gkyl_tok_geo_release(geo);
   return ok;
 }
@@ -119,7 +119,7 @@ find_crossing_parameter(void)
 }
 
 static void
-test_gap_is_not_mistaken_for_a_crossing(void)
+test_tok_plate_gap_is_not_mistaken_for_a_crossing_ho(void)
 {
   const double tstar = find_crossing_parameter();
   const double deltas[] = {0.01, 0.05, 0.10, 0.20};
@@ -153,7 +153,7 @@ test_gap_is_not_mistaken_for_a_crossing(void)
 // continuous plate that genuinely reaches the surface is still accepted, and
 // one truncated short of it is still refused.
 static void
-test_a_real_crossing_is_still_accepted(void)
+test_tok_plate_a_real_crossing_is_still_accepted_ho(void)
 {
   const double tstar = find_crossing_parameter();
 
@@ -174,7 +174,9 @@ test_a_real_crossing_is_still_accepted(void)
 }
 
 TEST_LIST = {
-  {"gap_is_not_mistaken_for_a_crossing", test_gap_is_not_mistaken_for_a_crossing},
-  {"a_real_crossing_is_still_accepted", test_a_real_crossing_is_still_accepted},
+  {"test_tok_plate_gap_is_not_mistaken_for_a_crossing_ho",
+   test_tok_plate_gap_is_not_mistaken_for_a_crossing_ho},
+  {"test_tok_plate_a_real_crossing_is_still_accepted_ho",
+   test_tok_plate_a_real_crossing_is_still_accepted_ho},
   {NULL, NULL}
 };

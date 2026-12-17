@@ -1,6 +1,6 @@
 // Gate 4: the resolution floor of plate strike-point finding.
 //
-// `tok_plate_intersection` samples the plate at 512 uniform points in s and
+// `tok_callback_intersection` samples the plate at 512 uniform points in s and
 // brackets sign changes of f(s) = psi(plate(s)) - psi0. That is a fixed grid,
 // so it has a feature-size floor, and this pins where the floor is.
 //
@@ -14,7 +14,7 @@
 //
 // Which way the failure goes, and why that matters
 // ------------------------------------------------
-// A missed root makes `tok_plate_intersection` return false, which
+// A missed root makes `tok_callback_intersection` return false, which
 // `tok_plate_coverage_status` turns into TOK_GEO_ACTIVE_PLATE_FAILED and a
 // rejection. So the failure is CONSERVATIVE: the library refuses to build
 // rather than silently accepting geometry whose strike point it could not
@@ -79,7 +79,7 @@ plate_from_surface(double s, double *RZ)
 }
 
 static const double psi0 = 0.1600; // inside ASDEX's covered band [0.1498, 0.16973]
-static const int nsamp = 512; // the sampling in tok_plate_intersection
+static const int nsamp = 512; // the sampling in tok_callback_intersection
 
 static bool
 covered(plate_func p)
@@ -106,8 +106,8 @@ covered(plate_func p)
   if (!geo) {
     return false;
   }
-  struct gkyl_tok_geo_grid_inp q = {.ftype = GKYL_GEOMETRY_TOKAMAK_LSN_SOL_LO};
-  bool ok = gkyl_tok_geo_check_plate_coverage(geo, &q, psi0);
+  // Coverage validates the strike against the same block bounds as construction.
+  bool ok = gkyl_tok_geo_check_plate_coverage(geo, &ginp, psi0);
   gkyl_tok_geo_release(geo);
   return ok;
 }
@@ -140,7 +140,7 @@ find_crossing_parameter(void)
 // truncated just short of it must not. Without this the tests below could pass
 // on a library that simply answered "no" to everything.
 static void
-test_truncation_boundary_is_sharp(void)
+test_tok_plate_truncation_boundary_is_sharp_ho(void)
 {
   double tstar = find_crossing_parameter();
   TEST_CHECK(tstar > 0.0 && tstar < 1.0);
@@ -160,7 +160,7 @@ test_truncation_boundary_is_sharp(void)
 // more than the sample spacing is found. These are the separations a real
 // shaped plate produces.
 static void
-test_features_above_the_sampling_floor_are_found(void)
+test_tok_plate_features_above_the_sampling_floor_are_found_ho(void)
 {
   double tstar = find_crossing_parameter();
   g_s0 = (nsamp / 2 + 0.5) / (double)nsamp; // mid-cell: no sample on the apex
@@ -191,7 +191,7 @@ test_features_above_the_sampling_floor_are_found(void)
 // can act on it: features finer than this are not resolved, and the library
 // responds by REFUSING rather than by guessing.
 static void
-test_the_floor_is_where_the_sampling_puts_it(void)
+test_tok_plate_the_floor_is_where_the_sampling_puts_it_ho(void)
 {
   double tstar = find_crossing_parameter();
   g_s0 = (nsamp / 2 + 0.5) / (double)nsamp;
@@ -224,7 +224,7 @@ test_the_floor_is_where_the_sampling_puts_it(void)
 // directly: it is a separate branch from everything the loop does, and the
 // residual check added for disconnected plates now also runs on this path.
 static void
-test_root_exactly_at_s_equals_zero(void)
+test_tok_plate_root_exactly_at_s_equals_zero_ho(void)
 {
   const double tstar = find_crossing_parameter();
   g_start = tstar;
@@ -236,9 +236,9 @@ test_root_exactly_at_s_equals_zero(void)
 
 // A root exactly at s = 1, caught by the loop's endpoint test on the final
 // sample. The companion to the case above, and the exact boundary that
-// test_truncation_boundary_is_sharp only brackets from either side.
+// test_tok_plate_truncation_boundary_is_sharp_ho only brackets from either side.
 static void
-test_root_exactly_at_s_equals_one(void)
+test_tok_plate_root_exactly_at_s_equals_one_ho(void)
 {
   const double tstar = find_crossing_parameter();
   g_trunc = tstar;
@@ -249,10 +249,15 @@ test_root_exactly_at_s_equals_one(void)
 }
 
 TEST_LIST = {
-  {"root_exactly_at_s_equals_zero", test_root_exactly_at_s_equals_zero},
-  {"root_exactly_at_s_equals_one", test_root_exactly_at_s_equals_one},
-  {"truncation_boundary_is_sharp", test_truncation_boundary_is_sharp},
-  {"features_above_the_sampling_floor_are_found", test_features_above_the_sampling_floor_are_found},
-  {"the_floor_is_where_the_sampling_puts_it", test_the_floor_is_where_the_sampling_puts_it},
+  {"test_tok_plate_root_exactly_at_s_equals_zero_ho",
+   test_tok_plate_root_exactly_at_s_equals_zero_ho},
+  {"test_tok_plate_root_exactly_at_s_equals_one_ho", test_tok_plate_root_exactly_at_s_equals_one_ho
+  },
+  {"test_tok_plate_truncation_boundary_is_sharp_ho", test_tok_plate_truncation_boundary_is_sharp_ho
+  },
+  {"test_tok_plate_features_above_the_sampling_floor_are_found_ho",
+   test_tok_plate_features_above_the_sampling_floor_are_found_ho},
+  {"test_tok_plate_the_floor_is_where_the_sampling_puts_it_ho",
+   test_tok_plate_the_floor_is_where_the_sampling_puts_it_ho},
   {NULL, NULL}
 };

@@ -552,9 +552,16 @@ bool gkyl_tok_geo_uses_extended_construction(const struct gkyl_tok_geo_grid_inp 
  */
 void gkyl_tok_geo_release(struct gkyl_tok_geo *geo);
 
-/** Check active material endpoints at a requested flux, without writing a grid.
- * Uses the same native psi evaluator and connected limiter continuation as mapping.
- * False means that this requested surface cannot terminate on its active plate.
+/**
+ * Check active material endpoints at a requested flux, without writing a grid.
+ * Uses mapping's leg/window checks, target ownership and connected limiter
+ * continuation for both supplied and reflected callbacks.
+ *
+ * @param geo Equilibrium, callbacks and optional wall targets.
+ * @param inp Block topology, half-domain flag and radial bounds.
+ * @param psi Requested physical flux in the equilibrium's native convention.
+ * @return True if all active endpoints have admissible strikes; this does not
+ *   certify that the complete contour or grid can be constructed.
  */
 bool gkyl_tok_geo_check_plate_coverage(
   const struct gkyl_tok_geo *geo, const struct gkyl_tok_geo_grid_inp *inp, double psi

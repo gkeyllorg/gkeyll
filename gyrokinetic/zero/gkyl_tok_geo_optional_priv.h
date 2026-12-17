@@ -136,7 +136,7 @@ bool tok_divertor_wall_intersection(
   const struct gkyl_tok_geo *geo, int slot, double psi, double *r, double *z
 );
 
-// 0: covered; 1: only an explicit enabled wall target lacks a root;
+// 0: covered; 1: only an explicit enabled wall target lacks an admissible strike;
 // 2: an original/extension-disabled plate lacks coverage. Only status 1 is
 // eligible for a reported inward rho retry, with fixed bounds still covered.
 int tok_plate_coverage_status(

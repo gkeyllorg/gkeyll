@@ -1451,11 +1451,9 @@ tok_plate_coverage_status(
     if (!tok_plate_slot_required(geo, inp->ftype, psi, side)) {
       continue;
     }
-    double r, z;
-    plate_func plate = side ? geo->plate_func_upper : geo->plate_func_lower;
     double rz[2];
-    bool covered = plate ? tok_plate_intersection(geo, plate, psi, &r, &z) :
-                           tok_optional_plate_point(inp, geo, side == 0, psi, rz);
+    // Use construction's leg/window checks for supplied and reflected plates alike.
+    bool covered = tok_optional_plate_point(inp, geo, side == 0, psi, rz);
     if (!covered) {
       fprintf(
         stderr,

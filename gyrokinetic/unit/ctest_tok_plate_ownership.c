@@ -7,15 +7,15 @@
 // and a block that consults a plate it does not own is refused for a reason
 // that has nothing to do with it.
 //
-// The contract lives in `tok_plate_slot_required` (tok_geo_utils.c), which is
+// The contract lives in `tok_plate_slot_required` (tok_geo_optional_utils.c), which is
 // static, so this drives it through the public
 // `gkyl_tok_geo_check_plate_coverage` -- the same path the multiblock preflight
 // and the rho-adjust retry both use. Testing the real path rather than the
 // private helper also means a change in how ownership is *consumed* is caught,
 // not just a change in the table.
 //
-// Method: build one geometry object per plate configuration, then sweep every
-// member of the enum against it.
+// Method: sweep every enum member using plates on its own divertor legs.
+// ASDEX supplies the LSN cases; reflected NSTX supplies DN and PF cases.
 //
 //   both plates good   -> nothing may be refused
 //   lower plate broken -> refused exactly by the types that own the lower plate
@@ -41,6 +41,7 @@
 #include <acutest.h>
 #include <gkyl_efit.h>
 #include <gkyl_tok_geo.h>
+#include <gkyl_tok_geo_priv.h>
 
 // The straight ASDEX divertor plates, taken from the commented-out forms in
 // creg/rt_gk_multib_asdex_2x2v_p1.c, where they document the cubic splines
@@ -58,6 +59,35 @@ plate_upper_good(double s, double *RZ) // inboard
 {
   RZ[0] = 1.2686 + (1.1886 - 1.2686) * s;
   RZ[1] = -1.0520 + (-0.7294 - (-1.0520)) * s;
+}
+
+// Lower NSTX outboard and inboard plates and their reflected upper partners.
+static void
+plate_nstx_outer(double s, double *rz)
+{
+  rz[0] = 0.5 + 0.4 * s;
+  rz[1] = -1.4 + 0.05 * s;
+}
+
+static void
+plate_nstx_inner(double s, double *rz)
+{
+  rz[0] = 0.11 + 0.29 * s;
+  rz[1] = -1.4;
+}
+
+static void
+plate_nstx_outer_upper(double s, double *rz)
+{
+  plate_nstx_outer(s, rz);
+  rz[1] = -rz[1];
+}
+
+static void
+plate_nstx_inner_upper(double s, double *rz)
+{
+  plate_nstx_inner(s, rz);
+  rz[1] = -rz[1];
 }
 
 // Parked far outside the machine: unreachable from any flux surface.
@@ -105,76 +135,114 @@ static const struct type_case cases[] = {
   {GKYL_GEOMETRY_TOKAMAK_CORE_R, "CORE_R", false, false}
 };
 
-// The psi to interrogate: just outside the ASDEX separatrix (~0.14975), where a
-// SOL surface really would run down to a divertor plate.
-static const double psi_sol = 0.1520;
-
+// Supply a complete block declaration with valid plates on the requested legs.
 static struct gkyl_tok_geo *
-make_geo(plate_func lower, plate_func upper)
+make_geo(
+  enum gkyl_tok_geo_type ftype, bool broken_lower, bool broken_upper,
+  struct gkyl_tok_geo_grid_inp *inp
+)
 {
+  bool lsn = ftype == GKYL_GEOMETRY_TOKAMAK_LSN_SOL || ftype == GKYL_GEOMETRY_TOKAMAK_LSN_SOL_LO ||
+             ftype == GKYL_GEOMETRY_TOKAMAK_LSN_SOL_MID ||
+             ftype == GKYL_GEOMETRY_TOKAMAK_LSN_SOL_UP;
   struct gkyl_efit_inp efit_inp = {
-    .filepath = "gyrokinetic/data/eqdsk/asdex.geqdsk",
+    .reflect = !lsn,
+    .eqdsk_cocos_index = 3,
     .rz_poly_order = 2,
     .flux_poly_order = 1,
   };
-  struct gkyl_tok_geo_grid_inp ginp = {
-    .ftype = GKYL_GEOMETRY_TOKAMAK_LSN_SOL,
+  snprintf(
+    efit_inp.filepath, sizeof(efit_inp.filepath), "%s",
+    lsn ? "gyrokinetic/data/eqdsk/asdex.geqdsk" : "gyrokinetic/data/eqdsk/nstxu_DN.geqdsk"
+  );
+  *inp = (struct gkyl_tok_geo_grid_inp){
+    .ftype = ftype,
     .enforce_wall = true,
-    .rmin = 0.0,
-    .rmax = 5.0,
-    .rclose = 2.5,
-    .rright = 2.5,
-    .rleft = 0.7,
-    .zmin = -1.3,
-    .zmax = 1.0,
-    .zmin_left = -1.0,
-    .zmin_right = -0.9,
+    .rmin = lsn ? 0.7 : 0.1,
+    .rmax = lsn ? 2.65 : 2.0,
+    .rclose = lsn ? 2.5 : 1.5,
+    .rright = lsn ? 2.5 : 1.5,
+    .rleft = lsn ? 0.7 : 0.2,
+    .zmin = -1.4,
+    .zmax = 1.4,
     .plate_spec = true,
-    .plate_func_lower = lower,
-    .plate_func_upper = upper,
+    .plate_func_lower = lsn ? plate_lower_good : plate_nstx_outer,
+    .plate_func_upper = lsn ? plate_upper_good : plate_nstx_inner,
   };
-  return gkyl_tok_geo_new(&efit_inp, &ginp);
+
+  // DN plates lie on the same radial leg; upper PF reverses the lower PF slots.
+  switch (ftype) {
+    case GKYL_GEOMETRY_TOKAMAK_DN_SOL_OUT:
+    case GKYL_GEOMETRY_TOKAMAK_DN_SOL_OUT_LO:
+    case GKYL_GEOMETRY_TOKAMAK_DN_SOL_OUT_MID:
+    case GKYL_GEOMETRY_TOKAMAK_DN_SOL_OUT_UP:
+      inp->plate_func_upper = plate_nstx_outer_upper;
+      break;
+    case GKYL_GEOMETRY_TOKAMAK_DN_SOL_IN:
+    case GKYL_GEOMETRY_TOKAMAK_DN_SOL_IN_LO:
+    case GKYL_GEOMETRY_TOKAMAK_DN_SOL_IN_MID:
+    case GKYL_GEOMETRY_TOKAMAK_DN_SOL_IN_UP:
+      inp->plate_func_lower = plate_nstx_inner;
+      inp->plate_func_upper = plate_nstx_inner_upper;
+      break;
+    case GKYL_GEOMETRY_TOKAMAK_PF_UP_L:
+    case GKYL_GEOMETRY_TOKAMAK_PF_UP_R:
+      inp->plate_func_lower = plate_nstx_inner_upper;
+      inp->plate_func_upper = plate_nstx_outer_upper;
+      break;
+    default:
+      break;
+  }
+
+  // Break only the selected slot, retaining an admissible opposite endpoint.
+  if (broken_lower) {
+    inp->plate_func_lower = plate_unreachable;
+  }
+  if (broken_upper) {
+    inp->plate_func_upper = plate_unreachable;
+  }
+  return gkyl_tok_geo_new(&efit_inp, inp);
 }
 
+// Query endpoint ownership with complete bounds and topology-appropriate plates.
 static bool
-covered(struct gkyl_tok_geo *geo, enum gkyl_tok_geo_type ftype, double psi)
+covered(enum gkyl_tok_geo_type ftype, bool broken_lower, bool broken_upper)
 {
-  struct gkyl_tok_geo_grid_inp inp = {.ftype = ftype};
-  return gkyl_tok_geo_check_plate_coverage(geo, &inp, psi);
+  struct gkyl_tok_geo_grid_inp inp;
+  struct gkyl_tok_geo *geo = make_geo(ftype, broken_lower, broken_upper, &inp);
+  TEST_ASSERT(geo != NULL);
+  double psi = geo->psisep + geo->theta_orientation * 0.0001;
+  bool ok = gkyl_tok_geo_check_plate_coverage(geo, &inp, psi);
+  gkyl_tok_geo_release(geo);
+  return ok;
 }
 
 // Control: with both plates reachable, no block type may be refused. Without
 // this, a table that refused everything would look like a pass below.
 static void
-test_both_plates_good_covers_every_type(void)
+test_tok_plate_both_plates_good_covers_every_type_ho(void)
 {
-  struct gkyl_tok_geo *geo = make_geo(plate_lower_good, plate_upper_good);
-  TEST_ASSERT(geo != NULL);
   for (size_t i = 0; i < sizeof(cases) / sizeof(*cases); ++i) {
-    bool ok = covered(geo, cases[i].ftype, psi_sol);
+    bool ok = covered(cases[i].ftype, false, false);
     TEST_CHECK(ok);
     TEST_MSG(
-      "%s refused at psi=%g with BOTH plates reachable; the fixture "
+      "%s refused with BOTH plates reachable; the fixture "
       "plates do not reach this surface, so the ownership tests below would "
       "be measuring the fixture rather than the contract",
-      cases[i].name, psi_sol
+      cases[i].name
     );
   }
-  gkyl_tok_geo_release(geo);
 }
 
 // Break one plate at a time and require that exactly the owners notice.
 static void
 sweep_with_broken(int broken_side)
 {
-  struct gkyl_tok_geo *geo = broken_side == 0 ? make_geo(plate_unreachable, plate_upper_good) :
-                                                make_geo(plate_lower_good, plate_unreachable);
-  TEST_ASSERT(geo != NULL);
   const char *which = broken_side == 0 ? "lower" : "upper";
 
   for (size_t i = 0; i < sizeof(cases) / sizeof(*cases); ++i) {
     bool owns = broken_side == 0 ? cases[i].owns_lower : cases[i].owns_upper;
-    bool ok = covered(geo, cases[i].ftype, psi_sol);
+    bool ok = covered(cases[i].ftype, broken_side == 0, broken_side == 1);
 
     if (owns) {
       TEST_CHECK(!ok);
@@ -193,16 +261,15 @@ sweep_with_broken(int broken_side)
       );
     }
   }
-  gkyl_tok_geo_release(geo);
 }
 
 static void
-test_lower_plate_owners(void)
+test_tok_plate_lower_plate_owners_ho(void)
 {
   sweep_with_broken(0);
 }
 static void
-test_upper_plate_owners(void)
+test_tok_plate_upper_plate_owners_ho(void)
 {
   sweep_with_broken(1);
 }
@@ -212,15 +279,17 @@ test_upper_plate_owners(void)
 // keeps this independent of the sign convention, which differs between
 // equilibria (`geqdsk_sign_convention`).
 static void
-test_iwl_ownership_flips_across_the_separatrix(void)
+test_tok_plate_iwl_ownership_flips_across_the_separatrix_ho(void)
 {
-  struct gkyl_tok_geo *broken = make_geo(plate_unreachable, plate_unreachable);
+  struct gkyl_tok_geo_grid_inp inp;
+  struct gkyl_tok_geo *broken = make_geo(GKYL_GEOMETRY_TOKAMAK_LSN_SOL, true, true, &inp);
+  inp.ftype = GKYL_GEOMETRY_TOKAMAK_IWL;
   TEST_ASSERT(broken != NULL);
 
   // ASDEX: psisep ~ 0.14975, magnetic axis flux lower. One of these is inside
   // the LCFS and one outside, whichever way the convention runs.
-  bool inboard = covered(broken, GKYL_GEOMETRY_TOKAMAK_IWL, 0.1400);
-  bool outboard = covered(broken, GKYL_GEOMETRY_TOKAMAK_IWL, 0.1600);
+  bool inboard = gkyl_tok_geo_check_plate_coverage(broken, &inp, 0.1400);
+  bool outboard = gkyl_tok_geo_check_plate_coverage(broken, &inp, 0.1600);
 
   TEST_CHECK(inboard != outboard);
   TEST_MSG(
@@ -236,7 +305,7 @@ test_iwl_ownership_flips_across_the_separatrix(void)
 // Guard the sweep itself: if the enum grows, this table must grow with it, or
 // the new type is silently untested and inherits "owns no plate".
 static void
-test_every_enum_member_is_covered(void)
+test_tok_plate_every_enum_member_is_covered_ho(void)
 {
   const size_t listed = sizeof(cases) / sizeof(*cases);
   // 21 members total; IWL is exercised by its own test above.
@@ -251,10 +320,13 @@ test_every_enum_member_is_covered(void)
 }
 
 TEST_LIST = {
-  {"both_plates_good_covers_every_type", test_both_plates_good_covers_every_type},
-  {"lower_plate_owners", test_lower_plate_owners},
-  {"upper_plate_owners", test_upper_plate_owners},
-  {"iwl_ownership_flips_across_the_separatrix", test_iwl_ownership_flips_across_the_separatrix},
-  {"every_enum_member_is_covered", test_every_enum_member_is_covered},
+  {"test_tok_plate_both_plates_good_covers_every_type_ho",
+   test_tok_plate_both_plates_good_covers_every_type_ho},
+  {"test_tok_plate_lower_plate_owners_ho", test_tok_plate_lower_plate_owners_ho},
+  {"test_tok_plate_upper_plate_owners_ho", test_tok_plate_upper_plate_owners_ho},
+  {"test_tok_plate_iwl_ownership_flips_across_the_separatrix_ho",
+   test_tok_plate_iwl_ownership_flips_across_the_separatrix_ho},
+  {"test_tok_plate_every_enum_member_is_covered_ho", test_tok_plate_every_enum_member_is_covered_ho
+  },
   {NULL, NULL}
 };
