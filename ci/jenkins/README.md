@@ -113,18 +113,29 @@ into the candidate and rerun. For an intentional historical comparison, add
 
 CI stores compiled dependencies under `$GKEYLL_CI_ROOT/dependency-cache/<platform>/`
 and ADAS source and table files under `$GKEYLL_CI_ROOT/adas-cache/`. Cache entries
-are published only after validation. Reuse checks installed file contents against
-the cache manifest, and Slurm test jobs load the matching build's runtime paths.
+are published only after validation. Reuse checks directory entries, symlink targets,
+file contents, and execute permissions against the cache manifest. If CI cannot
+read or search a cached directory, it reports a cache miss. Slurm test jobs
+load the matching build's runtime paths.
 Each build gets private dependency paths;
 the baseline cache also records the dependency key. Candidate changes to a build
 script cause a private build until that revision becomes the reviewed baseline.
 Candidate and baseline check the dependency key independently. On a miss, each
-builds under its own `gkylsoft`; a completed baseline build can publish a
-relocated snapshot for later runs. On macOS, publication rewrites copied library
-references so the snapshot remains usable after an older baseline is removed;
-reuse rejects a snapshot with missing absolute non-system library references.
-This change invalidates earlier macOS dependency snapshots once; Linux cache
-keys remain unchanged.
+builds under its own `gkylsoft`. A completed baseline build can publish a
+relocated snapshot, replacing a damaged entry. If two dependency names collide
+on the cache filesystem, publication fails and the baseline keeps its local
+installation. The snapshot preserves the paths of discovered launcher helpers
+so they can find adjacent data files. For ELF files, CI uses
+`file` to identify executables. It also uses `objdump -p` when an older
+position-independent executable resembles a shared library with an entry point. On macOS,
+publication follows the library references of each copied executable and library.
+This includes inherited runpaths and optional libraries present on the build
+machine. If relocation
+changes which library a reference loads, publication fails and reports the
+affected image and library. Reuse checks that recorded host library paths
+still exist and supply the CPU architectures used during publication. The
+snapshot format is part of the cache key, so the first build with a new format
+rebuilds dependencies on each platform.
 These integrity checks detect changed files; they do not provide isolation from
 code deliberately run under the same OS account as the shared cache.
 
