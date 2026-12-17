@@ -4,6 +4,7 @@
 #include <gkyl_gk_geometry_priv.h>
 #include <gkyl_position_map.h>
 #include <gkyl_tok_geo_priv.h>
+#include <gkyl_tok_geo_optional_priv.h>
 #include <gkyl_util.h>
 #include <math.h>
 #include <stdio.h>
@@ -273,9 +274,12 @@ tok_check_map(struct gk_geometry *geometry, struct gkyl_gk_geometry_inp *inp)
 {
   inp->tok_grid_info.cgrid = inp->grid;
   inp->tok_grid_info.cbasis = inp->basis;
+
   struct gkyl_tok_geo *tok = gkyl_tok_geo_new(&inp->efit_info, &inp->tok_grid_info);
+
   struct gkyl_array *deriv = gkyl_array_clone(geometry->geo_int.ddtheta_nodal);
   struct gkyl_array *plus = gkyl_array_clone(geometry->geo_int.mc2p_nodal);
+
   bool original_derivs = inp->position_map->use_map_derivs;
   inp->position_map->use_map_derivs = false;
   mc2nu_t original = inp->position_map->maps[2];
@@ -283,46 +287,63 @@ tok_check_map(struct gk_geometry *geometry, struct gkyl_gk_geometry_inp *inp)
   double params[] = {0, 0.07};
   inp->position_map->maps[2] = tok_shift_theta;
   inp->position_map->ctxs[2] = params;
+
   gkyl_tok_geo_calc_interior(
     geometry, &geometry->nrange_int, geometry->dzc, tok, &inp->tok_grid_info, inp->position_map
   );
+
   gkyl_array_copy(deriv, geometry->geo_int.ddtheta_nodal);
+
   const double step = 1e-4;
   params[0] = step;
   gkyl_tok_geo_calc_interior(
     geometry, &geometry->nrange_int, geometry->dzc, tok, &inp->tok_grid_info, inp->position_map
   );
   gkyl_array_copy(plus, geometry->geo_int.mc2p_nodal);
+
   params[0] = -step;
   gkyl_tok_geo_calc_interior(
     geometry, &geometry->nrange_int, geometry->dzc, tok, &inp->tok_grid_info, inp->position_map
   );
-  double error[3] = {0};
+
+  double error[3] = {0}, scale[3] = {1, 1, 1};
   struct gkyl_range_iter iter;
   gkyl_range_iter_init(&iter, &geometry->nrange_int);
   while (gkyl_range_iter_next(&iter)) {
     long loc = gkyl_range_idx(&geometry->nrange_int, iter.idx);
+
     const double *upper = gkyl_array_cfetch(plus, loc);
     const double *lower = gkyl_array_cfetch(geometry->geo_int.mc2p_nodal, loc);
     const double *expected = gkyl_array_cfetch(deriv, loc);
+
     double theta = gk_geometry_node_coord(
       &geometry->grid, &geometry->local, &geometry->global, &geometry->nrange_int, 2, iter.idx[2],
       geometry->basis.poly_order + 1, true
     );
+
     double slope = 1 + params[1] * cos(theta);
     for (int c = 0; c < 3; ++c) {
+      scale[c] = fmax(scale[c], fabs(expected[c]));
       error[c] = fmax(error[c], fabs((upper[c] - lower[c]) / (2 * step) * slope - expected[c]));
     }
   }
+
   for (int c = 0; c < 3; ++c) {
-    TEST_CHECK(error[c] < 4e-4);
+    // Ordered traces estimate the arc derivative from adjacent trace points;
+    // their finite-difference derivative therefore agrees to trace accuracy.
+    // A relative 0.2% bound still resolves any orientation or chain-rule error.
+    bool ordered = inp->tok_grid_info.straight_xpt_ray;
+    TEST_CHECK(error[c] < (ordered ? 2e-3 * scale[c] : 4e-4));
     TEST_MSG(
-      "map derivative comp=%d flux orientation=%d error=%.9g", c, tok->theta_orientation, error[c]
+      "map derivative comp=%d flux orientation=%d error=%.9g scale=%.9g", c, tok->theta_orientation,
+      error[c], scale[c]
     );
   }
+
   inp->position_map->use_map_derivs = original_derivs;
   inp->position_map->maps[2] = original;
   inp->position_map->ctxs[2] = original_ctx;
+
   gkyl_array_release(plus);
   gkyl_array_release(deriv);
   gkyl_tok_geo_release(tok);
@@ -341,11 +362,14 @@ tok_check_curl(bool cubic, int rz_order)
     for (int tor_sign = -1; tor_sign <= 1; tor_sign += 2) {
       for (int varying = 0; varying < 2; ++varying) {
         struct tok_field_ctx ctx = {psi_sign, tor_sign, varying ? 0.4 : 0};
+
         char filename[] = "/tmp/gkyl_tok_curl_XXXXXX";
         int descriptor = mkstemp(filename);
         TEST_ASSERT(descriptor >= 0);
+
         FILE *stream = fdopen(descriptor, "w");
         TEST_ASSERT(stream != NULL);
+
         tok_write_equilibrium(stream, &ctx);
         TEST_ASSERT(fclose(stream) == 0);
 
@@ -369,11 +393,13 @@ tok_check_curl(bool cubic, int rz_order)
           .position_map = gkyl_position_map_null_new(),
         };
         snprintf(inp.efit_info.filepath, sizeof inp.efit_info.filepath, "%s", filename);
+
         double lower[] = {psi_sign > 0 ? 0.08 : -0.17, -0.2, -2.8};
         double upper[] = {psi_sign > 0 ? 0.17 : -0.08, 0.2, 2.8};
         gkyl_rect_grid_init(&inp.grid, 3, lower, upper, (int[]){2, 1, 2});
         gkyl_cart_modal_serendip(&inp.basis, 3, 1);
         gkyl_create_grid_ranges(&inp.grid, (int[]){1, 1, 1}, &inp.local_ext, &inp.local);
+
         inp.global = inp.geo_local = inp.geo_global = inp.local;
         inp.global_ext = inp.geo_local_ext = inp.geo_global_ext = inp.local_ext;
         inp.geo_grid = inp.grid;
@@ -387,6 +413,7 @@ tok_check_curl(bool cubic, int rz_order)
           &ctx, &geo->nrange_int, geo->geo_int.mc2p_nodal_fd, geo->geo_int.bcart_nodal,
           geo->geo_int.curlbhat_nodal, geo->geo_int.bmag_nodal, rz_order == 1, errors
         );
+
         for (int dir = 0; dir < 3; ++dir) {
           tok_check_field(
             &ctx, &geo->nrange_surf[dir], geo->geo_surf[dir].mc2p_nodal_fd,
@@ -407,6 +434,7 @@ tok_check_curl(bool cubic, int rz_order)
         if (!varying && rz_order == 2) {
           tok_check_map(geo, &inp);
         }
+
         gkyl_gk_geometry_release(geo);
         gkyl_position_map_release(inp.position_map);
         TEST_CHECK(unlink(filename) == 0);
@@ -526,6 +554,73 @@ test_tok_cubic_quadratic_limit(void)
         TEST_CHECK(fabs(roots.dZ[i] - 2 * sign * offset) < 1e-12);
       }
     }
+  }
+}
+
+// Exercise the ordered X-point construction with increasing and decreasing flux.
+// Finite differences of the actual map must agree with its supplied derivatives.
+static void
+test_tok_ordered_cocos_ho(void)
+{
+  // ASDEX has outward-increasing psi; TCV exercises the opposite flux orientation.
+  const char *files[] = {
+    "gyrokinetic/data/eqdsk/asdex.geqdsk", "gyrokinetic/data/eqdsk/tcv_65402_t1.eqdsk"
+  };
+
+  for (int equilibrium = 0; equilibrium < 2; ++equilibrium) {
+    struct gkyl_gk_geometry_inp inp = {
+      .geometry_id = GKYL_GEOMETRY_TOKAMAK,
+      .efit_info = {.rz_poly_order = 2, .flux_poly_order = 1},
+      .tok_grid_info =
+        {.ftype = GKYL_GEOMETRY_TOKAMAK_CORE, .use_cubics = true, .straight_xpt_ray = true},
+      .position_map = gkyl_position_map_null_new(),
+    };
+    snprintf(inp.efit_info.filepath, sizeof inp.efit_info.filepath, "%s", files[equilibrium]);
+
+    struct gkyl_efit *efit = gkyl_efit_new(&inp.efit_info);
+
+    inp.tok_grid_info.rmin = inp.tok_grid_info.rleft = efit->rmin;
+    inp.tok_grid_info.rmax = inp.tok_grid_info.rright = efit->rmax;
+    inp.tok_grid_info.rclose = efit->rmaxis;
+    inp.tok_grid_info.zmin = efit->zmin;
+    inp.tok_grid_info.zmax = efit->zmax;
+
+    // Select rho_pol in [0.9, 0.97], inside the cubic representation's separatrix.
+    double span = efit->psisep_cubic - efit->simag;
+    double psi0 = efit->simag + 0.9 * 0.9 * span;
+    double psi1 = efit->simag + 0.97 * 0.97 * span;
+
+    TEST_CHECK((equilibrium == 0 ? 1 : -1) * span > 0);
+    gkyl_efit_release(efit);
+
+    struct gkyl_tok_geo *tok = gkyl_tok_geo_new(&inp.efit_info, &inp.tok_grid_info);
+    double theta_lo, theta_up;
+    // Resolve the oriented theta bounds and cache the separatrix arc fraction.
+    gkyl_tok_geo_set_extent(&inp.tok_grid_info, tok, &theta_lo, &theta_up);
+
+    TEST_CHECK(theta_up > theta_lo);
+    TEST_CHECK(inp.tok_grid_info.arc_frac_valid);
+
+    // Grid bounds must increase numerically even when psi decreases outward.
+    double lower[] = {fmin(psi0, psi1), -0.1, theta_lo};
+    double upper[] = {fmax(psi0, psi1), 0.1, theta_up};
+    gkyl_rect_grid_init(&inp.grid, 3, lower, upper, (int[]){2, 1, 4});
+    gkyl_cart_modal_serendip(&inp.basis, 3, 1);
+    gkyl_create_grid_ranges(&inp.grid, (int[]){1, 1, 1}, &inp.local_ext, &inp.local);
+
+    inp.global = inp.geo_local = inp.geo_global = inp.local;
+    inp.global_ext = inp.geo_local_ext = inp.geo_global_ext = inp.local_ext;
+    inp.geo_grid = inp.grid;
+    inp.geo_basis = inp.basis;
+
+    struct gk_geometry *geo = gkyl_gk_geometry_tok_new(&inp);
+
+    // Check the theta tangent against finite differences with a nonuniform theta map.
+    tok_check_map(geo, &inp);
+
+    gkyl_gk_geometry_release(geo);
+    gkyl_tok_geo_release(tok);
+    gkyl_position_map_release(inp.position_map);
   }
 }
 
@@ -1108,6 +1203,56 @@ test_tok_cell_face_arc_ho(void)
     gkyl_array_release(coeff);
   }
   gkyl_free(row.points);
+}
+
+// Refining a DG contour across a cell face must stop at evaluation roundoff.
+static void
+test_tok_arc_roundoff_ho(void)
+{
+  struct gkyl_efit_inp eq = {
+    .filepath = "gyrokinetic/data/eqdsk/nstxu_DN.geqdsk",
+    .reflect = true,
+    .eqdsk_cocos_index = 3,
+    .rz_poly_order = 2,
+    .flux_poly_order = 1,
+  };
+  struct gkyl_tok_geo_grid_inp block = {
+    .ftype = GKYL_GEOMETRY_TOKAMAK_DN_SOL_OUT_LO,
+    .rmin = 0.1,
+    .rmax = 2.,
+    .rleft = 0.2,
+    .rright = 1.5,
+    .zmin = -1.4,
+    .zmax = 1.4,
+  };
+  struct gkyl_tok_geo *geo = gkyl_tok_geo_new(&eq, &block);
+  double psi = geo->psisep + 1e-5;
+  const double a[] = {0.60502791331017902, -1.1004303421646018};
+  const double b[] = {0.60840552736093911, -1.0959866869744554};
+  struct tok_flux_trace row = {0};
+  tok_append_arc(&row, a[0], a[1], 0);
+
+  // This segment crosses Z=-1.1 and formerly failed after about 45 subdivisions.
+  bool ok = tok_contour_leaves(geo, psi, a[0], a[1], b[0], b[1], 0, &row);
+  TEST_CHECK(ok);
+  if (ok) {
+    double chord = hypot(b[0] - a[0], b[1] - a[1]);
+    double arc = row.points[row.count - 1].arc;
+    TEST_CHECK(arc >= chord && arc < 1.1 * chord);
+    for (size_t i = 0; i < row.count; ++i) {
+      double flux = tok_eval_psi_rz(geo, row.points[i].r, row.points[i].z);
+      TEST_CHECK(fabs(flux - psi) < 1e-14);
+      if (i) {
+        TEST_CHECK(row.points[i].arc > row.points[i - 1].arc);
+      }
+    }
+  }
+
+  // A physically missing nearby contour must still refuse the projection.
+  row.count = 0;
+  TEST_CHECK(!tok_contour_leaves(geo, psi + 1, a[0], a[1], b[0], b[1], 0, &row));
+  gkyl_free(row.points);
+  gkyl_tok_geo_release(geo);
 }
 
 // The zero contour crosses R=2 once for linear flux and twice for quadratic flux.
@@ -1929,13 +2074,45 @@ test_tok_midplane_clustered_trace_ho(void)
   gkyl_array_release(flux);
 }
 
+// Bad plate coordinates must be rejected before either flux interpolator indexes a cell.
+static void
+test_tok_flux_nonfinite_ho(void)
+{
+  struct gkyl_efit_inp eq = {
+    .filepath = "gyrokinetic/data/eqdsk/asdex.geqdsk",
+    .rz_poly_order = 2,
+    .flux_poly_order = 1,
+  };
+  const uint64_t bits[] = {
+    UINT64_C(0x7ff8000000000000), UINT64_C(0x7ff0000000000000), UINT64_C(0xfff0000000000000)
+  };
+  for (int cubic = 0; cubic < 2; ++cubic) {
+    struct gkyl_tok_geo_grid_inp block = {.use_cubics = cubic};
+    struct gkyl_tok_geo *geo = gkyl_tok_geo_new(&eq, &block);
+    TEST_ASSERT(geo != NULL);
+    TEST_CHECK(tok_geo_finite(tok_eval_psi_rz(geo, 1.7, 0.0)));
+
+    // Check each coordinate independently, for NaN and both infinities.
+    for (int k = 0; k < 3; ++k) {
+      double invalid;
+      memcpy(&invalid, &bits[k], sizeof invalid);
+      TEST_CHECK(!tok_geo_finite(tok_eval_psi_rz(geo, invalid, 0.0)));
+      TEST_CHECK(!tok_geo_finite(tok_eval_psi_rz(geo, 1.7, invalid)));
+    }
+    gkyl_tok_geo_release(geo);
+  }
+}
+
 TEST_LIST = {
+  {"test_tok_flux_nonfinite_ho", test_tok_flux_nonfinite_ho},
+  {"test_tok_ordered_cocos_ho", test_tok_ordered_cocos_ho},
   {"test_tok_saddle_phase_ho", test_tok_saddle_phase_ho},
   {"test_tok_dg_face_arc_ho", test_tok_dg_face_arc_ho},
   {"test_tok_arc_root_ho", test_tok_arc_root_ho},
   {"test_tok_arc_slab_cache_ho", test_tok_arc_slab_cache_ho},
   {"test_tok_nstxu_inboard_arc_root_ho", test_tok_nstxu_inboard_arc_root_ho},
   {"test_tok_contour_angle_ho", test_tok_contour_angle_ho},
+  {"test_tok_arc_roundoff_ho", test_tok_arc_roundoff_ho},
   {"test_tok_cell_face_arc_ho", test_tok_cell_face_arc_ho},
   {"test_tok_inflected_arc_ho", test_tok_inflected_arc_ho},
   {"test_tok_lsn_middle_trace_ho", test_tok_lsn_middle_trace_ho},

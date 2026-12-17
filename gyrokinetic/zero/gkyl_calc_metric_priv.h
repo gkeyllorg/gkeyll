@@ -2,6 +2,8 @@
 #include <gkyl_rect_grid.h>
 #include <assert.h>
 #include <math.h>
+struct tok_wall_trial;
+
 GKYL_CU_DH
 
 struct gkyl_calc_metric {
@@ -18,6 +20,13 @@ struct gkyl_calc_metric {
   struct gkyl_range global_ext;
   struct gkyl_range local;
   struct gkyl_range local_ext;
+  // Orientation learned from the block's interior R-Z mapping and reused on
+  // physical radial surfaces, where a one-sided stencil is less reliable.
+  int rz_expected_jacobian_sign;
+  bool rz_jacobian_valid;
+  bool rz_jacobian_guard_nonfatal;
+  struct tok_wall_trial *wall_trial; // Borrowed construction-only trial context; NULL normally.
+  bool is_verbose; // Report metric-identity residuals inside tolerance too.
 };
 
 /**

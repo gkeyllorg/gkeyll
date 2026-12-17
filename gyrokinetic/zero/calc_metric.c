@@ -1,3 +1,4 @@
+#include <gkyl_tok_geo_wall_trial_priv.h>
 #include <gkyl_calc_metric.h>
 #include <gkyl_calc_metric_priv.h>
 #include <gkyl_alloc.h>
@@ -5,8 +6,9 @@
 #include <gkyl_range.h>
 #include <gkyl_nodal_ops.h>
 #include <gkyl_array_ops_priv.h>
-
 #include <float.h>
+#include <stdio.h>
+#include <stdlib.h>
 
 gkyl_calc_metric *
 gkyl_calc_metric_new(
@@ -33,8 +35,37 @@ gkyl_calc_metric_new(
 
   up->local = *local;
   up->local_ext = *local_ext;
+  up->rz_expected_jacobian_sign = 0;
+  up->rz_jacobian_valid = true;
+  up->rz_jacobian_guard_nonfatal = false;
+  up->wall_trial = NULL;
+  up->is_verbose = false;
 
   return up;
+}
+
+void
+gkyl_calc_metric_set_signed_jacobian_guard_nonfatal(gkyl_calc_metric *up, bool nonfatal)
+{
+  up->rz_jacobian_guard_nonfatal = nonfatal;
+}
+
+void
+gkyl_calc_metric_set_verbose(gkyl_calc_metric *up, bool is_verbose)
+{
+  up->is_verbose = is_verbose;
+}
+
+bool
+gkyl_calc_metric_signed_jacobian_valid(const gkyl_calc_metric *up)
+{
+  return up->rz_jacobian_valid;
+}
+
+int
+gkyl_calc_metric_signed_jacobian_sign(const gkyl_calc_metric *up)
+{
+  return up->rz_expected_jacobian_sign;
 }
 
 static inline double
@@ -63,20 +94,27 @@ calc_metric_signed_jacobian_rz(double R, const double dxdz[3][3])
 /**
  * Check the positive orientation of the field-aligned tokamak map before using its volume factor.
  *
+ * @param up Metric updater carrying disposable-trial status.
  * @param jac Signed R-Z Jacobian at the node.
  * @param dir Surface normal direction, or -1 for an interior quadrature node.
  * @param idx Nodal indices in radial, alpha and theta order.
+ * @return True for a positive finite determinant; false for a rejected disposable trial.
  */
-static inline void
-calc_metric_check_tok_jacobian(double jac, int dir, const int idx[3])
+static inline bool
+calc_metric_check_tok_jacobian(gkyl_calc_metric *up, double jac, int dir, const int idx[3])
 {
   if (!gkyl_is_dfinite(jac) || !(jac > 0.0)) {
+    up->rz_jacobian_valid = false;
+    if (tok_wall_trial_note_jacobian_invalid(up->wall_trial) || up->rz_jacobian_guard_nonfatal) {
+      return false;
+    }
     fprintf(
       stderr, "TOKAMAK: invalid R-Z Jacobian %.17g at %s node (%d,%d,%d), dir=%d.\n", jac,
       dir < 0 ? "interior" : "surface", idx[0], idx[1], idx[2], dir
     );
     abort();
   }
+  return true;
 }
 
 static inline double
@@ -180,8 +218,9 @@ gkyl_calc_metric_duality_residual(
  * @param idx Nodal indices.
  * @param max_residual Largest reported residual in roundoff units, initialized to one per sweep.
  * @param exit_at_check Whether an invalid basis terminates geometry construction.
+ * @return True if the tangent and dual bases pass the local roundoff check.
  */
-static inline void
+static inline bool
 check_orthonormality(
   const double tan[9], const double dual[9], double jac, int dir, const int idx[3],
   double *max_residual, bool exit_at_check
@@ -209,6 +248,7 @@ check_orthonormality(
     );
     *max_residual = residual;
   }
+  return residual >= 0.0;
 }
 
 static inline void
@@ -315,6 +355,192 @@ check_axisymmetric(struct gkyl_array *arr, struct gkyl_range *range, bool exit_a
       }
     }
   }
+}
+
+static int metric_diag_block_id = -1;
+
+struct metric_diag_stats {
+  long nodes;
+  long bad_jacobgeo;
+  long bad_bmag;
+  long bad_gdiag;
+  double min_jacobgeo, max_jacobgeo, min_abs_jacobgeo;
+  double min_bmag, max_bmag;
+  double min_g11, min_g22, min_g33;
+  double max_g11, max_g22, max_g33;
+  int min_abs_jacobgeo_idx[3];
+  int max_g11_idx[3];
+  int max_g22_idx[3];
+  int max_g33_idx[3];
+};
+
+static void
+metric_diag_stats_init(struct metric_diag_stats *s)
+{
+  s->nodes = 0;
+  s->bad_jacobgeo = 0;
+  s->bad_bmag = 0;
+  s->bad_gdiag = 0;
+  s->min_jacobgeo = DBL_MAX;
+  s->max_jacobgeo = -DBL_MAX;
+  s->min_abs_jacobgeo = DBL_MAX;
+  s->min_bmag = DBL_MAX;
+  s->max_bmag = -DBL_MAX;
+  s->min_g11 = DBL_MAX;
+  s->min_g22 = DBL_MAX;
+  s->min_g33 = DBL_MAX;
+  s->max_g11 = -DBL_MAX;
+  s->max_g22 = -DBL_MAX;
+  s->max_g33 = -DBL_MAX;
+  for (int d = 0; d < 3; ++d) {
+    s->min_abs_jacobgeo_idx[d] = 0;
+    s->max_g11_idx[d] = 0;
+    s->max_g22_idx[d] = 0;
+    s->max_g33_idx[d] = 0;
+  }
+}
+
+static void
+metric_diag_update_minmax(double v, double *minv, double *maxv)
+{
+  if (v < *minv) {
+    *minv = v;
+  }
+  if (v > *maxv) {
+    *maxv = v;
+  }
+}
+
+static void
+metric_diag_scan(
+  struct metric_diag_stats *s, const struct gkyl_range *range, const struct gkyl_array *jacobgeo,
+  const struct gkyl_array *bmag, const struct gkyl_array *g_ij
+)
+{
+  struct gkyl_range_iter iter;
+  gkyl_range_iter_init(&iter, range);
+  while (gkyl_range_iter_next(&iter)) {
+    long linidx = gkyl_range_idx(range, iter.idx);
+    const double *j_n = gkyl_array_cfetch(jacobgeo, linidx);
+    const double *b_n = gkyl_array_cfetch(bmag, linidx);
+    const double *g_n = gkyl_array_cfetch(g_ij, linidx);
+
+    s->nodes++;
+    if (!gkyl_is_dfinite(j_n[0]) || j_n[0] <= 0.0) {
+      s->bad_jacobgeo++;
+    } else {
+      metric_diag_update_minmax(j_n[0], &s->min_jacobgeo, &s->max_jacobgeo);
+      double abs_j = fabs(j_n[0]);
+      if (abs_j < s->min_abs_jacobgeo) {
+        s->min_abs_jacobgeo = abs_j;
+        for (int d = 0; d < 3; ++d) {
+          s->min_abs_jacobgeo_idx[d] = iter.idx[d];
+        }
+      }
+    }
+
+    if (!gkyl_is_dfinite(b_n[0]) || b_n[0] <= 0.0) {
+      s->bad_bmag++;
+    } else {
+      metric_diag_update_minmax(b_n[0], &s->min_bmag, &s->max_bmag);
+    }
+
+    if (!gkyl_is_dfinite(g_n[0]) || !gkyl_is_dfinite(g_n[3]) || !gkyl_is_dfinite(g_n[5]) ||
+        g_n[0] <= 0.0 || g_n[3] <= 0.0 || g_n[5] <= 0.0) {
+      s->bad_gdiag++;
+    } else {
+      metric_diag_update_minmax(g_n[0], &s->min_g11, &s->max_g11);
+      metric_diag_update_minmax(g_n[3], &s->min_g22, &s->max_g22);
+      metric_diag_update_minmax(g_n[5], &s->min_g33, &s->max_g33);
+      if (g_n[0] >= s->max_g11) {
+        for (int d = 0; d < 3; ++d) {
+          s->max_g11_idx[d] = iter.idx[d];
+        }
+      }
+      if (g_n[3] >= s->max_g22) {
+        for (int d = 0; d < 3; ++d) {
+          s->max_g22_idx[d] = iter.idx[d];
+        }
+      }
+      if (g_n[5] >= s->max_g33) {
+        for (int d = 0; d < 3; ++d) {
+          s->max_g33_idx[d] = iter.idx[d];
+        }
+      }
+    }
+  }
+}
+
+static void
+metric_diag_write(const char *location, int dir, const struct metric_diag_stats *s)
+{
+  const char *csv_path = getenv("GKYL_METRIC_DIAG_CSV");
+  if (!csv_path || !csv_path[0]) {
+    return;
+  }
+  const char *case_name = getenv("GKYL_METRIC_DIAG_CASE");
+  if (!case_name || !case_name[0]) {
+    case_name = "unknown";
+  }
+
+  fprintf(
+    stderr,
+    "METRIC_DIAG case=%s block=%d location=%s dir=%d nodes=%ld bad_jacobgeo=%ld "
+    "bad_bmag=%ld bad_gdiag=%ld min_jacobgeo=%.16e max_jacobgeo=%.16e "
+    "min_abs_jacobgeo=%.16e min_abs_jacobgeo_idx=(%d,%d,%d) "
+    "min_bmag=%.16e max_bmag=%.16e min_g11=%.16e min_g22=%.16e min_g33=%.16e "
+    "max_g11=%.16e max_g11_idx=(%d,%d,%d) max_g22=%.16e max_g22_idx=(%d,%d,%d) "
+    "max_g33=%.16e max_g33_idx=(%d,%d,%d)\n",
+    case_name, metric_diag_block_id, location, dir, s->nodes, s->bad_jacobgeo, s->bad_bmag,
+    s->bad_gdiag, s->min_jacobgeo, s->max_jacobgeo, s->min_abs_jacobgeo, s->min_abs_jacobgeo_idx[0],
+    s->min_abs_jacobgeo_idx[1], s->min_abs_jacobgeo_idx[2], s->min_bmag, s->max_bmag, s->min_g11,
+    s->min_g22, s->min_g33, s->max_g11, s->max_g11_idx[0], s->max_g11_idx[1], s->max_g11_idx[2],
+    s->max_g22, s->max_g22_idx[0], s->max_g22_idx[1], s->max_g22_idx[2], s->max_g33,
+    s->max_g33_idx[0], s->max_g33_idx[1], s->max_g33_idx[2]
+  );
+
+  FILE *csv = fopen(csv_path, "a");
+  if (!csv) {
+    fprintf(stderr, "METRIC_DIAG failed_to_open_csv=%s\n", csv_path);
+    return;
+  }
+
+  fprintf(
+    csv,
+    "%s,%d,%s,%d,%ld,%ld,%ld,%ld,%.16e,%.16e,%.16e,%d,%d,%d,%.16e,%.16e,%.16e,%.16e,%.16e,%.16e,%d,%d,%d,%.16e,%d,%d,%d,%.16e,%d,%d,%d\n",
+    case_name, metric_diag_block_id, location, dir, s->nodes, s->bad_jacobgeo, s->bad_bmag,
+    s->bad_gdiag, s->min_jacobgeo, s->max_jacobgeo, s->min_abs_jacobgeo, s->min_abs_jacobgeo_idx[0],
+    s->min_abs_jacobgeo_idx[1], s->min_abs_jacobgeo_idx[2], s->min_bmag, s->max_bmag, s->min_g11,
+    s->min_g22, s->min_g33, s->max_g11, s->max_g11_idx[0], s->max_g11_idx[1], s->max_g11_idx[2],
+    s->max_g22, s->max_g22_idx[0], s->max_g22_idx[1], s->max_g22_idx[2], s->max_g33,
+    s->max_g33_idx[0], s->max_g33_idx[1], s->max_g33_idx[2]
+  );
+  fclose(csv);
+}
+
+static void
+metric_diag_write_interior(const struct gk_geometry *gk_geom)
+{
+  metric_diag_block_id++;
+  struct metric_diag_stats s;
+  metric_diag_stats_init(&s);
+  metric_diag_scan(
+    &s, &gk_geom->nrange_int, gk_geom->geo_int.jacobgeo_nodal, gk_geom->geo_int.bmag_nodal,
+    gk_geom->geo_int.g_ij_nodal
+  );
+  metric_diag_write("interior", -1, &s);
+}
+
+static void
+metric_diag_write_surface(int dir, const struct gk_geometry *gk_geom)
+{
+  struct metric_diag_stats s;
+  metric_diag_stats_init(&s);
+  metric_diag_scan(
+    &s, &gk_geom->nrange_surf[dir], gk_geom->geo_surf[dir].jacobgeo_nodal,
+    gk_geom->geo_surf[dir].bmag_nodal, gk_geom->geo_surf[dir].g_ij_nodal
+  );
+  metric_diag_write("surface", dir, &s);
 }
 
 void
@@ -616,7 +842,9 @@ gkyl_calc_metric_advance_rz_interior(gkyl_calc_metric *up, struct gk_geometry *g
         );
         double R = mc2p_n[R_IDX];
         double J = calc_metric_signed_jacobian_rz(R, dxdz);
-        calc_metric_check_tok_jacobian(J, -1, cidx);
+        if (!calc_metric_check_tok_jacobian(up, J, -1, cidx)) {
+          return;
+        }
         jFld_n[0] = J;
 
         // Calculate dphi/dtheta based on the divergence free condition
@@ -698,7 +926,13 @@ gkyl_calc_metric_advance_rz_interior(gkyl_calc_metric *up, struct gk_geometry *g
 
         // Check that the coordinate system has tangent/dual vectors
         // satisfying orthonormality, and that it's right handed.
-        check_orthonormality(tanvecFld_n, dualFld_n, J, -1, cidx, &max_residual, up->exit_at_checks);
+        if (!check_orthonormality(
+              tanvecFld_n, dualFld_n, J, -1, cidx, &max_residual, up->exit_at_checks
+            )) {
+          up->rz_jacobian_valid = false;
+          tok_wall_trial_note_jacobian_invalid(up->wall_trial);
+          return;
+        }
         check_right_handed(tanvecFld_n, dualFld_n, up->exit_at_checks);
 
         double norm1 = sqrt(
@@ -825,6 +1059,8 @@ gkyl_calc_metric_advance_rz_interior(gkyl_calc_metric *up, struct gk_geometry *g
     up->n2m, up->cbasis, up->grid, &gk_geom->nrange_int, &gk_geom->local, 1,
     gk_geom->geo_int.B3_nodal, gk_geom->geo_int.B3, true
   );
+  up->rz_expected_jacobian_sign = 1;
+  metric_diag_write_interior(gk_geom);
 }
 
 void
@@ -903,6 +1139,11 @@ gkyl_calc_metric_advance_rz_surface(gkyl_calc_metric *up, int dir, struct gk_geo
           if (!(poloidal_sq > 0 && R > 0 && bmag_n[0] > 0) || !gkyl_is_dfinite(poloidal_sq) ||
               !gkyl_is_dfinite(R) || !gkyl_is_dfinite(bmag_n[0]) || !gkyl_is_dfinite(ddpsi_n[0]) ||
               !(ddpsi_n[0] > 0) || !gkyl_is_dfinite(dphidtheta)) {
+            up->rz_jacobian_valid = false;
+            if (tok_wall_trial_note_jacobian_invalid(up->wall_trial) ||
+                up->rz_jacobian_guard_nonfatal) {
+              return;
+            }
             fprintf(
               stderr,
               "TOKAMAK: invalid radial-face metric at node (%d,%d,%d): "
@@ -920,7 +1161,9 @@ gkyl_calc_metric_advance_rz_surface(gkyl_calc_metric *up, int dir, struct gk_geo
         }
 
         double J = calc_metric_signed_jacobian_rz(R, dxdz);
-        calc_metric_check_tok_jacobian(J, dir, cidx);
+        if (!calc_metric_check_tok_jacobian(up, J, dir, cidx)) {
+          return;
+        }
         long surf_idx = gkyl_range_idx(&gk_geom->nrange_surf[dir], cidx);
         double *jFld_n = gkyl_array_fetch(gk_geom->geo_surf[dir].jacobgeo_nodal, surf_idx);
         double *jSignedFld_n =
@@ -1020,9 +1263,13 @@ gkyl_calc_metric_advance_rz_surface(gkyl_calc_metric *up, int dir, struct gk_geo
 
         // Check that the coordinate system has tangent/dual vectors
         // satisfying orthonormality, and that it's right handed.
-        check_orthonormality(
-          tanvecFld_n, dualFld_n, J, dir, cidx, &max_residual, up->exit_at_checks
-        );
+        if (!check_orthonormality(
+              tanvecFld_n, dualFld_n, J, dir, cidx, &max_residual, up->exit_at_checks
+            )) {
+          up->rz_jacobian_valid = false;
+          tok_wall_trial_note_jacobian_invalid(up->wall_trial);
+          return;
+        }
         check_right_handed(tanvecFld_n, dualFld_n, up->exit_at_checks);
 
         double norm1 = sqrt(
@@ -1091,6 +1338,8 @@ gkyl_calc_metric_advance_rz_surface(gkyl_calc_metric *up, int dir, struct gk_geo
       }
     }
   }
+
+  metric_diag_write_surface(dir, gk_geom);
 }
 
 void

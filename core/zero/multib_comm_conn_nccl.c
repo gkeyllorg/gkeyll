@@ -64,8 +64,8 @@ gkyl_multib_comm_conn_array_transfer_nccl(
             gkyl_mem_buff_resize(nccl->send[nsidx].buff, send_vol);
           }
 
-          gkyl_array_copy_to_buffer(
-            gkyl_mem_buff_data(nccl->send[nsidx].buff), arr_send[bI], &mbcc_s->comm_conn[ns].range
+          gkyl_multib_comm_conn_pack(
+            gkyl_mem_buff_data(nccl->send[nsidx].buff), arr_send[bI], &mbcc_s->comm_conn[ns]
           );
 
           checkNCCL(ncclSend(
@@ -107,15 +107,17 @@ gkyl_multib_comm_conn_array_transfer_nccl(
         struct gkyl_multib_comm_conn *mbcc_s = mbcc_send[bid_src_idx];
         int conn_src_idx = -1;
         for (int ns = 0; ns < mbcc_s->num_comm_conn; ++ns) {
-          if (mbcc_s->comm_conn[ns].block_id == bid && mbcc_s->comm_conn[ns].src_edge == e) {
+          if (mbcc_s->comm_conn[ns].block_id == bid && mbcc_s->comm_conn[ns].src_edge == e &&
+              mbcc_s->comm_conn[ns].src_dir == mbcc_r->comm_conn[nr].tar_dir &&
+              mbcc_s->comm_conn[ns].tar_dir == mbcc_r->comm_conn[nr].src_dir) {
             conn_src_idx = ns;
             break;
           }
         }
 
-        struct gkyl_range *range_src = &mbcc_s->comm_conn[conn_src_idx].range;
-
-        gkyl_array_copy_range_to_range(arr_recv[bI], arr_send[bid_src_idx], range_dest, range_src);
+        gkyl_multib_comm_conn_copy(
+          arr_recv[bI], arr_send[bid_src_idx], range_dest, &mbcc_s->comm_conn[conn_src_idx]
+        );
       }
     }
   }

@@ -269,6 +269,10 @@ gkyl_gk_geometry_populate_nodal(struct gk_geometry *gk_geom)
       up_surf.jacobgeo_nodal, up_surf.jacobgeo, dir
     );
     gkyl_nodal_ops_m2n_surface(
+      n2m, &gk_geom->surf_basis, &gk_geom->grid, &gk_geom->nrange_surf[dir], &local_ext_in_dir, 1,
+      up_surf.jacobgeo_signed_nodal, up_surf.jacobgeo_signed, dir
+    );
+    gkyl_nodal_ops_m2n_surface(
       n2m, &gk_geom->surf_basis, &gk_geom->grid, &gk_geom->nrange_surf[dir], &local_ext_in_dir, 3,
       up_surf.b_i_nodal, up_surf.b_i, dir
     );
@@ -534,15 +538,8 @@ gkyl_gk_geometry_init_nodal_range(
 )
 {
   int nodes[GKYL_MAX_DIM];
-  if (poly_order == 1) {
-    for (int d = 0; d < range->ndim; ++d) {
-      nodes[d] = gkyl_range_shape(range, d) + 1;
-    }
-  }
-  if (poly_order == 2) {
-    for (int d = 0; d < range->ndim; ++d) {
-      nodes[d] = 2 * gkyl_range_shape(range, d) + 1;
-    }
+  for (int d = 0; d < range->ndim; ++d) {
+    nodes[d] = gkyl_dg_nodes_per_dir(poly_order, gkyl_range_shape(range, d));
   }
   gkyl_range_init_from_shape(nrange, range->ndim, nodes);
 }
@@ -563,10 +560,16 @@ gkyl_gk_geometry_init_nodal_grid(
   gkyl_rect_grid_init(ngrid, nrange->ndim, lower, upper, cells);
 }
 
-// Evaluate tangents on a separate, symmetric stencil about the world slice.
-// Its width controls differentiation, independently of the augmented grid.
+/**
+ * Evaluate tangents on a symmetric stencil about the simulation's world slice.
+ * Its width controls differentiation independently of the augmented grid.
+ *
+ * @param inp Geometry inputs describing the physical simulation dimensions.
+ * @param trial Borrowed trial context; NULL retains ordinary hard guards.
+ * @return Owned geometry sampled in all three directions.
+ */
 static struct gk_geometry *
-gk_geometry_derivative_samples(const struct gkyl_gk_geometry_inp *inp)
+gk_geometry_derivative_samples(const struct gkyl_gk_geometry_inp *inp, struct tok_wall_trial *trial)
 {
   struct gkyl_gk_geometry_inp sample = *inp;
   double lower[3], upper[3];
@@ -601,7 +604,7 @@ gk_geometry_derivative_samples(const struct gkyl_gk_geometry_inp *inp)
   }
   switch (sample.geometry_id) {
     case GKYL_GEOMETRY_TOKAMAK:
-      return gk_geometry_tok_init(&sample, false);
+      return gk_geometry_tok_init(&sample, false, trial);
     case GKYL_GEOMETRY_MIRROR:
       return gk_geometry_mirror_init(&sample, false);
     case GKYL_GEOMETRY_MAPC2P:
@@ -614,7 +617,10 @@ gk_geometry_derivative_samples(const struct gkyl_gk_geometry_inp *inp)
 }
 
 struct gk_geometry *
-gkyl_gk_geometry_deflate(const struct gk_geometry *up_3d, struct gkyl_gk_geometry_inp *geometry_inp)
+gk_geometry_deflate_trial(
+  const struct gk_geometry *up_3d, struct gkyl_gk_geometry_inp *geometry_inp,
+  struct tok_wall_trial *trial
+)
 {
   struct gk_geometry *up = gkyl_malloc(sizeof(struct gk_geometry));
   up->world_dim = geometry_inp->grid.ndim;
@@ -774,6 +780,10 @@ gkyl_gk_geometry_deflate(const struct gk_geometry *up_3d, struct gkyl_gk_geometr
     up->geo_int.jacobgeo_nodal, 1
   );
   gkyl_deflate_geo_advance_nodal(
+    deflator, &up_3d->nrange_int, &up->nrange_int, up_3d->geo_int.g_ij_nodal,
+    up->geo_int.g_ij_nodal, 6
+  );
+  gkyl_deflate_geo_advance_nodal(
     deflator, &up_3d->nrange_int, &up->nrange_int, up_3d->geo_int.dxdz_nodal,
     up->geo_int.dxdz_nodal, 9
   );
@@ -784,7 +794,7 @@ gkyl_gk_geometry_deflate(const struct gk_geometry *up_3d, struct gkyl_gk_geometr
   // The geometry above is evaluated directly on the world slice. Sample a
   // separate symmetric grid for the missing derivatives, then restrict at its
   // center (not at either Gauss node).
-  struct gk_geometry *samples = gk_geometry_derivative_samples(geometry_inp);
+  struct gk_geometry *samples = gk_geometry_derivative_samples(geometry_inp, trial);
   struct gkyl_array *dxdz_grad_nodal_3d =
     gkyl_array_new(GKYL_DOUBLE, 27, samples->nrange_int.volume);
   struct gkyl_rect_grid derivative_grid = samples->grid;
@@ -886,6 +896,10 @@ gkyl_gk_geometry_deflate(const struct gk_geometry *up_3d, struct gkyl_gk_geometr
         up->geo_surf[count].jacobgeo, 1
       );
       gkyl_deflate_geo_surf_advance(
+        deflator_surf, &local_ext_in_dir_3d, &local_ext_in_dir,
+        up_3d->geo_surf[dir].jacobgeo_signed, up->geo_surf[count].jacobgeo_signed, 1
+      );
+      gkyl_deflate_geo_surf_advance(
         deflator_surf, &local_ext_in_dir_3d, &local_ext_in_dir, up_3d->geo_surf[dir].jacobgeo_ratio,
         up->geo_surf[count].jacobgeo_ratio, 1
       );
@@ -934,6 +948,14 @@ gkyl_gk_geometry_deflate(const struct gk_geometry *up_3d, struct gkyl_gk_geometr
         deflator_surf, &up_3d->nrange_surf[dir], &up->nrange_surf[count],
         up_3d->geo_surf[dir].bmag_nodal, up->geo_surf[count].bmag_nodal, 1
       );
+      // Tokamak surface positions are stored in the base triplet of the
+      // finite-difference array.  Preserve the full array so diagnostics can
+      // read the surface position without relying on mc2p_nodal, which the
+      // tokamak mapping does not populate.
+      gkyl_deflate_geo_surf_advance_nodal(
+        deflator_surf, &up_3d->nrange_surf[dir], &up->nrange_surf[count],
+        up_3d->geo_surf[dir].mc2p_nodal_fd, up->geo_surf[count].mc2p_nodal_fd, 39
+      );
       gkyl_deflate_geo_surf_advance_nodal(
         deflator_surf, &up_3d->nrange_surf[dir], &up->nrange_surf[count],
         up_3d->geo_surf[dir].jacobgeo_nodal, up->geo_surf[count].jacobgeo_nodal, 1
@@ -941,6 +963,22 @@ gkyl_gk_geometry_deflate(const struct gk_geometry *up_3d, struct gkyl_gk_geometr
       gkyl_deflate_geo_surf_advance_nodal(
         deflator_surf, &up_3d->nrange_surf[dir], &up->nrange_surf[count],
         up_3d->geo_surf[dir].jacobgeo_signed_nodal, up->geo_surf[count].jacobgeo_signed_nodal, 1
+      );
+      gkyl_deflate_geo_surf_advance_nodal(
+        deflator_surf, &up_3d->nrange_surf[dir], &up->nrange_surf[count],
+        up_3d->geo_surf[dir].cmag_nodal, up->geo_surf[count].cmag_nodal, 1
+      );
+      gkyl_deflate_geo_surf_advance_nodal(
+        deflator_surf, &up_3d->nrange_surf[dir], &up->nrange_surf[count],
+        up_3d->geo_surf[dir].jacobtot_inv_nodal, up->geo_surf[count].jacobtot_inv_nodal, 1
+      );
+      gkyl_deflate_geo_surf_advance_nodal(
+        deflator_surf, &up_3d->nrange_surf[dir], &up->nrange_surf[count],
+        up_3d->geo_surf[dir].g_ij_nodal, up->geo_surf[count].g_ij_nodal, 6
+      );
+      gkyl_deflate_geo_surf_advance_nodal(
+        deflator_surf, &up_3d->nrange_surf[dir], &up->nrange_surf[count],
+        up_3d->geo_surf[dir].dxdz_nodal, up->geo_surf[count].dxdz_nodal, 9
       );
       gkyl_deflate_geo_surf_advance_nodal(
         deflator_surf, &up_3d->nrange_surf[dir], &up->nrange_surf[count],
@@ -972,10 +1010,6 @@ gkyl_gk_geometry_deflate(const struct gk_geometry *up_3d, struct gkyl_gk_geometr
       );
       // Cartesian tangents and field direction at the face nodes (3D order), for
       // consumers that build frames on the faces (e.g. the kinetic-neutral triads).
-      gkyl_deflate_geo_surf_advance_nodal(
-        deflator_surf, &up_3d->nrange_surf[dir], &up->nrange_surf[count],
-        up_3d->geo_surf[dir].dxdz_nodal, up->geo_surf[count].dxdz_nodal, 9
-      );
       gkyl_deflate_geo_surf_advance_nodal(
         deflator_surf, &up_3d->nrange_surf[dir], &up->nrange_surf[count],
         up_3d->geo_surf[dir].bcart_nodal, up->geo_surf[count].bcart_nodal, 3
@@ -1133,6 +1167,7 @@ gkyl_gk_geometry_free(const struct gkyl_ref_count *ref)
 
   for (int dir = 0; dir < up->grid.ndim; dir++) {
     gkyl_array_release(up->geo_surf[dir].jacobgeo);
+    gkyl_array_release(up->geo_surf[dir].jacobgeo_signed);
     gkyl_array_release(up->geo_surf[dir].jacobgeo_ratio);
     gkyl_array_release(up->geo_surf[dir].bmag);
     gkyl_array_release(up->geo_surf[dir].b_i);
@@ -1443,4 +1478,10 @@ gkyl_gk_geometry_geo_int_comp2miller_coords(
   out[0] = hypot(u, v);
   out[1] = atan2(v, u);
   out[2] = cyl[1];
+}
+
+struct gk_geometry *
+gkyl_gk_geometry_deflate(const struct gk_geometry *up_3d, struct gkyl_gk_geometry_inp *geometry_inp)
+{
+  return gk_geometry_deflate_trial(up_3d, geometry_inp, NULL);
 }

@@ -1,3 +1,4 @@
+#pragma once
 #include <assert.h>
 #include <float.h>
 #include <gkyl_tok_geo.h>
@@ -83,6 +84,75 @@ struct arc_length_ctx {
   double arcL_tot; // total arc length
   double arcL_start; // For core bloks only. arc length between theta=0 and lower turning point
   // measured counterclockwise from left side
+  // ONE arc interval per block, and the single darc/dtheta that goes with it.
+  // See gate7/continuity/THETA_ARCHITECTURE.md. Set once per psi at the end of
+  // tok_find_endpoints / tok_prepare_ordered_map; left zero they are unused and
+  // the historical expressions apply.
+  double arc_lo, arc_hi, arc_darc_dtheta;
+  bool arc_interval_valid;
+  double xpt_ray_r0, xpt_ray_z0; // Far-surface endpoint of the straight X-point ray.
+  double xpt_anchor_r, xpt_anchor_z; // Intersection of that ray with the current surface.
+  double xpt_ray_psi0;
+  bool xpt_ray_initialized, xpt_anchor_valid;
+  bool xpt_ray_branch_valid, xpt_ray_on_right;
+  bool xpt_map_valid; // Whether the X-point ray's arc interval has been validated.
+  // Orientation-adaptive, arc-length-ordered trace of this block's exact
+  // separatrix segment.  The legacy R(Z)-only representation can skip a
+  // segment when the contour turns in Z near an X-point.
+  double *sep_trace_r, *sep_trace_z, *sep_trace_s;
+  int sep_trace_n, sep_trace_capacity;
+  bool sep_trace_initialized, sep_trace_param_is_r;
+  // Route selection is per block, not per flux surface.  A topology names one
+  // parameterization, but near the X point a contour can turn in Z and defeat
+  // it; the generic route then arbitrates.  If that happens for any surface in
+  // this block, every surface in the block must use the generic route too --
+  // the two routes lay theta nodes down differently, and mixing them across
+  // adjacent psi rows makes consecutive flux surfaces cross.
+  bool ext_force_generic_route;
+  bool ext_last_trace_used_generic;
+  // Which crossing of the target surface anchors an X-point-ray endpoint when
+  // the ray crosses more than once.  Set only by tok_ext_build_domain_trace's
+  // retry, after the first-crossing anchor has produced a trace that no route
+  // could build; see the retry's comment for why the ray cannot decide this.
+  bool ext_ray_use_last_crossing;
+  // An X-point-ray end off the separatrix is the arc-fraction cut
+  // (tok_ext_arc_cut_point), which starts from the straight-ray crossing.  Set
+  // only on the scratch contexts that cut builds its chain with, so that there
+  // the end IS the straight-ray crossing and the cut never recurses.
+  bool ext_raw_ray_endpoints;
+  // Ordered trace of the opposite (far) radial boundary and a monotone
+  // correspondence v=g(u) from the separatrix trace to that boundary.
+  // Intermediate flux surfaces are obtained by intersecting the resulting
+  // non-crossing radial chords with psi=constant.  This prevents independently
+  // normalized contour arc lengths from folding the first radial cell.
+  double *far_trace_r, *far_trace_z, *far_trace_s, *trace_corr_v;
+  int far_trace_n, trace_corr_n;
+  bool far_trace_initialized, far_trace_param_is_r;
+  bool ordered_boundaries_initialized;
+  // Theta correspondence w(u,psi), one row per node row of the block, built by
+  // the row rule (tok_ext_build_theta_rows) from the separatrix to the far
+  // boundary.  trace_corr_v above is a boundary-to-boundary map, so the
+  // two-point blend built from it is smooth in psi and cannot represent a
+  // discontinuity at an INTERIOR surface -- which is exactly what a plate-root
+  // annihilation (204951) or a near-tangent X-point ray (205004) produces.
+  // Row k holds ext_ladder_n node positions at radial fraction
+  // ext_ladder_rf[k].  Those fractions are NOT uniform: they are the block's
+  // own node rows, placed by the position map (see
+  // tok_ext_ladder_rung_fractions).  ext_ladder_rf has ext_ladder_m+1 entries
+  // and increases monotonically from 0 (separatrix) to 1 (far surface).
+  double *ext_ladder_w;
+  double *ext_ladder_rf;
+  int ext_ladder_m, ext_ladder_n;
+  bool ext_ladder_initialized, ext_ladder_failed;
+  // The same map that places the node rows.  The ladder must march through it,
+  // or its rungs sit at different flux surfaces than the rows it is built for.
+  const struct gkyl_position_map *position_map;
+  // A modest per-psi trace supplies an ordered tangent and the cumulative
+  // toroidal field-line integral on exactly the same R-Z path.
+  double *map_trace_r, *map_trace_z, *map_trace_s, *map_trace_phi;
+  int map_trace_n;
+  double map_trace_psi, map_trace_phi_ref;
+  bool map_trace_initialized;
   double phi_right; // this is for when we need to switch sides
   double phi_left; // this is for when we need to switch sides
   double phi_bot; // For new way of trying to do core
