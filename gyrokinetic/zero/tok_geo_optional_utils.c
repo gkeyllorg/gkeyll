@@ -2450,7 +2450,8 @@ tok_check_xpt_span(
 
 void
 tok_optional_geo_set_extent(
-  struct gkyl_tok_geo_grid_inp *inp, struct gkyl_tok_geo *geo, double *theta_lo, double *theta_up
+  struct gkyl_tok_geo_grid_inp *inp, struct gkyl_tok_geo *geo, double *theta_lo, double *theta_up,
+  struct tok_optional_workspace *work
 )
 {
   tok_require_plate_pair(inp, geo);
@@ -2679,7 +2680,7 @@ tok_optional_geo_set_extent(
     double sep_arcs[4];
     if (tok_optional_lsn_row(
           geo, geo->psisep, arc_ctx.zmin_right, arc_ctx.zmax, arc_ctx.zmin_left, arc_ctx.rright,
-          arc_ctx.rleft, 0, 0, sep_arcs
+          arc_ctx.rleft, 0, 0, sep_arcs, work
         )) {
       arcL_lo = sep_arcs[0];
       arcL_mid_r = sep_arcs[1];
@@ -2834,7 +2835,7 @@ void
 tok_optional_find_endpoints(
   struct gkyl_tok_geo_grid_inp *inp, struct gkyl_tok_geo *geo, struct arc_length_ctx *arc_ctx,
   struct plate_ctx *pctx, double psi_curr, double alpha_curr, double *arc_memo,
-  double *arc_memo_left, double *arc_memo_right
+  double *arc_memo_left, double *arc_memo_right, struct tok_optional_workspace *work
 )
 {
   tok_require_plate_pair(inp, geo);
@@ -3105,7 +3106,7 @@ tok_optional_find_endpoints(
     double exact_right = 0.0, exact_tot = 0.0;
     if (tok_optional_lsn_row(
           geo, psi_curr, arc_ctx->zmin_right, arc_ctx->zmax, arc_ctx->zmin_left, arc_ctx->rright,
-          arc_ctx->rleft, &exact_right, &exact_tot, 0
+          arc_ctx->rleft, &exact_right, &exact_tot, 0, work
         )) {
       arc_ctx->arcL_right = exact_right;
       arc_ctx->arcL_tot = exact_tot;

@@ -4582,8 +4582,67 @@ tok_check_repeated_grid(const struct gk_geometry *actual, const struct gk_geomet
   TEST_CHECK(error == 0);
 }
 
+// Independently owned workspaces must survive interleaved use and release.
+static void
+test_tok_optional_workspace_ho(void)
+{
+  struct gkyl_efit_inp eq = {
+    .filepath = "gyrokinetic/data/eqdsk/nstxu_DN.geqdsk",
+    .reflect = true,
+    .eqdsk_cocos_index = 3,
+    .rz_poly_order = 2,
+    .flux_poly_order = 1,
+  };
+  struct gkyl_tok_geo_grid_inp block = {
+    .ftype = GKYL_GEOMETRY_TOKAMAK_DN_SOL_IN_LO,
+    .half_domain = true,
+    .straight_xpt_ray = true,
+    .extend_to_limiter = true,
+    .plate_spec = true,
+    .plate_func_lower = tok_inner_plate,
+    .plate_func_upper = tok_inner_upper_plate,
+    .rmin = 0.1,
+    .rmax = 2.0,
+    .rleft = 0.2,
+    .rright = 1.5,
+    .rclose = 0.2,
+    .zmin = -1.4,
+    .zmax = 1.4,
+  };
+
+  for (int cubic = 0; cubic <= 1; ++cubic) {
+    TEST_CASE_("cubic=%d", cubic);
+    block.use_cubics = cubic;
+    struct gkyl_tok_geo_grid_inp other = block;
+    other.plate_func_lower = tok_cache_lower_plate;
+    other.plate_func_upper = tok_cache_upper_plate;
+    struct gkyl_tok_geo *geo_a = gkyl_tok_geo_new(&eq, &block);
+    struct gkyl_tok_geo *geo_b = gkyl_tok_geo_new(&eq, &other);
+
+    // Public sizing obtains fresh workspaces and provides independent references.
+    double expected_a = gkyl_tok_geo_separatrix_arc(&block, geo_a);
+    double expected_b = gkyl_tok_geo_separatrix_arc(&other, geo_b);
+    TEST_ASSERT(expected_a > 0 && expected_b > 0);
+    TEST_CHECK(fabs(expected_a - expected_b) > 1e-6);
+    struct tok_optional_workspace *work_a = tok_optional_workspace_new();
+    struct tok_optional_workspace *work_b = tok_optional_workspace_new();
+    TEST_CHECK(tok_optional_separatrix_arc(&block, geo_a, work_a) == expected_a);
+    TEST_CHECK(tok_optional_separatrix_arc(&other, geo_b, work_b) == expected_b);
+
+    // Releasing B must not free A's retained trace buffers; A remains reusable.
+    tok_optional_workspace_release(work_b);
+    TEST_CHECK(tok_optional_separatrix_arc(&block, geo_a, work_a) == expected_a);
+    tok_optional_workspace_release(work_a);
+    gkyl_tok_geo_release(geo_b);
+    gkyl_tok_geo_release(geo_a);
+  }
+
+  // An operation that never populates its caches still has a valid release path.
+  tok_optional_workspace_release(tok_optional_workspace_new());
+}
+
 // Different equilibria, plate callbacks and wall targets must not reuse stale
-// construction caches. Compare both directions with explicitly cleared references.
+// construction caches. Compare both directions with independently constructed references.
 static void
 test_tok_optional_cache_lifetime_ho(void)
 {
@@ -4644,10 +4703,8 @@ test_tok_optional_cache_lifetime_ho(void)
         other.divertor_wall[1] = (struct gkyl_tok_geo_wall_target){1, upper_segments + 1};
       }
 
-      // Fresh references with independently specified, stateless plate callbacks.
-      tok_optional_cache_clear();
+      // Fresh references; every public construction owns an independent workspace.
       struct gk_geometry *reference = tok_build_target_grid(eq, block);
-      tok_optional_cache_clear();
       struct gk_geometry *other_reference = tok_build_target_grid(other_eq, other);
       double difference = 0;
       compare_nodes(
@@ -5519,6 +5576,7 @@ test_tok_signed_face_jacobian_dev(void)
 #endif
 
 TEST_LIST = {
+  {"test_tok_optional_workspace_ho", test_tok_optional_workspace_ho},
   {"test_tok_optional_cache_lifetime_ho", test_tok_optional_cache_lifetime_ho},
   {"test_tok_plate_coverage_ho", test_tok_plate_coverage_ho},
   {"test_tok_optional_closed_core_ho", test_tok_optional_closed_core_ho},

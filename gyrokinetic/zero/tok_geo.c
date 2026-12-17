@@ -4708,9 +4708,9 @@ gkyl_tok_geo_calc(
 )
 {
   if (tok_optional_requested(inp)) {
-    tok_optional_cache_clear();
-    tok_optional_calc(up, nrange, geo, inp, position_map);
-    tok_optional_cache_clear();
+    struct tok_optional_workspace *work = tok_optional_workspace_new();
+    tok_optional_calc(up, nrange, geo, inp, position_map, work);
+    tok_optional_workspace_release(work);
     return;
   }
   const double *rxpt, *zxpt;
@@ -5013,9 +5013,9 @@ gkyl_tok_geo_calc_interior(
 )
 {
   if (tok_optional_requested(inp)) {
-    tok_optional_cache_clear();
-    tok_optional_calc_interior(up, nrange, dzc, geo, inp, position_map);
-    tok_optional_cache_clear();
+    struct tok_optional_workspace *work = tok_optional_workspace_new();
+    tok_optional_calc_interior(up, nrange, dzc, geo, inp, position_map, work);
+    tok_optional_workspace_release(work);
     return;
   }
   geo->rleft = inp->rleft;
@@ -5307,9 +5307,9 @@ gkyl_tok_geo_calc_surface(
 )
 {
   if (tok_optional_requested(inp)) {
-    tok_optional_cache_clear();
-    tok_optional_calc_surface(up, dir, nrange, dzc, geo, inp, position_map);
-    tok_optional_cache_clear();
+    struct tok_optional_workspace *work = tok_optional_workspace_new();
+    tok_optional_calc_surface(up, dir, nrange, dzc, geo, inp, position_map, work);
+    tok_optional_workspace_release(work);
     return;
   }
   geo->rleft = inp->rleft;
@@ -5664,9 +5664,9 @@ double
 gkyl_tok_geo_separatrix_arc(const struct gkyl_tok_geo_grid_inp *inp, struct gkyl_tok_geo *geo)
 {
   if (tok_optional_requested(inp)) {
-    tok_optional_cache_clear();
-    double length = tok_optional_separatrix_arc(inp, geo);
-    tok_optional_cache_clear();
+    struct tok_optional_workspace *work = tok_optional_workspace_new();
+    double length = tok_optional_separatrix_arc(inp, geo, work);
+    tok_optional_workspace_release(work);
     return length;
   }
   bool split_core = inp->ftype == GKYL_GEOMETRY_TOKAMAK_CORE_R ||
@@ -5713,12 +5713,12 @@ gkyl_tok_geo_set_extent(
 )
 {
   if (tok_optional_requested(inp)) {
-    tok_optional_cache_clear();
-    tok_optional_set_extent(inp, geo, theta_lo, theta_up);
+    struct tok_optional_workspace *work = tok_optional_workspace_new();
+    tok_optional_set_extent(inp, geo, theta_lo, theta_up, work);
     // Shared consumers, including compression, need the measured block labels.
     inp->block_theta_lo = *theta_lo;
     inp->block_theta_up = *theta_up;
-    tok_optional_cache_clear();
+    tok_optional_workspace_release(work);
     return;
   }
   tok_geo_set_extent(inp, geo, theta_lo, theta_up);

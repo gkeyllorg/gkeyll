@@ -5,6 +5,23 @@
 #include <stdint.h>
 #include <string.h>
 
+// Opaque, operation-owned tracing caches; never shared between concurrent operations.
+struct tok_optional_workspace;
+
+/**
+ * Allocate an empty workspace for one optional geometry or sizing operation.
+ *
+ * @return Owned workspace; release after the operation completes.
+ */
+struct tok_optional_workspace *tok_optional_workspace_new(void);
+
+/**
+ * Release cached traces and all storage owned by a workspace.
+ *
+ * @param work Owned workspace; must not be used after this call.
+ */
+void tok_optional_workspace_release(struct tok_optional_workspace *work);
+
 /**
  * Select only explicitly requested component 4--6 construction features.
  *
@@ -90,10 +107,24 @@ bool tok_ext_turning_point(
   double *rturn, double *zturn
 );
 
+/**
+ * Locate a flux row's endpoints and prepare its arc-length state.
+ *
+ * @param inp Block endpoint and normalization inputs.
+ * @param geo Equilibrium and mutable block geometry state.
+ * @param arc_ctx Row tracing state to populate.
+ * @param pctx Plate root-solving context.
+ * @param psi_curr Row flux.
+ * @param alpha_curr Field-line label.
+ * @param arc_memo Arc-integration cache for the row.
+ * @param arc_memo_left Arc-integration cache for the inboard branch.
+ * @param arc_memo_right Arc-integration cache for the outboard branch.
+ * @param work Tracing workspace owned by the current operation.
+ */
 void tok_optional_find_endpoints(
   struct gkyl_tok_geo_grid_inp *inp, struct gkyl_tok_geo *geo, struct arc_length_ctx *arc_ctx,
   struct plate_ctx *pctx, double psi_curr, double alpha_curr, double *arc_memo,
-  double *arc_memo_left, double *arc_memo_right
+  double *arc_memo_left, double *arc_memo_right, struct tok_optional_workspace *work
 );
 
 /* Initialize only the state needed by the ordered X-point mapping.  Unlike
@@ -108,11 +139,18 @@ bool tok_xpt_classify_branch_at_point(
   double Zpoint, double psi, bool *resolved, bool *on_right
 );
 
-/*
- * Used to set theta extents when using a global normalization factor
- * */
+/**
+ * Set theta extents and equilibrium state for optional arc normalization.
+ *
+ * @param inp Block inputs; receives measured arc information.
+ * @param geo Equilibrium and mutable block geometry state.
+ * @param theta_lo Output lower computational extent.
+ * @param theta_up Output upper computational extent.
+ * @param work Tracing workspace owned by the current operation.
+ */
 void tok_optional_geo_set_extent(
-  struct gkyl_tok_geo_grid_inp *inp, struct gkyl_tok_geo *geo, double *theta_lo, double *theta_up
+  struct gkyl_tok_geo_grid_inp *inp, struct gkyl_tok_geo *geo, double *theta_lo, double *theta_up,
+  struct tok_optional_workspace *work
 );
 
 /*
@@ -184,15 +222,26 @@ bool tok_wall_curve_inside(
   const struct gkyl_efit *efit, const double p0[2], const double pm[2], const double p1[2]
 );
 
-/** Single-null SOL rows on the legacy construction at exact arc (see
- * tok_geo.c). Builds this thread's row trace for psi and returns its exact
- * arcs: *arc_right (strike to the top on the right) and *arc_tot; for the
- * separatrix also sep_arcs = {strike->X, X->top right, top->X left, X->strike}.
- * Either output may be null. False when disabled or the trace fails, and the
- * caller keeps the integrated arcs. */
+/**
+ * Build an LSN row in the workspace and measure its exact contour arcs.
+ *
+ * @param geo Equilibrium supplying the flux surface.
+ * @param psi Row flux.
+ * @param zmin_right Outboard strike height [m].
+ * @param zmax Height joining the outboard and inboard branches [m].
+ * @param zmin_left Inboard strike height [m].
+ * @param rright Outboard radial root reference [m].
+ * @param rleft Inboard radial root reference [m].
+ * @param arc_right Optional output arc from outboard strike to the top [m].
+ * @param arc_tot Optional output total row arc [m].
+ * @param sep_arcs Optional four separatrix arcs, split at both X-point encounters and the top [m].
+ * @param work Tracing workspace owned by the current operation.
+ * @return True on success; false when a required trace or separatrix split is unavailable.
+ */
 bool tok_optional_lsn_row(
   const struct gkyl_tok_geo *geo, double psi, double zmin_right, double zmax, double zmin_left,
-  double rright, double rleft, double *arc_right, double *arc_tot, double sep_arcs[4]
+  double rright, double rleft, double *arc_right, double *arc_tot, double sep_arcs[4],
+  struct tok_optional_workspace *work
 );
 
 // How finely the plate root finder resolves a declared plate: uniform samples
@@ -366,10 +415,13 @@ void tok_append_arc(struct tok_flux_trace *row, double r, double z, double lengt
  * @param geo Equilibrium supplying the shared tracing primitives.
  * @param inp Block inputs and optional feature settings.
  * @param position_map Computational position maps.
+ * @param work Tracing workspace owned by the current operation.
+
  */
 void tok_optional_calc(
   struct gk_geometry *up, struct gkyl_range *nrange, struct gkyl_tok_geo *geo,
-  struct gkyl_tok_geo_grid_inp *inp, struct gkyl_position_map *position_map
+  struct gkyl_tok_geo_grid_inp *inp, struct gkyl_position_map *position_map,
+  struct tok_optional_workspace *work
 );
 
 /**
@@ -381,10 +433,13 @@ void tok_optional_calc(
  * @param geo Equilibrium supplying the shared tracing primitives.
  * @param inp Block inputs and optional feature settings.
  * @param position_map Computational position maps.
+ * @param work Tracing workspace owned by the current operation.
+
  */
 void tok_optional_calc_interior(
   struct gk_geometry *up, struct gkyl_range *nrange, double dzc[3], struct gkyl_tok_geo *geo,
-  struct gkyl_tok_geo_grid_inp *inp, struct gkyl_position_map *position_map
+  struct gkyl_tok_geo_grid_inp *inp, struct gkyl_position_map *position_map,
+  struct tok_optional_workspace *work
 );
 
 /**
@@ -397,11 +452,13 @@ void tok_optional_calc_interior(
  * @param geo Equilibrium supplying the shared tracing primitives.
  * @param inp Block inputs and optional feature settings.
  * @param position_map Computational position maps.
+ * @param work Tracing workspace owned by the current operation.
+
  */
 void tok_optional_calc_surface(
   struct gk_geometry *up, int dir, struct gkyl_range *nrange, double dzc[3],
   struct gkyl_tok_geo *geo, struct gkyl_tok_geo_grid_inp *inp,
-  struct gkyl_position_map *position_map
+  struct gkyl_position_map *position_map, struct tok_optional_workspace *work
 );
 
 /**
@@ -411,9 +468,12 @@ void tok_optional_calc_surface(
  * @param geo Equilibrium to trace.
  * @param theta_lo Output lower computational extent.
  * @param theta_up Output upper computational extent.
+ * @param work Tracing workspace owned by the current operation.
+
  */
 void tok_optional_set_extent(
-  struct gkyl_tok_geo_grid_inp *inp, struct gkyl_tok_geo *geo, double *theta_lo, double *theta_up
+  struct gkyl_tok_geo_grid_inp *inp, struct gkyl_tok_geo *geo, double *theta_lo, double *theta_up,
+  struct tok_optional_workspace *work
 );
 
 /**
@@ -421,10 +481,12 @@ void tok_optional_set_extent(
  *
  * @param inp Block inputs and optional feature settings.
  * @param geo Equilibrium to trace.
+ * @param work Tracing workspace owned by the current operation.
  * @return Poloidal arc length in metres, or -1 if unavailable.
  */
 double tok_optional_separatrix_arc(
-  const struct gkyl_tok_geo_grid_inp *inp, struct gkyl_tok_geo *geo
+  const struct gkyl_tok_geo_grid_inp *inp, struct gkyl_tok_geo *geo,
+  struct tok_optional_workspace *work
 );
 
 void set_lower_iwl_plate(
@@ -436,11 +498,6 @@ void set_upper_iwl_plate(
 );
 
 /**
- * Release retained feature caches after a geometry or sizing pass.
- */
-void tok_optional_cache_clear(void);
-
-/**
  * Sample the production corner map without wall containment enforcement or wall-trial capture.
  * Endpoint and optional tracer selection remain unchanged.
  *
@@ -449,10 +506,13 @@ void tok_optional_cache_clear(void);
  * @param geo Equilibrium and tracing state.
  * @param inp Block endpoint and optional construction rules.
  * @param position_map Resolved position map.
+ * @param work Tracing workspace owned by the current operation.
+
  */
 void tok_optional_calc_boundary(
   struct gk_geometry *up, struct gkyl_range *nrange, struct gkyl_tok_geo *geo,
-  struct gkyl_tok_geo_grid_inp *inp, struct gkyl_position_map *position_map
+  struct gkyl_tok_geo_grid_inp *inp, struct gkyl_position_map *position_map,
+  struct tok_optional_workspace *work
 );
 
 // Whether a missing callback can be obtained from the opposite half-domain.

@@ -56,9 +56,9 @@ tok_sample_block_edge(
   gk_geometry_corn_alloc_expansions(&up);
   // Keep optional endpoint/trace selection, without running its containment stage.
   if (tok_optional_requested(inp)) {
-    tok_optional_cache_clear();
-    tok_optional_calc_boundary(&up, &up.nrange_corn, geo, inp, pmap);
-    tok_optional_cache_clear();
+    struct tok_optional_workspace *work = tok_optional_workspace_new();
+    tok_optional_calc_boundary(&up, &up.nrange_corn, geo, inp, pmap, work);
+    tok_optional_workspace_release(work);
   } else {
     gkyl_tok_geo_calc(&up, &up.nrange_corn, geo, inp, pmap);
   }

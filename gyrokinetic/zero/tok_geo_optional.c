@@ -16,6 +16,98 @@
 #include <gkyl_tok_geo_wall_trial_priv.h>
 #include <gkyl_tok_geo_wall_target_priv.h>
 
+// Optional tracing work is owned by one geometry calculation or sizing operation.
+#define TOK_EXT_CHAIN_MAX 6
+
+// Refined contour points with their arc increments or cumulative arcs.
+struct tok_leaves {
+  double *r; // Owned radial coordinates of the refined points [m].
+  double *z; // Owned vertical coordinates of the refined points [m].
+  double *arc; // Owned arc increments, or cumulative arcs after trace assembly [m].
+  int n; // Number of populated points.
+  int cap; // Allocated capacity of each coordinate/arc array.
+};
+
+// One retained true-arc refinement and its lookup/replacement state.
+struct tok_arc_cache_slot {
+  const double *tr; // Borrowed input trace's radial coordinates [m].
+  const double *tz; // Borrowed input trace's vertical coordinates [m].
+  const double *ts; // Borrowed input trace's cumulative chord lengths [m].
+  int n; // Number of points in the input trace.
+  double psi; // Flux surface on which the trace was refined.
+  uint64_t signature; // Hash of input trace values, detecting reuse of modified arrays.
+  bool valid; // Whether the stored refinement matches the recorded input key.
+  struct tok_leaves lv; // Owned refined points and cumulative true arc lengths.
+  unsigned long used; // Last-access counter used for least-recently-used replacement.
+};
+
+// Inputs determining a chain cut within one equilibrium operation.
+struct tok_ext_cut_key {
+  double psisep; // Separatrix flux for the active equilibrium.
+  double psi0; // Reference flux defining the X-point rays; zero for separatrix keys.
+  double psi; // Flux surface whose chain cuts are requested.
+  double rleft; // Inboard radial root-selection reference [m].
+  double rright; // Outboard radial root-selection reference [m].
+  double zmin; // General lower vertical bound [m].
+  double zmax; // General upper vertical bound [m].
+  double zmin_left; // Lower inboard endpoint height [m].
+  double zmin_right; // Lower outboard endpoint height [m].
+  double zmax_left; // Upper inboard endpoint height [m].
+  double zmax_right; // Upper outboard endpoint height [m].
+  plate_func plate_lower; // Declared lower plate callback used to locate strikes.
+  plate_func plate_upper; // Declared upper plate callback used to locate strikes.
+  enum gkyl_tok_geo_type chain; // First block type identifying the connected chain.
+  bool half_domain; // Whether the chain uses a reflected half-domain layout.
+  bool use_cubics; // Whether tracing uses the cubic flux reconstruction.
+  bool plate_spec; // Whether plate callbacks specify the material endpoints.
+};
+
+// Cached chain cut coordinates and their replacement state.
+struct tok_ext_cut_slot {
+  struct tok_ext_cut_key key; // Inputs identifying the cached chain cuts.
+  bool valid; // Whether the cuts or separatrix fractions were computed successfully.
+  double r[TOK_EXT_CHAIN_MAX + 1]; // Cut radii [m], or normalized arcs in the separatrix cache.
+  double z[TOK_EXT_CHAIN_MAX + 1]; // Cut heights [m]; unused for separatrix fractions.
+  unsigned long used; // Last-access counter used for least-recently-used replacement.
+};
+
+// Reusable LSN contour with cumulative arc and field-line angle.
+struct tok_lsn_row {
+  double psi; // Flux surface represented by this row.
+  bool valid; // Whether the row's contour and cumulative arcs are available.
+  int n; // Number of populated trace points.
+  int cap; // Allocated capacity of each trace array.
+  double *r; // Owned radial coordinates along the row [m].
+  double *z; // Owned vertical coordinates along the row [m].
+  double *s; // Owned cumulative true arc from the outboard strike [m].
+  double *p; // Owned cumulative field-line toroidal angle from the outboard strike [rad].
+  double phi_mid; // Field-line toroidal angle at the outboard midplane crossing [rad].
+  bool phi_valid; // Whether field-line angle integration succeeded along the row.
+  bool have_mid; // Whether the outboard midplane angle was located successfully.
+};
+
+// Owned caches and reusable arrays for one optional geometry operation.
+struct tok_optional_workspace {
+  struct tok_arc_cache_slot arc_cache[4]; // Refined contour arcs reused within this operation.
+  unsigned long arc_cache_clock; // Last-access counter shared by the arc-cache slots.
+  struct tok_leaves chain_leaves[TOK_EXT_CHAIN_MAX]; // Owned refinements of the current chain row.
+  struct tok_ext_cut_slot *cut_table; // Owned, lazily allocated table of off-separatrix cuts.
+  struct tok_ext_cut_slot cut_sep_cache[4]; // Separatrix arc fractions defining chain cuts.
+  unsigned long cut_clock; // Last-access counter shared by both cut caches.
+  struct tok_lsn_row lsn_row; // Owned current LSN trace, cumulative arc and toroidal phase.
+};
+
+/**
+ * Allocate an empty workspace for one optional geometry or sizing operation.
+ *
+ * @return Owned workspace; release with tok_optional_workspace_release.
+ */
+struct tok_optional_workspace *
+tok_optional_workspace_new(void)
+{
+  return gkyl_calloc(1, sizeof(struct tok_optional_workspace));
+}
+
 /**
  * Apply the optional block's arc normalization before evaluating shared tangents.
  *
@@ -1896,14 +1988,15 @@ tok_ext_fixed_z(const struct gkyl_tok_geo_grid_inp *inp, enum tok_ext_fixed_z_sl
 
 static bool tok_ext_arc_cut_point(
   const struct gkyl_tok_geo_grid_inp *inp, const struct arc_length_ctx *arc_ctx,
-  const struct tok_ext_endpoint *endpoint, double psi, double *r, double *z
+  const struct tok_ext_endpoint *endpoint, double psi, double *r, double *z,
+  struct tok_optional_workspace *work
 );
 
 static bool
 tok_ext_endpoint_point(
   const struct gkyl_tok_geo_grid_inp *inp, const struct arc_length_ctx *arc_ctx,
   const struct tok_ext_endpoint *endpoint, double psi, bool separatrix, double *r, double *z,
-  bool *ambiguous
+  bool *ambiguous, struct tok_optional_workspace *work
 )
 {
   const struct gkyl_tok_geo *geo = arc_ctx->geo;
@@ -1918,7 +2011,7 @@ tok_ext_endpoint_point(
     if (!arc_ctx->ext_raw_ray_endpoints) {
       // Both blocks at the face place this point from the same chain, so the
       // crossing ambiguity below is resolved inside the cut, symmetrically.
-      return tok_ext_arc_cut_point(inp, arc_ctx, endpoint, psi, r, z);
+      return tok_ext_arc_cut_point(inp, arc_ctx, endpoint, psi, r, z, work);
     }
     return tok_ext_fixed_ray_endpoint(inp, arc_ctx, endpoint, psi, r, z, ambiguous);
   }
@@ -3550,7 +3643,8 @@ tok_ext_route_trace(
 static bool
 tok_ext_build_domain_trace(
   const struct gkyl_tok_geo_grid_inp *inp, struct arc_length_ctx *arc_ctx, double psi,
-  bool separatrix, double *r, double *z, double *s, int *nout, bool *param_is_r, bool *closed
+  bool separatrix, double *r, double *z, double *s, int *nout, bool *param_is_r, bool *closed,
+  struct tok_optional_workspace *work
 )
 {
   struct tok_ext_topology top;
@@ -3564,9 +3658,9 @@ tok_ext_build_domain_trace(
   double r0 = 0.0, z0 = 0.0, r1 = 0.0, z1 = 0.0;
   bool amb_lo = false, amb_up = false;
   bool lower_ok =
-    tok_ext_endpoint_point(inp, arc_ctx, &top.lower, psi, separatrix, &r0, &z0, &amb_lo);
+    tok_ext_endpoint_point(inp, arc_ctx, &top.lower, psi, separatrix, &r0, &z0, &amb_lo, work);
   bool upper_ok =
-    tok_ext_endpoint_point(inp, arc_ctx, &top.upper, psi, separatrix, &r1, &z1, &amb_up);
+    tok_ext_endpoint_point(inp, arc_ctx, &top.upper, psi, separatrix, &r1, &z1, &amb_up, work);
   if (!lower_ok || !upper_ok) {
     fprintf(
       stderr,
@@ -3634,7 +3728,7 @@ tok_ext_build_domain_trace(
     if (!arc_ctx->ext_ray_use_last_crossing) {
       arc_ctx->ext_ray_use_last_crossing = true;
       bool retry_ok = tok_ext_build_domain_trace(
-        inp, arc_ctx, psi, separatrix, r, z, s, nout, param_is_r, closed
+        inp, arc_ctx, psi, separatrix, r, z, s, nout, param_is_r, closed, work
       );
       arc_ctx->ext_ray_use_last_crossing = false;
       if (retry_ok) {
@@ -3681,7 +3775,7 @@ tok_ext_build_domain_trace(
     if (tok_ext_ray_peer_far_endpoint(inp, ray, &peer_far)) {
       double pr = 0.0, pz = 0.0;
       bool peer_ok =
-        tok_ext_endpoint_point(inp, arc_ctx, &peer_far, psi, separatrix, &pr, &pz, NULL);
+        tok_ext_endpoint_point(inp, arc_ctx, &peer_far, psi, separatrix, &pr, &pz, NULL, work);
       double *probe = NULL;
       if (peer_ok) {
         probe = gkyl_malloc(sizeof(double[3 * (size_t)n]));
@@ -3699,7 +3793,8 @@ tok_ext_build_domain_trace(
         bool alt_param = false, alt_closed = false;
         arc_ctx->ext_ray_use_last_crossing = true;
         bool alt_ok = tok_ext_build_domain_trace(
-          inp, arc_ctx, psi, separatrix, alt, alt + n, alt + 2 * n, &alt_n, &alt_param, &alt_closed
+          inp, arc_ctx, psi, separatrix, alt, alt + n, alt + 2 * n, &alt_n, &alt_param, &alt_closed,
+          work
         );
         arc_ctx->ext_ray_use_last_crossing = false;
         if (alt_ok && alt_n > 0) {
@@ -3882,10 +3977,6 @@ tok_optional_chord_solve(
 // error), or the piece is no longer than the contour solve locates points to.
 // Appends each piece's END point and the piece's TRUE arc. False if a midpoint
 // cannot be put on the contour.
-struct tok_leaves {
-  double *r, *z, *arc;
-  int n, cap;
-};
 
 static bool
 tok_leaves_push(struct tok_leaves *lv, double r, double z, double arc)
@@ -3995,22 +4086,11 @@ tok_leaves_point(
 // times with the same trace (the row rule alone, thousands per row). A few
 // slots, keyed by the arrays and a signature of their contents, so a buffer
 // refilled for another surface misses. lv.arc holds the CUMULATIVE true arc.
-struct tok_arc_cache_slot {
-  const double *tr, *tz, *ts;
-  int n;
-  double psi;
-  uint64_t signature;
-  bool valid;
-  struct tok_leaves lv;
-  unsigned long used;
-};
-static _Thread_local struct tok_arc_cache_slot tok_arc_cache[4];
-static _Thread_local unsigned long tok_arc_cache_clock;
 
 static const struct tok_leaves *
 tok_trace_true_arc(
   const struct gkyl_tok_geo *geo, double psi, const double *tr, const double *tz, const double *ts,
-  int n
+  int n, struct tok_optional_workspace *work
 )
 {
   uint64_t signature = UINT64_C(1469598103934665603);
@@ -4021,12 +4101,12 @@ tok_trace_true_arc(
       signature = (signature ^ bytes[j]) * UINT64_C(1099511628211);
     }
   }
-  struct tok_arc_cache_slot *slot = &tok_arc_cache[0];
+  struct tok_arc_cache_slot *slot = &work->arc_cache[0];
   for (int k = 0; k < 4; ++k) {
-    struct tok_arc_cache_slot *c = &tok_arc_cache[k];
+    struct tok_arc_cache_slot *c = &work->arc_cache[k];
     if (c->valid && c->tr == tr && c->tz == tz && c->ts == ts && c->n == n && c->psi == psi &&
         c->signature == signature) {
-      c->used = ++tok_arc_cache_clock;
+      c->used = ++work->arc_cache_clock;
       return &c->lv;
     }
     if (c->used < slot->used) {
@@ -4045,7 +4125,7 @@ tok_trace_true_arc(
   slot->psi = psi;
   slot->signature = signature;
   slot->valid = true;
-  slot->used = ++tok_arc_cache_clock;
+  slot->used = ++work->arc_cache_clock;
   return &slot->lv;
 }
 
@@ -4079,8 +4159,6 @@ tok_trace_true_arc(
 // talking to each other: the construction the ray-crossing probe in
 // tok_ext_build_domain_trace already relies on.  The separatrix row is not
 // cut here; its ends are the X points.
-
-#define TOK_EXT_CHAIN_MAX 6
 
 struct tok_ext_chain {
   enum gkyl_tok_geo_type ftype[TOK_EXT_CHAIN_MAX];
@@ -4241,19 +4319,18 @@ tok_ext_chain_end(const struct tok_ext_chain *ch, int k)
 
 // One row of a chain: its points, with the faces at the straight-ray
 // crossings, and the true arc S[k] from point 0 to point k along the row.  The
-// segments' true-arc refinements stay in tok_ext_chain_leaves until the next
+// segments' true-arc refinements stay in work->chain_leaves until the next
 // row is built.
 struct tok_ext_chain_row {
   double r[TOK_EXT_CHAIN_MAX + 1], z[TOK_EXT_CHAIN_MAX + 1];
   double s[TOK_EXT_CHAIN_MAX + 1];
 };
-static _Thread_local struct tok_leaves tok_ext_chain_leaves[TOK_EXT_CHAIN_MAX];
 
 static bool
 tok_ext_chain_row_build(
   const struct gkyl_tok_geo_grid_inp *inp, const struct arc_length_ctx *arc_ctx,
   const struct tok_ext_chain *ch, double psi, bool separatrix, bool use_last,
-  struct tok_ext_chain_row *row
+  struct tok_ext_chain_row *row, struct tok_optional_workspace *work
 )
 {
   const struct gkyl_tok_geo *geo = arc_ctx->geo;
@@ -4272,7 +4349,7 @@ tok_ext_chain_row_build(
     struct gkyl_tok_geo_grid_inp pin = *inp;
     pin.ftype = ch->ftype[k < ch->nseg ? k : ch->nseg - 1];
     if (!tok_ext_endpoint_point(
-          &pin, &sc, tok_ext_chain_end(ch, k), psi, separatrix, &row->r[k], &row->z[k], 0
+          &pin, &sc, tok_ext_chain_end(ch, k), psi, separatrix, &row->r[k], &row->z[k], 0, work
         )) {
       return false;
     }
@@ -4303,7 +4380,7 @@ tok_ext_chain_row_build(
         buf + 2 * cap, &param
       );
     }
-    struct tok_leaves *lv = &tok_ext_chain_leaves[j];
+    struct tok_leaves *lv = &work->chain_leaves[j];
     ok = ok && tok_trace_leaves(geo, psi, buf, buf + cap, n, lv) && lv->n > 1 &&
          lv->arc[lv->n - 1] > 0.0;
     if (ok) {
@@ -4318,7 +4395,8 @@ tok_ext_chain_row_build(
 static bool
 tok_ext_chain_point_at(
   const struct gkyl_tok_geo *geo, double psi, const struct tok_ext_chain *ch,
-  const struct tok_ext_chain_row *row, double at, double *r, double *z
+  const struct tok_ext_chain_row *row, double at, double *r, double *z,
+  struct tok_optional_workspace *work
 )
 {
   int j = 0;
@@ -4328,22 +4406,15 @@ tok_ext_chain_point_at(
   const double len = row->s[j + 1] - row->s[j];
   const double into = fmin(len, fmax(0.0, at - row->s[j]));
   return tok_leaves_point(
-    geo, psi, &tok_ext_chain_leaves[j], ch->reversed[j] ? len - into : into, r, z
+    geo, psi, &work->chain_leaves[j], ch->reversed[j] ? len - into : into, r, z
   );
 }
 
 // What a chain row's cut depends on besides the chain and psi: the
 // equilibrium, the plates, and the declared sides and fixed Z's.  Keyed by
-// value within one construction/sizing pass. Public entry points clear these
-// caches before and after each pass, so a different equilibrium, explicit
+// value within one construction/sizing pass. Public entry points own a fresh workspace
+// for each pass, so a different equilibrium, explicit
 // target, or callback's changed data cannot reuse a previous pass's entries.
-struct tok_ext_cut_key {
-  double psisep, psi0, psi;
-  double rleft, rright, zmin, zmax, zmin_left, zmin_right, zmax_left, zmax_right;
-  plate_func plate_lower, plate_upper;
-  enum gkyl_tok_geo_type chain; // the chain's first block
-  bool half_domain, use_cubics, plate_spec;
-};
 
 static struct tok_ext_cut_key
 tok_ext_cut_key_of(
@@ -4393,15 +4464,6 @@ tok_ext_cut_key_eq(const struct tok_ext_cut_key *a, const struct tok_ext_cut_key
 // fractions live in a small table of their own.
 #define TOK_EXT_CUT_SETS 4096
 #define TOK_EXT_CUT_WAYS 4
-struct tok_ext_cut_slot {
-  struct tok_ext_cut_key key;
-  bool valid;
-  double r[TOK_EXT_CHAIN_MAX + 1], z[TOK_EXT_CHAIN_MAX + 1];
-  unsigned long used;
-};
-static _Thread_local struct tok_ext_cut_slot *tok_ext_cut_table;
-static _Thread_local struct tok_ext_cut_slot tok_ext_cut_sep_cache[4];
-static _Thread_local unsigned long tok_ext_cut_clock;
 
 static uint64_t
 tok_ext_cut_hash(const struct tok_ext_cut_key *key)
@@ -4423,14 +4485,15 @@ tok_ext_cut_hash(const struct tok_ext_cut_key *key)
 // reset to `key` (miss).
 static struct tok_ext_cut_slot *
 tok_ext_cut_lookup(
-  struct tok_ext_cut_slot *slots, int nslot, const struct tok_ext_cut_key *key, bool *hit
+  struct tok_ext_cut_slot *slots, int nslot, const struct tok_ext_cut_key *key, bool *hit,
+  struct tok_optional_workspace *work
 )
 {
   struct tok_ext_cut_slot *lru = &slots[0];
   for (int k = 0; k < nslot; ++k) {
     struct tok_ext_cut_slot *c = &slots[k];
     if (c->valid && tok_ext_cut_key_eq(&c->key, key)) {
-      c->used = ++tok_ext_cut_clock;
+      c->used = ++work->cut_clock;
       *hit = true;
       return c;
     }
@@ -4438,27 +4501,32 @@ tok_ext_cut_lookup(
       lru = c;
     }
   }
-  *lru = (struct tok_ext_cut_slot){.key = *key, .used = ++tok_ext_cut_clock};
+  *lru = (struct tok_ext_cut_slot){.key = *key, .used = ++work->cut_clock};
   *hit = false;
   return lru;
 }
 
 static struct tok_ext_cut_slot *
-tok_ext_cut_table_lookup(const struct tok_ext_cut_key *key, bool *hit)
+tok_ext_cut_table_lookup(
+  const struct tok_ext_cut_key *key, bool *hit, struct tok_optional_workspace *work
+)
 {
-  if (!tok_ext_cut_table) {
-    // Per thread; released by tok_optional_cache_clear at the pass boundary.
-    tok_ext_cut_table =
+  if (!work->cut_table) {
+    // Allocate on first use; the operation owns this table through work.
+    work->cut_table =
       gkyl_calloc((size_t)TOK_EXT_CUT_SETS * TOK_EXT_CUT_WAYS, sizeof(struct tok_ext_cut_slot));
   }
   const size_t set = (size_t)(tok_ext_cut_hash(key) % TOK_EXT_CUT_SETS);
-  return tok_ext_cut_lookup(tok_ext_cut_table + set * TOK_EXT_CUT_WAYS, TOK_EXT_CUT_WAYS, key, hit);
+  return tok_ext_cut_lookup(
+    work->cut_table + set * TOK_EXT_CUT_WAYS, TOK_EXT_CUT_WAYS, key, hit, work
+  );
 }
 
 static bool
 tok_ext_arc_cut_point(
   const struct gkyl_tok_geo_grid_inp *inp, const struct arc_length_ctx *arc_ctx,
-  const struct tok_ext_endpoint *endpoint, double psi, double *r, double *z
+  const struct tok_ext_endpoint *endpoint, double psi, double *r, double *z,
+  struct tok_optional_workspace *work
 )
 {
   const struct gkyl_tok_geo *geo = arc_ctx->geo;
@@ -4490,7 +4558,7 @@ tok_ext_arc_cut_point(
   bool hit = false;
   const struct tok_ext_cut_key key =
     tok_ext_cut_key_of(inp, geo, arc_ctx->xpt_ray_psi0, psi, ch.ftype[0]);
-  struct tok_ext_cut_slot *cut = tok_ext_cut_table_lookup(&key, &hit);
+  struct tok_ext_cut_slot *cut = tok_ext_cut_table_lookup(&key, &hit, work);
   if (hit) {
     *r = cut->r[k];
     *z = cut->z[k];
@@ -4500,10 +4568,10 @@ tok_ext_arc_cut_point(
   // The separatrix row's fractions F[k] = s[k] / s[nseg] (kept in sep->r).
   const struct tok_ext_cut_key sep_key =
     tok_ext_cut_key_of(inp, geo, 0.0, geo->psisep, ch.ftype[0]);
-  struct tok_ext_cut_slot *sep = tok_ext_cut_lookup(tok_ext_cut_sep_cache, 4, &sep_key, &hit);
+  struct tok_ext_cut_slot *sep = tok_ext_cut_lookup(work->cut_sep_cache, 4, &sep_key, &hit, work);
   struct tok_ext_chain_row row;
   if (!hit) {
-    if (!tok_ext_chain_row_build(inp, arc_ctx, &ch, geo->psisep, true, false, &row)) {
+    if (!tok_ext_chain_row_build(inp, arc_ctx, &ch, geo->psisep, true, false, &row, work)) {
       fprintf(
         stderr, "TOK_EXT_ARC_CUT REFUSED ftype=%d reason=separatrix_chain_untraceable psi=%.17g\n",
         inp->ftype, geo->psisep
@@ -4520,8 +4588,8 @@ tok_ext_arc_cut_point(
   // Straight-ray crossings first; if a segment cannot be traced from them,
   // both blocks retry the whole chain at the last crossings (see
   // tok_ext_build_domain_trace on why the ray alone cannot choose).
-  if (!tok_ext_chain_row_build(inp, arc_ctx, &ch, psi, false, false, &row) &&
-      !tok_ext_chain_row_build(inp, arc_ctx, &ch, psi, false, true, &row)) {
+  if (!tok_ext_chain_row_build(inp, arc_ctx, &ch, psi, false, false, &row, work) &&
+      !tok_ext_chain_row_build(inp, arc_ctx, &ch, psi, false, true, &row, work)) {
     fprintf(
       stderr, "TOK_EXT_ARC_CUT REFUSED ftype=%d reason=chain_untraceable psi=%.17g segments=%d\n",
       inp->ftype, psi, ch.nseg
@@ -4552,7 +4620,7 @@ tok_ext_arc_cut_point(
     cut->z[j] = row.z[j];
   }
   for (int j = ch.cyclic ? 0 : 1; j < ch.nseg; ++j) {
-    if (!tok_ext_chain_point_at(geo, psi, &ch, &row, at[j], &cut->r[j], &cut->z[j])) {
+    if (!tok_ext_chain_point_at(geo, psi, &ch, &row, at[j], &cut->r[j], &cut->z[j], work)) {
       fprintf(
         stderr, "TOK_EXT_ARC_CUT REFUSED ftype=%d reason=cut_unsolved psi=%.17g point=%d\n",
         inp->ftype, psi, j
@@ -4667,7 +4735,7 @@ tok_phi_into_bracket(
 static bool
 tok_trace_sample(
   const struct gkyl_tok_geo *geo, double psi, const double *tr, const double *tz, const double *ts,
-  int n, bool param_is_r, double u, double *r, double *z
+  int n, bool param_is_r, double u, double *r, double *z, struct tok_optional_workspace *work
 )
 {
   if (n < 2 || !(ts[n - 1] > 0.0)) {
@@ -4691,7 +4759,7 @@ tok_trace_sample(
   }
   // Arc-exact first (see the arc-exact sampling section): the trace
   // refined to the contour's true arc, the point at its true arc fraction.
-  const struct tok_leaves *lv = tok_trace_true_arc(geo, psi, tr, tz, ts, n);
+  const struct tok_leaves *lv = tok_trace_true_arc(geo, psi, tr, tz, ts, n, work);
   if (lv && lv->n > 1 && lv->arc[lv->n - 1] > 0.0 &&
       tok_leaves_point(geo, psi, lv, u * lv->arc[lv->n - 1], r, z)) {
     return true;
@@ -5104,7 +5172,7 @@ tok_ext_row_rule_try(
   const struct gkyl_tok_geo *geo, double psi, const double *cr, const double *cz, const double *cs,
   int cn, bool cparam, const double *wproj, const double *wprev, int n, int ncell, double lambda,
   const double *ppr, const double *ppz, const double *pps, int ppn, bool ppparam, double ppsi,
-  double *w, double *qr, double *qz
+  double *w, double *qr, double *qz, struct tok_optional_workspace *work
 )
 {
   for (int i = 0; i < n; ++i) {
@@ -5129,7 +5197,7 @@ tok_ext_row_rule_try(
     double xr_prev = 0.0, xz_prev = 0.0;
     for (int i = 0; i < n; ++i) {
       double xr = 0.0, xz = 0.0;
-      if (!tok_trace_sample(geo, psi, cr, cz, cs, cn, cparam, w[i], &xr, &xz)) {
+      if (!tok_trace_sample(geo, psi, cr, cz, cs, cn, cparam, w[i], &xr, &xz, work)) {
         return 2;
       }
       if (i > 0 && !(hypot(xr - xr_prev, xz - xz_prev) > 0.0)) {
@@ -5177,10 +5245,10 @@ tok_ext_row_rule_try(
       double wp = wprev[i] + f * (wprev[i + 1] - wprev[i]);
       double *xr = g < 0 ? &qr[j] : &qg_r[2 * j + g], *xz = g < 0 ? &qz[j] : &qg_z[2 * j + g];
       double *yr = g < 0 ? &pr_c[j] : &pg_r[2 * j + g], *yz = g < 0 ? &pz_c[j] : &pg_z[2 * j + g];
-      if (!tok_trace_sample(geo, psi, cr, cz, cs, cn, cparam, wc, xr, xz)) {
+      if (!tok_trace_sample(geo, psi, cr, cz, cs, cn, cparam, wc, xr, xz, work)) {
         return 2;
       }
-      if (!tok_trace_sample(geo, ppsi, ppr, ppz, pps, ppn, ppparam, wp, yr, yz)) {
+      if (!tok_trace_sample(geo, ppsi, ppr, ppz, pps, ppn, ppparam, wp, yr, yz, work)) {
         return 2;
       }
     }
@@ -5212,7 +5280,10 @@ tok_ext_row_rule_try(
 }
 
 static bool
-tok_ext_build_theta_rows(const struct gkyl_tok_geo_grid_inp *inp, struct arc_length_ctx *arc_ctx)
+tok_ext_build_theta_rows(
+  const struct gkyl_tok_geo_grid_inp *inp, struct arc_length_ctx *arc_ctx,
+  struct tok_optional_workspace *work
+)
 {
   const int cap = arc_ctx->sep_trace_capacity;
   const int n = tok_ext_map_trace_nodes(inp, cap);
@@ -5272,7 +5343,7 @@ tok_ext_build_theta_rows(const struct gkyl_tok_geo_grid_inp *inp, struct arc_len
     int cn = 0;
     bool cparam = false, cclosed = false;
     if (!tok_ext_build_domain_trace(
-          inp, arc_ctx, psi_k, false, cr, cz, cs, &cn, &cparam, &cclosed
+          inp, arc_ctx, psi_k, false, cr, cz, cs, &cn, &cparam, &cclosed, work
         ) ||
         cn < 2) {
       fprintf(
@@ -5287,7 +5358,7 @@ tok_ext_build_theta_rows(const struct gkyl_tok_geo_grid_inp *inp, struct arc_len
     int j_lo = 0;
     for (int i = 0; i < n; ++i) {
       if (!tok_trace_sample(
-            arc_ctx->geo, ppsi, pr, pz, ps, pn, pparam, wprev[i], &pr_n[i], &pz_n[i]
+            arc_ctx->geo, ppsi, pr, pz, ps, pn, pparam, wprev[i], &pr_n[i], &pz_n[i], work
           )) {
         fprintf(
           stderr, "TOK_EXT_ROW_RULE REFUSED ftype=%d reason=prev_sample_failed row=%d i=%d\n",
@@ -5332,14 +5403,14 @@ tok_ext_build_theta_rows(const struct gkyl_tok_geo_grid_inp *inp, struct arc_len
     // largest lambda in [lam_floor, 1] that is fold-free and monotone
     int r1 = tok_ext_row_rule_try(
       arc_ctx->geo, psi_k, cr, cz, cs, cn, cparam, wproj, wprev, n, ncell, 1.0, pr, pz, ps, pn,
-      pparam, ppsi, wcur, qr, qz
+      pparam, ppsi, wcur, qr, qz, work
     );
     double lam = 1.0;
     if (r1 != 0) {
       double lo = -1.0, hi = 1.0;
       int rf0 = tok_ext_row_rule_try(
         arc_ctx->geo, psi_k, cr, cz, cs, cn, cparam, wproj, wprev, n, ncell, lam_floor, pr, pz, ps,
-        pn, pparam, ppsi, wcur, qr, qz
+        pn, pparam, ppsi, wcur, qr, qz, work
       );
       if (rf0 == 0) {
         lo = lam_floor;
@@ -5349,7 +5420,7 @@ tok_ext_build_theta_rows(const struct gkyl_tok_geo_grid_inp *inp, struct arc_len
           double lq = lam_floor + (1.0 - lam_floor) * q / 32.0;
           if (tok_ext_row_rule_try(
                 arc_ctx->geo, psi_k, cr, cz, cs, cn, cparam, wproj, wprev, n, ncell, lq, pr, pz, ps,
-                pn, pparam, ppsi, wcur, qr, qz
+                pn, pparam, ppsi, wcur, qr, qz, work
               ) == 0) {
             lo = lq;
           }
@@ -5371,7 +5442,7 @@ tok_ext_build_theta_rows(const struct gkyl_tok_geo_grid_inp *inp, struct arc_len
         double mid = 0.5 * (lo + hi);
         if (tok_ext_row_rule_try(
               arc_ctx->geo, psi_k, cr, cz, cs, cn, cparam, wproj, wprev, n, ncell, mid, pr, pz, ps,
-              pn, pparam, ppsi, wtry, qr, qz
+              pn, pparam, ppsi, wtry, qr, qz, work
             ) == 0) {
           lo = mid;
         } else {
@@ -5381,7 +5452,7 @@ tok_ext_build_theta_rows(const struct gkyl_tok_geo_grid_inp *inp, struct arc_len
       lam = lo;
       tok_ext_row_rule_try(
         arc_ctx->geo, psi_k, cr, cz, cs, cn, cparam, wproj, wprev, n, ncell, lam, pr, pz, ps, pn,
-        pparam, ppsi, wcur, qr, qz
+        pparam, ppsi, wcur, qr, qz, work
       );
       ++n_short;
       if (lam < lam_min) {
@@ -5477,7 +5548,8 @@ tok_ext_ladder_w(const struct arc_length_ctx *arc_ctx, double rf, int i)
 
 static bool
 tok_build_trace_correspondence(
-  const struct gkyl_tok_geo_grid_inp *inp, struct arc_length_ctx *arc_ctx
+  const struct gkyl_tok_geo_grid_inp *inp, struct arc_length_ctx *arc_ctx,
+  struct tok_optional_workspace *work
 )
 {
   const bool extended = tok_ext_construction(inp);
@@ -5491,7 +5563,8 @@ tok_build_trace_correspondence(
     if (!arc_ctx->sep_trace_initialized) {
       if (!tok_ext_build_domain_trace(
             inp, arc_ctx, arc_ctx->geo->psisep, true, arc_ctx->sep_trace_r, arc_ctx->sep_trace_z,
-            arc_ctx->sep_trace_s, &arc_ctx->sep_trace_n, &arc_ctx->sep_trace_param_is_r, &sep_closed
+            arc_ctx->sep_trace_s, &arc_ctx->sep_trace_n, &arc_ctx->sep_trace_param_is_r,
+            &sep_closed, work
           )) {
         fprintf(
           stderr, "TOK_TRACE_CORR reason=sep_domain_trace_failed ftype=%d psisep=%.17g\n",
@@ -5513,7 +5586,8 @@ tok_build_trace_correspondence(
     if (!arc_ctx->far_trace_initialized) {
       if (!tok_ext_build_domain_trace(
             inp, arc_ctx, arc_ctx->xpt_ray_psi0, false, arc_ctx->far_trace_r, arc_ctx->far_trace_z,
-            arc_ctx->far_trace_s, &arc_ctx->far_trace_n, &arc_ctx->far_trace_param_is_r, &far_closed
+            arc_ctx->far_trace_s, &arc_ctx->far_trace_n, &arc_ctx->far_trace_param_is_r,
+            &far_closed, work
           )) {
         fprintf(
           stderr, "TOK_TRACE_CORR reason=far_domain_trace_failed ftype=%d ray_psi0=%.17g\n",
@@ -5530,7 +5604,7 @@ tok_build_trace_correspondence(
         if (!tok_ext_build_domain_trace(
               inp, arc_ctx, arc_ctx->geo->psisep, true, arc_ctx->sep_trace_r, arc_ctx->sep_trace_z,
               arc_ctx->sep_trace_s, &arc_ctx->sep_trace_n, &arc_ctx->sep_trace_param_is_r,
-              &sep_closed
+              &sep_closed, work
             )) {
           fprintf(
             stderr, "TOK_TRACE_CORR reason=sep_regeneric_failed ftype=%d psisep=%.17g\n",
@@ -5609,7 +5683,7 @@ tok_build_trace_correspondence(
     // this is the one point where the theta rows can be built without
     // perturbing route selection.
     if (ext_ladder && !arc_ctx->ext_ladder_initialized && !arc_ctx->ext_ladder_failed) {
-      if (!tok_ext_build_theta_rows(inp, arc_ctx)) {
+      if (!tok_ext_build_theta_rows(inp, arc_ctx, work)) {
         // A refused row rule used to fall back to the two-point blend and the
         // case PASSED silently (1-5 refusals per rung on the 450).  User
         // decision 2026-10-02: a refusal is fatal in a production build, so
@@ -5637,7 +5711,8 @@ tok_build_trace_correspondence(
     double u = i / (double)(n - 1), rs = 0.0, zs = 0.0;
     if (!tok_trace_sample(
           arc_ctx->geo, arc_ctx->geo->psisep, arc_ctx->sep_trace_r, arc_ctx->sep_trace_z,
-          arc_ctx->sep_trace_s, arc_ctx->sep_trace_n, arc_ctx->sep_trace_param_is_r, u, &rs, &zs
+          arc_ctx->sep_trace_s, arc_ctx->sep_trace_n, arc_ctx->sep_trace_param_is_r, u, &rs, &zs,
+          work
         )) {
       fprintf(
         stderr,
@@ -5740,10 +5815,10 @@ tok_trace_correspondence(const struct arc_length_ctx *arc_ctx, double u)
 static bool
 tok_ordered_chord_point(
   const struct gkyl_tok_geo_grid_inp *inp, struct arc_length_ctx *arc_ctx, double psi, double u,
-  double *r, double *z
+  double *r, double *z, struct tok_optional_workspace *work
 )
 {
-  if (!tok_build_trace_correspondence(inp, arc_ctx)) {
+  if (!tok_build_trace_correspondence(inp, arc_ctx, work)) {
     return false;
   }
   u = fmin(1.0, fmax(0.0, u));
@@ -5751,11 +5826,11 @@ tok_ordered_chord_point(
   double ra = 0.0, za = 0.0, rb = 0.0, zb = 0.0;
   if (!tok_trace_sample(
         arc_ctx->geo, arc_ctx->geo->psisep, arc_ctx->sep_trace_r, arc_ctx->sep_trace_z,
-        arc_ctx->sep_trace_s, arc_ctx->sep_trace_n, arc_ctx->sep_trace_param_is_r, u, &ra, &za
+        arc_ctx->sep_trace_s, arc_ctx->sep_trace_n, arc_ctx->sep_trace_param_is_r, u, &ra, &za, work
       ) ||
       !tok_trace_sample(
         arc_ctx->geo, arc_ctx->xpt_ray_psi0, arc_ctx->far_trace_r, arc_ctx->far_trace_z,
-        arc_ctx->far_trace_s, arc_ctx->far_trace_n, arc_ctx->far_trace_param_is_r, v, &rb, &zb
+        arc_ctx->far_trace_s, arc_ctx->far_trace_n, arc_ctx->far_trace_param_is_r, v, &rb, &zb, work
       )) {
     return false;
   }
@@ -6214,10 +6289,10 @@ tok_relax_xpt_seam_point(
 static bool
 tok_parameterized_xpt_seam_point(
   const struct gkyl_tok_geo_grid_inp *inp, struct arc_length_ctx *arc_ctx, double psi, double u,
-  double *r, double *z
+  double *r, double *z, struct tok_optional_workspace *work
 )
 {
-  if (!tok_ordered_chord_point(inp, arc_ctx, psi, u, r, z)) {
+  if (!tok_ordered_chord_point(inp, arc_ctx, psi, u, r, z, work)) {
     return false;
   }
   return tok_relax_xpt_seam_point(inp, arc_ctx, psi, u, r, z);
@@ -6472,46 +6547,32 @@ tok_psi_normal_project(
 // row is cut at the same fraction of its own exact arc -- the legacy cuts.
 // ---------------------------------------------------------------------------
 
-struct tok_lsn_row {
-  double psi;
-  bool valid;
-  int n, cap;
-  double *r, *z, *s; // the row's trace and its exact cumulative arc
-  // the field-line angle along the trace (see the true-arc angle section),
-  // from the outer strike, and its value where the row crosses the outboard
-  // midplane
-  double *p, phi_mid;
-  bool phi_valid, have_mid;
-};
-static _Thread_local struct tok_lsn_row tok_lsn_row_buf;
-
-/** Release construction-local caches before another equilibrium or target is used. */
+/**
+ * Release all cached traces and storage owned by an optional workspace.
+ *
+ * @param work Owned workspace; must not be used after this call.
+ */
 void
-tok_optional_cache_clear(void)
+tok_optional_workspace_release(struct tok_optional_workspace *work)
 {
   for (int i = 0; i < 4; ++i) {
-    struct tok_leaves *lv = &tok_arc_cache[i].lv;
+    struct tok_leaves *lv = &work->arc_cache[i].lv;
     gkyl_free(lv->r);
     gkyl_free(lv->z);
     gkyl_free(lv->arc);
-    tok_arc_cache[i] = (struct tok_arc_cache_slot){0};
-    tok_ext_cut_sep_cache[i] = (struct tok_ext_cut_slot){0};
   }
   for (int i = 0; i < TOK_EXT_CHAIN_MAX; ++i) {
-    struct tok_leaves *lv = &tok_ext_chain_leaves[i];
+    struct tok_leaves *lv = &work->chain_leaves[i];
     gkyl_free(lv->r);
     gkyl_free(lv->z);
     gkyl_free(lv->arc);
-    *lv = (struct tok_leaves){0};
   }
-  gkyl_free(tok_ext_cut_table);
-  tok_ext_cut_table = NULL;
-  tok_ext_cut_clock = tok_arc_cache_clock = 0;
-  gkyl_free(tok_lsn_row_buf.r);
-  gkyl_free(tok_lsn_row_buf.z);
-  gkyl_free(tok_lsn_row_buf.s);
-  gkyl_free(tok_lsn_row_buf.p);
-  tok_lsn_row_buf = (struct tok_lsn_row){0};
+  gkyl_free(work->cut_table);
+  gkyl_free(work->lsn_row.r);
+  gkyl_free(work->lsn_row.z);
+  gkyl_free(work->lsn_row.s);
+  gkyl_free(work->lsn_row.p);
+  gkyl_free(work);
 }
 
 static void
@@ -6557,10 +6618,11 @@ tok_lsn_add(const struct gkyl_tok_geo *geo, double psi, double z, double rref, s
 bool
 tok_optional_lsn_row(
   const struct gkyl_tok_geo *geo, double psi, double zmin_right, double zmax, double zmin_left,
-  double rright, double rleft, double *arc_right, double *arc_tot, double sep_arcs[4]
+  double rright, double rleft, double *arc_right, double *arc_tot, double sep_arcs[4],
+  struct tok_optional_workspace *work
 )
 {
-  struct tok_lsn_row *b = &tok_lsn_row_buf;
+  struct tok_lsn_row *b = &work->lsn_row;
   b->valid = false;
   b->phi_valid = false;
   b->have_mid = false;
@@ -6717,10 +6779,10 @@ tok_optional_lsn_row(
 static bool
 tok_lsn_exact_phi(
   const struct gkyl_tok_geo *geo, enum gkyl_tok_geo_type ftype, double psi, double u, double r,
-  double z, double *phi
+  double z, double *phi, struct tok_optional_workspace *work
 )
 {
-  const struct tok_lsn_row *b = &tok_lsn_row_buf;
+  const struct tok_lsn_row *b = &work->lsn_row;
   if (!b->valid || !b->phi_valid || b->psi != psi || !(u >= 0.0) || !(u <= 1.0)) {
     return false;
   }
@@ -6761,13 +6823,16 @@ tok_lsn_exact_phi(
 // The node at exact arc fraction u of the row tok_optional_lsn_row last traced,
 // if that row is this psi's.
 static bool
-tok_lsn_exact_point(const struct gkyl_tok_geo *geo, double psi, double u, double *r, double *z)
+tok_lsn_exact_point(
+  const struct gkyl_tok_geo *geo, double psi, double u, double *r, double *z,
+  struct tok_optional_workspace *work
+)
 {
-  const struct tok_lsn_row *b = &tok_lsn_row_buf;
+  const struct tok_lsn_row *b = &work->lsn_row;
   if (!b->valid || b->psi != psi || !(u >= 0.0) || !(u <= 1.0)) {
     return false;
   }
-  return tok_trace_sample(geo, psi, b->r, b->z, b->s, b->n, false, u, r, z);
+  return tok_trace_sample(geo, psi, b->r, b->z, b->s, b->n, false, u, r, z, work);
 }
 
 // Sample a trace whose array index, rather than physical arc length, is
@@ -7144,7 +7209,7 @@ static bool
 tok_ext_strike_step_check(
   const struct gkyl_tok_geo_grid_inp *inp, const struct arc_length_ctx *arc_ctx,
   const struct tok_ext_topology *top, double psi, bool at_sep, const double *raw_r,
-  const double *raw_z, const double *raw_s, int raw_n
+  const double *raw_z, const double *raw_s, int raw_n, struct tok_optional_workspace *work
 )
 {
   (void)raw_s;
@@ -7173,7 +7238,7 @@ tok_ext_strike_step_check(
     const double ze = e == 0 ? raw_z[0] : raw_z[raw_n - 1];
     double rn = 0.0, zn = 0.0;
     if (!tok_ext_endpoint_point(
-          inp, arc_ctx, endpoint, psi_nb, tok_geo_same_flux(psi_nb, psisep), &rn, &zn, 0
+          inp, arc_ctx, endpoint, psi_nb, tok_geo_same_flux(psi_nb, psisep), &rn, &zn, 0, work
         )) {
       continue; // the neighbour's own build will judge it
     }
@@ -7214,14 +7279,15 @@ tok_ext_strike_step_check(
 
 static bool
 tok_build_current_ordered_trace(
-  const struct gkyl_tok_geo_grid_inp *inp, struct arc_length_ctx *arc_ctx
+  const struct gkyl_tok_geo_grid_inp *inp, struct arc_length_ctx *arc_ctx,
+  struct tok_optional_workspace *work
 )
 {
   double psi = arc_ctx->psi;
   if (arc_ctx->map_trace_initialized && tok_geo_same_flux(psi, arc_ctx->map_trace_psi)) {
     return true;
   }
-  if (!tok_build_trace_correspondence(inp, arc_ctx)) {
+  if (!tok_build_trace_correspondence(inp, arc_ctx, work)) {
     fprintf(
       stderr, "TOK_ORDERED_MAP_TRACE reason=correspondence_failed ftype=%d psi=%.17g\n", inp->ftype,
       psi
@@ -7241,7 +7307,7 @@ tok_build_current_ordered_trace(
     raw_s = gkyl_malloc(sizeof(double[raw_capacity]));
     bool at_sep = tok_geo_same_flux(psi, arc_ctx->geo->psisep);
     if (!tok_ext_build_domain_trace(
-          inp, arc_ctx, psi, at_sep, raw_r, raw_z, raw_s, &raw_n, &raw_param_is_r, &raw_closed
+          inp, arc_ctx, psi, at_sep, raw_r, raw_z, raw_s, &raw_n, &raw_param_is_r, &raw_closed, work
         )) {
       fprintf(
         stderr, "TOK_ORDERED_MAP_TRACE reason=domain_trace_failed ftype=%d psi=%.17g at_sep=%d\n",
@@ -7265,7 +7331,9 @@ tok_build_current_ordered_trace(
       gkyl_free(raw_s);
       return false;
     }
-    if (!tok_ext_strike_step_check(inp, arc_ctx, &top, psi, at_sep, raw_r, raw_z, raw_s, raw_n)) {
+    if (!tok_ext_strike_step_check(
+          inp, arc_ctx, &top, psi, at_sep, raw_r, raw_z, raw_s, raw_n, work
+        )) {
       gkyl_free(raw_r);
       gkyl_free(raw_z);
       gkyl_free(raw_s);
@@ -7317,7 +7385,7 @@ tok_build_current_ordered_trace(
       }
       point_ok = tok_trace_sample(
         arc_ctx->geo, psi, raw_r, raw_z, raw_s, raw_n, raw_param_is_r, w, &arc_ctx->map_trace_r[i],
-        &arc_ctx->map_trace_z[i]
+        &arc_ctx->map_trace_z[i], work
       );
       // Relaxed delta-s was originally wired only into the half-domain chord
       // point below. Apply the same bounded relaxation here so full-domain
@@ -7330,7 +7398,7 @@ tok_build_current_ordered_trace(
       }
     } else {
       point_ok = tok_parameterized_xpt_seam_point(
-        inp, arc_ctx, psi, u, &arc_ctx->map_trace_r[i], &arc_ctx->map_trace_z[i]
+        inp, arc_ctx, psi, u, &arc_ctx->map_trace_r[i], &arc_ctx->map_trace_z[i], work
       );
     }
     if (!point_ok) {
@@ -7444,7 +7512,7 @@ tok_build_current_ordered_trace(
 static bool
 tok_ordered_map_lookup(
   const struct gkyl_tok_geo_grid_inp *inp, struct arc_length_ctx *arc_ctx, double theta,
-  double alpha, struct tok_ordered_point *out
+  double alpha, struct tok_ordered_point *out, struct tok_optional_workspace *work
 )
 {
   if (!tok_xpt_ordered_placement(inp)) {
@@ -7452,7 +7520,7 @@ tok_ordered_map_lookup(
   }
   const struct gkyl_tok_geo_grid_inp *effective_inp = inp;
   struct gkyl_tok_geo_grid_inp straight_inp;
-  if (!tok_build_current_ordered_trace(effective_inp, arc_ctx)) {
+  if (!tok_build_current_ordered_trace(effective_inp, arc_ctx, work)) {
     if (tok_xpt_seam_optimizer_trial(inp)) {
       tok_xpt_seam_trial_reject(inp, GKYL_XPT_SEAM_TRIAL_TRACE_ORDERING);
       straight_inp = *inp;
@@ -7461,7 +7529,7 @@ tok_ordered_map_lookup(
       straight_inp.relaxed_xpt_seam_optimizer_trial = false;
       straight_inp.relaxed_xpt_seam_trial_status = 0;
       arc_ctx->map_trace_initialized = false;
-      if (!tok_build_current_ordered_trace(&straight_inp, arc_ctx)) {
+      if (!tok_build_current_ordered_trace(&straight_inp, arc_ctx, work)) {
         fprintf(
           stderr, "TOK_ORDERED_MAP straight trial fallback failed ftype=%d psi=%.17g\n", inp->ftype,
           arc_ctx->psi
@@ -7513,7 +7581,7 @@ tok_ordered_map_lookup(
       return false;
     }
   } else if (!tok_parameterized_xpt_seam_point(
-               effective_inp, arc_ctx, arc_ctx->psi, u, &out->r, &out->z
+               effective_inp, arc_ctx, arc_ctx->psi, u, &out->r, &out->z, work
              )) {
     fprintf(
       stderr, "TOK_ORDERED_MAP_LOOKUP reason=seam_point_failed ftype=%d psi=%.17g u=%.17g\n",
@@ -7761,11 +7829,13 @@ tok_reference_theta_idx(const struct gkyl_tok_geo *geo, const struct gkyl_range 
  * @param inp Block endpoints and optional construction rules.
  * @param position_map Resolved position map.
  * @param boundary_only Skip containment enforcement and wall-trial capture.
+ * @param work Tracing workspace owned by the current operation.
  */
 static void
 tok_optional_calc_impl(
   struct gk_geometry *up, struct gkyl_range *nrange, struct gkyl_tok_geo *geo,
-  struct gkyl_tok_geo_grid_inp *inp, struct gkyl_position_map *position_map, bool boundary_only
+  struct gkyl_tok_geo_grid_inp *inp, struct gkyl_position_map *position_map, bool boundary_only,
+  struct tok_optional_workspace *work
 )
 {
   struct gkyl_tok_geo_grid_inp reference_inp = tok_reference_grid_inp(inp, geo);
@@ -7861,7 +7931,8 @@ tok_optional_calc_impl(
         tok_prepare_ordered_map(inp, &arc_ctx, psi_curr);
       } else {
         tok_optional_find_endpoints(
-          inp, geo, &arc_ctx, &pctx, psi_curr, alpha_curr, arc_memo, arc_memo_left, arc_memo_right
+          inp, geo, &arc_ctx, &pctx, psi_curr, alpha_curr, arc_memo, arc_memo_left, arc_memo_right,
+          work
         );
         tok_verify_contour_orientation(inp, &arc_ctx);
       }
@@ -7891,7 +7962,7 @@ tok_optional_calc_impl(
 
         struct tok_ordered_point ordered = {0.0};
         bool ordered_mapping =
-          tok_ordered_map_lookup(inp, &arc_ctx, theta_curr, alpha_curr, &ordered);
+          tok_ordered_map_lookup(inp, &arc_ctx, theta_curr, alpha_curr, &ordered, work);
         if (tok_xpt_ordered_placement(inp) && !ordered_mapping) {
           fprintf(
             stderr, "TOK_ORDERED_MAP lookup failed ftype=%d psi=%.17g theta=%.17g\n", inp->ftype,
@@ -7915,7 +7986,7 @@ tok_optional_calc_impl(
           double lsn_r = 0.0, lsn_z = 0.0;
           const bool lsn_exact =
             arc_ctx.arcL_tot > 0.0 &&
-            tok_lsn_exact_point(geo, psi_curr, arcL_curr / arc_ctx.arcL_tot, &lsn_r, &lsn_z);
+            tok_lsn_exact_point(geo, psi_curr, arcL_curr / arc_ctx.arcL_tot, &lsn_r, &lsn_z, work);
           struct gkyl_qr_res res = lsn_exact ?
                                      (struct gkyl_qr_res){.res = lsn_z} :
                                      gkyl_ridders(
@@ -8033,7 +8104,8 @@ tok_optional_calc_impl(
             // single-null SOL rows: the angle on the exact row (tok_lsn_exact_phi)
             double lsn_phi = 0.0;
             if (tok_lsn_exact_phi(
-                  geo, inp->ftype, psi_curr, arcL_curr / arc_ctx.arcL_tot, r_curr, z_curr, &lsn_phi
+                  geo, inp->ftype, psi_curr, arcL_curr / arc_ctx.arcL_tot, r_curr, z_curr, &lsn_phi,
+                  work
                 )) {
               phi_curr = alpha_curr + geo->theta_orientation * lsn_phi;
             }
@@ -8495,19 +8567,21 @@ tok_optional_calc_impl(
 void
 tok_optional_calc(
   struct gk_geometry *up, struct gkyl_range *nrange, struct gkyl_tok_geo *geo,
-  struct gkyl_tok_geo_grid_inp *inp, struct gkyl_position_map *position_map
+  struct gkyl_tok_geo_grid_inp *inp, struct gkyl_position_map *position_map,
+  struct tok_optional_workspace *work
 )
 {
-  tok_optional_calc_impl(up, nrange, geo, inp, position_map, false);
+  tok_optional_calc_impl(up, nrange, geo, inp, position_map, false, work);
 }
 
 void
 tok_optional_calc_boundary(
   struct gk_geometry *up, struct gkyl_range *nrange, struct gkyl_tok_geo *geo,
-  struct gkyl_tok_geo_grid_inp *inp, struct gkyl_position_map *position_map
+  struct gkyl_tok_geo_grid_inp *inp, struct gkyl_position_map *position_map,
+  struct tok_optional_workspace *work
 )
 {
-  tok_optional_calc_impl(up, nrange, geo, inp, position_map, true);
+  tok_optional_calc_impl(up, nrange, geo, inp, position_map, true, work);
 }
 
 // Slope of a position map for a block's computational grid. A block whose psi falls outward (TCV) is declared
@@ -8516,7 +8590,8 @@ tok_optional_calc_boundary(
 void
 tok_optional_calc_interior(
   struct gk_geometry *up, struct gkyl_range *nrange, double dzc[3], struct gkyl_tok_geo *geo,
-  struct gkyl_tok_geo_grid_inp *inp, struct gkyl_position_map *position_map
+  struct gkyl_tok_geo_grid_inp *inp, struct gkyl_position_map *position_map,
+  struct tok_optional_workspace *work
 )
 {
   struct gkyl_tok_geo_grid_inp reference_inp = tok_reference_grid_inp(inp, geo);
@@ -8642,14 +8717,15 @@ tok_optional_calc_interior(
             legacy_inp.straight_core_xpt_ray = false;
             tok_optional_find_endpoints(
               &legacy_inp, geo, &qctx, &pctx, psi_curr, alpha_curr, arc_memo, arc_memo_left,
-              arc_memo_right
+              arc_memo_right, work
             );
             qprofile = tok_qprofile_func(&qctx);
           }
           tok_prepare_ordered_map(inp, &arc_ctx, psi_curr);
         } else {
           tok_optional_find_endpoints(
-            inp, geo, &arc_ctx, &pctx, psi_curr, alpha_curr, arc_memo, arc_memo_left, arc_memo_right
+            inp, geo, &arc_ctx, &pctx, psi_curr, alpha_curr, arc_memo, arc_memo_left,
+            arc_memo_right, work
           );
           tok_verify_contour_orientation(inp, &arc_ctx);
           qprofile = ip_delta == 0 ? tok_qprofile_func(&arc_ctx) : 0.0;
@@ -8683,7 +8759,7 @@ tok_optional_calc_interior(
 
           struct tok_ordered_point ordered = {0.0};
           bool ordered_mapping =
-            tok_ordered_map_lookup(inp, &arc_ctx, theta_curr, alpha_curr, &ordered);
+            tok_ordered_map_lookup(inp, &arc_ctx, theta_curr, alpha_curr, &ordered, work);
           if (tok_xpt_ordered_placement(inp) && !ordered_mapping) {
             fprintf(
               stderr, "TOK_ORDERED_MAP lookup failed ftype=%d psi=%.17g theta=%.17g\n", inp->ftype,
@@ -8708,7 +8784,7 @@ tok_optional_calc_interior(
             double lsn_r = 0.0, lsn_z = 0.0;
             const bool lsn_exact =
               arc_ctx.arcL_tot > 0.0 &&
-              tok_lsn_exact_point(geo, psi_curr, arcL_curr / arc_ctx.arcL_tot, &lsn_r, &lsn_z);
+              tok_lsn_exact_point(geo, psi_curr, arcL_curr / arc_ctx.arcL_tot, &lsn_r, &lsn_z, work);
             struct gkyl_qr_res res = lsn_exact ?
                                        (struct gkyl_qr_res){.res = lsn_z} :
                                        gkyl_ridders(
@@ -8783,7 +8859,7 @@ tok_optional_calc_interior(
               double lsn_phi = 0.0;
               if (tok_lsn_exact_phi(
                     geo, inp->ftype, psi_curr, arcL_curr / arc_ctx.arcL_tot, r_curr, z_curr,
-                    &lsn_phi
+                    &lsn_phi, work
                   )) {
                 phi_curr = alpha_curr + geo->theta_orientation * lsn_phi;
               }
@@ -8993,7 +9069,7 @@ void
 tok_optional_calc_surface(
   struct gk_geometry *up, int dir, struct gkyl_range *nrange, double dzc[3],
   struct gkyl_tok_geo *geo, struct gkyl_tok_geo_grid_inp *inp,
-  struct gkyl_position_map *position_map
+  struct gkyl_position_map *position_map, struct tok_optional_workspace *work
 )
 {
   struct gkyl_tok_geo_grid_inp reference_inp = tok_reference_grid_inp(inp, geo);
@@ -9136,7 +9212,8 @@ tok_optional_calc_surface(
           tok_prepare_ordered_map(inp, &arc_ctx, psi_curr);
         } else {
           tok_optional_find_endpoints(
-            inp, geo, &arc_ctx, &pctx, psi_curr, alpha_curr, arc_memo, arc_memo_left, arc_memo_right
+            inp, geo, &arc_ctx, &pctx, psi_curr, alpha_curr, arc_memo, arc_memo_left,
+            arc_memo_right, work
           );
           tok_verify_contour_orientation(inp, &arc_ctx);
         }
@@ -9167,7 +9244,7 @@ tok_optional_calc_surface(
 
           struct tok_ordered_point ordered = {0.0};
           bool ordered_mapping =
-            tok_ordered_map_lookup(inp, &arc_ctx, theta_curr, alpha_curr, &ordered);
+            tok_ordered_map_lookup(inp, &arc_ctx, theta_curr, alpha_curr, &ordered, work);
           if (tok_xpt_ordered_placement(inp) && !ordered_mapping) {
             fprintf(
               stderr, "TOK_ORDERED_MAP lookup failed ftype=%d psi=%.17g theta=%.17g\n", inp->ftype,
@@ -9192,7 +9269,7 @@ tok_optional_calc_surface(
             double lsn_r = 0.0, lsn_z = 0.0;
             const bool lsn_exact =
               arc_ctx.arcL_tot > 0.0 &&
-              tok_lsn_exact_point(geo, psi_curr, arcL_curr / arc_ctx.arcL_tot, &lsn_r, &lsn_z);
+              tok_lsn_exact_point(geo, psi_curr, arcL_curr / arc_ctx.arcL_tot, &lsn_r, &lsn_z, work);
             struct gkyl_qr_res res = lsn_exact ?
                                        (struct gkyl_qr_res){.res = lsn_z} :
                                        gkyl_ridders(
@@ -9290,7 +9367,7 @@ tok_optional_calc_surface(
               double lsn_phi = 0.0;
               if (tok_lsn_exact_phi(
                     geo, inp->ftype, psi_curr, arcL_curr / arc_ctx.arcL_tot, r_curr, z_curr,
-                    &lsn_phi
+                    &lsn_phi, work
                   )) {
                 phi_curr = alpha_curr + geo->theta_orientation * lsn_phi;
               }
@@ -9496,7 +9573,8 @@ tok_optional_calc_surface(
 // where theta wraps through +-pi (else the chain's first point) keeps its value.
 static bool
 tok_ext_set_extent_by_arc(
-  struct gkyl_tok_geo_grid_inp *inp, struct gkyl_tok_geo *geo, double *theta_lo, double *theta_up
+  struct gkyl_tok_geo_grid_inp *inp, struct gkyl_tok_geo *geo, double *theta_lo, double *theta_up,
+  struct tok_optional_workspace *work
 )
 {
   struct tok_ext_topology top;
@@ -9520,7 +9598,7 @@ tok_ext_set_extent_by_arc(
     } else {
       struct gkyl_tok_geo_grid_inp pin = *inp;
       pin.ftype = ch.ftype[j];
-      tok_optional_geo_set_extent(&pin, geo, &lo[j], &up[j]);
+      tok_optional_geo_set_extent(&pin, geo, &lo[j], &up[j], work);
     }
   }
   int nzcells = geo->use_cubics ? geo->rzgrid_cubic.cells[1] : geo->rzgrid.cells[1];
@@ -9531,7 +9609,7 @@ tok_ext_set_extent_by_arc(
     .zmaxis = geo->zmaxis,
   };
   struct tok_ext_chain_row row;
-  if (!tok_ext_chain_row_build(inp, &actx, &ch, geo->psisep, true, false, &row)) {
+  if (!tok_ext_chain_row_build(inp, &actx, &ch, geo->psisep, true, false, &row, work)) {
     fprintf(
       stderr, "TOK_EXT_ARC_EXTENT REFUSED ftype=%d reason=separatrix_chain_untraceable\n",
       inp->ftype
@@ -9568,7 +9646,10 @@ tok_ext_set_extent_by_arc(
 }
 
 double
-tok_optional_separatrix_arc(const struct gkyl_tok_geo_grid_inp *inp, struct gkyl_tok_geo *geo)
+tok_optional_separatrix_arc(
+  const struct gkyl_tok_geo_grid_inp *inp, struct gkyl_tok_geo *geo,
+  struct tok_optional_workspace *work
+)
 {
   struct tok_ext_topology top;
   if (!tok_ext_construction(inp) ||
@@ -9585,7 +9666,7 @@ tok_optional_separatrix_arc(const struct gkyl_tok_geo_grid_inp *inp, struct gkyl
   // the geometry state tok_optional_geo_set_extent sets before any block is traced
   struct gkyl_tok_geo_grid_inp tmp = *inp;
   double lo = 0.0, up = 0.0;
-  tok_optional_geo_set_extent(&tmp, geo, &lo, &up);
+  tok_optional_geo_set_extent(&tmp, geo, &lo, &up, work);
   int nzcells = geo->use_cubics ? geo->rzgrid_cubic.cells[1] : geo->rzgrid.cells[1];
   struct arc_length_ctx actx = {
     .geo = geo,
@@ -9622,7 +9703,7 @@ tok_optional_separatrix_arc(const struct gkyl_tok_geo_grid_inp *inp, struct gkyl
   struct tok_ext_chain ch;
   struct tok_ext_chain_row row;
   if (!tok_ext_build_chain(inp->ftype, inp->half_domain, &ch) ||
-      !tok_ext_chain_row_build(inp, &actx, &ch, geo->psisep, true, false, &row)) {
+      !tok_ext_chain_row_build(inp, &actx, &ch, geo->psisep, true, false, &row, work)) {
     return -1.0;
   }
   return row.s[ch.self + 1] - row.s[ch.self];
@@ -9630,11 +9711,12 @@ tok_optional_separatrix_arc(const struct gkyl_tok_geo_grid_inp *inp, struct gkyl
 
 void
 tok_optional_set_extent(
-  struct gkyl_tok_geo_grid_inp *inp, struct gkyl_tok_geo *geo, double *theta_lo, double *theta_up
+  struct gkyl_tok_geo_grid_inp *inp, struct gkyl_tok_geo *geo, double *theta_lo, double *theta_up,
+  struct tok_optional_workspace *work
 )
 {
-  tok_optional_geo_set_extent(inp, geo, theta_lo, theta_up);
-  if (!tok_ext_set_extent_by_arc(inp, geo, theta_lo, theta_up)) {
+  tok_optional_geo_set_extent(inp, geo, theta_lo, theta_up, work);
+  if (!tok_ext_set_extent_by_arc(inp, geo, theta_lo, theta_up, work)) {
     gkyl_exit("Unable to measure the required separatrix chain for block extent");
   }
   if (geo->theta_orientation < 0) {
