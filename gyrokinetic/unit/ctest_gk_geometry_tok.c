@@ -4386,6 +4386,8 @@ test_tok_optional_pf_multi_plate_ho(void)
 }
 
 // Missing half-domain partners use the same multi-root scan as explicit callbacks.
+// Retraced segments must also retain a consistent traversal when projecting
+// adjacent strikes; roundoff must not manufacture a fold between the copies.
 static void
 test_tok_optional_reflected_multi_plate_ho(void)
 {

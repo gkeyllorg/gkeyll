@@ -4,6 +4,7 @@
 #include <gkyl_gk_geometry_priv.h>
 #include <gkyl_position_map.h>
 #include <gkyl_tok_geo_priv.h>
+#include <gkyl_tok_geo_optional_priv.h>
 #include <gkyl_util.h>
 #include <math.h>
 #include <stdio.h>

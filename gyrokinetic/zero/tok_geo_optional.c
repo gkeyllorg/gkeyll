@@ -6987,6 +6987,10 @@ tok_plate_flux_reversal(
   double tab[2] = {0.0, 0.0};
   for (int w = 0; w < 2; ++w) {
     const double *q = w ? b : a;
+    // A callback may retrace the same material segment. Keep the first
+    // occurrence when projection distances differ only by roundoff, so the
+    // two strikes do not select opposite traversals and invent a flux fold.
+    const double distance_tol = 64 * DBL_EPSILON * fmax(1.0, fmax(fabs(q[0]), fabs(q[1])));
     double best = DBL_MAX;
     for (int k = 0; k + 1 < np; ++k) {
       const double dx = rz[2 * k + 2] - rz[2 * k], dy = rz[2 * k + 3] - rz[2 * k + 1],
@@ -6996,7 +7000,7 @@ tok_plate_flux_reversal(
           fmax(0.0, fmin(1.0, ((q[0] - rz[2 * k]) * dx + (q[1] - rz[2 * k + 1]) * dy) / l2)) :
           0.0;
       const double d = hypot(q[0] - rz[2 * k] - t * dx, q[1] - rz[2 * k + 1] - t * dy);
-      if (d < best) {
+      if (d + distance_tol < best) {
         best = d;
         kab[w] = k;
         tab[w] = t;

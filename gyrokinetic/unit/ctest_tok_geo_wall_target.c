@@ -18,8 +18,11 @@ wall(int n, double *r, double *z)
   };
 }
 
+/**
+ * Check ordered wall segments, wraparound and reversed traversal.
+ */
 static void
-test_order_and_wrap(void)
+test_tok_wall_target_order_and_wrap_ho(void)
 {
   double r[] = {1, 3, 3, 1}, z[] = {-1, -1, 1, 1};
   struct gkyl_efit e = wall(4, r, z);
@@ -47,8 +50,11 @@ test_order_and_wrap(void)
   TEST_CHECK(!tok_wall_target_contains(&reversed, 2, same_target, top));
 }
 
+/**
+ * Check material-arc lengths and interpolation in both traversal directions.
+ */
 static void
-test_ordered_arclength(void)
+test_tok_wall_target_ordered_arclength_ho(void)
 {
   double r[] = {1, 3, 3, 1}, z[] = {-1, -1, 1, 1};
   struct gkyl_efit e = wall(4, r, z);
@@ -86,8 +92,11 @@ test_ordered_arclength(void)
   TEST_CHECK(!tok_wall_target_coordinate(&e, 2, forward, bottom, NULL));
 }
 
+/**
+ * Reject disconnected, repeated and out-of-range target declarations.
+ */
 static void
-test_invalid_declarations(void)
+test_tok_wall_target_invalid_declarations_ho(void)
 {
   double r[] = {1, 3, 3, 1}, z[] = {-1, -1, 1, 1};
   struct gkyl_efit e = wall(4, r, z);
@@ -137,8 +146,11 @@ test_invalid_declarations(void)
   TEST_CHECK(!tok_wall_target_contains(NULL, 2, good, p));
 }
 
+/**
+ * Check that target arcs have a valid, simple polygonal geometry.
+ */
 static void
-test_simple_arc_geometry(void)
+test_tok_wall_target_simple_arc_geometry_ho(void)
 {
   // Consecutive indices alone do not guarantee a geometrically simple arc.
   double crossed_r[] = {1, 3, 1, 3, 4}, crossed_z[] = {0, 2, 2, 0, -1};
@@ -172,8 +184,11 @@ test_simple_arc_geometry(void)
   TEST_CHECK(tok_wall_target_valid(&closed, 3, three));
 }
 
+/**
+ * Distinguish a declared material cap from an unrelated concave wall region.
+ */
 static void
-test_material_cap_across_concavity(void)
+test_tok_wall_target_material_cap_across_concavity_ho(void)
 {
   // A rectangular vessel with an exterior notch 2<R<2.2, 1<Z<=3.
   // The marked target follows the notch down, across its floor, then up.
@@ -204,8 +219,11 @@ test_material_cap_across_concavity(void)
   TEST_CHECK(!tok_wall_target_contains(&e, 3, target, past_end));
 }
 
+/**
+ * Check target membership near its geometric tolerance.
+ */
 static void
-test_membership_tolerance(void)
+test_tok_wall_target_membership_tolerance_ho(void)
 {
   double r[] = {1, 3, 3, 1}, z[] = {-1, -1, 1, 1};
   struct gkyl_efit e = wall(4, r, z);
@@ -219,8 +237,11 @@ test_membership_tolerance(void)
   TEST_CHECK(!tok_wall_target_contains(&e, 1, target, past_end));
 }
 
+/**
+ * Reject nonfinite coordinates and parameters in target queries.
+ */
 static void
-test_nonfinite_inputs(void)
+test_tok_wall_target_nonfinite_inputs_ho(void)
 {
   double r[] = {1, 3, 3, 1}, z[] = {-1, -1, 1, 1};
   struct gkyl_efit e = wall(4, r, z);
@@ -254,12 +275,13 @@ test_nonfinite_inputs(void)
 }
 
 TEST_LIST = {
-  {"target_order_and_wrap", test_order_and_wrap},
-  {"target_ordered_arclength", test_ordered_arclength},
-  {"target_invalid_declarations", test_invalid_declarations},
-  {"target_simple_arc_geometry", test_simple_arc_geometry},
-  {"target_material_cap_across_concavity", test_material_cap_across_concavity},
-  {"target_membership_tolerance", test_membership_tolerance},
-  {"target_nonfinite_inputs", test_nonfinite_inputs},
+  {"test_tok_wall_target_order_and_wrap_ho", test_tok_wall_target_order_and_wrap_ho},
+  {"test_tok_wall_target_ordered_arclength_ho", test_tok_wall_target_ordered_arclength_ho},
+  {"test_tok_wall_target_invalid_declarations_ho", test_tok_wall_target_invalid_declarations_ho},
+  {"test_tok_wall_target_simple_arc_geometry_ho", test_tok_wall_target_simple_arc_geometry_ho},
+  {"test_tok_wall_target_material_cap_across_concavity_ho",
+   test_tok_wall_target_material_cap_across_concavity_ho},
+  {"test_tok_wall_target_membership_tolerance_ho", test_tok_wall_target_membership_tolerance_ho},
+  {"test_tok_wall_target_nonfinite_inputs_ho", test_tok_wall_target_nonfinite_inputs_ho},
   {NULL, NULL}
 };

@@ -11,6 +11,7 @@
 #include <gkyl_rho_wall_adjust_priv.h>
 #include <gkyl_tok_geo_wall_trial_priv.h>
 #include <gkyl_tok_geo_priv.h>
+#include <gkyl_tok_geo_optional_priv.h>
 #include <gkyl_gk_geometry_tok_opoint_priv.h>
 
 #include <mpack.h>

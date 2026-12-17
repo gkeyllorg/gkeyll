@@ -2,6 +2,7 @@
 #include <gkyl_efit.h>
 #include <gkyl_efit_priv.h>
 #include <gkyl_tok_geo_priv.h>
+#include <gkyl_tok_geo_optional_priv.h>
 
 #include <math.h>
 #include <stdbool.h>

@@ -1,37 +1,8 @@
-// Gate 4 regressions: attributing a wall refusal.
-//
-// Written BEFORE the fix, which is the campaign's rule.
-//
-// What this gate first thought, and why it was wrong
-// --------------------------------------------------
-// The initial reading was that `tok_wall_segment_inside` tests a straight chord
-// where the real edge is curved, and so falsely refuses coarse theta grids.
-// Both halves were measured and BOTH ARE FALSE at p1:
-//
-//   * gate4/probe_edge_linearity.c: 3D serendipity p1 is trilinear, so along an
-//     edge it reduces to a linear function. Deviation of the mid node from the
-//     chord midpoint is 2.16e-16 -- roundoff. At p1 the chord IS the represented
-//     edge, and tok_wall_curve_inside is identical to tok_wall_segment_inside.
-//
-//   * The ASDEX contained band refused at ntheta=4 is a REAL excursion. Checked
-//     independently against the 31-vertex outline: both endpoints inside, by
-//     60.20 mm and 21.91 mm -- and the chord between them leaves the vessel by
-//     1.00 mm. At p1 that chord is the cell edge, so the discrete geometry
-//     genuinely puts an edge outside the machine. Refusing it is correct.
-//
-// So containment is inherently resolution-dependent, and that is right: a
-// coarser representation of a curved flux surface can genuinely exit the vessel.
-//
-// What IS missing
-// ---------------
-// Two very different situations print the same line today:
-//
-//   declaration error      refused at EVERY resolution   (leg ends outside)
-//   discretisation excursion  refused only when coarse   (1.00 mm out at nth=4)
-//
-// A user cannot tell which they have without running a refinement sweep by hand,
-// and the excursion depth -- the one number that separates "move your cuts" from
-// "refine theta" -- is never reported. That is this gate's first target.
+// Distinguish invalid wall declarations from excursions of the represented grid.
+// At p1 an edge is a straight chord: its continuum flux contour can remain
+// inside the vessel while that chord crosses a concave part of the outline.
+// The ASDEX refinement test checks coarse refusal versus fine acceptance and
+// the reported excursion depth; analytic tests compare chord and curve checks.
 
 #include <math.h>
 #include <stdbool.h>
@@ -57,6 +28,7 @@
 // The containment predicates are private: this test is checking the library's
 // internal machinery deliberately, not its public surface.
 #include <gkyl_tok_geo_priv.h>
+#include <gkyl_tok_geo_optional_priv.h>
 
 struct sol_case {
   const char *name;

@@ -2570,9 +2570,6 @@ tok_optional_geo_set_extent(
     double arcL_lo = integrate_psi_contour_memo(
       geo, geo->psisep, arc_ctx.zmin, zxpt_lo, arc_ctx.rclose, false, false, arc_memo
     );
-    double arcL_mid = integrate_psi_contour_memo(
-      geo, geo->psisep, zxpt_lo, zxpt_up, arc_ctx.rclose, false, false, arc_memo
-    );
     double arcL_up = integrate_psi_contour_memo(
       geo, geo->psisep, zxpt_up, arc_ctx.zmax, arc_ctx.rclose, false, false, arc_memo
     );
@@ -2623,9 +2620,6 @@ tok_optional_geo_set_extent(
     );
     double arcL_lo = integrate_psi_contour_memo(
       geo, geo->psisep, arc_ctx.zmin, zxpt_lo, arc_ctx.rclose, false, false, arc_memo
-    );
-    double arcL_mid = integrate_psi_contour_memo(
-      geo, geo->psisep, zxpt_lo, zxpt_up, arc_ctx.rclose, false, false, arc_memo
     );
     double arcL_up = integrate_psi_contour_memo(
       geo, geo->psisep, zxpt_up, arc_ctx.zmax, arc_ctx.rclose, false, false, arc_memo
@@ -3366,7 +3360,6 @@ tok_optional_set_ridders(
   }
 
   else if ((arc_ctx->ftype == GKYL_GEOMETRY_TOKAMAK_DN_SOL_OUT) ||
-           (arc_ctx->ftype == GKYL_GEOMETRY_TOKAMAK_DN_SOL_OUT) ||
            (arc_ctx->ftype == GKYL_GEOMETRY_TOKAMAK_DN_SOL_OUT_LO) ||
            (arc_ctx->ftype == GKYL_GEOMETRY_TOKAMAK_DN_SOL_OUT_MID) ||
            (arc_ctx->ftype == GKYL_GEOMETRY_TOKAMAK_DN_SOL_OUT_UP)) {
@@ -3375,7 +3368,6 @@ tok_optional_set_ridders(
     *ridders_max = arc_ctx->arcL_tot - arcL_curr;
     *rclose = arc_ctx->rclose;
   } else if ((arc_ctx->ftype == GKYL_GEOMETRY_TOKAMAK_DN_SOL_IN) ||
-             (arc_ctx->ftype == GKYL_GEOMETRY_TOKAMAK_DN_SOL_IN) ||
              (arc_ctx->ftype == GKYL_GEOMETRY_TOKAMAK_DN_SOL_IN_LO) ||
              (arc_ctx->ftype == GKYL_GEOMETRY_TOKAMAK_DN_SOL_IN_MID) ||
              (arc_ctx->ftype == GKYL_GEOMETRY_TOKAMAK_DN_SOL_IN_UP)) {

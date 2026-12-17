@@ -5,6 +5,7 @@
 #include <math.h>
 #include <stddef.h>
 
+// Check that a rejected radial candidate leaves both output values unchanged.
 static void
 reject_unchanged(double requested, double other, double axis, double sep, int family, int step)
 {
@@ -18,8 +19,11 @@ reject_unchanged(double requested, double other, double axis, double sep, int fa
   TEST_MSG("failure modified outputs: rho=%g psi=%g", rho, psi);
 }
 
+/**
+ * Check which topologies permit SOL or private-flux radial adjustment.
+ */
 static void
-test_type_ownership(void)
+test_rho_wall_type_ownership_ho(void)
 {
   // The enum's complete declared order is checked, including excluded CORE,
   // IWL and unimplemented USN. A new enum requires an explicit policy decision.
@@ -40,13 +44,14 @@ test_type_ownership(void)
   reject_unchanged(1.05, 1.0, 0.0, 1.0, gkyl_rho_wall_family(GKYL_GEOMETRY_TOKAMAK_CORE), 1);
 }
 
+/**
+ * Check SOL shrinkage and fixed-boundary protection for either flux sign.
+ */
 static void
-test_sol_direction_and_flux_sign(void)
+test_rho_wall_sol_direction_and_flux_sign_ho(void)
 {
   double rho, psi;
-  // Expectations are derived from GKYL_RHO_WALL_STEP, never written as a
-  // literal: a test that hardcodes the increment fails for the right behaviour
-  // the moment the increment is retuned, which is exactly what happened here.
+  // Derive expected motion from the configured step so the test permits tuning.
   const double S = GKYL_RHO_WALL_STEP;
   TEST_ASSERT(gkyl_rho_wall_next(1.051, 1.0, -2.0, 2.0, 1, 1, &rho, &psi));
   TEST_CHECK(fabs(rho - (1.051 - S)) < 8 * DBL_EPSILON);
@@ -70,8 +75,11 @@ test_sol_direction_and_flux_sign(void)
   reject_unchanged(0.9, 0.8, 0.0, 1.0, 1, 1);
 }
 
+/**
+ * Check private-flux shrinkage and separatrix protection for either flux sign.
+ */
 static void
-test_pf_direction_and_flux_sign(void)
+test_rho_wall_pf_direction_and_flux_sign_ho(void)
 {
   double rho, psi;
   const double S = GKYL_RHO_WALL_STEP;
@@ -99,8 +107,11 @@ test_pf_direction_and_flux_sign(void)
   reject_unchanged(1.05, 1.1, 0.0, 1.0, 2, 1);
 }
 
+/**
+ * Check that candidates are measured from the original requested boundary.
+ */
 static void
-test_original_request_steps(void)
+test_rho_wall_original_request_steps_ho(void)
 {
   // Preserve the sub-increment part of the request and avoid accumulated
   // subtraction error. Query order is deliberately nonmonotone.
@@ -131,8 +142,11 @@ test_original_request_steps(void)
   reject_unchanged(1.05, 1.0, 0.0, 1.0, 1, -1);
 }
 
+/**
+ * Reject invalid steps and nonfinite input without modifying outputs.
+ */
 static void
-test_invalid_and_nonfinite_inputs(void)
+test_rho_wall_invalid_and_nonfinite_inputs_ho(void)
 {
   const double bad[] = {NAN, INFINITY, -INFINITY};
   for (size_t i = 0; i < sizeof bad / sizeof bad[0]; ++i) {
@@ -163,10 +177,12 @@ test_invalid_and_nonfinite_inputs(void)
   TEST_CHECK(value == 123.25);
 }
 
-// The two-phase search: a coarse approach that is only ever an accelerator,
-// and a fine polish that must reproduce the single-phase answer exactly.
+/**
+ * Check that coarse and fine candidates share the intended radial lattice.
+ * This arithmetic check does not establish monotone geometry acceptance.
+ */
 static void
-test_phased_steps(void)
+test_rho_wall_phased_steps_ho(void)
 {
   double rho, psi, rho_ref, psi_ref;
   const double C = GKYL_RHO_WALL_COARSE_STEP, S = GKYL_RHO_WALL_STEP;
@@ -215,11 +231,11 @@ test_phased_steps(void)
 }
 
 TEST_LIST = {
-  {"phased_steps", test_phased_steps},
-  {"type_ownership", test_type_ownership},
-  {"sol_direction_and_flux_sign", test_sol_direction_and_flux_sign},
-  {"pf_direction_and_flux_sign", test_pf_direction_and_flux_sign},
-  {"original_request_steps", test_original_request_steps},
-  {"invalid_and_nonfinite_inputs", test_invalid_and_nonfinite_inputs},
+  {"test_rho_wall_phased_steps_ho", test_rho_wall_phased_steps_ho},
+  {"test_rho_wall_type_ownership_ho", test_rho_wall_type_ownership_ho},
+  {"test_rho_wall_sol_direction_and_flux_sign_ho", test_rho_wall_sol_direction_and_flux_sign_ho},
+  {"test_rho_wall_pf_direction_and_flux_sign_ho", test_rho_wall_pf_direction_and_flux_sign_ho},
+  {"test_rho_wall_original_request_steps_ho", test_rho_wall_original_request_steps_ho},
+  {"test_rho_wall_invalid_and_nonfinite_inputs_ho", test_rho_wall_invalid_and_nonfinite_inputs_ho},
   {NULL, NULL}
 };

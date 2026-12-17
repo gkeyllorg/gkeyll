@@ -1929,5 +1929,3 @@ bool tok_build_core_block_trace(
   const struct tok_core_ray *lower, const struct tok_core_ray *upper, double psi, double zlo,
   double zup, int n, double *r, double *z
 );
-
-#include <gkyl_tok_geo_optional_priv.h>
