@@ -519,9 +519,6 @@ gkyl_fem_poisson_perp_new(
           (struct fem_poisson_perp_mat_entry){.row = mt.row, .col = mt.col, .pos = m};
       }
       gkyl_mat_triples_iter_release(mtt_iter);
-      qsort(
-        mat_entries, nnz, sizeof(struct fem_poisson_perp_mat_entry), fem_poisson_perp_mat_entry_cmp
-      );
 
       gkyl_range_iter_init(&up->perp_iter2d, &up->perp_range2d);
       while (gkyl_range_iter_next(&up->perp_iter2d)) {
