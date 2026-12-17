@@ -12,8 +12,8 @@
 // there), to t = 20. The state is sqrt(gamma) [E, S_x, S_y, S_z], momentum index down. Variant of
 // rt_dg_gr_ultra_rel_euler_ks_inflow_tetrad_1x with the other Riemann solver; DG twin of
 // moments/creg/rt_gr_ultra_rel_ks_inflow.c. Figures of merit (64 cells, polynomial order 1, to t =
-// 20): the cell averages of E differ from the exact ones by 3.70e-6 in L1, relative to the L1 norm
-// of the exact E; by the same measure S_x 4.48e-6. The finite-volume twin on the same 64 cells
+// 20): the cell averages of E differ from the exact ones by 3.29e-6 in L1, relative to the L1 norm
+// of the exact E; by the same measure S_x 4.12e-6. The finite-volume twin on the same 64 cells
 // gives 1.78e-3 for E.
 
 #include <math.h>

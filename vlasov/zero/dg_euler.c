@@ -73,6 +73,7 @@ dg_euler_setup(struct dg_euler *euler, const struct gkyl_dg_euler_inp *inp)
   euler->stride = records->stride;
   euler->map_stride = records->map_stride;
   euler->num_surf_nodes = records->num_surf_nodes;
+  assert(euler->num_surf_nodes <= DG_EULER_MAX_SURF_NODES);
 
   // Flux boundary conditions of the edges.
   for (int e = 0; e < 2 * GKYL_MAX_CDIM; ++e) {

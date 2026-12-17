@@ -27,8 +27,9 @@
 //   copy_edge: on the Kerr spacetime on a wavy map, for a state with a different value in every
 //              coefficient, the right side with copy edges is that of the interface fluxes with
 //              ghost cells whose state at the nodes of the edge is the state of the boundary cell
-//              at the same nodes of its opposite face, to round-off. The ghost cells of the copy
-//              edges hold NaN.
+//              at the same nodes of its opposite face, its momentum with the same components in
+//              the frame of the coordinate directions at each node, to round-off. The ghost cells
+//              of the copy edges hold NaN.
 //   wall     : on the Kerr spacetime (outside the horizon) on a wavy map, no rest mass and no
 //              energy at infinity cross a reflecting edge, at each of its nodes, for a state with a
 //              different value in every coefficient. The ghost cells of the edges hold NaN.
@@ -415,8 +416,10 @@ nan_ghost(const struct gr_solve *s, int dir, struct gkyl_array *fluid)
 // Fill the ghost cells of the two edges of direction 0 with the exterior state of a copy edge: at
 // each surface node of the edge, the trace of the ghost cell over its trace of the projection of J
 // is the state of the boundary cell at the same node of its face opposite to the edge (the trace
-// there over the trace there of the projection of J). The state of a ghost cell does not depend on
-// the coordinate of direction 0.
+// there over the trace there of the projection of J), with the momentum (components 1 to 3, index
+// down) taking at the edge the components in the frame of the coordinate directions that it has
+// in that frame at the opposite face (gkyl_gr_metric_point_coord_frame of the frames of the two
+// faces). The state of a ghost cell does not depend on the coordinate of direction 0.
 static void
 copy_edge_ghost(const struct gr_solve *s, struct gkyl_array *fluid)
 {
@@ -442,6 +445,12 @@ copy_edge_ghost(const struct gr_solve *s, struct gkyl_array *fluid)
         gkyl_array_cfetch(s->records->face_map, gkyl_range_idx(&s->local_ext, idx_edge));
       const struct gkyl_dg_map_face *map_opp =
         gkyl_array_cfetch(s->records->face_map, gkyl_range_idx(&s->local_ext, idx_opp));
+      const struct gkyl_gr_face_frame *frame_edge = gkyl_dg_metric_records_face_frames(
+        s->records->face, s->records->stride, nsn, 0, gkyl_range_idx(&s->local_ext, idx_edge)
+      );
+      const struct gkyl_gr_face_frame *frame_opp = gkyl_dg_metric_records_face_frames(
+        s->records->face, s->records->stride, nsn, 0, gkyl_range_idx(&s->local_ext, idx_opp)
+      );
       const double *in = gkyl_array_cfetch(fluid, gkyl_range_idx(&s->local_ext, iter.idx));
       double *out = gkyl_array_fetch(fluid, gkyl_range_idx(&s->local_ext, idx_ghost));
       for (int k = 0; k < fluid->ncomp; ++k) {
@@ -457,15 +466,42 @@ copy_edge_ghost(const struct gr_solve *s, struct gkyl_array *fluid)
         s->basis.eval(eta_opp, phi_opp);
         s->basis.eval(eta_mid, phi_mid);
         double fac = map_opp[n].rjac[side] / map_edge[n].rjac[side];
+        double trace[5];
         for (int c = 0; c < s->num_eq; ++c) {
-          double trace = 0.0;
+          trace[c] = 0.0;
           for (int k = 0; k < nb; ++k) {
-            trace += phi_opp[k] * in[c * nb + k];
+            trace[c] += phi_opp[k] * in[c * nb + k];
           }
+        }
+        // The momentum s at the edge with s . c_a = s_opp . c'_a: s = sum_a (s_opp . c'_a) e^a,
+        // with c_a, c'_a the legs of the frames of the coordinate directions at the edge and at
+        // the opposite face, and e^a the reciprocals of c_a.
+        struct gkyl_gr_face_frame coord_edge, coord_opp;
+        gkyl_gr_metric_point_coord_frame(&frame_edge[n], &coord_edge);
+        gkyl_gr_metric_point_coord_frame(&frame_opp[n], &coord_opp);
+        double co[3][3];
+        gkyl_gr_metric_point_recip_triple(
+          coord_edge.norm, coord_edge.tau1, coord_edge.tau2, co[0], co[1], co[2]
+        );
+        const double *c_opp[3] = {coord_opp.norm, coord_opp.tau1, coord_opp.tau2};
+        double mom[3] = {0.0, 0.0, 0.0};
+        for (int a = 0; a < 3; ++a) {
+          double comp = 0.0;
+          for (int j = 0; j < 3; ++j) {
+            comp += trace[1 + j] * c_opp[a][j];
+          }
+          for (int i = 0; i < 3; ++i) {
+            mom[i] += comp * co[a][i];
+          }
+        }
+        for (int i = 0; i < 3; ++i) {
+          trace[1 + i] = mom[i];
+        }
+        for (int c = 0; c < s->num_eq; ++c) {
           // The projection of the values at the surface nodes (Gauss-Legendre weights of 1),
           // constant along direction 0 (length 2).
           for (int k = 0; k < nb; ++k) {
-            out[c * nb + k] += 2.0 * fac * trace * phi_mid[k];
+            out[c * nb + k] += 2.0 * fac * trace[c] * phi_mid[k];
           }
         }
       }

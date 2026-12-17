@@ -1,7 +1,8 @@
 #include <gkyl_gr_euler_kernels.h> 
 GKYL_CU_DH double gr_euler_edge_flux_surfx_1x_ser_p1(const gkyl_gr_euler_inp *par, const double *dx, 
   const struct gkyl_gr_face_frame *frame, const struct gkyl_dg_map_face *map, 
-  const struct gkyl_dg_map_face *map_ext, int edge_sign, int ext_side, int is_wall, 
+  const struct gkyl_gr_face_frame *frame_ext, const struct gkyl_dg_map_face *map_ext, 
+  int edge_sign, int ext_side, int is_wall, 
   const double *fluid_skin, double* GKYL_RESTRICT flux) 
 { 
   // par:        Riemann solver and equation of state of the flux at the face.
@@ -10,6 +11,8 @@ GKYL_CU_DH double gr_euler_edge_flux_surfx_1x_ser_p1(const gkyl_gr_euler_inp *pa
   //             lenr and shift times the area element of the face and sqrt(gamma)).
   // map:        Terms of the map of the grid at the face: map[0]
   //             (rjac[0] of the cell left of the face, rjac[1] of the cell right of it).
+  // frame_ext:  Legs along which the momentum of the exterior trace is taken at the same nodes:
+  //             norm, tau1, tau2 of frame_ext[i] at node i (the rest is not read).
   // map_ext:    Terms of the map of the grid at the same nodes of the face of the boundary cell
   //             on its side ext_side.
   // edge_sign:  -1: the face is on the lower edge (the boundary cell is right of it); +1: on
@@ -63,7 +66,7 @@ GKYL_CU_DH double gr_euler_edge_flux_surfx_1x_ser_p1(const gkyl_gr_euler_inp *pa
       q_ext[i][k] *= rjac_ext; 
     } 
     gr_euler_frame_rot_to_local(frame[i].tau1, frame[i].tau2, frame[i].norm, q[i], q_local); 
-    gr_euler_frame_rot_to_local(frame[i].tau1, frame[i].tau2, frame[i].norm, q_ext[i], q_ext_local); 
+    gr_euler_frame_rot_to_local(frame_ext[i].tau1, frame_ext[i].tau2, frame_ext[i].norm, q_ext[i], q_ext_local); 
     double s = gr_euler_edge_numerical_flux(par->rp_type, &par->eos, frame[i].lenr, frame[i].shift[0], 
       edge_sign, is_wall, q_local, q_ext_local, fhat_local); 
     rate = fmax(rate, rjac*s); 

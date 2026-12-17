@@ -2,8 +2,9 @@
 #include <gkyl_basis_ser_3x_p1_upwind_quad_to_modal.h> 
 GKYL_CU_DH double iso_euler_edge_flux_surfz_3x_ser_p1(const gkyl_iso_euler_inp *par, const double *dx,
     const struct gkyl_gr_face_frame *frame, const struct gkyl_dg_map_face *map,
-    const struct gkyl_dg_map_face *map_ext, int edge_sign, int ext_side,
-    enum gkyl_fluid_edge_type edge_type, const double *fluid_skin, double* GKYL_RESTRICT flux) 
+    const struct gkyl_gr_face_frame *frame_ext, const struct gkyl_dg_map_face *map_ext,
+    int edge_sign, int ext_side, enum gkyl_fluid_edge_type edge_type, const double *fluid_skin,
+    double* GKYL_RESTRICT flux) 
 { 
   // par:        Riemann solver and thermal speed.
   // dx[NDIM]:   Cell spacing (computational).
@@ -11,6 +12,8 @@ GKYL_CU_DH double iso_euler_edge_flux_surfz_3x_ser_p1(const gkyl_iso_euler_inp *
   //             (norm, tau1, tau2 with the index up, and lenr, the area element of the face).
   // map:        Terms of the map of the grid at the nodes of the face: node i takes map[i]
   //             (rjac[0] of the cell left of the face, rjac[1] of the cell right of it).
+  // frame_ext:  Legs along which the momentum of the exterior trace is taken at the same nodes:
+  //             norm, tau1, tau2 of frame_ext[i] at node i (the rest is not read).
   // map_ext:    Terms of the map of the grid at the same nodes of the face of the boundary cell
   //             on its side ext_side.
   // edge_sign:  -1: the face is on the lower edge (the boundary cell is right of it); +1: on
@@ -84,7 +87,7 @@ GKYL_CU_DH double iso_euler_edge_flux_surfz_3x_ser_p1(const gkyl_iso_euler_inp *
       q_ext[i][k] *= rjac_ext; 
     } 
     gkyl_iso_euler_frame_rot_to_local(frame[i].tau1, frame[i].tau2, frame[i].norm, q[i], q_local); 
-    gkyl_iso_euler_frame_rot_to_local(frame[i].tau1, frame[i].tau2, frame[i].norm, q_ext[i], q_ext_local); 
+    gkyl_iso_euler_frame_rot_to_local(frame_ext[i].tau1, frame_ext[i].tau2, frame_ext[i].norm, q_ext[i], q_ext_local); 
     double s = gkyl_iso_euler_frame_edge_numerical_flux(par->rp_type, par->vt, frame[i].lenr, edge_sign, edge_type, 
       q_local, q_ext_local, fhat_local); 
     rate = fmax(rate, rjac*s); 

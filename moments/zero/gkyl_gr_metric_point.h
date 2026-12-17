@@ -287,3 +287,72 @@ gkyl_gr_metric_point_face_frame(
   frame->shift[1] = sgnn * (ltau1[0] * beta[0] + ltau1[1] * beta[1] + ltau1[2] * beta[2]);
   frame->shift[2] = sgnn * (ltau2[0] * beta[0] + ltau2[1] * beta[1] + ltau2[2] * beta[2]);
 }
+
+/**
+ * Frame of the coordinate directions at a point (that of gkyl_gr_metric_point_face_frame for the
+ * triple of the coordinate directions) from the legs of a frame orthonormal in the spatial metric
+ * there: the metric is gamma_ij = sum_a e^a_i e^a_j, with e^a the reciprocals of the legs.
+ *
+ * @param frame Frame at the point (its legs are read).
+ * @param coord On output, the frame of the coordinate directions, with lapse 1 and no shift.
+ */
+GKYL_CU_DH static inline void
+gkyl_gr_metric_point_coord_frame(
+  const struct gkyl_gr_face_frame *frame, struct gkyl_gr_face_frame *coord
+)
+{
+  double co[3][3];
+  gkyl_gr_metric_point_recip_triple(frame->norm, frame->tau1, frame->tau2, co[0], co[1], co[2]);
+  struct gkyl_gr_metric_point mp;
+  mp.lapse = 1.0;
+  for (int i = 0; i < 3; ++i) {
+    mp.shift[i] = 0.0;
+    for (int j = 0; j < 3; ++j) {
+      mp.metric[i][j] = co[0][i] * co[0][j] + co[1][i] * co[1][j] + co[2][i] * co[2][j];
+    }
+  }
+  const double ex[3] = {1.0, 0.0, 0.0}, ey[3] = {0.0, 1.0, 0.0}, ez[3] = {0.0, 0.0, 1.0};
+  gkyl_gr_metric_point_face_frame(&mp, ex, ey, ez, coord);
+}
+
+/**
+ * Legs of a frame carried to a second point so that they have there the components in the frame
+ * of the coordinate directions (gkyl_gr_metric_point_coord_frame) that they have at the first
+ * point. A covector at the second point then has the components along the carried legs that a
+ * covector at the first point with the same components in the frame of the coordinate directions
+ * has along the legs of the frame. With the identity metric at both points the legs are unchanged.
+ *
+ * @param frame Frame at the first point.
+ * @param frame_to A frame at the second point (its legs are read).
+ * @param carried On output, the carried legs, with the lapse, lenr and shift of frame.
+ */
+GKYL_CU_DH static inline void
+gkyl_gr_metric_point_carry_frame(
+  const struct gkyl_gr_face_frame *frame, const struct gkyl_gr_face_frame *frame_to,
+  struct gkyl_gr_face_frame *carried
+)
+{
+  struct gkyl_gr_face_frame coord, coord_to;
+  gkyl_gr_metric_point_coord_frame(frame, &coord);
+  gkyl_gr_metric_point_coord_frame(frame_to, &coord_to);
+  double co[3][3];
+  gkyl_gr_metric_point_recip_triple(coord.norm, coord.tau1, coord.tau2, co[0], co[1], co[2]);
+  const double *legs[3] = {frame->norm, frame->tau1, frame->tau2};
+  const double *legs_to[3] = {coord_to.norm, coord_to.tau1, coord_to.tau2};
+  double *out[3] = {carried->norm, carried->tau1, carried->tau2};
+  for (int k = 0; k < 3; ++k) {
+    // Components of leg k along the frame of the coordinate directions at the first point.
+    double comp[3];
+    for (int a = 0; a < 3; ++a) {
+      comp[a] = co[a][0] * legs[k][0] + co[a][1] * legs[k][1] + co[a][2] * legs[k][2];
+    }
+    for (int j = 0; j < 3; ++j) {
+      out[k][j] = comp[0] * legs_to[0][j] + comp[1] * legs_to[1][j] + comp[2] * legs_to[2][j];
+    }
+  }
+  carried->lapse = frame->lapse;
+  carried->lenr = frame->lenr;
+  for (int i = 0; i < 3; ++i) {
+    carried->shift[i] = frame->shift[i];
+  }
+}

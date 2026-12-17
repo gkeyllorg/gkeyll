@@ -32,13 +32,15 @@ typedef double (*gr_ultra_rel_euler_flux_surf_t)(
 );
 typedef double (*gr_euler_edge_flux_surf_t)(
   const gkyl_gr_euler_inp *par, const double *dx, const struct gkyl_gr_face_frame *frame,
-  const struct gkyl_dg_map_face *map, const struct gkyl_dg_map_face *map_ext, int edge_sign,
-  int ext_side, int is_wall, const double *fluid_skin, double *GKYL_RESTRICT flux
+  const struct gkyl_dg_map_face *map, const struct gkyl_gr_face_frame *frame_ext,
+  const struct gkyl_dg_map_face *map_ext, int edge_sign, int ext_side, int is_wall,
+  const double *fluid_skin, double *GKYL_RESTRICT flux
 );
 typedef double (*gr_ultra_rel_euler_edge_flux_surf_t)(
   const gkyl_gr_ultra_rel_euler_inp *par, const double *dx, const struct gkyl_gr_face_frame *frame,
-  const struct gkyl_dg_map_face *map, const struct gkyl_dg_map_face *map_ext, int edge_sign,
-  int ext_side, int is_wall, const double *fluid_skin, double *GKYL_RESTRICT flux
+  const struct gkyl_dg_map_face *map, const struct gkyl_gr_face_frame *frame_ext,
+  const struct gkyl_dg_map_face *map_ext, int edge_sign, int ext_side, int is_wall,
+  const double *fluid_skin, double *GKYL_RESTRICT flux
 );
 typedef double (*gr_euler_surf_t)(
   const double *w, const double *dxv, const double *jacob_pos, const double *flux_l,
@@ -64,6 +66,9 @@ typedef struct {
 typedef struct {
   gr_euler_surf_t kernels[3];
 } gkyl_dg_gr_euler_surf_kern_list;
+
+// Surface nodes of a face of the kernels (p = 1 in three dimensions).
+#define DG_GR_EULER_MAX_SURF_NODES 4
 
 struct dg_gr_euler {
   struct gkyl_dg_eqn eqn; // Base object.
@@ -280,12 +285,26 @@ dg_gr_euler_axis_face_flux(
   return 0.0;
 }
 
-// Riemann flux of a face of a copy or reflecting edge (the gas with a rest-mass density): between
-// the trace of the boundary cell and the exterior state, its trace on its face on the side
-// ext_side, or at a wall at rest in the coordinates of the spacetime. edge = -1 on a lower edge,
-// +1 on an upper edge.
+// Frames of the surface nodes of the face of an edge with their legs carried to the same nodes of
+// the face of the boundary cell on the side ext_side (gkyl_gr_metric_point_carry_frame).
+GKYL_CU_D static inline void
+dg_gr_euler_carry_frames(
+  const struct dg_gr_euler *gr_euler, int dir, long loc_face, long loc_ext,
+  struct gkyl_gr_face_frame *frame_ext
+)
+{
+  const struct gkyl_gr_face_frame *frame = dg_gr_euler_face_frames(gr_euler, dir, loc_face);
+  const struct gkyl_gr_face_frame *frame_to = dg_gr_euler_face_frames(gr_euler, dir, loc_ext);
+  for (int i = 0; i < gr_euler->num_surf_nodes; ++i) {
+    gkyl_gr_metric_point_carry_frame(&frame[i], &frame_to[i], &frame_ext[i]);
+  }
+}
+
+// Riemann flux of a face of a reflecting edge (the gas with a rest-mass density): between the
+// trace of the boundary cell and its reflection at a wall at rest in the coordinates of the
+// spacetime. edge = -1 on a lower edge, +1 on an upper edge.
 GKYL_CU_D static double
-dg_gr_euler_edge_face_flux(
+dg_gr_euler_wall_face_flux(
   const struct gkyl_dg_eqn *eqn, int dir, int edge, const double *dx, const int *idx_face,
   long loc_skin, long loc_ghost, const double *q_skin, double *GKYL_RESTRICT flux
 )
@@ -295,16 +314,16 @@ dg_gr_euler_edge_face_flux(
   int ext_side = gr_euler->ext_side[e];
   long loc_face = gkyl_dg_metric_records_skin_face_loc(edge, edge, loc_skin, loc_ghost);
   long loc_ext = gkyl_dg_metric_records_skin_face_loc(edge, ext_side, loc_skin, loc_ghost);
+  const struct gkyl_gr_face_frame *frame = dg_gr_euler_face_frames(gr_euler, dir, loc_face);
   return gr_euler->edge_flux_surf[dir](
-    &gr_euler->par, dx, dg_gr_euler_face_frames(gr_euler, dir, loc_face),
-    dg_gr_euler_face_map(gr_euler, dir, loc_face), dg_gr_euler_face_map(gr_euler, dir, loc_ext),
-    edge, ext_side, gr_euler->is_wall[e], q_skin, flux
+    &gr_euler->par, dx, frame, dg_gr_euler_face_map(gr_euler, dir, loc_face), frame,
+    dg_gr_euler_face_map(gr_euler, dir, loc_ext), edge, ext_side, gr_euler->is_wall[e], q_skin, flux
   );
 }
 
 // The same (the ultra-relativistic gas).
 GKYL_CU_D static double
-dg_gr_ultra_rel_euler_edge_face_flux(
+dg_gr_ultra_rel_euler_wall_face_flux(
   const struct gkyl_dg_eqn *eqn, int dir, int edge, const double *dx, const int *idx_face,
   long loc_skin, long loc_ghost, const double *q_skin, double *GKYL_RESTRICT flux
 )
@@ -314,9 +333,55 @@ dg_gr_ultra_rel_euler_edge_face_flux(
   int ext_side = gr_euler->ext_side[e];
   long loc_face = gkyl_dg_metric_records_skin_face_loc(edge, edge, loc_skin, loc_ghost);
   long loc_ext = gkyl_dg_metric_records_skin_face_loc(edge, ext_side, loc_skin, loc_ghost);
+  const struct gkyl_gr_face_frame *frame = dg_gr_euler_face_frames(gr_euler, dir, loc_face);
   return gr_euler->ultra_rel_edge_flux_surf[dir](
-    &gr_euler->ultra_rel_par, dx, dg_gr_euler_face_frames(gr_euler, dir, loc_face),
-    dg_gr_euler_face_map(gr_euler, dir, loc_face), dg_gr_euler_face_map(gr_euler, dir, loc_ext),
-    edge, ext_side, gr_euler->is_wall[e], q_skin, flux
+    &gr_euler->ultra_rel_par, dx, frame, dg_gr_euler_face_map(gr_euler, dir, loc_face), frame,
+    dg_gr_euler_face_map(gr_euler, dir, loc_ext), edge, ext_side, gr_euler->is_wall[e], q_skin, flux
+  );
+}
+
+// Riemann flux of a face of a copy edge (the gas with a rest-mass density): between the trace of
+// the boundary cell and the exterior state, its trace on its face on the side ext_side, with the
+// momentum taken along the legs of the frames of the edge carried to that face, so that the edge
+// repeats the components of the velocity in the orthonormal frame of the coordinates. edge = -1 on
+// a lower edge, +1 on an upper edge.
+GKYL_CU_D static double
+dg_gr_euler_copy_face_flux(
+  const struct gkyl_dg_eqn *eqn, int dir, int edge, const double *dx, const int *idx_face,
+  long loc_skin, long loc_ghost, const double *q_skin, double *GKYL_RESTRICT flux
+)
+{
+  const struct dg_gr_euler *gr_euler = container_of(eqn, struct dg_gr_euler, eqn);
+  int e = edge < 0 ? dir : dir + gr_euler->cdim;
+  int ext_side = gr_euler->ext_side[e];
+  long loc_face = gkyl_dg_metric_records_skin_face_loc(edge, edge, loc_skin, loc_ghost);
+  long loc_ext = gkyl_dg_metric_records_skin_face_loc(edge, ext_side, loc_skin, loc_ghost);
+  const struct gkyl_gr_face_frame *frame = dg_gr_euler_face_frames(gr_euler, dir, loc_face);
+  struct gkyl_gr_face_frame frame_ext[DG_GR_EULER_MAX_SURF_NODES];
+  dg_gr_euler_carry_frames(gr_euler, dir, loc_face, loc_ext, frame_ext);
+  return gr_euler->edge_flux_surf[dir](
+    &gr_euler->par, dx, frame, dg_gr_euler_face_map(gr_euler, dir, loc_face), frame_ext,
+    dg_gr_euler_face_map(gr_euler, dir, loc_ext), edge, ext_side, gr_euler->is_wall[e], q_skin, flux
+  );
+}
+
+// The same (the ultra-relativistic gas).
+GKYL_CU_D static double
+dg_gr_ultra_rel_euler_copy_face_flux(
+  const struct gkyl_dg_eqn *eqn, int dir, int edge, const double *dx, const int *idx_face,
+  long loc_skin, long loc_ghost, const double *q_skin, double *GKYL_RESTRICT flux
+)
+{
+  const struct dg_gr_euler *gr_euler = container_of(eqn, struct dg_gr_euler, eqn);
+  int e = edge < 0 ? dir : dir + gr_euler->cdim;
+  int ext_side = gr_euler->ext_side[e];
+  long loc_face = gkyl_dg_metric_records_skin_face_loc(edge, edge, loc_skin, loc_ghost);
+  long loc_ext = gkyl_dg_metric_records_skin_face_loc(edge, ext_side, loc_skin, loc_ghost);
+  const struct gkyl_gr_face_frame *frame = dg_gr_euler_face_frames(gr_euler, dir, loc_face);
+  struct gkyl_gr_face_frame frame_ext[DG_GR_EULER_MAX_SURF_NODES];
+  dg_gr_euler_carry_frames(gr_euler, dir, loc_face, loc_ext, frame_ext);
+  return gr_euler->ultra_rel_edge_flux_surf[dir](
+    &gr_euler->ultra_rel_par, dx, frame, dg_gr_euler_face_map(gr_euler, dir, loc_face), frame_ext,
+    dg_gr_euler_face_map(gr_euler, dir, loc_ext), edge, ext_side, gr_euler->is_wall[e], q_skin, flux
   );
 }

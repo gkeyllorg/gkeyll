@@ -44,9 +44,9 @@ typedef double (*euler_flux_surf_t)(
 );
 typedef double (*euler_edge_flux_surf_t)(
   const gkyl_euler_inp *par, const double *dx, const struct gkyl_gr_face_frame *frame,
-  const struct gkyl_dg_map_face *map, const struct gkyl_dg_map_face *map_ext, int edge_sign,
-  int ext_side, enum gkyl_fluid_edge_type edge_type, const double *fluid_skin,
-  double *GKYL_RESTRICT flux
+  const struct gkyl_dg_map_face *map, const struct gkyl_gr_face_frame *frame_ext,
+  const struct gkyl_dg_map_face *map_ext, int edge_sign, int ext_side,
+  enum gkyl_fluid_edge_type edge_type, const double *fluid_skin, double *GKYL_RESTRICT flux
 );
 // Riemann solvers of gkyl_iso_euler_frame.h (isothermal Euler).
 typedef double (*iso_euler_flux_surf_t)(
@@ -56,10 +56,13 @@ typedef double (*iso_euler_flux_surf_t)(
 );
 typedef double (*iso_euler_edge_flux_surf_t)(
   const gkyl_iso_euler_inp *par, const double *dx, const struct gkyl_gr_face_frame *frame,
-  const struct gkyl_dg_map_face *map, const struct gkyl_dg_map_face *map_ext, int edge_sign,
-  int ext_side, enum gkyl_fluid_edge_type edge_type, const double *fluid_skin,
-  double *GKYL_RESTRICT flux
+  const struct gkyl_dg_map_face *map, const struct gkyl_gr_face_frame *frame_ext,
+  const struct gkyl_dg_map_face *map_ext, int edge_sign, int ext_side,
+  enum gkyl_fluid_edge_type edge_type, const double *fluid_skin, double *GKYL_RESTRICT flux
 );
+
+// Surface nodes of a face of the kernels (p = 1 in three dimensions).
+#define DG_EULER_MAX_SURF_NODES 4
 
 struct dg_euler {
   struct gkyl_dg_eqn eqn; // Base object
@@ -291,9 +294,25 @@ dg_iso_euler_face_flux(
   );
 }
 
+// Frames of the surface nodes of the face of an edge with their legs carried to the same nodes of
+// the face of the boundary cell on the side ext_side (gkyl_gr_metric_point_carry_frame).
+GKYL_CU_D static inline void
+dg_euler_carry_frames(
+  const struct dg_euler *euler, int dir, long loc_face, long loc_ext,
+  struct gkyl_gr_face_frame *frame_ext
+)
+{
+  const struct gkyl_gr_face_frame *frame = dg_euler_face_frames(euler, dir, loc_face);
+  const struct gkyl_gr_face_frame *frame_to = dg_euler_face_frames(euler, dir, loc_ext);
+  for (int i = 0; i < euler->num_surf_nodes; ++i) {
+    gkyl_gr_metric_point_carry_frame(&frame[i], &frame_to[i], &frame_ext[i]);
+  }
+}
+
 // Flux of a face of a copy, reflecting or absorbing edge (Euler), from the trace of the boundary
-// cell; the exterior state of a copy edge is its trace on the face ext_side of the edge.
-// edge = -1 on a lower edge, +1 on an upper edge.
+// cell; the exterior state of a copy edge is its trace on the face ext_side of the edge, with the
+// momentum taken along the legs of the frames of the edge (a Cartesian basis). edge = -1 on a
+// lower edge, +1 on an upper edge.
 GKYL_CU_D static double
 dg_euler_edge_face_flux(
   const struct gkyl_dg_eqn *eqn, int dir, int edge, const double *dx, const int *idx_face,
@@ -305,10 +324,10 @@ dg_euler_edge_face_flux(
   int ext_side = euler->ext_side[e];
   long loc_face = gkyl_dg_metric_records_skin_face_loc(edge, edge, loc_skin, loc_ghost);
   long loc_ext = gkyl_dg_metric_records_skin_face_loc(edge, ext_side, loc_skin, loc_ghost);
+  const struct gkyl_gr_face_frame *frame = dg_euler_face_frames(euler, dir, loc_face);
   return euler->edge_flux_surf[dir](
-    &euler->euler_par, dx, dg_euler_face_frames(euler, dir, loc_face),
-    dg_euler_face_map(euler, dir, loc_face), dg_euler_face_map(euler, dir, loc_ext), edge, ext_side,
-    euler->edge_type[e], q_skin, flux
+    &euler->euler_par, dx, frame, dg_euler_face_map(euler, dir, loc_face), frame,
+    dg_euler_face_map(euler, dir, loc_ext), edge, ext_side, euler->edge_type[e], q_skin, flux
   );
 }
 
@@ -324,10 +343,55 @@ dg_iso_euler_edge_face_flux(
   int ext_side = euler->ext_side[e];
   long loc_face = gkyl_dg_metric_records_skin_face_loc(edge, edge, loc_skin, loc_ghost);
   long loc_ext = gkyl_dg_metric_records_skin_face_loc(edge, ext_side, loc_skin, loc_ghost);
+  const struct gkyl_gr_face_frame *frame = dg_euler_face_frames(euler, dir, loc_face);
+  return euler->iso_edge_flux_surf[dir](
+    &euler->iso_euler_par, dx, frame, dg_euler_face_map(euler, dir, loc_face), frame,
+    dg_euler_face_map(euler, dir, loc_ext), edge, ext_side, euler->edge_type[e], q_skin, flux
+  );
+}
+
+// Flux of a face of a copy edge in a chart (Euler): the momentum of the exterior state, the trace
+// of the boundary cell on the face ext_side, is taken along the legs of the frames of the edge
+// carried to that face, so that the edge repeats the components of the velocity in the
+// orthonormal frame of the coordinates.
+GKYL_CU_D static double
+dg_euler_chart_copy_face_flux(
+  const struct gkyl_dg_eqn *eqn, int dir, int edge, const double *dx, const int *idx_face,
+  long loc_skin, long loc_ghost, const double *q_skin, double *GKYL_RESTRICT flux
+)
+{
+  const struct dg_euler *euler = container_of(eqn, struct dg_euler, eqn);
+  int e = edge < 0 ? dir : dir + euler->cdim;
+  int ext_side = euler->ext_side[e];
+  long loc_face = gkyl_dg_metric_records_skin_face_loc(edge, edge, loc_skin, loc_ghost);
+  long loc_ext = gkyl_dg_metric_records_skin_face_loc(edge, ext_side, loc_skin, loc_ghost);
+  struct gkyl_gr_face_frame frame_ext[DG_EULER_MAX_SURF_NODES];
+  dg_euler_carry_frames(euler, dir, loc_face, loc_ext, frame_ext);
+  return euler->edge_flux_surf[dir](
+    &euler->euler_par, dx, dg_euler_face_frames(euler, dir, loc_face),
+    dg_euler_face_map(euler, dir, loc_face), frame_ext, dg_euler_face_map(euler, dir, loc_ext),
+    edge, ext_side, euler->edge_type[e], q_skin, flux
+  );
+}
+
+// The same (isothermal Euler).
+GKYL_CU_D static double
+dg_iso_euler_chart_copy_face_flux(
+  const struct gkyl_dg_eqn *eqn, int dir, int edge, const double *dx, const int *idx_face,
+  long loc_skin, long loc_ghost, const double *q_skin, double *GKYL_RESTRICT flux
+)
+{
+  const struct dg_euler *euler = container_of(eqn, struct dg_euler, eqn);
+  int e = edge < 0 ? dir : dir + euler->cdim;
+  int ext_side = euler->ext_side[e];
+  long loc_face = gkyl_dg_metric_records_skin_face_loc(edge, edge, loc_skin, loc_ghost);
+  long loc_ext = gkyl_dg_metric_records_skin_face_loc(edge, ext_side, loc_skin, loc_ghost);
+  struct gkyl_gr_face_frame frame_ext[DG_EULER_MAX_SURF_NODES];
+  dg_euler_carry_frames(euler, dir, loc_face, loc_ext, frame_ext);
   return euler->iso_edge_flux_surf[dir](
     &euler->iso_euler_par, dx, dg_euler_face_frames(euler, dir, loc_face),
-    dg_euler_face_map(euler, dir, loc_face), dg_euler_face_map(euler, dir, loc_ext), edge, ext_side,
-    euler->edge_type[e], q_skin, flux
+    dg_euler_face_map(euler, dir, loc_face), frame_ext, dg_euler_face_map(euler, dir, loc_ext),
+    edge, ext_side, euler->edge_type[e], q_skin, flux
   );
 }
 
@@ -365,6 +429,9 @@ dg_euler_set_kernels(struct dg_euler *euler)
   for (int e = 0; e < 2 * cdim; ++e) {
     if (euler->bc[e] == GKYL_DG_FLUID_FLUX_BC_AXIS) {
       euler->eqn.boundary_face_flux_term[e] = dg_euler_axis_face_flux;
+    } else if (euler->bc[e] == GKYL_DG_FLUID_FLUX_BC_COPY && euler->chart_src) {
+      euler->eqn.boundary_face_flux_term[e] = is_iso ? dg_iso_euler_chart_copy_face_flux :
+                                                       dg_euler_chart_copy_face_flux;
     } else if (euler->bc[e] != GKYL_DG_FLUID_FLUX_BC_NONE) {
       euler->eqn.boundary_face_flux_term[e] = is_iso ? dg_iso_euler_edge_face_flux :
                                                        dg_euler_edge_face_flux;

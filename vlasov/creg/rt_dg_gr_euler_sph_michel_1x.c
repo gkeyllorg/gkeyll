@@ -14,7 +14,7 @@
 // The state is sqrt(gamma) [D, S_r, S_theta, S_phi, tau], momentum index down in the basis of the
 // chart. Variant of rt_dg_gr_euler_sph_michel_tetrad_1x with the other Riemann solver.
 // At t = 20 the L1 difference between the cell averages and the cell averages of the exact solution,
-// over the L1 norm of the latter, is 2.1e-5 (sqrt(gamma) D), 5.4e-5 (sqrt(gamma) S_r) and 4.8e-5
+// over the L1 norm of the latter, is 2.1e-5 (sqrt(gamma) D), 5.4e-5 (sqrt(gamma) S_r) and 4.9e-5
 // (sqrt(gamma) tau).
 
 #include <math.h>

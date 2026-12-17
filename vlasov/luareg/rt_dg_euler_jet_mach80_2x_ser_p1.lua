@@ -16,7 +16,7 @@
 -- Figures of merit (serendipity p1, 320 x 80 cells, 2021 steps): along the row of cells on the wall
 -- y = 0 the bow shock, where the density cell averages fall through 1.25, is at x = 1.716 and the
 -- head of the jet gas, where they fall through 3.5, at x = 1.618; the density cell averages lie in
--- [0.0384, 27.28] and the pressure cell averages in [0.4127, 241.9]. On the same cells, with one
+-- [0.0384, 27.26] and the pressure cell averages in [0.4127, 243.1]. On the same cells, with one
 -- value per cell instead of four, the finite-volume counterpart (HLLC flux) has the bow shock at
 -- x = 1.713, the head at 1.634, densities in [0.0820, 23.18] and pressures in [0.2407, 226.8]. This
 -- Lua input reproduces the C run bit for bit.

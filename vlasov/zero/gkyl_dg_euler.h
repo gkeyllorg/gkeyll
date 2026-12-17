@@ -18,7 +18,9 @@ enum gkyl_dg_fluid_flux_bc {
   GKYL_DG_FLUID_FLUX_BC_ABSORB,
   // Copy: the flux of the Riemann solver between the trace of the boundary cell on the edge and its
   // trace on its opposite face, at the same surface nodes. On a uniform grid this is the flux with
-  // the expansion of the boundary cell copied into the ghost cell.
+  // the expansion of the boundary cell copied into the ghost cell. Where the momentum has its index
+  // down in the basis of a chart or a spacetime, the trace on the opposite face keeps the
+  // components of the momentum in the orthonormal frame of the coordinates.
   GKYL_DG_FLUID_FLUX_BC_COPY,
   // Reflecting wall: the flux of the Riemann solver between the trace of the boundary cell and its
   // reflection, the trace with the momentum along the normal of the face reversed (in a spacetime,

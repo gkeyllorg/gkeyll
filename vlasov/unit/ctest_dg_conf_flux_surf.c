@@ -690,7 +690,7 @@ test_euler_walls_2x()
       double ref[10];
       int edge = e == 0 ? -1 : 1;
       edge_kernel(
-        &par, ft.grid.dx, frame, map, map, edge, edge, GKYL_FLUID_EDGE_ABSORB,
+        &par, ft.grid.dx, frame, map, frame, map, edge, edge, GKYL_FLUID_EDGE_ABSORB,
         gkyl_array_cfetch(fluid, loc), ref
       );
       const double *fw = gkyl_array_cfetch(flux, gkyl_range_idx(&ft.local, idx_face));
@@ -715,14 +715,15 @@ test_euler_walls_2x()
       double rate_lo, rate_up;
       if (dir == 0 && iter.idx[0] == ft.local.lower[0]) {
         rate_lo = edge_kernel(
-          &par, ft.grid.dx, frame, map, map, -1, -1, GKYL_FLUID_EDGE_ABSORB, fc, buffer
+          &par, ft.grid.dx, frame, map, frame, map, -1, -1, GKYL_FLUID_EDGE_ABSORB, fc, buffer
         );
       } else {
         rate_lo = euler_face_kernel(&ft, rec, &par, dir, loc_l, loc, fluid, buffer);
       }
       if (dir == 0 && iter.idx[0] == ft.local.upper[0]) {
-        rate_up =
-          edge_kernel(&par, ft.grid.dx, frame, map, map, 1, 1, GKYL_FLUID_EDGE_ABSORB, fc, buffer);
+        rate_up = edge_kernel(
+          &par, ft.grid.dx, frame, map, frame, map, 1, 1, GKYL_FLUID_EDGE_ABSORB, fc, buffer
+        );
       } else {
         rate_up = euler_face_kernel(&ft, rec, &par, dir, loc, loc_r, fluid, buffer);
       }

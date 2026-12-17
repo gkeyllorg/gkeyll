@@ -56,6 +56,7 @@ dg_gr_euler_setup(struct dg_gr_euler *gr_euler, const struct gkyl_dg_gr_euler_in
   gr_euler->face_frame = gkyl_array_acquire(rec->face);
   gr_euler->face_map = gkyl_array_acquire(rec->face_map);
   gr_euler->num_surf_nodes = rec->num_surf_nodes;
+  assert(gr_euler->num_surf_nodes <= DG_GR_EULER_MAX_SURF_NODES);
   gr_euler->node_geom = gkyl_array_acquire(rec->node_geom);
   gr_euler->vol_map = gkyl_array_acquire(rec->vol_map);
   gr_euler->press_fac = gkyl_array_acquire(rec->press_fac);
@@ -134,9 +135,12 @@ gkyl_dg_gr_euler_inew(const struct gkyl_dg_gr_euler_inp *inp)
     enum gkyl_dg_fluid_flux_bc bc = gr_euler->bc[e];
     if (bc == GKYL_DG_FLUID_FLUX_BC_AXIS) {
       gr_euler->eqn.boundary_face_flux_term[e] = dg_gr_euler_axis_face_flux;
-    } else if (bc == GKYL_DG_FLUID_FLUX_BC_COPY || bc == GKYL_DG_FLUID_FLUX_BC_REFLECT) {
-      gr_euler->eqn.boundary_face_flux_term[e] = sys == 1 ? dg_gr_ultra_rel_euler_edge_face_flux :
-                                                            dg_gr_euler_edge_face_flux;
+    } else if (bc == GKYL_DG_FLUID_FLUX_BC_COPY) {
+      gr_euler->eqn.boundary_face_flux_term[e] = sys == 1 ? dg_gr_ultra_rel_euler_copy_face_flux :
+                                                            dg_gr_euler_copy_face_flux;
+    } else if (bc == GKYL_DG_FLUID_FLUX_BC_REFLECT) {
+      gr_euler->eqn.boundary_face_flux_term[e] = sys == 1 ? dg_gr_ultra_rel_euler_wall_face_flux :
+                                                            dg_gr_euler_wall_face_flux;
     }
   }
 

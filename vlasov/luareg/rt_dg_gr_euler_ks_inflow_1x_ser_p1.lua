@@ -13,7 +13,7 @@
 -- of rt_dg_gr_euler_ks_inflow_tetrad_1x with the other Riemann solver; DG twin of
 -- moments/creg/rt_gr_euler_ks_inflow.c. Figures of merit (64 cells, polynomial order 1, to t = 20):
 -- the cell averages of D differ from the exact ones by 1.06e-5 in L1, relative to the L1 norm of
--- the exact D; by the same measure S_x 6.91e-6 and tau 7.57e-7. The finite-volume twin on the same
+-- the exact D; by the same measure S_x 6.87e-6 and tau 7.27e-7. The finite-volume twin on the same
 -- 64 cells gives 2.96e-3 for D.
 
 local Vlasov = G0.Vlasov
