@@ -4,6 +4,7 @@
 #include <gkyl_gk_collisionless_flux.h>
 #include <gkyl_gk_collisionless_flux_priv.h>
 #include <gkyl_gk_particle_flux_parallel_kernels.h>
+#include <gkyl_segmented_reduce.h>
 
 typedef void (*gk_particle_flux_parallel_integral_t)(double factor, const double *flux, double *out);
 
@@ -38,6 +39,7 @@ struct gkyl_gk_particle_flux_parallel {
   gk_collisionless_flux_surf_t kernel; // Absorbing-boundary numerical flux kernel.
   gk_particle_flux_parallel_integral_t
     integral; // Exact velocity integral of the nodal flux interpolant.
+  struct gkyl_segmented_reduce *red; // GPU only: fixed-order sums over velocity cells.
   struct gkyl_gk_particle_flux_parallel *on_dev; // Device copy, or self for CPU execution.
   bool use_gpu; // Run on the GPU.
 };

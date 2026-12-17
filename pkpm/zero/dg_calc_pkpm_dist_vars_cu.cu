@@ -73,67 +73,73 @@ gkyl_dg_calc_pkpm_dist_vars_mirror_force_cu(
   );
 }
 
-__global__ void
-gkyl_dg_calc_pkpm_dist_vars_div_ppar_cu_kernel(
-  struct gkyl_dg_calc_pkpm_dist_vars *up, struct gkyl_range conf_range,
-  struct gkyl_range phase_range, const struct gkyl_array *bvar_surf, const struct gkyl_array *bvar,
-  const struct gkyl_array *fIn, const struct gkyl_array *max_b, struct gkyl_array *pkpm_div_ppar
-)
-{
-  double xc[GKYL_MAX_DIM] = {0.0};
-  int idxl[GKYL_MAX_DIM], idxc[GKYL_MAX_DIM], idxr[GKYL_MAX_DIM];
-  for (unsigned long linc1 = threadIdx.x + blockIdx.x * blockDim.x; linc1 < phase_range.volume;
-       linc1 += gridDim.x * blockDim.x) {
-    // inverse index from linc1 to idxc
-    // must use gkyl_sub_range_inv_idx so that linc1=0 maps to idx={1,1,...}
-    // since update_range is a subrange
-    gkyl_sub_range_inv_idx(&phase_range, linc1, idxc);
+#include <gkyl_segmented_reduce_cu_priv.h>
+
+// Largest number of conf-space coefficients (3x p=3 serendipity).
+enum { PKPM_DIV_PPAR_MAX_NACC = 32 };
+
+// div(p_par b) in each conf-space cell (segment), summed over its velocity cells and added to
+// the output (as the CPU path does).
+struct pkpm_div_ppar_op {
+  const struct gkyl_dg_calc_pkpm_dist_vars *up; // Device copy.
+  struct gkyl_range conf_range, phase_range;
+  const struct gkyl_array *bvar_surf, *bvar, *fIn, *max_b;
+  struct gkyl_array *pkpm_div_ppar;
+
+  struct seg_ctx {
+    int cidx[GKYL_MAX_CDIM]; // Conf-space index.
+    long clin; // Conf-space linear index.
+  };
+
+  __device__ seg_ctx segment(long seg) const
+  {
+    seg_ctx ctx;
+    gkyl_sub_range_inv_idx(&conf_range, seg, ctx.cidx);
+    ctx.clin = gkyl_range_idx(&conf_range, ctx.cidx);
+    return ctx;
+  }
+
+  __device__ void accumulate(const seg_ctx &ctx, long vel, double *acc) const
+  {
+    int cdim = up->cdim;
+    int idxl[GKYL_MAX_DIM], idxc[GKYL_MAX_DIM], idxr[GKYL_MAX_DIM];
+    double xc[GKYL_MAX_DIM];
+    seg_reduce_phase_idx(&phase_range, cdim, ctx.cidx, vel, idxc);
     gkyl_rect_grid_cell_center(&up->phase_grid, idxc, xc);
 
-    // convert back to a linear index on the super-range (with ghost cells)
-    // linc will have jumps in it to jump over ghost cells
-    long linc_conf = gkyl_range_idx(&conf_range, idxc);
-    long linc_phase = gkyl_range_idx(&phase_range, idxc);
+    const double *bvar_surf_c = (const double *)gkyl_array_cfetch(bvar_surf, ctx.clin);
+    const double *bvar_c = (const double *)gkyl_array_cfetch(bvar, ctx.clin);
+    const double *f_c = (const double *)gkyl_array_cfetch(fIn, gkyl_range_idx(&phase_range, idxc));
+    const double *max_b_c = (const double *)gkyl_array_cfetch(max_b, ctx.clin);
 
-    const double *bvar_surf_c = (const double *)gkyl_array_cfetch(bvar_surf, linc_conf);
-    const double *bvar_c = (const double *)gkyl_array_cfetch(bvar, linc_conf);
-    const double *f_c = (const double *)gkyl_array_cfetch(fIn, linc_phase);
-    const double *max_b_c = (const double *)gkyl_array_cfetch(max_b, linc_conf);
-
-    double momLocal[96]; // hard-coded to 3 * max confBasis.num_basis (3x p=3 Ser) for now.
-    for (unsigned int k = 0; k < 96; ++k) {
-      momLocal[k] = 0.0;
-    }
-
-    for (int dir = 0; dir < up->cdim; ++dir) {
-      gkyl_copy_int_arr(up->cdim + 1, idxc, idxl);
-      gkyl_copy_int_arr(up->cdim + 1, idxc, idxr);
-
+    for (int dir = 0; dir < cdim; ++dir) {
+      gkyl_copy_int_arr(cdim + 1, idxc, idxl);
+      gkyl_copy_int_arr(cdim + 1, idxc, idxr);
       idxl[dir] = idxl[dir] - 1;
       idxr[dir] = idxr[dir] + 1;
 
-      long linl_conf = gkyl_range_idx(&conf_range, idxl);
-      long linl_phase = gkyl_range_idx(&phase_range, idxl);
-      long linr_conf = gkyl_range_idx(&conf_range, idxr);
-      long linr_phase = gkyl_range_idx(&phase_range, idxr);
-
-      const double *bvar_surf_l = (const double *)gkyl_array_cfetch(bvar_surf, linl_conf);
-      const double *f_l = (const double *)gkyl_array_cfetch(fIn, linl_phase);
-      const double *bvar_surf_r = (const double *)gkyl_array_cfetch(bvar_surf, linr_conf);
-      const double *f_r = (const double *)gkyl_array_cfetch(fIn, linr_phase);
+      const double *bvar_surf_l =
+        (const double *)gkyl_array_cfetch(bvar_surf, gkyl_range_idx(&conf_range, idxl));
+      const double *f_l =
+        (const double *)gkyl_array_cfetch(fIn, gkyl_range_idx(&phase_range, idxl));
+      const double *bvar_surf_r =
+        (const double *)gkyl_array_cfetch(bvar_surf, gkyl_range_idx(&conf_range, idxr));
+      const double *f_r =
+        (const double *)gkyl_array_cfetch(fIn, gkyl_range_idx(&phase_range, idxr));
 
       up->pkpm_dist_div_ppar[dir](
         xc, up->phase_grid.dx, bvar_surf_l, bvar_surf_c, bvar_surf_r, f_l, f_c, f_r, bvar_c,
-        max_b_c, &momLocal[0]
+        max_b_c, acc
       );
     }
-    // Accumulate output to output array atomically to avoid race conditions
-    double *pkpm_div_ppar_d = (double *)gkyl_array_fetch(pkpm_div_ppar, linc_conf);
-    for (unsigned int k = 0; k < pkpm_div_ppar->ncomp; ++k) {
-      atomicAdd(&pkpm_div_ppar_d[k], momLocal[k]);
-    }
   }
-}
+
+  __device__ void write(const seg_ctx &ctx, int comp, double value) const
+  {
+    ((double *)gkyl_array_fetch(pkpm_div_ppar, ctx.clin))[comp] += value;
+  }
+};
+
 // Host-side wrapper for pkpm div(p_parallel b_hat) calculation
 void
 gkyl_dg_calc_pkpm_dist_vars_div_ppar_cu(
@@ -143,11 +149,11 @@ gkyl_dg_calc_pkpm_dist_vars_div_ppar_cu(
   struct gkyl_array *pkpm_div_ppar
 )
 {
-  int nblocks = phase_range->nblocks;
-  int nthreads = phase_range->nthreads;
-  gkyl_dg_calc_pkpm_dist_vars_div_ppar_cu_kernel<<<nblocks, nthreads>>>(
-    up->on_dev, *conf_range, *phase_range, bvar_surf->on_dev, bvar->on_dev, fIn->on_dev,
-    max_b->on_dev, pkpm_div_ppar->on_dev
+  struct pkpm_div_ppar_op op = {up->on_dev,   *conf_range, *phase_range,  bvar_surf->on_dev,
+                                bvar->on_dev, fIn->on_dev, max_b->on_dev, pkpm_div_ppar->on_dev};
+  long num_vel = seg_reduce_num_vel(phase_range, up->cdim);
+  seg_reduce_sum<PKPM_DIV_PPAR_MAX_NACC>(
+    up->red, op, conf_range->volume, num_vel, pkpm_div_ppar->ncomp
   );
 }
 
@@ -178,6 +184,9 @@ gkyl_dg_calc_pkpm_dist_vars_cu_dev_new(
   int cdim = cbasis->ndim;
   up->cdim = cdim;
   int poly_order = cbasis->poly_order;
+
+  assert(cbasis->num_basis <= PKPM_DIV_PPAR_MAX_NACC);
+  up->red = gkyl_segmented_reduce_new(cbasis->num_basis);
 
   up->flags = 0;
   GKYL_SET_CU_ALLOC(up->flags);

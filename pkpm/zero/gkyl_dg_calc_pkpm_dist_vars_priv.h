@@ -7,6 +7,7 @@
 #include <gkyl_basis.h>
 #include <gkyl_vlasov_pkpm_kernels.h>
 #include <gkyl_range.h>
+#include <gkyl_segmented_reduce.h>
 #include <gkyl_util.h>
 #include <assert.h>
 
@@ -36,6 +37,8 @@ struct gkyl_dg_calc_pkpm_dist_vars {
   pkpm_dist_mirror_force_t
     pkpm_dist_mirror_force; // kernel for computing distribution function sources
   pkpm_dist_div_ppar_t pkpm_dist_div_ppar[3]; // kernel for computing consistent div(p_par b)
+
+  struct gkyl_segmented_reduce *red; // GPU only: fixed-order sums of div(p_par b) over v.
 
   uint32_t flags;
   struct gkyl_dg_calc_pkpm_dist_vars *on_dev; // pointer to itself or device data

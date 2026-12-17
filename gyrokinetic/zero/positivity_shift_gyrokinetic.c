@@ -32,6 +32,8 @@ gkyl_positivity_shift_gyrokinetic_new(
 
     up->ffloor = gkyl_malloc(sizeof(double[1]));
     up->ffloor[0] = 0.0; // Gets updated after 1st call to _advance.
+    up->max_dev = 0;
+    up->red = 0;
   }
 #ifdef GKYL_HAVE_CUDA
   if (use_gpu) {
@@ -42,9 +44,13 @@ gkyl_positivity_shift_gyrokinetic_new(
     gkyl_cu_memcpy(up->ffloor, ffloor_zero, sizeof(double[1]), GKYL_CU_MEMCPY_H2D);
 
     up->shiftedf = gkyl_array_cu_dev_new(GKYL_INT, 1, conf_rng_ext->volume);
-#ifdef GKYL_DETERMINISTIC_REDUCTIONS_GPU
-    up->max_buffer_dev = gkyl_cu_malloc(conf_rng_ext->volume * sizeof(double));
-#endif
+
+    up->max_dev = gkyl_cu_malloc(sizeof(double));
+    double max_ho = -DBL_MAX; // Each _advance resets it to this.
+    gkyl_cu_memcpy(up->max_dev, &max_ho, sizeof(double), GKYL_CU_MEMCPY_H2D);
+
+    // New density, old density and the shift flag of each conf-space cell.
+    up->red = gkyl_segmented_reduce_new(2 * up->num_cbasis + 1);
   }
 #endif
 
@@ -302,9 +308,8 @@ gkyl_positivity_shift_gyrokinetic_release(gkyl_positivity_shift_gyrokinetic *up)
     gkyl_cu_free(up->ffloor);
     gkyl_cu_free(up->kernels);
     gkyl_array_release(up->shiftedf);
-#ifdef GKYL_DETERMINISTIC_REDUCTIONS_GPU
-    gkyl_cu_free(up->max_buffer_dev);
-#endif
+    gkyl_cu_free(up->max_dev);
+    gkyl_segmented_reduce_release(up->red);
   }
 #endif
   gkyl_free(up);

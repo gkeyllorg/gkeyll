@@ -35,6 +35,15 @@ ifdef USING_NVCC
 endif
 
 REGS := $(patsubst %.c,../${BUILD_DIR}/moments/%,$(wildcard creg/rt_*.c))
+
+# Compile flags come from config.mak (feature knobs such as USE_DETERMINISTIC_REDUCTIONS_GPU,
+# and kernel-set knobs), so a configuration change rebuilds the code that was compiled with the
+# old flags: the zero/apps layers, unit tests and regression binaries. This rule must come after
+# the definitions of the test lists, since make expands prerequisites as it reads a rule.
+# Generated kernels are left alone (a full kernel rebuild is tens of minutes under nvcc), so
+# after toggling --strict-fp, which also changes kernel flags, run make clean.
+$(filter-out ../$(BUILD_DIR)/moments/$(KERNELS_DIR)/%,$(OBJS)) $(UNITS) $(MPI_UNITS) $(LUA_UNITS) $(REGS): $(wildcard ../config.mak)
+
 AMR_REGS := $(patsubst %.c,../${BUILD_DIR}/moments/%,$(wildcard amr_creg/rt_*.c))
 
 KERN_INC_DIRS = $(shell find $(KERNELS_DIR) -type d)

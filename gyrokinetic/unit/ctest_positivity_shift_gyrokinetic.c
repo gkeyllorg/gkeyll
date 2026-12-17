@@ -265,7 +265,7 @@ test_1x2v(int poly_order, bool use_gpu)
   );
   gkyl_positivity_shift_gyrokinetic_advance(pos_shift, &confLocal, &local, distf, m0, ps_delta_m0);
 
-#if defined(GKYL_HAVE_CUDA) && defined(GKYL_DETERMINISTIC_REDUCTIONS_GPU)
+#ifdef GKYL_HAVE_CUDA
   struct gkyl_array *first_distf = NULL, *first_m0 = NULL, *first_delta_m0 = NULL;
   if (use_gpu) {
     first_distf = mkarr(false, basis.num_basis, local_ext.volume);
@@ -282,7 +282,7 @@ test_1x2v(int poly_order, bool use_gpu)
   gkyl_array_copy(distf, distf_ho);
   gkyl_positivity_shift_gyrokinetic_advance(pos_shift, &confLocal, &local, distf, m0, ps_delta_m0);
 
-#if defined(GKYL_HAVE_CUDA) && defined(GKYL_DETERMINISTIC_REDUCTIONS_GPU)
+#ifdef GKYL_HAVE_CUDA
   if (use_gpu) {
     struct gkyl_array *again_distf = mkarr(false, basis.num_basis, local_ext.volume);
     struct gkyl_array *again_m0 = mkarr(false, confBasis.num_basis, confLocal_ext.volume);

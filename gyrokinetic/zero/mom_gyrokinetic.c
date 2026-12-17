@@ -33,11 +33,13 @@ gkyl_mom_gyrokinetic_new(
   if (!use_gpu) {
     up->kernels = gkyl_malloc(sizeof(struct gkyl_mom_gyrokinetic_kernels));
     mom_gk_choose_kernel(up->kernels, &up->num_mom, cbasis, pbasis, mom_type, is_integrated);
+    up->red = 0;
   }
 #ifdef GKYL_HAVE_CUDA
   if (use_gpu) {
     up->kernels = gkyl_cu_malloc(sizeof(struct gkyl_mom_gyrokinetic_kernels));
     mom_gk_choose_kernel_cu(up->kernels, &up->num_mom, cbasis, pbasis, mom_type, is_integrated);
+    up->red = gkyl_segmented_reduce_new(up->num_mom * cbasis->num_basis);
   }
 #endif
 
@@ -116,6 +118,7 @@ gkyl_mom_gyrokinetic_release(struct gkyl_mom_gyrokinetic *up)
 #ifdef GKYL_HAVE_CUDA
   if (up->use_gpu) {
     gkyl_cu_free(up->kernels);
+    gkyl_segmented_reduce_release(up->red);
   }
 #endif
   gkyl_free(up);

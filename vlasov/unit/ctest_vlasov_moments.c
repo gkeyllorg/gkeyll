@@ -574,7 +574,7 @@ test_moments(int cdim, int vdim, int poly_order, bool use_tensor, bool use_nonun
 #endif
     gkyl_array_copy(mout_ho, mout);
 
-#if defined(GKYL_HAVE_CUDA) && defined(GKYL_DETERMINISTIC_REDUCTIONS_GPU)
+#ifdef GKYL_HAVE_CUDA
     if (use_gpu) {
       gkyl_mom_calc_advance(mcalc, &phase_local, &conf_local, Jf, mout);
       struct gkyl_array *repeat_ho = gkyl_array_new(GKYL_DOUBLE, mout->ncomp, mout->size);
@@ -674,7 +674,7 @@ test_moments(int cdim, int vdim, int poly_order, bool use_tensor, bool use_nonun
   gkyl_mom_calc_advance(intcalc, &phase_local, &conf_local, Jf, int_mom);
 #endif
 
-#if defined(GKYL_HAVE_CUDA) && defined(GKYL_DETERMINISTIC_REDUCTIONS_GPU)
+#ifdef GKYL_HAVE_CUDA
   if (use_gpu) {
     struct gkyl_array *before_ho = gkyl_array_new(GKYL_DOUBLE, int_mom->ncomp, int_mom->size);
     struct gkyl_array *after_ho = gkyl_array_new(GKYL_DOUBLE, int_mom->ncomp, int_mom->size);
