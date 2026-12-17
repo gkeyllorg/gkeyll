@@ -265,6 +265,11 @@ gk_species_source_calc(
   if (src->source_id && src->source_id != GKYL_SOURCE_FROMFILE) {
     gkyl_array_clear(src->source, 0.0);
     for (int k = 0; k < gks->info.source.num_sources; k++) {
+      // Skip zero-rate adaptive source, to avoid div by 0 when correcting moments.
+      if (k < src->num_adapt_sources && src->adapt[k].particle_src_curr == 0.0 &&
+          gks->info.source.projection[k].f_floor == 0.0) {
+        continue;
+      }
       gk_species_projection_calc(app, gks, &src->proj_source[k], f_buffer, tm);
       gkyl_array_accumulate(src->source, 1., f_buffer);
     }
@@ -362,23 +367,29 @@ gk_species_source_adapt_enabled(
     double energy_src_new = adapt_src->adapt_energy ? energy_input + energy_compensation :
                                                       energy_input;
 
-    // Avoid negative particle source.
-    // This is important to avoid division by zero in the temperature calculation.
+    // Keep the particle source at or above the prescribed input.
     particle_src_new = fmax(particle_input, particle_src_new);
 
     // Compute the target temperature of the source following the rule:
     // T = 2/3 * Q/G (T: src temperature, Q: src energy rate, G: total particle rate)
     const double vdim_phys = gks->info.vdim == 1 ? 1.0 : 3.0;
-    double temperature_new = (2. / vdim_phys) * energy_src_new / particle_src_new;
+    // With no injected particles, retain the previous source temperature.
+    double temperature_new = adapt_src->temperature_curr;
+    if (particle_src_new > 0.0) {
+      temperature_new = (2. / vdim_phys) * energy_src_new / particle_src_new;
+    }
 
     // Impose the temperature to be within the limits.
     temperature_new = fmin(temperature_new, gks->info.source.projection[k].temp_max);
     temperature_new = fmax(temperature_new, gks->info.source.projection[k].temp_min);
 
     // Update the density and temperature moments of the source
+    // At zero rate, use the same floor amplitude as the initial Gaussian projection.
+    const double density_scale = particle_src_new > 0.0 ? particle_src_new :
+                                                          gks->info.source.projection[k].f_floor;
     gkyl_array_clear(src->proj_source[k].prim_moms, 0.0);
     gkyl_array_set_offset(
-      src->proj_source[k].prim_moms, particle_src_new, src->proj_source[k].gaussian_profile,
+      src->proj_source[k].prim_moms, density_scale, src->proj_source[k].gaussian_profile,
       0 * app->basis.num_basis
     );
     // The parallel velocity is left to be 0
