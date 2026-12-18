@@ -194,3 +194,10 @@ void gk_multib_field_rhs(
  * @param mbf Multib field object.
 */
 void gk_multib_field_release(struct gk_multib_field *mbf);
+
+/**
+ * Compute inter-block twist shifts without modifying raw surface phase offsets.
+ *
+ * @param mbapp Multiblock app with geometry, connections and shift storage initialized.
+ */
+void gyrokinetic_multib_calc_ts_shift(struct gkyl_gyrokinetic_multib_app *mbapp);

@@ -2028,8 +2028,20 @@ void gkyl_gyrokinetic_app_new_solver(struct gkyl_gk *gk, gkyl_gyrokinetic_app *a
  *
  * @param app Gyrokinetic app object.
  * @param delta_ts Shift in 3D array.
+ * @param lower Lower endpoint plane, restricted to the core when appropriate.
+ * @param upper Upper endpoint plane, restricted to the core when appropriate.
  */
-void gyrokinetic_deflate_delta_ts(struct gkyl_gyrokinetic_app *app, struct gkyl_array *delta_ts);
+void gyrokinetic_deflate_delta_ts(
+  struct gkyl_gyrokinetic_app *app, struct gkyl_array *delta_ts, const struct gkyl_range *lower,
+  const struct gkyl_range *upper
+);
+
+/**
+ * Compute periodic twist shifts from the raw phases at the physical ends.
+ *
+ * @param app Single-block app with raw geometry and 1D shift storage initialized.
+ */
+void gyrokinetic_calc_periodic_ts_shift(struct gkyl_gyrokinetic_app *app);
 
 /**
  * Write the twistshift shift.

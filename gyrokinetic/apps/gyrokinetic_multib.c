@@ -1301,6 +1301,75 @@ cleanup:
   return bg;
 }
 
+/**
+ * Exchange parallel endpoint phases and deflate donor-minus-local twist shifts.
+ * Raw geometry is read-only; shifted send ranges select upper faces directly,
+ * including when a rank has just one parallel cell.
+ *
+ * @param mbapp Multiblock app with geometry, face connections and shift storage initialized.
+ */
+void
+gyrokinetic_multib_calc_ts_shift(struct gkyl_gyrokinetic_multib_app *mbapp)
+{
+  int par_dir = mbapp->block_topo->ndim - 1;
+  int nlocal = mbapp->num_local_blocks;
+  // A rank with no blocks must still participate in the global transfer.
+  int capacity = GKYL_MAX2(nlocal, 1);
+  struct gkyl_array *raw[capacity], *received[capacity];
+  struct gkyl_multib_comm_conn *send[capacity];
+
+  for (int b = 0; b < nlocal; ++b) {
+    struct gkyl_gyrokinetic_app *sbapp = mbapp->singleb_apps[b];
+    raw[b] = sbapp->gk_geom->geo_surf[par_dir].deltats;
+    received[b] = gkyl_array_clone(raw[b]);
+    struct gkyl_multib_comm_conn *conn = mbapp->mbcc_sync_conf->send[b];
+    send[b] = gkyl_multib_comm_conn_new(conn->num_comm_conn, conn->comm_conn);
+
+    // Surface arrays store a cell's lower face at its own index and its
+    // upper face at the next index. Do not overwrite the lower-face value.
+    for (int n = 0; n < send[b]->num_comm_conn; ++n) {
+      struct gkyl_comm_conn *entry = &send[b]->comm_conn[n];
+      if (entry->src_dir == par_dir && entry->src_edge == GKYL_UPPER_POSITIVE) {
+        int lower[GKYL_MAX_CDIM], upper[GKYL_MAX_CDIM];
+        for (int d = 0; d < sbapp->cdim; ++d) {
+          lower[d] = entry->range.lower[d] + (d == par_dir);
+          upper[d] = entry->range.upper[d] + (d == par_dir);
+        }
+        gkyl_sub_range_init(&entry->range, &sbapp->local_ext, lower, upper);
+      }
+    }
+  }
+  gkyl_multib_comm_conn_array_transfer(
+    mbapp->comm, nlocal, mbapp->local_blocks, send, mbapp->mbcc_sync_conf->recv, raw, received
+  );
+
+  for (int b = 0; b < nlocal; ++b) {
+    struct gkyl_gyrokinetic_app *sbapp = mbapp->singleb_apps[b];
+    struct gkyl_array *buffer = mkarr(sbapp->use_gpu, raw[b]->ncomp, raw[b]->size);
+
+    // Store both jumps in distinct ghost planes, even for a one-cell rank.
+    gkyl_array_copy_range_to_range(
+      buffer, raw[b], &sbapp->local_lower_ghost[par_dir], &sbapp->local_lower_skin[par_dir]
+    );
+    gkyl_array_accumulate_range(received[b], -1.0, buffer, &sbapp->local_lower_ghost[par_dir]);
+    gkyl_array_accumulate_range(received[b], -1.0, raw[b], &sbapp->local_upper_ghost[par_dir]);
+    gkyl_array_release(buffer);
+
+    // Explicit shift functions keep their projected values.
+    if (!sbapp->core_parallel_bcs.lower_shift_func) {
+      const struct gkyl_range *lower = sbapp->gk_geom->has_LCFS ?
+                                         &sbapp->local_lower_ghost_par_core :
+                                         &sbapp->local_lower_ghost[par_dir];
+      const struct gkyl_range *upper = sbapp->gk_geom->has_LCFS ?
+                                         &sbapp->local_upper_ghost_par_core :
+                                         &sbapp->local_upper_ghost[par_dir];
+      gyrokinetic_deflate_delta_ts(sbapp, received[b], lower, upper);
+    }
+    gkyl_multib_comm_conn_release(send[b]);
+    gkyl_array_release(received[b]);
+  }
+}
+
 static gkyl_gyrokinetic_multib_app *
 gyrokinetic_multib_app_new_geom_impl(const struct gkyl_gyrokinetic_multib *);
 static gkyl_gyrokinetic_multib_app *gyrokinetic_multib_app_new_impl(const struct gkyl_gyrokinetic_multib
@@ -1583,15 +1652,11 @@ and the maximum number of cuts in a block is %d\n\n",
   // (identical between this branch and main wherever neither side's block
   // uses straight_xpt_ray, confirming this is pre-existing architecture,
   // not something this branch introduced or changed).
-  // What IS explicitly reconciled below is the *surface* Jacobian used by
-  // flux-relevant kernels (jacobgeo_ratio: each block's own surface
-  // jacobgeo is ghost-synced, then divided into the local jacobgeo to give
-  // a per-interface correction factor) and the surface arc length
-  // (deltats, for tokamak geometry) -- both predate this branch and are the
-  // actual mechanism protecting evolved-field flux computations from the
-  // raw metric discontinuity above. Their sufficiency (whether the
-  // correction fully compensates for the observed discontinuity
-  // magnitudes) has not been independently verified.
+  // The surface Jacobian ratio below supplies an interface correction:
+  // the local Jacobian is divided by the synchronized donor Jacobian.
+  // Raw phase offsets (deltats) remain unchanged; the full constructor
+  // separately derives twist-shift jumps from the block endpoints. These
+  // operations do not blend the independently constructed interior metrics.
   //
   // Sync the conf-space volume Jacobian needed for syncing quantities that include a
   // jacobgeo factor in them.
@@ -1660,26 +1725,8 @@ and the maximum number of cuts in a block is %d\n\n",
     }
   }
 
-  const struct gkyl_gk_block_geom_info *bgi0 =
-    gkyl_gk_block_geom_get_block(mbapp->gk_block_geom, 0);
-
-  if (cdim > 1 && bgi0->geometry.geometry_id == GKYL_GEOMETRY_TOKAMAK) {
-    for (int d = 0; d < cdim; d++) {
-      struct gkyl_array *deltats[mbapp->num_local_blocks];
-      for (int b = 0; b < mbapp->num_local_blocks; ++b) {
-        struct gkyl_gyrokinetic_app *sbapp = mbapp->singleb_apps[b];
-        struct gk_geom_surf geo_surf = sbapp->gk_geom->geo_surf[d];
-        deltats[b] = geo_surf.deltats;
-        gkyl_array_copy_range_to_range(
-          deltats[b], deltats[b], &sbapp->local_upper_skin[d], &sbapp->local_upper_ghost[d]
-        );
-      }
-      gkyl_multib_comm_conn_array_transfer(
-        mbapp->comm, mbapp->num_local_blocks, mbapp->local_blocks, mbapp->mbcc_sync_conf->send,
-        mbapp->mbcc_sync_conf->recv, deltats, deltats
-      );
-    }
-  }
+  // Keep raw surface phase offsets unchanged. Geometry-only construction has
+  // no twist-shift updater requiring inter-block endpoint differences.
 
   gkyl_free(rank_list);
   gkyl_free(branks);
@@ -2008,51 +2055,10 @@ and the maximum number of cuts in a block is %d\n\n",
   const struct gkyl_gk_block_geom_info *bgi0 =
     gkyl_gk_block_geom_get_block(mbapp->gk_block_geom, 0);
 
-  if (cdim > 1 && bgi0->geometry.geometry_id == GKYL_GEOMETRY_TOKAMAK) {
-    // Sync the surface deltats. Need to copy the upper ghost into the upper skin before syncing.
-    for (int d = 0; d < cdim; d++) {
-      struct gkyl_array *deltats[mbapp->num_local_blocks];
-      for (int b = 0; b < mbapp->num_local_blocks; ++b) {
-        struct gkyl_gyrokinetic_app *sbapp = mbapp->singleb_apps[b];
-        struct gk_geom_surf geo_surf = sbapp->gk_geom->geo_surf[d];
-        deltats[b] = geo_surf.deltats;
-        gkyl_array_copy_range_to_range(
-          deltats[b], deltats[b], &sbapp->local_upper_skin[d], &sbapp->local_upper_ghost[d]
-        );
-      }
-      gkyl_multib_comm_conn_array_transfer(
-        mbapp->comm, mbapp->num_local_blocks, mbapp->local_blocks, mbapp->mbcc_sync_conf->send,
-        mbapp->mbcc_sync_conf->recv, deltats, deltats
-      );
-    }
-    // Accumulate the appropriate shift
+  if (cdim > 2 && bgi0->geometry.geometry_id == GKYL_GEOMETRY_TOKAMAK) {
+    gyrokinetic_multib_calc_ts_shift(mbapp);
     for (int b = 0; b < mbapp->num_local_blocks; ++b) {
-      int par_dir = cdim - 1;
-      struct gkyl_gyrokinetic_app *sbapp = mbapp->singleb_apps[b];
-      struct gkyl_array *delta_ts = sbapp->gk_geom->geo_surf[par_dir].deltats;
-      struct gkyl_array *buffer = mkarr(sbapp->use_gpu, delta_ts->ncomp, delta_ts->size);
-
-      gkyl_array_copy_range_to_range(
-        buffer, delta_ts, &sbapp->local_upper_skin[par_dir], &sbapp->local_upper_ghost[par_dir]
-      );
-      gkyl_array_scale_range(delta_ts, -1.0, &sbapp->local_upper_skin[par_dir]);
-      gkyl_array_accumulate_range(delta_ts, 1.0, buffer, &sbapp->local_upper_skin[par_dir]);
-
-      gkyl_array_copy_range_to_range(
-        buffer, delta_ts, &sbapp->local_lower_skin[par_dir], &sbapp->local_lower_ghost[par_dir]
-      );
-      gkyl_array_scale_range(delta_ts, -1.0, &sbapp->local_lower_skin[par_dir]);
-      gkyl_array_accumulate_range(delta_ts, 1.0, buffer, &sbapp->local_lower_skin[par_dir]);
-
-      gkyl_array_release(buffer);
-
-      // Deflate delta_ts, unless user-provided shift functions override it.
-      if (!sbapp->core_parallel_bcs.lower_shift_func) {
-        gyrokinetic_deflate_delta_ts(sbapp, delta_ts);
-      }
-
-      // Write the twistshift shift.
-      gyrokinetic_app_write_ts_shift(sbapp);
+      gyrokinetic_app_write_ts_shift(mbapp->singleb_apps[b]);
     }
   }
 

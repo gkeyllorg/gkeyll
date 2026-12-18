@@ -174,14 +174,16 @@ gyrokinetic_str_ends_in_bnum(const char *name)
 }
 
 void
-gyrokinetic_deflate_delta_ts(struct gkyl_gyrokinetic_app *app, struct gkyl_array *delta_ts)
+gyrokinetic_deflate_delta_ts(
+  struct gkyl_gyrokinetic_app *app, struct gkyl_array *delta_ts, const struct gkyl_range *lower,
+  const struct gkyl_range *upper
+)
 {
   // Deflate the array that holds the shift for TS BCs from 3D to 1D.
   if (app->cdim < 3) {
     return; // Nothing to deflate.
   }
 
-  int par_dir = app->cdim - 1;
   // First copy the surface delta_ts from its 3D array to a 2D array.
   struct gkyl_range local_skin_perp;
   struct gkyl_translate_dim *transd_2d_1d;
@@ -191,11 +193,9 @@ gyrokinetic_deflate_delta_ts(struct gkyl_gyrokinetic_app *app, struct gkyl_array
     mkarr(app->use_gpu, app->delta_ts_x_lo->ncomp, app->delta_ts_x_lo->size);
 
   // Lower z boundary.
-  struct gkyl_range *local_skin_lower = app->gk_geom->has_LCFS ? &app->local_lower_skin_par_core :
-                                                                 &app->local_lower_skin[par_dir];
-  gkyl_range_init(&local_skin_perp, app->cdim - 1, local_skin_lower->lower, local_skin_lower->upper);
+  gkyl_range_init(&local_skin_perp, app->cdim - 1, lower->lower, lower->upper);
   buffer_perp = mkarr(app->use_gpu, delta_ts->ncomp, local_skin_perp.volume);
-  gkyl_array_copy_range_to_range(buffer_perp, delta_ts, &local_skin_perp, local_skin_lower);
+  gkyl_array_copy_range_to_range(buffer_perp, delta_ts, &local_skin_perp, lower);
 
   transd_2d_1d = gkyl_translate_dim_new(
     app->cdim - 1, app->gk_geom->surf_basis, 1, app->delta_ts_x_basis, 1, GKYL_NO_EDGE, app->use_gpu
@@ -208,11 +208,9 @@ gyrokinetic_deflate_delta_ts(struct gkyl_gyrokinetic_app *app, struct gkyl_array
   gkyl_array_copy(app->delta_ts_x_lo, delta_ts_x_dev);
 
   // Upper z boundary.
-  struct gkyl_range *local_skin_upper = app->gk_geom->has_LCFS ? &app->local_upper_skin_par_core :
-                                                                 &app->local_upper_skin[par_dir];
-  gkyl_range_init(&local_skin_perp, app->cdim - 1, local_skin_upper->lower, local_skin_upper->upper);
+  gkyl_range_init(&local_skin_perp, app->cdim - 1, upper->lower, upper->upper);
   buffer_perp = mkarr(app->use_gpu, delta_ts->ncomp, local_skin_perp.volume);
-  gkyl_array_copy_range_to_range(buffer_perp, delta_ts, &local_skin_perp, local_skin_upper);
+  gkyl_array_copy_range_to_range(buffer_perp, delta_ts, &local_skin_perp, upper);
 
   transd_2d_1d = gkyl_translate_dim_new(
     app->cdim - 1, app->gk_geom->surf_basis, 1, app->delta_ts_x_basis, 1, GKYL_NO_EDGE, app->use_gpu
@@ -230,6 +228,29 @@ gyrokinetic_deflate_delta_ts(struct gkyl_gyrokinetic_app *app, struct gkyl_array
   gkyl_comm_get_size(app->comm, &comm_size);
   gkyl_comm_array_bcast_host(app->comm, app->delta_ts_x_lo, app->delta_ts_x_lo, 0);
   gkyl_comm_array_bcast_host(app->comm, app->delta_ts_x_up, app->delta_ts_x_up, comm_size - 1);
+}
+
+/**
+ * Derive periodic twist shifts from the two physical endpoint phases.
+ * Deflation is linear, so subtracting after projection avoids modifying any
+ * geometry and works even when a rank has only one parallel cell.
+ *
+ * @param app Single-block app with raw geometry and 1D shift storage initialized.
+ */
+void
+gyrokinetic_calc_periodic_ts_shift(struct gkyl_gyrokinetic_app *app)
+{
+  int par_dir = app->cdim - 1;
+  const struct gkyl_range *lower = app->gk_geom->has_LCFS ? &app->local_lower_skin_par_core :
+                                                            &app->local_lower_skin[par_dir];
+  const struct gkyl_range *upper = app->gk_geom->has_LCFS ? &app->local_upper_ghost_par_core :
+                                                            &app->local_upper_ghost[par_dir];
+  gyrokinetic_deflate_delta_ts(app, app->gk_geom->geo_surf[par_dir].deltats, lower, upper);
+
+  // Lower receives upper-minus-lower; upper receives its negative.
+  gkyl_array_accumulate(app->delta_ts_x_up, -1.0, app->delta_ts_x_lo);
+  gkyl_array_set(app->delta_ts_x_lo, 1.0, app->delta_ts_x_up);
+  gkyl_array_scale(app->delta_ts_x_up, -1.0);
 }
 
 // Resolve the generated equilibrium before constructing any configuration grid.
@@ -1086,37 +1107,7 @@ gyrokinetic_app_new_geom(
         gkyl_eval_on_nodes_release(ev);
       }
     } else if (!gyrokinetic_str_ends_in_bnum(app->name)) {
-      // Sync the numerical shift.
-      int par_dir = app->cdim - 1;
-      struct gkyl_array *delta_ts = gkyl_array_clone(app->gk_geom->geo_surf[par_dir].deltats);
-      gkyl_array_copy_range_to_range(
-        delta_ts, delta_ts, &app->local_upper_skin[par_dir], &app->local_upper_ghost[par_dir]
-      );
-      int shift_periodic_dirs[] = {par_dir};
-      int shift_num_periodic_dirs = 1;
-      gkyl_comm_array_per_sync(
-        app->comm, &app->local, &app->local_ext, shift_num_periodic_dirs, shift_periodic_dirs,
-        delta_ts
-      );
-
-      struct gkyl_array *buffer = mkarr(app->use_gpu, delta_ts->ncomp, delta_ts->size);
-
-      gkyl_array_copy_range_to_range(
-        buffer, delta_ts, &app->local_upper_skin[par_dir], &app->local_upper_ghost[par_dir]
-      );
-      gkyl_array_scale_range(delta_ts, -1.0, &app->local_upper_skin[par_dir]);
-      gkyl_array_accumulate_range(delta_ts, 1.0, buffer, &app->local_upper_skin[par_dir]);
-
-      gkyl_array_copy_range_to_range(
-        buffer, delta_ts, &app->local_lower_skin[par_dir], &app->local_lower_ghost[par_dir]
-      );
-      gkyl_array_scale_range(delta_ts, -1.0, &app->local_lower_skin[par_dir]);
-      gkyl_array_accumulate_range(delta_ts, 1.0, buffer, &app->local_lower_skin[par_dir]);
-      gkyl_array_release(buffer);
-
-      // Deflate delta_ts.
-      gyrokinetic_deflate_delta_ts(app, delta_ts);
-      gkyl_array_release(delta_ts);
+      gyrokinetic_calc_periodic_ts_shift(app);
     }
   }
 
