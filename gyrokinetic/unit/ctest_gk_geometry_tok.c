@@ -1109,11 +1109,12 @@ test_tok_radial_map_slope_ho(void)
   }
 }
 
+// Compare matching nodes, optionally allowing identical unavailable FD offsets.
 static void
-compare_nodes(
+compare_nodes_impl(
   const struct gkyl_array *actual, const struct gkyl_array *expected,
   const struct gkyl_range *nodes, const struct gkyl_range *full_nodes, int split_dim,
-  int node_offset, double *error, const char *name
+  int node_offset, double *error, const char *name, bool fd_storage
 )
 {
   struct gkyl_range_iter iter;
@@ -1124,6 +1125,17 @@ compare_nodes(
     const double *value = gkyl_array_cfetch(actual, gkyl_range_idx(nodes, iter.idx));
     const double *ref = gkyl_array_cfetch(expected, gkyl_range_idx(full_nodes, index));
     for (int comp = 0; comp < actual->ncomp; ++comp) {
+      // Unused FD slots are explicitly unavailable. Base positions and all
+      // ordinary geometry fields must still be finite; availability must match.
+      if (fd_storage && comp >= 3) {
+        uint64_t actual_bits, expected_bits;
+        memcpy(&actual_bits, &value[comp], sizeof actual_bits);
+        memcpy(&expected_bits, &ref[comp], sizeof expected_bits);
+        if (actual_bits == expected_bits &&
+            (actual_bits & UINT64_C(0x7fffffffffffffff)) > UINT64_C(0x7ff0000000000000)) {
+          continue;
+        }
+      }
       bool finite = gkyl_is_dfinite(value[comp]) && gkyl_is_dfinite(ref[comp]);
       TEST_CHECK(finite);
       TEST_MSG(
@@ -1136,6 +1148,19 @@ compare_nodes(
       *error = fmax(*error, fabs(value[comp] - ref[comp]) / fmax(1.0, fabs(ref[comp])));
     }
   }
+}
+
+// Compare ordinary geometry fields, all of which must be finite.
+static void
+compare_nodes(
+  const struct gkyl_array *actual, const struct gkyl_array *expected,
+  const struct gkyl_range *nodes, const struct gkyl_range *full_nodes, int split_dim,
+  int node_offset, double *error, const char *name
+)
+{
+  compare_nodes_impl(
+    actual, expected, nodes, full_nodes, split_dim, node_offset, error, name, false
+  );
 }
 
 struct node_field_comparison {
@@ -3380,9 +3405,9 @@ tok_check_block_relative_theta(bool optional)
                                                         geom[2]->geo_surf[dir].mc2p_nodal_fd;
           double crop_error = 0;
           // The surface FD array also contains radial stencil positions.
-          compare_nodes(
+          compare_nodes_impl(
             crop_pos, pos[1], cropped, relabeled, 2, dir == 2 ? 1 : 2, &crop_error,
-            "cropped quadrature positions"
+            "cropped quadrature positions", dir >= 0
           );
           TEST_CHECK(crop_error < 1e-8);
           TEST_MSG("direction %d crop error %.12g", dir, crop_error);
@@ -5473,6 +5498,7 @@ test_tok_radial_face_metric_ho(void)
         for (int i = 0; i < 5; ++i) {
           pos[3 * i] = 2 + offset[i] * dr * sign * (3 + 4 * k);
           pos[3 * i + 1] = offset[i] * dr * sign * (4 - 3 * k);
+          pos[3 * i + 2] = 0.0; // Explicit toroidal angle for every synthetic stencil point.
         }
         double *t = gkyl_array_fetch(geo->geo_surf[0].ddtheta_nodal, loc);
         t[0] = 3 * sign;

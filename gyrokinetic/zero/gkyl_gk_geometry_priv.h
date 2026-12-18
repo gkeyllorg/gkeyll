@@ -1,27 +1,11 @@
 #pragma once
 
-#include <stdint.h>
-#include <string.h>
+#include <gkyl_util.h>
 #include <gkyl_gauss_quad_data.h>
 #include <gkyl_gk_geometry.h>
 #include <gkyl_nodal_ops.h>
 #include <gkyl_range.h>
 #include <gkyl_rect_grid.h>
-
-/**
- * Return a quiet NaN for a diagnostic that has not been constructed or loaded.
- * Use its bit representation so this sentinel also works in fast-math builds.
- *
- * @return Unavailable diagnostic value.
- */
-static inline double
-gk_geometry_unavailable_diagnostic(void)
-{
-  uint64_t bits = UINT64_C(0x7ff8000000000000);
-  double value;
-  memcpy(&value, &bits, sizeof value);
-  return value;
-}
 
 /**
  * Construct a node from its global cell index. Avoid accumulating quadrature
@@ -151,6 +135,9 @@ gk_geometry_surf_alloc_nodal(struct gk_geometry *gk_geom, int dir)
     gkyl_array_new(GKYL_DOUBLE, 3 * num_fd_nodes, gk_geom->nrange_surf[dir].volume);
   gk_geom->geo_surf[dir].mc2p_nodal =
     gkyl_array_new(GKYL_DOUBLE, 3, gk_geom->nrange_surf[dir].volume);
+  // Leave unused stencil entries and unavailable positions explicitly marked.
+  gkyl_array_clear(gk_geom->geo_surf[dir].mc2p_nodal_fd, gkyl_get_dnan());
+  gkyl_array_clear(gk_geom->geo_surf[dir].mc2p_nodal, gkyl_get_dnan());
   // bmag,metrics and derived geo quantities
   gk_geom->geo_surf[dir].bmag_nodal =
     gkyl_array_new(GKYL_DOUBLE, 1, gk_geom->nrange_surf[dir].volume);
@@ -167,9 +154,7 @@ gk_geometry_surf_alloc_nodal(struct gk_geometry *gk_geom, int dir)
   gk_geom->geo_surf[dir].jacobgeo_signed_nodal =
     gkyl_array_new(GKYL_DOUBLE, 1, gk_geom->nrange_surf[dir].volume);
   // Unavailable on generic maps or old geometry files; never report zero as a measured determinant.
-  gkyl_array_clear(
-    gk_geom->geo_surf[dir].jacobgeo_signed_nodal, gk_geometry_unavailable_diagnostic()
-  );
+  gkyl_array_clear(gk_geom->geo_surf[dir].jacobgeo_signed_nodal, gkyl_get_dnan());
   gk_geom->geo_surf[dir].b_i_nodal =
     gkyl_array_new(GKYL_DOUBLE, 3, gk_geom->nrange_surf[dir].volume);
   gk_geom->geo_surf[dir].b_i_nodal_fd =
@@ -209,7 +194,7 @@ gk_geometry_surf_alloc_expansions(struct gk_geometry *up, int dir)
     gkyl_array_new(GKYL_DOUBLE, 1 * up->num_surf_basis, up->local_ext.volume);
   up->geo_surf[dir].jacobgeo_signed =
     gkyl_array_new(GKYL_DOUBLE, 1 * up->num_surf_basis, up->local_ext.volume);
-  gkyl_array_clear(up->geo_surf[dir].jacobgeo_signed, gk_geometry_unavailable_diagnostic());
+  gkyl_array_clear(up->geo_surf[dir].jacobgeo_signed, gkyl_get_dnan());
   up->geo_surf[dir].jacobgeo_ratio =
     gkyl_array_new(GKYL_DOUBLE, 1 * up->num_surf_basis, up->local_ext.volume);
   up->geo_surf[dir].b_i = gkyl_array_new(GKYL_DOUBLE, 3 * up->num_surf_basis, up->local_ext.volume);

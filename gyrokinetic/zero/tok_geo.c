@@ -35,7 +35,7 @@ tok_eval_psi_rz(const struct gkyl_tok_geo *geo, double R, double Z)
   // Plate callbacks can fail before the root scan has a bracket. Reject their
   // nonfinite coordinates before either interpolator converts them to cell indices.
   if (!tok_geo_finite(R) || !tok_geo_finite(Z)) {
-    return gk_geometry_unavailable_diagnostic();
+    return gkyl_get_dnan();
   }
   double rz[] = {R, Z};
   if (geo->use_cubics) {
@@ -474,7 +474,7 @@ tok_qprofile_func(void *ctx)
   const struct gkyl_tok_geo *geo = actx->geo;
   int num_xpts = geo->use_cubics ? geo->efit->num_xpts_cubic : geo->efit->num_xpts;
   if (num_xpts > 0 && actx->psi == geo->psisep) {
-    return NAN;
+    return gkyl_get_dnan();
   }
 
   // The endpoint context spans the complete branch, even for split blocks.
@@ -544,7 +544,7 @@ tok_qprofile_func(void *ctx)
       );
       break;
     default:
-      return NAN;
+      return gkyl_get_dnan();
   }
   double fpol = tok_fpol_at_psi(geo, actx->psi, NULL);
   return geo->theta_orientation * fpol * integral / (2 * M_PI);

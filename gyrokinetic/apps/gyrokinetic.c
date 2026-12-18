@@ -1802,11 +1802,22 @@ gyrokinetic_app_geometry_copy_and_write_surf(
 {
   gkyl_array_copy(arr_host, arr);
 
-  gkyl_array_set_offset(arr_host_doubled, 1.0, arr_host, 0);
-  gkyl_array_copy_range_to_range(
-    arr_host, arr_host, &app->local_upper_skin[dir], &app->local_upper_ghost[dir]
+  // Upper faces lie one cell ahead of the corresponding lower faces.
+  int lower[GKYL_MAX_CDIM], upper[GKYL_MAX_CDIM];
+  gkyl_copy_int_arr(app->cdim, app->local.lower, lower);
+  gkyl_copy_int_arr(app->cdim, app->local.upper, upper);
+  lower[dir] += 1;
+  upper[dir] += 1;
+  struct gkyl_range upper_faces;
+  gkyl_sub_range_init(&upper_faces, &app->local_ext, lower, upper);
+
+  // Stage upper faces in the first component block, move them to the second,
+  // then fill the first block with lower faces. The host input stays unchanged.
+  gkyl_array_copy_range_to_range(arr_host_doubled, arr_host, &app->local, &upper_faces);
+  gkyl_array_set_offset_ncoeff_range(
+    arr_host_doubled, 1.0, arr_host_doubled, arr_host->ncomp, 0, arr_host->ncomp, &app->local
   );
-  gkyl_array_set_offset(arr_host_doubled, 1.0, arr_host, arr_host->ncomp);
+  gkyl_array_copy_range(arr_host_doubled, arr_host, &app->local);
 
   const char *fmt = "%s-geo_surf%d_%s.gkyl";
   int sz = gkyl_calc_strlen(fmt, app->name, dir, varNm);
@@ -1836,31 +1847,172 @@ gyrokinetic_app_geometry_copy_and_write_surf(
   gkyl_msgpack_data_release(mt);
 }
 
-static void
-gyrokinetic_app_geometry_write_surf_nodal(
-  gkyl_gyrokinetic_app *app, struct gkyl_array *arr, char *varNm, int dir, const char *description
+// Temporary I/O indexing for one surface direction; no global field buffer is needed.
+struct gyrokinetic_surf_io {
+  struct gkyl_comm *comm; // Owned communicator with the nodal decomposition.
+  struct gkyl_rect_grid grid; // Global nodal lattice, with computational domain bounds.
+  struct gkyl_range local; // Local nodal storage indexed by global node indices.
+  struct gkyl_range owned; // Nonoverlapping portion written by this rank.
+};
+
+/**
+ * Construct surface-node ownership from the existing cell decomposition.
+ *
+ * @param app App with its configuration decomposition and geometry initialized.
+ * @param dir Surface-normal computational direction.
+ * @return Temporary I/O context; its communicator must be released by the caller.
+ */
+static struct gyrokinetic_surf_io
+gyrokinetic_surf_io_new(struct gkyl_gyrokinetic_app *app, int dir)
+{
+  struct gyrokinetic_surf_io io;
+  int cuts[GKYL_MAX_CDIM], nodes[GKYL_MAX_CDIM], rank;
+  gkyl_rect_decomp_get_cuts(app->decomp, cuts);
+  gkyl_comm_get_rank(app->comm, &rank);
+  struct gkyl_rect_decomp *decomp = gkyl_rect_decomp_new_from_cuts(app->cdim, cuts, &app->global);
+  for (int d = 0; d < app->cdim; ++d) {
+    nodes[d] = d == dir ? app->grid.cells[d] + 1 : (app->basis.poly_order + 1) * app->grid.cells[d];
+  }
+  gkyl_range_init_from_shape1(&decomp->parent_range, app->cdim, nodes);
+
+  // The rank on the upper side owns a shared face; the last rank also owns
+  // the global upper endpoint. Tangential Gauss nodes are never duplicated.
+  for (int r = 0; r < decomp->ndecomp; ++r) {
+    int lower[GKYL_MAX_CDIM], upper[GKYL_MAX_CDIM];
+    const struct gkyl_range *cells = &app->decomp->ranges[r];
+    for (int d = 0; d < app->cdim; ++d) {
+      int stride = d == dir ? 1 : app->basis.poly_order + 1;
+      lower[d] = stride * (cells->lower[d] - app->global.lower[d]) + 1;
+      upper[d] = stride * (cells->upper[d] - app->global.lower[d] + 1);
+      if (d == dir && cells->upper[d] == app->global.upper[d]) {
+        upper[d] += 1;
+      }
+    }
+    gkyl_range_init(&decomp->ranges[r], app->cdim, lower, upper);
+  }
+  gkyl_range_reset_lower(&io.local, &app->gk_geom->nrange_surf[dir], decomp->ranges[rank].lower);
+  gkyl_sub_range_init(&io.owned, &io.local, decomp->ranges[rank].lower, decomp->ranges[rank].upper);
+  gkyl_rect_grid_init(&io.grid, app->cdim, app->grid.lower, app->grid.upper, nodes);
+  int ranks[decomp->ndecomp];
+  for (int r = 0; r < decomp->ndecomp; ++r) {
+    ranks[r] = r;
+  }
+  bool valid;
+  io.comm = gkyl_comm_create_comm_from_ranks(app->comm, decomp->ndecomp, ranks, decomp, &valid);
+  assert(valid);
+  gkyl_rect_decomp_release(decomp);
+  return io;
+}
+
+/**
+ * Check shared nodal faces before assigning a single writer to each face.
+ * Gyrokinetic decomposes only the last configuration direction.
+ *
+ * @param app App supplying the block communicator.
+ * @param io Global nodal indexing for this surface.
+ * @param arr Host nodal values, including the duplicated upper face.
+ * @param dir Surface-normal direction.
+ * @return True when every duplicated face agrees to floating-point roundoff.
+ */
+static bool
+gyrokinetic_surf_nodes_match(
+  struct gkyl_gyrokinetic_app *app, const struct gyrokinetic_surf_io *io,
+  const struct gkyl_array *arr, int dir
 )
 {
-  int rank;
+  int rank, size;
   gkyl_comm_get_rank(app->comm, &rank);
-  if (rank != 0) {
-    return;
+  gkyl_comm_get_size(app->comm, &size);
+  if (dir != app->cdim - 1 || size == 1) {
+    return true;
   }
 
-  struct gkyl_rect_grid ngrid_surf;
-  gkyl_gk_geometry_init_nodal_grid(&ngrid_surf, &app->grid, &app->gk_geom->nrange_surf[dir]);
+  int lower[GKYL_MAX_CDIM], upper[GKYL_MAX_CDIM];
+  gkyl_copy_int_arr(app->cdim, io->local.lower, lower);
+  gkyl_copy_int_arr(app->cdim, io->local.upper, upper);
+  upper[dir] = lower[dir];
+  struct gkyl_range face;
+  gkyl_sub_range_init(&face, &io->local, lower, upper);
+  struct gkyl_array *send = mkarr(false, arr->ncomp, face.volume);
+  struct gkyl_array *recv = mkarr(false, arr->ncomp, face.volume);
+  gkyl_array_copy_to_buffer(send->data, arr, &face);
+  lower[dir] = upper[dir] = io->local.upper[dir];
+  gkyl_sub_range_init(&face, &io->local, lower, upper);
+  int mismatch = 0, any_mismatch;
+  for (int r = 1; r < size; ++r) {
+    gkyl_array_copy(recv, send);
+    gkyl_comm_array_bcast_host(app->comm, recv, recv, r);
+    if (rank != r - 1) {
+      continue;
+    }
+    struct gkyl_range_iter iter;
+    gkyl_range_iter_init(&iter, &face);
+    long node = 0;
+    while (gkyl_range_iter_next(&iter)) {
+      const double *own = gkyl_array_cfetch(arr, gkyl_range_idx(&face, iter.idx));
+      const double *other = gkyl_array_cfetch(recv, node++);
+      for (int k = 0; k < arr->ncomp; ++k) {
+        uint64_t a, b;
+        memcpy(&a, &own[k], sizeof a);
+        memcpy(&b, &other[k], sizeof b);
+        if (a == b) {
+          continue; // Includes identical unavailable NaN markers.
+        }
+        bool finite = ((a >> 52) & 0x7ff) != 0x7ff && ((b >> 52) & 0x7ff) != 0x7ff;
+        if (!finite || fabs(own[k] - other[k]) >
+                         128 * DBL_EPSILON * fmax(1.0, fmax(fabs(own[k]), fabs(other[k])))) {
+          mismatch = 1;
+        }
+      }
+    }
+  }
+  gkyl_comm_allreduce_host(app->comm, GKYL_INT, GKYL_MAX, 1, &mismatch, &any_mismatch);
+  gkyl_array_release(send);
+  gkyl_array_release(recv);
+  return !any_mismatch;
+}
 
+/**
+ * Write complete surface-node data, checking duplicated partition faces.
+ *
+ * @param app App supplying metadata and the block communicator.
+ * @param io Global nodal lattice and this rank's uniquely owned nodes.
+ * @param arr Host or device nodal data, including shared faces.
+ * @param varNm Variable suffix used in the output filename.
+ * @param dir Surface-normal direction.
+ * @param description Physical meaning of the output values.
+ */
+static void
+gyrokinetic_app_geometry_write_surf_nodal(
+  gkyl_gyrokinetic_app *app, const struct gyrokinetic_surf_io *io, struct gkyl_array *arr,
+  char *varNm, int dir, const char *description
+)
+{
   const char *fmt = "%s-geo_surf%d_%s.gkyl";
   int sz = gkyl_calc_strlen(fmt, app->name, dir, varNm);
   char fileNm[sz + 1];
   snprintf(fileNm, sizeof fileNm, fmt, app->name, dir, varNm);
 
+  struct gkyl_msgpack_map_elem nodal_meta[app->io_meta_dg_len];
+  for (int i = 0; i < app->io_meta_dg_len; ++i) {
+    nodal_meta[i] = app->io_meta_dg[i];
+    if (strcmp(nodal_meta[i].key, "value_form") == 0) {
+      nodal_meta[i].cval = "nodal";
+    }
+  }
   struct gkyl_msgpack_map_elem desc_elem[] = {
     {.key = "Description", .elem_type = GKYL_MP_STRING, .cval = (char *)description},
+    {.key = "surface_direction", .elem_type = GKYL_MP_UNSIGNED_INT, .uval = dir},
+    {
+      .key = "node_layout",
+      .elem_type = GKYL_MP_STRING,
+      .cval =
+        "Normal cell endpoints; tangential Gauss nodes, cell-major order. Grid bounds describe the computational domain, not uniform sample centers.",
+    },
   };
-  int io_meta_len[] = {app->io_meta_dg_len, app->gk_geom->io_meta_basic_len, 1};
+  int io_meta_len[] = {app->io_meta_dg_len, app->gk_geom->io_meta_basic_len, 3};
   const struct gkyl_msgpack_map_elem *io_meta[] = {
-    app->io_meta_dg, app->gk_geom->io_meta_basic, desc_elem
+    nodal_meta, app->gk_geom->io_meta_basic, desc_elem
   };
   struct gkyl_msgpack_data *mt =
     gkyl_msgpack_create_union(sizeof(io_meta_len) / sizeof(int), io_meta_len, io_meta);
@@ -1868,7 +2020,14 @@ gyrokinetic_app_geometry_write_surf_nodal(
   // In GPU runs the geometry arrays live on the device; the writer reads host memory.
   struct gkyl_array *arr_ho = mkarr(false, arr->ncomp, arr->size);
   gkyl_array_copy(arr_ho, arr);
-  gkyl_grid_sub_array_write(&ngrid_surf, &app->gk_geom->nrange_surf[dir], mt, arr_ho, fileNm);
+  if (!gyrokinetic_surf_nodes_match(app, io, arr_ho, dir)) {
+    gkyl_gyrokinetic_app_cout(
+      app, stderr, "*** Inconsistent shared surface nodes in %s; refusing ambiguous output.\n",
+      fileNm
+    );
+    gkyl_exit("Surface nodal output has inconsistent shared faces.");
+  }
+  gkyl_comm_array_write(io->comm, &io->grid, &io->owned, mt, arr_ho, fileNm);
   gkyl_array_release(arr_ho);
   gkyl_msgpack_data_release(mt);
 }
@@ -2131,6 +2290,22 @@ gkyl_gyrokinetic_app_write_geometry(
     "Contravariant z component of magnetic field. "
   );
 
+  // Describe positions using the coordinate convention of this geometry.
+  const char *position_components = app->gk_geom->geometry_id == GKYL_GEOMETRY_TOKAMAK ||
+                                        app->gk_geom->geometry_id == GKYL_GEOMETRY_MIRROR ?
+                                      "(R, Z, phi)" :
+                                      "(X, Y, Z)";
+  cstr fd_description = cstr_from_fmt(
+    "Physical coordinates %s at surface quadrature nodes and FD stencil points. "
+    "Components 0:3 are the base surface position; remaining triplets are positions at FD "
+    "stencil points; unavailable entries are NaN.",
+    position_components
+  );
+  cstr nodes_description = cstr_from_fmt(
+    "Physical positions %s at normal cell endpoints and tangential Gauss nodes.",
+    position_components
+  );
+
   // Write surface quantities
   struct gkyl_array *arr_surf_ho1 =
     mkarr(false, app->gk_geom->num_surf_basis, app->local_ext.volume);
@@ -2145,6 +2320,7 @@ gkyl_gyrokinetic_app_write_geometry(
   struct gkyl_array *arr_surf_ho18 =
     mkarr(false, 18 * app->gk_geom->num_surf_basis, app->local_ext.volume);
   for (int dir = 0; dir < app->cdim; dir++) {
+    struct gyrokinetic_surf_io io = gyrokinetic_surf_io_new(app, dir);
     if (app->has_kinetic_neut) {
       gyrokinetic_app_geometry_copy_and_write_surf(
         app, app->gk_geom->geo_surf[dir].dxdz, arr_surf_ho9, arr_surf_ho18, "dxdz", dir,
@@ -2159,56 +2335,39 @@ gkyl_gyrokinetic_app_write_geometry(
       app, app->gk_geom->geo_surf[dir].jacobgeo_signed, arr_surf_ho1, arr_surf_ho2,
       "jacobgeo_signed", dir, "Signed tokamak R-Z determinant; NaN when unavailable."
     );
-    // NOTE: geo_surf[dir].mc2p_nodal is NOT populated for tokamak geometry
-    // (see gk_geometry.c's deflate step, ~line 605: "the tokamak mapping
-    // does not populate [mc2p_nodal]"). The tokamak surface position lives
-    // in the base (first 3 of 39) components of mc2p_nodal_fd instead;
-    // the remaining components are per-direction epsilon-shifted
-    // finite-difference stencil points, some of which are the
-    // "unpopulated FD offsets" already flagged as an open risk (see
-    // gkeyll_relaxed_xpt_commit5 memory) -- write the full array (matching
-    // every other _fd consumer in this codebase) but readers should only
-    // use components 0:3.
+    // Full FD storage is diagnostic: unused stencil entries are NaN.
     gyrokinetic_app_geometry_write_surf_nodal(
-      app, app->gk_geom->geo_surf[dir].mc2p_nodal_fd, "mc2p_nodal_fd", dir,
-      "Cartesian coordinates at surface quadrature nodes and FD-offset nodes (components 0:3 are the base surface position; the rest are FD stencil offsets, not all populated for every geometry type)."
+      app, &io, app->gk_geom->geo_surf[dir].mc2p_nodal_fd, "mc2p_nodal_fd", dir, fd_description.str
     );
-    // The surface node POSITIONS on their own, next to geo_corn_nodes
-    // (2026-09-30). A cell edge is a curve through its corner and its two
-    // Gauss surface nodes; judged by the corner chord alone, a long thin cell
-    // on a curved row reports a fold it does not have (ASDEX x2: 7 cells whose
-    // chords cross while no edge does and the Jacobian guard is silent). Every
-    // consumer that judges cells therefore needs these nodes, and the 39
-    // component file above is thirteen times larger than they are, so it is
-    // pruned from large suites. This file is small enough to keep always.
+    // Tokamak stores its base position in FD storage; other maps also
+    // populate the ordinary position array, which MIRROR uses exclusively.
     {
-      struct gkyl_array *pos =
-        mkarr(app->use_gpu, 3, app->gk_geom->geo_surf[dir].mc2p_nodal_fd->size);
-      gkyl_array_set_offset(pos, 1.0, app->gk_geom->geo_surf[dir].mc2p_nodal_fd, 0);
-      gyrokinetic_app_geometry_write_surf_nodal(
-        app, pos, "nodes", dir,
-        "Physical coordinates of the surface quadrature nodes (the two Gauss nodes on every cell edge in this direction)."
-      );
+      bool tokamak = app->gk_geom->geometry_id == GKYL_GEOMETRY_TOKAMAK;
+      struct gkyl_array *source = tokamak ? app->gk_geom->geo_surf[dir].mc2p_nodal_fd :
+                                            app->gk_geom->geo_surf[dir].mc2p_nodal;
+      struct gkyl_array *pos = mkarr(app->use_gpu, 3, source->size);
+      gkyl_array_set_offset(pos, 1.0, source, 0);
+      gyrokinetic_app_geometry_write_surf_nodal(app, &io, pos, "nodes", dir, nodes_description.str);
       gkyl_array_release(pos);
     }
     gyrokinetic_app_geometry_write_surf_nodal(
-      app, app->gk_geom->geo_surf[dir].g_ij_nodal, "g_ij_nodal", dir,
+      app, &io, app->gk_geom->geo_surf[dir].g_ij_nodal, "g_ij_nodal", dir,
       "Covariant metric tensor at surface quadrature nodes."
     );
     gyrokinetic_app_geometry_write_surf_nodal(
-      app, app->gk_geom->geo_surf[dir].lenr_nodal, "lenr_nodal", dir,
+      app, &io, app->gk_geom->geo_surf[dir].lenr_nodal, "lenr_nodal", dir,
       "Length ratios for coordinate surface integrals at surface quadrature nodes."
     );
     gyrokinetic_app_geometry_write_surf_nodal(
-      app, app->gk_geom->geo_surf[dir].cmag_nodal, "cmag_nodal", dir,
+      app, &io, app->gk_geom->geo_surf[dir].cmag_nodal, "cmag_nodal", dir,
       "Ratio of (Clebsch) magnetic field to the volume element at surface quadrature nodes."
     );
     gyrokinetic_app_geometry_write_surf_nodal(
-      app, app->gk_geom->geo_surf[dir].jacobtot_inv_nodal, "jacobtot_inv_nodal", dir,
+      app, &io, app->gk_geom->geo_surf[dir].jacobtot_inv_nodal, "jacobtot_inv_nodal", dir,
       "Reciprocal of conf-space Jacobian times magnetic field at surface quadrature nodes."
     );
     gyrokinetic_app_geometry_write_surf_nodal(
-      app, app->gk_geom->geo_surf[dir].B3_nodal, "B3_nodal", dir,
+      app, &io, app->gk_geom->geo_surf[dir].B3_nodal, "B3_nodal", dir,
       "Contravariant z component of the magnetic field at surface quadrature nodes."
     );
     gyrokinetic_app_geometry_copy_and_write_surf(
@@ -2249,9 +2408,12 @@ gkyl_gyrokinetic_app_write_geometry(
     );
     gyrokinetic_app_geometry_copy_and_write_surf(
       app, app->gk_geom->geo_surf[dir].deltats, arr_surf_ho1, arr_surf_ho2, "deltats", dir,
-      "Shift in binormal direction relative to y=varphi."
+      "Raw binormal phase offset relative to y=varphi; not a boundary twist-shift jump."
     );
+    gkyl_comm_release(io.comm);
   }
+  cstr_drop(&fd_description);
+  cstr_drop(&nodes_description);
 
   // Write out nodes. This has to be done from rank 0 so we need to gather mc2p.
   struct gkyl_array *mc2p_global =
@@ -4518,6 +4680,43 @@ gyrokinetic_app_geometry_read_and_copy(
   cstr_drop(&fileNm);
 }
 
+/**
+ * Reload an optional nodal diagnostic using its global surface-node indices.
+ *
+ * @param app Geometry-only app being initialized.
+ * @param io Surface-node indexing matching the current decomposition.
+ * @param arr Destination nodal array, left unavailable if the file is absent.
+ * @param path Directory containing geometry files.
+ * @param name Diagnostic variable name.
+ * @param dir Surface-normal direction.
+ * @return True if a current, complete diagnostic was read.
+ */
+static bool
+gyrokinetic_app_geometry_read_surf_nodal(
+  struct gkyl_gyrokinetic_app *app, const struct gyrokinetic_surf_io *io, struct gkyl_array *arr,
+  const char *path, const char *name, int dir
+)
+{
+  cstr filename = cstr_from_fmt("%s%s-geo_surf%d_%s.gkyl", path, app->name, dir, name);
+  gkyl_array_clear(arr, gkyl_get_dnan());
+  bool available = gkyl_check_file_exists(filename.str);
+  if (available) {
+    struct gkyl_array *host = mkarr(false, arr->ncomp, arr->size);
+    // Read all local nodes, including the upper face owned by the next rank.
+    int status = gkyl_comm_array_read(io->comm, &io->grid, &io->local, host, filename.str);
+    if (status != GKYL_ARRAY_RIO_SUCCESS) {
+      gkyl_gyrokinetic_app_cout(
+        app, stderr, "*** Failed to reload nodal geometry %s.\n", filename.str
+      );
+      gkyl_exit("Invalid surface nodal geometry file.");
+    }
+    gkyl_array_copy(arr, host);
+    gkyl_array_release(host);
+  }
+  cstr_drop(&filename);
+  return available;
+}
+
 static void
 gyrokinetic_app_geometry_read_and_copy_surf(
   gkyl_gyrokinetic_app *app, struct gkyl_array *arr, struct gkyl_array *arr_host,
@@ -4531,6 +4730,9 @@ gyrokinetic_app_geometry_read_and_copy_surf(
   if (rstat.io_status == GKYL_ARRAY_RIO_SUCCESS) {
     rstat.io_status =
       gkyl_comm_array_read(app->comm, &app->grid, &app->local, arr_host_doubled, fileNm.str);
+    if (rstat.io_status != GKYL_ARRAY_RIO_SUCCESS) {
+      gkyl_exit("Invalid surface geometry file.");
+    }
     gkyl_array_set_offset_range(arr_host, 1.0, arr_host_doubled, 0, &app->local);
     gkyl_array_copy_range_to_range(
       arr_host_doubled, arr_host_doubled, &app->local_upper_ghost[dir], &app->local_upper_skin[dir]
@@ -4870,6 +5072,30 @@ gkyl_gyrokinetic_app_read_geometry(
       app, app->gk_geom->geo_surf[dir].deltats, arr_surf_ho1, arr_surf_ho2,
       geometry_inp->geometry_path, "deltats", dir
     );
+    struct gyrokinetic_surf_io io = gyrokinetic_surf_io_new(app, dir);
+    bool have_fd = gyrokinetic_app_geometry_read_surf_nodal(
+      app, &io, app->gk_geom->geo_surf[dir].mc2p_nodal_fd, geometry_inp->geometry_path,
+      "mc2p_nodal_fd", dir
+    );
+    bool have_nodes = gyrokinetic_app_geometry_read_surf_nodal(
+      app, &io, app->gk_geom->geo_surf[dir].mc2p_nodal, geometry_inp->geometry_path, "nodes", dir
+    );
+    gyrokinetic_app_geometry_read_surf_nodal(
+      app, &io, app->gk_geom->geo_surf[dir].g_ij_nodal, geometry_inp->geometry_path, "g_ij_nodal",
+      dir
+    );
+    // Either position file can supply the base triplet when its companion
+    // was omitted. Missing FD offsets remain unavailable.
+    if (have_nodes && !have_fd) {
+      gkyl_array_set_offset(
+        app->gk_geom->geo_surf[dir].mc2p_nodal_fd, 1.0, app->gk_geom->geo_surf[dir].mc2p_nodal, 0
+      );
+    } else if (have_fd && !have_nodes) {
+      gkyl_array_set_offset(
+        app->gk_geom->geo_surf[dir].mc2p_nodal, 1.0, app->gk_geom->geo_surf[dir].mc2p_nodal_fd, 0
+      );
+    }
+    gkyl_comm_release(io.comm);
     // jacobgeo_ratio is not used in single block.
     gkyl_array_clear(app->gk_geom->geo_surf[dir].jacobgeo_ratio, 0.0);
     gkyl_array_shiftc(app->gk_geom->geo_surf[dir].jacobgeo_ratio, pow(sqrt(2.0), app->cdim), 0);

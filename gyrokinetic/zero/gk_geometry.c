@@ -948,6 +948,11 @@ gk_geometry_deflate_trial(
         deflator_surf, &up_3d->nrange_surf[dir], &up->nrange_surf[count],
         up_3d->geo_surf[dir].bmag_nodal, up->geo_surf[count].bmag_nodal, 1
       );
+      // Preserve ordinary positions for MAPC2P and MIRROR diagnostics.
+      gkyl_deflate_geo_surf_advance_nodal(
+        deflator_surf, &up_3d->nrange_surf[dir], &up->nrange_surf[count],
+        up_3d->geo_surf[dir].mc2p_nodal, up->geo_surf[count].mc2p_nodal, 3
+      );
       // Tokamak surface positions are stored in the base triplet of the
       // finite-difference array.  Preserve the full array so diagnostics can
       // read the surface position without relying on mc2p_nodal, which the

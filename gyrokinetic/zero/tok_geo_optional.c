@@ -432,7 +432,7 @@ tok_eval_psi_rz_local(const struct gkyl_tok_geo *geo, double R, double Z)
   const struct gkyl_rect_grid *grid = geo->use_cubics ? &geo->rzgrid_cubic : &geo->rzgrid;
   if (!gkyl_is_dfinite(R) || !gkyl_is_dfinite(Z) || R < grid->lower[0] || R > grid->upper[0] ||
       Z < grid->lower[1] || Z > grid->upper[1]) {
-    return gk_geometry_unavailable_diagnostic();
+    return gkyl_get_dnan();
   }
   return tok_eval_psi_rz(geo, R, Z);
 }

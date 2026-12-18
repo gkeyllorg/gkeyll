@@ -326,6 +326,21 @@ int gkyl_compare_float(float a, float b, float eps);
 int gkyl_compare_double(double a, double b, double eps);
 
 /**
+ * Construct a quiet double-precision NaN from its IEEE binary64 bits.
+ * Use gkyl_is_dfinite to check finiteness in fast-math builds.
+ *
+ * @return Quiet NaN.
+ */
+GKYL_CU_DH static inline double
+gkyl_get_dnan(void)
+{
+  uint64_t bits = UINT64_C(0x7ff8000000000000);
+  double value;
+  memcpy(&value, &bits, sizeof value);
+  return value;
+}
+
+/**
  * Classify a double by its IEEE binary64 bits, including in fast-math builds.
  *
  * @param value Value to classify.

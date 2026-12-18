@@ -166,8 +166,14 @@ tok_check_field(
     bool same_cell = true;
     if (linear) {
       for (int off = 3; off < 15; off += 3) {
-        // Unused points of the radial stencil are zero (this equilibrium has R >= 1 m).
+        // Unused stencil points are zero in volume storage (R >= 1 m here),
+        // and marked unavailable on surfaces.
         if (rzphi[off] == 0) {
+          continue;
+        }
+        if (!gkyl_is_dfinite(rzphi[off])) {
+          TEST_CHECK(!gkyl_is_dfinite(rzphi[off + 1]));
+          TEST_CHECK(!gkyl_is_dfinite(rzphi[off + 2]));
           continue;
         }
         same_cell = same_cell && rzphi[off] >= cell[0] && rzphi[off] < cell[0] + h &&

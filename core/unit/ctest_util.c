@@ -46,6 +46,22 @@ test_is_dfinite()
   }
 }
 
+/**
+ * Check that the shared NaN constructor produces a quiet NaN under fast-math.
+ */
+static void
+test_get_dnan_ho(void)
+{
+  double value = gkyl_get_dnan();
+  uint64_t bits;
+  memcpy(&bits, &value, sizeof bits);
+
+  // Check the exponent and quiet bit without floating-point NaN comparisons.
+  TEST_CHECK((bits & UINT64_C(0x7ff0000000000000)) == UINT64_C(0x7ff0000000000000));
+  TEST_CHECK((bits & UINT64_C(0x0008000000000000)) != 0);
+  TEST_CHECK(!gkyl_is_dfinite(value));
+}
+
 void
 test_compare_float()
 {
@@ -452,6 +468,7 @@ TEST_LIST = {
   {"compare_double", test_compare_double},
   {"round_to_e16_9", test_round_to_e16_9},
   {"is_dfinite", test_is_dfinite},
+  {"get_dnan_ho", test_get_dnan_ho},
   {"compare_float", test_compare_float},
   {"copy_int_arr", test_copy_int_arr},
   {"copy_long_arr", test_copy_long_arr},

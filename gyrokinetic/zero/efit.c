@@ -808,8 +808,8 @@ efit_new_impl(const struct gkyl_efit_inp *inp, bool flip_z)
   // allocation happened to contain, so the failure surfaces instead of propagating
   // silently as a garbage position.
   for (int i = 0; i < (int)fmax(2, up->num_xpts); ++i) {
-    up->Rxpt[i] = NAN;
-    up->Zxpt[i] = NAN;
+    up->Rxpt[i] = gkyl_get_dnan();
+    up->Zxpt[i] = gkyl_get_dnan();
   }
   if (up->num_xpts == 0 && up->is_verbose) {
     fprintf(
