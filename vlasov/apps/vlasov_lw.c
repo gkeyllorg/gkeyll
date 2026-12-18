@@ -4,7 +4,8 @@
 #include <gkyl_bc_emission.h>
 #include <gkyl_eqn_type.h>
 #include <gkyl_gr_blackhole.h>
-#include <gkyl_gr_schwarzschild.h>
+#include <gkyl_gr_blackhole_isotropic.h>
+#include <gkyl_gr_boyer_lindquist.h>
 #include <gkyl_gr_minkowski.h>
 #include <gkyl_lua_utils.h>
 #include <gkyl_lw_priv.h>
@@ -1947,8 +1948,9 @@ vlasov_spacetime_minkowski_lw_new(lua_State *L)
 }
 
 // Spacetime.BlackHole.new { mass = 1, spin = 0, posX = 0, posY = 0, posZ = 0 }: a black hole in
-// Cartesian Kerr-Schild coordinates, or with coordinates = "schwarzschild" (default
-// "kerr-schild") a black hole without spin in Schwarzschild coordinates.
+// the Cartesian-like form of the coordinates named by "coordinates": "kerr-schild" (default),
+// "boyer-lindquist" or "isotropic". The last two take excisionRadius (default: the horizon), the
+// radius of the surface of the excision region.
 static int
 vlasov_spacetime_blackhole_lw_new(lua_State *L)
 {
@@ -1957,18 +1959,36 @@ vlasov_spacetime_blackhole_lw_new(lua_State *L)
   double pos_x = glua_tbl_get_number(L, "posX", 0.0);
   double pos_y = glua_tbl_get_number(L, "posY", 0.0);
   double pos_z = glua_tbl_get_number(L, "posZ", 0.0);
+  double excision_radius = glua_tbl_get_number(L, "excisionRadius", 0.0);
   const char *coordinates = glua_tbl_get_string(L, "coordinates", "kerr-schild");
-  if (strcmp(coordinates, "schwarzschild") == 0) {
-    if (spin != 0.0) {
-      return luaL_error(L, "Spacetime.BlackHole: Schwarzschild coordinates take no spin!");
-    }
+  if (strcmp(coordinates, "boyer-lindquist") == 0) {
     return vlasov_spacetime_metric_lw_push(
-      L, gkyl_gr_schwarzschild_new(false, mass, pos_x, pos_y, pos_z)
+      L, gkyl_gr_boyer_lindquist_inew(&(struct gkyl_gr_boyer_lindquist_inp){
+           .mass = mass,
+           .spin = spin,
+           .pos_x = pos_x,
+           .pos_y = pos_y,
+           .pos_z = pos_z,
+           .excision_radius = excision_radius,
+         })
+    );
+  }
+  if (strcmp(coordinates, "isotropic") == 0) {
+    return vlasov_spacetime_metric_lw_push(
+      L, gkyl_gr_blackhole_isotropic_inew(&(struct gkyl_gr_blackhole_isotropic_inp){
+           .mass = mass,
+           .spin = spin,
+           .pos_x = pos_x,
+           .pos_y = pos_y,
+           .pos_z = pos_z,
+           .excision_radius = excision_radius,
+         })
     );
   }
   if (strcmp(coordinates, "kerr-schild") != 0) {
     return luaL_error(
-      L, "Spacetime.BlackHole: \"coordinates\" is \"kerr-schild\" or \"schwarzschild\"!"
+      L, "Spacetime.BlackHole: \"coordinates\" is \"kerr-schild\", \"boyer-lindquist\" or "
+         "\"isotropic\"!"
     );
   }
   return vlasov_spacetime_metric_lw_push(

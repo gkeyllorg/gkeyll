@@ -3,179 +3,18 @@
 
 #include <gkyl_alloc.h>
 #include <gkyl_alloc_flags_priv.h>
+#include <gkyl_chart.h>
 #include <gkyl_gr_blackhole_isotropic.h>
 #include <gkyl_gr_spacetime_diff.h>
 
-static void
-blackhole_isotropic_spatial_metric_tensor(
-  const struct gkyl_gr_spacetime *spacetime, const double t, const double x, const double y,
-  const double z, double ***spatial_metric_tensor
-)
-{
-  const struct gr_blackhole_isotropic *blackhole_isotropic =
-    container_of(spacetime, struct gr_blackhole_isotropic, spacetime);
+struct gr_blackhole_isotropic {
+  struct gkyl_gr_spacetime spacetime; // Base spacetime object.
 
-  double mass = blackhole_isotropic->mass;
-  double spin = blackhole_isotropic->spin;
-
-  double pos_x = blackhole_isotropic->pos_x;
-  double pos_y = blackhole_isotropic->pos_y;
-  double pos_z = blackhole_isotropic->pos_z;
-
-  double Mspin = mass * spin;
-
-  double rho =
-    sqrt(((x - pos_x) * (x - pos_x)) + ((y - pos_y) * (y - pos_y)) + ((z - pos_z) * (z - pos_z)));
-  double sin_theta = sqrt(((x - pos_x) * (x - pos_x)) + ((y - pos_y) * (y - pos_y)));
-  double cos_theta = (z - pos_z) / rho;
-
-  double r_BL =
-    rho * (1.0 + ((mass + Mspin) / (2.0 * rho))) * (1.0 + ((mass - Mspin) / (2.0 * rho)));
-  double sigma = (r_BL * r_BL) + ((Mspin * Mspin) * (cos_theta * cos_theta));
-  double delta = (r_BL * r_BL) - (2.0 * mass * r_BL) + (Mspin * Mspin);
-
-  double A_BL = (((r_BL * r_BL) + (Mspin * Mspin)) * ((r_BL * r_BL) + (Mspin + Mspin))) -
-                ((Mspin * Mspin) * delta * (sin_theta * sin_theta));
-  double A_func = sqrt(sigma) / rho;
-  double B_func = sqrt(A_BL) / (rho * sqrt(sigma));
-
-  for (int i = 0; i < 3; i++) {
-    for (int j = 0; j < 3; j++) {
-      (*spatial_metric_tensor)[i][j] = 0.0;
-    }
-  }
-
-  (*spatial_metric_tensor)[0][0] =
-    ((A_func * A_func) + (((B_func * B_func) - (A_func * A_func)) * ((y - pos_y) * (y - pos_y)))) /
-    (((x - pos_x) * (x - pos_x)) + ((y - pos_y) * (y - pos_y)));
-  (*spatial_metric_tensor)[1][1] =
-    ((A_func * A_func) + (((B_func * B_func) - (A_func * A_func)) * ((y - pos_y) * (y - pos_y)))) /
-    (((x - pos_x) * (x - pos_x)) + ((y - pos_y) * (y - pos_y)));
-  (*spatial_metric_tensor)[2][2] = (A_func * A_func);
-
-  (*spatial_metric_tensor)[0][1] =
-    -(((B_func * B_func) - (A_func * A_func)) * ((x - pos_x) * (y - pos_y))) /
-    (((x - pos_x) * (x - pos_x)) + ((y - pos_y) * (y - pos_y)));
-  (*spatial_metric_tensor)[1][0] =
-    -(((B_func * B_func) - (A_func * A_func)) * ((x - pos_x) * (y - pos_y))) /
-    (((x - pos_x) * (x - pos_x)) + ((y - pos_y) * (y - pos_y)));
-}
-
-static void
-blackhole_isotropic_spacetime_metric_tensor(
-  const struct gkyl_gr_spacetime *spacetime, const double t, const double x, const double y,
-  const double z, double ***spacetime_metric_tensor
-)
-{
-  double **spatial_metric = gkyl_malloc(sizeof(double *[3]));
-  for (int i = 0; i < 3; i++) {
-    spatial_metric[i] = gkyl_malloc(sizeof(double[3]));
-  }
-
-  blackhole_isotropic_spatial_metric_tensor(spacetime, t, x, y, z, &spatial_metric);
-
-  double lapse_function;
-  double *shift_vector = gkyl_malloc(sizeof(double[3]));
-  blackhole_isotropic_lapse_function(spacetime, t, x, y, z, &lapse_function);
-  blackhole_isotropic_shift_vector(spacetime, t, x, y, z, &shift_vector);
-
-  double cov_shift_vector[3];
-  for (int i = 0; i < 3; i++) {
-    cov_shift_vector[0] = 0.0;
-
-    for (int j = 0; j < 3; j++) {
-      cov_shift_vector[i] += spatial_metric[i][j] * shift_vector[j];
-    }
-  }
-
-  (*spacetime_metric_tensor)[0][0] = -(lapse_function * lapse_function);
-  for (int i = 0; i < 3; i++) {
-    (*spacetime_metric_tensor)[0][0] += cov_shift_vector[i] * shift_vector[i];
-
-    (*spacetime_metric_tensor)[0][i + 1] = cov_shift_vector[i];
-    (*spacetime_metric_tensor)[i + 1][0] = cov_shift_vector[i];
-
-    for (int j = 0; j < 3; j++) {
-      (*spacetime_metric_tensor)[i + 1][j + 1] = spatial_metric[i][j];
-    }
-  }
-
-  for (int i = 0; i < 3; i++) {
-    gkyl_free(spatial_metric[i]);
-  }
-  gkyl_free(spatial_metric);
-  gkyl_free(shift_vector);
-}
-
-static void
-blackhole_isotropic_lapse_function(
-  const struct gkyl_gr_spacetime *spacetime, const double t, const double x, const double y,
-  const double z, double *lapse_function
-)
-{
-  const struct gr_blackhole_isotropic *blackhole_isotropic =
-    container_of(spacetime, struct gr_blackhole_isotropic, spacetime);
-
-  double mass = blackhole_isotropic->mass;
-  double spin = blackhole_isotropic->spin;
-
-  double pos_x = blackhole_isotropic->pos_x;
-  double pos_y = blackhole_isotropic->pos_y;
-  double pos_z = blackhole_isotropic->pos_z;
-
-  double Mspin = mass * spin;
-
-  double rho =
-    sqrt(((x - pos_x) * (x - pos_x)) + ((y - pos_y) * (y - pos_y)) + ((z - pos_z) * (z - pos_z)));
-  double sin_theta = sqrt(((x - pos_x) * (x - pos_x)) + ((y - pos_y) * (y - pos_y)));
-  double cos_theta = (z - pos_z) / rho;
-
-  double r_BL =
-    rho * (1.0 + ((mass + Mspin) / (2.0 * rho))) * (1.0 + ((mass - Mspin) / (2.0 * rho)));
-  double sigma = (r_BL * r_BL) + ((Mspin * Mspin) * (cos_theta * cos_theta));
-  double delta = (r_BL * r_BL) - (2.0 * mass * r_BL) + (Mspin * Mspin);
-
-  double A_BL = (((r_BL * r_BL) + (Mspin * Mspin)) * ((r_BL * r_BL) + (Mspin + Mspin))) -
-                ((Mspin * Mspin) * delta * (sin_theta * sin_theta));
-
-  *lapse_function = sqrt((sigma * delta) / A_BL);
-}
-
-static void
-blackhole_isotropic_shift_vector(
-  const struct gkyl_gr_spacetime *spacetime, const double t, const double x, const double y,
-  const double z, double **shift_vector
-)
-{
-  const struct gr_blackhole_isotropic *blackhole_isotropic =
-    container_of(spacetime, struct gr_blackhole_isotropic, spacetime);
-
-  double mass = blackhole_isotropic->mass;
-  double spin = blackhole_isotropic->spin;
-
-  double pos_x = blackhole_isotropic->pos_x;
-  double pos_y = blackhole_isotropic->pos_y;
-  double pos_z = blackhole_isotropic->pos_z;
-
-  double Mspin = mass * spin;
-
-  double rho =
-    sqrt(((x - pos_x) * (x - pos_x)) + ((y - pos_y) * (y - pos_y)) + ((z - pos_z) * (z - pos_z)));
-  double sin_theta = sqrt(((x - pos_x) * (x - pos_x)) + ((y - pos_y) * (y - pos_y)));
-  double cos_theta = (z - pos_z) / rho;
-
-  double r_BL =
-    rho * (1.0 + ((mass + Mspin) / (2.0 * rho))) * (1.0 + ((mass - Mspin) / (2.0 * rho)));
-  double delta = (r_BL * r_BL) - (2.0 * mass * r_BL) + (Mspin * Mspin);
-
-  double A_BL = (((r_BL * r_BL) + (Mspin * Mspin)) * ((r_BL * r_BL) + (Mspin + Mspin))) -
-                ((Mspin * Mspin) * delta * (sin_theta * sin_theta));
-  double omega = (2.0 * mass * Mspin * r_BL) / (A_BL);
-
-  (*shift_vector)[0] = omega * (y - pos_y);
-  (*shift_vector)[1] = -omega * (x - pos_x);
-  (*shift_vector)[2] = 0.0;
-}
+  double mass; // Mass of the black hole.
+  double mspin; // a = M spin, the angular momentum per unit mass.
+  double pos[3]; // Position of the black hole.
+  double excision_radius; // Quasi-isotropic radius of the surface of the excision region.
+};
 
 static void
 blackhole_isotropic_excision_region(
@@ -185,35 +24,144 @@ blackhole_isotropic_excision_region(
 {
   const struct gr_blackhole_isotropic *blackhole_isotropic =
     container_of(spacetime, struct gr_blackhole_isotropic, spacetime);
+  double pos[3] = {
+    x - blackhole_isotropic->pos[0], y - blackhole_isotropic->pos[1],
+    z - blackhole_isotropic->pos[2]
+  };
+  double iso_rad = sqrt((pos[0] * pos[0]) + (pos[1] * pos[1]) + (pos[2] * pos[2]));
 
-  double mass = blackhole_isotropic->mass;
-
-  double pos_x = blackhole_isotropic->pos_x;
-  double pos_y = blackhole_isotropic->pos_y;
-  double pos_z = blackhole_isotropic->pos_z;
-
-  double eta =
-    sqrt(((x - pos_x) * (x - pos_x)) + ((y - pos_y) * (y - pos_y)) + ((z - pos_z) * (z - pos_z)));
-
-  if (eta <= mass * 2.0) {
-    *in_excision_region = true;
-  } else {
-    *in_excision_region = false;
-  }
+  *in_excision_region = iso_rad <= blackhole_isotropic->excision_radius;
 }
 
-// Spacing of the differences of the metric-point derivatives.
-#define GR_BLACKHOLE_ISOTROPIC_DIFF_SPACING 1.0e-4
-
+// With (X, Y, Z) the position relative to the hole, rho its length, a = M spin,
+// r = rho + M + (M^2 - a^2) / (4 rho) and sin^2(theta) = (X^2 + Y^2) / rho^2:
+// gamma_ij = (Sigma / rho^2) delta_ij + a^2 (1 + 2 M r / Sigma) P_i P_j / rho^4 with
+// P = (-Y, X, 0), alpha = sqrt(Delta) sqrt(Sigma / A) with sqrt(Delta) = rho - (M^2 - a^2) /
+// (4 rho), negative inside the horizon, and beta^i = -(2 M a r / A) P^i. Derivatives are analytic.
 static void
 blackhole_isotropic_metric_point(
   const struct gkyl_gr_spacetime *spacetime, const double t, const double x, const double y,
   const double z, struct gkyl_gr_metric_point *metric_point
 )
 {
-  gkyl_gr_metric_point_diff(
-    spacetime, t, x, y, z, GR_BLACKHOLE_ISOTROPIC_DIFF_SPACING, metric_point
-  );
+  const struct gr_blackhole_isotropic *blackhole_isotropic =
+    container_of(spacetime, struct gr_blackhole_isotropic, spacetime);
+  double mass = blackhole_isotropic->mass;
+  double mspin = blackhole_isotropic->mspin;
+  double mspin_sq = mspin * mspin;
+  double pos[3] = {
+    x - blackhole_isotropic->pos[0], y - blackhole_isotropic->pos[1],
+    z - blackhole_isotropic->pos[2]
+  };
+
+  double axis_sq = (pos[0] * pos[0]) + (pos[1] * pos[1]);
+  double iso_rad_sq = axis_sq + (pos[2] * pos[2]);
+  double iso_rad = sqrt(iso_rad_sq);
+  double horizon_sq = 0.25 * ((mass * mass) - mspin_sq);
+  double rad = iso_rad + mass + (horizon_sq / iso_rad);
+  double root_delta = iso_rad - (horizon_sq / iso_rad);
+  double sin_sq = axis_sq / iso_rad_sq;
+  double sum = (rad * rad) + mspin_sq;
+  double sigma = sum - (mspin_sq * sin_sq);
+  double delta = root_delta * root_delta;
+  double area = (sum * sum) - (mspin_sq * delta * sin_sq);
+
+  double rot[3] = {-pos[1], pos[0], 0.0};
+  double drot[3][3] = {{0.0, 1.0, 0.0}, {-1.0, 0.0, 0.0}, {0.0, 0.0, 0.0}};
+
+  double conf = sigma / iso_rad_sq;
+  double coef_azim = (mspin_sq * (1.0 + ((2.0 * mass * rad) / sigma))) / (iso_rad_sq * iso_rad_sq);
+  double root_ratio = sqrt(sigma / area);
+  double lapse = root_delta * root_ratio;
+  // 1 - alpha^2 = 2 M r (r^2 + a^2) / A.
+  double potential = (2.0 * mass * rad * sum) / area;
+  // r / rho.
+  double rad_ratio = 1.0 + (mass / iso_rad) + (horizon_sq / iso_rad_sq);
+  double shift_phi = -(2.0 * mass * mspin * rad) / area;
+
+  metric_point->lapse = lapse;
+  for (int i = 0; i < 3; i++) {
+    metric_point->shift[i] = shift_phi * rot[i];
+    // Upper triangle, mirrored, so the metric is symmetric to the last bit.
+    for (int j = i; j < 3; j++) {
+      metric_point->metric[i][j] = (i == j ? conf : 0.0) + (coef_azim * rot[i] * rot[j]);
+      metric_point->metric[j][i] = metric_point->metric[i][j];
+    }
+  }
+  for (int k = 0; k < 3; k++) {
+    double diso_rad = pos[k] / iso_rad;
+    double drad = (root_delta / iso_rad) * diso_rad;
+    double droot_delta = (1.0 + (horizon_sq / iso_rad_sq)) * diso_rad;
+    double dsin_sq =
+      ((k < 2 ? 2.0 * pos[k] : 0.0) - (2.0 * sin_sq * iso_rad * diso_rad)) / iso_rad_sq;
+    double dsigma = (2.0 * rad * drad) - (mspin_sq * dsin_sq);
+    double ddelta = 2.0 * root_delta * droot_delta;
+    double darea = (4.0 * rad * sum * drad) - (mspin_sq * ((ddelta * sin_sq) + (delta * dsin_sq)));
+    // Sigma / rho^2 = (r / rho)^2 + a^2 cos^2(theta) / rho^2.
+    double drad_ratio = -((mass + ((2.0 * horizon_sq) / iso_rad)) / iso_rad_sq) * diso_rad;
+    double dconf =
+      (2.0 * rad_ratio * drad_ratio) -
+      ((mspin_sq * (dsin_sq + ((2.0 * (1.0 - sin_sq) * diso_rad) / iso_rad))) / iso_rad_sq);
+    // The derivative of the potential over sqrt(Delta), which every term of it carries.
+    double dpotential =
+      potential *
+      (((diso_rad / iso_rad) * ((1.0 / rad) + ((2.0 * rad) / sum) - ((4.0 * rad * sum) / area))) +
+       ((mspin_sq * ((2.0 * droot_delta * sin_sq) + (root_delta * dsin_sq))) / area));
+    double dcoef_azim =
+      ((2.0 * mass * mspin_sq * ((drad / sigma) - ((rad * dsigma) / (sigma * sigma)))) /
+       (iso_rad_sq * iso_rad_sq)) -
+      ((4.0 * coef_azim * diso_rad) / iso_rad);
+    double dshift_phi = -((2.0 * mass * mspin * drad) + (shift_phi * darea)) / area;
+
+    metric_point->dlapse[k] = -dpotential / (2.0 * root_ratio);
+    for (int i = 0; i < 3; i++) {
+      metric_point->dshift[k][i] = (dshift_phi * rot[i]) + (shift_phi * drot[k][i]);
+      for (int j = i; j < 3; j++) {
+        metric_point->dmetric[k][i][j] =
+          (i == j ? dconf : 0.0) + (dcoef_azim * rot[i] * rot[j]) +
+          (coef_azim * ((drot[k][i] * rot[j]) + (rot[i] * drot[k][j])));
+        metric_point->dmetric[k][j][i] = metric_point->dmetric[k][i][j];
+      }
+    }
+  }
+}
+
+// (rho, theta, phi) are the spherical coordinates of the Cartesian-like ones; theta, phi and the
+// time are the Boyer-Lindquist ones, and dr = (1 - (M^2 - a^2) / (4 rho^2)) drho.
+static void
+blackhole_isotropic_hole_point(
+  const struct gkyl_gr_spacetime *spacetime, const double t, const double x, const double y,
+  const double z, struct gkyl_gr_hole_point *hole_point
+)
+{
+  const struct gr_blackhole_isotropic *blackhole_isotropic =
+    container_of(spacetime, struct gr_blackhole_isotropic, spacetime);
+  double mass = blackhole_isotropic->mass;
+  double mspin = blackhole_isotropic->mspin;
+  double pos[3] = {
+    x - blackhole_isotropic->pos[0], y - blackhole_isotropic->pos[1],
+    z - blackhole_isotropic->pos[2]
+  };
+  double chart_pos[3], cart_pos[3], jac[3][3], jac_inv[3][3], hess[3][3][3];
+  gkyl_chart_from_cart(GKYL_CHART_SPH, 0.0, pos, chart_pos);
+  gkyl_chart_to_cart(GKYL_CHART_SPH, 0.0, chart_pos, cart_pos, jac, jac_inv, hess);
+
+  double iso_rad = chart_pos[0];
+  double horizon_sq = 0.25 * ((mass * mass) - (mspin * mspin));
+  double drad = 1.0 - (horizon_sq / (iso_rad * iso_rad));
+
+  *hole_point = (struct gkyl_gr_hole_point){
+    .mass = mass,
+    .mspin = mspin,
+    .rad = iso_rad + mass + (horizon_sq / iso_rad),
+    .theta = chart_pos[1],
+  };
+  hole_point->jac[0][0] = 1.0;
+  for (int j = 0; j < 3; j++) {
+    hole_point->jac[1][j + 1] = drad * jac_inv[0][j];
+    hole_point->jac[2][j + 1] = jac_inv[1][j];
+    hole_point->jac[3][j + 1] = jac_inv[2][j];
+  }
 }
 
 void
@@ -251,20 +199,26 @@ gkyl_gr_blackhole_isotropic_new(
 struct gkyl_gr_spacetime *
 gkyl_gr_blackhole_isotropic_inew(const struct gkyl_gr_blackhole_isotropic_inp *inp)
 {
+  assert(fabs(inp->spin) <= 1.0);
+
   struct gr_blackhole_isotropic *gr_blackhole_isotropic =
     gkyl_malloc(sizeof(struct gr_blackhole_isotropic));
 
   gr_blackhole_isotropic->mass = inp->mass;
-  gr_blackhole_isotropic->spin = inp->spin;
+  gr_blackhole_isotropic->mspin = inp->mass * inp->spin;
 
-  gr_blackhole_isotropic->pos_x = inp->pos_x;
-  gr_blackhole_isotropic->pos_y = inp->pos_y;
-  gr_blackhole_isotropic->pos_z = inp->pos_z;
+  gr_blackhole_isotropic->pos[0] = inp->pos_x;
+  gr_blackhole_isotropic->pos[1] = inp->pos_y;
+  gr_blackhole_isotropic->pos[2] = inp->pos_z;
+
+  double rad_horizon = 0.5 * inp->mass * sqrt(1.0 - (inp->spin * inp->spin));
+  gr_blackhole_isotropic->excision_radius = inp->excision_radius > 0.0 ? inp->excision_radius :
+                                                                         rad_horizon;
 
   gr_blackhole_isotropic->spacetime.spatial_metric_tensor_func =
-    blackhole_isotropic_spatial_metric_tensor;
+    gkyl_gr_spacetime_point_spatial_metric_tensor;
   gr_blackhole_isotropic->spacetime.spacetime_metric_tensor_func =
-    blackhole_isotropic_spacetime_metric_tensor;
+    gkyl_gr_spacetime_point_spacetime_metric_tensor;
 
   gr_blackhole_isotropic->spacetime.spatial_inv_metric_tensor_func =
     gkyl_gr_spacetime_spatial_inv_metric_tensor;
@@ -280,8 +234,8 @@ gkyl_gr_blackhole_isotropic_inew(const struct gkyl_gr_blackhole_isotropic_inp *i
   gr_blackhole_isotropic->spacetime.spacetime_metric_tensor_der_func =
     gkyl_gr_spacetime_metric_tensor_diff;
 
-  gr_blackhole_isotropic->spacetime.lapse_function_func = blackhole_isotropic_lapse_function;
-  gr_blackhole_isotropic->spacetime.shift_vector_func = blackhole_isotropic_shift_vector;
+  gr_blackhole_isotropic->spacetime.lapse_function_func = gkyl_gr_spacetime_point_lapse_function;
+  gr_blackhole_isotropic->spacetime.shift_vector_func = gkyl_gr_spacetime_point_shift_vector;
 
   gr_blackhole_isotropic->spacetime.lapse_function_der_func = gkyl_gr_lapse_function_diff;
   gr_blackhole_isotropic->spacetime.shift_vector_der_func = gkyl_gr_shift_vector_diff;
@@ -308,15 +262,18 @@ gkyl_gr_blackhole_isotropic_inew(const struct gkyl_gr_blackhole_isotropic_inp *i
   gr_blackhole_isotropic->spacetime.conformal_factor_func = gkyl_gr_spacetime_conformal_factor;
   gr_blackhole_isotropic->spacetime.bssn_conformal_factor_func =
     gkyl_gr_spacetime_bssn_conformal_factor;
+
   gr_blackhole_isotropic->spacetime.conformal_factor_der_func = gkyl_gr_conformal_factor_diff;
   gr_blackhole_isotropic->spacetime.bssn_conformal_factor_der_func =
     gkyl_gr_bssn_conformal_factor_diff;
+
   gr_blackhole_isotropic->spacetime.conformal_factor_der2_func = gkyl_gr_conformal_factor_diff2;
   gr_blackhole_isotropic->spacetime.bssn_conformal_factor_der2_func =
     gkyl_gr_bssn_conformal_factor_diff2;
 
   gr_blackhole_isotropic->spacetime.excision_region_func = blackhole_isotropic_excision_region;
   gr_blackhole_isotropic->spacetime.metric_point_func = blackhole_isotropic_metric_point;
+  gr_blackhole_isotropic->spacetime.hole_point_func = blackhole_isotropic_hole_point;
 
   gr_blackhole_isotropic->spacetime.flags = 0;
   GKYL_CLEAR_CU_ALLOC(gr_blackhole_isotropic->spacetime.flags);

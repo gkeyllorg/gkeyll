@@ -882,6 +882,7 @@ gkyl_gr_neutronstar_inew(const struct gkyl_gr_neutronstar_inp *inp)
 
   gr_neutronstar->spacetime.excision_region_func = neutronstar_excision_region;
   gr_neutronstar->spacetime.metric_point_func = neutronstar_metric_point;
+  gr_neutronstar->spacetime.hole_point_func = 0;
 
   gr_neutronstar->spacetime.flags = 0;
   GKYL_CLEAR_CU_ALLOC(gr_neutronstar->spacetime.flags);

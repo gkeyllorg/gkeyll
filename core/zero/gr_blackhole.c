@@ -3,6 +3,7 @@
 
 #include <gkyl_alloc.h>
 #include <gkyl_alloc_flags_priv.h>
+#include <gkyl_chart.h>
 #include <gkyl_gr_blackhole.h>
 #include <gkyl_gr_spacetime_diff.h>
 
@@ -428,6 +429,39 @@ blackhole_metric_point(
   }
 }
 
+// The Cartesian-like coordinates are those of the spheroidal chart with parameter a = M spin,
+// whose (r, theta) are the Boyer-Lindquist ones. Its phi and the Kerr-Schild time differ from the
+// Boyer-Lindquist ones by functions of r: dphi_BL = dphi - (a / Delta) dr and
+// dt_BL = dt - (2 M r / Delta) dr, Delta = r^2 - 2 M r + a^2.
+static void
+blackhole_hole_point(
+  const struct gkyl_gr_spacetime *spacetime, const double t, const double x, const double y,
+  const double z, struct gkyl_gr_hole_point *hole_point
+)
+{
+  const struct gr_blackhole *blackhole = container_of(spacetime, struct gr_blackhole, spacetime);
+
+  double mass = blackhole->mass;
+  double mspin = blackhole->mass * blackhole->spin;
+  double pos[3] = {x - blackhole->pos_x, y - blackhole->pos_y, z - blackhole->pos_z};
+  double chart_pos[3], cart_pos[3], jac[3][3], jac_inv[3][3], hess[3][3][3];
+  gkyl_chart_from_cart(GKYL_CHART_SPHEROIDAL, mspin, pos, chart_pos);
+  gkyl_chart_to_cart(GKYL_CHART_SPHEROIDAL, mspin, chart_pos, cart_pos, jac, jac_inv, hess);
+
+  double rad = chart_pos[0];
+  double delta = (rad * rad) - (2.0 * mass * rad) + (mspin * mspin);
+
+  *hole_point =
+    (struct gkyl_gr_hole_point){.mass = mass, .mspin = mspin, .rad = rad, .theta = chart_pos[1]};
+  hole_point->jac[0][0] = 1.0;
+  for (int j = 0; j < 3; j++) {
+    hole_point->jac[0][j + 1] = -((2.0 * mass * rad) / delta) * jac_inv[0][j];
+    hole_point->jac[1][j + 1] = jac_inv[0][j];
+    hole_point->jac[2][j + 1] = jac_inv[1][j];
+    hole_point->jac[3][j + 1] = jac_inv[2][j] - ((mspin / delta) * jac_inv[0][j]);
+  }
+}
+
 void
 gkyl_gr_blackhole_free(const struct gkyl_ref_count *ref)
 {
@@ -518,6 +552,7 @@ gkyl_gr_blackhole_inew(const struct gkyl_gr_blackhole_inp *inp)
 
   gr_blackhole->spacetime.excision_region_func = blackhole_excision_region;
   gr_blackhole->spacetime.metric_point_func = blackhole_metric_point;
+  gr_blackhole->spacetime.hole_point_func = blackhole_hole_point;
 
   gr_blackhole->spacetime.flags = 0;
   GKYL_CLEAR_CU_ALLOC(gr_blackhole->spacetime.flags);

@@ -1,15 +1,16 @@
 // Geodesic motion of a phase-space blob on a bound orbit in the Schwarzschild equatorial plane
 // through the general-relativistic canonical Poisson-bracket solver (2x2v, collisionless). The
-// Hamiltonian is H = alpha sqrt(1 + g^ij p_i p_j) with the Schwarzschild lapse and spatial metric
-// for M = 1; the blob is released at the apoapsis r = 15 of the strongly relativistic bound orbit
-// with semi-latus rectum 7.5 and eccentricity 0.5 (angular momentum L = 3.64, periapsis 5), and its
-// centroid must follow the geodesic integrated from the same Hamiltonian for t = 30. Over that time
-// the geodesic only begins its infall, from (r, theta) = (15, pi) to (14.520, 2.694), while a
-// Newtonian orbit with the same angular momentum would reach (14.768, 2.651). Figures of merit
-// (serendipity p2, 8 x 12 x 10 x 10 cells, 198 steps): at t = 30 the centroid of the density (mean
-// r and theta weighted by M0 dr dtheta, integrated exactly over the DG polynomials) is at (14.445,
-// 2.677), i.e. 0.075 inside the geodesic in r and 0.016 rad ahead of it in theta (further along the
-// orbit), against 0.32 in r for the Newtonian orbit; 2% of the mass is lost through the walls.
+// Hamiltonian is H = alpha sqrt(1 + g^ij p_i p_j) with the lapse and spatial metric of a black hole
+// of mass M = 1 in Boyer-Lindquist coordinates with a = 0 (Schwarzschild coordinates); the blob is
+// released at the apoapsis r = 15 of the strongly relativistic bound orbit with semi-latus rectum
+// 7.5 and eccentricity 0.5 (angular momentum L = 3.64, periapsis 5), and its centroid must follow
+// the geodesic integrated from the same Hamiltonian for t = 30. Over that time the geodesic only
+// begins its infall, from (r, theta) = (15, pi) to (14.520, 2.694), while a Newtonian orbit with
+// the same angular momentum would reach (14.768, 2.651). Figures of merit (serendipity p2, 8 x 12 x
+// 10 x 10 cells, 198 steps): at t = 30 the centroid of the density (mean r and theta weighted by M0
+// dr dtheta, integrated exactly over the DG polynomials) is at (14.445, 2.677), i.e. 0.075 inside
+// the geodesic in r and 0.016 rad ahead of it in theta (further along the orbit), against 0.32 in r
+// for the Newtonian orbit; 2% of the mass is lost through the walls.
 
 #include <math.h>
 #include <stdio.h>
@@ -17,7 +18,7 @@
 #include <time.h>
 
 #include <gkyl_alloc.h>
-#include <gkyl_gr_schwarzschild.h>
+#include <gkyl_gr_boyer_lindquist.h>
 #include <gkyl_vlasov.h>
 #include <gkyl_vlasov_run.h>
 #include <gkyl_util.h>
@@ -188,9 +189,9 @@ main(int argc, char **argv)
     .diag_moments = {GKYL_F_MOMENT_M0, GKYL_F_MOMENT_M1, GKYL_F_MOMENT_ENERGY},
   };
 
-  // Spacetime: a black hole in Schwarzschild coordinates.
+  // Spacetime: a black hole without spin in Boyer-Lindquist coordinates.
   struct gkyl_gr_spacetime *spacetime =
-    gkyl_gr_schwarzschild_new(false, ctx.bh_mass, 0.0, 0.0, 0.0);
+    gkyl_gr_boyer_lindquist_new(false, ctx.bh_mass, 0.0, 0.0, 0.0, 0.0);
 
   // Vlasov app (no field).
   struct gkyl_vm app_inp = {

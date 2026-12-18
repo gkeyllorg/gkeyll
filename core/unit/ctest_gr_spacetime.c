@@ -4,8 +4,9 @@
 #include <gkyl_gr_minkowski.h>
 #include <gkyl_gr_blackhole.h>
 #include <gkyl_gr_neutronstar.h>
+#include <gkyl_gr_blackhole_isotropic.h>
+#include <gkyl_gr_boyer_lindquist.h>
 #include <gkyl_gr_brill_lindquist.h>
-#include <gkyl_gr_schwarzschild.h>
 
 void
 test_gr_spacetime_minkowski_ho()
@@ -2229,13 +2230,97 @@ void
 test_gr_spacetime_generic_ho()
 {
   check_gr_spacetime_generic(gkyl_gr_blackhole_new(false, 1.0, 0.9, 0.1, -0.2, 0.05), false);
-  check_gr_spacetime_generic(gkyl_gr_schwarzschild_new(false, 1.0, 0.1, -0.2, 0.05), true);
+  check_gr_spacetime_generic(gkyl_gr_boyer_lindquist_new(false, 1.0, 0.0, 0.1, -0.2, 0.05), true);
+  check_gr_spacetime_generic(gkyl_gr_boyer_lindquist_new(false, 1.0, 0.9, 0.1, -0.2, 0.05), false);
+  check_gr_spacetime_generic(
+    gkyl_gr_blackhole_isotropic_new(false, 1.0, 0.0, 0.1, -0.2, 0.05), true
+  );
+  check_gr_spacetime_generic(
+    gkyl_gr_blackhole_isotropic_new(false, 1.0, 0.9, 0.1, -0.2, 0.05), false
+  );
   check_gr_spacetime_generic(
     gkyl_gr_brill_lindquist_new(false, 0.5, 0.7, -1.0, 0.0, 0.0, 1.0, 0.2, 0.0), true
   );
   check_gr_spacetime_generic(
     gkyl_gr_neutronstar_new(false, 1.0, 0.3, -0.2, -0.05, 0.02, 0.1, -0.2, 0.05), false
   );
+}
+
+// The spacetime metric of a hole in the coordinates of its object against the Kerr metric in
+// Boyer-Lindquist coordinates at the (r, theta) of the hole point, taken to those coordinates
+// with the derivatives of the hole point: g_nu lambda = jac[mu][nu] jac[kappa][lambda] g_mu kappa.
+static void
+check_gr_spacetime_hole_point(struct gkyl_gr_spacetime *spacetime, double mass, double mspin)
+{
+  double pos[3] = {0.1, -0.2, 0.05};
+  double points[4][3] = {{3.1, 0.4, 0.7}, {-2.3, 4.1, 1.9}, {0.9, 3.3, -4.2}, {-6.0, -7.5, 0.3}};
+
+  double metric4[4][4];
+  double *metric4_rows[4] = {metric4[0], metric4[1], metric4[2], metric4[3]};
+  double **metric4_ptr = metric4_rows;
+
+  for (int p = 0; p < 4; p++) {
+    double x = pos[0] + points[p][0], y = pos[1] + points[p][1], z = pos[2] + points[p][2];
+    struct gkyl_gr_hole_point hole_point;
+    gkyl_gr_spacetime_hole_point(spacetime, 0.0, x, y, z, &hole_point);
+    spacetime->spacetime_metric_tensor_func(spacetime, 0.0, x, y, z, &metric4_ptr);
+    TEST_CHECK(hole_point.mass == mass);
+    TEST_CHECK(hole_point.mspin == mspin);
+
+    double rad = hole_point.rad, sin_sq = sin(hole_point.theta) * sin(hole_point.theta);
+    double sum = rad * rad + mspin * mspin, sigma = sum - mspin * mspin * sin_sq;
+    double delta = sum - 2.0 * mass * rad, area = sum * sum - mspin * mspin * delta * sin_sq;
+    double kerr[4][4] = {{0.0}};
+    kerr[0][0] = -(1.0 - 2.0 * mass * rad / sigma);
+    kerr[0][3] = kerr[3][0] = -2.0 * mass * mspin * rad * sin_sq / sigma;
+    kerr[1][1] = sigma / delta;
+    kerr[2][2] = sigma;
+    kerr[3][3] = area * sin_sq / sigma;
+
+    for (int i = 0; i < 4; i++) {
+      for (int j = 0; j < 4; j++) {
+        double sum_kerr = 0.0;
+        for (int k = 0; k < 4; k++) {
+          for (int l = 0; l < 4; l++) {
+            sum_kerr += hole_point.jac[k][i] * hole_point.jac[l][j] * kerr[k][l];
+          }
+        }
+        TEST_CHECK(fabs(metric4[i][j] - sum_kerr) < 1.0e-13);
+        TEST_MSG("g[%d][%d] = %.16e, from Boyer-Lindquist %.16e", i, j, metric4[i][j], sum_kerr);
+      }
+    }
+  }
+
+  gkyl_gr_spacetime_release(spacetime);
+}
+
+void
+test_gr_spacetime_hole_point_ho()
+{
+  double mass = 1.0, spins[3] = {0.0, 0.6, -0.9};
+  for (int s = 0; s < 3; s++) {
+    double mspin = mass * spins[s];
+    check_gr_spacetime_hole_point(
+      gkyl_gr_blackhole_new(false, mass, spins[s], 0.1, -0.2, 0.05), mass, mspin
+    );
+    check_gr_spacetime_hole_point(
+      gkyl_gr_boyer_lindquist_new(false, mass, spins[s], 0.1, -0.2, 0.05), mass, mspin
+    );
+    check_gr_spacetime_hole_point(
+      gkyl_gr_blackhole_isotropic_new(false, mass, spins[s], 0.1, -0.2, 0.05), mass, mspin
+    );
+  }
+
+  // Spacetimes other than one stationary hole have no hole point.
+  struct gkyl_gr_spacetime *others[3] = {
+    gkyl_gr_minkowski_new(false),
+    gkyl_gr_brill_lindquist_new(false, 0.5, 0.7, -1.0, 0.0, 0.0, 1.0, 0.2, 0.0),
+    gkyl_gr_neutronstar_new(false, 1.0, 0.3, -0.2, -0.05, 0.02, 0.1, -0.2, 0.05)
+  };
+  for (int n = 0; n < 3; n++) {
+    TEST_CHECK(others[n]->hole_point_func == 0);
+    gkyl_gr_spacetime_release(others[n]);
+  }
 }
 
 TEST_LIST = {
@@ -2247,5 +2332,6 @@ TEST_LIST = {
   {"gr_spacetime_neutronstar_spinning_ho", test_gr_spacetime_neutronstar_spinning_ho},
   {"gr_spacetime_brill_lindquist_ho", test_gr_spacetime_brill_lindquist_ho},
   {"gr_spacetime_generic_ho", test_gr_spacetime_generic_ho},
+  {"gr_spacetime_hole_point_ho", test_gr_spacetime_hole_point_ho},
   {NULL, NULL}
 };

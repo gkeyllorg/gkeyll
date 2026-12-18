@@ -310,6 +310,7 @@ gkyl_gr_brill_lindquist_inew(const struct gkyl_gr_brill_lindquist_inp *inp)
 
   gr_brill_lindquist->spacetime.excision_region_func = brill_lindquist_excision_region;
   gr_brill_lindquist->spacetime.metric_point_func = brill_lindquist_metric_point;
+  gr_brill_lindquist->spacetime.hole_point_func = 0;
 
   gr_brill_lindquist->spacetime.flags = 0;
   GKYL_CLEAR_CU_ALLOC(gr_brill_lindquist->spacetime.flags);

@@ -5,6 +5,70 @@
 #include <gkyl_math.h>
 
 void
+gkyl_gr_spacetime_point_spatial_metric_tensor(
+  const struct gkyl_gr_spacetime *spacetime, const double t, const double x, const double y,
+  const double z, double ***spatial_metric_tensor
+)
+{
+  struct gkyl_gr_metric_point metric_point;
+  spacetime->metric_point_func(spacetime, t, x, y, z, &metric_point);
+
+  for (int i = 0; i < 3; i++) {
+    for (int j = 0; j < 3; j++) {
+      (*spatial_metric_tensor)[i][j] = metric_point.metric[i][j];
+    }
+  }
+}
+
+void
+gkyl_gr_spacetime_point_spacetime_metric_tensor(
+  const struct gkyl_gr_spacetime *spacetime, const double t, const double x, const double y,
+  const double z, double ***spacetime_metric_tensor
+)
+{
+  struct gkyl_gr_metric_point metric_point;
+  spacetime->metric_point_func(spacetime, t, x, y, z, &metric_point);
+
+  (*spacetime_metric_tensor)[0][0] = -(metric_point.lapse * metric_point.lapse);
+  for (int i = 0; i < 3; i++) {
+    double cov_shift = 0.0;
+    for (int j = 0; j < 3; j++) {
+      cov_shift += metric_point.metric[i][j] * metric_point.shift[j];
+      (*spacetime_metric_tensor)[i + 1][j + 1] = metric_point.metric[i][j];
+    }
+    (*spacetime_metric_tensor)[0][0] += cov_shift * metric_point.shift[i];
+    (*spacetime_metric_tensor)[0][i + 1] = cov_shift;
+    (*spacetime_metric_tensor)[i + 1][0] = cov_shift;
+  }
+}
+
+void
+gkyl_gr_spacetime_point_lapse_function(
+  const struct gkyl_gr_spacetime *spacetime, const double t, const double x, const double y,
+  const double z, double *lapse_function
+)
+{
+  struct gkyl_gr_metric_point metric_point;
+  spacetime->metric_point_func(spacetime, t, x, y, z, &metric_point);
+
+  *lapse_function = metric_point.lapse;
+}
+
+void
+gkyl_gr_spacetime_point_shift_vector(
+  const struct gkyl_gr_spacetime *spacetime, const double t, const double x, const double y,
+  const double z, double **shift_vector
+)
+{
+  struct gkyl_gr_metric_point metric_point;
+  spacetime->metric_point_func(spacetime, t, x, y, z, &metric_point);
+
+  for (int i = 0; i < 3; i++) {
+    (*shift_vector)[i] = metric_point.shift[i];
+  }
+}
+
+void
 gkyl_gr_spacetime_spatial_inv_metric_tensor(
   const struct gkyl_gr_spacetime *spacetime, const double t, const double x, const double y,
   const double z, double ***spatial_inv_metric_tensor

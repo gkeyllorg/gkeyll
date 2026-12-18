@@ -224,6 +224,25 @@ typedef void (*gr_metric_point_t)(
   const double z, struct gkyl_gr_metric_point *metric_point
 );
 
+// The black hole of a spacetime as a point sees it: its mass and spin, the Boyer-Lindquist radius
+// and polar angle of the point, and the derivatives of the Boyer-Lindquist coordinates
+// (t, r, theta, phi) along the coordinates (t, x, y, z) of the spacetime. A covector with the
+// Boyer-Lindquist components w_mu has the components w_mu jac[mu][nu] in the coordinates of the
+// spacetime. On the axis of the hole the derivatives of theta and phi that have no limit are zero.
+struct gkyl_gr_hole_point {
+  double mass; // M.
+  double mspin; // a = M spin, the angular momentum per unit mass.
+  double rad; // Boyer-Lindquist r.
+  double theta; // Boyer-Lindquist theta.
+  double jac[4][4]; // jac[mu][nu] = d x_BL^mu / d x^nu.
+};
+
+// Function pointer to compute the black hole of a spacetime as a given point sees it.
+typedef void (*gr_hole_point_t)(
+  const struct gkyl_gr_spacetime *spacetime, const double t, const double x, const double y,
+  const double z, struct gkyl_gr_hole_point *hole_point
+);
+
 struct gkyl_gr_spacetime {
   gr_spatial_metric_tensor_t spatial_metric_tensor_func; // Function to compute spatial metric tensor.
   gr_spacetime_metric_tensor_t
@@ -296,11 +315,79 @@ struct gkyl_gr_spacetime {
     excision_region_func; // Function to determine whether point lies within excision region.
   gr_metric_point_t
     metric_point_func; // Function to compute lapse, shift, spatial metric and their derivatives.
+  // Function to compute the black hole as a point sees it (NULL unless the spacetime is that of
+  // one stationary black hole).
+  gr_hole_point_t hole_point_func;
 
   uint32_t flags;
   struct gkyl_ref_count ref_count; // Reference count.
   struct gkyl_gr_spacetime *on_dev; // Pointer to itself, or device
 };
+
+/**
+ * Spatial metric tensor from the metric point of the spacetime. A gr_spatial_metric_tensor_t for
+ * spacetimes that define their metric through metric_point_func.
+ *
+ * @param spacetime Base spacetime object.
+ * @param t Time coordinate.
+ * @param x Spatial coordinate (x-direction).
+ * @param y Spatial coordinate (y-direction).
+ * @param z Spatial coordinate (z-direction).
+ * @param spatial_metric_tensor Rank-2 spatial metric tensor (output).
+ */
+void gkyl_gr_spacetime_point_spatial_metric_tensor(
+  const struct gkyl_gr_spacetime *spacetime, const double t, const double x, const double y,
+  const double z, double ***spatial_metric_tensor
+);
+
+/**
+ * Spacetime metric tensor from the metric point of the spacetime: g_tt = -alpha^2 + beta_k beta^k,
+ * g_ti = beta_i and g_ij = gamma_ij. A gr_spacetime_metric_tensor_t for spacetimes that define
+ * their metric through metric_point_func.
+ *
+ * @param spacetime Base spacetime object.
+ * @param t Time coordinate.
+ * @param x Spatial coordinate (x-direction).
+ * @param y Spatial coordinate (y-direction).
+ * @param z Spatial coordinate (z-direction).
+ * @param spacetime_metric_tensor Rank-2 spacetime metric tensor (output).
+ */
+void gkyl_gr_spacetime_point_spacetime_metric_tensor(
+  const struct gkyl_gr_spacetime *spacetime, const double t, const double x, const double y,
+  const double z, double ***spacetime_metric_tensor
+);
+
+/**
+ * Lapse function from the metric point of the spacetime. A gr_lapse_function_t for spacetimes
+ * that define their metric through metric_point_func.
+ *
+ * @param spacetime Base spacetime object.
+ * @param t Time coordinate.
+ * @param x Spatial coordinate (x-direction).
+ * @param y Spatial coordinate (y-direction).
+ * @param z Spatial coordinate (z-direction).
+ * @param lapse_function Lapse function (output).
+ */
+void gkyl_gr_spacetime_point_lapse_function(
+  const struct gkyl_gr_spacetime *spacetime, const double t, const double x, const double y,
+  const double z, double *lapse_function
+);
+
+/**
+ * Shift vector from the metric point of the spacetime. A gr_shift_vector_t for spacetimes that
+ * define their metric through metric_point_func.
+ *
+ * @param spacetime Base spacetime object.
+ * @param t Time coordinate.
+ * @param x Spatial coordinate (x-direction).
+ * @param y Spatial coordinate (y-direction).
+ * @param z Spatial coordinate (z-direction).
+ * @param shift_vector Rank-1 shift vector (output).
+ */
+void gkyl_gr_spacetime_point_shift_vector(
+  const struct gkyl_gr_spacetime *spacetime, const double t, const double x, const double y,
+  const double z, double **shift_vector
+);
 
 /**
  * Inverse spatial metric tensor, by inverting the spatial metric tensor of the spacetime. A
@@ -473,6 +560,28 @@ gkyl_gr_spacetime_metric_point(
 )
 {
   spacetime->metric_point_func(spacetime, t, x, y, z, metric_point);
+}
+
+/**
+ * Compute the mass and spin of the black hole of a spacetime, the Boyer-Lindquist radius and polar
+ * angle of a given point, and the derivatives of the Boyer-Lindquist coordinates along those of the
+ * spacetime. The spacetime must be that of one stationary black hole (hole_point_func not NULL).
+ *
+ * @param spacetime Base spacetime object.
+ * @param t Time coordinate.
+ * @param x Spatial coordinate (x-direction).
+ * @param y Spatial coordinate (y-direction).
+ * @param z Spatial coordinate (z-direction).
+ * @param hole_point Mass, spin, Boyer-Lindquist radius and polar angle, and derivatives of the
+ *   Boyer-Lindquist coordinates (output).
+ */
+GKYL_CU_DH static inline void
+gkyl_gr_spacetime_hole_point(
+  const struct gkyl_gr_spacetime *spacetime, const double t, const double x, const double y,
+  const double z, struct gkyl_gr_hole_point *hole_point
+)
+{
+  spacetime->hole_point_func(spacetime, t, x, y, z, hole_point);
 }
 
 /**

@@ -454,6 +454,7 @@ gkyl_gr_minkowski_inew(const struct gkyl_gr_minkowski_inp *inp)
 
   gr_minkowski->spacetime.excision_region_func = minkowski_excision_region;
   gr_minkowski->spacetime.metric_point_func = minkowski_metric_point;
+  gr_minkowski->spacetime.hole_point_func = 0;
 
   gr_minkowski->spacetime.flags = 0;
   GKYL_CLEAR_CU_ALLOC(gr_minkowski->spacetime.flags);

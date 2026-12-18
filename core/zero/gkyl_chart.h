@@ -182,6 +182,51 @@ gkyl_chart_to_cart(
 }
 
 /**
+ * Coordinates of a chart of a point given by its Cartesian-like coordinates: the inverse of
+ * gkyl_chart_to_cart, with angles phi in (-pi, pi] and theta in [0, pi]. Angles that the point
+ * does not determine (on an axis of the chart, at the origin) are zero. In the spheroidal chart
+ * the point lies off the disk r = 0.
+ *
+ * @param chart Kind of the chart.
+ * @param chart_param Parameter of the chart.
+ * @param x_cart Cartesian-like coordinates X^a of the point.
+ * @param x On output, the coordinates of the point in the chart (3 of them).
+ */
+GKYL_CU_DH static inline void
+gkyl_chart_from_cart(enum gkyl_chart_kind chart, double chart_param, const double *x_cart, double *x)
+{
+  switch (chart) {
+    case GKYL_CHART_CART:
+      for (int a = 0; a < 3; ++a) {
+        x[a] = x_cart[a];
+      }
+      break;
+
+    case GKYL_CHART_CYL:
+      x[0] = sqrt(x_cart[0] * x_cart[0] + x_cart[1] * x_cart[1]);
+      x[1] = x_cart[2];
+      x[2] = atan2(x_cart[1], x_cart[0]);
+      break;
+
+    case GKYL_CHART_SPH:
+    case GKYL_CHART_SPHEROIDAL: {
+      double a_sph = chart == GKYL_CHART_SPHEROIDAL ? chart_param : 0.0;
+      double axis_sq = x_cart[0] * x_cart[0] + x_cart[1] * x_cart[1];
+      // r from r^4 - (X^2 + Y^2 + Z^2 - a^2) r^2 - a^2 Z^2 = 0.
+      double diff = axis_sq + x_cart[2] * x_cart[2] - a_sph * a_sph;
+      double disc = sqrt(diff * diff + 4.0 * a_sph * a_sph * x_cart[2] * x_cart[2]);
+      double r = sqrt(0.5 * (diff + disc));
+      // sin(theta) = sqrt((X^2 + Y^2) / (r^2 + a^2)) and cos(theta) = Z / r.
+      x[0] = r;
+      x[1] = atan2(r * sqrt(axis_sq), x_cart[2] * sqrt(r * r + a_sph * a_sph));
+      // (X + i Y) (r - i a) = (r^2 + a^2) sin(theta) exp(i phi).
+      x[2] = atan2(r * x_cart[1] - a_sph * x_cart[0], r * x_cart[0] + a_sph * x_cart[1]);
+      break;
+    }
+  }
+}
+
+/**
  * Metric at a point in the coordinates of a chart, from the metric at the same point in the
  * Cartesian-like coordinates: lapse, shift and spatial metric transform as a scalar, a vector and
  * a tensor, and their derivatives take the change of the basis from the second derivatives of

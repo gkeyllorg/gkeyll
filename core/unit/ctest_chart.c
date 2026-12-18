@@ -587,6 +587,44 @@ test_dirs(void)
   TEST_MSG("surface of the sphere of radius 2: %g", worst);
 }
 
+// The coordinates of a chart from the Cartesian-like ones, against the point that gave them, and
+// the angles of points the chart leaves without one.
+static void
+test_from_cart(void)
+{
+  double a_sph = 0.7;
+  enum gkyl_chart_kind charts[4] = {
+    GKYL_CHART_CART, GKYL_CHART_CYL, GKYL_CHART_SPH, GKYL_CHART_SPHEROIDAL
+  };
+  for (int c = 0; c < 4; ++c) {
+    double worst = 0.0;
+    for (int n = 0; n < 500; ++n) {
+      double x[3], x_back[3], x_cart[3], jac[3][3], jac_inv[3][3], hess[3][3][3];
+      sample_point(charts[c], n, 0.05, 3.0, x);
+      gkyl_chart_to_cart(charts[c], a_sph, x, x_cart, jac, jac_inv, hess);
+      gkyl_chart_from_cart(charts[c], a_sph, x_cart, x_back);
+      for (int i = 0; i < 3; ++i) {
+        // Angles agree up to a turn.
+        double diff = x_back[i] - x[i];
+        if (charts[c] != GKYL_CHART_CART && i == 2) {
+          diff = remainder(diff, 2.0 * M_PI);
+        }
+        worst = fmax(worst, fabs(diff));
+      }
+    }
+    TEST_CHECK(worst < 1.0e-13);
+    TEST_MSG("chart %d, coordinates from the Cartesian-like ones: %g", c, worst);
+  }
+
+  double x[3];
+  gkyl_chart_from_cart(GKYL_CHART_CYL, 0.0, (double[3]){0.0, 0.0, 1.5}, x);
+  TEST_CHECK(x[0] == 0.0 && x[1] == 1.5 && x[2] == 0.0);
+  gkyl_chart_from_cart(GKYL_CHART_SPH, 0.0, (double[3]){0.0, 0.0, 0.0}, x);
+  TEST_CHECK(x[0] == 0.0 && x[1] == 0.0 && x[2] == 0.0);
+  gkyl_chart_from_cart(GKYL_CHART_SPHEROIDAL, a_sph, (double[3]){0.0, 0.0, -1.5}, x);
+  TEST_CHECK(x[0] == 1.5 && x[1] == M_PI && x[2] == 0.0);
+}
+
 TEST_LIST = {
   {"flat", test_flat},
   {"cart", test_cart},
@@ -597,5 +635,6 @@ TEST_LIST = {
   {"symmetry", test_symmetry},
   {"eval", test_eval},
   {"dirs", test_dirs},
+  {"from_cart", test_from_cart},
   {NULL, NULL}
 };
