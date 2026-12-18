@@ -274,26 +274,21 @@ gk_field_2x3x_fill_fem_parproj_bias_lines(
 }
 
 static void
-gk_field_2x3x_add_TS_updaters(
-  struct gkyl_gyrokinetic_app *app, struct gk_field *gkf, struct gkyl_poisson_bc *poisson_bcs
-)
+gk_field_2x3x_add_TS_updaters(struct gkyl_gyrokinetic_app *app, struct gk_field *gkf)
 {
   // Allocation ranges and updaters for TS field solve.
 
   // Parallel smoother for the charge density.
   enum gkyl_fem_parproj_bc_type fem_parproj_bc_rho_core;
-  enum gkyl_fem_parproj_bc_type fem_parproj_bc_phi_core;
 
   if (app->cdim == 2) {
     fem_parproj_bc_rho_core = GKYL_FEM_PARPROJ_PERIODIC;
-    fem_parproj_bc_phi_core = GKYL_FEM_PARPROJ_PERIODIC;
 
     gkf->fem_projection_par_rho_func = gk_field_fem_projection_par_rho_ts_2x;
     gkf->fem_projection_par_phi_func = gk_field_fem_projection_par_phi_ts_2x;
   } else if (app->cdim == 3) {
     // Here fem_parproj_bc_rho is not actually relevant because we don't use gkf->fem_parproj_rho.
     fem_parproj_bc_rho_core = 0;
-    fem_parproj_bc_phi_core = GKYL_FEM_PARPROJ_DIRICHLET_GHOST;
 
     gkf->fem_projection_par_rho_func = gk_field_fem_projection_par;
     gkf->fem_projection_par_phi_func = gk_field_fem_projection_par_phi_ts_3x;
@@ -371,33 +366,19 @@ gk_field_2x3x_add_TS_updaters(
   gkf->fem_parproj_rho_core = gkyl_fem_parproj_new(
     &app->global, &app->grid, &app->basis, fem_parproj_bc_rho_core, 0, 0, 0, app->use_gpu
   );
-
-  // Fill bias line list for fem_parproj_phi.
-  gk_field_2x3x_fill_fem_parproj_bias_lines(app, gkf, poisson_bcs);
-
-  // Parallel smoother for the potential.
-  gkf->fem_parproj_phi_core = gkyl_fem_parproj_new(
-    &app->global, &app->grid, &app->basis, fem_parproj_bc_phi_core,
-    &gkf->fem_parproj_bias_line_list, 0, 0, app->use_gpu
-  );
 }
 
 static void
-gk_field_2x3x_add_IWL_updaters(
-  struct gkyl_gyrokinetic_app *app, struct gk_field *gkf, struct gkyl_poisson_bc *poisson_bcs
-)
+gk_field_2x3x_add_IWL_updaters(struct gkyl_gyrokinetic_app *app, struct gk_field *gkf)
 {
   // Allocation ranges and updaters for IWL field solve.
 
   // Parallel smoother for the charge density.
   enum gkyl_fem_parproj_bc_type fem_parproj_bc_rho_core, fem_parproj_bc_rho_sol;
-  enum gkyl_fem_parproj_bc_type fem_parproj_bc_phi_core, fem_parproj_bc_phi_sol;
 
   if (app->cdim == 2) {
     fem_parproj_bc_rho_core = GKYL_FEM_PARPROJ_PERIODIC;
     fem_parproj_bc_rho_sol = GKYL_FEM_PARPROJ_NONE;
-    fem_parproj_bc_phi_core = GKYL_FEM_PARPROJ_PERIODIC;
-    fem_parproj_bc_phi_sol = GKYL_FEM_PARPROJ_NONE;
 
     gkf->fem_projection_par_rho_func = gk_field_fem_projection_par_rho_iwl_2x;
     gkf->fem_projection_par_phi_func = gk_field_fem_projection_par_phi_iwl_2x;
@@ -405,8 +386,6 @@ gk_field_2x3x_add_IWL_updaters(
     // Here fem_parproj_bc_rho is not actually relevant because we don't use gkf->fem_parproj_rho.
     fem_parproj_bc_rho_core = 0;
     fem_parproj_bc_rho_sol = 0;
-    fem_parproj_bc_phi_core = GKYL_FEM_PARPROJ_DIRICHLET_GHOST;
-    fem_parproj_bc_phi_sol = GKYL_FEM_PARPROJ_DIRICHLET_SKIN;
 
     gkf->fem_projection_par_rho_func = gk_field_fem_projection_par;
     gkf->fem_projection_par_phi_func = gk_field_fem_projection_par_phi_iwl_3x;
@@ -456,19 +435,50 @@ gk_field_2x3x_add_IWL_updaters(
   gkf->fem_parproj_rho_sol = gkyl_fem_parproj_new(
     &app->global_sol, &app->grid, &app->basis, fem_parproj_bc_rho_sol, 0, 0, 0, app->use_gpu
   );
+}
 
-  // Fill bias line list for fem_parproj_phi.
-  gk_field_2x3x_fill_fem_parproj_bias_lines(app, gkf, poisson_bcs);
+static void
+gk_field_2x3x_phi_smoothers_new(struct gkyl_gyrokinetic_app *app, struct gk_field *gkf)
+{
+  // Smoothers of the potential that pin values of it: the Dirichlet values in gkf->poisson_bcs
+  // and those of the biased lines in gkf->info.bias_line_list. Kept apart from the other
+  // updaters because a floating potential needs them rebuilt with other values.
+  bool has_lcfs = app->gk_geom->has_LCFS;
+  if (has_lcfs || gkf->bc_par_phi == GKYL_BC_GK_FIELD_TWISTSHIFT) {
+    // Fill bias line list for fem_parproj_phi.
+    gk_field_2x3x_fill_fem_parproj_bias_lines(app, gkf, &gkf->poisson_bcs);
 
-  // Parallel smoother for the potential.
-  gkf->fem_parproj_phi_core = gkyl_fem_parproj_new(
-    &app->global_core, &app->grid, &app->basis, fem_parproj_bc_phi_core,
-    &gkf->fem_parproj_bias_line_list, 0, 0, app->use_gpu
-  );
-  gkf->fem_parproj_phi_sol = gkyl_fem_parproj_new(
-    &app->global_sol, &app->grid, &app->basis, fem_parproj_bc_phi_sol,
-    &gkf->fem_parproj_bias_line_list, 0, 0, app->use_gpu
-  );
+    // Parallel smoothers for the potential, in the core (or the whole domain) and in the SOL.
+    gkf->fem_parproj_phi_core = gkyl_fem_parproj_new(
+      has_lcfs ? &app->global_core : &app->global, &app->grid, &app->basis,
+      app->cdim == 2 ? GKYL_FEM_PARPROJ_PERIODIC : GKYL_FEM_PARPROJ_DIRICHLET_GHOST,
+      &gkf->fem_parproj_bias_line_list, 0, 0, app->use_gpu
+    );
+    if (has_lcfs) {
+      gkf->fem_parproj_phi_sol = gkyl_fem_parproj_new(
+        &app->global_sol, &app->grid, &app->basis,
+        app->cdim == 2 ? GKYL_FEM_PARPROJ_NONE : GKYL_FEM_PARPROJ_DIRICHLET_SKIN,
+        &gkf->fem_parproj_bias_line_list, 0, 0, app->use_gpu
+      );
+    }
+  }
+
+  // Perpendicular smoother.
+  gk_field_ts_fem_perpproj_new(app, gkf);
+}
+
+static void
+gk_field_2x3x_phi_smoothers_release(const gkyl_gyrokinetic_app *app, struct gk_field *gkf)
+{
+  bool has_lcfs = app->gk_geom->has_LCFS;
+  if (has_lcfs || gkf->bc_par_phi == GKYL_BC_GK_FIELD_TWISTSHIFT) {
+    gkyl_free(gkf->fem_parproj_bias_line_list.bl);
+    gkyl_fem_parproj_release(gkf->fem_parproj_phi_core);
+    if (has_lcfs) {
+      gkyl_fem_parproj_release(gkf->fem_parproj_phi_sol);
+    }
+  }
+  gk_field_ts_fem_perpproj_release(gkf);
 }
 
 static void
@@ -492,10 +502,156 @@ gk_field_rhs_poisson_perp_2x3x(
 }
 
 static void
+gk_field_rhs_poisson_perp_floating_2x3x(
+  struct gkyl_gyrokinetic_app *app, struct gk_field *field, double tcurr,
+  const struct gkyl_array *fin[]
+)
+{
+  // Smooth the charge density along z.
+  field->fem_projection_par_rho_func(app, field, field->rho_c, field->rho_c);
+
+  // Solve the Poisson equation with the floating sets grounded, and for their potentials.
+  gkyl_fem_poisson_perp_floating_advance(
+    field->fem_poisson_perp_floating, field->rho_c, field->phi_smooth
+  );
+
+  // Smooth the potential along z.
+  field->fem_projection_par_phi_func(app, field, field->phi_smooth, field->phi_smooth);
+
+  // Add the smoothed response of each floating set.
+  const double *potentials =
+    gkyl_fem_poisson_perp_floating_potentials(field->fem_poisson_perp_floating);
+  for (int k = 0; k < field->num_floating; k++) {
+    gkyl_array_accumulate_range(
+      field->phi_smooth, potentials[k], field->floating_response[k], &app->local
+    );
+  }
+}
+
+static void
+gk_field_2x3x_floating_smooth_response(
+  struct gkyl_gyrokinetic_app *app, struct gk_field *gkf, int set, double lower_x_val,
+  double lines_val
+)
+{
+  // Smooth the response to a unit potential on a floating set. The smoothers are linear in the
+  // potential and in the values they pin, so build them with a unit value on the set (the
+  // lower-x boundary or the biased lines) and zero elsewhere.
+  gkf->poisson_bcs.lo_value[0].v[0] = lower_x_val;
+  gkf->poisson_bcs.up_value[0].v[0] = 0.0;
+  for (int i = 0; i < gkf->floating_bias_lines.num_bias_line; i++) {
+    gkf->floating_bias_lines.bl[i].val = lines_val;
+  }
+  gk_field_2x3x_phi_smoothers_new(app, gkf);
+
+  struct gkyl_array *response = mkarr(app->use_gpu, app->basis.num_basis, app->local_ext.volume);
+  gkyl_array_copy(
+    response, gkyl_fem_poisson_perp_floating_response(gkf->fem_poisson_perp_floating, set)
+  );
+  gkf->fem_projection_par_phi_func(app, gkf, response, response);
+  gkf->floating_response[set] = response;
+
+  gk_field_2x3x_phi_smoothers_release(app, gkf);
+}
+
+static void
+gk_field_2x3x_floating_new(struct gkyl_gyrokinetic_app *app, struct gk_field *gkf)
+{
+  // Updaters for a potential that floats on the lower-x boundary and/or the biased lines.
+  bool float_lower_x = false, float_lines = gkf->info.floating_bias_lines;
+  const struct gkyl_poisson_bias_line_list *lines_inp = gkf->info.bias_line_list;
+  int num_lines = lines_inp ? lines_inp->num_bias_line : 0;
+
+  for (int i = 0; i < 2 * app->cdim; i++) {
+    struct gkyl_gyrokinetic_bc *bc = &gkf->info.poisson_bcs[i];
+    if (bc->type == GKYL_BC_GK_FIELD_FLOATING) {
+      if (bc->dir != 0 || bc->edge != GKYL_LOWER_EDGE) {
+        gkyl_exit("A floating potential is only supported at the lower-x boundary.");
+      }
+      float_lower_x = true;
+    }
+  }
+  if (gkf->has_adiabatic_species || gkf->use_flr) {
+    gkyl_exit("Floating potentials do not support adiabatic species or FLR.");
+  }
+  if (gkf->poisson_bcs.up_type[0] != GKYL_POISSON_DIRICHLET) {
+    gkyl_exit("Floating potentials require a Dirichlet upper-x boundary.");
+  }
+  if (float_lines && num_lines == 0) {
+    gkyl_exit("floating_bias_lines requires a bias_line_list.");
+  }
+
+  // Own a copy of the biased lines, because the values the smoothers pin change below.
+  gkf->floating_bias_lines.num_bias_line = num_lines;
+  gkf->floating_bias_lines.bl =
+    gkyl_malloc(sizeof(struct gkyl_poisson_bias_line[GKYL_MAX2(1, num_lines)]));
+  for (int i = 0; i < num_lines; i++) {
+    gkf->floating_bias_lines.bl[i] = lines_inp->bl[i];
+  }
+  if (num_lines) {
+    gkf->info.bias_line_list = &gkf->floating_bias_lines;
+  }
+
+  // Poisson solver, which ignores the values of the floating sets.
+  struct gkyl_fem_poisson_perp_floating_inp floating_inp = {
+    .grid = &app->grid,
+    .basis = app->basis,
+    .local = &app->local,
+    .local_ext = &app->local_ext,
+    .bcs = &gkf->poisson_bcs,
+    .bias_line_list = gkf->info.bias_line_list,
+    .float_lower_x = float_lower_x,
+    .float_bias_lines = float_lines,
+    .epsilon = gkf->epsilon,
+    .comm = app->comm,
+    .use_gpu = app->use_gpu,
+  };
+  gkf->fem_poisson_perp_floating = gkyl_fem_poisson_perp_floating_inew(&floating_inp);
+
+  // Smoothed unit response of each floating set, ordered as in the solver.
+  struct gkyl_poisson_bc bcs_inp = gkf->poisson_bcs;
+  gkf->num_floating = 0;
+  if (float_lower_x) {
+    gk_field_2x3x_floating_smooth_response(app, gkf, gkf->num_floating++, 1.0, 0.0);
+  }
+  if (float_lines) {
+    gk_field_2x3x_floating_smooth_response(app, gkf, gkf->num_floating++, 0.0, 1.0);
+  }
+  assert(
+    gkf->num_floating == gkyl_fem_poisson_perp_floating_num_sets(gkf->fem_poisson_perp_floating)
+  );
+
+  // Values the smoothers of the time loop pin: those of the input with the floating sets at zero.
+  gkf->poisson_bcs = bcs_inp;
+  if (float_lower_x) {
+    gkf->poisson_bcs.lo_value[0].v[0] = 0.0;
+  }
+  for (int i = 0; i < num_lines; i++) {
+    gkf->floating_bias_lines.bl[i].val = float_lines ? 0.0 : lines_inp->bl[i].val;
+  }
+
+  gkf->integ_floating = gkyl_dynvec_new(GKYL_DOUBLE, gkf->num_floating);
+  gkf->is_first_floating_write_call = true;
+
+  gkf->rhs_phi_func = gk_field_rhs_poisson_perp_floating_2x3x;
+}
+
+static void
+gk_field_2x3x_floating_release(struct gk_field *gkf)
+{
+  gkyl_fem_poisson_perp_floating_release(gkf->fem_poisson_perp_floating);
+  for (int k = 0; k < gkf->num_floating; k++) {
+    gkyl_array_release(gkf->floating_response[k]);
+  }
+  gkyl_free(gkf->floating_bias_lines.bl);
+  gkyl_dynvec_release(gkf->integ_floating);
+}
+
+static void
 gk_field_fem_release_2x3x(const gkyl_gyrokinetic_app *app, struct gk_field *gkf)
 {
-  // Release perpendicular smoother.
-  gk_field_ts_fem_perpproj_release(gkf);
+  // Release the smoothers of the potential.
+  gk_field_2x3x_phi_smoothers_release(app, gkf);
 
   gkyl_array_release(gkf->rho_c);
   gkyl_array_release(gkf->rho_c_global_dg);
@@ -517,6 +673,9 @@ gk_field_fem_release_2x3x(const gkyl_gyrokinetic_app *app, struct gk_field *gkf)
   if (gkf->fem_poisson_perp) {
     gkyl_fem_poisson_perp_release(gkf->fem_poisson_perp);
   }
+  if (gkf->has_floating) {
+    gk_field_2x3x_floating_release(gkf);
+  }
   if (gkf->is_dirichletvar) {
     gkyl_array_release(gkf->phi_bc);
   }
@@ -527,11 +686,8 @@ gk_field_fem_release_2x3x(const gkyl_gyrokinetic_app *app, struct gk_field *gkf)
 
   if (app->gk_geom->has_LCFS) {
     // Release updaters for solve with a LCFS/separatrix.
-    gkyl_free(gkf->fem_parproj_bias_line_list.bl);
     gkyl_fem_parproj_release(gkf->fem_parproj_rho_core);
-    gkyl_fem_parproj_release(gkf->fem_parproj_phi_core);
     gkyl_fem_parproj_release(gkf->fem_parproj_rho_sol);
-    gkyl_fem_parproj_release(gkf->fem_parproj_phi_sol);
 
     if (app->cdim == 3) {
       gkyl_bc_twistshift_release(gkf->bc_ts_lo);
@@ -540,9 +696,7 @@ gk_field_fem_release_2x3x(const gkyl_gyrokinetic_app *app, struct gk_field *gkf)
     }
   } else if (gkf->bc_par_phi == GKYL_BC_GK_FIELD_TWISTSHIFT) {
     // Release TS updaters.
-    gkyl_free(gkf->fem_parproj_bias_line_list.bl);
     gkyl_fem_parproj_release(gkf->fem_parproj_rho_core);
-    gkyl_fem_parproj_release(gkf->fem_parproj_phi_core);
 
     if (app->cdim == 3) {
       gkyl_bc_twistshift_release(gkf->bc_ts_lo);
@@ -645,11 +799,19 @@ gk_field_fem_new_2x3x(struct gkyl_gyrokinetic_app *app, struct gk_field *gkf)
     }
   }
 
+  // Does the potential float on a boundary and/or on the biased lines?
+  gkf->has_floating = gkf->info.floating_bias_lines;
+  for (int i = 0; i < 2 * app->cdim; i++) {
+    gkf->has_floating =
+      gkf->has_floating || gkf->info.poisson_bcs[i].type == GKYL_BC_GK_FIELD_FLOATING;
+  }
+
   // Initialize the Poisson solver. With an adiabatic species the solver needs K, so it is
-  // created by gk_field_adiabatic_init.
+  // created by gk_field_adiabatic_init. With floating potentials it is created by
+  // gk_field_2x3x_floating_new.
   gkf->poisson_bcs = poisson_bcs;
   gkf->fem_poisson_perp = 0;
-  if (!gkf->has_adiabatic_species) {
+  if (!gkf->has_adiabatic_species && !gkf->has_floating) {
     gkf->fem_poisson_perp = gkyl_fem_poisson_perp_new(
       &app->local, &app->grid, app->basis, &poisson_bcs, gkf->info.bias_line_list, gkf->epsilon,
       NULL, app->use_gpu
@@ -740,18 +902,23 @@ gk_field_fem_new_2x3x(struct gkyl_gyrokinetic_app *app, struct gk_field *gkf)
 
   if (app->gk_geom->has_LCFS) {
     // Updaters to enforce twist-and-shift and sheath BCs.
-    gk_field_2x3x_add_IWL_updaters(app, gkf, &poisson_bcs);
+    gk_field_2x3x_add_IWL_updaters(app, gkf);
   } else if (gkf->bc_par_phi == GKYL_BC_GK_FIELD_TWISTSHIFT) {
     // Updaters to enforce twist-and-shift BCs.
-    gk_field_2x3x_add_TS_updaters(app, gkf, &poisson_bcs);
+    gk_field_2x3x_add_TS_updaters(app, gkf);
   }
-
-  // Initialize perpendicular smoother.
-  gk_field_ts_fem_perpproj_new(app, gkf);
 
   // Set the pointer to the function that computes phi.
   gkf->rhs_phi_func = gk_field_rhs_poisson_perp_2x3x;
 
   // Set pointer to function that releases memory.
   gkf->release_func = gk_field_fem_release_2x3x;
+
+  // Updaters for floating potentials, which change the values the smoothers below pin.
+  if (gkf->has_floating) {
+    gk_field_2x3x_floating_new(app, gkf);
+  }
+
+  // Initialize the smoothers of the potential.
+  gk_field_2x3x_phi_smoothers_new(app, gkf);
 }

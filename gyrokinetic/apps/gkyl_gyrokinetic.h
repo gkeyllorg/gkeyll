@@ -645,6 +645,8 @@ struct gkyl_gyrokinetic_field {
   void *init_field_profile_ctx;
 
   struct gkyl_poisson_bias_line_list *bias_line_list; // Biased lines constraining the solution.
+  // Biased lines share one unknown potential with zero net charge (their values are ignored).
+  bool floating_bias_lines;
 };
 
 struct gkyl_gyrokinetic_eirene {

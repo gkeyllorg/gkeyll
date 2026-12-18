@@ -66,6 +66,7 @@
 #include <gkyl_ghost_surf_calc.h>
 #include <gkyl_fem_poisson_perp.h>
 #include <gkyl_fem_poisson_perp_adiabatic.h>
+#include <gkyl_fem_poisson_perp_floating.h>
 #include <gkyl_flux_surf_avg.h>
 #include <gkyl_gk_geometry.h>
 #include <gkyl_gk_geometry_mapc2p.h>
@@ -1740,6 +1741,16 @@ struct gk_field {
 
   struct gkyl_fem_poisson_perp
     *fem_poisson_perp; // Solves - nabla . (epsilon * nabla phi) - kSq * phi = rho.
+
+  // Floating potentials on the lower-x boundary and/or the biased lines.
+  bool has_floating; // Whether a potential floats.
+  int num_floating; // Number of floating sets.
+  struct gkyl_fem_poisson_perp_floating *fem_poisson_perp_floating; // Solver with floating sets.
+  // Unit response of each floating set, smoothed along z.
+  struct gkyl_array *floating_response[GKYL_FEM_POISSON_PERP_FLOATING_MAX_SETS];
+  struct gkyl_poisson_bias_line_list floating_bias_lines; // Copy of the input biased lines.
+  gkyl_dynvec integ_floating; // Floating potentials.
+  bool is_first_floating_write_call; // Flag for floating potentials dynvec written first time.
 
   // Objects needed for FLR effects.
   bool use_flr; // Whether to apply FLR effects.

@@ -2339,10 +2339,57 @@ gkyl_gyrokinetic_app_calc_field_energy(gkyl_gyrokinetic_app *app, double tm)
     struct timespec wst = gkyl_wall_clock();
 
     gk_field_calc_energy(app, tm, app->field);
+    if (app->field->has_floating) {
+      gkyl_dynvec_append(
+        app->field->integ_floating, tm,
+        gkyl_fem_poisson_perp_floating_potentials(app->field->fem_poisson_perp_floating)
+      );
+    }
 
     app->stat.field_diag_calc_tm += gkyl_time_diff_now_sec(wst);
     app->stat.n_field_diag += 1;
   }
+}
+
+// Write a dynvec diagnostic of the field to <app name>-<diag_name>.gkyl (a new file the first
+// time, appending afterwards), and clear it.
+static void
+gyrokinetic_app_write_field_dynvec(
+  gkyl_gyrokinetic_app *app, gkyl_dynvec dynvec, const char *diag_name, const char *description,
+  bool *is_first_write_call
+)
+{
+  const char *fmt = "%s-%s.gkyl";
+  int sz = gkyl_calc_strlen(fmt, app->name, diag_name);
+  char fileNm[sz + 1]; // ensures no buffer overflow
+  snprintf(fileNm, sizeof fileNm, fmt, app->name, diag_name);
+
+  int rank;
+  gkyl_comm_get_rank(app->comm, &rank);
+
+  if (rank == 0) {
+    if (*is_first_write_call) {
+      // Write to a new file (this ensure previous output is removed).
+      struct gkyl_msgpack_map_elem io_meta_diag[] = {
+        {.key = "Description", .elem_type = GKYL_MP_STRING, .cval = description},
+      };
+      int io_meta_len[] = {app->io_meta_basic_len, app->gk_geom->io_meta_basic_len, 1};
+      const struct gkyl_msgpack_map_elem *io_meta[] = {
+        app->io_meta_basic, app->gk_geom->io_meta_basic, io_meta_diag
+      };
+      struct gkyl_msgpack_data *mt =
+        gkyl_msgpack_create_union(sizeof(io_meta_len) / sizeof(int), io_meta_len, io_meta);
+
+      gkyl_dynvec_write_wmeta(dynvec, fileNm, mt);
+      *is_first_write_call = false;
+      gkyl_msgpack_data_release(mt);
+    } else {
+      // Append to existing file.
+      gkyl_dynvec_awrite(dynvec, fileNm);
+    }
+    app->stat.n_field_diag_io += 1;
+  }
+  gkyl_dynvec_clear(dynvec);
 }
 
 void
@@ -2350,78 +2397,24 @@ gkyl_gyrokinetic_app_write_field_energy(gkyl_gyrokinetic_app *app)
 {
   if (app->field->update_field) {
     struct timespec wtm = gkyl_wall_clock();
-    // Write out the field energy.
-    const char *fmt0 = "%s-field_energy.gkyl";
-    int sz0 = gkyl_calc_strlen(fmt0, app->name);
-    char fileNm0[sz0 + 1]; // ensures no buffer overflow
-    snprintf(fileNm0, sizeof fileNm0, fmt0, app->name);
+    struct gk_field *field = app->field;
 
-    int rank;
-    gkyl_comm_get_rank(app->comm, &rank);
-
-    if (rank == 0) {
-      if (app->field->is_first_energy_write_call) {
-        // Write to a new file (this ensure previous output is removed).
-        struct gkyl_msgpack_map_elem io_meta_phi[] = {
-          {
-            .key = "Description",
-            .elem_type = GKYL_MP_STRING,
-            .cval = "Electrostatic field energy.",
-          },
-        };
-        int io_meta_len[] = {app->io_meta_basic_len, app->gk_geom->io_meta_basic_len, 1};
-        const struct gkyl_msgpack_map_elem *io_meta[] = {
-          app->io_meta_basic, app->gk_geom->io_meta_basic, io_meta_phi
-        };
-        struct gkyl_msgpack_data *mt =
-          gkyl_msgpack_create_union(sizeof(io_meta_len) / sizeof(int), io_meta_len, io_meta);
-
-        gkyl_dynvec_write_wmeta(app->field->integ_energy, fileNm0, mt);
-        app->field->is_first_energy_write_call = false;
-        gkyl_msgpack_data_release(mt);
-      } else {
-        // Append to existing file.
-        gkyl_dynvec_awrite(app->field->integ_energy, fileNm0);
-      }
-      app->stat.n_field_diag_io += 1;
+    gyrokinetic_app_write_field_dynvec(
+      app, field->integ_energy, "field_energy", "Electrostatic field energy.",
+      &field->is_first_energy_write_call
+    );
+    if (field->time_rate_diags) {
+      gyrokinetic_app_write_field_dynvec(
+        app, field->integ_energy_dot, "field_energy_dot",
+        "Electrostatic field energy rate of change.", &field->is_first_energy_dot_write_call
+      );
     }
-    gkyl_dynvec_clear(app->field->integ_energy);
-
-    if (app->field->time_rate_diags) {
-      // Write out the time rate of change of the field energy.
-      const char *fmt1 = "%s-field_energy_dot.gkyl";
-      int sz1 = gkyl_calc_strlen(fmt1, app->name);
-      char fileNm1[sz1 + 1]; // ensures no buffer overflow
-      snprintf(fileNm1, sizeof fileNm1, fmt1, app->name);
-
-      if (rank == 0) {
-        if (app->field->is_first_energy_dot_write_call) {
-          // Write to a new file (this ensure previous output is removed).
-          struct gkyl_msgpack_map_elem io_meta_phi[] = {
-            {
-              .key = "Description",
-              .elem_type = GKYL_MP_STRING,
-              .cval = "Electrostatic field energy rate of change.",
-            },
-          };
-          int io_meta_len[] = {app->io_meta_basic_len, app->gk_geom->io_meta_basic_len, 1};
-          const struct gkyl_msgpack_map_elem *io_meta[] = {
-            app->io_meta_basic, app->gk_geom->io_meta_basic, io_meta_phi
-          };
-          struct gkyl_msgpack_data *mt =
-            gkyl_msgpack_create_union(sizeof(io_meta_len) / sizeof(int), io_meta_len, io_meta);
-
-          gkyl_dynvec_write_wmeta(app->field->integ_energy_dot, fileNm1, mt);
-
-          app->field->is_first_energy_dot_write_call = false;
-          gkyl_msgpack_data_release(mt);
-        } else {
-          // Append to existing file.
-          gkyl_dynvec_awrite(app->field->integ_energy_dot, fileNm1);
-        }
-        app->stat.n_field_diag_io += 1;
-      }
-      gkyl_dynvec_clear(app->field->integ_energy_dot);
+    if (field->has_floating) {
+      gyrokinetic_app_write_field_dynvec(
+        app, field->integ_floating, "field_floating_potential",
+        "Floating potentials (lower-x boundary, then biased lines).",
+        &field->is_first_floating_write_call
+      );
     }
 
     app->stat.field_diag_io_tm += gkyl_time_diff_now_sec(wtm);
@@ -4847,6 +4840,7 @@ gkyl_gyrokinetic_app_from_frame_field(gkyl_gyrokinetic_app *app, int frame)
   cstr fileNm = cstr_from_fmt("%s-%s_%d.gkyl", app->name, "field", frame);
   struct gkyl_app_restart_status rstat = gkyl_gyrokinetic_app_from_file_field(app, fileNm.str);
   app->field->is_first_energy_write_call = false; // Append to existing diagnostic.
+  app->field->is_first_floating_write_call = false;
   app->field->is_first_energy_dot_write_call = false; // Append to existing diagnostic.
   cstr_drop(&fileNm);
 
@@ -5009,6 +5003,7 @@ gkyl_gyrokinetic_app_read_from_frame(gkyl_gyrokinetic_app *app, int frame)
     }
   }
   app->field->is_first_energy_write_call = false; // Append to existing diagnostic.
+  app->field->is_first_floating_write_call = false;
   app->field->is_first_energy_dot_write_call = false; // Append to existing diagnostic.
   for (int d = 0; d < app->gkbal.num_diags; ++d) {
     app->gkbal.is_first_write[d] = false;

@@ -26,7 +26,8 @@ enum gkyl_gyrokinetic_bc_type {
   GKYL_BC_GK_FIELD_NEUMANN, // Nemann.
   GKYL_BC_GK_FIELD_DIRICHLET_VARYING, // Spatially varying Dirichlet.
   GKYL_BC_GK_FIELD_BOUNDARY_VALUE, // Skin value at the boundary.
-  GKYL_BC_GK_FIELD_TWISTSHIFT // Twist-shift.
+  GKYL_BC_GK_FIELD_TWISTSHIFT, // Twist-shift.
+  GKYL_BC_GK_FIELD_FLOATING // Unknown constant with zero net charge on the boundary.
 };
 
 // Translates field BC types in gkyl_gyrokinetic_bc_type to
@@ -49,6 +50,7 @@ gkyl_gyrokinetic_translate_poisson_bc_type(enum gkyl_gyrokinetic_bc_type bc_type
       poisson_bc_type = GKYL_POISSON_PERIODIC;
       break;
     case GKYL_BC_GK_FIELD_DIRICHLET:
+    case GKYL_BC_GK_FIELD_FLOATING: // A Dirichlet value that is solved for.
       poisson_bc_type = GKYL_POISSON_DIRICHLET;
       break;
     case GKYL_BC_GK_FIELD_NEUMANN:

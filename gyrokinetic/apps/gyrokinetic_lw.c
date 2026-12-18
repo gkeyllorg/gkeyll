@@ -137,6 +137,7 @@ static const struct gkyl_str_int_pair gk_bcs[] = { // Particle BCs.
   {"fieldDirichletVarying", GKYL_BC_GK_FIELD_DIRICHLET_VARYING}, // Spatially varying Dirichlet.
   {"fieldBoundaryValue", GKYL_BC_GK_FIELD_BOUNDARY_VALUE}, // Skin value at the boundary.
   {"fieldTwistshift", GKYL_BC_GK_FIELD_TWISTSHIFT}, // Twist-shift.
+  {"fieldFloating", GKYL_BC_GK_FIELD_FLOATING}, // Floating potential.
   {0, 0}
 };
 

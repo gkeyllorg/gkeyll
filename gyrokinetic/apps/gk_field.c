@@ -344,6 +344,7 @@ gk_field_new(struct gkyl_gk *gk, struct gkyl_gyrokinetic_app *app)
     }
   }
   gkf->has_adiabatic_species = gkf->gk_adiab.num_species > 0;
+  gkf->has_floating = false; // Set by the 2x/3x solver if a potential floats.
   gkf->accumulate_rhoc_bg_func = gk_field_accumulate_rho_c_bg_none;
   gkf->energy_adiab_func = gk_field_adiabatic_energy_none;
 
