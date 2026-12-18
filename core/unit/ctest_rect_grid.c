@@ -389,12 +389,46 @@ test_grid_2d_dev()
 
 #endif
 
+static void
+test_grid_read_geometry_ho(void)
+{
+  const struct {
+    int ndim;
+    double lower[2], upper[2];
+    int cells[2];
+    bool valid;
+  } cases[] = {
+    {1, {-1e308}, {1e308}, {1}, false}, // Spacing overflows.
+    {1, {0}, {0x1p-1074}, {2}, false}, // Spacing underflows to zero.
+    {2, {0, 0}, {1e200, 1e200}, {1, 1}, false}, // Volume overflows.
+    {2, {0, 0}, {1e-200, 1e-200}, {1, 1}, false}, // Volume underflows.
+    {2, {0, 0}, {1e100, 1e100}, {1, 1}, true},
+    {2, {0, 0}, {1e-100, 1e-100}, {1, 1}, true}
+  };
+  for (size_t c = 0; c < sizeof cases / sizeof cases[0]; ++c) {
+    struct gkyl_rect_grid input = {.ndim = cases[c].ndim}, output;
+    for (int d = 0; d < input.ndim; ++d) {
+      input.lower[d] = cases[c].lower[d];
+      input.upper[d] = cases[c].upper[d];
+      input.cells[d] = cases[c].cells[d];
+    }
+    FILE *file = tmpfile();
+    TEST_ASSERT(file != NULL);
+    gkyl_rect_grid_write(&input, 0, file);
+    rewind(file);
+    TEST_CHECK(gkyl_rect_grid_read(&output, file) == cases[c].valid);
+    TEST_MSG("geometry case %zu", c);
+    fclose(file);
+  }
+}
+
 TEST_LIST = {
   {"grid_2d_ho", test_grid_2d_ho},
   {"grid_find_cell_1d_ho", test_find_cell_1d_ho},
   {"grid_find_cell_2d_ho", test_find_cell_2d_ho},
   {"grid_find_cell_3d_ho", test_find_cell_3d_ho},
   {"grid_io_ho", test_grid_io_ho},
+  {"grid_read_geometry_ho", test_grid_read_geometry_ho},
   {"grid_init_1d", test_grid_init_1d},
   {"grid_init_3d", test_grid_init_3d},
   {"grid_cell_center", test_grid_cell_center},

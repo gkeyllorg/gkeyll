@@ -1015,6 +1015,139 @@ test_fem_proj_node_indexing(void)
   }
 }
 
+#if defined(GKYL_HAVE_CUDA) && defined(GKYL_DETERMINISTIC_REDUCTIONS_GPU)
+static void
+fproj_repeat_dev(int order, int ny, bool biased)
+{
+  // Check fixed-order assembly on embedded, multi-block grids against a CPU solve.
+  TEST_CASE_("p=%d ny=%d biased=%d", order, ny, biased);
+
+  struct gkyl_rect_grid grid;
+  gkyl_rect_grid_init(&grid, 2, (double[]){0, 0}, (double[]){1, 1}, (int[]){34, ny + 4});
+
+  struct gkyl_range ext, local;
+  gkyl_range_init(&ext, 2, (int[]){1, 2}, (int[]){34, ny + 3});
+  gkyl_sub_range_init(&local, &ext, (int[]){2, 3}, (int[]){33, ny + 2});
+
+  struct gkyl_basis basis;
+  gkyl_cart_modal_serendip(&basis, 2, order);
+
+  struct gkyl_array *input_ho = mkarr(false, basis.num_basis, ext.volume);
+  struct gkyl_array *weight_ho = mkarr(false, basis.num_basis, ext.volume);
+  struct gkyl_array *boundary_ho = mkarr(false, basis.num_basis, ext.volume);
+  struct gkyl_array *result_ho = mkarr(false, basis.num_basis, ext.volume);
+  struct gkyl_array *reference_ho = mkarr(false, basis.num_basis, ext.volume);
+
+  for (long i = 0; i < ext.volume; i++) {
+    double *input = gkyl_array_fetch(input_ho, i);
+    double *weight = gkyl_array_fetch(weight_ho, i);
+    double *boundary = gkyl_array_fetch(boundary_ho, i);
+    for (int k = 0; k < basis.num_basis; k++) {
+      input[k] = sin(0.13 * (i + 1) * (k + 1));
+    }
+    weight[0] = 2.0 + 0.2 * cos(0.17 * i);
+    weight[1] = 0.01;
+    // No y variation, so neighboring and periodic boundary traces agree.
+    boundary[0] = 1.5;
+    boundary[1] = 0.01;
+  }
+
+  struct gkyl_array *input_dev = mkarr(true, basis.num_basis, ext.volume);
+  struct gkyl_array *weight_dev = mkarr(true, basis.num_basis, ext.volume);
+  struct gkyl_array *boundary_dev = mkarr(true, basis.num_basis, ext.volume);
+  struct gkyl_array *result_dev = mkarr(true, basis.num_basis, ext.volume);
+  gkyl_array_copy(input_dev, input_ho);
+  gkyl_array_copy(weight_dev, weight_ho);
+  gkyl_array_copy(boundary_dev, boundary_ho);
+
+  // Exercise periodic seams and varying Dirichlet data with an internal bias.
+  struct gkyl_fem_proj_bias_plane plane = {.dir = 0, .loc = 17 * grid.dx[0], .val = 0.25};
+  struct gkyl_fem_proj_bias_plane_list biases = {.num_bias_plane = 1, .bp = &plane};
+
+  struct gkyl_fem_proj_inp inp = {
+    .grid = &grid,
+    .solve_range = &local,
+    .basis = &basis,
+    .weight_left = weight_ho,
+    .weight_right = weight_ho,
+    .bias_plane_list = biased ? &biases : NULL,
+  };
+  inp.bcs.lo_type[0] = inp.bcs.up_type[0] = biased ? GKYL_FEM_PROJ_DIRICHLET_VARYING :
+                                                     GKYL_FEM_PROJ_PERIODIC;
+  inp.bcs.lo_type[1] = inp.bcs.up_type[1] = GKYL_FEM_PROJ_PERIODIC;
+
+  struct gkyl_fem_proj *up_ho = gkyl_fem_proj_inew(&inp);
+
+  gkyl_fem_proj_set_rhs(up_ho, input_ho, boundary_ho);
+  gkyl_fem_proj_solve(up_ho, reference_ho);
+
+  inp.use_gpu = true;
+  inp.weight_left = inp.weight_right = weight_dev;
+  struct gkyl_fem_proj *up_dev = gkyl_fem_proj_inew(&inp);
+
+  // Compare the assembled RHS before the solver can overwrite it.
+  struct gkyl_array *rhs_ho = mkarr(false, 1, up_dev->num_nodes);
+  struct gkyl_array *first_ho = mkarr(false, 1, up_dev->num_nodes);
+  size_t rhs_bytes = up_dev->num_nodes * sizeof(double);
+
+  for (int rep = 0; rep < 32; rep++) {
+    gkyl_fem_proj_set_rhs(up_dev, input_dev, boundary_dev);
+
+    gkyl_cu_memcpy(
+      rhs_ho->data, gkyl_culinsolver_get_rhs_ptr(up_dev->prob_cu, 0), rhs_bytes, GKYL_CU_MEMCPY_D2H
+    );
+
+    if (rep == 0) {
+      gkyl_array_copy(first_ho, rhs_ho);
+    } else {
+      TEST_CHECK(memcmp(first_ho->data, rhs_ho->data, rhs_bytes) == 0);
+    }
+  }
+
+  gkyl_fem_proj_solve(up_dev, result_dev);
+
+  gkyl_array_copy(result_ho, result_dev);
+  struct gkyl_range_iter iter;
+  gkyl_range_iter_init(&iter, &local);
+  while (gkyl_range_iter_next(&iter)) {
+    long loc = gkyl_range_idx(&local, iter.idx);
+    const double *actual = gkyl_array_cfetch(result_ho, loc);
+    const double *expected = gkyl_array_cfetch(reference_ho, loc);
+    for (int k = 0; k < basis.num_basis; k++) {
+      TEST_CHECK(fabs(actual[k] - expected[k]) < 1e-11);
+      TEST_MSG("actual=%.17g expected=%.17g", actual[k], expected[k]);
+    }
+  }
+
+  gkyl_fem_proj_release(up_dev);
+  gkyl_fem_proj_release(up_ho);
+  gkyl_array_release(rhs_ho);
+  gkyl_array_release(first_ho);
+  gkyl_array_release(input_ho);
+  gkyl_array_release(weight_ho);
+  gkyl_array_release(boundary_ho);
+  gkyl_array_release(result_ho);
+  gkyl_array_release(reference_ho);
+  gkyl_array_release(input_dev);
+  gkyl_array_release(weight_dev);
+  gkyl_array_release(boundary_dev);
+  gkyl_array_release(result_dev);
+}
+
+static void
+test_fem_proj_repeat_dev()
+{
+  // Cover odd/even periodic grids and a single-cell periodic direction at both orders.
+  const int ny[] = {1, 31, 32};
+  for (int order = 1; order <= 2; order++) {
+    for (int i = 0; i < 3; i++) {
+      fproj_repeat_dev(order, ny[i], false);
+      fproj_repeat_dev(order, ny[i], true);
+    }
+  }
+}
+#endif
+
 TEST_LIST = {
   {"fem_proj_node_indexing", test_fem_proj_node_indexing},
   {"fem_proj_solver_1x_p1_ho", test_fem_proj_solver_1x_p1_ho},
@@ -1041,6 +1174,9 @@ TEST_LIST = {
   {"fem_proj_bias_1x_dev", test_fem_proj_bias_1x_dev},
   {"fem_proj_bias_2x_dev", test_fem_proj_bias_2x_dev},
   {"fem_proj_poisson_comparison_dev", test_fem_proj_poisson_dev},
+#if defined(GKYL_DETERMINISTIC_REDUCTIONS_GPU)
+  {"fem_proj_repeat_dev", test_fem_proj_repeat_dev},
+#endif
 #endif
   {NULL, NULL}
 };

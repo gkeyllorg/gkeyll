@@ -6,6 +6,9 @@
 // 3D p=2, all BCs — check code exists but tests are disabled in TEST_LIST
 //
 #include <acutest.h>
+#include <gkyl_fem_poisson_perp.h>
+#include <gkyl_fem_poisson_perp_priv.h>
+#include <string.h>
 #include <assert.h>
 #include <math.h>
 #include <gkyl_proj_on_basis.h>
@@ -2315,6 +2318,156 @@ test_fem_poisson_perp_3x_p2_neumannx_dirichletx_periodicy_consteps_dev()
   test_fem_poisson_perp_consteps_3x(2, cells, bc_tv, true);
 }
 
+#if defined(GKYL_HAVE_CUDSS) && defined(GKYL_DETERMINISTIC_REDUCTIONS_GPU)
+static void
+fem_poisson_perp_repeat_gpu(int ny)
+{
+  // Check bitwise repeatability of GPU RHS/matrix assembly, solves, and fresh factorizations.
+  double lower[] = {0, 0, 0}, upper[] = {1, 1, 1};
+  int cells[] = {12, ny, 8}, ghost[] = {1, 1, 1};
+
+  struct gkyl_rect_grid grid;
+  gkyl_rect_grid_init(&grid, 3, lower, upper, cells);
+
+  struct gkyl_range local, ext;
+  gkyl_create_grid_ranges(&grid, ghost, &ext, &local);
+
+  struct gkyl_basis basis;
+  gkyl_cart_modal_serendip(&basis, 3, 1);
+
+  struct gkyl_array *rho_ho = mkarr(false, basis.num_basis, ext.volume);
+  struct gkyl_array *eps_ho = mkarr(false, 3 * basis.num_basis, ext.volume);
+
+  for (long i = 0; i < ext.volume; i++) {
+    double *r = gkyl_array_fetch(rho_ho, i), *e = gkyl_array_fetch(eps_ho, i);
+    for (int k = 0; k < basis.num_basis; k++) {
+      r[k] = sin(0.13 * (i + 1) * (k + 1));
+    }
+    e[0] = 2.8284271247461903 * (1 + 0.2 * cos(0.17 * i));
+    e[2 * basis.num_basis] = e[0]; // Equal xx and yy entries; xy is zero.
+  }
+
+  struct gkyl_array *rho = mkarr(true, basis.num_basis, ext.volume);
+  struct gkyl_array *eps = mkarr(true, 3 * basis.num_basis, ext.volume);
+  struct gkyl_array *phi = mkarr(true, basis.num_basis, ext.volume);
+  struct gkyl_array *phi0 = mkarr(false, basis.num_basis, ext.volume);
+  struct gkyl_array *phi_ho = mkarr(false, basis.num_basis, ext.volume);
+  gkyl_array_copy(rho, rho_ho);
+  gkyl_array_copy(eps, eps_ho);
+
+  struct gkyl_poisson_bc bc = {0};
+  bc.lo_type[0] = bc.up_type[0] = GKYL_POISSON_DIRICHLET;
+  bc.lo_type[1] = bc.up_type[1] = GKYL_POISSON_PERIODIC;
+
+  struct gkyl_fem_poisson_perp *up =
+    gkyl_fem_poisson_perp_new(&local, &grid, basis, &bc, NULL, eps, NULL, true);
+
+  size_t nrhs = up->par_range1d.volume * up->numnodes_global;
+
+  double *rhs0 = gkyl_malloc(nrhs * sizeof(double));
+  double *rhs = gkyl_malloc(nrhs * sizeof(double));
+
+  int rhs_changes = 0, solve_changes = 0;
+  // Repeat assembly alone, then solve with the same saved RHS every time.
+  for (int rep = 0; rep < 32; rep++) {
+    gkyl_fem_poisson_perp_set_rhs(up, rho);
+    gkyl_cu_memcpy(
+      rhs, gkyl_culinsolver_get_rhs_ptr(up->prob_cu, 0), nrhs * sizeof(double), GKYL_CU_MEMCPY_D2H
+    );
+
+    if (rep == 0) {
+      memcpy(rhs0, rhs, nrhs * sizeof(double));
+    } else {
+      rhs_changes += memcmp(rhs0, rhs, nrhs * sizeof(double)) != 0;
+    }
+  }
+
+  for (int rep = 0; rep < 16; rep++) {
+    gkyl_cu_memcpy(
+      gkyl_culinsolver_get_rhs_ptr(up->prob_cu, 0), rhs0, nrhs * sizeof(double), GKYL_CU_MEMCPY_H2D
+    );
+
+    gkyl_fem_poisson_perp_solve(up, phi);
+    gkyl_array_copy(phi_ho, phi);
+
+    if (rep == 0) {
+      gkyl_array_copy(phi0, phi_ho);
+    } else {
+      solve_changes += memcmp(phi0->data, phi_ho->data, phi0->size * phi0->esznc) != 0;
+    }
+  }
+  printf("fem_poisson_perp rhs_changes=%d/31 solve_changes=%d/15\n", rhs_changes, solve_changes);
+
+  TEST_CHECK(rhs_changes == 0);
+  TEST_CHECK(solve_changes == 0);
+  // A fresh factorization must reproduce the same solution as well.
+
+  struct gkyl_fem_poisson_perp *fresh =
+    gkyl_fem_poisson_perp_new(&local, &grid, basis, &bc, NULL, eps, NULL, true);
+
+  gkyl_fem_poisson_perp_set_rhs(fresh, rho);
+  gkyl_fem_poisson_perp_solve(fresh, phi);
+
+  gkyl_array_copy(phi_ho, phi);
+  TEST_CHECK(memcmp(phi0->data, phi_ho->data, phi0->size * phi0->esznc) == 0);
+
+  gkyl_fem_poisson_perp_release(fresh);
+
+  // Determine the CSR storage extent from the existing cell-to-entry map.
+  size_t nindices = up->csr_val_idx->size * up->csr_val_idx->ncomp;
+  long *indices = gkyl_malloc(nindices * sizeof(long));
+  gkyl_cu_memcpy(indices, up->csr_val_idx->data, nindices * sizeof(long), GKYL_CU_MEMCPY_D2H);
+  long ncsr = 0;
+  for (size_t i = 0; i < nindices; i++) {
+    ncsr = GKYL_MAX2(ncsr, indices[i] + 1);
+  }
+
+  double *amat0 = gkyl_malloc(ncsr * sizeof(double));
+  double *amat = gkyl_malloc(ncsr * sizeof(double));
+
+  int matrix_changes = 0;
+  for (int rep = 0; rep < 32; rep++) {
+    gkyl_fem_poisson_perp_update_lhs(up, eps, NULL);
+    gkyl_cu_memcpy(
+      amat, gkyl_culinsolver_get_csr_values_ptr(up->prob_cu, 0), ncsr * sizeof(double),
+      GKYL_CU_MEMCPY_D2H
+    );
+
+    if (rep == 0) {
+      memcpy(amat0, amat, ncsr * sizeof(double));
+    } else {
+      matrix_changes += memcmp(amat0, amat, ncsr * sizeof(double)) != 0;
+    }
+  }
+  printf("fem_poisson_perp matrix_changes=%d/31\n", matrix_changes);
+  TEST_CHECK(matrix_changes == 0);
+
+  gkyl_free(amat0);
+  gkyl_free(amat);
+  gkyl_free(indices);
+
+  gkyl_free(rhs0);
+  gkyl_free(rhs);
+  gkyl_fem_poisson_perp_release(up);
+  gkyl_array_release(rho_ho);
+  gkyl_array_release(eps_ho);
+  gkyl_array_release(rho);
+  gkyl_array_release(eps);
+  gkyl_array_release(phi);
+  gkyl_array_release(phi0);
+  gkyl_array_release(phi_ho);
+}
+
+static void
+test_fem_poisson_perp_repeat_gpu(void)
+{
+  // Exercise deterministic assembly on both even and odd periodic grids.
+  fem_poisson_perp_repeat_gpu(10);
+  // Odd periodic grids must not let the first and last cells share a color.
+  fem_poisson_perp_repeat_gpu(9);
+}
+
+#endif
 #endif
 
 TEST_LIST = {
@@ -2412,6 +2565,9 @@ TEST_LIST = {
 //  { "test_fem_poisson_perp_3x_p2_neumannx_dirichletx_dirichlety_dev", test_fem_poisson_perp_3x_p2_neumannx_dirichletx_dirichlety_consteps_dev },
 //  { "test_fem_poisson_perp_3x_p2_dirichletx_neumannx_dirichlety_dev", test_fem_poisson_perp_3x_p2_dirichletx_neumannx_dirichlety_consteps_dev },
 //  { "test_fem_poisson_perp_3x_p2_neumannx_dirichletx_periodicy_dev", test_fem_poisson_perp_3x_p2_neumannx_dirichletx_periodicy_consteps_dev },
+#if defined(GKYL_HAVE_CUDSS) && defined(GKYL_DETERMINISTIC_REDUCTIONS_GPU)
+  {"test_fem_poisson_perp_repeat_gpu", test_fem_poisson_perp_repeat_gpu},
+#endif
 #endif
   {NULL, NULL}
 };

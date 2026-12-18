@@ -2,6 +2,9 @@ extern "C" {
 #include <gkyl_fem_proj_priv.h>
 #include <gkyl_alloc.h>
 #include <gkyl_array_ops.h>
+#ifdef GKYL_DETERMINISTIC_REDUCTIONS_GPU
+#include <gkyl_fem_assembly_priv.h>
+#endif
 }
 
 __global__ static void
@@ -36,6 +39,9 @@ fem_proj_init_cu(struct gkyl_fem_proj *up)
 
 __global__ static void
 fem_proj_load_kernel(
+#ifdef GKYL_DETERMINISTIC_REDUCTIONS_GPU
+  int color,
+#endif
   struct gkyl_range range, const struct fem_proj_kernels *kernels, const struct gkyl_array *weight,
   const struct gkyl_array *input, const double *bc_values, const struct gkyl_array *boundary_values,
   double *rhs
@@ -50,6 +56,11 @@ fem_proj_load_kernel(
        cell += blockDim.x * gridDim.x) {
     int idx[GKYL_MAX_CDIM];
     gkyl_sub_range_inv_idx(&range, cell, idx);
+#ifdef GKYL_DETERMINISTIC_REDUCTIONS_GPU
+    if (!fem_assembly_in_color(&range, range.ndim, idx, color)) {
+      continue;
+    }
+#endif
 
     long loc = gkyl_range_idx(&range, idx);
 
@@ -134,10 +145,20 @@ fem_proj_set_rhs_cu(
 {
   gkyl_culinsolver_clear_rhs(up->prob_cu, 0.0);
   double *load = gkyl_culinsolver_get_rhs_ptr(up->prob_cu, 0);
-  fem_proj_load_kernel<<<up->range.nblocks, up->range.nthreads>>>(
-    up->range, up->kernels_cu, up->weight_right ? up->weight_right->on_dev : NULL, rhs->on_dev,
-    up->bc_values_cu, up->varying ? boundary_values->on_dev : NULL, load
-  );
+#ifdef GKYL_DETERMINISTIC_REDUCTIONS_GPU
+  // Cells in each color have disjoint nodes; ordered launches fix the sum order.
+  for (int color = 0; color < fem_assembly_num_colors(&up->range, up->range.ndim); color++) {
+#endif
+    fem_proj_load_kernel<<<up->range.nblocks, up->range.nthreads>>>(
+#ifdef GKYL_DETERMINISTIC_REDUCTIONS_GPU
+      color,
+#endif
+      up->range, up->kernels_cu, up->weight_right ? up->weight_right->on_dev : NULL, rhs->on_dev,
+      up->bc_values_cu, up->varying ? boundary_values->on_dev : NULL, load
+    );
+#ifdef GKYL_DETERMINISTIC_REDUCTIONS_GPU
+  }
+#endif
   up->bias_src(up, load);
 }
 

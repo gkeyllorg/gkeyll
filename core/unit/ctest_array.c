@@ -400,6 +400,56 @@ test_grid_array_new_from_file_bad_cell_count(void)
   remove(fname);
 }
 
+static void
+test_grid_array_trailing_payload_ho(void)
+{
+  const char *path = "ctest_array_trailing_payload.gkyl";
+  struct gkyl_rect_grid grid;
+  gkyl_rect_grid_init(&grid, 1, (double[]){0}, (double[]){1}, (int[]){1});
+  struct gkyl_range range;
+  gkyl_range_init_from_shape1(&range, 1, (int[]){1});
+  struct gkyl_array *array = gkyl_array_new(GKYL_DOUBLE, 1, 1);
+  for (int type = 1; type <= 3; type += 2) {
+    struct gkyl_array_header_info header = {
+      .file_type = type,
+      .etype = GKYL_DOUBLE,
+      .esznc = sizeof(double),
+      .tot_cells = 1,
+    };
+    FILE *file = fopen(path, "wb");
+    TEST_ASSERT(file != NULL);
+    TEST_ASSERT(gkyl_grid_sub_array_header_write_fp(&grid, &header, file) == 0);
+    if (type == 3) {
+      const uint64_t range_words[] = {1, 1, 1, 1}; // nrange, lower, upper, size.
+      TEST_ASSERT(fwrite(range_words, sizeof(uint64_t), 4, file) == 4);
+    }
+    double value = 1;
+    TEST_ASSERT(fwrite(&value, sizeof value, 1, file) == 1);
+    fclose(file);
+    struct gkyl_array *loaded = gkyl_grid_array_new_from_file(&grid, path);
+    TEST_ASSERT(loaded != NULL);
+    gkyl_array_release(loaded);
+    // Undeclared bytes are invalid whether they encode a finite value or NaN.
+    const uint64_t trailers[] = {UINT64_C(0x3ff0000000000000), UINT64_C(0x7ff8000000000000)};
+    for (size_t c = 0; c < 2; ++c) {
+      file = fopen(path, "ab");
+      TEST_ASSERT(file != NULL);
+      TEST_ASSERT(fwrite(&trailers[c], sizeof trailers[c], 1, file) == 1);
+      fclose(file);
+      loaded = gkyl_grid_array_new_from_file(&grid, path);
+      TEST_CHECK(loaded == NULL);
+      if (loaded) {
+        gkyl_array_release(loaded);
+      }
+      // Preserve legacy restart/subarray reads of MPI files with stale trailers.
+      TEST_CHECK(gkyl_grid_sub_array_read(&grid, &range, array, path) == GKYL_ARRAY_RIO_SUCCESS);
+      TEST_CHECK(*(const double *)gkyl_array_cfetch(array, 0) == 1);
+    }
+  }
+  gkyl_array_release(array);
+  remove(path);
+}
+
 void
 test_grid_array_read_p1_ho(void)
 {
@@ -737,6 +787,7 @@ TEST_LIST = {
   {"grid_array_new_from_file_1_ho", test_grid_array_new_from_file_1_ho},
   {"grid_array_new_from_file_bad_cell_count", test_grid_array_new_from_file_bad_cell_count},
   {"grid_array_read_p1_ho", test_grid_array_read_p1_ho},
+  {"grid_array_trailing_payload_ho", test_grid_array_trailing_payload_ho},
   {"array_from_buff_ho", test_array_from_buff_ho},
 #ifdef GKYL_HAVE_CUDA
   {"array_base_dev", test_array_base_dev},

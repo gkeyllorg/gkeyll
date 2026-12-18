@@ -1,0 +1,35 @@
+// Loaded exclusively through the installation-owned team bootstrap.
+if (env.CI_TEAM_ACK_SCAN != 'true' || env.CI_TEAM_WORKSTATION_BOOTSTRAPPED != 'true') {
+    error('Acknowledgment scanning requires the managed team bootstrap.')
+}
+def root = env.JOB_NAME.replaceFirst(/-acknowledgments$/, '')
+def credential = env.TEAM_WORKSTATION_GITHUB_CREDENTIAL_ID?.trim() ?: ''
+timeout(time: 10, unit: 'MINUTES') {
+    withEnv(["CI_ACK_ROOT_JOB=${root}", "CI_ACK_AUTH=${credential ? '--authenticated' : ''}"]) {
+        def scan = {
+            sh '''#!/bin/bash
+                set -euo pipefail
+                python3 -I "$TRUSTED_CI_DIR/ci/jenkins/acknowledgments.py" scan \
+                  --jenkins-url "$CI_JENKINS_LOCAL_URL" --auth-file "$CI_JENKINS_READ_AUTH_FILE" \
+                  --root-job "$CI_ACK_ROOT_JOB" --scan-job "$JOB_NAME" $CI_ACK_AUTH
+            '''
+        }
+        if (credential) {
+            withCredentials([usernamePassword(credentialsId: credential, usernameVariable: 'GITHUB_USERNAME', passwordVariable: 'GITHUB_TOKEN')]) { scan() }
+        } else scan()
+    }
+    readFile('ci-ack-scan-plan.txt').readLines().findAll { it.trim() }.each { line ->
+        def fields = line.split('\t')
+        if (fields.length != 3 || !(fields[0] ==~ /[1-9][0-9]*/) ||
+            !(fields[1] ==~ /[0-9a-f]{40}/) || !(fields[2] ==~ /[0-9a-f]{40}/)) error('Invalid scan plan')
+        build job: "${root}/PR-${fields[0]}", wait: false, parameters: [
+            string(name: 'CANDIDATE_PR', value: ''),
+            string(name: 'CANDIDATE_REF', value: fields[1]),
+            string(name: 'BASELINE_REF', value: fields[2]),
+            text(name: 'GKEYLL_CI_OK2FAIL_SNAPSHOT', value: readFile("ci-ack-scan/${fields[0]}.json"))
+        ]
+        echo "Queued acknowledgment rerun for PR #${fields[0]}"
+    }
+    // Persist only after all scheduling succeeded. Queue reconciliation handles retries.
+    archiveArtifacts artifacts: 'ci-ack-scan-state.json,ci-ack-scan-plan.txt,ci-ack-scan/*.json', allowEmptyArchive: true
+}

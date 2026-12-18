@@ -75,7 +75,7 @@ gk_integ_moms_find(const struct gk_integ_moms *im, enum gkyl_distribution_moment
 }
 
 void
-gk_integ_moms_calc(
+gk_integ_moms_charged_calc(
   gkyl_gyrokinetic_app *app, const struct gk_species *gks, const struct gk_integ_moms *im,
   const struct gkyl_array *fin
 )
@@ -110,12 +110,12 @@ gk_integ_moms_reduce_append(
 }
 
 void
-gk_integ_moms_calc_append(
+gk_integ_moms_charged_calc_append(
   gkyl_gyrokinetic_app *app, const struct gk_species *gks, struct gk_integ_moms *im,
   const struct gkyl_array *fin, double tm
 )
 {
-  gk_integ_moms_calc(app, gks, im, fin);
+  gk_integ_moms_charged_calc(app, gks, im, fin);
   struct gkyl_array *arrs[GKYL_MAX2(im->num, 1)];
   for (int m = 0; m < im->num; m++) {
     arrs[m] = im->ops[m].marr;
@@ -123,10 +123,93 @@ gk_integ_moms_calc_append(
   gk_integ_moms_reduce_append(app, im, arrs, tm);
 }
 
+struct gkyl_array **
+gk_integ_moms_alloc_dt(const gkyl_gyrokinetic_app *app, const struct gk_integ_moms *im)
+{
+  struct gkyl_array **arrs = gkyl_malloc(sizeof(struct gkyl_array * [im->num]));
+  for (int m = 0; m < im->num; m++) {
+    const struct gkyl_array *marr = im->ops[m].marr;
+    arrs[m] = mkarr(app->use_gpu, marr->ncomp, marr->size);
+    gkyl_array_clear(arrs[m], 0.0);
+  }
+  return arrs;
+}
+
 void
-gk_integ_moms_write(
-  gkyl_gyrokinetic_app *app, const struct gk_species *gks, struct gk_integ_moms *im,
-  const char *tag, const char *description
+gk_integ_moms_clear_dt(
+  const struct gk_integ_moms *im, struct gkyl_array **mom_old, struct gkyl_array **mom_new
+)
+{
+  for (int m = 0; m < im->num; m++) {
+    gkyl_array_clear(mom_old[m], 0.0);
+    gkyl_array_clear(mom_new[m], 0.0);
+  }
+}
+
+void
+gk_integ_moms_release_dt(const struct gk_integ_moms *im, struct gkyl_array **arrs)
+{
+  for (int m = 0; m < im->num; m++) {
+    gkyl_array_release(arrs[m]);
+  }
+  gkyl_free(arrs);
+}
+
+void
+gk_integ_moms_save_dt(const struct gk_integ_moms *im, double dt, struct gkyl_array **arrs)
+{
+  for (int m = 0; m < im->num; m++) {
+    gkyl_array_set(arrs[m], 1.0 / dt, im->ops[m].marr);
+  }
+}
+
+void
+gk_integ_moms_calc_rate(
+  gkyl_gyrokinetic_app *app, struct gk_integ_moms *im, struct gkyl_array **mom_old,
+  struct gkyl_array **mom_new, double tm
+)
+{
+  // Preserve both endpoints so repeated or infrequent diagnostics give the same rate.
+  struct gkyl_array *arrs[GKYL_MAX2(im->num, 1)];
+  for (int m = 0; m < im->num; m++) {
+    arrs[m] = im->ops[m].marr;
+    gkyl_array_copy(arrs[m], mom_new[m]);
+    gkyl_array_accumulate(arrs[m], -1.0, mom_old[m]);
+  }
+  gk_integ_moms_reduce_append(app, im, arrs, tm);
+}
+
+void
+gk_integ_moms_neut_calc(
+  gkyl_gyrokinetic_app *app, const struct gk_neut_species *gkns, const struct gk_integ_moms *im,
+  const struct gkyl_array *fin
+)
+{
+  for (int m = 0; m < im->num; m++) {
+    gk_neut_species_moment_calc(app, &im->ops[m], gkns->local, app->local, fin);
+  }
+  app->stat.n_neut_mom += 1;
+}
+
+void
+gk_integ_moms_neut_calc_append(
+  gkyl_gyrokinetic_app *app, const struct gk_neut_species *gkns, struct gk_integ_moms *im,
+  const struct gkyl_array *fin, double tm
+)
+{
+  gk_integ_moms_neut_calc(app, gkns, im, fin);
+  struct gkyl_array *arrs[GKYL_MAX2(im->num, 1)];
+  for (int m = 0; m < im->num; m++) {
+    arrs[m] = im->ops[m].marr;
+  }
+  gk_integ_moms_reduce_append(app, im, arrs, tm);
+}
+
+static void
+gk_integ_moms_write_meta(
+  gkyl_gyrokinetic_app *app, const char *name, int num_meta,
+  const struct gkyl_msgpack_map_elem *meta, struct gk_integ_moms *im, const char *tag,
+  const char *description, const char *columns
 )
 {
   int rank;
@@ -136,17 +219,18 @@ gk_integ_moms_write(
       // File named after the moment, e.g. <name>-<species>_integrated_M0.gkyl.
       const char *fmt = "%s-%s_%sintegrated_%s.gkyl";
       const char *mom_name = gkyl_distribution_moments_strs[im->ops[m].type];
-      int sz = gkyl_calc_strlen(fmt, app->name, gks->info.name, tag, mom_name);
+      int sz = gkyl_calc_strlen(fmt, app->name, name, tag, mom_name);
       char fileNm[sz + 1]; // ensures no buffer overflow
-      snprintf(fileNm, sizeof fileNm, fmt, app->name, gks->info.name, tag, mom_name);
+      snprintf(fileNm, sizeof fileNm, fmt, app->name, name, tag, mom_name);
 
-      if (im->is_first_write) {
+      if (im->is_first_write || !gkyl_check_file_exists(fileNm)) {
         struct gkyl_msgpack_map_elem io_meta_desc[] = {
           {.key = "Description", .elem_type = GKYL_MP_STRING, .cval = description},
+          {.key = "Columns", .elem_type = GKYL_MP_STRING, .cval = columns},
         };
-        int io_meta_len[] = {gks->io_meta_basic_len, app->gk_geom->io_meta_basic_len, 1};
+        int io_meta_len[] = {num_meta, app->gk_geom->io_meta_basic_len, columns ? 2 : 1};
         const struct gkyl_msgpack_map_elem *io_meta[] = {
-          gks->io_meta_basic, app->gk_geom->io_meta_basic, io_meta_desc
+          meta, app->gk_geom->io_meta_basic, io_meta_desc
         };
         struct gkyl_msgpack_data *mt =
           gkyl_msgpack_create_union(sizeof(io_meta_len) / sizeof(int), io_meta_len, io_meta);
@@ -158,9 +242,36 @@ gk_integ_moms_write(
       }
     }
     gkyl_dynvec_clear(im->diag[m]);
-    app->stat.n_diag_io += 1;
   }
   im->is_first_write = false;
+}
+
+void
+gk_integ_moms_charged_write(
+  gkyl_gyrokinetic_app *app, const struct gk_species *gks, struct gk_integ_moms *im,
+  const char *tag, const char *description
+)
+{
+  gk_integ_moms_write_meta(
+    app, gks->info.name, gks->io_meta_basic_len, gks->io_meta_basic, im, tag, description, 0
+  );
+  app->stat.n_diag_io += im->num;
+}
+
+void
+gk_integ_moms_neut_write(
+  gkyl_gyrokinetic_app *app, const struct gk_neut_species *gkns, struct gk_integ_moms *im,
+  const char *tag, const char *description
+)
+{
+  // Fluid neutrals retain their native mass, momentum and energy components.
+  const char *columns = gkns->is_fluid ? "mass, momentum, flow_energy, thermal_energy" :
+                                         "M0, M1, M2";
+  gk_integ_moms_write_meta(
+    app, gkns->info.name, gkns->io_meta_basic_len, gkns->io_meta_basic, im, tag, description,
+    columns
+  );
+  app->stat.n_neut_diag_io += im->num;
 }
 
 void
