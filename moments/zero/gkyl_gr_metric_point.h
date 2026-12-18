@@ -123,61 +123,108 @@ gkyl_gr_metric_point_extrinsic_curvature(const struct gkyl_gr_metric_point *mp, 
 }
 
 /**
- * Triad of the spatial metric and its gradient: the upper Cholesky factor, gamma_ij =
- * sum_a triad[i][a] triad[j][a] with triad[i][a] = 0 for a < i: the coordinate basis
- * orthonormalized from the last direction to the first, whose legs are those of
- * gkyl_gr_metric_point_face_frame for the coordinate directions. Its gradient is
- * dU = U Phi(U^-1 dgamma U^-T), Phi the strictly upper triangle plus half the diagonal.
+ * Triad of the first num x num block of the spatial metric and its inverse. The triad is the upper
+ * triangular Cholesky factor of the block, gamma_ij = sum_a triad[i][a] triad[j][a] for i, j < num
+ * with triad[i][a] = 0 for a < i: the first num coordinate directions orthonormalized from the last
+ * to the first, so that the last leg lies along the last direction and the first along the
+ * gradient of the first coordinate within the block. With num = 3 the legs are those of
+ * gkyl_gr_metric_point_face_frame for the coordinate directions. The factor of a block is not the
+ * block of the factor of the whole metric when the other directions couple to the block. Entries
+ * outside the block are zero.
  *
+ * @param num Size of the block (1, 2 or 3).
  * @param mp Metric at the point.
- * @param triad On output, triad[i][a].
- * @param dtriad On output, dtriad[k][i][a] = d_k triad[i][a].
+ * @param triad On output, triad[i][a] = e_i^a (coordinate index i, leg index a).
+ * @param triad_inv On output, the inverse of the triad, triad_inv[a][i] = e_a^i.
  */
 GKYL_CU_DH static inline void
 gkyl_gr_metric_point_triad(
-  const struct gkyl_gr_metric_point *mp, double triad[3][3], double dtriad[3][3][3]
+  int num, const struct gkyl_gr_metric_point *mp, double triad[3][3], double triad_inv[3][3]
 )
 {
-  const double(*g)[3] = mp->metric;
-  double u22 = sqrt(g[2][2]);
-  double u12 = g[1][2] / u22, u02 = g[0][2] / u22;
-  double u11 = sqrt(g[1][1] - u12 * u12);
-  double u01 = (g[0][1] - u02 * u12) / u11;
-  double u00 = sqrt(g[0][0] - u02 * u02 - u01 * u01);
-  triad[0][0] = u00;
-  triad[0][1] = u01;
-  triad[0][2] = u02;
-  triad[1][0] = 0.0;
-  triad[1][1] = u11;
-  triad[1][2] = u12;
-  triad[2][0] = 0.0;
-  triad[2][1] = 0.0;
-  triad[2][2] = u22;
+  const double(*metric)[3] = mp->metric;
+  for (int i = 0; i < 3; ++i) {
+    for (int a = 0; a < 3; ++a) {
+      triad[i][a] = triad_inv[i][a] = 0.0;
+    }
+  }
+  for (int i = num - 1; i >= 0; --i) {
+    for (int a = num - 1; a > i; --a) {
+      double sum = metric[i][a];
+      for (int b = a + 1; b < num; ++b) {
+        sum -= triad[i][b] * triad[a][b];
+      }
+      triad[i][a] = sum / triad[a][a];
+    }
+    double sum = metric[i][i];
+    for (int b = i + 1; b < num; ++b) {
+      sum -= triad[i][b] * triad[i][b];
+    }
+    triad[i][i] = sqrt(sum);
+  }
+  for (int a = num - 1; a >= 0; --a) {
+    triad_inv[a][a] = 1.0 / triad[a][a];
+    for (int i = a - 1; i >= 0; --i) {
+      double sum = 0.0;
+      for (int b = i + 1; b <= a; ++b) {
+        sum -= triad[i][b] * triad_inv[b][a];
+      }
+      triad_inv[i][a] = sum / triad[i][i];
+    }
+  }
+}
 
+/**
+ * Gradient of the triad of gkyl_gr_metric_point_triad along the three coordinate directions. With
+ * the block gamma = U U^T, d_k U = U Phi(U^-1 (d_k gamma) U^-T), Phi the strictly upper triangle
+ * plus half the diagonal (U^-1 d_k U is upper triangular and its symmetric part is half the
+ * argument of Phi).
+ *
+ * @param num Size of the block (1, 2 or 3).
+ * @param mp Metric at the point, with its gradient.
+ * @param triad Triad of the block, from gkyl_gr_metric_point_triad.
+ * @param triad_inv Inverse of the triad, from gkyl_gr_metric_point_triad.
+ * @param dtriad On output, dtriad[k][i][a] = d_k triad[i][a], zero outside the block.
+ */
+GKYL_CU_DH static inline void
+gkyl_gr_metric_point_triad_grad(
+  int num, const struct gkyl_gr_metric_point *mp, const double triad[3][3],
+  const double triad_inv[3][3], double dtriad[3][3][3]
+)
+{
   for (int k = 0; k < 3; ++k) {
-    const double(*dg)[3] = mp->dmetric[k];
-    // B = U^-1 dgamma (back substitution on each column), then A = B U^-T (on each row).
-    double b[3][3], a[3][3];
-    for (int j = 0; j < 3; ++j) {
-      b[2][j] = dg[2][j] / u22;
-      b[1][j] = (dg[1][j] - u12 * b[2][j]) / u11;
-      b[0][j] = (dg[0][j] - u01 * b[1][j] - u02 * b[2][j]) / u00;
+    // inv_dmetric = U^-1 d_k gamma, phi = Phi(inv_dmetric U^-T).
+    double inv_dmetric[3][3] = {{0.0}}, phi[3][3] = {{0.0}};
+    for (int a = 0; a < num; ++a) {
+      for (int j = 0; j < num; ++j) {
+        for (int i = 0; i < num; ++i) {
+          inv_dmetric[a][j] += triad_inv[a][i] * mp->dmetric[k][i][j];
+        }
+      }
+    }
+    for (int a = 0; a < num; ++a) {
+      double sum = 0.0;
+      for (int j = 0; j < num; ++j) {
+        sum += inv_dmetric[a][j] * triad_inv[a][j];
+      }
+      phi[a][a] = 0.5 * sum;
+      for (int b = a + 1; b < num; ++b) {
+        sum = 0.0;
+        for (int j = 0; j < num; ++j) {
+          sum += inv_dmetric[a][j] * triad_inv[b][j];
+        }
+        phi[a][b] = sum;
+      }
     }
     for (int i = 0; i < 3; ++i) {
-      a[i][2] = b[i][2] / u22;
-      a[i][1] = (b[i][1] - u12 * a[i][2]) / u11;
-      a[i][0] = (b[i][0] - u01 * a[i][1] - u02 * a[i][2]) / u00;
+      for (int a = 0; a < 3; ++a) {
+        double sum = 0.0;
+        for (int b = 0; b < num; ++b) {
+          sum += triad[i][b] * phi[b][a];
+        }
+        dtriad[k][i][a] = sum;
+      }
     }
-    double p00 = 0.5 * a[0][0], p11 = 0.5 * a[1][1], p22 = 0.5 * a[2][2];
-    dtriad[k][0][0] = u00 * p00;
-    dtriad[k][0][1] = u00 * a[0][1] + u01 * p11;
-    dtriad[k][0][2] = u00 * a[0][2] + u01 * a[1][2] + u02 * p22;
-    dtriad[k][1][0] = 0.0;
-    dtriad[k][1][1] = u11 * p11;
-    dtriad[k][1][2] = u11 * a[1][2] + u12 * p22;
-    dtriad[k][2][0] = 0.0;
-    dtriad[k][2][1] = 0.0;
-    dtriad[k][2][2] = u22 * p22;
   }
 }
 

@@ -52,10 +52,10 @@ void gkyl_vlasov_chart_geom_map_eval(
  * Covariant vierbein e_i^a of the triad solvers: the triad made by Gram-Schmidt of the coordinate
  * basis from the last direction to the first (the last leg along the last direction, the first
  * along the gradient of the first coordinate), which is the upper triangular Cholesky factor of
- * the spatial metric, h_ij = e_i^a e_j^a with e_i^a = 0 for a < i. With three velocity directions
- * its legs are those of the frame of gkyl_gr_metric_point_face_frame for the coordinate
- * directions. Sets vdim * vdim values, fout[i * vdim + a] = e_i^a (coordinate index i, frame
- * index a).
+ * the first vdim x vdim block of the spatial metric, h_ij = e_i^a e_j^a with e_i^a = 0 for a < i
+ * (gkyl_gr_metric_point_triad). With three velocity directions its legs are those of the frame of
+ * gkyl_gr_metric_point_face_frame for the coordinate directions. Sets vdim * vdim values,
+ * fout[i * vdim + a] = e_i^a (coordinate index i, frame index a).
  *
  * @param t Time.
  * @param xn Coordinates of the point (ndim of them).
@@ -76,9 +76,9 @@ void gkyl_vlasov_chart_geom_eval_vierbein(double t, const double *xn, double *fo
 void gkyl_vlasov_chart_geom_eval_vierbein_inv(double t, const double *xn, double *fout, void *ctx);
 
 /**
- * Gradient of the covariant vierbein, from the derivatives of the metric. Sets vdim^3 values,
- * fout[vdim * vdim * k + i * vdim + a] = d_k e_i^a, zero along the directions k the grid does not
- * carry.
+ * Gradient of the covariant vierbein, from the derivatives of the metric
+ * (gkyl_gr_metric_point_triad_grad). Sets vdim^3 values, fout[vdim * vdim * k + i * vdim + a] =
+ * d_k e_i^a, zero along the directions k the grid does not carry.
  *
  * @param t Time.
  * @param xn Coordinates of the point (ndim of them).
