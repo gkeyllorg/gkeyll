@@ -5038,6 +5038,11 @@ gkyl_gyrokinetic_app_read_from_frame(gkyl_gyrokinetic_app *app, int frame)
   for (int d = 0; d < app->gkbal.num_diags; ++d) {
     app->gkbal.is_first_write[d] = false;
   }
+  // Append to existing EIRENE diagnostics.
+  for (int i = 0; i < app->eirene->info.num_coupling_species; ++i) {
+    app->eirene->bgk_src[i].integ_moms.is_first_write = false;
+    app->eirene->bgk_src[i].is_first_diag_dynvec_write_call = false;
+  }
   return rstat;
 }
 
