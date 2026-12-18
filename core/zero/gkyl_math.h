@@ -1,5 +1,6 @@
 #pragma once
 
+#include <gkyl_util.h>
 #include <math.h>
 
 // Three-component vector
@@ -200,6 +201,46 @@ static inline double
 gkyl_max_3(double x, double y, double z)
 {
   return fmax(x, fmax(y, z));
+}
+
+/**
+ * Inverse of the leading num x num block of a 3x3 matrix by cofactors: the block is padded
+ * with the identity to 3x3. Entries of inv outside the block are zero.
+ *
+ * @param num Size of the block (1, 2 or 3).
+ * @param mat Matrix; entries outside the block are not read.
+ * @param inv On output, the inverse of the block.
+ * @return Determinant of the block.
+ */
+GKYL_CU_DH static inline double
+gkyl_mat3_block_inv(int num, const double mat[3][3], double inv[3][3])
+{
+  double g[3][3];
+  for (int i = 0; i < 3; ++i) {
+    for (int j = 0; j < 3; ++j) {
+      g[i][j] = (i < num && j < num) ? mat[i][j] : (i == j ? 1.0 : 0.0);
+    }
+  }
+  double c00 = g[1][1] * g[2][2] - g[1][2] * g[2][1];
+  double c01 = g[1][2] * g[2][0] - g[1][0] * g[2][2];
+  double c02 = g[1][0] * g[2][1] - g[1][1] * g[2][0];
+  double det = g[0][0] * c00 + g[0][1] * c01 + g[0][2] * c02;
+  double dinv = 1.0 / det;
+  inv[0][0] = c00 * dinv;
+  inv[0][1] = (g[0][2] * g[2][1] - g[0][1] * g[2][2]) * dinv;
+  inv[0][2] = (g[0][1] * g[1][2] - g[0][2] * g[1][1]) * dinv;
+  inv[1][0] = c01 * dinv;
+  inv[1][1] = (g[0][0] * g[2][2] - g[0][2] * g[2][0]) * dinv;
+  inv[1][2] = (g[0][2] * g[1][0] - g[0][0] * g[1][2]) * dinv;
+  inv[2][0] = c02 * dinv;
+  inv[2][1] = (g[0][1] * g[2][0] - g[0][0] * g[2][1]) * dinv;
+  inv[2][2] = (g[0][0] * g[1][1] - g[0][1] * g[1][0]) * dinv;
+  for (int i = 0; i < 3; ++i) {
+    for (int j = 0; j < 3; ++j) {
+      inv[i][j] = (i < num && j < num) ? inv[i][j] : 0.0;
+    }
+  }
+  return det;
 }
 
 // Result from numerical quadrature

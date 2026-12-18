@@ -28,8 +28,6 @@ gkyl_vlasov_triad_geom_from_basis(
 
   // Choose functions
   metric_t compute_h_ij_from_cov_tangent_basis = choose_metric_kern(vdim);
-  metric_inv_t compute_h_ij_inv_from_h_ij = choose_metric_inv_kern(vdim);
-  metric_det_t compute_det_h_ij = choose_metric_det_kern(vdim);
   conf_poisson_tensor_t compute_triad_poisson_tensor_ij = choose_conf_poisson_tensor_kern(vdim);
 
   struct gkyl_array *cov_tangent_basis_at_nodes;
@@ -37,18 +35,15 @@ gkyl_vlasov_triad_geom_from_basis(
   struct gkyl_array *triad_basis_gradient_at_nodes;
   struct gkyl_array *h_ij_at_nodes;
   struct gkyl_array *h_ij_inv_at_nodes;
-  struct gkyl_array *det_h_at_nodes;
   struct gkyl_array *conf_poisson_tensor_at_nodes;
 
   // Convert nodal to modal using the computed nodal quantities
   gkyl_eval_on_nodes *h_ij_proj;
   gkyl_eval_on_nodes *h_ij_inv_proj;
-  gkyl_eval_on_nodes *det_h_proj;
   gkyl_eval_on_nodes *conf_poisson_tensor_proj;
 
   h_ij_proj = gkyl_eval_on_nodes_new(cgrid, &cbasis, vdim * (vdim + 1) / 2, NULL, NULL);
   h_ij_inv_proj = gkyl_eval_on_nodes_new(cgrid, &cbasis, vdim * (vdim + 1) / 2, NULL, NULL);
-  det_h_proj = gkyl_eval_on_nodes_new(cgrid, &cbasis, 1, NULL, NULL);
   conf_poisson_tensor_proj =
     gkyl_eval_on_nodes_new(cgrid, &cbasis, num_pt_indices[vdim - 1], NULL, NULL);
 
@@ -63,7 +58,6 @@ gkyl_vlasov_triad_geom_from_basis(
   // Derived quantities from eval functions
   h_ij_at_nodes = gkyl_array_new(GKYL_DOUBLE, vdim * (vdim + 1) / 2, num_basis);
   h_ij_inv_at_nodes = gkyl_array_new(GKYL_DOUBLE, vdim * (vdim + 1) / 2, num_basis);
-  det_h_at_nodes = gkyl_array_new(GKYL_DOUBLE, 1, num_basis);
   conf_poisson_tensor_at_nodes = gkyl_array_new(GKYL_DOUBLE, num_pt_indices[vdim - 1], num_basis);
 
   struct gkyl_range_iter iter;
@@ -102,7 +96,6 @@ gkyl_vlasov_triad_geom_from_basis(
       double *pn_triad_basis = gkyl_array_fetch(triad_basis_at_nodes, i);
       double *pn_h_ij = gkyl_array_fetch(h_ij_at_nodes, i);
       double *pn_h_ij_inv = gkyl_array_fetch(h_ij_inv_at_nodes, i);
-      double *pn_det_h = gkyl_array_fetch(det_h_at_nodes, i);
       double *pn_conf_poisson_tensor = gkyl_array_fetch(conf_poisson_tensor_at_nodes, i);
       double *pn_triad_basis_gradient = gkyl_array_fetch(triad_basis_gradient_at_nodes, i);
 
@@ -110,10 +103,7 @@ gkyl_vlasov_triad_geom_from_basis(
       compute_h_ij_from_cov_tangent_basis(pn_cov_tangent_basis, pn_h_ij);
 
       // Compute the metric inverse at nodal points
-      compute_h_ij_inv_from_h_ij(pn_h_ij, pn_h_ij_inv);
-
-      // Compute the sqrt(det(h_ij)) at nodal points
-      compute_det_h_ij(pn_h_ij, pn_det_h);
+      triad_geom_metric_inv(vdim, pn_h_ij, pn_h_ij_inv);
 
       // Compute the Poisson Tensor in configruation space components at nodal points
       compute_triad_poisson_tensor_ij(
@@ -132,7 +122,6 @@ gkyl_vlasov_triad_geom_from_basis(
   gkyl_array_release(nodes);
   gkyl_eval_on_nodes_release(h_ij_proj);
   gkyl_eval_on_nodes_release(h_ij_inv_proj);
-  gkyl_eval_on_nodes_release(det_h_proj);
   gkyl_eval_on_nodes_release(conf_poisson_tensor_proj);
 
   // free temporary memory
@@ -141,7 +130,6 @@ gkyl_vlasov_triad_geom_from_basis(
   gkyl_array_release(triad_basis_gradient_at_nodes);
   gkyl_array_release(h_ij_at_nodes);
   gkyl_array_release(h_ij_inv_at_nodes);
-  gkyl_array_release(det_h_at_nodes);
   gkyl_array_release(conf_poisson_tensor_at_nodes);
 }
 
@@ -161,8 +149,6 @@ gkyl_vlasov_triad_geom_from_nodal(
 
   // Choose functions
   metric_t compute_h_ij_from_cov_tangent_basis = choose_metric_kern(vdim);
-  metric_inv_t compute_h_ij_inv_from_h_ij = choose_metric_inv_kern(vdim);
-  metric_det_t compute_det_h_ij = choose_metric_det_kern(vdim);
   conf_poisson_tensor_t compute_triad_poisson_tensor_ij = choose_conf_poisson_tensor_kern(vdim);
 
   int num_basis = cbasis.num_basis;
@@ -177,7 +163,6 @@ gkyl_vlasov_triad_geom_from_nodal(
   struct gkyl_array *h_ij_at_nodes = gkyl_array_new(GKYL_DOUBLE, vdim * (vdim + 1) / 2, num_basis);
   struct gkyl_array *h_ij_inv_at_nodes =
     gkyl_array_new(GKYL_DOUBLE, vdim * (vdim + 1) / 2, num_basis);
-  struct gkyl_array *det_h_at_nodes = gkyl_array_new(GKYL_DOUBLE, 1, num_basis);
   struct gkyl_array *conf_poisson_tensor_at_nodes =
     gkyl_array_new(GKYL_DOUBLE, num_pt_indices[vdim - 1], num_basis);
 
@@ -200,17 +185,13 @@ gkyl_vlasov_triad_geom_from_nodal(
       const double *pn_triad_basis_gradient = &cell_triad_basis_gradient[i * vdim * vdim * vdim];
       double *pn_h_ij = gkyl_array_fetch(h_ij_at_nodes, i);
       double *pn_h_ij_inv = gkyl_array_fetch(h_ij_inv_at_nodes, i);
-      double *pn_det_h = gkyl_array_fetch(det_h_at_nodes, i);
       double *pn_conf_poisson_tensor = gkyl_array_fetch(conf_poisson_tensor_at_nodes, i);
 
       // Compute the metric at nodal points
       compute_h_ij_from_cov_tangent_basis(pn_cov_tangent_basis, pn_h_ij);
 
       // Compute the metric inverse at nodal points
-      compute_h_ij_inv_from_h_ij(pn_h_ij, pn_h_ij_inv);
-
-      // Compute the sqrt(det(h_ij)) at nodal points
-      compute_det_h_ij(pn_h_ij, pn_det_h);
+      triad_geom_metric_inv(vdim, pn_h_ij, pn_h_ij_inv);
 
       // Compute the Poisson Tensor in configruation space components at nodal points
       compute_triad_poisson_tensor_ij(
@@ -230,7 +211,6 @@ gkyl_vlasov_triad_geom_from_nodal(
   // free temporary memory
   gkyl_array_release(h_ij_at_nodes);
   gkyl_array_release(h_ij_inv_at_nodes);
-  gkyl_array_release(det_h_at_nodes);
   gkyl_array_release(conf_poisson_tensor_at_nodes);
 }
 
@@ -255,8 +235,6 @@ gkyl_vlasov_triad_geom_from_nodal_interior(
 
   // Choose functions
   metric_t compute_h_ij_from_cov_tangent_basis = choose_metric_kern(vdim);
-  metric_inv_t compute_h_ij_inv_from_h_ij = choose_metric_inv_kern(vdim);
-  metric_det_t compute_det_h_ij = choose_metric_det_kern(vdim);
   conf_poisson_tensor_t compute_triad_poisson_tensor_ij = choose_conf_poisson_tensor_kern(vdim);
 
   int num_basis = cbasis.num_basis;
@@ -265,7 +243,7 @@ gkyl_vlasov_triad_geom_from_nodal_interior(
   assert(triad_basis_nodal->ncomp == vdim * vdim);
   assert(triad_basis_gradient_nodal->ncomp == vdim * vdim * vdim);
 
-  double h_ij[6], h_ij_inv[6], det_h[1];
+  double h_ij[6], h_ij_inv[6];
   double pt_at_nodes[8 * 18]; // num_basis <= 8 at p1, num_pt <= 18
   double fnodal[8];
 
@@ -290,8 +268,7 @@ gkyl_vlasov_triad_geom_from_nodal_interior(
         gkyl_array_cfetch(triad_basis_gradient_nodal, lin_nidx);
 
       compute_h_ij_from_cov_tangent_basis(pn_cov_tangent_basis, h_ij);
-      compute_h_ij_inv_from_h_ij(h_ij, h_ij_inv);
-      compute_det_h_ij(h_ij, det_h);
+      triad_geom_metric_inv(vdim, h_ij, h_ij_inv);
       compute_triad_poisson_tensor_ij(
         h_ij_inv, pn_triad_basis, pn_cov_tangent_basis, pn_triad_basis_gradient,
         &pt_at_nodes[i * num_pt]
@@ -576,7 +553,6 @@ gkyl_vlasov_triad_geom_nodal_from_tangents(
   }
 
   metric_t compute_h_ij = choose_metric_kern(vdim);
-  metric_inv_t compute_h_ij_inv = choose_metric_inv_kern(vdim);
   conf_poisson_tensor_t compute_pt = choose_conf_poisson_tensor_kern(vdim);
 
   // Pass 1: the triad at the interior nodes of the local cells, stored per cell
@@ -668,7 +644,7 @@ gkyl_vlasov_triad_geom_nodal_from_tangents(
         }
       }
       compute_h_ij(tan_p, h_ij);
-      compute_h_ij_inv(h_ij, h_ij_inv);
+      triad_geom_metric_inv(vdim, h_ij, h_ij_inv);
       compute_pt(h_ij_inv, tri, tan_p, grad, &pt_c[q * num_pt]);
     }
   }
@@ -701,7 +677,7 @@ gkyl_vlasov_triad_geom_nodal_from_tangents(
             }
           }
           compute_h_ij(tan_p, h_ij);
-          compute_h_ij_inv(h_ij, h_ij_inv);
+          triad_geom_metric_inv(vdim, h_ij, h_ij_inv);
           compute_pt(h_ij_inv, tri, tan_p, grad, pt);
           for (int b = 0; b < vdim; ++b) {
             ps[((dir * 2 + e) * num_face_nodes + s) * vdim + b] = pt[vdim * dir + b];
@@ -733,7 +709,7 @@ triad_pt_at_point(
     double vb[9], vb_inv[9], vb_grad[27];
     inp->eval_vierbein(0.0, xmu, vb, inp->eval_vierbein_ctx);
     inp->eval_vierbein_gradient(0.0, xmu, vb_grad, inp->eval_vierbein_gradient_ctx);
-    choose_vierbein_inv_kern(vdim)(vb, vb_inv);
+    triad_geom_vierbein_inv(vdim, vb, vb_inv);
     choose_conf_poisson_tensor_vierbein_kern(vdim)(vb_inv, vb_grad, pt);
   } else {
     double tan[9], tri[9], tri_grad[27], h_ij[6], h_ij_inv[6];
@@ -741,7 +717,7 @@ triad_pt_at_point(
     inp->eval_triad_basis(0.0, xmu, tri, inp->eval_triad_basis_ctx);
     inp->eval_triad_basis_gradient(0.0, xmu, tri_grad, inp->eval_triad_basis_gradient_ctx);
     choose_metric_kern(vdim)(tan, h_ij);
-    choose_metric_inv_kern(vdim)(h_ij, h_ij_inv);
+    triad_geom_metric_inv(vdim, h_ij, h_ij_inv);
     choose_conf_poisson_tensor_kern(vdim)(h_ij_inv, tri, tan, tri_grad, pt);
   }
 }
@@ -809,7 +785,6 @@ gkyl_vlasov_triad_geom_from_vierbein(
   int vdim = pdim - cdim;
 
   // Choose functions
-  vierbein_inv_t compute_vierbein_inv_from_vierbein = choose_vierbein_inv_kern(vdim);
   conf_poisson_tensor_vierbein_t compute_triad_poisson_tensor_ij =
     choose_conf_poisson_tensor_vierbein_kern(vdim);
 
@@ -875,7 +850,7 @@ gkyl_vlasov_triad_geom_from_vierbein(
       double *pn_conf_poisson_tensor = gkyl_array_fetch(conf_poisson_tensor_at_nodes, i);
 
       // Compute the vierbein upstairs componets via inverse at nodal points
-      compute_vierbein_inv_from_vierbein(pn_vierbein, pn_vierbein_inv);
+      triad_geom_vierbein_inv(vdim, pn_vierbein, pn_vierbein_inv);
 
       // Compute the Poisson Tensor in configruation space components at nodal points
       compute_triad_poisson_tensor_ij(pn_vierbein_inv, pn_vierbein_gradient, pn_conf_poisson_tensor);

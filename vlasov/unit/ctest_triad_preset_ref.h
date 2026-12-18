@@ -16,10 +16,8 @@ eval_vierbein_inv_from_vierbein(
 )
 {
   double vierbein[GKYL_MAX_DIM * GKYL_MAX_DIM] = {0.0};
-  vierbein_inv_t compute_vierbein_inv_from_vierbein = choose_vierbein_inv_kern(vdim);
-
   eval_vierbein(t, xn, vierbein, ctx);
-  compute_vierbein_inv_from_vierbein(vierbein, fout);
+  triad_geom_vierbein_inv(vdim, vierbein, fout);
 }
 
 void

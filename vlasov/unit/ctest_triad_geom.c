@@ -47,18 +47,15 @@ test_triad_math_1v()
   // h_ij only has symmetric entries
   TEST_CHECK(gkyl_compare_double(h_ij[0], 4.0 * z1 * z1, eps));
 
-  // 2. Test kernel_metric_inv_1v()
+  // 2. Test triad_geom_metric_inv()
   double h_ij_inv[1];
-  kernel_metric_inv_1v(h_ij, h_ij_inv);
+  double det_h = triad_geom_metric_inv(1, h_ij, h_ij_inv);
 
   // h_ij_inv only has symmetric entries as well
   TEST_CHECK(gkyl_compare_double(h_ij_inv[0], 1.0 / (4.0 * z1 * z1), eps));
 
-  // 3. Test kernel_metric_det_1v()
-  double det_h[1];
-  kernel_metric_det_1v(h_ij, det_h);
-
-  TEST_CHECK(gkyl_compare_double(det_h[0], 2.0 * z1, eps));
+  // 3. Test the determinant returned by triad_geom_metric_inv()
+  TEST_CHECK(gkyl_compare_double(sqrt(det_h), 2.0 * z1, eps));
 
   // 4. Test compute_nu_inv_1v()
 
@@ -576,20 +573,17 @@ test_triad_math_2v()
   TEST_CHECK(gkyl_compare_double(h_ij[1], 0.0, eps));
   TEST_CHECK(gkyl_compare_double(h_ij[2], r * r, eps));
 
-  // 2. Test kernel_metric_inv_2v()
+  // 2. Test triad_geom_metric_inv()
   double h_ij_inv[3];
-  kernel_metric_inv_2v(h_ij, h_ij_inv);
+  double det_h = triad_geom_metric_inv(2, h_ij, h_ij_inv);
 
   // h_ij_inv only has symmetric entries as well
   TEST_CHECK(gkyl_compare_double(h_ij_inv[0], 1.0, eps));
   TEST_CHECK(gkyl_compare_double(h_ij_inv[1], 0.0, eps));
   TEST_CHECK(gkyl_compare_double(h_ij_inv[2], 1.0 / (r * r), eps));
 
-  // 3. Test kernel_metric_det_2v()
-  double det_h[1];
-  kernel_metric_det_2v(h_ij, det_h);
-
-  TEST_CHECK(gkyl_compare_double(det_h[0], r, eps));
+  // 3. Test the determinant returned by triad_geom_metric_inv()
+  TEST_CHECK(gkyl_compare_double(sqrt(det_h), r, eps));
 
   // 4. Test compute_nu_inv_2v()
 
@@ -688,9 +682,9 @@ test_triad_math_3v()
   TEST_CHECK(gkyl_compare_double(h_ij[4], 0.0, eps));
   TEST_CHECK(gkyl_compare_double(h_ij[5], r * r * sin(theta) * sin(theta), eps));
 
-  // 2. Test kernel_metric_inv_3v()
+  // 2. Test triad_geom_metric_inv()
   double h_ij_inv[6];
-  kernel_metric_inv_3v(h_ij, h_ij_inv);
+  double det_h = triad_geom_metric_inv(3, h_ij, h_ij_inv);
 
   // h_ij_inv only has symmetric entries as well
   TEST_CHECK(gkyl_compare_double(h_ij_inv[0], 1.0, eps));
@@ -700,11 +694,8 @@ test_triad_math_3v()
   TEST_CHECK(gkyl_compare_double(h_ij_inv[4], 0.0, eps));
   TEST_CHECK(gkyl_compare_double(h_ij_inv[5], 1.0 / (r * r * sin(theta) * sin(theta)), eps));
 
-  // 3. Test kernel_metric_det_3v()
-  double det_h[1];
-  kernel_metric_det_3v(h_ij, det_h);
-
-  TEST_CHECK(gkyl_compare_double(det_h[0], r * r * sin(theta), eps));
+  // 3. Test the determinant returned by triad_geom_metric_inv()
+  TEST_CHECK(gkyl_compare_double(sqrt(det_h), r * r * sin(theta), eps));
 
   // 4. Test compute_nu_inv_3v()
 
@@ -1114,7 +1105,6 @@ test_triad_from_nodal_interior(
   // Reference: pointwise kernels at the GL nodes + quad_nodal_to_modal, straight
   // from the callbacks with no global-nodal-range in between.
   metric_t kern_metric = choose_metric_kern(vdim);
-  metric_inv_t kern_metric_inv = choose_metric_inv_kern(vdim);
   conf_poisson_tensor_t kern_pt = choose_conf_poisson_tensor_kern(vdim);
 
   double ctb[9], tb[9], tbg[27], h_ij[6], h_ij_inv[6];
@@ -1132,7 +1122,7 @@ test_triad_from_nodal_interior(
       eval_triad_basis(0.0, xmu, tb, NULL);
       eval_triad_basis_gradient(0.0, xmu, tbg, NULL);
       kern_metric(ctb, h_ij);
-      kern_metric_inv(h_ij, h_ij_inv);
+      triad_geom_metric_inv(vdim, h_ij, h_ij_inv);
       kern_pt(h_ij_inv, tb, ctb, tbg, &pt_at_nodes[i * num_pt]);
     }
     for (int c = 0; c < num_pt; ++c) {
