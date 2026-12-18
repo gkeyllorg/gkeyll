@@ -39,9 +39,9 @@ GKYL_CU_DH void gr_maxwell_current_dep_1x_3v_ser_p1(const double q_over_eps0, co
   const double *shift_nodal_z = &shift_nodal[4]; 
   
   for (int i=0; i<2; ++i) {
-    Current_n[i + 0*2] = q_over_eps0 * (Jc_rho_n[i] * shift_nodal_x[i] - lapse_nodal[i] * ( vierb_xx_con_nodal[i] * Jc_Jx_flat_n[i] + vierb_xy_con_nodal[i] * Jc_Jy_flat_n[i] + vierb_xz_con_nodal[i] * Jc_Jz_flat_n[i] )); 
-    Current_n[i + 1*2] = q_over_eps0 * (Jc_rho_n[i] * shift_nodal_y[i] - lapse_nodal[i] * ( vierb_yx_con_nodal[i] * Jc_Jx_flat_n[i] + vierb_yy_con_nodal[i] * Jc_Jy_flat_n[i] + vierb_yz_con_nodal[i] * Jc_Jz_flat_n[i] )); 
-    Current_n[i + 2*2] = q_over_eps0 * (Jc_rho_n[i] * shift_nodal_z[i] - lapse_nodal[i] * ( vierb_zx_con_nodal[i] * Jc_Jx_flat_n[i] + vierb_zy_con_nodal[i] * Jc_Jy_flat_n[i] + vierb_zz_con_nodal[i] * Jc_Jz_flat_n[i] )); 
+    Current_n[i + 0*2] = q_over_eps0 * (Jc_rho_n[i] * shift_nodal_x[i] - lapse_nodal[i] * ( vierb_xx_con_nodal[i] * Jc_Jx_flat_n[i] + vierb_yx_con_nodal[i] * Jc_Jy_flat_n[i] + vierb_zx_con_nodal[i] * Jc_Jz_flat_n[i] )); 
+    Current_n[i + 1*2] = q_over_eps0 * (Jc_rho_n[i] * shift_nodal_y[i] - lapse_nodal[i] * ( vierb_xy_con_nodal[i] * Jc_Jx_flat_n[i] + vierb_yy_con_nodal[i] * Jc_Jy_flat_n[i] + vierb_zy_con_nodal[i] * Jc_Jz_flat_n[i] )); 
+    Current_n[i + 2*2] = q_over_eps0 * (Jc_rho_n[i] * shift_nodal_z[i] - lapse_nodal[i] * ( vierb_xz_con_nodal[i] * Jc_Jx_flat_n[i] + vierb_yz_con_nodal[i] * Jc_Jy_flat_n[i] + vierb_zz_con_nodal[i] * Jc_Jz_flat_n[i] )); 
   }
   
   double *Current_comp;

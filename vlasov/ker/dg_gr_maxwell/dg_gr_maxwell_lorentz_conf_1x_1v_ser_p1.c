@@ -100,9 +100,9 @@ GKYL_CU_DH void dg_gr_maxwell_lorentz_conf_1x1v_ser_p1(const gkyl_dg_gr_maxwell_
   }
   
   for (int i=0; i<2; ++i) {
-    E_conf_for_force_n[i + 0*2] = vierb_xx_con_nodal[i]*Ex_n[i] + vierb_yx_con_nodal[i]*Ey_n[i]  + vierb_zx_con_nodal[i]*Ez_n[i];
-    E_conf_for_force_n[i + 1*2] = vierb_xy_con_nodal[i]*Ex_n[i] + vierb_yy_con_nodal[i]*Ey_n[i]  + vierb_zy_con_nodal[i]*Ez_n[i];
-    E_conf_for_force_n[i + 2*2] = vierb_xz_con_nodal[i]*Ex_n[i] + vierb_yz_con_nodal[i]*Ey_n[i]  + vierb_zz_con_nodal[i]*Ez_n[i];
+    E_conf_for_force_n[i + 0*2] = vierb_xx_con_nodal[i]*Ex_n[i] + vierb_xy_con_nodal[i]*Ey_n[i]  + vierb_xz_con_nodal[i]*Ez_n[i];
+    E_conf_for_force_n[i + 1*2] = vierb_yx_con_nodal[i]*Ex_n[i] + vierb_yy_con_nodal[i]*Ey_n[i]  + vierb_yz_con_nodal[i]*Ez_n[i];
+    E_conf_for_force_n[i + 2*2] = vierb_zx_con_nodal[i]*Ex_n[i] + vierb_zy_con_nodal[i]*Ey_n[i]  + vierb_zz_con_nodal[i]*Ez_n[i];
     B_conf_for_force_n[i + 0*2] = vierb_xx_cov_nodal[i]*Bx_n[i] + vierb_yx_cov_nodal[i]*By_n[i] + vierb_zx_cov_nodal[i]*Bz_n[i];
     B_conf_for_force_n[i + 1*2] = vierb_xy_cov_nodal[i]*Bx_n[i] + vierb_yy_cov_nodal[i]*By_n[i] + vierb_zy_cov_nodal[i]*Bz_n[i];
     B_conf_for_force_n[i + 2*2] = vierb_xz_cov_nodal[i]*Bx_n[i] + vierb_yz_cov_nodal[i]*By_n[i] + vierb_zz_cov_nodal[i]*Bz_n[i];
