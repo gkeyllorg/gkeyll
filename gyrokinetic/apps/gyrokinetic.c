@@ -1798,10 +1798,14 @@ gyrokinetic_app_geometry_copy_and_write_surf(
 {
   gkyl_array_copy(arr_host, arr);
 
+  // File layout: first half holds each cell's lower face; second half holds
+  // the same except at the global upper skin, which holds the domain's upper face.
   gkyl_array_set_offset(arr_host_doubled, 1.0, arr_host, 0);
-  gkyl_array_copy_range_to_range(
-    arr_host, arr_host, &app->local_upper_skin[dir], &app->local_upper_ghost[dir]
-  );
+  if (app->local.upper[dir] == app->global.upper[dir]) {
+    gkyl_array_copy_range_to_range(
+      arr_host, arr_host, &app->local_upper_skin[dir], &app->local_upper_ghost[dir]
+    );
+  }
   gkyl_array_set_offset(arr_host_doubled, 1.0, arr_host, arr_host->ncomp);
 
   const char *fmt = "%s-geo_surf%d_%s.gkyl";
@@ -4434,13 +4438,35 @@ gyrokinetic_app_geometry_read_and_copy_surf(
   if (rstat.io_status == GKYL_ARRAY_RIO_SUCCESS) {
     rstat.io_status =
       gkyl_comm_array_read(app->comm, &app->grid, &app->local, arr_host_doubled, fileNm.str);
+    gkyl_array_clear(arr_host, 0.0);
     gkyl_array_set_offset_range(arr_host, 1.0, arr_host_doubled, 0, &app->local);
-    gkyl_array_copy_range_to_range(
-      arr_host_doubled, arr_host_doubled, &app->local_upper_ghost[dir], &app->local_upper_skin[dir]
-    );
-    gkyl_array_set_offset_range(
-      arr_host, 1.0, arr_host_doubled, arr_host->ncomp, &app->local_upper_ghost[dir]
-    );
+    // Sync interior upper-ghost surface values from the neighboring rank's
+    // lower skin. Copy the stored upper-domain boundary face only on ranks
+    // touching the global upper boundary, matching copy_and_write_surf.
+    if (app->use_gpu) {
+      struct gkyl_array *arr_sync = mkarr(true, arr_host->ncomp, arr_host->size);
+      gkyl_array_copy(arr_sync, arr_host);
+      gkyl_comm_array_sync(app->comm, &app->local, &app->local_ext, arr_sync);
+      gkyl_array_copy(arr_host, arr_sync);
+      gkyl_array_release(arr_sync);
+    } else {
+      gkyl_comm_array_sync(app->comm, &app->local, &app->local_ext, arr_host);
+    }
+    if (app->local.upper[dir] == app->global.upper[dir]) {
+      gkyl_array_copy_range_to_range(
+        arr_host_doubled, arr_host_doubled, &app->local_upper_ghost[dir],
+        &app->local_upper_skin[dir]
+      );
+      gkyl_array_set_offset_range(
+        arr_host, 1.0, arr_host_doubled, arr_host->ncomp, &app->local_upper_ghost[dir]
+      );
+    }
+    for (int d = 0; d < app->cdim; ++d) {
+      gkyl_array_clear_range(arr_host, 0.0, &app->local_lower_ghost[d]);
+      if (d != dir) {
+        gkyl_array_clear_range(arr_host, 0.0, &app->local_upper_ghost[d]);
+      }
+    }
     gkyl_array_copy(arr, arr_host);
 
   } else {
@@ -5064,16 +5090,10 @@ gkyl_gyrokinetic_app_release(gkyl_gyrokinetic_app *app)
 {
   gyrokinetic_fdot_args_release(&app->fdot_args);
 
-  gkyl_array_release(app->jacobtot_inv_weak);
-  gkyl_array_release(app->delta_ts_x_lo);
-  gkyl_array_release(app->delta_ts_x_up);
-  gkyl_gk_geometry_release(app->gk_geom);
-  gkyl_dg_geom_release(app->dg_geom);
-  gkyl_gk_dg_geom_release(app->gk_dg_geom);
+  // Release solver modules before geometry, since field and species release
+  // routines inspect app->gk_geom (e.g. has_LCFS).
   gk_field_release(app, app->field);
   gk_eirene_release(app, app->eirene);
-
-  gkyl_position_map_release(app->position_map);
 
   for (int i = 0; i < app->num_species; ++i) {
     gk_species_release(app, &app->species[i]);
@@ -5089,6 +5109,14 @@ gkyl_gyrokinetic_app_release(gkyl_gyrokinetic_app *app)
   if (app->num_neut_species > 0) {
     gkyl_free(app->neut_species);
   }
+
+  gkyl_array_release(app->jacobtot_inv_weak);
+  gkyl_array_release(app->delta_ts_x_lo);
+  gkyl_array_release(app->delta_ts_x_up);
+  gkyl_gk_geometry_release(app->gk_geom);
+  gkyl_dg_geom_release(app->dg_geom);
+  gkyl_gk_dg_geom_release(app->gk_dg_geom);
+  gkyl_position_map_release(app->position_map);
 
   for (int dir = 0; dir < app->cdim; ++dir) {
     gkyl_rect_decomp_release(app->decomp_plane[dir]);
