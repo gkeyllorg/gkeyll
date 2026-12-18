@@ -6,6 +6,7 @@
 #include <gkyl_gk_geometry_tok.h>
 #include <gkyl_position_map.h>
 #include <gkyl_tok_geo.h>
+#include <float.h>
 #include <math.h>
 #include <stdint.h>
 #include <string.h>
@@ -19,11 +20,55 @@ miller_shape_constant(double t, const double *xc, double *GKYL_RESTRICT out, voi
 {
   out[0] = *(const double *)ctx;
 }
+
+/**
+ * Evaluate a quadratic shaping profile c0 + c1*r + c2*r^2.
+ *
+ * @param t Unused time.
+ * @param xc Miller minor radius [m].
+ * @param out Profile value.
+ * @param ctx Coefficients c0, c1, c2.
+ */
+static void
+miller_shape_quadratic(double t, const double *xc, double *GKYL_RESTRICT out, void *ctx)
+{
+  const double *coef = ctx;
+  out[0] = coef[0] + xc[0] * (coef[1] + xc[0] * coef[2]);
+}
+
+struct miller_tanh_ctx {
+  double value, amplitude, center, width;
+  double r_largest; // Largest radius where the profile was evaluated.
+};
+
+/**
+ * Evaluate a pedestal-like tanh shaping profile and record the largest radius requested.
+ *
+ * @param t Unused time.
+ * @param xc Miller minor radius [m].
+ * @param out Profile value.
+ * @param ctx Profile parameters (struct miller_tanh_ctx).
+ */
+static void
+miller_shape_tanh(double t, const double *xc, double *GKYL_RESTRICT out, void *ctx)
+{
+  struct miller_tanh_ctx *prof = ctx;
+  prof->r_largest = fmax(prof->r_largest, xc[0]);
+  out[0] = prof->value + prof->amplitude * tanh((xc[0] - prof->center) / prof->width);
+}
+
+/**
+ * Evaluate the shape of one surface, without profile evaluations beyond it.
+ *
+ * @param inp Miller geometry input.
+ * @param rminor Miller minor radius [m].
+ * @return Shaping parameters.
+ */
 static struct gen_miller_shape
-gen_miller_test_shape(const struct gkyl_gen_miller_eqdsk_inp *inp)
+gen_miller_test_shape(const struct gkyl_gen_miller_eqdsk_inp *inp, double rminor)
 {
   struct gen_miller_shape shape;
-  gen_miller_resolve_shape(inp, &shape);
+  TEST_CHECK(gen_miller_shape_at_r(inp, rminor, rminor, &shape));
   return shape;
 }
 
@@ -193,32 +238,29 @@ check_reader(
     double R_omp = inp->Rmajor_omp_bounds[0] +
                    (inp->Rmajor_omp_bounds[1] - inp->Rmajor_omp_bounds[0]) * surface / 4;
     double flux = gkyl_gen_miller_eqdsk_psi_at_R_omp(generator, R_omp);
-    double offset = R_omp - inp->Rmajor_axis;
-    double radius =
-      2 * offset /
-      (1 + sqrt(1 - 2 * gen_miller_test_shape(inp).a_shift * offset / inp->Rmajor_axis));
+    double radius = gkyl_gen_miller_eqdsk_rminor_at_R_omp(inp, R_omp);
     double h = radius * 1e-5;
-    double omp_lo =
-      inp->Rmajor_axis -
-      gen_miller_test_shape(inp).a_shift * (radius - h) * (radius - h) / (2 * inp->Rmajor_axis) +
-      radius - h;
-    double omp_hi =
-      inp->Rmajor_axis -
-      gen_miller_test_shape(inp).a_shift * (radius + h) * (radius + h) / (2 * inp->Rmajor_axis) +
-      radius + h;
-    double dpsi = (gkyl_gen_miller_eqdsk_psi_at_R_omp(generator, omp_hi) -
-                   gkyl_gen_miller_eqdsk_psi_at_R_omp(generator, omp_lo)) /
+    double dpsi = (gkyl_gen_miller_eqdsk_psi_at_r(generator, radius + h) -
+                   gkyl_gen_miller_eqdsk_psi_at_r(generator, radius - h)) /
                   (2 * h);
     double q_integral = 0;
     for (int j = 0; j < 1024; ++j) {
       double theta = 2 * M_PI * j / 1024, rz[2], value[3];
       gkyl_gen_miller_eqdsk_RZ_at_rtheta(generator, radius, theta, rz);
       efit->evf->eval_cubic_wgrad(0, rz, value, efit->evf->ctx);
-      double eta = asin(gen_miller_test_shape(inp).delta), angle = theta + eta * sin(theta);
-      double Rr = cos(angle) - gen_miller_test_shape(inp).a_shift * radius / inp->Rmajor_axis;
-      double Rt = -radius * (1 + eta * cos(theta)) * sin(angle);
-      double Zr = gen_miller_test_shape(inp).kappa * sin(theta),
-             Zt = gen_miller_test_shape(inp).kappa * radius * cos(theta);
+      // Differentiate the surface map itself, independently of the generator's Jacobian.
+      double tangent_r[2], tangent_t[2], lo[2], hi[2];
+      gkyl_gen_miller_eqdsk_RZ_at_rtheta(generator, radius - h, theta, lo);
+      gkyl_gen_miller_eqdsk_RZ_at_rtheta(generator, radius + h, theta, hi);
+      for (int d = 0; d < 2; ++d) {
+        tangent_r[d] = (hi[d] - lo[d]) / (2 * h);
+      }
+      gkyl_gen_miller_eqdsk_RZ_at_rtheta(generator, radius, theta - 1e-5, lo);
+      gkyl_gen_miller_eqdsk_RZ_at_rtheta(generator, radius, theta + 1e-5, hi);
+      for (int d = 0; d < 2; ++d) {
+        tangent_t[d] = (hi[d] - lo[d]) / 2e-5;
+      }
+      double Rr = tangent_r[0], Zr = tangent_r[1], Rt = tangent_t[0], Zt = tangent_t[1];
       double dl = hypot(Rt, Zt), bp = hypot(value[1], value[2]) / rz[0];
       double expected_bp = dpsi * dl / (rz[0] * (Rr * Zt - Rt * Zr));
       max_bp_error = fmax(max_bp_error, fabs(bp / expected_bp - 1));
@@ -334,32 +376,33 @@ check_reader(
  * Compute unit-radius Miller arc length independently for reference quadrature.
  *
  * @param theta Miller angle [rad].
- * @param ctx Generator input containing elongation and triangularity.
+ * @param shape Shape of the surface, with its elongation and triangularity.
  * @return Arc length per unit radius and angle.
  */
 static double
-reference_arc_speed(double theta, void *ctx)
+reference_arc_speed(double theta, const struct gen_miller_shape *shape)
 {
-  const struct gkyl_gen_miller_eqdsk_inp *inp = ctx;
-  double eta = asin(gen_miller_test_shape(inp).delta);
+  double eta = asin(shape->delta);
   double Rt = -(1 + eta * cos(theta)) * sin(theta + eta * sin(theta));
-  return sqrt(Rt * Rt + pow(gen_miller_test_shape(inp).kappa * cos(theta), 2));
+  return sqrt(Rt * Rt + pow(shape->kappa * cos(theta), 2));
 }
 
 /**
  * Integrate reference arc length with a separately resolved composite midpoint rule.
  *
  * @param inp Miller shape parameters.
+ * @param rminor Miller minor radius of the surface [m].
  * @param theta Upper Miller angle [rad]; the lower limit is zero.
  * @return Unit-radius poloidal arc length.
  */
 static double
-reference_arc(struct gkyl_gen_miller_eqdsk_inp *inp, double theta)
+reference_arc(const struct gkyl_gen_miller_eqdsk_inp *inp, double rminor, double theta)
 {
+  struct gen_miller_shape shape = gen_miller_test_shape(inp, rminor);
   int count = 131072;
   double step = theta / count, integral = 0;
   for (int j = 0; j < count; ++j) {
-    integral += reference_arc_speed((j + 0.5) * step, inp);
+    integral += reference_arc_speed((j + 0.5) * step, &shape);
   }
   return step * integral;
 }
@@ -412,11 +455,11 @@ test_coordinates(void)
         shape, j, radius, rz[0], psi, recovered_psi, recovered_psi - psi
       );
     }
-    double half_arc = reference_arc(&inp, M_PI);
+    double rminor = 0.6 * info->rminor_guard, half_arc = reference_arc(&inp, rminor, M_PI);
     for (int j = -10; j <= 10; ++j) {
       double theta_tok = M_PI * j / 10;
-      double theta = gkyl_gen_miller_eqdsk_theta_at_theta_tok(up, theta_tok);
-      double arc = theta == 0 ? 0 : reference_arc(&inp, fabs(theta));
+      double theta = gkyl_gen_miller_eqdsk_theta_at_theta_tok(up, rminor, theta_tok);
+      double arc = theta == 0 ? 0 : reference_arc(&inp, rminor, fabs(theta));
       TEST_CHECK(fabs(M_PI * arc / half_arc - fabs(theta_tok)) < 1e-10);
       TEST_MSG(
         "shape=%d, theta_tok=%.17g, theta=%.17g, arc residual=%.17g", shape, theta_tok, theta,
@@ -541,6 +584,7 @@ static void
 test_forward_angle(void)
 {
   struct gkyl_gen_miller_eqdsk_inp inp = {0};
+  double rminor = 0.3;
   for (int shift = -1; shift <= 1; ++shift) {
     inp.a_shift = miller_shape_constant;
     inp.a_shift_ctx = &(double){shift * 0.4};
@@ -549,7 +593,7 @@ test_forward_angle(void)
       inp.kappa_ctx = &(double){1};
       for (int j = -16; j <= 16; ++j) {
         double angle = M_PI * j / 16;
-        TEST_CHECK(gkyl_gen_miller_eqdsk_theta_tok_at_theta(&inp, angle) == angle);
+        TEST_CHECK(gkyl_gen_miller_eqdsk_theta_tok_at_theta(&inp, rminor, angle) == angle);
       }
     }
   }
@@ -568,52 +612,56 @@ test_forward_angle(void)
     };
     gkyl_gen_miller_eqdsk *up = gkyl_gen_miller_eqdsk_inew(&inp);
     TEST_ASSERT(up != NULL);
-    double half_arc = reference_arc(&inp, M_PI), previous = -4;
+    double half_arc = reference_arc(&inp, rminor, M_PI), previous = -4;
     for (int j = -16; j <= 16; ++j) {
       double angle = M_PI * j / 16;
-      double theta = gkyl_gen_miller_eqdsk_theta_tok_at_theta(&inp, angle);
-      double expected = copysign(M_PI * reference_arc(&inp, fabs(angle)) / half_arc, angle);
+      double theta = gkyl_gen_miller_eqdsk_theta_tok_at_theta(&inp, rminor, angle);
+      double expected = copysign(M_PI * reference_arc(&inp, rminor, fabs(angle)) / half_arc, angle);
       TEST_CHECK(!miller_is_nan(theta) && theta > previous);
       TEST_CHECK(fabs(theta - expected) < 1e-10);
       TEST_MSG("shape=%d angle=%.17g theta=%.17g reference=%.17g", shape, angle, theta, expected);
-      TEST_CHECK(fabs(gkyl_gen_miller_eqdsk_theta_at_theta_tok(up, theta) - angle) < 1e-10);
-      TEST_CHECK(theta == -gkyl_gen_miller_eqdsk_theta_tok_at_theta(&inp, -angle));
+      TEST_CHECK(fabs(gkyl_gen_miller_eqdsk_theta_at_theta_tok(up, rminor, theta) - angle) < 1e-10);
+      TEST_CHECK(theta == -gkyl_gen_miller_eqdsk_theta_tok_at_theta(&inp, rminor, -angle));
       struct gkyl_gen_miller_eqdsk_inp other = inp;
       other.a_shift = miller_shape_constant;
       other.a_shift_ctx = &(double){-0.4};
       other.Zvert_axis = 0.2;
       other.Rmajor_axis = 3;
-      TEST_CHECK(theta == gkyl_gen_miller_eqdsk_theta_tok_at_theta(&other, angle));
+      TEST_CHECK(theta == gkyl_gen_miller_eqdsk_theta_tok_at_theta(&other, rminor, angle));
       previous = theta;
     }
-    TEST_CHECK(gkyl_gen_miller_eqdsk_theta_tok_at_theta(&inp, 0) == 0);
-    TEST_CHECK(gkyl_gen_miller_eqdsk_theta_tok_at_theta(&inp, M_PI) == M_PI);
-    TEST_CHECK(gkyl_gen_miller_eqdsk_theta_tok_at_theta(&inp, -M_PI) == -M_PI);
+    TEST_CHECK(gkyl_gen_miller_eqdsk_theta_tok_at_theta(&inp, rminor, 0) == 0);
+    TEST_CHECK(gkyl_gen_miller_eqdsk_theta_tok_at_theta(&inp, rminor, M_PI) == M_PI);
+    TEST_CHECK(gkyl_gen_miller_eqdsk_theta_tok_at_theta(&inp, rminor, -M_PI) == -M_PI);
     double angle = M_PI - 5e-11;
-    double theta = gkyl_gen_miller_eqdsk_theta_tok_at_theta(&inp, angle);
+    double theta = gkyl_gen_miller_eqdsk_theta_tok_at_theta(&inp, rminor, angle);
     TEST_CHECK(theta < M_PI);
     TEST_CHECK(
-      fabs((M_PI - theta) / (M_PI - angle) - M_PI * gen_miller_test_shape(&inp).kappa / half_arc) <
-      2e-5
+      fabs(
+        (M_PI - theta) / (M_PI - angle) -
+        M_PI * gen_miller_test_shape(&inp, rminor).kappa / half_arc
+      ) < 2e-5
     );
     TEST_CHECK(
       fabs(
-        gkyl_gen_miller_eqdsk_theta_tok_at_theta(&inp, 1e-15) / 1e-15 -
-        M_PI * gen_miller_test_shape(&inp).kappa / half_arc
+        gkyl_gen_miller_eqdsk_theta_tok_at_theta(&inp, rminor, 1e-15) / 1e-15 -
+        M_PI * gen_miller_test_shape(&inp, rminor).kappa / half_arc
       ) < 1e-10
     );
     gkyl_gen_miller_eqdsk_release(up);
   }
-  TEST_CHECK(miller_is_nan(gkyl_gen_miller_eqdsk_theta_tok_at_theta(NULL, 0)));
+  TEST_CHECK(miller_is_nan(gkyl_gen_miller_eqdsk_theta_tok_at_theta(NULL, rminor, 0)));
   double invalid_angles[] = {-4, 4, strtod("nan", NULL), strtod("inf", NULL)};
   for (int j = 0; j < 4; ++j) {
-    TEST_CHECK(miller_is_nan(gkyl_gen_miller_eqdsk_theta_tok_at_theta(&inp, invalid_angles[j])));
+    TEST_CHECK(
+      miller_is_nan(gkyl_gen_miller_eqdsk_theta_tok_at_theta(&inp, rminor, invalid_angles[j]))
+    );
   }
   double invalid_kappa[] = {-1, strtod("nan", NULL), strtod("inf", NULL)};
   for (int j = 0; j < 3; ++j) {
     inp.kappa = miller_shape_constant;
     inp.kappa_ctx = &(double){invalid_kappa[j]};
-    TEST_CHECK(miller_is_nan(gkyl_gen_miller_eqdsk_theta_tok_at_theta(&inp, 0.3)));
+    TEST_CHECK(miller_is_nan(gkyl_gen_miller_eqdsk_theta_tok_at_theta(&inp, rminor, 0.3)));
   }
   inp.kappa = miller_shape_constant;
   inp.kappa_ctx = &(double){1};
@@ -621,7 +669,7 @@ test_forward_angle(void)
   for (int j = 0; j < 4; ++j) {
     inp.delta = miller_shape_constant;
     inp.delta_ctx = &(double){invalid_delta[j]};
-    TEST_CHECK(miller_is_nan(gkyl_gen_miller_eqdsk_theta_tok_at_theta(&inp, 0.3)));
+    TEST_CHECK(miller_is_nan(gkyl_gen_miller_eqdsk_theta_tok_at_theta(&inp, rminor, 0.3)));
   }
 }
 
@@ -673,27 +721,25 @@ test_outboard_maps(void)
   gkyl_gen_miller_eqdsk_RZ_at_rtheta(up, 0.3, 0.7, off_midplane);
 
   TEST_CHECK(gkyl_gen_miller_eqdsk_bmag_at_RZ(up, off_midplane[0], off_midplane[1]) > 0);
-  for (int j = 0; j < 4; ++j) {
+  for (int j = 0; j < 2; ++j) {
     fflush(NULL);
     pid_t pid = fork();
     TEST_ASSERT(pid >= 0);
     if (pid == 0) {
-      if (j < 2) {
-        gkyl_gen_miller_eqdsk_bmag_at_RZ(up, j == 0 ? -1 : 10, 0);
-      } else {
-        struct gen_miller_shape shape = gen_miller_test_shape(&inp);
-        if (j == 3) {
-          shape.a_shift = 1e308;
-        }
-        double derivative;
-        gen_miller_R_uv(&inp, &shape, asin(shape.delta), 1e308, 0, j == 2 ? 0 : &derivative);
-      }
+      gkyl_gen_miller_eqdsk_bmag_at_RZ(up, j == 0 ? -1 : 10, 0);
       _exit(0);
     }
     int status;
     TEST_ASSERT(waitpid(pid, &status, 0) == pid);
     TEST_CHECK(WIFEXITED(status) && WEXITSTATUS(status) == EXIT_FAILURE);
   }
+
+  // Points beyond the turning point of the shifted surfaces, or nonfinite ones, have no inverse.
+  double rtheta[2];
+  TEST_CHECK(gen_miller_rtheta_at_RZ(&inp, DBL_MAX, 4.4, 0, rtheta));
+  TEST_CHECK(!gen_miller_rtheta_at_RZ(&inp, DBL_MAX, 4.6, 0, rtheta));
+  TEST_CHECK(!gen_miller_rtheta_at_RZ(&inp, DBL_MAX, strtod("inf", NULL), 0, rtheta));
+  TEST_CHECK(!gen_miller_rtheta_at_RZ(&inp, DBL_MAX, 2.2, strtod("nan", NULL), rtheta));
 
   for (int k = 0; k <= 10; ++k) {
     double rminor = 0.05 * k, rz[2];
@@ -954,6 +1000,222 @@ test_binormal_extent(void)
   gkyl_gen_miller_eqdsk_release(up);
 }
 
+/**
+ * Check the profile derivatives, the one-sided edge stencil, and the frozen exterior.
+ *
+ */
+static void
+test_profile_derivatives(void)
+{
+  struct miller_tanh_ctx tanh_ctx = {.value = 1.5, .amplitude = 0.2, .center = 0.5, .width = 0.1};
+  double delta_coef[3] = {0.1, -0.6, 0.3}, shift_coef[3] = {0.4, 0.5, -0.2};
+  struct gkyl_gen_miller_eqdsk_inp inp = {
+    .Rmajor_axis = 2,
+    .kappa = miller_shape_tanh,
+    .kappa_ctx = &tanh_ctx,
+    .delta = miller_shape_quadratic,
+    .delta_ctx = delta_coef,
+    .a_shift = miller_shape_quadratic,
+    .a_shift_ctx = shift_coef,
+  };
+  double r_max = 0.55;
+  struct gen_miller_shape shape, edge;
+  for (int j = 0; j <= 11; ++j) {
+    double radius = j == 11 ? r_max : 0.05 * j;
+    TEST_CHECK(gen_miller_shape_at_r(&inp, radius, r_max, &shape));
+    double arg = (radius - tanh_ctx.center) / tanh_ctx.width;
+    double rdkappa = radius * tanh_ctx.amplitude / (tanh_ctx.width * pow(cosh(arg), 2));
+    double rddelta = radius * (delta_coef[1] + 2 * radius * delta_coef[2]);
+    double rda_shift = radius * (shift_coef[1] + 2 * radius * shift_coef[2]);
+    // Second-order truncation scales as 1e-10*(r/width)^2 for the pedestal profile.
+    TEST_CHECK(fabs(shape.rdkappa - rdkappa) < 1e-8);
+    TEST_MSG("r=%g: rdkappa=%.17g, exact=%.17g", radius, shape.rdkappa, rdkappa);
+    TEST_CHECK(fabs(shape.rdeta - rddelta / sqrt(1 - shape.delta * shape.delta)) < 1e-9);
+    TEST_CHECK(fabs(shape.rda_shift - rda_shift) < 1e-9);
+  }
+  TEST_CHECK(gen_miller_shape_at_r(&inp, r_max, r_max, &edge));
+  TEST_CHECK(gen_miller_shape_at_r(&inp, 2 * r_max, r_max, &shape));
+  TEST_CHECK(shape.kappa == edge.kappa && shape.delta == edge.delta);
+  TEST_CHECK(shape.a_shift == edge.a_shift);
+  TEST_CHECK(shape.rdkappa == 0 && shape.rdeta == 0 && shape.rda_shift == 0);
+  TEST_CHECK(tanh_ctx.r_largest <= r_max);
+  TEST_CHECK(!gen_miller_shape_at_r(&inp, -0.1, r_max, &shape));
+  TEST_CHECK(!gen_miller_shape_at_r(NULL, 0.1, r_max, &shape));
+}
+
+/**
+ * Compare the flux of concentric ellipses with elongation kappa0+kappa2*r^2 to the exact solution.
+ *
+ */
+static void
+test_radial_elongation_flux(void)
+{
+  double coef[3] = {1.2, 0, 0.8};
+  struct gkyl_gen_miller_eqdsk_inp inp = {
+    .Rmajor_axis = 2,
+    .bmag_axis = 1.5,
+    .Rmajor_LCFS = 2.5,
+    .kappa = miller_shape_quadratic,
+    .kappa_ctx = coef,
+    .qsafety = constant_q,
+  };
+  gkyl_gen_miller_eqdsk *up = gkyl_gen_miller_eqdsk_inew(&inp);
+  TEST_ASSERT(up != NULL);
+  const struct gkyl_gen_miller_eqdsk_info *info = gkyl_gen_miller_eqdsk_get_info(up);
+  for (int j = 0; j <= 100; ++j) {
+    double radius = info->rminor_guard * j / 100, R0 = inp.Rmajor_axis;
+    double root = sqrt(R0 * R0 - radius * radius);
+    double exact = inp.bmag_axis * R0 / 2 *
+                   (coef[0] * (R0 - root) + coef[2] * (R0 * R0 * (R0 - root) - pow(R0, 3) +
+                                                       pow(root, 3) + R0 * radius * radius));
+    double flux = gkyl_gen_miller_eqdsk_psi_at_r(up, radius);
+    TEST_CHECK(fabs(flux - exact) < 1e-9 * info->psi_boundary);
+    TEST_MSG("r=%g: psi=%.17g, exact=%.17g", radius, flux, exact);
+  }
+  gkyl_gen_miller_eqdsk_release(up);
+}
+
+/**
+ * Check coordinate maps, the GEQDSK, and the tokamak geometry for TCV with shaping that
+ * varies linearly with minor radius, as in miller_inp_tcv_shaping.py.
+ *
+ */
+static void
+test_radial_shaping_tcv(void)
+{
+  double kappa_coef[3] = {1.2, 0, 0}, delta_coef[3] = {0}, shift_coef[3] = {0.5, 0, 0};
+  struct gkyl_gen_miller_eqdsk_inp inp = {
+    .Rmajor_axis = 0.8867856264,
+    .Zvert_axis = 0.1414361745,
+    .bmag_axis = -1.4,
+    .Rmajor_LCFS = 1.0870056099999,
+    .kappa = miller_shape_quadratic,
+    .kappa_ctx = kappa_coef,
+    .delta = miller_shape_quadratic,
+    .delta_ctx = delta_coef,
+    .a_shift = miller_shape_quadratic,
+    .a_shift_ctx = shift_coef,
+    .qsafety = tcv_q,
+    .has_Rmajor_omp_bounds = true,
+    .Rmajor_omp_bounds = {1.0513586729299085, 1.1555930803275622},
+  };
+  for (int shift = 0; shift < 2; ++shift) {
+    shift_coef[0] = shift ? 0.1 : 0.5;
+    shift_coef[1] = shift ? 2 : 0;
+    // Only the shift profile is needed here, so the others can then be set from rminor_LCFS.
+    double rminor_LCFS = gkyl_gen_miller_eqdsk_rminor_at_R_omp(&inp, inp.Rmajor_LCFS);
+    kappa_coef[1] = 0.2 / rminor_LCFS;
+    delta_coef[1] = -0.38 / rminor_LCFS;
+
+    gkyl_gen_miller_eqdsk *up = gkyl_gen_miller_eqdsk_inew(&inp);
+    TEST_ASSERT(up != NULL);
+    const struct gkyl_gen_miller_eqdsk_info *info = gkyl_gen_miller_eqdsk_get_info(up);
+    TEST_CHECK(fabs(info->rminor_LCFS - rminor_LCFS) < 1e-14);
+    if (!shift) {
+      // Independent Python value at the same tolerance and physical parameters.
+      TEST_CHECK(fabs(info->psi_boundary / 0.03444523789472206 - 1) < 1e-8);
+      TEST_MSG("psi_boundary=%.17g", info->psi_boundary);
+    }
+
+    for (int j = 1; j <= 10; ++j) {
+      double radius = info->rminor_guard * j / 10, rz[2], rtheta[2];
+      double R_omp = gkyl_gen_miller_eqdsk_R_omp_at_rminor(&inp, radius);
+      TEST_CHECK(fabs(gkyl_gen_miller_eqdsk_rminor_at_R_omp(&inp, R_omp) - radius) < 1e-14);
+      double psi = gkyl_gen_miller_eqdsk_psi_at_r(up, radius);
+      TEST_CHECK(fabs(gkyl_gen_miller_eqdsk_R_omp_at_psi(up, psi) - R_omp) < 1e-9);
+      for (int k = -15; k <= 16; ++k) {
+        double theta = M_PI * k / 16;
+        gkyl_gen_miller_eqdsk_RZ_at_rtheta(up, radius, theta, rz);
+        // With and without known radial coverage.
+        for (int unknown = 0; unknown < 2; ++unknown) {
+          TEST_CHECK(gen_miller_rtheta_at_RZ(
+            &inp, unknown ? DBL_MAX : info->rminor_guard, rz[0], rz[1], rtheta
+          ));
+          TEST_CHECK(fabs(rtheta[0] - radius) < 1e-13);
+          TEST_CHECK(fabs(remainder(rtheta[1] - theta, 2 * M_PI)) < 1e-11);
+          TEST_MSG("r=%.17g theta=%.17g: %.17g %.17g", radius, theta, rtheta[0], rtheta[1]);
+        }
+      }
+      // The arc-length angle belongs to the surface, with its own shape.
+      double angle = 0.7, half_arc = reference_arc(&inp, radius, M_PI);
+      double theta_tok = gkyl_gen_miller_eqdsk_theta_tok_at_theta(&inp, radius, angle);
+      TEST_CHECK(fabs(theta_tok - M_PI * reference_arc(&inp, radius, angle) / half_arc) < 1e-10);
+      TEST_CHECK(
+        fabs(gkyl_gen_miller_eqdsk_theta_at_theta_tok(up, radius, theta_tok) - angle) < 1e-12
+      );
+    }
+
+    char filename[] = "/tmp/gkyl_miller_XXXXXX";
+    int descriptor = mkstemp(filename);
+    TEST_ASSERT(descriptor >= 0);
+    close(descriptor);
+    TEST_ASSERT(gkyl_gen_miller_eqdsk_advance(up));
+    TEST_ASSERT(gkyl_gen_miller_eqdsk_write(up, filename));
+    check_reader(filename, &inp, up);
+
+    // Compare the analytic field to the flux reconstructed from the file.
+    struct gkyl_efit_inp efit_inp = {.rz_poly_order = 2, .flux_poly_order = 1};
+    snprintf(efit_inp.filepath, sizeof efit_inp.filepath, "%s", filename);
+    struct gkyl_efit *efit = gkyl_efit_new(&efit_inp);
+    for (int k = 0; k < 32; ++k) {
+      double rz[2], value[3];
+      gkyl_gen_miller_eqdsk_RZ_at_rtheta(up, info->rminor_LCFS, 2 * M_PI * k / 32, rz);
+      efit->evf->eval_cubic_wgrad(0, rz, value, efit->evf->ctx);
+      double expected = hypot(hypot(value[1], value[2]), inp.Rmajor_axis * inp.bmag_axis) / rz[0];
+      TEST_CHECK(fabs(gkyl_gen_miller_eqdsk_bmag_at_RZ(up, rz[0], rz[1]) / expected - 1) < 1e-5);
+    }
+    gkyl_efit_release(efit);
+    unlink(filename);
+    gkyl_gen_miller_eqdsk_release(up);
+  }
+}
+
+/**
+ * Check that invalid or folding radial profiles are rejected.
+ *
+ */
+static void
+test_radial_shaping_invalid(void)
+{
+  struct gkyl_gen_miller_eqdsk_inp base = {
+    .Rmajor_axis = 2,
+    .bmag_axis = 1.5,
+    .Rmajor_LCFS = 2.5,
+    .qsafety = constant_q,
+  };
+  // Elongation reaching zero before the guard, and folding through its gradient alone.
+  double kappa_coef[2][3] = {{1, -2, 0}, {2, -3.2, 0}};
+  for (int j = 0; j < 2; ++j) {
+    struct gkyl_gen_miller_eqdsk_inp inp = base;
+    inp.kappa = miller_shape_quadratic;
+    inp.kappa_ctx = kappa_coef[j];
+    TEST_CHECK(gkyl_gen_miller_eqdsk_inew(&inp) == NULL);
+  }
+  // Triangularity below 1 at the LCFS, but not at the guard.
+  struct gkyl_gen_miller_eqdsk_inp inp = base;
+  inp.delta = miller_shape_quadratic;
+  inp.delta_ctx = (double[]){0, 1.95, 0};
+  TEST_CHECK(gkyl_gen_miller_eqdsk_inew(&inp) == NULL);
+
+  // With a_shift=4*r, R_omp = 2+r-r^3 turns at r=1/sqrt(3), where a_shift*r/Rmajor_axis=2/3<1.
+  inp = base;
+  inp.a_shift = miller_shape_quadratic;
+  inp.a_shift_ctx = (double[]){0, 4, 0};
+  inp.Rmajor_LCFS = 2.3;
+  gkyl_gen_miller_eqdsk *up = gkyl_gen_miller_eqdsk_inew(&inp);
+  TEST_CHECK(up != NULL);
+  gkyl_gen_miller_eqdsk_release(up);
+  inp.has_Rmajor_omp_bounds = true;
+  inp.Rmajor_omp_bounds[0] = 2.1;
+  inp.Rmajor_omp_bounds[1] = 2.56 - pow(0.56, 3); // Guard beyond the turning point.
+  TEST_CHECK(gkyl_gen_miller_eqdsk_inew(&inp) == NULL);
+  TEST_CHECK(
+    fabs(gkyl_gen_miller_eqdsk_rminor_at_R_omp(&inp, inp.Rmajor_omp_bounds[1]) - 0.56) < 1e-12
+  );
+  TEST_CHECK(miller_is_nan(gkyl_gen_miller_eqdsk_rminor_at_R_omp(&inp, 2.39)));
+  TEST_CHECK(miller_is_nan(gkyl_gen_miller_eqdsk_R_omp_at_rminor(&inp, 0.58)));
+}
+
 TEST_LIST = {
   {"miller_binormal_extent", test_binormal_extent},
   {"miller_flux_extent_conversion", test_flux_extent_conversion},
@@ -964,5 +1226,9 @@ TEST_LIST = {
   {"miller_coordinate_conversions", test_coordinates},
   {"miller_forward_angle", test_forward_angle},
   {"miller_outboard_maps", test_outboard_maps},
+  {"miller_profile_derivatives", test_profile_derivatives},
+  {"miller_radial_elongation_flux", test_radial_elongation_flux},
+  {"miller_radial_shaping_tcv", test_radial_shaping_tcv},
+  {"miller_radial_shaping_invalid", test_radial_shaping_invalid},
   {NULL, NULL}
 };

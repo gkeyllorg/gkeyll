@@ -1049,9 +1049,12 @@ gkyl_gk_geometry_write_efit(
                                                    .dval = efit->psisep,
                                                  };
   const struct gkyl_gen_miller_eqdsk_inp *miller = &geometry_inp->miller_grid_info;
-  struct gen_miller_shape shape = {0};
-  if (miller->qsafety && !gen_miller_resolve_shape(miller, &shape)) {
-    gkyl_exit("Invalid Miller shaping callbacks.");
+  struct gen_miller_shape shape = {0}; // Shaping at the LCFS.
+  if (miller->qsafety) {
+    double rminor_LCFS = gkyl_gen_miller_eqdsk_rminor_at_R_omp(miller, miller->Rmajor_LCFS);
+    if (!gen_miller_shape_at_r(miller, rminor_LCFS, rminor_LCFS, &shape)) {
+      gkyl_exit("Invalid Miller shaping callbacks.");
+    }
   }
   struct gkyl_msgpack_map_elem miller_meta[] = {
     {.key = "geometry_generator", .elem_type = GKYL_MP_STRING, .cval = "miller"},
@@ -1356,91 +1359,18 @@ gkyl_gk_geometry_geo_int_comp2miller_coords(
   if (!miller) {
     gkyl_exit("geo_int query: NULL Miller parameters.");
   }
-  struct gen_miller_shape shape;
-  if (!gen_miller_resolve_shape(miller, &shape)) {
-    gkyl_exit("geo_int query: invalid Miller shaping callbacks.");
-  }
-  double params[] = {
-    miller->Rmajor_axis, miller->Zvert_axis, shape.kappa, shape.delta, shape.a_shift
-  };
-  for (int j = 0; j < 5; ++j) {
-    if (!gkyl_is_dfinite(params[j])) {
-      gkyl_exit("geo_int query: nonfinite Miller parameter.");
-    }
-  }
-  if (miller->Rmajor_axis <= 0 || shape.kappa <= 0 || fabs(shape.delta) >= 1) {
-    gkyl_exit("geo_int query: invalid Miller axis or shaping parameters.");
+  if (!gkyl_is_dfinite(miller->Rmajor_axis) || !gkyl_is_dfinite(miller->Zvert_axis) ||
+      miller->Rmajor_axis <= 0) {
+    gkyl_exit("geo_int query: invalid Miller axis.");
   }
   double cyl[3];
   gkyl_gk_geometry_geo_int_comp2cyl_coords(geo, xc, cyl);
-  double kappa = shape.kappa;
-  double eta = asin(shape.delta);
-  double v = (cyl[2] - miller->Zvert_axis) / kappa;
-  double scale = hypot(cyl[0] - miller->Rmajor_axis, v);
-  if (scale <= 16 * DBL_EPSILON * fmax(miller->Rmajor_axis, fabs(miller->Zvert_axis))) {
+  if (hypot(cyl[0] - miller->Rmajor_axis, cyl[2] - miller->Zvert_axis) <=
+      16 * DBL_EPSILON * fmax(miller->Rmajor_axis, fabs(miller->Zvert_axis))) {
     gkyl_exit("geo_int query: Miller angle undefined at magnetic axis.");
   }
-  // Concentric ellipses have an explicit inverse (including circular CBC).
-  if (shape.a_shift == 0 && shape.delta == 0) {
-    out[0] = scale;
-    out[1] = atan2(v, cyl[0] - miller->Rmajor_axis);
-    out[2] = cyl[1];
-    return;
+  if (!gen_miller_rtheta_at_RZ(miller, DBL_MAX, cyl[0], cyl[2], out)) {
+    gkyl_exit("geo_int query: invalid Miller shaping, or point outside the nested surfaces.");
   }
-  double derivative;
-  double at_zero = gen_miller_R_uv(miller, &shape, eta, 0, v, &derivative);
-  if (derivative <= 0) {
-    gkyl_exit("geo_int query: folded Miller branch at inversion origin.");
-  }
-  double direction = at_zero < cyl[0] ? 1 : -1;
-  double previous = 0, endpoint = 0;
-  bool bracketed = at_zero == cyl[0];
-  // Stop at the first crossing, without sampling past the desired root into
-  // a possible fold.
-  for (int expansion = 0; expansion < 64 && !bracketed; ++expansion) {
-    double start = previous;
-    for (int sample = 1; sample <= 32; ++sample) {
-      endpoint = start + (direction * scale - start) * sample / 32.0;
-      double Rmajor = gen_miller_R_uv(miller, &shape, eta, endpoint, v, &derivative);
-      // A trial beyond a fold may still bracket a root on the valid side.
-      // Approach the fold from the last monotone sample before rejecting it.
-      for (int shrink = 0; derivative <= 0 && shrink < 64; ++shrink) {
-        endpoint = 0.5 * (previous + endpoint);
-        Rmajor = gen_miller_R_uv(miller, &shape, eta, endpoint, v, &derivative);
-      }
-      if (derivative <= 0 || endpoint == previous) {
-        gkyl_exit("geo_int query: Miller inverse outside the nonfolding branch.");
-      }
-      if ((Rmajor - cyl[0]) * direction >= 0) {
-        bracketed = true;
-        break;
-      }
-      previous = endpoint;
-    }
-    scale *= 1.5;
-  }
-  if (!bracketed) {
-    gkyl_exit("geo_int query: could not bracket Miller inverse.");
-  }
-  double lower = fmin(previous, endpoint), upper = fmax(previous, endpoint);
-  for (int iter = 0; iter < 60; ++iter) {
-    double middle = 0.5 * (lower + upper);
-    double Rmajor = gen_miller_R_uv(miller, &shape, eta, middle, v, &derivative);
-    if (derivative <= 0) {
-      gkyl_exit("geo_int query: folded Miller inverse bracket.");
-    }
-    if (Rmajor < cyl[0]) {
-      lower = middle;
-    } else {
-      upper = middle;
-    }
-  }
-  double u = 0.5 * (lower + upper);
-  if (fabs(gen_miller_R_uv(miller, &shape, eta, u, v, &derivative) - cyl[0]) >
-      1e-12 * miller->Rmajor_axis) {
-    gkyl_exit("geo_int query: Miller inverse residual exceeds tolerance.");
-  }
-  out[0] = hypot(u, v);
-  out[1] = atan2(v, u);
   out[2] = cyl[1];
 }
