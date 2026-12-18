@@ -117,10 +117,12 @@ void gkyl_vlasov_triad_geom_from_nodal_interior(
  * Build the b-aligned orthonormal triad and its gradients from nodal Cartesian
  * covariant tangents in FIELD-ALIGNED coordinates (the magnetic field along the
  * third tangent, as in gyrokinetic geometry), then assemble the conf-space
- * Poisson tensor. Per node: bhat = e_3/|e_3|, e1 = normalize(t_1 - (t_1.bhat)bhat),
- * e2 = bhat x e1 (right-handed). Triad gradients are second-order finite
+ * Poisson tensor. Per node the tangents t_a are orthonormalized from the last to
+ * the first, e_a = normalize(t_a - sum_{b > a} (t_a.e_b) e_b): the third leg is
+ * bhat = t_3/|t_3| and the first is grad z^1/|grad z^1|, the normal of the
+ * surfaces of constant first coordinate. Triad gradients are second-order finite
  * differences across the interior node grid. Construction-time checks: the
- * Gram-Schmidt degeneracy (t_1 parallel to bhat) and, when bhat_check_nodal is
+ * Gram-Schmidt degeneracy (linearly dependent tangents) and, when bhat_check_nodal is
  * given, agreement of bhat with the independently computed field direction
  * (e.g. gyrokinetic bcart_nodal); failures print and, with exit_at_checks,
  * assert. 3x3v and p=1 only; deflated axisymmetric conf grids need analytic
@@ -214,7 +216,9 @@ void gkyl_vlasov_triad_geom_nodal_new(
 );
 
 /**
- * Poisson tensor of the b-aligned triad (e1, e2, bhat) of a field-aligned geometry,
+ * Poisson tensor of the b-aligned triad (e1, e2, bhat) of a field-aligned geometry
+ * (the triad of gkyl_vlasov_triad_geom_from_tangents_interior, with e1 the normal of
+ * the surfaces of constant first coordinate),
  * vdim = 3, stored at the configuration-space Gauss-Legendre nodes for the nodal triad
  * kernels of the p=1 hybrids (Serendipity and tensor):
  *   pt_vol:  per cell, [node][component] at the 2^cdim interior nodes (18 components),

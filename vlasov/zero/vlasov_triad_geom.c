@@ -310,85 +310,71 @@ gkyl_vlasov_triad_geom_from_nodal_interior(
   }
 }
 
-// Pointwise b-aligned Gram-Schmidt triad from the Cartesian covariant tangents
-// in field-aligned coordinates (the magnetic field along the third tangent):
-// bhat = t_3/|t_3|, e1 = normalize(t_1 - (t_1.bhat) bhat), e2 = bhat x e1
-// (right-handed by construction). Rows of tri: e1, e2, bhat. Returns the
-// ratio |t_1 - (t_1.bhat) bhat|/|t_1|, which vanishes when t_1 is parallel to
-// bhat and the construction is degenerate.
+// Pointwise triad from the Cartesian covariant tangents of field-aligned
+// coordinates (the magnetic field along the third tangent): the tangents
+// orthonormalized from the last to the first,
+// e_a = normalize(t_a - sum_{b > a} (t_a.e_b) e_b). The last leg is
+// bhat = t_3/|t_3|, the first is grad z^1/|grad z^1|, the normal of the surfaces
+// of constant first coordinate. Rows of tri: e1, e2, bhat. Returns the smallest
+// ratio |t_a - sum_{b > a} (t_a.e_b) e_b|/|t_a|, which vanishes when the tangents
+// are linearly dependent and the construction is degenerate.
 static double
 triad_gs(const double *tan, double *tri)
 {
-  const double *t1 = &tan[0], *t3 = &tan[6];
-  double t3mag = sqrt(t3[0] * t3[0] + t3[1] * t3[1] + t3[2] * t3[2]);
-  double bhat[3] = {t3[0] / t3mag, t3[1] / t3mag, t3[2] / t3mag};
-
-  double t1b = t1[0] * bhat[0] + t1[1] * bhat[1] + t1[2] * bhat[2];
-  double e1[3] = {t1[0] - t1b * bhat[0], t1[1] - t1b * bhat[1], t1[2] - t1b * bhat[2]};
-  double e1mag = sqrt(e1[0] * e1[0] + e1[1] * e1[1] + e1[2] * e1[2]);
-  double t1mag = sqrt(t1[0] * t1[0] + t1[1] * t1[1] + t1[2] * t1[2]);
-  e1[0] /= e1mag;
-  e1[1] /= e1mag;
-  e1[2] /= e1mag;
-
-  tri[0] = e1[0];
-  tri[1] = e1[1];
-  tri[2] = e1[2];
-  tri[3] = bhat[1] * e1[2] - bhat[2] * e1[1];
-  tri[4] = bhat[2] * e1[0] - bhat[0] * e1[2];
-  tri[5] = bhat[0] * e1[1] - bhat[1] * e1[0];
-  tri[6] = bhat[0];
-  tri[7] = bhat[1];
-  tri[8] = bhat[2];
-
-  return e1mag / t1mag;
+  double ratio = 1.0;
+  for (int a = 2; a >= 0; --a) {
+    const double *t = &tan[3 * a];
+    double *e = &tri[3 * a];
+    for (int c = 0; c < 3; ++c) {
+      e[c] = t[c];
+    }
+    for (int b = a + 1; b < 3; ++b) {
+      const double *eb = &tri[3 * b];
+      double proj = t[0] * eb[0] + t[1] * eb[1] + t[2] * eb[2];
+      for (int c = 0; c < 3; ++c) {
+        e[c] -= proj * eb[c];
+      }
+    }
+    double emag = sqrt(e[0] * e[0] + e[1] * e[1] + e[2] * e[2]);
+    double tmag = sqrt(t[0] * t[0] + t[1] * t[1] + t[2] * t[2]);
+    for (int c = 0; c < 3; ++c) {
+      e[c] /= emag;
+    }
+    ratio = fmin(ratio, emag / tmag);
+  }
+  return ratio;
 }
 
-// Derivative of the b-aligned Gram-Schmidt triad along one direction by the
-// chain rule: tan and tri as in triad_gs, dtan = d(tangents) along that
-// direction (9: row a = d t_a), dtri = d(triad) (9: row a = d sigma_a).
+// Derivative of the triad of triad_gs along one direction by the chain rule:
+// tan and tri as in triad_gs, dtan = d(tangents) along that direction (9: row a
+// = d t_a), dtri = d(triad) (9: row a = d e_a). With
+// u_a = t_a - sum_{b > a} (t_a.e_b) e_b, whose magnitude is t_a.e_a,
+// d e_a = (d u_a - e_a (e_a.d u_a))/|u_a|.
 static void
 triad_gs_grad(const double *tan, const double *tri, const double *dtan, double *dtri)
 {
-  const double *t1 = &tan[0], *t3 = &tan[6];
-  const double *dt1 = &dtan[0], *dt3 = &dtan[6];
-  const double *e1 = &tri[0], *b = &tri[6];
-  double t3mag = sqrt(t3[0] * t3[0] + t3[1] * t3[1] + t3[2] * t3[2]);
-
-  // d bhat = (d t_3 - bhat (bhat . d t_3))/|t_3|
-  double bdt3 = b[0] * dt3[0] + b[1] * dt3[1] + b[2] * dt3[2];
-  double db[3] = {
-    (dt3[0] - b[0] * bdt3) / t3mag, (dt3[1] - b[1] * bdt3) / t3mag, (dt3[2] - b[2] * bdt3) / t3mag
-  };
-
-  // u = t_1 - c bhat with c = t_1 . bhat; e1 = u/|u|.
-  double c = t1[0] * b[0] + t1[1] * b[1] + t1[2] * b[2];
-  double dc =
-    dt1[0] * b[0] + dt1[1] * b[1] + dt1[2] * b[2] + t1[0] * db[0] + t1[1] * db[1] + t1[2] * db[2];
-  double u[3] = {t1[0] - c * b[0], t1[1] - c * b[1], t1[2] - c * b[2]};
-  double umag = sqrt(u[0] * u[0] + u[1] * u[1] + u[2] * u[2]);
-  double du[3] = {
-    dt1[0] - dc * b[0] - c * db[0], dt1[1] - dc * b[1] - c * db[1], dt1[2] - dc * b[2] - c * db[2]
-  };
-  double e1du = e1[0] * du[0] + e1[1] * du[1] + e1[2] * du[2];
-  double de1[3] = {
-    (du[0] - e1[0] * e1du) / umag, (du[1] - e1[1] * e1du) / umag, (du[2] - e1[2] * e1du) / umag
-  };
-
-  dtri[0] = de1[0];
-  dtri[1] = de1[1];
-  dtri[2] = de1[2];
-  // d e2 = d bhat x e1 + bhat x d e1
-  dtri[3] = db[1] * e1[2] - db[2] * e1[1] + b[1] * de1[2] - b[2] * de1[1];
-  dtri[4] = db[2] * e1[0] - db[0] * e1[2] + b[2] * de1[0] - b[0] * de1[2];
-  dtri[5] = db[0] * e1[1] - db[1] * e1[0] + b[0] * de1[1] - b[1] * de1[0];
-  dtri[6] = db[0];
-  dtri[7] = db[1];
-  dtri[8] = db[2];
+  for (int a = 2; a >= 0; --a) {
+    const double *t = &tan[3 * a], *dt = &dtan[3 * a], *e = &tri[3 * a];
+    double du[3] = {dt[0], dt[1], dt[2]};
+    for (int b = a + 1; b < 3; ++b) {
+      const double *eb = &tri[3 * b], *deb = &dtri[3 * b];
+      double proj = t[0] * eb[0] + t[1] * eb[1] + t[2] * eb[2];
+      double dproj = dt[0] * eb[0] + dt[1] * eb[1] + dt[2] * eb[2] + t[0] * deb[0] + t[1] * deb[1] +
+                     t[2] * deb[2];
+      for (int c = 0; c < 3; ++c) {
+        du[c] -= dproj * eb[c] + proj * deb[c];
+      }
+    }
+    double umag = t[0] * e[0] + t[1] * e[1] + t[2] * e[2];
+    double edu = e[0] * du[0] + e[1] * du[1] + e[2] * du[2];
+    for (int c = 0; c < 3; ++c) {
+      dtri[3 * a + c] = (du[c] - e[c] * edu) / umag;
+    }
+  }
 }
 
 // Construction-time checks of the b-aligned triad at one node: Gram-Schmidt
-// degeneracy (t_1 parallel to bhat) and, when bhat_check is given, agreement
+// degeneracy (linearly dependent tangents) and, when bhat_check is given, agreement
 // of bhat with the independently computed field direction. Failures print
 // and, with exit_at_checks, assert.
 static void
@@ -404,7 +390,7 @@ triad_gs_check(
   if (gs_ratio < 1e-10) {
     fprintf(
       stderr,
-      "vlasov_triad_geom: first tangent is (near) parallel to bhat at node (%d,%d,%d); b-aligned triad is degenerate\n",
+      "vlasov_triad_geom: tangents are (near) linearly dependent at node (%d,%d,%d); b-aligned triad is degenerate\n",
       nidx[0], nidx[1], nidx[2]
     );
     assert(!exit_at_checks);
