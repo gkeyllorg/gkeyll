@@ -1921,7 +1921,53 @@ test_p1_tensor_kernels(void)
   }
 }
 
+// Kinetic-Maxwell (GR) Coupling test
+static void
+test_nondiagonal_vierbein_coupling(void)
+{
+  // C_ia = {{1, 1/2, 0}, {0, 1, 0}, {0, 0, 1}}, V_ai = inverse(C).
+  // Geometry is component-major at the two configuration nodes.
+  const double vierb_cov[18] = {1, 1, 0.5, 0.5, 0, 0, 0, 0, 1, 1, 0, 0, 0, 0, 0, 0, 1, 1};
+  const double vierb_con[18] = {1, 1, -0.5, -0.5, 0, 0, 0, 0, 1, 1, 0, 0, 0, 0, 0, 0, 1, 1};
+  // Metric C C^T and its inverse, packed as xx, xy, xz, yy, yz, zz.
+  const double metric[12] = {1.25, 1.25, 0.5, 0.5, 0, 0, 1, 1, 0, 0, 1, 1};
+  const double metric_inv[12] = {1, 1, -0.5, -0.5, 0, 0, 1.25, 1.25, 0, 0, 1, 1};
+  const double lapse[2] = {1, 1}, shift[6] = {0}, jacob[2] = {1, 1}, dx[1] = {1};
+  const gkyl_dg_gr_maxwell_inp meq = {.chi = 1.0, .gamma = 1.0};
+  const double modal_norm = sqrt(2.0);
+
+  // E_i = (0, 1, 0): the evolved D^i = metric^{ij} E_j = (-1/2, 5/4, 0).
+  // Constant fields have only their zeroth modal coefficient nonzero; B = 0.
+  double fields[16] = {0}, electric[6] = {0}, magnetic[6] = {0};
+  fields[0] = -0.5 * modal_norm;
+  fields[2] = 1.25 * modal_norm;
+  dg_gr_maxwell_lorentz_conf_1x3v_ser_p1(
+    &meq, dx, jacob, lapse, shift, metric, metric_inv, jacob, fields,
+    vierb_cov, vierb_con, electric, magnetic
+  );
+
+  // Frame current J^a = (1, 0, 0); the Maxwell source is -e_a^i J^a.
+  double m0[2] = {0}, m1i[6] = {0}, current[6] = {0};
+  m1i[0] = modal_norm;
+  gr_maxwell_current_dep_1x_3v_ser_p1(1.0, lapse, shift, vierb_con, m0, m1i, current);
+
+  const double electric_ref[3] = {-0.5, 1.0, 0.0};
+  const double current_ref[3] = {-1.0, 0.5, 0.0};
+  for (int comp = 0; comp < 3; ++comp) {
+    for (int mode = 0; mode < 2; ++mode) {
+      double expected_e = mode == 0 ? modal_norm * electric_ref[comp] : 0.0;
+      double expected_j = mode == 0 ? modal_norm * current_ref[comp] : 0.0;
+      TEST_CHECK(gkyl_compare_double(electric[2 * comp + mode], expected_e, 1e-12));
+      TEST_MSG("electric component %d, mode %d", comp, mode);
+      TEST_CHECK(gkyl_compare_double(current[2 * comp + mode], expected_j, 1e-12));
+      TEST_MSG("current component %d, mode %d", comp, mode);
+      TEST_CHECK(gkyl_compare_double(magnetic[2 * comp + mode], 0.0, 1e-12));
+    }
+  }
+}
+
 TEST_LIST = {
+  {"nondiagonal_vierbein_coupling", test_nondiagonal_vierbein_coupling},
   {"test_ks_r_theta_2x_p1", test_ks_r_theta_2x_p1},
   {"p1_tensor_kernels", test_p1_tensor_kernels},
   {NULL, NULL}
