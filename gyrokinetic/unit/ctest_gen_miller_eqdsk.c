@@ -68,7 +68,7 @@ static struct gen_miller_shape
 gen_miller_test_shape(const struct gkyl_gen_miller_eqdsk_inp *inp, double rminor)
 {
   struct gen_miller_shape shape;
-  TEST_CHECK(gen_miller_shape_at_r(inp, rminor, rminor, &shape));
+  TEST_CHECK(gen_miller_resolve_shape(inp, rminor, rminor, &shape));
   return shape;
 }
 
@@ -358,7 +358,8 @@ check_reader(
     const double *tangent = gkyl_array_cfetch(gk_geo->geo_int.dxdz_nodal, loc);
     double phi = position[2], Rmajor = position[0];
     double Bphi = bmag[0] * (-bhat[0] * sin(phi) + bhat[1] * cos(phi));
-    TEST_CHECK(fabs(Bphi * Rmajor / (inp->Rmajor_axis * inp->bmag_axis) - 1) < 1e-7);
+    // The finite-difference tangents carry errors near 1e-7 that depend on round-off.
+    TEST_CHECK(fabs(Bphi * Rmajor / (inp->Rmajor_axis * inp->bmag_axis) - 1) < 1e-6);
     double normal[3] = {
       tangent[4] * tangent[8] - tangent[5] * tangent[7],
       tangent[5] * tangent[6] - tangent[3] * tangent[8],
@@ -696,6 +697,20 @@ test_outboard_maps(void)
       TEST_CHECK(fabs(gkyl_gen_miller_eqdsk_rminor_at_R_omp(&inp, R_omp) - rminor) < 1e-14);
     }
   }
+  // Inputs may define elongation and triangularity from these maps, which must not evaluate them.
+  inp.kappa = inp.delta = miller_shape_constant;
+  inp.kappa_ctx = inp.delta_ctx = &(double){strtod("nan", NULL)};
+  TEST_CHECK(fabs(gkyl_gen_miller_eqdsk_R_omp_at_rminor(&inp, 0.5) - 2.475) < 1e-14);
+  TEST_CHECK(fabs(gkyl_gen_miller_eqdsk_rminor_at_R_omp(&inp, 2.475) - 0.5) < 1e-14);
+
+  // A steep decrease of the shift is the slowest case of the inverse iteration.
+  inp.a_shift = miller_shape_tanh;
+  inp.a_shift_ctx =
+    &(struct miller_tanh_ctx){.value = 0.3, .amplitude = -0.2, .center = 0.4, .width = 0.015};
+  for (int k = 1; k <= 60; ++k) {
+    double rminor = 0.01 * k, R_omp = gkyl_gen_miller_eqdsk_R_omp_at_rminor(&inp, rminor);
+    TEST_CHECK(fabs(gkyl_gen_miller_eqdsk_rminor_at_R_omp(&inp, R_omp) - rminor) < 1e-13);
+  }
 
   inp.a_shift = miller_shape_constant;
   inp.a_shift_ctx = &(double){0.4};
@@ -1022,7 +1037,7 @@ test_profile_derivatives(void)
   struct gen_miller_shape shape, edge;
   for (int j = 0; j <= 11; ++j) {
     double radius = j == 11 ? r_max : 0.05 * j;
-    TEST_CHECK(gen_miller_shape_at_r(&inp, radius, r_max, &shape));
+    TEST_CHECK(gen_miller_resolve_shape(&inp, radius, r_max, &shape));
     double arg = (radius - tanh_ctx.center) / tanh_ctx.width;
     double rdkappa = radius * tanh_ctx.amplitude / (tanh_ctx.width * pow(cosh(arg), 2));
     double rddelta = radius * (delta_coef[1] + 2 * radius * delta_coef[2]);
@@ -1033,14 +1048,14 @@ test_profile_derivatives(void)
     TEST_CHECK(fabs(shape.rdeta - rddelta / sqrt(1 - shape.delta * shape.delta)) < 1e-9);
     TEST_CHECK(fabs(shape.rda_shift - rda_shift) < 1e-9);
   }
-  TEST_CHECK(gen_miller_shape_at_r(&inp, r_max, r_max, &edge));
-  TEST_CHECK(gen_miller_shape_at_r(&inp, 2 * r_max, r_max, &shape));
+  TEST_CHECK(gen_miller_resolve_shape(&inp, r_max, r_max, &edge));
+  TEST_CHECK(gen_miller_resolve_shape(&inp, 2 * r_max, r_max, &shape));
   TEST_CHECK(shape.kappa == edge.kappa && shape.delta == edge.delta);
   TEST_CHECK(shape.a_shift == edge.a_shift);
   TEST_CHECK(shape.rdkappa == 0 && shape.rdeta == 0 && shape.rda_shift == 0);
   TEST_CHECK(tanh_ctx.r_largest <= r_max);
-  TEST_CHECK(!gen_miller_shape_at_r(&inp, -0.1, r_max, &shape));
-  TEST_CHECK(!gen_miller_shape_at_r(NULL, 0.1, r_max, &shape));
+  TEST_CHECK(!gen_miller_resolve_shape(&inp, -0.1, r_max, &shape));
+  TEST_CHECK(!gen_miller_resolve_shape(NULL, 0.1, r_max, &shape));
 }
 
 /**
@@ -1143,6 +1158,15 @@ test_radial_shaping_tcv(void)
       TEST_CHECK(
         fabs(gkyl_gen_miller_eqdsk_theta_at_theta_tok(up, radius, theta_tok) - angle) < 1e-12
       );
+    }
+
+    // Beyond the guard, the inverse map uses the frozen shape.
+    for (int k = -15; k <= 16; ++k) {
+      double radius = 1.3 * info->rminor_guard, theta = M_PI * k / 16, rz[2], rtheta[2];
+      gkyl_gen_miller_eqdsk_RZ_at_rtheta(up, radius, theta, rz);
+      TEST_CHECK(gen_miller_rtheta_at_RZ(&inp, info->rminor_guard, rz[0], rz[1], rtheta));
+      TEST_CHECK(fabs(rtheta[0] - radius) < 1e-13);
+      TEST_CHECK(fabs(remainder(rtheta[1] - theta, 2 * M_PI)) < 1e-11);
     }
 
     char filename[] = "/tmp/gkyl_miller_XXXXXX";

@@ -163,14 +163,14 @@ class TestMiller(unittest.TestCase):
     r_max = 0.55
     radius = np.linspace(0, r_max, 12)
     largest.clear()
-    shape = g.shape_at_r(radius, r_max)
+    kappa_values, _, _, rdkappa, rdeta, rda_shift = g.shape_at_r(radius, r_max)
     delta = 0.1-0.6*radius+0.3*radius**2
-    np.testing.assert_allclose(shape.rdkappa, 2*radius/np.cosh((radius-0.5)/0.1)**2, atol=1e-8)
-    np.testing.assert_allclose(shape.rdeta, radius*(0.6*radius-0.6)/np.sqrt(1-delta**2), atol=1e-9)
-    np.testing.assert_allclose(shape.rda_shift, radius*(0.5-0.4*radius), atol=1e-9)
+    np.testing.assert_allclose(rdkappa, 2*radius/np.cosh((radius-0.5)/0.1)**2, atol=1e-8)
+    np.testing.assert_allclose(rdeta, radius*(0.6*radius-0.6)/np.sqrt(1-delta**2), atol=1e-9)
+    np.testing.assert_allclose(rda_shift, radius*(0.5-0.4*radius), atol=1e-9)
     outside = g.shape_at_r(2*r_max, r_max)
-    self.assertEqual(float(outside.kappa), float(shape.kappa[-1]))
-    self.assertEqual((outside.rdkappa, outside.rdeta, outside.rda_shift), (0, 0, 0))
+    self.assertEqual(outside[0], kappa_values[-1])
+    self.assertEqual(outside[3:], (0, 0, 0))
     self.assertLessEqual(max(largest), r_max)
 
   def test_radial_elongation_flux(self):

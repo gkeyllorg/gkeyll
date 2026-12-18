@@ -1052,7 +1052,7 @@ gkyl_gk_geometry_write_efit(
   struct gen_miller_shape shape = {0}; // Shaping at the LCFS.
   if (miller->qsafety) {
     double rminor_LCFS = gkyl_gen_miller_eqdsk_rminor_at_R_omp(miller, miller->Rmajor_LCFS);
-    if (!gen_miller_shape_at_r(miller, rminor_LCFS, rminor_LCFS, &shape)) {
+    if (!gen_miller_resolve_shape(miller, rminor_LCFS, rminor_LCFS, &shape)) {
       gkyl_exit("Invalid Miller shaping callbacks.");
     }
   }

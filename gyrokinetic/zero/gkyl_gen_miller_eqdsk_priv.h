@@ -22,7 +22,7 @@ struct gen_miller_shape {
  * @return True on success, false for an invalid radius, nonfinite shaping, kappa<=0, or
  * |delta|>=1.
  */
-bool gen_miller_shape_at_r(
+bool gen_miller_resolve_shape(
   const struct gkyl_gen_miller_eqdsk_inp *inp, double radius, double r_max,
   struct gen_miller_shape *shape
 );

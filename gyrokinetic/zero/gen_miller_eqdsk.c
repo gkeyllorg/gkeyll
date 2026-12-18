@@ -1,7 +1,7 @@
 #include <gkyl_cocos.h>
 #include <gkyl_gen_miller_eqdsk_priv.h>
 #include <gkyl_alloc.h>
-#include <gkyl_math.h>
+#include <gkyl_gauss_quad_data.h>
 #include <gkyl_util.h>
 
 #include <float.h>
@@ -13,10 +13,7 @@
 #include <string.h>
 #include <unistd.h>
 
-enum { MILLER_MAX_NODES = 262145, MILLER_CONTOUR_NODES = 4097, MILLER_ARC_MODES = 1024 };
-
-// Finite-difference offset for radial derivatives of the shaping profiles, relative to r.
-static const double gen_miller_diff_frac = 1e-5;
+enum { MILLER_MAX_NODES = 262145, MILLER_CONTOUR_NODES = 4097, MILLER_ARC_NODES = 65 };
 
 struct gkyl_gen_miller_eqdsk {
   struct gkyl_gen_miller_eqdsk_inp inp;
@@ -54,91 +51,8 @@ gen_miller_error(const char *message)
   return false;
 }
 
-/**
- * Evaluate one shaping callback at a minor radius.
- *
- * @param func Shaping callback, or NULL to select the default.
- * @param ctx Callback context.
- * @param radius Miller minor radius [m].
- * @param value Default value, returned when func is NULL.
- * @return Profile value at the radius.
- */
-static double
-gen_miller_profile(
-  void (*func)(double t, const double *xc, double *GKYL_RESTRICT out, void *ctx), void *ctx,
-  double radius, double value
-)
-{
-  if (func) {
-    double xc[1] = {radius};
-    func(0, xc, &value, ctx);
-  }
-  return value;
-}
-
-/**
- * Evaluate the shaping profiles, without their derivatives, at a minor radius.
- *
- * @param inp Miller geometry input.
- * @param radius Miller minor radius [m].
- * @param shape Output shaping parameters; derivatives are set to zero.
- * @return True on success, false for nonfinite values, kappa<=0, or |delta|>=1.
- */
-static bool
-gen_miller_shape_values(
-  const struct gkyl_gen_miller_eqdsk_inp *inp, double radius, struct gen_miller_shape *shape
-)
-{
-  *shape = (struct gen_miller_shape){
-    .kappa = gen_miller_profile(inp->kappa, inp->kappa_ctx, radius, 1),
-    .delta = gen_miller_profile(inp->delta, inp->delta_ctx, radius, 0),
-    .a_shift = gen_miller_profile(inp->a_shift, inp->a_shift_ctx, radius, 0),
-  };
-  if (!gkyl_is_dfinite(shape->kappa) || !gkyl_is_dfinite(shape->delta) ||
-      !gkyl_is_dfinite(shape->a_shift) || shape->kappa <= 0 || fabs(shape->delta) >= 1) {
-    return false;
-  }
-  shape->eta = asin(shape->delta);
-  return true;
-}
-
-/**
- * Select the radii of the second-order difference stencil, as done for the
- * tangent vectors in calc_metric: central in the interior, one-sided at the
- * outer edge of the radial coverage.
- *
- * @param radius Miller minor radius where the derivative is needed [m].
- * @param r_max Largest radius where the profiles may be evaluated [m].
- * @param nodes Output radii of the two off-center stencil nodes [m].
- * @return Whether the stencil is one-sided.
- */
-static bool
-gen_miller_stencil(double radius, double r_max, double nodes[2])
-{
-  bool one_sided = radius * (1 + gen_miller_diff_frac) > r_max;
-  nodes[0] = radius * (1 - gen_miller_diff_frac);
-  nodes[1] = radius * (one_sided ? 1 - 2 * gen_miller_diff_frac : 1 + gen_miller_diff_frac);
-  return one_sided;
-}
-
-/**
- * Evaluate r*df/dr from stencil values. Differences are formed first so that
- * constant profiles have exactly zero derivatives.
- *
- * @param one_sided Stencil type returned by gen_miller_stencil.
- * @param f0 Profile at the radius of interest.
- * @param f1 Profile at the first off-center node.
- * @param f2 Profile at the second off-center node.
- * @return r*df/dr.
- */
-static double
-gen_miller_rderiv(bool one_sided, double f0, double f1, double f2)
-{
-  return (one_sided ? 4 * (f0 - f1) - (f0 - f2) : f2 - f1) / (2 * gen_miller_diff_frac);
-}
-
 bool
-gen_miller_shape_at_r(
+gen_miller_resolve_shape(
   const struct gkyl_gen_miller_eqdsk_inp *inp, double radius, double r_max,
   struct gen_miller_shape *shape
 )
@@ -146,146 +60,73 @@ gen_miller_shape_at_r(
   if (!inp || !shape || !gkyl_is_dfinite(radius) || radius < 0) {
     return false;
   }
-  // Freeze the shape outside the coverage, allowing for round-off at its edge.
+  void (*funcs[])(double t, const double *xc, double *GKYL_RESTRICT out, void *ctx) = {
+    inp->kappa, inp->delta, inp->a_shift
+  };
+  void *ctxs[] = {inp->kappa_ctx, inp->delta_ctx, inp->a_shift_ctx};
+  double values[] = {1, 0, 0}, rderivs[] = {0, 0, 0};
+
+  // Beyond r_max, up to round-off, the shape is frozen.
   bool frozen = radius > r_max * (1 + 4 * DBL_EPSILON);
   radius = fmin(radius, r_max);
-  if (!gen_miller_shape_values(inp, radius, shape)) {
+  // Second-order differences as for the tangent vectors in calc_metric: central in the
+  // interior, one-sided at r_max.
+  const double eps = 1e-5;
+  bool one_sided = radius * (1 + eps) > r_max;
+  double near = radius * (1 - eps), far = radius * (one_sided ? 1 - 2 * eps : 1 + eps);
+  for (int j = 0; j < 3; ++j) {
+    if (funcs[j]) {
+      funcs[j](0, &radius, &values[j], ctxs[j]);
+    }
+    if (funcs[j] && !frozen) {
+      double f_near, f_far;
+      funcs[j](0, &near, &f_near, ctxs[j]);
+      funcs[j](0, &far, &f_far, ctxs[j]);
+      // Differences are formed first so that constant profiles have zero derivatives.
+      rderivs[j] = one_sided ? 4 * (values[j] - f_near) - (values[j] - f_far) : f_far - f_near;
+      rderivs[j] /= 2 * eps;
+    }
+    if (!gkyl_is_dfinite(values[j]) || !gkyl_is_dfinite(rderivs[j])) {
+      return false;
+    }
+  }
+  if (values[0] <= 0 || fabs(values[1]) >= 1) {
     return false;
   }
-  if (frozen || radius == 0) {
-    return true;
-  }
-  double nodes[2];
-  bool one_sided = gen_miller_stencil(radius, r_max, nodes);
-  struct gen_miller_shape near, far;
-  if (!gen_miller_shape_values(inp, nodes[0], &near) ||
-      !gen_miller_shape_values(inp, nodes[1], &far)) {
-    return false;
-  }
-  shape->rdkappa = gen_miller_rderiv(one_sided, shape->kappa, near.kappa, far.kappa);
-  shape->rdeta = gen_miller_rderiv(one_sided, shape->eta, near.eta, far.eta);
-  shape->rda_shift = gen_miller_rderiv(one_sided, shape->a_shift, near.a_shift, far.a_shift);
+  *shape = (struct gen_miller_shape){
+    .kappa = values[0],
+    .delta = values[1],
+    .a_shift = values[2],
+    .eta = asin(values[1]),
+    .rdkappa = rderivs[0],
+    .rdeta = rderivs[1] / sqrt(1 - values[1] * values[1]),
+    .rda_shift = rderivs[2],
+  };
   return true;
-}
-
-/**
- * Map Miller minor radius to outboard major radius on the increasing branch.
- * Only the shift profile is evaluated.
- *
- * @param inp Miller geometry input with a valid axis.
- * @param radius Nonnegative Miller minor radius [m].
- * @param r_max Largest radius where the shift profile may be evaluated [m].
- * @param derivative Optional output for dR_omp/dr.
- * @return Outboard major radius [m], or NaN for dR_omp/dr<=0 or nonfinite arithmetic.
- */
-static double
-gen_miller_R_omp_at_r(
-  const struct gkyl_gen_miller_eqdsk_inp *inp, double radius, double r_max, double *derivative
-)
-{
-  double a_shift = gen_miller_profile(inp->a_shift, inp->a_shift_ctx, radius, 0), rda_shift = 0;
-  if (inp->a_shift && radius > 0) {
-    double nodes[2];
-    bool one_sided = gen_miller_stencil(radius, r_max, nodes);
-    rda_shift = gen_miller_rderiv(
-      one_sided, a_shift, gen_miller_profile(inp->a_shift, inp->a_shift_ctx, nodes[0], 0),
-      gen_miller_profile(inp->a_shift, inp->a_shift_ctx, nodes[1], 0)
-    );
-  }
-  double dR_omp = 1 - (a_shift + 0.5 * rda_shift) * radius / inp->Rmajor_axis;
-  double R_omp = inp->Rmajor_axis - a_shift * radius * radius / (2 * inp->Rmajor_axis) + radius;
-  if (!gkyl_is_dfinite(dR_omp) || dR_omp <= 0 || !gkyl_is_dfinite(R_omp) || R_omp <= 0) {
-    return gen_miller_nan();
-  }
-  if (derivative) {
-    *derivative = dR_omp;
-  }
-  return R_omp;
-}
-
-// Locate a target with respect to the surface of a given minor radius: negative
-// if the target is outside, positive if it is on or inside, 0 for an invalid or folded surface.
-typedef int (*gen_miller_side_t)(double radius, const void *ctx);
-
-/**
- * Find the minor radius of the surface through a target by bracketed bisection.
- * Without an upper bracket, march outwards and stop at the first surface that
- * contains the target; approach folds or undefined profiles by halving the step.
- *
- * @param side Function locating the target with respect to a surface.
- * @param ctx Context of the side function.
- * @param lower Radius of a surface that does not contain the target [m].
- * @param upper Radius of a surface that contains the target [m], or lower if unknown.
- * @param step Initial marching step [m].
- * @return Miller minor radius [m], or NaN if the target cannot be bracketed.
- */
-static double
-gen_miller_find_r(gen_miller_side_t side, const void *ctx, double lower, double upper, double step)
-{
-  for (int iter = 0; upper <= lower; ++iter) {
-    double trial = lower + step;
-    if (iter == 2048 || trial <= lower) {
-      return gen_miller_nan();
-    }
-    int where = side(trial, ctx);
-    if (where > 0) {
-      upper = trial;
-    } else if (where < 0) {
-      lower = trial;
-    } else {
-      step *= 0.5;
-    }
-    if (iter % 32 == 31) {
-      step *= 1.5;
-    }
-  }
-
-  for (int iter = 0; iter < 100; ++iter) {
-    double middle = 0.5 * (lower + upper);
-    if (middle <= lower || middle >= upper) {
-      break;
-    }
-    int where = side(middle, ctx);
-    if (where == 0) {
-      return gen_miller_nan();
-    }
-    if (where < 0) {
-      lower = middle;
-    } else {
-      upper = middle;
-    }
-  }
-  return 0.5 * (lower + upper);
-}
-
-struct gen_miller_point_ctx {
-  const struct gkyl_gen_miller_eqdsk_inp *inp;
-  double r_max, Rmajor, Zvert;
-};
-
-/**
- * Locate an outboard-midplane point with respect to a surface.
- *
- * @param radius Miller minor radius of the surface [m].
- * @param ctx Point and geometry (struct gen_miller_point_ctx).
- * @return Side of the surface, see gen_miller_side_t.
- */
-static int
-gen_miller_omp_side(double radius, const void *ctx)
-{
-  const struct gen_miller_point_ctx *point = ctx;
-  double R_omp = gen_miller_R_omp_at_r(point->inp, radius, point->r_max, NULL);
-  return !gkyl_is_dfinite(R_omp) ? 0 : R_omp < point->Rmajor ? -1 : 1;
 }
 
 double
 gkyl_gen_miller_eqdsk_R_omp_at_rminor(const struct gkyl_gen_miller_eqdsk_inp *inp, double rminor)
 {
-  if (!inp || !gkyl_is_dfinite(rminor) || rminor < 0 || !gkyl_is_dfinite(inp->Rmajor_axis) ||
-      inp->Rmajor_axis <= 0) {
+  if (!inp || !gkyl_is_dfinite(inp->Rmajor_axis) || inp->Rmajor_axis <= 0) {
     return gen_miller_nan();
   }
-  return gen_miller_R_omp_at_r(inp, rminor, rminor, NULL);
+  // Inputs may define the kappa and delta profiles from this map, so do not evaluate them.
+  struct gkyl_gen_miller_eqdsk_inp shift = {
+    .a_shift = inp->a_shift,
+    .a_shift_ctx = inp->a_shift_ctx,
+  };
+  struct gen_miller_shape shape;
+  if (!gen_miller_resolve_shape(&shift, rminor, rminor, &shape)) {
+    return gen_miller_nan();
+  }
+  double derivative = 1 - (shape.a_shift + 0.5 * shape.rda_shift) * rminor / inp->Rmajor_axis;
+  double R_omp =
+    inp->Rmajor_axis - shape.a_shift * rminor * rminor / (2 * inp->Rmajor_axis) + rminor;
+  if (!gkyl_is_dfinite(derivative) || derivative <= 0 || !gkyl_is_dfinite(R_omp) || R_omp <= 0) {
+    return gen_miller_nan();
+  }
+  return R_omp;
 }
 
 double
@@ -295,43 +136,58 @@ gkyl_gen_miller_eqdsk_rminor_at_R_omp(const struct gkyl_gen_miller_eqdsk_inp *in
       inp->Rmajor_axis <= 0 || R_omp < inp->Rmajor_axis) {
     return gen_miller_nan();
   }
-  double offset = R_omp - inp->Rmajor_axis;
-  if (offset == 0) {
-    return 0;
+  struct gkyl_gen_miller_eqdsk_inp shift = {
+    .a_shift = inp->a_shift,
+    .a_shift_ctx = inp->a_shift_ctx,
+  };
+  struct gen_miller_shape shape;
+  double offset = R_omp - inp->Rmajor_axis, rminor = offset;
+  // Iterate on the shift at the root of the constant-shift map; a constant shift converges at once.
+  for (int iter = 0; iter < 1000; ++iter) {
+    if (!gen_miller_resolve_shape(&shift, rminor, rminor, &shape)) {
+      return gen_miller_nan();
+    }
+    double disc = 1 - 2 * shape.a_shift * offset / inp->Rmajor_axis;
+    if (!gkyl_is_dfinite(disc) || disc <= 0) {
+      return gen_miller_nan();
+    }
+    // Rationalized root avoids cancellation for small shift or radius.
+    double previous = rminor;
+    rminor = 2 * offset / (1 + sqrt(disc));
+    if (fabs(rminor - previous) <= 4 * DBL_EPSILON * rminor) {
+      double derivative = 1 - (shape.a_shift + 0.5 * shape.rda_shift) * rminor / inp->Rmajor_axis;
+      return gkyl_is_dfinite(derivative) && derivative > 0 ? rminor : gen_miller_nan();
+    }
   }
-  struct gen_miller_point_ctx point = {inp, DBL_MAX, R_omp, inp->Zvert_axis};
-  double rminor = gen_miller_find_r(gen_miller_omp_side, &point, 0, 0, offset / 32);
-  if (!gkyl_is_dfinite(rminor)) {
-    return gen_miller_nan();
-  }
-  // Within sqrt(epsilon) of the turning point the root is not resolved in double precision.
-  double derivative;
-  double mapped_R = gen_miller_R_omp_at_r(inp, rminor, rminor, &derivative);
-  if (!gkyl_is_dfinite(mapped_R) || fabs(mapped_R - R_omp) > 1e-12 * inp->Rmajor_axis ||
-      derivative <= sqrt(64 * DBL_EPSILON)) {
-    return gen_miller_nan();
-  }
-  return rminor;
+  return gen_miller_nan();
 }
 
 /**
- * Evaluate the Miller surface map for a resolved shape.
+ * Evaluate the surface map and its determinant (R_r*Z_theta - R_theta*Z_r)/r, including
+ * the finite axis limit.
  *
  * @param inp Miller geometry input.
  * @param shape Shaping parameters at the minor radius.
- * @param radius Miller minor radius [m].
- * @param theta Miller poloidal angle [rad].
- * @param rz Output cylindrical R,Z [m].
+ * @param radius Miller minor radius in meters.
+ * @param theta Poloidal angle in radians.
+ * @param rz Output cylindrical R,Z in meters.
+ * @return Dimensionless R-Z map determinant divided by minor radius.
  */
-static void
-gen_miller_RZ_map(
+static double
+gen_miller_RZdet_over_r(
   const struct gkyl_gen_miller_eqdsk_inp *inp, const struct gen_miller_shape *shape, double radius,
   double theta, double rz[2]
 )
 {
-  rz[0] = inp->Rmajor_axis - shape->a_shift * radius * radius / (2 * inp->Rmajor_axis) +
-          radius * cos(theta + shape->eta * sin(theta));
-  rz[1] = inp->Zvert_axis + shape->kappa * radius * sin(theta);
+  double sint = sin(theta), cost = cos(theta), angle = theta + shape->eta * sint;
+  double sina = sin(angle), cosa = cos(angle);
+  rz[0] =
+    inp->Rmajor_axis - shape->a_shift * radius * radius / (2 * inp->Rmajor_axis) + radius * cosa;
+  rz[1] = inp->Zvert_axis + shape->kappa * radius * sint;
+  double R_r = cosa - (shape->a_shift + 0.5 * shape->rda_shift) * radius / inp->Rmajor_axis -
+               shape->rdeta * sint * sina;
+  return shape->kappa * R_r * cost +
+         (shape->kappa + shape->rdkappa) * (1 + shape->eta * cost) * sina * sint;
 }
 
 void
@@ -340,141 +196,11 @@ gkyl_gen_miller_eqdsk_RZ_at_rtheta(
 )
 {
   struct gen_miller_shape shape;
-  if (!gen_miller_shape_at_r(&up->inp, radius, up->info.rminor_guard, &shape)) {
+  if (!gen_miller_resolve_shape(&up->inp, radius, up->info.rminor_guard, &shape)) {
     rz[0] = rz[1] = gen_miller_nan();
     return;
   }
-  gen_miller_RZ_map(&up->inp, &shape, radius, theta, rz);
-}
-
-/**
- * Evaluate (R_r*Z_theta - R_theta*Z_r)/r, including its finite axis limit and
- * the radial variation of the shape.
- *
- * @param inp Miller geometry input.
- * @param shape Shaping parameters and derivatives at the minor radius.
- * @param radius Miller minor radius in meters.
- * @param theta Poloidal angle in radians.
- * @return Dimensionless R-Z map determinant divided by minor radius.
- */
-static double
-gen_miller_RZdet_over_r(
-  const struct gkyl_gen_miller_eqdsk_inp *inp, const struct gen_miller_shape *shape, double radius,
-  double theta
-)
-{
-  double sint = sin(theta), cost = cos(theta), angle = theta + shape->eta * sint;
-  double sina = sin(angle);
-  double R_r = cos(angle) - (shape->a_shift + 0.5 * shape->rda_shift) * radius / inp->Rmajor_axis -
-               shape->rdeta * sint * sina;
-  return shape->kappa * R_r * cost +
-         (shape->kappa + shape->rdkappa) * (1 + shape->eta * cost) * sina * sint;
-}
-
-/**
- * Express a point in the auxiliary coordinates u=r*cos(theta), v=r*sin(theta)
- * of the surface with minor radius r. The point lies on that surface if hypot(u,v)=r,
- * and inside it if hypot(u,v)<r.
- *
- * @param inp Miller geometry input.
- * @param shape Shaping parameters at the minor radius.
- * @param radius Miller minor radius of the surface [m], positive.
- * @param Rmajor Cylindrical major radius of the point [m].
- * @param Zvert Vertical coordinate of the point [m].
- * @param uv Output coordinates u,v [m]; u is not set if |v|>radius.
- * @return False if |v|>radius, where the surface does not reach the point's height.
- */
-static bool
-gen_miller_uv_at_RZ(
-  const struct gkyl_gen_miller_eqdsk_inp *inp, const struct gen_miller_shape *shape, double radius,
-  double Rmajor, double Zvert, double uv[2]
-)
-{
-  uv[1] = (Zvert - inp->Zvert_axis) / shape->kappa;
-  if (fabs(uv[1]) > radius) {
-    return false;
-  }
-  // R = R_center + r*cos(theta+beta), with beta = eta*sin(theta) = eta*v/r and |beta|<pi/2.
-  double beta = shape->eta * uv[1] / radius;
-  double R_center = inp->Rmajor_axis - shape->a_shift * radius * radius / (2 * inp->Rmajor_axis);
-  uv[0] = (Rmajor - R_center + uv[1] * sin(beta)) / cos(beta);
-  return true;
-}
-
-/**
- * Locate a point of the poloidal plane with respect to a surface.
- *
- * @param radius Miller minor radius of the surface [m].
- * @param ctx Point and geometry (struct gen_miller_point_ctx).
- * @return Side of the surface, see gen_miller_side_t.
- */
-static int
-gen_miller_RZ_side(double radius, const void *ctx)
-{
-  const struct gen_miller_point_ctx *point = ctx;
-  struct gen_miller_shape shape;
-  if (!gen_miller_shape_at_r(point->inp, radius, point->r_max, &shape)) {
-    return 0;
-  }
-  // The surface must move outwards at both midplanes.
-  double shift_rate = (shape.a_shift + 0.5 * shape.rda_shift) * radius / point->inp->Rmajor_axis;
-  if (!gkyl_is_dfinite(shift_rate) || fabs(shift_rate) >= 1) {
-    return 0;
-  }
-  double uv[2];
-  if (!gen_miller_uv_at_RZ(point->inp, &shape, radius, point->Rmajor, point->Zvert, uv)) {
-    return -1;
-  }
-  return hypot(uv[0], uv[1]) > radius ? -1 : 1;
-}
-
-bool
-gen_miller_rtheta_at_RZ(
-  const struct gkyl_gen_miller_eqdsk_inp *inp, double r_max, double Rmajor, double Zvert,
-  double rtheta[2]
-)
-{
-  double scale = hypot(Rmajor - inp->Rmajor_axis, Zvert - inp->Zvert_axis);
-  if (!gkyl_is_dfinite(scale)) {
-    return false;
-  }
-  rtheta[0] = rtheta[1] = 0;
-  if (scale == 0) {
-    return true;
-  }
-
-  struct gen_miller_point_ctx point = {inp, r_max, Rmajor, Zvert};
-  double lower = 0, upper = 0;
-  if (r_max < DBL_MAX) {
-    int where = gen_miller_RZ_side(r_max, &point);
-    if (where == 0) {
-      return false;
-    }
-    upper = r_max;
-    lower = where > 0 ? 0 : r_max;
-  }
-  double radius = gen_miller_find_r(gen_miller_RZ_side, &point, lower, upper, scale / 32);
-  struct gen_miller_shape shape;
-  if (!gkyl_is_dfinite(radius) || radius <= 0 ||
-      !gen_miller_shape_at_r(inp, radius, r_max, &shape)) {
-    return false;
-  }
-
-  // Bisection can stop one round-off below the surface tip, where |v|=r.
-  double uv[2];
-  if (!gen_miller_uv_at_RZ(inp, &shape, radius * (1 + 4 * DBL_EPSILON), Rmajor, Zvert, uv)) {
-    return false;
-  }
-  double theta = atan2(uv[1], uv[0]), rz[2];
-  gen_miller_RZ_map(inp, &shape, radius, theta, rz);
-  double residual = hypot(rz[0] - Rmajor, rz[1] - Zvert);
-  if (!gkyl_is_dfinite(residual) || residual > 1e-12 * inp->Rmajor_axis ||
-      gen_miller_RZdet_over_r(inp, &shape, radius, theta) <= 0) {
-    return false;
-  }
-  rtheta[0] = radius;
-  rtheta[1] = theta;
-  return true;
+  gen_miller_RZdet_over_r(&up->inp, &shape, radius, theta, rz);
 }
 
 /**
@@ -487,7 +213,7 @@ gen_miller_rtheta_at_RZ(
 static double
 gen_miller_q_at_r(const gkyl_gen_miller_eqdsk *up, double radius)
 {
-  double R_omp = gen_miller_R_omp_at_r(&up->inp, radius, up->info.rminor_guard, NULL);
+  double R_omp = gkyl_gen_miller_eqdsk_R_omp_at_rminor(&up->inp, radius);
   return gkyl_is_dfinite(R_omp) ? up->inp.qsafety(R_omp, up->inp.qsafety_ctx) : gen_miller_nan();
 }
 
@@ -506,7 +232,7 @@ gen_miller_dpsids_at_s(const gkyl_gen_miller_eqdsk *up, double s)
   double radius = sqrt(s), q = gen_miller_q_at_r(up, radius), previous = 0;
   struct gen_miller_shape shape;
   if (!gkyl_is_dfinite(q) || q <= 0 ||
-      !gen_miller_shape_at_r(&up->inp, radius, up->info.rminor_guard, &shape)) {
+      !gen_miller_resolve_shape(&up->inp, radius, up->info.rminor_guard, &shape)) {
     return gen_miller_nan();
   }
 
@@ -514,8 +240,7 @@ gen_miller_dpsids_at_s(const gkyl_gen_miller_eqdsk *up, double s)
     double sum = 0;
     for (int j = 0; j < count; ++j) {
       double theta = 2 * M_PI * j / count, rz[2];
-      gen_miller_RZ_map(&up->inp, &shape, radius, theta, rz);
-      double det = gen_miller_RZdet_over_r(&up->inp, &shape, radius, theta);
+      double det = gen_miller_RZdet_over_r(&up->inp, &shape, radius, theta, rz);
       if (rz[0] <= 0 || det <= 0) {
         return gen_miller_nan();
       }
@@ -785,9 +510,9 @@ gkyl_gen_miller_eqdsk_set_binormal_extents(
 
   double requested_Ly = y_bounds[1] - y_bounds[0];
   double modes = round(2 * M_PI * Cy / requested_Ly);
-  if (!gkyl_is_dfinite(r0) || r0 <= 0 || !gkyl_is_dfinite(q0) || q0 <= 0 ||
-      !gkyl_is_dfinite(Cy) || Cy <= 0 || !gkyl_is_dfinite(requested_Ly) || requested_Ly <= 0 ||
-      !gkyl_is_dfinite(modes) || modes < 1 || modes > INT_MAX) {
+  if (!gkyl_is_dfinite(r0) || r0 <= 0 || !gkyl_is_dfinite(q0) || q0 <= 0 || !gkyl_is_dfinite(Cy) ||
+      Cy <= 0 || !gkyl_is_dfinite(requested_Ly) || requested_Ly <= 0 || !gkyl_is_dfinite(modes) ||
+      modes < 1 || modes > INT_MAX) {
     return false;
   }
   int n_tor = (int)modes;
@@ -814,85 +539,39 @@ gkyl_gen_miller_eqdsk_set_binormal_extents(
 /**
  * Evaluate the poloidal arc-length integrand normalized by minor radius.
  *
- * @param shape Shaping parameters at the minor radius.
  * @param theta Miller poloidal angle [rad].
+ * @param kappa Resolved elongation.
+ * @param eta Arcsine of triangularity [rad].
  * @return Dimensionless sqrt(R_theta^2 + Z_theta^2)/r, including its axis limit.
  */
 static double
-gen_miller_arc_speed(const struct gen_miller_shape *shape, double theta)
+gen_miller_arc_length_integrand(double theta, double kappa, double eta)
 {
   double cost = cos(theta);
-  double Rt = -(1 + shape->eta * cost) * sin(theta + shape->eta * sin(theta));
-  return hypot(Rt, shape->kappa * cost);
+  double Rt = -(1 + eta * cost) * sin(theta + eta * sin(theta));
+  return hypot(Rt, kappa * cost);
 }
 
 /**
- * Expand the normalized poloidal arc length of a surface in a sine series,
- * theta_tok = theta + sum_n coef[n]*sin(n*theta). The arc-length integrand is smooth,
- * even, and periodic, so its cosine coefficients converge exponentially.
+ * Integrate the unit-radius arc length on one small angle interval with 8-point
+ * Gauss-Legendre quadrature.
  *
- * @param shape Shaping parameters at the minor radius.
- * @param coef Output coefficients, of size MILLER_ARC_MODES; coef[0] is unused.
- * @return Number of entries set in coef, or 0 if the series is not resolved.
- */
-static int
-gen_miller_arc_series(const struct gen_miller_shape *shape, double *coef)
-{
-  double speed[MILLER_ARC_MODES + 1], cosine[2 * MILLER_ARC_MODES];
-  for (int count = 32; count <= MILLER_ARC_MODES; count *= 2) {
-    double mean = 0, tail = 0;
-    for (int j = 0; j < 2 * count; ++j) {
-      cosine[j] = cos(M_PI * j / count);
-    }
-    for (int j = 0; j <= count; ++j) {
-      // Trapezoidal weights on [0,pi], normalized to a unit sum.
-      speed[j] = gen_miller_arc_speed(shape, M_PI * j / count) / (j % count ? count : 2 * count);
-      mean += speed[j];
-    }
-    for (int n = 1; n < count; ++n) {
-      double sum = 0;
-      for (int j = 0; j <= count; ++j) {
-        sum += speed[j] * cosine[(n * j) % (2 * count)];
-      }
-      coef[n] = 2 * sum / (n * mean);
-      if (4 * n >= 3 * count) {
-        tail = fmax(tail, fabs(n * coef[n]));
-      }
-    }
-    if (tail < 1e-13) {
-      return count;
-    }
-  }
-  return 0;
-}
-
-/**
- * Evaluate angle + sum_n sign^n*coef[n]*sin(n*angle) and its derivative.
- *
- * @param count Number of entries in coef.
- * @param coef Arc-length series coefficients.
- * @param sign 1 for angles measured from the outboard midplane, -1 from the inboard one.
- * @param angle Miller angle measured from the selected midplane [rad].
- * @param derivative Output derivative with respect to the angle.
- * @return Normalized arc length from the selected midplane [rad].
+ * @param shape Shaping parameters of the surface.
+ * @param lower Lower Miller angle [rad].
+ * @param upper Upper Miller angle [rad].
+ * @return Unit-radius poloidal arc length on the interval.
  */
 static double
-gen_miller_arc_eval(int count, const double *coef, int sign, double angle, double *derivative)
+gen_miller_arc_interval(const struct gen_miller_shape *shape, double lower, double upper)
 {
-  double cosa = cos(angle), sin_prev = 0, sin_n = sin(angle), cos_prev = 1, cos_n = cosa;
-  double value = angle, factor = 1;
-  *derivative = 1;
-  for (int n = 1; n < count; ++n) {
-    factor *= sign;
-    value += factor * coef[n] * sin_n;
-    *derivative += factor * n * coef[n] * cos_n;
-    double sin_next = 2 * cosa * sin_n - sin_prev, cos_next = 2 * cosa * cos_n - cos_prev;
-    sin_prev = sin_n;
-    sin_n = sin_next;
-    cos_prev = cos_n;
-    cos_n = cos_next;
+  double center = (lower + upper) / 2, half = (upper - lower) / 2, sum = 0;
+  for (int j = 0; j < 8; ++j) {
+    sum += gkyl_gauss_weights_8[j] *
+           gen_miller_arc_length_integrand(
+             center + half * gkyl_gauss_ordinates_8[j], shape->kappa, shape->eta
+           );
   }
-  return value;
+  return half * sum;
 }
 
 double
@@ -902,24 +581,32 @@ gkyl_gen_miller_eqdsk_theta_tok_at_theta(
 {
   struct gen_miller_shape shape;
   if (!gkyl_is_dfinite(thetaMiller) || fabs(thetaMiller) > M_PI ||
-      !gen_miller_shape_at_r(inp, rminor, rminor, &shape)) {
+      !gen_miller_resolve_shape(inp, rminor, rminor, &shape)) {
     return gen_miller_nan();
   }
   if (thetaMiller == 0 || fabs(thetaMiller) == M_PI || (shape.kappa == 1 && shape.delta == 0)) {
     return thetaMiller;
   }
 
-  double coef[MILLER_ARC_MODES], derivative;
-  int count = gen_miller_arc_series(&shape, coef);
-  if (count == 0) {
+  // Integrate to the nearest midplane so tiny endpoint exclusions remain resolved.
+  double angle = fabs(thetaMiller), half_arc = 0, part = 0;
+  bool complement = angle > M_PI / 2;
+  double lower = complement ? angle : 0;
+  double width = complement ? M_PI - angle : angle;
+  int count = MILLER_ARC_NODES - 1;
+  for (int j = 0; j < count; ++j) {
+    half_arc += gen_miller_arc_interval(&shape, M_PI * j / count, M_PI * (j + 1) / count);
+    part +=
+      gen_miller_arc_interval(&shape, lower + width * j / count, lower + width * (j + 1) / count);
+  }
+  double theta_tok = M_PI * part / half_arc;
+  if (complement) {
+    theta_tok = M_PI - theta_tok;
+  }
+  if (!gkyl_is_dfinite(theta_tok) || theta_tok < 0 || theta_tok > M_PI) {
     return gen_miller_nan();
   }
-  // Measure from the nearest midplane so tiny endpoint exclusions remain resolved.
-  double angle = fabs(thetaMiller);
-  double theta_tok = angle <= M_PI / 2 ?
-                       gen_miller_arc_eval(count, coef, 1, angle, &derivative) :
-                       M_PI - gen_miller_arc_eval(count, coef, -1, M_PI - angle, &derivative);
-  return copysign(fmax(0, fmin(M_PI, theta_tok)), thetaMiller);
+  return copysign(theta_tok, thetaMiller);
 }
 
 double
@@ -928,39 +615,36 @@ gkyl_gen_miller_eqdsk_theta_at_theta_tok(
 )
 {
   struct gen_miller_shape shape;
-  if (!gkyl_is_dfinite(theta_tok) || fabs(theta_tok) > M_PI || !gkyl_is_dfinite(rminor) ||
+  if (!gkyl_is_dfinite(theta_tok) || fabs(theta_tok) > M_PI ||
       rminor > up->info.rminor_guard * (1 + 4 * DBL_EPSILON) ||
-      !gen_miller_shape_at_r(&up->inp, rminor, up->info.rminor_guard, &shape)) {
+      !gen_miller_resolve_shape(&up->inp, rminor, up->info.rminor_guard, &shape)) {
     return gen_miller_nan();
   }
   if (theta_tok == 0 || fabs(theta_tok) == M_PI) {
     return theta_tok;
   }
-
-  double coef[MILLER_ARC_MODES];
-  int count = gen_miller_arc_series(&shape, coef);
-  if (count == 0) {
-    return gen_miller_nan();
+  // Unit-radius arc length of this surface from Miller angle 0 to pi.
+  double arc[MILLER_ARC_NODES] = {0}, step = M_PI / (MILLER_ARC_NODES - 1);
+  for (int j = 1; j < MILLER_ARC_NODES; ++j) {
+    arc[j] = arc[j - 1] + gen_miller_arc_interval(&shape, (j - 1) * step, j * step);
   }
-  // Newton iteration on the increasing arc length, safeguarded by bisection.
-  double target = fabs(theta_tok), theta = target, lower = 0, upper = M_PI;
-  for (int iter = 0; iter < 100; ++iter) {
-    double derivative;
-    double residual = gen_miller_arc_eval(count, coef, 1, theta, &derivative) - target;
-    if (residual > 0) {
-      upper = theta;
+  double target = fabs(theta_tok) / M_PI * arc[MILLER_ARC_NODES - 1];
+  int lower = 0, upper = MILLER_ARC_NODES - 1;
+  while (upper - lower > 1) {
+    int mid = (lower + upper) / 2;
+    if (arc[mid] < target) {
+      lower = mid;
     } else {
-      lower = theta;
+      upper = mid;
     }
-    double next = theta - residual / derivative;
-    if (!(next >= lower && next <= upper)) {
-      next = 0.5 * (lower + upper);
-    }
-    bool converged = fabs(next - theta) <= 4 * DBL_EPSILON * M_PI;
-    theta = next;
-    if (converged) {
-      break;
-    }
+  }
+  double angle_lo = lower * step;
+  double theta = angle_lo + step * (target - arc[lower]) / (arc[upper] - arc[lower]);
+  // Refine within the table interval.
+  for (int iter = 0; iter < 5; ++iter) {
+    double residual = arc[lower] + gen_miller_arc_interval(&shape, angle_lo, theta) - target;
+    theta -= residual / gen_miller_arc_length_integrand(theta, shape.kappa, shape.eta);
+    theta = fmax(angle_lo, fmin(upper * step, theta));
   }
   return copysign(theta, theta_tok);
 }
@@ -1024,11 +708,11 @@ gkyl_gen_miller_eqdsk_inew(const struct gkyl_gen_miller_eqdsk_inp *inp)
     valid = valid && gkyl_is_dfinite(params[j]);
   }
   if (!valid || inp->Rmajor_axis <= 0 || inp->bmag_axis == 0 ||
-      inp->Rmajor_LCFS <= inp->Rmajor_axis || up->inp.rtol < 1e-13 || up->inp.rtol > 1e-3 ||
-      up->inp.guard_fraction <= 0 || up->inp.num_nodes_Rmajor < 5 ||
-      up->inp.num_nodes_Zvert < 5 || up->inp.num_nodes_Rmajor > 999 ||
-      up->inp.num_nodes_Zvert > 999 || up->inp.num_nodes_Rmajor % 2 == 0 ||
-      up->inp.num_nodes_Zvert % 2 == 0) {
+      inp->Rmajor_LCFS <= inp->Rmajor_axis ||
+      up->inp.rtol < 1e-13 || up->inp.rtol > 1e-3 || up->inp.guard_fraction <= 0 ||
+      up->inp.num_nodes_Rmajor < 5 || up->inp.num_nodes_Zvert < 5 ||
+      up->inp.num_nodes_Rmajor > 999 || up->inp.num_nodes_Zvert > 999 ||
+      up->inp.num_nodes_Rmajor % 2 == 0 || up->inp.num_nodes_Zvert % 2 == 0) {
     gen_miller_error("Invalid Miller parameters or odd R-Z node counts (5..999)");
     goto fail;
   }
@@ -1065,7 +749,7 @@ gkyl_gen_miller_eqdsk_inew(const struct gkyl_gen_miller_eqdsk_inp *inp)
   for (int ir = 0; ir <= 256; ++ir) {
     double radius = up->info.rminor_guard * ir / 256, q = gen_miller_q_at_r(up, radius);
     struct gen_miller_shape shape;
-    if (!gen_miller_shape_at_r(&up->inp, radius, up->info.rminor_guard, &shape)) {
+    if (!gen_miller_resolve_shape(&up->inp, radius, up->info.rminor_guard, &shape)) {
       gen_miller_error("Shaping must be finite, with kappa>0 and |delta|<1, up to the guard");
       goto fail;
     }
@@ -1075,8 +759,8 @@ gkyl_gen_miller_eqdsk_inew(const struct gkyl_gen_miller_eqdsk_inp *inp)
     }
     for (int it = 0; it <= 1024; ++it) {
       double theta = 2 * M_PI * it / 1024, rz[2];
-      gen_miller_RZ_map(&up->inp, &shape, radius, theta, rz);
-      if (rz[0] <= 0 || gen_miller_RZdet_over_r(&up->inp, &shape, radius, theta) <= 0) {
+      double det = gen_miller_RZdet_over_r(&up->inp, &shape, radius, theta, rz);
+      if (rz[0] <= 0 || det <= 0) {
         gen_miller_error("Physical Miller surfaces fold or cross R=0");
         goto fail;
       }
@@ -1218,9 +902,9 @@ gkyl_gen_miller_eqdsk_inew_for_domain(
   if (!inp || !x_bounds || !psi_bounds || !gkyl_is_dfinite(x_bounds[0]) ||
       !gkyl_is_dfinite(x_bounds[1]) || x_bounds[0] >= x_bounds[1] ||
       (inp->input_coord_limits_type[0] != GKYL_GK_GEOMETRY_COORD_UNSPECIFIED &&
-      inp->input_coord_limits_type[0] != GKYL_GK_GEOMETRY_COORD_RADIAL_PSI_POL &&
-      inp->input_coord_limits_type[0] != GKYL_GK_GEOMETRY_COORD_RADIAL_RHO_POL &&
-      inp->input_coord_limits_type[0] != GKYL_GK_GEOMETRY_COORD_RADIAL_R_OMP)) {
+       inp->input_coord_limits_type[0] != GKYL_GK_GEOMETRY_COORD_RADIAL_PSI_POL &&
+       inp->input_coord_limits_type[0] != GKYL_GK_GEOMETRY_COORD_RADIAL_RHO_POL &&
+       inp->input_coord_limits_type[0] != GKYL_GK_GEOMETRY_COORD_RADIAL_R_OMP)) {
     gen_miller_error("Invalid radial extent type or domain bounds");
     return NULL;
   }
@@ -1311,6 +995,76 @@ gkyl_gen_miller_eqdsk_inew_for_domain(
   return NULL;
 }
 
+bool
+gen_miller_rtheta_at_RZ(
+  const struct gkyl_gen_miller_eqdsk_inp *inp, double r_max, double Rmajor, double Zvert,
+  double rtheta[2]
+)
+{
+  double diffR = Rmajor - inp->Rmajor_axis, diffZ = Zvert - inp->Zvert_axis;
+  double scale = hypot(diffR, diffZ);
+  if (!gkyl_is_dfinite(scale)) {
+    return false;
+  }
+  rtheta[0] = rtheta[1] = 0;
+  if (scale == 0) {
+    return true;
+  }
+
+  // March outwards to the first surface containing the point, halving the step to approach
+  // folds or undefined profiles, then bisect to adjacent floating-point numbers. A known
+  // coverage is tried whole, otherwise use short steps to remain close to the point.
+  double lower = 0, upper = DBL_MAX, step = r_max < DBL_MAX ? r_max : scale / 32;
+  double u_upper = 0, v_upper = 0;
+  struct gen_miller_shape shape;
+  for (int iter = 1; iter <= 2048; ++iter) {
+    bool bracketed = upper < DBL_MAX;
+    double radius = bracketed ? 0.5 * (lower + upper) : lower + step;
+    if (radius <= lower || radius >= upper) {
+      break;
+    }
+    // Surfaces must move outwards at both midplanes.
+    if (!gen_miller_resolve_shape(inp, radius, r_max, &shape) ||
+        fabs(shape.a_shift + 0.5 * shape.rda_shift) * radius >= inp->Rmajor_axis) {
+      if (bracketed) {
+        return false;
+      }
+      step *= 0.5;
+      continue;
+    }
+    // Auxiliary coordinates u=r*cos(theta), v=r*sin(theta) of the point. It is on the surface
+    // if hypot(u,v)=r, and inside if hypot(u,v)<r; the surface does not reach points with |v|>r.
+    double v = diffZ / shape.kappa, beta = shape.eta * fmax(-1, fmin(1, v / radius));
+    double center_shift = shape.a_shift * radius * radius / (2 * inp->Rmajor_axis);
+    double u = (diffR + center_shift + v * sin(beta)) / cos(beta);
+    if (hypot(u, v) > radius) {
+      lower = radius;
+    } else {
+      upper = radius;
+      u_upper = u;
+      v_upper = v;
+    }
+    if (iter % 32 == 0) {
+      step *= 1.5;
+    }
+  }
+
+  if (upper == DBL_MAX || !gen_miller_resolve_shape(inp, upper, r_max, &shape)) {
+    return false;
+  }
+  double theta = atan2(v_upper, u_upper), rz[2];
+  double det = gen_miller_RZdet_over_r(inp, &shape, upper, theta, rz);
+  double residual = hypot(rz[0] - Rmajor, rz[1] - Zvert);
+  // Within sqrt(epsilon) of a fold the root is not resolved in double precision.
+  if (!gkyl_is_dfinite(residual) || residual > 1e-12 * inp->Rmajor_axis ||
+      det <= sqrt(64 * DBL_EPSILON) * shape.kappa) {
+    return false;
+  }
+  rtheta[0] = upper;
+  rtheta[1] = theta;
+  return true;
+}
+
 /**
  * Interpolate dpsi/d(r^2) using the same Hermite profile integrated for flux.
  *
@@ -1345,18 +1099,18 @@ gkyl_gen_miller_eqdsk_bmag_at_RZ(const gkyl_gen_miller_eqdsk *up, double Rmajor,
   if (!up || !gkyl_is_dfinite(Rmajor) || !gkyl_is_dfinite(Zvert) || Rmajor <= 0) {
     gkyl_exit("Miller magnetic field: invalid query coordinates or equilibrium.");
   }
-  double rtheta[2], r_guard = up->info.rminor_guard;
+  double rtheta[2], rz[2], r_guard = up->info.rminor_guard;
   struct gen_miller_shape shape;
-  if (!gen_miller_rtheta_at_RZ(&up->inp, r_guard, Rmajor, Zvert, rtheta) ||
-      rtheta[0] > r_guard || !gen_miller_shape_at_r(&up->inp, rtheta[0], r_guard, &shape)) {
+  if (!gen_miller_rtheta_at_RZ(&up->inp, r_guard, Rmajor, Zvert, rtheta) || rtheta[0] > r_guard ||
+      !gen_miller_resolve_shape(&up->inp, rtheta[0], r_guard, &shape)) {
     gkyl_exit("Miller magnetic field: query outside physical coverage or inverse failed.");
   }
 
-  // |grad(psi)| = psi'(r)*|grad(r)|, where |grad(r)| = hypot(R_theta,Z_theta)/det is finite
-  // at the axis.
+  // |grad(psi)| = psi'(r)*|grad(r)|, where |grad(r)| = hypot(R_theta,Z_theta)/(r*det) is
+  // finite at the axis.
   double dpsi_dr = 2 * rtheta[0] * gen_miller_g_at_s(up, rtheta[0] * rtheta[0]);
-  double grad_r = gen_miller_arc_speed(&shape, rtheta[1]) /
-                  gen_miller_RZdet_over_r(&up->inp, &shape, rtheta[0], rtheta[1]);
+  double grad_r = gen_miller_arc_length_integrand(rtheta[1], shape.kappa, shape.eta) /
+                  gen_miller_RZdet_over_r(&up->inp, &shape, rtheta[0], rtheta[1], rz);
   double bmag = hypot(dpsi_dr * grad_r, up->fpol) / Rmajor;
   if (!gkyl_is_dfinite(bmag)) {
     gkyl_exit("Miller magnetic field: nonfinite magnitude.");

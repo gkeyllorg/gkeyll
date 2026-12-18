@@ -9,20 +9,22 @@ typedef struct gkyl_gen_miller_eqdsk gkyl_gen_miller_eqdsk;
 struct gkyl_gen_miller_eqdsk_inp {
   // Representation of lower/upper in (radial, binormal, parallel) directions.
   // Zero uses the computational coordinates (psi, alpha, normalized poloidal arc theta).
-  // PARALLEL_THETA_MILLER converts 3x third-direction bounds from Miller angle [rad].
+  // PARALLEL_THETA_MILLER converts 3x third-direction bounds from Miller angle [rad],
+  // on the surface at the middle minor radius of the domain.
   enum gkyl_gk_geometry_coord_type input_coord_limits_type[3];
   double Rmajor_axis, Zvert_axis; // Major radius and vertical position of magnetic axis.
   double bmag_axis; // Signed toroidal field at the magnetic axis [T]; nonzero, sign sets B_phi.
   double Rmajor_LCFS; // Major radius of LCFS at OMP.
-  // Shaping functions presently called with: t=0, xc[0]=0 (Miller minor radius
-  // [m]). If the functions return NULL, they select kappa=1, delta=0, or a_shift=0.
+  // Shaping profiles, called with t=0 and xc[0]=r (Miller minor radius [m]). They must be smooth,
+  // with kappa>0 and |delta|<1, from r=0 to rminor_guard; their radial derivatives are computed by
+  // finite differences. NULL functions select kappa=1, delta=0, or a_shift=0.
   // Elongation.
   void (*kappa)(double t, const double *xc, double *GKYL_RESTRICT out, void *ctx);
   void *kappa_ctx;
   // Triangularity.
   void (*delta)(double t, const double *xc, double *GKYL_RESTRICT out, void *ctx);
   void *delta_ctx;
-  // Shafranov shift amplitude.
+  // Shafranov shift amplitude; surfaces are centered at Rmajor_axis-a_shift*r^2/(2*Rmajor_axis).
   void (*a_shift)(double t, const double *xc, double *GKYL_RESTRICT out, void *ctx);
   void *a_shift_ctx;
   double (*qsafety)(double R_omp, void *ctx); // Safety factor (>0) as a function of major radius.
@@ -79,8 +81,8 @@ bool gkyl_gen_miller_eqdsk_set_binormal_extents(
 /**
  * Construct the host generator and radial flux table; report failures to stderr.
  *
- * @param inp Physical and numerical inputs; shaping callbacks are sampled at construction.
- * The qsafety context must outlive the generator.
+ * @param inp Physical and numerical inputs. The contexts of the shaping and safety-factor
+ * callbacks must outlive the generator.
  * @return New generator, or NULL on failure.
  */
 gkyl_gen_miller_eqdsk *gkyl_gen_miller_eqdsk_inew(const struct gkyl_gen_miller_eqdsk_inp *inp);
@@ -155,8 +157,8 @@ double gkyl_gen_miller_eqdsk_R_omp_at_rminor(
 /**
  * Returns the minor radius where the outboard major radius increases with minor
  * radius; excludes points where dR_omp/dr=0.
- * Marches outwards from the axis and bisects, requiring no generator or flux table; a_shift
- * may be evaluated slightly beyond the returned radius.
+ * Iterates on a cancellation-resistant quadratic root and requires no generator or flux table;
+ * a negative a_shift may be evaluated slightly beyond the returned radius.
  * This checks the outboard branch, not the validity of the entire flux surface.
  *
  * @param inp Non-NULL parameters; Rmajor_axis and the a_shift callback are read.
@@ -195,7 +197,7 @@ double gkyl_gen_miller_eqdsk_r_at_psi(const gkyl_gen_miller_eqdsk *up, double ps
  * @param inp Input parameters; shaping callbacks are read (NULL kappa selects 1).
  * @param rminor Miller minor radius of the surface [m].
  * @param thetaMiller Miller poloidal angle in [-pi,pi] [rad].
- * @return Tokamak angle [rad], or NaN for invalid inputs or an unresolved arc length.
+ * @return Tokamak angle [rad], or NaN for invalid inputs.
  */
 double gkyl_gen_miller_eqdsk_theta_tok_at_theta(
   const struct gkyl_gen_miller_eqdsk_inp *inp, double rminor, double thetaMiller
