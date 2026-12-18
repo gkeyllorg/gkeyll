@@ -5,6 +5,7 @@
 #include <gkyl_array.h>
 #include <gkyl_array_ops.h>
 #include <gkyl_array_rio.h>
+#include <gkyl_null_comm.h>
 #include <gkyl_proj_on_basis.h>
 #include <gkyl_range.h>
 #include <gkyl_rect_decomp.h>
@@ -1333,6 +1334,84 @@ fill_flat_triad_grad(const double *xmu, double *grad)
   }
 }
 
+// Sheared slab in field-aligned coordinates (x, y, z), field along the third
+// tangent: X = LX x, Y = LY (y + S x z), Z = LZ z. The field direction
+// (0, w, LZ)/N, with w = LY S x and N = sqrt(w^2 + LZ^2), turns with x, and the
+// part of t_x across the field is not orthogonal to t_y. Orthonormalized from the
+// last tangent to the first, the triad is (xhat, (0, LZ, -w)/N, (0, w, LZ)/N): the
+// first leg is grad x, while the part of t_x across the field tilts away from it
+// wherever z != 0.
+static const double shear_lx = 1.3, shear_ly = 0.7, shear_lz = 1.1, shear_s = 0.8;
+// Tolerance of the sheared-slab tests with finite-difference gradients along x.
+static const double shear_fd_tol = 1e-3;
+
+static void
+fill_shear_tangents(const double *xmu, double *tan)
+{
+  double x = xmu[0], z = xmu[2];
+  for (int k = 0; k < 9; ++k) {
+    tan[k] = 0.0;
+  }
+  tan[0] = shear_lx;
+  tan[1] = shear_ly * shear_s * z;
+  tan[4] = shear_ly;
+  tan[7] = shear_ly * shear_s * x;
+  tan[8] = shear_lz;
+}
+
+static void
+fill_shear_triad(const double *xmu, double *tri)
+{
+  double w = shear_ly * shear_s * xmu[0];
+  double nrm = sqrt(w * w + shear_lz * shear_lz);
+  for (int k = 0; k < 9; ++k) {
+    tri[k] = 0.0;
+  }
+  tri[0] = 1.0;
+  tri[4] = shear_lz / nrm;
+  tri[5] = -w / nrm;
+  tri[7] = w / nrm;
+  tri[8] = shear_lz / nrm;
+}
+
+static void
+fill_shear_triad_grad(const double *xmu, double *grad)
+{
+  // d/dx of e2 = (0, LZ, -w)/N and bhat = (0, w, LZ)/N, with dw/dx = LY S.
+  double dw = shear_ly * shear_s, w = dw * xmu[0];
+  double nrm3 = pow(w * w + shear_lz * shear_lz, 1.5);
+  for (int k = 0; k < 27; ++k) {
+    grad[k] = 0.0;
+  }
+  grad[4] = -dw * shear_lz * w / nrm3;
+  grad[5] = -dw * shear_lz * shear_lz / nrm3;
+  grad[7] = dw * shear_lz * shear_lz / nrm3;
+  grad[8] = -dw * shear_lz * w / nrm3;
+}
+
+static void
+fill_shear_bhat(const double *xmu, double *b)
+{
+  double w = shear_ly * shear_s * xmu[0];
+  double nrm = sqrt(w * w + shear_lz * shear_lz);
+  b[0] = 0.0;
+  b[1] = w / nrm;
+  b[2] = shear_lz / nrm;
+}
+
+// d t_a/dz^j of the sheared-slab tangents, 3D order [9 j + 3 a + c].
+static void
+fill_shear_tangent_grad(const double *xmu, double *dtan)
+{
+  for (int k = 0; k < 27; ++k) {
+    dtan[k] = 0.0;
+  }
+  // d/dx of t_z
+  dtan[0 * 9 + 3 * 2 + 1] = shear_ly * shear_s;
+  // d/dz of t_x
+  dtan[2 * 9 + 3 * 0 + 1] = shear_ly * shear_s;
+}
+
 // A/B the b-aligned construction against the interior constructor fed the
 // ANALYTIC triad and gradients: the difference is the GS reconstruction (exact
 // for these geometries) plus the finite-difference gradient error.
@@ -1671,6 +1750,291 @@ test_triad_from_tangents_grad_interior_1x3v_cylindrical_deflated()
 }
 
 void
+test_triad_from_tangents_grad_interior_3x3v_sheared()
+{
+  int dir_map[] = {0, 1, 2};
+  double xfixed[] = {0.0, 0.0, 0.0};
+  double confLower[] = {0.5, 0.0, 0.2}, confUpper[] = {1.5, 0.4, 1.0};
+  int confCells[] = {4, 2, 4};
+  test_triad_from_tangents_grad_interior(
+    fill_shear_tangents, fill_shear_tangent_grad, fill_shear_triad, fill_shear_triad_grad,
+    fill_shear_bhat, 3, dir_map, xfixed, confLower, confUpper, confCells, 1e-12
+  );
+}
+
+void
+test_triad_from_tangents_grad_interior_2x3v_sheared_deflated()
+{
+  // (x, z) grid; y removed, as in a 2x gyrokinetic geometry.
+  int dir_map[] = {0, 2, 1};
+  double xfixed[] = {0.0, 0.1, 0.0};
+  double confLower[] = {0.5, 0.2}, confUpper[] = {1.5, 1.0};
+  int confCells[] = {4, 4};
+  test_triad_from_tangents_grad_interior(
+    fill_shear_tangents, fill_shear_tangent_grad, fill_shear_triad, fill_shear_triad_grad,
+    fill_shear_bhat, 2, dir_map, xfixed, confLower, confUpper, confCells, 1e-12
+  );
+}
+
+void
+test_triad_from_tangents_grad_interior_1x3v_sheared_deflated()
+{
+  // z grid; x and y removed, as in a 1x gyrokinetic geometry.
+  int dir_map[] = {2, 0, 1};
+  double xfixed[] = {0.9, 0.1, 0.0};
+  double confLower[] = {0.2}, confUpper[] = {1.0};
+  int confCells[] = {4};
+  test_triad_from_tangents_grad_interior(
+    fill_shear_tangents, fill_shear_tangent_grad, fill_shear_triad, fill_shear_triad_grad,
+    fill_shear_bhat, 1, dir_map, xfixed, confLower, confUpper, confCells, 1e-12
+  );
+}
+
+// --- nodal_from_tangents (Poisson tensor at the Gauss-Legendre nodes) tests ---
+
+// Analytic geometry in Poisson-tensor coordinate order on a grid holding cdim of
+// the three coordinates: grid direction j is 3D coordinate dir_map[j], and the
+// removed coordinates sit at xfixed.
+struct pt_order_ctx {
+  nodal_fill_t fill_tan, fill_tri, fill_grad;
+  int cdim;
+  const int *dir_map;
+  const double *xfixed;
+};
+
+static void
+pt_order_point(const struct pt_order_ctx *ctx, const double *xn, double *x3)
+{
+  for (int q = 0; q < 3; ++q) {
+    x3[q] = ctx->xfixed[q];
+  }
+  for (int j = 0; j < ctx->cdim; ++j) {
+    x3[ctx->dir_map[j]] = xn[j];
+  }
+}
+
+static void
+eval_pt_order_tangents(double t, const double *xn, double *fout, void *ctx)
+{
+  const struct pt_order_ctx *oc = ctx;
+  double x3[3], tan[9];
+  pt_order_point(oc, xn, x3);
+  oc->fill_tan(x3, tan);
+  for (int q = 0; q < 3; ++q) {
+    for (int c = 0; c < 3; ++c) {
+      fout[3 * q + c] = tan[3 * oc->dir_map[q] + c];
+    }
+  }
+}
+
+static void
+eval_pt_order_triad(double t, const double *xn, double *fout, void *ctx)
+{
+  const struct pt_order_ctx *oc = ctx;
+  double x3[3];
+  pt_order_point(oc, xn, x3);
+  oc->fill_tri(x3, fout);
+}
+
+static void
+eval_pt_order_triad_grad(double t, const double *xn, double *fout, void *ctx)
+{
+  const struct pt_order_ctx *oc = ctx;
+  double x3[3], grad[27];
+  pt_order_point(oc, xn, x3);
+  oc->fill_grad(x3, grad);
+  for (int q = 0; q < 3; ++q) {
+    for (int m = 0; m < 9; ++m) {
+      fout[9 * q + m] = grad[9 * oc->dir_map[q] + m];
+    }
+  }
+}
+
+// Coordinate of node k of a nodal range along grid direction j: the two
+// Gauss-Legendre nodes of each cell (interior), or the cell faces (face).
+static double
+node_coord(const struct gkyl_rect_grid *grid, int j, int k, bool face)
+{
+  if (face) {
+    return grid->lower[j] + k * grid->dx[j];
+  }
+  int cell = k / 2, side = k % 2;
+  return grid->lower[j] + (cell + 0.5) * grid->dx[j] +
+         (2 * side - 1) * 0.5 * grid->dx[j] / sqrt(3.0);
+}
+
+// A/B gkyl_vlasov_triad_geom_nodal_from_tangents (the construction of the
+// gyrokinetic neutral species) against gkyl_vlasov_triad_geom_nodal_new fed the
+// ANALYTIC triad and gradients at the same nodes, on a grid holding cdim of the
+// three coordinates. The finite-difference gradients along the grid directions
+// are the only approximation; the face values carry no gradients.
+static void
+test_triad_nodal_from_tangents(
+  nodal_fill_t fill_tan, nodal_fill_t fill_dtan, nodal_fill_t fill_tri, nodal_fill_t fill_grad,
+  nodal_fill_t fill_bhat, int cdim, const int *dir_map, const double *xfixed,
+  const double *confLower, const double *confUpper, const int *confCells, double tol
+)
+{
+  int vdim = 3, num_pt = 18;
+  int num_nodes = 1, num_face_nodes = 1;
+  for (int j = 0; j < cdim; ++j) {
+    num_nodes *= 2;
+    num_face_nodes *= j > 0 ? 2 : 1;
+  }
+
+  struct gkyl_rect_grid grid;
+  gkyl_rect_grid_init(&grid, cdim, confLower, confUpper, confCells);
+  int ghost[GKYL_MAX_CDIM] = {1, 1, 1};
+  struct gkyl_range local, local_ext;
+  gkyl_create_grid_ranges(&grid, ghost, &local_ext, &local);
+  int cuts[GKYL_MAX_CDIM] = {1, 1, 1};
+  struct gkyl_rect_decomp *decomp = gkyl_rect_decomp_new_from_cuts(cdim, cuts, &local);
+  struct gkyl_comm *comm = gkyl_null_comm_inew(&(struct gkyl_null_comm_inp){.decomp = decomp});
+
+  // Geometry at the interior nodes (2 per cell and direction) and at the face
+  // nodes of each direction, in the 3D coordinate order.
+  int nshape[GKYL_MAX_CDIM];
+  for (int j = 0; j < cdim; ++j) {
+    nshape[j] = 2 * confCells[j];
+  }
+  struct gkyl_range nrange_int;
+  gkyl_range_init_from_shape(&nrange_int, cdim, nshape);
+  struct gkyl_array *tan_n = mkarr(9, nrange_int.volume);
+  struct gkyl_array *dtan_n = mkarr(27, nrange_int.volume);
+  struct gkyl_array *bhat_n = mkarr(3, nrange_int.volume);
+  double xn[GKYL_MAX_CDIM], x3[3];
+  struct pt_order_ctx ctx = {
+    .fill_tan = fill_tan,
+    .fill_tri = fill_tri,
+    .fill_grad = fill_grad,
+    .cdim = cdim,
+    .dir_map = dir_map,
+    .xfixed = xfixed,
+  };
+  struct gkyl_range_iter iter;
+  gkyl_range_iter_init(&iter, &nrange_int);
+  while (gkyl_range_iter_next(&iter)) {
+    long ln = gkyl_range_idx(&nrange_int, iter.idx);
+    for (int j = 0; j < cdim; ++j) {
+      xn[j] = node_coord(&grid, j, iter.idx[j], false);
+    }
+    pt_order_point(&ctx, xn, x3);
+    fill_tan(x3, gkyl_array_fetch(tan_n, ln));
+    fill_dtan(x3, gkyl_array_fetch(dtan_n, ln));
+    fill_bhat(x3, gkyl_array_fetch(bhat_n, ln));
+  }
+  struct gkyl_range nrange_surf[GKYL_MAX_CDIM];
+  struct gkyl_array *tan_surf_n[GKYL_MAX_CDIM];
+  for (int dir = 0; dir < cdim; ++dir) {
+    int sshape[GKYL_MAX_CDIM];
+    for (int j = 0; j < cdim; ++j) {
+      sshape[j] = j == dir ? confCells[j] + 1 : 2 * confCells[j];
+    }
+    gkyl_range_init_from_shape(&nrange_surf[dir], cdim, sshape);
+    tan_surf_n[dir] = mkarr(9, nrange_surf[dir].volume);
+    gkyl_range_iter_init(&iter, &nrange_surf[dir]);
+    while (gkyl_range_iter_next(&iter)) {
+      for (int j = 0; j < cdim; ++j) {
+        xn[j] = node_coord(&grid, j, iter.idx[j], j == dir);
+      }
+      pt_order_point(&ctx, xn, x3);
+      fill_tan(x3, gkyl_array_fetch(tan_surf_n[dir], gkyl_range_idx(&nrange_surf[dir], iter.idx)));
+    }
+  }
+
+  struct gkyl_array *pt_vol_a = mkarr(num_nodes * num_pt, local_ext.volume);
+  struct gkyl_array *pt_surf_a = mkarr(cdim * 2 * num_face_nodes * vdim, local_ext.volume);
+  gkyl_vlasov_triad_geom_nodal_from_tangents(
+    &grid, &local, &local_ext, &local, comm, false, &nrange_int, tan_n, cdim < 3 ? dtan_n : NULL,
+    bhat_n, nrange_surf, tan_surf_n, cdim < 3 ? dir_map : NULL, true, pt_vol_a, pt_surf_a
+  );
+
+  struct gkyl_array *pt_vol_b = mkarr(num_nodes * num_pt, local_ext.volume);
+  struct gkyl_array *pt_surf_b = mkarr(cdim * 2 * num_face_nodes * vdim, local_ext.volume);
+  struct gkyl_vlasov_triad_geom_inp inp = {
+    .eval_cov_tangent_basis = eval_pt_order_tangents,
+    .eval_triad_basis = eval_pt_order_triad,
+    .eval_triad_basis_gradient = eval_pt_order_triad_grad,
+    .eval_cov_tangent_basis_ctx = &ctx,
+    .eval_triad_basis_ctx = &ctx,
+    .eval_triad_basis_gradient_ctx = &ctx,
+    .use_vierbein = false,
+  };
+  gkyl_vlasov_triad_geom_nodal_new(&grid, &local, vdim, inp, pt_vol_b, pt_surf_b);
+
+  gkyl_range_iter_init(&iter, &local);
+  while (gkyl_range_iter_next(&iter)) {
+    long lin = gkyl_range_idx(&local_ext, iter.idx);
+    const double *va = gkyl_array_cfetch(pt_vol_a, lin), *vb = gkyl_array_cfetch(pt_vol_b, lin);
+    for (int k = 0; k < num_nodes * num_pt; ++k) {
+      TEST_CHECK(gkyl_compare_double(va[k], vb[k], tol));
+      TEST_MSG("cell %d, volume value %d: %1.16e vs analytic %1.16e", iter.idx[0], k, va[k], vb[k]);
+    }
+    const double *sa = gkyl_array_cfetch(pt_surf_a, lin), *sb = gkyl_array_cfetch(pt_surf_b, lin);
+    for (int k = 0; k < cdim * 2 * num_face_nodes * vdim; ++k) {
+      TEST_CHECK(gkyl_compare_double(sa[k], sb[k], 1e-12));
+      TEST_MSG("cell %d, face value %d: %1.16e vs analytic %1.16e", iter.idx[0], k, sa[k], sb[k]);
+    }
+  }
+
+  gkyl_array_release(tan_n);
+  gkyl_array_release(dtan_n);
+  gkyl_array_release(bhat_n);
+  for (int dir = 0; dir < cdim; ++dir) {
+    gkyl_array_release(tan_surf_n[dir]);
+  }
+  gkyl_array_release(pt_vol_a);
+  gkyl_array_release(pt_surf_a);
+  gkyl_array_release(pt_vol_b);
+  gkyl_array_release(pt_surf_b);
+  gkyl_comm_release(comm);
+  gkyl_rect_decomp_release(decomp);
+}
+
+void
+test_triad_nodal_from_tangents_3x3v_sheared()
+{
+  int dir_map[] = {0, 1, 2};
+  double xfixed[] = {0.0, 0.0, 0.0};
+  double confLower[] = {0.5, 0.0, 0.2}, confUpper[] = {1.5, 0.4, 1.0};
+  int confCells[] = {8, 2, 4};
+  // The triad varies with x only: FD gradients along x.
+  test_triad_nodal_from_tangents(
+    fill_shear_tangents, fill_shear_tangent_grad, fill_shear_triad, fill_shear_triad_grad,
+    fill_shear_bhat, 3, dir_map, xfixed, confLower, confUpper, confCells, shear_fd_tol
+  );
+}
+
+void
+test_triad_nodal_from_tangents_2x3v_sheared_deflated()
+{
+  // (x, z) grid; y removed, as in a 2x gyrokinetic geometry.
+  int dir_map[] = {0, 2, 1};
+  double xfixed[] = {0.0, 0.1, 0.0};
+  double confLower[] = {0.5, 0.2}, confUpper[] = {1.5, 1.0};
+  int confCells[] = {8, 4};
+  test_triad_nodal_from_tangents(
+    fill_shear_tangents, fill_shear_tangent_grad, fill_shear_triad, fill_shear_triad_grad,
+    fill_shear_bhat, 2, dir_map, xfixed, confLower, confUpper, confCells, shear_fd_tol
+  );
+}
+
+void
+test_triad_nodal_from_tangents_1x3v_sheared_deflated()
+{
+  // z grid; x and y removed, as in a 1x gyrokinetic geometry. The triad does not
+  // vary along z, so nothing is approximated.
+  int dir_map[] = {2, 0, 1};
+  double xfixed[] = {0.9, 0.1, 0.0};
+  double confLower[] = {0.2}, confUpper[] = {1.0};
+  int confCells[] = {4};
+  test_triad_nodal_from_tangents(
+    fill_shear_tangents, fill_shear_tangent_grad, fill_shear_triad, fill_shear_triad_grad,
+    fill_shear_bhat, 1, dir_map, xfixed, confLower, confUpper, confCells, 1e-12
+  );
+}
+
+void
 test_triad_from_nodal_1x2v_annulus_p1()
 {
   double confLower[] = {0.1}, confUpper[] = {1.0};
@@ -1755,6 +2119,17 @@ TEST_LIST = {
    test_triad_from_tangents_grad_interior_2x3v_cylindrical_deflated},
   {"test_triad_from_tangents_grad_interior_1x3v_cylindrical_deflated",
    test_triad_from_tangents_grad_interior_1x3v_cylindrical_deflated},
+  {"test_triad_from_tangents_grad_interior_3x3v_sheared",
+   test_triad_from_tangents_grad_interior_3x3v_sheared},
+  {"test_triad_from_tangents_grad_interior_2x3v_sheared_deflated",
+   test_triad_from_tangents_grad_interior_2x3v_sheared_deflated},
+  {"test_triad_from_tangents_grad_interior_1x3v_sheared_deflated",
+   test_triad_from_tangents_grad_interior_1x3v_sheared_deflated},
+  {"test_triad_nodal_from_tangents_3x3v_sheared", test_triad_nodal_from_tangents_3x3v_sheared},
+  {"test_triad_nodal_from_tangents_2x3v_sheared_deflated",
+   test_triad_nodal_from_tangents_2x3v_sheared_deflated},
+  {"test_triad_nodal_from_tangents_1x3v_sheared_deflated",
+   test_triad_nodal_from_tangents_1x3v_sheared_deflated},
   {"test_triad_2v", test_triad_2v},
   {"test_triad_3v", test_triad_3v},
   {NULL, NULL}
