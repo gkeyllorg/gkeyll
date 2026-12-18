@@ -149,10 +149,7 @@ check_reductions(
   gkyl_array_copy(arr, arr_ho);
   gkyl_array_copy(wgt, wgt_ho);
 
-  double result_ho[3];
-#ifdef GKYL_DETERMINISTIC_REDUCTIONS_GPU
-  double first_sum[3];
-#endif
+  double result_ho[3], first_result[6][3];
   double *result = use_gpu ? (pinned ? gkyl_cu_malloc_host(sizeof(result_ho)) :
                                        gkyl_cu_malloc(sizeof(result_ho))) :
                              result_ho;
@@ -184,20 +181,21 @@ check_reductions(
       }
 
       for (int comp = 0; comp < 3; ++comp) {
-#ifdef GKYL_DETERMINISTIC_REDUCTIONS_GPU
-        if (use_gpu && !weighted && op == GKYL_SUM) {
+        // GPU reductions run in a fixed order, so repeats must agree bitwise.
+        if (use_gpu) {
           if (rep == 0) {
-            first_sum[comp] = result_ho[comp];
+            first_result[operation][comp] = result_ho[comp];
           } else {
-            TEST_CHECK(memcmp(&result_ho[comp], &first_sum[comp], sizeof(double)) == 0);
+            TEST_CHECK(
+              memcmp(&result_ho[comp], &first_result[operation][comp], sizeof(double)) == 0
+            );
             TEST_MSG(
-              "sum changed on repeat %d, component %d: %.17g vs %.17g", rep, comp, result_ho[comp],
-              first_sum[comp]
+              "weighted=%d op=%d changed on repeat %d, component %d: %.17g vs %.17g", weighted, op,
+              rep, comp, result_ho[comp], first_result[operation][comp]
             );
           }
         }
-#endif
-        // Parallel sum ordering can differ, but extrema/empty identities are exact.
+        // Sums differ from the serial order by rounding, but extrema/empty identities are exact.
         double target = expected[operation][comp];
         if (operation == 0 || operation == 1 || operation == 3) {
           TEST_CHECK(result_ho[comp] == target);
@@ -682,7 +680,6 @@ test_array_reduce_extended_dev(void)
 {
   array_reduce_extended_test(true);
 }
-#ifdef GKYL_DETERMINISTIC_REDUCTIONS_GPU
 /**
  * Check that multiblock sums of interleaved components and a strided subrange repeat exactly.
  */
@@ -733,7 +730,7 @@ test_array_reduce_sum_deterministic_dev(void)
   gkyl_array_release(device);
   gkyl_array_release(host);
 }
-#endif
+
 #ifndef __FAST_MATH__
 /**
  * Run the extreme weighted squared-sum checks on the GPU in strict builds.
@@ -765,9 +762,7 @@ TEST_LIST = {
   {"array_reduce_range_max_timer_32x32x32x32_dev", test_array_reduce_range_max_timer_32x32x32x32_dev
   },
   {"array_reduce_extended_dev", test_array_reduce_extended_dev},
-#ifdef GKYL_DETERMINISTIC_REDUCTIONS_GPU
   {"array_reduce_sum_deterministic_dev", test_array_reduce_sum_deterministic_dev},
-#endif
 #ifndef __FAST_MATH__
   {"array_reduce_weighted_sq_sum_extreme_dev", test_array_reduce_weighted_sq_sum_extreme_dev},
 #endif

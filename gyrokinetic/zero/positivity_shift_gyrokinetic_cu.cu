@@ -70,133 +70,120 @@ pos_shift_atomicMax_double(double *address, double val)
   return __longlong_as_double(ret);
 }
 
-__global__ void
-gkyl_positivity_shift_gyrokinetic_advance_int_array_clear_cu_ker(struct gkyl_array *out, int val)
-{
-  int *out_d = (int *)out->data;
-  unsigned long start_id = threadIdx.x + blockIdx.x * blockDim.x;
-  unsigned long nelm = out->size * out->ncomp;
-  for (unsigned long linc = start_id; linc < nelm; linc += blockDim.x * gridDim.x) {
-    out_d[linc] = val;
+#include <gkyl_segmented_reduce_cu_priv.h>
+
+// Largest number of conf-space coefficients (p=2 3x serendipity).
+enum { POS_SHIFT_GK_MAX_CBASIS = 20 };
+
+// Shift f to the floor in each phase-space cell and sum, in each conf-space cell (segment), the
+// density after the shift (acc[0, nc)), the density before it (acc[nc, 2nc)) and the number of
+// cells whose shift could not be rescaled locally (acc[2nc]). The floor is read-only here; the max
+// of f's 0th coefficient after the shift goes to max_dev, from which the next floor is set.
+struct pos_shift_gk_op {
+  struct gkyl_positivity_shift_gyrokinetic_kernels *kernels;
+  struct gkyl_rect_grid grid;
+  struct gkyl_range conf_rng, vel_rng, phase_rng;
+  double mass;
+  const double *ffloor;
+  double *max_dev;
+  const struct gkyl_array *bmag, *jacobtot, *jacobtot_inv, *vmap, *jacobvel;
+  struct gkyl_array *distf, *m0, *delta_m0, *shiftedf;
+
+  struct seg_ctx {
+    int cidx[GKYL_MAX_CDIM]; // Conf-space index.
+    long clin; // Conf-space linear index.
+    const double *bmag_c, *jacobtot_c, *jacobtot_inv_c; // Geometry of the cell.
+  };
+
+  __device__ seg_ctx segment(long seg) const
+  {
+    seg_ctx ctx;
+    gkyl_sub_range_inv_idx(&conf_rng, seg, ctx.cidx);
+    ctx.clin = gkyl_range_idx(&conf_rng, ctx.cidx);
+    ctx.bmag_c = (const double *)gkyl_array_cfetch(bmag, ctx.clin);
+    ctx.jacobtot_c = (const double *)gkyl_array_cfetch(jacobtot, ctx.clin);
+    ctx.jacobtot_inv_c = (const double *)gkyl_array_cfetch(jacobtot_inv, ctx.clin);
+    return ctx;
   }
-}
 
-#ifndef GKYL_DETERMINISTIC_REDUCTIONS_GPU
-__global__ static void
-gkyl_positivity_shift_gyrokinetic_advance_shift_cu_ker(
-  struct gkyl_positivity_shift_gyrokinetic_kernels *kers, const struct gkyl_rect_grid grid,
-  const struct gkyl_range conf_range, const struct gkyl_range vel_range,
-  const struct gkyl_range phase_range, double *ffloor, double ffloor_fac, double cellav_fac,
-  double mass, const struct gkyl_array *GKYL_RESTRICT bmag,
-  const struct gkyl_array *GKYL_RESTRICT jacobtot,
-  const struct gkyl_array *GKYL_RESTRICT jacobtot_inv, const struct gkyl_array *vmap,
-  const struct gkyl_array *jacobvel, struct gkyl_array *GKYL_RESTRICT shiftedf,
-  struct gkyl_array *GKYL_RESTRICT distf, struct gkyl_array *GKYL_RESTRICT m0,
-  struct gkyl_array *GKYL_RESTRICT delta_m0
-)
-{
-  int pidx[GKYL_MAX_DIM];
-  double distf_max = -DBL_MAX;
-  int cdim = conf_range.ndim, pdim = phase_range.ndim;
+  __device__ void accumulate(const seg_ctx &ctx, long vel, double *acc) const
+  {
+    int cdim = conf_rng.ndim, pidx[GKYL_MAX_DIM];
+    seg_reduce_phase_idx(&phase_rng, cdim, ctx.cidx, vel, pidx);
+    long plin = gkyl_range_idx(&phase_rng, pidx);
+    const double *vmap_c =
+      (const double *)gkyl_array_cfetch(vmap, gkyl_range_idx(&vel_rng, pidx + cdim));
+    const double *jacobvel_c = (const double *)gkyl_array_cfetch(jacobvel, plin);
+    double *distf_c = (double *)gkyl_array_fetch(distf, plin);
+    int nc = m0->ncomp;
 
-  const int num_cbasis = 20; // MF 2024/09/03: Hardcoded to p=2 3x ser for now.
-
-  for (unsigned long tid = threadIdx.x + blockIdx.x * blockDim.x; tid < phase_range.volume;
-       tid += blockDim.x * gridDim.x) {
-    gkyl_sub_range_inv_idx(&phase_range, tid, pidx);
-
-    int vidx[2];
-    for (int d = cdim; d < pdim; d++) {
-      vidx[d - cdim] = pidx[d];
+    // Density of this cell before the shift.
+    double m0_old[POS_SHIFT_GK_MAX_CBASIS] = {0.0};
+    kernels->m0(grid.dx, vmap_c, mass, 0.0, ctx.bmag_c, NULL, distf_c, m0_old);
+    for (int k = 0; k < nc; ++k) {
+      acc[nc + k] += m0_old[k];
     }
 
-    long clinidx = gkyl_range_idx(&conf_range, pidx);
-    long vlinidx = gkyl_range_idx(&vel_range, vidx);
-    long plinidx = gkyl_range_idx(&phase_range, pidx);
-
-    int *shiftedf_c = (int *)gkyl_array_fetch(shiftedf, clinidx);
-    const double *bmag_c = (const double *)gkyl_array_cfetch(bmag, clinidx);
-    const double *jacobtot_inv_c = (const double *)gkyl_array_cfetch(jacobtot_inv, clinidx);
-    const double *jacobtot_c = (const double *)gkyl_array_cfetch(jacobtot, clinidx);
-    const double *vmap_c = (const double *)gkyl_array_cfetch(vmap, vlinidx);
-    const double *jacobvel_c = (const double *)gkyl_array_cfetch(jacobvel, plinidx);
-    double *m0_c = (double *)gkyl_array_fetch(m0, clinidx);
-    double *delta_m0_c = (double *)gkyl_array_fetch(delta_m0, clinidx);
-    double *distf_c = (double *)gkyl_array_fetch(distf, plinidx);
-
-    // Contribution to the old number density from this v-space cell.
-    double m0phase_in_c[num_cbasis];
-    for (unsigned int k = 0; k < delta_m0->ncomp; ++k) {
-      m0phase_in_c[k] = 0.0;
-    }
-    kers->m0(grid.dx, vmap_c, mass, 0.0, bmag_c, NULL, distf_c, m0phase_in_c);
-
-    // Add to the old number density.
-    for (unsigned int k = 0; k < delta_m0->ncomp; ++k) {
-      atomicAdd(&delta_m0_c[k], m0phase_in_c[k]);
-    }
-
-    // Shift f if needed.
-    bool shifted_node = false;
-
-    // Divide by jacobtot and jacobvel so that we are shifting just f.
-    kers->conf_phase_mul_op(jacobtot_inv_c, distf_c, distf_c);
-    for (int k = 0; k < distf->ncomp; k++) {
+    // Shift f itself (divided by jacobtot and jacobvel), then restore the factors.
+    kernels->conf_phase_mul_op(ctx.jacobtot_inv_c, distf_c, distf_c);
+    for (int k = 0; k < distf->ncomp; ++k) {
       distf_c[k] /= jacobvel_c[0];
     }
-    // Shift f to enforce positivity if needed.
-    shifted_node = kers->shift(ffloor[0], distf_c);
-    // Multiply by jacobtot and jacobvel to compute M0.
-    kers->conf_phase_mul_op(jacobtot_c, distf_c, distf_c);
-    for (int k = 0; k < distf->ncomp; k++) {
+    bool shifted = kernels->shift(ffloor[0], distf_c);
+    kernels->conf_phase_mul_op(ctx.jacobtot_c, distf_c, distf_c);
+    for (int k = 0; k < distf->ncomp; ++k) {
       distf_c[k] *= jacobvel_c[0];
     }
 
-    if (shifted_node) {
-      // Compute the new number density local to this phase-space cell.
-      double m0phase_out_c[num_cbasis];
-      for (unsigned int k = 0; k < m0->ncomp; ++k) {
-        m0phase_out_c[k] = 0.0;
-      }
-      kers->m0(grid.dx, vmap_c, mass, 0.0, bmag_c, NULL, distf_c, m0phase_out_c);
-
-      if (m0phase_in_c[0] > 0.0 && m0phase_out_c[0] > 0.0) {
+    if (shifted) {
+      double m0_new[POS_SHIFT_GK_MAX_CBASIS] = {0.0};
+      kernels->m0(grid.dx, vmap_c, mass, 0.0, ctx.bmag_c, NULL, distf_c, m0_new);
+      if (m0_old[0] > 0.0 && m0_new[0] > 0.0) {
         // Rescale f in this cell so it keeps the same cell-averaged density.
-        double m0ratio = m0phase_in_c[0] / m0phase_out_c[0];
-
-        for (unsigned int k = 0; k < distf->ncomp; ++k) {
+        double m0ratio = m0_old[0] / m0_new[0];
+        for (int k = 0; k < distf->ncomp; ++k) {
           distf_c[k] *= m0ratio;
         }
-
-        // Add contribution from this phase-space cell to the new number density.
-        for (unsigned int k = 0; k < m0->ncomp; ++k) {
-          atomicAdd(&m0_c[k], m0ratio * m0phase_out_c[k]);
+        for (int k = 0; k < nc; ++k) {
+          acc[k] += m0ratio * m0_new[k];
         }
       } else {
-        // Add contribution from this phase-space cell to the new number density.
-        for (unsigned int k = 0; k < m0->ncomp; ++k) {
-          atomicAdd(&m0_c[k], m0phase_out_c[k]);
+        for (int k = 0; k < nc; ++k) {
+          acc[k] += m0_new[k];
         }
-
-        atomicOr(shiftedf_c, shifted_node);
+        acc[2 * nc] += 1.0; // The conf-space cell is rescaled later (scalef kernel).
       }
     } else {
-      // Add contribution from this phase-space cell to the new number density.
-      for (unsigned int k = 0; k < m0->ncomp; ++k) {
-        atomicAdd(&m0_c[k], m0phase_in_c[k]);
+      for (int k = 0; k < nc; ++k) {
+        acc[k] += m0_old[k];
       }
     }
 
-    distf_max = fmax(distf_max, distf_c[0]);
+    // Exact, so the result does not depend on the order of the updates.
+    pos_shift_atomicMax_double(max_dev, distf_c[0]);
   }
 
-  pos_shift_atomicMax_double(ffloor, ffloor_fac * distf_max * cellav_fac);
-}
-#endif
+  __device__ void write(const seg_ctx &ctx, int comp, double value) const
+  {
+    int nc = m0->ncomp;
+    if (comp < nc) {
+      ((double *)gkyl_array_fetch(m0, ctx.clin))[comp] = value;
+    } else if (comp < 2 * nc) {
+      ((double *)gkyl_array_fetch(delta_m0, ctx.clin))[comp - nc] = value;
+    } else {
+      *(int *)gkyl_array_fetch(shiftedf, ctx.clin) = value > 0.0;
+    }
+  }
+};
 
-#ifdef GKYL_DETERMINISTIC_REDUCTIONS_GPU
-#include <gkyl_positivity_shift_gyrokinetic_deterministic_priv.h>
-#endif
+// Set the floor from the max of f once every phase-space cell has used the old floor (as the CPU
+// does), and reset the max for the next call.
+__global__ static void
+pos_shift_gk_set_floor_cu_ker(double *ffloor, double *max_dev, double ffloor_fac, double cellav_fac)
+{
+  ffloor[0] = ffloor_fac * max_dev[0] * cellav_fac;
+  max_dev[0] = -DBL_MAX;
+}
 
 __global__ static void
 gkyl_positivity_shift_gyrokinetic_advance_scalef_cu_ker(
@@ -282,39 +269,32 @@ gkyl_positivity_shift_gyrokinetic_advance_cu(
   int nblocks_phase = phase_rng->nblocks, nthreads_phase = phase_rng->nthreads;
   int nblocks_conf = conf_rng->nblocks, nthreads_conf = conf_rng->nthreads;
 
-  gkyl_array_clear_range(m0, 0.0, conf_rng);
-  gkyl_array_clear_range(delta_m0, 0.0, conf_rng);
-
-  // Set shiftedf boolean (int) to 0s.
-  gkyl_positivity_shift_gyrokinetic_advance_int_array_clear_cu_ker<<<nblocks_conf, nthreads_conf>>>(
-    up->shiftedf->on_dev, 0
+  // Shift f if needed, scale f locally if its local M0 was >0, and compute the new and old M0
+  // and shiftedf in every cell of conf_rng (so they need no clearing).
+  struct pos_shift_gk_op op = {
+    up->kernels,
+    up->grid,
+    *conf_rng,
+    up->vel_map->local_vel,
+    *phase_rng,
+    up->mass,
+    up->ffloor,
+    up->max_dev,
+    up->gk_geom->geo_int.bmag->on_dev,
+    up->gk_geom->geo_int.jacobtot->on_dev,
+    up->gk_geom->geo_int.jacobtot_inv->on_dev,
+    up->vel_map->vmap->on_dev,
+    up->vel_map->jacobvel->on_dev,
+    distf->on_dev,
+    m0->on_dev,
+    delta_m0->on_dev,
+    up->shiftedf->on_dev
+  };
+  long num_vel = seg_reduce_num_vel(phase_rng, conf_rng->ndim);
+  seg_reduce_sum<2 * POS_SHIFT_GK_MAX_CBASIS + 1>(
+    up->red, op, conf_rng->volume, num_vel, 2 * m0->ncomp + 1
   );
-
-  // Shift f is needed & scale f locally if initial local contribution to M0 was >0.
-#ifdef GKYL_DETERMINISTIC_REDUCTIONS_GPU
-  long num_vel = 1;
-  for (int d = conf_rng->ndim; d < phase_rng->ndim; ++d) {
-    num_vel *= phase_rng->upper[d] - phase_rng->lower[d] + 1;
-  }
-  pos_shift_gk_deterministic_cu_ker<<<conf_rng->volume, POS_SHIFT_GK_BLOCK_SIZE>>>(
-    up->kernels, up->grid, *conf_rng, up->vel_map->local_vel, *phase_rng, up->ffloor, up->mass,
-    up->gk_geom->geo_int.bmag->on_dev, up->gk_geom->geo_int.jacobtot->on_dev,
-    up->gk_geom->geo_int.jacobtot_inv->on_dev, up->vel_map->vmap->on_dev,
-    up->vel_map->jacobvel->on_dev, up->shiftedf->on_dev, distf->on_dev, m0->on_dev,
-    delta_m0->on_dev, up->max_buffer_dev, num_vel
-  );
-  pos_shift_gk_update_floor_cu_ker<<<1, 1>>>(
-    up->ffloor, up->max_buffer_dev, conf_rng->volume, up->ffloor_fac, up->cellav_fac
-  );
-#else
-  gkyl_positivity_shift_gyrokinetic_advance_shift_cu_ker<<<nblocks_phase, nthreads_phase>>>(
-    up->kernels, up->grid, *conf_rng, up->vel_map->local_vel, *phase_rng, up->ffloor,
-    up->ffloor_fac, up->cellav_fac, up->mass, up->gk_geom->geo_int.bmag->on_dev,
-    up->gk_geom->geo_int.jacobtot->on_dev, up->gk_geom->geo_int.jacobtot_inv->on_dev,
-    up->vel_map->vmap->on_dev, up->vel_map->jacobvel->on_dev, up->shiftedf->on_dev, distf->on_dev,
-    m0->on_dev, delta_m0->on_dev
-  );
-#endif
+  pos_shift_gk_set_floor_cu_ker<<<1, 1>>>(up->ffloor, up->max_dev, up->ffloor_fac, up->cellav_fac);
 
   // If a shift took place, rescale f so it keeps the same M0.
   gkyl_positivity_shift_gyrokinetic_advance_scalef_cu_ker<<<nblocks_phase, nthreads_phase>>>(

@@ -73,7 +73,11 @@ CUDA_ARCH                  CUDA architecture flag to specify compute capability.
                            LAPACK_INC_DIR/LAPACK_LIB_DIR/LAPACK_LIB_NAME overrides.
 --strict-fp                [no] Strict floating point: no fast math and no FMA
                            contraction, for reproducible results (slower).
---deterministic-reductions-gpu [no] Fixed-order GPU reductions (currently Vlasov moments).
+--deterministic-reductions-gpu [no] Run-to-run reproducible GPU algorithms that cost
+                           performance: cuDSS deterministic mode, colored FEM
+                           assembly, dg_interpolate and array_average gathers.
+                           GPU sums (moments, integrals, array sums, positivity
+                           shift) are always fixed-order.
 --build-vlasov-ten-2x3v-p2 [no] Build the 2x3v tensor p=2 Vlasov kernels
                            (velocity-space Hamiltonians: moments, velocity-map
                            Jacobians, sparse/dense H, E/phi/B/radiation forces,

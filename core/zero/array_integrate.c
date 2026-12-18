@@ -22,6 +22,7 @@ gkyl_array_integrate_new(
   up->num_basis = basis->num_basis;
   up->num_comp = num_comp;
   up->use_gpu = use_gpu;
+  up->red = 0;
   for (int d = 0; d < grid->ndim; ++d) {
     up->dxSq[d] = grid->dx[d] * grid->dx[d];
   }
@@ -92,6 +93,7 @@ gkyl_array_integrate_release(gkyl_array_integrate *up)
   // Release memory associated with this updater.
 #ifdef GKYL_HAVE_CUDA
   if (up->use_gpu) {
+    gkyl_segmented_reduce_release(up->red);
     gkyl_cu_free(up->on_dev);
   }
 #endif

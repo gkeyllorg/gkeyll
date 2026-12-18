@@ -20,21 +20,107 @@
 # gyrokinetic/rt_gk_ion_sound_1x2v_p1   # updated collision-operator normalization
 
 # Balance only counts open boundaries (twist-shift faces dropped); y perturbation added.
-gyrokinetic/creg/rt_gk_cbc_3x2v_p1
-gyrokinetic/creg/rt_gk_cbc_adiabatic_3x2v_p1
-gyrokinetic/creg/rt_gk_cbc_adiabatic_num_3x2v_p1
+gyrokinetic/creg/rt_gk_cbc_3x2v_p1  # GPU reduction order changed (round-off)
+gyrokinetic/creg/rt_gk_cbc_adiabatic_3x2v_p1  # GPU reduction order changed (round-off)
+gyrokinetic/creg/rt_gk_cbc_adiabatic_num_3x2v_p1  # GPU reduction order changed (round-off)
 gyrokinetic/creg/rt_gk_tcv_core_3x2v_p1
 
 # Balance only counts open boundaries (twist-shift faces dropped).
-gyrokinetic/creg/rt_gk_cbc_passive_3x2v_p1
-gyrokinetic/creg/rt_gk_passive_3x2v_p1
+gyrokinetic/creg/rt_gk_cbc_passive_3x2v_p1  # GPU reduction order changed (round-off)
+gyrokinetic/creg/rt_gk_passive_3x2v_p1  # GPU reduction order changed (round-off)
 
 # Parallel bflux files gain the core components (has_LCFS); y perturbation added.
-gyrokinetic/creg/rt_gk_d3d_iwl_3x2v_p1
-gyrokinetic/creg/rt_gk_tcv_iwl_adapt_source_3x2v_p1
-gyrokinetic/creg/rt_gk_tcv_iwl_adapt_source_num_3x2v_p1
+gyrokinetic/creg/rt_gk_d3d_iwl_3x2v_p1  # GPU reduction order changed (round-off)
+gyrokinetic/creg/rt_gk_tcv_iwl_adapt_source_3x2v_p1  # GPU reduction order changed (round-off)
+gyrokinetic/creg/rt_gk_tcv_iwl_adapt_source_num_3x2v_p1  # GPU reduction order changed (round-off)
 
 # Parallel bflux files gain the core components (has_LCFS).
-gyrokinetic/creg/rt_gk_d3d_iwl_2x2v_p1
-gyrokinetic/creg/rt_gk_ltx_iwl_2x2v_p1
-gyrokinetic/creg/rt_gk_tcv_iwl_adapt_source_2x2v_p1
+gyrokinetic/creg/rt_gk_d3d_iwl_2x2v_p1  # GPU reduction order changed (round-off)
+gyrokinetic/creg/rt_gk_ltx_iwl_2x2v_p1  # GPU reduction order changed (round-off)
+gyrokinetic/creg/rt_gk_tcv_iwl_adapt_source_2x2v_p1  # GPU reduction order changed (round-off)
+
+# GPU reductions now use one fixed-order segmented reduction, which changes the summation order
+# in 12 updaters. Round-off moves, and CI's 1e-7 per-element relative check flags these tests,
+# mostly through cancellation-dominated diagnostics (balance, fdot and bflux integrated moments,
+# sheath vcutsq, M1). Compared file by file against a CPU run of the same strict-FP build, main's
+# det GPU output and this PR's agree equally well.
+gyrokinetic/creg/rt_gk_ar_react_nonuniformv_1x2v_p1               # GPU reduction order changed (round-off)
+gyrokinetic/creg/rt_gk_asdex_solonly_3x2v_p1                      # GPU reduction order changed (round-off)
+gyrokinetic/creg/rt_gk_bgk_asdex_2x2v_p1                          # GPU reduction order changed (round-off)
+gyrokinetic/creg/rt_gk_bgk_cross_relax_1x2v_p1                    # GPU reduction order changed (round-off)
+gyrokinetic/creg/rt_gk_bgk_im_asdex_2x2v_p1                       # GPU reduction order changed (round-off)
+gyrokinetic/creg/rt_gk_bgk_im_cross_relax_1x2v_p1                 # GPU reduction order changed (round-off)
+gyrokinetic/creg/rt_gk_bgk_relax_bimaxwellian_1x2v_p1             # GPU reduction order changed (round-off)
+gyrokinetic/creg/rt_gk_bgk_relax_bimaxwellian_nonuniformv_1x2v_p1 # GPU reduction order changed (round-off)
+gyrokinetic/creg/rt_gk_cbc_2x2v_p1                                # GPU reduction order changed (round-off)
+gyrokinetic/creg/rt_gk_helical_3x2v_p1                            # GPU reduction order changed (round-off)
+gyrokinetic/creg/rt_gk_helical_adapt_src_sheath_surr_2x2v_p1      # GPU reduction order changed (round-off)
+gyrokinetic/creg/rt_gk_helical_adapt_src_sheath_surr_3x2v_p1      # GPU reduction order changed (round-off)
+gyrokinetic/creg/rt_gk_helical_sheath_surr_1x2v_p1                # GPU reduction order changed (round-off)
+gyrokinetic/creg/rt_gk_helical_sheath_surr_2x2v_p1                # GPU reduction order changed (round-off)
+gyrokinetic/creg/rt_gk_lapd_cart_3x2v_p1                          # GPU reduction order changed (round-off)
+gyrokinetic/creg/rt_gk_lapd_cyl_3x2v_p1                           # GPU reduction order changed (round-off)
+gyrokinetic/creg/rt_gk_lapd_cyl_nonuniformr_3x2v_p1               # GPU reduction order changed (round-off)
+gyrokinetic/creg/rt_gk_lbo_cross_relax_1x2v_p1                    # GPU reduction order changed (round-off)
+gyrokinetic/creg/rt_gk_lbo_relax_bimaxwellian_nonuniformv_1x2v_p1 # GPU reduction order changed (round-off)
+gyrokinetic/creg/rt_gk_lbo_relax_bimaxwellian_nonuniformv_3x2v_p1 # GPU reduction order changed (round-off)
+gyrokinetic/creg/rt_gk_li_react_3x2v_p1                           # GPU reduction order changed (round-off)
+gyrokinetic/creg/rt_gk_li_react_nonuniformv_3x2v_p1               # GPU reduction order changed (round-off)
+gyrokinetic/creg/rt_gk_ltx_1x2v_p1                                # GPU reduction order changed (round-off)
+gyrokinetic/creg/rt_gk_mdpx_cart_3x2v_p1                          # GPU reduction order changed (round-off)
+gyrokinetic/creg/rt_gk_mirror_boltz_elc_damped_1x2v_p1            # GPU reduction order changed (round-off)
+gyrokinetic/creg/rt_gk_mirror_tandem_boltz_elc_poa_1x2v_p1        # GPU reduction order changed (round-off)
+gyrokinetic/creg/rt_gk_multib_asdex_2x2v_p1                       # GPU reduction order changed (round-off)
+gyrokinetic/creg/rt_gk_multib_slab_2x2v_p1                        # GPU reduction order changed (round-off)
+gyrokinetic/creg/rt_gk_multib_step_eirene_2x2v_p1                 # GPU reduction order changed (round-off)
+gyrokinetic/creg/rt_gk_multib_step_nonuniform_2x2v_p1             # GPU reduction order changed (round-off)
+gyrokinetic/creg/rt_gk_multib_step_sol_2x2v_p1                    # GPU reduction order changed (round-off)
+gyrokinetic/creg/rt_gk_neut_recycle_1x3v_p1                       # GPU reduction order changed (round-off)
+gyrokinetic/creg/rt_gk_nozzle_1x2v_p1                             # GPU reduction order changed (round-off)
+gyrokinetic/creg/rt_gk_nozzle_half_1x2v_p1                        # GPU reduction order changed (round-off)
+gyrokinetic/creg/rt_gk_passive_2x2v_p1                            # GPU reduction order changed (round-off)
+gyrokinetic/creg/rt_gk_rad_1x2v_p1                                # GPU reduction order changed (round-off)
+gyrokinetic/creg/rt_gk_rad_low_Te_1x2v_p1                         # GPU reduction order changed (round-off)
+gyrokinetic/creg/rt_gk_rad_nonuniformv_1x2v_p1                    # GPU reduction order changed (round-off)
+gyrokinetic/creg/rt_gk_rosenbluth_hinton_2x2v_p1                  # GPU reduction order changed (round-off)
+gyrokinetic/creg/rt_gk_sheath_1x2v_p1                             # GPU reduction order changed (round-off)
+gyrokinetic/creg/rt_gk_sheath_2x2v_p1                             # GPU reduction order changed (round-off)
+gyrokinetic/creg/rt_gk_sheath_3x2v_p1                             # GPU reduction order changed (round-off)
+gyrokinetic/creg/rt_gk_sheath_bgk_1x2v_p1                         # GPU reduction order changed (round-off)
+gyrokinetic/creg/rt_gk_sheath_cons_1x2v_p1                        # GPU reduction order changed (round-off)
+gyrokinetic/creg/rt_gk_sheath_cx_2x2v_p1                          # GPU reduction order changed (round-off)
+gyrokinetic/creg/rt_gk_sheath_fluid_neut_1x2v_p1                  # GPU reduction order changed (round-off)
+gyrokinetic/creg/rt_gk_sheath_heat_source_2x2v_p1                 # GPU reduction order changed (round-off)
+gyrokinetic/creg/rt_gk_sheath_ic_import_1x2v_p1                   # GPU reduction order changed (round-off)
+gyrokinetic/creg/rt_gk_sheath_nonuniformv_1x2v_p1                 # GPU reduction order changed (round-off)
+gyrokinetic/creg/rt_gk_sheath_nonuniformv_2x2v_p1                 # GPU reduction order changed (round-off)
+gyrokinetic/creg/rt_gk_sheath_nonuniformv_3x2v_p1                 # GPU reduction order changed (round-off)
+gyrokinetic/creg/rt_gk_sheath_nonuniformx_1x2v_p1                 # GPU reduction order changed (round-off)
+gyrokinetic/creg/rt_gk_sheath_nonuniformx_2x2v_p1                 # GPU reduction order changed (round-off)
+gyrokinetic/creg/rt_gk_sheath_nonuniformx_3x2v_p1                 # GPU reduction order changed (round-off)
+gyrokinetic/creg/rt_gk_sheath_source_import_1x2v_p1               # GPU reduction order changed (round-off)
+gyrokinetic/creg/rt_gk_slab_2x2v_p1                               # GPU reduction order changed (round-off)
+gyrokinetic/creg/rt_gk_solovev_out_3x2v_p1                        # GPU reduction order changed (round-off)
+gyrokinetic/creg/rt_gk_static_3x2v_p1                             # GPU reduction order changed (round-off)
+gyrokinetic/creg/rt_gk_step_cons_2x2v_p1                          # GPU reduction order changed (round-off)
+gyrokinetic/creg/rt_gk_step_out_2x2v_p1                           # GPU reduction order changed (round-off)
+gyrokinetic/creg/rt_gk_tcv_iwl_sheath_surr_1x2v_p1                # GPU reduction order changed (round-off)
+gyrokinetic/creg/rt_gk_tcv_sol_3x2v_p1                            # GPU reduction order changed (round-off)
+gyrokinetic/creg/rt_gk_wham_1xIC_2x2v_p1                          # GPU reduction order changed (round-off)
+gyrokinetic/creg/rt_gk_wham_2x2v_p1                               # GPU reduction order changed (round-off)
+gyrokinetic/creg/rt_gk_wham_2xIC_3x2v_p1                          # GPU reduction order changed (round-off)
+gyrokinetic/creg/rt_gk_wham_3x2v_p1                               # GPU reduction order changed (round-off)
+gyrokinetic/creg/rt_gk_wham_kinetic_poa_1x2v_p1                   # GPU reduction order changed (round-off)
+gyrokinetic/creg/rt_gk_wham_nonuniformx_2x2v_p1                   # GPU reduction order changed (round-off)
+gyrokinetic/creg/rt_gk_wham_nonuniformx_3x2v_p1                   # GPU reduction order changed (round-off)
+gyrokinetic/creg/rt_gk_wham_static_field_1x2v_p1                  # GPU reduction order changed (round-off)
+pkpm/creg/rt_pkpm_mom_beach_p2                                    # GPU reduction order changed (round-off)
+vlasov/creg/rt_vlasov_nonuniformv_neut_bgk_sodshock_1x1v          # GPU reduction order changed (round-off)
+vlasov/creg/rt_vlasov_sr_weibel_1x2v                              # GPU reduction order changed (round-off)
+vlasov/creg/rt_vp_buneman_1x1v                                    # GPU reduction order changed (round-off)
+
+# Main's det GPU build used the atomic parallel particle flux in these Boltzmann-electron tests, so
+# main does not reproduce itself on them. They are bitwise reproducible after this PR.
+gyrokinetic/creg/rt_gk_mirror_boltz_elc_1x2v_p1                   # main's det GPU build was nondeterministic here (atomic particle flux)
+gyrokinetic/creg/rt_gk_mirror_boltz_elc_poa_2x2v_p1               # main's det GPU build was nondeterministic here (atomic particle flux)
+gyrokinetic/creg/rt_gk_wham_boltz_elc_poa_1x2v_p1                 # main's det GPU build was nondeterministic here (atomic particle flux)

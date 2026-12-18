@@ -260,36 +260,48 @@ dg_calc_sr_vars_pressure_cell(
   );
 }
 
-#ifndef GKYL_DETERMINISTIC_REDUCTIONS_GPU
-__global__ static void
-dg_calc_sr_vars_pressure_cu_kernel(
-  struct gkyl_dg_calc_sr_vars *up, struct gkyl_range conf_range, struct gkyl_range phase_range,
-  bool use_vmap, const struct gkyl_array *vmap, const struct gkyl_array *gamma,
-  const struct gkyl_array *gamma_inv, const struct gkyl_array *u_i, const struct gkyl_array *u_i_sq,
-  const struct gkyl_array *GammaV, const struct gkyl_array *GammaV_sq, const struct gkyl_array *f,
-  struct gkyl_array *sr_pressure
-)
-{
-  int idx[GKYL_MAX_DIM];
-  for (unsigned long linc1 = threadIdx.x + blockIdx.x * blockDim.x; linc1 < phase_range.volume;
-       linc1 += gridDim.x * blockDim.x) {
-    gkyl_sub_range_inv_idx(&phase_range, linc1, idx);
-    double mom_local[32] = {0.0};
+#include <gkyl_segmented_reduce_cu_priv.h>
+
+// Largest number of pressure coefficients (the conf-space basis).
+enum { SR_PRESSURE_MAX_NACC = 32 };
+
+// Rest-frame pressure in each conf-space cell (segment), summed over its velocity cells.
+struct dg_calc_sr_vars_pressure_op {
+  struct gkyl_dg_calc_sr_vars *up; // Device copy of the updater.
+  struct gkyl_range conf_range, phase_range;
+  bool use_vmap;
+  const struct gkyl_array *vmap, *gamma, *gamma_inv, *u_i, *u_i_sq, *GammaV, *GammaV_sq, *f;
+  struct gkyl_array *sr_pressure;
+
+  struct seg_ctx {
+    int cidx[GKYL_MAX_CDIM]; // Conf-space index.
+    long clin; // Conf-space linear index.
+  };
+
+  __device__ seg_ctx segment(long seg) const
+  {
+    seg_ctx ctx;
+    gkyl_sub_range_inv_idx(&conf_range, seg, ctx.cidx);
+    ctx.clin = gkyl_range_idx(&conf_range, ctx.cidx);
+    return ctx;
+  }
+
+  __device__ void accumulate(const seg_ctx &ctx, long vel, double *acc) const
+  {
+    int idx[GKYL_MAX_DIM];
+    seg_reduce_phase_idx(&phase_range, conf_range.ndim, ctx.cidx, vel, idx);
     dg_calc_sr_vars_pressure_cell(
       up, conf_range, phase_range, use_vmap, vmap, gamma, gamma_inv, u_i, u_i_sq, GammaV, GammaV_sq,
-      f, idx, mom_local
+      f, idx, acc
     );
-    double *pressure = (double *)gkyl_array_fetch(sr_pressure, gkyl_range_idx(&conf_range, idx));
-    for (unsigned int k = 0; k < sr_pressure->ncomp; ++k) {
-      atomicAdd(&pressure[k], mom_local[k]);
-    }
   }
-}
-#endif
 
-#ifdef GKYL_DETERMINISTIC_REDUCTIONS_GPU
-#include <gkyl_dg_calc_sr_vars_deterministic_priv.h>
-#endif
+  __device__ void write(const seg_ctx &ctx, int comp, double value) const
+  {
+    ((double *)gkyl_array_fetch(sr_pressure, ctx.clin))[comp] = value;
+  }
+};
+
 // Host-side wrapper for rest-frame pressure calculation
 void
 gkyl_dg_calc_sr_vars_pressure_cu(
@@ -301,53 +313,25 @@ gkyl_dg_calc_sr_vars_pressure_cu(
 )
 {
   gkyl_array_clear(sr_pressure, 0.0);
-#ifdef GKYL_DETERMINISTIC_REDUCTIONS_GPU
-  long num_vel = 1;
-  for (int d = conf_range->ndim; d < phase_range->ndim; ++d) {
-    num_vel *= phase_range->upper[d] - phase_range->lower[d] + 1;
-  }
-  if (conf_range->volume == 0 || num_vel == 0) {
-    return;
-  }
-  long num_tiles = (num_vel + SR_PRESSURE_TILE_SIZE - 1) / SR_PRESSURE_TILE_SIZE;
-  unsigned int ncomp = sr_pressure->ncomp;
-  const long max_partial_values = (64L * 1024 * 1024) / sizeof(double);
-  long batch_conf = max_partial_values / (num_tiles * ncomp);
-  if (batch_conf < 1) {
-    batch_conf = 1;
-  }
-  if (batch_conf > conf_range->volume) {
-    batch_conf = conf_range->volume;
-  }
-  size_t required_bytes = batch_conf * num_tiles * ncomp * sizeof(double);
-  if (required_bytes > up->pressure_buffer_bytes) {
-    if (up->pressure_buffer_dev) {
-      gkyl_cu_free(up->pressure_buffer_dev);
-    }
-    up->pressure_buffer_dev = (double *)gkyl_cu_malloc(required_bytes);
-    up->pressure_buffer_bytes = required_bytes;
-  }
-  for (long start = 0; start < conf_range->volume; start += batch_conf) {
-    long count = conf_range->volume - start < batch_conf ? conf_range->volume - start : batch_conf;
-    long segments = count * ncomp;
-    dg_calc_sr_vars_pressure_partial_cu_kernel<<<count * num_tiles, SR_PRESSURE_TILE_SIZE>>>(
-      up->on_dev, *conf_range, *phase_range, up->use_vmap, up->use_vmap ? up->vmap->on_dev : 0,
-      gamma->on_dev, gamma_inv->on_dev, u_i->on_dev, u_i_sq->on_dev, GammaV->on_dev,
-      GammaV_sq->on_dev, f->on_dev, up->pressure_buffer_dev, start, num_tiles, num_vel, ncomp
-    );
-    dg_calc_sr_vars_pressure_finish_cu_kernel<<<segments, SR_PRESSURE_TILE_SIZE>>>(
-      *conf_range, sr_pressure->on_dev, up->pressure_buffer_dev, start, num_tiles, ncomp
-    );
-  }
-#else
-  int nblocks = phase_range->nblocks;
-  int nthreads = phase_range->nthreads;
-  dg_calc_sr_vars_pressure_cu_kernel<<<nblocks, nthreads>>>(
-    up->on_dev, *conf_range, *phase_range, up->use_vmap, up->use_vmap ? up->vmap->on_dev : 0,
-    gamma->on_dev, gamma_inv->on_dev, u_i->on_dev, u_i_sq->on_dev, GammaV->on_dev,
-    GammaV_sq->on_dev, f->on_dev, sr_pressure->on_dev
+  struct dg_calc_sr_vars_pressure_op op = {
+    up->on_dev,
+    *conf_range,
+    *phase_range,
+    up->use_vmap,
+    up->use_vmap ? up->vmap->on_dev : 0,
+    gamma->on_dev,
+    gamma_inv->on_dev,
+    u_i->on_dev,
+    u_i_sq->on_dev,
+    GammaV->on_dev,
+    GammaV_sq->on_dev,
+    f->on_dev,
+    sr_pressure->on_dev
+  };
+  seg_reduce_sum<SR_PRESSURE_MAX_NACC>(
+    up->red, op, conf_range->volume, seg_reduce_num_vel(phase_range, conf_range->ndim),
+    sr_pressure->ncomp
   );
-#endif
 }
 
 // CUDA kernel to set device pointers to sr vars kernel functions
@@ -403,8 +387,8 @@ gkyl_dg_calc_sr_vars_cu_dev_new(
 
   up->flags = 0;
   GKYL_SET_CU_ALLOC(up->flags);
-  up->pressure_buffer_dev = 0;
-  up->pressure_buffer_bytes = 0;
+  assert(nc <= SR_PRESSURE_MAX_NACC);
+  up->red = gkyl_segmented_reduce_new(nc);
 
   struct gkyl_dg_calc_sr_vars *up_cu =
     (struct gkyl_dg_calc_sr_vars *)gkyl_cu_malloc(sizeof(*up_cu));

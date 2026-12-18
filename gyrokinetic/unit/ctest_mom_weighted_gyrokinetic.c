@@ -316,7 +316,7 @@ check_weighted(int cdim, int vdim, int order, bool gpu, bool mapped)
             );
           }
 
-#if defined(GKYL_HAVE_CUDA) && defined(GKYL_DETERMINISTIC_REDUCTIONS_GPU)
+#ifdef GKYL_HAVE_CUDA
           if (gpu) {
             gkyl_array_copy(out_ho, out);
             struct gkyl_array *first_ho = mkarr(false, out->ncomp, conf_ext.volume);

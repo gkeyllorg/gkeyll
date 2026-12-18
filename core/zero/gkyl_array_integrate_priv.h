@@ -6,6 +6,7 @@
 #include <math.h>
 #include <gkyl_array_integrate.h>
 #include <gkyl_array_integrate_kernels.h>
+#include <gkyl_segmented_reduce.h>
 #include <assert.h>
 
 // Function pointer type for array_integrate kernels.
@@ -113,6 +114,7 @@ struct gkyl_array_integrate {
   double dxSq[GKYL_MAX_DIM];
   double vol; // Single-cell volume factor.
   array_integrate_t kernel; // Single cell integration kernel.
+  struct gkyl_segmented_reduce *red; // Fixed-order sum over the range (GPU only).
   struct gkyl_array_integrate *on_dev; // Pointer to itself on device.
 };
 
