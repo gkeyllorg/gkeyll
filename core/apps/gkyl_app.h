@@ -15,6 +15,7 @@ struct gkyl_app_restart_status {
   enum gkyl_array_rio_status io_status; // status of the file read
   int frame; // frame number of file read
   double stime; // simulation time at which data was read
+  double dt_suggested; // CFL-suggested next dt at the time this frame was written; -1.0 if absent
 };
 
 // inputs from user for specifying range and communicator to use

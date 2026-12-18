@@ -1474,6 +1474,7 @@ gkyl_gyrokinetic_app_new_solver(struct gkyl_gk *gk, gkyl_gyrokinetic_app *app)
 
   app->dts = gkyl_dynvec_new(GKYL_DOUBLE, 1); // Dynvector to store time steps.
   app->is_first_dt_write_call = true;
+  app->dt_suggested_last = -1.0;
 
   gyrokinetic_fdot_args_init(app);
 }
@@ -4316,6 +4317,12 @@ gkyl_gyrokinetic_app_save_dt(gkyl_gyrokinetic_app *app, double tm, double dt)
 }
 
 void
+gkyl_gyrokinetic_app_set_dt_suggested(gkyl_gyrokinetic_app *app, double dt_suggested)
+{
+  app->dt_suggested_last = dt_suggested;
+}
+
+void
 gkyl_gyrokinetic_app_write_dt(gkyl_gyrokinetic_app *app)
 {
   struct timespec wtm = gkyl_wall_clock();
@@ -4387,6 +4394,21 @@ header_from_file(gkyl_gyrokinetic_app *app, const char *fname)
 
     rstat.frame = gkyl_msgpack_map_elem_get_uint(elem_list_len, elem_list, "frame");
     rstat.stime = gkyl_msgpack_map_elem_get_double(elem_list_len, elem_list, "time");
+
+    // dt_suggested is optional: older restart files written before this field
+    // existed won't have it, so it must be probed for rather than assumed present.
+    rstat.dt_suggested = -1.0;
+    if (hdr.meta_size > 0) {
+      mpack_tree_t tree;
+      mpack_tree_init_data(&tree, hdr.meta, hdr.meta_size);
+      mpack_tree_parse(&tree);
+      mpack_node_t root = mpack_tree_root(&tree);
+      if (mpack_node_type(root) == mpack_type_map &&
+          mpack_node_map_contains_cstr(root, "dt_suggested")) {
+        rstat.dt_suggested = mpack_node_double(mpack_node_map_cstr(root, "dt_suggested"));
+      }
+      mpack_tree_destroy(&tree);
+    }
 
     gkyl_grid_sub_array_header_release(&hdr);
   }

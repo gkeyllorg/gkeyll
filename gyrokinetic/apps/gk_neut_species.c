@@ -295,6 +295,7 @@ gk_neut_species_write_dynamic(
                                "Neutral species distribution times Jacobians.",
     },
     {.key = "is_fluid", .elem_type = GKYL_MP_BOOL, .bval = gkns->is_fluid},
+    {.key = "dt_suggested", .elem_type = GKYL_MP_DOUBLE, .dval = app->dt_suggested_last},
   };
   int desc_f_len = sizeof(desc_f) / sizeof(desc_f[0]);
   int io_meta_len[] = {gkns->io_meta_phase_len, app->gk_geom->io_meta_basic_len, desc_f_len};
