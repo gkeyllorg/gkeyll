@@ -27,6 +27,14 @@ and q profile carry the toroidal sign; the input q and diagnostic q(R_omp) plot
 remain magnitudes. Existing positive-field inputs retain their interpretation;
 the supplied examples explicitly choose negative toroidal field.
 
+`kappa`, `delta`, and `a_shift` are each a constant or a smooth, NumPy-vectorized function
+of the Miller minor radius `r` in meters, e.g. `kappa=lambda r: 1.2+r`. Surface centers are at
+`Rmajor_axis-a_shift(r)*r**2/(2*Rmajor_axis)`. Profiles must be finite, with `kappa>0` and
+`abs(delta)<1`, from the axis through the physical guard surface, and their gradients must
+not make neighboring surfaces cross; they are never evaluated outside that interval by the
+equilibrium. Radial derivatives are second-order finite differences, so steps or kinks in a
+profile may prevent the flux table from converging. Beyond the guard the shape is frozen.
+
 Optional `Rmajor_omp_bounds=(lower,upper)` requests coverage of complete flux surfaces
 for a core annulus, SOL-only simulation, or LCFS-crossing simulation. These are
 NOT rectangular R bounds. The equilibrium always includes the axis and LCFS;
@@ -48,6 +56,8 @@ No limiter is written.
 Examples [miller_inp_d3d.py](miller_inp_d3d.py) and [miller_inp_tcv.py](miller_inp_tcv.py) provide
 DIII-D and TCV shaping and q profiles. TCV includes a vertical offset and uses
 the shifted `R_omp(r)` mapping to specify its coverage endpoints.
+[miller_inp_tcv_shaping.py](miller_inp_tcv_shaping.py) is the TCV case with elongation and
+triangularity varying linearly with minor radius.
 [miller_inp_ltx.py](miller_inp_ltx.py) replaces the old rational q profile (pole at
 `R_omp` about 0.688328 m) with a positive exponential profile preserving LCFS
 q and shear.
@@ -83,5 +93,5 @@ print(equilibrium.fs_coords_at_R_omp(2.4))  # R_omp, Miller r, psi, rho_psi, q.
 python3 -m unittest discover -s gyrokinetic/data/eqdsk/miller -v
 ```
 
-The Python tests check analytic flux, coordinate conversions, GEQDSK formatting,
+The Python tests check analytic flux, radially varying shaping, coordinate conversions, GEQDSK formatting,
 field reconstruction, mesh refinement, domain coverage, and invalid inputs.
