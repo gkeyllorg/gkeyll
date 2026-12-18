@@ -90,39 +90,6 @@ chart_geom_metric_point(
   gkyl_gr_metric_point_slab(geom_ctx->chart_ctx.ndim, mp);
 }
 
-// Upper triangular Cholesky factor of the first num x num block of the metric, vierb[i][a] with
-// metric[i][j] = vierb[i][a] vierb[j][a] and vierb[i][a] = 0 for a < i, and its inverse. Its legs
-// are the coordinate basis orthonormalized from the last direction to the first: the last leg lies
-// along the last direction and the first along the gradient of the first coordinate.
-static void
-chart_geom_cholesky(int num, const double metric[3][3], double vierb[3][3], double vierb_inv[3][3])
-{
-  for (int i = 0; i < 3; ++i) {
-    for (int a = 0; a < 3; ++a) {
-      vierb[i][a] = vierb_inv[i][a] = 0.0;
-    }
-  }
-  for (int i = num - 1; i >= 0; --i) {
-    for (int a = num - 1; a >= i; --a) {
-      double sum = metric[i][a];
-      for (int b = a + 1; b < num; ++b) {
-        sum -= vierb[i][b] * vierb[a][b];
-      }
-      vierb[i][a] = i == a ? sqrt(sum) : sum / vierb[a][a];
-    }
-  }
-  for (int a = num - 1; a >= 0; --a) {
-    vierb_inv[a][a] = 1.0 / vierb[a][a];
-    for (int i = a - 1; i >= 0; --i) {
-      double sum = 0.0;
-      for (int b = i + 1; b <= a; ++b) {
-        sum -= vierb[i][b] * vierb_inv[b][a];
-      }
-      vierb_inv[i][a] = sum / vierb[i][i];
-    }
-  }
-}
-
 // Inverse of the first num x num block of the metric; returns its determinant.
 static double
 chart_geom_block_inv(int num, const double metric[3][3], double inv[3][3])
@@ -160,7 +127,7 @@ gkyl_vlasov_chart_geom_eval_vierbein(double t, const double *xn, double *fout, v
   struct gkyl_gr_metric_point mp;
   chart_geom_metric_point(geom_ctx, t, xn, &mp);
   double vierb[3][3], vierb_inv[3][3];
-  chart_geom_cholesky(vdim, mp.metric, vierb, vierb_inv);
+  gkyl_gr_metric_point_triad(vdim, &mp, vierb, vierb_inv);
   for (int i = 0; i < vdim; ++i) {
     for (int a = 0; a < vdim; ++a) {
       fout[i * vdim + a] = vierb[i][a];
@@ -176,7 +143,7 @@ gkyl_vlasov_chart_geom_eval_vierbein_inv(double t, const double *xn, double *fou
   struct gkyl_gr_metric_point mp;
   chart_geom_metric_point(geom_ctx, t, xn, &mp);
   double vierb[3][3], vierb_inv[3][3];
-  chart_geom_cholesky(vdim, mp.metric, vierb, vierb_inv);
+  gkyl_gr_metric_point_triad(vdim, &mp, vierb, vierb_inv);
   for (int a = 0; a < vdim; ++a) {
     for (int i = 0; i < vdim; ++i) {
       fout[a * vdim + i] = vierb_inv[a][i];
@@ -192,35 +159,13 @@ gkyl_vlasov_chart_geom_eval_vierbein_gradient(double t, const double *xn, double
   int vdim = geom_ctx->vdim;
   struct gkyl_gr_metric_point mp;
   chart_geom_metric_point(geom_ctx, t, xn, &mp);
-  double vierb[3][3], vierb_inv[3][3];
-  chart_geom_cholesky(vdim, mp.metric, vierb, vierb_inv);
-
-  // With h = E E^T, d_k E = E Phi(E^-1 (d_k h) E^-T), Phi the strictly upper part plus half the
-  // diagonal.
+  double vierb[3][3], vierb_inv[3][3], dvierb[3][3][3];
+  gkyl_gr_metric_point_triad(vdim, &mp, vierb, vierb_inv);
+  gkyl_gr_metric_point_triad_grad(vdim, &mp, vierb, vierb_inv, dvierb);
   for (int k = 0; k < vdim; ++k) {
-    double inv_dh[3][3] = {{0.0}}, phi[3][3] = {{0.0}};
-    for (int a = 0; a < vdim; ++a) {
-      for (int j = 0; j < vdim; ++j) {
-        for (int i = 0; i < vdim; ++i) {
-          inv_dh[a][j] += vierb_inv[a][i] * mp.dmetric[k][i][j];
-        }
-      }
-    }
-    for (int a = 0; a < vdim; ++a) {
-      for (int b = a; b < vdim; ++b) {
-        for (int j = 0; j < vdim; ++j) {
-          phi[a][b] += inv_dh[a][j] * vierb_inv[b][j];
-        }
-        phi[a][b] *= a == b ? 0.5 : 1.0;
-      }
-    }
     for (int i = 0; i < vdim; ++i) {
       for (int a = 0; a < vdim; ++a) {
-        double sum = 0.0;
-        for (int b = 0; b < vdim; ++b) {
-          sum += vierb[i][b] * phi[b][a];
-        }
-        fout[vdim * vdim * k + i * vdim + a] = sum;
+        fout[vdim * vdim * k + i * vdim + a] = dvierb[k][i][a];
       }
     }
   }
@@ -234,7 +179,7 @@ gkyl_vlasov_chart_geom_eval_triad_gr_hamil(double t, const double *xn, double *f
   struct gkyl_gr_metric_point mp;
   chart_geom_metric_point(geom_ctx, t, xn, &mp);
   double vierb[3][3], vierb_inv[3][3];
-  chart_geom_cholesky(vdim, mp.metric, vierb, vierb_inv);
+  gkyl_gr_metric_point_triad(vdim, &mp, vierb, vierb_inv);
   double mom_sq = 0.0, mom_shift = 0.0;
   for (int a = 0; a < vdim; ++a) {
     double mom = xn[cdim + a], shift_leg = 0.0;

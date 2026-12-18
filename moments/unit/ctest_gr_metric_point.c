@@ -235,65 +235,85 @@ test_triad(void)
   const double offsets[6] = {-3.0, -2.0, -1.0, 1.0, 2.0, 3.0};
   const double weights[6] = {-1.0 / 60.0, 9.0 / 60.0,  -45.0 / 60.0,
                              45.0 / 60.0, -9.0 / 60.0, 1.0 / 60.0};
+  const double ex[3] = {1.0, 0.0, 0.0}, ey[3] = {0.0, 1.0, 0.0}, ez[3] = {0.0, 0.0, 1.0};
   for (int p = 0; p < NUM_SAMPLE_POINTS; ++p) {
     const double *xc = sample_points[p];
     struct gkyl_gr_metric_point mp;
     gkyl_gr_spacetime_metric_point(spacetime, 0.0, xc[0], xc[1], xc[2], &mp);
-    double triad[3][3], dtriad[3][3][3];
-    gkyl_gr_metric_point_triad(&mp, triad, dtriad);
 
-    for (int i = 0; i < 3; ++i) {
-      for (int j = 0; j < 3; ++j) {
-        double prod = 0.0;
-        for (int a = 0; a < 3; ++a) {
-          prod += triad[i][a] * triad[j][a];
-        }
-        TEST_CHECK(fabs(prod - mp.metric[i][j]) < 1.0e-14);
-      }
-    }
+    // Every block couples to the directions outside it at these points, so the factor of a block
+    // differs from the block of the factor of the whole metric.
+    for (int num = 1; num <= 3; ++num) {
+      double triad[3][3], triad_inv[3][3], dtriad[3][3][3];
+      gkyl_gr_metric_point_triad(num, &mp, triad, triad_inv);
+      gkyl_gr_metric_point_triad_grad(num, &mp, triad, triad_inv, dtriad);
 
-    // Upper triangular, and its columns are the legs of the frame of the coordinate directions
-    // with the index lowered.
-    const double ex[3] = {1.0, 0.0, 0.0}, ey[3] = {0.0, 1.0, 0.0}, ez[3] = {0.0, 0.0, 1.0};
-    struct gkyl_gr_face_frame frame;
-    gkyl_gr_metric_point_face_frame(&mp, ex, ey, ez, &frame);
-    const double *legs[3] = {frame.norm, frame.tau1, frame.tau2};
-    for (int i = 0; i < 3; ++i) {
-      for (int a = 0; a < 3; ++a) {
-        if (a < i) {
-          TEST_CHECK(triad[i][a] == 0.0);
-        }
-        double low = 0.0;
+      // Upper triangular factor of the block and its inverse, zero outside the block.
+      for (int i = 0; i < 3; ++i) {
         for (int j = 0; j < 3; ++j) {
-          low += mp.metric[i][j] * legs[a][j];
+          if (j < i || i >= num || j >= num) {
+            TEST_CHECK(triad[i][j] == 0.0 && triad_inv[i][j] == 0.0);
+            TEST_MSG("point %d, block %d: entry %d%d is not zero", p, num, i, j);
+            continue;
+          }
+          double prod = 0.0, ident = 0.0;
+          for (int a = 0; a < num; ++a) {
+            prod += triad[i][a] * triad[j][a];
+            ident += triad[i][a] * triad_inv[a][j];
+          }
+          TEST_CHECK(fabs(prod - mp.metric[i][j]) < 1.0e-14);
+          TEST_MSG(
+            "point %d, block %d: (U U^T)_%d%d %.15e, metric %.15e", p, num, i, j, prod,
+            mp.metric[i][j]
+          );
+          TEST_CHECK(fabs(ident - (i == j ? 1.0 : 0.0)) < 1.0e-14);
+          TEST_MSG("point %d, block %d: (U U^-1)_%d%d %.15e", p, num, i, j, ident);
         }
-        TEST_CHECK(fabs(low - triad[i][a]) < 1.0e-13);
-        TEST_MSG("point %d: leg %d, component %d: %.15e, triad %.15e", p, a, i, low, triad[i][a]);
       }
-    }
 
-    for (int k = 0; k < 3; ++k) {
-      double diff[3][3] = {{0.0}};
-      for (int m = 0; m < 6; ++m) {
-        double xp[3] = {xc[0], xc[1], xc[2]};
-        xp[k] += offsets[m] * h;
-        struct gkyl_gr_metric_point side;
-        gkyl_gr_spacetime_metric_point(spacetime, 0.0, xp[0], xp[1], xp[2], &side);
-        double triad_side[3][3], dtriad_side[3][3][3];
-        gkyl_gr_metric_point_triad(&side, triad_side, dtriad_side);
+      // The columns of the triad of the whole metric are the legs of the frame of the coordinate
+      // directions with the index lowered.
+      if (num == 3) {
+        struct gkyl_gr_face_frame frame;
+        gkyl_gr_metric_point_face_frame(&mp, ex, ey, ez, &frame);
+        const double *legs[3] = {frame.norm, frame.tau1, frame.tau2};
         for (int i = 0; i < 3; ++i) {
           for (int a = 0; a < 3; ++a) {
-            diff[i][a] += weights[m] * triad_side[i][a] / h;
+            double low = 0.0;
+            for (int j = 0; j < 3; ++j) {
+              low += mp.metric[i][j] * legs[a][j];
+            }
+            TEST_CHECK(fabs(low - triad[i][a]) < 1.0e-13);
+            TEST_MSG(
+              "point %d: leg %d, component %d: %.15e, triad %.15e", p, a, i, low, triad[i][a]
+            );
           }
         }
       }
-      for (int i = 0; i < 3; ++i) {
-        for (int a = 0; a < 3; ++a) {
-          TEST_CHECK(fabs(dtriad[k][i][a] - diff[i][a]) < 1.0e-9);
-          TEST_MSG(
-            "point %d: d_%d triad_%d%d %.15e, difference %.15e", p, k, i, a, dtriad[k][i][a],
-            diff[i][a]
-          );
+
+      for (int k = 0; k < 3; ++k) {
+        double diff[3][3] = {{0.0}};
+        for (int m = 0; m < 6; ++m) {
+          double xp[3] = {xc[0], xc[1], xc[2]};
+          xp[k] += offsets[m] * h;
+          struct gkyl_gr_metric_point side;
+          gkyl_gr_spacetime_metric_point(spacetime, 0.0, xp[0], xp[1], xp[2], &side);
+          double triad_side[3][3], triad_inv_side[3][3];
+          gkyl_gr_metric_point_triad(num, &side, triad_side, triad_inv_side);
+          for (int i = 0; i < 3; ++i) {
+            for (int a = 0; a < 3; ++a) {
+              diff[i][a] += weights[m] * triad_side[i][a] / h;
+            }
+          }
+        }
+        for (int i = 0; i < 3; ++i) {
+          for (int a = 0; a < 3; ++a) {
+            TEST_CHECK(fabs(dtriad[k][i][a] - diff[i][a]) < 1.0e-9);
+            TEST_MSG(
+              "point %d, block %d: d_%d triad_%d%d %.15e, difference %.15e", p, num, k, i, a,
+              dtriad[k][i][a], diff[i][a]
+            );
+          }
         }
       }
     }
