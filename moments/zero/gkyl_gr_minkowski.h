@@ -160,21 +160,6 @@ GKYL_CU_D static void minkowski_lapse_function(
 );
 
 /**
-* Compute the rank-1 shift vector at a given point in Minkowski space.
-*
-* @param spacetime Base spacetime object.
-* @param t Time coordinate.
-* @param x Spatial coordinate (x-direction).
-* @param y Spatial coordinate (y-direction).
-* @param z Spatial coordinate (z-direction).
-* @param shift_vector Rank-1 shift vector (output).
-*/
-GKYL_CU_D static void minkowski_shift_vector(
-  const struct gkyl_gr_spacetime *spacetime, const double t, const double x, const double y,
-  const double z, double **shift_vector
-);
-
-/**
 * Compute the rank-1 (spatial) partial derivative of the lapse function at a given point in Minkowski space.
 *
 * @param spacetime Base spacetime object.
@@ -399,25 +384,6 @@ GKYL_CU_D static void minkowski_spacetime_weyl_tensor(
   const struct gkyl_gr_spacetime *spacetime, const double t, const double x, const double y,
   const double z, const double dt, const double dx, const double dy, const double dz,
   double *****spacetime_weyl_tensor
-);
-
-/**
-* Compute the rank-2 extrinsic curvature tensor at a given point in Minkowski space.
-*
-* @param spacetime Base spacetime object.
-* @param t Time coordinate.
-* @param x Spatial coordinate (x-direction).
-* @param y Spatial coordinate (y-direction).
-* @param z Spatial coordinate (z-direction).
-* @param dx Spatial coordinate spacing (x-direction).
-* @param dy Spatial coordinate spacing (y-direction).
-* @param dz Spatial coordinate spacing (z-direction).
-* @param extrinsic_curvature_tensor Rank-2 extrinsic curvature tensor (output).
-*/
-GKYL_CU_D static void minkowski_extrinsic_curvature_tensor(
-  const struct gkyl_gr_spacetime *spacetime, const double t, const double x, const double y,
-  const double z, const double dx, const double dy, const double dz,
-  double ***extrinsic_curvature_tensor
 );
 
 /**

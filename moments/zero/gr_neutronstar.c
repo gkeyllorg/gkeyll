@@ -681,68 +681,6 @@ neutronstar_spacetime_inv_metric_tensor(
 }
 
 static void
-neutronstar_spatial_metric_det(
-  const struct gkyl_gr_spacetime *spacetime, const double t, const double x, const double y,
-  const double z, double *spatial_metric_det
-)
-{
-  double **spatial_metric = gkyl_malloc(sizeof(double *[3]));
-  for (int i = 0; i < 3; i++) {
-    spatial_metric[i] = gkyl_malloc(sizeof(double[3]));
-  }
-
-  neutronstar_spatial_metric_tensor(spacetime, t, x, y, z, &spatial_metric);
-
-  *spatial_metric_det = (spatial_metric[0][0] * ((spatial_metric[1][1] * spatial_metric[2][2]) -
-                                                 (spatial_metric[2][1] * spatial_metric[1][2]))) -
-                        (spatial_metric[0][1] * ((spatial_metric[1][0] * spatial_metric[2][2]) -
-                                                 (spatial_metric[1][2] * spatial_metric[2][0]))) +
-                        (spatial_metric[0][2] * ((spatial_metric[1][0] * spatial_metric[2][1]) -
-                                                 (spatial_metric[1][1] * spatial_metric[2][0])));
-
-  for (int i = 0; i < 3; i++) {
-    gkyl_free(spatial_metric[i]);
-  }
-  gkyl_free(spatial_metric);
-}
-
-static void
-neutronstar_spacetime_metric_det(
-  const struct gkyl_gr_spacetime *spacetime, const double t, const double x, const double y,
-  const double z, double *spacetime_metric_det
-)
-{
-  double spatial_metric_det;
-  double lapse_function;
-  neutronstar_spatial_metric_det(spacetime, t, x, y, z, &spatial_metric_det);
-  neutronstar_lapse_function(spacetime, t, x, y, z, &lapse_function);
-
-  *spacetime_metric_det = -(lapse_function * lapse_function) * spatial_metric_det;
-}
-
-static void
-neutronstar_spatial_metric_tensor_der(
-  const struct gkyl_gr_spacetime *spacetime, const double t, const double x, const double y,
-  const double z, const double dx, const double dy, const double dz,
-  double ****spatial_metric_tensor_der
-)
-{
-  gkyl_gr_spatial_metric_tensor_diff(spacetime, t, x, y, z, dx, dy, dz, spatial_metric_tensor_der);
-}
-
-static void
-neutronstar_spacetime_metric_tensor_der(
-  const struct gkyl_gr_spacetime *spacetime, const double t, const double x, const double y,
-  const double z, const double dt, const double dx, const double dy, const double dz,
-  double ****spacetime_metric_tensor_der
-)
-{
-  gkyl_gr_spacetime_metric_tensor_diff(
-    spacetime, t, x, y, z, dt, dx, dy, dz, spacetime_metric_tensor_der
-  );
-}
-
-static void
 neutronstar_lapse_function(
   const struct gkyl_gr_spacetime *spacetime, const double t, const double x, const double y,
   const double z, double *lapse_function
@@ -806,204 +744,6 @@ neutronstar_shift_vector(
   }
   gkyl_free(shift_vector_cylindrical);
   gkyl_free(spatial_inv_transformation_tensor);
-}
-
-static void
-neutronstar_lapse_function_der(
-  const struct gkyl_gr_spacetime *spacetime, const double t, const double x, const double y,
-  const double z, const double dx, const double dy, const double dz, double **lapse_function_der
-)
-{
-  gkyl_gr_lapse_function_diff(spacetime, t, x, y, z, dx, dy, dz, lapse_function_der);
-}
-
-static void
-neutronstar_shift_vector_der(
-  const struct gkyl_gr_spacetime *spacetime, const double t, const double x, const double y,
-  const double z, const double dx, const double dy, const double dz, double ***shift_vector_der
-)
-{
-  gkyl_gr_shift_vector_diff(spacetime, t, x, y, z, dx, dy, dz, shift_vector_der);
-}
-
-static void
-neutronstar_spatial_christoffel(
-  const struct gkyl_gr_spacetime *spacetime, const double t, const double x, const double y,
-  const double z, const double dx, const double dy, const double dz, double ****spatial_christoffel
-)
-{
-  gkyl_gr_spatial_christoffel_fd(spacetime, t, x, y, z, dx, dy, dz, spatial_christoffel);
-}
-
-static void
-neutronstar_spacetime_christoffel(
-  const struct gkyl_gr_spacetime *spacetime, const double t, const double x, const double y,
-  const double z, const double dt, const double dx, const double dy, const double dz,
-  double ****spacetime_christoffel
-)
-{
-  gkyl_gr_spacetime_christoffel_fd(spacetime, t, x, y, z, dt, dx, dy, dz, spacetime_christoffel);
-}
-
-static void
-neutronstar_spatial_riemann_tensor(
-  const struct gkyl_gr_spacetime *spacetime, const double t, const double x, const double y,
-  const double z, const double dx, const double dy, const double dz,
-  double *****spatial_riemann_tensor
-)
-{
-  gkyl_gr_spatial_riemann_tensor_fd(spacetime, t, x, y, z, dx, dy, dz, spatial_riemann_tensor);
-}
-
-static void
-neutronstar_spacetime_riemann_tensor(
-  const struct gkyl_gr_spacetime *spacetime, const double t, const double x, const double y,
-  const double z, const double dt, const double dx, const double dy, const double dz,
-  double *****spacetime_riemann_tensor
-)
-{
-  gkyl_gr_spacetime_riemann_tensor_fd(
-    spacetime, t, x, y, z, dt, dx, dy, dz, spacetime_riemann_tensor
-  );
-}
-
-static void
-neutronstar_spatial_ricci_tensor(
-  const struct gkyl_gr_spacetime *spacetime, const double t, const double x, const double y,
-  const double z, const double dx, const double dy, const double dz, double ***spatial_ricci_tensor
-)
-{
-  gkyl_gr_spatial_ricci_tensor_fd(spacetime, t, x, y, z, dx, dy, dz, spatial_ricci_tensor);
-}
-
-static void
-neutronstar_spacetime_ricci_tensor(
-  const struct gkyl_gr_spacetime *spacetime, const double t, const double x, const double y,
-  const double z, const double dt, const double dx, const double dy, const double dz,
-  double ***spacetime_ricci_tensor
-)
-{
-  gkyl_gr_spacetime_ricci_tensor_fd(spacetime, t, x, y, z, dt, dx, dy, dz, spacetime_ricci_tensor);
-}
-
-static void
-neutronstar_spatial_ricci_scalar(
-  const struct gkyl_gr_spacetime *spacetime, const double t, const double x, const double y,
-  const double z, const double dx, const double dy, const double dz, double *spatial_ricci_scalar
-)
-{
-  gkyl_gr_spatial_ricci_scalar_fd(spacetime, t, x, y, z, dx, dy, dz, spatial_ricci_scalar);
-}
-
-static void
-neutronstar_spacetime_ricci_scalar(
-  const struct gkyl_gr_spacetime *spacetime, const double t, const double x, const double y,
-  const double z, const double dt, const double dx, const double dy, const double dz,
-  double *spacetime_ricci_scalar
-)
-{
-  gkyl_gr_spacetime_ricci_scalar_fd(spacetime, t, x, y, z, dt, dx, dy, dz, spacetime_ricci_scalar);
-}
-
-static void
-neutronstar_spatial_weyl_tensor(
-  const struct gkyl_gr_spacetime *spacetime, const double t, const double x, const double y,
-  const double z, const double dx, const double dy, const double dz, double *****spatial_weyl_tensor
-)
-{
-  gkyl_gr_spatial_weyl_tensor_fd(spacetime, t, x, y, z, dx, dy, dz, spatial_weyl_tensor);
-}
-
-static void
-neutronstar_spacetime_weyl_tensor(
-  const struct gkyl_gr_spacetime *spacetime, const double t, const double x, const double y,
-  const double z, const double dt, const double dx, const double dy, const double dz,
-  double *****spacetime_weyl_tensor
-)
-{
-  gkyl_gr_spacetime_weyl_tensor_fd(spacetime, t, x, y, z, dt, dx, dy, dz, spacetime_weyl_tensor);
-}
-
-static void
-neutronstar_extrinsic_curvature_tensor(
-  const struct gkyl_gr_spacetime *spacetime, const double t, const double x, const double y,
-  const double z, const double dx, const double dy, const double dz,
-  double ***extrinsic_curvature_tensor
-)
-{
-  double lapse_function;
-  double *shift_vector = gkyl_malloc(sizeof(double[3]));
-
-  double **spatial_metric = gkyl_malloc(sizeof(double *[3]));
-  double **shift_vector_der = gkyl_malloc(sizeof(double *[3]));
-  double **shift_vector_cov_der = gkyl_malloc(sizeof(double *[3]));
-  double **shift_covector_cov_der = gkyl_malloc(sizeof(double *[3]));
-
-  double ***spatial_christoffel = gkyl_malloc(sizeof(double **[3]));
-
-  for (int i = 0; i < 3; i++) {
-    spatial_metric[i] = gkyl_malloc(sizeof(double[3]));
-    shift_vector_der[i] = gkyl_malloc(sizeof(double[3]));
-    shift_vector_cov_der[i] = gkyl_malloc(sizeof(double[3]));
-    shift_covector_cov_der[i] = gkyl_malloc(sizeof(double[3]));
-
-    spatial_christoffel[i] = gkyl_malloc(sizeof(double *[3]));
-    for (int j = 0; j < 3; j++) {
-      spatial_christoffel[i][j] = gkyl_malloc(sizeof(double[3]));
-
-      shift_covector_cov_der[i][j] = 0.0;
-    }
-  }
-
-  neutronstar_lapse_function(spacetime, t, x, y, z, &lapse_function);
-  neutronstar_shift_vector(spacetime, t, x, y, z, &shift_vector);
-  neutronstar_spatial_metric_tensor(spacetime, t, x, y, z, &spatial_metric);
-  neutronstar_shift_vector_der(spacetime, t, x, y, z, dx, dy, dz, &shift_vector_der);
-  neutronstar_spatial_christoffel(spacetime, t, x, y, z, dx, dy, dz, &spatial_christoffel);
-
-  for (int i = 0; i < 3; i++) {
-    for (int j = 0; j < 3; j++) {
-      shift_vector_cov_der[i][j] = shift_vector_der[i][j];
-
-      for (int k = 0; k < 3; k++) {
-        shift_vector_cov_der[i][j] += spatial_christoffel[j][i][k] * shift_vector[k];
-      }
-    }
-  }
-
-  for (int i = 0; i < 3; i++) {
-    for (int j = 0; j < 3; j++) {
-      for (int k = 0; k < 3; k++) {
-        shift_covector_cov_der[i][j] += spatial_metric[j][k] * shift_vector_cov_der[i][k];
-      }
-    }
-  }
-
-  for (int i = 0; i < 3; i++) {
-    for (int j = 0; j < 3; j++) {
-      (*extrinsic_curvature_tensor)[i][j] =
-        -(1.0 / (2.0 * lapse_function)) *
-        (shift_covector_cov_der[j][i] + shift_covector_cov_der[i][j]);
-    }
-  }
-
-  for (int i = 0; i < 3; i++) {
-    gkyl_free(spatial_metric[i]);
-    gkyl_free(shift_vector_der[i]);
-    gkyl_free(shift_vector_cov_der[i]);
-    gkyl_free(shift_covector_cov_der[i]);
-
-    for (int j = 0; j < 3; j++) {
-      gkyl_free(spatial_christoffel[i][j]);
-    }
-    gkyl_free(spatial_christoffel[i]);
-  }
-  gkyl_free(shift_vector);
-  gkyl_free(spatial_metric);
-  gkyl_free(shift_vector_der);
-  gkyl_free(shift_vector_cov_der);
-  gkyl_free(shift_covector_cov_der);
-  gkyl_free(spatial_christoffel);
 }
 
 static void
@@ -1103,36 +843,42 @@ gkyl_gr_neutronstar_inew(const struct gkyl_gr_neutronstar_inp *inp)
   gr_neutronstar->spacetime.spacetime_inv_metric_tensor_func =
     neutronstar_spacetime_inv_metric_tensor;
 
-  gr_neutronstar->spacetime.spatial_metric_det_func = neutronstar_spatial_metric_det;
-  gr_neutronstar->spacetime.spacetime_metric_det_func = neutronstar_spacetime_metric_det;
+  gr_neutronstar->spacetime.spatial_metric_det_func = gkyl_gr_spacetime_spatial_metric_det;
+  gr_neutronstar->spacetime.spacetime_metric_det_func = gkyl_gr_spacetime_spacetime_metric_det;
 
-  gr_neutronstar->spacetime.spatial_metric_tensor_der_func = neutronstar_spatial_metric_tensor_der;
-  gr_neutronstar->spacetime.spacetime_metric_tensor_der_func =
-    neutronstar_spacetime_metric_tensor_der;
+  gr_neutronstar->spacetime.spatial_metric_tensor_der_func = gkyl_gr_spatial_metric_tensor_diff;
+  gr_neutronstar->spacetime.spacetime_metric_tensor_der_func = gkyl_gr_spacetime_metric_tensor_diff;
 
   gr_neutronstar->spacetime.lapse_function_func = neutronstar_lapse_function;
   gr_neutronstar->spacetime.shift_vector_func = neutronstar_shift_vector;
 
-  gr_neutronstar->spacetime.lapse_function_der_func = neutronstar_lapse_function_der;
-  gr_neutronstar->spacetime.shift_vector_der_func = neutronstar_shift_vector_der;
+  gr_neutronstar->spacetime.lapse_function_der_func = gkyl_gr_lapse_function_diff;
+  gr_neutronstar->spacetime.shift_vector_der_func = gkyl_gr_shift_vector_diff;
 
-  gr_neutronstar->spacetime.spatial_christoffel_func = neutronstar_spatial_christoffel;
-  gr_neutronstar->spacetime.spacetime_christoffel_func = neutronstar_spacetime_christoffel;
+  gr_neutronstar->spacetime.spatial_christoffel_func = gkyl_gr_spatial_christoffel_fd;
+  gr_neutronstar->spacetime.spacetime_christoffel_func = gkyl_gr_spacetime_christoffel_fd;
 
-  gr_neutronstar->spacetime.spatial_riemann_tensor_func = neutronstar_spatial_riemann_tensor;
-  gr_neutronstar->spacetime.spacetime_riemann_tensor_func = neutronstar_spacetime_riemann_tensor;
+  gr_neutronstar->spacetime.spatial_riemann_tensor_func = gkyl_gr_spatial_riemann_tensor_fd;
+  gr_neutronstar->spacetime.spacetime_riemann_tensor_func = gkyl_gr_spacetime_riemann_tensor_fd;
 
-  gr_neutronstar->spacetime.spatial_ricci_tensor_func = neutronstar_spatial_ricci_tensor;
-  gr_neutronstar->spacetime.spacetime_ricci_tensor_func = neutronstar_spacetime_ricci_tensor;
+  gr_neutronstar->spacetime.spatial_ricci_tensor_func = gkyl_gr_spatial_ricci_tensor_fd;
+  gr_neutronstar->spacetime.spacetime_ricci_tensor_func = gkyl_gr_spacetime_ricci_tensor_fd;
 
-  gr_neutronstar->spacetime.spatial_ricci_scalar_func = neutronstar_spatial_ricci_scalar;
-  gr_neutronstar->spacetime.spacetime_ricci_scalar_func = neutronstar_spacetime_ricci_scalar;
+  gr_neutronstar->spacetime.spatial_ricci_scalar_func = gkyl_gr_spatial_ricci_scalar_fd;
+  gr_neutronstar->spacetime.spacetime_ricci_scalar_func = gkyl_gr_spacetime_ricci_scalar_fd;
 
-  gr_neutronstar->spacetime.spatial_weyl_tensor_func = neutronstar_spatial_weyl_tensor;
-  gr_neutronstar->spacetime.spacetime_weyl_tensor_func = neutronstar_spacetime_weyl_tensor;
+  gr_neutronstar->spacetime.spatial_weyl_tensor_func = gkyl_gr_spatial_weyl_tensor_fd;
+  gr_neutronstar->spacetime.spacetime_weyl_tensor_func = gkyl_gr_spacetime_weyl_tensor_fd;
 
   gr_neutronstar->spacetime.extrinsic_curvature_tensor_func =
-    neutronstar_extrinsic_curvature_tensor;
+    gkyl_gr_spacetime_extrinsic_curvature_tensor;
+
+  gr_neutronstar->spacetime.conformal_factor_func = gkyl_gr_spacetime_conformal_factor;
+  gr_neutronstar->spacetime.bssn_conformal_factor_func = gkyl_gr_spacetime_bssn_conformal_factor;
+  gr_neutronstar->spacetime.conformal_factor_der_func = gkyl_gr_conformal_factor_diff;
+  gr_neutronstar->spacetime.bssn_conformal_factor_der_func = gkyl_gr_bssn_conformal_factor_diff;
+  gr_neutronstar->spacetime.conformal_factor_der2_func = gkyl_gr_conformal_factor_diff2;
+  gr_neutronstar->spacetime.bssn_conformal_factor_der2_func = gkyl_gr_bssn_conformal_factor_diff2;
 
   gr_neutronstar->spacetime.excision_region_func = neutronstar_excision_region;
   gr_neutronstar->spacetime.metric_point_func = neutronstar_metric_point;

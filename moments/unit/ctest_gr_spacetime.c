@@ -5,6 +5,7 @@
 #include <gkyl_gr_blackhole.h>
 #include <gkyl_gr_neutronstar.h>
 #include <gkyl_gr_brill_lindquist.h>
+#include <gkyl_gr_schwarzschild.h>
 
 void
 test_gr_spacetime_minkowski_ho()
@@ -2133,6 +2134,110 @@ test_gr_spacetime_kerr_excision_ho()
   gkyl_gr_spacetime_release(spacetime);
 }
 
+// The functions the spacetime objects share: inverse metrics, determinants, conformal factors
+// and the extrinsic curvature from the shift, checked through the function pointers of each object.
+static void
+check_gr_spacetime_generic(struct gkyl_gr_spacetime *spacetime, bool static_no_shift)
+{
+  double points[3][3] = {{3.1, 0.4, 0.7}, {-2.3, 4.1, 1.9}, {0.9, 3.3, -4.2}};
+  double spacing = 1.0e-5;
+
+  double metric[3][3], inv[3][3], metric4[4][4], inv4[4][4], extrinsic[3][3], shift[3];
+  double *metric_rows[3], *inv_rows[3], *metric4_rows[4], *inv4_rows[4], *extrinsic_rows[3];
+  for (int i = 0; i < 3; i++) {
+    metric_rows[i] = metric[i];
+    inv_rows[i] = inv[i];
+    extrinsic_rows[i] = extrinsic[i];
+  }
+  for (int i = 0; i < 4; i++) {
+    metric4_rows[i] = metric4[i];
+    inv4_rows[i] = inv4[i];
+  }
+  double **metric_ptr = metric_rows, **inv_ptr = inv_rows, **extrinsic_ptr = extrinsic_rows;
+  double **metric4_ptr = metric4_rows, **inv4_ptr = inv4_rows, *shift_ptr = shift;
+
+  for (int p = 0; p < 3; p++) {
+    double x = points[p][0], y = points[p][1], z = points[p][2];
+    double lapse, det, det4, conformal, bssn_conformal;
+
+    spacetime->spatial_metric_tensor_func(spacetime, 0.0, x, y, z, &metric_ptr);
+    spacetime->spatial_inv_metric_tensor_func(spacetime, 0.0, x, y, z, &inv_ptr);
+    spacetime->spacetime_metric_tensor_func(spacetime, 0.0, x, y, z, &metric4_ptr);
+    spacetime->spacetime_inv_metric_tensor_func(spacetime, 0.0, x, y, z, &inv4_ptr);
+    spacetime->lapse_function_func(spacetime, 0.0, x, y, z, &lapse);
+    spacetime->shift_vector_func(spacetime, 0.0, x, y, z, &shift_ptr);
+    spacetime->spatial_metric_det_func(spacetime, 0.0, x, y, z, &det);
+    spacetime->spacetime_metric_det_func(spacetime, 0.0, x, y, z, &det4);
+    spacetime->conformal_factor_func(spacetime, 0.0, x, y, z, &conformal);
+    spacetime->bssn_conformal_factor_func(spacetime, 0.0, x, y, z, &bssn_conformal);
+    spacetime->extrinsic_curvature_tensor_func(
+      spacetime, 0.0, x, y, z, spacing, spacing, spacing, &extrinsic_ptr
+    );
+
+    for (int i = 0; i < 3; i++) {
+      for (int j = 0; j < 3; j++) {
+        double prod = 0.0;
+        for (int k = 0; k < 3; k++) {
+          prod += inv[i][k] * metric[k][j];
+        }
+        TEST_CHECK(gkyl_compare(prod, i == j ? 1.0 : 0.0, 1.0e-13));
+      }
+    }
+    for (int i = 0; i < 4; i++) {
+      for (int j = 0; j < 4; j++) {
+        double prod = 0.0;
+        for (int k = 0; k < 4; k++) {
+          prod += inv4[i][k] * metric4[k][j];
+        }
+        TEST_CHECK(gkyl_compare(prod, i == j ? 1.0 : 0.0, 1.0e-13));
+      }
+    }
+
+    // det(gamma) against the product of the pivots of the elimination without pivoting.
+    double pivot1 = metric[1][1] - metric[1][0] * metric[0][1] / metric[0][0];
+    double pivot2 = metric[2][2] - metric[2][0] * metric[0][2] / metric[0][0] -
+                    (metric[2][1] - metric[2][0] * metric[0][1] / metric[0][0]) *
+                      (metric[1][2] - metric[1][0] * metric[0][2] / metric[0][0]) / pivot1;
+    TEST_CHECK(gkyl_compare(det, metric[0][0] * pivot1 * pivot2, 1.0e-13));
+    TEST_CHECK(gkyl_compare(det4, -lapse * lapse * det, 1.0e-14));
+    TEST_CHECK(gkyl_compare(pow(conformal, 12.0), det, 1.0e-13));
+    TEST_CHECK(gkyl_compare(bssn_conformal * conformal * conformal, 1.0, 1.0e-14));
+
+    // The extrinsic curvature of the function pointers has the sign opposite to
+    // gkyl_gr_metric_point_extrinsic_curvature.
+    struct gkyl_gr_metric_point metric_point;
+    double extrinsic_york[3][3];
+    spacetime->metric_point_func(spacetime, 0.0, x, y, z, &metric_point);
+    gkyl_gr_metric_point_extrinsic_curvature(&metric_point, extrinsic_york);
+    for (int i = 0; i < 3; i++) {
+      for (int j = 0; j < 3; j++) {
+        TEST_CHECK(fabs(extrinsic[i][j] + extrinsic_york[i][j]) < 1.0e-8);
+        if (static_no_shift) {
+          TEST_CHECK(extrinsic[i][j] == 0.0);
+        }
+      }
+      if (static_no_shift) {
+        TEST_CHECK(shift[i] == 0.0);
+      }
+    }
+  }
+
+  gkyl_gr_spacetime_release(spacetime);
+}
+
+void
+test_gr_spacetime_generic_ho()
+{
+  check_gr_spacetime_generic(gkyl_gr_blackhole_new(false, 1.0, 0.9, 0.1, -0.2, 0.05), false);
+  check_gr_spacetime_generic(gkyl_gr_schwarzschild_new(false, 1.0, 0.1, -0.2, 0.05), true);
+  check_gr_spacetime_generic(
+    gkyl_gr_brill_lindquist_new(false, 0.5, 0.7, -1.0, 0.0, 0.0, 1.0, 0.2, 0.0), true
+  );
+  check_gr_spacetime_generic(
+    gkyl_gr_neutronstar_new(false, 1.0, 0.3, -0.2, -0.05, 0.02, 0.1, -0.2, 0.05), false
+  );
+}
+
 TEST_LIST = {
   {"gr_spacetime_minkowski_ho", test_gr_spacetime_minkowski_ho},
   {"gr_spacetime_schwarzschild_ho", test_gr_spacetime_schwarzschild_ho},
@@ -2141,5 +2246,6 @@ TEST_LIST = {
   {"gr_spacetime_neutronstar_static_ho", test_gr_spacetime_neutronstar_static_ho},
   {"gr_spacetime_neutronstar_spinning_ho", test_gr_spacetime_neutronstar_spinning_ho},
   {"gr_spacetime_brill_lindquist_ho", test_gr_spacetime_brill_lindquist_ho},
+  {"gr_spacetime_generic_ho", test_gr_spacetime_generic_ho},
   {NULL, NULL}
 };

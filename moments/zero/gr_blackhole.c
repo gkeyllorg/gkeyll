@@ -241,194 +241,6 @@ blackhole_spacetime_metric_tensor(
 }
 
 static void
-blackhole_spatial_inv_metric_tensor(
-  const struct gkyl_gr_spacetime *spacetime, const double t, const double x, const double y,
-  const double z, double ***spatial_inv_metric_tensor
-)
-{
-  double **spatial_metric = gkyl_malloc(sizeof(double *[3]));
-  for (int i = 0; i < 3; i++) {
-    spatial_metric[i] = gkyl_malloc(sizeof(double[3]));
-  }
-
-  blackhole_spatial_metric_tensor(spacetime, t, x, y, z, &spatial_metric);
-  double spatial_metric_det =
-    (spatial_metric[0][0] * ((spatial_metric[1][1] * spatial_metric[2][2]) -
-                             (spatial_metric[2][1] * spatial_metric[1][2]))) -
-    (spatial_metric[0][1] * ((spatial_metric[1][0] * spatial_metric[2][2]) -
-                             (spatial_metric[1][2] * spatial_metric[2][0]))) +
-    (spatial_metric[0][2] * ((spatial_metric[1][0] * spatial_metric[2][1]) -
-                             (spatial_metric[1][1] * spatial_metric[2][0])));
-
-  double trace = 0.0;
-  for (int i = 0; i < 3; i++) {
-    trace += spatial_metric[i][i];
-  }
-
-  double **spatial_metric_sq = gkyl_malloc(sizeof(double *[3]));
-  for (int i = 0; i < 3; i++) {
-    spatial_metric_sq[i] = gkyl_malloc(sizeof(double[3]));
-  }
-
-  for (int i = 0; i < 3; i++) {
-    for (int j = 0; j < 3; j++) {
-      spatial_metric_sq[i][j] = 0.0;
-    }
-  }
-
-  for (int i = 0; i < 3; i++) {
-    for (int j = 0; j < 3; j++) {
-      for (int k = 0; k < 3; k++) {
-        spatial_metric_sq[i][j] += spatial_metric[i][k] * spatial_metric[k][j];
-      }
-    }
-  }
-
-  double sq_trace = 0.0;
-  for (int i = 0; i < 3; i++) {
-    sq_trace += spatial_metric_sq[i][i];
-  }
-
-  double **euclidean_metric = gkyl_malloc(sizeof(double *[3]));
-  for (int i = 0; i < 3; i++) {
-    euclidean_metric[i] = gkyl_malloc(sizeof(double[3]));
-  }
-
-  for (int i = 0; i < 3; i++) {
-    for (int j = 0; j < 3; j++) {
-      if (i == j) {
-        euclidean_metric[i][j] = 1.0;
-      } else {
-        euclidean_metric[i][j] = 0.0;
-      }
-    }
-  }
-
-  for (int i = 0; i < 3; i++) {
-    for (int j = 0; j < 3; j++) {
-      (*spatial_inv_metric_tensor)[i][j] =
-        (1.0 / spatial_metric_det) *
-        ((0.5 * ((trace * trace) - sq_trace) * euclidean_metric[i][j]) -
-         (trace * spatial_metric[i][j]) + spatial_metric_sq[i][j]);
-    }
-  }
-
-  for (int i = 0; i < 3; i++) {
-    gkyl_free(spatial_metric[i]);
-    gkyl_free(spatial_metric_sq[i]);
-    gkyl_free(euclidean_metric[i]);
-  }
-  gkyl_free(spatial_metric);
-  gkyl_free(spatial_metric_sq);
-  gkyl_free(euclidean_metric);
-}
-
-static void
-blackhole_spacetime_inv_metric_tensor(
-  const struct gkyl_gr_spacetime *spacetime, const double t, const double x, const double y,
-  const double z, double ***spacetime_inv_metric_tensor
-)
-{
-  double **inv_spatial_metric = gkyl_malloc(sizeof(double *[3]));
-  for (int i = 0; i < 3; i++) {
-    inv_spatial_metric[i] = gkyl_malloc(sizeof(double[3]));
-  }
-
-  blackhole_spatial_inv_metric_tensor(spacetime, t, x, y, z, &inv_spatial_metric);
-
-  double lapse_function;
-  double *shift_vector = gkyl_malloc(sizeof(double[3]));
-  blackhole_lapse_function(spacetime, t, x, y, z, &lapse_function);
-  blackhole_shift_vector(spacetime, t, x, y, z, &shift_vector);
-
-  for (int i = 0; i < 4; i++) {
-    for (int j = 0; j < 4; j++) {
-      (*spacetime_inv_metric_tensor)[i][j] = 0.0;
-    }
-  }
-
-  (*spacetime_inv_metric_tensor)[0][0] = -1.0 / (lapse_function * lapse_function);
-  for (int i = 0; i < 3; i++) {
-    (*spacetime_inv_metric_tensor)[0][i + 1] = shift_vector[i] / (lapse_function * lapse_function);
-    (*spacetime_inv_metric_tensor)[i + 1][0] = shift_vector[i] / (lapse_function * lapse_function);
-
-    for (int j = 0; j < 3; j++) {
-      (*spacetime_inv_metric_tensor)[i + 1][j + 1] =
-        inv_spatial_metric[i][j] -
-        (shift_vector[i] * shift_vector[j]) / (lapse_function * lapse_function);
-    }
-  }
-
-  for (int i = 0; i < 3; i++) {
-    gkyl_free(inv_spatial_metric[i]);
-  }
-  gkyl_free(inv_spatial_metric);
-  gkyl_free(shift_vector);
-}
-
-static void
-blackhole_spatial_metric_det(
-  const struct gkyl_gr_spacetime *spacetime, const double t, const double x, const double y,
-  const double z, double *spatial_metric_det
-)
-{
-  double **spatial_metric = gkyl_malloc(sizeof(double *[3]));
-  for (int i = 0; i < 3; i++) {
-    spatial_metric[i] = gkyl_malloc(sizeof(double[3]));
-  }
-
-  blackhole_spatial_metric_tensor(spacetime, t, x, y, z, &spatial_metric);
-
-  *spatial_metric_det = (spatial_metric[0][0] * ((spatial_metric[1][1] * spatial_metric[2][2]) -
-                                                 (spatial_metric[2][1] * spatial_metric[1][2]))) -
-                        (spatial_metric[0][1] * ((spatial_metric[1][0] * spatial_metric[2][2]) -
-                                                 (spatial_metric[1][2] * spatial_metric[2][0]))) +
-                        (spatial_metric[0][2] * ((spatial_metric[1][0] * spatial_metric[2][1]) -
-                                                 (spatial_metric[1][1] * spatial_metric[2][0])));
-
-  for (int i = 0; i < 3; i++) {
-    gkyl_free(spatial_metric[i]);
-  }
-  gkyl_free(spatial_metric);
-}
-
-static void
-blackhole_spacetime_metric_det(
-  const struct gkyl_gr_spacetime *spacetime, const double t, const double x, const double y,
-  const double z, double *spacetime_metric_det
-)
-{
-  double spatial_metric_det;
-  double lapse_function;
-  blackhole_spatial_metric_det(spacetime, t, x, y, z, &spatial_metric_det);
-  blackhole_lapse_function(spacetime, t, x, y, z, &lapse_function);
-
-  *spacetime_metric_det = -(lapse_function * lapse_function) * spatial_metric_det;
-}
-
-static void
-blackhole_spatial_metric_tensor_der(
-  const struct gkyl_gr_spacetime *spacetime, const double t, const double x, const double y,
-  const double z, const double dx, const double dy, const double dz,
-  double ****spatial_metric_tensor_der
-)
-{
-  gkyl_gr_spatial_metric_tensor_diff(spacetime, t, x, y, z, dx, dy, dz, spatial_metric_tensor_der);
-}
-
-static void
-blackhole_spacetime_metric_tensor_der(
-  const struct gkyl_gr_spacetime *spacetime, const double t, const double x, const double y,
-  const double z, const double dt, const double dx, const double dy, const double dz,
-  double ****spacetime_metric_tensor_der
-)
-{
-  gkyl_gr_spacetime_metric_tensor_diff(
-    spacetime, t, x, y, z, dt, dx, dy, dz, spacetime_metric_tensor_der
-  );
-}
-
-static void
 blackhole_lapse_function(
   const struct gkyl_gr_spacetime *spacetime, const double t, const double x, const double y,
   const double z, double *lapse_function
@@ -453,122 +265,6 @@ blackhole_shift_vector(
       ((2.0 * kerrschild_scalar) / (1.0 - (2.0 * kerrschild_scalar))) * kerrschild_vector[i];
   }
   gkyl_free(kerrschild_vector);
-}
-
-static void
-blackhole_lapse_function_der(
-  const struct gkyl_gr_spacetime *spacetime, const double t, const double x, const double y,
-  const double z, const double dx, const double dy, const double dz, double **lapse_function_der
-)
-{
-  gkyl_gr_lapse_function_diff(spacetime, t, x, y, z, dx, dy, dz, lapse_function_der);
-}
-
-static void
-blackhole_shift_vector_der(
-  const struct gkyl_gr_spacetime *spacetime, const double t, const double x, const double y,
-  const double z, const double dx, const double dy, const double dz, double ***shift_vector_der
-)
-{
-  gkyl_gr_shift_vector_diff(spacetime, t, x, y, z, dx, dy, dz, shift_vector_der);
-}
-
-static void
-blackhole_spatial_christoffel(
-  const struct gkyl_gr_spacetime *spacetime, const double t, const double x, const double y,
-  const double z, const double dx, const double dy, const double dz, double ****spatial_christoffel
-)
-{
-  gkyl_gr_spatial_christoffel_fd(spacetime, t, x, y, z, dx, dy, dz, spatial_christoffel);
-}
-
-static void
-blackhole_spacetime_christoffel(
-  const struct gkyl_gr_spacetime *spacetime, const double t, const double x, const double y,
-  const double z, const double dt, const double dx, const double dy, const double dz,
-  double ****spacetime_christoffel
-)
-{
-  gkyl_gr_spacetime_christoffel_fd(spacetime, t, x, y, z, dt, dx, dy, dz, spacetime_christoffel);
-}
-
-static void
-blackhole_spatial_riemann_tensor(
-  const struct gkyl_gr_spacetime *spacetime, const double t, const double x, const double y,
-  const double z, const double dx, const double dy, const double dz,
-  double *****spatial_riemann_tensor
-)
-{
-  gkyl_gr_spatial_riemann_tensor_fd(spacetime, t, x, y, z, dx, dy, dz, spatial_riemann_tensor);
-}
-
-static void
-blackhole_spacetime_riemann_tensor(
-  const struct gkyl_gr_spacetime *spacetime, const double t, const double x, const double y,
-  const double z, const double dt, const double dx, const double dy, const double dz,
-  double *****spacetime_riemann_tensor
-)
-{
-  gkyl_gr_spacetime_riemann_tensor_fd(
-    spacetime, t, x, y, z, dt, dx, dy, dz, spacetime_riemann_tensor
-  );
-}
-
-static void
-blackhole_spatial_ricci_tensor(
-  const struct gkyl_gr_spacetime *spacetime, const double t, const double x, const double y,
-  const double z, const double dx, const double dy, const double dz, double ***spatial_ricci_tensor
-)
-{
-  gkyl_gr_spatial_ricci_tensor_fd(spacetime, t, x, y, z, dx, dy, dz, spatial_ricci_tensor);
-}
-
-static void
-blackhole_spacetime_ricci_tensor(
-  const struct gkyl_gr_spacetime *spacetime, const double t, const double x, const double y,
-  const double z, const double dt, const double dx, const double dy, const double dz,
-  double ***spacetime_ricci_tensor
-)
-{
-  gkyl_gr_spacetime_ricci_tensor_fd(spacetime, t, x, y, z, dt, dx, dy, dz, spacetime_ricci_tensor);
-}
-
-static void
-blackhole_spatial_ricci_scalar(
-  const struct gkyl_gr_spacetime *spacetime, const double t, const double x, const double y,
-  const double z, const double dx, const double dy, const double dz, double *spatial_ricci_scalar
-)
-{
-  gkyl_gr_spatial_ricci_scalar_fd(spacetime, t, x, y, z, dx, dy, dz, spatial_ricci_scalar);
-}
-
-static void
-blackhole_spacetime_ricci_scalar(
-  const struct gkyl_gr_spacetime *spacetime, const double t, const double x, const double y,
-  const double z, const double dt, const double dx, const double dy, const double dz,
-  double *spacetime_ricci_scalar
-)
-{
-  gkyl_gr_spacetime_ricci_scalar_fd(spacetime, t, x, y, z, dt, dx, dy, dz, spacetime_ricci_scalar);
-}
-
-static void
-blackhole_spatial_weyl_tensor(
-  const struct gkyl_gr_spacetime *spacetime, const double t, const double x, const double y,
-  const double z, const double dx, const double dy, const double dz, double *****spatial_weyl_tensor
-)
-{
-  gkyl_gr_spatial_weyl_tensor_fd(spacetime, t, x, y, z, dx, dy, dz, spatial_weyl_tensor);
-}
-
-static void
-blackhole_spacetime_weyl_tensor(
-  const struct gkyl_gr_spacetime *spacetime, const double t, const double x, const double y,
-  const double z, const double dt, const double dx, const double dy, const double dz,
-  double *****spacetime_weyl_tensor
-)
-{
-  gkyl_gr_spacetime_weyl_tensor_fd(spacetime, t, x, y, z, dt, dx, dy, dz, spacetime_weyl_tensor);
 }
 
 static void
@@ -614,68 +310,6 @@ blackhole_extrinsic_curvature_tensor(
     gkyl_free(kerrschild_vector_der[i]);
   }
   gkyl_free(kerrschild_vector_der);
-}
-
-static void
-blackhole_conformal_factor(
-  const struct gkyl_gr_spacetime *spacetime, const double t, const double x, const double y,
-  const double z, double *conformal_factor
-)
-{
-  double spatial_metric_det;
-  blackhole_spatial_metric_det(spacetime, t, x, y, z, &spatial_metric_det);
-
-  *conformal_factor = pow(spatial_metric_det, 1.0 / 12.0);
-}
-
-static void
-blackhole_bssn_conformal_factor(
-  const struct gkyl_gr_spacetime *spacetime, const double t, const double x, const double y,
-  const double z, double *bssn_conformal_factor
-)
-{
-  double spatial_metric_det;
-  blackhole_spatial_metric_det(spacetime, t, x, y, z, &spatial_metric_det);
-
-  *bssn_conformal_factor = 1.0 / pow(spatial_metric_det, 1.0 / 6.0);
-}
-
-static void
-blackhole_conformal_factor_der(
-  const struct gkyl_gr_spacetime *spacetime, const double t, const double x, const double y,
-  const double z, const double dx, const double dy, const double dz, double **conformal_factor_der
-)
-{
-  gkyl_gr_conformal_factor_diff(spacetime, t, x, y, z, dx, dy, dz, conformal_factor_der);
-}
-
-static void
-blackhole_bssn_conformal_factor_der(
-  const struct gkyl_gr_spacetime *spacetime, const double t, const double x, const double y,
-  const double z, const double dx, const double dy, const double dz,
-  double **bssn_conformal_factor_der
-)
-{
-  gkyl_gr_bssn_conformal_factor_diff(spacetime, t, x, y, z, dx, dy, dz, bssn_conformal_factor_der);
-}
-
-static void
-blackhole_conformal_factor_der2(
-  const struct gkyl_gr_spacetime *spacetime, const double t, const double x, const double y,
-  const double z, const double dx, const double dy, const double dz, double ***conformal_factor_der2
-)
-{
-  gkyl_gr_conformal_factor_diff2(spacetime, t, x, y, z, dx, dy, dz, conformal_factor_der2);
-}
-
-static void
-blackhole_bssn_conformal_factor_der2(
-  const struct gkyl_gr_spacetime *spacetime, const double t, const double x, const double y,
-  const double z, const double dx, const double dy, const double dz,
-  double ***bssn_conformal_factor_der2
-)
-{
-  gkyl_gr_bssn_conformal_factor_diff2(spacetime, t, x, y, z, dx, dy, dz, bssn_conformal_factor_der2);
 }
 
 static void
@@ -839,46 +473,48 @@ gkyl_gr_blackhole_inew(const struct gkyl_gr_blackhole_inp *inp)
   gr_blackhole->spacetime.spatial_metric_tensor_func = blackhole_spatial_metric_tensor;
   gr_blackhole->spacetime.spacetime_metric_tensor_func = blackhole_spacetime_metric_tensor;
 
-  gr_blackhole->spacetime.spatial_inv_metric_tensor_func = blackhole_spatial_inv_metric_tensor;
-  gr_blackhole->spacetime.spacetime_inv_metric_tensor_func = blackhole_spacetime_inv_metric_tensor;
+  gr_blackhole->spacetime.spatial_inv_metric_tensor_func =
+    gkyl_gr_spacetime_spatial_inv_metric_tensor;
+  gr_blackhole->spacetime.spacetime_inv_metric_tensor_func =
+    gkyl_gr_spacetime_spacetime_inv_metric_tensor;
 
-  gr_blackhole->spacetime.spatial_metric_det_func = blackhole_spatial_metric_det;
-  gr_blackhole->spacetime.spacetime_metric_det_func = blackhole_spacetime_metric_det;
+  gr_blackhole->spacetime.spatial_metric_det_func = gkyl_gr_spacetime_spatial_metric_det;
+  gr_blackhole->spacetime.spacetime_metric_det_func = gkyl_gr_spacetime_spacetime_metric_det;
 
-  gr_blackhole->spacetime.spatial_metric_tensor_der_func = blackhole_spatial_metric_tensor_der;
-  gr_blackhole->spacetime.spacetime_metric_tensor_der_func = blackhole_spacetime_metric_tensor_der;
+  gr_blackhole->spacetime.spatial_metric_tensor_der_func = gkyl_gr_spatial_metric_tensor_diff;
+  gr_blackhole->spacetime.spacetime_metric_tensor_der_func = gkyl_gr_spacetime_metric_tensor_diff;
 
   gr_blackhole->spacetime.lapse_function_func = blackhole_lapse_function;
   gr_blackhole->spacetime.shift_vector_func = blackhole_shift_vector;
 
-  gr_blackhole->spacetime.lapse_function_der_func = blackhole_lapse_function_der;
-  gr_blackhole->spacetime.shift_vector_der_func = blackhole_shift_vector_der;
+  gr_blackhole->spacetime.lapse_function_der_func = gkyl_gr_lapse_function_diff;
+  gr_blackhole->spacetime.shift_vector_der_func = gkyl_gr_shift_vector_diff;
 
-  gr_blackhole->spacetime.spatial_christoffel_func = blackhole_spatial_christoffel;
-  gr_blackhole->spacetime.spacetime_christoffel_func = blackhole_spacetime_christoffel;
+  gr_blackhole->spacetime.spatial_christoffel_func = gkyl_gr_spatial_christoffel_fd;
+  gr_blackhole->spacetime.spacetime_christoffel_func = gkyl_gr_spacetime_christoffel_fd;
 
-  gr_blackhole->spacetime.spatial_riemann_tensor_func = blackhole_spatial_riemann_tensor;
-  gr_blackhole->spacetime.spacetime_riemann_tensor_func = blackhole_spacetime_riemann_tensor;
+  gr_blackhole->spacetime.spatial_riemann_tensor_func = gkyl_gr_spatial_riemann_tensor_fd;
+  gr_blackhole->spacetime.spacetime_riemann_tensor_func = gkyl_gr_spacetime_riemann_tensor_fd;
 
-  gr_blackhole->spacetime.spatial_ricci_tensor_func = blackhole_spatial_ricci_tensor;
-  gr_blackhole->spacetime.spacetime_ricci_tensor_func = blackhole_spacetime_ricci_tensor;
+  gr_blackhole->spacetime.spatial_ricci_tensor_func = gkyl_gr_spatial_ricci_tensor_fd;
+  gr_blackhole->spacetime.spacetime_ricci_tensor_func = gkyl_gr_spacetime_ricci_tensor_fd;
 
-  gr_blackhole->spacetime.spatial_ricci_scalar_func = blackhole_spatial_ricci_scalar;
-  gr_blackhole->spacetime.spacetime_ricci_scalar_func = blackhole_spacetime_ricci_scalar;
+  gr_blackhole->spacetime.spatial_ricci_scalar_func = gkyl_gr_spatial_ricci_scalar_fd;
+  gr_blackhole->spacetime.spacetime_ricci_scalar_func = gkyl_gr_spacetime_ricci_scalar_fd;
 
-  gr_blackhole->spacetime.spatial_weyl_tensor_func = blackhole_spatial_weyl_tensor;
-  gr_blackhole->spacetime.spacetime_weyl_tensor_func = blackhole_spacetime_weyl_tensor;
+  gr_blackhole->spacetime.spatial_weyl_tensor_func = gkyl_gr_spatial_weyl_tensor_fd;
+  gr_blackhole->spacetime.spacetime_weyl_tensor_func = gkyl_gr_spacetime_weyl_tensor_fd;
 
   gr_blackhole->spacetime.extrinsic_curvature_tensor_func = blackhole_extrinsic_curvature_tensor;
 
-  gr_blackhole->spacetime.conformal_factor_func = blackhole_conformal_factor;
-  gr_blackhole->spacetime.bssn_conformal_factor_func = blackhole_bssn_conformal_factor;
+  gr_blackhole->spacetime.conformal_factor_func = gkyl_gr_spacetime_conformal_factor;
+  gr_blackhole->spacetime.bssn_conformal_factor_func = gkyl_gr_spacetime_bssn_conformal_factor;
 
-  gr_blackhole->spacetime.conformal_factor_der_func = blackhole_conformal_factor_der;
-  gr_blackhole->spacetime.bssn_conformal_factor_der_func = blackhole_bssn_conformal_factor_der;
+  gr_blackhole->spacetime.conformal_factor_der_func = gkyl_gr_conformal_factor_diff;
+  gr_blackhole->spacetime.bssn_conformal_factor_der_func = gkyl_gr_bssn_conformal_factor_diff;
 
-  gr_blackhole->spacetime.conformal_factor_der2_func = blackhole_conformal_factor_der2;
-  gr_blackhole->spacetime.bssn_conformal_factor_der2_func = blackhole_bssn_conformal_factor_der2;
+  gr_blackhole->spacetime.conformal_factor_der2_func = gkyl_gr_conformal_factor_diff2;
+  gr_blackhole->spacetime.bssn_conformal_factor_der2_func = gkyl_gr_bssn_conformal_factor_diff2;
 
   gr_blackhole->spacetime.excision_region_func = blackhole_excision_region;
   gr_blackhole->spacetime.metric_point_func = blackhole_metric_point;

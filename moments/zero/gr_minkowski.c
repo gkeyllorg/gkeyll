@@ -121,17 +121,6 @@ minkowski_lapse_function(
 }
 
 static void
-minkowski_shift_vector(
-  const struct gkyl_gr_spacetime *spacetime, const double t, const double x, const double y,
-  const double z, double **shift_vector
-)
-{
-  for (int i = 0; i < 3; i++) {
-    (*shift_vector)[i] = 0.0;
-  }
-}
-
-static void
 minkowski_lapse_function_der(
   const struct gkyl_gr_spacetime *spacetime, const double t, const double x, const double y,
   const double z, const double dx, const double dy, const double dz, double **lapse_function_der
@@ -304,20 +293,6 @@ minkowski_spacetime_weyl_tensor(
 }
 
 static void
-minkowski_extrinsic_curvature_tensor(
-  const struct gkyl_gr_spacetime *spacetime, const double t, const double x, const double y,
-  const double z, const double dx, const double dy, const double dz,
-  double ***extrinsic_curvature_tensor
-)
-{
-  for (int i = 0; i < 3; i++) {
-    for (int j = 0; j < 3; j++) {
-      (*extrinsic_curvature_tensor)[i][j] = 0.0;
-    }
-  }
-}
-
-static void
 minkowski_conformal_factor(
   const struct gkyl_gr_spacetime *spacetime, const double t, const double x, const double y,
   const double z, double *conformal_factor
@@ -445,7 +420,7 @@ gkyl_gr_minkowski_inew(const struct gkyl_gr_minkowski_inp *inp)
   gr_minkowski->spacetime.spacetime_metric_tensor_der_func = minkowski_spacetime_metric_tensor_der;
 
   gr_minkowski->spacetime.lapse_function_func = minkowski_lapse_function;
-  gr_minkowski->spacetime.shift_vector_func = minkowski_shift_vector;
+  gr_minkowski->spacetime.shift_vector_func = gkyl_gr_spacetime_zero_shift_vector;
 
   gr_minkowski->spacetime.lapse_function_der_func = minkowski_lapse_function_der;
   gr_minkowski->spacetime.shift_vector_der_func = minkowski_shift_vector_der;
@@ -465,7 +440,8 @@ gkyl_gr_minkowski_inew(const struct gkyl_gr_minkowski_inp *inp)
   gr_minkowski->spacetime.spatial_weyl_tensor_func = minkowski_spatial_weyl_tensor;
   gr_minkowski->spacetime.spacetime_weyl_tensor_func = minkowski_spacetime_weyl_tensor;
 
-  gr_minkowski->spacetime.extrinsic_curvature_tensor_func = minkowski_extrinsic_curvature_tensor;
+  gr_minkowski->spacetime.extrinsic_curvature_tensor_func =
+    gkyl_gr_spacetime_zero_extrinsic_curvature_tensor;
 
   gr_minkowski->spacetime.conformal_factor_func = minkowski_conformal_factor;
   gr_minkowski->spacetime.bssn_conformal_factor_func = minkowski_bssn_conformal_factor;
