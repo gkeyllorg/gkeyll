@@ -6,7 +6,7 @@
 // configuration point, read by the w-face and closure kernels and the node functions of
 // gkyl_pkpm_harm_coeffs.h: value s < PKPM_HS_W_END is the raw value at the point of the w-flux
 // coefficient whose projection is the entry pkpm_ho_wslot[s] of the stored operator
-// (gkyl_pkpm_harm_ops.h; the build kernels pkpm_harm_build_* write both), followed by theta, b,
+// (gkyl_pkpm_harm_ops.h; the node kernels pkpm_harm_node_* give both), followed by theta, b,
 // alpha_0 and c, and the w-independent part of the bounds of the coupling's spectrum
 // (pkpm_harm_node_spec).
 // The w flux is alpha_k U + T(U), alpha_k = -K w - (b.grad xi) w^2 on every block and

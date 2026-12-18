@@ -1,5 +1,4 @@
 #include <assert.h>
-#include <gkyl_gauss_quad_data.h>
 #include <gkyl_vlasov_priv.h>
 
 // A new array on the device of the app (the host array itself in a CPU run) with the values of the
@@ -64,37 +63,9 @@ vm_pkpm_species_coll_self_nu_new(
 struct gkyl_array *
 vm_pkpm_species_bgk_target_new(gkyl_vlasov_app *app, struct vlasov_species *s)
 {
-  // The target is projected once, and corrected, on the host. The largest tabulated Gauss rule
-  // makes it the L2 projection of the Maxwellian to round-off on cells up to 1.5 thermal speeds
-  // wide (3 points leave 2e-3 in its fourth moment there, 4 points 8e-5).
-  struct gkyl_array *f_lte = mkarr(false, 3, s->kinetic->local_ext_vel.volume);
-  gkyl_pkpm_lte *lte = gkyl_pkpm_lte_inew(&(struct gkyl_pkpm_lte_inp){
-    .vel_map = s->kinetic->vel_map,
-    .vel_range = &s->kinetic->local_vel,
-    .num_quad = gkyl_gauss_max,
-    .eps = 1.0e-14,
-    .max_iter = 100,
-  });
-  double moms[3] = {1.0, 0.0, 1.0};
-  struct gkyl_pkpm_lte_status status = gkyl_pkpm_lte_correct(lte, moms, f_lte);
-  gkyl_pkpm_lte_release(lte);
-  if (!status.converged) {
-    gkyl_vlasov_app_cout(
-      app, stderr, "WARNING: species %s: the BGK target moments reached a relative error of %g\n",
-      s->name, status.error
-    );
-  }
-  struct gkyl_range_iter iter;
-  gkyl_range_iter_init(&iter, &s->kinetic->local_vel);
-  while (gkyl_range_iter_next(&iter)) {
-    long vidx = gkyl_range_idx(&s->kinetic->local_vel, iter.idx);
-    const double *jacob_d = gkyl_array_cfetch(s->kinetic->vel_map->jacob_vel_host, vidx);
-    double *f_d = gkyl_array_fetch(f_lte, vidx);
-    for (int k = 0; k < 3; ++k) {
-      f_d[k] *= jacob_d[0];
-    }
-  }
-  return vm_pkpm_species_coll_to_dev(app, f_lte);
+  return vm_pkpm_species_coll_to_dev(
+    app, vm_pkpm_kinetic_species_unit_maxwellian_new(app, s->kinetic)
+  );
 }
 
 // nu (f_target - f) accumulated onto the right-hand side, with the collision frequency at the

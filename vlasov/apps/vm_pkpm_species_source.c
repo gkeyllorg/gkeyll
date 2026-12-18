@@ -1,89 +1,38 @@
 #include <assert.h>
+#include <gkyl_gauss_quad_data.h>
 #include <gkyl_vlasov_priv.h>
 
-// Evaluate a p=1 configuration-space expansion at the computational coordinate xn (the
-// leading cdim entries): the cell containing xn and the reference coordinate in it.
-static double
-eval_conf_field(
-  const struct vm_pkpm_source_eval_ctx *c, const struct gkyl_array *arr, int comp, const double *xn
-)
-{
-  int idx[GKYL_MAX_CDIM];
-  double xc[GKYL_MAX_CDIM], eta[GKYL_MAX_CDIM];
-  gkyl_rect_grid_coord_idx(c->conf_grid, xn, idx);
-  for (int d = 0; d < c->cdim; ++d) {
-    idx[d] = GKYL_MAX2(GKYL_MIN2(idx[d], c->local_ext->upper[d]), c->local_ext->lower[d]);
-  }
-  gkyl_rect_grid_cell_center(c->conf_grid, idx, xc);
-  for (int d = 0; d < c->cdim; ++d) {
-    eta[d] = 2.0 * (xn[d] - xc[d]) / c->conf_grid->dx[d];
-  }
-  const double *coeff = gkyl_array_cfetch(arr, gkyl_range_idx(c->local_ext, idx));
-  return c->conf_basis->eval_expand(eta, &coeff[comp * c->conf_basis->num_basis]);
-}
+// Context of the projection of the source profile.
+struct vm_pkpm_source_eval_ctx {
+  double mass;
+  const struct gkyl_vlasov_projection *info; // LTE profile functions of the source
+};
 
-// The source distributions in the normalized variables of the species at a phase-space
-// quadrature point (computational coordinates: the profiles were projected on the
-// computational grid at the physical coordinates of the position map). With f_s the
-// parallel Maxwellian of the source, n_s M(v_par; u_s.b, T_s/m), integrated over v_perp,
-// the normalized F = int f dv_perp / n in w = (v_par - u.b)/xi receives
-//   S_F = (xi/n) f_s(u.b + xi w),       S_G = (T_s/(m xi^2)) S_F
-// (G is the perpendicular energy per xi^2: the source carries T_s per particle; a
-// perpendicular drift of the source relative to the flow is neglected), and the
-// normalization change -(m n_s/rho) [F, G] is added separately as a product with f.
-static void
-eval_source_dist(double t, const double *xn, double *restrict fout, void *ctx)
-{
-  struct vm_pkpm_source_eval_ctx *c = ctx;
-  int cdim = c->cdim;
-  // the physical w of the computational velocity coordinate of the point
-  double w;
-  gkyl_vlasov_velocity_map_eval_c2p(c->vel_map, &xn[cdim], &w);
-  double n_s = eval_conf_field(c, c->prof, 0, xn), T_s = eval_conf_field(c, c->prof, 1, xn);
-  double us[3], u[3], b[3];
-  for (int i = 0; i < 3; ++i) {
-    us[i] = eval_conf_field(c, c->prof, 2 + i, xn);
-    u[i] = eval_conf_field(c, c->u, i, xn);
-    b[i] = eval_conf_field(c, c->bvar, i, xn);
-  }
-  double rho = eval_conf_field(c, c->rho, 0, xn), xi = eval_conf_field(c, c->xi, 0, xn);
-  double n = rho / c->mass;
-  if (!(n > 0.0) || !(xi > 0.0) || !(T_s > 0.0) || n_s <= 0.0) {
-    fout[0] = fout[1] = 0.0;
-    return;
-  }
-  double u_par = b[0] * u[0] + b[1] * u[1] + b[2] * u[2];
-  double us_par = b[0] * us[0] + b[1] * us[1] + b[2] * us[2];
-  double vtsq = T_s / c->mass;
-  double v = u_par + xi * w - us_par;
-  double f_s = n_s * exp(-0.5 * v * v / vtsq) / sqrt(2.0 * M_PI * vtsq);
-  fout[0] = (xi / n) * f_s;
-  fout[1] = (T_s / (c->mass * xi * xi)) * fout[0];
-}
-
-// The fluid image of the source profile, [rho, M, E] = [m n_s, m n_s u_s, m n_s |u_s|^2/2 + 3 n_s T_s/2],
-// and the profile itself [n_s, T_s, u_s] from the user functions.
+// The source profile in the layout of the moments of an LTE, [n_s, u_s (3), T_s/m], and its
+// fluid image [rho, M, E] = [m n_s, m n_s u_s, m n_s |u_s|^2/2 + 3 n_s T_s/2], from the user
+// functions.
 static void
 eval_source_profile(double t, const double *xn, double *restrict fout, void *ctx)
 {
-  struct vm_pkpm_source_eval_ctx *c = ctx;
+  const struct vm_pkpm_source_eval_ctx *c = ctx;
   double n_s = 0.0, T_s = 0.0, us[3] = {0.0};
   c->info->density(t, xn, &n_s, c->info->ctx_density);
   c->info->temp(t, xn, &T_s, c->info->ctx_temp);
   if (c->info->V_drift) {
     c->info->V_drift(t, xn, us, c->info->ctx_V_drift);
   }
-  fout[0] = n_s;
-  fout[1] = T_s;
-  for (int i = 0; i < 3; ++i) {
-    fout[2 + i] = us[i];
-  }
   double m = c->mass;
-  fout[5] = m * n_s;
+  fout[PKPM_PRIM_N] = n_s;
   for (int i = 0; i < 3; ++i) {
-    fout[6 + i] = m * n_s * us[i];
+    fout[PKPM_PRIM_U + i] = us[i];
   }
-  fout[9] = 0.5 * m * n_s * (us[0] * us[0] + us[1] * us[1] + us[2] * us[2]) + 1.5 * n_s * T_s;
+  fout[PKPM_PRIM_VTSQ] = T_s / m;
+  double *fluid = &fout[PKPM_PRIM_NUM_COMP];
+  fluid[0] = m * n_s;
+  for (int i = 0; i < 3; ++i) {
+    fluid[1 + i] = m * n_s * us[i];
+  }
+  fluid[4] = 0.5 * m * n_s * (us[0] * us[0] + us[1] * us[1] + us[2] * us[2]) + 1.5 * n_s * T_s;
 }
 
 void
@@ -113,35 +62,36 @@ vm_pkpm_species_source_init(
     assert(src->source_species);
     src->scale = 0.0;
   }
-  src->eval_ctx = (struct vm_pkpm_source_eval_ctx){
-    .vel_map = s->kinetic->vel_map,
-    .cdim = app->cdim,
-    .mass = s->mass,
-    .conf_grid = &app->grid,
-    .conf_basis = &app->basis,
-    .local_ext = &app->local_ext,
-    .info = &info->projection[0],
-  };
+  struct vm_pkpm_source_eval_ctx eval_ctx = {.mass = s->mass, .info = &info->projection[0]};
 
-  // Profile [n_s, T_s, u_s] and its fluid image, sampled at the physical coordinates.
-  struct gkyl_array *prof10 = mkarr(false, 10 * nc, app->local_ext.volume);
+  // Profile [n_s, u_s, T_s/m] and its fluid image, sampled at the physical coordinates.
+  int nprof = PKPM_PRIM_NUM_COMP * nc;
+  struct gkyl_array *prof = mkarr(false, nprof + 5 * nc, app->local_ext.volume);
   gkyl_proj_on_basis *proj = gkyl_proj_on_basis_inew(&(struct gkyl_proj_on_basis_inp){
     .grid = &app->grid,
     .basis = &app->basis,
     .num_quad = app->poly_order + 1,
-    .num_ret_vals = 10,
+    .num_ret_vals = PKPM_PRIM_NUM_COMP + 5,
     .eval = eval_source_profile,
-    .ctx = &src->eval_ctx,
+    .ctx = &eval_ctx,
     .c2p_func = vm_pos_c2p,
     .c2p_func_ctx = app->pos_map,
   });
-  gkyl_proj_on_basis_advance(proj, 0.0, &app->local_ext, prof10);
+  gkyl_proj_on_basis_advance(proj, 0.0, &app->local_ext, prof);
   gkyl_proj_on_basis_release(proj);
-  src->prof_host = mkarr(false, 5 * nc, app->local_ext.volume);
+  struct gkyl_array *moms_host = mkarr(false, nprof, app->local_ext.volume);
+  struct gkyl_array *n_src_host = mkarr(false, nc, app->local_ext.volume);
   src->fluid_src_host = mkarr(false, 5 * nc, app->local_ext.volume);
-  gkyl_array_set_offset(src->prof_host, 1.0, prof10, 0);
-  gkyl_array_set_offset(src->fluid_src_host, 1.0, prof10, 5 * nc);
-  gkyl_array_release(prof10);
+  gkyl_array_set_offset(moms_host, 1.0, prof, 0);
+  gkyl_array_set_offset(n_src_host, s->mass, prof, PKPM_PRIM_N * nc); // m n_s (physical)
+  gkyl_array_set_offset(src->fluid_src_host, 1.0, prof, nprof);
+  gkyl_array_release(prof);
+  src->moms_lte = mkarr(app->use_gpu, nprof, app->local_ext.volume);
+  src->n_src = mkarr(app->use_gpu, nc, app->local_ext.volume);
+  gkyl_array_copy(src->moms_lte, moms_host);
+  gkyl_array_copy(src->n_src, n_src_host);
+  gkyl_array_release(moms_host);
+  gkyl_array_release(n_src_host);
   // The evolved fluid carries the position-map Jacobian.
   src->fluid_src = mkarr(app->use_gpu, 5 * nc, app->local_ext.volume);
   gkyl_array_copy(src->fluid_src, src->fluid_src_host);
@@ -152,32 +102,21 @@ vm_pkpm_species_source_init(
   s->fluid->pkpm.src_fluid = src->fluid_src;
   s->fluid->pkpm.src_scale = src->scale;
 
-  // Kinetic source of the stage: projected on the host from the species' nodal state.
+  // Kinetic source of the stage, projected from the nodal state of the species with the
+  // quadrature of the BGK target.
   src->f_src = mkarr(app->use_gpu, 2 * np, s->kinetic->local_ext.volume);
-  src->f_src_host = app->use_gpu ? mkarr(false, 2 * np, s->kinetic->local_ext.volume) :
-                                   gkyl_array_acquire(src->f_src);
   gkyl_array_clear(src->f_src, 0.0);
   src->n_ratio = mkarr(app->use_gpu, nc, app->local_ext.volume);
-  src->n_src = mkarr(app->use_gpu, nc, app->local_ext.volume);
-  struct gkyl_array *n_src_host = mkarr(false, nc, app->local_ext.volume);
-  gkyl_array_set_offset(n_src_host, s->mass, src->prof_host, 0); // m n_s (physical)
-  gkyl_array_copy(src->n_src, n_src_host);
-  gkyl_array_release(n_src_host);
-  src->rho_host = app->use_gpu ? mkarr(false, nc, app->local_ext.volume) : 0;
-  src->u_host = app->use_gpu ? mkarr(false, 3 * nc, app->local_ext.volume) : 0;
-  src->xi_host = app->use_gpu ? mkarr(false, 3 * nc, app->local_ext.volume) : 0;
-  src->bvar_host = app->use_gpu ? mkarr(false, 3 * nc, app->local_ext.volume) : 0;
   src->div_mem = app->use_gpu ? gkyl_dg_bin_op_mem_cu_dev_new(app->local.volume, nc) :
                                 gkyl_dg_bin_op_mem_new(app->local.volume, nc);
-  // the quadrature of the Vlasov projections (3 points per direction for the hybrid basis)
-  src->proj_f = gkyl_proj_on_basis_inew(&(struct gkyl_proj_on_basis_inp){
-    .grid = &s->kinetic->grid,
-    .basis = &s->kinetic->basis,
-    .qtype = GKYL_GAUSS_QUAD,
-    .num_quad = gkyl_basis_proj_num_quad(&s->kinetic->basis),
-    .num_ret_vals = 2,
-    .eval = eval_source_dist,
-    .ctx = &src->eval_ctx,
+  src->proj_lte = gkyl_pkpm_lte_proj_on_basis_inew(&(struct gkyl_pkpm_lte_proj_on_basis_inp){
+    .conf_basis = &app->basis,
+    .phase_basis = &s->kinetic->basis,
+    .vel_map = s->kinetic->vel_map,
+    .vel_range = &s->kinetic->local_vel,
+    .mass = s->mass,
+    .num_quad = gkyl_gauss_max,
+    .use_gpu = app->use_gpu,
   });
 }
 
@@ -246,7 +185,13 @@ vm_pkpm_species_source_calc_rate(
 }
 
 // Source distributions of the stage [J S_F, J S_G] and the density ratio m n_s/rho, from the
-// nodal state of the stage.
+// nodal state of the stage. With f_s the parallel Maxwellian of the source, n_s M(v_par; u_s.b,
+// T_s/m), integrated over v_perp, the normalized F = int f dv_perp / n in w = (v_par - u.b)/xi
+// receives S_F = (xi/n) f_s(u.b + xi w), the Maxwellian in w with density n_s/n, flow
+// (u_s - u).b/xi and thermal speed squared T_s/(m xi^2), and S_G = (T_s/(m xi^2)) S_F (G is the
+// perpendicular energy per xi^2: the source carries T_s per particle; a perpendicular drift of
+// the source relative to the flow is neglected). The normalization change -(m n_s/rho) [F, G]
+// is added separately as a product with f.
 void
 vm_pkpm_species_source_calc_dist(
   gkyl_vlasov_app *app, struct vlasov_species *s, struct vm_pkpm_source *src
@@ -256,31 +201,10 @@ vm_pkpm_species_source_calc_dist(
     return;
   }
   struct timespec tm = gkyl_wall_clock();
-  // Host copies of the nodal state for the projection callback.
-  if (app->use_gpu) {
-    gkyl_array_copy(src->rho_host, s->fluid->pkpm.rho);
-    gkyl_array_copy(src->u_host, s->fluid->pkpm.u);
-    gkyl_array_copy(src->xi_host, s->fluid->pkpm.xi);
-    gkyl_array_copy(src->bvar_host, app->field->bvar);
-    src->eval_ctx.rho = src->rho_host;
-    src->eval_ctx.u = src->u_host;
-    src->eval_ctx.xi = src->xi_host;
-    src->eval_ctx.bvar = src->bvar_host;
-  } else {
-    src->eval_ctx.rho = s->fluid->pkpm.rho;
-    src->eval_ctx.u = s->fluid->pkpm.u;
-    src->eval_ctx.xi = s->fluid->pkpm.xi;
-    src->eval_ctx.bvar = app->field->bvar;
-  }
-  src->eval_ctx.prof = src->prof_host;
-  gkyl_proj_on_basis_advance(src->proj_f, app->tcurr, &s->kinetic->local, src->f_src_host);
-  // the source of the stored distributions carries the velocity-space Jacobian
-  vm_pkpm_species_scale_jacobvel(
-    s->kinetic, &s->kinetic->local, false, src->f_src_host, src->f_src_host
+  gkyl_pkpm_lte_proj_on_basis_advance(
+    src->proj_lte, &app->local, &s->kinetic->local, src->moms_lte, s->fluid->pkpm.rho,
+    s->fluid->pkpm.u, s->fluid->pkpm.xi, app->field->bvar, src->f_src
   );
-  if (app->use_gpu) {
-    gkyl_array_copy(src->f_src, src->f_src_host);
-  }
   gkyl_vlasov_position_map_rescale_jacobpos(
     app->pos_map, &s->kinetic->basis, &s->kinetic->local, src->f_src, src->f_src
   );
@@ -340,19 +264,12 @@ vm_pkpm_species_source_release(const gkyl_vlasov_app *app, const struct vm_pkpm_
   if (src->source_id == GKYL_NO_SOURCE) {
     return;
   }
-  gkyl_proj_on_basis_release(src->proj_f);
+  gkyl_pkpm_lte_proj_on_basis_release(src->proj_lte);
   gkyl_dg_bin_op_mem_release(src->div_mem);
-  gkyl_array_release(src->prof_host);
+  gkyl_array_release(src->moms_lte);
   gkyl_array_release(src->fluid_src_host);
   gkyl_array_release(src->fluid_src);
   gkyl_array_release(src->f_src);
-  gkyl_array_release(src->f_src_host);
   gkyl_array_release(src->n_ratio);
   gkyl_array_release(src->n_src);
-  if (app->use_gpu) {
-    gkyl_array_release(src->rho_host);
-    gkyl_array_release(src->u_host);
-    gkyl_array_release(src->xi_host);
-    gkyl_array_release(src->bvar_host);
-  }
 }

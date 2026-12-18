@@ -4,20 +4,16 @@
 #include <string.h>
 
 #include <gkyl_alloc.h>
-#include <gkyl_basis.h>
-#include <gkyl_gauss_quad_data.h>
 #include <gkyl_pkpm_lte.h>
-#include <gkyl_pkpm_layout.h>
+#include <gkyl_pkpm_lte_priv.h>
 #include <gkyl_pkpm_vel_map_priv.h>
 
 struct gkyl_pkpm_lte {
   struct pkpm_vel_map vel_map; // Velocity map: the physical center and width of every cell.
   struct gkyl_range vel_range;
-  int num_quad;
+  struct pkpm_lte_quad quad; // Quadrature of the projection.
   double eps;
   int max_iter;
-  double ordinates[gkyl_gauss_max], weights[gkyl_gauss_max];
-  double basis_at_ords[gkyl_gauss_max][PKPM_NUM_VEL_MODES];
 };
 
 struct gkyl_pkpm_lte *
@@ -32,43 +28,22 @@ gkyl_pkpm_lte_inew(const struct gkyl_pkpm_lte_inp *inp)
   up->vel_map = pkpm_vel_map_borrow(inp->vel_map);
   up->vel_map.vel_map = gkyl_vlasov_velocity_map_acquire(inp->vel_map);
   up->vel_range = *inp->vel_range;
-  up->num_quad = inp->num_quad;
+  pkpm_lte_quad_init(&up->quad, inp->num_quad);
   up->eps = inp->eps;
   up->max_iter = inp->max_iter;
-
-  struct gkyl_basis vel_basis;
-  gkyl_cart_modal_serendip(&vel_basis, 1, 2);
-  memcpy(up->ordinates, gkyl_gauss_ordinates[up->num_quad], sizeof(double[up->num_quad]));
-  memcpy(up->weights, gkyl_gauss_weights[up->num_quad], sizeof(double[up->num_quad]));
-  for (int q = 0; q < up->num_quad; ++q) {
-    vel_basis.eval(&up->ordinates[q], up->basis_at_ords[q]);
-  }
   return up;
 }
 
 void
 gkyl_pkpm_lte_proj(const struct gkyl_pkpm_lte *up, const double *moms, struct gkyl_array *f_lte)
 {
-  double n = moms[0], u = moms[1], vtsq = moms[2];
-  double fac = n / sqrt(2.0 * M_PI * vtsq);
-
   struct gkyl_range_iter iter;
   gkyl_range_iter_init(&iter, &up->vel_range);
   while (gkyl_range_iter_next(&iter)) {
-    // the physical center and half width of the cell, w = vmap[0]/sqrt(2) + sqrt(3/2) vmap[1] eta
-    const double *vmap = pkpm_vel_map_vmap(&up->vel_map, iter.idx[0]);
-    double wc = 0.7071067811865475 * vmap[0], half_dw = 1.224744871391589 * vmap[1];
-    double *f_d = gkyl_array_fetch(f_lte, gkyl_range_idx(&up->vel_range, iter.idx));
-    for (int j = 0; j < PKPM_NUM_VEL_MODES; ++j) {
-      f_d[j] = 0.0;
-    }
-    for (int q = 0; q < up->num_quad; ++q) {
-      double dw = wc + half_dw * up->ordinates[q] - u;
-      double f_q = fac * exp(-0.5 * dw * dw / vtsq);
-      for (int j = 0; j < PKPM_NUM_VEL_MODES; ++j) {
-        f_d[j] += up->weights[q] * up->basis_at_ords[q][j] * f_q;
-      }
-    }
+    pkpm_lte_proj_cell(
+      &up->quad, pkpm_vel_map_vmap(&up->vel_map, iter.idx[0]), moms[0], moms[1], moms[2],
+      gkyl_array_fetch(f_lte, gkyl_range_idx(&up->vel_range, iter.idx))
+    );
   }
 }
 

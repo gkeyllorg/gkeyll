@@ -60,6 +60,24 @@ gkyl_dg_pkpm_harm_vol_setup(
     }
     up->src_ent[p][pkpm_ho_ent[e][3]] = e;
   }
+  // the projection of the node values of the distinct coefficients
+  up->num_nodes = 1;
+  for (int d = 0; d < cdim; ++d) {
+    up->num_nodes *= PKPM_HM_NQ;
+  }
+  up->nu = ser_pkpm_harm_node_tables[cdim - 1](up->ent_uidx, &up->wq[0][0]);
+  assert(up->nu <= PKPM_HM_NU_MAX);
+  if (inp->use_gpu) {
+    // a block of the device kernel: a thread per node of its cells, at least a warp of them, and
+    // the coefficients in chunks whose buffers fit the shared memory
+    up->cells_per_block = GKYL_MAX2(1, 32 / up->num_nodes);
+    int per_coef = (int)sizeof(double) * up->cells_per_block * pkpm_hm_stage_len(up);
+    up->chunk = GKYL_MIN2(up->nu, PKPM_HM_STAGE_BYTES / per_coef);
+  } else {
+    up->cells_per_block = 1;
+    up->chunk = up->nu;
+  }
+  up->buffer = 0;
 }
 
 struct gkyl_dg_pkpm_harm_vol *
@@ -72,7 +90,8 @@ gkyl_dg_pkpm_harm_vol_inew(const struct gkyl_dg_pkpm_harm_vol_inp *inp)
 #endif
   struct gkyl_dg_pkpm_harm_vol *up = gkyl_malloc(sizeof(*up));
   gkyl_dg_pkpm_harm_vol_setup(up, inp);
-  up->build_kern = ser_pkpm_harm_build_kernels[up->cdim - 1];
+  up->node_kern = ser_pkpm_harm_node_kernels[up->cdim - 1];
+  up->buffer = gkyl_malloc(sizeof(double) * up->nu * pkpm_hm_stage_len(up));
   up->mat_kern = ser_pkpm_harm_mat_kernels[up->cdim - 1];
   up->vol_kern = ser_pkpm_harm_vol_kernels[up->cdim - 1];
   up->pos_map = gkyl_vlasov_position_map_acquire(inp->pos_map);
@@ -118,18 +137,34 @@ gkyl_dg_pkpm_harm_vol_coef(
     return;
   }
 #endif
+  // per cell: the distinct coefficients at every node, their projections and the entries
+  int num_nodes = up->num_nodes, nu = up->nu;
+  double *nodal = up->buffer, *buffer = nodal + nu * num_nodes;
+  double c[PKPM_HM_NU_MAX];
   struct gkyl_range_iter citer;
   gkyl_range_iter_init(&citer, conf_range);
   while (gkyl_range_iter_next(&citer)) {
     long cidx = gkyl_range_idx(conf_range, citer.idx);
-    double *ho = gkyl_array_fetch(coef, cidx);
-    up->build_kern(
-      up->qbym, gkyl_array_cfetch(bvar, cidx), gkyl_array_cfetch(grad_b, cidx),
-      gkyl_array_cfetch(u, cidx), gkyl_array_cfetch(grad_u, cidx), gkyl_array_cfetch(xi, cidx),
-      gkyl_array_cfetch(grad_xi, cidx), gkyl_array_cfetch(grad_ln_n, cidx),
-      gkyl_array_cfetch(theta, cidx), gkyl_array_cfetch(dtB_over_magB, cidx),
-      gkyl_array_cfetch(em, cidx), ho, gkyl_array_fetch(wnode, cidx)
-    );
+    const double *bvar_c = gkyl_array_cfetch(bvar, cidx),
+                 *grad_b_c = gkyl_array_cfetch(grad_b, cidx);
+    const double *u_c = gkyl_array_cfetch(u, cidx), *grad_u_c = gkyl_array_cfetch(grad_u, cidx);
+    const double *xi_c = gkyl_array_cfetch(xi, cidx), *grad_xi_c = gkyl_array_cfetch(grad_xi, cidx);
+    const double *grad_ln_n_c = gkyl_array_cfetch(grad_ln_n, cidx);
+    const double *theta_c = gkyl_array_cfetch(theta, cidx);
+    const double *dtb_c = gkyl_array_cfetch(dtB_over_magB, cidx),
+                 *em_c = gkyl_array_cfetch(em, cidx);
+    double *ho = gkyl_array_fetch(coef, cidx), *wn = gkyl_array_fetch(wnode, cidx);
+    for (int node = 0; node < num_nodes; ++node) {
+      up->node_kern(
+        up->qbym, bvar_c, grad_b_c, u_c, grad_u_c, xi_c, grad_xi_c, grad_ln_n_c, theta_c, dtb_c,
+        em_c, node, c, wn
+      );
+      for (int k = 0; k < nu; ++k) {
+        nodal[k * num_nodes + node] = c[k];
+      }
+    }
+    const double *proj = pkpm_hm_project(up, 0, 1, nu, nodal, buffer);
+    pkpm_hm_copy_entries(up, 0, 1, 0, nu, nu, proj, ho);
     ho[PKPM_HM_RATE(up)] = pkpm_hm_src_bound(up, ho);
   }
 }
@@ -184,6 +219,9 @@ gkyl_dg_pkpm_harm_vol_release(struct gkyl_dg_pkpm_harm_vol *up)
   pkpm_vel_map_release(&up->vel_map);
   if (GKYL_IS_CU_ALLOC(up->flags)) {
     gkyl_cu_free(up->on_dev);
+  }
+  if (up->buffer) {
+    gkyl_free(up->buffer);
   }
   gkyl_free(up);
 }

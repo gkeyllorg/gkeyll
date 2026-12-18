@@ -2579,7 +2579,8 @@ vlasov_pkpm_species_lw_new(lua_State *L)
     }
 
     // Initial condition: one function projection of the eight blocks
-    // [F, G, M0_perp (x, y, z), N_perp (x, y, z)].
+    // [F, G, M0_perp (x, y, z), N_perp (x, y, z)], or the LTE projection (no functions: the
+    // unit Maxwellian, the local thermodynamic equilibrium of the fluid state).
     pkpm_species.kinetic.num_init = glua_tbl_get_integer(L, "numInit", 0);
 
     with_lua_tbl_tbl(L, "projections")

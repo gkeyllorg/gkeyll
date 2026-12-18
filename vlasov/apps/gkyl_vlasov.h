@@ -671,7 +671,12 @@ struct gkyl_vlasov_fluid_species {
 //   perpendicular-energy partner (M0(G) = T_perp/T) with M2(F) + 2 M0(G) = 3; e.g. a
 //   bi-Maxwellian is F = exp(-w^2/(2 r))/sqrt(2 pi r), G = (T_perp/T) F with r = T_par/T,
 //   T = (T_par + 2 T_perp)/3. The first-harmonic blocks [M0_perp, N_perp] must be perpendicular
-//   to b, and int M0_perp dw must vanish; a gyrotropic start returns zeros for them.
+//   to b, and int M0_perp dw must vanish; a gyrotropic start returns zeros for them. Or one
+//   GKYL_PROJ_VLASOV_LTE projection, the local thermodynamic equilibrium of the initial fluid
+//   state: F = G = exp(-w^2/2)/sqrt(2 pi), the unit Maxwellian (its discrete moments corrected to
+//   [1, 0, 1], as the target of the BGK operators), and no first harmonic. Its moments are those
+//   of the fluid block, so density, V_drift and temp are not given (correct_all_moms, iter_eps and
+//   max_iter are not read). The background of a held species takes either projection too.
 //   Collisions to include (GKYL_LBO_COLLISIONS or GKYL_BGK_COLLISIONS). Without self_nu the
 //   self-collision frequency is the Spitzer one computed from the local moments, and so are
 //   the cross-collision frequencies without cross_nu,

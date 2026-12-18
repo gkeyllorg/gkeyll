@@ -32,10 +32,11 @@ struct gkyl_dg_pkpm_harm_vol_inp {
  * harmonic (the streaming of all eight blocks is in gkyl_dg_pkpm_kinetic_conf).
  *
  * The stored operator (gkyl_pkpm_harm_ops.h) is built once per stage into a configuration-space
- * array (the coef method, generated kernels pkpm_harm_build_*): every coefficient is a product of
- * the precomputed p=1 fields, stored as its exact projection onto degree <= 2 per direction (by
- * Gauss-Legendre quadrature exact for its degree): that is all that any Galerkin integral against
- * (test function) x (distribution) sees. The advance method forms the matrices of each
+ * array (the coef method): every coefficient is a product of the precomputed p=1 fields, stored
+ * as its exact projection onto degree <= 2 per direction (by Gauss-Legendre quadrature exact for
+ * its degree): that is all that any Galerkin integral against (test function) x (distribution)
+ * sees. The generated kernels pkpm_harm_node_* give the distinct coefficients at a node, and the
+ * updater projects them one direction at a time. The advance method forms the matrices of each
  * configuration cell (pkpm_harm_mat_*) and applies them per phase cell (pkpm_harm_vol_*). p=1
  * serendipity only.
  *

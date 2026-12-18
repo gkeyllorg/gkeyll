@@ -8,6 +8,7 @@
 #include <gkyl_dynvec.h>
 #include <gkyl_elem_type.h>
 #include <gkyl_eqn_type.h>
+#include <gkyl_gauss_quad_data.h>
 #include <gkyl_proj_on_basis.h>
 #include <gkyl_vlasov_priv.h>
 #include <gkyl_wv_euler.h>
@@ -374,6 +375,25 @@ vlasov_pkpm_species_init(
   sp->release_func = vm_pkpm_species_release;
 }
 
+bool
+vm_pkpm_kinetic_species_check_proj(const struct gkyl_vlasov_projection *proj)
+{
+  if (proj->proj_id == GKYL_PROJ_FUNC) {
+    return proj->func != 0;
+  }
+  if (proj->proj_id != GKYL_PROJ_VLASOV_LTE) {
+    gkyl_exit(
+      "vm_pkpm_species: the distributions of a PKPM species are given by a GKYL_PROJ_FUNC or a GKYL_PROJ_VLASOV_LTE projection."
+    );
+  }
+  if (proj->density || proj->V_drift || proj->temp) {
+    gkyl_exit(
+      "vm_pkpm_species: the GKYL_PROJ_VLASOV_LTE projection of a PKPM species takes its moments from the fluid block: density, V_drift and temp must not be given."
+    );
+  }
+  return true;
+}
+
 void
 vm_pkpm_species_init(struct gkyl_vm *pkpm, struct gkyl_vlasov_app *app, struct vlasov_species *s)
 {
@@ -392,11 +412,13 @@ vm_pkpm_species_init(struct gkyl_vm *pkpm, struct gkyl_vlasov_app *app, struct v
     s->kinetic->basis_on_dev = &s->kinetic->basis;
   }
 
-  // A PKPM species owns both blocks; the distributions start from one function of eight blocks.
+  // A PKPM species owns both blocks; the distributions start from one function of eight blocks
+  // or from the local thermodynamic equilibrium of the initial fluid state.
   assert(s->type == GKYL_SPECIES_PKPM);
-  assert(s->kinetic->info.num_init == 1);
-  assert(s->kinetic->info.projection[0].proj_id == GKYL_PROJ_FUNC);
-  assert(s->kinetic->info.projection[0].func && s->fluid->info.init);
+  assert(s->kinetic->info.num_init == 1 && s->fluid->info.init);
+  if (!vm_pkpm_kinetic_species_check_proj(&s->kinetic->info.projection[0])) {
+    gkyl_exit("vm_pkpm_species: the GKYL_PROJ_FUNC initial condition needs a function.");
+  }
   // default of the number of face quadrature nodes
   s->kinetic->pkpm.num_face_nodes =
     s->kinetic->info.num_face_nodes > 0 ? s->kinetic->info.num_face_nodes : 5;
@@ -1102,13 +1124,47 @@ vm_pkpm_species_init(struct gkyl_vm *pkpm, struct gkyl_vlasov_app *app, struct v
   s->fluid->has_explicit_force = s->fluid->rhs_force_func != vm_pkpm_fluid_species_rhs_force_none;
 }
 
-// Initial distributions of a PKPM species. The user provides the normalized distributions [F, G,
-// M0_perp, N_perp] on the normalized velocity grid (w = v_par/xi; F a probability density in w, G
-// its perpendicular-energy partner so that M0(F) = 1, M1(F) = 0 and M2(F) + 2 M0(G) = 3; the
-// first-harmonic blocks are zero for a gyrotropic start), sampled at the physical coordinates of
-// the position map and of the velocity map (identity: unchanged).
-void
-vm_pkpm_kinetic_species_project(
+struct gkyl_array *
+vm_pkpm_kinetic_species_unit_maxwellian_new(gkyl_vlasov_app *app, const struct vm_species *kin)
+{
+  // The Maxwellian is projected once, and corrected, on the host. The largest tabulated Gauss
+  // rule makes it the L2 projection of the Maxwellian to round-off on cells up to 1.5 thermal
+  // speeds wide (3 points leave 2e-3 in its fourth moment there, 4 points 8e-5).
+  struct gkyl_array *f_lte = mkarr(false, PKPM_NUM_VEL_MODES, kin->local_ext_vel.volume);
+  gkyl_pkpm_lte *lte = gkyl_pkpm_lte_inew(&(struct gkyl_pkpm_lte_inp){
+    .vel_map = kin->vel_map,
+    .vel_range = &kin->local_vel,
+    .num_quad = gkyl_gauss_max,
+    .eps = 1.0e-14,
+    .max_iter = 100,
+  });
+  double moms[3] = {1.0, 0.0, 1.0};
+  struct gkyl_pkpm_lte_status status = gkyl_pkpm_lte_correct(lte, moms, f_lte);
+  gkyl_pkpm_lte_release(lte);
+  if (!status.converged) {
+    gkyl_vlasov_app_cout(
+      app, stderr,
+      "WARNING: species %s: the moments of the unit Maxwellian reached a relative error of %g\n",
+      kin->name, status.error
+    );
+  }
+  struct gkyl_range_iter iter;
+  gkyl_range_iter_init(&iter, &kin->local_vel);
+  while (gkyl_range_iter_next(&iter)) {
+    long vidx = gkyl_range_idx(&kin->local_vel, iter.idx);
+    const double *jacob_d = gkyl_array_cfetch(kin->vel_map->jacob_vel_host, vidx);
+    double *f_d = gkyl_array_fetch(f_lte, vidx);
+    for (int k = 0; k < PKPM_NUM_VEL_MODES; ++k) {
+      f_d[k] *= jacob_d[0];
+    }
+  }
+  return f_lte;
+}
+
+// The distributions given by func (stored ones on output: with the velocity-space Jacobian),
+// projected on the range of the host array f_host.
+static void
+vm_pkpm_kinetic_species_project_func(
   gkyl_vlasov_app *app, struct vm_species *kin, evalf_t func, void *ctx, double t0
 )
 {
@@ -1129,18 +1185,67 @@ vm_pkpm_kinetic_species_project(
     .c2p_func = vm_proj_c2p_phase,
     .c2p_func_ctx = &c2p_ctx,
   });
-
-  // run updater; need to project onto extended range for ease of handling
-  // subsequent operations over extended range such as primitive variable computations
-  // This is needed to fill the corner cells as the corner cells may not be filled by
-  // boundary conditions and we cannot divide by 0 anywhere or the weak divisions will fail
-  // (the velocity ghost cell stays empty)
-  gkyl_array_clear(kin->f_host, 0.0);
   gkyl_proj_on_basis_advance(proj_dist, t0, &kin->pkpm.local_ext_conf, kin->f_host);
   gkyl_proj_on_basis_release(proj_dist);
   // The function is evaluated at physical velocities; the stored distributions carry the
   // velocity-space Jacobian, which the moments of the normalization below integrate.
   vm_pkpm_species_scale_jacobvel(kin, &kin->pkpm.local_ext_conf, false, kin->f_host, kin->f_host);
+}
+
+// The local thermodynamic equilibrium of the fluid state, the unit Maxwellian in w of every node
+// (F = G = f_M, the target of the BGK-form operators), times the velocity-space Jacobian, into
+// the host array f_host (zero on input). The first-harmonic blocks vanish.
+static void
+vm_pkpm_kinetic_species_project_lte(gkyl_vlasov_app *app, struct vm_species *kin)
+{
+  struct gkyl_array *f_vel = vm_pkpm_kinetic_species_unit_maxwellian_new(app, kin);
+  // the configuration-nodal, velocity-modal form: the same velocity expansion at every node
+  struct gkyl_array *f_nodal = mkarr(false, kin->f_host->ncomp, kin->f_host->size);
+  int cdim = app->cdim, num_nodes = app->basis.num_basis, num_basis = kin->basis.num_basis;
+  struct gkyl_range_iter iter;
+  gkyl_range_iter_init(&iter, &kin->pkpm.local_ext_conf);
+  while (gkyl_range_iter_next(&iter)) {
+    const double *f_vel_d =
+      gkyl_array_cfetch(f_vel, gkyl_range_idx(&kin->local_vel, &iter.idx[cdim]));
+    double *f_nodal_d =
+      gkyl_array_fetch(f_nodal, gkyl_range_idx(&kin->pkpm.local_ext_conf, iter.idx));
+    for (int b = PKPM_DIST_F; b <= PKPM_DIST_G; ++b) {
+      for (int q = 0; q < num_nodes; ++q) {
+        for (int j = 0; j < PKPM_NUM_VEL_MODES; ++j) {
+          f_nodal_d[b * num_basis + q * PKPM_NUM_VEL_MODES + j] = f_vel_d[j];
+        }
+      }
+    }
+  }
+  gkyl_dg_conf_nodal_phase_to_modal_accumulate(
+    app->conf_nodal, &kin->pkpm.local_ext_conf, f_nodal, kin->f_host
+  );
+  gkyl_array_release(f_nodal);
+  gkyl_array_release(f_vel);
+}
+
+// Initial distributions of a PKPM species, in the normalized variables (w = v_par/xi; F a
+// probability density in w, G its perpendicular-energy partner so that M0(F) = 1, M1(F) = 0
+// and M2(F) + 2 M0(G) = 3; the first-harmonic blocks are zero for a gyrotropic start).
+// GKYL_PROJ_FUNC: the user provides the eight blocks [F, G, M0_perp, N_perp] on the normalized
+// velocity grid, sampled at the physical coordinates of the position map and of the velocity
+// map (identity: unchanged). GKYL_PROJ_VLASOV_LTE: the local thermodynamic equilibrium of the
+// fluid state, whose moments the fluid block gives.
+void
+vm_pkpm_kinetic_species_project(
+  gkyl_vlasov_app *app, struct vm_species *kin, const struct gkyl_vlasov_projection *proj, double t0
+)
+{
+  // project onto the configuration-extended range for ease of handling subsequent operations
+  // over the extended range such as primitive variable computations: the corner cells may not be
+  // filled by boundary conditions and we cannot divide by 0 anywhere or the weak divisions will
+  // fail (the velocity ghost cell stays empty)
+  gkyl_array_clear(kin->f_host, 0.0);
+  if (proj->proj_id == GKYL_PROJ_VLASOV_LTE) {
+    vm_pkpm_kinetic_species_project_lte(app, kin);
+  } else {
+    vm_pkpm_kinetic_species_project_func(app, kin, proj->func, proj->ctx_func, t0);
+  }
 
   // note: f_host is the same as f when not on GPUs
   if (app->use_gpu) {
@@ -1170,9 +1275,7 @@ vm_pkpm_kinetic_species_project(
 static void
 vm_pkpm_kinetic_species_apply_ic(gkyl_vlasov_app *app, struct vm_species *kin, double t0)
 {
-  vm_pkpm_kinetic_species_project(
-    app, kin, kin->info.projection[0].func, kin->info.projection[0].ctx_func, t0
-  );
+  vm_pkpm_kinetic_species_project(app, kin, &kin->info.projection[0], t0);
 
   // copy the initial conditions of the ghost cells into the buffers of the fixed-function
   // boundary conditions

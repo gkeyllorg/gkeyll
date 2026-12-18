@@ -109,6 +109,7 @@
 #include <gkyl_pkpm_stage_weights.h>
 #include <gkyl_pkpm_lbo_moms.h>
 #include <gkyl_pkpm_lte.h>
+#include <gkyl_pkpm_lte_proj_on_basis.h>
 #include <gkyl_pkpm_temp_source.h>
 #include <gkyl_wv_canonical_pb_fluid.h>
 #include <gkyl_wv_eqn.h>
@@ -696,36 +697,20 @@ struct vm_pkpm_species_moment {
   struct gkyl_array *marr_host; // host copy (same as marr if not on GPUs)
 };
 
-// Context of the host-side projection of the source distributions: the p=1 configuration
-// fields are evaluated at the computational coordinates of the phase-space quadrature points.
-struct vm_pkpm_source_eval_ctx {
-  int cdim;
-  double mass;
-  const struct gkyl_vlasov_velocity_map *vel_map; // velocity map of the species (physical w)
-  const struct gkyl_rect_grid *conf_grid;
-  const struct gkyl_basis *conf_basis;
-  const struct gkyl_range *local_ext;
-  const struct gkyl_vlasov_projection *info; // LTE profile functions of the source
-  const struct gkyl_array *prof; // [n_s, T_s, u_s] of the source (physical)
-  const struct gkyl_array *rho, *u, *xi, *bvar; // nodal state of the stage (host)
-};
-
 struct vm_pkpm_source {
   enum gkyl_source_id source_id;
   bool calc_bflux; // rate from the wall losses of source_species
   double source_length;
   struct vlasov_species *source_species;
   double scale; // rate factor of the stage (1 for a projected source)
-  struct gkyl_array *prof_host; // [n_s, T_s, u_s] (host)
+  struct gkyl_array *moms_lte; // [n_s, u_s (3), T_s/m] of the profile (physical)
   struct gkyl_array *fluid_src,
     *fluid_src_host; // J [rho, M, E] of the profile; physical copy for IO
-  struct gkyl_array *f_src, *f_src_host; // J [S_F, S_G] of the stage
+  struct gkyl_array *f_src; // J [S_F, S_G] of the stage
   struct gkyl_array *n_src; // m n_s (physical)
   struct gkyl_array *n_ratio; // m n_s / rho
-  struct gkyl_array *rho_host, *u_host, *xi_host, *bvar_host; // host mirrors (GPU only)
   gkyl_dg_bin_op_mem *div_mem;
-  gkyl_proj_on_basis *proj_f;
-  struct vm_pkpm_source_eval_ctx eval_ctx;
+  struct gkyl_pkpm_lte_proj_on_basis *proj_lte; // source distributions from moms_lte
 };
 
 struct vm_pkpm_bgk_collisions;
@@ -4318,11 +4303,25 @@ void vm_pkpm_species_scale_jacobvel(
   const struct gkyl_array *fin, struct gkyl_array *fout
 );
 
-// The eight distributions given by func into the state of the kinetic aspect (projected, rescaled
-// to the constraints at the nodes, with the velocity-map and position-map Jacobians); f1 is used
-// as a buffer.
+// Check a projection of the distributions of a PKPM species (initial condition or background):
+// GKYL_PROJ_FUNC or GKYL_PROJ_VLASOV_LTE without moment functions (the moments are those of the
+// fluid block); exits otherwise. Returns whether it gives distributions (false for a
+// GKYL_PROJ_FUNC projection without a function).
+bool vm_pkpm_kinetic_species_check_proj(const struct gkyl_vlasov_projection *proj);
+
+// The unit Maxwellian in w on the velocity grid of the kinetic aspect (3 modes per velocity cell,
+// times the velocity-space Jacobian), its discrete moments corrected to [1, 0, 1]: a new host
+// array. It is the local thermodynamic equilibrium of the normalized distributions and the target
+// of the BGK-form operators.
+struct gkyl_array *vm_pkpm_kinetic_species_unit_maxwellian_new(
+  gkyl_vlasov_app *app, const struct vm_species *kin
+);
+
+// The eight distributions of a projection checked by vm_pkpm_kinetic_species_check_proj into the
+// state of the kinetic aspect (projected, rescaled to the constraints at the nodes, with the
+// velocity-map and position-map Jacobians); f1 is used as a buffer.
 void vm_pkpm_kinetic_species_project(
-  gkyl_vlasov_app *app, struct vm_species *kin, evalf_t func, void *ctx, double t0
+  gkyl_vlasov_app *app, struct vm_species *kin, const struct gkyl_vlasov_projection *proj, double t0
 );
 
 // A fluid state given by func into the state of the fluid aspect (on the basis or, with
@@ -4363,9 +4362,8 @@ struct gkyl_array *vm_pkpm_species_coll_profile_new(
 struct gkyl_array *vm_pkpm_species_coll_self_nu_new(
   gkyl_vlasov_app *app, const struct vlasov_species *s, double nu_frac
 );
-// The target of the BGK-form operators: a new array (on the device in a GPU run) with the unit
-// Maxwellian in w on the velocity grid of the species (3 modes per cell), its discrete moments
-// corrected to [1, 0, 1].
+// The target of the BGK-form operators: vm_pkpm_kinetic_species_unit_maxwellian_new on the device
+// in a GPU run.
 struct gkyl_array *vm_pkpm_species_bgk_target_new(gkyl_vlasov_app *app, struct vlasov_species *s);
 
 // BGK collisions: nu (f_target - f) with the normalized unit Maxwellian target. Self collisions
