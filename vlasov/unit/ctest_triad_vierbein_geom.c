@@ -40,9 +40,9 @@ test_triad_math_1v()
   // Assign covaraint tangent basis
   vierbein[0] = 2 * z1;
 
-  // 1. Test kernel_vierbein_inv_1v()
+  // 1. Test triad_geom_vierbein_inv()
   double vierbein_inv[1];
-  kernel_vierbein_inv_1v(vierbein, vierbein_inv);
+  triad_geom_vierbein_inv(1, vierbein, vierbein_inv);
 
   // vierbein_inv only has symmetric entries as well
   TEST_CHECK(gkyl_compare_double(vierbein_inv[0], 1.0 / (2.0 * z1), eps));
@@ -489,9 +489,9 @@ test_triad_math_2v()
   vierbein[2] = 0.0;
   vierbein[3] = r;
 
-  // 1. Test kernel_vierbein_inv_2v()
+  // 1. Test triad_geom_vierbein_inv()
   double vierbein_inv[4];
-  kernel_vierbein_inv_2v(vierbein, vierbein_inv);
+  triad_geom_vierbein_inv(2, vierbein, vierbein_inv);
 
   // vierbein_inv only has symmetric entries as well
   TEST_CHECK(gkyl_compare_double(vierbein_inv[0], 1.0, eps));
@@ -563,9 +563,9 @@ test_triad_math_3v()
   vierbein[7] = 0.0;
   vierbein[8] = r * sin(theta);
 
-  // 1. Test kernel_vierbein_inv_3v()
+  // 1. Test triad_geom_vierbein_inv()
   double vierbein_inv[9];
-  kernel_vierbein_inv_3v(vierbein, vierbein_inv);
+  triad_geom_vierbein_inv(3, vierbein, vierbein_inv);
 
   // vierbein_inv only has symmetric entries as well
   TEST_CHECK(gkyl_compare_double(vierbein_inv[0], 1.0, eps));
@@ -577,6 +577,20 @@ test_triad_math_3v()
   TEST_CHECK(gkyl_compare_double(vierbein_inv[6], 0.0, eps));
   TEST_CHECK(gkyl_compare_double(vierbein_inv[7], 0.0, eps));
   TEST_CHECK(gkyl_compare_double(vierbein_inv[8], 1.0 / (r * sin(theta)), eps));
+
+  // An upper-triangular vierbein: sum_a e_i^a e_a^j = delta_i^j.
+  const double vierbein_upper[9] = {1.3, -0.4, 0.7, 0.0, 0.9, 0.25, 0.0, 0.0, 1.6};
+  double vierbein_upper_inv[9];
+  triad_geom_vierbein_inv(3, vierbein_upper, vierbein_upper_inv);
+  for (int i = 0; i < 3; ++i) {
+    for (int j = 0; j < 3; ++j) {
+      double prod = 0.0;
+      for (int a = 0; a < 3; ++a) {
+        prod += vierbein_upper[i * 3 + a] * vierbein_upper_inv[a * 3 + j];
+      }
+      TEST_CHECK(fabs(prod - (i == j ? 1.0 : 0.0)) < 1e-15);
+    }
+  }
 
   // 5. Test kernel_conf_poisson_tensor_3v()
   double conf_poisson_tensor[18];

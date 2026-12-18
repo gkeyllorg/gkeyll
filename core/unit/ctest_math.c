@@ -656,6 +656,46 @@ test_math_sturn_root_intervals_ho(void)
   } while (0);
 }
 
+void
+test_math_mat3_block_inv_ho()
+{
+  // A non-symmetric matrix; entries outside each block are set to a large value, which would
+  // spoil the result if they were read.
+  const double mat_ref[3][3] = {{2.0, 0.3, -0.7}, {-0.5, 1.5, 0.4}, {0.9, -0.2, 3.0}};
+  const double det_ref[3] = {
+    2.0, 2.0 * 1.5 - 0.3 * (-0.5),
+    2.0 * (1.5 * 3.0 - 0.4 * (-0.2)) - 0.3 * ((-0.5) * 3.0 - 0.4 * 0.9) +
+      (-0.7) * ((-0.5) * (-0.2) - 1.5 * 0.9)
+  };
+  for (int num = 1; num <= 3; ++num) {
+    double mat[3][3], inv[3][3];
+    for (int i = 0; i < 3; ++i) {
+      for (int j = 0; j < 3; ++j) {
+        mat[i][j] = (i < num && j < num) ? mat_ref[i][j] : 1.0e10;
+      }
+    }
+    double det = gkyl_mat3_block_inv(num, mat, inv);
+    TEST_CHECK(gkyl_compare_double(det, det_ref[num - 1], 1e-14));
+    TEST_MSG("num = %d: det = %.17g, expected %.17g", num, det, det_ref[num - 1]);
+    for (int i = 0; i < 3; ++i) {
+      for (int j = 0; j < 3; ++j) {
+        if (i < num && j < num) {
+          double prod = 0.0, prod_left = 0.0;
+          for (int k = 0; k < num; ++k) {
+            prod += mat[i][k] * inv[k][j];
+            prod_left += inv[i][k] * mat[k][j];
+          }
+          TEST_CHECK(fabs(prod - (i == j ? 1.0 : 0.0)) < 1e-15);
+          TEST_CHECK(fabs(prod_left - (i == j ? 1.0 : 0.0)) < 1e-15);
+          TEST_MSG("num = %d, (%d, %d): %.3e, %.3e", num, i, j, prod, prod_left);
+        } else {
+          TEST_CHECK(inv[i][j] == 0.0);
+        }
+      }
+    }
+  }
+}
+
 TEST_LIST = {
   {"math_dbl_exp_ho", test_math_dbl_exp_ho},
   {"math_ridders_ho", test_math_ridders_ho},
@@ -664,5 +704,6 @@ TEST_LIST = {
   {"math_poly4_roots_ho", test_math_poly4_roots_ho},
   {"math_sturn_root_intervals_ho", test_math_sturn_root_intervals_ho},
   {"math_polyn_roots_ho", test_math_polyn_roots_ho},
+  {"math_mat3_block_inv_ho", test_math_mat3_block_inv_ho},
   {NULL, NULL}
 };

@@ -5,6 +5,7 @@
 
 #include <gkyl_array.h>
 #include <gkyl_basis.h>
+#include <gkyl_math.h>
 #include <gkyl_range.h>
 #include <gkyl_util.h>
 #include <assert.h>
@@ -77,152 +78,41 @@ kernel_metric_3v(const double *cov_tangent_basis, double *GKYL_RESTRICT h_ij)
   }
 }
 
-static void
-kernel_metric_inv_1v(const double *h_ij, double *GKYL_RESTRICT h_ij_inv)
+// Inverse of the metric, both packed as the upper triangle row by row; returns det(h_ij).
+static inline double
+triad_geom_metric_inv(int vdim, const double *h_ij, double *GKYL_RESTRICT h_ij_inv)
 {
-  // Finds the inverse of the metric
-  // h_ij: metric
-  // h_ij_inv: metric inverse
-
-  h_ij_inv[0] = 1.0 / h_ij[0];
+  double metric[3][3] = {{0.0}}, inv[3][3];
+  for (int i = 0, c = 0; i < vdim; ++i) {
+    for (int j = i; j < vdim; ++j, ++c) {
+      metric[i][j] = metric[j][i] = h_ij[c];
+    }
+  }
+  double det = gkyl_mat3_block_inv(vdim, metric, inv);
+  for (int i = 0, c = 0; i < vdim; ++i) {
+    for (int j = i; j < vdim; ++j, ++c) {
+      h_ij_inv[c] = inv[i][j];
+    }
+  }
+  return det;
 }
 
-static void
-kernel_metric_inv_2v(const double *h_ij, double *GKYL_RESTRICT h_ij_inv)
+// Inverse of the vierbein: vierbein_inv[a*vdim + i] = e_a^i from vierbein[i*vdim + a] = e_i^a.
+static inline void
+triad_geom_vierbein_inv(int vdim, const double *vierbein, double *GKYL_RESTRICT vierbein_inv)
 {
-  // Finds the inverse of the metric
-  // h_ij: metric
-  // h_ij_inv: metric inverse
-
-  double det_h = h_ij[0] * h_ij[2] - h_ij[1] * h_ij[1];
-  h_ij_inv[0] = h_ij[2] / det_h;
-  h_ij_inv[1] = -h_ij[1] / det_h;
-  h_ij_inv[2] = h_ij[0] / det_h;
-}
-
-static void
-kernel_metric_inv_3v(const double *h_ij, double *GKYL_RESTRICT h_ij_inv)
-{
-  // Finds the inverse of the metric
-  // h_ij: metric
-  // h_ij_inv: metric inverse
-
-  double A = h_ij[3] * h_ij[5] - h_ij[4] * h_ij[4];
-  double D = -(h_ij[1] * h_ij[5] - h_ij[2] * h_ij[4]);
-  double E = h_ij[0] * h_ij[5] - h_ij[2] * h_ij[2];
-  double G = h_ij[1] * h_ij[4] - h_ij[2] * h_ij[3];
-  double H = -(h_ij[0] * h_ij[4] - h_ij[2] * h_ij[1]);
-  double I = h_ij[0] * h_ij[3] - h_ij[1] * h_ij[1];
-
-  double det_h = (h_ij[0] * A) + (h_ij[1] * D) + (h_ij[2] * G);
-
-  h_ij_inv[0] = A / det_h;
-  h_ij_inv[1] = D / det_h;
-  h_ij_inv[2] = G / det_h;
-  h_ij_inv[3] = E / det_h;
-  h_ij_inv[4] = H / det_h;
-  h_ij_inv[5] = I / det_h;
-}
-
-// NOTE: Only holds for relative vectors/ triads (tetrads need a multiplcation my the lorentzian metric)
-static void
-kernel_vierbein_inv_1v(const double *vierbein, double *GKYL_RESTRICT vierbein_inv)
-{
-  // Finds the inverse of the vierbein
-  // vierbein: vierbein
-  // vierbein_inv: vierbein inverse
-
-  vierbein_inv[0] = 1.0 / vierbein[0];
-}
-
-// NOTE: Only holds for relative vectors/ triads (tetrads need a multiplcation my the lorentzian metric)
-static void
-kernel_vierbein_inv_2v(const double *vierbein, double *GKYL_RESTRICT vierbein_inv)
-{
-  // Finds the inverse of the vierbein
-  // vierbein: vierbein
-  // vierbein_inv: vierbein inverse
-
-  const double det_h = vierbein[0] * vierbein[3] - vierbein[1] * vierbein[2];
-  vierbein_inv[0] = vierbein[3] / det_h;
-  vierbein_inv[1] = -vierbein[1] / det_h;
-  vierbein_inv[2] = -vierbein[2] / det_h;
-  vierbein_inv[3] = vierbein[0] / det_h;
-}
-
-// NOTE: Only holds for relative vectors/ triads (tetrads need a multiplcation my the lorentzian metric)
-static void
-kernel_vierbein_inv_3v(const double *vierbein, double *GKYL_RESTRICT vierbein_inv)
-{
-  // Finds the inverse of the vierbein
-  // vierbein: vierbein
-  // vierbein_inv: vierbein inverse
-
-  const double A = vierbein[0], B = vierbein[1], C = vierbein[2];
-  const double D = vierbein[3], E = vierbein[4], F = vierbein[5];
-  const double G = vierbein[6], H = vierbein[7], I = vierbein[8];
-
-  // Cofactors
-  const double C00 = (E * I - F * H);
-  const double C01 = -(D * I - F * G);
-  const double C02 = (D * H - E * G);
-
-  const double C10 = -(B * I - C * H);
-  const double C11 = (A * I - C * G);
-  const double C12 = -(A * H - B * G);
-
-  const double C20 = (B * F - C * E);
-  const double C21 = -(A * F - C * D);
-  const double C22 = (A * E - B * D);
-
-  // Determinant
-  const double det = A * C00 + B * C01 + C * C02;
-
-  // Inverse = transpose(cofactor matrix) / det
-  vierbein_inv[0] = C00 / det;
-  vierbein_inv[1] = C10 / det;
-  vierbein_inv[2] = C20 / det;
-
-  vierbein_inv[3] = C01 / det;
-  vierbein_inv[4] = C11 / det;
-  vierbein_inv[5] = C21 / det;
-
-  vierbein_inv[6] = C02 / det;
-  vierbein_inv[7] = C12 / det;
-  vierbein_inv[8] = C22 / det;
-}
-
-static void
-kernel_metric_det_1v(const double *h_ij, double *GKYL_RESTRICT det_h)
-{
-  // Finds the determinant of the metric
-  // h_ij: metric
-  // det_h: (squareroot) metric determinant
-
-  det_h[0] = sqrt(h_ij[0]);
-}
-
-static void
-kernel_metric_det_2v(const double *h_ij, double *GKYL_RESTRICT det_h)
-{
-  // Finds the determinant of the metric
-  // h_ij: metric
-  // det_h: (squareroot) metric determinant
-
-  det_h[0] = sqrt(h_ij[0] * h_ij[2] - h_ij[1] * h_ij[1]);
-}
-
-static void
-kernel_metric_det_3v(const double *h_ij, double *GKYL_RESTRICT det_h)
-{
-  // Finds the determinant of the metric
-  // h_ij: metric
-  // det_h: (squareroot) metric determinant
-
-  double A = h_ij[3] * h_ij[5] - h_ij[4] * h_ij[4];
-  double D = -(h_ij[1] * h_ij[5] - h_ij[2] * h_ij[4]);
-  double G = h_ij[1] * h_ij[4] - h_ij[2] * h_ij[3];
-  det_h[0] = sqrt((h_ij[0] * A) + (h_ij[1] * D) + (h_ij[2] * G));
+  double mat[3][3] = {{0.0}}, inv[3][3];
+  for (int i = 0; i < vdim; ++i) {
+    for (int a = 0; a < vdim; ++a) {
+      mat[i][a] = vierbein[i * vdim + a];
+    }
+  }
+  gkyl_mat3_block_inv(vdim, mat, inv);
+  for (int a = 0; a < vdim; ++a) {
+    for (int i = 0; i < vdim; ++i) {
+      vierbein_inv[a * vdim + i] = inv[a][i];
+    }
+  }
 }
 
 static void
@@ -902,9 +792,6 @@ kernel_conf_poisson_tensor_vierbein_3v(
 }
 
 typedef void (*metric_t)(const double *pn_cov_tangent_basis, double *GKYL_RESTRICT pn_h_ij);
-typedef void (*metric_inv_t)(const double *pn_h_ij, double *GKYL_RESTRICT pn_h_ij_inv);
-typedef void (*metric_det_t)(const double *pn_h_ij, double *GKYL_RESTRICT pn_det_h);
-typedef void (*vierbein_inv_t)(const double *pn_vierbein, double *GKYL_RESTRICT pn_vierbein_inv);
 typedef void (*conf_poisson_tensor_t)(
   const double *pn_h_ij_inv, const double *pn_triad_basis, const double *pn_cov_tangent_basis,
   const double *pn_triad_basis_gradient, double *GKYL_RESTRICT pn_conf_poisson_tensor
@@ -919,33 +806,15 @@ typedef struct {
   metric_t kernels[3];
 } metric_kern_list;
 typedef struct {
-  metric_inv_t kernels[3];
-} metric_inv_kern_list;
-typedef struct {
-  metric_det_t kernels[3];
-} metric_det_kern_list;
-typedef struct {
   conf_poisson_tensor_t kernels[6];
 } conf_poisson_tensor_kern_list;
 
-typedef struct {
-  vierbein_inv_t kernels[3];
-} vierbein_inv_kern_list;
 typedef struct {
   conf_poisson_tensor_vierbein_t kernels[6];
 } conf_poisson_tensor_vierbein_kern_list;
 
 static const metric_kern_list metric_list[] =
   {{kernel_metric_1v}, {kernel_metric_2v}, {kernel_metric_3v}};
-
-static const metric_inv_kern_list metric_inv_list[] =
-  {{kernel_metric_inv_1v}, {kernel_metric_inv_2v}, {kernel_metric_inv_3v}};
-
-static const vierbein_inv_kern_list vierbein_inv_list[] =
-  {{kernel_vierbein_inv_1v}, {kernel_vierbein_inv_2v}, {kernel_vierbein_inv_3v}};
-
-static const metric_det_kern_list metric_det_list[] =
-  {{kernel_metric_det_1v}, {kernel_metric_det_2v}, {kernel_metric_det_3v}};
 
 static const conf_poisson_tensor_kern_list conf_poisson_tensor_list[] = {
   {kernel_conf_poisson_tensor_1v},
@@ -965,28 +834,10 @@ choose_metric_kern(int vdim)
   return metric_list[vdim - 1].kernels[0];
 }
 
-static metric_inv_t
-choose_metric_inv_kern(int vdim)
-{
-  return metric_inv_list[vdim - 1].kernels[0];
-}
-
-static metric_det_t
-choose_metric_det_kern(int vdim)
-{
-  return metric_det_list[vdim - 1].kernels[0];
-}
-
 static conf_poisson_tensor_t
 choose_conf_poisson_tensor_kern(int vdim)
 {
   return conf_poisson_tensor_list[vdim - 1].kernels[0];
-}
-
-static vierbein_inv_t
-choose_vierbein_inv_kern(int vdim)
-{
-  return vierbein_inv_list[vdim - 1].kernels[0];
 }
 
 static conf_poisson_tensor_vierbein_t

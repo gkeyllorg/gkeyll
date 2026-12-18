@@ -2,6 +2,7 @@
 #include <float.h>
 #include <math.h>
 
+#include <gkyl_math.h>
 #include <gkyl_vlasov_chart_geom.h>
 
 void
@@ -88,35 +89,6 @@ chart_geom_metric_point(
   }
   gkyl_chart_metric_point_dirs(&geom_ctx->chart_ctx, t, xn, mp);
   gkyl_gr_metric_point_slab(geom_ctx->chart_ctx.ndim, mp);
-}
-
-// Inverse of the first num x num block of the metric; returns its determinant.
-static double
-chart_geom_block_inv(int num, const double metric[3][3], double inv[3][3])
-{
-  for (int i = 0; i < 3; ++i) {
-    for (int j = 0; j < 3; ++j) {
-      inv[i][j] = 0.0;
-    }
-  }
-  if (num == 1) {
-    inv[0][0] = 1.0 / metric[0][0];
-    return metric[0][0];
-  }
-  if (num == 2) {
-    double det = metric[0][0] * metric[1][1] - metric[0][1] * metric[0][1];
-    inv[0][0] = metric[1][1] / det;
-    inv[1][1] = metric[0][0] / det;
-    inv[0][1] = inv[1][0] = -metric[0][1] / det;
-    return det;
-  }
-  struct gkyl_gr_metric_point mp;
-  for (int i = 0; i < 3; ++i) {
-    for (int j = 0; j < 3; ++j) {
-      mp.metric[i][j] = metric[i][j];
-    }
-  }
-  return gkyl_gr_metric_point_inv(&mp, inv);
 }
 
 void
@@ -214,7 +186,7 @@ gkyl_vlasov_chart_geom_eval_h_ij_inv(double t, const double *xn, double *fout, v
   struct gkyl_gr_metric_point mp;
   chart_geom_metric_point(geom_ctx, t, xn, &mp);
   double inv[3][3];
-  chart_geom_block_inv(vdim, mp.metric, inv);
+  gkyl_mat3_block_inv(vdim, mp.metric, inv);
   for (int i = 0, c = 0; i < vdim; ++i) {
     for (int j = i; j < vdim; ++j, ++c) {
       fout[c] = inv[i][j];
@@ -229,7 +201,7 @@ gkyl_vlasov_chart_geom_eval_sqrt_det_h(double t, const double *xn, double *fout,
   struct gkyl_gr_metric_point mp;
   chart_geom_metric_point(geom_ctx, t, xn, &mp);
   double inv[3][3];
-  fout[0] = sqrt(chart_geom_block_inv(geom_ctx->vdim, mp.metric, inv));
+  fout[0] = sqrt(gkyl_mat3_block_inv(geom_ctx->vdim, mp.metric, inv));
 }
 
 // h^ij p_i p_j and beta^i p_i at a point of phase space, and the lapse.
@@ -243,7 +215,7 @@ chart_geom_canonical_terms(
   struct gkyl_gr_metric_point mp;
   chart_geom_metric_point(geom_ctx, t, xn, &mp);
   double inv[3][3];
-  chart_geom_block_inv(vdim, mp.metric, inv);
+  gkyl_mat3_block_inv(vdim, mp.metric, inv);
   *mom_sq = *mom_shift = 0.0;
   for (int i = 0; i < vdim; ++i) {
     *mom_shift += mp.shift[i] * xn[cdim + i];
@@ -324,7 +296,7 @@ gkyl_vlasov_chart_geom_wall_mixing(
   struct gkyl_gr_metric_point mp;
   chart_geom_metric_point(geom_ctx, t, xn, &mp);
   double inv[3][3];
-  chart_geom_block_inv(vdim, mp.metric, inv);
+  gkyl_mat3_block_inv(vdim, mp.metric, inv);
   double mixing = 0.0, shift_sq = 0.0;
   for (int i = 0; i < vdim; ++i) {
     if (i != dir) {

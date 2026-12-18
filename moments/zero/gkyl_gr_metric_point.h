@@ -2,6 +2,7 @@
 
 #include <math.h>
 
+#include <gkyl_math.h>
 #include <gkyl_util.h>
 
 // Lapse, shift and spatial metric at a point, with their first spatial derivatives, in the
@@ -81,22 +82,7 @@ gkyl_gr_metric_point_slab(int ndim, struct gkyl_gr_metric_point *mp)
 GKYL_CU_DH static inline double
 gkyl_gr_metric_point_inv(const struct gkyl_gr_metric_point *mp, double inv[3][3])
 {
-  const double(*g)[3] = mp->metric;
-  double c00 = g[1][1] * g[2][2] - g[1][2] * g[2][1];
-  double c01 = g[1][2] * g[2][0] - g[1][0] * g[2][2];
-  double c02 = g[1][0] * g[2][1] - g[1][1] * g[2][0];
-  double det = g[0][0] * c00 + g[0][1] * c01 + g[0][2] * c02;
-  double dinv = 1.0 / det;
-  inv[0][0] = c00 * dinv;
-  inv[0][1] = (g[0][2] * g[2][1] - g[0][1] * g[2][2]) * dinv;
-  inv[0][2] = (g[0][1] * g[1][2] - g[0][2] * g[1][1]) * dinv;
-  inv[1][0] = c01 * dinv;
-  inv[1][1] = (g[0][0] * g[2][2] - g[0][2] * g[2][0]) * dinv;
-  inv[1][2] = (g[0][2] * g[1][0] - g[0][0] * g[1][2]) * dinv;
-  inv[2][0] = c02 * dinv;
-  inv[2][1] = (g[0][1] * g[2][0] - g[0][0] * g[2][1]) * dinv;
-  inv[2][2] = (g[0][0] * g[1][1] - g[0][1] * g[1][0]) * dinv;
-  return det;
+  return gkyl_mat3_block_inv(3, mp->metric, inv);
 }
 
 /**
