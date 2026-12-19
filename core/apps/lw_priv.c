@@ -1,6 +1,9 @@
 #ifdef GKYL_HAVE_LUA
 
 #include <gkyl_app.h>
+#include <gkyl_gr_blackhole.h>
+#include <gkyl_gr_blackhole_isotropic.h>
+#include <gkyl_gr_boyer_lindquist.h>
 #include <gkyl_lua_utils.h>
 #include <gkyl_lw_priv.h>
 #include <gkyl_util.h>
@@ -71,6 +74,18 @@ static const struct gkyl_str_int_pair topology_edges[] = {{"Physical", GKYL_TOPO
                                                           {"Origin", GKYL_TOPOLOGY_ORIGIN},
                                                           {0, 0}};
 
+// Stationary states of a stationary spacetime -> enum map.
+static const struct gkyl_str_int_pair stationary_states[] = {
+  {"Hydrostatic", GKYL_GR_STATIONARY_HYDROSTATIC},
+  {"Tolman", GKYL_GR_STATIONARY_TOLMAN},
+  {"SlabInflow", GKYL_GR_STATIONARY_SLAB_INFLOW},
+  {"Michel", GKYL_GR_STATIONARY_MICHEL},
+  {"PetrichShapiroTeukolsky", GKYL_GR_STATIONARY_PETRICH_SHAPIRO_TEUKOLSKY},
+  {"Wald", GKYL_GR_STATIONARY_WALD},
+  {"RingOrbits", GKYL_GR_STATIONARY_RING_ORBITS},
+  {0, 0}
+};
+
 void
 gkyl_register_distribution_moment_types(lua_State *L)
 {
@@ -132,6 +147,94 @@ gkyl_lw_get_topology(lua_State *L, const char *block, struct gkyl_topology_dir *
     }
   }
   return num_dirs;
+}
+
+struct gkyl_gr_spacetime *
+gkyl_lw_get_blackhole(lua_State *L, const char *block)
+{
+  double mass = glua_tbl_get_number(L, "mass", 1.0);
+  double spin = glua_tbl_get_number(L, "spin", 0.0);
+  double pos_x = glua_tbl_get_number(L, "posX", 0.0);
+  double pos_y = glua_tbl_get_number(L, "posY", 0.0);
+  double pos_z = glua_tbl_get_number(L, "posZ", 0.0);
+  double excision_radius = glua_tbl_get_number(L, "excisionRadius", 0.0);
+  const char *coordinates = glua_tbl_get_string(L, "coordinates", "kerr-schild");
+  if (strcmp(coordinates, "boyer-lindquist") == 0) {
+    return gkyl_gr_boyer_lindquist_inew(&(struct gkyl_gr_boyer_lindquist_inp){
+      .mass = mass,
+      .spin = spin,
+      .pos_x = pos_x,
+      .pos_y = pos_y,
+      .pos_z = pos_z,
+      .excision_radius = excision_radius,
+    });
+  }
+  if (strcmp(coordinates, "isotropic") == 0) {
+    return gkyl_gr_blackhole_isotropic_inew(&(struct gkyl_gr_blackhole_isotropic_inp){
+      .mass = mass,
+      .spin = spin,
+      .pos_x = pos_x,
+      .pos_y = pos_y,
+      .pos_z = pos_z,
+      .excision_radius = excision_radius,
+    });
+  }
+  if (strcmp(coordinates, "kerr-schild") != 0) {
+    luaL_error(
+      L, "%s: \"coordinates\" is \"kerr-schild\", \"boyer-lindquist\" or \"isotropic\"!", block
+    );
+  }
+  return gkyl_gr_blackhole_new(false, mass, spin, pos_x, pos_y, pos_z);
+}
+
+void
+gkyl_register_stationary_types(lua_State *L)
+{
+  register_types(L, stationary_states, "Stationary");
+}
+
+bool
+gkyl_lw_get_stationary(lua_State *L, const char *block, struct gkyl_gr_stationary_inp *inp)
+{
+  if (!glua_tbl_has_key(L, "stationary")) {
+    return false;
+  }
+  with_lua_tbl_tbl(L, "stationary")
+  {
+    int state = glua_tbl_get_integer(L, "state", -1);
+    if (state < 0) {
+      luaL_error(
+        L,
+        "%s: \"stationary\" needs \"state\", one of G0.Stationary (Hydrostatic, Tolman, "
+        "SlabInflow, Michel, PetrichShapiroTeukolsky, Wald, RingOrbits)!",
+        block
+      );
+    }
+    *inp = (struct gkyl_gr_stationary_inp){
+      .id = state,
+      .ref_dens = glua_tbl_get_number(L, "refDensity", 0.0),
+      .ref_pres = glua_tbl_get_number(L, "refPressure", 0.0),
+      .ref_vel = glua_tbl_get_number(L, "refVelocity", 0.0),
+      .sonic_radius = glua_tbl_get_number(L, "sonicRadius", 0.0),
+      .michel_relax_spin = glua_tbl_get_bool(L, "relaxSpin", false),
+      .energy_inf = glua_tbl_get_number(L, "energyInf", 0.0),
+      .field_inf = glua_tbl_get_number(L, "fieldInf", 0.0),
+      .ring_dens = glua_tbl_get_number(L, "ringDensity", 0.0),
+      .ring_radius = glua_tbl_get_number(L, "ringRadius", 0.0),
+      .ring_temp = glua_tbl_get_number(L, "ringTemperature", 0.0),
+      .ring_width = glua_tbl_get_number(L, "ringWidth", 0.0),
+    };
+    if (glua_tbl_has_key(L, "refPoint")) {
+      with_lua_tbl_tbl(L, "refPoint")
+      {
+        int num_coords = glua_objlen(L);
+        for (int d = 0; d < num_coords && d < 3; ++d) {
+          inp->ref_point[d] = glua_tbl_iget_number(L, d + 1, 0.0);
+        }
+      }
+    }
+  }
+  return true;
 }
 
 void

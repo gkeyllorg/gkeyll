@@ -884,6 +884,12 @@ gkyl_gr_stationary_eval_rot(double t, const double *xn, double *fout, void *ctx)
   }
 }
 
+bool
+gkyl_gr_stationary_is_distf(const struct gkyl_gr_stationary *stationary)
+{
+  return stationary->distf_func != 0;
+}
+
 double
 gkyl_gr_stationary_distf(const struct gkyl_gr_stationary *stationary, double energy, double ang_mom)
 {

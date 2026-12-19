@@ -4,8 +4,6 @@
 #include <gkyl_bc_emission.h>
 #include <gkyl_eqn_type.h>
 #include <gkyl_gr_blackhole.h>
-#include <gkyl_gr_blackhole_isotropic.h>
-#include <gkyl_gr_boyer_lindquist.h>
 #include <gkyl_gr_minkowski.h>
 #include <gkyl_lua_utils.h>
 #include <gkyl_lw_priv.h>
@@ -59,6 +57,7 @@ static const struct gkyl_str_int_pair projection_type[] = {
   {"MaxwellianLab", GKYL_PROJ_MAXWELLIAN_LAB},
   {"BiMaxwellian", GKYL_PROJ_BIMAXWELLIAN},
   {"LTE", GKYL_PROJ_VLASOV_LTE},
+  {"GRStationary", GKYL_PROJ_GR_STATIONARY},
   {0, 0}
 };
 
@@ -932,6 +931,8 @@ struct vlasov_species_lw {
 
   int num_init; // Number of projection objects.
   enum gkyl_projection_id proj_id[GKYL_MAX_PROJ]; // Projection type.
+  // Stationary state of each projection (projectionID = G0.Projection.GRStationary).
+  struct gkyl_gr_stationary_inp stationary[GKYL_MAX_PROJ];
 
   bool has_init_func[GKYL_MAX_PROJ]; // Is there an initialization function?
   struct lua_func_ctx
@@ -1216,6 +1217,7 @@ vlasov_species_lw_new(lua_State *L)
   bool use_extended_hamil_def = glua_tbl_get_bool(L, "useExtendedHamilDef", false);
 
   enum gkyl_projection_id proj_id[GKYL_MAX_PROJ];
+  struct gkyl_gr_stationary_inp stationary[GKYL_MAX_PROJ] = {0};
 
   bool has_init_func[GKYL_MAX_PROJ];
   int init_func_ref[GKYL_MAX_PROJ];
@@ -1248,6 +1250,13 @@ vlasov_species_lw_new(lua_State *L)
     for (int i = 0; i < num_init; i++) {
       if (glua_tbl_iget_tbl(L, i + 1)) {
         proj_id[i] = glua_tbl_get_integer(L, "projectionID", 0);
+        bool has_stationary = gkyl_lw_get_stationary(L, "Species", &stationary[i]);
+        if (has_stationary != (proj_id[i] == GKYL_PROJ_GR_STATIONARY)) {
+          luaL_error(
+            L, "Species: a projection takes \"stationary\" with projectionID = "
+               "G0.Projection.GRStationary, and only with it!"
+          );
+        }
 
         init_func_ref[i] = LUA_NOREF;
         has_init_func[i] = false;
@@ -1556,6 +1565,7 @@ vlasov_species_lw_new(lua_State *L)
   vms_lw->background = background;
   for (int i = 0; i < num_init; i++) {
     vms_lw->proj_id[i] = proj_id[i];
+    vms_lw->stationary[i] = stationary[i];
 
     vms_lw->has_init_func[i] = has_init_func[i];
     vms_lw->init_func_ref[i] = (struct lua_func_ctx){
@@ -1947,53 +1957,12 @@ vlasov_spacetime_minkowski_lw_new(lua_State *L)
   return vlasov_spacetime_metric_lw_push(L, gkyl_gr_minkowski_new(false));
 }
 
-// Spacetime.BlackHole.new { mass = 1, spin = 0, posX = 0, posY = 0, posZ = 0 }: a black hole in
-// the Cartesian-like form of the coordinates named by "coordinates": "kerr-schild" (default),
-// "boyer-lindquist" or "isotropic". The last two take excisionRadius (default: the horizon), the
-// radius of the surface of the excision region.
+// Spacetime.BlackHole.new { mass = 1, spin = 0, posX = 0, posY = 0, posZ = 0,
+// coordinates = "kerr-schild", excisionRadius = 0 }: a black hole (gkyl_lw_get_blackhole).
 static int
 vlasov_spacetime_blackhole_lw_new(lua_State *L)
 {
-  double mass = glua_tbl_get_number(L, "mass", 1.0);
-  double spin = glua_tbl_get_number(L, "spin", 0.0);
-  double pos_x = glua_tbl_get_number(L, "posX", 0.0);
-  double pos_y = glua_tbl_get_number(L, "posY", 0.0);
-  double pos_z = glua_tbl_get_number(L, "posZ", 0.0);
-  double excision_radius = glua_tbl_get_number(L, "excisionRadius", 0.0);
-  const char *coordinates = glua_tbl_get_string(L, "coordinates", "kerr-schild");
-  if (strcmp(coordinates, "boyer-lindquist") == 0) {
-    return vlasov_spacetime_metric_lw_push(
-      L, gkyl_gr_boyer_lindquist_inew(&(struct gkyl_gr_boyer_lindquist_inp){
-           .mass = mass,
-           .spin = spin,
-           .pos_x = pos_x,
-           .pos_y = pos_y,
-           .pos_z = pos_z,
-           .excision_radius = excision_radius,
-         })
-    );
-  }
-  if (strcmp(coordinates, "isotropic") == 0) {
-    return vlasov_spacetime_metric_lw_push(
-      L, gkyl_gr_blackhole_isotropic_inew(&(struct gkyl_gr_blackhole_isotropic_inp){
-           .mass = mass,
-           .spin = spin,
-           .pos_x = pos_x,
-           .pos_y = pos_y,
-           .pos_z = pos_z,
-           .excision_radius = excision_radius,
-         })
-    );
-  }
-  if (strcmp(coordinates, "kerr-schild") != 0) {
-    return luaL_error(
-      L, "Spacetime.BlackHole: \"coordinates\" is \"kerr-schild\", \"boyer-lindquist\" or "
-         "\"isotropic\"!"
-    );
-  }
-  return vlasov_spacetime_metric_lw_push(
-    L, gkyl_gr_blackhole_new(false, mass, spin, pos_x, pos_y, pos_z)
-  );
+  return vlasov_spacetime_metric_lw_push(L, gkyl_lw_get_blackhole(L, "Spacetime.BlackHole"));
 }
 
 // Spacetime.new { metric = Vlasov.Spacetime.BlackHole.new { mass = 1, spin = 0 }, evolve = false }
@@ -2136,10 +2105,15 @@ vlasov_fluid_species_lw_new(lua_State *L)
   }
 
   int init_ref = LUA_NOREF;
-  if (glua_tbl_get_func(L, "init")) {
+  if (gkyl_lw_get_stationary(L, "FluidSpecies", &vm_fluid_species.stationary)) {
+    vm_fluid_species.proj_id = GKYL_PROJ_GR_STATIONARY;
+  } else if (glua_tbl_get_func(L, "init")) {
     init_ref = luaL_ref(L, LUA_REGISTRYINDEX);
   } else {
-    return luaL_error(L, "Fluid species must have an \"init\" function for initial conditions!");
+    return luaL_error(
+      L, "Fluid species must have an \"init\" function or a \"stationary\" state for initial "
+         "conditions!"
+    );
   }
   // Background of a held fluid (same format as init), and the nodal evaluation of both.
   int background_ref = LUA_NOREF;
@@ -2926,7 +2900,9 @@ vlasov_field_lw_new(lua_State *L)
   vm_field.is_static = !evolve;
 
   int init_ref = LUA_NOREF;
-  if (glua_tbl_get_func(L, "init")) {
+  if (gkyl_lw_get_stationary(L, "Field", &vm_field.stationary)) {
+    vm_field.proj_id = GKYL_PROJ_GR_STATIONARY;
+  } else if (glua_tbl_get_func(L, "init")) {
     init_ref = luaL_ref(L, LUA_REGISTRYINDEX);
   }
 
@@ -4262,6 +4238,7 @@ vm_app_new(lua_State *L)
     vm.species[s].kinetic.num_init = species[s]->num_init;
     for (int i = 0; i < species[s]->num_init; i++) {
       vm.species[s].kinetic.projection[i].proj_id = species[s]->proj_id[i];
+      vm.species[s].kinetic.projection[i].stationary = species[s]->stationary[i];
 
       if (species[s]->has_init_func[i]) {
         vm.species[s].kinetic.projection[i].func = gkyl_lw_eval_cb;
@@ -4438,9 +4415,11 @@ vm_app_new(lua_State *L)
     vm.species[num_kinetic_species + s].charge = fluid_species[s]->charge;
     vm.species[num_kinetic_species + s].mass = fluid_species[s]->mass;
 
-    vm.species[num_kinetic_species + s].fluid.init = gkyl_lw_eval_cb;
-    vm.species[num_kinetic_species + s].fluid.ctx =
-      vm_app_ctx(app_lw, &fluid_species[s]->init_ctx, cdim);
+    if (vm.species[num_kinetic_species + s].fluid.proj_id != GKYL_PROJ_GR_STATIONARY) {
+      vm.species[num_kinetic_species + s].fluid.init = gkyl_lw_eval_cb;
+      vm.species[num_kinetic_species + s].fluid.ctx =
+        vm_app_ctx(app_lw, &fluid_species[s]->init_ctx, cdim);
+    }
     if (fluid_species[s]->has_background_func) {
       vm.species[num_kinetic_species + s].fluid.background = gkyl_lw_eval_cb;
       vm.species[num_kinetic_species + s].fluid.background_ctx =
@@ -4714,8 +4693,10 @@ vm_app_new(lua_State *L)
       if (vmf->magic == VLASOV_FIELD_DEFAULT) {
         vm.field = vmf->vm_field;
 
-        vm.field.init = gkyl_lw_eval_cb;
-        vm.field.ctx = vm_app_ctx(app_lw, &vmf->init_ref, cdim);
+        if (vm.field.proj_id != GKYL_PROJ_GR_STATIONARY) {
+          vm.field.init = gkyl_lw_eval_cb;
+          vm.field.ctx = vm_app_ctx(app_lw, &vmf->init_ref, cdim);
+        }
 
         if (vmf->has_external_potential_func) {
           vm.field.external_potentials = gkyl_lw_eval_cb;

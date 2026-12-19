@@ -309,3 +309,92 @@ gkyl_vlasov_chart_geom_wall_mixing(
   // Cosine of the angle between the shift and the normal (zero without a shift).
   return fmax(mixing, fabs(mp.shift[dir]) / sqrt(inv[dir][dir] * shift_sq + DBL_MIN));
 }
+
+// Metric of the species of a stationary context at xn, its triad and sqrt(h), the determinant of
+// the triad.
+static double
+chart_geom_stationary_triad(
+  const struct gkyl_vlasov_chart_geom_stationary_ctx *stat_ctx, double t, const double *xn,
+  struct gkyl_gr_metric_point *mp, double vierb[3][3]
+)
+{
+  double vierb_inv[3][3], sqrt_det = 1.0;
+  chart_geom_metric_point(stat_ctx->geom_ctx, t, xn, mp);
+  gkyl_gr_metric_point_triad(stat_ctx->geom_ctx->vdim, mp, vierb, vierb_inv);
+  for (int i = 0; i < stat_ctx->geom_ctx->vdim; ++i) {
+    sqrt_det *= vierb[i][i];
+  }
+  return sqrt_det;
+}
+
+void
+gkyl_vlasov_chart_geom_eval_triad_gr_stationary_distf(
+  double t, const double *xn, double *fout, void *ctx
+)
+{
+  const struct gkyl_vlasov_chart_geom_stationary_ctx *stat_ctx = ctx;
+  int cdim = stat_ctx->geom_ctx->chart_ctx.ndim, vdim = stat_ctx->geom_ctx->vdim;
+  struct gkyl_gr_metric_point mp;
+  double vierb[3][3], rot[3];
+  double sqrt_det = chart_geom_stationary_triad(stat_ctx, t, xn, &mp, vierb);
+  gkyl_gr_stationary_eval_rot(t, xn, rot, stat_ctx->stationary);
+
+  // Per unit mass: H = alpha sqrt(1 + p_a p_a) - p_i beta^i and L = p_i psi^i, p_i = e_i^a p_a.
+  double mom_sq = 0.0, mom_shift = 0.0, ang_mom = 0.0;
+  for (int a = 0; a < vdim; ++a) {
+    double mom = xn[cdim + a];
+    mom_sq += mom * mom;
+    for (int i = 0; i < vdim; ++i) {
+      mom_shift += mom * vierb[i][a] * mp.shift[i];
+      ang_mom += mom * vierb[i][a] * rot[i];
+    }
+  }
+  double hamil = mp.lapse * sqrt(1.0 + mom_sq) - mom_shift;
+  double mass = stat_ctx->mass;
+  fout[0] = sqrt_det * pow(mass, vdim) *
+            gkyl_gr_stationary_distf(stat_ctx->stationary, mass * hamil, mass * ang_mom);
+}
+
+void
+gkyl_vlasov_chart_geom_eval_triad_gr_stationary_density(
+  double t, const double *xn, double *fout, void *ctx
+)
+{
+  const struct gkyl_vlasov_chart_geom_stationary_ctx *stat_ctx = ctx;
+  struct gkyl_gr_metric_point mp;
+  double vierb[3][3], lte[5];
+  double sqrt_det = chart_geom_stationary_triad(stat_ctx, t, xn, &mp, vierb);
+  gkyl_gr_stationary_eval_lte(t, xn, lte, stat_ctx->stationary);
+  fout[0] = sqrt_det * lte[0];
+}
+
+void
+gkyl_vlasov_chart_geom_eval_triad_gr_stationary_drift(
+  double t, const double *xn, double *fout, void *ctx
+)
+{
+  const struct gkyl_vlasov_chart_geom_stationary_ctx *stat_ctx = ctx;
+  int vdim = stat_ctx->geom_ctx->vdim;
+  struct gkyl_gr_metric_point mp;
+  double vierb[3][3], lte[5];
+  chart_geom_stationary_triad(stat_ctx, t, xn, &mp, vierb);
+  gkyl_gr_stationary_eval_lte(t, xn, lte, stat_ctx->stationary);
+  double vel_time = gkyl_gr_metric_point_four_vel_time(&mp, &lte[1]);
+  for (int a = 0; a < vdim; ++a) {
+    fout[a] = 0.0;
+    for (int i = 0; i < vdim; ++i) {
+      fout[a] += (lte[1 + i] + mp.shift[i] * vel_time) * vierb[i][a];
+    }
+  }
+}
+
+void
+gkyl_vlasov_chart_geom_eval_triad_gr_stationary_temp(
+  double t, const double *xn, double *fout, void *ctx
+)
+{
+  const struct gkyl_vlasov_chart_geom_stationary_ctx *stat_ctx = ctx;
+  double lte[5];
+  gkyl_gr_stationary_eval_lte(t, xn, lte, stat_ctx->stationary);
+  fout[0] = lte[4];
+}

@@ -28,6 +28,7 @@
 #include <gkyl_eqn_type.h>
 #include <gkyl_evalf_def.h>
 #include <gkyl_gr_spacetime_eval.h>
+#include <gkyl_gr_stationary_cons.h>
 #include <gkyl_range.h>
 #include <gkyl_rect_decomp.h>
 #include <gkyl_rect_grid.h>

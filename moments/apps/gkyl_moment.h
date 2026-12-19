@@ -9,7 +9,9 @@
 #include <gkyl_util.h>
 #include <gkyl_wave_prop.h>
 #include <gkyl_wv_eqn.h>
+#include <gkyl_eqn_type.h>
 #include <gkyl_gr_spacetime.h>
+#include <gkyl_gr_stationary.h>
 #include <gkyl_wv_embed_geo.h>
 
 #include <time.h>
@@ -110,6 +112,12 @@ struct gkyl_moment_species {
   void *ctx; // context for initial condition init function (and potentially other functions)
   // pointer to initialization function
   void (*init)(double t, const double *xn, double *fout, void *ctx);
+  // Initial condition: GKYL_PROJ_FUNC (the default: init) or, for the general relativistic Euler
+  // and Maxwell equations, GKYL_PROJ_GR_STATIONARY, the stationary state below in place of init.
+  // Its spacetime is that of the app, in Cartesian coordinates; for a fluid its equation of state
+  // and adiabatic index are those of the equation.
+  enum gkyl_projection_id proj_id;
+  struct gkyl_gr_stationary_inp stationary;
 
   void *app_accel_ctx; // context for applied acceleration function
   // pointer to applied acceleration function

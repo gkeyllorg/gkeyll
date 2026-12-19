@@ -9,6 +9,7 @@
 #include <gkyl_fem_poisson_bctype.h>
 #include <gkyl_chart.h>
 #include <gkyl_gr_spacetime.h>
+#include <gkyl_gr_stationary.h>
 #include <gkyl_maxwell_frame.h>
 #include <gkyl_vlasov_comms.h>
 #include <gkyl_mom_type.h>
@@ -46,6 +47,13 @@ struct gkyl_vlasov_projection {
       bool use_last_converged; // use last iteration value regardless of convergence?
     };
   };
+
+  // Stationary state (GKYL_PROJ_GR_STATIONARY, species of the general relativistic triad model).
+  // The chart, the spacetime and the mass of a particle are those of the app and of the species,
+  // and the gas is the Juttner gas.
+  // A state given as a distribution is projected as a function; any other as a local thermal
+  // equilibrium, with the options of the LTE projection above.
+  struct gkyl_gr_stationary_inp stationary;
 };
 
 // Largest number of entries of the collision rates of an app.
@@ -519,6 +527,11 @@ struct gkyl_vlasov_fluid_species {
   void *ctx; // context for initial condition init function
   // pointer to initialization function
   void (*init)(double t, const double *xn, double *fout, void *ctx);
+  // Initial condition: GKYL_PROJ_FUNC (the default: init) or, for the general relativistic fluids,
+  // GKYL_PROJ_GR_STATIONARY, the stationary state below in place of init. Its chart and spacetime
+  // are those of the app; its equation of state and adiabatic index are those of the equation.
+  enum gkyl_projection_id proj_id;
+  struct gkyl_gr_stationary_inp stationary;
   // Held background of an Euler or isothermal Euler fluid, or of the fluid block of a PKPM species,
   // in the format of init (see the background of the kinetic block).
   void *background_ctx; // context for the background function
@@ -805,6 +818,11 @@ struct gkyl_vlasov_field {
   void *ctx; // Context for initial condition init function for Vlasov-Maxwell.
   // Pointer to initialization function for Vlasov-Maxwell fields.
   void (*init)(double t, const double *xn, double *fout, void *ctx);
+  // Initial condition: GKYL_PROJ_FUNC (the default: init) or, for GKYL_FIELD_GR_D_B,
+  // GKYL_PROJ_GR_STATIONARY, the stationary state below in place of init. Its chart and spacetime
+  // are those of the app.
+  enum gkyl_projection_id proj_id;
+  struct gkyl_gr_stationary_inp stationary;
 
   double limiter_fac; // Optional input parameter for adjusting diffusion in slope limiter.
   bool limit_em; // Apply the characteristic slope limiter to the EM fields (polynomial order 1).

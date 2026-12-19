@@ -47,6 +47,7 @@
 #include <gkyl_wv_mhd.h>
 #include <gkyl_wv_ten_moment.h>
 #include <gkyl_gr_spacetime.h>
+#include <gkyl_gr_stationary_cons.h>
 
 // number of components that various applied functions should return
 enum {
@@ -73,6 +74,8 @@ struct moment_species {
   int ndim;
   char name[128]; // species name
   double charge, mass;
+  // Stationary state of the initial condition (0 unless the species takes one).
+  struct gkyl_gr_stationary_cons *stationary;
 
   bool is_static; // is the fluid static?
 

@@ -247,6 +247,8 @@ struct vm_field {
   };
 
   struct vm_geom *geom; // Geometry data for GR-DG-Maxwell (owned by app as app->vm_geom)
+  // Stationary state of the initial condition (0 unless the field takes one).
+  struct gkyl_gr_stationary *stationary;
   bool weight_by_pos_jacob; // True for the standard E_B Maxwell field on a non-identity position map
     // and with PKPM species: em stores J*E, J*B; em_no_J holds the physical E, B for force/I/O.
   struct gkyl_array *em_no_J; // EM field without its Jacobian weight (GR: det_h; mapped E_B: J)

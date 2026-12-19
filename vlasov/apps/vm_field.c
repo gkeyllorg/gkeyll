@@ -158,12 +158,47 @@ vm_field_check_mapped(
   }
 }
 
+// Fields D^i and B^i of the stationary state of the field, as an init function gives them, with
+// zero correction potentials.
+static void
+vm_field_stationary_eval(double t, const double *xn, double *fout, void *ctx)
+{
+  gkyl_gr_stationary_eval_field(t, xn, fout, ctx);
+  fout[6] = 0.0;
+  fout[7] = 0.0;
+}
+
+// Stationary state of the general relativistic field as its initial condition.
+static void
+vm_field_stationary_init(struct gkyl_vlasov_app *app, struct vm_field *f)
+{
+  if (f->info.field_id != GKYL_FIELD_GR_D_B || !app->vm_geom->spacetime) {
+    gkyl_exit("vm_field: a stationary state (GKYL_PROJ_GR_STATIONARY) is the initial condition "
+              "of the general relativistic field (GKYL_FIELD_GR_D_B) on a spacetime.");
+  }
+  // Deferred, not fundamental: the electric field of a state is that of the frame that does not
+  // rotate.
+  if (app->vm_geom->chart_ctx.frame_rotation != 0.0) {
+    gkyl_exit("vm_field: a stationary state (GKYL_PROJ_GR_STATIONARY) does not take a rotating "
+              "frame.");
+  }
+  struct gkyl_gr_stationary_inp inp = f->info.stationary;
+  inp.chart_ctx = app->vm_geom->chart_ctx;
+  f->stationary = gkyl_gr_stationary_new(&inp);
+  f->info.init = vm_field_stationary_eval;
+  f->info.ctx = f->stationary;
+}
+
 struct vm_field *
 vm_field_new(struct gkyl_vm *vm, struct gkyl_vlasov_app *app)
 {
   struct vm_field *f = gkyl_malloc(sizeof(struct vm_field));
 
   f->info = vm->field;
+  f->stationary = 0;
+  if (f->info.proj_id == GKYL_PROJ_GR_STATIONARY) {
+    vm_field_stationary_init(app, f);
+  }
   // The boundary conditions of every edge, those the topology sets included.
   struct gkyl_vlasov_field_bcs *bcs[3] = {&f->info.bcx, &f->info.bcy, &f->info.bcz};
   for (int d = 0; d < app->cdim; ++d) {
@@ -1675,6 +1710,9 @@ vm_field_from_file(gkyl_vlasov_app *app, struct vm_field *field, const char *fna
 void
 vm_field_release(const gkyl_vlasov_app *app, struct vm_field *f)
 {
+  if (f->stationary) {
+    gkyl_gr_stationary_release(f->stationary);
+  }
   gkyl_array_release(f->em);
   gkyl_array_release(f->em1);
   gkyl_array_release(f->emnew);

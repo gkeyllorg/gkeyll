@@ -6,6 +6,7 @@
 #include <gkyl_basis.h>
 #include <gkyl_eval_on_nodes.h>
 #include <gkyl_gr_blackhole.h>
+#include <gkyl_gr_boyer_lindquist.h>
 #include <gkyl_gr_metric_point.h>
 #include <gkyl_range.h>
 #include <gkyl_rect_decomp.h>
@@ -715,12 +716,188 @@ test_wall_mixing(void)
   }
 }
 
-TEST_LIST = {
-  {"pointwise", test_pointwise},
-  {"discrete", test_discrete},
-  {"canonical", test_canonical},
-  {"rotating_frame", test_rotating_frame},
-  {"mapped", test_mapped},
-  {"wall_mixing", test_wall_mixing},
-  {NULL, NULL}
-};
+// Functions of a stationary state for the triad solver against the initial conditions of two
+// regression inputs: the distribution of rt_triad_gr_ring_orbits_1x2v (rows [r, p_r, p_phi, f],
+// printed with 17 digits from its own function) and the Michel table of
+// rt_triad_gr_michel_accretion_1x3v (rows [r, n, T, W v^r], 7 digits).
+static void
+test_stationary(void)
+{
+  struct gkyl_gr_spacetime *spacetime = gkyl_gr_blackhole_new(false, 1.0, 0.0, 0.0, 0.0, 0.0);
+
+  // Ring orbits: directions (r, phi) of the spheroidal chart.
+  struct gkyl_vlasov_chart_geom_ctx geom_ring = {
+    .chart_ctx =
+      {.chart = GKYL_CHART_SPHEROIDAL, .ndim = 1, .spacetime = spacetime, .coords = {0, 2}},
+    .vdim = 2,
+  };
+  struct gkyl_gr_stationary *ring = gkyl_gr_stationary_new(&(struct gkyl_gr_stationary_inp){
+    .id = GKYL_GR_STATIONARY_RING_ORBITS,
+    .chart_ctx = geom_ring.chart_ctx,
+    .mass = 1.0,
+    .ring_dens = 1.0,
+    .ring_radius = 10.0,
+    .ring_temp = 1.0e-3,
+    .ring_width = 0.1,
+  });
+  struct gkyl_vlasov_chart_geom_stationary_ctx ctx_ring = {
+    .geom_ctx = &geom_ring,
+    .stationary = ring,
+    .mass = 1.0,
+  };
+  double rows_ring[4][4] = {
+    {10.0, 0.10000000000000001, 0.35999999999999999, 0.0029541879010086896},
+    {8.0, 0.29999999999999999, 0.45000000000000001, 1.5649819262754354},
+    {13.0, 0.050000000000000003, 0.28000000000000003, 0.00041930390146848953},
+    {6.0, 0.02, 0.5, 0.0}
+  };
+  double worst = 0.0;
+  for (int n = 0; n < 4; ++n) {
+    double distf;
+    gkyl_vlasov_chart_geom_eval_triad_gr_stationary_distf(0.0, rows_ring[n], &distf, &ctx_ring);
+    worst = fmax(worst, fabs(distf - rows_ring[n][3]) / fmax(rows_ring[n][3], 1.0e-300));
+  }
+  TEST_CHECK(worst < 1.0e-11);
+  TEST_MSG("distribution against rt_triad_gr_ring_orbits_1x2v: %g", worst);
+  gkyl_gr_stationary_release(ring);
+
+  // Ring orbits of a hole of spin 0.9, where r and phi are not orthogonal: the distribution
+  // against sqrt(h) F(E, L) with E and L from the covariant momenta p_i = e_i^a p_a, the energy of
+  // the metric point and L = p_phi.
+  struct gkyl_gr_spacetime *kerr = gkyl_gr_blackhole_new(false, 1.0, 0.9, 0.0, 0.0, 0.0);
+  struct gkyl_vlasov_chart_geom_ctx geom_kerr = {
+    .chart_ctx =
+      {
+        .chart = GKYL_CHART_SPHEROIDAL,
+        .chart_param = 0.9,
+        .ndim = 1,
+        .spacetime = kerr,
+        .coords = {0, 2},
+      },
+    .vdim = 2,
+  };
+  struct gkyl_gr_stationary *ring_kerr = gkyl_gr_stationary_new(&(struct gkyl_gr_stationary_inp){
+    .id = GKYL_GR_STATIONARY_RING_ORBITS,
+    .chart_ctx = geom_kerr.chart_ctx,
+    .mass = 1.0,
+    .ring_dens = 1.0,
+    .ring_radius = 8.0,
+    .ring_temp = 1.0e-2,
+    .ring_width = 0.3,
+  });
+  struct gkyl_vlasov_chart_geom_stationary_ctx ctx_kerr = {
+    .geom_ctx = &geom_kerr,
+    .stationary = ring_kerr,
+    .mass = 1.0,
+  };
+  worst = 0.0;
+  for (int n = 0; n < 20; ++n) {
+    double xn[3] = {
+      5.0 + 6.0 * fmod(n * 0.6180339887, 1.0), -0.2 + 0.4 * fmod(n * 0.7548776662, 1.0),
+      0.5 + 0.3 * fmod(n * 0.5698402910, 1.0)
+    };
+    double distf, vierb[4], inv[3][3];
+    struct gkyl_gr_metric_point mp;
+    gkyl_vlasov_chart_geom_eval_triad_gr_stationary_distf(0.0, xn, &distf, &ctx_kerr);
+    gkyl_vlasov_chart_geom_eval_vierbein(0.0, xn, vierb, &geom_kerr);
+    gkyl_chart_metric_point_dirs(&geom_kerr.chart_ctx, 0.0, xn, &mp);
+    gkyl_gr_metric_point_inv(&mp, inv);
+    double pcov[3] = {vierb[0] * xn[1] + vierb[1] * xn[2], vierb[2] * xn[1] + vierb[3] * xn[2], 0.0};
+    double energy = gkyl_gr_metric_point_energy(&mp, inv, 1.0, pcov);
+    double sqrt_det = sqrt(mp.metric[0][0] * mp.metric[1][1] - mp.metric[0][1] * mp.metric[0][1]);
+    double ref = sqrt_det * gkyl_gr_stationary_distf(ring_kerr, energy, pcov[1]);
+    worst = fmax(worst, fabs(distf / ref - 1.0));
+    TEST_CHECK(ref > 0.0 && fabs(mp.metric[0][1]) > 0.1);
+  }
+  TEST_CHECK(worst < 1.0e-11);
+  TEST_MSG("distribution on a hole with spin against its covariant form: %g", worst);
+  gkyl_gr_stationary_release(ring_kerr);
+  gkyl_gr_spacetime_release(kerr);
+
+  // Michel flow of the Juttner gas: directions (r, theta, phi), sonic radius 8 M with unit
+  // density there. The input gives sqrt(h) n with sqrt(h) = r sqrt(r^2 + 2 M r).
+  struct gkyl_vlasov_chart_geom_ctx geom_michel = {
+    .chart_ctx = {.chart = GKYL_CHART_SPHEROIDAL, .ndim = 1, .spacetime = spacetime},
+    .vdim = 3,
+  };
+  struct gkyl_gr_stationary *michel = gkyl_gr_stationary_new(&(struct gkyl_gr_stationary_inp){
+    .id = GKYL_GR_STATIONARY_MICHEL,
+    .chart_ctx = geom_michel.chart_ctx,
+    .eos = GKYL_GR_STATIONARY_EOS_SYNGE,
+    .mass = 1.0,
+    .ref_dens = 1.0,
+    .sonic_radius = 8.0,
+  });
+  struct gkyl_vlasov_chart_geom_stationary_ctx ctx_michel = {
+    .geom_ctx = &geom_michel,
+    .stationary = michel,
+    .mass = 1.0,
+  };
+  double rows_michel[5][4] = {
+    {1.8, 6.164246e+00, 1.512292e-01, -5.141481e-02},
+    {5.0, 1.716494e+00, 7.566677e-02, -4.083238e-02},
+    {8.0, 1.000000e+00, 5.527834e-02, -2.940047e-02},
+    {12.0, 6.477272e-01, 4.261795e-02, -1.858890e-02},
+    {15.0, 5.177441e-01, 3.717951e-02, -1.287373e-02}
+  };
+  worst = 0.0;
+  for (int n = 0; n < 5; ++n) {
+    double rad = rows_michel[n][0], dens, temp, drift[3];
+    gkyl_vlasov_chart_geom_eval_triad_gr_stationary_density(0.0, &rad, &dens, &ctx_michel);
+    gkyl_vlasov_chart_geom_eval_triad_gr_stationary_temp(0.0, &rad, &temp, &ctx_michel);
+    gkyl_vlasov_chart_geom_eval_triad_gr_stationary_drift(0.0, &rad, drift, &ctx_michel);
+    worst = fmax(worst, fabs(dens / (rad * sqrt(rad * rad + 2.0 * rad) * rows_michel[n][1]) - 1.0));
+    worst = fmax(worst, fabs(temp / rows_michel[n][2] - 1.0));
+    worst = fmax(worst, fabs(drift[0] / rows_michel[n][3] - 1.0));
+    TEST_CHECK(fabs(drift[1]) < 1.0e-15 && fabs(drift[2]) < 1.0e-15);
+  }
+  TEST_CHECK(worst < 1.0e-6);
+  TEST_MSG("density, temperature and drift against rt_triad_gr_michel_accretion_1x3v: %g", worst);
+  gkyl_gr_stationary_release(michel);
+  gkyl_gr_spacetime_release(spacetime);
+
+  // Tolman gas of particles of mass 0.7 in Boyer-Lindquist coordinates, where the distribution
+  // depends on the size of the momentum only: its integral over the momenta of the solver,
+  // 4 pi int u^2 f du, is the density of the solver, sqrt(h) times the number density.
+  double mass = 0.7;
+  spacetime = gkyl_gr_boyer_lindquist_new(false, 1.0, 0.0, 0.0, 0.0, 0.0);
+  struct gkyl_vlasov_chart_geom_ctx geom_tolman = {
+    .chart_ctx = {.chart = GKYL_CHART_SPH, .ndim = 1, .spacetime = spacetime},
+    .vdim = 3,
+  };
+  struct gkyl_gr_stationary *tolman = gkyl_gr_stationary_new(&(struct gkyl_gr_stationary_inp){
+    .id = GKYL_GR_STATIONARY_TOLMAN,
+    .chart_ctx = geom_tolman.chart_ctx,
+    .eos = GKYL_GR_STATIONARY_EOS_SYNGE,
+    .mass = mass,
+    .ref_point = {8.0},
+    .ref_dens = 1.3,
+    .ref_pres = 0.26,
+  });
+  struct gkyl_vlasov_chart_geom_stationary_ctx ctx_tolman = {
+    .geom_ctx = &geom_tolman,
+    .stationary = tolman,
+    .mass = mass,
+  };
+  worst = 0.0;
+  for (int n = 0; n < 10; ++n) {
+    double rad = 3.0 + n, dens, sum = 0.0, step = 0.02;
+    gkyl_vlasov_chart_geom_eval_triad_gr_stationary_density(0.0, &rad, &dens, &ctx_tolman);
+    // u = sinh(s): the trapezoidal rule converges geometrically.
+    for (int k = 1; k < 2000; ++k) {
+      double xn[4] = {rad, sinh(k * step), 0.0, 0.0}, distf;
+      gkyl_vlasov_chart_geom_eval_triad_gr_stationary_distf(0.0, xn, &distf, &ctx_tolman);
+      sum += step * 4.0 * M_PI * xn[1] * xn[1] * cosh(k * step) * distf;
+    }
+    worst = fmax(worst, fabs(sum / dens - 1.0));
+  }
+  TEST_CHECK(worst < 1.0e-13);
+  TEST_MSG("integral of the Tolman distribution against the density: %g", worst);
+  gkyl_gr_stationary_release(tolman);
+  gkyl_gr_spacetime_release(spacetime);
+}
+
+TEST_LIST = {{"pointwise", test_pointwise},   {"discrete", test_discrete},
+             {"canonical", test_canonical},   {"rotating_frame", test_rotating_frame},
+             {"mapped", test_mapped},         {"wall_mixing", test_wall_mixing},
+             {"stationary", test_stationary}, {NULL, NULL}};

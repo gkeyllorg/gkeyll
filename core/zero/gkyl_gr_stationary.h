@@ -165,6 +165,15 @@ void gkyl_gr_stationary_eval_field(double t, const double *xn, double *fout, voi
 void gkyl_gr_stationary_eval_rot(double t, const double *xn, double *fout, void *ctx);
 
 /**
+ * Whether a state is given as a distribution of the constants of the motion of a particle
+ * (gkyl_gr_stationary_distf): the Tolman and ring orbits states.
+ *
+ * @param stationary Stationary state.
+ * @return Whether the state has a distribution.
+ */
+bool gkyl_gr_stationary_is_distf(const struct gkyl_gr_stationary *stationary);
+
+/**
  * Distribution of a state for a particle with given constants of its motion, a density in the
  * covariant momenta p_i. For the Tolman and ring orbits states.
  *

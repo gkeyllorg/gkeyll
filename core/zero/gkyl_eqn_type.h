@@ -129,7 +129,9 @@ enum gkyl_projection_id {
   GKYL_PROJ_BIMAXWELLIAN, // Bi-Maxwellian projection
   GKYL_PROJ_VLASOV_LTE, // LTE (Local thermodynamic equilibrium) projection for Vlasov
   // (Maxwellian for non-relativistic, Maxwell-Juttner for relativistic)
-  GKYL_PROJ_MAXWELLIAN_GAUSSIAN // Maxwellian in velocity space + Gaussian in configuration space
+  GKYL_PROJ_MAXWELLIAN_GAUSSIAN, // Maxwellian in velocity space + Gaussian in configuration space
+  // Stationary state of matter or fields in a stationary spacetime (gkyl_gr_stationary).
+  GKYL_PROJ_GR_STATIONARY
 };
 
 // Identifiers for specific radiation object types for gyrokinetic equation

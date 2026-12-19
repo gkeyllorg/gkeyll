@@ -60,6 +60,27 @@ moment_species_init(
   sp->is_static = mom_sp->is_static;
   sp->ctx = mom_sp->ctx;
   sp->init = mom_sp->init;
+  sp->stationary = 0;
+  if (mom_sp->proj_id == GKYL_PROJ_GR_STATIONARY) {
+    enum gkyl_eqn_type eqn_type = mom_sp->equation->type;
+    bool is_gr_eqn = eqn_type == GKYL_EQN_GR_EULER || eqn_type == GKYL_EQN_GR_ULTRA_REL_EULER ||
+                     eqn_type == GKYL_EQN_GR_MAXWELL;
+    if (!is_gr_eqn || !mom->spacetime.metric) {
+      gkyl_exit("moment_species: a stationary state (GKYL_PROJ_GR_STATIONARY) is the initial "
+                "condition of a species of the general relativistic Euler or Maxwell equations "
+                "on a spacetime.");
+    }
+    // The conserved state of the species, sqrt(gamma) times it, as an init function gives it.
+    struct gkyl_gr_stationary_inp inp = mom_sp->stationary;
+    inp.chart_ctx = (struct gkyl_chart_metric_ctx){
+      .chart = GKYL_CHART_CART,
+      .ndim = mom->ndim,
+      .spacetime = mom->spacetime.metric,
+    };
+    sp->stationary = gkyl_gr_stationary_cons_new(&inp, mom_sp->equation);
+    sp->init = gkyl_gr_stationary_cons_eval;
+    sp->ctx = sp->stationary;
+  }
   moment_phys_func_init(app, sp->init, sp->ctx, &sp->init_func);
 
   sp->eqn_type = mom_sp->equation->type;
@@ -640,6 +661,9 @@ void
 moment_species_release(const struct moment_species *sp)
 {
   gkyl_wv_eqn_release(sp->equation);
+  if (sp->stationary) {
+    gkyl_gr_stationary_cons_release(sp->stationary);
+  }
 
   for (int d = 0; d < sp->ndim; ++d) {
     if (sp->lower_bc[d]) {

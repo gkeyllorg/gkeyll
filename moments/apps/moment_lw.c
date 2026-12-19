@@ -2378,24 +2378,13 @@ static struct luaL_Reg spacetime_minkowski_ctor[] = {
 static int
 spacetime_blackhole_lw_new(lua_State *L)
 {
+  // BlackHole.new { mass = 1, spin = 0, posX = 0, posY = 0, posZ = 0,
+  // coordinates = "kerr-schild", excisionRadius = 0 } (gkyl_lw_get_blackhole).
+  struct gkyl_gr_spacetime *spacetime = gkyl_lw_get_blackhole(L, "Spacetime.BlackHole");
+
   struct gr_spacetime_lw *blackhole_lw = gkyl_malloc(sizeof(*blackhole_lw));
-
-  // BlackHole.new { mass = 1, spin = 0, posX = 0, posY = 0, posZ = 0 }
-  double mass = glua_tbl_get_number(L, "mass", 1.0);
-  double spin = glua_tbl_get_number(L, "spin", 0.0);
-  double pos_x = glua_tbl_get_number(L, "posX", 0.0);
-  double pos_y = glua_tbl_get_number(L, "posY", 0.0);
-  double pos_z = glua_tbl_get_number(L, "posZ", 0.0);
-
   blackhole_lw->magic = MOMENT_SPACETIME_DEFAULT;
-  blackhole_lw->spacetime = gkyl_gr_blackhole_inew(&(struct gkyl_gr_blackhole_inp){
-    .mass = mass,
-    .spin = spin,
-    .pos_x = pos_x,
-    .pos_y = pos_y,
-    .pos_z = pos_z,
-    .use_gpu = false,
-  });
+  blackhole_lw->spacetime = spacetime;
 
   // Create Lua userdata.
   struct gr_spacetime_lw **l_blackhole_lw = lua_newuserdata(L, sizeof(struct gr_spacetime_lw *));
@@ -4760,10 +4749,15 @@ moment_species_lw_new(lua_State *L)
   mom_species.force_low_order_flux = glua_tbl_get_bool(L, "forceLowOrderFlux", false);
 
   int init_ref = LUA_NOREF;
-  if (glua_tbl_get_func(L, "init")) {
+  if (gkyl_lw_get_stationary(L, "Species", &mom_species.stationary)) {
+    mom_species.proj_id = GKYL_PROJ_GR_STATIONARY;
+  } else if (glua_tbl_get_func(L, "init")) {
     init_ref = luaL_ref(L, LUA_REGISTRYINDEX);
   } else {
-    return luaL_error(L, "Species must have an \"init\" function for initial conditions!");
+    return luaL_error(
+      L, "Species must have an \"init\" function or a \"stationary\" state for initial "
+         "conditions!"
+    );
   }
 
   {
@@ -5297,8 +5291,10 @@ mom_app_new(lua_State *L)
   for (int s = 0; s < mom.num_species; s++) {
     mom.species[s] = species[s]->mom_species;
     app_lw->species_init_ctx[s] = species[s]->init_ctx;
-    mom.species[s].init = gkyl_lw_eval_cb;
-    mom.species[s].ctx = &app_lw->species_init_ctx[s];
+    if (mom.species[s].proj_id != GKYL_PROJ_GR_STATIONARY) {
+      mom.species[s].init = gkyl_lw_eval_cb;
+      mom.species[s].ctx = &app_lw->species_init_ctx[s];
+    }
 
     app_lw->applied_acceleration_func_ctx[s] = species[s]->applied_acceleration_func_ref;
     if (species[s]->has_applied_acceleration_func) {
