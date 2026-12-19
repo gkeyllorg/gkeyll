@@ -429,10 +429,8 @@ blackhole_metric_point(
   }
 }
 
-// The Cartesian-like coordinates are those of the spheroidal chart with parameter a = M spin,
-// whose (r, theta) are the Boyer-Lindquist ones. Its phi and the Kerr-Schild time differ from the
-// Boyer-Lindquist ones by functions of r: dphi_BL = dphi - (a / Delta) dr and
-// dt_BL = dt - (2 M r / Delta) dr, Delta = r^2 - 2 M r + a^2.
+// The Cartesian-like coordinates and the time are the ingoing Kerr ones: (r, theta, phi) are the
+// coordinates of the spheroidal chart with parameter a = M spin.
 static void
 blackhole_hole_point(
   const struct gkyl_gr_spacetime *spacetime, const double t, const double x, const double y,
@@ -441,24 +439,24 @@ blackhole_hole_point(
 {
   const struct gr_blackhole *blackhole = container_of(spacetime, struct gr_blackhole, spacetime);
 
-  double mass = blackhole->mass;
   double mspin = blackhole->mass * blackhole->spin;
   double pos[3] = {x - blackhole->pos_x, y - blackhole->pos_y, z - blackhole->pos_z};
   double chart_pos[3], cart_pos[3], jac[3][3], jac_inv[3][3], hess[3][3][3];
   gkyl_chart_from_cart(GKYL_CHART_SPHEROIDAL, mspin, pos, chart_pos);
   gkyl_chart_to_cart(GKYL_CHART_SPHEROIDAL, mspin, chart_pos, cart_pos, jac, jac_inv, hess);
 
-  double rad = chart_pos[0];
-  double delta = (rad * rad) - (2.0 * mass * rad) + (mspin * mspin);
-
-  *hole_point =
-    (struct gkyl_gr_hole_point){.mass = mass, .mspin = mspin, .rad = rad, .theta = chart_pos[1]};
+  *hole_point = (struct gkyl_gr_hole_point){
+    .mass = blackhole->mass,
+    .mspin = mspin,
+    .rad = chart_pos[0],
+    .theta = chart_pos[1],
+    .rot = {-pos[1], pos[0], 0.0},
+  };
   hole_point->jac[0][0] = 1.0;
-  for (int j = 0; j < 3; j++) {
-    hole_point->jac[0][j + 1] = -((2.0 * mass * rad) / delta) * jac_inv[0][j];
-    hole_point->jac[1][j + 1] = jac_inv[0][j];
-    hole_point->jac[2][j + 1] = jac_inv[1][j];
-    hole_point->jac[3][j + 1] = jac_inv[2][j] - ((mspin / delta) * jac_inv[0][j]);
+  for (int i = 0; i < 3; i++) {
+    for (int j = 0; j < 3; j++) {
+      hole_point->jac[i + 1][j + 1] = jac_inv[i][j];
+    }
   }
 }
 

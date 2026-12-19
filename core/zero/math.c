@@ -898,3 +898,27 @@ gkyl_poly_roots_release(struct gkyl_poly_roots *pr)
   gkyl_free(pr->work);
   gkyl_free(pr);
 }
+
+double
+gkyl_math_bessel_k_scaled(double order, double x)
+{
+  // The integrand is analytic in the strip |Im t| < pi/2 and, for large x, close to the Gaussian
+  // exp(-x t^2 / 2): the step keeps the error of the trapezoidal rule below exp(-pi^2 / step) and
+  // exp(-2 pi^2 / (x step^2)).
+  double step = 0.125 / sqrt(1.0 + (x / 32.0));
+  double abs_order = fabs(order);
+  double sum = 0.5;
+  double term = 1.0;
+  int n = 1;
+  // The integrand, exp(order t - x (cosh(t) - 1)) (1 + exp(-2 order t)) / 2, decreases once
+  // x sinh(t) exceeds the order.
+  while (term > 1.0e-20 * sum || x * sinh(n * step) <= abs_order) {
+    double t = n * step;
+    // cosh(t) - 1 = 2 sinh^2(t / 2).
+    double half = sinh(0.5 * t);
+    term = 0.5 * exp((abs_order * t) - (2.0 * x * half * half)) * (1.0 + exp(-2.0 * abs_order * t));
+    sum += term;
+    n += 1;
+  }
+  return step * sum;
+}

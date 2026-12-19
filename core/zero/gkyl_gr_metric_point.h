@@ -109,6 +109,127 @@ gkyl_gr_metric_point_extrinsic_curvature(const struct gkyl_gr_metric_point *mp, 
 }
 
 /**
+ * Time-time component of the spacetime metric, g_tt = -alpha^2 + beta_k beta^k: minus the squared
+ * norm of the generator of the time translations, negative where observers at rest in the
+ * coordinates exist.
+ *
+ * @param mp Metric at the point.
+ * @return g_tt.
+ */
+GKYL_CU_DH static inline double
+gkyl_gr_metric_point_gtt(const struct gkyl_gr_metric_point *mp)
+{
+  double gtt = -mp->lapse * mp->lapse;
+  for (int i = 0; i < 3; ++i) {
+    for (int j = 0; j < 3; ++j) {
+      gtt += mp->metric[i][j] * mp->shift[i] * mp->shift[j];
+    }
+  }
+  return gtt;
+}
+
+/**
+ * Contravariant components of a spacetime covector w_mu: w^t = -(w_t - beta^j w_j) / alpha^2 and
+ * w^i = gamma^ij w_j - beta^i w^t.
+ *
+ * @param mp Metric at the point.
+ * @param inv Inverse of the spatial metric, gamma^ij.
+ * @param wt Time component w_t.
+ * @param wcov Spatial components w_i.
+ * @param wcon On output, the spatial components w^i.
+ * @return Time component w^t.
+ */
+GKYL_CU_DH static inline double
+gkyl_gr_metric_point_raise(
+  const struct gkyl_gr_metric_point *mp, const double inv[3][3], double wt, const double *wcov,
+  double *wcon
+)
+{
+  double normal = wt;
+  for (int j = 0; j < 3; ++j) {
+    normal -= mp->shift[j] * wcov[j];
+  }
+  double wt_con = -normal / (mp->lapse * mp->lapse);
+  for (int i = 0; i < 3; ++i) {
+    wcon[i] = -mp->shift[i] * wt_con;
+    for (int j = 0; j < 3; ++j) {
+      wcon[i] += inv[i][j] * wcov[j];
+    }
+  }
+  return wt_con;
+}
+
+/**
+ * Time component U^t of a four-velocity with the spatial components U^i: a root of
+ * g_tt (U^t)^2 + 2 beta_i U^i U^t + gamma_ij U^i U^j + 1 = 0, the future one where g_tt is
+ * negative, written so that it stays finite where g_tt vanishes (the horizon of a hole in
+ * horizon-penetrating coordinates, for an infalling U^i).
+ *
+ * @param mp Metric at the point.
+ * @param ucon Spatial components U^i.
+ * @return Time component U^t.
+ */
+GKYL_CU_DH static inline double
+gkyl_gr_metric_point_four_vel_time(const struct gkyl_gr_metric_point *mp, const double *ucon)
+{
+  double quad = -mp->lapse * mp->lapse, lin = 0.0, con = 1.0;
+  for (int i = 0; i < 3; ++i) {
+    for (int j = 0; j < 3; ++j) {
+      quad += mp->metric[i][j] * mp->shift[i] * mp->shift[j];
+      lin += 2.0 * mp->metric[i][j] * mp->shift[i] * ucon[j];
+      con += mp->metric[i][j] * ucon[i] * ucon[j];
+    }
+  }
+  return 2.0 * con / (-lin + sqrt(lin * lin - 4.0 * quad * con));
+}
+
+/**
+ * Velocity that the normal observers measure for a four-velocity with the spatial components
+ * U^i, v^i = (U^i / U^t + beta^i) / alpha, with U^t that of gkyl_gr_metric_point_four_vel_time.
+ *
+ * @param mp Metric at the point.
+ * @param ucon Spatial components U^i.
+ * @param vel On output, v^i.
+ * @return Lorentz factor alpha U^t.
+ */
+GKYL_CU_DH static inline double
+gkyl_gr_metric_point_eulerian_vel(
+  const struct gkyl_gr_metric_point *mp, const double *ucon, double *vel
+)
+{
+  double ut = gkyl_gr_metric_point_four_vel_time(mp, ucon);
+  for (int i = 0; i < 3; ++i) {
+    vel[i] = (ucon[i] / ut + mp->shift[i]) / mp->lapse;
+  }
+  return mp->lapse * ut;
+}
+
+/**
+ * Energy of a particle of a given mass with the covariant momentum p_i, the constant of its
+ * motion in a stationary spacetime: E = -p_t = alpha sqrt(m^2 + gamma^ij p_i p_j) - beta^i p_i.
+ *
+ * @param mp Metric at the point.
+ * @param inv Inverse of the spatial metric, gamma^ij.
+ * @param mass Mass of the particle.
+ * @param pcov Covariant momentum p_i.
+ * @return Energy E.
+ */
+GKYL_CU_DH static inline double
+gkyl_gr_metric_point_energy(
+  const struct gkyl_gr_metric_point *mp, const double inv[3][3], double mass, const double *pcov
+)
+{
+  double mom_sq = 0.0, advect = 0.0;
+  for (int i = 0; i < 3; ++i) {
+    advect += mp->shift[i] * pcov[i];
+    for (int j = 0; j < 3; ++j) {
+      mom_sq += inv[i][j] * pcov[i] * pcov[j];
+    }
+  }
+  return mp->lapse * sqrt(mass * mass + mom_sq) - advect;
+}
+
+/**
  * Triad of the first num x num block of the spatial metric and its inverse. The triad is the upper
  * triangular Cholesky factor of the block, gamma_ij = sum_a triad[i][a] triad[j][a] for i, j < num
  * with triad[i][a] = 0 for a < i: the first num coordinate directions orthonormalized from the last

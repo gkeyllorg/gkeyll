@@ -2247,8 +2247,9 @@ test_gr_spacetime_generic_ho()
 }
 
 // The spacetime metric of a hole in the coordinates of its object against the Kerr metric in
-// Boyer-Lindquist coordinates at the (r, theta) of the hole point, taken to those coordinates
-// with the derivatives of the hole point: g_nu lambda = jac[mu][nu] jac[kappa][lambda] g_mu kappa.
+// ingoing Kerr coordinates at the (r, theta) of the hole point, taken to those coordinates with
+// the derivatives of the hole point: g_nu lambda = jac[mu][nu] jac[kappa][lambda] g_mu kappa. The
+// generator of the rotations against that of the phi of the Jacobian, jac[3][i + 1] rot[i] = 1.
 static void
 check_gr_spacetime_hole_point(struct gkyl_gr_spacetime *spacetime, double mass, double mspin)
 {
@@ -2272,8 +2273,10 @@ check_gr_spacetime_hole_point(struct gkyl_gr_spacetime *spacetime, double mass, 
     double delta = sum - 2.0 * mass * rad, area = sum * sum - mspin * mspin * delta * sin_sq;
     double kerr[4][4] = {{0.0}};
     kerr[0][0] = -(1.0 - 2.0 * mass * rad / sigma);
+    kerr[0][1] = kerr[1][0] = 2.0 * mass * rad / sigma;
     kerr[0][3] = kerr[3][0] = -2.0 * mass * mspin * rad * sin_sq / sigma;
-    kerr[1][1] = sigma / delta;
+    kerr[1][1] = 1.0 + 2.0 * mass * rad / sigma;
+    kerr[1][3] = kerr[3][1] = -mspin * sin_sq * (1.0 + 2.0 * mass * rad / sigma);
     kerr[2][2] = sigma;
     kerr[3][3] = area * sin_sq / sigma;
 
@@ -2286,9 +2289,17 @@ check_gr_spacetime_hole_point(struct gkyl_gr_spacetime *spacetime, double mass, 
           }
         }
         TEST_CHECK(fabs(metric4[i][j] - sum_kerr) < 1.0e-13);
-        TEST_MSG("g[%d][%d] = %.16e, from Boyer-Lindquist %.16e", i, j, metric4[i][j], sum_kerr);
+        TEST_MSG("g[%d][%d] = %.16e, from ingoing Kerr %.16e", i, j, metric4[i][j], sum_kerr);
       }
     }
+
+    double turn = 0.0, climb = 0.0, tilt = 0.0;
+    for (int i = 0; i < 3; i++) {
+      climb += hole_point.jac[1][i + 1] * hole_point.rot[i];
+      tilt += hole_point.jac[2][i + 1] * hole_point.rot[i];
+      turn += hole_point.jac[3][i + 1] * hole_point.rot[i];
+    }
+    TEST_CHECK(fabs(turn - 1.0) < 1.0e-14 && fabs(climb) < 1.0e-14 && fabs(tilt) < 1.0e-14);
   }
 
   gkyl_gr_spacetime_release(spacetime);

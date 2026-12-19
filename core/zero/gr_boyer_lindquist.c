@@ -145,7 +145,9 @@ boyer_lindquist_metric_point(
 }
 
 // The Cartesian-like coordinates are those of the spheroidal chart with parameter a, whose
-// (r, theta, phi) are the Boyer-Lindquist ones, and the time is the Boyer-Lindquist time.
+// (r, theta, phi) are the Boyer-Lindquist ones, and the time is the Boyer-Lindquist time: the
+// ingoing Kerr time and angle have dt_Kerr = dt + (2 M r / Delta) dr and
+// dphi_Kerr = dphi + (a / Delta) dr.
 static void
 boyer_lindquist_hole_point(
   const struct gkyl_gr_spacetime *spacetime, const double t, const double x, const double y,
@@ -154,6 +156,7 @@ boyer_lindquist_hole_point(
 {
   const struct gr_boyer_lindquist *boyer_lindquist =
     container_of(spacetime, struct gr_boyer_lindquist, spacetime);
+  double mass = boyer_lindquist->mass;
   double mspin = boyer_lindquist->mspin;
   double pos[3] = {
     x - boyer_lindquist->pos[0], y - boyer_lindquist->pos[1], z - boyer_lindquist->pos[2]
@@ -162,17 +165,22 @@ boyer_lindquist_hole_point(
   gkyl_chart_from_cart(GKYL_CHART_SPHEROIDAL, mspin, pos, chart_pos);
   gkyl_chart_to_cart(GKYL_CHART_SPHEROIDAL, mspin, chart_pos, cart_pos, jac, jac_inv, hess);
 
+  double rad = chart_pos[0];
+  double delta = (rad * rad) - (2.0 * mass * rad) + (mspin * mspin);
+
   *hole_point = (struct gkyl_gr_hole_point){
-    .mass = boyer_lindquist->mass,
+    .mass = mass,
     .mspin = mspin,
-    .rad = chart_pos[0],
+    .rad = rad,
     .theta = chart_pos[1],
+    .rot = {-pos[1], pos[0], 0.0},
   };
   hole_point->jac[0][0] = 1.0;
-  for (int i = 0; i < 3; i++) {
-    for (int j = 0; j < 3; j++) {
-      hole_point->jac[i + 1][j + 1] = jac_inv[i][j];
-    }
+  for (int j = 0; j < 3; j++) {
+    hole_point->jac[0][j + 1] = ((2.0 * mass * rad) / delta) * jac_inv[0][j];
+    hole_point->jac[1][j + 1] = jac_inv[0][j];
+    hole_point->jac[2][j + 1] = jac_inv[1][j];
+    hole_point->jac[3][j + 1] = jac_inv[2][j] + ((mspin / delta) * jac_inv[0][j]);
   }
 }
 
