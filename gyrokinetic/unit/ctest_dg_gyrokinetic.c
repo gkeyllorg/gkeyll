@@ -114,7 +114,8 @@ test_dg_gyrokinetic_ho()
   );
 
   struct gkyl_dg_eqn *eqn = gkyl_dg_gyrokinetic_new(
-    &confBasis, &basis, &confRange, &phaseRange, charge, mass, 0, gk_geom, gvm, false
+    &confBasis, &basis, &confRange, &phaseRange, charge, mass, GKYL_GK_COLLISIONLESS_EM, false,
+    false, gk_geom, gvm, false
   );
 
   TEST_CHECK(eqn->num_equations == 1);
@@ -183,26 +184,26 @@ test_dg_gyrokinetic_parallel_only_1x(void)
       TEST_CHECK(has_mirror);
     }
 
-    // Repeat the checks for fluxes through a v_parallel cell face.
+    // Repeat the checks for fluxes through a v_parallel cell face (zero apar and apardot).
     struct gkyl_dg_vol_geom dg[2] = {{.Jc = 1.0}, {.Jc = 1.0}};
     struct gkyl_gk_dg_vol_geom gk[2] = {{.B3 = 1.0, .bmag = 2.0}, {.B3 = 1.0, .bmag = 2.0}};
     double prime[] = {1.0, 1.0};
-    double (*surf)(const double *, const double *, const double *, const double *, const double *, const double *, double, double, const struct gkyl_dg_vol_geom *, const struct gkyl_gk_dg_vol_geom *, const double *, const double *, const double *, const double *, double *) =
+    double (*surf)(const double *, const double *, const double *, const double *, const double *, const double *, double, double, const struct gkyl_dg_vol_geom *, const struct gkyl_gk_dg_vol_geom *, const double *, const double *, const double *, const double *, const double *, const double *, double *) =
       vdim == 1 ? gk_collisionless_flux_surfvpar_1x1v_ser_p1 :
                   gk_collisionless_flux_surfvpar_1x2v_ser_p1;
 
     double sa[12] = {0.0}, sb[12] = {0.0}, se[12] = {0.0}, sm[12] = {0.0}, sf[12] = {0.0};
-    surf(w, dx, prime, prime, vm, vs, 1, 1, dg, gk, b, phi, f, f, sa);
+    surf(w, dx, prime, prime, vm, vs, 1, 1, dg, gk, b, phi, zero, zero, f, f, sa);
     // Perturb the curvature data at both configuration-space quadrature nodes.
     for (int q = 0; q < 2; ++q) {
       for (int d = 0; d < 3; ++d) {
         gk[q].dualcurlbhat.x[d] = 2.0 + d + q;
       }
     }
-    surf(w, dx, prime, prime, vm, vs, 1, 1, dg, gk, b, phi, f, f, sb);
-    surf(w, dx, prime, prime, vm, vs, 1, 1, dg, gk, uniform, zero, f, f, sf);
-    surf(w, dx, prime, prime, vm, vs, 1, 1, dg, gk, uniform, phi, f, f, se);
-    surf(w, dx, prime, prime, vm, vs, 1, 1, dg, gk, b, zero, f, f, sm);
+    surf(w, dx, prime, prime, vm, vs, 1, 1, dg, gk, b, phi, zero, zero, f, f, sb);
+    surf(w, dx, prime, prime, vm, vs, 1, 1, dg, gk, uniform, zero, zero, zero, f, f, sf);
+    surf(w, dx, prime, prime, vm, vs, 1, 1, dg, gk, uniform, phi, zero, zero, f, f, se);
+    surf(w, dx, prime, prime, vm, vs, 1, 1, dg, gk, b, zero, zero, zero, f, f, sm);
 
     has_electric = has_mirror = false;
     for (int k = 0; k < 12; ++k) {
