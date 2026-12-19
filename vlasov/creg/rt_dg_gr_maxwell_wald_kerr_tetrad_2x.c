@@ -1,14 +1,14 @@
 // Wald's stationary magnetosphere of a Kerr black hole with the general-relativistic Maxwell solver
 // (2x). Kerr-Schild (r, theta) geometry with M = 1 and a = 0.95; the uniform-at-infinity magnetic
-// field B_0 = 1 threading the hole is an exact stationary vacuum solution
-// (Wald 1974, B_0 along +z; Komissarov 2004 [MNRAS 350, 427], Eqs. 101-102, gives B_0 along -z),
-// held at the radial boundaries by fixed-function conditions with pole conditions at theta = 0 and
-// pi. Advanced for five time units, the field must remain stationary. Upwind flux of the Riemann
-// problem in the locally flat frame of each face (the Lax flux through the faces on the theta
-// poles); variant of rt_dg_gr_maxwell_wald_kerr_2x with the other Riemann solver. Over five time
-// units the field changes by 1.8e-4 in the relative L2 norm, and the field-energy time series stays
-// constant to 6.5e-7 (in these curvilinear coordinates it is not the conserved energy, but the
-// field is stationary).
+// field B_0 = 1 threading the hole is an exact stationary vacuum solution, the Wald state of
+// gkyl_gr_stationary (GKYL_GR_STATIONARY_WALD; Wald 1974, B_0 along +z; Komissarov 2004 [MNRAS 350,
+// 427], Eqs. 101-102, gives B_0 along -z), held at the radial boundaries by fixed-function
+// conditions with pole conditions at theta = 0 and pi. Advanced for five time units, the field must
+// remain stationary. Upwind flux of the Riemann problem in the locally flat frame of each face (the
+// Lax flux through the faces on the theta poles); variant of rt_dg_gr_maxwell_wald_kerr_2x with the
+// other Riemann solver. Over five time units the field changes by 1.8e-4 in the relative L2 norm,
+// and the field-energy time series stays constant to 6.5e-7 (in these curvilinear coordinates it is
+// not the conserved energy, but the field is stationary).
 
 #include <math.h>
 #include <stdio.h>
@@ -109,61 +109,6 @@ create_ctx(void)
   return ctx;
 }
 
-void
-evalFieldInit(double t, const double *GKYL_RESTRICT xn, double *GKYL_RESTRICT fout, void *ctx)
-{
-  struct wald_ctx *app = ctx;
-  double r = xn[0], theta = xn[1];
-  double M = app->mass_bh;
-  double a = app->spin_bh;
-  double B_0 = app->B_0;
-
-  // Wald's stationary magnetosphere of a Kerr black hole in Kerr-Schild coordinates
-  // (Wald 1974, B_0 along +z; Komissarov 2004 [MNRAS 350, 427], Eqs. 101-102, gives B_0 along -z):
-  // contravariant D^i and B^i.
-  double ct = cos(theta), st = sin(theta);
-  double ct2 = ct * ct, st2 = st * st;
-  double a2 = a * a, a4 = a2 * a2, a6 = a4 * a2;
-  double r2 = r * r, r3 = r2 * r, r4 = r2 * r2, r5 = r4 * r, r6 = r3 * r3;
-  double rho_sq = r2 + a2 * ct2;
-  double rho = sqrt(rho_sq);
-  double sqrt_fac = sqrt(1.0 + 2.0 * M * r / rho_sq);
-  double denom_root = sqrt(2.0 * M * r + rho_sq);
-  double poly = r5 + 2.0 * a2 * r3 * ct2 + 2.0 * M * a2 * r2 - M * a4 * ct2 - M * a4 * ct2 * ct2 +
-                a4 * r * ct2 * ct2 - M * a2 * r2 * st2;
-
-  double Dr = (B_0 * M * a * sqrt_fac * (st2 - 2.0) * (a2 * st2 - a2 + r2) *
-               (a4 - a4 * st2 + r4 + 2.0 * a2 * r2 - a2 * r2 * st2 + 2.0 * M * a2 * r * st2)) /
-                ((rho_sq * rho_sq * rho_sq) * (2.0 * M * r + rho_sq)) +
-              (2.0 * B_0 * M * a * r * st2 * sqrt_fac * poly) /
-                ((rho_sq * rho_sq * rho_sq) * (2.0 * M * r + rho_sq));
-  double Dtheta = (2.0 * B_0 * M * a * a * a * r * ct * st * sqrt_fac * (ct2 + 1.0)) /
-                  ((rho_sq * rho_sq) * (2.0 * M * r + rho_sq));
-  double Dphi =
-    (B_0 * M * a2 * sqrt_fac * (st2 - 2.0) * (a2 * st2 - a2 + r2)) / (rho_sq * rho_sq * rho_sq) +
-    (2.0 * B_0 * M * r * sqrt_fac * poly) /
-      ((rho_sq * rho_sq) * (a2 - a2 * st2 + r2) * (2.0 * M * r + rho_sq));
-  double Br = (B_0 * ct *
-               (a6 * ct2 * ct2 + r6 + a2 * r4 + 2.0 * a2 * r4 * ct2 + 2.0 * a4 * r2 * ct2 +
-                a4 * r2 * ct2 * ct2 - 2.0 * M * a4 * r - 2.0 * M * a4 * r * ct2 * ct2 -
-                4.0 * M * a2 * r3 * ct2)) /
-              ((rho_sq * rho_sq * rho) * denom_root);
-  double Btheta = -(B_0 * st * poly) / ((rho_sq * rho_sq * rho) * denom_root);
-  double Bphi =
-    (B_0 * a * ct * (a4 * ct2 * ct2 + 2.0 * M * r3 + r4 + 2.0 * a2 * r2 * ct2 - 2.0 * M * a2 * r)) /
-    ((rho_sq * rho_sq * rho) * denom_root);
-
-  // Set fields (D^i, B^i) and correction potentials.
-  fout[0] = Dr;
-  fout[1] = Dtheta;
-  fout[2] = Dphi;
-  fout[3] = Br;
-  fout[4] = Btheta;
-  fout[5] = Bphi;
-  fout[6] = 0.0;
-  fout[7] = 0.0;
-}
-
 int
 main(int argc, char **argv)
 {
@@ -203,8 +148,8 @@ main(int argc, char **argv)
     .K_psi = 1.0, // Damping constant (magnetic field).
     .use_geom_sources = true, // Geometric source terms of the curvilinear geometry.
 
-    .init = evalFieldInit,
-    .ctx = &ctx,
+    .proj_id = GKYL_PROJ_GR_STATIONARY,
+    .stationary = {.id = GKYL_GR_STATIONARY_WALD, .field_inf = ctx.B_0},
     .bcx = {.lower = {.type = GKYL_FIELD_FIXED_FUNC}, .upper = {.type = GKYL_FIELD_FIXED_FUNC}},
   };
 

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <gkyl_app.h>
+#include <gkyl_app_geometry.h>
 #include <gkyl_comm.h>
 #include <gkyl_evalf_def.h>
 #include <gkyl_chart.h>
@@ -181,44 +182,6 @@ enum gkyl_moment_scheme {
   GKYL_MOMENT_KEP // Kinetic-energy preserving scheme
 };
 
-// Geometry of the app: the mapping of the grid and the kind of every edge of the grid.
-struct gkyl_moment_geometry {
-  // Chart of flat space whose coordinates the grid has, or with mapc2p the coordinates the map
-  // gives: the Cartesian one (the default) only.
-  enum gkyl_chart_kind chart;
-  double spheroidal_parameter; // Parameter of the spheroidal chart: 0 (the chart is Cartesian).
-
-  void *c2p_ctx; // context for mapc2p function
-  // pointer to mapc2p function: xc are the computational space
-  // coordinates and on output xp are the corresponding physical space
-  // coordinates.
-  // With a mapping, every function of position of the input (the initial conditions, the applied
-  // acceleration and the density and temperature sources of the species, the external field and
-  // the applied current of the field, the mask function of an embedded geometry) takes the
-  // physical coordinates, and the vector components they give are the Cartesian ones of the
-  // physical space.
-  void (*mapc2p)(double t, const double *xc, double *xp, void *ctx);
-
-  // Kind of the lower and of the upper edge of every grid direction (ndim entries, all needed):
-  // physical edges, where each species and the field give a boundary condition, and edges that
-  // take none: a periodic direction (a direction that closes on itself), or a wedge direction (a
-  // part of the full turn about an axis: a mapping that repeats up to a rotation over the extent
-  // of the direction).
-  struct gkyl_topology_dir topology[3];
-};
-
-// Spacetime of the app.
-struct gkyl_moment_spacetime {
-  // Spacetime whose metric sets the frames of the faces of the grid (see gkyl_wave_geom_inp), for
-  // equations that are solved in the frame of each face. NULL for flat space.
-  const struct gkyl_gr_spacetime *metric;
-  // Whether the cells whose centre lies in the excision region of the spacetime are excised: they
-  // are masked and left as they are. At a face between a masked and a live cell, the general
-  // relativistic fluids see the masked side as a copy of the live cell (an outflow boundary), and
-  // Maxwell's equations see it as empty (waves leave, none enter).
-  bool use_excision;
-};
-
 // Top-level app parameters
 struct gkyl_moment {
   char name[128]; // name of app: used as output prefix
@@ -227,8 +190,26 @@ struct gkyl_moment {
   double lower[3], upper[3]; // lower, upper bounds
   int cells[3]; // config-space cells
 
-  struct gkyl_moment_geometry geometry; // Geometry: mapping and topology of the grid.
-  struct gkyl_moment_spacetime spacetime; // Spacetime (none: flat space).
+  // Geometry: mapping and topology of the grid. The grid is Cartesian: the app takes mapc2p and
+  // the topology, and exits on a chart other than the Cartesian one, on coordinates, on held
+  // coordinates and on per-direction mappings.
+  // With mapc2p, every function of position of the input (the initial conditions, the applied
+  // acceleration and the density and temperature sources of the species, the external field and
+  // the applied current of the field, the mask function of an embedded geometry) takes the
+  // physical coordinates, and the vector components they give are the Cartesian ones of the
+  // physical space.
+  // The edges of a direction are physical, those of a periodic direction (a direction that
+  // closes on itself), or those of a wedge direction (a part of the full turn about an axis: a
+  // mapping that repeats up to a rotation over the extent of the direction).
+  struct gkyl_app_geometry geometry;
+  // Spacetime (none: flat space). Its metric sets the frames of the faces of the grid (see
+  // gkyl_wave_geom_inp), for equations that are solved in the frame of each face. At a face
+  // between an excised and a live cell (use_excision), the general relativistic fluids see the
+  // masked side as a copy of the live cell (an outflow boundary) or, by the input of their
+  // equation object (excision_is_wall), as its image in a wall at rest in the coordinates, which
+  // must lie outside of the horizons; Maxwell's equations see it as empty (waves leave, none
+  // enter). The app exits on a frame rotation.
+  struct gkyl_app_spacetime spacetime;
 
   void (*embed_geo)(double t, const double *xn, double *phi, void *ctx);
   void *embed_ctx;

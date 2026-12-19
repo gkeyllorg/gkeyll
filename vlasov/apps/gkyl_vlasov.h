@@ -1,6 +1,7 @@
 #pragma once
 
 #include <gkyl_app.h>
+#include <gkyl_app_geometry.h>
 #include <gkyl_basis.h>
 #include <gkyl_eqn_type.h>
 #include <gkyl_range.h>
@@ -306,120 +307,6 @@ struct vlasov_mapc2p_vel {
   void (*mapc2p_vel_func)(double t, const double *xc, double *xp, void *ctx);
 };
 
-struct vlasov_mapc2p_pos {
-  void *mapc2p_pos_ctx; // context for mapc2p function for configuration space
-  // pointer to (per-direction) mapc2p function for configuration space:
-  // xc is the computational space coordinate and on output xp is the
-  // corresponding physical space coordinate. NULL => identity map.
-  void (*mapc2p_pos_func)(double t, const double *xc, double *xp, void *ctx);
-};
-
-// Geometry of the app: the coordinates the grid carries, the mapping into them, and the kind of
-// every edge of the grid.
-struct gkyl_vlasov_geometry {
-  // Chart whose coordinates the grid has, or with mapc2p the coordinates the map gives (default:
-  // Cartesian): cylindrical (r, z, phi), spherical (r, theta, phi) or spheroidal (r, theta, phi;
-  // see gkyl_chart.h), in the order of the directions that coordinates gives. The coordinates
-  // the grid does not carry are those of a symmetry of the solution (theta = pi/2 in the
-  // spherical and spheroidal charts), on which the metric must not depend, or are held.
-  // A chart other than the Cartesian one takes one of:
-  // - Euler and isothermal Euler fluid species in flat space, without a field (cylindrical and
-  //   spherical charts). They evolve J sqrt(gamma) [rho, S_i, E], with the momentum S_i covariant
-  //   in the basis of the chart, sqrt(gamma) the volume element of the chart and J the Jacobian of
-  //   mapc2p (1 without it); the initial condition gives sqrt(gamma) [rho, S_i, E] at the
-  //   coordinates of the chart and the output is the same, with the velocity u^i of the primitive
-  //   variables (written without sqrt(gamma)) contravariant.
-  // - General relativistic Euler fluid species in the spacetime of the app, whose metric is taken
-  //   to the chart, without a field. They evolve J sqrt(gamma) [D, S_i, tau] (or [E, S_i]), with
-  //   sqrt(gamma) the volume element of that metric and J the Jacobian of mapc2p or mapc2p_pos (1
-  //   without them); the initial condition gives sqrt(gamma) [D, S_i, tau] at the coordinates of
-  //   the chart, and the output is the same. With or without a map, their copy edges are those
-  //   of an Euler fluid on the mapping mapc2p (see mapc2p), and their reflecting edges are walls at
-  //   rest in the coordinates of the spacetime: no rest mass and no energy at infinity cross them.
-  //   Such a wall must lie outside of the horizons.
-  // - The field (D, B) (GKYL_FIELD_GR_D_B) without species, in flat space or in the spacetime of
-  //   the app, whose metric is taken to the chart: the components of D and B are those of the
-  //   coordinate basis of the chart.
-  enum gkyl_chart_kind chart;
-  // Parameter a of the spheroidal chart (the spin of a Kerr-Schild black hole whose horizons are
-  // to be surfaces of constant r); 0 for the other charts.
-  double spheroidal_parameter;
-  // Coordinate of the chart (0, 1 or 2 in its order) of each direction of the app, the grid
-  // directions first, then the directions of the state that the grid does not carry (the
-  // velocity directions of a kinetic species, the components of the momentum of a fluid and of
-  // the field): read up to the first repeated value and completed with the coordinates not named,
-  // in increasing order, so that zeros are the order of the chart ({0, 2} with the cylindrical
-  // chart: a grid of (r, phi), or of r with velocities along r and phi, and the components in the
-  // order (r, phi, z)). The user functions take the coordinates of the grid directions, and the
-  // vector components they give are in the order of the directions. Taken by the kinetic species
-  // with the triad and canonical Poisson-bracket models, the general relativistic fluid species,
-  // the Euler and isothermal Euler fluid species in a chart other than the Cartesian one and the
-  // field (D, B) (GKYL_FIELD_GR_D_B); the other solvers take the order of the chart.
-  int coordinates[3];
-  // Coordinates of the chart held at a value (by coordinate of the chart) and the values, for
-  // coordinates the grid does not carry; the derivatives along them are dropped, as along a
-  // symmetry. A kinetic species whose velocity directions do not include them moves on the
-  // surface of its directions with the metric that surface inherits (the sphere of radius R:
-  // spherical chart, coordinates {1, 2}, r held at R); a fluid has the state of that surface,
-  // with its momentum along a held coordinate unforced. A coordinate that is neither carried nor
-  // held takes the value of the symmetry (0; theta = pi/2). Taken by the solvers that take
-  // coordinates.
-  bool is_held[3];
-  double held[3];
-
-  void *c2p_ctx; // context for mapc2p function
-  // pointer to mapc2p function: xc are the computational space
-  // coordinates and on output xp are the corresponding physical space
-  // coordinates.
-  // The standard field (GKYL_FIELD_E_B) without species is solved on the mapped grid: its init
-  // function takes the physical coordinates, and its init function and output give the fields in
-  // the Cartesian components of the physical space.
-  // An Euler or isothermal Euler fluid species in a run without a field is solved on the mapped
-  // grid, at polynomial order 1: its init function takes the physical coordinates, and its init
-  // function and output give the state with the momentum in the Cartesian components of the
-  // physical space. The evolved state is the state times the Jacobian of the map; every frame is
-  // written with it in <name>-<species>_restart_<frame>.gkyl, which a restart reads. The physical
-  // edges take copy, reflecting or absorbing boundary conditions, each a boundary flux: at a copy
-  // edge that of the Riemann solver between the state of the boundary cell at the edge and its
-  // state at the opposite face (a ghost cell that repeats the boundary cell), at a reflecting wall
-  // that of the Riemann solver between the state at the edge and the same state with the momentum
-  // along the normal of the face reversed.
-  // Such a species takes no position map, diffusion, sources, collisions or forces.
-  void (*mapc2p)(double t, const double *xc, double *xp, void *ctx);
-
-  // Per-direction non-uniform configuration-space mapping (C^0 piecewise
-  // linear). Each direction with a NULL func is the identity map. This is a
-  // diagonal coordinate stretch and is independent of the general curvilinear
-  // mapc2p above (which feeds the wave_geom object).
-  struct vlasov_mapc2p_pos mapc2p_pos[GKYL_MAX_CDIM];
-
-  // Kind of the lower and of the upper edge of every grid direction (cdim entries, all needed):
-  // physical edges, where each species and the field give a boundary condition, and edges that
-  // take none: a periodic direction (a direction that closes on itself; with mapc2p, a map that
-  // repeats up to a translation over the extent of the direction; in a chart of flat space, a
-  // direction along phi covers the full turn), a wedge direction (a part of the full turn about
-  // an axis; with mapc2p, a map that repeats up to a rotation over the extent of the direction:
-  // the state beyond an edge is that of the opposite edge with the momentum of an Euler or
-  // isothermal Euler fluid, or E and B of the standard field, rotated; not in a chart of flat
-  // space other than the Cartesian one), an axis or the origin of the chart (faces without area).
-  struct gkyl_topology_dir topology[GKYL_MAX_CDIM];
-};
-
-// Spacetime of the app.
-struct gkyl_vlasov_spacetime {
-  // Spacetime (NULL: flat space) whose lapse, shift and spatial metric, taken to the chart of the
-  // geometry, set the geometry of the GR fields, of the GR fluid species and of the kinetic species
-  // with the triad and canonical Poisson-bracket models. The geometry says which coordinates of
-  // the chart the grid carries (coordinates, held).
-  const struct gkyl_gr_spacetime *metric;
-  // Angular velocity of the frame of the chart about the Z axis of the Cartesian-like coordinates
-  // of the spacetime (0: none), for a metric that is stationary and symmetric about that axis: the
-  // coordinates turn with the frame, which adds the shift frame_rotation d/dphi to the metric and
-  // leaves its lapse and spatial metric as they are. Kinetic species with the canonical
-  // Poisson-bracket models only.
-  double frame_rotation;
-};
-
 // Which evolved quantities a species owns: a kinetic distribution function, a
 // fluid moment vector, or both.
 enum gkyl_species_type {
@@ -514,9 +401,14 @@ struct gkyl_vlasov_kinetic_species {
   // least 3).
   int num_face_nodes;
 
-  // Boundary conditions. A reflecting wall (GKYL_SPECIES_REFLECT) reverses the momentum normal to
-  // it: with the triad and canonical Poisson-bracket models the shift of the spacetime and the
-  // other directions of the species must be tangent to the wall.
+  // Boundary conditions. A reflecting wall (GKYL_SPECIES_REFLECT) is at rest in the coordinates
+  // of the grid: a particle that reaches it leaves with the momentum of the same Hamiltonian and
+  // the same momenta along the other directions (the reversed normal momentum where the wall is
+  // at rest with the observers of the momenta and normal to the other directions). The number of
+  // particles that crosses it is zero to round-off, for every velocity grid and velocity map.
+  // With a triad model the leg of the direction of the wall must be its normal (the first
+  // direction for every metric), and the wall of a relativistic species must lie outside of the
+  // horizons.
   struct gkyl_vlasov_bcs bcx, bcy, bcz;
 };
 
@@ -904,8 +796,61 @@ struct gkyl_vm {
   int poly_order; // polynomial order (1: the hybrid basis, p=1 in conf. x p=2 in velocity space)
   enum gkyl_basis_type basis_type; // type of basis functions to use
 
-  struct gkyl_vlasov_geometry geometry; // Geometry: chart, mapping and topology of the grid.
-  struct gkyl_vlasov_spacetime spacetime; // Spacetime (none: flat space).
+  // Geometry: chart, mapping and topology of the grid.
+  // A chart other than the Cartesian one takes one of:
+  // - Euler and isothermal Euler fluid species in flat space, without a field (cylindrical and
+  //   spherical charts). They evolve J sqrt(gamma) [rho, S_i, E], with the momentum S_i covariant
+  //   in the basis of the chart, sqrt(gamma) the volume element of the chart and J the Jacobian of
+  //   mapc2p (1 without it); the initial condition gives sqrt(gamma) [rho, S_i, E] at the
+  //   coordinates of the chart and the output is the same, with the velocity u^i of the primitive
+  //   variables (written without sqrt(gamma)) contravariant.
+  // - General relativistic Euler fluid species in the spacetime of the app, whose metric is taken
+  //   to the chart, without a field. They evolve J sqrt(gamma) [D, S_i, tau] (or [E, S_i]), with
+  //   sqrt(gamma) the volume element of that metric and J the Jacobian of mapc2p or mapc2p_pos (1
+  //   without them); the initial condition gives sqrt(gamma) [D, S_i, tau] at the coordinates of
+  //   the chart, and the output is the same. With or without a map, their copy edges are those
+  //   of an Euler fluid on the mapping mapc2p (see mapc2p), and their reflecting edges are walls at
+  //   rest in the coordinates of the spacetime: no rest mass and no energy at infinity cross them.
+  //   Such a wall must lie outside of the horizons.
+  // - The field (D, B) (GKYL_FIELD_GR_D_B) without species, in flat space or in the spacetime of
+  //   the app, whose metric is taken to the chart: the components of D and B are those of the
+  //   coordinate basis of the chart.
+  // The coordinates of the directions (coordinates) and the held coordinates (is_held, held) are
+  // taken by the kinetic species with the triad and canonical Poisson-bracket models, the general
+  // relativistic fluid species, the Euler and isothermal Euler fluid species in a chart other
+  // than the Cartesian one and the field (D, B) (GKYL_FIELD_GR_D_B); the other solvers take the
+  // order of the chart.
+  // With mapc2p, the standard field (GKYL_FIELD_E_B) without species is solved on the mapped
+  // grid: its init function takes the physical coordinates, and its init function and output
+  // give the fields in the Cartesian components of the physical space.
+  // An Euler or isothermal Euler fluid species in a run without a field is solved on the mapped
+  // grid, at polynomial order 1: its init function takes the physical coordinates, and its init
+  // function and output give the state with the momentum in the Cartesian components of the
+  // physical space. The evolved state is the state times the Jacobian of the map; every frame is
+  // written with it in <name>-<species>_restart_<frame>.gkyl, which a restart reads. The physical
+  // edges take copy, reflecting or absorbing boundary conditions, each a boundary flux: at a copy
+  // edge that of the Riemann solver between the state of the boundary cell at the edge and its
+  // state at the opposite face (a ghost cell that repeats the boundary cell), at a reflecting wall
+  // that of the Riemann solver between the state at the edge and the same state with the momentum
+  // along the normal of the face reversed.
+  // Such a species takes no position map, diffusion, sources, collisions or forces.
+  // The per-direction mappings (mapc2p_pos) are C^0 piecewise linear; each is a stretch of its
+  // direction, independent of mapc2p.
+  // The edges of a direction (topology) are physical edges, where each species and the field
+  // give a boundary condition, and edges that take none: a periodic direction (a direction that closes on itself; with mapc2p, a map that
+  // repeats up to a translation over the extent of the direction; in a chart of flat space, a
+  // direction along phi covers the full turn), a wedge direction (a part of the full turn about
+  // an axis; with mapc2p, a map that repeats up to a rotation over the extent of the direction:
+  // the state beyond an edge is that of the opposite edge with the momentum of an Euler or
+  // isothermal Euler fluid, or E and B of the standard field, rotated; not in a chart of flat
+  // space other than the Cartesian one), an axis or the origin of the chart (faces without area).
+  struct gkyl_app_geometry geometry;
+  // Spacetime (none: flat space). Its lapse, shift and spatial metric, taken to the chart of the
+  // geometry, set the geometry of the GR fields, of the GR fluid species and of the kinetic species
+  // with the triad and canonical Poisson-bracket models. The geometry says which coordinates of
+  // the chart the grid carries (coordinates, held). A frame rotation is taken by the kinetic
+  // species with the canonical Poisson-bracket models only. The app exits on excision.
+  struct gkyl_app_spacetime spacetime;
 
   double cfl_frac; // CFL fraction to use (default 1.0)
 

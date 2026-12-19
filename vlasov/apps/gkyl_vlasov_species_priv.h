@@ -51,6 +51,7 @@
 #include <gkyl_dg_vlasov_calc_hamil.h>
 #include <gkyl_dg_vlasov_calc_radiation.h>
 #include <gkyl_dg_vlasov_conf_flux_surf.h>
+#include <gkyl_dg_vlasov_wall.h>
 #include <gkyl_dg_vlasov_vel_flux_surf.h>
 #include <gkyl_dynvec.h>
 #include <gkyl_elem_type.h>
@@ -330,6 +331,8 @@ struct vm_collisionless {
 
   struct gkyl_dg_eqn *eqn; // Vlasov equation object.
   struct gkyl_hyper_dg *slvr; // Vlasov solver.
+  // Updater of the reflecting walls of the species (NULL without one on this rank).
+  struct gkyl_dg_vlasov_wall *wall;
 
   void (*rhs_func)(
     gkyl_vlasov_app *app, struct vm_species *vms, struct vm_collisionless *cls,
@@ -564,6 +567,9 @@ struct vm_boundary_fluxes {
   struct gkyl_mom_calc *integ_moms[2 * GKYL_MAX_CDIM];
   gkyl_ghost_surf_calc *flux_slvr; // boundary flux solver
   double *red_mom; // reduction of the integrated moments of a boundary (on the device in GPU runs)
+  // Factor of the flux of each edge: 0 on a reflecting wall, which returns what reaches it (its
+  // ghost cells are empty, so the solver gives the flux that leaves alone), 1 elsewhere.
+  double loss_fac[2 * GKYL_MAX_CDIM];
 };
 
 struct vm_emitting_wall {

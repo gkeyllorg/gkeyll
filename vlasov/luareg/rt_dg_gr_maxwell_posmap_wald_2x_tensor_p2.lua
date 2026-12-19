@@ -1,14 +1,15 @@
 -- Wald's stationary magnetosphere of a Schwarzschild black hole with the general-relativistic
 -- Maxwell solver (2x). Kerr-Schild (r, theta) geometry with M = 1; the uniform-at-infinity magnetic
--- field B_0 = 1 threading the hole is an exact stationary vacuum solution (Wald 1974, B_0 along +z;
--- Komissarov 2004 [MNRAS 350, 427], Eqs. 101-102, gives B_0 along -z), held at the radial
--- boundaries by fixed-function conditions with pole conditions at theta = 0 and pi. Advanced for
--- five time units, the field must remain stationary. A power-law position map concentrates the
--- radial cells toward the horizon. Lax flux with the largest coordinate speed at each node of the
--- face; variant of rt_dg_gr_maxwell_posmap_wald_tetrad_2x with the other Riemann solver. Over five
--- time units the field changes by 2.0e-4 in the relative L2 norm of the expansion coefficients of
--- all its components (D_phi by 9e-4, B by 1e-7), and the field-energy time series stays constant to
--- within 2e-11 (in these curvilinear coordinates it is not the conserved energy, but the field is
+-- field B_0 = 1 threading the hole is an exact stationary vacuum solution, the Wald state of
+-- gkyl_gr_stationary (GKYL_GR_STATIONARY_WALD; Wald 1974, B_0 along +z; Komissarov 2004 [MNRAS 350,
+-- 427], Eqs. 101-102, gives B_0 along -z), held at the radial boundaries by fixed-function
+-- conditions with pole conditions at theta = 0 and pi. Advanced for five time units, the field must
+-- remain stationary. A power-law position map concentrates the radial cells toward the horizon. Lax
+-- flux with the largest coordinate speed at each node of the face; variant of
+-- rt_dg_gr_maxwell_posmap_wald_tetrad_2x with the other Riemann solver. Over five time units the
+-- field changes by 2.0e-4 in the relative L2 norm of the expansion coefficients of all its
+-- components (D_phi by 9e-4, B by 1e-7), and the field-energy time series stays constant to within
+-- 2e-11 (in these curvilinear coordinates it is not the conserved energy, but the field is
 -- stationary).
 local Vlasov = G0.Vlasov
 
@@ -95,22 +96,8 @@ vlasovApp = Vlasov.App.new {
     K_phi = 1.0, -- Damping constant (electric field).
     K_psi = 1.0, -- Damping constant (magnetic field).
 
-    -- Initial conditions function (D^i, B^i, phi, psi).
-    init = function (t, xn)
-      local r, theta = xn[1], xn[2]
-      local M = mass_bh
-
-      -- Wald's stationary magnetosphere of a Schwarzschild black hole in Kerr-Schild coordinates
-      -- (Wald 1974, B_0 along +z; Komissarov 2004 [MNRAS 350, 427], Eqs. 101-102, gives B_0
-      -- along -z): contravariant D^i and B^i. The vacuum constitutive relations give a non-zero
-      -- D^phi even though the field is purely magnetic at infinity.
-      local fac = math.sqrt(1.0 + 2.0 * M / r)
-      local Dphi = 2.0 * M * B_0 / (r * r * fac)
-      local Br = B_0 * math.cos(theta) / fac
-      local Btheta = -B_0 * math.sin(theta) / (r * fac)
-
-      return 0.0, 0.0, Dphi, Br, Btheta, 0.0, 0.0, 0.0
-    end,
+    -- Initial conditions: a stationary state.
+    stationary = { state = G0.Stationary.Wald, fieldInf = B_0 },
 
     bcx = { lower = { type = G0.FieldBc.bcFixedFunc }, upper = { type = G0.FieldBc.bcFixedFunc } },
   }

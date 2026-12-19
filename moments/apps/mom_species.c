@@ -1,4 +1,5 @@
 #include <gkyl_wv_gr_euler.h>
+#include <gkyl_wv_gr_ultra_rel_euler.h>
 #include <gkyl_moment_priv.h>
 #include <gkyl_util.h>
 #include <gkyl_wv_euler.h>
@@ -41,6 +42,42 @@ moment_species_check_gr_walls(const struct gkyl_moment_app *app, const struct mo
           gkyl_exit("moment_species: a no-slip edge of a GR Euler species needs a spacetime "
                     "without a shift there (deferred, not fundamental).");
         }
+      }
+    }
+  }
+}
+
+// Check the excision surface of a general relativistic Euler species for which it is a wall: the
+// faces between a masked and a live cell this rank holds.
+static void
+moment_species_check_gr_excision_wall(
+  const struct gkyl_moment_app *app, const struct moment_species *sp
+)
+{
+  for (int d = 0; d < app->ndim; ++d) {
+    struct gkyl_range_iter iter;
+    gkyl_range_iter_init(&iter, &app->local_ext);
+    while (gkyl_range_iter_next(&iter)) {
+      if (iter.idx[d] == app->local_ext.lower[d]) {
+        continue;
+      }
+      int idx_lo[GKYL_MAX_DIM];
+      gkyl_copy_int_arr(app->ndim, iter.idx, idx_lo);
+      idx_lo[d] -= 1;
+      const double *mask_lo =
+        gkyl_array_cfetch(sp->embed_mask, gkyl_range_idx(&app->local_ext, idx_lo));
+      const double *mask_up =
+        gkyl_array_cfetch(sp->embed_mask, gkyl_range_idx(&app->local_ext, iter.idx));
+      if ((mask_lo[0] < 0.0) == (mask_up[0] < 0.0)) {
+        continue;
+      }
+      // Fundamental: in the frame of the Eulerian observer the wall moves at shift/lenr along its
+      // normal, which is below the speed of light only outside of the horizons.
+      const struct gkyl_wave_cell_geom *cg = gkyl_wave_geom_get(app->geom, iter.idx);
+      if (!(cg->lenr[d] > fabs(cg->shift[d][0]))) {
+        gkyl_exit("moment_species: the excision surface of a GR Euler species for which it is a "
+                  "wall (excision_is_wall) is at rest in the coordinates of the spacetime, and "
+                  "must lie outside of the horizons.");
       }
     }
   }
@@ -458,6 +495,12 @@ moment_species_init(
   if (mom_sp->equation->type == GKYL_EQN_GR_EULER ||
       mom_sp->equation->type == GKYL_EQN_GR_ULTRA_REL_EULER) {
     moment_species_check_gr_walls(app, sp);
+    bool excision_is_wall = mom_sp->equation->type == GKYL_EQN_GR_EULER ?
+                              gkyl_wv_gr_euler_excision_is_wall(mom_sp->equation) :
+                              gkyl_wv_gr_ultra_rel_euler_excision_is_wall(mom_sp->equation);
+    if (excision_is_wall) {
+      moment_species_check_gr_excision_wall(app, sp);
+    }
   }
 
   // State held in the ghost cells of the edges with a fixed boundary condition: the initial

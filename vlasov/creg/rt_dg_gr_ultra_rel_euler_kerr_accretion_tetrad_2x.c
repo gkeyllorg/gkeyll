@@ -1,29 +1,29 @@
 // Stationary accretion of a stiff gas, p = e (gas_gamma = 2, sound speed 1), onto a Kerr black hole
-// of mass M = 1 and spin a = 0.9 at rest in the gas, for the general relativistic Euler equations of
-// an ultra-relativistic gas, p = (gas_gamma - 1) e, with the DG solver (2x, polynomial order 1,
-// positivity limiter, geometric source inside each stage) and HLLC in the locally flat frame of each
-// face, in the spheroidal chart (r, theta) with parameter a: Kerr-Schild coordinates in which the
-// horizon is the surface r = r+ = M + sqrt(M^2 - a^2) = 1.4359, with phi the coordinate of the
-// symmetry.
-// Irrotational flow of this gas has a velocity potential, 2 sqrt(e) u_mu = d_mu psi, which obeys the
-// wave equation, and the stationary solution regular at the horizon is exact (C. Petrich, S. Shapiro
-// and S. Teukolsky (1988), "Accretion onto a moving black hole: an exact solution", Physical Review
-// Letters 60 (18): 1781-1784, for a hole at rest): psi = -psi_t t + G(r) with G' = 2 M psi_t/(r -
-// r-), r- = M - sqrt(M^2 - a^2) and psi_t = 2 sqrt(e_inf), so that u_theta = u_phi = 0 and 4 e =
-// -g^(mu nu) d_mu psi d_nu psi = psi_t^2 (1 + 2H) + 4 H psi_t G' - Delta G'^2/Sigma, with Sigma =
-// r^2 + a^2 cos^2(theta), H = M r/Sigma and Delta = r^2 - 2 M r + a^2; e_inf = 1 far from the hole.
-// The grid is logarithmic in r on [1.15, 10] and, in theta on [0, pi], finer at the equator than at
-// the poles, theta = pi (xi + sin(2 pi xi)/(4 pi)); the edges theta = 0 and pi are the axis; the
-// inner edge is inside the horizon, where every characteristic leaves (copy), and the outer edge
-// holds the exact state (fixed function); to t = 60.
-// The state is sqrt(gamma) [E, S_r, S_theta, S_phi], sqrt(gamma) = Sigma sin(theta) sqrt(1 + 2H),
-// momentum index down in the basis of the chart. Variant of
-// rt_dg_gr_ultra_rel_euler_kerr_accretion_2x with the other Riemann solver.
-// At t = 60 the L1 difference between the cell averages and the cell averages of the exact solution,
-// over the L1 norm of the latter (weights dr dtheta), is 1.2e-4 (sqrt(gamma) E) and 1.7e-4
-// (sqrt(gamma) S_r), and 1.1e-4 and 1.6e-4 over the cells next to the axis alone. The exact flow has
-// no momentum along theta or phi: the largest cell average of sqrt(gamma) S_theta / r is 1.7e-4 of
-// the largest of sqrt(gamma) S_r, and sqrt(gamma) S_phi stays below 1e-13 of it.
+// of mass M = 1 and spin a = 0.9 at rest in the gas, for the general relativistic Euler equations
+// of an ultra-relativistic gas, p = (gas_gamma - 1) e, with the DG solver (2x, polynomial order 1,
+// positivity limiter, geometric source inside each stage) and HLLC in the locally flat frame of
+// each face, in the spheroidal chart (r, theta) with parameter a: Kerr-Schild coordinates in which
+// the horizon is the surface r = r+ = M + sqrt(M^2 - a^2) = 1.4359, with phi the coordinate of the
+// symmetry. Irrotational flow of this gas has a velocity potential, 2 sqrt(e) u_mu = d_mu psi,
+// which obeys the wave equation, and the stationary solution regular at the horizon is exact (C.
+// Petrich, S. Shapiro and S. Teukolsky (1988), "Accretion onto a moving black hole: an exact
+// solution", Physical Review Letters 60 (18): 1781-1784, for a hole at rest): psi = -psi_t t + G(r)
+// with G' = 2 M psi_t/(r - r-), r- = M - sqrt(M^2 - a^2) and psi_t = 2 sqrt(e_inf), so that u_theta
+// = u_phi = 0 and 4 e = -g^(mu nu) d_mu psi d_nu psi = psi_t^2 (1 + 2H) + 4 H psi_t G' - Delta
+// G'^2/Sigma, with Sigma = r^2 + a^2 cos^2(theta), H = M r/Sigma and Delta = r^2 - 2 M r + a^2;
+// e_inf = 1 far from the hole. It is the state of gkyl_gr_stationary for this flow
+// (GKYL_GR_STATIONARY_PETRICH_SHAPIRO_TEUKOLSKY). The grid is logarithmic in r on [1.15, 10] and,
+// in theta on [0, pi], finer at the equator than at the poles, theta = pi (xi + sin(2 pi xi)/(4
+// pi)); the edges theta = 0 and pi are the axis; the inner edge is inside the horizon, where every
+// characteristic leaves (copy), and the outer edge holds the exact state (fixed function); to t =
+// 60. The state is sqrt(gamma) [E, S_r, S_theta, S_phi], sqrt(gamma) = Sigma sin(theta) sqrt(1 +
+// 2H), momentum index down in the basis of the chart. Variant of
+// rt_dg_gr_ultra_rel_euler_kerr_accretion_2x with the other Riemann solver. At t = 60 the L1
+// difference between the cell averages and the cell averages of the exact solution, over the L1
+// norm of the latter (weights dr dtheta), is 1.2e-4 (sqrt(gamma) E) and 1.7e-4 (sqrt(gamma) S_r),
+// and 1.1e-4 and 1.6e-4 over the cells next to the axis alone. The exact flow has no momentum along
+// theta or phi: the largest cell average of sqrt(gamma) S_theta / r is 1.7e-4 of the largest of
+// sqrt(gamma) S_r, and sqrt(gamma) S_phi stays below 1e-13 of it.
 
 #include <math.h>
 #include <stdio.h>
@@ -57,8 +57,7 @@ struct test_ctx {
   double spin_bh; // Black-hole spin parameter a = J / M.
   double r_lo; // Lower edge (inside the horizon).
   double r_up; // Upper edge (inflow).
-  double psi_t; // Rate of the velocity potential, psi = -psi_t t + G(r).
-  double r_inner; // Inner horizon r-.
+  double e_inf; // Rest-frame energy density far from the hole.
 
   // Simulation parameters.
   int Nr; // Cell count (r-direction).
@@ -74,38 +73,6 @@ struct test_ctx {
   double dt_failure_tol; // Minimum allowable fraction of initial time-step.
   int num_failures_max; // Maximum allowable number of consecutive small time-steps.
 };
-
-void
-evalInit(double t, const double *GKYL_RESTRICT xn, double *GKYL_RESTRICT fout, void *ctx)
-{
-  const struct test_ctx *app = ctx;
-  double gas_gamma = app->gas_gamma, mass_bh = app->mass_bh, spin_bh = app->spin_bh;
-  double psi_t = app->psi_t;
-  double r = xn[0];
-  double cos_th = cos(xn[1]), sin_th = sin(xn[1]);
-
-  // Gradient of the velocity potential: d_t psi = -psi_t, d_r psi = G', with 4 e = -g^(mu nu) d_mu
-  // psi d_nu psi (g^tt = -(1 + 2H), g^tr = 2H, g^rr = Delta/Sigma).
-  double sigma = r * r + spin_bh * spin_bh * cos_th * cos_th;
-  double two_h = 2.0 * mass_bh * r / sigma;
-  double delta = r * r - 2.0 * mass_bh * r + spin_bh * spin_bh;
-  double psi_r = 2.0 * mass_bh * psi_t / (r - app->r_inner);
-  double four_e =
-    psi_t * psi_t * (1.0 + two_h) + 2.0 * two_h * psi_t * psi_r - delta / sigma * psi_r * psi_r;
-  double e = 0.25 * four_e;
-
-  // u_mu = d_mu psi/(2 sqrt(e)); the Lorentz factor of the Eulerian observer is alpha u^t with u^t =
-  // g^tt u_t + g^tr u_r and alpha = (1 + 2H)^(-1/2).
-  double ur_cov = psi_r / sqrt(four_e);
-  double lorentz = ((1.0 + two_h) * psi_t + two_h * psi_r) / sqrt(four_e * (1.0 + two_h));
-
-  // Conserved state sqrt(gamma) [E, S_r, S_theta, S_phi].
-  double sqrt_det = sigma * sin_th * sqrt(1.0 + two_h);
-  fout[0] = sqrt_det * (gas_gamma * e * lorentz * lorentz - (gas_gamma - 1.0) * e);
-  fout[1] = sqrt_det * gas_gamma * e * lorentz * ur_cov;
-  fout[2] = 0.0;
-  fout[3] = 0.0;
-}
 
 // Radius of the computational coordinate xi in [0, 1]: r = r_lo (r_up/r_lo)^xi.
 void
@@ -135,8 +102,6 @@ create_ctx(void)
   double r_lo = 1.15; // Lower edge (inside the horizon).
   double r_up = 10.0; // Upper edge (inflow).
   double e_inf = 1.0; // Rest-frame energy density far from the hole.
-  double psi_t = 2.0 * sqrt(e_inf); // Rate of the velocity potential, psi = -psi_t t + G(r).
-  double r_inner = mass_bh - sqrt(mass_bh * mass_bh - spin_bh * spin_bh); // Inner horizon r-.
 
   // Simulation parameters.
   int Nr = 32; // Cell count (r-direction).
@@ -160,8 +125,7 @@ create_ctx(void)
     .spin_bh = spin_bh,
     .r_lo = r_lo,
     .r_up = r_up,
-    .psi_t = psi_t,
-    .r_inner = r_inner,
+    .e_inf = e_inf,
     .Nr = Nr,
     .Ntheta = Ntheta,
     .poly_order = poly_order,
@@ -216,8 +180,8 @@ main(int argc, char **argv)
 
   struct gkyl_vlasov_fluid_species fluid = {
     .equation = gr_ultra_rel_euler,
-    .init = evalInit,
-    .ctx = &ctx,
+    .proj_id = GKYL_PROJ_GR_STATIONARY,
+    .stationary = {.id = GKYL_GR_STATIONARY_PETRICH_SHAPIRO_TEUKOLSKY, .energy_inf = ctx.e_inf},
     .bcx = {.lower = {.type = GKYL_SPECIES_COPY}, .upper = {.type = GKYL_SPECIES_FIXED_FUNC}},
   };
 

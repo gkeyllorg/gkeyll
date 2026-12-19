@@ -4,9 +4,14 @@
 #include <gkyl_gr_blackhole.h>
 #include <gkyl_gr_blackhole_isotropic.h>
 #include <gkyl_gr_boyer_lindquist.h>
+#include <gkyl_gr_brill_lindquist.h>
+#include <gkyl_gr_minkowski.h>
+#include <gkyl_gr_neutronstar.h>
 #include <gkyl_lua_utils.h>
 #include <gkyl_lw_priv.h>
 #include <gkyl_util.h>
+
+#include <stdio.h>
 
 // Define options for moments of a distribution function.
 static const struct gkyl_str_int_pair distribution_moms[] = {
@@ -184,7 +189,700 @@ gkyl_lw_get_blackhole(lua_State *L, const char *block)
       L, "%s: \"coordinates\" is \"kerr-schild\", \"boyer-lindquist\" or \"isotropic\"!", block
     );
   }
-  return gkyl_gr_blackhole_new(false, mass, spin, pos_x, pos_y, pos_z);
+  return gkyl_gr_blackhole_inew(&(struct gkyl_gr_blackhole_inp){
+    .mass = mass,
+    .spin = spin,
+    .pos_x = pos_x,
+    .pos_y = pos_y,
+    .pos_z = pos_z,
+    .excision_radius = excision_radius,
+  });
+}
+
+// Magic numbers of the Lua objects of the geometry and spacetime inputs (their first member).
+enum lw_magic_ids {
+  LW_GEOMETRY_MAGIC = 1000, // Geometry of an app.
+  LW_SPACETIME_METRIC_MAGIC, // Metric of a spacetime.
+  LW_SPACETIME_MAGIC // Spacetime of an app.
+};
+
+// Metatable names of the Lua objects of the geometry and spacetime inputs.
+#define LW_GEOMETRY_METATABLE_NM "GkeyllZero.App.Geometry"
+#define LW_SPACETIME_METRIC_METATABLE_NM "GkeyllZero.App.Spacetime.Metric"
+#define LW_SPACETIME_METATABLE_NM "GkeyllZero.App.Spacetime"
+
+// Lua userdata object of the geometry input of an app.
+struct lw_geometry {
+  int magic; // This must be first element in the struct.
+  enum gkyl_chart_kind chart; // Chart.
+  double spheroidal_parameter; // Parameter of the spheroidal chart.
+  int coordinates[3]; // Coordinate of the chart of each direction of the app.
+  bool is_held[3]; // Coordinates of the chart held at a value.
+  double held[3]; // Values of the held coordinates.
+  int num_topology_dirs; // Number of directions the topology lists.
+  struct gkyl_topology_dir topology[GKYL_MAX_CDIM]; // Kind of the edges of each direction.
+  int mapc2p_ref; // Lua registry reference to mapc2p (LUA_NOREF for none).
+  // Lua registry references to the per-direction mappings (LUA_NOREF for none).
+  int mapc2p_pos_ref[GKYL_MAX_CDIM];
+};
+
+// Chart of the geometry table on top of the stack: chart = "cartesian" (the default),
+// "cylindrical", "spherical" or "spheroidal".
+static enum gkyl_chart_kind
+lw_geometry_chart(lua_State *L)
+{
+  const char *name = glua_tbl_get_string(L, "chart", "cartesian");
+  const char *names[4] = {"cartesian", "cylindrical", "spherical", "spheroidal"};
+  enum gkyl_chart_kind kinds[4] = {
+    GKYL_CHART_CART, GKYL_CHART_CYL, GKYL_CHART_SPH, GKYL_CHART_SPHEROIDAL
+  };
+  for (int k = 0; k < 4; ++k) {
+    if (strcmp(name, names[k]) == 0) {
+      return kinds[k];
+    }
+  }
+  luaL_error(
+    L, "Geometry: unknown chart \"%s\" (cartesian, cylindrical, spherical or spheroidal).", name
+  );
+  return GKYL_CHART_CART;
+}
+
+// Names of the coordinates of a chart, in its order.
+static void
+lw_geometry_coord_names(enum gkyl_chart_kind chart, const char *names[3])
+{
+  const char *by_chart[4][3] = {
+    [GKYL_CHART_CART] = {"x", "y", "z"},
+    [GKYL_CHART_CYL] = {"r", "z", "phi"},
+    [GKYL_CHART_SPH] = {"r", "theta", "phi"},
+    [GKYL_CHART_SPHEROIDAL] = {"r", "theta", "phi"},
+  };
+  for (int c = 0; c < 3; ++c) {
+    names[c] = by_chart[chart][c];
+  }
+}
+
+// Coordinates of the directions of the app and held coordinates of the geometry table on top of
+// the stack: coordinates = { "r", "phi" } names the coordinates of the chart of the directions
+// (the order of the chart without it), held = { r = 1.0 } the coordinates held at a value.
+static void
+lw_geometry_coordinates(lua_State *L, struct lw_geometry *geometry)
+{
+  const char *names[3];
+  lw_geometry_coord_names(geometry->chart, names);
+  with_lua_tbl_tbl(L, "coordinates")
+  {
+    int num_named = glua_objlen(L);
+    if (num_named > 3) {
+      luaL_error(L, "Geometry: \"coordinates\" names at most three coordinates!");
+    }
+    bool is_named[3] = {false, false, false};
+    for (int i = 0; i < num_named; ++i) {
+      const char *name = glua_tbl_iget_string(L, i + 1, "");
+      int coord = -1;
+      for (int c = 0; c < 3; ++c) {
+        coord = strcmp(name, names[c]) == 0 ? c : coord;
+      }
+      if (coord < 0 || is_named[coord]) {
+        luaL_error(
+          L,
+          "Geometry: \"coordinates\" names each of \"%s\", \"%s\", \"%s\" at most once (got \"%s\")!",
+          names[0], names[1], names[2], name
+        );
+      }
+      is_named[coord] = true;
+      geometry->coordinates[i] = coord;
+    }
+    // The entries after the named ones repeat the first, which ends the list
+    // (gkyl_chart_dirs).
+    for (int i = num_named; i < 3 && num_named > 0; ++i) {
+      geometry->coordinates[i] = geometry->coordinates[0];
+    }
+  }
+  with_lua_tbl_tbl(L, "held")
+  {
+    for (int c = 0; c < 3; ++c) {
+      geometry->is_held[c] = glua_tbl_has_key(L, names[c]);
+      geometry->held[c] = glua_tbl_get_number(L, names[c], 0.0);
+    }
+  }
+}
+
+// Geometry.new { ... } (gkyl_lw_register_geometry).
+static int
+lw_geometry_new(lua_State *L)
+{
+  struct lw_geometry geometry = {.magic = LW_GEOMETRY_MAGIC};
+  geometry.chart = lw_geometry_chart(L);
+  geometry.spheroidal_parameter = glua_tbl_get_number(L, "spheroidalParameter", 0.0);
+  lw_geometry_coordinates(L, &geometry);
+  geometry.num_topology_dirs = gkyl_lw_get_topology(L, "Geometry", geometry.topology);
+
+  geometry.mapc2p_ref = LUA_NOREF;
+  if (glua_tbl_get_func(L, "mapc2p")) {
+    geometry.mapc2p_ref = luaL_ref(L, LUA_REGISTRYINDEX);
+  }
+  for (int d = 0; d < GKYL_MAX_CDIM; d++) {
+    geometry.mapc2p_pos_ref[d] = LUA_NOREF;
+  }
+  with_lua_tbl_tbl(L, "mapc2pPos")
+  {
+    for (int d = 0; d < GKYL_MAX_CDIM; d++) {
+      if (glua_tbl_iget_tbl(L, d + 1)) {
+        if (glua_tbl_get_func(L, "pmap")) {
+          geometry.mapc2p_pos_ref[d] = luaL_ref(L, LUA_REGISTRYINDEX);
+        }
+      }
+      lua_pop(L, 1);
+    }
+  }
+
+  struct lw_geometry *geometry_lw = lua_newuserdata(L, sizeof(*geometry_lw));
+  *geometry_lw = geometry;
+
+  // Set metatable.
+  luaL_getmetatable(L, LW_GEOMETRY_METATABLE_NM);
+  lua_setmetatable(L, -2);
+
+  // Anchor the constructor's input table as this userdata's environment: any Lua-wrapped objects
+  // it contains then live exactly as long as this object.
+  if (lua_istable(L, 1)) {
+    lua_pushvalue(L, 1);
+    lua_setfenv(L, -2);
+  }
+
+  return 1;
+}
+
+// Geometry constructor.
+static struct luaL_Reg lw_geometry_ctor[] = {{"new", lw_geometry_new}, {0, 0}};
+
+void
+gkyl_lw_register_geometry(lua_State *L, const char *app)
+{
+  char lib_name[128];
+  snprintf(lib_name, sizeof(lib_name), "G0.%s.Geometry", app);
+  luaL_newmetatable(L, LW_GEOMETRY_METATABLE_NM);
+  luaL_register(L, lib_name, lw_geometry_ctor);
+}
+
+void
+gkyl_lw_get_geometry(
+  lua_State *L, const char *app, int cdim, struct gkyl_app_geometry *geometry,
+  struct gkyl_lw_geometry_ctx *ctx
+)
+{
+  struct lw_geometry *geometry_lw = 0;
+  with_lua_tbl_key(L, "geometry")
+  {
+    if (lua_type(L, -1) == LUA_TUSERDATA) {
+      struct lw_geometry *glw = lua_touserdata(L, -1);
+      if (glw->magic == LW_GEOMETRY_MAGIC) {
+        geometry_lw = glw;
+      }
+    }
+  }
+  if (!geometry_lw) {
+    luaL_error(L, "App: \"geometry\" is needed (%s.Geometry.new { topology = { ... } })!", app);
+  }
+  if (geometry_lw->num_topology_dirs != cdim) {
+    luaL_error(
+      L, "App: the topology of the geometry lists %d directions and the grid has %d!",
+      geometry_lw->num_topology_dirs, cdim
+    );
+  }
+  *geometry = (struct gkyl_app_geometry){
+    .chart = geometry_lw->chart,
+    .spheroidal_parameter = geometry_lw->spheroidal_parameter,
+  };
+  for (int c = 0; c < 3; c++) {
+    geometry->coordinates[c] = geometry_lw->coordinates[c];
+    geometry->is_held[c] = geometry_lw->is_held[c];
+    geometry->held[c] = geometry_lw->held[c];
+  }
+  for (int d = 0; d < cdim; d++) {
+    geometry->topology[d] = geometry_lw->topology[d];
+  }
+
+  // Mapping of the (scalar) computational coordinate of each direction that has one.
+  for (int d = 0; d < cdim; d++) {
+    if (geometry_lw->mapc2p_pos_ref[d] != LUA_NOREF) {
+      ctx->mapc2p_pos_ctx[d] = (struct lua_func_ctx){
+        .func_ref = geometry_lw->mapc2p_pos_ref[d],
+        .ndim = 1,
+        .nret = 1,
+        .L = L,
+      };
+      geometry->mapc2p_pos[d].mapc2p_pos_func = gkyl_lw_eval_cb;
+      geometry->mapc2p_pos[d].mapc2p_pos_ctx = &ctx->mapc2p_pos_ctx[d];
+    }
+  }
+
+  if (geometry_lw->mapc2p_ref != LUA_NOREF) {
+    ctx->mapc2p_ctx = (struct lua_func_ctx){
+      .func_ref = geometry_lw->mapc2p_ref,
+      .ndim = cdim,
+      .nret = cdim,
+      .L = L,
+    };
+    geometry->mapc2p = gkyl_lw_eval_cb;
+    geometry->c2p_ctx = &ctx->mapc2p_ctx;
+  }
+}
+
+// Lua userdata object of the metric of a spacetime.
+struct lw_spacetime_metric {
+  int magic; // This must be first element in the struct.
+  struct gkyl_gr_spacetime *spacetime; // Spacetime owned by this object.
+};
+
+// Lua userdata object of the spacetime input of an app.
+struct lw_spacetime {
+  int magic; // This must be first element in the struct.
+  struct gkyl_app_spacetime spacetime; // Input struct of the spacetime.
+};
+
+// Release the spacetime of a metric object.
+static int
+lw_spacetime_metric_gc(lua_State *L)
+{
+  struct lw_spacetime_metric *metric_lw = luaL_checkudata(L, 1, LW_SPACETIME_METRIC_METATABLE_NM);
+  gkyl_gr_spacetime_release(metric_lw->spacetime);
+  return 0;
+}
+
+// Push the metric object of a spacetime on the stack.
+static int
+lw_spacetime_metric_push(lua_State *L, struct gkyl_gr_spacetime *spacetime)
+{
+  struct lw_spacetime_metric *metric_lw = lua_newuserdata(L, sizeof(*metric_lw));
+  metric_lw->magic = LW_SPACETIME_METRIC_MAGIC;
+  metric_lw->spacetime = spacetime;
+  luaL_getmetatable(L, LW_SPACETIME_METRIC_METATABLE_NM);
+  lua_setmetatable(L, -2);
+  return 1;
+}
+
+// Spacetime.Minkowski.new { }.
+static int
+lw_spacetime_minkowski_new(lua_State *L)
+{
+  return lw_spacetime_metric_push(L, gkyl_gr_minkowski_new(false));
+}
+
+// Spacetime.BlackHole.new { ... } (gkyl_lw_get_blackhole).
+static int
+lw_spacetime_blackhole_new(lua_State *L)
+{
+  return lw_spacetime_metric_push(L, gkyl_lw_get_blackhole(L, "Spacetime.BlackHole"));
+}
+
+// Spacetime.NeutronStar.new { ... } (gkyl_lw_register_spacetime).
+static int
+lw_spacetime_neutronstar_new(lua_State *L)
+{
+  struct gkyl_gr_neutronstar_inp inp = {
+    .mass = glua_tbl_get_number(L, "mass", 1.0),
+    .spin = glua_tbl_get_number(L, "spin", 0.0),
+    .mass_quadrupole = glua_tbl_get_number(L, "massQuadrupole", 0.0),
+    .spin_octupole = glua_tbl_get_number(L, "spinOctupole", 0.0),
+    .mass_hexadecapole = glua_tbl_get_number(L, "massHexadecapole", 0.0),
+    .pos_x = glua_tbl_get_number(L, "posX", 0.0),
+    .pos_y = glua_tbl_get_number(L, "posY", 0.0),
+    .pos_z = glua_tbl_get_number(L, "posZ", 0.0),
+    .use_gpu = false,
+  };
+  return lw_spacetime_metric_push(L, gkyl_gr_neutronstar_inew(&inp));
+}
+
+// Spacetime.BrillLindquist.new { ... } (gkyl_lw_register_spacetime).
+static int
+lw_spacetime_brill_lindquist_new(lua_State *L)
+{
+  struct gkyl_gr_brill_lindquist_inp inp = {
+    .mass1 = glua_tbl_get_number(L, "mass1", 1.0),
+    .mass2 = glua_tbl_get_number(L, "mass2", 1.0),
+    .pos_x1 = glua_tbl_get_number(L, "posX1", 0.0),
+    .pos_y1 = glua_tbl_get_number(L, "posY1", 0.0),
+    .pos_z1 = glua_tbl_get_number(L, "posZ1", 0.0),
+    .pos_x2 = glua_tbl_get_number(L, "posX2", 0.0),
+    .pos_y2 = glua_tbl_get_number(L, "posY2", 0.0),
+    .pos_z2 = glua_tbl_get_number(L, "posZ2", 0.0),
+    .use_gpu = false,
+  };
+  return lw_spacetime_metric_push(L, gkyl_gr_brill_lindquist_inew(&inp));
+}
+
+// Arguments of a method of a metric object: the object, then (t, x, y, z) and, for a method that
+// differences the metric, the spacings (dx, dy, dz).
+struct lw_metric_args {
+  struct gkyl_gr_spacetime *spacetime; // Spacetime of the object.
+  double t, x, y, z; // Time and point.
+  double dx, dy, dz; // Spacings of the finite differences.
+};
+
+static struct lw_metric_args
+lw_metric_get_args(lua_State *L, bool has_spacings)
+{
+  struct lw_spacetime_metric *metric_lw = luaL_checkudata(L, 1, LW_SPACETIME_METRIC_METATABLE_NM);
+  struct lw_metric_args args = {
+    .spacetime = metric_lw->spacetime,
+    .t = luaL_checknumber(L, 2),
+    .x = luaL_checknumber(L, 3),
+    .y = luaL_checknumber(L, 4),
+    .z = luaL_checknumber(L, 5),
+  };
+  if (has_spacings) {
+    args.dx = luaL_checknumber(L, 6);
+    args.dy = luaL_checknumber(L, 7);
+    args.dz = luaL_checknumber(L, 8);
+  }
+  return args;
+}
+
+// Row pointers of a 3 x 3 buffer and of a 3 x 3 x 3 buffer, as the spacetime functions take them.
+struct lw_metric_buffer {
+  double vals[27]; // Values.
+  double *rows[9]; // Rows of the values.
+  double **mats[3]; // The three 3 x 3 blocks of rows.
+};
+
+static void
+lw_metric_buffer_init(struct lw_metric_buffer *buffer)
+{
+  for (int i = 0; i < 9; ++i) {
+    buffer->rows[i] = &buffer->vals[3 * i];
+  }
+  for (int i = 0; i < 3; ++i) {
+    buffer->mats[i] = &buffer->rows[3 * i];
+  }
+}
+
+// Push a table of 3 numbers.
+static void
+lw_metric_push_vec(lua_State *L, const double *vec)
+{
+  lua_createtable(L, 3, 0);
+  for (int i = 0; i < 3; i++) {
+    lua_pushnumber(L, vec[i]);
+    lua_rawseti(L, -2, i + 1);
+  }
+}
+
+// Push a table of 3 tables of 3 numbers.
+static void
+lw_metric_push_mat(lua_State *L, double **mat)
+{
+  lua_createtable(L, 3, 0);
+  for (int i = 0; i < 3; i++) {
+    lw_metric_push_vec(L, mat[i]);
+    lua_rawseti(L, -2, i + 1);
+  }
+}
+
+static int
+lw_metric_spatial_metric_tensor(lua_State *L)
+{
+  struct lw_metric_args args = lw_metric_get_args(L, false);
+  struct lw_metric_buffer buffer;
+  lw_metric_buffer_init(&buffer);
+  double **mat = buffer.mats[0];
+  args.spacetime->spatial_metric_tensor_func(args.spacetime, args.t, args.x, args.y, args.z, &mat);
+  lw_metric_push_mat(L, mat);
+  return 1;
+}
+
+static int
+lw_metric_inv_spatial_metric_tensor(lua_State *L)
+{
+  struct lw_metric_args args = lw_metric_get_args(L, false);
+  struct lw_metric_buffer buffer;
+  lw_metric_buffer_init(&buffer);
+  double **mat = buffer.mats[0];
+  args.spacetime->spatial_inv_metric_tensor_func(
+    args.spacetime, args.t, args.x, args.y, args.z, &mat
+  );
+  lw_metric_push_mat(L, mat);
+  return 1;
+}
+
+static int
+lw_metric_spatial_metric_det(lua_State *L)
+{
+  struct lw_metric_args args = lw_metric_get_args(L, false);
+  double det;
+  args.spacetime->spatial_metric_det_func(args.spacetime, args.t, args.x, args.y, args.z, &det);
+  lua_pushnumber(L, det);
+  return 1;
+}
+
+static int
+lw_metric_lapse_function(lua_State *L)
+{
+  struct lw_metric_args args = lw_metric_get_args(L, false);
+  double lapse;
+  args.spacetime->lapse_function_func(args.spacetime, args.t, args.x, args.y, args.z, &lapse);
+  lua_pushnumber(L, lapse);
+  return 1;
+}
+
+static int
+lw_metric_shift_vector(lua_State *L)
+{
+  struct lw_metric_args args = lw_metric_get_args(L, false);
+  double vals[3], *vec = vals;
+  args.spacetime->shift_vector_func(args.spacetime, args.t, args.x, args.y, args.z, &vec);
+  lw_metric_push_vec(L, vec);
+  return 1;
+}
+
+static int
+lw_metric_excision_region(lua_State *L)
+{
+  struct lw_metric_args args = lw_metric_get_args(L, false);
+  bool in_excision_region;
+  args.spacetime->excision_region_func(
+    args.spacetime, args.t, args.x, args.y, args.z, &in_excision_region
+  );
+  lua_pushboolean(L, in_excision_region);
+  return 1;
+}
+
+static int
+lw_metric_conformal_factor(lua_State *L)
+{
+  struct lw_metric_args args = lw_metric_get_args(L, false);
+  double factor;
+  args.spacetime->conformal_factor_func(args.spacetime, args.t, args.x, args.y, args.z, &factor);
+  lua_pushnumber(L, factor);
+  return 1;
+}
+
+static int
+lw_metric_bssn_conformal_factor(lua_State *L)
+{
+  struct lw_metric_args args = lw_metric_get_args(L, false);
+  double factor;
+  args.spacetime->bssn_conformal_factor_func(
+    args.spacetime, args.t, args.x, args.y, args.z, &factor
+  );
+  lua_pushnumber(L, factor);
+  return 1;
+}
+
+static int
+lw_metric_extrinsic_curvature_tensor(lua_State *L)
+{
+  struct lw_metric_args args = lw_metric_get_args(L, true);
+  struct lw_metric_buffer buffer;
+  lw_metric_buffer_init(&buffer);
+  double **mat = buffer.mats[0];
+  args.spacetime->extrinsic_curvature_tensor_func(
+    args.spacetime, args.t, args.x, args.y, args.z, args.dx, args.dy, args.dz, &mat
+  );
+  lw_metric_push_mat(L, mat);
+  return 1;
+}
+
+static int
+lw_metric_lapse_function_der(lua_State *L)
+{
+  struct lw_metric_args args = lw_metric_get_args(L, true);
+  double vals[3], *vec = vals;
+  args.spacetime->lapse_function_der_func(
+    args.spacetime, args.t, args.x, args.y, args.z, args.dx, args.dy, args.dz, &vec
+  );
+  lw_metric_push_vec(L, vec);
+  return 1;
+}
+
+static int
+lw_metric_shift_vector_der(lua_State *L)
+{
+  struct lw_metric_args args = lw_metric_get_args(L, true);
+  struct lw_metric_buffer buffer;
+  lw_metric_buffer_init(&buffer);
+  double **mat = buffer.mats[0];
+  args.spacetime->shift_vector_der_func(
+    args.spacetime, args.t, args.x, args.y, args.z, args.dx, args.dy, args.dz, &mat
+  );
+  lw_metric_push_mat(L, mat);
+  return 1;
+}
+
+static int
+lw_metric_spatial_metric_tensor_der(lua_State *L)
+{
+  struct lw_metric_args args = lw_metric_get_args(L, true);
+  struct lw_metric_buffer buffer;
+  lw_metric_buffer_init(&buffer);
+  double ***mats = buffer.mats;
+  args.spacetime->spatial_metric_tensor_der_func(
+    args.spacetime, args.t, args.x, args.y, args.z, args.dx, args.dy, args.dz, &mats
+  );
+  lua_createtable(L, 3, 0);
+  for (int i = 0; i < 3; i++) {
+    lw_metric_push_mat(L, mats[i]);
+    lua_rawseti(L, -2, i + 1);
+  }
+  return 1;
+}
+
+static int
+lw_metric_conformal_factor_der(lua_State *L)
+{
+  struct lw_metric_args args = lw_metric_get_args(L, true);
+  double vals[3], *vec = vals;
+  args.spacetime->conformal_factor_der_func(
+    args.spacetime, args.t, args.x, args.y, args.z, args.dx, args.dy, args.dz, &vec
+  );
+  lw_metric_push_vec(L, vec);
+  return 1;
+}
+
+static int
+lw_metric_bssn_conformal_factor_der(lua_State *L)
+{
+  struct lw_metric_args args = lw_metric_get_args(L, true);
+  double vals[3], *vec = vals;
+  args.spacetime->bssn_conformal_factor_der_func(
+    args.spacetime, args.t, args.x, args.y, args.z, args.dx, args.dy, args.dz, &vec
+  );
+  lw_metric_push_vec(L, vec);
+  return 1;
+}
+
+static int
+lw_metric_bssn_conformal_factor_der2(lua_State *L)
+{
+  struct lw_metric_args args = lw_metric_get_args(L, true);
+  struct lw_metric_buffer buffer;
+  lw_metric_buffer_init(&buffer);
+  double **mat = buffer.mats[0];
+  args.spacetime->bssn_conformal_factor_der2_func(
+    args.spacetime, args.t, args.x, args.y, args.z, args.dx, args.dy, args.dz, &mat
+  );
+  lw_metric_push_mat(L, mat);
+  return 1;
+}
+
+// Methods of a metric object.
+static struct luaL_Reg lw_metric_funcs[] = {
+  {"spatialMetricTensor", lw_metric_spatial_metric_tensor},
+  {"invSpatialMetricTensor", lw_metric_inv_spatial_metric_tensor},
+  {"spatialMetricDeterminant", lw_metric_spatial_metric_det},
+  {"lapseFunction", lw_metric_lapse_function},
+  {"shiftVector", lw_metric_shift_vector},
+  {"excisionRegion", lw_metric_excision_region},
+  {"conformalFactor", lw_metric_conformal_factor},
+  {"bssnConformalFactor", lw_metric_bssn_conformal_factor},
+  {"extrinsicCurvatureTensor", lw_metric_extrinsic_curvature_tensor},
+  {"lapseFunctionDer", lw_metric_lapse_function_der},
+  {"shiftVectorDer", lw_metric_shift_vector_der},
+  {"spatialMetricTensorDer", lw_metric_spatial_metric_tensor_der},
+  {"conformalFactorDer", lw_metric_conformal_factor_der},
+  {"bssnConformalFactorDer", lw_metric_bssn_conformal_factor_der},
+  {"bssnConformalFactorDer2", lw_metric_bssn_conformal_factor_der2},
+  {0, 0}
+};
+
+// Spacetime.new { ... } (gkyl_lw_register_spacetime).
+static int
+lw_spacetime_new(lua_State *L)
+{
+  if (glua_tbl_get_bool(L, "evolve", false)) {
+    return luaL_error(L, "Spacetime: \"evolve\" must be false; the metric is fixed!");
+  }
+  struct gkyl_app_spacetime spacetime = {};
+  with_lua_tbl_key(L, "metric")
+  {
+    if (lua_type(L, -1) == LUA_TUSERDATA) {
+      struct lw_spacetime_metric *metric_lw = lua_touserdata(L, -1);
+      if (metric_lw->magic == LW_SPACETIME_METRIC_MAGIC) {
+        spacetime.metric = metric_lw->spacetime;
+      }
+    }
+  }
+  spacetime.use_excision = glua_tbl_get_bool(L, "excision", false);
+  spacetime.frame_rotation = glua_tbl_get_number(L, "frameRotation", 0.0);
+  if (!spacetime.metric && spacetime.frame_rotation == 0.0) {
+    return luaL_error(
+      L, "Spacetime: \"metric\" is needed (Spacetime.Minkowski.new, BlackHole.new, "
+         "NeutronStar.new or BrillLindquist.new)!"
+    );
+  }
+
+  struct lw_spacetime *spacetime_lw = lua_newuserdata(L, sizeof(*spacetime_lw));
+  spacetime_lw->magic = LW_SPACETIME_MAGIC;
+  spacetime_lw->spacetime = spacetime;
+
+  // Set metatable.
+  luaL_getmetatable(L, LW_SPACETIME_METATABLE_NM);
+  lua_setmetatable(L, -2);
+
+  // Anchor the constructor's input table as this userdata's environment: the metric object lives
+  // as long as this object.
+  if (lua_istable(L, 1)) {
+    lua_pushvalue(L, 1);
+    lua_setfenv(L, -2);
+  }
+
+  return 1;
+}
+
+// Spacetime constructors.
+static struct luaL_Reg lw_spacetime_ctor[] = {{"new", lw_spacetime_new}, {0, 0}};
+static struct luaL_Reg lw_spacetime_minkowski_ctor[] = {{"new", lw_spacetime_minkowski_new}, {0, 0}};
+static struct luaL_Reg lw_spacetime_blackhole_ctor[] = {{"new", lw_spacetime_blackhole_new}, {0, 0}};
+static struct luaL_Reg lw_spacetime_neutronstar_ctor[] = {
+  {"new", lw_spacetime_neutronstar_new},
+  {0, 0}
+};
+static struct luaL_Reg lw_spacetime_brill_lindquist_ctor[] = {
+  {"new", lw_spacetime_brill_lindquist_new},
+  {0, 0}
+};
+
+void
+gkyl_lw_register_spacetime(lua_State *L, const char *app)
+{
+  luaL_newmetatable(L, LW_SPACETIME_METATABLE_NM);
+  lua_pop(L, 1);
+
+  luaL_newmetatable(L, LW_SPACETIME_METRIC_METATABLE_NM);
+  lua_pushstring(L, "__gc");
+  lua_pushcfunction(L, lw_spacetime_metric_gc);
+  lua_settable(L, -3);
+  lua_pushvalue(L, -1);
+  lua_setfield(L, -2, "__index");
+  luaL_register(L, NULL, lw_metric_funcs);
+  lua_pop(L, 1);
+
+  const char *names[5] = {"", ".Minkowski", ".BlackHole", ".NeutronStar", ".BrillLindquist"};
+  const struct luaL_Reg *ctors[5] = {
+    lw_spacetime_ctor, lw_spacetime_minkowski_ctor, lw_spacetime_blackhole_ctor,
+    lw_spacetime_neutronstar_ctor, lw_spacetime_brill_lindquist_ctor
+  };
+  for (int k = 0; k < 5; ++k) {
+    char lib_name[128];
+    snprintf(lib_name, sizeof(lib_name), "G0.%s.Spacetime%s", app, names[k]);
+    luaL_register(L, lib_name, ctors[k]);
+    lua_pop(L, 1);
+  }
+}
+
+void
+gkyl_lw_get_spacetime(lua_State *L, struct gkyl_app_spacetime *spacetime)
+{
+  with_lua_tbl_key(L, "spacetime")
+  {
+    if (lua_type(L, -1) == LUA_TUSERDATA) {
+      struct lw_spacetime *spacetime_lw = lua_touserdata(L, -1);
+      if (spacetime_lw->magic == LW_SPACETIME_MAGIC) {
+        *spacetime = spacetime_lw->spacetime;
+      }
+    }
+  }
 }
 
 void

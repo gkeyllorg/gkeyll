@@ -88,6 +88,21 @@ vm_species_collisionless_rhs_enabled(
   app->stat.species_rhs_tm += gkyl_time_diff_now_sec(wst);
 }
 
+// Collisionless terms of a species with reflecting walls: the flux that left through the walls
+// returns.
+static void
+vm_species_collisionless_rhs_walls(
+  gkyl_vlasov_app *app, struct vm_species *vms, struct vm_collisionless *cls,
+  const struct gkyl_array *fin, const struct gkyl_array *em, struct gkyl_array *rhs
+)
+{
+  vm_species_collisionless_rhs_enabled(app, vms, cls, fin, em, rhs);
+
+  struct timespec wst = gkyl_wall_clock();
+  gkyl_dg_vlasov_wall_advance(cls->wall, fin, rhs);
+  app->stat.species_rhs_tm += gkyl_time_diff_now_sec(wst);
+}
+
 static void
 vm_species_collisionless_rhs_disabled(
   gkyl_vlasov_app *app, struct vm_species *vms, struct vm_collisionless *cls,
@@ -95,6 +110,70 @@ vm_species_collisionless_rhs_disabled(
 )
 {
   // Do nothing.
+}
+
+// Context of vm_species_wall_point.
+struct vm_species_wall_ctx {
+  const struct gkyl_vlasov_app *app; // Vlasov app.
+  const struct vm_species *vms; // Species.
+};
+
+// Hamiltonian of a particle of a species with a triad or canonical Poisson-bracket model at a
+// point of a wall (gkyl_dg_vlasov_wall_point_t).
+static void
+vm_species_wall_point(
+  int dir, int edge, const double *xc, struct gkyl_dg_vlasov_wall_point *wall_point, void *ctx
+)
+{
+  const struct vm_species_wall_ctx *wc = ctx;
+  const struct vm_species *vms = wc->vms;
+  double xcomp[3] = {0.0}, xphys[3] = {0.0};
+  for (int d = 0; d < wc->app->cdim; ++d) {
+    xcomp[d] = xc[d];
+  }
+  vm_pos_c2p(xcomp, xphys, wc->app->pos_map);
+  bool is_triad = vms->model_id == GKYL_MODEL_TRIAD_GR;
+  bool is_rel = vms->model_id != GKYL_MODEL_CANONICAL_PB;
+  gkyl_vlasov_chart_geom_wall_point(
+    &vms->chart_geom_ctx, is_triad, is_rel, 0.0, xphys, wall_point->mom_metric, wall_point->shift
+  );
+}
+
+// Updater of the reflecting walls of a species on the edges this rank holds (NULL without one).
+// The triad model of flat space and the models without a geometry have the identity Hamiltonian
+// in their momenta; the others take theirs from the geometry of the chart.
+static struct gkyl_dg_vlasov_wall *
+vm_species_collisionless_wall_new(
+  const struct gkyl_vlasov_app *app, const struct vm_species *vms,
+  const struct vm_collisionless *cls
+)
+{
+  bool has_geom = vms->model_id == GKYL_MODEL_TRIAD_GR ||
+                  vms->model_id == GKYL_MODEL_CANONICAL_PB ||
+                  vms->model_id == GKYL_MODEL_CANONICAL_PB_GR;
+  struct vm_species_wall_ctx wall_ctx = {.app = app, .vms = vms};
+  struct gkyl_dg_vlasov_wall_inp inp = {
+    .phase_grid = &vms->grid,
+    .phase_basis = &vms->basis,
+    .cdim = app->cdim,
+    .phase_range = &vms->local,
+    .equation = cls->eqn,
+    .vel_map = vms->vel_map,
+    .is_rel = vms->model_id == GKYL_MODEL_SR || vms->model_id == GKYL_MODEL_TRIAD_GR ||
+              vms->model_id == GKYL_MODEL_CANONICAL_PB_GR,
+    .wall_point = has_geom ? vm_species_wall_point : 0,
+    .wall_point_ctx = &wall_ctx,
+    .use_gpu = app->use_gpu,
+  };
+  bool has_wall = false;
+  for (int d = 0; d < app->cdim; ++d) {
+    inp.is_wall[d][0] = vms->lower_bc[d].type == GKYL_SPECIES_REFLECT &&
+                        app->local.lower[d] == app->global.lower[d];
+    inp.is_wall[d][1] = vms->upper_bc[d].type == GKYL_SPECIES_REFLECT &&
+                        app->local.upper[d] == app->global.upper[d];
+    has_wall = has_wall || inp.is_wall[d][0] || inp.is_wall[d][1];
+  }
+  return has_wall ? gkyl_dg_vlasov_wall_inew(&inp) : 0;
 }
 
 bool
@@ -327,7 +406,10 @@ vm_species_collisionless_init(
     &vms->grid, &vms->basis, cls->eqn, num_up_dirs, up_dirs, zero_flux_flags, 1, app->use_gpu
   );
 
-  cls->rhs_func = vm_species_collisionless_rhs_enabled;
+  cls->wall = vm_species_collisionless_wall_new(app, vms, cls);
+
+  cls->rhs_func = cls->wall ? vm_species_collisionless_rhs_walls :
+                              vm_species_collisionless_rhs_enabled;
   if (vms->info.no_collisionless_terms) {
     cls->rhs_func = vm_species_collisionless_rhs_disabled;
   }
@@ -391,5 +473,8 @@ vm_species_collisionless_release(
   gkyl_array_release(cls->vel_flux_surf);
   gkyl_array_release(cls->vel_rate_surf);
   gkyl_hyper_dg_release(cls->slvr);
+  if (cls->wall) {
+    gkyl_dg_vlasov_wall_release(cls->wall);
+  }
   gkyl_dg_eqn_release(cls->eqn);
 }

@@ -1,15 +1,16 @@
 // Wald's stationary magnetosphere of a Schwarzschild black hole with the general-relativistic
 // Maxwell solver (2x). Kerr-Schild (r, theta) geometry with M = 1; the uniform-at-infinity magnetic
-// field B_0 = 1 threading the hole is an exact stationary vacuum solution (Wald 1974, B_0 along +z;
-// Komissarov 2004 [MNRAS 350, 427], Eqs. 101-102, gives B_0 along -z), held at the radial
-// boundaries by fixed-function conditions with pole conditions at theta = 0 and pi. Advanced for
-// five time units, the field must remain stationary. A power-law position map concentrates the
-// radial cells toward the horizon. Upwind flux of the Riemann problem in the locally flat frame of
-// each face (the Lax flux through the faces on the theta poles); variant of
-// rt_dg_gr_maxwell_posmap_wald_2x with the other Riemann solver. Over five time units the field
-// changes by 1.6e-4 in the relative L2 norm of the expansion coefficients of all its components
-// (D_phi by 7e-4, B by 9e-8), and the field-energy time series stays constant to within 2e-11 (in
-// these curvilinear coordinates it is not the conserved energy, but the field is stationary).
+// field B_0 = 1 threading the hole is an exact stationary vacuum solution, the Wald state of
+// gkyl_gr_stationary (GKYL_GR_STATIONARY_WALD; Wald 1974, B_0 along +z; Komissarov 2004 [MNRAS 350,
+// 427], Eqs. 101-102, gives B_0 along -z), held at the radial boundaries by fixed-function
+// conditions with pole conditions at theta = 0 and pi. Advanced for five time units, the field must
+// remain stationary. A power-law position map concentrates the radial cells toward the horizon.
+// Upwind flux of the Riemann problem in the locally flat frame of each face (the Lax flux through
+// the faces on the theta poles); variant of rt_dg_gr_maxwell_posmap_wald_2x with the other Riemann
+// solver. Over five time units the field changes by 1.6e-4 in the relative L2 norm of the expansion
+// coefficients of all its components (D_phi by 7e-4, B by 9e-8), and the field-energy time series
+// stays constant to within 2e-11 (in these curvilinear coordinates it is not the conserved energy,
+// but the field is stationary).
 
 #include <math.h>
 #include <stdio.h>
@@ -110,34 +111,6 @@ create_ctx(void)
   return ctx;
 }
 
-void
-evalFieldInit(double t, const double *GKYL_RESTRICT xn, double *GKYL_RESTRICT fout, void *ctx)
-{
-  struct wald_ctx *app = ctx;
-  double r = xn[0], theta = xn[1];
-  double M = app->mass_bh;
-  double B_0 = app->B_0;
-
-  // Wald's stationary magnetosphere of a Schwarzschild black hole in Kerr-Schild coordinates
-  // (Wald 1974, B_0 along +z; Komissarov 2004 [MNRAS 350, 427], Eqs. 101-102, gives B_0 along -z):
-  // contravariant D^i and B^i. The vacuum constitutive relations give a non-zero D^phi even though
-  // the field is purely magnetic at infinity.
-  double fac = sqrt(1.0 + 2.0 * M / r);
-  double Dphi = 2.0 * M * B_0 / (r * r * fac);
-  double Br = B_0 * cos(theta) / fac;
-  double Btheta = -B_0 * sin(theta) / (r * fac);
-
-  // Set fields (D^i, B^i) and correction potentials.
-  fout[0] = 0.0;
-  fout[1] = 0.0;
-  fout[2] = Dphi;
-  fout[3] = Br;
-  fout[4] = Btheta;
-  fout[5] = 0.0;
-  fout[6] = 0.0;
-  fout[7] = 0.0;
-}
-
 // Power-law position map in r: finest cells at the inner boundary (the horizon side).
 void
 mapc2p_pos_r(double t, const double *GKYL_RESTRICT xc, double *GKYL_RESTRICT xp, void *ctx)
@@ -188,8 +161,8 @@ main(int argc, char **argv)
     .K_psi = 1.0, // Damping constant (magnetic field).
     .use_geom_sources = true, // Geometric source terms of the curvilinear geometry.
 
-    .init = evalFieldInit,
-    .ctx = &ctx,
+    .proj_id = GKYL_PROJ_GR_STATIONARY,
+    .stationary = {.id = GKYL_GR_STATIONARY_WALD, .field_inf = ctx.B_0},
     .bcx = {.lower = {.type = GKYL_FIELD_FIXED_FUNC}, .upper = {.type = GKYL_FIELD_FIXED_FUNC}},
   };
 

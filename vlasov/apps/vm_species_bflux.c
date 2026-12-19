@@ -79,6 +79,10 @@ vm_species_bflux_init(
   int num_mom = gkyl_mom_type_num_mom(bflux->mom_type);
   bflux->red_mom = app->use_gpu ? gkyl_cu_malloc(num_mom * sizeof(double)) :
                                   gkyl_malloc(num_mom * sizeof(double));
+  for (int i = 0; i < app->cdim; ++i) {
+    bflux->loss_fac[2 * i] = vms->lower_bc[i].type == GKYL_SPECIES_REFLECT ? 0.0 : 1.0;
+    bflux->loss_fac[2 * i + 1] = vms->upper_bc[i].type == GKYL_SPECIES_REFLECT ? 0.0 : 1.0;
+  }
 }
 
 // computes rhs of the boundary flux
@@ -111,6 +115,8 @@ vm_species_bflux_rhs(
     gkyl_array_copy_range_to_range(
       bflux->flux_arr[2 * j + 1], rhs, &bflux->flux_r[2 * j + 1], &vms->upper_ghost[j]
     );
+    gkyl_array_scale(bflux->flux_arr[2 * j], bflux->loss_fac[2 * j]);
+    gkyl_array_scale(bflux->flux_arr[2 * j + 1], bflux->loss_fac[2 * j + 1]);
 
     gkyl_mom_calc_advance(
       bflux->integ_moms[2 * j], &bflux->flux_r[2 * j], &bflux->conf_r[2 * j],

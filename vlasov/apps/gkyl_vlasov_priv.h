@@ -755,6 +755,22 @@ double vm_geom_wall_mixing(
 );
 
 /**
+ * How far the leg of the triad of the direction of an edge of the grid is from the normal of the
+ * edge, at the centers of the faces of the edge this rank holds: the largest
+ * gkyl_vlasov_chart_geom_triad_wall_mixing.
+ *
+ * @param app Vlasov app.
+ * @param geom_ctx Chart, spacetime, mapping and number of velocity directions of the species.
+ * @param dir Direction of the edge.
+ * @param edge Edge: 0 lower, 1 upper.
+ * @return Largest measure (0: the leg is the normal, or this rank does not hold the edge).
+ */
+double vm_geom_triad_wall_mixing(
+  const struct gkyl_vlasov_app *app, const struct gkyl_vlasov_chart_geom_ctx *geom_ctx, int dir,
+  int edge
+);
+
+/**
  * Delete resources used in geom.
  *
  * @param app Vlasov app object

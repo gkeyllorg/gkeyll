@@ -3,19 +3,18 @@
 -- order 1, positivity limiter, geometric source inside each stage) and HLLC in the locally flat
 -- frame of each face, in the spherical chart (r), on the equator, of Kerr-Schild coordinates (alpha
 -- = (1 + 2M/r)^(-1/2), beta^r = 2M/(r + 2M), gamma_rr = 1 + 2M/r, sqrt(gamma) = r^2 sin(theta)
--- sqrt(gamma_rr)).
--- Stationary spherical flow conserves r^2 rho u^r = -Mdot and h u_t = -B, with u_t^2 = 1 - 2M/r +
--- (u^r)^2 and p = K rho^gas_gamma; the sonic point is at r = 20 (u^2 = M/(2r), cs^2 = u^2/(1 - 3u^2)
--- there) with rest-mass density 1, and the flow is supersonic inside it: the state at r is the root
--- rho below the sonic density of that radius of (B/h)^2 - Mdot^2/(rho^2 r^4) - (1 - 2M/r)
--- (bisection). The grid is uniform in r on [1, 10]; the inner edge is inside the horizon (r = 2),
--- where every characteristic leaves (copy), and the outer edge holds the exact state (fixed
--- function); to t = 20.
--- The state is sqrt(gamma) [D, S_r, S_theta, S_phi, tau], momentum index down in the basis of the
--- chart. Variant of rt_dg_gr_euler_sph_michel_1x with the other Riemann solver.
--- At t = 20 the L1 difference between the cell averages and the cell averages of the exact solution,
--- over the L1 norm of the latter, is 2.5e-5 (sqrt(gamma) D), 3.8e-5 (sqrt(gamma) S_r) and 2.0e-5
--- (sqrt(gamma) tau).
+-- sqrt(gamma_rr)). Stationary spherical flow conserves r^2 rho u^r = -Mdot and h u_t = -B, with
+-- u_t^2 = 1 - 2M/r + (u^r)^2 and p = K rho^gas_gamma; the sonic point is at r = 20 (u^2 = M/(2r),
+-- cs^2 = u^2/(1 - 3u^2) there) with rest-mass density 1, and the flow is supersonic inside it: the
+-- state at r is the root rho below the sonic density of that radius of (B/h)^2 - Mdot^2/(rho^2 r^4)
+-- - (1 - 2M/r) (bisection). It is the Michel state of gkyl_gr_stationary
+-- (GKYL_GR_STATIONARY_MICHEL). The grid is uniform in r on [1, 10]; the inner edge is inside the
+-- horizon (r = 2), where every characteristic leaves (copy), and the outer edge holds the exact
+-- state (fixed function); to t = 20. The state is sqrt(gamma) [D, S_r, S_theta, S_phi, tau],
+-- momentum index down in the basis of the chart. Variant of rt_dg_gr_euler_sph_michel_1x with the
+-- other Riemann solver. At t = 20 the L1 difference between the cell averages and the cell averages
+-- of the exact solution, over the L1 norm of the latter, is 2.5e-5 (sqrt(gamma) D), 3.8e-5
+-- (sqrt(gamma) S_r) and 2.0e-5 (sqrt(gamma) tau).
 
 local Vlasov = G0.Vlasov
 local GREuler = G0.Vlasov.Eq.GREuler
@@ -28,11 +27,6 @@ r_lo = 1.0 -- Lower edge (inside the horizon).
 r_up = 10.0 -- Upper edge (inflow).
 r_sonic = 20.0 -- Sonic radius.
 rho_sonic = 1.0 -- Rest-mass density at the sonic radius.
-u2_sonic = mass_bh / (2.0 * r_sonic) -- Square of the four-velocity u^r at the sonic radius.
-cs2_sonic = u2_sonic / (1.0 - 3.0 * u2_sonic) -- Square of the sound speed at the sonic radius.
-kappa = cs2_sonic / (gas_gamma - cs2_sonic * gas_gamma / (gas_gamma - 1.0)) / rho_sonic ^ (gas_gamma - 1.0) -- Entropy constant K, p = K rho^gas_gamma.
-mdot = r_sonic * r_sonic * rho_sonic * math.sqrt(u2_sonic) -- Mass flux, r^2 rho u^r = -mdot.
-bern = (1.0 + gas_gamma / (gas_gamma - 1.0) * kappa * rho_sonic ^ (gas_gamma - 1.0)) * math.sqrt(1.0 - 3.0 * u2_sonic) -- Bernoulli constant, h u_t = -bern.
 
 -- Simulation parameters.
 Nr = 64 -- Cell count (r-direction).
@@ -48,73 +42,6 @@ integrated_mom_calcs = GKYL_MAX_INT -- Number of times to calculate integrated m
 integrated_L2_f_calcs = GKYL_MAX_INT -- Number of times to calculate L2 norm of distribution function.
 dt_failure_tol = 1.0e-4 -- Minimum allowable fraction of initial time-step.
 num_failures_max = 20 -- Maximum allowable number of consecutive small time-steps.
-
--- Root of an increasing function f in (lo, hi) by bisection.
-local function bisect(f, lo, hi)
-  for i = 1, 100 do
-    local mid = 0.5 * (lo + hi)
-    if f(mid) < 0.0 then
-      lo = mid
-    else
-      hi = mid
-    end
-  end
-  return 0.5 * (lo + hi)
-end
-
--- Specific enthalpy of the gas on the adiabat at rest-mass density rho.
-local function enthalpy(rho)
-  return 1.0 + gas_gamma / (gas_gamma - 1.0) * kappa * rho ^ (gas_gamma - 1.0)
-end
-
--- Rest-mass density of the supersonic branch of the flow at the radius r.
-local function michelRho(r)
-  -- Minus the sonic function Mdot^2/(rho^2 r^4) - c_s^2 (B/h)^2, increasing through the sonic density.
-  local minusSonic = function (rho)
-    local h = enthalpy(rho)
-    local cs2 = gas_gamma * kappa * rho ^ (gas_gamma - 1.0) / h
-    return cs2 * bern * bern / (h * h) - mdot * mdot / (rho * rho * r ^ 4)
-  end
-  -- Sonic density of this radius.
-  local rho_hi, rho_lo = rho_sonic, rho_sonic
-  while minusSonic(rho_hi) < 0.0 do
-    rho_hi = 2.0 * rho_hi
-  end
-  while minusSonic(rho_lo) > 0.0 do
-    rho_lo = 0.5 * rho_lo
-  end
-  local rho_s = bisect(minusSonic, rho_lo, rho_hi)
-
-  -- Supersonic root below the sonic density.
-  local flowFunc = function (rho)
-    local h = enthalpy(rho)
-    return bern * bern / (h * h) - mdot * mdot / (rho * rho * r ^ 4) - (1.0 - 2.0 * mass_bh / r)
-  end
-  return bisect(flowFunc, 1.0e-14 * rho_s, rho_s)
-end
-
-local function evalInit(t, xn)
-  local r = xn[1]
-  local sin_th = 1.0
-
-  local rho = michelRho(r)
-  local p = kappa * rho ^ gas_gamma
-  local ur = -mdot / (rho * r * r)
-
-  -- Velocity v^r of the Eulerian observer: u^t is the root of g_tt (u^t)^2 + 2 g_tr u^t u^r +
-  -- g_rr (u^r)^2 = -1 continuous through the horizon.
-  local hh = mass_bh / r
-  local grr = 1.0 + 2.0 * hh
-  local a, b, c = -(1.0 - 2.0 * hh), 4.0 * hh * ur, grr * ur * ur + 1.0
-  local ut = 2.0 * c / (-b + math.sqrt(b * b - 4.0 * a * c))
-  local vr = (ur / ut + 2.0 * hh / grr) * math.sqrt(grr)
-
-  -- Conserved state sqrt(gamma) [D, S_r, S_theta, S_phi, tau].
-  local lorentz = 1.0 / math.sqrt(1.0 - grr * vr * vr)
-  local rhw2 = (rho + gas_gamma / (gas_gamma - 1.0) * p) * lorentz * lorentz
-  local sqrt_det = r * r * sin_th * math.sqrt(grr)
-  return sqrt_det * rho * lorentz, sqrt_det * rhw2 * grr * vr, 0.0, 0.0, sqrt_det * (rhw2 - p - rho * lorentz)
-end
 
 -- Fluid equations.
 gr_euler = GREuler.new { gasGamma = gas_gamma, rpType = "hllc" }
@@ -158,8 +85,12 @@ vlasovApp = Vlasov.App.new {
   gr_euler = Vlasov.FluidSpecies.new {
     equation = gr_euler,
 
-    -- Initial conditions function.
-    init = evalInit,
+    -- Initial conditions: a stationary state.
+    stationary = {
+      state = G0.Stationary.Michel,
+      refDensity = rho_sonic,
+      sonicRadius = r_sonic,
+    },
     bcx = { lower = { type = G0.SpeciesBc.bcCopy }, upper = { type = G0.SpeciesBc.bcFixedFunc } }, -- Lower and upper boundary conditions (r-direction).
   },
 

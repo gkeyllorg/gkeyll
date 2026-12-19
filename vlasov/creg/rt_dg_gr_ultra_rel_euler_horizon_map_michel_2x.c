@@ -4,28 +4,28 @@
 // stage) and the Lax flux with the largest speed in the curved coordinates, on a grid mapped
 // (mapc2p) into the cylindrical chart (R, Z) of Kerr-Schild coordinates, with r = sqrt(R^2 + Z^2)
 // (alpha = (1 + 2M/r)^(-1/2), beta^R = 2M R/(r (r + 2M)), beta^Z = 2M Z/(r (r + 2M)) and dl^2 =
-// dR^2 + dZ^2 + R^2 dphi^2 + (2M/r) dr^2, so sqrt(gamma) = R sqrt(1 + 2M/r)).
-// With n = e^(1/gas_gamma), stationary spherical flow conserves r^2 n u^r = -Ndot and n^(gas_gamma
-// - 1) u_t = -B, with u_t^2 = 1 - 2M/r + (u^r)^2 (the flow of F. C. Michel (1972), "Accretion of
-// matter by condensed objects", Astrophysics and Space Science 15 (1): 153-160, for this gas). The
-// sound speed is sqrt(gas_gamma - 1), so the sonic point, where (u^r)^2 = M/(2r) = (gas_gamma -
-// 1)/(3 gas_gamma - 2), is at r = 3M for every accretion rate; e = 1 there, and the flow is
-// subsonic outside it and supersonic inside: the state at r is the root n of (B/n^(gas_gamma -
-// 1))^2 - Ndot^2/(n^2 r^4) - (1 - 2M/r) above the sonic value of that radius for r > 3M and below
-// it for r < 3M (bisection).
-// The map takes the computational square (xi, eta) in [0, 1]^2, along the ray at the polar angle
-// theta = pi (1 - eta), to the radius r_in (rho_out/r_in)^xi, with rho_out the distance along the
-// ray to the curve R^8 + Z^8 = L^8: the inner edge xi = 0 is the circle r = r_in = 1.8, inside the
-// horizon (r = 2), and the outer edge xi = 1 is the square of half width L = 10 with rounded
-// corners. The edges eta = 0 and 1 are the axis; at the inner edge every characteristic leaves
-// (copy), and the outer edge holds the exact state (fixed function); to t = 60.
-// The state is sqrt(gamma) [E, S_R, S_Z, S_phi], momentum index down in the basis of the chart (S_R
-// = S_r R/r and S_Z = S_r Z/r for the radial flow). Variant of
-// rt_dg_gr_ultra_rel_euler_sph_michel_2x on a grid mapped into the cylindrical chart.
-// At t = 60 the L1 difference between the cell averages and those of frame 0, over the L1 norm of
-// the latter (weights d xi d eta), is 3.8e-4 (sqrt(gamma) E), 1.9e-3 (sqrt(gamma) S_R) and 3.4e-3
-// (sqrt(gamma) S_Z), and 2.5e-3 for sqrt(gamma) E over the cells next to the axis alone; with
-// 64 x 32 cells the three figures are 7.1e-5, 2.8e-4 and 4.8e-4. sqrt(gamma) S_phi stays 0.
+// dR^2 + dZ^2 + R^2 dphi^2 + (2M/r) dr^2, so sqrt(gamma) = R sqrt(1 + 2M/r)). With n =
+// e^(1/gas_gamma), stationary spherical flow conserves r^2 n u^r = -Ndot and n^(gas_gamma - 1) u_t
+// = -B, with u_t^2 = 1 - 2M/r + (u^r)^2 (the flow of F. C. Michel (1972), "Accretion of matter by
+// condensed objects", Astrophysics and Space Science 15 (1): 153-160, for this gas). The sound
+// speed is sqrt(gas_gamma - 1), so the sonic point, where (u^r)^2 = M/(2r) = (gas_gamma - 1)/(3
+// gas_gamma - 2), is at r = 3M for every accretion rate; e = 1 there, and the flow is subsonic
+// outside it and supersonic inside: the state at r is the root n of (B/n^(gas_gamma - 1))^2 -
+// Ndot^2/(n^2 r^4) - (1 - 2M/r) above the sonic value of that radius for r > 3M and below it for r
+// < 3M (bisection). It is the Michel state of gkyl_gr_stationary (GKYL_GR_STATIONARY_MICHEL). The
+// map takes the computational square (xi, eta) in [0, 1]^2, along the ray at the polar angle theta
+// = pi (1 - eta), to the radius r_in (rho_out/r_in)^xi, with rho_out the distance along the ray to
+// the curve R^8 + Z^8 = L^8: the inner edge xi = 0 is the circle r = r_in = 1.8, inside the horizon
+// (r = 2), and the outer edge xi = 1 is the square of half width L = 10 with rounded corners. The
+// edges eta = 0 and 1 are the axis; at the inner edge every characteristic leaves (copy), and the
+// outer edge holds the exact state (fixed function); to t = 60. The state is sqrt(gamma) [E, S_R,
+// S_Z, S_phi], momentum index down in the basis of the chart (S_R = S_r R/r and S_Z = S_r Z/r for
+// the radial flow). Variant of rt_dg_gr_ultra_rel_euler_sph_michel_2x on a grid mapped into the
+// cylindrical chart. At t = 60 the L1 difference between the cell averages and those of frame 0,
+// over the L1 norm of the latter (weights d xi d eta), is 3.8e-4 (sqrt(gamma) E), 1.9e-3
+// (sqrt(gamma) S_R) and 3.4e-3 (sqrt(gamma) S_Z), and 2.5e-3 for sqrt(gamma) E over the cells next
+// to the axis alone; with 64 x 32 cells the three figures are 7.1e-5, 2.8e-4 and 4.8e-4.
+// sqrt(gamma) S_phi stays 0.
 
 #include <math.h>
 #include <stdio.h>
@@ -59,10 +59,7 @@ struct test_ctx {
   double r_in; // Radius of the inner edge (inside the horizon).
   double half_width; // Half width L of the outer edge, R^q + Z^q = L^q.
   double edge_exponent; // Exponent q of the outer edge (an even integer, for a smooth map).
-  double r_sonic; // Sonic radius.
-  double ndot; // Flux of n = e^(1/gas_gamma), r^2 n u^r = -ndot.
-  double bern; // Bernoulli constant, n^(gas_gamma - 1) u_t = -bern.
-  double r_eval; // Radius of the state being evaluated.
+  double e_sonic; // Rest-frame energy density at the sonic radius.
 
   // Simulation parameters.
   int Nxi; // Cell count (xi-direction).
@@ -78,93 +75,6 @@ struct test_ctx {
   double dt_failure_tol; // Minimum allowable fraction of initial time-step.
   int num_failures_max; // Maximum allowable number of consecutive small time-steps.
 };
-
-// Root of an increasing function f in (lo, hi) by bisection.
-static double
-bisect(double (*f)(double, const void *), const void *ctx, double lo, double hi)
-{
-  for (int i = 0; i < 100; ++i) {
-    double mid = 0.5 * (lo + hi);
-    if (f(mid, ctx) < 0.0) {
-      lo = mid;
-    } else {
-      hi = mid;
-    }
-  }
-  return 0.5 * (lo + hi);
-}
-
-// Stationary-flow function (B/n^(gas_gamma - 1))^2 - Ndot^2/(n^2 r^4) - (1 - 2M/r) at n for r =
-// app->r_eval, increasing up to the sonic value of this radius and decreasing above it.
-static double
-flow_func(double n, const void *ctx)
-{
-  const struct test_ctx *app = ctx;
-  return app->bern * app->bern / pow(n, 2.0 * app->gas_gamma - 2.0) -
-         app->ndot * app->ndot / (n * n * pow(app->r_eval, 4)) -
-         (1.0 - 2.0 * app->mass_bh / app->r_eval);
-}
-
-static double
-minus_flow_func(double n, const void *ctx)
-{
-  return -flow_func(n, ctx);
-}
-
-// n = e^(1/gas_gamma) of the transonic flow at the radius r.
-static double
-michel_n(const struct test_ctx *ctx, double r)
-{
-  struct test_ctx app = *ctx;
-  app.r_eval = r;
-  double n_s = pow(
-    app.ndot * app.ndot / ((app.gas_gamma - 1.0) * app.bern * app.bern * pow(r, 4)),
-    1.0 / (4.0 - 2.0 * app.gas_gamma)
-  );
-
-  // Supersonic root below the sonic value inside the sonic radius.
-  if (r < app.r_sonic) {
-    return bisect(flow_func, &app, 1.0e-14 * n_s, n_s);
-  }
-
-  // Subsonic root above the sonic value outside it.
-  double n_hi = 2.0 * n_s;
-  while (flow_func(n_hi, &app) > 0.0) {
-    n_hi = 2.0 * n_hi;
-  }
-  return bisect(minus_flow_func, &app, n_s, n_hi);
-}
-
-void
-evalInit(double t, const double *GKYL_RESTRICT xn, double *GKYL_RESTRICT fout, void *ctx)
-{
-  const struct test_ctx *app = ctx;
-  double gas_gamma = app->gas_gamma, mass_bh = app->mass_bh;
-  double R = xn[0], Z = xn[1];
-  double r = sqrt(R * R + Z * Z);
-
-  double n = michel_n(app, r);
-  double e = pow(n, gas_gamma);
-  double ur = -app->ndot / (n * r * r);
-
-  // u^t is the root of g_tt (u^t)^2 + 2 g_tr u^t u^r + g_rr (u^r)^2 = -1 continuous through the
-  // horizon; the Lorentz factor of the Eulerian observer is alpha u^t and u_r = g_tr u^t + g_rr u^r.
-  double hh = mass_bh / r;
-  double grr = 1.0 + 2.0 * hh;
-  double a = -(1.0 - 2.0 * hh), b = 4.0 * hh * ur, c = grr * ur * ur + 1.0;
-  double ut = 2.0 * c / (-b + sqrt(b * b - 4.0 * a * c));
-  double lorentz = ut / sqrt(grr);
-  double ur_cov = 2.0 * hh * ut + grr * ur;
-
-  // Conserved state sqrt(gamma) [E, S_R, S_Z, S_phi], with S_R = S_r R/r and S_Z = S_r Z/r and
-  // sqrt(gamma) = R sqrt(gamma_rr) in the cylindrical chart.
-  double sqrt_det = R * sqrt(grr);
-  double s_r = gas_gamma * e * lorentz * ur_cov;
-  fout[0] = sqrt_det * (gas_gamma * e * lorentz * lorentz - (gas_gamma - 1.0) * e);
-  fout[1] = sqrt_det * s_r * R / r;
-  fout[2] = sqrt_det * s_r * Z / r;
-  fout[3] = 0.0;
-}
 
 // Horizon-conforming map: the computational coordinates (xi, eta) in [0, 1]^2 to the coordinates
 // (R, Z) of the cylindrical chart, on the ray at the polar angle theta = pi (1 - eta) from the Z
@@ -196,13 +106,6 @@ create_ctx(void)
   double half_width = 10.0; // Half width L of the outer edge, R^q + Z^q = L^q.
   double edge_exponent = 8.0; // Exponent q of the outer edge (an even integer, for a smooth map).
   double e_sonic = 1.0; // Rest-frame energy density at the sonic radius.
-  double u2_sonic = (gas_gamma - 1.0) /
-                    (3.0 * gas_gamma - 2.0); // Square of the four-velocity u^r at the sonic radius.
-  double r_sonic = mass_bh / (2.0 * u2_sonic); // Sonic radius.
-  double n_sonic = pow(e_sonic, 1.0 / gas_gamma); // n = e^(1/gas_gamma) at the sonic radius.
-  double ndot = r_sonic * r_sonic * n_sonic * sqrt(u2_sonic); // Flux of n, r^2 n u^r = -ndot.
-  double bern = pow(n_sonic, gas_gamma - 1.0) *
-                sqrt(1.0 - 3.0 * u2_sonic); // Bernoulli constant, n^(gas_gamma - 1) u_t = -bern.
 
   // Simulation parameters.
   int Nxi = 32; // Cell count (xi-direction).
@@ -226,9 +129,7 @@ create_ctx(void)
     .r_in = r_in,
     .half_width = half_width,
     .edge_exponent = edge_exponent,
-    .r_sonic = r_sonic,
-    .ndot = ndot,
-    .bern = bern,
+    .e_sonic = e_sonic,
     .Nxi = Nxi,
     .Neta = Neta,
     .poly_order = poly_order,
@@ -283,8 +184,8 @@ main(int argc, char **argv)
 
   struct gkyl_vlasov_fluid_species fluid = {
     .equation = gr_ultra_rel_euler,
-    .init = evalInit,
-    .ctx = &ctx,
+    .proj_id = GKYL_PROJ_GR_STATIONARY,
+    .stationary = {.id = GKYL_GR_STATIONARY_MICHEL, .ref_dens = ctx.e_sonic},
     .bcx = {.lower = {.type = GKYL_SPECIES_COPY}, .upper = {.type = GKYL_SPECIES_FIXED_FUNC}},
   };
 

@@ -241,6 +241,17 @@ gkyl_moment_app_new(struct gkyl_moment *mom)
   if (mom->geometry.chart != GKYL_CHART_CART || mom->geometry.spheroidal_parameter != 0.0) {
     gkyl_exit("gkyl_moment_app_new: the grid is Cartesian (geometry.chart).");
   }
+  for (int d = 0; d < 3; ++d) {
+    if (mom->geometry.coordinates[d] != 0 || mom->geometry.is_held[d] ||
+        mom->geometry.mapc2p_pos[d].mapc2p_pos_func) {
+      gkyl_exit("gkyl_moment_app_new: the app takes no coordinates of the directions, no held "
+                "coordinates and no per-direction mappings (geometry.coordinates, "
+                "geometry.is_held, geometry.mapc2p_pos).");
+    }
+  }
+  if (mom->spacetime.frame_rotation != 0.0) {
+    gkyl_exit("gkyl_moment_app_new: the app takes no frame rotation (spacetime.frame_rotation).");
+  }
   gkyl_app_topology_check("gkyl_moment_app_new", ndim, mom->geometry.topology);
   for (int d = 0; d < ndim; ++d) {
     app->topology[d] = mom->geometry.topology[d];

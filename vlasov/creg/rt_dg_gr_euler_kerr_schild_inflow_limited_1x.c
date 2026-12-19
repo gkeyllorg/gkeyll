@@ -7,17 +7,18 @@
 // 2H)^(-1/2), beta^x = 2H/(1 + 2H), gamma_xx = 1 + 2H, sqrt(-g) = 1). Stationary flow conserves rho
 // u^x = -Mdot and h u_t = -B, with u_t^2 = 1 - 2M/x + (u^x)^2; the state at x is the root rho in
 // (0, rho_s) of (B/h)^2 - Mdot^2/rho^2 - (1 - 2M/x), increasing below the sonic density rho_s
-// (found by bisection). Upstream state at x = 10: rho = 1, p = 0.05, u^x = -0.4. The flow is
-// supersonic everywhere and crosses the horizon x = 2; domain [1, 10], 64 cells, held at the inflow
-// edge (fixed function), copy at x = 1 (every characteristic leaves there), to t = 20. The state is
+// (found by bisection). Upstream state at x = 10: rho = 1, p = 0.05, u^x = -0.4. It is the slab
+// inflow state of gkyl_gr_stationary (GKYL_GR_STATIONARY_SLAB_INFLOW). The flow is supersonic
+// everywhere and crosses the horizon x = 2; domain [1, 10], 64 cells, held at the inflow edge
+// (fixed function), copy at x = 1 (every characteristic leaves there), to t = 20. The state is
 // sqrt(gamma) [D, S_x, S_y, S_z, tau], momentum index down; the slope limiter limits it divided by
-// sqrt(gamma) at the nodes, with the momentum in the orthonormal frames of the nodes.
-// rt_dg_gr_euler_ks_inflow_1x with the slope limiter; variant of
-// rt_dg_gr_euler_ks_inflow_limited_tetrad_1x with the other Riemann solver. Figures of merit (64
-// cells, polynomial order 1, to t = 20): the cell averages of D differ from the exact ones by
-// 6.65e-5 in L1, relative to the L1 norm of the exact D; by the same measure S_x 3.79e-5 and tau
-// 4.40e-6. They differ from those of rt_dg_gr_euler_ks_inflow_1x by 5.65e-5 in L1, relative to the
-// L1 norm of D there.
+// sqrt(gamma) at the nodes, with the momentum in the orthonormal frames of the nodes. Variant of
+// rt_dg_gr_euler_kerr_schild_inflow_1x with the slope limiter; variant of
+// rt_dg_gr_euler_kerr_schild_inflow_limited_tetrad_1x with the other Riemann solver. Figures of
+// merit (64 cells, polynomial order 1, to t = 20): the cell averages of D differ from the exact
+// ones by 6.65e-5 in L1, relative to the L1 norm of the exact D; by the same measure S_x 3.79e-5
+// and tau 4.40e-6. They differ from those of rt_dg_gr_euler_kerr_schild_inflow_1x by 5.65e-5 in L1,
+// relative to the L1 norm of D there.
 
 #include <math.h>
 #include <stdio.h>
@@ -52,11 +53,6 @@ struct test_ctx {
   double rho_up; // Rest-mass density at the upper edge.
   double p_up; // Pressure at the upper edge.
   double ux_up; // Four-velocity u^x at the upper edge.
-  double kappa; // Entropy constant K, p = K rho^gas_gamma.
-  double mdot; // Mass flux, rho u^x = -mdot.
-  double bern; // Bernoulli constant, h u_t = -bern.
-  double rho_sonic; // Sonic density.
-  double x_eval; // Position of the state being evaluated.
 
   // Simulation parameters.
   int Nx; // Cell count (x-direction).
@@ -72,103 +68,6 @@ struct test_ctx {
   int num_failures_max; // Maximum allowable number of consecutive small time-steps.
 };
 
-// Lapse, shift beta^x and gamma_xx on the slab through the x axis of a Schwarzschild hole of mass
-// m in Cartesian Kerr-Schild coordinates (H = m/x).
-static void
-axis_metric(double m, double x, double *lapse, double *shift, double *gxx)
-{
-  double hh = m / x;
-  *gxx = 1.0 + 2.0 * hh;
-  *lapse = 1.0 / sqrt(*gxx);
-  *shift = 2.0 * hh / *gxx;
-}
-
-// Velocity v^x of the Eulerian observer for the four-velocity with u^x (u^y = u^z = 0): u^t is the
-// root of g_tt (u^t)^2 + 2 g_tx u^t u^x + g_xx (u^x)^2 = -1 continuous through the horizon.
-static double
-axis_eulerian_vel(double m, double x, double ux)
-{
-  double hh = m / x;
-  double a = -(1.0 - 2.0 * hh), b = 4.0 * hh * ux, c = (1.0 + 2.0 * hh) * ux * ux + 1.0;
-  double ut = 2.0 * c / (-b + sqrt(b * b - 4.0 * a * c));
-  double lapse, shift, gxx;
-  axis_metric(m, x, &lapse, &shift, &gxx);
-  return (ux / ut + shift) / lapse;
-}
-
-// Root of an increasing function f in (lo, hi) by bisection.
-static double
-bisect(double (*f)(double, const void *), const void *ctx, double lo, double hi)
-{
-  for (int i = 0; i < 100; ++i) {
-    double mid = 0.5 * (lo + hi);
-    if (f(mid, ctx) < 0.0) {
-      lo = mid;
-    } else {
-      hi = mid;
-    }
-  }
-  return 0.5 * (lo + hi);
-}
-
-// Conserved state sqrt(gamma) [D, S_x, S_y, S_z, tau] of rho, p and v^x with gamma_xx = gxx.
-static void
-cons_state(double gas_gamma, double gxx, double rho, double p, double vx, double *q)
-{
-  double lorentz = 1.0 / sqrt(1.0 - gxx * vx * vx);
-  double rhw2 = (rho + gas_gamma / (gas_gamma - 1.0) * p) * lorentz * lorentz;
-  double sqrt_det = sqrt(gxx);
-  q[0] = sqrt_det * rho * lorentz;
-  q[1] = sqrt_det * rhw2 * gxx * vx;
-  q[2] = 0.0;
-  q[3] = 0.0;
-  q[4] = sqrt_det * (rhw2 - p - rho * lorentz);
-}
-
-// Specific enthalpy of the gas on the adiabat at rest-mass density rho.
-static double
-enthalpy(const struct test_ctx *app, double rho)
-{
-  return 1.0 +
-         app->gas_gamma / (app->gas_gamma - 1.0) * app->kappa * pow(rho, app->gas_gamma - 1.0);
-}
-
-// Minus the sonic function Mdot^2/rho^2 - c_s^2 (B/h)^2, increasing through the sonic density.
-static double
-minus_sonic(double rho, const void *ctx)
-{
-  const struct test_ctx *app = ctx;
-  double h = enthalpy(app, rho);
-  double cs2 = app->gas_gamma * app->kappa * pow(rho, app->gas_gamma - 1.0) / h;
-  return cs2 * app->bern * app->bern / (h * h) - app->mdot * app->mdot / (rho * rho);
-}
-
-// Stationary-flow function (B/h)^2 - Mdot^2/rho^2 - (1 - 2M/x) at rho for x = app->x_eval.
-static double
-inflow_func(double rho, const void *ctx)
-{
-  const struct test_ctx *app = ctx;
-  double h = enthalpy(app, rho);
-  return app->bern * app->bern / (h * h) - app->mdot * app->mdot / (rho * rho) -
-         (1.0 - 2.0 * app->mass_bh / app->x_eval);
-}
-
-void
-evalInit(double t, const double *GKYL_RESTRICT xn, double *GKYL_RESTRICT fout, void *ctx)
-{
-  struct test_ctx app = *(const struct test_ctx *)ctx;
-  double x = xn[0];
-
-  // Supersonic root below the sonic density.
-  app.x_eval = x;
-  double rho = bisect(inflow_func, &app, 1.0e-8 * app.rho_up, app.rho_sonic);
-  double p = app.kappa * pow(rho, app.gas_gamma);
-  double vx = axis_eulerian_vel(app.mass_bh, x, -app.mdot / rho);
-  double lapse, shift, gxx;
-  axis_metric(app.mass_bh, x, &lapse, &shift, &gxx);
-  cons_state(app.gas_gamma, gxx, rho, p, vx, fout);
-}
-
 struct test_ctx
 create_ctx(void)
 {
@@ -180,11 +79,6 @@ create_ctx(void)
   double rho_up = 1.0; // Rest-mass density at the upper edge.
   double p_up = 0.05; // Pressure at the upper edge.
   double ux_up = -0.4; // Four-velocity u^x at the upper edge.
-  double kappa = p_up / pow(rho_up, gas_gamma); // Entropy constant K, p = K rho^gas_gamma.
-  double mdot = -rho_up * ux_up; // Mass flux, rho u^x = -mdot.
-  double bern =
-    (1.0 + gas_gamma / (gas_gamma - 1.0) * p_up / rho_up) *
-    sqrt(1.0 - 2.0 * mass_bh / x_up + ux_up * ux_up); // Bernoulli constant, h u_t = -bern.
 
   // Simulation parameters.
   int Nx = 64; // Cell count (x-direction).
@@ -208,9 +102,6 @@ create_ctx(void)
     .rho_up = rho_up,
     .p_up = p_up,
     .ux_up = ux_up,
-    .kappa = kappa,
-    .mdot = mdot,
-    .bern = bern,
     .Nx = Nx,
     .poly_order = poly_order,
     .cfl_frac = cfl_frac,
@@ -222,13 +113,6 @@ create_ctx(void)
     .dt_failure_tol = dt_failure_tol,
     .num_failures_max = num_failures_max,
   };
-
-  // Sonic density: the first sign change of minus_sonic above 1e-8 rho_up.
-  double rho_hi = ctx.rho_up;
-  while (minus_sonic(rho_hi, &ctx) < 0.0) {
-    rho_hi = 2.0 * rho_hi;
-  }
-  ctx.rho_sonic = bisect(minus_sonic, &ctx, 1.0e-8 * ctx.rho_up, rho_hi);
 
   return ctx;
 }
@@ -270,8 +154,15 @@ main(int argc, char **argv)
 
   struct gkyl_vlasov_fluid_species fluid = {
     .equation = gr_euler,
-    .init = evalInit,
-    .ctx = &ctx,
+    .proj_id = GKYL_PROJ_GR_STATIONARY,
+    .stationary =
+      {
+        .id = GKYL_GR_STATIONARY_SLAB_INFLOW,
+        .ref_point = {ctx.x_up},
+        .ref_dens = ctx.rho_up,
+        .ref_pres = ctx.p_up,
+        .ref_vel = ctx.ux_up,
+      },
     .limit_fluid = true,
 
     .bcx = {.lower = {.type = GKYL_SPECIES_COPY}, .upper = {.type = GKYL_SPECIES_FIXED_FUNC}},

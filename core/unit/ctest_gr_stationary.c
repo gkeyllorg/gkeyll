@@ -10,8 +10,9 @@
 #include <gkyl_gr_stationary.h>
 #include <gkyl_math.h>
 
-// Reference values below marked "input" are the initial states of regression inputs of the same
-// name, printed with 17 digits from their own initial-condition functions.
+// Reference values below marked "input" are the initial states that the regression inputs of the
+// same name typed in closed form in Kerr-Schild coordinates, printed with 17 digits; those inputs
+// now take their states from this module.
 
 // Input of a state on a chart of a spacetime, without the parameters of the state.
 static struct gkyl_gr_stationary_inp
@@ -207,7 +208,7 @@ test_hydrostatic(void)
 {
   struct gkyl_gr_spacetime *spacetime = gkyl_gr_blackhole_new(false, 1.0, 0.0, 0.0, 0.0, 0.0);
 
-  // Input rt_dg_gr_euler_ks_atmosphere_1x.
+  // Input rt_dg_gr_euler_kerr_schild_atmosphere_1x.
   double rows_ideal[3][6] = {
     {3.5, 7.2772508175347168, 10.848285011549029, 0.0, 0.0, 6.1762622757577965},
     {6.0, 2.1989525417899203, 1.2292518406845518, 0.0, 0.0, 0.6884801488249388},
@@ -222,9 +223,9 @@ test_hydrostatic(void)
   inp.ref_pres = 0.1;
   double diff = cons_diff(&inp, 3, rows_ideal[0]);
   TEST_CHECK(diff < 1.0e-14);
-  TEST_MSG("ideal gas against rt_dg_gr_euler_ks_atmosphere_1x: %g", diff);
+  TEST_MSG("ideal gas against rt_dg_gr_euler_kerr_schild_atmosphere_1x: %g", diff);
 
-  // Input rt_dg_gr_ultra_rel_euler_ks_atmosphere_1x.
+  // Input rt_dg_gr_ultra_rel_euler_kerr_schild_atmosphere_1x.
   double rows_ultra_rel[3][5] = {
     {3.5, 7.191728388607431, 6.1945679012345654, 0.0, 0.0},
     {6.0, 1.9398969044771412, 0.9599999999999993, 0.0, 0.0},
@@ -234,7 +235,9 @@ test_hydrostatic(void)
   inp.gas_gamma = 4.0 / 3.0;
   diff = cons_diff(&inp, 3, rows_ultra_rel[0]);
   TEST_CHECK(diff < 1.0e-14);
-  TEST_MSG("ultra-relativistic gas against rt_dg_gr_ultra_rel_euler_ks_atmosphere_1x: %g", diff);
+  TEST_MSG(
+    "ultra-relativistic gas against rt_dg_gr_ultra_rel_euler_kerr_schild_atmosphere_1x: %g", diff
+  );
 
   // The Cartesian chart against the spherical one at the same point.
   inp = chart_inp(GKYL_GR_STATIONARY_HYDROSTATIC, GKYL_CHART_CART, 0.0, 3, spacetime);
@@ -352,7 +355,7 @@ test_slab_inflow(void)
   struct gkyl_gr_spacetime *spacetime_bl =
     gkyl_gr_boyer_lindquist_new(false, 1.0, 0.0, 0.0, 0.0, 0.0);
 
-  // Input rt_dg_gr_euler_ks_inflow_1x.
+  // Input rt_dg_gr_euler_kerr_schild_inflow_1x.
   double rows_ideal[4][6] = {
     {1.2, 0.52745107091268639, -0.34618234048680285, 0.0, 0.0, 0.057547926362421759},
     {2.0, 0.58718760745024079, -0.34435147152595458, 0.0, 0.0, 0.070123178553193194},
@@ -369,7 +372,7 @@ test_slab_inflow(void)
   inp.ref_vel = -0.4;
   double diff = cons_diff(&inp, 4, rows_ideal[0]);
   TEST_CHECK(diff < 1.0e-14);
-  TEST_MSG("ideal gas against rt_dg_gr_euler_ks_inflow_1x: %g", diff);
+  TEST_MSG("ideal gas against rt_dg_gr_euler_kerr_schild_inflow_1x: %g", diff);
 
   // Boyer-Lindquist slab: the same rho, p and U^x at the same x outside the horizon.
   struct gkyl_gr_stationary_inp inp_bl = inp;
@@ -390,7 +393,7 @@ test_slab_inflow(void)
   gkyl_gr_stationary_release(ks);
   gkyl_gr_stationary_release(bl);
 
-  // Input rt_dg_gr_ultra_rel_euler_ks_inflow_1x.
+  // Input rt_dg_gr_ultra_rel_euler_kerr_schild_inflow_1x.
   double rows_ultra_rel[4][5] = {
     {1.2, 1.0225449656368406, -1.2097723051046885, 0.0, 0.0},
     {2.0, 1.1631082077591395, -1.2114128943758571, 0.0, 0.0},
@@ -402,7 +405,9 @@ test_slab_inflow(void)
   inp.ref_vel = -0.8;
   diff = cons_diff(&inp, 4, rows_ultra_rel[0]);
   TEST_CHECK(diff < 1.0e-14);
-  TEST_MSG("ultra-relativistic gas against rt_dg_gr_ultra_rel_euler_ks_inflow_1x: %g", diff);
+  TEST_MSG(
+    "ultra-relativistic gas against rt_dg_gr_ultra_rel_euler_kerr_schild_inflow_1x: %g", diff
+  );
 
   gkyl_gr_spacetime_release(spacetime);
   gkyl_gr_spacetime_release(spacetime_bl);

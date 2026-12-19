@@ -310,6 +310,62 @@ gkyl_vlasov_chart_geom_wall_mixing(
   return fmax(mixing, fabs(mp.shift[dir]) / sqrt(inv[dir][dir] * shift_sq + DBL_MIN));
 }
 
+void
+gkyl_vlasov_chart_geom_wall_point(
+  const struct gkyl_vlasov_chart_geom_ctx *geom_ctx, bool is_triad, bool is_rel, double t,
+  const double *xn, double mom_metric[3][3], double shift[3]
+)
+{
+  int vdim = geom_ctx->vdim;
+  struct gkyl_gr_metric_point mp;
+  chart_geom_metric_point(geom_ctx, t, xn, &mp);
+  double lapse = is_rel ? mp.lapse : 1.0;
+  for (int a = 0; a < 3; ++a) {
+    for (int b = 0; b < 3; ++b) {
+      mom_metric[a][b] = a == b ? 1.0 : 0.0;
+    }
+    shift[a] = 0.0;
+  }
+  if (is_triad) {
+    double vierb[3][3], vierb_inv[3][3];
+    gkyl_gr_metric_point_triad(vdim, &mp, vierb, vierb_inv);
+    for (int a = 0; a < vdim; ++a) {
+      for (int i = 0; i < vdim; ++i) {
+        shift[a] += vierb[i][a] * mp.shift[i] / lapse;
+      }
+    }
+  } else {
+    double inv[3][3];
+    gkyl_mat3_block_inv(vdim, mp.metric, inv);
+    for (int i = 0; i < vdim; ++i) {
+      for (int j = 0; j < vdim; ++j) {
+        mom_metric[i][j] = inv[i][j];
+      }
+      shift[i] = mp.shift[i] / lapse;
+    }
+  }
+}
+
+double
+gkyl_vlasov_chart_geom_triad_wall_mixing(
+  const struct gkyl_vlasov_chart_geom_ctx *geom_ctx, int dir, double t, const double *xn
+)
+{
+  int vdim = geom_ctx->vdim;
+  struct gkyl_gr_metric_point mp;
+  chart_geom_metric_point(geom_ctx, t, xn, &mp);
+  double vierb[3][3], vierb_inv[3][3], inv[3][3];
+  gkyl_gr_metric_point_triad(vdim, &mp, vierb, vierb_inv);
+  gkyl_mat3_block_inv(vdim, mp.metric, inv);
+  double mixing = 0.0;
+  for (int i = 0; i < vdim; ++i) {
+    if (i != dir) {
+      mixing = fmax(mixing, fabs(vierb[i][dir]) * sqrt(inv[i][i]));
+    }
+  }
+  return mixing;
+}
+
 // Metric of the species of a stationary context at xn, its triad and sqrt(h), the determinant of
 // the triad.
 static double

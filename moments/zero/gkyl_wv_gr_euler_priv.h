@@ -26,6 +26,8 @@ struct wv_gr_euler {
   double lenr; // lenr of the face.
   double shift_n; // Shift through the face.
   double norm[3], tau1[3], tau2[3]; // Orthonormal triple of the face.
+
+  bool excision_is_wall; // Whether a masked (excised) side is the image of the live side in a wall.
 };
 
 // The momentum has its index down: its frame components are its contractions with the triple
@@ -389,10 +391,15 @@ gr_euler_set_face_geom(
   }
 }
 
+// Waves and speeds of the face between ql and qr in the frame of the face. A masked (excised)
+// side (phi < 0) is, with is_wall, the image of the live side in a wall at rest in the coordinates
+// of the spacetime (gr_euler_wall_image), and the Riemann solver of the object acts between the two;
+// without it, a copy of the live side, an outflow boundary: the face carries the flux of the
+// live state and no waves.
 GKYL_CU_DH static inline double
-gr_euler_wave(
-  const struct gkyl_wv_eqn *eqn, enum gkyl_wv_flux_type type, const double *delta, const double *ql,
-  const double *qr, const double phil, const double phir, double *waves, double *s
+gr_euler_wave_side(
+  const struct gkyl_wv_eqn *eqn, enum gkyl_wv_flux_type type, const double *ql, const double *qr,
+  const double phil, const double phir, bool is_wall, double *waves, double *s
 )
 {
   const struct wv_gr_euler *gr_euler = container_of(eqn, struct wv_gr_euler, sr.eqn);
@@ -407,14 +414,19 @@ gr_euler_wave(
     return 0.0;
   }
 
-  // A masked (excised) side is a copy of the other side, an outflow boundary: the face carries
-  // the flux of the live state and no waves.
-  const double *ql_eff = phil < 0.0 ? qr : ql, *qr_eff = phir < 0.0 ? ql : qr;
+  bool masked = phil < 0.0 || phir < 0.0, is_copy = masked && !is_wall;
+  const double *q_live = phil < 0.0 ? qr : ql;
+  double q_image[5];
+  const double *q_masked = q_live;
+  if (masked && is_wall) {
+    gr_euler_wall_image(&gr_euler->sr.eos, gr_euler->lenr, gr_euler->shift_n, q_live, q_image);
+    q_masked = q_image;
+  }
+  const double *ql_eff = phil < 0.0 ? q_masked : ql, *qr_eff = phir < 0.0 ? q_masked : qr;
   struct sr_euler_prim pl, pr;
   double fl[5], fr[5], lam[4];
   sr_euler_riemann_sides(&gr_euler->sr.eos, ql_eff, qr_eff, &pl, &pr, fl, fr, lam);
-  bool masked = phil < 0.0 || phir < 0.0;
-  if (masked) {
+  if (is_copy) {
     // Both sides take the one evaluation of the live state, so the jumps are exactly zero.
     pr = pl;
     for (int i = 0; i < 5; ++i) {
@@ -431,9 +443,9 @@ gr_euler_wave(
     for (int k = 2; k < num_waves; ++k) {
       s[k] = s[1];
     }
-  } else if (gr_euler->rp_type == WV_GR_EULER_RP_HLL || masked) {
-    // Next to a masked cell the two states are equal, and HLL waves are then exactly zero (HLLC's
-    // are round-off). The two outer waves of HLL, put in the first and last places.
+  } else if (gr_euler->rp_type == WV_GR_EULER_RP_HLL || is_copy) {
+    // Next to a copy the two states are equal, and HLL waves are then exactly zero (HLLC's are
+    // round-off). The two outer waves of HLL, put in the first and last places.
     double w2[10], s2[2];
     sr_euler_hll_waves(ql_eff, qr_eff, fl, fr, lam, w2, s2);
     for (int i = 0; i < 5; ++i) {
@@ -451,7 +463,28 @@ gr_euler_wave(
   return lam_max;
 }
 
-// Fluctuations from the waves and their speeds through the face (none next to a masked cell).
+// Wave function of an object whose excision surface is an outflow boundary.
+GKYL_CU_DH static inline double
+gr_euler_wave(
+  const struct gkyl_wv_eqn *eqn, enum gkyl_wv_flux_type type, const double *delta, const double *ql,
+  const double *qr, const double phil, const double phir, double *waves, double *s
+)
+{
+  return gr_euler_wave_side(eqn, type, ql, qr, phil, phir, false, waves, s);
+}
+
+// Wave function of an object whose excision surface is a wall.
+GKYL_CU_DH static inline double
+gr_euler_wave_excision_wall(
+  const struct gkyl_wv_eqn *eqn, enum gkyl_wv_flux_type type, const double *delta, const double *ql,
+  const double *qr, const double phil, const double phir, double *waves, double *s
+)
+{
+  return gr_euler_wave_side(eqn, type, ql, qr, phil, phir, true, waves, s);
+}
+
+// Fluctuations from the waves and their speeds through the face (none next to a copy of the live
+// side).
 GKYL_CU_DH static inline void
 gr_euler_qfluct(
   const struct gkyl_wv_eqn *eqn, enum gkyl_wv_flux_type type, const double *ql, const double *qr,
@@ -574,11 +607,12 @@ gr_euler_wall(
  *
  * @param eqn Base of the GR Euler object.
  * @param rp_type Riemann solver.
+ * @param excision_is_wall Whether a masked (excised) side is the image of the live side in a wall.
  */
 GKYL_CU_DH static inline void
-gr_euler_set_funcs(struct gkyl_wv_eqn *eqn, enum gkyl_wv_gr_euler_rp rp_type)
+gr_euler_set_funcs(struct gkyl_wv_eqn *eqn, enum gkyl_wv_gr_euler_rp rp_type, bool excision_is_wall)
 {
-  eqn->waves_func = gr_euler_wave;
+  eqn->waves_func = excision_is_wall ? gr_euler_wave_excision_wall : gr_euler_wave;
   eqn->qfluct_func = gr_euler_qfluct;
   eqn->ffluct_func = 0;
   eqn->flux_jump = gr_euler_flux_jump;

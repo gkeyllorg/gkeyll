@@ -78,6 +78,37 @@ vm_geom_wall_mixing(
   return mixing;
 }
 
+double
+vm_geom_triad_wall_mixing(
+  const struct gkyl_vlasov_app *app, const struct gkyl_vlasov_chart_geom_ctx *geom_ctx, int dir,
+  int edge
+)
+{
+  bool holds_edge = edge == 0 ? app->local.lower[dir] == app->global.lower[dir] :
+                                app->local.upper[dir] == app->global.upper[dir];
+  if (!holds_edge) {
+    return 0.0;
+  }
+  // The cells of the local range next to the edge.
+  struct gkyl_range edge_range;
+  if (edge == 0) {
+    gkyl_range_shorten_from_above(&edge_range, &app->local, dir, 1);
+  } else {
+    gkyl_range_shorten_from_below(&edge_range, &app->local, dir, 1);
+  }
+  double mixing = 0.0;
+  struct gkyl_range_iter iter;
+  gkyl_range_iter_init(&iter, &edge_range);
+  while (gkyl_range_iter_next(&iter)) {
+    double xc[3] = {0.0}, xp[3] = {0.0};
+    gkyl_rect_grid_cell_center(&app->grid, iter.idx, xc);
+    xc[dir] = edge == 0 ? app->grid.lower[dir] : app->grid.upper[dir];
+    vm_pos_c2p(xc, xp, app->pos_map);
+    mixing = fmax(mixing, gkyl_vlasov_chart_geom_triad_wall_mixing(geom_ctx, dir, 0.0, xp));
+  }
+  return mixing;
+}
+
 // Check the axis edges of the topology against the chart of the app, for the GR field
 // (vm_geom_check_chart_axis_edge): they are the poles of the spherical and spheroidal charts,
 // whose faces take the pole flux, with theta the second direction. Exits with a message otherwise.

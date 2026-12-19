@@ -8,8 +8,9 @@
 #include <gkyl_wv_gr_maxwell.h>
 #include <gkyl_wv_gr_ultra_rel_euler.h>
 
-// Reference rows are the initial states of the regression inputs named with them, printed with 17
-// digits from their own initial-condition functions: the coordinates, then the conserved state.
+// Reference rows are the initial states that the regression inputs named with them typed in closed
+// form in Kerr-Schild coordinates, printed with 17 digits (those inputs now take their states from
+// gkyl_gr_stationary): the coordinates, then the conserved state.
 
 // Largest difference of the conserved state of a stationary state from reference rows, relative
 // to the largest value of each row.
@@ -47,7 +48,7 @@ test_gr_euler(void)
   struct gkyl_wv_eqn *eqn =
     gkyl_wv_gr_euler_inew(&(struct gkyl_wv_gr_euler_inp){.gas_gamma = 5.0 / 3.0});
 
-  // rt_dg_gr_euler_ks_atmosphere_1x.
+  // rt_dg_gr_euler_kerr_schild_atmosphere_1x.
   double rows_hydrostatic[3][6] = {
     {3.5, 7.2772508175347168, 10.848285011549029, 0.0, 0.0, 6.1762622757577965},
     {6.0, 2.1989525417899203, 1.2292518406845518, 0.0, 0.0, 0.6884801488249388},
@@ -64,9 +65,9 @@ test_gr_euler(void)
   };
   double diff = rows_diff(&inp, eqn, 3, rows_hydrostatic[0]);
   TEST_CHECK(diff < 1.0e-14);
-  TEST_MSG("hydrostatic against rt_dg_gr_euler_ks_atmosphere_1x: %g", diff);
+  TEST_MSG("hydrostatic against rt_dg_gr_euler_kerr_schild_atmosphere_1x: %g", diff);
 
-  // rt_dg_gr_euler_ks_inflow_1x.
+  // rt_dg_gr_euler_kerr_schild_inflow_1x.
   double rows_inflow[4][6] = {
     {1.2, 0.52745107091268639, -0.34618234048680285, 0.0, 0.0, 0.057547926362421759},
     {2.0, 0.58718760745024079, -0.34435147152595458, 0.0, 0.0, 0.070123178553193194},
@@ -78,7 +79,7 @@ test_gr_euler(void)
   inp.ref_vel = -0.4;
   diff = rows_diff(&inp, eqn, 4, rows_inflow[0]);
   TEST_CHECK(diff < 1.0e-14);
-  TEST_MSG("slab inflow against rt_dg_gr_euler_ks_inflow_1x: %g", diff);
+  TEST_MSG("slab inflow against rt_dg_gr_euler_kerr_schild_inflow_1x: %g", diff);
 
   // rt_dg_gr_euler_sph_michel_1x.
   double rows_michel[4][6] = {
@@ -109,7 +110,7 @@ test_gr_ultra_rel_euler(void)
       .gas_gamma = 4.0 / 3.0,
     });
 
-  // rt_dg_gr_ultra_rel_euler_ks_inflow_1x.
+  // rt_dg_gr_ultra_rel_euler_kerr_schild_inflow_1x.
   double rows_inflow[4][5] = {
     {1.2, 1.0225449656368406, -1.2097723051046885, 0.0, 0.0},
     {2.0, 1.1631082077591395, -1.2114128943758571, 0.0, 0.0},
@@ -125,7 +126,7 @@ test_gr_ultra_rel_euler(void)
   };
   double diff = rows_diff(&inp, eqn, 4, rows_inflow[0]);
   TEST_CHECK(diff < 1.0e-14);
-  TEST_MSG("slab inflow against rt_dg_gr_ultra_rel_euler_ks_inflow_1x: %g", diff);
+  TEST_MSG("slab inflow against rt_dg_gr_ultra_rel_euler_kerr_schild_inflow_1x: %g", diff);
   gkyl_wv_eqn_release(eqn);
   gkyl_gr_spacetime_release(spacetime);
 

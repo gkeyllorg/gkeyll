@@ -1,11 +1,11 @@
 // Wald's stationary magnetosphere of a Kerr black hole with the general-relativistic Maxwell solver
-// (3x). Cartesian Kerr-Schild geometry of a spacetime object with M = 1 and a = 0.95 M; the field
-// A = (B_0/2) (psi + 2 a eta) of the axial and time Killing vectors psi and eta, uniform with
-// B_0 = 1 along z at infinity, is an exact stationary vacuum solution (Wald 1974). The box lies off
-// the axis of the hole, outside the ring singularity, with its inner part inside the horizon, and
-// fixed-function conditions hold the solution on all faces. Advanced for five time units, the field
-// must remain stationary.
-// Upwind flux of the Riemann problem in the locally flat frame of each face; variant of
+// (3x). Cartesian Kerr-Schild geometry of a spacetime object with M = 1 and a = 0.95 M; the field A
+// = (B_0/2) (psi + 2 a eta) of the axial and time Killing vectors psi and eta, uniform with B_0 = 1
+// along z at infinity, is an exact stationary vacuum solution, the Wald state of gkyl_gr_stationary
+// (GKYL_GR_STATIONARY_WALD; Wald 1974). The box lies off the axis of the hole, outside the ring
+// singularity, with its inner part inside the horizon, and fixed-function conditions hold the
+// solution on all faces. Advanced for five time units, the field must remain stationary. Upwind
+// flux of the Riemann problem in the locally flat frame of each face; variant of
 // rt_dg_gr_maxwell_wald_kerr_3x with the other Riemann solver. Over five time units the field
 // changes by 2.6e-4 in the relative L2 norm and the field energy by 4.2e-5.
 
@@ -93,85 +93,6 @@ create_ctx(void)
   return ctx;
 }
 
-void
-evalFieldInit(double t, const double *GKYL_RESTRICT xn, double *GKYL_RESTRICT fout, void *ctx)
-{
-  struct wald_ctx *app = ctx;
-  double x = xn[0], y = xn[1], z = xn[2];
-  double M = app->mass_bh;
-  double a = app->mass_bh * app->spin_bh;
-  double B_0 = app->B_0;
-  double a2 = a * a;
-
-  // Kerr-Schild radius, r^4 - (x^2 + y^2 + z^2 - a^2) r^2 - a^2 z^2 = 0, and its gradient.
-  double R2 = x * x + y * y + z * z;
-  double r2 = 0.5 * (R2 - a2 + sqrt((R2 - a2) * (R2 - a2) + 4.0 * a2 * z * z));
-  double r = sqrt(r2);
-  double den = r2 * r2 + a2 * z * z;
-  double dr[3] = {x * r2 * r / den, y * r2 * r / den, z * (r2 + a2) * r / den};
-
-  // Kerr-Schild metric g = eta + 2 H l l: H = M r^3/(r^4 + a^2 z^2) and the null vector
-  // l = (1, (r x + a y)/(r^2 + a^2), (r y - a x)/(r^2 + a^2), z/r), with their gradients
-  // (dl[j][i] = d_j l_i).
-  double S = r2 + a2;
-  double H = M * r2 * r / den;
-  double l[3] = {(r * x + a * y) / S, (r * y - a * x) / S, z / r};
-  double dH[3], dS[3], dl[3][3];
-  for (int j = 0; j < 3; ++j) {
-    double dden = 4.0 * r2 * r * dr[j] + (j == 2 ? 2.0 * a2 * z : 0.0);
-    dH[j] = M * (3.0 * r2 * dr[j] * den - r2 * r * dden) / (den * den);
-    dS[j] = 2.0 * r * dr[j];
-    dl[j][0] = (dr[j] * x + (j == 0 ? r : 0.0) + (j == 1 ? a : 0.0) - l[0] * dS[j]) / S;
-    dl[j][1] = (dr[j] * y + (j == 1 ? r : 0.0) - (j == 0 ? a : 0.0) - l[1] * dS[j]) / S;
-    dl[j][2] = ((j == 2 ? 1.0 : 0.0) - l[2] * dr[j]) / r;
-  }
-
-  // Wald's potential A_mu = (B_0/2) (psi_mu + 2 a eta_mu) = (B_0/2) (-2 a, -y, x, 0) + Phi l_mu,
-  // with Phi = a B_0 H (2 - (x^2 + y^2)/(r^2 + a^2)).
-  double rho2 = x * x + y * y;
-  double drho2[3] = {2.0 * x, 2.0 * y, 0.0};
-  double q = 2.0 - rho2 / S;
-  double Phi = a * B_0 * H * q;
-  double dPhi[3];
-  for (int j = 0; j < 3; ++j) {
-    double dq = -(drho2[j] * S - rho2 * dS[j]) / (S * S);
-    dPhi[j] = a * B_0 * (dH[j] * q + H * dq);
-  }
-
-  // curl A = B_0 z + grad(Phi) x l + Phi curl(l).
-  double curlA[3] = {
-    dPhi[1] * l[2] - dPhi[2] * l[1] + Phi * (dl[1][2] - dl[2][1]),
-    dPhi[2] * l[0] - dPhi[0] * l[2] + Phi * (dl[2][0] - dl[0][2]),
-    B_0 + dPhi[0] * l[1] - dPhi[1] * l[0] + Phi * (dl[0][1] - dl[1][0])
-  };
-
-  // 3+1 split (|l| = 1): sqrt(gamma) = 1/alpha = sqrt(1 + 2 H), beta^i = 2 H l_i/(1 + 2 H) and
-  // gamma^ij = delta_ij - 2 H l_i l_j/(1 + 2 H).
-  double sqrt_gamma = sqrt(1.0 + 2.0 * H);
-  double alpha = 1.0 / sqrt_gamma;
-  double beta[3] = {
-    2.0 * H * l[0] / (1.0 + 2.0 * H), 2.0 * H * l[1] / (1.0 + 2.0 * H),
-    2.0 * H * l[2] / (1.0 + 2.0 * H)
-  };
-
-  // D_i = (F_it - F_ij beta^j)/alpha with F_it = d_i A_t = d_i Phi and
-  // F_ij beta^j = (beta x curl A)_i; B^i = (curl A)^i/sqrt(gamma).
-  double D_cov[3] = {
-    (dPhi[0] - (beta[1] * curlA[2] - beta[2] * curlA[1])) / alpha,
-    (dPhi[1] - (beta[2] * curlA[0] - beta[0] * curlA[2])) / alpha,
-    (dPhi[2] - (beta[0] * curlA[1] - beta[1] * curlA[0])) / alpha
-  };
-  double lD = l[0] * D_cov[0] + l[1] * D_cov[1] + l[2] * D_cov[2];
-
-  // Set fields (contravariant D^i, B^i) and correction potentials.
-  for (int i = 0; i < 3; ++i) {
-    fout[i] = D_cov[i] - 2.0 * H * l[i] * lD / (1.0 + 2.0 * H);
-    fout[3 + i] = curlA[i] / sqrt_gamma;
-  }
-  fout[6] = 0.0;
-  fout[7] = 0.0;
-}
-
 int
 main(int argc, char **argv)
 {
@@ -212,8 +133,8 @@ main(int argc, char **argv)
     .K_psi = 1.0, // Damping constant (magnetic field).
     .use_geom_sources = true, // Geometric source terms of the correction potentials.
 
-    .init = evalFieldInit,
-    .ctx = &ctx,
+    .proj_id = GKYL_PROJ_GR_STATIONARY,
+    .stationary = {.id = GKYL_GR_STATIONARY_WALD, .field_inf = ctx.B_0},
     .bcx = {.lower = {.type = GKYL_FIELD_FIXED_FUNC}, .upper = {.type = GKYL_FIELD_FIXED_FUNC}},
     .bcy = {.lower = {.type = GKYL_FIELD_FIXED_FUNC}, .upper = {.type = GKYL_FIELD_FIXED_FUNC}},
     .bcz = {.lower = {.type = GKYL_FIELD_FIXED_FUNC}, .upper = {.type = GKYL_FIELD_FIXED_FUNC}},

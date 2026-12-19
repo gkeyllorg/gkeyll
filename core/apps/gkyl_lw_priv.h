@@ -3,6 +3,7 @@
 #ifdef GKYL_HAVE_LUA
 
 #include <gkyl_app.h>
+#include <gkyl_app_geometry.h>
 #include <gkyl_basis.h>
 #include <gkyl_gr_spacetime.h>
 #include <gkyl_gr_stationary.h>
@@ -96,14 +97,98 @@ int gkyl_lw_get_topology(lua_State *L, const char *block, struct gkyl_topology_d
  * Black hole of the table on top of the stack, { mass = 1, spin = 0, posX = 0, posY = 0,
  * posZ = 0, coordinates = "kerr-schild", excisionRadius = 0 }: a black hole in the
  * Cartesian-like form of the coordinates named by "coordinates", "kerr-schild" (default),
- * "boyer-lindquist" or "isotropic". The last two take excisionRadius (default: the horizon), the
- * radius of the surface of the excision region. Raises a Lua error for any other coordinates.
+ * "boyer-lindquist" or "isotropic". excisionRadius (default: the horizon) is the radius, in those
+ * coordinates, of the surface of the excision region. Raises a Lua error for any other
+ * coordinates.
  *
  * @param L Lua state to use.
  * @param block Name of the constructor, for the message.
  * @return New spacetime object of the black hole.
  */
 struct gkyl_gr_spacetime *gkyl_lw_get_blackhole(lua_State *L, const char *block);
+
+// Contexts of the mapping functions of a geometry given in Lua. The app object holds them while
+// the app runs.
+struct gkyl_lw_geometry_ctx {
+  struct lua_func_ctx mapc2p_ctx; // Context of mapc2p.
+  struct lua_func_ctx mapc2p_pos_ctx[GKYL_MAX_CDIM]; // Contexts of the per-direction mappings.
+};
+
+/**
+ * Add the geometry constructor of an app into Lua interpreter: G0.<app>.Geometry.new {
+ *   chart = "cylindrical", spheroidalParameter = 0.0,
+ *   coordinates = { "r", "phi" }, held = { z = 0.0 },
+ *   mapc2p = function (t, xc) ... end,
+ *   mapc2pPos = { { pmap = function (t, xc) ... end }, ... },
+ *   topology = { { lower = G0.Topology.Axis, upper = G0.Topology.Physical }, ... },
+ * }
+ * where chart (absent for Cartesian) is the chart whose coordinates the grid has ("cylindrical",
+ * "spherical" or "spheroidal", the last with its parameter spheroidalParameter), coordinates
+ * (optional) names the coordinates of the chart of the directions of the app, held (optional) the
+ * coordinates held at a value, mapc2p (optional) maps the computational coordinates to the
+ * coordinates of the chart, mapc2pPos (optional) holds a per-direction mapping "pmap" of the
+ * (scalar) computational coordinate of each direction that has one, and topology gives the kind
+ * of the lower and of the upper edge of every grid direction (G0.Topology.Physical, Periodic,
+ * Wedge, Axis or Origin).
+ *
+ * @param L Lua state to use.
+ * @param app Name of the app in G0 ("Vlasov", "Moments").
+ */
+void gkyl_lw_register_geometry(lua_State *L, const char *app);
+
+/**
+ * Geometry of the app table on top of the stack (its "geometry" key, an object of
+ * G0.<app>.Geometry.new). Raises a Lua error when the key is missing or is not such an object,
+ * and when its topology does not list cdim directions.
+ *
+ * @param L Lua state to use.
+ * @param app Name of the app in G0, for the messages.
+ * @param cdim Number of grid directions.
+ * @param geometry On output, the geometry input of the app; its mapping functions point to ctx.
+ * @param ctx On output, the contexts of the mapping functions.
+ */
+void gkyl_lw_get_geometry(
+  lua_State *L, const char *app, int cdim, struct gkyl_app_geometry *geometry,
+  struct gkyl_lw_geometry_ctx *ctx
+);
+
+/**
+ * Add the spacetime constructors of an app into Lua interpreter:
+ * - G0.<app>.Spacetime.new { metric = <metric>, excision = false, frameRotation = 0.0,
+ *   evolve = false }, the spacetime input of the app: metric is one of the objects below
+ *   (it may be left out with a frame rotation: flat space), excision (default false) excises the
+ *   cells whose centre lies in the excision region of the metric, frameRotation (default 0) is
+ *   the angular velocity of the frame of the chart about the Z axis. The metric is fixed: evolve
+ *   (default false) must be false.
+ * - G0.<app>.Spacetime.Minkowski.new { }.
+ * - G0.<app>.Spacetime.BlackHole.new { ... } (gkyl_lw_get_blackhole).
+ * - G0.<app>.Spacetime.NeutronStar.new { mass = 1, spin = 0, massQuadrupole = 0,
+ *   spinOctupole = 0, massHexadecapole = 0, posX = 0, posY = 0, posZ = 0 }.
+ * - G0.<app>.Spacetime.BrillLindquist.new { mass1 = 1, mass2 = 1, posX1 = 0, posY1 = 0,
+ *   posZ1 = 0, posX2 = 0, posY2 = 0, posZ2 = 0 }.
+ * A metric object has the methods, each at a time and a point (t, x, y, z) of the Cartesian-like
+ * coordinates of the spacetime: spatialMetricTensor, invSpatialMetricTensor,
+ * spatialMetricDeterminant, lapseFunction, shiftVector, excisionRegion, conformalFactor,
+ * bssnConformalFactor, and, with the spacings (dx, dy, dz) of the finite differences after the
+ * point: extrinsicCurvatureTensor, lapseFunctionDer, shiftVectorDer, spatialMetricTensorDer,
+ * conformalFactorDer, bssnConformalFactorDer, bssnConformalFactorDer2. Scalars are numbers
+ * (excisionRegion a boolean), vectors and tensors are tables indexed from 1; a derivative has
+ * the direction of the derivative as its first index.
+ *
+ * @param L Lua state to use.
+ * @param app Name of the app in G0 ("Vlasov", "Moments").
+ */
+void gkyl_lw_register_spacetime(lua_State *L, const char *app);
+
+/**
+ * Spacetime of the app table on top of the stack (its "spacetime" key, an object of
+ * G0.<app>.Spacetime.new). Without the key the output is left as it is.
+ *
+ * @param L Lua state to use.
+ * @param spacetime On output, the spacetime input of the app. The metric belongs to the Lua
+ *   object of the metric: a caller that outlives that object acquires it.
+ */
+void gkyl_lw_get_spacetime(lua_State *L, struct gkyl_app_spacetime *spacetime);
 
 /**
  * Add the stationary states of a stationary spacetime (G0.Stationary) into Lua interpreter.

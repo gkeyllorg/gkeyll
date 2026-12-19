@@ -5,14 +5,15 @@
 // in the tetrad momenta, E = -p_t and L = p_phi the integrals of motion, E_c(L) the energy of the
 // circular orbit with angular momentum L and L_c that of the circular orbit at r = 10 M, T = 1e-3
 // (the epicyclic frequency there is 0.63 of the orbital one, so this energy spread already makes
-// the ring two M wide) and sigma_L = 0.1, is an exact stationary state, the relativistic analogue
-// of the Newtonian ring test; its density profile must be unchanged after t = 50 M, a quarter of
-// the orbital period, with absorbing walls at r = 5 M and 15 M, beyond the pericentres and
-// apocentres of the ring's eccentric edge orbits. Figures of merit (serendipity p2, 25 x 16 x 36
-// cells, 1176 steps): at t = 50 M the density n = M0 / sqrt(h), sqrt(h) = r sqrt(1 + 2M/r), differs
-// from its initial projection by 6.6e-3 in relative L1 (int |n - n_0| dr / int n_0 dr) and by at
-// most 1.6e-2 of the peak density (pointwise); mass and kinetic energy change by -7.7e-3 and
-// -4.6e-3 as the eccentric edge orbits reach the absorbing walls.
+// the ring two M wide) and sigma_L = 0.1, is an exact stationary state (the ring-orbits state of
+// gkyl_gr_stationary, GKYL_GR_STATIONARY_RING_ORBITS), the relativistic analogue of the Newtonian
+// ring test; its density profile must be unchanged after t = 50 M, a quarter of the orbital period,
+// with absorbing walls at r = 5 M and 15 M, beyond the pericentres and apocentres of the ring's
+// eccentric edge orbits. Figures of merit (serendipity p2, 25 x 16 x 36 cells, 1176 steps): at t =
+// 50 M the density n = M0 / sqrt(h), sqrt(h) = r sqrt(1 + 2M/r), differs from its initial
+// projection by 6.6e-3 in relative L1 (int |n - n_0| dr / int n_0 dr) and by at most 1.6e-2 of the
+// peak density (pointwise); mass and kinetic energy change by -7.7e-3 and -4.6e-3 as the eccentric
+// edge orbits reach the absorbing walls.
 
 #include <math.h>
 #include <stdio.h>
@@ -47,8 +48,6 @@ struct ring_ctx {
   double T0; // Energy spread of the ring about the circular-orbit energy.
   double sigma_L; // Width of the Gaussian angular-momentum window.
 
-  double L_c; // Specific angular momentum of the circular orbit at r_c.
-
   int Nr; // Cell count (configuration space: radial direction).
   int Nvr; // Cell count (velocity space: radial momentum).
   int Nvphi; // Cell count (velocity space: azimuthal momentum).
@@ -82,10 +81,6 @@ create_ctx(void)
   double T0 = 1.0e-3; // Energy spread of the ring about the circular-orbit energy.
   double sigma_L = 0.1; // Width of the Gaussian angular-momentum window.
 
-  double L_c = sqrt(
-    mass_bh * r_c * r_c / (r_c - (3.0 * mass_bh))
-  ); // Specific angular momentum of the circular orbit at r_c.
-
   int Nr = 25; // Cell count (configuration space: radial direction).
   int Nvr = 16; // Cell count (velocity space: radial momentum).
   int Nvphi = 36; // Cell count (velocity space: azimuthal momentum).
@@ -118,7 +113,6 @@ create_ctx(void)
     .r_c = r_c,
     .T0 = T0,
     .sigma_L = sigma_L,
-    .L_c = L_c,
     .Nr = Nr,
     .Nvr = Nvr,
     .Nvphi = Nvphi,
@@ -140,38 +134,6 @@ create_ctx(void)
   };
 
   return ctx;
-}
-
-void
-evalInit(double t, const double *GKYL_RESTRICT xn, double *GKYL_RESTRICT fout, void *ctx)
-{
-  struct ring_ctx *app = ctx;
-  double r = xn[0], p_r = xn[1], p_phi = xn[2];
-  double M = app->mass_bh;
-
-  // Kerr-Schild Hamiltonian in the equatorial plane (a = 0), E = -p_t, and the
-  // angular momentum L = p_phi (covariant) = r p_phi (tetrad).
-  double alpha = 1.0 / sqrt(1.0 + (2.0 * M / r));
-  double E = alpha * (sqrt(1.0 + (p_r * p_r) + (p_phi * p_phi)) - ((2.0 * M / r) * p_r));
-  double L = r * p_phi;
-
-  // Energy of the stable circular orbit with this angular momentum, E_c(L) at
-  // r_c(L) = (L^2 / 2M) (1 + sqrt(1 - 12 M^2 / L^2)): the minimum energy of bound orbits with L.
-  double disc = 1.0 - (12.0 * M * M / (L * L));
-  if (disc < 0.0) {
-    fout[0] = 0.0; // no circular orbit below L = 2 sqrt(3) M: outside the ring
-    return;
-  }
-  double rc = (L * L / (2.0 * M)) * (1.0 + sqrt(disc));
-  double E_c = (1.0 - (2.0 * M / rc)) / sqrt(1.0 - (3.0 * M / rc));
-
-  // Ring F = n0 exp(-(E - E_c(L))/T0) exp(-(L - L_c)^2 / 2 sigma_L^2): a function of the integrals
-  // of motion only, hence an exact stationary state, peaked on the circular orbits. The triad
-  // distribution is a density in the tetrad momenta, so it carries the metric determinant
-  // sqrt(h) = r sqrt(1 + 2M/r) of the r-phi slice (Liouville measure dx dp = sqrt(h) dx dp_hat).
-  double dL = (L - app->L_c) / app->sigma_L;
-  double sqrt_h = r * sqrt(1.0 + (2.0 * M / r));
-  fout[0] = sqrt_h * app->n0 * exp(-(E - E_c) / app->T0) * exp(-0.5 * dL * dL);
 }
 
 int
@@ -207,7 +169,18 @@ main(int argc, char **argv)
     .cells = {NVR, NVPHI},
 
     .num_init = 1,
-    .projection[0] = {.proj_id = GKYL_PROJ_FUNC, .func = evalInit, .ctx_func = &ctx},
+    .projection[0] =
+      {
+        .proj_id = GKYL_PROJ_GR_STATIONARY,
+        .stationary =
+          {
+            .id = GKYL_GR_STATIONARY_RING_ORBITS,
+            .ring_dens = ctx.n0,
+            .ring_radius = ctx.r_c,
+            .ring_temp = ctx.T0,
+            .ring_width = ctx.sigma_L,
+          },
+      },
 
     .bcx = {.lower = {.type = GKYL_SPECIES_ABSORB}, .upper = {.type = GKYL_SPECIES_ABSORB}},
 

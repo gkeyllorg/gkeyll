@@ -7,14 +7,15 @@
 // With n = e^(1/gas_gamma), stationary flow conserves n u^x = -Ndot and n^(gas_gamma - 1) u_t = -B,
 // with u_t^2 = 1 - 2M/x + (u^x)^2; the state at x is the root n in (0, n_s) of (B/n^(gas_gamma -
 // 1))^2 - Ndot^2/n^2 - (1 - 2M/x), n_s the sonic value (bisection). Upstream state at x = 10: e =
-// 1, u^x = -0.8. The flow is supersonic everywhere and crosses the horizon x = 2; domain [1, 10],
-// 64 cells, held at the inflow edge (fixed function), copy at x = 1 (every characteristic leaves
-// there), to t = 20. The state is sqrt(gamma) [E, S_x, S_y, S_z], momentum index down. Variant of
-// rt_dg_gr_ultra_rel_euler_ks_inflow_1x with the other Riemann solver; DG twin of
-// moments/creg/rt_gr_ultra_rel_ks_inflow_tetrad.c. Figures of merit (64 cells, polynomial order 1,
-// to t = 20): the cell averages of E differ from the exact ones by 5.17e-6 in L1, relative to the
-// L1 norm of the exact E; by the same measure S_x 4.13e-6. The finite-volume twin on the same 64
-// cells gives 4.16e-4 for E.
+// 1, u^x = -0.8. It is the slab inflow state of gkyl_gr_stationary
+// (GKYL_GR_STATIONARY_SLAB_INFLOW). The flow is supersonic everywhere and crosses the horizon x =
+// 2; domain [1, 10], 64 cells, held at the inflow edge (fixed function), copy at x = 1 (every
+// characteristic leaves there), to t = 20. The state is sqrt(gamma) [E, S_x, S_y, S_z], momentum
+// index down. Variant of rt_dg_gr_ultra_rel_euler_kerr_schild_inflow_1x with the other Riemann
+// solver; DG twin of moments/creg/rt_gr_ultra_rel_kerr_schild_inflow_tetrad.c. Figures of merit (64
+// cells, polynomial order 1, to t = 20): the cell averages of E differ from the exact ones by
+// 5.17e-6 in L1, relative to the L1 norm of the exact E; by the same measure S_x 4.13e-6. The
+// finite-volume twin on the same 64 cells gives 4.16e-4 for E.
 
 #include <math.h>
 #include <stdio.h>
@@ -48,10 +49,6 @@ struct test_ctx {
   double x_up; // Upper edge (inflow).
   double e_up; // Rest-frame energy density at the upper edge.
   double ux_up; // Four-velocity u^x at the upper edge.
-  double ndot; // Flux of n = e^(1/gas_gamma), n u^x = -ndot.
-  double bern; // Bernoulli constant, n^(gas_gamma - 1) u_t = -bern.
-  double n_sonic; // Sonic value of n.
-  double x_eval; // Position of the state being evaluated.
 
   // Simulation parameters.
   int Nx; // Cell count (x-direction).
@@ -67,85 +64,6 @@ struct test_ctx {
   int num_failures_max; // Maximum allowable number of consecutive small time-steps.
 };
 
-// Lapse, shift beta^x and gamma_xx on the slab through the x axis of a Schwarzschild hole of mass
-// m in Cartesian Kerr-Schild coordinates (H = m/x).
-static void
-axis_metric(double m, double x, double *lapse, double *shift, double *gxx)
-{
-  double hh = m / x;
-  *gxx = 1.0 + 2.0 * hh;
-  *lapse = 1.0 / sqrt(*gxx);
-  *shift = 2.0 * hh / *gxx;
-}
-
-// Velocity v^x of the Eulerian observer for the four-velocity with u^x (u^y = u^z = 0): u^t is the
-// root of g_tt (u^t)^2 + 2 g_tx u^t u^x + g_xx (u^x)^2 = -1 continuous through the horizon.
-static double
-axis_eulerian_vel(double m, double x, double ux)
-{
-  double hh = m / x;
-  double a = -(1.0 - 2.0 * hh), b = 4.0 * hh * ux, c = (1.0 + 2.0 * hh) * ux * ux + 1.0;
-  double ut = 2.0 * c / (-b + sqrt(b * b - 4.0 * a * c));
-  double lapse, shift, gxx;
-  axis_metric(m, x, &lapse, &shift, &gxx);
-  return (ux / ut + shift) / lapse;
-}
-
-// Root of an increasing function f in (lo, hi) by bisection.
-static double
-bisect(double (*f)(double, const void *), const void *ctx, double lo, double hi)
-{
-  for (int i = 0; i < 100; ++i) {
-    double mid = 0.5 * (lo + hi);
-    if (f(mid, ctx) < 0.0) {
-      lo = mid;
-    } else {
-      hi = mid;
-    }
-  }
-  return 0.5 * (lo + hi);
-}
-
-// Conserved state sqrt(gamma) [E, S_x, S_y, S_z] of e, p and v^x with gamma_xx = gxx.
-static void
-cons_state(double gas_gamma, double gxx, double e, double p, double vx, double *q)
-{
-  double lorentz = 1.0 / sqrt(1.0 - gxx * vx * vx);
-  double ew2 = (e + p) * lorentz * lorentz;
-  double sqrt_det = sqrt(gxx);
-  q[0] = sqrt_det * (ew2 - p);
-  q[1] = sqrt_det * ew2 * gxx * vx;
-  q[2] = 0.0;
-  q[3] = 0.0;
-}
-
-// Stationary-flow function (B/n^(gas_gamma - 1))^2 - Ndot^2/n^2 - (1 - 2M/x) at n for
-// x = app->x_eval.
-static double
-inflow_func(double n, const void *ctx)
-{
-  const struct test_ctx *app = ctx;
-  double ht = pow(n, app->gas_gamma - 1.0);
-  return app->bern * app->bern / (ht * ht) - app->ndot * app->ndot / (n * n) -
-         (1.0 - 2.0 * app->mass_bh / app->x_eval);
-}
-
-void
-evalInit(double t, const double *GKYL_RESTRICT xn, double *GKYL_RESTRICT fout, void *ctx)
-{
-  struct test_ctx app = *(const struct test_ctx *)ctx;
-  double x = xn[0];
-
-  // Supersonic root below the sonic value.
-  app.x_eval = x;
-  double n = bisect(inflow_func, &app, 1.0e-8 * pow(app.e_up, 1.0 / app.gas_gamma), app.n_sonic);
-  double e = pow(n, app.gas_gamma);
-  double vx = axis_eulerian_vel(app.mass_bh, x, -app.ndot / n);
-  double lapse, shift, gxx;
-  axis_metric(app.mass_bh, x, &lapse, &shift, &gxx);
-  cons_state(app.gas_gamma, gxx, e, (app.gas_gamma - 1.0) * e, vx, fout);
-}
-
 struct test_ctx
 create_ctx(void)
 {
@@ -156,14 +74,6 @@ create_ctx(void)
   double x_up = 10.0; // Upper edge (inflow).
   double e_up = 1.0; // Rest-frame energy density at the upper edge.
   double ux_up = -0.8; // Four-velocity u^x at the upper edge.
-  double ndot = -pow(e_up, 1.0 / gas_gamma) * ux_up; // Flux of n = e^(1/gas_gamma), n u^x = -ndot.
-  double bern = pow(e_up, (gas_gamma - 1.0) / gas_gamma) *
-                sqrt(
-                  1.0 - 2.0 * mass_bh / x_up + ux_up * ux_up
-                ); // Bernoulli constant, n^(gas_gamma - 1) u_t = -bern.
-  double n_sonic = pow(
-    (gas_gamma - 1.0) * bern * bern / (ndot * ndot), 1.0 / (2.0 * gas_gamma - 4.0)
-  ); // Sonic value of n.
 
   // Simulation parameters.
   int Nx = 64; // Cell count (x-direction).
@@ -186,9 +96,6 @@ create_ctx(void)
     .x_up = x_up,
     .e_up = e_up,
     .ux_up = ux_up,
-    .ndot = ndot,
-    .bern = bern,
-    .n_sonic = n_sonic,
     .Nx = Nx,
     .poly_order = poly_order,
     .cfl_frac = cfl_frac,
@@ -241,8 +148,14 @@ main(int argc, char **argv)
 
   struct gkyl_vlasov_fluid_species fluid = {
     .equation = gr_ultra_rel_euler,
-    .init = evalInit,
-    .ctx = &ctx,
+    .proj_id = GKYL_PROJ_GR_STATIONARY,
+    .stationary =
+      {
+        .id = GKYL_GR_STATIONARY_SLAB_INFLOW,
+        .ref_point = {ctx.x_up},
+        .ref_dens = ctx.e_up,
+        .ref_vel = ctx.ux_up,
+      },
     .bcx = {.lower = {.type = GKYL_SPECIES_COPY}, .upper = {.type = GKYL_SPECIES_FIXED_FUNC}},
   };
 

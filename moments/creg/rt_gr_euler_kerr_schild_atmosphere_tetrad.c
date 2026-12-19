@@ -5,14 +5,13 @@
 // Cartesian Kerr-Schild coordinates (the metric of the axis, independent of y and z: with H = M/x,
 // alpha = (1 + 2H)^(-1/2), beta^x = 2H/(1 + 2H), gamma_xx = 1 + 2H, sqrt(-g) = 1). The gas is at
 // rest with respect to the static observers (u^i = 0, v^x = beta^x/alpha) with h sqrt(1 - 2M/x)
-// uniform and p = K rho^gas_gamma; rho = 1, p = 0.1 at x = 10. Domain [3, 10], 64 cells, both
-// edges held (fixed function), to t = 20.
-// The state is sqrt(gamma) [D, S_x, S_y, S_z, tau], momentum index down. Variant of
-// rt_gr_euler_ks_atmosphere with the other Riemann solver; Finite-volume twin of
-// vlasov/creg/rt_dg_gr_euler_ks_atmosphere_tetrad_1x.c.
-// Figures of merit (64 cells, to t = 20): the cell averages of D differ from the exact ones by
-// 3.83e-2 in L1, relative to the L1 norm of the exact D; by the same measure S_x 7.67e-2 and tau
-// 4.46e-2.
+// uniform and p = K rho^gas_gamma; rho = 1, p = 0.1 at x = 10. It is the hydrostatic state of
+// gkyl_gr_stationary (GKYL_GR_STATIONARY_HYDROSTATIC). Domain [3, 10], 64 cells, both edges held
+// (fixed function), to t = 20. The state is sqrt(gamma) [D, S_x, S_y, S_z, tau], momentum index
+// down. Variant of rt_gr_euler_kerr_schild_atmosphere with the other Riemann solver; Finite-volume
+// twin of vlasov/creg/rt_dg_gr_euler_kerr_schild_atmosphere_tetrad_1x.c. Figures of merit (64
+// cells, to t = 20): the cell averages of D differ from the exact ones by 3.83e-2 in L1, relative
+// to the L1 norm of the exact D; by the same measure S_x 7.67e-2 and tau 4.46e-2.
 
 #include <math.h>
 #include <stdio.h>
@@ -44,8 +43,6 @@ struct test_ctx {
   double x_up; // Upper edge.
   double rho_up; // Rest-mass density at the upper edge.
   double p_up; // Pressure at the upper edge.
-  double kappa; // Entropy constant K, p = K rho^gas_gamma.
-  double bern; // Constant h sqrt(1 - 2M/x).
 
   // Simulation parameters.
   int Nx; // Cell count (x-direction).
@@ -59,77 +56,6 @@ struct test_ctx {
   int num_failures_max; // Maximum allowable number of consecutive small time-steps.
 };
 
-// Lapse, shift beta^x and gamma_xx on the slab through the x axis of a Schwarzschild hole of mass
-// m in Cartesian Kerr-Schild coordinates (H = m/x).
-static void
-axis_metric(double m, double x, double *lapse, double *shift, double *gxx)
-{
-  double hh = m / x;
-  *gxx = 1.0 + 2.0 * hh;
-  *lapse = 1.0 / sqrt(*gxx);
-  *shift = 2.0 * hh / *gxx;
-}
-
-// Velocity v^x of the Eulerian observer for the four-velocity with u^x (u^y = u^z = 0): u^t is the
-// root of g_tt (u^t)^2 + 2 g_tx u^t u^x + g_xx (u^x)^2 = -1 continuous through the horizon.
-static double
-axis_eulerian_vel(double m, double x, double ux)
-{
-  double hh = m / x;
-  double a = -(1.0 - 2.0 * hh), b = 4.0 * hh * ux, c = (1.0 + 2.0 * hh) * ux * ux + 1.0;
-  double ut = 2.0 * c / (-b + sqrt(b * b - 4.0 * a * c));
-  double lapse, shift, gxx;
-  axis_metric(m, x, &lapse, &shift, &gxx);
-  return (ux / ut + shift) / lapse;
-}
-
-// Root of an increasing function f in (lo, hi) by bisection.
-static double
-bisect(double (*f)(double, const void *), const void *ctx, double lo, double hi)
-{
-  for (int i = 0; i < 100; ++i) {
-    double mid = 0.5 * (lo + hi);
-    if (f(mid, ctx) < 0.0) {
-      lo = mid;
-    } else {
-      hi = mid;
-    }
-  }
-  return 0.5 * (lo + hi);
-}
-
-// Conserved state sqrt(gamma) [D, S_x, S_y, S_z, tau] of rho, p and v^x with gamma_xx = gxx.
-static void
-cons_state(double gas_gamma, double gxx, double rho, double p, double vx, double *q)
-{
-  double lorentz = 1.0 / sqrt(1.0 - gxx * vx * vx);
-  double rhw2 = (rho + gas_gamma / (gas_gamma - 1.0) * p) * lorentz * lorentz;
-  double sqrt_det = sqrt(gxx);
-  q[0] = sqrt_det * rho * lorentz;
-  q[1] = sqrt_det * rhw2 * gxx * vx;
-  q[2] = 0.0;
-  q[3] = 0.0;
-  q[4] = sqrt_det * (rhw2 - p - rho * lorentz);
-}
-
-void
-evalInit(double t, const double *GKYL_RESTRICT xn, double *GKYL_RESTRICT fout, void *ctx)
-{
-  const struct test_ctx *app = ctx;
-  double x = xn[0];
-
-  // h sqrt(1 - 2M/x) = bern, p = K rho^gas_gamma; at rest with respect to the static observers.
-  double h = app->bern / sqrt(1.0 - 2.0 * app->mass_bh / x);
-  double rho = pow(
-    (h - 1.0) * (app->gas_gamma - 1.0) / (app->gas_gamma * app->kappa), 1.0 / (app->gas_gamma - 1.0)
-  );
-  double p = app->kappa * pow(rho, app->gas_gamma);
-  double vx = axis_eulerian_vel(app->mass_bh, x, 0.0);
-  double lapse, shift, gxx;
-  axis_metric(app->mass_bh, x, &lapse, &shift, &gxx);
-  cons_state(app->gas_gamma, gxx, rho, p, vx, fout);
-}
-
 struct test_ctx
 create_ctx(void)
 {
@@ -140,9 +66,6 @@ create_ctx(void)
   double x_up = 10.0; // Upper edge.
   double rho_up = 1.0; // Rest-mass density at the upper edge.
   double p_up = 0.1; // Pressure at the upper edge.
-  double kappa = p_up / pow(rho_up, gas_gamma); // Entropy constant K, p = K rho^gas_gamma.
-  double bern = (1.0 + gas_gamma / (gas_gamma - 1.0) * p_up / rho_up) *
-                sqrt(1.0 - 2.0 * mass_bh / x_up); // Constant h sqrt(1 - 2M/x).
 
   // Simulation parameters.
   int Nx = 64; // Cell count (x-direction).
@@ -162,8 +85,6 @@ create_ctx(void)
     .x_up = x_up,
     .rho_up = rho_up,
     .p_up = p_up,
-    .kappa = kappa,
-    .bern = bern,
     .Nx = Nx,
     .cfl_frac = cfl_frac,
     .t_end = t_end,
@@ -216,8 +137,14 @@ main(int argc, char **argv)
     .name = "gr_euler",
     .equation = gr_euler,
 
-    .init = evalInit,
-    .ctx = &ctx,
+    .proj_id = GKYL_PROJ_GR_STATIONARY,
+    .stationary =
+      {
+        .id = GKYL_GR_STATIONARY_HYDROSTATIC,
+        .ref_point = {ctx.x_up},
+        .ref_dens = ctx.rho_up,
+        .ref_pres = ctx.p_up,
+      },
 
     .bcx = {.lower = {.type = GKYL_SPECIES_FIXED_FUNC}, .upper = {.type = GKYL_SPECIES_FIXED_FUNC}},
   };
