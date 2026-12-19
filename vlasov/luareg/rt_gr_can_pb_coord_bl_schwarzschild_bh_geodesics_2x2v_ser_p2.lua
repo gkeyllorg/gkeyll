@@ -10,7 +10,10 @@
 -- 10 x 10 cells, 198 steps): at t = 30 the centroid of the density (mean r and theta weighted by M0
 -- dr dtheta, integrated exactly over the DG polynomials) is at (14.445, 2.677), i.e. 0.075 inside
 -- the geodesic in r and 0.016 rad ahead of it in theta (further along the orbit), against 0.32 in r
--- for the Newtonian orbit; 2% of the mass is lost through the walls.
+-- for the Newtonian orbit; 2% of the mass is lost through the walls. The offset from the geodesic
+-- is that of the blob, not of the solver: a cloud of 4e5 geodesics of the same Hamiltonian drawn
+-- from the Gaussian of the blob (cut to the grid, removed at the walls) has its centroid at
+-- (14.445, 2.678), with a statistical error of 0.004 in r, and loses 1.8%.
 local Vlasov = G0.Vlasov
 
 mass = 1.0 -- Neutral mass.
