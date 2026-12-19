@@ -45,6 +45,26 @@ Unrecognized configuration settings are rejected. To set the build tool search
 path, use `GKEYLL_CI_SETUP_TOOLCHAIN_PATH`, rather than relying on an interactive
 shell's startup files.
 
+CI uses `python3` and requires Python 3.9 or newer. Setup and client commands
+use the invoking shell's PATH and fail early if its `python3` is too old. On
+module-based clusters, load a suitable Python or Anaconda module before using
+the CLI.
+
+Browser-triggered Slurm builds select the Python module from the machine
+environment script. Personal and team builds check the agent's configured
+Python before building. `GKEYLL_CI_SETUP_TOOLCHAIN_PATH` sets the Jenkins build
+environment's initial PATH.
+
+Slurm build and test jobs load their full machine environments, which can
+select a different Python interpreter.
+
+The interpreter used for ADAS cache access and downloads must have NumPy.
+Check `python3 --version` and `python3 -c 'import numpy'` in the actual build
+environment (after loading the machine modules for Slurm). A virtual environment
+placed first in the configured toolchain PATH can supply Python and packages,
+but does not override later module loads. Installing NumPy for the controller's
+Python alone does not ensure that the Slurm build interpreter has it.
+
 ## Controller, storage, and identity
 
 | Variable | Platforms | Default | How to use it |

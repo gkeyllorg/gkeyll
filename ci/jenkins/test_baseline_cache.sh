@@ -49,6 +49,7 @@ cat > "$stage/cache-manifest.txt" <<EOF
 format_version=1
 platform=$platform
 baseline_commit=$sha
+dependency_key=fixture
 EOF
 
 entry="$($cache_tool publish-baseline "$root" "$platform" "$sha" "$stage")"
