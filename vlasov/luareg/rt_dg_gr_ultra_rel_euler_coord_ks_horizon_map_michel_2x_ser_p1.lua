@@ -20,9 +20,9 @@
 -- edges eta = 0 and 1 are the axis; at the inner edge every characteristic leaves (copy), and the
 -- outer edge holds the exact state (fixed function); to t = 60. The state is sqrt(gamma) [E, S_R,
 -- S_Z, S_phi], momentum index down in the basis of the chart (S_R = S_r R/r and S_Z = S_r Z/r for
--- the radial flow). Variant of rt_dg_gr_ultra_rel_euler_sph_michel_2x on a grid mapped into the
--- cylindrical chart. At t = 60 the L1 difference between the cell averages and those of frame 0,
--- over the L1 norm of the latter (weights d xi d eta), is 3.8e-4 (sqrt(gamma) E), 1.9e-3
+-- the radial flow). Variant of rt_dg_gr_ultra_rel_euler_coord_ks_sph_michel_2x on a grid mapped
+-- into the cylindrical chart. At t = 60 the L1 difference between the cell averages and those of
+-- frame 0, over the L1 norm of the latter (weights d xi d eta), is 3.8e-4 (sqrt(gamma) E), 1.9e-3
 -- (sqrt(gamma) S_R) and 3.4e-3 (sqrt(gamma) S_Z), and 2.5e-3 for sqrt(gamma) E over the cells next
 -- to the axis alone; with 64 x 32 cells the three figures are 7.1e-5, 2.8e-4 and 4.8e-4.
 -- sqrt(gamma) S_phi stays 0.

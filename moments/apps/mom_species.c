@@ -115,7 +115,9 @@ moment_species_init(
       .spacetime = mom->spacetime.metric,
     };
     sp->stationary = gkyl_gr_stationary_cons_new(&inp, mom_sp->equation);
-    sp->init = gkyl_gr_stationary_cons_eval;
+    // Excised cells may lie where the state does not exist.
+    sp->init = mom->spacetime.use_excision ? gkyl_gr_stationary_cons_eval_excised :
+                                             gkyl_gr_stationary_cons_eval;
     sp->ctx = sp->stationary;
   }
   moment_phys_func_init(app, sp->init, sp->ctx, &sp->init_func);

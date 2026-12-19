@@ -15,11 +15,11 @@
 // rest-mass flux is that of the held state through that edge: rho int sqrt(R) sin(theta) dtheta =
 // 126.52 per unit phi at r = 10, with R = (r^2 + a^2)^2 E^2 - Delta (Sigma + a^2 sin^2(theta) E^2)
 // and E = B/h. The state is sqrt(gamma) [D, S_r, S_theta, S_phi, tau], momentum index down in the
-// basis of the chart. Variant of rt_dg_gr_euler_kerr_accretion_tetrad_2x with the other Riemann
-// solver. At t = 100 the rest-mass flux through the cells of each radius, the sum over theta of
-// (alpha v^r - beta^r) sqrt(gamma) D dtheta of the cell averages, is -126.55 on average, with (max
-// - min)/|mean| over the radii 6.5e-4; sqrt(gamma) S_phi, zero to round-off at t = 0 (below 2e-13)
-// and conserved, is below 2e-14 at t = 100.
+// basis of the chart. Variant of rt_dg_gr_euler_coord_ks_kerr_accretion_tetrad_2x with the other
+// Riemann solver. At t = 100 the rest-mass flux through the cells of each radius, the sum over
+// theta of (alpha v^r - beta^r) sqrt(gamma) D dtheta of the cell averages, is -126.55 on average,
+// with (max - min)/|mean| over the radii 6.5e-4; sqrt(gamma) S_phi, zero to round-off at t = 0
+// (below 2e-13) and conserved, is below 2e-14 at t = 100.
 
 #include <math.h>
 #include <stdio.h>

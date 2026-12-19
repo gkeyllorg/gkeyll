@@ -1,7 +1,8 @@
 -- Blast next to a black hole for the general relativistic Euler equations of an ultra-relativistic
 -- gas, p = (gas_gamma - 1) e with gas_gamma = 4/3, with the DG solver (3x), the HLLC flux, the
 -- characteristic slope limiter and the geometric source inside each stage: the problem of
--- rt_dg_gr_euler_kerr_schild_blast_3x for this gas. The hole has the mass M = 1 and no spin, in Cartesian
+-- rt_dg_gr_euler_coord_ks_blast_3x for this gas. The hole has the mass M = 1 and no spin, in
+-- Cartesian
 -- Kerr-Schild coordinates with the hole at the origin; the box [1.2, 5.2] x [-2, 2] x [-2, 2] cuts
 -- into the horizon, the sphere of radius 2, and every edge copies. The gas at rest for the Eulerian
 -- observers has the pressure 1000 in a sphere (of the coordinates) of radius 0.5 around (4, 0, 0)

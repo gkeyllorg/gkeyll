@@ -8,8 +8,8 @@
 // 1)/gas_gamma) sqrt(1 - 2M/x) uniform; e = 1 at x = 10. It is the hydrostatic state of
 // gkyl_gr_stationary (GKYL_GR_STATIONARY_HYDROSTATIC). Domain [3, 10], 64 cells, both edges held
 // (fixed function), to t = 20. The state is sqrt(gamma) [E, S_x, S_y, S_z], momentum index down.
-// Variant of rt_dg_gr_ultra_rel_euler_kerr_schild_atmosphere_1x with the other Riemann solver; DG
-// twin of moments/creg/rt_gr_ultra_rel_kerr_schild_atmosphere_tetrad.c. Figures of merit (64 cells,
+// Variant of rt_dg_gr_ultra_rel_euler_coord_ks_atmosphere_1x with the other Riemann solver; DG
+// twin of moments/creg/rt_gr_ultra_rel_coord_ks_atmosphere_tetrad.c. Figures of merit (64 cells,
 // polynomial order 1, to t = 20): the cell averages of E differ from the exact ones by 8.65e-3 in
 // L1, relative to the L1 norm of the exact E; by the same measure S_x 8.19e-3. The finite-volume
 // twin on the same 64 cells gives 2.32e-2 for E.

@@ -13,8 +13,9 @@
 -- supersonic at the inner edge, where every characteristic leaves (copy), and the outer edge holds
 -- the exact state (fixed function); to t = 20. The state is sqrt(gamma) [D, S_r, S_theta, S_phi,
 -- tau], momentum index down in the basis of the chart. Variant of
--- rt_dg_gr_euler_boyer_lindquist_sph_michel_tetrad_1x with the other Riemann solver. Twin of
--- rt_dg_gr_euler_sph_michel_1x (Kerr-Schild coordinates, through the horizon). At t = 20 the L1
+-- rt_dg_gr_euler_coord_bl_sph_michel_tetrad_1x with the other Riemann solver. Twin of
+-- rt_dg_gr_euler_coord_ks_sph_michel_1x (Kerr-Schild coordinates, through the horizon). At t = 20
+-- the L1
 -- difference between the cell averages and those of the initial projection of the exact state, over
 -- the L1 norm of the latter, is 9.4e-5 (sqrt(gamma) D), 1.2e-4 (sqrt(gamma) S_r) and 1.0e-4
 -- (sqrt(gamma) tau).

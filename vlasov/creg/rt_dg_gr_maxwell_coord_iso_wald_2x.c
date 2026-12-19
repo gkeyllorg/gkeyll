@@ -7,11 +7,11 @@
 // Komissarov 2004 [MNRAS 350, 427], Eqs. 101-102, gives B_0 along -z), held at the radial
 // boundaries by fixed-function conditions with pole conditions at theta = 0 and pi. Advanced for
 // five time units, the field must remain stationary. Lax flux with the largest coordinate speed at
-// each node of the face; variant of rt_dg_gr_maxwell_isotropic_wald_tetrad_2x with the other
-// Riemann solver. Twin of rt_dg_gr_maxwell_wald_2x (Kerr-Schild coordinates, through the horizon).
-// Over five time units the field changes by 9.5e-5 in the relative L2 norm, and the field-energy
-// time series stays constant to within 8e-9 (in these curvilinear coordinates it is not the
-// conserved energy, but the field is stationary).
+// each node of the face; variant of rt_dg_gr_maxwell_coord_iso_wald_tetrad_2x with the other
+// Riemann solver. Twin of rt_dg_gr_maxwell_coord_ks_wald_2x (Kerr-Schild coordinates, through the
+// horizon). Over five time units the field changes by 9.5e-5 in the relative L2 norm, and the
+// field-energy time series stays constant to within 8e-9 (in these curvilinear coordinates it is
+// not the conserved energy, but the field is stationary).
 
 #include <math.h>
 #include <stdio.h>

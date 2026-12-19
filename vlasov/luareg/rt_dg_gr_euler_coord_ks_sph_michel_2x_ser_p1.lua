@@ -13,11 +13,11 @@
 -- 0 and pi are the axis; the inner edge is inside the horizon (r = 2), where every characteristic
 -- leaves (copy), and the outer edge holds the exact state (fixed function); to t = 20. The state is
 -- sqrt(gamma) [D, S_r, S_theta, S_phi, tau], momentum index down in the basis of the chart. Variant
--- of rt_dg_gr_euler_sph_michel_tetrad_2x with the other Riemann solver. At t = 20 the L1 difference
--- between the cell averages and the cell averages of the exact solution, over the L1 norm of the
--- latter (weights dr dtheta), is 4.1e-4 (sqrt(gamma) D), 7.2e-4 (sqrt(gamma) S_r) and 4.0e-4
--- (sqrt(gamma) tau), and within 1% of these over the cells next to the axis alone. The cell average
--- of S_theta / r stays below 1e-13 of that of S_r.
+-- of rt_dg_gr_euler_coord_ks_sph_michel_tetrad_2x with the other Riemann solver. At t = 20 the L1
+-- difference between the cell averages and the cell averages of the exact solution, over the L1
+-- norm of the latter (weights dr dtheta), is 4.1e-4 (sqrt(gamma) D), 7.2e-4 (sqrt(gamma) S_r) and
+-- 4.0e-4 (sqrt(gamma) tau), and within 1% of these over the cells next to the axis alone. The cell
+-- average of S_theta / r stays below 1e-13 of that of S_r.
 
 local Vlasov = G0.Vlasov
 local GREuler = G0.Vlasov.Eq.GREuler

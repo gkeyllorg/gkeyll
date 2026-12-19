@@ -9,10 +9,10 @@
 -- 1, p = 0.1 at x = 10. It is the hydrostatic state of gkyl_gr_stationary
 -- (GKYL_GR_STATIONARY_HYDROSTATIC). Domain [3, 10], 64 cells, both edges reflecting: walls at rest
 -- in the coordinates and with the Eulerian observers, to t = 20. The state is sqrt(gamma) [D, S_x,
--- S_y, S_z, tau], momentum index down. Variant of rt_gr_euler_boyer_lindquist_atmosphere_tetrad
+-- S_y, S_z, tau], momentum index down. Variant of rt_gr_euler_coord_bl_atmosphere_tetrad
 -- with walls in place of the held edges; finite-volume twin, with HLLC, of
--- vlasov/creg/rt_dg_gr_euler_boyer_lindquist_atmosphere_wall_1x.c. Twin of
--- rt_gr_euler_kerr_schild_atmosphere_wall_tetrad (Kerr-Schild coordinates). Figures of merit (64
+-- vlasov/creg/rt_dg_gr_euler_coord_bl_atmosphere_wall_1x.c. Twin of
+-- rt_gr_euler_coord_ks_atmosphere_wall_tetrad (Kerr-Schild coordinates). Figures of merit (64
 -- cells, to t = 20): the L1 differences of the cell averages from the exact ones, over the L1 norm
 -- of the exact D, are 7.40e-3 for D, 5.90e-3 for S_x (zero in the exact state) and 3.92e-3 for tau.
 -- The sum of the cell averages of D changes by less than 1e-15 of itself.

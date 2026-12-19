@@ -1,13 +1,12 @@
 -- Ingoing electromagnetic pulse on the x axis of a Schwarzschild black hole in Cartesian
 -- Kerr-Schild coordinates, with the general-relativistic Maxwell solver (1x) and the geometry of a
--- spacetime object. On the axis gamma_xx = 1 + 2 M/x, beta^x = 2 M/(x + 2 M) and
--- alpha = (1 + 2 M/x)^(-1/2), so the ingoing characteristic sqrt(gamma) (D^y - B^z) moves at
--- exactly -1: a pulse with sqrt(gamma) D^y = -sqrt(gamma) B^z = F(x)/2 is F(x + t)/2 at time t.
--- The pulse starts at x = 7 M and is centred on the horizon x = 2 M at the end.
--- Upwind flux of the Riemann problem in the locally flat frame of each face; variant of
--- rt_dg_gr_maxwell_kerr_schild_pulse_1x with the other Riemann solver. At t = 5 the relative L2 error of
--- sqrt(gamma) D^y (and of sqrt(gamma) B^z) against F(x + t)/2 is 9.1e-5, and the outgoing
--- characteristic sqrt(gamma) (D^y + B^z) stays zero.
+-- spacetime object. On the axis gamma_xx = 1 + 2 M/x, beta^x = 2 M/(x + 2 M) and alpha = (1 + 2
+-- M/x)^(-1/2), so the ingoing characteristic sqrt(gamma) (D^y - B^z) moves at exactly -1: a pulse
+-- with sqrt(gamma) D^y = -sqrt(gamma) B^z = F(x)/2 is F(x + t)/2 at time t. The pulse starts at x =
+-- 7 M and is centred on the horizon x = 2 M at the end. Upwind flux of the Riemann problem in the
+-- locally flat frame of each face; variant of rt_dg_gr_maxwell_coord_ks_pulse_1x with the other
+-- Riemann solver. At t = 5 the relative L2 error of sqrt(gamma) D^y (and of sqrt(gamma) B^z)
+-- against F(x + t)/2 is 9.1e-5, and the outgoing characteristic sqrt(gamma) (D^y + B^z) stays zero.
 local Vlasov = G0.Vlasov
 
 epsilon0 = 1.0 -- Permittivity of free space.

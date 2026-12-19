@@ -48,7 +48,7 @@ test_gr_euler(void)
   struct gkyl_wv_eqn *eqn =
     gkyl_wv_gr_euler_inew(&(struct gkyl_wv_gr_euler_inp){.gas_gamma = 5.0 / 3.0});
 
-  // rt_dg_gr_euler_kerr_schild_atmosphere_1x.
+  // rt_dg_gr_euler_coord_ks_atmosphere_1x.
   double rows_hydrostatic[3][6] = {
     {3.5, 7.2772508175347168, 10.848285011549029, 0.0, 0.0, 6.1762622757577965},
     {6.0, 2.1989525417899203, 1.2292518406845518, 0.0, 0.0, 0.6884801488249388},
@@ -65,9 +65,9 @@ test_gr_euler(void)
   };
   double diff = rows_diff(&inp, eqn, 3, rows_hydrostatic[0]);
   TEST_CHECK(diff < 1.0e-14);
-  TEST_MSG("hydrostatic against rt_dg_gr_euler_kerr_schild_atmosphere_1x: %g", diff);
+  TEST_MSG("hydrostatic against rt_dg_gr_euler_coord_ks_atmosphere_1x: %g", diff);
 
-  // rt_dg_gr_euler_kerr_schild_inflow_1x.
+  // rt_dg_gr_euler_coord_ks_inflow_1x.
   double rows_inflow[4][6] = {
     {1.2, 0.52745107091268639, -0.34618234048680285, 0.0, 0.0, 0.057547926362421759},
     {2.0, 0.58718760745024079, -0.34435147152595458, 0.0, 0.0, 0.070123178553193194},
@@ -79,9 +79,9 @@ test_gr_euler(void)
   inp.ref_vel = -0.4;
   diff = rows_diff(&inp, eqn, 4, rows_inflow[0]);
   TEST_CHECK(diff < 1.0e-14);
-  TEST_MSG("slab inflow against rt_dg_gr_euler_kerr_schild_inflow_1x: %g", diff);
+  TEST_MSG("slab inflow against rt_dg_gr_euler_coord_ks_inflow_1x: %g", diff);
 
-  // rt_dg_gr_euler_sph_michel_1x.
+  // rt_dg_gr_euler_coord_ks_sph_michel_1x.
   double rows_michel[4][6] = {
     {1.2, 98.224838581816158, -12.199130951258429, 0.0, 0.0, 30.167293717496808},
     {2.0, 118.05978257208176, -15.776548286276183, 0.0, 0.0, 23.08701265087436},
@@ -93,7 +93,7 @@ test_gr_euler(void)
   inp.sonic_radius = 20.0;
   diff = rows_diff(&inp, eqn, 4, rows_michel[0]);
   TEST_CHECK(diff < 1.0e-13);
-  TEST_MSG("Michel against rt_dg_gr_euler_sph_michel_1x: %g", diff);
+  TEST_MSG("Michel against rt_dg_gr_euler_coord_ks_sph_michel_1x: %g", diff);
 
   gkyl_wv_eqn_release(eqn);
   gkyl_gr_spacetime_release(spacetime);
@@ -110,7 +110,7 @@ test_gr_ultra_rel_euler(void)
       .gas_gamma = 4.0 / 3.0,
     });
 
-  // rt_dg_gr_ultra_rel_euler_kerr_schild_inflow_1x.
+  // rt_dg_gr_ultra_rel_euler_coord_ks_inflow_1x.
   double rows_inflow[4][5] = {
     {1.2, 1.0225449656368406, -1.2097723051046885, 0.0, 0.0},
     {2.0, 1.1631082077591395, -1.2114128943758571, 0.0, 0.0},
@@ -126,11 +126,11 @@ test_gr_ultra_rel_euler(void)
   };
   double diff = rows_diff(&inp, eqn, 4, rows_inflow[0]);
   TEST_CHECK(diff < 1.0e-14);
-  TEST_MSG("slab inflow against rt_dg_gr_ultra_rel_euler_kerr_schild_inflow_1x: %g", diff);
+  TEST_MSG("slab inflow against rt_dg_gr_ultra_rel_euler_coord_ks_inflow_1x: %g", diff);
   gkyl_wv_eqn_release(eqn);
   gkyl_gr_spacetime_release(spacetime);
 
-  // rt_dg_gr_ultra_rel_euler_kerr_accretion_2x.
+  // rt_dg_gr_ultra_rel_euler_coord_ks_kerr_accretion_2x.
   double rows_accretion[4][6] = {
     {1.2, 0.69999999999999996, 42.889133361674979, 48.07066201320923, 0.0, 0.0},
     {1.5, 1.3, 49.522936637922179, 48.261703147701496, 0.0, 0.0},
@@ -147,7 +147,7 @@ test_gr_ultra_rel_euler(void)
   };
   diff = rows_diff(&inp, eqn, 4, rows_accretion[0]);
   TEST_CHECK(diff < 1.0e-14);
-  TEST_MSG("accretion against rt_dg_gr_ultra_rel_euler_kerr_accretion_2x: %g", diff);
+  TEST_MSG("accretion against rt_dg_gr_ultra_rel_euler_coord_ks_kerr_accretion_2x: %g", diff);
   gkyl_wv_eqn_release(eqn);
   gkyl_gr_spacetime_release(spacetime);
 }
@@ -193,7 +193,8 @@ test_gr_euler_synge(void)
 static void
 test_gr_maxwell(void)
 {
-  // rt_dg_gr_maxwell_wald_kerr_2x: rows [r, theta, D^r, D^theta, D^phi, B^r, B^theta, B^phi].
+  // rt_dg_gr_maxwell_coord_ks_wald_kerr_2x: rows [r, theta, D^r, D^theta, D^phi, B^r, B^theta,
+  // B^phi].
   double rows[3][8] = {
     {1.0, 0.59999999999999998, -0.030539764771777455, 0.21325847127672534, 0.41987197980904412,
      0.015297192211464195, -0.28610102289862849, 0.34880398520413752},
@@ -225,7 +226,7 @@ test_gr_maxwell(void)
     TEST_CHECK(state[6] == 0.0 && state[7] == 0.0);
   }
   TEST_CHECK(worst < 1.0e-14);
-  TEST_MSG("field over sqrt(gamma) against rt_dg_gr_maxwell_wald_kerr_2x: %g", worst);
+  TEST_MSG("field over sqrt(gamma) against rt_dg_gr_maxwell_coord_ks_wald_kerr_2x: %g", worst);
   gkyl_gr_stationary_cons_release(cons);
   gkyl_wv_eqn_release(eqn);
   gkyl_gr_spacetime_release(spacetime);

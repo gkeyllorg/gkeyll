@@ -5,10 +5,10 @@
 -- 427], Eqs. 101-102, gives B_0 along -z), held at the radial boundaries by fixed-function
 -- conditions with pole conditions at theta = 0 and pi. Advanced for five time units, the field must
 -- remain stationary. Lax flux with the largest coordinate speed at each node of the face; variant
--- of rt_dg_gr_maxwell_wald_kerr_tetrad_2x with the other Riemann solver. Over five time units the
--- field changes by 2.3e-4 in the relative L2 norm, and the field-energy time series stays constant
--- to 7e-7 (in these curvilinear coordinates it is not the conserved energy, but the field is
--- stationary).
+-- of rt_dg_gr_maxwell_coord_ks_wald_kerr_tetrad_2x with the other Riemann solver. Over five time
+-- units the field changes by 2.3e-4 in the relative L2 norm, and the field-energy time series stays
+-- constant to 7e-7 (in these curvilinear coordinates it is not the conserved energy, but the field
+-- is stationary).
 local Vlasov = G0.Vlasov
 
 pi = math.pi -- Pi.

@@ -208,7 +208,7 @@ test_hydrostatic(void)
 {
   struct gkyl_gr_spacetime *spacetime = gkyl_gr_blackhole_new(false, 1.0, 0.0, 0.0, 0.0, 0.0);
 
-  // Input rt_dg_gr_euler_kerr_schild_atmosphere_1x.
+  // Input rt_dg_gr_euler_coord_ks_atmosphere_1x.
   double rows_ideal[3][6] = {
     {3.5, 7.2772508175347168, 10.848285011549029, 0.0, 0.0, 6.1762622757577965},
     {6.0, 2.1989525417899203, 1.2292518406845518, 0.0, 0.0, 0.6884801488249388},
@@ -223,9 +223,9 @@ test_hydrostatic(void)
   inp.ref_pres = 0.1;
   double diff = cons_diff(&inp, 3, rows_ideal[0]);
   TEST_CHECK(diff < 1.0e-14);
-  TEST_MSG("ideal gas against rt_dg_gr_euler_kerr_schild_atmosphere_1x: %g", diff);
+  TEST_MSG("ideal gas against rt_dg_gr_euler_coord_ks_atmosphere_1x: %g", diff);
 
-  // Input rt_dg_gr_ultra_rel_euler_kerr_schild_atmosphere_1x.
+  // Input rt_dg_gr_ultra_rel_euler_coord_ks_atmosphere_1x.
   double rows_ultra_rel[3][5] = {
     {3.5, 7.191728388607431, 6.1945679012345654, 0.0, 0.0},
     {6.0, 1.9398969044771412, 0.9599999999999993, 0.0, 0.0},
@@ -236,7 +236,7 @@ test_hydrostatic(void)
   diff = cons_diff(&inp, 3, rows_ultra_rel[0]);
   TEST_CHECK(diff < 1.0e-14);
   TEST_MSG(
-    "ultra-relativistic gas against rt_dg_gr_ultra_rel_euler_kerr_schild_atmosphere_1x: %g", diff
+    "ultra-relativistic gas against rt_dg_gr_ultra_rel_euler_coord_ks_atmosphere_1x: %g", diff
   );
 
   // The Cartesian chart against the spherical one at the same point.
@@ -355,7 +355,7 @@ test_slab_inflow(void)
   struct gkyl_gr_spacetime *spacetime_bl =
     gkyl_gr_boyer_lindquist_new(false, 1.0, 0.0, 0.0, 0.0, 0.0);
 
-  // Input rt_dg_gr_euler_kerr_schild_inflow_1x.
+  // Input rt_dg_gr_euler_coord_ks_inflow_1x.
   double rows_ideal[4][6] = {
     {1.2, 0.52745107091268639, -0.34618234048680285, 0.0, 0.0, 0.057547926362421759},
     {2.0, 0.58718760745024079, -0.34435147152595458, 0.0, 0.0, 0.070123178553193194},
@@ -372,7 +372,7 @@ test_slab_inflow(void)
   inp.ref_vel = -0.4;
   double diff = cons_diff(&inp, 4, rows_ideal[0]);
   TEST_CHECK(diff < 1.0e-14);
-  TEST_MSG("ideal gas against rt_dg_gr_euler_kerr_schild_inflow_1x: %g", diff);
+  TEST_MSG("ideal gas against rt_dg_gr_euler_coord_ks_inflow_1x: %g", diff);
 
   // Boyer-Lindquist slab: the same rho, p and U^x at the same x outside the horizon.
   struct gkyl_gr_stationary_inp inp_bl = inp;
@@ -393,7 +393,7 @@ test_slab_inflow(void)
   gkyl_gr_stationary_release(ks);
   gkyl_gr_stationary_release(bl);
 
-  // Input rt_dg_gr_ultra_rel_euler_kerr_schild_inflow_1x.
+  // Input rt_dg_gr_ultra_rel_euler_coord_ks_inflow_1x.
   double rows_ultra_rel[4][5] = {
     {1.2, 1.0225449656368406, -1.2097723051046885, 0.0, 0.0},
     {2.0, 1.1631082077591395, -1.2114128943758571, 0.0, 0.0},
@@ -405,9 +405,7 @@ test_slab_inflow(void)
   inp.ref_vel = -0.8;
   diff = cons_diff(&inp, 4, rows_ultra_rel[0]);
   TEST_CHECK(diff < 1.0e-14);
-  TEST_MSG(
-    "ultra-relativistic gas against rt_dg_gr_ultra_rel_euler_kerr_schild_inflow_1x: %g", diff
-  );
+  TEST_MSG("ultra-relativistic gas against rt_dg_gr_ultra_rel_euler_coord_ks_inflow_1x: %g", diff);
 
   gkyl_gr_spacetime_release(spacetime);
   gkyl_gr_spacetime_release(spacetime_bl);
@@ -421,7 +419,7 @@ test_michel(void)
 {
   struct hole_set set = hole_set_new(1.0, 0.0);
 
-  // Input rt_dg_gr_euler_sph_michel_1x.
+  // Input rt_dg_gr_euler_coord_ks_sph_michel_1x.
   double rows_ideal[4][6] = {
     {1.2, 98.224838581816158, -12.199130951258429, 0.0, 0.0, 30.167293717496808},
     {2.0, 118.05978257208176, -15.776548286276183, 0.0, 0.0, 23.08701265087436},
@@ -436,9 +434,10 @@ test_michel(void)
   inp.sonic_radius = 20.0;
   double diff = cons_diff(&inp, 4, rows_ideal[0]);
   TEST_CHECK(diff < 1.0e-13);
-  TEST_MSG("ideal gas against rt_dg_gr_euler_sph_michel_1x: %g", diff);
+  TEST_MSG("ideal gas against rt_dg_gr_euler_coord_ks_sph_michel_1x: %g", diff);
 
-  // Input rt_dg_gr_ultra_rel_euler_sph_michel_1x; its sonic radius is 3 M, the last row, where
+  // Input rt_dg_gr_ultra_rel_euler_coord_ks_sph_michel_1x; its sonic radius is 3 M, the last row,
+  // where
   // the two branches meet in a double root that bisection finds to the square root of round-off.
   double rows_ultra_rel[5][5] = {
     {1.2, 8.7391613311248797, 1.9319295166960326, 0.0, 0.0},
@@ -452,7 +451,9 @@ test_michel(void)
   inp_ultra_rel.gas_gamma = 4.0 / 3.0;
   diff = cons_diff(&inp_ultra_rel, 4, rows_ultra_rel[0]);
   TEST_CHECK(diff < 1.0e-13);
-  TEST_MSG("ultra-relativistic gas against rt_dg_gr_ultra_rel_euler_sph_michel_1x: %g", diff);
+  TEST_MSG(
+    "ultra-relativistic gas against rt_dg_gr_ultra_rel_euler_coord_ks_sph_michel_1x: %g", diff
+  );
   diff = cons_diff(&inp_ultra_rel, 1, rows_ultra_rel[4]);
   TEST_CHECK(diff < 1.0e-6);
   TEST_MSG("the same at the sonic radius: %g", diff);
@@ -630,7 +631,7 @@ test_petrich_shapiro_teukolsky(void)
 {
   struct hole_set set = hole_set_new(1.0, 0.9);
 
-  // Input rt_dg_gr_ultra_rel_euler_kerr_accretion_2x.
+  // Input rt_dg_gr_ultra_rel_euler_coord_ks_kerr_accretion_2x.
   double rows[4][6] = {
     {1.2, 0.69999999999999996, 42.889133361674979, 48.07066201320923, 0.0, 0.0},
     {1.5, 1.3, 49.522936637922179, 48.261703147701496, 0.0, 0.0},
@@ -645,7 +646,7 @@ test_petrich_shapiro_teukolsky(void)
   inp.energy_inf = 1.0;
   double diff = cons_diff(&inp, 4, rows[0]);
   TEST_CHECK(diff < 1.0e-14);
-  TEST_MSG("against rt_dg_gr_ultra_rel_euler_kerr_accretion_2x: %g", diff);
+  TEST_MSG("against rt_dg_gr_ultra_rel_euler_coord_ks_kerr_accretion_2x: %g", diff);
 
   double worst = 0.0;
   for (int n = 0; n < 40; ++n) {
@@ -684,7 +685,8 @@ field_invariants(
 static void
 test_wald(void)
 {
-  // Input rt_dg_gr_maxwell_wald_kerr_2x: rows [r, theta, D^r, D^theta, D^phi, B^r, B^theta,
+  // Input rt_dg_gr_maxwell_coord_ks_wald_kerr_2x: rows [r, theta, D^r, D^theta, D^phi, B^r,
+  // B^theta,
   // B^phi].
   double rows_kerr[3][8] = {
     {1.0, 0.59999999999999998, -0.030539764771777455, 0.21325847127672534, 0.41987197980904412,
@@ -694,7 +696,7 @@ test_wald(void)
     {4.5, 2.3999999999999999, -0.023293903392052458, -0.00055533510127662132, 0.07604513418551713,
      -0.61501867454445613, -0.12412491034513401, -0.039622646040774867}
   };
-  // Input rt_dg_gr_maxwell_wald_2x.
+  // Input rt_dg_gr_maxwell_coord_ks_wald_2x.
   double rows_static[2][8] = {
     {2.5, 0.59999999999999998, 0.0, 0.0, 0.23851391759997759, 0.61516884639654323,
      -0.16834386046598873, 0.0},
@@ -786,7 +788,8 @@ test_ring_orbits(void)
   inp.ring_width = 0.1;
   struct gkyl_gr_stationary *stationary = gkyl_gr_stationary_new(&inp);
 
-  // Input rt_triad_gr_ring_orbits_1x2v: rows [r, p_r, p_phi, f], with the momenta in the triad
+  // Input rt_triad_gr_coord_ks_ring_orbits_1x2v: rows [r, p_r, p_phi, f], with the momenta in the
+  // triad
   // and f = sqrt(h) F, sqrt(h) = r sqrt(1 + 2 M / r).
   double rows[4][4] = {
     {10.0, 0.10000000000000001, 0.35999999999999999, 0.0029541879010086896},
@@ -805,7 +808,7 @@ test_ring_orbits(void)
     worst = fmax(worst, fabs(distf - ref) / fmax(ref, 1.0e-300));
   }
   TEST_CHECK(worst < 1.0e-11);
-  TEST_MSG("against rt_triad_gr_ring_orbits_1x2v: %g", worst);
+  TEST_MSG("against rt_triad_gr_coord_ks_ring_orbits_1x2v: %g", worst);
 
   // In the spheroidal chart the generator of the rotations is d/dphi.
   double rot[3], xn = 7.0;

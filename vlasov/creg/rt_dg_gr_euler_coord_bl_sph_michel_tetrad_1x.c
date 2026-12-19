@@ -12,8 +12,8 @@
 // the horizon (r = 2) where these coordinates end; the flow is supersonic at the inner edge, where
 // every characteristic leaves (copy), and the outer edge holds the exact state (fixed function); to
 // t = 20. The state is sqrt(gamma) [D, S_r, S_theta, S_phi, tau], momentum index down in the basis
-// of the chart. Variant of rt_dg_gr_euler_boyer_lindquist_sph_michel_1x with the other Riemann
-// solver. Twin of rt_dg_gr_euler_sph_michel_tetrad_1x (Kerr-Schild coordinates, through the
+// of the chart. Variant of rt_dg_gr_euler_coord_bl_sph_michel_1x with the other Riemann solver.
+// Twin of rt_dg_gr_euler_coord_ks_sph_michel_tetrad_1x (Kerr-Schild coordinates, through the
 // horizon). At t = 20 the L1 difference between the cell averages and those of the initial
 // projection of the exact state, over the L1 norm of the latter, is 7.6e-5 (sqrt(gamma) D), 8.3e-5
 // (sqrt(gamma) S_r) and 7.6e-5 (sqrt(gamma) tau).

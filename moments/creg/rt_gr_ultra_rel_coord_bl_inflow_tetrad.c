@@ -12,9 +12,9 @@
 // [3, 10], outside of the horizon x = 2 where these coordinates end, 64 cells, held at the inflow
 // edge (fixed function), copy at x = 3 (every characteristic leaves there), to t = 20. The state is
 // sqrt(gamma) [E, S_x, S_y, S_z], momentum index down. Variant of
-// rt_gr_ultra_rel_boyer_lindquist_inflow with the other Riemann solver; Finite-volume twin of
-// vlasov/creg/rt_dg_gr_ultra_rel_euler_boyer_lindquist_inflow_tetrad_1x.c. Twin of
-// rt_gr_ultra_rel_kerr_schild_inflow_tetrad (Kerr-Schild coordinates, through the horizon). Figures
+// rt_gr_ultra_rel_coord_bl_inflow with the other Riemann solver; Finite-volume twin of
+// vlasov/creg/rt_dg_gr_ultra_rel_euler_coord_bl_inflow_tetrad_1x.c. Twin of
+// rt_gr_ultra_rel_coord_ks_inflow_tetrad (Kerr-Schild coordinates, through the horizon). Figures
 // of merit (64 cells, to t = 20): the L1 differences of the cell averages from the exact ones, over
 // the L1 norm of the exact E, are 5.21e-3 for E, 8.99e-3 for S_x.
 

@@ -13,7 +13,8 @@
 -- 0 and pi are the axis; the inner edge is inside the horizon (r = 2), where every characteristic
 -- leaves (copy), and the outer edge holds the exact state (fixed function); to t = 20. The state is
 -- sqrt(gamma) [D, S_r, S_theta, S_phi, tau], momentum index down in the basis of the chart. Variant
--- of rt_dg_gr_euler_sph_michel_2x with the other Riemann solver. At t = 20 the L1 difference
+-- of rt_dg_gr_euler_coord_ks_sph_michel_2x with the other Riemann solver. At t = 20 the L1
+-- difference
 -- between the cell averages and the cell averages of the exact solution, over the L1 norm of the
 -- latter (weights dr dtheta), is 5.8e-4 (sqrt(gamma) D), 9.1e-4 (sqrt(gamma) S_r) and 4.4e-4
 -- (sqrt(gamma) tau), and the same to two digits over the cells next to the axis alone. The cell

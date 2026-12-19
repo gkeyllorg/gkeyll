@@ -12,8 +12,8 @@
 -- [3, 10], outside of the horizon x = 2 where these coordinates end, 64 cells, held at the inflow
 -- edge (fixed function), copy at x = 3 (every characteristic leaves there), to t = 20. The state is
 -- sqrt(gamma) [D, S_x, S_y, S_z, tau], momentum index down. Variant of
--- rt_gr_euler_boyer_lindquist_inflow_tetrad with the other Riemann solver; Finite-volume twin of
--- vlasov/creg/rt_dg_gr_euler_boyer_lindquist_inflow_1x.c. Twin of rt_gr_euler_kerr_schild_inflow
+-- rt_gr_euler_coord_bl_inflow_tetrad with the other Riemann solver; Finite-volume twin of
+-- vlasov/creg/rt_dg_gr_euler_coord_bl_inflow_1x.c. Twin of rt_gr_euler_coord_ks_inflow
 -- (Kerr-Schild coordinates, through the horizon). Figures of merit (64 cells, to t = 20): the L1
 -- differences of the cell averages from the exact ones, over the L1 norm of the exact D, are
 -- 2.99e-3 for D, 6.11e-3 for S_x and 1.73e-3 for tau.

@@ -6,8 +6,8 @@
 -- 101-102, gives B_0 along -z), held at the radial boundaries by fixed-function conditions with
 -- pole conditions at theta = 0 and pi. Advanced for five time units, the field must remain
 -- stationary. Upwind flux of the Riemann problem in the locally flat frame of each face (the Lax
--- flux through the faces on the theta poles); variant of rt_dg_gr_maxwell_boyer_lindquist_wald_2x
--- with the other Riemann solver. Twin of rt_dg_gr_maxwell_wald_tetrad_2x (Kerr-Schild coordinates,
+-- flux through the faces on the theta poles); variant of rt_dg_gr_maxwell_coord_bl_wald_2x with the
+-- other Riemann solver. Twin of rt_dg_gr_maxwell_coord_ks_wald_tetrad_2x (Kerr-Schild coordinates,
 -- through the horizon). Over five time units the field changes by 7.5e-5 in the relative L2 norm,
 -- and the field-energy time series stays constant to within 9e-12 (in these curvilinear coordinates
 -- it is not the conserved energy, but the field is stationary).

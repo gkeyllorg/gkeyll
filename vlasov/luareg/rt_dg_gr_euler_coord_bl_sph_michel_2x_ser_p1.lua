@@ -14,12 +14,12 @@
 -- horizon (r = 2) where these coordinates end, and every characteristic leaves there (copy), and
 -- the outer edge holds the exact state (fixed function); to t = 20. The state is sqrt(gamma) [D,
 -- S_r, S_theta, S_phi, tau], momentum index down in the basis of the chart. Variant of
--- rt_dg_gr_euler_boyer_lindquist_sph_michel_tetrad_2x with the other Riemann solver. Twin of
--- rt_dg_gr_euler_sph_michel_2x (Kerr-Schild coordinates, through the horizon). At t = 20 the L1
--- difference between the cell averages and those of the initial projection of the exact state, over
--- the L1 norm of the latter (sums over the cells), is 1.8e-4 (sqrt(gamma) D), 1.7e-4 (sqrt(gamma)
--- S_r) and 1.6e-4 (sqrt(gamma) tau). The largest cell average of sqrt(gamma) S_theta / r is below
--- 5e-16 of the largest of sqrt(gamma) S_r.
+-- rt_dg_gr_euler_coord_bl_sph_michel_tetrad_2x with the other Riemann solver. Twin of
+-- rt_dg_gr_euler_coord_ks_sph_michel_2x (Kerr-Schild coordinates, through the horizon). At t = 20
+-- the L1 difference between the cell averages and those of the initial projection of the exact
+-- state, over the L1 norm of the latter (sums over the cells), is 1.8e-4 (sqrt(gamma) D), 1.7e-4
+-- (sqrt(gamma) S_r) and 1.6e-4 (sqrt(gamma) tau). The largest cell average of sqrt(gamma) S_theta /
+-- r is below 5e-16 of the largest of sqrt(gamma) S_r.
 
 local Vlasov = G0.Vlasov
 local GREuler = G0.Vlasov.Eq.GREuler

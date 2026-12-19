@@ -6,8 +6,8 @@
 -- singularity, with its inner part inside the horizon, and fixed-function conditions hold the
 -- solution on all faces. Advanced for five time units, the field must remain stationary. Upwind
 -- flux of the Riemann problem in the locally flat frame of each face; variant of
--- rt_dg_gr_maxwell_wald_kerr_3x with the other Riemann solver. Over five time units the field
--- changes by 2.7e-4 in the relative L2 norm and the field energy by 4.2e-5.
+-- rt_dg_gr_maxwell_coord_ks_wald_kerr_3x with the other Riemann solver. Over five time units the
+-- field changes by 2.7e-4 in the relative L2 norm and the field energy by 4.2e-5.
 local Vlasov = G0.Vlasov
 
 epsilon0 = 1.0 -- Permittivity of free space.

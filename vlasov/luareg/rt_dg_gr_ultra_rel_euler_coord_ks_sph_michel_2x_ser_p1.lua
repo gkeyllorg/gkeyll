@@ -16,11 +16,12 @@
 -- sin(2 pi xi)/(4 pi)); the edges theta = 0 and pi are the axis; the inner edge is inside the
 -- horizon (r = 2), where every characteristic leaves (copy), and the outer edge holds the exact
 -- state (fixed function); to t = 60. The state is sqrt(gamma) [E, S_r, S_theta, S_phi], momentum
--- index down in the basis of the chart. Variant of rt_dg_gr_ultra_rel_euler_sph_michel_tetrad_2x
--- with the other Riemann solver. At t = 60 the L1 difference between the cell averages and the cell
--- averages of the exact solution, over the L1 norm of the latter (weights dr dtheta), is 1.2e-4
--- (sqrt(gamma) E) and 1.2e-4 (sqrt(gamma) S_r), and the same to two digits over the cells next to
--- the axis alone. The cell average of S_theta / r stays below 1e-13 of that of S_r.
+-- index down in the basis of the chart. Variant of
+-- rt_dg_gr_ultra_rel_euler_coord_ks_sph_michel_tetrad_2x with the other Riemann solver. At t = 60
+-- the L1 difference between the cell averages and the cell averages of the exact solution, over the
+-- L1 norm of the latter (weights dr dtheta), is 1.2e-4 (sqrt(gamma) E) and 1.2e-4 (sqrt(gamma)
+-- S_r), and the same to two digits over the cells next to the axis alone. The cell average of
+-- S_theta / r stays below 1e-13 of that of S_r.
 
 local Vlasov = G0.Vlasov
 local GRUltraRelEuler = G0.Vlasov.Eq.GRUltraRelEuler

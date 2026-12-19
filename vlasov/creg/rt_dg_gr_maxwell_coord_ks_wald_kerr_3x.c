@@ -6,7 +6,8 @@
 // singularity, with its inner part inside the horizon, and fixed-function conditions hold the
 // solution on all faces. Advanced for five time units, the field must remain stationary. Lax flux
 // with the largest coordinate speed at each node of the face; variant of
-// rt_dg_gr_maxwell_wald_kerr_tetrad_3x with the other Riemann solver. Over five time units the
+// rt_dg_gr_maxwell_coord_ks_wald_kerr_tetrad_3x with the other Riemann solver. Over five time
+// units the
 // field changes by 3.5e-4 in the relative L2 norm and the field energy by 7.8e-5.
 
 #include <math.h>

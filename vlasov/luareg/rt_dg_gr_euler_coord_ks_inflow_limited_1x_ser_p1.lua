@@ -13,11 +13,11 @@
 -- (fixed function), copy at x = 1 (every characteristic leaves there), to t = 20. The state is
 -- sqrt(gamma) [D, S_x, S_y, S_z, tau], momentum index down; the slope limiter limits it divided by
 -- sqrt(gamma) at the nodes, with the momentum in the orthonormal frames of the nodes. Variant of
--- rt_dg_gr_euler_kerr_schild_inflow_1x with the slope limiter; variant of
--- rt_dg_gr_euler_kerr_schild_inflow_limited_tetrad_1x with the other Riemann solver. Figures of
+-- rt_dg_gr_euler_coord_ks_inflow_1x with the slope limiter; variant of
+-- rt_dg_gr_euler_coord_ks_inflow_limited_tetrad_1x with the other Riemann solver. Figures of
 -- merit (64 cells, polynomial order 1, to t = 20): the cell averages of D differ from the exact
 -- ones by 6.65e-5 in L1, relative to the L1 norm of the exact D; by the same measure S_x 3.79e-5
--- and tau 4.40e-6. They differ from those of rt_dg_gr_euler_kerr_schild_inflow_1x by 5.65e-5 in L1,
+-- and tau 4.40e-6. They differ from those of rt_dg_gr_euler_coord_ks_inflow_1x by 5.65e-5 in L1,
 -- relative to the L1 norm of D there.
 
 local Vlasov = G0.Vlasov

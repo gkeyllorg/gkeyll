@@ -8,9 +8,9 @@
 -- with h sqrt(1 - 2M/x) uniform and p = K rho^gas_gamma; rho = 1, p = 0.1 at x = 10. It is the
 -- hydrostatic state of gkyl_gr_stationary (GKYL_GR_STATIONARY_HYDROSTATIC). Domain [3, 10], 64
 -- cells, both edges held (fixed function), to t = 20. The state is sqrt(gamma) [D, S_x, S_y, S_z,
--- tau], momentum index down. Variant of rt_dg_gr_euler_boyer_lindquist_atmosphere_1x with the other
--- Riemann solver; DG twin of moments/creg/rt_gr_euler_boyer_lindquist_atmosphere_tetrad.c. Twin of
--- rt_dg_gr_euler_kerr_schild_atmosphere_tetrad_1x (Kerr-Schild coordinates). Figures of merit (64
+-- tau], momentum index down. Variant of rt_dg_gr_euler_coord_bl_atmosphere_1x with the other
+-- Riemann solver; DG twin of moments/creg/rt_gr_euler_coord_bl_atmosphere_tetrad.c. Twin of
+-- rt_dg_gr_euler_coord_ks_atmosphere_tetrad_1x (Kerr-Schild coordinates). Figures of merit (64
 -- cells, polynomial order 1, to t = 20): the L1 differences of the cell averages from the exact
 -- ones, over the L1 norm of the exact D, are 3.86e-3 for D, 2.70e-3 for S_x (zero in the exact
 -- state) and 1.94e-3 for tau. The finite-volume twin on the same 64 cells gives 3.83e-2 for D.

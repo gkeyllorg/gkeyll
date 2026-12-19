@@ -41,6 +41,20 @@ struct gkyl_gr_stationary_cons *gkyl_gr_stationary_cons_new(
 void gkyl_gr_stationary_cons_eval(double t, const double *xn, double *fout, void *ctx);
 
 /**
+ * Conserved state at a point of a Cartesian chart whose spacetime is excised: the state of
+ * gkyl_gr_stationary_cons_eval, except at the points of the excision region where the lapse of
+ * the spacetime is not positive (at and inside the horizon of coordinates that end on it), which
+ * get an empty state (zeros) without an evaluation.
+ *
+ * @param t Time.
+ * @param xn Cartesian coordinates of the point (ndim of the chart context of the state of them;
+ *   the others are zero).
+ * @param fout On output, the conserved state.
+ * @param ctx Pointer to the struct gkyl_gr_stationary_cons.
+ */
+void gkyl_gr_stationary_cons_eval_excised(double t, const double *xn, double *fout, void *ctx);
+
+/**
  * Delete a conserved stationary state.
  *
  * @param cons Conserved stationary state to delete.

@@ -21,8 +21,9 @@
 // horizon a characteristic enters through the inner edge; to t = 60. The state is sqrt(gamma) [E,
 // S_rho, S_theta, S_phi], sqrt(gamma) = sin(theta) sqrt(Sigma A)/rho with A = (r^2 + a^2)^2 - Delta
 // a^2 sin^2(theta), momentum index down in the basis of the chart. Variant of
-// rt_dg_gr_ultra_rel_euler_isotropic_kerr_accretion_2x with the other Riemann solver. Twin of
-// rt_dg_gr_ultra_rel_euler_kerr_accretion_tetrad_2x (Kerr-Schild coordinates, through the horizon).
+// rt_dg_gr_ultra_rel_euler_coord_iso_kerr_accretion_2x with the other Riemann solver. Twin of
+// rt_dg_gr_ultra_rel_euler_coord_ks_kerr_accretion_tetrad_2x (Kerr-Schild coordinates, through the
+// horizon).
 // At t = 60 the L1 difference between the cell averages and those of the initial projection of the
 // exact state, over the L1 norm of the latter (sums over the cells), is 6.0e-4 (sqrt(gamma) E) and
 // 4.5e-3 (sqrt(gamma) S_rho). The exact flow has no momentum along theta or phi: the largest cell

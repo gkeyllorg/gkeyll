@@ -11,7 +11,8 @@
 -- (GKYL_GR_STATIONARY_MICHEL). The grid is uniform in r on [1, 10]; the inner edge is inside the
 -- horizon (r = 2), where every characteristic leaves (copy), and the outer edge holds the exact
 -- state (fixed function); to t = 20. The state is sqrt(gamma) [D, S_r, S_theta, S_phi, tau],
--- momentum index down in the basis of the chart. Variant of rt_dg_gr_euler_sph_michel_1x with the
+-- momentum index down in the basis of the chart. Variant of rt_dg_gr_euler_coord_ks_sph_michel_1x
+-- with the
 -- other Riemann solver. At t = 20 the L1 difference between the cell averages and the cell averages
 -- of the exact solution, over the L1 norm of the latter, is 2.5e-5 (sqrt(gamma) D), 3.8e-5
 -- (sqrt(gamma) S_r) and 2.0e-5 (sqrt(gamma) tau).

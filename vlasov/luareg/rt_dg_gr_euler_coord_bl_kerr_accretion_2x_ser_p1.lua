@@ -16,8 +16,9 @@
 -- sin(theta) dtheta = 126.52 per unit phi at r = 10, with R = (r^2 + a^2)^2 E^2 - Delta (Sigma +
 -- a^2 sin^2(theta) E^2) and E = B/h. The state is sqrt(gamma) [D, S_r, S_theta, S_phi, tau],
 -- momentum index down in the basis of the chart. Variant of
--- rt_dg_gr_euler_boyer_lindquist_kerr_accretion_tetrad_2x with the other Riemann solver. Twin of
--- rt_dg_gr_euler_kerr_accretion_2x (Kerr-Schild coordinates, through the horizon), which starts
+-- rt_dg_gr_euler_coord_bl_kerr_accretion_tetrad_2x with the other Riemann solver. Twin of
+-- rt_dg_gr_euler_coord_ks_kerr_accretion_2x (Kerr-Schild coordinates, through the horizon), which
+-- starts
 -- from the same gas and must reach the same flux. At t = 100 the rest-mass flux through the cells
 -- of each radius, the sum over theta of alpha v^r sqrt(gamma) D dtheta of the cell averages (these
 -- coordinates have no radial shift), is -126.54 on average, with (max - min)/|mean| over the radii

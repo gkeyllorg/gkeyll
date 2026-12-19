@@ -9,8 +9,8 @@
 -- state of gkyl_gr_stationary (GKYL_GR_STATIONARY_HYDROSTATIC). Domain [3, 10], 64 cells, both
 -- edges reflecting: walls at rest in the coordinates, which the Eulerian observers see moving at
 -- v^x = beta^x/alpha, to t = 20. The state is sqrt(gamma) [D, S_x, S_y, S_z, tau], momentum index
--- down. Variant of rt_gr_euler_kerr_schild_atmosphere_tetrad with walls in place of the held edges;
--- finite-volume twin, with HLLC, of vlasov/creg/rt_dg_gr_euler_kerr_schild_atmosphere_wall_1x.c.
+-- down. Variant of rt_gr_euler_coord_ks_atmosphere_tetrad with walls in place of the held edges;
+-- finite-volume twin, with HLLC, of vlasov/creg/rt_dg_gr_euler_coord_ks_atmosphere_wall_1x.c.
 -- Figures of merit (64 cells, to t = 20): the cell averages of D differ from the exact ones by
 -- 2.50e-2 in L1, relative to the L1 norm of the exact D; by the same measure S_x 3.18e-2 and tau
 -- 3.18e-2. The integral of D changes by 6.6e-4 of its initial value, through the second-order

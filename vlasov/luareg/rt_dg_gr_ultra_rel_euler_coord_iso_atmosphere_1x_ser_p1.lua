@@ -9,9 +9,9 @@
 -- state of gkyl_gr_stationary (GKYL_GR_STATIONARY_HYDROSTATIC). Domain from r = 3 to r = 10 (x from
 -- 1.866 to 8.972), 64 cells, both edges held (fixed function), to t = 20. The state is sqrt(gamma)
 -- [E, S_x, S_y, S_z], momentum index down. Variant of
--- rt_dg_gr_ultra_rel_euler_isotropic_atmosphere_tetrad_1x with the other Riemann solver; DG twin of
--- moments/creg/rt_gr_ultra_rel_isotropic_atmosphere.c. Twin of
--- rt_dg_gr_ultra_rel_euler_kerr_schild_atmosphere_1x (Kerr-Schild coordinates). Figures of merit
+-- rt_dg_gr_ultra_rel_euler_coord_iso_atmosphere_tetrad_1x with the other Riemann solver; DG twin of
+-- moments/creg/rt_gr_ultra_rel_coord_iso_atmosphere.c. Twin of
+-- rt_dg_gr_ultra_rel_euler_coord_ks_atmosphere_1x (Kerr-Schild coordinates). Figures of merit
 -- (64 cells, polynomial order 1, to t = 20): the L1 differences of the cell averages from the exact
 -- ones, over the L1 norm of the exact E, are 4.82e-3 for E, 2.13e-3 for S_x (zero in the exact
 -- state). The finite-volume twin on the same 64 cells gives 6.29e-2 for E.

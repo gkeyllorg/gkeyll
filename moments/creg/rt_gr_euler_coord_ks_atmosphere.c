@@ -8,8 +8,8 @@
 // sqrt(1 - 2M/x) uniform and p = K rho^gas_gamma; rho = 1, p = 0.1 at x = 10. It is the hydrostatic
 // state of gkyl_gr_stationary (GKYL_GR_STATIONARY_HYDROSTATIC). Domain [3, 10], 64 cells, both
 // edges held (fixed function), to t = 20. The state is sqrt(gamma) [D, S_x, S_y, S_z, tau],
-// momentum index down. Variant of rt_gr_euler_kerr_schild_atmosphere_tetrad with the other Riemann
-// solver; Finite-volume twin of vlasov/creg/rt_dg_gr_euler_kerr_schild_atmosphere_1x.c. Figures of
+// momentum index down. Variant of rt_gr_euler_coord_ks_atmosphere_tetrad with the other Riemann
+// solver; Finite-volume twin of vlasov/creg/rt_dg_gr_euler_coord_ks_atmosphere_1x.c. Figures of
 // merit (64 cells, to t = 20): the cell averages of D differ from the exact ones by 2.33e-1 in L1,
 // relative to the L1 norm of the exact D; by the same measure S_x 4.14e-1 and tau 2.43e-1.
 

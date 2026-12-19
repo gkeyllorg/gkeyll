@@ -11,8 +11,8 @@
 -- (GKYL_GR_STATIONARY_SLAB_INFLOW). The flow is supersonic everywhere and crosses the horizon x =
 -- 2; domain [1, 10], 64 cells, held at the inflow edge (fixed function), copy at x = 1 (every
 -- characteristic leaves there), to t = 20. The state is sqrt(gamma) [E, S_x, S_y, S_z], momentum
--- index down. Variant of rt_dg_gr_ultra_rel_euler_kerr_schild_inflow_tetrad_1x with the other
--- Riemann solver; DG twin of moments/creg/rt_gr_ultra_rel_kerr_schild_inflow.c. Figures of merit
+-- index down. Variant of rt_dg_gr_ultra_rel_euler_coord_ks_inflow_tetrad_1x with the other
+-- Riemann solver; DG twin of moments/creg/rt_gr_ultra_rel_coord_ks_inflow.c. Figures of merit
 -- (64 cells, polynomial order 1, to t = 20): the cell averages of E differ from the exact ones by
 -- 3.29e-6 in L1, relative to the L1 norm of the exact E; by the same measure S_x 4.12e-6. The
 -- finite-volume twin on the same 64 cells gives 1.78e-3 for E.

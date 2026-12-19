@@ -124,6 +124,28 @@ gkyl_gr_stationary_cons_eval(double t, const double *xn, double *fout, void *ctx
 }
 
 void
+gkyl_gr_stationary_cons_eval_excised(double t, const double *xn, double *fout, void *ctx)
+{
+  const struct gkyl_gr_stationary_cons *cons = ctx;
+  const struct gkyl_gr_spacetime *spacetime = cons->chart_ctx.spacetime;
+  double pos[3] = {0.0, 0.0, 0.0};
+  for (int d = 0; d < cons->chart_ctx.ndim; ++d) {
+    pos[d] = xn[d];
+  }
+  bool in_excision_region;
+  spacetime->excision_region_func(spacetime, t, pos[0], pos[1], pos[2], &in_excision_region);
+  struct gkyl_gr_metric_point mp;
+  gkyl_chart_metric_point_dirs(&cons->chart_ctx, t, xn, &mp);
+  if (in_excision_region && !gkyl_gr_metric_point_is_regular(&mp)) {
+    for (int k = 0; k < cons->eqn->num_equations; ++k) {
+      fout[k] = 0.0;
+    }
+  } else {
+    cons->eval_func(cons, t, xn, fout);
+  }
+}
+
+void
 gkyl_gr_stationary_cons_release(struct gkyl_gr_stationary_cons *cons)
 {
   gkyl_gr_stationary_release(cons->stationary);

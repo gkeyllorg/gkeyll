@@ -6,7 +6,8 @@
 -- conditions with pole conditions at theta = 0 and pi. Advanced for five time units, the field must
 -- remain stationary. A power-law position map concentrates the radial cells toward the horizon. Lax
 -- flux with the largest coordinate speed at each node of the face; variant of
--- rt_dg_gr_maxwell_posmap_wald_tetrad_2x with the other Riemann solver. Over five time units the
+-- rt_dg_gr_maxwell_coord_ks_posmap_wald_tetrad_2x with the other Riemann solver. Over five time
+-- units the
 -- field changes by 7e-3 in the relative L2 norm of the expansion coefficients of all its components
 -- (D_phi by 3e-2, B by 2e-4), and the field-energy time series stays constant to 5e-5 (in these
 -- curvilinear coordinates it is not the conserved energy, but the field is stationary).

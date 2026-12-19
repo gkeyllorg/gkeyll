@@ -109,6 +109,20 @@ gkyl_gr_metric_point_extrinsic_curvature(const struct gkyl_gr_metric_point *mp, 
 }
 
 /**
+ * Whether the slices of constant time are regular at a point: the lapse is positive. The lapse
+ * vanishes on the horizon of a black hole in coordinates whose observers are at rest there
+ * (Boyer-Lindquist, quasi-isotropic), which end on it.
+ *
+ * @param mp Metric at the point.
+ * @return True when the lapse is positive.
+ */
+GKYL_CU_DH static inline bool
+gkyl_gr_metric_point_is_regular(const struct gkyl_gr_metric_point *mp)
+{
+  return mp->lapse > 0.0;
+}
+
+/**
  * Time-time component of the spacetime metric, g_tt = -alpha^2 + beta_k beta^k: minus the squared
  * norm of the generator of the time translations, negative where observers at rest in the
  * coordinates exist.

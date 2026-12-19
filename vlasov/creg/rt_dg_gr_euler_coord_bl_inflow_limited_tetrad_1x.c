@@ -13,13 +13,13 @@
 // held at the inflow edge (fixed function), copy at x = 3 (every characteristic leaves there), to t
 // = 20. The state is sqrt(gamma) [D, S_x, S_y, S_z, tau], momentum index down; the slope limiter
 // limits it divided by sqrt(gamma) at the nodes, with the momentum in the orthonormal frames of the
-// nodes. Variant of rt_dg_gr_euler_boyer_lindquist_inflow_tetrad_1x with the slope limiter; variant
-// of rt_dg_gr_euler_boyer_lindquist_inflow_limited_1x with the other Riemann solver. Twin of
-// rt_dg_gr_euler_kerr_schild_inflow_limited_tetrad_1x (Kerr-Schild coordinates, through the
+// nodes. Variant of rt_dg_gr_euler_coord_bl_inflow_tetrad_1x with the slope limiter; variant
+// of rt_dg_gr_euler_coord_bl_inflow_limited_1x with the other Riemann solver. Twin of
+// rt_dg_gr_euler_coord_ks_inflow_limited_tetrad_1x (Kerr-Schild coordinates, through the
 // horizon). Figures of merit (64 cells, polynomial order 1, to t = 20): the L1 differences of the
 // cell averages from the exact ones, over the L1 norm of the exact D, are 1.23e-3 for D, 3.12e-3
 // for S_x and 9.81e-4 for tau. They differ from those of
-// rt_dg_gr_euler_boyer_lindquist_inflow_tetrad_1x by 1.22e-3 in L1, relative to the L1 norm of D
+// rt_dg_gr_euler_coord_bl_inflow_tetrad_1x by 1.22e-3 in L1, relative to the L1 norm of D
 // there.
 
 #include <math.h>

@@ -717,7 +717,8 @@ test_wall_mixing(void)
 }
 
 // Functions of a stationary state for the triad solver against two references: the distribution
-// of the ring of orbits of rt_triad_gr_ring_orbits_1x2v (rows [r, p_r, p_phi, f], printed with 17
+// of the ring of orbits of rt_triad_gr_coord_ks_ring_orbits_1x2v (rows [r, p_r, p_phi, f], printed
+// with 17
 // digits from a function of its own) and an independent table of Michel's flow of a Juttner gas
 // with sonic radius 8 M (rows [r, n, T, W v^r], 7 digits).
 static void
@@ -758,7 +759,7 @@ test_stationary(void)
     worst = fmax(worst, fabs(distf - rows_ring[n][3]) / fmax(rows_ring[n][3], 1.0e-300));
   }
   TEST_CHECK(worst < 1.0e-11);
-  TEST_MSG("distribution against rt_triad_gr_ring_orbits_1x2v: %g", worst);
+  TEST_MSG("distribution against rt_triad_gr_coord_ks_ring_orbits_1x2v: %g", worst);
   gkyl_gr_stationary_release(ring);
 
   // Ring orbits of a hole of spin 0.9, where r and phi are not orthogonal: the distribution

@@ -9,8 +9,8 @@
 // is the hydrostatic state of gkyl_gr_stationary (GKYL_GR_STATIONARY_HYDROSTATIC). Domain from r =
 // 3 to r = 10 (x from 1.866 to 8.972), 64 cells, both edges reflecting: walls at rest in the
 // coordinates and with the Eulerian observers, to t = 20. The state is sqrt(gamma) [D, S_x, S_y,
-// S_z, tau], momentum index down. Variant of rt_dg_gr_euler_isotropic_atmosphere_1x with walls in
-// place of the held edges. Twin of rt_dg_gr_euler_kerr_schild_atmosphere_wall_1x (Kerr-Schild
+// S_z, tau], momentum index down. Variant of rt_dg_gr_euler_coord_iso_atmosphere_1x with walls in
+// place of the held edges. Twin of rt_dg_gr_euler_coord_ks_atmosphere_wall_1x (Kerr-Schild
 // coordinates). Figures of merit (64 cells, polynomial order 1, to t = 20): the L1 differences of
 // the cell averages from the exact ones, over the L1 norm of the exact D, are 5.93e-4 for D,
 // 2.67e-5 for S_x (zero in the exact state) and 3.76e-5 for tau. The sum of the cell averages of D

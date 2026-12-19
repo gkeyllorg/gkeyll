@@ -11,8 +11,8 @@
 -- The flow is supersonic everywhere and crosses the horizon x = 2; domain [1, 10], 64 cells, held
 -- at the inflow edge (fixed function), copy at x = 1 (every characteristic leaves there), to t =
 -- 20. The state is sqrt(gamma) [D, S_x, S_y, S_z, tau], momentum index down. Variant of
--- rt_dg_gr_euler_kerr_schild_inflow_tetrad_1x with the other Riemann solver; DG twin of
--- moments/creg/rt_gr_euler_kerr_schild_inflow.c. Figures of merit (64 cells, polynomial order 1, to
+-- rt_dg_gr_euler_coord_ks_inflow_tetrad_1x with the other Riemann solver; DG twin of
+-- moments/creg/rt_gr_euler_coord_ks_inflow.c. Figures of merit (64 cells, polynomial order 1, to
 -- t = 20): the cell averages of D differ from the exact ones by 1.06e-5 in L1, relative to the L1
 -- norm of the exact D; by the same measure S_x 6.87e-6 and tau 7.27e-7. The finite-volume twin on
 -- the same 64 cells gives 2.96e-3 for D.

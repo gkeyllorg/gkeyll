@@ -362,6 +362,12 @@ stationary_point_init(
     }
   }
   gkyl_chart_metric_point_dirs(chart_ctx, t, xn, &pt->mp);
+  if (!gkyl_gr_metric_point_is_regular(&pt->mp)) {
+    gkyl_exit("gkyl_gr_stationary: a state is evaluated at a point where the lapse of the "
+              "spacetime is not positive. Boyer-Lindquist and quasi-isotropic coordinates end on "
+              "the horizon: keep the grid, and the ghost layer of an edge that holds the state, "
+              "outside of it.");
+  }
   pt->sqrt_det = sqrt(gkyl_gr_metric_point_inv(&pt->mp, pt->inv));
 }
 

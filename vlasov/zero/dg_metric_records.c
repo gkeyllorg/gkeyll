@@ -223,6 +223,11 @@ dg_metric_records_metric_at(const struct gkyl_dg_metric_records_inp *inp, struct
     inp->metric_func(0.0, x.x, vals, inp->metric_ctx);
     memcpy(&mp, vals, sizeof(mp));
   }
+  if (!gkyl_gr_metric_point_is_regular(&mp)) {
+    gkyl_exit("gkyl_dg_metric_records: the grid, with its ghost layer, reaches a point where the "
+              "lapse of the spacetime is not positive. Boyer-Lindquist and quasi-isotropic "
+              "coordinates end on the horizon: keep the ghost layer outside of it.");
+  }
   return mp;
 }
 

@@ -18,7 +18,8 @@
 // characteristic leaves (copy), and the outer edge holds the exact state (fixed function); to t =
 // 60. The state is sqrt(gamma) [E, S_r, S_theta, S_phi], sqrt(gamma) = Sigma sin(theta) sqrt(1 +
 // 2H), momentum index down in the basis of the chart. Variant of
-// rt_dg_gr_ultra_rel_euler_kerr_accretion_2x with the other Riemann solver. At t = 60 the L1
+// rt_dg_gr_ultra_rel_euler_coord_ks_kerr_accretion_2x with the other Riemann solver. At t = 60 the
+// L1
 // difference between the cell averages and the cell averages of the exact solution, over the L1
 // norm of the latter (weights dr dtheta), is 1.2e-4 (sqrt(gamma) E) and 1.7e-4 (sqrt(gamma) S_r),
 // and 1.1e-4 and 1.6e-4 over the cells next to the axis alone. The exact flow has no momentum along

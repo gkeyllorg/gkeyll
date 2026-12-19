@@ -17,7 +17,8 @@
 -- every characteristic leaves (copy), and the outer edge holds the exact state (fixed function); to
 -- t = 20. The state is sqrt(gamma) [D, S_R, S_Z, S_phi, tau], momentum index down in the basis of
 -- the chart (S_R = S_r R/r and S_Z = S_r Z/r for the radial flow). Variant of
--- rt_dg_gr_euler_sph_michel_2x on a grid mapped into the cylindrical chart. At t = 20 the L1
+-- rt_dg_gr_euler_coord_ks_sph_michel_2x on a grid mapped into the cylindrical chart. At t = 20 the
+-- L1
 -- difference between the cell averages and those of frame 0, over the L1 norm of the latter
 -- (weights d xi d eta), is 1.0e-3 (sqrt(gamma) D), 2.7e-3 (sqrt(gamma) S_R), 3.2e-3 (sqrt(gamma)
 -- S_Z) and 1.4e-3 (sqrt(gamma) tau), and 4.1e-3 for sqrt(gamma) D over the cells next to the axis
