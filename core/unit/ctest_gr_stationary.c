@@ -457,9 +457,9 @@ test_michel(void)
   TEST_CHECK(diff < 1.0e-6);
   TEST_MSG("the same at the sonic radius: %g", diff);
 
-  // Rows [r, n, T, W v^r] of the table of rt_triad_gr_michel_accretion_1x3v (7 digits): Juttner
-  // gas, sonic radius 8 M with unit density there; v^r is the component along the unit radial
-  // vector, sqrt(gamma_rr) times the coordinate one.
+  // Rows [r, n, T, W v^r] of an independent table of Michel's flow (7 digits): Juttner gas, sonic
+  // radius 8 M with unit density there; v^r is the component along the unit radial vector,
+  // sqrt(gamma_rr) times the coordinate one.
   double rows_synge[5][4] = {
     {1.8, 6.164246e+00, 1.512292e-01, -5.141481e-02},
     {5.0, 1.716494e+00, 7.566677e-02, -4.083238e-02},
@@ -483,7 +483,7 @@ test_michel(void)
     worst = fmax(worst, fabs(lorentz * vel[0] * sqrt(mp.metric[0][0]) / rows_synge[n][3] - 1.0));
   }
   TEST_CHECK(worst < 1.0e-6);
-  TEST_MSG("Juttner gas against the table of rt_triad_gr_michel_accretion_1x3v: %g", worst);
+  TEST_MSG("Juttner gas against the table of Michel's flow: %g", worst);
   gkyl_gr_stationary_release(synge);
 
   // The three equations of state in the three coordinate systems, on both branches.
@@ -542,22 +542,85 @@ test_michel(void)
   gkyl_gr_stationary_release(ideal);
   gkyl_gr_stationary_release(cart);
   gkyl_gr_stationary_release(sph);
-  hole_set_release(&set);
 
-  // On a hole with spin, with the relaxation option: a unit four-velocity results.
-  struct gkyl_gr_spacetime *kerr = gkyl_gr_blackhole_new(false, 1.0, 0.7, 0.0, 0.0, 0.0);
-  struct gkyl_gr_stationary_inp inp_kerr =
-    chart_inp(GKYL_GR_STATIONARY_MICHEL, GKYL_CHART_SPHEROIDAL, 0.7, 2, kerr);
-  inp_kerr.gas_gamma = 5.0 / 3.0;
-  inp_kerr.ref_dens = 1.0;
-  inp_kerr.sonic_radius = 20.0;
-  inp_kerr.michel_relax_spin = true;
+  // On a hole with spin, with the relaxation option: the same gas in the three coordinate
+  // systems.
+  struct hole_set set_kerr = hole_set_new(1.0, 0.7);
+  struct gkyl_gr_stationary_inp inp_relax = inp;
+  inp_relax.michel_relax_spin = true;
+  worst = 0.0;
+  for (int n = 0; n < 40; ++n) {
+    double rad = 2.3 + 8.0 * fmod(n * 0.6180339887, 1.0);
+    double theta = 0.3 + 2.5 * fmod(n * 0.3819660113, 1.0);
+    double prim[3][5];
+    hole_set_fluid(&set_kerr, &inp_relax, 3, 10.0, rad, theta, prim);
+    worst = fmax(worst, hole_set_fluid_diff(prim, 2));
+  }
+  TEST_CHECK(worst < 1.0e-10);
+  TEST_MSG("relaxation option, across coordinate systems: %g", worst);
+
+  // In Kerr-Schild coordinates, through the horizon: no angular momentum, no polar velocity, and
+  // the energy h u_t of Michel's flow at the same radius.
+  struct gkyl_gr_stationary_inp inp_kerr = inp_relax, inp_sph = inp;
+  inp_kerr.chart_ctx = (struct gkyl_chart_metric_ctx){
+    .chart = GKYL_CHART_SPHEROIDAL,
+    .chart_param = 0.7,
+    .ndim = 3,
+    .spacetime = set_kerr.spacetime[0],
+  };
+  inp_sph.chart_ctx.ndim = 3;
   struct gkyl_gr_stationary *relax = gkyl_gr_stationary_new(&inp_kerr);
-  double x_kerr[2] = {1.5, 1.1}, prim_kerr[5];
-  gkyl_gr_stationary_eval_fluid(0.0, x_kerr, prim_kerr, relax);
-  TEST_CHECK(prim_kerr[0] > 0.0 && prim_kerr[1] < 0.0 && isfinite(prim_kerr[3]));
+  struct gkyl_gr_stationary *michel = gkyl_gr_stationary_new(&inp_sph);
+  double worst_ang = 0.0, worst_energy = 0.0;
+  for (int n = 0; n < 40; ++n) {
+    double xn[3] = {
+      1.2 + 9.0 * fmod(n * 0.6180339887, 1.0), 0.3 + 2.5 * fmod(n * 0.3819660113, 1.0), 0.4
+    };
+    double enth_ut[2];
+    for (int c = 0; c < 2; ++c) {
+      const struct gkyl_gr_stationary_inp *inp_c = c == 0 ? &inp_kerr : &inp_sph;
+      double prim[5], ucov[3], u_time = 0.0;
+      struct gkyl_gr_metric_point mp;
+      gkyl_gr_stationary_eval_fluid(0.0, xn, prim, c == 0 ? relax : michel);
+      gkyl_chart_metric_point_dirs(&inp_c->chart_ctx, 0.0, xn, &mp);
+      double ut_con = gkyl_gr_metric_point_four_vel_time(&mp, &prim[1]);
+      for (int i = 0; i < 3; ++i) {
+        ucov[i] = 0.0;
+        for (int k = 0; k < 3; ++k) {
+          ucov[i] += mp.metric[i][k] * (prim[1 + k] + mp.shift[k] * ut_con);
+        }
+        u_time += mp.shift[i] * ucov[i];
+      }
+      u_time -= mp.lapse * mp.lapse * ut_con;
+      enth_ut[c] = (1.0 + inp.gas_gamma / (inp.gas_gamma - 1.0) * prim[4] / prim[0]) * u_time;
+      if (c == 0) {
+        worst_ang = fmax(worst_ang, fmax(fabs(ucov[1]), fabs(ucov[2])));
+      }
+    }
+    worst_energy = fmax(worst_energy, fabs(enth_ut[0] / enth_ut[1] - 1.0));
+  }
+  TEST_CHECK(worst_ang < 1.0e-12 && worst_energy < 1.0e-12);
+  TEST_MSG("relaxation option: u_theta, u_phi %g, h u_t %g", worst_ang, worst_energy);
   gkyl_gr_stationary_release(relax);
-  gkyl_gr_spacetime_release(kerr);
+
+  // Without spin the relaxation option gives Michel's flow.
+  inp_sph.michel_relax_spin = true;
+  relax = gkyl_gr_stationary_new(&inp_sph);
+  worst = 0.0;
+  for (int n = 0; n < 40; ++n) {
+    double xn[3] = {1.2 + 20.0 * fmod(n * 0.6180339887, 1.0), 1.1, 0.4}, prim[2][5];
+    gkyl_gr_stationary_eval_fluid(0.0, xn, prim[0], relax);
+    gkyl_gr_stationary_eval_fluid(0.0, xn, prim[1], michel);
+    for (int k = 0; k < 5; ++k) {
+      worst = fmax(worst, fabs(prim[0][k] - prim[1][k]) / fmax(fabs(prim[1][k]), 1.0));
+    }
+  }
+  TEST_CHECK(worst < 1.0e-12);
+  TEST_MSG("relaxation option without spin against Michel: %g", worst);
+  gkyl_gr_stationary_release(relax);
+  gkyl_gr_stationary_release(michel);
+  hole_set_release(&set_kerr);
+  hole_set_release(&set);
 }
 
 // Petrich, Shapiro and Teukolsky: the input in the spheroidal chart of Kerr-Schild coordinates

@@ -716,10 +716,10 @@ test_wall_mixing(void)
   }
 }
 
-// Functions of a stationary state for the triad solver against the initial conditions of two
-// regression inputs: the distribution of rt_triad_gr_ring_orbits_1x2v (rows [r, p_r, p_phi, f],
-// printed with 17 digits from its own function) and the Michel table of
-// rt_triad_gr_michel_accretion_1x3v (rows [r, n, T, W v^r], 7 digits).
+// Functions of a stationary state for the triad solver against two references: the distribution
+// of the ring of orbits of rt_triad_gr_ring_orbits_1x2v (rows [r, p_r, p_phi, f], printed with 17
+// digits from a function of its own) and an independent table of Michel's flow of a Juttner gas
+// with sonic radius 8 M (rows [r, n, T, W v^r], 7 digits).
 static void
 test_stationary(void)
 {
@@ -852,7 +852,7 @@ test_stationary(void)
     TEST_CHECK(fabs(drift[1]) < 1.0e-15 && fabs(drift[2]) < 1.0e-15);
   }
   TEST_CHECK(worst < 1.0e-6);
-  TEST_MSG("density, temperature and drift against rt_triad_gr_michel_accretion_1x3v: %g", worst);
+  TEST_MSG("density, temperature and drift against the table of Michel's flow: %g", worst);
   gkyl_gr_stationary_release(michel);
   gkyl_gr_spacetime_release(spacetime);
 

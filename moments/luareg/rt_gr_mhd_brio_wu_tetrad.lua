@@ -1,6 +1,5 @@
 local Moments = G0.Moments
 local GRMHDTetrad = G0.Moments.Eq.GRMHDTetrad
-local Minkowski = G0.Moments.Spacetime.Minkowski
 
 -- Physical constants (using normalized code units).
 gas_gamma = 2.0 -- Adiabatic index.
@@ -36,6 +35,9 @@ field_energy_calcs = GKYL_MAX_INT -- Number of times to calculate field energy.
 integrated_mom_calcs = GKYL_MAX_INT -- Number of times to calculate integrated moments.
 dt_failure_tol = 1.0e-4 -- Minimum allowable fraction of initial time-step.
 num_failures_max = 20 -- Maximum allowable number of consecutive small time-steps.
+
+-- Metric of the spacetime.
+local metric = Moments.Spacetime.Minkowski.new { }
 
 momentApp = Moments.App.new {
   
@@ -100,16 +102,16 @@ momentApp = Moments.App.new {
         By = Byr -- Fluid magnetic field (y-direction, right).
       end
 
-      local lapse = Minkowski.lapseFunction(0.0, x, 0.0, 0.0)
-      local shift = Minkowski.shiftVector(0.0, x, 0.0, 0.0)
-      local spatial_metric = Minkowski.spatialMetricTensor(0.0, x, 0.0, 0.0)
-      local spatial_det = Minkowski.spatialMetricDeterminant(0.0, x, 0.0, 0.0)
-      local extrinsic_curvature = Minkowski.extrinsicCurvatureTensor(0.0, x, 0.0, 0.0, 1.0, 1.0, 1.0)
-      local in_excision_region = Minkowski.excisionRegion(0.0, x, 0.0, 0.0)
+      local lapse = metric:lapseFunction(0.0, x, 0.0, 0.0)
+      local shift = metric:shiftVector(0.0, x, 0.0, 0.0)
+      local spatial_metric = metric:spatialMetricTensor(0.0, x, 0.0, 0.0)
+      local spatial_det = metric:spatialMetricDeterminant(0.0, x, 0.0, 0.0)
+      local extrinsic_curvature = metric:extrinsicCurvatureTensor(0.0, x, 0.0, 0.0, 1.0, 1.0, 1.0)
+      local in_excision_region = metric:excisionRegion(0.0, x, 0.0, 0.0)
 
-      local lapse_der = Minkowski.lapseFunctionDer(0.0, x, 0.0, 0.0, 1.0, 1.0, 1.0)
-      local shift_der = Minkowski.shiftVectorDer(0.0, x, 0.0, 0.0, 1.0, 1.0, 1.0)
-      local spatial_metric_der = Minkowski.spatialMetricTensorDer(0.0, x, 0.0, 0.0, 1.0, 1.0, 1.0)
+      local lapse_der = metric:lapseFunctionDer(0.0, x, 0.0, 0.0, 1.0, 1.0, 1.0)
+      local shift_der = metric:shiftVectorDer(0.0, x, 0.0, 0.0, 1.0, 1.0, 1.0)
+      local spatial_metric_der = metric:spatialMetricTensorDer(0.0, x, 0.0, 0.0, 1.0, 1.0, 1.0)
 
       local vel = { u, 0.0, 0.0 }
       local v_sq = 0.0

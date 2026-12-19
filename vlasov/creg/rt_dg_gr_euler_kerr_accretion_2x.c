@@ -1,21 +1,25 @@
-// Accretion onto a Kerr black hole of mass M = 1 and spin a = 0.9 for the general relativistic Euler
-// equations of an ideal gas, gas_gamma = 5/3, with the DG solver (2x, polynomial order 1, positivity
-// limiter, geometric source inside each stage) and the Lax flux with the largest speed in the curved
-// coordinates, in the spheroidal chart (r, theta) with parameter a: Kerr-Schild coordinates in which
-// the horizon is the surface r = r+ = M + sqrt(M^2 - a^2) = 1.4359, with phi the coordinate of the
-// symmetry.
-// The grid is logarithmic in r on [1.15, 10] (the inner edge is inside the horizon, where every
-// characteristic leaves: copy) and, in theta on [0, pi], finer at the equator than at the poles,
-// theta = pi (xi + sin(2 pi xi)/(4 pi)); the edges theta = 0 and pi are the axis. The initial state,
-// held at the outer edge (fixed function), is Michel's transonic accretion flow of a Schwarzschild
-// hole of the same mass read at the radius r (sonic radius 20, rest-mass density 1 there; p = K
-// rho^gas_gamma, r^2 rho u^r = -Mdot, h u_t = -B): it is not a solution of the Kerr spacetime, and
-// the flow relaxes to a steady one by t = 100.
-// The state is sqrt(gamma) [D, S_r, S_theta, S_phi, tau], momentum index down in the basis of the
-// chart. Variant of rt_dg_gr_euler_kerr_accretion_tetrad_2x with the other Riemann solver.
-// At t = 100 the rest-mass flux through the cells of each radius, the sum over theta of (alpha v^r -
-// beta^r) sqrt(gamma) D dtheta of the cell averages, is -126.58 on average, with (max - min)/|mean|
-// over the radii 6.7e-4; sqrt(gamma) S_phi, zero at t = 0 and conserved, stays below 1e-14.
+// Accretion onto a Kerr black hole of mass M = 1 and spin a = 0.9 for the general relativistic
+// Euler equations of an ideal gas, gas_gamma = 5/3, with the DG solver (2x, polynomial order 1,
+// positivity limiter, geometric source inside each stage) and the Lax flux with the largest speed
+// in the curved coordinates, in the spheroidal chart (r, theta) with parameter a: Kerr-Schild
+// coordinates in which the horizon is the surface r = r+ = M + sqrt(M^2 - a^2) = 1.4359, with phi
+// the coordinate of the symmetry. The grid is logarithmic in r on [1.15, 10] (the inner edge is
+// inside the horizon, where every characteristic leaves: copy) and, in theta on [0, pi], finer at
+// the equator than at the poles, theta = pi (xi + sin(2 pi xi)/(4 pi)); the edges theta = 0 and pi
+// are the axis. The initial state, held at the outer edge (fixed function), is the Michel state of
+// gkyl_gr_stationary with michel_relax_spin (GKYL_GR_STATIONARY_MICHEL): the gas of Michel's
+// transonic accretion flow onto the hole without spin of the same mass (sonic radius 20, rest-mass
+// density 1 there), with its density, pressure and energy h u_t = -B at the Boyer-Lindquist radius
+// r, falling in with u_phi = u_theta = 0. It is not a solution of the Kerr spacetime, and the flow
+// relaxes to a steady one by t = 100. The inflow is supersonic at the outer edge, so the steady
+// rest-mass flux is that of the held state through that edge: rho int sqrt(R) sin(theta) dtheta =
+// 126.52 per unit phi at r = 10, with R = (r^2 + a^2)^2 E^2 - Delta (Sigma + a^2 sin^2(theta) E^2)
+// and E = B/h. The state is sqrt(gamma) [D, S_r, S_theta, S_phi, tau], momentum index down in the
+// basis of the chart. Variant of rt_dg_gr_euler_kerr_accretion_tetrad_2x with the other Riemann
+// solver. At t = 100 the rest-mass flux through the cells of each radius, the sum over theta of
+// (alpha v^r - beta^r) sqrt(gamma) D dtheta of the cell averages, is -126.55 on average, with (max
+// - min)/|mean| over the radii 6.5e-4; sqrt(gamma) S_phi, zero to round-off at t = 0 (below 2e-13)
+// and conserved, is below 2e-14 at t = 100.
 
 #include <math.h>
 #include <stdio.h>
@@ -51,10 +55,6 @@ struct test_ctx {
   double r_up; // Upper edge (inflow).
   double r_sonic; // Sonic radius.
   double rho_sonic; // Rest-mass density at the sonic radius.
-  double kappa; // Entropy constant K, p = K rho^gas_gamma.
-  double mdot; // Mass flux, r^2 rho u^r = -mdot.
-  double bern; // Bernoulli constant, h u_t = -bern.
-  double r_eval; // Radius of the state being evaluated.
 
   // Simulation parameters.
   int Nr; // Cell count (r-direction).
@@ -70,103 +70,6 @@ struct test_ctx {
   double dt_failure_tol; // Minimum allowable fraction of initial time-step.
   int num_failures_max; // Maximum allowable number of consecutive small time-steps.
 };
-
-// Root of an increasing function f in (lo, hi) by bisection.
-static double
-bisect(double (*f)(double, const void *), const void *ctx, double lo, double hi)
-{
-  for (int i = 0; i < 100; ++i) {
-    double mid = 0.5 * (lo + hi);
-    if (f(mid, ctx) < 0.0) {
-      lo = mid;
-    } else {
-      hi = mid;
-    }
-  }
-  return 0.5 * (lo + hi);
-}
-
-// Specific enthalpy of the gas on the adiabat at rest-mass density rho.
-static double
-enthalpy(const struct test_ctx *app, double rho)
-{
-  return 1.0 +
-         app->gas_gamma / (app->gas_gamma - 1.0) * app->kappa * pow(rho, app->gas_gamma - 1.0);
-}
-
-// Minus the sonic function Mdot^2/(rho^2 r^4) - c_s^2 (B/h)^2 at the radius app->r_eval,
-// increasing through the sonic density.
-static double
-minus_sonic(double rho, const void *ctx)
-{
-  const struct test_ctx *app = ctx;
-  double h = enthalpy(app, rho);
-  double cs2 = app->gas_gamma * app->kappa * pow(rho, app->gas_gamma - 1.0) / h;
-  return cs2 * app->bern * app->bern / (h * h) -
-         app->mdot * app->mdot / (rho * rho * pow(app->r_eval, 4));
-}
-
-// Stationary-flow function (B/h)^2 - Mdot^2/(rho^2 r^4) - (1 - 2M/r) at rho for r = app->r_eval.
-static double
-flow_func(double rho, const void *ctx)
-{
-  const struct test_ctx *app = ctx;
-  double h = enthalpy(app, rho);
-  return app->bern * app->bern / (h * h) -
-         app->mdot * app->mdot / (rho * rho * pow(app->r_eval, 4)) -
-         (1.0 - 2.0 * app->mass_bh / app->r_eval);
-}
-
-// Rest-mass density of the supersonic branch of the flow at the radius r.
-static double
-michel_rho(const struct test_ctx *ctx, double r)
-{
-  struct test_ctx app = *ctx;
-  app.r_eval = r;
-  // Sonic density of this radius.
-  double rho_hi = app.rho_sonic, rho_lo = app.rho_sonic;
-  while (minus_sonic(rho_hi, &app) < 0.0) {
-    rho_hi = 2.0 * rho_hi;
-  }
-  while (minus_sonic(rho_lo, &app) > 0.0) {
-    rho_lo = 0.5 * rho_lo;
-  }
-  double rho_s = bisect(minus_sonic, &app, rho_lo, rho_hi);
-
-  // Supersonic root below the sonic density.
-  return bisect(flow_func, &app, 1.0e-14 * rho_s, rho_s);
-}
-
-void
-evalInit(double t, const double *GKYL_RESTRICT xn, double *GKYL_RESTRICT fout, void *ctx)
-{
-  const struct test_ctx *app = ctx;
-  double gas_gamma = app->gas_gamma, mass_bh = app->mass_bh;
-  double r = xn[0];
-  double sin_th = sin(xn[1]);
-
-  double rho = michel_rho(app, r);
-  double p = app->kappa * pow(rho, gas_gamma);
-  double ur = -app->mdot / (rho * r * r);
-
-  // Velocity v^r of the Eulerian observer: u^t is the root of g_tt (u^t)^2 + 2 g_tr u^t u^r +
-  // g_rr (u^r)^2 = -1 continuous through the horizon.
-  double hh = mass_bh / r;
-  double grr = 1.0 + 2.0 * hh;
-  double a = -(1.0 - 2.0 * hh), b = 4.0 * hh * ur, c = grr * ur * ur + 1.0;
-  double ut = 2.0 * c / (-b + sqrt(b * b - 4.0 * a * c));
-  double vr = (ur / ut + 2.0 * hh / grr) * sqrt(grr);
-
-  // Conserved state sqrt(gamma) [D, S_r, S_theta, S_phi, tau].
-  double lorentz = 1.0 / sqrt(1.0 - grr * vr * vr);
-  double rhw2 = (rho + gas_gamma / (gas_gamma - 1.0) * p) * lorentz * lorentz;
-  double sqrt_det = r * r * sin_th * sqrt(grr);
-  fout[0] = sqrt_det * rho * lorentz;
-  fout[1] = sqrt_det * rhw2 * grr * vr;
-  fout[2] = 0.0;
-  fout[3] = 0.0;
-  fout[4] = sqrt_det * (rhw2 - p - rho * lorentz);
-}
 
 // Radius of the computational coordinate xi in [0, 1]: r = r_lo (r_up/r_lo)^xi.
 void
@@ -197,15 +100,6 @@ create_ctx(void)
   double r_up = 10.0; // Upper edge (inflow).
   double r_sonic = 20.0; // Sonic radius.
   double rho_sonic = 1.0; // Rest-mass density at the sonic radius.
-  double u2_sonic =
-    mass_bh / (2.0 * r_sonic); // Square of the four-velocity u^r at the sonic radius.
-  double cs2_sonic =
-    u2_sonic / (1.0 - 3.0 * u2_sonic); // Square of the sound speed at the sonic radius.
-  double kappa = cs2_sonic / (gas_gamma - cs2_sonic * gas_gamma / (gas_gamma - 1.0)) /
-                 pow(rho_sonic, gas_gamma - 1.0); // Entropy constant K, p = K rho^gas_gamma.
-  double mdot = r_sonic * r_sonic * rho_sonic * sqrt(u2_sonic); // Mass flux, r^2 rho u^r = -mdot.
-  double bern = (1.0 + gas_gamma / (gas_gamma - 1.0) * kappa * pow(rho_sonic, gas_gamma - 1.0)) *
-                sqrt(1.0 - 3.0 * u2_sonic); // Bernoulli constant, h u_t = -bern.
 
   // Simulation parameters.
   int Nr = 32; // Cell count (r-direction).
@@ -231,9 +125,6 @@ create_ctx(void)
     .r_up = r_up,
     .r_sonic = r_sonic,
     .rho_sonic = rho_sonic,
-    .kappa = kappa,
-    .mdot = mdot,
-    .bern = bern,
     .Nr = Nr,
     .Ntheta = Ntheta,
     .poly_order = poly_order,
@@ -288,8 +179,14 @@ main(int argc, char **argv)
 
   struct gkyl_vlasov_fluid_species fluid = {
     .equation = gr_euler,
-    .init = evalInit,
-    .ctx = &ctx,
+    .proj_id = GKYL_PROJ_GR_STATIONARY,
+    .stationary =
+      {
+        .id = GKYL_GR_STATIONARY_MICHEL,
+        .ref_dens = ctx.rho_sonic,
+        .sonic_radius = ctx.r_sonic,
+        .michel_relax_spin = true,
+      },
     .bcx = {.lower = {.type = GKYL_SPECIES_COPY}, .upper = {.type = GKYL_SPECIES_FIXED_FUNC}},
   };
 

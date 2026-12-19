@@ -79,8 +79,11 @@ struct gkyl_gr_stationary_inp {
   // Sonic radius (Michel; the ultra-relativistic gas has it at M (3 gas_gamma - 2) /
   // (2 (gas_gamma - 1))).
   double sonic_radius;
-  // Michel on a black hole with spin: the flow of the hole without spin at the Boyer-Lindquist
-  // radius, which is not stationary and relaxes.
+  // Michel on a black hole with spin: the gas of the flow of the hole without spin at the
+  // Boyer-Lindquist radius (density, pressure and the energy h u_t), falling in with
+  // u_phi = u_theta = 0. It is the same gas in every coordinate system of the hole, is not
+  // stationary and relaxes; it exists where (r^2 + a^2)^2 u_t^2 >= Delta (Sigma + a^2 sin^2(theta)
+  // u_t^2).
   bool michel_relax_spin;
 
   double energy_inf; // Energy density far from the hole (Petrich, Shapiro and Teukolsky).

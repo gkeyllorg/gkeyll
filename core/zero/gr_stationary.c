@@ -487,6 +487,45 @@ stationary_michel_state(
   gkyl_gr_metric_point_raise(&pt.mp, pt.inv, w_time, wcov, state->ucon);
 }
 
+// The gas of Michel's flow of the hole without spin on a hole with spin: at the Boyer-Lindquist
+// radius its density and pressure and its energy h u_t = -bern, with u_phi = u_theta = 0, falling
+// in. With E = -u_t, Sigma = r^2 + a^2 cos^2(theta), Delta = r^2 - 2 M r + a^2 and
+// K = Sigma + a^2 sin^2(theta) E^2, the unit norm in the coordinates (v = t + r, r, theta, phi)
+// is Delta u_r^2 - 2 (r^2 + a^2) E u_r + K = 0, whose root finite at the horizon is
+// K / ((r^2 + a^2) E + sqrt((r^2 + a^2)^2 E^2 - Delta K)); the covector is -E dt + (u_r - E) dr in
+// ingoing Kerr coordinates. Without spin it is Michel's flow.
+static void
+stationary_michel_relax_state(
+  const struct gkyl_gr_stationary *stationary, double t, const double *xn,
+  struct stationary_state *state
+)
+{
+  struct stationary_point pt;
+  stationary_point_init(stationary, t, xn, &pt);
+  struct gkyl_gr_hole_point hole;
+  gkyl_gr_spacetime_hole_point(
+    stationary->inp.chart_ctx.spacetime, t, pt.cart[0], pt.cart[1], pt.cart[2], &hole
+  );
+
+  double rad = hole.rad, mspin = hole.mspin;
+  double potential = 1.0 - 2.0 * hole.mass / rad;
+  double par =
+    stationary_flow_par(stationary, rad * rad, potential, rad < stationary->sonic_radius);
+  stationary->adiabat_func(stationary, par, &state->thermo);
+
+  double energy = stationary->bern / state->thermo.enth;
+  double sin_th = sin(hole.theta), cos_th = cos(hole.theta);
+  double sigma = rad * rad + mspin * mspin * cos_th * cos_th;
+  double delta = rad * rad - 2.0 * hole.mass * rad + mspin * mspin;
+  double norm = sigma + mspin * mspin * sin_th * sin_th * energy * energy;
+  double fall = (rad * rad + mspin * mspin) * energy;
+  double w_time = -energy;
+  double w_rad = norm / (fall + sqrt(fall * fall - delta * norm)) - energy;
+  double wcov[3];
+  stationary_hole_covector(&pt, &hole, w_time, w_rad, wcov);
+  gkyl_gr_metric_point_raise(&pt.mp, pt.inv, w_time, wcov, state->ucon);
+}
+
 // The gradient of the potential is -psi_t dt + G' dr in ingoing Kerr coordinates, and
 // 4 e = -g^(mu nu) d_mu psi d_nu psi.
 static void
@@ -725,7 +764,8 @@ gkyl_gr_stationary_new(const struct gkyl_gr_stationary_inp *inp)
       stationary->mdot =
         stationary->sonic_radius * stationary->sonic_radius * thermo.dens * sqrt(vel_sq);
       stationary->bern = thermo.enth * sqrt(1.0 - 3.0 * vel_sq);
-      stationary->state_func = stationary_michel_state;
+      stationary->state_func = inp->michel_relax_spin ? stationary_michel_relax_state :
+                                                        stationary_michel_state;
       break;
     }
 

@@ -1,6 +1,5 @@
 local Moments = G0.Moments
 local VacuumEinsteinConformal = G0.Moments.Eq.VacuumEinsteinConformal
-local BrillLindquist = G0.Moments.Spacetime.BrillLindquist
 
 -- Spacetime parameters (using geometric units).
 mass1 = 0.5 -- Mass of the first black hole.
@@ -32,6 +31,9 @@ field_energy_calcs = GKYL_MAX_INT -- Number of times to calculate field energy.
 integrated_mom_calcs = GKYL_MAX_INT -- Number of times to calculate integrated moments.
 dt_failure_tol = 1.0e-4 -- Minimum allowable fraction of initial time-step.
 num_failures_max = 20 -- Maximum allowable number of consecutive small time-steps.
+
+-- Metric of the spacetime.
+local metric = Moments.Spacetime.BrillLindquist.new { mass1 = mass1, mass2 = mass2, posX1 = pos_x1, posY1 = pos_y1, posZ1 = pos_z1, posX2 = pos_x2, posY2 = pos_y2, posZ2 = pos_z2 }
 
 momentApp = Moments.App.new {
   
@@ -74,30 +76,30 @@ momentApp = Moments.App.new {
     init = function (t, xn)
       local x, y = xn[1], xn[2]
 
-      local conformal_lapse = BrillLindquist.lapseFunction(mass1, mass2, pos_x1, pos_y1, pos_z1, pos_x2, pos_y2, pos_z2, 0.0, x, y, 0.0)
-      local conformal_shift = BrillLindquist.shiftVector(mass1, mass2, pos_x1, pos_y1, pos_z1, pos_x2, pos_y2, pos_z2, 0.0, x, y, 0.0)
-      local conformal_spatial_metric = BrillLindquist.spatialMetricTensor(mass1, mass2, pos_x1, pos_y1, pos_z1, pos_x2, pos_y2, pos_z2, 0.0, x, y, 0.0)
-      local inv_conformal_spatial_metric = BrillLindquist.invSpatialMetricTensor(mass1, mass2, pos_x1, pos_y1, pos_z1, pos_x2, pos_y2, pos_z2, 0.0, x, y, 0.0)
-      local conformal_spatial_det = BrillLindquist.spatialMetricDeterminant(mass1, mass2, pos_x1, pos_y1, pos_z1, pos_x2, pos_y2, pos_z2, 0.0, x, y, 0.0)
-      local conformal_extrinsic_curvature = BrillLindquist.extrinsicCurvatureTensor(mass1, mass2, pos_x1, pos_y1, pos_z1, pos_x2, pos_y2, pos_z2, 0.0, x, y, 0.0,
+      local conformal_lapse = metric:lapseFunction(0.0, x, y, 0.0)
+      local conformal_shift = metric:shiftVector(0.0, x, y, 0.0)
+      local conformal_spatial_metric = metric:spatialMetricTensor(0.0, x, y, 0.0)
+      local inv_conformal_spatial_metric = metric:invSpatialMetricTensor(0.0, x, y, 0.0)
+      local conformal_spatial_det = metric:spatialMetricDeterminant(0.0, x, y, 0.0)
+      local conformal_extrinsic_curvature = metric:extrinsicCurvatureTensor(0.0, x, y, 0.0,
         math.pow(10.0, -8.0), math.pow(10.0, -8.0), math.pow(10.0, -8.0))
-      local in_excision_region = BrillLindquist.excisionRegion(mass1, mass2, pos_x1, pos_y1, pos_z1, pos_x2, pos_y2, pos_z2, 0.0, x, y, 0.0)
+      local in_excision_region = metric:excisionRegion(0.0, x, y, 0.0)
       
-      local conformal_lapse_der = BrillLindquist.lapseFunctionDer(mass1, mass2, pos_x1, pos_y1, pos_z1, pos_x2, pos_y2, pos_z2, 0.0, x, y, 0.0,
+      local conformal_lapse_der = metric:lapseFunctionDer(0.0, x, y, 0.0,
         math.pow(10.0, -8.0), math.pow(10.0, -8.0), math.pow(10.0, -8.0))
-      local conformal_shift_der = BrillLindquist.shiftVectorDer(mass1, mass2, pos_x1, pos_y1, pos_z1, pos_x2, pos_y2, pos_z2, 0.0, x, y, 0.0,
+      local conformal_shift_der = metric:shiftVectorDer(0.0, x, y, 0.0,
         math.pow(10.0, -8.0), math.pow(10.0, -8.0), math.pow(10.0, -8.0))
-      local conformal_spatial_metric_der = BrillLindquist.spatialMetricTensorDer(mass1, mass2, pos_x1, pos_y1, pos_z1, pos_x2, pos_y2, pos_z2, 0.0, x, y, 0.0,
+      local conformal_spatial_metric_der = metric:spatialMetricTensorDer(0.0, x, y, 0.0,
         math.pow(10.0, -8.0), math.pow(10.0, -8.0), math.pow(10.0, -8.0))
       
-      local conformal_fact = BrillLindquist.conformalFactor(mass1, mass2, pos_x1, pos_y1, pos_z1, pos_x2, pos_y2, pos_z2, 0.0, x, y, 0.0)
-      local bssn_conformal_fact = BrillLindquist.bssnConformalFactor(mass1, mass2, pos_x1, pos_y1, pos_z1, pos_x2, pos_y2, pos_z2, 0.0, x, y, 0.0)
+      local conformal_fact = metric:conformalFactor(0.0, x, y, 0.0)
+      local bssn_conformal_fact = metric:bssnConformalFactor(0.0, x, y, 0.0)
 
-      local conformal_fact_der = BrillLindquist.conformalFactorDer(mass1, mass2, pos_x1, pos_y1, pos_z1, pos_x2, pos_y2, pos_z2, 0.0, x, y, 0.0,
+      local conformal_fact_der = metric:conformalFactorDer(0.0, x, y, 0.0,
         math.pow(10.0, -8.0), math.pow(10.0, -8.0), math.pow(10.0, -8.0))
-      local bssn_conformal_fact_der = BrillLindquist.bssnConformalFactorDer(mass1, mass2, pos_x1, pos_y1, pos_z1, pos_x2, pos_y2, pos_z2, 0.0, x, y, 0.0,
+      local bssn_conformal_fact_der = metric:bssnConformalFactorDer(0.0, x, y, 0.0,
         math.pow(10.0, -8.0), math.pow(10.0, -8.0), math.pow(10.0, -8.0))
-      local bssn_conformal_fact_der2 = BrillLindquist.bssnConformalFactorDer2(mass1, mass2, pos_x1, pos_y1, pos_z1, pos_x2, pos_y2, pos_z2, 0.0, x, y, 0.0,
+      local bssn_conformal_fact_der2 = metric:bssnConformalFactorDer2(0.0, x, y, 0.0,
         math.pow(10.0, -8.0), math.pow(10.0, -8.0), math.pow(10.0, -8.0))
     
       for i = 1, 3 do

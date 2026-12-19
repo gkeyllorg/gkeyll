@@ -12,7 +12,6 @@
 
 local Moments = G0.Moments
 local GRMaxwell = G0.Moments.Eq.GRMaxwell
-local BlackHole = G0.Moments.Spacetime.BlackHole
 
 -- Physical constants (using normalized code units).
 e_fact = 1.0 -- Factor of speed of light for electric field correction.
@@ -43,6 +42,9 @@ integrated_mom_calcs = GKYL_MAX_INT -- Number of times to calculate integrated m
 dt_failure_tol = 1.0e-4 -- Minimum allowable fraction of initial time-step.
 num_failures_max = 20 -- Maximum allowable number of consecutive small time-steps.
 
+-- Metric of the spacetime.
+local metric = Moments.Spacetime.BlackHole.new { mass = mass, spin = spin, posX = pos_x, posY = pos_y, posZ = pos_z }
+
 momentApp = Moments.App.new {
   
   tEnd = t_end,
@@ -69,13 +71,7 @@ momentApp = Moments.App.new {
 
   -- Spacetime.
   spacetime = Moments.Spacetime.new {
-    metric = Moments.Spacetime.BlackHole.new {
-      mass = mass,
-      spin = spin,
-      posX = pos_x,
-      posY = pos_y,
-      posZ = pos_z
-    },
+    metric = metric,
     excision = true, -- Excise the cells in the excision region of the spacetime.
   },
 
@@ -99,8 +95,8 @@ momentApp = Moments.App.new {
       local By = 0.0 -- Densitised magnetic field (y-direction).
       local Bz = 0.0 -- Densitised magnetic field (z-direction).
 
-      local spatial_det = BlackHole.spatialMetricDeterminant(mass, spin, pos_x, pos_y, pos_z, 0.0, x, y, 0.0)
-      local in_excision_region = BlackHole.excisionRegion(mass, spin, pos_x, pos_y, pos_z, 0.0, x, y, 0.0)
+      local spatial_det = metric:spatialMetricDeterminant(0.0, x, y, 0.0)
+      local in_excision_region = metric:excisionRegion(0.0, x, y, 0.0)
 
       -- The state is sqrt(gamma) (D, B, phi, psi); cells in the excision region start empty.
       if in_excision_region then

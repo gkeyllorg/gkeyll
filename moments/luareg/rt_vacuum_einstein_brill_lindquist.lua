@@ -1,6 +1,5 @@
 local Moments = G0.Moments
 local VacuumEinstein = G0.Moments.Eq.VacuumEinstein
-local BrillLindquist = G0.Moments.Spacetime.BrillLindquist
 
 -- Spacetime parameters (using geometric units).
 mass1 = 0.5 -- Mass of the first black hole.
@@ -32,6 +31,9 @@ field_energy_calcs = GKYL_MAX_INT -- Number of times to calculate field energy.
 integrated_mom_calcs = GKYL_MAX_INT -- Number of times to calculate integrated moments.
 dt_failure_tol = 1.0e-4 -- Minimum allowable fraction of initial time-step.
 num_failures_max = 20 -- Maximum allowable number of consecutive small time-steps.
+
+-- Metric of the spacetime.
+local metric = Moments.Spacetime.BrillLindquist.new { mass1 = mass1, mass2 = mass2, posX1 = pos_x1, posY1 = pos_y1, posZ1 = pos_z1, posX2 = pos_x2, posY2 = pos_y2, posZ2 = pos_z2 }
 
 momentApp = Moments.App.new {
   
@@ -74,20 +76,20 @@ momentApp = Moments.App.new {
     init = function (t, xn)
       local x, y = xn[1], xn[2]
 
-      local lapse = BrillLindquist.lapseFunction(mass1, mass2, pos_x1, pos_y1, pos_z1, pos_x2, pos_y2, pos_z2, 0.0, x, y, 0.0)
-      local shift = BrillLindquist.shiftVector(mass1, mass2, pos_x1, pos_y1, pos_z1, pos_x2, pos_y2, pos_z2, 0.0, x, y, 0.0)
-      local spatial_metric = BrillLindquist.spatialMetricTensor(mass1, mass2, pos_x1, pos_y1, pos_z1, pos_x2, pos_y2, pos_z2, 0.0, x, y, 0.0)
-      local inv_spatial_metric = BrillLindquist.invSpatialMetricTensor(mass1, mass2, pos_x1, pos_y1, pos_z1, pos_x2, pos_y2, pos_z2, 0.0, x, y, 0.0)
-      local spatial_det = BrillLindquist.spatialMetricDeterminant(mass1, mass2, pos_x1, pos_y1, pos_z1, pos_x2, pos_y2, pos_z2, 0.0, x, y, 0.0)
-      local extrinsic_curvature = BrillLindquist.extrinsicCurvatureTensor(mass1, mass2, pos_x1, pos_y1, pos_z1, pos_x2, pos_y2, pos_z2, 0.0, x, y, 0.0,
+      local lapse = metric:lapseFunction(0.0, x, y, 0.0)
+      local shift = metric:shiftVector(0.0, x, y, 0.0)
+      local spatial_metric = metric:spatialMetricTensor(0.0, x, y, 0.0)
+      local inv_spatial_metric = metric:invSpatialMetricTensor(0.0, x, y, 0.0)
+      local spatial_det = metric:spatialMetricDeterminant(0.0, x, y, 0.0)
+      local extrinsic_curvature = metric:extrinsicCurvatureTensor(0.0, x, y, 0.0,
         math.pow(10.0, -8.0), math.pow(10.0, -8.0), math.pow(10.0, -8.0))
-      local in_excision_region = BrillLindquist.excisionRegion(mass1, mass2, pos_x1, pos_y1, pos_z1, pos_x2, pos_y2, pos_z2, 0.0, x, y, 0.0)
+      local in_excision_region = metric:excisionRegion(0.0, x, y, 0.0)
       
-      local lapse_der = BrillLindquist.lapseFunctionDer(mass1, mass2, pos_x1, pos_y1, pos_z1, pos_x2, pos_y2, pos_z2, 0.0, x, y, 0.0,
+      local lapse_der = metric:lapseFunctionDer(0.0, x, y, 0.0,
         math.pow(10.0, -8.0), math.pow(10.0, -8.0), math.pow(10.0, -8.0))
-      local shift_der = BrillLindquist.shiftVectorDer(mass1, mass2, pos_x1, pos_y1, pos_z1, pos_x2, pos_y2, pos_z2, 0.0, x, y, 0.0,
+      local shift_der = metric:shiftVectorDer(0.0, x, y, 0.0,
         math.pow(10.0, -8.0), math.pow(10.0, -8.0), math.pow(10.0, -8.0))
-      local spatial_metric_der = BrillLindquist.spatialMetricTensorDer(mass1, mass2, pos_x1, pos_y1, pos_z1, pos_x2, pos_y2, pos_z2, 0.0, x, y, 0.0,
+      local spatial_metric_der = metric:spatialMetricTensorDer(0.0, x, y, 0.0,
         math.pow(10.0, -8.0), math.pow(10.0, -8.0), math.pow(10.0, -8.0))
 
       for i = 1, 3 do

@@ -2,7 +2,7 @@
 // relativistic Euler equations of an ultra-relativistic gas, p = (gas_gamma - 1) e, gas_gamma =
 // 4/3, with the DG solver (2x, polynomial order 1, positivity limiter, geometric source inside each
 // stage) and HLLC in the locally flat frame of each face, in the spherical chart (r, theta) of
-// Kerr- Schild coordinates (alpha = (1 + 2M/r)^(-1/2), beta^r = 2M/(r + 2M), gamma_rr = 1 + 2M/r,
+// Kerr-Schild coordinates (alpha = (1 + 2M/r)^(-1/2), beta^r = 2M/(r + 2M), gamma_rr = 1 + 2M/r,
 // sqrt(gamma) = r^2 sin(theta) sqrt(gamma_rr)). With n = e^(1/gas_gamma), stationary spherical flow
 // conserves r^2 n u^r = -Ndot and n^(gas_gamma - 1) u_t = -B, with u_t^2 = 1 - 2M/r + (u^r)^2 (the
 // flow of F. C. Michel (1972), "Accretion of matter by condensed objects", Astrophysics and Space
