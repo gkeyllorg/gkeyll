@@ -2,6 +2,7 @@
 #include <math.h>
 
 #include <gkyl_alloc.h>
+#include <gkyl_array_ops.h>
 #include <gkyl_dg_vlasov_wall.h>
 #include <gkyl_dg_vlasov_wall_priv.h>
 #include <gkyl_gauss_quad_data.h>
@@ -57,23 +58,24 @@ wall_dir_init(
   wd->num_vel_nodes = wall_num_nodes(num_line, vdim - 1);
   int num_tan = wd->num_conf_nodes * wd->num_vel_nodes;
 
-  wd->conf_node_coords = gkyl_malloc(sizeof(double[wd->num_conf_nodes * cdim]));
-  wd->vel_node_coords = gkyl_malloc(sizeof(double[wd->num_vel_nodes * vdim]));
-  wd->tan_weights = gkyl_malloc(sizeof(double[num_tan]));
+  wd->conf_node_coords = gkyl_array_new(GKYL_DOUBLE, cdim, wd->num_conf_nodes);
+  wd->vel_node_coords = gkyl_array_new(GKYL_DOUBLE, vdim, wd->num_vel_nodes);
+  wd->tan_weights = gkyl_array_new(GKYL_DOUBLE, 1, num_tan);
   double conf_weights[wd->num_conf_nodes], vel_weights[wd->num_vel_nodes];
   for (int nc = 0; nc < wd->num_conf_nodes; ++nc) {
-    double *coords = wd->conf_node_coords + nc * cdim;
+    double *coords = gkyl_array_fetch(wd->conf_node_coords, nc);
     coords[dir] = 0.0;
     conf_weights[nc] = wall_tensor_node(cdim, is_conf_tan, num_conf_per_dir, nc, coords);
   }
   for (int nv = 0; nv < wd->num_vel_nodes; ++nv) {
-    double *coords = wd->vel_node_coords + nv * vdim;
+    double *coords = gkyl_array_fetch(wd->vel_node_coords, nv);
     coords[dir] = 0.0;
     vel_weights[nv] = wall_tensor_node(vdim, is_vel_tan, num_line, nv, coords);
   }
   for (int nc = 0; nc < wd->num_conf_nodes; ++nc) {
     for (int nv = 0; nv < wd->num_vel_nodes; ++nv) {
-      wd->tan_weights[nc * wd->num_vel_nodes + nv] = conf_weights[nc] * vel_weights[nv];
+      double *tan_weight = gkyl_array_fetch(wd->tan_weights, nc * wd->num_vel_nodes + nv);
+      tan_weight[0] = conf_weights[nc] * vel_weights[nv];
     }
   }
 
@@ -89,30 +91,34 @@ wall_dir_init(
     point[dir] = normal[i];
     basis->eval(point, vals[i]);
   }
-  wd->face_modes = gkyl_malloc(sizeof(int[num_basis]));
+  int modes[GKYL_DG_VLASOV_WALL_MAX_BASIS];
   wd->num_face_modes = 0;
   for (int k = 0; k < num_basis; ++k) {
     if (vals[0][k] == vals[1][k] && vals[1][k] == vals[2][k]) {
-      wd->face_modes[wd->num_face_modes++] = k;
+      modes[wd->num_face_modes++] = k;
     }
+  }
+  wd->face_modes = gkyl_array_new(GKYL_INT, wd->num_face_modes, 1);
+  int *face_modes = gkyl_array_fetch(wd->face_modes, 0);
+  for (int m = 0; m < wd->num_face_modes; ++m) {
+    face_modes[m] = modes[m];
   }
 
   // Legendre coefficients along the line of those basis functions at each tangential node, by
   // Gauss-Legendre quadrature at the nodes of the line (exact: both factors have at most the
   // order of the nodes less one).
-  wd->line_coefs = gkyl_malloc(sizeof(double[(long)num_tan * wd->num_face_modes * num_line]));
+  wd->line_coefs = gkyl_array_new(GKYL_DOUBLE, wd->num_face_modes * num_line, num_tan);
+  gkyl_array_clear(wd->line_coefs, 0.0);
   for (int nc = 0; nc < wd->num_conf_nodes; ++nc) {
+    const double *conf_node = gkyl_array_cfetch(wd->conf_node_coords, nc);
     for (int nv = 0; nv < wd->num_vel_nodes; ++nv) {
-      int node = nc * wd->num_vel_nodes + nv;
-      double *coefs = wd->line_coefs + (long)node * wd->num_face_modes * num_line;
-      for (int i = 0; i < wd->num_face_modes * num_line; ++i) {
-        coefs[i] = 0.0;
-      }
+      const double *vel_node = gkyl_array_cfetch(wd->vel_node_coords, nv);
+      double *coefs = gkyl_array_fetch(wd->line_coefs, nc * wd->num_vel_nodes + nv);
       for (int d = 0; d < cdim; ++d) {
-        point[d] = wd->conf_node_coords[nc * cdim + d];
+        point[d] = conf_node[d];
       }
       for (int b = 0; b < vdim; ++b) {
-        point[cdim + b] = wd->vel_node_coords[nv * vdim + b];
+        point[cdim + b] = vel_node[b];
       }
       for (int q = 0; q < num_line; ++q) {
         double basis_vals[GKYL_DG_VLASOV_WALL_MAX_BASIS], pol[GKYL_DG_VLASOV_WALL_MAX_NODES];
@@ -122,7 +128,7 @@ wall_dir_init(
         for (int m = 0; m < wd->num_face_modes; ++m) {
           for (int j = 0; j < num_line; ++j) {
             coefs[m * num_line + j] +=
-              (j + 0.5) * up->line_weights[q] * pol[j] * basis_vals[wd->face_modes[m]];
+              (j + 0.5) * up->line_weights[q] * pol[j] * basis_vals[face_modes[m]];
           }
         }
       }
@@ -177,10 +183,11 @@ wall_edge_init(
       edge->points, dg_vlasov_wall_cell(cdim, edge->conf_stride, conf_lower, iter.idx)
     );
     for (int nc = 0; nc < wd->num_conf_nodes; ++nc) {
+      const double *conf_node = gkyl_array_cfetch(wd->conf_node_coords, nc);
       double xc[GKYL_MAX_CDIM] = {0.0};
       for (int d = 0; d < cdim; ++d) {
         double center = up->grid.lower[d] + (iter.idx[d] - 0.5) * up->grid.dx[d];
-        xc[d] = center + 0.5 * up->grid.dx[d] * wd->conf_node_coords[nc * cdim + d];
+        xc[d] = center + 0.5 * up->grid.dx[d] * conf_node[d];
       }
       xc[dir] = e == 0 ? up->grid.lower[dir] : up->grid.upper[dir];
       struct gkyl_dg_vlasov_wall_point wall_point = {
@@ -207,36 +214,82 @@ wall_edge_init(
 
   // Basis functions at the nodes of the face of a boundary cell on the wall.
   int num_tan = wd->num_conf_nodes * wd->num_vel_nodes;
-  edge->basis_face = gkyl_malloc(sizeof(double[(long)num_tan * num_line * num_basis]));
+  edge->basis_face = gkyl_array_new(GKYL_DOUBLE, num_basis, (long)num_tan * num_line);
   double point[GKYL_MAX_DIM];
   point[dir] = edge->side;
   for (int nc = 0; nc < wd->num_conf_nodes; ++nc) {
+    const double *conf_node = gkyl_array_cfetch(wd->conf_node_coords, nc);
     for (int nv = 0; nv < wd->num_vel_nodes; ++nv) {
+      const double *vel_node = gkyl_array_cfetch(wd->vel_node_coords, nv);
       for (int d = 0; d < cdim; ++d) {
         if (d != dir) {
-          point[d] = wd->conf_node_coords[nc * cdim + d];
+          point[d] = conf_node[d];
         }
       }
       for (int b = 0; b < vdim; ++b) {
-        point[cdim + b] = wd->vel_node_coords[nv * vdim + b];
+        point[cdim + b] = vel_node[b];
       }
       for (int q = 0; q < num_line; ++q) {
         point[cdim + dir] = up->line_nodes[q];
         long node = ((long)nc * wd->num_vel_nodes + nv) * num_line + q;
-        inp->phase_basis->eval(point, edge->basis_face + node * num_basis);
+        inp->phase_basis->eval(point, gkyl_array_fetch(edge->basis_face, node));
       }
     }
   }
 }
 
+// Move an array of the updater to the device: a device array with the values of the host one,
+// which is released.
+static void
+wall_array_to_dev(struct gkyl_array **arr)
+{
+  struct gkyl_array *arr_ho = *arr;
+  *arr = gkyl_array_cu_dev_new(arr_ho->type, arr_ho->ncomp, arr_ho->size);
+  gkyl_array_copy(*arr, arr_ho);
+  gkyl_array_release(arr_ho);
+}
+
+// The updater on the device: the arrays of the updater move to the device, and a copy of the
+// updater whose arrays, equation and velocity map are the device ones is stored there.
+static void
+wall_dev_new(struct gkyl_dg_vlasov_wall *up)
+{
+  struct gkyl_dg_vlasov_wall up_dev = *up;
+  up_dev.equation = up->equation->on_dev;
+  up_dev.vmap = up->vmap->on_dev;
+  for (int d = 0; d < up->cdim; ++d) {
+    struct dg_vlasov_wall_dir *wd = &up->dirs[d], *wd_dev = &up_dev.dirs[d];
+    if (wd->face_modes) {
+      wall_array_to_dev(&wd->conf_node_coords);
+      wall_array_to_dev(&wd->vel_node_coords);
+      wall_array_to_dev(&wd->tan_weights);
+      wall_array_to_dev(&wd->face_modes);
+      wall_array_to_dev(&wd->line_coefs);
+      wd_dev->conf_node_coords = wd->conf_node_coords->on_dev;
+      wd_dev->vel_node_coords = wd->vel_node_coords->on_dev;
+      wd_dev->tan_weights = wd->tan_weights->on_dev;
+      wd_dev->face_modes = wd->face_modes->on_dev;
+      wd_dev->line_coefs = wd->line_coefs->on_dev;
+    }
+    for (int e = 0; e < 2; ++e) {
+      struct dg_vlasov_wall_edge *edge = &up->edges[d][e], *edge_dev = &up_dev.edges[d][e];
+      if (edge->is_active) {
+        wall_array_to_dev(&edge->out_modes);
+        wall_array_to_dev(&edge->points);
+        wall_array_to_dev(&edge->basis_face);
+        edge_dev->out_modes = edge->out_modes->on_dev;
+        edge_dev->points = edge->points->on_dev;
+        edge_dev->basis_face = edge->basis_face->on_dev;
+      }
+    }
+  }
+  up->on_dev = gkyl_cu_malloc(sizeof(*up));
+  gkyl_cu_memcpy(up->on_dev, &up_dev, sizeof(*up), GKYL_CU_MEMCPY_H2D);
+}
+
 struct gkyl_dg_vlasov_wall *
 gkyl_dg_vlasov_wall_inew(const struct gkyl_dg_vlasov_wall_inp *inp)
 {
-  // Deferred, not fundamental: the device twin of the two loops of gkyl_dg_vlasov_wall_advance.
-  if (inp->use_gpu) {
-    gkyl_exit("gkyl_dg_vlasov_wall_inew: reflecting walls of kinetic species do not run on the "
-              "device (deferred, not fundamental).");
-  }
   struct gkyl_dg_vlasov_wall *up = gkyl_malloc(sizeof(*up));
   const struct gkyl_basis *basis = inp->phase_basis;
 
@@ -286,6 +339,10 @@ gkyl_dg_vlasov_wall_inew(const struct gkyl_dg_vlasov_wall_inp *inp)
       }
     }
   }
+  up->on_dev = up;
+  if (up->use_gpu) {
+    wall_dev_new(up);
+  }
   return up;
 }
 
@@ -294,6 +351,12 @@ gkyl_dg_vlasov_wall_advance(
   struct gkyl_dg_vlasov_wall *up, const struct gkyl_array *fin, struct gkyl_array *rhs
 )
 {
+#ifdef GKYL_HAVE_CUDA
+  if (up->use_gpu) {
+    gkyl_dg_vlasov_wall_advance_cu(up, fin, rhs);
+    return;
+  }
+#endif
   for (int d = 0; d < up->cdim; ++d) {
     for (int e = 0; e < 2; ++e) {
       struct dg_vlasov_wall_edge *edge = &up->edges[d][e];
@@ -325,19 +388,24 @@ gkyl_dg_vlasov_wall_release(struct gkyl_dg_vlasov_wall *up)
 {
   for (int d = 0; d < up->cdim; ++d) {
     struct dg_vlasov_wall_dir *wd = &up->dirs[d];
-    gkyl_free(wd->conf_node_coords);
-    gkyl_free(wd->vel_node_coords);
-    gkyl_free(wd->tan_weights);
-    gkyl_free(wd->face_modes);
-    gkyl_free(wd->line_coefs);
+    if (wd->face_modes) {
+      gkyl_array_release(wd->conf_node_coords);
+      gkyl_array_release(wd->vel_node_coords);
+      gkyl_array_release(wd->tan_weights);
+      gkyl_array_release(wd->face_modes);
+      gkyl_array_release(wd->line_coefs);
+    }
     for (int e = 0; e < 2; ++e) {
       struct dg_vlasov_wall_edge *edge = &up->edges[d][e];
       if (edge->is_active) {
         gkyl_array_release(edge->out_modes);
         gkyl_array_release(edge->points);
-        gkyl_free(edge->basis_face);
+        gkyl_array_release(edge->basis_face);
       }
     }
+  }
+  if (up->use_gpu) {
+    gkyl_cu_free(up->on_dev);
   }
   gkyl_dg_eqn_release(up->equation);
   gkyl_vlasov_velocity_map_release(up->vel_map);

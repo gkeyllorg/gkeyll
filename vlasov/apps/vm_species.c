@@ -1297,10 +1297,6 @@ vm_species_check_reflect(const gkyl_vlasov_app *app, const struct vm_species *vm
   if (dir >= app->vdim) {
     gkyl_exit("vm_species: a reflecting boundary needs the velocity direction normal to it.");
   }
-  if (app->use_gpu) {
-    gkyl_exit("vm_species: reflecting boundaries of kinetic species do not run on the device "
-              "(deferred, not fundamental).");
-  }
   bool is_triad = vms->model_id == GKYL_MODEL_TRIAD || vms->model_id == GKYL_MODEL_TRIAD_GR;
   const struct gkyl_vlasov_bc *bc[2] = {&vms->lower_bc[dir], &vms->upper_bc[dir]};
   for (int e = 0; e < 2; ++e) {

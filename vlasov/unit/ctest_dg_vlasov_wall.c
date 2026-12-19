@@ -6,6 +6,8 @@
 #include <gkyl_array_ops.h>
 #include <gkyl_basis.h>
 #include <gkyl_dg_eqn.h>
+#include <gkyl_dg_vlasov.h>
+#include <gkyl_dg_vlasov_calc_hamil.h>
 #include <gkyl_dg_vlasov_wall.h>
 #include <gkyl_dg_vlasov_wall_priv.h>
 #include <gkyl_gauss_quad_data.h>
@@ -13,6 +15,7 @@
 #include <gkyl_range.h>
 #include <gkyl_rect_decomp.h>
 #include <gkyl_rect_grid.h>
+#include <gkyl_vlasov_position_map.h>
 #include <gkyl_vlasov_velocity_map.h>
 
 // Kinds of phase-space basis of the tests.
@@ -21,6 +24,14 @@ enum test_basis { TEST_SER, TEST_TENSOR, TEST_SER_HYBRID, TEST_TENSOR_HYBRID };
 // Speed of a particle along a direction from its position (computational configuration-space
 // coordinates) and its momenta.
 typedef double (*speed_t)(const double *xc, int vdim, const double *mom, int dir, void *ctx);
+
+// Array of doubles on the host or on the device.
+static struct gkyl_array *
+test_mkarr(bool use_gpu, long ncomp, long size)
+{
+  return use_gpu ? gkyl_array_cu_dev_new(GKYL_DOUBLE, ncomp, size) :
+                   gkyl_array_new(GKYL_DOUBLE, ncomp, size);
+}
 
 // Equation of the tests: the flux through a face normal to a configuration-space direction is
 // the speed along that direction times the distribution function on the side the particles
@@ -796,6 +807,193 @@ test_stationary_mixed(void)
   }
 }
 
+// Increment of the walls on both edges of a 1x2v Vlasov species (Serendipity basis of order 2,
+// no fields) with random coefficients, as a host array. On the host, number[0] is the sum over
+// the boundary cells of the number that leaves and the number that returns, and number[1] the
+// sum of the sizes of what leaves.
+static struct gkyl_array *
+vlasov_wall_rhs(bool use_gpu, double *number)
+{
+  int cdim = 1, vdim = 2, pdim = cdim + vdim, poly_order = 2;
+  int cells[] = {4, 8, 6}, ghost[] = {1, 0, 0}, ghost_vel[] = {0, 0};
+  double lower[] = {0.0, -2.0, -1.5}, upper[] = {1.0, 3.5, 2.0};
+
+  struct gkyl_rect_grid conf_grid, vel_grid, phase_grid;
+  struct gkyl_range conf_range, conf_range_ext, vel_range, vel_range_ext;
+  struct gkyl_range phase_range, phase_range_ext;
+  gkyl_rect_grid_init(&conf_grid, cdim, lower, upper, cells);
+  gkyl_rect_grid_init(&vel_grid, vdim, lower + cdim, upper + cdim, cells + cdim);
+  gkyl_rect_grid_init(&phase_grid, pdim, lower, upper, cells);
+  gkyl_create_grid_ranges(&conf_grid, ghost, &conf_range_ext, &conf_range);
+  gkyl_create_grid_ranges(&vel_grid, ghost_vel, &vel_range_ext, &vel_range);
+  gkyl_create_grid_ranges(&phase_grid, ghost, &phase_range_ext, &phase_range);
+
+  struct gkyl_basis basis, conf_basis, vel_basis;
+  gkyl_cart_modal_serendip(&basis, pdim, poly_order);
+  gkyl_cart_modal_serendip(&conf_basis, cdim, poly_order);
+  gkyl_cart_modal_serendip(&vel_basis, vdim, poly_order);
+
+  struct gkyl_vlasov_velocity_map_inp inp_vmap[GKYL_MAX_CDIM] = {0};
+  struct gkyl_vlasov_velocity_map *vel_map =
+    gkyl_vlasov_velocity_map_new(&vel_grid, &vel_range, &vel_basis, inp_vmap, false, use_gpu);
+  struct gkyl_vlasov_position_map_inp inp_pmap[GKYL_MAX_CDIM] = {0};
+  struct gkyl_vlasov_position_map *pos_map = gkyl_vlasov_position_map_new(
+    &conf_grid, &conf_range, &conf_range_ext, &conf_basis, inp_pmap, use_gpu
+  );
+
+  // Arrays of the equation; without fields only the Hamiltonian is read.
+  int num_pt_indices[3] = {1, 6, 18};
+  struct gkyl_array *hamil = test_mkarr(use_gpu, vel_basis.num_basis, vel_range.volume);
+  struct gkyl_array *gamma_inv = test_mkarr(use_gpu, vel_basis.num_basis, vel_range.volume);
+  struct gkyl_array *poisson_tensor_conf =
+    test_mkarr(use_gpu, conf_basis.num_basis * num_pt_indices[vdim - 1], conf_range.volume);
+  struct gkyl_array *qmem = test_mkarr(use_gpu, 8 * conf_basis.num_basis, conf_range_ext.volume);
+  struct gkyl_array *pot_tot = test_mkarr(use_gpu, 4 * conf_basis.num_basis, conf_range_ext.volume);
+  struct gkyl_array *vel_flux_surf =
+    test_mkarr(use_gpu, basis.num_basis * vdim, phase_range_ext.volume);
+  struct gkyl_array *f_no_jacob = test_mkarr(use_gpu, basis.num_basis, phase_range_ext.volume);
+  struct gkyl_array *rad = test_mkarr(use_gpu, vdim * vel_basis.num_basis, vel_range.volume);
+  gkyl_dg_vlasov_calc_hamil(
+    &vel_grid, &vel_basis, &vel_range, GKYL_MODEL_DEFAULT, vel_map, hamil, gamma_inv, use_gpu
+  );
+
+  struct gkyl_dg_vlasov_inp inp_eqn = {
+    .conf_basis = &conf_basis,
+    .phase_basis = &basis,
+    .conf_range = &conf_range,
+    .hamil_range = &vel_range,
+    .phase_range = &phase_range,
+    .vel_map = vel_map,
+    .pos_map = pos_map,
+    .model_id = GKYL_MODEL_DEFAULT,
+    .hamil_id = gkyl_hamil_id_from_model_id(GKYL_MODEL_DEFAULT),
+    .poisson_tensor_conf = poisson_tensor_conf,
+    .hamil = hamil,
+    .qmem = qmem,
+    .pot_tot = pot_tot,
+    .vel_flux_surf = vel_flux_surf,
+    .f_no_J = f_no_jacob,
+    .rad = rad,
+    .use_gpu = use_gpu,
+  };
+  struct gkyl_dg_eqn *eqn = gkyl_dg_vlasov_inew(&inp_eqn);
+
+  struct gkyl_dg_vlasov_wall_inp inp_wall = {
+    .phase_grid = &phase_grid,
+    .phase_basis = &basis,
+    .cdim = cdim,
+    .phase_range = &phase_range,
+    .equation = eqn,
+    .vel_map = vel_map,
+    .is_wall = {{true, true}},
+    .use_gpu = use_gpu,
+  };
+  struct gkyl_dg_vlasov_wall *wall = gkyl_dg_vlasov_wall_inew(&inp_wall);
+
+  // The same random coefficients on the host and on the device.
+  struct gkyl_array *f_ho = test_mkarr(false, basis.num_basis, phase_range_ext.volume);
+  struct gkyl_array *rhs_ho = test_mkarr(false, basis.num_basis, phase_range_ext.volume);
+  struct gkyl_array *f = test_mkarr(use_gpu, basis.num_basis, phase_range_ext.volume);
+  struct gkyl_array *rhs = test_mkarr(use_gpu, basis.num_basis, phase_range_ext.volume);
+  gkyl_array_clear(f_ho, 0.0);
+  srand(29);
+  struct gkyl_range_iter iter;
+  gkyl_range_iter_init(&iter, &phase_range);
+  while (gkyl_range_iter_next(&iter)) {
+    double *f_d = gkyl_array_fetch(f_ho, gkyl_range_idx(&phase_range, iter.idx));
+    for (int k = 0; k < basis.num_basis; ++k) {
+      f_d[k] = 2.0 * rand() / (double)RAND_MAX - 1.0;
+    }
+  }
+  gkyl_array_copy(f, f_ho);
+  gkyl_array_clear(rhs, 0.0);
+  gkyl_dg_vlasov_wall_advance(wall, f, rhs);
+  gkyl_array_copy(rhs_ho, rhs);
+
+  if (!use_gpu) {
+    double f_empty[GKYL_DG_VLASOV_WALL_MAX_BASIS] = {0.0};
+    number[0] = number[1] = 0.0;
+    for (int e = 0; e < 2; ++e) {
+      int side = e == 0 ? -1 : 1;
+      struct gkyl_range skin;
+      if (e == 0) {
+        gkyl_range_shorten_from_above(&skin, &phase_range, 0, 1);
+      } else {
+        gkyl_range_shorten_from_below(&skin, &phase_range, 0, 1);
+      }
+      gkyl_range_iter_init(&iter, &skin);
+      while (gkyl_range_iter_next(&iter)) {
+        int idx_ghost[GKYL_MAX_DIM] = {iter.idx[0] + side, iter.idx[1], iter.idx[2]};
+        double xc[GKYL_MAX_DIM], xc_ghost[GKYL_MAX_DIM];
+        double term[GKYL_DG_VLASOV_WALL_MAX_BASIS] = {0.0};
+        gkyl_rect_grid_cell_center(&phase_grid, iter.idx, xc);
+        gkyl_rect_grid_cell_center(&phase_grid, idx_ghost, xc_ghost);
+        long loc = gkyl_range_idx(&phase_range, iter.idx);
+        eqn->boundary_surf_term(
+          eqn, 0, xc_ghost, xc, phase_grid.dx, phase_grid.dx, idx_ghost, iter.idx, -side, f_empty,
+          gkyl_array_cfetch(f_ho, loc), term
+        );
+        const double *rhs_d = gkyl_array_cfetch(rhs_ho, loc);
+        number[0] += term[0] + rhs_d[0];
+        number[1] += fabs(term[0]);
+      }
+    }
+  }
+
+  gkyl_dg_vlasov_wall_release(wall);
+  gkyl_dg_eqn_release(eqn);
+  gkyl_vlasov_velocity_map_release(vel_map);
+  gkyl_vlasov_position_map_release(pos_map);
+  gkyl_array_release(hamil);
+  gkyl_array_release(gamma_inv);
+  gkyl_array_release(poisson_tensor_conf);
+  gkyl_array_release(qmem);
+  gkyl_array_release(pot_tot);
+  gkyl_array_release(vel_flux_surf);
+  gkyl_array_release(f_no_jacob);
+  gkyl_array_release(rad);
+  gkyl_array_release(f_ho);
+  gkyl_array_release(f);
+  gkyl_array_release(rhs);
+  return rhs_ho;
+}
+
+// The walls of a Vlasov species return the number that leaves.
+void
+test_vlasov_ho(void)
+{
+  double number[2];
+  struct gkyl_array *rhs = vlasov_wall_rhs(false, number);
+  TEST_CHECK(number[1] > 0.0);
+  TEST_CHECK(fabs(number[0]) < 1.0e-12 * number[1]);
+  TEST_MSG("number %g of %g", number[0], number[1]);
+  gkyl_array_release(rhs);
+}
+
+#ifdef GKYL_HAVE_CUDA
+// The device updater gives the increment of the host updater.
+void
+test_vlasov_dev(void)
+{
+  double number[2];
+  struct gkyl_array *rhs_ho = vlasov_wall_rhs(false, number);
+  struct gkyl_array *rhs_dev = vlasov_wall_rhs(true, number);
+  double size = 0.0, diff = 0.0;
+  for (long i = 0; i < rhs_ho->size; ++i) {
+    const double *ho = gkyl_array_cfetch(rhs_ho, i), *dev = gkyl_array_cfetch(rhs_dev, i);
+    for (int k = 0; k < rhs_ho->ncomp; ++k) {
+      size = fmax(size, fabs(ho[k]));
+      diff = fmax(diff, fabs(ho[k] - dev[k]));
+    }
+  }
+  TEST_CHECK(size > 0.0);
+  TEST_CHECK(diff < 1.0e-12 * size);
+  TEST_MSG("largest difference %g of %g", diff, size);
+  gkyl_array_release(rhs_ho);
+  gkyl_array_release(rhs_dev);
+}
+#endif
+
 TEST_LIST = {
   {"image", test_image},
   {"vmap", test_vmap},
@@ -803,5 +1001,9 @@ TEST_LIST = {
   {"number", test_number},
   {"stationary", test_stationary},
   {"stationary_mixed", test_stationary_mixed},
+  {"vlasov_ho", test_vlasov_ho},
+#ifdef GKYL_HAVE_CUDA
+  {"vlasov_dev", test_vlasov_dev},
+#endif
   {NULL, NULL}
 };

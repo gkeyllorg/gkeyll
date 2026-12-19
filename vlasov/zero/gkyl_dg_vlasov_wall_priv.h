@@ -32,13 +32,14 @@ struct dg_vlasov_wall_dir {
   int num_vel_nodes; // Tangential nodes in velocity space.
   // Reference coordinates of the tangential nodes in configuration space (cdim per node; the
   // entry of the direction of the wall is not used) and in velocity space (vdim per node).
-  double *conf_node_coords, *vel_node_coords;
-  double *tan_weights; // Weight of each tangential node (configuration node, velocity node).
+  struct gkyl_array *conf_node_coords, *vel_node_coords;
+  // Weight of each tangential node (configuration node * num_vel_nodes + velocity node).
+  struct gkyl_array *tan_weights;
   int num_face_modes; // Basis functions that do not depend on the coordinate normal to the wall.
-  int *face_modes; // Their indices in the basis.
+  struct gkyl_array *face_modes; // Their indices in the basis (integers).
   // Legendre coefficients, along the line, of each such basis function at each tangential node:
-  // [(node * num_face_modes + mode) * num_line_nodes + order].
-  double *line_coefs;
+  // [mode * num_line_nodes + order] per node.
+  struct gkyl_array *line_coefs;
 };
 
 // One wall.
@@ -56,9 +57,9 @@ struct dg_vlasov_wall_edge {
   // Hamiltonian at the tangential configuration-space nodes of each cell of the wall
   // (GKYL_DG_VLASOV_WALL_POINT_SIZE values per node).
   struct gkyl_array *points;
-  // Basis functions at the nodes of the face of a boundary cell on the wall:
-  // [((conf node * num_vel_nodes + vel node) * num_line_nodes + line node) * num_basis + k].
-  double *basis_face;
+  // Basis functions at the nodes of the face of a boundary cell on the wall: num_basis values
+  // per node (conf node * num_vel_nodes + vel node) * num_line_nodes + line node.
+  struct gkyl_array *basis_face;
 };
 
 struct gkyl_dg_vlasov_wall {
@@ -83,6 +84,9 @@ struct gkyl_dg_vlasov_wall {
   struct dg_vlasov_wall_edge edges[GKYL_MAX_CDIM][2];
 
   bool use_gpu; // Whether the updater runs on the device.
+  // The updater on the device, whose arrays, equation and velocity map are the device ones (the
+  // updater itself on the host).
+  struct gkyl_dg_vlasov_wall *on_dev;
 };
 
 // Image of the momentum along a line of a wall.
@@ -175,7 +179,8 @@ dg_vlasov_wall_vmap_coefs(
     idx_vel[b] = idx[up->cdim + b];
   }
   idx_vel[vel_dir] = cell;
-  const double *vmap = gkyl_array_cfetch(up->vmap, gkyl_range_idx(&up->vel_range, idx_vel));
+  const double *vmap =
+    (const double *)gkyl_array_cfetch(up->vmap, gkyl_range_idx(&up->vel_range, idx_vel));
   return vmap + 4 * vel_dir;
 }
 
@@ -238,8 +243,9 @@ dg_vlasov_wall_out_modes(
     f_empty, f_skin, term
   );
   const struct dg_vlasov_wall_dir *wd = &up->dirs[dir];
+  const int *face_modes = (const int *)gkyl_array_cfetch(wd->face_modes, 0);
   for (int m = 0; m < wd->num_face_modes; ++m) {
-    out_modes[m] = term[wd->face_modes[m]];
+    out_modes[m] = term[face_modes[m]];
   }
 }
 
@@ -265,8 +271,9 @@ dg_vlasov_wall_push_cell(
   int cell_lo = up->vel_range.lower[dir], cell_up = up->vel_range.upper[dir];
   int cell = idx[cdim + dir];
 
-  const double *points =
-    gkyl_array_cfetch(edge->points, dg_vlasov_wall_cell(cdim, edge->conf_stride, lower, idx));
+  const double *points = (const double *)gkyl_array_cfetch(
+    edge->points, dg_vlasov_wall_cell(cdim, edge->conf_stride, lower, idx)
+  );
   const double *coefs_cell = dg_vlasov_wall_vmap_coefs(up, idx, dir, cell);
   double mom_lo = dg_vlasov_wall_vmap(coefs_cell, -1.0);
   double mom_up = dg_vlasov_wall_vmap(coefs_cell, 1.0);
@@ -282,11 +289,11 @@ dg_vlasov_wall_push_cell(
       int node = nc * wd->num_vel_nodes + nv;
       // Image of the momentum on the line: the momenta of the other velocity directions are
       // those of the node.
+      const double *vel_node = (const double *)gkyl_array_cfetch(wd->vel_node_coords, nv);
       double mom_tan[3] = {0.0, 0.0, 0.0};
       for (int b = 0; b < vdim; ++b) {
-        mom_tan[b] = dg_vlasov_wall_vmap(
-          dg_vlasov_wall_vmap_coefs(up, idx, b, idx[cdim + b]), wd->vel_node_coords[nv * vdim + b]
-        );
+        mom_tan[b] =
+          dg_vlasov_wall_vmap(dg_vlasov_wall_vmap_coefs(up, idx, b, idx[cdim + b]), vel_node[b]);
       }
       mom_tan[dir] = 0.0;
       double a = point[3 * dir + dir], b_lin = 0.0, c_sq = 0.0;
@@ -296,13 +303,12 @@ dg_vlasov_wall_push_cell(
           c_sq += point[3 * b + c] * mom_tan[b] * mom_tan[c];
         }
       }
-      struct dg_vlasov_wall_line line = {
-        .sqrt_a = sqrt(a),
-        .b_over_a = b_lin / a,
-        .c = c_sq - b_lin * b_lin / a,
-        .v = point[9 + dir] / sqrt(a),
-        .is_rel = up->is_rel,
-      };
+      struct dg_vlasov_wall_line line;
+      line.sqrt_a = sqrt(a);
+      line.b_over_a = b_lin / a;
+      line.c = c_sq - b_lin * b_lin / a;
+      line.v = point[9 + dir] / sqrt(a);
+      line.is_rel = up->is_rel;
 
       // The momenta whose images lie in the cell: an interval of the line, which reaches the end
       // of the grid for the cell at the other end of the line (images beyond the grid).
@@ -324,11 +330,11 @@ dg_vlasov_wall_push_cell(
       double arrive[GKYL_DG_VLASOV_WALL_MAX_NODES] = {0.0};
       for (int src = src_lo; src <= src_up; ++src) {
         idx_src[cdim + dir] = src;
-        const double *out_modes = gkyl_array_cfetch(
+        const double *out_modes = (const double *)gkyl_array_cfetch(
           edge->out_modes, dg_vlasov_wall_cell(up->pdim, edge->stride, lower, idx_src)
         );
         double leave[GKYL_DG_VLASOV_WALL_MAX_NODES] = {0.0};
-        const double *line_coefs = wd->line_coefs + (long)node * wd->num_face_modes * num_line;
+        const double *line_coefs = (const double *)gkyl_array_cfetch(wd->line_coefs, node);
         for (int m = 0; m < wd->num_face_modes; ++m) {
           for (int j = 0; j < num_line; ++j) {
             leave[j] += out_modes[m] * line_coefs[m * num_line + j];
@@ -354,17 +360,32 @@ dg_vlasov_wall_push_cell(
 
       // The flux that arrives at the nodes of the line, added to the right-hand side with the
       // sign opposite to that of the flux that left.
-      const double *basis_face = edge->basis_face + (long)node * num_line * num_basis;
+      const double *tan_weight = (const double *)gkyl_array_cfetch(wd->tan_weights, node);
       for (int q = 0; q < num_line; ++q) {
+        const double *basis_face =
+          (const double *)gkyl_array_cfetch(edge->basis_face, (long)node * num_line + q);
         double flux = 0.0;
         for (int k = 0; k < num_line; ++k) {
           flux += arrive[k] * up->line_pol[q][k];
         }
-        double fac = -2.0 * wd->tan_weights[node] * up->line_weights[q] * flux;
+        double fac = -2.0 * tan_weight[0] * up->line_weights[q] * flux;
         for (int k = 0; k < num_basis; ++k) {
-          rhs[k] += fac * basis_face[q * num_basis + k];
+          rhs[k] += fac * basis_face[k];
         }
       }
     }
   }
 }
+
+#ifdef GKYL_HAVE_CUDA
+/**
+ * Device twin of gkyl_dg_vlasov_wall_advance.
+ *
+ * @param up Updater.
+ * @param fin Distribution function (device array).
+ * @param rhs Right-hand side (device array), incremented in the boundary cells of the walls.
+ */
+void gkyl_dg_vlasov_wall_advance_cu(
+  struct gkyl_dg_vlasov_wall *up, const struct gkyl_array *fin, struct gkyl_array *rhs
+);
+#endif
