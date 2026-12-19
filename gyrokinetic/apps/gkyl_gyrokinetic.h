@@ -1521,6 +1521,16 @@ void gkyl_gyrokinetic_app_save_dt(gkyl_gyrokinetic_app *app, double tm, double d
 void gkyl_gyrokinetic_app_write_dt(gkyl_gyrokinetic_app *app);
 
 /**
+ * Record the current CFL-suggested next time step so it gets stamped into
+ * the metadata of the next species/neutral-species restart files written
+ * (e.g. so a later restart can resume with this exact dt).
+ *
+ * @param app App object.
+ * @param dt_suggested Suggested next time step (e.g. status.dt_suggested).
+ */
+void gkyl_gyrokinetic_app_set_dt_suggested(gkyl_gyrokinetic_app *app, double dt_suggested);
+
+/**
  * Read geometry file.
  *
  * @param app App object.
