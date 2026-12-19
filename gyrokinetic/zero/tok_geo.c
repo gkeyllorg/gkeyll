@@ -531,7 +531,7 @@ qprofile_func(void *ctx)
       );
       break;
     default:
-      return NAN;
+      return gkyl_gen_nan();
   }
   double fpol = tok_fpol_at_psi(geo, actx->psi, NULL);
   return geo->theta_orientation * fpol * integral / (2 * M_PI);
@@ -619,7 +619,7 @@ gkyl_tok_geo_calc_Cy(
       Romp = roots[i];
     }
   }
-  return (Romp - Raxis) / qref;
+  return (Romp - Raxis) / fabs(qref);
 }
 
 // Toroidal advance per unit mapped theta on a legacy arc-length contour.
