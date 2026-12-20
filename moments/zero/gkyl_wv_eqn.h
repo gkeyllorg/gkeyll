@@ -84,12 +84,13 @@ typedef void (*wv_flux_t)(const struct gkyl_wv_eqn *eqn, const double *qlocal, d
 // Limiter function of a ratio r of consecutive jumps; type selects the limiter of the solver.
 typedef double (*wv_limiter_func_t)(double r, int type);
 
-// Function to limit the two waves of a Lax flux through a face jointly. The two waves move at
-// equal and opposite speeds and sum to the jump of the state across the face, so their
-// second-order correction depends on that jump only and neither has an upwind side. The
-// equation limits the jump variable by variable (it knows which components are scalars and
+// Function to limit the waves of a Lax flux through a face jointly (all num_waves of them: the
+// pair of the Lax flux, and the waves of a divergence scheme where the equation has one). The
+// pair moves at equal and opposite speeds and the waves sum to the jump of the state across the
+// face, so their second-order correction depends on that jump only and none has an upwind side.
+// The equation limits the jump variable by variable (it knows which components are scalars and
 // which form a vector): a variable takes the smaller of the limiter function of its jump against
-// its jumps across the two neighbouring faces (jumpl, jumpr), at most 1, on both waves.
+// its jumps across the two neighbouring faces (jumpl, jumpr), at most 1, on every wave.
 typedef void (*wv_lax_limiter_t)(
   const struct gkyl_wv_eqn *eqn, wv_limiter_func_t limiter, int type, const double *jumpl,
   const double *jump, const double *jumpr, double *waves
@@ -140,26 +141,27 @@ struct gkyl_wv_eqn {
 };
 
 /**
- * Joint limiting of the two waves of a Lax flux for a state made of variables stored one after
- * the other: variable b holds components var_start[b] to var_start[b + 1] - 1 (one component for
- * a scalar, three for a vector), and var_start[num_vars] is the number of components. For each
+ * Joint limiting of the waves of a Lax flux for a state made of variables stored one after the
+ * other: variable b holds components var_start[b] to var_start[b + 1] - 1 (one component for a
+ * scalar, three for a vector), and var_start[num_vars] is the number of components. For each
  * variable, with r_l and r_r the projections of its jumps across the neighbouring faces on its
- * jump across the face, divided by the square of that jump, both waves are scaled by
+ * jump across the face, divided by the square of that jump, every wave is scaled by
  * min(1, limiter(r_l), limiter(r_r)).
  *
  * @param num_vars Number of variables.
  * @param var_start First component of each variable, and the number of components.
+ * @param num_waves Number of waves.
  * @param limiter Limiter function.
  * @param type Limiter choice passed to the limiter function.
  * @param jumpl Jump of the state across the neighbouring face on the lower side.
  * @param jump Jump of the state across the face.
  * @param jumpr Jump of the state across the neighbouring face on the upper side.
- * @param waves The two waves of the face, one after the other; scaled in place.
+ * @param waves The waves of the face, one after the other; scaled in place.
  */
 GKYL_CU_DH static inline void
 gkyl_wv_eqn_lax_limit_vars(
-  int num_vars, const int *var_start, wv_limiter_func_t limiter, int type, const double *jumpl,
-  const double *jump, const double *jumpr, double *waves
+  int num_vars, const int *var_start, int num_waves, wv_limiter_func_t limiter, int type,
+  const double *jumpl, const double *jump, const double *jumpr, double *waves
 )
 {
   int meqn = var_start[num_vars];
@@ -174,9 +176,10 @@ gkyl_wv_eqn_lax_limit_vars(
       double fac_l = limiter(dotl / norm2, type), fac_r = limiter(dotr / norm2, type);
       double fac = fac_l < fac_r ? fac_l : fac_r;
       fac = fac < 1.0 ? fac : 1.0;
-      for (int c = var_start[b]; c < var_start[b + 1]; ++c) {
-        waves[c] *= fac;
-        waves[meqn + c] *= fac;
+      for (int w = 0; w < num_waves; ++w) {
+        for (int c = var_start[b]; c < var_start[b + 1]; ++c) {
+          waves[w * meqn + c] *= fac;
+        }
       }
     }
   }

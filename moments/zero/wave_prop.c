@@ -349,21 +349,27 @@ limit_waves(
   int meqn = wv->equation->num_equations;
 
   if (wv->equation->lax_limiter_func) {
-    // The waves are the pair of a Lax flux: the equation limits them jointly from the jump of
-    // the state across the face (the sum of the two waves) and across the two neighbouring
-    // faces.
+    // The waves are those of a Lax flux: the equation limits them jointly from the jump of the
+    // state across the face (the sum of the waves) and across the two neighbouring faces.
     double jumpl[meqn], jump[meqn], jumpr[meqn];
     const double *wl = gkyl_array_cfetch(waves, gkyl_ridx(*slice_range, lower - 1));
     const double *wr = gkyl_array_cfetch(waves, gkyl_ridx(*slice_range, lower));
     for (int c = 0; c < meqn; ++c) {
-      jumpl[c] = wl[c] + wl[meqn + c];
-      jump[c] = wr[c] + wr[meqn + c];
+      jumpl[c] = wl[c];
+      jump[c] = wr[c];
+      for (int mw = 1; mw < mwaves; ++mw) {
+        jumpl[c] += wl[mw * meqn + c];
+        jump[c] += wr[mw * meqn + c];
+      }
     }
     for (int i = lower; i <= upper; ++i) {
       double *GKYL_RESTRICT wi = gkyl_array_fetch(waves, gkyl_ridx(*slice_range, i));
       const double *GKYL_RESTRICT wi1 = gkyl_array_cfetch(waves, gkyl_ridx(*slice_range, i + 1));
       for (int c = 0; c < meqn; ++c) {
-        jumpr[c] = wi1[c] + wi1[meqn + c];
+        jumpr[c] = wi1[c];
+        for (int mw = 1; mw < mwaves; ++mw) {
+          jumpr[c] += wi1[mw * meqn + c];
+        }
       }
       wv->equation->lax_limiter_func(
         wv->equation, wave_prop_limiter, wv->limiter, jumpl, jump, jumpr, wi
