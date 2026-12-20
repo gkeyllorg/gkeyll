@@ -23,6 +23,9 @@ gkyl_dg_calc_gr_fluid_vars_advance_cu_kernel(
   for (unsigned long linc = threadIdx.x + blockIdx.x * blockDim.x; linc < conf_range.volume;
        linc += gridDim.x * blockDim.x) {
     gkyl_sub_range_inv_idx(&conf_range, linc, idx);
+    if (!gkyl_dg_array_mask_eval_idx_ker(up->mask, idx)) {
+      continue;
+    }
     long loc = gkyl_range_idx(&conf_range, idx);
     gr_fluid_vars_advance_cell(
       up, (const struct gkyl_gr_node_geom *)gkyl_array_cfetch(up->node_geom, loc),
@@ -53,6 +56,10 @@ gkyl_dg_calc_gr_fluid_vars_prim_out_cu_kernel(
        linc += gridDim.x * blockDim.x) {
     gkyl_sub_range_inv_idx(&conf_range, linc, idx);
     long loc = gkyl_range_idx(&conf_range, idx);
+    if (!gkyl_dg_array_mask_eval_idx_ker(up->mask, idx)) {
+      gr_fluid_vars_zero_cell(prim_out->ncomp, (double *)gkyl_array_fetch(prim_out, loc));
+      continue;
+    }
     gr_fluid_vars_prim_out_cell(
       up, (const struct gkyl_gr_node_geom *)gkyl_array_cfetch(up->node_geom, loc),
       (const double *)gkyl_array_cfetch(fluid, loc), (double *)gkyl_array_fetch(prim_out, loc)
@@ -82,6 +89,10 @@ gkyl_dg_calc_gr_fluid_vars_integrated_cu_kernel(
        linc += gridDim.x * blockDim.x) {
     gkyl_sub_range_inv_idx(&conf_range, linc, idx);
     long loc = gkyl_range_idx(&conf_range, idx);
+    if (!gkyl_dg_array_mask_eval_idx_ker(up->mask, idx)) {
+      gr_fluid_vars_zero_cell(integ->ncomp, (double *)gkyl_array_fetch(integ, loc));
+      continue;
+    }
     gr_fluid_vars_integrated_cell(
       up, (const struct gkyl_gr_node_geom *)gkyl_array_cfetch(up->node_geom, loc),
       (const double *)gkyl_array_cfetch(fluid, loc), (double *)gkyl_array_fetch(integ, loc)
@@ -123,6 +134,10 @@ gkyl_dg_calc_gr_fluid_vars_cu_dev_inew(const struct gkyl_dg_calc_gr_fluid_vars_i
     up_dev.eos = container_of(inp->wv_eqn, struct wv_gr_euler, sr.eqn)->sr.eos_dev;
   }
   up_dev.node_geom = up->node_geom->on_dev;
+  struct gkyl_dg_array_mask_inp mask_inp = {GKYL_DG_ARRAY_MASK_NONE, true};
+  mask_inp.use_gpu = true;
+  up->mask = inp->mask ? gkyl_dg_array_mask_acquire(inp->mask) : gkyl_dg_array_mask_new(mask_inp);
+  up_dev.mask = up->mask->on_dev;
   struct gkyl_dg_calc_gr_fluid_vars *up_cu =
     (struct gkyl_dg_calc_gr_fluid_vars *)gkyl_cu_malloc(sizeof(*up_cu));
   gkyl_cu_memcpy(up_cu, &up_dev, sizeof(up_dev), GKYL_CU_MEMCPY_H2D);

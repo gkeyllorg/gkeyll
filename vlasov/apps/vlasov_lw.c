@@ -1981,6 +1981,7 @@ vlasov_fluid_species_lw_new(lua_State *L)
   vm_lw_get_species_bcs(L, "FluidSpecies", "bcy", &vm_fluid_species.bcy);
 
   vm_lw_get_species_bcs(L, "FluidSpecies", "bcz", &vm_fluid_species.bcz);
+  vm_fluid_species.bc_excision = glua_tbl_get_integer(L, "bcExcision", GKYL_SPECIES_BC_UNSET);
 
   struct vlasov_fluid_species_lw *vmfs_lw = lua_newuserdata(L, sizeof(*vmfs_lw));
   vmfs_lw->magic = VLASOV_FLUID_SPECIES_DEFAULT;
@@ -2628,6 +2629,7 @@ vlasov_field_lw_new(lua_State *L)
   vm_lw_get_field_bcs(L, "bcy", &vm_field.bcy);
 
   vm_lw_get_field_bcs(L, "bcz", &vm_field.bcz);
+  vm_field.bc_excision = glua_tbl_get_integer(L, "bcExcision", GKYL_FIELD_BC_UNSET);
 
   with_lua_tbl_tbl(L, "poissonBcs")
   {
@@ -3844,9 +3846,6 @@ vm_app_new(lua_State *L)
 
   // Spacetime of the app.
   gkyl_lw_get_spacetime(L, &vm.spacetime);
-  if (vm.spacetime.use_excision) {
-    return luaL_error(L, "Spacetime: the Vlasov app takes no excision (\"excision\")!");
-  }
 
   vm.cfl_frac = glua_tbl_get_number(L, "cflFrac", 0.95);
   vm.poly_order = glua_tbl_get_integer(L, "polyOrder", 1);

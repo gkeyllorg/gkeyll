@@ -23,8 +23,9 @@ struct gkyl_dg_conf_flux_surf {
 
 // Flux and CFL rate of the lower face in direction dir of the cell with index idx_r (linear index
 // loc_r), between it and the cell one index lower (loc_l): the interface flux of the equation
-// between two live cells, its excision flux with the live cell as the boundary cell when the
-// other one is excised, and nothing between two excised cells.
+// between two live cells; when one of them is excised, its excision flux with the live cell as
+// the boundary cell, or without one the interface flux with the state the excised cell holds;
+// nothing between two excised cells.
 GKYL_CU_DH static inline double
 dg_conf_flux_surf_face(
   const struct gkyl_dg_conf_flux_surf *up, int dir, const int *idx_r, long loc_l, long loc_r,
@@ -32,7 +33,9 @@ dg_conf_flux_surf_face(
 )
 {
   const struct gkyl_dg_eqn *eqn = up->equation;
-  if (is_live_l && is_live_r) {
+  bool is_interface = is_live_l && is_live_r;
+  bool is_held = (is_live_l || is_live_r) && !eqn->excision_face_flux_term;
+  if (is_interface || is_held) {
     return eqn->face_flux_term(eqn, dir, up->dx, idx_r, loc_l, loc_r, q_l, q_r, flux);
   }
   if (is_live_r) {

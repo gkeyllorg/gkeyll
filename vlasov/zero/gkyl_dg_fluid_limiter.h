@@ -1,7 +1,9 @@
 #pragma once
 
+#include <gkyl_dg_array_mask.h>
 #include <gkyl_array.h>
 #include <gkyl_basis.h>
+#include <gkyl_dg_euler.h>
 #include <gkyl_dg_limiter_ghost.h>
 #include <gkyl_dg_metric_records.h>
 #include <gkyl_range.h>
@@ -30,6 +32,15 @@ struct gkyl_dg_fluid_limiter_inp {
   // default, 1/sqrt(3), with which the slope coefficient of a linear function on a uniform grid is
   // half of the limit). A smaller (larger) factor makes the limiter more (less) diffusive.
   double limiter_fac;
+  // Mask of the live cells of range (true: live, false: excised), or 0: every cell is live. An
+  // excised cell is not limited. In the slope limiter an excised neighbor of a live cell stands,
+  // by the flux boundary condition of the surface of the excised cells (excision_bc), for the
+  // cell averages of the live cell extrapolated through it from its neighbor on the other side
+  // (its own averages when that one is excised too; GKYL_DG_FLUID_FLUX_BC_COPY), for its own
+  // averages with the momentum reversed along the direction (GKYL_DG_FLUID_FLUX_BC_REFLECT), or
+  // for the state the excised cell holds (GKYL_DG_FLUID_FLUX_BC_NONE).
+  struct gkyl_dg_array_mask *mask;
+  enum gkyl_dg_fluid_flux_bc excision_bc;
   bool use_gpu; // Whether to run on the GPU (not with the general relativistic equations).
 };
 

@@ -1,6 +1,7 @@
 // Private header: not for direct use
 #pragma once
 
+#include <gkyl_dg_array_mask_priv.h>
 #include <gkyl_array.h>
 #include <gkyl_dg_calc_gr_fluid_vars.h>
 #include <gkyl_dg_conf_nodal_kernels.h>
@@ -49,6 +50,9 @@ struct gkyl_dg_calc_gr_fluid_vars {
   double rest_fac;
   // Geometry of the interior nodes in the records, an element per cell (acquired).
   const struct gkyl_array *node_geom;
+  // Mask of the live cells (host pointer on the host struct, device pointer on the device copy);
+  // a mask of no type, true everywhere, without excised cells.
+  struct gkyl_dg_array_mask *mask;
   gr_fluid_vars_nodal_t to_nodal; // Expansion to node values.
   gr_fluid_vars_nodal_t to_modal; // Node values to expansion.
   gr_fluid_vars_node_prim_t node_prim; // Primitive variables of a node.
@@ -57,6 +61,15 @@ struct gkyl_dg_calc_gr_fluid_vars {
   uint32_t flags;
   struct gkyl_dg_calc_gr_fluid_vars *on_dev; // pointer to itself or device data
 };
+
+// The values of an excised cell: zero.
+GKYL_CU_DH static inline void
+gr_fluid_vars_zero_cell(int num_comp, double *GKYL_RESTRICT out)
+{
+  for (int c = 0; c < num_comp; ++c) {
+    out[c] = 0.0;
+  }
+}
 
 // Primitive variables of a node (gas with a rest-mass density).
 GKYL_CU_DH static inline void

@@ -78,6 +78,7 @@ gkyl_gr_spacetime_eval_div_metric_inv(double t, const double *xn, double *fout, 
 {
   struct gkyl_gr_metric_point metric_point;
   gr_spacetime_eval_metric_point(t, xn, ctx, &metric_point);
+  gkyl_gr_metric_point_slab(((const struct gkyl_gr_spacetime_eval_ctx *)ctx)->ndim, &metric_point);
   double inv[3][3];
   gkyl_gr_metric_point_inv(&metric_point, inv);
 

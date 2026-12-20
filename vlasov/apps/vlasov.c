@@ -826,8 +826,13 @@ gkyl_vlasov_app_new(struct gkyl_vm *vm)
   // the kinetic species with the triad and canonical Poisson-bracket models and the field (D, B);
   // a Poisson field with external potentials alone acts on those kinetic species. The other
   // solvers are those of flat space.
-  if (vm->spacetime.use_excision) {
-    gkyl_exit("gkyl_vlasov_app_new: the app takes no excision (spacetime.use_excision).");
+  // Deferred, not fundamental: the excised cells are skipped by the updaters of the fluid species
+  // and of the field; those of the kinetic species do not read the mask.
+  for (int i = 0; vm->spacetime.use_excision && i < ntot; ++i) {
+    if (vm->species[i].type != GKYL_SPECIES_FLUID) {
+      gkyl_exit("gkyl_vlasov_app_new: excision (spacetime.use_excision) takes fluid species and "
+                "the field (D, B).");
+    }
   }
   if (vm->spacetime.metric) {
     if (app->has_field && vm->field.field_id != GKYL_FIELD_GR_D_B && !is_fixed_potential) {

@@ -61,21 +61,20 @@ dg_gr_euler_setup(struct dg_gr_euler *gr_euler, const struct gkyl_dg_gr_euler_in
   gr_euler->node_geom = gkyl_array_acquire(rec->node_geom);
   gr_euler->vol_map = gkyl_array_acquire(rec->vol_map);
   gr_euler->press_fac = gkyl_array_acquire(rec->press_fac);
-  // Flux boundary conditions of the edges.
+  // Flux boundary conditions of the edges and of the surface of the excised cells.
   for (int e = 0; e < 2 * GKYL_MAX_CDIM; ++e) {
     gr_euler->bc[e] = GKYL_DG_FLUID_FLUX_BC_NONE;
-    gr_euler->ext_side[e] = 1;
-    gr_euler->is_wall[e] = 0;
   }
   for (int e = 0; e < 2 * cdim; ++e) {
-    enum gkyl_dg_fluid_flux_bc bc = inp->bc[e];
-    assert(bc != GKYL_DG_FLUID_FLUX_BC_ABSORB);
-    gr_euler->bc[e] = bc;
-    // The exterior state of a copy is the trace on the face of the cell opposite to the edge.
-    int edge = e < cdim ? -1 : 1;
-    gr_euler->is_wall[e] = bc == GKYL_DG_FLUID_FLUX_BC_REFLECT;
-    gr_euler->ext_side[e] = gr_euler->is_wall[e] ? edge : -edge;
+    assert(inp->bc[e] != GKYL_DG_FLUID_FLUX_BC_ABSORB);
+    gr_euler->bc[e] = inp->bc[e];
   }
+  assert(
+    inp->excision_bc == GKYL_DG_FLUID_FLUX_BC_NONE ||
+    inp->excision_bc == GKYL_DG_FLUID_FLUX_BC_COPY ||
+    inp->excision_bc == GKYL_DG_FLUID_FLUX_BC_REFLECT
+  );
+  gr_euler->excision_bc = inp->excision_bc;
   gr_euler->par = (gkyl_gr_euler_inp){.rp_type = WV_GR_EULER_RP_LAX};
   gr_euler->ultra_rel_par =
     (gkyl_gr_ultra_rel_euler_inp){.rp_type = WV_GR_ULTRA_REL_EULER_RP_LAX, .gas_gamma = 0.0};

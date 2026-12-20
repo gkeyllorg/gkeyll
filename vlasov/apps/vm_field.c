@@ -99,6 +99,48 @@ vm_field_check_gr_walls(const struct gkyl_vlasov_app *app, const struct vm_field
   }
 }
 
+// The same for the surface of the excised cells where it is a wall (bc_excision
+// GKYL_FIELD_PEC_WALL or GKYL_FIELD_SYM_WALL): the faces between a live cell and an excised one.
+static void
+vm_field_check_gr_excision_walls(const struct gkyl_vlasov_app *app, const struct vm_field *f)
+{
+  bool is_wall = f->excision_bc == GKYL_FIELD_PEC_WALL || f->excision_bc == GKYL_FIELD_SYM_WALL;
+  const struct gkyl_array *live = app->vm_geom->excision_live;
+  if (!live || !is_wall) {
+    return;
+  }
+  struct gkyl_vlasov_chart_geom_ctx geom_ctx = {.chart_ctx = app->vm_geom->chart_ctx, .vdim = 3};
+  struct gkyl_range_iter iter;
+  gkyl_range_iter_init(&iter, &app->local_ext);
+  while (gkyl_range_iter_next(&iter)) {
+    for (int d = 0; d < app->cdim; ++d) {
+      if (iter.idx[d] == app->local_ext.lower[d]) {
+        continue;
+      }
+      int idx_l[GKYL_MAX_DIM];
+      gkyl_copy_int_arr(app->cdim, iter.idx, idx_l);
+      idx_l[d] -= 1;
+      const double *live_c = gkyl_array_cfetch(live, gkyl_range_idx(&app->local_ext, iter.idx));
+      const double *live_l = gkyl_array_cfetch(live, gkyl_range_idx(&app->local_ext, idx_l));
+      if (live_c[0] == live_l[0]) {
+        continue;
+      }
+      // The center of the lower face of the cell.
+      double xc[3] = {0.0}, xp[3] = {0.0};
+      gkyl_rect_grid_cell_center(&app->grid, iter.idx, xc);
+      xc[d] -= 0.5 * app->grid.dx[d];
+      vm_pos_c2p(xc, xp, app->pos_map);
+      if (gkyl_vlasov_chart_geom_wall_mixing(&geom_ctx, d, 0.0, xp) > 1.0e-8) {
+        gkyl_exit("vm_field: GKYL_FIELD_PEC_WALL and GKYL_FIELD_SYM_WALL on the surface of the "
+                  "excised cells (bc_excision) of the GR field are those of a wall at rest in "
+                  "the coordinates only where the shift and the other directions are tangent to "
+                  "its faces (deferred, not fundamental: outside a horizon the wall moves in the "
+                  "frame of the normal observers, and its flux carries that velocity).");
+      }
+    }
+  }
+}
+
 // initialize field object
 // The Maxwell field on the grid mapped by mapc2p: the standard field (E_B) without species or with
 // fluid species, with perfect electrical conductor or symmetry walls or absorbing edges on the
@@ -500,6 +542,12 @@ vm_field_new(struct gkyl_vm *vm, struct gkyl_vlasov_app *app)
   // the field (limit_em).
   bool is_gr = f->field_id == GKYL_FIELD_GR_D_B;
   f->limit_em = f->info.limit_em == 0 ? false : true;
+  // Deferred, not fundamental: the limiter of the field reads the neighbors of a cell, and does
+  // not read the mask of the excised cells.
+  if (f->limit_em && app->vm_geom->excision_mask) {
+    gkyl_exit("vm_field: the limiter of the fields (limit_em) does not take excision "
+              "(spacetime.use_excision).");
+  }
   f->records = gkyl_dg_metric_records_new(&(struct gkyl_dg_metric_records_inp){
     .grid = &app->grid,
     .conf_basis = &app->basis,
@@ -507,6 +555,7 @@ vm_field_new(struct gkyl_vm *vm, struct gkyl_vlasov_app *app)
     .dg_geom = f->dg_geom,
     .metric_func = is_gr ? app->vm_geom->metric_func : 0,
     .metric_ctx = is_gr ? app->vm_geom->metric_ctx : 0,
+    .mask = is_gr ? app->vm_geom->excision_geom_mask : 0,
     .c2p_func = vm_pos_c2p,
     .c2p_func_ctx = app->pos_map,
     .with_center = f->limit_em,
@@ -526,6 +575,28 @@ vm_field_new(struct gkyl_vm *vm, struct gkyl_vlasov_app *app)
   if (rp_type == GKYL_MAXWELL_FRAME_RP_DEFAULT) {
     rp_type = is_gr ? GKYL_MAXWELL_FRAME_RP_LAX : GKYL_MAXWELL_FRAME_RP_ROE;
   }
+  // Boundary condition of the surface of the excised cells (a copy by default), a flux boundary
+  // condition; with GKYL_FIELD_FIXED_FUNC the interface flux with the cells of the rim, which hold
+  // the initial condition.
+  f->excision_bc = f->info.bc_excision == GKYL_FIELD_BC_UNSET ? GKYL_FIELD_COPY :
+                                                                f->info.bc_excision;
+  enum gkyl_dg_maxwell_flux_bc excision_flux_bc = GKYL_DG_MAXWELL_FLUX_BC_NONE;
+  if (app->vm_geom->excision_mask) {
+    if (f->excision_bc == GKYL_FIELD_COPY) {
+      excision_flux_bc = GKYL_DG_MAXWELL_FLUX_BC_COPY;
+    } else if (f->excision_bc == GKYL_FIELD_ABSORB) {
+      excision_flux_bc = GKYL_DG_MAXWELL_FLUX_BC_ABSORB;
+    } else if (f->excision_bc == GKYL_FIELD_PEC_WALL) {
+      excision_flux_bc = GKYL_DG_MAXWELL_FLUX_BC_PEC_WALL;
+    } else if (f->excision_bc == GKYL_FIELD_SYM_WALL) {
+      excision_flux_bc = GKYL_DG_MAXWELL_FLUX_BC_SYM_WALL;
+    } else if (f->excision_bc != GKYL_FIELD_FIXED_FUNC) {
+      gkyl_exit("vm_field: the surface of the excised cells (bc_excision) takes GKYL_FIELD_COPY, "
+                "GKYL_FIELD_ABSORB, GKYL_FIELD_PEC_WALL, GKYL_FIELD_SYM_WALL or "
+                "GKYL_FIELD_FIXED_FUNC.");
+    }
+    vm_field_check_gr_excision_walls(app, f);
+  }
   // Input structure for building the dg eqn object, whose face-flux terms give those fluxes.
   struct gkyl_dg_maxwell_inp inp_dg_maxwell = {
     .cbasis = &app->basis,
@@ -539,6 +610,7 @@ vm_field_new(struct gkyl_vm *vm, struct gkyl_vlasov_app *app)
     .mgnErrorSpeedFactor = mf,
     .rp_type = rp_type,
     .tau = f->info.upwind_tau,
+    .excision_bc = excision_flux_bc,
     .lapse = is_gr ? app->vm_geom->lapse_init : 0,
     .shift = is_gr ? app->vm_geom->shift_init : 0,
     .h_ij = is_gr ? app->vm_geom->h_ij_init : 0,
@@ -612,7 +684,12 @@ vm_field_new(struct gkyl_vm *vm, struct gkyl_vlasov_app *app)
   inp_dg_maxwell.conf_flux_surf = f->conf_flux_surf;
   eqn = gkyl_dg_maxwell_inew(&inp_dg_maxwell);
   f->eqn_maxwell = gkyl_dg_eqn_acquire(eqn);
-  f->calc_flux_surf = gkyl_dg_conf_flux_surf_new(&app->grid, eqn, app->use_gpu);
+  f->calc_flux_surf = gkyl_dg_conf_flux_surf_inew(&(struct gkyl_dg_conf_flux_surf_inp){
+    .conf_grid = &app->grid,
+    .equation = eqn,
+    .mask = app->vm_geom->excision_mask,
+    .use_gpu = app->use_gpu,
+  });
 
   int up_dirs[GKYL_MAX_DIM] = {0, 1, 2}, zero_flux_flags[2 * GKYL_MAX_DIM] = {false};
   for (int d = 0; d < app->cdim; ++d) {
@@ -633,6 +710,9 @@ vm_field_new(struct gkyl_vm *vm, struct gkyl_vlasov_app *app)
   f->slvr = gkyl_hyper_dg_new(
     &app->grid, &app->basis, eqn, app->cdim, up_dirs, zero_flux_flags, 1, app->use_gpu
   );
+  if (app->vm_geom->excision_mask) {
+    gkyl_hyper_dg_set_mask(f->slvr, app->vm_geom->excision_mask);
+  }
 
   // Check if limiter_fac is specified for adjusting how much diffusion is applied through slope limiter
   // If not specified, set to 0.0 and updater sets default behavior (1/sqrt(3); see gkyl_dg_calc_em_vars.h)
@@ -917,6 +997,12 @@ vm_field_apply_ic(
     );
   } else if (app->use_gpu) {
     gkyl_array_copy(field->em, field->em_host);
+  }
+  // Excised cells start empty, but for those of the rim with a fixed-function boundary condition
+  // on the surface of the excised cells, which hold the initial condition as the ghost cells of
+  // such an edge do; no updater changes them.
+  if (app->vm_geom->excision_live) {
+    vm_excision_empty(app, app->vm_geom, field->excision_bc == GKYL_FIELD_FIXED_FUNC, field->em);
   }
   vm_field_buffer_fixed_func_bc(app, field);
   // The held field of the open BCs is the initial condition (ghost cells included).
@@ -1570,6 +1656,11 @@ vm_field_calc_energy(
     }
   }
   gkyl_array_scale_range(field->em_energy, app->grid.cellVolume, &app->local);
+  // The excised cells that hold a state (a fixed-function boundary condition on their surface)
+  // are not part of the domain.
+  if (app->vm_geom->excision_live_dev) {
+    gkyl_array_scale_by_cell(field->em_energy, app->vm_geom->excision_live_dev);
+  }
   // The field stores J*E, J*B, so the L2 carries J^2 while the (computational)
   // cellVolume under-counts the physical volume by J; the net is one extra factor
   // of J. Divide it out so the energy is the physical int J E^2, int J B^2

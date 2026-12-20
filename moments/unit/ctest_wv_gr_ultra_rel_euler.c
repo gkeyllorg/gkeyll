@@ -861,11 +861,14 @@ test_wall_image(void)
   gkyl_wv_eqn_release(gr);
 }
 
-// With excision_is_wall, a masked side is the image of the live side in a wall at rest in the
-// coordinates: at faces of a Kerr spacetime outside of its horizon, for every solver, the waves,
-// speeds and fluctuations are those between the live state and its image as two live states.
-void
-test_excision_wall(void)
+// The masked side of a face of the surface of the masked cells, at faces of a Kerr spacetime
+// outside of its horizon, for every solver: the waves, the speeds and the fluctuations of the live
+// cell are those between the live state and, as a second live state, its image in a wall at rest
+// in the coordinates (GKYL_WV_EXCISION_REFLECT; the state of the masked cell is not read) or the
+// state the masked cell holds (GKYL_WV_EXCISION_FIXED_FUNC). The masked cell takes no
+// fluctuation.
+static void
+excision_bc_case(enum gkyl_wv_excision_bc bc)
 {
   srand(31);
   double gas_gamma = 4.0 / 3.0;
@@ -877,10 +880,10 @@ test_excision_wall(void)
       gkyl_wv_gr_ultra_rel_euler_inew(&(struct gkyl_wv_gr_ultra_rel_euler_inp){
         .gas_gamma = gas_gamma,
         .rp_type = gr_rps[r],
-        .excision_is_wall = true,
+        .excision_bc = bc,
       });
-    TEST_CHECK(gkyl_wv_gr_ultra_rel_euler_excision_is_wall(gr));
-    double worst = 0.0;
+    TEST_CHECK(gkyl_wv_gr_ultra_rel_euler_excision_bc(gr) == bc);
+    double worst = 0.0, worst_masked = 0.0;
     for (int pt = 0; pt < 3; ++pt) {
       for (int dir = 0; dir < 3; ++dir) {
         struct gkyl_gr_metric_point mp;
@@ -904,11 +907,12 @@ test_excision_wall(void)
           for (int i = 0; i < 4; ++i) {
             delta[i] = 0.0;
           }
-          // The masked cell is the lower one, then the upper one; its state is not read.
+          // The masked cell is the lower one, then the upper one.
+          const double *q_side = bc == GKYL_WV_EXCISION_REFLECT ? q_image : q_masked;
           for (int m = 0; m < 2; ++m) {
             double phil = m == 0 ? -1.0 : 1.0, phir = -phil;
             const double *ql = m == 0 ? q_masked : q_live, *qr = m == 0 ? q_live : q_masked;
-            const double *ql_ref = m == 0 ? q_image : q_live, *qr_ref = m == 0 ? q_live : q_image;
+            const double *ql_ref = m == 0 ? q_side : q_live, *qr_ref = m == 0 ? q_live : q_side;
             double waves[12], s[3], amdq[4], apdq[4], waves_ref[12], s_ref[3], amdq_ref[4],
               apdq_ref[4];
             double smax =
@@ -931,11 +935,14 @@ test_excision_wall(void)
             for (int k = 0; k < gr->num_waves; ++k) {
               diff = fmax(diff, fabs(s[k] - s_ref[k]));
             }
+            const double *fluct_live = m == 0 ? apdq : amdq, *fluct_masked = m == 0 ? amdq : apdq;
+            const double *fluct_ref = m == 0 ? apdq_ref : amdq_ref;
             for (int i = 0; i < 4; ++i) {
-              diff = fmax(diff, fabs(amdq[i] - amdq_ref[i]));
-              diff = fmax(diff, fabs(apdq[i] - apdq_ref[i]));
+              diff = fmax(diff, fabs(fluct_live[i] - fluct_ref[i]));
+              worst_masked = fmax(worst_masked, fabs(fluct_masked[i]));
             }
-            // A state that moves with respect to the wall is not its own image.
+            // The two states differ: a state that moves with respect to the wall is not its own
+            // image.
             TEST_CHECK(wave_size > 0.0);
             worst = fmax(worst, diff / (1.0 + wave_size));
           }
@@ -943,11 +950,25 @@ test_excision_wall(void)
       }
     }
     TEST_CHECK(worst < 1.0e-12);
-    TEST_MSG("solver %d: masked side against the image as a live state: %g", r, worst);
+    TEST_MSG("solver %d: masked side against a second live state: %g", r, worst);
+    TEST_CHECK(worst_masked == 0.0);
+    TEST_MSG("solver %d: largest fluctuation of the masked cell: %g", r, worst_masked);
     gkyl_wv_eqn_release(gr);
   }
   TEST_CHECK(num_faces == 9 * NUM_RP);
   gkyl_gr_spacetime_release(spacetime);
+}
+
+void
+test_excision_wall(void)
+{
+  excision_bc_case(GKYL_WV_EXCISION_REFLECT);
+}
+
+void
+test_excision_held(void)
+{
+  excision_bc_case(GKYL_WV_EXCISION_FIXED_FUNC);
 }
 
 #ifdef GKYL_HAVE_CUDA
@@ -1008,6 +1029,7 @@ TEST_LIST = {
   {"wall_flux", test_wall_flux},
   {"wall_image", test_wall_image},
   {"excision_wall", test_excision_wall},
+  {"excision_held", test_excision_held},
 #ifdef GKYL_HAVE_CUDA
   {"dev", test_dev},
 #endif

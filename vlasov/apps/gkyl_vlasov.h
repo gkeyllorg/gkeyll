@@ -551,6 +551,13 @@ struct gkyl_vlasov_fluid_species {
   // same in the cells whose mean momentum along the normal points into the domain and copies the
   // boundary cell elsewhere. Neither is available on a position map.
   struct gkyl_vlasov_bcs bcx, bcy, bcz;
+  // Boundary condition of the surface of the excised cells (spacetime.use_excision; a general
+  // relativistic fluid), whose faces are those between a live cell and an excised one:
+  // GKYL_SPECIES_COPY (the default) and GKYL_SPECIES_REFLECT, the boundary fluxes of such an edge
+  // with the live cell as the boundary cell (the wall is at rest in the coordinates of the
+  // spacetime and must lie outside of the horizons), or GKYL_SPECIES_FIXED_FUNC: the excised cells
+  // across those faces hold the initial condition, as the ghost cells of such an edge do.
+  enum gkyl_species_bc_type bc_excision;
 };
 
 // A PKPM species (GKYL_SPECIES_PKPM) owns both blocks: the kinetic block holds the grid of the
@@ -732,6 +739,14 @@ struct gkyl_vlasov_field {
   // conducting or symmetry wall (GKYL_FIELD_PEC_WALL, GKYL_FIELD_SYM_WALL) of the GR Maxwell (D, B)
   // field the shift of the spacetime and the other directions must be tangent to the wall.
   struct gkyl_vlasov_field_bcs bcx, bcy, bcz;
+  // Boundary condition of the surface of the excised cells (spacetime.use_excision; the GR
+  // Maxwell field), whose faces are those between a live cell and an excised one, with the live
+  // cell as the boundary cell: GKYL_FIELD_COPY (the default; the flux with the boundary cell
+  // repeated in the exterior), GKYL_FIELD_ABSORB (no field in the exterior), GKYL_FIELD_PEC_WALL
+  // and GKYL_FIELD_SYM_WALL (the mirror image of the boundary cell; the shift and the other
+  // directions must be tangent to those faces), or GKYL_FIELD_FIXED_FUNC: the excised cells
+  // across those faces hold the initial condition, as the ghost cells of such an edge do.
+  enum gkyl_field_bc_type bc_excision;
   // Time over which the held field of the GKYL_FIELD_OPEN_RELAX boundaries relaxes to the field
   // of the boundary cells (needed, and positive, with such a boundary). The held field is not
   // part of a restart: it starts again from the initial condition.
@@ -849,7 +864,10 @@ struct gkyl_vm {
   // geometry, set the geometry of the GR fields, of the GR fluid species and of the kinetic species
   // with the triad and canonical Poisson-bracket models. The geometry says which coordinates of
   // the chart the grid carries (coordinates, held). A frame rotation is taken by the kinetic
-  // species with the canonical Poisson-bracket models only. The app exits on excision.
+  // species with the canonical Poisson-bracket models only. Excision (use_excision) is taken by
+  // the GR fluid species and the GR field: the cells whose center lies in the excision region of
+  // the metric are not updated, and their surface is a boundary whose condition is bc_excision
+  // of each species and of the field.
   struct gkyl_app_spacetime spacetime;
 
   double cfl_frac; // CFL fraction to use (default 1.0)

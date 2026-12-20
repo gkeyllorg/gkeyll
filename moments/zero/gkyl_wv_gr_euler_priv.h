@@ -27,7 +27,7 @@ struct wv_gr_euler {
   double shift_n; // Shift through the face.
   double norm[3], tau1[3], tau2[3]; // Orthonormal triple of the face.
 
-  bool excision_is_wall; // Whether a masked (excised) side is the image of the live side in a wall.
+  enum gkyl_wv_excision_bc excision_bc; // Boundary condition of the surface of the masked cells.
 };
 
 // The momentum has its index down: its frame components are its contractions with the triple
@@ -483,8 +483,20 @@ gr_euler_wave_excision_wall(
   return gr_euler_wave_side(eqn, type, ql, qr, phil, phir, true, waves, s);
 }
 
+// Wave function of an object whose masked cells hold a state: the face of two live cells, and
+// nothing between two masked cells.
+GKYL_CU_DH static inline double
+gr_euler_wave_excision_held(
+  const struct gkyl_wv_eqn *eqn, enum gkyl_wv_flux_type type, const double *delta, const double *ql,
+  const double *qr, const double phil, const double phir, double *waves, double *s
+)
+{
+  double phi = phil < 0.0 && phir < 0.0 ? -1.0 : 1.0;
+  return gr_euler_wave_side(eqn, type, ql, qr, phi, phi, false, waves, s);
+}
+
 // Fluctuations from the waves and their speeds through the face (none next to a copy of the live
-// side).
+// side); a masked cell takes none.
 GKYL_CU_DH static inline void
 gr_euler_qfluct(
   const struct gkyl_wv_eqn *eqn, enum gkyl_wv_flux_type type, const double *ql, const double *qr,
@@ -493,6 +505,16 @@ gr_euler_qfluct(
 )
 {
   sr_euler_qfluct_waves(eqn->num_waves, waves, s, amdq, apdq);
+  if (phil < 0.0) {
+    for (int i = 0; i < eqn->num_equations; ++i) {
+      amdq[i] = 0.0;
+    }
+  }
+  if (phir < 0.0) {
+    for (int i = 0; i < eqn->num_equations; ++i) {
+      apdq[i] = 0.0;
+    }
+  }
 }
 
 // Flux of a state in the frame of the face through the face, lenr f - shift q. An empty state
@@ -607,12 +629,16 @@ gr_euler_wall(
  *
  * @param eqn Base of the GR Euler object.
  * @param rp_type Riemann solver.
- * @param excision_is_wall Whether a masked (excised) side is the image of the live side in a wall.
+ * @param excision_bc Boundary condition of the surface of the masked (excised) cells.
  */
 GKYL_CU_DH static inline void
-gr_euler_set_funcs(struct gkyl_wv_eqn *eqn, enum gkyl_wv_gr_euler_rp rp_type, bool excision_is_wall)
+gr_euler_set_funcs(
+  struct gkyl_wv_eqn *eqn, enum gkyl_wv_gr_euler_rp rp_type, enum gkyl_wv_excision_bc excision_bc
+)
 {
-  eqn->waves_func = excision_is_wall ? gr_euler_wave_excision_wall : gr_euler_wave;
+  eqn->waves_func = excision_bc == GKYL_WV_EXCISION_REFLECT    ? gr_euler_wave_excision_wall :
+                    excision_bc == GKYL_WV_EXCISION_FIXED_FUNC ? gr_euler_wave_excision_held :
+                                                                 gr_euler_wave;
   eqn->qfluct_func = gr_euler_qfluct;
   eqn->ffluct_func = 0;
   eqn->flux_jump = gr_euler_flux_jump;

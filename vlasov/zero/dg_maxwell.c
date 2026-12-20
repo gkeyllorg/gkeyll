@@ -112,6 +112,14 @@ dg_maxwell_setup(struct dg_maxwell *maxwell, const struct gkyl_dg_maxwell_inp *i
   }
   assert(!maxwell->is_mapped || inp->records->num_vol_nodes == num_vol_nodes_mapped);
 
+  double ones[MAXWELL_FLUX_MAX_CONF_BASIS];
+  for (int k = 0; k < maxwell->num_basis; ++k) {
+    ones[k] = 1.0;
+  }
+  for (int d = 0; d < cdim; ++d) {
+    inp->cbasis->flip_odd_sign(d, ones, maxwell->mirror_sign[d]);
+  }
+
   bool has_open = false;
   maxwell->has_pole = false;
   maxwell->num_relax = 0;
@@ -123,6 +131,16 @@ dg_maxwell_setup(struct dg_maxwell *maxwell, const struct gkyl_dg_maxwell_inp *i
   for (int e = 0; e < 2 * GKYL_MAX_CDIM; ++e) {
     maxwell->bc[e] = GKYL_DG_MAXWELL_FLUX_BC_NONE;
   }
+  for (int slot = 0; slot < 3 * GKYL_MAX_CDIM; ++slot) {
+    for (int c = 0; c < 8; ++c) {
+      maxwell->ext_mirror[slot][c] = 0.0;
+      maxwell->ext_held[slot][c] = 0.0;
+    }
+    for (int k = 0; k < MAXWELL_FLUX_MAX_CONF_BASIS; ++k) {
+      maxwell->ext_sign[slot][k] = 0.0;
+    }
+    maxwell->ext_is_interface[slot] = 0;
+  }
   for (int e = 0; e < 2 * cdim; ++e) {
     int dir = e % cdim;
     enum gkyl_dg_maxwell_flux_bc bc = inp->bc[e];
@@ -132,9 +150,10 @@ dg_maxwell_setup(struct dg_maxwell *maxwell, const struct gkyl_dg_maxwell_inp *i
     bool is_wall = is_pec || bc == GKYL_DG_MAXWELL_FLUX_BC_SYM_WALL;
     assert(!is_wall || maxwell->is_mapped);
     for (int c = 0; c < 8; ++c) {
-      maxwell->ext_mirror[e][c] = 0.0;
-      maxwell->ext_held[e][c] = 0.0;
       maxwell->wall_sign[e][c] = is_pec ? pec_sign[c] : sym_sign[c];
+    }
+    for (int k = 0; k < maxwell->num_basis; ++k) {
+      maxwell->ext_sign[e][k] = maxwell->mirror_sign[dir][k];
     }
     if (bc == GKYL_DG_MAXWELL_FLUX_BC_OPEN_RELAX) {
       int r = maxwell->num_relax;
@@ -157,6 +176,51 @@ dg_maxwell_setup(struct dg_maxwell *maxwell, const struct gkyl_dg_maxwell_inp *i
         maxwell->ext_held[e][(dir + t) % 3] = 1.0;
         maxwell->ext_held[e][3 + (dir + t) % 3] = 1.0;
       }
+    }
+    if (bc == GKYL_DG_MAXWELL_FLUX_BC_COPY) {
+      // The boundary cell itself, with the flux of the interfaces.
+      for (int c = 0; c < 8; ++c) {
+        maxwell->ext_mirror[e][c] = 1.0;
+      }
+      for (int k = 0; k < maxwell->num_basis; ++k) {
+        maxwell->ext_sign[e][k] = 1.0;
+      }
+      maxwell->ext_is_interface[e] = 1;
+    }
+  }
+  // The surface of the excised cells (a grid without a map): no exterior state where the excised
+  // cells hold a state; an empty exterior (absorbing); the boundary cell itself (copy); or the
+  // mirror image of a wall, with the signs of the components of D and B along the direction of
+  // the face and across it (those of the ghost-cell walls of gkyl_bc_basic).
+  enum gkyl_dg_maxwell_flux_bc excision_bc = inp->excision_bc;
+  bool is_excision_pec = excision_bc == GKYL_DG_MAXWELL_FLUX_BC_PEC_WALL;
+  bool is_excision_wall = is_excision_pec || excision_bc == GKYL_DG_MAXWELL_FLUX_BC_SYM_WALL;
+  bool is_excision_copy = excision_bc == GKYL_DG_MAXWELL_FLUX_BC_COPY;
+  assert(
+    excision_bc == GKYL_DG_MAXWELL_FLUX_BC_NONE ||
+    (!maxwell->is_mapped &&
+     (excision_bc == GKYL_DG_MAXWELL_FLUX_BC_ABSORB || is_excision_copy || is_excision_wall))
+  );
+  maxwell->excision_bc = excision_bc;
+  for (int dir = 0; dir < cdim; ++dir) {
+    int slot = DG_MAXWELL_EXCISION_SLOT + dir;
+    for (int k = 0; k < maxwell->num_basis; ++k) {
+      maxwell->ext_sign[slot][k] = is_excision_copy ? 1.0 : maxwell->mirror_sign[dir][k];
+    }
+    maxwell->ext_is_interface[slot] = is_excision_copy || is_excision_wall;
+    const double *wall = is_excision_pec ? pec_sign : sym_sign;
+    for (int i = 0; i < 3; ++i) {
+      // Components of D and B along direction i: normal to the face or one of the tangents.
+      int frame_comp = i == dir ? 0 : 1;
+      maxwell->ext_mirror[slot][i] = is_excision_copy ? 1.0 :
+                                     is_excision_wall ? wall[frame_comp] :
+                                                        0.0;
+      maxwell->ext_mirror[slot][3 + i] = is_excision_copy ? 1.0 :
+                                         is_excision_wall ? wall[3 + frame_comp] :
+                                                            0.0;
+    }
+    for (int c = 6; c < 8; ++c) {
+      maxwell->ext_mirror[slot][c] = is_excision_copy ? 1.0 : is_excision_wall ? wall[c] : 0.0;
     }
   }
   assert(!has_open || inp->held);
@@ -191,14 +255,6 @@ dg_maxwell_setup(struct dg_maxwell *maxwell, const struct gkyl_dg_maxwell_inp *i
       }
     }
     maxwell->pole_det_h_vol = gkyl_array_acquire(inp->det_h->nodal_arr_vol);
-  }
-
-  double ones[MAXWELL_FLUX_MAX_CONF_BASIS];
-  for (int k = 0; k < maxwell->num_basis; ++k) {
-    ones[k] = 1.0;
-  }
-  for (int d = 0; d < cdim; ++d) {
-    inp->cbasis->flip_odd_sign(d, ones, maxwell->mirror_sign[d]);
   }
 
   maxwell->eqn.ref_count = gkyl_ref_count_init(gkyl_maxwell_free);

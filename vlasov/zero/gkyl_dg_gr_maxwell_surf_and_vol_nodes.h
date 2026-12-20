@@ -1,5 +1,6 @@
 #pragma once
 
+#include <gkyl_dg_array_mask.h>
 #include <gkyl_array.h>
 #include <gkyl_basis.h>
 #include <gkyl_range.h>
@@ -44,6 +45,12 @@ struct gkyl_dg_gr_maxwell_surf_and_vol_nodes_inp {
   dg_gr_maxwell_nodes_c2p_t c2p_func; // Function that transforms a set of ndim
     // computational coordinates to physical ones.
   void *c2p_func_ctx; // Context for c2p_func.
+
+  // Mask of the live cells (true: live, false: excised), or 0: every cell is live. With a mask,
+  // 'eval' takes ctx at the volume nodes of the live cells and at the nodes of the faces of the
+  // live cells, and ctx_excised at the other nodes, which no live cell reads.
+  struct gkyl_dg_array_mask *mask;
+  void *ctx_excised;
 };
 
 /**

@@ -163,13 +163,24 @@ struct dg_maxwell {
   int relax_dir[2 * GKYL_MAX_CDIM];
   int relax_sign[2 * GKYL_MAX_CDIM];
   struct gkyl_range relax_skin[2 * GKYL_MAX_CDIM];
-  // Exterior state of the faces of an edge, component by component: ext_mirror times the mirror
-  // image of the boundary cell plus ext_held times the held field of the ghost cell.
-  double ext_mirror[2 * GKYL_MAX_CDIM][8];
-  double ext_held[2 * GKYL_MAX_CDIM][8];
+  // Exterior state of the faces of a boundary, component by component: ext_mirror times the image
+  // of the boundary cell plus ext_held times the held field of the ghost cell. The image has the
+  // coefficients of the boundary cell times ext_sign: the mirror image across the face, or for a
+  // copy the boundary cell itself. Its flux is that of the interfaces where ext_is_interface, the
+  // Roe flux with tau = 1 elsewhere. A boundary is an edge, [d] lower and [d + cdim] upper, or the
+  // faces of direction d of the surface of the excised cells, [DG_MAXWELL_EXCISION_SLOT + d].
+  double ext_mirror[3 * GKYL_MAX_CDIM][8];
+  double ext_held[3 * GKYL_MAX_CDIM][8];
+  double ext_sign[3 * GKYL_MAX_CDIM][MAXWELL_FLUX_MAX_CONF_BASIS];
+  int ext_is_interface[3 * GKYL_MAX_CDIM];
+  // Flux boundary condition of the surface of the excised cells.
+  enum gkyl_dg_maxwell_flux_bc excision_bc;
   // Sign of each basis function under a reflection in each direction (the mirror image).
   double mirror_sign[GKYL_MAX_CDIM][MAXWELL_FLUX_MAX_CONF_BASIS];
 };
+
+// First boundary of the exterior states that belongs to the surface of the excised cells.
+#define DG_MAXWELL_EXCISION_SLOT (2 * GKYL_MAX_CDIM)
 
 // Stride from one node to the next in the records of a cell, as the kernels of a grid without a map
 // take it.
@@ -714,44 +725,44 @@ dg_maxwell_mapped_face_flux(
   );
 }
 
-// Exterior state of a boundary face of direction dir on the edge e (the index of bc): the mirror
-// image of the boundary cell and the held field of the ghost cell, weighted component by
-// component.
+// Exterior state of a face of the boundary slot (the index of ext_mirror): the image of the
+// boundary cell and the held field of the ghost cell, weighted component by component.
 GKYL_CU_DH static inline void
 dg_maxwell_exterior(
-  const struct dg_maxwell *maxwell, int dir, int e, const double *em_skin, const double *held_ghost,
+  const struct dg_maxwell *maxwell, int slot, const double *em_skin, const double *held_ghost,
   double *GKYL_RESTRICT em_ext
 )
 {
   int nb = maxwell->num_basis;
   for (int c = 0; c < 8; ++c) {
-    double wm = maxwell->ext_mirror[e][c], wh = maxwell->ext_held[e][c];
+    double wm = maxwell->ext_mirror[slot][c], wh = maxwell->ext_held[slot][c];
     for (int k = 0; k < nb; ++k) {
       em_ext[c * nb + k] =
-        wm * maxwell->mirror_sign[dir][k] * em_skin[c * nb + k] + wh * held_ghost[c * nb + k];
+        wm * maxwell->ext_sign[slot][k] * em_skin[c * nb + k] + wh * held_ghost[c * nb + k];
     }
   }
 }
 
-// Upwind flux of a boundary face of a grid without a map between the boundary cell and its
-// exterior state, with the held field held_ghost of the ghost cell. edge = -1 on a lower edge (the
-// exterior is on the left; the face is the lower face of the boundary cell), +1 on an upper edge
-// (the face is the lower face of the ghost cell).
+// Flux of a face of direction dir of the boundary slot of a grid without a map, between the
+// boundary cell and its exterior state, with the held field held_ghost of the ghost cell. edge = -1
+// when the exterior is on the left (the face is the lower face of the boundary cell), +1 when it
+// is on the right (the face is the lower face of the ghost cell).
 GKYL_CU_DH static inline double
 dg_maxwell_exterior_flux(
-  const struct dg_maxwell *maxwell, int dir, int edge, const double *dx, long loc_skin,
+  const struct dg_maxwell *maxwell, int dir, int edge, int slot, const double *dx, long loc_skin,
   long loc_ghost, const double *em_skin, const double *held_ghost, double *GKYL_RESTRICT flux
 )
 {
-  int e = edge < 0 ? dir : dir + maxwell->cdim;
   long loc_face = edge < 0 ? loc_skin : loc_ghost;
   const double *jacob_skin = dg_maxwell_jacob(maxwell, loc_skin);
   double em_ext[8 * MAXWELL_FLUX_MAX_CONF_BASIS];
-  dg_maxwell_exterior(maxwell, dir, e, em_skin, held_ghost, em_ext);
+  dg_maxwell_exterior(maxwell, slot, em_skin, held_ghost, em_ext);
   const double *em_l = edge < 0 ? em_ext : em_skin;
   const double *em_r = edge < 0 ? em_skin : em_ext;
+  const gkyl_maxwell_inp *params = maxwell->ext_is_interface[slot] ? &maxwell->maxwell_data :
+                                                                     &maxwell->params_bc;
   return maxwell->flux_surf[dir](
-    &maxwell->params_bc, dx, jacob_skin, jacob_skin, dg_maxwell_faces(maxwell, dir, loc_face),
+    params, dx, jacob_skin, jacob_skin, dg_maxwell_faces(maxwell, dir, loc_face),
     DG_MAXWELL_NODE_STRIDE, em_l, em_r, flux
   );
 }
@@ -759,24 +770,25 @@ dg_maxwell_exterior_flux(
 // The same on a mapped grid, from the fields without the Jacobian of the map.
 GKYL_CU_DH static inline double
 dg_maxwell_mapped_exterior_flux(
-  const struct dg_maxwell *maxwell, int dir, int edge, const double *dx, long loc_skin,
+  const struct dg_maxwell *maxwell, int dir, int edge, int slot, const double *dx, long loc_skin,
   long loc_ghost, const double *em_skin, const double *held_ghost, double *GKYL_RESTRICT flux
 )
 {
-  int e = edge < 0 ? dir : dir + maxwell->cdim;
   long loc_face = edge < 0 ? loc_skin : loc_ghost;
   double em_ext[8 * MAXWELL_FLUX_MAX_CONF_BASIS];
-  dg_maxwell_exterior(maxwell, dir, e, em_skin, held_ghost, em_ext);
+  dg_maxwell_exterior(maxwell, slot, em_skin, held_ghost, em_ext);
   const double *em_l = edge < 0 ? em_ext : em_skin;
   const double *em_r = edge < 0 ? em_skin : em_ext;
+  const gkyl_maxwell_inp *params = maxwell->ext_is_interface[slot] ? &maxwell->maxwell_data :
+                                                                     &maxwell->params_bc;
   return maxwell->mapped_flux_surf[dir](
-    &maxwell->params_bc, dx, dg_maxwell_faces(maxwell, dir, loc_face),
+    params, dx, dg_maxwell_faces(maxwell, dir, loc_face),
     dg_maxwell_face_map(maxwell, dir, loc_face), em_l, em_r, flux
   );
 }
 
 // Flux of a face of an edge with an exterior state, on an equation object without a held field
-// (absorbing edges: the boundary cell stands for the held field, with weight zero).
+// (the boundary cell stands for the held field, with weight zero).
 GKYL_CU_D static double
 dg_maxwell_exterior_face_flux(
   const struct gkyl_dg_eqn *eqn, int dir, int edge, const double *dx, const int *idx_face,
@@ -784,7 +796,10 @@ dg_maxwell_exterior_face_flux(
 )
 {
   const struct dg_maxwell *maxwell = container_of(eqn, struct dg_maxwell, eqn);
-  return dg_maxwell_exterior_flux(maxwell, dir, edge, dx, loc_skin, loc_ghost, q_skin, q_skin, flux);
+  int slot = edge < 0 ? dir : dir + maxwell->cdim;
+  return dg_maxwell_exterior_flux(
+    maxwell, dir, edge, slot, dx, loc_skin, loc_ghost, q_skin, q_skin, flux
+  );
 }
 
 GKYL_CU_D static double
@@ -794,8 +809,25 @@ dg_maxwell_mapped_exterior_face_flux(
 )
 {
   const struct dg_maxwell *maxwell = container_of(eqn, struct dg_maxwell, eqn);
+  int slot = edge < 0 ? dir : dir + maxwell->cdim;
   return dg_maxwell_mapped_exterior_flux(
-    maxwell, dir, edge, dx, loc_skin, loc_ghost, q_skin, q_skin, flux
+    maxwell, dir, edge, slot, dx, loc_skin, loc_ghost, q_skin, q_skin, flux
+  );
+}
+
+// Flux of a face between a live cell (the boundary cell) and an excised one, a face of the
+// surface of the excised cells with an exterior state. edge = -1 when the excised cell is the
+// lower one.
+GKYL_CU_D static double
+dg_maxwell_excision_face_flux(
+  const struct gkyl_dg_eqn *eqn, int dir, int edge, const double *dx, const int *idx_face,
+  long loc_skin, long loc_ghost, const double *q_skin, double *GKYL_RESTRICT flux
+)
+{
+  const struct dg_maxwell *maxwell = container_of(eqn, struct dg_maxwell, eqn);
+  return dg_maxwell_exterior_flux(
+    maxwell, dir, edge, DG_MAXWELL_EXCISION_SLOT + dir, dx, loc_skin, loc_ghost, q_skin, q_skin,
+    flux
   );
 }
 
@@ -808,8 +840,9 @@ dg_maxwell_held_face_flux(
 )
 {
   const struct dg_maxwell *maxwell = container_of(eqn, struct dg_maxwell, eqn);
+  int slot = edge < 0 ? dir : dir + maxwell->cdim;
   return dg_maxwell_exterior_flux(
-    maxwell, dir, edge, dx, loc_skin, loc_ghost, q_skin,
+    maxwell, dir, edge, slot, dx, loc_skin, loc_ghost, q_skin,
     (const double *)gkyl_array_cfetch(maxwell->held, loc_ghost), flux
   );
 }
@@ -821,8 +854,9 @@ dg_maxwell_mapped_held_face_flux(
 )
 {
   const struct dg_maxwell *maxwell = container_of(eqn, struct dg_maxwell, eqn);
+  int slot = edge < 0 ? dir : dir + maxwell->cdim;
   return dg_maxwell_mapped_exterior_flux(
-    maxwell, dir, edge, dx, loc_skin, loc_ghost, q_skin,
+    maxwell, dir, edge, slot, dx, loc_skin, loc_ghost, q_skin,
     (const double *)gkyl_array_cfetch(maxwell->held, loc_ghost), flux
   );
 }
@@ -1013,7 +1047,10 @@ dg_maxwell_set_kernels(
   // condition (the theta pole, the walls of a mapped grid, or the upwind flux with an exterior
   // state, which reads the held field when the object has one).
   maxwell->eqn.face_flux_term = is_mapped ? dg_maxwell_mapped_face_flux : dg_maxwell_face_flux;
-  maxwell->eqn.excision_face_flux_term = 0;
+  // The faces of the surface of the excised cells: the interface flux with the state the excised
+  // cell holds, or the flux with the exterior state of their flux boundary condition.
+  maxwell->eqn.excision_face_flux_term =
+    maxwell->excision_bc == GKYL_DG_MAXWELL_FLUX_BC_NONE ? 0 : dg_maxwell_excision_face_flux;
   boundary_face_flux_termf_t exterior_term =
     maxwell->held ?
       (is_mapped ? dg_maxwell_mapped_held_face_flux : dg_maxwell_held_face_flux) :

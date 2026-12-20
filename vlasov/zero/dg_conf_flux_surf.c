@@ -66,7 +66,6 @@ gkyl_dg_conf_flux_surf_inew(const struct gkyl_dg_conf_flux_surf_inp *inp)
     up->dx[d] = conf_grid->dx[d];
   }
   assert(equation->face_flux_term);
-  assert(!inp->mask || equation->excision_face_flux_term);
   up->equation = gkyl_dg_eqn_acquire(equation);
   up->mask = mask;
 

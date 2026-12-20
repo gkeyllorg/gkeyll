@@ -35,7 +35,8 @@ struct gkyl_dg_conf_flux_surf_inp {
  * larger of the rates of its two faces, and the rates of the directions add.
  *
  * With a mask, a face between a live cell and an excised one takes excision_face_flux_term of the
- * equation object, with the live cell as the boundary cell; a face between two excised cells, and
+ * equation object, with the live cell as the boundary cell (without that term: the interface
+ * flux with the state of the excised cell); a face between two excised cells, and
  * a face of an excised cell on an edge with a flux boundary condition, take no flux and no rate;
  * an excised cell takes no CFL rate.
  *

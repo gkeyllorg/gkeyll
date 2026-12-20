@@ -21,6 +21,12 @@ gkyl_hyper_dg_set_update_vol_cu_kernel(gkyl_hyper_dg *up, int update_vol_term)
 }
 
 __global__ static void
+gkyl_hyper_dg_set_mask_cu_kernel(gkyl_hyper_dg *up, struct gkyl_dg_array_mask *mask)
+{
+  up->mask = mask;
+}
+
+__global__ static void
 gkyl_hyper_dg_advance_cu_kernel(
   gkyl_hyper_dg *up, struct gkyl_range update_range, const struct gkyl_array *GKYL_RESTRICT fIn,
   struct gkyl_array *GKYL_RESTRICT cflrate, struct gkyl_array *GKYL_RESTRICT rhs
@@ -38,6 +44,9 @@ gkyl_hyper_dg_advance_cu_kernel(
     // must use gkyl_sub_range_inv_idx so that linc1=0 maps to idxc={1,1,...}
     // since update_range is a subrange
     gkyl_sub_range_inv_idx(&update_range, linc1, idxc);
+    if (!gkyl_dg_array_mask_eval_idx_ker(up->mask, idxc)) {
+      continue;
+    }
     gkyl_rect_grid_cell_center(&up->grid, idxc, xcc);
 
     // convert back to a linear index on the super-range (with ghost cells)
@@ -116,6 +125,14 @@ gkyl_hyper_dg_set_update_vol_cu(gkyl_hyper_dg *up, int update_vol_term)
   gkyl_hyper_dg_set_update_vol_cu_kernel<<<1, 1>>>(up, update_vol_term);
 }
 
+void
+gkyl_hyper_dg_set_mask_cu(gkyl_hyper_dg *up, struct gkyl_dg_array_mask *mask)
+{
+  gkyl_dg_array_mask_release(up->mask);
+  up->mask = gkyl_dg_array_mask_acquire(mask);
+  gkyl_hyper_dg_set_mask_cu_kernel<<<1, 1>>>(up->on_dev, mask->on_dev);
+}
+
 gkyl_hyper_dg *
 gkyl_hyper_dg_cu_dev_new(
   const struct gkyl_rect_grid *grid, const struct gkyl_basis *basis,
@@ -143,6 +160,10 @@ gkyl_hyper_dg_cu_dev_new(
   // aquire pointer to equation object
   struct gkyl_dg_eqn *eqn = gkyl_dg_eqn_acquire(equation);
   up->equation = eqn->on_dev; // this is so the memcpy below has eqn on_dev
+  struct gkyl_dg_array_mask_inp mask_inp = {GKYL_DG_ARRAY_MASK_NONE, true};
+  mask_inp.use_gpu = true;
+  struct gkyl_dg_array_mask *mask = gkyl_dg_array_mask_new(mask_inp);
+  up->mask = mask->on_dev; // likewise for the mask
 
   up->flags = 0;
   GKYL_SET_CU_ALLOC(up->flags);
@@ -153,6 +174,7 @@ gkyl_hyper_dg_cu_dev_new(
   up->on_dev = up_cu; // set parent pointer
 
   up->equation = eqn; // updater should store host pointer
+  up->mask = mask;
 
   up->use_gpu = true;
 

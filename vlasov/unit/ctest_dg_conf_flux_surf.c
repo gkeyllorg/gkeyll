@@ -432,9 +432,10 @@ mock_is_excised(int cdim, const int *idx)
 // The updater with a mask (boundary terms as in test_mock with with_bc). all_live: a mask that
 // is true everywhere must give the arrays of the updater without a mask, bit for bit; otherwise a
 // block of excised cells: interface flux between live cells, excision flux on the faces of the
-// block, nothing inside it and on its faces on the edges, no CFL rate in it.
+// block (is_held: the equation has none, and those faces take the interface flux with the
+// excised cell), nothing inside it and on its faces on the edges, no CFL rate in it.
 static void
-test_mock_mask(int cdim, bool all_live)
+test_mock_mask(int cdim, bool all_live, bool is_held)
 {
   struct flux_test ft = flux_test_new(cdim, 1, (int[]){5, 4, 3});
   int nff = 4;
@@ -444,7 +445,7 @@ test_mock_mask(int cdim, bool all_live)
         .num_equations = 1,
         .num_face_flux = nff,
         .face_flux_term = mock_face_flux,
-        .excision_face_flux_term = mock_excision_face_flux,
+        .excision_face_flux_term = is_held ? 0 : mock_excision_face_flux,
       },
     .local_ext = ft.local_ext,
   };
@@ -561,6 +562,10 @@ test_mock_mask(int cdim, bool all_live)
           TEST_CHECK(ff[0] == 0.0 && ff[1] == 0.0 && ff[2] == 0.0 && ff[3] == 0.0);
           TEST_CHECK(rc[dir] == 0.0);
           num_inside += 1;
+        } else if (is_held) {
+          // a face of the block: as without a mask
+          TEST_CHECK(memcmp(ff, &fp[dir * nff], nff * sizeof(double)) == 0 && rc[dir] == rp[dir]);
+          num_rim += 1;
         } else if (is_excised_l) {
           // the live cell is this one, on the upper side of the face
           TEST_CHECK(ff[0] == 1000.0 + (double)loc && ff[1] == (double)loc_l && ff[2] == -1.0);
@@ -576,7 +581,7 @@ test_mock_mask(int cdim, bool all_live)
         }
       }
     }
-    TEST_CHECK(num_rim == num_excision && num_rim > 0);
+    TEST_CHECK(num_rim > 0 && num_excision == (is_held ? 0 : num_rim));
     TEST_CHECK(num_live_same > 0);
     TEST_CHECK(num_inside > 0);
     TEST_CHECK(num_edge_excised > 0);
@@ -616,27 +621,30 @@ test_mock_mask(int cdim, bool all_live)
 static void
 test_mock_mask_live()
 {
-  test_mock_mask(1, true);
-  test_mock_mask(2, true);
-  test_mock_mask(3, true);
+  test_mock_mask(1, true, false);
+  test_mock_mask(2, true, false);
+  test_mock_mask(3, true, false);
 }
 
 static void
 test_mock_mask_1x()
 {
-  test_mock_mask(1, false);
+  test_mock_mask(1, false, false);
+  test_mock_mask(1, false, true);
 }
 
 static void
 test_mock_mask_2x()
 {
-  test_mock_mask(2, false);
+  test_mock_mask(2, false, false);
+  test_mock_mask(2, false, true);
 }
 
 static void
 test_mock_mask_3x()
 {
-  test_mock_mask(3, false);
+  test_mock_mask(3, false, false);
+  test_mock_mask(3, false, true);
 }
 
 static void

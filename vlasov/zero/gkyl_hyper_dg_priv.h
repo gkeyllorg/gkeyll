@@ -1,5 +1,6 @@
 #pragma once
 
+#include <gkyl_dg_array_mask_priv.h>
 #include <gkyl_dg_eqn.h>
 #include <gkyl_rect_grid.h>
 #include <gkyl_util.h>
@@ -14,6 +15,9 @@ struct gkyl_hyper_dg {
   int zero_flux_flags[2 * GKYL_MAX_DIM];
   int update_vol_term; // should we update volume term?
   const struct gkyl_dg_eqn *equation; // equation object
+  // Mask of the cells to update (host pointer on the host struct, device pointer on the device
+  // copy); a mask of no type, true everywhere, until gkyl_hyper_dg_set_mask.
+  struct gkyl_dg_array_mask *mask;
 
   uint32_t flags;
   struct gkyl_hyper_dg *on_dev; // pointer to itself or device data
@@ -64,5 +68,13 @@ void gkyl_hyper_dg_advance_cu(
  * @param update_vol_term Set to 1 to update vol term, 0 otherwise
  */
 void gkyl_hyper_dg_set_update_vol_cu(gkyl_hyper_dg *up, int update_vol_term);
+
+/**
+ * Set the mask of the cells to update on the device.
+ *
+ * @param up Hyper DG updater object
+ * @param mask Mask (true: the cell is updated).
+ */
+void gkyl_hyper_dg_set_mask_cu(gkyl_hyper_dg *up, struct gkyl_dg_array_mask *mask);
 
 #endif

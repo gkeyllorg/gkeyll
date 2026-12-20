@@ -11,6 +11,7 @@ struct wv_gr_maxwell {
   struct gkyl_wv_eqn eqn; // Base object.
   double e_fact, b_fact; // Speeds of the correction potentials.
   enum gkyl_maxwell_frame_rp rp_type; // Riemann solver (ROE or LAX).
+  enum gkyl_wv_excision_bc excision_bc; // Boundary condition of the surface of the masked cells.
 
   // Face of the next calls, set by gr_maxwell_set_face_geom.
   struct gkyl_maxwell_frame_face face;
@@ -113,18 +114,23 @@ gr_maxwell_wave_upwind(
   return gkyl_maxwell_frame_max_speed(lenr, f->shift, f->c_phi, f->c_psi);
 }
 
-// States of the Riemann problem of a face next to masked (excised) cells: a masked side is
-// empty, so the flux through the face carries out what leaves the unmasked cell and brings
-// nothing in.
+// States of the Riemann problem of a face next to masked (excised) cells: a masked side is, by the
+// boundary condition of the surface of the masked cells, the state of the unmasked cell, empty,
+// or the state the masked cell holds. Both sides of a face between two masked cells are empty.
 static void
 gr_maxwell_unmasked_states(
-  const double *ql, const double *qr, double phil, double phir, const double **ql_eff,
-  const double **qr_eff
+  const struct wv_gr_maxwell *gr_maxwell, const double *ql, const double *qr, double phil,
+  double phir, const double **ql_eff, const double **qr_eff
 )
 {
   static const double empty[8] = {0.0};
-  *ql_eff = phil < 0.0 ? empty : ql;
-  *qr_eff = phir < 0.0 ? empty : qr;
+  bool is_masked_l = phil < 0.0, is_masked_r = phir < 0.0;
+  bool is_copy = gr_maxwell->excision_bc == GKYL_WV_EXCISION_COPY;
+  bool is_held = gr_maxwell->excision_bc == GKYL_WV_EXCISION_FIXED_FUNC;
+  const double *masked_l = is_masked_r ? empty : is_held ? ql : is_copy ? qr : empty;
+  const double *masked_r = is_masked_l ? empty : is_held ? qr : is_copy ? ql : empty;
+  *ql_eff = is_masked_l ? masked_l : ql;
+  *qr_eff = is_masked_r ? masked_r : qr;
 }
 
 static bool
@@ -141,7 +147,7 @@ gr_maxwell_wave(
 {
   const struct wv_gr_maxwell *gr_maxwell = container_of(eqn, struct wv_gr_maxwell, eqn);
   const double *ql_eff, *qr_eff;
-  gr_maxwell_unmasked_states(ql, qr, phil, phir, &ql_eff, &qr_eff);
+  gr_maxwell_unmasked_states(gr_maxwell, ql, qr, phil, phir, &ql_eff, &qr_eff);
   if (gr_maxwell_use_lax(gr_maxwell, type)) {
     return gr_maxwell_wave_lax(gr_maxwell, ql_eff, qr_eff, waves, s);
   }
@@ -164,7 +170,7 @@ gr_maxwell_qfluct(
   const struct gkyl_maxwell_frame_face *f = &gr_maxwell->face;
   double lenr = f->lenr, c_phi = f->c_phi, c_psi = f->c_psi;
   const double *ql_eff, *qr_eff;
-  gr_maxwell_unmasked_states(ql, qr, phil, phir, &ql_eff, &qr_eff);
+  gr_maxwell_unmasked_states(gr_maxwell, ql, qr, phil, phir, &ql_eff, &qr_eff);
   double fl[8], fr[8], fhat[8];
   gkyl_maxwell_frame_flux(lenr, f->shift, c_phi, c_psi, ql_eff, fl);
   gkyl_maxwell_frame_flux(lenr, f->shift, c_phi, c_psi, qr_eff, fr);
@@ -257,8 +263,12 @@ gkyl_wv_gr_maxwell_inew(const struct gkyl_wv_gr_maxwell_inp *inp)
 
   gr_maxwell->e_fact = inp->e_fact;
   gr_maxwell->b_fact = inp->b_fact;
-  gr_maxwell->rp_type =
-    inp->rp_type == GKYL_MAXWELL_FRAME_RP_DEFAULT ? GKYL_MAXWELL_FRAME_RP_LAX : inp->rp_type;
+  // Deferred, not fundamental: a conducting surface needs the tangential part of
+  // E = alpha D + beta x B, as the conducting walls of the edges do (gr_maxwell_wall).
+  assert(inp->excision_bc != GKYL_WV_EXCISION_REFLECT);
+  gr_maxwell->excision_bc = inp->excision_bc;
+  gr_maxwell->rp_type = inp->rp_type == GKYL_MAXWELL_FRAME_RP_DEFAULT ? GKYL_MAXWELL_FRAME_RP_LAX :
+                                                                        inp->rp_type;
   // The face of the Cartesian chart of flat space until the solver sets one.
   const double norm[3] = {1.0, 0.0, 0.0}, tau1[3] = {0.0, 1.0, 0.0}, tau2[3] = {0.0, 0.0, 1.0};
   const double shift[3] = {0.0, 0.0, 0.0};
@@ -302,4 +312,11 @@ gkyl_wv_gr_maxwell_inew(const struct gkyl_wv_gr_maxwell_inp *inp)
   gr_maxwell->eqn.on_dev = &gr_maxwell->eqn;
 
   return &gr_maxwell->eqn;
+}
+
+enum gkyl_wv_excision_bc
+gkyl_wv_gr_maxwell_excision_bc(const struct gkyl_wv_eqn *eqn)
+{
+  const struct wv_gr_maxwell *gr_maxwell = container_of(eqn, struct wv_gr_maxwell, eqn);
+  return gr_maxwell->excision_bc;
 }

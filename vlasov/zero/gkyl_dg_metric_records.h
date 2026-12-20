@@ -1,5 +1,6 @@
 #pragma once
 
+#include <gkyl_dg_array_mask.h>
 #include <gkyl_array.h>
 #include <gkyl_basis.h>
 #include <gkyl_dg_geom.h>
@@ -76,6 +77,11 @@ struct gkyl_dg_metric_records_inp {
   // context. 0 for the Minkowski spacetime in the Cartesian chart.
   evalf_t metric_func;
   void *metric_ctx;
+  // Mask of the live cells of range (true: live, false: excised), or 0: every cell is live. The
+  // metric is read at the volume nodes of the live cells and at the nodes of the faces of the
+  // live cells; the other nodes take the Minkowski metric, so that no point inside of a block
+  // of excised cells is read.
+  struct gkyl_dg_array_mask *mask;
   bool with_center; // Whether the records hold the frames of the cell centers.
   // Whether the state of the fluid the records serve carries sqrt(det gamma_ij) (metric_func is
   // required): J is then everywhere the Jacobian of the map times sqrt(det gamma_ij) at the node.

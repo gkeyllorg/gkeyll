@@ -560,7 +560,9 @@ void gkyl_chart_eval_sqrt_det(double t, const double *xn, double *fout, void *ct
 
 /**
  * Divergence factor of the inverse metric of a spacetime in a chart at a point,
- * d_j(sqrt(gamma) gamma^ij)/sqrt(gamma), from the derivatives of the metric. Sets 3 values.
+ * d_j(sqrt(gamma) gamma^ij)/sqrt(gamma), from the derivatives of the metric, summed over the ndim
+ * coordinates j of the context: the derivatives of the metric along the others are dropped
+ * (gkyl_gr_metric_point_slab), as a flux divergence on the grid has none. Sets 3 values.
  *
  * @param t Time.
  * @param xn Coordinates of the point (ndim of them).

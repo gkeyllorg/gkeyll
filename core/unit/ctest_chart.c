@@ -433,6 +433,66 @@ test_eval(void)
   TEST_CHECK(worst_cart < 1.0e-14);
   TEST_MSG("Cartesian chart against the spacetime: largest difference %g", worst_cart);
 
+  // The divergence factor is that of the coordinates of the grid: against central differences of
+  // sqrt(gamma) gamma^ij along the first ndim coordinates, and on a 2x grid it differs from the
+  // sum over the three coordinates.
+  double worst_div = 0.0, largest_dropped = 0.0;
+  for (int ndim = 1; ndim <= 3; ++ndim) {
+    struct gkyl_chart_metric_ctx chart_ctx = {
+      .chart = GKYL_CHART_CART,
+      .ndim = ndim,
+      .spacetime = spacetime,
+    };
+    struct gkyl_chart_metric_ctx chart_ctx_3x = chart_ctx;
+    chart_ctx_3x.ndim = 3;
+    for (int n = 0; n < 50; ++n) {
+      double x[3];
+      sample_point(GKYL_CHART_CART, n, 3.0, 5.0, x);
+      for (int k = ndim; k < 3; ++k) {
+        x[k] = 0.0;
+      }
+      // Points of the grid away from the black hole.
+      double radius_sq = 0.0;
+      for (int k = 0; k < ndim; ++k) {
+        radius_sq += x[k] * x[k];
+      }
+      if (radius_sq < 9.0) {
+        continue;
+      }
+      double div[3], div_ref[3] = {0.0, 0.0, 0.0}, div_3x[3], sqrt_det[1], step = 1.0e-5;
+      gkyl_chart_eval_div_metric_inv(0.0, x, div, &chart_ctx);
+      gkyl_chart_eval_div_metric_inv(0.0, x, div_3x, &chart_ctx_3x);
+      gkyl_chart_eval_sqrt_det(0.0, x, sqrt_det, &chart_ctx);
+      // Component (i, j) of the symmetric inverse metric in the values of gkyl_chart_eval_metric_inv.
+      int sym_idx[3][3] = {{0, 1, 2}, {1, 3, 4}, {2, 4, 5}};
+      for (int j = 0; j < ndim; ++j) {
+        double x_up[3] = {x[0], x[1], x[2]}, x_lo[3] = {x[0], x[1], x[2]};
+        x_up[j] += step;
+        x_lo[j] -= step;
+        double inv_up[6], inv_lo[6], sqrt_det_up[1], sqrt_det_lo[1];
+        gkyl_chart_eval_metric_inv(0.0, x_up, inv_up, &chart_ctx_3x);
+        gkyl_chart_eval_metric_inv(0.0, x_lo, inv_lo, &chart_ctx_3x);
+        gkyl_chart_eval_sqrt_det(0.0, x_up, sqrt_det_up, &chart_ctx_3x);
+        gkyl_chart_eval_sqrt_det(0.0, x_lo, sqrt_det_lo, &chart_ctx_3x);
+        for (int i = 0; i < 3; ++i) {
+          div_ref[i] +=
+            (sqrt_det_up[0] * inv_up[sym_idx[i][j]] - sqrt_det_lo[0] * inv_lo[sym_idx[i][j]]) /
+            (2.0 * step * sqrt_det[0]);
+        }
+      }
+      for (int i = 0; i < 3; ++i) {
+        worst_div = fmax(worst_div, fabs(div[i] - div_ref[i]));
+        if (ndim == 2) {
+          largest_dropped = fmax(largest_dropped, fabs(div[i] - div_3x[i]));
+        }
+      }
+    }
+  }
+  TEST_CHECK(worst_div < 1.0e-8);
+  TEST_MSG("divergence factor against differences along the grid: largest difference %g", worst_div);
+  TEST_CHECK(largest_dropped > 1.0e-3);
+  TEST_MSG("2x: largest part of the factor along the dropped coordinate %g", largest_dropped);
+
   // Flat space, spherical chart, (r, theta) grid.
   struct gkyl_chart_metric_ctx flat_ctx = {.chart = GKYL_CHART_SPH, .ndim = 2};
   // A Kerr black hole, spheroidal chart of its spin, (r, theta) grid.

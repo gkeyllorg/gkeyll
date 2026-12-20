@@ -80,8 +80,9 @@ struct gkyl_dg_eqn {
   // [d + cdim] the upper one. 0: the interface flux with the ghost cell.
   boundary_face_flux_termf_t boundary_face_flux_term[2 * GKYL_MAX_CDIM];
   // Numerical flux of a face between a live cell and an excised one (gkyl_dg_conf_flux_surf with
-  // a mask): the live cell is the boundary cell and the excised one the ghost cell. 0: the
-  // equation takes no excised cells.
+  // a mask), a face of the boundary that the surface of the excised cells is: the live cell is
+  // the boundary cell and the excised one the ghost cell. 0: the interface flux with the excised
+  // cell, which holds a state.
   boundary_face_flux_termf_t excision_face_flux_term;
   uint32_t flags;
   struct gkyl_ref_count ref_count; // Reference count.

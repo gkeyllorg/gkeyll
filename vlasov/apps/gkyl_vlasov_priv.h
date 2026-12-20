@@ -12,6 +12,7 @@
 
 // App-level dependencies; the field and species private headers below carry
 // the dependencies of their own layers.
+#include <gkyl_dg_array_mask.h>
 #include <gkyl_alloc.h>
 #include <gkyl_app_priv.h>
 #include <gkyl_app_topology.h>
@@ -62,6 +63,25 @@ struct vlasov_output_meta {
 // geometry data
 struct vm_geom {
   const struct gkyl_gr_spacetime *spacetime; // Spacetime of the app (0 for none).
+  // With spacetime.use_excision (0 without): the mask of the live cells over the extended
+  // range, and the same as a host array, 1 in a live cell and 0 in an excised one. A cell of the
+  // grid is excised when its center lies in the excision region of the spacetime; the ghost
+  // cells beyond the edges of the grid are live, so that an edge keeps its boundary condition.
+  struct gkyl_dg_array_mask *excision_mask;
+  struct gkyl_array *excision_live;
+  // excision_live on the device of the app (the host array itself without a device): the weight
+  // of a cell in the integrated diagnostics.
+  struct gkyl_array *excision_live_dev;
+  // The rim of the excised cells, those with a live cell of the grid across one of their faces: a
+  // host array, 1 in a cell of the rim and 0 elsewhere. The surface of the excised cells is a
+  // boundary, and the cells of the rim are its ghost cells: they keep the geometry of the
+  // spacetime, and with a fixed-function boundary condition the state they start with.
+  struct gkyl_array *excision_rim;
+  // Mask of the cells with the geometry of the spacetime: the live cells and those of the rim.
+  struct gkyl_dg_array_mask *excision_geom_mask;
+  // The chart of the app in flat space: context of the geometry at the nodes of the excised
+  // cells beyond the rim.
+  struct gkyl_chart_metric_ctx chart_ctx_excised;
   enum gkyl_chart_kind chart; // Chart of the app.
   double chart_param; // Parameter of the chart of the app.
   int theta_pole_lo[GKYL_MAX_CDIM]; // (lower bound) Determines if the theta pole BC is being used
@@ -777,3 +797,37 @@ double vm_geom_triad_wall_mixing(
  * @param s Geom object to delete
  */
 void vm_geom_release(const gkyl_vlasov_app *app, const struct vm_geom *s);
+
+/** vm_excision API */
+
+/**
+ * Create the masks of the app with spacetime.use_excision (excision_mask, excision_geom_mask,
+ * excision_live and excision_rim of the geometry; 0 without excision).
+ *
+ * @param vm_app_inp Input of the app.
+ * @param app Vlasov app object.
+ * @param vmg Geometry of the app, with its spacetime and chart set.
+ */
+void vm_excision_init(struct gkyl_vm *vm_app_inp, struct gkyl_vlasov_app *app, struct vm_geom *vmg);
+
+/**
+ * Set an array to zero in the excised cells of the app (an initial condition: the state of a
+ * stationary solution need not be finite there). On the device the array goes through a host copy.
+ *
+ * @param app Vlasov app object.
+ * @param vmg Geometry of the app, with excision.
+ * @param keep_rim Whether the cells of the rim of the excised cells keep their values (the ghost
+ *   cells of a fixed-function boundary condition on the surface of the excised cells).
+ * @param arr Array over the extended range (host or device, as the app); modified in place.
+ */
+void vm_excision_empty(
+  const struct gkyl_vlasov_app *app, const struct vm_geom *vmg, bool keep_rim,
+  struct gkyl_array *arr
+);
+
+/**
+ * Release the mask of the live cells.
+ *
+ * @param vmg Geometry of the app.
+ */
+void vm_excision_release(const struct vm_geom *vmg);

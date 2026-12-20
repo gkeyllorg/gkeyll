@@ -176,6 +176,8 @@ vm_dg_maxwell_geom_new(struct gkyl_vm *vm_app_inp, struct gkyl_vlasov_app *app, 
       .polyorder = vm_app_inp->poly_order,
       .eval = lapse_func,
       .ctx = ctx,
+      .mask = vmg->excision_geom_mask,
+      .ctx_excised = &vmg->chart_ctx_excised,
       // Sample the GR geometry at physical conf coordinates on mapped meshes.
       .c2p_func = vm_pos_c2p,
       .c2p_func_ctx = app->pos_map,
@@ -199,6 +201,8 @@ vm_dg_maxwell_geom_new(struct gkyl_vm *vm_app_inp, struct gkyl_vlasov_app *app, 
       .polyorder = vm_app_inp->poly_order,
       .eval = shift_func,
       .ctx = ctx,
+      .mask = vmg->excision_geom_mask,
+      .ctx_excised = &vmg->chart_ctx_excised,
       // Sample the GR geometry at physical conf coordinates on mapped meshes.
       .c2p_func = vm_pos_c2p,
       .c2p_func_ctx = app->pos_map,
@@ -222,6 +226,8 @@ vm_dg_maxwell_geom_new(struct gkyl_vm *vm_app_inp, struct gkyl_vlasov_app *app, 
       .polyorder = vm_app_inp->poly_order,
       .eval = geom_factor_con_func,
       .ctx = ctx,
+      .mask = vmg->excision_geom_mask,
+      .ctx_excised = &vmg->chart_ctx_excised,
       // Sample the GR geometry at physical conf coordinates on mapped meshes.
       .c2p_func = vm_pos_c2p,
       .c2p_func_ctx = app->pos_map,
@@ -249,6 +255,8 @@ vm_dg_maxwell_geom_new(struct gkyl_vm *vm_app_inp, struct gkyl_vlasov_app *app, 
       .polyorder = vm_app_inp->poly_order,
       .eval = h_ij_func,
       .ctx = ctx,
+      .mask = vmg->excision_geom_mask,
+      .ctx_excised = &vmg->chart_ctx_excised,
       // Sample the GR geometry at physical conf coordinates on mapped meshes.
       .c2p_func = vm_pos_c2p,
       .c2p_func_ctx = app->pos_map,
@@ -274,6 +282,8 @@ vm_dg_maxwell_geom_new(struct gkyl_vm *vm_app_inp, struct gkyl_vlasov_app *app, 
       .polyorder = vm_app_inp->poly_order,
       .eval = h_ij_inv_func,
       .ctx = ctx,
+      .mask = vmg->excision_geom_mask,
+      .ctx_excised = &vmg->chart_ctx_excised,
       // Sample the GR geometry at physical conf coordinates on mapped meshes.
       .c2p_func = vm_pos_c2p,
       .c2p_func_ctx = app->pos_map,
@@ -299,6 +309,8 @@ vm_dg_maxwell_geom_new(struct gkyl_vm *vm_app_inp, struct gkyl_vlasov_app *app, 
       .polyorder = vm_app_inp->poly_order,
       .eval = det_h_func,
       .ctx = ctx,
+      .mask = vmg->excision_geom_mask,
+      .ctx_excised = &vmg->chart_ctx_excised,
       // Sample the GR geometry at physical conf coordinates on mapped meshes.
       .c2p_func = vm_pos_c2p,
       .c2p_func_ctx = app->pos_map,
@@ -483,6 +495,8 @@ vm_geom_init(struct gkyl_vm *vm_app_inp, struct gkyl_vlasov_app *app, struct vm_
     vmg->metric_ctx = &vmg->chart_ctx;
   }
 
+  vm_excision_init(vm_app_inp, app, vmg);
+
   // If the fields are included, and are GR, then build the gr maxwell geometry
   if (vmg->has_gr_fields) {
     vm_dg_maxwell_geom_new(vm_app_inp, app, vmg);
@@ -492,6 +506,7 @@ vm_geom_init(struct gkyl_vm *vm_app_inp, struct gkyl_vlasov_app *app, struct vm_
 void
 vm_geom_release(const gkyl_vlasov_app *app, const struct vm_geom *vmg)
 {
+  vm_excision_release(vmg);
   // Release all variables associated with vm geom for dg-gr-maxwells
   if (vmg->has_gr_fields) {
     gkyl_surf_and_vol_node_arrays_release(vmg->lapse);

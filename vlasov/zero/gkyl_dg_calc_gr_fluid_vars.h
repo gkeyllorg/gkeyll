@@ -1,5 +1,6 @@
 #pragma once
 
+#include <gkyl_dg_array_mask.h>
 #include <gkyl_array.h>
 #include <gkyl_basis.h>
 #include <gkyl_dg_metric_records.h>
@@ -19,6 +20,9 @@ struct gkyl_dg_calc_gr_fluid_vars_inp {
   // and with_fluid_terms): the metric, its gradient and an orthonormal frame at the 2^cdim interior
   // Gauss-Legendre nodes of each cell (node_geom).
   const struct gkyl_dg_metric_records *records;
+  // Mask of the live cells (true: live, false: excised), or 0: every cell is live. An excised
+  // cell keeps its primitive variables, and gets zero output and integrated quantities.
+  struct gkyl_dg_array_mask *mask;
   // Whether the updater runs on the device: the records are then device records, and the wave
   // equation object must have been created with use_gpu (its equation of state on the device).
   bool use_gpu;

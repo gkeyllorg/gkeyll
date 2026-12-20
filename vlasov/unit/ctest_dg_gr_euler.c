@@ -1349,6 +1349,38 @@ test_curved_limiter_q_ultra_rel_3x(void)
   test_curved_limiter_q(3, true);
 }
 
+// The faces of the surface of the excised cells take the face-flux term of an edge with the same
+// flux boundary condition, and none where the excised cells hold a state.
+static void
+test_excision_terms(void)
+{
+  enum gkyl_dg_fluid_flux_bc bcs[3] = {
+    GKYL_DG_FLUID_FLUX_BC_NONE, GKYL_DG_FLUID_FLUX_BC_COPY, GKYL_DG_FLUID_FLUX_BC_REFLECT
+  };
+  for (int is_ultra_rel = 0; is_ultra_rel < 2; ++is_ultra_rel) {
+    struct gr_eqn_test et = gr_eqn_test_new(2, is_ultra_rel, 0, true);
+    for (int b = 0; b < 3; ++b) {
+      struct gkyl_dg_gr_euler_inp inp = {
+        .cbasis = &et.basis,
+        .conf_range = &et.local_ext,
+        .wv_eqn = et.wv,
+        .records = et.records,
+        .prim = et.prim,
+        .conf_flux_surf = et.conf_flux_surf,
+        .excision_bc = bcs[b],
+      };
+      // The lower edge of the second direction has the condition of the excised cells.
+      inp.bc[1] = bcs[b];
+      struct gkyl_dg_eqn *eqn = gkyl_dg_gr_euler_inew(&inp);
+      TEST_CHECK(eqn->excision_face_flux_term == eqn->boundary_face_flux_term[1]);
+      TEST_CHECK((eqn->excision_face_flux_term == 0) == (bcs[b] == GKYL_DG_FLUID_FLUX_BC_NONE));
+      TEST_CHECK(eqn->boundary_face_flux_term[0] == 0);
+      gkyl_dg_eqn_release(eqn);
+    }
+    gr_eqn_test_release(&et);
+  }
+}
+
 TEST_LIST = {
   {"flat_vol_euler_1x", test_flat_vol_euler_1x},
   {"flat_vol_euler_2x", test_flat_vol_euler_2x},
@@ -1382,6 +1414,7 @@ TEST_LIST = {
   {"curved_balance_ultra_rel_3x", test_curved_balance_ultra_rel_3x},
   {"horizon_flux_euler", test_horizon_flux_euler},
   {"horizon_flux_ultra_rel", test_horizon_flux_ultra_rel},
+  {"excision_terms", test_excision_terms},
   {"flat_limiter_euler_1x", test_flat_limiter_euler_1x},
   {"flat_limiter_euler_2x", test_flat_limiter_euler_2x},
   {"flat_limiter_euler_3x", test_flat_limiter_euler_3x},

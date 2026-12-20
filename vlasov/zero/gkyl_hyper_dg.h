@@ -1,5 +1,6 @@
 #pragma once
 
+#include <gkyl_dg_array_mask.h>
 #include <gkyl_util.h>
 #include <gkyl_array.h>
 #include <gkyl_basis.h>
@@ -72,6 +73,17 @@ void gkyl_hyper_dg_gen_stencil_advance(
  * @param update_vol_term Set to 1 to update vol term, 0 otherwise
  */
 void gkyl_hyper_dg_set_update_vol(gkyl_hyper_dg *up, int update_vol_term);
+
+/**
+ * Set the mask of the cells to update: a cell of the update range where the mask is false is left
+ * as it is (no volume term, no surface term, no CFL rate). The mask is read at the index of the
+ * cell; a mask over a configuration-space range reads the configuration-space part of the index
+ * of a phase-space cell. Without one every cell is updated.
+ *
+ * @param up Hyper DG updater object
+ * @param mask Mask (true: the cell is updated), acquired by the updater.
+ */
+void gkyl_hyper_dg_set_mask(gkyl_hyper_dg *up, struct gkyl_dg_array_mask *mask);
 
 /**
  * Delete updater.

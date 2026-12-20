@@ -1573,6 +1573,9 @@ struct vm_fluid_species {
   // d): the absorbing walls, the copy and reflecting edges of the Euler, isothermal Euler and
   // general relativistic fluids, and the axis of a chart.
   enum gkyl_dg_fluid_flux_bc flux_bc[2 * GKYL_MAX_CDIM];
+  // Boundary condition of the surface of the excised cells, and its flux boundary condition.
+  enum gkyl_species_bc_type excision_bc;
+  enum gkyl_dg_fluid_flux_bc excision_flux_bc;
   // Wedge directions of the mapping mapc2p (the map repeats up to a rotation over their extent):
   // their ghost cells take the periodic image, and on the ranks that hold the edge the momentum
   // there is rotated (0 for the edges this rank does not hold and for the other directions).

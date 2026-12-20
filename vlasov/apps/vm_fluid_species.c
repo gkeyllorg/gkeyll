@@ -1,3 +1,5 @@
+#include <gkyl_wv_gr_euler.h>
+#include <gkyl_wv_gr_ultra_rel_euler.h>
 #include <gkyl_gauss_quad_data.h>
 #include <gkyl_vlasov_priv.h>
 
@@ -728,6 +730,55 @@ vm_fluid_species_gr_euler_check_walls(
   gkyl_array_release(face);
 }
 
+// The same for the surface of the excised cells where it is a wall (bc_excision
+// GKYL_SPECIES_REFLECT): the faces between a live cell and an excised one.
+static void
+vm_fluid_species_gr_euler_check_excision_wall(
+  const struct gkyl_vlasov_app *app, const struct vm_fluid_species *f
+)
+{
+  struct gkyl_dg_array_mask *mask = app->vm_geom->excision_mask;
+  bool is_wall = f->excision_flux_bc == GKYL_DG_FLUID_FLUX_BC_REFLECT;
+  if (!mask || !is_wall) {
+    return;
+  }
+  const struct gkyl_dg_metric_records *rec = f->map_records;
+  struct gkyl_array *face = gkyl_array_new(GKYL_USER, rec->face->esznc, rec->face->size);
+  gkyl_array_copy(face, rec->face);
+  int cdim = app->cdim;
+  // The faces of the local cells and the upper faces of the last ones: every cell of the range
+  // extended by one cell upward owns its lower faces.
+  struct gkyl_range_iter iter;
+  gkyl_range_iter_init(&iter, &app->local_ext);
+  while (gkyl_range_iter_next(&iter)) {
+    for (int d = 0; d < cdim; ++d) {
+      if (iter.idx[d] == app->local_ext.lower[d]) {
+        continue;
+      }
+      int idx_l[GKYL_MAX_DIM];
+      gkyl_copy_int_arr(cdim, iter.idx, idx_l);
+      idx_l[d] -= 1;
+      bool is_live = true, is_live_l = true;
+      gkyl_dg_array_mask_eval_idx(mask, iter.idx, &is_live);
+      gkyl_dg_array_mask_eval_idx(mask, idx_l, &is_live_l);
+      if (is_live == is_live_l) {
+        continue;
+      }
+      const struct gkyl_gr_face_frame *frame = gkyl_dg_metric_records_face_frames(
+        face, rec->stride, rec->num_surf_nodes, d, gkyl_range_idx(&app->local_ext, iter.idx)
+      );
+      for (int s = 0; s < rec->num_surf_nodes; ++s) {
+        if (!(frame[s].lenr > fabs(frame[s].shift[0]))) {
+          gkyl_exit("vm_fluid_species: the surface of the excised cells of a GR Euler fluid for "
+                    "which it is a wall (bc_excision GKYL_SPECIES_REFLECT) is at rest in the "
+                    "coordinates of the spacetime, and must lie outside of the horizons.");
+        }
+      }
+    }
+  }
+  gkyl_array_release(face);
+}
+
 // Initialize the necessary pieces to solve the general relativistic Euler equations (the gas with
 // a rest-mass density or the ultra-relativistic gas) with DG on the spacetime of the app, with the
 // records of the map of the grid in it (map_records). The kernels are those of polynomial order 1.
@@ -755,6 +806,7 @@ vm_fluid_species_gr_euler_init(
   }
 
   vm_fluid_species_gr_euler_check_walls(app, f);
+  vm_fluid_species_gr_euler_check_excision_wall(app, f);
 
   int nb = app->basis.num_basis;
   f->gr_prim = mkarr(app->use_gpu, 6 * nb, app->local_ext.volume);
@@ -765,6 +817,7 @@ vm_fluid_species_gr_euler_init(
     .wv_eqn = f->equation,
     .cbasis = &app->basis,
     .records = f->map_records,
+    .mask = app->vm_geom->excision_mask,
     .use_gpu = app->use_gpu,
   });
 
@@ -777,6 +830,8 @@ vm_fluid_species_gr_euler_init(
     .wv_eqn = f->equation,
     .aux_inp = &aux_inp,
     .conf_flux_surf = f->conf_flux_surf,
+    .mask = app->vm_geom->excision_mask,
+    .excision_bc = f->excision_flux_bc,
     .use_gpu = app->use_gpu,
   };
   for (int e = 0; e < 2 * app->cdim; ++e) {
@@ -1413,6 +1468,14 @@ vm_fluid_species_apply_ic_enabled(
   vm_fluid_species_project_state(
     app, fluid_species, fluid_species->info.init, fluid_species->info.ctx, t0
   );
+  // Excised cells start empty, but for those of the rim with a fixed-function boundary condition
+  // on the surface of the excised cells, which hold the initial condition as the ghost cells of
+  // such an edge do; no updater changes them.
+  if (app->vm_geom->excision_live) {
+    vm_excision_empty(
+      app, app->vm_geom, fluid_species->excision_bc == GKYL_SPECIES_FIXED_FUNC, fluid_species->fluid
+    );
+  }
 
   // The held state of the inflow BCs is the initial condition (ghost cells included).
   if (fluid_species->bc_inflow_fixed) {
@@ -1941,6 +2004,8 @@ vm_fluid_species_limiter_init(
     .records = f->map_records,
     .positivity_eps = f->info.positivity_eps,
     .limiter_fac = f->info.limiter_fac,
+    .mask = is_gr_fluid ? app->vm_geom->excision_mask : 0,
+    .excision_bc = f->excision_flux_bc,
     .use_gpu = app->use_gpu,
   };
   // The edges this rank holds on an axis of the chart.
@@ -2553,6 +2618,7 @@ vm_fluid_species_init(struct gkyl_vm *vm, struct gkyl_vlasov_app *app, struct vm
                      f->is_chart ? gkyl_chart_eval_metric_point :
                                    0,
       .metric_ctx = is_gr_fluid ? app->vm_geom->metric_ctx : &f->chart_ctx,
+      .mask = is_gr_fluid ? app->vm_geom->excision_geom_mask : 0,
       .with_center = f->info.limit_fluid,
       .map_with_sqrt_det = f->is_chart,
       .with_fluid_terms = is_gr_fluid,
@@ -2593,6 +2659,21 @@ vm_fluid_species_init(struct gkyl_vm *vm, struct gkyl_vlasov_app *app, struct vm
         }
       }
     }
+  }
+
+  // Boundary condition of the surface of the excised cells (a copy by default), a flux boundary
+  // condition as on an edge; with GKYL_SPECIES_FIXED_FUNC the interface flux with the cells of the
+  // rim, which hold the initial condition.
+  f->excision_bc = f->info.bc_excision == GKYL_SPECIES_BC_UNSET ? GKYL_SPECIES_COPY :
+                                                                  f->info.bc_excision;
+  f->excision_flux_bc = GKYL_DG_FLUID_FLUX_BC_COPY;
+  if (f->excision_bc == GKYL_SPECIES_REFLECT) {
+    f->excision_flux_bc = GKYL_DG_FLUID_FLUX_BC_REFLECT;
+  } else if (f->excision_bc == GKYL_SPECIES_FIXED_FUNC) {
+    f->excision_flux_bc = GKYL_DG_FLUID_FLUX_BC_NONE;
+  } else if (f->excision_bc != GKYL_SPECIES_COPY) {
+    gkyl_exit("vm_fluid_species: the surface of the excised cells (bc_excision) takes "
+              "GKYL_SPECIES_COPY, GKYL_SPECIES_REFLECT or GKYL_SPECIES_FIXED_FUNC.");
   }
 
   // Absorbing walls: the boundary flux of an Euler or isothermal Euler fluid (the flux of the

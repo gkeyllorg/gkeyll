@@ -493,6 +493,14 @@ void moment_species_init(
   struct gkyl_moment_app *app, struct moment_species *sp
 );
 
+/**
+ * Boundary condition of the surface of the masked (excised) cells for an equation object.
+ *
+ * @param eqn Equation object.
+ * @return That of a general relativistic equation object; a copy for the others.
+ */
+enum gkyl_wv_excision_bc moment_species_excision_bc(const struct gkyl_wv_eqn *eqn);
+
 // Apply BCs to species data "f"
 void moment_species_apply_bc(
   gkyl_moment_app *app, double tcurr, const struct moment_species *sp, struct gkyl_array *f
