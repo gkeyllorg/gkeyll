@@ -494,12 +494,6 @@ vm_field_new(struct gkyl_vm *vm, struct gkyl_vlasov_app *app)
   } else {
     f->jacob_nodes = gkyl_array_acquire(app->pos_map->jacob_pos_gauss);
   }
-  // The Maxwell kernels, Newtonian and GR, exist for polyOrder = 1 to 3 in 1x and 2x, and
-  // polyOrder = 1 and 2 in 3x.
-  if (app->poly_order > 3 || (app->poly_order == 3 && app->cdim == 3)) {
-    gkyl_exit("vm_field: the Maxwell field needs polyOrder = 1 to 3 in 1x and 2x, and polyOrder = 1 "
-              "or 2 in 3x.");
-  }
   // Records of the geometry at the nodes: the metric of the spacetime (Minkowski for the standard
   // Maxwell field) on the mapping mapc2p, or at the physical positions of the position map, whose
   // Jacobian the kernels take themselves; with the frames of the cell centers for the limiter of

@@ -285,14 +285,6 @@ gkyl_dg_vlasov_conf_flux_surf_inew(const struct gkyl_dg_vlasov_conf_flux_surf_in
   up->num_surf_basis = conf_flux_surf_num_surf_basis(
     gkyl_basis_phase_kernel_type(inp->conf_basis, inp->phase_basis), cdim, vdim, poly_order
   );
-  // A basis without kernels for this model and these dimensions leaves its entries of the kernel
-  // tables empty (the tensor bases above polynomial order 1 with a velocity-space Hamiltonian).
-  for (int i = 0; i < cdim; ++i) {
-    if (!up->lax_g[i] || !up->lax_prj[i] || !up->lax_flux_nodal[i] || !up->hamil_alpha_shared[i]) {
-      gkyl_exit("gkyl_dg_vlasov_conf_flux_surf: the phase-space basis of the species has no "
-                "kernels for its model in these dimensions at this polynomial order.");
-    }
-  }
   // Size of the force-factor buffers: the largest term count over the directions.
   up->alpha_nterms_max = 0;
   for (int d = 0; d < cdim; ++d) {

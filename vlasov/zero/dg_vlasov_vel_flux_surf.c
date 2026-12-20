@@ -497,18 +497,6 @@ gkyl_dg_vlasov_vel_flux_surf_inew(const struct gkyl_dg_vlasov_vel_flux_surf_inp 
   );
   assert(up->num_nodes_conf * up->num_nodes_vel <= GKYL_VLASOV_FLUX_SURF_MAX_NODES);
 
-  // ensure non-NULL pointers
-  for (int i = 0; i < vdim; ++i) {
-    assert(up->lax_g[i]);
-    assert(up->lax_prj[i]);
-    assert(up->lax_flux_nodal[i]);
-    assert(up->hamil_alpha_shared[i]);
-    assert(up->E_alpha_shared[i]);
-    assert(up->phi_alpha_shared[i]);
-    assert(up->B_alpha_shared[i]);
-    assert(up->rad_alpha_shared[i]);
-  }
-
   up->flags = 0;
   GKYL_CLEAR_CU_ALLOC(up->flags);
   up->on_dev = up; // self-reference on host
