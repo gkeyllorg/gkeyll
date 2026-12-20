@@ -177,63 +177,74 @@ struct gk_geometry *
 gkyl_gk_geometry_tok_new(struct gkyl_gk_geometry_inp *geometry_inp)
 {
   struct gk_geometry *gk_geom_3d;
-  struct gk_geometry *gk_geom;
 
   if (geometry_inp->position_map->id == GKYL_PMAP_XPT_COMPRESSION) {
-    double zcenter, zcut, len;
-    switch (geometry_inp->tok_grid_info.ftype) {
+    struct gkyl_efit *efit = gkyl_efit_new(&geometry_inp->efit_info);
+    const struct gkyl_tok_geo_grid_inp *block = &geometry_inp->tok_grid_info;
+    // Compression acts on the complete block, including when the simulation grids only part of it.
+    double lo = block->arc_frac_valid ? block->block_theta_lo : geometry_inp->geo_grid.lower[2];
+    double up = block->arc_frac_valid ? block->block_theta_up : geometry_inp->geo_grid.upper[2];
+    const double width = up - lo;
+    // Reference theta runs from first to last when poloidal flux increases outward.
+    // Reversing the field exchanges the computational ends of the same physical block.
+    bool forward = efit->sibry > efit->simag;
+    double first = forward ? lo : up, last = forward ? up : lo;
+    double zcut = 0.5 * width, zcenter = lo + zcut; // Compress both ends by default.
+    switch (block->ftype) {
       case GKYL_GEOMETRY_TOKAMAK_DN_SOL_OUT_MID:
       case GKYL_GEOMETRY_TOKAMAK_DN_SOL_IN_MID:
-        len = geometry_inp->tok_grid_info.half_domain ?
-                2.0 * (geometry_inp->geo_grid.upper[2] - geometry_inp->geo_grid.lower[2]) :
-                geometry_inp->geo_grid.upper[2] - geometry_inp->geo_grid.lower[2];
-        zcut = len / 2.0;
-        zcenter = 0.0;
+        if (block->half_domain) {
+          zcut = width;
+          zcenter = block->ftype == GKYL_GEOMETRY_TOKAMAK_DN_SOL_OUT_MID ? last : first;
+        }
+        if (!block->arc_frac_valid) {
+          zcenter = 0.0; // Midplane in the original global theta coordinates.
+        }
         break;
       case GKYL_GEOMETRY_TOKAMAK_CORE_R:
       case GKYL_GEOMETRY_TOKAMAK_CORE:
       case GKYL_GEOMETRY_TOKAMAK_LSN_SOL_MID:
-        len = geometry_inp->tok_grid_info.half_domain ?
-                2.0 * (geometry_inp->geo_grid.upper[2] - geometry_inp->geo_grid.lower[2]) :
-                geometry_inp->geo_grid.upper[2] - geometry_inp->geo_grid.lower[2];
-        zcenter = geometry_inp->geo_grid.lower[2] + len / 2.0;
-        zcut = len / 2.0;
-        break;
       case GKYL_GEOMETRY_TOKAMAK_CORE_L:
-        len = geometry_inp->tok_grid_info.half_domain ?
-                2.0 * (geometry_inp->geo_grid.upper[2] - geometry_inp->geo_grid.lower[2]) :
-                geometry_inp->geo_grid.upper[2] - geometry_inp->geo_grid.lower[2];
-        zcenter = geometry_inp->geo_grid.upper[2] - len / 2.0;
-        zcut = len / 2.0;
+        if (block->half_domain) {
+          zcut = width;
+          zcenter = block->ftype == GKYL_GEOMETRY_TOKAMAK_CORE_L ? first : last;
+        }
         break;
       case GKYL_GEOMETRY_TOKAMAK_PF_LO_R:
       case GKYL_GEOMETRY_TOKAMAK_PF_UP_L:
       case GKYL_GEOMETRY_TOKAMAK_DN_SOL_OUT_LO:
       case GKYL_GEOMETRY_TOKAMAK_DN_SOL_IN_UP:
       case GKYL_GEOMETRY_TOKAMAK_LSN_SOL_LO:
-        len = geometry_inp->geo_grid.upper[2] - geometry_inp->geo_grid.lower[2];
-        zcenter = geometry_inp->position_map->xpt_ctx->compress_divertor ?
-                    geometry_inp->geo_grid.lower[2] + len / 2.0 :
-                    geometry_inp->geo_grid.lower[2];
-        zcut = geometry_inp->position_map->xpt_ctx->compress_divertor ? len / 2.0 : len;
+        if (!geometry_inp->position_map->xpt_ctx->compress_divertor) {
+          zcut = width;
+          zcenter = first; // Plate at the first end, X-point at the last.
+        }
         break;
       case GKYL_GEOMETRY_TOKAMAK_PF_LO_L:
       case GKYL_GEOMETRY_TOKAMAK_PF_UP_R:
       case GKYL_GEOMETRY_TOKAMAK_DN_SOL_OUT_UP:
       case GKYL_GEOMETRY_TOKAMAK_DN_SOL_IN_LO:
       case GKYL_GEOMETRY_TOKAMAK_LSN_SOL_UP:
-        len = geometry_inp->geo_grid.upper[2] - geometry_inp->geo_grid.lower[2];
-        zcenter = geometry_inp->position_map->xpt_ctx->compress_divertor ?
-                    geometry_inp->geo_grid.upper[2] - len / 2.0 :
-                    geometry_inp->geo_grid.upper[2];
-        zcut = geometry_inp->position_map->xpt_ctx->compress_divertor ? len / 2.0 : len;
+        if (!geometry_inp->position_map->xpt_ctx->compress_divertor) {
+          zcut = width;
+          zcenter = last; // Plate at the last end, X-point at the first.
+        }
         break;
       default:
+        // Radial-only separatrix compression does not need a poloidal X-point location.
+        if (geometry_inp->position_map->xpt_ctx->compression_factor != 0.0) {
+          char msg[128];
+          snprintf(
+            msg, sizeof msg,
+            "Poloidal X-point compression is unsupported for tokamak block type %d.", block->ftype
+          );
+          gkyl_efit_release(efit);
+          gkyl_exit(msg);
+        }
         break;
     }
 
     double w = geometry_inp->geo_grid.upper[0] - geometry_inp->geo_grid.lower[0];
-    struct gkyl_efit *efit = gkyl_efit_new(&geometry_inp->efit_info);
     double psisep = geometry_inp->tok_grid_info.use_cubics ? efit->psisep_cubic : efit->psisep;
     gkyl_efit_release(efit);
     gkyl_position_map_set_compression(geometry_inp->position_map, zcut, zcenter, w, psisep);
@@ -241,20 +252,8 @@ gkyl_gk_geometry_tok_new(struct gkyl_gk_geometry_inp *geometry_inp)
              geometry_inp->position_map->id == GKYL_PMAP_CONSTANT_DB_NUMERIC) {
     // First construct the uniform 3d geometry
     gk_geom_3d = gk_geometry_tok_init(geometry_inp, true);
-    // The array mc2nu is computed using the uniform geometry, so we need to deflate it
-    // Must deflate the 3D uniform geometry in order for the allgather to work
-    if (geometry_inp->grid.ndim < 3) {
-      gk_geom = gkyl_gk_geometry_deflate(gk_geom_3d, geometry_inp);
-    } else {
-      gk_geom = gkyl_gk_geometry_acquire(gk_geom_3d);
-    }
-
-    gkyl_position_map_set_bmag(
-      geometry_inp->position_map, geometry_inp->comm, gk_geom->geo_int.bmag
-    );
-
-    gkyl_gk_geometry_release(gk_geom_3d); // release temporary 3d geometry
-    gkyl_gk_geometry_release(gk_geom); // release 3d geometry
+    gk_geometry_set_position_map_bmag(geometry_inp, gk_geom_3d);
+    gkyl_gk_geometry_release(gk_geom_3d);
   }
   // Construct the non-uniform grid
   gk_geom_3d = gk_geometry_tok_init(geometry_inp, true);
@@ -263,11 +262,22 @@ gkyl_gk_geometry_tok_new(struct gkyl_gk_geometry_inp *geometry_inp)
 
 void
 gkyl_gk_geometry_tok_set_grid_extents(
-  struct gkyl_efit_inp efit_info, struct gkyl_tok_geo_grid_inp grid_info, double *theta_lo,
+  struct gkyl_efit_inp efit_info, struct gkyl_tok_geo_grid_inp *grid_info, double *theta_lo,
   double *theta_up
 )
 {
-  struct gkyl_tok_geo *geo = gkyl_tok_geo_new(&efit_info, &grid_info);
-  gkyl_tok_geo_set_extent(&grid_info, geo, theta_lo, theta_up);
+  struct gkyl_tok_geo *geo = gkyl_tok_geo_new(&efit_info, grid_info);
+  gkyl_tok_geo_set_extent(grid_info, geo, theta_lo, theta_up);
   gkyl_tok_geo_release(geo);
+}
+
+double
+gkyl_gk_geometry_tok_separatrix_arc(
+  struct gkyl_efit_inp efit_info, const struct gkyl_tok_geo_grid_inp *grid_info
+)
+{
+  struct gkyl_tok_geo *geo = gkyl_tok_geo_new(&efit_info, grid_info);
+  double arc = gkyl_tok_geo_separatrix_arc(grid_info, geo);
+  gkyl_tok_geo_release(geo);
+  return arc;
 }
