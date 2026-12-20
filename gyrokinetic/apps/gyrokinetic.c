@@ -301,8 +301,11 @@ gyrokinetic_prepare_miller(struct gkyl_gk *gk)
 
   double theta_bounds[2];
   if (inp.input_coord_limits_type[2] == GKYL_GK_GEOMETRY_COORD_PARALLEL_THETA_MILLER) {
-    theta_bounds[0] = gkyl_gen_miller_eqdsk_theta_tok_at_theta(&inp, gk->lower[2]);
-    theta_bounds[1] = gkyl_gen_miller_eqdsk_theta_tok_at_theta(&inp, gk->upper[2]);
+    // Use the middle minor radius as the reference surface of the binormal extent.
+    double rminor_mid = 0.5 * (gkyl_gen_miller_eqdsk_r_at_psi(generator, psi_bounds[0]) +
+                               gkyl_gen_miller_eqdsk_r_at_psi(generator, psi_bounds[1]));
+    theta_bounds[0] = gkyl_gen_miller_eqdsk_theta_tok_at_theta(&inp, rminor_mid, gk->lower[2]);
+    theta_bounds[1] = gkyl_gen_miller_eqdsk_theta_tok_at_theta(&inp, rminor_mid, gk->upper[2]);
     if (gk->lower[2] < gk->upper[2] && theta_bounds[0] > theta_bounds[1]) {
       double swap = theta_bounds[0];
       theta_bounds[0] = theta_bounds[1];
@@ -1803,11 +1806,25 @@ gyrokinetic_app_geometry_copy_and_write_surf(
 {
   gkyl_array_copy(arr_host, arr);
 
+  // The input stores the surface expansion at the lower face of each cell, with
+  // the upper face of the last cell in the upper ghost cell. Write the lower
+  // face of each cell in the first half of the coefficients, and its upper face
+  // (the lower face of the next cell along dir) in the second half.
   gkyl_array_set_offset(arr_host_doubled, 1.0, arr_host, 0);
-  gkyl_array_copy_range_to_range(
-    arr_host, arr_host, &app->local_upper_skin[dir], &app->local_upper_ghost[dir]
-  );
-  gkyl_array_set_offset(arr_host_doubled, 1.0, arr_host, arr_host->ncomp);
+  struct gkyl_range_iter iter;
+  gkyl_range_iter_init(&iter, &app->local);
+  while (gkyl_range_iter_next(&iter)) {
+    int idx_next[GKYL_MAX_CDIM];
+    gkyl_copy_int_arr(app->cdim, iter.idx, idx_next);
+    idx_next[dir] += 1;
+
+    const double *upper_face =
+      gkyl_array_cfetch(arr_host, gkyl_range_idx(&app->local_ext, idx_next));
+    double *doubled = gkyl_array_fetch(arr_host_doubled, gkyl_range_idx(&app->local, iter.idx));
+    for (int k = 0; k < arr_host->ncomp; ++k) {
+      doubled[arr_host->ncomp + k] = upper_face[k];
+    }
+  }
 
   const char *fmt = "%s-geo_surf%d_%s.gkyl";
   int sz = gkyl_calc_strlen(fmt, app->name, dir, varNm);

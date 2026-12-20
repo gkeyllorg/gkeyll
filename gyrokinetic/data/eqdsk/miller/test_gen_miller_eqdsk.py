@@ -84,7 +84,7 @@ class TestMiller(unittest.TestCase):
     cls.circle = MillerEquilibrium(MillerGeometry(2.0, 1.5, 2.5), lambda R: 2.0,
                                    guard_fraction=0.25)
     cls.examples = {}
-    for name in ("ltx", "d3d", "tcv"):
+    for name in ("ltx", "d3d", "tcv", "tcv_shaping"):
       geometry, q, bounds, _ = load_input(HERE/f"miller_inp_{name}.py")
       cls.examples[name] = MillerEquilibrium(geometry, q, bounds)
 
@@ -164,6 +164,76 @@ class TestMiller(unittest.TestCase):
       np.testing.assert_allclose(g.r_at_R_omp(g.R_omp_at_r(radii)), radii, atol=1e-14)
       psi = eq.psi_at_r(radii)
       self.assertTrue(np.all(np.diff(psi) > 0))
+
+  def test_profile_derivatives(self):
+    """Check shaping derivatives, the one-sided edge stencil, and the frozen exterior."""
+    largest = []
+
+    def kappa(r):
+      """Pedestal-like elongation recording the largest radius requested."""
+      largest.append(np.max(r))
+      return 1.5 + 0.2*np.tanh((r-0.5)/0.1)
+
+    g = MillerGeometry(2.0, 1.5, 2.5, kappa=kappa, delta=lambda r: 0.1-0.6*r+0.3*r*r,
+                       a_shift=lambda r: 0.4+0.5*r-0.2*r*r)
+    r_max = 0.55
+    radius = np.linspace(0, r_max, 12)
+    largest.clear()
+    kappa_values, _, _, rdkappa, rdeta, rda_shift = g.shape_at_r(radius, r_max)
+    delta = 0.1-0.6*radius+0.3*radius**2
+    np.testing.assert_allclose(rdkappa, 2*radius/np.cosh((radius-0.5)/0.1)**2, atol=1e-8)
+    np.testing.assert_allclose(rdeta, radius*(0.6*radius-0.6)/np.sqrt(1-delta**2), atol=1e-9)
+    np.testing.assert_allclose(rda_shift, radius*(0.5-0.4*radius), atol=1e-9)
+    outside = g.shape_at_r(2*r_max, r_max)
+    self.assertEqual(outside[0], kappa_values[-1])
+    self.assertEqual(outside[3:], (0, 0, 0))
+    self.assertLessEqual(max(largest), r_max)
+
+  def test_radial_elongation_flux(self):
+    """Compare concentric ellipses with elongation c0+c2*r^2 to the exact flux."""
+    c0, c2, R0 = 1.2, 0.8, 2.0
+    eq = MillerEquilibrium(MillerGeometry(R0, 1.5, 2.5, kappa=lambda r: c0+c2*r*r), lambda R: 2.0)
+    radius = np.linspace(0, eq.rminor_guard, 101)
+    root = np.sqrt(R0**2-radius**2)
+    exact = eq.geometry.F/2*(c0*(R0-root)+c2*(R0**2*(R0-root)-R0**3+root**3+R0*radius**2))
+    np.testing.assert_allclose(eq.psi_at_r(radius), exact, rtol=0, atol=1e-9*eq.psi_boundary)
+
+  def test_constant_profiles_match_scalars(self):
+    """Callables returning constants must reproduce the scalar parametrization."""
+    scalar = self.examples["tcv"]
+    geometry = replace(scalar.geometry, kappa=lambda r: 1.4, delta=lambda r: -0.38,
+                       a_shift=lambda r: 0.5)
+    eq = MillerEquilibrium(geometry, scalar.q, scalar.bounds)
+    self.assertAlmostEqual(eq.psi_boundary/scalar.psi_boundary, 1, delta=1e-12)
+    R, Z = scalar.geometry.RZ_at_rtheta(0.9*scalar.a, np.linspace(-3, 3, 13))
+    np.testing.assert_allclose(eq.rtheta_at_RZ(R, Z), scalar.rtheta_at_RZ(R, Z), atol=1e-13)
+    self.assertEqual(eq.rtheta_at_RZ(geometry.Rmajor_axis, geometry.Zvert_axis)[0], 0)
+
+  def test_invalid_profiles(self):
+    """Verify rejection of invalid shaping and of surfaces folded by profile gradients."""
+    for profile in (dict(kappa=lambda r: 1-2*r), dict(kappa=lambda r: 2-3.2*r),
+                    dict(delta=lambda r: 1.95*r)):
+      with self.assertRaises(ValueError):
+        MillerEquilibrium(MillerGeometry(2.0, 1.5, 2.5, **profile), lambda R: 2.0)
+    # R_omp = 2+r-r^3 turns at r=1/sqrt(3), where a_shift*r/Rmajor_axis = 2/3 < 1.
+    g = MillerGeometry(2.0, 1.5, 2.3, a_shift=lambda r: 4*r)
+    self.assertAlmostEqual(float(g.r_at_R_omp(2.56-0.56**3)), 0.56, delta=1e-12)
+    with self.assertRaises(ValueError):
+      g.r_at_R_omp(2.39)
+    with self.assertRaises(ValueError):
+      MillerEquilibrium(g, lambda R: 2.0, (2.1, 2.56-0.56**3))
+
+  def test_shaping_metadata(self):
+    """Check that JSON metadata tabulates callable profiles."""
+    eq = self.examples["tcv_shaping"]
+    metadata = json.loads(json.dumps(summary(eq, sample_eqdsk(eq)), allow_nan=False))
+    self.assertIsInstance(metadata["geometry"]["kappa"], str)
+    self.assertEqual(metadata["geometry"]["a_shift"], 0.5)
+    axis, guard = metadata["radial_table"][0], metadata["radial_table"][-1]
+    self.assertAlmostEqual(axis["kappa"], 1.2, places=12)
+    self.assertAlmostEqual(axis["delta"], 0, places=12)
+    self.assertAlmostEqual(guard["kappa"], 1.4+0.2*(guard["r"]/eq.a-1), places=12)
+    self.assertAlmostEqual(guard["delta"], -0.38*guard["r"]/eq.a, places=12)
 
   def test_ltx_replacement_q_and_shear(self):
     """Verify that the replacement LTX profile preserves LCFS q and magnetic shear."""

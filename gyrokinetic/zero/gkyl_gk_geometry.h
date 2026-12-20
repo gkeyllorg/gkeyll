@@ -518,7 +518,8 @@ void gkyl_gk_geometry_geo_int_comp2tor_coords(
  *
  * @param geo Non-NULL, borrowed host geometry (e.g. from set_gk_geometry).
  * @param xc Computational coordinates within the local interior domain.
- * @param miller Non-NULL axis and shape parameters; kappa=0 selects 1, as in the generator.
+ * @param miller Non-NULL axis and shaping profiles; a NULL kappa selects 1, as in the generator.
+ * The profiles may be evaluated slightly beyond the inferred minor radius.
  * The field, safety factor, LCFS, and grid parameters are unused.
  * @param out Three Miller coordinates (r,theta,phi) [m,rad,rad].
  */
