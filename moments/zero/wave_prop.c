@@ -420,7 +420,8 @@ gkyl_wave_prop_advance(
 
   double ql_local[meqn], qr_local[meqn];
   double fjump_local[meqn];
-  double waves_local[meqn * mwaves];
+  // Sized for all waves of the equation: the low-order flux takes the first two.
+  double waves_local[meqn * wv->equation->num_waves];
   double amdq_local[meqn], apdq_local[meqn];
   double delta[meqn];
 
@@ -514,6 +515,17 @@ gkyl_wave_prop_advance(
               gkyl_wv_eqn_flux_jump(wv->equation, ql_local, qr_local, delta);
             }
 
+            // The low-order flux of the positivity sweep may have two waves only (the contract of
+            // GKYL_WV_LOW_ORDER_FLUX): the others start at zero, not at those of the first sweep,
+            // which the CFL check would read with the face scaling applied twice.
+            if (ftype == GKYL_WV_LOW_ORDER_FLUX) {
+              for (int mw = 2; mw < mwaves; ++mw) {
+                s[mw] = 0.0;
+                for (int m = 0; m < meqn; ++m) {
+                  waves_local[mw * meqn + m] = 0.0;
+                }
+              }
+            }
             double my_max_speed = gkyl_wv_eqn_waves(
               wv->equation, ftype, delta, ql_local, qr_local, phil[0], phir[0], waves_local, s
             );
@@ -678,12 +690,23 @@ gkyl_wave_prop_advance(
             idxl[dir] = i;
             long cidx = gkyl_range_idx(update_range, idxl);
             const double *qt = gkyl_array_cfetch(qout, cidx);
-            // An equation that takes the geometry of the face checks the state in the frame
-            // of the lower face of the cell; its masked cells hold no state and are not checked.
-            wv->set_face_geom(wv->equation, gkyl_wave_geom_get(wv->geom, idxl), dir);
+            // An equation that takes the geometry of the face checks the state in the frames of
+            // both faces of the cell, whose fluxes its update takes (one face alone would make
+            // the check differ between mirror-image cells); its masked cells hold no state and
+            // are not checked.
             const double *phic = gkyl_array_cfetch(phi, cidx);
             bool is_checked = phic[0] > 0.0 || wv->masked_update_fac != 0.0;
-            if (is_checked && !gkyl_wv_eqn_check_inv(wv->equation, qt)) {
+            bool is_admissible = true;
+            if (is_checked) {
+              wv->set_face_geom(wv->equation, gkyl_wave_geom_get(wv->geom, idxl), dir);
+              is_admissible = gkyl_wv_eqn_check_inv(wv->equation, qt);
+              if (is_admissible && wv->set_face_geom != wave_prop_set_face_geom_none) {
+                idxr[dir] = i + 1; // cell that owns the upper face
+                wv->set_face_geom(wv->equation, gkyl_wave_geom_get(wv->geom, idxr), dir);
+                is_admissible = gkyl_wv_eqn_check_inv(wv->equation, qt);
+              }
+            }
+            if (!is_admissible) {
               double *redo_fluct_l = gkyl_array_fetch(wv->redo_fluct, gkyl_ridx(slice_range, i));
               double *redo_fluct_r =
                 gkyl_array_fetch(wv->redo_fluct, gkyl_ridx(slice_range, i + 1));

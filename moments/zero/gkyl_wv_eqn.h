@@ -5,7 +5,9 @@
 #include <gkyl_util.h>
 #include <gkyl_evalf_def.h>
 
-// Flux type for use in wave/qfluct methods
+// Flux type for use in wave/qfluct methods. The low-order flux has (at most) two waves, in the first
+// two places of the waves and speeds: wave_prop reads only those with force_low_order_flux, and in
+// its positivity sweep the others start at zero.
 enum gkyl_wv_flux_type { GKYL_WV_HIGH_ORDER_FLUX, GKYL_WV_LOW_ORDER_FLUX };
 
 // Forward declare for use in function pointers
