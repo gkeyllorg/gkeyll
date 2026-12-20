@@ -328,19 +328,18 @@ blackhole_excision_region(
   double pos_y = blackhole->pos_y;
   double pos_z = blackhole->pos_z;
 
-  // The excision region is the interior of the outer horizon, r <= r+ = M (1 + sqrt(1 - spin^2)),
-  // with r the Kerr-Schild radius: the root of r^4 - (X^2 + Y^2 + Z^2 - a^2) r^2 - a^2 Z^2 = 0,
-  // a = M spin and (X, Y, Z) the position relative to the black hole. The coordinate ball of the
-  // same radius lies inside it and, in the equatorial plane, approaches the ring singularity
-  // X^2 + Y^2 = a^2 as the spin approaches 1.
+  // The excision region is r <= excision_radius (by default the outer horizon,
+  // r+ = M (1 + sqrt(1 - spin^2))), with r the Kerr-Schild radius: the root of
+  // r^4 - (X^2 + Y^2 + Z^2 - a^2) r^2 - a^2 Z^2 = 0, a = M spin and (X, Y, Z) the position
+  // relative to the black hole. The coordinate ball of the same radius lies inside it and, in the
+  // equatorial plane, approaches the ring singularity X^2 + Y^2 = a^2 as the spin approaches 1.
   double mspin_sq = (mass * spin) * (mass * spin);
   double pos_sq_z = (z - pos_z) * (z - pos_z);
   double norm_sq = ((x - pos_x) * (x - pos_x)) + ((y - pos_y) * (y - pos_y)) + pos_sq_z;
   double disc = sqrt(((norm_sq - mspin_sq) * (norm_sq - mspin_sq)) + (4.0 * mspin_sq * pos_sq_z));
   double rad_sq = 0.5 * (norm_sq - mspin_sq + disc);
-  double rad_horizon = mass * (1.0 + sqrt(1.0 - (spin * spin)));
 
-  *in_excision_region = rad_sq <= rad_horizon * rad_horizon;
+  *in_excision_region = rad_sq <= blackhole->excision_radius * blackhole->excision_radius;
 }
 
 // Kerr-Schild form gamma_ij = delta_ij + 2 H l_i l_j, alpha = (1 + 2 H)^(-1/2),
@@ -429,10 +428,8 @@ blackhole_metric_point(
   }
 }
 
-// The Cartesian-like coordinates are those of the spheroidal chart with parameter a = M spin,
-// whose (r, theta) are the Boyer-Lindquist ones. Its phi and the Kerr-Schild time differ from the
-// Boyer-Lindquist ones by functions of r: dphi_BL = dphi - (a / Delta) dr and
-// dt_BL = dt - (2 M r / Delta) dr, Delta = r^2 - 2 M r + a^2.
+// The Cartesian-like coordinates and the time are the ingoing Kerr ones: (r, theta, phi) are the
+// coordinates of the spheroidal chart with parameter a = M spin.
 static void
 blackhole_hole_point(
   const struct gkyl_gr_spacetime *spacetime, const double t, const double x, const double y,
@@ -441,24 +438,24 @@ blackhole_hole_point(
 {
   const struct gr_blackhole *blackhole = container_of(spacetime, struct gr_blackhole, spacetime);
 
-  double mass = blackhole->mass;
   double mspin = blackhole->mass * blackhole->spin;
   double pos[3] = {x - blackhole->pos_x, y - blackhole->pos_y, z - blackhole->pos_z};
   double chart_pos[3], cart_pos[3], jac[3][3], jac_inv[3][3], hess[3][3][3];
   gkyl_chart_from_cart(GKYL_CHART_SPHEROIDAL, mspin, pos, chart_pos);
   gkyl_chart_to_cart(GKYL_CHART_SPHEROIDAL, mspin, chart_pos, cart_pos, jac, jac_inv, hess);
 
-  double rad = chart_pos[0];
-  double delta = (rad * rad) - (2.0 * mass * rad) + (mspin * mspin);
-
-  *hole_point =
-    (struct gkyl_gr_hole_point){.mass = mass, .mspin = mspin, .rad = rad, .theta = chart_pos[1]};
+  *hole_point = (struct gkyl_gr_hole_point){
+    .mass = blackhole->mass,
+    .mspin = mspin,
+    .rad = chart_pos[0],
+    .theta = chart_pos[1],
+    .rot = {-pos[1], pos[0], 0.0},
+  };
   hole_point->jac[0][0] = 1.0;
-  for (int j = 0; j < 3; j++) {
-    hole_point->jac[0][j + 1] = -((2.0 * mass * rad) / delta) * jac_inv[0][j];
-    hole_point->jac[1][j + 1] = jac_inv[0][j];
-    hole_point->jac[2][j + 1] = jac_inv[1][j];
-    hole_point->jac[3][j + 1] = jac_inv[2][j] - ((mspin / delta) * jac_inv[0][j]);
+  for (int i = 0; i < 3; i++) {
+    for (int j = 0; j < 3; j++) {
+      hole_point->jac[i + 1][j + 1] = jac_inv[i][j];
+    }
   }
 }
 
@@ -503,6 +500,10 @@ gkyl_gr_blackhole_inew(const struct gkyl_gr_blackhole_inp *inp)
   gr_blackhole->pos_x = inp->pos_x;
   gr_blackhole->pos_y = inp->pos_y;
   gr_blackhole->pos_z = inp->pos_z;
+
+  gr_blackhole->excision_radius = inp->excision_radius > 0.0 ?
+                                    inp->excision_radius :
+                                    inp->mass * (1.0 + sqrt(1.0 - (inp->spin * inp->spin)));
 
   gr_blackhole->spacetime.spatial_metric_tensor_func = blackhole_spatial_metric_tensor;
   gr_blackhole->spacetime.spacetime_metric_tensor_func = blackhole_spacetime_metric_tensor;

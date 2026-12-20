@@ -440,3 +440,14 @@ void gkyl_root_isolation_from_intervals_via_ridders(
  * @param pr Memory to release.
  */
 void gkyl_poly_roots_release(struct gkyl_poly_roots *pr);
+
+/**
+ * Modified Bessel function of the second kind times exp(x), exp(x) K_order(x), for x > 0 and a
+ * real order: the integral over t from 0 to infinity of exp(-x (cosh(t) - 1)) cosh(order t), by
+ * the trapezoidal rule, which converges geometrically for this integrand (to round-off here).
+ *
+ * @param order Order of the function.
+ * @param x Argument (positive).
+ * @return exp(x) K_order(x).
+ */
+double gkyl_math_bessel_k_scaled(double order, double x);

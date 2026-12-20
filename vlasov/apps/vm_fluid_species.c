@@ -2642,6 +2642,30 @@ vm_fluid_species_calc_wall_loss(gkyl_vlasov_app *app, struct vm_fluid_species *f
   gkyl_comm_allreduce_host(app->comm, GKYL_DOUBLE, GKYL_SUM, 1, &loss_local, &f->wall_loss_rate);
 }
 
+// Stationary state of a general relativistic fluid as its initial condition: the conserved state
+// of the species, sqrt(gamma) times it, at the coordinates of the chart, as an init function
+// gives it.
+static void
+vm_fluid_species_stationary_init(struct gkyl_vlasov_app *app, struct vm_fluid_species *f)
+{
+  bool is_gr_fluid = f->eqn_type == GKYL_EQN_GR_EULER || f->eqn_type == GKYL_EQN_GR_ULTRA_REL_EULER;
+  if (!is_gr_fluid || !app->vm_geom->spacetime) {
+    gkyl_exit("vm_fluid_species: a stationary state (GKYL_PROJ_GR_STATIONARY) is the initial "
+              "condition of a general relativistic fluid species on a spacetime.");
+  }
+  // Deferred, not fundamental: the states at rest and the electric field of a state are those of
+  // the frame that does not rotate.
+  if (app->vm_geom->chart_ctx.frame_rotation != 0.0) {
+    gkyl_exit("vm_fluid_species: a stationary state (GKYL_PROJ_GR_STATIONARY) does not take a "
+              "rotating frame.");
+  }
+  struct gkyl_gr_stationary_inp inp = f->info.stationary;
+  inp.chart_ctx = app->vm_geom->chart_ctx;
+  f->stationary = gkyl_gr_stationary_cons_new(&inp, f->info.equation);
+  f->info.init = gkyl_gr_stationary_cons_eval;
+  f->info.ctx = f->stationary;
+}
+
 // initialize fluid species object
 void
 vm_fluid_species_init(struct gkyl_vm *vm, struct gkyl_vlasov_app *app, struct vm_fluid_species *f)
@@ -2652,6 +2676,10 @@ vm_fluid_species_init(struct gkyl_vm *vm, struct gkyl_vlasov_app *app, struct vm
   f->can_pb_alpha_cfl_rate = 0.0; // Only Hasegawa-Wakatani sets a nonzero rate below.
   // Setup equation-specific memory and equation type/number of equations based on input table
   f->eqn_type = f->info.equation->type;
+  f->stationary = 0;
+  if (f->info.proj_id == GKYL_PROJ_GR_STATIONARY) {
+    vm_fluid_species_stationary_init(app, f);
+  }
   // The mapping mapc2p and the charts of flat space (Euler and isothermal Euler fluids). The
   // general relativistic fluids take the metric of the spacetime of the app in its chart
   // (vm_geom), on the mapping mapc2p at the coordinates of the chart the map gives.
@@ -3550,6 +3578,9 @@ vm_fluid_species_release(const gkyl_vlasov_app *app, struct vm_fluid_species *f)
   // along with other equation specific data.
   gkyl_wv_eqn_release(f->equation);
   f->release_func(app, f);
+  if (f->stationary) {
+    gkyl_gr_stationary_cons_release(f->stationary);
+  }
   vm_fluid_species_coll_cross_release(app, &f->coll_cross);
 
   // Release solver and fluid arrays for update.

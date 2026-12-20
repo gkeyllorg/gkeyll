@@ -15,6 +15,8 @@ struct gr_blackhole {
   double pos_x; // Position of the black hole (x-direction).
   double pos_y; // Position of the black hole (y-direction).
   double pos_z; // Position of the black hole (z-direction).
+
+  double excision_radius; // Kerr-Schild radius of the surface of the excision region.
 };
 
 // Input context, packaged as a struct.
@@ -27,6 +29,9 @@ struct gkyl_gr_blackhole_inp {
   double pos_x; // Position of the black hole (x-direction).
   double pos_y; // Position of the black hole (y-direction).
   double pos_z; // Position of the black hole (z-direction).
+
+  // Kerr-Schild radius of the surface of the excision region (0: the outer horizon).
+  double excision_radius;
 };
 
 /**

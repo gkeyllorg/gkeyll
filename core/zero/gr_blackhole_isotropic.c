@@ -127,7 +127,8 @@ blackhole_isotropic_metric_point(
 }
 
 // (rho, theta, phi) are the spherical coordinates of the Cartesian-like ones; theta, phi and the
-// time are the Boyer-Lindquist ones, and dr = (1 - (M^2 - a^2) / (4 rho^2)) drho.
+// time are the Boyer-Lindquist ones, and dr = (1 - (M^2 - a^2) / (4 rho^2)) drho. The ingoing Kerr
+// time and angle have dt_Kerr = dt + (2 M r / Delta) dr and dphi_Kerr = dphi + (a / Delta) dr.
 static void
 blackhole_isotropic_hole_point(
   const struct gkyl_gr_spacetime *spacetime, const double t, const double x, const double y,
@@ -148,19 +149,23 @@ blackhole_isotropic_hole_point(
 
   double iso_rad = chart_pos[0];
   double horizon_sq = 0.25 * ((mass * mass) - (mspin * mspin));
+  double rad = iso_rad + mass + (horizon_sq / iso_rad);
   double drad = 1.0 - (horizon_sq / (iso_rad * iso_rad));
+  double delta = (rad * rad) - (2.0 * mass * rad) + (mspin * mspin);
 
   *hole_point = (struct gkyl_gr_hole_point){
     .mass = mass,
     .mspin = mspin,
-    .rad = iso_rad + mass + (horizon_sq / iso_rad),
+    .rad = rad,
     .theta = chart_pos[1],
+    .rot = {-pos[1], pos[0], 0.0},
   };
   hole_point->jac[0][0] = 1.0;
   for (int j = 0; j < 3; j++) {
+    hole_point->jac[0][j + 1] = ((2.0 * mass * rad) / delta) * drad * jac_inv[0][j];
     hole_point->jac[1][j + 1] = drad * jac_inv[0][j];
     hole_point->jac[2][j + 1] = jac_inv[1][j];
-    hole_point->jac[3][j + 1] = jac_inv[2][j];
+    hole_point->jac[3][j + 1] = jac_inv[2][j] + ((mspin / delta) * drad * jac_inv[0][j]);
   }
 }
 

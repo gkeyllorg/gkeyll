@@ -713,6 +713,9 @@ gkyl_vlasov_app_new(struct gkyl_vm *vm)
   // the kinetic species with the triad and canonical Poisson-bracket models and the field (D, B);
   // a Poisson field with external potentials alone acts on those kinetic species. The other
   // solvers are those of flat space.
+  if (vm->spacetime.use_excision) {
+    gkyl_exit("gkyl_vlasov_app_new: the app takes no excision (spacetime.use_excision).");
+  }
   if (vm->spacetime.metric) {
     if (app->has_field && vm->field.field_id != GKYL_FIELD_GR_D_B && !is_fixed_potential) {
       gkyl_exit("gkyl_vlasov_app_new: a spacetime (spacetime.metric) takes the field (D, B) "

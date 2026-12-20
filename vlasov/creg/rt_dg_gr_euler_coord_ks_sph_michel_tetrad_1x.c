@@ -1,0 +1,221 @@
+// Michel's transonic accretion onto a Schwarzschild black hole of mass M = 1 for the general
+// relativistic Euler equations of an ideal gas, gas_gamma = 5/3, with the DG solver (1x, polynomial
+// order 1, positivity limiter, geometric source inside each stage) and HLLC in the locally flat
+// frame of each face, in the spherical chart (r), on the equator, of Kerr-Schild coordinates (alpha
+// = (1 + 2M/r)^(-1/2), beta^r = 2M/(r + 2M), gamma_rr = 1 + 2M/r, sqrt(gamma) = r^2 sin(theta)
+// sqrt(gamma_rr)). Stationary spherical flow conserves r^2 rho u^r = -Mdot and h u_t = -B, with
+// u_t^2 = 1 - 2M/r + (u^r)^2 and p = K rho^gas_gamma; the sonic point is at r = 20 (u^2 = M/(2r),
+// cs^2 = u^2/(1 - 3u^2) there) with rest-mass density 1, and the flow is supersonic inside it: the
+// state at r is the root rho below the sonic density of that radius of (B/h)^2 - Mdot^2/(rho^2 r^4)
+// - (1 - 2M/r) (bisection). It is the Michel state of gkyl_gr_stationary
+// (GKYL_GR_STATIONARY_MICHEL). The grid is uniform in r on [1, 10]; the inner edge is inside the
+// horizon (r = 2), where every characteristic leaves (copy), and the outer edge holds the exact
+// state (fixed function); to t = 20. The state is sqrt(gamma) [D, S_r, S_theta, S_phi, tau],
+// momentum index down in the basis of the chart. Variant of rt_dg_gr_euler_coord_ks_sph_michel_1x
+// with the
+// other Riemann solver. At t = 20 the L1 difference between the cell averages and the cell averages
+// of the exact solution, over the L1 norm of the latter, is 2.5e-5 (sqrt(gamma) D), 3.8e-5
+// (sqrt(gamma) S_r) and 2.0e-5 (sqrt(gamma) tau).
+
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <time.h>
+
+#include <gkyl_alloc.h>
+#include <gkyl_gr_blackhole.h>
+#include <gkyl_util.h>
+#include <gkyl_vlasov.h>
+#include <gkyl_vlasov_run.h>
+#include <gkyl_wv_gr_euler.h>
+
+#include <gkyl_null_comm.h>
+
+#ifdef GKYL_HAVE_MPI
+#include <mpi.h>
+#include <gkyl_mpi_comm.h>
+#ifdef GKYL_HAVE_NCCL
+#include <gkyl_nccl_comm.h>
+#endif
+#endif
+
+#include <rt_arg_parse.h>
+
+struct test_ctx {
+  // Physical constants (using normalized code units, c = 1).
+  double pi; // Pi.
+  double gas_gamma; // Adiabatic index.
+  double mass_bh; // Black-hole mass.
+  double r_lo; // Lower edge (inside the horizon).
+  double r_up; // Upper edge (inflow).
+  double r_sonic; // Sonic radius.
+  double rho_sonic; // Rest-mass density at the sonic radius.
+
+  // Simulation parameters.
+  int Nr; // Cell count (r-direction).
+  int poly_order; // Polynomial order.
+  double cfl_frac; // CFL coefficient.
+
+  double t_end; // Final simulation time.
+  int num_frames; // Number of output frames.
+  int field_energy_calcs; // Number of times to calculate field energy.
+  int integrated_mom_calcs; // Number of times to calculate integrated moments.
+  int integrated_L2_f_calcs; // Number of times to calculate integrated L2 norm of distribution function.
+  double dt_failure_tol; // Minimum allowable fraction of initial time-step.
+  int num_failures_max; // Maximum allowable number of consecutive small time-steps.
+};
+
+struct test_ctx
+create_ctx(void)
+{
+  // Physical constants (using normalized code units, c = 1).
+  double pi = M_PI; // Pi.
+  double gas_gamma = 5.0 / 3.0; // Adiabatic index.
+  double mass_bh = 1.0; // Black-hole mass.
+  double r_lo = 1.0; // Lower edge (inside the horizon).
+  double r_up = 10.0; // Upper edge (inflow).
+  double r_sonic = 20.0; // Sonic radius.
+  double rho_sonic = 1.0; // Rest-mass density at the sonic radius.
+
+  // Simulation parameters.
+  int Nr = 64; // Cell count (r-direction).
+  int poly_order = 1; // Polynomial order.
+  double cfl_frac = 0.9; // CFL coefficient.
+
+  double t_end = 20.0; // Final simulation time.
+  int num_frames = 1; // Number of output frames.
+  int field_energy_calcs = INT_MAX; // Number of times to calculate field energy.
+  int integrated_mom_calcs = INT_MAX; // Number of times to calculate integrated moments.
+  int integrated_L2_f_calcs =
+    INT_MAX; // Number of times to calculate integrated L2 norm of distribution function.
+  double dt_failure_tol = 1.0e-4; // Minimum allowable fraction of initial time-step.
+  int num_failures_max = 20; // Maximum allowable number of consecutive small time-steps.
+
+  struct test_ctx ctx = {
+    .pi = pi,
+    .gas_gamma = gas_gamma,
+    .mass_bh = mass_bh,
+    .r_lo = r_lo,
+    .r_up = r_up,
+    .r_sonic = r_sonic,
+    .rho_sonic = rho_sonic,
+    .Nr = Nr,
+    .poly_order = poly_order,
+    .cfl_frac = cfl_frac,
+    .t_end = t_end,
+    .num_frames = num_frames,
+    .field_energy_calcs = field_energy_calcs,
+    .integrated_mom_calcs = integrated_mom_calcs,
+    .integrated_L2_f_calcs = integrated_L2_f_calcs,
+    .dt_failure_tol = dt_failure_tol,
+    .num_failures_max = num_failures_max,
+  };
+
+  return ctx;
+}
+
+int
+main(int argc, char **argv)
+{
+  struct gkyl_app_args app_args = parse_app_args(argc, argv);
+
+#ifdef GKYL_HAVE_MPI
+  if (app_args.use_mpi) {
+    MPI_Init(&argc, &argv);
+  }
+#endif
+
+  if (app_args.trace_mem) {
+    gkyl_cu_dev_mem_debug_set(true);
+    gkyl_mem_debug_set(true);
+  }
+
+  struct test_ctx ctx = create_ctx(); // Context for initialization functions.
+
+  int NR = APP_ARGS_CHOOSE(app_args.xcells[0], ctx.Nr);
+
+  // Construct communicator for use in app.
+  struct gkyl_comm *comm = gkyl_vlasov_comms_new(app_args.use_mpi, app_args.use_gpu, false, stderr);
+
+  // Spacetime: a black hole in Kerr-Schild coordinates.
+  struct gkyl_gr_spacetime *spacetime =
+    gkyl_gr_blackhole_new(false, ctx.mass_bh, 0.0, 0.0, 0.0, 0.0);
+
+  // Fluid equations.
+  struct gkyl_wv_eqn *gr_euler = gkyl_wv_gr_euler_inew(&(struct gkyl_wv_gr_euler_inp){
+    .eos = WV_SR_EULER_EOS_IDEAL,
+    .gas_gamma = ctx.gas_gamma,
+    .rp_type = WV_GR_EULER_RP_HLLC,
+    .use_gpu = app_args.use_gpu,
+  });
+
+  struct gkyl_vlasov_fluid_species fluid = {
+    .equation = gr_euler,
+    .proj_id = GKYL_PROJ_GR_STATIONARY,
+    .stationary =
+      {.id = GKYL_GR_STATIONARY_MICHEL, .ref_dens = ctx.rho_sonic, .sonic_radius = ctx.r_sonic},
+    .bcx = {.lower = {.type = GKYL_SPECIES_COPY}, .upper = {.type = GKYL_SPECIES_FIXED_FUNC}},
+  };
+
+  // Vlasov app (fluid only).
+  struct gkyl_vm app_inp = {
+
+    .cdim = 1,
+    .vdim = 0,
+    .lower = {ctx.r_lo},
+    .upper = {ctx.r_up},
+    .cells = {NR},
+
+    // Geometry: the chart, the mapping of the grid and the kind of its edges.
+    .geometry =
+      {
+        .chart = GKYL_CHART_SPH,
+        .topology = {{.lower = GKYL_TOPOLOGY_PHYSICAL, .upper = GKYL_TOPOLOGY_PHYSICAL}},
+      },
+
+    .poly_order = ctx.poly_order,
+    .basis_type = app_args.basis_type,
+    .cfl_frac = ctx.cfl_frac,
+
+    .spacetime = {.metric = spacetime},
+
+    .num_species = 1,
+    .species = {{.name = "gr_euler", .type = GKYL_SPECIES_FLUID, .fluid = fluid}},
+
+    .skip_field = true,
+
+    .parallelism = {.use_gpu = app_args.use_gpu, .cuts = {app_args.cuts[0]}, .comm = comm},
+  };
+
+  // Set app output name from the executable name (argv[0]).
+  snprintf(app_inp.name, sizeof(app_inp.name), "%s", app_args.app_name);
+  struct gkyl_vlasov_run_inp run_inp = {
+    .app_inp = app_inp,
+    .time_stepping =
+      {
+        .t_end = ctx.t_end,
+        .num_frames = ctx.num_frames,
+        .field_energy_calcs = ctx.field_energy_calcs,
+        .integrated_mom_calcs = ctx.integrated_mom_calcs,
+        .integrated_L2_f_calcs = ctx.integrated_L2_f_calcs,
+        .dt_failure_tol = ctx.dt_failure_tol,
+        .num_failures_max = ctx.num_failures_max,
+        .is_restart = app_args.is_restart,
+        .restart_frame = app_args.restart_frame,
+        .num_steps = app_args.num_steps,
+      },
+  };
+  int status = gkyl_vlasov_run_simulation(&run_inp);
+
+  gkyl_vlasov_comms_release(comm);
+  gkyl_wv_eqn_release(gr_euler);
+  gkyl_gr_spacetime_release(spacetime);
+
+#ifdef GKYL_HAVE_MPI
+  if (app_args.use_mpi) {
+    MPI_Finalize();
+  }
+#endif
+
+  return status;
+}

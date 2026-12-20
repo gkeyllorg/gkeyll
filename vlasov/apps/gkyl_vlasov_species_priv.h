@@ -54,6 +54,7 @@
 #include <gkyl_dg_vlasov_calc_hamil.h>
 #include <gkyl_dg_vlasov_calc_radiation.h>
 #include <gkyl_dg_vlasov_conf_flux_surf.h>
+#include <gkyl_dg_vlasov_wall.h>
 #include <gkyl_dg_vlasov_vel_flux_surf.h>
 #include <gkyl_dynvec.h>
 #include <gkyl_elem_type.h>
@@ -215,6 +216,10 @@ struct vm_proj {
   // On the mapping mapc2p: the functions of the projection (the function, or the density, drift
   // and temperature of an LTE projection), taken from the coordinates of the chart.
   struct vm_map_eval_ctx map_eval[3];
+  // Stationary state of a GKYL_PROJ_GR_STATIONARY projection (0 otherwise) and the context of
+  // its functions; the projection then proceeds as that of a function or of an LTE distribution.
+  struct gkyl_gr_stationary *stationary;
+  struct gkyl_vlasov_chart_geom_stationary_ctx stationary_ctx;
   // organization of the different projection objects and the required data and solvers
   union {
     // function projection
@@ -329,6 +334,8 @@ struct vm_collisionless {
 
   struct gkyl_dg_eqn *eqn; // Vlasov equation object.
   struct gkyl_hyper_dg *slvr; // Vlasov solver.
+  // Updater of the reflecting walls of the species (NULL without one on this rank).
+  struct gkyl_dg_vlasov_wall *wall;
 
   void (*rhs_func)(
     gkyl_vlasov_app *app, struct vm_species *vms, struct vm_collisionless *cls,
@@ -563,6 +570,9 @@ struct vm_boundary_fluxes {
   struct gkyl_mom_calc *integ_moms[2 * GKYL_MAX_CDIM];
   gkyl_ghost_surf_calc *flux_slvr; // boundary flux solver
   double *red_mom; // reduction of the integrated moments of a boundary (on the device in GPU runs)
+  // Factor of the flux of each edge: 0 on a reflecting wall, which returns what reaches it (its
+  // ghost cells are empty, so the solver gives the flux that leaves alone), 1 elsewhere.
+  double loss_fac[2 * GKYL_MAX_CDIM];
 };
 
 struct vm_emitting_wall {
@@ -1549,6 +1559,8 @@ struct vm_fluid_species {
   bool is_chart; // the coordinates are those of a chart of flat space other than the Cartesian
   struct gkyl_chart_metric_ctx chart_ctx; // context of the metric of the chart
   struct gkyl_dg_geom *dg_geom; // geometry of the map (0 without the map)
+  // Stationary state of the initial condition (0 unless the species takes one).
+  struct gkyl_gr_stationary_cons *stationary;
   // Records of the geometry of the grid for the Euler-family fluids (0 for the other fluids): those
   // of mapc2p, of the position map or of the identity, for a general relativistic fluid in the
   // spacetime of the app. The solvers of the Euler, isothermal Euler and general relativistic fluids

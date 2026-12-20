@@ -109,12 +109,61 @@ vm_species_proj_conf_func(
   gkyl_proj_on_basis_release(proj);
 }
 
+// Stationary state as a projection: a state given as a distribution becomes the projection of
+// that function, any other the LTE projection of its density, drift and temperature.
+static void
+vm_species_projection_stationary_init(
+  struct gkyl_vlasov_app *app, struct vm_species *vms, struct gkyl_vlasov_projection *inp,
+  struct vm_proj *proj
+)
+{
+  // Deferred, not fundamental: the canonical models need the same functions with covariant
+  // momenta and their own density factor.
+  if (vms->model_id != GKYL_MODEL_TRIAD_GR || !vms->geom->spacetime) {
+    gkyl_exit("vm_species: a stationary state (GKYL_PROJ_GR_STATIONARY) is the projection of a "
+              "species of the general relativistic triad model on a spacetime.");
+  }
+  // Deferred, not fundamental: the states at rest are those of the frame that does not rotate.
+  if (vms->geom->chart_ctx.frame_rotation != 0.0) {
+    gkyl_exit("vm_species: a stationary state (GKYL_PROJ_GR_STATIONARY) does not take a "
+              "rotating frame.");
+  }
+  struct gkyl_gr_stationary_inp inp_stat = inp->stationary;
+  inp_stat.chart_ctx = vms->chart_geom_ctx.chart_ctx;
+  inp_stat.mass = vms->mass;
+  // A kinetic gas in local thermal equilibrium is the Juttner gas.
+  inp_stat.eos = GKYL_GR_STATIONARY_EOS_SYNGE;
+  proj->stationary = gkyl_gr_stationary_new(&inp_stat);
+  proj->stationary_ctx = (struct gkyl_vlasov_chart_geom_stationary_ctx){
+    .geom_ctx = &vms->chart_geom_ctx,
+    .stationary = proj->stationary,
+    .mass = vms->mass,
+  };
+  if (gkyl_gr_stationary_is_distf(proj->stationary)) {
+    inp->proj_id = GKYL_PROJ_FUNC;
+    inp->func = gkyl_vlasov_chart_geom_eval_triad_gr_stationary_distf;
+    inp->ctx_func = &proj->stationary_ctx;
+  } else {
+    inp->proj_id = GKYL_PROJ_VLASOV_LTE;
+    inp->density = gkyl_vlasov_chart_geom_eval_triad_gr_stationary_density;
+    inp->ctx_density = &proj->stationary_ctx;
+    inp->V_drift = gkyl_vlasov_chart_geom_eval_triad_gr_stationary_drift;
+    inp->ctx_V_drift = &proj->stationary_ctx;
+    inp->temp = gkyl_vlasov_chart_geom_eval_triad_gr_stationary_temp;
+    inp->ctx_temp = &proj->stationary_ctx;
+  }
+}
+
 void
 vm_species_projection_init(
   struct gkyl_vlasov_app *app, struct vm_species *vms, struct gkyl_vlasov_projection inp,
   struct vm_proj *proj
 )
 {
+  proj->stationary = 0;
+  if (inp.proj_id == GKYL_PROJ_GR_STATIONARY) {
+    vm_species_projection_stationary_init(app, vms, &inp, proj);
+  }
   proj->proj_id = inp.proj_id;
   proj->model_id = vms->model_id;
   // Coordinate-map context for projecting on non-uniform meshes (identity maps
@@ -337,6 +386,9 @@ vm_species_projection_calc_ghost(
 void
 vm_species_projection_release(const struct gkyl_vlasov_app *app, const struct vm_proj *proj)
 {
+  if (proj->stationary) {
+    gkyl_gr_stationary_release(proj->stationary);
+  }
   if (proj->proj_id == GKYL_PROJ_FUNC) {
     gkyl_proj_on_basis_release(proj->proj_func);
     if (app->use_gpu) {

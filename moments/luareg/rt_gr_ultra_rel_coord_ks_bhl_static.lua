@@ -1,0 +1,127 @@
+-- 2D Bondi-Hoyle-Lyttleton ultra-relativistic accretion problem onto a static (Schwarzschild) black hole, for the general relativistic Euler equations,
+-- assuming a stiff equation of state.
+-- Input parameters describe wind accretion of an ultra-relativistic gas onto a non-rotating black hole.
+-- Based on the analytical solution for stiff relativistic fluids presented in the article:
+-- L. I. Petrich, S. L. Shapiro and S. A. Teukolsky (1988), "Accretion onto a moving black hole: An exact solution",
+-- Physical Review Letters, Volume 60 (18): 1781-1784.
+-- https://journals.aps.org/prl/abstract/10.1103/PhysRevLett.60.1781
+-- The wind fills the domain at the start.
+-- Uses the Lax flux with the largest speed in the curved coordinates.
+
+local Moments = G0.Moments
+local GRUltraRelEuler = G0.Moments.Eq.GRUltraRelEuler
+
+-- Physical constants (using normalized code units).
+gas_gamma = 2.0 -- Adiabatic index.
+
+e_wind = 10.0 -- Fluid rest-frame energy density of the wind.
+u_wind = 0.3 -- Fluid velocity of the wind.
+
+-- Spacetime parameters (using geometric units).
+mass = 0.3 -- Mass of the black hole.
+spin = 0.0 -- Spin of the black hole.
+
+pos_x = 2.5 -- Position of the black hole (x-direction).
+pos_y = 2.5 -- Position of the black hole (y-direction).
+pos_z = 0.0 -- Position of the black hole (z-direction).
+
+-- Simulation parameters.
+Nx = 256 -- Cell count (x-direction).
+Ny = 256 -- Cell count (y-direction).
+Lx = 5.0 -- Domain size (x-direction).
+Ly = 5.0 -- Domain size (y-direction).
+cfl_frac = 0.95 -- CFL coefficient.
+
+t_end = 15.0 -- Final simulation time.
+num_frames = 1 -- Number of output frames.
+field_energy_calcs = GKYL_MAX_INT -- Number of times to calculate field energy.
+integrated_mom_calcs = GKYL_MAX_INT -- Number of times to calculate integrated moments.
+dt_failure_tol = 1.0e-4 -- Minimum allowable fraction of initial time-step.
+num_failures_max = 20 -- Maximum allowable number of consecutive small time-steps.
+
+-- Metric of the spacetime.
+local metric = Moments.Spacetime.BlackHole.new { mass = mass, spin = spin, posX = pos_x, posY = pos_y, posZ = pos_z }
+
+momentApp = Moments.App.new {
+  
+  tEnd = t_end,
+  nFrame = num_frames,
+  fieldEnergyCalcs = field_energy_calcs,
+  integratedMomentCalcs = integrated_mom_calcs,
+  dtFailureTol = dt_failure_tol,
+  numFailuresMax = num_failures_max,
+  lower = { 0.0, 0.0 },
+  upper = { Lx, Ly },
+  cells = { Nx, Ny },
+  cflFrac = cfl_frac,
+
+  -- Decomposition for configuration space.
+  decompCuts = { 1, 1 }, -- Cuts in each coodinate direction (x- and y-directions).
+  
+  -- Boundary conditions for configuration space.
+  geometry = Moments.Geometry.new {
+    topology = { -- Kind of the edges of each direction.
+      { lower = G0.Topology.Physical, upper = G0.Topology.Physical }, -- x-direction.
+      { lower = G0.Topology.Physical, upper = G0.Topology.Physical }, -- y-direction.
+    },
+  },
+
+  -- Spacetime.
+  spacetime = Moments.Spacetime.new {
+    metric = metric,
+    excision = true, -- Excise the cells in the excision region of the spacetime.
+  },
+
+  -- Fluid.
+  fluid = Moments.Species.new {
+    equation = GRUltraRelEuler.new {
+      gasGamma = gas_gamma,
+      rpType = "lax"
+    },
+
+    -- Initial conditions function.
+    init = function (t, xn)
+      local x, y = xn[1], xn[2]
+      
+      local e = e_wind -- Fluid rest-frame energy density.
+      local u = u_wind -- Fluid velocity.
+
+      local spatial_metric = metric:spatialMetricTensor(0.0, x, y, 0.0)
+      local spatial_det = metric:spatialMetricDeterminant(0.0, x, y, 0.0)
+      local in_excision_region = metric:excisionRegion(0.0, x, y, 0.0)
+
+      -- The state is sqrt(gamma) (E, S_i); cells in the excision region start empty.
+      if in_excision_region then
+        return 0.0, 0.0, 0.0, 0.0
+      end
+
+      local vel = { u, 0.0, 0.0 } -- Fluid velocity seen by the Eulerian observer (index up).
+      local cov_vel = { 0.0, 0.0, 0.0 } -- Fluid velocity (index down).
+      local v_sq = 0.0
+
+      for i = 1, 3 do
+        for j = 1, 3 do
+          cov_vel[i] = cov_vel[i] + spatial_metric[i][j] * vel[j]
+        end
+        v_sq = v_sq + cov_vel[i] * vel[i]
+      end
+
+      local e_W_sq = e / (1.0 - v_sq) -- Fluid rest-frame energy density times the square of the Lorentz factor.
+
+      local sqrt_det = math.sqrt(spatial_det)
+      local Etot = sqrt_det * e_W_sq * (1.0 + (gas_gamma - 1.0) * v_sq) -- Fluid total energy density, (e + p) W^2 - p.
+      local mom_x = sqrt_det * gas_gamma * e_W_sq * cov_vel[1] -- Fluid momentum density (x-direction, index down).
+      local mom_y = sqrt_det * gas_gamma * e_W_sq * cov_vel[2] -- Fluid momentum density (y-direction, index down).
+      local mom_z = sqrt_det * gas_gamma * e_W_sq * cov_vel[3] -- Fluid momentum density (z-direction, index down).
+
+      return Etot, mom_x, mom_y, mom_z
+    end,
+
+    evolve = true, -- Evolve species?
+    bcx = { lower = { type = G0.SpeciesBc.bcFixedFunc }, upper = { type = G0.SpeciesBc.bcCopy } }, -- The wind is held at the lower edge; copy at the upper edge (x-direction).
+    bcy = { lower = { type = G0.SpeciesBc.bcCopy }, upper = { type = G0.SpeciesBc.bcCopy } } -- Copy boundary conditions (y-direction).
+  }
+}
+
+-- Run application.
+momentApp:run()

@@ -28,6 +28,7 @@
 #include <gkyl_eqn_type.h>
 #include <gkyl_evalf_def.h>
 #include <gkyl_gr_spacetime_eval.h>
+#include <gkyl_gr_stationary_cons.h>
 #include <gkyl_range.h>
 #include <gkyl_rect_decomp.h>
 #include <gkyl_rect_grid.h>
@@ -749,6 +750,22 @@ void vm_geom_check_chart_axis_edge(
  *   this rank does not hold the edge).
  */
 double vm_geom_wall_mixing(
+  const struct gkyl_vlasov_app *app, const struct gkyl_vlasov_chart_geom_ctx *geom_ctx, int dir,
+  int edge
+);
+
+/**
+ * How far the leg of the triad of the direction of an edge of the grid is from the normal of the
+ * edge, at the centers of the faces of the edge this rank holds: the largest
+ * gkyl_vlasov_chart_geom_triad_wall_mixing.
+ *
+ * @param app Vlasov app.
+ * @param geom_ctx Chart, spacetime, mapping and number of velocity directions of the species.
+ * @param dir Direction of the edge.
+ * @param edge Edge: 0 lower, 1 upper.
+ * @return Largest measure (0: the leg is the normal, or this rank does not hold the edge).
+ */
+double vm_geom_triad_wall_mixing(
   const struct gkyl_vlasov_app *app, const struct gkyl_vlasov_chart_geom_ctx *geom_ctx, int dir,
   int edge
 );

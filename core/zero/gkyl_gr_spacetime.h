@@ -224,17 +224,23 @@ typedef void (*gr_metric_point_t)(
   const double z, struct gkyl_gr_metric_point *metric_point
 );
 
-// The black hole of a spacetime as a point sees it: its mass and spin, the Boyer-Lindquist radius
-// and polar angle of the point, and the derivatives of the Boyer-Lindquist coordinates
-// (t, r, theta, phi) along the coordinates (t, x, y, z) of the spacetime. A covector with the
-// Boyer-Lindquist components w_mu has the components w_mu jac[mu][nu] in the coordinates of the
-// spacetime. On the axis of the hole the derivatives of theta and phi that have no limit are zero.
+// The black hole of a spacetime as a point sees it: its mass and spin, the radius and polar angle
+// of the point in the coordinates of Boyer and Lindquist, the derivatives of the ingoing Kerr
+// coordinates (t, r, theta, phi) along the coordinates (t, x, y, z) of the spacetime, and the
+// generator of the rotations about the axis of the hole. The ingoing Kerr coordinates are those
+// of the Kerr-Schild form of the metric and are regular on the horizon; their r and theta are the
+// Boyer-Lindquist ones, and with Delta = r^2 - 2 M r + a^2 their time and angle differ from the
+// Boyer-Lindquist ones by dt = dt_BL + (2 M r / Delta) dr and dphi = dphi_BL + (a / Delta) dr. A
+// covector with the ingoing Kerr components w_mu has the components w_mu jac[mu][nu] in the
+// coordinates of the spacetime. On the axis of the hole the derivatives of theta and phi that
+// have no limit are zero.
 struct gkyl_gr_hole_point {
   double mass; // M.
   double mspin; // a = M spin, the angular momentum per unit mass.
   double rad; // Boyer-Lindquist r.
   double theta; // Boyer-Lindquist theta.
-  double jac[4][4]; // jac[mu][nu] = d x_BL^mu / d x^nu.
+  double jac[4][4]; // jac[mu][nu] = d x_Kerr^mu / d x^nu.
+  double rot[3]; // d/dphi in the spatial coordinates of the spacetime.
 };
 
 // Function pointer to compute the black hole of a spacetime as a given point sees it.
@@ -564,16 +570,17 @@ gkyl_gr_spacetime_metric_point(
 
 /**
  * Compute the mass and spin of the black hole of a spacetime, the Boyer-Lindquist radius and polar
- * angle of a given point, and the derivatives of the Boyer-Lindquist coordinates along those of the
- * spacetime. The spacetime must be that of one stationary black hole (hole_point_func not NULL).
+ * angle of a given point, the derivatives of the ingoing Kerr coordinates along those of the
+ * spacetime, and the generator of the rotations about the axis of the hole. The spacetime must be
+ * that of one stationary black hole (hole_point_func not NULL).
  *
  * @param spacetime Base spacetime object.
  * @param t Time coordinate.
  * @param x Spatial coordinate (x-direction).
  * @param y Spatial coordinate (y-direction).
  * @param z Spatial coordinate (z-direction).
- * @param hole_point Mass, spin, Boyer-Lindquist radius and polar angle, and derivatives of the
- *   Boyer-Lindquist coordinates (output).
+ * @param hole_point Mass, spin, Boyer-Lindquist radius and polar angle, derivatives of the
+ *   ingoing Kerr coordinates and generator of the rotations (output).
  */
 GKYL_CU_DH static inline void
 gkyl_gr_spacetime_hole_point(

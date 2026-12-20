@@ -1287,53 +1287,25 @@ vm_species_release_static(const gkyl_vlasov_app *app, const struct vm_species *v
   }
 }
 
-// A reflecting wall mirrors the cells of the velocity grid normal to it, so that grid (and its
-// velocity map, if any) must be symmetric about zero: otherwise the mirrored cells hold other
-// velocities and the wall neither conserves particles nor reverses their velocity. With a geometry
-// of the chart the mirrored momentum has the same Hamiltonian only where the shift and the other
-// directions are tangent to the wall (vm_geom_wall_mixing).
+// A reflecting wall returns the particles that reach it with the momentum of the same Hamiltonian
+// (gkyl_dg_vlasov_wall): the grid must carry the momentum normal to the wall, and with a triad
+// model the leg of the direction of the wall must be its normal (the first direction for every
+// metric).
 static void
 vm_species_check_reflect(const gkyl_vlasov_app *app, const struct vm_species *vms, int dir)
 {
   if (dir >= app->vdim) {
     gkyl_exit("vm_species: a reflecting boundary needs the velocity direction normal to it.");
   }
-  double lower = vms->info.lower[dir], upper = vms->info.upper[dir];
-  bool is_symmetric = fabs(lower + upper) <= 1.0e-12 * (upper - lower);
-  if (is_symmetric && vms->info.mapc2p_vel[dir].mapc2p_vel_func) {
-    // The edges of the mapped cells in mirrored pairs.
-    int cells = vms->grid_vel.cells[dir];
-    double dxi = vms->grid_vel.dx[dir];
-    void *ctx = vms->info.mapc2p_vel[dir].mapc2p_vel_ctx;
-    double v_lower, v_upper;
-    vms->info.mapc2p_vel[dir].mapc2p_vel_func(0.0, &lower, &v_lower, ctx);
-    vms->info.mapc2p_vel[dir].mapc2p_vel_func(0.0, &upper, &v_upper, ctx);
-    for (int i = 0; i <= cells / 2; ++i) {
-      double xi_lo = lower + i * dxi, xi_up = upper - i * dxi;
-      double v_lo, v_up;
-      vms->info.mapc2p_vel[dir].mapc2p_vel_func(0.0, &xi_lo, &v_lo, ctx);
-      vms->info.mapc2p_vel[dir].mapc2p_vel_func(0.0, &xi_up, &v_up, ctx);
-      is_symmetric = is_symmetric && fabs(v_lo + v_up) <= 1.0e-12 * fabs(v_upper - v_lower);
-    }
-  }
-  if (!is_symmetric) {
-    gkyl_exit(
-      "vm_species: a reflecting boundary needs a velocity grid (and velocity map) symmetric about "
-      "zero in the direction normal to it."
-    );
-  }
-  // The geometry of the triad and canonical Poisson-bracket models at the walls.
-  bool has_chart_geom = vms->model_id == GKYL_MODEL_TRIAD || vms->model_id == GKYL_MODEL_TRIAD_GR ||
-                        vms->model_id == GKYL_MODEL_CANONICAL_PB ||
-                        vms->model_id == GKYL_MODEL_CANONICAL_PB_GR;
+  bool is_triad = vms->model_id == GKYL_MODEL_TRIAD || vms->model_id == GKYL_MODEL_TRIAD_GR;
   const struct gkyl_vlasov_bc *bc[2] = {&vms->lower_bc[dir], &vms->upper_bc[dir]};
   for (int e = 0; e < 2; ++e) {
-    if (has_chart_geom && bc[e]->type == GKYL_SPECIES_REFLECT &&
-        vm_geom_wall_mixing(app, &vms->chart_geom_ctx, dir, e) > 1.0e-8) {
-      gkyl_exit("vm_species: GKYL_SPECIES_REFLECT reverses the momentum normal to the wall, which "
-                "is the reflection of a wall at rest in the coordinates only where the shift and "
-                "the other directions are tangent to the wall (deferred, not fundamental: outside "
-                "a horizon the reflection maps the momentum at a fixed Hamiltonian).");
+    if (is_triad && bc[e]->type == GKYL_SPECIES_REFLECT &&
+        vm_geom_triad_wall_mixing(app, &vms->chart_geom_ctx, dir, e) > 1.0e-8) {
+      gkyl_exit("vm_species: a reflecting wall of a species with a triad model reverses the "
+                "momentum of the leg of its direction in the frame of the wall, which is the "
+                "reflection only where that leg is the normal of the wall (deferred, not "
+                "fundamental: the canonical Poisson-bracket models have no such limit).");
     }
   }
 }
@@ -1418,7 +1390,9 @@ vm_species_new_dynamic(
       } else if (vms->lower_bc[d].type == GKYL_SPECIES_ABSORB) {
         bctype = GKYL_BC_ABSORB;
       } else if (vms->lower_bc[d].type == GKYL_SPECIES_REFLECT) {
-        bctype = GKYL_BC_DISTF_REFLECT;
+        // Nothing beyond a reflecting wall: the solver computes the flux that leaves, and the
+        // wall updater of the collisionless terms returns it.
+        bctype = GKYL_BC_ABSORB;
       } else if (vms->lower_bc[d].type == GKYL_SPECIES_FIXED_FUNC) {
         bctype = GKYL_BC_FIXED_FUNC;
       }
@@ -1443,7 +1417,9 @@ vm_species_new_dynamic(
       } else if (vms->upper_bc[d].type == GKYL_SPECIES_ABSORB) {
         bctype = GKYL_BC_ABSORB;
       } else if (vms->upper_bc[d].type == GKYL_SPECIES_REFLECT) {
-        bctype = GKYL_BC_DISTF_REFLECT;
+        // Nothing beyond a reflecting wall: the solver computes the flux that leaves, and the
+        // wall updater of the collisionless terms returns it.
+        bctype = GKYL_BC_ABSORB;
       } else if (vms->upper_bc[d].type == GKYL_SPECIES_FIXED_FUNC) {
         bctype = GKYL_BC_FIXED_FUNC;
       }

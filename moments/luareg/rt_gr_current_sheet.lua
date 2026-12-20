@@ -8,7 +8,6 @@
 
 local Moments = G0.Moments
 local GRMaxwell = G0.Moments.Eq.GRMaxwell
-local Minkowski = G0.Moments.Spacetime.Minkowski
 
 -- Physical constants (using normalized code units).
 e_fact = 1.0 -- Factor of speed of light for electric field correction.
@@ -39,6 +38,9 @@ integrated_mom_calcs = GKYL_MAX_INT -- Number of times to calculate integrated m
 dt_failure_tol = 1.0e-4 -- Minimum allowable fraction of initial time-step.
 num_failures_max = 20 -- Maximum allowable number of consecutive small time-steps.
 
+-- Metric of the spacetime.
+local metric = Moments.Spacetime.Minkowski.new { }
+
 momentApp = Moments.App.new {
   
   tEnd = t_end,
@@ -64,7 +66,7 @@ momentApp = Moments.App.new {
 
   -- Spacetime.
   spacetime = Moments.Spacetime.new {
-    metric = Moments.Spacetime.Minkowski.new { },
+    metric = metric,
   },
 
   -- Field.
@@ -87,8 +89,8 @@ momentApp = Moments.App.new {
         By = By_r -- Right total magnetic field (y-direction).
       end
 
-      local spatial_det = Minkowski.spatialMetricDeterminant(0.0, x, 0.0, 0.0)
-      local in_excision_region = Minkowski.excisionRegion(0.0, x, 0.0, 0.0)
+      local spatial_det = metric:spatialMetricDeterminant(0.0, x, 0.0, 0.0)
+      local in_excision_region = metric:excisionRegion(0.0, x, 0.0, 0.0)
 
       -- The state is sqrt(gamma) (D, B, phi, psi); cells in the excision region start empty.
       if in_excision_region then

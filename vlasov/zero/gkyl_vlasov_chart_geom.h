@@ -3,6 +3,7 @@
 #include <gkyl_chart.h>
 #include <gkyl_dg_geom.h>
 #include <gkyl_evalf_def.h>
+#include <gkyl_gr_stationary.h>
 #include <gkyl_rect_grid.h>
 
 // Geometry of a kinetic species from a chart and a spacetime: the functions of position (and of
@@ -214,4 +215,106 @@ double gkyl_vlasov_chart_geom_shift_off_surface(
  */
 double gkyl_vlasov_chart_geom_wall_mixing(
   const struct gkyl_vlasov_chart_geom_ctx *geom_ctx, int dir, double t, const double *xn
+);
+
+/**
+ * Hamiltonian of a particle at a point, in the momenta of the velocity directions: with the lapse
+ * as a factor, sqrt(1 + Q_ab p_a p_b) - s_a p_a for a relativistic species, and
+ * Q_ab p_a p_b / 2 - s_a p_a otherwise. The canonical Poisson-bracket models have Q = h^ij (the
+ * inverse of the metric of the velocity directions) and s = beta^i (over the lapse with
+ * relativity); the triad models have Q = identity and s_a = e_i^a beta^i over the lapse.
+ *
+ * @param geom_ctx Chart, spacetime, mapping and number of velocity directions.
+ * @param is_triad Whether the momenta are those of the legs of the triad (otherwise the covariant
+ *   ones of the canonical Poisson-bracket models).
+ * @param is_rel Whether the species is relativistic.
+ * @param t Time.
+ * @param xn Coordinates of the point (ndim of them).
+ * @param mom_metric On output, Q_ab (the identity beyond the velocity directions).
+ * @param shift On output, s_a (zero beyond the velocity directions).
+ */
+void gkyl_vlasov_chart_geom_wall_point(
+  const struct gkyl_vlasov_chart_geom_ctx *geom_ctx, bool is_triad, bool is_rel, double t,
+  const double *xn, double mom_metric[3][3], double shift[3]
+);
+
+/**
+ * How far the leg of the triad of one direction is from the normal of the surfaces of constant
+ * coordinate of that direction. A reflecting wall of the triad models reverses the momentum of
+ * the leg of its direction, in the frame of the wall: the reflection where that leg is the normal
+ * (the first direction for every metric).
+ *
+ * @param geom_ctx Chart, spacetime, mapping and number of velocity directions.
+ * @param dir Direction of the wall.
+ * @param t Time.
+ * @param xn Coordinates of a point of the wall (ndim of them).
+ * @return Largest of |e_i^dir| sqrt(h^ii) over the other directions i (0: the leg is the normal).
+ */
+double gkyl_vlasov_chart_geom_triad_wall_mixing(
+  const struct gkyl_vlasov_chart_geom_ctx *geom_ctx, int dir, double t, const double *xn
+);
+
+// Context of the functions of a stationary state (gkyl_gr_stationary) for the general
+// relativistic triad solver. The momenta of the solver are those of a particle of unit mass
+// along the legs of the triad, and its distribution is a density in them: sqrt(h) m^vdim times
+// the density in the covariant momenta, h the determinant of the metric of the first vdim
+// directions and m the mass of a particle of the state.
+struct gkyl_vlasov_chart_geom_stationary_ctx {
+  const struct gkyl_vlasov_chart_geom_ctx *geom_ctx; // Geometry of the species (no mapping).
+  struct gkyl_gr_stationary *stationary; // Stationary state, on the chart of geom_ctx.
+  double mass; // Mass of a particle of the state.
+};
+
+/**
+ * Distribution of a stationary state given as a distribution (gkyl_gr_stationary_is_distf) for
+ * the triad solver: sqrt(h) m^vdim F(E, L), with E = m H the energy of the particle, H the
+ * Hamiltonian of the solver, and L = m p_a e_i^a psi^i its angular momentum about the axis of
+ * the hole, psi the generator of the rotations. Sets 1 value.
+ *
+ * @param t Time.
+ * @param xn Point of phase space: ndim coordinates, then vdim momenta.
+ * @param fout On output, the distribution.
+ * @param ctx Pointer to a struct gkyl_vlasov_chart_geom_stationary_ctx.
+ */
+void gkyl_vlasov_chart_geom_eval_triad_gr_stationary_distf(
+  double t, const double *xn, double *fout, void *ctx
+);
+
+/**
+ * Density of the local thermal equilibrium of a stationary state for the triad solver: sqrt(h)
+ * times the number density. Sets 1 value.
+ *
+ * @param t Time.
+ * @param xn Coordinates of the point (ndim of them).
+ * @param fout On output, the density.
+ * @param ctx Pointer to a struct gkyl_vlasov_chart_geom_stationary_ctx.
+ */
+void gkyl_vlasov_chart_geom_eval_triad_gr_stationary_density(
+  double t, const double *xn, double *fout, void *ctx
+);
+
+/**
+ * Drift of the local thermal equilibrium of a stationary state for the triad solver: the spatial
+ * part of the four-velocity that the normal observers measure, W v, along the legs of the triad,
+ * (U^i + beta^i U^t) e_i^a. Sets vdim values.
+ *
+ * @param t Time.
+ * @param xn Coordinates of the point (ndim of them).
+ * @param fout On output, the drift.
+ * @param ctx Pointer to a struct gkyl_vlasov_chart_geom_stationary_ctx.
+ */
+void gkyl_vlasov_chart_geom_eval_triad_gr_stationary_drift(
+  double t, const double *xn, double *fout, void *ctx
+);
+
+/**
+ * Temperature of the local thermal equilibrium of a stationary state. Sets 1 value.
+ *
+ * @param t Time.
+ * @param xn Coordinates of the point (ndim of them).
+ * @param fout On output, the temperature.
+ * @param ctx Pointer to a struct gkyl_vlasov_chart_geom_stationary_ctx.
+ */
+void gkyl_vlasov_chart_geom_eval_triad_gr_stationary_temp(
+  double t, const double *xn, double *fout, void *ctx
 );

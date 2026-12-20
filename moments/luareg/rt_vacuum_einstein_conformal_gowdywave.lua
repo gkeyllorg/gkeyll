@@ -1,6 +1,5 @@
 local Moments = G0.Moments
 local VacuumEinsteinConformal = G0.Moments.Eq.VacuumEinsteinConformal
-local Minkowski = G0.Moments.Spacetime.Minkowski
 local FFI = require("ffi")
 
 -- Define Bessel functions.
@@ -30,6 +29,9 @@ field_energy_calcs = GKYL_MAX_INT -- Number of times to calculate field energy.
 integrated_mom_calcs = GKYL_MAX_INT -- Number of times to calculate integrated moments.
 dt_failure_tol = 1.0e-4 -- Minimum allowable fraction of initial time-step.
 num_failures_max = 20 -- Maximum allowable number of consecutive small time-steps.
+
+-- Metric of the spacetime.
+local metric = Moments.Spacetime.Minkowski.new { }
 
 momentApp = Moments.App.new {
   
@@ -71,24 +73,24 @@ momentApp = Moments.App.new {
     init = function (t, xn)
       local x, y = xn[1], xn[2]
 
-      local conformal_lapse = Minkowski.lapseFunction(0.0, x, 0.0, 0.0)
-      local conformal_shift = Minkowski.shiftVector(0.0, x, 0.0, 0.0)
-      local conformal_spatial_metric = Minkowski.spatialMetricTensor(0.0, x, 0.0, 0.0)
-      local inv_conformal_spatial_metric = Minkowski.invSpatialMetricTensor(0.0, x, 0.0, 0.0)
-      local conformal_spatial_det = Minkowski.spatialMetricDeterminant(0.0, x, 0.0, 0.0)
-      local conformal_extrinsic_curvature = Minkowski.extrinsicCurvatureTensor(0.0, x, 0.0, 0.0, 1.0, 1.0, 1.0)
-      local in_excision_region = Minkowski.excisionRegion(0.0, x, 0.0, 0.0)
+      local conformal_lapse = metric:lapseFunction(0.0, x, 0.0, 0.0)
+      local conformal_shift = metric:shiftVector(0.0, x, 0.0, 0.0)
+      local conformal_spatial_metric = metric:spatialMetricTensor(0.0, x, 0.0, 0.0)
+      local inv_conformal_spatial_metric = metric:invSpatialMetricTensor(0.0, x, 0.0, 0.0)
+      local conformal_spatial_det = metric:spatialMetricDeterminant(0.0, x, 0.0, 0.0)
+      local conformal_extrinsic_curvature = metric:extrinsicCurvatureTensor(0.0, x, 0.0, 0.0, 1.0, 1.0, 1.0)
+      local in_excision_region = metric:excisionRegion(0.0, x, 0.0, 0.0)
 
-      local conformal_lapse_der = Minkowski.lapseFunctionDer(0.0, x, 0.0, 0.0, 1.0, 1.0, 1.0)
-      local conformal_shift_der = Minkowski.shiftVectorDer(0.0, x, 0.0, 0.0, 1.0, 1.0, 1.0)
-      local conformal_spatial_metric_der = Minkowski.spatialMetricTensorDer(0.0, x, 0.0, 0.0, 1.0, 1.0, 1.0)
+      local conformal_lapse_der = metric:lapseFunctionDer(0.0, x, 0.0, 0.0, 1.0, 1.0, 1.0)
+      local conformal_shift_der = metric:shiftVectorDer(0.0, x, 0.0, 0.0, 1.0, 1.0, 1.0)
+      local conformal_spatial_metric_der = metric:spatialMetricTensorDer(0.0, x, 0.0, 0.0, 1.0, 1.0, 1.0)
 
-      local conformal_fact = Minkowski.conformalFactor(0.0, x, 0.0, 0.0)
-      local bssn_conformal_fact = Minkowski.bssnConformalFactor(0.0, x, 0.0, 0.0)
+      local conformal_fact = metric:conformalFactor(0.0, x, 0.0, 0.0)
+      local bssn_conformal_fact = metric:bssnConformalFactor(0.0, x, 0.0, 0.0)
 
-      local conformal_fact_der = Minkowski.conformalFactorDer(0.0, x, 0.0, 0.0, 1.0, 1.0, 1.0)
-      local bssn_conformal_fact_der = Minkowski.bssnConformalFactorDer(0.0, x, 0.0, 0.0, 1.0, 1.0, 1.0)
-      local bssn_conformal_fact_der2 = Minkowski.bssnConformalFactorDer2(0.0, x, 0.0, 0.0, 1.0, 1.0, 1.0)
+      local conformal_fact_der = metric:conformalFactorDer(0.0, x, 0.0, 0.0, 1.0, 1.0, 1.0)
+      local bssn_conformal_fact_der = metric:bssnConformalFactorDer(0.0, x, 0.0, 0.0, 1.0, 1.0, 1.0)
+      local bssn_conformal_fact_der2 = metric:bssnConformalFactorDer2(0.0, x, 0.0, 0.0, 1.0, 1.0, 1.0)
 
       lambda = (-2.0 * pi * tau0 * FFI.C.jn(0, 2.0 * pi * tau0) * FFI.C.jn(1, 2.0 * pi * tau0) * (math.cos(2.0 * pi * x) * math.cos(2.0 * pi * x)))
         + (2.0 * (pi * pi) * (tau0 * tau0) * ((FFI.C.jn(0, 2.0 * pi * tau0) * FFI.C.jn(0, 2.0 * pi * tau0)) + (FFI.C.jn(1, 2.0 * pi * tau0) * FFI.C.jn(1, 2.0 * pi * tau0))))

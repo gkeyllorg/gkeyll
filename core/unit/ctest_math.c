@@ -696,6 +696,39 @@ test_math_mat3_block_inv_ho()
   }
 }
 
+// exp(x) K_order(x) against 20-digit values, the recurrence K_(n+1) = K_(n-1) + (2 n / x) K_n and
+// the closed form of order 1/2, sqrt(pi / (2 x)).
+void
+test_math_bessel_k_scaled_ho()
+{
+  double refs[13][3] = {
+    {0.0, 1.0, 1.1444630798068950147},     {1.0, 1.0, 1.6361534862632582465},
+    {2.0, 1.0, 4.4167700523334115077},     {3.0, 1.0, 19.303233695596904277},
+    {2.0, 0.01, 20200.498385676553857},    {3.0, 0.01, 8080300.3329190796147},
+    {2.0, 30.0, 0.24333027424143451724},   {3.0, 30.0, 0.26409816594323640457},
+    {2.0, 700.0, 0.047497787133623556524}, {3.0, 700.0, 0.047667603579972393032},
+    {2.0, 1.0e-6, 2000002000000.5001808},  {0.0, 5.0, 0.54780756431351898687},
+    {1.0, 5.0, 0.60027385878831258294}
+  };
+  for (int n = 0; n < 13; n++) {
+    double val = gkyl_math_bessel_k_scaled(refs[n][0], refs[n][1]);
+    TEST_CHECK(fabs(val / refs[n][2] - 1.0) < 4.0e-15);
+    TEST_MSG("order %g, x %g: %.17g, reference %.17g", refs[n][0], refs[n][1], val, refs[n][2]);
+  }
+
+  for (int n = 0; n < 200; n++) {
+    double x = pow(10.0, -4.0 + 7.0 * n / 199.0);
+    double k1 = gkyl_math_bessel_k_scaled(1.0, x), k2 = gkyl_math_bessel_k_scaled(2.0, x);
+    double k3 = gkyl_math_bessel_k_scaled(3.0, x);
+    TEST_CHECK(fabs((k1 + 4.0 * k2 / x) / k3 - 1.0) < 4.0e-15);
+    TEST_MSG("recurrence at x = %g: %g", x, (k1 + 4.0 * k2 / x) / k3 - 1.0);
+    double half = gkyl_math_bessel_k_scaled(0.5, x);
+    TEST_CHECK(fabs(half / sqrt(M_PI / (2.0 * x)) - 1.0) < 4.0e-15);
+    TEST_MSG("order 1/2 at x = %g: %g", x, half / sqrt(M_PI / (2.0 * x)) - 1.0);
+    TEST_CHECK(gkyl_math_bessel_k_scaled(-2.0, x) == k2);
+  }
+}
+
 TEST_LIST = {
   {"math_dbl_exp_ho", test_math_dbl_exp_ho},
   {"math_ridders_ho", test_math_ridders_ho},
@@ -705,5 +738,6 @@ TEST_LIST = {
   {"math_sturn_root_intervals_ho", test_math_sturn_root_intervals_ho},
   {"math_polyn_roots_ho", test_math_polyn_roots_ho},
   {"math_mat3_block_inv_ho", test_math_mat3_block_inv_ho},
+  {"math_bessel_k_scaled_ho", test_math_bessel_k_scaled_ho},
   {NULL, NULL}
 };

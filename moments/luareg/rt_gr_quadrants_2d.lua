@@ -7,7 +7,6 @@
 
 local Moments = G0.Moments
 local GREuler = G0.Moments.Eq.GREuler
-local Minkowski = G0.Moments.Spacetime.Minkowski
 
 -- Physical constants (using normalized code units).
 gas_gamma = 5.0 / 3.0 -- Adiabatic index.
@@ -48,6 +47,9 @@ num_failures_max = 20 -- Maximum allowable number of consecutive small time-step
 
 loc = 0.5 -- Fluid boundaries (both x and y coordinates).
 
+-- Metric of the spacetime.
+local metric = Moments.Spacetime.Minkowski.new { }
+
 momentApp = Moments.App.new {
   
   tEnd = t_end,
@@ -74,7 +76,7 @@ momentApp = Moments.App.new {
 
   -- Spacetime.
   spacetime = Moments.Spacetime.new {
-    metric = Moments.Spacetime.Minkowski.new { },
+    metric = metric,
   },
 
   -- Fluid.
@@ -119,9 +121,9 @@ momentApp = Moments.App.new {
         end
       end
 
-      local spatial_metric = Minkowski.spatialMetricTensor(0.0, x, y, 0.0)
-      local spatial_det = Minkowski.spatialMetricDeterminant(0.0, x, y, 0.0)
-      local in_excision_region = Minkowski.excisionRegion(0.0, x, y, 0.0)
+      local spatial_metric = metric:spatialMetricTensor(0.0, x, y, 0.0)
+      local spatial_det = metric:spatialMetricDeterminant(0.0, x, y, 0.0)
+      local in_excision_region = metric:excisionRegion(0.0, x, y, 0.0)
 
       -- The state is sqrt(gamma) (D, S_i, tau); cells in the excision region start empty.
       if in_excision_region then

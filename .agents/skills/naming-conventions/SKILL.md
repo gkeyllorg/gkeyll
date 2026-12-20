@@ -17,6 +17,11 @@ description: Apply Gkeyll naming conventions when creating, editing, or reviewin
 - luareg/ folders have Lua input files whose names end with .lua. The Lua
   wrappers are in the apps/ folders and have names ending in _lw.c
 - Unit tests bear the IDENTICAL name to the file they test, with `ctest_` in front.
+- A regression input that runs on a black hole carries the tag of its coordinate system right
+  after the solver prefix of its name: `coord_ks` (Kerr-Schild), `coord_bl` (Boyer-Lindquist) or
+  `coord_iso` (quasi-isotropic), e.g. `rt_dg_gr_euler_coord_ks_sph_michel_1x`. The tags are for
+  file names only: comments, input keys and code spell the names out, and `brill_lindquist` (a
+  spacetime, not a coordinate system) is never abbreviated.
 
 ### Functions
 
