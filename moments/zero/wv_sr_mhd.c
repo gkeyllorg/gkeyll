@@ -95,6 +95,13 @@ gkyl_wv_sr_mhd_gas_gamma(const struct gkyl_wv_eqn *eqn)
   return sr->eos.gas_gamma;
 }
 
+int
+gkyl_wv_sr_mhd_vdim(const struct gkyl_wv_eqn *eqn)
+{
+  const struct wv_sr_mhd *sr = container_of(eqn, struct wv_sr_mhd, eqn);
+  return sr->eos.vdim;
+}
+
 enum gkyl_wv_sr_mhd_rp
 gkyl_wv_sr_mhd_rp_type(const struct gkyl_wv_eqn *eqn)
 {

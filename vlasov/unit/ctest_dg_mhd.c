@@ -622,6 +622,7 @@ test_surf_sr_mhd()
     test_surf(true, cdim, WV_SR_MHD_RP_HLL, 0.9);
     test_surf(true, cdim, WV_SR_MHD_RP_LAX, 0.9);
     test_surf(true, cdim, WV_SR_MHD_RP_ROE, 0.9);
+    test_surf(true, cdim, WV_SR_MHD_RP_HLLD, 0.9);
   }
 }
 
@@ -649,6 +650,7 @@ test_updater_mhd()
   for (int cdim = 1; cdim <= 3; ++cdim) {
     test_updater(false, cdim, WV_MHD_RP_ROE, 1.5);
     test_updater(false, cdim, WV_MHD_RP_HLL, 0.0);
+    test_updater(false, cdim, WV_MHD_RP_HLLD, 1.5);
   }
 }
 
@@ -657,6 +659,7 @@ test_updater_sr_mhd()
 {
   for (int cdim = 1; cdim <= 3; ++cdim) {
     test_updater(true, cdim, WV_SR_MHD_RP_HLL, 0.9);
+    test_updater(true, cdim, WV_SR_MHD_RP_HLLD, 0.9);
   }
 }
 

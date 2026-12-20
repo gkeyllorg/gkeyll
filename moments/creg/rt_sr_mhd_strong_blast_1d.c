@@ -1,5 +1,6 @@
-// Special relativistic MHD: strong relativistic blast wave (Balsara 2001, test 3): a thin shell between a fast
-// rarefaction and a fast shock at W ~ 4.
+// Special relativistic MHD: strong relativistic blast wave (Balsara 2001, test 3): a thin dense
+// shell (rest-frame density up to 18) between a fast rarefaction and a fast shock, the gas moving
+// at up to W = 2.1.
 
 #include <math.h>
 #include <stdio.h>
@@ -174,11 +175,11 @@ main(int argc, char **argv)
 
   int NX = APP_ARGS_CHOOSE(app_args.xcells[0], ctx.Nx);
 
-  // Fluid equations: HLL fluxes with GLM divergence cleaning (the defaults).
+  // Fluid equations: HLLD fluxes with GLM divergence cleaning (the defaults).
   struct gkyl_wv_eqn *sr_mhd = gkyl_wv_sr_mhd_inew(&(struct gkyl_wv_sr_mhd_inp){
     .eos = WV_SR_EULER_EOS_IDEAL,
     .gas_gamma = ctx.gas_gamma,
-    .rp_type = WV_SR_MHD_RP_HLL,
+    .rp_type = WV_SR_MHD_RP_HLLD,
     .divergence_constraint = GKYL_MHD_DIVB_GLM,
     .glm_alpha = 0.4,
     .use_gpu = app_args.use_gpu,

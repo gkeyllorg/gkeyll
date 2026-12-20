@@ -1,25 +1,22 @@
-// 2D Bondi-Hoyle-Lyttleton accretion problem onto a static (Schwarzschild) black hole, for general relativistic
-// ideal MHD: the wind of rt_gr_bhl_static with a field along it, sqrt(gamma) B^x = B0 = 0.2
-// (without divergence; plasma beta 2.5 in the wind).
-// Input parameters describe wind accretion of a cold relativistic gas onto a non-rotating black hole.
-// Based on the analytical solution for stiff relativistic fluids presented in the article:
-// L. I. Petrich, S. L. Shapiro and S. A. Teukolsky (1988), "Accretion onto a moving black hole: An exact solution",
-// Physical Review Letters, Volume 60 (18): 1781-1784.
-// https://journals.aps.org/prl/abstract/10.1103/PhysRevLett.60.1781
-// The wind fills the domain at the start.
-// Uses HLL fluxes with GLM cleaning (c_h set each step, no damping); cells in the excision region
-// (inside the horizon) are masked.
-//
-// Figures of merit (256 x 256 cells, 904 steps, t = 15): the densitized rest mass sqrt(gamma) D
-// peaks at 26.6 at the outflow edge x = 4.99, on the two flanks of the wake (y = 2.00 and 3.00); at
-// x = 4.5 the flanks have 20.8 (y = 1.98 and 3.02) around 13.7 on the axis: the field along the wind
-// splits the shock cone of rt_gr_bhl_static, which peaks on the axis. The smallest sqrt(gamma) D
-// outside the horizon is 2.14, max |sqrt(gamma) psi| = 0.32 and max |sqrt(gamma) B| = 2.40; the
-// median of |div(sqrt(gamma) B)| dx/|sqrt(gamma) B| (central differences) is 3.3e-3 (95th
-// percentile 1.9e-2), and the total rest mass grows from 87.8 to 118.8. The wake is unstable to
-// antisymmetric (flip-flop) modes, which grow from round-off (at t = 15 the state differs from its
-// mirror image in y by 2% of the peak density), as with the HLL flux in rt_gr_bhl_static (its Lax
-// flux damps them): the details of the final state depend on round-off.
+// 2D Bondi-Hoyle-Lyttleton accretion problem onto a static (Schwarzschild) black hole in Cartesian
+// Kerr-Schild coordinates, for general relativistic ideal MHD: the wind of
+// rt_gr_coord_ks_bhl_static with a field along it, sqrt(gamma) B^x = B0 = 0.2 (without divergence;
+// plasma beta 2.5 in the wind). Based on the analytical solution for stiff relativistic fluids of
+// L. I. Petrich, S. L. Shapiro and S. A. Teukolsky (1988), "Accretion onto a moving black hole: An
+// exact solution", Physical Review Letters, Volume 60 (18): 1781-1784. The wind fills the domain at
+// the start. Uses the Lax flux with the largest speed in the curved coordinates with GLM cleaning
+// (c_h set each step, no damping); cells in the excision region (inside the horizon) are masked.
+// Variant of rt_gr_mhd_coord_ks_bhl_static_tetrad with the other Riemann solver; GR MHD twin of
+// rt_gr_coord_ks_bhl_static. Figures of merit (256 x 256 cells, 904 steps, t = 15): the densitized
+// rest mass sqrt(gamma) D peaks at 26.1 at the outflow edge x = 4.99, on the two flanks of the wake
+// (y = 1.96 and 3.04); at x = 4.5 the flanks have 20.5 (y = 1.96 and 3.04) around 13.6 on the axis:
+// the field along the wind splits the shock cone of rt_gr_coord_ks_bhl_static, which peaks on the
+// axis. The smallest sqrt(gamma) D outside the horizon is 2.24, max |sqrt(gamma) psi| = 0.30 and
+// max |sqrt(gamma) B| = 2.33; the median of |div(sqrt(gamma) B)| dx/|sqrt(gamma) B|
+// (central differences) is 2.0e-3 (95th percentile 1.2e-2), and the total rest mass grows from 87.8
+// to 118.6. The Lax flux damps the antisymmetric (flip-flop) modes of the wake: at t = 15 the state
+// differs from its mirror image in y by 0.3% of the peak density (3% with HLLD in
+// rt_gr_mhd_coord_ks_bhl_static_tetrad). Lua twin: luareg/rt_gr_mhd_coord_ks_bhl_static.lua.
 
 #include <math.h>
 #include <stdio.h>
@@ -226,7 +223,7 @@ main(int argc, char **argv)
   struct gkyl_wv_eqn *gr_mhd = gkyl_wv_gr_mhd_inew(&(struct gkyl_wv_gr_mhd_inp){
     .eos = WV_SR_EULER_EOS_IDEAL,
     .gas_gamma = ctx.gas_gamma,
-    .rp_type = WV_SR_MHD_RP_HLL,
+    .rp_type = WV_GR_MHD_RP_LAX,
     .divergence_constraint = GKYL_MHD_DIVB_GLM,
     .glm_alpha = 0.0,
     .use_gpu = app_args.use_gpu,

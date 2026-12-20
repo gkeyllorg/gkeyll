@@ -1,26 +1,22 @@
--- 2D Bondi-Hoyle-Lyttleton accretion problem onto a static (Schwarzschild) black hole, for general relativistic
--- ideal MHD: the wind of rt_gr_bhl_static with a field along it, sqrt(gamma) B^x = B0 = 0.2
--- (without divergence; plasma beta 2.5 in the wind).
--- Input parameters describe wind accretion of a cold relativistic gas onto a non-rotating black hole.
--- Based on the analytical solution for stiff relativistic fluids presented in the article:
--- L. I. Petrich, S. L. Shapiro and S. A. Teukolsky (1988), "Accretion onto a moving black hole: An exact solution",
--- Physical Review Letters, Volume 60 (18): 1781-1784.
--- https://journals.aps.org/prl/abstract/10.1103/PhysRevLett.60.1781
--- The wind fills the domain at the start.
--- Uses HLL fluxes with GLM cleaning (c_h set each step, no damping); cells in the excision region
--- (inside the horizon) are masked.
---
--- Figures of merit (256 x 256 cells, 904 steps, t = 15): the densitized rest mass sqrt(gamma) D
--- peaks at 26.6 at the outflow edge x = 4.99, on the two flanks of the wake (y = 2.00 and 3.00); at
--- x = 4.5 the flanks have 20.8 (y = 1.98 and 3.02) around 13.7 on the axis: the field along the wind
--- splits the shock cone of rt_gr_bhl_static, which peaks on the axis. The smallest sqrt(gamma) D
--- outside the horizon is 2.14, max |sqrt(gamma) psi| = 0.32 and max |sqrt(gamma) B| = 2.40; the
--- median of |div(sqrt(gamma) B)| dx/|sqrt(gamma) B| (central differences) is 3.3e-3 (95th
--- percentile 1.9e-2), and the total rest mass grows from 87.8 to 118.8. The wake is unstable to
--- antisymmetric (flip-flop) modes, which grow from round-off (at t = 15 the state differs from its
--- mirror image in y by 2% of the peak density), as with the HLL flux in rt_gr_bhl_static (its Lax
--- flux damps them): the details of the final state depend on round-off.
--- Lua twin of creg/rt_gr_mhd_bhl_static.c.
+-- 2D Bondi-Hoyle-Lyttleton accretion problem onto a static (Schwarzschild) black hole in Cartesian
+-- Kerr-Schild coordinates, for general relativistic ideal MHD: the wind of
+-- rt_gr_coord_ks_bhl_static with a field along it, sqrt(gamma) B^x = B0 = 0.2 (without divergence;
+-- plasma beta 2.5 in the wind). Based on the analytical solution for stiff relativistic fluids of
+-- L. I. Petrich, S. L. Shapiro and S. A. Teukolsky (1988), "Accretion onto a moving black hole: An
+-- exact solution", Physical Review Letters, Volume 60 (18): 1781-1784. The wind fills the domain at
+-- the start. Uses the Lax flux with the largest speed in the curved coordinates with GLM cleaning
+-- (c_h set each step, no damping); cells in the excision region (inside the horizon) are masked.
+-- Variant of rt_gr_mhd_coord_ks_bhl_static_tetrad with the other Riemann solver; GR MHD twin of
+-- rt_gr_coord_ks_bhl_static. Figures of merit (256 x 256 cells, 904 steps, t = 15): the densitized
+-- rest mass sqrt(gamma) D peaks at 26.1 at the outflow edge x = 4.99, on the two flanks of the wake
+-- (y = 1.96 and 3.04); at x = 4.5 the flanks have 20.5 (y = 1.96 and 3.04) around 13.6 on the axis:
+-- the field along the wind splits the shock cone of rt_gr_coord_ks_bhl_static, which peaks on the
+-- axis. The smallest sqrt(gamma) D outside the horizon is 2.24, max |sqrt(gamma) psi| = 0.30 and
+-- max |sqrt(gamma) B| = 2.33; the median of |div(sqrt(gamma) B)| dx/|sqrt(gamma) B|
+-- (central differences) is 2.0e-3 (95th percentile 1.2e-2), and the total rest mass grows from 87.8
+-- to 118.6. The Lax flux damps the antisymmetric (flip-flop) modes of the wake: at t = 15 the state
+-- differs from its mirror image in y by 0.3% of the peak density (3% with HLLD in
+-- rt_gr_mhd_coord_ks_bhl_static_tetrad). Lua twin of creg/rt_gr_mhd_coord_ks_bhl_static.c.
 
 local Moments = G0.Moments
 local GRMHD = G0.Moments.Eq.GRMHD
@@ -58,11 +54,44 @@ num_failures_max = 20 -- Maximum allowable number of consecutive small time-step
 -- Geometry: black hole in Cartesian Kerr-Schild coordinates.
 local black_hole = Moments.Spacetime.BlackHole.new { mass = mass, spin = spin, posX = pos_x, posY = pos_y, posZ = pos_z }
 
--- Fluid equations: HLL fluxes with GLM cleaning (c_h set each step, no damping).
+-- Conserved state sqrt(gamma) [D, S_i, tau, B^i, psi] of the ideal gas at (x, y, z) of the metric:
+-- rest-mass density rho, pressure p, velocity vel and field mag seen by the Eulerian observer
+-- (indices up), psi = 0. S_i = (rho h W^2 + B^2) v_i - (v.B) B_i and tau = rho h W^2 - p - D +
+-- (B^2 (1 + v^2) - (v.B)^2) / 2, with the rest mass removed term by term: rho W (W - 1) =
+-- rho W^3 v^2 / (W + 1).
+local function cons_vars(x, y, z, rho, p, vel, mag)
+  local spatial_metric = black_hole:spatialMetricTensor(0.0, x, y, z)
+  local sqrt_det = math.sqrt(black_hole:spatialMetricDeterminant(0.0, x, y, z))
+  local cov_vel = { 0.0, 0.0, 0.0 } -- Velocity (index down).
+  local cov_mag = { 0.0, 0.0, 0.0 } -- Field (index down).
+  local v_sq, b_sq, v_dot_b = 0.0, 0.0, 0.0
+  for i = 1, 3 do
+    for j = 1, 3 do
+      cov_vel[i] = cov_vel[i] + spatial_metric[i][j] * vel[j]
+      cov_mag[i] = cov_mag[i] + spatial_metric[i][j] * mag[j]
+    end
+    v_sq = v_sq + cov_vel[i] * vel[i]
+    b_sq = b_sq + cov_mag[i] * mag[i]
+    v_dot_b = v_dot_b + cov_vel[i] * mag[i]
+  end
+  local W = 1.0 / math.sqrt(1.0 - v_sq) -- Lorentz factor.
+  local hm1 = (gas_gamma / (gas_gamma - 1.0)) * (p / rho) -- Specific enthalpy less one.
+  local rho_h_W_sq = rho * (1.0 + hm1) * W * W
+  local mom = { 0.0, 0.0, 0.0 }
+  for i = 1, 3 do
+    mom[i] = sqrt_det * ((rho_h_W_sq + b_sq) * cov_vel[i] - v_dot_b * cov_mag[i])
+  end
+  local tau = sqrt_det * ((rho * W * W * W * v_sq / (W + 1.0)) + (rho * hm1 * W * W) - p +
+    0.5 * (b_sq * (1.0 + v_sq) - v_dot_b * v_dot_b))
+  return sqrt_det * rho * W, mom[1], mom[2], mom[3], tau, sqrt_det * mag[1], sqrt_det * mag[2],
+    sqrt_det * mag[3], 0.0
+end
+
+-- Fluid equations: GLM cleaning (c_h set each step, no damping).
 gr_mhd = GRMHD.new {
   eos = G0.SrEulerEOS.Ideal,
   gasGamma = gas_gamma,
-  rpType = G0.SrMHDRP.HLL,
+  rpType = "lax",
   divergenceConstraint = G0.DivB.GLM,
   glmAlpha = 0.0
 }
@@ -122,7 +151,7 @@ momentApp = Moments.App.new {
       end
 
       -- Velocity v^x of the wind and field B^x = B0 / sqrt(gamma) seen by the Eulerian observer.
-      return GRMHD.consVars(gr_mhd, black_hole, x, y, 0.0, rho, p, u, 0.0, 0.0, mag0 / math.sqrt(spatial_det), 0.0, 0.0, 0.0)
+      return cons_vars(x, y, 0.0, rho, p, { u, 0.0, 0.0 }, { mag0 / math.sqrt(spatial_det), 0.0, 0.0 })
     end,
 
     evolve = true, -- Evolve species?

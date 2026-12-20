@@ -1,17 +1,17 @@
 // MHD blast wave with the DG MHD solver (2x, polynomial order 1, characteristic slope limiter and
 // positivity limiter), after Gardiner & Stone (2005) and Balsara & Spicer (1999): a disk of
 // pressure 10 (radius 0.1) expands into a plasma of pressure 0.1 (beta 0.2) threaded by a unit
-// field at 45 degrees to x, rho = 1, gas_gamma = 5/3, periodic in x and y, to t = 0.2. The Roe flux
-// (Cargo & Gallice 1997) and the GLM correction with c_h set each step (damping alpha = 0.4). The
-// DG twin of moments/creg/rt_mhd_blast_wave.c.
+// field at 45 degrees to x, rho = 1, gas_gamma = 5/3, periodic in x and y, to t = 0.2. The HLLD
+// flux (Miyoshi & Kusano 2005) and the GLM correction with c_h set each step (damping alpha = 0.4).
+// The DG twin of moments/creg/rt_mhd_blast_wave.c.
 // T. A. Gardiner & J. M. Stone (2005), "An unsplit Godunov method for ideal MHD via constrained
 // transport", J. Comput. Phys. 205, 509.
 //
-// Figures of merit (serendipity p1, 128 x 192 cells, 676 steps): density 0.152 to 2.570, pressure
-// 0.099 to 0.919, largest |B| 1.648 and |u| 0.831 (rt_mhd_blast_wave.c at 128 x 192 cells: 0.149 to
+// Figures of merit (serendipity p1, 128 x 192 cells, 676 steps): density 0.152 to 2.565, pressure
+// 0.098 to 0.917, largest |B| 1.650 and |u| 0.833 (rt_mhd_blast_wave.c at 128 x 192 cells: 0.149 to
 // 2.606, 0.097 to 0.917, 1.677 and 0.824). The mass changes by less than 3e-14 of its initial value
 // and the energy by -1.8e-4 (the GLM damping). The mean |div B| dx/|B|, with central differences of
-// the cell averages, is 1.2e-3 (rt_mhd_blast_wave.c: 2.2e-3), and |psi| stays below 0.020.
+// the cell averages, is 1.2e-3 (rt_mhd_blast_wave.c: 2.2e-3), and |psi| stays below 0.017.
 
 #include <math.h>
 #include <stdio.h>
@@ -187,7 +187,7 @@ main(int argc, char **argv)
   // Fluid equations: GLM with c_h set each step (glm_ch = 0).
   struct gkyl_wv_eqn *mhd = gkyl_wv_mhd_inew(&(struct gkyl_wv_mhd_inp){
     .gas_gamma = ctx.gas_gamma,
-    .rp_type = WV_MHD_RP_ROE,
+    .rp_type = WV_MHD_RP_HLLD,
     .divergence_constraint = GKYL_MHD_DIVB_GLM,
     .glm_alpha = ctx.glm_alpha,
     .use_gpu = app_args.use_gpu,

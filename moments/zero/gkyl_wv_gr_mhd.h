@@ -15,7 +15,8 @@
 // determinant of the spatial metric.
 //
 // Riemann problems are solved by the SR MHD solvers in the orthonormal frame of each face
-// (gkyl_sr_mhd_frame.h), with the state divided by sqrt(gamma) of the face (that of its triple):
+// (gkyl_sr_mhd_frame.h; HLLD by default, as HLLC for GR Euler), with the state divided by
+// sqrt(gamma) of the face (that of its triple):
 // the flux of a state through a face is lenr F - shift q of its frame components, F the flux of SR
 // MHD, and a wave of speed s in the frame crosses the face at lenr s - shift (lenr = alpha times
 // the length of the covector of the face, shift = beta through the face; struct gkyl_sr_mhd_face).
@@ -31,15 +32,30 @@
 // the face, inside the light cone, inward inside a horizon. The terms these fluxes leave out (the
 // geometric source of the momentum and of the energy, from the stress of the gas and of the field,
 // and those of the field and of psi) are applied by gkyl_gr_mhd_source (see
-// gkyl_gr_mhd_source_priv.h); the damping of psi by gkyl_mhd_src. As in SR MHD, use cfl_frac <= 0.7 with GLM in 2D and 3D (gkyl_wv_mhd.h) and
-// glm_alpha = 0 where beta is low (gkyl_wv_sr_mhd.h).
+// gkyl_gr_mhd_source_priv.h); the damping of psi by gkyl_mhd_src. As in SR MHD, use
+// cfl_frac <= 0.7 with GLM in 2D and 3D (gkyl_wv_mhd.h) and glm_alpha = 0 where beta is low
+// (gkyl_wv_sr_mhd.h).
+//
+// A wall at rest in the coordinates of the spacetime (a reflecting edge of the domain, and with
+// excision_is_wall the surface of an excision region) is a perfectly conducting wall: in its rest
+// frame, which moves at shift/lenr along the normal in the frame of the face, the exterior state
+// is the image of the interior one with the opposite normal four-velocity and normal field
+// (gr_mhd_wall_image).
+
+// Riemann solver.
+enum gkyl_wv_gr_mhd_rp {
+  WV_GR_MHD_RP_HLLD = 0, // HLLD in the locally flat frame of the face (default).
+  WV_GR_MHD_RP_HLL, // HLL in the locally flat frame of the face.
+  WV_GR_MHD_RP_LAX, // Local Lax-Friedrichs with the largest speed in the curved coordinates.
+  WV_GR_MHD_RP_ROE // Roe-type in the locally flat frame of the face.
+};
 
 // Input of the GR MHD equation object.
 struct gkyl_wv_gr_mhd_inp {
   enum gkyl_wv_sr_euler_eos eos; // Equation of state.
   double gas_gamma; // Adiabatic index (WV_SR_EULER_EOS_IDEAL only).
   int vdim; // Velocity dimensions of the gas (WV_SR_EULER_EOS_SYNGE only).
-  enum gkyl_wv_sr_mhd_rp rp_type; // Riemann solver (those of SR MHD).
+  enum gkyl_wv_gr_mhd_rp rp_type; // Riemann solver.
   // Divergence scheme: GKYL_MHD_DIVB_GLM (default) or GKYL_MHD_DIVB_NONE.
   enum gkyl_wv_mhd_div_constraint divergence_constraint;
   // GLM: speed of the correction in the frame of the Eulerian observer, c_h <= 1. If zero, the app
@@ -47,6 +63,11 @@ struct gkyl_wv_gr_mhd_inp {
   double glm_ch;
   // GLM: damping of psi, alpha of Mignone & Tzeferacos (2010) (see gkyl_wv_sr_mhd.h).
   double glm_alpha;
+  // Whether the surface of an excision region is a perfectly conducting reflecting wall at rest in
+  // the coordinates of the spacetime: at a face between a masked (excised) and a live cell, the
+  // masked side is the image of the live side in the wall. Otherwise (the default) the face is an
+  // outflow boundary: it carries the flux of the live state and no waves.
+  bool excision_is_wall;
   bool use_gpu; // Whether the object lives on the device.
 };
 
@@ -65,6 +86,22 @@ struct gkyl_wv_eqn *gkyl_wv_gr_mhd_inew(const struct gkyl_wv_gr_mhd_inp *inp);
  * @return Pointer to the GR MHD equation object (host copy; on_dev is the device copy).
  */
 struct gkyl_wv_eqn *gkyl_wv_gr_mhd_cu_dev_inew(const struct gkyl_wv_gr_mhd_inp *inp);
+
+/**
+ * Riemann solver of the object.
+ *
+ * @param eqn GR MHD equation object.
+ * @return Riemann solver.
+ */
+enum gkyl_wv_gr_mhd_rp gkyl_wv_gr_mhd_rp_type(const struct gkyl_wv_eqn *eqn);
+
+/**
+ * Whether the surface of an excision region is a reflecting wall for the object.
+ *
+ * @param eqn GR MHD equation object.
+ * @return Whether a masked (excised) side is the image of the live side in a wall.
+ */
+bool gkyl_wv_gr_mhd_excision_is_wall(const struct gkyl_wv_eqn *eqn);
 
 /**
  * Conserved state from the rest-frame density, the pressure, the velocity and the magnetic field

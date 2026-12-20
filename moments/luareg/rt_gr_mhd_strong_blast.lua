@@ -1,20 +1,53 @@
 -- Strong relativistic blast wave (D. S. Balsara (2001), Astrophys. J. Suppl. Ser. 132, 83, test 3)
--- for general relativistic ideal MHD on Minkowski spacetime: a thin shell between a fast
--- rarefaction and a fast shock at W ~ 4. HLL fluxes with GLM cleaning (c_h set each step, damping
--- 0.4; B_x is uniform in 1D); 1024 cells, copy boundaries, to t = 0.4.
--- The state is sqrt(gamma) [D, S_x, S_y, S_z, tau, B^x, B^y, B^z, psi]. Lua twin of
--- creg/rt_gr_mhd_strong_blast.c and twin of rt_sr_mhd_strong_blast_1d: on the flat spacetime the GR
--- solver takes the steps of the SR one, but for the speed of the GLM correction of the first step
--- (the speed of light here, the largest speed of the initial state there).
--- Figures of merit (1024 cells, to t = 0.4): the cell averages differ from those of
--- rt_sr_mhd_strong_blast_1d by at most 1.5e-4 of the largest magnitude of the component (S_y and
--- S_z).
+-- for general relativistic ideal MHD on Minkowski spacetime: a thin dense shell between a fast
+-- rarefaction and a fast shock, the gas moving at up to W = 2.1. The Lax flux with the largest
+-- speed in the curved coordinates, with GLM cleaning (c_h set each step, damping 0.4; B_x is
+-- uniform in 1D); 1024 cells, copy boundaries, to t = 0.4. The state is sqrt(gamma) [D, S_x, S_y,
+-- S_z, tau, B^x, B^y, B^z, psi]. The states of rt_sr_mhd_strong_blast_1d (HLLD); GR MHD counterpart
+-- of the GR Euler blast wave rt_gr_strong_blast. Figures of merit (453 steps): L1 errors of rho, p,
+-- v_x and B^y (rest-frame density and pressure, velocity and field), over their mean magnitudes,
+-- against this test at 8192 cells averaged to 1024: 1.4e-1, 1.0e-2, 1.0e-2, 1.5e-2; the density
+-- peak of the shell is 16.97 (17.86 at 8192 cells) and the largest W 2.065 (2.064); psi stays below
+-- 1e-14. Lua twin of creg/rt_gr_mhd_strong_blast.c.
 
 local Moments = G0.Moments
 local GRMHD = G0.Moments.Eq.GRMHD
 
 -- Spacetime: Minkowski.
 local minkowski = Moments.Spacetime.Minkowski.new { }
+
+-- Conserved state sqrt(gamma) [D, S_i, tau, B^i, psi] of the ideal gas at (x, y, z) of the metric:
+-- rest-mass density rho, pressure p, velocity vel and field mag seen by the Eulerian observer
+-- (indices up), psi = 0. S_i = (rho h W^2 + B^2) v_i - (v.B) B_i and tau = rho h W^2 - p - D +
+-- (B^2 (1 + v^2) - (v.B)^2) / 2, with the rest mass removed term by term: rho W (W - 1) =
+-- rho W^3 v^2 / (W + 1).
+local function cons_vars(x, y, z, rho, p, vel, mag)
+  local spatial_metric = minkowski:spatialMetricTensor(0.0, x, y, z)
+  local sqrt_det = math.sqrt(minkowski:spatialMetricDeterminant(0.0, x, y, z))
+  local cov_vel = { 0.0, 0.0, 0.0 } -- Velocity (index down).
+  local cov_mag = { 0.0, 0.0, 0.0 } -- Field (index down).
+  local v_sq, b_sq, v_dot_b = 0.0, 0.0, 0.0
+  for i = 1, 3 do
+    for j = 1, 3 do
+      cov_vel[i] = cov_vel[i] + spatial_metric[i][j] * vel[j]
+      cov_mag[i] = cov_mag[i] + spatial_metric[i][j] * mag[j]
+    end
+    v_sq = v_sq + cov_vel[i] * vel[i]
+    b_sq = b_sq + cov_mag[i] * mag[i]
+    v_dot_b = v_dot_b + cov_vel[i] * mag[i]
+  end
+  local W = 1.0 / math.sqrt(1.0 - v_sq) -- Lorentz factor.
+  local hm1 = (gas_gamma / (gas_gamma - 1.0)) * (p / rho) -- Specific enthalpy less one.
+  local rho_h_W_sq = rho * (1.0 + hm1) * W * W
+  local mom = { 0.0, 0.0, 0.0 }
+  for i = 1, 3 do
+    mom[i] = sqrt_det * ((rho_h_W_sq + b_sq) * cov_vel[i] - v_dot_b * cov_mag[i])
+  end
+  local tau = sqrt_det * ((rho * W * W * W * v_sq / (W + 1.0)) + (rho * hm1 * W * W) - p +
+    0.5 * (b_sq * (1.0 + v_sq) - v_dot_b * v_dot_b))
+  return sqrt_det * rho * W, mom[1], mom[2], mom[3], tau, sqrt_det * mag[1], sqrt_det * mag[2],
+    sqrt_det * mag[3], 0.0
+end
 
 -- Physical constants (using normalized code units, c = 1).
 gas_gamma = 5.0 / 3.0 -- Adiabatic index.
@@ -50,11 +83,11 @@ integrated_mom_calcs = GKYL_MAX_INT -- Number of times to calculate integrated m
 dt_failure_tol = 1.0e-4 -- Minimum allowable fraction of initial time-step.
 num_failures_max = 20 -- Maximum allowable number of consecutive small time-steps.
 
--- Fluid equations: HLL fluxes with GLM divergence cleaning (the defaults).
+-- Fluid equations: GLM divergence cleaning.
 gr_mhd = GRMHD.new {
   eos = G0.SrEulerEOS.Ideal,
   gasGamma = gas_gamma,
-  rpType = G0.SrMHDRP.HLL,
+  rpType = "lax",
   divergenceConstraint = G0.DivB.GLM,
   glmAlpha = glm_alpha
 }
@@ -107,7 +140,7 @@ momentApp = Moments.App.new {
 
 
       -- sqrt(gamma) [D, S_i, tau, B^i, psi] with the metric at the point.
-      return GRMHD.consVars(gr_mhd, minkowski, x, 0.0, 0.0, rho, p, vx, vy, vz, Bx, By, Bz, 0.0)
+      return cons_vars(x, 0.0, 0.0, rho, p, { vx, vy, vz }, { Bx, By, Bz })
     end,
 
     evolve = true, -- Evolve species?

@@ -2,6 +2,12 @@
 -- (2003)): a dense disk spins at a rim speed of 0.995 (W ~ 10) in a uniform field and launches
 -- torsional Alfven waves. A linear taper over r0 < r < r1 smooths the edge of the disk, as in the
 -- Newtonian rotor of Toth (2000).
+--
+-- The HLLD solution of this test amplifies round-off: its initial states and those of its C twin,
+-- which differ by 8e-15, end up to 2% apart in D (3e-3 in L1), where with HLL or Roe a perturbation
+-- of 1e-14 grows to 1e-8 at most. HLLD switches between wave structures (its degenerate rotational
+-- waves, and HLL where its solution is rejected), and with them the waves that the limiter of each
+-- family compares.
 
 local Moments = G0.Moments
 local SrMHD = G0.Moments.Eq.SrMHD
@@ -32,11 +38,11 @@ integrated_mom_calcs = GKYL_MAX_INT -- Number of times to calculate integrated m
 dt_failure_tol = 1.0e-4 -- Minimum allowable fraction of initial time-step.
 num_failures_max = 20 -- Maximum allowable number of consecutive small time-steps.
 
--- Fluid equations: HLL fluxes with GLM divergence cleaning (the defaults).
+-- Fluid equations: HLLD fluxes with GLM divergence cleaning (the defaults).
 sr_mhd = SrMHD.new {
   eos = G0.SrEulerEOS.Ideal,
   gasGamma = gas_gamma,
-  rpType = G0.SrMHDRP.HLL,
+  rpType = G0.SrMHDRP.HLLD,
   divergenceConstraint = G0.DivB.GLM,
   glmAlpha = glm_alpha
 }

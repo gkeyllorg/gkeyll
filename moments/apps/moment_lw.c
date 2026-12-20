@@ -117,8 +117,13 @@ static const struct gkyl_str_int_pair mhd_rp_type[] = {
 };
 
 // SR MHD Riemann problem -> enum map.
-static const struct gkyl_str_int_pair sr_mhd_rp_type[] =
-  {{"HLL", WV_SR_MHD_RP_HLL}, {"Lax", WV_SR_MHD_RP_LAX}, {"Roe", WV_SR_MHD_RP_ROE}, {0, 0}};
+static const struct gkyl_str_int_pair sr_mhd_rp_type[] = {
+  {"HLLD", WV_SR_MHD_RP_HLLD},
+  {"HLL", WV_SR_MHD_RP_HLL},
+  {"Lax", WV_SR_MHD_RP_LAX},
+  {"Roe", WV_SR_MHD_RP_ROE},
+  {0, 0}
+};
 
 // MHD divergence correction -> enum map.
 static const struct gkyl_str_int_pair mhd_divb_type[] = {
@@ -285,6 +290,15 @@ static const struct gkyl_str_int_pair gr_ultra_rel_euler_rp_type[] = {
 // General relativistic Euler Riemann problem (general equation of state) -> enum map.
 static const struct gkyl_str_int_pair gr_euler_rp_type[] =
   {{"hllc", WV_GR_EULER_RP_HLLC}, {"hll", WV_GR_EULER_RP_HLL}, {"lax", WV_GR_EULER_RP_LAX}, {0, 0}};
+
+// General relativistic ideal MHD Riemann problem -> enum map.
+static const struct gkyl_str_int_pair gr_mhd_rp_type[] = {
+  {"hlld", WV_GR_MHD_RP_HLLD},
+  {"hll", WV_GR_MHD_RP_HLL},
+  {"lax", WV_GR_MHD_RP_LAX},
+  {"roe", WV_GR_MHD_RP_ROE},
+  {0, 0}
+};
 
 // Coupled fluid-Einstein Riemann problem (plane-polarized Gowdy spacetimes) -> enum map.
 static const struct gkyl_str_int_pair gr_medium_rp_type[] = {{"lax", WV_GR_MEDIUM_RP_LAX}, {0, 0}};
@@ -775,22 +789,26 @@ static struct luaL_Reg eqn_tenmoment_ctor[] = {{"new", eqn_tenmoment_lw_new}, {0
 static int
 eqn_mhd_lw_new(lua_State *L)
 {
-  struct wv_eqn_lw *mhd_lw = gkyl_malloc(sizeof(*mhd_lw));
-
   double gas_gamma = glua_tbl_get_number(L, "gasGamma", 1.4);
-
   enum gkyl_wv_mhd_rp rp_type = glua_tbl_get_integer(L, "rpType", WV_MHD_RP_ROE);
   enum gkyl_wv_mhd_div_constraint divb =
     glua_tbl_get_integer(L, "divergenceConstraint", GKYL_MHD_DIVB_GLM);
-  if (rp_type < WV_MHD_RP_ROE || rp_type > WV_MHD_RP_HLL) {
-    return luaL_error(L, "MHD: unknown rpType %d (use G0.MHDRP.*)", (int)rp_type);
-  }
-  if (divb < GKYL_MHD_DIVB_GLM || divb > GKYL_MHD_DIVB_NONE) {
-    return luaL_error(L, "MHD: unknown divergenceConstraint %d (use G0.DivB.*)", (int)divb);
-  }
-
   double glm_ch = glua_tbl_get_number(L, "glmCh", 0.0);
   double glm_alpha = glua_tbl_get_number(L, "glmAlpha", 0.4);
+  if (rp_type != WV_MHD_RP_ROE && rp_type != WV_MHD_RP_HLLD && rp_type != WV_MHD_RP_LAX &&
+      rp_type != WV_MHD_RP_HLL) {
+    return luaL_error(
+      L, "MHD: \"rpType\" must be G0.MHDRP.Roe, G0.MHDRP.HLLD, G0.MHDRP.Lax or G0.MHDRP.HLL!"
+    );
+  }
+  if (divb != GKYL_MHD_DIVB_GLM && divb != GKYL_MHD_DIVB_EIGHT_WAVES &&
+      divb != GKYL_MHD_DIVB_NONE) {
+    return luaL_error(
+      L, "MHD: \"divergenceConstraint\" must be G0.DivB.GLM, G0.DivB.EightWaves or G0.DivB.None!"
+    );
+  }
+
+  struct wv_eqn_lw *mhd_lw = gkyl_malloc(sizeof(*mhd_lw));
 
   mhd_lw->magic = MOMENT_EQN_DEFAULT;
   mhd_lw->eqn = gkyl_wv_mhd_inew(&(struct gkyl_wv_mhd_inp){
@@ -823,10 +841,10 @@ static struct luaL_Reg eqn_mhd_ctor[] = {{"new", eqn_mhd_lw_new}, {0, 0}};
 /* Special Relativistic MHD Equations */
 /* *********************************** */
 
-// SrMHD.new { eos = G0.SrEulerEOS.Ideal, gasGamma = 4/3, vdim = 3, rpType = G0.SrMHDRP.HLL,
+// SrMHD.new { eos = G0.SrEulerEOS.Ideal, gasGamma = 4/3, vdim = 3, rpType = G0.SrMHDRP.HLLD,
 //             divergenceConstraint = G0.DivB.GLM, glmCh = 0.0, glmAlpha = 0.4 }
 // eos is one of G0.SrEulerEOS.Ideal (with gasGamma), .RC or .Synge (with vdim); rpType one of
-// G0.SrMHDRP.HLL, .Lax, .Roe; divergenceConstraint G0.DivB.GLM or .None. With GLM, glmCh = 0 sets
+// G0.SrMHDRP.HLLD, .HLL, .Lax, .Roe; divergenceConstraint G0.DivB.GLM or .None. With GLM, glmCh = 0 sets
 // the correction speed each step to the largest MHD speed of the domain (glmCh <= 1 otherwise),
 // and glmAlpha is the damping of the correction potential (with GLM in 2D and 3D use
 // cflFrac <= 0.7). The state is [D, S_x, S_y, S_z, tau, B_x, B_y, B_z, psi].
@@ -836,7 +854,7 @@ eqn_sr_mhd_lw_new(lua_State *L)
   enum gkyl_wv_sr_euler_eos eos = glua_tbl_get_integer(L, "eos", WV_SR_EULER_EOS_IDEAL);
   double gas_gamma = glua_tbl_get_number(L, "gasGamma", 4.0 / 3.0);
   int vdim = glua_tbl_get_integer(L, "vdim", 3);
-  enum gkyl_wv_sr_mhd_rp rp_type = glua_tbl_get_integer(L, "rpType", WV_SR_MHD_RP_HLL);
+  enum gkyl_wv_sr_mhd_rp rp_type = glua_tbl_get_integer(L, "rpType", WV_SR_MHD_RP_HLLD);
   enum gkyl_wv_mhd_div_constraint divb =
     glua_tbl_get_integer(L, "divergenceConstraint", GKYL_MHD_DIVB_GLM);
   double glm_ch = glua_tbl_get_number(L, "glmCh", 0.0);
@@ -846,9 +864,11 @@ eqn_sr_mhd_lw_new(lua_State *L)
       L, "SrMHD: \"eos\" must be G0.SrEulerEOS.Ideal, G0.SrEulerEOS.RC or G0.SrEulerEOS.Synge!"
     );
   }
-  if (rp_type != WV_SR_MHD_RP_HLL && rp_type != WV_SR_MHD_RP_LAX && rp_type != WV_SR_MHD_RP_ROE) {
+  if (rp_type != WV_SR_MHD_RP_HLLD && rp_type != WV_SR_MHD_RP_HLL && rp_type != WV_SR_MHD_RP_LAX &&
+      rp_type != WV_SR_MHD_RP_ROE) {
     return luaL_error(
-      L, "SrMHD: \"rpType\" must be G0.SrMHDRP.HLL, G0.SrMHDRP.Lax or G0.SrMHDRP.Roe!"
+      L, "SrMHD: \"rpType\" must be G0.SrMHDRP.HLLD, G0.SrMHDRP.HLL, G0.SrMHDRP.Lax or "
+         "G0.SrMHDRP.Roe!"
     );
   }
   if (divb != GKYL_MHD_DIVB_GLM && divb != GKYL_MHD_DIVB_NONE) {
@@ -1644,18 +1664,22 @@ static struct luaL_Reg eqn_gr_twofluid_tetrad_ctor[] = {
 /* General Relativistic Ideal MHD Equations (Valencia) */
 /* *************************************************** */
 
-// GRMHD.new { eos = G0.SrEulerEOS.Ideal, gasGamma = 4/3, vdim = 3, rpType = G0.SrMHDRP.HLL,
-//             divergenceConstraint = G0.DivB.GLM, glmCh = 0.0, glmAlpha = 0.4 }
-// with the options of SrMHD.new (glmCh measured by the Eulerian observer), on the spacetime of the
-// app. The state is sqrt(gamma) [D, S_x, S_y, S_z, tau, B^x, B^y, B^z, psi], the momentum with its
-// index down and the field with its index up.
+// GRMHD.new { eos = G0.SrEulerEOS.Ideal, gasGamma = 4/3, vdim = 3, rpType = "hlld",
+//             divergenceConstraint = G0.DivB.GLM, glmCh = 0.0, glmAlpha = 0.4,
+//             excisionWall = false }
+// with the equation of state, the divergence scheme and the GLM options of SrMHD.new (glmCh
+// measured by the Eulerian observer), on the spacetime of the app. rpType is one of "hlld", "hll",
+// "roe" (in the locally flat frame of the face) or "lax" (in the curved coordinates), and
+// excisionWall says whether the surface of an excision region is a perfectly conducting reflecting
+// wall (default: an outflow boundary). The state is sqrt(gamma) [D, S_x, S_y, S_z, tau, B^x, B^y,
+// B^z, psi], the momentum with its index down and the field with its index up.
 static int
 eqn_gr_mhd_lw_new(lua_State *L)
 {
   enum gkyl_wv_sr_euler_eos eos = glua_tbl_get_integer(L, "eos", WV_SR_EULER_EOS_IDEAL);
   double gas_gamma = glua_tbl_get_number(L, "gasGamma", 4.0 / 3.0);
   int vdim = glua_tbl_get_integer(L, "vdim", 3);
-  enum gkyl_wv_sr_mhd_rp rp_type = glua_tbl_get_integer(L, "rpType", WV_SR_MHD_RP_HLL);
+  enum gkyl_wv_gr_mhd_rp rp_type = moment_rp_type_by_name(L, gr_mhd_rp_type, "hlld", "GRMHD");
   enum gkyl_wv_mhd_div_constraint divb =
     glua_tbl_get_integer(L, "divergenceConstraint", GKYL_MHD_DIVB_GLM);
   double glm_ch = glua_tbl_get_number(L, "glmCh", 0.0);
@@ -1665,13 +1689,14 @@ eqn_gr_mhd_lw_new(lua_State *L)
       L, "GRMHD: \"eos\" must be G0.SrEulerEOS.Ideal, G0.SrEulerEOS.RC or G0.SrEulerEOS.Synge!"
     );
   }
-  if (rp_type != WV_SR_MHD_RP_HLL && rp_type != WV_SR_MHD_RP_LAX && rp_type != WV_SR_MHD_RP_ROE) {
-    return luaL_error(
-      L, "GRMHD: \"rpType\" must be G0.SrMHDRP.HLL, G0.SrMHDRP.Lax or G0.SrMHDRP.Roe!"
-    );
-  }
   if (divb != GKYL_MHD_DIVB_GLM && divb != GKYL_MHD_DIVB_NONE) {
     return luaL_error(L, "GRMHD: \"divergenceConstraint\" must be G0.DivB.GLM or G0.DivB.None!");
+  }
+  if (glua_tbl_has_key(L, "blackHoleParameters") || glua_tbl_has_key(L, "neutronStarParameters")) {
+    return luaL_error(
+      L, "GRMHD: the spacetime is the \"spacetime\" of the app (Moments.Spacetime.new { metric = "
+         "Moments.Spacetime.BlackHole.new { ... } })!"
+    );
   }
 
   struct wv_eqn_lw *gr_mhd_lw = gkyl_malloc(sizeof(*gr_mhd_lw));
@@ -1685,6 +1710,7 @@ eqn_gr_mhd_lw_new(lua_State *L)
     .divergence_constraint = divb,
     .glm_ch = glm_ch,
     .glm_alpha = glm_alpha,
+    .excision_is_wall = glua_tbl_get_bool(L, "excisionWall", false),
     .use_gpu = false,
   });
   gr_mhd_lw->has_nn = false;
@@ -1703,84 +1729,8 @@ eqn_gr_mhd_lw_new(lua_State *L)
   return 1;
 }
 
-// The GR MHD equation object at Lua stack index 1.
-static const struct gkyl_wv_eqn *
-eqn_gr_mhd_lw_get(lua_State *L)
-{
-  struct wv_eqn_lw **l_wv_lw = luaL_checkudata(L, 1, MOMENT_WAVE_EQN_METATABLE_NM);
-  const struct gkyl_wv_eqn *eqn = (*l_wv_lw)->eqn;
-  if (eqn->type != GKYL_EQN_GR_MHD) {
-    luaL_error(L, "GRMHD: the equation object is not a GR MHD object!");
-  }
-  return eqn;
-}
-
-// Metric at the point given at Lua stack indices 3 to 5, of the spacetime at index 2 (a metric of
-// Moments.Spacetime, as Moments.Spacetime.BlackHole.new { ... } gives it), or flat if that is nil.
-static void
-eqn_gr_mhd_lw_metric(lua_State *L, struct gkyl_gr_metric_point *mp)
-{
-  double x = luaL_checknumber(L, 3), y = luaL_checknumber(L, 4), z = luaL_checknumber(L, 5);
-  if (lua_isnil(L, 2)) {
-    *mp = (struct gkyl_gr_metric_point){.lapse = 1.0};
-    for (int i = 0; i < 3; ++i) {
-      mp->metric[i][i] = 1.0;
-    }
-    return;
-  }
-  const struct gkyl_gr_spacetime *spacetime = gkyl_lw_check_metric(L, 2);
-  spacetime->metric_point_func(spacetime, 0.0, x, y, z, mp);
-}
-
-// GRMHD.consVars(eqn, metric, x, y, z, rho, p, vx, vy, vz, Bx, By, Bz, psi) returns the 9
-// components of the conserved state at (x, y, z) of rest-frame density rho, pressure p, velocity
-// v^i and field B^i seen by the Eulerian observer (indices up) and GLM potential psi, with the
-// equation of state of eqn; metric is a metric of Moments.Spacetime (nil: flat).
-static int
-eqn_gr_mhd_lw_cons_vars(lua_State *L)
-{
-  const struct gkyl_wv_eqn *eqn = eqn_gr_mhd_lw_get(L);
-  struct gkyl_gr_metric_point mp;
-  eqn_gr_mhd_lw_metric(L, &mp);
-  double vel[3] = {luaL_checknumber(L, 8), luaL_checknumber(L, 9), luaL_checknumber(L, 10)};
-  double mag[3] = {luaL_checknumber(L, 11), luaL_checknumber(L, 12), luaL_checknumber(L, 13)};
-  double psi = luaL_optnumber(L, 14, 0.0);
-  double q[9];
-  gkyl_wv_gr_mhd_cons_vars(
-    eqn, &mp, luaL_checknumber(L, 6), luaL_checknumber(L, 7), vel, mag, psi, q
-  );
-  for (int i = 0; i < 9; ++i) {
-    lua_pushnumber(L, q[i]);
-  }
-  return 9;
-}
-
-// GRMHD.primVars(eqn, metric, x, y, z, q1, ..., q9) returns rho, p, v^x, v^y, v^z, B^x, B^y, B^z,
-// psi of the state q at (x, y, z).
-static int
-eqn_gr_mhd_lw_prim_vars(lua_State *L)
-{
-  const struct gkyl_wv_eqn *eqn = eqn_gr_mhd_lw_get(L);
-  struct gkyl_gr_metric_point mp;
-  eqn_gr_mhd_lw_metric(L, &mp);
-  double q[9], v[9];
-  for (int i = 0; i < 9; ++i) {
-    q[i] = luaL_checknumber(L, 6 + i);
-  }
-  gkyl_wv_gr_mhd_prim_vars(eqn, &mp, q, v);
-  for (int i = 0; i < 9; ++i) {
-    lua_pushnumber(L, v[i]);
-  }
-  return 9;
-}
-
-// Equation constructor and state maps.
-static struct luaL_Reg eqn_gr_mhd_ctor[] = {
-  {"new", eqn_gr_mhd_lw_new},
-  {"consVars", eqn_gr_mhd_lw_cons_vars},
-  {"primVars", eqn_gr_mhd_lw_prim_vars},
-  {0, 0}
-};
+// Equation constructor.
+static struct luaL_Reg eqn_gr_mhd_ctor[] = {{"new", eqn_gr_mhd_lw_new}, {0, 0}};
 
 /* ************************* */
 /* Linear Advection Equation */

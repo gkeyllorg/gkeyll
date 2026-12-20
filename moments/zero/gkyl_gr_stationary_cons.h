@@ -9,6 +9,8 @@
 //   dimensions) and the GR Euler equations of an ultra-relativistic gas
 //   (gkyl_wv_gr_ultra_rel_euler). The equation of state and the adiabatic index of the state are
 //   those of the equation object;
+// - GR ideal MHD (gkyl_wv_gr_mhd: ideal gas, or the Juttner gas with three velocity dimensions),
+//   for the fluid of the state with the field along its flow of flow_field in the input;
 // - the GR Maxwell equations (gkyl_wv_gr_maxwell), for a state with an electromagnetic field.
 
 // Object type.
@@ -19,7 +21,7 @@ typedef struct gkyl_gr_stationary_cons gkyl_gr_stationary_cons;
  *
  * @param inp Stationary state; for a fluid its equation of state and adiabatic index are not
  *   read.
- * @param eqn GR Euler, ultra-relativistic GR Euler or GR Maxwell equation object.
+ * @param eqn GR Euler, ultra-relativistic GR Euler, GR MHD or GR Maxwell equation object.
  * @return New conserved stationary state. Delete it with gkyl_gr_stationary_cons_release.
  */
 struct gkyl_gr_stationary_cons *gkyl_gr_stationary_cons_new(
@@ -30,7 +32,8 @@ struct gkyl_gr_stationary_cons *gkyl_gr_stationary_cons_new(
  * Conserved state at a point, for updaters that take an evalf_t, with gamma the determinant of
  * the spatial metric in the chart of the state and vector components along the directions of the
  * caller: sqrt(gamma) [D, S_i, tau] for the GR Euler equations (momentum index down),
- * sqrt(gamma) [E, S_i] for those of the ultra-relativistic gas, and
+ * sqrt(gamma) [E, S_i] for those of the ultra-relativistic gas,
+ * sqrt(gamma) [D, S_i, tau, B^i, 0] for GR MHD (field index up, zero GLM potential) and
  * sqrt(gamma) [D^i, B^i, 0, 0] for the GR Maxwell equations (zero correction potentials).
  *
  * @param t Time.

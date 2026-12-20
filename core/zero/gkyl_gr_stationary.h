@@ -88,6 +88,12 @@ struct gkyl_gr_stationary_inp {
 
   double energy_inf; // Energy density far from the hole (Petrich, Shapiro and Teukolsky).
   double field_inf; // Magnetic field B_0 far from the hole (Wald).
+  // Magnetic field along the flow of a fluid state, for an MHD species (0: none): the ratio k of
+  // the densitized field to the rest-mass flux, sqrt(gamma) B^i = k sqrt(-g) rho U^i, so that
+  // B^i = k alpha rho U^i. Frozen into the stationary flow and without divergence, it is
+  // stationary; it is an exact solution with the flow where it is a vacuum field (no current):
+  // the uniform field of the slab inflow and the monopole of Michel on a hole without spin.
+  double flow_field;
 
   double ring_dens; // Amplitude n_0 of the distribution (ring orbits).
   double ring_radius; // Boyer-Lindquist radius of the central circular orbit (ring orbits).

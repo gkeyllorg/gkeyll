@@ -2,16 +2,16 @@
 // positivity limiter): the first rotor problem of Toth (2000), after Balsara & Spicer (1999). A
 // dense disk (rho = 10, rim speed 2, radius 0.1, linear taper to 0.115) spins in a uniform field
 // B_x = 5/sqrt(4 pi) of an ambient fluid at rest (rho = 1, p = 1, gas_gamma = 1.4) and launches
-// torsional Alfven waves; copy boundaries, to t = 0.15. The Roe flux (Cargo & Gallice 1997) and
+// torsional Alfven waves; copy boundaries, to t = 0.15. The HLLD flux (Miyoshi & Kusano 2005) and
 // the GLM correction with c_h set each step (damping alpha = 0.4). The DG twin of
 // moments/creg/rt_mhd_rotor.c.
-// G. Toth (2000), "The div B = 0 constraint in shock-capturing magnetohydrodynamics codes",
-// J. Comput. Phys. 161, 605.
+// G. Toth (2000), "The div B = 0 constraint in shock-capturing magnetohydrodynamics codes", J.
+// Comput. Phys. 161, 605.
 //
-// Figures of merit (serendipity p1, 128 x 128 cells, 528 steps): density 0.473 to 10.155, pressure
-// 0.037 to 1.898, largest |B| 2.258 and |u| 1.168 (rt_mhd_rotor.c at 128 x 128 cells: 0.500 to
-// 11.357, 0.031 to 1.879, 2.275 and 1.182). The mass changes by -8.9e-8 of its initial value (the
-// fluxes through the copy boundaries) and the energy by -4.8e-5. The mean |div B| dx/|B|, with
+// Figures of merit (serendipity p1, 128 x 128 cells, 527 steps): density 0.474 to 10.125, pressure
+// 0.037 to 1.894, largest |B| 2.255 and |u| 1.145 (rt_mhd_rotor.c at 128 x 128 cells: 0.500 to
+// 11.357, 0.031 to 1.879, 2.275 and 1.182). The mass changes by -9.3e-8 of its initial value (the
+// fluxes through the copy boundaries) and the energy by -4.5e-5. The mean |div B| dx/|B|, with
 // central differences of the cell averages, is 1.2e-3 (rt_mhd_rotor.c: 2.1e-3), and |psi| stays
 // below 0.050.
 
@@ -203,7 +203,7 @@ main(int argc, char **argv)
   // Fluid equations: GLM with c_h set each step (glm_ch = 0).
   struct gkyl_wv_eqn *mhd = gkyl_wv_mhd_inew(&(struct gkyl_wv_mhd_inp){
     .gas_gamma = ctx.gas_gamma,
-    .rp_type = WV_MHD_RP_ROE,
+    .rp_type = WV_MHD_RP_HLLD,
     .divergence_constraint = GKYL_MHD_DIVB_GLM,
     .glm_alpha = ctx.glm_alpha,
     .use_gpu = app_args.use_gpu,

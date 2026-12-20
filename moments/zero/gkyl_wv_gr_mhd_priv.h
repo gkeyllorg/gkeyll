@@ -125,6 +125,8 @@ struct wv_gr_mhd {
   // Base: the SR MHD object (its equation object and divergence scheme first, struct
   // wv_mhd_base), whose equation of state and solver this object uses.
   struct wv_sr_mhd sr;
+  enum gkyl_wv_gr_mhd_rp rp_type; // Riemann solver (that of the base is its SR MHD solver).
+  bool excision_is_wall; // Whether a masked (excised) side is the image of the live side in a wall.
 
   // Face of the next calls of the wave functions, set by gr_mhd_set_face_geom. It is state of the
   // object, on the host and in the device copy alike: device code that sets the face of the
@@ -149,15 +151,93 @@ gr_mhd_set_face_geom(const struct gkyl_wv_eqn *eqn, const struct gkyl_wave_cell_
   gr_mhd_frame_from_triple(geom->norm[dir], geom->tau1[dir], geom->tau2[dir], &gr->frame);
 }
 
-// Waves of the solver through the current face (high order), or the two waves of the local Lax flux
-// of the full system (low order: gkyl_wave_prop takes two waves, and the others are not written),
-// from the states divided by sqrt(gamma) of the face, scaled back. A masked (excised) side is an
-// outflow boundary: no waves (the face carries the flux of the live state, gkyl_wave_prop). The
-// largest MHD speed in the frame is returned.
-GKYL_CU_DH static double
-gr_mhd_waves(
-  const struct gkyl_wv_eqn *eqn, enum gkyl_wv_flux_type type, const double *delta, const double *ql,
-  const double *qr, double phil, double phir, double *waves, double *s
+/**
+ * Mirror image of a state in a perfectly conducting wall at rest in the coordinates of the
+ * spacetime, the exterior state of the wall. The wall moves at v = shift/lenr along the normal in
+ * the frame of the face (below the speed of light: the face is outside of every horizon). In the
+ * rest frame of the wall the image has the opposite normal four-velocity and normal field and the
+ * same density, pressure, transverse field and psi (the reflection of space combined with B -> -B,
+ * psi -> -psi, a symmetry of the equations): the state goes to that frame and back with the field of
+ * ideal MHD, E = -v x B (B_n does not change under the boost along the normal). Without a shift this
+ * is the reflection of S_n and B_n of the state (sr_mhd_wall), for a state densitized by any factor.
+ * An empty state is its own image.
+ *
+ * @param eos Equation of state.
+ * @param lenr lenr of the face, above |shift|.
+ * @param shift Shift through the face.
+ * @param sq Factor of the state (sqrt(gamma) of the face).
+ * @param q State in the frame of the face, times sq.
+ * @param q_image On output, its image in the frame of the face, times sq.
+ */
+GKYL_CU_DH static inline void
+gr_mhd_wall_image(
+  const struct sr_euler_eos *eos, double lenr, double shift, double sq, const double *q,
+  double *q_image
+)
+{
+  for (int i = 0; i < 9; ++i) {
+    q_image[i] = q[i];
+  }
+  if (shift == 0.0) {
+    q_image[1] = -q[1];
+    q_image[5] = -q[5];
+    return;
+  }
+  if (!(q[0] > 0.0)) {
+    return;
+  }
+  double rsq = 1.0 / sq, qp[9];
+  for (int i = 0; i < 9; ++i) {
+    qp[i] = q[i] * rsq;
+  }
+  struct gkyl_sr_mhd_prim p;
+  gkyl_sr_mhd_frame_prim(eos, qp, &p);
+  double v = shift / lenr, g = 1.0 / sqrt((1.0 - v) * (1.0 + v));
+  const double *B = &qp[5];
+  // The field and the four-velocity in the rest frame of the wall, mirrored there.
+  double ez = -(p.v[0] * B[1] - p.v[1] * B[0]), ey = -(p.v[2] * B[0] - p.v[0] * B[2]);
+  double bw[3] = {-B[0], g * (B[1] + v * ez), g * (B[2] - v * ey)};
+  double uw[3] = {-g * (p.u[0] - v * p.w), p.u[1], p.u[2]};
+  // Back in the frame of the face.
+  double ww = sqrt(1.0 + uw[0] * uw[0] + uw[1] * uw[1] + uw[2] * uw[2]);
+  double vw[3] = {uw[0] / ww, uw[1] / ww, uw[2] / ww};
+  double ewz = -(vw[0] * bw[1] - vw[1] * bw[0]), ewy = -(vw[2] * bw[0] - vw[0] * bw[2]);
+  double bi[3] = {bw[0], g * (bw[1] - v * ewz), g * (bw[2] + v * ewy)};
+  double ui[3] = {g * (uw[0] + v * ww), uw[1], uw[2]};
+  struct gkyl_sr_mhd_prim pi;
+  gkyl_sr_mhd_prim_init(eos, p.rho, p.theta, ui, bi, &pi);
+  gkyl_sr_mhd_frame_cons(&pi, bi, qp[8], q_image);
+  for (int i = 0; i < 9; ++i) {
+    q_image[i] *= sq;
+  }
+}
+
+/**
+ * Waves, speeds and fluctuations through the current face between two states in its frame: those
+ * of the solver of the object (high order) or of the local Lax flux of the full system (low order:
+ * gkyl_wave_prop takes two waves, and the others are not written), from the states divided by
+ * sqrt(gamma) of the face, scaled back. A masked (excised) side (phi < 0) is, with is_wall, the
+ * image of the live side in a wall at rest in the coordinates of the spacetime
+ * (gr_mhd_wall_image), and the solver acts between the two; without it, an outflow boundary: no
+ * waves and no fluctuations (the face carries the flux of the live state, gkyl_wave_prop).
+ *
+ * @param eqn GR MHD equation object.
+ * @param type Flux type.
+ * @param ql Left state in the frame of the face.
+ * @param qr Right state in the frame of the face.
+ * @param phil Mask of the left cell.
+ * @param phir Mask of the right cell.
+ * @param is_wall Whether a masked side is the image of the live side in a wall.
+ * @param waves On output, the waves.
+ * @param s On output, their speeds in the frame.
+ * @param amdq On output, the left-going fluctuation.
+ * @param apdq On output, the right-going fluctuation.
+ * @return Largest MHD speed in the frame.
+ */
+GKYL_CU_DH static inline double
+gr_mhd_riemann_side(
+  const struct gkyl_wv_eqn *eqn, enum gkyl_wv_flux_type type, const double *ql, const double *qr,
+  double phil, double phir, bool is_wall, double *waves, double *s, double *amdq, double *apdq
 )
 {
   const struct wv_gr_mhd *gr = container_of(eqn, struct wv_gr_mhd, sr.eqn);
@@ -170,13 +250,27 @@ gr_mhd_waves(
   for (int i = 0; i < nw; ++i) {
     s[i] = 0.0;
   }
-  if (phil < 0.0 || phir < 0.0) {
+  for (int i = 0; i < 9; ++i) {
+    amdq[i] = apdq[i] = 0.0;
+  }
+  bool masked = phil < 0.0 || phir < 0.0;
+  if ((phil < 0.0 && phir < 0.0) || (masked && !is_wall)) {
     return 0.0;
   }
-  double sq = gr->frame.sqrt_det, rsq = 1.0 / sq, qlp[9], qrp[9], amdq[9], apdq[9];
-  for (int i = 0; i < 9; ++i) {
-    qlp[i] = ql[i] * rsq;
-    qrp[i] = qr[i] * rsq;
+  double sq = gr->frame.sqrt_det, rsq = 1.0 / sq, qlp[9], qrp[9];
+  if (masked) {
+    double q_image[9];
+    const double *q_live = phil < 0.0 ? qr : ql;
+    gr_mhd_wall_image(&sr->eos, gr->face.lenr, gr->face.shift, sq, q_live, q_image);
+    for (int i = 0; i < 9; ++i) {
+      qlp[i] = (phil < 0.0 ? q_image[i] : ql[i]) * rsq;
+      qrp[i] = (phir < 0.0 ? q_image[i] : qr[i]) * rsq;
+    }
+  } else {
+    for (int i = 0; i < 9; ++i) {
+      qlp[i] = ql[i] * rsq;
+      qrp[i] = qr[i] * rsq;
+    }
   }
   double smax =
     is_low ?
@@ -189,43 +283,56 @@ gr_mhd_waves(
   for (int i = 0; i < 9 * nw; ++i) {
     waves[i] *= sq;
   }
+  for (int i = 0; i < 9; ++i) {
+    amdq[i] *= sq;
+    apdq[i] *= sq;
+  }
   return smax;
 }
 
-// Fluctuations through the current face: recomputed from the states (see sr_mhd_qfluct); none
-// next to a masked cell.
+// Waves of an object whose excision surface is an outflow boundary.
+GKYL_CU_DH static double
+gr_mhd_waves(
+  const struct gkyl_wv_eqn *eqn, enum gkyl_wv_flux_type type, const double *delta, const double *ql,
+  const double *qr, double phil, double phir, double *waves, double *s
+)
+{
+  double amdq[9], apdq[9];
+  return gr_mhd_riemann_side(eqn, type, ql, qr, phil, phir, false, waves, s, amdq, apdq);
+}
+
+// Waves of an object whose excision surface is a wall.
+GKYL_CU_DH static double
+gr_mhd_waves_excision_wall(
+  const struct gkyl_wv_eqn *eqn, enum gkyl_wv_flux_type type, const double *delta, const double *ql,
+  const double *qr, double phil, double phir, double *waves, double *s
+)
+{
+  double amdq[9], apdq[9];
+  return gr_mhd_riemann_side(eqn, type, ql, qr, phil, phir, true, waves, s, amdq, apdq);
+}
+
+// Fluctuations of an object whose excision surface is an outflow boundary: recomputed from the
+// states (see sr_mhd_qfluct).
 GKYL_CU_DH static void
 gr_mhd_qfluct(
   const struct gkyl_wv_eqn *eqn, enum gkyl_wv_flux_type type, const double *ql, const double *qr,
   double phil, double phir, const double *waves, const double *s, double *amdq, double *apdq
 )
 {
-  const struct wv_gr_mhd *gr = container_of(eqn, struct wv_gr_mhd, sr.eqn);
-  const struct wv_sr_mhd *sr = &gr->sr;
-  for (int i = 0; i < 9; ++i) {
-    amdq[i] = apdq[i] = 0.0;
-  }
-  if (phil < 0.0 || phir < 0.0) {
-    return;
-  }
-  double sq = gr->frame.sqrt_det, rsq = 1.0 / sq, qlp[9], qrp[9], w[9 * 9], sp[9];
-  for (int i = 0; i < 9; ++i) {
-    qlp[i] = ql[i] * rsq;
-    qrp[i] = qr[i] * rsq;
-  }
-  if (type == GKYL_WV_LOW_ORDER_FLUX) {
-    gkyl_sr_mhd_frame_lax_full(
-      sr->glm.divb, &sr->eos, sr->glm.ch, &gr->face, qlp, qrp, w, sp, amdq, apdq
-    );
-  } else {
-    gkyl_sr_mhd_frame_riemann(
-      sr->rp_type, sr->glm.divb, &sr->eos, sr->glm.ch, &gr->face, qlp, qrp, w, sp, amdq, apdq
-    );
-  }
-  for (int i = 0; i < 9; ++i) {
-    amdq[i] *= sq;
-    apdq[i] *= sq;
-  }
+  double w[9 * 9], sp[9];
+  gr_mhd_riemann_side(eqn, type, ql, qr, phil, phir, false, w, sp, amdq, apdq);
+}
+
+// Fluctuations of an object whose excision surface is a wall.
+GKYL_CU_DH static void
+gr_mhd_qfluct_excision_wall(
+  const struct gkyl_wv_eqn *eqn, enum gkyl_wv_flux_type type, const double *ql, const double *qr,
+  double phil, double phir, const double *waves, const double *s, double *amdq, double *apdq
+)
+{
+  double w[9 * 9], sp[9];
+  gr_mhd_riemann_side(eqn, type, ql, qr, phil, phir, true, w, sp, amdq, apdq);
 }
 
 // Flux of a state in the frame of the current face through the face (gkyl_sr_mhd_frame_face_flux
@@ -351,6 +458,31 @@ gr_mhd_rot_to_global(
   gr_mhd_from_frame(&frame, qlocal, qglobal);
 }
 
+// Joint limiter of the waves of the Lax flux (its pair and the two divergence waves): D, tau and
+// psi are scalars, the momentum and the field are vectors.
+GKYL_CU_DH static inline void
+gr_mhd_lax_limiter(
+  const struct gkyl_wv_eqn *eqn, wv_limiter_func_t limiter, int type, const double *jumpl,
+  const double *jump, const double *jumpr, double *waves
+)
+{
+  const int var_start[6] = {0, 1, 4, 5, 8, 9};
+  gkyl_wv_eqn_lax_limit_vars(5, var_start, eqn->num_waves, limiter, type, jumpl, jump, jumpr, waves);
+}
+
+// Perfectly conducting reflecting wall at rest in the coordinates of the spacetime, on the face of
+// the last call of gr_mhd_set_face_geom: the image of the state in the wall, in the frame of the
+// face.
+GKYL_CU_DH static void
+gr_mhd_wall(
+  const struct gkyl_wv_eqn *eqn, double t, int nc, const double *skin, double *GKYL_RESTRICT ghost,
+  void *ctx
+)
+{
+  const struct wv_gr_mhd *gr = container_of(eqn, struct wv_gr_mhd, sr.eqn);
+  gr_mhd_wall_image(&gr->sr.eos, gr->face.lenr, gr->face.shift, gr->frame.sqrt_det, skin, ghost);
+}
+
 /**
  * Set the wave functions of a GR MHD object where the caller runs: the host functions on the
  * host, the device functions on the device (in the device copy).
@@ -361,17 +493,17 @@ GKYL_CU_DH static inline void
 wv_gr_mhd_set_funcs(struct wv_gr_mhd *gr)
 {
   struct gkyl_wv_eqn *eqn = &gr->sr.eqn;
-  eqn->waves_func = gr_mhd_waves;
-  eqn->qfluct_func = gr_mhd_qfluct;
+  eqn->waves_func = gr->excision_is_wall ? gr_mhd_waves_excision_wall : gr_mhd_waves;
+  eqn->qfluct_func = gr->excision_is_wall ? gr_mhd_qfluct_excision_wall : gr_mhd_qfluct;
   eqn->ffluct_func = 0;
   eqn->flux_jump = gr_mhd_flux_jump;
   eqn->check_inv_func = gr_mhd_check_inv;
   eqn->max_speed_func = gr_mhd_max_speed;
   eqn->rotate_to_local_func = gr_mhd_rot_to_local;
   eqn->rotate_to_global_func = gr_mhd_rot_to_global;
-  // Walls at rest with the Eulerian observers in the frame of the face (the app requires no shift
-  // through a wall).
-  eqn->wall_bc_func = sr_mhd_wall;
+  eqn->wall_bc_func = gr_mhd_wall;
+  // A no-slip wall at rest with the Eulerian observers: that of a metric without a shift (the app
+  // requires one at a no-slip edge).
   eqn->no_slip_bc_func = sr_mhd_no_slip;
   eqn->cons_to_riem = sr_mhd_cons_to_riem;
   eqn->riem_to_cons = sr_mhd_riem_to_cons;
@@ -379,5 +511,6 @@ wv_gr_mhd_set_funcs(struct wv_gr_mhd *gr)
   eqn->source_func = sr_mhd_source;
   eqn->set_face_geom_func = gr_mhd_set_face_geom;
   eqn->flux_func = gr_mhd_flux;
-  eqn->lax_limiter_func = 0;
+  // The waves of the Lax flux are limited jointly; those of the other solvers one by one.
+  eqn->lax_limiter_func = gr->rp_type == WV_GR_MHD_RP_LAX ? gr_mhd_lax_limiter : 0;
 }

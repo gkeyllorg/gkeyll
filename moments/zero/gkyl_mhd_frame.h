@@ -548,10 +548,11 @@ gkyl_mhd_frame_char_recomp(
 
 /**
  * Decoupled states of the MHD Riemann problem: the two states with B_n and psi set to their middle
- * values, at fixed pressure (the energy changes by the change of |B_n|^2/2 + psi^2/2). With GLM the middle
- * values are those of the linear (B_n, psi) problem, B_n* = (B_n,l + B_n,r)/2 - (psi_r - psi_l)/2
- * and psi* = (psi_l + psi_r)/2 - (B_n,r - B_n,l)/2; otherwise B_n* is the average of B_n and psi*
- * is psi_r (psi has no flux: its jump stays with the left wave of the divergence scheme).
+ * values, at fixed pressure (the energy changes by the change of |B_n|^2/2 + psi^2/2). With GLM the
+ * middle values are those of the linear (B_n, psi) problem,
+ * B_n* = (B_n,l + B_n,r)/2 - (psi_r - psi_l)/2 and psi* = (psi_l + psi_r)/2 - (B_n,r - B_n,l)/2;
+ * otherwise B_n* is the average of B_n and psi* is psi_r (psi has no flux: its jump stays with the
+ * left wave of the divergence scheme).
  *
  * @param divb Divergence scheme.
  * @param ql Left state in the frame.
@@ -747,27 +748,33 @@ gkyl_mhd_frame_lax_full(
 
 /**
  * Waves and speeds of the HLLD flux between two decoupled states (Miyoshi & Kusano 2005): four
- * intermediate states separated by the outer (fast) waves, the rotational waves and the contact,
- * with the outer speeds of gkyl_mhd_frame_hll_speeds. Where a rotational wave degenerates (B_n = 0
- * or rho (s - u)(s - s_M) = B_n^2) its states are those of the adjacent outer state, as Miyoshi &
- * Kusano prescribe.
+ * intermediate states separated by the outer (fast) waves, the rotational waves and the contact.
+ * The outer speeds are those of Miyoshi & Kusano (67), min(u_l, u_r) - max(c_f,l, c_f,r) and
+ * max(u_l, u_r) + max(c_f,l, c_f,r): the rotational speeds s_M -+ |B_n|/sqrt(rho*) lie inside them
+ * where the contact lies between u_l and u_r, which the speeds of gkyl_mhd_frame_hll_speeds do not
+ * ensure (along the field, where the fast and Alfven speeds agree, any compression puts a
+ * rotational wave outside the fast one; rho (s - u)(s - s_M) - B_n^2 is then negative). Where a
+ * rotational wave degenerates (B_n = 0 or rho (s - u)(s - s_M) = B_n^2) its states are those of the
+ * adjacent outer state, as Miyoshi & Kusano prescribe. The solution is rejected (false: the caller
+ * takes HLL, as for the HLLD solver of SR MHD) unless the fan is ordered and its states admissible,
+ * the two conditions under which a Godunov-type scheme preserves positivity: s_l < s_M < s_r (which
+ * makes the densities of the intermediate states positive), the rotational speeds inside the outer
+ * ones (to 1e-12 of s_r - s_l, then clamped to them) and positive density and pressure in the four
+ * intermediate states (the pressure turns negative in strong rarefactions of a magnetized gas).
  *
  * @param gas_gamma Adiabatic index.
  * @param qls Left decoupled state.
  * @param qrs Right decoupled state.
- * @param waves On output, 5 waves (9 components each).
- * @param s On output, their speeds.
- * @return Largest absolute speed.
+ * @param waves On output, 5 waves (9 components each); not set where the solution is rejected.
+ * @param s On output, their speeds; not set where the solution is rejected.
+ * @return True where the solution is accepted.
  */
-GKYL_CU_DH static inline double
+GKYL_CU_DH static inline bool
 gkyl_mhd_frame_hlld_waves(
   double gas_gamma, const double *qls, const double *qrs, double *waves, double *s
 )
 {
   const double *qside[2] = {qls, qrs};
-  double sl, sr;
-  gkyl_mhd_frame_hll_speeds(gas_gamma, qls, qrs, &sl, &sr);
-  double sout[2] = {sl, sr};
   double bn = qls[5];
   double bn2 = bn * bn;
 
@@ -779,10 +786,19 @@ gkyl_mhd_frame_hlld_waves(
     pt[k] = gkyl_mhd_frame_pressure(gas_gamma, q) + 0.5 * (q[5] * q[5] + q[6] * q[6] + q[7] * q[7]);
   }
 
+  // Outer speeds, Miyoshi & Kusano (67).
+  double cf =
+    fmax(gkyl_mhd_frame_fast_speed(gas_gamma, qls), gkyl_mhd_frame_fast_speed(gas_gamma, qrs));
+  double sl = fmin(un[0], un[1]) - cf, sr = fmax(un[0], un[1]) + cf;
+  double sout[2] = {sl, sr};
+
   // Contact speed and total pressure of the middle states, Miyoshi & Kusano (38) and (41).
   double dl = rho[0] * (sl - un[0]), dr = rho[1] * (sr - un[1]);
   double sm = (dr * un[1] - dl * un[0] - pt[1] + pt[0]) / (dr - dl);
   double pts = (dr * pt[0] - dl * pt[1] + dl * dr * (un[1] - un[0])) / (dr - dl);
+  if (!(sl < sm && sm < sr)) {
+    return false;
+  }
 
   // Outer middle states (rho*, u*, B*), Miyoshi & Kusano (43)-(48).
   double qs[2][9];
@@ -832,6 +848,12 @@ gkyl_mhd_frame_hlld_waves(
     }
   }
   double ssl = sm - fabs(bn) / sqrt_rhos[0], ssr = sm + fabs(bn) / sqrt_rhos[1];
+  double otol = 1.0e-12 * (sr - sl);
+  if (!(sl - otol <= ssl && ssr <= sr + otol)) {
+    return false;
+  }
+  ssl = fmax(ssl, sl);
+  ssr = fmin(ssr, sr);
   if (0.5 * bn2 > 1.0e-12 * pts) {
     double sgn = bn > 0.0 ? 1.0 : -1.0;
     double srl = sqrt_rhos[0], srr = sqrt_rhos[1], rsum = 1.0 / (srl + srr);
@@ -854,6 +876,11 @@ gkyl_mhd_frame_hlld_waves(
   }
 
   const double *states[6] = {qls, qs[0], qss[0], qss[1], qs[1], qrs};
+  for (int k = 1; k < 5; ++k) {
+    if (!(states[k][0] > 0.0 && gkyl_mhd_frame_pressure(gas_gamma, states[k]) > 0.0)) {
+      return false;
+    }
+  }
   for (int w = 0; w < 5; ++w) {
     for (int i = 0; i < 9; ++i) {
       waves[9 * w + i] = states[w + 1][i] - states[w][i];
@@ -864,7 +891,7 @@ gkyl_mhd_frame_hlld_waves(
   s[2] = sm;
   s[3] = ssr;
   s[4] = sr;
-  return fmax(fabs(sl), fabs(sr));
+  return true;
 }
 
 /**
@@ -904,8 +931,8 @@ gkyl_mhd_frame_num_waves(enum gkyl_wv_mhd_rp rp_type)
  * waves of the divergence scheme: from the left state to its decoupled state with speed -ch (GLM)
  * or 0, and from the right decoupled state to the right state with speed ch (GLM), the Roe average
  * of u_n (eight waves: the left wave then holds only the jump of psi and the right one both jumps
- * of B_n), or 0. The waves of the solver between the decoupled states are in between. The waves sum to the
- * jump of the state.
+ * of B_n), or 0. The waves of the solver between the decoupled states are in between. The waves sum
+ * to the jump of the state.
  *
  * @param rp_type Riemann solver.
  * @param divb Divergence scheme.
@@ -934,7 +961,25 @@ gkyl_mhd_frame_waves(
       smax = gkyl_mhd_frame_roe_waves(gas_gamma, qls, qrs, &waves[9], &s[1]);
       break;
     case WV_MHD_RP_HLLD:
-      smax = gkyl_mhd_frame_hlld_waves(gas_gamma, qls, qrs, &waves[9], &s[1]);
+      if (!gkyl_mhd_frame_hlld_waves(gas_gamma, qls, qrs, &waves[9], &s[1])) {
+        // HLL where the HLLD solution is rejected: its two waves in the first and the last places,
+        // the others empty (at the mean of the outer speeds).
+        double wh[18], sh[2];
+        gkyl_mhd_frame_hll_waves(gas_gamma, chf, qls, qrs, wh, sh);
+        for (int i = 0; i < 9 * nb; ++i) {
+          waves[9 + i] = 0.0;
+        }
+        for (int i = 0; i < 9; ++i) {
+          waves[9 + i] = wh[i];
+          waves[9 * nb + i] = wh[9 + i];
+        }
+        s[1] = sh[0];
+        s[nb] = sh[1];
+        for (int k = 2; k < nb; ++k) {
+          s[k] = 0.5 * (sh[0] + sh[1]);
+        }
+      }
+      smax = fmax(fabs(s[1]), fabs(s[nb]));
       break;
     case WV_MHD_RP_HLL:
       smax = gkyl_mhd_frame_hll_waves(gas_gamma, chf, qls, qrs, &waves[9], &s[1]);

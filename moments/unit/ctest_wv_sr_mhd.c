@@ -11,10 +11,12 @@
 static void
 test_ctor(void)
 {
-  const enum gkyl_wv_sr_mhd_rp rps[] = {WV_SR_MHD_RP_HLL, WV_SR_MHD_RP_LAX, WV_SR_MHD_RP_ROE};
-  const int nwaves[] = {4, 4, 9};
+  const enum gkyl_wv_sr_mhd_rp rps[] = {
+    WV_SR_MHD_RP_HLLD, WV_SR_MHD_RP_HLL, WV_SR_MHD_RP_LAX, WV_SR_MHD_RP_ROE
+  };
+  const int nwaves[] = {7, 4, 4, 9};
   const enum gkyl_wv_mhd_div_constraint divbs[] = {GKYL_MHD_DIVB_GLM, GKYL_MHD_DIVB_NONE};
-  for (int r = 0; r < 3; ++r) {
+  for (int r = 0; r < 4; ++r) {
     for (int d = 0; d < 2; ++d) {
       struct gkyl_wv_eqn *eqn = gkyl_wv_sr_mhd_inew(&(struct gkyl_wv_sr_mhd_inp){
         .eos = WV_SR_EULER_EOS_IDEAL,
@@ -44,10 +46,15 @@ test_ctor(void)
       gkyl_wv_eqn_release(eqn);
     }
   }
-  // Defaults: HLL with GLM cleaning at the adaptive speed.
+  // Defaults: HLLD with GLM cleaning at the adaptive speed.
   struct gkyl_wv_eqn *eqn =
     gkyl_wv_sr_mhd_inew(&(struct gkyl_wv_sr_mhd_inp){.eos = WV_SR_EULER_EOS_RC});
-  TEST_CHECK(gkyl_wv_sr_mhd_rp_type(eqn) == WV_SR_MHD_RP_HLL);
+  TEST_CHECK(gkyl_wv_sr_mhd_rp_type(eqn) == WV_SR_MHD_RP_HLLD);
+  TEST_CHECK(gkyl_wv_sr_mhd_eos_type(eqn) == WV_SR_EULER_EOS_RC);
+  gkyl_wv_eqn_release(eqn);
+  eqn = gkyl_wv_sr_mhd_inew(&(struct gkyl_wv_sr_mhd_inp){.eos = WV_SR_EULER_EOS_SYNGE, .vdim = 2});
+  TEST_CHECK(gkyl_wv_sr_mhd_eos_type(eqn) == WV_SR_EULER_EOS_SYNGE);
+  TEST_CHECK(gkyl_wv_sr_mhd_vdim(eqn) == 2);
   TEST_CHECK(gkyl_wv_mhd_divergence_constraint(eqn) == GKYL_MHD_DIVB_GLM);
   TEST_CHECK(gkyl_wv_mhd_glm_ch_is_adaptive(eqn));
   gkyl_wv_eqn_release(eqn);

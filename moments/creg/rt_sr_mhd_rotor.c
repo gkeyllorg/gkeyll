@@ -2,6 +2,12 @@
 // (2003)): a dense disk spins at a rim speed of 0.995 (W ~ 10) in a uniform field and launches
 // torsional Alfven waves. A linear taper over r0 < r < r1 smooths the edge of the disk, as in the
 // Newtonian rotor of Toth (2000).
+//
+// The HLLD solution of this test amplifies round-off: its initial states and those of its Lua twin,
+// which differ by 8e-15, end up to 2% apart in D (3e-3 in L1), where with HLL or Roe a perturbation
+// of 1e-14 grows to 1e-8 at most. HLLD switches between wave structures (its degenerate rotational
+// waves, and HLL where its solution is rejected), and with them the waves that the limiter of each
+// family compares.
 
 #include <math.h>
 #include <stdio.h>
@@ -165,11 +171,11 @@ main(int argc, char **argv)
   int NX = APP_ARGS_CHOOSE(app_args.xcells[0], ctx.Nx);
   int NY = APP_ARGS_CHOOSE(app_args.xcells[1], ctx.Ny);
 
-  // Fluid equations: HLL fluxes with GLM divergence cleaning.
+  // Fluid equations: HLLD fluxes with GLM divergence cleaning (the defaults).
   struct gkyl_wv_eqn *sr_mhd = gkyl_wv_sr_mhd_inew(&(struct gkyl_wv_sr_mhd_inp){
     .eos = WV_SR_EULER_EOS_IDEAL,
     .gas_gamma = ctx.gas_gamma,
-    .rp_type = WV_SR_MHD_RP_HLL,
+    .rp_type = WV_SR_MHD_RP_HLLD,
     .divergence_constraint = GKYL_MHD_DIVB_GLM,
     .glm_alpha = ctx.glm_alpha,
     .use_gpu = app_args.use_gpu,

@@ -526,9 +526,9 @@ static struct luaL_Reg eqn_sr_euler_ctor[] = {
 /* MHD Equations */
 /* ************* */
 
-// MHD.new { gasGamma = 1.4, rpType = G0.MHDRP.Roe, divergenceConstraint = G0.DivB.GLM,
+// MHD.new { gasGamma = 1.4, rpType = G0.MHDRP.HLLD, divergenceConstraint = G0.DivB.GLM,
 //           glmCh = 0.0, glmAlpha = 0.4 }
-// rpType is one of G0.MHDRP.Roe, .HLLD, .HLL or .Lax: the Riemann solver of the numerical flux of
+// rpType is one of G0.MHDRP.HLLD (default, as HLLC for the DG Euler fluid), .Roe, .HLL or .Lax: the Riemann solver of the numerical flux of
 // the DG MHD fluid (polynomial order 1), state [rho, rho u_x, rho u_y, rho u_z, E, B_x, B_y, B_z,
 // psi]. divergenceConstraint is G0.DivB.GLM or G0.DivB.None (the eight-wave scheme is a
 // finite-volume scheme). With GLM, glmCh = 0 sets the correction speed each step to the largest
@@ -537,7 +537,7 @@ static int
 eqn_mhd_lw_new(lua_State *L)
 {
   double gas_gamma = glua_tbl_get_number(L, "gasGamma", 1.4);
-  enum gkyl_wv_mhd_rp rp_type = glua_tbl_get_integer(L, "rpType", WV_MHD_RP_ROE);
+  enum gkyl_wv_mhd_rp rp_type = glua_tbl_get_integer(L, "rpType", WV_MHD_RP_HLLD);
   enum gkyl_wv_mhd_div_constraint divb =
     glua_tbl_get_integer(L, "divergenceConstraint", GKYL_MHD_DIVB_GLM);
   double glm_ch = glua_tbl_get_number(L, "glmCh", 0.0);
@@ -583,10 +583,10 @@ static struct luaL_Reg eqn_mhd_ctor[] = {{"new", eqn_mhd_lw_new}, {0, 0}};
 /* Special Relativistic MHD Equations */
 /* *********************************** */
 
-// SrMHD.new { eos = G0.SrEulerEOS.Ideal, gasGamma = 4/3, vdim = 3, rpType = G0.SrMHDRP.HLL,
+// SrMHD.new { eos = G0.SrEulerEOS.Ideal, gasGamma = 4/3, vdim = 3, rpType = G0.SrMHDRP.HLLD,
 //             divergenceConstraint = G0.DivB.GLM, glmCh = 0.0, glmAlpha = 0.4 }
 // eos is one of G0.SrEulerEOS.Ideal (with gasGamma), .RC or .Synge (with vdim); rpType one of
-// G0.SrMHDRP.HLL, .Lax or .Roe: the Riemann solver of the numerical flux of the DG SR MHD fluid
+// G0.SrMHDRP.HLLD, .HLL, .Lax or .Roe: the Riemann solver of the numerical flux of the DG SR MHD fluid
 // (polynomial order 1), state [D, S_x, S_y, S_z, tau, B_x, B_y, B_z, psi]. divergenceConstraint is
 // G0.DivB.GLM or G0.DivB.None. With GLM, glmCh = 0 sets the correction speed each step to the
 // largest MHD speed of the domain (glmCh <= 1 otherwise), and glmAlpha is the damping of the
@@ -597,7 +597,7 @@ eqn_sr_mhd_lw_new(lua_State *L)
   enum gkyl_wv_sr_euler_eos eos = glua_tbl_get_integer(L, "eos", WV_SR_EULER_EOS_IDEAL);
   double gas_gamma = glua_tbl_get_number(L, "gasGamma", 4.0 / 3.0);
   int vdim = glua_tbl_get_integer(L, "vdim", 3);
-  enum gkyl_wv_sr_mhd_rp rp_type = glua_tbl_get_integer(L, "rpType", WV_SR_MHD_RP_HLL);
+  enum gkyl_wv_sr_mhd_rp rp_type = glua_tbl_get_integer(L, "rpType", WV_SR_MHD_RP_HLLD);
   enum gkyl_wv_mhd_div_constraint divb =
     glua_tbl_get_integer(L, "divergenceConstraint", GKYL_MHD_DIVB_GLM);
   double glm_ch = glua_tbl_get_number(L, "glmCh", 0.0);
@@ -607,9 +607,11 @@ eqn_sr_mhd_lw_new(lua_State *L)
       L, "SrMHD: \"eos\" must be G0.SrEulerEOS.Ideal, G0.SrEulerEOS.RC or G0.SrEulerEOS.Synge!"
     );
   }
-  if (rp_type != WV_SR_MHD_RP_HLL && rp_type != WV_SR_MHD_RP_LAX && rp_type != WV_SR_MHD_RP_ROE) {
+  if (rp_type != WV_SR_MHD_RP_HLLD && rp_type != WV_SR_MHD_RP_HLL && rp_type != WV_SR_MHD_RP_LAX &&
+      rp_type != WV_SR_MHD_RP_ROE) {
     return luaL_error(
-      L, "SrMHD: \"rpType\" must be G0.SrMHDRP.HLL, G0.SrMHDRP.Lax or G0.SrMHDRP.Roe!"
+      L, "SrMHD: \"rpType\" must be G0.SrMHDRP.HLLD, G0.SrMHDRP.HLL, G0.SrMHDRP.Lax or "
+         "G0.SrMHDRP.Roe!"
     );
   }
   if (divb != GKYL_MHD_DIVB_GLM && divb != GKYL_MHD_DIVB_NONE) {

@@ -1,21 +1,21 @@
--- Relativistic Brio-Wu shock tube with the DG SR MHD solver (1x, polynomial order 1,
--- characteristic slope limiter and positivity limiter): test 1 of Balsara (2001), an ideal gas of
--- gas_gamma = 2 with B_x = 0.5, rho = 1, p = 1, B_y = 1 (left) and rho = 0.125, p = 0.1, B_y = -1
--- (right), at rest, discontinuity at x = 0.5, t = 0.4. A fast rarefaction, a slow compound wave, a
--- contact, a slow shock and a fast rarefaction. The HLL flux and the GLM correction with c_h set
--- each step (damping alpha = 0.4). The DG twin of moments/creg/rt_sr_mhd_brio_wu.c and the Lua
--- twin of vlasov/creg/rt_dg_sr_mhd_brio_wu_1x.c.
+-- Relativistic Brio-Wu shock tube with the DG SR MHD solver (1x, polynomial order 1, characteristic
+-- slope limiter and positivity limiter): test 1 of Balsara (2001), an ideal gas of gas_gamma = 2
+-- with B_x = 0.5, rho = 1, p = 1, B_y = 1 (left) and rho = 0.125, p = 0.1, B_y = -1 (right), at
+-- rest, discontinuity at x = 0.5, t = 0.4. A fast rarefaction, a slow compound wave, a contact, a
+-- slow shock and a fast rarefaction. The HLLD flux (Mignone, Ugliano & Bodo 2009) and the GLM
+-- correction with c_h set each step (damping alpha = 0.4). The DG twin of
+-- moments/creg/rt_sr_mhd_brio_wu.c and the Lua twin of vlasov/creg/rt_dg_sr_mhd_brio_wu_1x.c.
 -- D. Balsara (2001), "Total variation diminishing scheme for relativistic magnetohydrodynamics",
 -- Astrophys. J. Suppl. 132, 83.
+-- A. Mignone, M. Ugliano & G. Bodo (2009), "A five-wave Harten-Lax-van Leer Riemann solver for
+-- relativistic magnetohydrodynamics", Mon. Not. R. Astron. Soc. 393, 1141.
 --
--- Figures of merit (serendipity p1, 512 cells, 670 steps): L1 errors of the cell averages of D, S_x,
--- S_y, tau and B_y, over their mean magnitudes, against rt_sr_mhd_brio_wu.c at 16384 cells averaged
--- to 512: 4.4e-3, 7.9e-3, 1.3e-2, 4.0e-3, 3.8e-3 (rt_sr_mhd_brio_wu.c at 512 cells, with HLL:
--- 4.4e-2, 6.0e-2, 1.8e-1, 4.0e-2, 3.9e-2). The largest D is 1.036 and the smallest S_y -2.638. D
--- and tau change by less than 3e-14 of their initial values, B_x stays 0.5 and psi 0, and S
--- changes by the boundary fluxes, (0.9, -1.0) times t. Ahead of the right fast rarefaction S_x
--- stays below 0.007, where the finite-volume runs carry a start-up pulse (0.13 at 512 cells, 0.05 at
--- 16384).
+-- Figures of merit (serendipity p1, 512 cells, 673 steps): L1 errors of the cell averages of D,
+-- S_x, S_y, tau and B_y, over their mean magnitudes, against rt_sr_mhd_brio_wu.c at 8192 cells
+-- averaged to 512: 5.7e-3, 1.2e-2, 1.5e-2, 4.7e-3, 3.7e-3 (rt_sr_mhd_brio_wu.c at 512 cells:
+-- 6.4e-3, 1.0e-2, 1.9e-2, 5.1e-3, 4.2e-3). The largest D is 1.041 and the smallest S_y -2.644. D
+-- and tau change by less than 3e-14 of their initial values, B_x stays 0.5 and psi 0, and S changes
+-- by the boundary fluxes, (0.9, -1.0) times t.
 
 local Vlasov = G0.Vlasov
 local SrMHD = G0.Vlasov.Eq.SrMHD
@@ -55,7 +55,7 @@ num_failures_max = 20 -- Maximum allowable number of consecutive small time-step
 mhd = SrMHD.new {
   eos = G0.SrEulerEOS.Ideal,
   gasGamma = gas_gamma,
-  rpType = G0.SrMHDRP.HLL,
+  rpType = G0.SrMHDRP.HLLD,
   divergenceConstraint = G0.DivB.GLM,
   glmAlpha = glm_alpha,
 }

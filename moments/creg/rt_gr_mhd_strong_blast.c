@@ -1,14 +1,14 @@
 // Strong relativistic blast wave (D. S. Balsara (2001), Astrophys. J. Suppl. Ser. 132, 83, test 3)
-// for general relativistic ideal MHD on Minkowski spacetime: a thin shell between a fast
-// rarefaction and a fast shock at W ~ 4. HLL fluxes with GLM cleaning (c_h set each step, damping
-// 0.4; B_x is uniform in 1D); 1024 cells, copy boundaries, to t = 0.4.
-// The state is sqrt(gamma) [D, S_x, S_y, S_z, tau, B^x, B^y, B^z, psi]. Twin of
-// rt_sr_mhd_strong_blast_1d: on the flat spacetime the GR solver takes the steps of the SR one, but
-// for the speed of the GLM correction of the first step (the speed of light here, the largest speed
-// of the initial state there).
-// Figures of merit (1024 cells, to t = 0.4): the cell averages differ from those of
-// rt_sr_mhd_strong_blast_1d by at most 1.5e-4 of the largest magnitude of the component (S_y and
-// S_z).
+// for general relativistic ideal MHD on Minkowski spacetime: a thin dense shell between a fast
+// rarefaction and a fast shock, the gas moving at up to W = 2.1. The Lax flux with the largest
+// speed in the curved coordinates, with GLM cleaning (c_h set each step, damping 0.4; B_x is
+// uniform in 1D); 1024 cells, copy boundaries, to t = 0.4. The state is sqrt(gamma) [D, S_x, S_y,
+// S_z, tau, B^x, B^y, B^z, psi]. The states of rt_sr_mhd_strong_blast_1d (HLLD); GR MHD counterpart
+// of the GR Euler blast wave rt_gr_strong_blast. Figures of merit (453 steps): L1 errors of rho, p,
+// v_x and B^y (rest-frame density and pressure, velocity and field), over their mean magnitudes,
+// against this test at 8192 cells averaged to 1024: 1.4e-1, 1.0e-2, 1.0e-2, 1.5e-2; the density
+// peak of the shell is 16.97 (17.86 at 8192 cells) and the largest W 2.065 (2.064); psi stays below
+// 1e-14. Lua twin: luareg/rt_gr_mhd_strong_blast.lua.
 
 #include <math.h>
 #include <stdio.h>
@@ -184,11 +184,11 @@ main(int argc, char **argv)
 
   int NX = APP_ARGS_CHOOSE(app_args.xcells[0], ctx.Nx);
 
-  // Fluid equations: HLL fluxes with GLM divergence cleaning (the defaults).
+  // Fluid equations: GLM divergence cleaning.
   struct gkyl_wv_eqn *gr_mhd = gkyl_wv_gr_mhd_inew(&(struct gkyl_wv_gr_mhd_inp){
     .eos = WV_SR_EULER_EOS_IDEAL,
     .gas_gamma = ctx.gas_gamma,
-    .rp_type = WV_SR_MHD_RP_HLL,
+    .rp_type = WV_GR_MHD_RP_LAX,
     .divergence_constraint = GKYL_MHD_DIVB_GLM,
     .glm_alpha = 0.4,
     .use_gpu = app_args.use_gpu,

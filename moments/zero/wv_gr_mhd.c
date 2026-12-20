@@ -19,6 +19,29 @@ gkyl_wv_gr_mhd_free(const struct gkyl_ref_count *ref)
 }
 
 /**
+ * SR MHD solver of a GR MHD solver: the same solver in the frame of the face (the SR MHD Lax flux
+ * takes the largest speed through the face, in the curved coordinates).
+ *
+ * @param rp_type GR MHD solver.
+ * @return SR MHD solver.
+ */
+static enum gkyl_wv_sr_mhd_rp
+gr_mhd_sr_rp(enum gkyl_wv_gr_mhd_rp rp_type)
+{
+  switch (rp_type) {
+    case WV_GR_MHD_RP_HLL:
+      return WV_SR_MHD_RP_HLL;
+    case WV_GR_MHD_RP_LAX:
+      return WV_SR_MHD_RP_LAX;
+    case WV_GR_MHD_RP_ROE:
+      return WV_SR_MHD_RP_ROE;
+    case WV_GR_MHD_RP_HLLD:
+    default:
+      return WV_SR_MHD_RP_HLLD;
+  }
+}
+
+/**
  * Input of the SR MHD object of a GR MHD input.
  *
  * @param inp GR MHD input.
@@ -31,7 +54,7 @@ gr_mhd_sr_inp(const struct gkyl_wv_gr_mhd_inp *inp)
     .eos = inp->eos,
     .gas_gamma = inp->gas_gamma,
     .vdim = inp->vdim,
-    .rp_type = inp->rp_type,
+    .rp_type = gr_mhd_sr_rp(inp->rp_type),
     .divergence_constraint = inp->divergence_constraint,
     .glm_ch = inp->glm_ch,
     .glm_alpha = inp->glm_alpha,
@@ -47,6 +70,10 @@ gr_mhd_sr_inp(const struct gkyl_wv_gr_mhd_inp *inp)
 static void
 gr_mhd_check_inp(const struct gkyl_wv_gr_mhd_inp *inp)
 {
+  if (!(inp->rp_type == WV_GR_MHD_RP_HLLD || inp->rp_type == WV_GR_MHD_RP_HLL ||
+        inp->rp_type == WV_GR_MHD_RP_LAX || inp->rp_type == WV_GR_MHD_RP_ROE)) {
+    gkyl_exit("gkyl_wv_gr_mhd_inew: unknown Riemann solver.");
+  }
   if (inp->eos == WV_SR_EULER_EOS_IDEAL && !(inp->gas_gamma > 1.0 && inp->gas_gamma <= 2.0)) {
     gkyl_exit("gkyl_wv_gr_mhd_inew: the ideal equation of state needs 1 < gas_gamma <= 2.");
   }
@@ -76,6 +103,8 @@ wv_gr_mhd_init(const struct gkyl_wv_gr_mhd_inp *inp, struct wv_gr_mhd *gr)
   wv_sr_mhd_init(&sr_inp, &gr->sr);
   gr->sr.eqn.type = GKYL_EQN_GR_MHD;
   gr->sr.eqn.num_diag = 9;
+  gr->rp_type = inp->rp_type;
+  gr->excision_is_wall = inp->excision_is_wall;
 
   // Until the solver sets a face: the flat face of the coordinate basis.
   gr->face = gkyl_sr_mhd_frame_face_flat();
@@ -99,6 +128,20 @@ gkyl_wv_gr_mhd_inew(const struct gkyl_wv_gr_mhd_inp *inp)
   gr->sr.eqn.ref_count = gkyl_ref_count_init(gkyl_wv_gr_mhd_free);
   gr->sr.eqn.on_dev = &gr->sr.eqn; // CPU object points to itself.
   return &gr->sr.eqn;
+}
+
+enum gkyl_wv_gr_mhd_rp
+gkyl_wv_gr_mhd_rp_type(const struct gkyl_wv_eqn *eqn)
+{
+  const struct wv_gr_mhd *gr = container_of(eqn, struct wv_gr_mhd, sr.eqn);
+  return gr->rp_type;
+}
+
+bool
+gkyl_wv_gr_mhd_excision_is_wall(const struct gkyl_wv_eqn *eqn)
+{
+  const struct wv_gr_mhd *gr = container_of(eqn, struct wv_gr_mhd, sr.eqn);
+  return gr->excision_is_wall;
 }
 
 void

@@ -6,6 +6,7 @@
 #include <gkyl_gr_stationary_cons.h>
 #include <gkyl_wv_gr_euler.h>
 #include <gkyl_wv_gr_maxwell.h>
+#include <gkyl_wv_gr_mhd.h>
 #include <gkyl_wv_gr_ultra_rel_euler.h>
 
 // Reference rows are the initial states that the regression inputs named with them typed in closed
@@ -232,10 +233,101 @@ test_gr_maxwell(void)
   gkyl_gr_spacetime_release(spacetime);
 }
 
+// GR MHD: the fluid of the state, with the field along the flow sqrt(gamma) B^i = k sqrt(-g) rho U^i
+// and psi = 0. Without field (k = 0) the fluid part is the GR Euler state. With a field, the
+// primitive variables back from the conserved state are the density and pressure of the state and
+// B^i = k alpha rho U^i; on the slab through the axis of the hole in Kerr-Schild coordinates
+// (sqrt(-g) = 1), sqrt(gamma) B^x = k rho U^x is uniform, k times the flux of rest mass.
+static void
+test_gr_mhd(void)
+{
+  struct gkyl_gr_spacetime *spacetime = gkyl_gr_blackhole_new(false, 1.0, 0.0, 0.0, 0.0, 0.0);
+  struct gkyl_wv_eqn *mhd = gkyl_wv_gr_mhd_inew(&(struct gkyl_wv_gr_mhd_inp){
+    .eos = WV_SR_EULER_EOS_IDEAL,
+    .gas_gamma = 5.0 / 3.0,
+  });
+  struct gkyl_wv_eqn *euler =
+    gkyl_wv_gr_euler_inew(&(struct gkyl_wv_gr_euler_inp){.gas_gamma = 5.0 / 3.0});
+  struct gkyl_gr_stationary_inp inps[2] = {
+    {
+      .id = GKYL_GR_STATIONARY_SLAB_INFLOW,
+      .chart_ctx = {.chart = GKYL_CHART_CART, .ndim = 1, .spacetime = spacetime},
+      .ref_point = {10.0},
+      .ref_dens = 1.0,
+      .ref_pres = 0.05,
+      .ref_vel = -0.4,
+    },
+    {
+      .id = GKYL_GR_STATIONARY_MICHEL,
+      .chart_ctx = {.chart = GKYL_CHART_SPH, .ndim = 1, .spacetime = spacetime},
+      .ref_dens = 1.0,
+      .sonic_radius = 20.0,
+    },
+  };
+  const double k = 0.7;
+  double worst_euler = 0.0, worst_empty = 0.0, worst_prim = 0.0, worst_field = 0.0;
+  double worst_flux = 0.0;
+  for (int s = 0; s < 2; ++s) {
+    struct gkyl_gr_stationary_inp inp = inps[s];
+    struct gkyl_gr_stationary_cons *cons_euler = gkyl_gr_stationary_cons_new(&inp, euler);
+    struct gkyl_gr_stationary_cons *cons_none = gkyl_gr_stationary_cons_new(&inp, mhd);
+    inp.flow_field = k;
+    struct gkyl_gr_stationary_cons *cons_field = gkyl_gr_stationary_cons_new(&inp, mhd);
+    inp.eos = GKYL_GR_STATIONARY_EOS_IDEAL;
+    inp.gas_gamma = 5.0 / 3.0;
+    struct gkyl_gr_stationary *stationary = gkyl_gr_stationary_new(&inp);
+    for (int n = 0; n < 12; ++n) {
+      double x = 1.2 + 0.7 * n, q_euler[5], q_none[9], q_field[9], fluid[5], prim[9];
+      gkyl_gr_stationary_cons_eval(0.0, &x, q_euler, cons_euler);
+      gkyl_gr_stationary_cons_eval(0.0, &x, q_none, cons_none);
+      gkyl_gr_stationary_cons_eval(0.0, &x, q_field, cons_field);
+      gkyl_gr_stationary_eval_fluid(0.0, &x, fluid, stationary);
+      struct gkyl_gr_metric_point mp;
+      gkyl_chart_metric_point_dirs(&inp.chart_ctx, 0.0, &x, &mp);
+      double scale = fabs(q_euler[0]) + fabs(q_euler[4]);
+      for (int c = 0; c < 5; ++c) {
+        worst_euler = fmax(worst_euler, fabs(q_none[c] - q_euler[c]) / scale);
+      }
+      for (int c = 5; c < 9; ++c) {
+        worst_empty = fmax(worst_empty, fabs(q_none[c]));
+      }
+      TEST_CHECK(q_field[8] == 0.0);
+      TEST_CHECK(gkyl_wv_gr_mhd_prim_vars(mhd, &mp, q_field, prim));
+      worst_prim = fmax(worst_prim, fabs(prim[0] / fluid[0] - 1.0));
+      worst_prim = fmax(worst_prim, fabs(prim[1] / fluid[4] - 1.0));
+      for (int i = 0; i < 3; ++i) {
+        double ref = k * mp.lapse * fluid[0] * fluid[1 + i];
+        worst_field = fmax(worst_field, fabs(prim[5 + i] - ref) / (k * fluid[0]));
+      }
+      if (s == 0) {
+        worst_flux = fmax(worst_flux, fabs(q_field[5] / (k * 1.0 * -0.4) - 1.0));
+      }
+    }
+    gkyl_gr_stationary_release(stationary);
+    gkyl_gr_stationary_cons_release(cons_field);
+    gkyl_gr_stationary_cons_release(cons_none);
+    gkyl_gr_stationary_cons_release(cons_euler);
+  }
+  TEST_CHECK(worst_euler < 1.0e-14);
+  TEST_MSG("fluid without field against GR Euler: %g", worst_euler);
+  TEST_CHECK(worst_empty == 0.0);
+  TEST_MSG("field and psi without field: %g", worst_empty);
+  TEST_CHECK(worst_prim < 1.0e-12);
+  TEST_MSG("density and pressure back from the conserved state: %g", worst_prim);
+  TEST_CHECK(worst_field < 1.0e-14);
+  TEST_MSG("field against k alpha rho U^i: %g", worst_field);
+  TEST_CHECK(worst_flux < 1.0e-13);
+  TEST_MSG("slab: sqrt(gamma) B^x against k rho U^x at the reference point: %g", worst_flux);
+  gkyl_wv_eqn_release(euler);
+  gkyl_wv_eqn_release(mhd);
+  gkyl_gr_spacetime_release(spacetime);
+}
+
 TEST_LIST = {
   {"gr_euler", test_gr_euler},
   {"gr_ultra_rel_euler", test_gr_ultra_rel_euler},
   {"gr_euler_synge", test_gr_euler_synge},
   {"gr_maxwell", test_gr_maxwell},
+  {"gr_mhd", test_gr_mhd},
   {NULL, NULL}
 };

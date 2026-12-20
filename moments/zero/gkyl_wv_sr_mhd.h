@@ -25,7 +25,8 @@
 
 // Riemann solver.
 enum gkyl_wv_sr_mhd_rp {
-  WV_SR_MHD_RP_HLL = 0, // HLL with the fast speeds of the two states (Davis) (default).
+  WV_SR_MHD_RP_HLLD = 0, // Mignone, Ugliano & Bodo (2009) HLLD, 5 waves (default).
+  WV_SR_MHD_RP_HLL, // HLL with the fast speeds of the two states (Davis).
   WV_SR_MHD_RP_LAX, // Local Lax-Friedrichs.
   WV_SR_MHD_RP_ROE // Roe-type: 7 characteristic waves at the average state, exactly conservative.
 };
@@ -79,6 +80,14 @@ enum gkyl_wv_sr_euler_eos gkyl_wv_sr_mhd_eos_type(const struct gkyl_wv_eqn *eqn)
  * @return Adiabatic index.
  */
 double gkyl_wv_sr_mhd_gas_gamma(const struct gkyl_wv_eqn *eqn);
+
+/**
+ * Get the number of velocity dimensions of the gas (meaningful for WV_SR_EULER_EOS_SYNGE only).
+ *
+ * @param eqn SR MHD equation object.
+ * @return Velocity dimensions.
+ */
+int gkyl_wv_sr_mhd_vdim(const struct gkyl_wv_eqn *eqn);
 
 /**
  * Get the Riemann solver.

@@ -61,10 +61,17 @@ eos_of(int k)
       return sr_euler_eos_init(WV_SR_EULER_EOS_IDEAL, 5.0 / 3.0, 3);
     case 2:
       return sr_euler_eos_init(WV_SR_EULER_EOS_RC, 0.0, 3);
-    default:
+    case 3:
       return sr_euler_eos_init(WV_SR_EULER_EOS_SYNGE, 0.0, 3);
+    case 4:
+      return sr_euler_eos_init(WV_SR_EULER_EOS_SYNGE, 0.0, 2);
+    default:
+      return sr_euler_eos_init(WV_SR_EULER_EOS_SYNGE, 0.0, 1);
   }
 }
+
+// Number of equations of state of eos_of: ideal (4/3, 5/3), RC and Synge (vdim 3, 2, 1).
+#define NUM_EOS 6
 
 // The recovery returns the primitive variables of a state built from them, over a wide range of
 // Lorentz factors, temperatures and magnetizations, for every equation of state.
@@ -74,7 +81,7 @@ test_c2p_roundtrip(void)
   unsigned long long st = 88172645463325252ULL;
   double worst = 0.0;
   int ncorr = 0;
-  for (int ke = 0; ke < 4; ++ke) {
+  for (int ke = 0; ke < NUM_EOS; ++ke) {
     struct sr_euler_eos eos = eos_of(ke);
     for (int t = 0; t < 4000; ++t) {
       double vmax = t % 4 == 0 ? 0.9999 : 0.99;
@@ -282,7 +289,7 @@ test_eigensystem(void)
 {
   unsigned long long st = 42ULL;
   double worst_eig = 0.0, worst_lu = 0.0, worst_dbn = 0.0;
-  for (int ke = 0; ke < 4; ++ke) {
+  for (int ke = 0; ke < NUM_EOS; ++ke) {
     struct sr_euler_eos eos = eos_of(ke);
     for (int t = 0; t < 300; ++t) {
       struct gkyl_sr_mhd_prim p;
@@ -402,23 +409,25 @@ test_char_roundtrip(void)
   }
 }
 
-// Every solver: the waves sum to the jump of the state, the fluctuations to the jump of the flux,
-// and two equal states give no fluctuation.
+// Every solver, with every equation of state: the waves sum to the jump of the state, the
+// fluctuations to the jump of the flux, and two equal states give no fluctuation.
 static void
 test_riemann(void)
 {
   unsigned long long st = 99ULL;
-  struct sr_euler_eos eos = eos_of(0);
   const struct gkyl_sr_mhd_face flat = gkyl_sr_mhd_frame_face_flat();
-  const enum gkyl_wv_sr_mhd_rp rps[3] = {WV_SR_MHD_RP_HLL, WV_SR_MHD_RP_LAX, WV_SR_MHD_RP_ROE};
-  for (int t = 0; t < 200; ++t) {
+  const enum gkyl_wv_sr_mhd_rp rps[4] = {
+    WV_SR_MHD_RP_HLLD, WV_SR_MHD_RP_HLL, WV_SR_MHD_RP_LAX, WV_SR_MHD_RP_ROE
+  };
+  for (int t = 0; t < 6 * 100; ++t) {
+    struct sr_euler_eos eos = eos_of(t % NUM_EOS);
     struct gkyl_sr_mhd_prim pl, pr;
     double Bl[3], Br[3], ql[9], qr[9];
     random_prim(&st, &eos, 0.9, &pl, Bl);
     random_prim(&st, &eos, 0.9, &pr, Br);
     gkyl_sr_mhd_frame_cons(&pl, Bl, 0.1 * (rnd(&st) - 0.5), ql);
     gkyl_sr_mhd_frame_cons(&pr, Br, 0.1 * (rnd(&st) - 0.5), qr);
-    for (int r = 0; r < 3; ++r) {
+    for (int r = 0; r < 4; ++r) {
       for (int d = 0; d < 2; ++d) {
         enum gkyl_wv_mhd_div_constraint divb = d == 0 ? GKYL_MHD_DIVB_GLM : GKYL_MHD_DIVB_NONE;
         double ch = 0.9;
@@ -440,7 +449,9 @@ test_riemann(void)
           // condition number, which is large for cold states (slow and entropy waves align).
           TEST_CHECK(fabs(sw - (qr[i] - ql[i])) < (rps[r] == WV_SR_MHD_RP_ROE ? 1e-7 : 1e-13) * sc);
           TEST_MSG("rp %d divb %d comp %d: waves %.17g vs %.17g", r, d, i, sw, qr[i] - ql[i]);
-          double fsc = fabs(fl[i]) + fabs(fr[i]) + 1.0;
+          // Round-off of the sum: the Roe fluctuations of very different states can be much
+          // larger than the jump of the flux (ill-conditioned eigenvectors), and cancel.
+          double fsc = fabs(fl[i]) + fabs(fr[i]) + fabs(amdq[i]) + fabs(apdq[i]) + 1.0;
           TEST_CHECK(fabs(amdq[i] + apdq[i] - (fr[i] - fl[i])) < 1e-13 * fsc);
           TEST_MSG(
             "rp %d divb %d comp %d: %.17g vs %.17g", r, d, i, amdq[i] + apdq[i], fr[i] - fl[i]
@@ -460,7 +471,7 @@ test_riemann(void)
   }
 }
 
-// A state moving faster than every wave to the right: no left-going fluctuation (HLL, Roe).
+// A state moving faster than every wave to the right: no left-going fluctuation (HLLD, HLL, Roe).
 static void
 test_upwind(void)
 {
@@ -474,8 +485,8 @@ test_upwind(void)
   double ql[9], qr[9];
   gkyl_sr_mhd_frame_cons(&pl, Bl, 0.0, ql);
   gkyl_sr_mhd_frame_cons(&pr, Br, 0.0, qr);
-  const enum gkyl_wv_sr_mhd_rp rps[2] = {WV_SR_MHD_RP_HLL, WV_SR_MHD_RP_ROE};
-  for (int r = 0; r < 2; ++r) {
+  const enum gkyl_wv_sr_mhd_rp rps[3] = {WV_SR_MHD_RP_HLLD, WV_SR_MHD_RP_HLL, WV_SR_MHD_RP_ROE};
+  for (int r = 0; r < 3; ++r) {
     double waves[9 * 9], s[9], amdq[9], apdq[9];
     gkyl_sr_mhd_frame_riemann(
       rps[r], GKYL_MHD_DIVB_NONE, &eos, 0.0, &flat, ql, qr, waves, s, amdq, apdq
@@ -483,6 +494,218 @@ test_upwind(void)
     for (int i = 0; i < 9; ++i) {
       TEST_CHECK(fabs(amdq[i]) < 1e-13 * (fabs(apdq[i]) + 1.0));
     }
+  }
+}
+
+// Conserved state, primitive variables and flux of V = (rho, p, v_x, v_y, v_z, B_x, B_y, B_z).
+static void
+state_of_v(
+  const struct sr_euler_eos *eos, const double *V, double *q, struct gkyl_sr_mhd_prim *p, double *f
+)
+{
+  double v2 = V[2] * V[2] + V[3] * V[3] + V[4] * V[4], w = 1.0 / sqrt(1.0 - v2);
+  double u[3] = {w * V[2], w * V[3], w * V[4]};
+  gkyl_sr_mhd_prim_init(eos, V[0], V[1] / V[0], u, &V[5], p);
+  gkyl_sr_mhd_frame_cons(p, &V[5], 0.0, q);
+  gkyl_sr_mhd_frame_flux(0.0, q, p, f);
+}
+
+// Largest fluctuation of a solver between two states, relative to the largest flux.
+static double
+max_fluct(
+  enum gkyl_wv_sr_mhd_rp rp, const struct sr_euler_eos *eos, const double *ql, const double *qr,
+  const double *fl, double *amdq, double *apdq
+)
+{
+  const struct gkyl_sr_mhd_face flat = gkyl_sr_mhd_frame_face_flat();
+  double waves[9 * 9], s[9], fm = 0.0, fsc = 0.0;
+  gkyl_sr_mhd_frame_riemann(rp, GKYL_MHD_DIVB_NONE, eos, 0.0, &flat, ql, qr, waves, s, amdq, apdq);
+  for (int i = 0; i < 9; ++i) {
+    fm = fmax(fm, fmax(fabs(amdq[i]), fabs(apdq[i])));
+    fsc = fmax(fsc, fabs(fl[i]));
+  }
+  return fm / fmax(fsc, 1.0);
+}
+
+// HLLD resolves the isolated discontinuities of the middle of the fan exactly, where HLL diffuses
+// them: a stationary contact (Mignone, Ugliano & Bodo 2009, the contact wave of their table 1) and a
+// stationary tangential discontinuity without a normal field (the jump of the transverse field and
+// velocity at a uniform total pressure), for which the fluctuations vanish.
+static void
+test_hlld_stationary(void)
+{
+  struct sr_euler_eos eos = eos_of(1);
+  for (int c = 0; c < 2; ++c) {
+    double Vl[8], Vr[8];
+    if (c == 0) {
+      const double vl[8] = {10.0, 1.0, 0.0, 0.7, 0.2, 5.0, 1.0, 0.5};
+      const double vr[8] = {1.0, 1.0, 0.0, 0.7, 0.2, 5.0, 1.0, 0.5};
+      for (int i = 0; i < 8; ++i) {
+        Vl[i] = vl[i];
+        Vr[i] = vr[i];
+      }
+    } else {
+      // B_n = 0: the total pressure p + B_t^2/2 (at rest in x, b^2 = B^2 (1 - v^2) + (B.v)^2) is
+      // uniform.
+      const double vl[8] = {1.0, 1.0, 0.0, 0.3, 0.0, 0.0, 1.0, 0.5};
+      const double vr[8] = {0.5, 0.0, 0.0, -0.4, 0.1, 0.0, 0.5, -0.2};
+      for (int i = 0; i < 8; ++i) {
+        Vl[i] = vl[i];
+        Vr[i] = vr[i];
+      }
+      struct gkyl_sr_mhd_prim p;
+      double q[9], f[9];
+      state_of_v(&eos, Vl, q, &p, f);
+      double ptot_l = p.rho * p.theta + 0.5 * p.b2;
+      Vr[1] = 1.0;
+      state_of_v(&eos, Vr, q, &p, f);
+      Vr[1] = ptot_l - 0.5 * p.b2;
+    }
+    struct gkyl_sr_mhd_prim pl, pr;
+    double ql[9], qr[9], fl[9], fr[9], amdq[9], apdq[9];
+    state_of_v(&eos, Vl, ql, &pl, fl);
+    state_of_v(&eos, Vr, qr, &pr, fr);
+    double e_hlld = max_fluct(WV_SR_MHD_RP_HLLD, &eos, ql, qr, fl, amdq, apdq);
+    double e_hll = max_fluct(WV_SR_MHD_RP_HLL, &eos, ql, qr, fl, amdq, apdq);
+    TEST_CHECK(e_hlld < 1e-10);
+    TEST_CHECK(e_hll > 1e-2);
+    TEST_MSG("case %d: largest fluctuation HLLD %g, HLL %g", c, e_hlld, e_hll);
+  }
+}
+
+// The rotational wave of Mignone, Ugliano & Bodo (2009) (table 1, given to six digits): the HLLD
+// fan puts the jump in the Alfven wave (the other waves carry the round-off of the data), and the
+// numerical flux is the upwind flux of the isolated wave to that accuracy.
+static void
+test_hlld_rotational(void)
+{
+  struct sr_euler_eos eos = eos_of(1);
+  const double Vl[8] = {1.0, 1.0, 0.4, -0.3, 0.5, 2.4, 1.0, -1.6};
+  const double Vr[8] = {1.0, 1.0, 0.377347, -0.482389, 0.424190, 2.4, -0.1, -2.178213};
+  struct gkyl_sr_mhd_prim pl, pr;
+  double ql[9], qr[9], fl[9], fr[9];
+  state_of_v(&eos, Vl, ql, &pl, fl);
+  state_of_v(&eos, Vr, qr, &pr, fr);
+  double lml, lpl, lmr, lpr;
+  gkyl_sr_mhd_frame_fast_speeds(&pl, &lml, &lpl);
+  gkyl_sr_mhd_frame_fast_speeds(&pr, &lmr, &lpr);
+  double waves[5 * 9], s[5];
+  TEST_CHECK(
+    gkyl_sr_mhd_hlld_waves(ql, qr, &pl, &pr, fl, fr, &eos, fmin(lml, lmr), fmax(lpl, lpr), waves, s)
+  );
+  // Strength of each wave: the largest change of a component.
+  double str[5];
+  for (int k = 0; k < 5; ++k) {
+    str[k] = 0.0;
+    for (int i = 0; i < 8; ++i) {
+      str[k] = fmax(str[k], fabs(waves[9 * k + i]));
+    }
+  }
+  int ka = str[1] > str[3] ? 1 : 3; // the Alfven wave that carries the jump
+  double sa = s[ka], dmax = 0.0;
+  for (int i = 0; i < 8; ++i) {
+    dmax = fmax(dmax, fabs(qr[i] - ql[i]));
+  }
+  for (int k = 0; k < 5; ++k) {
+    if (k != ka) {
+      TEST_CHECK(str[k] < 1e-4 * dmax);
+      TEST_MSG("wave %d: strength %g of %g", k, str[k], dmax);
+    }
+  }
+  // Upwind flux of the isolated wave.
+  const struct gkyl_sr_mhd_face flat = gkyl_sr_mhd_frame_face_flat();
+  double fh[9], fhll[9], e_hlld = 0.0, e_hll = 0.0, fsc = 0.0;
+  gkyl_sr_mhd_frame_numerical_flux(
+    WV_SR_MHD_RP_HLLD, GKYL_MHD_DIVB_NONE, &eos, 0.0, &flat, ql, qr, fh
+  );
+  gkyl_sr_mhd_frame_numerical_flux(
+    WV_SR_MHD_RP_HLL, GKYL_MHD_DIVB_NONE, &eos, 0.0, &flat, ql, qr, fhll
+  );
+  const double *fup = sa > 0.0 ? fl : fr;
+  for (int i = 0; i < 8; ++i) {
+    e_hlld = fmax(e_hlld, fabs(fh[i] - fup[i]));
+    e_hll = fmax(e_hll, fabs(fhll[i] - fup[i]));
+    fsc = fmax(fsc, fabs(fup[i]));
+  }
+  TEST_CHECK(e_hlld < 1e-4 * fsc);
+  TEST_CHECK(e_hll > 1e-2 * fsc);
+  TEST_MSG("Alfven speed %g; flux error HLLD %g, HLL %g (of %g)", sa, e_hlld, e_hll, fsc);
+}
+
+// Between neighbouring states (a random state and its random perturbation) the HLLD solution is
+// accepted: always for perturbations of 1e-3, and almost always for perturbations of 10% (in cold
+// magnetized states the function of the total pressure has poles near the solution, and the
+// solver takes HLL where its iteration fails). An accepted fan has admissible states (the recovery
+// needs no correction) and speeds ordered between the fast speeds. Equal states have no waves.
+static void
+test_hlld_accept(void)
+{
+  unsigned long long st = 7ULL;
+  for (int m = 0; m < 2; ++m) {
+    double eps = m == 0 ? 1e-3 : 0.1;
+    int ntot = 0, nacc = 0, nbad = 0;
+    for (int t = 0; t < NUM_EOS * 500; ++t) {
+      struct sr_euler_eos eos = eos_of(t % NUM_EOS);
+      struct gkyl_sr_mhd_prim pl, pr;
+      double Bl[3], Br[3], ql[9], qr[9], fl[9], fr[9], u[3];
+      random_prim(&st, &eos, 0.95, &pl, Bl);
+      for (int i = 0; i < 3; ++i) {
+        u[i] = pl.u[i] * (1.0 + eps * (2.0 * rnd(&st) - 1.0)) + 0.1 * eps * (2.0 * rnd(&st) - 1.0);
+        Br[i] = Bl[i] * (1.0 + eps * (2.0 * rnd(&st) - 1.0));
+      }
+      double rho = pl.rho * (1.0 + eps * (2.0 * rnd(&st) - 1.0));
+      double theta = pl.theta * (1.0 + eps * (2.0 * rnd(&st) - 1.0));
+      // Decoupled states: a common normal field.
+      Bl[0] = Br[0] = 0.5 * (Bl[0] + Br[0]);
+      gkyl_sr_mhd_prim_set_field(Bl, &pl);
+      gkyl_sr_mhd_prim_init(&eos, rho, theta, u, Br, &pr);
+      gkyl_sr_mhd_frame_cons(&pl, Bl, 0.0, ql);
+      gkyl_sr_mhd_frame_cons(&pr, Br, 0.0, qr);
+      gkyl_sr_mhd_frame_flux(0.0, ql, &pl, fl);
+      gkyl_sr_mhd_frame_flux(0.0, qr, &pr, fr);
+      double lml, lpl, lmr, lpr;
+      gkyl_sr_mhd_frame_fast_speeds(&pl, &lml, &lpl);
+      gkyl_sr_mhd_frame_fast_speeds(&pr, &lmr, &lpr);
+      double waves[5 * 9], s[5];
+      if (m == 0) {
+        // Equal states.
+        TEST_CHECK(gkyl_sr_mhd_hlld_waves(ql, ql, &pl, &pl, fl, fl, &eos, lml, lpl, waves, s));
+        for (int i = 0; i < 5 * 9; ++i) {
+          TEST_CHECK(waves[i] == 0.0);
+        }
+      }
+      ntot += 1;
+      if (!gkyl_sr_mhd_hlld_waves(
+            ql, qr, &pl, &pr, fl, fr, &eos, fmin(lml, lmr), fmax(lpl, lpr), waves, s
+          )) {
+        continue;
+      }
+      nacc += 1;
+      double q[9];
+      for (int i = 0; i < 9; ++i) {
+        q[i] = ql[i];
+      }
+      bool good = true;
+      for (int k = 0; k < 5; ++k) {
+        good = good && s[k] >= fmin(lml, lmr) && s[k] <= fmax(lpl, lpr);
+        good = good && (k == 0 || s[k] >= s[k - 1]);
+        if (k < 4) {
+          struct gkyl_sr_mhd_prim pk;
+          for (int i = 0; i < 9; ++i) {
+            q[i] += waves[9 * k + i];
+          }
+          gkyl_sr_mhd_frame_prim(&eos, q, &pk);
+          good = good && !pk.corrected;
+        }
+      }
+      nbad += !good;
+    }
+    TEST_CHECK(nacc >= (m == 0 ? ntot : 0.9 * ntot));
+    TEST_CHECK(nbad == 0);
+    TEST_MSG(
+      "perturbation %g: accepted %d of %d, %d with an inadmissible state or unordered speeds", eps,
+      nacc, ntot, nbad
+    );
   }
 }
 
@@ -609,6 +832,9 @@ TEST_LIST = {
   {"char_roundtrip", test_char_roundtrip},
   {"riemann", test_riemann},
   {"upwind", test_upwind},
+  {"hlld_stationary", test_hlld_stationary},
+  {"hlld_rotational", test_hlld_rotational},
+  {"hlld_accept", test_hlld_accept},
   {"speeds", test_speeds},
   {"face", test_face},
   {NULL, NULL}

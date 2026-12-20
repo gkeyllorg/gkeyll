@@ -33,8 +33,19 @@ rel_diff(int n, const double *a, const double *b)
   return diff / scale;
 }
 
+// The solvers, and those of SR MHD they use in the frame of a face.
+enum { NUM_RP = 4 };
+static const enum gkyl_wv_gr_mhd_rp gr_rps[NUM_RP] = {
+  WV_GR_MHD_RP_HLLD, WV_GR_MHD_RP_HLL, WV_GR_MHD_RP_LAX, WV_GR_MHD_RP_ROE
+};
+static const enum gkyl_wv_sr_mhd_rp sr_rps[NUM_RP] = {
+  WV_SR_MHD_RP_HLLD, WV_SR_MHD_RP_HLL, WV_SR_MHD_RP_LAX, WV_SR_MHD_RP_ROE
+};
+
 static struct gkyl_wv_eqn *
-gr_mhd_new(enum gkyl_wv_sr_mhd_rp rp, enum gkyl_wv_mhd_div_constraint divb, double ch)
+gr_mhd_new_wall(
+  enum gkyl_wv_gr_mhd_rp rp, enum gkyl_wv_mhd_div_constraint divb, double ch, bool excision_is_wall
+)
 {
   return gkyl_wv_gr_mhd_inew(&(struct gkyl_wv_gr_mhd_inp){
     .eos = WV_SR_EULER_EOS_IDEAL,
@@ -43,7 +54,14 @@ gr_mhd_new(enum gkyl_wv_sr_mhd_rp rp, enum gkyl_wv_mhd_div_constraint divb, doub
     .divergence_constraint = divb,
     .glm_ch = ch,
     .glm_alpha = 0.2,
+    .excision_is_wall = excision_is_wall,
   });
+}
+
+static struct gkyl_wv_eqn *
+gr_mhd_new(enum gkyl_wv_gr_mhd_rp rp, enum gkyl_wv_mhd_div_constraint divb, double ch)
+{
+  return gr_mhd_new_wall(rp, divb, ch, false);
 }
 
 // Metric of a Kerr hole (M = 1, a = 0.7, Kerr-Schild) at a random point with r in (1.2, 8) (inside
@@ -103,11 +121,13 @@ face_geom(const struct gkyl_gr_metric_point *mp, int d)
 static void
 test_ctor(void)
 {
-  const enum gkyl_wv_sr_mhd_rp rps[] = {WV_SR_MHD_RP_HLL, WV_SR_MHD_RP_LAX, WV_SR_MHD_RP_ROE};
-  const int nwaves[] = {4, 4, 9};
-  for (int r = 0; r < 3; ++r) {
-    struct gkyl_wv_eqn *eqn = gr_mhd_new(rps[r], GKYL_MHD_DIVB_GLM, 0.0);
+  const int nwaves[NUM_RP] = {7, 4, 4, 9};
+  for (int r = 0; r < NUM_RP; ++r) {
+    struct gkyl_wv_eqn *eqn = gr_mhd_new(gr_rps[r], GKYL_MHD_DIVB_GLM, 0.0);
     TEST_CHECK(eqn->type == GKYL_EQN_GR_MHD);
+    TEST_CHECK(gkyl_wv_gr_mhd_rp_type(eqn) == gr_rps[r]);
+    TEST_CHECK(gkyl_wv_sr_mhd_rp_type(eqn) == sr_rps[r]);
+    TEST_CHECK(!gkyl_wv_gr_mhd_excision_is_wall(eqn));
     TEST_CHECK(gkyl_wv_eqn_is_mhd(eqn));
     TEST_CHECK(eqn->num_equations == 9);
     TEST_CHECK(eqn->num_waves == nwaves[r]);
@@ -121,25 +141,31 @@ test_ctor(void)
     TEST_CHECK(gkyl_wv_mhd_glm_ch(eqn) == 0.6);
     gkyl_wv_eqn_release(eqn);
   }
+  // The default solver is HLLD.
+  struct gkyl_wv_eqn *eqn = gkyl_wv_gr_mhd_inew(&(struct gkyl_wv_gr_mhd_inp){
+    .eos = WV_SR_EULER_EOS_IDEAL,
+    .gas_gamma = gas_gamma,
+  });
+  TEST_CHECK(gkyl_wv_gr_mhd_rp_type(eqn) == WV_GR_MHD_RP_HLLD);
+  gkyl_wv_eqn_release(eqn);
 }
 
 // With the flat face of Minkowski space the object is the SR MHD object.
 static void
 test_flat(void)
 {
-  const enum gkyl_wv_sr_mhd_rp rps[] = {WV_SR_MHD_RP_HLL, WV_SR_MHD_RP_LAX, WV_SR_MHD_RP_ROE};
   struct gkyl_gr_metric_point mp = {.lapse = 1.0};
   for (int i = 0; i < 3; ++i) {
     mp.metric[i][i] = 1.0;
   }
   struct gkyl_wave_cell_geom cg = face_geom(&mp, 0);
   srand48(7);
-  for (int r = 0; r < 3; ++r) {
-    struct gkyl_wv_eqn *gr = gr_mhd_new(rps[r], GKYL_MHD_DIVB_GLM, 0.8);
+  for (int r = 0; r < NUM_RP; ++r) {
+    struct gkyl_wv_eqn *gr = gr_mhd_new(gr_rps[r], GKYL_MHD_DIVB_GLM, 0.8);
     struct gkyl_wv_eqn *sr = gkyl_wv_sr_mhd_inew(&(struct gkyl_wv_sr_mhd_inp){
       .eos = WV_SR_EULER_EOS_IDEAL,
       .gas_gamma = gas_gamma,
-      .rp_type = rps[r],
+      .rp_type = sr_rps[r],
       .divergence_constraint = GKYL_MHD_DIVB_GLM,
       .glm_ch = 0.8,
     });
@@ -182,13 +208,12 @@ test_flat(void)
 static void
 test_face(void)
 {
-  const enum gkyl_wv_sr_mhd_rp rps[] = {WV_SR_MHD_RP_HLL, WV_SR_MHD_RP_LAX, WV_SR_MHD_RP_ROE};
   struct gkyl_gr_spacetime *st = gkyl_gr_blackhole_new(false, 1.0, 0.7, 0.0, 0.0, 0.0);
   srand48(11);
-  for (int r = 0; r < 3; ++r) {
+  for (int r = 0; r < NUM_RP; ++r) {
     for (int g = 0; g < 2; ++g) {
       enum gkyl_wv_mhd_div_constraint divb = g == 0 ? GKYL_MHD_DIVB_GLM : GKYL_MHD_DIVB_NONE;
-      struct gkyl_wv_eqn *eqn = gr_mhd_new(rps[r], divb, 0.9);
+      struct gkyl_wv_eqn *eqn = gr_mhd_new(gr_rps[r], divb, 0.9);
       for (int n = 0; n < 200; ++n) {
         double xp[3];
         struct gkyl_gr_metric_point mp;
@@ -254,7 +279,7 @@ test_face(void)
             fd[i] = fr[i] - fl[i];
           }
           TEST_CHECK(rel_diff(9, fjump, fd) < 1.0e-12);
-          bool roe = k == 0 && rps[r] == WV_SR_MHD_RP_ROE;
+          bool roe = k == 0 && gr_rps[r] == WV_GR_MHD_RP_ROE;
           TEST_CHECK(rel_diff(9, wsum, delta) < (roe ? 1.0e-7 : 1.0e-12));
           TEST_MSG("rp %d divb %d n %d flux %d", r, g, n, k);
 
@@ -282,7 +307,7 @@ static void
 test_state_funcs(void)
 {
   struct gkyl_gr_spacetime *st = gkyl_gr_blackhole_new(false, 1.0, 0.7, 0.0, 0.0, 0.0);
-  struct gkyl_wv_eqn *eqn = gr_mhd_new(WV_SR_MHD_RP_HLL, GKYL_MHD_DIVB_GLM, 0.0);
+  struct gkyl_wv_eqn *eqn = gr_mhd_new(WV_GR_MHD_RP_HLL, GKYL_MHD_DIVB_GLM, 0.0);
   srand48(3);
   for (int n = 0; n < 200; ++n) {
     double xp[3], q[9], v[9], rho, pr, vel[3], mag[3], psi = rnd(-1.0, 1.0);
@@ -309,7 +334,7 @@ static void
 test_source_stress(void)
 {
   struct gkyl_gr_spacetime *st = gkyl_gr_blackhole_new(false, 1.0, 0.7, 0.0, 0.0, 0.0);
-  struct gkyl_wv_eqn *eqn = gr_mhd_new(WV_SR_MHD_RP_HLL, GKYL_MHD_DIVB_NONE, 0.0);
+  struct gkyl_wv_eqn *eqn = gr_mhd_new(WV_GR_MHD_RP_HLL, GKYL_MHD_DIVB_NONE, 0.0);
   struct sr_euler_eos eos = sr_euler_eos_init(WV_SR_EULER_EOS_IDEAL, gas_gamma, 3);
   srand48(5);
   for (int n = 0; n < 200; ++n) {
@@ -423,7 +448,7 @@ static void
 test_source_glm(void)
 {
   struct gkyl_gr_spacetime *st = gkyl_gr_blackhole_new(false, 1.0, 0.7, 0.0, 0.0, 0.0);
-  struct gkyl_wv_eqn *eqn = gr_mhd_new(WV_SR_MHD_RP_HLL, GKYL_MHD_DIVB_GLM, 0.0);
+  struct gkyl_wv_eqn *eqn = gr_mhd_new(WV_GR_MHD_RP_HLL, GKYL_MHD_DIVB_GLM, 0.0);
   struct sr_euler_eos eos = sr_euler_eos_init(WV_SR_EULER_EOS_IDEAL, gas_gamma, 3);
   double ch = 0.7, hd = 1.0e-5;
   srand48(9);
@@ -478,6 +503,298 @@ test_source_glm(void)
   gkyl_gr_spacetime_release(st);
 }
 
+// Face of a flat metric whose frame is the coordinate basis, with lenr and the shift through it.
+static void
+flat_face(struct gkyl_wv_eqn *eqn, double lenr, double shift)
+{
+  struct gkyl_wave_cell_geom cg = {.kappa = 1.0};
+  cg.lenr[0] = lenr;
+  cg.shift[0][0] = shift;
+  for (int i = 0; i < 3; ++i) {
+    cg.norm[0][i] = i == 0 ? 1.0 : 0.0;
+    cg.tau1[0][i] = i == 1 ? 1.0 : 0.0;
+    cg.tau2[0][i] = i == 2 ? 1.0 : 0.0;
+  }
+  eqn->set_face_geom_func(eqn, &cg, 0);
+}
+
+// Flux through the face of the last call of set_face_geom between two states in its frame: the
+// flux of the left state through the face plus the left-going fluctuation.
+static void
+face_numerical_flux(struct gkyl_wv_eqn *eqn, const double *ql, const double *qr, double *flux)
+{
+  double delta[9], waves[81], s[9], amdq[9], apdq[9];
+  for (int i = 0; i < 9; ++i) {
+    delta[i] = qr[i] - ql[i];
+  }
+  gkyl_wv_eqn_waves(eqn, GKYL_WV_HIGH_ORDER_FLUX, delta, ql, qr, 1.0, 1.0, waves, s);
+  gkyl_wv_eqn_qfluct(eqn, GKYL_WV_HIGH_ORDER_FLUX, ql, qr, 1.0, 1.0, waves, s, amdq, apdq);
+  eqn->flux_func(eqn, ql, flux);
+  for (int i = 0; i < 9; ++i) {
+    flux[i] += amdq[i];
+  }
+}
+
+// Largest face flux of the components that vanish at a perfectly conducting wall at rest in the
+// coordinates: D, S_t (no mass and no tangential stress through the wall) and B_t (no tangential
+// electric field in its rest frame), relative to scale.
+static double
+wall_flux_defect(const double *flux, double scale)
+{
+  const int comps[5] = {0, 2, 3, 6, 7};
+  double defect = 0.0;
+  for (int k = 0; k < 5; ++k) {
+    defect = fmax(defect, fabs(flux[comps[k]]) / scale);
+  }
+  return defect;
+}
+
+// The image of a state in a wall, on flat faces with lenr and a shift (the wall moves at
+// v = shift/lenr in the frame of the face): the image of the image is the state; a gas at rest
+// with the wall and without a normal field is its own image; between a state and its image the
+// fluxes of D, S_t and B_t through the face vanish for every solver without a shift (the problem
+// is a mirror image), and for HLL and HLLD (boost-invariant: their outer speeds are signal speeds)
+// with a shift where the state has no normal field (B_n = 0: the divergence scheme acts between
+// the states, in the frame of the face, where B_n jumps).
+static void
+test_wall_image(void)
+{
+  srand48(29);
+  struct gkyl_gr_metric_point flat_mp = {.lapse = 1.0};
+  for (int i = 0; i < 3; ++i) {
+    flat_mp.metric[i][i] = 1.0;
+  }
+  struct gkyl_wv_eqn *eqns[NUM_RP];
+  for (int r = 0; r < NUM_RP; ++r) {
+    eqns[r] = gr_mhd_new(gr_rps[r], GKYL_MHD_DIVB_GLM, 0.9);
+  }
+  const struct sr_euler_eos *eos = &container_of(eqns[0], struct wv_gr_mhd, sr.eqn)->sr.eos;
+  double worst_twice = 0.0, worst_rest = 0.0, worst_flux_rest[NUM_RP] = {0.0};
+  double worst_flux_moving[2] = {0.0}, worst_ghost = 0.0, worst_ghost_rest = 0.0;
+  for (int n = 0; n < 400; ++n) {
+    double rho, pr, vel[3], mag[3], q[9], q_image[9], q_twice[9];
+    random_prim(&flat_mp, &rho, &pr, vel, mag);
+    double lenr = rnd(0.1, 2.0), v = rnd(-0.8, 0.8), shift = v * lenr, sq = rnd(0.5, 2.0);
+    gkyl_wv_gr_mhd_cons_vars(eqns[0], &flat_mp, rho, pr, vel, mag, rnd(-0.5, 0.5), q);
+    for (int i = 0; i < 9; ++i) {
+      q[i] *= sq;
+    }
+    gr_mhd_wall_image(eos, lenr, shift, sq, q, q_image);
+    gr_mhd_wall_image(eos, lenr, shift, sq, q_image, q_twice);
+    double scale = q[0] + q[4] + sq * pr;
+    for (int i = 0; i < 9; ++i) {
+      worst_twice = fmax(worst_twice, fabs(q_twice[i] - q[i]) / scale);
+    }
+
+    // The wall boundary condition of the object is the image on the face of its last call of
+    // set_face_geom (sqrt(gamma) = 1 on the flat face), to the rounding of the copy of
+    // gr_mhd_wall_image in the library (products may be contracted differently); without a shift,
+    // exactly the reflection of S_n and B_n.
+    double ghost[9];
+    for (int z = 0; z < 2; ++z) {
+      double sh = z == 0 ? shift : 0.0;
+      flat_face(eqns[0], lenr, sh);
+      gr_mhd_wall_image(eos, lenr, sh, 1.0, q, q_image);
+      eqns[0]->wall_bc_func(eqns[0], 0.0, 9, q, ghost, 0);
+      for (int i = 0; i < 9; ++i) {
+        double ref = z == 0 ? q_image[i] : (i == 1 || i == 5 ? -q[i] : q[i]);
+        worst_ghost = fmax(worst_ghost, fabs(ghost[i] - ref) / (z == 0 ? scale : 1.0));
+        worst_ghost_rest = fmax(worst_ghost_rest, z == 1 ? fabs(ghost[i] - ref) : 0.0);
+      }
+    }
+
+    // Without a shift, any state; the live state on either side.
+    gkyl_wv_gr_mhd_cons_vars(eqns[0], &flat_mp, rho, pr, vel, mag, rnd(-0.5, 0.5), q);
+    gr_mhd_wall_image(eos, lenr, 0.0, 1.0, q, q_image);
+    scale = q[0] + q[4] + pr;
+    bool live_left = n % 2 == 0;
+    const double *ql = live_left ? q : q_image, *qr = live_left ? q_image : q;
+    for (int r = 0; r < NUM_RP; ++r) {
+      double flux[9];
+      flat_face(eqns[r], lenr, 0.0);
+      face_numerical_flux(eqns[r], ql, qr, flux);
+      worst_flux_rest[r] = fmax(worst_flux_rest[r], wall_flux_defect(flux, lenr * scale));
+    }
+
+    // With a shift, a state without normal field.
+    double mag_t[3] = {0.0, mag[1], mag[2]};
+    gkyl_wv_gr_mhd_cons_vars(eqns[0], &flat_mp, rho, pr, vel, mag_t, rnd(-0.5, 0.5), q);
+    gr_mhd_wall_image(eos, lenr, shift, 1.0, q, q_image);
+    scale = q[0] + q[4] + pr;
+    ql = live_left ? q : q_image;
+    qr = live_left ? q_image : q;
+    for (int r = 0; r < 2; ++r) {
+      double flux[9];
+      flat_face(eqns[r], lenr, shift);
+      face_numerical_flux(eqns[r], ql, qr, flux);
+      worst_flux_moving[r] = fmax(worst_flux_moving[r], wall_flux_defect(flux, lenr * scale));
+    }
+
+    // At rest with the wall, without normal field.
+    double vel_wall[3] = {v, 0.5 * vel[1] * sqrt(1.0 - v * v), 0.5 * vel[2] * sqrt(1.0 - v * v)};
+    gkyl_wv_gr_mhd_cons_vars(eqns[0], &flat_mp, rho, pr, vel_wall, mag_t, rnd(-0.5, 0.5), q);
+    gr_mhd_wall_image(eos, lenr, shift, 1.0, q, q_image);
+    for (int i = 0; i < 9; ++i) {
+      worst_rest = fmax(worst_rest, fabs(q_image[i] - q[i]) / (q[0] + q[4] + pr));
+    }
+  }
+  TEST_CHECK(worst_twice < 1.0e-9);
+  TEST_MSG("image of the image: %g", worst_twice);
+  TEST_CHECK(worst_rest < 1.0e-9);
+  TEST_MSG("gas at rest with the wall: %g", worst_rest);
+  TEST_CHECK(worst_ghost < 1.0e-10);
+  TEST_MSG("wall boundary condition against the image: %g", worst_ghost);
+  TEST_CHECK(worst_ghost_rest == 0.0);
+  TEST_MSG("wall boundary condition without a shift: %g", worst_ghost_rest);
+  for (int r = 0; r < NUM_RP; ++r) {
+    TEST_CHECK(worst_flux_rest[r] < 1.0e-12);
+    TEST_MSG("solver %d, wall without shift: %g", r, worst_flux_rest[r]);
+  }
+  for (int r = 0; r < 2; ++r) {
+    TEST_CHECK(worst_flux_moving[r] < 1.0e-7);
+    TEST_MSG("solver %d, moving wall: %g", r, worst_flux_moving[r]);
+  }
+  for (int r = 0; r < NUM_RP; ++r) {
+    gkyl_wv_eqn_release(eqns[r]);
+  }
+}
+
+// With excision_is_wall, a masked side is the image of the live side in a wall at rest in the
+// coordinates: at faces of a Kerr spacetime outside of its horizon, for every solver and both
+// flux types, the waves, speeds and fluctuations are those between the live state and its image as
+// two live states.
+static void
+test_excision_wall(void)
+{
+  srand48(31);
+  struct gkyl_gr_spacetime *st = gkyl_gr_blackhole_new(false, 1.0, 0.9, 0.0, 0.0, 0.0);
+  double points[3][3] = {{2.5, 0.4, 0.3}, {-1.9, 1.6, -0.5}, {0.3, -2.2, 1.1}};
+  int num_faces = 0;
+  for (int r = 0; r < NUM_RP; ++r) {
+    struct gkyl_wv_eqn *eqn = gr_mhd_new_wall(gr_rps[r], GKYL_MHD_DIVB_GLM, 0.9, true);
+    TEST_CHECK(gkyl_wv_gr_mhd_excision_is_wall(eqn));
+    double worst = 0.0;
+    for (int pt = 0; pt < 3; ++pt) {
+      struct gkyl_gr_metric_point mp;
+      st->metric_point_func(st, 0.0, points[pt][0], points[pt][1], points[pt][2], &mp);
+      for (int d = 0; d < 3; ++d) {
+        struct gkyl_wave_cell_geom cg = face_geom(&mp, d);
+        double lenr = cg.lenr[d], shift = cg.shift[d][0];
+        TEST_CHECK(lenr > fabs(shift));
+        eqn->set_face_geom_func(eqn, &cg, d);
+        num_faces += 1;
+        for (int n = 0; n < 20; ++n) {
+          double rho, pr, vel[3], mag[3], q[9], q_other[9], q_live[9], q_masked[9], q_image[9];
+          double delta[9] = {0.0};
+          random_prim(&mp, &rho, &pr, vel, mag);
+          gkyl_wv_gr_mhd_cons_vars(eqn, &mp, rho, pr, vel, mag, rnd(-0.5, 0.5), q);
+          random_prim(&mp, &rho, &pr, vel, mag);
+          gkyl_wv_gr_mhd_cons_vars(eqn, &mp, rho, pr, vel, mag, rnd(-0.5, 0.5), q_other);
+          gkyl_wv_eqn_rotate_to_local(eqn, cg.tau1[d], cg.tau2[d], cg.norm[d], q, q_live);
+          gkyl_wv_eqn_rotate_to_local(eqn, cg.tau1[d], cg.tau2[d], cg.norm[d], q_other, q_masked);
+          // The image of the library (the wall boundary condition on the face): the copy of
+          // gr_mhd_wall_image in this file may round differently (contraction of products).
+          eqn->wall_bc_func(eqn, 0.0, 9, q_live, q_image, 0);
+          // The masked cell is the lower one, then the upper one; its state is not read.
+          for (int m = 0; m < 2; ++m) {
+            double phil = m == 0 ? -1.0 : 1.0, phir = -phil;
+            const double *ql = m == 0 ? q_masked : q_live, *qr = m == 0 ? q_live : q_masked;
+            const double *ql_ref = m == 0 ? q_image : q_live, *qr_ref = m == 0 ? q_live : q_image;
+            for (int k = 0; k < 2; ++k) {
+              enum gkyl_wv_flux_type ft = k == 0 ? GKYL_WV_HIGH_ORDER_FLUX : GKYL_WV_LOW_ORDER_FLUX;
+              int nw = k == 0 ? eqn->num_waves : 2;
+              double waves[81], s[9], amdq[9], apdq[9], waves_ref[81], s_ref[9], amdq_ref[9],
+                apdq_ref[9];
+              double smax = gkyl_wv_eqn_waves(eqn, ft, delta, ql, qr, phil, phir, waves, s);
+              double smax_ref =
+                gkyl_wv_eqn_waves(eqn, ft, delta, ql_ref, qr_ref, 1.0, 1.0, waves_ref, s_ref);
+              gkyl_wv_eqn_qfluct(eqn, ft, ql, qr, phil, phir, waves, s, amdq, apdq);
+              gkyl_wv_eqn_qfluct(
+                eqn, ft, ql_ref, qr_ref, 1.0, 1.0, waves_ref, s_ref, amdq_ref, apdq_ref
+              );
+              double wave_size = 0.0, diff = fabs(smax - smax_ref);
+              for (int i = 0; i < 9 * nw; ++i) {
+                diff = fmax(diff, fabs(waves[i] - waves_ref[i]));
+                wave_size = fmax(wave_size, fabs(waves[i]));
+              }
+              for (int i = 0; i < nw; ++i) {
+                diff = fmax(diff, fabs(s[i] - s_ref[i]));
+              }
+              for (int i = 0; i < 9; ++i) {
+                diff = fmax(diff, fabs(amdq[i] - amdq_ref[i]));
+                diff = fmax(diff, fabs(apdq[i] - apdq_ref[i]));
+              }
+              // A state that moves with respect to the wall is not its own image.
+              TEST_CHECK(wave_size > 0.0);
+              worst = fmax(worst, diff / (1.0 + wave_size));
+            }
+          }
+          // Both sides masked: nothing.
+          double waves[81], s[9], amdq[9], apdq[9];
+          double smax = gkyl_wv_eqn_waves(
+            eqn, GKYL_WV_HIGH_ORDER_FLUX, delta, q_live, q_masked, -1.0, -1.0, waves, s
+          );
+          gkyl_wv_eqn_qfluct(
+            eqn, GKYL_WV_HIGH_ORDER_FLUX, q_live, q_masked, -1.0, -1.0, waves, s, amdq, apdq
+          );
+          double tot = fabs(smax);
+          for (int i = 0; i < 9; ++i) {
+            tot += fabs(amdq[i]) + fabs(apdq[i]);
+          }
+          TEST_CHECK(tot == 0.0);
+        }
+      }
+    }
+    TEST_CHECK(worst < 1.0e-12);
+    TEST_MSG("solver %d: masked side against the image as a live state: %g", r, worst);
+    gkyl_wv_eqn_release(eqn);
+  }
+  TEST_CHECK(num_faces == 9 * NUM_RP);
+  gkyl_gr_spacetime_release(st);
+}
+
+static double
+minmod_limiter(double r, int type)
+{
+  return fmax(0.0, fmin(1.0, r));
+}
+
+// Joint limiter of the waves of the Lax flux: present for the Lax flux only; each of D, the
+// momentum (as one vector), tau, the field (as one vector) and psi takes its own factor, on every
+// wave (the Lax pair and the two divergence waves).
+static void
+test_lax_limiter(void)
+{
+  for (int r = 0; r < NUM_RP; ++r) {
+    struct gkyl_wv_eqn *eqn = gr_mhd_new(gr_rps[r], GKYL_MHD_DIVB_GLM, 0.9);
+    TEST_CHECK((eqn->lax_limiter_func != 0) == (gr_rps[r] == WV_GR_MHD_RP_LAX));
+    gkyl_wv_eqn_release(eqn);
+  }
+  struct gkyl_wv_eqn *lax = gr_mhd_new(WV_GR_MHD_RP_LAX, GKYL_MHD_DIVB_GLM, 0.9);
+  TEST_CHECK(lax->num_waves == 4);
+  // D at an extremum on the lower side (factor 0); the momentum with projections 0.5 and 2 on its
+  // jump (factor 0.5); tau with equal jumps (factor 1); the field with projections 0.25 and 1
+  // (factor 0.25); psi with a projection -1 on the upper side (factor 0).
+  double jump[9] = {1.0, 3.0, 4.0, 0.0, 2.0, 0.0, 2.0, 0.0, 1.0};
+  double jumpl[9] = {-0.5, 4.0, 0.125, 7.0, 2.0, 3.0, 0.5, 0.0, 1.0};
+  double jumpr[9] = {2.0, 6.0, 8.0, -1.0, 2.0, 0.0, 2.0, 0.0, -1.0};
+  double waves[36], ref[36];
+  for (int w = 0; w < 4; ++w) {
+    for (int i = 0; i < 9; ++i) {
+      waves[9 * w + i] = ref[9 * w + i] = 0.1 * (w + 1) * jump[i] + 0.01 * (i + 1);
+    }
+  }
+  lax->lax_limiter_func(lax, minmod_limiter, 0, jumpl, jump, jumpr, waves);
+  double fac[9] = {0.0, 0.5, 0.5, 0.5, 1.0, 0.25, 0.25, 0.25, 0.0};
+  for (int w = 0; w < 4; ++w) {
+    for (int i = 0; i < 9; ++i) {
+      TEST_CHECK(fabs(waves[9 * w + i] - fac[i] * ref[9 * w + i]) < 1.0e-15);
+      TEST_MSG("wave %d component %d", w, i);
+    }
+  }
+  gkyl_wv_eqn_release(lax);
+}
+
 TEST_LIST = {
   {"ctor", test_ctor},
   {"flat", test_flat},
@@ -485,5 +802,8 @@ TEST_LIST = {
   {"state_funcs", test_state_funcs},
   {"source_stress", test_source_stress},
   {"source_glm", test_source_glm},
+  {"wall_image", test_wall_image},
+  {"excision_wall", test_excision_wall},
+  {"lax_limiter", test_lax_limiter},
   {NULL, NULL}
 };

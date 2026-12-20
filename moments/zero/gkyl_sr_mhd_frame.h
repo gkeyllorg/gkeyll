@@ -1081,8 +1081,458 @@ gkyl_sr_mhd_frame_div_states(
   }
 }
 
+// Side of the HLLD solver of Mignone, Ugliano & Bodo, MNRAS 393, 1141 (2009) between two decoupled
+// states (B_n and psi the same on both sides): the outer fast speed lambda of the side and R =
+// lambda U - F of its outer state, F the flux in the frame. The energy is held as tau = E - D, and
+// R_E = R_tau + R_D is that of the total energy E.
+struct gkyl_sr_mhd_hlld_side {
+  double lam; // Outer fast speed.
+  double sgn; // -1 on the left, +1 on the right.
+  double rd; // R of D.
+  double rm[3]; // R of the momentum.
+  double rtau; // R of tau.
+  double re; // R of E.
+  double rb[3]; // R of the field (rb[0] = lambda B_n: B_n has no flux).
+};
+
+// State of a side behind its outer fast wave (an "a" state) for a trial total pressure, with the
+// vector K of its Alfven wave.
+struct gkyl_sr_mhd_hlld_state {
+  double v[3]; // Velocity.
+  double B[3]; // Field (B[0] = B_n).
+  double w; // Total enthalpy rho h + b^2.
+  double eta; // sgn sign(B_n) sqrt(w).
+  double K[3]; // sigma^k/sigma^0 of the Alfven wave of the side, K[0] its speed.
+  double q[9]; // Conserved state.
+};
+
 /**
- * Number of MHD waves of a Riemann solver: 7 (Roe) or 2.
+ * Side of the HLLD solver from its outer state.
+ *
+ * @param lam Outer fast speed.
+ * @param sgn -1 for the left side, +1 for the right side.
+ * @param q Decoupled outer state.
+ * @param f Its flux in the frame (gkyl_sr_mhd_frame_flux).
+ * @param sd On output, the side.
+ */
+GKYL_CU_DH static inline void
+gkyl_sr_mhd_hlld_side_init(
+  double lam, double sgn, const double *q, const double *f, struct gkyl_sr_mhd_hlld_side *sd
+)
+{
+  sd->lam = lam;
+  sd->sgn = sgn;
+  sd->rd = lam * q[0] - f[0];
+  for (int i = 0; i < 3; ++i) {
+    sd->rm[i] = lam * q[1 + i] - f[1 + i];
+  }
+  sd->rtau = lam * q[4] - f[4];
+  sd->re = sd->rtau + sd->rd;
+  sd->rb[0] = lam * q[5];
+  sd->rb[1] = lam * q[6] - f[6];
+  sd->rb[2] = lam * q[7] - f[7];
+}
+
+/**
+ * State behind the outer fast wave of a side for a total pressure p, from the jump conditions
+ * across the wave, lambda (U_a - U) = F_a - F: the velocity, the transverse field, the total
+ * enthalpy and the conserved state (tau from R_tau, without the cancellation of the rest mass),
+ * and the vector K of the Alfven wave of the side, K = (R_m + p e_n + eta R_B)/(lambda p + R_E +
+ * eta B_n).
+ *
+ * @param sd Side.
+ * @param bn Normal field.
+ * @param psi Correction potential of the decoupled states.
+ * @param p Total pressure.
+ * @param st On output, the state.
+ * @return Whether the state exists (its denominators are not zero, w > 0, all finite).
+ */
+GKYL_CU_DH static inline bool
+gkyl_sr_mhd_hlld_fast_state(
+  const struct gkyl_sr_mhd_hlld_side *sd, double bn, double psi, double p,
+  struct gkyl_sr_mhd_hlld_state *st
+)
+{
+  double lam = sd->lam, glam = 1.0 - lam * lam, re = sd->re;
+  const double *rm = sd->rm, *rb = sd->rb;
+  double a = rm[0] - lam * re + p * glam;
+  double g = rb[1] * rb[1] + rb[2] * rb[2];
+  double c = rm[1] * rb[1] + rm[2] * rb[2];
+  double qq = -a - g + bn * bn * glam;
+  double x = bn * (a * lam * bn + c) - (a + g) * (lam * p + re);
+  if (x == 0.0 || !isfinite(x)) {
+    return false;
+  }
+  double t = c + bn * (lam * rm[0] - re);
+  st->v[0] = (bn * (a * bn + lam * c) - (a + g) * (p + rm[0])) / x;
+  st->v[1] = (qq * rm[1] + rb[1] * t) / x;
+  st->v[2] = (qq * rm[2] + rb[2] * t) / x;
+  double dl = lam - st->v[0];
+  if (dl == 0.0) {
+    return false;
+  }
+  st->B[0] = bn;
+  st->B[1] = (rb[1] - bn * st->v[1]) / dl;
+  st->B[2] = (rb[2] - bn * st->v[2]) / dl;
+  double vrm = st->v[0] * rm[0] + st->v[1] * rm[1] + st->v[2] * rm[2];
+  double vb = st->v[0] * st->B[0] + st->v[1] * st->B[1] + st->v[2] * st->B[2];
+  st->w = p + (re - vrm) / dl;
+  if (!(st->w > 0.0)) {
+    return false;
+  }
+  double d = sd->rd / dl;
+  double tau = (sd->rtau + p * st->v[0] - vb * bn) / dl;
+  double ep = tau + d + p;
+  st->q[0] = d;
+  for (int k = 0; k < 3; ++k) {
+    st->q[1 + k] = ep * st->v[k] - vb * st->B[k];
+  }
+  st->q[4] = tau;
+  st->q[5] = bn;
+  st->q[6] = st->B[1];
+  st->q[7] = st->B[2];
+  st->q[8] = psi;
+  double sb = bn > 0.0 ? 1.0 : (bn < 0.0 ? -1.0 : 0.0);
+  st->eta = sd->sgn * sb * sqrt(st->w);
+  double den = lam * p + re + bn * st->eta;
+  if (den == 0.0) {
+    return false;
+  }
+  st->K[0] = (rm[0] + p + rb[0] * st->eta) / den;
+  st->K[1] = (rm[1] + rb[1] * st->eta) / den;
+  st->K[2] = (rm[2] + rb[2] * st->eta) / den;
+  bool ok = isfinite(st->w) && isfinite(st->K[0] + st->K[1] + st->K[2]);
+  for (int i = 0; i < 8; ++i) {
+    ok = ok && isfinite(st->q[i]);
+  }
+  return ok;
+}
+
+/**
+ * Factor Y of a side of the HLLD solver, (1 - K^2)/(eta dK - K.Bhat), with which the velocity of
+ * the central state of the side is K - Bhat Y.
+ *
+ * @param st State behind the outer fast wave of the side.
+ * @param dk Difference of the Alfven speeds, K_R[0] - K_L[0].
+ * @param bhat dK times the field of the central states.
+ * @return Y.
+ */
+GKYL_CU_DH static inline double
+gkyl_sr_mhd_hlld_y(const struct gkyl_sr_mhd_hlld_state *st, double dk, const double *bhat)
+{
+  double k2 = st->K[0] * st->K[0] + st->K[1] * st->K[1] + st->K[2] * st->K[2];
+  double kb = st->K[0] * bhat[0] + st->K[1] * bhat[1] + st->K[2] * bhat[2];
+  return (1.0 - k2) / (st->eta * dk - kb);
+}
+
+/**
+ * Function of the total pressure whose root is the HLLD solution: the jump of the normal velocity
+ * of the central states across the contact, v_n,cR - v_n,cL = dK (1 - B_n (Y_R - Y_L)), with
+ * dK = K_R[0] - K_L[0] and Bhat = dK B_c, B_c the field of the central states from the jumps across
+ * the two Alfven waves (written without the division by dK). Without a normal field the function is
+ * dK (the Alfven waves and the contact are one tangential discontinuity).
+ *
+ * @param sl Left side.
+ * @param sr Right side.
+ * @param bn Normal field.
+ * @param psi Correction potential of the decoupled states.
+ * @param p Total pressure.
+ * @param stl On output, the left state behind the fast wave.
+ * @param str On output, the right state behind the fast wave.
+ * @param bhat On output, dK B_c.
+ * @param f On output, the function.
+ * @return Whether the function exists at p.
+ */
+GKYL_CU_DH static inline bool
+gkyl_sr_mhd_hlld_func(
+  const struct gkyl_sr_mhd_hlld_side *sl, const struct gkyl_sr_mhd_hlld_side *sr, double bn,
+  double psi, double p, struct gkyl_sr_mhd_hlld_state *stl, struct gkyl_sr_mhd_hlld_state *str,
+  double *bhat, double *f
+)
+{
+  if (!gkyl_sr_mhd_hlld_fast_state(sl, bn, psi, p, stl) ||
+      !gkyl_sr_mhd_hlld_fast_state(sr, bn, psi, p, str)) {
+    return false;
+  }
+  double dk = str->K[0] - stl->K[0];
+  bhat[0] = dk * bn;
+  for (int k = 1; k < 3; ++k) {
+    bhat[k] = (str->B[k] * (str->K[0] - str->v[0]) + bn * str->v[k]) -
+              (stl->B[k] * (stl->K[0] - stl->v[0]) + bn * stl->v[k]);
+  }
+  if (bn == 0.0) {
+    *f = dk;
+    return true;
+  }
+  double yl = gkyl_sr_mhd_hlld_y(stl, dk, bhat), yr = gkyl_sr_mhd_hlld_y(str, dk, bhat);
+  *f = dk * (1.0 - bn * (yr - yl));
+  return isfinite(*f);
+}
+
+/**
+ * Central state of a side of the HLLD solver from the jump conditions across its Alfven wave:
+ * D_c = D_a (lambda_a - v_n,a)/(lambda_a - v_n,c), tau_c from that of tau (written without the
+ * cancellation of the rest mass), S_c = (E_c + p) v_c - (v_c.B_c) B_c.
+ *
+ * @param st State behind the outer fast wave of the side.
+ * @param p Total pressure.
+ * @param vc Velocity of the central states of the side.
+ * @param bc Field of the central states.
+ * @param qc On output, the central state.
+ * @return Whether the central state exists (D_c > 0, all finite).
+ */
+GKYL_CU_DH static inline bool
+gkyl_sr_mhd_hlld_central_state(
+  const struct gkyl_sr_mhd_hlld_state *st, double p, const double *vc, const double *bc, double *qc
+)
+{
+  double la = st->K[0], dc = la - vc[0], da = la - st->v[0];
+  if (dc == 0.0) {
+    return false;
+  }
+  double vba = st->v[0] * st->B[0] + st->v[1] * st->B[1] + st->v[2] * st->B[2];
+  double vbc = vc[0] * bc[0] + vc[1] * bc[1] + vc[2] * bc[2];
+  double d = st->q[0] * da / dc;
+  double tau = (st->q[4] * da + p * (vc[0] - st->v[0]) + bc[0] * (vba - vbc)) / dc;
+  double ep = tau + d + p;
+  qc[0] = d;
+  for (int k = 0; k < 3; ++k) {
+    qc[1 + k] = ep * vc[k] - vbc * bc[k];
+  }
+  qc[4] = tau;
+  qc[5] = bc[0];
+  qc[6] = bc[1];
+  qc[7] = bc[2];
+  qc[8] = st->q[8];
+  bool ok = d > 0.0;
+  for (int i = 0; i < 8; ++i) {
+    ok = ok && isfinite(qc[i]);
+  }
+  return ok;
+}
+
+/**
+ * Waves and speeds of the HLLD solver of Mignone, Ugliano & Bodo (2009) between two decoupled
+ * states: the five waves between the six states q_l, U_aL, U_cL, U_cR, U_aR, q_r at the speeds
+ * lambda_L, lambda_aL, lambda_c, lambda_aR, lambda_R (fast, Alfven, contact, Alfven, fast). The
+ * total pressure is the root of gkyl_sr_mhd_hlld_func by the secant method from the pressure of the
+ * HLL state (without a normal field from the solution, the root of a quadratic), to round-off: the
+ * iteration stops where the next step is below 4 eps p or, once the secant steps are below 1e-10 p,
+ * no longer shrinks (the function is round-off there, and the next step noise that can throw the
+ * iterate out of the domain of the function), or where the function takes the same value twice and
+ * the last step is below 1e-12 p; an iterate outside the domain of the function moves half-way back
+ * to the last one inside, until within 1e-12 of it (the iteration then fails). The velocities of
+ * the central states divide by dK = K_x,R - K_x,L, the difference of the Alfven speeds, and amplify
+ * the error of the pressure where it is small. Where the Alfven speeds agree to 1e-7 (or there is
+ * no normal field) the Alfven waves are empty and the contact carries the jump between U_aL and
+ * U_aR at the mean of the two, which moves the Alfven waves by less than dK; with a closer
+ * threshold the check of the contact below fails by round-off in a band of small dK. Alfven speeds
+ * outside the outer speeds by round-off (1e-12: where the fast and Alfven speeds coincide, as along
+ * the field in a cold magnetized state) are clamped to them. In cold magnetized states the function
+ * has poles near the solution, and roots of them: the solution is rejected (false: the caller takes
+ * HLL) where the iteration does not converge, the velocity of the central states is not continuous
+ * across the contact (to 1e-8), an intermediate state is not admissible (its recovery needs a
+ * correction), or the conditions of positivity and ordering of the paper do not hold: w > p and
+ * lambda_L < v_n,aL, lambda_aL < v_n,cL on the left (the mirror on the right), D > 0 in every state
+ * and lambda_L <= lambda_aL <= lambda_c <= lambda_aR <= lambda_R. Equal states have no waves. Each
+ * rejection switches the flux of a face from HLLD to HLL, which round-off can flip: the fewer, the
+ * less round-off grows in a simulation.
+ *
+ * @param ql Decoupled left state.
+ * @param qr Decoupled right state.
+ * @param pl Primitive variables of ql.
+ * @param pr Primitive variables of qr.
+ * @param fl Flux of ql in the frame.
+ * @param fr Flux of qr in the frame.
+ * @param eos Equation of state.
+ * @param lam_l Outer left fast speed.
+ * @param lam_r Outer right fast speed.
+ * @param waves On output, 5 waves (9 components each).
+ * @param s On output, their speeds in the frame.
+ * @return Whether the HLLD solution is admissible.
+ */
+GKYL_CU_DH static inline bool
+gkyl_sr_mhd_hlld_waves(
+  const double *ql, const double *qr, const struct gkyl_sr_mhd_prim *pl,
+  const struct gkyl_sr_mhd_prim *pr, const double *fl, const double *fr,
+  const struct sr_euler_eos *eos, double lam_l, double lam_r, double *waves, double *s
+)
+{
+  double ds = lam_r - lam_l;
+  if (!(ds > 0.0)) {
+    return false;
+  }
+  // Equal states: no waves (exactly).
+  bool equal = true;
+  for (int i = 0; i < 9; ++i) {
+    equal = equal && ql[i] == qr[i];
+  }
+  if (equal) {
+    for (int i = 0; i < 5 * 9; ++i) {
+      waves[i] = 0.0;
+    }
+    double vn = fmin(fmax(pl->v[0], lam_l), lam_r);
+    s[0] = lam_l;
+    s[1] = s[2] = s[3] = vn;
+    s[4] = lam_r;
+    return true;
+  }
+
+  double bn = ql[5], psi = ql[8];
+  struct gkyl_sr_mhd_hlld_side sl, sr;
+  gkyl_sr_mhd_hlld_side_init(lam_l, -1.0, ql, fl, &sl);
+  gkyl_sr_mhd_hlld_side_init(lam_r, 1.0, qr, fr, &sr);
+
+  // Initial guess: the total pressure of the HLL state or, without a normal field, the solution,
+  // the root of p^2 + (E_hll - F_hll,Sn) p + S_hll,n F_hll,E - F_hll,Sn E_hll = 0, which is also
+  // the guess where the function does not exist at the pressure of the HLL state. (The paper takes
+  // that root where the normal field is weak, B_n^2 < p_hll/10; there, in a cold magnetized state,
+  // it can lead the iteration to the spurious root dK = 0.)
+  double qh[9];
+  for (int i = 0; i < 9; ++i) {
+    qh[i] = (lam_r * qr[i] - lam_l * ql[i] - (fr[i] - fl[i])) / ds;
+  }
+  qh[5] = bn;
+  qh[8] = psi;
+  struct gkyl_sr_mhd_prim ph;
+  gkyl_sr_mhd_frame_prim(eos, qh, &ph);
+  double p0 = ph.rho * ph.theta + 0.5 * ph.b2;
+  double pq = -1.0;
+  {
+    double eh = qh[4] + qh[0];
+    double fsn = (lam_r * fl[1] - lam_l * fr[1] + lam_l * lam_r * (qr[1] - ql[1])) / ds;
+    double fe = (lam_r * (fl[4] + fl[0]) - lam_l * (fr[4] + fr[0]) +
+                 lam_l * lam_r * (qr[4] + qr[0] - ql[4] - ql[0])) /
+                ds;
+    double b = eh - fsn, c = qh[1] * fe - fsn * eh, disc = b * b - 4.0 * c;
+    if (disc >= 0.0) {
+      double sq = sqrt(disc);
+      pq = b > 0.0 ? -2.0 * c / (b + sq) : 0.5 * (sq - b);
+    }
+  }
+  if (bn == 0.0 && pq > 0.0) {
+    p0 = pq;
+  }
+  if (!(p0 > 0.0)) {
+    return false;
+  }
+
+  // Secant iteration.
+  struct gkyl_sr_mhd_hlld_state stl, str;
+  double bhat[3], f0, f1;
+  if (!gkyl_sr_mhd_hlld_func(&sl, &sr, bn, psi, p0, &stl, &str, bhat, &f0)) {
+    if (!(pq > 0.0) || pq == p0 ||
+        !gkyl_sr_mhd_hlld_func(&sl, &sr, bn, psi, pq, &stl, &str, bhat, &f0)) {
+      return false;
+    }
+    p0 = pq;
+  }
+  double p = p0;
+  if (f0 != 0.0) {
+    double p1 = 1.025 * p0, step = 1.0;
+    bool converged = false, valid = true, secant = false; // secant: p1 is a secant step from p0
+    for (int it = 0; it < GKYL_SR_MHD_FRAME_MAX_ITER; ++it) {
+      valid = gkyl_sr_mhd_hlld_func(&sl, &sr, bn, psi, p1, &stl, &str, bhat, &f1);
+      if (!valid) {
+        // Outside the domain of the function: half-way back to p0, until within 1e-12 of it.
+        p1 = 0.5 * (p0 + p1);
+        secant = false;
+        if (fabs(p1 - p0) <= 1.0e-12 * p0) {
+          break;
+        }
+        continue;
+      }
+      p = p1;
+      step = fabs(p1 - p0);
+      if (f1 == 0.0 || f1 == f0) {
+        converged = f1 == 0.0;
+        break;
+      }
+      // The root to round-off, or the function at round-off: once the secant steps are below
+      // 1e-10 p, one that does not shrink (the secant converges superlinearly) is noise, which can
+      // throw the iterate far from the root.
+      double dp = -f1 * (p1 - p0) / (f1 - f0);
+      if (fabs(dp) <= 4.0 * DBL_EPSILON * p1 ||
+          (secant && step <= 1.0e-10 * p1 && fabs(dp) >= step)) {
+        converged = true;
+        break;
+      }
+      double p2 = p1 + dp;
+      secant = p2 > 0.0;
+      if (!secant) {
+        p2 = 0.5 * p1; // a step to a negative pressure is halved instead
+      }
+      p0 = p1;
+      f0 = f1;
+      p1 = p2;
+    }
+    // An iteration that stalls at round-off (f1 == f0) has converged too.
+    if (!valid || (!converged && !(step <= 1.0e-12 * p))) {
+      return false;
+    }
+  }
+
+  // States: those behind the fast waves are those of the last evaluation (at p).
+  double dk = str.K[0] - stl.K[0];
+  double qcl[9], qcr[9], lal = stl.K[0], lar = str.K[0], lac;
+  bool ok = stl.w > p && str.w > p && stl.v[0] > lam_l && str.v[0] < lam_r && stl.q[0] > 0.0 &&
+            str.q[0] > 0.0;
+  if (bn == 0.0 || fabs(dk) <= 1.0e-7) {
+    for (int i = 0; i < 9; ++i) {
+      qcl[i] = stl.q[i];
+      qcr[i] = str.q[i];
+    }
+    lac = 0.5 * (lal + lar);
+    lal = lar = lac;
+  } else {
+    double yl = gkyl_sr_mhd_hlld_y(&stl, dk, bhat), yr = gkyl_sr_mhd_hlld_y(&str, dk, bhat);
+    double vcl[3], vcr[3], bc[3] = {bn, bhat[1] / dk, bhat[2] / dk};
+    for (int k = 0; k < 3; ++k) {
+      vcl[k] = stl.K[k] - bhat[k] * yl;
+      vcr[k] = str.K[k] - bhat[k] * yr;
+    }
+    // The root makes v_n continuous across the contact; a root of the poles of Y (several lie near
+    // the solution in cold magnetized states) leaves the transverse velocity discontinuous.
+    double dv = fabs(vcr[0] - vcl[0]) + fabs(vcr[1] - vcl[1]) + fabs(vcr[2] - vcl[2]);
+    ok = ok && dv <= 1.0e-8 && vcl[0] > lal && vcr[0] < lar &&
+         gkyl_sr_mhd_hlld_central_state(&stl, p, vcl, bc, qcl) &&
+         gkyl_sr_mhd_hlld_central_state(&str, p, vcr, bc, qcr);
+    lac = 0.5 * (vcl[0] + vcr[0]);
+  }
+  // Speeds outside the outer ones by round-off are clamped to them (a monotone clamp: the order
+  // holds, and no speed moves by more than the tolerance).
+  const double otol = 1.0e-12;
+  ok = ok && lam_l - otol <= lal && lal <= lac && lac <= lar && lar <= lam_r + otol;
+  lal = fmax(lal, lam_l);
+  lac = fmin(fmax(lac, lam_l), lam_r);
+  lar = fmin(lar, lam_r);
+  // The intermediate states are admissible (their recovery needs no correction).
+  const double *qmid[4] = {stl.q, qcl, qcr, str.q};
+  for (int k = 0; k < 4 && ok; ++k) {
+    struct gkyl_sr_mhd_prim pk;
+    gkyl_sr_mhd_frame_prim(eos, qmid[k], &pk);
+    ok = !pk.corrected;
+  }
+  if (!ok) {
+    return false;
+  }
+
+  const double *st[6] = {ql, stl.q, qcl, qcr, str.q, qr};
+  for (int k = 0; k < 5; ++k) {
+    for (int i = 0; i < 9; ++i) {
+      waves[9 * k + i] = st[k + 1][i] - st[k][i];
+    }
+  }
+  s[0] = lam_l;
+  s[1] = lal;
+  s[2] = lac;
+  s[3] = lar;
+  s[4] = lam_r;
+  return true;
+}
+
+/**
+ * Number of MHD waves of a Riemann solver: 7 (Roe), 5 (HLLD) or 2.
  *
  * @param rp_type Riemann solver.
  * @return Number of waves.
@@ -1090,7 +1540,7 @@ gkyl_sr_mhd_frame_div_states(
 GKYL_CU_DH static inline int
 gkyl_sr_mhd_frame_num_base_waves(enum gkyl_wv_sr_mhd_rp rp_type)
 {
-  return rp_type == WV_SR_MHD_RP_ROE ? 7 : 2;
+  return rp_type == WV_SR_MHD_RP_ROE ? 7 : (rp_type == WV_SR_MHD_RP_HLLD ? 5 : 2);
 }
 
 /**
@@ -1115,6 +1565,9 @@ gkyl_sr_mhd_frame_num_waves(enum gkyl_wv_sr_mhd_rp rp_type)
  * between:
  * - Lax: two waves at -+alpha, alpha the largest |fast speed| of the two states;
  * - HLL: two waves at the smallest and largest fast speeds of the two states (Davis);
+ * - HLLD: the five waves of gkyl_sr_mhd_hlld_waves between the Davis speeds, its left-going
+ *   fluctuation from the waves and the right-going one the rest of the jump of the flux; where its
+ *   solution is rejected, HLL in the first and the last of the five places (the others empty);
  * - Roe: the 7 characteristic waves at the average of the primitive variables (rho, p, u, B_t)
  *   of the decoupled states, the q-waves amp_k r_k of the jump of the state, and fluctuations of
  *   the projection of the jump of the flux on the same eigenvectors, split by the sign of the
@@ -1122,9 +1575,10 @@ gkyl_sr_mhd_frame_num_waves(enum gkyl_wv_sr_mhd_rp rp_type)
  * The fluctuations sum to the jump of the flux (F(q_r) - F(q_l)) and the waves to the jump of the
  * state (the Roe waves to the round-off of the solve with the eigenvectors). Through a face of a
  * spacetime the flux is that of gkyl_sr_mhd_frame_face_flux and the fluctuations are those of the
- * speeds through the face, lenr s - shift: HLL is the same in both speeds, Lax takes the largest
- * speed through the face, Roe splits by its sign and so do the two divergence waves (the jumps
- * between the states and their decoupled states). The returned speeds are in the frame of the face.
+ * speeds through the face, lenr s - shift: HLL and HLLD are the same in both speeds, Lax takes the
+ * largest speed through the face, Roe and HLLD split by its sign and so do the two divergence waves
+ * (the jumps between the states and their decoupled states). The returned speeds are in the frame
+ * of the face.
  *
  * @param rp_type Riemann solver.
  * @param divb Divergence scheme (GLM or none).
@@ -1221,10 +1675,7 @@ gkyl_sr_mhd_frame_riemann(
     gkyl_sr_mhd_frame_fast_speeds(&prs, &lmr, &lpr);
     double sl, sr;
     smax = fmax(fmax(fabs(lml), fabs(lpl)), fmax(fabs(lmr), fabs(lpr)));
-    if (rp_type == WV_SR_MHD_RP_HLL) {
-      sl = fmin(lml, lmr);
-      sr = fmax(lpl, lpr);
-    } else {
+    if (rp_type == WV_SR_MHD_RP_LAX) {
       // Lax: the largest speed through the face, back in the frame.
       double amax = fmax(
         fmax(fabs(lenr * lml - sg), fabs(lenr * lpl - sg)),
@@ -1232,27 +1683,59 @@ gkyl_sr_mhd_frame_riemann(
       );
       sl = (-amax + sg) / lenr;
       sr = (amax + sg) / lenr;
+    } else {
+      sl = fmin(lml, lmr);
+      sr = fmax(lpl, lpr);
     }
-    // The middle state of HLL with the flux in the frame (the same with the speeds and the flux
-    // through the face, the map being affine).
     double fsl[9], fsr[9];
     gkyl_sr_mhd_frame_flux(chf, qls, &pls, fsl);
     gkyl_sr_mhd_frame_flux(chf, qrs, &prs, fsr);
-    double dsr = sr - sl;
-    for (int i = 0; i < 9; ++i) {
-      double qm = dsr > 0.0 ? (sr * qrs[i] - sl * qls[i] - (fsr[i] - fsl[i])) / dsr :
-                              0.5 * (qls[i] + qrs[i]);
-      wb[i] = qm - qls[i];
-      wb[9 + i] = qrs[i] - qm;
-    }
-    sb[0] = sl;
-    sb[1] = sr;
-    for (int k = 0; k < 2; ++k) {
-      double sc = lenr * sb[k] - sg;
-      double sm = fmin(sc, 0.0), sp = fmax(sc, 0.0);
+    if (rp_type == WV_SR_MHD_RP_HLLD &&
+        gkyl_sr_mhd_hlld_waves(qls, qrs, &pls, &prs, fsl, fsr, eos, sl, sr, wb, sb)) {
+      // The left-going fluctuation from the waves; the right-going one is the rest of the jump of
+      // the flux through the face, so that the two sum to it to round-off whatever the tolerance
+      // of the iteration.
+      double fm[9];
       for (int i = 0; i < 9; ++i) {
-        amdq[i] += sm * wb[9 * k + i];
-        apdq[i] += sp * wb[9 * k + i];
+        fm[i] = 0.0;
+      }
+      for (int k = 0; k < 5; ++k) {
+        double sm = fmin(lenr * sb[k] - sg, 0.0);
+        for (int i = 0; i < 9; ++i) {
+          fm[i] += sm * wb[9 * k + i];
+        }
+      }
+      for (int i = 0; i < 9; ++i) {
+        amdq[i] += fm[i];
+        apdq[i] += (frs[i] - fls[i]) - fm[i];
+      }
+    } else {
+      // HLL (and Lax, and HLLD where its solution is rejected): the middle state of HLL with the
+      // flux in the frame (the same with the speeds and the flux through the face, the map being
+      // affine), its two waves in the first and the last places; the others are empty.
+      double dsr = sr - sl;
+      double *wlast = &wb[9 * (nb - 1)];
+      for (int i = 0; i < 9 * nb; ++i) {
+        wb[i] = 0.0;
+      }
+      for (int i = 0; i < 9; ++i) {
+        double qm = dsr > 0.0 ? (sr * qrs[i] - sl * qls[i] - (fsr[i] - fsl[i])) / dsr :
+                                0.5 * (qls[i] + qrs[i]);
+        wb[i] = qm - qls[i];
+        wlast[i] = qrs[i] - qm;
+      }
+      sb[0] = sl;
+      sb[nb - 1] = sr;
+      for (int k = 1; k < nb - 1; ++k) {
+        sb[k] = 0.5 * (sl + sr);
+      }
+      for (int k = 0; k < nb; k += nb - 1) {
+        double sc = lenr * sb[k] - sg;
+        double sm = fmin(sc, 0.0), sp = fmax(sc, 0.0);
+        for (int i = 0; i < 9; ++i) {
+          amdq[i] += sm * wb[9 * k + i];
+          apdq[i] += sp * wb[9 * k + i];
+        }
       }
     }
   }

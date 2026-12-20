@@ -413,6 +413,69 @@ test_rotation(void)
   TEST_CHECK(gkyl_compare_double(ql[5], q[5] * norm[0] + q[6] * norm[1] + q[7] * norm[2], 1e-14));
 }
 
+// The HLLD fan is ordered and its states admissible, the conditions of positivity of a
+// Godunov-type scheme: a pair of a DG rotor (a dense, slow state next to a light one moving away
+// from it, gas_gamma = 1.4) where the outer speeds of HLL put the inner states at pressure -0.5,
+// and a pair along the field (where the fast and Alfven speeds agree) where they put a rotational
+// wave outside the fast one. Where the fan is not admissible HLLD gives the waves of HLL (in the
+// first and the last places, the others empty): a pair with strong transverse jumps.
+static void
+test_hlld_fallback(void)
+{
+  double gas_gamma = 1.4;
+  const double pairs[2][2][9] = {
+    {{4.2517, -0.63478, 0.14242, 0.0, 1.8622, 0.5699, -0.066782, 0.0, 0.0},
+     {1.7983, -0.78393, 0.0087461, 0.0, 0.77075, 0.5699, -0.16649, 0.0, 0.0}},
+    {{1.0021, -0.0026929, -0.0031787, 0.0, 3.5062, 1.4133, -0.0025645, 0.0, 0.0},
+     {1.0282, -0.025872, -0.029002, 0.0, 3.5782, 1.4133, -0.025162, 0.0, 0.0}}
+  };
+  int nb = gkyl_mhd_frame_num_base_waves(WV_MHD_RP_HLLD);
+  for (int p = 0; p < 2; ++p) {
+    const double *ql = pairs[p][0], *qr = pairs[p][1];
+    double wd[45], sd[5];
+    TEST_CHECK(gkyl_mhd_frame_hlld_waves(gas_gamma, ql, qr, wd, sd));
+    double st[9];
+    for (int i = 0; i < 9; ++i) {
+      st[i] = ql[i];
+    }
+    for (int k = 0; k < nb; ++k) {
+      if (k > 0) {
+        TEST_CHECK(sd[k - 1] <= sd[k]);
+        TEST_MSG("pair %d: speeds %d and %d: %.17g > %.17g", p, k - 1, k, sd[k - 1], sd[k]);
+      }
+      for (int i = 0; i < 9; ++i) {
+        st[i] += wd[9 * k + i];
+      }
+      TEST_CHECK(st[0] > 0.0 && gkyl_mhd_frame_pressure(gas_gamma, st) > 0.0);
+      TEST_MSG(
+        "pair %d state %d: rho %g p %g", p, k + 1, st[0], gkyl_mhd_frame_pressure(gas_gamma, st)
+      );
+    }
+  }
+
+  // Primitive states [rho, u_n, u_1, u_2, p, B_n, B_1, B_2, psi], gas_gamma = 5/3.
+  const double vl[9] = {0.408, 0.306, -0.740, -0.166, 0.006, -2.347, -0.726, -1.953, 0.0};
+  const double vr[9] = {1.550, 0.304, 2.550, -2.409, 6.273, -2.347, 2.964, 1.646, 0.0};
+  double ql[9], qr[9], wd[45], sd[5];
+  cons_from_prim(5.0 / 3.0, vl, ql);
+  cons_from_prim(5.0 / 3.0, vr, qr);
+  TEST_CHECK(!gkyl_mhd_frame_hlld_waves(5.0 / 3.0, ql, qr, wd, sd));
+  double waves[81], s[9], wh[36], sh[4];
+  double smax =
+    gkyl_mhd_frame_waves(WV_MHD_RP_HLLD, GKYL_MHD_DIVB_NONE, 5.0 / 3.0, 0.0, ql, qr, waves, s);
+  double smax_hll =
+    gkyl_mhd_frame_waves(WV_MHD_RP_HLL, GKYL_MHD_DIVB_NONE, 5.0 / 3.0, 0.0, ql, qr, wh, sh);
+  TEST_CHECK(smax == smax_hll);
+  TEST_CHECK(s[1] == sh[1] && s[nb] == sh[2]);
+  for (int i = 0; i < 9; ++i) {
+    TEST_CHECK(waves[9 + i] == wh[9 + i]);
+    TEST_CHECK(waves[9 * nb + i] == wh[18 + i]);
+    for (int k = 2; k < nb; ++k) {
+      TEST_CHECK(waves[9 * k + i] == 0.0);
+    }
+  }
+}
+
 TEST_LIST = {
   {"eigensystem", test_eigensystem},
   {"degenerate", test_degenerate},
@@ -423,6 +486,7 @@ TEST_LIST = {
   {"glm_flux", test_glm_flux},
   {"glm_energy", test_glm_energy},
   {"contact", test_contact},
+  {"hlld_fallback", test_hlld_fallback},
   {"upwind", test_upwind},
   {"rotation", test_rotation},
   {NULL, NULL}

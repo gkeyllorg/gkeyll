@@ -1,4 +1,5 @@
 #include <gkyl_wv_gr_euler.h>
+#include <gkyl_wv_gr_mhd.h>
 #include <gkyl_wv_gr_ultra_rel_euler.h>
 #include <gkyl_moment_priv.h>
 #include <gkyl_util.h>
@@ -47,8 +48,8 @@ moment_species_check_gr_walls(const struct gkyl_moment_app *app, const struct mo
   }
 }
 
-// Check the excision surface of a general relativistic Euler species for which it is a wall: the
-// faces between a masked and a live cell this rank holds.
+// Check the excision surface of a general relativistic (Euler or MHD) species for which it is a
+// wall: the faces between a masked and a live cell this rank holds.
 static void
 moment_species_check_gr_excision_wall(
   const struct gkyl_moment_app *app, const struct moment_species *sp
@@ -75,9 +76,9 @@ moment_species_check_gr_excision_wall(
       // normal, which is below the speed of light only outside of the horizons.
       const struct gkyl_wave_cell_geom *cg = gkyl_wave_geom_get(app->geom, iter.idx);
       if (!(cg->lenr[d] > fabs(cg->shift[d][0]))) {
-        gkyl_exit("moment_species: the excision surface of a GR Euler species for which it is a "
-                  "wall (excision_is_wall) is at rest in the coordinates of the spacetime, and "
-                  "must lie outside of the horizons.");
+        gkyl_exit("moment_species: the excision surface of a GR species for which it is a wall "
+                  "(excision_is_wall) is at rest in the coordinates of the spacetime, and must "
+                  "lie outside of the horizons.");
       }
     }
   }
@@ -101,11 +102,11 @@ moment_species_init(
   if (mom_sp->proj_id == GKYL_PROJ_GR_STATIONARY) {
     enum gkyl_eqn_type eqn_type = mom_sp->equation->type;
     bool is_gr_eqn = eqn_type == GKYL_EQN_GR_EULER || eqn_type == GKYL_EQN_GR_ULTRA_REL_EULER ||
-                     eqn_type == GKYL_EQN_GR_MAXWELL;
+                     eqn_type == GKYL_EQN_GR_MHD || eqn_type == GKYL_EQN_GR_MAXWELL;
     if (!is_gr_eqn || !mom->spacetime.metric) {
       gkyl_exit("moment_species: a stationary state (GKYL_PROJ_GR_STATIONARY) is the initial "
-                "condition of a species of the general relativistic Euler or Maxwell equations "
-                "on a spacetime.");
+                "condition of a species of the general relativistic Euler, MHD or Maxwell "
+                "equations on a spacetime.");
     }
     // The conserved state of the species, sqrt(gamma) times it, as an init function gives it.
     struct gkyl_gr_stationary_inp inp = mom_sp->stationary;
@@ -490,12 +491,13 @@ moment_species_init(
       mom_sp->equation->type == GKYL_EQN_GR_ULTRA_REL_EULER ||
       mom_sp->equation->type == GKYL_EQN_GR_MHD) {
     moment_species_check_gr_walls(app, sp);
-    // The excision surface of a GR MHD species is an outflow boundary.
     bool excision_is_wall = false;
     if (mom_sp->equation->type == GKYL_EQN_GR_EULER) {
       excision_is_wall = gkyl_wv_gr_euler_excision_is_wall(mom_sp->equation);
     } else if (mom_sp->equation->type == GKYL_EQN_GR_ULTRA_REL_EULER) {
       excision_is_wall = gkyl_wv_gr_ultra_rel_euler_excision_is_wall(mom_sp->equation);
+    } else {
+      excision_is_wall = gkyl_wv_gr_mhd_excision_is_wall(mom_sp->equation);
     }
     if (excision_is_wall) {
       moment_species_check_gr_excision_wall(app, sp);

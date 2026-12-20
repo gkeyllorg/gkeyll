@@ -885,13 +885,6 @@ gkyl_lw_get_spacetime(lua_State *L, struct gkyl_app_spacetime *spacetime)
   }
 }
 
-struct gkyl_gr_spacetime *
-gkyl_lw_check_metric(lua_State *L, int idx)
-{
-  struct lw_spacetime_metric *metric_lw = luaL_checkudata(L, idx, LW_SPACETIME_METRIC_METATABLE_NM);
-  return metric_lw->spacetime;
-}
-
 void
 gkyl_register_stationary_types(lua_State *L)
 {
@@ -924,6 +917,7 @@ gkyl_lw_get_stationary(lua_State *L, const char *block, struct gkyl_gr_stationar
       .michel_relax_spin = glua_tbl_get_bool(L, "relaxSpin", false),
       .energy_inf = glua_tbl_get_number(L, "energyInf", 0.0),
       .field_inf = glua_tbl_get_number(L, "fieldInf", 0.0),
+      .flow_field = glua_tbl_get_number(L, "flowField", 0.0),
       .ring_dens = glua_tbl_get_number(L, "ringDensity", 0.0),
       .ring_radius = glua_tbl_get_number(L, "ringRadius", 0.0),
       .ring_temp = glua_tbl_get_number(L, "ringTemperature", 0.0),

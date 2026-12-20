@@ -1,23 +1,20 @@
-// 2D Bondi-Hoyle-Lyttleton accretion problem onto a non-static (Kerr) black hole, for general relativistic
-// ideal MHD: the wind of rt_gr_bhl_spinning with a field along it, sqrt(gamma) B^x = B0 = 0.2
-// (without divergence; plasma beta 2.5 in the wind).
-// Input parameters describe wind accretion of a cold relativistic gas onto a spinning black hole.
-// Based on the analytical solution for stiff relativistic fluids presented in the article:
-// L. I. Petrich, S. L. Shapiro and S. A. Teukolsky (1988), "Accretion onto a moving black hole: An exact solution",
-// Physical Review Letters, Volume 60 (18): 1781-1784.
-// https://journals.aps.org/prl/abstract/10.1103/PhysRevLett.60.1781
-// The wind fills the domain at the start.
-// Uses HLL fluxes with GLM cleaning (c_h set each step, no damping); cells in the excision region
-// (inside the horizon) are masked.
-//
-// Figures of merit (256 x 256 cells, 921 steps, t = 15): the densitized rest mass sqrt(gamma) D
-// peaks at 27.6 at the outflow edge x = 4.99, y = 2.94; at x = 4.5 the two flanks of the wake have
-// 20.1 (y = 1.87) and 22.0 (y = 2.96) around 14.3 on the axis, the wake displaced toward lower y by
-// the spin. The smallest sqrt(gamma) D outside the horizon is 2.08, max |sqrt(gamma) psi| = 0.37 and
-// max |sqrt(gamma) B| = 2.39; the median of |div(sqrt(gamma) B)| dx/|sqrt(gamma) B| (central
-// differences) is 3.8e-3 (95th percentile 2.2e-2), and the total rest mass grows from 88.2 to
-// 119.9. The wake is unstable (see rt_gr_mhd_bhl_static): the details of the final state depend on
-// round-off.
+// 2D Bondi-Hoyle-Lyttleton accretion problem onto a non-static (Kerr) black hole of spin -0.5 in
+// Cartesian Kerr-Schild coordinates, for general relativistic ideal MHD: the wind of
+// rt_gr_coord_ks_bhl_spinning with a field along it, sqrt(gamma) B^x = B0 = 0.2 (without
+// divergence; plasma beta 2.5 in the wind). Based on the analytical solution for stiff relativistic
+// fluids of L. I. Petrich, S. L. Shapiro and S. A. Teukolsky (1988), "Accretion onto a moving black
+// hole: An exact solution", Physical Review Letters, Volume 60 (18): 1781-1784. The wind fills the
+// domain at the start. Uses the Lax flux with the largest speed in the curved coordinates with GLM
+// cleaning (c_h set each step, no damping); cells in the excision region (inside the horizon) are
+// masked. Variant of rt_gr_mhd_coord_ks_bhl_spinning_tetrad with the other Riemann solver; GR MHD
+// twin of rt_gr_coord_ks_bhl_spinning. Figures of merit (256 x 256 cells, 921 steps, t = 15): the
+// densitized rest mass sqrt(gamma) D peaks at 26.3 at the outflow edge x = 4.99, y = 1.88; at
+// x = 4.5 the two flanks of the wake have 19.6 (y = 1.87) and 21.4 (y = 2.96) around 13.9 on the
+// axis, the wake displaced toward lower y by the spin. The smallest sqrt(gamma) D outside the
+// horizon is 2.22, max |sqrt(gamma) psi| = 0.31 and max |sqrt(gamma) B| = 2.35; the median of
+// |div(sqrt(gamma) B)| dx/|sqrt(gamma) B| (central differences) is 1.9e-3 (95th percentile 1.1e-2),
+// and the total rest mass grows from 88.2 to 119.9. Lua twin:
+// luareg/rt_gr_mhd_coord_ks_bhl_spinning.lua.
 
 #include <math.h>
 #include <stdio.h>
@@ -224,7 +221,7 @@ main(int argc, char **argv)
   struct gkyl_wv_eqn *gr_mhd = gkyl_wv_gr_mhd_inew(&(struct gkyl_wv_gr_mhd_inp){
     .eos = WV_SR_EULER_EOS_IDEAL,
     .gas_gamma = ctx.gas_gamma,
-    .rp_type = WV_SR_MHD_RP_HLL,
+    .rp_type = WV_GR_MHD_RP_LAX,
     .divergence_constraint = GKYL_MHD_DIVB_GLM,
     .glm_alpha = 0.0,
     .use_gpu = app_args.use_gpu,

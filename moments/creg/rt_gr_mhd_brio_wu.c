@@ -1,15 +1,14 @@
-// Relativistic Brio-Wu shock tube (D. S. Balsara (2001), Astrophys. J. Suppl. Ser. 132, 83, test
-// 1) for general relativistic ideal MHD on Minkowski spacetime, gas_gamma = 2: a fast rarefaction,
-// a slow compound wave, a contact, a slow shock and a fast rarefaction. HLL fluxes with GLM
-// cleaning (c_h set each step, damping 0.4; B_x is uniform in 1D); 1024 cells, copy boundaries, to
-// t = 0.4.
-// The state is sqrt(gamma) [D, S_x, S_y, S_z, tau, B^x, B^y, B^z, psi]. Twin of rt_sr_mhd_brio_wu:
-// on the flat spacetime the GR solver takes the steps of the SR one, but for the speed of the GLM
-// correction of the first step (the speed of light here, the largest speed of the initial state
-// there).
-// Figures of merit (1024 cells, to t = 0.4): the cell averages differ from those of
-// rt_sr_mhd_brio_wu by at most 6.5e-4 of the largest magnitude of the component (S_x); with the
-// same fixed c_h in both, by 2e-14.
+// Relativistic Brio-Wu shock tube (D. S. Balsara (2001), Astrophys. J. Suppl. Ser. 132, 83, test 1)
+// for general relativistic ideal MHD on Minkowski spacetime, gas_gamma = 2: a fast rarefaction, a
+// slow compound wave, a contact, a slow shock and a fast rarefaction. The Lax flux with the largest
+// speed in the curved coordinates, with GLM cleaning (c_h set each step, damping 0.4; B_x is
+// uniform in 1D); 1024 cells, copy boundaries, to t = 0.4. The state is sqrt(gamma) [D, S_x, S_y,
+// S_z, tau, B^x, B^y, B^z, psi]. Variant of rt_gr_mhd_brio_wu_tetrad with the other Riemann solver.
+// Figures of merit (435 steps): L1 errors of rho, p, v_x and B^y (rest-frame density and pressure,
+// velocity and field), over their mean magnitudes, against rt_gr_mhd_brio_wu_tetrad at 8192 cells
+// averaged to 1024: 3.4e-2, 4.1e-2, 9.0e-2, 3.5e-2 (rt_gr_mhd_brio_wu_tetrad at 1024 cells: 3.1e-3,
+// 3.1e-3, 7.0e-3, 2.3e-3). The smallest p is 0.0975 and the largest W 1.403; psi stays below 1e-15.
+// Lua twin: luareg/rt_gr_mhd_brio_wu.lua.
 
 #include <math.h>
 #include <stdio.h>
@@ -185,11 +184,11 @@ main(int argc, char **argv)
 
   int NX = APP_ARGS_CHOOSE(app_args.xcells[0], ctx.Nx);
 
-  // Fluid equations: HLL fluxes with GLM divergence cleaning (the defaults).
+  // Fluid equations: GLM divergence cleaning.
   struct gkyl_wv_eqn *gr_mhd = gkyl_wv_gr_mhd_inew(&(struct gkyl_wv_gr_mhd_inp){
     .eos = WV_SR_EULER_EOS_IDEAL,
     .gas_gamma = ctx.gas_gamma,
-    .rp_type = WV_SR_MHD_RP_HLL,
+    .rp_type = WV_GR_MHD_RP_LAX,
     .divergence_constraint = GKYL_MHD_DIVB_GLM,
     .glm_alpha = 0.4,
     .use_gpu = app_args.use_gpu,

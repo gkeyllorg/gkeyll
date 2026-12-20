@@ -40,11 +40,11 @@ integrated_mom_calcs = GKYL_MAX_INT -- Number of times to calculate integrated m
 dt_failure_tol = 1.0e-4 -- Minimum allowable fraction of initial time-step.
 num_failures_max = 20 -- Maximum allowable number of consecutive small time-steps.
 
--- Fluid equations: HLL fluxes with GLM divergence cleaning (the defaults).
+-- Fluid equations: HLLD fluxes with GLM divergence cleaning (the defaults).
 sr_mhd = SrMHD.new {
   eos = G0.SrEulerEOS.Ideal,
   gasGamma = gas_gamma,
-  rpType = G0.SrMHDRP.HLL,
+  rpType = G0.SrMHDRP.HLLD,
   divergenceConstraint = G0.DivB.GLM,
   glmAlpha = glm_alpha
 }

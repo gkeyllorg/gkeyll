@@ -1,5 +1,6 @@
--- Special relativistic MHD: strong relativistic blast wave (Balsara 2001, test 3): a thin shell
--- between a fast rarefaction and a fast shock at W ~ 4.
+-- Special relativistic MHD: strong relativistic blast wave (Balsara 2001, test 3): a thin dense
+-- shell (rest-frame density up to 18) between a fast rarefaction and a fast shock, the gas moving
+-- at up to W = 2.1.
 -- D. S. Balsara (2001), "Total variation diminishing scheme for relativistic magnetohydrodynamics",
 -- Astrophys. J. Suppl. Ser. 132, 83.
 
@@ -40,11 +41,11 @@ integrated_mom_calcs = GKYL_MAX_INT -- Number of times to calculate integrated m
 dt_failure_tol = 1.0e-4 -- Minimum allowable fraction of initial time-step.
 num_failures_max = 20 -- Maximum allowable number of consecutive small time-steps.
 
--- Fluid equations: HLL fluxes with GLM divergence cleaning (the defaults).
+-- Fluid equations: HLLD fluxes with GLM divergence cleaning (the defaults).
 sr_mhd = SrMHD.new {
   eos = G0.SrEulerEOS.Ideal,
   gasGamma = gas_gamma,
-  rpType = G0.SrMHDRP.HLL,
+  rpType = G0.SrMHDRP.HLLD,
   divergenceConstraint = G0.DivB.GLM,
   glmAlpha = glm_alpha
 }

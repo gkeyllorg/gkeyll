@@ -191,18 +191,6 @@ void gkyl_lw_register_spacetime(lua_State *L, const char *app);
 void gkyl_lw_get_spacetime(lua_State *L, struct gkyl_app_spacetime *spacetime);
 
 /**
- * Spacetime of the metric object at a stack index (an object of G0.<app>.Spacetime.Minkowski.new,
- * BlackHole.new, NeutronStar.new or BrillLindquist.new). Raises a Lua error when the value there
- * is not a metric object.
- *
- * @param L Lua state to use.
- * @param idx Stack index of the metric object.
- * @return Spacetime of the metric object, which owns it: a caller that outlives the object
- *   acquires it.
- */
-struct gkyl_gr_spacetime *gkyl_lw_check_metric(lua_State *L, int idx);
-
-/**
  * Add the stationary states of a stationary spacetime (G0.Stationary) into Lua interpreter.
  *
  * @param L Lua state to use.
