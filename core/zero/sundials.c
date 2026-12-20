@@ -926,6 +926,14 @@ dom_eig_diag_func(sunrealtype t, N_Vector manynvin, N_Vector fn, sunrealtype* la
     flag = SUNDomEigEstimator_SetRhs(DEE, user_data, gkyl_sundials_sts_rhs_func(gksun));
     sundials_check_flag(&flag, "SUNDomEigEstimator_SetRhs", 1);
 
+    if (!gksun->is_extsts) {
+      // The STS integrator has a pre-RHS function, which LSRKStep also
+      // passes to its own estimator. Do the same here. Under ExtSTS the
+      // inner STS integrator has no pre-RHS function, so none is set.
+      flag = SUNDomEigEstimator_SetPreRhsFn(DEE, user_data, gksun->pre_process_rk_stage_sts_func);
+      sundials_check_flag(&flag, "SUNDomEigEstimator_SetPreRhsFn", 1);
+    }
+
     // Set the number of initial preprocessing iterations for the dominant eigenvalue estimator.
     flag = SUNDomEigEstimator_SetNumPreprocessIters(DEE, gksun->stepper_inp->dee_num_init_warmups);
     sundials_check_flag(&flag, "SUNDomEigEstimator_SetNumPreprocessIters", 1);
@@ -1312,7 +1320,6 @@ gkyl_sundials_stepper_init(struct gkyl_sundials *gksun,
   gksun->stepper_inp = inp; // Store stepper inputs.
   gksun->app_ctx = inp->app_ctx; // Copy pointer to app pointer.
   gksun->app_ctx->gksun = gksun; // Store Sundials object in user data.
-  gksun->diag_dom_eig = inp->write_diagnostics ? gkyl_dynvec_new(GKYL_DOUBLE, 2) : NULL;
   gksun->is_first_diag_write_call = true;
 
   gksun->has_ssprk = gkyl_sundials_check_rk_method(inp->rk_method, 0, GKYL_SUNDIALS_METHOD_RK_SSP_3_3) ||
@@ -1321,6 +1328,8 @@ gkyl_sundials_stepper_init(struct gkyl_sundials *gksun,
                      gkyl_sundials_check_rk_method(inp->rk_method, 0, GKYL_SUNDIALS_METHOD_LSRK_SSP_10_4);
   gksun->has_sts = gkyl_sundials_check_rk_method(inp->rk_method, 0, GKYL_SUNDIALS_METHOD_LSRK_RKC_2) ||
                    gkyl_sundials_check_rk_method(inp->rk_method, 0, GKYL_SUNDIALS_METHOD_LSRK_RKL_2);
+  // The dominant-eigenvalue diagnostics exist only with an STS method.
+  gksun->diag_dom_eig = (inp->write_diagnostics && gksun->has_sts) ? gkyl_dynvec_new(GKYL_DOUBLE, 2) : NULL;
 
   if (inp->fixed_step && !gksun->has_ssprk) {
     // Fixed steps are set by the CFL limit of the SSP-RK terms.
