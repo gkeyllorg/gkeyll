@@ -3,7 +3,7 @@
 #include <gkyl_util.h>
 #include <gkyl_wv_euler.h>
 
-// Check the walls of a general relativistic Euler species on the faces of the edges this rank
+// Check the walls of a general relativistic (Euler or MHD) species on the faces of the edges this rank
 // holds (those of masked cells have no flux).
 static void
 moment_species_check_gr_walls(const struct gkyl_moment_app *app, const struct moment_species *sp)
@@ -31,14 +31,14 @@ moment_species_check_gr_walls(const struct gkyl_moment_app *app, const struct mo
         // Fundamental: in the frame of the Eulerian observer the wall moves at shift/lenr along its
         // normal, which is below the speed of light only outside of the horizons.
         if (bct == GKYL_SPECIES_REFLECT && !(cg->lenr[d] > fabs(shift[0]))) {
-          gkyl_exit("moment_species: a reflecting edge of a GR Euler species is a wall at rest in "
+          gkyl_exit("moment_species: a reflecting edge of a GR species is a wall at rest in "
                     "the coordinates of the spacetime, which must lie outside of the horizons.");
         }
         // Deferred, not fundamental: the gas at a no-slip wall has the velocity of the wall, with
         // the tangential parts of the shift, which the equation objects do not take.
         if (bct == GKYL_SPECIES_NO_SLIP &&
             (shift[0] != 0.0 || shift[1] != 0.0 || shift[2] != 0.0)) {
-          gkyl_exit("moment_species: a no-slip edge of a GR Euler species needs a spacetime "
+          gkyl_exit("moment_species: a no-slip edge of a GR species needs a spacetime "
                     "without a shift there (deferred, not fundamental).");
         }
       }
@@ -171,14 +171,6 @@ moment_species_init(
       mom_sp->vacuum_einstein_conformal_spacetime_slicing;
     sp->vacuum_einstein_conformal_spacetime_evolution =
       mom_sp->vacuum_einstein_conformal_spacetime_evolution;
-  }
-
-  sp->has_gr_mhd = false;
-  if (mom_sp->has_gr_mhd) {
-    sp->update_sources = true;
-    sp->has_gr_mhd = true;
-
-    sp->gr_mhd_gas_gamma = mom_sp->gr_mhd_gas_gamma;
   }
 
   sp->scheme_type = mom->scheme_type;
@@ -435,7 +427,8 @@ moment_species_init(
   }
 
   if (mom_sp->equation->type == GKYL_EQN_GR_EULER ||
-      mom_sp->equation->type == GKYL_EQN_GR_ULTRA_REL_EULER) {
+      mom_sp->equation->type == GKYL_EQN_GR_ULTRA_REL_EULER ||
+      mom_sp->equation->type == GKYL_EQN_GR_MHD) {
     moment_species_check_gr_walls(app, sp);
   }
 
@@ -455,6 +448,20 @@ moment_species_init(
   if (mom->spacetime.metric && (mom_sp->equation->type == GKYL_EQN_GR_EULER ||
                                 mom_sp->equation->type == GKYL_EQN_GR_ULTRA_REL_EULER)) {
     sp->gr_euler_source = gkyl_gr_euler_source_inew(&(struct gkyl_gr_euler_source_inp){
+      .grid = &app->grid,
+      .range = &app->local,
+      .range_ext = &app->local_ext,
+      .equation = mom_sp->equation,
+      .spacetime = mom->spacetime.metric,
+      .mask = sp->embed_mask,
+    });
+  }
+
+  // A general relativistic MHD species takes its geometric source from the spacetime of the app.
+  sp->glm_ch_next = 0.0;
+  sp->gr_mhd_source = 0;
+  if (mom->spacetime.metric && mom_sp->equation->type == GKYL_EQN_GR_MHD) {
+    sp->gr_mhd_source = gkyl_gr_mhd_source_inew(&(struct gkyl_gr_mhd_source_inp){
       .grid = &app->grid,
       .range = &app->local,
       .range_ext = &app->local_ext,
@@ -547,6 +554,24 @@ moment_species_apply_bc(
   app->stat.species_bc_tm += gkyl_time_diff_now_sec(wst);
 }
 
+// largest speed of the equation over the local cells, reduced over the ranks
+double
+moment_species_max_speed(
+  const gkyl_moment_app *app, const struct moment_species *sp, const struct gkyl_array *f
+)
+{
+  double max_speed = 0.0;
+  struct gkyl_range_iter iter;
+  gkyl_range_iter_init(&iter, &app->local);
+  while (gkyl_range_iter_next(&iter)) {
+    const double *q = gkyl_array_cfetch(f, gkyl_range_idx(&app->local, iter.idx));
+    max_speed = fmax(max_speed, gkyl_wv_eqn_max_speed(sp->equation, q));
+  }
+  double max_speed_global = max_speed;
+  gkyl_comm_allreduce(app->comm, GKYL_DOUBLE, GKYL_MAX, 1, &max_speed, &max_speed_global);
+  return max_speed_global;
+}
+
 // maximum stable time-step
 double
 moment_species_max_dt(const gkyl_moment_app *app, const struct moment_species *sp)
@@ -564,6 +589,23 @@ moment_species_max_dt(const gkyl_moment_app *app, const struct moment_species *s
   return max_dt;
 }
 
+void
+moment_species_glm_ch_start(const gkyl_moment_app *app, struct moment_species *sp)
+{
+  struct gkyl_wv_eqn *eqn = sp->equation;
+  if (!(gkyl_wv_eqn_is_mhd(eqn) && gkyl_wv_mhd_glm_ch_is_adaptive(eqn))) {
+    return;
+  }
+  double ch = sp->glm_ch_next;
+  if (ch == 0.0) {
+    // Before the first step: the bound of the largest MHD speed of the state (in GR, the speed of
+    // light, the bound of the speeds in the frame of the Eulerian observer, in which c_h is
+    // measured; the speeds of max_speed_func are through a face).
+    ch = eqn->type == GKYL_EQN_GR_MHD ? 1.0 : moment_species_max_speed(app, sp, sp->f[0]);
+  }
+  gkyl_wv_mhd_set_glm_ch(eqn, ch);
+}
+
 // update solution: initial solution is in sp->f[0] and updated
 // solution in sp->f[ndim]
 struct gkyl_update_status
@@ -573,6 +615,9 @@ moment_species_update(gkyl_moment_app *app, struct moment_species *sp, double tc
   double dt_suggested = DBL_MAX;
   double max_speed = 0.0;
   struct gkyl_wave_prop_status stat;
+
+  struct gkyl_wv_eqn *eqn = sp->equation;
+  bool adaptive_ch = gkyl_wv_eqn_is_mhd(eqn) && gkyl_wv_mhd_glm_ch_is_adaptive(eqn);
 
   for (int d = 0; d < ndim; ++d) {
     stat = gkyl_wave_prop_advance(
@@ -590,15 +635,10 @@ moment_species_update(gkyl_moment_app *app, struct moment_species *sp, double tc
     moment_species_apply_bc(app, tcurr, sp, sp->f[d + 1]);
   }
 
-  for (int d = 0; d < ndim; ++d) {
-    struct gkyl_wv_eqn *eqn = sp->equation;
-    if (eqn->type == GKYL_EQN_MHD) {
-      gkyl_wv_mhd_set_glm_ch(eqn, max_speed);
-    }
-  }
-  if (app->update_mhd_source) {
-    // app->mhd_source.slvr->glm_ch = max_speed;
-    // gkyl_mhd_src_set_glm_ch(app->mhd_source.slvr, max_speed);
+  if (adaptive_ch) {
+    // c_h of the next step: the largest MHD speed of this step (the speed of the GLM waves is not
+    // in max_speed, so c_h follows the flow down as well as up); set at the start of that step.
+    sp->glm_ch_next = max_speed;
   }
 
   return (struct gkyl_update_status){.success = true, .dt_suggested = dt_suggested};
@@ -687,6 +727,9 @@ moment_species_release(const struct moment_species *sp)
   if (sp->gr_euler_source) {
     gkyl_gr_euler_source_release(sp->gr_euler_source);
   }
+  if (sp->gr_mhd_source) {
+    gkyl_gr_mhd_source_release(sp->gr_mhd_source);
+  }
   if (sp->fixed_bc_state) {
     gkyl_array_release(sp->fixed_bc_state);
   }
@@ -705,19 +748,10 @@ mhd_src_init(
 {
   double dxyz_min = DBL_MAX;
   for (int d = 0; d < app->grid.ndim; ++d) {
-    double dx = app->grid.dx[d];
-    dxyz_min = dx < dxyz_min ? dx : dxyz_min;
+    dxyz_min = fmin(dxyz_min, app->grid.dx[d]);
   }
-
-  struct gkyl_mhd_src_inp src_inp = {
-    .grid = &app->grid,
-    .divergence_constraint = gkyl_wv_mhd_divergence_constraint(sp->equation),
-    .glm_ch = gkyl_wv_mhd_glm_ch(sp->equation),
-    .glm_alpha = gkyl_wv_mhd_glm_ch(sp->equation),
-    .dxyz_min = dxyz_min,
-  };
-
-  src->slvr = gkyl_mhd_src_new(src_inp, &app->local_ext);
+  src->slvr =
+    gkyl_mhd_src_new((struct gkyl_mhd_src_inp){.equation = sp->equation, .dxyz_min = dxyz_min});
 }
 
 // update sources: 'nstrang' is 0 for the first Strang step and 1 for
@@ -728,18 +762,7 @@ mhd_src_update(gkyl_moment_app *app, struct mhd_src *src, int nstrang, double tc
   int sidx[] = {0, app->ndim};
   int i = 0; // mhd has only one 'species'
   struct gkyl_array *fluid = app->species[i].f[sidx[nstrang]];
-
-  if (app->species[i].app_accel_proj) {
-    gkyl_fv_proj_advance(
-      app->species[i].app_accel_proj, tcurr, &app->local, app->species[i].app_accel
-    );
-  }
-
-  // FIXME presently needed for computing divB etc
-  moment_species_apply_bc(app, tcurr, &app->species[i], fluid);
-
-  gkyl_mhd_src_advance(src->slvr, dt, &app->local, fluid, app->species[i].app_accel);
-
+  gkyl_mhd_src_advance(src->slvr, dt, &app->local, fluid);
   moment_species_apply_bc(app, tcurr, &app->species[i], fluid);
 }
 

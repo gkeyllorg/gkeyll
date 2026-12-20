@@ -1,3 +1,8 @@
+// Ryu-Jones shock tube 2a for ideal MHD (D. Ryu and T. W. Jones (1995), Astrophys. J. 442, 228),
+// gas_gamma = 5/3, all three components of the field and the velocity: fast and slow shocks,
+// rotational discontinuities and a contact. Roe fluxes (Cargo & Gallice), no divergence treatment
+// (B_x is uniform in 1D); 512 cells, copy boundaries, to t = 0.2.
+
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -240,7 +245,7 @@ main(int argc, char **argv)
   int NX = APP_ARGS_CHOOSE(app_args.xcells[0], ctx.Nx);
 
   // Fluid equations.
-  struct gkyl_wv_eqn *mhd = gkyl_wv_mhd_new(&(struct gkyl_wv_mhd_inp){
+  struct gkyl_wv_eqn *mhd = gkyl_wv_mhd_inew(&(struct gkyl_wv_mhd_inp){
     .gas_gamma = ctx.gas_gamma,
     .divergence_constraint = GKYL_MHD_DIVB_NONE,
   });

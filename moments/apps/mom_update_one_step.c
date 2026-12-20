@@ -28,6 +28,11 @@ moment_update_one_step(gkyl_moment_app *app, double dt0)
       case PRE_UPDATE:
         state = FIRST_COUPLING_UPDATE; // next state
 
+        // The adaptive speed of the GLM correction of the step, for all of its parts.
+        for (int i = 0; i < ns; ++i) {
+          moment_species_glm_ch_start(app, &app->species[i]);
+        }
+
         // copy old solution in case we need to redo this step
         for (int i = 0; i < ns; ++i) {
           gkyl_array_copy(app->species[i].fdup, app->species[i].f[0]);
@@ -71,6 +76,10 @@ moment_update_one_step(gkyl_moment_app *app, double dt0)
             gkyl_gr_euler_source_advance(
               app->species[i].gr_euler_source, dt / 2, app->species[i].f[0]
             );
+            moment_species_apply_bc(app, tcurr, &app->species[i], app->species[i].f[0]);
+          }
+          if (app->species[i].gr_mhd_source) {
+            gkyl_gr_mhd_source_advance(app->species[i].gr_mhd_source, dt / 2, app->species[i].f[0]);
             moment_species_apply_bc(app, tcurr, &app->species[i], app->species[i].f[0]);
           }
         }
@@ -134,6 +143,12 @@ moment_update_one_step(gkyl_moment_app *app, double dt0)
           if (app->species[i].gr_euler_source) {
             gkyl_gr_euler_source_advance(
               app->species[i].gr_euler_source, dt / 2, app->species[i].f[ndim]
+            );
+            moment_species_apply_bc(app, tcurr, &app->species[i], app->species[i].f[ndim]);
+          }
+          if (app->species[i].gr_mhd_source) {
+            gkyl_gr_mhd_source_advance(
+              app->species[i].gr_mhd_source, dt / 2, app->species[i].f[ndim]
             );
             moment_species_apply_bc(app, tcurr, &app->species[i], app->species[i].f[ndim]);
           }

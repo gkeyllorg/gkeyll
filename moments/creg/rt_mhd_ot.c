@@ -1,3 +1,8 @@
+// Orszag-Tang vortex for ideal MHD (S. A. Orszag and C.-M. Tang (1979), J. Fluid Mech. 90, 129),
+// gas_gamma = 5/3, periodic in x and y: the vortex steepens into interacting shocks. Roe fluxes
+// (Cargo & Gallice) with the eight-wave (Powell) treatment of the divergence; 128 x 128 cells, to
+// t = 0.5.
+
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -133,6 +138,8 @@ evalMHDInit(double t, const double *GKYL_RESTRICT xn, double *GKYL_RESTRICT fout
   fout[5] = Bx;
   fout[6] = By;
   fout[7] = Bz;
+  // Set correction potential.
+  fout[8] = 0.0;
 }
 
 int
@@ -161,7 +168,7 @@ main(int argc, char **argv)
   int NY = APP_ARGS_CHOOSE(app_args.xcells[1], ctx.Ny);
 
   // Fluid equations.
-  struct gkyl_wv_eqn *mhd = gkyl_wv_mhd_new(&(struct gkyl_wv_mhd_inp){
+  struct gkyl_wv_eqn *mhd = gkyl_wv_mhd_inew(&(struct gkyl_wv_mhd_inp){
     .gas_gamma = ctx.gas_gamma,
     .divergence_constraint = GKYL_MHD_DIVB_EIGHT_WAVES,
   });

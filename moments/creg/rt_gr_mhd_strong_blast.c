@@ -1,3 +1,15 @@
+// Strong relativistic blast wave (D. S. Balsara (2001), Astrophys. J. Suppl. Ser. 132, 83, test 3)
+// for general relativistic ideal MHD on Minkowski spacetime: a thin shell between a fast
+// rarefaction and a fast shock at W ~ 4. HLL fluxes with GLM cleaning (c_h set each step, damping
+// 0.4; B_x is uniform in 1D); 1024 cells, copy boundaries, to t = 0.4.
+// The state is sqrt(gamma) [D, S_x, S_y, S_z, tau, B^x, B^y, B^z, psi]. Twin of
+// rt_sr_mhd_strong_blast_1d: on the flat spacetime the GR solver takes the steps of the SR one, but
+// for the speed of the GLM correction of the first step (the speed of light here, the largest speed
+// of the initial state there).
+// Figures of merit (1024 cells, to t = 0.4): the cell averages differ from those of
+// rt_sr_mhd_strong_blast_1d by at most 1.5e-4 of the largest magnitude of the component (S_y and
+// S_z).
+
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -8,8 +20,8 @@
 #include <gkyl_moment_comms.h>
 #include <gkyl_moment_run.h>
 #include <gkyl_util.h>
-#include <gkyl_wv_gr_mhd.h>
 #include <gkyl_gr_minkowski.h>
+#include <gkyl_wv_gr_mhd.h>
 
 #include <gkyl_null_comm.h>
 
@@ -20,39 +32,32 @@
 
 #include <rt_arg_parse.h>
 
-struct mhd_strong_blast_ctx {
-  // Physical constants (using normalized code units).
+struct gr_mhd_riemann_ctx {
+  // Physical constants (using normalized code units, c = 1).
   double gas_gamma; // Adiabatic index.
 
-  double rhol; // Left fluid mass density.
-  double ul; // Left fluid velocity.
+  double rhol; // Left fluid mass density (rest frame).
   double pl; // Left fluid pressure.
+  double vxl; // Left fluid velocity (x-direction).
+  double vyl; // Left fluid velocity (y-direction).
+  double vzl; // Left fluid velocity (z-direction).
+  double Bxl; // Left magnetic field (x-direction).
+  double Byl; // Left magnetic field (y-direction).
+  double Bzl; // Left magnetic field (z-direction).
 
-  double Bxl; // Left fluid magnetic field (x-direction).
-  double Byl; // Left fluid magnetic field (y-direction).
-  double Bzl; // Left fluid magnetic field (z-direction).
-
-  double rhor; // Right fluid mass density.
-  double ur; // Right fluid velocity.
+  double rhor; // Right fluid mass density (rest frame).
   double pr; // Right fluid pressure.
-
-  double Bxr; // Right fluid magnetic field (x-direction).
-  double Byr; // Right fluid magnetic field (y-direction).
-  double Bzr; // Right fluid magnetic field (z-direction).
-
-  double light_speed; // Speed of light.
-  double b_fact; // Factor of speed of light for magnetic field correction.
-
-  // Pointer to spacetime metric.
-  struct gkyl_gr_spacetime *spacetime;
+  double vxr; // Right fluid velocity (x-direction).
+  double vyr; // Right fluid velocity (y-direction).
+  double vzr; // Right fluid velocity (z-direction).
+  double Bxr; // Right magnetic field (x-direction).
+  double Byr; // Right magnetic field (y-direction).
+  double Bzr; // Right magnetic field (z-direction).
 
   // Simulation parameters.
   int Nx; // Cell count (x-direction).
   double Lx; // Domain size (x-direction).
   double cfl_frac; // CFL coefficient.
-
-  enum gkyl_spacetime_gauge spacetime_gauge; // Spacetime gauge choice.
-  int reinit_freq; // Spacetime reinitialization frequency.
 
   double t_end; // Final simulation time.
   int num_frames; // Number of output frames.
@@ -60,43 +65,39 @@ struct mhd_strong_blast_ctx {
   int integrated_mom_calcs; // Number of times to calculate integrated moments.
   double dt_failure_tol; // Minimum allowable fraction of initial time-step.
   int num_failures_max; // Maximum allowable number of consecutive small time-steps.
+
+  const struct gkyl_wv_eqn *eqn; // Equation object (for the conserved variables).
+  const struct gkyl_gr_spacetime *spacetime; // Spacetime (for the conserved variables).
 };
 
-struct mhd_strong_blast_ctx
+struct gr_mhd_riemann_ctx
 create_ctx(void)
 {
-  // Physical constants (using normalized code units).
+  // Physical constants (using normalized code units, c = 1).
   double gas_gamma = 5.0 / 3.0; // Adiabatic index.
 
-  double rhol = 1.0; // Left fluid mass density.
-  double ul = 0.0; // Left fluid velocity.
-  double pl = 30.0; // Left fluid pressure.
+  double rhol = 1.0; // Left fluid mass density (rest frame).
+  double pl = 1000.0; // Left fluid pressure.
+  double vxl = 0.0; // Left fluid velocity (x-direction).
+  double vyl = 0.0; // Left fluid velocity (y-direction).
+  double vzl = 0.0; // Left fluid velocity (z-direction).
+  double Bxl = 10.0; // Left magnetic field (x-direction).
+  double Byl = 7.0; // Left magnetic field (y-direction).
+  double Bzl = 7.0; // Left magnetic field (z-direction).
 
-  double Bxl = 5.0; // Left fluid magnetic field (x-direction).
-  double Byl = 6.0; // Left fluid magnetic field (y-direction).
-  double Bzl = 6.0; // Left fluid magnetic field (z-direction).
-
-  double rhor = 1.0; // Right fluid mass density.
-  double ur = 0.0; // Right fluid velocity.
-  double pr = 1.0; // Right fluid pressure.
-
-  double Bxr = 5.0; // Right fluid magnetic field (x-direction).
-  double Byr = 0.7; // Right fluid magnetic field (y-direction).
-  double Bzr = 0.7; // Right fluid magnetic field (z-direction).
-
-  double light_speed = 1.0; // Speed of light.
-  double b_fact = 0.8; // Factor of speed of light for magnetic field correction.
-
-  // Pointer to spacetime metric.
-  struct gkyl_gr_spacetime *spacetime = gkyl_gr_minkowski_new(false);
+  double rhor = 1.0; // Right fluid mass density (rest frame).
+  double pr = 0.1; // Right fluid pressure.
+  double vxr = 0.0; // Right fluid velocity (x-direction).
+  double vyr = 0.0; // Right fluid velocity (y-direction).
+  double vzr = 0.0; // Right fluid velocity (z-direction).
+  double Bxr = 10.0; // Right magnetic field (x-direction).
+  double Byr = 0.7; // Right magnetic field (y-direction).
+  double Bzr = 0.7; // Right magnetic field (z-direction).
 
   // Simulation parameters.
-  int Nx = 4096; // Cell count (x-direction).
+  int Nx = 1024; // Cell count (x-direction).
   double Lx = 1.0; // Domain size (x-direction).
-  double cfl_frac = 0.85; // CFL coefficient.
-
-  enum gkyl_spacetime_gauge spacetime_gauge = GKYL_STATIC_GAUGE; // Spacetime gauge choice.
-  int reinit_freq = 10; // Spacetime reinitialization frequency.
+  double cfl_frac = 0.9; // CFL coefficient.
 
   double t_end = 0.4; // Final simulation time.
   int num_frames = 1; // Number of output frames.
@@ -105,28 +106,27 @@ create_ctx(void)
   double dt_failure_tol = 1.0e-4; // Minimum allowable fraction of initial time-step.
   int num_failures_max = 20; // Maximum allowable number of consecutive small time-steps.
 
-  struct mhd_strong_blast_ctx ctx = {
+  struct gr_mhd_riemann_ctx ctx = {
     .gas_gamma = gas_gamma,
     .rhol = rhol,
-    .ul = ul,
     .pl = pl,
+    .vxl = vxl,
+    .vyl = vyl,
+    .vzl = vzl,
     .Bxl = Bxl,
     .Byl = Byl,
     .Bzl = Bzl,
     .rhor = rhor,
-    .ur = ur,
     .pr = pr,
+    .vxr = vxr,
+    .vyr = vyr,
+    .vzr = vzr,
     .Bxr = Bxr,
     .Byr = Byr,
     .Bzr = Bzr,
-    .light_speed = light_speed,
-    .b_fact = b_fact,
-    .spacetime = spacetime,
     .Nx = Nx,
     .Lx = Lx,
     .cfl_frac = cfl_frac,
-    .spacetime_gauge = spacetime_gauge,
-    .reinit_freq = reinit_freq,
     .t_end = t_end,
     .num_frames = num_frames,
     .field_energy_calcs = field_energy_calcs,
@@ -139,336 +139,25 @@ create_ctx(void)
 }
 
 void
-evalGRMHDInit(double t, const double *GKYL_RESTRICT xn, double *GKYL_RESTRICT fout, void *ctx)
+evalGrMHDInit(double t, const double *GKYL_RESTRICT xn, double *GKYL_RESTRICT fout, void *ctx)
 {
   double x = xn[0];
-  struct mhd_strong_blast_ctx *app = ctx;
+  struct gr_mhd_riemann_ctx *app = ctx;
 
-  double gas_gamma = app->gas_gamma;
+  bool left = x < 0.5 * app->Lx;
+  double rho = left ? app->rhol : app->rhor; // Fluid mass density (rest frame).
+  double p = left ? app->pl : app->pr; // Fluid pressure.
+  double v[3] = {
+    left ? app->vxl : app->vxr, left ? app->vyl : app->vyr, left ? app->vzl : app->vzr
+  }; // Fluid velocity.
+  double B[3] = {
+    left ? app->Bxl : app->Bxr, left ? app->Byl : app->Byr, left ? app->Bzl : app->Bzr
+  }; // Magnetic field (lab frame).
 
-  double rhol = app->rhol;
-  double ul = app->ul;
-  double pl = app->pl;
-
-  double Bxl = app->Bxl;
-  double Byl = app->Byl;
-  double Bzl = app->Bzl;
-
-  double rhor = app->rhor;
-  double ur = app->ur;
-  double pr = app->pr;
-
-  double Bxr = app->Bxr;
-  double Byr = app->Byr;
-  double Bzr = app->Bzr;
-
-  double rho = 0.0;
-  double u = 0.0;
-  double p = 0.0;
-
-  double Bx = 0.0;
-  double By = 0.0;
-  double Bz = 0.0;
-
-  struct gkyl_gr_spacetime *spacetime = app->spacetime;
-
-  if (x < 0.5) {
-    rho = rhol; // Fluid mass density (left).
-    u = ul; // Fluid velocity (left).
-    p = pl; // Fluid pressure (left).
-
-    Bx = Bxl; // Fluid magnetic field (x-direction, left).
-    By = Byl; // Fluid magnetic field (y-direction, left).
-    Bz = Bzl; // Fluid magnetic field (z-direction, left).
-  } else {
-    rho = rhor; // Fluid mass density (right).
-    u = ur; // Fluid velocity (right).
-    p = pr; // Fluid pressure (right).
-
-    Bx = Bxr; // Fluid magnetic field (x-direction, right).
-    By = Byr; // Fluid magnetic field (y-direction, right).
-    Bz = Bzr; // Fluid magnetic field (z-direction, right).
-  }
-
-  double spatial_det, lapse;
-  double *shift = gkyl_malloc(sizeof(double[3]));
-  bool in_excision_region;
-
-  double **spatial_metric = gkyl_malloc(sizeof(double *[3]));
-  for (int i = 0; i < 3; i++) {
-    spatial_metric[i] = gkyl_malloc(sizeof(double[3]));
-  }
-
-  double **extrinsic_curvature = gkyl_malloc(sizeof(double *[3]));
-  for (int i = 0; i < 3; i++) {
-    extrinsic_curvature[i] = gkyl_malloc(sizeof(double[3]));
-  }
-
-  double *lapse_der = gkyl_malloc(sizeof(double[3]));
-  double **shift_der = gkyl_malloc(sizeof(double *[3]));
-  for (int i = 0; i < 3; i++) {
-    shift_der[i] = gkyl_malloc(sizeof(double[3]));
-  }
-
-  double ***spatial_metric_der = gkyl_malloc(sizeof(double **[3]));
-  for (int i = 0; i < 3; i++) {
-    spatial_metric_der[i] = gkyl_malloc(sizeof(double *[3]));
-
-    for (int j = 0; j < 3; j++) {
-      spatial_metric_der[i][j] = gkyl_malloc(sizeof(double[3]));
-    }
-  }
-
-  spacetime->spatial_metric_det_func(spacetime, 0.0, x, 0.0, 0.0, &spatial_det);
-  spacetime->lapse_function_func(spacetime, 0.0, x, 0.0, 0.0, &lapse);
-  spacetime->shift_vector_func(spacetime, 0.0, x, 0.0, 0.0, &shift);
-  spacetime->excision_region_func(spacetime, 0.0, x, 0.0, 0.0, &in_excision_region);
-
-  spacetime->spatial_metric_tensor_func(spacetime, 0.0, x, 0.0, 0.0, &spatial_metric);
-  spacetime->extrinsic_curvature_tensor_func(
-    spacetime, 0.0, x, 0.0, 0.0, 1.0, 1.0, 1.0, &extrinsic_curvature
-  );
-
-  spacetime->lapse_function_der_func(
-    spacetime, 0.0, x, 0.0, 0.0, pow(10.0, -8.0), pow(10.0, -8.0), pow(10.0, -8.0), &lapse_der
-  );
-  spacetime->shift_vector_der_func(
-    spacetime, 0.0, x, 0.0, 0.0, pow(10.0, -8.0), pow(10.0, -8.0), pow(10.0, -8.0), &shift_der
-  );
-  spacetime->spatial_metric_tensor_der_func(
-    spacetime, 0.0, x, 0.0, 0.0, pow(10.0, -8.0), pow(10.0, -8.0), pow(10.0, -8.0),
-    &spatial_metric_der
-  );
-
-  double *vel = gkyl_malloc(sizeof(double[3]));
-  double v_sq = 0.0;
-  vel[0] = u;
-  vel[1] = 0.0;
-  vel[2] = 0.0;
-
-  for (int i = 0; i < 3; i++) {
-    for (int j = 0; j < 3; j++) {
-      v_sq += spatial_metric[i][j] * vel[i] * vel[j];
-    }
-  }
-
-  double W = 1.0 / (sqrt(1.0 - v_sq));
-  if (v_sq > 1.0 - pow(10.0, -8.0)) {
-    W = 1.0 / sqrt(1.0 - pow(10.0, -8.0));
-  }
-
-  double *mag = gkyl_malloc(sizeof(double[3]));
-  mag[0] = Bx;
-  mag[1] = By;
-  mag[2] = Bz;
-
-  double *cov_mag = gkyl_malloc(sizeof(double[3]));
-  for (int i = 0; i < 3; i++) {
-    cov_mag[i] = 0.0;
-
-    for (int j = 0; j < 3; j++) {
-      cov_mag[i] += spatial_metric[i][j] * mag[j];
-    }
-  }
-
-  double *cov_vel = gkyl_malloc(sizeof(double[3]));
-  for (int i = 0; i < 3; i++) {
-    cov_vel[i] = 0.0;
-
-    for (int j = 0; j < 3; j++) {
-      cov_vel[i] += spatial_metric[i][j] * vel[j];
-    }
-  }
-
-  double b0 = 0.0;
-  for (int i = 0; i < 3; i++) {
-    b0 += W * mag[i] * (cov_vel[i] / lapse);
-  }
-
-  double *spacetime_vel = gkyl_malloc(sizeof(double[4]));
-  spacetime_vel[0] = W / lapse;
-  for (int i = 0; i < 3; i++) {
-    spacetime_vel[i + 1] = (W * vel[i]) - (shift[i] * (W / lapse));
-  }
-
-  double *b = gkyl_malloc(sizeof(double[3]));
-  for (int i = 0; i < 3; i++) {
-    b[i] = (mag[i] + (lapse * b0 * spacetime_vel[i + 1])) / W;
-  }
-
-  double b_sq = 0.0;
-  for (int i = 0; i < 3; i++) {
-    b_sq += (mag[i] * cov_mag[i]) / (W * W);
-  }
-  b_sq += ((lapse * lapse) * (b0 * b0)) / (W * W);
-
-  double *cov_b = gkyl_malloc(sizeof(double[3]));
-  for (int i = 0; i < 3; i++) {
-    cov_b[i] = 0.0;
-
-    for (int j = 0; j < 3; j++) {
-      cov_b[i] += spatial_metric[i][j] * b[j];
-    }
-  }
-
-  double h_star = 1.0 + ((p / rho) * (gas_gamma / (gas_gamma - 1.0))) + (b_sq / rho);
-  double p_star = p + (0.5 * b_sq);
-
-  double rho_rel = sqrt(spatial_det) * rho * W; // Fluid relativistic mass density.
-  double mom_x =
-    sqrt(spatial_det) * ((rho * h_star * (W * W) * cov_vel[0]) - (lapse * b0 * cov_b[0])
-                        ); // Fluid momentum density (x-direction).
-  double mom_y =
-    sqrt(spatial_det) * ((rho * h_star * (W * W) * cov_vel[1]) - (lapse * b0 * cov_b[1])
-                        ); // Fluid momentum density (y-direction).
-  double mom_z =
-    sqrt(spatial_det) * ((rho * h_star * (W * W) * cov_vel[2]) - (lapse * b0 * cov_b[2])
-                        ); // Fluid momentum density (z-direction).
-  double Etot = sqrt(spatial_det) *
-                ((rho * h_star * (W * W)) - p_star - ((lapse * lapse) * (b0 * b0)) - (rho * W)
-                ); // Fluid total energy density.
-
-  double Bx_rel = sqrt(spatial_det) * Bx; // Fluid relativistic magnetic field (x-direction).
-  double By_rel = sqrt(spatial_det) * By; // Fluid relativistic magnetic field (y-direction).
-  double Bz_rel = sqrt(spatial_det) * Bz; // Fluid relativistic magnetic field (z-direction).
-
-  // Set fluid relativistic mass density.
-  fout[0] = rho_rel;
-  // Set fluid momentum density.
-  fout[1] = mom_x;
-  fout[2] = mom_y;
-  fout[3] = mom_z;
-  // Set fluid total energy density.
-  fout[4] = Etot;
-
-  // Set fluid relativistic magnetic field.
-  fout[5] = Bx_rel;
-  fout[6] = By_rel;
-  fout[7] = Bz_rel;
-  // Set correction potential.
-  fout[8] = 0.0;
-
-  // Set lapse gauge variable.
-  fout[9] = lapse;
-  // Set shift gauge variables.
-  fout[10] = shift[0];
-  fout[11] = shift[1];
-  fout[12] = shift[2];
-
-  // Set spatial metric tensor.
-  fout[13] = spatial_metric[0][0];
-  fout[14] = spatial_metric[0][1];
-  fout[15] = spatial_metric[0][2];
-  fout[16] = spatial_metric[1][0];
-  fout[17] = spatial_metric[1][1];
-  fout[18] = spatial_metric[1][2];
-  fout[19] = spatial_metric[2][0];
-  fout[20] = spatial_metric[2][1];
-  fout[21] = spatial_metric[2][2];
-
-  // Set extrinsic curvature tensor.
-  fout[22] = extrinsic_curvature[0][0];
-  fout[23] = extrinsic_curvature[0][1];
-  fout[24] = extrinsic_curvature[0][2];
-  fout[25] = extrinsic_curvature[1][0];
-  fout[26] = extrinsic_curvature[1][1];
-  fout[27] = extrinsic_curvature[1][2];
-  fout[28] = extrinsic_curvature[2][0];
-  fout[29] = extrinsic_curvature[2][1];
-  fout[30] = extrinsic_curvature[2][2];
-
-  // Set excision boundary conditions.
-  if (in_excision_region) {
-    fout[31] = -1.0;
-  } else {
-    fout[31] = 1.0;
-  }
-
-  // Set lapse function derivatives.
-  fout[32] = lapse_der[0];
-  fout[33] = lapse_der[1];
-  fout[34] = lapse_der[2];
-  // Set shift vector derivatives.
-  fout[35] = shift_der[0][0];
-  fout[36] = shift_der[0][1];
-  fout[37] = shift_der[0][2];
-  fout[38] = shift_der[1][0];
-  fout[39] = shift_der[1][1];
-  fout[40] = shift_der[1][2];
-  fout[41] = shift_der[2][0];
-  fout[42] = shift_der[2][1];
-  fout[43] = shift_der[2][2];
-
-  // Set spatial metric tensor derivatives.
-  fout[44] = spatial_metric_der[0][0][0];
-  fout[45] = spatial_metric_der[0][0][1];
-  fout[46] = spatial_metric_der[0][0][2];
-  fout[47] = spatial_metric_der[0][1][0];
-  fout[48] = spatial_metric_der[0][1][1];
-  fout[49] = spatial_metric_der[0][1][2];
-  fout[50] = spatial_metric_der[0][2][0];
-  fout[51] = spatial_metric_der[0][2][1];
-  fout[52] = spatial_metric_der[0][2][2];
-
-  fout[53] = spatial_metric_der[1][0][0];
-  fout[54] = spatial_metric_der[1][0][1];
-  fout[55] = spatial_metric_der[1][0][2];
-  fout[56] = spatial_metric_der[1][1][0];
-  fout[57] = spatial_metric_der[1][1][1];
-  fout[58] = spatial_metric_der[1][1][2];
-  fout[59] = spatial_metric_der[1][2][0];
-  fout[60] = spatial_metric_der[1][2][1];
-  fout[61] = spatial_metric_der[1][2][2];
-
-  fout[62] = spatial_metric_der[2][0][0];
-  fout[63] = spatial_metric_der[2][0][1];
-  fout[64] = spatial_metric_der[2][0][2];
-  fout[65] = spatial_metric_der[2][1][0];
-  fout[66] = spatial_metric_der[2][1][1];
-  fout[67] = spatial_metric_der[2][1][2];
-  fout[68] = spatial_metric_der[2][2][0];
-  fout[69] = spatial_metric_der[2][2][1];
-  fout[70] = spatial_metric_der[2][2][2];
-
-  // Set evolution parameter.
-  fout[71] = 0.0;
-
-  // Set spatial coordinates.
-  fout[72] = x;
-  fout[73] = 0.0;
-  fout[74] = 0.0;
-
-  if (in_excision_region) {
-    for (int i = 0; i < 71; i++) {
-      fout[i] = 0.0;
-    }
-    fout[31] = -1.0;
-  }
-
-  // Free all tensorial quantities.
-  for (int i = 0; i < 3; i++) {
-    gkyl_free(spatial_metric[i]);
-    gkyl_free(extrinsic_curvature[i]);
-    gkyl_free(shift_der[i]);
-
-    for (int j = 0; j < 3; j++) {
-      gkyl_free(spatial_metric_der[i][j]);
-    }
-    gkyl_free(spatial_metric_der[i]);
-  }
-  gkyl_free(spatial_metric);
-  gkyl_free(extrinsic_curvature);
-  gkyl_free(shift);
-  gkyl_free(vel);
-  gkyl_free(mag);
-  gkyl_free(cov_mag);
-  gkyl_free(cov_vel);
-  gkyl_free(spacetime_vel);
-  gkyl_free(b);
-  gkyl_free(cov_b);
-  gkyl_free(lapse_der);
-  gkyl_free(shift_der);
-  gkyl_free(spatial_metric_der);
+  // Set sqrt(gamma) [D, S_i, tau, B^i, psi] with the metric of the spacetime at the point.
+  struct gkyl_gr_metric_point mp;
+  app->spacetime->metric_point_func(app->spacetime, 0.0, x, 0.0, 0.0, &mp);
+  gkyl_wv_gr_mhd_cons_vars(app->eqn, &mp, rho, p, v, B, 0.0, fout);
 }
 
 int
@@ -491,32 +180,35 @@ main(int argc, char **argv)
   // communicator selects this rank's device).
   struct gkyl_comm *comm = gkyl_moment_comms_new(app_args.use_mpi, app_args.use_gpu, false, stderr);
 
-  struct mhd_strong_blast_ctx ctx = create_ctx(); // Context for initialization functions.
+  struct gr_mhd_riemann_ctx ctx = create_ctx(); // Context for initialization functions.
 
   int NX = APP_ARGS_CHOOSE(app_args.xcells[0], ctx.Nx);
 
-  // Fluid equations.
-  struct gkyl_wv_eqn *gr_mhd = gkyl_wv_gr_mhd_new(
-    ctx.gas_gamma, ctx.light_speed, ctx.b_fact, ctx.spacetime_gauge, ctx.reinit_freq, ctx.spacetime,
-    app_args.use_gpu
-  );
+  // Fluid equations: HLL fluxes with GLM divergence cleaning (the defaults).
+  struct gkyl_wv_eqn *gr_mhd = gkyl_wv_gr_mhd_inew(&(struct gkyl_wv_gr_mhd_inp){
+    .eos = WV_SR_EULER_EOS_IDEAL,
+    .gas_gamma = ctx.gas_gamma,
+    .rp_type = WV_SR_MHD_RP_HLL,
+    .divergence_constraint = GKYL_MHD_DIVB_GLM,
+    .glm_alpha = 0.4,
+    .use_gpu = app_args.use_gpu,
+  });
+  ctx.eqn = gr_mhd;
+
+  // Geometry: Minkowski spacetime.
+  struct gkyl_gr_spacetime *spacetime = gkyl_gr_minkowski_new(false);
+  ctx.spacetime = spacetime;
 
   struct gkyl_moment_species fluid = {
     .name = "gr_mhd",
     .equation = gr_mhd,
 
-    .init = evalGRMHDInit,
-    .force_low_order_flux = false, // Use HLL fluxes.
-    .limiter = GKYL_MIN_MOD,
+    .init = evalGrMHDInit,
     .ctx = &ctx,
-
-    .has_gr_mhd = true,
-    .gr_mhd_gas_gamma = ctx.gas_gamma,
 
     .bcx = {.lower = {.type = GKYL_SPECIES_COPY}, .upper = {.type = GKYL_SPECIES_COPY}},
   };
 
-  // Create global range.
   // Moment app.
   struct gkyl_moment app_inp = {
 
@@ -524,9 +216,10 @@ main(int argc, char **argv)
     .lower = {0.0},
     .upper = {ctx.Lx},
     .cells = {NX},
-    .geometry = {.topology = {{.lower = GKYL_TOPOLOGY_PHYSICAL, .upper = GKYL_TOPOLOGY_PHYSICAL}}},
 
+    .geometry = {.topology = {{.lower = GKYL_TOPOLOGY_PHYSICAL, .upper = GKYL_TOPOLOGY_PHYSICAL}}},
     .cfl_frac = ctx.cfl_frac,
+    .spacetime = {.metric = spacetime},
 
     .num_species = 1,
     .species = {fluid},
@@ -555,7 +248,7 @@ main(int argc, char **argv)
 
   gkyl_moment_comms_release(comm);
   gkyl_wv_eqn_release(gr_mhd);
-  gkyl_gr_spacetime_release(ctx.spacetime);
+  gkyl_gr_spacetime_release(spacetime);
 
 #ifdef GKYL_HAVE_MPI
   if (app_args.use_mpi) {

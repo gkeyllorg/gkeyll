@@ -1,0 +1,219 @@
+#include <acutest.h>
+#include <math.h>
+
+#include <gkyl_sr_mhd_frame.h>
+#include <gkyl_util.h>
+#include <gkyl_wv_mhd.h>
+#include <gkyl_wv_sr_mhd.h>
+
+// Constructor: sizes, function pointers and accessors for every solver and divergence scheme; the
+// MHD family accessors serve the SR object.
+static void
+test_ctor(void)
+{
+  const enum gkyl_wv_sr_mhd_rp rps[] = {WV_SR_MHD_RP_HLL, WV_SR_MHD_RP_LAX, WV_SR_MHD_RP_ROE};
+  const int nwaves[] = {4, 4, 9};
+  const enum gkyl_wv_mhd_div_constraint divbs[] = {GKYL_MHD_DIVB_GLM, GKYL_MHD_DIVB_NONE};
+  for (int r = 0; r < 3; ++r) {
+    for (int d = 0; d < 2; ++d) {
+      struct gkyl_wv_eqn *eqn = gkyl_wv_sr_mhd_inew(&(struct gkyl_wv_sr_mhd_inp){
+        .eos = WV_SR_EULER_EOS_IDEAL,
+        .gas_gamma = 4.0 / 3.0,
+        .rp_type = rps[r],
+        .divergence_constraint = divbs[d],
+        .glm_alpha = 0.3,
+      });
+      TEST_CHECK(eqn->type == GKYL_EQN_SR_MHD);
+      TEST_CHECK(gkyl_wv_eqn_is_mhd(eqn));
+      TEST_CHECK(eqn->num_equations == 9);
+      TEST_CHECK(eqn->num_waves == nwaves[r]);
+      TEST_CHECK(eqn->num_diag == 10);
+      TEST_CHECK(eqn->waves_func && eqn->qfluct_func && eqn->flux_jump && eqn->check_inv_func);
+      TEST_CHECK(eqn->max_speed_func && eqn->rotate_to_local_func && eqn->rotate_to_global_func);
+      TEST_CHECK(eqn->wall_bc_func && eqn->no_slip_bc_func && eqn->cons_to_diag);
+      TEST_CHECK(eqn->set_face_geom_func == 0 && eqn->flux_func == 0);
+      TEST_CHECK(!gkyl_wv_eqn_is_cu_dev(eqn));
+      TEST_CHECK(gkyl_wv_sr_mhd_eos_type(eqn) == WV_SR_EULER_EOS_IDEAL);
+      TEST_CHECK(gkyl_wv_sr_mhd_gas_gamma(eqn) == 4.0 / 3.0);
+      TEST_CHECK(gkyl_wv_sr_mhd_rp_type(eqn) == rps[r]);
+      TEST_CHECK(gkyl_wv_mhd_divergence_constraint(eqn) == divbs[d]);
+      TEST_CHECK(gkyl_wv_mhd_glm_alpha(eqn) == 0.3);
+      TEST_CHECK(gkyl_wv_mhd_glm_ch_is_adaptive(eqn) == (divbs[d] == GKYL_MHD_DIVB_GLM));
+      gkyl_wv_mhd_set_glm_ch(eqn, 0.7);
+      TEST_CHECK(gkyl_wv_mhd_glm_ch(eqn) == 0.7);
+      gkyl_wv_eqn_release(eqn);
+    }
+  }
+  // Defaults: HLL with GLM cleaning at the adaptive speed.
+  struct gkyl_wv_eqn *eqn =
+    gkyl_wv_sr_mhd_inew(&(struct gkyl_wv_sr_mhd_inp){.eos = WV_SR_EULER_EOS_RC});
+  TEST_CHECK(gkyl_wv_sr_mhd_rp_type(eqn) == WV_SR_MHD_RP_HLL);
+  TEST_CHECK(gkyl_wv_mhd_divergence_constraint(eqn) == GKYL_MHD_DIVB_GLM);
+  TEST_CHECK(gkyl_wv_mhd_glm_ch_is_adaptive(eqn));
+  gkyl_wv_eqn_release(eqn);
+}
+
+// The waves and fluctuations of the object are those of gkyl_sr_mhd_frame_riemann, the low-order
+// flux is the local Lax flux of the full system in two waves (the contract of gkyl_wave_prop: the
+// others are not written), and the returned speed is the largest MHD speed (not c_h).
+static void
+test_waves(void)
+{
+  double ch = 0.95;
+  struct gkyl_wv_eqn *eqn = gkyl_wv_sr_mhd_inew(&(struct gkyl_wv_sr_mhd_inp){
+    .eos = WV_SR_EULER_EOS_IDEAL,
+    .gas_gamma = 5.0 / 3.0,
+    .rp_type = WV_SR_MHD_RP_ROE,
+    .divergence_constraint = GKYL_MHD_DIVB_GLM,
+    .glm_ch = ch,
+  });
+  struct sr_euler_eos eos = sr_euler_eos_init(WV_SR_EULER_EOS_IDEAL, 5.0 / 3.0, 3);
+  double ul[3] = {0.4, -0.9, 0.2}, ur[3] = {-1.3, 0.1, 0.6};
+  double Bl[3] = {0.9, -0.3, 1.5}, Br[3] = {1.4, 2.0, -0.7};
+  double ql[9], qr[9], delta[9];
+  gkyl_wv_sr_mhd_cons_vars(eqn, 2.0, 0.6, ul, Bl, 0.2, ql);
+  gkyl_wv_sr_mhd_cons_vars(eqn, 0.6, 0.1, ur, Br, -0.5, qr);
+  for (int i = 0; i < 9; ++i) {
+    delta[i] = qr[i] - ql[i];
+  }
+
+  double waves[81], s[9], amdq[9], apdq[9];
+  double waves_ref[81], s_ref[9], amdq_ref[9], apdq_ref[9];
+  double smax = gkyl_wv_eqn_waves(eqn, GKYL_WV_HIGH_ORDER_FLUX, delta, ql, qr, 1.0, 1.0, waves, s);
+  gkyl_wv_eqn_qfluct(eqn, GKYL_WV_HIGH_ORDER_FLUX, ql, qr, 1.0, 1.0, waves, s, amdq, apdq);
+  const struct gkyl_sr_mhd_face flat = gkyl_sr_mhd_frame_face_flat();
+  double smax_ref = gkyl_sr_mhd_frame_riemann(
+    WV_SR_MHD_RP_ROE, GKYL_MHD_DIVB_GLM, &eos, ch, &flat, ql, qr, waves_ref, s_ref, amdq_ref,
+    apdq_ref
+  );
+  // Same code in another translation unit: equal up to the contraction of multiply-adds (and their
+  // amplification by the root finders and the solve with the eigenvectors).
+  for (int i = 0; i < 81; ++i) {
+    TEST_CHECK(fabs(waves[i] - waves_ref[i]) < 1e-11 * (1.0 + fabs(waves_ref[i])));
+  }
+  for (int i = 0; i < 9; ++i) {
+    TEST_CHECK(fabs(s[i] - s_ref[i]) < 1e-11);
+    TEST_CHECK(fabs(amdq[i] - amdq_ref[i]) < 1e-11 * (1.0 + fabs(amdq_ref[i])));
+    TEST_CHECK(fabs(apdq[i] - apdq_ref[i]) < 1e-11 * (1.0 + fabs(apdq_ref[i])));
+  }
+  TEST_CHECK(fabs(smax - smax_ref) < 1e-12);
+  TEST_CHECK(smax < 1.0);
+  TEST_CHECK(s[0] == -ch && s[8] == ch);
+
+  // Low-order flux: two waves at -+alpha, alpha the largest of the fast speeds of the two states
+  // and c_h, that sum to the jump of the state, with fluctuations -+alpha W_-+ that sum to the jump
+  // of the flux. The entries beyond the two waves keep their values.
+  for (int i = 0; i < 81; ++i) {
+    waves[i] = 7.0;
+  }
+  for (int i = 0; i < 9; ++i) {
+    s[i] = 7.0;
+  }
+  double smax_low =
+    gkyl_wv_eqn_waves(eqn, GKYL_WV_LOW_ORDER_FLUX, delta, ql, qr, 1.0, 1.0, waves, s);
+  gkyl_wv_eqn_qfluct(eqn, GKYL_WV_LOW_ORDER_FLUX, ql, qr, 1.0, 1.0, waves, s, amdq, apdq);
+  struct gkyl_sr_mhd_prim pl, pr;
+  gkyl_sr_mhd_frame_prim(&eos, ql, &pl);
+  gkyl_sr_mhd_frame_prim(&eos, qr, &pr);
+  double lml, lpl, lmr, lpr;
+  gkyl_sr_mhd_frame_fast_speeds(&pl, &lml, &lpl);
+  gkyl_sr_mhd_frame_fast_speeds(&pr, &lmr, &lpr);
+  double fast_max = fmax(fmax(fabs(lml), fabs(lpl)), fmax(fabs(lmr), fabs(lpr)));
+  double alpha = fmax(fast_max, ch);
+  // The fast speeds of another translation unit (the root finder amplifies the contraction of
+  // multiply-adds).
+  TEST_CHECK(fabs(smax_low - fast_max) < 1e-13);
+  TEST_CHECK(fabs(s[0] + alpha) < 1e-13 && fabs(s[1] - alpha) < 1e-13);
+  for (int i = 18; i < 81; ++i) {
+    TEST_CHECK(waves[i] == 7.0);
+  }
+  for (int i = 2; i < 9; ++i) {
+    TEST_CHECK(s[i] == 7.0);
+  }
+  double fj[9];
+  gkyl_wv_eqn_flux_jump(eqn, ql, qr, fj);
+  for (int i = 0; i < 9; ++i) {
+    double sc = fmax(1.0, fabs(fj[i]) + fabs(delta[i]));
+    TEST_CHECK(fabs(waves[i] + waves[9 + i] - delta[i]) < 1e-14 * fmax(1.0, fabs(delta[i])));
+    TEST_CHECK(fabs(amdq[i] + alpha * waves[i]) < 1e-13 * sc);
+    TEST_CHECK(fabs(apdq[i] - alpha * waves[9 + i]) < 1e-13 * sc);
+    TEST_CHECK(fabs(amdq[i] + apdq[i] - fj[i]) < 1e-13 * fmax(1.0, fabs(fj[i])));
+  }
+  gkyl_wv_eqn_release(eqn);
+}
+
+// Primitive variables, invariant domain, walls, diagnostics and the speed bound.
+static void
+test_state_funcs(void)
+{
+  struct gkyl_wv_eqn *eqn =
+    gkyl_wv_sr_mhd_inew(&(struct gkyl_wv_sr_mhd_inp){.eos = WV_SR_EULER_EOS_SYNGE, .vdim = 3});
+  double u[3] = {1.2, -0.4, 0.5}, B[3] = {0.8, -0.6, 0.2}, q[9], v[5];
+  gkyl_wv_sr_mhd_cons_vars(eqn, 1.3, 0.25, u, B, 0.1, q);
+  TEST_CHECK(gkyl_wv_sr_mhd_prim_vars(eqn, q, v));
+  TEST_CHECK(gkyl_compare_double(v[0], 1.3, 1e-12));
+  TEST_CHECK(gkyl_compare_double(v[1], 0.25, 1e-10));
+  for (int i = 0; i < 3; ++i) {
+    TEST_CHECK(gkyl_compare_double(v[2 + i], u[i], 1e-11));
+  }
+  TEST_CHECK(q[5] == B[0] && q[6] == B[1] && q[7] == B[2] && q[8] == 0.1);
+
+  TEST_CHECK(gkyl_wv_eqn_check_inv(eqn, q));
+  double qbad[9];
+  for (int i = 0; i < 9; ++i) {
+    qbad[i] = q[i];
+  }
+  qbad[4] = 0.1 * q[4];
+  TEST_CHECK(!gkyl_wv_eqn_check_inv(eqn, qbad));
+  TEST_CHECK(!gkyl_wv_sr_mhd_prim_vars(eqn, qbad, v));
+  qbad[0] = NAN;
+  TEST_CHECK(!gkyl_wv_eqn_check_inv(eqn, qbad));
+  qbad[0] = -1.0;
+  TEST_CHECK(!gkyl_wv_eqn_check_inv(eqn, qbad));
+
+  double ghost[9];
+  eqn->wall_bc_func(eqn, 0.0, 9, q, ghost, 0);
+  for (int i = 0; i < 9; ++i) {
+    TEST_CHECK(ghost[i] == ((i == 1 || i == 5) ? -q[i] : q[i]));
+  }
+  eqn->no_slip_bc_func(eqn, 0.0, 9, q, ghost, 0);
+  for (int i = 0; i < 9; ++i) {
+    TEST_CHECK(ghost[i] == ((i >= 1 && i <= 3) || i == 5 ? -q[i] : q[i]));
+  }
+  double diag[10];
+  eqn->cons_to_diag(eqn, q, diag);
+  for (int i = 0; i < 9; ++i) {
+    TEST_CHECK(diag[i] == q[i]);
+  }
+  TEST_CHECK(gkyl_compare_double(diag[9], 0.5 * (B[0] * B[0] + B[1] * B[1] + B[2] * B[2]), 1e-15));
+
+  // Rotations are inverse to each other, and the bound is at least the fast speeds along any
+  // direction (and below the speed of light).
+  struct sr_euler_eos eos = sr_euler_eos_init(WV_SR_EULER_EOS_SYNGE, 0.0, 3);
+  double smax = gkyl_wv_eqn_max_speed(eqn, q);
+  TEST_CHECK(smax < 1.0);
+  for (int k = 0; k < 20; ++k) {
+    double th = 0.3 * k, ph = 0.7 * k;
+    double norm[3] = {sin(th) * cos(ph), sin(th) * sin(ph), cos(th)};
+    double tau1[3] = {cos(th) * cos(ph), cos(th) * sin(ph), -sin(th)};
+    double tau2[3] = {
+      norm[1] * tau1[2] - norm[2] * tau1[1], norm[2] * tau1[0] - norm[0] * tau1[2],
+      norm[0] * tau1[1] - norm[1] * tau1[0]
+    };
+    double qloc[9], qg[9];
+    gkyl_wv_eqn_rotate_to_local(eqn, tau1, tau2, norm, q, qloc);
+    gkyl_wv_eqn_rotate_to_global(eqn, tau1, tau2, norm, qloc, qg);
+    for (int i = 0; i < 9; ++i) {
+      TEST_CHECK(gkyl_compare_double(qg[i], q[i], 1e-14));
+    }
+    struct gkyl_sr_mhd_prim p;
+    gkyl_sr_mhd_frame_prim(&eos, qloc, &p);
+    double lm, lp;
+    gkyl_sr_mhd_frame_fast_speeds(&p, &lm, &lp);
+    TEST_CHECK(fmax(fabs(lm), fabs(lp)) <= smax * (1 + 1e-12));
+  }
+  gkyl_wv_eqn_release(eqn);
+}
+
+TEST_LIST =
+  {{"ctor", test_ctor}, {"waves", test_waves}, {"state_funcs", test_state_funcs}, {NULL, NULL}};

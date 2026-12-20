@@ -24,7 +24,6 @@ enum gkyl_eqn_type {
   GKYL_EQN_VACUUM_EINSTEIN_CONFORMAL, // Vacuum Einstein equations using the conformal Bona-Masso formalism.
   GKYL_EQN_GR_TWOFLUID_TETRAD, // General relativistic two-fluid equations in the tetrad basis.
   GKYL_EQN_GR_MHD, // General relativistic magnetohydrodynamics equations.
-  GKYL_EQN_GR_MHD_TETRAD, // General relativistic magnetohydrodynamics equations in the tetrad basis.
   GKYL_EQN_REACTIVE_EULER, // Reactive Euler equations.
   GKYL_EQN_EULER_MIXTURE, // Euler mixture equations.
   GKYL_EQN_ISO_EULER_MIXTURE, // Isothermal Euler mixture equations.
@@ -33,7 +32,8 @@ enum gkyl_eqn_type {
   GKYL_EQN_CAN_PB_HASEGAWA_MIMA, // Canonical Poisson Bracket form of Hasegawa-Mima.
   GKYL_EQN_CAN_PB_HASEGAWA_WAKATANI, // Canonical Poisson Bracket form of Hasegawa-Wakatani.
   GKYL_EQN_GR_EULER_PACKED, // General relativistic Euler equations with the spacetime packed in the state (adaptive-mesh drivers).
-  GKYL_EQN_SR_ULTRA_REL_EULER // Special relativistic Euler equations with ultra-relativistic equation of state.
+  GKYL_EQN_SR_ULTRA_REL_EULER, // Special relativistic Euler equations with ultra-relativistic equation of state.
+  GKYL_EQN_SR_MHD // Special relativistic ideal MHD equations.
 };
 
 // Identifiers for specific gyrokinetic field object types.

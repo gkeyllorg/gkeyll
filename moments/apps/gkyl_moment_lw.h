@@ -62,6 +62,13 @@ void gkyl_register_sr_ultra_rel_euler_rp_types(lua_State *L);
 void gkyl_register_mhd_rp_types(lua_State *L);
 
 /**
+* Add Riemann problem type flags for the SR MHD equations (G0.SrMHDRP) into Lua interpreter.
+*
+* @param L Lua state to use.
+ */
+void gkyl_register_sr_mhd_rp_types(lua_State *L);
+
+/**
 * Add divergence correction type flags for MHD equations into Lua interpreter.
 *
 * @param L Lua state to use.
