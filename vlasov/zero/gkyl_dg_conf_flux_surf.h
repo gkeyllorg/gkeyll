@@ -2,6 +2,7 @@
 
 #include <gkyl_array.h>
 #include <gkyl_basis.h>
+#include <gkyl_dg_array_mask.h>
 #include <gkyl_dg_eqn.h>
 #include <gkyl_range.h>
 #include <gkyl_rect_grid.h>
@@ -9,6 +10,16 @@
 
 // Object type
 typedef struct gkyl_dg_conf_flux_surf gkyl_dg_conf_flux_surf;
+
+// Input of the updater.
+struct gkyl_dg_conf_flux_surf_inp {
+  const struct gkyl_rect_grid *conf_grid; // Configuration-space grid.
+  const struct gkyl_dg_eqn *equation; // Equation object, with its face-flux terms set.
+  // Mask of the live cells (true: live, false: excised), defined on the cells of the ranges the
+  // updater is advanced on and on the ghost cells next to them. 0: every cell is live.
+  struct gkyl_dg_array_mask *mask;
+  bool use_gpu; // Whether the updater runs on the GPU.
+};
 
 /**
  * Create a new updater to compute the numerical fluxes of an equation on the faces of the
@@ -23,6 +34,22 @@ typedef struct gkyl_dg_conf_flux_surf gkyl_dg_conf_flux_surf;
  * returns the CFL rate of its face, stored like its flux; each cell takes, in each direction, the
  * larger of the rates of its two faces, and the rates of the directions add.
  *
+ * With a mask, a face between a live cell and an excised one takes excision_face_flux_term of the
+ * equation object, with the live cell as the boundary cell; a face between two excised cells, and
+ * a face of an excised cell on an edge with a flux boundary condition, take no flux and no rate;
+ * an excised cell takes no CFL rate.
+ *
+ * @param inp Input parameters.
+ * @return Pointer to the surface flux updater.
+ */
+struct gkyl_dg_conf_flux_surf *gkyl_dg_conf_flux_surf_inew(
+  const struct gkyl_dg_conf_flux_surf_inp *inp
+);
+
+/**
+ * Create a new updater without a mask (every cell is live). See the inew() method for
+ * documentation.
+ *
  * @param conf_grid Configuration-space grid.
  * @param equation Equation object, with its face-flux terms set.
  * @param use_gpu bool to determine if on GPU.
@@ -33,15 +60,14 @@ struct gkyl_dg_conf_flux_surf *gkyl_dg_conf_flux_surf_new(
 );
 
 /**
- * Create a new updater to compute the numerical fluxes of an equation on NV-GPU. See the new()
+ * Create a new updater to compute the numerical fluxes of an equation on NV-GPU. See the inew()
  * method for documentation.
  *
- * @param conf_grid Configuration-space grid.
- * @param equation Equation object, with its face-flux terms set.
+ * @param inp Input parameters, with the mask set (a mask of no type for no excised cells).
  * @return Pointer to the surface flux updater.
  */
-struct gkyl_dg_conf_flux_surf *gkyl_dg_conf_flux_surf_cu_dev_new(
-  const struct gkyl_rect_grid *conf_grid, const struct gkyl_dg_eqn *equation
+struct gkyl_dg_conf_flux_surf *gkyl_dg_conf_flux_surf_cu_dev_inew(
+  const struct gkyl_dg_conf_flux_surf_inp *inp
 );
 
 /**

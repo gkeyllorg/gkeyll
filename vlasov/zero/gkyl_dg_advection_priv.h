@@ -394,6 +394,7 @@ dg_advection_set_face_flux(
     advection->flux_surf[d] = flux_kernels[d][cdim - 1].kernels[poly_order];
   }
   advection->eqn.face_flux_term = dg_advection_face_flux;
+  advection->eqn.excision_face_flux_term = 0;
   for (int e = 0; e < 2 * GKYL_MAX_CDIM; ++e) {
     advection->eqn.boundary_face_flux_term[e] = 0;
   }

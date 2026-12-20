@@ -1013,6 +1013,7 @@ dg_maxwell_set_kernels(
   // condition (the theta pole, the walls of a mapped grid, or the upwind flux with an exterior
   // state, which reads the held field when the object has one).
   maxwell->eqn.face_flux_term = is_mapped ? dg_maxwell_mapped_face_flux : dg_maxwell_face_flux;
+  maxwell->eqn.excision_face_flux_term = 0;
   boundary_face_flux_termf_t exterior_term =
     maxwell->held ?
       (is_mapped ? dg_maxwell_mapped_held_face_flux : dg_maxwell_held_face_flux) :

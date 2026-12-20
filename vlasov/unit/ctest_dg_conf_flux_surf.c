@@ -38,6 +38,7 @@
 #include <gkyl_basis.h>
 #include <gkyl_dg_advection.h>
 #include <gkyl_dg_canonical_pb_fluid.h>
+#include <gkyl_dg_array_mask.h>
 #include <gkyl_dg_conf_flux_surf.h>
 #include <gkyl_dg_eqn.h>
 #include <gkyl_dg_euler.h>
@@ -185,7 +186,7 @@ struct mock_eqn {
   struct gkyl_dg_eqn eqn;
   struct gkyl_range local_ext;
   double dx[3];
-  long num_interface, num_boundary, num_bad;
+  long num_interface, num_boundary, num_excision, num_bad;
 };
 
 static double
@@ -392,6 +393,250 @@ test_mock(int cdim, bool with_bc)
   gkyl_array_release(flux);
   gkyl_array_release(rate_surf);
   gkyl_array_release(cflrate);
+}
+
+// The mock flux of a face between a live cell and an excised one: [1000 + (live cell), excised
+// cell, the side of the live cell, the first value of the state of the live cell].
+static double
+mock_excision_face_flux(
+  const struct gkyl_dg_eqn *eqn, int dir, int edge, const double *dx, const int *idx_face,
+  long loc_skin, long loc_ghost, const double *q_skin, double *GKYL_RESTRICT flux
+)
+{
+  struct mock_eqn *mock = container_of(eqn, struct mock_eqn, eqn);
+  mock->num_excision += 1;
+  long loc_face = edge < 0 ? loc_skin : loc_ghost;
+  if (gkyl_range_idx(&mock->local_ext, idx_face) != loc_face) {
+    mock->num_bad += 1;
+  }
+  flux[0] = 1000.0 + (double)loc_skin;
+  flux[1] = (double)loc_ghost;
+  flux[2] = (double)edge;
+  flux[3] = q_skin[0];
+  return 3.0 * mock_rate(loc_face, dir);
+}
+
+// Whether a cell of the mask test is excised: the block of the cells with index 1 or 2 in the
+// first direction (on its lower edge, which has a boundary term) and 2 or 3 in the others (on the
+// upper edge of the third direction, 3 cells long, which has none).
+static bool
+mock_is_excised(int cdim, const int *idx)
+{
+  bool is_excised = idx[0] == 1 || idx[0] == 2;
+  for (int d = 1; d < cdim; ++d) {
+    is_excised = is_excised && (idx[d] == 2 || idx[d] == 3);
+  }
+  return is_excised;
+}
+
+// The updater with a mask (boundary terms as in test_mock with with_bc). all_live: a mask that
+// is true everywhere must give the arrays of the updater without a mask, bit for bit; otherwise a
+// block of excised cells: interface flux between live cells, excision flux on the faces of the
+// block, nothing inside it and on its faces on the edges, no CFL rate in it.
+static void
+test_mock_mask(int cdim, bool all_live)
+{
+  struct flux_test ft = flux_test_new(cdim, 1, (int[]){5, 4, 3});
+  int nff = 4;
+  struct mock_eqn mock = {
+    .eqn =
+      {
+        .num_equations = 1,
+        .num_face_flux = nff,
+        .face_flux_term = mock_face_flux,
+        .excision_face_flux_term = mock_excision_face_flux,
+      },
+    .local_ext = ft.local_ext,
+  };
+  mock.eqn.ref_count = gkyl_ref_count_init(mock_eqn_free);
+  mock.eqn.on_dev = &mock.eqn;
+  bool has_bc[6] = {false};
+  for (int d = 0; d < cdim; ++d) {
+    mock.dx[d] = ft.grid.dx[d];
+    int e = d % 2 == 0 ? d : d + cdim;
+    has_bc[e] = true;
+    mock.eqn.boundary_face_flux_term[e] = mock_boundary_face_flux;
+  }
+
+  // Mask from an indicator: the cell average 1 in the live cells (ghost cells included), 0 in the
+  // excised ones.
+  struct gkyl_array *indicator = gkyl_array_new(GKYL_DOUBLE, 1, ft.local_ext.volume);
+  struct gkyl_range_iter iter;
+  gkyl_range_iter_init(&iter, &ft.local_ext);
+  while (gkyl_range_iter_next(&iter)) {
+    double *ind = gkyl_array_fetch(indicator, gkyl_range_idx(&ft.local_ext, iter.idx));
+    ind[0] = (!all_live && mock_is_excised(cdim, iter.idx)) ? 0.0 : pow(sqrt(2.0), cdim);
+  }
+  struct gkyl_dg_array_mask *mask = gkyl_dg_array_mask_new((struct gkyl_dg_array_mask_inp){
+    .type = GKYL_DG_ARRAY_MASK_C0_GREATER,
+    .threshold = 0.5,
+    .conf_rng = &ft.local_ext,
+    .conf_rng_ext = &ft.local_ext,
+  });
+  gkyl_dg_array_mask_advance(mask, indicator);
+
+  struct gkyl_dg_conf_flux_surf *up = gkyl_dg_conf_flux_surf_inew(
+    &(struct gkyl_dg_conf_flux_surf_inp){.conf_grid = &ft.grid, .equation = &mock.eqn, .mask = mask}
+  );
+  struct gkyl_dg_conf_flux_surf *up_plain = gkyl_dg_conf_flux_surf_new(&ft.grid, &mock.eqn, false);
+
+  struct gkyl_array *q = gkyl_array_new(GKYL_DOUBLE, 2, ft.local_ext.volume);
+  struct gkyl_array *flux = gkyl_array_new(GKYL_DOUBLE, cdim * nff, ft.local_ext.volume);
+  struct gkyl_array *rate_surf = gkyl_array_new(GKYL_DOUBLE, cdim, ft.local_ext.volume);
+  struct gkyl_array *cflrate = gkyl_array_new(GKYL_DOUBLE, 1, ft.local_ext.volume);
+  struct gkyl_array *flux_plain = gkyl_array_new(GKYL_DOUBLE, cdim * nff, ft.local_ext.volume);
+  struct gkyl_array *rate_surf_plain = gkyl_array_new(GKYL_DOUBLE, cdim, ft.local_ext.volume);
+  struct gkyl_array *cflrate_plain = gkyl_array_new(GKYL_DOUBLE, 1, ft.local_ext.volume);
+  unsigned seed = 57u + cdim;
+  gkyl_range_iter_init(&iter, &ft.local_ext);
+  while (gkyl_range_iter_next(&iter)) {
+    double *qd = gkyl_array_fetch(q, gkyl_range_idx(&ft.local_ext, iter.idx));
+    qd[0] = flux_rand(&seed);
+    qd[1] = flux_rand(&seed);
+  }
+  double fill = -77.0, rate_offset = 0.25;
+  gkyl_array_clear(flux, fill);
+  gkyl_array_clear(rate_surf, fill);
+  gkyl_array_clear(cflrate, rate_offset);
+  gkyl_array_clear(flux_plain, fill);
+  gkyl_array_clear(rate_surf_plain, fill);
+  gkyl_array_clear(cflrate_plain, rate_offset);
+  gkyl_dg_conf_flux_surf_advance(up, &ft.local, q, rate_surf, cflrate, flux);
+  long num_excision = mock.num_excision;
+  gkyl_dg_conf_flux_surf_advance(up_plain, &ft.local, q, rate_surf_plain, cflrate_plain, flux_plain);
+  TEST_CHECK(mock.num_bad == 0);
+  // The updater without a mask never takes the excision flux.
+  TEST_CHECK(mock.num_excision == num_excision);
+
+  if (all_live) {
+    TEST_CHECK(num_excision == 0);
+    TEST_CHECK(memcmp(flux->data, flux_plain->data, flux->size * flux->esznc) == 0);
+    TEST_CHECK(
+      memcmp(rate_surf->data, rate_surf_plain->data, rate_surf->size * rate_surf->esznc) == 0
+    );
+    TEST_CHECK(memcmp(cflrate->data, cflrate_plain->data, cflrate->size * cflrate->esznc) == 0);
+  } else {
+    long num_rim = 0, num_inside = 0, num_edge_excised = 0, num_live_same = 0;
+    gkyl_range_iter_init(&iter, &ft.local_ext);
+    while (gkyl_range_iter_next(&iter)) {
+      long loc = gkyl_range_idx(&ft.local_ext, iter.idx);
+      const double *fc = gkyl_array_cfetch(flux, loc), *rc = gkyl_array_cfetch(rate_surf, loc);
+      const double *fp = gkyl_array_cfetch(flux_plain, loc);
+      const double *rp = gkyl_array_cfetch(rate_surf_plain, loc);
+      for (int dir = 0; dir < cdim; ++dir) {
+        bool in_others = true;
+        for (int d = 0; d < cdim; ++d) {
+          if (d != dir) {
+            in_others = in_others && iter.idx[d] >= ft.local.lower[d] &&
+                        iter.idx[d] <= ft.local.upper[d];
+          }
+        }
+        bool owns = in_others && iter.idx[dir] >= ft.local.lower[dir] &&
+                    iter.idx[dir] <= ft.local.upper[dir] + 1;
+        const double *ff = &fc[dir * nff];
+        if (!owns) {
+          TEST_CHECK(ff[0] == fill && rc[dir] == fill);
+          continue;
+        }
+        int idx_l[3];
+        gkyl_copy_int_arr(cdim, iter.idx, idx_l);
+        idx_l[dir] -= 1;
+        long loc_l = gkyl_range_idx(&ft.local_ext, idx_l);
+        const double *q_c = gkyl_array_cfetch(q, loc), *q_l = gkyl_array_cfetch(q, loc_l);
+        bool is_excised_c = mock_is_excised(cdim, iter.idx);
+        bool is_excised_l = mock_is_excised(cdim, idx_l);
+        bool on_lower = iter.idx[dir] == ft.local.lower[dir];
+        bool on_upper = iter.idx[dir] == ft.local.upper[dir] + 1;
+        bool is_edge_bc = (on_lower && has_bc[dir]) || (on_upper && has_bc[dir + cdim]);
+        if (!is_excised_c && !is_excised_l) {
+          // between live cells (or a live cell and the edge): as without a mask
+          TEST_CHECK(memcmp(ff, &fp[dir * nff], nff * sizeof(double)) == 0 && rc[dir] == rp[dir]);
+          num_live_same += 1;
+        } else if (is_edge_bc) {
+          // the face of an excised cell on an edge with a boundary term
+          TEST_CHECK(ff[0] == 0.0 && ff[1] == 0.0 && ff[2] == 0.0 && ff[3] == 0.0);
+          TEST_CHECK(rc[dir] == 0.0);
+          num_edge_excised += 1;
+        } else if (is_excised_c && is_excised_l) {
+          TEST_CHECK(ff[0] == 0.0 && ff[1] == 0.0 && ff[2] == 0.0 && ff[3] == 0.0);
+          TEST_CHECK(rc[dir] == 0.0);
+          num_inside += 1;
+        } else if (is_excised_l) {
+          // the live cell is this one, on the upper side of the face
+          TEST_CHECK(ff[0] == 1000.0 + (double)loc && ff[1] == (double)loc_l && ff[2] == -1.0);
+          TEST_CHECK(ff[3] == q_c[0]);
+          TEST_CHECK(rc[dir] == 3.0 * mock_rate(loc, dir));
+          num_rim += 1;
+        } else {
+          // the live cell is the lower one
+          TEST_CHECK(ff[0] == 1000.0 + (double)loc_l && ff[1] == (double)loc && ff[2] == 1.0);
+          TEST_CHECK(ff[3] == q_l[0]);
+          TEST_CHECK(rc[dir] == 3.0 * mock_rate(loc, dir));
+          num_rim += 1;
+        }
+      }
+    }
+    TEST_CHECK(num_rim == num_excision && num_rim > 0);
+    TEST_CHECK(num_live_same > 0);
+    TEST_CHECK(num_inside > 0);
+    TEST_CHECK(num_edge_excised > 0);
+
+    // Excised cells keep the start value of the rate; live cells add the larger of the rates of
+    // their two faces per direction.
+    gkyl_range_iter_init(&iter, &ft.local);
+    while (gkyl_range_iter_next(&iter)) {
+      long loc = gkyl_range_idx(&ft.local_ext, iter.idx);
+      const double *rate = gkyl_array_cfetch(cflrate, loc);
+      double expected = rate_offset;
+      for (int dir = 0; dir < cdim; ++dir) {
+        int idx_r[3];
+        gkyl_copy_int_arr(cdim, iter.idx, idx_r);
+        idx_r[dir] += 1;
+        const double *rate_lo = gkyl_array_cfetch(rate_surf, loc);
+        const double *rate_up = gkyl_array_cfetch(rate_surf, gkyl_range_idx(&ft.local_ext, idx_r));
+        expected += fmax(rate_lo[dir], rate_up[dir]);
+      }
+      TEST_CHECK(rate[0] == (mock_is_excised(cdim, iter.idx) ? rate_offset : expected));
+    }
+  }
+
+  gkyl_dg_conf_flux_surf_release(up);
+  gkyl_dg_conf_flux_surf_release(up_plain);
+  gkyl_dg_array_mask_release(mask);
+  gkyl_array_release(indicator);
+  gkyl_array_release(q);
+  gkyl_array_release(flux);
+  gkyl_array_release(rate_surf);
+  gkyl_array_release(cflrate);
+  gkyl_array_release(flux_plain);
+  gkyl_array_release(rate_surf_plain);
+  gkyl_array_release(cflrate_plain);
+}
+
+static void
+test_mock_mask_live()
+{
+  test_mock_mask(1, true);
+  test_mock_mask(2, true);
+  test_mock_mask(3, true);
+}
+
+static void
+test_mock_mask_1x()
+{
+  test_mock_mask(1, false);
+}
+
+static void
+test_mock_mask_2x()
+{
+  test_mock_mask(2, false);
+}
+
+static void
+test_mock_mask_3x()
+{
+  test_mock_mask(3, false);
 }
 
 static void
@@ -1013,6 +1258,10 @@ TEST_LIST = {
   {"mock_1x", test_mock_1x},
   {"mock_2x", test_mock_2x},
   {"mock_3x", test_mock_3x},
+  {"mock_mask_live", test_mock_mask_live},
+  {"mock_mask_1x", test_mock_mask_1x},
+  {"mock_mask_2x", test_mock_mask_2x},
+  {"mock_mask_3x", test_mock_mask_3x},
   {"euler_faces_1x", test_euler_faces_1x},
   {"euler_faces_2x", test_euler_faces_2x},
   {"euler_faces_3x", test_euler_faces_3x},

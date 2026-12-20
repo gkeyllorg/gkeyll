@@ -26,7 +26,7 @@ gkyl_dg_conf_flux_surf_advance_cu_kernel(
     unit[dir] = 1;
     offset_up[dir] = gkyl_range_offset(&conf_range, unit);
   }
-  int idx[GKYL_MAX_DIM], idx_r[GKYL_MAX_DIM];
+  int idx[GKYL_MAX_DIM], idx_l[GKYL_MAX_DIM], idx_r[GKYL_MAX_DIM];
 
   for (unsigned long linc1 = threadIdx.x + blockIdx.x * blockDim.x; linc1 < conf_range.volume;
        linc1 += gridDim.x * blockDim.x) {
@@ -39,6 +39,7 @@ gkyl_dg_conf_flux_surf_advance_cu_kernel(
     const double *q_c = (const double *)gkyl_array_cfetch(q, loc);
     double *rate_c = (double *)gkyl_array_fetch(rate_surf, loc);
     double *flux_c = (double *)gkyl_array_fetch(conf_flux_surf, loc);
+    bool is_live_c = gkyl_dg_array_mask_eval_idx_ker(up->mask, idx);
 
     for (int dir = 0; dir < cdim; ++dir) {
       // Each cell owns the flux and the CFL rate of its lower face in each direction: the
@@ -46,13 +47,18 @@ gkyl_dg_conf_flux_surf_advance_cu_kernel(
       // of the flux boundary condition of the lower edge.
       long loc_l = loc - offset_up[dir];
       if (eqn->boundary_face_flux_term[dir] && idx[dir] == conf_range.lower[dir]) {
-        rate_c[dir] = eqn->boundary_face_flux_term[dir](
-          eqn, dir, -1, up->dx, idx, loc, loc_l, q_c, &flux_c[dir * num_face_flux]
+        rate_c[dir] = dg_conf_flux_surf_edge_face(
+          up, dir, -1, idx, loc, loc_l, is_live_c, q_c, &flux_c[dir * num_face_flux]
         );
       } else {
+        for (int d = 0; d < cdim; ++d) {
+          idx_l[d] = idx[d];
+        }
+        idx_l[dir] = idx_l[dir] - 1;
+        bool is_live_l = gkyl_dg_array_mask_eval_idx_ker(up->mask, idx_l);
         const double *q_l = (const double *)gkyl_array_cfetch(q, loc_l);
-        rate_c[dir] = eqn->face_flux_term(
-          eqn, dir, up->dx, idx, loc_l, loc, q_l, q_c, &flux_c[dir * num_face_flux]
+        rate_c[dir] = dg_conf_flux_surf_face(
+          up, dir, idx, loc_l, loc, is_live_l, is_live_c, q_l, q_c, &flux_c[dir * num_face_flux]
         );
       }
 
@@ -67,13 +73,15 @@ gkyl_dg_conf_flux_surf_advance_cu_kernel(
         double *rate_r = (double *)gkyl_array_fetch(rate_surf, loc_r);
         double *flux_r = (double *)gkyl_array_fetch(conf_flux_surf, loc_r);
         if (eqn->boundary_face_flux_term[dir + cdim]) {
-          rate_r[dir] = eqn->boundary_face_flux_term[dir + cdim](
-            eqn, dir, 1, up->dx, idx_r, loc, loc_r, q_c, &flux_r[dir * num_face_flux]
+          rate_r[dir] = dg_conf_flux_surf_edge_face(
+            up, dir, 1, idx_r, loc, loc_r, is_live_c, q_c, &flux_r[dir * num_face_flux]
           );
         } else {
+          bool is_live_r = gkyl_dg_array_mask_eval_idx_ker(up->mask, idx_r);
           const double *q_r = (const double *)gkyl_array_cfetch(q, loc_r);
-          rate_r[dir] = eqn->face_flux_term(
-            eqn, dir, up->dx, idx_r, loc, loc_r, q_c, q_r, &flux_r[dir * num_face_flux]
+          rate_r[dir] = dg_conf_flux_surf_face(
+            up, dir, idx_r, loc, loc_r, is_live_c, is_live_r, q_c, q_r,
+            &flux_r[dir * num_face_flux]
           );
         }
       }
@@ -81,12 +89,12 @@ gkyl_dg_conf_flux_surf_advance_cu_kernel(
   }
 }
 
-// A cell takes, in each direction, the larger of the rates of its two faces (its own lower face
-// and that of its upper neighbor); the rates of the directions add. One thread per cell.
+// A live cell takes, in each direction, the larger of the rates of its two faces (its own lower
+// face and that of its upper neighbor); the rates of the directions add. One thread per cell.
 __global__ static void
 gkyl_dg_conf_flux_surf_rate_cu_kernel(
-  int cdim, const struct gkyl_range conf_range, const struct gkyl_array *rate_surf,
-  struct gkyl_array *cflrate
+  int cdim, struct gkyl_dg_array_mask *mask, const struct gkyl_range conf_range,
+  const struct gkyl_array *rate_surf, struct gkyl_array *cflrate
 )
 {
   long offset_up[GKYL_MAX_DIM]; // Offset of the upper neighbor in each direction.
@@ -99,6 +107,9 @@ gkyl_dg_conf_flux_surf_rate_cu_kernel(
   for (unsigned long linc1 = threadIdx.x + blockIdx.x * blockDim.x; linc1 < conf_range.volume;
        linc1 += gridDim.x * blockDim.x) {
     gkyl_sub_range_inv_idx(&conf_range, linc1, idx);
+    if (!gkyl_dg_array_mask_eval_idx_ker(mask, idx)) {
+      continue;
+    }
     long loc = gkyl_range_idx(&conf_range, idx);
     const double *rate_lo = (const double *)gkyl_array_cfetch(rate_surf, loc);
     double *cflrate_c = (double *)gkyl_array_fetch(cflrate, loc);
@@ -122,15 +133,15 @@ gkyl_dg_conf_flux_surf_advance_cu(
     up->on_dev, *conf_range, q->on_dev, rate_surf->on_dev, conf_flux_surf->on_dev
   );
   gkyl_dg_conf_flux_surf_rate_cu_kernel<<<nblocks, nthreads>>>(
-    up->cdim, *conf_range, rate_surf->on_dev, cflrate->on_dev
+    up->cdim, up->mask->on_dev, *conf_range, rate_surf->on_dev, cflrate->on_dev
   );
 }
 
 gkyl_dg_conf_flux_surf *
-gkyl_dg_conf_flux_surf_cu_dev_new(
-  const struct gkyl_rect_grid *conf_grid, const struct gkyl_dg_eqn *equation
-)
+gkyl_dg_conf_flux_surf_cu_dev_inew(const struct gkyl_dg_conf_flux_surf_inp *inp)
 {
+  const struct gkyl_rect_grid *conf_grid = inp->conf_grid;
+  const struct gkyl_dg_eqn *equation = inp->equation;
   struct gkyl_dg_conf_flux_surf *up = (struct gkyl_dg_conf_flux_surf *)gkyl_malloc(sizeof(*up));
 
   up->cdim = conf_grid->ndim;
@@ -141,6 +152,8 @@ gkyl_dg_conf_flux_surf_cu_dev_new(
   // acquire pointer to equation object
   struct gkyl_dg_eqn *eqn = gkyl_dg_eqn_acquire(equation);
   up->equation = eqn->on_dev; // this is so the memcpy below has eqn on_dev
+  struct gkyl_dg_array_mask *mask = gkyl_dg_array_mask_acquire(inp->mask);
+  up->mask = mask->on_dev; // likewise for the mask
 
   up->use_gpu = true;
   up->flags = 0;
@@ -155,6 +168,7 @@ gkyl_dg_conf_flux_surf_cu_dev_new(
   up->on_dev = up_cu;
 
   up->equation = eqn; // updater should store host pointer
+  up->mask = mask;
 
   return up;
 }

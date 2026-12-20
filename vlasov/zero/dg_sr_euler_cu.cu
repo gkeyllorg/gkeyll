@@ -34,6 +34,7 @@ gkyl_dg_sr_euler_cu_dev_inew(const struct gkyl_dg_sr_euler_inp *inp)
   sr_euler->eqn.vol_term = 0;
   sr_euler->eqn.surf_term = 0;
   sr_euler->eqn.face_flux_term = 0;
+  sr_euler->eqn.excision_face_flux_term = 0;
 
   sr_euler->eqn.flags = 0;
   GKYL_SET_CU_ALLOC(sr_euler->eqn.flags);

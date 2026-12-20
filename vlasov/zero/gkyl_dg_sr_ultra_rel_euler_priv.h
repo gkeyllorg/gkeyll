@@ -180,6 +180,7 @@ dg_sr_ultra_rel_euler_set_face_flux(struct dg_sr_ultra_rel_euler *sr_ultra_rel_e
     sr_ultra_rel_euler->flux_surf[d] = dg_sr_ultra_rel_euler_flux_surf_kernels[d].kernels[cdim - 1];
   }
   sr_ultra_rel_euler->eqn.face_flux_term = dg_sr_ultra_rel_euler_face_flux;
+  sr_ultra_rel_euler->eqn.excision_face_flux_term = 0;
   for (int e = 0; e < 2 * GKYL_MAX_CDIM; ++e) {
     sr_ultra_rel_euler->eqn.boundary_face_flux_term[e] = 0;
   }

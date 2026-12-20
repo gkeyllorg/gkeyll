@@ -423,6 +423,7 @@ dg_euler_set_kernels(struct dg_euler *euler)
   // No boundary surface term: the faces with a flux boundary condition store its flux.
   euler->eqn.boundary_surf_term = 0;
   euler->eqn.face_flux_term = is_iso ? dg_iso_euler_face_flux : dg_euler_face_flux;
+  euler->eqn.excision_face_flux_term = 0;
   for (int e = 0; e < 2 * GKYL_MAX_CDIM; ++e) {
     euler->eqn.boundary_face_flux_term[e] = 0;
   }

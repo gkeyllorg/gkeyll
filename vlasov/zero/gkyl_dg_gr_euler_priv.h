@@ -414,6 +414,7 @@ dg_gr_euler_set_kernels(struct dg_gr_euler *gr_euler)
     }
   }
   gr_euler->eqn.face_flux_term = sys == 1 ? dg_gr_ultra_rel_euler_face_flux : dg_gr_euler_face_flux;
+  gr_euler->eqn.excision_face_flux_term = 0;
   for (int e = 0; e < 2 * GKYL_MAX_CDIM; ++e) {
     gr_euler->eqn.boundary_face_flux_term[e] = 0;
   }
