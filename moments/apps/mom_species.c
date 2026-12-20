@@ -526,6 +526,8 @@ moment_species_init(
       .range_ext = &app->local_ext,
       .equation = mom_sp->equation,
       .spacetime = mom->spacetime.metric,
+      .mapc2p = app->mapc2p,
+      .c2p_ctx = app->c2p_ctx,
       .mask = sp->embed_mask,
     });
   }
