@@ -80,6 +80,15 @@ gkyl_bc_basic_create_set_cu_dev_ptrs(
       fout->func = euler_no_slip_bc;
       break;
 
+    // Perfectly conducting MHD walls
+    case GKYL_BC_MHD_REFLECT:
+      fout->func = mhd_reflect_bc;
+      break;
+
+    case GKYL_BC_MHD_NO_SLIP:
+      fout->func = mhd_no_slip_bc;
+      break;
+
     case GKYL_BC_CONF_BOUNDARY_VALUE:
       fout->func = conf_boundary_value_bc;
       break;

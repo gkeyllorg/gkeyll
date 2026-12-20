@@ -13,13 +13,15 @@
 
 // --- Methods assigned by the constructors -----------------------------------
 
-// Self moments of a fluid species: the node values of its state for its collision partners.
+// Self moments of a fluid species: the start of its stage (c_h of MHD) and the node values of its
+// state for its collision partners.
 static void
 fluid_calc_self_moms(
   gkyl_vlasov_app *app, struct vlasov_species *sp, int stage, struct gkyl_array *fin,
   const struct gkyl_array *fluidin
 )
 {
+  vm_fluid_species_stage_start(app, sp->fluid, stage, fluidin);
   sp->coll_cross->calc_prim(app, sp, fluidin);
 }
 

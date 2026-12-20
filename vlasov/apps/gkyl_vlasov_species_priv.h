@@ -25,6 +25,7 @@
 #include <gkyl_dg_bc_wedge.h>
 #include <gkyl_dg_calc_fluid_vars.h>
 #include <gkyl_dg_calc_gr_fluid_vars.h>
+#include <gkyl_dg_calc_mhd_vars.h>
 #include <gkyl_dg_calc_sr_fluid_vars.h>
 #include <gkyl_dg_calc_sr_ultra_rel_fluid_vars.h>
 #include <gkyl_dg_calc_fluid_em_coupling.h>
@@ -37,6 +38,8 @@
 #include <gkyl_dg_euler.h>
 #include <gkyl_dg_conf_flux_surf.h>
 #include <gkyl_dg_gr_euler.h>
+#include <gkyl_dg_mhd.h>
+#include <gkyl_wv_mhd.h>
 #include <gkyl_dg_sr_euler.h>
 #include <gkyl_dg_sr_ultra_rel_euler.h>
 #include <gkyl_dg_gaussian_filter.h>
@@ -1400,6 +1403,19 @@ struct vm_fluid_species {
       struct gkyl_array *sr_prim_out_host;
       struct gkyl_dg_calc_sr_fluid_vars *calc_sr_fluid_vars; // Recovery.
     };
+    // Newtonian and SR MHD
+    struct {
+      // The expansions [rho, u_x, u_y, u_z, p] written with each frame (u the three-velocity).
+      struct gkyl_array *mhd_prim_out;
+      struct gkyl_array *mhd_prim_out_host;
+      struct gkyl_array *mhd_speed; // Bound of the largest MHD speed of each cell (for c_h).
+      double *red_mhd_speed; // Its largest value over the range (device memory on the GPU).
+      struct gkyl_dg_calc_mhd_vars *calc_mhd_vars; // Speed bound, GLM damping, primitive output.
+      struct gkyl_dg_eqn *mhd_eqn; // Equation object of the solver (acquired), whose c_h is set.
+      bool glm_ch_adaptive; // c_h of each step is the largest MHD speed at its start.
+      double glm_alpha; // Damping of psi, alpha of Mignone & Tzeferacos (2010) (0: none).
+      double glm_dx_min; // Smallest physical cell size: the damping rate is alpha c_h/dx_min.
+    };
     // Ultra-relativistic SR Euler
     struct {
       // Primitive variables at the interior Gauss-Legendre nodes, [v_x, v_y, v_z, p, 1/W^2] (read
@@ -1602,6 +1618,17 @@ struct vm_fluid_species {
   void (*rhs_force_func)(
     gkyl_vlasov_app *app, struct vm_fluid_species *f, const struct gkyl_array *fluid,
     const struct gkyl_array *em, struct gkyl_array *rhs
+  );
+  // Source of the equation in the fluid's own RHS, from the state the solver takes (the damping of
+  // psi of MHD; nothing for the other fluids).
+  void (*rhs_eqn_source_func)(
+    gkyl_vlasov_app *app, struct vm_fluid_species *f, const struct gkyl_array *fluid,
+    struct gkyl_array *rhs
+  );
+  // Start of a stage of a time step (stage 1 is the start of the step) with the state of the
+  // stage: MHD with an adaptive c_h sets c_h of the step; nothing for the other fluids.
+  void (*stage_start_func)(
+    gkyl_vlasov_app *app, struct vm_fluid_species *f, int stage, const struct gkyl_array *fluid
   );
 
   // fluid source
@@ -3953,6 +3980,20 @@ void vm_fluid_species_apply_positivity(
 void vm_fluid_species_accumulate_current(
   gkyl_vlasov_app *app, struct vm_fluid_species *fluid_species, const struct gkyl_array *fluid,
   struct gkyl_array *emout
+);
+
+/**
+ * Start of a stage of a time step with the state of the stage (stage 1 is the start of the step):
+ * an MHD fluid with an adaptive c_h sets c_h of the step.
+ *
+ * @param app Vlasov app object
+ * @param fluid_species Fluid species object
+ * @param stage Stage of the time step (1, 2 or 3)
+ * @param fluid State of the stage
+ */
+void vm_fluid_species_stage_start(
+  gkyl_vlasov_app *app, struct vm_fluid_species *fluid_species, int stage,
+  const struct gkyl_array *fluid
 );
 
 /**

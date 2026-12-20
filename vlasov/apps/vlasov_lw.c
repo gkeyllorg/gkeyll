@@ -20,7 +20,9 @@
 #include <gkyl_wv_gr_euler.h>
 #include <gkyl_wv_gr_ultra_rel_euler.h>
 #include <gkyl_wv_iso_euler.h>
+#include <gkyl_wv_mhd.h>
 #include <gkyl_wv_sr_euler.h>
+#include <gkyl_wv_sr_mhd.h>
 #include <gkyl_wv_sr_ultra_rel_euler.h>
 #include <gkyl_zero_lw.h>
 
@@ -524,6 +526,182 @@ static struct luaL_Reg eqn_sr_euler_ctor[] = {
   {0, 0}
 };
 
+/* ************* */
+/* MHD Equations */
+/* ************* */
+
+// MHD.new { gasGamma = 1.4, rpType = G0.MHDRP.Roe, divergenceConstraint = G0.DivB.GLM,
+//           glmCh = 0.0, glmAlpha = 0.4 }
+// rpType is one of G0.MHDRP.Roe, .HLLD, .HLL or .Lax: the Riemann solver of the numerical flux of
+// the DG MHD fluid (polynomial order 1), state [rho, rho u_x, rho u_y, rho u_z, E, B_x, B_y, B_z,
+// psi]. divergenceConstraint is G0.DivB.GLM or G0.DivB.None (the eight-wave scheme is a
+// finite-volume scheme). With GLM, glmCh = 0 sets the correction speed each step to the largest
+// MHD speed of the domain, and glmAlpha is the damping of the correction potential.
+static int
+eqn_mhd_lw_new(lua_State *L)
+{
+  double gas_gamma = glua_tbl_get_number(L, "gasGamma", 1.4);
+  enum gkyl_wv_mhd_rp rp_type = glua_tbl_get_integer(L, "rpType", WV_MHD_RP_ROE);
+  enum gkyl_wv_mhd_div_constraint divb =
+    glua_tbl_get_integer(L, "divergenceConstraint", GKYL_MHD_DIVB_GLM);
+  double glm_ch = glua_tbl_get_number(L, "glmCh", 0.0);
+  double glm_alpha = glua_tbl_get_number(L, "glmAlpha", 0.4);
+  if (rp_type != WV_MHD_RP_ROE && rp_type != WV_MHD_RP_HLLD && rp_type != WV_MHD_RP_HLL &&
+      rp_type != WV_MHD_RP_LAX) {
+    return luaL_error(
+      L, "MHD: \"rpType\" must be G0.MHDRP.Roe, G0.MHDRP.HLLD, G0.MHDRP.HLL or G0.MHDRP.Lax!"
+    );
+  }
+  if (divb != GKYL_MHD_DIVB_GLM && divb != GKYL_MHD_DIVB_NONE) {
+    return luaL_error(L, "MHD: \"divergenceConstraint\" must be G0.DivB.GLM or G0.DivB.None!");
+  }
+
+  struct wv_eqn_lw *mhd_lw = gkyl_malloc(sizeof(*mhd_lw));
+
+  // On the GPU the equation of a fluid species needs its device copy.
+  mhd_lw->magic = VLASOV_EQN_DEFAULT;
+  mhd_lw->eqn = gkyl_wv_mhd_inew(&(struct gkyl_wv_mhd_inp){
+    .gas_gamma = gas_gamma,
+    .rp_type = rp_type,
+    .divergence_constraint = divb,
+    .glm_ch = glm_ch,
+    .glm_alpha = glm_alpha,
+    .use_gpu = vm_lw_use_gpu(L),
+  });
+
+  // Create Lua userdata.
+  struct wv_eqn_lw **l_mhd_lw = lua_newuserdata(L, sizeof(struct wv_eqn_lw *));
+  *l_mhd_lw = mhd_lw; // Point userdata to the equation object.
+
+  // Set metatable.
+  luaL_getmetatable(L, VLASOV_WAVE_EQN_METATABLE_NM);
+  lua_setmetatable(L, -2);
+
+  return 1;
+}
+
+// Equation constructor.
+static struct luaL_Reg eqn_mhd_ctor[] = {{"new", eqn_mhd_lw_new}, {0, 0}};
+
+/* *********************************** */
+/* Special Relativistic MHD Equations */
+/* *********************************** */
+
+// SrMHD.new { eos = G0.SrEulerEOS.Ideal, gasGamma = 4/3, vdim = 3, rpType = G0.SrMHDRP.HLL,
+//             divergenceConstraint = G0.DivB.GLM, glmCh = 0.0, glmAlpha = 0.4 }
+// eos is one of G0.SrEulerEOS.Ideal (with gasGamma), .RC or .Synge (with vdim); rpType one of
+// G0.SrMHDRP.HLL, .Lax or .Roe: the Riemann solver of the numerical flux of the DG SR MHD fluid
+// (polynomial order 1), state [D, S_x, S_y, S_z, tau, B_x, B_y, B_z, psi]. divergenceConstraint is
+// G0.DivB.GLM or G0.DivB.None. With GLM, glmCh = 0 sets the correction speed each step to the
+// largest MHD speed of the domain (glmCh <= 1 otherwise), and glmAlpha is the damping of the
+// correction potential.
+static int
+eqn_sr_mhd_lw_new(lua_State *L)
+{
+  enum gkyl_wv_sr_euler_eos eos = glua_tbl_get_integer(L, "eos", WV_SR_EULER_EOS_IDEAL);
+  double gas_gamma = glua_tbl_get_number(L, "gasGamma", 4.0 / 3.0);
+  int vdim = glua_tbl_get_integer(L, "vdim", 3);
+  enum gkyl_wv_sr_mhd_rp rp_type = glua_tbl_get_integer(L, "rpType", WV_SR_MHD_RP_HLL);
+  enum gkyl_wv_mhd_div_constraint divb =
+    glua_tbl_get_integer(L, "divergenceConstraint", GKYL_MHD_DIVB_GLM);
+  double glm_ch = glua_tbl_get_number(L, "glmCh", 0.0);
+  double glm_alpha = glua_tbl_get_number(L, "glmAlpha", 0.4);
+  if (eos != WV_SR_EULER_EOS_IDEAL && eos != WV_SR_EULER_EOS_RC && eos != WV_SR_EULER_EOS_SYNGE) {
+    return luaL_error(
+      L, "SrMHD: \"eos\" must be G0.SrEulerEOS.Ideal, G0.SrEulerEOS.RC or G0.SrEulerEOS.Synge!"
+    );
+  }
+  if (rp_type != WV_SR_MHD_RP_HLL && rp_type != WV_SR_MHD_RP_LAX && rp_type != WV_SR_MHD_RP_ROE) {
+    return luaL_error(
+      L, "SrMHD: \"rpType\" must be G0.SrMHDRP.HLL, G0.SrMHDRP.Lax or G0.SrMHDRP.Roe!"
+    );
+  }
+  if (divb != GKYL_MHD_DIVB_GLM && divb != GKYL_MHD_DIVB_NONE) {
+    return luaL_error(L, "SrMHD: \"divergenceConstraint\" must be G0.DivB.GLM or G0.DivB.None!");
+  }
+
+  struct wv_eqn_lw *sr_mhd_lw = gkyl_malloc(sizeof(*sr_mhd_lw));
+
+  // On the GPU the equation of a fluid species needs its device copy.
+  sr_mhd_lw->magic = VLASOV_EQN_DEFAULT;
+  sr_mhd_lw->eqn = gkyl_wv_sr_mhd_inew(&(struct gkyl_wv_sr_mhd_inp){
+    .eos = eos,
+    .gas_gamma = gas_gamma,
+    .vdim = vdim,
+    .rp_type = rp_type,
+    .divergence_constraint = divb,
+    .glm_ch = glm_ch,
+    .glm_alpha = glm_alpha,
+    .use_gpu = vm_lw_use_gpu(L),
+  });
+
+  // Create Lua userdata.
+  struct wv_eqn_lw **l_sr_mhd_lw = lua_newuserdata(L, sizeof(struct wv_eqn_lw *));
+  *l_sr_mhd_lw = sr_mhd_lw; // Point userdata to the equation object.
+
+  // Set metatable.
+  luaL_getmetatable(L, VLASOV_WAVE_EQN_METATABLE_NM);
+  lua_setmetatable(L, -2);
+
+  return 1;
+}
+
+// The SR MHD equation object at Lua stack index 1.
+static const struct gkyl_wv_eqn *
+eqn_sr_mhd_lw_get(lua_State *L)
+{
+  struct wv_eqn_lw **l_wv_lw = luaL_checkudata(L, 1, VLASOV_WAVE_EQN_METATABLE_NM);
+  const struct gkyl_wv_eqn *eqn = (*l_wv_lw)->eqn;
+  if (eqn->type != GKYL_EQN_SR_MHD) {
+    luaL_error(L, "SrMHD: the equation object is not an SR MHD object!");
+  }
+  return eqn;
+}
+
+// SrMHD.consVars(eqn, rho, theta, ux, uy, uz, Bx, By, Bz, psi) returns the 9 components of the
+// conserved state of rest-frame density rho, Theta = p/rho, four-velocity u, lab-frame field B and
+// GLM potential psi (default 0), with the equation of state of eqn.
+static int
+eqn_sr_mhd_lw_cons_vars(lua_State *L)
+{
+  const struct gkyl_wv_eqn *eqn = eqn_sr_mhd_lw_get(L);
+  double u[3] = {luaL_checknumber(L, 4), luaL_checknumber(L, 5), luaL_checknumber(L, 6)};
+  double B[3] = {luaL_checknumber(L, 7), luaL_checknumber(L, 8), luaL_checknumber(L, 9)};
+  double psi = luaL_optnumber(L, 10, 0.0);
+  double q[9];
+  gkyl_wv_sr_mhd_cons_vars(eqn, luaL_checknumber(L, 2), luaL_checknumber(L, 3), u, B, psi, q);
+  for (int i = 0; i < 9; ++i) {
+    lua_pushnumber(L, q[i]);
+  }
+  return 9;
+}
+
+// SrMHD.primVars(eqn, D, Sx, Sy, Sz, tau, Bx, By, Bz, psi) returns rho, theta, ux, uy, uz and
+// whether the state is admissible (false if the recovery had to correct it).
+static int
+eqn_sr_mhd_lw_prim_vars(lua_State *L)
+{
+  const struct gkyl_wv_eqn *eqn = eqn_sr_mhd_lw_get(L);
+  double q[9], v[5];
+  for (int i = 0; i < 9; ++i) {
+    q[i] = luaL_checknumber(L, 2 + i);
+  }
+  bool is_admissible = gkyl_wv_sr_mhd_prim_vars(eqn, q, v);
+  for (int i = 0; i < 5; ++i) {
+    lua_pushnumber(L, v[i]);
+  }
+  lua_pushboolean(L, is_admissible);
+  return 6;
+}
+
+// Equation constructor and state maps.
+static struct luaL_Reg eqn_sr_mhd_ctor[] = {
+  {"new", eqn_sr_mhd_lw_new},
+  {"consVars", eqn_sr_mhd_lw_cons_vars},
+  {"primVars", eqn_sr_mhd_lw_prim_vars},
+  {0, 0}
+};
+
 /* ******************************************************************************* */
 /* Special Relativistic Euler Equations (Ultra-Relativistic Equation of State) */
 /* ******************************************************************************* */
@@ -855,6 +1033,8 @@ eqn_openlibs(lua_State *L)
   luaL_register(L, "G0.Vlasov.Eq.IsoEuler", eqn_iso_euler_ctor);
   luaL_register(L, "G0.Vlasov.Eq.SrEuler", eqn_sr_euler_ctor);
   luaL_register(L, "G0.Vlasov.Eq.SrUltraRelEuler", eqn_sr_ultra_rel_euler_ctor);
+  luaL_register(L, "G0.Vlasov.Eq.MHD", eqn_mhd_ctor);
+  luaL_register(L, "G0.Vlasov.Eq.SrMHD", eqn_sr_mhd_ctor);
   luaL_register(L, "G0.Vlasov.Eq.GREuler", eqn_gr_euler_ctor);
   luaL_register(L, "G0.Vlasov.Eq.GRUltraRelEuler", eqn_gr_ultra_rel_euler_ctor);
   luaL_register(L, "G0.Vlasov.Eq.LinearAdvection", eqn_advect_ctor);

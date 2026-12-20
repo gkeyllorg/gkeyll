@@ -19,6 +19,8 @@ enum gkyl_bc_basic_type {
   GKYL_BC_PKPM_MOM_NO_SLIP,
   GKYL_BC_EULER_REFLECT,
   GKYL_BC_EULER_NO_SLIP,
+  GKYL_BC_MHD_REFLECT, // perfectly conducting wall: normal momentum and normal field odd
+  GKYL_BC_MHD_NO_SLIP, // perfectly conducting no-slip wall: momentum and normal field odd
   GKYL_BC_CONF_BOUNDARY_VALUE
 };
 

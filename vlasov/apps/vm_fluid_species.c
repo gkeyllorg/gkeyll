@@ -433,6 +433,261 @@ vm_fluid_species_sr_euler_init(
   f->release_func = vm_fluid_species_sr_euler_release;
 }
 
+// No source of the equation in the RHS (every fluid but MHD).
+static void
+vm_fluid_species_rhs_eqn_source_none(
+  gkyl_vlasov_app *app, struct vm_fluid_species *f, const struct gkyl_array *fluid,
+  struct gkyl_array *rhs
+)
+{
+}
+
+// Nothing at the start of a stage (every fluid but MHD).
+static void
+vm_fluid_species_stage_start_none(
+  gkyl_vlasov_app *app, struct vm_fluid_species *f, int stage, const struct gkyl_array *fluid
+)
+{
+}
+
+void
+vm_fluid_species_stage_start(
+  gkyl_vlasov_app *app, struct vm_fluid_species *fluid_species, int stage,
+  const struct gkyl_array *fluid
+)
+{
+  fluid_species->stage_start_func(app, fluid_species, stage, fluid);
+}
+
+// Newtonian and SR MHD: the speed c_h of the GLM correction of each step, the damping of psi,
+// output, integrated quantities and release. The volume term recovers the primitive variables at
+// the nodes itself: there are no node primitive variables to compute.
+static void
+vm_fluid_species_mhd_prim_vars(
+  gkyl_vlasov_app *app, struct vm_fluid_species *f, const struct gkyl_array *fluid
+)
+{
+}
+
+// Bound of the largest MHD speed of a state over the domain (all ranks), without c_h.
+static double
+vm_fluid_species_mhd_max_speed(
+  gkyl_vlasov_app *app, struct vm_fluid_species *f, const struct gkyl_array *fluid
+)
+{
+  gkyl_dg_calc_mhd_vars_max_speed(
+    f->calc_mhd_vars, &app->local, f->physical_func(app, f, fluid), f->mhd_speed
+  );
+  double smax_local[1], smax[1];
+  if (app->use_gpu) {
+    gkyl_array_reduce_range(f->red_mhd_speed, f->mhd_speed, GKYL_MAX, &app->local);
+    gkyl_cu_memcpy(smax_local, f->red_mhd_speed, sizeof(double), GKYL_CU_MEMCPY_D2H);
+  } else {
+    gkyl_array_reduce_range(smax_local, f->mhd_speed, GKYL_MAX, &app->local);
+  }
+  gkyl_comm_allreduce_host(app->comm, GKYL_DOUBLE, GKYL_MAX, 1, smax_local, smax);
+  return smax[0];
+}
+
+// Start of a stage: with an adaptive c_h the first stage of a step sets c_h of the step (the same
+// in its three stages) to the largest MHD speed of the state at its start.
+static void
+vm_fluid_species_mhd_stage_start(
+  gkyl_vlasov_app *app, struct vm_fluid_species *f, int stage, const struct gkyl_array *fluid
+)
+{
+  if (stage == 1 && f->glm_ch_adaptive) {
+    struct timespec tm = gkyl_wall_clock();
+    double ch = vm_fluid_species_mhd_max_speed(app, f, fluid);
+    gkyl_dg_mhd_set_glm_ch(f->mhd_eqn, ch);
+    gkyl_wv_mhd_set_glm_ch(f->equation, ch);
+    app->stat.fluid_species_vars_tm += gkyl_time_diff_now_sec(tm);
+  }
+}
+
+// Damping of psi: the rate alpha c_h/dx_min (gkyl_dg_calc_mhd_vars_glm_source).
+static void
+vm_fluid_species_mhd_rhs_source(
+  gkyl_vlasov_app *app, struct vm_fluid_species *f, const struct gkyl_array *fluid,
+  struct gkyl_array *rhs
+)
+{
+  double rate = f->glm_alpha * gkyl_wv_mhd_glm_ch(f->equation) / f->glm_dx_min;
+  gkyl_dg_calc_mhd_vars_glm_source(f->calc_mhd_vars, &app->local, rate, fluid, rhs);
+}
+
+static void
+vm_fluid_species_mhd_calc_integrated(
+  struct gkyl_vlasov_app *app, struct vm_fluid_species *f, double tm
+)
+{
+  // The integrals of the nine conserved quantities over the physical cells (J times the
+  // computational volume on a position map).
+  double avals_fluid[9], avals_fluid_global[9];
+  const struct gkyl_array *fluid_phys = f->physical_func(app, f, f->fluid);
+  for (int m = 0; m < 9; ++m) {
+    gkyl_dg_calc_average_range(&app->basis, m, f->integ_mom, m, fluid_phys, app->local);
+  }
+  f->weight_func(app, f->integ_mom, &app->local);
+  gkyl_array_scale_range(f->integ_mom, app->grid.cellVolume, &app->local);
+  if (app->use_gpu) {
+    gkyl_array_reduce_range(f->red_integ_diag, f->integ_mom, GKYL_SUM, &app->local);
+    gkyl_cu_memcpy(avals_fluid, f->red_integ_diag, sizeof(double[9]), GKYL_CU_MEMCPY_D2H);
+  } else {
+    gkyl_array_reduce_range(avals_fluid, f->integ_mom, GKYL_SUM, &app->local);
+  }
+
+  gkyl_comm_allreduce_host(app->comm, GKYL_DOUBLE, GKYL_SUM, 9, avals_fluid, avals_fluid_global);
+  gkyl_dynvec_append(f->integ_diag, tm, avals_fluid_global);
+}
+
+static void
+vm_fluid_species_mhd_write(gkyl_vlasov_app *app, struct vm_fluid_species *f, double tm, int frame)
+{
+  struct gkyl_msgpack_data *mt = vlasov_array_meta_new((struct vlasov_output_meta){
+    .frame = frame,
+    .stime = tm,
+    .dt_suggested = app->dt_suggested,
+    .poly_order = app->poly_order,
+    .basis_type = app->basis.id,
+  });
+
+  // The physical state (without the position-map Jacobian), copied to the host.
+  cstr fileNm = cstr_from_fmt("%s-%s_%d.gkyl", app->name, f->name, frame);
+  const struct gkyl_array *fluid_phys = f->physical_func(app, f, f->fluid);
+  const struct gkyl_array *fluid_out = fluid_phys;
+  if (app->use_gpu) {
+    gkyl_array_copy(f->fluid_host, fluid_phys);
+    fluid_out = f->fluid_host;
+  }
+  gkyl_comm_array_write(app->comm, &app->grid, &app->local, mt, fluid_out, fileNm.str);
+  cstr_drop(&fileNm);
+
+  // The primitive variables [rho, u_x, u_y, u_z, p], copied to the host.
+  gkyl_dg_calc_mhd_vars_prim_out(f->calc_mhd_vars, &app->local, fluid_phys, f->mhd_prim_out);
+  if (app->use_gpu) {
+    gkyl_array_copy(f->mhd_prim_out_host, f->mhd_prim_out);
+  }
+  cstr fileNm_prim = cstr_from_fmt("%s-%s_prim_vars_%d.gkyl", app->name, f->name, frame);
+  gkyl_comm_array_write(
+    app->comm, &app->grid, &app->local, mt, f->mhd_prim_out_host, fileNm_prim.str
+  );
+  cstr_drop(&fileNm_prim);
+
+  vlasov_array_meta_release(mt);
+}
+
+static void
+vm_fluid_species_mhd_release(const gkyl_vlasov_app *app, struct vm_fluid_species *f)
+{
+  gkyl_array_release(f->mhd_prim_out);
+  gkyl_array_release(f->mhd_prim_out_host);
+  gkyl_array_release(f->mhd_speed);
+  if (app->use_gpu) {
+    gkyl_cu_free(f->red_mhd_speed);
+  } else {
+    gkyl_free(f->red_mhd_speed);
+  }
+  gkyl_dg_calc_mhd_vars_release(f->calc_mhd_vars);
+  gkyl_dg_eqn_release(f->mhd_eqn);
+}
+
+// Smallest physical cell size of the grid over all ranks: the computational size times the
+// position-map Jacobian, the smallest over the local cells and the directions.
+static double
+vm_fluid_species_dx_min(const gkyl_vlasov_app *app)
+{
+  double dx_min = DBL_MAX;
+  for (int d = 0; d < app->cdim; ++d) {
+    dx_min = fmin(dx_min, app->grid.dx[d]);
+  }
+  if (!app->pos_map->is_identity) {
+    dx_min = DBL_MAX;
+    int np = app->poly_order + 1;
+    struct gkyl_range_iter iter;
+    gkyl_range_iter_init(&iter, &app->local);
+    while (gkyl_range_iter_next(&iter)) {
+      const double *jac =
+        gkyl_array_cfetch(app->pos_map->jacob_pos_host, gkyl_range_idx(&app->local_ext, iter.idx));
+      for (int d = 0; d < app->cdim; ++d) {
+        dx_min = fmin(dx_min, jac[d * np] * app->grid.dx[d]);
+      }
+    }
+  }
+  double dx_min_global = dx_min;
+  gkyl_comm_allreduce_host(app->comm, GKYL_DOUBLE, GKYL_MIN, 1, &dx_min, &dx_min_global);
+  return dx_min_global;
+}
+
+// Initialize the necessary pieces to solve the Newtonian or special relativistic ideal MHD
+// equations with DG (polynomial order 1), with the GLM correction or no divergence scheme. With
+// glm_ch = 0 in the equation object c_h of each step is the largest MHD speed of the domain at the
+// start of the step; the damping of psi is a source of the RHS with the rate alpha c_h/dx_min.
+static void
+vm_fluid_species_mhd_init(
+  struct gkyl_vm *vm, struct gkyl_vlasov_app *app, struct vm_fluid_species *f
+)
+{
+  if (app->poly_order != 1) {
+    gkyl_exit("vm_fluid_species: MHD fluid species need polyOrder = 1.");
+  }
+  enum gkyl_wv_mhd_div_constraint divb = gkyl_wv_mhd_divergence_constraint(f->equation);
+  if (divb == GKYL_MHD_DIVB_EIGHT_WAVES) {
+    gkyl_exit("vm_fluid_species: MHD fluid species take the GLM correction "
+              "(GKYL_MHD_DIVB_GLM) or no divergence scheme (GKYL_MHD_DIVB_NONE); the eight-wave "
+              "scheme is a finite-volume scheme.");
+  }
+  if (app->has_field || f->info.diffusion.D || f->info.diffusion.Dij) {
+    gkyl_exit("vm_fluid_species: MHD fluid species take no field and no diffusion.");
+  }
+
+  int nb = app->basis.num_basis;
+  f->mhd_prim_out = mkarr(app->use_gpu, 5 * nb, app->local_ext.volume);
+  f->mhd_prim_out_host = app->use_gpu ? mkarr(false, 5 * nb, app->local_ext.volume) :
+                                        gkyl_array_acquire(f->mhd_prim_out);
+  f->mhd_speed = mkarr(app->use_gpu, 1, app->local_ext.volume);
+  f->red_mhd_speed = app->use_gpu ? gkyl_cu_malloc(sizeof(double)) : gkyl_malloc(sizeof(double));
+  f->calc_mhd_vars = gkyl_dg_calc_mhd_vars_inew(&(struct gkyl_dg_calc_mhd_vars_inp){
+    .wv_eqn = f->equation,
+    .cbasis = &app->basis,
+    .use_gpu = app->use_gpu,
+  });
+
+  f->advect_slvr = gkyl_dg_updater_fluid_inew(&(struct gkyl_dg_updater_fluid_inp){
+    .grid = &app->grid,
+    .cbasis = &app->basis,
+    .conf_range = &app->local,
+    .wv_eqn = f->equation,
+    .geom = app->geom,
+    .pos_map = app->pos_map,
+    .conf_flux_surf = f->conf_flux_surf,
+    .use_gpu = app->use_gpu,
+  });
+  f->mhd_eqn = gkyl_dg_updater_fluid_acquire_eqn(f->advect_slvr);
+
+  bool is_glm = divb == GKYL_MHD_DIVB_GLM;
+  f->glm_ch_adaptive = is_glm && gkyl_wv_mhd_glm_ch_is_adaptive(f->equation);
+  f->glm_alpha = is_glm ? gkyl_wv_mhd_glm_alpha(f->equation) : 0.0;
+  f->glm_dx_min = vm_fluid_species_dx_min(app);
+  if (f->glm_alpha > 0.0) {
+    f->rhs_eqn_source_func = vm_fluid_species_mhd_rhs_source;
+  }
+  f->stage_start_func = vm_fluid_species_mhd_stage_start;
+
+  // Integrated quantities: the nine conserved quantities.
+  f->integ_mom = mkarr(app->use_gpu, 9, app->local_ext.volume);
+  if (app->use_gpu) {
+    f->red_integ_diag = gkyl_cu_malloc(sizeof(double[9]));
+  }
+  f->integ_diag = gkyl_dynvec_new(GKYL_DOUBLE, 9);
+  f->is_first_integ_write_call = true;
+
+  f->prim_vars_func = vm_fluid_species_mhd_prim_vars;
+  f->calc_integrated_mom_func = vm_fluid_species_mhd_calc_integrated;
+  f->write_func = vm_fluid_species_mhd_write;
+  f->release_func = vm_fluid_species_mhd_release;
+}
+
 // SR Euler of an ultra-relativistic gas: the primitive variables at the interior Gauss-Legendre
 // nodes of every cell (one recovery per node, read by the volume term of the stage), the integrated
 // conserved quantities, output and release.
@@ -1563,6 +1818,9 @@ vm_fluid_species_rhs_enabled(
   // fluid-EM coupling the source solve applies them, see vm_fluid_em_coupling.c.
   fluid_species->rhs_force_func(app, fluid_species, fluid_in, em, rhs);
 
+  // Source of the equation (the damping of psi of MHD), from the state the solver takes.
+  fluid_species->rhs_eqn_source_func(app, fluid_species, fluid_in, rhs);
+
   // Collisions with static species, with explicit sources (Euler and isothermal Euler: the
   // right-hand side is that of the evolved state).
   vm_coll_static_rhs(app, fluid_species->species, fluid, app->pos_map->jacob_pos_gauss, rhs);
@@ -1932,8 +2190,9 @@ vm_fluid_species_limiter_init(
   struct gkyl_vlasov_app *app, struct vm_fluid_species *f, const int *is_np
 )
 {
-  assert(f->num_equations <= 5);
+  assert(f->num_equations <= 9);
   bool is_gr_fluid = f->eqn_type == GKYL_EQN_GR_EULER || f->eqn_type == GKYL_EQN_GR_ULTRA_REL_EULER;
+  bool is_mhd = f->eqn_type == GKYL_EQN_MHD || f->eqn_type == GKYL_EQN_SR_MHD;
   struct gkyl_dg_fluid_limiter_inp limiter_inp = {
     .wv_eqn = f->equation,
     .cbasis = &app->basis,
@@ -1961,21 +2220,25 @@ vm_fluid_species_limiter_init(
       bool holds_edge = is_lower ? app->local.lower[d] == app->global.lower[d] :
                                    app->local.upper[d] == app->global.upper[d];
       enum gkyl_species_bc_type bc = is_lower ? f->lower_bc[d] : f->upper_bc[d];
-      bool is_odd[5] = {false}; // components of an Euler-family state (at most 5)
+      bool is_odd[9] = {false}; // components of an Euler-family or MHD state (at most 9)
       bool fill = true, is_cart_wall = false;
       switch (bc) {
         case GKYL_SPECIES_COPY:
         case GKYL_SPECIES_ABSORB:
           break;
         case GKYL_SPECIES_REFLECT:
-          is_cart_wall = !f->is_chart && !is_gr_fluid;
-          is_odd[1 + d] = f->is_chart;
+          // MHD (Cartesian and position-map grids): the normal momentum and the normal field are
+          // odd, as the wall of the wave geometry gives on these grids for one vector.
+          is_cart_wall = !f->is_chart && !is_gr_fluid && !is_mhd;
+          is_odd[1 + d] = f->is_chart || is_mhd;
+          is_odd[5 + d] = is_mhd;
           break;
         case GKYL_SPECIES_AXIS:
           is_odd[1 + d] = true;
           break;
         case GKYL_SPECIES_NO_SLIP:
           is_odd[1] = is_odd[2] = is_odd[3] = true;
+          is_odd[5 + d] = is_mhd;
           break;
         default:
           fill = false;
@@ -2440,19 +2703,22 @@ vm_fluid_species_init(struct gkyl_vm *vm, struct gkyl_vlasov_app *app, struct vm
   bool is_euler = f->eqn_type == GKYL_EQN_EULER || f->eqn_type == GKYL_EQN_ISO_EULER;
   bool is_sr_euler = f->eqn_type == GKYL_EQN_SR_EULER;
   bool is_sr_ultra_rel_euler = f->eqn_type == GKYL_EQN_SR_ULTRA_REL_EULER;
-  bool is_euler_family = is_euler || is_sr_euler || is_sr_ultra_rel_euler || is_gr_fluid;
-  // On the GPU the equation object of an Euler-family fluid has its device copy: the device
+  bool is_mhd = f->eqn_type == GKYL_EQN_MHD || f->eqn_type == GKYL_EQN_SR_MHD;
+  // The Euler family and MHD: the solvers of the faces, the limiters and the position map.
+  bool is_euler_family = is_euler || is_sr_euler || is_sr_ultra_rel_euler || is_gr_fluid || is_mhd;
+  // On the GPU the equation object of an Euler-family or MHD fluid has its device copy: the device
   // solvers take the equation of state of that copy (Synge tables in device memory).
   if (app->use_gpu && is_euler_family && !gkyl_wv_eqn_is_cu_dev(f->equation)) {
     gkyl_exit(
-      "vm_fluid_species: on the GPU the equation object of an Euler, isothermal Euler, SR Euler or GR Euler fluid must live on the device (create it with use_gpu = true)."
+      "vm_fluid_species: on the GPU the equation object of an Euler, isothermal Euler, SR Euler, GR Euler or MHD fluid must live on the device (create it with use_gpu = true)."
     );
   }
-  // Position map: an Euler, isothermal Euler, SR Euler, ultra-relativistic SR Euler or general
-  // relativistic fluid evolves J times its state (the map is separable and J constant in a cell),
-  // with the physical state in fluid_no_J. The solvers of the Euler, isothermal Euler and general
-  // relativistic fluids take the evolved state with the records of the map; those of the special
-  // relativistic fluids take the physical state, whose rate then takes J. Not available for the
+  // Position map: an Euler, isothermal Euler, SR Euler, ultra-relativistic SR Euler, general
+  // relativistic or MHD fluid evolves J times its state (the map is separable and J constant in a
+  // cell), with the physical state in fluid_no_J. The solvers of the Euler, isothermal Euler and
+  // general relativistic fluids take the evolved state with the records of the map; those of the
+  // special relativistic and MHD fluids take the physical state, whose rate then takes J. Not
+  // available for the
   // advection and canonical Poisson-bracket fluids (their kernels and the canonical-PB Poisson
   // solve have no metric) or with fluid diffusion (its kernels take the computational cell size
   // and need the metric of the second derivative).
@@ -2460,7 +2726,7 @@ vm_fluid_species_init(struct gkyl_vm *vm, struct gkyl_vlasov_app *app, struct vm
   if (f->weight_by_pos_jacob &&
       (!is_euler_family || f->info.diffusion.D || f->info.diffusion.Dij)) {
     gkyl_exit(
-      "vm_fluid_species: on a position map a fluid species must be an Euler, isothermal Euler, SR Euler, ultra-relativistic SR Euler or general relativistic fluid without diffusion."
+      "vm_fluid_species: on a position map a fluid species must be an Euler, isothermal Euler, SR Euler, ultra-relativistic SR Euler, general relativistic or MHD fluid without diffusion."
     );
   }
   f->fluid_no_J = 0;
@@ -2473,7 +2739,7 @@ vm_fluid_species_init(struct gkyl_vm *vm, struct gkyl_vlasov_app *app, struct vm
       mkarr(app->use_gpu, f->num_equations * app->basis.num_basis, app->local_ext.volume);
     f->weight_func = vm_fluid_species_weight_mapped;
     f->physical_out_func = vm_fluid_species_physical_mapped;
-    if (is_sr_euler || is_sr_ultra_rel_euler) {
+    if (is_sr_euler || is_sr_ultra_rel_euler || is_mhd) {
       f->physical_func = vm_fluid_species_physical_mapped;
       f->rate_weight_func = vm_fluid_species_weight_mapped;
     }
@@ -2681,6 +2947,10 @@ vm_fluid_species_init(struct gkyl_vm *vm, struct gkyl_vlasov_app *app, struct vm
   );
   gkyl_array_clear(f->conf_flux_surf, 0.0);
 
+  // Hooks of the equation (set by the MHD initialization).
+  f->rhs_eqn_source_func = vm_fluid_species_rhs_eqn_source_none;
+  f->stage_start_func = vm_fluid_species_stage_start_none;
+
   if (f->eqn_type == GKYL_EQN_ADVECTION) {
     vm_fluid_species_advect_init(vm, app, f);
   } else if (f->eqn_type == GKYL_EQN_EULER || f->eqn_type == GKYL_EQN_ISO_EULER) {
@@ -2691,6 +2961,8 @@ vm_fluid_species_init(struct gkyl_vm *vm, struct gkyl_vlasov_app *app, struct vm
     vm_fluid_species_sr_ultra_rel_euler_init(vm, app, f);
   } else if (is_gr_fluid) {
     vm_fluid_species_gr_euler_init(vm, app, f);
+  } else if (is_mhd) {
+    vm_fluid_species_mhd_init(vm, app, f);
   } else if (f->eqn_type == GKYL_EQN_CAN_PB_INCOMPRESS_EULER ||
              f->eqn_type == GKYL_EQN_CAN_PB_HASEGAWA_MIMA ||
              f->eqn_type == GKYL_EQN_CAN_PB_HASEGAWA_WAKATANI) {
@@ -2699,8 +2971,8 @@ vm_fluid_species_init(struct gkyl_vm *vm, struct gkyl_vlasov_app *app, struct vm
     vm_fluid_species_can_pb_fluid_init(vm, app, f);
   } else {
     gkyl_exit("vm_fluid_species: a fluid species takes the advection, Euler, isothermal Euler, "
-              "SR Euler, ultra-relativistic SR Euler, GR Euler, ultra-relativistic GR Euler and "
-              "canonical Poisson-bracket fluid equations.");
+              "SR Euler, ultra-relativistic SR Euler, GR Euler, ultra-relativistic GR Euler, "
+              "Newtonian and SR MHD and canonical Poisson-bracket fluid equations.");
   }
 
   // Time-stepping methods are common to all Vlasov fluid equation types (the
@@ -2882,6 +3154,11 @@ vm_fluid_species_init(struct gkyl_vm *vm, struct gkyl_vlasov_app *app, struct vm
       "vm_fluid_species: an applied acceleration or a held background is not supported for a special relativistic Euler fluid (deferred: the force kernel is the Newtonian one)."
     );
   }
+  if (f->has_app_accel && is_mhd) {
+    // Deferred, not fundamental: the force kernels are those of the Euler state.
+    gkyl_exit("vm_fluid_species: an applied acceleration or a held background is not supported "
+              "for an MHD fluid.");
+  }
   f->has_explicit_force = f->rhs_force_func != vm_fluid_species_rhs_force_none;
   // A static fluid deposits the current of its fixed state on the Maxwell field (in the stages,
   // or as a known current of the source step of the implicit coupling).
@@ -2950,7 +3227,10 @@ vm_fluid_species_init(struct gkyl_vm *vm, struct gkyl_vlasov_app *app, struct vm
   // the mirror image of the boundary cell, which fluid diffusion and the fluxes of the special
   // relativistic fluids read.
   enum gkyl_bc_basic_type bc_reflect = f->is_mapped || is_gr_fluid ? GKYL_BC_COPY :
+                                       is_mhd                      ? GKYL_BC_MHD_REFLECT :
                                                                      GKYL_BC_EULER_REFLECT;
+  // A no-slip wall of MHD is perfectly conducting too: the normal field is odd.
+  enum gkyl_bc_basic_type bc_no_slip = is_mhd ? GKYL_BC_MHD_NO_SLIP : GKYL_BC_EULER_NO_SLIP;
   for (int d = 0; d < app->cdim; ++d) {
     // Lower BC updater. Copy BCs by default.
     enum gkyl_bc_basic_type bctype = GKYL_BC_COPY;
@@ -2959,7 +3239,7 @@ vm_fluid_species_init(struct gkyl_vm *vm, struct gkyl_vlasov_app *app, struct vm
     } else if (f->lower_bc[d] == GKYL_SPECIES_REFLECT) {
       bctype = bc_reflect;
     } else if (f->lower_bc[d] == GKYL_SPECIES_NO_SLIP) {
-      bctype = GKYL_BC_EULER_NO_SLIP;
+      bctype = bc_no_slip;
     } else if (f->lower_bc[d] == GKYL_SPECIES_FIXED_FUNC) {
       bctype = GKYL_BC_FIXED_FUNC;
     }
@@ -2976,7 +3256,7 @@ vm_fluid_species_init(struct gkyl_vm *vm, struct gkyl_vlasov_app *app, struct vm
     } else if (f->upper_bc[d] == GKYL_SPECIES_REFLECT) {
       bctype = bc_reflect;
     } else if (f->upper_bc[d] == GKYL_SPECIES_NO_SLIP) {
-      bctype = GKYL_BC_EULER_NO_SLIP;
+      bctype = bc_no_slip;
     } else if (f->upper_bc[d] == GKYL_SPECIES_FIXED_FUNC) {
       bctype = GKYL_BC_FIXED_FUNC;
     }

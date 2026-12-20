@@ -13,7 +13,8 @@ typedef struct gkyl_dg_fluid_limiter gkyl_dg_fluid_limiter;
 // Input packaged as a struct
 struct gkyl_dg_fluid_limiter_inp {
   // Wave equation object, which selects the eigensystem: gkyl_wv_euler, gkyl_wv_iso_euler,
-  // gkyl_wv_sr_euler, gkyl_wv_sr_ultra_rel_euler, gkyl_wv_gr_euler or gkyl_wv_gr_ultra_rel_euler.
+  // gkyl_wv_sr_euler, gkyl_wv_sr_ultra_rel_euler, gkyl_wv_gr_euler, gkyl_wv_gr_ultra_rel_euler,
+  // gkyl_wv_mhd or gkyl_wv_sr_mhd (identity and position maps).
   const struct gkyl_wv_eqn *wv_eqn;
   const struct gkyl_basis *cbasis; // Configuration-space basis functions (polynomial order 1).
   const struct gkyl_range *range; // Range of the state array, that of the records.
@@ -35,11 +36,15 @@ struct gkyl_dg_fluid_limiter_inp {
 
 /**
  * Create the limiters of the fluid state at polynomial order 1, for every Euler-family system and
- * every geometry of the grid: the characteristic slope limiter (Cockburn & Shu 1998) and the
- * positivity limiter (Zhang & Shu 2010). The evolved state is J times the state of the system,
- * [rho, S_i, E], [rho, S_i], [D, S_i, tau] or [E, S_i], with J the Jacobian of the map of the grid,
+ * every geometry of the grid, and for Newtonian and special relativistic MHD: the characteristic
+ * slope limiter (Cockburn & Shu 1998) and the positivity limiter (Zhang & Shu 2010). The evolved
+ * state is J times the state of the system, [rho, S_i, E], [rho, S_i], [D, S_i, tau], [E, S_i],
+ * [rho, S_i, E, B_i, psi] or [D, S_i, tau, B_i, psi], with J the Jacobian of the map of the grid,
  * times sqrt(det gamma_ij) where the records carry it, and the momentum S_i with its index down in
- * the basis of the chart. Both limiters keep the cell averages of the evolved state.
+ * the basis of the chart (the magnetic field B_i of MHD takes the frames as S_i does). Both limiters
+ * keep the cell averages of the evolved state. The characteristic decomposition of MHD has the seven
+ * waves of MHD with B_n fixed and the two waves of the normal field of its divergence scheme
+ * (gkyl_mhd_frame_char_amp, gkyl_sr_mhd_frame_char_amp).
  *
  * The constant physical state of a cell is the one whose evolved state has the cell averages of the
  * cell: a density and the components of the momentum along the legs of the orthonormal frame of the
@@ -52,9 +57,11 @@ struct gkyl_dg_fluid_limiter_inp {
  * at the same point. The margin is the internal energy E - |S|^2/(2 rho) (Euler),
  * q = tau + D - sqrt(D^2 + |S|^2) (relativistic gas with a rest-mass density, with the admissible
  * set of Wu & Tang 2015) or q = E - |S| (ultra-relativistic gas); an isothermal gas has the density
- * alone. The difference of the evolved state from that of the constant physical state, first in the
- * density, then in every component together, is scaled by the largest factors that give these
- * bounds. The admissible set is a convex cone: the factor J of the state does not matter, and a
+ * alone. MHD: the internal energy E - |S|^2/(2 rho) - |B|^2/2 - psi^2/2; SR MHD: the q of the
+ * relativistic gas, a condition every admissible state meets but which does not ensure one with the
+ * magnetic field (the primitive recovery maps such a state to a nearby admissible one). The
+ * difference of the evolved state from that of the constant physical state, first in the density,
+ * then in every component together, is scaled by the largest factors that give these bounds. The admissible set is a convex cone: the factor J of the state does not matter, and a
  * state between admissible ones is admissible. The points are:
  *
  * - the 2^cdim vertices of the cell in a Cartesian basis (uniform and mapped grids), where the
