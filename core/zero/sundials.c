@@ -900,9 +900,18 @@ dom_eig_diag_func(sunrealtype t, N_Vector manynvin, N_Vector fn, sunrealtype* la
   SUNContext ctx         = gksun->sunctx; // Sundials context.
   SUNDomEigEstimator DEE = gksun->dom_eig_est; // DEE object.
 
+  if (gksun->stepper_inp->dee_by_gkeyll) {
+    // Gkeyll estimates the dominant eigenvalue (with the same function used
+    // without diagnostics); it is recorded below.
+    flag = (gksun->has_ssprk || gksun->is_extsts)
+      ? gksun->gk_dom_eig_sts_func(t, manynvin, fn, lambdaR, lambdaI, user_data, temp1, temp2, temp3)
+      : gksun->gk_dom_eig_func(t, manynvin, fn, lambdaR, lambdaI, user_data, temp1, temp2, temp3);
+    if (flag != 0)
+      return flag;
+  }
   // DEE is initialized to NULL, so on the first dom_eig call we need
   // to create and initialize this object.
-  if (DEE == NULL)
+  else if (DEE == NULL)
   {
     // Create random initial vector for power iteration.
     smanynvec_randomize(temp1, 0.5, 1.5);
@@ -931,17 +940,19 @@ dom_eig_diag_func(sunrealtype t, N_Vector manynvin, N_Vector fn, sunrealtype* la
     sundials_check_flag(&flag, "SUNDomEigEstimator_SetNumPreprocessIters", 1);
   }
 
-  // Set the linearization vector and time for the Jacobian-vector products.
-  // fn is the right-hand side the STS integrator has stored at manynvin. With
-  // ExtSTS it also contains the forcing of the outer (MRI) method, which is
-  // not part of the right-hand side given to the estimator above. In that
-  // case let the estimator evaluate the right-hand side at manynvin itself.
-  flag = SUNDomEigEstimator_SetRhsLinearizationPoint(DEE, t, manynvin, gksun->is_extsts? NULL : fn);
-  sundials_check_flag(&flag, "SUNDomEigEstimator_SetRhsLinearizationPoint", 1);
+  if (!gksun->stepper_inp->dee_by_gkeyll) {
+    // Set the linearization vector and time for the Jacobian-vector products.
+    // fn is the right-hand side the STS integrator has stored at manynvin. With
+    // ExtSTS it also contains the forcing of the outer (MRI) method, which is
+    // not part of the right-hand side given to the estimator above. In that
+    // case let the estimator evaluate the right-hand side at manynvin itself.
+    flag = SUNDomEigEstimator_SetRhsLinearizationPoint(DEE, t, manynvin, gksun->is_extsts? NULL : fn);
+    sundials_check_flag(&flag, "SUNDomEigEstimator_SetRhsLinearizationPoint", 1);
 
-  // Estimate the dominant eigenvalue with power iteration.
-  flag = SUNDomEigEstimator_Estimate(DEE, lambdaR, lambdaI);
-  sundials_check_flag(&flag, "SUNDomEigEstimator_Estimate", 1);
+    // Estimate the dominant eigenvalue with power iteration.
+    flag = SUNDomEigEstimator_Estimate(DEE, lambdaR, lambdaI);
+    sundials_check_flag(&flag, "SUNDomEigEstimator_Estimate", 1);
+  }
 
   if (gksun->stepper_inp->write_diagnostics) {
     N_Vector nvin = N_VGetSubvector_ManyVector(manynvin, 0);
@@ -1022,15 +1033,16 @@ gkyl_sundials_sts_dom_eig_init(struct gkyl_sundials *gksun,
   // Randomize the input vector (needed by DEE).
   smanynvec_randomize(nvin, 0.5, 1.5);
 
-  if (inp->dee_by_gkeyll) {
+  if (inp->write_diagnostics) {
+    // Use the diagnostic callback to estimate (with Gkeyll's or SUNDIALS'
+    // estimator) and record the eigenvalue.
+    flag = LSRKStepSetDomEigFn(arkode_mem_sts, dom_eig_diag_func);
+    sundials_check_flag(&flag, "LSRKStepSetDomEigFn (diagnostics)", 1);
+  }
+  else if (inp->dee_by_gkeyll) {
     // Gkeyll estimates the dominant eigenvalue.
     flag = LSRKStepSetDomEigFn(arkode_mem_sts, gk_dom_eig_func);
     sundials_check_flag(&flag, "LSRKStepSetDomEigFn", 1);
-  }
-  else if (inp->write_diagnostics) {
-    // Use the diagnostic callback to estimate and record the eigenvalue.
-    flag = LSRKStepSetDomEigFn(arkode_mem_sts, dom_eig_diag_func);
-    sundials_check_flag(&flag, "LSRKStepSetDomEigFn (diagnostics)", 1);
   }
   else {
     // Use the SUNDIALS estimator directly when no diagnostic callback is needed.
