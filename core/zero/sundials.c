@@ -743,6 +743,23 @@ gs_translate_gk_to_sundials_method_opsplit(enum gkyl_sundials_opsplit_method gk_
   return 0;
 }
 
+/**
+ * Error weight function for an integrator without error control. Fill the
+ * weights with zeros, instead of having ARKODE compute its default weights
+ * on every step only to multiply an error estimate that is zero.
+ *
+ * @param y State vector.
+ * @param w Vector of error weights.
+ * @param ctx User data (not used).
+ * @return Error flag (0: success).
+ */
+static int
+snvec_efun_no_error_control(N_Vector y, N_Vector w, void *ctx)
+{
+  N_VConst(SUN_RCONST(0.0), w);
+  return 0;
+}
+
 static void
 gkyl_sundials_stepper_init_ssp_rk33(struct gkyl_sundials *gksun,
   struct gkyl_sundials_stepper_inp *inp)
@@ -808,6 +825,12 @@ gkyl_sundials_stepper_init_ssp_rk33(struct gkyl_sundials *gksun,
 
   flag = ERKStepSetTable(gksun->arkode_mem_ssprk, B_ssp33);
   sundials_check_flag(&flag, "ERKStepSetTable", 1);
+
+  // The dummy embedding makes the error estimate zero, so that the CFL
+  // constraint alone sets the time step. The error weights are not needed,
+  // and hence extra vector operations by SUNDIALS for error control are avoided.
+  flag = ARKodeWFtolerances(gksun->arkode_mem_ssprk, snvec_efun_no_error_control);
+  sundials_check_flag(&flag, "ARKodeWFtolerances", 1);
 
   // Set pre/post processing methods in arkode mem.
   flag = ARKodeSetPreRhsFn(gksun->arkode_mem_ssprk, gksun->pre_process_rk_stage_ssprk_func);
