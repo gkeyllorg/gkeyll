@@ -791,7 +791,6 @@ main(int argc, char **argv)
 //      .rk_method = GKYL_SUNDIALS_METHOD_RK_SSP_3_3,
 //      .rk_method = GKYL_SUNDIALS_METHOD_LSRK_SSP_S_3,
 //      .rk_method = GKYL_SUNDIALS_METHOD_LSRK_SSP_10_4,
-//      .rk_method = GKYL_SUNDIALS_METHOD_LSRK_RKC_2,
       .relative_tolerance = 1e-5,
       .absolute_tolerance = 1e-12,
 //      .max_steps = 100000,

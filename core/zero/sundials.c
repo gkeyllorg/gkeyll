@@ -623,7 +623,8 @@ gkyl_sundials_new(bool use_gpu)
   gksun->is_first_diag_write_call = true;
 
   // Create the SUNDIALS context object.
-  SUNContext_Create(SUN_COMM_NULL, &gksun->sunctx);
+  int flag = SUNContext_Create(SUN_COMM_NULL, &gksun->sunctx);
+  sundials_check_flag(&flag, "SUNContext_Create", 1);
 
   return gksun;
 }
@@ -1378,6 +1379,7 @@ gkyl_sundials_stepper_init(struct gkyl_sundials *gksun,
     sundials_check_flag(gksun->arkode_mem_outer, "SplittingStepCreate", 0);
 
     flag = ARKodeSetUserData(gksun->arkode_mem_outer, inp->app_ctx);
+    sundials_check_flag(&flag, "ARKodeSetUserData", 1);
 
     if (inp->opsplit_method != GKYL_SUNDIALS_OPSPLIT_METHOD_NONE) {
       // Set operator split method.
@@ -1426,7 +1428,9 @@ gkyl_sundials_arkode_reset(struct gkyl_sundials *gksun, double time,
         // For ExtSTS arkode_mem_ssprk is the MRIStep (outer) memory.
         double dt_ssprk;
         flag = gksun->dfdt_ssprk_func(time, manynvin, manynvbuff, gksun->app_ctx);
+        sundials_check_flag(&flag, "dfdt_ssprk_func", 1);
         flag = gksun->cfl_stable_dt_ssprk_func(manynvin, time, &dt_ssprk, gksun->app_ctx);
+        sundials_check_flag(&flag, "cfl_stable_dt_ssprk_func", 1);
 
         // Set the initial step size of the SSP-RK stepper.
         flag = ARKodeSetInitStep(gksun->arkode_mem_ssprk, dt_ssprk);
@@ -1440,7 +1444,9 @@ gkyl_sundials_arkode_reset(struct gkyl_sundials *gksun, double time,
       else {
         double dt_init;
         flag = gksun->dfdt_func(time, manynvin, manynvbuff, gksun->app_ctx);
+        sundials_check_flag(&flag, "dfdt_func", 1);
         flag = gksun->cfl_stable_dt_func(manynvin, time, &dt_init, gksun->app_ctx);
+        sundials_check_flag(&flag, "cfl_stable_dt_func", 1);
         // Set the initial step size.
         flag = ARKodeSetInitStep(gksun->arkode_mem_ssprk, dt_init);
         sundials_check_flag(&flag, "ARKodeSetInitStep", 1);
@@ -1481,6 +1487,7 @@ gkyl_sundials_get_cfl_dt(struct gkyl_sundials *gksun)
 {
   double dt;
   int flag = gksun->cfl_stable_dt_func(0, 0, &dt, gksun->app_ctx);
+  sundials_check_flag(&flag, "cfl_stable_dt_func", 1);
   return dt;
 }
 
@@ -1489,6 +1496,7 @@ gkyl_sundials_get_cfl_dt_ssprk(struct gkyl_sundials *gksun)
 {
   double dt;
   int flag = gksun->cfl_stable_dt_ssprk_func(0, 0, &dt, gksun->app_ctx);
+  sundials_check_flag(&flag, "cfl_stable_dt_ssprk_func", 1);
   return dt;
 }
 
@@ -1497,6 +1505,7 @@ gkyl_sundials_get_cfl_dt_sts(struct gkyl_sundials *gksun)
 {
   double dt;
   int flag = gksun->cfl_stable_dt_sts_func(0, 0, &dt, gksun->app_ctx);
+  sundials_check_flag(&flag, "cfl_stable_dt_sts_func", 1);
   return dt;
 }
 
@@ -1509,26 +1518,14 @@ gkyl_sundials_evolve(struct gkyl_sundials *gksun, double t_new,
   // Call integrator to evolve the solution to time t_new.
   int flag = ARKodeEvolve(gksun->arkode_mem_outer, t_new, nvin, t_curr, ARK_ONE_STEP);
   sundials_check_flag(&flag, "ARKodeEvolve", 1);
-  if (flag != ARK_SUCCESS) {
-    fprintf(stderr, "\ngkyl_sundials_evolve: Error, ARKodeEvolve failed with flag = %d.\n", flag);
-    return flag;
-  }
 
   if (gksun->stepper_inp->print_arkode_stats) {
     printf("\n\n\nStep successful: advanced to time %g\n", *t_curr);
-    flag = ARKodePrintAllStats(gksun->arkode_mem_outer, stdout, SUN_OUTPUTFORMAT_TABLE);
-    sundials_check_flag(&flag, "ARKodePrintAllStats", 1);
-    if (flag != ARK_SUCCESS) {
-      fprintf(stderr, "\ngkyl_sundials_evolve: Error, ARKodePrintAllStats failed with flag = %d.\n", flag);
-      return flag;
-    }
+    int stat_flag = ARKodePrintAllStats(gksun->arkode_mem_outer, stdout, SUN_OUTPUTFORMAT_TABLE);
+    sundials_check_flag(&stat_flag, "ARKodePrintAllStats", 1);
     if (gksun->dom_eig_est != NULL) {
-      flag = SUNDomEigEstimator_Write(gksun->dom_eig_est, stdout);
-      sundials_check_flag(&flag, "SUNDomEigEstimator_Write", 1);
-      if (flag != ARK_SUCCESS) {
-        fprintf(stderr, "\ngkyl_sundials_evolve: Error, SUNDomEigEstimator_Write failed with flag = %d.\n", flag);
-        return flag;
-      }
+      stat_flag = SUNDomEigEstimator_Write(gksun->dom_eig_est, stdout);
+      sundials_check_flag(&stat_flag, "SUNDomEigEstimator_Write", 1);
     }
   }
 

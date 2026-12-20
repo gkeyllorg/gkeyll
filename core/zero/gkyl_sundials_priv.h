@@ -118,11 +118,15 @@ sundials_check_flag(void *flagvalue, const char *funcname, int opt)
     }
   }
   else if (opt == 1) {
-    // Check if flag != 0.
+    // Check if flag < 0. SUNDIALS uses positive flags for returns that are
+    // not errors (e.g. warnings, or reaching a stop time).
     errflag = (int*)flagvalue;
-    if (*errflag != 0) {
+    if (*errflag < 0) {
       fprintf(stderr, "\nError %s() failed with flag = %d\n", funcname, *errflag);
       assert(false);
+    }
+    if (*errflag > 0) {
+      fprintf(stderr, "\nWarning %s() returned flag = %d\n", funcname, *errflag);
     }
   }
 }
