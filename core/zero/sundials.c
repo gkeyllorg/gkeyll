@@ -1393,14 +1393,6 @@ gkyl_sundials_arkode_reset(struct gkyl_sundials *gksun, double time,
   flag = ARKodeReset(gksun->arkode_mem_outer, time, manynvin);
   sundials_check_flag(&flag, "ARKodeReset", 1);
 
-  if (gksun->has_sts) {
-    if ( !(gksun->stepper_inp->dee_by_gkeyll || gksun->stepper_inp->write_diagnostics) ) {
-      // Pass ICs to the eigenvalue estimate.
-      flag = SUNDomEigEstimator_SetInitialGuess(gksun->dom_eig_est, manynvin);
-      sundials_check_flag(&flag, "SUNDomEigEstimator_SetInitialGuess", 1);
-    }
-  }
-
   if (gksun->has_ssprk || gksun->is_extsts) {
     if (gksun->is_opsplit || gksun->is_extsts || gksun->stepper_inp->fixed_step ||
         gkyl_sundials_check_rk_method(gksun->stepper_inp->rk_method, 0, GKYL_SUNDIALS_METHOD_RK_SSP_3_3)) {
