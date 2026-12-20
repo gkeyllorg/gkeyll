@@ -226,7 +226,12 @@ snvec_scale(sunrealtype c, N_Vector x, N_Vector z)
 {
   // NOTE: we allow vectors not stepped to scale because I think this method is
   // used for copying (e.g. ycur -> yn), which is needed for some df/dt diagnostics
-  // to come out right.
+  // to come out right. Only a copy (c = 1) is allowed: a scale by another
+  // factor is the first term of a linear combination, whose other terms
+  // snvec_linear_sum skips, and it would leave the vector multiplied by c.
+  if (NV_CONTENT_GKZ(z)->not_stepped && c != SUN_RCONST(1.0))
+    return;
+
   struct gkyl_array *xarr = NV_CONTENT_GKZ(x)->arr;
   struct gkyl_array *zarr = NV_CONTENT_GKZ(z)->arr;
   struct gkyl_range *local_range = NV_CONTENT_GKZ(x)->local_range;
