@@ -12,11 +12,10 @@
 // t = 50 M, a quarter of the orbital period, with absorbing walls at r = 5 M and 15 M, beyond the
 // pericentres and apocentres of the ring's eccentric edge orbits. Twin of
 // rt_triad_gr_coord_ks_ring_orbits_1x2v (Kerr-Schild coordinates). Figures of merit (serendipity
-// p2, 25 x 16
-// x 36 cells, 506 steps): at t = 50 M the density n = M0 / sqrt(h), sqrt(h) = r / sqrt(1 - 2M/r),
-// differs from its initial projection by 7.1e-3 in relative L1 (int |n - n_0| dr / int n_0 dr) and
-// by at most 1.6e-2 of the peak density (pointwise); mass and kinetic energy change by -7.7e-3 and
-// -5.7e-3 as the eccentric edge orbits reach the absorbing walls.
+// p2, 25 x 16 x 36 cells, 506 steps): at t = 50 M the density n = M0 / sqrt(h), sqrt(h) = r /
+// sqrt(1 - 2M/r), differs from its initial projection by 7.1e-3 in relative L1 (int |n - n_0| dr /
+// int n_0 dr) and by at most 1.6e-2 of the peak density (pointwise); mass and kinetic energy change
+// by -7.7e-3 and -5.7e-3 as the eccentric edge orbits reach the absorbing walls.
 
 #include <math.h>
 #include <stdio.h>
