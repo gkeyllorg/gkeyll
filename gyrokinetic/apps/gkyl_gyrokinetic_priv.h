@@ -4673,7 +4673,7 @@ void gyrokinetic_tinteg_ops_release(gkyl_gyrokinetic_app *app);
  * whole-step function pointers, then allocate fstates, moment windows, and fdot argument storage.
  *
  * @param app App with species, moment owners, EIRENE, and operator type masks initialized.
- * @param inp Requested splitting method and ordered method list.
+ * @param inp Requested splitting method and method selections; input order is ignored.
  */
 void gyrokinetic_tinteg_ops_init(
   gkyl_gyrokinetic_app *app, const struct gkyl_gyrokinetic_time_integ *inp

@@ -625,11 +625,12 @@ struct gkyl_gyrokinetic_metadata_inp {
   int num_attributes; // Number of attributes.
 };
 
-// Ordered time integration methods; operator inputs select their stepping type.
+// Methods selected for each stepping type; input order is ignored.
 struct gkyl_gyrokinetic_time_integ {
   enum gkyl_op_splitting_method splitting_method; // Default: Lie-Trotter.
   int num_methods; // Zero selects RK SSP 3, then backward Euler if needed.
-  enum gkyl_time_stepping_method stepping_methods[GKYL_TIME_STEPPING_TYPE_COUNT]; // Ordered methods.
+  enum gkyl_time_stepping_method
+    stepping_methods[GKYL_TIME_STEPPING_TYPE_COUNT]; // One method per type.
 };
 
 // Top-level app parameters

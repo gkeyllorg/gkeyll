@@ -203,7 +203,7 @@ gyrokinetic_tinteg_ops_init(gkyl_gyrokinetic_app *app, const struct gkyl_gyrokin
     gkyl_exit("STS time stepping is not implemented yet.");
   }
 
-  app->num_step_tsmethods = 0;
+  const struct gk_time_stepper *stepper_by_tstype[GKYL_TIME_STEPPING_TYPE_COUNT] = {0};
   if (inp->num_methods) {
     uint64_t listed_tstypes = 0;
     for (int i = 0; i < inp->num_methods; ++i) {
@@ -220,21 +220,26 @@ gyrokinetic_tinteg_ops_init(gkyl_gyrokinetic_app *app, const struct gkyl_gyrokin
         gkyl_exit("Duplicate time-stepping type in the schedule.");
       }
       listed_tstypes |= tstype_bit;
-      if (active_tstypes & tstype_bit) {
-        app->step_tsmethods[app->num_step_tsmethods++] = stepper;
-      }
+      stepper_by_tstype[stepper->tstype] = stepper;
     }
     if (active_tstypes & ~listed_tstypes) {
       gkyl_exit("The time-stepping schedule omits an active operator type.");
     }
   } else {
-    if (active_tstypes & GKYL_TIME_STEPPING_TYPE_BIT(GKYL_TIME_STEPPING_TYPE_EXPLICIT)) {
-      app->step_tsmethods[app->num_step_tsmethods++] =
-        gyrokinetic_tinteg_ops_get_stepper(GKYL_TIME_STEPPING_METHOD_EXPLICIT_RK_SSP_3_3);
-    }
-    if (active_tstypes & GKYL_TIME_STEPPING_TYPE_BIT(GKYL_TIME_STEPPING_TYPE_IMPLICIT)) {
-      app->step_tsmethods[app->num_step_tsmethods++] =
-        gyrokinetic_tinteg_ops_get_stepper(GKYL_TIME_STEPPING_METHOD_IMPLICIT_BACKWARD_EULER);
+    stepper_by_tstype[GKYL_TIME_STEPPING_TYPE_EXPLICIT] =
+      gyrokinetic_tinteg_ops_get_stepper(GKYL_TIME_STEPPING_METHOD_EXPLICIT_RK_SSP_3_3);
+    stepper_by_tstype[GKYL_TIME_STEPPING_TYPE_IMPLICIT] =
+      gyrokinetic_tinteg_ops_get_stepper(GKYL_TIME_STEPPING_METHOD_IMPLICIT_BACKWARD_EULER);
+  }
+
+  // Native Lie-Trotter advances explicit then implicit, regardless of input order.
+  const enum gkyl_time_stepping_type order[] = {
+    GKYL_TIME_STEPPING_TYPE_EXPLICIT, GKYL_TIME_STEPPING_TYPE_IMPLICIT
+  };
+  app->num_step_tsmethods = 0;
+  for (int i = 0; i < sizeof order / sizeof order[0]; ++i) {
+    if (active_tstypes & GKYL_TIME_STEPPING_TYPE_BIT(order[i])) {
+      app->step_tsmethods[app->num_step_tsmethods++] = stepper_by_tstype[order[i]];
     }
   }
 
@@ -245,9 +250,7 @@ gyrokinetic_tinteg_ops_init(gkyl_gyrokinetic_app *app, const struct gkyl_gyrokin
   }
 
   if (app->num_step_tsmethods == 2) {
-    if (app->step_tsmethods[0]->tstype != GKYL_TIME_STEPPING_TYPE_EXPLICIT ||
-        app->step_tsmethods[1]->tstype != GKYL_TIME_STEPPING_TYPE_IMPLICIT ||
-        app->step_tsmethods[1]->can_reduce_dt) {
+    if (app->step_tsmethods[1]->can_reduce_dt) {
       gkyl_exit(
         "Lie-Trotter requires an explicit method followed by a fixed-duration implicit method."
       );
