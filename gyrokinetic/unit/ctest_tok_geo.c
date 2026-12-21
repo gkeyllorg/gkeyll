@@ -1617,7 +1617,7 @@ test_tok_ordered_contour_candidate_ho(void)
   TEST_CHECK(unlink(path) == 0);
 }
 
-// Follow a complete regular core loop from an off-midplane seam in both field directions.
+// Follow a complete regular core loop from an off-midplane X-point cut in both field directions.
 static void
 test_tok_closed_core_trace_ho(void)
 {
@@ -1644,17 +1644,17 @@ test_tok_closed_core_trace_ho(void)
       geo->rleft = geo->rmin = 1;
       geo->rright = geo->rmax = 3;
 
-      // Locate the seam on the outboard branch. Use the same turning-point brackets as the core mapper.
-      double zturn = 0.375, psi = sign * 0.5 * zturn * zturn, zseam = 0.125;
+      // Locate the X-point cut on the outboard branch. Use the same turning-point brackets as the core mapper.
+      double zturn = 0.375, psi = sign * 0.5 * zturn * zturn, zxptcut = 0.125;
       double roots[4], slope[4], tr[4], tz[4];
-      TEST_ASSERT(gkyl_tok_geo_R_psiZ(geo, psi, zseam, 4, roots, slope, tr, tz) == 2);
-      double rseam = fmax(roots[0], roots[1]);
+      TEST_ASSERT(gkyl_tok_geo_R_psiZ(geo, psi, zxptcut, 4, roots, slope, tr, tz) == 2);
+      double rxptcut = fmax(roots[0], roots[1]);
       double r[n], z[n];
       // The core endpoint solver returns a height on the side where roots still exist.
       double zlo = -0.6, zup = 0.6;
       tok_core_turning_points(geo, psi, &zlo, &zup);
-      TEST_ASSERT(tok_ext_build_closed_core_trace(geo, psi, zlo, zup, n, rseam, zseam, r, z));
-      TEST_CHECK(r[0] == rseam && r[n - 1] == rseam && z[0] == zseam && z[n - 1] == zseam);
+      TEST_ASSERT(tok_ext_build_closed_core_trace(geo, psi, zlo, zup, n, rxptcut, zxptcut, r, z));
+      TEST_CHECK(r[0] == rxptcut && r[n - 1] == rxptcut && z[0] == zxptcut && z[n - 1] == zxptcut);
 
       double zmin = z[0], zmax = z[0], winding = 0;
       for (int k = 0; k < n - 1; ++k) {
@@ -1664,7 +1664,7 @@ test_tok_closed_core_trace_ho(void)
         zmin = fmin(zmin, z[k]);
         zmax = fmax(zmax, z[k]);
 
-        // Each chord follows the COCOS 3 field, including the closing chord at the seam.
+        // Each chord follows the COCOS 3 field, including the closing chord at the X-point cut.
         double dr = r[k + 1] - r[k], dz = z[k + 1] - z[k];
         double offmid = off + 0.5 * dr, br = -sign * (z[k] + 0.5 * dz);
         double bz = sign * (offmid + 0.15 * offmid * offmid);
@@ -1685,11 +1685,12 @@ test_tok_closed_core_trace_ho(void)
       }
 
       // A sparse reference loop still follows both branches through the turns on this grid.
-      TEST_CHECK(tok_ext_build_closed_core_trace(geo, psi, zlo, zup, 9, rseam, zseam, r, z));
+      TEST_CHECK(tok_ext_build_closed_core_trace(geo, psi, zlo, zup, 9, rxptcut, zxptcut, r, z));
 
       // A cropped vertical interval has two distinct branches at its end and cannot close.
-      TEST_CHECK(!tok_ext_build_closed_core_trace(geo, psi, zlo, 0.25, n, rseam, zseam, r, z));
-      TEST_CHECK(!tok_ext_build_closed_core_trace(geo, psi, zlo, zup, n, rseam + 1e-3, zseam, r, z)
+      TEST_CHECK(!tok_ext_build_closed_core_trace(geo, psi, zlo, 0.25, n, rxptcut, zxptcut, r, z));
+      TEST_CHECK(
+        !tok_ext_build_closed_core_trace(geo, psi, zlo, zup, n, rxptcut + 1e-3, zxptcut, r, z)
       );
       gkyl_tok_geo_release(geo);
     }
@@ -1757,7 +1758,7 @@ test_tok_core_ray_cuts_ho(void)
           );
         }
 
-        // The ray target must also be a usable seam on the far row itself.
+        // The ray target must also be a usable X-point cut on the far row itself.
         inp.ftype = GKYL_GEOMETRY_TOKAMAK_CORE;
         double far_r[n], far_z[n];
         TEST_ASSERT(

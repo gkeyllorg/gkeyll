@@ -29,28 +29,28 @@
 static bool
 tok_xpt_trial_active(const struct gkyl_tok_geo_grid_inp *ginp)
 {
-  return ginp->relaxed_xpt_seam_optimizer_trial && ginp->relaxed_xpt_seam_trial_status;
+  return ginp->relaxed_xptcut_optimizer_trial && ginp->relaxed_xptcut_trial_status;
 }
 
 static void
 tok_xpt_trial_reject(
-  struct gkyl_tok_geo_xpt_seam_trial_status *status, enum gkyl_tok_geo_xpt_seam_trial_failure reason
+  struct gkyl_tok_geo_xptcut_trial_status *status, enum gkyl_tok_geo_xptcut_trial_failure reason
 )
 {
-  if (status->first_failure_reason == GKYL_XPT_SEAM_TRIAL_OK) {
+  if (status->first_failure_reason == GKYL_XPTCUT_TRIAL_OK) {
     status->first_failure_reason = reason;
   }
   switch (reason) {
-    case GKYL_XPT_SEAM_TRIAL_NONFINITE_MAP:
+    case GKYL_XPTCUT_TRIAL_NONFINITE_MAP:
       status->finite_map_valid = false;
       break;
-    case GKYL_XPT_SEAM_TRIAL_CELL_JACOBIAN:
+    case GKYL_XPTCUT_TRIAL_CELL_JACOBIAN:
       status->cell_jacobian_valid = false;
       break;
-    case GKYL_XPT_SEAM_TRIAL_METRIC_JACOBIAN:
+    case GKYL_XPTCUT_TRIAL_METRIC_JACOBIAN:
       status->jacobian_valid = false;
       break;
-    case GKYL_XPT_SEAM_TRIAL_REMOTE_FAILURE:
+    case GKYL_XPTCUT_TRIAL_REMOTE_FAILURE:
       break;
     default:
       break;
@@ -58,15 +58,15 @@ tok_xpt_trial_reject(
 }
 
 static bool
-tok_xpt_trial_mapping_valid(const struct gkyl_tok_geo_xpt_seam_trial_status *status)
+tok_xpt_trial_mapping_valid(const struct gkyl_tok_geo_xptcut_trial_status *status)
 {
-  return status->first_failure_reason == GKYL_XPT_SEAM_TRIAL_OK && status->contour_valid &&
+  return status->first_failure_reason == GKYL_XPTCUT_TRIAL_OK && status->contour_valid &&
          status->branch_valid && status->trace_ordering_valid && status->finite_map_valid &&
          status->cell_jacobian_valid && status->jacobian_valid;
 }
 
 static void
-tok_xpt_trial_sync_status(struct gkyl_comm *comm, struct gkyl_tok_geo_xpt_seam_trial_status *status)
+tok_xpt_trial_sync_status(struct gkyl_comm *comm, struct gkyl_tok_geo_xptcut_trial_status *status)
 {
   int64_t local_invalid[7] = {!status->contour_valid,        !status->branch_valid,
                               !status->trace_ordering_valid, !status->finite_map_valid,
@@ -80,8 +80,8 @@ tok_xpt_trial_sync_status(struct gkyl_comm *comm, struct gkyl_tok_geo_xpt_seam_t
   status->finite_map_valid = !global_invalid[3];
   status->cell_jacobian_valid = !global_invalid[4];
   status->jacobian_valid = !global_invalid[5];
-  if (status->first_failure_reason == GKYL_XPT_SEAM_TRIAL_OK &&
-      global_invalid[6] != GKYL_XPT_SEAM_TRIAL_OK) {
+  if (status->first_failure_reason == GKYL_XPTCUT_TRIAL_OK &&
+      global_invalid[6] != GKYL_XPTCUT_TRIAL_OK) {
     status->first_failure_reason = global_invalid[6];
   }
 
@@ -91,7 +91,7 @@ tok_xpt_trial_sync_status(struct gkyl_comm *comm, struct gkyl_tok_geo_xpt_seam_t
   gkyl_comm_allreduce_host(comm, GKYL_INT_64, GKYL_MAX, 1, &local_sign, &max_sign);
   if (tok_xpt_trial_mapping_valid(status)) {
     if (min_sign == 0 || min_sign != max_sign) {
-      tok_xpt_trial_reject(status, GKYL_XPT_SEAM_TRIAL_REMOTE_FAILURE);
+      tok_xpt_trial_reject(status, GKYL_XPTCUT_TRIAL_REMOTE_FAILURE);
     } else {
       status->jacobian_sign = min_sign;
     }
@@ -113,20 +113,20 @@ tok_xpt_trial_sync_status(struct gkyl_comm *comm, struct gkyl_tok_geo_xpt_seam_t
 // geometry diagnostic and do not replace that production check.
 static bool
 tok_xpt_trial_set_jacobian_sign(
-  struct gkyl_tok_geo_xpt_seam_trial_status *status, int *sign_state, double jacobian, double scale
+  struct gkyl_tok_geo_xptcut_trial_status *status, int *sign_state, double jacobian, double scale
 )
 {
   double relative = fabs(jacobian) / fmax(scale, DBL_MIN);
   if (!gkyl_is_dfinite(jacobian) || !(jacobian > 0.0) || !gkyl_is_dfinite(relative) ||
       relative <= 256.0 * DBL_EPSILON) {
-    tok_xpt_trial_reject(status, GKYL_XPT_SEAM_TRIAL_CELL_JACOBIAN);
+    tok_xpt_trial_reject(status, GKYL_XPTCUT_TRIAL_CELL_JACOBIAN);
     return false;
   }
   int sign = jacobian < 0.0 ? -1 : 1;
   if (*sign_state == 0) {
     *sign_state = sign;
   } else if (sign != *sign_state) {
-    tok_xpt_trial_reject(status, GKYL_XPT_SEAM_TRIAL_CELL_JACOBIAN);
+    tok_xpt_trial_reject(status, GKYL_XPTCUT_TRIAL_CELL_JACOBIAN);
     return false;
   }
   status->min_cell_jacobian_margin = fmin(status->min_cell_jacobian_margin, relative);
@@ -154,12 +154,12 @@ tok_xpt_trial_set_jacobian_sign(
 // had been hiding entirely.
 static bool
 tok_xpt_trial_check_cell_jacobian_magnitude(
-  struct gkyl_tok_geo_xpt_seam_trial_status *status, double jacobian, double scale
+  struct gkyl_tok_geo_xptcut_trial_status *status, double jacobian, double scale
 )
 {
   double relative = fabs(jacobian) / fmax(scale, DBL_MIN);
   if (!gkyl_is_dfinite(jacobian) || !gkyl_is_dfinite(relative) || relative <= 256.0 * DBL_EPSILON) {
-    tok_xpt_trial_reject(status, GKYL_XPT_SEAM_TRIAL_CELL_JACOBIAN);
+    tok_xpt_trial_reject(status, GKYL_XPTCUT_TRIAL_CELL_JACOBIAN);
     return false;
   }
   status->min_cell_jacobian_margin = fmin(status->min_cell_jacobian_margin, relative);
@@ -173,11 +173,11 @@ tok_xpt_trial_check_cell_jacobian_magnitude(
 // with each other -- see tok_xpt_trial_check_cell_jacobian_magnitude.
 static bool
 tok_xpt_trial_preflight_corner_map(
-  struct gk_geometry *up, struct gkyl_tok_geo_xpt_seam_trial_status *status
+  struct gk_geometry *up, struct gkyl_tok_geo_xptcut_trial_status *status
 )
 {
   if (up->basis.poly_order != 1 || up->grid.ndim != 3) {
-    tok_xpt_trial_reject(status, GKYL_XPT_SEAM_TRIAL_CELL_JACOBIAN);
+    tok_xpt_trial_reject(status, GKYL_XPTCUT_TRIAL_CELL_JACOBIAN);
     return false;
   }
 
@@ -188,7 +188,7 @@ tok_xpt_trial_preflight_corner_map(
       gkyl_array_cfetch(up->geo_corn.mc2p_nodal, gkyl_range_idx(&up->nrange_corn, iter.idx));
     if (!(p[0] > 0.0) || !gkyl_is_dfinite(p[0]) || !gkyl_is_dfinite(p[1]) ||
         !gkyl_is_dfinite(p[2])) {
-      tok_xpt_trial_reject(status, GKYL_XPT_SEAM_TRIAL_NONFINITE_MAP);
+      tok_xpt_trial_reject(status, GKYL_XPTCUT_TRIAL_NONFINITE_MAP);
       return false;
     }
   }
@@ -217,7 +217,7 @@ tok_xpt_trial_preflight_corner_map(
           gkyl_array_cfetch(up->geo_int.mc2p_nodal, gkyl_range_idx(&up->nrange_int, idx[n]));
         if (!(point[n][0] > 0.0) || !gkyl_is_dfinite(point[n][0]) ||
             !gkyl_is_dfinite(point[n][1]) || !gkyl_is_dfinite(point[n][2])) {
-          tok_xpt_trial_reject(status, GKYL_XPT_SEAM_TRIAL_NONFINITE_MAP);
+          tok_xpt_trial_reject(status, GKYL_XPTCUT_TRIAL_NONFINITE_MAP);
           return false;
         }
       }
@@ -253,7 +253,7 @@ tok_xpt_trial_preflight_corner_map(
 // divisions or square roots are evaluated.
 static bool
 tok_xpt_trial_preflight_interior_map(
-  struct gk_geometry *up, struct gkyl_tok_geo_xpt_seam_trial_status *status
+  struct gk_geometry *up, struct gkyl_tok_geo_xptcut_trial_status *status
 )
 {
   int idx[3];
@@ -277,7 +277,7 @@ tok_xpt_trial_preflight_interior_map(
         double R = map[0];
         finite = finite && R > 0.0;
         if (!finite) {
-          tok_xpt_trial_reject(status, GKYL_XPT_SEAM_TRIAL_NONFINITE_MAP);
+          tok_xpt_trial_reject(status, GKYL_XPTCUT_TRIAL_NONFINITE_MAP);
           return false;
         }
         double dR_dpsi = -(map[3] - map[6]) / (2.0 * up->dzc[0]);
@@ -292,7 +292,7 @@ tok_xpt_trial_preflight_interior_map(
                           (R * R);
         // Production clamps a finite negative pitch radicand to zero.
         if (!gkyl_is_dfinite(radicand)) {
-          tok_xpt_trial_reject(status, GKYL_XPT_SEAM_TRIAL_METRIC_JACOBIAN);
+          tok_xpt_trial_reject(status, GKYL_XPTCUT_TRIAL_METRIC_JACOBIAN);
           return false;
         }
       }
@@ -305,14 +305,14 @@ tok_xpt_trial_preflight_interior_map(
 // Keep the additional near-degeneracy screen local to each surface sweep.
 static bool
 tok_xpt_trial_check_metric_jacobian(
-  struct gkyl_tok_geo_xpt_seam_trial_status *status, int *sign_state, double jacobian, double scale
+  struct gkyl_tok_geo_xptcut_trial_status *status, int *sign_state, double jacobian, double scale
 )
 {
   double relative = fabs(jacobian) / fmax(scale, DBL_MIN);
   int sign = jacobian < 0.0 ? -1 : 1;
   if (!gkyl_is_dfinite(jacobian) || !(jacobian > 0.0) || !gkyl_is_dfinite(relative) ||
       relative <= 256.0 * DBL_EPSILON || (*sign_state != 0 && sign != *sign_state)) {
-    tok_xpt_trial_reject(status, GKYL_XPT_SEAM_TRIAL_METRIC_JACOBIAN);
+    tok_xpt_trial_reject(status, GKYL_XPTCUT_TRIAL_METRIC_JACOBIAN);
     return false;
   }
   if (*sign_state == 0) {
@@ -325,7 +325,7 @@ tok_xpt_trial_check_metric_jacobian(
 // one-sided reconstruction, divisions, or square roots.
 static bool
 tok_xpt_trial_preflight_surface_maps(
-  struct gk_geometry *up, struct gkyl_tok_geo_xpt_seam_trial_status *status
+  struct gk_geometry *up, struct gkyl_tok_geo_xptcut_trial_status *status
 )
 {
   int idx[3];
@@ -353,7 +353,7 @@ tok_xpt_trial_preflight_surface_maps(
           double R = map[0];
           finite = finite && R > 0.0;
           if (!finite) {
-            tok_xpt_trial_reject(status, GKYL_XPT_SEAM_TRIAL_NONFINITE_MAP);
+            tok_xpt_trial_reject(status, GKYL_XPTCUT_TRIAL_NONFINITE_MAP);
             return false;
           }
 
@@ -378,7 +378,7 @@ tok_xpt_trial_preflight_surface_maps(
             double g33_exact = tangent_sq + R * R * dtheta[2] * dtheta[2];
             if (!(tangent_sq > 0.0) || !(g33_exact > 0.0) || !gkyl_is_dfinite(tangent_sq) ||
                 !gkyl_is_dfinite(g33_exact)) {
-              tok_xpt_trial_reject(status, GKYL_XPT_SEAM_TRIAL_METRIC_JACOBIAN);
+              tok_xpt_trial_reject(status, GKYL_XPTCUT_TRIAL_METRIC_JACOBIAN);
               return false;
             }
             double cross_exact = dpsi[0] * hypot(sqrt(tangent_sq), R * dtheta[2]) / (R * bmag[0]);
@@ -400,7 +400,7 @@ tok_xpt_trial_preflight_surface_maps(
                               (R * R);
             // Match the finite-negative clamp in production metrics.
             if (!gkyl_is_dfinite(radicand)) {
-              tok_xpt_trial_reject(status, GKYL_XPT_SEAM_TRIAL_METRIC_JACOBIAN);
+              tok_xpt_trial_reject(status, GKYL_XPTCUT_TRIAL_METRIC_JACOBIAN);
               return false;
             }
           }
@@ -588,7 +588,7 @@ gk_geometry_tok_init(
   }
 
   bool optimizer_trial = tok_xpt_trial_active(&ginp);
-  struct gkyl_tok_geo_xpt_seam_trial_status *trial_status = ginp.relaxed_xpt_seam_trial_status;
+  struct gkyl_tok_geo_xptcut_trial_status *trial_status = ginp.relaxed_xptcut_trial_status;
   bool straight_placeholder = false, geometry_built = false;
   for (int pass = 0; pass < 2 && !geometry_built; ++pass) {
     struct gkyl_tok_geo_grid_inp pass_ginp = ginp;
@@ -597,12 +597,12 @@ gk_geometry_tok_init(
       // A rejected displacement must retain its baseline row correspondence.
       // Turning off trial flags alone would dispatch this rebuild to main's map.
       pass_ginp.redistribute_theta = true;
-      pass_ginp.relaxed_xpt_seam = false;
-      pass_ginp.relaxed_xpt_seam_delta_s_coeff = 0.0;
-      pass_ginp.relaxed_xpt_seam_sweep = false;
-      pass_ginp.relaxed_xpt_seam_optimize = false;
-      pass_ginp.relaxed_xpt_seam_optimizer_trial = false;
-      pass_ginp.relaxed_xpt_seam_trial_status = 0;
+      pass_ginp.relaxed_xptcut = false;
+      pass_ginp.relaxed_xptcut_delta_s_coeff = 0.0;
+      pass_ginp.relaxed_xptcut_sweep = false;
+      pass_ginp.relaxed_xptcut_optimize = false;
+      pass_ginp.relaxed_xptcut_optimizer_trial = false;
+      pass_ginp.relaxed_xptcut_trial_status = 0;
     }
 
     // Calculate bmag and mapc2p in cylindrical coordinates at corner,
@@ -654,7 +654,7 @@ gk_geometry_tok_init(
       if (!gkyl_calc_metric_signed_jacobian_valid(mcalc) || metric_sign == 0 ||
           (trial_status->jacobian_sign != 0 && metric_sign != trial_status->jacobian_sign) ||
           !tok_xpt_trial_interior_metric_finite(up)) {
-        tok_xpt_trial_reject(trial_status, GKYL_XPT_SEAM_TRIAL_METRIC_JACOBIAN);
+        tok_xpt_trial_reject(trial_status, GKYL_XPTCUT_TRIAL_METRIC_JACOBIAN);
       } else {
         trial_status->jacobian_sign = metric_sign;
       }
@@ -683,7 +683,7 @@ gk_geometry_tok_init(
     if (candidate_pass) {
       if (!gkyl_calc_metric_signed_jacobian_valid(mcalc) ||
           !tok_xpt_trial_surface_metric_finite(up)) {
-        tok_xpt_trial_reject(trial_status, GKYL_XPT_SEAM_TRIAL_METRIC_JACOBIAN);
+        tok_xpt_trial_reject(trial_status, GKYL_XPTCUT_TRIAL_METRIC_JACOBIAN);
       }
       tok_xpt_trial_sync_status(geometry_inp->comm, trial_status);
     }
@@ -837,8 +837,8 @@ tok_geometry_new_trial(struct gkyl_gk_geometry_inp *geometry_inp, struct tok_wal
     struct gkyl_gk_geometry_inp uniform_inp = *geometry_inp;
     uniform_inp.tok_grid_info.check_opoints =
       false; // This auxiliary grid is not the requested mapped domain.
-    uniform_inp.tok_grid_info.relaxed_xpt_seam_optimizer_trial = false;
-    uniform_inp.tok_grid_info.relaxed_xpt_seam_trial_status = 0;
+    uniform_inp.tok_grid_info.relaxed_xptcut_optimizer_trial = false;
+    uniform_inp.tok_grid_info.relaxed_xptcut_trial_status = 0;
     gk_geom_3d = gk_geometry_tok_init(&uniform_inp, true, trial);
     gk_geometry_set_position_map_bmag(&uniform_inp, gk_geom_3d);
     gkyl_gk_geometry_release(gk_geom_3d);

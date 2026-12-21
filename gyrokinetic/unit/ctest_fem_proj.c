@@ -1060,7 +1060,7 @@ fproj_repeat_dev(int order, int ny, bool biased)
   gkyl_array_copy(weight_dev, weight_ho);
   gkyl_array_copy(boundary_dev, boundary_ho);
 
-  // Exercise periodic seams and varying Dirichlet data with an internal bias.
+  // Exercise periodic interfaces and varying Dirichlet data with an internal bias.
   struct gkyl_fem_proj_bias_plane plane = {.dir = 0, .loc = 17 * grid.dx[0], .val = 0.25};
   struct gkyl_fem_proj_bias_plane_list biases = {.num_bias_plane = 1, .bp = &plane};
 

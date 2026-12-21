@@ -189,9 +189,9 @@ create_gk_block_geom(void)
               // if a usable outline ever appears in this EQDSK the declaration is refused
               // as contradictory, and every block reports TOK_GEO_WALL_NOT_ENFORCED.
               .straight_xpt_ray = true,
-              .relaxed_xpt_seam = true,
-              .relaxed_xpt_seam_optimize = false,
-              .relaxed_xpt_seam_delta_s_bound = 0.005,
+              .relaxed_xptcut = true,
+              .relaxed_xptcut_optimize = false,
+              .relaxed_xptcut_delta_s_bound = 0.005,
               .rright = rright_out,
               .rleft = 0.0,
               .rmin = 1.7,
@@ -242,9 +242,9 @@ create_gk_block_geom(void)
             (struct gkyl_tok_geo_grid_inp){
               .ftype = GKYL_GEOMETRY_TOKAMAK_DN_SOL_OUT_LO,
               .straight_xpt_ray = true,
-              .relaxed_xpt_seam = true,
-              .relaxed_xpt_seam_optimize = false,
-              .relaxed_xpt_seam_delta_s_bound = 0.005,
+              .relaxed_xptcut = true,
+              .relaxed_xptcut_optimize = false,
+              .relaxed_xptcut_delta_s_bound = 0.005,
               .rclose = 6.2, // Closest R to region of interest
               .rright = rright_out, // Closest R to outboard SOL
               .rleft = 0.0, // closest R to inboard SOL
@@ -298,9 +298,9 @@ create_gk_block_geom(void)
             (struct gkyl_tok_geo_grid_inp){
               .ftype = GKYL_GEOMETRY_TOKAMAK_DN_SOL_OUT_MID,
               .straight_xpt_ray = true,
-              .relaxed_xpt_seam = true,
-              .relaxed_xpt_seam_optimize = false,
-              .relaxed_xpt_seam_delta_s_bound = 0.005,
+              .relaxed_xptcut = true,
+              .relaxed_xptcut_optimize = false,
+              .relaxed_xptcut_delta_s_bound = 0.005,
               .rclose = 6.2, // Closest R to region of interest
               .rright = rright_out, // Closest R to outboard SOL
               .rleft = 0.0, // closest R to inboard SOL
@@ -354,9 +354,9 @@ create_gk_block_geom(void)
             (struct gkyl_tok_geo_grid_inp){
               .ftype = GKYL_GEOMETRY_TOKAMAK_DN_SOL_OUT_UP,
               .straight_xpt_ray = true,
-              .relaxed_xpt_seam = true,
-              .relaxed_xpt_seam_optimize = false,
-              .relaxed_xpt_seam_delta_s_bound = 0.005,
+              .relaxed_xptcut = true,
+              .relaxed_xptcut_optimize = false,
+              .relaxed_xptcut_delta_s_bound = 0.005,
               .rclose = 6.2, // Closest R to region of interest
               .rright = rright_out, // Closest R to outboard SOL
               .rleft = 0.0, // closest R to inboard SOL
@@ -411,9 +411,9 @@ create_gk_block_geom(void)
               .ftype = GKYL_GEOMETRY_TOKAMAK_PF_UP_R,
               .use_cubics = true, // bicubic (C1) psi for tracing, every block (2026-10-05)
               .straight_xpt_ray = true,
-              .relaxed_xpt_seam = true,
-              .relaxed_xpt_seam_optimize = false,
-              .relaxed_xpt_seam_delta_s_bound = 0.005,
+              .relaxed_xptcut = true,
+              .relaxed_xptcut_optimize = false,
+              .relaxed_xptcut_delta_s_bound = 0.005,
               .rright = rright_out,
               .rleft = 0.0,
               .rmin = 1.7,
@@ -465,9 +465,9 @@ create_gk_block_geom(void)
               .ftype = GKYL_GEOMETRY_TOKAMAK_PF_UP_L,
               .use_cubics = true, // bicubic (C1) psi for tracing, every block (2026-10-05)
               .straight_xpt_ray = true,
-              .relaxed_xpt_seam = true,
-              .relaxed_xpt_seam_optimize = false,
-              .relaxed_xpt_seam_delta_s_bound = 0.005,
+              .relaxed_xptcut = true,
+              .relaxed_xptcut_optimize = false,
+              .relaxed_xptcut_delta_s_bound = 0.005,
               .rright = rright_out,
               .rleft = 0.0,
               .rmin = 1.7,
@@ -519,9 +519,9 @@ create_gk_block_geom(void)
               .ftype = GKYL_GEOMETRY_TOKAMAK_DN_SOL_IN_UP,
               .use_cubics = true, // bicubic (C1) psi for tracing, every block (2026-10-05)
               .straight_xpt_ray = true,
-              .relaxed_xpt_seam = true,
-              .relaxed_xpt_seam_optimize = false,
-              .relaxed_xpt_seam_delta_s_bound = 0.005,
+              .relaxed_xptcut = true,
+              .relaxed_xptcut_optimize = false,
+              .relaxed_xptcut_delta_s_bound = 0.005,
               .rleft = 2.0,
               .rright = rright_out,
               .rmin = 0.0,
@@ -573,9 +573,9 @@ create_gk_block_geom(void)
               .ftype = GKYL_GEOMETRY_TOKAMAK_DN_SOL_IN_MID,
               .use_cubics = true, // bicubic (C1) psi for tracing, every block (2026-10-05)
               .straight_xpt_ray = true,
-              .relaxed_xpt_seam = true,
-              .relaxed_xpt_seam_optimize = false,
-              .relaxed_xpt_seam_delta_s_bound = 0.005,
+              .relaxed_xptcut = true,
+              .relaxed_xptcut_optimize = false,
+              .relaxed_xptcut_delta_s_bound = 0.005,
               .rleft = 2.0,
               .rright = rright_out,
               .rmin = 0.0,
@@ -627,9 +627,9 @@ create_gk_block_geom(void)
               .ftype = GKYL_GEOMETRY_TOKAMAK_DN_SOL_IN_LO,
               .use_cubics = true, // bicubic (C1) psi for tracing, every block (2026-10-05)
               .straight_xpt_ray = true,
-              .relaxed_xpt_seam = true,
-              .relaxed_xpt_seam_optimize = false,
-              .relaxed_xpt_seam_delta_s_bound = 0.005,
+              .relaxed_xptcut = true,
+              .relaxed_xptcut_optimize = false,
+              .relaxed_xptcut_delta_s_bound = 0.005,
               .rleft = 2.0,
               .rright = rright_out,
               .rmin = 0.0,
@@ -681,9 +681,9 @@ create_gk_block_geom(void)
               .ftype = GKYL_GEOMETRY_TOKAMAK_PF_LO_L,
               .use_cubics = true, // bicubic (C1) psi for tracing, every block (2026-10-05)
               .straight_xpt_ray = true,
-              .relaxed_xpt_seam = true,
-              .relaxed_xpt_seam_optimize = false,
-              .relaxed_xpt_seam_delta_s_bound = 0.005,
+              .relaxed_xptcut = true,
+              .relaxed_xptcut_optimize = false,
+              .relaxed_xptcut_delta_s_bound = 0.005,
               .rright = rright_out,
               .rleft = 0.0,
               .rmin = 1.7,
@@ -734,9 +734,9 @@ create_gk_block_geom(void)
             (struct gkyl_tok_geo_grid_inp){
               .ftype = GKYL_GEOMETRY_TOKAMAK_CORE_R,
               .straight_xpt_ray = true,
-              .relaxed_xpt_seam = true,
-              .relaxed_xpt_seam_optimize = false,
-              .relaxed_xpt_seam_delta_s_bound = 0.005,
+              .relaxed_xptcut = true,
+              .relaxed_xptcut_optimize = false,
+              .relaxed_xptcut_delta_s_bound = 0.005,
               .rclose = 6.2, // Closest R to region of interest
               .rright = rright_out, // Closest R to outboard SOL
               .rleft = 2.0, // closest R to inboard SOL
@@ -785,9 +785,9 @@ create_gk_block_geom(void)
             (struct gkyl_tok_geo_grid_inp){
               .ftype = GKYL_GEOMETRY_TOKAMAK_CORE_L,
               .straight_xpt_ray = true,
-              .relaxed_xpt_seam = true,
-              .relaxed_xpt_seam_optimize = false,
-              .relaxed_xpt_seam_delta_s_bound = 0.005,
+              .relaxed_xptcut = true,
+              .relaxed_xptcut_optimize = false,
+              .relaxed_xptcut_delta_s_bound = 0.005,
               .rclose = 0.0, // Closest R to region of interest
               .rright = rright_out, // Closest R to outboard SOL
               .rleft = 2.0, // closest R to inboard SOL

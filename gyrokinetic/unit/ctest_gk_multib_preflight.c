@@ -144,7 +144,7 @@ test_mixed_unshared_ho(void)
 // builder. Here extended participation is requested explicitly with
 // redistribute_theta; straight_xpt_ray alone uses main's reviewed construction.
 // Historically 3-of-6 straight_xpt_ray -- asdex's and tcv's deliberate
-// declaration -- is a supported configuration.  The measured stake: the same seam is 7.7e-05
+// declaration -- is a supported configuration.  The measured stake: the same X-point cut is 7.7e-05
 // (asdex) / 3.1e-03 (tcv) cells with the row shared and 0.83 / 2.04 cells
 // without it, against a 0.01 cell tolerance.
 static void

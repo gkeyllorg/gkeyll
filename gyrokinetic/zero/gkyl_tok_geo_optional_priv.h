@@ -34,8 +34,7 @@ static inline bool
 tok_optional_requested(const struct gkyl_tok_geo_grid_inp *inp)
 {
   return inp->redistribute_theta || inp->extend_to_limiter || inp->enforce_wall ||
-         inp->relaxed_xpt_seam || inp->relaxed_xpt_seam_optimize ||
-         inp->relaxed_xpt_seam_optimizer_trial;
+         inp->relaxed_xptcut || inp->relaxed_xptcut_optimize || inp->relaxed_xptcut_optimizer_trial;
 }
 
 static inline bool

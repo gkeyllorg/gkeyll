@@ -1941,7 +1941,7 @@ tok_check_leg_ray_pair(enum gkyl_tok_geo_type first, enum gkyl_tok_geo_type seco
   double plate_z = upper_pf ? 1.4 : -1.4;
   for (int cocos = 1; cocos <= 3; cocos += 2) {
     enum { npsi = 2 };
-    double seam[npsi + 1][2], face_seam[2 * npsi][2], length[2][npsi + 1] = {0};
+    double xptcut[npsi + 1][2], face_xptcut[2 * npsi][2], length[2][npsi + 1] = {0};
     double width[2], shared_theta = 0;
     for (int leg = 0; leg <= 1; ++leg) {
       struct gkyl_gk_geometry_inp inp = {
@@ -2004,10 +2004,10 @@ tok_check_leg_ray_pair(enum gkyl_tok_geo_type first, enum gkyl_tok_geo_type seco
       gkyl_tok_geo_set_extent(&inp.tok_grid_info, tok, &lower[2], &upper[2]);
 
       // Both legs must report the same theta at the cut. The other end is a plate or the SOL midplane.
-      bool seam_first = (pf ? (upper_pf == (bool)leg) : (outer != leg)) ==
-                        (tok->theta_orientation > 0);
+      bool xptcut_first = (pf ? (upper_pf == (bool)leg) : (outer != leg)) ==
+                          (tok->theta_orientation > 0);
       width[leg] = upper[2] - lower[2];
-      double cut = seam_first ? lower[2] : upper[2], fixed = seam_first ? upper[2] : lower[2];
+      double cut = xptcut_first ? lower[2] : upper[2], fixed = xptcut_first ? upper[2] : lower[2];
       if (!leg) {
         shared_theta = cut;
       } else {
@@ -2016,7 +2016,7 @@ tok_check_leg_ray_pair(enum gkyl_tok_geo_type first, enum gkyl_tok_geo_type seco
       if (!pf && !leg) {
         TEST_CHECK(fixed == 0);
       } else {
-        TEST_CHECK(fabs(fixed - (seam_first ? M_PI : -M_PI)) < 2e-14);
+        TEST_CHECK(fabs(fixed - (xptcut_first ? M_PI : -M_PI)) < 2e-14);
       }
 
       gkyl_rect_grid_init(&inp.grid, 3, lower, upper, (int[]){npsi, 1, pf ? 32 : 8});
@@ -2059,14 +2059,14 @@ tok_check_leg_ray_pair(enum gkyl_tok_geo_type first, enum gkyl_tok_geo_type seco
             phi_start = rz[2];
           }
           prev = rz;
-          if (it == (seam_first ? range->lower[2] : range->upper[2])) {
+          if (it == (xptcut_first ? range->lower[2] : range->upper[2])) {
             if (!leg) {
-              memcpy(seam[row], rz, sizeof seam[row]);
+              memcpy(xptcut[row], rz, sizeof xptcut[row]);
             } else {
-              TEST_CHECK(hypot(seam[row][0] - rz[0], seam[row][1] - rz[1]) < 1e-12);
+              TEST_CHECK(hypot(xptcut[row][0] - rz[0], xptcut[row][1] - rz[1]) < 1e-12);
             }
           }
-          if (it == (seam_first ? range->upper[2] : range->lower[2])) {
+          if (it == (xptcut_first ? range->upper[2] : range->lower[2])) {
             double end_z = (pf || leg) ? plate_z : tok->zmaxis;
             if (upper_pf && !leg) {
               end_z = inp.tok_grid_info.zmax_left;
@@ -2094,17 +2094,17 @@ tok_check_leg_ray_pair(enum gkyl_tok_geo_type first, enum gkyl_tok_geo_type seco
       const double *rx = tok->use_cubics ? tok->efit->Rxpt_cubic : tok->efit->Rxpt;
       const double *zx = tok->use_cubics ? tok->efit->Zxpt_cubic : tok->efit->Zxpt;
       int null = upper_pf ? 1 : 0;
-      TEST_CHECK(hypot(seam[0][0] - rx[null], seam[0][1] - zx[null]) < 1e-12);
+      TEST_CHECK(hypot(xptcut[0][0] - rx[null], xptcut[0][1] - zx[null]) < 1e-12);
       if (pf) {
-        TEST_CHECK(upper_pf ? seam[2][1] > zx[null] : seam[2][1] < zx[null]);
+        TEST_CHECK(upper_pf ? xptcut[2][1] > zx[null] : xptcut[2][1] < zx[null]);
       } else {
-        TEST_CHECK(outer == (seam[2][0] > rx[null]));
+        TEST_CHECK(outer == (xptcut[2][0] > rx[null]));
       }
 
       // Theta-face quadrature uses intermediate flux levels distinct from all three corner rows.
       const struct gkyl_range *face = &geo->nrange_surf[2];
       for (int ip = face->lower[0]; ip <= face->upper[0]; ++ip) {
-        int idx[] = {ip, face->lower[1], seam_first ? face->lower[2] : face->upper[2]};
+        int idx[] = {ip, face->lower[1], xptcut_first ? face->lower[2] : face->upper[2]};
         const double *rz =
           gkyl_array_cfetch(geo->geo_surf[2].mc2p_nodal_fd, gkyl_range_idx(face, idx));
         double flux[4], psi = node_coordinate(sep, inp.grid.dx[0], ip - face->lower[0], true);
@@ -2113,9 +2113,9 @@ tok_check_leg_ray_pair(enum gkyl_tok_geo_type first, enum gkyl_tok_geo_type seco
         int k = ip - face->lower[0];
         TEST_ASSERT(k < 2 * npsi);
         if (!leg) {
-          memcpy(face_seam[k], rz, sizeof face_seam[k]);
+          memcpy(face_xptcut[k], rz, sizeof face_xptcut[k]);
         } else {
-          TEST_CHECK(hypot(rz[0] - face_seam[k][0], rz[1] - face_seam[k][1]) < 1e-11);
+          TEST_CHECK(hypot(rz[0] - face_xptcut[k][0], rz[1] - face_xptcut[k][1]) < 1e-11);
         }
       }
 
@@ -2160,7 +2160,7 @@ test_tok_full_dn_sol_rays_ho(void)
   };
   for (int outer = 0; outer <= 1; ++outer) {
     for (int cocos = 1; cocos <= 3; cocos += 2) {
-      double seam[2][3][2], face_seam[2][4][2], length[3][3] = {0};
+      double xptcut[2][3][2], face_xptcut[2][4][2], length[3][3] = {0};
       double width[3], middle_cut[2];
       for (int block = 0; block < 3; ++block) {
         struct gkyl_gk_geometry_inp inp = {
@@ -2260,9 +2260,9 @@ test_tok_full_dn_sol_rays_ho(void)
             // The middle block supplies the two reference cuts. Compare the legs at the same flux.
             bool high = (it == range->upper[2]) == upward;
             if (block == 0) {
-              memcpy(seam[high][row], rz, sizeof seam[high][row]);
+              memcpy(xptcut[high][row], rz, sizeof xptcut[high][row]);
             } else if (high == (block == 1)) {
-              const double *cut = seam[block - 1][row];
+              const double *cut = xptcut[block - 1][row];
               TEST_CHECK(hypot(rz[0] - cut[0], rz[1] - cut[1]) < 1e-12);
             } else {
               double plate_z = high ? inp.tok_grid_info.zmax : inp.tok_grid_info.zmin;
@@ -2287,7 +2287,7 @@ test_tok_full_dn_sol_rays_ho(void)
           if (block && side != block - 1) {
             continue;
           }
-          double *x = seam[side][0];
+          double *x = xptcut[side][0];
           const double *rx = tok->use_cubics ? tok->efit->Rxpt_cubic : tok->efit->Rxpt;
           const double *zx = tok->use_cubics ? tok->efit->Zxpt_cubic : tok->efit->Zxpt;
           TEST_CHECK(hypot(x[0] - rx[side], x[1] - zx[side]) < 1e-12);
@@ -2303,9 +2303,9 @@ test_tok_full_dn_sol_rays_ho(void)
             int k = ip - face->lower[0];
             TEST_ASSERT(k < 4);
             if (block == 0) {
-              memcpy(face_seam[side][k], rz, sizeof face_seam[side][k]);
+              memcpy(face_xptcut[side][k], rz, sizeof face_xptcut[side][k]);
             } else {
-              const double *cut = face_seam[side][k];
+              const double *cut = face_xptcut[side][k];
               TEST_CHECK(hypot(rz[0] - cut[0], rz[1] - cut[1]) < 1e-11);
             }
           }
@@ -2864,9 +2864,9 @@ test_tok_full_dn_shared_separatrix_ho(void)
   tok_check_dn_shared_separatrices(false);
 }
 
-// Follow a complete core circuit and compare its two copies of the straight-ray seam.
+// Follow a complete core circuit and compare its two copies of the straight-ray X-point cut.
 static void
-test_tok_lsn_core_seam_ho(void)
+test_tok_lsn_core_xptcut_ho(void)
 {
   for (int cubic = 0; cubic <= 1; ++cubic) {
     for (int cocos = 1; cocos <= 3; cocos += 2) {
@@ -2968,7 +2968,7 @@ test_tok_lsn_core_seam_ho(void)
         }
       }
 
-      // The seam winding at the face quadrature fluxes must reproduce the signed safety factor.
+      // The X-point cut winding at the face quadrature fluxes must reproduce the signed safety factor.
       tok_check_q_phase(geo);
       if (cubic && cocos == 1) {
         // Cropping theta must preserve the phase on the overlapping part of each full circuit.
@@ -5678,7 +5678,7 @@ TEST_LIST = {
   {"test_tok_lsn_shared_separatrix_ho", test_tok_lsn_shared_separatrix_ho},
   {"test_tok_half_dn_shared_separatrix_ho", test_tok_half_dn_shared_separatrix_ho},
   {"test_tok_full_dn_shared_separatrix_ho", test_tok_full_dn_shared_separatrix_ho},
-  {"test_tok_lsn_core_seam_ho", test_tok_lsn_core_seam_ho},
+  {"test_tok_lsn_core_xptcut_ho", test_tok_lsn_core_xptcut_ho},
   {"test_tok_upper_pf_ray_placement_ho", test_tok_upper_pf_ray_placement_ho},
   {"test_tok_pf_ray_placement_ho", test_tok_pf_ray_placement_ho},
   {"test_tok_lsn_upper_trace_ho", test_tok_lsn_upper_trace_ho},

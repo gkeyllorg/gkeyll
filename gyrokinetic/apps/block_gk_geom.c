@@ -92,16 +92,16 @@ gkyl_gk_block_geom_reset_block_extents(
 }
 
 void
-gkyl_gk_block_geom_apply_xpt_seam_selection(
+gkyl_gk_block_geom_apply_xptcut_selection(
   struct gkyl_gk_block_geom *bgeom, int bidx, double coefficient, double bound
 )
 {
   struct gkyl_gk_block_geom_info *bgi = &bgeom->blocks[bidx];
   struct gkyl_tok_geo_grid_inp *inp = &bgi->geometry.tok_grid_info;
-  inp->relaxed_xpt_seam = true;
-  inp->relaxed_xpt_seam_sweep = true;
-  inp->relaxed_xpt_seam_delta_s_coeff = coefficient;
-  inp->relaxed_xpt_seam_delta_s_bound = bound;
+  inp->relaxed_xptcut = true;
+  inp->relaxed_xptcut_sweep = true;
+  inp->relaxed_xptcut_delta_s_coeff = coefficient;
+  inp->relaxed_xptcut_delta_s_bound = bound;
 }
 
 const struct gkyl_gk_block_geom_info *
@@ -161,7 +161,7 @@ gkyl_gk_block_geom_shared_sep_row_status(
 // with two qualifying radial edges is reported as not covered rather than
 // guessing which of them carries its separatrix row.
 static bool
-gk_block_geom_seam_row_is_shared(
+gk_block_geom_xptcut_row_is_shared(
   const struct gkyl_gk_block_geom *bgeom, int legacy_bid, int peer_bid
 )
 {
@@ -207,7 +207,7 @@ gk_block_geom_seam_row_is_shared(
 // gkyl_tok_geo_uses_extended_construction() rather than being restated, so
 // the two cannot drift.
 static int
-gk_block_geom_check_seam_participation(
+gk_block_geom_check_xptcut_participation(
   const struct gkyl_gk_block_geom *bgeom, int *interfaces_examined, int *mixed, int *unshared
 )
 {
@@ -221,13 +221,14 @@ gk_block_geom_check_seam_participation(
   // actually examined.
   if (diag) {
     fprintf(
-      stdout, "TOK_SEAM_PARTICIPATION_DIAG num_blocks=%d ndim=%d\n", bgeom->num_blocks, bgeom->ndim
+      stdout, "TOK_XPTCUT_PARTICIPATION_DIAG num_blocks=%d ndim=%d\n", bgeom->num_blocks,
+      bgeom->ndim
     );
     for (int i = 0; i < bgeom->num_blocks; ++i) {
       const struct gkyl_gk_block_geom_info *bi = &bgeom->blocks[i];
       fprintf(
         stdout,
-        "TOK_SEAM_PARTICIPATION_DIAG block=%d geometry_id=%d ftype=%d "
+        "TOK_XPTCUT_PARTICIPATION_DIAG block=%d geometry_id=%d ftype=%d "
         "straight_xpt_ray=%d half_domain=%d extended=%d\n",
         i, (int)bi->geometry.geometry_id, (int)bi->geometry.tok_grid_info.ftype,
         (int)bi->geometry.tok_grid_info.straight_xpt_ray,
@@ -238,8 +239,9 @@ gk_block_geom_check_seam_participation(
         for (int e = 0; e < 2; ++e) {
           const struct gkyl_target_edge *te = &bgeom->btopo->conn[i].connections[d][e];
           fprintf(
-            stdout, "TOK_SEAM_PARTICIPATION_DIAG   block=%d dir=%d edge=%s -> bid=%d edgekind=%d\n",
-            i, d, e ? "upper" : "lower", te->bid, (int)te->edge
+            stdout,
+            "TOK_XPTCUT_PARTICIPATION_DIAG   block=%d dir=%d edge=%s -> bid=%d edgekind=%d\n", i, d,
+            e ? "upper" : "lower", te->bid, (int)te->edge
           );
         }
       }
@@ -283,14 +285,14 @@ gk_block_geom_check_seam_participation(
         // Mixed participation misparameterizes the shared row only if the two
         // sides do not trace the same curve. Report the interface either way;
         // fail only on those.
-        bool shared_row = gk_block_geom_seam_row_is_shared(bgeom, ext_i ? j : i, ext_i ? i : j);
+        bool shared_row = gk_block_geom_xptcut_row_is_shared(bgeom, ext_i ? j : i, ext_i ? i : j);
 
         if (verbose && nmixed == 0) {
           fprintf(
-            stdout, "TOK_SEAM_PARTICIPATION mixed extended construction across a declared "
+            stdout, "TOK_XPTCUT_PARTICIPATION mixed extended construction across a declared "
                     "interface: the blocks may parameterize their shared row "
                     "differently. Uniform participation is a declaration check; "
-                    "constructed seam alignment and interior ordering still need "
+                    "constructed X-point cut alignment and interior ordering still need "
                     "validation.\n"
           );
         }
@@ -298,7 +300,7 @@ gk_block_geom_check_seam_participation(
         if (verbose || !shared_row) {
           fprintf(
             shared_row ? stdout : stderr,
-            "TOK_SEAM_PARTICIPATION block=%d ftype=%d extended=%d <-> block=%d "
+            "TOK_XPTCUT_PARTICIPATION block=%d ftype=%d extended=%d <-> block=%d "
             "ftype=%d extended=%d dir=%d edge=%s shared_row=%d\n",
             i, (int)bi->geometry.tok_grid_info.ftype, (int)ext_i, j,
             (int)bj->geometry.tok_grid_info.ftype, (int)ext_j, d, e ? "upper" : "lower",
@@ -315,8 +317,8 @@ gk_block_geom_check_seam_participation(
 
   if (diag) {
     fprintf(
-      stdout, "TOK_SEAM_PARTICIPATION_DIAG interfaces_examined=%d mixed=%d unshared=%d\n", nchecked,
-      nmixed, nunshared
+      stdout, "TOK_XPTCUT_PARTICIPATION_DIAG interfaces_examined=%d mixed=%d unshared=%d\n",
+      nchecked, nmixed, nunshared
     );
   }
 
@@ -327,7 +329,7 @@ gk_block_geom_check_seam_participation(
   if (verbose && nmixed > nunshared) {
     fprintf(
       stdout,
-      "TOK_SEAM_PARTICIPATION %d of %d mixed interface(s) trace the same curve "
+      "TOK_XPTCUT_PARTICIPATION %d of %d mixed interface(s) trace the same curve "
       "on both sides; those cannot be misparameterized by the declaration and "
       "do not fail\n",
       nmixed - nunshared, nmixed
@@ -337,7 +339,7 @@ gk_block_geom_check_seam_participation(
   if (nunshared > 0) {
     fprintf(
       stderr,
-      "TOK_SEAM_PARTICIPATION %d mixed interface(s) do not trace the same "
+      "TOK_XPTCUT_PARTICIPATION %d mixed interface(s) do not trace the same "
       "curve on both sides; failing\n",
       nunshared
     );
@@ -457,8 +459,9 @@ gk_block_geom_check_consistency(
   }
 
   // Participation diagnostics remain useful even when topology is invalid.
-  int seam_ok = gk_block_geom_check_seam_participation(bgeom, interfaces_examined, mixed, unshared);
-  return topo_ok && seam_ok;
+  int xptcut_ok =
+    gk_block_geom_check_xptcut_participation(bgeom, interfaces_examined, mixed, unshared);
+  return topo_ok && xptcut_ok;
 }
 
 bool

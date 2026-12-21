@@ -187,21 +187,21 @@ struct gkyl_tok_geo {
 
 // Inputs to create a new GK geometry creation object
 
-enum gkyl_tok_geo_xpt_seam_trial_failure {
-  GKYL_XPT_SEAM_TRIAL_OK = 0,
-  GKYL_XPT_SEAM_TRIAL_INVALID_PARAMETER,
-  GKYL_XPT_SEAM_TRIAL_CONTOUR,
-  GKYL_XPT_SEAM_TRIAL_BRANCH,
-  GKYL_XPT_SEAM_TRIAL_TRACE_ORDERING,
-  GKYL_XPT_SEAM_TRIAL_NONFINITE_MAP,
-  GKYL_XPT_SEAM_TRIAL_CELL_JACOBIAN,
-  GKYL_XPT_SEAM_TRIAL_METRIC_JACOBIAN,
-  GKYL_XPT_SEAM_TRIAL_REMOTE_FAILURE
+enum gkyl_tok_geo_xptcut_trial_failure {
+  GKYL_XPTCUT_TRIAL_OK = 0,
+  GKYL_XPTCUT_TRIAL_INVALID_PARAMETER,
+  GKYL_XPTCUT_TRIAL_CONTOUR,
+  GKYL_XPTCUT_TRIAL_BRANCH,
+  GKYL_XPTCUT_TRIAL_TRACE_ORDERING,
+  GKYL_XPTCUT_TRIAL_NONFINITE_MAP,
+  GKYL_XPTCUT_TRIAL_CELL_JACOBIAN,
+  GKYL_XPTCUT_TRIAL_METRIC_JACOBIAN,
+  GKYL_XPTCUT_TRIAL_REMOTE_FAILURE
 };
 
 // Status shared by one diagnostic optimizer trial and the mapping/metric
 // builders. Applications should leave the corresponding trial pointer unset.
-struct gkyl_tok_geo_xpt_seam_trial_status {
+struct gkyl_tok_geo_xptcut_trial_status {
   bool contour_valid;
   bool branch_valid;
   bool trace_ordering_valid;
@@ -265,24 +265,24 @@ struct gkyl_tok_geo_grid_inp {
   bool check_opoints; // Internal: finish multiblock O-point validation after resolving built-in maps.
   bool
     redistribute_theta; // Opt in to retained radial-row redistribution for straight_xpt_ray (components 4--6).
-  bool relaxed_xpt_seam; // Route supported half-domain X-point seams through
+  bool relaxed_xptcut; // Route supported half-domain X-point cuts through
     // the delta-s parameterization. The initial mode
     // enforces delta_s=0 and is exactly the straight ray.
-  bool relaxed_xpt_seam_sweep; // Master enable for a nonzero delta-s: with
-    // this false, relaxed_xpt_seam_delta_s_coeff
-    // is ignored and the seam stays exactly the
+  bool relaxed_xptcut_sweep; // Master enable for a nonzero delta-s: with
+    // this false, relaxed_xptcut_delta_s_coeff
+    // is ignored and the X-point cut stays exactly the
     // straight ray regardless of its value. Used
     // both for diagnostic-only sweeps/trials and,
     // once a coefficient has been selected and
     // guard-checked, for the applied production
     // choice -- it does not by itself imply
     // either.
-  double relaxed_xpt_seam_delta_s_coeff; // Peak B1 coefficient [m].
-  double relaxed_xpt_seam_delta_s_bound; // Hard displacement bound [m].
-  bool relaxed_xpt_seam_optimize; // Run the diagnostic bounded optimizer.
-  bool relaxed_xpt_seam_optimizer_trial; // Internal trial marker.
-  struct gkyl_tok_geo_xpt_seam_trial_status
-    *relaxed_xpt_seam_trial_status; // Internal trial status; otherwise NULL.
+  double relaxed_xptcut_delta_s_coeff; // Peak B1 coefficient [m].
+  double relaxed_xptcut_delta_s_bound; // Hard displacement bound [m].
+  bool relaxed_xptcut_optimize; // Run the diagnostic bounded optimizer.
+  bool relaxed_xptcut_optimizer_trial; // Internal trial marker.
+  struct gkyl_tok_geo_xptcut_trial_status
+    *relaxed_xptcut_trial_status; // Internal trial status; otherwise NULL.
 
   // Parameters for root finder: leave unset to use defaults
   struct {
@@ -296,7 +296,7 @@ struct gkyl_tok_geo_grid_inp {
   } quad_param;
   bool straight_core_xpt_ray; // Use the X-point ray mapping on CORE_L and CORE_R.
   bool
-    straight_xpt_ray; // Use straight X-point rays for the LSN core seam and split core, PF and DN SOL blocks.
+    straight_xpt_ray; // Use straight X-point rays for the LSN core X-point cut and split core, PF and DN SOL blocks.
   // Split core, DN SOL and PF blocks use the rays to trace each row and place their cuts at the separatrix arc fractions.
 
   // Normalized separatrix interval assigned by the extent query, ordered as for outward-increasing psi.
@@ -538,7 +538,7 @@ struct gkyl_tok_geo_stat gkyl_tok_geo_get_stat(const struct gkyl_tok_geo *geo);
  * agree with.  The extended path reparameterizes a block's separatrix row (the
  * theta ladder, and the |grad psi| poloidal measure) while the legacy path does
  * not, so two blocks that share that row and disagree about taking it will
- * place different nodes along it -- a seam error that is invisible per block
+ * place different nodes along it -- an X-point cut error that is invisible per block
  * and grows with resolution.  A multiblock consistency check needs to ask this
  * question of both sides of an interface, so the predicate lives here rather
  * than being restated where it is checked.

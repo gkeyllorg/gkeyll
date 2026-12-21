@@ -41,11 +41,11 @@ struct tok_arc_cache_slot {
   unsigned long used; // Last-access counter used for least-recently-used replacement.
 };
 
-// Inputs determining a chain cut within one equilibrium operation.
-struct tok_ext_cut_key {
+// Inputs determining a chain X-point cut within one equilibrium operation.
+struct tok_ext_xptcut_key {
   double psisep; // Separatrix flux for the active equilibrium.
   double psi0; // Reference flux defining the X-point rays; zero for separatrix keys.
-  double psi; // Flux surface whose chain cuts are requested.
+  double psi; // Flux surface whose chain X-point cuts are requested.
   double rleft; // Inboard radial root-selection reference [m].
   double rright; // Outboard radial root-selection reference [m].
   double zmin; // General lower vertical bound [m].
@@ -62,12 +62,13 @@ struct tok_ext_cut_key {
   bool plate_spec; // Whether plate callbacks specify the material endpoints.
 };
 
-// Cached chain cut coordinates and their replacement state.
-struct tok_ext_cut_slot {
-  struct tok_ext_cut_key key; // Inputs identifying the cached chain cuts.
-  bool valid; // Whether the cuts or separatrix fractions were computed successfully.
-  double r[TOK_EXT_CHAIN_MAX + 1]; // Cut radii [m], or normalized arcs in the separatrix cache.
-  double z[TOK_EXT_CHAIN_MAX + 1]; // Cut heights [m]; unused for separatrix fractions.
+// Cached chain X-point cut coordinates and their replacement state.
+struct tok_ext_xptcut_slot {
+  struct tok_ext_xptcut_key key; // Inputs identifying the cached chain X-point cuts.
+  bool valid; // Whether the X-point cuts or separatrix fractions were computed successfully.
+  double
+    r[TOK_EXT_CHAIN_MAX + 1]; // X-point cut radii [m], or normalized arcs in the separatrix cache.
+  double z[TOK_EXT_CHAIN_MAX + 1]; // X-point cut heights [m]; unused for separatrix fractions.
   unsigned long used; // Last-access counter used for least-recently-used replacement.
 };
 
@@ -92,9 +93,11 @@ struct tok_optional_workspace {
   struct tok_arc_cache_slot arc_cache[4]; // Refined contour arcs reused within this operation.
   unsigned long arc_cache_clock; // Last-access counter shared by the arc-cache slots.
   struct tok_leaves chain_leaves[TOK_EXT_CHAIN_MAX]; // Owned refinements of the current chain row.
-  struct tok_ext_cut_slot *cut_table; // Owned, lazily allocated table of off-separatrix cuts.
-  struct tok_ext_cut_slot cut_sep_cache[4]; // Separatrix arc fractions defining chain cuts.
-  unsigned long cut_clock; // Last-access counter shared by both cut caches.
+  struct tok_ext_xptcut_slot
+    *xptcut_table; // Owned, lazily allocated table of off-separatrix X-point cuts.
+  struct tok_ext_xptcut_slot
+    xptcut_sep_cache[4]; // Separatrix arc fractions defining chain X-point cuts.
+  unsigned long xptcut_clock; // Last-access counter shared by both X-point cut caches.
   struct tok_lsn_row lsn_row; // Owned current LSN trace, cumulative arc and toroidal phase.
 };
 
@@ -170,9 +173,9 @@ tok_wall_trial_on_movable_side(const struct tok_wall_trial *trial, double x, dou
 
 // Lower bound on the slope of the separatrix->far-boundary correspondence, as
 // the weight of an identity map blended into the nearest-point projection.
-// Raising it widens the collapsed seam cells that nearest-point projection
+// Raising it widens the collapsed X-point cut cells that nearest-point projection
 // produces near an X point -- 0.25 lifts the thinnest cell of the outboard-SOL
-// seam column by an order of magnitude on shots 204965/204995/204997 -- but it
+// X-point cut column by an order of magnitude on shots 204965/204995/204997 -- but it
 // perturbs the correspondence on every half-domain block, so it stays at the
 // validated value.
 static double
@@ -182,45 +185,45 @@ tok_trace_corr_identity_fraction(void)
 }
 
 static bool
-tok_xpt_seam_optimizer_trial(const struct gkyl_tok_geo_grid_inp *inp)
+tok_xptcut_optimizer_trial(const struct gkyl_tok_geo_grid_inp *inp)
 {
-  return inp->relaxed_xpt_seam_optimizer_trial && inp->relaxed_xpt_seam_trial_status;
+  return inp->relaxed_xptcut_optimizer_trial && inp->relaxed_xptcut_trial_status;
 }
 
 static void
-tok_xpt_seam_trial_reject(
-  const struct gkyl_tok_geo_grid_inp *inp, enum gkyl_tok_geo_xpt_seam_trial_failure reason
+tok_xptcut_trial_reject(
+  const struct gkyl_tok_geo_grid_inp *inp, enum gkyl_tok_geo_xptcut_trial_failure reason
 )
 {
-  if (!tok_xpt_seam_optimizer_trial(inp)) {
+  if (!tok_xptcut_optimizer_trial(inp)) {
     return;
   }
-  struct gkyl_tok_geo_xpt_seam_trial_status *status = inp->relaxed_xpt_seam_trial_status;
-  if (status->first_failure_reason == GKYL_XPT_SEAM_TRIAL_OK) {
+  struct gkyl_tok_geo_xptcut_trial_status *status = inp->relaxed_xptcut_trial_status;
+  if (status->first_failure_reason == GKYL_XPTCUT_TRIAL_OK) {
     status->first_failure_reason = reason;
   }
   switch (reason) {
-    case GKYL_XPT_SEAM_TRIAL_CONTOUR:
+    case GKYL_XPTCUT_TRIAL_CONTOUR:
       status->contour_valid = false;
       break;
-    case GKYL_XPT_SEAM_TRIAL_BRANCH:
+    case GKYL_XPTCUT_TRIAL_BRANCH:
       status->branch_valid = false;
       break;
-    case GKYL_XPT_SEAM_TRIAL_TRACE_ORDERING:
+    case GKYL_XPTCUT_TRIAL_TRACE_ORDERING:
       status->trace_ordering_valid = false;
       break;
-    case GKYL_XPT_SEAM_TRIAL_NONFINITE_MAP:
+    case GKYL_XPTCUT_TRIAL_NONFINITE_MAP:
       status->finite_map_valid = false;
       break;
-    case GKYL_XPT_SEAM_TRIAL_CELL_JACOBIAN:
+    case GKYL_XPTCUT_TRIAL_CELL_JACOBIAN:
       status->cell_jacobian_valid = false;
       break;
-    case GKYL_XPT_SEAM_TRIAL_METRIC_JACOBIAN:
+    case GKYL_XPTCUT_TRIAL_METRIC_JACOBIAN:
       status->jacobian_valid = false;
       break;
-    case GKYL_XPT_SEAM_TRIAL_INVALID_PARAMETER:
-    case GKYL_XPT_SEAM_TRIAL_REMOTE_FAILURE:
-    case GKYL_XPT_SEAM_TRIAL_OK:
+    case GKYL_XPTCUT_TRIAL_INVALID_PARAMETER:
+    case GKYL_XPTCUT_TRIAL_REMOTE_FAILURE:
+    case GKYL_XPTCUT_TRIAL_OK:
       break;
   }
 }
@@ -303,7 +306,7 @@ tok_xpt_theta_to_arc(
 }
 
 static bool
-tok_xpt_at_seam(
+tok_xpt_at_xptcut(
   const struct gkyl_tok_geo_grid_inp *inp, int it, const struct gkyl_range *nrange,
   bool lower_is_global, bool upper_is_global
 )
@@ -766,7 +769,7 @@ tok_ext_topology_from_ftype_raw(
       // trace tolerance -- measured 7.9e-06 in normalized arc length on
       // b2<->b6, against 2.2e-15 for the leg pairs, which DO share a route.
       // Arc length hides that at ~1e-05 m, but dl/dmu = 1/|grad psi| amplifies
-      // it ~60x at the X point, which is the ~8e-04 m core<->SOL seam residue.
+      // it ~60x at the X point, which is the ~8e-04 m core<->SOL X-point cut residue.
       //
       // Putting the mid SOL blocks on GENERIC too makes both sides run the same
       // builder, so the two traces are computed INDEPENDENTLY and still agree
@@ -937,7 +940,7 @@ tok_ext_topology_from_ftype_raw(
 // chose per branch instead; the exclusion cost TCV its whole separatrix row
 // (measured: the b2 trace ran up the inboard flank and back down it, arc
 // 1.6407 m inside R<=0.8624, against the core block's 1.8142 m out to
-// R=1.0995 -- a 0.42 m seam).  The route clause is gone: the property is about
+// R=1.0995 -- a 0.42 m X-point cut).  The route clause is gone: the property is about
 // the ENDPOINTS, and every route that consults it now gets the same answer.
 static bool
 tok_ext_topology_from_ftype(
@@ -960,7 +963,7 @@ tok_ext_topology_from_ftype(
   // Only where a Z-monotone HALF march was chosen.  A self-periodic CORE -- the
   // whole closed surface cut at ONE ray, so both its endpoints are the same
   // point, which is ASDEX's core -- is already routed TOK_EXT_ROUTE_CLOSED_CORE
-  // and must stay there: it has no second cut point, so there is no sub-arc to
+  // and must stay there: it has no second X-point cut point, so there is no sub-arc to
   // extract and the extraction degenerates to the full contour.
   if ((top->route == TOK_EXT_ROUTE_OUTBOARD || top->route == TOK_EXT_ROUTE_INBOARD) &&
       top->seed_names_side && top->lower.sector == TOK_EXT_CORE &&
@@ -1834,7 +1837,7 @@ tok_ext_fixed_z(const struct gkyl_tok_geo_grid_inp *inp, enum tok_ext_fixed_z_sl
   return 0.0;
 }
 
-static bool tok_ext_arc_cut_point(
+static bool tok_ext_arc_xptcut_point(
   const struct gkyl_tok_geo_grid_inp *inp, const struct arc_length_ctx *arc_ctx,
   const struct tok_ext_endpoint *endpoint, double psi, double *r, double *z,
   struct tok_optional_workspace *work
@@ -1858,8 +1861,8 @@ tok_ext_endpoint_point(
     }
     if (!arc_ctx->ext_raw_ray_endpoints) {
       // Both blocks at the face place this point from the same chain, so the
-      // crossing ambiguity below is resolved inside the cut, symmetrically.
-      return tok_ext_arc_cut_point(inp, arc_ctx, endpoint, psi, r, z, work);
+      // crossing ambiguity below is resolved inside the X-point cut, symmetrically.
+      return tok_ext_arc_xptcut_point(inp, arc_ctx, endpoint, psi, r, z, work);
     }
     return tok_ext_fixed_ray_endpoint(inp, arc_ctx, endpoint, psi, r, z, ambiguous);
   }
@@ -3000,10 +3003,10 @@ tok_ext_sample_closed_base(
  * @param inp Block topology and search bounds.
  * @param geo Equilibrium and contour representation.
  * @param psi Row flux.
- * @param separatrix True when the seam is the X-point.
- * @param n Number of stations, including the repeated seam.
- * @param rseam Major radius at the seam [m].
- * @param zseam Height at the seam [m].
+ * @param separatrix True when the X-point cut is the X-point.
+ * @param n Number of stations, including the repeated X-point cut.
+ * @param rxptcut Major radius at the X-point cut [m].
+ * @param zxptcut Height at the X-point cut [m].
  * @param r Output station radii [m].
  * @param z Output station heights [m].
  * @param s Output cumulative poloidal arc lengths [m].
@@ -3013,19 +3016,20 @@ tok_ext_sample_closed_base(
 static bool
 tok_optional_closed_core_trace(
   const struct gkyl_tok_geo_grid_inp *inp, const struct gkyl_tok_geo *geo, double psi,
-  bool separatrix, int n, double rseam, double zseam, double *r, double *z, double *s,
+  bool separatrix, int n, double rxptcut, double zxptcut, double *r, double *z, double *s,
   bool *param_is_r
 )
 {
-  double rlo = rseam, zlo = zseam, rup, zup;
+  double rlo = rxptcut, zlo = zxptcut, rup, zup;
   if ((!separatrix && !tok_ext_turning_point(inp, geo, psi, false, &rlo, &zlo)) ||
       !tok_ext_turning_point(inp, geo, psi, true, &rup, &zup)) {
     return false;
   }
   // The separatrix closes at a saddle, not a regular lower turning point.
-  double seam[] = {rseam, zseam};
-  bool ok = separatrix ? tok_build_lsn_upper_trace(geo, psi, zup, n, seam, seam, r, z) :
-                         tok_ext_build_closed_core_trace(geo, psi, zlo, zup, n, rseam, zseam, r, z);
+  double xptcut[] = {rxptcut, zxptcut};
+  bool ok = separatrix ?
+              tok_build_lsn_upper_trace(geo, psi, zup, n, xptcut, xptcut, r, z) :
+              tok_ext_build_closed_core_trace(geo, psi, zlo, zup, n, rxptcut, zxptcut, r, z);
   if (!ok) {
     return false;
   }
@@ -3170,7 +3174,7 @@ tok_ext_append_branch(
     if (hypot(jr - pr[*np - 1], jz - pz[*np - 1]) > 0.0) {
       fprintf(
         stderr,
-        "TOK_EXT_TRACE core_half seam gap ftype=%d psi=%.17g reverse=%d "
+        "TOK_EXT_TRACE core_half X-point cut gap ftype=%d psi=%.17g reverse=%d "
         "join=(%.17g,%.17g) last=(%.17g,%.17g)\n",
         inp->ftype, psi, (int)reverse, jr, jz, pr[*np - 1], pz[*np - 1]
       );
@@ -3255,7 +3259,7 @@ tok_ext_sample_polyline_grad(
 }
 
 // CORE_R and CORE_L are the two halves of one CLOSED contour, cut at the two
-// X-point rays.  On the SEPARATRIX the cut points are the X points, which are
+// X-point rays.  On the SEPARATRIX the X-point cut points are the X points, which are
 // also the surface's Z extrema, so each half is Z-monotone and a plain branch
 // march expresses it -- which is why TOK_EXT_ROUTE_OUTBOARD has always worked
 // there.  On every INTERIOR surface it does not.  The ray lands on the point of
@@ -3332,7 +3336,7 @@ tok_ext_build_core_half_trace(
   double *pr = gkyl_malloc(sizeof(double[cap]));
   double *pz = gkyl_malloc(sizeof(double[cap]));
   double gap_resid = 0.0;
-  // s of the two cut points, filled in as the polyline passes through them.
+  // s of the two X-point cut points, filled in as the polyline passes through them.
   int i_lo_end = -1, i_up_end = -1;
   // Where each segment ends, so a short one can be named rather than guessed at.
   int seg_np[8] = {0}, nseg = 0;
@@ -3804,7 +3808,7 @@ tok_optional_chord_solve(
 // reference trace's brackets do not shrink with theta refinement (257 nodes),
 // the error is ABSOLUTE in physical length -- a fixed (+a, 0, -a) sawtooth of
 // 1-5 um on ordinary rows and 20-75 um beside the X point -- so the relative
-// error of a cell, and the seam grading |G-1| measured on it, GREW with theta
+// error of a cell, and the X-point cut grading |G-1| measured on it, GREW with theta
 // refinement on every device (fable-handoff 09 sections 8b, 9c). Refining the
 // trace only moves that floor and costs 4-5x.
 //
@@ -3978,7 +3982,7 @@ tok_trace_true_arc(
 }
 
 // ---------------------------------------------------------------------------
-// The arc-fraction cut at X-point faces (2026-10-16).
+// The arc-fraction X-point cut at block faces (2026-10-16).
 //
 // A theta CHAIN is the run of blocks one flux surface passes through between
 // two ends that are not X-point rays (plates, the midplane), or all the way
@@ -3996,11 +4000,11 @@ tok_trace_true_arc(
 // off the separatrix is cut where its arc along the chain, as a fraction of
 // the chain's arc, equals the separatrix row's fraction at that face.  The
 // straight-ray crossings still do the first job: they split the row into
-// segments that each block's own route can trace.  The cut then slides along
+// segments that each block's own route can trace.  The X-point cut then slides along
 // the row from there.
 //
-// A chain with two fixed ends has exactly one such cut per face.  A closed
-// chain can rotate as a whole, and takes the rotation that moves its cuts
+// A chain with two fixed ends has exactly one such X-point cut per face.  A closed
+// chain can rotate as a whole, and takes the rotation that moves its X-point cuts
 // least (their mean slide along the row is zero).  Every block of a chain
 // evaluates the same chain, from the static topology table, with the same
 // scratch traces, so the blocks at a face place their shared node without
@@ -4258,19 +4262,19 @@ tok_ext_chain_point_at(
   );
 }
 
-// What a chain row's cut depends on besides the chain and psi: the
+// What a chain row's X-point cut depends on besides the chain and psi: the
 // equilibrium, the plates, and the declared sides and fixed Z's.  Keyed by
 // value within one construction/sizing pass. Public entry points own a fresh workspace
 // for each pass, so a different equilibrium, explicit
 // target, or callback's changed data cannot reuse a previous pass's entries.
 
-static struct tok_ext_cut_key
-tok_ext_cut_key_of(
+static struct tok_ext_xptcut_key
+tok_ext_xptcut_key_of(
   const struct gkyl_tok_geo_grid_inp *inp, const struct gkyl_tok_geo *geo, double psi0, double psi,
   enum gkyl_tok_geo_type chain
 )
 {
-  return (struct tok_ext_cut_key){
+  return (struct tok_ext_xptcut_key){
     .psisep = geo->psisep,
     .psi0 = psi0,
     .psi = psi,
@@ -4292,7 +4296,7 @@ tok_ext_cut_key_of(
 }
 
 static bool
-tok_ext_cut_key_eq(const struct tok_ext_cut_key *a, const struct tok_ext_cut_key *b)
+tok_ext_xptcut_key_eq(const struct tok_ext_xptcut_key *a, const struct tok_ext_xptcut_key *b)
 {
   return a->psisep == b->psisep && a->psi0 == b->psi0 && a->psi == b->psi && a->rleft == b->rleft &&
          a->rright == b->rright && a->zmin == b->zmin && a->zmax == b->zmax &&
@@ -4303,18 +4307,18 @@ tok_ext_cut_key_eq(const struct tok_ext_cut_key *a, const struct tok_ext_cut_key
          a->use_cubics == b->use_cubics && a->plate_spec == b->plate_spec;
 }
 
-// Cut points of built rows, per chain.  A block asks for every row's cut in
+// X-point cut positions of built rows, per chain.  A block asks for every row's X-point cut in
 // its row rule and again in each node pass, at every psi a pass evaluates
 // (nodes, Gauss points, the metric's finite-difference neighbours: ~10 per
 // row), and every block of the chain asks for the same rows; NSTX-U's core
 // halves need ~1400 distinct psi.  A set-associative table hashed on the key
 // holds them all, so each row is traced once per chain.  The separatrix
 // fractions live in a small table of their own.
-#define TOK_EXT_CUT_SETS 4096
-#define TOK_EXT_CUT_WAYS 4
+#define TOK_EXT_XPTCUT_SETS 4096
+#define TOK_EXT_XPTCUT_WAYS 4
 
 static uint64_t
-tok_ext_cut_hash(const struct tok_ext_cut_key *key)
+tok_ext_xptcut_hash(const struct tok_ext_xptcut_key *key)
 {
   uint64_t h = (uint64_t)key->chain * 0x9e3779b97f4a7c15ULL;
   const double v[3] = {key->psi, key->psi0, key->psisep};
@@ -4331,17 +4335,17 @@ tok_ext_cut_hash(const struct tok_ext_cut_key *key)
 
 // The slot holding `key` (hit), else the least recently used of the nslot,
 // reset to `key` (miss).
-static struct tok_ext_cut_slot *
-tok_ext_cut_lookup(
-  struct tok_ext_cut_slot *slots, int nslot, const struct tok_ext_cut_key *key, bool *hit,
+static struct tok_ext_xptcut_slot *
+tok_ext_xptcut_lookup(
+  struct tok_ext_xptcut_slot *slots, int nslot, const struct tok_ext_xptcut_key *key, bool *hit,
   struct tok_optional_workspace *work
 )
 {
-  struct tok_ext_cut_slot *lru = &slots[0];
+  struct tok_ext_xptcut_slot *lru = &slots[0];
   for (int k = 0; k < nslot; ++k) {
-    struct tok_ext_cut_slot *c = &slots[k];
-    if (c->valid && tok_ext_cut_key_eq(&c->key, key)) {
-      c->used = ++work->cut_clock;
+    struct tok_ext_xptcut_slot *c = &slots[k];
+    if (c->valid && tok_ext_xptcut_key_eq(&c->key, key)) {
+      c->used = ++work->xptcut_clock;
       *hit = true;
       return c;
     }
@@ -4349,29 +4353,30 @@ tok_ext_cut_lookup(
       lru = c;
     }
   }
-  *lru = (struct tok_ext_cut_slot){.key = *key, .used = ++work->cut_clock};
+  *lru = (struct tok_ext_xptcut_slot){.key = *key, .used = ++work->xptcut_clock};
   *hit = false;
   return lru;
 }
 
-static struct tok_ext_cut_slot *
-tok_ext_cut_table_lookup(
-  const struct tok_ext_cut_key *key, bool *hit, struct tok_optional_workspace *work
+static struct tok_ext_xptcut_slot *
+tok_ext_xptcut_table_lookup(
+  const struct tok_ext_xptcut_key *key, bool *hit, struct tok_optional_workspace *work
 )
 {
-  if (!work->cut_table) {
+  if (!work->xptcut_table) {
     // Allocate on first use; the operation owns this table through work.
-    work->cut_table =
-      gkyl_calloc((size_t)TOK_EXT_CUT_SETS * TOK_EXT_CUT_WAYS, sizeof(struct tok_ext_cut_slot));
+    work->xptcut_table = gkyl_calloc(
+      (size_t)TOK_EXT_XPTCUT_SETS * TOK_EXT_XPTCUT_WAYS, sizeof(struct tok_ext_xptcut_slot)
+    );
   }
-  const size_t set = (size_t)(tok_ext_cut_hash(key) % TOK_EXT_CUT_SETS);
-  return tok_ext_cut_lookup(
-    work->cut_table + set * TOK_EXT_CUT_WAYS, TOK_EXT_CUT_WAYS, key, hit, work
+  const size_t set = (size_t)(tok_ext_xptcut_hash(key) % TOK_EXT_XPTCUT_SETS);
+  return tok_ext_xptcut_lookup(
+    work->xptcut_table + set * TOK_EXT_XPTCUT_WAYS, TOK_EXT_XPTCUT_WAYS, key, hit, work
   );
 }
 
 static bool
-tok_ext_arc_cut_point(
+tok_ext_arc_xptcut_point(
   const struct gkyl_tok_geo_grid_inp *inp, const struct arc_length_ctx *arc_ctx,
   const struct tok_ext_endpoint *endpoint, double psi, double *r, double *z,
   struct tok_optional_workspace *work
@@ -4386,14 +4391,14 @@ tok_ext_arc_cut_point(
     return false;
   }
   if (top.closed) {
-    // A single block round the whole surface is its own chain: any cut gives
+    // A single block round the whole surface is its own chain: any X-point cut gives
     // the same arc per radian at both of its ends.
     return tok_ext_fixed_ray_endpoint(inp, arc_ctx, endpoint, psi, r, z, 0);
   }
   struct tok_ext_chain ch;
   if (!tok_ext_build_chain(inp->ftype, inp->half_domain, &ch)) {
     fprintf(
-      stderr, "TOK_EXT_ARC_CUT REFUSED ftype=%d reason=no_unique_theta_chain half_domain=%d\n",
+      stderr, "TOK_EXT_ARC_XPTCUT REFUSED ftype=%d reason=no_unique_theta_chain half_domain=%d\n",
       inp->ftype, (int)inp->half_domain
     );
     return false;
@@ -4404,24 +4409,26 @@ tok_ext_arc_cut_point(
   }
 
   bool hit = false;
-  const struct tok_ext_cut_key key =
-    tok_ext_cut_key_of(inp, geo, arc_ctx->xpt_ray_psi0, psi, ch.ftype[0]);
-  struct tok_ext_cut_slot *cut = tok_ext_cut_table_lookup(&key, &hit, work);
+  const struct tok_ext_xptcut_key key =
+    tok_ext_xptcut_key_of(inp, geo, arc_ctx->xpt_ray_psi0, psi, ch.ftype[0]);
+  struct tok_ext_xptcut_slot *xptcut = tok_ext_xptcut_table_lookup(&key, &hit, work);
   if (hit) {
-    *r = cut->r[k];
-    *z = cut->z[k];
+    *r = xptcut->r[k];
+    *z = xptcut->z[k];
     return true;
   }
 
   // The separatrix row's fractions F[k] = s[k] / s[nseg] (kept in sep->r).
-  const struct tok_ext_cut_key sep_key =
-    tok_ext_cut_key_of(inp, geo, 0.0, geo->psisep, ch.ftype[0]);
-  struct tok_ext_cut_slot *sep = tok_ext_cut_lookup(work->cut_sep_cache, 4, &sep_key, &hit, work);
+  const struct tok_ext_xptcut_key sep_key =
+    tok_ext_xptcut_key_of(inp, geo, 0.0, geo->psisep, ch.ftype[0]);
+  struct tok_ext_xptcut_slot *sep =
+    tok_ext_xptcut_lookup(work->xptcut_sep_cache, 4, &sep_key, &hit, work);
   struct tok_ext_chain_row row;
   if (!hit) {
     if (!tok_ext_chain_row_build(inp, arc_ctx, &ch, geo->psisep, true, false, &row, work)) {
       fprintf(
-        stderr, "TOK_EXT_ARC_CUT REFUSED ftype=%d reason=separatrix_chain_untraceable psi=%.17g\n",
+        stderr,
+        "TOK_EXT_ARC_XPTCUT REFUSED ftype=%d reason=separatrix_chain_untraceable psi=%.17g\n",
         inp->ftype, geo->psisep
       );
       sep->valid = false;
@@ -4439,10 +4446,11 @@ tok_ext_arc_cut_point(
   if (!tok_ext_chain_row_build(inp, arc_ctx, &ch, psi, false, false, &row, work) &&
       !tok_ext_chain_row_build(inp, arc_ctx, &ch, psi, false, true, &row, work)) {
     fprintf(
-      stderr, "TOK_EXT_ARC_CUT REFUSED ftype=%d reason=chain_untraceable psi=%.17g segments=%d\n",
+      stderr,
+      "TOK_EXT_ARC_XPTCUT REFUSED ftype=%d reason=chain_untraceable psi=%.17g segments=%d\n",
       inp->ftype, psi, ch.nseg
     );
-    cut->valid = false;
+    xptcut->valid = false;
     return false;
   }
   const double len = row.s[ch.nseg];
@@ -4464,34 +4472,34 @@ tok_ext_arc_cut_point(
   }
   // an open chain's two ends stay where they are
   for (int j = 0; j <= ch.nseg; ++j) {
-    cut->r[j] = row.r[j];
-    cut->z[j] = row.z[j];
+    xptcut->r[j] = row.r[j];
+    xptcut->z[j] = row.z[j];
   }
   for (int j = ch.cyclic ? 0 : 1; j < ch.nseg; ++j) {
-    if (!tok_ext_chain_point_at(geo, psi, &ch, &row, at[j], &cut->r[j], &cut->z[j], work)) {
+    if (!tok_ext_chain_point_at(geo, psi, &ch, &row, at[j], &xptcut->r[j], &xptcut->z[j], work)) {
       fprintf(
-        stderr, "TOK_EXT_ARC_CUT REFUSED ftype=%d reason=cut_unsolved psi=%.17g point=%d\n",
+        stderr, "TOK_EXT_ARC_XPTCUT REFUSED ftype=%d reason=xptcut_unsolved psi=%.17g point=%d\n",
         inp->ftype, psi, j
       );
-      cut->valid = false;
+      xptcut->valid = false;
       return false;
     }
     if (geo->is_verbose) {
       fprintf(
         stdout,
-        "TOK_EXT_ARC_CUT ftype=%d psi=%.17g point=%d of %d cyclic=%d fraction=%.17g "
+        "TOK_EXT_ARC_XPTCUT ftype=%d psi=%.17g point=%d of %d cyclic=%d fraction=%.17g "
         "slide_m=%.6e chain_m=%.17g\n",
         inp->ftype, psi, j, ch.nseg, (int)ch.cyclic, sep->r[j], at[j] - row.s[j], len
       );
     }
   }
   if (ch.cyclic) {
-    cut->r[ch.nseg] = cut->r[0];
-    cut->z[ch.nseg] = cut->z[0];
+    xptcut->r[ch.nseg] = xptcut->r[0];
+    xptcut->z[ch.nseg] = xptcut->z[0];
   }
-  cut->valid = true;
-  *r = cut->r[k];
-  *z = cut->z[k];
+  xptcut->valid = true;
+  *r = xptcut->r[k];
+  *z = xptcut->z[k];
   return true;
 }
 
@@ -4946,7 +4954,7 @@ tok_ext_project_onto_trace(
 //     folds the thin separatrix-adjacent cell where kappa*t*(L-t)/2 > gap;
 //   * the marched ladder projects interior nodes and pins the boundary node,
 //     so the FIRST CELL absorbs t0: no folds, but the psi-shear metric reads
-//     L/(L - t0) and diverges as theta is refined -- the seam divergence of
+//     L/(L - t0) and diverges as theta is refined -- the X-point cut divergence of
 //     01 §5 -- and once the offset exceeds a cell a min-gap floor takes over;
 //   * evaluated offline with the exact chord-crossing test, the longest
 //     decay arc that is fold-free is the WHOLE ROW for ~90-100% of blocks on
@@ -4973,7 +4981,7 @@ tok_ext_project_onto_trace(
 // with no constant, and a rung that is still not strictly increasing refuses.
 // No min-gap floor, no identity blend, no relabel: with the separatrix as the
 // seed its row carries the identity (or the |grad psi| map when enabled), so
-// the seam invariant holds by construction.
+// the X-point cut invariant holds by construction.
 //
 // The table lands in the same ext_ladder_* slots the marched ladder fills, so
 // tok_ext_ladder_w and every consumer are untouched; node rows bracket exactly
@@ -5517,7 +5525,7 @@ tok_build_trace_correspondence(
   // one-to-one coordinate on every radial surface.  In particular, it avoids
   // radial folds caused when nearest-point projection jumps between the two
   // nearby legs of a single-null contour.  A closed core also needs this
-  // identity map because its duplicated seam makes nearest projection
+  // identity map because its duplicated X-point cut makes nearest projection
   // ambiguous.  Keep the original projection/PAVA correspondence unchanged
   // for the established half-domain path.
   const bool ext_open = extended && !closed;
@@ -5707,7 +5715,7 @@ tok_ordered_chord_point(
   // back below and rise again, so psi=psi_curr has three roots and which one
   // this bisection converges to depends on the bracketing accident rather than
   // on a stated rule. Selecting the FIRST root instead was tried and is WRONG
-  // here: on 204502's DN_SOL_IN_LO it puts the seam node of the first flux
+  // here: on 204502's DN_SOL_IN_LO it puts the X-point cut node of the first flux
   // surface at 0.031 m from the X point while the rest of that radial row sits
   // at ~0.15 m, because the near-X-point root lies on the piece of the contour
   // that wraps the saddle rather than on the arc that continues to the plate.
@@ -5739,7 +5747,7 @@ tok_ordered_chord_point(
 }
 
 static bool
-tok_xpt_seam_endpoint(enum gkyl_tok_geo_type ftype, double u)
+tok_xptcut_endpoint(enum gkyl_tok_geo_type ftype, double u)
 {
   const double endpoint_tol = 256.0 * DBL_EPSILON;
   return tok_sep_fixed_edge_is_first(ftype) ? u >= 1.0 - endpoint_tol : u <= endpoint_tol;
@@ -5789,7 +5797,7 @@ tok_eval_psi_grad_rz_local(
 // surface. Holding the coordinate that changes most along the contour keeps
 // the root solve well conditioned at either an R or Z turning point.
 static bool
-tok_project_xpt_seam_candidate(
+tok_project_xptcut_candidate(
   const struct gkyl_tok_geo *geo, double psi, double rprev, double zprev, double rpred,
   double zpred, double tangent_r, double tangent_z, double step, double *r, double *z
 )
@@ -5861,7 +5869,7 @@ tok_project_xpt_seam_candidate(
 }
 
 static bool
-tok_displace_xpt_seam_on_flux(
+tok_displace_xptcut_on_flux(
   const struct gkyl_tok_geo *geo, double psi, double delta_s, double *r, double *z,
   double *realized_out
 )
@@ -5914,7 +5922,7 @@ tok_displace_xpt_seam_on_flux(
 
       double rmid = *r + 0.5 * step * tangent_r;
       double zmid = *z + 0.5 * step * tangent_z;
-      if (!tok_project_xpt_seam_candidate(
+      if (!tok_project_xptcut_candidate(
             geo, psi, *r, *z, rmid, zmid, tangent_r, tangent_z, 0.5 * step, &rmid, &zmid
           )) {
         return false;
@@ -5931,7 +5939,7 @@ tok_displace_xpt_seam_on_flux(
 
       double rnext = *r + step * tangent_r;
       double znext = *z + step * tangent_z;
-      if (!tok_project_xpt_seam_candidate(
+      if (!tok_project_xptcut_candidate(
             geo, psi, *r, *z, rnext, znext, tangent_r, tangent_z, step, &rnext, &znext
           )) {
         return false;
@@ -5960,7 +5968,7 @@ tok_displace_xpt_seam_on_flux(
 // B1(q)=4q(1-q) is smooth, has unit peak, and uses explicit endpoint
 // branches so both physical anchors remain exactly fixed.
 static bool
-tok_xpt_seam_delta_s(
+tok_xptcut_delta_s(
   const struct gkyl_tok_geo_grid_inp *inp, const struct arc_length_ctx *arc_ctx, double psi,
   double *q, double *delta_s
 )
@@ -5989,8 +5997,8 @@ tok_xpt_seam_delta_s(
     *delta_s = 0.0;
     return true;
   }
-  double coefficient = inp->relaxed_xpt_seam_delta_s_coeff;
-  double bound = inp->relaxed_xpt_seam_delta_s_bound;
+  double coefficient = inp->relaxed_xptcut_delta_s_coeff;
+  double bound = inp->relaxed_xptcut_delta_s_bound;
   if (coefficient == 0.0) {
     *delta_s = 0.0;
     return true;
@@ -6003,64 +6011,63 @@ tok_xpt_seam_delta_s(
   return gkyl_is_dfinite(*delta_s) && fabs(*delta_s) <= bound * (1.0 + 64.0 * DBL_EPSILON);
 }
 
-// Relax an already-validated seam-adjacent point (r,z), computed by
+// Relax an already-validated X-point cut-adjacent point (r,z), computed by
 // whichever base construction was used for this ftype/domain mode (the
 // half-domain chord point or the full-domain/extended ordered-map trace),
 // by the bounded delta-s displacement. Contour-agnostic: the displacement
-// primitive (tok_displace_xpt_seam_on_flux) only walks along the flux
+// primitive (tok_displace_xptcut_on_flux) only walks along the flux
 // contour already passing through the given (r,z), so it composes safely
 // regardless of which point-construction algorithm produced it -- this is
 // what lets the same relaxation be reused for both half_domain=true and
 // half_domain=false (extended) blocks instead of being wired only into the
 // half-domain-only path it originated in.
 static bool
-tok_relax_xpt_seam_point(
+tok_relax_xptcut_point(
   const struct gkyl_tok_geo_grid_inp *inp, struct arc_length_ctx *arc_ctx, double psi, double u,
   double *r, double *z
 )
 {
-  if (!inp->relaxed_xpt_seam) {
+  if (!inp->relaxed_xptcut) {
     return true;
   }
 
   double q = 0.0, delta_s = 0.0;
-  if (!tok_xpt_seam_delta_s(inp, arc_ctx, psi, &q, &delta_s)) {
+  if (!tok_xptcut_delta_s(inp, arc_ctx, psi, &q, &delta_s)) {
     if (arc_ctx->geo->is_verbose) {
       fprintf(
         stdout,
-        "TOK_XPT_SEAM_DIAG mode=rejected ftype=%d psi=%.17g q=%.17g coefficient=%.17g bound=%.17g reason=invalid_delta_s action=%s\n",
-        inp->ftype, psi, q, inp->relaxed_xpt_seam_delta_s_coeff,
-        inp->relaxed_xpt_seam_delta_s_bound,
-        inp->relaxed_xpt_seam_sweep ? "reject_candidate" : "retain_straight"
+        "TOK_XPTCUT_DIAG mode=rejected ftype=%d psi=%.17g q=%.17g coefficient=%.17g bound=%.17g reason=invalid_delta_s action=%s\n",
+        inp->ftype, psi, q, inp->relaxed_xptcut_delta_s_coeff, inp->relaxed_xptcut_delta_s_bound,
+        inp->relaxed_xptcut_sweep ? "reject_candidate" : "retain_straight"
       );
     }
-    if (tok_xpt_seam_optimizer_trial(inp)) {
-      tok_xpt_seam_trial_reject(inp, GKYL_XPT_SEAM_TRIAL_INVALID_PARAMETER);
+    if (tok_xptcut_optimizer_trial(inp)) {
+      tok_xptcut_trial_reject(inp, GKYL_XPTCUT_TRIAL_INVALID_PARAMETER);
       return true;
     }
-    return !inp->relaxed_xpt_seam_sweep;
+    return !inp->relaxed_xptcut_sweep;
   }
 
   // Use signed local contour arc length, with s0=0 at the face point (the
-  // arc-fraction cut). Return before doing coordinate arithmetic so zero mode is
+  // arc-fraction X-point cut). Return before doing coordinate arithmetic so zero mode is
   // bitwise identical to the existing construction.
   const double s0 = 0.0;
   if (delta_s == 0.0) {
     return true;
   }
 
-  if (!inp->relaxed_xpt_seam_sweep || !inp->straight_xpt_ray) {
+  if (!inp->relaxed_xptcut_sweep || !inp->straight_xpt_ray) {
     if (arc_ctx->geo->is_verbose) {
       fprintf(
         stdout,
-        "TOK_XPT_SEAM_DIAG mode=rejected ftype=%d psi=%.17g q=%.17g s0=%.17g delta_s=%.17g reason=diagnostic_sweep_not_enabled fallback=straight\n",
+        "TOK_XPTCUT_DIAG mode=rejected ftype=%d psi=%.17g q=%.17g s0=%.17g delta_s=%.17g reason=diagnostic_sweep_not_enabled fallback=straight\n",
         inp->ftype, psi, q, s0, delta_s
       );
     }
     return true;
   }
 
-  // The only free data are on the seam. A fixed linear arc weight carries
+  // The only free data are on the X-point cut. A fixed linear arc weight carries
   // that boundary condition to the unchanged opposite edge, giving a smooth
   // diagnostic shadow map without introducing interior degrees of freedom.
   // A self-periodic single-null CORE block has no such opposite edge -- u=0
@@ -6071,51 +6078,51 @@ tok_relax_xpt_seam_point(
   // every point at this psi gets the same q-dependent radial bump
   // regardless of u, so u=0 and u=1 (which sample the same underlying raw
   // trace point) remain identically displaced and the wrap stays exact.
-  double seam_weight = inp->ftype == GKYL_GEOMETRY_TOKAMAK_CORE ? 1.0 :
-                       tok_sep_fixed_edge_is_first(inp->ftype)  ? u :
-                                                                  1.0 - u;
-  double point_delta_s = seam_weight * delta_s;
+  double xptcut_weight = inp->ftype == GKYL_GEOMETRY_TOKAMAK_CORE ? 1.0 :
+                         tok_sep_fixed_edge_is_first(inp->ftype)  ? u :
+                                                                    1.0 - u;
+  double point_delta_s = xptcut_weight * delta_s;
   if (point_delta_s == 0.0) {
     return true;
   }
   double candidate_r = *r, candidate_z = *z;
   double realized = 0.0;
-  if (!tok_displace_xpt_seam_on_flux(
+  if (!tok_displace_xptcut_on_flux(
         arc_ctx->geo, psi, point_delta_s, &candidate_r, &candidate_z, &realized
       )) {
     fprintf(
       stderr,
-      "TOK_XPT_SEAM_DIAG mode=rejected ftype=%d psi=%.17g q=%.17g u=%.17g delta_s=%.17g point_delta_s=%.17g reason=contour_tracking_failed action=reject_candidate fallback=none\n",
+      "TOK_XPTCUT_DIAG mode=rejected ftype=%d psi=%.17g q=%.17g u=%.17g delta_s=%.17g point_delta_s=%.17g reason=contour_tracking_failed action=reject_candidate fallback=none\n",
       inp->ftype, psi, q, u, delta_s, point_delta_s
     );
-    if (tok_xpt_seam_optimizer_trial(inp)) {
-      tok_xpt_seam_trial_reject(inp, GKYL_XPT_SEAM_TRIAL_CONTOUR);
+    if (tok_xptcut_optimizer_trial(inp)) {
+      tok_xptcut_trial_reject(inp, GKYL_XPTCUT_TRIAL_CONTOUR);
       return true;
     }
     return false;
   }
-  if (tok_xpt_seam_optimizer_trial(inp)) {
-    struct gkyl_tok_geo_xpt_seam_trial_status *status = inp->relaxed_xpt_seam_trial_status;
+  if (tok_xptcut_optimizer_trial(inp)) {
+    struct gkyl_tok_geo_xptcut_trial_status *status = inp->relaxed_xptcut_trial_status;
     status->max_realized_displacement = fmax(status->max_realized_displacement, realized);
-    double bound_tolerance = 64.0 * DBL_EPSILON * fmax(1.0, inp->relaxed_xpt_seam_delta_s_bound);
-    if (realized > inp->relaxed_xpt_seam_delta_s_bound + bound_tolerance) {
-      tok_xpt_seam_trial_reject(inp, GKYL_XPT_SEAM_TRIAL_CONTOUR);
+    double bound_tolerance = 64.0 * DBL_EPSILON * fmax(1.0, inp->relaxed_xptcut_delta_s_bound);
+    if (realized > inp->relaxed_xptcut_delta_s_bound + bound_tolerance) {
+      tok_xptcut_trial_reject(inp, GKYL_XPTCUT_TRIAL_CONTOUR);
       return true;
     }
   }
-  if (tok_xpt_seam_endpoint(inp->ftype, u) && arc_ctx->xpt_ray_branch_valid) {
+  if (tok_xptcut_endpoint(inp->ftype, u) && arc_ctx->xpt_ray_branch_valid) {
     bool resolved = false, on_right = false;
     if (!tok_xpt_classify_branch_at_point(
           inp, arc_ctx, candidate_r, candidate_z, psi, &resolved, &on_right
         ) ||
         !resolved || on_right != arc_ctx->xpt_ray_on_right) {
-      if (tok_xpt_seam_optimizer_trial(inp)) {
-        tok_xpt_seam_trial_reject(inp, GKYL_XPT_SEAM_TRIAL_BRANCH);
+      if (tok_xptcut_optimizer_trial(inp)) {
+        tok_xptcut_trial_reject(inp, GKYL_XPTCUT_TRIAL_BRANCH);
         return true;
       }
       fprintf(
         stderr,
-        "TOK_XPT_SEAM_DIAG mode=rejected ftype=%d psi=%.17g q=%.17g delta_s=%.17g reason=branch_identity_changed action=reject_candidate fallback=none\n",
+        "TOK_XPTCUT_DIAG mode=rejected ftype=%d psi=%.17g q=%.17g delta_s=%.17g reason=branch_identity_changed action=reject_candidate fallback=none\n",
         inp->ftype, psi, q, delta_s
       );
       return false;
@@ -6126,16 +6133,16 @@ tok_relax_xpt_seam_point(
   return true;
 }
 
-// Half-domain (non-extended) seam point: the validated straight-ray chord
+// Half-domain (non-extended) X-point cut point: the validated straight-ray chord
 // point, relaxed by delta-s. Semantically unchanged from the pre-refactor
 // implementation -- previously this function's own body started here, gated
-// by "!inp->half_domain" in addition to "!inp->relaxed_xpt_seam"; since this
+// by "!inp->half_domain" in addition to "!inp->relaxed_xptcut"; since this
 // call site is only ever reached when half_domain=true or straight_xpt_ray
 // is false (see tok_build_current_ordered_trace/tok_ordered_map_lookup),
 // that half_domain check was always true here and is preserved by construction
 // rather than by an explicit condition.
 static bool
-tok_parameterized_xpt_seam_point(
+tok_parameterized_xptcut_point(
   const struct gkyl_tok_geo_grid_inp *inp, struct arc_length_ctx *arc_ctx, double psi, double u,
   double *r, double *z, struct tok_optional_workspace *work
 )
@@ -6143,7 +6150,7 @@ tok_parameterized_xpt_seam_point(
   if (!tok_ordered_chord_point(inp, arc_ctx, psi, u, r, z, work)) {
     return false;
   }
-  return tok_relax_xpt_seam_point(inp, arc_ctx, psi, u, r, z);
+  return tok_relax_xptcut_point(inp, arc_ctx, psi, u, r, z);
 }
 
 static bool
@@ -6390,9 +6397,9 @@ tok_psi_normal_project(
 // over the top, down the left side (nearest rleft) to the inner strike, the X
 // point itself on the separatrix -- and measured, and sampled, with the
 // arc-exact sampler's refinement (tok_optional_contour_leaves, tok_trace_sample). The
-// cut rule is unchanged: block boundaries remain fractions of the separatrix's
-// arc, now exact, so the separatrix cut is exactly the X point and every other
-// row is cut at the same fraction of its own exact arc -- the legacy cuts.
+// X-point cut rule is unchanged: block boundaries remain fractions of the separatrix's
+// arc, now exact, so the separatrix X-point cut is exactly the X point and every other
+// row is cut at the same fraction of its own exact arc -- the legacy X-point cuts.
 // ---------------------------------------------------------------------------
 
 /**
@@ -6415,7 +6422,7 @@ tok_optional_workspace_release(struct tok_optional_workspace *work)
     gkyl_free(lv->z);
     gkyl_free(lv->arc);
   }
-  gkyl_free(work->cut_table);
+  gkyl_free(work->xptcut_table);
   gkyl_free(work->lsn_row.r);
   gkyl_free(work->lsn_row.z);
   gkyl_free(work->lsn_row.s);
@@ -6856,7 +6863,7 @@ tok_logical_trace_sample(
   // all so the cubic location is substituted (|grad psi| there is 5.8e-4, not
   // ~0): {psi >= psisep} splits into two components separated by a 10.6 mm gap
   // straddling the R = 0.67875 cell face, where |grad psi| jumps 9x across the
-  // C0 seam.  The trace's last segment spans that gap, so the level set is
+  // C0 X-point cut.  The trace's last segment spans that gap, so the level set is
   // absent over its whole length and psi stays below target across +/-20 mm of
   // normal offset.
   //
@@ -7241,15 +7248,15 @@ tok_build_current_ordered_trace(
       );
       // Relaxed delta-s was originally wired only into the half-domain chord
       // point below. Apply the same bounded relaxation here so full-domain
-      // (production) geometry can use it too; a no-op unless relaxed_xpt_seam
-      // is set (see tok_relax_xpt_seam_point).
+      // (production) geometry can use it too; a no-op unless relaxed_xptcut
+      // is set (see tok_relax_xptcut_point).
       if (point_ok) {
-        point_ok = tok_relax_xpt_seam_point(
+        point_ok = tok_relax_xptcut_point(
           inp, arc_ctx, psi, u, &arc_ctx->map_trace_r[i], &arc_ctx->map_trace_z[i]
         );
       }
     } else {
-      point_ok = tok_parameterized_xpt_seam_point(
+      point_ok = tok_parameterized_xptcut_point(
         inp, arc_ctx, psi, u, &arc_ctx->map_trace_r[i], &arc_ctx->map_trace_z[i], work
       );
     }
@@ -7373,13 +7380,13 @@ tok_ordered_map_lookup(
   const struct gkyl_tok_geo_grid_inp *effective_inp = inp;
   struct gkyl_tok_geo_grid_inp straight_inp;
   if (!tok_build_current_ordered_trace(effective_inp, arc_ctx, work)) {
-    if (tok_xpt_seam_optimizer_trial(inp)) {
-      tok_xpt_seam_trial_reject(inp, GKYL_XPT_SEAM_TRIAL_TRACE_ORDERING);
+    if (tok_xptcut_optimizer_trial(inp)) {
+      tok_xptcut_trial_reject(inp, GKYL_XPTCUT_TRIAL_TRACE_ORDERING);
       straight_inp = *inp;
-      straight_inp.relaxed_xpt_seam_delta_s_coeff = 0.0;
-      straight_inp.relaxed_xpt_seam_sweep = false;
-      straight_inp.relaxed_xpt_seam_optimizer_trial = false;
-      straight_inp.relaxed_xpt_seam_trial_status = 0;
+      straight_inp.relaxed_xptcut_delta_s_coeff = 0.0;
+      straight_inp.relaxed_xptcut_sweep = false;
+      straight_inp.relaxed_xptcut_optimizer_trial = false;
+      straight_inp.relaxed_xptcut_trial_status = 0;
       arc_ctx->map_trace_initialized = false;
       if (!tok_build_current_ordered_trace(&straight_inp, arc_ctx, work)) {
         fprintf(
@@ -7432,11 +7439,11 @@ tok_ordered_map_lookup(
       );
       return false;
     }
-  } else if (!tok_parameterized_xpt_seam_point(
+  } else if (!tok_parameterized_xptcut_point(
                effective_inp, arc_ctx, arc_ctx->psi, u, &out->r, &out->z, work
              )) {
     fprintf(
-      stderr, "TOK_ORDERED_MAP_LOOKUP reason=seam_point_failed ftype=%d psi=%.17g u=%.17g\n",
+      stderr, "TOK_ORDERED_MAP_LOOKUP reason=xptcut_point_failed ftype=%d psi=%.17g u=%.17g\n",
       inp->ftype, arc_ctx->psi, u
     );
     return false;
@@ -7887,7 +7894,7 @@ tok_optional_calc_impl(
           );
           bool at_xpt_anchor =
             arc_ctx.xpt_anchor_valid &&
-            tok_xpt_at_seam(
+            tok_xpt_at_xptcut(
               inp, tok_reference_theta_idx(geo, nrange, it), nrange,
               (geo->theta_orientation > 0 ? up->local.lower[TH_IDX] == up->global.lower[TH_IDX] :
                                             up->local.upper[TH_IDX] == up->global.upper[TH_IDX]),
@@ -9129,7 +9136,7 @@ tok_optional_calc_surface(
 
             // Only a surface normal to theta contains true theta-boundary
             // nodes.  On radial and alpha surfaces the theta coordinates are
-            // Gauss points and must not be snapped to the seam.
+            // Gauss points and must not be snapped to the X-point cut.
             double fixed_root_ref = rclose;
             bool at_fixed_edge =
               dir == TH_IDX &&
@@ -9143,7 +9150,7 @@ tok_optional_calc_surface(
               );
             bool at_xpt_anchor =
               dir == TH_IDX && arc_ctx.xpt_anchor_valid &&
-              tok_xpt_at_seam(
+              tok_xpt_at_xptcut(
                 inp, tok_reference_theta_idx(geo, nrange, it), nrange,
                 (geo->theta_orientation > 0 ? up->local.lower[TH_IDX] == up->global.lower[TH_IDX] :
                                               up->local.upper[TH_IDX] == up->global.upper[TH_IDX]),
@@ -9399,8 +9406,8 @@ tok_optional_calc_surface(
 }
 
 // An extended block's theta interval as exactly its share of its chain's
-// separatrix arc, measured the way the arc-fraction cut measures it
-// (tok_ext_arc_cut_point).  The cut makes (L_A/Theta_A)/(L_B/Theta_B) the same
+// separatrix arc, measured the way the arc-fraction X-point cut measures it
+// (tok_ext_arc_xptcut_point).  The X-point cut makes (L_A/Theta_A)/(L_B/Theta_B) the same
 // on every row of a face; this makes that value 1.  tok_optional_geo_set_extent's
 // z-span quadratures agree with the trace's true arc only to ~1e-6 (and a half
 // domain takes its share of the FULL surface), which left the ratio up to
@@ -9419,7 +9426,7 @@ tok_ext_set_extent_by_arc(
   if (!tok_ext_construction(inp) ||
       !tok_ext_topology_from_ftype(inp->ftype, inp->half_domain, &top) || top.closed ||
       !tok_ext_build_chain(inp->ftype, inp->half_domain, &ch)) {
-    return true; // a block with no chain is refused by the cut, loudly, when it is built
+    return true; // a block with no chain is refused by the X-point cut, loudly, when it is built
   }
   for (int j = 0; j < ch.nseg; ++j) {
     if (ch.reversed[j]) {

@@ -1861,7 +1861,7 @@ tok_closed_core_base(
  * @return True if the endpoint belongs to this loop.
  */
 static bool
-tok_core_cut_arc(
+tok_core_xptcut_arc(
   const struct gkyl_tok_geo *geo, double psi, int n, const double *br, const double *bz,
   const double *bs, const double end[2], double *arc
 )
@@ -1910,14 +1910,14 @@ tok_core_cut_arc(
  * @param zlo Lower turning height [m].
  * @param zup Upper turning height [m].
  * @param n Number of output stations including both endpoints.
- * @param first Starting cut (R,Z) [m] for outward-increasing flux.
- * @param last Ending cut (R,Z) [m] for outward-increasing flux, or NULL for a complete revolution.
+ * @param first Starting X-point cut (R,Z) [m] for outward-increasing flux.
+ * @param last Ending X-point cut (R,Z) [m] for outward-increasing flux, or NULL for a complete revolution.
  * @param r Output major radii [m].
  * @param z Output heights [m].
  * @return True when the cuts belong to the same loop and the directed arc can be sampled.
  */
 static bool
-tok_core_trace_between_cuts(
+tok_core_trace_between_xptcuts(
   const struct gkyl_tok_geo *geo, double psi, double zlo, double zup, int n, const double first[2],
   const double *last, double *r, double *z
 )
@@ -1929,9 +1929,9 @@ tok_core_trace_between_cuts(
   double *br = gkyl_malloc(3 * (size_t)nb * sizeof *br), *bz = br + nb, *bs = bz + nb;
   double start = 0, end = 0;
   bool ok = tok_closed_core_base(geo, psi, zlo, zup, n, br, bz, bs) &&
-            tok_core_cut_arc(geo, psi, n, br, bz, bs, first, &start);
+            tok_core_xptcut_arc(geo, psi, n, br, bz, bs, first, &start);
   if (ok && last) {
-    ok = tok_core_cut_arc(geo, psi, n, br, bz, bs, last, &end);
+    ok = tok_core_xptcut_arc(geo, psi, n, br, bz, bs, last, &end);
   }
   if (ok) {
     double total = bs[nb - 1], arc = total;
@@ -1960,11 +1960,13 @@ tok_core_trace_between_cuts(
 
 bool
 tok_ext_build_closed_core_trace(
-  const struct gkyl_tok_geo *geo, double psi, double zlo, double zup, int n, double rseam,
-  double zseam, double *r, double *z
+  const struct gkyl_tok_geo *geo, double psi, double zlo, double zup, int n, double rxptcut,
+  double zxptcut, double *r, double *z
 )
 {
-  return tok_core_trace_between_cuts(geo, psi, zlo, zup, n, (double[]){rseam, zseam}, NULL, r, z);
+  return tok_core_trace_between_xptcuts(
+    geo, psi, zlo, zup, n, (double[]){rxptcut, zxptcut}, NULL, r, z
+  );
 }
 
 bool
@@ -2248,7 +2250,7 @@ tok_build_core_block_trace(
   } else if (!upper || !tok_core_ray_endpoint(geo, upper, psi, other)) {
     return false;
   }
-  return tok_core_trace_between_cuts(
+  return tok_core_trace_between_xptcuts(
     geo, psi, zlo, zup, n, right ? low : other, right ? other : low, r, z
   );
 }
@@ -3572,13 +3574,13 @@ tok_pf_extent(
   if (ix < 0) {
     return -1;
   }
-  double cut = row->s[ix] / row->s[row->n - 1];
-  if (!(0 < cut && cut < 1)) {
+  double xptcut = row->s[ix] / row->s[row->n - 1];
+  if (!(0 < xptcut && xptcut < 1)) {
     return -1;
   }
   bool first = tok_pf_segment(inp->ftype) == 0;
   if (!tok_set_open_chain_theta(
-        first ? 0 : cut, first ? cut : 1, false, geo->theta_orientation > 0, row, extent
+        first ? 0 : xptcut, first ? xptcut : 1, false, geo->theta_orientation > 0, row, extent
       )) {
     return -1;
   }
@@ -3850,15 +3852,15 @@ tok_contour_theta(const struct tok_theta_map *map, double theta)
 }
 
 /**
- * Identify the lower-turn seam of a split core in reference theta coordinates.
+ * Identify the lower-turn X-point cut of a split core in reference theta coordinates.
  *
  * @param type Block topology.
  * @param orientation Sign of the outward flux change.
  * @param theta Position-mapped reference theta [rad].
- * @return True at the lower-turn seam, including endpoint roundoff.
+ * @return True at the lower-turn X-point cut, including endpoint roundoff.
  */
 static bool
-tok_at_core_seam(enum gkyl_tok_geo_type type, int orientation, double theta)
+tok_at_core_xptcut(enum gkyl_tok_geo_type type, int orientation, double theta)
 {
   double reference = orientation * theta;
   double tolerance = 64 * DBL_EPSILON * M_PI;
@@ -4138,7 +4140,7 @@ tok_split_core_sep_arc(
     return -1;
   }
 
-  // Anchor the lower X-point at the wrap. A full core shares the upper cut;
+  // Anchor the lower X-point at the wrap. A full core shares the upper X-point cut;
   // a half core has two separate ends at the inboard and outboard midplanes.
   const double edge = M_PI - 1e-14;
   double span = inp->half_domain ? M_PI : 2 * edge;
@@ -4206,7 +4208,7 @@ tok_measure_core_chain(
     } else {
       const struct tok_core_ray *ray = e == 1 && !inp->half_domain ? &map->upper : &map->first;
       if (!tok_core_ray_endpoint(ctx->geo, ray, ctx->psi, ends[e]) ||
-          !tok_core_cut_arc(ctx->geo, ctx->psi, TOK_SEP_TRACE_N, br, bz, bs, ends[e], &arc[e])) {
+          !tok_core_xptcut_arc(ctx->geo, ctx->psi, TOK_SEP_TRACE_N, br, bz, bs, ends[e], &arc[e])) {
         gkyl_exit("Cannot locate the ray crossing on the split-core reference loop.");
       }
     }
@@ -4252,7 +4254,7 @@ tok_prepare_split_core(const struct gkyl_tok_geo_grid_inp *inp, struct arc_lengt
 {
   struct tok_ray_map *map = ctx->ray_map;
   struct tok_flux_trace *row = &map->row;
-  // The half chain runs from the inboard to the outboard midplane through the lower cut.
+  // The half chain runs from the inboard to the outboard midplane through the lower X-point cut.
   // The full loop starts at the lower ray and traverses the outboard branch first.
   bool first_right = !inp->half_domain;
   int crossing = tok_measure_core_chain(inp, ctx, row);
@@ -4260,9 +4262,9 @@ tok_prepare_split_core(const struct gkyl_tok_geo_grid_inp *inp, struct arc_lengt
   // On the closed loop, slide the two ray crossings by equal and opposite distances.
   // On the open half chain both midplane crossings stay fixed.
   double start = inp->half_domain ? 0 : 0.5 * (row->s[crossing] - share);
-  double cut = start + share;
+  double xptcut = start + share;
   bool first = (inp->ftype == GKYL_GEOMETRY_TOKAMAK_CORE_R) == first_right;
-  double lo = first ? start : cut, hi = first ? cut : total + start;
+  double lo = first ? start : xptcut, hi = first ? xptcut : total + start;
 
   bool forward = ctx->geo->theta_orientation > 0;
   // Sample in field order before reusing the refined arc buffer for this block's phase and metrics.
@@ -4455,7 +4457,7 @@ tok_sample_node_trace(
 }
 
 /**
- * Evaluate the unwrapped phase on a closed core row with its seam on the lower X-point ray.
+ * Evaluate the unwrapped phase on a closed core row with its X-point cut on the lower X-point ray.
  *
  * @param alpha Toroidal angle at the outboard magnetic-axis midplane [rad].
  * @param r Node major radius [m].
@@ -4479,7 +4481,7 @@ tok_closed_core_phi(double alpha, double r, double z, double theta, struct arc_l
   }
   ctx->rclose = ctx->right ? ctx->rright : ctx->rleft;
   double phi = phi_func(alpha, z, ctx);
-  // phi_func wraps at the lower turn. Continue its phase to the actual seam on this branch.
+  // phi_func wraps at the lower turn. Continue its phase to the actual X-point cut on this branch.
   if (z <= geo->zmaxis && ctx->right == past_top) {
     phi += past_top ? ctx->ray_map->phase_period : -ctx->ray_map->phase_period;
   }
@@ -4890,9 +4892,9 @@ gkyl_tok_geo_calc(
           }
         }
 
-        // Pin only the physical seam, including when the grid is cropped or the flux is reversed.
+        // Pin only the physical X-point cut, including when the grid is cropped or the flux is reversed.
         if (!on_trace && psi_curr != geo->psisep &&
-            tok_at_core_seam(inp->ftype, geo->theta_orientation, theta_curr)) {
+            tok_at_core_xptcut(inp->ftype, geo->theta_orientation, theta_curr)) {
           z_curr = arc_ctx.zmin;
         }
 
@@ -5450,9 +5452,9 @@ gkyl_tok_geo_calc_surface(
             inp, geo, &arc_ctx, on_trace, theta_curr, arcL_curr, &rclose, &r_curr, &trace_dcoord
           );
 
-          // Face Gauss nodes and cropped endpoints can share the seam's index without its location.
+          // Face Gauss nodes and cropped endpoints can share the X-point cut's index without its location.
           if (!on_trace && psi_curr != geo->psisep &&
-              tok_at_core_seam(inp->ftype, geo->theta_orientation, theta_curr)) {
+              tok_at_core_xptcut(inp->ftype, geo->theta_orientation, theta_curr)) {
             z_curr = arc_ctx.zmin;
           }
 

@@ -115,10 +115,10 @@ struct arc_length_ctx {
   // retry, after the first-crossing anchor has produced a trace that no route
   // could build; see the retry's comment for why the ray cannot decide this.
   bool ext_ray_use_last_crossing;
-  // An X-point-ray end off the separatrix is the arc-fraction cut
-  // (tok_ext_arc_cut_point), which starts from the straight-ray crossing.  Set
-  // only on the scratch contexts that cut builds its chain with, so that there
-  // the end IS the straight-ray crossing and the cut never recurses.
+  // An X-point-ray end off the separatrix is the arc-fraction X-point cut
+  // (tok_ext_arc_xptcut_point), which starts from the straight-ray crossing.  Set
+  // only on the scratch contexts that the X-point cut builds its chain with, so that there
+  // the end IS the straight-ray crossing and the X-point cut never recurses.
   bool ext_raw_ray_endpoints;
   // Ordered trace of the opposite (far) radial boundary and a monotone
   // correspondence v=g(u) from the separatrix trace to that boundary.
@@ -1838,22 +1838,22 @@ void tok_core_turning_points(struct gkyl_tok_geo *geo, double psi, double *zlo, 
 
 /**
  * Trace one regular closed core surface through both vertical turning points.
- * Sample a full revolution from the supplied seam in the COCOS 3 poloidal field direction.
+ * Sample a full revolution from the supplied X-point cut in the COCOS 3 poloidal field direction.
  *
  * @param geo Equilibrium with the radial bounds and side references set for the core block.
  * @param psi Poloidal flux of the regular closed surface.
  * @param zlo Lower turning-point height from the core endpoint solver [m].
  * @param zup Upper turning-point height from the core endpoint solver [m].
- * @param n Number of output nodes including the repeated seam, at least five.
- * @param rseam Major radius of the seam on the requested surface [m].
- * @param zseam Height of the seam [m].
+ * @param n Number of output nodes including the repeated X-point cut, at least five.
+ * @param rxptcut Major radius of the X-point cut on the requested surface [m].
+ * @param zxptcut Height of the X-point cut [m].
  * @param r Output major radii [m], of length n and valid on success.
  * @param z Output heights [m], of length n and valid on success.
  * @return True if the two branches close and all samples can be placed on the surface.
  */
 bool tok_ext_build_closed_core_trace(
-  const struct gkyl_tok_geo *geo, double psi, double zlo, double zup, int n, double rseam,
-  double zseam, double *r, double *z
+  const struct gkyl_tok_geo *geo, double psi, double zlo, double zup, int n, double rxptcut,
+  double zxptcut, double *r, double *z
 );
 
 /**

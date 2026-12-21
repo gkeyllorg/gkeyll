@@ -1901,7 +1901,7 @@ tok_xpt_ray_walk(
 // principal axis -- correct where the SOL channel is straight.  Where the
 // channel bends sharply away from that axis the straight ray crosses a
 // separatrix branch, runs outside the block's own flux region and re-enters,
-// and the seam it defines is no longer a boundary of the block.  Sweep the ray
+// and the X-point cut it defines is no longer a boundary of the block.  Sweep the ray
 // angle and take the nearest anchor whose entire ray stays in the band.
 static bool
 tok_xpt_ray_reanchor_in_band(
@@ -2023,7 +2023,7 @@ tok_xpt_ray_anchor(
       ray_qmin = fmin(ray_qmin, q);
     }
     // A ray that dips out of its own flux band has crossed a separatrix branch
-    // and no longer bounds this block: the seam it defines cuts across the
+    // and no longer bounds this block: the X-point cut it defines cuts across the
     // neighbouring region, and the last interior theta column overtakes it,
     // folding the corner cells.  Measured over 450 NSTX-U equilibria, the
     // outboard-SOL blocks that fold are exactly the three with
@@ -2318,7 +2318,7 @@ tok_configure_xpt_map(const struct gkyl_tok_geo_grid_inp *inp, struct arc_length
   }
   // Blocks on the extended construction get their poloidal origin from the
   // topology-aware boundary traces built in tok_geo.c, which can carry two
-  // distinct X-point rays or a closed core seam. The scalar lower-X-point
+  // distinct X-point rays or a closed core X-point cut. The scalar lower-X-point
   // anchor and arc-interval map below are specific to the chord construction,
   // so they are simply not built for those blocks (matching the early return
   // in tok_prepare_ordered_map).
@@ -2449,7 +2449,7 @@ tok_prepare_ordered_map(
   arc_ctx->arcL_tot = 2.0 * M_PI;
   // Full-domain single- and double-null blocks use topology-aware boundary
   // traces built lazily in tok_geo.c.  They can have two distinct X-point
-  // rays (or a closed core seam), so the scalar lower-X-point anchor used by
+  // rays (or a closed core X-point cut), so the scalar lower-X-point anchor used by
   // the original half-domain path is intentionally bypassed here.
   if (tok_ext_construction(inp)) {
     tok_set_arc_interval(inp, arc_ctx);
@@ -2796,7 +2796,7 @@ tok_optional_geo_set_extent(
     );
     double arcL_tot = arcL_l + arcL_r;
 
-    // PF is deliberately NOT reallocated. Its seam ratio VARIES radially (Class 2),
+    // PF is deliberately NOT reallocated. Its X-point cut ratio VARIES radially (Class 2),
     // so no scalar width can close it, and the z-span |grad psi| measure tried
     // here made ASDEX worse (7.5e-02 -> 1.95e-01). PF keeps the arc split until
     // the Class 2 cause is addressed.

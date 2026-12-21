@@ -724,7 +724,7 @@ tok_find_endpoints(
     );
     arc_ctx->arcL_tot = arc_ctx->arcL_left + arc_ctx->arcL_right;
 
-    // Use the complete block's reference span so relabeling and cropping preserve the seam.
+    // Use the complete block's reference span so relabeling and cropping preserve the X-point cut.
     double theta_span = inp->arc_frac_valid ? 2.0 * M_PI * (inp->arc_frac_hi - inp->arc_frac_lo) :
                                               inp->cgrid.upper[TH_IDX] - inp->cgrid.lower[TH_IDX];
     if (inp->half_domain) {
