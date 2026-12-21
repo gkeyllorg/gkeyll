@@ -628,12 +628,16 @@ struct gkyl_gyrokinetic_metadata_inp {
 // Optional SUNDIALS engine. Active engines are added with their implementations.
 enum gkyl_gyrokinetic_sundials_type {
   GKYL_GK_SUNDIALS_NONE = 0,
-  GKYL_GK_SUNDIALS_STANDARD, // Prescribed/CFL-limited SSP RK2 or RK3 through ERKStep.
+  GKYL_GK_SUNDIALS_STANDARD, // Explicit SSP methods through ERKStep or LSRKStep.
   GKYL_GK_SUNDIALS_COUNT
 };
 
 struct gkyl_gyrokinetic_sundials {
   enum gkyl_gyrokinetic_sundials_type type; // NONE selects native Gkeyll stepping.
+  bool adaptive; // Enable temporal error control in addition to the CFL cap.
+  double relative_tol; // Relative cell RMS tolerance; zero selects 1e-4.
+  double absolute_tol; // Absolute cell RMS tolerance; zero selects 1e-10.
+  int num_stages; // LSRK SSP stages; zero selects 2, 4, or 10 for the chosen family.
   bool print_arkode_stats; // Print ARKODE statistics at the end of the run.
   bool write_dom_eig; // Record and write dominant-eigenvalue estimates.
 };

@@ -20,6 +20,9 @@ enum gkyl_time_stepping_method {
   GKYL_TIME_STEPPING_METHOD_EXPLICIT_RK_SSP_2_2,
   GKYL_TIME_STEPPING_METHOD_EXPLICIT_RK_SSP_3_3,
   GKYL_TIME_STEPPING_METHOD_IMPLICIT_BACKWARD_EULER,
+  GKYL_TIME_STEPPING_METHOD_EXPLICIT_RK_SSP_S_2, // SUNDIALS; s >= 2.
+  GKYL_TIME_STEPPING_METHOD_EXPLICIT_RK_SSP_S_3, // SUNDIALS; s is a square, s >= 4.
+  GKYL_TIME_STEPPING_METHOD_EXPLICIT_RK_SSP_10_4, // SUNDIALS; ten stages.
   GKYL_TIME_STEPPING_METHOD_COUNT
 };
 
@@ -36,9 +39,39 @@ gkyl_time_stepping_type_resolve(enum gkyl_time_stepping_type tstype)
   return tstype == GKYL_TIME_STEPPING_TYPE_DEFAULT ? GKYL_TIME_STEPPING_TYPE_EXPLICIT : tstype;
 }
 
+/**
+ * Return the operator type advanced by a method, independent of backend support.
+ *
+ * @param tsmethod Time-stepping method (DEFAULT denotes explicit RK3).
+ * @return Operator type, or TYPE_COUNT for an invalid method.
+ */
+static inline enum gkyl_time_stepping_type
+gkyl_time_stepping_method_type(enum gkyl_time_stepping_method tsmethod)
+{
+  switch (tsmethod) {
+    case GKYL_TIME_STEPPING_METHOD_IMPLICIT_BACKWARD_EULER:
+      return GKYL_TIME_STEPPING_TYPE_IMPLICIT;
+    case GKYL_TIME_STEPPING_METHOD_DEFAULT:
+    case GKYL_TIME_STEPPING_METHOD_EXPLICIT_RK_SSP_2_2:
+    case GKYL_TIME_STEPPING_METHOD_EXPLICIT_RK_SSP_3_3:
+    case GKYL_TIME_STEPPING_METHOD_EXPLICIT_RK_SSP_S_2:
+    case GKYL_TIME_STEPPING_METHOD_EXPLICIT_RK_SSP_S_3:
+    case GKYL_TIME_STEPPING_METHOD_EXPLICIT_RK_SSP_10_4:
+      return GKYL_TIME_STEPPING_TYPE_EXPLICIT;
+    default:
+      return GKYL_TIME_STEPPING_TYPE_COUNT;
+  }
+}
+
 static const char *gkyl_time_stepping_type_strs[] = {"DEFAULT", "EXPLICIT", "IMPLICIT", "STS"};
 static const char *gkyl_time_stepping_method_strs[] = {
-  "DEFAULT", "EXPLICIT_RK_SSP_2_2", "EXPLICIT_RK_SSP_3_3", "IMPLICIT_BACKWARD_EULER"
+  "DEFAULT",
+  "EXPLICIT_RK_SSP_2_2",
+  "EXPLICIT_RK_SSP_3_3",
+  "IMPLICIT_BACKWARD_EULER",
+  "EXPLICIT_RK_SSP_S_2",
+  "EXPLICIT_RK_SSP_S_3",
+  "EXPLICIT_RK_SSP_10_4"
 };
 
 #ifdef __cplusplus

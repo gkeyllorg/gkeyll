@@ -33,14 +33,58 @@ gyrokinetic_sundials_init(
     gkyl_exit("Dominant-eigenvalue diagnostics require an STS method (not implemented yet).");
   }
 
+  if (inp->num_stages < 0 || !gkyl_is_dfinite(inp->relative_tol) ||
+      !gkyl_is_dfinite(inp->absolute_tol) || inp->relative_tol < 0 || inp->absolute_tol < 0) {
+    gkyl_exit("SUNDIALS tolerances must be finite and nonnegative; num_stages cannot be negative.");
+  }
+  int stages = inp->num_stages;
+  double ssp_coeff = 1.0;
+  switch (tsmethod) {
+    case GKYL_TIME_STEPPING_METHOD_EXPLICIT_RK_SSP_2_2:
+    case GKYL_TIME_STEPPING_METHOD_EXPLICIT_RK_SSP_3_3:
+      if (stages) {
+        gkyl_exit("num_stages is only used by LSRK SSP methods.");
+      }
+      break;
+    case GKYL_TIME_STEPPING_METHOD_EXPLICIT_RK_SSP_S_2:
+      stages = stages ? stages : 2;
+      if (stages < 2) {
+        gkyl_exit("SSP(s,2) requires at least two stages.");
+      }
+      ssp_coeff = stages - 1;
+      break;
+    case GKYL_TIME_STEPPING_METHOD_EXPLICIT_RK_SSP_S_3: {
+      stages = stages ? stages : 4;
+      int root = (int)sqrt(stages);
+      if (stages < 4 || root * root != stages) {
+        gkyl_exit("SSP(s,3) requires a square stage count of at least four.");
+      }
+      ssp_coeff = stages - root;
+      break;
+    }
+    case GKYL_TIME_STEPPING_METHOD_EXPLICIT_RK_SSP_10_4:
+      stages = stages ? stages : 10;
+      if (stages != 10) {
+        gkyl_exit("SSP(10,4) requires ten stages.");
+      }
+      ssp_coeff = 6.0;
+      break;
+    default:
+      gkyl_exit("Unsupported SUNDIALS SSP method.");
+  }
+
   struct gk_sundials_tstepper *ss = gkyl_malloc(sizeof *ss);
   *ss = (struct gk_sundials_tstepper){
     .type = inp->type,
     .app = app,
     .info = *inp,
     .tsmethod = tsmethod,
+    .ssp_coeff = ssp_coeff,
   };
 
+  ss->info.num_stages = stages;
+  ss->info.relative_tol = inp->relative_tol ? inp->relative_tol : 1e-4;
+  ss->info.absolute_tol = inp->absolute_tol ? inp->absolute_tol : 1e-10;
   app->sundials = ss;
   ss->sungk = gkyl_sundials_gk_new();
 
@@ -71,6 +115,7 @@ gyrokinetic_sundials_init(
   if (!ss->num_nvectors) {
     return; // All-static apps need only whole-step bookkeeping.
   }
+  double num_cell_fields = 0.0;
   for (int fsi = 0; fsi < 2; ++fsi) {
     ss->nvectors[fsi] = gkyl_malloc(ss->num_nvectors * sizeof *ss->nvectors[fsi]);
     int idx_nvector = 0;
@@ -85,6 +130,9 @@ gyrokinetic_sundials_init(
         gkyl_exit("Could not create a SUNDIALS distribution vector.");
       }
       ss->nvectors[fsi][idx_nvector++] = vec;
+      if (fsi == 0) {
+        num_cell_fields += (double)vec->global_length / sp->basis.num_basis;
+      }
       for (int m = 0; m < sp->step_moms.num; ++m) {
         vec = gkyl_sundials_gk_nvector_new(
           ss->sungk, sp->step_moms.fstates[fsi][m], sp->step_moms.range[m], app->comm
@@ -101,6 +149,7 @@ gyrokinetic_sundials_init(
       gkyl_exit("Could not create the SUNDIALS composite state.");
     }
   }
+  ss->error_norm_factor = (double)N_VGetLength(ss->state[0]->nvector) / num_cell_fields;
 }
 
 void
@@ -112,11 +161,11 @@ gyrokinetic_sundials_release(gkyl_gyrokinetic_app *app)
   }
   int rank;
   gkyl_comm_get_rank(app->comm, &rank);
-  if (ss->info.print_arkode_stats && ss->erk && rank == 0) {
-    ARKodePrintAllStats(ss->erk, stdout, SUN_OUTPUTFORMAT_TABLE);
+  if (ss->info.print_arkode_stats && ss->arkode && rank == 0) {
+    ARKodePrintAllStats(ss->arkode, stdout, SUN_OUTPUTFORMAT_TABLE);
     printf("SUNDIALS CFL retries: %ld\n", ss->num_cfl_retries);
   }
-  ARKodeFree(&ss->erk);
+  ARKodeFree(&ss->arkode);
   for (int fsi = 0; fsi < 2; ++fsi) {
     gkyl_sundials_gk_nvector_release(ss->state[fsi]);
     for (int idx_nvector = 0; idx_nvector < ss->num_nvectors; ++idx_nvector) {

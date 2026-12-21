@@ -67,6 +67,9 @@ static const struct gkyl_str_int_pair gk_time_stepping_method[] = {
   {"ExplicitRKSSP_2_2", GKYL_TIME_STEPPING_METHOD_EXPLICIT_RK_SSP_2_2},
   {"ExplicitRKSSP_3_3", GKYL_TIME_STEPPING_METHOD_EXPLICIT_RK_SSP_3_3},
   {"ImplicitBackwardEuler", GKYL_TIME_STEPPING_METHOD_IMPLICIT_BACKWARD_EULER},
+  {"ExplicitRKSSP_S_2", GKYL_TIME_STEPPING_METHOD_EXPLICIT_RK_SSP_S_2},
+  {"ExplicitRKSSP_S_3", GKYL_TIME_STEPPING_METHOD_EXPLICIT_RK_SSP_S_3},
+  {"ExplicitRKSSP_10_4", GKYL_TIME_STEPPING_METHOD_EXPLICIT_RK_SSP_10_4},
   {NULL, 0}
 };
 
@@ -1496,6 +1499,25 @@ gk_time_enum(lua_State *L, int idx, int count, const char *name)
   return (int)value;
 }
 
+// Read nonnegative finite SUNDIALS controls without silently coercing strings.
+static double
+gk_sundials_number(lua_State *L, const char *name)
+{
+  lua_getfield(L, -1, name);
+  double value = 0.0;
+  if (!lua_isnil(L, -1)) {
+    if (lua_type(L, -1) != LUA_TNUMBER) {
+      luaL_error(L, "SUNDIALS %s must be a number", name);
+    }
+    value = lua_tonumber(L, -1);
+    if (!gkyl_is_dfinite(value) || value < 0) {
+      luaL_error(L, "Invalid SUNDIALS %s", name);
+    }
+  }
+  lua_pop(L, 1);
+  return value;
+}
+
 // Parse the optional schedule before allocating the app wrapper.
 static struct gkyl_gyrokinetic_time_integ
 gk_time_stepping_from_lua(lua_State *L)
@@ -1554,6 +1576,14 @@ gk_time_stepping_from_lua(lua_State *L)
       inp.sundials.type = gk_time_enum(L, -1, GKYL_GK_SUNDIALS_COUNT, "SUNDIALS type");
     }
     lua_pop(L, 1);
+    inp.sundials.adaptive = glua_tbl_get_bool(L, "adaptive", false);
+    inp.sundials.relative_tol = gk_sundials_number(L, "relativeTol");
+    inp.sundials.absolute_tol = gk_sundials_number(L, "absoluteTol");
+    double stages = gk_sundials_number(L, "numStages");
+    if (!gkyl_is_dfinite(stages) || stages < 0 || stages > INT_MAX || stages != (int)stages) {
+      luaL_error(L, "SUNDIALS numStages must be a nonnegative integer");
+    }
+    inp.sundials.num_stages = stages;
     inp.sundials.print_arkode_stats = glua_tbl_get_bool(L, "printArkodeStats", false);
     inp.sundials.write_dom_eig = glua_tbl_get_bool(L, "writeDomEig", false);
   }

@@ -1669,10 +1669,13 @@ struct gk_sundials_tstepper {
   enum gkyl_gyrokinetic_sundials_type type; // NONE selects native time stepping.
 #ifdef GKYL_HAVE_SUNDIALS
   gkyl_gyrokinetic_app *app; // App used by the typed RHS implementation.
-  struct gkyl_sundials_gk *sungk; // Context, released after vectors and ERKStep.
+  struct gkyl_sundials_gk *sungk; // Context, released after vectors and ARKODE.
   struct gkyl_gyrokinetic_sundials info; // User sundials inputs.
-  enum gkyl_time_stepping_method tsmethod; // Explicit RK method used by ERKStep.
-  void *erk; // ERKStep memory, initialized after ICs on the first update.
+  enum gkyl_time_stepping_method tsmethod; // Explicit RK method used by ARKODE.
+  void *arkode; // ERKStep or LSRKStep memory, initialized after ICs.
+  double ssp_coeff; // Stable step relative to the forward-Euler CFL bound.
+  double error_norm_factor; // Composite scalar length divided by global cell-field count.
+  double dt_next; // Last adaptive suggestion; zero before the first accepted step.
   int num_nvectors; // Dynamic distributions and their stepped moments.
   struct sundials_gk_nvector **nvectors[2]; // Wrapped distributions and stepped moments.
   struct sundials_gk_nvector *state[2]; // Borrow fstates 0 (accepted) and 1 (output).

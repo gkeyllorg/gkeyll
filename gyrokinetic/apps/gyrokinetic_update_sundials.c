@@ -6,6 +6,7 @@
 #include <gkyl_sundials_gk_nvector_priv.h>
 #include <nvector/nvector_manyvector.h>
 #include <arkode/arkode_erkstep.h>
+#include <arkode/arkode_lsrkstep.h>
 
 // Bind by vector contents, including cloned RK states; no stage-index assumptions.
 static void
@@ -36,6 +37,30 @@ gyrokinetic_sundials_bind(struct gk_sundials_tstepper *ss, N_Vector state, N_Vec
   }
 }
 
+// Preserve ordinary vector norms; encode the distribution-only error metric in weights.
+static int
+gyrokinetic_sundials_error_weights(N_Vector state, N_Vector weight, void *ctx)
+{
+  struct gk_sundials_tstepper *ss = ctx;
+  int idx_nvector = 0;
+  for (int i = 0; i < ss->app->num_species; ++i) {
+    const struct gk_species *sp = &ss->app->species[i];
+    if (sp->info.is_static) {
+      continue;
+    }
+    struct sundials_gk_nvector *fin = N_VGetSubvector_ManyVector(state, idx_nvector)->content;
+    struct sundials_gk_nvector *ewt = N_VGetSubvector_ManyVector(weight, idx_nvector++)->content;
+    sundials_gk_error_weights(
+      fin->array, ewt->array, &sp->local, sp->basis.num_basis, sp->basis.ndim,
+      ss->error_norm_factor, ss->info.relative_tol, ss->info.absolute_tol
+    );
+    for (int m = 0; m < sp->step_moms.num; ++m) {
+      N_VConst(0.0, N_VGetSubvector_ManyVector(weight, idx_nvector++));
+    }
+  }
+  return 0;
+}
+
 static double
 gyrokinetic_sundials_dfdt(struct gk_sundials_tstepper *ss, double t, N_Vector state, N_Vector rate)
 {
@@ -45,7 +70,11 @@ gyrokinetic_sundials_dfdt(struct gk_sundials_tstepper *ss, double t, N_Vector st
   // A single complete explicit group uses the ordinary CFL/multiplier workflow.
   double dt_local =
     gyrokinetic_dfdt(ss->app, t, 0.0, &ss->fdot_args, GKYL_TIME_STEPPING_TYPE_EXPLICIT);
-  return gyrokinetic_tinteg_ops_dt_reduce(ss->app, dt_local);
+  double dt_fe = gyrokinetic_tinteg_ops_dt_reduce(ss->app, dt_local);
+  if (!(dt_fe > 0.0) || !gkyl_is_dfinite(dt_fe)) {
+    return dt_fe;
+  }
+  return dt_fe < DBL_MAX / ss->ssp_coeff ? ss->ssp_coeff * dt_fe : DBL_MAX;
 }
 
 static int
@@ -57,13 +86,27 @@ gyrokinetic_sundials_rhs(sunrealtype t, N_Vector state, N_Vector rate, void *ctx
     return -1;
   }
   struct gkyl_update_status st = {0};
-  gyrokinetic_tinteg_ops_dt_update(ss->dt, ss->dt_bound, &st);
+  double dt_trial = ss->dt;
+  if (ss->info.adaptive && ARKodeGetCurrentStep(ss->arkode, &dt_trial) != ARK_SUCCESS) {
+    return -1;
+  }
+  gyrokinetic_tinteg_ops_dt_update(dt_trial, ss->dt_bound, &st);
   ss->dt_bound = st.dt_suggested;
-  if (st.dt_actual < ss->dt) {
+  if (st.dt_actual < dt_trial) {
     ss->cfl_retry = true;
-    return 1;
+    // Retry CFL failures in the app, not inside LSRKStep's recoverable-RHS loop.
+    return -1;
   }
   return 0;
+}
+
+// The cap applies to this accepted step, not the controller's next-step suggestion.
+// ONE_STEP returns immediately afterwards; no further step can cross the removed cap.
+static int
+gyrokinetic_sundials_end_trial(sunrealtype t, N_Vector state, long step, void *ctx)
+{
+  struct gk_sundials_tstepper *ss = ctx;
+  return ARKodeClearStopTime(ss->arkode);
 }
 
 struct gkyl_update_status
@@ -81,7 +124,7 @@ gyrokinetic_update_sundials(gkyl_gyrokinetic_app *app, double dt0)
     return st;
   }
 
-  // Select the initial CFL cap before asking ERKStep to take a fixed-duration trial.
+  // Select the initial CFL cap before asking ARKODE to attempt one step.
   ss->cfl_retry = false;
   ss->dt_bound =
     gyrokinetic_sundials_dfdt(ss, app->tcurr, ss->state[0]->nvector, ss->state[1]->nvector);
@@ -91,18 +134,40 @@ gyrokinetic_update_sundials(gkyl_gyrokinetic_app *app, double dt0)
   gyrokinetic_tinteg_ops_dt_update(dt0, ss->dt_bound, &st);
   ss->dt = st.dt_actual;
 
-  if (!ss->erk) {
-    ss->erk =
-      ERKStepCreate(gyrokinetic_sundials_rhs, app->tcurr, ss->state[0]->nvector, ss->sungk->ctx);
-    if (!ss->erk || ARKodeSetUserData(ss->erk, ss) != ARK_SUCCESS ||
-        ERKStepSetTableNum(
-          ss->erk, ss->tsmethod == GKYL_TIME_STEPPING_METHOD_EXPLICIT_RK_SSP_2_2 ?
-                     ARKODE_HEUN_EULER_2_1_2 :
-                     ARKODE_SHU_OSHER_3_2_3
-        ) != ARK_SUCCESS ||
-        ARKodeSetInterpolantType(ss->erk, ARK_INTERP_NONE) != ARK_SUCCESS) {
+  if (!ss->arkode) {
+    int flag;
+    if (ss->tsmethod == GKYL_TIME_STEPPING_METHOD_EXPLICIT_RK_SSP_2_2 ||
+        ss->tsmethod == GKYL_TIME_STEPPING_METHOD_EXPLICIT_RK_SSP_3_3) {
+      ss->arkode =
+        ERKStepCreate(gyrokinetic_sundials_rhs, app->tcurr, ss->state[0]->nvector, ss->sungk->ctx);
+      flag = ss->arkode ?
+               ERKStepSetTableNum(
+                 ss->arkode, ss->tsmethod == GKYL_TIME_STEPPING_METHOD_EXPLICIT_RK_SSP_2_2 ?
+                               ARKODE_HEUN_EULER_2_1_2 :
+                               ARKODE_SHU_OSHER_3_2_3
+               ) :
+               ARK_MEM_NULL;
+    } else {
+      ss->arkode = LSRKStepCreateSSP(
+        gyrokinetic_sundials_rhs, app->tcurr, ss->state[0]->nvector, ss->sungk->ctx
+      );
+      ARKODE_LSRKMethodType method =
+        ss->tsmethod == GKYL_TIME_STEPPING_METHOD_EXPLICIT_RK_SSP_S_2 ?
+          ARKODE_LSRK_SSP_S_2 :
+          (ss->tsmethod == GKYL_TIME_STEPPING_METHOD_EXPLICIT_RK_SSP_S_3 ? ARKODE_LSRK_SSP_S_3 :
+                                                                           ARKODE_LSRK_SSP_10_4);
+      flag = ss->arkode ? LSRKStepSetSSPMethod(ss->arkode, method) : ARK_MEM_NULL;
+      if (flag == ARK_SUCCESS) {
+        flag = LSRKStepSetNumSSPStages(ss->arkode, ss->info.num_stages);
+      }
+    }
+    if (flag != ARK_SUCCESS || ARKodeSetUserData(ss->arkode, ss) != ARK_SUCCESS ||
+        ARKodeSetInterpolantType(ss->arkode, ARK_INTERP_NONE) != ARK_SUCCESS ||
+        (ss->info.adaptive &&
+         (ARKodeWFtolerances(ss->arkode, gyrokinetic_sundials_error_weights) != ARK_SUCCESS ||
+          ARKodeSetPostStepFn(ss->arkode, gyrokinetic_sundials_end_trial) != ARK_SUCCESS))) {
       // A later update must retry setup, not reuse a partially configured integrator.
-      ARKodeFree(&ss->erk);
+      ARKodeFree(&ss->arkode);
       goto failed;
     }
   }
@@ -114,21 +179,40 @@ gyrokinetic_update_sundials(gkyl_gyrokinetic_app *app, double dt0)
       break;
     }
     ss->cfl_retry = false;
-    if (ARKodeReset(ss->erk, app->tcurr, ss->state[0]->nvector) != ARK_SUCCESS ||
-        ARKodeSetFixedStep(ss->erk, ss->dt) != ARK_SUCCESS ||
-        ARKodeSetStopTime(ss->erk, app->tcurr + ss->dt) != ARK_SUCCESS) {
+    if (ARKodeReset(ss->arkode, app->tcurr, ss->state[0]->nvector) != ARK_SUCCESS ||
+        ARKodeSetStopTime(ss->arkode, app->tcurr + ss->dt) != ARK_SUCCESS) {
+      break;
+    }
+    if (ss->info.adaptive) {
+      double dt_init = ss->dt_next > 0.0 ? GKYL_MIN2(ss->dt, ss->dt_next) : ss->dt;
+      if (ARKodeSetFixedStep(ss->arkode, 0.0) != ARK_SUCCESS ||
+          ARKodeSetInitStep(ss->arkode, dt_init) != ARK_SUCCESS ||
+          ARKodeSetMaxStep(ss->arkode, ss->dt_bound) != ARK_SUCCESS) {
+        break;
+      }
+    } else if (ARKodeSetFixedStep(ss->arkode, ss->dt) != ARK_SUCCESS) {
       break;
     }
     sunrealtype t_end = app->tcurr;
     int flag =
-      ARKodeEvolve(ss->erk, app->tcurr + ss->dt, ss->state[1]->nvector, &t_end, ARK_ONE_STEP);
+      ARKodeEvolve(ss->arkode, app->tcurr + ss->dt, ss->state[1]->nvector, &t_end, ARK_ONE_STEP);
     if ((flag == ARK_SUCCESS || flag == ARK_TSTOP_RETURN) && !ss->cfl_retry) {
+      double dt_actual = ss->info.adaptive ? t_end - app->tcurr : ss->dt;
+      double dt_suggested = ss->dt_bound;
+      if (ss->info.adaptive) {
+        if (ARKodeGetCurrentStep(ss->arkode, &ss->dt_next) != ARK_SUCCESS) {
+          goto failed;
+        }
+        dt_suggested = GKYL_MIN2(dt_suggested, ss->dt_next);
+      }
       st = (struct gkyl_update_status){
         .success = true,
-        .dt_actual = ss->dt,
-        .dt_suggested = ss->dt_bound,
+        .dt_actual = dt_actual,
+        .dt_suggested = dt_suggested,
       };
-      gyrokinetic_tinteg_ops_post_process_step(app, app->tcurr + ss->dt, ss->dt, 1, &app->fdot_args);
+      gyrokinetic_tinteg_ops_post_process_step(
+        app, app->tcurr + dt_actual, dt_actual, 1, &app->fdot_args
+      );
       return st;
     }
     if (!ss->cfl_retry || (flag != ARK_RHSFUNC_FAIL && flag != ARK_UNREC_RHSFUNC_ERR)) {

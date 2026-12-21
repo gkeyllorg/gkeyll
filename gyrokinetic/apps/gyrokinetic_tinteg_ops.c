@@ -220,7 +220,7 @@ gyrokinetic_tinteg_ops_init(gkyl_gyrokinetic_app *app, const struct gkyl_gyrokin
   }
 
   enum gkyl_time_stepping_method tsmethod_explicit = GKYL_TIME_STEPPING_METHOD_EXPLICIT_RK_SSP_3_3;
-  const struct gk_time_stepper *stepper_by_tstype[GKYL_TIME_STEPPING_TYPE_COUNT] = {0};
+  enum gkyl_time_stepping_method method_by_tstype[GKYL_TIME_STEPPING_TYPE_COUNT] = {0};
   if (inp->num_methods) {
     uint64_t listed_tstypes = 0;
     for (int i = 0; i < inp->num_methods; ++i) {
@@ -228,17 +228,17 @@ gyrokinetic_tinteg_ops_init(gkyl_gyrokinetic_app *app, const struct gkyl_gyrokin
       if (tsmethod == GKYL_TIME_STEPPING_METHOD_DEFAULT) {
         tsmethod = GKYL_TIME_STEPPING_METHOD_EXPLICIT_RK_SSP_3_3;
       }
-      const struct gk_time_stepper *stepper = gyrokinetic_tinteg_ops_get_stepper(tsmethod);
-      if (!stepper || !stepper->step) {
-        gkyl_exit("Requested method has no time stepper.");
+      enum gkyl_time_stepping_type tstype = gkyl_time_stepping_method_type(tsmethod);
+      if (tstype == GKYL_TIME_STEPPING_TYPE_COUNT) {
+        gkyl_exit("Invalid time-stepping method.");
       }
-      uint64_t tstype_bit = GKYL_TIME_STEPPING_TYPE_BIT(stepper->tstype);
+      uint64_t tstype_bit = GKYL_TIME_STEPPING_TYPE_BIT(tstype);
       if (listed_tstypes & tstype_bit) {
         gkyl_exit("Duplicate time-stepping type in the schedule.");
       }
       listed_tstypes |= tstype_bit;
-      stepper_by_tstype[stepper->tstype] = stepper;
-      if (stepper->tstype == GKYL_TIME_STEPPING_TYPE_EXPLICIT) {
+      method_by_tstype[tstype] = tsmethod;
+      if (tstype == GKYL_TIME_STEPPING_TYPE_EXPLICIT) {
         tsmethod_explicit = tsmethod;
       }
     }
@@ -246,45 +246,49 @@ gyrokinetic_tinteg_ops_init(gkyl_gyrokinetic_app *app, const struct gkyl_gyrokin
       gkyl_exit("The time-stepping schedule omits an active operator type.");
     }
   } else {
-    stepper_by_tstype[GKYL_TIME_STEPPING_TYPE_EXPLICIT] =
-      gyrokinetic_tinteg_ops_get_stepper(GKYL_TIME_STEPPING_METHOD_EXPLICIT_RK_SSP_3_3);
-    stepper_by_tstype[GKYL_TIME_STEPPING_TYPE_IMPLICIT] =
-      gyrokinetic_tinteg_ops_get_stepper(GKYL_TIME_STEPPING_METHOD_IMPLICIT_BACKWARD_EULER);
+    method_by_tstype[GKYL_TIME_STEPPING_TYPE_EXPLICIT] =
+      GKYL_TIME_STEPPING_METHOD_EXPLICIT_RK_SSP_3_3;
+    method_by_tstype[GKYL_TIME_STEPPING_TYPE_IMPLICIT] =
+      GKYL_TIME_STEPPING_METHOD_IMPLICIT_BACKWARD_EULER;
   }
 
-  // Native Lie-Trotter advances explicit then implicit, regardless of input order.
-  const enum gkyl_time_stepping_type order[] = {
-    GKYL_TIME_STEPPING_TYPE_EXPLICIT, GKYL_TIME_STEPPING_TYPE_IMPLICIT
-  };
   app->num_step_tsmethods = 0;
-  for (int i = 0; i < sizeof order / sizeof order[0]; ++i) {
-    if (active_tstypes & GKYL_TIME_STEPPING_TYPE_BIT(order[i])) {
-      app->step_tsmethods[app->num_step_tsmethods++] = stepper_by_tstype[order[i]];
-    }
-  }
-
-  // Preserve identity-step bookkeeping when no operator contributes a rate.
-  if (!app->num_step_tsmethods) {
-    app->step_tsmethods[app->num_step_tsmethods++] =
-      gyrokinetic_tinteg_ops_get_stepper(GKYL_TIME_STEPPING_METHOD_EXPLICIT_RK_SSP_3_3);
-  }
-
 #ifdef GKYL_HAVE_SUNDIALS
   if (inp->sundials.type != GKYL_GK_SUNDIALS_NONE) {
-    if (app->num_step_tsmethods != 1 ||
-        app->step_tsmethods[0]->tstype != GKYL_TIME_STEPPING_TYPE_EXPLICIT) {
-      gkyl_exit("SUNDIALS currently requires a single explicit SSP RK2 or RK3 group.");
+    if (active_tstypes & ~GKYL_TIME_STEPPING_TYPE_BIT(GKYL_TIME_STEPPING_TYPE_EXPLICIT)) {
+      gkyl_exit("SUNDIALS currently requires a single explicit SSP group.");
     }
-    // SUNDIALS owns its stage buffers and advances the complete step.
+    // SUNDIALS owns stage storage; method support is checked by its initializer.
     static const struct gk_time_stepper sundials_stepper = {
       .tstype = GKYL_TIME_STEPPING_TYPE_EXPLICIT,
       .can_reduce_dt = true,
       .num_buffers = 0,
       .update = gyrokinetic_update_sundials,
     };
-    app->step_tsmethods[0] = &sundials_stepper;
-  }
+    app->step_tsmethods[app->num_step_tsmethods++] = &sundials_stepper;
+  } else
 #endif
+  {
+    // Native Lie-Trotter advances explicit then implicit, regardless of input order.
+    const enum gkyl_time_stepping_type order[] = {
+      GKYL_TIME_STEPPING_TYPE_EXPLICIT, GKYL_TIME_STEPPING_TYPE_IMPLICIT
+    };
+    for (int i = 0; i < sizeof order / sizeof order[0]; ++i) {
+      if (active_tstypes & GKYL_TIME_STEPPING_TYPE_BIT(order[i])) {
+        const struct gk_time_stepper *stepper =
+          gyrokinetic_tinteg_ops_get_stepper(method_by_tstype[order[i]]);
+        if (!stepper || !stepper->step) {
+          gkyl_exit("Requested method has no native time stepper; select SUNDIALS.");
+        }
+        app->step_tsmethods[app->num_step_tsmethods++] = stepper;
+      }
+    }
+    // Preserve identity-step bookkeeping when no operator contributes a rate.
+    if (!app->num_step_tsmethods) {
+      app->step_tsmethods[app->num_step_tsmethods++] =
+        gyrokinetic_tinteg_ops_get_stepper(GKYL_TIME_STEPPING_METHOD_EXPLICIT_RK_SSP_3_3);
+    }
+  }
 
   if (app->num_step_tsmethods == 2) {
     if (app->step_tsmethods[1]->can_reduce_dt) {

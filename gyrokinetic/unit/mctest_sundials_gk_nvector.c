@@ -112,6 +112,21 @@ test_sundials_gk_nvector_mpi(bool use_gpu)
   check(dots[0], sq + 96. * nrank);
   check(dots[1], sq + 96. * nrank);
 
+  // Error weights normalize over volume cell-fields, not boundary moments or rank count.
+  double norm_factor = (n + 6.0 * nrank) / n; // Three p0 fields per volume cell.
+  sundials_gk_error_weights(
+    arr, gkyl_sundials_gk_nvector_array(N_VGetSubvector_ManyVector(ones, 0)->content), &range, 1, 2,
+    norm_factor, 0.1, 0.2
+  );
+  N_VConst(0.0, N_VGetSubvector_ManyVector(ones, 1));
+  double error_sq = 0.0;
+  for (int r = 0; r < nrank; ++r) {
+    double cells = 2.0 * (r + 2), rms = (r + 1.0) / 2;
+    error_sq += 3 * cells * rms * rms / pow(0.2 + 0.1 * rms, 2);
+  }
+  check(N_VWrmsNorm(combined, ones), sqrt(error_sq / n));
+  check(N_VDotProd(combined, combined), sq + 96.0 * nrank);
+
   N_VDestroy(copy);
   N_VDestroy(ones);
   gkyl_sundials_gk_nvector_release(combined_gk);
