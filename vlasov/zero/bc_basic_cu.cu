@@ -89,6 +89,11 @@ gkyl_bc_basic_create_set_cu_dev_ptrs(
       fout->func = mhd_no_slip_bc;
       break;
 
+    // Ten-moment reflecting wall
+    case GKYL_BC_TEN_MOMENT_REFLECT:
+      fout->func = ten_moment_reflect_bc;
+      break;
+
     case GKYL_BC_CONF_BOUNDARY_VALUE:
       fout->func = conf_boundary_value_bc;
       break;

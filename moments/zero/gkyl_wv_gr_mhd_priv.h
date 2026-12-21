@@ -514,3 +514,277 @@ wv_gr_mhd_set_funcs(struct wv_gr_mhd *gr)
   // The waves of the Lax flux are limited jointly; those of the other solvers one by one.
   eqn->lax_limiter_func = gr->rp_type == WV_GR_MHD_RP_LAX ? gr_mhd_lax_limiter : 0;
 }
+
+// Functions of the DG solver of GR MHD (vlasov/zero/gkyl_dg_gr_mhd.h) at the nodes of its cells and
+// faces. A state there is [D, S_i, tau, B^i, psi] in the coordinate basis of the spacetime without
+// its density factor (the node value of the evolved state J q times rjac, the reciprocal of the
+// projection of J at the node, J the Jacobian of the map of the grid times sqrt(gamma)), as the
+// state of the finite-volume solver over sqrt(gamma). The frames of the nodes are orthonormal in
+// the spatial metric (struct gkyl_gr_face_frame); the lenr and the shift of the frame of a face
+// node carry the area element of the face and sqrt(gamma).
+
+/**
+ * Flux of a state along a direction of a grid at a volume node, in the coordinates of the
+ * spacetime: jd_j (alpha F^j - beta^j q), jd = J e^d_j the row of the dual vectors of the map of
+ * direction d times J (gkyl_dg_map_vol.jac_dual). In the frame of the node the flux along the
+ * vector n_a = jd_j e_a^j is that of SR MHD (gkyl_sr_mhd_frame_flux), linear in the direction:
+ * D v_n, S_k v_n + p* n_k - b_k B_n/W, (tau + p*) v_n - b^0 B_n/W, v_n B_k - v_k B_n + c_h psi n_k,
+ * c_h B_n, with p* = p + b^2/2, v_n = n_a v_a and B_n = n_a B_a. The flux of the field is that of
+ * gkyl_wv_gr_mhd.h, without the term beta^i B^j.
+ *
+ * @param ch Speed of the GLM correction (0 without GLM).
+ * @param lapse Lapse at the node.
+ * @param shift Shift at the node.
+ * @param frame Frame of the node (legs and reciprocals).
+ * @param jd J e^d_j at the node.
+ * @param ql State in the frame of the node.
+ * @param p Primitive variables of ql.
+ * @param q State (coordinate basis, without its density factor).
+ * @param flux On output, the flux (coordinate basis), carrying J.
+ */
+GKYL_CU_DH static inline void
+gr_mhd_node_dir_flux(
+  double ch, double lapse, const double *shift, const struct gr_mhd_frame *frame, const double *jd,
+  const double *ql, const struct gkyl_sr_mhd_prim *p, const double *q, double *flux
+)
+{
+  double n[3];
+  for (int a = 0; a < 3; ++a) {
+    n[a] = jd[0] * frame->e[a][0] + jd[1] * frame->e[a][1] + jd[2] * frame->e[a][2];
+  }
+  const double *B = &ql[5];
+  double vn = n[0] * p->v[0] + n[1] * p->v[1] + n[2] * p->v[2];
+  double bn = n[0] * B[0] + n[1] * B[1] + n[2] * B[2], bnw = bn / p->w;
+  double ptot = p->rho * p->theta + 0.5 * p->b2;
+  double fn[9], fc[9];
+  fn[0] = ql[0] * vn;
+  fn[4] = (ql[4] + ptot) * vn - p->b0 * bnw;
+  fn[8] = ch * bn;
+  for (int k = 0; k < 3; ++k) {
+    fn[1 + k] = ql[1 + k] * vn + ptot * n[k] - p->b[k] * bnw;
+    fn[5 + k] = vn * B[k] - p->v[k] * bn + ch * ql[8] * n[k];
+  }
+  gr_mhd_from_frame(frame, fn, fc);
+  double sn = jd[0] * shift[0] + jd[1] * shift[1] + jd[2] * shift[2];
+  for (int c = 0; c < 9; ++c) {
+    flux[c] = lapse * fc[c] - sn * q[c];
+  }
+}
+
+/**
+ * Numerical flux through a face at one of its nodes between two states in the coordinate basis: the
+ * states go to the frame of the node (the momentum with its legs, the field with their
+ * reciprocals), the Riemann solver of SR MHD acts there with the lenr and the shift of the frame
+ * (gkyl_sr_mhd_frame_numerical_flux), and the flux returns to the coordinate basis.
+ *
+ * @param rp_type Riemann solver.
+ * @param divb Divergence scheme (GLM or none).
+ * @param eos Equation of state.
+ * @param ch Speed of the GLM correction.
+ * @param ff Frame of the face node.
+ * @param ql Left state.
+ * @param qr Right state.
+ * @param flux On output, the numerical flux (coordinate basis).
+ * @return Largest absolute speed through the face, |lenr s - shift|.
+ */
+GKYL_CU_DH static inline double
+gr_mhd_node_face_flux(
+  enum gkyl_wv_sr_mhd_rp rp_type, enum gkyl_wv_mhd_div_constraint divb,
+  const struct sr_euler_eos *eos, double ch, const struct gkyl_gr_face_frame *ff, const double *ql,
+  const double *qr, double *flux
+)
+{
+  struct gr_mhd_frame frame;
+  gr_mhd_frame_from_triple(ff->norm, ff->tau1, ff->tau2, &frame);
+  double qll[9], qrl[9], fl[9];
+  gr_mhd_to_frame(&frame, ql, qll);
+  gr_mhd_to_frame(&frame, qr, qrl);
+  struct gkyl_sr_mhd_face face = {.lenr = ff->lenr, .shift = ff->shift[0]};
+  double smax = gkyl_sr_mhd_frame_numerical_flux(rp_type, divb, eos, ch, &face, qll, qrl, fl);
+  gr_mhd_from_frame(&frame, fl, flux);
+  return smax;
+}
+
+/**
+ * Numerical flux through a face on a perfectly conducting wall at rest in the coordinates of the
+ * spacetime, for solvers that form the exterior state of the wall themselves. The wall moves at
+ * v = shift/lenr along the normal in the frame of the face (below the speed of light: the face is
+ * outside of every horizon). The MHD part is solved in the rest frame of the wall, without the
+ * divergence scheme, between the state and its mirror image there (the normal four-velocity and the
+ * normal field reversed, as gr_mhd_wall_image): by symmetry nothing crosses the wall but the normal
+ * momentum, at the rate p_w of the solver (the normal velocity and the normal field vanish on the
+ * wall, and with them the fluxes of D, tau, the tangential momentum and the field). Back in the
+ * frame of the face and through the face at rest in the coordinates, the flux lenr f - shift q is
+ * lenr p_w for the normal momentum, shift p_w for tau and zero for D, the tangential momentum and
+ * the tangential field (as gr_euler_wall_numerical_flux). With GLM, B_n and psi take the upwind
+ * flux of the linear system of the face, f = lenr c_h (psi, B_n) - shift (B_n, psi) with speeds
+ * -+lenr c_h - shift, between the state and its image (-B_n, psi).
+ *
+ * @param rp_type Riemann solver.
+ * @param divb Divergence scheme (GLM or none).
+ * @param eos Equation of state.
+ * @param ch Speed of the GLM correction.
+ * @param lenr lenr of the face, above |shift|.
+ * @param shift Shift through the face.
+ * @param edge_sign -1: the state is right of the face (its image left of it); +1: the state is left
+ *   of the face.
+ * @param q State in the frame of the face.
+ * @param flux On output, the numerical flux in the frame.
+ * @return Largest absolute speed through the face, |lenr s - shift| (the speeds of the solver in
+ *   the rest frame of the wall seen in the frame of the face, and those of the GLM waves).
+ */
+GKYL_CU_DH static inline double
+gr_mhd_wall_numerical_flux(
+  enum gkyl_wv_sr_mhd_rp rp_type, enum gkyl_wv_mhd_div_constraint divb,
+  const struct sr_euler_eos *eos, double ch, double lenr, double shift, int edge_sign,
+  const double *q, double *flux
+)
+{
+  // The state in the rest frame of the wall (B_n does not change under the boost along the
+  // normal) and its mirror image.
+  struct gkyl_sr_mhd_prim p, pw;
+  gkyl_sr_mhd_frame_prim(eos, q, &p);
+  double v = shift / lenr, winv2 = (1.0 - v) * (1.0 + v), g = 1.0 / sqrt(winv2);
+  const double *B = &q[5];
+  double ez = -(p.v[0] * B[1] - p.v[1] * B[0]), ey = -(p.v[2] * B[0] - p.v[0] * B[2]);
+  double bw[3] = {B[0], g * (B[1] + v * ez), g * (B[2] - v * ey)};
+  double uw[3] = {g * (p.u[0] - v * p.w), p.u[1], p.u[2]};
+  gkyl_sr_mhd_prim_init(eos, p.rho, p.theta, uw, bw, &pw);
+  double qw[9], qm[9], fw[9];
+  gkyl_sr_mhd_frame_cons(&pw, bw, 0.0, qw);
+  for (int i = 0; i < 9; ++i) {
+    qm[i] = qw[i];
+  }
+  qm[1] = -qw[1];
+  qm[5] = -qw[5];
+  const double *qa = edge_sign < 0 ? qm : qw;
+  const double *qb = edge_sign < 0 ? qw : qm;
+  struct gkyl_sr_mhd_face flat = gkyl_sr_mhd_frame_face_flat();
+  double s = fmin(
+    gkyl_sr_mhd_frame_numerical_flux(rp_type, GKYL_MHD_DIVB_NONE, eos, 0.0, &flat, qa, qb, fw), 1.0
+  );
+  for (int i = 0; i < 9; ++i) {
+    flux[i] = 0.0;
+  }
+  flux[1] = lenr * fw[1];
+  flux[4] = shift * fw[1];
+  double smax = lenr * s * winv2 / (1.0 - s * fabs(v));
+  if (divb == GKYL_MHD_DIVB_GLM) {
+    // u = (B_n, psi) on the two sides; the jump u_r - u_l = a_m (1, -1) + a_p (1, 1).
+    double bn = edge_sign < 0 ? -B[0] : B[0];
+    double ul[2] = {bn, q[8]}, ur[2] = {-bn, q[8]};
+    double lm = -lenr * ch - shift, lp = lenr * ch - shift;
+    double d0 = ur[0] - ul[0], d1 = ur[1] - ul[1];
+    double am = 0.5 * (d0 - d1), ap = 0.5 * (d0 + d1);
+    flux[5] = lenr * ch * ul[1] - shift * ul[0] + fmin(lm, 0.0) * am + fmin(lp, 0.0) * ap;
+    flux[8] = lenr * ch * ul[0] - shift * ul[1] - fmin(lm, 0.0) * am + fmin(lp, 0.0) * ap;
+    smax = fmax(smax, lenr * ch + fabs(shift));
+  }
+  return smax;
+}
+
+/**
+ * Numerical flux through a face of an edge of the domain at one of its nodes, in the coordinate
+ * basis: that of a wall (gr_mhd_wall_numerical_flux) or that of the Riemann solver between the
+ * state and an exterior state, each taken to the frame of the node with its own legs.
+ *
+ * @param rp_type Riemann solver.
+ * @param divb Divergence scheme (GLM or none).
+ * @param eos Equation of state.
+ * @param ch Speed of the GLM correction.
+ * @param ff Frame of the face node.
+ * @param ff_ext Legs along which the exterior state is taken (norm, tau1, tau2 are read).
+ * @param edge_sign -1: the state is right of the face (the exterior state left of it); +1: the
+ *   state is left of the face.
+ * @param is_wall 1: the edge is a wall (q_ext is not used); 0: it is open to the exterior state.
+ * @param q State (coordinate basis).
+ * @param q_ext Exterior state (coordinate basis).
+ * @param flux On output, the numerical flux (coordinate basis).
+ * @return Largest absolute speed through the face.
+ */
+GKYL_CU_DH static inline double
+gr_mhd_node_edge_flux(
+  enum gkyl_wv_sr_mhd_rp rp_type, enum gkyl_wv_mhd_div_constraint divb,
+  const struct sr_euler_eos *eos, double ch, const struct gkyl_gr_face_frame *ff,
+  const struct gkyl_gr_face_frame *ff_ext, int edge_sign, int is_wall, const double *q,
+  const double *q_ext, double *flux
+)
+{
+  struct gr_mhd_frame frame;
+  gr_mhd_frame_from_triple(ff->norm, ff->tau1, ff->tau2, &frame);
+  double ql[9], fl[9], smax;
+  gr_mhd_to_frame(&frame, q, ql);
+  if (is_wall) {
+    smax =
+      gr_mhd_wall_numerical_flux(rp_type, divb, eos, ch, ff->lenr, ff->shift[0], edge_sign, ql, fl);
+  } else {
+    struct gr_mhd_frame frame_ext;
+    gr_mhd_frame_from_triple(ff_ext->norm, ff_ext->tau1, ff_ext->tau2, &frame_ext);
+    double qel[9];
+    gr_mhd_to_frame(&frame_ext, q_ext, qel);
+    struct gkyl_sr_mhd_face face = {.lenr = ff->lenr, .shift = ff->shift[0]};
+    const double *qa = edge_sign < 0 ? qel : ql;
+    const double *qb = edge_sign < 0 ? ql : qel;
+    smax = gkyl_sr_mhd_frame_numerical_flux(rp_type, divb, eos, ch, &face, qa, qb, fl);
+  }
+  gr_mhd_from_frame(&frame, fl, flux);
+  return smax;
+}
+
+/**
+ * Rest-frame density, velocity seen by the Eulerian observer and pressure of a state at a volume
+ * node, for output: the recovery in the frame of the node, without the factor sqrt(gamma) of the
+ * state.
+ *
+ * @param eos Equation of state.
+ * @param node Geometry of the node (the legs of its frame are read).
+ * @param q State sqrt(gamma) [D, S_i, tau, B^i, psi] (coordinate basis).
+ * @param v On output, [rho, v^x, v^y, v^z, p] (velocity with its index up, coordinate basis).
+ */
+GKYL_CU_DH static inline void
+gr_mhd_node_prim_out(
+  const struct sr_euler_eos *eos, const struct gkyl_gr_node_geom *node, const double *q, double *v
+)
+{
+  struct gr_mhd_frame frame;
+  gr_mhd_frame_from_triple(node->frame.norm, node->frame.tau1, node->frame.tau2, &frame);
+  double ql[9], rsq = 1.0 / frame.sqrt_det;
+  gr_mhd_to_frame(&frame, q, ql);
+  for (int i = 0; i < 9; ++i) {
+    ql[i] *= rsq;
+  }
+  struct gkyl_sr_mhd_prim p;
+  gkyl_sr_mhd_frame_prim(eos, ql, &p);
+  v[0] = p.rho;
+  for (int i = 0; i < 3; ++i) {
+    v[1 + i] = p.v[0] * frame.e[0][i] + p.v[1] * frame.e[1][i] + p.v[2] * frame.e[2][i];
+  }
+  v[4] = p.rho * p.theta;
+}
+
+/**
+ * Bound of the largest characteristic speed of a state at a volume node in any direction, in the
+ * frame of the Eulerian observer (gkyl_sr_mhd_frame_speed_bound): the speed c_h of an adaptive GLM
+ * correction.
+ *
+ * @param eos Equation of state.
+ * @param ff Frame of the node (norm, tau1, tau2 are read).
+ * @param q State (coordinate basis, without its density factor).
+ * @return The bound (0 for a state with D <= 0).
+ */
+GKYL_CU_DH static inline double
+gr_mhd_node_speed_bound(
+  const struct sr_euler_eos *eos, const struct gkyl_gr_face_frame *ff, const double *q
+)
+{
+  if (!(q[0] > 0.0)) {
+    return 0.0;
+  }
+  struct gr_mhd_frame frame;
+  gr_mhd_frame_from_triple(ff->norm, ff->tau1, ff->tau2, &frame);
+  double ql[9];
+  gr_mhd_to_frame(&frame, q, ql);
+  struct gkyl_sr_mhd_prim p;
+  gkyl_sr_mhd_frame_prim(eos, ql, &p);
+  return gkyl_sr_mhd_frame_speed_bound(&p);
+}

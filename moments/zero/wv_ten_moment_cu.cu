@@ -44,6 +44,7 @@ gkyl_wv_ten_moment_cu_dev_inew(const struct gkyl_wv_ten_moment_inp *inp)
     (struct wv_ten_moment *)gkyl_malloc(sizeof(struct wv_ten_moment));
 
   ten_moment->k0 = k0;
+  ten_moment->rp_type = inp->rp_type;
   ten_moment->use_grad_closure = use_grad_closure;
   ten_moment->use_nn_closure = use_nn_closure;
   ten_moment->poly_order = poly_order;
@@ -51,7 +52,7 @@ gkyl_wv_ten_moment_cu_dev_inew(const struct gkyl_wv_ten_moment_inp *inp)
 
   ten_moment->eqn.type = GKYL_EQN_TEN_MOMENT;
   ten_moment->eqn.num_equations = 10;
-  ten_moment->eqn.num_waves = 5;
+  ten_moment->eqn.num_waves = gkyl_ten_moment_frame_num_waves(inp->rp_type);
   ten_moment->eqn.num_diag = 10;
 
   ten_moment->eqn.flags = 0;

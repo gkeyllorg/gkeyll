@@ -52,32 +52,31 @@ struct gr_mhd_source_cell {
 };
 
 /**
- * Rate of change of a state by the geometric source (see the top of this header).
+ * Rate of change of a state by the geometric source (see the top of this header), from its
+ * components and primitive variables in an orthonormal frame at the point. The state is densitized
+ * by a factor sq (sqrt(gamma) for the finite-volume solver, J = sqrt(gamma) times the Jacobian of
+ * the map of the grid for the DG solver), and so is the rate.
  *
- * @param eos Equation of state.
  * @param ch Speed of the GLM correction in the fluxes (0 without GLM).
- * @param cell Metric and its frame at the point.
- * @param q State sqrt(gamma) [D, S_i, tau, B^i, psi], in the invariant domain.
+ * @param mp Metric and its gradient at the point.
+ * @param fr Orthonormal frame at the point (its legs and their reciprocals; sqrt_det is not read).
+ * @param sq Factor of the state.
+ * @param q State sq [D, S_i, tau, B^i, psi].
+ * @param ql The state over sq in the frame (gr_mhd_to_frame).
+ * @param prim Primitive variables of ql.
+ * @param dlapse_b Gradient of the lapse in the terms with B^j (d_j alpha).
+ * @param dshift_b Gradient of the shift in the terms with B^j (dshift_b[j][i] = d_j beta^i).
  * @param rate On output, the rate of change of q.
  */
 GKYL_CU_DH static inline void
-gr_mhd_source_rate(
-  const struct sr_euler_eos *eos, double ch, const struct gr_mhd_source_cell *cell, const double *q,
-  double *rate
+gr_mhd_source_rate_prim(
+  double ch, const struct gkyl_gr_metric_point *mp, const struct gr_mhd_frame *fr, double sq,
+  const double *q, const double *ql, const struct gkyl_sr_mhd_prim *prim, const double *dlapse_b,
+  const double (*dshift_b)[3], double *rate
 )
 {
-  const struct gkyl_gr_metric_point *mp = &cell->mp;
-  const struct gr_mhd_frame *fr = &cell->frame;
-  double sq = fr->sqrt_det, rsq = 1.0 / sq;
-
-  // State and primitive variables in the frame of the metric.
-  double ql[9];
-  gr_mhd_to_frame(fr, q, ql);
-  for (int i = 0; i < 9; ++i) {
-    ql[i] *= rsq;
-  }
-  struct gkyl_sr_mhd_prim p;
-  gkyl_sr_mhd_frame_prim(eos, ql, &p);
+  double rsq = 1.0 / sq;
+  const struct gkyl_sr_mhd_prim p = *prim;
   const double *v = p.v, *B = &ql[5];
   double ef[3] = {
     -(v[1] * B[2] - v[2] * B[1]), -(v[2] * B[0] - v[0] * B[2]), -(v[0] * B[1] - v[1] * B[0])
@@ -141,7 +140,7 @@ gr_mhd_source_rate(
   for (int i = 0; i < 3; ++i) {
     double acc_b = 0.0;
     for (int j = 0; j < 3; ++j) {
-      acc_b -= q[5 + j] * cell->dshift_face[j][i];
+      acc_b -= q[5 + j] * dshift_b[j][i];
     }
     rate[5 + i] = acc_b;
   }
@@ -162,7 +161,7 @@ gr_mhd_source_rate(
     double div_shift = 0.0, b_dlapse = 0.0;
     for (int i = 0; i < 3; ++i) {
       div_shift += mp->dshift[i][i] + mp->shift[i] * dlnsq[i];
-      b_dlapse += q[5 + i] * cell->dlapse_face[i];
+      b_dlapse += q[5 + i] * dlapse_b[i];
       // d_j (sqrt(gamma) alpha gamma^ij) / sqrt(gamma).
       double dg = 0.0;
       for (int j = 0; j < 3; ++j) {
@@ -177,6 +176,39 @@ gr_mhd_source_rate(
     }
     rate[8] = ch * b_dlapse - q[8] * div_shift;
   }
+}
+
+/**
+ * Rate of change of a state by the geometric source (see the top of this header), in the frame of
+ * the metric at a cell centre, with the face-centre differences of the lapse and of the shift in
+ * the terms with sqrt(gamma) B^j.
+ *
+ * @param eos Equation of state.
+ * @param ch Speed of the GLM correction in the fluxes (0 without GLM).
+ * @param cell Metric and its frame at the point.
+ * @param q State sqrt(gamma) [D, S_i, tau, B^i, psi], in the invariant domain.
+ * @param rate On output, the rate of change of q.
+ */
+GKYL_CU_DH static inline void
+gr_mhd_source_rate(
+  const struct sr_euler_eos *eos, double ch, const struct gr_mhd_source_cell *cell, const double *q,
+  double *rate
+)
+{
+  const struct gr_mhd_frame *fr = &cell->frame;
+  double sq = fr->sqrt_det, rsq = 1.0 / sq;
+
+  // State and primitive variables in the frame of the metric.
+  double ql[9];
+  gr_mhd_to_frame(fr, q, ql);
+  for (int i = 0; i < 9; ++i) {
+    ql[i] *= rsq;
+  }
+  struct gkyl_sr_mhd_prim p;
+  gkyl_sr_mhd_frame_prim(eos, ql, &p);
+  gr_mhd_source_rate_prim(
+    ch, &cell->mp, fr, sq, q, ql, &p, cell->dlapse_face, (const double(*)[3])cell->dshift_face, rate
+  );
 }
 
 /**
@@ -260,5 +292,53 @@ gr_mhd_source_step(
   gr_mhd_source_forward_euler(eos, ch, cell, dt, q2, qe);
   for (int i = 0; i < 9; ++i) {
     q[i] = (1.0 / 3.0) * q[i] + (2.0 / 3.0) * qe[i];
+  }
+}
+
+/**
+ * Fluxes along the directions of a grid and geometric source of a state at a volume node of the DG
+ * solver (vlasov/zero/gkyl_dg_gr_mhd.h), from one primitive recovery in the frame of the node. The
+ * flux along direction d is gr_mhd_node_dir_flux with the row d of the dual vectors of the map
+ * times J; the source is gr_mhd_source_rate_prim at the node, with the gradients of the metric at
+ * the node in the terms with B^j, and the momentum gains J p* press_fac, p* = p + b^2/2 the
+ * isotropic part of the momentum flux (alpha p* delta^j_i), so that a uniform total pressure at
+ * rest balances the discrete divergence of its flux (press_fac of gkyl_dg_metric_records).
+ *
+ * @param eos Equation of state.
+ * @param ch Speed of the GLM correction (0 without GLM).
+ * @param cdim Number of directions of the grid.
+ * @param mp Metric and its gradient at the node.
+ * @param nf Frame of the node (norm, tau1, tau2 are read).
+ * @param rjac Reciprocal of the projection of J at the node.
+ * @param jac_dual J e^d_j at the node, row d for direction d.
+ * @param press_fac Pressure factor of the node (3 values).
+ * @param qn Node value of the evolved state J [D, S_i, tau, B^i, psi].
+ * @param flux On output, the fluxes, flux[9 d + c] of direction d and component c (carrying J).
+ * @param src On output, the rate of change of qn by the source.
+ */
+GKYL_CU_DH static inline void
+gr_mhd_node_terms(
+  const struct sr_euler_eos *eos, double ch, int cdim, const struct gkyl_gr_metric_point *mp,
+  const struct gkyl_gr_face_frame *nf, double rjac, const double (*jac_dual)[3],
+  const double *press_fac, const double *qn, double *flux, double *src
+)
+{
+  struct gr_mhd_frame frame;
+  gr_mhd_frame_from_triple(nf->norm, nf->tau1, nf->tau2, &frame);
+  double q[9], ql[9];
+  for (int i = 0; i < 9; ++i) {
+    q[i] = rjac * qn[i];
+  }
+  gr_mhd_to_frame(&frame, q, ql);
+  struct gkyl_sr_mhd_prim p;
+  gkyl_sr_mhd_frame_prim(eos, ql, &p);
+  for (int d = 0; d < cdim; ++d) {
+    gr_mhd_node_dir_flux(ch, mp->lapse, mp->shift, &frame, jac_dual[d], ql, &p, q, &flux[9 * d]);
+  }
+  double sq = 1.0 / rjac;
+  gr_mhd_source_rate_prim(ch, mp, &frame, sq, qn, ql, &p, mp->dlapse, mp->dshift, src);
+  double pstar = sq * (p.rho * p.theta + 0.5 * p.b2);
+  for (int i = 0; i < 3; ++i) {
+    src[1 + i] += pstar * press_fac[i];
   }
 }

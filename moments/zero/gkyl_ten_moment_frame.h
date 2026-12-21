@@ -1,0 +1,819 @@
+#pragma once
+
+// The ten-moment equations at a point and at a face, in the frame of the face (unit normal, first
+// tangent, second tangent), shared by the finite-volume equation object (wv_ten_moment) and the DG
+// updaters. The state is [rho, rho u, P] with P_ij = p_ij + rho u_i u_j the second moment and p the
+// (thermal) pressure tensor, its six components in the order (11, 12, 13, 22, 23, 33):
+//
+//   [rho, rho u_n, rho u_1, rho u_2, P_nn, P_n1, P_n2, P_11, P_12, P_22],
+//
+// and the flux through the face is the flux along the normal. The functions are static inline and
+// GKYL_CU_DH.
+//
+// The system has the characteristic speeds u_n -+ sqrt(p_nn/rho) (each twice), u_n -+
+// sqrt(3 p_nn/rho) and u_n (four times). The characteristic decomposition and the Roe solver work in
+// the primitive variables [rho, u, p], in which the left and right eigenvectors are simple; the
+// jumps of the conserved variables go through phi'^-1 and the waves back through phi'
+// (gkyl_ten_moment_frame_mul_phi_prime), phi the map from the primitive to the conserved variables
+// at the average state. The admissible set is rho > 0 with p positive definite, a convex cone in
+// the conserved variables; its margin gkyl_ten_moment_frame_pressure_min_eig, the smallest
+// eigenvalue of p, is concave there.
+
+#include <math.h>
+
+#include <gkyl_util.h>
+#include <gkyl_wv_ten_moment.h>
+
+// Number of components of the state.
+#define GKYL_TEN_MOMENT_FRAME_NUM_EQN 10
+// Number of waves of the Roe solver (the repeated speeds share a wave).
+#define GKYL_TEN_MOMENT_FRAME_NUM_ROE_WAVES 5
+
+// Eigensystem of the flux Jacobian at a state, or at the Roe average of two states.
+struct gkyl_ten_moment_frame_eig {
+  double rho; // Density.
+  double u[3]; // Velocity in the frame.
+  double p[6]; // Pressure tensor in the frame (11, 12, 13, 22, 23, 33).
+};
+
+/**
+ * Primitive variables [rho, u, p] of a state.
+ *
+ * @param q State.
+ * @param v On output, the primitive variables.
+ */
+GKYL_CU_DH static inline void
+gkyl_ten_moment_frame_prim(const double *q, double *v)
+{
+  v[0] = q[0];
+  v[1] = q[1] / q[0];
+  v[2] = q[2] / q[0];
+  v[3] = q[3] / q[0];
+  v[4] = q[4] - (q[1] * q[1]) / q[0];
+  v[5] = q[5] - (q[1] * q[2]) / q[0];
+  v[6] = q[6] - (q[1] * q[3]) / q[0];
+  v[7] = q[7] - (q[2] * q[2]) / q[0];
+  v[8] = q[8] - (q[2] * q[3]) / q[0];
+  v[9] = q[9] - (q[3] * q[3]) / q[0];
+}
+
+/**
+ * Flux of a state along the normal of the frame.
+ *
+ * @param q State in the frame.
+ * @param flux On output, the flux.
+ */
+GKYL_CU_DH static inline void
+gkyl_ten_moment_frame_flux(const double *q, double *flux)
+{
+  double v[10];
+  gkyl_ten_moment_frame_prim(q, v);
+
+  flux[0] = q[1]; // rho*u
+  flux[1] = q[4]; // Pxx
+  flux[2] = q[5]; // Pxy
+  flux[3] = q[6]; // Pxz
+  flux[4] = v[0] * v[1] * v[1] * v[1] + 3 * v[1] * v[4]; // rho u^3 + 3*u*Pxx
+  flux[5] =
+    v[0] * v[1] * v[1] * v[2] + 2 * v[1] * v[5] + v[2] * v[4]; // rho*u^2*v + 2*u*Pxy + v*Pxx
+  flux[6] =
+    v[0] * v[1] * v[1] * v[3] + 2 * v[1] * v[6] + v[3] * v[4]; // rho*u^2*w + 2*u*Pxz + w*Pxx
+  flux[7] =
+    v[0] * v[1] * v[2] * v[2] + 2 * v[2] * v[5] + v[1] * v[7]; // rho*u*v^2 + 2*v*Pxy + u*Pyy
+  flux[8] = v[0] * v[1] * v[2] * v[3] + v[1] * v[8] + v[2] * v[6] +
+            v[3] * v[5]; // rho*u*v*w + u*Pyz + v*Pxz + w*Pxy
+  flux[9] =
+    v[0] * v[1] * v[3] * v[3] + 2 * v[3] * v[6] + v[1] * v[9]; // rho*u*w^2 + 2*w*Pxz + u*Pzz
+}
+
+/**
+ * Largest absolute characteristic speed along the normal of the frame, |u_n| + sqrt(3 p_nn/rho).
+ *
+ * @param q State in the frame.
+ * @return Largest absolute speed.
+ */
+GKYL_CU_DH static inline double
+gkyl_ten_moment_frame_max_abs_speed(const double *q)
+{
+  double u = q[1] / q[0];
+  double p11 = q[4] - q[0] * u * u;
+  return fabs(u) + sqrt(3.0 * p11 / q[0]);
+}
+
+/**
+ * Rotate a state to the frame of a face: the momentum is a vector and P a symmetric tensor.
+ *
+ * @param tau1 First tangent.
+ * @param tau2 Second tangent.
+ * @param norm Normal.
+ * @param qglobal State in the global frame.
+ * @param qlocal On output, the state in the frame of the face.
+ */
+GKYL_CU_DH static inline void
+gkyl_ten_moment_frame_rot_to_local(
+  const double *tau1, const double *tau2, const double *norm, const double *GKYL_RESTRICT qglobal,
+  double *GKYL_RESTRICT qlocal
+)
+{
+  // Mass density is a scalar
+  qlocal[0] = qglobal[0];
+  // Rotate momentum to local coordinates
+  qlocal[1] = qglobal[1] * norm[0] + qglobal[2] * norm[1] + qglobal[3] * norm[2];
+  qlocal[2] = qglobal[1] * tau1[0] + qglobal[2] * tau1[1] + qglobal[3] * tau1[2];
+  qlocal[3] = qglobal[1] * tau2[0] + qglobal[2] * tau2[1] + qglobal[3] * tau2[2];
+
+  // temp arrays to store rotated column vectors
+  double r1[3], r2[3], r3[3];
+  r1[0] = qglobal[4] * norm[0] + qglobal[5] * norm[1] + qglobal[6] * norm[2];
+  r1[1] = qglobal[4] * tau1[0] + qglobal[5] * tau1[1] + qglobal[6] * tau1[2];
+  r1[2] = qglobal[4] * tau2[0] + qglobal[5] * tau2[1] + qglobal[6] * tau2[2];
+
+  r2[0] = qglobal[5] * norm[0] + qglobal[7] * norm[1] + qglobal[8] * norm[2];
+  r2[1] = qglobal[5] * tau1[0] + qglobal[7] * tau1[1] + qglobal[8] * tau1[2];
+  r2[2] = qglobal[5] * tau2[0] + qglobal[7] * tau2[1] + qglobal[8] * tau2[2];
+
+  r3[0] = qglobal[6] * norm[0] + qglobal[8] * norm[1] + qglobal[9] * norm[2];
+  r3[1] = qglobal[6] * tau1[0] + qglobal[8] * tau1[1] + qglobal[9] * tau1[2];
+  r3[2] = qglobal[6] * tau2[0] + qglobal[8] * tau2[1] + qglobal[9] * tau2[2];
+
+  // temp arrays to store rotated row vectors
+  double v1[3], v2[3], v3[3];
+  v1[0] = r1[0] * norm[0] + r2[0] * norm[1] + r3[0] * norm[2];
+  v1[1] = r1[0] * tau1[0] + r2[0] * tau1[1] + r3[0] * tau1[2];
+  v1[2] = r1[0] * tau2[0] + r2[0] * tau2[1] + r3[0] * tau2[2];
+
+  v2[0] = r1[1] * norm[0] + r2[1] * norm[1] + r3[1] * norm[2];
+  v2[1] = r1[1] * tau1[0] + r2[1] * tau1[1] + r3[1] * tau1[2];
+  v2[2] = r1[1] * tau2[0] + r2[1] * tau2[1] + r3[1] * tau2[2];
+
+  v3[0] = r1[2] * norm[0] + r2[2] * norm[1] + r3[2] * norm[2];
+  v3[1] = r1[2] * tau1[0] + r2[2] * tau1[1] + r3[2] * tau1[2];
+  v3[2] = r1[2] * tau2[0] + r2[2] * tau2[1] + r3[2] * tau2[2];
+
+  qlocal[4] = v1[0];
+  qlocal[5] = v1[1];
+  qlocal[6] = v1[2];
+  qlocal[7] = v2[1];
+  qlocal[8] = v2[2];
+  qlocal[9] = v3[2];
+}
+
+/**
+ * Rotate a state from the frame of a face back to the global frame.
+ *
+ * @param tau1 First tangent.
+ * @param tau2 Second tangent.
+ * @param norm Normal.
+ * @param qlocal State in the frame of the face.
+ * @param qglobal On output, the state in the global frame.
+ */
+GKYL_CU_DH static inline void
+gkyl_ten_moment_frame_rot_to_global(
+  const double *tau1, const double *tau2, const double *norm, const double *GKYL_RESTRICT qlocal,
+  double *GKYL_RESTRICT qglobal
+)
+{
+  // Mass density is a scalar
+  qglobal[0] = qlocal[0];
+  // Rotate momentum back to global coordinates
+  qglobal[1] = qlocal[1] * norm[0] + qlocal[2] * tau1[0] + qlocal[3] * tau2[0];
+  qglobal[2] = qlocal[1] * norm[1] + qlocal[2] * tau1[1] + qlocal[3] * tau2[1];
+  qglobal[3] = qlocal[1] * norm[2] + qlocal[2] * tau1[2] + qlocal[3] * tau2[2];
+
+  // temp arrays to store rotated column vectors
+  double r1[3], r2[3], r3[3];
+  r1[0] = qlocal[4] * norm[0] + qlocal[5] * tau1[0] + qlocal[6] * tau2[0];
+  r1[1] = qlocal[4] * norm[1] + qlocal[5] * tau1[1] + qlocal[6] * tau2[1];
+  r1[2] = qlocal[4] * norm[2] + qlocal[5] * tau1[2] + qlocal[6] * tau2[2];
+
+  r2[0] = qlocal[5] * norm[0] + qlocal[7] * tau1[0] + qlocal[8] * tau2[0];
+  r2[1] = qlocal[5] * norm[1] + qlocal[7] * tau1[1] + qlocal[8] * tau2[1];
+  r2[2] = qlocal[5] * norm[2] + qlocal[7] * tau1[2] + qlocal[8] * tau2[2];
+
+  r3[0] = qlocal[6] * norm[0] + qlocal[8] * tau1[0] + qlocal[9] * tau2[0];
+  r3[1] = qlocal[6] * norm[1] + qlocal[8] * tau1[1] + qlocal[9] * tau2[1];
+  r3[2] = qlocal[6] * norm[2] + qlocal[8] * tau1[2] + qlocal[9] * tau2[2];
+
+  // temp arrays to store rotated row vectors
+  double v1[3], v2[3], v3[3];
+  v1[0] = r1[0] * norm[0] + r2[0] * tau1[0] + r3[0] * tau2[0];
+  v1[1] = r1[0] * norm[1] + r2[0] * tau1[1] + r3[0] * tau2[1];
+  v1[2] = r1[0] * norm[2] + r2[0] * tau1[2] + r3[0] * tau2[2];
+
+  v2[0] = r1[1] * norm[0] + r2[1] * tau1[0] + r3[1] * tau2[0];
+  v2[1] = r1[1] * norm[1] + r2[1] * tau1[1] + r3[1] * tau2[1];
+  v2[2] = r1[1] * norm[2] + r2[1] * tau1[2] + r3[1] * tau2[2];
+
+  v3[0] = r1[2] * norm[0] + r2[2] * tau1[0] + r3[2] * tau2[0];
+  v3[1] = r1[2] * norm[1] + r2[2] * tau1[1] + r3[2] * tau2[1];
+  v3[2] = r1[2] * norm[2] + r2[2] * tau1[2] + r3[2] * tau2[2];
+
+  // Rotate pressure tensor back to local coordinates
+  qglobal[4] = v1[0];
+  qglobal[5] = v1[1];
+  qglobal[6] = v1[2];
+  qglobal[7] = v2[1];
+  qglobal[8] = v2[2];
+  qglobal[9] = v3[2];
+}
+
+/**
+ * Eigensystem at the Roe average of two states in the frame: the density sqrt(rho_l rho_r), the
+ * sqrt(rho)-weighted velocity and the pressure tensor of the Roe linearization of the ten-moment
+ * equations (the sqrt(rho)-weighted average with the weights crossed, plus
+ * rho_l rho_r/(sqrt(rho_l) + sqrt(rho_r))^2 (u_r - u_l)_i (u_r - u_l)_j / 3).
+ *
+ * @param ql Left state in the frame.
+ * @param qr Right state in the frame.
+ * @param eig On output, the eigensystem.
+ */
+GKYL_CU_DH static inline void
+gkyl_ten_moment_frame_eig_roe(
+  const double *ql, const double *qr, struct gkyl_ten_moment_frame_eig *eig
+)
+{
+  double vl[10], vr[10];
+  gkyl_ten_moment_frame_prim(ql, vl);
+  gkyl_ten_moment_frame_prim(qr, vr);
+
+  // compute Roe averages
+  double sqrl = sqrt(vl[0]), sqrr = sqrt(vr[0]);
+  double sqr1 = 1 / (sqrl + sqrr);
+
+  double p0 = sqrl * sqrr;
+  double p2s1 = (p0 * sqr1) * (p0 * sqr1);
+
+  eig->rho = p0;
+  eig->u[0] = (sqrl * vl[1] + sqrr * vr[1]) * sqr1;
+  eig->u[1] = (sqrl * vl[2] + sqrr * vr[2]) * sqr1;
+  eig->u[2] = (sqrl * vl[3] + sqrr * vr[3]) * sqr1;
+  eig->p[0] =
+    (sqrr * vl[4] + sqrl * vr[4]) * sqr1 + 1.0 / 3.0 * p2s1 * (vr[1] - vl[1]) * (vr[1] - vl[1]);
+  eig->p[1] =
+    (sqrr * vl[5] + sqrl * vr[5]) * sqr1 + 1.0 / 3.0 * p2s1 * (vr[1] - vl[1]) * (vr[2] - vl[2]);
+  eig->p[2] =
+    (sqrr * vl[6] + sqrl * vr[6]) * sqr1 + 1.0 / 3.0 * p2s1 * (vr[1] - vl[1]) * (vr[3] - vl[3]);
+  eig->p[3] =
+    (sqrr * vl[7] + sqrl * vr[7]) * sqr1 + 1.0 / 3.0 * p2s1 * (vr[2] - vl[2]) * (vr[2] - vl[2]);
+  eig->p[4] =
+    (sqrr * vl[8] + sqrl * vr[8]) * sqr1 + 1.0 / 3.0 * p2s1 * (vr[2] - vl[2]) * (vr[3] - vl[3]);
+  eig->p[5] =
+    (sqrr * vl[9] + sqrl * vr[9]) * sqr1 + 1.0 / 3.0 * p2s1 * (vr[3] - vl[3]) * (vr[3] - vl[3]);
+}
+
+/**
+ * Eigensystem at a state in the frame.
+ *
+ * @param q State in the frame (rho > 0).
+ * @param eig On output, the eigensystem.
+ */
+GKYL_CU_DH static inline void
+gkyl_ten_moment_frame_eig_state(const double *q, struct gkyl_ten_moment_frame_eig *eig)
+{
+  double v[10];
+  gkyl_ten_moment_frame_prim(q, v);
+  eig->rho = v[0];
+  for (int i = 0; i < 3; ++i) {
+    eig->u[i] = v[1 + i];
+  }
+  for (int i = 0; i < 6; ++i) {
+    eig->p[i] = v[4 + i];
+  }
+}
+
+/**
+ * Multiply a vector of the primitive variables by phi', the Jacobian of the conserved variables
+ * with respect to [rho, u/sqrt-free scaling, p] at the average state: w[1..3] are velocity jumps
+ * times rho (the form of the eigenvectors of the Roe solver).
+ *
+ * @param p0 Density of the average state.
+ * @param u1 First velocity component of the average state.
+ * @param u2 Second velocity component of the average state.
+ * @param u3 Third velocity component of the average state.
+ * @param w Vector of the primitive variables.
+ * @param out On output, phi' w.
+ */
+GKYL_CU_DH static inline void
+gkyl_ten_moment_frame_mul_phi_prime(
+  double p0, double u1, double u2, double u3, const double w[10], double out[10]
+)
+{
+  out[0] = w[0];
+  out[1] = w[0] * u1 + w[1] * p0;
+  out[2] = w[0] * u2 + w[2] * p0;
+  out[3] = w[0] * u3 + w[3] * p0;
+  out[4] = w[0] * (u1 * u1) + 2 * w[1] * p0 * u1 + w[4];
+  out[5] = w[0] * u1 * u2 + w[1] * p0 * u2 + w[2] * p0 * u1 + w[5];
+  out[6] = w[0] * u1 * u3 + w[1] * p0 * u3 + w[3] * p0 * u1 + w[6];
+  out[7] = w[0] * (u2 * u2) + 2 * w[2] * p0 * u2 + w[7];
+  out[8] = w[0] * u2 * u3 + w[2] * p0 * u3 + w[3] * p0 * u2 + w[8];
+  out[9] = w[0] * (u3 * u3) + 2 * w[3] * p0 * u3 + w[9];
+}
+
+/**
+ * Amplitudes of the ten characteristic fields of a jump of the conserved variables at an
+ * eigensystem: the left eigenvectors applied to phi'^-1 delta. The fields are those of the speeds
+ * of gkyl_ten_moment_frame_char_speeds, in the same order.
+ *
+ * @param eig Eigensystem (p_nn > 0).
+ * @param delta Jump of the conserved variables in the frame.
+ * @param amp On output, the amplitudes.
+ */
+GKYL_CU_DH static inline void
+gkyl_ten_moment_frame_char_amp(
+  const struct gkyl_ten_moment_frame_eig *eig, const double *delta, double *amp
+)
+{
+  double p0 = eig->rho, u1 = eig->u[0], u2 = eig->u[1], u3 = eig->u[2];
+  double p11 = eig->p[0], p12 = eig->p[1], p13 = eig->p[2], p22 = eig->p[3], p23 = eig->p[4],
+         p33 = eig->p[5];
+
+  double phiDelta[10];
+
+  // pre-multiply jump (delta) by phiPrime inverse: we do this as
+  // jumps are in conserved variables, while left eigenvectors used
+  // below are computed from primitive variables
+  phiDelta[0] = delta[0];
+  phiDelta[1] = delta[1] / p0 - (1.0 * delta[0] * u1) / p0;
+  phiDelta[2] = delta[2] / p0 - (1.0 * delta[0] * u2) / p0;
+  phiDelta[3] = delta[3] / p0 - (1.0 * delta[0] * u3) / p0;
+  phiDelta[4] = delta[0] * (u1 * u1) - 2.0 * delta[1] * u1 + delta[4];
+  phiDelta[5] = delta[0] * u1 * u2 - 1.0 * delta[1] * u2 - 1.0 * delta[2] * u1 + delta[5];
+  phiDelta[6] = delta[0] * u1 * u3 - 1.0 * delta[1] * u3 - 1.0 * delta[3] * u1 + delta[6];
+  phiDelta[7] = delta[0] * (u2 * u2) - 2.0 * delta[2] * u2 + delta[7];
+  phiDelta[8] = delta[0] * u2 * u3 - 1.0 * delta[2] * u3 - 1.0 * delta[3] * u2 + delta[8];
+  phiDelta[9] = delta[0] * (u3 * u3) - 2.0 * delta[3] * u3 + delta[9];
+
+  // predefine some constants
+  double p11sq = (p11) * (p11), p12sq = (p12) * (p12), p13sq = (p13) * (p13),
+         p11th = sqrt(p11 * p11 * p11);
+  double sqp0 = sqrt(p0), sqp11 = sqrt(p11);
+
+  // project jumps on left eigenvectors [Gen from Maxima]
+  amp[0] = (0.5 * phiDelta[1] * sqp0 * sqp11 * p12) / p11sq - (0.5 * phiDelta[4] * p12) / p11sq -
+           (0.5 * phiDelta[2] * sqp0) / sqp11 + (0.5 * phiDelta[5]) / p11;
+  amp[1] = (0.5 * phiDelta[1] * sqp0 * p13) / p11th - (0.5 * phiDelta[4] * p13) / p11sq -
+           (0.5 * phiDelta[3] * sqp0) / sqp11 + (0.5 * phiDelta[6]) / p11;
+  amp[2] = (-(0.5 * phiDelta[1] * sqp0 * sqp11 * p12) / p11sq) - (0.5 * phiDelta[4] * p12) / p11sq +
+           (0.5 * phiDelta[2] * sqp0) / sqp11 + (0.5 * phiDelta[5]) / p11;
+  amp[3] = (-(0.5 * phiDelta[1] * sqp0 * p13) / p11th) - (0.5 * phiDelta[4] * p13) / p11sq +
+           (0.5 * phiDelta[3] * sqp0) / sqp11 + (0.5 * phiDelta[6]) / p11;
+  amp[4] = (0.16666666666666666667 * phiDelta[4]) / p11sq -
+           (0.2886751345948129 * phiDelta[1] * sqp0) / p11th;
+  amp[5] = (0.2886751345948129 * phiDelta[1] * sqp0) / p11th +
+           (0.16666666666666666667 * phiDelta[4]) / p11sq;
+  amp[6] = phiDelta[0] - (0.3333333333333333333 * phiDelta[4] * p0) / p11;
+  amp[7] = (-(0.3333333333333333333 * phiDelta[4] * p11 * p22) / p11sq) +
+           (1.333333333333333333 * phiDelta[4] * p12sq) / p11sq - (2.0 * phiDelta[5] * p12) / p11 +
+           phiDelta[7];
+  amp[8] = (-(0.3333333333333333333 * phiDelta[4] * p11 * p23) / p11sq) +
+           (1.333333333333333333 * phiDelta[4] * p12 * p13) / p11sq -
+           (1.0 * phiDelta[5] * p13) / p11 - (1.0 * phiDelta[6] * p12) / p11 + phiDelta[8];
+  amp[9] = (-(0.3333333333333333333 * phiDelta[4] * p11 * p33) / p11sq) +
+           (1.333333333333333333 * phiDelta[4] * p13sq) / p11sq - (2.0 * phiDelta[6] * p13) / p11 +
+           phiDelta[9];
+}
+
+/**
+ * Speeds of the ten characteristic fields at an eigensystem: u_n - c1 (twice), u_n + c1 (twice),
+ * u_n - c2, u_n + c2 and u_n (four times), c1 = sqrt(p_nn/rho) and c2 = sqrt(3 p_nn/rho).
+ *
+ * @param eig Eigensystem.
+ * @param s On output, the speeds.
+ */
+GKYL_CU_DH static inline void
+gkyl_ten_moment_frame_char_speeds(const struct gkyl_ten_moment_frame_eig *eig, double *s)
+{
+  double u = eig->u[0], c1 = sqrt(eig->p[0] / eig->rho), c2 = sqrt(3 * eig->p[0] / eig->rho);
+  s[0] = s[1] = u - c1;
+  s[2] = s[3] = u + c1;
+  s[4] = u - c2;
+  s[5] = u + c2;
+  s[6] = s[7] = s[8] = s[9] = u;
+}
+
+/**
+ * The parts of the five Roe waves, in the primitive variables, of the amplitudes of the ten
+ * characteristic fields: the waves of the pairs of repeated speeds and of the four contact fields
+ * add their amplitudes.
+ *
+ * @param eig Eigensystem.
+ * @param amp Amplitudes of the ten fields.
+ * @param wv On output, five vectors of the primitive variables (10 values each).
+ */
+GKYL_CU_DH static inline void
+gkyl_ten_moment_frame_prim_waves(
+  const struct gkyl_ten_moment_frame_eig *eig, const double *amp, double wv[5][10]
+)
+{
+  double p0 = eig->rho;
+  double p11 = eig->p[0], p12 = eig->p[1], p13 = eig->p[2], p22 = eig->p[3], p23 = eig->p[4],
+         p33 = eig->p[5];
+  double p11sq = (p11) * (p11), p12sq = (p12) * (p12), p13sq = (p13) * (p13),
+         p11th = sqrt(p11 * p11 * p11);
+  double sqp0 = sqrt(p0), sqp11 = sqrt(p11);
+
+  // Wave 1: (ev 1 and 2 are repeated)
+  wv[0][0] = 0.0;
+  wv[0][1] = 0.0;
+  wv[0][2] = -(1.0 * amp[0] * sqp11) / sqp0;
+  wv[0][3] = -(1.0 * amp[1] * sqp11) / sqp0;
+  wv[0][4] = 0.0;
+  wv[0][5] = amp[0] * p11;
+  wv[0][6] = amp[1] * p11;
+  wv[0][7] = 2.0 * amp[0] * p12;
+  wv[0][8] = amp[0] * p13 + amp[1] * p12;
+  wv[0][9] = 2.0 * amp[1] * p13;
+
+  // Wave 2: (ev 3 and 4 are repeated)
+  wv[1][0] = 0.0;
+  wv[1][1] = 0.0;
+  wv[1][2] = (amp[2] * sqp11) / sqp0;
+  wv[1][3] = (amp[3] * sqp11) / sqp0;
+  wv[1][4] = 0.0;
+  wv[1][5] = amp[2] * p11;
+  wv[1][6] = amp[3] * p11;
+  wv[1][7] = 2.0 * amp[2] * p12;
+  wv[1][8] = amp[2] * p13 + amp[3] * p12;
+  wv[1][9] = 2.0 * amp[3] * p13;
+
+  // Wave 3 (ev 5)
+  wv[2][0] = amp[4] * p0 * p11;
+  wv[2][1] = -(1.732050807568877 * amp[4] * p11th) / sqp0;
+  wv[2][2] = -(1.732050807568877 * amp[4] * sqp11 * p12) / sqp0;
+  wv[2][3] = -(1.732050807568877 * amp[4] * sqp11 * p13) / sqp0;
+  wv[2][4] = 3.0 * amp[4] * p11sq;
+  wv[2][5] = 3.0 * amp[4] * p11 * p12;
+  wv[2][6] = 3.0 * amp[4] * p11 * p13;
+  wv[2][7] = amp[4] * p11 * p22 + 2.0 * amp[4] * p12sq;
+  wv[2][8] = amp[4] * p11 * p23 + 2.0 * amp[4] * p12 * p13;
+  wv[2][9] = amp[4] * p11 * p33 + 2.0 * amp[4] * p13sq;
+
+  // Wave 4 (ev 6)
+  wv[3][0] = amp[5] * p0 * p11;
+  wv[3][1] = (1.732050807568877 * amp[5] * p11th) / sqp0;
+  wv[3][2] = (1.732050807568877 * amp[5] * sqp11 * p12) / sqp0;
+  wv[3][3] = (1.732050807568877 * amp[5] * sqp11 * p13) / sqp0;
+  wv[3][4] = 3.0 * amp[5] * p11sq;
+  wv[3][5] = 3.0 * amp[5] * p11 * p12;
+  wv[3][6] = 3.0 * amp[5] * p11 * p13;
+  wv[3][7] = amp[5] * p11 * p22 + 2.0 * amp[5] * p12sq;
+  wv[3][8] = amp[5] * p11 * p23 + 2.0 * amp[5] * p12 * p13;
+  wv[3][9] = amp[5] * p11 * p33 + 2.0 * amp[5] * p13sq;
+
+  // Wave 5: (ev 7, 8, 9, 10 are repeated)
+  wv[4][0] = amp[6];
+  wv[4][1] = 0.0;
+  wv[4][2] = 0.0;
+  wv[4][3] = 0.0;
+  wv[4][4] = 0.0;
+  wv[4][5] = 0.0;
+  wv[4][6] = 0.0;
+  wv[4][7] = amp[7];
+  wv[4][8] = amp[8];
+  wv[4][9] = amp[9];
+}
+
+/**
+ * Jump of the conserved variables of the amplitudes of the ten characteristic fields at an
+ * eigensystem: the inverse of gkyl_ten_moment_frame_char_amp.
+ *
+ * @param eig Eigensystem.
+ * @param amp Amplitudes of the ten fields.
+ * @param delta On output, the jump in the frame.
+ */
+GKYL_CU_DH static inline void
+gkyl_ten_moment_frame_char_recomp(
+  const struct gkyl_ten_moment_frame_eig *eig, const double *amp, double *delta
+)
+{
+  double wv[5][10], w[10];
+  gkyl_ten_moment_frame_prim_waves(eig, amp, wv);
+  for (int i = 0; i < 10; ++i) {
+    w[i] = wv[0][i] + wv[1][i] + wv[2][i] + wv[3][i] + wv[4][i];
+  }
+  gkyl_ten_moment_frame_mul_phi_prime(eig->rho, eig->u[0], eig->u[1], eig->u[2], w, delta);
+}
+
+/**
+ * Roe waves and speeds of the jump delta = qr - ql: the five waves of the distinct speeds of the
+ * eigensystem at the Roe average (repeated speeds share a wave).
+ *
+ * @param delta Jump qr - ql.
+ * @param ql Left state in the frame.
+ * @param qr Right state in the frame.
+ * @param waves On output, the waves (10 values each).
+ * @param s On output, their speeds.
+ * @return Largest absolute speed of the average state, |u_n| + sqrt(3 p_nn/rho).
+ */
+GKYL_CU_DH static inline double
+gkyl_ten_moment_frame_roe_waves(
+  const double *delta, const double *ql, const double *qr, double *waves, double *s
+)
+{
+  struct gkyl_ten_moment_frame_eig eig;
+  gkyl_ten_moment_frame_eig_roe(ql, qr, &eig);
+  double p0 = eig.rho, u1 = eig.u[0], p11 = eig.p[0];
+
+  double amp[10], wv[5][10];
+  gkyl_ten_moment_frame_char_amp(&eig, delta, amp);
+  gkyl_ten_moment_frame_prim_waves(&eig, amp, wv);
+
+  s[0] = u1 - sqrt(p11 / p0);
+  s[1] = u1 + sqrt(p11 / p0);
+  s[2] = u1 - sqrt(3 * p11 / p0);
+  s[3] = u1 + sqrt(3 * p11 / p0);
+  s[4] = u1;
+  for (int k = 0; k < 5; ++k) {
+    gkyl_ten_moment_frame_mul_phi_prime(p0, eig.u[0], eig.u[1], eig.u[2], wv[k], &waves[10 * k]);
+  }
+
+  return fabs(u1) + sqrt(3 * p11 / p0);
+}
+
+/**
+ * Waves and speeds of the local Lax-Friedrichs flux: two waves of speeds -+a, a the largest of the
+ * absolute speeds of the two states, with the jumps (delta -+ (F(qr) - F(ql))/a)/2.
+ *
+ * @param ql Left state in the frame.
+ * @param qr Right state in the frame.
+ * @param waves On output, the waves (10 values each).
+ * @param s On output, their speeds.
+ * @return a.
+ */
+GKYL_CU_DH static inline double
+gkyl_ten_moment_frame_lax_waves(const double *ql, const double *qr, double *waves, double *s)
+{
+  double sl = gkyl_ten_moment_frame_max_abs_speed(ql);
+  double sr = gkyl_ten_moment_frame_max_abs_speed(qr);
+  double amax = fmax(sl, sr);
+
+  double fl[10], fr[10];
+  gkyl_ten_moment_frame_flux(ql, fl);
+  gkyl_ten_moment_frame_flux(qr, fr);
+
+  double *w0 = &waves[0], *w1 = &waves[10];
+  for (int i = 0; i < 10; ++i) {
+    w0[i] = 0.5 * ((qr[i] - ql[i]) - (fr[i] - fl[i]) / amax);
+    w1[i] = 0.5 * ((qr[i] - ql[i]) + (fr[i] - fl[i]) / amax);
+  }
+
+  s[0] = -amax;
+  s[1] = amax;
+
+  return s[1];
+}
+
+/**
+ * Number of waves of a Riemann solver.
+ *
+ * @param rp_type Riemann solver.
+ * @return Number of waves.
+ */
+GKYL_CU_DH static inline int
+gkyl_ten_moment_frame_num_waves(enum gkyl_wv_ten_moment_rp rp_type)
+{
+  return rp_type == WV_TEN_MOMENT_RP_LAX ? 2 : GKYL_TEN_MOMENT_FRAME_NUM_ROE_WAVES;
+}
+
+/**
+ * Waves and speeds of a Riemann solver.
+ *
+ * @param rp_type Riemann solver.
+ * @param ql Left state in the frame.
+ * @param qr Right state in the frame.
+ * @param waves On output, the waves (10 values each).
+ * @param s On output, their speeds.
+ * @return Largest absolute speed.
+ */
+GKYL_CU_DH static inline double
+gkyl_ten_moment_frame_waves(
+  enum gkyl_wv_ten_moment_rp rp_type, const double *ql, const double *qr, double *waves, double *s
+)
+{
+  if (rp_type == WV_TEN_MOMENT_RP_LAX) {
+    return gkyl_ten_moment_frame_lax_waves(ql, qr, waves, s);
+  }
+  double delta[10];
+  for (int i = 0; i < 10; ++i) {
+    delta[i] = qr[i] - ql[i];
+  }
+  return gkyl_ten_moment_frame_roe_waves(delta, ql, qr, waves, s);
+}
+
+/**
+ * Fluctuations of waves: the waves times the negative (amdq) or positive (apdq) parts of their
+ * speeds.
+ *
+ * @param num_waves Number of waves.
+ * @param waves Waves (10 values each).
+ * @param s Speeds.
+ * @param amdq On output, the left-going fluctuation.
+ * @param apdq On output, the right-going fluctuation.
+ */
+GKYL_CU_DH static inline void
+gkyl_ten_moment_frame_qfluct(
+  int num_waves, const double *waves, const double *s, double *amdq, double *apdq
+)
+{
+  for (int i = 0; i < 10; ++i) {
+    amdq[i] = 0.0;
+    apdq[i] = 0.0;
+  }
+  for (int k = 0; k < num_waves; ++k) {
+    double sm = fmin(0.0, s[k]), sp = fmax(0.0, s[k]);
+    for (int i = 0; i < 10; ++i) {
+      amdq[i] += sm * waves[10 * k + i];
+      apdq[i] += sp * waves[10 * k + i];
+    }
+  }
+}
+
+/**
+ * Numerical flux through a face of two states in its frame, lenr (F(q_l) + amdq) (the Roe solver
+ * is a Roe linearization: its fluctuations add up to the jump in the flux), with the wave speeds
+ * scaled by lenr (the ratio of the face length to the cell spacing, or the area of the face of a
+ * mapped grid).
+ *
+ * @param rp_type Riemann solver.
+ * @param lenr Scale of the flux and of the wave speeds.
+ * @param ql Left state in the frame.
+ * @param qr Right state in the frame.
+ * @param flux On output, the flux in the frame.
+ * @return Largest absolute speed times lenr: the largest of the speeds of the solver and of the
+ *   two states (the speed of the Roe average alone can be below those of the states at a strong
+ *   jump).
+ */
+GKYL_CU_DH static inline double
+gkyl_ten_moment_frame_numerical_flux(
+  enum gkyl_wv_ten_moment_rp rp_type, double lenr, const double *ql, const double *qr, double *flux
+)
+{
+  double waves[10 * GKYL_TEN_MOMENT_FRAME_NUM_ROE_WAVES], s[GKYL_TEN_MOMENT_FRAME_NUM_ROE_WAVES];
+  double amdq[10], apdq[10];
+  double smax = gkyl_ten_moment_frame_waves(rp_type, ql, qr, waves, s);
+  gkyl_ten_moment_frame_qfluct(gkyl_ten_moment_frame_num_waves(rp_type), waves, s, amdq, apdq);
+  gkyl_ten_moment_frame_flux(ql, flux);
+  for (int i = 0; i < 10; ++i) {
+    flux[i] = lenr * (flux[i] + amdq[i]);
+  }
+  smax = fmax(
+    smax, fmax(gkyl_ten_moment_frame_max_abs_speed(ql), gkyl_ten_moment_frame_max_abs_speed(qr))
+  );
+  return lenr * smax;
+}
+
+/**
+ * Smallest eigenvalue of a symmetric 3x3 matrix (11, 12, 13, 22, 23, 33), by the trigonometric
+ * solution of its characteristic polynomial about the mean of the eigenvalues (accurate to
+ * round-off of the matrix, also for a nearly isotropic matrix).
+ *
+ * @param a Matrix.
+ * @return Smallest eigenvalue.
+ */
+GKYL_CU_DH static inline double
+gkyl_ten_moment_frame_sym_min_eig(const double *a)
+{
+  double m = (a[0] + a[3] + a[5]) / 3.0;
+  double b11 = a[0] - m, b22 = a[3] - m, b33 = a[5] - m;
+  double off = a[1] * a[1] + a[2] * a[2] + a[4] * a[4];
+  double p2 = (b11 * b11 + b22 * b22 + b33 * b33 + 2.0 * off) / 6.0;
+  if (!(p2 > 0.0)) {
+    return m;
+  }
+  double pp = sqrt(p2);
+  // det(B)/2 with B = (a - m I)/pp, whose eigenvalues are 2 cos(phi + 2 pi k/3).
+  double det = b11 * (b22 * b33 - a[4] * a[4]) - a[1] * (a[1] * b33 - a[4] * a[2]) +
+               a[2] * (a[1] * a[4] - b22 * a[2]);
+  double r = 0.5 * det / (pp * pp * pp);
+  r = fmin(fmax(r, -1.0), 1.0);
+  double phi = acos(r) / 3.0;
+  // The smallest of the three roots: phi + 2 pi/3.
+  return m + 2.0 * pp * cos(phi + 2.0943951023931954923);
+}
+
+/**
+ * Smallest eigenvalue of the pressure tensor of a state, the margin of its admissible set: concave
+ * in the state where rho > 0 (p = P - (rho u)(rho u)^T/rho is matrix-concave and the smallest
+ * eigenvalue is concave and nondecreasing), positive homogeneous of degree 1.
+ *
+ * @param q State (rho > 0).
+ * @return Smallest eigenvalue of p.
+ */
+GKYL_CU_DH static inline double
+gkyl_ten_moment_frame_pressure_min_eig(const double *q)
+{
+  double v[10];
+  gkyl_ten_moment_frame_prim(q, v);
+  return gkyl_ten_moment_frame_sym_min_eig(&v[4]);
+}
+
+/**
+ * Pressure-tensor source of one step at a point, in place on the pressure tensor p: p turns with
+ * the thermal velocities in the magnetic field and relaxes to its isotropic part.
+ *
+ * The rotation is the congruence p -> R p R^T by the rotation R of the time-centered gyration of
+ * the momentum about w = qbym B, M_new = R M_old for the implicit-midpoint step
+ * (M_new - M_old)/dt = (M_new + M_old)/2 x w (the gyration of the implicit fluid-field source
+ * solve): R = [(1 - h^2) I - dt [w x] + (dt^2/2) w w^T]/(1 + h^2), h = |w| dt/2, the rotation by
+ * 2 atan(h) about -w. It is the exact transformation of the thermal spread of the particles under
+ * that velocity map (the velocities of a fluid element change by the same R and a common shift,
+ * whatever the electric field), and it keeps p positive definite and its trace.
+ *
+ * The relaxation integrates dp/dt = -nu (p - pbar I) exactly at its rate at the start of the step,
+ * nu = k0 sqrt(pbar/rho), pbar = tr(p)/3: p -> pbar I + exp(-nu dt) (p - pbar I), a convex
+ * combination of positive definite tensors with the same trace (the exponential integrating factor
+ * of the finite-volume source). The two operations commute.
+ *
+ * rho and p can carry a common positive factor J (the Jacobian of a grid): the result does too.
+ *
+ * @param qbym Charge to mass ratio (0 for a neutral fluid: no rotation).
+ * @param B Magnetic field.
+ * @param k0 Closure parameter: the rate of relaxation per thermal speed (0: none).
+ * @param dt Time step.
+ * @param rho Density (> 0).
+ * @param p Pressure tensor (11, 12, 13, 22, 23, 33): at the start of the step in, at the end out.
+ */
+GKYL_CU_DH static inline void
+gkyl_ten_moment_frame_pressure_turn_relax(
+  double qbym, const double *B, double k0, double dt, double rho, double *p
+)
+{
+  double pm[3][3] = {{p[0], p[1], p[2]}, {p[1], p[3], p[4]}, {p[2], p[4], p[5]}};
+
+  // R of the time-centered gyration, without division by |w| (the identity at w = 0).
+  double w[3] = {qbym * B[0], qbym * B[1], qbym * B[2]};
+  double h2 = 0.25 * dt * dt * (w[0] * w[0] + w[1] * w[1] + w[2] * w[2]);
+  double c0 = (1.0 - h2) / (1.0 + h2), c1 = dt / (1.0 + h2), c2 = 0.5 * dt * dt / (1.0 + h2);
+  double R[3][3];
+  for (int i = 0; i < 3; ++i) {
+    for (int j = 0; j < 3; ++j) {
+      R[i][j] = (i == j ? c0 : 0.0) + c2 * w[i] * w[j];
+    }
+  }
+  // - dt [w x]/(1 + h^2), with [w x] v = w x v.
+  R[0][1] += c1 * w[2];
+  R[0][2] -= c1 * w[1];
+  R[1][0] -= c1 * w[2];
+  R[1][2] += c1 * w[0];
+  R[2][0] += c1 * w[1];
+  R[2][1] -= c1 * w[0];
+
+  // R p R^T.
+  double rp[3][3], pr[3][3];
+  for (int i = 0; i < 3; ++i) {
+    for (int j = 0; j < 3; ++j) {
+      rp[i][j] = R[i][0] * pm[0][j] + R[i][1] * pm[1][j] + R[i][2] * pm[2][j];
+    }
+  }
+  for (int i = 0; i < 3; ++i) {
+    for (int j = i; j < 3; ++j) {
+      pr[i][j] = rp[i][0] * R[j][0] + rp[i][1] * R[j][1] + rp[i][2] * R[j][2];
+    }
+  }
+
+  // Relaxation to the isotropic part, at the rate of the start of the step.
+  double pbar = (pm[0][0] + pm[1][1] + pm[2][2]) / 3.0;
+  double fac = k0 > 0.0 ? exp(-k0 * sqrt(fmax(pbar, 0.0) / rho) * dt) : 1.0;
+  double pbar_rot = (pr[0][0] + pr[1][1] + pr[2][2]) / 3.0;
+
+  p[0] = pbar_rot + fac * (pr[0][0] - pbar_rot);
+  p[1] = fac * pr[0][1];
+  p[2] = fac * pr[0][2];
+  p[3] = pbar_rot + fac * (pr[1][1] - pbar_rot);
+  p[4] = fac * pr[1][2];
+  p[5] = pbar_rot + fac * (pr[2][2] - pbar_rot);
+}
+
+/**
+ * Pressure-tensor source of one step at a point on the second moment P = p + m m^T/rho, between the
+ * momentum at the start and at the end of a step that changes it by a force (rho and the magnetic
+ * field unchanged): gkyl_ten_moment_frame_pressure_turn_relax on p, and P takes the new momentum.
+ * tr(P)/2 changes by the change of |m|^2/(2 rho), the work of the force. A common positive factor
+ * of rho, m and P carries through.
+ *
+ * @param qbym Charge to mass ratio.
+ * @param B Magnetic field.
+ * @param k0 Closure parameter.
+ * @param dt Time step.
+ * @param rho Density (> 0).
+ * @param m_old Momentum at the start of the step.
+ * @param m_new Momentum at the end of the step.
+ * @param P Second moment (11, 12, 13, 22, 23, 33): at the start of the step in, at the end out.
+ */
+GKYL_CU_DH static inline void
+gkyl_ten_moment_frame_pressure_source(
+  double qbym, const double *B, double k0, double dt, double rho, const double *m_old,
+  const double *m_new, double *P
+)
+{
+  int ij[6][2] = {{0, 0}, {0, 1}, {0, 2}, {1, 1}, {1, 2}, {2, 2}};
+  double p[6];
+  for (int k = 0; k < 6; ++k) {
+    p[k] = P[k] - m_old[ij[k][0]] * m_old[ij[k][1]] / rho;
+  }
+  gkyl_ten_moment_frame_pressure_turn_relax(qbym, B, k0, dt, rho, p);
+  for (int k = 0; k < 6; ++k) {
+    P[k] = p[k] + m_new[ij[k][0]] * m_new[ij[k][1]] / rho;
+  }
+}

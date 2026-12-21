@@ -41,14 +41,13 @@ gkyl_wv_ten_moment_inew(const struct gkyl_wv_ten_moment_inp *inp)
 
 #ifdef GKYL_HAVE_CUDA
   if (use_gpu) {
-    return gkyl_wv_ten_moment_cu_dev_new(
-      k0, use_grad_closure, use_nn_closure, poly_order, ann, use_gpu
-    );
+    return gkyl_wv_ten_moment_cu_dev_inew(inp);
   }
 #endif
   struct wv_ten_moment *ten_moment = gkyl_malloc(sizeof(struct wv_ten_moment));
 
   ten_moment->k0 = k0;
+  ten_moment->rp_type = inp->rp_type;
   ten_moment->use_grad_closure = use_grad_closure;
   ten_moment->use_nn_closure = use_nn_closure;
   ten_moment->poly_order = poly_order;
@@ -56,7 +55,7 @@ gkyl_wv_ten_moment_inew(const struct gkyl_wv_ten_moment_inp *inp)
 
   ten_moment->eqn.type = GKYL_EQN_TEN_MOMENT;
   ten_moment->eqn.num_equations = 10;
-  ten_moment->eqn.num_waves = 5;
+  ten_moment->eqn.num_waves = gkyl_ten_moment_frame_num_waves(inp->rp_type);
   ten_moment->eqn.num_diag = 10;
 
   ten_moment->eqn.waves_func = wave;
@@ -121,6 +120,13 @@ gkyl_wv_ten_moment_new(
     .ann = ann,
     .use_gpu = use_gpu,
   });
+}
+
+enum gkyl_wv_ten_moment_rp
+gkyl_wv_ten_moment_rp_type(const struct gkyl_wv_eqn *eqn)
+{
+  const struct wv_ten_moment *tm = container_of(eqn, struct wv_ten_moment, eqn);
+  return tm->rp_type;
 }
 
 double

@@ -7,6 +7,7 @@ extern "C" {
 #include <gkyl_dg_calc_gr_fluid_vars_priv.h>
 #include <gkyl_util.h>
 #include <gkyl_wv_gr_euler_priv.h>
+#include <gkyl_wv_gr_mhd_priv.h>
 }
 
 #include <cassert>
@@ -101,6 +102,65 @@ gkyl_dg_calc_gr_fluid_vars_integrated_cu(
 }
 
 __global__ static void
+gkyl_dg_calc_gr_fluid_vars_max_speed_cu_kernel(
+  const struct gkyl_dg_calc_gr_fluid_vars *up, struct gkyl_range conf_range,
+  const struct gkyl_array *fluid, struct gkyl_array *speed
+)
+{
+  int idx[GKYL_MAX_DIM];
+  for (unsigned long linc = threadIdx.x + blockIdx.x * blockDim.x; linc < conf_range.volume;
+       linc += gridDim.x * blockDim.x) {
+    gkyl_sub_range_inv_idx(&conf_range, linc, idx);
+    long loc = gkyl_range_idx(&conf_range, idx);
+    double *s = (double *)gkyl_array_fetch(speed, loc);
+    s[0] = gr_fluid_vars_max_speed_cell(
+      up, (const struct gkyl_gr_node_geom *)gkyl_array_cfetch(up->node_geom, loc),
+      (const struct gkyl_dg_map_vol *)gkyl_array_cfetch(up->vol_map, loc),
+      (const double *)gkyl_array_cfetch(fluid, loc)
+    );
+  }
+}
+
+void
+gkyl_dg_calc_gr_fluid_vars_max_speed_cu(
+  const struct gkyl_dg_calc_gr_fluid_vars *up, const struct gkyl_range *conf_range,
+  const struct gkyl_array *fluid, struct gkyl_array *speed
+)
+{
+  gkyl_dg_calc_gr_fluid_vars_max_speed_cu_kernel<<<conf_range->nblocks, conf_range->nthreads>>>(
+    up->on_dev, *conf_range, fluid->on_dev, speed->on_dev
+  );
+}
+
+__global__ static void
+gkyl_dg_calc_gr_fluid_vars_glm_source_cu_kernel(
+  const struct gkyl_dg_calc_gr_fluid_vars *up, struct gkyl_range conf_range, double rate,
+  const struct gkyl_array *fluid, struct gkyl_array *rhs
+)
+{
+  int idx[GKYL_MAX_DIM];
+  for (unsigned long linc = threadIdx.x + blockIdx.x * blockDim.x; linc < conf_range.volume;
+       linc += gridDim.x * blockDim.x) {
+    gkyl_sub_range_inv_idx(&conf_range, linc, idx);
+    long loc = gkyl_range_idx(&conf_range, idx);
+    gr_fluid_vars_glm_source_cell(
+      up, rate, (const double *)gkyl_array_cfetch(fluid, loc), (double *)gkyl_array_fetch(rhs, loc)
+    );
+  }
+}
+
+void
+gkyl_dg_calc_gr_fluid_vars_glm_source_cu(
+  const struct gkyl_dg_calc_gr_fluid_vars *up, const struct gkyl_range *conf_range, double rate,
+  const struct gkyl_array *fluid, struct gkyl_array *rhs
+)
+{
+  gkyl_dg_calc_gr_fluid_vars_glm_source_cu_kernel<<<conf_range->nblocks, conf_range->nthreads>>>(
+    up->on_dev, *conf_range, rate, fluid->on_dev, rhs->on_dev
+  );
+}
+
+__global__ static void
 gkyl_dg_calc_gr_fluid_vars_set_cu_dev_ptrs(struct gkyl_dg_calc_gr_fluid_vars *up)
 {
   gr_fluid_vars_set_kernels(up);
@@ -119,10 +179,13 @@ gkyl_dg_calc_gr_fluid_vars_cu_dev_inew(const struct gkyl_dg_calc_gr_fluid_vars_i
   // state of the device copy of the equation object (its tables in device memory).
   assert(gkyl_wv_eqn_is_cu_dev(inp->wv_eqn));
   struct gkyl_dg_calc_gr_fluid_vars up_dev = *up;
-  if (up->sys == 0) {
+  if (up->sys == DG_CALC_GR_FLUID_VARS_EULER) {
     up_dev.eos = container_of(inp->wv_eqn, struct wv_gr_euler, sr.eqn)->sr.eos_dev;
+  } else if (up->sys == DG_CALC_GR_FLUID_VARS_MHD) {
+    up_dev.eos = container_of(inp->wv_eqn, struct wv_gr_mhd, sr.eqn)->sr.eos_dev;
   }
   up_dev.node_geom = up->node_geom->on_dev;
+  up_dev.vol_map = up->vol_map->on_dev;
   struct gkyl_dg_calc_gr_fluid_vars *up_cu =
     (struct gkyl_dg_calc_gr_fluid_vars *)gkyl_cu_malloc(sizeof(*up_cu));
   gkyl_cu_memcpy(up_cu, &up_dev, sizeof(up_dev), GKYL_CU_MEMCPY_H2D);

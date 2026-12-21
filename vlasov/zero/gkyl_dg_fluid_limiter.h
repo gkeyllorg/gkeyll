@@ -36,12 +36,14 @@ struct gkyl_dg_fluid_limiter_inp {
 
 /**
  * Create the limiters of the fluid state at polynomial order 1, for every Euler-family system and
- * every geometry of the grid, and for Newtonian and special relativistic MHD: the characteristic
- * slope limiter (Cockburn & Shu 1998) and the positivity limiter (Zhang & Shu 2010). The evolved
- * state is J times the state of the system, [rho, S_i, E], [rho, S_i], [D, S_i, tau], [E, S_i],
- * [rho, S_i, E, B_i, psi] or [D, S_i, tau, B_i, psi], with J the Jacobian of the map of the grid,
- * times sqrt(det gamma_ij) where the records carry it, and the momentum S_i with its index down in
- * the basis of the chart (the magnetic field B_i of MHD takes the frames as S_i does). Both limiters
+ * every geometry of the grid, and for Newtonian, special and general relativistic MHD: the
+ * characteristic slope limiter (Cockburn & Shu 1998) and the positivity limiter (Zhang & Shu 2010).
+ * The evolved state is J times the state of the system, [rho, S_i, E], [rho, S_i], [D, S_i, tau],
+ * [E, S_i], [rho, S_i, E, B_i, psi] or [D, S_i, tau, B_i, psi], with J the Jacobian of the map of
+ * the grid, times sqrt(det gamma_ij) where the records carry it, and the momentum S_i with its
+ * index down in the basis of the chart (the magnetic field B_i of Newtonian and SR MHD takes the
+ * frames as S_i does; that of GR MHD, B^i with its index up, takes them by their reciprocals,
+ * B^i e^a_i, and GR MHD has the eigensystem of SR MHD). Both limiters
  * keep the cell averages of the evolved state. The characteristic decomposition of MHD has the seven
  * waves of MHD with B_n fixed and the two waves of the normal field of its divergence scheme
  * (gkyl_mhd_frame_char_amp, gkyl_sr_mhd_frame_char_amp).
