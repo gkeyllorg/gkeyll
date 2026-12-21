@@ -64,8 +64,8 @@ gkyl_gk_block_geom_set_block(
   // The multiblock app builds EFIT and tok_geo objects from these inputs
   // directly, so they carry the geometry's verbosity themselves.
   struct gkyl_gyrokinetic_geometry *geo = &bgeom->blocks[bidx].geometry;
-  geo->efit_info.is_verbose |= geo->is_verbose;
-  geo->tok_grid_info.is_verbose |= geo->is_verbose;
+  geo->efit_info.is_verbose = geo->is_verbose;
+  geo->tok_grid_info.is_verbose = geo->is_verbose;
 
   for (int d = 0; d < bgeom->ndim; ++d) {
     bgeom->blocks[bidx].cuts[d] = info->cuts[d] > 0 ? info->cuts[d] : 1;
@@ -211,9 +211,8 @@ gk_block_geom_check_seam_participation(
   const struct gkyl_gk_block_geom *bgeom, int *interfaces_examined, int *mixed, int *unshared
 )
 {
-  const char *diag_env = getenv("GKYL_TOK_SEAM_PARTICIPATION_DIAG");
-  bool diag = diag_env && diag_env[0] != '\0' && diag_env[0] != '0';
   bool verbose = gkyl_gk_block_geom_is_verbose(bgeom);
+  bool diag = verbose;
   int nmixed = 0, nunshared = 0, nchecked = 0;
 
   // "No mixed interface" and "the check never ran" look identical from the
@@ -222,12 +221,12 @@ gk_block_geom_check_seam_participation(
   // actually examined.
   if (diag) {
     fprintf(
-      stderr, "TOK_SEAM_PARTICIPATION_DIAG num_blocks=%d ndim=%d\n", bgeom->num_blocks, bgeom->ndim
+      stdout, "TOK_SEAM_PARTICIPATION_DIAG num_blocks=%d ndim=%d\n", bgeom->num_blocks, bgeom->ndim
     );
     for (int i = 0; i < bgeom->num_blocks; ++i) {
       const struct gkyl_gk_block_geom_info *bi = &bgeom->blocks[i];
       fprintf(
-        stderr,
+        stdout,
         "TOK_SEAM_PARTICIPATION_DIAG block=%d geometry_id=%d ftype=%d "
         "straight_xpt_ray=%d half_domain=%d extended=%d\n",
         i, (int)bi->geometry.geometry_id, (int)bi->geometry.tok_grid_info.ftype,
@@ -239,7 +238,7 @@ gk_block_geom_check_seam_participation(
         for (int e = 0; e < 2; ++e) {
           const struct gkyl_target_edge *te = &bgeom->btopo->conn[i].connections[d][e];
           fprintf(
-            stderr, "TOK_SEAM_PARTICIPATION_DIAG   block=%d dir=%d edge=%s -> bid=%d edgekind=%d\n",
+            stdout, "TOK_SEAM_PARTICIPATION_DIAG   block=%d dir=%d edge=%s -> bid=%d edgekind=%d\n",
             i, d, e ? "upper" : "lower", te->bid, (int)te->edge
           );
         }
@@ -288,7 +287,7 @@ gk_block_geom_check_seam_participation(
 
         if (verbose && nmixed == 0) {
           fprintf(
-            stderr, "TOK_SEAM_PARTICIPATION mixed extended construction across a declared "
+            stdout, "TOK_SEAM_PARTICIPATION mixed extended construction across a declared "
                     "interface: the blocks may parameterize their shared row "
                     "differently. Uniform participation is a declaration check; "
                     "constructed seam alignment and interior ordering still need "
@@ -298,7 +297,7 @@ gk_block_geom_check_seam_participation(
 
         if (verbose || !shared_row) {
           fprintf(
-            stderr,
+            shared_row ? stdout : stderr,
             "TOK_SEAM_PARTICIPATION block=%d ftype=%d extended=%d <-> block=%d "
             "ftype=%d extended=%d dir=%d edge=%s shared_row=%d\n",
             i, (int)bi->geometry.tok_grid_info.ftype, (int)ext_i, j,
@@ -316,7 +315,7 @@ gk_block_geom_check_seam_participation(
 
   if (diag) {
     fprintf(
-      stderr, "TOK_SEAM_PARTICIPATION_DIAG interfaces_examined=%d mixed=%d unshared=%d\n", nchecked,
+      stdout, "TOK_SEAM_PARTICIPATION_DIAG interfaces_examined=%d mixed=%d unshared=%d\n", nchecked,
       nmixed, nunshared
     );
   }
@@ -327,7 +326,7 @@ gk_block_geom_check_seam_participation(
 
   if (verbose && nmixed > nunshared) {
     fprintf(
-      stderr,
+      stdout,
       "TOK_SEAM_PARTICIPATION %d of %d mixed interface(s) trace the same curve "
       "on both sides; those cannot be misparameterized by the declaration and "
       "do not fail\n",
@@ -516,12 +515,12 @@ gkyl_gyrokinetic_multib_app_geometry_preflight(const struct gkyl_gyrokinetic_mul
   }
   if (!ok || gkyl_gk_block_geom_is_verbose(bgeom)) {
     fprintf(
-      stderr,
+      ok ? stdout : stderr,
       "GKYL_GEOMETRY_PREFLIGHT status=%s scope=declaration num_blocks=%d "
       "strict=1 interfaces_examined=%d mixed=%d unshared=%d\n",
       ok ? "PASS" : "FAIL", bgeom ? bgeom->num_blocks : 0, interfaces_examined, mixed, unshared
     );
-    fflush(stderr);
+    fflush(ok ? stdout : stderr);
   }
   return ok;
 }

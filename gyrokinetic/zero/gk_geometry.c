@@ -43,6 +43,10 @@ gkyl_gk_geometry_new(
 
   struct gk_geometry *up = gkyl_malloc(sizeof(struct gk_geometry));
   up->world_dim = geometry_inp->grid.ndim;
+  up->write_diagnostics = geometry_inp->write_diagnostics;
+  // A CPU allocation is empty; geo_host is only used for a device copy.
+  up->xpoint_diagnostic = NULL;
+  up->theta_arc_diagnostic = NULL;
   up->geometry_id = geometry_inp->geometry_id;
   up->basis = geometry_inp->basis;
   up->local = geometry_inp->local;
@@ -624,6 +628,11 @@ gk_geometry_deflate_trial(
 {
   struct gk_geometry *up = gkyl_malloc(sizeof(struct gk_geometry));
   up->world_dim = geometry_inp->grid.ndim;
+  up->write_diagnostics = geometry_inp->write_diagnostics;
+  up->xpoint_diagnostic = up_3d->xpoint_diagnostic ? gkyl_array_acquire(up_3d->xpoint_diagnostic) :
+                                                     NULL;
+  up->theta_arc_diagnostic =
+    up_3d->theta_arc_diagnostic ? gkyl_array_acquire(up_3d->theta_arc_diagnostic) : NULL;
   up->geometry_id = geometry_inp->geometry_id;
   up->basis = geometry_inp->basis;
   up->local = geometry_inp->local;
@@ -1036,7 +1045,7 @@ gk_geometry_deflate_trial(
   return up;
 }
 
-void
+int
 gkyl_gk_geometry_write_efit(
   struct gkyl_gk_geometry_inp *geometry_inp, struct gkyl_msgpack_map_elem *io_meta_basic_basic,
   int io_meta_basic_basic_len, const char *file_name
@@ -1122,16 +1131,23 @@ gkyl_gk_geometry_write_efit(
   struct gkyl_msgpack_data *mt = gkyl_msgpack_create_union(
     sizeof(io_meta_basic_len) / sizeof(int), io_meta_basic_len, io_meta_basic
   );
-  gkyl_grid_sub_array_write(&efit->rzgrid, &efit->rzlocal, mt, efit->psizr, file_name);
+  int status = gkyl_grid_sub_array_write(&efit->rzgrid, &efit->rzlocal, mt, efit->psizr, file_name);
 
   gkyl_msgpack_data_release(mt);
   gkyl_efit_release(efit);
+  return status;
 }
 
 void
 gkyl_gk_geometry_free(const struct gkyl_ref_count *ref)
 {
   struct gk_geometry *up = container_of(ref, struct gk_geometry, ref_count);
+  if (up->xpoint_diagnostic) {
+    gkyl_array_release(up->xpoint_diagnostic);
+  }
+  if (up->theta_arc_diagnostic) {
+    gkyl_array_release(up->theta_arc_diagnostic);
+  }
   gkyl_array_release(up->geo_corn.mc2p);
   gkyl_array_release(up->geo_corn.mc2nu_pos);
   gkyl_array_release(up->geo_corn.bmag);

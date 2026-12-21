@@ -1321,7 +1321,7 @@ tok_divertor_material_cap(
   }
   if (geo->is_verbose) {
     fprintf(
-      stderr,
+      stdout,
       "TOK_GEO_DIVERTOR_CAP trial=%d ftype=%d theta_edge=%d slot=%d psi0=%.17g psi1=%.17g R0=%.17g Z0=%.17g R1=%.17g Z1=%.17g s0=%.17g s1=%.17g straight_chord_outside=1 native_arc=validated\n",
       tok_wall_trial_is_active(geo->wall_trial), inp->ftype, theta_edge, slot, psi_p, psi_q, p[0],
       p[1], q[0], q[1], sp, sq
@@ -1421,7 +1421,7 @@ tok_wall_block_pockets(
     } else if (rep.beyond_band && !tok_wall_trial_is_active(geo->wall_trial)) {
       if (geo->is_verbose) {
         fprintf(
-          stderr,
+          stdout,
           "TOK_GEO_WALL_PLATE_BEYOND_OUTLINE ftype=%d theta_edge=%d rz=(%.17g,%.17g) "
           "outside_m=%.6g beyond_band_m=%.6g report_only=1: the declared plate leaves the vessel "
           "outline by more than the outline resolves there; the legs are judged against the plate\n",
@@ -1744,16 +1744,16 @@ tok_ext_fixed_ray_endpoint(
   }
   if (upward > 1 && arc_ctx->geo->is_verbose) {
     fprintf(
-      stderr,
+      stdout,
       "TOK_EXT_RAY_CROSSINGS ftype=%d sector=%d psi=%.17g qtarget=%.17g "
       "upward=%d downward=%d qmax=%.6e qend=%.6e raylen=%.6e events=",
       inp->ftype, endpoint->sector, psi, qtarget, upward, downward, qmax, qend,
       hypot(rf - rx, zf - zx)
     );
     for (int k = 0; k < n_events; ++k) {
-      fprintf(stderr, "%s%c:%.6f", k ? "," : "", event_up[k] ? 'u' : 'd', event_s[k]);
+      fprintf(stdout, "%s%c:%.6f", k ? "," : "", event_up[k] ? 'u' : 'd', event_s[k]);
     }
-    fprintf(stderr, "\n");
+    fprintf(stdout, "\n");
   }
   // A ray that folds back crosses psi=psi_curr more than once.  The crossings
   // are not interchangeable: only the FIRST tends to the X point as
@@ -1770,7 +1770,7 @@ tok_ext_fixed_ray_endpoint(
   if (first_crossing_ok) {
     if (arc_ctx->geo->is_verbose) {
       fprintf(
-        stderr,
+        stdout,
         "TOK_EXT_RAY first_crossing_anchor ftype=%d sector=%d psi=%.17g "
         "target=%.17g upward=%d downward=%d qmin_before_first=%.6e\n",
         inp->ftype, endpoint->sector, psi, qtarget, upward, downward, qmin_before_first
@@ -1943,7 +1943,7 @@ tok_ext_finalize_trace_tol(
         fabs(residual) > tol) {
       if (geo->is_verbose) {
         fprintf(
-          stderr,
+          stdout,
           "TOK_EXT_TRACE invalid point ftype=%d i=%d psi=%.17g R=%.17g Z=%.17g residual=%.17g\n",
           ftype, i, psi, r[i], z[i], residual
         );
@@ -3542,7 +3542,7 @@ tok_ext_build_domain_trace(
       arc_ctx->ext_force_generic_route = true;
       if (arc_ctx->geo->is_verbose) {
         fprintf(
-          stderr, "TOK_EXT_TRACE route_fallback ftype=%d route=%d psi=%.17g separatrix=%d\n",
+          stdout, "TOK_EXT_TRACE route_fallback ftype=%d route=%d psi=%.17g separatrix=%d\n",
           inp->ftype, top.route, psi, separatrix
         );
       }
@@ -3582,7 +3582,7 @@ tok_ext_build_domain_trace(
       if (retry_ok) {
         if (arc_ctx->geo->is_verbose) {
           fprintf(
-            stderr,
+            stdout,
             "TOK_EXT_RAY_RETRY ftype=%d psi=%.17g separatrix=%d "
             "anchored at last ray crossing\n",
             inp->ftype, psi, separatrix
@@ -3657,7 +3657,7 @@ tok_ext_build_domain_trace(
           gkyl_free(alt);
           if (arc_ctx->geo->is_verbose) {
             fprintf(
-              stderr,
+              stdout,
               "TOK_EXT_RAY_PEER_REANCHOR ftype=%d sector=%d psi=%.17g -- the "
               "first-crossing anchor is unreachable from the block across this "
               "ray; both sides take the last crossing\n",
@@ -4478,7 +4478,7 @@ tok_ext_arc_cut_point(
     }
     if (geo->is_verbose) {
       fprintf(
-        stderr,
+        stdout,
         "TOK_EXT_ARC_CUT ftype=%d psi=%.17g point=%d of %d cyclic=%d fraction=%.17g "
         "slide_m=%.6e chain_m=%.17g\n",
         inp->ftype, psi, j, ch.nseg, (int)ch.cyclic, sep->r[j], at[j] - row.s[j], len
@@ -5350,7 +5350,7 @@ tok_ext_build_theta_rows(
   // absorption the rule actually needed.
   if (arc_ctx->geo->is_verbose) {
     fprintf(
-      stderr,
+      stdout,
       "TOK_EXT_ROW_RULE built ftype=%d rows=%d nodes=%d ncell=%d rows_shortened=%d lambda_min=%.4g max_endpoint_offset_m=%.6g\n",
       inp->ftype, m, n, ncell, n_short, lam_min, off_max
     );
@@ -5462,7 +5462,7 @@ tok_build_trace_correspondence(
         }
         if (arc_ctx->geo->is_verbose) {
           fprintf(
-            stderr, "TOK_EXT_TRACE sep_rebuilt_generic ftype=%d psisep=%.17g\n", inp->ftype,
+            stdout, "TOK_EXT_TRACE sep_rebuilt_generic ftype=%d psisep=%.17g\n", inp->ftype,
             arc_ctx->geo->psisep
           );
         }
@@ -5545,7 +5545,7 @@ tok_build_trace_correspondence(
         arc_ctx->ext_ladder_failed = true;
         if (arc_ctx->geo->is_verbose) {
           fprintf(
-            stderr, "TOK_EXT_LADDER reason=build_failed ftype=%d falling back to blend\n",
+            stdout, "TOK_EXT_LADDER reason=build_failed ftype=%d falling back to blend\n",
             inp->ftype
           );
         }
@@ -6027,7 +6027,7 @@ tok_relax_xpt_seam_point(
   if (!tok_xpt_seam_delta_s(inp, arc_ctx, psi, &q, &delta_s)) {
     if (arc_ctx->geo->is_verbose) {
       fprintf(
-        stderr,
+        stdout,
         "TOK_XPT_SEAM_DIAG mode=rejected ftype=%d psi=%.17g q=%.17g coefficient=%.17g bound=%.17g reason=invalid_delta_s action=%s\n",
         inp->ftype, psi, q, inp->relaxed_xpt_seam_delta_s_coeff,
         inp->relaxed_xpt_seam_delta_s_bound,
@@ -6052,7 +6052,7 @@ tok_relax_xpt_seam_point(
   if (!inp->relaxed_xpt_seam_sweep || !inp->straight_xpt_ray) {
     if (arc_ctx->geo->is_verbose) {
       fprintf(
-        stderr,
+        stdout,
         "TOK_XPT_SEAM_DIAG mode=rejected ftype=%d psi=%.17g q=%.17g s0=%.17g delta_s=%.17g reason=diagnostic_sweep_not_enabled fallback=straight\n",
         inp->ftype, psi, q, s0, delta_s
       );
@@ -6305,7 +6305,7 @@ tok_ext_set_phi_reference(const struct gkyl_tok_geo_grid_inp *inp, struct arc_le
     } else {
       if (arc_ctx->geo->is_verbose) {
         fprintf(
-          stderr, "TOK_PHI_EXACT_FALLBACK stage=reference ftype=%d psi=%.17g i=%d\n", inp->ftype,
+          stdout, "TOK_PHI_EXACT_FALLBACK stage=reference ftype=%d psi=%.17g i=%d\n", inp->ftype,
           arc_ctx->psi, best_i
         );
       }
@@ -6612,7 +6612,7 @@ tok_optional_lsn_row(
   b->phi_valid = pok;
   if (!pok) {
     if (geo->is_verbose) {
-      fprintf(stderr, "TOK_PHI_EXACT_FALLBACK stage=lsn_row psi=%.17g n=%d\n", psi, b->n);
+      fprintf(stdout, "TOK_PHI_EXACT_FALLBACK stage=lsn_row psi=%.17g n=%d\n", psi, b->n);
     }
   }
   b->psi = psi;
@@ -6873,7 +6873,7 @@ tok_logical_trace_sample(
   if (gkyl_is_dfinite(rlin) && gkyl_is_dfinite(zlin) && gkyl_is_dfinite(residual)) {
     if (geo->is_verbose) {
       fprintf(
-        stderr,
+        stdout,
         "TOK_LOGSAMP_CHORD_FALLBACK u=%.17g i=%d chord=(%.17g,%.17g) "
         "residual=%.17g seglen=%.17g psi=%.17g\n",
         u, i, rlin, zlin, residual, seglen, psi
@@ -7334,7 +7334,7 @@ tok_build_current_ordered_trace(
         )) {
       if (arc_ctx->geo->is_verbose) {
         fprintf(
-          stderr, "TOK_PHI_EXACT_FALLBACK stage=trace ftype=%d psi=%.17g i=%d n=%d\n", inp->ftype,
+          stdout, "TOK_PHI_EXACT_FALLBACK stage=trace ftype=%d psi=%.17g i=%d n=%d\n", inp->ftype,
           psi, i, n
         );
       }
@@ -7503,7 +7503,7 @@ tok_ordered_map_lookup(
   } else {
     if (arc_ctx->geo->is_verbose) {
       fprintf(
-        stderr, "TOK_PHI_EXACT_FALLBACK stage=node ftype=%d psi=%.17g u=%.17g i=%d\n", inp->ftype,
+        stdout, "TOK_PHI_EXACT_FALLBACK stage=node ftype=%d psi=%.17g u=%.17g i=%d\n", inp->ftype,
         arc_ctx->psi, u, i
       );
     }
@@ -7553,40 +7553,25 @@ tok_ordered_map_lookup(
 // found by evaluation rather than written out, so it follows the basis's own
 // ordering; if none exists cubic_transpose_ok stays false.
 
-// DIAGNOSTIC (2026-10-06): GKYL_TOK_THETA_ARC_DIAG=<prefix> writes, for every
-// psi row of this block's corner nodes, the exact contour arc of each theta
-// cell (tok_optional_contour_leaves between consecutive corner nodes, on the row's own
-// psi), to <prefix>-ftype<NN>.txt. The seam test measured a cell by a cubic
-// through four of its points, which cannot follow a row bending on the scale of
-// a cell -- beside the X point -- and re-measuring one grid with finer nested
-// nodes showed that error to dominate what it reported (STEP theta x4: 4.3e-4,
-// then 9.1e-5 and 1.05e-5 with x2 and x4 finer nodes). Off by default; the
-// grid is unchanged either way. A cell whose arc cannot be traced is written
-// with ok=0. The last pass for a block wins, so a reader matches the nodes.
+// Collect poloidal arcs on radial corner rows for optional application output.
 static void
 tok_theta_arc_diag(
-  const struct gk_geometry *up, const struct gkyl_range *nrange, const struct gkyl_tok_geo *geo,
+  struct gk_geometry *up, const struct gkyl_range *nrange, const struct gkyl_tok_geo *geo,
   const struct gkyl_tok_geo_grid_inp *inp
 )
 {
   enum { PSI_IDX, AL_IDX, TH_IDX }; // arrangement of computational coordinates
   enum { X_IDX, Y_IDX, Z_IDX }; // arrangement of cartesian coordinates
-  const char *prefix = getenv("GKYL_TOK_THETA_ARC_DIAG");
-  if (!prefix || prefix[0] == '\0') {
+  if (!up->write_diagnostics) {
     return;
   }
-  char path[1024];
-  snprintf(path, sizeof path, "%s-ftype%02d.txt", prefix, (int)inp->ftype);
-  FILE *fp = fopen(path, "w");
-  if (!fp) {
-    fprintf(stderr, "TOK_THETA_ARC_DIAG cannot_open path=%s\n", path);
-    return;
+  if (up->theta_arc_diagnostic) {
+    gkyl_array_release(up->theta_arc_diagnostic);
   }
-  fprintf(
-    fp, "# ftype=%d rows=%d cells=%d: ip it psi r0 z0 r1 z1 arc ok\n", (int)inp->ftype,
-    nrange->upper[PSI_IDX] - nrange->lower[PSI_IDX] + 1,
-    nrange->upper[TH_IDX] - nrange->lower[TH_IDX]
-  );
+  long count = (nrange->upper[PSI_IDX] - nrange->lower[PSI_IDX] + 1) *
+               (nrange->upper[TH_IDX] - nrange->lower[TH_IDX]);
+  up->theta_arc_diagnostic = gkyl_array_new(GKYL_DOUBLE, 9, count);
+  long row = 0;
   struct tok_leaves lv = {0};
   int cidx[3] = {0};
   cidx[AL_IDX] = nrange->lower[AL_IDX];
@@ -7607,10 +7592,18 @@ tok_theta_arc_diag(
       for (int j = 0; j < lv.n; ++j) {
         arc += lv.arc[j];
       }
-      fprintf(
-        fp, "%d %d %.17g %.17g %.17g %.17g %.17g %.17g %d\n", ip - nrange->lower[PSI_IDX],
-        it - nrange->lower[TH_IDX], psi, p0[X_IDX], p0[Y_IDX], p1[X_IDX], p1[Y_IDX], arc, (int)ok
-      );
+      double values[] = {
+        ip - nrange->lower[PSI_IDX],
+        it - nrange->lower[TH_IDX],
+        psi,
+        p0[X_IDX],
+        p0[Y_IDX],
+        p1[X_IDX],
+        p1[Y_IDX],
+        ok ? arc : gkyl_get_dnan(),
+        ok
+      };
+      memcpy(gkyl_array_fetch(up->theta_arc_diagnostic, row++), values, sizeof values);
     }
   }
   if (lv.r) {
@@ -7618,7 +7611,6 @@ tok_theta_arc_diag(
     gkyl_free(lv.z);
     gkyl_free(lv.arc);
   }
-  fclose(fp);
 }
 
 // Whether this block's containment tests run: only when the input asks for
@@ -7636,7 +7628,7 @@ tok_wall_enforced(const struct gkyl_tok_geo *geo, const struct gkyl_tok_geo_grid
   if (policy == GKYL_TOK_WALL_NOT_ENFORCED) {
     if (geo->is_verbose) {
       fprintf(
-        stderr, "TOK_GEO_WALL_NOT_ENFORCED ftype=%d limiter_status=%d vertices=%d reason=%s\n",
+        stdout, "TOK_GEO_WALL_NOT_ENFORCED ftype=%d limiter_status=%d vertices=%d reason=%s\n",
         inp->ftype, geo->efit->limiter_status, geo->efit->limiter_n,
         gkyl_tok_wall_policy_reason(policy)
       );
@@ -8040,7 +8032,7 @@ tok_optional_calc_impl(
       int idx[3] = {ip, nrange->lower[AL_IDX], it};
       const double *p = gkyl_array_cfetch(up->geo_corn.mc2p_nodal, gkyl_range_idx(nrange, idx));
       fprintf(
-        stderr, "TOK_RHO_WALL_REQUESTED_CONTOUR block=%d node=%d rho=%.17g R=%.17g Z=%.17g\n",
+        stdout, "TOK_RHO_WALL_REQUESTED_CONTOUR block=%d node=%d rho=%.17g R=%.17g Z=%.17g\n",
         work->trial->block, it - nrange->lower[TH_IDX], work->trial->rho, p[0], p[1]
       );
     }
@@ -8222,7 +8214,7 @@ tok_optional_calc_impl(
     if (nfold > 0) {
       if (geo->is_verbose) {
         fprintf(
-          stderr,
+          stdout,
           "TOK_GEO_FOLDED_CELLS ftype=%d nfold=%d of %d quads "
           "worst_area=%.17g at (ip=%d,it=%d) node=(%.17g,%.17g)\n",
           inp->ftype, nfold, nquad, worst, worst_ip, worst_it, worst_r, worst_z
@@ -8294,7 +8286,7 @@ tok_optional_calc_impl(
     if (nrev > 0) {
       if (geo->is_verbose) {
         fprintf(
-          stderr,
+          stdout,
           "TOK_GEO_SURFACE_CROSS ftype=%d nrev=%d of %d radial step pairs "
           "worst_cos=%.17g at (ip=%d,it=%d) node=(%.17g,%.17g)\n",
           inp->ftype, nrev, npair, worst_cos, worst_ip, worst_it, worst_r, worst_z

@@ -551,7 +551,33 @@ test_efit_metadata(void)
   TEST_CHECK(unlink(path) == 0);
 }
 
+/**
+ * CPU allocations start empty and do not inherit a supplied host's diagnostics.
+ */
+static void
+test_gk_geometry_empty_diagnostics_ho(void)
+{
+  struct gkyl_gk_geometry_inp inp = {.geometry_id = GKYL_GEOMETRY_MAPC2P, .write_diagnostics = true};
+  gkyl_rect_grid_init(&inp.grid, 1, (double[]){0}, (double[]){1}, (int[]){1});
+  gkyl_cart_modal_serendip(&inp.basis, 1, 1);
+  gkyl_create_grid_ranges(&inp.grid, (int[]){1}, &inp.local_ext, &inp.local);
+  inp.global = inp.local;
+  inp.global_ext = inp.local_ext;
+
+  // Even a populated host argument is unused in the empty CPU constructor.
+  struct gkyl_array *record = gkyl_array_new(GKYL_DOUBLE, 1, 1);
+  struct gk_geometry host = {.xpoint_diagnostic = record, .theta_arc_diagnostic = record};
+  struct gk_geometry *geo = gkyl_gk_geometry_new(&host, &inp, false);
+  TEST_CHECK(geo->write_diagnostics);
+  TEST_CHECK(geo->xpoint_diagnostic == NULL);
+  TEST_CHECK(geo->theta_arc_diagnostic == NULL);
+
+  gkyl_gk_geometry_release(geo);
+  gkyl_array_release(record);
+}
+
 TEST_LIST = {
+  {"test_gk_geometry_empty_diagnostics_ho", test_gk_geometry_empty_diagnostics_ho},
   {"gk_geo_world_slice", test_world_slice},
   {"gk_geo_metadata_growth", test_metadata_growth},
   {"gk_geo_efit_metadata", test_efit_metadata},

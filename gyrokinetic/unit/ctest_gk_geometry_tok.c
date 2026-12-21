@@ -5365,6 +5365,7 @@ test_tok_sheared_jacobian_ho(void)
         for (int i = 0; i < 5; ++i) {
           rzphi[3 * i] = 2 + sign * offset[i] * dr;
           rzphi[3 * i + 1] = sign * offset[i] * dr;
+          rzphi[3 * i + 2] = 0.; // This synthetic map is evaluated at phi=0.
         }
         t[0] = sign;
         t[1] = sign * (1 + gap);

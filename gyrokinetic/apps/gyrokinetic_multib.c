@@ -1,3 +1,4 @@
+#include <gkyl_gyrokinetic_geometry_diag_priv.h>
 #include <gkyl_efit.h>
 #include <gkyl_gk_block_geom.h>
 #include <gkyl_array_rio_priv.h>
@@ -600,7 +601,7 @@ gyrokinetic_multib_opoint_preflight(const struct gkyl_gyrokinetic_multib *inp)
     if (deferred) {
       if (verbose) {
         fprintf(
-          stderr,
+          stdout,
           "GKYL_OPOINT_PREFLIGHT status=DEFERRED block=%d reason=position_map_not_resolved_yet\n", b
         );
       }
@@ -631,6 +632,21 @@ gyrokinetic_multib_opoint_preflight(const struct gkyl_gyrokinetic_multib *inp)
   return true;
 }
 
+/**
+ * Agree on setup success before ranks enter communicator-dependent construction.
+ *
+ * @param comm Parent communicator, already supplied by the caller.
+ * @param local_ok Whether this rank completed the setup check.
+ * @return True only when all ranks succeeded.
+ */
+static bool
+multib_setup_agrees(struct gkyl_comm *comm, bool local_ok)
+{
+  int64_t failed = !local_ok, any_failed;
+  gkyl_comm_allreduce_host(comm, GKYL_INT_64, GKYL_MAX, 1, &failed, &any_failed);
+  return !any_failed;
+}
+
 // Cheap material-domain rejection before allocating/writing any block. The
 // actual corner/interior/face passes also enforce the material boundary.
 static bool
@@ -657,7 +673,7 @@ gyrokinetic_multib_material_preflight(const struct gkyl_gyrokinetic_multib *inp)
     // A block that did not ask for containment builds without it.
     if (verbose && policy == GKYL_TOK_WALL_NOT_ENFORCED) {
       fprintf(
-        stderr, "TOK_GEO_WALL_NOT_ENFORCED block=%d limiter_status=%d vertices=%d reason=%s\n", b,
+        stdout, "TOK_GEO_WALL_NOT_ENFORCED block=%d limiter_status=%d vertices=%d reason=%s\n", b,
         geo->efit->limiter_status, geo->efit->limiter_n, gkyl_tok_wall_policy_reason(policy)
       );
     }
@@ -670,7 +686,7 @@ gyrokinetic_multib_material_preflight(const struct gkyl_gyrokinetic_multib *inp)
     bool unresolved = tok_preflight_map_unresolved(bi);
     if (verbose && unresolved) {
       fprintf(
-        stderr,
+        stdout,
         "GKYL_MATERIAL_PREFLIGHT scope=advisory block=%d "
         "reason=position_map_not_resolved_yet id=%d\n",
         b, (int)bi->geometry.position_map_info.id
@@ -696,7 +712,7 @@ gyrokinetic_multib_material_preflight(const struct gkyl_gyrokinetic_multib *inp)
     }
   }
   if (verbose) {
-    fprintf(stderr, "GKYL_MATERIAL_PREFLIGHT status=PASS\n");
+    fprintf(stdout, "GKYL_MATERIAL_PREFLIGHT status=PASS\n");
   }
   return true;
 }
@@ -948,7 +964,7 @@ gyrokinetic_multib_adjust_wall(const struct gkyl_gyrokinetic_multib *inp)
         any = true;
         if (verbose) {
           fprintf(
-            stderr,
+            stdout,
             "TOK_RHO_WALL_TARGET_RETRY block=%d family=%s psi=%.17g reason=explicit_target_root_unavailable\n",
             b, bounds[b].family == 1 ? "SOL" : "PF", psi
           );
@@ -989,7 +1005,7 @@ gyrokinetic_multib_adjust_wall(const struct gkyl_gyrokinetic_multib *inp)
       bi.geometry.tok_grid_info.relaxed_xpt_seam_optimize = false;
       bi.geometry.tok_grid_info.relaxed_xpt_seam_trial_status = 0;
       if (verbose) {
-        fprintf(stderr, "TOK_RHO_WALL_TRIAL iteration=%d block=%d\n", iteration, b);
+        fprintf(stdout, "TOK_RHO_WALL_TRIAL iteration=%d block=%d\n", iteration, b);
       }
       struct tok_wall_trial trial = {0};
       tok_wall_trial_begin(&trial, bounds[b].family ? bounds[b].edge : -1);
@@ -1020,7 +1036,7 @@ gyrokinetic_multib_adjust_wall(const struct gkyl_gyrokinetic_multib *inp)
       // retain that diagnostic, and rebuild with hard guards before exposing it.
       if (jac_invalid && verbose) {
         fprintf(
-          stderr,
+          stdout,
           "TOK_RHO_WALL_TRIAL_CONSTRUCTION_NOTE iteration=%d block=%d jacobian_invalid=1 diagnostic_only=1\n",
           iteration, b
         );
@@ -1028,7 +1044,7 @@ gyrokinetic_multib_adjust_wall(const struct gkyl_gyrokinetic_multib *inp)
       if (violations) {
         if (verbose) {
           fprintf(
-            stderr, "TOK_RHO_WALL_TRIAL_REJECTED iteration=%d block=%d wall_checks_failed=%ld\n",
+            stdout, "TOK_RHO_WALL_TRIAL_REJECTED iteration=%d block=%d wall_checks_failed=%ld\n",
             iteration, b, violations
           );
         }
@@ -1087,7 +1103,7 @@ gyrokinetic_multib_adjust_wall(const struct gkyl_gyrokinetic_multib *inp)
         owed_polish = true;
         if (verbose) {
           fprintf(
-            stderr,
+            stdout,
             "TOK_RHO_WALL_POLISH group=%d bracket_coarse=%d; "
             "re-approaching at the fine step\n",
             g, bounds[g].coarse + 1
@@ -1132,7 +1148,7 @@ gyrokinetic_multib_adjust_wall(const struct gkyl_gyrokinetic_multib *inp)
           double rho = sqrt((psi - bounds[b].axis) / (bounds[b].sep - bounds[b].axis));
           if (verbose) {
             fprintf(
-              stderr,
+              stdout,
               "TOK_RHO_WALL_BOUND block=%d family=%s edge=%d requested_rho=%.17g effective_rho=%.17g requested_psi=%.17g effective_psi=%.17g steps=%d\n",
               b, bounds[b].family == 1 ? "SOL" : "PF", bounds[b].edge, bounds[b].requested, rho,
               bounds[b].requested_psi, psi, bounds[bounds[b].group].steps
@@ -1162,7 +1178,7 @@ gyrokinetic_multib_adjust_wall(const struct gkyl_gyrokinetic_multib *inp)
       }
       if (verbose) {
         fprintf(
-          stderr,
+          stdout,
           "TOK_RHO_WALL_ADJUST_SELECTED iterations=%d step_rho=%g; rebuilding with hard wall guards\n",
           iteration, GKYL_RHO_WALL_STEP
         );
@@ -1226,7 +1242,7 @@ advance_wall_bounds:
           bounds[g].polished = true;
           if (verbose) {
             fprintf(
-              stderr,
+              stdout,
               "TOK_RHO_WALL_COARSE_EXHAUSTED group=%d at_coarse=%d; "
               "falling back to the fine step\n",
               g, bounds[g].coarse + 1
@@ -1276,7 +1292,7 @@ advance_wall_bounds:
       gkyl_gk_block_geom_set_block(bg, b, &bi);
       if (verbose) {
         fprintf(
-          stderr,
+          stdout,
           "TOK_RHO_WALL_ADJUST_STEP block=%d family=%s step=%d phase=%s coarse=%d fine=%d rho=%.17g psi=%.17g\n",
           b, bounds[b].family == 1 ? "SOL" : "PF", bounds[g].steps,
           bounds[g].polishing ? "fine" : "coarse", bounds[g].coarse, bounds[g].fine, rho, psi
@@ -1406,11 +1422,14 @@ gyrokinetic_multib_app_wall_wrapper(const struct gkyl_gyrokinetic_multib *inp, b
   if (!gkyl_gyrokinetic_multib_app_geometry_preflight(inp)) {
     return 0;
   }
-  if (!gyrokinetic_multib_opoint_preflight(inp)) {
+  if (!multib_setup_agrees(inp->comm, gyrokinetic_multib_opoint_preflight(inp))) {
     return 0;
   }
   struct gkyl_gk_block_geom *bg = gyrokinetic_multib_adjust_wall(inp);
-  if (!bg) {
+  if (!multib_setup_agrees(inp->comm, bg != NULL)) {
+    if (bg) {
+      gkyl_gk_block_geom_release(bg);
+    }
     return 0;
   }
   struct gkyl_gyrokinetic_multib *effective = gkyl_malloc(sizeof(*effective));
@@ -1470,10 +1489,10 @@ gyrokinetic_multib_app_new_geom_impl(const struct gkyl_gyrokinetic_multib *mbinp
   if (!gkyl_gyrokinetic_multib_app_geometry_preflight(mbinp)) {
     return 0;
   }
-  if (!gyrokinetic_multib_opoint_preflight(mbinp)) {
+  if (!multib_setup_agrees(mbinp->comm, gyrokinetic_multib_opoint_preflight(mbinp))) {
     return 0;
   }
-  if (!gyrokinetic_multib_material_preflight(mbinp)) {
+  if (!multib_setup_agrees(mbinp->comm, gyrokinetic_multib_material_preflight(mbinp))) {
     return 0;
   }
 
@@ -1783,10 +1802,10 @@ gyrokinetic_multib_app_new_impl(const struct gkyl_gyrokinetic_multib *mbinp)
   if (!gkyl_gyrokinetic_multib_app_geometry_preflight(mbinp)) {
     return 0;
   }
-  if (!gyrokinetic_multib_opoint_preflight(mbinp)) {
+  if (!multib_setup_agrees(mbinp->comm, gyrokinetic_multib_opoint_preflight(mbinp))) {
     return 0;
   }
-  if (!gyrokinetic_multib_material_preflight(mbinp)) {
+  if (!multib_setup_agrees(mbinp->comm, gyrokinetic_multib_material_preflight(mbinp))) {
     return 0;
   }
 
@@ -2057,8 +2076,13 @@ and the maximum number of cuts in a block is %d\n\n",
 
   if (cdim > 2 && bgi0->geometry.geometry_id == GKYL_GEOMETRY_TOKAMAK) {
     gyrokinetic_multib_calc_ts_shift(mbapp);
+    int64_t failed = 0, any_failed;
     for (int b = 0; b < mbapp->num_local_blocks; ++b) {
-      gyrokinetic_app_write_ts_shift(mbapp->singleb_apps[b]);
+      failed |= gyrokinetic_app_write_ts_shift(mbapp->singleb_apps[b]);
+    }
+    gkyl_comm_allreduce_host(mbapp->comm, GKYL_INT_64, GKYL_MAX, 1, &failed, &any_failed);
+    if (any_failed) {
+      gkyl_exit("Required multiblock twist-shift output failed.");
     }
   }
 
@@ -2497,12 +2521,17 @@ gkyl_gyrokinetic_multib_app_cout(
 void
 gkyl_gyrokinetic_multib_app_write_topo(const gkyl_gyrokinetic_multib_app *app)
 {
+  int64_t status = 0, any_failed;
   int rank;
   gkyl_comm_get_rank(app->comm, &rank);
   if (0 == rank) {
     cstr file_name = cstr_from_fmt("%s-block_topo.gkyl", app->name);
-    gkyl_block_topo_write(app->block_topo, file_name.str);
+    status = gkyl_block_topo_write(app->block_topo, file_name.str);
     cstr_drop(&file_name);
+  }
+  gkyl_comm_allreduce_host(app->comm, GKYL_INT_64, GKYL_MAX, 1, &status, &any_failed);
+  if (any_failed) {
+    gkyl_exit("Required multiblock topology output failed.");
   }
 }
 
@@ -2513,6 +2542,7 @@ gyrokinetic_multib_geometry_inp_from_block(
 {
   struct gkyl_gk_geometry_inp geometry_inp = {
     .geometry_id = bgi->geometry.geometry_id,
+    .write_diagnostics = bgi->geometry.write_diagnostics,
     .c2p_ctx = bgi->geometry.c2p_ctx,
     .mapc2p = bgi->geometry.mapc2p,
     .bfield_ctx = bgi->geometry.bfield_ctx,
@@ -2558,308 +2588,230 @@ pointwise_host_copy(const struct gkyl_array *src)
   return dest;
 }
 
-static void
-gyrokinetic_multib_app_write_jacobgeo_ratio_diag(gkyl_gyrokinetic_multib_app *app)
+// A shared interface report is requested by either endpoint. All ranks use
+// the same immutable block declarations before entering collective transfers.
+static bool
+multib_diag_enabled(const struct gkyl_gyrokinetic_multib_app *app, int bid, int dir, int edge)
 {
-  int rank;
-  gkyl_comm_get_rank(app->comm, &rank);
-
-  cstr file_name = rank == 0 ?
-                     cstr_from_fmt("%s-jacobgeo_ratio_diagnostics.csv", app->name) :
-                     cstr_from_fmt("%s-jacobgeo_ratio_diagnostics_rank%d.csv", app->name, rank);
-  FILE *fp = fopen(file_name.str, "w");
-  cstr_drop(&file_name);
-  if (!fp) {
-    return;
+  const struct gkyl_gk_block_geom_info *block =
+    gkyl_gk_block_geom_get_block(app->gk_block_geom, bid);
+  if (block->geometry.write_diagnostics) {
+    return true;
   }
-
-  fprintf(
-    fp,
-    "app,rank,block,dir,edge,num_cells,raw_coeff0_min,raw_coeff0_max,raw_coeff0_mean,ratio_min,ratio_max,ratio_mean\n"
-  );
-  int cdim = gkyl_gk_block_geom_ndim(app->gk_block_geom);
-  const double surf_modal_one = pow(sqrt(2.0), cdim - 1);
-
-  for (int b = 0; b < app->num_local_blocks; ++b) {
-    struct gkyl_gyrokinetic_app *sbapp = app->singleb_apps[b];
-    int bid = app->local_blocks[b];
-    for (int d = 0; d < cdim; ++d) {
-      struct gkyl_array *jacobgeo_ratio =
-        pointwise_host_copy(sbapp->gk_geom->geo_surf[d].jacobgeo_ratio);
-      for (int e = 0; e < 2; ++e) {
-        const char *edge = e == 0 ? "lower_ghost" : "upper_ghost";
-        const struct gkyl_range *range = e == 0 ? &sbapp->local_lower_ghost[d] :
-                                                  &sbapp->local_upper_ghost[d];
-
-        double raw_min = DBL_MAX, raw_max = -DBL_MAX, raw_sum = 0.0;
-        double ratio_min = DBL_MAX, ratio_max = -DBL_MAX, ratio_sum = 0.0;
-        long count = 0;
-
-        struct gkyl_range_iter iter;
-        gkyl_range_iter_init(&iter, range);
-        while (gkyl_range_iter_next(&iter)) {
-          long loc = gkyl_range_idx(&sbapp->local_ext, iter.idx);
-          const double *val = gkyl_array_cfetch(jacobgeo_ratio, loc);
-          double raw = val[0];
-          if (!jacobgeo_ratio_diag_coeff_is_set(raw)) {
-            continue;
-          }
-          double ratio = raw / surf_modal_one;
-          raw_min = GKYL_MIN2(raw_min, raw);
-          raw_max = GKYL_MAX2(raw_max, raw);
-          raw_sum += raw;
-          ratio_min = GKYL_MIN2(ratio_min, ratio);
-          ratio_max = GKYL_MAX2(ratio_max, ratio);
-          ratio_sum += ratio;
-          count += 1;
-        }
-
-        if (count > 0) {
-          fprintf(
-            fp, "%s,%d,%d,%d,%s,%ld,%.17e,%.17e,%.17e,%.17e,%.17e,%.17e\n", app->name, rank, bid, d,
-            edge, count, raw_min, raw_max, raw_sum / count, ratio_min, ratio_max, ratio_sum / count
-          );
-        }
-      }
-      gkyl_array_release(jacobgeo_ratio);
-    }
-  }
-
-  fclose(fp);
+  const struct gkyl_target_edge *peer = &app->block_topo->conn[bid].connections[dir][edge];
+  return peer->edge != GKYL_PHYSICAL &&
+         gkyl_gk_block_geom_get_block(app->gk_block_geom, peer->bid)->geometry.write_diagnostics;
 }
 
+// Query the global declarations, rather than a rank-local set of blocks.
+static bool
+multib_diag_any(const struct gkyl_gyrokinetic_multib_app *app)
+{
+  int count = gkyl_gk_block_geom_num_blocks(app->gk_block_geom);
+  for (int bid = 0; bid < count; ++bid) {
+    if (gkyl_gk_block_geom_get_block(app->gk_block_geom, bid)->geometry.write_diagnostics) {
+      return true;
+    }
+  }
+  return false;
+}
+
+// Accumulate coefficient statistics, preserving a separate validity set for
+// each quantity rather than filtering raw data by the product's validity.
+struct multib_diag_stats {
+  long count; // Number of accepted samples.
+  double min, max, sum; // Extrema and unweighted sum of accepted samples.
+};
+
 static void
-gyrokinetic_multib_app_write_flux_weight_rescale_diag(gkyl_gyrokinetic_multib_app *app)
+multib_diag_stats_add(struct multib_diag_stats *stats, double value)
+{
+  if (!jacobgeo_ratio_diag_coeff_is_set(value)) {
+    return;
+  }
+  if (!stats->count) {
+    stats->min = stats->max = value;
+  }
+  stats->min = fmin(stats->min, value);
+  stats->max = fmax(stats->max, value);
+  stats->sum += value;
+  ++stats->count;
+}
+
+// Append one summary section to the shared interface-statistics document.
+static void
+multib_diag_stats_write(
+  FILE *stream, bool *first, const char *section, int bid, int dir, int edge, const char *quantity,
+  const struct multib_diag_stats *stats
+)
+{
+  if (!*first) {
+    fputc(',', stream);
+  }
+  *first = false;
+  fprintf(
+    stream, "{\"section\":\"%s\",\"block\":%d,\"direction\":%d,\"edge\":%d,\"quantity\":\"%s\",",
+    section, bid, dir, edge, quantity
+  );
+  double missing = gkyl_get_dnan();
+  double values[] = {
+    stats->count, stats->count ? stats->min : missing, stats->count ? stats->max : missing,
+    stats->count ? stats->sum / stats->count : missing
+  };
+  gk_geometry_diag_numbers(stream, "count,min,max,mean", values, 4);
+  fputc('}', stream);
+}
+
+// Write raw/ratio/product modal fields on the tangential computational grid.
+// Each rank owns its output shard; no face-normal ghost coordinates are stored.
+static int
+multib_diag_modal_write(
+  const struct gkyl_gyrokinetic_app *app, int dir, int edge, int rank, const char *quantity,
+  const struct gkyl_range *source_range, const struct gkyl_array *raw,
+  const struct gkyl_array *ratio, const struct gkyl_array *product
+)
+{
+  int ndim = app->cdim - 1, count = 0, lower[3] = {1, 1, 1}, upper[3] = {1, 1, 1},
+      cells[3] = {1, 1, 1};
+  double lo[3] = {0}, hi[3] = {1, 1, 1};
+  for (int d = 0; d < app->cdim; ++d) {
+    if (d != dir) {
+      lower[count] = source_range->lower[d];
+      upper[count] = source_range->upper[d];
+      cells[count] = app->grid.cells[d];
+      lo[count] = app->grid.lower[d];
+      hi[count] = app->grid.upper[d];
+      ++count;
+    }
+  }
+  if (!ndim) {
+    ndim = 1;
+  }
+  struct gkyl_range range;
+  struct gkyl_rect_grid grid;
+  gkyl_range_init(&range, ndim, lower, upper);
+  gkyl_rect_grid_init(&grid, ndim, lo, hi, cells);
+  int nm = raw->ncomp;
+  struct gkyl_array *packed = gkyl_array_new(GKYL_DOUBLE, 3 * nm, range.volume);
+  struct gkyl_range_iter iter;
+  gkyl_range_iter_init(&iter, source_range);
+  long row = 0;
+  while (gkyl_range_iter_next(&iter)) {
+    long source = gkyl_range_idx(source_range, iter.idx);
+    double *dest = gkyl_array_fetch(packed, row++);
+    memcpy(dest, gkyl_array_cfetch(raw, source), nm * sizeof(double));
+    memcpy(dest + nm, gkyl_array_cfetch(ratio, source), nm * sizeof(double));
+    memcpy(dest + 2 * nm, gkyl_array_cfetch(product, source), nm * sizeof(double));
+  }
+  struct gkyl_msgpack_map_elem fields[] = {
+    {.key = "Description", .elem_type = GKYL_MP_STRING, .cval = "Interface modal rescaling."},
+    {.key = "value_form", .elem_type = GKYL_MP_STRING, .cval = "modal"},
+    {.key = "components", .elem_type = GKYL_MP_STRING, .cval = "raw,ratio,product"},
+    {.key = "basis_type", .elem_type = GKYL_MP_STRING, .cval = (char *)app->gk_geom->surf_basis.id},
+    {
+      .key = "poly_order",
+      .elem_type = GKYL_MP_UNSIGNED_INT,
+      .uval = app->gk_geom->surf_basis.poly_order,
+    },
+    {.key = "direction", .elem_type = GKYL_MP_UNSIGNED_INT, .uval = dir},
+    {.key = "edge", .elem_type = GKYL_MP_UNSIGNED_INT, .uval = edge},
+  };
+  int length = sizeof fields / sizeof fields[0];
+  const struct gkyl_msgpack_map_elem *list[] = {fields};
+  struct gkyl_msgpack_data *meta = gkyl_msgpack_create_union(1, &length, list);
+  cstr path =
+    cstr_from_fmt("%s-geometry_modal_d%d_e%d_%s_rank%d.gkyl", app->name, dir, edge, quantity, rank);
+  int status = gkyl_grid_sub_array_write(&grid, &range, meta, packed, path.str);
+  cstr_drop(&path);
+  gkyl_msgpack_data_release(meta);
+  gkyl_array_release(packed);
+  return status;
+}
+
+// Collect the modal product and its inexpensive summaries from shared host data.
+static int
+multib_diag_modal_collect(gkyl_gyrokinetic_multib_app *app, FILE *stream, bool *first)
 {
   int rank;
   gkyl_comm_get_rank(app->comm, &rank);
-
-  cstr file_name =
-    rank == 0 ? cstr_from_fmt("%s-flux_weight_rescale_diagnostics.csv", app->name) :
-                cstr_from_fmt("%s-flux_weight_rescale_diagnostics_rank%d.csv", app->name, rank);
-  FILE *fp = fopen(file_name.str, "w");
-  cstr_drop(&file_name);
-  if (!fp) {
-    return;
-  }
-
-  fprintf(
-    fp,
-    "app,rank,block,dir,edge,quantity,num_cells,coeff0_raw_min,coeff0_raw_max,coeff0_raw_mean,coeff0_ratio_min,coeff0_ratio_max,coeff0_ratio_mean,coeff0_ratio_scaled_min,coeff0_ratio_scaled_max,coeff0_ratio_scaled_mean\n"
-  );
-  int cdim = gkyl_gk_block_geom_ndim(app->gk_block_geom);
-  const double surf_modal_one = pow(sqrt(2.0), cdim - 1);
-
+  int cdim = gkyl_gk_block_geom_ndim(app->gk_block_geom), failed = 0;
+  double one = pow(sqrt(2.), cdim - 1);
   for (int b = 0; b < app->num_local_blocks; ++b) {
-    struct gkyl_gyrokinetic_app *sbapp = app->singleb_apps[b];
+    struct gkyl_gyrokinetic_app *sb = app->singleb_apps[b];
     int bid = app->local_blocks[b];
-    for (int d = 0; d < cdim; ++d) {
-      const struct gk_geom_surf *geo_surf = &sbapp->gk_geom->geo_surf[d];
-      struct gkyl_array *jacobgeo_ratio = pointwise_host_copy(geo_surf->jacobgeo_ratio);
-      struct {
-        const char *name;
-        struct gkyl_array *array;
-      } quantities[] = {
-        {"jacobtot_inv", pointwise_host_copy(geo_surf->jacobtot_inv)},
-        {"B3", pointwise_host_copy(geo_surf->B3)},
-        {"lenr", pointwise_host_copy(geo_surf->lenr)},
-        {"cmag", pointwise_host_copy(geo_surf->cmag)}
-      };
-
-      for (int e = 0; e < 2; ++e) {
-        const char *edge = e == 0 ? "lower_ghost" : "upper_ghost";
-        const struct gkyl_range *range = e == 0 ? &sbapp->local_lower_ghost[d] :
-                                                  &sbapp->local_upper_ghost[d];
-
-        for (int q = 0; q < sizeof(quantities) / sizeof(quantities[0]); ++q) {
-          int surf_ncomp = jacobgeo_ratio->ncomp;
-          int side_offset =
-            quantities[q].array->ncomp == 2 * surf_ncomp ? (e == 0 ? 0 : surf_ncomp) : 0;
-          double raw_min = DBL_MAX, raw_max = -DBL_MAX, raw_sum = 0.0;
-          double ratio_min = DBL_MAX, ratio_max = -DBL_MAX, ratio_sum = 0.0;
-          double scaled_min = DBL_MAX, scaled_max = -DBL_MAX, scaled_sum = 0.0;
-          long count = 0;
-
+    for (int dir = 0; dir < cdim; ++dir) {
+      if (!multib_diag_enabled(app, bid, dir, 0) && !multib_diag_enabled(app, bid, dir, 1)) {
+        continue;
+      }
+      const struct gk_geom_surf *surf = &sb->gk_geom->geo_surf[dir];
+      struct gkyl_array *ratio = pointwise_host_copy(surf->jacobgeo_ratio);
+      int nm = ratio->ncomp;
+      const char *names[] = {"jacobtot_inv", "B3", "lenr", "cmag"};
+      const struct gkyl_array *arrays[] = {surf->jacobtot_inv, surf->B3, surf->lenr, surf->cmag};
+      for (int q = 0; q < 4; ++q) {
+        struct gkyl_array *host = pointwise_host_copy(arrays[q]);
+        struct gkyl_array *raw = gkyl_array_new(GKYL_DOUBLE, nm, host->size);
+        struct gkyl_array *product = gkyl_array_new(GKYL_DOUBLE, nm, host->size);
+        gkyl_array_clear(raw, 0);
+        gkyl_array_clear(product, 0);
+        for (int edge = 0; edge < 2; ++edge) {
+          if (!multib_diag_enabled(app, bid, dir, edge)) {
+            continue;
+          }
+          const struct gkyl_range *range = edge ? &sb->local_upper_ghost[dir] :
+                                                  &sb->local_lower_ghost[dir];
+          int offset = host->ncomp == 2 * nm && edge ? nm : 0;
+          struct multib_diag_stats rs = {0}, raw_rs = {0}, us = {0}, qrs = {0}, ps = {0};
           struct gkyl_range_iter iter;
           gkyl_range_iter_init(&iter, range);
           while (gkyl_range_iter_next(&iter)) {
-            int skin_idx[GKYL_MAX_DIM];
-            gkyl_copy_int_arr(cdim, iter.idx, skin_idx);
-            skin_idx[d] += e == 0 ? 1 : -1;
-            long skin_loc = gkyl_range_idx(&sbapp->local_ext, skin_idx);
-            long ghost_loc = gkyl_range_idx(&sbapp->local_ext, iter.idx);
-            const double *raw_val = gkyl_array_cfetch(quantities[q].array, skin_loc);
-            const double *ratio_val = gkyl_array_cfetch(jacobgeo_ratio, ghost_loc);
-            double raw = raw_val[side_offset];
-            double ratio_raw = ratio_val[0];
-            if (!jacobgeo_ratio_diag_coeff_is_set(raw) ||
-                !jacobgeo_ratio_diag_coeff_is_set(ratio_raw)) {
-              continue;
+            int idx[GKYL_MAX_DIM];
+            gkyl_copy_int_arr(cdim, iter.idx, idx);
+            idx[dir] += edge ? -1 : 1;
+            long loc = gkyl_range_idx(&sb->local_ext, iter.idx),
+                 skin = gkyl_range_idx(&sb->local_ext, idx);
+            const double *u = gkyl_array_cfetch(host, skin), *r = gkyl_array_cfetch(ratio, loc);
+            memcpy(gkyl_array_fetch(raw, loc), u + offset, nm * sizeof(double));
+            multib_diag_stats_add(&raw_rs, r[0]);
+            multib_diag_stats_add(&rs, r[0] / one);
+            if (jacobgeo_ratio_diag_coeff_is_set(u[offset]) &&
+                jacobgeo_ratio_diag_coeff_is_set(r[0])) {
+              multib_diag_stats_add(&us, u[offset]);
+              multib_diag_stats_add(&qrs, r[0] / one);
+              multib_diag_stats_add(&ps, u[offset] * r[0] / one);
             }
-
-            double ratio = ratio_raw / surf_modal_one;
-            double scaled = raw * ratio;
-            raw_min = GKYL_MIN2(raw_min, raw);
-            raw_max = GKYL_MAX2(raw_max, raw);
-            raw_sum += raw;
-            ratio_min = GKYL_MIN2(ratio_min, ratio);
-            ratio_max = GKYL_MAX2(ratio_max, ratio);
-            ratio_sum += ratio;
-            scaled_min = GKYL_MIN2(scaled_min, scaled);
-            scaled_max = GKYL_MAX2(scaled_max, scaled);
-            scaled_sum += scaled;
-            count += 1;
           }
-
-          if (count > 0) {
-            fprintf(
-              fp, "%s,%d,%d,%d,%s,%s,%ld,%.17e,%.17e,%.17e,%.17e,%.17e,%.17e,%.17e,%.17e,%.17e\n",
-              app->name, rank, bid, d, edge, quantities[q].name, count, raw_min, raw_max,
-              raw_sum / count, ratio_min, ratio_max, ratio_sum / count, scaled_min, scaled_max,
-              scaled_sum / count
+          gkyl_dg_mul_op_range(&sb->gk_geom->surf_basis, 0, product, 0, raw, 0, ratio, range);
+          failed |=
+            multib_diag_modal_write(sb, dir, edge, rank, names[q], range, raw, ratio, product);
+          if (stream) {
+            if (!q) {
+              multib_diag_stats_write(
+                stream, first, "jacobian_ratio", bid, dir, edge, "coefficient0", &raw_rs
+              );
+              multib_diag_stats_write(
+                stream, first, "jacobian_ratio", bid, dir, edge, "cell_mean", &rs
+              );
+            }
+            multib_diag_stats_write(
+              stream, first, "raw_coefficient0", bid, dir, edge, names[q], &us
+            );
+            multib_diag_stats_write(
+              stream, first, "rescaling_ratio", bid, dir, edge, names[q], &qrs
+            );
+            multib_diag_stats_write(
+              stream, first, "estimated_product_coefficient0", bid, dir, edge, names[q], &ps
             );
           }
         }
+        gkyl_array_release(raw);
+        gkyl_array_release(product);
+        gkyl_array_release(host);
       }
-      for (int q = 0; q < sizeof(quantities) / sizeof(quantities[0]); ++q) {
-        gkyl_array_release(quantities[q].array);
-      }
-      gkyl_array_release(jacobgeo_ratio);
+      gkyl_array_release(ratio);
     }
   }
-
-  fclose(fp);
-}
-
-static void
-gyrokinetic_multib_app_write_flux_weight_modal_product_diag(gkyl_gyrokinetic_multib_app *app)
-{
-  int rank;
-  gkyl_comm_get_rank(app->comm, &rank);
-
-  cstr file_name =
-    rank == 0 ?
-      cstr_from_fmt("%s-flux_weight_modal_product_diagnostics.csv", app->name) :
-      cstr_from_fmt("%s-flux_weight_modal_product_diagnostics_rank%d.csv", app->name, rank);
-  FILE *fp = fopen(file_name.str, "w");
-  cstr_drop(&file_name);
-  if (!fp) {
-    return;
-  }
-
-  fprintf(
-    fp,
-    "app,rank,block,dir,edge,quantity,cell_ord,idx0,idx1,idx2,coeff,side_offset,raw_side_coeff,ratio_coeff,product_coeff\n"
-  );
-  int cdim = gkyl_gk_block_geom_ndim(app->gk_block_geom);
-
-  for (int b = 0; b < app->num_local_blocks; ++b) {
-    struct gkyl_gyrokinetic_app *sbapp = app->singleb_apps[b];
-    int bid = app->local_blocks[b];
-    for (int d = 0; d < cdim; ++d) {
-      const struct gk_geom_surf *geo_surf = &sbapp->gk_geom->geo_surf[d];
-      struct gkyl_array *jacobgeo_ratio = pointwise_host_copy(geo_surf->jacobgeo_ratio);
-      int surf_ncomp = jacobgeo_ratio->ncomp;
-      struct {
-        const char *name;
-        struct gkyl_array *array;
-      } quantities[] = {
-        {"jacobtot_inv", pointwise_host_copy(geo_surf->jacobtot_inv)},
-        {"B3", pointwise_host_copy(geo_surf->B3)},
-        {"lenr", pointwise_host_copy(geo_surf->lenr)},
-        {"cmag", pointwise_host_copy(geo_surf->cmag)}
-      };
-
-      for (int e = 0; e < 2; ++e) {
-        const char *edge = e == 0 ? "lower_ghost" : "upper_ghost";
-        const struct gkyl_range *range = e == 0 ? &sbapp->local_lower_ghost[d] :
-                                                  &sbapp->local_upper_ghost[d];
-
-        for (int q = 0; q < sizeof(quantities) / sizeof(quantities[0]); ++q) {
-          int side_offset =
-            quantities[q].array->ncomp == 2 * surf_ncomp ? (e == 0 ? 0 : surf_ncomp) : 0;
-          struct gkyl_array *raw_side = mkarr(false, surf_ncomp, quantities[q].array->size);
-          struct gkyl_array *product = mkarr(false, surf_ncomp, quantities[q].array->size);
-          gkyl_array_clear(raw_side, 0.0);
-          gkyl_array_clear(product, 0.0);
-
-          struct gkyl_range_iter iter;
-          gkyl_range_iter_init(&iter, range);
-          while (gkyl_range_iter_next(&iter)) {
-            int skin_idx[GKYL_MAX_DIM];
-            gkyl_copy_int_arr(cdim, iter.idx, skin_idx);
-            skin_idx[d] += e == 0 ? 1 : -1;
-            long skin_loc = gkyl_range_idx(&sbapp->local_ext, skin_idx);
-            long ghost_loc = gkyl_range_idx(&sbapp->local_ext, iter.idx);
-            const double *raw_val = gkyl_array_cfetch(quantities[q].array, skin_loc);
-            double *raw_side_val = gkyl_array_fetch(raw_side, ghost_loc);
-            for (int k = 0; k < surf_ncomp; ++k) {
-              raw_side_val[k] = raw_val[side_offset + k];
-            }
-          }
-
-          gkyl_dg_mul_op_range(
-            &sbapp->gk_geom->surf_basis, 0, product, 0, raw_side, 0, jacobgeo_ratio, range
-          );
-
-          long cell_ord = 0;
-          gkyl_range_iter_init(&iter, range);
-          while (gkyl_range_iter_next(&iter)) {
-            long ghost_loc = gkyl_range_idx(&sbapp->local_ext, iter.idx);
-            const double *raw_side_val = gkyl_array_cfetch(raw_side, ghost_loc);
-            const double *ratio_val = gkyl_array_cfetch(jacobgeo_ratio, ghost_loc);
-            const double *product_val = gkyl_array_cfetch(product, ghost_loc);
-            for (int k = 0; k < surf_ncomp; ++k) {
-              if (!jacobgeo_ratio_diag_coeff_is_set(raw_side_val[k]) ||
-                  !jacobgeo_ratio_diag_coeff_is_set(ratio_val[k]) ||
-                  !jacobgeo_ratio_diag_coeff_is_set(product_val[k])) {
-                continue;
-              }
-              fprintf(
-                fp, "%s,%d,%d,%d,%s,%s,%ld,%d,%d,%d,%d,%d,%.17e,%.17e,%.17e\n", app->name, rank,
-                bid, d, edge, quantities[q].name, cell_ord, iter.idx[0], iter.idx[1], iter.idx[2],
-                k, side_offset, raw_side_val[k], ratio_val[k], product_val[k]
-              );
-            }
-            cell_ord += 1;
-          }
-
-          gkyl_array_release(raw_side);
-          gkyl_array_release(product);
-        }
-      }
-      for (int q = 0; q < sizeof(quantities) / sizeof(quantities[0]); ++q) {
-        gkyl_array_release(quantities[q].array);
-      }
-      gkyl_array_release(jacobgeo_ratio);
-    }
-  }
-
-  fclose(fp);
-}
-
-static const char *
-edge_name_from_index(int edge)
-{
-  return edge == 0 ? "lower" : "upper";
-}
-
-static const char *
-oriented_edge_name(enum gkyl_oriented_edge edge)
-{
-  switch (edge) {
-    case GKYL_LOWER_POSITIVE:
-      return "lower_positive";
-    case GKYL_LOWER_NEGATIVE:
-      return "lower_negative";
-    case GKYL_UPPER_POSITIVE:
-      return "upper_positive";
-    case GKYL_UPPER_NEGATIVE:
-      return "upper_negative";
-    case GKYL_PHYSICAL:
-      return "physical";
-  }
-  return "unknown";
+  return failed;
 }
 
 static int
@@ -2876,22 +2828,6 @@ oriented_edge_index(enum gkyl_oriented_edge edge)
       return -1;
   }
   return -1;
-}
-
-static const char *
-orientation_name(enum gkyl_oriented_edge edge)
-{
-  switch (edge) {
-    case GKYL_LOWER_POSITIVE:
-    case GKYL_UPPER_POSITIVE:
-      return "positive";
-    case GKYL_LOWER_NEGATIVE:
-    case GKYL_UPPER_NEGATIVE:
-      return "negative";
-    case GKYL_PHYSICAL:
-      return "physical";
-  }
-  return "unknown";
 }
 
 static int
@@ -3083,60 +3019,6 @@ pointwise_fill_geometry_record(
   record[POINTWISE_VALID] = valid ? 1.0 : 0.0;
 }
 
-static void
-pointwise_fprint_geometry_record(FILE *fp, const double *record)
-{
-  for (int i = 0; i < POINTWISE_NUM_FIELDS; ++i) {
-    fprintf(fp, ",%.17e", record[i]);
-  }
-}
-
-static void
-pointwise_write_geometry_header(FILE *fp)
-{
-  fprintf(
-    fp,
-    "app,rank,block,dir,edge,partner_block,partner_dir,partner_edge,orientation,comparison_status,orientation_transform,interface_cell,node_ordinal,interface_node_index,partner_interface_cell,partner_node_ordinal,partner_interface_node_index,cell_idx0,cell_idx1,cell_idx2,surface_idx0,surface_idx1,surface_idx2,quad_idx0,quad_idx1,quad_idx2"
-  );
-  const char *prefixes[] = {"local", "partner_native", "partner"};
-  const char *fields[] = {
-    "valid",
-    "R",
-    "Z",
-    "phi",
-    "psi_requested",
-    "psi_evaluated",
-    "psi_residual",
-    "e_psi_R",
-    "e_psi_phi",
-    "e_psi_Z",
-    "e_theta_R",
-    "e_theta_phi",
-    "e_theta_Z",
-    "jacobian_signed",
-    "jacobian_abs"
-  };
-  for (int p = 0; p < 3; ++p) {
-    for (int f = 0; f < POINTWISE_NUM_FIELDS; ++f) {
-      fprintf(fp, ",%s_%s", prefixes[p], fields[f]);
-    }
-  }
-  fputc('\n', fp);
-}
-
-// Return whether logical-theta edge (0 or 1) of this block is a candidate
-// X-point-adjacent seam under the relaxed-seam workflow. Most ftypes have
-// exactly one such edge (the other is a physical/plate boundary); a few
-// double-null ftypes (CORE_L/CORE_R, the DN SOL "MID" blocks that sit
-// between both X-points) and the self-periodic single-null CORE block are
-// X-point-adjacent at both edges. At most one of a doubly-adjacent block's
-// two candidate edges can actually be claimed by a pair in a given geometry
-// build (xpt_optimizer_discover_pairs claims at most one pair per block);
-// reporting both here and letting ascending (bid, edge) discovery order
-// resolve the conflict is deterministic, not a partial/best-effort guess.
-// No longer requires half_domain: the relaxed_xpt_seam displacement is now
-// wired into both the half-domain and full-domain (extended) construction
-// paths in tok_geo.c, so this recognizes seams under either.
 static bool
 pointwise_xpt_seam_edge_active(const struct gkyl_gk_block_geom_info *bgi, int edge)
 {
@@ -3327,20 +3209,10 @@ pointwise_measure_xpt_mismatch(const double *local, const double *partner)
 }
 
 static void
-pointwise_write_xpt_objective_header(FILE *fp)
-{
-  fprintf(
-    fp,
-    "app,rank,block,dir,edge,ftype,partner_block,partner_dir,partner_edge,partner_ftype,orientation,comparison_status,interface_node_index,global_interface_node_count,sample_weight,requested_mode,requested_extension,local_relaxed_enabled,partner_relaxed_enabled,local_sweep_enabled,partner_sweep_enabled,local_coefficient_m,partner_coefficient_m,local_bound_m,partner_bound_m,topology_pair_valid,transfer_valid,canonicalization_valid,parameter_valid,local_valid,partner_valid,position_m,position_scale,local_flux_residual,partner_flux_residual,requested_flux_mismatch,local_signed_j,local_abs_j,partner_signed_j,partner_abs_j,local_abs_signed_consistent,partner_abs_signed_consistent,epsi_rz_normalized_sq,epsi_phi_raw_normalized_sq,etheta_direction_normalized_sq,etheta_log_magnitude_sq,etheta_phi_raw_normalized_sq,jacobian_log_magnitude_sq,smoothness_dq_integral_m2,smoothness_d2q_integral_m2,objective_sample_valid,pointwise_constraints_valid,endpoint_constraint_status,branch_constraint_status,radial_ordering_constraint_status,block_jacobian_constraint_status\n"
-  );
-}
-
-static void
-pointwise_write_xpt_objective_node(
-  FILE *fp, const struct gkyl_gyrokinetic_multib_app *app, const char *app_name, int rank, int bid,
-  int edge, int partner_bid, int partner_dir, enum gkyl_oriented_edge partner_oriented_edge,
-  const char *comparison_status, int transfer_status, bool can_canonicalize, long interface_node,
-  long interface_node_count, const struct gkyl_gk_block_geom_info *local_bgi,
+pointwise_fill_xpt_objective_node(
+  double *dest, const struct gkyl_gyrokinetic_multib_app *app, int bid, int edge, int partner_bid,
+  int partner_dir, enum gkyl_oriented_edge partner_oriented_edge, int transfer_status,
+  bool can_canonicalize, long interface_node_count, const struct gkyl_gk_block_geom_info *local_bgi,
   const struct gkyl_gk_block_geom_info *partner_bgi, const double *local, const double *partner
 )
 {
@@ -3383,10 +3255,9 @@ pointwise_write_xpt_objective_node(
                          ((!requested_nonzero && bound >= 0.0) ||
                           (bound > 0.0 && fabs(coefficient) <= bound * (1.0 + 64.0 * DBL_EPSILON) &&
                            local_inp->relaxed_xpt_seam_sweep));
-  const char *requested_mode = requested_nonzero ? "requested_candidate" : "requested_zero";
 
   // Reuse the same per-node mismatch helper the diagnostic optimizer uses
-  // (pointwise_measure_xpt_mismatch), so this CSV and the optimizer's
+  // (pointwise_measure_xpt_mismatch), so this report and the optimizer's
   // in-memory objective cannot silently drift apart.
   struct pointwise_xpt_mismatch mismatch = pointwise_measure_xpt_mismatch(local, partner);
   bool local_valid = mismatch.local_valid;
@@ -3401,83 +3272,83 @@ pointwise_write_xpt_objective_node(
   double smoothness_dq = (16.0 / 3.0) * coefficient * coefficient;
   double smoothness_d2q = 64.0 * coefficient * coefficient;
 
-  fprintf(
-    fp, "%s,%d,%d,1,%s,%d,%d,%d,%s,%d,%s,%s,%ld,%ld,%.17e,%s,requested_fixed_edge_linear_arc_blend",
-    app_name, rank, bid, edge_name_from_index(edge), local_inp->ftype, partner_bid, partner_dir,
-    oriented_edge_name(partner_oriented_edge), partner_inp->ftype,
-    orientation_name(partner_oriented_edge), comparison_status, interface_node,
-    interface_node_count, sample_weight, requested_mode
-  );
-  fprintf(
-    fp, ",%d,%d,%d,%d,%.17e,%.17e,%.17e,%.17e,%d,%d,%d,%d", local_inp->relaxed_xpt_seam,
-    partner_inp->relaxed_xpt_seam, local_inp->relaxed_xpt_seam_sweep,
-    partner_inp->relaxed_xpt_seam_sweep, coefficient, partner_inp->relaxed_xpt_seam_delta_s_coeff,
-    bound, partner_inp->relaxed_xpt_seam_delta_s_bound, topology_pair_valid, transfer_status == 0,
-    can_canonicalize, parameter_valid
-  );
-  fprintf(
-    fp, ",%d,%d,%.17e,%.17e,%.17e,%.17e,%.17e,%.17e,%.17e,%.17e,%.17e,%d,%d", local_valid,
-    partner_valid, mismatch.position, mismatch.position_scale, mismatch.local_flux_residual,
-    mismatch.partner_flux_residual, mismatch.requested_flux_mismatch, mismatch.local_signed_j,
-    mismatch.local_abs_j, mismatch.partner_signed_j, mismatch.partner_abs_j,
-    mismatch.local_abs_signed_consistent, mismatch.partner_abs_signed_consistent
-  );
-  fprintf(
-    fp,
-    ",%.17e,%.17e,%.17e,%.17e,%.17e,%.17e,%.17e,%.17e,%d,%d,not_recorded,not_recorded,not_recorded,not_recorded\n",
-    mismatch.epsi_rz, mismatch.epsi_phi_raw, mismatch.etheta_direction, mismatch.etheta_magnitude,
-    mismatch.etheta_phi_raw, mismatch.jacobian_magnitude, smoothness_dq, smoothness_d2q,
-    mismatch.objective_sample_valid, pointwise_constraints_valid
-  );
+  double values[] = {
+    topology_pair_valid,
+    transfer_status == 0,
+    can_canonicalize,
+    parameter_valid,
+    local_valid,
+    partner_valid,
+    mismatch.position,
+    mismatch.position_scale,
+    mismatch.local_flux_residual,
+    mismatch.partner_flux_residual,
+    mismatch.requested_flux_mismatch,
+    mismatch.local_signed_j,
+    mismatch.local_abs_j,
+    mismatch.partner_signed_j,
+    mismatch.partner_abs_j,
+    mismatch.local_abs_signed_consistent,
+    mismatch.partner_abs_signed_consistent,
+    mismatch.epsi_rz,
+    mismatch.epsi_phi_raw,
+    mismatch.etheta_direction,
+    mismatch.etheta_magnitude,
+    mismatch.etheta_phi_raw,
+    mismatch.jacobian_magnitude,
+    smoothness_dq,
+    smoothness_d2q,
+    mismatch.objective_sample_valid,
+    pointwise_constraints_valid,
+    sample_weight
+  };
+  memcpy(dest, values, sizeof values);
 }
 
 static void
 gyrokinetic_multib_app_write_interface_pointwise_diag(gkyl_gyrokinetic_multib_app *app)
 {
+  if (!multib_diag_any(app)) {
+    return;
+  }
+  int64_t failed = 0, any_failed;
   // Interfaces are pointwise surfaces only in 2x and 3x.
   int cdim = gkyl_gk_block_geom_ndim(app->gk_block_geom);
   if (cdim < 2 || cdim > 3) {
     return;
   }
 
+  // Non-tokamak peers still exchange zero records in mixed configurations.
+  // If no tokamak interface exists, none of these records can be consumed.
+  int64_t local_active[GKYL_MAX_CDIM + 1] = {0}, active[GKYL_MAX_CDIM + 1];
+  for (int b = 0; b < app->num_local_blocks; ++b) {
+    int bid = app->local_blocks[b];
+    local_active[cdim] = app->singleb_apps[b]->basis.poly_order;
+    if (gkyl_gk_block_geom_get_block(app->gk_block_geom, bid)->geometry.geometry_id !=
+        GKYL_GEOMETRY_TOKAMAK) {
+      continue;
+    }
+    for (int d = 0; d < cdim; ++d) {
+      for (int e = 0; e < 2; ++e) {
+        local_active[d] |= app->block_topo->conn[bid].connections[d][e].edge != GKYL_PHYSICAL;
+      }
+    }
+  }
+  gkyl_comm_allreduce_host(app->comm, GKYL_INT_64, GKYL_MAX, cdim + 1, local_active, active);
+  bool any_active = false;
+  for (int d = 0; d < cdim; ++d) {
+    any_active |= active[d] != 0;
+  }
+  if (!any_active) {
+    return;
+  }
+
   int rank;
   gkyl_comm_get_rank(app->comm, &rank);
 
-  cstr file_name =
-    rank == 0 ?
-      cstr_from_fmt("%s-interface_pointwise_geometry_diagnostics.csv", app->name) :
-      cstr_from_fmt("%s-interface_pointwise_geometry_diagnostics_rank%d.csv", app->name, rank);
-  FILE *fp = fopen(file_name.str, "w");
-  if (!fp) {
-    int saved_errno = errno;
-    fprintf(
-      stderr, "Unable to open pointwise interface geometry diagnostic '%s': %s\n", file_name.str,
-      strerror(saved_errno)
-    );
-    cstr_drop(&file_name);
-    return;
-  }
-  cstr_drop(&file_name);
-  pointwise_write_geometry_header(fp);
-
-  cstr objective_file_name =
-    rank == 0 ? cstr_from_fmt("%s-xpt_seam_delta_s_objective.csv", app->name) :
-                cstr_from_fmt("%s-xpt_seam_delta_s_objective_rank%d.csv", app->name, rank);
-  FILE *objective_fp = fopen(objective_file_name.str, "w");
-  if (!objective_fp) {
-    int saved_errno = errno;
-    fprintf(
-      stderr, "Unable to open X-point seam objective diagnostic '%s': %s\n",
-      objective_file_name.str, strerror(saved_errno)
-    );
-  } else {
-    pointwise_write_xpt_objective_header(objective_fp);
-  }
-  cstr_drop(&objective_file_name);
-
-  struct gkyl_efit *efit[app->num_local_blocks];
-  struct gkyl_efit_inp efit_inp[app->num_local_blocks];
-  bool use_cubics[app->num_local_blocks];
+  int capacity = GKYL_MAX2(1, app->num_local_blocks);
+  struct gkyl_efit *efit[capacity];
+  bool use_cubics[capacity];
   for (int b = 0; b < app->num_local_blocks; ++b) {
     int bid = app->local_blocks[b];
     const struct gkyl_gk_block_geom_info *bgi =
@@ -3485,20 +3356,23 @@ gyrokinetic_multib_app_write_interface_pointwise_diag(gkyl_gyrokinetic_multib_ap
     efit[b] = 0;
     use_cubics[b] = false;
     if (bgi->geometry.geometry_id == GKYL_GEOMETRY_TOKAMAK) {
-      efit_inp[b] = bgi->geometry.efit_info;
-      efit_inp[b].use_gpu = false;
-      efit[b] = gkyl_efit_new(&efit_inp[b]);
+      struct gkyl_efit_inp efit_inp = bgi->geometry.efit_info;
+      efit_inp.use_gpu = false;
+      efit[b] = gkyl_efit_new(&efit_inp);
       use_cubics[b] = bgi->geometry.tok_grid_info.use_cubics;
     }
   }
 
   for (int d = 0; d < cdim; ++d) {
-    int poly_order = app->singleb_apps[0]->basis.poly_order;
+    if (!active[d]) {
+      continue;
+    }
+    int poly_order = active[cdim];
     int num_quad = poly_order + 1;
     int nodes_per_face = pointwise_int_pow(num_quad, cdim - 1);
     int packed_ncomp = 2 * nodes_per_face * POINTWISE_NUM_FIELDS;
-    struct gkyl_array *side[app->num_local_blocks];
-    struct gkyl_array *side_host[app->num_local_blocks];
+    struct gkyl_array *side[capacity];
+    struct gkyl_array *side_host[capacity];
 
     for (int b = 0; b < app->num_local_blocks; ++b) {
       struct gkyl_gyrokinetic_app *sbapp = app->singleb_apps[b];
@@ -3642,15 +3516,12 @@ gyrokinetic_multib_app_write_interface_pointwise_diag(gkyl_gyrokinetic_multib_ap
         } else if (!can_canonicalize) {
           comparison_status = "unsupported_orientation";
         }
-        const char *orientation_transform =
-          can_canonicalize ? (orient_sign < 0 ? "reverse_tangential_coordinate" : "identity") :
-                             "none";
         const struct gkyl_gk_block_geom_info *local_bgi =
           gkyl_gk_block_geom_get_block(app->gk_block_geom, bid);
         const struct gkyl_gk_block_geom_info *partner_bgi =
           gkyl_gk_block_geom_get_block(app->gk_block_geom, partner->bid);
         bool unique_xpt_seam =
-          objective_fp && d == 1 && cdim == 2 &&
+          d == 1 && cdim == 2 &&
           (pointwise_xpt_seam_edge_active(local_bgi, multib_tok_edge(app, bid, 1, e)) ||
            pointwise_xpt_seam_edge_active(
              partner_bgi, multib_tok_edge(app, partner->bid, 1, partner_edge)
@@ -3659,6 +3530,13 @@ gyrokinetic_multib_app_write_interface_pointwise_diag(gkyl_gyrokinetic_multib_ap
         const struct gkyl_range *ghost_range = e == 0 ? &sbapp->local_lower_ghost[d] :
                                                         &sbapp->local_upper_ghost[d];
 
+        if (!multib_diag_enabled(app, bid, d, e)) {
+          continue;
+        }
+        struct gkyl_array *records =
+          gkyl_array_new(GKYL_DOUBLE, 100, ghost_range->volume * nodes_per_face);
+        gkyl_array_clear(records, gkyl_get_dnan());
+        long row = 0;
         struct gkyl_range_iter iter;
         gkyl_range_iter_init(&iter, ghost_range);
         while (gkyl_range_iter_next(&iter)) {
@@ -3734,30 +3612,122 @@ gyrokinetic_multib_app_write_interface_pointwise_diag(gkyl_gyrokinetic_multib_ap
                 d, orient_sign, partner_native, partner_canonical
               );
             }
+            double *record = gkyl_array_fetch(records, row++);
+            double identifiers[] = {
+              bid,
+              d,
+              e,
+              partner->bid,
+              partner->dir,
+              partner->edge,
+              local_bgi->geometry.tok_grid_info.ftype,
+              partner_bgi->geometry.tok_grid_info.ftype,
+              orient_sign,
+              can_canonicalize,
+              transfer_status,
+              interface_cell,
+              n,
+              interface_node,
+              partner_interface_cell,
+              partner_node_ordinal,
+              partner_interface_node,
+              skin_idx[0],
+              sbapp->cdim > 1 ? skin_idx[1] : -1,
+              sbapp->cdim > 2 ? skin_idx[2] : -1,
+              surf_idx[0],
+              sbapp->cdim > 1 ? surf_idx[1] : -1,
+              sbapp->cdim > 2 ? surf_idx[2] : -1,
+              quad_idx[0],
+              sbapp->cdim > 1 ? quad_idx[1] : -1,
+              sbapp->cdim > 2 ? quad_idx[2] : -1,
+              unique_xpt_seam
+            };
+            memcpy(record, identifiers, sizeof identifiers);
+            memcpy(record + 27, local_record, POINTWISE_NUM_FIELDS * sizeof(double));
+            memcpy(
+              record + 27 + POINTWISE_NUM_FIELDS, partner_native,
+              POINTWISE_NUM_FIELDS * sizeof(double)
+            );
+            memcpy(
+              record + 27 + 2 * POINTWISE_NUM_FIELDS, partner_canonical,
+              POINTWISE_NUM_FIELDS * sizeof(double)
+            );
+            for (int side_index = 0; side_index < 3; ++side_index) {
+              double *values = record + 27 + side_index * POINTWISE_NUM_FIELDS;
+              if (values[POINTWISE_VALID] != 1.) {
+                for (int k = 1; k < POINTWISE_NUM_FIELDS; ++k) {
+                  values[k] = gkyl_get_dnan();
+                }
+              }
+            }
             if (unique_xpt_seam) {
-              pointwise_write_xpt_objective_node(
-                objective_fp, app, app->name, rank, bid, e, partner->bid, partner->dir,
-                partner->edge, comparison_status, transfer_status, can_canonicalize, interface_node,
-                interface_node_count, local_bgi, partner_bgi, local_record, partner_canonical
+              pointwise_fill_xpt_objective_node(
+                record + 27 + 3 * POINTWISE_NUM_FIELDS, app, bid, e, partner->bid, partner->dir,
+                partner->edge, transfer_status, can_canonicalize, interface_node_count, local_bgi,
+                partner_bgi, local_record, partner_canonical
               );
             }
-
-            fprintf(
-              fp,
-              "%s,%d,%d,%d,%s,%d,%d,%s,%s,%s,%s,%ld,%d,%ld,%ld,%d,%ld,%d,%d,%d,%d,%d,%d,%d,%d,%d",
-              app->name, rank, bid, d, edge_name_from_index(e), partner->bid, partner->dir,
-              oriented_edge_name(partner->edge), orientation_name(partner->edge), comparison_status,
-              orientation_transform, interface_cell, n, interface_node, partner_interface_cell,
-              partner_node_ordinal, partner_interface_node, cdim > 0 ? skin_idx[0] : -1,
-              cdim > 1 ? skin_idx[1] : -1, cdim > 2 ? skin_idx[2] : -1, surf_idx[0], surf_idx[1],
-              surf_idx[2], quad_idx[0], quad_idx[1], quad_idx[2]
-            );
-            pointwise_fprint_geometry_record(fp, local_record);
-            pointwise_fprint_geometry_record(fp, partner_native);
-            pointwise_fprint_geometry_record(fp, partner_canonical);
-            fputc('\n', fp);
           }
         }
+        cstr path =
+          cstr_from_fmt("%s-geometry_pointwise_d%d_e%d_rank%d.gkyl", sbapp->name, d, e, rank);
+        struct gkyl_msgpack_map_elem parameters[] = {
+          {
+            .key = "comparison_status",
+            .elem_type = GKYL_MP_STRING,
+            .cval = (char *)comparison_status,
+          },
+          {.key = "position_units", .elem_type = GKYL_MP_STRING, .cval = "m,m,rad"},
+          {.key = "delta_s_units", .elem_type = GKYL_MP_STRING, .cval = "m"},
+          {
+            .key = "local_relaxed",
+            .elem_type = GKYL_MP_UNSIGNED_INT,
+            .uval = local_bgi->geometry.tok_grid_info.relaxed_xpt_seam,
+          },
+          {
+            .key = "local_sweep",
+            .elem_type = GKYL_MP_UNSIGNED_INT,
+            .uval = local_bgi->geometry.tok_grid_info.relaxed_xpt_seam_sweep,
+          },
+          {
+            .key = "local_coefficient",
+            .elem_type = GKYL_MP_DOUBLE,
+            .dval = local_bgi->geometry.tok_grid_info.relaxed_xpt_seam_delta_s_coeff,
+          },
+          {
+            .key = "local_bound",
+            .elem_type = GKYL_MP_DOUBLE,
+            .dval = local_bgi->geometry.tok_grid_info.relaxed_xpt_seam_delta_s_bound,
+          },
+          {
+            .key = "partner_relaxed",
+            .elem_type = GKYL_MP_UNSIGNED_INT,
+            .uval = partner_bgi->geometry.tok_grid_info.relaxed_xpt_seam,
+          },
+          {
+            .key = "partner_sweep",
+            .elem_type = GKYL_MP_UNSIGNED_INT,
+            .uval = partner_bgi->geometry.tok_grid_info.relaxed_xpt_seam_sweep,
+          },
+          {
+            .key = "partner_coefficient",
+            .elem_type = GKYL_MP_DOUBLE,
+            .dval = partner_bgi->geometry.tok_grid_info.relaxed_xpt_seam_delta_s_coeff,
+          },
+          {
+            .key = "partner_bound",
+            .elem_type = GKYL_MP_DOUBLE,
+            .dval = partner_bgi->geometry.tok_grid_info.relaxed_xpt_seam_delta_s_bound,
+          },
+        };
+        failed |= gk_geometry_diag_records(
+          path.str, "Interface geometry and seam mismatch.",
+          "block,direction,edge,partner_block,partner_direction,partner_edge,ftype,partner_ftype,orientation,canonical_valid,transfer_status,interface_cell,node_in_cell,interface_node,partner_interface_cell,partner_node_in_cell,partner_interface_node,cell_idx0,cell_idx1,cell_idx2,face_idx0,face_idx1,face_idx2,quad_idx0,quad_idx1,quad_idx2,objective_available,local_valid,local_R,local_Z,local_phi,local_psi_requested,local_psi_evaluated,local_psi_residual,local_epsi_R,local_epsi_phi,local_epsi_Z,local_etheta_R,local_etheta_phi,local_etheta_Z,local_jacobian_signed,local_jacobian_abs,partner_native_valid,partner_native_R,partner_native_Z,partner_native_phi,partner_native_psi_requested,partner_native_psi_evaluated,partner_native_psi_residual,partner_native_epsi_R,partner_native_epsi_phi,partner_native_epsi_Z,partner_native_etheta_R,partner_native_etheta_phi,partner_native_etheta_Z,partner_native_jacobian_signed,partner_native_jacobian_abs,partner_canonical_valid,partner_canonical_R,partner_canonical_Z,partner_canonical_phi,partner_canonical_psi_requested,partner_canonical_psi_evaluated,partner_canonical_psi_residual,partner_canonical_epsi_R,partner_canonical_epsi_phi,partner_canonical_epsi_Z,partner_canonical_etheta_R,partner_canonical_etheta_phi,partner_canonical_etheta_Z,partner_canonical_jacobian_signed,partner_canonical_jacobian_abs,topology_valid,transfer_valid,canonicalization_valid,parameters_valid,seam_local_valid,seam_partner_valid,position_difference,position_scale,local_flux_residual,partner_flux_residual,requested_flux_mismatch,local_signed_j,local_abs_j,partner_signed_j,partner_abs_j,local_j_consistent,partner_j_consistent,epsi_rz_sq,epsi_phi_sq,etheta_direction_sq,etheta_log_magnitude_sq,etheta_phi_sq,jacobian_log_magnitude_sq,smoothness_dq,smoothness_d2q,objective_sample_valid,pointwise_constraints_valid,sample_weight",
+          "interface tangential Gauss nodes; normal face endpoints; physical positions R,Z,phi",
+          records, parameters, sizeof parameters / sizeof parameters[0]
+        );
+        cstr_drop(&path);
+        gkyl_array_release(records);
       }
     }
 
@@ -3774,10 +3744,10 @@ gyrokinetic_multib_app_write_interface_pointwise_diag(gkyl_gyrokinetic_multib_ap
       gkyl_efit_release(efit[b]);
     }
   }
-  if (objective_fp) {
-    fclose(objective_fp);
+  gkyl_comm_allreduce_host(app->comm, GKYL_INT_64, GKYL_MAX, 1, &failed, &any_failed);
+  if (any_failed && !rank) {
+    fprintf(stderr, "Optional pointwise geometry output failed.\n");
   }
-  fclose(fp);
 }
 
 enum xpt_optimizer_reject_reason {
@@ -4548,8 +4518,8 @@ xpt_optimizer_evaluate_candidate(
   }
 
   if (gkyl_gk_block_geom_is_verbose(app->gk_block_geom)) {
-    fprintf(stderr, "TOK_GEO_OPTIMIZER_SCOPE kind=candidate event=begin\n");
-    fflush(stderr);
+    fprintf(stdout, "TOK_GEO_OPTIMIZER_SCOPE kind=candidate event=begin\n");
+    fflush(stdout);
   }
   struct gkyl_gyrokinetic_app **trial_apps =
     gkyl_malloc(sizeof(*trial_apps) * app->num_local_blocks);
@@ -4673,8 +4643,8 @@ xpt_optimizer_evaluate_candidate(
   gkyl_free(owned);
   gkyl_free(trial_apps);
   if (gkyl_gk_block_geom_is_verbose(app->gk_block_geom)) {
-    fprintf(stderr, "TOK_GEO_OPTIMIZER_SCOPE kind=candidate event=end accepted=0\n");
-    fflush(stderr);
+    fprintf(stdout, "TOK_GEO_OPTIMIZER_SCOPE kind=candidate event=end accepted=0\n");
+    fflush(stdout);
   }
   return result;
 }
@@ -4828,74 +4798,51 @@ xpt_optimizer_run_search(
   return search;
 }
 
+// Serialize a candidate after evaluation; file availability never controls the search.
 static void
-xpt_optimizer_write_header(FILE *fp)
+xpt_optimizer_write_candidate(FILE *fp, const struct xpt_optimizer_candidate *c, double baseline)
 {
-  fprintf(
-    fp, "app,rank,pair_index,bid0,bid1,edge0,edge1,ftype0,ftype1,orientation,"
-        "pair_valid,pair_reject_reason,bound,"
-        "candidate_index,refinement_round,coefficient,at_bound,"
-        "trial_failure_reason,zero_map_equivalent,fixed_interfaces_valid,"
-        "radial_ordering_valid,jacobian_valid,pointwise_constraints_valid,"
-        "sample_count,expected_sample_count,"
-        "epsi_rz,etheta_direction,etheta_log_magnitude,jacobian_log_magnitude,"
-        "objective,max_realized_displacement,min_cell_jacobian_margin,"
-        "min_jacobian_ratio,max_jacobian_ratio,"
-        "max_fixed_position_difference,max_anchor_position_difference,"
-        "candidate_valid,candidate_reject_reason,is_zero_candidate,selected,"
-        "relative_improvement_vs_zero\n"
-  );
-}
-
-static void
-xpt_optimizer_write_candidate_row(
-  FILE *fp, const char *app_name, int rank, int pair_index, const struct xpt_optimizer_pair *pair,
-  const struct gkyl_gk_block_geom_info *bgi0, const struct gkyl_gk_block_geom_info *bgi1,
-  const struct xpt_optimizer_candidate *c, const char *candidate_status, bool is_zero_candidate,
-  double zero_objective
-)
-{
-  int ftype0 = bgi0->geometry.tok_grid_info.ftype;
-  int ftype1 = bgi1 ? bgi1->geometry.tok_grid_info.ftype : -1;
-  double relative_improvement = gkyl_is_dfinite(zero_objective) && zero_objective > 0.0 &&
-                                    gkyl_is_dfinite(c->objective) ?
-                                  (zero_objective - c->objective) / zero_objective :
-                                  0.0;
-
-  fprintf(
+  double improvement = gkyl_is_dfinite(baseline) && baseline > 0 && gkyl_is_dfinite(c->objective) ?
+                         (baseline - c->objective) / baseline :
+                         0.;
+  double values[] = {
+    c->candidate_index,
+    c->refinement_round,
+    c->coefficient,
+    c->at_bound,
+    c->trial_failure_reason,
+    c->zero_map_equivalent,
+    c->fixed_interfaces_valid,
+    c->radial_ordering_valid,
+    c->jacobian_valid,
+    c->pointwise_constraints_valid,
+    c->sample_count,
+    c->expected_sample_count,
+    c->epsi_rz,
+    c->etheta_direction,
+    c->etheta_log_magnitude,
+    c->jacobian_log_magnitude,
+    c->objective,
+    c->max_realized_displacement,
+    c->min_cell_jacobian_margin,
+    c->min_jacobian_ratio,
+    c->max_jacobian_ratio,
+    c->max_fixed_position_difference,
+    c->max_anchor_position_difference,
+    c->valid,
+    c->coefficient == 0,
+    c->selected,
+    improvement
+  };
+  fputc('{', fp);
+  gk_geometry_diag_numbers(
     fp,
-    "%s,%d,%d,%d,%d,%d,%d,%d,%d,%s,%d,%s,%.17e,"
-    "%d,%d,%.17e,%d,"
-    "%d,%d,%d,%d,%d,%d,"
-    "%ld,%ld,"
-    "%.17e,%.17e,%.17e,%.17e,"
-    "%.17e,%.17e,%.17e,"
-    "%.17e,%.17e,"
-    "%.17e,%.17e,"
-    "%d,%s,%d,%d,%.17e\n",
-    app_name, rank, pair_index, pair->bid[0], pair->bid[1], pair->edge[0], pair->edge[1], ftype0,
-    ftype1, orientation_name(pair->connection), pair->valid,
-    xpt_optimizer_reject_name(pair->reject_reason), pair->bound, c->candidate_index,
-    c->refinement_round, c->coefficient, c->at_bound, c->trial_failure_reason,
-    c->zero_map_equivalent, c->fixed_interfaces_valid, c->radial_ordering_valid, c->jacobian_valid,
-    c->pointwise_constraints_valid, c->sample_count, c->expected_sample_count, c->epsi_rz,
-    c->etheta_direction, c->etheta_log_magnitude, c->jacobian_log_magnitude, c->objective,
-    c->max_realized_displacement, c->min_cell_jacobian_margin, c->min_jacobian_ratio,
-    c->max_jacobian_ratio, c->max_fixed_position_difference, c->max_anchor_position_difference,
-    c->valid, candidate_status, is_zero_candidate, c->selected, relative_improvement
+    "candidate_index,refinement_round,coefficient,at_bound,trial_failure_reason,zero_map_equivalent,fixed_interfaces_valid,radial_ordering_valid,jacobian_valid,pointwise_constraints_valid,sample_count,expected_sample_count,epsi_rz,etheta_direction,etheta_log_magnitude,jacobian_log_magnitude,objective,max_realized_displacement,min_cell_jacobian_margin,min_jacobian_ratio,max_jacobian_ratio,max_fixed_position_difference,max_anchor_position_difference,candidate_valid,is_zero_candidate,selected,relative_improvement_vs_zero",
+    values, sizeof values / sizeof values[0]
   );
-}
-
-static void
-xpt_optimizer_write_pair_not_evaluated(
-  FILE *fp, const char *app_name, int rank, int pair_index, const struct xpt_optimizer_pair *pair,
-  const struct gkyl_gk_block_geom_info *bgi0, const struct gkyl_gk_block_geom_info *bgi1
-)
-{
-  struct xpt_optimizer_candidate placeholder = {.candidate_index = -1, .refinement_round = -1};
-  xpt_optimizer_write_candidate_row(
-    fp, app_name, rank, pair_index, pair, bgi0, bgi1, &placeholder, "not_evaluated", false, 0.0
-  );
+  fputs(",\"reject_reason\":", fp);
+  gk_geometry_diag_string(fp, xpt_optimizer_reject_name(c->reject_reason));
+  fputc('}', fp);
 }
 
 // Minimum relative reduction in the primary mismatch objective (against the
@@ -4945,8 +4892,8 @@ xpt_optimizer_apply_selection(
 )
 {
   if (gkyl_gk_block_geom_is_verbose(app->gk_block_geom)) {
-    fprintf(stderr, "TOK_GEO_OPTIMIZER_SCOPE kind=revalidation event=begin\n");
-    fflush(stderr);
+    fprintf(stdout, "TOK_GEO_OPTIMIZER_SCOPE kind=revalidation event=begin\n");
+    fflush(stdout);
   }
   struct gkyl_gyrokinetic_app **candidate_apps =
     gkyl_malloc(sizeof(*candidate_apps) * app->num_local_blocks);
@@ -5056,42 +5003,71 @@ xpt_optimizer_apply_selection(
   }
   if (gkyl_gk_block_geom_is_verbose(app->gk_block_geom)) {
     fprintf(
-      stderr, "TOK_GEO_OPTIMIZER_SCOPE kind=revalidation event=end accepted=%d\n", (int)success
+      stdout, "TOK_GEO_OPTIMIZER_SCOPE kind=revalidation event=end accepted=%d\n", (int)success
     );
-    fflush(stderr);
+    fflush(stdout);
   }
   return success ? XPT_APPLY_APPLIED : XPT_APPLY_REVALIDATION_FAILED;
 }
 
+// Keep the final application result with the candidate history, distinguishing
+// a recommendation from the coefficient installed in the accepted geometry.
 static void
-xpt_optimizer_write_applied_header(FILE *fp)
-{
-  fprintf(
-    fp, "app,pair_index,bid0,bid1,edge0,edge1,bound,"
-        "useful_threshold,zero_objective,recommended_coefficient,"
-        "recommended_objective,relative_improvement,useful,applied,"
-        "apply_status\n"
-  );
-}
-
-static void
-xpt_optimizer_write_applied_row(
-  FILE *fp, const char *app_name, int pair_index, const struct xpt_optimizer_pair *pair,
-  double zero_objective, double coefficient, double objective, double relative_improvement,
-  bool useful, bool applied, enum xpt_apply_status status
+xpt_optimizer_write_pair(
+  FILE *fp, bool *first, int index, const struct xpt_optimizer_pair *pair,
+  const struct xpt_optimizer_search *search, bool useful, bool applied, enum xpt_apply_status status
 )
 {
+  if (!*first) {
+    fputc(',', fp);
+  }
+  *first = false;
   fprintf(
-    fp, "%s,%d,%d,%d,%d,%d,%.17e,%.17e,%.17e,%.17e,%.17e,%.17e,%d,%d,%s\n", app_name, pair_index,
-    pair->bid[0], pair->bid[1], pair->edge[0], pair->edge[1], pair->bound,
-    XPT_APPLY_MIN_RELATIVE_IMPROVEMENT, zero_objective, coefficient, objective,
-    relative_improvement, useful, applied, xpt_apply_status_name(status)
+    fp,
+    "{\"pair_index\":%d,\"bid0\":%d,\"bid1\":%d,\"edge0\":%d,\"edge1\":%d,\"orientation\":%d,\"pair_valid\":%s,\"pair_reject_reason\":",
+    index, pair->bid[0], pair->bid[1], pair->edge[0], pair->edge[1], pair->connection,
+    pair->valid ? "true" : "false"
   );
+  gk_geometry_diag_string(fp, xpt_optimizer_reject_name(pair->reject_reason));
+  fputs(",\"candidates\":[", fp);
+  if (search) {
+    for (int c = 0; c < search->count; ++c) {
+      if (c) {
+        fputc(',', fp);
+      }
+      xpt_optimizer_write_candidate(fp, &search->candidates[c], search->zero_objective);
+    }
+  }
+  fputs("],\"decision\":{", fp);
+  const struct xpt_optimizer_candidate *best = search && search->recommended_index >= 0 ?
+                                                 &search->candidates[search->recommended_index] :
+                                                 NULL;
+  double baseline = search ? search->zero_objective : gkyl_get_dnan();
+  double objective = best ? best->objective : baseline, coefficient = best ? best->coefficient : 0.;
+  double values[] = {
+    pair->bound,
+    XPT_APPLY_MIN_RELATIVE_IMPROVEMENT,
+    baseline,
+    coefficient,
+    objective,
+    best && baseline > 0 ? (baseline - objective) / baseline : 0.,
+    useful,
+    applied,
+    applied ? coefficient : 0.
+  };
+  gk_geometry_diag_numbers(
+    fp,
+    "bound,useful_threshold,zero_objective,recommended_coefficient,recommended_objective,relative_improvement,useful,applied,applied_coefficient",
+    values, sizeof values / sizeof values[0]
+  );
+  fputs(",\"apply_status\":", fp);
+  gk_geometry_diag_string(fp, search ? xpt_apply_status_name(status) : "not_evaluated");
+  fputs("}}", fp);
 }
 
 // Evaluates a deterministic, bounded set of delta-s candidates per X-point
 // seam pair and records the result (including every rejected candidate and
-// reason) to a CSV.  A recommendation that clears
+// reason) to optional JSON.  A recommendation that clears
 // XPT_APPLY_MIN_RELATIVE_IMPROVEMENT is then re-validated against a fresh,
 // write-enabled production build and, only if that also passes every hard
 // guard, swapped into mbapp->singleb_apps for that pair's blocks; otherwise
@@ -5164,41 +5140,13 @@ gyrokinetic_multib_optimize_xpt_seams(
     }
   }
 
-  cstr file_name =
-    rank == 0 ? cstr_from_fmt("%s-xpt_seam_optimizer_diagnostics.csv", mbapp->name) :
-                cstr_from_fmt("%s-xpt_seam_optimizer_diagnostics_rank%d.csv", mbapp->name, rank);
-  FILE *fp = rank == 0 ? fopen(file_name.str, "w") : NULL;
-  if (rank == 0 && !fp) {
-    int saved_errno = errno;
-    fprintf(
-      stderr,
-      "Unable to open X-point seam optimizer diagnostic "
-      "'%s': %s\n",
-      file_name.str, strerror(saved_errno)
-    );
+  bool diagnostics = multib_diag_any(mbapp), first_pair = true;
+  cstr file_name = cstr_from_fmt("%s-geometry_seam_optimization.json", mbapp->name);
+  FILE *fp = diagnostics ? gk_geometry_diag_open(mbapp->comm, file_name.str, rank == 0) : NULL;
+  if (fp) {
+    fputs("{\"Description\":\"Seam search and final application decisions.\",\"pairs\":[", fp);
   }
   cstr_drop(&file_name);
-  if (fp) {
-    xpt_optimizer_write_header(fp);
-  }
-
-  cstr applied_file_name =
-    rank == 0 ? cstr_from_fmt("%s-xpt_seam_applied_diagnostics.csv", mbapp->name) :
-                cstr_from_fmt("%s-xpt_seam_applied_diagnostics_rank%d.csv", mbapp->name, rank);
-  FILE *applied_fp = rank == 0 ? fopen(applied_file_name.str, "w") : NULL;
-  if (rank == 0 && !applied_fp) {
-    int saved_errno = errno;
-    fprintf(
-      stderr,
-      "Unable to open X-point seam applied diagnostic "
-      "'%s': %s\n",
-      applied_file_name.str, strerror(saved_errno)
-    );
-  }
-  cstr_drop(&applied_file_name);
-  if (applied_fp) {
-    xpt_optimizer_write_applied_header(applied_fp);
-  }
 
   for (int p = 0; p < num_pairs; ++p) {
     const struct xpt_optimizer_pair *pair = &pairs[p];
@@ -5207,25 +5155,17 @@ gyrokinetic_multib_optimize_xpt_seams(
     const struct gkyl_gk_block_geom_info *bgi1 =
       pair->bid[1] >= 0 ? gkyl_gk_block_geom_get_block(mbapp->gk_block_geom, pair->bid[1]) : 0;
 
+    bool report_pair =
+      fp && (bgi0->geometry.write_diagnostics || (bgi1 && bgi1->geometry.write_diagnostics));
     if (!pair->valid) {
-      if (fp) {
-        xpt_optimizer_write_pair_not_evaluated(fp, mbapp->name, rank, p, pair, bgi0, bgi1);
+      if (report_pair) {
+        xpt_optimizer_write_pair(
+          fp, &first_pair, p, pair, NULL, false, false, XPT_APPLY_NO_VALID_CANDIDATE
+        );
       }
       continue;
     }
-
     struct xpt_optimizer_search search = xpt_optimizer_run_search(mbinp, mbapp, pair, efit);
-    if (fp) {
-      for (int c = 0; c < search.count; ++c) {
-        const char *status = search.candidates[c].valid ?
-                               "accepted" :
-                               xpt_optimizer_reject_name(search.candidates[c].reject_reason);
-        xpt_optimizer_write_candidate_row(
-          fp, mbapp->name, rank, p, pair, bgi0, bgi1, &search.candidates[c], status,
-          c == search.zero_index, search.zero_objective
-        );
-      }
-    }
 
     bool has_recommendation = search.recommended_index >= 0;
     const struct xpt_optimizer_candidate *best =
@@ -5247,16 +5187,11 @@ gyrokinetic_multib_optimize_xpt_seams(
       applied = apply_status == XPT_APPLY_APPLIED;
     }
 
-    if (applied_fp) {
-      xpt_optimizer_write_applied_row(
-        applied_fp, mbapp->name, p, pair, search.zero_objective,
-        has_recommendation ? best->coefficient : 0.0,
-        has_recommendation ? best->objective : search.zero_objective, relative_improvement, useful,
-        applied, apply_status
-      );
+    if (report_pair) {
+      xpt_optimizer_write_pair(fp, &first_pair, p, pair, &search, useful, applied, apply_status);
     }
 
-    if (rank == 0) {
+    if (rank == 0 && gkyl_gk_block_geom_is_verbose(mbapp->gk_block_geom)) {
       if (applied) {
         fprintf(
           stdout,
@@ -5282,10 +5217,10 @@ gyrokinetic_multib_optimize_xpt_seams(
   }
 
   if (fp) {
-    fclose(fp);
+    fputs("]}\n", fp);
   }
-  if (applied_fp) {
-    fclose(applied_fp);
+  if (diagnostics) {
+    gk_geometry_diag_close(mbapp->comm, fp, "seam optimization");
   }
   for (int b = 0; b < mbapp->num_local_blocks; ++b) {
     if (efit[b]) {
@@ -5340,25 +5275,12 @@ gyrokinetic_multib_copy_surf_quantity_skin(
 }
 
 static void
-gyrokinetic_multib_app_write_interface_partner_diag(gkyl_gyrokinetic_multib_app *app)
+gyrokinetic_multib_app_write_interface_partner_diag(
+  gkyl_gyrokinetic_multib_app *app, FILE *fp, bool *first
+)
 {
   int rank;
   gkyl_comm_get_rank(app->comm, &rank);
-
-  cstr file_name = rank == 0 ?
-                     cstr_from_fmt("%s-interface_partner_diagnostics.csv", app->name) :
-                     cstr_from_fmt("%s-interface_partner_diagnostics_rank%d.csv", app->name, rank);
-  FILE *fp = fopen(file_name.str, "w");
-  cstr_drop(&file_name);
-  if (!fp) {
-    return;
-  }
-
-  fprintf(
-    fp,
-    "app,rank,block,dir,edge,partner_block,partner_dir,partner_edge,quantity,num_cells,num_coeff,local_min,local_max,local_mean,partner_min,partner_max,partner_mean,diff_min,diff_max,diff_l1,diff_l2,diff_maxabs,rel_l1,rel_l2\n"
-  );
-
   int cdim = gkyl_gk_block_geom_ndim(app->gk_block_geom);
   const char *quantities[] = {"jacobgeo", "jacobgeo_signed", "bmag", "jacobtot_inv", "B3", "cmag",
                               "lenr"};
@@ -5387,7 +5309,7 @@ gyrokinetic_multib_app_write_interface_partner_diag(gkyl_gyrokinetic_multib_app 
 
         for (int e = 0; e < 2; ++e) {
           const struct gkyl_target_edge *partner = &app->block_topo->conn[bid].connections[d][e];
-          if (partner->edge == GKYL_PHYSICAL) {
+          if (partner->edge == GKYL_PHYSICAL || !multib_diag_enabled(app, bid, d, e)) {
             continue;
           }
 
@@ -5438,17 +5360,42 @@ gyrokinetic_multib_app_write_interface_partner_diag(gkyl_gyrokinetic_multib_app 
             cell_count += 1;
           }
 
-          if (count > 0) {
+          if (count > 0 && fp) {
             double rel_l1 = partner_l1 > 0.0 ? diff_l1 / partner_l1 : 0.0;
             double rel_l2 = partner_l2 > 0.0 ? sqrt(diff_l2 / partner_l2) : 0.0;
+            if (!*first) {
+              fputc(',', fp);
+            }
+            *first = false;
             fprintf(
               fp,
-              "%s,%d,%d,%d,%s,%d,%d,%s,%s,%ld,%d,%.17e,%.17e,%.17e,%.17e,%.17e,%.17e,%.17e,%.17e,%.17e,%.17e,%.17e,%.17e,%.17e\n",
-              app->name, rank, bid, d, edge_name_from_index(e), partner->bid, partner->dir,
-              oriented_edge_name(partner->edge), quantities[q], cell_count, ncomp, local_min,
-              local_max, local_sum / count, partner_min, partner_max, partner_sum / count, diff_min,
-              diff_max, diff_l1, sqrt(diff_l2), diff_maxabs, rel_l1, rel_l2
+              "{\"section\":\"partner_mismatch\",\"block\":%d,\"direction\":%d,\"edge\":%d,\"partner\":%d,\"partner_direction\":%d,\"partner_edge\":%d,\"quantity\":\"%s\",",
+              bid, d, e, partner->bid, partner->dir, partner->edge, quantities[q]
             );
+            double values[] = {
+              cell_count,
+              ncomp,
+              count,
+              local_min,
+              local_max,
+              local_sum / count,
+              partner_min,
+              partner_max,
+              partner_sum / count,
+              diff_min,
+              diff_max,
+              diff_l1,
+              sqrt(diff_l2),
+              diff_maxabs,
+              partner_l1 > 0 ? rel_l1 : gkyl_get_dnan(),
+              partner_l2 > 0 ? rel_l2 : gkyl_get_dnan()
+            };
+            gk_geometry_diag_numbers(
+              fp,
+              "cells,num_modes,accepted_coefficients,local_min,local_max,local_mean,partner_min,partner_max,partner_mean,difference_min,difference_max,L1,L2,maxabs,relative_L1,relative_L2",
+              values, sizeof values / sizeof values[0]
+            );
+            fputc('}', fp);
           }
         }
         gkyl_array_release(side_ho);
@@ -5459,26 +5406,57 @@ gyrokinetic_multib_app_write_interface_partner_diag(gkyl_gyrokinetic_multib_app 
       }
     }
   }
+}
 
-  fclose(fp);
+// One statistics document, with shared collection for ratios and modal rescaling.
+static void
+multib_diag_write_interfaces(gkyl_gyrokinetic_multib_app *app)
+{
+  if (!multib_diag_any(app)) {
+    return;
+  }
+  int rank;
+  gkyl_comm_get_rank(app->comm, &rank);
+  cstr path = cstr_from_fmt("%s-geometry_interfaces_rank%d.json", app->name, rank);
+  FILE *fp = gk_geometry_diag_open(app->comm, path.str, true);
+  if (fp) {
+    fprintf(
+      fp, "{\"Description\":\"Interface coefficient statistics.\",\"rank\":%d,\"records\":[", rank
+    );
+  }
+  bool first = true;
+  int64_t failed = multib_diag_modal_collect(app, fp, &first), any_failed;
+  gyrokinetic_multib_app_write_interface_partner_diag(app, fp, &first);
+  if (fp) {
+    fputs("]}\n", fp);
+  }
+  gk_geometry_diag_close(app->comm, fp, "interface statistics");
+  cstr_drop(&path);
+  gkyl_comm_allreduce_host(app->comm, GKYL_INT_64, GKYL_MAX, 1, &failed, &any_failed);
+  if (any_failed && !rank) {
+    fprintf(stderr, "Optional modal rescaling output failed.\n");
+  }
 }
 
 void
 gkyl_gyrokinetic_multib_app_write_geometry(gkyl_gyrokinetic_multib_app *app)
 {
+  int64_t failed = 0, any_failed;
   for (int b = 0; b < app->num_local_blocks; ++b) {
     int bid = app->local_blocks[b];
     const struct gkyl_gk_block_geom_info *bgi =
       gkyl_gk_block_geom_get_block(app->gk_block_geom, bid);
     struct gkyl_gk_geometry_inp geometry_inp =
       gyrokinetic_multib_geometry_inp_from_block(bgi, app->block_comms[bid]);
-    gkyl_gyrokinetic_app_write_geometry(app->singleb_apps[b], &geometry_inp);
+    failed |= gyrokinetic_app_write_geometry(app->singleb_apps[b], &geometry_inp);
   }
 
-  gyrokinetic_multib_app_write_jacobgeo_ratio_diag(app);
-  gyrokinetic_multib_app_write_flux_weight_rescale_diag(app);
-  gyrokinetic_multib_app_write_flux_weight_modal_product_diag(app);
-  gyrokinetic_multib_app_write_interface_partner_diag(app);
+  gkyl_comm_allreduce_host(app->comm, GKYL_INT_64, GKYL_MAX, 1, &failed, &any_failed);
+  if (any_failed) {
+    gkyl_exit("Required multiblock geometry output failed on one or more ranks.");
+  }
+
+  multib_diag_write_interfaces(app);
   gyrokinetic_multib_app_write_interface_pointwise_diag(app);
 }
 

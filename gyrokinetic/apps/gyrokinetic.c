@@ -1,3 +1,4 @@
+#include <gkyl_gyrokinetic_geometry_diag_priv.h>
 #include <gkyl_tok_geo_wall_trial_priv.h>
 #include <gkyl_gk_geometry_priv.h>
 #include <stdarg.h>
@@ -677,6 +678,7 @@ gyrokinetic_app_new_geom(
   // Initialize the input struct from user side input struct
   struct gkyl_gk_geometry_inp geometry_inp = {
     .geometry_id = gk->geometry.geometry_id,
+    .write_diagnostics = gk->geometry.write_diagnostics,
     .miller_grid_info = gk->geometry.miller_grid_info,
     .c2p_ctx = gk->geometry.c2p_ctx,
     .mapc2p = gk->geometry.mapc2p,
@@ -700,8 +702,8 @@ gyrokinetic_app_new_geom(
   for (int i = 0; i < 3; i++) {
     geometry_inp.world[i] = gk->geometry.world[i];
   }
-  geometry_inp.efit_info.is_verbose |= gk->geometry.is_verbose;
-  geometry_inp.tok_grid_info.is_verbose |= gk->geometry.is_verbose;
+  geometry_inp.efit_info.is_verbose = gk->geometry.is_verbose;
+  geometry_inp.tok_grid_info.is_verbose = gk->geometry.is_verbose;
 
   // Pass periodicity to the geometry input to avoid asymmetry at periodic boundaries.
   for (int d = 0; d < 3; d++) {
@@ -781,7 +783,7 @@ gyrokinetic_app_new_geom(
       assert(false);
       abort();
     case GKYL_GEOMETRY_FROMFILE:
-      gk_geom_3d = gkyl_gk_geometry_new(app->gk_geom, &geometry_inp, false);
+      gk_geom_3d = gkyl_gk_geometry_new(NULL, &geometry_inp, false);
       break;
     case GKYL_GEOMETRY_TOKAMAK:
       gk_geom_3d = tok_geometry_new_trial(&geometry_inp, trial);
@@ -1706,7 +1708,7 @@ gkyl_gyrokinetic_app_apply_ic_cross_neut_species(gkyl_gyrokinetic_app *app, int 
 //
 // ............. Geometry outputs ............... //
 //
-static void
+static int
 gyrokinetic_app_geometry_copy_and_write(
   gkyl_gyrokinetic_app *app, struct gkyl_array *arr, struct gkyl_array *arr_host, char *varNm,
   const char *description
@@ -1729,22 +1731,26 @@ gyrokinetic_app_geometry_copy_and_write(
   struct gkyl_msgpack_data *mt =
     gkyl_msgpack_create_union(sizeof(io_meta_len) / sizeof(int), io_meta_len, io_meta);
 
-  gkyl_comm_array_write(app->comm, &app->grid, &app->local, mt, arr_host, fileNm);
+  int status = gkyl_comm_array_write(app->comm, &app->grid, &app->local, mt, arr_host, fileNm);
+  if (status) {
+    fprintf(stderr, "Required geometry output failed: %s (status %d)\n", fileNm, status);
+  }
   gkyl_msgpack_data_release(mt);
+  return status;
 }
 
 // q is constant in the binormal and parallel directions. Rank zero owns the entire radial
 // grid because gyrokinetic only parallelizes along z.
-static void
+static int
 gyrokinetic_app_write_qsafety(gkyl_gyrokinetic_app *app, const struct gkyl_array *q_host)
 {
   if (app->gk_geom->geometry_id != GKYL_GEOMETRY_TOKAMAK) {
-    return;
+    return 0;
   }
   int rank;
   gkyl_comm_get_rank(app->comm, &rank);
   if (rank != 0) {
-    return;
+    return 0;
   }
 
   struct gkyl_rect_grid grid;
@@ -1788,13 +1794,17 @@ gyrokinetic_app_write_qsafety(gkyl_gyrokinetic_app *app, const struct gkyl_array
   struct gkyl_msgpack_data *meta = gkyl_msgpack_create_union(3, lengths, lists);
   gkyl_msgpack_map_elem_release(app->io_meta_dg_len, profile_meta);
   cstr name = cstr_from_fmt("%s-qsafety.gkyl", app->name);
-  gkyl_grid_sub_array_write(&grid, &range, meta, profile, name.str);
+  int status = gkyl_grid_sub_array_write(&grid, &range, meta, profile, name.str);
+  if (status) {
+    fprintf(stderr, "Required geometry output failed: %s (status %d)\n", name.str, status);
+  }
   cstr_drop(&name);
   gkyl_msgpack_data_release(meta);
   gkyl_array_release(profile);
+  return status;
 }
 
-static void
+static int
 gyrokinetic_app_geometry_copy_and_write_surf(
   gkyl_gyrokinetic_app *app, struct gkyl_array *arr, struct gkyl_array *arr_host,
   struct gkyl_array *arr_host_doubled, char *varNm, int dir, const char *description
@@ -1843,8 +1853,13 @@ gyrokinetic_app_geometry_copy_and_write_surf(
   struct gkyl_msgpack_data *mt =
     gkyl_msgpack_create_union(sizeof(io_meta_len) / sizeof(int), io_meta_len, io_meta);
 
-  gkyl_comm_array_write(app->comm, &app->grid, &app->local, mt, arr_host_doubled, fileNm);
+  int status =
+    gkyl_comm_array_write(app->comm, &app->grid, &app->local, mt, arr_host_doubled, fileNm);
+  if (status) {
+    fprintf(stderr, "Required geometry output failed: %s (status %d)\n", fileNm, status);
+  }
   gkyl_msgpack_data_release(mt);
+  return status;
 }
 
 // Temporary I/O indexing for one surface direction; no global field buffer is needed.
@@ -1981,8 +1996,9 @@ gyrokinetic_surf_nodes_match(
  * @param varNm Variable suffix used in the output filename.
  * @param dir Surface-normal direction.
  * @param description Physical meaning of the output values.
+ * @return Zero on success, nonzero if shared nodes disagree or output fails.
  */
-static void
+static int
 gyrokinetic_app_geometry_write_surf_nodal(
   gkyl_gyrokinetic_app *app, const struct gyrokinetic_surf_io *io, struct gkyl_array *arr,
   char *varNm, int dir, const char *description
@@ -2025,20 +2041,27 @@ gyrokinetic_app_geometry_write_surf_nodal(
       app, stderr, "*** Inconsistent shared surface nodes in %s; refusing ambiguous output.\n",
       fileNm
     );
-    gkyl_exit("Surface nodal output has inconsistent shared faces.");
+    gkyl_array_release(arr_ho);
+    gkyl_msgpack_data_release(mt);
+    return 1;
   }
-  gkyl_comm_array_write(io->comm, &io->grid, &io->owned, mt, arr_ho, fileNm);
+  int status = gkyl_comm_array_write(io->comm, &io->grid, &io->owned, mt, arr_ho, fileNm);
   gkyl_array_release(arr_ho);
+  if (status) {
+    fprintf(stderr, "Required geometry output failed: %s (status %d)\n", fileNm, status);
+  }
   gkyl_msgpack_data_release(mt);
+  return status;
 }
 
-void
+int
 gyrokinetic_app_write_ts_shift(gkyl_gyrokinetic_app *app)
 {
+  int status = 0;
   int par_dir = app->cdim - 1;
 
   if (app->cdim < 3) {
-    return; // Nothing to write.
+    return 0; // Nothing to write.
   }
 
   if (app->delta_ts_x_lo) {
@@ -2096,7 +2119,7 @@ gyrokinetic_app_write_ts_shift(gkyl_gyrokinetic_app *app)
       int sz = gkyl_calc_strlen(fmt, app->name, vars[par_dir], edge[0]);
       char fileNm[sz + 1]; // ensures no buffer overflow
       sprintf(fileNm, fmt, app->name, vars[par_dir], edge[0]);
-      gkyl_grid_sub_array_write(
+      status |= gkyl_grid_sub_array_write(
         &delta_ts_x_grid_core, &app->delta_ts_x_rng, mt_x, app->delta_ts_x_lo, fileNm
       );
     }
@@ -2105,19 +2128,21 @@ gyrokinetic_app_write_ts_shift(gkyl_gyrokinetic_app *app)
       int sz = gkyl_calc_strlen(fmt, app->name, vars[par_dir], edge[1]);
       char fileNm[sz + 1]; // ensures no buffer overflow
       sprintf(fileNm, fmt, app->name, vars[par_dir], edge[1]);
-      gkyl_grid_sub_array_write(
+      status |= gkyl_grid_sub_array_write(
         &delta_ts_x_grid_core, &app->delta_ts_x_rng, mt_x, app->delta_ts_x_up, fileNm
       );
     }
     gkyl_msgpack_data_release(mt_x);
   }
+  int64_t failed = status != 0, any_failed;
+  gkyl_comm_allreduce_host(app->comm, GKYL_INT_64, GKYL_MAX, 1, &failed, &any_failed);
+  return any_failed;
 }
 
-void
-gkyl_gyrokinetic_app_write_geometry(
-  gkyl_gyrokinetic_app *app, struct gkyl_gk_geometry_inp *geometry_inp
-)
+int
+gyrokinetic_app_write_geometry(gkyl_gyrokinetic_app *app, struct gkyl_gk_geometry_inp *geometry_inp)
 {
+  int status = 0;
   int rank;
   gkyl_comm_get_rank(app->comm, &rank);
   if (rank == 0 && geometry_inp->geometry_id == GKYL_GEOMETRY_TOKAMAK) {
@@ -2131,7 +2156,7 @@ gkyl_gyrokinetic_app_write_geometry(
       int sz = gkyl_calc_strlen(fmt, name_len, app->name);
       char file_name[sz + 1];
       snprintf(file_name, sizeof file_name, fmt, name_len, app->name);
-      gkyl_gk_geometry_write_efit(
+      status |= gkyl_gk_geometry_write_efit(
         geometry_inp, app->io_meta_basic, app->io_meta_basic_len, file_name
       );
     }
@@ -2146,51 +2171,51 @@ gkyl_gyrokinetic_app_write_geometry(
   struct gkyl_array *arr_ho9 = mkarr(false, 9 * app->basis.num_basis, app->local_ext.volume);
   struct gkyl_array *arr_ho27 = mkarr(false, 27 * app->basis.num_basis, app->local_ext.volume);
 
-  gyrokinetic_app_geometry_copy_and_write(
+  status |= gyrokinetic_app_geometry_copy_and_write(
     app, app->gk_geom->geo_corn.mc2p, arr_ho3, "geo_corn_mapc2p",
     "Coord map: 3x computational to physical."
   );
-  gyrokinetic_app_geometry_copy_and_write(
+  status |= gyrokinetic_app_geometry_copy_and_write(
     app, app->gk_geom->geo_corn.mc2nu_pos, arr_ho3, "geo_corn_mc2nu_pos",
     "Coord map: 3x computational to non-uniform position. "
   );
-  gyrokinetic_app_geometry_copy_and_write(
+  status |= gyrokinetic_app_geometry_copy_and_write(
     app, app->gk_geom->geo_corn.bmag, arr_ho1, "geo_corn_bmag", "Magnetic field magnitude. "
   );
-  gyrokinetic_app_geometry_copy_and_write(
+  status |= gyrokinetic_app_geometry_copy_and_write(
     app, app->gk_geom->geo_corn.bmag_inv, arr_ho1, "geo_corn_bmag_inv",
     "Reciprocal magnetic field magnitude."
   );
   if (app->cdim < 3) {
     if (geometry_inp->geometry_id == GKYL_GEOMETRY_MIRROR ||
         geometry_inp->geometry_id == GKYL_GEOMETRY_TOKAMAK) {
-      gyrokinetic_app_geometry_copy_and_write(
+      status |= gyrokinetic_app_geometry_copy_and_write(
         app, app->gk_geom->geo_corn.mc2p_deflated, arr_hocdim, "geo_corn_mapc2p_deflated",
         "Coord map: deflated computational to physical. "
       );
     }
 
-    gyrokinetic_app_geometry_copy_and_write(
+    status |= gyrokinetic_app_geometry_copy_and_write(
       app, app->gk_geom->geo_corn.mc2nu_pos_deflated, arr_hocdim, "geo_corn_mc2nu_pos_deflated",
       "Coord map: deflated computational to non-uniform position."
     );
   }
 
-  gyrokinetic_app_geometry_copy_and_write(
+  status |= gyrokinetic_app_geometry_copy_and_write(
     app, app->gk_geom->geo_int.mc2p, arr_ho3, "geo_int_mapc2p",
     "Coord map: computational to physical."
   );
-  gyrokinetic_app_geometry_copy_and_write(
+  status |= gyrokinetic_app_geometry_copy_and_write(
     app, app->gk_geom->geo_int.bmag, arr_ho1, "geo_int_bmag", "Magnetic field magnitude."
   );
-  gyrokinetic_app_geometry_copy_and_write(
+  status |= gyrokinetic_app_geometry_copy_and_write(
     app, app->gk_geom->geo_int.g_ij, arr_ho6, "geo_int_g_ij", "Covariant metric tensor."
   );
-  gyrokinetic_app_geometry_copy_and_write(
+  status |= gyrokinetic_app_geometry_copy_and_write(
     app, app->gk_geom->geo_int.g_ij_neut, arr_ho6, "geo_int_g_ij_neut",
     "Covariant metric tensor for neutral species."
   );
-  gyrokinetic_app_geometry_copy_and_write(
+  status |= gyrokinetic_app_geometry_copy_and_write(
     app, app->gk_geom->geo_int.dxdz, arr_ho9, "geo_int_dxdz",
     "Cartesian components of tangent vectors."
   );
@@ -2198,94 +2223,94 @@ gkyl_gyrokinetic_app_write_geometry(
     // Tangent gradients along all three field-aligned coordinates. Only
     // kinetic neutrals use them (also when reading this geometry back from
     // file), so other runs do not write them.
-    gyrokinetic_app_geometry_copy_and_write(
+    status |= gyrokinetic_app_geometry_copy_and_write(
       app, app->gk_geom->geo_int.dxdz_grad, arr_ho27, "geo_int_dxdz_grad",
       "Gradients of the Cartesian tangent vectors along the three field-aligned coordinates."
     );
   }
-  gyrokinetic_app_geometry_copy_and_write(
+  status |= gyrokinetic_app_geometry_copy_and_write(
     app, app->gk_geom->geo_int.dzdx, arr_ho9, "geo_int_dzdx",
     "Cartesian components of dual vectors."
   );
-  gyrokinetic_app_geometry_copy_and_write(
+  status |= gyrokinetic_app_geometry_copy_and_write(
     app, app->gk_geom->geo_int.normals, arr_ho9, "geo_int_normals",
     "Cartesian components of normal vectors."
   );
-  gyrokinetic_app_geometry_copy_and_write(
+  status |= gyrokinetic_app_geometry_copy_and_write(
     app, app->gk_geom->geo_int.jacobgeo, arr_ho1, "geo_int_jacobgeo", "Conf-space Jacobian."
   );
-  gyrokinetic_app_geometry_copy_and_write(
+  status |= gyrokinetic_app_geometry_copy_and_write(
     app, app->gk_geom->geo_int.jacobgeo_inv, arr_ho1, "geo_int_jacobgeo_inv",
     "Reciprocal of conf-space Jacobian."
   );
-  gyrokinetic_app_geometry_copy_and_write(
+  status |= gyrokinetic_app_geometry_copy_and_write(
     app, app->gk_geom->geo_int.gij, arr_ho6, "geo_int_gij", "Contravariant metric tensor."
   );
-  gyrokinetic_app_geometry_copy_and_write(
+  status |= gyrokinetic_app_geometry_copy_and_write(
     app, app->gk_geom->geo_int.gij_neut, arr_ho6, "geo_int_gij_neut",
     "Contravariant metric tensor for neutral species."
   );
-  gyrokinetic_app_geometry_copy_and_write(
+  status |= gyrokinetic_app_geometry_copy_and_write(
     app, app->gk_geom->geo_int.b_i, arr_ho3, "geo_int_b_i",
     "Covariant components of the magnetic unit vector."
   );
-  gyrokinetic_app_geometry_copy_and_write(
+  status |= gyrokinetic_app_geometry_copy_and_write(
     app, app->gk_geom->geo_int.bcart, arr_ho3, "geo_int_bcart",
     "Cartesian components of the magnetic unit vector."
   );
-  gyrokinetic_app_geometry_copy_and_write(
+  status |= gyrokinetic_app_geometry_copy_and_write(
     app, app->gk_geom->geo_int.cmag, arr_ho1, "geo_int_cmag",
     "Ratio of (Clebsch) magnetic field to the volume element."
   );
-  gyrokinetic_app_geometry_copy_and_write(
+  status |= gyrokinetic_app_geometry_copy_and_write(
     app, app->gk_geom->geo_int.jacobtot, arr_ho1, "geo_int_jacobtot",
     "Conf-space Jacobian times guiding center Jacobian."
   );
-  gyrokinetic_app_geometry_copy_and_write(
+  status |= gyrokinetic_app_geometry_copy_and_write(
     app, app->gk_geom->geo_int.jacobtot_inv, arr_ho1, "geo_int_jacobtot_inv",
     "Reciprocal of jacobtot."
   );
-  gyrokinetic_app_geometry_copy_and_write(
+  status |= gyrokinetic_app_geometry_copy_and_write(
     app, app->gk_geom->geo_int.gxxj, arr_ho1, "geo_int_gxxj",
     "Contravariant metric xx component times conf-space Jacobian."
   );
-  gyrokinetic_app_geometry_copy_and_write(
+  status |= gyrokinetic_app_geometry_copy_and_write(
     app, app->gk_geom->geo_int.gxyj, arr_ho1, "geo_int_gxyj",
     "Contravariant metric xy component times conf-space Jacobian."
   );
-  gyrokinetic_app_geometry_copy_and_write(
+  status |= gyrokinetic_app_geometry_copy_and_write(
     app, app->gk_geom->geo_int.gyyj, arr_ho1, "geo_int_gyyj",
     "Contravariant metric yy component times conf-space Jacobian."
   );
-  gyrokinetic_app_geometry_copy_and_write(
+  status |= gyrokinetic_app_geometry_copy_and_write(
     app, app->gk_geom->geo_int.gxzj, arr_ho1, "geo_int_gxzj",
     "Contravariant metric xz component times conf-space Jacobian."
   );
-  gyrokinetic_app_geometry_copy_and_write(
+  status |= gyrokinetic_app_geometry_copy_and_write(
     app, app->gk_geom->geo_int.eps2, arr_ho1, "geo_int_eps2",
     "Polarization weight quasineutrality equation."
   );
-  gyrokinetic_app_geometry_copy_and_write(
+  status |= gyrokinetic_app_geometry_copy_and_write(
     app, app->gk_geom->geo_int.qprofile, arr_ho1, "geo_int_qprofile", "Safety factor."
   );
-  gyrokinetic_app_write_qsafety(app, arr_ho1);
-  gyrokinetic_app_geometry_copy_and_write(
+  status |= gyrokinetic_app_write_qsafety(app, arr_ho1);
+  status |= gyrokinetic_app_geometry_copy_and_write(
     app, app->gk_geom->geo_int.B3overB, arr_ho1, "geo_int_B3overB",
     "Reciprocal square root of the zz covariant metric component."
   );
-  gyrokinetic_app_geometry_copy_and_write(
+  status |= gyrokinetic_app_geometry_copy_and_write(
     app, app->gk_geom->geo_int.dualcurlbhatoverB, arr_ho3, "geo_int_dualcurlbhatoverB",
     "Contravariant component of curl of the B-field unit vector divided by bmag."
   );
-  gyrokinetic_app_geometry_copy_and_write(
+  status |= gyrokinetic_app_geometry_copy_and_write(
     app, app->gk_geom->geo_int.dualcurlbhat, arr_ho3, "geo_int_dualcurlbhat",
     "Contravariant component of curl of the B-field unit vector."
   );
-  gyrokinetic_app_geometry_copy_and_write(
+  status |= gyrokinetic_app_geometry_copy_and_write(
     app, app->gk_geom->geo_int.bioverJB, arr_ho3, "geo_int_bioverJB",
     "Covariant components of magnetic unit vector divided by conf-space Jacobian and bmag."
   );
-  gyrokinetic_app_geometry_copy_and_write(
+  status |= gyrokinetic_app_geometry_copy_and_write(
     app, app->gk_geom->geo_int.B3, arr_ho1, "geo_int_B3",
     "Contravariant z component of magnetic field. "
   );
@@ -2322,21 +2347,21 @@ gkyl_gyrokinetic_app_write_geometry(
   for (int dir = 0; dir < app->cdim; dir++) {
     struct gyrokinetic_surf_io io = gyrokinetic_surf_io_new(app, dir);
     if (app->has_kinetic_neut) {
-      gyrokinetic_app_geometry_copy_and_write_surf(
+      status |= gyrokinetic_app_geometry_copy_and_write_surf(
         app, app->gk_geom->geo_surf[dir].dxdz, arr_surf_ho9, arr_surf_ho18, "dxdz", dir,
         "Cartesian tangent vectors at faces."
       );
     }
-    gyrokinetic_app_geometry_copy_and_write_surf(
+    status |= gyrokinetic_app_geometry_copy_and_write_surf(
       app, app->gk_geom->geo_surf[dir].jacobgeo, arr_surf_ho1, arr_surf_ho2, "jacobgeo", dir,
       "Conf-space Jacobian."
     );
-    gyrokinetic_app_geometry_copy_and_write_surf(
+    status |= gyrokinetic_app_geometry_copy_and_write_surf(
       app, app->gk_geom->geo_surf[dir].jacobgeo_signed, arr_surf_ho1, arr_surf_ho2,
       "jacobgeo_signed", dir, "Signed tokamak R-Z determinant; NaN when unavailable."
     );
     // Full FD storage is diagnostic: unused stencil entries are NaN.
-    gyrokinetic_app_geometry_write_surf_nodal(
+    status |= gyrokinetic_app_geometry_write_surf_nodal(
       app, &io, app->gk_geom->geo_surf[dir].mc2p_nodal_fd, "mc2p_nodal_fd", dir, fd_description.str
     );
     // Tokamak stores its base position in FD storage; other maps also
@@ -2347,66 +2372,68 @@ gkyl_gyrokinetic_app_write_geometry(
                                             app->gk_geom->geo_surf[dir].mc2p_nodal;
       struct gkyl_array *pos = mkarr(app->use_gpu, 3, source->size);
       gkyl_array_set_offset(pos, 1.0, source, 0);
-      gyrokinetic_app_geometry_write_surf_nodal(app, &io, pos, "nodes", dir, nodes_description.str);
+      status |= gyrokinetic_app_geometry_write_surf_nodal(
+        app, &io, pos, "nodes", dir, nodes_description.str
+      );
       gkyl_array_release(pos);
     }
-    gyrokinetic_app_geometry_write_surf_nodal(
+    status |= gyrokinetic_app_geometry_write_surf_nodal(
       app, &io, app->gk_geom->geo_surf[dir].g_ij_nodal, "g_ij_nodal", dir,
       "Covariant metric tensor at surface quadrature nodes."
     );
-    gyrokinetic_app_geometry_write_surf_nodal(
+    status |= gyrokinetic_app_geometry_write_surf_nodal(
       app, &io, app->gk_geom->geo_surf[dir].lenr_nodal, "lenr_nodal", dir,
       "Length ratios for coordinate surface integrals at surface quadrature nodes."
     );
-    gyrokinetic_app_geometry_write_surf_nodal(
+    status |= gyrokinetic_app_geometry_write_surf_nodal(
       app, &io, app->gk_geom->geo_surf[dir].cmag_nodal, "cmag_nodal", dir,
       "Ratio of (Clebsch) magnetic field to the volume element at surface quadrature nodes."
     );
-    gyrokinetic_app_geometry_write_surf_nodal(
+    status |= gyrokinetic_app_geometry_write_surf_nodal(
       app, &io, app->gk_geom->geo_surf[dir].jacobtot_inv_nodal, "jacobtot_inv_nodal", dir,
       "Reciprocal of conf-space Jacobian times magnetic field at surface quadrature nodes."
     );
-    gyrokinetic_app_geometry_write_surf_nodal(
+    status |= gyrokinetic_app_geometry_write_surf_nodal(
       app, &io, app->gk_geom->geo_surf[dir].B3_nodal, "B3_nodal", dir,
       "Contravariant z component of the magnetic field at surface quadrature nodes."
     );
-    gyrokinetic_app_geometry_copy_and_write_surf(
+    status |= gyrokinetic_app_geometry_copy_and_write_surf(
       app, app->gk_geom->geo_surf[dir].jacobtot_inv, arr_surf_ho1, arr_surf_ho2, "jacobtot_inv",
       dir, "Reciprocal of conf-space Jacobian."
     );
-    gyrokinetic_app_geometry_copy_and_write_surf(
+    status |= gyrokinetic_app_geometry_copy_and_write_surf(
       app, app->gk_geom->geo_surf[dir].b_i, arr_surf_ho3, arr_surf_ho6, "b_i", dir,
       "Covariant components of the magnetic unit vector."
     );
-    gyrokinetic_app_geometry_copy_and_write_surf(
+    status |= gyrokinetic_app_geometry_copy_and_write_surf(
       app, app->gk_geom->geo_surf[dir].cmag, arr_surf_ho1, arr_surf_ho2, "cmag", dir,
       "Ratio of (Clebsch) magnetic field to the volume element."
     );
-    gyrokinetic_app_geometry_copy_and_write_surf(
+    status |= gyrokinetic_app_geometry_copy_and_write_surf(
       app, app->gk_geom->geo_surf[dir].bmag, arr_surf_ho1, arr_surf_ho2, "bmag", dir,
       "Magnetic field magnitude."
     );
-    gyrokinetic_app_geometry_copy_and_write_surf(
+    status |= gyrokinetic_app_geometry_copy_and_write_surf(
       app, app->gk_geom->geo_surf[dir].B3, arr_surf_ho1, arr_surf_ho2, "B3", dir,
       "Contravariant z component of the magnetic field."
     );
-    gyrokinetic_app_geometry_copy_and_write_surf(
+    status |= gyrokinetic_app_geometry_copy_and_write_surf(
       app, app->gk_geom->geo_surf[dir].normcurlbhat, arr_surf_ho1, arr_surf_ho2, "normcurlbhat",
       dir, "Normal component of the curl of the magnetic unit vector. "
     );
-    gyrokinetic_app_geometry_copy_and_write_surf(
+    status |= gyrokinetic_app_geometry_copy_and_write_surf(
       app, app->gk_geom->geo_surf[dir].normals, arr_surf_ho9, arr_surf_ho18, "normals", dir,
       "Unit normal vectors. "
     );
-    gyrokinetic_app_geometry_copy_and_write_surf(
+    status |= gyrokinetic_app_geometry_copy_and_write_surf(
       app, app->gk_geom->geo_surf[dir].lenr, arr_surf_ho1, arr_surf_ho2, "lenr", dir,
       "Length ratios for coordinate surface integrals. "
     );
-    gyrokinetic_app_geometry_copy_and_write_surf(
+    status |= gyrokinetic_app_geometry_copy_and_write_surf(
       app, app->gk_geom->geo_surf[dir].bimpactangle, arr_surf_ho1, arr_surf_ho2, "bimpactangle",
       dir, "Impact angle of the magnetic field."
     );
-    gyrokinetic_app_geometry_copy_and_write_surf(
+    status |= gyrokinetic_app_geometry_copy_and_write_surf(
       app, app->gk_geom->geo_surf[dir].deltats, arr_surf_ho1, arr_surf_ho2, "deltats", dir,
       "Raw binormal phase offset relative to y=varphi; not a boundary twist-shift jump."
     );
@@ -2466,7 +2493,7 @@ gkyl_gyrokinetic_app_write_geometry(
       sizeof(io_meta_nodes_len) / sizeof(int), io_meta_nodes_len, io_meta_nodes
     );
 
-    gkyl_grid_sub_array_write(&ngrid, &nrange, mt_nodes, mc2p_nodal, fileNm);
+    status |= gkyl_grid_sub_array_write(&ngrid, &nrange, mt_nodes, mc2p_nodal, fileNm);
 
     gkyl_msgpack_data_release(mt_nodes);
     gkyl_nodal_ops_release(n2m);
@@ -2521,7 +2548,9 @@ gkyl_gyrokinetic_app_write_geometry(
       sizeof(io_meta_nodesint_len) / sizeof(int), io_meta_nodesint_len, io_meta_nodesint
     );
 
-    gkyl_grid_sub_array_write(&ngrid_quad, &nrange_int_global, mt_nodesint, mc2pint_nodal, fileNm);
+    status |= gkyl_grid_sub_array_write(
+      &ngrid_quad, &nrange_int_global, mt_nodesint, mc2pint_nodal, fileNm
+    );
     gkyl_msgpack_data_release(mt_nodesint);
 
     gkyl_nodal_ops_release(n2m);
@@ -2530,7 +2559,7 @@ gkyl_gyrokinetic_app_write_geometry(
 
   // Write twistshift shift.
   if (!gyrokinetic_str_ends_in_bnum(app->name)) {
-    gyrokinetic_app_write_ts_shift(app);
+    status |= gyrokinetic_app_write_ts_shift(app);
   }
 
   gkyl_array_release(mc2p_global);
@@ -2549,6 +2578,22 @@ gkyl_gyrokinetic_app_write_geometry(
   gkyl_array_release(arr_surf_ho6);
   gkyl_array_release(arr_surf_ho9);
   gkyl_array_release(arr_surf_ho18);
+  int64_t failed = status != 0, any_failed;
+  gkyl_comm_allreduce_host(app->comm, GKYL_INT_64, GKYL_MAX, 1, &failed, &any_failed);
+  if (!any_failed) {
+    gyrokinetic_app_write_geometry_diagnostics(app);
+  }
+  return any_failed;
+}
+
+void
+gkyl_gyrokinetic_app_write_geometry(
+  gkyl_gyrokinetic_app *app, struct gkyl_gk_geometry_inp *geometry_inp
+)
+{
+  if (gyrokinetic_app_write_geometry(app, geometry_inp)) {
+    gkyl_exit("Required geometry output failed on one or more block ranks.");
+  }
 }
 
 //

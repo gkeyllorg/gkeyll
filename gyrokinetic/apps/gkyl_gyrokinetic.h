@@ -319,7 +319,8 @@ struct gkyl_gyrokinetic_geometry {
   void (*set_gk_geometry)(const struct gk_geometry *geo, void *ctx);
   void *set_gk_geometry_ctx;
 
-  bool is_verbose; // Print geometry construction diagnostics (default: errors and warnings only).
+  bool write_diagnostics; // Write optional geometry diagnostic files (default false).
+  bool is_verbose; // Print optional geometry diagnostics to stdout (default false).
 };
 
 // Parameters for species radiation.

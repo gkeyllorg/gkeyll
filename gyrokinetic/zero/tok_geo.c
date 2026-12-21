@@ -1022,11 +1022,11 @@ gkyl_tok_geo_new(const struct gkyl_efit_inp *inp, const struct gkyl_tok_geo_grid
     memcpy(segments, target->segments, target->num_segments * sizeof(int));
     geo->divertor_wall[slot] = (struct gkyl_tok_geo_wall_target){target->num_segments, segments};
     if (geo->extend_to_limiter && ginp->is_verbose) {
-      fprintf(stderr, "TOK_GEO_DIVERTOR_TARGET slot=%d segments=", slot);
+      fprintf(stdout, "TOK_GEO_DIVERTOR_TARGET slot=%d segments=", slot);
       for (int k = 0; k < target->num_segments; ++k) {
-        fprintf(stderr, "%s%d", k ? "," : "", segments[k]);
+        fprintf(stdout, "%s%d", k ? "," : "", segments[k]);
       }
-      fprintf(stderr, "\n");
+      fprintf(stdout, "\n");
     }
   }
 
@@ -3726,7 +3726,7 @@ tok_prepare_row_phase(struct arc_length_ctx *ctx, const struct tok_flux_trace *r
       if (!tok_phi_integral(ctx->geo, ctx->psi, ctx->phase_fpol, (s - 1)->rz, s->rz, &angle)) {
         if (ctx->geo->efit->is_verbose) {
           fprintf(
-            stderr,
+            stdout,
             "Cannot integrate tokamak block %d, psi %.16g, phase interval %zu. Using the Z integral.\n",
             ctx->ftype, ctx->psi, i
           );
@@ -3751,7 +3751,7 @@ tok_prepare_row_phase(struct arc_length_ctx *ctx, const struct tok_flux_trace *r
                   )) {
     if (ctx->geo->efit->is_verbose) {
       fprintf(
-        stderr,
+        stdout,
         "Cannot locate midplane phase on tokamak block %d, psi %.16g. Using the Z integral.\n",
         ctx->ftype, ctx->psi
       );
@@ -4524,7 +4524,7 @@ tok_row_phase(const struct arc_length_ctx *ctx, double r, double z, double theta
   }
   if (ctx->geo->efit->is_verbose) {
     fprintf(
-      stderr, "Interpolating phase in tokamak block %d, psi %.16g, interval %zu.\n", ctx->ftype,
+      stdout, "Interpolating phase in tokamak block %d, psi %.16g, interval %zu.\n", ctx->ftype,
       ctx->psi, hi
     );
   }

@@ -67,16 +67,14 @@ efit_xpt_value(const double *arr, int n, int idx)
 }
 
 /**
- * In verbose mode, report the selected X-points to stderr and append a CSV row.
- * Skip the path whose CSV row was most recently written successfully.
+ * In verbose mode, report the selected X-points to stdout.
  *
  * @param up Equilibrium selected for use by the geometry.
  */
 static void
-write_xpt_diag_once(const struct gkyl_efit *up)
+efit_print_xpt_diagnostic(const struct gkyl_efit *up)
 {
-  static char last_written[sizeof(up->name)] = {0};
-  if (!up->is_verbose || strcmp(last_written, up->filepath) == 0) {
+  if (!up->is_verbose) {
     return;
   }
 
@@ -90,7 +88,7 @@ write_xpt_diag_once(const struct gkyl_efit *up)
   double quad_Z1 = efit_xpt_value(up->Zxpt, up->num_xpts, 1);
 
   fprintf(
-    stderr,
+    stdout,
     "XPT_DIAG name=%s filepath=%s reflect=%d cubic_n=%d cubic_psisep=%.16e "
     "cubic0=(%.16e,%.16e) cubic1=(%.16e,%.16e) quad_n=%d quad_psisep=%.16e "
     "quad0=(%.16e,%.16e) quad1=(%.16e,%.16e) raw_quad_found=%d "
@@ -101,29 +99,6 @@ write_xpt_diag_once(const struct gkyl_efit *up)
     up->xpt_diag_quadratic_found, up->xpt_diag_quad_R, up->xpt_diag_quad_Z, up->xpt_diag_quad_psi,
     up->xpt_diag_quad_dist_cell, up->xpt_diag_fallback_to_cubic
   );
-
-  char csv_path[sizeof(up->name) + sizeof("-xpt_diag.csv") - 1];
-  snprintf(csv_path, sizeof(csv_path), "%s-xpt_diag.csv", up->name);
-  FILE *csv = fopen(csv_path, "a");
-  if (!csv) {
-    fprintf(stderr, "XPT_DIAG failed_to_open_csv=%s\n", csv_path);
-    return;
-  }
-
-  fprintf(
-    csv,
-    "%s,%s,%d,%d,%.16e,%.16e,%.16e,%.16e,%.16e,%d,%.16e,%.16e,%.16e,%.16e,%.16e,%d,%.16e,%.16e,%.16e,%.16e,%d\n",
-    up->name, up->filepath, up->reflect, up->num_xpts_cubic, up->psisep_cubic, cubic_R0, cubic_Z0,
-    cubic_R1, cubic_Z1, up->num_xpts, up->psisep, quad_R0, quad_Z0, quad_R1, quad_Z1,
-    up->xpt_diag_quadratic_found, up->xpt_diag_quad_R, up->xpt_diag_quad_Z, up->xpt_diag_quad_psi,
-    up->xpt_diag_quad_dist_cell, up->xpt_diag_fallback_to_cubic
-  );
-  if (fclose(csv) != 0) {
-    fprintf(stderr, "XPT_DIAG failed_to_write_csv=%s\n", csv_path);
-    return;
-  }
-  // Remember the path only after closing the CSV so a failed write can be retried.
-  snprintf(last_written, sizeof(last_written), "%s", up->filepath);
 }
 
 // Do any two non-adjacent edges of the closed outline properly cross?
@@ -639,7 +614,7 @@ efit_new_impl(const struct gkyl_efit_inp *inp, bool flip_z)
           if (up->limiter_self_intersections > 0) {
             if (up->is_verbose) {
               fprintf(
-                stderr, "TOK_GEO_WALL_MALFORMED_SHAPE name=%s vertices=%d self_intersections=%d\n",
+                stdout, "TOK_GEO_WALL_MALFORMED_SHAPE name=%s vertices=%d self_intersections=%d\n",
                 up->name, up->limiter_n, up->limiter_self_intersections
               );
             }
@@ -667,7 +642,7 @@ efit_new_impl(const struct gkyl_efit_inp *inp, bool flip_z)
   up->limiter_xpt_filter = filter_reason == NULL;
   if (up->is_verbose) {
     fprintf(
-      stderr, "EFIT_XPT_VESSEL_FILTER name=%s status=%s reason=%s\n", up->name,
+      stdout, "EFIT_XPT_VESSEL_FILTER name=%s status=%s reason=%s\n", up->name,
       up->limiter_xpt_filter ? "enabled" : "unavailable",
       filter_reason ? filter_reason : "simple_outline"
     );
@@ -813,7 +788,7 @@ efit_new_impl(const struct gkyl_efit_inp *inp, bool flip_z)
   }
   if (up->num_xpts == 0 && up->is_verbose) {
     fprintf(
-      stderr,
+      stdout,
       "EFIT_XPT no X-point found inside the supplied search region name=%s bound_n=%d cubic_n=%d\n",
       up->name, up->xpt_bound_n, up->num_xpts_cubic
     );
@@ -836,7 +811,7 @@ gkyl_efit_new(const struct gkyl_efit_inp *inp)
     return NULL;
   }
   if (!inp->reflect) {
-    write_xpt_diag_once(lo);
+    efit_print_xpt_diagnostic(lo);
     return lo;
   }
 
@@ -879,19 +854,19 @@ gkyl_efit_new(const struct gkyl_efit_inp *inp)
     strncpy(last_filepath, inp->filepath, sizeof(last_filepath) - 1);
     last_filepath[sizeof(last_filepath) - 1] = '\0';
     fprintf(
-      stderr,
+      stdout,
       "EFIT_ACTIVE_HALF name=%s kept=%s mirrored_in_z=%d psi_axis=%.16e "
       "psi_xpt_lower=%.16e psi_xpt_upper=%.16e psi_boundary_file=%.16e "
       "xpt_found_lower=%d xpt_found_upper=%d unc_lower=%.3e unc_upper=%.3e tie=%d\n",
       lo->name, use_hi ? "upper" : "lower", use_hi ? 1 : 0, lo->simag, psi_lo, psi_hi, lo->sibry,
       lo_ok ? 1 : 0, hi_ok ? 1 : 0, unc_lo, unc_hi, tie ? 1 : 0
     );
-    fflush(stderr);
+    fflush(stdout);
   }
 
   gkyl_efit *keep = use_hi ? hi : lo;
   gkyl_efit_release(use_hi ? lo : hi);
-  write_xpt_diag_once(keep);
+  efit_print_xpt_diagnostic(keep);
   return keep;
 }
 

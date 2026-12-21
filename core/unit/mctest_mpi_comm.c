@@ -4,6 +4,8 @@
 #ifdef GKYL_HAVE_MPI
 
 #include <math.h>
+#include <errno.h>
+#include <unistd.h>
 #include <mpi.h>
 #include <stc/cstr.h>
 
@@ -1662,7 +1664,45 @@ mpi_bcast_2d_host_ho()
   }
 }
 
+/**
+ * Check local write status after a failed open and a stale errno.
+ */
+static void
+mpi_write_status_ho(void)
+{
+  int rank, size;
+  MPI_Comm_rank(MPI_COMM_WORLD, &rank);
+  MPI_Comm_size(MPI_COMM_WORLD, &size);
+  int cells[] = {2 * size}, cuts[] = {size};
+  struct gkyl_rect_grid grid;
+  gkyl_rect_grid_init(&grid, 1, (double[]){0}, (double[]){1}, cells);
+  struct gkyl_rect_decomp *decomp = gkyl_rect_decomp_new_from_cuts_and_cells(1, cuts, cells);
+  struct gkyl_comm *comm =
+    gkyl_mpi_comm_new(&(struct gkyl_mpi_comm_inp){.mpi_comm = MPI_COMM_WORLD, .decomp = decomp});
+  const struct gkyl_range *range = &decomp->ranges[rank];
+  struct gkyl_array *array = gkyl_array_new(GKYL_DOUBLE, 1, range->volume);
+  gkyl_array_clear(array, rank + 0.5);
+
+  // A directory cannot be opened as an output file. All ranks must report failure.
+  TEST_CHECK(gkyl_comm_array_write(comm, &grid, range, NULL, array, ".") != 0);
+  errno = ENOENT;
+  TEST_CHECK(gkyl_comm_array_write(comm, &grid, range, NULL, array, "mpi_write_status.gkyl") == 0);
+
+  struct gkyl_array *readback = gkyl_array_new(GKYL_DOUBLE, 1, range->volume);
+  TEST_CHECK(gkyl_comm_array_read(comm, &grid, range, readback, "mpi_write_status.gkyl") == 0);
+  TEST_CHECK(memcmp(array->data, readback->data, array->esznc * array->size) == 0);
+  gkyl_comm_barrier(comm);
+  if (rank == 0) {
+    unlink("mpi_write_status.gkyl");
+  }
+  gkyl_array_release(readback);
+  gkyl_array_release(array);
+  gkyl_comm_release(comm);
+  gkyl_rect_decomp_release(decomp);
+}
+
 TEST_LIST = {
+  {"mpi_write_status_ho", mpi_write_status_ho},
   {"mpi_0_ho", mpi_0_ho},
   {"mpi_1_ho", mpi_1_ho},
   {"mpi_n2_allreduce_ho", mpi_n2_allreduce_ho},

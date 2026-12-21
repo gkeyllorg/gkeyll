@@ -515,7 +515,7 @@ barrier(struct gkyl_comm *comm)
 }
 
 // set of functions to help with parallel array output using MPI-IO
-static void
+static int
 sub_array_decomp_write(
   struct mpi_comm *comm, const struct gkyl_rect_decomp *decomp, const struct gkyl_range *range,
   const struct gkyl_msgpack_data *meta, const struct gkyl_array *arr, MPI_File fp
@@ -532,12 +532,18 @@ sub_array_decomp_write(
                     rank * gkyl_file_type_3_range_hrd_size(range->ndim);
 
   MPI_Offset fp_offset = file_loc;
-  MPI_File_seek(fp, fp_offset, MPI_SEEK_SET);
+  int error = MPI_File_seek(fp, fp_offset, MPI_SEEK_SET);
+  if (error != MPI_SUCCESS) {
+    return error;
+  }
 
   do {
     char *buff;
     size_t buff_sz;
     FILE *fbuff = open_memstream(&buff, &buff_sz);
+    if (!fbuff) {
+      return MPI_ERR_NO_MEM;
+    }
 
     uint64_t loidx[GKYL_MAX_DIM] = {0}, upidx[GKYL_MAX_DIM] = {0};
     for (int d = 0; d < range->ndim; ++d) {
@@ -550,12 +556,13 @@ sub_array_decomp_write(
     uint64_t sz = range->volume;
     fwrite(&sz, sizeof(uint64_t), 1, fbuff);
 
-    fclose(fbuff);
-
+    int closed = fclose(fbuff);
     MPI_Status status;
-    MPI_File_write(fp, buff, buff_sz, MPI_CHAR, &status);
-
+    error = closed ? MPI_ERR_IO : MPI_File_write(fp, buff, buff_sz, MPI_CHAR, &status);
     free(buff);
+    if (error != MPI_SUCCESS) {
+      return error;
+    }
 
   } while (0);
 
@@ -573,10 +580,14 @@ sub_array_decomp_write(
   MPI_Status status;
   while (gkyl_range_iter_next(&iter)) {
     long start = gkyl_range_idx(&skip.range, iter.idx);
-    MPI_File_write(fp, _F(start), arr->esznc * skip.delta, MPI_CHAR, &status);
+    error = MPI_File_write(fp, _F(start), arr->esznc * skip.delta, MPI_CHAR, &status);
+    if (error != MPI_SUCCESS) {
+      return error;
+    }
   }
 
 #undef _F
+  return MPI_SUCCESS;
 }
 
 static int
@@ -589,6 +600,9 @@ grid_sub_array_decomp_write_fp(
   char *buff;
   size_t buff_sz;
   FILE *fbuff = open_memstream(&buff, &buff_sz);
+  if (!fbuff) {
+    return MPI_ERR_NO_MEM;
+  }
 
   // write header to a char buffer
   gkyl_grid_sub_array_header_write_fp(
@@ -605,22 +619,29 @@ grid_sub_array_decomp_write_fp(
   );
   uint64_t nrange = decomp->ndecomp;
   fwrite(&nrange, sizeof(uint64_t), 1, fbuff);
-  fclose(fbuff);
+  int closed = fclose(fbuff);
+  if (closed) {
+    free(buff);
+    return MPI_ERR_IO;
+  }
 
   // actual header IO is only done by rank 0
   int rank;
   MPI_Comm_rank(comm->mcomm, &rank);
+  int error = MPI_SUCCESS;
   if (rank == 0) {
     MPI_Status status;
-    MPI_File_write(fp, buff, buff_sz, MPI_CHAR, &status);
+    error = MPI_File_write(fp, buff, buff_sz, MPI_CHAR, &status);
   }
   free(buff);
+  if (error != MPI_SUCCESS) {
+    return error;
+  }
 
   struct gkyl_msgpack_data zero_meta = (struct gkyl_msgpack_data){.meta_sz = 0, .meta = 0};
 
   // write data in array
-  sub_array_decomp_write(comm, decomp, range, meta ? meta : &zero_meta, arr, fp);
-  return errno;
+  return sub_array_decomp_write(comm, decomp, range, meta ? meta : &zero_meta, arr, fp);
 }
 
 static int
@@ -636,7 +657,11 @@ array_write(
     return err;
   }
   err = grid_sub_array_decomp_write_fp(mpi, grid, mpi->decomp, range, meta, arr, fp);
-  MPI_File_close(&fp);
+  int close_err = MPI_File_close(&fp);
+  if (err == MPI_SUCCESS) {
+    err = close_err;
+  }
+  // Let the caller agree on failures after its complete batch of writes.
   return err;
 }
 

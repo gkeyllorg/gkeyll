@@ -1099,7 +1099,7 @@ tok_limiter_plate_intersection_impl(
   static int nreport = 0;
   if (geo->is_verbose && nreport++ < 8) {
     fprintf(
-      stderr, "TOK_GEO_PLATE_EXTENDED psi=%.17g endpoint=%d rz=(%.17g,%.17g) wall_distance=%.17g\n",
+      stdout, "TOK_GEO_PLATE_EXTENDED psi=%.17g endpoint=%d rz=(%.17g,%.17g) wall_distance=%.17g\n",
       psi, picked_end, *r, *z, best_dist
     );
   }
@@ -1835,7 +1835,7 @@ tok_xpt_initialize_branch(
   if (n_right > 0 && n_left > 0) {
     if (arc_ctx->geo->is_verbose) {
       fprintf(
-        stderr,
+        stdout,
         "TOK_XPT_RAY_DIAG reason=ray_branch_probe_disagreement ftype=%d "
         "n_right=%d n_left=%d smax_right=%.17g smax_left=%.17g selected_right=%d\n",
         inp->ftype, n_right, n_left, smax_right, smax_left, (int)selected_right
@@ -1944,7 +1944,7 @@ tok_xpt_ray_reanchor_in_band(
   double z_new = zx + best_s * sin(best_angle);
   if (arc_ctx->geo->is_verbose) {
     fprintf(
-      stderr,
+      stdout,
       "TOK_XPT_RAY_DIAG reason=reanchored_in_band ftype=%d old_angle=%.6f "
       "new_angle=%.6f old_s=%.17g new_s=%.17g new_qmin=%.6e "
       "old_endpoint=(%.17g,%.17g) new_endpoint=(%.17g,%.17g)\n",
@@ -2034,7 +2034,7 @@ tok_xpt_ray_anchor(
         !tok_xpt_ray_reanchor_in_band(inp, arc_ctx, rx, zx, delta, ray_band_tol)) {
       if (arc_ctx->geo->is_verbose) {
         fprintf(
-          stderr,
+          stdout,
           "TOK_XPT_RAY_DIAG reason=no_in_band_reanchor ftype=%d ray_qmin=%.6e "
           "endpoint=(%.17g,%.17g)\n",
           inp->ftype, ray_qmin, arc_ctx->xpt_ray_r0, arc_ctx->xpt_ray_z0
@@ -2178,7 +2178,7 @@ tok_xpt_ray_anchor(
   if (upward_crossings > 1 && qmin_before_first >= -band_tol) {
     if (arc_ctx->geo->is_verbose) {
       fprintf(
-        stderr,
+        stdout,
         "TOK_XPT_RAY_DIAG reason=first_crossing_anchor ftype=%d qtarget=%.17g "
         "upward_crossings=%d bracket=(%.17g,%.17g) qmin_before_first=%.6e\n",
         inp->ftype, qtarget, upward_crossings, slo, sup, qmin_before_first
@@ -2281,7 +2281,7 @@ tok_xpt_anchor_on_right(
   if (resolved && on_right != arc_ctx->xpt_ray_on_right) {
     if (arc_ctx->geo->is_verbose) {
       fprintf(
-        stderr,
+        stdout,
         "TOK_XPT_RAY_DIAG reason=anchor_branch_disagrees_with_cached ftype=%d psi=%.17g anchor=(%.17g,%.17g) cached_right=%d resolved_right=%d action=keep_cached\n",
         inp->ftype, arc_ctx->psi, arc_ctx->xpt_anchor_r, arc_ctx->xpt_anchor_z,
         arc_ctx->xpt_ray_on_right, on_right

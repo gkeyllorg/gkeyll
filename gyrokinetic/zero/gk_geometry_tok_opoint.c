@@ -326,7 +326,7 @@ tok_geometry_check_opoints(
   }
   if (ok && inp->is_verbose) {
     fprintf(
-      stderr, "GKYL_OPOINT_PREFLIGHT status=PASS name=%s candidates=%d scope=physical_block\n",
+      stdout, "GKYL_OPOINT_PREFLIGHT status=PASS name=%s candidates=%d scope=physical_block\n",
       efit->name, n
     );
   }

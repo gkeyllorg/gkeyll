@@ -2047,8 +2047,20 @@ void gyrokinetic_calc_periodic_ts_shift(struct gkyl_gyrokinetic_app *app);
  * Write the twistshift shift.
  *
  * @param app Gyrokinetic app object.
+ * @return Zero on success, nonzero on every block rank if any output failed.
  */
-void gyrokinetic_app_write_ts_shift(gkyl_gyrokinetic_app *app);
+int gyrokinetic_app_write_ts_shift(gkyl_gyrokinetic_app *app);
+
+/**
+ * Write required geometry data without exiting before other blocks finish.
+ *
+ * @param app Single-block app.
+ * @param geometry_inp Geometry input for the equilibrium file.
+ * @return Zero on success, nonzero on every block rank if any output failed.
+ */
+int gyrokinetic_app_write_geometry(
+  gkyl_gyrokinetic_app *app, struct gkyl_gk_geometry_inp *geometry_inp
+);
 
 /**
  * Find species with given name.

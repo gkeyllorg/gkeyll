@@ -589,6 +589,11 @@ gkyl_gk_geometry_cu_dev_new(struct gk_geometry *geo_host, struct gkyl_gk_geometr
   struct gk_geometry *up = (struct gk_geometry *)gkyl_malloc(sizeof(struct gk_geometry));
 
   up->world_dim = geometry_inp->grid.ndim;
+  up->write_diagnostics = geometry_inp->write_diagnostics;
+  up->xpoint_diagnostic =
+    geo_host->xpoint_diagnostic ? gkyl_array_acquire(geo_host->xpoint_diagnostic) : NULL;
+  up->theta_arc_diagnostic =
+    geo_host->theta_arc_diagnostic ? gkyl_array_acquire(geo_host->theta_arc_diagnostic) : NULL;
   up->geometry_id = geometry_inp->geometry_id;
   up->basis = geometry_inp->basis;
   up->local = geometry_inp->local;

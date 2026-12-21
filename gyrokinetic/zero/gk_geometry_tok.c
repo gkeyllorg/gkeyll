@@ -536,6 +536,34 @@ gk_geometry_tok_init(
   ginp.cbasis = up->basis;
   struct gkyl_tok_geo *geo = gkyl_tok_geo_new(&inp, &ginp);
   geo->wall_trial = trial;
+  up->write_diagnostics = geometry_inp->write_diagnostics;
+  if (up->write_diagnostics) {
+    const struct gkyl_efit *efit = geo->efit;
+    double missing = gkyl_get_dnan();
+    double values[] = {
+      efit->reflect,
+      efit->num_xpts_cubic,
+      efit->psisep_cubic,
+      efit->num_xpts_cubic > 0 ? efit->Rxpt_cubic[0] : missing,
+      efit->num_xpts_cubic > 0 ? efit->Zxpt_cubic[0] : missing,
+      efit->num_xpts_cubic > 1 ? efit->Rxpt_cubic[1] : missing,
+      efit->num_xpts_cubic > 1 ? efit->Zxpt_cubic[1] : missing,
+      efit->num_xpts,
+      efit->psisep,
+      efit->num_xpts > 0 ? efit->Rxpt[0] : missing,
+      efit->num_xpts > 0 ? efit->Zxpt[0] : missing,
+      efit->num_xpts > 1 ? efit->Rxpt[1] : missing,
+      efit->num_xpts > 1 ? efit->Zxpt[1] : missing,
+      efit->xpt_diag_quadratic_found,
+      efit->xpt_diag_quad_R,
+      efit->xpt_diag_quad_Z,
+      efit->xpt_diag_quad_psi,
+      efit->xpt_diag_quad_dist_cell,
+      efit->xpt_diag_fallback_to_cubic
+    };
+    up->xpoint_diagnostic = gkyl_array_new(GKYL_DOUBLE, sizeof values / sizeof values[0], 1);
+    memcpy(gkyl_array_fetch(up->xpoint_diagnostic, 0), values, sizeof values);
+  }
   up->geqdsk_sign_convention = geo->efit->sibry > geo->efit->simag ? 0 : 1;
   up->half_domain = ginp.half_domain ? 1 : 0;
 

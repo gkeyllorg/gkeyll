@@ -370,14 +370,19 @@ void gkyl_gyrokinetic_multib_app_cout(
 );
 
 /**
- * Write block topology to file.
- * 
+ * Write block topology collectively on the app communicator.
+ * All ranks must call this function; rank zero writes the file, and a write
+ * failure terminates the run after agreement across ranks.
+ *
  * @param app App object.
  */
 void gkyl_gyrokinetic_multib_app_write_topo(const gkyl_gyrokinetic_multib_app *app);
 
 /**
- * Write geometry file.
+ * Write geometry files collectively on the app communicator.
+ * All ranks must call this function; required-output failure terminates the run
+ * after agreement across ranks, while optional diagnostic output failure only
+ * warns. Optional diagnostics use JSON and .gkyl files.
  *
  * @param app App object.
  */

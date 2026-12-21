@@ -19,7 +19,7 @@ struct gkyl_efit_inp {
   int flux_poly_order; // poly order to use for DG rep of F(psi)
   bool reflect; // whether to reflect across R axis to preserve symmetry
   bool use_gpu; // whether to use the GPU
-  bool is_verbose; // Report X-points to stderr and to <equilibrium>-xpt_diag.csv.
+  bool is_verbose; // Print optional X-point messages to stdout.
 
   // Optional lower-half vessel outline (Z <= 0) used to restrict the X-point search.
   // psi has real saddle points outside the machine (coil-induced); the search picks

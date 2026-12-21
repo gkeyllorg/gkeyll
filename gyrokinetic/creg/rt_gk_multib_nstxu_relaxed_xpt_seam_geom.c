@@ -14,6 +14,9 @@
 
 #include <rt_arg_parse.h>
 
+#include <sys/stat.h>
+#include <unistd.h>
+
 // Geometry-only regression for the relaxed X-point seam optimizer
 // (relaxed_xpt_seam_optimize): a two-block private-flux seam pair on one of
 // three NSTX-U shots (EQDSKs in gyrokinetic/data/eqdsk), built with
@@ -22,6 +25,9 @@
 // Options: -o "shot=203742|203730|203877" (default 203877), -o "bound=<m>"
 // (delta-s bound, default 0.005), -o "optimize=0" (straight seam, for
 // comparison); -x/-y set the psi/theta cells per block (default 8x6).
+// Optional output: -o "diagnostics=1,verbose=0,diagnostic_block=0".
+// Failure checks additionally set fail_rank and fail_report: 0 interface statistics,
+// 1 pointwise output (two whole-block ranks), 2 optimizer history (root only).
 
 // ---- plate shape helpers (private-flux plates near the lower divertor) ----
 static void
@@ -312,6 +318,18 @@ main(int argc, char **argv)
     shot, npsi_pf, ntheta, bound, optimize, app_args.cuts[0], app_args.cuts[1]
   );
 
+  // Exercise file output independently of console verbosity, including one-sided requests.
+  bool diagnostics = opt_get_bool(app_args.opt_args, "diagnostics", false);
+  bool verbose = opt_get_bool(app_args.opt_args, "verbose", false);
+  int diagnostic_block = (int)opt_get_double(app_args.opt_args, "diagnostic_block", -1);
+  for (int bid = 0; bid < 2; ++bid) {
+    struct gkyl_gk_block_geom_info info = *gkyl_gk_block_geom_get_block(bgeom, bid);
+    info.geometry.write_diagnostics = diagnostics &&
+                                      (diagnostic_block < 0 || bid == diagnostic_block);
+    info.geometry.is_verbose = verbose;
+    gkyl_gk_block_geom_set_block(bgeom, bid, &info);
+  }
+
   struct gkyl_comm *comm = gkyl_gyrokinetic_comms_new(app_args.use_mpi, app_args.use_gpu, stderr);
 
   struct gkyl_msgpack_map_elem metadata[] = {
@@ -331,6 +349,39 @@ main(int argc, char **argv)
     .metadata = {.attributes = metadata, .num_attributes = 1},
   };
   snprintf(mbinp.name, sizeof(mbinp.name), "nstxu_relaxed_xpt_shot%d_ms%d", shot.shot, shot.time_ms);
+
+  // Obstruct exactly one rank's optional output without relying on permission behavior.
+  int fail_rank = (int)opt_get_double(app_args.opt_args, "fail_rank", -1);
+  int fail_report = (int)opt_get_double(app_args.opt_args, "fail_report", 0);
+  int rank, size;
+  gkyl_comm_get_rank(comm, &rank);
+  gkyl_comm_get_size(comm, &size);
+  char blocked_path[256] = {0};
+  int local_failed =
+    fail_rank >= size || fail_rank < -1 || fail_report < 0 || fail_report > 2 ||
+    (fail_rank >= 0 && (!diagnostics || (fail_report == 2 && (fail_rank != 0 || !optimize)))) ||
+    (fail_rank >= 0 && fail_report == 1 && (size != 2 || app_args.cuts[1] != 1));
+  if (!local_failed && rank == fail_rank) {
+    if (fail_report == 0) {
+      snprintf(
+        blocked_path, sizeof blocked_path, "%s-geometry_interfaces_rank%d.json", mbinp.name, rank
+      );
+    } else if (fail_report == 1) {
+      snprintf(
+        blocked_path, sizeof blocked_path, "%s_b%d-geometry_pointwise_d1_e%d_rank%d.gkyl",
+        mbinp.name, rank, rank ? 0 : 1, rank
+      );
+    } else {
+      snprintf(blocked_path, sizeof blocked_path, "%s-geometry_seam_optimization.json", mbinp.name);
+    }
+    local_failed = mkdir(blocked_path, 0700) != 0;
+  }
+  int any_failed;
+  gkyl_comm_allreduce_host(comm, GKYL_INT, GKYL_MAX, 1, &local_failed, &any_failed);
+  if (any_failed) {
+    gkyl_exit("Invalid optional-output failure fixture or output path already exists.");
+  }
+  gkyl_comm_barrier(comm);
 
   gkyl_gyrokinetic_multib_app *app = gkyl_gyrokinetic_multib_app_new_geom(&mbinp);
   int status = 0;
@@ -360,6 +411,17 @@ main(int argc, char **argv)
     status = global_status;
     gkyl_gyrokinetic_multib_app_release_geom(app);
   }
+
+  // A successful return proves that peers completed their exchanges after the refusal.
+  gkyl_comm_barrier(comm);
+  if (rank == fail_rank) {
+    if (rmdir(blocked_path) != 0) {
+      status = 1;
+    }
+  }
+  int final_status;
+  gkyl_comm_allreduce_host(comm, GKYL_INT, GKYL_MAX, 1, &status, &final_status);
+  status = final_status;
 
   gkyl_gk_block_geom_release(bgeom);
   gkyl_gyrokinetic_comms_release(comm);

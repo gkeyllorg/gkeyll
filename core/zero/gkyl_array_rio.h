@@ -7,14 +7,15 @@
 #include <gkyl_rect_grid.h>
 #include <gkyl_util.h>
 
-// Read status flags
+// Status codes for file input and output.
 enum gkyl_array_rio_status {
-  GKYL_ARRAY_RIO_SUCCESS = 0,
-  GKYL_ARRAY_RIO_BAD_VERSION,
-  GKYL_ARRAY_RIO_FOPEN_FAILED,
-  GKYL_ARRAY_RIO_FREAD_FAILED,
-  GKYL_ARRAY_RIO_DATA_MISMATCH,
-  GKYL_ARRAY_RIO_META_FAILED
+  GKYL_ARRAY_RIO_SUCCESS = 0, // Operation completed successfully.
+  GKYL_ARRAY_RIO_BAD_VERSION, // File signature or format version is unsupported.
+  GKYL_ARRAY_RIO_FOPEN_FAILED, // File could not be opened for reading or writing.
+  GKYL_ARRAY_RIO_FREAD_FAILED, // Header or data could not be read or validated.
+  GKYL_ARRAY_RIO_DATA_MISMATCH, // File data layout is inconsistent or incompatible with the array.
+  GKYL_ARRAY_RIO_META_FAILED, // Metadata could not be serialized for output.
+  GKYL_ARRAY_RIO_FWRITE_FAILED // Writing, flushing, or closing the output file failed.
 };
 
 /**
