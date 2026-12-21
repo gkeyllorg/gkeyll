@@ -57,6 +57,39 @@ tok_xpt_trial_reject(
   }
 }
 
+/**
+ * Agree on equilibrium availability before any block rank dereferences it.
+ *
+ * @param input Borrowed geometry input and communicator.
+ * @param ready Whether this rank constructed its equilibrium.
+ * @param trial Borrowed wall trial, or NULL for ordinary construction.
+ * @return True if every block rank is ready; false records a disposable refusal.
+ */
+static bool
+tok_geometry_equilibrium_ready(
+  const struct gkyl_gk_geometry_inp *input, bool ready, struct tok_wall_trial *trial
+)
+{
+  int64_t failed = !ready, any_failed = failed;
+  if (input->comm) {
+    gkyl_comm_allreduce_host(input->comm, GKYL_INT_64, GKYL_MAX, 1, &failed, &any_failed);
+  }
+  if (!any_failed) {
+    return true;
+  }
+  bool optimizer = tok_xpt_trial_active(&input->tok_grid_info);
+  if (!optimizer && !tok_wall_trial_is_active(trial)) {
+    gkyl_exit("Tokamak geometry could not construct its equilibrium.");
+  }
+  if (optimizer) {
+    tok_xpt_trial_reject(
+      input->tok_grid_info.relaxed_xptcut_trial_status, GKYL_XPTCUT_TRIAL_INVALID_PARAMETER
+    );
+  }
+  tok_wall_trial_note_row_rule_refused(trial);
+  return false;
+}
+
 static bool
 tok_xpt_trial_mapping_valid(const struct gkyl_tok_geo_xptcut_trial_status *status)
 {
@@ -271,25 +304,25 @@ tok_xpt_trial_preflight_interior_map(
         bool finite = gkyl_is_dfinite(dtheta[0]) && gkyl_is_dfinite(dtheta[1]) &&
                       gkyl_is_dfinite(dtheta[2]) && gkyl_is_dfinite(dpsi[0]) && dpsi[0] > 0.0 &&
                       gkyl_is_dfinite(bmag[0]) && bmag[0] > 0.0;
-        for (int n = 0; n < 39; ++n) {
-          finite = finite && gkyl_is_dfinite(map[n]);
-        }
+        finite = finite && calc_metric_rz_map_finite(map, 0) && gkyl_is_dfinite(up->dzc[0]) &&
+                 up->dzc[0] > 0.0;
         double R = map[0];
         finite = finite && R > 0.0;
         if (!finite) {
           tok_xpt_trial_reject(status, GKYL_XPTCUT_TRIAL_NONFINITE_MAP);
           return false;
         }
-        double dR_dpsi = -(map[3] - map[6]) / (2.0 * up->dzc[0]);
-        double dZ_dpsi = -(map[4] - map[7]) / (2.0 * up->dzc[0]);
+        double radial[3];
+        calc_metric_rz_radial_stencil(map, up->dzc[0], 0, radial);
+        double dR_dpsi = radial[0], dZ_dpsi = radial[1];
         double jacobian = R * (dR_dpsi * dtheta[1] - dtheta[0] * dZ_dpsi);
         double scale = R * hypot(dR_dpsi, dZ_dpsi) * hypot(dtheta[0], dtheta[1]);
         if (!tok_xpt_trial_set_jacobian_sign(status, &status->jacobian_sign, jacobian, scale)) {
           return false;
         }
-        double radicand = (jacobian * jacobian * bmag[0] * bmag[0] / (dpsi[0] * dpsi[0]) -
+        double radicand = (jacobian * jacobian * bmag[0] * bmag[0] / dpsi[0] / dpsi[0] -
                            dtheta[0] * dtheta[0] - dtheta[1] * dtheta[1]) /
-                          (R * R);
+                          R / R;
         // Production clamps a finite negative pitch radicand to zero.
         if (!gkyl_is_dfinite(radicand)) {
           tok_xpt_trial_reject(status, GKYL_XPTCUT_TRIAL_METRIC_JACOBIAN);
@@ -347,9 +380,13 @@ tok_xpt_trial_preflight_surface_maps(
           bool finite = gkyl_is_dfinite(dtheta[0]) && gkyl_is_dfinite(dtheta[1]) &&
                         gkyl_is_dfinite(dtheta[2]) && gkyl_is_dfinite(dpsi[0]) && dpsi[0] > 0.0 &&
                         gkyl_is_dfinite(bmag[0]) && bmag[0] > 0.0;
-          for (int n = 0; n < 39; ++n) {
-            finite = finite && gkyl_is_dfinite(map[n]);
-          }
+          bool lower_face = dir == 0 && ip == range->lower[0] &&
+                            up->local.lower[0] == up->global.lower[0];
+          bool upper_face = dir == 0 && ip == range->upper[0] &&
+                            up->local.upper[0] == up->global.upper[0];
+          int side = lower_face ? -1 : upper_face ? 1 : 0;
+          finite = finite && calc_metric_rz_map_finite(map, side) && gkyl_is_dfinite(up->dzc[0]) &&
+                   up->dzc[0] > 0.0;
           double R = map[0];
           finite = finite && R > 0.0;
           if (!finite) {
@@ -357,35 +394,14 @@ tok_xpt_trial_preflight_surface_maps(
             return false;
           }
 
-          double dR_dpsi, dZ_dpsi;
-          if (dir == 0 && ip == range->lower[0] && up->local.lower[0] == up->global.lower[0]) {
-            dR_dpsi = (-3.0 * map[0] + 4.0 * map[6] - map[12]) / (2.0 * up->dzc[0]);
-            dZ_dpsi = (-3.0 * map[1] + 4.0 * map[7] - map[13]) / (2.0 * up->dzc[0]);
-          } else if (dir == 0 && ip == range->upper[0] &&
-                     up->local.upper[0] == up->global.upper[0]) {
-            dR_dpsi = (3.0 * map[0] - 4.0 * map[3] + map[9]) / (2.0 * up->dzc[0]);
-            dZ_dpsi = (3.0 * map[1] - 4.0 * map[4] + map[10]) / (2.0 * up->dzc[0]);
-          } else {
-            dR_dpsi = -(map[3] - map[6]) / (2.0 * up->dzc[0]);
-            dZ_dpsi = -(map[4] - map[7]) / (2.0 * up->dzc[0]);
+          double radial[3];
+          calc_metric_rz_radial_stencil(map, up->dzc[0], side, radial);
+          bool psi_boundary = side != 0;
+          if (psi_boundary && !calc_metric_rz_correct_radial(R, bmag[0], dpsi[0], dtheta, radial)) {
+            tok_xpt_trial_reject(status, GKYL_XPTCUT_TRIAL_METRIC_JACOBIAN);
+            return false;
           }
-
-          bool psi_boundary =
-            dir == 0 && ((ip == range->lower[0] && up->local.lower[0] == up->global.lower[0]) ||
-                         (ip == range->upper[0] && up->local.upper[0] == up->global.upper[0]));
-          if (psi_boundary) {
-            double tangent_sq = dtheta[0] * dtheta[0] + dtheta[1] * dtheta[1];
-            double g33_exact = tangent_sq + R * R * dtheta[2] * dtheta[2];
-            if (!(tangent_sq > 0.0) || !(g33_exact > 0.0) || !gkyl_is_dfinite(tangent_sq) ||
-                !gkyl_is_dfinite(g33_exact)) {
-              tok_xpt_trial_reject(status, GKYL_XPTCUT_TRIAL_METRIC_JACOBIAN);
-              return false;
-            }
-            double cross_exact = dpsi[0] * hypot(sqrt(tangent_sq), R * dtheta[2]) / (R * bmag[0]);
-            double tangent_projection = (dR_dpsi * dtheta[0] + dZ_dpsi * dtheta[1]) / tangent_sq;
-            dR_dpsi = tangent_projection * dtheta[0] + cross_exact * dtheta[1] / tangent_sq;
-            dZ_dpsi = tangent_projection * dtheta[1] - cross_exact * dtheta[0] / tangent_sq;
-          }
+          double dR_dpsi = radial[0], dZ_dpsi = radial[1];
 
           double jacobian = R * (dR_dpsi * dtheta[1] - dtheta[0] * dZ_dpsi);
           double scale = R * hypot(dR_dpsi, dZ_dpsi) * hypot(dtheta[0], dtheta[1]);
@@ -395,9 +411,9 @@ tok_xpt_trial_preflight_surface_maps(
             return false;
           }
           if (!psi_boundary) {
-            double radicand = (jacobian * jacobian * bmag[0] * bmag[0] / (dpsi[0] * dpsi[0]) -
+            double radicand = (jacobian * jacobian * bmag[0] * bmag[0] / dpsi[0] / dpsi[0] -
                                dtheta[0] * dtheta[0] - dtheta[1] * dtheta[1]) /
-                              (R * R);
+                              R / R;
             // Match the finite-negative clamp in production metrics.
             if (!gkyl_is_dfinite(radicand)) {
               tok_xpt_trial_reject(status, GKYL_XPTCUT_TRIAL_METRIC_JACOBIAN);
@@ -535,6 +551,13 @@ gk_geometry_tok_init(
   ginp.cgrid = up->grid;
   ginp.cbasis = up->basis;
   struct gkyl_tok_geo *geo = gkyl_tok_geo_new(&inp, &ginp);
+  if (!tok_geometry_equilibrium_ready(geometry_inp, geo != NULL, trial)) {
+    if (geo) {
+      gkyl_tok_geo_release(geo);
+    }
+    gkyl_free(up);
+    return NULL;
+  }
   geo->wall_trial = trial;
   up->write_diagnostics = geometry_inp->write_diagnostics;
   if (up->write_diagnostics) {
@@ -567,6 +590,38 @@ gk_geometry_tok_init(
   up->geqdsk_sign_convention = geo->efit->sibry > geo->efit->simag ? 0 : 1;
   up->half_domain = ginp.half_domain ? 1 : 0;
 
+  if (optimize_map) {
+    gkyl_position_map_optimize(geometry_inp->position_map, up->grid, up->global);
+  }
+
+  bool optimizer_trial = tok_xpt_trial_active(&ginp);
+  struct gkyl_tok_geo_xptcut_trial_status *trial_status = ginp.relaxed_xptcut_trial_status;
+  // Reject a disposable map before allocating its metric arrays. All block ranks must
+  // agree, even if only one rank observes an unresolved or offending O-point.
+  bool opoints_ok =
+    !ginp.check_opoints ||
+    tok_geometry_check_opoints(geo, &ginp, geometry_inp->position_map, up->world_dim, false);
+  if (optimizer_trial || tok_wall_trial_is_active(trial)) {
+    int64_t failed = !opoints_ok, any_failed = failed;
+    if (geometry_inp->comm) {
+      gkyl_comm_allreduce_host(geometry_inp->comm, GKYL_INT_64, GKYL_MAX, 1, &failed, &any_failed);
+    }
+    if (any_failed) {
+      if (optimizer_trial) {
+        tok_xpt_trial_reject(trial_status, GKYL_XPTCUT_TRIAL_OPOINT);
+      }
+      tok_wall_trial_note_row_rule_refused(trial);
+      if (up->xpoint_diagnostic) {
+        gkyl_array_release(up->xpoint_diagnostic);
+      }
+      gkyl_tok_geo_release(geo);
+      gkyl_free(up);
+      return NULL;
+    }
+  } else if (!opoints_ok) {
+    gkyl_exit("Tokamak O-point validation failed for the mapped physical block.");
+  }
+
   // Allocate nodal and modal arrays for corner, interior, and surface geo
   gk_geometry_corn_alloc_nodal(up);
   gk_geometry_corn_alloc_expansions(up);
@@ -577,38 +632,13 @@ gk_geometry_tok_init(
     gk_geometry_surf_alloc_expansions(up, dir);
   }
 
-  if (optimize_map) {
-    gkyl_position_map_optimize(geometry_inp->position_map, up->grid, up->global);
-  }
-
-  // Complete multiblock checks against this block's resolved map, before deriving metrics.
-  if (ginp.check_opoints &&
-      !tok_geometry_check_opoints(geo, &ginp, geometry_inp->position_map, up->world_dim, false)) {
-    gkyl_exit("Tokamak O-point validation failed for the mapped physical block.");
-  }
-
-  bool optimizer_trial = tok_xpt_trial_active(&ginp);
-  struct gkyl_tok_geo_xptcut_trial_status *trial_status = ginp.relaxed_xptcut_trial_status;
-  bool straight_placeholder = false, geometry_built = false;
-  for (int pass = 0; pass < 2 && !geometry_built; ++pass) {
-    struct gkyl_tok_geo_grid_inp pass_ginp = ginp;
-    bool candidate_pass = optimizer_trial && !straight_placeholder;
-    if (optimizer_trial && straight_placeholder) {
-      // A rejected displacement must retain its baseline row correspondence.
-      // Turning off trial flags alone would dispatch this rebuild to main's map.
-      pass_ginp.redistribute_theta = true;
-      pass_ginp.relaxed_xptcut = false;
-      pass_ginp.relaxed_xptcut_delta_s_coeff = 0.0;
-      pass_ginp.relaxed_xptcut_sweep = false;
-      pass_ginp.relaxed_xptcut_optimize = false;
-      pass_ginp.relaxed_xptcut_optimizer_trial = false;
-      pass_ginp.relaxed_xptcut_trial_status = 0;
-    }
-
-    // Calculate bmag and mapc2p in cylindrical coordinates at corner,
-    // interior, and surface nodes.  Every retry overwrites all three array
-    // families so a rejected candidate can never leave a mixed map behind.
-    tok_geometry_build_maps(up, geo, &pass_ginp, geometry_inp->position_map);
+  // A failed disposable trial returns no geometry; never rebuild or evaluate a placeholder.
+  up->ref_count = gkyl_ref_count_init(gkyl_gk_geometry_free);
+  up->on_dev = up;
+  bool geometry_built = false;
+  do {
+    bool candidate_pass = optimizer_trial;
+    tok_geometry_build_maps(up, geo, &ginp, geometry_inp->position_map);
     if (tok_wall_trial_row_rule_refused(trial)) {
       // The map is incomplete. Its owner will reject this disposable object;
       // deriving metrics from its placeholder rows would not add evidence.
@@ -627,8 +657,7 @@ gk_geometry_tok_init(
     if (candidate_pass) {
       tok_xpt_trial_sync_status(geometry_inp->comm, trial_status);
       if (!tok_xpt_trial_mapping_valid(trial_status)) {
-        straight_placeholder = true;
-        continue;
+        goto failed_trial;
       }
     }
 
@@ -661,8 +690,7 @@ gk_geometry_tok_init(
       tok_xpt_trial_sync_status(geometry_inp->comm, trial_status);
       if (!tok_xpt_trial_mapping_valid(trial_status)) {
         gkyl_calc_metric_release(mcalc);
-        straight_placeholder = true;
-        continue;
+        goto failed_trial;
       }
     }
 
@@ -689,11 +717,10 @@ gk_geometry_tok_init(
     }
     gkyl_calc_metric_release(mcalc);
     if (candidate_pass && !tok_xpt_trial_mapping_valid(trial_status)) {
-      straight_placeholder = true;
-      continue;
+      goto failed_trial;
     }
     geometry_built = true;
-  }
+  } while (false);
   assert(geometry_built);
 
   // Calculate surface expansions.
@@ -749,6 +776,11 @@ gk_geometry_tok_init(
   gkyl_tok_geo_release(geo);
 
   return up;
+
+failed_trial:
+  gkyl_tok_geo_release(geo);
+  gkyl_gk_geometry_release(up);
+  return NULL;
 }
 
 struct gk_geometry *
@@ -758,6 +790,12 @@ tok_geometry_new_trial(struct gkyl_gk_geometry_inp *geometry_inp, struct tok_wal
 
   if (geometry_inp->position_map->id == GKYL_PMAP_XPT_COMPRESSION) {
     struct gkyl_efit *efit = gkyl_efit_new(&geometry_inp->efit_info);
+    if (!tok_geometry_equilibrium_ready(geometry_inp, efit != NULL, trial)) {
+      if (efit) {
+        gkyl_efit_release(efit);
+      }
+      return NULL;
+    }
     const struct gkyl_tok_geo_grid_inp *block = &geometry_inp->tok_grid_info;
     // Compression acts on the complete block, including when the simulation grids only part of it.
     double lo = block->arc_frac_valid ? block->block_theta_lo : geometry_inp->geo_grid.lower[2];
@@ -840,6 +878,9 @@ tok_geometry_new_trial(struct gkyl_gk_geometry_inp *geometry_inp, struct tok_wal
     uniform_inp.tok_grid_info.relaxed_xptcut_optimizer_trial = false;
     uniform_inp.tok_grid_info.relaxed_xptcut_trial_status = 0;
     gk_geom_3d = gk_geometry_tok_init(&uniform_inp, true, trial);
+    if (!gk_geom_3d) {
+      return NULL;
+    }
     gk_geometry_set_position_map_bmag(&uniform_inp, gk_geom_3d);
     gkyl_gk_geometry_release(gk_geom_3d);
   }

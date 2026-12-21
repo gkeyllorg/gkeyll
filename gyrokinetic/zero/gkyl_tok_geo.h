@@ -188,30 +188,32 @@ struct gkyl_tok_geo {
 // Inputs to create a new GK geometry creation object
 
 enum gkyl_tok_geo_xptcut_trial_failure {
-  GKYL_XPTCUT_TRIAL_OK = 0,
-  GKYL_XPTCUT_TRIAL_INVALID_PARAMETER,
-  GKYL_XPTCUT_TRIAL_CONTOUR,
-  GKYL_XPTCUT_TRIAL_BRANCH,
-  GKYL_XPTCUT_TRIAL_TRACE_ORDERING,
-  GKYL_XPTCUT_TRIAL_NONFINITE_MAP,
-  GKYL_XPTCUT_TRIAL_CELL_JACOBIAN,
-  GKYL_XPTCUT_TRIAL_METRIC_JACOBIAN,
-  GKYL_XPTCUT_TRIAL_REMOTE_FAILURE
+  GKYL_XPTCUT_TRIAL_OK = 0, // No trial failure has been recorded.
+  GKYL_XPTCUT_TRIAL_INVALID_PARAMETER, // Invalid trial input or unavailable equilibrium.
+  GKYL_XPTCUT_TRIAL_CONTOUR, // Flux-contour tracking or displacement bounds failed.
+  GKYL_XPTCUT_TRIAL_BRANCH, // Displacement selected a different contour branch.
+  GKYL_XPTCUT_TRIAL_TRACE_ORDERING, // Trace points lost their required ordering.
+  GKYL_XPTCUT_TRIAL_NONFINITE_MAP, // A required map sample or metric input is nonfinite or invalid.
+  GKYL_XPTCUT_TRIAL_CELL_JACOBIAN, // Sampled cell determinant is degenerate or has invalid orientation.
+  GKYL_XPTCUT_TRIAL_METRIC_JACOBIAN, // Production metric determinant or derived metric is invalid.
+  GKYL_XPTCUT_TRIAL_REMOTE_FAILURE, // Block-rank agreement failed without a more specific local reason.
+  GKYL_XPTCUT_TRIAL_OPOINT // The requested physical region failed deferred O-point validation.
 };
 
 // Status shared by one diagnostic optimizer trial and the mapping/metric
 // builders. Applications should leave the corresponding trial pointer unset.
 struct gkyl_tok_geo_xptcut_trial_status {
-  bool contour_valid;
-  bool branch_valid;
-  bool trace_ordering_valid;
-  bool finite_map_valid;
-  bool cell_jacobian_valid;
-  bool jacobian_valid;
-  int jacobian_sign;
-  int first_failure_reason;
-  double max_realized_displacement;
-  double min_cell_jacobian_margin;
+  bool contour_valid; // Contour tracking and displacement-bound checks passed.
+  bool branch_valid; // Displaced points remain on the intended contour branch.
+  bool trace_ordering_valid; // Traced points preserve their required order.
+  bool finite_map_valid; // Required map samples and metric prerequisites are finite and valid.
+  bool cell_jacobian_valid; // Sampled cell determinants pass magnitude and orientation guards.
+  bool jacobian_valid; // Production metric determinants and derived quantities are valid.
+  int jacobian_sign; // Accepted determinant orientation; zero until established.
+  int first_failure_reason; // First local failure enum value, or a failure propagated from another rank.
+  double max_realized_displacement; // Largest measured displacement along a flux contour [m].
+  double
+    min_cell_jacobian_margin; // Smallest determinant magnitude divided by its tangent-norm scale.
 };
 
 // Inputs to create geometry for a specific computational grid

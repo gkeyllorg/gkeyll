@@ -223,6 +223,7 @@ tok_xptcut_trial_reject(
       break;
     case GKYL_XPTCUT_TRIAL_INVALID_PARAMETER:
     case GKYL_XPTCUT_TRIAL_REMOTE_FAILURE:
+    case GKYL_XPTCUT_TRIAL_OPOINT:
     case GKYL_XPTCUT_TRIAL_OK:
       break;
   }
@@ -656,68 +657,69 @@ tok_fixed_edge_point(
 }
 
 enum tok_ext_endpoint_kind {
-  TOK_EXT_XPT_RAY,
-  TOK_EXT_PLATE,
-  // Half-domain MID/CORE blocks stop at the midplane symmetry plane rather
-  // than at the far X point, so their topology needs an endpoint that is
-  // neither a ray nor a material surface: the point where this psi contour
-  // meets Z = zmaxis on the given side.
-  TOK_EXT_MIDPLANE
+  TOK_EXT_XPT_RAY, // Intersection with a ray associated with an X-point cut.
+  TOK_EXT_PLATE, // Intersection with a plate callback or fixed-height boundary.
+  TOK_EXT_MIDPLANE // Intersection with Z = zmaxis on the specified radial side.
 };
 
-enum tok_ext_xpoint { TOK_EXT_LOWER_XPT, TOK_EXT_UPPER_XPT };
+enum tok_ext_xpoint {
+  TOK_EXT_LOWER_XPT, // Lower X-point defining the endpoint ray.
+  TOK_EXT_UPPER_XPT // Upper X-point defining the endpoint ray.
+};
 
-enum tok_ext_sector { TOK_EXT_CORE, TOK_EXT_PF, TOK_EXT_SOL_OUT, TOK_EXT_SOL_IN };
+enum tok_ext_sector {
+  TOK_EXT_CORE, // Closed-flux region on the core side of the separatrix.
+  TOK_EXT_PF, // Private-flux region between divertor legs.
+  TOK_EXT_SOL_OUT, // Outboard scrape-off-layer region.
+  TOK_EXT_SOL_IN // Inboard scrape-off-layer region.
+};
 
-enum tok_ext_plate_slot { TOK_EXT_PLATE_LOWER, TOK_EXT_PLATE_UPPER };
+enum tok_ext_plate_slot {
+  TOK_EXT_PLATE_LOWER, // Select the declared lower plate callback.
+  TOK_EXT_PLATE_UPPER // Select the declared upper plate callback.
+};
 
 enum tok_ext_fixed_z_slot {
-  TOK_EXT_ZMIN,
-  TOK_EXT_ZMAX,
-  TOK_EXT_ZMIN_LEFT,
-  TOK_EXT_ZMIN_RIGHT,
-  TOK_EXT_ZMAX_LEFT,
-  TOK_EXT_ZMAX_RIGHT
+  TOK_EXT_ZMIN, // Select the general lower height zmin.
+  TOK_EXT_ZMAX, // Select the general upper height zmax.
+  TOK_EXT_ZMIN_LEFT, // Select the lower inboard height zmin_left.
+  TOK_EXT_ZMIN_RIGHT, // Select the lower outboard height zmin_right.
+  TOK_EXT_ZMAX_LEFT, // Select the upper inboard height zmax_left.
+  TOK_EXT_ZMAX_RIGHT // Select the upper outboard height zmax_right.
 };
 
 enum tok_ext_route {
-  TOK_EXT_ROUTE_GENERIC,
-  TOK_EXT_ROUTE_OUTBOARD,
-  TOK_EXT_ROUTE_INBOARD,
-  TOK_EXT_ROUTE_VIA_UPPER,
-  TOK_EXT_ROUTE_CLOSED_CORE,
-  // Half of a closed core surface, cut at two X-point rays. See
-  // tok_ext_build_core_half_trace.
-  TOK_EXT_ROUTE_CORE_HALF
+  TOK_EXT_ROUTE_GENERIC, // Use the general endpoint-to-endpoint contour tracer.
+  TOK_EXT_ROUTE_OUTBOARD, // Follow the outboard contour branch.
+  TOK_EXT_ROUTE_INBOARD, // Follow the inboard contour branch.
+  TOK_EXT_ROUTE_VIA_UPPER, // Join contour branches through the upper turning point.
+  TOK_EXT_ROUTE_CLOSED_CORE, // Trace a full closed core contour.
+  TOK_EXT_ROUTE_CORE_HALF // Trace half a closed core contour between two X-point rays.
 };
 
 enum tok_ext_phi_reference {
-  TOK_EXT_PHI_LOWER,
-  TOK_EXT_PHI_UPPER,
-  TOK_EXT_PHI_OUTBOARD_MIDPLANE,
-  TOK_EXT_PHI_INBOARD_MIDPLANE
+  TOK_EXT_PHI_LOWER, // Reference toroidal phase to the lower endpoint.
+  TOK_EXT_PHI_UPPER, // Reference toroidal phase to the upper endpoint.
+  TOK_EXT_PHI_OUTBOARD_MIDPLANE, // Reference toroidal phase to the outboard magnetic midplane.
+  TOK_EXT_PHI_INBOARD_MIDPLANE // Reference toroidal phase to the inboard magnetic midplane.
 };
 
 struct tok_ext_endpoint {
-  enum tok_ext_endpoint_kind kind;
-  enum tok_ext_xpoint xpoint;
-  enum tok_ext_sector sector;
-  enum tok_ext_plate_slot plate_slot;
-  enum tok_ext_fixed_z_slot fixed_z_slot;
-  // TOK_EXT_MIDPLANE only. CORE_R and CORE_L share a sector but sit on
-  // opposite sides, so the side cannot be derived from `sector`.
-  bool midplane_outboard;
+  enum tok_ext_endpoint_kind kind; // Geometric rule locating this endpoint.
+  enum tok_ext_xpoint xpoint; // X-point used when kind is TOK_EXT_XPT_RAY.
+  enum tok_ext_sector sector; // Flux region selecting the endpoint's X-point ray.
+  enum tok_ext_plate_slot plate_slot; // Plate callback used when kind is TOK_EXT_PLATE.
+  enum tok_ext_fixed_z_slot fixed_z_slot; // Fixed height used when no plate callback is specified.
+  bool midplane_outboard; // For TOK_EXT_MIDPLANE, choose the outboard rather than inboard root.
 };
 
 struct tok_ext_topology {
-  struct tok_ext_endpoint lower, upper;
-  enum tok_ext_route route;
-  enum tok_ext_phi_reference phi_reference;
-  bool closed;
-  // Both ends of this block are X-point rays on one closed surface, so its
-  // two halves share both endpoints and the seed cannot name the branch:
-  // only the block itself can. See tok_ext_z_branch_points.
-  bool seed_names_side;
+  struct tok_ext_endpoint lower; // First endpoint in the topology's reference ordering.
+  struct tok_ext_endpoint upper; // Last endpoint in the topology's reference ordering.
+  enum tok_ext_route route; // Contour route connecting the endpoints.
+  enum tok_ext_phi_reference phi_reference; // Location anchoring the toroidal phase.
+  bool closed; // The block covers a complete closed contour with coincident endpoints.
+  bool seed_names_side; // Shared ray endpoints require the block's side to select the initial branch.
 };
 
 static struct tok_ext_endpoint

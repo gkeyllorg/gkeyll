@@ -68,7 +68,7 @@ struct tok_wall_trial;
  * @param inp Geometry and equilibrium inputs.
  * @param optimize_map Optimize the position map; false preserves an established map.
  * @param trial Borrowed active trial context; NULL keeps ordinary hard guards.
- * @return Owned augmented geometry.
+ * @return Owned augmented geometry, or NULL after a recoverable disposable refusal.
  */
 struct gk_geometry *gk_geometry_tok_init(
   struct gkyl_gk_geometry_inp *inp, bool optimize_map, struct tok_wall_trial *trial

@@ -217,23 +217,9 @@ xpt_optimize_make_pair(const struct gkyl_gyrokinetic_multib_app *app, int bid, i
     }
     conforming = conforming && bgi->cells[td] == partner_bgi->cells[td];
   }
-  // Negative orientation reverses the radial index of the partner cell
-  // in-place (see xpt_optimize_measure_pair); that reversed cell is only
-  // guaranteed to be locally addressable when neither block is radially
-  // decomposed across ranks, so require cuts[0]==1 on both sides rather
-  // than attempt cross-rank addressing here. Theta decomposition
-  // (cuts[1] != 1) is excluded too: xpt_optimize_measure_pair packs each
-  // rank's own local skin range directly into a full-block-sized side[]
-  // array without an intra-block sync first, so when the X-point cut-adjacent
-  // skin cells and this rank's ghost cells are owned by different ranks
-  // the samples are silently incomplete -- confirmed by a two-rank
-  // regression run with cuts=(1,2), which produced
-  // incomplete_interface/fixed_interface_changed on every candidate
-  // (including the always-should-succeed zero-coefficient one) even though
-  // the same mesh with cuts=(1,1) and blocks split one-per-rank applies
-  // correctly. See "regression coverage" commit for the reproduction.
-  bool supported_decomp = bgi->cuts[0] == 1 && partner_bgi->cuts[0] == 1 && bgi->cuts[1] == 1 &&
-                          partner_bgi->cuts[1] == 1;
+  // Radial reversal requires each complete radial row on one rank. Parallel
+  // partitions are supported: only physical X-point cut owners pack/measure it.
+  bool supported_decomp = bgi->cuts[0] == 1 && partner_bgi->cuts[0] == 1;
   if (cdim != 2 || !conforming || !supported_decomp) {
     pair.reject_reason = XPT_OPT_UNSUPPORTED_CONFIGURATION;
     return pair;
@@ -557,6 +543,11 @@ xpt_optimize_check_local_block(
       if (d == 1 && edge == xptcut_edge) {
         continue;
       }
+      bool physical_edge = edge == 0 ? baseline->local.lower[d] == baseline->global.lower[d] :
+                                       baseline->local.upper[d] == baseline->global.upper[d];
+      if (!physical_edge) {
+        continue;
+      }
       int edge_idx = edge == 0 ? range->lower[d] : range->upper[d];
       struct gkyl_range_iter iter;
       gkyl_range_iter_init(&iter, range);
@@ -612,7 +603,9 @@ xpt_optimize_check_local_block(
   // straight-map direction at every adjacent p1 surface node.
   const struct gkyl_range *xptcut_range = &baseline->gk_geom->nrange_surf[1];
   int theta_idx = xptcut_edge == 0 ? xptcut_range->lower[1] : xptcut_range->upper[1];
-  for (int ip = xptcut_range->lower[0]; ip < xptcut_range->upper[0]; ++ip) {
+  bool owns_xptcut = xptcut_edge == 0 ? baseline->local.lower[1] == baseline->global.lower[1] :
+                                        baseline->local.upper[1] == baseline->global.upper[1];
+  for (int ip = xptcut_range->lower[0]; owns_xptcut && ip < xptcut_range->upper[0]; ++ip) {
     int idx0[2] = {ip, theta_idx}, idx1[2] = {ip + 1, theta_idx};
     const double *b0 = gkyl_array_cfetch(
       baseline->gk_geom->geo_surf[1].mc2p_nodal_fd, gkyl_range_idx(xptcut_range, idx0)
@@ -791,7 +784,9 @@ xpt_optimize_measure_pair(
                                                  &sbapp->local_upper_ghost[1];
     struct gkyl_range_iter iter;
     gkyl_range_iter_init(&iter, ghost);
-    while (gkyl_range_iter_next(&iter)) {
+    bool owns_xptcut = edge == 0 ? sbapp->local.lower[1] == sbapp->global.lower[1] :
+                                   sbapp->local.upper[1] == sbapp->global.upper[1];
+    while (owns_xptcut && gkyl_range_iter_next(&iter)) {
       int skin_idx[2] = {iter.idx[0], iter.idx[1]};
       skin_idx[1] += edge == 0 ? 1 : -1;
       const double *local_packed =
@@ -876,6 +871,34 @@ xpt_optimize_status_valid(const struct gkyl_tok_geo_xptcut_trial_status *status)
 }
 
 /**
+ * Prepare a borrowed-status input for one disposable X-point cut candidate.
+ *
+ * @param base Baseline block declaration, left unchanged.
+ * @param coefficient Requested displacement coefficient [m].
+ * @param bound Maximum displacement magnitude [m].
+ * @param status Caller-owned status, alive until construction and checks finish.
+ * @return Independent block input with trial flags enabled and file output disabled.
+ */
+static struct gkyl_gk_block_geom_info
+xpt_optimize_trial_input(
+  const struct gkyl_gk_block_geom_info *base, double coefficient, double bound,
+  struct gkyl_tok_geo_xptcut_trial_status *status
+)
+{
+  struct gkyl_gk_block_geom_info input = *base;
+  struct gkyl_tok_geo_grid_inp *grid = &input.geometry.tok_grid_info;
+  grid->relaxed_xptcut = true;
+  grid->relaxed_xptcut_sweep = true;
+  grid->relaxed_xptcut_delta_s_coeff = coefficient;
+  grid->relaxed_xptcut_delta_s_bound = bound;
+  grid->relaxed_xptcut_optimize = false;
+  grid->relaxed_xptcut_optimizer_trial = true;
+  grid->relaxed_xptcut_trial_status = status;
+  input.geometry.write_diagnostics = false;
+  return input;
+}
+
+/**
  * Construct, validate and release disposable apps for one X-point cut coefficient.
  *
  * @param mbinp Borrowed multiblock input.
@@ -946,26 +969,23 @@ xpt_optimize_evaluate_candidate(
     }
     const struct gkyl_gk_block_geom_info *base_bgi =
       gkyl_gk_block_geom_get_block(app->gk_block_geom, bid);
-    struct gkyl_gk_block_geom_info trial_bgi = *base_bgi;
-    struct gkyl_tok_geo_grid_inp *trial_inp = &trial_bgi.geometry.tok_grid_info;
-    trial_inp->relaxed_xptcut = true;
-    trial_inp->relaxed_xptcut_sweep = true;
-    trial_inp->relaxed_xptcut_delta_s_coeff = coefficient;
-    trial_inp->relaxed_xptcut_delta_s_bound = pair->bound;
-    trial_inp->relaxed_xptcut_optimize = false;
-    trial_inp->relaxed_xptcut_optimizer_trial = true;
-    trial_inp->relaxed_xptcut_trial_status = &status[pair_side];
+    struct gkyl_gk_block_geom_info trial_bgi =
+      xpt_optimize_trial_input(base_bgi, coefficient, pair->bound, &status[pair_side]);
     trial_apps[b] =
       gyrokinetic_multib_app_new_geom_from_block(mbinp, bid, app, &trial_bgi, false, NULL);
     owned[b] = true;
 
-    bool status_valid = xpt_optimize_status_valid(&status[pair_side]);
+    bool status_valid = trial_apps[b] && xpt_optimize_status_valid(&status[pair_side]);
     local_mapping_failed = local_mapping_failed || !status_valid;
     local_failure_reason = GKYL_MAX2(local_failure_reason, status[pair_side].first_failure_reason);
     local_max_displacement =
       fmax(local_max_displacement, status[pair_side].max_realized_displacement);
     local_min_margin = fmin(local_min_margin, status[pair_side].min_cell_jacobian_margin);
 
+    // Never inspect the geometry of a rejected or incomplete disposable construction.
+    if (!status_valid) {
+      continue;
+    }
     struct xpt_optimize_local_guard guard = xpt_optimize_check_local_block(
       app->singleb_apps[b], trial_apps[b], pair->edge[pair_side], coefficient
     );
@@ -1374,24 +1394,21 @@ xpt_optimize_apply_selection(
     }
     const struct gkyl_gk_block_geom_info *base_bgi =
       gkyl_gk_block_geom_get_block(app->gk_block_geom, bid);
-    struct gkyl_gk_block_geom_info production_bgi = *base_bgi;
-    struct gkyl_tok_geo_grid_inp *production_inp = &production_bgi.geometry.tok_grid_info;
-    production_inp->relaxed_xptcut = true;
-    production_inp->relaxed_xptcut_sweep = true;
-    production_inp->relaxed_xptcut_delta_s_coeff = coefficient;
-    production_inp->relaxed_xptcut_delta_s_bound = pair->bound;
-    production_inp->relaxed_xptcut_optimize = false;
-    production_inp->relaxed_xptcut_optimizer_trial = true;
-    production_inp->relaxed_xptcut_trial_status = &status[pair_side];
+    struct gkyl_gk_block_geom_info production_bgi =
+      xpt_optimize_trial_input(base_bgi, coefficient, pair->bound, &status[pair_side]);
     candidate_apps[b] =
       gyrokinetic_multib_app_new_geom_from_block(mbinp, bid, app, &production_bgi, false, NULL);
     owned[b] = true;
 
-    bool status_valid = xpt_optimize_status_valid(&status[pair_side]);
+    bool status_valid = candidate_apps[b] && xpt_optimize_status_valid(&status[pair_side]);
     local_mapping_failed = local_mapping_failed || !status_valid;
     local_max_displacement =
       fmax(local_max_displacement, status[pair_side].max_realized_displacement);
 
+    // Never inspect the geometry of a rejected or incomplete disposable construction.
+    if (!status_valid) {
+      continue;
+    }
     struct xpt_optimize_local_guard guard = xpt_optimize_check_local_block(
       app->singleb_apps[b], candidate_apps[b], pair->edge[pair_side], coefficient
     );
@@ -1617,6 +1634,22 @@ gyrokinetic_xptcut_optimize(
       efit_inp.use_gpu = false;
       efit[b] = gkyl_efit_new(&efit_inp);
     }
+  }
+
+  int64_t failed = 0, any_failed = 0;
+  for (int b = 0; b < mbapp->num_local_blocks; ++b) {
+    const struct gkyl_gk_block_geom_info *bgi =
+      gkyl_gk_block_geom_get_block(mbapp->gk_block_geom, mbapp->local_blocks[b]);
+    failed |= bgi->geometry.geometry_id == GKYL_GEOMETRY_TOKAMAK && !efit[b];
+  }
+  gkyl_comm_allreduce_host(mbapp->comm, GKYL_INT_64, GKYL_MAX, 1, &failed, &any_failed);
+  if (any_failed) {
+    for (int b = 0; b < mbapp->num_local_blocks; ++b) {
+      if (efit[b]) {
+        gkyl_efit_release(efit[b]);
+      }
+    }
+    gkyl_exit("X-point cut optimization could not construct an equilibrium.");
   }
 
   bool diagnostics = gyrokinetic_multib_diag_any(mbapp), first_pair = true;

@@ -5440,6 +5440,42 @@ test_tok_sheared_jacobian_ho(void)
 }
 
 // Disposable trials obey the production sign and finite-value checks without aborting.
+// Only production-consumed stencil samples must be finite; unavailable slots remain NaN.
+static void
+test_tok_trial_stencil_ho(void)
+{
+  for (int side = -1; side <= 1; ++side) {
+    TEST_CASE_("radial side %d", side);
+    double map[39];
+    for (int n = 0; n < 39; ++n) {
+      map[n] = gkyl_get_dnan();
+    }
+    int offsets[] = {0, side < 0 ? 6 : 3, side < 0 ? 12 : side > 0 ? 9 : 6};
+
+    // Populate exactly the central point and the two radial samples the stencil needs.
+    for (int k = 0; k < 3; ++k) {
+      for (int c = 0; c < 3; ++c) {
+        map[offsets[k] + c] = c == 0 ? 2.0 : 0.0;
+      }
+    }
+    TEST_CHECK(calc_metric_rz_map_finite(map, side));
+
+    // Every consumed coordinate, including toroidal phase, must reject NaN and infinity.
+    for (int k = 0; k < 3; ++k) {
+      for (int c = 0; c < 3; ++c) {
+        int slot = offsets[k] + c;
+        double saved = map[slot];
+        for (int inf = 0; inf < 2; ++inf) {
+          uint64_t bits = inf ? UINT64_C(0x7ff0000000000000) : UINT64_C(0x7ff8000000000001);
+          memcpy(&map[slot], &bits, sizeof bits);
+          TEST_CHECK(!calc_metric_rz_map_finite(map, side));
+        }
+        map[slot] = saved;
+      }
+    }
+  }
+}
+
 static void
 test_tok_trial_jacobian_ho(void)
 {
@@ -5650,6 +5686,7 @@ TEST_LIST = {
   {"test_tok_plate_coverage_ho", test_tok_plate_coverage_ho},
   {"test_tok_optional_closed_core_ho", test_tok_optional_closed_core_ho},
   {"test_tok_optional_relative_theta_ho", test_tok_optional_relative_theta_ho},
+  {"test_tok_trial_stencil_ho", test_tok_trial_stencil_ho},
   {"test_tok_trial_jacobian_ho", test_tok_trial_jacobian_ho},
 #ifdef GKYL_HAVE_CUDA
   {"test_tok_signed_face_jacobian_dev", test_tok_signed_face_jacobian_dev},

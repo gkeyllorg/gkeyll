@@ -440,6 +440,29 @@ fail:
   return false;
 }
 
+/**
+ * Release initialization resources when disposable geometry construction refuses.
+ *
+ * @param app Partially initialized app; no geometry, DG geometry or solver arrays are owned yet.
+ */
+static void
+gyrokinetic_app_release_geom_setup(gkyl_gyrokinetic_app *app)
+{
+  gkyl_position_map_release(app->position_map);
+  for (int d = 0; d < app->cdim; ++d) {
+    gkyl_rect_decomp_release(app->decomp_plane[d]);
+    gkyl_comm_release(app->comm_plane[d]);
+    gkyl_rect_decomp_release(app->decomp_line[d]);
+    gkyl_comm_release(app->comm_line[d]);
+  }
+  gkyl_comm_release(app->comm);
+  gkyl_rect_decomp_release(app->decomp);
+  if (app->use_gpu) {
+    gkyl_cu_free(app->basis_on_dev);
+  }
+  gkyl_free(app);
+}
+
 gkyl_gyrokinetic_app *
 gyrokinetic_app_new_geom(
   struct gkyl_gk *gk, bool is_multib, bool write_geometry, struct tok_wall_trial *trial
@@ -797,6 +820,11 @@ gyrokinetic_app_new_geom(
       break;
   }
 
+  if (!gk_geom_3d) {
+    gyrokinetic_app_release_geom_setup(app);
+    return NULL;
+  }
+
   if (geometry_inp.geometry_id != GKYL_GEOMETRY_FROMFILE) {
     // Deflate geometry if necessary.
     if (app->cdim < 3) {
@@ -811,6 +839,10 @@ gyrokinetic_app_new_geom(
   }
 
   gkyl_gk_geometry_release(gk_geom_3d); // Release temporary 3d geometry.
+  if (!app->gk_geom) {
+    gyrokinetic_app_release_geom_setup(app);
+    return NULL;
+  }
 
   // Twist-shift BCs get their shift either from the user or from mapc2p/tokamak geometry.
   bool has_ts_shift =
@@ -5437,6 +5469,9 @@ gkyl_gyrokinetic_app_cout(const gkyl_gyrokinetic_app *app, FILE *fp, const char 
 void
 gkyl_gyrokinetic_app_release_geom(gkyl_gyrokinetic_app *app)
 {
+  if (!app) {
+    return;
+  }
   bool has_delta_ts_x = app->cdim == 3 && (app->gk_geom->geometry_id == GKYL_GEOMETRY_TOKAMAK ||
                                            (app->gk_geom->geometry_id == GKYL_GEOMETRY_MAPC2P &&
                                             (app->delta_ts_x_lo || app->delta_ts_x_up)));

@@ -1968,7 +1968,7 @@ struct tok_wall_trial;
  * @param is_multib True only for a child created by the multiblock app.
  * @param write_geometry Write geometry files after construction.
  * @param trial Borrowed disposable wall-trial context; NULL for ordinary construction.
- * @return App with initialized geometry.
+ * @return App with initialized geometry, or NULL after a recoverable disposable refusal.
  */
 gkyl_gyrokinetic_app *gyrokinetic_app_new_geom(
   struct gkyl_gk *gk, bool is_multib, bool write_geometry, struct tok_wall_trial *trial
