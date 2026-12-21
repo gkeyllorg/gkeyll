@@ -33,13 +33,35 @@ shift_map(double t, const double *xn, double *out, void *ctx)
   out[0] = xn[0] + *(const double *)ctx;
 }
 
-// Terminate a passing child at the first communicator access. This bounds the
-// fixture without relying on a NULL dereference or masking a sanitizer error.
+// Terminate a passing child after preflight and its serial failure agreement.
+// This bounds the fixture without relying on a NULL dereference.
 static int
 stop_at_rank(struct gkyl_comm *comm, int *rank)
 {
-  fflush(stderr);
+  fflush(NULL);
   _exit(83);
+}
+
+/**
+ * Supply single-rank failure agreement without proceeding to construction.
+ *
+ * @param comm Sentinel communicator (unused).
+ * @param type Element type, expected to be int64.
+ * @param op Reduction operation, expected to be maximum.
+ * @param nelem Number of status elements.
+ * @param inp Local status.
+ * @param out Identical serial status.
+ * @return Zero on success.
+ */
+static int
+preflight_serial_agreement(
+  struct gkyl_comm *comm, enum gkyl_elem_type type, enum gkyl_array_op op, int nelem,
+  const void *inp, void *out
+)
+{
+  TEST_ASSERT(type == GKYL_INT_64 && op == GKYL_MAX);
+  memcpy(out, inp, nelem * sizeof(int64_t));
+  return 0;
 }
 
 static struct gkyl_gk_block_geom *
@@ -102,23 +124,26 @@ check_preflight(
   bool advisory
 )
 {
-  // Both constructors check material before accessing the communicator. The
-  // sentinel communicator stops a passing child at that boundary. Require
-  // both the preflight verdict and the expected clean termination.
+  // Both constructors finish material checks and failure agreement before
+  // querying the rank. Stop there and require the expected clean termination.
   for (int full = 0; full < 2; ++full) {
-    FILE *capture = tmpfile();
-    TEST_ASSERT(capture != NULL);
+    FILE *capture[] = {tmpfile(), tmpfile()};
+    TEST_ASSERT(capture[0] != NULL && capture[1] != NULL);
     fflush(NULL);
     pid_t pid = fork();
     TEST_ASSERT(pid >= 0);
     if (pid == 0) {
-      if (dup2(fileno(capture), STDERR_FILENO) < 0) {
+      if (dup2(fileno(capture[0]), STDOUT_FILENO) < 0 ||
+          dup2(fileno(capture[1]), STDERR_FILENO) < 0) {
         _exit(120);
       }
       signal(SIGSEGV, SIG_DFL);
       alarm(60);
       struct gkyl_gk_block_geom *bg = make_block(lo, hi, id, shift);
-      struct gkyl_comm_priv sentinel = {.get_rank = stop_at_rank};
+      struct gkyl_comm_priv sentinel = {
+        .get_rank = stop_at_rank,
+        .allreduce_host = preflight_serial_agreement,
+      };
       struct gkyl_gyrokinetic_multib inp = {
         .cdim = 2,
         .gk_block_geom = bg,
@@ -127,39 +152,49 @@ check_preflight(
       gkyl_gyrokinetic_multib_app *app = full ? gkyl_gyrokinetic_multib_app_new(&inp) :
                                                 gkyl_gyrokinetic_multib_app_new_geom(&inp);
       gkyl_gk_block_geom_release(bg);
+      fflush(NULL);
       _exit(app ? 121 : 0);
     }
+
     int status = 0;
     pid_t waited;
     do {
       waited = waitpid(pid, &status, 0);
     } while (waited < 0 && errno == EINTR);
     TEST_ASSERT(waited == pid);
-    char report[16384];
-    rewind(capture);
-    size_t len = fread(report, 1, sizeof(report) - 1, capture);
-    report[len] = '\0';
-    TEST_CHECK(!ferror(capture) && len < sizeof(report) - 1);
-    fclose(capture);
-    bool passed = strstr(report, "GKYL_MATERIAL_PREFLIGHT status=PASS\n") != NULL;
-    bool failed = strstr(report, "GKYL_MATERIAL_PREFLIGHT status=FAIL block=0\n") != NULL;
+    char report[2][16384];
+    for (int s = 0; s < 2; ++s) {
+      rewind(capture[s]);
+      size_t len = fread(report[s], 1, sizeof(report[s]) - 1, capture[s]);
+      report[s][len] = '\0';
+      TEST_CHECK(!ferror(capture[s]) && len < sizeof(report[s]) - 1);
+      fclose(capture[s]);
+    }
+
+    // Successful/advisory messages belong to stdout; refusal belongs to stderr.
+    const char *pass_text = "GKYL_MATERIAL_PREFLIGHT status=PASS\n";
+    const char *fail_text = "GKYL_MATERIAL_PREFLIGHT status=FAIL block=0\n";
+    bool passed = strstr(report[0], pass_text) != NULL;
+    bool failed = strstr(report[1], fail_text) != NULL;
     TEST_CHECK(passed == expected_pass && failed == !expected_pass);
     TEST_MSG(
-      "constructor=%s map=%d bounds=[%.6f,%.6f] expected=%s\n%s", full ? "full" : "geometry", id,
-      lo, hi, expected_pass ? "PASS" : "FAIL", report
+      "constructor=%s map=%d bounds=[%.6f,%.6f] expected=%s\nstdout:\n%s\nstderr:\n%s",
+      full ? "full" : "geometry", id, lo, hi, expected_pass ? "PASS" : "FAIL", report[0], report[1]
     );
-    TEST_CHECK((strstr(report, "reason=position_map_not_resolved_yet") != NULL) == advisory);
-    TEST_MSG("advisory=%d\n%s", advisory, report);
+    TEST_CHECK(strstr(report[1], pass_text) == NULL && strstr(report[0], fail_text) == NULL);
+    TEST_CHECK((strstr(report[0], "reason=position_map_not_resolved_yet") != NULL) == advisory);
+    TEST_MSG("advisory=%d\n%s", advisory, report[0]);
+    TEST_CHECK(strstr(report[1], "reason=position_map_not_resolved_yet") == NULL);
     TEST_CHECK(WIFEXITED(status) && WEXITSTATUS(status) == (expected_pass ? 83 : 0));
     TEST_MSG(
-      "PASS must reach the rank sentinel; rejection must return NULL first, status=%d\n%s", status,
-      report
+      "PASS must reach the rank sentinel; rejection must return NULL first, status=%d\n%s\n%s",
+      status, report[0], report[1]
     );
   }
 }
 
 static void
-test_plate_fixture(void)
+test_plate_fixture_ho(void)
 {
   struct gkyl_gk_block_geom *bg = make_block(0.155, 0.165, GKYL_PMAP_USER_INPUT, NULL);
   const struct gkyl_gk_block_geom_info *bi = gkyl_gk_block_geom_get_block(bg, 0);
@@ -178,7 +213,7 @@ test_plate_fixture(void)
 }
 
 static void
-test_mapped_rejection(void)
+test_mapped_rejection_ho(void)
 {
   double shift = 0.008;
   for (int id = GKYL_PMAP_USER_INPUT; id <= GKYL_PMAP_USER_INPUT_W_DERIVATIVE; ++id) {
@@ -187,7 +222,7 @@ test_mapped_rejection(void)
 }
 
 static void
-test_mapped_acceptance(void)
+test_mapped_acceptance_ho(void)
 {
   double shift = -0.008;
   for (int id = GKYL_PMAP_USER_INPUT; id <= GKYL_PMAP_USER_INPUT_W_DERIVATIVE; ++id) {
@@ -196,7 +231,7 @@ test_mapped_acceptance(void)
 }
 
 static void
-test_identity_controls(void)
+test_identity_controls_ho(void)
 {
   double shift = 0.0;
   check_preflight(0.155, 0.165, GKYL_PMAP_USER_INPUT, &shift, true, false);
@@ -205,7 +240,7 @@ test_identity_controls(void)
 }
 
 static void
-test_unresolved_maps_advisory(void)
+test_unresolved_maps_advisory_ho(void)
 {
   const enum gkyl_position_map_id ids[] = {
     GKYL_PMAP_CONSTANT_DB_POLYNOMIAL, GKYL_PMAP_CONSTANT_DB_NUMERIC, GKYL_PMAP_XPT_COMPRESSION
@@ -217,10 +252,10 @@ test_unresolved_maps_advisory(void)
 }
 
 TEST_LIST = {
-  {"plate_fixture", test_plate_fixture},
-  {"mapped_rejection", test_mapped_rejection},
-  {"mapped_acceptance", test_mapped_acceptance},
-  {"identity_controls", test_identity_controls},
-  {"unresolved_maps_advisory", test_unresolved_maps_advisory},
+  {"plate_fixture_ho", test_plate_fixture_ho},
+  {"mapped_rejection_ho", test_mapped_rejection_ho},
+  {"mapped_acceptance_ho", test_mapped_acceptance_ho},
+  {"identity_controls_ho", test_identity_controls_ho},
+  {"unresolved_maps_advisory_ho", test_unresolved_maps_advisory_ho},
   {NULL, NULL}
 };

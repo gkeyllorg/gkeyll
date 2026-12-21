@@ -47,30 +47,52 @@ make_pair(bool extended0, bool extended1)
   return make_pair_dir(0, extended0, extended1);
 }
 
-// Assert the machine-readable evidence emitted by the actual C entry point.
+/**
+ * Check preflight results and the stream used for the corresponding diagnostic.
+ *
+ * @param inp Multiblock declaration to check.
+ * @param expected Expected return value: one for success, zero for refusal.
+ * @param summary Diagnostic text expected only on stdout for success, stderr for refusal.
+ */
 static void
 check_preflight_report(const struct gkyl_gyrokinetic_multib *inp, int expected, const char *summary)
 {
-  FILE *capture = tmpfile();
-  TEST_ASSERT(capture != NULL);
-  fflush(stderr);
-  int saved_stderr = dup(STDERR_FILENO);
-  TEST_ASSERT(saved_stderr >= 0);
-  TEST_ASSERT(dup2(fileno(capture), STDERR_FILENO) >= 0);
-  int actual = gkyl_gyrokinetic_multib_app_geometry_preflight(inp);
-  fflush(stderr);
-  TEST_ASSERT(dup2(saved_stderr, STDERR_FILENO) >= 0);
-  close(saved_stderr);
+  // Keep the streams separate so the test enforces the verbosity/error policy.
+  FILE *streams[] = {stdout, stderr}, *capture[2];
+  int descriptors[] = {STDOUT_FILENO, STDERR_FILENO}, saved[2];
+  for (int s = 0; s < 2; ++s) {
+    capture[s] = tmpfile();
+    TEST_ASSERT(capture[s] != NULL);
+    fflush(streams[s]);
+    saved[s] = dup(descriptors[s]);
+    TEST_ASSERT(saved[s] >= 0);
+    TEST_ASSERT(dup2(fileno(capture[s]), descriptors[s]) >= 0);
+  }
 
-  char report[16384];
-  rewind(capture);
-  size_t len = fread(report, 1, sizeof(report) - 1, capture);
-  report[len] = '\0';
-  fclose(capture);
+  int actual = gkyl_gyrokinetic_multib_app_geometry_preflight(inp);
+
+  // Restore the test runner's output before reporting assertion failures.
+  char report[2][16384];
+  for (int s = 0; s < 2; ++s) {
+    fflush(streams[s]);
+    TEST_ASSERT(dup2(saved[s], descriptors[s]) >= 0);
+    close(saved[s]);
+    rewind(capture[s]);
+    size_t len = fread(report[s], 1, sizeof(report[s]) - 1, capture[s]);
+    report[s][len] = '\0';
+    fclose(capture[s]);
+  }
+
+  int selected = expected ? 0 : 1;
   TEST_CHECK(actual == expected);
-  TEST_MSG("preflight returned %d; expected %d\n%s", actual, expected, report);
-  TEST_CHECK(strstr(report, summary) != NULL);
-  TEST_MSG("missing summary: %s\nactual report: %s", summary, report);
+  TEST_MSG("preflight returned %d; expected %d\n%s", actual, expected, report[selected]);
+  TEST_CHECK(strstr(report[selected], summary) != NULL);
+  TEST_MSG(
+    "missing summary on %s: %s\nactual report: %s", expected ? "stdout" : "stderr", summary,
+    report[selected]
+  );
+  TEST_CHECK(strstr(report[1 - selected], summary) == NULL);
+  TEST_MSG("summary appeared on %s: %s", expected ? "stderr" : "stdout", summary);
 }
 
 static void

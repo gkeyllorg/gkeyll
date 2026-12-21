@@ -2728,7 +2728,14 @@ multib_diag_modal_write(
   return status;
 }
 
-// Collect the modal product and its inexpensive summaries from shared host data.
+/**
+ * Collect modal rescaling products and summaries on locally owned block edges.
+ *
+ * @param app Multiblock app with optional diagnostic requests.
+ * @param stream Optional JSON summary stream; NULL skips summaries, not array files.
+ * @param first Whether the next summary is the first JSON record; updated on output.
+ * @return Nonzero if any local modal report failed to write.
+ */
 static int
 multib_diag_modal_collect(gkyl_gyrokinetic_multib_app *app, FILE *stream, bool *first)
 {
@@ -2755,30 +2762,31 @@ multib_diag_modal_collect(gkyl_gyrokinetic_multib_app *app, FILE *stream, bool *
         gkyl_array_clear(raw, 0);
         gkyl_array_clear(product, 0);
         for (int edge = 0; edge < 2; ++edge) {
-          if (!multib_diag_enabled(app, bid, dir, edge)) {
+          bool on_block_edge = edge == 0 ? sb->local.lower[dir] == sb->global.lower[dir] :
+                                           sb->local.upper[dir] == sb->global.upper[dir];
+          if (!on_block_edge || !multib_diag_enabled(app, bid, dir, edge)) {
             continue;
           }
           const struct gkyl_range *range = edge ? &sb->local_upper_ghost[dir] :
                                                   &sb->local_lower_ghost[dir];
-          int offset = host->ncomp == 2 * nm && edge ? nm : 0;
           struct multib_diag_stats rs = {0}, raw_rs = {0}, us = {0}, qrs = {0}, ps = {0};
           struct gkyl_range_iter iter;
           gkyl_range_iter_init(&iter, range);
           while (gkyl_range_iter_next(&iter)) {
             int idx[GKYL_MAX_DIM];
             gkyl_copy_int_arr(cdim, iter.idx, idx);
-            idx[dir] += edge ? -1 : 1;
+            // Lower faces are in the lower skin; upper faces are in the upper ghost.
+            idx[dir] += edge ? 0 : 1;
             long loc = gkyl_range_idx(&sb->local_ext, iter.idx),
-                 skin = gkyl_range_idx(&sb->local_ext, idx);
-            const double *u = gkyl_array_cfetch(host, skin), *r = gkyl_array_cfetch(ratio, loc);
-            memcpy(gkyl_array_fetch(raw, loc), u + offset, nm * sizeof(double));
+                 face = gkyl_range_idx(&sb->local_ext, idx);
+            const double *u = gkyl_array_cfetch(host, face), *r = gkyl_array_cfetch(ratio, loc);
+            memcpy(gkyl_array_fetch(raw, loc), u, nm * sizeof(double));
             multib_diag_stats_add(&raw_rs, r[0]);
             multib_diag_stats_add(&rs, r[0] / one);
-            if (jacobgeo_ratio_diag_coeff_is_set(u[offset]) &&
-                jacobgeo_ratio_diag_coeff_is_set(r[0])) {
-              multib_diag_stats_add(&us, u[offset]);
+            if (jacobgeo_ratio_diag_coeff_is_set(u[0]) && jacobgeo_ratio_diag_coeff_is_set(r[0])) {
+              multib_diag_stats_add(&us, u[0]);
               multib_diag_stats_add(&qrs, r[0] / one);
-              multib_diag_stats_add(&ps, u[offset] * r[0] / one);
+              multib_diag_stats_add(&ps, u[0] * r[0] / one);
             }
           }
           gkyl_dg_mul_op_range(&sb->gk_geom->surf_basis, 0, product, 0, raw, 0, ratio, range);
@@ -5256,6 +5264,14 @@ gyrokinetic_multib_surf_quantity(const struct gk_geom_surf *geo_surf, const char
   return 0;
 }
 
+/**
+ * Pack lower and upper surface values into separate skin-cell component groups.
+ *
+ * @param app Multiblock app supplying the surface arrays.
+ * @param dir Surface-normal direction.
+ * @param quantity Name of the scalar surface quantity to pack.
+ * @param side Output arrays with twice the source component count, on the same device.
+ */
 static void
 gyrokinetic_multib_copy_surf_quantity_skin(
   gkyl_gyrokinetic_multib_app *app, int dir, const char *quantity, struct gkyl_array **side
@@ -5266,14 +5282,27 @@ gyrokinetic_multib_copy_surf_quantity_skin(
     const struct gk_geom_surf *geo_surf = &sbapp->gk_geom->geo_surf[dir];
     const struct gkyl_array *arr = gyrokinetic_multib_surf_quantity(geo_surf, quantity);
 
+    // Keep each endpoint in its own component group, even for a one-cell skin.
     gkyl_array_clear(side[b], 0.0);
-    gkyl_array_copy_range(side[b], arr, &sbapp->local_lower_skin[dir]);
+    gkyl_array_set_offset_ncoeff_range(
+      side[b], 1.0, arr, arr->ncomp, 0, arr->ncomp, &sbapp->local_upper_ghost[dir]
+    );
     gkyl_array_copy_range_to_range(
-      side[b], arr, &sbapp->local_upper_skin[dir], &sbapp->local_upper_ghost[dir]
+      side[b], side[b], &sbapp->local_upper_skin[dir], &sbapp->local_upper_ghost[dir]
+    );
+    gkyl_array_set_offset_ncoeff_range(
+      side[b], 1.0, arr, arr->ncomp, 0, 0, &sbapp->local_lower_skin[dir]
     );
   }
 }
 
+/**
+ * Exchange endpoint coefficients and report differences at owned block interfaces.
+ *
+ * @param app Multiblock app; all ranks participate in the exchanges.
+ * @param fp Optional rank-local JSON stream; NULL still participates in exchanges.
+ * @param first Whether the next entry is the first JSON record; updated on output.
+ */
 static void
 gyrokinetic_multib_app_write_interface_partner_diag(
   gkyl_gyrokinetic_multib_app *app, FILE *fp, bool *first
@@ -5292,7 +5321,7 @@ gyrokinetic_multib_app_write_interface_partner_diag(
         struct gkyl_gyrokinetic_app *sbapp = app->singleb_apps[b];
         const struct gkyl_array *arr =
           gyrokinetic_multib_surf_quantity(&sbapp->gk_geom->geo_surf[d], quantities[q]);
-        side[b] = mkarr(app->use_gpu, arr->ncomp, arr->size);
+        side[b] = mkarr(app->use_gpu, 2 * arr->ncomp, arr->size);
       }
 
       gyrokinetic_multib_copy_surf_quantity_skin(app, d, quantities[q], side);
@@ -5305,11 +5334,14 @@ gyrokinetic_multib_app_write_interface_partner_diag(
         struct gkyl_gyrokinetic_app *sbapp = app->singleb_apps[b];
         int bid = app->local_blocks[b];
         struct gkyl_array *side_ho = pointwise_host_copy(side[b]);
-        int ncomp = side_ho->ncomp;
+        int ncomp = side_ho->ncomp / 2;
 
         for (int e = 0; e < 2; ++e) {
           const struct gkyl_target_edge *partner = &app->block_topo->conn[bid].connections[d][e];
-          if (partner->edge == GKYL_PHYSICAL || !multib_diag_enabled(app, bid, d, e)) {
+          bool on_block_edge = e == 0 ? sbapp->local.lower[d] == sbapp->global.lower[d] :
+                                        sbapp->local.upper[d] == sbapp->global.upper[d];
+          if (!on_block_edge || partner->edge == GKYL_PHYSICAL ||
+              !multib_diag_enabled(app, bid, d, e)) {
             continue;
           }
 
@@ -5332,8 +5364,10 @@ gyrokinetic_multib_app_write_interface_partner_diag(
 
             long skin_loc = gkyl_range_idx(&sbapp->local_ext, skin_idx);
             long ghost_loc = gkyl_range_idx(&sbapp->local_ext, iter.idx);
-            const double *local_val = gkyl_array_cfetch(side_ho, skin_loc);
-            const double *partner_val = gkyl_array_cfetch(side_ho, ghost_loc);
+            const double *local_val =
+              (const double *)gkyl_array_cfetch(side_ho, skin_loc) + e * ncomp;
+            const double *partner_val = (const double *)gkyl_array_cfetch(side_ho, ghost_loc) +
+                                        oriented_edge_index(partner->edge) * ncomp;
 
             for (int k = 0; k < ncomp; ++k) {
               double lv = local_val[k], pv = partner_val[k];

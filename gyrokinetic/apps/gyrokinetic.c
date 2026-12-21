@@ -1739,8 +1739,13 @@ gyrokinetic_app_geometry_copy_and_write(
   return status;
 }
 
-// q is constant in the binormal and parallel directions. Rank zero owns the entire radial
-// grid because gyrokinetic only parallelizes along z.
+/**
+ * Write q on the radial grid in 2x/3x or the distributed theta grid at fixed flux in 1x.
+ *
+ * @param app App whose ranks collectively enter this writer.
+ * @param q_host Borrowed host copy of the volume-modal q profile.
+ * @return Local output status, or zero if no file is written on this rank.
+ */
 static int
 gyrokinetic_app_write_qsafety(gkyl_gyrokinetic_app *app, const struct gkyl_array *q_host)
 {
@@ -1749,36 +1754,46 @@ gyrokinetic_app_write_qsafety(gkyl_gyrokinetic_app *app, const struct gkyl_array
   }
   int rank;
   gkyl_comm_get_rank(app->comm, &rank);
-  if (rank != 0) {
+  if (app->cdim > 1 && rank != 0) {
     return 0;
   }
 
   struct gkyl_rect_grid grid;
-  gkyl_rect_grid_init(&grid, 1, app->grid.lower, app->grid.upper, app->grid.cells);
   struct gkyl_range range;
-  gkyl_range_init_from_shape(&range, 1, grid.cells);
   struct gkyl_basis basis;
-  gkyl_cart_modal_serendip(&basis, 1, app->basis.poly_order);
-  struct gkyl_array *profile = gkyl_array_new(GKYL_DOUBLE, basis.num_basis, range.volume);
-  gkyl_array_clear(profile, 0.0);
-  int nquad = basis.poly_order + 1;
-  int idx[GKYL_MAX_CDIM];
-  for (int d = 0; d < app->cdim; ++d) {
-    idx[d] = app->local.lower[d];
-  }
-  for (int cell = 0; cell < grid.cells[0]; ++cell) {
-    idx[0] = app->local.lower[0] + cell;
-    const double *coeff = gkyl_array_cfetch(q_host, gkyl_range_idx(&app->local, idx));
-    double *out = gkyl_array_fetch(profile, cell);
-    for (int node = 0; node < nquad; ++node) {
-      double eta[GKYL_MAX_CDIM] = {gkyl_gauss_ordinates[nquad][node]};
-      double qval = app->basis.eval_expand(eta, coeff), values[basis.num_basis];
-      basis.eval(eta, values);
-      for (int k = 0; k < basis.num_basis; ++k) {
-        out[k] += gkyl_gauss_weights[nquad][node] * qval * values[k];
+  struct gkyl_array *profile;
+  if (app->cdim == 1) {
+    // Retain the existing theta-grid layout, writing each rank's owned cells.
+    grid = app->grid;
+    range = app->local;
+    basis = app->basis;
+    profile = gkyl_array_acquire(q_host);
+  } else {
+    gkyl_rect_grid_init(&grid, 1, app->grid.lower, app->grid.upper, app->grid.cells);
+    gkyl_range_init_from_shape(&range, 1, grid.cells);
+    gkyl_cart_modal_serendip(&basis, 1, app->basis.poly_order);
+    profile = gkyl_array_new(GKYL_DOUBLE, basis.num_basis, range.volume);
+    gkyl_array_clear(profile, 0.0);
+    int nquad = basis.poly_order + 1;
+    int idx[GKYL_MAX_CDIM];
+    for (int d = 0; d < app->cdim; ++d) {
+      idx[d] = app->local.lower[d];
+    }
+    for (int cell = 0; cell < grid.cells[0]; ++cell) {
+      idx[0] = app->local.lower[0] + cell;
+      const double *coeff = gkyl_array_cfetch(q_host, gkyl_range_idx(&app->local, idx));
+      double *out = gkyl_array_fetch(profile, cell);
+      for (int node = 0; node < nquad; ++node) {
+        double eta[GKYL_MAX_CDIM] = {gkyl_gauss_ordinates[nquad][node]};
+        double qval = app->basis.eval_expand(eta, coeff), values[basis.num_basis];
+        basis.eval(eta, values);
+        for (int k = 0; k < basis.num_basis; ++k) {
+          out[k] += gkyl_gauss_weights[nquad][node] * qval * values[k];
+        }
       }
     }
   }
+
   struct gkyl_msgpack_map_elem extra[] = {
     {
       .key = "Description",
@@ -1794,7 +1809,9 @@ gyrokinetic_app_write_qsafety(gkyl_gyrokinetic_app *app, const struct gkyl_array
   struct gkyl_msgpack_data *meta = gkyl_msgpack_create_union(3, lengths, lists);
   gkyl_msgpack_map_elem_release(app->io_meta_dg_len, profile_meta);
   cstr name = cstr_from_fmt("%s-qsafety.gkyl", app->name);
-  int status = gkyl_grid_sub_array_write(&grid, &range, meta, profile, name.str);
+  int status = app->cdim == 1 ?
+                 gkyl_comm_array_write(app->comm, &grid, &range, meta, profile, name.str) :
+                 gkyl_grid_sub_array_write(&grid, &range, meta, profile, name.str);
   if (status) {
     fprintf(stderr, "Required geometry output failed: %s (status %d)\n", name.str, status);
   }

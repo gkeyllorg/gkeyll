@@ -4558,30 +4558,42 @@ tok_cache_upper_plate(double s, double *rz)
 }
 
 /**
- * Write an equilibrium with identical flux/grid data and a different toroidal field.
+ * Write a toroidal-field or poloidal-shape variant on the identical physical grid.
  *
  * @param source Original EQDSK filename.
  * @param target Output filename, owned by the test.
  * @param nr Number of radial EQDSK samples.
  * @param nz Number of vertical EQDSK samples.
+ * @param poloidal Perturb poloidal flux instead of scaling the toroidal field.
  */
 static void
-tok_write_field_variant(const char *source, const char *target, int nr, int nz)
+tok_write_field_variant(const char *source, const char *target, int nr, int nz, bool poloidal)
 {
   FILE *input = fopen(source, "r"), *output = fopen(target, "w");
   char header[256];
   TEST_ASSERT(input && output && fgets(header, sizeof header, input));
   fputs(header, output);
 
-  // Change B_axis and F, with consistent FF' and q scaling. Keep the poloidal
-  // flux samples, dimensions and vessel identical; no COCOS sign is changed.
-  int q_start = 20 + 4 * nr + nr * nz;
+  // Both variants retain the grid, vessel and declared axis/separatrix fluxes.
+  int psi_start = 20 + 4 * nr, q_start = psi_start + nr * nz;
+  double simag = 0, sibry = 0;
   for (int k = 0; k < q_start + nr; ++k) {
     double value;
     TEST_ASSERT(fscanf(input, "%lf", &value) == 1);
-    if (k == 9 || (k >= 20 && k < 20 + nr) || k >= q_start) {
+    if (k == 7) {
+      simag = value;
+    } else if (k == 8) {
+      sibry = value;
+    }
+    if (poloidal && k >= psi_start && k < q_start) {
+      // The bounded R factor changes contour shapes, not just their labels.
+      // Before interpolation it vanishes on the named axis and separatrix contours.
+      double radial = 2. * ((k - psi_start) % nr) / (nr - 1) - 1.;
+      value += 1e-3 * radial * (value - simag) * (value - sibry) / (sibry - simag);
+    } else if (!poloidal && (k == 9 || (k >= 20 && k < 20 + nr) || k >= q_start)) {
+      // Scale B_axis, F, q and FF' consistently without changing COCOS signs.
       value *= 1.1;
-    } else if (k >= 20 + 2 * nr && k < 20 + 3 * nr) {
+    } else if (!poloidal && k >= 20 + 2 * nr && k < 20 + 3 * nr) {
       value *= 1.1 * 1.1;
     }
     fprintf(output, "%.17e\n", value);
@@ -4701,18 +4713,42 @@ test_tok_optional_cache_lifetime_ho(void)
   int fd = mkstemp(path);
   TEST_ASSERT(fd >= 0);
   close(fd);
-  tok_write_field_variant(eq.filepath, path, tok->efit->nr, tok->efit->nz);
+  tok_write_field_variant(eq.filepath, path, tok->efit->nr, tok->efit->nz, false);
+  char poloidal_path[] = "/tmp/gkyl-cache-poloidal-XXXXXX";
+  fd = mkstemp(poloidal_path);
+  TEST_ASSERT(fd >= 0);
+  close(fd);
+  tok_write_field_variant(eq.filepath, poloidal_path, tok->efit->nr, tok->efit->nz, true);
   struct gkyl_efit_inp field_eq = eq;
   snprintf(field_eq.filepath, sizeof field_eq.filepath, "%s", path);
   struct gkyl_tok_geo *field_tok = gkyl_tok_geo_new(&field_eq, &block);
   TEST_CHECK(field_tok->efit->nr == tok->efit->nr && field_tok->efit->nz == tok->efit->nz);
   TEST_CHECK(field_tok->psisep == tok->psisep && field_tok->efit->simag == tok->efit->simag);
   gkyl_tok_geo_release(field_tok);
+
+  // Change source flux data without changing physical grid or declared flux bounds.
+  snprintf(field_eq.filepath, sizeof field_eq.filepath, "%s", poloidal_path);
+  field_tok = gkyl_tok_geo_new(&field_eq, &block);
+  TEST_CHECK(field_tok->efit->nr == tok->efit->nr && field_tok->efit->nz == tok->efit->nz);
+  TEST_CHECK(
+    field_tok->efit->simag == tok->efit->simag && field_tok->efit->sibry == tok->efit->sibry
+  );
+  for (int d = 0; d < 2; ++d) {
+    TEST_CHECK(field_tok->rzgrid.lower[d] == tok->rzgrid.lower[d]);
+    TEST_CHECK(field_tok->rzgrid.upper[d] == tok->rzgrid.upper[d]);
+  }
+  TEST_CHECK(
+    memcmp(
+      field_tok->efit->psizr_cubic->data, tok->efit->psizr_cubic->data,
+      tok->efit->psizr_cubic->size * tok->efit->psizr_cubic->esznc
+    ) != 0
+  );
+  gkyl_tok_geo_release(field_tok);
   gkyl_tok_geo_release(tok);
 
   for (int cubic = 0; cubic <= 1; ++cubic) {
     block.use_cubics = cubic;
-    for (int variant = 0; variant < 4; ++variant) {
+    for (int variant = 0; variant < 5; ++variant) {
       TEST_CASE_("cubic=%d variant=%d", cubic, variant);
       struct gkyl_efit_inp other_eq = eq;
       struct gkyl_tok_geo_grid_inp other = block;
@@ -4720,11 +4756,14 @@ test_tok_optional_cache_lifetime_ho(void)
       if (variant == 0) {
         snprintf(other_eq.filepath, sizeof other_eq.filepath, "%s", path);
       }
+      if (variant == 4) {
+        snprintf(other_eq.filepath, sizeof other_eq.filepath, "%s", poloidal_path);
+      }
       if (variant == 1) {
         other.plate_func_lower = tok_cache_lower_plate;
         other.plate_func_upper = tok_cache_upper_plate;
       }
-      if (variant >= 2) {
+      if (variant == 2 || variant == 3) {
         other.divertor_wall[0] =
           (struct gkyl_tok_geo_wall_target){variant == 2 ? 1 : 2, lower_segments};
         other.divertor_wall[1] = (struct gkyl_tok_geo_wall_target){1, upper_segments + 1};
@@ -4763,6 +4802,7 @@ test_tok_optional_cache_lifetime_ho(void)
     }
   }
   TEST_CHECK(unlink(path) == 0);
+  TEST_CHECK(unlink(poloidal_path) == 0);
 }
 
 // Compare full maps from callback continuation and active explicit wall targets.
