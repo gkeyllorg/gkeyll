@@ -476,6 +476,37 @@ test_hlld_fallback(void)
   }
 }
 
+// A reversal of the tangential field (its Roe average exactly zero): each Roe wave of two states
+// with the field and the velocity in the x-y plane stays in the plane, and the waves still sum to
+// the jump of the state.
+static void
+test_planar_reversal(void)
+{
+  double gas_gamma = 5.0 / 3.0;
+  double ql[9] = {1.0, 0.2, -0.1, 0.0, 0.0, 0.75, -0.4, 0.0, 0.0};
+  double qr[9] = {1.0, 0.3, 0.2, 0.0, 0.0, 0.75, 0.4, 0.0, 0.0};
+  const double *sides[2] = {ql, qr};
+  double *sides_w[2] = {ql, qr};
+  for (int k = 0; k < 2; ++k) {
+    const double *q = sides[k];
+    sides_w[k][4] = 1.0 / (gas_gamma - 1.0) + 0.5 * (q[1] * q[1] + q[2] * q[2]) / q[0] +
+                    0.5 * (q[5] * q[5] + q[6] * q[6]);
+  }
+  double waves[7 * 9], s[7];
+  gkyl_mhd_frame_roe_waves(gas_gamma, ql, qr, waves, s);
+  for (int k = 0; k < 7; ++k) {
+    TEST_CHECK(waves[9 * k + 3] == 0.0);
+    TEST_CHECK(waves[9 * k + 7] == 0.0);
+  }
+  for (int i = 0; i < 9; ++i) {
+    double sum = 0.0;
+    for (int k = 0; k < 7; ++k) {
+      sum += waves[9 * k + i];
+    }
+    TEST_CHECK(gkyl_compare(sum, qr[i] - ql[i], 1e-13));
+  }
+}
+
 TEST_LIST = {
   {"eigensystem", test_eigensystem},
   {"degenerate", test_degenerate},
@@ -487,6 +518,7 @@ TEST_LIST = {
   {"glm_energy", test_glm_energy},
   {"contact", test_contact},
   {"hlld_fallback", test_hlld_fallback},
+  {"planar_reversal", test_planar_reversal},
   {"upwind", test_upwind},
   {"rotation", test_rotation},
   {NULL, NULL}

@@ -55,7 +55,8 @@ wv_sr_mhd_init(const struct gkyl_wv_sr_mhd_inp *inp, struct wv_sr_mhd *sr)
   sr->eqn.num_diag = 10;
   sr->eqn.embed_geo = 0;
 
-  sr->glm = wv_mhd_glm_init(inp->divergence_constraint, inp->glm_ch, inp->glm_alpha);
+  sr->glm =
+    wv_mhd_glm_init(inp->divergence_constraint, inp->glm_ch, inp->glm_alpha, inp->glm_no_damping);
   sr->eos = sr_euler_eos_init(inp->eos, inp->gas_gamma, inp->vdim);
   sr->eos_dev = sr->eos;
   sr->synge_tables_dev = 0;

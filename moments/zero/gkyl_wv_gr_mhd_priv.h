@@ -127,6 +127,9 @@ struct wv_gr_mhd {
   struct wv_sr_mhd sr;
   enum gkyl_wv_gr_mhd_rp rp_type; // Riemann solver (that of the base is its SR MHD solver).
   enum gkyl_wv_excision_bc excision_bc; // Boundary condition of the surface of the masked cells.
+  // Riemann solver of rp_type in the frame of a face (gkyl_sr_mhd_frame.h), set with the wave
+  // functions (wv_gr_mhd_set_funcs).
+  sr_mhd_frame_riemann_t riemann_func;
 
   // Face of the next calls of the wave functions, set by gr_mhd_set_face_geom. It is state of the
   // object, on the host and in the device copy alike: device code that sets the face of the
@@ -273,14 +276,13 @@ gr_mhd_riemann_side(
       qrp[i] = qr[i] * rsq;
     }
   }
-  double smax =
-    is_low ?
-      gkyl_sr_mhd_frame_lax_full(
-        sr->glm.divb, &sr->eos, sr->glm.ch, &gr->face, qlp, qrp, waves, s, amdq, apdq
-      ) :
-      gkyl_sr_mhd_frame_riemann(
-        sr->rp_type, sr->glm.divb, &sr->eos, sr->glm.ch, &gr->face, qlp, qrp, waves, s, amdq, apdq
-      );
+  double smax = is_low ?
+                  gkyl_sr_mhd_frame_lax_full(
+                    sr->glm.divb, &sr->eos, sr->glm.ch, &gr->face, qlp, qrp, waves, s, amdq, apdq
+                  ) :
+                  gr->riemann_func(
+                    sr->glm.divb, &sr->eos, sr->glm.ch, &gr->face, qlp, qrp, waves, s, amdq, apdq
+                  );
   for (int i = 0; i < 9 * nw; ++i) {
     waves[i] *= sq;
   }
@@ -359,7 +361,7 @@ gr_mhd_waves_excision_held(
 }
 
 // Fluctuations of an object whose excision surface is an outflow boundary: recomputed from the
-// states (see sr_mhd_qfluct).
+// states (see sr_mhd_riemann_solver).
 GKYL_CU_DH static void
 gr_mhd_qfluct(
   const struct gkyl_wv_eqn *eqn, enum gkyl_wv_flux_type type, const double *ql, const double *qr,
@@ -551,6 +553,23 @@ wv_gr_mhd_set_funcs(struct wv_gr_mhd *gr)
 {
   struct gkyl_wv_eqn *eqn = &gr->sr.eqn;
   enum gkyl_wv_excision_bc excision_bc = gr->excision_bc;
+  switch (gr->rp_type) {
+    case WV_GR_MHD_RP_HLLD:
+      gr->riemann_func = gkyl_sr_mhd_frame_riemann_hlld;
+      break;
+
+    case WV_GR_MHD_RP_HLL:
+      gr->riemann_func = gkyl_sr_mhd_frame_riemann_hll;
+      break;
+
+    case WV_GR_MHD_RP_LAX:
+      gr->riemann_func = gkyl_sr_mhd_frame_riemann_lax;
+      break;
+
+    case WV_GR_MHD_RP_ROE:
+      gr->riemann_func = gkyl_sr_mhd_frame_riemann_roe;
+      break;
+  }
   eqn->waves_func = excision_bc == GKYL_WV_EXCISION_REFLECT    ? gr_mhd_waves_excision_wall :
                     excision_bc == GKYL_WV_EXCISION_FIXED_FUNC ? gr_mhd_waves_excision_held :
                                                                  gr_mhd_waves;

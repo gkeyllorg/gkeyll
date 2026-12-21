@@ -20,6 +20,7 @@ gkyl_dg_calc_mhd_vars_inew(const struct gkyl_dg_calc_mhd_vars_inp *inp)
   int cdim = inp->cbasis->ndim;
   up->to_nodal = mhd_vars_to_nodal_kernels[cdim - 1];
   up->to_modal = mhd_vars_to_modal_kernels[cdim - 1];
+  dg_calc_mhd_vars_set_funcs(up);
   up->flags = 0;
   GKYL_CLEAR_CU_ALLOC(up->flags);
   up->on_dev = up; // self-reference on host

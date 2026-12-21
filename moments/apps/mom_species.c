@@ -841,7 +841,7 @@ mhd_src_init(
     dxyz_min = fmin(dxyz_min, app->grid.dx[d]);
   }
   src->slvr =
-    gkyl_mhd_src_new((struct gkyl_mhd_src_inp){.equation = sp->equation, .dxyz_min = dxyz_min});
+    gkyl_mhd_src_inew(&(struct gkyl_mhd_src_inp){.equation = sp->equation, .dxyz_min = dxyz_min});
 }
 
 // update sources: 'nstrang' is 0 for the first Strang step and 1 for

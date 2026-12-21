@@ -787,6 +787,7 @@ static struct luaL_Reg eqn_tenmoment_ctor[] = {{"new", eqn_tenmoment_lw_new}, {0
 // .EightWaves, .None. With GLM, glmCh = 0 sets the correction speed each step to the largest MHD
 // speed of the domain, and glmAlpha is the damping of the correction potential. With GLM in 2D and
 // 3D use cflFrac <= 0.7 (the split update is unstable above; see gkyl_wv_mhd.h).
+// glmAlpha = 0.0 gives no damping (the default is 0.4).
 static int
 eqn_mhd_lw_new(lua_State *L)
 {
@@ -822,6 +823,7 @@ eqn_mhd_lw_new(lua_State *L)
     .rp_type = rp_type,
     .divergence_constraint = divb,
     .glm_alpha = glm_alpha,
+    .glm_no_damping = glm_alpha == 0.0,
     .glm_ch = glm_ch,
   });
   mhd_lw->has_nn = false;
@@ -854,6 +856,7 @@ static struct luaL_Reg eqn_mhd_ctor[] = {{"new", eqn_mhd_lw_new}, {0, 0}};
 // the correction speed each step to the largest MHD speed of the domain (glmCh <= 1 otherwise),
 // and glmAlpha is the damping of the correction potential (with GLM in 2D and 3D use
 // cflFrac <= 0.7). The state is [D, S_x, S_y, S_z, tau, B_x, B_y, B_z, psi].
+// glmAlpha = 0.0 gives no damping (the default is 0.4).
 static int
 eqn_sr_mhd_lw_new(lua_State *L)
 {
@@ -892,6 +895,7 @@ eqn_sr_mhd_lw_new(lua_State *L)
     .divergence_constraint = divb,
     .glm_ch = glm_ch,
     .glm_alpha = glm_alpha,
+    .glm_no_damping = glm_alpha == 0.0,
     .use_gpu = false,
   });
   sr_mhd_lw->has_nn = false;
@@ -1717,6 +1721,7 @@ static struct luaL_Reg eqn_gr_twofluid_tetrad_ctor[] = {
 // boundary), bcReflect (a perfectly conducting wall at rest in the coordinates) or bcFixedFunc (the
 // excised cells hold the initial condition). The state is sqrt(gamma) [D, S_x, S_y, S_z, tau, B^x,
 // B^y, B^z, psi], the momentum with its index down and the field with its index up.
+// glmAlpha = 0.0 gives no damping (the default is 0.4).
 static int
 eqn_gr_mhd_lw_new(lua_State *L)
 {
@@ -1754,6 +1759,7 @@ eqn_gr_mhd_lw_new(lua_State *L)
     .divergence_constraint = divb,
     .glm_ch = glm_ch,
     .glm_alpha = glm_alpha,
+    .glm_no_damping = glm_alpha == 0.0,
     .excision_bc = moment_lw_excision_bc(L, "GRMHD"),
     .use_gpu = false,
   });

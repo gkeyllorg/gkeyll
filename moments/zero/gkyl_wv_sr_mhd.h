@@ -44,8 +44,11 @@ struct gkyl_wv_sr_mhd_inp {
   // characteristic speed of the domain (gkyl_wv_mhd_set_glm_ch).
   double glm_ch;
   // GLM: damping of psi, alpha of Mignone & Tzeferacos (2010): psi decays by
-  // exp(-alpha c_h dt/dx_min) each step (0 to 1; zero for no damping; 0.4 is typical).
+  // exp(-alpha c_h dt/dx_min) each step (0 to 1). If zero, GKYL_MHD_GLM_ALPHA_DEFAULT.
   double glm_alpha;
+  // GLM: no damping of psi (the hyperbolic correction of Dedner et al. 2002; glm_alpha is not
+  // used).
+  bool glm_no_damping;
   bool use_gpu; // Whether the object lives on the device.
 };
 

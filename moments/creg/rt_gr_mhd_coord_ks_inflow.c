@@ -149,7 +149,7 @@ main(int argc, char **argv)
     .gas_gamma = ctx.gas_gamma,
     .rp_type = WV_GR_MHD_RP_LAX,
     .divergence_constraint = GKYL_MHD_DIVB_GLM,
-    .glm_alpha = 0.0,
+    .glm_no_damping = true,
   });
 
   struct gkyl_moment_species fluid = {

@@ -37,6 +37,9 @@ enum gkyl_wv_mhd_div_constraint {
   GKYL_MHD_DIVB_NONE // None: B_n has no flux and is averaged in the Riemann problem.
 };
 
+// Default damping of psi of the GLM cleaning (Newtonian, SR and GR MHD).
+#define GKYL_MHD_GLM_ALPHA_DEFAULT 0.4
+
 // Input of the MHD equation object.
 struct gkyl_wv_mhd_inp {
   double gas_gamma; // Adiabatic index.
@@ -47,8 +50,11 @@ struct gkyl_wv_mhd_inp {
   // speed of the domain (gkyl_wv_mhd_set_glm_ch).
   double glm_ch;
   // GLM: damping of psi, alpha of Mignone & Tzeferacos (2010): psi decays by
-  // exp(-alpha c_h dt/dx_min) each step (0 to 1; zero for no damping; 0.4 is typical).
+  // exp(-alpha c_h dt/dx_min) each step (0 to 1). If zero, GKYL_MHD_GLM_ALPHA_DEFAULT.
   double glm_alpha;
+  // GLM: no damping of psi (the hyperbolic correction of Dedner et al. 2002; glm_alpha is not
+  // used).
+  bool glm_no_damping;
   bool use_gpu; // Whether the object lives on the device.
 };
 
@@ -62,7 +68,7 @@ struct gkyl_wv_eqn *gkyl_wv_mhd_inew(const struct gkyl_wv_mhd_inp *inp);
 
 /**
  * Create a new MHD equation object with the Roe solver and GLM cleaning with the adaptive
- * correction speed and damping glm_alpha = 0.4.
+ * correction speed and the default damping.
  *
  * @param gas_gamma Adiabatic index.
  * @param mu0 Permeability of free space.

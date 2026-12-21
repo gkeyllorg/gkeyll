@@ -10,13 +10,14 @@
 // ion inertia lowers it by 3.1e-2, the displacement current by 1.2e-3); it tends to k v_A, the
 // frequency of the MHD wave of moments/creg/rt_mhd_cp_alfven_2d.c, as q_i / m_i grows and v_A / c
 // falls. Periodic box sqrt(5) x sqrt(5)/2 (one wavelength along x and along y), 128 x 64 cells, one
-// period, HLLC fluxes, cfl_frac 0.2, cleaning of the divergence of B (mag_error_speed_fact = 1).
+// period, HLLC fluxes, cfl_frac 0.95, cleaning of the divergence of B (mag_error_speed_fact = 1).
 //
-// Figures of merit (5916 steps): after one period the exact solution is the initial condition. The
+// Figures of merit (1246 steps): after one period the exact solution is the initial condition. The
 // wave field of the cell averages (its component along (-sin(alpha), cos(alpha), 0) plus i B_z) has
-// the amplitude 0.99278 of the initial one and the phase error 9.6e-3 rad (lagging); the L2
-// difference of the wave field from the initial one is 1.2e-2 of its norm, and the ion density
-// stays uniform to 1.2e-4. Lua twin: moments/luareg/rt_5m_cp_alfven_2d.lua.
+// the amplitude 0.93023 of the initial one and the phase error 7.5e-1 rad (lagging); the L2
+// difference of the wave field from the initial one is 7.1e-1 of its norm, and the ion density
+// stays uniform to 1.7e-3. With cfl_frac 0.2 on the same mesh the amplitude is 0.99278 of the
+// initial one and the phase error 9.6e-3 rad. Lua twin: moments/luareg/rt_5m_cp_alfven_2d.lua.
 
 #include <math.h>
 #include <stdio.h>
@@ -135,7 +136,7 @@ create_ctx(void)
   int Ny = 64; // Cell count (y-direction).
   double Lx = wavelength / cos_alpha; // Domain size (x-direction).
   double Ly = wavelength / sin_alpha; // Domain size (y-direction).
-  double cfl_frac = 0.2; // CFL coefficient.
+  double cfl_frac = 0.95; // CFL coefficient.
 
   double t_end = 1.0 * 2.0 * pi / omega; // Final simulation time (one period).
   int num_frames = 1; // Number of output frames.

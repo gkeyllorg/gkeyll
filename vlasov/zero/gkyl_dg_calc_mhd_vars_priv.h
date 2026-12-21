@@ -28,15 +28,28 @@ GKYL_CU_D static const mhd_vars_nodal_t mhd_vars_to_modal_kernels[3] = {
   dg_conf_nodal_conf_to_modal_3x_ser_p1
 };
 
+// Functions of the system of equations (Newtonian or SR MHD) at a node: a bound of the largest
+// speed in any direction of a state; its primitive variables [rho, u_x, u_y, u_z, p]; and the
+// rates of change of psi and of the energy by the damping of psi.
+typedef double (*mhd_vars_speed_t)(const struct gkyl_dg_calc_mhd_vars *up, const double *q);
+typedef void (*mhd_vars_prim_t)(const struct gkyl_dg_calc_mhd_vars *up, const double *q, double *v);
+typedef void (*mhd_vars_glm_t)(
+  const struct gkyl_dg_calc_mhd_vars *up, double rate, double psi, double *psi_rate,
+  double *energy_rate
+);
+
 struct gkyl_dg_calc_mhd_vars {
   bool is_sr; // Special relativistic MHD (otherwise Newtonian).
   double gas_gamma; // Adiabatic index (Newtonian).
-  // Reciprocals of the permeability of free space and of its square root (Newtonian; 1 in SR).
-  double rmu0, rsqrt_mu0;
+  // Square root of the permeability of free space and its reciprocal (Newtonian; 1 in SR).
+  double sqrt_mu0, rsqrt_mu0;
   struct sr_euler_eos eos; // Equation of state (SR), with its tables where the object lives.
   int num_nodes; // Interior Gauss-Legendre nodes of a cell (2^cdim).
   mhd_vars_nodal_t to_nodal; // Expansion to node values.
   mhd_vars_nodal_t to_modal; // Node values to expansion.
+  mhd_vars_speed_t speed_func; // Bound of the largest speed of a state.
+  mhd_vars_prim_t prim_func; // Primitive variables of a state.
+  mhd_vars_glm_t glm_source_func; // Damping of psi.
 
   uint32_t flags;
   struct gkyl_dg_calc_mhd_vars *on_dev; // pointer to itself or device data
@@ -49,6 +62,72 @@ mhd_vars_node_state(int num_nodes, const double *qnodal, int n, double *q)
   for (int m = 0; m < 9; ++m) {
     q[m] = qnodal[m * num_nodes + n];
   }
+}
+
+// Newtonian MHD: the state in the units of gkyl_mhd_frame.h, |u| + sqrt(a^2 + |B|^2/rho).
+GKYL_CU_DH static double
+mhd_vars_speed_newtonian(const struct gkyl_dg_calc_mhd_vars *up, const double *q_si)
+{
+  double q[9];
+  gkyl_mhd_frame_scale_field(up->rsqrt_mu0, q_si, q);
+  double rho = q[0];
+  double u2 = (q[1] * q[1] + q[2] * q[2] + q[3] * q[3]) / (rho * rho);
+  double b2 = (q[5] * q[5] + q[6] * q[6] + q[7] * q[7]) / rho;
+  double a2 = up->gas_gamma * gkyl_mhd_frame_pressure(up->gas_gamma, q) / rho;
+  return sqrt(u2) + sqrt(fmax(a2, 0.0) + b2);
+}
+
+GKYL_CU_DH static double
+mhd_vars_speed_sr(const struct gkyl_dg_calc_mhd_vars *up, const double *q)
+{
+  struct gkyl_sr_mhd_prim p;
+  gkyl_sr_mhd_frame_prim(&up->eos, q, &p);
+  return gkyl_sr_mhd_frame_speed_bound(&p);
+}
+
+GKYL_CU_DH static void
+mhd_vars_prim_newtonian(const struct gkyl_dg_calc_mhd_vars *up, const double *q_si, double *v)
+{
+  double q[9];
+  gkyl_mhd_frame_scale_field(up->rsqrt_mu0, q_si, q);
+  v[0] = q[0];
+  for (int i = 0; i < 3; ++i) {
+    v[1 + i] = q[1 + i] / q[0];
+  }
+  v[4] = gkyl_mhd_frame_pressure(up->gas_gamma, q);
+}
+
+GKYL_CU_DH static void
+mhd_vars_prim_sr(const struct gkyl_dg_calc_mhd_vars *up, const double *q, double *v)
+{
+  struct gkyl_sr_mhd_prim p;
+  gkyl_sr_mhd_frame_prim(&up->eos, q, &p);
+  v[0] = p.rho;
+  for (int i = 0; i < 3; ++i) {
+    v[1 + i] = p.v[i];
+  }
+  v[4] = p.rho * p.theta;
+}
+
+// Newtonian MHD: psi in the units of gkyl_mhd_frame.h, in which the energy holds psi^2/2.
+GKYL_CU_DH static void
+mhd_vars_glm_source_newtonian(
+  const struct gkyl_dg_calc_mhd_vars *up, double rate, double psi, double *psi_rate,
+  double *energy_rate
+)
+{
+  gkyl_mhd_frame_glm_source(rate, up->rsqrt_mu0 * psi, psi_rate, energy_rate);
+  *psi_rate *= up->sqrt_mu0;
+}
+
+GKYL_CU_DH static void
+mhd_vars_glm_source_sr(
+  const struct gkyl_dg_calc_mhd_vars *up, double rate, double psi, double *psi_rate,
+  double *energy_rate
+)
+{
+  *psi_rate = gkyl_sr_mhd_frame_glm_source(rate, psi);
+  *energy_rate = 0.0;
 }
 
 // Bound of the largest MHD speed in any direction of a cell, over its nodes.
@@ -64,23 +143,13 @@ mhd_vars_max_speed_cell(const struct gkyl_dg_calc_mhd_vars *up, const double *fl
   for (int n = 0; n < nn; ++n) {
     double q[9];
     mhd_vars_node_state(nn, qnodal, n, q);
-    if (up->is_sr) {
-      struct gkyl_sr_mhd_prim p;
-      gkyl_sr_mhd_frame_prim(&up->eos, q, &p);
-      smax = fmax(smax, gkyl_sr_mhd_frame_speed_bound(&p));
-    } else {
-      gkyl_mhd_frame_scale_field(up->rsqrt_mu0, q, q);
-      double rho = q[0];
-      double u2 = (q[1] * q[1] + q[2] * q[2] + q[3] * q[3]) / (rho * rho);
-      double b2 = (q[5] * q[5] + q[6] * q[6] + q[7] * q[7]) / rho;
-      double a2 = up->gas_gamma * gkyl_mhd_frame_pressure(up->gas_gamma, q) / rho;
-      smax = fmax(smax, sqrt(u2) + sqrt(fmax(a2, 0.0) + b2));
-    }
+    smax = fmax(smax, up->speed_func(up, q));
   }
   return smax;
 }
 
-// Damping of psi of a cell (see gkyl_dg_calc_mhd_vars_glm_source).
+// Damping of psi of a cell (see gkyl_dg_calc_mhd_vars_glm_source): the source of the system at
+// the nodes.
 GKYL_CU_DH static inline void
 mhd_vars_glm_source_cell(
   const struct gkyl_dg_calc_mhd_vars *up, double rate, const double *fluid,
@@ -88,22 +157,18 @@ mhd_vars_glm_source_cell(
 )
 {
   int nn = up->num_nodes;
-  const double *psi = &fluid[8 * nn];
-  for (int k = 0; k < nn; ++k) {
-    rhs[8 * nn + k] -= rate * psi[k];
+  double psi_n[DG_CALC_MHD_VARS_MAX_NODES];
+  double dpsi_n[DG_CALC_MHD_VARS_MAX_NODES], de_n[DG_CALC_MHD_VARS_MAX_NODES];
+  double dpsi[DG_CALC_MHD_VARS_MAX_NODES], de[DG_CALC_MHD_VARS_MAX_NODES];
+  up->to_nodal(&fluid[8 * nn], psi_n);
+  for (int n = 0; n < nn; ++n) {
+    up->glm_source_func(up, rate, psi_n[n], &dpsi_n[n], &de_n[n]);
   }
-  if (!up->is_sr) {
-    double psi_n[DG_CALC_MHD_VARS_MAX_NODES], src_n[DG_CALC_MHD_VARS_MAX_NODES];
-    double src[DG_CALC_MHD_VARS_MAX_NODES];
-    up->to_nodal(psi, psi_n);
-    // The energy holds psi^2/(2 mu_0).
-    for (int n = 0; n < nn; ++n) {
-      src_n[n] = rate * psi_n[n] * psi_n[n] * up->rmu0;
-    }
-    up->to_modal(src_n, src);
-    for (int k = 0; k < nn; ++k) {
-      rhs[4 * nn + k] -= src[k];
-    }
+  up->to_modal(dpsi_n, dpsi);
+  up->to_modal(de_n, de);
+  for (int k = 0; k < nn; ++k) {
+    rhs[4 * nn + k] += de[k];
+    rhs[8 * nn + k] += dpsi[k];
   }
 }
 
@@ -119,27 +184,31 @@ mhd_vars_prim_out_cell(
     up->to_nodal(&fluid[m * nn], &qnodal[m * nn]);
   }
   for (int n = 0; n < nn; ++n) {
-    double q[9];
+    double q[9], v[5];
     mhd_vars_node_state(nn, qnodal, n, q);
-    if (up->is_sr) {
-      struct gkyl_sr_mhd_prim p;
-      gkyl_sr_mhd_frame_prim(&up->eos, q, &p);
-      vnodal[n] = p.rho;
-      for (int i = 0; i < 3; ++i) {
-        vnodal[(1 + i) * nn + n] = p.v[i];
-      }
-      vnodal[4 * nn + n] = p.rho * p.theta;
-    } else {
-      gkyl_mhd_frame_scale_field(up->rsqrt_mu0, q, q);
-      vnodal[n] = q[0];
-      for (int i = 0; i < 3; ++i) {
-        vnodal[(1 + i) * nn + n] = q[1 + i] / q[0];
-      }
-      vnodal[4 * nn + n] = gkyl_mhd_frame_pressure(up->gas_gamma, q);
+    up->prim_func(up, q, v);
+    for (int m = 0; m < 5; ++m) {
+      vnodal[m * nn + n] = v[m];
     }
   }
   for (int m = 0; m < 5; ++m) {
     up->to_modal(&vnodal[m * nn], &prim_out[m * nn]);
+  }
+}
+
+// Set the functions of the system of equations of the updater (on the host, or on the device
+// from a kernel).
+GKYL_CU_DH static inline void
+dg_calc_mhd_vars_set_funcs(struct gkyl_dg_calc_mhd_vars *up)
+{
+  if (up->is_sr) {
+    up->speed_func = mhd_vars_speed_sr;
+    up->prim_func = mhd_vars_prim_sr;
+    up->glm_source_func = mhd_vars_glm_source_sr;
+  } else {
+    up->speed_func = mhd_vars_speed_newtonian;
+    up->prim_func = mhd_vars_prim_newtonian;
+    up->glm_source_func = mhd_vars_glm_source_newtonian;
   }
 }
 
@@ -152,8 +221,8 @@ dg_calc_mhd_vars_set(struct gkyl_dg_calc_mhd_vars *up, const struct gkyl_dg_calc
   assert(inp->cbasis->poly_order == 1);
   up->is_sr = wv->type == GKYL_EQN_SR_MHD;
   up->gas_gamma = up->is_sr ? 0.0 : gkyl_wv_mhd_gas_gamma(wv);
-  up->rmu0 = up->is_sr ? 1.0 : 1.0 / gkyl_wv_mhd_mu0(wv);
-  up->rsqrt_mu0 = sqrt(up->rmu0);
+  up->sqrt_mu0 = up->is_sr ? 1.0 : sqrt(gkyl_wv_mhd_mu0(wv));
+  up->rsqrt_mu0 = 1.0 / up->sqrt_mu0;
   memset(&up->eos, 0, sizeof(up->eos));
   if (up->is_sr) {
     up->eos = container_of(wv, struct wv_sr_mhd, eqn)->eos;

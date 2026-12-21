@@ -58,6 +58,7 @@ gr_mhd_sr_inp(const struct gkyl_wv_gr_mhd_inp *inp)
     .divergence_constraint = inp->divergence_constraint,
     .glm_ch = inp->glm_ch,
     .glm_alpha = inp->glm_alpha,
+    .glm_no_damping = inp->glm_no_damping,
     .use_gpu = inp->use_gpu,
   };
 }

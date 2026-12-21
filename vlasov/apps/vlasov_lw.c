@@ -534,6 +534,7 @@ static struct luaL_Reg eqn_sr_euler_ctor[] = {
 // psi]. divergenceConstraint is G0.DivB.GLM or G0.DivB.None (the eight-wave scheme is a
 // finite-volume scheme). With GLM, glmCh = 0 sets the correction speed each step to the largest
 // MHD speed of the domain, and glmAlpha is the damping of the correction potential.
+// glmAlpha = 0.0 gives no damping (the default is 0.4).
 static int
 eqn_mhd_lw_new(lua_State *L)
 {
@@ -568,6 +569,7 @@ eqn_mhd_lw_new(lua_State *L)
     .divergence_constraint = divb,
     .glm_ch = glm_ch,
     .glm_alpha = glm_alpha,
+    .glm_no_damping = glm_alpha == 0.0,
     .use_gpu = vm_lw_use_gpu(L),
   });
 
@@ -597,6 +599,7 @@ static struct luaL_Reg eqn_mhd_ctor[] = {{"new", eqn_mhd_lw_new}, {0, 0}};
 // G0.DivB.GLM or G0.DivB.None. With GLM, glmCh = 0 sets the correction speed each step to the
 // largest MHD speed of the domain (glmCh <= 1 otherwise), and glmAlpha is the damping of the
 // correction potential.
+// glmAlpha = 0.0 gives no damping (the default is 0.4).
 static int
 eqn_sr_mhd_lw_new(lua_State *L)
 {
@@ -636,6 +639,7 @@ eqn_sr_mhd_lw_new(lua_State *L)
     .divergence_constraint = divb,
     .glm_ch = glm_ch,
     .glm_alpha = glm_alpha,
+    .glm_no_damping = glm_alpha == 0.0,
     .use_gpu = vm_lw_use_gpu(L),
   });
 

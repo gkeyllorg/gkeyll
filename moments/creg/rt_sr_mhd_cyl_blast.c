@@ -41,7 +41,7 @@ struct sr_cyl_blast_ctx {
   double Lx; // Domain size (x-direction).
   double Ly; // Domain size (y-direction).
   double cfl_frac; // CFL coefficient.
-  double glm_alpha; // Damping of the GLM correction potential.
+  bool glm_no_damping; // No damping of the GLM correction potential.
 
   double t_end; // Final simulation time.
   int num_frames; // Number of output frames.
@@ -76,7 +76,7 @@ create_ctx(void)
   // Damping of the GLM correction potential: none. In SR MHD the cleaning moves the energy of the
   // gas, and with damping (any alpha > 0) the evacuated, magnetically dominated cavity reaches
   // inadmissible states after t ~ 1.5 (see gkyl_wv_sr_mhd.h).
-  double glm_alpha = 0.0;
+  bool glm_no_damping = true;
 
   double t_end = 4.0; // Final simulation time.
   int num_frames = 1; // Number of output frames.
@@ -99,7 +99,7 @@ create_ctx(void)
     .Lx = Lx,
     .Ly = Ly,
     .cfl_frac = cfl_frac,
-    .glm_alpha = glm_alpha,
+    .glm_no_damping = glm_no_damping,
     .t_end = t_end,
     .num_frames = num_frames,
     .field_energy_calcs = field_energy_calcs,
@@ -161,7 +161,7 @@ main(int argc, char **argv)
     .gas_gamma = ctx.gas_gamma,
     .rp_type = WV_SR_MHD_RP_HLLD,
     .divergence_constraint = GKYL_MHD_DIVB_GLM,
-    .glm_alpha = ctx.glm_alpha,
+    .glm_no_damping = ctx.glm_no_damping,
     .use_gpu = app_args.use_gpu,
   });
   ctx.eqn = sr_mhd;

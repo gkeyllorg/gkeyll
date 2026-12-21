@@ -57,16 +57,27 @@ test_ctor(void)
     }
   }
 
-  // Defaults: Roe with GLM cleaning at the adaptive speed (damped in gkyl_wv_mhd_new).
+  // Defaults: Roe with GLM cleaning at the adaptive speed and the default damping.
   struct gkyl_wv_eqn *eqn =
     gkyl_wv_mhd_inew(&(struct gkyl_wv_mhd_inp){.gas_gamma = 1.4, .mu0 = 1.0});
   TEST_CHECK(gkyl_wv_mhd_rp_type(eqn) == WV_MHD_RP_ROE);
   TEST_CHECK(gkyl_wv_mhd_divergence_constraint(eqn) == GKYL_MHD_DIVB_GLM);
   TEST_CHECK(gkyl_wv_mhd_glm_ch_is_adaptive(eqn));
+  TEST_CHECK(gkyl_wv_mhd_glm_alpha(eqn) == GKYL_MHD_GLM_ALPHA_DEFAULT);
   gkyl_wv_eqn_release(eqn);
   eqn = gkyl_wv_mhd_new(1.4, 1.0, false);
   TEST_CHECK(gkyl_wv_mhd_divergence_constraint(eqn) == GKYL_MHD_DIVB_GLM);
-  TEST_CHECK(gkyl_wv_mhd_glm_ch_is_adaptive(eqn) && gkyl_wv_mhd_glm_alpha(eqn) == 0.4);
+  TEST_CHECK(gkyl_wv_mhd_glm_ch_is_adaptive(eqn));
+  TEST_CHECK(gkyl_wv_mhd_glm_alpha(eqn) == GKYL_MHD_GLM_ALPHA_DEFAULT);
+  gkyl_wv_eqn_release(eqn);
+  // No damping on request, whatever glm_alpha.
+  eqn = gkyl_wv_mhd_inew(&(struct gkyl_wv_mhd_inp){
+    .gas_gamma = 1.4,
+    .mu0 = 1.0,
+    .glm_alpha = 0.3,
+    .glm_no_damping = true,
+  });
+  TEST_CHECK(gkyl_wv_mhd_glm_alpha(eqn) == 0.0);
   gkyl_wv_eqn_release(eqn);
 }
 

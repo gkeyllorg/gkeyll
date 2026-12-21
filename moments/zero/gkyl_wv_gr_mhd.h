@@ -61,8 +61,10 @@ struct gkyl_wv_gr_mhd_inp {
   // GLM: speed of the correction in the frame of the Eulerian observer, c_h <= 1. If zero, the app
   // sets it each step to the largest characteristic speed of the domain in that frame.
   double glm_ch;
-  // GLM: damping of psi, alpha of Mignone & Tzeferacos (2010) (see gkyl_wv_sr_mhd.h).
+  // GLM: damping of psi, alpha of Mignone & Tzeferacos (2010), and whether psi is not damped
+  // (see gkyl_wv_sr_mhd.h).
   double glm_alpha;
+  bool glm_no_damping;
   // Boundary condition of the surface of an excision region, the faces between a masked (excised)
   // and a live cell: the masked side is a copy of the live side, an outflow boundary
   // (GKYL_WV_EXCISION_COPY, the default); its image in a perfectly conducting reflecting wall at

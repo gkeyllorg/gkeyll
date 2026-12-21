@@ -40,7 +40,8 @@ wv_mhd_init(const struct gkyl_wv_mhd_inp *inp, struct wv_mhd *mhd)
   mhd->sqrt_mu0 = sqrt(inp->mu0);
   mhd->rsqrt_mu0 = 1.0 / mhd->sqrt_mu0;
   mhd->rp_type = inp->rp_type;
-  mhd->glm = wv_mhd_glm_init(inp->divergence_constraint, inp->glm_ch, inp->glm_alpha);
+  mhd->glm =
+    wv_mhd_glm_init(inp->divergence_constraint, inp->glm_ch, inp->glm_alpha, inp->glm_no_damping);
 
   mhd->eqn.flags = 0;
   mhd->eqn.ref_count = gkyl_ref_count_init(gkyl_wv_mhd_free);
@@ -70,7 +71,6 @@ gkyl_wv_mhd_new(double gas_gamma, double mu0, bool use_gpu)
     .mu0 = mu0,
     .rp_type = WV_MHD_RP_ROE,
     .divergence_constraint = GKYL_MHD_DIVB_GLM,
-    .glm_alpha = 0.4,
     .use_gpu = use_gpu,
   });
 }

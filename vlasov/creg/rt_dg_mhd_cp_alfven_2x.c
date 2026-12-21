@@ -221,6 +221,7 @@ main(int argc, char **argv)
     .mu0 = ctx.mu0,
     .rp_type = WV_MHD_RP_HLLD,
     .divergence_constraint = GKYL_MHD_DIVB_GLM,
+    .glm_no_damping = true,
     .use_gpu = app_args.use_gpu,
   });
 

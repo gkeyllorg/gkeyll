@@ -16,7 +16,7 @@
 -- wave field of the cell averages (B_y + i B_z) has the amplitude 1.00007 of the initial one and
 -- the phase error 3.3e-4 rad (leading); the L2 difference of the wave field from the initial one is
 -- 3.3e-4 of its norm, and the ion density stays uniform to round-off. Finite-volume counterpart
--- moments/creg/rt_5m_cp_alfven.c: phase error 2.4e-3 rad (lagging), L2 difference 2.6e-3. This Lua
+-- moments/creg/rt_5m_cp_alfven.c: phase error 1.9e-2 rad (lagging), L2 difference 2.0e-2. This Lua
 -- run matches the C twin (vlasov/creg/rt_dg_5m_cp_alfven_1x.c) to round-off.
 
 local Vlasov = G0.Vlasov

@@ -96,6 +96,7 @@ dg_calc_mhd_vars_set_cu_dev_ptrs(struct gkyl_dg_calc_mhd_vars *up, int cdim)
 {
   up->to_nodal = mhd_vars_to_nodal_kernels[cdim - 1];
   up->to_modal = mhd_vars_to_modal_kernels[cdim - 1];
+  dg_calc_mhd_vars_set_funcs(up);
 }
 
 struct gkyl_dg_calc_mhd_vars *
@@ -105,6 +106,9 @@ gkyl_dg_calc_mhd_vars_cu_dev_inew(const struct gkyl_dg_calc_mhd_vars_inp *inp)
   dg_calc_mhd_vars_set(up, inp);
   up->to_nodal = 0;
   up->to_modal = 0;
+  up->speed_func = 0;
+  up->prim_func = 0;
+  up->glm_source_func = 0;
   up->flags = 0;
   GKYL_SET_CU_ALLOC(up->flags);
 
