@@ -25,6 +25,8 @@ GKYL_CU_DH void mhd_vol_3x_ser_p1(const double *w, const double *dxv, const doub
   dg_conf_nodal_conf_to_nodal_3x_ser_p1(&fluid[48], &qn[48]); 
   dg_conf_nodal_conf_to_nodal_3x_ser_p1(&fluid[56], &qn[56]); 
   dg_conf_nodal_conf_to_nodal_3x_ser_p1(&fluid[64], &qn[64]); 
+  // The field and psi in the units of the frame header (over sqrt(mu_0)). 
+  for (int i = 40; i < 72; ++i) qn[i] *= par->rsqrt_mu0; 
 
   double fluxx[72]; 
   double fluxy[72]; 
@@ -39,10 +41,10 @@ GKYL_CU_DH void mhd_vol_3x_ser_p1(const double *w, const double *dxv, const doub
     fluxx[16 + q] = fx[2]; 
     fluxx[24 + q] = fx[3]; 
     fluxx[32 + q] = fx[4]; 
-    fluxx[40 + q] = fx[5]; 
-    fluxx[48 + q] = fx[6]; 
-    fluxx[56 + q] = fx[7]; 
-    fluxx[64 + q] = fx[8]; 
+    fluxx[40 + q] = par->sqrt_mu0*fx[5]; 
+    fluxx[48 + q] = par->sqrt_mu0*fx[6]; 
+    fluxx[56 + q] = par->sqrt_mu0*fx[7]; 
+    fluxx[64 + q] = par->sqrt_mu0*fx[8]; 
     // Direction y along the normal: vector components in the order (y, z, x). 
     const double qy[9] = {qn[q], qn[16 + q], qn[24 + q], qn[8 + q], qn[32 + q], qn[48 + q], qn[56 + q], qn[40 + q], qn[64 + q]}; 
     double fy[9]; 
@@ -52,10 +54,10 @@ GKYL_CU_DH void mhd_vol_3x_ser_p1(const double *w, const double *dxv, const doub
     fluxy[24 + q] = fy[2]; 
     fluxy[8 + q] = fy[3]; 
     fluxy[32 + q] = fy[4]; 
-    fluxy[48 + q] = fy[5]; 
-    fluxy[56 + q] = fy[6]; 
-    fluxy[40 + q] = fy[7]; 
-    fluxy[64 + q] = fy[8]; 
+    fluxy[48 + q] = par->sqrt_mu0*fy[5]; 
+    fluxy[56 + q] = par->sqrt_mu0*fy[6]; 
+    fluxy[40 + q] = par->sqrt_mu0*fy[7]; 
+    fluxy[64 + q] = par->sqrt_mu0*fy[8]; 
     // Direction z along the normal: vector components in the order (z, x, y). 
     const double qz[9] = {qn[q], qn[24 + q], qn[8 + q], qn[16 + q], qn[32 + q], qn[56 + q], qn[40 + q], qn[48 + q], qn[64 + q]}; 
     double fz[9]; 
@@ -65,10 +67,10 @@ GKYL_CU_DH void mhd_vol_3x_ser_p1(const double *w, const double *dxv, const doub
     fluxz[8 + q] = fz[2]; 
     fluxz[16 + q] = fz[3]; 
     fluxz[32 + q] = fz[4]; 
-    fluxz[56 + q] = fz[5]; 
-    fluxz[40 + q] = fz[6]; 
-    fluxz[48 + q] = fz[7]; 
-    fluxz[64 + q] = fz[8]; 
+    fluxz[56 + q] = par->sqrt_mu0*fz[5]; 
+    fluxz[40 + q] = par->sqrt_mu0*fz[6]; 
+    fluxz[48 + q] = par->sqrt_mu0*fz[7]; 
+    fluxz[64 + q] = par->sqrt_mu0*fz[8]; 
   } 
 
   double *outrho = &out[0]; 

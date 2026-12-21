@@ -20,18 +20,14 @@ gkyl_wv_mhd_free(const struct gkyl_ref_count *ref)
   gkyl_free(mhd);
 }
 
-/**
- * Fill the host part of an MHD equation object from its input (shared with the device
- * constructor).
- *
- * @param inp Input parameters.
- * @param mhd MHD equation object.
- */
-static void
-mhd_init(const struct gkyl_wv_mhd_inp *inp, struct wv_mhd *mhd)
+void
+wv_mhd_init(const struct gkyl_wv_mhd_inp *inp, struct wv_mhd *mhd)
 {
   assert(inp->gas_gamma > 1.0);
   assert(inp->glm_ch >= 0.0 && inp->glm_alpha >= 0.0);
+  if (!(inp->mu0 > 0.0)) {
+    gkyl_exit("gkyl_wv_mhd_inew: mu0, the permeability of free space, must be positive.");
+  }
 
   mhd->eqn.type = GKYL_EQN_MHD;
   mhd->eqn.num_equations = GKYL_MHD_FRAME_NUM_EQN;
@@ -40,6 +36,9 @@ mhd_init(const struct gkyl_wv_mhd_inp *inp, struct wv_mhd *mhd)
   mhd->eqn.embed_geo = 0;
 
   mhd->gas_gamma = inp->gas_gamma;
+  mhd->mu0 = inp->mu0;
+  mhd->sqrt_mu0 = sqrt(inp->mu0);
+  mhd->rsqrt_mu0 = 1.0 / mhd->sqrt_mu0;
   mhd->rp_type = inp->rp_type;
   mhd->glm = wv_mhd_glm_init(inp->divergence_constraint, inp->glm_ch, inp->glm_alpha);
 
@@ -56,7 +55,7 @@ gkyl_wv_mhd_inew(const struct gkyl_wv_mhd_inp *inp)
   }
 #endif
   struct wv_mhd *mhd = gkyl_malloc(sizeof(struct wv_mhd));
-  mhd_init(inp, mhd);
+  wv_mhd_init(inp, mhd);
   wv_mhd_set_funcs(mhd);
   GKYL_CLEAR_CU_ALLOC(mhd->eqn.flags);
   mhd->eqn.on_dev = &mhd->eqn; // CPU eqn obj points to itself
@@ -64,10 +63,11 @@ gkyl_wv_mhd_inew(const struct gkyl_wv_mhd_inp *inp)
 }
 
 struct gkyl_wv_eqn *
-gkyl_wv_mhd_new(double gas_gamma, bool use_gpu)
+gkyl_wv_mhd_new(double gas_gamma, double mu0, bool use_gpu)
 {
   return gkyl_wv_mhd_inew(&(struct gkyl_wv_mhd_inp){
     .gas_gamma = gas_gamma,
+    .mu0 = mu0,
     .rp_type = WV_MHD_RP_ROE,
     .divergence_constraint = GKYL_MHD_DIVB_GLM,
     .glm_alpha = 0.4,
@@ -89,6 +89,13 @@ gkyl_wv_mhd_gas_gamma(const struct gkyl_wv_eqn *eqn)
 {
   const struct wv_mhd *mhd = container_of(eqn, struct wv_mhd, eqn);
   return mhd->gas_gamma;
+}
+
+double
+gkyl_wv_mhd_mu0(const struct gkyl_wv_eqn *eqn)
+{
+  const struct wv_mhd *mhd = container_of(eqn, struct wv_mhd, eqn);
+  return mhd->mu0;
 }
 
 enum gkyl_wv_mhd_rp

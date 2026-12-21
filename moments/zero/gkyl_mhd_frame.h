@@ -8,8 +8,11 @@
 #include <gkyl_wv_mhd.h>
 
 // Ideal MHD at one face, in the frame of the face (unit normal, first tangent, second tangent).
-// The magnetic field is in Heaviside-Lorentz units with mu_0 = 1 (magnetic pressure |B|^2/2). The
-// state has 9 components, [rho, rho u, E, B, psi], with the two vectors in the frame:
+// The magnetic field is in units with mu_0 = 1 (magnetic pressure |B|^2/2): a state of SI units
+// with another permeability enters with its field and psi over sqrt(mu_0), and the fields and
+// potentials of the waves, fluctuations and fluxes leave times sqrt(mu_0)
+// (gkyl_mhd_frame_scale_field). The state has 9 components, [rho, rho u, E, B, psi], with the two
+// vectors in the frame:
 //
 //   [rho, rho u_n, rho u_1, rho u_2, E, B_n, B_1, B_2, psi],
 //
@@ -64,6 +67,26 @@ struct gkyl_mhd_frame_eig {
   double sgn_bn; // Sign of B_n (+1 for B_n = 0).
   double psi; // GLM potential (d E/d psi; 0 unless set after gkyl_mhd_frame_eig_init).
 };
+
+/**
+ * A state, wave, fluctuation or flux with its field and correction potential (components 5 to 8)
+ * times a factor: 1/sqrt(mu_0) takes a state of SI units to the units of this header, sqrt(mu_0)
+ * takes the field components of a result back.
+ *
+ * @param fac Factor of the field and of psi.
+ * @param q State (9 components).
+ * @param qout On output, the scaled state (may be q).
+ */
+GKYL_CU_DH static inline void
+gkyl_mhd_frame_scale_field(double fac, const double *q, double *qout)
+{
+  for (int i = 0; i < 5; ++i) {
+    qout[i] = q[i];
+  }
+  for (int i = 5; i < 9; ++i) {
+    qout[i] = fac * q[i];
+  }
+}
 
 /**
  * Pressure of a state.

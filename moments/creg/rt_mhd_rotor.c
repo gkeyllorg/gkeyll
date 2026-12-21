@@ -28,6 +28,7 @@ struct rotor_ctx {
 
   // Physical constants (using normalized code units).
   double gas_gamma; // Adiabatic index.
+  double mu0; // Permeability of free space.
 
   double rho_in; // Fluid mass density (disk).
   double rho_out; // Fluid mass density (ambient).
@@ -61,6 +62,7 @@ create_ctx(void)
 
   // Physical constants (using normalized code units).
   double gas_gamma = 1.4; // Adiabatic index.
+  double mu0 = 1.0; // Permeability of free space.
 
   double rho_in = 10.0; // Fluid mass density (disk).
   double rho_out = 1.0; // Fluid mass density (ambient).
@@ -88,6 +90,7 @@ create_ctx(void)
   struct rotor_ctx ctx = {
     .pi = pi,
     .gas_gamma = gas_gamma,
+    .mu0 = mu0,
     .rho_in = rho_in,
     .rho_out = rho_out,
     .p = p,
@@ -119,6 +122,7 @@ evalMHDInit(double t, const double *GKYL_RESTRICT xn, double *GKYL_RESTRICT fout
   struct rotor_ctx *app = ctx;
 
   double gas_gamma = app->gas_gamma;
+  double mu0 = app->mu0;
   double u0 = app->u0, r0 = app->r0, r1 = app->r1;
   double r = sqrt(x * x + y * y);
 
@@ -146,7 +150,7 @@ evalMHDInit(double t, const double *GKYL_RESTRICT xn, double *GKYL_RESTRICT fout
   double mom_y = rho * v; // Fluid momentum density (y-direction).
   double mom_z = rho * w; // Fluid momentum density (z-direction).
   double Etot = (p / (gas_gamma - 1.0)) + (0.5 * rho * ((u * u) + (v * v) + (w * w))) +
-                (0.5 * ((Bx * Bx) + (By * By) + (Bz * Bz))); // Fluid total energy density.
+                (0.5 * ((Bx * Bx) + (By * By) + (Bz * Bz)) / mu0); // Fluid total energy density.
 
   // Set fluid mass density.
   fout[0] = rho;
@@ -192,6 +196,7 @@ main(int argc, char **argv)
   // Fluid equations.
   struct gkyl_wv_eqn *mhd = gkyl_wv_mhd_inew(&(struct gkyl_wv_mhd_inp){
     .gas_gamma = ctx.gas_gamma,
+    .mu0 = ctx.mu0,
     .divergence_constraint = GKYL_MHD_DIVB_GLM,
     .glm_alpha = ctx.glm_alpha,
   });

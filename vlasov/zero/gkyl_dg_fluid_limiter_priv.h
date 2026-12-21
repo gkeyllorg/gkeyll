@@ -159,7 +159,8 @@ dg_fluid_limiter_num_vectors(enum dg_fluid_limiter_system system)
  * Euler: the internal energy E - |M|^2/(2 rho). Relativistic gases: e - sqrt(m^2 + |S|^2), with m the
  * rest-mass density (0 for an ultra-relativistic gas) and e the energy density with the rest mass.
  * Isothermal Euler has no condition but the density. MHD: the internal energy
- * E - |M|^2/(2 rho) - |B|^2/2 - psi^2/2 (E holds the energy of psi). SR MHD: that of SR Euler, the
+ * E - |M|^2/(2 rho) - |B|^2/2 - psi^2/2 (E holds the energy of psi) of the state with its field and
+ * psi over sqrt(mu_0) (dg_fluid_limiter_true_state). SR MHD: that of SR Euler, the
  * condition tau + D > sqrt(D^2 + |S|^2), which every admissible state meets (Wu & Tang 2017) but
  * which does not ensure one with the magnetic field: the primitive recovery
  * (gkyl_sr_mhd_frame_prim) maps a state with D > 0 outside the admissible set to a nearby one.
@@ -340,6 +341,33 @@ struct gkyl_dg_fluid_limiter {
   uint32_t flags;
   struct gkyl_dg_fluid_limiter *on_dev; // pointer to itself or device data
 };
+
+/**
+ * State the margin takes from a state the limiter forms up to a positive factor: the state times
+ * dg_fluid_limiter_true_fac and, for MHD, with its field and psi over sqrt(mu_0), the units of the
+ * margin (the other systems keep their states bit for bit).
+ *
+ * @param up Updater.
+ * @param system System of the updater.
+ * @param cdim Configuration-space dimensions of the updater.
+ * @param q In/out state.
+ */
+GKYL_CU_DH static inline void
+dg_fluid_limiter_true_state(
+  const struct gkyl_dg_fluid_limiter *up, enum dg_fluid_limiter_system system, int cdim, double *q
+)
+{
+  if (system != DG_FLUID_LIMITER_MHD) {
+    return;
+  }
+  double fac = dg_fluid_limiter_true_fac(system, cdim), fac_field = fac * up->mhd.rsqrt_mu0;
+  for (int m = 0; m < 5; ++m) {
+    q[m] *= fac;
+  }
+  for (int m = 5; m < 9; ++m) {
+    q[m] *= fac_field;
+  }
+}
 
 #define DG_FLUID_LIMITER_PARAM_DIR(kern)                                          \
   GKYL_CU_DH static void dg_##kern(                                               \
@@ -578,10 +606,11 @@ dg_fluid_limiter_slope_cell(
 
   const double *phys_c = (const double *)gkyl_array_cfetch(up->phys, loc);
   double phys_dir[DG_FLUID_LIMITER_MAX_NCOMP], dphys[DG_FLUID_LIMITER_MAX_NCOMP] = {0.0};
-  double q_avg[DG_FLUID_LIMITER_MAX_NEQ], fac = dg_fluid_limiter_true_fac(up->system, up->cdim);
+  double q_avg[DG_FLUID_LIMITER_MAX_NEQ];
   for (int m = 0; m < up->num_equations; ++m) {
-    q_avg[m] = fac * phys_c[m * nn];
+    q_avg[m] = phys_c[m * nn];
   }
+  dg_fluid_limiter_true_state(up, up->system, up->cdim, q_avg);
   bool is_admissible = q_avg[0] > 0.0 && dg_fluid_limiter_margin(up->system, q_avg) > 0.0;
   for (int k = 0; k < ncomp; ++k) {
     dphys[k] = is_admissible || k % nn == 0 ? 0.0 : -phys_c[k];
@@ -739,13 +768,8 @@ dg_fluid_limiter_point_states(
       }
     }
   }
-  double fac = dg_fluid_limiter_true_fac(system, cdim);
-  if (fac != 1.0) {
-    for (int k = 0; k < num; ++k) {
-      for (int m = 0; m < dg_fluid_limiter_num_equations(system); ++m) {
-        q[k][m] *= fac;
-      }
-    }
+  for (int k = 0; k < num; ++k) {
+    dg_fluid_limiter_true_state(up, system, cdim, q[k]);
   }
   return num;
 }
@@ -831,7 +855,7 @@ dg_fluid_limiter_positivity_cell(
     dg_fluid_limiter_geom_at(nn, (const double *)gkyl_array_cfetch(up->geom, up->stride * loc));
 
   // The constant physical state: avg_fac and avg_mat, reciprocals of sums over the 2^cdim nodes,
-  // give 2^(-cdim/2) times it.
+  // give 2^(-cdim/2) times it (MHD: the state itself, with its field and psi over sqrt(mu_0)).
   double phys[DG_FLUID_LIMITER_MAX_NEQ];
   const double *avg_mat[3] = {&geom.avg_mat[0], &geom.avg_mat[3], &geom.avg_mat[6]};
   dg_fluid_limiter_point_state(system, geom.avg_fac[0], avg_mat, 1, fluid_c, nn, phys);
@@ -839,6 +863,9 @@ dg_fluid_limiter_positivity_cell(
   if (phys_fac != 1.0) {
     for (int m = 0; m < neq; ++m) {
       phys[m] /= phys_fac;
+    }
+    for (int m = 5; m < neq; ++m) {
+      phys[m] *= up->mhd.rsqrt_mu0;
     }
   }
   if (!(phys[0] > 0.0 && dg_fluid_limiter_margin(system, phys) > 0.0)) {
@@ -1171,6 +1198,8 @@ dg_fluid_limiter_set(struct gkyl_dg_fluid_limiter *up, const struct gkyl_dg_flui
     up->mhd.divb = gkyl_wv_mhd_divergence_constraint(eqn);
     if (up->system == DG_FLUID_LIMITER_MHD) {
       up->mhd.gas_gamma = gkyl_wv_mhd_gas_gamma(eqn);
+      up->mhd.sqrt_mu0 = sqrt(gkyl_wv_mhd_mu0(eqn));
+      up->mhd.rsqrt_mu0 = 1.0 / up->mhd.sqrt_mu0;
     } else {
       up->mhd.eos = container_of(eqn, struct wv_sr_mhd, eqn)->eos;
     }

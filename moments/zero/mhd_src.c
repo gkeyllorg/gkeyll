@@ -32,14 +32,16 @@ gkyl_mhd_src_advance(
     gkyl_wv_mhd_glm_alpha(up->equation) * gkyl_wv_mhd_glm_ch(up->equation) / up->dxyz_min;
   double decay = exp(-rate * dt);
   bool newtonian = up->equation->type == GKYL_EQN_MHD;
+  // Energy of psi per psi^2: 1/(2 mu_0) (Newtonian MHD).
+  double psi_energy_fac = newtonian ? 0.5 / gkyl_wv_mhd_mu0(up->equation) : 0.0;
 
   struct gkyl_range_iter iter;
   gkyl_range_iter_init(&iter, update_rng);
   while (gkyl_range_iter_next(&iter)) {
     double *qc = gkyl_array_fetch(q, gkyl_range_idx(update_rng, iter.idx));
     if (newtonian) {
-      // The energy holds psi^2/2 (gkyl_mhd_frame.h): remove what the damping takes.
-      qc[4] -= 0.5 * qc[8] * qc[8] * (1.0 - decay * decay);
+      // The energy holds psi^2/(2 mu_0) (gkyl_wv_mhd.h): remove what the damping takes.
+      qc[4] -= psi_energy_fac * qc[8] * qc[8] * (1.0 - decay * decay);
     }
     qc[8] *= decay;
   }

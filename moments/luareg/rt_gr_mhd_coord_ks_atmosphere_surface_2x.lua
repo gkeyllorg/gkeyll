@@ -4,7 +4,7 @@
 -- hyperbolic update), HLLD in the locally flat frame of each face and GLM cleaning (c_h set each
 -- step, no damping) (cfl_frac 0.7, see gkyl_wv_mhd.h), in Cartesian Kerr-Schild coordinates. The
 -- cells whose centre lies within the areal radius r = 3 are excised, and the faces between an
--- excised and a live cell are walls at rest in the coordinates (excision_is_wall: the excised side
+-- excised and a live cell are walls at rest in the coordinates (reflecting excision: the excised side
 -- is the image of the live side in the wall): the faces of the surface move at up to 2 M / r = 0.67
 -- of the speed of light with respect to the Eulerian observers (the shift), and the gas at rest
 -- with the surface moves with them. The gas is at rest with respect to the static observers with
@@ -51,7 +51,7 @@ gr_mhd = GRMHD.new {
   rpType = "hlld",
   divergenceConstraint = G0.DivB.GLM,
   glmAlpha = 0.0,
-  excisionWall = true
+  bcExcision = G0.SpeciesBc.bcReflect
 }
 
 momentApp = Moments.App.new {

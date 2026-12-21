@@ -20,6 +20,7 @@ local MHD = G0.Vlasov.Eq.MHD
 
 -- Physical constants (using normalized code units).
 gas_gamma = 2.0 -- Adiabatic index.
+mu0 = 1.0 -- Permeability of free space.
 
 rhol = 1.0 -- Left fluid mass density.
 pl = 1.0 -- Left fluid pressure.
@@ -49,7 +50,7 @@ dt_failure_tol = 1.0e-4 -- Minimum allowable fraction of initial time-step.
 num_failures_max = 20 -- Maximum allowable number of consecutive small time-steps.
 
 -- Fluid equations: GLM with c_h set each step (glmCh = 0).
-mhd = MHD.new { gasGamma = gas_gamma, rpType = G0.MHDRP.HLLD, divergenceConstraint = G0.DivB.GLM }
+mhd = MHD.new { gasGamma = gas_gamma, mu0 = mu0, rpType = G0.MHDRP.HLLD, divergenceConstraint = G0.DivB.GLM }
 
 vlasovApp = Vlasov.App.new {
 
@@ -94,7 +95,7 @@ vlasovApp = Vlasov.App.new {
       end
 
       -- [rho, rho u, E, B, psi] at rest, with psi = 0.
-      return rho, 0.0, 0.0, 0.0, p / (gas_gamma - 1.0) + 0.5 * (Bx * Bx + By * By), Bx, By, 0.0, 0.0
+      return rho, 0.0, 0.0, 0.0, p / (gas_gamma - 1.0) + 0.5 * (Bx * Bx + By * By) / mu0, Bx, By, 0.0, 0.0
     end,
 
     bcx = { lower = { type = G0.SpeciesBc.bcCopy }, upper = { type = G0.SpeciesBc.bcCopy } } -- Boundary conditions (x-direction).

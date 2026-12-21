@@ -2,12 +2,16 @@
 
 #include <gkyl_wv_eqn.h>
 
-// Ideal MHD in the state [rho, rho u_x, rho u_y, rho u_z, E, B_x, B_y, B_z, psi], with the
-// magnetic field in Heaviside-Lorentz units with mu_0 = 1, E = p/(gas_gamma - 1) + rho |u|^2/2 +
-// |B|^2/2 + psi^2/2, and psi the correction potential of the GLM divergence cleaning in the units
-// of B (zero with the other divergence schemes; the energy of psi keeps the cleaning from taking
+// Ideal MHD in the state [rho, rho u_x, rho u_y, rho u_z, E, B_x, B_y, B_z, psi], in SI units
+// with the permeability of free space mu_0 of the input (the convention of the Maxwell field of
+// the multi-fluid equations): E = p/(gas_gamma - 1) + rho |u|^2/2 + |B|^2/(2 mu_0) +
+// psi^2/(2 mu_0), and psi the correction potential of the GLM divergence cleaning in the units of
+// B (zero with the other divergence schemes; the energy of psi keeps the cleaning from taking
 // energy from the gas, see gkyl_mhd_frame.h). The Riemann solvers, the divergence schemes and the
-// characteristic decomposition are those of gkyl_mhd_frame.h.
+// characteristic decomposition are those of gkyl_mhd_frame.h, which work on the state with B and
+// psi over sqrt(mu_0): a change of mu_0 with the field rescaled to the same B / sqrt(mu_0) is the
+// same problem, and gives the same solution but for the wave limiter of gkyl_wave_prop, whose dot
+// products of whole waves weigh the field components by the units of B.
 
 // Riemann solver.
 enum gkyl_wv_mhd_rp {
@@ -36,6 +40,7 @@ enum gkyl_wv_mhd_div_constraint {
 // Input of the MHD equation object.
 struct gkyl_wv_mhd_inp {
   double gas_gamma; // Adiabatic index.
+  double mu0; // Permeability of free space (required: 1 for a field in units of sqrt(mu_0)).
   enum gkyl_wv_mhd_rp rp_type; // Riemann solver.
   enum gkyl_wv_mhd_div_constraint divergence_constraint; // Divergence scheme.
   // GLM: speed of the correction, c_h. If zero, the app sets it each step to the largest MHD
@@ -60,10 +65,11 @@ struct gkyl_wv_eqn *gkyl_wv_mhd_inew(const struct gkyl_wv_mhd_inp *inp);
  * correction speed and damping glm_alpha = 0.4.
  *
  * @param gas_gamma Adiabatic index.
+ * @param mu0 Permeability of free space.
  * @param use_gpu Whether the object lives on the device.
  * @return Pointer to the MHD equation object.
  */
-struct gkyl_wv_eqn *gkyl_wv_mhd_new(double gas_gamma, bool use_gpu);
+struct gkyl_wv_eqn *gkyl_wv_mhd_new(double gas_gamma, double mu0, bool use_gpu);
 
 /**
  * Create a new MHD equation object that lives on NV-GPU.
@@ -80,6 +86,14 @@ struct gkyl_wv_eqn *gkyl_wv_mhd_cu_dev_inew(const struct gkyl_wv_mhd_inp *inp);
  * @return Adiabatic index.
  */
 double gkyl_wv_mhd_gas_gamma(const struct gkyl_wv_eqn *eqn);
+
+/**
+ * Get the permeability of free space.
+ *
+ * @param eqn MHD equation object.
+ * @return Permeability of free space.
+ */
+double gkyl_wv_mhd_mu0(const struct gkyl_wv_eqn *eqn);
 
 /**
  * Get the Riemann solver.

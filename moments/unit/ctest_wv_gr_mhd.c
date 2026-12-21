@@ -44,7 +44,8 @@ static const enum gkyl_wv_sr_mhd_rp sr_rps[NUM_RP] = {
 
 static struct gkyl_wv_eqn *
 gr_mhd_new_wall(
-  enum gkyl_wv_gr_mhd_rp rp, enum gkyl_wv_mhd_div_constraint divb, double ch, bool excision_is_wall
+  enum gkyl_wv_gr_mhd_rp rp, enum gkyl_wv_mhd_div_constraint divb, double ch,
+  enum gkyl_wv_excision_bc excision_bc
 )
 {
   return gkyl_wv_gr_mhd_inew(&(struct gkyl_wv_gr_mhd_inp){
@@ -54,14 +55,14 @@ gr_mhd_new_wall(
     .divergence_constraint = divb,
     .glm_ch = ch,
     .glm_alpha = 0.2,
-    .excision_is_wall = excision_is_wall,
+    .excision_bc = excision_bc,
   });
 }
 
 static struct gkyl_wv_eqn *
 gr_mhd_new(enum gkyl_wv_gr_mhd_rp rp, enum gkyl_wv_mhd_div_constraint divb, double ch)
 {
-  return gr_mhd_new_wall(rp, divb, ch, false);
+  return gr_mhd_new_wall(rp, divb, ch, GKYL_WV_EXCISION_COPY);
 }
 
 // Metric of a Kerr hole (M = 1, a = 0.7, Kerr-Schild) at a random point with r in (1.2, 8) (inside
@@ -127,7 +128,7 @@ test_ctor(void)
     TEST_CHECK(eqn->type == GKYL_EQN_GR_MHD);
     TEST_CHECK(gkyl_wv_gr_mhd_rp_type(eqn) == gr_rps[r]);
     TEST_CHECK(gkyl_wv_sr_mhd_rp_type(eqn) == sr_rps[r]);
-    TEST_CHECK(!gkyl_wv_gr_mhd_excision_is_wall(eqn));
+    TEST_CHECK(gkyl_wv_gr_mhd_excision_bc(eqn) == GKYL_WV_EXCISION_COPY);
     TEST_CHECK(gkyl_wv_eqn_is_mhd(eqn));
     TEST_CHECK(eqn->num_equations == 9);
     TEST_CHECK(eqn->num_waves == nwaves[r]);
@@ -659,10 +660,10 @@ test_wall_image(void)
   }
 }
 
-// With excision_is_wall, a masked side is the image of the live side in a wall at rest in the
-// coordinates: at faces of a Kerr spacetime outside of its horizon, for every solver and both
-// flux types, the waves, speeds and fluctuations are those between the live state and its image as
-// two live states.
+// With GKYL_WV_EXCISION_REFLECT, a masked side is the image of the live side in a wall at rest in
+// the coordinates: at faces of a Kerr spacetime outside of its horizon, for every solver and both
+// flux types, the waves, speeds and the fluctuation of the live cell are those between the live
+// state and its image as two live states; the masked cell takes no fluctuation.
 static void
 test_excision_wall(void)
 {
@@ -671,8 +672,9 @@ test_excision_wall(void)
   double points[3][3] = {{2.5, 0.4, 0.3}, {-1.9, 1.6, -0.5}, {0.3, -2.2, 1.1}};
   int num_faces = 0;
   for (int r = 0; r < NUM_RP; ++r) {
-    struct gkyl_wv_eqn *eqn = gr_mhd_new_wall(gr_rps[r], GKYL_MHD_DIVB_GLM, 0.9, true);
-    TEST_CHECK(gkyl_wv_gr_mhd_excision_is_wall(eqn));
+    struct gkyl_wv_eqn *eqn =
+      gr_mhd_new_wall(gr_rps[r], GKYL_MHD_DIVB_GLM, 0.9, GKYL_WV_EXCISION_REFLECT);
+    TEST_CHECK(gkyl_wv_gr_mhd_excision_bc(eqn) == GKYL_WV_EXCISION_REFLECT);
     double worst = 0.0;
     for (int pt = 0; pt < 3; ++pt) {
       struct gkyl_gr_metric_point mp;
@@ -720,9 +722,11 @@ test_excision_wall(void)
               for (int i = 0; i < nw; ++i) {
                 diff = fmax(diff, fabs(s[i] - s_ref[i]));
               }
+              const double *fluct_live = m == 0 ? apdq : amdq, *fluct_masked = m == 0 ? amdq : apdq;
+              const double *fluct_ref = m == 0 ? apdq_ref : amdq_ref;
               for (int i = 0; i < 9; ++i) {
-                diff = fmax(diff, fabs(amdq[i] - amdq_ref[i]));
-                diff = fmax(diff, fabs(apdq[i] - apdq_ref[i]));
+                diff = fmax(diff, fabs(fluct_live[i] - fluct_ref[i]));
+                TEST_CHECK(fluct_masked[i] == 0.0);
               }
               // A state that moves with respect to the wall is not its own image.
               TEST_CHECK(wave_size > 0.0);
@@ -750,6 +754,81 @@ test_excision_wall(void)
     gkyl_wv_eqn_release(eqn);
   }
   TEST_CHECK(num_faces == 9 * NUM_RP);
+  gkyl_gr_spacetime_release(st);
+}
+
+// With GKYL_WV_EXCISION_FIXED_FUNC the masked cells hold a state: the face between a masked and a
+// live cell has the waves, the speeds and (for the live cell) the fluctuation of two live cells
+// with those states, the masked cell takes no fluctuation, and a face between two masked cells has
+// nothing. With GKYL_WV_EXCISION_COPY the face of a masked cell has no waves and no fluctuations.
+static void
+test_excision_held(void)
+{
+  srand48(37);
+  struct gkyl_gr_spacetime *st = gkyl_gr_blackhole_new(false, 1.0, 0.9, 0.0, 0.0, 0.0);
+  struct gkyl_gr_metric_point mp;
+  st->metric_point_func(st, 0.0, 2.5, 0.4, 0.3, &mp);
+  for (int r = 0; r < NUM_RP; ++r) {
+    struct gkyl_wv_eqn *held =
+      gr_mhd_new_wall(gr_rps[r], GKYL_MHD_DIVB_GLM, 0.9, GKYL_WV_EXCISION_FIXED_FUNC);
+    struct gkyl_wv_eqn *copy = gr_mhd_new(gr_rps[r], GKYL_MHD_DIVB_GLM, 0.9);
+    TEST_CHECK(gkyl_wv_gr_mhd_excision_bc(held) == GKYL_WV_EXCISION_FIXED_FUNC);
+    for (int d = 0; d < 3; ++d) {
+      struct gkyl_wave_cell_geom cg = face_geom(&mp, d);
+      held->set_face_geom_func(held, &cg, d);
+      copy->set_face_geom_func(copy, &cg, d);
+      for (int n = 0; n < 20; ++n) {
+        double rho, pr, vel[3], mag[3], q[9], ql[9], qr[9], delta[9] = {0.0};
+        random_prim(&mp, &rho, &pr, vel, mag);
+        gkyl_wv_gr_mhd_cons_vars(held, &mp, rho, pr, vel, mag, rnd(-0.5, 0.5), q);
+        gkyl_wv_eqn_rotate_to_local(held, cg.tau1[d], cg.tau2[d], cg.norm[d], q, ql);
+        random_prim(&mp, &rho, &pr, vel, mag);
+        gkyl_wv_gr_mhd_cons_vars(held, &mp, rho, pr, vel, mag, rnd(-0.5, 0.5), q);
+        gkyl_wv_eqn_rotate_to_local(held, cg.tau1[d], cg.tau2[d], cg.norm[d], q, qr);
+        for (int k = 0; k < 2; ++k) {
+          enum gkyl_wv_flux_type ft = k == 0 ? GKYL_WV_HIGH_ORDER_FLUX : GKYL_WV_LOW_ORDER_FLUX;
+          int nw = k == 0 ? held->num_waves : 2;
+          double waves_ref[81], s_ref[9], amdq_ref[9], apdq_ref[9];
+          double smax_ref = gkyl_wv_eqn_waves(held, ft, delta, ql, qr, 1.0, 1.0, waves_ref, s_ref);
+          gkyl_wv_eqn_qfluct(held, ft, ql, qr, 1.0, 1.0, waves_ref, s_ref, amdq_ref, apdq_ref);
+          // The masked cell is the lower one, the upper one, then both.
+          for (int m = 0; m < 3; ++m) {
+            double phil = m == 1 ? 1.0 : -1.0, phir = m == 0 ? 1.0 : -1.0;
+            double waves[81], s[9], amdq[9], apdq[9];
+            double smax = gkyl_wv_eqn_waves(held, ft, delta, ql, qr, phil, phir, waves, s);
+            gkyl_wv_eqn_qfluct(held, ft, ql, qr, phil, phir, waves, s, amdq, apdq);
+            bool is_same = m == 2 ? smax == 0.0 : smax == smax_ref;
+            for (int i = 0; i < 9 * nw; ++i) {
+              is_same = is_same && waves[i] == (m == 2 ? 0.0 : waves_ref[i]);
+            }
+            for (int i = 0; i < nw; ++i) {
+              is_same = is_same && s[i] == (m == 2 ? 0.0 : s_ref[i]);
+            }
+            for (int i = 0; i < 9; ++i) {
+              is_same = is_same && amdq[i] == (phil < 0.0 ? 0.0 : amdq_ref[i]);
+              is_same = is_same && apdq[i] == (phir < 0.0 ? 0.0 : apdq_ref[i]);
+            }
+            TEST_CHECK(is_same);
+            TEST_MSG("solver %d, direction %d, flux type %d, masked side %d", r, d, k, m);
+
+            // Copy: nothing at a face of a masked cell.
+            smax = gkyl_wv_eqn_waves(copy, ft, delta, ql, qr, phil, phir, waves, s);
+            gkyl_wv_eqn_qfluct(copy, ft, ql, qr, phil, phir, waves, s, amdq, apdq);
+            double tot = fabs(smax);
+            for (int i = 0; i < 9 * nw; ++i) {
+              tot += fabs(waves[i]);
+            }
+            for (int i = 0; i < 9; ++i) {
+              tot += fabs(amdq[i]) + fabs(apdq[i]);
+            }
+            TEST_CHECK(tot == 0.0);
+          }
+        }
+      }
+    }
+    gkyl_wv_eqn_release(held);
+    gkyl_wv_eqn_release(copy);
+  }
   gkyl_gr_spacetime_release(st);
 }
 
@@ -804,6 +883,7 @@ TEST_LIST = {
   {"source_glm", test_source_glm},
   {"wall_image", test_wall_image},
   {"excision_wall", test_excision_wall},
+  {"excision_held", test_excision_held},
   {"lax_limiter", test_lax_limiter},
   {NULL, NULL}
 };

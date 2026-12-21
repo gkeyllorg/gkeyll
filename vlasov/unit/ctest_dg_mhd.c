@@ -50,9 +50,10 @@ struct mhd_eqn_test {
   struct gkyl_dg_calc_mhd_vars *calc;
 };
 
-// rp: the Riemann solver, an enum gkyl_wv_mhd_rp (Newtonian) or gkyl_wv_sr_mhd_rp (SR).
+// rp: the Riemann solver, an enum gkyl_wv_mhd_rp (Newtonian) or gkyl_wv_sr_mhd_rp (SR); mu0: the
+// permeability of free space (Newtonian).
 static struct mhd_eqn_test
-mhd_eqn_test_new(bool is_sr, int cdim, const int *cells, int rp, double glm_ch)
+mhd_eqn_test_new_mu0(bool is_sr, int cdim, const int *cells, int rp, double glm_ch, double mu0)
 {
   struct mhd_eqn_test et = {.is_sr = is_sr};
   gkyl_cart_modal_serendip(&et.basis, cdim, 1);
@@ -76,6 +77,7 @@ mhd_eqn_test_new(bool is_sr, int cdim, const int *cells, int rp, double glm_ch)
   } else {
     et.wv = gkyl_wv_mhd_inew(&(struct gkyl_wv_mhd_inp){
       .gas_gamma = 5.0 / 3.0,
+      .mu0 = mu0,
       .rp_type = (enum gkyl_wv_mhd_rp)rp,
       .divergence_constraint = divb,
       .glm_ch = glm_ch,
@@ -96,6 +98,12 @@ mhd_eqn_test_new(bool is_sr, int cdim, const int *cells, int rp, double glm_ch)
     .cbasis = &et.basis,
   });
   return et;
+}
+
+static struct mhd_eqn_test
+mhd_eqn_test_new(bool is_sr, int cdim, const int *cells, int rp, double glm_ch)
+{
+  return mhd_eqn_test_new_mu0(is_sr, cdim, cells, rp, glm_ch, 1.0);
 }
 
 static void
@@ -593,6 +601,101 @@ test_vars(bool is_sr, int cdim)
   mhd_eqn_test_release(&et);
 }
 
+// Units of Newtonian MHD: with the permeability mu_0 = 4 and a state whose field and psi are twice
+// those of a state of mu_0 = 1 (the same field over sqrt(mu_0)), the update (volume and surface
+// terms), the damping of psi and their rates have the field and psi components doubled and the
+// others unchanged, and the CFL rate, the speed bound and the primitive variables are the same
+// (the factors are powers of 2: bit for bit).
+static void
+test_mu0(int cdim, int rp, double glm_ch)
+{
+  int cells[3] = {5, 4, 3};
+  struct mhd_eqn_test ets[2];
+  struct gkyl_dg_updater_fluid *ups[2];
+  struct gkyl_array *fluid[2], *rhs[2], *cflrate[2], *speed[2], *prim[2];
+  for (int k = 0; k < 2; ++k) {
+    ets[k] = mhd_eqn_test_new_mu0(false, cdim, cells, rp, glm_ch, k == 0 ? 1.0 : 4.0);
+    ups[k] = gkyl_dg_updater_fluid_inew(&(struct gkyl_dg_updater_fluid_inp){
+      .grid = &ets[k].grid,
+      .cbasis = &ets[k].basis,
+      .conf_range = &ets[k].local,
+      .wv_eqn = ets[k].wv,
+      .geom = ets[k].geom,
+      .pos_map = ets[k].pos_map,
+      .conf_flux_surf = ets[k].conf_flux_surf,
+    });
+  }
+  int nb = ets[0].basis.num_basis;
+  long ncells = ets[0].local_ext.volume;
+  for (int k = 0; k < 2; ++k) {
+    fluid[k] = gkyl_array_new(GKYL_DOUBLE, 9 * nb, ncells);
+    rhs[k] = gkyl_array_new(GKYL_DOUBLE, 9 * nb, ncells);
+    cflrate[k] = gkyl_array_new(GKYL_DOUBLE, 1, ncells);
+    speed[k] = gkyl_array_new(GKYL_DOUBLE, 1, ncells);
+    prim[k] = gkyl_array_new(GKYL_DOUBLE, 5 * nb, ncells);
+    gkyl_array_clear(rhs[k], 0.0);
+    gkyl_array_clear(cflrate[k], 0.0);
+  }
+  uint64_t st = 23;
+  random_fill(&ets[0], 0.05, &st, &ets[0].local_ext, fluid[0]);
+  gkyl_array_copy(fluid[1], fluid[0]);
+  for (long loc = 0; loc < ncells; ++loc) {
+    double *f = gkyl_array_fetch(fluid[1], loc);
+    for (int i = 5 * nb; i < 9 * nb; ++i) {
+      f[i] *= 2.0;
+    }
+  }
+  for (int k = 0; k < 2; ++k) {
+    gkyl_dg_updater_fluid_advance(ups[k], &ets[k].local, fluid[k], cflrate[k], rhs[k]);
+    gkyl_dg_calc_mhd_vars_glm_source(ets[k].calc, &ets[k].local, 0.7, fluid[k], rhs[k]);
+    gkyl_dg_calc_mhd_vars_max_speed(ets[k].calc, &ets[k].local, fluid[k], speed[k]);
+    gkyl_dg_calc_mhd_vars_prim_out(ets[k].calc, &ets[k].local, fluid[k], prim[k]);
+  }
+
+  bool is_same = true;
+  double rhs_size = 0.0;
+  struct gkyl_range_iter iter;
+  gkyl_range_iter_init(&iter, &ets[0].local);
+  while (gkyl_range_iter_next(&iter)) {
+    long loc = gkyl_range_idx(&ets[0].local, iter.idx);
+    const double *r1 = gkyl_array_cfetch(rhs[0], loc), *r4 = gkyl_array_cfetch(rhs[1], loc);
+    for (int i = 0; i < 9 * nb; ++i) {
+      is_same = is_same && r4[i] == (i < 5 * nb ? 1.0 : 2.0) * r1[i];
+      rhs_size = fmax(rhs_size, fabs(r1[i]));
+    }
+    const double *c1 = gkyl_array_cfetch(cflrate[0], loc), *c4 = gkyl_array_cfetch(cflrate[1], loc);
+    const double *s1 = gkyl_array_cfetch(speed[0], loc), *s4 = gkyl_array_cfetch(speed[1], loc);
+    is_same = is_same && c1[0] == c4[0] && c1[0] > 0.0 && s1[0] == s4[0] && s1[0] > 0.0;
+    const double *p1 = gkyl_array_cfetch(prim[0], loc), *p4 = gkyl_array_cfetch(prim[1], loc);
+    for (int i = 0; i < 5 * nb; ++i) {
+      is_same = is_same && p1[i] == p4[i];
+    }
+  }
+  TEST_CHECK(is_same && rhs_size > 0.0);
+  TEST_MSG("%dx, solver %d, c_h %g", cdim, rp, glm_ch);
+
+  for (int k = 0; k < 2; ++k) {
+    gkyl_array_release(fluid[k]);
+    gkyl_array_release(rhs[k]);
+    gkyl_array_release(cflrate[k]);
+    gkyl_array_release(speed[k]);
+    gkyl_array_release(prim[k]);
+    gkyl_dg_updater_fluid_release(ups[k]);
+    mhd_eqn_test_release(&ets[k]);
+  }
+}
+
+static void
+test_mu0_all()
+{
+  for (int cdim = 1; cdim <= 3; ++cdim) {
+    test_mu0(cdim, WV_MHD_RP_ROE, 1.5);
+    test_mu0(cdim, WV_MHD_RP_HLLD, 1.5);
+    test_mu0(cdim, WV_MHD_RP_HLL, 0.0);
+    test_mu0(cdim, WV_MHD_RP_LAX, 1.5);
+  }
+}
+
 static void
 test_ctor_all()
 {
@@ -681,5 +784,6 @@ TEST_LIST = {
   {"updater_mhd", test_updater_mhd},
   {"updater_sr_mhd", test_updater_sr_mhd},
   {"vars", test_vars_all},
+  {"mu0", test_mu0_all},
   {NULL, NULL}
 };

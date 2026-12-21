@@ -76,9 +76,9 @@ GKYL_CU_DH void fluid_vars_mhd_limiterx_1x_ser_p1(double limiter_fac, const gkyl
   double q_l_local[9] = {0.0}; 
   double q_c_local[9] = {0.0}; 
   double q_r_local[9] = {0.0}; 
-  gkyl_mhd_frame_rot_to_local(tau1, tau2, norm, q_avg_l, q_l_local); 
-  gkyl_mhd_frame_rot_to_local(tau1, tau2, norm, q_avg_c, q_c_local); 
-  gkyl_mhd_frame_rot_to_local(tau1, tau2, norm, q_avg_r, q_r_local); 
+  gkyl_mhd_frame_rot_to_local(tau1, tau2, norm, q_avg_l, q_l_local); gkyl_mhd_frame_scale_field(par->rsqrt_mu0, q_l_local, q_l_local); 
+  gkyl_mhd_frame_rot_to_local(tau1, tau2, norm, q_avg_c, q_c_local); gkyl_mhd_frame_scale_field(par->rsqrt_mu0, q_c_local, q_c_local); 
+  gkyl_mhd_frame_rot_to_local(tau1, tau2, norm, q_avg_r, q_r_local); gkyl_mhd_frame_scale_field(par->rsqrt_mu0, q_r_local, q_r_local); 
 
   double delta_l[9] = {0.0}; 
   double delta_c[9] = {0.0}; 
@@ -111,7 +111,7 @@ GKYL_CU_DH void fluid_vars_mhd_limiterx_1x_ser_p1(double limiter_fac, const gkyl
   delta_r[7] = limiter_fac*(q_r_local[7] - q_c_local[7]); 
   delta_r[8] = limiter_fac*(q_r_local[8] - q_c_local[8]); 
   double delta_c_local[9] = {0.0}; 
-  gkyl_mhd_frame_rot_to_local(tau1, tau2, norm, delta_c, delta_c_local); 
+  gkyl_mhd_frame_rot_to_local(tau1, tau2, norm, delta_c, delta_c_local); gkyl_mhd_frame_scale_field(par->rsqrt_mu0, delta_c_local, delta_c_local); 
 
   // Cell average of the center cell (q_c_local holds 2^(cdim/2) times it).
   double q_c_avg[9]; 
@@ -141,6 +141,7 @@ GKYL_CU_DH void fluid_vars_mhd_limiterx_1x_ser_p1(double limiter_fac, const gkyl
   // The cell loses the eigenvectors times the removed amplitudes. 
   double dslope[9]; 
   gkyl_mhd_frame_char_recomp(par->divb, &eig, da, dslope); 
+  gkyl_mhd_frame_scale_field(par->sqrt_mu0, dslope, dslope); 
   rho_c[1] -= dslope[0]; 
   rhoux_c[1] -= dslope[1]*norm[0] + dslope[2]*tau1[0] + dslope[3]*tau2[0]; 
   rhouy_c[1] -= dslope[1]*norm[1] + dslope[2]*tau1[1] + dslope[3]*tau2[1]; 

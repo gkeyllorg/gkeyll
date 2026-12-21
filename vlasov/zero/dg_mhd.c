@@ -57,6 +57,8 @@ dg_mhd_setup(struct dg_mhd *mhd, const struct gkyl_dg_mhd_inp *inp)
   if (mhd->kind == DG_MHD_NEWTONIAN) {
     mhd->par.rp_type = gkyl_wv_mhd_rp_type(wv);
     mhd->par.gas_gamma = gkyl_wv_mhd_gas_gamma(wv);
+    mhd->par.sqrt_mu0 = sqrt(gkyl_wv_mhd_mu0(wv));
+    mhd->par.rsqrt_mu0 = 1.0 / mhd->par.sqrt_mu0;
   } else {
     mhd->par.rp_type = gkyl_wv_sr_mhd_rp_type(wv);
     mhd->par.eos = container_of(wv, struct wv_sr_mhd, eqn)->eos;

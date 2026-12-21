@@ -7,9 +7,10 @@
 // Special relativistic ideal MHD (c = 1) in the state [D, S_x, S_y, S_z, tau, B_x, B_y, B_z, psi]:
 // D = rho W is the lab-frame mass density, S = (rho h W^2 + |B|^2) v - (B.v) B the momentum
 // density, tau = E - D the energy density less the rest mass, with
-// E = rho h W^2 - p + |B|^2 (1 + |v|^2)/2 - (B.v)^2/2, B the lab-frame magnetic field (Heaviside-Lorentz
-// units, mu_0 = 1) and psi the correction potential of the GLM divergence cleaning in the units of
-// B (zero without cleaning). rho is the rest-frame mass density, h the specific enthalpy, v the
+// E = rho h W^2 - p + |B|^2 (1 + |v|^2)/2 - (B.v)^2/2, B the lab-frame magnetic field in units with
+// mu_0 = 1 (magnetic pressure |B|^2/2: the object takes no permeability, unlike that of Newtonian
+// MHD, gkyl_wv_mhd.h) and psi the correction potential of the GLM divergence cleaning in the units
+// of B (zero without cleaning). rho is the rest-frame mass density, h the specific enthalpy, v the
 // velocity and W the Lorentz factor. The equation of state is one of those of SR Euler
 // (gkyl_wv_sr_euler.h). The primitive recovery, the characteristic decomposition and the Riemann
 // solvers are those of gkyl_sr_mhd_frame.h. The divergence scheme is GLM (the default) or none;

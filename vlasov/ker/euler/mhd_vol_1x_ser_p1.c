@@ -23,6 +23,8 @@ GKYL_CU_DH void mhd_vol_1x_ser_p1(const double *w, const double *dxv, const doub
   dg_conf_nodal_conf_to_nodal_1x_ser_p1(&fluid[12], &qn[12]); 
   dg_conf_nodal_conf_to_nodal_1x_ser_p1(&fluid[14], &qn[14]); 
   dg_conf_nodal_conf_to_nodal_1x_ser_p1(&fluid[16], &qn[16]); 
+  // The field and psi in the units of the frame header (over sqrt(mu_0)). 
+  for (int i = 10; i < 18; ++i) qn[i] *= par->rsqrt_mu0; 
 
   double fluxx[18]; 
   for (int q = 0; q < 2; ++q) { 
@@ -35,10 +37,10 @@ GKYL_CU_DH void mhd_vol_1x_ser_p1(const double *w, const double *dxv, const doub
     fluxx[4 + q] = fx[2]; 
     fluxx[6 + q] = fx[3]; 
     fluxx[8 + q] = fx[4]; 
-    fluxx[10 + q] = fx[5]; 
-    fluxx[12 + q] = fx[6]; 
-    fluxx[14 + q] = fx[7]; 
-    fluxx[16 + q] = fx[8]; 
+    fluxx[10 + q] = par->sqrt_mu0*fx[5]; 
+    fluxx[12 + q] = par->sqrt_mu0*fx[6]; 
+    fluxx[14 + q] = par->sqrt_mu0*fx[7]; 
+    fluxx[16 + q] = par->sqrt_mu0*fx[8]; 
   } 
 
   double *outrho = &out[0]; 

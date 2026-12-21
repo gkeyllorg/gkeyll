@@ -1,7 +1,8 @@
 #pragma once
 
 // Private header of wv_mhd: the equation object of ideal MHD (gkyl_wv_mhd.h) over the local-frame
-// solvers of gkyl_mhd_frame.h.
+// solvers of gkyl_mhd_frame.h, which take the state with its field and psi over sqrt(mu_0)
+// (mhd_frame_units) and whose waves, fluctuations and fluxes return times sqrt(mu_0).
 
 #include <math.h>
 
@@ -28,6 +29,8 @@ struct wv_mhd {
   struct gkyl_wv_eqn eqn; // Base object.
   struct wv_mhd_glm glm; // Divergence scheme (at the place of struct wv_mhd_base).
   double gas_gamma; // Adiabatic index.
+  double mu0; // Permeability of free space.
+  double sqrt_mu0, rsqrt_mu0; // Its square root and the reciprocal of the root.
   enum gkyl_wv_mhd_rp rp_type; // Riemann solver.
 };
 
@@ -58,6 +61,28 @@ wv_mhd_glm_init(enum gkyl_wv_mhd_div_constraint divb, double glm_ch, double glm_
 void gkyl_wv_mhd_free(const struct gkyl_ref_count *ref);
 
 /**
+ * Fill an MHD equation object from its input, but for its function pointers and its device copy
+ * (shared by the host and the device constructors; exits on an invalid input).
+ *
+ * @param inp Input parameters.
+ * @param mhd MHD equation object.
+ */
+void wv_mhd_init(const struct gkyl_wv_mhd_inp *inp, struct wv_mhd *mhd);
+
+/**
+ * State in the units of gkyl_mhd_frame.h: the field and psi over sqrt(mu_0).
+ *
+ * @param mhd MHD equation object.
+ * @param q State.
+ * @param q_frame On output, the state in the units of the frame header.
+ */
+GKYL_CU_DH static inline void
+mhd_frame_units(const struct wv_mhd *mhd, const double *q, double *q_frame)
+{
+  gkyl_mhd_frame_scale_field(mhd->rsqrt_mu0, q, q_frame);
+}
+
+/**
  * Speed of the GLM correction in the fluxes (0 without GLM).
  *
  * @param mhd MHD equation object.
@@ -80,15 +105,29 @@ mhd_waves(
 )
 {
   const struct wv_mhd *mhd = container_of(eqn, struct wv_mhd, eqn);
+  double ql_frame[9], qr_frame[9], smax;
+  mhd_frame_units(mhd, ql, ql_frame);
+  mhd_frame_units(mhd, qr, qr_frame);
+  int num_waves = eqn->num_waves;
   if (type == GKYL_WV_LOW_ORDER_FLUX) {
     double amdq[9], apdq[9];
-    return gkyl_mhd_frame_lax_full(mhd->gas_gamma, mhd_flux_ch(mhd), ql, qr, waves, s, amdq, apdq);
+    num_waves = 2;
+    smax = gkyl_mhd_frame_lax_full(
+      mhd->gas_gamma, mhd_flux_ch(mhd), ql_frame, qr_frame, waves, s, amdq, apdq
+    );
+  } else {
+    gkyl_mhd_frame_waves(
+      mhd->rp_type, mhd->glm.divb, mhd->gas_gamma, mhd->glm.ch, ql_frame, qr_frame, waves, s
+    );
+    smax = fmax(
+      gkyl_mhd_frame_max_abs_speed(mhd->gas_gamma, ql_frame),
+      gkyl_mhd_frame_max_abs_speed(mhd->gas_gamma, qr_frame)
+    );
   }
-  gkyl_mhd_frame_waves(mhd->rp_type, mhd->glm.divb, mhd->gas_gamma, mhd->glm.ch, ql, qr, waves, s);
-  return fmax(
-    gkyl_mhd_frame_max_abs_speed(mhd->gas_gamma, ql),
-    gkyl_mhd_frame_max_abs_speed(mhd->gas_gamma, qr)
-  );
+  for (int mw = 0; mw < num_waves; ++mw) {
+    gkyl_mhd_frame_scale_field(mhd->sqrt_mu0, &waves[9 * mw], &waves[9 * mw]);
+  }
+  return smax;
 }
 
 GKYL_CU_DH static void
@@ -98,29 +137,42 @@ mhd_qfluct(
 )
 {
   const struct wv_mhd *mhd = container_of(eqn, struct wv_mhd, eqn);
+  double ql_frame[9], qr_frame[9];
+  mhd_frame_units(mhd, ql, ql_frame);
+  mhd_frame_units(mhd, qr, qr_frame);
   if (type == GKYL_WV_LOW_ORDER_FLUX) {
     double w[18], sp[2];
-    gkyl_mhd_frame_lax_full(mhd->gas_gamma, mhd_flux_ch(mhd), ql, qr, w, sp, amdq, apdq);
-    return;
+    gkyl_mhd_frame_lax_full(mhd->gas_gamma, mhd_flux_ch(mhd), ql_frame, qr_frame, w, sp, amdq, apdq);
+  } else {
+    double waves_frame[9 * 9];
+    for (int mw = 0; mw < eqn->num_waves; ++mw) {
+      mhd_frame_units(mhd, &waves[9 * mw], &waves_frame[9 * mw]);
+    }
+    gkyl_mhd_frame_qfluct(
+      mhd->rp_type, mhd->glm.divb, mhd->gas_gamma, mhd->glm.ch, ql_frame, qr_frame, waves_frame, s,
+      amdq, apdq
+    );
   }
-  gkyl_mhd_frame_qfluct(
-    mhd->rp_type, mhd->glm.divb, mhd->gas_gamma, mhd->glm.ch, ql, qr, waves, s, amdq, apdq
-  );
+  gkyl_mhd_frame_scale_field(mhd->sqrt_mu0, amdq, amdq);
+  gkyl_mhd_frame_scale_field(mhd->sqrt_mu0, apdq, apdq);
 }
 
 GKYL_CU_DH static double
 mhd_flux_jump(const struct gkyl_wv_eqn *eqn, const double *ql, const double *qr, double *flux_jump)
 {
   const struct wv_mhd *mhd = container_of(eqn, struct wv_mhd, eqn);
-  double fl[9], fr[9];
-  gkyl_mhd_frame_flux(mhd->gas_gamma, mhd_flux_ch(mhd), ql, fl);
-  gkyl_mhd_frame_flux(mhd->gas_gamma, mhd_flux_ch(mhd), qr, fr);
+  double ql_frame[9], qr_frame[9], fl[9], fr[9];
+  mhd_frame_units(mhd, ql, ql_frame);
+  mhd_frame_units(mhd, qr, qr_frame);
+  gkyl_mhd_frame_flux(mhd->gas_gamma, mhd_flux_ch(mhd), ql_frame, fl);
+  gkyl_mhd_frame_flux(mhd->gas_gamma, mhd_flux_ch(mhd), qr_frame, fr);
   for (int m = 0; m < 9; ++m) {
     flux_jump[m] = fr[m] - fl[m];
   }
+  gkyl_mhd_frame_scale_field(mhd->sqrt_mu0, flux_jump, flux_jump);
   return fmax(
-    gkyl_mhd_frame_max_abs_speed(mhd->gas_gamma, ql),
-    gkyl_mhd_frame_max_abs_speed(mhd->gas_gamma, qr)
+    gkyl_mhd_frame_max_abs_speed(mhd->gas_gamma, ql_frame),
+    gkyl_mhd_frame_max_abs_speed(mhd->gas_gamma, qr_frame)
   );
 }
 
@@ -132,15 +184,19 @@ mhd_check_inv(const struct gkyl_wv_eqn *eqn, const double *q)
   if (!(q[0] > 0.0)) {
     return false;
   }
-  return gkyl_mhd_frame_pressure(mhd->gas_gamma, q) > 0.0;
+  double q_frame[9];
+  mhd_frame_units(mhd, q, q_frame);
+  return gkyl_mhd_frame_pressure(mhd->gas_gamma, q_frame) > 0.0;
 }
 
-// Bound of the largest speed in any direction: |u| + sqrt(a^2 + |B|^2/rho) (the fast speed is at
-// most the magnetosonic speed), and c_h with GLM.
+// Bound of the largest speed in any direction: |u| + sqrt(a^2 + |B|^2/(mu_0 rho)) (the fast speed
+// is at most the magnetosonic speed), and c_h with GLM.
 GKYL_CU_DH static double
-mhd_max_speed(const struct gkyl_wv_eqn *eqn, const double *q)
+mhd_max_speed(const struct gkyl_wv_eqn *eqn, const double *q_si)
 {
   const struct wv_mhd *mhd = container_of(eqn, struct wv_mhd, eqn);
+  double q[9];
+  mhd_frame_units(mhd, q_si, q);
   double rho = q[0];
   double u2 = (q[1] * q[1] + q[2] * q[2] + q[3] * q[3]) / (rho * rho);
   double b2 = (q[5] * q[5] + q[6] * q[6] + q[7] * q[7]) / rho;
@@ -224,14 +280,17 @@ mhd_no_slip(
 GKYL_CU_DH static inline void
 mhd_cons_to_diag(const struct gkyl_wv_eqn *eqn, const double *qin, double *diag)
 {
+  const struct wv_mhd *mhd = container_of(eqn, struct wv_mhd, eqn);
   for (int i = 0; i < 9; ++i) {
     diag[i] = qin[i];
   }
-  double ke = 0.5 * (qin[1] * qin[1] + qin[2] * qin[2] + qin[3] * qin[3]) / qin[0];
-  double me = 0.5 * (qin[5] * qin[5] + qin[6] * qin[6] + qin[7] * qin[7]);
+  double q[9];
+  mhd_frame_units(mhd, qin, q);
+  double ke = 0.5 * (q[1] * q[1] + q[2] * q[2] + q[3] * q[3]) / q[0];
+  double me = 0.5 * (q[5] * q[5] + q[6] * q[6] + q[7] * q[7]);
   diag[9] = ke;
   diag[10] = me;
-  diag[11] = qin[4] - ke - me - 0.5 * qin[8] * qin[8];
+  diag[11] = q[4] - ke - me - 0.5 * q[8] * q[8];
 }
 
 GKYL_CU_DH static inline void

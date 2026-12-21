@@ -104,7 +104,8 @@ wv_gr_mhd_init(const struct gkyl_wv_gr_mhd_inp *inp, struct wv_gr_mhd *gr)
   gr->sr.eqn.type = GKYL_EQN_GR_MHD;
   gr->sr.eqn.num_diag = 9;
   gr->rp_type = inp->rp_type;
-  gr->excision_is_wall = inp->excision_is_wall;
+  assert(inp->excision_bc != GKYL_WV_EXCISION_ABSORB);
+  gr->excision_bc = inp->excision_bc;
 
   // Until the solver sets a face: the flat face of the coordinate basis.
   gr->face = gkyl_sr_mhd_frame_face_flat();
@@ -137,11 +138,11 @@ gkyl_wv_gr_mhd_rp_type(const struct gkyl_wv_eqn *eqn)
   return gr->rp_type;
 }
 
-bool
-gkyl_wv_gr_mhd_excision_is_wall(const struct gkyl_wv_eqn *eqn)
+enum gkyl_wv_excision_bc
+gkyl_wv_gr_mhd_excision_bc(const struct gkyl_wv_eqn *eqn)
 {
   const struct wv_gr_mhd *gr = container_of(eqn, struct wv_gr_mhd, sr.eqn);
-  return gr->excision_is_wall;
+  return gr->excision_bc;
 }
 
 void

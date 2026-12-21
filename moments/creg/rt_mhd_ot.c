@@ -30,6 +30,7 @@ struct ot_ctx {
 
   // Physical constants (using normalized code units).
   double gas_gamma; // Adiabatic index.
+  double mu0; // Permeability of free space.
 
   double rho; // Fluid mass density.
   double p; // Fluid pressure.
@@ -58,6 +59,7 @@ create_ctx(void)
 
   // Physical constants (using normalized code units).
   double gas_gamma = 5.0 / 3.0; // Adiabatic index.
+  double mu0 = 1.0; // Permeability of free space.
 
   double rho = 25.0 / (36.0 * pi); // Fluid mass density.
   double p = 5.0 / (12.0 * pi); // Fluid pressure.
@@ -80,6 +82,7 @@ create_ctx(void)
   struct ot_ctx ctx = {
     .pi = pi,
     .gas_gamma = gas_gamma,
+    .mu0 = mu0,
     .rho = rho,
     .p = p,
     .B0 = B0,
@@ -106,6 +109,7 @@ evalMHDInit(double t, const double *GKYL_RESTRICT xn, double *GKYL_RESTRICT fout
   struct ot_ctx *app = ctx;
 
   double gas_gamma = app->gas_gamma;
+  double mu0 = app->mu0;
   double pi = app->pi;
 
   double rho = app->rho; // Fluid mass density.
@@ -124,7 +128,7 @@ evalMHDInit(double t, const double *GKYL_RESTRICT xn, double *GKYL_RESTRICT fout
   double mom_y = rho * v; // Fluid momentum density (y-direction).
   double mom_z = rho * w; // Fluid momentum density (z-direction).
   double Etot = (p / (gas_gamma - 1.0)) + (0.5 * rho * ((u * u) + (v * v) + (w * w))) +
-                (0.5 * ((Bx * Bx) + (By * By) + (Bz * Bz))); // Fluid total energy density.
+                (0.5 * ((Bx * Bx) + (By * By) + (Bz * Bz)) / mu0); // Fluid total energy density.
 
   // Set fluid mass density.
   fout[0] = rho;
@@ -170,6 +174,7 @@ main(int argc, char **argv)
   // Fluid equations.
   struct gkyl_wv_eqn *mhd = gkyl_wv_mhd_inew(&(struct gkyl_wv_mhd_inp){
     .gas_gamma = ctx.gas_gamma,
+    .mu0 = ctx.mu0,
     .divergence_constraint = GKYL_MHD_DIVB_EIGHT_WAVES,
   });
 

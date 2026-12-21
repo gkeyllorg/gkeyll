@@ -780,8 +780,9 @@ static struct luaL_Reg eqn_tenmoment_ctor[] = {{"new", eqn_tenmoment_lw_new}, {0
 /* MHD Equations */
 /* ************* */
 
-// MHD.new { gasGamma = 1.4, rpType = G0.MHDRP.Roe, divergenceConstraint = G0.DivB.GLM,
+// MHD.new { gasGamma = 1.4, mu0 = 1.0, rpType = G0.MHDRP.Roe, divergenceConstraint = G0.DivB.GLM,
 //           glmCh = 0.0, glmAlpha = 0.4 }
+// mu0 is the permeability of free space (SI units: the magnetic pressure is |B|^2/(2 mu0)).
 // rpType is one of G0.MHDRP.Roe, .HLLD, .HLL, .Lax; divergenceConstraint is one of G0.DivB.GLM,
 // .EightWaves, .None. With GLM, glmCh = 0 sets the correction speed each step to the largest MHD
 // speed of the domain, and glmAlpha is the damping of the correction potential. With GLM in 2D and
@@ -790,6 +791,7 @@ static int
 eqn_mhd_lw_new(lua_State *L)
 {
   double gas_gamma = glua_tbl_get_number(L, "gasGamma", 1.4);
+  double mu0 = glua_tbl_get_number(L, "mu0", 1.0);
   enum gkyl_wv_mhd_rp rp_type = glua_tbl_get_integer(L, "rpType", WV_MHD_RP_ROE);
   enum gkyl_wv_mhd_div_constraint divb =
     glua_tbl_get_integer(L, "divergenceConstraint", GKYL_MHD_DIVB_GLM);
@@ -800,6 +802,9 @@ eqn_mhd_lw_new(lua_State *L)
     return luaL_error(
       L, "MHD: \"rpType\" must be G0.MHDRP.Roe, G0.MHDRP.HLLD, G0.MHDRP.Lax or G0.MHDRP.HLL!"
     );
+  }
+  if (!(mu0 > 0.0)) {
+    return luaL_error(L, "MHD: \"mu0\" must be positive!");
   }
   if (divb != GKYL_MHD_DIVB_GLM && divb != GKYL_MHD_DIVB_EIGHT_WAVES &&
       divb != GKYL_MHD_DIVB_NONE) {
@@ -813,6 +818,7 @@ eqn_mhd_lw_new(lua_State *L)
   mhd_lw->magic = MOMENT_EQN_DEFAULT;
   mhd_lw->eqn = gkyl_wv_mhd_inew(&(struct gkyl_wv_mhd_inp){
     .gas_gamma = gas_gamma,
+    .mu0 = mu0,
     .rp_type = rp_type,
     .divergence_constraint = divb,
     .glm_alpha = glm_alpha,
@@ -1703,13 +1709,14 @@ static struct luaL_Reg eqn_gr_twofluid_tetrad_ctor[] = {
 
 // GRMHD.new { eos = G0.SrEulerEOS.Ideal, gasGamma = 4/3, vdim = 3, rpType = "hlld",
 //             divergenceConstraint = G0.DivB.GLM, glmCh = 0.0, glmAlpha = 0.4,
-//             excisionWall = false }
+//             bcExcision = G0.SpeciesBc.bcCopy }
 // with the equation of state, the divergence scheme and the GLM options of SrMHD.new (glmCh
 // measured by the Eulerian observer), on the spacetime of the app. rpType is one of "hlld", "hll",
 // "roe" (in the locally flat frame of the face) or "lax" (in the curved coordinates), and
-// excisionWall says whether the surface of an excision region is a perfectly conducting reflecting
-// wall (default: an outflow boundary). The state is sqrt(gamma) [D, S_x, S_y, S_z, tau, B^x, B^y,
-// B^z, psi], the momentum with its index down and the field with its index up.
+// bcExcision is the boundary condition of the surface of an excision region: bcCopy (an outflow
+// boundary), bcReflect (a perfectly conducting wall at rest in the coordinates) or bcFixedFunc (the
+// excised cells hold the initial condition). The state is sqrt(gamma) [D, S_x, S_y, S_z, tau, B^x,
+// B^y, B^z, psi], the momentum with its index down and the field with its index up.
 static int
 eqn_gr_mhd_lw_new(lua_State *L)
 {
@@ -1747,7 +1754,7 @@ eqn_gr_mhd_lw_new(lua_State *L)
     .divergence_constraint = divb,
     .glm_ch = glm_ch,
     .glm_alpha = glm_alpha,
-    .excision_is_wall = glua_tbl_get_bool(L, "excisionWall", false),
+    .excision_bc = moment_lw_excision_bc(L, "GRMHD"),
     .use_gpu = false,
   });
   gr_mhd_lw->has_nn = false;

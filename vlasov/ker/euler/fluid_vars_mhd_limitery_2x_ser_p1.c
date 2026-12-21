@@ -76,9 +76,9 @@ GKYL_CU_DH void fluid_vars_mhd_limitery_2x_ser_p1(double limiter_fac, const gkyl
   double q_l_local[9] = {0.0}; 
   double q_c_local[9] = {0.0}; 
   double q_r_local[9] = {0.0}; 
-  gkyl_mhd_frame_rot_to_local(tau1, tau2, norm, q_avg_l, q_l_local); 
-  gkyl_mhd_frame_rot_to_local(tau1, tau2, norm, q_avg_c, q_c_local); 
-  gkyl_mhd_frame_rot_to_local(tau1, tau2, norm, q_avg_r, q_r_local); 
+  gkyl_mhd_frame_rot_to_local(tau1, tau2, norm, q_avg_l, q_l_local); gkyl_mhd_frame_scale_field(par->rsqrt_mu0, q_l_local, q_l_local); 
+  gkyl_mhd_frame_rot_to_local(tau1, tau2, norm, q_avg_c, q_c_local); gkyl_mhd_frame_scale_field(par->rsqrt_mu0, q_c_local, q_c_local); 
+  gkyl_mhd_frame_rot_to_local(tau1, tau2, norm, q_avg_r, q_r_local); gkyl_mhd_frame_scale_field(par->rsqrt_mu0, q_r_local, q_r_local); 
 
   double delta_l[9] = {0.0}; 
   double delta_c[9] = {0.0}; 
@@ -111,7 +111,7 @@ GKYL_CU_DH void fluid_vars_mhd_limitery_2x_ser_p1(double limiter_fac, const gkyl
   delta_r[7] = limiter_fac*(q_r_local[7] - q_c_local[7]); 
   delta_r[8] = limiter_fac*(q_r_local[8] - q_c_local[8]); 
   double delta_c_local[9] = {0.0}; 
-  gkyl_mhd_frame_rot_to_local(tau1, tau2, norm, delta_c, delta_c_local); 
+  gkyl_mhd_frame_rot_to_local(tau1, tau2, norm, delta_c, delta_c_local); gkyl_mhd_frame_scale_field(par->rsqrt_mu0, delta_c_local, delta_c_local); 
 
   // Cell average of the center cell (q_c_local holds 2^(cdim/2) times it).
   double q_c_avg[9]; 
@@ -141,6 +141,7 @@ GKYL_CU_DH void fluid_vars_mhd_limitery_2x_ser_p1(double limiter_fac, const gkyl
   // The cell loses the eigenvectors times the removed amplitudes. 
   double dslope[9]; 
   gkyl_mhd_frame_char_recomp(par->divb, &eig, da, dslope); 
+  gkyl_mhd_frame_scale_field(par->sqrt_mu0, dslope, dslope); 
   rho_c[2] -= dslope[0]; 
   rhoux_c[2] -= dslope[1]*norm[0] + dslope[2]*tau1[0] + dslope[3]*tau2[0]; 
   rhouy_c[2] -= dslope[1]*norm[1] + dslope[2]*tau1[1] + dslope[3]*tau2[1]; 
@@ -154,7 +155,7 @@ GKYL_CU_DH void fluid_vars_mhd_limitery_2x_ser_p1(double limiter_fac, const gkyl
   // Amplitudes of the higher coefficients on the same eigenvectors. 
   double hi3[9] = {rho_c[3], rhoux_c[3], rhouy_c[3], rhouz_c[3], E_c[3], Bx_c[3], By_c[3], Bz_c[3], psi_c[3]}; 
   double hi3_local[9] = {0.0}; 
-  gkyl_mhd_frame_rot_to_local(tau1, tau2, norm, hi3, hi3_local); 
+  gkyl_mhd_frame_rot_to_local(tau1, tau2, norm, hi3, hi3_local); gkyl_mhd_frame_scale_field(par->rsqrt_mu0, hi3_local, hi3_local); 
   double beta3[9]; 
   gkyl_mhd_frame_char_amp(par->divb, &eig, hi3_local, beta3); 
 
@@ -167,6 +168,7 @@ GKYL_CU_DH void fluid_vars_mhd_limitery_2x_ser_p1(double limiter_fac, const gkyl
   for (int i = 0; i < 9; ++i) dbeta3[i] = frac[i]*beta3[i]; 
   double dhi3[9]; 
   gkyl_mhd_frame_char_recomp(par->divb, &eig, dbeta3, dhi3); 
+  gkyl_mhd_frame_scale_field(par->sqrt_mu0, dhi3, dhi3); 
   rho_c[3] -= dhi3[0]; 
   rhoux_c[3] -= dhi3[1]*norm[0] + dhi3[2]*tau1[0] + dhi3[3]*tau2[0]; 
   rhouy_c[3] -= dhi3[1]*norm[1] + dhi3[2]*tau1[1] + dhi3[3]*tau2[1]; 
