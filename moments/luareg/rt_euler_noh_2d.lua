@@ -10,12 +10,12 @@
 -- copy edges are not the exact inflow: what they change moves inward at unit speed and stays in
 -- x > 0.4 or y > 0.4 (derived: 1 - t_end), so the figures are taken in r < 0.35.
 --
--- Figures of merit (128 x 128 cells, 97 steps): over the cells with centres in r < 0.15 the density
--- has the mean 15.44 and lies in [13.69, 16.42]; the shock, where it falls through 10, is at
--- r = 0.2062 along the row of cells on the wall y = 0, at 0.2041 on the wall x = 0 and at 0.2011 on
--- the diagonal; over r < 0.35 the density differs from the exact cell averages by 5.3% of their
--- mean (L1), and between r = 0.25 and 0.35 by up to 0.21; it departs from the symmetry about the
--- diagonal by up to 3.1. This Lua input reproduces the C run bit for bit.
+-- Figures of merit (128 x 128 cells, 49 steps): over the cells with centres in r < 0.15 the density
+-- has the mean 15.48 and lies in [11.95, 16.72]; the shock, where it falls through 10, is at r =
+-- 0.2038 along the row of cells on the wall y = 0, at 0.2037 on the wall x = 0 and at 0.2002 on the
+-- diagonal; over r < 0.35 the density differs from the exact cell averages by 5.2% of their mean
+-- (L1), and between r = 0.25 and 0.35 by up to 0.55; it departs from the symmetry about the
+-- diagonal by up to 2.0. This Lua input reproduces the C run bit for bit.
 local Moments = G0.Moments
 local Euler = G0.Moments.Eq.Euler
 

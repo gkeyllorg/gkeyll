@@ -19,7 +19,7 @@
 // 9.3081 and lies in [9.3015, 9.3133], and the density averages 3.7147 and lies in [3.6749,
 // 3.7228]; the density of the cells on the ramp averages 3.648. With twice the cells per direction
 // and one value per cell instead of four, the finite-volume counterpart (HLLC flux) has the angle
-// 20.834 degrees, the averages 9.3073 and 3.7180, and 3.575 on the ramp.
+// 20.825 degrees, the averages 9.3068 and 3.7179, and 3.570 on the ramp.
 
 #include <math.h>
 #include <stdio.h>

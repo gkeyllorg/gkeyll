@@ -9,12 +9,14 @@
 // epsilon_0 mu_0] = k^2, is 0.9680 k v_A (the ion inertia lowers it by 3.1e-2, the displacement
 // current by 1.2e-3); it tends to k v_A, the frequency of the MHD wave of
 // moments/creg/rt_mhd_cp_alfven.c, as q_i / m_i grows and v_A / c falls. Periodic, 128 cells, one
-// period, HLLC fluxes, cfl_frac 0.2.
+// period, HLLC fluxes, cfl_frac 0.95, one implicit fluid-Maxwell source step in the middle of each
+// step (the steps are long against the plasma period; with half a source step at each end E is
+// wrong by its own size).
 //
-// Figures of merit (13227 steps): after one period the exact solution is the initial condition. The
-// wave field of the cell averages (B_y + i B_z) has the amplitude 0.99904 of the initial one and
+// Figures of merit (1393 steps): after one period the exact solution is the initial condition. The
+// wave field of the cell averages (B_y + i B_z) has the amplitude 0.99986 of the initial one and
 // the phase error 2.4e-3 rad (lagging); the L2 difference of the wave field from the initial one is
-// 2.6e-3 of its norm, and the ion density stays uniform to round-off. Lua twin:
+// 2.4e-3 of its norm (1.6e-3 for E), and the ion density stays uniform to round-off. Lua twin:
 // moments/luareg/rt_5m_cp_alfven.lua.
 
 #include <math.h>
@@ -125,7 +127,7 @@ create_ctx(void)
   // Simulation parameters.
   int Nx = 128; // Cell count (x-direction).
   double Lx = wavelength; // Domain size (x-direction).
-  double cfl_frac = 0.2; // CFL coefficient.
+  double cfl_frac = 0.95; // CFL coefficient.
 
   double t_end = 1.0 * 2.0 * pi / omega; // Final simulation time (one period).
   int num_frames = 1; // Number of output frames.
@@ -317,6 +319,7 @@ main(int argc, char **argv)
 
     .geometry = {.topology = {{.lower = GKYL_TOPOLOGY_PERIODIC, .upper = GKYL_TOPOLOGY_PERIODIC}}},
     .cfl_frac = ctx.cfl_frac,
+    .source_split = GKYL_MOMENT_SOURCE_MIDDLE,
 
     .num_species = 2,
     .species = {elc, ion},

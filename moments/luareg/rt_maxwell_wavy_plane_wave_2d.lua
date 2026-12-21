@@ -1,11 +1,10 @@
 -- Traveling electromagnetic plane wave with the finite-volume Maxwell solver on a mapped grid (2D).
--- The unit box is mapped onto itself by the non-orthogonal sinusoidal map
--- x = u + a sin(2 pi u) sin(2 pi v), y = v - a sin(2 pi u) sin(4 pi v), a = 0.05, periodic in both
--- directions. The plane wave of rt_maxwell_plane_wave_2d (two wavelengths per box length along the
--- diagonal) is advanced for five periods, after which it must coincide with its initial state.
--- After five periods the cell averages return to their initial state to 3e-1 in the relative L2
--- norm (each cell weighted by the Jacobian of the map at its center), with the energy conserved to
--- 4e-2.
+-- The unit box is mapped onto itself by the non-orthogonal sinusoidal map x = u + a sin(2 pi u)
+-- sin(2 pi v), y = v - a sin(2 pi u) sin(4 pi v), a = 0.05, periodic in both directions. The plane
+-- wave of rt_maxwell_plane_wave_2d (two wavelengths per box length along the diagonal) is advanced
+-- for five periods, after which it must coincide with its initial state. After five periods the
+-- cell averages return to their initial state to 2.4e-1 in the relative L2 norm (each cell weighted
+-- by the Jacobian of the map at its center), with the energy conserved to 3e-2.
 local Moments = G0.Moments
 
 -- Mathematical constants (dimensionless).

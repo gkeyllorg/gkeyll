@@ -3,6 +3,7 @@
 // Private header, not for direct use in user code. The physics of the system (fluxes, rotations,
 // Riemann solvers) is that of gkyl_ten_moment_frame.h.
 
+#include <float.h>
 #include <math.h>
 #include <gkyl_array.h>
 #include <gkyl_wv_eqn.h>
@@ -166,7 +167,7 @@ qfluct_roe(
 GKYL_CU_DH static void
 wave_embed_absorb(const double *q, double *qphi, double *delta, void *ctx)
 {
-  qphi[0] = 0.0;
+  qphi[0] = DBL_EPSILON; // vacuum at rest, whose flux is zero
   qphi[1] = 0.0;
   qphi[2] = 0.0;
   qphi[3] = 0.0;
@@ -216,6 +217,7 @@ wave_embedded(
 
     double *w0 = &waves[0], *w1 = &waves[10];
     for (int i = 0; i < 10; ++i) {
+      w0[i] = 0.5 * ((qr[i] - qphi[i]) - (fr[i] - fl[i]) / amax);
       w1[i] = 0.5 * ((qr[i] - qphi[i]) + (fr[i] - fl[i]) / amax);
     }
   }
@@ -232,6 +234,7 @@ wave_embedded(
     double *w0 = &waves[0], *w1 = &waves[10];
     for (int i = 0; i < 10; ++i) {
       w0[i] = 0.5 * ((qphi[i] - ql[i]) - (fr[i] - fl[i]) / amax);
+      w1[i] = 0.5 * ((qphi[i] - ql[i]) + (fr[i] - fl[i]) / amax);
     }
   }
 

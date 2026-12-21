@@ -44,14 +44,18 @@ struct gkyl_wave_prop {
   // Corrects the update of a cell by the flux of its own state through its two faces (does
   // nothing for equations without a flux function).
   wave_prop_geom_flux_update_t geom_flux_update;
-  // Factor of the second-order update of a masked cell: 0 for equations that take the geometry of
-  // the face (their masked cells are left as they are), 1 otherwise.
-  double masked_update_fac;
 
   // data for 1D slice update
   struct gkyl_array *waves, *apdq, *amdq, *speeds, *flux2;
-  // flags to indicate if fluctuations should be recomputed
-  struct gkyl_array *redo_fluct;
+
+  // Cells outside the invariant domain in the sweep along one direction: 0 for a cell inside it, or
+  // the number of the pass that found it outside (from 1). The faces of a flagged cell take the
+  // low-order flux. The ghost layers hold the flags of the neighbouring ranks and of the other
+  // side of a periodic direction, so that the two copies of a shared face take the same flux.
+  struct gkyl_range range, range_ext; // ranges of the flags
+  struct gkyl_array *cell_flags;
+  struct gkyl_array *mask_none; // mask without masked cells, for updates that are given none
+  bool is_flag_periodic[GKYL_MAX_DIM]; // directions whose two edges are the same faces
 
   // some stats
   long n_calls; // number of calls to updater
@@ -195,7 +199,6 @@ gkyl_wave_prop_new(const struct gkyl_wave_prop_inp *winp)
                                                            wave_prop_set_face_geom_none;
   up->geom_flux_update = winp->equation->flux_func ? wave_prop_geom_flux_update :
                                                      wave_prop_geom_flux_update_none;
-  up->masked_update_fac = winp->equation->flux_func ? 0.0 : 1.0;
 
   if (winp->comm) {
     up->comm = gkyl_comm_acquire(winp->comm);
@@ -208,13 +211,17 @@ gkyl_wave_prop_new(const struct gkyl_wave_prop_inp *winp)
 
   up->split_type = winp->split_type;
 
-  int nghost[3] = {2, 2, 2};
-  struct gkyl_range range, ext_range;
-  gkyl_create_grid_ranges(&up->grid, nghost, &ext_range, &range);
+  if (winp->update_range_ext) {
+    up->range = *winp->update_range;
+    up->range_ext = *winp->update_range_ext;
+  } else {
+    int nghost[3] = {2, 2, 2};
+    gkyl_create_grid_ranges(&up->grid, nghost, &up->range_ext, &up->range);
+  }
 
   int max_1d = 0;
-  for (int d = 0; d < ext_range.ndim; ++d) {
-    int shape = gkyl_range_shape(&ext_range, d);
+  for (int d = 0; d < up->range_ext.ndim; ++d) {
+    int shape = gkyl_range_shape(&up->range_ext, d);
     max_1d = max_1d > shape ? max_1d : shape;
   }
 
@@ -227,7 +234,18 @@ gkyl_wave_prop_new(const struct gkyl_wave_prop_inp *winp)
   up->speeds = gkyl_array_new(GKYL_DOUBLE, mwaves, max_1d);
   up->flux2 = gkyl_array_new(GKYL_DOUBLE, meqn, max_1d);
 
-  up->redo_fluct = gkyl_array_new(GKYL_DOUBLE, meqn, max_1d);
+  up->cell_flags = 0;
+  if (up->check_inv_domain) {
+    up->cell_flags = gkyl_array_new(GKYL_DOUBLE, 1, up->range_ext.volume);
+  }
+  up->mask_none = gkyl_array_new(GKYL_DOUBLE, 1, up->range_ext.volume);
+  gkyl_array_clear(up->mask_none, 1.0);
+  for (int d = 0; d < GKYL_MAX_DIM; ++d) {
+    up->is_flag_periodic[d] = false;
+  }
+  for (int i = 0; i < winp->num_periodic_dir; ++i) {
+    up->is_flag_periodic[winp->periodic_dirs[i]] = true;
+  }
 
   up->geom = gkyl_wave_geom_acquire(winp->geom);
 
@@ -266,12 +284,14 @@ calc_first_order_update(
   }
 }
 
+// Largest CFL number of the waves of a face: a wave going right moves into the cell on the right of
+// the face, one going left into the cell on its left, whose volumes differ on a mapped grid.
 static inline double
-calc_cfla(int mwaves, double cfla, double dtdx, const double *s)
+calc_cfla(int mwaves, double cfla, double dtdxl, double dtdxr, const double *s)
 {
   double c = cfla;
   for (int i = 0; i < mwaves; ++i) {
-    c = fmax(c, dtdx * fabs(s[i]));
+    c = fmax(c, s[i] > 0.0 ? dtdxr * s[i] : -dtdxl * s[i]);
   }
   return c;
 }
@@ -407,383 +427,414 @@ limit_waves(
   }
 }
 
+// Waves, speeds and fluctuations of the face between the cells idxl and idxr in direction dir, for a
+// flux of type ftype. The waves and the fluctuations are in the global frame, and the speeds are
+// those through the face. Returns the largest speed of the equation at the face.
+static double
+wave_prop_solve_face(
+  const gkyl_wave_prop *wv, int dir, enum gkyl_wv_flux_type ftype, const int *idxl, const int *idxr,
+  const struct gkyl_range *update_range, const struct gkyl_array *phi, const struct gkyl_array *qin,
+  double *waves, double *s, double *amdq, double *apdq
+)
+{
+  int meqn = wv->equation->num_equations, num_waves = wv->equation->num_waves;
+  // When only the Lax flux is used, there are two waves only.
+  int mwaves = wv->force_low_order_flux ? 2 : num_waves;
+
+  double ql_local[meqn], qr_local[meqn], delta[meqn];
+  // Sized for all waves of the equation: the low-order flux takes the first two.
+  double waves_local[meqn * num_waves];
+  double amdq_local[meqn], apdq_local[meqn];
+
+  long lidx = gkyl_range_idx(update_range, idxl), ridx = gkyl_range_idx(update_range, idxr);
+  const double *phil = gkyl_array_cfetch(phi, lidx), *phir = gkyl_array_cfetch(phi, ridx);
+  const struct gkyl_wave_cell_geom *cg = gkyl_wave_geom_get(wv->geom, idxr);
+  const double *tau1 = cg->tau1[dir], *tau2 = cg->tau2[dir], *norm = cg->norm[dir];
+
+  wv->set_face_geom(wv->equation, cg, dir);
+  gkyl_wv_eqn_rotate_to_local(
+    wv->equation, tau1, tau2, norm, gkyl_array_cfetch(qin, lidx), ql_local
+  );
+  gkyl_wv_eqn_rotate_to_local(
+    wv->equation, tau1, tau2, norm, gkyl_array_cfetch(qin, ridx), qr_local
+  );
+
+  if (wv->split_type == GKYL_WAVE_QWAVE) {
+    calc_jump(meqn, ql_local, qr_local, delta);
+  } else {
+    gkyl_wv_eqn_flux_jump(wv->equation, ql_local, qr_local, delta);
+  }
+
+  // The low-order flux may have two waves only (the contract of GKYL_WV_LOW_ORDER_FLUX): the
+  // others are zero.
+  if (ftype == GKYL_WV_LOW_ORDER_FLUX) {
+    for (int mw = 2; mw < mwaves; ++mw) {
+      s[mw] = 0.0;
+      for (int m = 0; m < meqn; ++m) {
+        waves_local[mw * meqn + m] = 0.0;
+      }
+    }
+  }
+  double max_speed = gkyl_wv_eqn_waves(
+    wv->equation, ftype, delta, ql_local, qr_local, phil[0], phir[0], waves_local, s
+  );
+
+  // Speeds through the face: rescaled by the face area (and the lapse of a spacetime), and shifted
+  // by the shift of a spacetime through the face (zero without one).
+  double lenr = cg->lenr[dir], shift = cg->shift[dir][0];
+  for (int mw = 0; mw < mwaves; ++mw) {
+    s[mw] = lenr * s[mw] - shift;
+  }
+
+  // compute fluctuations in local coordinates
+  if (wv->split_type == GKYL_WAVE_QWAVE) {
+    gkyl_wv_eqn_qfluct(
+      wv->equation, ftype, ql_local, qr_local, phil[0], phir[0], waves_local, s, amdq_local,
+      apdq_local
+    );
+  } else {
+    gkyl_wv_eqn_ffluct(
+      wv->equation, ftype, ql_local, qr_local, phil[0], phir[0], waves_local, s, amdq_local,
+      apdq_local
+    );
+  }
+
+  // rotate waves and fluctuations back
+  for (int mw = 0; mw < mwaves; ++mw) {
+    gkyl_wv_eqn_rotate_to_global(
+      wv->equation, tau1, tau2, norm, &waves_local[mw * meqn], &waves[mw * meqn]
+    );
+  }
+  gkyl_wv_eqn_rotate_to_global(wv->equation, tau1, tau2, norm, amdq_local, amdq);
+  gkyl_wv_eqn_rotate_to_global(wv->equation, tau1, tau2, norm, apdq_local, apdq);
+
+  return max_speed;
+}
+
+// Whether the state of the cell idx is in the invariant domain. An equation that takes the geometry
+// of the face checks the state in the frames of both faces of the cell, whose fluxes its update
+// takes (one face alone would make the check differ between mirror-image cells).
+static bool
+wave_prop_is_admissible(const gkyl_wave_prop *wv, int dir, const int *idx, const double *q)
+{
+  wv->set_face_geom(wv->equation, gkyl_wave_geom_get(wv->geom, idx), dir);
+  bool is_admissible = gkyl_wv_eqn_check_inv(wv->equation, q);
+  if (is_admissible && wv->set_face_geom != wave_prop_set_face_geom_none) {
+    int idx_up[GKYL_MAX_DIM];
+    gkyl_copy_int_arr(wv->ndim, idx, idx_up);
+    idx_up[dir] += 1; // cell that owns the upper face
+    wv->set_face_geom(wv->equation, gkyl_wave_geom_get(wv->geom, idx_up), dir);
+    is_admissible = gkyl_wv_eqn_check_inv(wv->equation, q);
+  }
+  return is_admissible;
+}
+
+// What the sweep of the slices of a direction finds, reduced over the ranks after each pass.
+struct wave_prop_reduce {
+  double cfla; // largest CFL number of the faces
+  double is_cfl_violated; // 1 if it is above the largest one allowed, 0 otherwise
+  double max_speed; // largest speed of the equation at the faces
+  double num_new_flags; // number of cells the pass found outside of the invariant domain
+};
+
+// Update the cells of the 1D slice through idx along dir. In pass 0 every face takes the high-order
+// flux; in the next ones, the faces of the cells flagged in the passes before take the low-order
+// flux without second-order correction, and the other faces the flux of pass 0. Flags the cells
+// that leave the invariant domain in this pass.
+static void
+wave_prop_update_slice(
+  gkyl_wave_prop *wv, int dir, int pass, double dt, const int *idx,
+  const struct gkyl_range *update_range, const struct gkyl_array *phi, const struct gkyl_array *qin,
+  struct gkyl_array *qout, struct wave_prop_reduce *red
+)
+{
+  int ndim = update_range->ndim;
+  int meqn = wv->equation->num_equations;
+  int mwaves = wv->force_low_order_flux ? 2 : wv->equation->num_waves;
+  double cflm = 1.1 * wv->cfl;
+  double dtdx = dt / wv->grid.dx[dir];
+
+  // upper/lower bounds in direction 'dir'. These are edge indices
+  int loidx = update_range->lower[dir] - 1;
+  int upidx = update_range->upper[dir] + 2;
+  // cell indices in 1D slice for interior cells
+  int loidx_c = update_range->lower[dir];
+  int upidx_c = update_range->upper[dir];
+
+  struct gkyl_range slice_range;
+  gkyl_range_init(&slice_range, 1, (int[]){loidx}, (int[]){upidx});
+
+  int idxl[GKYL_MAX_DIM], idxr[GKYL_MAX_DIM];
+  gkyl_copy_int_arr(ndim, idx, idxl);
+  gkyl_copy_int_arr(ndim, idx, idxr);
+
+  enum gkyl_wv_flux_type ftype = wv->force_low_order_flux ? GKYL_WV_LOW_ORDER_FLUX :
+                                                            GKYL_WV_HIGH_ORDER_FLUX;
+
+  idxl[dir] = loidx - 1;
+  double kappal = gkyl_wave_geom_get(wv->geom, idxl)->kappa;
+  for (int i = loidx; i <= upidx; ++i) {
+    idxl[dir] = i - 1;
+    idxr[dir] = i;
+    long sidx = gkyl_ridx(slice_range, i);
+    double *s = gkyl_array_fetch(wv->speeds, sidx);
+
+    double max_speed = wave_prop_solve_face(
+      wv, dir, ftype, idxl, idxr, update_range, phi, qin, gkyl_array_fetch(wv->waves, sidx), s,
+      gkyl_array_fetch(wv->amdq, sidx), gkyl_array_fetch(wv->apdq, sidx)
+    );
+    red->max_speed = fmax(red->max_speed, max_speed);
+
+    double kappar = gkyl_wave_geom_get(wv->geom, idxr)->kappa;
+    red->cfla = calc_cfla(mwaves, red->cfla, dtdx / kappal, dtdx / kappar, s);
+    kappal = kappar;
+  }
+
+  // apply limiters to waves for all edges in update range, including edges that are on the range
+  // boundary
+  limit_waves(wv, mwaves, &slice_range, loidx_c, upidx_c + 1, wv->waves, wv->speeds);
+
+  // Compute second-order correction fluxes at each interface: note that there is one extra edge
+  // than cell. A face of a masked cell has none: it would let conserved quantities through a wall.
+  gkyl_array_clear(wv->flux2, 0.0);
+  idxl[dir] = loidx_c - 1;
+  kappal = gkyl_wave_geom_get(wv->geom, idxl)->kappa; // kappa in the first ghost cell on left
+  bool is_livel = ((const double *)gkyl_array_cfetch(phi, gkyl_range_idx(update_range, idxl)))[0] >
+                  0.0;
+  for (int i = loidx_c; i <= upidx_c + 1; ++i) {
+    long sidx = gkyl_ridx(slice_range, i);
+
+    const double *waves = gkyl_array_cfetch(wv->waves, sidx);
+    const double *s = gkyl_array_cfetch(wv->speeds, sidx);
+    double *flux2 = gkyl_array_fetch(wv->flux2, sidx);
+
+    idxr[dir] = i;
+    double kappar = gkyl_wave_geom_get(wv->geom, idxr)->kappa;
+    bool is_liver =
+      ((const double *)gkyl_array_cfetch(phi, gkyl_range_idx(update_range, idxr)))[0] > 0.0;
+
+    if (is_livel && is_liver) {
+      for (int mw = 0; mw < mwaves; ++mw) {
+        if (wv->split_type == GKYL_WAVE_QWAVE) {
+          calc_second_order_qflux(
+            meqn, dtdx / (0.5 * (kappal + kappar)), s[mw], &waves[mw * meqn], flux2
+          );
+        } else {
+          calc_second_order_fflux(
+            meqn, dtdx / (0.5 * (kappal + kappar)), s[mw], &waves[mw * meqn], flux2
+          );
+        }
+      }
+    }
+
+    kappal = kappar;
+    is_livel = is_liver;
+  }
+
+  if (pass > 0) {
+    // The faces of the flagged cells take the low-order flux.
+    idxl[dir] = loidx_c - 1;
+    const double *flagl = gkyl_array_cfetch(wv->cell_flags, gkyl_range_idx(&wv->range_ext, idxl));
+    for (int i = loidx_c; i <= upidx_c + 1; ++i) {
+      idxl[dir] = i - 1;
+      idxr[dir] = i;
+      const double *flagr = gkyl_array_cfetch(wv->cell_flags, gkyl_range_idx(&wv->range_ext, idxr));
+      if (flagl[0] > 0.0 || flagr[0] > 0.0) {
+        long sidx = gkyl_ridx(slice_range, i);
+        double *s = gkyl_array_fetch(wv->speeds, sidx);
+        double max_speed = wave_prop_solve_face(
+          wv, dir, GKYL_WV_LOW_ORDER_FLUX, idxl, idxr, update_range, phi, qin,
+          gkyl_array_fetch(wv->waves, sidx), s, gkyl_array_fetch(wv->amdq, sidx),
+          gkyl_array_fetch(wv->apdq, sidx)
+        );
+        red->max_speed = fmax(red->max_speed, max_speed);
+        red->cfla = calc_cfla(
+          mwaves, red->cfla, dtdx / gkyl_wave_geom_get(wv->geom, idxl)->kappa,
+          dtdx / gkyl_wave_geom_get(wv->geom, idxr)->kappa, s
+        );
+        double *flux2 = gkyl_array_fetch(wv->flux2, sidx);
+        for (int m = 0; m < meqn; ++m) {
+          flux2[m] = 0.0;
+        }
+      }
+      flagl = flagr;
+    }
+  }
+
+  if (red->cfla > cflm) {
+    red->is_cfl_violated = 1.0;
+  }
+  if (red->is_cfl_violated > 0.0) {
+    // The step is taken again: no update, but the slices left still give their speeds, so that the
+    // time step suggested does not depend on the order of the slices nor on the decomposition.
+    return;
+  }
+
+  // Compute the update in each cell. A masked cell exchanges no flux with its neighbours and is
+  // left as it is.
+  for (int i = loidx_c; i <= upidx_c; ++i) { // loop is over cells
+    idxl[dir] = i; // cell index and left-edge index
+    idxr[dir] = i + 1; // cell that owns the upper face
+    long lidx = gkyl_range_idx(update_range, idxl);
+    long sidx = gkyl_ridx(slice_range, i), sidx_up = gkyl_ridx(slice_range, i + 1);
+    const double *q = gkyl_array_cfetch(qin, lidx);
+    double *qnew = gkyl_array_fetch(qout, lidx);
+
+    copy_wv_vec(meqn, qnew, q);
+    const double *phic = gkyl_array_cfetch(phi, lidx);
+    if (!(phic[0] > 0.0)) {
+      continue;
+    }
+
+    const struct gkyl_wave_cell_geom *cg = gkyl_wave_geom_get(wv->geom, idxl);
+    calc_first_order_update(
+      meqn, dtdx / cg->kappa, qnew, gkyl_array_cfetch(wv->amdq, sidx_up),
+      gkyl_array_cfetch(wv->apdq, sidx)
+    );
+    wv->geom_flux_update(wv, dir, cg, gkyl_wave_geom_get(wv->geom, idxr), dtdx / cg->kappa, q, qnew);
+  }
+  for (int i = loidx_c; i <= upidx_c; ++i) {
+    idxl[dir] = i;
+    long lidx = gkyl_range_idx(update_range, idxl);
+    const double *phic = gkyl_array_cfetch(phi, lidx);
+    if (phic[0] > 0.0) {
+      calc_second_order_update(
+        meqn, dtdx / gkyl_wave_geom_get(wv->geom, idxl)->kappa, gkyl_array_fetch(qout, lidx),
+        gkyl_array_cfetch(wv->flux2, gkyl_ridx(slice_range, i)),
+        gkyl_array_cfetch(wv->flux2, gkyl_ridx(slice_range, i + 1))
+      );
+    }
+  }
+
+  // Flag the cells that left the invariant domain (a masked cell holds no state).
+  if (wv->check_inv_domain) {
+    for (int i = loidx_c; i <= upidx_c; ++i) {
+      idxl[dir] = i;
+      long lidx = gkyl_range_idx(update_range, idxl);
+      const double *phic = gkyl_array_cfetch(phi, lidx);
+      double *flag = gkyl_array_fetch(wv->cell_flags, gkyl_range_idx(&wv->range_ext, idxl));
+      if (phic[0] > 0.0 && flag[0] == 0.0 &&
+          !wave_prop_is_admissible(wv, dir, idxl, gkyl_array_cfetch(qout, lidx))) {
+        flag[0] = pass + 1;
+        red->num_new_flags += 1.0;
+      }
+    }
+  }
+
+  if (wv->equation->type == GKYL_EQN_EULER_RGFM) {
+    euler_rgfm_reinit_level_set(wv, update_range, idxl, loidx_c, upidx_c, qout, dir);
+  }
+  if (wv->equation->type == GKYL_EQN_GR_EULER_PACKED) {
+    gr_euler_impose_gauge(wv, update_range, idxl, loidx_c, upidx_c, qout, dir);
+  }
+  if (wv->equation->type == GKYL_EQN_GR_TWOFLUID) {
+    gr_twofluid_impose_gauge(wv, update_range, idxl, loidx_c, upidx_c, qout, dir);
+  }
+  if (wv->equation->type == GKYL_EQN_GR_TWOFLUID_TETRAD) {
+    gr_twofluid_tetrad_impose_gauge(wv, update_range, idxl, loidx_c, upidx_c, qout, dir);
+  }
+}
+
+// Whether the last pass flagged a cell of the slice through idx along dir, or one next to it.
+static bool
+wave_prop_has_new_flags(
+  const gkyl_wave_prop *wv, int dir, int pass, const int *idx, const struct gkyl_range *update_range
+)
+{
+  int idxc[GKYL_MAX_DIM];
+  gkyl_copy_int_arr(update_range->ndim, idx, idxc);
+  for (int i = update_range->lower[dir] - 1; i <= update_range->upper[dir] + 1; ++i) {
+    idxc[dir] = i;
+    const double *flag = gkyl_array_cfetch(wv->cell_flags, gkyl_range_idx(&wv->range_ext, idxc));
+    if (flag[0] == pass) {
+      return true;
+    }
+  }
+  return false;
+}
+
 // advance method
 struct gkyl_wave_prop_status
 gkyl_wave_prop_advance(
   gkyl_wave_prop *wv, double tm, double dt, const struct gkyl_range *update_range,
-  struct gkyl_array *phi, const struct gkyl_array *qin, struct gkyl_array *qout
+  const struct gkyl_array *phi, const struct gkyl_array *qin, struct gkyl_array *qout
 )
 {
   wv->n_calls += 1;
+  phi = phi ? phi : wv->mask_none;
 
-  int ndim = update_range->ndim;
-  int meqn = wv->equation->num_equations;
-  //  when forced to use Lax fluxes, we only have a single wave
-  int mwaves = wv->force_low_order_flux ? 2 : wv->equation->num_waves;
-
-  double cfla = 0.0, cfl = wv->cfl, cflm = 1.1 * cfl;
-  double is_cfl_violated = 0.0; // delibrately a double
-
-  double ql_local[meqn], qr_local[meqn];
-  double fjump_local[meqn];
-  // Sized for all waves of the equation: the low-order flux takes the first two.
-  double waves_local[meqn * wv->equation->num_waves];
-  double amdq_local[meqn], apdq_local[meqn];
-  double delta[meqn];
-
-  int idxl[GKYL_MAX_DIM], idxr[GKYL_MAX_DIM];
-
-  double max_speed = 0.0;
-
-  // state of the update
-  enum update_state { WV_FIRST_SWEEP, WV_POSITIVITY_SWEEP, WV_FIN_SWEEP } state, next_state;
+  // reduced over the ranks
+  struct wave_prop_reduce red = {0};
+  long num_bad_cells = 0;
 
   for (int d = 0; d < wv->num_up_dirs; ++d) {
     int dir = wv->update_dirs[d];
 
-    double dtdx = dt / wv->grid.dx[dir];
-
-    // upper/lower bounds in direction 'd'. These are edge indices
-    int loidx = update_range->lower[dir] - 1;
-    int upidx = update_range->upper[dir] + 2;
-
-    // cell indices in 1D slice for interior cells
-    int loidx_c = update_range->lower[dir];
-    int upidx_c = update_range->upper[dir];
-
-    struct gkyl_range slice_range;
-    gkyl_range_init(&slice_range, 1, (int[]){loidx}, (int[]){upidx});
-
     struct gkyl_range perp_range;
     gkyl_range_shorten_from_above(&perp_range, update_range, dir, 1);
-    struct gkyl_range_iter iter;
-    gkyl_range_iter_init(&iter, &perp_range);
 
-    // outer loop is over perpendicular directions, inner loop over 1D
-    // slice along that direction
-    while (gkyl_range_iter_next(&iter)) {
-      gkyl_copy_int_arr(ndim, iter.idx, idxl);
-      gkyl_copy_int_arr(ndim, iter.idx, idxr);
+    if (wv->check_inv_domain) {
+      gkyl_array_clear(wv->cell_flags, 0.0);
+    }
 
-      gkyl_array_clear(wv->redo_fluct, 1.0);
+    // Pass 0 updates every slice. While a pass finds cells outside of the invariant domain, on any
+    // rank, the next one updates the slices around them again with their faces at low order. The
+    // fluxes of the other faces do not change, so a neighbour of a flagged cell may only then leave
+    // the domain: the passes end when none does (every cell is flagged at most once).
+    for (int pass = 0;; ++pass) {
+      red.num_new_flags = 0.0;
 
-      enum gkyl_wv_flux_type ftype = wv->force_low_order_flux ? GKYL_WV_LOW_ORDER_FLUX :
-                                                                GKYL_WV_HIGH_ORDER_FLUX;
-
-      state = WV_FIRST_SWEEP;
-
-      // perform 1D sweeps, fixing positivity if required
-      while (state != WV_FIN_SWEEP) {
-        if (state == WV_POSITIVITY_SWEEP) {
-          ftype = GKYL_WV_LOW_ORDER_FLUX;
+      struct gkyl_range_iter iter;
+      gkyl_range_iter_init(&iter, &perp_range);
+      while (gkyl_range_iter_next(&iter)) {
+        if (pass == 0 || wave_prop_has_new_flags(wv, dir, pass, iter.idx, update_range)) {
+          wave_prop_update_slice(wv, dir, pass, dt, iter.idx, update_range, phi, qin, qout, &red);
         }
+      }
+      num_bad_cells += red.num_new_flags;
 
-        // copy previous time-step solution
-        for (int i = loidx_c; i <= upidx_c; ++i) {
-          idxl[dir] = i; // cell index
-          long lidx = gkyl_range_idx(update_range, idxl);
-          copy_wv_vec(meqn, gkyl_array_fetch(qout, lidx), gkyl_array_cfetch(qin, lidx));
-        }
+      double red_vars[4] = {red.cfla, red.is_cfl_violated, red.max_speed, red.num_new_flags};
+      double red_vars_global[4] = {0.0, 0.0, 0.0, 0.0};
+      gkyl_comm_allreduce(wv->comm, GKYL_DOUBLE, GKYL_MAX, 4, red_vars, red_vars_global);
+      red = (struct wave_prop_reduce){
+        .cfla = red_vars_global[0],
+        .is_cfl_violated = red_vars_global[1],
+        .max_speed = red_vars_global[2],
+        .num_new_flags = red_vars_global[3],
+      };
 
-        for (int i = loidx; i <= upidx; ++i) {
-          idxl[dir] = i - 1;
-          idxr[dir] = i;
-          long sidx = gkyl_ridx(slice_range, i);
+      if (red.is_cfl_violated > 0.0 || !(red.num_new_flags > 0.0)) {
+        break;
+      }
 
-          const struct gkyl_wave_cell_geom *cg = gkyl_wave_geom_get(wv->geom, idxr);
-          double *s = gkyl_array_fetch(wv->speeds, sidx);
-          const double *redo_fluct = gkyl_array_cfetch(wv->redo_fluct, sidx);
+      // the faces the flagged cells share with another rank or across a periodic edge
+      gkyl_comm_array_sync(wv->comm, &wv->range, &wv->range_ext, wv->cell_flags);
+      if (wv->is_flag_periodic[dir]) {
+        gkyl_comm_array_per_sync(
+          wv->comm, &wv->range, &wv->range_ext, 1, (int[]){dir}, wv->cell_flags
+        );
+      }
+    }
 
-          if (redo_fluct[0] > 0.0) {
-            // compute fluctuations and waves only if needed (this
-            // prevents doing the full 1D sweep with low-order fluxes
-            // on positivity violations)
-            long lidx = gkyl_range_idx(update_range, idxl);
-            long ridx = gkyl_range_idx(update_range, idxr);
-
-            const double *qinl = gkyl_array_cfetch(qin, lidx);
-            const double *qinr = gkyl_array_cfetch(qin, ridx);
-
-            const double *phil = gkyl_array_cfetch(phi, lidx);
-            const double *phir = gkyl_array_cfetch(phi, ridx);
-
-            wv->set_face_geom(wv->equation, cg, dir);
-            gkyl_wv_eqn_rotate_to_local(
-              wv->equation, cg->tau1[dir], cg->tau2[dir], cg->norm[dir], qinl, ql_local
-            );
-            gkyl_wv_eqn_rotate_to_local(
-              wv->equation, cg->tau1[dir], cg->tau2[dir], cg->norm[dir], qinr, qr_local
-            );
-
-            if (wv->split_type == GKYL_WAVE_QWAVE) {
-              calc_jump(meqn, ql_local, qr_local, delta);
-            } else {
-              gkyl_wv_eqn_flux_jump(wv->equation, ql_local, qr_local, delta);
-            }
-
-            // The low-order flux of the positivity sweep may have two waves only (the contract of
-            // GKYL_WV_LOW_ORDER_FLUX): the others start at zero, not at those of the first sweep,
-            // which the CFL check would read with the face scaling applied twice.
-            if (ftype == GKYL_WV_LOW_ORDER_FLUX) {
-              for (int mw = 2; mw < mwaves; ++mw) {
-                s[mw] = 0.0;
-                for (int m = 0; m < meqn; ++m) {
-                  waves_local[mw * meqn + m] = 0.0;
-                }
-              }
-            }
-            double my_max_speed = gkyl_wv_eqn_waves(
-              wv->equation, ftype, delta, ql_local, qr_local, phil[0], phir[0], waves_local, s
-            );
-            max_speed = max_speed > my_max_speed ? max_speed : my_max_speed;
-
-            // Speeds through the face: rescaled by the face area (and the lapse of a spacetime),
-            // and shifted by the shift of a spacetime through the face (zero without one).
-            double lenr = cg->lenr[dir], shift = cg->shift[dir][0];
-            for (int mw = 0; mw < mwaves; ++mw) {
-              s[mw] = lenr * s[mw] - shift;
-            }
-
-            // compute fluctuations in local coordinates
-            if (wv->split_type == GKYL_WAVE_QWAVE) {
-              gkyl_wv_eqn_qfluct(
-                wv->equation, ftype, ql_local, qr_local, phil[0], phir[0], waves_local, s,
-                amdq_local, apdq_local
-              );
-            } else {
-              gkyl_wv_eqn_ffluct(
-                wv->equation, ftype, ql_local, qr_local, phil[0], phir[0], waves_local, s,
-                amdq_local, apdq_local
-              );
-            }
-
-            double *waves = gkyl_array_fetch(wv->waves, sidx);
-            for (int mw = 0; mw < mwaves; ++mw) {
-              // rotate waves back
-              gkyl_wv_eqn_rotate_to_global(
-                wv->equation, cg->tau1[dir], cg->tau2[dir], cg->norm[dir], &waves_local[mw * meqn],
-                &waves[mw * meqn]
-              );
-            }
-
-            // rotate fluctuations
-            double *amdq = gkyl_array_fetch(wv->amdq, sidx);
-            gkyl_wv_eqn_rotate_to_global(
-              wv->equation, cg->tau1[dir], cg->tau2[dir], cg->norm[dir], amdq_local, amdq
-            );
-
-            double *apdq = gkyl_array_fetch(wv->apdq, sidx);
-            gkyl_wv_eqn_rotate_to_global(
-              wv->equation, cg->tau1[dir], cg->tau2[dir], cg->norm[dir], apdq_local, apdq
-            );
-          }
-
-          cfla = calc_cfla(mwaves, cfla, dtdx / cg->kappa, s);
-        }
-
-        if (cfla > cflm) { // check time-step before any updates are performed
-          is_cfl_violated = 1.0;
-        }
-
-        if (is_cfl_violated > 0) {
-          // we need to use this goto to jump out of this deep loop to
-          // avoid potential problems with taking too large a
-          // time-step. NOTE: This jump is local to a rank. An
-          // all-reduce here can't be done as one may end up with a
-          // hang due to missing allreduce from some ranks.
-          goto outsideloop;
-        }
-
-        // compute first-order update in each cell
-        for (int i = loidx_c; i <= upidx_c; ++i) { // loop is over cells
-
-          idxl[dir] = i; // cell index and left-edge index
-          long lidx = gkyl_range_idx(update_range, idxl);
-
-          const struct gkyl_wave_cell_geom *cg = gkyl_wave_geom_get(wv->geom, idxl);
-
-          calc_first_order_update(
-            meqn, dtdx / cg->kappa, gkyl_array_fetch(qout, lidx),
-            gkyl_array_cfetch(wv->amdq, gkyl_ridx(slice_range, i + 1)),
-            gkyl_array_cfetch(wv->apdq, gkyl_ridx(slice_range, i))
-          );
-
-          // A masked cell exchanges no flux with its neighbours and is left as it is.
-          const double *phic = gkyl_array_cfetch(phi, lidx);
-          double dtdx_geom = phic[0] > 0.0 ? dtdx / cg->kappa : 0.0;
-          idxr[dir] = i + 1; // cell that owns the upper face
-          wv->geom_flux_update(
-            wv, dir, cg, gkyl_wave_geom_get(wv->geom, idxr), dtdx_geom,
-            gkyl_array_cfetch(qin, lidx), gkyl_array_fetch(qout, lidx)
-          );
-        }
-
-        if (state == WV_FIRST_SWEEP) {
-          // we only compute second-correction if we are in first sweep
-
-          // apply limiters to waves for all edges in update range,
-          // including edges that are on the range boundary
-          limit_waves(
-            wv, mwaves, &slice_range, update_range->lower[dir], update_range->upper[dir] + 1,
-            wv->waves, wv->speeds
-          );
-
-          // get the kappa in the first ghost cell on left (needed in
-          // the second order flux calculation)
-          idxl[dir] = update_range->lower[dir] - 1;
-          const struct gkyl_wave_cell_geom *cg = gkyl_wave_geom_get(wv->geom, idxl);
-          double kappal = cg->kappa;
-
-          gkyl_array_clear(wv->flux2, 0.0);
-          // compute second-order correction fluxes at each interface:
-          // note that there is one extra edge than cell
-          for (int i = loidx_c; i <= upidx_c + 1; ++i) {
-            long sidx = gkyl_ridx(slice_range, i);
-
-            const double *waves = gkyl_array_cfetch(wv->waves, sidx);
-            const double *s = gkyl_array_cfetch(wv->speeds, sidx);
-            double *flux2 = gkyl_array_fetch(wv->flux2, sidx);
-
-            idxl[dir] = i;
-            const struct gkyl_wave_cell_geom *cg = gkyl_wave_geom_get(wv->geom, idxl);
-            double kappar = cg->kappa;
-
-            if (wv->split_type == GKYL_WAVE_QWAVE) {
-              for (int mw = 0; mw < mwaves; ++mw) {
-                calc_second_order_qflux(
-                  meqn, dtdx / (0.5 * (kappal + kappar)), s[mw], &waves[mw * meqn], flux2
-                );
-              }
-            } else {
-              for (int mw = 0; mw < mwaves; ++mw) {
-                calc_second_order_fflux(
-                  meqn, dtdx / (0.5 * (kappal + kappar)), s[mw], &waves[mw * meqn], flux2
-                );
-              }
-            }
-
-            kappal = kappar;
-          }
-
-          // add second correction flux to solution in each interior cell
-          for (int i = loidx_c; i <= upidx_c; ++i) {
-            long sidx = gkyl_ridx(slice_range, i);
-
-            idxl[dir] = i;
-            const struct gkyl_wave_cell_geom *cg = gkyl_wave_geom_get(wv->geom, idxl);
-
-            long cidx = gkyl_range_idx(update_range, idxl);
-            const double *phic = gkyl_array_cfetch(phi, cidx);
-            double update_fac = phic[0] > 0.0 ? 1.0 : wv->masked_update_fac;
-            calc_second_order_update(
-              meqn, update_fac * dtdx / cg->kappa, gkyl_array_fetch(qout, cidx),
-              gkyl_array_cfetch(wv->flux2, gkyl_ridx(slice_range, i)),
-              gkyl_array_cfetch(wv->flux2, gkyl_ridx(slice_range, i + 1))
-            );
-          }
-        }
-
-        next_state = WV_FIN_SWEEP;
-        // check invariant domains if needed
-        if ((state == WV_FIRST_SWEEP) && wv->check_inv_domain) {
-          long n_bad_cells = 0;
-
-          gkyl_array_clear(wv->redo_fluct, 0.0); // by default no edge needs recomputing
-
-          // check if invariant domains are violated, flagging edges
-          // of each bad cell
-          for (int i = loidx_c; i <= upidx_c; ++i) {
-            idxl[dir] = i;
-            long cidx = gkyl_range_idx(update_range, idxl);
-            const double *qt = gkyl_array_cfetch(qout, cidx);
-            // An equation that takes the geometry of the face checks the state in the frames of
-            // both faces of the cell, whose fluxes its update takes (one face alone would make
-            // the check differ between mirror-image cells); its masked cells hold no state and
-            // are not checked.
-            const double *phic = gkyl_array_cfetch(phi, cidx);
-            bool is_checked = phic[0] > 0.0 || wv->masked_update_fac != 0.0;
-            bool is_admissible = true;
-            if (is_checked) {
-              wv->set_face_geom(wv->equation, gkyl_wave_geom_get(wv->geom, idxl), dir);
-              is_admissible = gkyl_wv_eqn_check_inv(wv->equation, qt);
-              if (is_admissible && wv->set_face_geom != wave_prop_set_face_geom_none) {
-                idxr[dir] = i + 1; // cell that owns the upper face
-                wv->set_face_geom(wv->equation, gkyl_wave_geom_get(wv->geom, idxr), dir);
-                is_admissible = gkyl_wv_eqn_check_inv(wv->equation, qt);
-              }
-            }
-            if (!is_admissible) {
-              double *redo_fluct_l = gkyl_array_fetch(wv->redo_fluct, gkyl_ridx(slice_range, i));
-              double *redo_fluct_r =
-                gkyl_array_fetch(wv->redo_fluct, gkyl_ridx(slice_range, i + 1));
-              // mark left and right edges so fluctuations are redone
-              redo_fluct_l[0] = 1.0;
-              redo_fluct_r[0] = 1.0;
-
-              n_bad_cells += 1;
-            }
-          }
-
-          if (n_bad_cells > 0) {
-            // we need to resweep the 1D slice again
-            next_state = WV_POSITIVITY_SWEEP;
-            wv->n_bad_advance_calls += 1;
-          }
-
-          wv->n_bad_cells += n_bad_cells;
-          wv->n_max_bad_cells = wv->n_max_bad_cells > n_bad_cells ? wv->n_max_bad_cells :
-                                                                    n_bad_cells;
-        }
-
-        if (wv->equation->type == GKYL_EQN_EULER_RGFM) {
-          euler_rgfm_reinit_level_set(wv, update_range, idxl, loidx_c, upidx_c, qout, dir);
-        }
-        if (wv->equation->type == GKYL_EQN_GR_EULER_PACKED) {
-          gr_euler_impose_gauge(wv, update_range, idxl, loidx_c, upidx_c, qout, dir);
-        }
-        if (wv->equation->type == GKYL_EQN_GR_TWOFLUID) {
-          gr_twofluid_impose_gauge(wv, update_range, idxl, loidx_c, upidx_c, qout, dir);
-        }
-        if (wv->equation->type == GKYL_EQN_GR_TWOFLUID_TETRAD) {
-          gr_twofluid_tetrad_impose_gauge(wv, update_range, idxl, loidx_c, upidx_c, qout, dir);
-        }
-
-        state = next_state; // change state for next sweep
-
-      } // end loop over sweeps
-    } // end loop over perpendicular directions
-  } // end loop over directions
-
-outsideloop:;
-
-  // compute actual CFL, status & max-speed across all domains
-  double red_vars[3] = {cfla, is_cfl_violated, max_speed};
-  double red_vars_global[3] = {0.0, 0.0, 0.0};
-  gkyl_comm_allreduce(wv->comm, GKYL_DOUBLE, GKYL_MAX, 3, &red_vars, &red_vars_global);
-
-  cfla = red_vars_global[0];
-  is_cfl_violated = red_vars_global[1];
-  max_speed = red_vars_global[2];
-
-  double dt_suggested = dt * cfl / fmax(cfla, DBL_MIN);
-
-  if (is_cfl_violated > 0.0) {
-    // indicate failure, and return smaller stable time-step
-    return (struct gkyl_wave_prop_status){
-      .success = 0,
-      .dt_suggested = dt_suggested,
-      .max_speed = max_speed,
-    };
+    if (red.is_cfl_violated > 0.0) {
+      break;
+    }
   }
 
-  // on success, suggest only bigger time-step; (Only way dt can
-  // reduce is if the update fails. If the code comes here the update
-  // succeeded and so we should not allow dt to reduce).
+  wv->n_bad_cells += num_bad_cells;
+  wv->n_bad_advance_calls += num_bad_cells > 0 ? 1 : 0;
+  wv->n_max_bad_cells = wv->n_max_bad_cells > num_bad_cells ? wv->n_max_bad_cells : num_bad_cells;
 
+  double dt_suggested = dt * wv->cfl / fmax(red.cfla, DBL_MIN);
+  bool success = !(red.is_cfl_violated > 0.0);
+
+  // On failure, return the smaller stable time step. On success, suggest only bigger time-step;
+  // (Only way dt can reduce is if the update fails. If the code comes here the update succeeded and
+  // so we should not allow dt to reduce).
   return (struct gkyl_wave_prop_status){
-    .success = is_cfl_violated > 0.0 ? 0 : 1,
-    .dt_suggested = dt_suggested > dt ? dt_suggested : dt,
-    .max_speed = max_speed,
+    .success = success,
+    .dt_suggested = success ? fmax(dt_suggested, dt) : dt_suggested,
+    .max_speed = red.max_speed,
   };
 }
 
@@ -831,7 +882,10 @@ gkyl_wave_prop_release(gkyl_wave_prop *up)
   gkyl_array_release(up->amdq);
   gkyl_array_release(up->speeds);
   gkyl_array_release(up->flux2);
-  gkyl_array_release(up->redo_fluct);
+  if (up->cell_flags) {
+    gkyl_array_release(up->cell_flags);
+  }
+  gkyl_array_release(up->mask_none);
   gkyl_comm_release(up->comm);
 
   gkyl_wave_geom_release(up->geom);

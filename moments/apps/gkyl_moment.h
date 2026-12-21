@@ -178,6 +178,19 @@ enum gkyl_moment_scheme {
   GKYL_MOMENT_KEP // Kinetic-energy preserving scheme
 };
 
+// Place of the sources in a step of the wave-propagation scheme, with S the sources and H_d the sweep
+// of direction d. Both are symmetric in time and of second order.
+enum gkyl_moment_source_split {
+  // S(dt/2) H_x(dt/2) H_y(dt/2) H_y(dt/2) H_x(dt/2) S(dt/2) (default). In 1D the step is
+  // S(dt/2) H_x(dt) S(dt/2), of the size of a sweep.
+  GKYL_MOMENT_SOURCE_OUTER = 0,
+  // H_x(dt/2) H_y(dt/2) S(dt) H_y(dt/2) H_x(dt/2), with the solve of the fluids with the electric
+  // field once per step: for steps longer than the plasma period, where the two solves of
+  // GKYL_MOMENT_SOURCE_OUTER that follow each other between the sweeps leave a spurious electric
+  // field that grows with the step. Not for the explicit coupling of the field.
+  GKYL_MOMENT_SOURCE_MIDDLE
+};
+
 // Top-level app parameters
 struct gkyl_moment {
   char name[128]; // name of app: used as output prefix
@@ -215,6 +228,7 @@ struct gkyl_moment {
   double cfl_frac; // CFL fraction to use
 
   enum gkyl_moment_scheme scheme_type; // scheme to update fluid and moment eqns
+  enum gkyl_moment_source_split source_split; // place of the sources in a step (wave-prop only)
 
   enum gkyl_mp_recon mp_recon; // reconstruction scheme to use
   bool skip_mp_limiter; // should MP limiter be skipped?

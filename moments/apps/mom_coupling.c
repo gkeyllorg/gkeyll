@@ -1,5 +1,122 @@
 #include <gkyl_moment_priv.h>
 
+void
+moment_convect_init(
+  const struct gkyl_moment_app *app, const struct gkyl_array *mask, struct moment_convect *cv
+)
+{
+  cv->slvr = gkyl_bulk_convect_field_inew(&(struct gkyl_bulk_convect_field_inp){
+    .grid = &app->grid,
+    .range = &app->local,
+    .range_ext = &app->local_ext,
+    .mapc2p = app->has_mapc2p ? app->mapc2p : 0,
+    .c2p_ctx = app->c2p_ctx,
+    .mask = mask,
+  });
+  cv->vel = mkarr(false, 3, app->local_ext.volume);
+  cv->background = mkarr(false, 1, app->local_ext.volume);
+}
+
+// Add epsilon_0 div(E) of the field em to the background of a convection.
+static void
+moment_convect_add_field_charge(
+  const gkyl_moment_app *app, struct moment_convect *cv, double epsilon0,
+  const struct gkyl_array *em
+)
+{
+  gkyl_array_clear(cv->background, 0.0);
+  for (int d = 0; d < app->ndim; ++d) {
+    if (!app->is_dir_skipped[d]) {
+      gkyl_bulk_convect_field_add_divergence(cv->slvr, d, em, cv->background);
+    }
+  }
+  gkyl_array_scale(cv->background, epsilon0);
+}
+
+void
+moment_convect_set_background(gkyl_moment_app *app)
+{
+  // The density is the first component of the state of all of these fluids.
+  struct moment_convect *cv = &app->sources.convect;
+  if (cv->slvr) {
+    moment_convect_add_field_charge(app, cv, app->field.epsilon0, app->field.fcurr);
+    for (int i = 0; i < app->num_species; ++i) {
+      const struct moment_species *sp = &app->species[i];
+      if (sp->charge != 0.0) {
+        gkyl_array_accumulate_offset_range(
+          cv->background, -sp->charge / sp->mass, sp->fcurr, 0, &app->local
+        );
+      }
+    }
+  }
+  cv = &app->gr_convect;
+  if (cv->slvr) {
+    moment_convect_add_field_charge(app, cv, 1.0, app->species[app->gr_em_idx].fcurr);
+    for (int i = 0; i < app->num_gr_fluids; ++i) {
+      const struct moment_species *sp = &app->species[app->gr_fluid_idx[i]];
+      gkyl_array_accumulate_offset_range(
+        cv->background, -sp->charge / sp->mass, sp->fcurr, 0, &app->local
+      );
+    }
+  }
+  app->has_background = true;
+}
+
+void
+moment_convect_extend_velocity(const gkyl_moment_app *app, struct moment_convect *cv)
+{
+  struct gkyl_range_iter iter;
+  gkyl_range_iter_init(&iter, &app->local_ext);
+  while (gkyl_range_iter_next(&iter)) {
+    int idx[GKYL_MAX_CDIM];
+    bool is_ghost = false;
+    for (int d = 0; d < app->ndim; ++d) {
+      idx[d] = GKYL_MAX2(app->local.lower[d], GKYL_MIN2(app->local.upper[d], iter.idx[d]));
+      is_ghost = is_ghost || idx[d] != iter.idx[d];
+    }
+    if (is_ghost) {
+      gkyl_copy_double_arr(
+        3, gkyl_array_cfetch(cv->vel, gkyl_range_idx(&app->local_ext, idx)),
+        gkyl_array_fetch(cv->vel, gkyl_range_idx(&app->local_ext, iter.idx))
+      );
+    }
+  }
+  gkyl_comm_array_sync(app->comm, &app->local, &app->local_ext, cv->vel);
+  gkyl_comm_array_per_sync(
+    app->comm, &app->local, &app->local_ext, app->num_periodic_dir, app->periodic_dirs, cv->vel
+  );
+}
+
+void
+moment_convect_update(
+  gkyl_moment_app *app, const struct moment_convect *cv, bool is_reversed, double tout, double dt,
+  struct gkyl_array *f, const struct moment_species *species, const struct moment_field *field
+)
+{
+  for (int k = 0; k < app->ndim; ++k) {
+    int dir = is_reversed ? app->ndim - 1 - k : k;
+    if (app->is_dir_skipped[dir]) {
+      continue;
+    }
+    gkyl_bulk_convect_field_advance(cv->slvr, dir, dt, cv->vel, f);
+    if (species) {
+      moment_species_apply_bc(app, tout, species, f);
+    } else {
+      moment_field_apply_bc(app, tout, field, f);
+    }
+  }
+}
+
+void
+moment_convect_release(const struct moment_convect *cv)
+{
+  if (cv->slvr) {
+    gkyl_bulk_convect_field_release(cv->slvr);
+    gkyl_array_release(cv->vel);
+    gkyl_array_release(cv->background);
+  }
+}
+
 // initialize source solver: this should be called after all species
 // and fields are initialized
 void
@@ -26,6 +143,7 @@ moment_coupling_init(const struct gkyl_moment_app *app, struct moment_coupling *
       // The gradient-based closure defines its heat flux through k0, so k0=0.0 in the source solve to avoid double-applying it.
       // The neural-network closure supplies the heat flux directly, so k0 is retained here as the integrating-factor relaxation rate.
       .k0 = (app->species[i].has_grad_closure) ? 0.0 : app->species[i].k0,
+      .equation = app->species[i].equation,
     };
   }
 
@@ -184,6 +302,22 @@ moment_coupling_init(const struct gkyl_moment_app *app, struct moment_coupling *
     src_inp.use_explicit_em_coupling = 1;
   }
 
+  // A charged relativistic species may stream faster than its sound speed at speeds near that of
+  // light, which is stable with long time steps only if the field moves with the flow.
+  src->convect.slvr = 0;
+  bool use_bulk_convection = false;
+  if (app->has_field && !app->field.is_static && !app->field.use_explicit_em_coupling) {
+    for (int i = 0; i < app->num_species; ++i) {
+      const struct moment_species *sp = &app->species[i];
+      if (sp->eqn_type == GKYL_EQN_SR_EULER && sp->charge != 0.0) {
+        use_bulk_convection = true;
+      }
+    }
+    if (use_bulk_convection) {
+      moment_convect_init(app, app->field.embed_mask, &src->convect);
+    }
+  }
+
   // create updater to solve for sources
   src->slvr = gkyl_moment_em_coupling_new(src_inp);
 
@@ -265,14 +399,19 @@ moment_coupling_init(const struct gkyl_moment_app *app, struct moment_coupling *
   }
 }
 
-// update sources: 'nstrang' is 0 for the first Strang step and 1 for
-// the second step
 struct gkyl_update_status
 moment_coupling_update(
-  gkyl_moment_app *app, struct moment_coupling *src, int nstrang, double tcurr, double dt
+  gkyl_moment_app *app, struct moment_coupling *src, enum gkyl_moment_step_part part, double tcurr,
+  double dt, double tout
 )
 {
-  int sidx[] = {0, app->ndim};
+  // Size, start and middle of the part of the step.
+  double dt_frac = part == GKYL_MOMENT_STEP_WHOLE ? 1.0 : 0.5;
+  double dt_part = dt_frac * dt;
+  double tstart = part == GKYL_MOMENT_STEP_SECOND_HALF ? tcurr + dt_part : tcurr;
+  double tmid = tstart + 0.5 * dt_part;
+
+  struct gkyl_array *em = app->field.fcurr;
   struct gkyl_array *fluids[GKYL_MAX_SPECIES];
   const struct gkyl_array *app_accels[GKYL_MAX_SPECIES];
   const struct gkyl_array *pr_rhs_const[GKYL_MAX_SPECIES];
@@ -282,11 +421,23 @@ moment_coupling_update(
   struct gkyl_ten_moment_grad_closure_status stat;
 
   for (int i = 0; i < app->num_species; ++i) {
-    fluids[i] = app->species[i].f[sidx[nstrang]];
+    fluids[i] = app->species[i].fcurr;
+  }
 
+  // The convection of the field stands between the sweeps and the sources: on one side of the
+  // sources in the halves of a step, and on both in a whole one.
+  if (src->convect.slvr) {
+    gkyl_moment_em_coupling_bulk_velocity(src->slvr, &app->local, fluids, src->convect.vel);
+    moment_convect_extend_velocity(app, &src->convect);
+    if (part != GKYL_MOMENT_STEP_FIRST_HALF) {
+      moment_convect_update(app, &src->convect, true, tout, 0.5 * dt, em, 0, &app->field);
+    }
+  }
+
+  for (int i = 0; i < app->num_species; ++i) {
     if (app->species[i].app_accel_evolve) {
       gkyl_fv_proj_advance(
-        app->species[i].app_accel_proj, tcurr, &app->local, app->species[i].app_accel
+        app->species[i].app_accel_proj, tmid, &app->local, app->species[i].app_accel
       );
     }
     app_accels[i] = app->species[i].app_accel;
@@ -295,51 +446,54 @@ moment_coupling_update(
       // Non-ideal variables are defined on an extended range with one additional "cell" in each direction.
       // This additional cell accounts for the fact that non-ideal variables are stored at cell vertices.
       stat = gkyl_ten_moment_grad_closure_advance(
-        src->grad_closure_slvr[i], &src->non_ideal_local, &app->local,
-        app->species[i].f[sidx[nstrang]], app->field.f[sidx[nstrang]], src->non_ideal_cflrate[i],
-        dt, src->non_ideal_vars[i], src->pr_rhs[i]
+        src->grad_closure_slvr[i], &src->non_ideal_local, &app->local, fluids[i], em,
+        src->non_ideal_cflrate[i], dt_part, src->non_ideal_vars[i], src->pr_rhs[i]
       );
 
+      // the closure suggests the size of a part
       if (!stat.success) {
-        return (struct gkyl_update_status){.success = false, .dt_suggested = stat.dt_suggested};
+        return (struct gkyl_update_status){
+          .success = false,
+          .dt_suggested = stat.dt_suggested / dt_frac,
+        };
       }
 
-      dt_suggested = fmin(dt_suggested, stat.dt_suggested);
+      dt_suggested = fmin(dt_suggested, stat.dt_suggested / dt_frac);
     }
 
     if (app->species[i].eqn_type == GKYL_EQN_TEN_MOMENT && app->species[i].has_nn_closure) {
       // Non-ideal variables are defined on an extended range with one additional "cell" in each direction.
       // This additional cell accounts for the fact that non-ideal variables are stored at cell vertices.
       gkyl_ten_moment_nn_closure_advance(
-        src->nn_closure_slvr[i], &src->non_ideal_local, &app->local,
-        app->species[i].f[sidx[nstrang]], app->field.f[sidx[nstrang]], src->non_ideal_vars[i],
-        src->pr_rhs[i]
+        src->nn_closure_slvr[i], &src->non_ideal_local, &app->local, fluids[i], em,
+        src->non_ideal_vars[i], src->pr_rhs[i]
       );
     }
   }
 
   if (app->has_braginskii) {
     gkyl_moment_braginskii_advance(
-      src->brag_slvr, src->non_ideal_local, app->local, fluids, app->field.f[sidx[nstrang]],
-      src->non_ideal_cflrate, src->non_ideal_vars, src->pr_rhs
+      src->brag_slvr, src->non_ideal_local, app->local, fluids, em, src->non_ideal_cflrate,
+      src->non_ideal_vars, src->pr_rhs
     );
   }
 
   if (app->field.ext_em_evolve) {
-    gkyl_fv_proj_advance(app->field.ext_em_proj, tcurr, &app->local, app->field.ext_em);
+    gkyl_fv_proj_advance(app->field.ext_em_proj, tmid, &app->local, app->field.ext_em);
   }
 
   if (app->field.app_current_evolve) {
     if (app->field.use_explicit_em_coupling) {
+      // the stages of an SSP-RK3 step over the whole step
       gkyl_fv_proj_advance(app->field.app_current_proj, tcurr, &app->local, app->field.app_current);
       gkyl_fv_proj_advance(
-        app->field.app_current_proj, tcurr + dt * 2, &app->local, app->field.app_current1
+        app->field.app_current_proj, tcurr + dt, &app->local, app->field.app_current1
       );
       gkyl_fv_proj_advance(
-        app->field.app_current_proj, tcurr + 2 * dt / 2.0, &app->local, app->field.app_current2
+        app->field.app_current_proj, tcurr + 0.5 * dt, &app->local, app->field.app_current2
       );
     } else {
-      gkyl_fv_proj_advance(app->field.app_current_proj, tcurr, &app->local, app->field.app_current);
+      gkyl_fv_proj_advance(app->field.app_current_proj, tmid, &app->local, app->field.app_current);
     }
   }
 
@@ -352,7 +506,7 @@ moment_coupling_update(
     if (app->species[i].proj_nT_source &&
         !(app->species[i].nT_source_set_only_once && app->species[i].nT_source_is_set)) {
       gkyl_fv_proj_advance(
-        app->species[i].proj_nT_source, tcurr, &app->local, app->species[i].nT_source
+        app->species[i].proj_nT_source, tmid, &app->local, app->species[i].nT_source
       );
     }
     nT_sources[i] = app->species[i].nT_source;
@@ -361,22 +515,26 @@ moment_coupling_update(
 
   if (app->field.use_explicit_em_coupling) {
     gkyl_moment_em_coupling_explicit_advance(
-      src->slvr, tcurr, dt, &app->local, fluids, app_accels, pr_rhs_const,
-      app->field.f[sidx[nstrang]], app->field.app_current, app->field.app_current1,
-      app->field.app_current2, app->field.ext_em, nT_sources, app->field.app_current_proj, nstrang
+      src->slvr, tstart, dt_part, &app->local, fluids, app_accels, pr_rhs_const, em,
+      app->field.app_current, app->field.app_current1, app->field.app_current2, app->field.ext_em,
+      nT_sources, app->field.app_current_proj, part == GKYL_MOMENT_STEP_SECOND_HALF ? 1 : 0
     );
   } else {
     gkyl_moment_em_coupling_implicit_advance(
-      src->slvr, tcurr, dt, &app->local, fluids, app_accels, pr_rhs_const,
-      app->field.f[sidx[nstrang]], app->field.app_current, app->field.ext_em, nT_sources
+      src->slvr, tstart, dt_part, &app->local, fluids, app_accels, pr_rhs_const, em,
+      app->field.app_current, app->field.ext_em, nT_sources,
+      src->convect.slvr ? src->convect.background : 0, part
     );
   }
 
   for (int i = 0; i < app->num_species; ++i) {
-    moment_species_apply_bc(app, tcurr, &app->species[i], fluids[i]);
+    moment_species_apply_bc(app, tout, &app->species[i], fluids[i]);
   }
   if (app->has_field) {
-    moment_field_apply_bc(app, tcurr, &app->field, app->field.f[sidx[nstrang]]);
+    moment_field_apply_bc(app, tout, &app->field, em);
+  }
+  if (src->convect.slvr && part != GKYL_MOMENT_STEP_SECOND_HALF) {
+    moment_convect_update(app, &src->convect, false, tout, 0.5 * dt, em, 0, &app->field);
   }
   return (struct gkyl_update_status){.success = true, .dt_suggested = dt_suggested};
 }
@@ -386,6 +544,7 @@ void
 moment_coupling_release(const struct gkyl_moment_app *app, const struct moment_coupling *src)
 {
   gkyl_moment_em_coupling_release(src->slvr);
+  moment_convect_release(&src->convect);
   for (int i = 0; i < app->num_species; ++i) {
     gkyl_array_release(src->pr_rhs[i]);
     gkyl_array_release(src->non_ideal_cflrate[i]);

@@ -320,3 +320,9 @@ gkyl_wv_gr_maxwell_excision_bc(const struct gkyl_wv_eqn *eqn)
   const struct wv_gr_maxwell *gr_maxwell = container_of(eqn, struct wv_gr_maxwell, eqn);
   return gr_maxwell->excision_bc;
 }
+
+double
+gkyl_wv_gr_maxwell_e_fact(const struct gkyl_wv_eqn *eqn)
+{
+  return container_of(eqn, struct wv_gr_maxwell, eqn)->e_fact;
+}

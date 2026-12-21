@@ -8,11 +8,11 @@
 // oblique-shock relations tan(theta) = 2 cot(beta) (Mn^2 - 1) / (M^2 (gamma + cos(2 beta)) + 2), p2
 // / p1 = 1 + 2 gamma (Mn^2 - 1) / (gamma + 1) and rho2 / rho1 = (gamma + 1) Mn^2 / ((gamma - 1)
 // Mn^2 + 2) with Mn = M sin(beta) and M = 8: the shock angle beta = 20.860 degrees, p2 = 9.3013 and
-// rho2 = 3.7126. Figures of merit (200 x 100 cells, 2402 steps), read in 0.3 < x < 0.9: the line
+// rho2 = 3.7126. Figures of merit (200 x 100 cells, 1205 steps), read in 0.3 < x < 0.9: the line
 // through the heights at which the pressure of the cells of a column crosses (1 + p2) / 2 has the
-// angle 20.834 degrees; between the ramp and the shock, leaving out the three cells next to each,
-// the pressure of the cells averages 9.3073 and lies in [9.2963, 9.3233], and the density averages
-// 3.7180 and lies in [3.7141, 3.7253]; the density of the cells on the ramp averages 3.575.
+// angle 20.825 degrees; between the ramp and the shock, leaving out the three cells next to each,
+// the pressure of the cells averages 9.3068 and lies in [9.2989, 9.3148], and the density averages
+// 3.7179 and lies in [3.7147, 3.7243]; the density of the cells on the ramp averages 3.570.
 
 #include <math.h>
 #include <stdio.h>

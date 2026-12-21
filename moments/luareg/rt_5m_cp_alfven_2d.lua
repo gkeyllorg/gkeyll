@@ -10,14 +10,16 @@
 -- ion inertia lowers it by 3.1e-2, the displacement current by 1.2e-3); it tends to k v_A, the
 -- frequency of the MHD wave of moments/creg/rt_mhd_cp_alfven_2d.c, as q_i / m_i grows and v_A / c
 -- falls. Periodic box sqrt(5) x sqrt(5)/2 (one wavelength along x and along y), 128 x 64 cells, one
--- period, HLLC fluxes, cfl_frac 0.2, cleaning of the divergence of B (mag_error_speed_fact = 1).
+-- period, HLLC fluxes, cfl_frac 0.95, one implicit fluid-Maxwell source step in the middle of each
+-- step (the steps are long against the plasma period; with half a source step at each end E is
+-- wrong by its own size), cleaning of the divergence of B (mag_error_speed_fact = 1).
 --
--- Figures of merit (5916 steps): after one period the exact solution is the initial condition. The
+-- Figures of merit (623 steps): after one period the exact solution is the initial condition. The
 -- wave field of the cell averages (its component along (-sin(alpha), cos(alpha), 0) plus i B_z) has
--- the amplitude 0.99278 of the initial one and the phase error 9.6e-3 rad (lagging); the L2
--- difference of the wave field from the initial one is 1.2e-2 of its norm, and the ion density
--- stays uniform to 1.2e-4. This Lua run matches the C twin (moments/creg/rt_5m_cp_alfven_2d.c) to
--- round-off.
+-- the amplitude 0.99902 of the initial one and the phase error 1.6e-2 rad (lagging); the L2
+-- difference of the wave field from the initial one is 1.7e-2 of its norm (2.0e-2 for E), and the
+-- ion density stays uniform to 1.4e-4. This Lua run matches the C twin
+-- (moments/creg/rt_5m_cp_alfven_2d.c) to round-off.
 
 local Moments = G0.Moments
 local Euler = G0.Moments.Eq.Euler
@@ -67,7 +69,7 @@ Nx = 128 -- Cell count (x-direction).
 Ny = 64 -- Cell count (y-direction).
 Lx = wavelength / cos_alpha -- Domain size (x-direction).
 Ly = wavelength / sin_alpha -- Domain size (y-direction).
-cfl_frac = 0.2 -- CFL coefficient.
+cfl_frac = 0.95 -- CFL coefficient.
 
 t_end = 2.0 * pi / omega -- Final simulation time (one period).
 num_frames = 1 -- Number of output frames.
@@ -87,6 +89,7 @@ momentApp = Moments.App.new {
   upper = { Lx, Ly },
   cells = { Nx, Ny },
   cflFrac = cfl_frac,
+  sourceSplit = G0.SourceSplit.Middle, -- One source step in the middle of the transport.
 
   -- Decomposition for configuration space.
   decompCuts = { 1, 1 }, -- Cuts in each coodinate direction (x- and y-directions).

@@ -72,7 +72,7 @@ create_ctx(void)
   int Ny = 200; // Cell count (y-direction).
   double Lx = 12.0; // Domain size (x-direction).
   double Ly = 12.0; // Domain size (y-direction).
-  double cfl_frac = 0.7; // CFL coefficient (GLM with dimensional splitting: stable for <= 0.7).
+  double cfl_frac = 0.5; // CFL coefficient (GLM in magnetized flow: B_x reverses at 0.7).
   // Damping of the GLM correction potential: none. In SR MHD the cleaning moves the energy of the
   // gas, and with damping (any alpha > 0) the evacuated, magnetically dominated cavity reaches
   // inadmissible states after t ~ 1.5 (see gkyl_wv_sr_mhd.h).

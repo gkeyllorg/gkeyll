@@ -14,7 +14,7 @@
 // moments/creg/rt_gr_euler_coord_ks_bhl_tetrad_3x.c. Figures of merit (188 steps): the 544 excised
 // cells are zero at the end; over the run the sum of the cell averages of sqrt(gamma) D over the
 // live cells changes by the factor 1.905; at t = 10 the cell averages differ from those of the
-// finite-volume twin (64^3 cells, averaged over groups of eight) by 2.0e-2, 2.8e-2, 2.1e-2 in L1
+// finite-volume twin (64^3 cells, averaged over groups of eight) by 1.9e-2, 2.5e-2, 1.9e-2 in L1
 // (sqrt(gamma) D, the three components of sqrt(gamma) S, sqrt(gamma) tau), relative to the L1 norms
 // of the twin's.
 

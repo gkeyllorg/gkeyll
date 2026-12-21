@@ -22,11 +22,11 @@
 -- Omega_ci, against 0.013 when resolved. At 256 x 128 cells (-x 256 -y 128) the history of the
 -- field energy matches that of the finite-volume counterpart at 512 x 256 cells (as many values) to
 -- three digits through t = 20 / Omega_ci (falls of 0.0130 and 0.0129 at t = 10 / Omega_ci, 0.0467
--- and 0.0470 at t = 20 / Omega_ci); in the explosive phase after it the timing differs, and the
--- flux at t = 25 / Omega_ci is 0.132 there and 0.144 in the finite volumes. The flux at
--- t = 25 / Omega_ci is 0.094, 0.162 and 0.132 at 64 x 32, 128 x 64 and 256 x 128 cells here (0.108
--- at 64 x 32 cells with the Lax flux), and 0.120, 0.125, 0.139 and 0.144 at 64 x 64, 128 x 64, 256
--- x 128 and 512 x 256 cells in the finite volumes.
+-- and 0.0469 at t = 20 / Omega_ci); in the explosive phase after it the timing differs, and the
+-- flux at t = 25 / Omega_ci is 0.132 there and 0.145 in the finite volumes. The flux at t = 25 /
+-- Omega_ci is 0.094, 0.162 and 0.132 at 64 x 32, 128 x 64 and 256 x 128 cells here (0.108 at 64 x
+-- 32 cells with the Lax flux), and 0.105, 0.109, 0.141 and 0.145 at 64 x 64, 128 x 64, 256 x 128
+-- and 512 x 256 cells in the finite volumes.
 
 local Vlasov = G0.Vlasov
 local TenMoment = G0.Vlasov.Eq.TenMoment

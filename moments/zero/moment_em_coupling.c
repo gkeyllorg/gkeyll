@@ -20,10 +20,16 @@ gkyl_moment_em_coupling_new(struct gkyl_moment_em_coupling_inp inp)
   mom_em->epsilon0 = inp.epsilon0;
   mom_em->mu0 = inp.mu0;
 
-  mom_em->is_charged_species = false;
   for (int i = 0; i < mom_em->nfluids; i++) {
-    if (inp.param[i].charge != 0.0) {
-      mom_em->is_charged_species = true;
+    // A neutral species need not give a mass.
+    mom_em->qbym[i] = inp.param[i].charge != 0.0 ? inp.param[i].charge / inp.param[i].mass : 0.0;
+    mom_em->is_sr[i] = inp.param[i].type == GKYL_EQN_SR_EULER;
+    if (mom_em->is_sr[i]) {
+      if (!inp.param[i].equation) {
+        gkyl_exit("gkyl_moment_em_coupling_new: a special relativistic species needs its equation "
+                  "object.");
+      }
+      mom_em->sr_eos[i] = container_of(inp.param[i].equation, struct wv_sr_euler, eqn)->eos;
     }
   }
 
@@ -46,6 +52,9 @@ gkyl_moment_em_coupling_new(struct gkyl_moment_em_coupling_inp inp)
 
   if (mom_em->has_collision) {
     for (int i = 0; i < mom_em->nfluids; i++) {
+      if (inp.param[i].type != GKYL_EQN_EULER) {
+        gkyl_exit("gkyl_moment_em_coupling_new: the collisions are those of Euler fluids.");
+      }
       for (int j = 0; j < mom_em->nfluids; j++) {
         mom_em->nu_base[i][j] = inp.nu_base[i][j];
       }
@@ -124,13 +133,32 @@ gkyl_moment_em_coupling_new(struct gkyl_moment_em_coupling_inp inp)
 }
 
 void
+gkyl_moment_em_coupling_bulk_velocity(
+  const gkyl_moment_em_coupling *mom_em, const struct gkyl_range *range,
+  struct gkyl_array *const fluid[], struct gkyl_array *vel
+)
+{
+  struct gkyl_range_iter iter;
+  gkyl_range_iter_init(&iter, range);
+  while (gkyl_range_iter_next(&iter)) {
+    long loc = gkyl_range_idx(range, iter.idx);
+    double *fluid_s[GKYL_MAX_SPECIES];
+    for (int i = 0; i < mom_em->nfluids; ++i) {
+      fluid_s[i] = gkyl_array_fetch(fluid[i], loc);
+    }
+    fluid_bulk_velocity(mom_em, fluid_s, gkyl_array_fetch(vel, loc));
+  }
+}
+
+void
 gkyl_moment_em_coupling_implicit_advance(
   const gkyl_moment_em_coupling *mom_em, double t_curr, double dt,
   const struct gkyl_range *update_range, struct gkyl_array *fluid[GKYL_MAX_SPECIES],
   const struct gkyl_array *app_accel[GKYL_MAX_SPECIES],
   const struct gkyl_array *p_rhs[GKYL_MAX_SPECIES], struct gkyl_array *em,
   const struct gkyl_array *app_current, const struct gkyl_array *ext_em,
-  const struct gkyl_array *nT_sources[GKYL_MAX_SPECIES]
+  const struct gkyl_array *nT_sources[GKYL_MAX_SPECIES], const struct gkyl_array *background,
+  enum gkyl_moment_step_part part
 )
 {
   int nfluids = mom_em->nfluids;
@@ -158,7 +186,7 @@ gkyl_moment_em_coupling_implicit_advance(
 
     implicit_source_coupling_update(
       mom_em, t_curr, dt, fluid_s, app_accel_s, p_rhs_s, em_arr, app_current_arr, ext_em_arr,
-      nT_sources_s
+      nT_sources_s, background ? gkyl_array_cfetch(background, cell_idx) : 0, part
     );
   }
 }

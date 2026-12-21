@@ -23,7 +23,7 @@
 -- by up to 3.9% (at x = 0.9175); for x < 0.3 |E_x| is at most 0.039 V/m and the density changes by
 -- at most 8e-8. On the same cells the PKPM counterpart vlasov/creg/rt_pkpm_beach_1x.c gives 1.74,
 -- 1.33 and 1.17 times that amplitude, and the finite-volume counterpart (HLLC flux, one value per
--- cell instead of two) 1.71, 1.31 and 1.17.
+-- cell instead of two) 1.76, 1.34 and 1.18.
 
 local Vlasov = G0.Vlasov
 local Euler = G0.Vlasov.Eq.Euler

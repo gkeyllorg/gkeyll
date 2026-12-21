@@ -7,12 +7,12 @@
 // that Riemann problem with the wall at its centre, where the density is 0.02185 and the pressure
 // 1.89e-3. The corner is the near-vacuum point.
 //
-// Figures of merit (128 x 128 cells, 60 steps): in the columns of cells with x > 0.5, L1 errors
+// Figures of merit (128 x 128 cells, 30 steps): in the columns of cells with x > 0.5, L1 errors
 // against the cell averages of the exact solution of 0.34% (density, of the mean density), 0.49%
 // (velocity normal to the wall, of the largest |v| + c_s) and 0.65% (pressure, of the mean
-// pressure); the cells on the wall there have the density 0.0220 and the pressure 5.3e-3; the
+// pressure); the cells on the wall there have the density 0.0219 and the pressure 5.2e-3; the
 // corner cell has the density 3.1e-4 and the pressure 2.9e-5, the lowest of the grid; the density
-// lies in [3.1e-4, 1.000] and departs from the symmetry about the diagonal by up to 7.0e-4.
+// lies in [3.1e-4, 1.000] and departs from the symmetry about the diagonal by up to 1.1e-4.
 
 #include <math.h>
 #include <stdio.h>

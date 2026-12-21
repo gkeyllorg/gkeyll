@@ -2,15 +2,14 @@
 // Mignone & Bodo 2005) for the special relativistic Euler equations with an ideal gas, gas_gamma =
 // 5/3, and the Lax Riemann solver, on [-1, 1]^2 with 256 x 256 cells to t = 0.8. Quadrants (rho,
 // v_x, v_y, p): (5.477875e-3, 0, 0, 2.762987e-3) for x, y > 0; (0.1, 0.99, 0, 1) for x < 0 < y;
-// (0.5, 0, 0, 1) for x, y < 0; (0.1, 0, 0.99, 1) for y < 0 < x. Rho is the rest-frame density.
-// The lower-left quadrant is bounded by two tangential discontinuities and a jet emerges along the
-// main diagonal.
-// The Lax flux is the most diffusive: in the final frame the Lorentz factor on the diagonal at
-// x = y = -0.2 is 2.99 (rho = 0.170), against 3.51 with rt_sr_euler_riem_2d_hll and 14.9 with
-// rt_sr_euler_riem_2d. The largest Lorentz factor is 7.34; rho ranges from 5.48e-3 to 1.29, and the
-// departure from the diagonal symmetry is 6.2e-3 in L1 of rho.
-// References: L. Del Zanna & N. Bucciantini (2002), Astron. Astrophys. 390, 1177; A. Mignone &
-// G. Bodo (2005), Mon. Not. R. Astron. Soc. 364, 126.
+// (0.5, 0, 0, 1) for x, y < 0; (0.1, 0, 0.99, 1) for y < 0 < x. Rho is the rest-frame density. The
+// lower-left quadrant is bounded by two tangential discontinuities and a jet emerges along the main
+// diagonal. The Lax flux is the most diffusive: in the final frame the Lorentz factor on the
+// diagonal at x = y = -0.2 is 2.99 (rho = 0.170), against 3.51 with rt_sr_euler_riem_2d_hll and
+// 14.9 with rt_sr_euler_riem_2d. The largest Lorentz factor is 7.34; rho ranges from 5.48e-3 to
+// 1.28, and the departure from the diagonal symmetry is 8.3e-4 in L1 of rho. References: L. Del
+// Zanna & N. Bucciantini (2002), Astron. Astrophys. 390, 1177; A. Mignone & G. Bodo (2005), Mon.
+// Not. R. Astron. Soc. 364, 126.
 
 #include <math.h>
 #include <stdio.h>

@@ -1,5 +1,6 @@
 #include <gkyl_array_rio_priv.h>
 #include <gkyl_moment_priv.h>
+#include <gkyl_wv_gr_maxwell.h>
 #include <gkyl_null_comm.h>
 #include <gkyl_util.h>
 
@@ -106,8 +107,52 @@ moment_embed_mask(
   struct moment_phys_func mask_func;
   moment_phys_func_init(app, (evalf_t)embed_geo->mask_func, embed_geo->ctx, &mask_func);
   gkyl_fv_proj *proj = gkyl_fv_proj_new(&app->grid, 1, 1, mask_func.eval, mask_func.eval_ctx);
-  gkyl_fv_proj_advance(proj, 0.0, &app->local, mask);
+  // The solvers take the mask of both cells of a face: it is needed in the ghost cells too.
+  gkyl_fv_proj_advance(proj, 0.0, &app->local_ext, mask);
   gkyl_fv_proj_release(proj);
+  gkyl_comm_array_per_sync(
+    app->comm, &app->local, &app->local_ext, app->num_periodic_dir, app->periodic_dirs, mask
+  );
+}
+
+// Coupling of the charged general relativistic Euler species with the field of the general
+// relativistic Maxwell species, if the app has both.
+static void
+moment_gr_fluid_em_init(const struct gkyl_moment *mom, struct gkyl_moment_app *app)
+{
+  app->gr_fluid_em_source = 0;
+  app->num_gr_fluids = 0;
+  app->gr_em_idx = -1;
+  struct gkyl_gr_fluid_em_source_inp inp = {
+    .grid = &app->grid,
+    .range = &app->local,
+    .range_ext = &app->local_ext,
+    .spacetime = mom->spacetime.metric,
+    .mapc2p = app->mapc2p,
+    .c2p_ctx = app->c2p_ctx,
+  };
+  for (int i = 0; i < app->num_species; ++i) {
+    const struct moment_species *sp = &app->species[i];
+    if (sp->eqn_type == GKYL_EQN_GR_MAXWELL) {
+      app->gr_em_idx = i;
+      inp.mask = sp->embed_mask;
+    } else if (sp->eqn_type == GKYL_EQN_GR_EULER && sp->charge != 0.0) {
+      inp.equation[app->num_gr_fluids] = sp->equation;
+      inp.qbym[app->num_gr_fluids] = sp->charge / sp->mass;
+      app->gr_fluid_idx[app->num_gr_fluids] = i;
+      app->num_gr_fluids += 1;
+    }
+  }
+  if (app->num_gr_fluids > 0 && app->gr_em_idx >= 0 && mom->spacetime.metric) {
+    if (gkyl_wv_gr_maxwell_e_fact(app->species[app->gr_em_idx].equation) != 0.0) {
+      gkyl_exit("gkyl_moment_app_new: the correction of the divergence of the electric field of "
+                "the GR Maxwell equations (e_fact) takes no charge density: it must be 0 with "
+                "charged fluids.");
+    }
+    inp.num_species = app->num_gr_fluids;
+    app->gr_fluid_em_source = gkyl_gr_fluid_em_source_inew(&inp);
+    moment_convect_init(app, inp.mask, &app->gr_convect);
+  }
 }
 
 gkyl_moment_app *
@@ -291,6 +336,31 @@ gkyl_moment_app_new(struct gkyl_moment *mom)
     app->is_dir_skipped[mom->skip_dirs[i]] = 1;
   }
 
+  // Sweeps of the wave-propagation update.
+  int num_up_dirs = 0, up_dirs[GKYL_MAX_CDIM] = {0};
+  for (int d = 0; d < ndim; ++d) {
+    if (!app->is_dir_skipped[d]) {
+      up_dirs[num_up_dirs] = d;
+      num_up_dirs += 1;
+    }
+  }
+  app->source_split = mom->source_split;
+  bool is_back_and_forth = num_up_dirs > 1 || app->source_split == GKYL_MOMENT_SOURCE_MIDDLE;
+  app->num_sweeps = is_back_and_forth ? 2 * num_up_dirs : num_up_dirs;
+  app->sweep_dt_frac = is_back_and_forth ? 0.5 : 1.0;
+  for (int k = 0; k < app->num_sweeps; ++k) {
+    // The clock of a direction advances only in its own sweeps, so the boundary conditions of the
+    // output of a sweep, which the next one takes, are those at the time the next one starts from:
+    // that of the step in the forward sweeps, and its middle in the backward ones.
+    bool is_forward = k < num_up_dirs, is_last = k == app->num_sweeps - 1;
+    app->sweeps[k] = (struct moment_sweep){
+      .dir = up_dirs[is_forward ? k : app->num_sweeps - 1 - k],
+      .in = is_forward ? k : app->num_sweeps - k,
+      .out = is_forward ? k + 1 : app->num_sweeps - k - 1,
+      .bc_time_frac = is_last ? 1.0 : (k < num_up_dirs - 1 ? 0.0 : 0.5),
+    };
+  }
+
   app->has_field = 0;
   // Are we running with a field?
   if (mom->field.init) {
@@ -341,6 +411,14 @@ gkyl_moment_app_new(struct gkyl_moment *mom)
     moment_coupling_init(app, &app->sources);
   }
 
+  if (app->source_split == GKYL_MOMENT_SOURCE_MIDDLE &&
+      (app->scheme_type != GKYL_MOMENT_WAVE_PROP || app->field.use_explicit_em_coupling)) {
+    gkyl_exit("gkyl_moment_app_new: source_split = GKYL_MOMENT_SOURCE_MIDDLE is for the "
+              "wave-propagation scheme with the implicit coupling of the field.");
+  }
+
+  moment_gr_fluid_em_init(mom, app);
+
   // MHD sources: the damping of the GLM correction potential (the only MHD source).
   app->update_mhd_source = false;
   if (ns == 1 && gkyl_wv_eqn_is_mhd(mom->species[0].equation) &&
@@ -384,6 +462,11 @@ gkyl_moment_app_max_dt(gkyl_moment_app *app)
     max_dt = fmin(max_dt, moment_field_max_dt(app, &app->field));
   }
 
+  // The bounds of the wave-propagation solvers are those of a sweep.
+  if (app->scheme_type == GKYL_MOMENT_WAVE_PROP) {
+    max_dt /= app->sweep_dt_frac;
+  }
+
   double max_dt_global;
   gkyl_comm_allreduce(app->comm, GKYL_DOUBLE, GKYL_MIN, 1, &max_dt, &max_dt_global);
 
@@ -398,6 +481,7 @@ gkyl_moment_app_apply_ic(gkyl_moment_app *app, double t0)
   for (int i = 0; i < app->num_species; ++i) {
     gkyl_moment_app_apply_ic_species(app, i, t0);
   }
+  moment_convect_set_background(app);
 }
 
 void
@@ -633,6 +717,10 @@ gkyl_moment_update(gkyl_moment_app *app, double dt)
   app->stat.nup += 1;
 
   struct timespec wst = gkyl_wall_clock();
+  // for an initial condition that was set species by species
+  if (!app->has_background) {
+    moment_convect_set_background(app);
+  }
   struct gkyl_update_status status = app->update_func(app, dt);
   app->tcurr += status.dt_actual;
 
@@ -1071,6 +1159,11 @@ gkyl_moment_app_read_from_frame(gkyl_moment_app *app, int frame)
 {
   struct gkyl_app_restart_status rstat;
 
+  // the background charge is that of the initial condition
+  if (app->sources.convect.slvr || app->gr_convect.slvr) {
+    gkyl_moment_app_apply_ic(app, 0.0);
+  }
+
   rstat = gkyl_moment_app_from_frame_field(app, frame);
 
   for (int i = 0; i < app->num_species; i++) {
@@ -1106,6 +1199,11 @@ gkyl_moment_app_release(gkyl_moment_app *app)
 {
   if (app->update_sources) {
     moment_coupling_release(app, &app->sources);
+  }
+
+  if (app->gr_fluid_em_source) {
+    gkyl_gr_fluid_em_source_release(app->gr_fluid_em_source);
+    moment_convect_release(&app->gr_convect);
   }
 
   gkyl_comm_release(app->comm);

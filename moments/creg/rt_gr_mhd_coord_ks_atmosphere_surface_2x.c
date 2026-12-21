@@ -4,18 +4,18 @@
 // hyperbolic update), HLLD in the locally flat frame of each face and GLM cleaning (c_h set each
 // step, no damping) (cfl_frac 0.7, see gkyl_wv_mhd.h), in Cartesian Kerr-Schild coordinates. The
 // cells whose centre lies within the areal radius r = 3 are excised, and the faces between an
-// excised and a live cell are walls at rest in the coordinates (reflecting excision: the excised side
-// is the image of the live side in the wall): the faces of the surface move at up to 2 M / r = 0.67
-// of the speed of light with respect to the Eulerian observers (the shift), and the gas at rest
-// with the surface moves with them. The gas is at rest with respect to the static observers with
-// uniform specific entropy, without field, the hydrostatic state of gkyl_gr_stationary
+// excised and a live cell are walls at rest in the coordinates (reflecting excision: the excised
+// side is the image of the live side in the wall): the faces of the surface move at up to 2 M / r =
+// 0.67 of the speed of light with respect to the Eulerian observers (the shift), and the gas at
+// rest with the surface moves with them. The gas is at rest with respect to the static observers
+// with uniform specific entropy, without field, the hydrostatic state of gkyl_gr_stationary
 // (GKYL_GR_STATIONARY_HYDROSTATIC), rho = 1 and p = 0.1 at r = 10 on the x axis; the outer edges
 // hold it (fixed function), to t = 20. The state is sqrt(gamma) [D, S_x, S_y, S_z, tau, B^x, B^y,
 // B^z, psi], momentum index down, field index up. GR MHD twin of
-// rt_gr_euler_coord_ks_atmosphere_surface_2x. Figures of merit (64 x 64 cells, 87 steps, over the
+// rt_gr_euler_coord_ks_atmosphere_surface_2x. Figures of merit (64 x 64 cells, 44 steps, over the
 // live cells): at t = 20 the L1 differences of the cell averages from those of the initial state,
-// over the L1 norm of the initial D, are 2.29e-2 for D, 7.52e-2 for S_x and S_y together and
-// 2.90e-2 for tau; the sum of the cell averages of D changes by -7.6e-3 of itself, and the field
+// over the L1 norm of the initial D, are 2.89e-2 for D, 8.76e-2 for S_x and S_y together and
+// 3.46e-2 for tau; the sum of the cell averages of D changes by -1.1e-3 of itself, and the field
 // and psi stay 0 (rt_gr_euler_coord_ks_atmosphere_surface_2x: 3.39e-2, 1.25e-1, 4.63e-2 and -4.9e-3
 // in 31 steps; the change of the mass at the walls grows with the number of steps, as in the 1D
 // wall tests). Lua twin: luareg/rt_gr_mhd_coord_ks_atmosphere_surface_2x.lua.

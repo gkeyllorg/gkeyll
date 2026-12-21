@@ -16,7 +16,7 @@
 // wave field of the cell averages (B_y + i B_z) has the amplitude 1.00000 of the initial one and
 // the phase error 3.2e-4 rad (leading); the L2 difference of the wave field from the initial one is
 // 3.2e-4 of its norm, and the ion density stays uniform to 1.9e-8. Finite-volume counterpart
-// moments/creg/rt_5m_cp_alfven_mhd_limit.c: phase error 2.5e-3 rad (lagging), L2 difference 2.7e-3.
+// moments/creg/rt_5m_cp_alfven_mhd_limit.c: phase error 2.5e-3 rad (lagging), L2 difference 2.5e-3.
 // Lua twin: vlasov/luareg/rt_dg_5m_cp_alfven_mhd_limit_1x_ser_p1.lua.
 
 #include <math.h>

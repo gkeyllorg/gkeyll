@@ -39,3 +39,11 @@ struct gkyl_wv_eqn *gkyl_wv_gr_maxwell_inew(const struct gkyl_wv_gr_maxwell_inp 
  * @return Boundary condition of the faces between a masked (excised) and a live cell.
  */
 enum gkyl_wv_excision_bc gkyl_wv_gr_maxwell_excision_bc(const struct gkyl_wv_eqn *eqn);
+
+/**
+ * Speed of the electric correction potential of the object.
+ *
+ * @param eqn GR Maxwell equation object.
+ * @return Speed in units of the speed of light.
+ */
+double gkyl_wv_gr_maxwell_e_fact(const struct gkyl_wv_eqn *eqn);

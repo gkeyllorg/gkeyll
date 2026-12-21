@@ -14,7 +14,8 @@
 // velocity and W the Lorentz factor. The equation of state is one of those of SR Euler
 // (gkyl_wv_sr_euler.h). The primitive recovery, the characteristic decomposition and the Riemann
 // solvers are those of gkyl_sr_mhd_frame.h. The divergence scheme is GLM (the default) or none;
-// with dimensional splitting in 2D and 3D use cfl_frac <= 0.7 (see gkyl_wv_mhd.h).
+// with dimensional splitting in 2D and 3D use cfl_frac <= 0.7, and <= 0.5 where the field dominates
+// (see gkyl_wv_mhd.h).
 //
 // The energy equation is that of Dedner et al. (2002): unlike Newtonian MHD, tau does not hold
 // psi^2/2 (gkyl_sr_mhd_frame.h), so the cleaning exchanges energy with the gas. Where beta is low

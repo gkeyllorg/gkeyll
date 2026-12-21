@@ -49,58 +49,47 @@ explicit_nT_source_update(
   }
 }
 
+double
+frictional_source_rate(const gkyl_moment_em_coupling *mom_em, double rho_elc)
+{
+  double Z = mom_em->friction_Z;
+  double mass_elc = mom_em->param[0].mass;
+  double charge_sq = mom_em->param[0].charge * mom_em->param[0].charge;
+  double n_elc = rho_elc / mass_elc;
+  double coulomb_fac = 4.0 * M_PI * mom_em->epsilon0;
+
+  double tau_ei =
+    3.0 * sqrt(mass_elc) * coulomb_fac * coulomb_fac * pow(mom_em->friction_T_elc, 1.5) /
+    (Z * 4.0 * sqrt(2.0 * M_PI) * n_elc * charge_sq * charge_sq * log(mom_em->friction_Lambda_ee));
+  double alpha_par =
+    1.0 - pow(Z, 2.0 / 3.0) / (1.46 * pow(Z, 2.0 / 3.0) - 0.33 * pow(Z, 1.0 / 3.0) + 0.888);
+  return alpha_par / tau_ei;
+}
+
 void
 explicit_frictional_source_update_euler(
-  const gkyl_moment_em_coupling *mom_em, const double Z, const double T_elc, const double Lambda_ee,
-  double t_curr, const double dt, double *f_elc_old, double *f_ion_old, double *f_elc_new,
-  double *f_ion_new
+  const gkyl_moment_em_coupling *mom_em, const double dt, const double *f_elc_old,
+  const double *f_ion_old, double *f_elc_new, double *f_ion_new
 )
 {
-  int nfluids = mom_em->nfluids;
-  double pi = M_PI;
+  double rho_elc = f_elc_old[0], rho_ion = f_ion_old[0];
+  double nu = frictional_source_rate(mom_em, rho_elc);
 
-  if (nfluids == 2) {
-    double mass_elc = mom_em->param[0].mass;
-    double epsilon0 = mom_em->epsilon0;
-
-    double rho_elc = f_elc_old[0];
-    double rho_ion = f_ion_old[0];
-
-    double u_elc = f_elc_old[1], v_elc = f_elc_old[2], w_elc = f_elc_old[3];
-    double u_ion = f_ion_old[1], v_ion = f_ion_old[2], w_ion = f_ion_old[3];
-
-    double n_elc = rho_elc / mass_elc;
-
-    double tau_ei =
-      (1.0 / Z) * ((3.0 * sqrt(mass_elc) * ((4.0 * pi * epsilon0) * (4.0 * pi * epsilon0)) *
-                    pow(T_elc, 3.0 / 2.0)) /
-                   (4.0 * sqrt(2.0 * pi) * n_elc * exp(4.0) * log(Lambda_ee)));
-    double alpha_par =
-      1.0 - (pow(Z, 2.0 / 3.0) / ((1.46 * pow(Z, 2.0 / 3.0)) - (0.33 * pow(Z, 1.0 / 3.0)) + 0.888));
-
-    double mom_src_x = -(rho_elc / tau_ei) * (alpha_par * (u_elc - u_ion));
-    double mom_src_y = -(rho_elc / tau_ei) * (alpha_par * (v_elc - v_ion));
-    double mom_src_z = -(rho_elc / tau_ei) * (alpha_par * (w_elc - w_ion));
-
-    double E_src = (mom_src_x * u_ion) + (mom_src_y * v_ion) + (mom_src_z * w_ion);
-
-    f_elc_new[1] = f_elc_old[1] + (dt * mom_src_x);
-    f_elc_new[2] = f_elc_old[2] + (dt * mom_src_y);
-    f_elc_new[3] = f_elc_old[3] + (dt * mom_src_z);
-
-    f_ion_new[1] = f_ion_old[1] - (dt * mom_src_x);
-    f_ion_new[2] = f_ion_old[2] - (dt * mom_src_y);
-    f_ion_new[3] = f_ion_old[3] - (dt * mom_src_z);
-
-    if (mom_em->param[0].type == GKYL_EQN_EULER) {
-      f_elc_new[4] = f_elc_old[4] + (dt * E_src);
-    }
-    if (mom_em->param[1].type == GKYL_EQN_EULER) {
-      f_ion_new[4] = f_ion_old[4] - (dt * E_src);
-    }
-
-    f_elc_new[0] = f_elc_old[0];
-    f_ion_new[0] = f_ion_old[0];
+  f_elc_new[0] = rho_elc;
+  f_ion_new[0] = rho_ion;
+  double E_src = 0.0;
+  for (int d = 0; d < 3; ++d) {
+    double u_ion = f_ion_old[1 + d] / rho_ion;
+    double mom_src = -nu * rho_elc * (f_elc_old[1 + d] / rho_elc - u_ion);
+    E_src += mom_src * u_ion;
+    f_elc_new[1 + d] = f_elc_old[1 + d] + dt * mom_src;
+    f_ion_new[1 + d] = f_ion_old[1 + d] - dt * mom_src;
+  }
+  if (mom_em->param[0].type == GKYL_EQN_EULER) {
+    f_elc_new[4] = f_elc_old[4] + dt * E_src;
+  }
+  if (mom_em->param[1].type == GKYL_EQN_EULER) {
+    f_ion_new[4] = f_ion_old[4] - dt * E_src;
   }
 }
 
@@ -115,10 +104,6 @@ explicit_frictional_source_update(
   if (nfluids == 2) {
     double *f_elc = fluid_s[0];
     double *f_ion = fluid_s[1];
-
-    double Z = mom_em->friction_Z;
-    double T_elc = mom_em->friction_T_elc;
-    double Lambda_ee = mom_em->friction_Lambda_ee;
 
     int elc_num_equations = 0;
     int ion_num_equations = 0;
@@ -154,9 +139,7 @@ explicit_frictional_source_update(
       f_ion_old[i] = f_ion[i];
     }
 
-    explicit_frictional_source_update_euler(
-      mom_em, Z, T_elc, Lambda_ee, t_curr, dt, f_elc_old, f_ion_old, f_elc_new, f_ion_new
-    );
+    explicit_frictional_source_update_euler(mom_em, dt, f_elc_old, f_ion_old, f_elc_new, f_ion_new);
     for (int i = 0; i < elc_num_equations; i++) {
       f_elc_stage1[i] = f_elc_new[i];
     }
@@ -165,7 +148,7 @@ explicit_frictional_source_update(
     }
 
     explicit_frictional_source_update_euler(
-      mom_em, Z, T_elc, Lambda_ee, t_curr + dt, dt, f_elc_stage1, f_ion_stage1, f_elc_new, f_ion_new
+      mom_em, dt, f_elc_stage1, f_ion_stage1, f_elc_new, f_ion_new
     );
     for (int i = 0; i < elc_num_equations; i++) {
       f_elc_stage2[i] = (0.75 * f_elc_old[i]) + (0.25 * f_elc_new[i]);
@@ -175,8 +158,7 @@ explicit_frictional_source_update(
     }
 
     explicit_frictional_source_update_euler(
-      mom_em, Z, T_elc, Lambda_ee, t_curr + (0.5 * dt), dt, f_elc_stage2, f_ion_stage2, f_elc_new,
-      f_ion_new
+      mom_em, dt, f_elc_stage2, f_ion_stage2, f_elc_new, f_ion_new
     );
     for (int i = 0; i < elc_num_equations; i++) {
       f_elc[i] = ((1.0 / 3.0) * f_elc_old[i]) + ((2.0 / 3.0) * f_elc_new[i]);

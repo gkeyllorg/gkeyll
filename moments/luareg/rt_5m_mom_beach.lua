@@ -12,9 +12,9 @@
 -- acts in the source step of the Strang split while the pressure gradient acts in the transport
 -- step.
 --
--- Figures of merit at t = 5e-9 (200 cells, 316 steps): the maximum of |E_y| is 8.71e-13 at x =
--- 0.6275, 1.85 times the amplitude mu_0 c J_0 / 800 the antenna radiates to each side in free
--- space, and |E_y| stays below 0.3% of the maximum for x < 0.478, beyond the cutoff omega_p =
+-- Figures of merit at t = 5e-9 (200 cells, 316 steps): the maximum of |E_y| is 9.09e-13 at x =
+-- 0.6275, 1.93 times the amplitude mu_0 c J_0 / 800 the antenna radiates to each side in free
+-- space, and |E_y| stays below 0.3% of the maximum for x < 0.483, beyond the cutoff omega_p =
 -- omega_drive at x = 0.584. The residual of the hold grows with omega_p dt (up to 11.7): |E_x|
 -- reaches 69.5 V/m at x = 0.0275 (omega_p dt = 10.3) and stays below 0.19 V/m for x > 0.5 (omega_p
 -- dt < 0.4). The density changes by up to 3.3e-3 in the cells next to the copy boundary at x = 0

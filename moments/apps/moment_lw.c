@@ -61,6 +61,10 @@
 static const struct gkyl_str_int_pair moment_scheme_type[] =
   {{"WaveProp", GKYL_MOMENT_WAVE_PROP}, {"MP", GKYL_MOMENT_MP}, {"KEP", GKYL_MOMENT_KEP}, {0, 0}};
 
+// Place of the sources in a step -> enum map.
+static const struct gkyl_str_int_pair moment_source_split[] =
+  {{"Outer", GKYL_MOMENT_SOURCE_OUTER}, {"Middle", GKYL_MOMENT_SOURCE_MIDDLE}, {0, 0}};
+
 // Wave limiter -> enum map.
 static const struct gkyl_str_int_pair wave_limiter[] = {
   {"NoLimiter", GKYL_NO_LIMITER},
@@ -171,6 +175,7 @@ void
 gkyl_register_moment_scheme_types(lua_State *L)
 {
   register_types(L, moment_scheme_type, "SchemeType");
+  register_types(L, moment_source_split, "SourceSplit");
 }
 
 void
@@ -875,7 +880,8 @@ static struct luaL_Reg eqn_mhd_ctor[] = {{"new", eqn_mhd_lw_new}, {0, 0}};
 // G0.SrMHDRP.HLLD, .HLL, .Lax, .Roe; divergenceConstraint G0.DivB.GLM or .None. With GLM, glmCh = 0 sets
 // the correction speed each step to the largest MHD speed of the domain (glmCh <= 1 otherwise),
 // and glmAlpha is the damping of the correction potential (with GLM in 2D and 3D use
-// cflFrac <= 0.7). The state is [D, S_x, S_y, S_z, tau, B_x, B_y, B_z, psi].
+// cflFrac <= 0.7, and <= 0.5 where the field dominates; see gkyl_wv_mhd.h). The state is
+// [D, S_x, S_y, S_z, tau, B_x, B_y, B_z, psi].
 static int
 eqn_sr_mhd_lw_new(lua_State *L)
 {
@@ -2433,6 +2439,7 @@ mom_app_new(lua_State *L)
   mom.cfl_frac = glua_tbl_get_number(L, "cflFrac", 0.95);
 
   mom.scheme_type = glua_tbl_get_integer(L, "schemeType", 0);
+  mom.source_split = glua_tbl_get_integer(L, "sourceSplit", GKYL_MOMENT_SOURCE_OUTER);
 
   mom.has_braginskii = glua_tbl_get_bool(L, "hasBraginskii", false);
   mom.coll_fac = glua_tbl_get_number(L, "collisionFactor", 0.0);

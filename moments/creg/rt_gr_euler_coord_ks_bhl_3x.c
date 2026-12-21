@@ -10,9 +10,9 @@
 // equation object), so that the gas leaves through it. The wind is held at the lower x edge (fixed
 // function), and the other edges copy; to t = 10. The state is sqrt(gamma) [D, S_x, S_y, S_z, tau],
 // momentum index down. Variant of rt_gr_euler_coord_ks_bhl_tetrad_3x with the other Riemann solver;
-// finite-volume twin of vlasov/creg/rt_dg_gr_euler_coord_ks_bhl_excision_3x.c. Figures of merit (57
+// finite-volume twin of vlasov/creg/rt_dg_gr_euler_coord_ks_bhl_excision_3x.c. Figures of merit (29
 // steps): the 4520 excised cells are zero at the end; over the run the sum of the cell averages of
-// sqrt(gamma) D over the live cells changes by the factor 1.934.
+// sqrt(gamma) D over the live cells changes by the factor 1.930.
 
 #include <math.h>
 #include <stdio.h>

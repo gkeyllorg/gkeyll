@@ -8,8 +8,8 @@
 // transport", J. Comput. Phys. 205, 509.
 //
 // Figures of merit (serendipity p1, 128 x 192 cells, 676 steps): density 0.152 to 2.565, pressure
-// 0.098 to 0.917, largest |B| 1.650 and |u| 0.833 (rt_mhd_blast_wave.c at 128 x 192 cells: 0.149 to
-// 2.606, 0.097 to 0.917, 1.677 and 0.824). The mass changes by less than 3e-14 of its initial value
+// 0.098 to 0.917, largest |B| 1.650 and |u| 0.833 (rt_mhd_blast_wave.c at 128 x 192 cells: 0.160 to
+// 2.616, 0.098 to 0.914, 1.794 and 0.860). The mass changes by less than 3e-14 of its initial value
 // and the energy by -1.8e-4 (the GLM damping). The mean |div B| dx/|B|, with central differences of
 // the cell averages, is 1.2e-3 (rt_mhd_blast_wave.c: 2.2e-3), and |psi| stays below 0.017.
 

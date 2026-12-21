@@ -5,6 +5,7 @@
 #include <gkyl_sources_implicit_priv.h>
 #include <gkyl_sources_explicit_priv.h>
 #include <gkyl_gr_spacetime.h>
+#include <gkyl_wv_sr_euler_priv.h>
 
 struct gkyl_moment_em_coupling {
   struct gkyl_rect_grid grid; // Grid over which the equations are solved.
@@ -12,7 +13,9 @@ struct gkyl_moment_em_coupling {
   int nfluids; // Number of fluid species.
   struct gkyl_moment_em_coupling_data param[GKYL_MAX_SPECIES]; // Data for each fluid species.
 
-  bool is_charged_species; // Does the fluid species carry a charge?
+  double qbym[GKYL_MAX_SPECIES]; // Charge to mass ratio of each species (0 for a neutral one).
+  bool is_sr[GKYL_MAX_SPECIES]; // Is the species special relativistic?
+  struct sr_euler_eos sr_eos[GKYL_MAX_SPECIES]; // Equation of state of the relativistic species.
   double epsilon0; // Permittivity of free space.
   double mu0; // Permeability of free space.
 

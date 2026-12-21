@@ -19,8 +19,8 @@
 // each side in free space, and |E_y| stays below 0.3% of the maximum for x < 0.483, beyond the
 // cutoff. |E_x| stays below 1e-10 V/m and the density at its initial value to round-off. On the
 // same cells, with one value per cell instead of two, the finite-volume counterpart (HLLC flux)
-// reaches 1.85 times that amplitude in the cell of the maximum here (x = 0.6275) and stays below
-// 0.3% of its maximum for x < 0.478.
+// reaches 1.93 times that amplitude in the cell of the maximum here (x = 0.6275) and stays below
+// 0.3% of its maximum for x < 0.483.
 
 #include <math.h>
 #include <stdio.h>

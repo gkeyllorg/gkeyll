@@ -28,9 +28,13 @@ enum gkyl_wv_mhd_rp {
 // is linearly unstable for moving states above a CFL number of about 0.7 with GLM (von Neumann
 // analysis of the split first-order scheme with c_h the largest speed: the threshold of the worst
 // states is ~0.72 for SR MHD and ~0.78 for Newtonian MHD; c_h below the largest speed does not
-// lift it), and at any CFL number without a divergence scheme. Use cfl_frac <= 0.7 with GLM in
-// 2D and 3D. The eight-wave scheme (Newtonian only) is stable up to 1: its Powell source makes the
-// system symmetrizable for all directions at once, which the conservative GLM system is not.
+// lift it), and at any CFL number without a divergence scheme. The palindrome of sweeps of the
+// moment app (x, y, y, x) has the same threshold as the sequence x, y, x, y (to 0.02 for the worst
+// Newtonian states). Use cfl_frac <= 0.7 with GLM in 2D and 3D, and <= 0.5 in magnetically
+// dominated relativistic flow: the blast wave of moments/creg/rt_sr_mhd_cyl_blast.c reverses B_x in
+// places at 0.7 and not at 0.6. The divergence error is lowest between 0.35 and 0.5. The eight-wave
+// scheme (Newtonian only) is stable up to 1: its Powell source makes the system symmetrizable for
+// all directions at once, which the conservative GLM system is not.
 enum gkyl_wv_mhd_div_constraint {
   GKYL_MHD_DIVB_GLM = 0, // Mixed GLM cleaning of Dedner et al. (2002) (default).
   GKYL_MHD_DIVB_EIGHT_WAVES, // Powell (1994): B_n advected by an eighth wave (non-conservative).

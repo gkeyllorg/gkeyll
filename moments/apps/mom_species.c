@@ -269,8 +269,15 @@ moment_species_init(
   if (sp->scheme_type == GKYL_MOMENT_WAVE_PROP) {
     // create updaters for each directional update
     for (int d = 0; d < ndim; ++d) {
+      // The two edges of a direction are the same faces if it is periodic or a wedge.
+      bool is_periodic = app->topology[d].lower == GKYL_TOPOLOGY_PERIODIC ||
+                         app->topology[d].lower == GKYL_TOPOLOGY_WEDGE;
       sp->slvr[d] = gkyl_wave_prop_new(&(struct gkyl_wave_prop_inp){
         .grid = &app->grid,
+        .update_range = &app->local,
+        .update_range_ext = &app->local_ext,
+        .num_periodic_dir = is_periodic ? 1 : 0,
+        .periodic_dirs = {d},
         .equation = mom_sp->equation,
         .split_type = split_type,
         .limiter = limiter,
@@ -693,42 +700,25 @@ moment_species_glm_ch_start(const gkyl_moment_app *app, struct moment_species *s
   gkyl_wv_mhd_set_glm_ch(eqn, ch);
 }
 
-// update solution: initial solution is in sp->f[0] and updated
-// solution in sp->f[ndim]
 struct gkyl_update_status
-moment_species_update(gkyl_moment_app *app, struct moment_species *sp, double tcurr, double dt)
+moment_species_update(
+  gkyl_moment_app *app, enum gkyl_moment_step_part part, struct moment_species *sp, double tcurr,
+  double dt
+)
 {
-  int ndim = sp->ndim;
-  double dt_suggested = DBL_MAX;
-  double max_speed = 0.0;
-  struct gkyl_wave_prop_status stat;
+  struct gkyl_wave_prop_status stat =
+    moment_wave_prop_sweeps(app, part, tcurr, dt, sp->slvr, sp->embed_mask, sp->f, sp, 0);
+  sp->fcurr = sp->f[part == GKYL_MOMENT_STEP_FIRST_HALF ? app->num_sweeps / 2 : 0];
 
   struct gkyl_wv_eqn *eqn = sp->equation;
-  bool adaptive_ch = gkyl_wv_eqn_is_mhd(eqn) && gkyl_wv_mhd_glm_ch_is_adaptive(eqn);
-
-  for (int d = 0; d < ndim; ++d) {
-    stat = gkyl_wave_prop_advance(
-      sp->slvr[d], tcurr, dt, &app->local, sp->embed_mask, sp->f[d], sp->f[d + 1]
-    );
-
-    double my_max_speed = stat.max_speed;
-    max_speed = max_speed > my_max_speed ? max_speed : my_max_speed;
-
-    if (!stat.success) {
-      return (struct gkyl_update_status){.success = false, .dt_suggested = stat.dt_suggested};
-    }
-
-    dt_suggested = fmin(dt_suggested, stat.dt_suggested);
-    moment_species_apply_bc(app, tcurr, sp, sp->f[d + 1]);
-  }
-
-  if (adaptive_ch) {
+  if (stat.success && gkyl_wv_eqn_is_mhd(eqn) && gkyl_wv_mhd_glm_ch_is_adaptive(eqn)) {
     // c_h of the next step: the largest MHD speed of this step (the speed of the GLM waves is not
     // in max_speed, so c_h follows the flow down as well as up); set at the start of that step.
-    sp->glm_ch_next = max_speed;
+    bool is_step_start = part != GKYL_MOMENT_STEP_SECOND_HALF;
+    sp->glm_ch_next = is_step_start ? stat.max_speed : fmax(sp->glm_ch_next, stat.max_speed);
   }
 
-  return (struct gkyl_update_status){.success = true, .dt_suggested = dt_suggested};
+  return (struct gkyl_update_status){.success = stat.success, .dt_suggested = stat.dt_suggested};
 }
 
 // Compute RHS of moment equations
@@ -844,16 +834,12 @@ mhd_src_init(
     gkyl_mhd_src_new((struct gkyl_mhd_src_inp){.equation = sp->equation, .dxyz_min = dxyz_min});
 }
 
-// update sources: 'nstrang' is 0 for the first Strang step and 1 for
-// the second step
 void
-mhd_src_update(gkyl_moment_app *app, struct mhd_src *src, int nstrang, double tcurr, double dt)
+mhd_src_update(gkyl_moment_app *app, struct mhd_src *src, double tout, double dt)
 {
-  int sidx[] = {0, app->ndim};
-  int i = 0; // mhd has only one 'species'
-  struct gkyl_array *fluid = app->species[i].f[sidx[nstrang]];
-  gkyl_mhd_src_advance(src->slvr, dt, &app->local, fluid);
-  moment_species_apply_bc(app, tcurr, &app->species[i], fluid);
+  struct moment_species *sp = &app->species[0]; // mhd has only one 'species'
+  gkyl_mhd_src_advance(src->slvr, dt, &app->local, sp->fcurr);
+  moment_species_apply_bc(app, tout, sp, sp->fcurr);
 }
 
 void

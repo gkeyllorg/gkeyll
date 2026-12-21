@@ -18,7 +18,7 @@
 -- the amplitude 0.99971 of the initial one and the phase error 4.7e-3 rad (leading); the L2
 -- difference of the wave field from the initial one is 4.8e-3 of its norm, and the ion density
 -- stays uniform to 1.7e-4. Finite-volume counterpart moments/creg/rt_5m_cp_alfven_2d.c: phase error
--- 9.6e-3 rad (lagging), L2 difference 1.2e-2. This Lua run matches the C twin
+-- 1.6e-2 rad (lagging), L2 difference 1.7e-2. This Lua run matches the C twin
 -- (vlasov/creg/rt_dg_5m_cp_alfven_2x.c) to round-off.
 
 local Vlasov = G0.Vlasov

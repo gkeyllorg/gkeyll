@@ -15,9 +15,9 @@
 -- Variant of rt_gr_ultra_rel_coord_ks_kerr_accretion_3x with the other Riemann solver;
 -- finite-volume twin of
 -- vlasov/creg/rt_dg_gr_ultra_rel_euler_coord_ks_kerr_accretion_excision_tetrad_3x.c. Figures of
--- merit (71 steps): the 4520 excised cells are zero at the end; at t = 10 the L1 difference between
+-- merit (36 steps): the 4520 excised cells are zero at the end; at t = 10 the L1 difference between
 -- the cell averages and those of the start, the exact state, over the L1 norm of the latter, is
--- 4.3e-2, 7.9e-2 (sqrt(gamma) E and the three components of sqrt(gamma) S).
+-- 3.7e-2, 6.8e-2 (sqrt(gamma) E and the three components of sqrt(gamma) S).
 
 local Moments = G0.Moments
 local GRUltraRelEuler = G0.Moments.Eq.GRUltraRelEuler

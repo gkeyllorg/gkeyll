@@ -14,10 +14,10 @@
 -- hold the exact state (fixed function); to t = 10. The state is sqrt(gamma) [E, S_x, S_y, S_z],
 -- momentum index down. Variant of rt_gr_ultra_rel_coord_ks_kerr_accretion_tetrad_3x with the other
 -- Riemann solver; finite-volume twin of
--- vlasov/creg/rt_dg_gr_ultra_rel_euler_coord_ks_kerr_accretion_excision_3x.c. Figures of merit (71
+-- vlasov/creg/rt_dg_gr_ultra_rel_euler_coord_ks_kerr_accretion_excision_3x.c. Figures of merit (36
 -- steps): the 4520 excised cells are zero at the end; at t = 10 the L1 difference between the cell
--- averages and those of the start, the exact state, over the L1 norm of the latter, is 7.5e-2,
--- 1.4e-1 (sqrt(gamma) E and the three components of sqrt(gamma) S).
+-- averages and those of the start, the exact state, over the L1 norm of the latter, is 7.1e-2,
+-- 1.3e-1 (sqrt(gamma) E and the three components of sqrt(gamma) S).
 
 local Moments = G0.Moments
 local GRUltraRelEuler = G0.Moments.Eq.GRUltraRelEuler

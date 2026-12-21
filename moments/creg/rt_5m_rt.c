@@ -1,18 +1,18 @@
 // Magneto-Rayleigh-Taylor instability with the five-moment two-fluid equations (2D), the setup of
-// B. Srinivasan and A. Hakim, "Role of electron inertia and electron/ion finite Larmor radius effects
-// in low-beta, magneto-Rayleigh-Taylor instability" (arXiv:1809.04634) on a coarser grid, to
-// t = 10 / Omega_ci: Atwood number 0.17, acceleration 0.09 v_A Omega_ci, ion beta 0.071 and
-// T_e / T_i = 0.1 at x = 0, m_i / m_e = 25, a 3 x 3.75 d_i box with B along z. The tanh density
-// profile has a half width of 0.1 d_i, and the ion and electron drifts along y hold it in
-// equilibrium with E = 0. Both densities are displaced by 0.01 d_i (rms) in the modes 3 to 32 along
-// y, with equal amplitudes and pseudo-random phases (the paper gives neither width nor amplitude).
-// The paper's text gives the ion-to-electron temperature ratio as 0.1 and quotes stability above
-// "approximately 22" from its eq. (20); that equation's cutoff, k^3 = 4 g / (A^2 rho_i^4), is
-// k d_i = 21.5 for T_e / T_i = 0.1 and 106 for T_i / T_e = 0.1.
-// Between t = 5 and 10 / Omega_ci the modes 3 and 4 of the interface (the n_i = n_avg contour)
-// grow at 0.21 and 0.20 Omega_ci, below the sharp-interface rates sqrt(A k g) = 0.28 and
-// 0.32 Omega_ci, and mode 8 decays. At t_end |n_i - n_e| reaches 1.1e-2 n(x = 0) at the interface
-// while eps0 |div E| / e stays at most 2.1e-4 n(x = 0): Gauss's law does not hold there.
+// B. Srinivasan and A. Hakim, "Role of electron inertia and electron/ion finite Larmor radius
+// effects in low-beta, magneto-Rayleigh-Taylor instability" (arXiv:1809.04634) on a coarser grid,
+// to t = 10 / Omega_ci: Atwood number 0.17, acceleration 0.09 v_A Omega_ci, ion beta 0.071 and T_e
+// / T_i = 0.1 at x = 0, m_i / m_e = 25, a 3 x 3.75 d_i box with B along z. The tanh density profile
+// has a half width of 0.1 d_i, and the ion and electron drifts along y hold it in equilibrium with
+// E = 0. Both densities are displaced by 0.01 d_i (rms) in the modes 3 to 32 along y, with equal
+// amplitudes and pseudo-random phases (the paper gives neither width nor amplitude). The paper's
+// text gives the ion-to-electron temperature ratio as 0.1 and quotes stability above "approximately
+// 22" from its eq. (20); that equation's cutoff, k^3 = 4 g / (A^2 rho_i^4), is k d_i = 21.5 for T_e
+// / T_i = 0.1 and 106 for T_i / T_e = 0.1. Between t = 5 and 10 / Omega_ci the modes 3 and 4 of the
+// interface (the n_i = n_avg contour) grow at 0.20 and 0.18 Omega_ci (0.23 and 0.23 on 192 x 240
+// cells), below the sharp-interface rates sqrt(A k g) = 0.28 and 0.32 Omega_ci, and mode 8 decays.
+// At t_end |n_i - n_e| reaches 1.9e-2 n(x = 0) at the interface while eps0 |div E| / e stays at
+// most 1.9e-4 n(x = 0): Gauss's law does not hold there.
 
 #include <math.h>
 #include <stdio.h>

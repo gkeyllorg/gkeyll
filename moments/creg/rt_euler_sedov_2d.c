@@ -11,11 +11,11 @@
 // rho0))^(1/4) = 0.9988, with alpha = 0.9840 (Table 4 of J. R. Kamm and F. X. Timmes (2007), "On
 // efficient generation of numerically robust Sedov solutions", Los Alamos report LA-UR-07-2849).
 //
-// Figures of merit (100 x 100 cells, 1183 steps): the shock, where the density falls through 3.5,
-// is at r = 0.9968 along the row of cells on the wall y = 0, at 1.0053 on the wall x = 0 and at
-// 1.0036 on the diagonal; the largest density is 5.044; the density differs from the cell averages
-// of the similarity solution by 7.1% of the mean density (L1) and departs from the symmetry about
-// the diagonal by up to 1.39; mass and energy change by less than 2e-14 of their initial values.
+// Figures of merit (100 x 100 cells, 601 steps): the shock, where the density falls through 3.5, is
+// at r = 1.0010 along the row of cells on the wall y = 0, at 1.0034 on the wall x = 0 and at 1.0044
+// on the diagonal; the largest density is 5.042; the density differs from the cell averages of the
+// similarity solution by 7.3% of the mean density (L1) and departs from the symmetry about the
+// diagonal by up to 0.49; mass and energy change by less than 2e-14 of their initial values.
 
 #include <math.h>
 #include <stdio.h>

@@ -10,10 +10,10 @@
 // equation object), so that the gas leaves through it. The edges of the box hold the exact state
 // (fixed function); to t = 10. The state is sqrt(gamma) [D, S_x, S_y, S_z, tau], momentum index
 // down. Variant of rt_gr_euler_coord_ks_michel_3x with the other Riemann solver; finite-volume twin
-// of vlasov/creg/rt_dg_gr_euler_coord_ks_michel_excision_tetrad_3x.c. Figures of merit (48 steps):
+// of vlasov/creg/rt_dg_gr_euler_coord_ks_michel_excision_tetrad_3x.c. Figures of merit (27 steps):
 // the 8744 excised cells are zero at the end; at t = 10 the L1 difference between the cell averages
-// and those of the start, the exact state, over the L1 norm of the latter, is 9.2e-3, 2.4e-2,
-// 1.3e-2 (sqrt(gamma) D, the three components of sqrt(gamma) S and sqrt(gamma) tau).
+// and those of the start, the exact state, over the L1 norm of the latter, is 5.5e-3, 2.0e-2,
+// 9.9e-3 (sqrt(gamma) D, the three components of sqrt(gamma) S and sqrt(gamma) tau).
 
 #include <math.h>
 #include <stdio.h>

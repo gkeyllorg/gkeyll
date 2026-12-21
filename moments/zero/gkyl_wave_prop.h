@@ -45,10 +45,18 @@ struct gkyl_wave_prop_inp {
   double cfl; // CFL number to use
 
   bool force_low_order_flux; // if true, only low-order flux is used
-  // Check the invariant domain of the updated state of every cell after each 1D sweep, and redo
-  // the faces of the cells outside it with the low-order flux. An equation that takes the geometry
-  // of the face checks the state in the frames of both faces of the cell.
+  // Check the invariant domain of the updated state of every cell after each 1D sweep, and give the
+  // faces of the cells outside it the low-order flux without second-order correction (the other
+  // faces keep their flux), until no other cell leaves the domain. An equation that takes the
+  // geometry of the face checks the state in the frames of both faces of the cell.
   bool check_inv_domain;
+  // Ranges of the cells this rank updates, and of these with their ghost cells, on which the
+  // communicator syncs (NULL: the whole grid, with two ghost cells).
+  const struct gkyl_range *update_range, *update_range_ext;
+  // Directions whose lower and upper edges are the same faces (periodic, or the two edges of a
+  // wedge): both copies of such a face take the same flux.
+  int num_periodic_dir;
+  int periodic_dirs[GKYL_MAX_DIM];
 
   enum gkyl_wave_split_type split_type; // type of splitting to use
 
@@ -56,7 +64,7 @@ struct gkyl_wave_prop_inp {
   const struct gkyl_comm *comm; // communcator
 };
 
-// Some statics from update calls
+// Some statics from update calls (of this rank)
 struct gkyl_wave_prop_stats {
   long n_calls; // number of calls to updater
   long n_bad_advance_calls; // number of calls in which positivity had to be fixed
@@ -73,21 +81,29 @@ struct gkyl_wave_prop_stats {
 gkyl_wave_prop *gkyl_wave_prop_new(const struct gkyl_wave_prop_inp *winp);
 
 /**
- * Compute wave-propagation update. The update_rng MUST be a sub-range
+ * Compute wave-propagation update. The update_range MUST be a sub-range
  * of the range on which the array is defined. That is, it must be
  * either the same range as the array range, or one created using the
  * gkyl_sub_range_init method.
  *
+ * The result does not depend on the decomposition of the grid, and the update is conservative
+ * across the edges of the ranks and the periodic edges also where the low-order flux is used. The
+ * call is collective over the ranks of the communicator.
+ *
  * @param wv Updater object
  * @param tm Current time
  * @param dt time-step
- * @param update_rng Range on which to compute.
+ * @param update_range Range on which to compute.
+ * @param phi Mask of the cells: negative in cells inside an embedded surface, which are left as they
+ *   are and give no second-order correction at their faces; also needed in the ghost cells. NULL: no
+ *   masked cells.
  * @param qin Input to updater
  * @param qout Solution at tm+dt
+ * @return Status: whether the time step was stable, the time step suggested, and the largest speed.
  */
 struct gkyl_wave_prop_status gkyl_wave_prop_advance(
   gkyl_wave_prop *wv, double tm, double dt, const struct gkyl_range *update_range,
-  struct gkyl_array *phi, const struct gkyl_array *qin, struct gkyl_array *qout
+  const struct gkyl_array *phi, const struct gkyl_array *qin, struct gkyl_array *qout
 );
 
 /**
