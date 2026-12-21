@@ -266,7 +266,7 @@ main(int argc, char **argv)
     .geometry = {.topology = {{.lower = GKYL_TOPOLOGY_PERIODIC, .upper = GKYL_TOPOLOGY_PERIODIC}}},
 
     .num_species = 2,
-    .species = {elc_u, elc_d},
+    .species = {elc_d, elc_u},
 
     .field = field,
 

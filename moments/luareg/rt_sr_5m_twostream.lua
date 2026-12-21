@@ -15,9 +15,8 @@
 -- 0.10182, half of the slope of the logarithm of the E_x field energy over 60 <= t <= 90. The sum
 -- of the field energy and of the fluid energies tau changes by 3.7e-12 of its value. This Lua run
 -- matches the C twin (moments/creg/rt_sr_5m_twostream.c) to round-off amplified by the instability:
--- below 2e-7 of the largest field at the end, with the same growth rate (the app takes the species
--- in the order of their names, the C input in the other one, and the initial conditions differ in
--- the last digit).
+-- below 1e-7 of the largest field at the end, with the same growth rate (the initial conditions
+-- differ in the last digit).
 
 local Moments = G0.Moments
 local SrEuler = G0.Moments.Eq.SrEuler
