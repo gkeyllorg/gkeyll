@@ -21,6 +21,10 @@ gk_neut_species_source_init(
   struct gkyl_gyrokinetic_app *app, struct gk_species *gkns, struct gk_source *src
 )
 {
+  if (gkns->info.is_static && gkns->info.source.source_id) {
+    gkyl_exit("Static neutral species cannot have a source.");
+  }
+
   src->source_id = gkns->info.source.source_id;
   src->calc_func = gk_neut_species_source_calc;
   src->release_func = gk_neut_species_source_release;
