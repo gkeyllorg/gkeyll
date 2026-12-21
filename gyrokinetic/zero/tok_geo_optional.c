@@ -6692,18 +6692,45 @@ tok_lsn_exact_point(
   return tok_trace_sample(geo, psi, b->r, b->z, b->s, b->n, false, u, r, z, work);
 }
 
-// Sample a trace whose array index, rather than physical arc length, is
-// uniform in the logical block coordinate.  Project the local interpolation
-// back to psi=constant using whichever physical coordinate varies most on the
-// segment; this remains well conditioned at R and Z turning points.
+/**
+ * Sample logical stations by measured contour arc within each station interval.
+ * Retain the existing local projection fallbacks if arc refinement fails.
+ *
+ * @param geo Equilibrium supplying the represented flux surface.
+ * @param psi Requested flux.
+ * @param tr Radii of stations uniform in the logical coordinate [m].
+ * @param tz Heights of the same stations [m].
+ * @param ts Cumulative chord lengths identifying the cached station interval [m].
+ * @param n Number of stations, including endpoints.
+ * @param u Normalized logical coordinate in [0,1].
+ * @param r Output major radius [m].
+ * @param z Output height [m].
+ * @param speed_u Input fallback chord speed; output measured arc per unit u [m].
+ * @param work Pass-owned cache of refined contour segments.
+ * @return True when a position can be placed using refinement or the existing fallbacks.
+ */
 static bool
 tok_logical_trace_sample(
-  const struct gkyl_tok_geo *geo, double psi, const double *tr, const double *tz, int n, double u,
-  double *r, double *z
+  const struct gkyl_tok_geo *geo, double psi, const double *tr, const double *tz, const double *ts,
+  int n, double u, double *r, double *z, double *speed_u, struct tok_optional_workspace *work
 )
 {
   if (n < 2) {
     return false;
+  }
+  // Preserve the logical station correspondence, but interpolate arc rather
+  // than chord position between stations. The same measured arc supplies the
+  // tangent magnitude, including at the block endpoints.
+  double logical = fmin(1.0, fmax(0.0, u)) * (n - 1);
+  int segment = GKYL_MIN2(n - 2, (int)floor(logical));
+  const struct tok_leaves *leaves =
+    tok_trace_true_arc(geo, psi, tr + segment, tz + segment, ts + segment, 2, work);
+  if (leaves && leaves->n > 1) {
+    double length = leaves->arc[leaves->n - 1];
+    if (length > 0 && tok_leaves_point(geo, psi, leaves, (logical - segment) * length, r, z)) {
+      *speed_u = length * (n - 1);
+      return true;
+    }
   }
   const double endpoint_tol = 256.0 * DBL_EPSILON;
   if (u <= endpoint_tol) {
@@ -7429,10 +7456,16 @@ tok_ordered_map_lookup(
   } else {
     u = fmin(1.0, fmax(0.0, u));
   }
+  double x = u * (arc_ctx->map_trace_n - 1);
+  int i = GKYL_MIN2(arc_ctx->map_trace_n - 2, GKYL_MAX2(0, (int)floor(x)));
+  double du = 1.0 / (arc_ctx->map_trace_n - 1);
+  double dr = arc_ctx->map_trace_r[i + 1] - arc_ctx->map_trace_r[i];
+  double dz = arc_ctx->map_trace_z[i + 1] - arc_ctx->map_trace_z[i];
+  double speed_u = hypot(dr, dz) / du;
   if (tok_ext_construction(effective_inp)) {
     if (!tok_logical_trace_sample(
           arc_ctx->geo, arc_ctx->psi, arc_ctx->map_trace_r, arc_ctx->map_trace_z,
-          arc_ctx->map_trace_n, u, &out->r, &out->z
+          arc_ctx->map_trace_s, arc_ctx->map_trace_n, u, &out->r, &out->z, &speed_u, work
         )) {
       fprintf(
         stderr,
@@ -7450,12 +7483,6 @@ tok_ordered_map_lookup(
     );
     return false;
   }
-  double x = u * (arc_ctx->map_trace_n - 1);
-  int i = GKYL_MIN2(arc_ctx->map_trace_n - 2, GKYL_MAX2(0, (int)floor(x)));
-  double du = 1.0 / (arc_ctx->map_trace_n - 1);
-  double dr = arc_ctx->map_trace_r[i + 1] - arc_ctx->map_trace_r[i];
-  double dz = arc_ctx->map_trace_z[i + 1] - arc_ctx->map_trace_z[i];
-  double speed_u = hypot(dr, dz) / du;
   double gr = 0.0, gz = 0.0;
   if (!tok_eval_psi_grad_rz_local(arc_ctx->geo, out->r, out->z, &gr, &gz)) {
     fprintf(

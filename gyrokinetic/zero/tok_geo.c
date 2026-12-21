@@ -466,6 +466,42 @@ phi_func(double alpha_curr, double Z, void *ctx)
   return alpha_curr + actx->geo->theta_orientation * ival + phi_ref;
 }
 
+/**
+ * Integrate closed-contour winding through both vertical turning points.
+ *
+ * @param ctx Flux, turning heights and branch reference radii of the closed row.
+ * @return Signed COCOS 3 safety factor, or NaN if tracing or phase integration fails.
+ */
+static double
+tok_closed_qprofile(const struct arc_length_ctx *ctx)
+{
+  const struct gkyl_tok_geo *geo = ctx->geo;
+  double roots[16], slopes[16], gr[16], gz[16];
+  int nr = gkyl_tok_geo_R_psiZ(geo, ctx->psi, geo->zmaxis, 16, roots, slopes, gr, gz);
+  if (nr < 1) {
+    return gkyl_get_dnan();
+  }
+  double anchor = choose_closest(ctx->rright, roots, roots, nr);
+  double r[TOK_SEP_TRACE_N], z[TOK_SEP_TRACE_N];
+  if (!tok_ext_build_closed_core_trace(
+        geo, ctx->psi, ctx->zmin, ctx->zmax, TOK_SEP_TRACE_N, anchor, geo->zmaxis, r, z
+      )) {
+    return gkyl_get_dnan();
+  }
+
+  double phase = 0, fpol = tok_fpol_at_psi(geo, ctx->psi, NULL);
+  for (int i = 1; i < TOK_SEP_TRACE_N; ++i) {
+    double increment;
+    if (!tok_phi_integral(
+          geo, ctx->psi, fpol, (double[]){r[i - 1], z[i - 1]}, (double[]){r[i], z[i]}, &increment
+        )) {
+      return gkyl_get_dnan();
+    }
+    phase += increment;
+  }
+  return geo->theta_orientation * phase / (2 * M_PI);
+}
+
 // Signed q on closed contours; full-connection toroidal winding on open contours.
 double
 tok_qprofile_func(void *ctx)
@@ -484,13 +520,7 @@ tok_qprofile_func(void *ctx)
     case GKYL_GEOMETRY_TOKAMAK_CORE:
     case GKYL_GEOMETRY_TOKAMAK_CORE_L:
     case GKYL_GEOMETRY_TOKAMAK_CORE_R:
-      integral = integrate_phi_along_psi_contour_memo(
-                   geo, actx->psi, actx->zmin, actx->zmax, actx->rright, false, false, NULL
-                 ) +
-                 integrate_phi_along_psi_contour_memo(
-                   geo, actx->psi, actx->zmin, actx->zmax, actx->rleft, false, false, NULL
-                 );
-      break;
+      return tok_closed_qprofile(actx);
     case GKYL_GEOMETRY_TOKAMAK_IWL:
       integral = integrate_phi_along_psi_contour_memo(
         geo, actx->psi, actx->zmin, actx->zmax, actx->rright, false, false, NULL
@@ -4589,11 +4619,13 @@ tok_node_phi(double alpha, double r, double z, double theta, struct arc_length_c
  * @param z Vertical coordinate of the node [m].
  * @param dcoord Derivative of the sweep coordinate with respect to computational theta [m/rad],
  *    including the position-map slope.
+ * @param dTheta_dtheta Positive slope of the position map in theta.
  * @param deriv Output derivatives of (R, Z, phi) with respect to computational theta at fixed psi and alpha.
  */
 static void
 tok_trace_derivatives(
-  const struct arc_length_ctx *ctx, double r, double z, double dcoord, double deriv[3]
+  const struct arc_length_ctx *ctx, double r, double z, double dcoord, double dTheta_dtheta,
+  double deriv[3]
 )
 {
   const struct gkyl_tok_geo *geo = ctx->geo;
@@ -4604,6 +4636,11 @@ tok_trace_derivatives(
   if (!gkyl_is_dfinite(scale) || !(scale > 0)) {
     gkyl_exit("Ordered contour tangent disagrees with the COCOS 3 field.");
   }
+  // Node placement is uniform in measured arc, not in the local chord's
+  // sweep coordinate. Use that same arc law for the tangent magnitude.
+  const struct tok_flux_trace *row = ctx->ray_map && ctx->ray_map->use_row ? &ctx->ray_map->row :
+                                                                             ctx->node_trace;
+  scale = row->s[row->n - 1] / (row->theta_up - row->theta_lo) * dTheta_dtheta / hypot(tr, tz);
   deriv[0] = tr * scale;
   deriv[1] = tz * scale;
   deriv[2] = scale * tok_fpol_at_psi(geo, ctx->psi, NULL) / r;
@@ -5182,7 +5219,7 @@ gkyl_tok_geo_calc_interior(
           if (ip_delta == 0) {
             if (on_trace) {
               tok_trace_derivatives(
-                &arc_ctx, r_curr, z_curr, trace_dcoord * dTheta_dtheta, ddtheta_n
+                &arc_ctx, r_curr, z_curr, trace_dcoord * dTheta_dtheta, dTheta_dtheta, ddtheta_n
               );
             } else {
               tok_contour_derivatives(z_curr, dr_curr, dz_curr, dTheta_dtheta, &arc_ctx, ddtheta_n);
@@ -5492,7 +5529,7 @@ gkyl_tok_geo_calc_surface(
           if (ip_delta == 0) {
             if (on_trace) {
               tok_trace_derivatives(
-                &arc_ctx, r_curr, z_curr, trace_dcoord * dTheta_dtheta, ddtheta_n
+                &arc_ctx, r_curr, z_curr, trace_dcoord * dTheta_dtheta, dTheta_dtheta, ddtheta_n
               );
             } else {
               tok_contour_derivatives(z_curr, dr_curr, dz_curr, dTheta_dtheta, &arc_ctx, ddtheta_n);

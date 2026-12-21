@@ -2695,6 +2695,8 @@ tok_check_shared_separatrix(
                          blocks[side]->geo_corn.mc2p_nodal;
     }
     TEST_ASSERT(gkyl_range_shape(inside, 2) == gkyl_range_shape(sol, 2));
+    bool independent_trace = inputs[0].tok_grid_info.relaxed_xptcut ||
+                             inputs[1].tok_grid_info.relaxed_xptcut;
     double max_rz = 0, max_phi = 0;
     for (int it = 0; it < gkyl_range_shape(inside, 2); ++it) {
       int ic[] = {inside->upper[0], inside->lower[1], inside->lower[2] + it};
@@ -2705,7 +2707,14 @@ tok_check_shared_separatrix(
         TEST_ASSERT(gkyl_is_dfinite(a[k]) && gkyl_is_dfinite(b[k]));
       }
       max_rz = fmax(max_rz, hypot(a[0] - b[0], a[1] - b[1]));
-      max_phi = fmax(max_phi, fabs(a[2] - b[2]));
+      // Phase is singular at the exact saddle. Independent traces need only
+      // agree at regular nodes; positions at the saddle are still checked.
+      bool singular_endpoint = independent_trace &&
+                               inputs[0].tok_grid_info.ftype == GKYL_GEOMETRY_TOKAMAK_CORE &&
+                               !face && (it == 0 || it == gkyl_range_shape(inside, 2) - 1);
+      if (!singular_endpoint) {
+        max_phi = fmax(max_phi, fabs(a[2] - b[2]));
+      }
 
       // Each block has its own theta span. Compare the signed tangent per unit block fraction.
       if (face) {
@@ -2713,20 +2722,27 @@ tok_check_shared_separatrix(
         const double *ts = gkyl_array_cfetch(blocks[1]->geo_surf[0].ddtheta_nodal, ls);
         double inner_speed = hypot(tc[0], tc[1]), sol_speed = hypot(ts[0], ts[1]);
         TEST_ASSERT(inner_speed > 0 && sol_speed > 0);
-        // Speed uses the local chord of each independently refined trace.
+        // Position and tangent magnitude must use the same measured arc law.
         TEST_CHECK(fabs(inner_speed * width[0] / (sol_speed * width[1]) - 1) < 1e-7);
+        TEST_MSG("arc speed ratio error %.12g", inner_speed * width[0] / (sol_speed * width[1]) - 1);
+        // Small position differences between independent DG traces are
+        // amplified in the toroidal tangent near the saddle.
+        double tangent_tol = independent_trace && !inputs[0].tok_grid_info.use_cubics ? 1e-9 :
+                                                                                        1e-10;
         for (int k = 0; k < 3; ++k) {
           double component = tc[k] / inner_speed, other = ts[k] / sol_speed;
-          TEST_CHECK(fabs(component - other) < 1e-10 * fmax(1., fabs(component)));
+          TEST_CHECK(fabs(component - other) < tangent_tol * fmax(1., fabs(component)));
           TEST_MSG(
             "theta station %d, component %d per unit arc: %.12g and %.12g", it, k, component, other
           );
         }
       }
     }
-    TEST_CHECK(max_rz < 1e-12);
+    // Independent optional and ordinary traces agree within their contour
+    // quadrature accuracy; identical tracing paths retain the tighter check.
+    TEST_CHECK(max_rz < (independent_trace ? 1e-10 : 1e-12));
     TEST_MSG("face %d: largest R-Z gap %.12g m", face, max_rz);
-    TEST_CHECK(max_phi < 1e-10);
+    TEST_CHECK(max_phi < (independent_trace ? 1e-9 : 1e-10));
     TEST_MSG("face %d: largest unwrapped phase gap %.12g rad", face, max_phi);
   }
   for (int side = 0; side < 2; ++side) {
@@ -2771,6 +2787,14 @@ test_tok_lsn_shared_separatrix_ho(void)
       pair[0].tok_grid_info.zmax = 1.0;
       pair[1].tok_grid_info.zmax = 1.04;
       tok_check_shared_separatrix(pair, .015, 1, 24);
+
+      // Optional redistribution must also agree between its logical stations,
+      // including radial-face Gauss nodes at two parallel resolutions. Test
+      // both cubic flux and DG flux with cell-face derivative discontinuities.
+      pair[0].tok_grid_info.relaxed_xptcut = true;
+      for (int nt = 8; nt <= 16; nt *= 2) {
+        tok_check_shared_separatrix(pair, .015, 1, nt);
+      }
     }
   }
 }
@@ -3082,6 +3106,47 @@ test_tok_core_ray_placement_ho(void)
     gkyl_rect_grid_init(&peer.grid, 3, plo, phi, inp.grid.cells);
     peer.geo_grid = peer.grid;
     struct gk_geometry *neighbor = gkyl_gk_geometry_tok_new(&peer);
+
+    if (!half) {
+      // Independent polar-angle integration on the represented cubic field,
+      // split at all equilibrium cell faces (checkpoint 6.3). Rows correspond
+      // to this test's two radial cells and their two Gauss nodes.
+      const double reference_q[2][4] = {
+        {-2.184135287873901, -2.7642961433791347, -3.479344762299166, -5.510326948709451},
+        {6.99268461516957, 3.802084562444309, 2.8855869213383953, 2.2022261788738557}
+      };
+      const struct gk_geometry *blocks[] = {geo, neighbor};
+      for (int cell = 0; cell < 2; ++cell) {
+        for (int node = 0; node < 2; ++node) {
+          double phase = 0, qvalues[2];
+          for (int block = 0; block < 2; ++block) {
+            const struct gk_geometry *geometry = blocks[block];
+            const struct gkyl_range *faces = &geometry->nrange_surf[2];
+            int idx[] = {faces->lower[0] + 2 * cell + node, faces->lower[1], faces->lower[2]};
+            const double *low =
+              gkyl_array_cfetch(geometry->geo_surf[2].mc2p_nodal_fd, gkyl_range_idx(faces, idx));
+            idx[2] = faces->upper[2];
+            const double *high =
+              gkyl_array_cfetch(geometry->geo_surf[2].mc2p_nodal_fd, gkyl_range_idx(faces, idx));
+            phase += high[2] - low[2];
+
+            int cell_idx[] = {
+              geometry->local.lower[0] + cell, geometry->local.lower[1], geometry->local.lower[2]
+            };
+            const double *coeff = gkyl_array_cfetch(
+              geometry->geo_int.qprofile, gkyl_range_idx(&geometry->local, cell_idx)
+            );
+            double eta[] = {(2 * node - 1) / sqrt(3.0), 0, 0};
+            qvalues[block] = geometry->basis.eval_expand(eta, coeff);
+            TEST_CHECK(fabs(qvalues[block] - reference_q[c][2 * cell + node]) < 1e-8);
+          }
+          double winding_q = tok->theta_orientation * phase / (2 * M_PI);
+          TEST_CHECK(fabs(qvalues[0] - qvalues[1]) < 1e-12);
+          TEST_CHECK(fabs(qvalues[0] - winding_q) < 1e-8);
+          TEST_MSG("stored q %.12g, full-loop winding %.12g", qvalues[0], winding_q);
+        }
+      }
+    }
 
     // Both branches share one poloidal scale. The lower X-point stays at the periodic wrap.
     double width = upper[2] - lower[2], span_theta = width + (phi[2] - plo[2]);

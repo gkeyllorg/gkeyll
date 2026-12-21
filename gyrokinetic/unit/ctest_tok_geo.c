@@ -1423,6 +1423,26 @@ test_tok_nstxu_inboard_arc_root_ho(void)
     tok_integrate_psi_contour_memo(&row, root.res, row.zmax, row.rclose, true, false, memo);
   TEST_CHECK(fabs(arc - row.arcL) <= geo->quad_param.eps * row.arcL_tot);
   TEST_MSG("Z %.16g m, arc residual %.12g m", root.res, arc - row.arcL);
+  // Independent polyline lengths converge to the represented contour's arc.
+  // This catches the former 13-micrometre quadrature error, which an inversion
+  // residual evaluated with the same integrator cannot detect.
+  double polyline = 0, previous_r = 0, previous_z = 0;
+  int segments = 65536;
+  for (int j = 0; j <= segments; ++j) {
+    double height = root.res + (row.zmax - root.res) * j / segments;
+    double radii[16], slopes[16], grad_r[16], grad_z[16];
+    int count = gkyl_tok_geo_R_psiZ(geo, row.psi, height, 16, radii, slopes, grad_r, grad_z);
+    TEST_ASSERT(count > 0);
+    double radius = choose_closest(row.rclose, radii, radii, count);
+    if (j > 0) {
+      polyline += hypot(radius - previous_r, height - previous_z);
+    }
+    previous_r = radius;
+    previous_z = height;
+  }
+  TEST_CHECK(fabs(arc - polyline) < 5e-8);
+  TEST_MSG("production arc %.16g, independent polyline %.16g m", arc, polyline);
+
   // With four radial cells the newly sampled row used to jump across the requested arc.
   row.psi = 0.03513741667272932;
   row.arcL = 0.1343958384349659;
