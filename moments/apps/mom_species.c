@@ -840,8 +840,9 @@ mhd_src_init(
   for (int d = 0; d < app->grid.ndim; ++d) {
     dxyz_min = fmin(dxyz_min, app->grid.dx[d]);
   }
-  src->slvr =
-    gkyl_mhd_src_inew(&(struct gkyl_mhd_src_inp){.equation = sp->equation, .dxyz_min = dxyz_min});
+  // The source of the equation object damps psi over the smallest cell spacing.
+  gkyl_wv_mhd_set_glm_dx_damp(sp->equation, dxyz_min);
+  src->slvr = gkyl_wv_eqn_src_inew(&(struct gkyl_wv_eqn_src_inp){.equation = sp->equation});
 }
 
 // update sources: 'nstrang' is 0 for the first Strang step and 1 for
@@ -852,12 +853,12 @@ mhd_src_update(gkyl_moment_app *app, struct mhd_src *src, int nstrang, double tc
   int sidx[] = {0, app->ndim};
   int i = 0; // mhd has only one 'species'
   struct gkyl_array *fluid = app->species[i].f[sidx[nstrang]];
-  gkyl_mhd_src_advance(src->slvr, dt, &app->local, fluid);
+  gkyl_wv_eqn_src_advance(src->slvr, dt, &app->local, fluid);
   moment_species_apply_bc(app, tcurr, &app->species[i], fluid);
 }
 
 void
 mhd_src_release(const struct mhd_src *src)
 {
-  gkyl_mhd_src_release(src->slvr);
+  gkyl_wv_eqn_src_release(src->slvr);
 }

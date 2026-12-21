@@ -75,12 +75,14 @@ gkyl_wv_ten_moment_inew(const struct gkyl_wv_ten_moment_inp *inp)
   ten_moment->eqn.cons_to_diag = gkyl_default_cons_to_diag;
 
   ten_moment->eqn.source_func = ten_moment_source;
+  ten_moment->eqn.source_step_func = 0;
 
   ten_moment->eqn.flags = 0;
   GKYL_CLEAR_CU_ALLOC(ten_moment->eqn.flags);
   ten_moment->eqn.set_face_geom_func = 0;
   ten_moment->eqn.flux_func = 0;
   ten_moment->eqn.lax_limiter_func = 0;
+  ten_moment->eqn.limiter_weights_func = 0;
   ten_moment->eqn.ref_count = gkyl_ref_count_init(gkyl_ten_moment_free);
   ten_moment->eqn.on_dev = &ten_moment->eqn; // CPU eqn obj points to itself
 

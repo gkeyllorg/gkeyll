@@ -2222,6 +2222,7 @@ gkyl_wv_vacuum_einstein_conformal_inew(const struct gkyl_wv_vacuum_einstein_conf
   vacuum_einstein_conformal->eqn.cons_to_diag = vacuum_einstein_conformal_cons_to_diag;
 
   vacuum_einstein_conformal->eqn.source_func = vacuum_einstein_conformal_source;
+  vacuum_einstein_conformal->eqn.source_step_func = 0;
 
   vacuum_einstein_conformal->eqn.embed_geo = NULL;
 
@@ -2230,6 +2231,7 @@ gkyl_wv_vacuum_einstein_conformal_inew(const struct gkyl_wv_vacuum_einstein_conf
   vacuum_einstein_conformal->eqn.set_face_geom_func = 0;
   vacuum_einstein_conformal->eqn.flux_func = 0;
   vacuum_einstein_conformal->eqn.lax_limiter_func = 0;
+  vacuum_einstein_conformal->eqn.limiter_weights_func = 0;
   vacuum_einstein_conformal->eqn.ref_count =
     gkyl_ref_count_init(gkyl_vacuum_einstein_conformal_free);
   vacuum_einstein_conformal->eqn.on_dev =

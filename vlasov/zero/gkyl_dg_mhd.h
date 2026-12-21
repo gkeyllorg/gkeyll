@@ -38,7 +38,7 @@ struct gkyl_dg_mhd_inp {
  * rate (2p+1) s max(1/J_l, 1/J_r)/dx of the face (J the position-map Jacobian of its two cells, s
  * the largest speed of the solver over the nodes, at least c_h with GLM). The speed c_h of the GLM
  * correction is that of gkyl_dg_mhd_set_glm_ch (initially that of the wave equation object). The
- * damping of psi is a source of the app (gkyl_dg_calc_mhd_vars_glm_source). There is no boundary
+ * damping of psi is a source of the app (gkyl_dg_calc_mhd_vars_eqn_source). There is no boundary
  * surface term.
  *
  * @param inp Input parameters defined in gkyl_dg_mhd_inp struct.

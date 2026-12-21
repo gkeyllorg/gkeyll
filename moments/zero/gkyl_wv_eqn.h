@@ -77,8 +77,13 @@ typedef void (*wv_riem_to_cons)(
 // variables
 typedef void (*wv_cons_to_diag)(const struct gkyl_wv_eqn *eqn, const double *qin, double *diag);
 
-// Function pointer to compute the forcing/source term vector.
+// Function pointer to compute the forcing/source term vector, the rate of change of the state by
+// the source of the equation (for solvers that add it to the rate of a stage).
 typedef void (*wv_source_func_t)(const struct gkyl_wv_eqn *eqn, const double *qin, double *sout);
+
+// Function pointer to advance a state over a time step by the source of the equation alone, the
+// solution of dq/dt = source(q) (for solvers that split the source from the transport).
+typedef void (*wv_source_step_t)(const struct gkyl_wv_eqn *eqn, double dt, double *q);
 
 struct gkyl_wave_cell_geom;
 
@@ -96,15 +101,21 @@ typedef double (*wv_limiter_func_t)(double r, int type);
 
 // Function to limit the waves of a Lax flux through a face jointly (all num_waves of them: the
 // pair of the Lax flux, and the waves of a divergence scheme where the equation has one). The
-// pair moves at equal and opposite speeds and the waves sum to the jump of the state across the
-// face, so their second-order correction depends on that jump only and none has an upwind side.
-// The equation limits the jump variable by variable (it knows which components are scalars and
-// which form a vector): a variable takes the smaller of the limiter function of its jump against
-// its jumps across the two neighbouring faces (jumpl, jumpr), at most 1, on every wave.
+// waves of a pair move at opposite speeds and none has an upwind side, so the equation takes one
+// factor for all of them from both neighbouring faces, variable by variable (it knows which
+// components are scalars and which form a vector): the waves of a variable are scaled by the
+// smaller of the limiter function of their projections on the waves of the same variable of the
+// two neighbouring faces (wavesl, wavesr), at most 1. The limited waves go to waves_out.
 typedef void (*wv_lax_limiter_t)(
-  const struct gkyl_wv_eqn *eqn, wv_limiter_func_t limiter, int type, const double *jumpl,
-  const double *jump, const double *jumpr, double *waves
+  const struct gkyl_wv_eqn *eqn, wv_limiter_func_t limiter, int type, const double *wavesl,
+  const double *waves, const double *wavesr, double *waves_out
 );
+
+// Function to give the weight of each component of the state in the scalar product of two waves
+// (num_equations weights), for solvers that compare waves by it (the wave limiter). An equation
+// whose components are held in different units sets it so that the product does not depend on a
+// constant of the unit system.
+typedef void (*wv_limiter_weights_t)(const struct gkyl_wv_eqn *eqn, double *weights);
 
 struct gkyl_wv_eqn {
   enum gkyl_eqn_type type; // Equation type
@@ -132,6 +143,9 @@ struct gkyl_wv_eqn {
   wv_cons_to_diag cons_to_diag; // function for diagnostic variables
 
   wv_source_func_t source_func; // function for computing the forcing/source term vector.
+  // Optional (0 for an equation whose source no solver splits from the transport). Advances a
+  // state by the source of the equation over a time step.
+  wv_source_step_t source_step_func;
 
   // Optional (0 for equations of flat space). Equations whose Riemann problem depends on the
   // geometry of the face set both: the solver hands them the face before each solve, and
@@ -142,6 +156,8 @@ struct gkyl_wv_eqn {
   // Optional (0 if the waves of the equation's solver are not the pair of a Lax flux, or are to
   // be limited one by one). Limits the pair of waves of a Lax flux jointly, variable by variable.
   wv_lax_limiter_t lax_limiter_func;
+  // Optional (0 for unit weights). Weights of the components in the scalar product of two waves.
+  wv_limiter_weights_t limiter_weights_func;
 
   struct gkyl_wv_embed_geo *embed_geo;
 
@@ -154,42 +170,48 @@ struct gkyl_wv_eqn {
  * Joint limiting of the waves of a Lax flux for a state made of variables stored one after the
  * other: variable b holds components var_start[b] to var_start[b + 1] - 1 (one component for a
  * scalar, three for a vector), and var_start[num_vars] is the number of components. For each
- * variable, with r_l and r_r the projections of its jumps across the neighbouring faces on its
- * jump across the face, divided by the square of that jump, every wave is scaled by
- * min(1, limiter(r_l), limiter(r_r)).
+ * variable, with r_l and r_r the scalar products of its part of all the waves of the face with the
+ * same part of the waves of the two neighbouring faces, divided by its scalar product with itself,
+ * every wave is scaled by min(1, limiter(r_l), limiter(r_r)). The ratios are those of the
+ * quantities that are scaled: a variable whose waves are at round-off takes a factor that acts on
+ * round-off, whatever the jump of the state (the sum of the waves).
  *
  * @param num_vars Number of variables.
  * @param var_start First component of each variable, and the number of components.
  * @param num_waves Number of waves.
  * @param limiter Limiter function.
  * @param type Limiter choice passed to the limiter function.
- * @param jumpl Jump of the state across the neighbouring face on the lower side.
- * @param jump Jump of the state across the face.
- * @param jumpr Jump of the state across the neighbouring face on the upper side.
- * @param waves The waves of the face, one after the other; scaled in place.
+ * @param wavesl Waves of the neighbouring face on the lower side, one after the other.
+ * @param waves Waves of the face.
+ * @param wavesr Waves of the neighbouring face on the upper side.
+ * @param waves_out On output, the limited waves of the face (not an alias of the inputs).
  */
 GKYL_CU_DH static inline void
 gkyl_wv_eqn_lax_limit_vars(
   int num_vars, const int *var_start, int num_waves, wv_limiter_func_t limiter, int type,
-  const double *jumpl, const double *jump, const double *jumpr, double *waves
+  const double *wavesl, const double *waves, const double *wavesr, double *GKYL_RESTRICT waves_out
 )
 {
   int meqn = var_start[num_vars];
   for (int b = 0; b < num_vars; ++b) {
     double norm2 = 0.0, dotl = 0.0, dotr = 0.0;
-    for (int c = var_start[b]; c < var_start[b + 1]; ++c) {
-      norm2 += jump[c] * jump[c];
-      dotl += jumpl[c] * jump[c];
-      dotr += jumpr[c] * jump[c];
+    for (int w = 0; w < num_waves; ++w) {
+      for (int c = var_start[b]; c < var_start[b + 1]; ++c) {
+        double wc = waves[w * meqn + c];
+        norm2 += wc * wc;
+        dotl += wavesl[w * meqn + c] * wc;
+        dotr += wavesr[w * meqn + c] * wc;
+      }
     }
+    double fac = 1.0;
     if (norm2 > 0.0) {
       double fac_l = limiter(dotl / norm2, type), fac_r = limiter(dotr / norm2, type);
-      double fac = fac_l < fac_r ? fac_l : fac_r;
+      fac = fac_l < fac_r ? fac_l : fac_r;
       fac = fac < 1.0 ? fac : 1.0;
-      for (int w = 0; w < num_waves; ++w) {
-        for (int c = var_start[b]; c < var_start[b + 1]; ++c) {
-          waves[w * meqn + c] *= fac;
-        }
+    }
+    for (int w = 0; w < num_waves; ++w) {
+      for (int c = var_start[b]; c < var_start[b + 1]; ++c) {
+        waves_out[w * meqn + c] = fac * waves[w * meqn + c];
       }
     }
   }
@@ -397,6 +419,19 @@ GKYL_CU_DH static inline void
 gkyl_wv_eqn_source(const struct gkyl_wv_eqn *eqn, const double *qin, double *sout)
 {
   eqn->source_func(eqn, qin, sout);
+}
+
+/**
+ * Advance a state over a time step by the source of the equation alone.
+ *
+ * @param eqn Base equation object.
+ * @param dt Time step.
+ * @param q Conserved variable vector; updated in place.
+ */
+GKYL_CU_DH static inline void
+gkyl_wv_eqn_source_step(const struct gkyl_wv_eqn *eqn, double dt, double *q)
+{
+  eqn->source_step_func(eqn, dt, q);
 }
 
 /**

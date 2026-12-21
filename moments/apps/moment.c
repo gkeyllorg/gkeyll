@@ -196,15 +196,13 @@ gkyl_moment_app_new(struct gkyl_moment *mom)
   app->c2p_ctx = app->mapc2p = 0;
   app->has_mapc2p = mom->geometry.mapc2p ? true : false;
 
-  // The Newtonian and SR MHD solvers hold the fluctuations of the divergence waves as flux
-  // differences, which wave_prop does not scale by the geometry of the faces: Cartesian grids only.
-  // The geometric source of GR MHD takes the metric in the coordinates of the grid: no mapc2p
-  // either. The Newtonian and SR solvers do not take the geometry of a spacetime.
+  // The geometric source of GR MHD takes the metric in the coordinates of the grid: no mapc2p.
+  // The Newtonian and SR solvers do not take the geometry of a spacetime.
   for (int i = 0; i < mom->num_species; ++i) {
     enum gkyl_eqn_type type = mom->species[i].equation->type;
     bool is_flat_mhd = type == GKYL_EQN_MHD || type == GKYL_EQN_SR_MHD;
-    if (app->has_mapc2p && (is_flat_mhd || type == GKYL_EQN_GR_MHD)) {
-      gkyl_exit("gkyl_moment_app_new: the MHD equations need a Cartesian grid (no mapc2p).");
+    if (app->has_mapc2p && type == GKYL_EQN_GR_MHD) {
+      gkyl_exit("gkyl_moment_app_new: the GR MHD equations need a Cartesian grid (no mapc2p).");
     }
     if (mom->spacetime.metric && is_flat_mhd) {
       gkyl_exit("gkyl_moment_app_new: the MHD and SR MHD equations take no spacetime (use GR MHD)."

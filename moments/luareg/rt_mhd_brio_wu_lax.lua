@@ -62,7 +62,7 @@ momentApp = Moments.App.new {
   },
   
   -- Fluid.
-  fluid = Moments.Species.new {
+  mhd = Moments.Species.new {
     equation = MHD.new {
       gasGamma = gas_gamma,
       mu0 = mu0,

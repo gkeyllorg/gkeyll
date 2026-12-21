@@ -261,12 +261,14 @@ gkyl_wv_coldfluid_new(void)
   coldfluid->eqn.cons_to_diag = coldfluid_cons_to_diag;
 
   coldfluid->eqn.source_func = coldfluid_source;
+  coldfluid->eqn.source_step_func = 0;
 
   coldfluid->eqn.set_face_geom_func = 0;
 
   coldfluid->eqn.flux_func = 0;
 
   coldfluid->eqn.lax_limiter_func = 0;
+  coldfluid->eqn.limiter_weights_func = 0;
 
   coldfluid->eqn.ref_count = gkyl_ref_count_init(coldfluid_free);
 

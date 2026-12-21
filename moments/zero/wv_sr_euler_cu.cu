@@ -49,6 +49,7 @@ wv_sr_euler_set_cu_dev_ptrs(enum gkyl_wv_sr_euler_rp rp_type, struct wv_sr_euler
 
   sr_euler->eqn.cons_to_diag = gkyl_default_cons_to_diag;
   sr_euler->eqn.source_func = gkyl_default_source_func;
+  sr_euler->eqn.source_step_func = 0;
 }
 
 double *
@@ -105,6 +106,7 @@ gkyl_wv_sr_euler_cu_dev_inew(const struct gkyl_wv_sr_euler_inp *inp)
   sr_euler->eqn.set_face_geom_func = 0;
   sr_euler->eqn.flux_func = 0;
   sr_euler->eqn.lax_limiter_func = 0;
+  sr_euler->eqn.limiter_weights_func = 0;
   sr_euler->eqn.ref_count = gkyl_ref_count_init(gkyl_wv_sr_euler_free);
 
   // copy the host struct to the device struct, with the equation of state of the device

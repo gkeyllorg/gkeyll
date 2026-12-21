@@ -402,12 +402,14 @@ gkyl_wv_gr_medium_inew(const struct gkyl_wv_gr_medium_inp *inp)
   gr_medium->eqn.cons_to_diag = gr_medium_cons_to_diag;
 
   gr_medium->eqn.source_func = gr_medium_source;
+  gr_medium->eqn.source_step_func = 0;
 
   gr_medium->eqn.flags = 0;
   GKYL_CLEAR_CU_ALLOC(gr_medium->eqn.flags);
   gr_medium->eqn.set_face_geom_func = 0;
   gr_medium->eqn.flux_func = 0;
   gr_medium->eqn.lax_limiter_func = 0;
+  gr_medium->eqn.limiter_weights_func = 0;
   gr_medium->eqn.ref_count = gkyl_ref_count_init(gkyl_gr_medium_free);
   gr_medium->eqn.on_dev = &gr_medium->eqn; // On the CPU, the equation object points to itself.
 

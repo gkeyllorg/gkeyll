@@ -55,6 +55,7 @@ wv_euler_set_cu_dev_ptrs(enum gkyl_wv_euler_rp rp_type, struct wv_euler *euler)
   euler->eqn.cons_to_diag = euler_cons_to_diag;
 
   euler->eqn.source_func = euler_source;
+  euler->eqn.source_step_func = 0;
 }
 
 struct gkyl_wv_eqn *
@@ -74,6 +75,7 @@ gkyl_wv_euler_cu_dev_inew(const struct gkyl_wv_euler_inp *inp)
   euler->eqn.set_face_geom_func = 0;
   euler->eqn.flux_func = 0;
   euler->eqn.lax_limiter_func = 0;
+  euler->eqn.limiter_weights_func = 0;
   euler->eqn.ref_count = gkyl_ref_count_init(gkyl_euler_free);
 
   // copy the host struct to device struct

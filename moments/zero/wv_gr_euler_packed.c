@@ -2149,12 +2149,14 @@ gkyl_wv_gr_euler_packed_inew(const struct gkyl_wv_gr_euler_packed_inp *inp)
   gr_euler->eqn.cons_to_diag = gr_euler_cons_to_diag;
 
   gr_euler->eqn.source_func = gr_euler_source;
+  gr_euler->eqn.source_step_func = 0;
 
   gr_euler->eqn.flags = 0;
   GKYL_CLEAR_CU_ALLOC(gr_euler->eqn.flags);
   gr_euler->eqn.set_face_geom_func = 0;
   gr_euler->eqn.flux_func = 0;
   gr_euler->eqn.lax_limiter_func = 0;
+  gr_euler->eqn.limiter_weights_func = 0;
   gr_euler->eqn.ref_count = gkyl_ref_count_init(gkyl_gr_euler_packed_free);
   gr_euler->eqn.on_dev = &gr_euler->eqn; // On the CPU, the equation object points to itself.
 

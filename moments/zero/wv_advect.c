@@ -330,12 +330,14 @@ gkyl_wv_advect_inew(const struct gkyl_wv_advect_inp *inp)
   advect->eqn.cons_to_diag = advect_cons_to_diag;
 
   advect->eqn.source_func = advect_source;
+  advect->eqn.source_step_func = 0;
 
   advect->eqn.flags = 0;
   GKYL_CLEAR_CU_ALLOC(advect->eqn.flags);
   advect->eqn.set_face_geom_func = 0;
   advect->eqn.flux_func = 0;
   advect->eqn.lax_limiter_func = 0;
+  advect->eqn.limiter_weights_func = 0;
   advect->eqn.ref_count = gkyl_ref_count_init(gkyl_advect_free);
   advect->eqn.on_dev = &advect->eqn; // On the CPU, the equation object points to itself.
 

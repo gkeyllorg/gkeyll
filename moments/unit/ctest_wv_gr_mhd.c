@@ -15,6 +15,23 @@
 static const double gas_gamma = 5.0 / 3.0;
 
 // Uniform deviate in (lo, hi).
+// Fluctuations of the waves of the object with their speeds through the face of its last call of
+// set_face_geom, lenr s - shift, as a solver passes them (gkyl_wave_prop).
+static void
+face_qfluct(
+  const struct gkyl_wv_eqn *eqn, enum gkyl_wv_flux_type type, const double *ql, const double *qr,
+  double phil, double phir, const double *waves, const double *s, double *amdq, double *apdq
+)
+{
+  const struct wv_gr_mhd *gr = container_of(eqn, struct wv_gr_mhd, sr.eqn);
+  int nw = type == GKYL_WV_LOW_ORDER_FLUX ? 2 : eqn->num_waves;
+  double sf[9];
+  for (int k = 0; k < nw; ++k) {
+    sf[k] = gr->face.lenr * s[k] - gr->face.shift;
+  }
+  gkyl_wv_eqn_qfluct(eqn, type, ql, qr, phil, phir, waves, sf, amdq, apdq);
+}
+
 static double
 rnd(double lo, double hi)
 {
@@ -151,7 +168,9 @@ test_ctor(void)
   gkyl_wv_eqn_release(eqn);
 }
 
-// With the flat face of Minkowski space the object is the SR MHD object.
+// With the flat face of Minkowski space the object is the SR MHD object, but for its two
+// divergence waves: those of the SR object hold the jump of the flux over their speed, those of
+// this object the jump of the state (the same for D, B_n and psi), with the same fluctuations.
 static void
 test_flat(void)
 {
@@ -190,10 +209,16 @@ test_flat(void)
       }
       double mg = gkyl_wv_eqn_waves(gr, GKYL_WV_HIGH_ORDER_FLUX, delta, ql, qr, 1.0, 1.0, wg, sg);
       double ms = gkyl_wv_eqn_waves(sr, GKYL_WV_HIGH_ORDER_FLUX, delta, ql, qr, 1.0, 1.0, ws, ss);
-      gkyl_wv_eqn_qfluct(gr, GKYL_WV_HIGH_ORDER_FLUX, ql, qr, 1.0, 1.0, wg, sg, ag, pg);
+      face_qfluct(gr, GKYL_WV_HIGH_ORDER_FLUX, ql, qr, 1.0, 1.0, wg, sg, ag, pg);
       gkyl_wv_eqn_qfluct(sr, GKYL_WV_HIGH_ORDER_FLUX, ql, qr, 1.0, 1.0, ws, ss, as, ps);
       TEST_CHECK(fabs(mg - ms) < 1.0e-14);
-      TEST_CHECK(rel_diff(9 * gr->num_waves, wg, ws) < 1.0e-13);
+      int last = gr->num_waves - 1;
+      TEST_CHECK(rel_diff(9 * (gr->num_waves - 2), &wg[9], &ws[9]) < 1.0e-13);
+      const int same[3] = {0, 5, 8};
+      for (int i = 0; i < 3; ++i) {
+        TEST_CHECK(fabs(wg[same[i]] - ws[same[i]]) < 1.0e-13);
+        TEST_CHECK(fabs(wg[9 * last + same[i]] - ws[9 * last + same[i]]) < 1.0e-13);
+      }
       TEST_CHECK(rel_diff(gr->num_waves, sg, ss) < 1.0e-14);
       TEST_CHECK(rel_diff(9, ag, as) < 1.0e-13);
       TEST_CHECK(rel_diff(9, pg, ps) < 1.0e-13);
@@ -286,7 +311,7 @@ test_face(void)
 
           // A masked side: no waves, no fluctuations.
           double mw_max = gkyl_wv_eqn_waves(eqn, ft, delta, qll, qrl, -1.0, 1.0, waves, s);
-          gkyl_wv_eqn_qfluct(eqn, ft, qll, qrl, 1.0, -1.0, waves, s, amdq, apdq);
+          face_qfluct(eqn, ft, qll, qrl, 1.0, -1.0, waves, s, amdq, apdq);
           double tot = fabs(mw_max);
           for (int i = 0; i < 9; ++i) {
             tot += fabs(amdq[i]) + fabs(apdq[i]);
@@ -529,7 +554,7 @@ face_numerical_flux(struct gkyl_wv_eqn *eqn, const double *ql, const double *qr,
     delta[i] = qr[i] - ql[i];
   }
   gkyl_wv_eqn_waves(eqn, GKYL_WV_HIGH_ORDER_FLUX, delta, ql, qr, 1.0, 1.0, waves, s);
-  gkyl_wv_eqn_qfluct(eqn, GKYL_WV_HIGH_ORDER_FLUX, ql, qr, 1.0, 1.0, waves, s, amdq, apdq);
+  face_qfluct(eqn, GKYL_WV_HIGH_ORDER_FLUX, ql, qr, 1.0, 1.0, waves, s, amdq, apdq);
   eqn->flux_func(eqn, ql, flux);
   for (int i = 0; i < 9; ++i) {
     flux[i] += amdq[i];
@@ -710,10 +735,8 @@ test_excision_wall(void)
               double smax = gkyl_wv_eqn_waves(eqn, ft, delta, ql, qr, phil, phir, waves, s);
               double smax_ref =
                 gkyl_wv_eqn_waves(eqn, ft, delta, ql_ref, qr_ref, 1.0, 1.0, waves_ref, s_ref);
-              gkyl_wv_eqn_qfluct(eqn, ft, ql, qr, phil, phir, waves, s, amdq, apdq);
-              gkyl_wv_eqn_qfluct(
-                eqn, ft, ql_ref, qr_ref, 1.0, 1.0, waves_ref, s_ref, amdq_ref, apdq_ref
-              );
+              face_qfluct(eqn, ft, ql, qr, phil, phir, waves, s, amdq, apdq);
+              face_qfluct(eqn, ft, ql_ref, qr_ref, 1.0, 1.0, waves_ref, s_ref, amdq_ref, apdq_ref);
               double wave_size = 0.0, diff = fabs(smax - smax_ref);
               for (int i = 0; i < 9 * nw; ++i) {
                 diff = fmax(diff, fabs(waves[i] - waves_ref[i]));
@@ -738,7 +761,7 @@ test_excision_wall(void)
           double smax = gkyl_wv_eqn_waves(
             eqn, GKYL_WV_HIGH_ORDER_FLUX, delta, q_live, q_masked, -1.0, -1.0, waves, s
           );
-          gkyl_wv_eqn_qfluct(
+          face_qfluct(
             eqn, GKYL_WV_HIGH_ORDER_FLUX, q_live, q_masked, -1.0, -1.0, waves, s, amdq, apdq
           );
           double tot = fabs(smax);
@@ -790,13 +813,13 @@ test_excision_held(void)
           int nw = k == 0 ? held->num_waves : 2;
           double waves_ref[81], s_ref[9], amdq_ref[9], apdq_ref[9];
           double smax_ref = gkyl_wv_eqn_waves(held, ft, delta, ql, qr, 1.0, 1.0, waves_ref, s_ref);
-          gkyl_wv_eqn_qfluct(held, ft, ql, qr, 1.0, 1.0, waves_ref, s_ref, amdq_ref, apdq_ref);
+          face_qfluct(held, ft, ql, qr, 1.0, 1.0, waves_ref, s_ref, amdq_ref, apdq_ref);
           // The masked cell is the lower one, the upper one, then both.
           for (int m = 0; m < 3; ++m) {
             double phil = m == 1 ? 1.0 : -1.0, phir = m == 0 ? 1.0 : -1.0;
             double waves[81], s[9], amdq[9], apdq[9];
             double smax = gkyl_wv_eqn_waves(held, ft, delta, ql, qr, phil, phir, waves, s);
-            gkyl_wv_eqn_qfluct(held, ft, ql, qr, phil, phir, waves, s, amdq, apdq);
+            face_qfluct(held, ft, ql, qr, phil, phir, waves, s, amdq, apdq);
             bool is_same = m == 2 ? smax == 0.0 : smax == smax_ref;
             for (int i = 0; i < 9 * nw; ++i) {
               is_same = is_same && waves[i] == (m == 2 ? 0.0 : waves_ref[i]);
@@ -813,7 +836,7 @@ test_excision_held(void)
 
             // Copy: nothing at a face of a masked cell.
             smax = gkyl_wv_eqn_waves(copy, ft, delta, ql, qr, phil, phir, waves, s);
-            gkyl_wv_eqn_qfluct(copy, ft, ql, qr, phil, phir, waves, s, amdq, apdq);
+            face_qfluct(copy, ft, ql, qr, phil, phir, waves, s, amdq, apdq);
             double tot = fabs(smax);
             for (int i = 0; i < 9 * nw; ++i) {
               tot += fabs(waves[i]);
@@ -839,8 +862,8 @@ minmod_limiter(double r, int type)
 }
 
 // Joint limiter of the waves of the Lax flux: present for the Lax flux only; each of D, the
-// momentum (as one vector), tau, the field (as one vector) and psi takes its own factor, on every
-// wave (the Lax pair and the two divergence waves).
+// momentum (as one vector), tau and the field with psi (as one variable) takes its own factor, on
+// every wave (the Lax pair and the two divergence waves).
 static void
 test_lax_limiter(void)
 {
@@ -851,23 +874,28 @@ test_lax_limiter(void)
   }
   struct gkyl_wv_eqn *lax = gr_mhd_new(WV_GR_MHD_RP_LAX, GKYL_MHD_DIVB_GLM, 0.9);
   TEST_CHECK(lax->num_waves == 4);
-  // D at an extremum on the lower side (factor 0); the momentum with projections 0.5 and 2 on its
-  // jump (factor 0.5); tau with equal jumps (factor 1); the field with projections 0.25 and 1
-  // (factor 0.25); psi with a projection -1 on the upper side (factor 0).
-  double jump[9] = {1.0, 3.0, 4.0, 0.0, 2.0, 0.0, 2.0, 0.0, 1.0};
-  double jumpl[9] = {-0.5, 4.0, 0.125, 7.0, 2.0, 3.0, 0.5, 0.0, 1.0};
-  double jumpr[9] = {2.0, 6.0, 8.0, -1.0, 2.0, 0.0, 2.0, 0.0, -1.0};
-  double waves[36], ref[36];
+  // Waves of the face and of its two neighbours, each variable of the neighbours a multiple of
+  // that of the face. D: -0.5 below (factor 0). Momentum: 0.5 below, 2 above (factor 0.5). tau: 1
+  // on both sides (factor 1). Field and psi, one variable: 0.25 below, 1 above (factor 0.25); the
+  // four waves of psi sum to zero (no jump of the state).
+  double base[9] = {1.0, 3.0, 4.0, 0.5, 2.0, 0.25, 2.0, -1.0, 1.0};
+  double wfac[4] = {0.1, 0.2, 0.3, 0.4}, wfac_psi[4] = {-0.5, 0.2, -0.2, 0.5};
+  double fac_l[9] = {-0.5, 0.5, 0.5, 0.5, 1.0, 0.25, 0.25, 0.25, 0.25};
+  double fac_r[9] = {2.0, 2.0, 2.0, 2.0, 1.0, 1.0, 1.0, 1.0, 1.0};
+  double waves[36], wavesl[36], wavesr[36], out[36];
   for (int w = 0; w < 4; ++w) {
     for (int i = 0; i < 9; ++i) {
-      waves[9 * w + i] = ref[9 * w + i] = 0.1 * (w + 1) * jump[i] + 0.01 * (i + 1);
+      waves[9 * w + i] =
+        (i == 8 ? wfac_psi[w] : wfac[w]) * base[i] + (i < 8 ? 0.01 * (w + 1) : 0.0);
+      wavesl[9 * w + i] = fac_l[i] * waves[9 * w + i];
+      wavesr[9 * w + i] = fac_r[i] * waves[9 * w + i];
     }
   }
-  lax->lax_limiter_func(lax, minmod_limiter, 0, jumpl, jump, jumpr, waves);
-  double fac[9] = {0.0, 0.5, 0.5, 0.5, 1.0, 0.25, 0.25, 0.25, 0.0};
+  lax->lax_limiter_func(lax, minmod_limiter, 0, wavesl, waves, wavesr, out);
+  double fac[9] = {0.0, 0.5, 0.5, 0.5, 1.0, 0.25, 0.25, 0.25, 0.25};
   for (int w = 0; w < 4; ++w) {
     for (int i = 0; i < 9; ++i) {
-      TEST_CHECK(fabs(waves[9 * w + i] - fac[i] * ref[9 * w + i]) < 1.0e-15);
+      TEST_CHECK(fabs(out[9 * w + i] - fac[i] * waves[9 * w + i]) < 1.0e-15);
       TEST_MSG("wave %d component %d", w, i);
     }
   }

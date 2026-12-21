@@ -44,20 +44,21 @@ void gkyl_dg_calc_mhd_vars_max_speed(
 );
 
 /**
- * Damping of psi of the GLM correction (Dedner et al. 2002) as a source of the right-hand side:
- * psi gains -rate psi, and in Newtonian MHD, whose energy holds psi^2/2, E gains -rate psi^2 (the
- * expansion that takes the node values), so that the pressure does not change. With
- * rate = alpha c_h/dx the damping over a step is that of the factor exp(-alpha c_h dt/dx) of the
- * split source of the finite-volume schemes (Mignone & Tzeferacos 2010).
+ * Source of the equation object (source_func of gkyl_wv_eqn.h) as a source of the right-hand side:
+ * the expansion that takes the source of the state at the interior Gauss-Legendre nodes. For the
+ * MHD equations this is the damping of psi of the GLM correction (Dedner et al. 2002) at the rate
+ * alpha c_h/dx_damp of the equation object (gkyl_wv_mhd_set_glm_dx_damp): psi gains -rate psi, and
+ * in Newtonian MHD, whose energy holds psi^2/2, E gains -rate psi^2, so that the pressure does not
+ * change. The damping over a step is that of the factor exp(-alpha c_h dt/dx) of the split source
+ * of the finite-volume schemes (Mignone & Tzeferacos 2010).
  *
  * @param up Updater.
  * @param conf_range Configuration-space range.
- * @param rate Damping rate.
  * @param fluid State.
  * @param rhs In/out right-hand side of the state.
  */
-void gkyl_dg_calc_mhd_vars_glm_source(
-  const struct gkyl_dg_calc_mhd_vars *up, const struct gkyl_range *conf_range, double rate,
+void gkyl_dg_calc_mhd_vars_eqn_source(
+  const struct gkyl_dg_calc_mhd_vars *up, const struct gkyl_range *conf_range,
   const struct gkyl_array *fluid, struct gkyl_array *rhs
 );
 

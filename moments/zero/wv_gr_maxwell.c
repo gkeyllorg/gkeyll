@@ -133,14 +133,9 @@ gr_maxwell_unmasked_states(
   *qr_eff = is_masked_r ? masked_r : qr;
 }
 
-static bool
-gr_maxwell_use_lax(const struct wv_gr_maxwell *gr_maxwell, enum gkyl_wv_flux_type type)
-{
-  return type == GKYL_WV_LOW_ORDER_FLUX || gr_maxwell->rp_type == GKYL_MAXWELL_FRAME_RP_LAX;
-}
-
+// Waves of the Lax flux (both flux types).
 static double
-gr_maxwell_wave(
+gr_maxwell_wave_lax_l(
   const struct gkyl_wv_eqn *eqn, enum gkyl_wv_flux_type type, const double *delta, const double *ql,
   const double *qr, const double phil, const double phir, double *waves, double *s
 )
@@ -148,7 +143,20 @@ gr_maxwell_wave(
   const struct wv_gr_maxwell *gr_maxwell = container_of(eqn, struct wv_gr_maxwell, eqn);
   const double *ql_eff, *qr_eff;
   gr_maxwell_unmasked_states(gr_maxwell, ql, qr, phil, phir, &ql_eff, &qr_eff);
-  if (gr_maxwell_use_lax(gr_maxwell, type)) {
+  return gr_maxwell_wave_lax(gr_maxwell, ql_eff, qr_eff, waves, s);
+}
+
+// Waves of the upwind flux; the first-order flux takes the Lax waves.
+static double
+gr_maxwell_wave_roe_l(
+  const struct gkyl_wv_eqn *eqn, enum gkyl_wv_flux_type type, const double *delta, const double *ql,
+  const double *qr, const double phil, const double phir, double *waves, double *s
+)
+{
+  const struct wv_gr_maxwell *gr_maxwell = container_of(eqn, struct wv_gr_maxwell, eqn);
+  const double *ql_eff, *qr_eff;
+  gr_maxwell_unmasked_states(gr_maxwell, ql, qr, phil, phir, &ql_eff, &qr_eff);
+  if (type == GKYL_WV_LOW_ORDER_FLUX) {
     return gr_maxwell_wave_lax(gr_maxwell, ql_eff, qr_eff, waves, s);
   }
   double delta_eff[8];
@@ -158,12 +166,12 @@ gr_maxwell_wave(
   return gr_maxwell_wave_upwind(gr_maxwell, delta_eff, waves, s);
 }
 
-// Fluctuations from the flux through the face, amdq = Fhat - F(ql) and apdq = F(qr) - Fhat.
-static void
-gr_maxwell_qfluct(
-  const struct gkyl_wv_eqn *eqn, enum gkyl_wv_flux_type type, const double *ql, const double *qr,
-  const double phil, const double phir, const double *waves, const double *s, double *amdq,
-  double *apdq
+// Fluctuations from the flux through the face, amdq = Fhat - F(ql) and apdq = F(qr) - Fhat, with
+// the Lax flux (use_lax) or the upwind flux.
+static inline void
+gr_maxwell_qfluct_flux(
+  const struct gkyl_wv_eqn *eqn, bool use_lax, const double *ql, const double *qr,
+  const double phil, const double phir, double *amdq, double *apdq
 )
 {
   const struct wv_gr_maxwell *gr_maxwell = container_of(eqn, struct wv_gr_maxwell, eqn);
@@ -174,7 +182,7 @@ gr_maxwell_qfluct(
   double fl[8], fr[8], fhat[8];
   gkyl_maxwell_frame_flux(lenr, f->shift, c_phi, c_psi, ql_eff, fl);
   gkyl_maxwell_frame_flux(lenr, f->shift, c_phi, c_psi, qr_eff, fr);
-  if (gr_maxwell_use_lax(gr_maxwell, type)) {
+  if (use_lax) {
     gkyl_maxwell_frame_lax_flux(lenr, f->shift, c_phi, c_psi, ql_eff, qr_eff, fhat);
   } else {
     gkyl_maxwell_frame_roe_flux(lenr, f->shift, c_phi, c_psi, 1.0, ql_eff, qr_eff, fhat);
@@ -185,6 +193,28 @@ gr_maxwell_qfluct(
     amdq[i] = keep_l * (fhat[i] - fl[i]);
     apdq[i] = keep_r * (fr[i] - fhat[i]);
   }
+}
+
+// Fluctuations of the Lax flux (both flux types).
+static void
+gr_maxwell_qfluct_lax_l(
+  const struct gkyl_wv_eqn *eqn, enum gkyl_wv_flux_type type, const double *ql, const double *qr,
+  const double phil, const double phir, const double *waves, const double *s, double *amdq,
+  double *apdq
+)
+{
+  gr_maxwell_qfluct_flux(eqn, true, ql, qr, phil, phir, amdq, apdq);
+}
+
+// Fluctuations of the upwind flux; the first-order flux is the Lax flux.
+static void
+gr_maxwell_qfluct_roe_l(
+  const struct gkyl_wv_eqn *eqn, enum gkyl_wv_flux_type type, const double *ql, const double *qr,
+  const double phil, const double phir, const double *waves, const double *s, double *amdq,
+  double *apdq
+)
+{
+  gr_maxwell_qfluct_flux(eqn, type == GKYL_WV_LOW_ORDER_FLUX, ql, qr, phil, phir, amdq, apdq);
 }
 
 static double
@@ -281,9 +311,18 @@ gkyl_wv_gr_maxwell_inew(const struct gkyl_wv_gr_maxwell_inp *inp)
   gr_maxwell->eqn.num_waves = 6;
   gr_maxwell->eqn.num_diag = 8;
 
-  gr_maxwell->eqn.waves_func = gr_maxwell_wave;
-  gr_maxwell->eqn.qfluct_func = gr_maxwell_qfluct;
-  gr_maxwell->eqn.ffluct_func = gr_maxwell_qfluct;
+  switch (gr_maxwell->rp_type) {
+    case GKYL_MAXWELL_FRAME_RP_LAX:
+      gr_maxwell->eqn.waves_func = gr_maxwell_wave_lax_l;
+      gr_maxwell->eqn.qfluct_func = gr_maxwell_qfluct_lax_l;
+      break;
+
+    default:
+      gr_maxwell->eqn.waves_func = gr_maxwell_wave_roe_l;
+      gr_maxwell->eqn.qfluct_func = gr_maxwell_qfluct_roe_l;
+      break;
+  }
+  gr_maxwell->eqn.ffluct_func = gr_maxwell->eqn.qfluct_func;
   gr_maxwell->eqn.flux_jump = gr_maxwell_flux_jump;
 
   gr_maxwell->eqn.check_inv_func = gr_maxwell_check_inv;
@@ -299,10 +338,12 @@ gkyl_wv_gr_maxwell_inew(const struct gkyl_wv_gr_maxwell_inp *inp)
 
   gr_maxwell->eqn.cons_to_diag = gkyl_default_cons_to_diag;
   gr_maxwell->eqn.source_func = gr_maxwell_source;
+  gr_maxwell->eqn.source_step_func = 0;
 
   gr_maxwell->eqn.set_face_geom_func = gr_maxwell_set_face_geom;
   gr_maxwell->eqn.flux_func = gr_maxwell_flux;
   gr_maxwell->eqn.lax_limiter_func = 0;
+  gr_maxwell->eqn.limiter_weights_func = 0;
 
   gr_maxwell->eqn.embed_geo = 0;
 

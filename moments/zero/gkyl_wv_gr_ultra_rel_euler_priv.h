@@ -15,11 +15,30 @@
 #include <gkyl_wv_gr_ultra_rel_euler.h>
 #include <gkyl_wv_sr_ultra_rel_euler_priv.h>
 
+// Riemann problem of a face: its two sides in the frame of the face, with their primitive
+// variables, fluxes and characteristic speeds (sr_ultra_rel_euler_riemann_sides).
+struct gr_ultra_rel_euler_riemann {
+  double gas_gamma; // Adiabatic index.
+  const double *ql, *qr; // The two sides.
+  struct sr_ultra_rel_euler_prim pl, pr; // Their primitive variables.
+  double fl[4], fr[4]; // Their fluxes in the frame.
+  double lam[4]; // Their characteristic speeds in the frame.
+};
+
+// Type of the waves and speeds (in the frame) of a Riemann solver for the Riemann problem of a
+// face with its lenr and shift, in num_waves places.
+typedef void (*gr_ultra_rel_euler_face_waves_t)(
+  const struct gr_ultra_rel_euler_riemann *rp, double lenr, double shift_n, int num_waves,
+  double *waves, double *s
+);
+
 struct wv_gr_ultra_rel_euler {
   // Flat object: its base is the base of this object, and the special relativistic functions
   // called with that base find their adiabatic index in it.
   struct wv_sr_ultra_rel_euler sr;
   enum gkyl_wv_gr_ultra_rel_euler_rp rp_type; // Riemann solver.
+  // Waves of rp_type (set with the wave functions).
+  gr_ultra_rel_euler_face_waves_t face_waves_func;
 
   // Geometry of the face of the next calls of the wave functions, set by
   // gr_ultra_rel_euler_set_face_geom. It is state of the object, on the host and in the device
@@ -397,11 +416,66 @@ gr_ultra_rel_euler_set_face_geom(
   }
 }
 
-// Waves and speeds of the face between ql and qr in the frame of the face. A masked (excised)
-// side (phi < 0) is, with is_wall, the image of the live side in a wall at rest in the coordinates
-// of the spacetime (gr_ultra_rel_euler_wall_image), and the Riemann solver of the object acts
-// between the two; without it, a copy of the live side, an outflow boundary: the face carries the
-// flux of the live state and no waves.
+// Waves of the Lax flux in the curved coordinates (gr_ultra_rel_euler_lax_waves); a third wave
+// carries nothing.
+GKYL_CU_DH static void
+gr_ultra_rel_euler_face_waves_lax(
+  const struct gr_ultra_rel_euler_riemann *rp, double lenr, double shift_n, int num_waves,
+  double *waves, double *s
+)
+{
+  gr_ultra_rel_euler_lax_waves(rp->ql, rp->qr, rp->fl, rp->fr, rp->lam, lenr, shift_n, waves, s);
+  for (int k = 2; k < num_waves; ++k) {
+    s[k] = s[1];
+  }
+}
+
+// The two outer waves of HLL in the frame, put in the first and last places.
+GKYL_CU_DH static void
+gr_ultra_rel_euler_face_waves_hll(
+  const struct gr_ultra_rel_euler_riemann *rp, double lenr, double shift_n, int num_waves,
+  double *waves, double *s
+)
+{
+  double w2[8], s2[2];
+  sr_ultra_rel_euler_hll_waves(rp->ql, rp->qr, rp->fl, rp->fr, rp->lam, w2, s2);
+  for (int i = 0; i < 4; ++i) {
+    waves[i] = w2[i];
+    waves[4 * (num_waves - 1) + i] = w2[4 + i];
+  }
+  s[0] = s2[0];
+  s[num_waves - 1] = s2[1];
+  for (int k = 1; k < num_waves - 1; ++k) {
+    s[k] = 0.5 * (s2[0] + s2[1]);
+  }
+}
+
+// The three waves of HLLC in the frame.
+GKYL_CU_DH static void
+gr_ultra_rel_euler_face_waves_hllc(
+  const struct gr_ultra_rel_euler_riemann *rp, double lenr, double shift_n, int num_waves,
+  double *waves, double *s
+)
+{
+  sr_ultra_rel_euler_hllc_waves(rp->ql, rp->qr, &rp->pl, &rp->pr, rp->fl, rp->fr, rp->lam, waves, s);
+}
+
+// The three waves of Roe in the frame.
+GKYL_CU_DH static void
+gr_ultra_rel_euler_face_waves_roe(
+  const struct gr_ultra_rel_euler_riemann *rp, double lenr, double shift_n, int num_waves,
+  double *waves, double *s
+)
+{
+  sr_ultra_rel_euler_roe_waves(rp->gas_gamma, rp->ql, rp->qr, &rp->pl, &rp->pr, waves, s);
+}
+
+// Waves and speeds of the face between ql and qr in the frame of the face: those of the solver of
+// the object (high order) or of the Lax flux (low order). A masked (excised) side (phi < 0) is,
+// with is_wall, the image of the live side in a wall at rest in the coordinates of the spacetime
+// (gr_ultra_rel_euler_wall_image), and the Riemann solver of the object acts between the two;
+// without it, a copy of the live side, an outflow boundary: the face carries the flux of the live
+// state and no waves.
 GKYL_CU_DH static inline double
 gr_ultra_rel_euler_wave_side(
   const struct gkyl_wv_eqn *eqn, enum gkyl_wv_flux_type type, const double *ql, const double *qr,
@@ -421,63 +495,40 @@ gr_ultra_rel_euler_wave_side(
     return 0.0;
   }
 
+  double lenr = gr_ultra_rel_euler->lenr, shift_n = gr_ultra_rel_euler->shift_n;
   bool masked = phil < 0.0 || phir < 0.0, is_copy = masked && !is_wall;
   const double *q_live = phil < 0.0 ? qr : ql;
   double q_image[4];
   const double *q_masked = q_live;
   if (masked && is_wall) {
-    gr_ultra_rel_euler_wall_image(
-      gr_ultra_rel_euler->sr.gas_gamma, gr_ultra_rel_euler->lenr, gr_ultra_rel_euler->shift_n,
-      q_live, q_image
-    );
+    gr_ultra_rel_euler_wall_image(gr_ultra_rel_euler->sr.gas_gamma, lenr, shift_n, q_live, q_image);
     q_masked = q_image;
   }
-  const double *ql_eff = phil < 0.0 ? q_masked : ql, *qr_eff = phir < 0.0 ? q_masked : qr;
-  struct sr_ultra_rel_euler_prim pl, pr;
-  double fl[4], fr[4], lam[4];
-  sr_ultra_rel_euler_riemann_sides(
-    gr_ultra_rel_euler->sr.gas_gamma, ql_eff, qr_eff, &pl, &pr, fl, fr, lam
-  );
+  struct gr_ultra_rel_euler_riemann rp;
+  rp.gas_gamma = gr_ultra_rel_euler->sr.gas_gamma;
+  rp.ql = phil < 0.0 ? q_masked : ql;
+  rp.qr = phir < 0.0 ? q_masked : qr;
+  sr_ultra_rel_euler_riemann_sides(rp.gas_gamma, rp.ql, rp.qr, &rp.pl, &rp.pr, rp.fl, rp.fr, rp.lam);
   if (is_copy) {
     // Both sides take the one evaluation of the live state, so the jumps are exactly zero.
-    pr = pl;
+    rp.pr = rp.pl;
     for (int i = 0; i < 4; ++i) {
-      fr[i] = fl[i];
+      rp.fr[i] = rp.fl[i];
     }
-    lam[2] = lam[0];
-    lam[3] = lam[1];
+    rp.lam[2] = rp.lam[0];
+    rp.lam[3] = rp.lam[1];
   }
+  const double *lam = rp.lam;
   double lam_max = fmax(fmax(fabs(lam[0]), fabs(lam[1])), fmax(fabs(lam[2]), fabs(lam[3])));
 
-  if (type == GKYL_WV_LOW_ORDER_FLUX ||
-      gr_ultra_rel_euler->rp_type == WV_GR_ULTRA_REL_EULER_RP_LAX) {
-    gr_ultra_rel_euler_lax_waves(
-      ql_eff, qr_eff, fl, fr, lam, gr_ultra_rel_euler->lenr, gr_ultra_rel_euler->shift_n, waves, s
-    );
-    // A third wave carries nothing.
-    for (int k = 2; k < num_waves; ++k) {
-      s[k] = s[1];
-    }
-  } else if (gr_ultra_rel_euler->rp_type == WV_GR_ULTRA_REL_EULER_RP_HLL || is_copy) {
+  if (type == GKYL_WV_LOW_ORDER_FLUX) {
+    gr_ultra_rel_euler_face_waves_lax(&rp, lenr, shift_n, num_waves, waves, s);
+  } else if (is_copy) {
     // Next to a copy the two states are equal, and HLL waves are then exactly zero (HLLC's are
-    // round-off). The two outer waves of HLL, put in the first and last places.
-    double w2[8], s2[2];
-    sr_ultra_rel_euler_hll_waves(ql_eff, qr_eff, fl, fr, lam, w2, s2);
-    for (int i = 0; i < 4; ++i) {
-      waves[i] = w2[i];
-      waves[4 * (num_waves - 1) + i] = w2[4 + i];
-    }
-    s[0] = s2[0];
-    s[num_waves - 1] = s2[1];
-    for (int k = 1; k < num_waves - 1; ++k) {
-      s[k] = 0.5 * (s2[0] + s2[1]);
-    }
-  } else if (gr_ultra_rel_euler->rp_type == WV_GR_ULTRA_REL_EULER_RP_HLLC) {
-    sr_ultra_rel_euler_hllc_waves(ql_eff, qr_eff, &pl, &pr, fl, fr, lam, waves, s);
+    // round-off).
+    gr_ultra_rel_euler_face_waves_hll(&rp, lenr, shift_n, num_waves, waves, s);
   } else {
-    sr_ultra_rel_euler_roe_waves(
-      gr_ultra_rel_euler->sr.gas_gamma, ql_eff, qr_eff, &pl, &pr, waves, s
-    );
+    gr_ultra_rel_euler->face_waves_func(&rp, lenr, shift_n, num_waves, waves, s);
   }
   return lam_max;
 }
@@ -633,12 +684,14 @@ gr_ultra_rel_euler_max_speed(const struct gkyl_wv_eqn *eqn, const double *q)
 // Joint limiter of the Lax pair: E is a scalar, the momentum is one vector.
 GKYL_CU_DH static inline void
 gr_ultra_rel_euler_lax_limiter(
-  const struct gkyl_wv_eqn *eqn, wv_limiter_func_t limiter, int type, const double *jumpl,
-  const double *jump, const double *jumpr, double *waves
+  const struct gkyl_wv_eqn *eqn, wv_limiter_func_t limiter, int type, const double *wavesl,
+  const double *waves, const double *wavesr, double *waves_out
 )
 {
   const int var_start[3] = {0, 1, 4};
-  gkyl_wv_eqn_lax_limit_vars(2, var_start, eqn->num_waves, limiter, type, jumpl, jump, jumpr, waves);
+  gkyl_wv_eqn_lax_limit_vars(
+    2, var_start, eqn->num_waves, limiter, type, wavesl, waves, wavesr, waves_out
+  );
 }
 
 // Reflecting wall at rest in the coordinates of the spacetime, on the face of the last call of
@@ -671,6 +724,25 @@ gr_ultra_rel_euler_set_funcs(
   enum gkyl_wv_excision_bc excision_bc
 )
 {
+  struct wv_gr_ultra_rel_euler *gr_ultra_rel_euler =
+    container_of(eqn, struct wv_gr_ultra_rel_euler, sr.eqn);
+  switch (rp_type) {
+    case WV_GR_ULTRA_REL_EULER_RP_HLLC:
+      gr_ultra_rel_euler->face_waves_func = gr_ultra_rel_euler_face_waves_hllc;
+      break;
+
+    case WV_GR_ULTRA_REL_EULER_RP_ROE:
+      gr_ultra_rel_euler->face_waves_func = gr_ultra_rel_euler_face_waves_roe;
+      break;
+
+    case WV_GR_ULTRA_REL_EULER_RP_HLL:
+      gr_ultra_rel_euler->face_waves_func = gr_ultra_rel_euler_face_waves_hll;
+      break;
+
+    case WV_GR_ULTRA_REL_EULER_RP_LAX:
+      gr_ultra_rel_euler->face_waves_func = gr_ultra_rel_euler_face_waves_lax;
+      break;
+  }
   eqn->waves_func =
     excision_bc == GKYL_WV_EXCISION_REFLECT    ? gr_ultra_rel_euler_wave_excision_wall :
     excision_bc == GKYL_WV_EXCISION_FIXED_FUNC ? gr_ultra_rel_euler_wave_excision_held :
@@ -692,12 +764,14 @@ gr_ultra_rel_euler_set_funcs(
   eqn->riem_to_cons = sr_ultra_rel_euler_riem_to_cons;
   eqn->cons_to_diag = gkyl_default_cons_to_diag;
   eqn->source_func = gkyl_default_source_func;
+  eqn->source_step_func = 0;
 
   eqn->set_face_geom_func = gr_ultra_rel_euler_set_face_geom;
   eqn->flux_func = gr_ultra_rel_euler_flux;
   // The waves of the Lax flux are limited jointly; those of HLLC, HLL and Roe one by one.
   eqn->lax_limiter_func = rp_type == WV_GR_ULTRA_REL_EULER_RP_LAX ? gr_ultra_rel_euler_lax_limiter :
                                                                     0;
+  eqn->limiter_weights_func = 0;
 }
 
 /**

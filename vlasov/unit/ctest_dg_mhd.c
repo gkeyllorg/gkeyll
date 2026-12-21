@@ -523,9 +523,11 @@ test_vars(bool is_sr, int cdim)
   struct gkyl_array *prim = gkyl_array_new(GKYL_DOUBLE, 5 * nb, et.local_ext.volume);
   random_fill(&et, 0.05, &st, &et.local_ext, fluid);
   gkyl_array_clear(rhs, 0.0);
-  double rate = 0.7;
+  // The source of the equation object: the damping of psi at the rate alpha c_h/dx_damp.
+  gkyl_wv_mhd_set_glm_dx_damp(et.wv, 0.5);
+  double rate = gkyl_wv_mhd_glm_alpha(et.wv) * gkyl_wv_mhd_glm_ch(et.wv) / 0.5;
   gkyl_dg_calc_mhd_vars_max_speed(et.calc, &et.local, fluid, speed);
-  gkyl_dg_calc_mhd_vars_glm_source(et.calc, &et.local, rate, fluid, rhs);
+  gkyl_dg_calc_mhd_vars_eqn_source(et.calc, &et.local, fluid, rhs);
   gkyl_dg_calc_mhd_vars_prim_out(et.calc, &et.local, fluid, prim);
   const struct sr_euler_eos *eos = &container_of(et.wv, struct wv_sr_mhd, eqn)->eos;
   double gas_gamma = is_sr ? 0.0 : gkyl_wv_mhd_gas_gamma(et.wv);
@@ -647,7 +649,8 @@ test_mu0(int cdim, int rp, double glm_ch)
   }
   for (int k = 0; k < 2; ++k) {
     gkyl_dg_updater_fluid_advance(ups[k], &ets[k].local, fluid[k], cflrate[k], rhs[k]);
-    gkyl_dg_calc_mhd_vars_glm_source(ets[k].calc, &ets[k].local, 0.7, fluid[k], rhs[k]);
+    gkyl_wv_mhd_set_glm_dx_damp(ets[k].wv, 0.5);
+    gkyl_dg_calc_mhd_vars_eqn_source(ets[k].calc, &ets[k].local, fluid[k], rhs[k]);
     gkyl_dg_calc_mhd_vars_max_speed(ets[k].calc, &ets[k].local, fluid[k], speed[k]);
     gkyl_dg_calc_mhd_vars_prim_out(ets[k].calc, &ets[k].local, fluid[k], prim[k]);
   }

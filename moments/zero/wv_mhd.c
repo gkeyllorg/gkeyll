@@ -154,3 +154,15 @@ gkyl_wv_mhd_set_glm_ch(struct gkyl_wv_eqn *eqn, double glm_ch)
     gkyl_cu_memcpy(&mhd_dev->glm.ch, &glm_ch, sizeof(double), GKYL_CU_MEMCPY_H2D);
   }
 }
+
+void
+gkyl_wv_mhd_set_glm_dx_damp(struct gkyl_wv_eqn *eqn, double dx_damp)
+{
+  assert(gkyl_wv_eqn_is_mhd(eqn));
+  struct wv_mhd_base *mhd = container_of(eqn, struct wv_mhd_base, eqn);
+  mhd->glm.dx_damp = dx_damp;
+  if (gkyl_wv_eqn_is_cu_dev(eqn)) {
+    struct wv_mhd_base *mhd_dev = container_of(eqn->on_dev, struct wv_mhd_base, eqn);
+    gkyl_cu_memcpy(&mhd_dev->glm.dx_damp, &dx_damp, sizeof(double), GKYL_CU_MEMCPY_H2D);
+  }
+}

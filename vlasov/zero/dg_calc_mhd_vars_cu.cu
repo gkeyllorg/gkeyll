@@ -36,8 +36,8 @@ gkyl_dg_calc_mhd_vars_max_speed_cu(
 }
 
 __global__ static void
-gkyl_dg_calc_mhd_vars_glm_source_cu_kernel(
-  const struct gkyl_dg_calc_mhd_vars *up, struct gkyl_range conf_range, double rate,
+gkyl_dg_calc_mhd_vars_eqn_source_cu_kernel(
+  const struct gkyl_dg_calc_mhd_vars *up, struct gkyl_range conf_range,
   const struct gkyl_array *fluid, struct gkyl_array *rhs
 )
 {
@@ -46,20 +46,20 @@ gkyl_dg_calc_mhd_vars_glm_source_cu_kernel(
        linc += gridDim.x * blockDim.x) {
     gkyl_sub_range_inv_idx(&conf_range, linc, idx);
     long loc = gkyl_range_idx(&conf_range, idx);
-    mhd_vars_glm_source_cell(
-      up, rate, (const double *)gkyl_array_cfetch(fluid, loc), (double *)gkyl_array_fetch(rhs, loc)
+    mhd_vars_eqn_source_cell(
+      up, (const double *)gkyl_array_cfetch(fluid, loc), (double *)gkyl_array_fetch(rhs, loc)
     );
   }
 }
 
 void
-gkyl_dg_calc_mhd_vars_glm_source_cu(
-  const struct gkyl_dg_calc_mhd_vars *up, const struct gkyl_range *conf_range, double rate,
+gkyl_dg_calc_mhd_vars_eqn_source_cu(
+  const struct gkyl_dg_calc_mhd_vars *up, const struct gkyl_range *conf_range,
   const struct gkyl_array *fluid, struct gkyl_array *rhs
 )
 {
-  gkyl_dg_calc_mhd_vars_glm_source_cu_kernel<<<conf_range->nblocks, conf_range->nthreads>>>(
-    up->on_dev, *conf_range, rate, fluid->on_dev, rhs->on_dev
+  gkyl_dg_calc_mhd_vars_eqn_source_cu_kernel<<<conf_range->nblocks, conf_range->nthreads>>>(
+    up->on_dev, *conf_range, fluid->on_dev, rhs->on_dev
   );
 }
 
@@ -104,16 +104,17 @@ gkyl_dg_calc_mhd_vars_cu_dev_inew(const struct gkyl_dg_calc_mhd_vars_inp *inp)
 {
   struct gkyl_dg_calc_mhd_vars *up = (struct gkyl_dg_calc_mhd_vars *)gkyl_malloc(sizeof(*up));
   dg_calc_mhd_vars_set(up, inp);
+  up->wv_eqn = gkyl_wv_eqn_acquire(inp->wv_eqn);
   up->to_nodal = 0;
   up->to_modal = 0;
   up->speed_func = 0;
   up->prim_func = 0;
-  up->glm_source_func = 0;
   up->flags = 0;
   GKYL_SET_CU_ALLOC(up->flags);
 
   // The device copy reads the equation of state whose tables are in device memory (SR).
   struct gkyl_dg_calc_mhd_vars up_dev = *up;
+  up_dev.wv_eqn = inp->wv_eqn->on_dev;
   if (up->is_sr) {
     up_dev.eos = container_of(inp->wv_eqn, struct wv_sr_mhd, eqn)->eos_dev;
   }

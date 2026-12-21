@@ -1584,64 +1584,118 @@ gkyl_sr_mhd_frame_num_waves(enum gkyl_wv_sr_mhd_rp rp_type)
   return gkyl_sr_mhd_frame_num_base_waves(rp_type) + 2;
 }
 
-// Decoupled states of a Riemann problem through a face (gkyl_sr_mhd_frame_div_states), the two
-// states between which the MHD waves of a Riemann solver act.
+// Sides of a Riemann problem: the primitive variables and the fluxes (in the frame) of the two
+// states and of their decoupled states (gkyl_sr_mhd_frame_div_states), between which the MHD waves
+// of a Riemann solver act, and the jump of the flux that the MHD waves carry: with GLM that of the
+// decoupled states (the divergence waves carry the rest); without GLM the divergence waves do not
+// move and the MHD waves carry the whole jump, F(q_r) - F(q_l).
 struct gkyl_sr_mhd_riemann_sides {
   double chf; // Speed of the GLM correction in the fluxes (0 without GLM).
+  struct gkyl_sr_mhd_prim pl, pr; // Primitive variables of the two states.
   struct gkyl_sr_mhd_prim pls, prs; // Primitive variables of the decoupled states.
   double qls[9], qrs[9]; // Decoupled states.
-  double fls[9], frs[9]; // Their fluxes through the face.
+  double fl[9], fr[9]; // Fluxes of the two states.
+  double fls[9], frs[9]; // Fluxes of the decoupled states.
+  double df[9]; // Jump of the flux carried by the MHD waves.
 };
 
 /**
- * Part of the divergence scheme of a Riemann problem through a face: the decoupled states, the
- * first and the last wave (from the left state to its decoupled state with speed -c_h, GLM, or 0,
- * and from the right decoupled state to the right state with speed c_h or 0) and their
- * fluctuations, F(q_l*) - F(q_l) and F(q_r) - F(q_r*), each on the side of its speed through the
- * face (in flat space the left one to the left and the right one to the right). The primitive
- * variables of each state are recovered once.
+ * Sides of a Riemann problem. The primitive variables of each state are recovered once.
  *
  * @param divb Divergence scheme (GLM or none).
  * @param eos Equation of state.
  * @param ch Speed of the GLM correction.
- * @param face Geometry of the face.
- * @param nb Number of MHD waves of the Riemann solver.
  * @param ql Left state in the frame.
  * @param qr Right state in the frame.
- * @param sd On output, the decoupled states.
- * @param waves On output, the first and the last of the nb + 2 waves (9 components each).
- * @param s On output, their speeds.
- * @param amdq On output, the left-going fluctuation of the two waves.
- * @param apdq On output, the right-going fluctuation of the two waves.
+ * @param sd On output, the sides.
  */
 GKYL_CU_DH static inline void
 gkyl_sr_mhd_frame_riemann_sides(
-  enum gkyl_wv_mhd_div_constraint divb, const struct sr_euler_eos *eos, double ch,
-  const struct gkyl_sr_mhd_face *face, int nb, const double *ql, const double *qr,
-  struct gkyl_sr_mhd_riemann_sides *sd, double *waves, double *s, double *amdq, double *apdq
+  enum gkyl_wv_mhd_div_constraint divb, const struct sr_euler_eos *eos, double ch, const double *ql,
+  const double *qr, struct gkyl_sr_mhd_riemann_sides *sd
 )
 {
   double chf = divb == GKYL_MHD_DIVB_GLM ? ch : 0.0;
-  double lenr = face->lenr, sg = face->shift;
-  struct gkyl_sr_mhd_prim pl, pr;
-  gkyl_sr_mhd_frame_prim(eos, ql, &pl);
-  gkyl_sr_mhd_frame_prim(eos, qr, &pr);
-  gkyl_sr_mhd_frame_div_states(divb, ql, qr, &pl, &pr, sd->qls, sd->qrs, &sd->pls, &sd->prs);
-  double fl[9], fr[9];
-  gkyl_sr_mhd_frame_face_flux(face, chf, ql, &pl, fl);
-  gkyl_sr_mhd_frame_face_flux(face, chf, qr, &pr, fr);
-  gkyl_sr_mhd_frame_face_flux(face, chf, sd->qls, &sd->pls, sd->fls);
-  gkyl_sr_mhd_frame_face_flux(face, chf, sd->qrs, &sd->prs, sd->frs);
   sd->chf = chf;
+  gkyl_sr_mhd_frame_prim(eos, ql, &sd->pl);
+  gkyl_sr_mhd_frame_prim(eos, qr, &sd->pr);
+  gkyl_sr_mhd_frame_div_states(divb, ql, qr, &sd->pl, &sd->pr, sd->qls, sd->qrs, &sd->pls, &sd->prs);
+  gkyl_sr_mhd_frame_flux(chf, ql, &sd->pl, sd->fl);
+  gkyl_sr_mhd_frame_flux(chf, qr, &sd->pr, sd->fr);
+  gkyl_sr_mhd_frame_flux(chf, sd->qls, &sd->pls, sd->fls);
+  gkyl_sr_mhd_frame_flux(chf, sd->qrs, &sd->prs, sd->frs);
+  // Without GLM the flux jumps of the divergence waves, F(q_l*) - F(q_l) and F(q_r) - F(q_r*), join
+  // that of the MHD waves (they are zero where B_n is continuous).
+  double keep = chf > 0.0 ? 0.0 : 1.0;
+  for (int i = 0; i < 9; ++i) {
+    double fdiv = (sd->fls[i] - sd->fl[i]) + (sd->fr[i] - sd->frs[i]);
+    sd->df[i] = (sd->frs[i] - sd->fls[i]) + keep * fdiv;
+  }
+}
 
-  double cl = -lenr * chf - sg, cr = lenr * chf - sg;
+/**
+ * The two waves of the divergence scheme as jumps of the state, the first and the last of the
+ * waves of a Riemann solver: from the left state to its decoupled state with speed -c_h (GLM) or
+ * 0, and from the right decoupled state to the right state with speed c_h or 0. With GLM their
+ * momentum and energy do not obey the jump conditions (B_n changes at fixed primitive variables):
+ * their fluctuations are the jumps of the flux (gkyl_sr_mhd_frame_face_qfluct_glm).
+ *
+ * @param sd Sides of the Riemann problem.
+ * @param nb Number of MHD waves of the Riemann solver.
+ * @param ql Left state in the frame.
+ * @param qr Right state in the frame.
+ * @param waves On output, the first and the last of the nb + 2 waves (9 components each).
+ * @param s On output, their speeds in the frame.
+ */
+GKYL_CU_DH static inline void
+gkyl_sr_mhd_frame_sides_div_waves(
+  const struct gkyl_sr_mhd_riemann_sides *sd, int nb, const double *ql, const double *qr,
+  double *waves, double *s
+)
+{
   double *wl = &waves[0], *wr = &waves[9 * (nb + 1)];
   for (int i = 0; i < 9; ++i) {
-    double fwl = sd->fls[i] - fl[i], fwr = fr[i] - sd->frs[i];
-    amdq[i] = (cl <= 0.0 ? fwl : 0.0) + (cr < 0.0 ? fwr : 0.0);
-    apdq[i] = (cl > 0.0 ? fwl : 0.0) + (cr >= 0.0 ? fwr : 0.0);
     wl[i] = sd->qls[i] - ql[i];
     wr[i] = qr[i] - sd->qrs[i];
+  }
+  s[0] = -sd->chf;
+  s[nb + 1] = sd->chf;
+}
+
+/**
+ * The two waves of the divergence scheme in flat space, in the form in which each obeys the jump
+ * conditions with its speed: with GLM the jump of the flux over the speed,
+ * (F(q_l*) - F(q_l))/(-c_h) and (F(q_r) - F(q_r*))/c_h, which is the jump of the state for B_n and
+ * psi; without GLM the jumps of the state, which do not move (the MHD waves carry their flux, see
+ * struct gkyl_sr_mhd_riemann_sides). The speed times the wave is then the fluctuation of every
+ * wave of a solver (gkyl_sr_mhd_frame_qfluct_speeds).
+ *
+ * @param sd Sides of the Riemann problem.
+ * @param nb Number of MHD waves of the Riemann solver.
+ * @param ql Left state in the frame.
+ * @param qr Right state in the frame.
+ * @param waves On output, the first and the last of the nb + 2 waves (9 components each).
+ * @param s On output, their speeds in the frame.
+ */
+GKYL_CU_DH static inline void
+gkyl_sr_mhd_frame_sides_div_waves_flat(
+  const struct gkyl_sr_mhd_riemann_sides *sd, int nb, const double *ql, const double *qr,
+  double *waves, double *s
+)
+{
+  double chf = sd->chf;
+  double *wl = &waves[0], *wr = &waves[9 * (nb + 1)];
+  if (chf > 0.0) {
+    double rch = 1.0 / chf;
+    for (int i = 0; i < 9; ++i) {
+      wl[i] = -rch * (sd->fls[i] - sd->fl[i]);
+      wr[i] = rch * (sd->fr[i] - sd->frs[i]);
+    }
+  } else {
+    for (int i = 0; i < 9; ++i) {
+      wl[i] = sd->qls[i] - ql[i];
+      wr[i] = qr[i] - sd->qrs[i];
+    }
   }
   s[0] = -chf;
   s[nb + 1] = chf;
@@ -1649,30 +1703,22 @@ gkyl_sr_mhd_frame_riemann_sides(
 
 /**
  * The two waves of an HLL-type flux between the decoupled states, in the first and the last of the
- * places of the MHD waves of a Riemann solver (the others are empty), and their fluctuations: the
- * middle state of HLL with the flux in the frame (the same with the speeds and the flux through the
- * face, the map being affine).
+ * places of the MHD waves of a Riemann solver (the others are empty, at the mean of the two
+ * speeds): the middle state of HLL with the jump of the flux of the MHD waves in the frame (the
+ * same with the speeds and the flux through a face, the map being affine).
  *
- * @param face Geometry of the face.
+ * @param sd Sides of the Riemann problem.
  * @param nb Number of MHD waves of the Riemann solver.
  * @param sl Speed of the left wave in the frame.
  * @param sr Speed of the right wave in the frame.
- * @param sd Decoupled states.
- * @param fsl Flux of the left decoupled state in the frame.
- * @param fsr Flux of the right decoupled state in the frame.
  * @param wb On output, the nb MHD waves (9 components each).
  * @param sb On output, their speeds.
- * @param amdq Left-going fluctuation, to which that of the waves is added.
- * @param apdq Right-going fluctuation, to which that of the waves is added.
  */
 GKYL_CU_DH static inline void
-gkyl_sr_mhd_frame_two_waves(
-  const struct gkyl_sr_mhd_face *face, int nb, double sl, double sr,
-  const struct gkyl_sr_mhd_riemann_sides *sd, const double *fsl, const double *fsr, double *wb,
-  double *sb, double *amdq, double *apdq
+gkyl_sr_mhd_frame_sides_two_waves(
+  const struct gkyl_sr_mhd_riemann_sides *sd, int nb, double sl, double sr, double *wb, double *sb
 )
 {
-  double lenr = face->lenr, sg = face->shift;
   const double *qls = sd->qls, *qrs = sd->qrs;
   double dsr = sr - sl;
   double *wlast = &wb[9 * (nb - 1)];
@@ -1680,8 +1726,7 @@ gkyl_sr_mhd_frame_two_waves(
     wb[i] = 0.0;
   }
   for (int i = 0; i < 9; ++i) {
-    double qm = dsr > 0.0 ? (sr * qrs[i] - sl * qls[i] - (fsr[i] - fsl[i])) / dsr :
-                            0.5 * (qls[i] + qrs[i]);
+    double qm = dsr > 0.0 ? (sr * qrs[i] - sl * qls[i] - sd->df[i]) / dsr : 0.5 * (qls[i] + qrs[i]);
     wb[i] = qm - qls[i];
     wlast[i] = qrs[i] - qm;
   }
@@ -1690,35 +1735,67 @@ gkyl_sr_mhd_frame_two_waves(
   for (int k = 1; k < nb - 1; ++k) {
     sb[k] = 0.5 * (sl + sr);
   }
-  for (int k = 0; k < nb; k += nb - 1) {
-    double sc = lenr * sb[k] - sg;
-    double sm = fmin(sc, 0.0), sp = fmax(sc, 0.0);
-    for (int i = 0; i < 9; ++i) {
-      amdq[i] += sm * wb[9 * k + i];
-      apdq[i] += sp * wb[9 * k + i];
+}
+
+/**
+ * Closes the MHD waves of a solver whose waves do not sum to the jump of the decoupled states or do
+ * not obey the jump conditions to round-off (the tolerance of an iteration, the solve with the
+ * eigenvectors of an average state without a Roe matrix): the two outer waves take the rest of
+ * the jump of the state, e = dq - sum W_k, and of the jump of the flux, R = dF - sum s_k W_k, as
+ * the two vectors that sum to e and whose speeds times them sum to R. The side of no wave
+ * changes.
+ *
+ * @param sd Sides of the Riemann problem.
+ * @param nb Number of MHD waves.
+ * @param wb The MHD waves (9 components each), closed in place.
+ * @param sb Their speeds in the frame.
+ */
+GKYL_CU_DH static inline void
+gkyl_sr_mhd_frame_sides_close(
+  const struct gkyl_sr_mhd_riemann_sides *sd, int nb, double *wb, const double *sb
+)
+{
+  double dsr = sb[nb - 1] - sb[0];
+  double rds = dsr > 0.0 ? 1.0 / dsr : 0.0;
+  double *wlast = &wb[9 * (nb - 1)];
+  for (int i = 0; i < 9; ++i) {
+    double e = sd->qrs[i] - sd->qls[i], res = sd->df[i];
+    for (int k = 0; k < nb; ++k) {
+      e -= wb[9 * k + i];
+      res -= sb[k] * wb[9 * k + i];
     }
+    double dlast = rds * (res - sb[0] * e);
+    wb[i] += e - dlast;
+    wlast[i] += dlast;
   }
 }
 
-// Waves, speeds and fluctuations of each Riemann solver between two states (see
-// gkyl_sr_mhd_frame_riemann, which documents the arguments and the solvers).
+/**
+ * Fast speeds of the decoupled states of a Riemann problem.
+ *
+ * @param sd Sides of the Riemann problem.
+ * @param lam On output, [lambda-(q_l*), lambda+(q_l*), lambda-(q_r*), lambda+(q_r*)].
+ * @return Largest absolute fast speed.
+ */
+GKYL_CU_DH static inline double
+gkyl_sr_mhd_frame_sides_fast_speeds(const struct gkyl_sr_mhd_riemann_sides *sd, double *lam)
+{
+  gkyl_sr_mhd_frame_fast_speeds(&sd->pls, &lam[0], &lam[1]);
+  gkyl_sr_mhd_frame_fast_speeds(&sd->prs, &lam[2], &lam[3]);
+  return fmax(fmax(fabs(lam[0]), fabs(lam[1])), fmax(fabs(lam[2]), fabs(lam[3])));
+}
+
+// MHD waves and speeds (in the frame) of each Riemann solver between the decoupled states of a
+// Riemann problem (see gkyl_sr_mhd_frame_waves, which documents the solvers). The speeds times the
+// waves sum to the jump of the flux of the MHD waves. The largest absolute fast speed is returned.
 
 GKYL_CU_DH static inline double
-gkyl_sr_mhd_frame_riemann_roe(
-  enum gkyl_wv_mhd_div_constraint divb, const struct sr_euler_eos *eos, double ch,
-  const struct gkyl_sr_mhd_face *face, const double *ql, const double *qr, double *waves, double *s,
-  double *amdq, double *apdq
+gkyl_sr_mhd_frame_sides_mhd_waves_roe(
+  const struct gkyl_sr_mhd_riemann_sides *sd, const struct sr_euler_eos *eos, double *wb, double *sb
 )
 {
-  struct gkyl_sr_mhd_riemann_sides sd;
-  gkyl_sr_mhd_frame_riemann_sides(divb, eos, ch, face, 7, ql, qr, &sd, waves, s, amdq, apdq);
-  double lenr = face->lenr, sg = face->shift;
-  const struct gkyl_sr_mhd_prim *pls = &sd.pls, *prs = &sd.prs;
-  const double *qls = sd.qls, *qrs = sd.qrs, *fls = sd.fls, *frs = sd.frs;
-  double *wb = &waves[9];
-  double *sb = &s[1];
-
-  double smax = 0.0;
+  const struct gkyl_sr_mhd_prim *pls = &sd->pls, *prs = &sd->prs;
+  const double *qls = sd->qls, *qrs = sd->qrs;
   double rho = 0.5 * (pls->rho + prs->rho);
   double pres = 0.5 * (pls->rho * pls->theta + prs->rho * prs->theta);
   double u[3], B[3] = {qls[5], 0.5 * (qls[6] + qrs[6]), 0.5 * (qls[7] + qrs[7])};
@@ -1729,161 +1806,274 @@ gkyl_sr_mhd_frame_riemann_roe(
   gkyl_sr_mhd_prim_init(eos, rho, pres / rho, u, B, &pa);
   struct gkyl_sr_mhd_frame_eig eig;
   gkyl_sr_mhd_frame_eig_init(eos, &pa, B, &eig);
-  double dq[7], df[7], amp[7], bet[7];
+  double dq[7], amp[7];
   const int idx[7] = {0, 1, 2, 3, 4, 6, 7};
   for (int i = 0; i < 7; ++i) {
     dq[i] = qrs[idx[i]] - qls[idx[i]];
-    df[i] = frs[idx[i]] - fls[idx[i]];
   }
   gkyl_sr_mhd_frame_mhd_amp(&eig, dq, amp);
-  gkyl_sr_mhd_frame_mhd_amp(&eig, df, bet);
-  // Left-going part of the jump of the flux; the right-going part is the rest, so that the
-  // fluctuations sum to the jump of the flux whatever the conditioning of the eigenvectors.
-  double fm[7] = {0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0};
+  double smax = 0.0;
   for (int k = 0; k < 7; ++k) {
     double *wk = &wb[9 * k];
     for (int i = 0; i < 9; ++i) {
       wk[i] = 0.0;
     }
-    double lk = lenr * eig.lam[k] - sg; // Speed through the face.
-    double sk = lk < 0.0 ? 1.0 : (lk > 0.0 ? 0.0 : 0.5);
     for (int i = 0; i < 7; ++i) {
       wk[idx[i]] = amp[k] * eig.r[k][i];
-      fm[i] += sk * bet[k] * eig.r[k][i];
     }
     sb[k] = eig.lam[k];
     smax = fmax(smax, fabs(eig.lam[k]));
   }
-  for (int i = 0; i < 7; ++i) {
-    amdq[idx[i]] += fm[i];
-    apdq[idx[i]] += df[i] - fm[i];
-  }
-  amdq[5] += 0.5 * (frs[5] - fls[5]); // zero: B_n and psi are continuous between q_l* and q_r*
-  apdq[5] += 0.5 * (frs[5] - fls[5]);
-  amdq[8] += 0.5 * (frs[8] - fls[8]);
-  apdq[8] += 0.5 * (frs[8] - fls[8]);
+  // The average state has no Roe matrix: the two fast waves take the rest of the jumps.
+  gkyl_sr_mhd_frame_sides_close(sd, 7, wb, sb);
   return smax;
 }
 
 GKYL_CU_DH static inline double
-gkyl_sr_mhd_frame_riemann_hlld(
-  enum gkyl_wv_mhd_div_constraint divb, const struct sr_euler_eos *eos, double ch,
-  const struct gkyl_sr_mhd_face *face, const double *ql, const double *qr, double *waves, double *s,
-  double *amdq, double *apdq
+gkyl_sr_mhd_frame_sides_mhd_waves_hlld(
+  const struct gkyl_sr_mhd_riemann_sides *sd, const struct sr_euler_eos *eos, double *wb, double *sb
 )
 {
-  struct gkyl_sr_mhd_riemann_sides sd;
-  gkyl_sr_mhd_frame_riemann_sides(divb, eos, ch, face, 5, ql, qr, &sd, waves, s, amdq, apdq);
-  double lenr = face->lenr, sg = face->shift;
-  double *wb = &waves[9];
-  double *sb = &s[1];
-
-  double lml, lpl, lmr, lpr;
-  gkyl_sr_mhd_frame_fast_speeds(&sd.pls, &lml, &lpl);
-  gkyl_sr_mhd_frame_fast_speeds(&sd.prs, &lmr, &lpr);
-  double smax = fmax(fmax(fabs(lml), fabs(lpl)), fmax(fabs(lmr), fabs(lpr)));
-  double sl = fmin(lml, lmr), sr = fmax(lpl, lpr);
-  double fsl[9], fsr[9];
-  gkyl_sr_mhd_frame_flux(sd.chf, sd.qls, &sd.pls, fsl);
-  gkyl_sr_mhd_frame_flux(sd.chf, sd.qrs, &sd.prs, fsr);
-  if (gkyl_sr_mhd_hlld_waves(sd.qls, sd.qrs, &sd.pls, &sd.prs, fsl, fsr, eos, sl, sr, wb, sb)) {
-    // The left-going fluctuation from the waves; the right-going one is the rest of the jump of
-    // the flux through the face, so that the two sum to it to round-off whatever the tolerance
-    // of the iteration.
-    double fm[9];
-    for (int i = 0; i < 9; ++i) {
-      fm[i] = 0.0;
-    }
-    for (int k = 0; k < 5; ++k) {
-      double sm = fmin(lenr * sb[k] - sg, 0.0);
-      for (int i = 0; i < 9; ++i) {
-        fm[i] += sm * wb[9 * k + i];
-      }
-    }
-    for (int i = 0; i < 9; ++i) {
-      amdq[i] += fm[i];
-      apdq[i] += (sd.frs[i] - sd.fls[i]) - fm[i];
-    }
+  double lam[4];
+  double smax = gkyl_sr_mhd_frame_sides_fast_speeds(sd, lam);
+  double sl = fmin(lam[0], lam[2]), sr = fmax(lam[1], lam[3]);
+  if (gkyl_sr_mhd_hlld_waves(
+        sd->qls, sd->qrs, &sd->pls, &sd->prs, sd->fls, sd->frs, eos, sl, sr, wb, sb
+      )) {
+    // The two fast waves take the rest of the jump of the flux (the tolerance of the iteration
+    // and, without GLM, the flux of the jump of B_n).
+    gkyl_sr_mhd_frame_sides_close(sd, 5, wb, sb);
   } else {
     // HLL where the HLLD solution is rejected.
-    gkyl_sr_mhd_frame_two_waves(face, 5, sl, sr, &sd, fsl, fsr, wb, sb, amdq, apdq);
+    gkyl_sr_mhd_frame_sides_two_waves(sd, 5, sl, sr, wb, sb);
   }
   return smax;
 }
 
 GKYL_CU_DH static inline double
-gkyl_sr_mhd_frame_riemann_hll(
-  enum gkyl_wv_mhd_div_constraint divb, const struct sr_euler_eos *eos, double ch,
-  const struct gkyl_sr_mhd_face *face, const double *ql, const double *qr, double *waves, double *s,
-  double *amdq, double *apdq
+gkyl_sr_mhd_frame_sides_mhd_waves_hll(
+  const struct gkyl_sr_mhd_riemann_sides *sd, double *wb, double *sb
 )
 {
-  struct gkyl_sr_mhd_riemann_sides sd;
-  gkyl_sr_mhd_frame_riemann_sides(divb, eos, ch, face, 2, ql, qr, &sd, waves, s, amdq, apdq);
-
-  double lml, lpl, lmr, lpr;
-  gkyl_sr_mhd_frame_fast_speeds(&sd.pls, &lml, &lpl);
-  gkyl_sr_mhd_frame_fast_speeds(&sd.prs, &lmr, &lpr);
-  double smax = fmax(fmax(fabs(lml), fabs(lpl)), fmax(fabs(lmr), fabs(lpr)));
-  double sl = fmin(lml, lmr), sr = fmax(lpl, lpr);
-  double fsl[9], fsr[9];
-  gkyl_sr_mhd_frame_flux(sd.chf, sd.qls, &sd.pls, fsl);
-  gkyl_sr_mhd_frame_flux(sd.chf, sd.qrs, &sd.prs, fsr);
-  gkyl_sr_mhd_frame_two_waves(face, 2, sl, sr, &sd, fsl, fsr, &waves[9], &s[1], amdq, apdq);
+  double lam[4];
+  double smax = gkyl_sr_mhd_frame_sides_fast_speeds(sd, lam);
+  double sl = fmin(lam[0], lam[2]), sr = fmax(lam[1], lam[3]);
+  gkyl_sr_mhd_frame_sides_two_waves(sd, 2, sl, sr, wb, sb);
   return smax;
 }
 
 GKYL_CU_DH static inline double
-gkyl_sr_mhd_frame_riemann_lax(
-  enum gkyl_wv_mhd_div_constraint divb, const struct sr_euler_eos *eos, double ch,
-  const struct gkyl_sr_mhd_face *face, const double *ql, const double *qr, double *waves, double *s,
-  double *amdq, double *apdq
+gkyl_sr_mhd_frame_sides_mhd_waves_lax(
+  const struct gkyl_sr_mhd_riemann_sides *sd, const struct gkyl_sr_mhd_face *face, double *wb,
+  double *sb
+)
+{
+  double lenr = face->lenr, sg = face->shift;
+  double lam[4];
+  double smax = gkyl_sr_mhd_frame_sides_fast_speeds(sd, lam);
+  // The largest speed through the face, back in the frame.
+  double amax = fmax(
+    fmax(fabs(lenr * lam[0] - sg), fabs(lenr * lam[1] - sg)),
+    fmax(fabs(lenr * lam[2] - sg), fabs(lenr * lam[3] - sg))
+  );
+  double sl = (-amax + sg) / lenr, sr = (amax + sg) / lenr;
+  gkyl_sr_mhd_frame_sides_two_waves(sd, 2, sl, sr, wb, sb);
+  return smax;
+}
+
+// Waves and speeds of each Riemann solver between two states of flat space (see
+// gkyl_sr_mhd_frame_waves, which documents the arguments and the solvers).
+
+GKYL_CU_DH static inline double
+gkyl_sr_mhd_frame_waves_roe(
+  enum gkyl_wv_mhd_div_constraint divb, const struct sr_euler_eos *eos, double ch, const double *ql,
+  const double *qr, double *waves, double *s
 )
 {
   struct gkyl_sr_mhd_riemann_sides sd;
-  gkyl_sr_mhd_frame_riemann_sides(divb, eos, ch, face, 2, ql, qr, &sd, waves, s, amdq, apdq);
-  double lenr = face->lenr, sg = face->shift;
+  gkyl_sr_mhd_frame_riemann_sides(divb, eos, ch, ql, qr, &sd);
+  double smax = gkyl_sr_mhd_frame_sides_mhd_waves_roe(&sd, eos, &waves[9], &s[1]);
+  gkyl_sr_mhd_frame_sides_div_waves_flat(&sd, 7, ql, qr, waves, s);
+  return smax;
+}
 
-  double lml, lpl, lmr, lpr;
-  gkyl_sr_mhd_frame_fast_speeds(&sd.pls, &lml, &lpl);
-  gkyl_sr_mhd_frame_fast_speeds(&sd.prs, &lmr, &lpr);
-  double smax = fmax(fmax(fabs(lml), fabs(lpl)), fmax(fabs(lmr), fabs(lpr)));
-  // The largest speed through the face, back in the frame.
-  double amax = fmax(
-    fmax(fabs(lenr * lml - sg), fabs(lenr * lpl - sg)),
-    fmax(fabs(lenr * lmr - sg), fabs(lenr * lpr - sg))
-  );
-  double sl = (-amax + sg) / lenr, sr = (amax + sg) / lenr;
-  double fsl[9], fsr[9];
-  gkyl_sr_mhd_frame_flux(sd.chf, sd.qls, &sd.pls, fsl);
-  gkyl_sr_mhd_frame_flux(sd.chf, sd.qrs, &sd.prs, fsr);
-  gkyl_sr_mhd_frame_two_waves(face, 2, sl, sr, &sd, fsl, fsr, &waves[9], &s[1], amdq, apdq);
+GKYL_CU_DH static inline double
+gkyl_sr_mhd_frame_waves_hlld(
+  enum gkyl_wv_mhd_div_constraint divb, const struct sr_euler_eos *eos, double ch, const double *ql,
+  const double *qr, double *waves, double *s
+)
+{
+  struct gkyl_sr_mhd_riemann_sides sd;
+  gkyl_sr_mhd_frame_riemann_sides(divb, eos, ch, ql, qr, &sd);
+  double smax = gkyl_sr_mhd_frame_sides_mhd_waves_hlld(&sd, eos, &waves[9], &s[1]);
+  gkyl_sr_mhd_frame_sides_div_waves_flat(&sd, 5, ql, qr, waves, s);
+  return smax;
+}
+
+GKYL_CU_DH static inline double
+gkyl_sr_mhd_frame_waves_hll(
+  enum gkyl_wv_mhd_div_constraint divb, const struct sr_euler_eos *eos, double ch, const double *ql,
+  const double *qr, double *waves, double *s
+)
+{
+  struct gkyl_sr_mhd_riemann_sides sd;
+  gkyl_sr_mhd_frame_riemann_sides(divb, eos, ch, ql, qr, &sd);
+  double smax = gkyl_sr_mhd_frame_sides_mhd_waves_hll(&sd, &waves[9], &s[1]);
+  gkyl_sr_mhd_frame_sides_div_waves_flat(&sd, 2, ql, qr, waves, s);
+  return smax;
+}
+
+GKYL_CU_DH static inline double
+gkyl_sr_mhd_frame_waves_lax(
+  enum gkyl_wv_mhd_div_constraint divb, const struct sr_euler_eos *eos, double ch, const double *ql,
+  const double *qr, double *waves, double *s
+)
+{
+  struct gkyl_sr_mhd_riemann_sides sd;
+  struct gkyl_sr_mhd_face flat = gkyl_sr_mhd_frame_face_flat();
+  gkyl_sr_mhd_frame_riemann_sides(divb, eos, ch, ql, qr, &sd);
+  double smax = gkyl_sr_mhd_frame_sides_mhd_waves_lax(&sd, &flat, &waves[9], &s[1]);
+  gkyl_sr_mhd_frame_sides_div_waves_flat(&sd, 2, ql, qr, waves, s);
   return smax;
 }
 
 /**
- * Waves, speeds and fluctuations of a Riemann solver between two states. The primitive variables of
- * each state are recovered once. The first wave and the last are those of the divergence scheme:
- * from the left state to its decoupled state with speed -c_h (GLM) or 0, and from the right
- * decoupled state to the right state with speed c_h (GLM) or 0; their fluctuations are
- * F(q_l*) - F(q_l) and F(q_r) - F(q_r*). The MHD waves between the decoupled states are in
- * between:
+ * Waves and speeds of a Riemann solver between two states of flat space. The primitive variables
+ * of each state are recovered once. Every wave obeys the jump conditions with its speed, so that
+ * the fluctuations are those of gkyl_sr_mhd_frame_qfluct_speeds and sum to F(q_r) - F(q_l); a
+ * solver on a mapped grid scales the speeds by the area of the face. The first wave and the last
+ * are those of the divergence scheme (gkyl_sr_mhd_frame_sides_div_waves_flat), between each state
+ * and its decoupled state, with speeds -+c_h (GLM) or 0. The MHD waves between the decoupled states
+ * are in between:
  * - Lax: two waves at -+alpha, alpha the largest |fast speed| of the two states;
  * - HLL: two waves at the smallest and largest fast speeds of the two states (Davis);
- * - HLLD: the five waves of gkyl_sr_mhd_hlld_waves between the Davis speeds, its left-going
- *   fluctuation from the waves and the right-going one the rest of the jump of the flux; where its
- *   solution is rejected, HLL in the first and the last of the five places (the others empty);
+ * - HLLD: the five waves of gkyl_sr_mhd_hlld_waves between the Davis speeds; where its solution is
+ *   rejected, HLL in the first and the last of the five places (the others empty);
  * - Roe: the 7 characteristic waves at the average of the primitive variables (rho, p, u, B_t)
- *   of the decoupled states, the q-waves amp_k r_k of the jump of the state, and fluctuations of
- *   the projection of the jump of the flux on the same eigenvectors, split by the sign of the
- *   speed (so that they sum to the jump of the flux, without a Roe matrix).
- * The fluctuations sum to the jump of the flux (F(q_r) - F(q_l)) and the waves to the jump of the
- * state (the Roe waves to the round-off of the solve with the eigenvectors). Through a face of a
- * spacetime the flux is that of gkyl_sr_mhd_frame_face_flux and the fluctuations are those of the
- * speeds through the face, lenr s - shift: HLL and HLLD are the same in both speeds, Lax takes the
- * largest speed through the face, Roe and HLLD split by its sign and so do the two divergence waves
- * (the jumps between the states and their decoupled states). The returned speeds are in the frame
- * of the face.
+ *   of the decoupled states, the q-waves amp_k r_k of the jump of the state.
+ * The two fast waves of HLLD and of Roe take the rest of the jumps of the state and of the flux
+ * (gkyl_sr_mhd_frame_sides_close). The MHD waves sum to the jump of the decoupled states.
+ *
+ * @param rp_type Riemann solver.
+ * @param divb Divergence scheme (GLM or none).
+ * @param eos Equation of state.
+ * @param ch Speed of the GLM correction.
+ * @param ql Left state in the frame.
+ * @param qr Right state in the frame.
+ * @param waves On output, the waves (gkyl_sr_mhd_frame_num_waves of them, 9 components each).
+ * @param s On output, their speeds.
+ * @return Largest absolute speed of the MHD waves.
+ */
+GKYL_CU_DH static inline double
+gkyl_sr_mhd_frame_waves(
+  enum gkyl_wv_sr_mhd_rp rp_type, enum gkyl_wv_mhd_div_constraint divb,
+  const struct sr_euler_eos *eos, double ch, const double *ql, const double *qr, double *waves,
+  double *s
+)
+{
+  switch (rp_type) {
+    case WV_SR_MHD_RP_ROE:
+      return gkyl_sr_mhd_frame_waves_roe(divb, eos, ch, ql, qr, waves, s);
+    case WV_SR_MHD_RP_HLLD:
+      return gkyl_sr_mhd_frame_waves_hlld(divb, eos, ch, ql, qr, waves, s);
+    case WV_SR_MHD_RP_HLL:
+      return gkyl_sr_mhd_frame_waves_hll(divb, eos, ch, ql, qr, waves, s);
+    default:
+      return gkyl_sr_mhd_frame_waves_lax(divb, eos, ch, ql, qr, waves, s);
+  }
+}
+
+/**
+ * Fluctuations of waves that obey the jump conditions with their speeds: amdq = sum min(s, 0) W,
+ * apdq = sum max(s, 0) W.
+ *
+ * @param num_waves Number of waves.
+ * @param waves Waves (9 components each).
+ * @param s Their speeds (through the face).
+ * @param amdq On output, the left-going fluctuation.
+ * @param apdq On output, the right-going fluctuation.
+ */
+GKYL_CU_DH static inline void
+gkyl_sr_mhd_frame_qfluct_speeds(
+  int num_waves, const double *waves, const double *s, double *amdq, double *apdq
+)
+{
+  for (int i = 0; i < 9; ++i) {
+    amdq[i] = apdq[i] = 0.0;
+  }
+  for (int k = 0; k < num_waves; ++k) {
+    double sm = fmin(s[k], 0.0), sp = fmax(s[k], 0.0);
+    for (int i = 0; i < 9; ++i) {
+      amdq[i] += sm * waves[9 * k + i];
+      apdq[i] += sp * waves[9 * k + i];
+    }
+  }
+}
+
+// Waves and speeds (in the frame of the face) of each Riemann solver between two states through a
+// face of a spacetime (see gkyl_sr_mhd_frame_face_waves, which documents the arguments).
+
+GKYL_CU_DH static inline double
+gkyl_sr_mhd_frame_face_waves_roe(
+  enum gkyl_wv_mhd_div_constraint divb, const struct sr_euler_eos *eos, double ch,
+  const struct gkyl_sr_mhd_face *face, const double *ql, const double *qr, double *waves, double *s
+)
+{
+  struct gkyl_sr_mhd_riemann_sides sd;
+  gkyl_sr_mhd_frame_riemann_sides(divb, eos, ch, ql, qr, &sd);
+  double smax = gkyl_sr_mhd_frame_sides_mhd_waves_roe(&sd, eos, &waves[9], &s[1]);
+  gkyl_sr_mhd_frame_sides_div_waves(&sd, 7, ql, qr, waves, s);
+  return smax;
+}
+
+GKYL_CU_DH static inline double
+gkyl_sr_mhd_frame_face_waves_hlld(
+  enum gkyl_wv_mhd_div_constraint divb, const struct sr_euler_eos *eos, double ch,
+  const struct gkyl_sr_mhd_face *face, const double *ql, const double *qr, double *waves, double *s
+)
+{
+  struct gkyl_sr_mhd_riemann_sides sd;
+  gkyl_sr_mhd_frame_riemann_sides(divb, eos, ch, ql, qr, &sd);
+  double smax = gkyl_sr_mhd_frame_sides_mhd_waves_hlld(&sd, eos, &waves[9], &s[1]);
+  gkyl_sr_mhd_frame_sides_div_waves(&sd, 5, ql, qr, waves, s);
+  return smax;
+}
+
+GKYL_CU_DH static inline double
+gkyl_sr_mhd_frame_face_waves_hll(
+  enum gkyl_wv_mhd_div_constraint divb, const struct sr_euler_eos *eos, double ch,
+  const struct gkyl_sr_mhd_face *face, const double *ql, const double *qr, double *waves, double *s
+)
+{
+  struct gkyl_sr_mhd_riemann_sides sd;
+  gkyl_sr_mhd_frame_riemann_sides(divb, eos, ch, ql, qr, &sd);
+  double smax = gkyl_sr_mhd_frame_sides_mhd_waves_hll(&sd, &waves[9], &s[1]);
+  gkyl_sr_mhd_frame_sides_div_waves(&sd, 2, ql, qr, waves, s);
+  return smax;
+}
+
+GKYL_CU_DH static inline double
+gkyl_sr_mhd_frame_face_waves_lax(
+  enum gkyl_wv_mhd_div_constraint divb, const struct sr_euler_eos *eos, double ch,
+  const struct gkyl_sr_mhd_face *face, const double *ql, const double *qr, double *waves, double *s
+)
+{
+  struct gkyl_sr_mhd_riemann_sides sd;
+  gkyl_sr_mhd_frame_riemann_sides(divb, eos, ch, ql, qr, &sd);
+  double smax = gkyl_sr_mhd_frame_sides_mhd_waves_lax(&sd, face, &waves[9], &s[1]);
+  gkyl_sr_mhd_frame_sides_div_waves(&sd, 2, ql, qr, waves, s);
+  return smax;
+}
+
+/**
+ * Waves and speeds of a Riemann solver between two states through a face of a spacetime, where a
+ * speed s of the frame crosses the face at lenr s - shift and the flux is that of
+ * gkyl_sr_mhd_frame_face_flux. The MHD waves are those of gkyl_sr_mhd_frame_waves (Lax with the
+ * largest speed through the face); they obey the jump conditions in the frame and so through the
+ * face. The two divergence waves are the jumps of the state (gkyl_sr_mhd_frame_sides_div_waves):
+ * the form of flat space would divide by a speed through the face that changes sign with the
+ * shift, so with GLM their fluctuations are jumps of the flux
+ * (gkyl_sr_mhd_frame_face_qfluct_glm). The waves sum to the jump of the state.
  *
  * @param rp_type Riemann solver.
  * @param divb Divergence scheme (GLM or none).
@@ -1893,37 +2083,97 @@ gkyl_sr_mhd_frame_riemann_lax(
  * @param ql Left state in the frame.
  * @param qr Right state in the frame.
  * @param waves On output, the waves (gkyl_sr_mhd_frame_num_waves of them, 9 components each).
- * @param s On output, their speeds.
- * @param amdq On output, the left-going fluctuation.
- * @param apdq On output, the right-going fluctuation.
+ * @param s On output, their speeds in the frame.
  * @return Largest absolute speed of the MHD waves in the frame.
  */
 GKYL_CU_DH static inline double
-gkyl_sr_mhd_frame_riemann(
+gkyl_sr_mhd_frame_face_waves(
   enum gkyl_wv_sr_mhd_rp rp_type, enum gkyl_wv_mhd_div_constraint divb,
   const struct sr_euler_eos *eos, double ch, const struct gkyl_sr_mhd_face *face, const double *ql,
-  const double *qr, double *waves, double *s, double *amdq, double *apdq
+  const double *qr, double *waves, double *s
 )
 {
   switch (rp_type) {
     case WV_SR_MHD_RP_ROE:
-      return gkyl_sr_mhd_frame_riemann_roe(divb, eos, ch, face, ql, qr, waves, s, amdq, apdq);
+      return gkyl_sr_mhd_frame_face_waves_roe(divb, eos, ch, face, ql, qr, waves, s);
     case WV_SR_MHD_RP_HLLD:
-      return gkyl_sr_mhd_frame_riemann_hlld(divb, eos, ch, face, ql, qr, waves, s, amdq, apdq);
+      return gkyl_sr_mhd_frame_face_waves_hlld(divb, eos, ch, face, ql, qr, waves, s);
     case WV_SR_MHD_RP_HLL:
-      return gkyl_sr_mhd_frame_riemann_hll(divb, eos, ch, face, ql, qr, waves, s, amdq, apdq);
+      return gkyl_sr_mhd_frame_face_waves_hll(divb, eos, ch, face, ql, qr, waves, s);
     default:
-      return gkyl_sr_mhd_frame_riemann_lax(divb, eos, ch, face, ql, qr, waves, s, amdq, apdq);
+      return gkyl_sr_mhd_frame_face_waves_lax(divb, eos, ch, face, ql, qr, waves, s);
   }
 }
 
 /**
- * Waves, speeds and fluctuations of the local Lax flux of the full system between two states, the
- * low-order flux of gkyl_wave_prop (two waves; the positivity fallback and force_low_order_flux):
- * the jump of the state is split as W_-+ = (dq -+ dF/alpha)/2, with dF the jump of the flux through
- * the face (gkyl_sr_mhd_frame_face_flux) and alpha the largest speed through the face of the fast
- * waves of the two states and, with GLM, of the divergence waves (lenr c_h + |shift|). The
- * fluctuations, -+alpha W_-+, sum to dF. B_n and psi take the same dissipation as the other
+ * Fluctuations through a face of the two divergence waves of GLM from the sides of the Riemann
+ * problem: F(q_l*) - F(q_l) and F(q_r) - F(q_r*) with the flux through the face, each on the side
+ * of its speed through the face (in flat space the left one to the left and the right one to the
+ * right).
+ *
+ * @param sd Sides of the Riemann problem.
+ * @param face Geometry of the face.
+ * @param ql Left state in the frame.
+ * @param qr Right state in the frame.
+ * @param amdq Left-going fluctuation, to which that of the two waves is added.
+ * @param apdq Right-going fluctuation, to which that of the two waves is added.
+ */
+GKYL_CU_DH static inline void
+gkyl_sr_mhd_frame_sides_div_fluct(
+  const struct gkyl_sr_mhd_riemann_sides *sd, const struct gkyl_sr_mhd_face *face, const double *ql,
+  const double *qr, double *amdq, double *apdq
+)
+{
+  double lenr = face->lenr, sg = face->shift;
+  double cl = -lenr * sd->chf - sg, cr = lenr * sd->chf - sg;
+  for (int i = 0; i < 9; ++i) {
+    double fwl = lenr * (sd->fls[i] - sd->fl[i]) - sg * (sd->qls[i] - ql[i]);
+    double fwr = lenr * (sd->fr[i] - sd->frs[i]) - sg * (qr[i] - sd->qrs[i]);
+    amdq[i] += (cl <= 0.0 ? fwl : 0.0) + (cr < 0.0 ? fwr : 0.0);
+    apdq[i] += (cl > 0.0 ? fwl : 0.0) + (cr >= 0.0 ? fwr : 0.0);
+  }
+}
+
+/**
+ * Fluctuations through a face of the waves of gkyl_sr_mhd_frame_face_waves with GLM, from the
+ * waves, their speeds through the face and the two states (no Riemann problem is solved; the
+ * primitive variables of the two states are recovered): the speeds times the MHD waves, and the
+ * jumps of the flux of the two divergence waves (gkyl_sr_mhd_frame_sides_div_fluct). They sum to
+ * the jump of the flux through the face, F(q_r) - F(q_l). Without GLM every wave obeys the jump
+ * conditions and the fluctuations are those of gkyl_sr_mhd_frame_qfluct_speeds.
+ *
+ * @param eos Equation of state.
+ * @param ch Speed of the GLM correction.
+ * @param face Geometry of the face.
+ * @param num_waves Number of waves of the Riemann solver, with the two of the divergence scheme.
+ * @param ql Left state in the frame.
+ * @param qr Right state in the frame.
+ * @param waves Waves of gkyl_sr_mhd_frame_face_waves.
+ * @param sf Their speeds through the face, lenr s - shift.
+ * @param amdq On output, the left-going fluctuation.
+ * @param apdq On output, the right-going fluctuation.
+ */
+GKYL_CU_DH static inline void
+gkyl_sr_mhd_frame_face_qfluct_glm(
+  const struct sr_euler_eos *eos, double ch, const struct gkyl_sr_mhd_face *face, int num_waves,
+  const double *ql, const double *qr, const double *waves, const double *sf, double *amdq,
+  double *apdq
+)
+{
+  struct gkyl_sr_mhd_riemann_sides sd;
+  gkyl_sr_mhd_frame_riemann_sides(GKYL_MHD_DIVB_GLM, eos, ch, ql, qr, &sd);
+  gkyl_sr_mhd_frame_qfluct_speeds(num_waves - 2, &waves[9], &sf[1], amdq, apdq);
+  gkyl_sr_mhd_frame_sides_div_fluct(&sd, face, ql, qr, amdq, apdq);
+}
+
+/**
+ * Waves and speeds of the local Lax flux of the full system between two states, the low-order
+ * flux of gkyl_wave_prop (two waves; the positivity fallback and force_low_order_flux): the jump
+ * of the state is split as W_-+ = (dq -+ dF/alpha)/2, with dF the jump of the flux through the face
+ * (gkyl_sr_mhd_frame_face_flux) and alpha the largest speed through the face of the fast waves of
+ * the two states and, with GLM, of the divergence waves (lenr c_h + |shift|). The waves obey the
+ * jump conditions with their speeds through the face, -+alpha: their fluctuations
+ * (gkyl_sr_mhd_frame_qfluct_speeds) sum to dF. B_n and psi take the same dissipation as the other
  * components. The returned speeds are in the frame of the face, (-+alpha + shift)/lenr.
  *
  * @param divb Divergence scheme (GLM or none).
@@ -1934,15 +2184,12 @@ gkyl_sr_mhd_frame_riemann(
  * @param qr Right state in the frame.
  * @param waves On output, 2 waves (9 components each).
  * @param s On output, their speeds.
- * @param amdq On output, the left-going fluctuation.
- * @param apdq On output, the right-going fluctuation.
  * @return Largest absolute speed of the MHD waves in the frame.
  */
 GKYL_CU_DH static inline double
 gkyl_sr_mhd_frame_lax_full(
   enum gkyl_wv_mhd_div_constraint divb, const struct sr_euler_eos *eos, double ch,
-  const struct gkyl_sr_mhd_face *face, const double *ql, const double *qr, double *waves, double *s,
-  double *amdq, double *apdq
+  const struct gkyl_sr_mhd_face *face, const double *ql, const double *qr, double *waves, double *s
 )
 {
   double chf = divb == GKYL_MHD_DIVB_GLM ? ch : 0.0;
@@ -1966,8 +2213,6 @@ gkyl_sr_mhd_frame_lax_full(
     double dq = qr[i] - ql[i], df = fr[i] - fl[i];
     waves[i] = 0.5 * (dq - df * ramax);
     waves[9 + i] = 0.5 * (dq + df * ramax);
-    amdq[i] = 0.5 * (df - amax * dq);
-    apdq[i] = 0.5 * (df + amax * dq);
   }
   s[0] = (-amax + sg) / lenr;
   s[1] = (amax + sg) / lenr;
@@ -1975,8 +2220,109 @@ gkyl_sr_mhd_frame_lax_full(
 }
 
 /**
+ * Numerical flux through a face from the sides of the Riemann problem and the MHD waves of a
+ * solver: the flux of the left state through the face plus the left-going fluctuation, that of the
+ * MHD waves with their speeds through the face and that of the two divergence waves (with GLM the
+ * jumps of the flux, gkyl_sr_mhd_frame_sides_div_fluct; without it their speed, -shift, times the
+ * jump of the state).
+ *
+ * @param sd Sides of the Riemann problem.
+ * @param face Geometry of the face.
+ * @param nb Number of MHD waves.
+ * @param ql Left state in the frame.
+ * @param qr Right state in the frame.
+ * @param wb MHD waves.
+ * @param sb Their speeds in the frame.
+ * @param flux On output, the flux in the frame.
+ * @return Largest absolute speed through the face (with the GLM speeds).
+ */
+GKYL_CU_DH static inline double
+gkyl_sr_mhd_frame_sides_numerical_flux(
+  const struct gkyl_sr_mhd_riemann_sides *sd, const struct gkyl_sr_mhd_face *face, int nb,
+  const double *ql, const double *qr, const double *wb, const double *sb, double *flux
+)
+{
+  double lenr = face->lenr, sg = face->shift;
+  double amdq[9], apdq[9], sf[7];
+  double smax = lenr * sd->chf + fabs(sg);
+  for (int k = 0; k < nb; ++k) {
+    sf[k] = lenr * sb[k] - sg;
+    smax = fmax(smax, fabs(sf[k]));
+  }
+  gkyl_sr_mhd_frame_qfluct_speeds(nb, wb, sf, amdq, apdq);
+  if (sd->chf > 0.0) {
+    gkyl_sr_mhd_frame_sides_div_fluct(sd, face, ql, qr, amdq, apdq);
+  } else {
+    double sm = fmin(-sg, 0.0);
+    for (int i = 0; i < 9; ++i) {
+      amdq[i] += sm * ((sd->qls[i] - ql[i]) + (qr[i] - sd->qrs[i]));
+    }
+  }
+  for (int i = 0; i < 9; ++i) {
+    flux[i] = lenr * sd->fl[i] - sg * ql[i] + amdq[i];
+  }
+  return smax;
+}
+
+// Numerical flux through a face of each Riemann solver (see gkyl_sr_mhd_frame_numerical_flux,
+// which documents the arguments): the primitive variables of each state are recovered once.
+
+GKYL_CU_DH static inline double
+gkyl_sr_mhd_frame_numerical_flux_roe(
+  enum gkyl_wv_mhd_div_constraint divb, const struct sr_euler_eos *eos, double ch,
+  const struct gkyl_sr_mhd_face *face, const double *ql, const double *qr, double *flux
+)
+{
+  double wb[7 * 9], sb[7];
+  struct gkyl_sr_mhd_riemann_sides sd;
+  gkyl_sr_mhd_frame_riemann_sides(divb, eos, ch, ql, qr, &sd);
+  gkyl_sr_mhd_frame_sides_mhd_waves_roe(&sd, eos, wb, sb);
+  return gkyl_sr_mhd_frame_sides_numerical_flux(&sd, face, 7, ql, qr, wb, sb, flux);
+}
+
+GKYL_CU_DH static inline double
+gkyl_sr_mhd_frame_numerical_flux_hlld(
+  enum gkyl_wv_mhd_div_constraint divb, const struct sr_euler_eos *eos, double ch,
+  const struct gkyl_sr_mhd_face *face, const double *ql, const double *qr, double *flux
+)
+{
+  double wb[5 * 9], sb[5];
+  struct gkyl_sr_mhd_riemann_sides sd;
+  gkyl_sr_mhd_frame_riemann_sides(divb, eos, ch, ql, qr, &sd);
+  gkyl_sr_mhd_frame_sides_mhd_waves_hlld(&sd, eos, wb, sb);
+  return gkyl_sr_mhd_frame_sides_numerical_flux(&sd, face, 5, ql, qr, wb, sb, flux);
+}
+
+GKYL_CU_DH static inline double
+gkyl_sr_mhd_frame_numerical_flux_hll(
+  enum gkyl_wv_mhd_div_constraint divb, const struct sr_euler_eos *eos, double ch,
+  const struct gkyl_sr_mhd_face *face, const double *ql, const double *qr, double *flux
+)
+{
+  double wb[2 * 9], sb[2];
+  struct gkyl_sr_mhd_riemann_sides sd;
+  gkyl_sr_mhd_frame_riemann_sides(divb, eos, ch, ql, qr, &sd);
+  gkyl_sr_mhd_frame_sides_mhd_waves_hll(&sd, wb, sb);
+  return gkyl_sr_mhd_frame_sides_numerical_flux(&sd, face, 2, ql, qr, wb, sb, flux);
+}
+
+GKYL_CU_DH static inline double
+gkyl_sr_mhd_frame_numerical_flux_lax(
+  enum gkyl_wv_mhd_div_constraint divb, const struct sr_euler_eos *eos, double ch,
+  const struct gkyl_sr_mhd_face *face, const double *ql, const double *qr, double *flux
+)
+{
+  double wb[2 * 9], sb[2];
+  struct gkyl_sr_mhd_riemann_sides sd;
+  gkyl_sr_mhd_frame_riemann_sides(divb, eos, ch, ql, qr, &sd);
+  gkyl_sr_mhd_frame_sides_mhd_waves_lax(&sd, face, wb, sb);
+  return gkyl_sr_mhd_frame_sides_numerical_flux(&sd, face, 2, ql, qr, wb, sb, flux);
+}
+
+/**
  * Numerical flux through a face of two states in its frame, F(q_l) + amdq with the flux and the
- * fluctuations through the face (gkyl_sr_mhd_frame_riemann).
+ * left-going fluctuation through the face of the waves of gkyl_sr_mhd_frame_face_waves (in flat
+ * space, lenr = 1 and no shift, those of gkyl_sr_mhd_frame_waves to round-off).
  *
  * @param rp_type Riemann solver.
  * @param divb Divergence scheme (GLM or none).
@@ -1995,18 +2341,14 @@ gkyl_sr_mhd_frame_numerical_flux(
   const double *qr, double *flux
 )
 {
-  double waves[9 * 9], s[9], amdq[9], apdq[9];
-  gkyl_sr_mhd_frame_riemann(rp_type, divb, eos, ch, face, ql, qr, waves, s, amdq, apdq);
-  struct gkyl_sr_mhd_prim pl;
-  gkyl_sr_mhd_frame_prim(eos, ql, &pl);
-  gkyl_sr_mhd_frame_face_flux(face, divb == GKYL_MHD_DIVB_GLM ? ch : 0.0, ql, &pl, flux);
-  double smax = 0.0;
-  for (int i = 0; i < 9; ++i) {
-    flux[i] += amdq[i];
+  switch (rp_type) {
+    case WV_SR_MHD_RP_ROE:
+      return gkyl_sr_mhd_frame_numerical_flux_roe(divb, eos, ch, face, ql, qr, flux);
+    case WV_SR_MHD_RP_HLLD:
+      return gkyl_sr_mhd_frame_numerical_flux_hlld(divb, eos, ch, face, ql, qr, flux);
+    case WV_SR_MHD_RP_HLL:
+      return gkyl_sr_mhd_frame_numerical_flux_hll(divb, eos, ch, face, ql, qr, flux);
+    default:
+      return gkyl_sr_mhd_frame_numerical_flux_lax(divb, eos, ch, face, ql, qr, flux);
   }
-  int nw = gkyl_sr_mhd_frame_num_waves(rp_type);
-  for (int k = 0; k < nw; ++k) {
-    smax = fmax(smax, fabs(face->lenr * s[k] - face->shift));
-  }
-  return smax;
 }

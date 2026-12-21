@@ -12,7 +12,7 @@
 // wave field of the cell averages (its component along (-sin(alpha), cos(alpha), 0) plus i B_z) has
 // the amplitude 0.99968 of the initial one and the phase error 7.3e-4 rad (lagging); the L2
 // difference of the wave field from the initial one is 4.3e-3 of its norm, and the density stays
-// uniform to 1.1e-3. Lua twin: moments/luareg/rt_mhd_cp_alfven_2d.lua.
+// uniform to 1.0e-3. Lua twin: moments/luareg/rt_mhd_cp_alfven_2d.lua.
 
 #include <math.h>
 #include <stdio.h>

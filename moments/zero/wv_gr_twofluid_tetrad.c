@@ -2603,12 +2603,14 @@ gkyl_wv_gr_twofluid_tetrad_inew(const struct gkyl_wv_gr_twofluid_tetrad_inp *inp
   gr_twofluid_tetrad->eqn.cons_to_diag = gr_twofluid_tetrad_cons_to_diag;
 
   gr_twofluid_tetrad->eqn.source_func = gr_twofluid_tetrad_source;
+  gr_twofluid_tetrad->eqn.source_step_func = 0;
 
   gr_twofluid_tetrad->eqn.flags = 0;
   GKYL_CLEAR_CU_ALLOC(gr_twofluid_tetrad->eqn.flags);
   gr_twofluid_tetrad->eqn.set_face_geom_func = 0;
   gr_twofluid_tetrad->eqn.flux_func = 0;
   gr_twofluid_tetrad->eqn.lax_limiter_func = 0;
+  gr_twofluid_tetrad->eqn.limiter_weights_func = 0;
   gr_twofluid_tetrad->eqn.ref_count = gkyl_ref_count_init(gkyl_gr_twofluid_tetrad_free);
   gr_twofluid_tetrad->eqn.on_dev =
     &gr_twofluid_tetrad->eqn; // On the CPU, the equation object points to itself.

@@ -57,6 +57,7 @@ wv_sr_ultra_rel_euler_set_cu_dev_ptrs(
 
   sr_ultra_rel_euler->eqn.cons_to_diag = gkyl_default_cons_to_diag;
   sr_ultra_rel_euler->eqn.source_func = gkyl_default_source_func;
+  sr_ultra_rel_euler->eqn.source_step_func = 0;
 }
 
 struct gkyl_wv_eqn *
@@ -82,6 +83,7 @@ gkyl_wv_sr_ultra_rel_euler_cu_dev_inew(const struct gkyl_wv_sr_ultra_rel_euler_i
   sr_ultra_rel_euler->eqn.set_face_geom_func = 0;
   sr_ultra_rel_euler->eqn.flux_func = 0;
   sr_ultra_rel_euler->eqn.lax_limiter_func = 0;
+  sr_ultra_rel_euler->eqn.limiter_weights_func = 0;
   sr_ultra_rel_euler->eqn.ref_count = gkyl_ref_count_init(gkyl_wv_sr_ultra_rel_euler_free);
 
   // copy the host struct to the device struct

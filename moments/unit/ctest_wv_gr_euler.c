@@ -313,24 +313,28 @@ test_lax_limiter(void)
   TEST_CHECK(hllc->lax_limiter_func == 0 && hll->lax_limiter_func == 0);
   TEST_CHECK(lax->lax_limiter_func != 0);
 
-  // Jumps across the face and across its neighbours: D at an extremum on the lower side (factor
-  // 0); the momentum with projections 0.5 and 2 on its jump (factor 0.5), although its
-  // components taken one by one have ratios of both signs; tau with equal jumps (factor 1).
-  double jump[5] = {1.0, 3.0, 4.0, 0.0, 2.0};
-  double jumpl[5] = {-0.5, 4.0, 0.125, 7.0, 2.0};
-  double jumpr[5] = {2.0, 6.0, 8.0, -1.0, 2.0};
-  double waves[10], ref[10];
-  for (int i = 0; i < 5; ++i) {
-    waves[i] = 0.3 * jump[i] + 0.1 * (i + 1);
-    waves[5 + i] = jump[i] - waves[i];
-    ref[i] = waves[i];
-    ref[5 + i] = waves[5 + i];
+  // Waves of the face and of its two neighbours. D: the waves of the lower face are -0.5 times
+  // those of the face (factor 0). Momentum: the waves of the lower face are 0.5 times those of
+  // the face plus a part with no projection on them, those of the upper face twice those of the
+  // face (factor 0.5). tau: the two waves cancel (no jump of the state); the waves of the lower
+  // face are 0.25 times those of the face and those of the upper face equal them (factor 0.25).
+  double waves[10] = {0.4, 1.0, 2.0, 0.0, -0.7, 0.6, 0.0, 1.0, 2.0, 0.7};
+  double orth[10] = {0.0, 2.0, -1.0, 0.0, 0.0, 0.0, 0.0, 2.0, -1.0, 0.0};
+  double fac_l[5] = {-0.5, 0.5, 0.5, 0.5, 0.25}, fac_r[5] = {2.0, 2.0, 2.0, 2.0, 1.0};
+  double wavesl[10], wavesr[10], out[10];
+  for (int w = 0; w < 2; ++w) {
+    for (int i = 0; i < 5; ++i) {
+      wavesl[5 * w + i] = fac_l[i] * waves[5 * w + i] + orth[5 * w + i];
+      wavesr[5 * w + i] = fac_r[i] * waves[5 * w + i];
+    }
   }
-  lax->lax_limiter_func(lax, minmod_limiter, 0, jumpl, jump, jumpr, waves);
-  double fac[5] = {0.0, 0.5, 0.5, 0.5, 1.0};
-  for (int i = 0; i < 5; ++i) {
-    TEST_CHECK(fabs(waves[i] - fac[i] * ref[i]) < 1.0e-15);
-    TEST_CHECK(fabs(waves[5 + i] - fac[i] * ref[5 + i]) < 1.0e-15);
+  lax->lax_limiter_func(lax, minmod_limiter, 0, wavesl, waves, wavesr, out);
+  double fac[5] = {0.0, 0.5, 0.5, 0.5, 0.25};
+  for (int w = 0; w < 2; ++w) {
+    for (int i = 0; i < 5; ++i) {
+      TEST_CHECK(fabs(out[5 * w + i] - fac[i] * waves[5 * w + i]) < 1.0e-15);
+      TEST_MSG("wave %d component %d", w, i);
+    }
   }
 
   gkyl_wv_eqn_release(hllc);

@@ -157,3 +157,13 @@ double gkyl_wv_mhd_glm_alpha(const struct gkyl_wv_eqn *eqn);
  * @param glm_ch c_h.
  */
 void gkyl_wv_mhd_set_glm_ch(struct gkyl_wv_eqn *eqn, double glm_ch);
+
+/**
+ * Set the length of the damping of the correction potential of GLM, the smallest cell spacing of
+ * the solver, on the host and (for an object on the device) on the device: the source of the
+ * equation object damps psi at the rate alpha c_h / dx_damp (no damping before it is set).
+ *
+ * @param eqn MHD equation object (Newtonian, SR or GR).
+ * @param dx_damp Smallest cell spacing.
+ */
+void gkyl_wv_mhd_set_glm_dx_damp(struct gkyl_wv_eqn *eqn, double dx_damp);

@@ -22,6 +22,12 @@ typedef void (*wave_prop_geom_flux_update_t)(
   const struct gkyl_wave_cell_geom *cg_up, double dtdx, const double *qin, double *qout
 );
 
+// Function pointer type for the limiter of the waves of the faces lower to upper of a 1D slice.
+typedef void (*wave_prop_limit_waves_t)(
+  const struct gkyl_wave_prop *wv, int mwaves, const struct gkyl_range *slice_range, int lower,
+  int upper, struct gkyl_array *waves, const struct gkyl_array *speed
+);
+
 struct gkyl_wave_prop {
   struct gkyl_rect_grid grid; // grid object
   int ndim; // number of dimensions
@@ -35,6 +41,13 @@ struct gkyl_wave_prop {
   bool check_inv_domain; // flag to indicate if invariant domains are checked
 
   enum gkyl_wave_split_type split_type; // type of splitting to use
+
+  // Limiter of the waves: wave by wave with the plain scalar product of two waves, wave by wave
+  // with the weights of the equation in the product, or jointly by the equation (a Lax flux).
+  wave_prop_limit_waves_t limit_waves;
+  // Weights of the components of the state in the scalar product of two waves (those of the
+  // equation, or 1).
+  double *limiter_weights;
 
   struct gkyl_wave_geom *geom; // geometry object
   struct gkyl_comm *comm; // communcator
@@ -173,70 +186,6 @@ limiter_function(double r, enum gkyl_wave_limiter limiter)
   return theta;
 }
 
-gkyl_wave_prop *
-gkyl_wave_prop_new(const struct gkyl_wave_prop_inp *winp)
-{
-  gkyl_wave_prop *up = gkyl_malloc(sizeof(*up));
-
-  up->grid = *(winp->grid);
-  up->ndim = up->grid.ndim;
-
-  up->num_up_dirs = winp->num_up_dirs;
-  for (int i = 0; i < winp->num_up_dirs; ++i) {
-    up->update_dirs[i] = winp->update_dirs[i];
-  }
-
-  up->limiter = winp->limiter == 0 ? GKYL_MONOTONIZED_CENTERED : winp->limiter;
-  up->cfl = winp->cfl;
-  up->equation = gkyl_wv_eqn_acquire(winp->equation);
-  // An equation that takes the geometry of the face must also give its flux.
-  assert(!winp->equation->set_face_geom_func == !winp->equation->flux_func);
-  up->set_face_geom = winp->equation->set_face_geom_func ? winp->equation->set_face_geom_func :
-                                                           wave_prop_set_face_geom_none;
-  up->geom_flux_update = winp->equation->flux_func ? wave_prop_geom_flux_update :
-                                                     wave_prop_geom_flux_update_none;
-  up->masked_update_fac = winp->equation->flux_func ? 0.0 : 1.0;
-
-  if (winp->comm) {
-    up->comm = gkyl_comm_acquire(winp->comm);
-  } else {
-    up->comm = gkyl_null_comm_inew(&(struct gkyl_null_comm_inp){});
-  }
-
-  up->force_low_order_flux = winp->force_low_order_flux;
-  up->check_inv_domain = winp->check_inv_domain;
-
-  up->split_type = winp->split_type;
-
-  int nghost[3] = {2, 2, 2};
-  struct gkyl_range range, ext_range;
-  gkyl_create_grid_ranges(&up->grid, nghost, &ext_range, &range);
-
-  int max_1d = 0;
-  for (int d = 0; d < ext_range.ndim; ++d) {
-    int shape = gkyl_range_shape(&ext_range, d);
-    max_1d = max_1d > shape ? max_1d : shape;
-  }
-
-  // allocate memory to store 1D slices of waves, speeds and
-  // second-order correction flux
-  int meqn = winp->equation->num_equations, mwaves = winp->equation->num_waves;
-  up->waves = gkyl_array_new(GKYL_DOUBLE, meqn * mwaves, max_1d);
-  up->apdq = gkyl_array_new(GKYL_DOUBLE, meqn, max_1d);
-  up->amdq = gkyl_array_new(GKYL_DOUBLE, meqn, max_1d);
-  up->speeds = gkyl_array_new(GKYL_DOUBLE, mwaves, max_1d);
-  up->flux2 = gkyl_array_new(GKYL_DOUBLE, meqn, max_1d);
-
-  up->redo_fluct = gkyl_array_new(GKYL_DOUBLE, meqn, max_1d);
-
-  up->geom = gkyl_wave_geom_acquire(winp->geom);
-
-  up->n_calls = up->n_bad_advance_calls = 0;
-  up->n_bad_cells = up->n_max_bad_cells = 0;
-
-  return up;
-}
-
 // some helper functions
 
 static inline void
@@ -282,6 +231,20 @@ wave_dot_prod(int meqn, const double *GKYL_RESTRICT wa, const double *GKYL_RESTR
   double dot = 0.0;
   for (int i = 0; i < meqn; ++i) {
     dot += wa[i] * wb[i];
+  }
+  return dot;
+}
+
+// Scalar product of two waves with the weights wgt of the components.
+static inline double
+wave_dot_prod_weighted(
+  int meqn, const double *GKYL_RESTRICT wgt, const double *GKYL_RESTRICT wa,
+  const double *GKYL_RESTRICT wb
+)
+{
+  double dot = 0.0;
+  for (int i = 0; i < meqn; ++i) {
+    dot += wgt[i] * wa[i] * wb[i];
   }
   return dot;
 }
@@ -340,6 +303,32 @@ wave_prop_limiter(double r, int type)
   return limiter_function(r, type);
 }
 
+// The waves are those of a Lax flux: the equation limits them jointly from the waves of the two
+// neighbouring faces before those are limited (wl holds the waves of the lower face as the solver
+// gave them, wc those of the face).
+static void
+limit_waves_lax(
+  const gkyl_wave_prop *wv, int mwaves, const struct gkyl_range *slice_range, int lower, int upper,
+  struct gkyl_array *waves, const struct gkyl_array *speed
+)
+{
+  int meqn = wv->equation->num_equations;
+  double wbuf[2][meqn * mwaves];
+  double *wl = wbuf[0], *wc = wbuf[1];
+  copy_wv_vec(meqn * mwaves, wl, gkyl_array_cfetch(waves, gkyl_ridx(*slice_range, lower - 1)));
+  for (int i = lower; i <= upper; ++i) {
+    double *GKYL_RESTRICT wi = gkyl_array_fetch(waves, gkyl_ridx(*slice_range, i));
+    const double *GKYL_RESTRICT wi1 = gkyl_array_cfetch(waves, gkyl_ridx(*slice_range, i + 1));
+    copy_wv_vec(meqn * mwaves, wc, wi);
+    wv->equation->lax_limiter_func(wv->equation, wave_prop_limiter, wv->limiter, wl, wc, wi1, wi);
+    double *wt = wl;
+    wl = wc;
+    wc = wt;
+  }
+}
+
+// Each wave is limited by the ratio of its scalar product with the same wave of the upwind face
+// to its scalar product with itself.
 static void
 limit_waves(
   const gkyl_wave_prop *wv, int mwaves, const struct gkyl_range *slice_range, int lower, int upper,
@@ -347,40 +336,6 @@ limit_waves(
 )
 {
   int meqn = wv->equation->num_equations;
-
-  if (wv->equation->lax_limiter_func) {
-    // The waves are those of a Lax flux: the equation limits them jointly from the jump of the
-    // state across the face (the sum of the waves) and across the two neighbouring faces.
-    double jumpl[meqn], jump[meqn], jumpr[meqn];
-    const double *wl = gkyl_array_cfetch(waves, gkyl_ridx(*slice_range, lower - 1));
-    const double *wr = gkyl_array_cfetch(waves, gkyl_ridx(*slice_range, lower));
-    for (int c = 0; c < meqn; ++c) {
-      jumpl[c] = wl[c];
-      jump[c] = wr[c];
-      for (int mw = 1; mw < mwaves; ++mw) {
-        jumpl[c] += wl[mw * meqn + c];
-        jump[c] += wr[mw * meqn + c];
-      }
-    }
-    for (int i = lower; i <= upper; ++i) {
-      double *GKYL_RESTRICT wi = gkyl_array_fetch(waves, gkyl_ridx(*slice_range, i));
-      const double *GKYL_RESTRICT wi1 = gkyl_array_cfetch(waves, gkyl_ridx(*slice_range, i + 1));
-      for (int c = 0; c < meqn; ++c) {
-        jumpr[c] = wi1[c];
-        for (int mw = 1; mw < mwaves; ++mw) {
-          jumpr[c] += wi1[mw * meqn + c];
-        }
-      }
-      wv->equation->lax_limiter_func(
-        wv->equation, wave_prop_limiter, wv->limiter, jumpl, jump, jumpr, wi
-      );
-      for (int c = 0; c < meqn; ++c) {
-        jumpl[c] = jump[c];
-        jump[c] = jumpr[c];
-      }
-    }
-    return;
-  }
 
   for (int mw = 0; mw < mwaves; ++mw) {
     const double *wl = gkyl_array_cfetch(waves, gkyl_ridx(*slice_range, lower - 1));
@@ -405,6 +360,118 @@ limit_waves(
       }
     }
   }
+}
+
+// As limit_waves, with the weights of the equation in the scalar products.
+static void
+limit_waves_weighted(
+  const gkyl_wave_prop *wv, int mwaves, const struct gkyl_range *slice_range, int lower, int upper,
+  struct gkyl_array *waves, const struct gkyl_array *speed
+)
+{
+  int meqn = wv->equation->num_equations;
+  const double *wgt = wv->limiter_weights;
+
+  for (int mw = 0; mw < mwaves; ++mw) {
+    const double *wl = gkyl_array_cfetch(waves, gkyl_ridx(*slice_range, lower - 1));
+    const double *wr = gkyl_array_cfetch(waves, gkyl_ridx(*slice_range, lower));
+
+    double dotr = wave_dot_prod_weighted(meqn, wgt, &wl[mw * meqn], &wr[mw * meqn]);
+
+    for (int i = lower; i <= upper; ++i) {
+      double dotl = dotr;
+
+      double *GKYL_RESTRICT wi = gkyl_array_fetch(waves, gkyl_ridx(*slice_range, i));
+      const double *GKYL_RESTRICT wi1 = gkyl_array_cfetch(waves, gkyl_ridx(*slice_range, i + 1));
+
+      double wnorm2 = wave_dot_prod_weighted(meqn, wgt, &wi[mw * meqn], &wi[mw * meqn]);
+      dotr = wave_dot_prod_weighted(meqn, wgt, &wi[mw * meqn], &wi1[mw * meqn]);
+
+      if (wnorm2 > 0) {
+        const double *s = gkyl_array_cfetch(speed, gkyl_ridx(*slice_range, i));
+        double r = s[mw] > 0 ? dotl / wnorm2 : dotr / wnorm2;
+        double theta = limiter_function(r, wv->limiter);
+        wave_rescale(meqn, theta, &wi[mw * meqn]);
+      }
+    }
+  }
+}
+
+gkyl_wave_prop *
+gkyl_wave_prop_new(const struct gkyl_wave_prop_inp *winp)
+{
+  gkyl_wave_prop *up = gkyl_malloc(sizeof(*up));
+
+  up->grid = *(winp->grid);
+  up->ndim = up->grid.ndim;
+
+  up->num_up_dirs = winp->num_up_dirs;
+  for (int i = 0; i < winp->num_up_dirs; ++i) {
+    up->update_dirs[i] = winp->update_dirs[i];
+  }
+
+  up->limiter = winp->limiter == 0 ? GKYL_MONOTONIZED_CENTERED : winp->limiter;
+  up->cfl = winp->cfl;
+  up->equation = gkyl_wv_eqn_acquire(winp->equation);
+  // An equation that takes the geometry of the face must also give its flux.
+  assert(!winp->equation->set_face_geom_func == !winp->equation->flux_func);
+  up->set_face_geom = winp->equation->set_face_geom_func ? winp->equation->set_face_geom_func :
+                                                           wave_prop_set_face_geom_none;
+  up->geom_flux_update = winp->equation->flux_func ? wave_prop_geom_flux_update :
+                                                     wave_prop_geom_flux_update_none;
+  up->masked_update_fac = winp->equation->flux_func ? 0.0 : 1.0;
+
+  if (winp->comm) {
+    up->comm = gkyl_comm_acquire(winp->comm);
+  } else {
+    up->comm = gkyl_null_comm_inew(&(struct gkyl_null_comm_inp){});
+  }
+
+  up->force_low_order_flux = winp->force_low_order_flux;
+  up->check_inv_domain = winp->check_inv_domain;
+
+  up->split_type = winp->split_type;
+
+  int nghost[3] = {2, 2, 2};
+  struct gkyl_range range, ext_range;
+  gkyl_create_grid_ranges(&up->grid, nghost, &ext_range, &range);
+
+  int max_1d = 0;
+  for (int d = 0; d < ext_range.ndim; ++d) {
+    int shape = gkyl_range_shape(&ext_range, d);
+    max_1d = max_1d > shape ? max_1d : shape;
+  }
+
+  // allocate memory to store 1D slices of waves, speeds and
+  // second-order correction flux
+  int meqn = winp->equation->num_equations, mwaves = winp->equation->num_waves;
+  up->waves = gkyl_array_new(GKYL_DOUBLE, meqn * mwaves, max_1d);
+  up->apdq = gkyl_array_new(GKYL_DOUBLE, meqn, max_1d);
+  up->amdq = gkyl_array_new(GKYL_DOUBLE, meqn, max_1d);
+  up->speeds = gkyl_array_new(GKYL_DOUBLE, mwaves, max_1d);
+  up->flux2 = gkyl_array_new(GKYL_DOUBLE, meqn, max_1d);
+
+  up->redo_fluct = gkyl_array_new(GKYL_DOUBLE, meqn, max_1d);
+
+  up->limiter_weights = gkyl_malloc(sizeof(double[meqn]));
+  for (int i = 0; i < meqn; ++i) {
+    up->limiter_weights[i] = 1.0;
+  }
+  up->limit_waves = limit_waves;
+  if (winp->equation->limiter_weights_func) {
+    winp->equation->limiter_weights_func(winp->equation, up->limiter_weights);
+    up->limit_waves = limit_waves_weighted;
+  }
+  if (winp->equation->lax_limiter_func) {
+    up->limit_waves = limit_waves_lax;
+  }
+
+  up->geom = gkyl_wave_geom_acquire(winp->geom);
+
+  up->n_calls = up->n_bad_advance_calls = 0;
+  up->n_bad_cells = up->n_max_bad_cells = 0;
+
+  return up;
 }
 
 // advance method
@@ -623,7 +690,7 @@ gkyl_wave_prop_advance(
 
           // apply limiters to waves for all edges in update range,
           // including edges that are on the range boundary
-          limit_waves(
+          wv->limit_waves(
             wv, mwaves, &slice_range, update_range->lower[dir], update_range->upper[dir] + 1,
             wv->waves, wv->speeds
           );
@@ -832,6 +899,7 @@ gkyl_wave_prop_release(gkyl_wave_prop *up)
   gkyl_array_release(up->speeds);
   gkyl_array_release(up->flux2);
   gkyl_array_release(up->redo_fluct);
+  gkyl_free(up->limiter_weights);
   gkyl_comm_release(up->comm);
 
   gkyl_wave_geom_release(up->geom);

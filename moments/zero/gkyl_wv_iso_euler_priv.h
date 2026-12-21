@@ -389,10 +389,12 @@ iso_euler_set_funcs(struct gkyl_wv_eqn *eqn, enum gkyl_wv_iso_euler_rp rp_type)
   eqn->cons_to_diag = iso_euler_cons_to_diag;
 
   eqn->source_func = iso_euler_source;
+  eqn->source_step_func = 0;
 
   eqn->set_face_geom_func = 0;
   eqn->flux_func = 0;
   eqn->lax_limiter_func = 0;
+  eqn->limiter_weights_func = 0;
 }
 
 /**

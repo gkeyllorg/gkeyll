@@ -507,15 +507,15 @@ vm_fluid_species_mhd_stage_start(
   }
 }
 
-// Damping of psi: the rate alpha c_h/dx_min (gkyl_dg_calc_mhd_vars_glm_source).
+// Source of the equation object: the damping of psi at the rate alpha c_h/dx_min
+// (gkyl_dg_calc_mhd_vars_eqn_source).
 static void
 vm_fluid_species_mhd_rhs_source(
   gkyl_vlasov_app *app, struct vm_fluid_species *f, const struct gkyl_array *fluid,
   struct gkyl_array *rhs
 )
 {
-  double rate = f->glm_alpha * gkyl_wv_mhd_glm_ch(f->equation) / f->glm_dx_min;
-  gkyl_dg_calc_mhd_vars_glm_source(f->calc_mhd_vars, &app->local, rate, fluid, rhs);
+  gkyl_dg_calc_mhd_vars_eqn_source(f->calc_mhd_vars, &app->local, fluid, rhs);
 }
 
 static void
@@ -671,6 +671,7 @@ vm_fluid_species_mhd_init(
   f->glm_ch_adaptive = is_glm && gkyl_wv_mhd_glm_ch_is_adaptive(f->equation);
   f->glm_alpha = is_glm ? gkyl_wv_mhd_glm_alpha(f->equation) : 0.0;
   f->glm_dx_min = vm_fluid_species_dx_min(app);
+  gkyl_wv_mhd_set_glm_dx_damp(f->equation, f->glm_dx_min);
   if (f->glm_alpha > 0.0) {
     f->rhs_eqn_source_func = vm_fluid_species_mhd_rhs_source;
   }

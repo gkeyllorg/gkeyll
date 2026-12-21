@@ -50,6 +50,8 @@ gkyl_wv_maxwell_cu_dev_new(double c, double e_fact, double b_fact)
   maxwell->eqn.set_face_geom_func = 0;
   maxwell->eqn.flux_func = 0;
   maxwell->eqn.lax_limiter_func = 0;
+  maxwell->eqn.limiter_weights_func = 0;
+  maxwell->eqn.source_step_func = 0;
   maxwell->eqn.ref_count = gkyl_ref_count_init(gkyl_wv_maxwell_free);
 
   // copy the host struct to device struct

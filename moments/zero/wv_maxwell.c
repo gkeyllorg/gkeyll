@@ -120,12 +120,14 @@ gkyl_wv_maxwell_inew(const struct gkyl_wv_maxwell_inp *inp)
   maxwell->eqn.cons_to_diag = maxwell_cons_to_diag;
 
   maxwell->eqn.source_func = maxwell_source;
+  maxwell->eqn.source_step_func = 0;
 
   maxwell->eqn.flags = 0;
   GKYL_CLEAR_CU_ALLOC(maxwell->eqn.flags);
   maxwell->eqn.set_face_geom_func = 0;
   maxwell->eqn.flux_func = 0;
   maxwell->eqn.lax_limiter_func = 0;
+  maxwell->eqn.limiter_weights_func = 0;
   maxwell->eqn.ref_count = gkyl_ref_count_init(gkyl_wv_maxwell_free);
   maxwell->eqn.on_dev = &maxwell->eqn; // On the CPU, the equation object points to itself.
 

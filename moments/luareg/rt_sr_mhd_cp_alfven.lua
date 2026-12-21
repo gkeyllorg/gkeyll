@@ -1,0 +1,120 @@
+-- Circularly polarized Alfven wave of finite amplitude along x (the guide field B_0 = 1 along x,
+-- the wave field in the y-z plane), wavelength 1, for special relativistic ideal MHD (ideal gas
+-- with gas_gamma = 4/3; c = 1) with the finite-volume solver, the counterpart of
+-- rt_mhd_cp_alfven.c: an exact nonlinear solution in which the wave field delta B = B_0 rotates
+-- about the guide field, the velocity v = -v_A delta B / B_0 is along the wave field, and the
+-- density and the pressure are uniform; omega = k v_A with v_A^2 = [B_0^2 / (rho h + B^2)] / {[1 +
+-- sqrt(1 - (2 B_0 delta B / (rho h + B^2))^2)] / 2}, B^2 = B_0^2 + delta B^2 (L. Del Zanna, O.
+-- Zanotti, N. Bucciantini and P. Londrillo (2007), "ECHO: a Eulerian conservative high-order scheme
+-- for general relativistic magnetohydrodynamics and magnetodynamics", Astron. Astrophys. 473, 11).
+-- The rest-frame density rho = 1 + m_e / m_i and the pressure p = 1 are the totals of the two
+-- species of vlasov/creg/rt_dg_sr_5m_cp_alfven_mhd_limit_1x.c in the limit of large q_i / m_i, in
+-- which its wave tends to this one: rho h = 5.0005, v_A = 0.38195, Lorentz factor 1.0820. Periodic,
+-- 128 cells, one period, HLLD fluxes, no divergence treatment (B_x is uniform in 1D), cfl_frac
+-- 0.95.
+--
+-- Figures of merit (225 steps): after one period the exact solution is the initial condition. The
+-- wave field of the cell averages (B_y + i B_z) has the amplitude 0.99991 of the initial one and
+-- the phase error 1.6e-3 rad (lagging); the L2 difference of the wave field from the initial one is
+-- 1.6e-3 of its norm, and the lab-frame density stays uniform to round-off. This Lua run matches
+-- the C twin (moments/creg/rt_sr_mhd_cp_alfven.c) to round-off.
+
+local Moments = G0.Moments
+local SrMHD = G0.Moments.Eq.SrMHD
+
+-- Mathematical constants (dimensionless).
+pi = math.pi
+
+-- Physical constants (using normalized code units, c = 1).
+gas_gamma = 4.0 / 3.0 -- Adiabatic index.
+
+rho0 = 1.0 + 1.0 / 1836.2 -- Rest-frame mass density (ions and electrons of the two-fluid counterpart).
+p0 = 2.0 * 0.5 -- Pressure (ions and electrons of the two-fluid counterpart).
+B0 = 1.0 -- Guide magnetic field (along the wave vector).
+pert = 1.0 -- Amplitude of the wave field over the guide field.
+wavelength = 1.0 -- Wavelength.
+
+-- Derived physical quantities (using normalized code units, c = 1).
+k = 2.0 * pi / wavelength -- Wave number.
+enth_fac = gas_gamma / (gas_gamma - 1.0) -- Enthalpy density of the gas: rho + enth_fac p.
+-- Alfven speed of the wave of finite amplitude (L. Del Zanna et al. 2007), the smaller root of
+-- pert^2 B0^2 v^4 - [rho h + B0^2 (1 + pert^2)] v^2 + B0^2 = 0.
+enth_tot = rho0 + enth_fac * p0 + B0 * B0 * (1.0 + pert * pert) -- rho h plus the square of the field.
+amp_fac = 2.0 * pert * B0 * B0 / enth_tot
+v_alf = math.sqrt((B0 * B0 / enth_tot) / (0.5 * (1.0 + math.sqrt(1.0 - amp_fac * amp_fac)))) -- Alfven speed.
+omega = k * v_alf -- Frequency.
+v0 = -v_alf * pert -- Amplitude of the velocity.
+W0 = 1.0 / math.sqrt(1.0 - v0 * v0) -- Lorentz factor.
+
+-- Simulation parameters.
+Nx = 128 -- Cell count (x-direction).
+Lx = wavelength -- Domain size (x-direction).
+cfl_frac = 0.95 -- CFL coefficient.
+
+t_end = 2.0 * pi / omega -- Final simulation time (one period).
+num_frames = 1 -- Number of output frames.
+field_energy_calcs = GKYL_MAX_INT -- Number of times to calculate field energy.
+integrated_mom_calcs = GKYL_MAX_INT -- Number of times to calculate integrated moments.
+dt_failure_tol = 1.0e-4 -- Minimum allowable fraction of initial time-step.
+num_failures_max = 20 -- Maximum allowable number of consecutive small time-steps.
+
+-- Fluid equations: ideal gas, HLLD fluxes, no divergence treatment (B_x is uniform in 1D).
+sr_mhd = SrMHD.new {
+  eos = G0.SrEulerEOS.Ideal,
+  gasGamma = gas_gamma,
+  rpType = G0.SrMHDRP.HLLD,
+  divergenceConstraint = G0.DivB.None,
+  glmAlpha = 0.0
+}
+
+momentApp = Moments.App.new {
+  tEnd = t_end,
+  nFrame = num_frames,
+  fieldEnergyCalcs = field_energy_calcs,
+  integratedMomentCalcs = integrated_mom_calcs,
+  dtFailureTol = dt_failure_tol,
+  numFailuresMax = num_failures_max,
+  lower = { 0.0 },
+  upper = { Lx },
+  cells = { Nx },
+  cflFrac = cfl_frac,
+
+  -- Decomposition for configuration space.
+  decompCuts = { 1 }, -- Cuts in each coodinate direction (x-direction only).
+
+  -- Boundary conditions for configuration space.
+  geometry = Moments.Geometry.new {
+    topology = { -- Kind of the edges of each direction.
+      { lower = G0.Topology.Periodic, upper = G0.Topology.Periodic }, -- x-direction.
+    },
+  },
+
+  -- Fluid.
+  mhd = Moments.Species.new {
+    equation = sr_mhd,
+
+    -- Initial conditions function.
+    init = function (t, xn)
+      local x = xn[1]
+      -- Phase of the wave; the wave field rotates in the y-z plane.
+      local phase = k * x
+      local cos_ph, sin_ph = math.cos(phase), math.sin(phase)
+
+      -- The velocity is along the wave field.
+      local u_amp = W0 * v0 -- Amplitude of the four-velocity.
+      local ux = 0.0 -- Four-velocity (x-direction).
+      local uy = u_amp * cos_ph -- Four-velocity (y-direction).
+      local uz = u_amp * sin_ph -- Four-velocity (z-direction).
+      -- Magnetic field (lab frame): the guide field and the wave field.
+      local Bx = B0
+      local By = pert * B0 * cos_ph
+      local Bz = pert * B0 * sin_ph
+
+      -- D, S, tau, B and the correction potential.
+      return SrMHD.consVars(sr_mhd, rho0, p0 / rho0, ux, uy, uz, Bx, By, Bz, 0.0)
+    end,
+  },
+}
+
+-- Run application.
+momentApp:run()

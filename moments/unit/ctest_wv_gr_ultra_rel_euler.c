@@ -554,26 +554,33 @@ test_lax_limiter(void)
   );
   TEST_CHECK(lax->lax_limiter_func != 0);
 
-  // Jumps across the face and across its neighbours. First set: E at an extremum on the lower
-  // side (factor 0); the momentum with projections 0.5 and 2 on its jump (factor 0.5), although
-  // its components taken one by one have ratios of both signs. Second set: E with equal jumps
-  // (factor 1); the momentum turned against its jump on the upper side (factor 0).
-  double jump[4] = {1.0, 3.0, 4.0, 0.0};
-  double jumpl[2][4] = {{-0.5, 4.0, 0.125, 7.0}, {1.0, 6.0, 8.0, 2.0}};
-  double jumpr[2][4] = {{2.0, 6.0, 8.0, -1.0}, {1.0, -4.0, 2.0, 5.0}};
-  double fac[2][4] = {{0.0, 0.5, 0.5, 0.5}, {1.0, 0.0, 0.0, 0.0}};
+  // Waves of the face and of its two neighbours. First set: the waves of E of the lower face are
+  // -0.5 times those of the face (factor 0); the waves of the momentum of the lower face are 0.5
+  // times those of the face plus a part with no projection on them, those of the upper face
+  // twice those of the face (factor 0.5). Second set: the two waves of E cancel (no jump of the
+  // state), those of the lower face are 0.25 times them and those of the upper face equal them
+  // (factor 0.25); the waves of the momentum of the upper face are opposite (factor 0).
+  double waves[2][8] = {
+    {0.4, 1.0, 2.0, 0.0, 0.6, 0.0, 1.0, 2.0}, {-0.7, 1.0, 2.0, 0.0, 0.7, 0.0, 1.0, 2.0}
+  };
+  double orth[8] = {0.0, 2.0, -1.0, 0.0, 0.0, 0.0, 2.0, -1.0};
+  double fac_l[2][4] = {{-0.5, 0.5, 0.5, 0.5}, {0.25, 1.0, 1.0, 1.0}};
+  double fac_r[2][4] = {{2.0, 2.0, 2.0, 2.0}, {1.0, -1.0, -1.0, -1.0}};
+  double fac[2][4] = {{0.0, 0.5, 0.5, 0.5}, {0.25, 0.0, 0.0, 0.0}};
   for (int c = 0; c < 2; ++c) {
-    double waves[8], ref[8];
-    for (int i = 0; i < 4; ++i) {
-      waves[i] = 0.3 * jump[i] + 0.1 * (i + 1);
-      waves[4 + i] = jump[i] - waves[i];
-      ref[i] = waves[i];
-      ref[4 + i] = waves[4 + i];
+    double wavesl[8], wavesr[8], out[8];
+    for (int w = 0; w < 2; ++w) {
+      for (int i = 0; i < 4; ++i) {
+        wavesl[4 * w + i] = fac_l[c][i] * waves[c][4 * w + i] + orth[4 * w + i];
+        wavesr[4 * w + i] = fac_r[c][i] * waves[c][4 * w + i];
+      }
     }
-    lax->lax_limiter_func(lax, minmod_limiter, 0, jumpl[c], jump, jumpr[c], waves);
-    for (int i = 0; i < 4; ++i) {
-      TEST_CHECK(fabs(waves[i] - fac[c][i] * ref[i]) < 1.0e-15);
-      TEST_CHECK(fabs(waves[4 + i] - fac[c][i] * ref[4 + i]) < 1.0e-15);
+    lax->lax_limiter_func(lax, minmod_limiter, 0, wavesl, waves[c], wavesr, out);
+    for (int w = 0; w < 2; ++w) {
+      for (int i = 0; i < 4; ++i) {
+        TEST_CHECK(fabs(out[4 * w + i] - fac[c][i] * waves[c][4 * w + i]) < 1.0e-15);
+        TEST_MSG("set %d wave %d component %d", c, w, i);
+      }
     }
   }
 

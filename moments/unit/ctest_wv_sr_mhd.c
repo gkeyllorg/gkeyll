@@ -60,7 +60,7 @@ test_ctor(void)
   gkyl_wv_eqn_release(eqn);
 }
 
-// The waves and fluctuations of the object are those of gkyl_sr_mhd_frame_riemann, the low-order
+// The waves and fluctuations of the object are those of gkyl_sr_mhd_frame_waves, the low-order
 // flux is the local Lax flux of the full system in two waves (the contract of gkyl_wave_prop: the
 // others are not written), and the returned speed is the largest MHD speed (not c_h).
 static void
@@ -88,11 +88,10 @@ test_waves(void)
   double waves_ref[81], s_ref[9], amdq_ref[9], apdq_ref[9];
   double smax = gkyl_wv_eqn_waves(eqn, GKYL_WV_HIGH_ORDER_FLUX, delta, ql, qr, 1.0, 1.0, waves, s);
   gkyl_wv_eqn_qfluct(eqn, GKYL_WV_HIGH_ORDER_FLUX, ql, qr, 1.0, 1.0, waves, s, amdq, apdq);
-  const struct gkyl_sr_mhd_face flat = gkyl_sr_mhd_frame_face_flat();
-  double smax_ref = gkyl_sr_mhd_frame_riemann(
-    WV_SR_MHD_RP_ROE, GKYL_MHD_DIVB_GLM, &eos, ch, &flat, ql, qr, waves_ref, s_ref, amdq_ref,
-    apdq_ref
+  double smax_ref = gkyl_sr_mhd_frame_waves(
+    WV_SR_MHD_RP_ROE, GKYL_MHD_DIVB_GLM, &eos, ch, ql, qr, waves_ref, s_ref
   );
+  gkyl_sr_mhd_frame_qfluct_speeds(9, waves_ref, s_ref, amdq_ref, apdq_ref);
   // Same code in another translation unit: equal up to the contraction of multiply-adds (and their
   // amplification by the root finders and the solve with the eigenvectors).
   for (int i = 0; i < 81; ++i) {

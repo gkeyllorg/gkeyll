@@ -4,6 +4,7 @@
 // solvers of gkyl_mhd_frame.h, which take the state with its field and psi over sqrt(mu_0)
 // (mhd_frame_units) and whose waves, fluctuations and fluxes return times sqrt(mu_0).
 
+#include <float.h>
 #include <math.h>
 
 #include <gkyl_mhd_frame.h>
@@ -17,6 +18,9 @@ struct wv_mhd_glm {
   enum gkyl_wv_mhd_div_constraint divb; // Divergence scheme.
   double ch; // Speed of the GLM correction.
   double alpha; // Damping of psi.
+  // Length of the damping of psi, the smallest cell spacing of the solver (set by the solver;
+  // DBL_MAX before, no damping): psi decays at the rate alpha ch / dx_damp.
+  double dx_damp;
   bool ch_adaptive; // Whether the app sets ch each step.
 };
 
@@ -53,8 +57,23 @@ wv_mhd_glm_init(
     .divb = divb,
     .ch = glm_ch,
     .alpha = glm_no_damping ? 0.0 : alpha,
+    .dx_damp = DBL_MAX,
     .ch_adaptive = divb == GKYL_MHD_DIVB_GLM && glm_ch == 0.0,
   };
+}
+
+/**
+ * Damping rate of psi (Mignone & Tzeferacos 2010, eq. 27): alpha c_h / dx_damp with GLM, 0
+ * otherwise.
+ *
+ * @param glm Divergence scheme and GLM parameters.
+ * @return The rate.
+ */
+GKYL_CU_DH static inline double
+wv_mhd_glm_damp_rate(const struct wv_mhd_glm *glm)
+{
+  double ch = glm->divb == GKYL_MHD_DIVB_GLM ? glm->ch : 0.0;
+  return glm->alpha * ch / glm->dx_damp;
 }
 
 /**
@@ -131,11 +150,8 @@ mhd_wave_solver(
   mhd_frame_units(mhd, ql, ql_frame);
   mhd_frame_units(mhd, qr, qr_frame);
   if (type == GKYL_WV_LOW_ORDER_FLUX) {
-    double amdq[9], apdq[9];
     num_waves = 2;
-    smax = gkyl_mhd_frame_lax_full(
-      mhd->gas_gamma, mhd_flux_ch(mhd), ql_frame, qr_frame, waves, s, amdq, apdq
-    );
+    smax = gkyl_mhd_frame_lax_full(mhd->gas_gamma, mhd_flux_ch(mhd), ql_frame, qr_frame, waves, s);
   } else {
     frame_waves(mhd->glm.divb, mhd->gas_gamma, mhd->glm.ch, ql_frame, qr_frame, waves, s);
     smax = fmax(
@@ -149,48 +165,8 @@ mhd_wave_solver(
   return smax;
 }
 
-/**
- * Fluctuations of the waves of mhd_wave_solver.
- *
- * @param eqn MHD equation object.
- * @param num_waves Number of waves of the Riemann solver, with the two of the divergence scheme.
- * @param type Flux type.
- * @param ql Left state in the frame.
- * @param qr Right state in the frame.
- * @param waves Waves.
- * @param s Their speeds.
- * @param amdq On output, the left-going fluctuation.
- * @param apdq On output, the right-going fluctuation.
- */
-GKYL_CU_DH static inline void
-mhd_qfluct_solver(
-  const struct gkyl_wv_eqn *eqn, int num_waves, enum gkyl_wv_flux_type type, const double *ql,
-  const double *qr, const double *waves, const double *s, double *amdq, double *apdq
-)
-{
-  const struct wv_mhd *mhd = container_of(eqn, struct wv_mhd, eqn);
-  double ql_frame[9], qr_frame[9];
-  mhd_frame_units(mhd, ql, ql_frame);
-  mhd_frame_units(mhd, qr, qr_frame);
-  if (type == GKYL_WV_LOW_ORDER_FLUX) {
-    double w[18], sp[2];
-    gkyl_mhd_frame_lax_full(mhd->gas_gamma, mhd_flux_ch(mhd), ql_frame, qr_frame, w, sp, amdq, apdq);
-  } else {
-    double waves_frame[9 * 9];
-    for (int mw = 0; mw < num_waves; ++mw) {
-      mhd_frame_units(mhd, &waves[9 * mw], &waves_frame[9 * mw]);
-    }
-    gkyl_mhd_frame_qfluct_waves(
-      num_waves - 2, mhd->glm.divb, mhd->gas_gamma, mhd->glm.ch, ql_frame, qr_frame, waves_frame, s,
-      amdq, apdq
-    );
-  }
-  gkyl_mhd_frame_scale_field(mhd->sqrt_mu0, amdq, amdq);
-  gkyl_mhd_frame_scale_field(mhd->sqrt_mu0, apdq, apdq);
-}
-
-// Waves, speeds and fluctuations of the Riemann solvers of gkyl_mhd_frame.h. The first-order flux
-// takes the Lax waves of the full system.
+// Waves and speeds of the Riemann solvers of gkyl_mhd_frame.h. The first-order flux takes the Lax
+// waves of the full system.
 
 GKYL_CU_DH static double
 mhd_wave_roe_l(
@@ -199,15 +175,6 @@ mhd_wave_roe_l(
 )
 {
   return mhd_wave_solver(eqn, gkyl_mhd_frame_waves_roe, 9, type, ql, qr, waves, s);
-}
-
-GKYL_CU_DH static void
-mhd_qfluct_roe_l(
-  const struct gkyl_wv_eqn *eqn, enum gkyl_wv_flux_type type, const double *ql, const double *qr,
-  double phil, double phir, const double *waves, const double *s, double *amdq, double *apdq
-)
-{
-  mhd_qfluct_solver(eqn, 9, type, ql, qr, waves, s, amdq, apdq);
 }
 
 GKYL_CU_DH static double
@@ -219,15 +186,6 @@ mhd_wave_hlld_l(
   return mhd_wave_solver(eqn, gkyl_mhd_frame_waves_hlld, 7, type, ql, qr, waves, s);
 }
 
-GKYL_CU_DH static void
-mhd_qfluct_hlld_l(
-  const struct gkyl_wv_eqn *eqn, enum gkyl_wv_flux_type type, const double *ql, const double *qr,
-  double phil, double phir, const double *waves, const double *s, double *amdq, double *apdq
-)
-{
-  mhd_qfluct_solver(eqn, 7, type, ql, qr, waves, s, amdq, apdq);
-}
-
 GKYL_CU_DH static double
 mhd_wave_hll_l(
   const struct gkyl_wv_eqn *eqn, enum gkyl_wv_flux_type type, const double *delta, const double *ql,
@@ -235,15 +193,6 @@ mhd_wave_hll_l(
 )
 {
   return mhd_wave_solver(eqn, gkyl_mhd_frame_waves_hll, 4, type, ql, qr, waves, s);
-}
-
-GKYL_CU_DH static void
-mhd_qfluct_hll_l(
-  const struct gkyl_wv_eqn *eqn, enum gkyl_wv_flux_type type, const double *ql, const double *qr,
-  double phil, double phir, const double *waves, const double *s, double *amdq, double *apdq
-)
-{
-  mhd_qfluct_solver(eqn, 4, type, ql, qr, waves, s, amdq, apdq);
 }
 
 GKYL_CU_DH static double
@@ -255,13 +204,16 @@ mhd_wave_lax_l(
   return mhd_wave_solver(eqn, gkyl_mhd_frame_waves_lax, 4, type, ql, qr, waves, s);
 }
 
+// Fluctuations from the waves and their speeds (those of every solver, and the two waves of the
+// first-order flux).
 GKYL_CU_DH static void
-mhd_qfluct_lax_l(
+mhd_qfluct_l(
   const struct gkyl_wv_eqn *eqn, enum gkyl_wv_flux_type type, const double *ql, const double *qr,
   double phil, double phir, const double *waves, const double *s, double *amdq, double *apdq
 )
 {
-  mhd_qfluct_solver(eqn, 4, type, ql, qr, waves, s, amdq, apdq);
+  int num_waves = type == GKYL_WV_LOW_ORDER_FLUX ? 2 : eqn->num_waves;
+  gkyl_mhd_frame_qfluct_waves(num_waves, waves, s, amdq, apdq);
 }
 
 GKYL_CU_DH static double
@@ -400,11 +352,45 @@ mhd_cons_to_diag(const struct gkyl_wv_eqn *eqn, const double *qin, double *diag)
   diag[11] = q[4] - ke - me - 0.5 * q[8] * q[8];
 }
 
+// Source: the damping of psi of GLM (the mixed correction of Dedner et al. 2002), in the units of
+// gkyl_mhd_frame.h, in which the energy holds psi^2/2 and loses what the damping removes.
 GKYL_CU_DH static inline void
 mhd_source(const struct gkyl_wv_eqn *eqn, const double *qin, double *sout)
 {
+  const struct wv_mhd *mhd = container_of(eqn, struct wv_mhd, eqn);
   for (int i = 0; i < 9; ++i) {
     sout[i] = 0.0;
+  }
+  double psi_rate;
+  gkyl_mhd_frame_glm_source(
+    wv_mhd_glm_damp_rate(&mhd->glm), mhd->rsqrt_mu0 * qin[8], &psi_rate, &sout[4]
+  );
+  sout[8] = mhd->sqrt_mu0 * psi_rate;
+}
+
+// Step of the source: psi decays by exp(-rate dt), and the energy loses what psi loses.
+GKYL_CU_DH static inline void
+mhd_source_step(const struct gkyl_wv_eqn *eqn, double dt, double *q)
+{
+  const struct wv_mhd *mhd = container_of(eqn, struct wv_mhd, eqn);
+  double decay = exp(-wv_mhd_glm_damp_rate(&mhd->glm) * dt);
+  double psi = mhd->rsqrt_mu0 * q[8];
+  gkyl_mhd_frame_glm_damp(decay, &psi, &q[4]);
+  q[8] = mhd->sqrt_mu0 * psi;
+}
+
+// Weights of the scalar product of two waves: 1 for the fluid components and 1/mu_0 for the field
+// and psi, the product of the waves in the units of gkyl_mhd_frame.h.
+GKYL_CU_DH static inline void
+mhd_limiter_weights(const struct gkyl_wv_eqn *eqn, double *weights)
+{
+  const struct wv_mhd *mhd = container_of(eqn, struct wv_mhd, eqn);
+  double rmu0 = mhd->rsqrt_mu0 * mhd->rsqrt_mu0;
+  for (int i = 0; i < 5; ++i) {
+    weights[i] = 1.0;
+  }
+  for (int i = 5; i < 9; ++i) {
+    weights[i] = rmu0;
   }
 }
 
@@ -420,24 +406,21 @@ wv_mhd_set_funcs(struct wv_mhd *mhd)
   switch (mhd->rp_type) {
     case WV_MHD_RP_ROE:
       mhd->eqn.waves_func = mhd_wave_roe_l;
-      mhd->eqn.qfluct_func = mhd_qfluct_roe_l;
       break;
 
     case WV_MHD_RP_HLLD:
       mhd->eqn.waves_func = mhd_wave_hlld_l;
-      mhd->eqn.qfluct_func = mhd_qfluct_hlld_l;
       break;
 
     case WV_MHD_RP_HLL:
       mhd->eqn.waves_func = mhd_wave_hll_l;
-      mhd->eqn.qfluct_func = mhd_qfluct_hll_l;
       break;
 
     case WV_MHD_RP_LAX:
       mhd->eqn.waves_func = mhd_wave_lax_l;
-      mhd->eqn.qfluct_func = mhd_qfluct_lax_l;
       break;
   }
+  mhd->eqn.qfluct_func = mhd_qfluct_l;
   mhd->eqn.ffluct_func = 0; // q-waves only: the waves do not depend on the split type
   mhd->eqn.flux_jump = mhd_flux_jump;
   mhd->eqn.check_inv_func = mhd_check_inv;
@@ -450,7 +433,9 @@ wv_mhd_set_funcs(struct wv_mhd *mhd)
   mhd->eqn.no_slip_bc_func = mhd_no_slip;
   mhd->eqn.cons_to_diag = mhd_cons_to_diag;
   mhd->eqn.source_func = mhd_source;
+  mhd->eqn.source_step_func = mhd_source_step;
   mhd->eqn.set_face_geom_func = 0;
   mhd->eqn.flux_func = 0;
   mhd->eqn.lax_limiter_func = 0;
+  mhd->eqn.limiter_weights_func = mhd_limiter_weights;
 }

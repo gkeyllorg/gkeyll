@@ -767,12 +767,13 @@ gkyl_mhd_frame_lax_waves(
 }
 
 /**
- * Waves, speeds and fluctuations of the local Lax flux of the full system between two states, the
- * low-order flux of gkyl_wave_prop (two waves; the positivity fallback and force_low_order_flux):
- * the jump of the state is split as W_-+ = (dq -+ dF/alpha)/2, with dF the jump of the flux and
- * alpha the largest of |u_n| + c_f of the two states and of ch. The fluctuations, -+alpha W_-+,
- * sum to dF. B_n and psi take the same dissipation as the other components; with ch = 0 (no
- * correction, or the eight-wave scheme) the flux is that of MHD without the Powell source.
+ * Waves and speeds of the local Lax flux of the full system between two states, the low-order flux
+ * of gkyl_wave_prop (two waves; the positivity fallback and force_low_order_flux): the jump of the
+ * state is split as W_-+ = (dq -+ dF/alpha)/2, with dF the jump of the flux and alpha the largest
+ * of |u_n| + c_f of the two states and of ch. The waves obey the jump conditions with their
+ * speeds, -+alpha: their fluctuations (gkyl_mhd_frame_qfluct_waves) sum to dF. B_n and psi take the
+ * same dissipation as the other components; with ch = 0 (no correction, or the eight-wave scheme)
+ * the flux is that of MHD without the Powell source.
  *
  * @param gas_gamma Adiabatic index.
  * @param ch Speed of the divergence correction in the flux (GLM; 0 otherwise).
@@ -780,14 +781,11 @@ gkyl_mhd_frame_lax_waves(
  * @param qr Right state in the frame.
  * @param waves On output, 2 waves (9 components each).
  * @param s On output, their speeds.
- * @param amdq On output, the left-going fluctuation.
- * @param apdq On output, the right-going fluctuation.
  * @return Largest absolute speed of the MHD waves (without ch).
  */
 GKYL_CU_DH static inline double
 gkyl_mhd_frame_lax_full(
-  double gas_gamma, double ch, const double *ql, const double *qr, double *waves, double *s,
-  double *amdq, double *apdq
+  double gas_gamma, double ch, const double *ql, const double *qr, double *waves, double *s
 )
 {
   double smax =
@@ -801,8 +799,6 @@ gkyl_mhd_frame_lax_full(
     double dq = qr[i] - ql[i], df = fr[i] - fl[i];
     waves[i] = 0.5 * (dq - df * ramax);
     waves[9 + i] = 0.5 * (dq + df * ramax);
-    amdq[i] = 0.5 * (df - amax * dq);
-    apdq[i] = 0.5 * (df + amax * dq);
   }
   s[0] = -amax;
   s[1] = amax;
@@ -991,10 +987,21 @@ gkyl_mhd_frame_num_waves(enum gkyl_wv_mhd_rp rp_type)
 
 /**
  * Waves and speeds of the divergence scheme around the MHD waves of a Riemann solver, which are in
- * between (see gkyl_mhd_frame_waves): the first wave, from the left state to its decoupled state,
- * and the last, from the right decoupled state to the right state.
+ * between (see gkyl_mhd_frame_waves): the first wave, between the left state and its decoupled
+ * state, and the last, between the right decoupled state and the right state, in the form in which
+ * every wave obeys the jump conditions with its speed.
+ * - GLM: the jumps of the flux over the speeds, (F(q_l*) - F(q_l))/(-ch) and
+ *   (F(q_r) - F(q_r*))/ch, which are the jumps of the state for B_n and psi (the momentum and the
+ *   energy of the jump of the state do not obey the jump conditions: B_n changes at fixed
+ *   pressure and velocity).
+ * - Eight waves: one wave of speed u_n (Roe average) holds the jump of B_n; the left wave keeps
+ *   the jump of psi (which has no flux) and does not move.
+ * - No correction: the jumps of the state, which do not move; the two outer MHD waves take the
+ *   jumps of their flux, R = (F(q_l*) - F(q_l)) + (F(q_r) - F(q_r*)), as -+R/(s_last - s_first)
+ *   (zero where B_n is continuous).
  *
  * @param divb Divergence scheme.
+ * @param gas_gamma Adiabatic index.
  * @param ch Speed of the divergence correction (GLM).
  * @param nb Number of MHD waves of the solver.
  * @param ql Left state in the frame.
@@ -1002,31 +1009,29 @@ gkyl_mhd_frame_num_waves(enum gkyl_wv_mhd_rp rp_type)
  * @param qls Left decoupled state.
  * @param qrs Right decoupled state.
  * @param smax Largest absolute speed of the MHD waves.
- * @param waves On output, the first and the last of the nb + 2 waves (9 components each).
- * @param s On output, their speeds.
+ * @param waves The nb MHD waves in places 1 to nb; on output, also the first and the last of the
+ *   nb + 2 waves (9 components each).
+ * @param s The speeds of the MHD waves in places 1 to nb; on output, also those of the first and
+ *   the last wave.
  * @return Largest absolute speed.
  */
 GKYL_CU_DH static inline double
 gkyl_mhd_frame_div_waves(
-  enum gkyl_wv_mhd_div_constraint divb, double ch, int nb, const double *ql, const double *qr,
-  const double *qls, const double *qrs, double smax, double *waves, double *s
+  enum gkyl_wv_mhd_div_constraint divb, double gas_gamma, double ch, int nb, const double *ql,
+  const double *qr, const double *qls, const double *qrs, double smax, double *waves, double *s
 )
 {
   double *wl = &waves[0], *wr = &waves[9 * (nb + 1)];
-  for (int i = 0; i < 9; ++i) {
-    wl[i] = qls[i] - ql[i];
-    wr[i] = qr[i] - qrs[i];
-  }
-  if (divb == GKYL_MHD_DIVB_GLM) {
-    s[0] = -ch;
-    s[nb + 1] = ch;
-    smax = fmax(smax, ch);
-  } else if (divb == GKYL_MHD_DIVB_EIGHT_WAVES) {
+  if (divb == GKYL_MHD_DIVB_EIGHT_WAVES) {
     // One wave of speed u_n (Roe average) holds the jump of B_n; the left wave keeps the jump of
     // psi (which has no flux).
     double srl = sqrt(ql[0]), srr = sqrt(qr[0]);
     double un = (srl * ql[1] / ql[0] + srr * qr[1] / qr[0]) / (srl + srr);
     double dpe = 0.5 * (qls[8] * qls[8] - ql[8] * ql[8]); // Energy of the jump of psi.
+    for (int i = 0; i < 9; ++i) {
+      wl[i] = qls[i] - ql[i];
+      wr[i] = qr[i] - qrs[i];
+    }
     for (int i = 0; i < 8; ++i) {
       wr[i] += wl[i];
       wl[i] = 0.0;
@@ -1035,11 +1040,36 @@ gkyl_mhd_frame_div_waves(
     wr[4] -= dpe;
     s[0] = 0.0;
     s[nb + 1] = un;
-  } else {
-    s[0] = 0.0;
-    s[nb + 1] = 0.0;
+    return smax;
   }
-  return smax;
+
+  double chf = divb == GKYL_MHD_DIVB_GLM ? ch : 0.0;
+  double fl[9], fls[9], frs[9], fr[9];
+  gkyl_mhd_frame_flux(gas_gamma, chf, ql, fl);
+  gkyl_mhd_frame_flux(gas_gamma, chf, qls, fls);
+  gkyl_mhd_frame_flux(gas_gamma, chf, qrs, frs);
+  gkyl_mhd_frame_flux(gas_gamma, chf, qr, fr);
+  if (chf > 0.0) {
+    double rch = 1.0 / chf;
+    for (int i = 0; i < 9; ++i) {
+      wl[i] = -rch * (fls[i] - fl[i]);
+      wr[i] = rch * (fr[i] - frs[i]);
+    }
+  } else {
+    double ds = s[nb] - s[1];
+    double rds = ds > 0.0 ? 1.0 / ds : 0.0;
+    double *wfirst = &waves[9], *wlast = &waves[9 * nb];
+    for (int i = 0; i < 9; ++i) {
+      wl[i] = qls[i] - ql[i];
+      wr[i] = qr[i] - qrs[i];
+      double res = rds * ((fls[i] - fl[i]) + (fr[i] - frs[i]));
+      wfirst[i] -= res;
+      wlast[i] += res;
+    }
+  }
+  s[0] = -chf;
+  s[nb + 1] = chf;
+  return fmax(smax, chf);
 }
 
 // Waves and speeds of each Riemann solver between two states (see gkyl_mhd_frame_waves, which
@@ -1055,7 +1085,7 @@ gkyl_mhd_frame_waves_roe(
   double qls[9], qrs[9];
   gkyl_mhd_frame_div_states(divb, ql, qr, qls, qrs);
   double smax = gkyl_mhd_frame_roe_waves(gas_gamma, qls, qrs, &waves[9], &s[1]);
-  return gkyl_mhd_frame_div_waves(divb, ch, 7, ql, qr, qls, qrs, smax, waves, s);
+  return gkyl_mhd_frame_div_waves(divb, gas_gamma, ch, 7, ql, qr, qls, qrs, smax, waves, s);
 }
 
 GKYL_CU_DH static inline double
@@ -1087,7 +1117,7 @@ gkyl_mhd_frame_waves_hlld(
     }
   }
   double smax = fmax(fabs(s[1]), fabs(s[nb]));
-  return gkyl_mhd_frame_div_waves(divb, ch, nb, ql, qr, qls, qrs, smax, waves, s);
+  return gkyl_mhd_frame_div_waves(divb, gas_gamma, ch, nb, ql, qr, qls, qrs, smax, waves, s);
 }
 
 GKYL_CU_DH static inline double
@@ -1100,7 +1130,7 @@ gkyl_mhd_frame_waves_hll(
   gkyl_mhd_frame_div_states(divb, ql, qr, qls, qrs);
   double chf = divb == GKYL_MHD_DIVB_GLM ? ch : 0.0;
   double smax = gkyl_mhd_frame_hll_waves(gas_gamma, chf, qls, qrs, &waves[9], &s[1]);
-  return gkyl_mhd_frame_div_waves(divb, ch, 2, ql, qr, qls, qrs, smax, waves, s);
+  return gkyl_mhd_frame_div_waves(divb, gas_gamma, ch, 2, ql, qr, qls, qrs, smax, waves, s);
 }
 
 GKYL_CU_DH static inline double
@@ -1113,16 +1143,16 @@ gkyl_mhd_frame_waves_lax(
   gkyl_mhd_frame_div_states(divb, ql, qr, qls, qrs);
   double chf = divb == GKYL_MHD_DIVB_GLM ? ch : 0.0;
   double smax = gkyl_mhd_frame_lax_waves(gas_gamma, chf, qls, qrs, &waves[9], &s[1]);
-  return gkyl_mhd_frame_div_waves(divb, ch, 2, ql, qr, qls, qrs, smax, waves, s);
+  return gkyl_mhd_frame_div_waves(divb, gas_gamma, ch, 2, ql, qr, qls, qrs, smax, waves, s);
 }
 
 /**
- * Waves and speeds of a Riemann solver between two states. The first wave and the last are the
- * waves of the divergence scheme: from the left state to its decoupled state with speed -ch (GLM)
- * or 0, and from the right decoupled state to the right state with speed ch (GLM), the Roe average
- * of u_n (eight waves: the left wave then holds only the jump of psi and the right one both jumps
- * of B_n), or 0. The waves of the solver between the decoupled states are in between. The waves sum
- * to the jump of the state.
+ * Waves and speeds of a Riemann solver between two states. Every wave obeys the jump conditions
+ * with its speed: the fluctuations are those of gkyl_mhd_frame_qfluct_waves, and a solver on a
+ * mapped grid scales the speeds by the area of the face. The first wave and the last are the waves
+ * of the divergence scheme (gkyl_mhd_frame_div_waves), between each state and its decoupled state:
+ * with speeds -+ch (GLM), 0 and the Roe average of u_n (eight waves), or 0. The waves of the solver
+ * between the decoupled states are in between; they sum to the jump of the decoupled states.
  *
  * @param rp_type Riemann solver.
  * @param divb Divergence scheme.
@@ -1153,93 +1183,33 @@ gkyl_mhd_frame_waves(
 }
 
 /**
- * Fluctuations of the waves of gkyl_mhd_frame_waves. The MHD waves give the speeds times the
- * waves. With GLM and without correction the first wave (left-going) gives
- * F(q_l*) - F(q_l) and the last (right-going) F(q_r) - F(q_r*), q* the decoupled states, so that
- * amdq + apdq = F(q_r) - F(q_l). With the eight-wave scheme the last wave gives its speed times
- * the wave, the Powell source of the face: the fluctuations sum to the jump in the flux of the
- * decoupled states plus that wave.
+ * Fluctuations of the waves of gkyl_mhd_frame_waves, or of gkyl_mhd_frame_lax_full: the speeds
+ * times the waves, amdq = sum min(s, 0) W and apdq = sum max(s, 0) W. With GLM and without
+ * correction they sum to F(q_r) - F(q_l); with the eight-wave scheme the last wave gives the
+ * Powell source of the face, and they sum to the jump in the flux of the decoupled states plus
+ * that wave.
  *
- * @param nb Number of MHD waves of the Riemann solver (gkyl_mhd_frame_num_base_waves).
- * @param divb Divergence scheme.
- * @param gas_gamma Adiabatic index.
- * @param ch Speed of the divergence correction (GLM).
- * @param ql Left state in the frame.
- * @param qr Right state in the frame.
- * @param waves Waves of gkyl_mhd_frame_waves.
+ * @param num_waves Number of waves.
+ * @param waves Waves (9 components each).
  * @param s Their speeds.
  * @param amdq On output, the left-going fluctuation.
  * @param apdq On output, the right-going fluctuation.
  */
 GKYL_CU_DH static inline void
 gkyl_mhd_frame_qfluct_waves(
-  int nb, enum gkyl_wv_mhd_div_constraint divb, double gas_gamma, double ch, const double *ql,
-  const double *qr, const double *waves, const double *s, double *amdq, double *apdq
+  int num_waves, const double *waves, const double *s, double *amdq, double *apdq
 )
 {
   for (int i = 0; i < 9; ++i) {
     amdq[i] = apdq[i] = 0.0;
   }
-  for (int w = 1; w <= nb; ++w) {
+  for (int w = 0; w < num_waves; ++w) {
     double sm = fmin(0.0, s[w]), sp = fmax(0.0, s[w]);
     for (int i = 0; i < 9; ++i) {
       amdq[i] += sm * waves[9 * w + i];
       apdq[i] += sp * waves[9 * w + i];
     }
   }
-
-  const double *wr = &waves[9 * (nb + 1)];
-  if (divb == GKYL_MHD_DIVB_EIGHT_WAVES) {
-    double sm = fmin(0.0, s[nb + 1]), sp = fmax(0.0, s[nb + 1]);
-    for (int i = 0; i < 9; ++i) {
-      amdq[i] += sm * wr[i];
-      apdq[i] += sp * wr[i];
-    }
-  } else {
-    double chf = divb == GKYL_MHD_DIVB_GLM ? ch : 0.0;
-    double qls[9], qrs[9], f[9], fs[9];
-    for (int i = 0; i < 9; ++i) {
-      qls[i] = ql[i] + waves[i];
-      qrs[i] = qr[i] - wr[i];
-    }
-    gkyl_mhd_frame_flux(gas_gamma, chf, ql, f);
-    gkyl_mhd_frame_flux(gas_gamma, chf, qls, fs);
-    for (int i = 0; i < 9; ++i) {
-      amdq[i] += fs[i] - f[i];
-    }
-    gkyl_mhd_frame_flux(gas_gamma, chf, qr, f);
-    gkyl_mhd_frame_flux(gas_gamma, chf, qrs, fs);
-    for (int i = 0; i < 9; ++i) {
-      apdq[i] += f[i] - fs[i];
-    }
-  }
-}
-
-/**
- * Fluctuations of the waves of a Riemann solver (gkyl_mhd_frame_qfluct_waves with its number of
- * MHD waves).
- *
- * @param rp_type Riemann solver.
- * @param divb Divergence scheme.
- * @param gas_gamma Adiabatic index.
- * @param ch Speed of the divergence correction (GLM).
- * @param ql Left state in the frame.
- * @param qr Right state in the frame.
- * @param waves Waves of gkyl_mhd_frame_waves.
- * @param s Their speeds.
- * @param amdq On output, the left-going fluctuation.
- * @param apdq On output, the right-going fluctuation.
- */
-GKYL_CU_DH static inline void
-gkyl_mhd_frame_qfluct(
-  enum gkyl_wv_mhd_rp rp_type, enum gkyl_wv_mhd_div_constraint divb, double gas_gamma, double ch,
-  const double *ql, const double *qr, const double *waves, const double *s, double *amdq,
-  double *apdq
-)
-{
-  gkyl_mhd_frame_qfluct_waves(
-    gkyl_mhd_frame_num_base_waves(rp_type), divb, gas_gamma, ch, ql, qr, waves, s, amdq, apdq
-  );
 }
 
 /**
@@ -1266,7 +1236,7 @@ gkyl_mhd_frame_numerical_flux(
 {
   double waves[9 * 9], s[9], amdq[9], apdq[9];
   double smax = gkyl_mhd_frame_waves(rp_type, divb, gas_gamma, ch, ql, qr, waves, s);
-  gkyl_mhd_frame_qfluct(rp_type, divb, gas_gamma, ch, ql, qr, waves, s, amdq, apdq);
+  gkyl_mhd_frame_qfluct_waves(gkyl_mhd_frame_num_waves(rp_type), waves, s, amdq, apdq);
   double chf = divb == GKYL_MHD_DIVB_GLM ? ch : 0.0;
   gkyl_mhd_frame_flux(gas_gamma, chf, ql, flux);
   for (int i = 0; i < 9; ++i) {

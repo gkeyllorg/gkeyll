@@ -85,7 +85,7 @@ vlasovApp = Vlasov.App.new {
   },
 
   -- Fluid.
-  fluid = Vlasov.FluidSpecies.new {
+  mhd = Vlasov.FluidSpecies.new {
     equation = MHD.new { gasGamma = gas_gamma, mu0 = mu0, rpType = G0.MHDRP.HLLD, divergenceConstraint = G0.DivB.GLM, glmAlpha = 0.0 },
 
     -- Initial conditions function.

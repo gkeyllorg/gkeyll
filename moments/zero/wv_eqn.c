@@ -42,6 +42,8 @@ extern inline void gkyl_wv_eqn_source(
   const struct gkyl_wv_eqn *eqn, const double *qin, double *sout
 );
 
+extern inline void gkyl_wv_eqn_source_step(const struct gkyl_wv_eqn *eqn, double dt, double *q);
+
 bool
 gkyl_wv_eqn_is_cu_dev(const struct gkyl_wv_eqn *eqn)
 {

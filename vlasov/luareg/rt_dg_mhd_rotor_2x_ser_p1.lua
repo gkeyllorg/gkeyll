@@ -84,7 +84,7 @@ vlasovApp = Vlasov.App.new {
   },
 
   -- Fluid.
-  fluid = Vlasov.FluidSpecies.new {
+  mhd = Vlasov.FluidSpecies.new {
     equation = mhd,
     limitFluid = true, -- Characteristic slope limiter.
 

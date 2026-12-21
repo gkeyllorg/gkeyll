@@ -409,8 +409,49 @@ test_char_roundtrip(void)
   }
 }
 
-// Every solver, with every equation of state: the waves sum to the jump of the state, the
-// fluctuations to the jump of the flux, and two equal states give no fluctuation.
+// Waves, speeds and fluctuations of a solver in flat space: every wave obeys the jump conditions,
+// and the fluctuations are the speeds times the waves.
+static double
+riemann_flat(
+  enum gkyl_wv_sr_mhd_rp rp, enum gkyl_wv_mhd_div_constraint divb, const struct sr_euler_eos *eos,
+  double ch, const double *ql, const double *qr, double *waves, double *s, double *amdq,
+  double *apdq
+)
+{
+  double smax = gkyl_sr_mhd_frame_waves(rp, divb, eos, ch, ql, qr, waves, s);
+  gkyl_sr_mhd_frame_qfluct_speeds(gkyl_sr_mhd_frame_num_waves(rp), waves, s, amdq, apdq);
+  return smax;
+}
+
+// Waves, speeds and fluctuations of a solver through a face: with GLM the fluctuations of the two
+// divergence waves are jumps of the flux.
+static double
+riemann_face(
+  enum gkyl_wv_sr_mhd_rp rp, enum gkyl_wv_mhd_div_constraint divb, const struct sr_euler_eos *eos,
+  double ch, const struct gkyl_sr_mhd_face *face, const double *ql, const double *qr, double *waves,
+  double *s, double *amdq, double *apdq
+)
+{
+  double smax = gkyl_sr_mhd_frame_face_waves(rp, divb, eos, ch, face, ql, qr, waves, s);
+  int nw = gkyl_sr_mhd_frame_num_waves(rp);
+  double sf[9];
+  for (int k = 0; k < nw; ++k) {
+    sf[k] = face->lenr * s[k] - face->shift;
+  }
+  if (divb == GKYL_MHD_DIVB_GLM) {
+    gkyl_sr_mhd_frame_face_qfluct_glm(eos, ch, face, nw, ql, qr, waves, sf, amdq, apdq);
+  } else {
+    gkyl_sr_mhd_frame_qfluct_speeds(nw, waves, sf, amdq, apdq);
+  }
+  return smax;
+}
+
+// Every solver, with every equation of state, in flat space: the fluctuations (the speeds times
+// the waves) sum to the jump of the flux, two equal states give no fluctuation, and the waves sum
+// to the jump of the state (with GLM for D, B_n and psi: the divergence waves hold the jump of the
+// flux over their speed, which is not the jump of the state for the momentum, the energy and the
+// transverse field). Through a flat face the waves and the fluctuations of the form of a spacetime
+// agree with them, but for the two divergence waves, which are the jumps of the state.
 static void
 test_riemann(void)
 {
@@ -433,7 +474,9 @@ test_riemann(void)
         double ch = 0.9;
         int nw = gkyl_sr_mhd_frame_num_waves(rps[r]);
         double waves[9 * 9], s[9], amdq[9], apdq[9];
-        gkyl_sr_mhd_frame_riemann(rps[r], divb, &eos, ch, &flat, ql, qr, waves, s, amdq, apdq);
+        riemann_flat(rps[r], divb, &eos, ch, ql, qr, waves, s, amdq, apdq);
+        double wavesf[9 * 9], sf[9], amdqf[9], apdqf[9];
+        riemann_face(rps[r], divb, &eos, ch, &flat, ql, qr, wavesf, sf, amdqf, apdqf);
         struct gkyl_sr_mhd_prim al, ar;
         gkyl_sr_mhd_frame_prim(&eos, ql, &al);
         gkyl_sr_mhd_frame_prim(&eos, qr, &ar);
@@ -441,17 +484,37 @@ test_riemann(void)
         gkyl_sr_mhd_frame_flux(chf, ql, &al, fl);
         gkyl_sr_mhd_frame_flux(chf, qr, &ar, fr);
         for (int i = 0; i < 9; ++i) {
-          double sw = 0.0, sc = fabs(ql[i]) + fabs(qr[i]) + 1.0;
+          double sw = 0.0, swf = 0.0, sc = fabs(ql[i]) + fabs(qr[i]) + 1.0;
           for (int k = 0; k < nw; ++k) {
             sw += waves[9 * k + i];
+            swf += wavesf[9 * k + i];
           }
           // The Roe waves are amplitudes of a solve with the eigenvectors: round-off times their
           // condition number, which is large for cold states (slow and entropy waves align).
-          TEST_CHECK(fabs(sw - (qr[i] - ql[i])) < (rps[r] == WV_SR_MHD_RP_ROE ? 1e-7 : 1e-13) * sc);
+          double wtol = (rps[r] == WV_SR_MHD_RP_ROE ? 1e-7 : 1e-13) * sc;
+          bool is_state_jump = d == 1 || i == 0 || i == 5 || i == 8;
+          TEST_CHECK(!is_state_jump || fabs(sw - (qr[i] - ql[i])) < wtol);
           TEST_MSG("rp %d divb %d comp %d: waves %.17g vs %.17g", r, d, i, sw, qr[i] - ql[i]);
-          // Round-off of the sum: the Roe fluctuations of very different states can be much
-          // larger than the jump of the flux (ill-conditioned eigenvectors), and cancel.
-          double fsc = fabs(fl[i]) + fabs(fr[i]) + fabs(amdq[i]) + fabs(apdq[i]) + 1.0;
+          TEST_CHECK(fabs(swf - (qr[i] - ql[i])) < wtol);
+          for (int k = 1; k < nw - 1; ++k) {
+            TEST_CHECK(wavesf[9 * k + i] == waves[9 * k + i] && sf[k] == s[k]);
+          }
+          double ftol = 1e-13 * (fabs(fl[i]) + fabs(fr[i]) + 1.0);
+          for (int k = 0; k < nw; ++k) {
+            ftol += 1e-13 * fabs(s[k] * waves[9 * k + i]);
+          }
+          TEST_CHECK(fabs(amdqf[i] - amdq[i]) < ftol && fabs(apdqf[i] - apdq[i]) < ftol);
+          TEST_MSG(
+            "rp %d divb %d comp %d: flat %.17g %.17g, face %.17g %.17g", r, d, i, amdq[i], apdq[i],
+            amdqf[i], apdqf[i]
+          );
+          // Round-off of the sum of the speeds times the waves: the Roe waves of very different
+          // states can be much larger than the jump of the state (ill-conditioned eigenvectors),
+          // and cancel.
+          double fsc = fabs(fl[i]) + fabs(fr[i]) + 1.0;
+          for (int k = 0; k < nw; ++k) {
+            fsc += fabs(s[k] * waves[9 * k + i]);
+          }
           TEST_CHECK(fabs(amdq[i] + apdq[i] - (fr[i] - fl[i])) < 1e-13 * fsc);
           TEST_MSG(
             "rp %d divb %d comp %d: %.17g vs %.17g", r, d, i, amdq[i] + apdq[i], fr[i] - fl[i]
@@ -461,7 +524,7 @@ test_riemann(void)
           TEST_CHECK(fabs(s[k]) <= 1.0);
         }
         // Consistency.
-        gkyl_sr_mhd_frame_riemann(rps[r], divb, &eos, ch, &flat, ql, ql, waves, s, amdq, apdq);
+        riemann_flat(rps[r], divb, &eos, ch, ql, ql, waves, s, amdq, apdq);
         for (int i = 0; i < 9; ++i) {
           TEST_CHECK(fabs(amdq[i]) < 1e-12 * (fabs(fl[i]) + 1.0));
           TEST_CHECK(fabs(apdq[i]) < 1e-12 * (fabs(fl[i]) + 1.0));
@@ -488,9 +551,7 @@ test_upwind(void)
   const enum gkyl_wv_sr_mhd_rp rps[3] = {WV_SR_MHD_RP_HLLD, WV_SR_MHD_RP_HLL, WV_SR_MHD_RP_ROE};
   for (int r = 0; r < 3; ++r) {
     double waves[9 * 9], s[9], amdq[9], apdq[9];
-    gkyl_sr_mhd_frame_riemann(
-      rps[r], GKYL_MHD_DIVB_NONE, &eos, 0.0, &flat, ql, qr, waves, s, amdq, apdq
-    );
+    riemann_flat(rps[r], GKYL_MHD_DIVB_NONE, &eos, 0.0, ql, qr, waves, s, amdq, apdq);
     for (int i = 0; i < 9; ++i) {
       TEST_CHECK(fabs(amdq[i]) < 1e-13 * (fabs(apdq[i]) + 1.0));
     }
@@ -519,7 +580,7 @@ max_fluct(
 {
   const struct gkyl_sr_mhd_face flat = gkyl_sr_mhd_frame_face_flat();
   double waves[9 * 9], s[9], fm = 0.0, fsc = 0.0;
-  gkyl_sr_mhd_frame_riemann(rp, GKYL_MHD_DIVB_NONE, eos, 0.0, &flat, ql, qr, waves, s, amdq, apdq);
+  riemann_flat(rp, GKYL_MHD_DIVB_NONE, eos, 0.0, ql, qr, waves, s, amdq, apdq);
   for (int i = 0; i < 9; ++i) {
     fm = fmax(fm, fmax(fabs(amdq[i]), fabs(apdq[i])));
     fsc = fmax(fsc, fabs(fl[i]));
@@ -782,7 +843,7 @@ test_face(void)
         double ch = 0.9, chf = d == 0 ? ch : 0.0;
         int nw = gkyl_sr_mhd_frame_num_waves(rps[r]);
         double waves[9 * 9], s[9], amdq[9], apdq[9];
-        gkyl_sr_mhd_frame_riemann(rps[r], divb, &eos, ch, &face, ql, qr, waves, s, amdq, apdq);
+        riemann_face(rps[r], divb, &eos, ch, &face, ql, qr, waves, s, amdq, apdq);
         struct gkyl_sr_mhd_prim al, ar;
         gkyl_sr_mhd_frame_prim(&eos, ql, &al);
         gkyl_sr_mhd_frame_prim(&eos, qr, &ar);
@@ -795,11 +856,17 @@ test_face(void)
             sw += waves[9 * k + i];
           }
           TEST_CHECK(fabs(sw - (qr[i] - ql[i])) < (rps[r] == WV_SR_MHD_RP_ROE ? 1e-7 : 1e-13) * sc);
+          // Round-off of the sum of the speeds through the face times the waves: the Roe waves of
+          // very different states can be much larger than the jump of the state (ill-conditioned
+          // eigenvectors), and cancel.
           double fsc = fabs(fl[i]) + fabs(fr[i]) + 1.0;
+          for (int k = 0; k < nw; ++k) {
+            fsc += (face.lenr * fabs(s[k]) + fabs(face.shift)) * fabs(waves[9 * k + i]);
+          }
           TEST_CHECK(fabs(amdq[i] + apdq[i] - (fr[i] - fl[i])) < 1e-13 * fsc);
           TEST_MSG(
-            "t %d rp %d divb %d comp %d: %.17g vs %.17g", t, r, d, i, amdq[i] + apdq[i],
-            fr[i] - fl[i]
+            "t %d rp %d divb %d comp %d: %.17g vs %.17g (scale %.3g)", t, r, d, i,
+            amdq[i] + apdq[i], fr[i] - fl[i], fsc
           );
         }
         if (d == 0) {

@@ -498,12 +498,14 @@ gkyl_wv_reactive_euler_inew(const struct gkyl_wv_reactive_euler_inp *inp)
   reactive_euler->eqn.cons_to_diag = reactive_euler_cons_to_diag;
 
   reactive_euler->eqn.source_func = reactive_euler_source;
+  reactive_euler->eqn.source_step_func = 0;
 
   reactive_euler->eqn.flags = 0;
   GKYL_CLEAR_CU_ALLOC(reactive_euler->eqn.flags);
   reactive_euler->eqn.set_face_geom_func = 0;
   reactive_euler->eqn.flux_func = 0;
   reactive_euler->eqn.lax_limiter_func = 0;
+  reactive_euler->eqn.limiter_weights_func = 0;
   reactive_euler->eqn.ref_count = gkyl_ref_count_init(gkyl_reactive_euler_free);
   reactive_euler->eqn.on_dev =
     &reactive_euler->eqn; // On the CPU, the equation object points to itself.

@@ -9,7 +9,8 @@
 // Updater for the geometric source of general relativistic ideal MHD (gkyl_wv_gr_mhd) on a
 // stationary spacetime: that of the momentum and of the energy, from the stress of the gas and of
 // the field, and the terms of the GLM equations that their flux form leaves out (see
-// gkyl_gr_mhd_source_priv.h). The damping of psi is applied by gkyl_mhd_src.
+// gkyl_gr_mhd_source_priv.h). The damping of psi is the source of the equation object
+// (gkyl_wv_eqn_src).
 
 // Object type.
 typedef struct gkyl_gr_mhd_source gkyl_gr_mhd_source;

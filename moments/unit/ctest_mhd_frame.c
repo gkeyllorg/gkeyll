@@ -197,9 +197,9 @@ test_roe_property(void)
   }
 }
 
-// The waves of every solver sum to the jump of the state; the fluctuations sum to the jump in the
-// flux (GLM and no correction) or to the jump in the flux of the decoupled states plus the speed
-// times the eighth wave (eight waves).
+// The fluctuations of every solver, the speeds times the waves, sum to the jump in the flux (GLM
+// and no correction) or to the jump in the flux of the decoupled states plus the speed times the
+// eighth wave (eight waves); the waves sum to the jump of the state (with GLM for rho, B_n and psi).
 static void
 test_conservation(void)
 {
@@ -214,7 +214,7 @@ test_conservation(void)
         cons_from_prim(gas_gamma, prim_pairs[p][1], qr);
         double waves[81], s[9], amdq[9], apdq[9];
         gkyl_mhd_frame_waves(rp_types[r], divb, gas_gamma, ch, ql, qr, waves, s);
-        gkyl_mhd_frame_qfluct(rp_types[r], divb, gas_gamma, ch, ql, qr, waves, s, amdq, apdq);
+        gkyl_mhd_frame_qfluct_waves(nw, waves, s, amdq, apdq);
 
         double chf = divb == GKYL_MHD_DIVB_GLM ? ch : 0.0;
         double fl[9], fr[9], target[9];
@@ -239,7 +239,10 @@ test_conservation(void)
           for (int w = 0; w < nw; ++w) {
             wsum += waves[9 * w + i];
           }
-          TEST_CHECK(fabs(wsum - (qr[i] - ql[i])) < 1e-13 * qscale);
+          // With GLM the divergence waves hold the jump of the flux over their speed: the jump
+          // of the state for rho, B_n and psi.
+          bool is_state_jump = divb != GKYL_MHD_DIVB_GLM || i == 0 || i == 5 || i == 8;
+          TEST_CHECK(!is_state_jump || fabs(wsum - (qr[i] - ql[i])) < 1e-13 * qscale);
           TEST_MSG(
             "rp %d divb %d pair %d comp %d: wave sum %.17g against %.17g", r, d, p, i, wsum,
             qr[i] - ql[i]

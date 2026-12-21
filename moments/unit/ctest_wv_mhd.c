@@ -109,9 +109,7 @@ test_waves(void)
   double smax = gkyl_wv_eqn_waves(eqn, GKYL_WV_HIGH_ORDER_FLUX, delta, ql, qr, 1.0, 1.0, waves, s);
   gkyl_wv_eqn_qfluct(eqn, GKYL_WV_HIGH_ORDER_FLUX, ql, qr, 1.0, 1.0, waves, s, amdq, apdq);
   gkyl_mhd_frame_waves(WV_MHD_RP_ROE, GKYL_MHD_DIVB_GLM, gas_gamma, ch, ql, qr, waves_ref, s_ref);
-  gkyl_mhd_frame_qfluct(
-    WV_MHD_RP_ROE, GKYL_MHD_DIVB_GLM, gas_gamma, ch, ql, qr, waves_ref, s_ref, amdq_ref, apdq_ref
-  );
+  gkyl_mhd_frame_qfluct_waves(9, waves_ref, s_ref, amdq_ref, apdq_ref);
   // Same code in another translation unit: equal up to the contraction of multiply-adds.
   for (int i = 0; i < 81; ++i) {
     TEST_CHECK(gkyl_compare_double(waves[i], waves_ref[i], 1e-13));
@@ -165,7 +163,8 @@ test_waves(void)
 // of a state of the object with mu_0 = 1 (the same field over sqrt(mu_0)) gives the same waves,
 // fluctuations and flux jump with their field and psi components doubled, and the same speeds,
 // admissibility and energies (the factors are powers of 2: bit for bit), for every solver,
-// divergence scheme and both flux types.
+// divergence scheme and both flux types. The weights of the scalar product of two waves undo the
+// scaling.
 static void
 test_mu0(void)
 {
@@ -243,6 +242,14 @@ test_mu0(void)
       // Magnetic energy |B|^2/(2 mu_0).
       double b_sq = ql4[5] * ql4[5] + ql4[6] * ql4[6] + ql4[7] * ql4[7];
       TEST_CHECK(gkyl_compare_double(diag4[10], 0.5 * b_sq / 4.0, 1e-14));
+      // Weights of the scalar product of two waves: 1, and 1/mu_0 for the field and psi, so that
+      // the product of the scaled waves is that of the waves.
+      double wgt[9], wgt4[9];
+      eqns[0]->limiter_weights_func(eqns[0], wgt);
+      eqns[1]->limiter_weights_func(eqns[1], wgt4);
+      for (int i = 0; i < 9; ++i) {
+        TEST_CHECK(wgt[i] == 1.0 && wgt4[i] == (i < 5 ? 1.0 : 0.25));
+      }
       gkyl_wv_eqn_release(eqns[0]);
       gkyl_wv_eqn_release(eqns[1]);
     }

@@ -39,49 +39,42 @@ sr_mhd_flux_ch(const struct wv_sr_mhd *sr)
   return sr->glm.divb == GKYL_MHD_DIVB_GLM ? sr->glm.ch : 0.0;
 }
 
-// Type of the Riemann solvers of gkyl_sr_mhd_frame.h, one function per solver.
-typedef double (*sr_mhd_frame_riemann_t)(
-  enum gkyl_wv_mhd_div_constraint divb, const struct sr_euler_eos *eos, double ch,
-  const struct gkyl_sr_mhd_face *face, const double *ql, const double *qr, double *waves, double *s,
-  double *amdq, double *apdq
+// Type of the wave functions of gkyl_sr_mhd_frame.h, one per Riemann solver.
+typedef double (*sr_mhd_frame_waves_t)(
+  enum gkyl_wv_mhd_div_constraint divb, const struct sr_euler_eos *eos, double ch, const double *ql,
+  const double *qr, double *waves, double *s
 );
 
 /**
- * Waves, speeds and fluctuations of a Riemann solver (high order), or of the local Lax flux of the
- * full system (low order: gkyl_wave_prop takes two waves, and the others are not written), on a
- * face with lenr = 1 and no shift (Cartesian grids). The fluctuations are not those of the waves
- * (the Roe fluctuations and those of the divergence waves), so the wave functions and the
- * fluctuation functions of the object both solve the Riemann problem.
+ * Waves and speeds of a Riemann solver (high order), or of the local Lax flux of the full system
+ * (low order: gkyl_wave_prop takes two waves, and the others are not written). Every wave obeys
+ * the jump conditions with its speed (gkyl_sr_mhd_frame_waves).
  *
  * @param eqn SR MHD equation object.
- * @param frame_riemann Riemann solver (a constant of each caller).
+ * @param frame_waves Wave function of the Riemann solver (a constant of each caller).
  * @param type Flux type.
  * @param ql Left state in the frame.
  * @param qr Right state in the frame.
  * @param waves On output, the waves.
  * @param s On output, their speeds.
- * @param amdq On output, the left-going fluctuation.
- * @param apdq On output, the right-going fluctuation.
  * @return Largest MHD speed (not c_h, which enters the time step through the wave speeds).
  */
 GKYL_CU_DH static inline double
-sr_mhd_riemann_solver(
-  const struct gkyl_wv_eqn *eqn, sr_mhd_frame_riemann_t frame_riemann, enum gkyl_wv_flux_type type,
-  const double *ql, const double *qr, double *waves, double *s, double *amdq, double *apdq
+sr_mhd_wave_solver(
+  const struct gkyl_wv_eqn *eqn, sr_mhd_frame_waves_t frame_waves, enum gkyl_wv_flux_type type,
+  const double *ql, const double *qr, double *waves, double *s
 )
 {
   const struct wv_sr_mhd *sr = container_of(eqn, struct wv_sr_mhd, eqn);
-  struct gkyl_sr_mhd_face face = gkyl_sr_mhd_frame_face_flat();
   if (type == GKYL_WV_LOW_ORDER_FLUX) {
-    return gkyl_sr_mhd_frame_lax_full(
-      sr->glm.divb, &sr->eos, sr->glm.ch, &face, ql, qr, waves, s, amdq, apdq
-    );
+    struct gkyl_sr_mhd_face face = gkyl_sr_mhd_frame_face_flat();
+    return gkyl_sr_mhd_frame_lax_full(sr->glm.divb, &sr->eos, sr->glm.ch, &face, ql, qr, waves, s);
   }
-  return frame_riemann(sr->glm.divb, &sr->eos, sr->glm.ch, &face, ql, qr, waves, s, amdq, apdq);
+  return frame_waves(sr->glm.divb, &sr->eos, sr->glm.ch, ql, qr, waves, s);
 }
 
-// Waves, speeds and fluctuations of the Riemann solvers of gkyl_sr_mhd_frame.h. The first-order
-// flux takes the Lax waves of the full system.
+// Waves and speeds of the Riemann solvers of gkyl_sr_mhd_frame.h. The first-order flux takes the
+// Lax waves of the full system.
 
 GKYL_CU_DH static double
 sr_mhd_wave_roe_l(
@@ -89,20 +82,7 @@ sr_mhd_wave_roe_l(
   const double *qr, double phil, double phir, double *waves, double *s
 )
 {
-  double amdq[9], apdq[9];
-  return sr_mhd_riemann_solver(
-    eqn, gkyl_sr_mhd_frame_riemann_roe, type, ql, qr, waves, s, amdq, apdq
-  );
-}
-
-GKYL_CU_DH static void
-sr_mhd_qfluct_roe_l(
-  const struct gkyl_wv_eqn *eqn, enum gkyl_wv_flux_type type, const double *ql, const double *qr,
-  double phil, double phir, const double *waves, const double *s, double *amdq, double *apdq
-)
-{
-  double w[9 * 9], sp[9];
-  sr_mhd_riemann_solver(eqn, gkyl_sr_mhd_frame_riemann_roe, type, ql, qr, w, sp, amdq, apdq);
+  return sr_mhd_wave_solver(eqn, gkyl_sr_mhd_frame_waves_roe, type, ql, qr, waves, s);
 }
 
 GKYL_CU_DH static double
@@ -111,20 +91,7 @@ sr_mhd_wave_hlld_l(
   const double *qr, double phil, double phir, double *waves, double *s
 )
 {
-  double amdq[9], apdq[9];
-  return sr_mhd_riemann_solver(
-    eqn, gkyl_sr_mhd_frame_riemann_hlld, type, ql, qr, waves, s, amdq, apdq
-  );
-}
-
-GKYL_CU_DH static void
-sr_mhd_qfluct_hlld_l(
-  const struct gkyl_wv_eqn *eqn, enum gkyl_wv_flux_type type, const double *ql, const double *qr,
-  double phil, double phir, const double *waves, const double *s, double *amdq, double *apdq
-)
-{
-  double w[9 * 9], sp[9];
-  sr_mhd_riemann_solver(eqn, gkyl_sr_mhd_frame_riemann_hlld, type, ql, qr, w, sp, amdq, apdq);
+  return sr_mhd_wave_solver(eqn, gkyl_sr_mhd_frame_waves_hlld, type, ql, qr, waves, s);
 }
 
 GKYL_CU_DH static double
@@ -133,20 +100,7 @@ sr_mhd_wave_hll_l(
   const double *qr, double phil, double phir, double *waves, double *s
 )
 {
-  double amdq[9], apdq[9];
-  return sr_mhd_riemann_solver(
-    eqn, gkyl_sr_mhd_frame_riemann_hll, type, ql, qr, waves, s, amdq, apdq
-  );
-}
-
-GKYL_CU_DH static void
-sr_mhd_qfluct_hll_l(
-  const struct gkyl_wv_eqn *eqn, enum gkyl_wv_flux_type type, const double *ql, const double *qr,
-  double phil, double phir, const double *waves, const double *s, double *amdq, double *apdq
-)
-{
-  double w[9 * 9], sp[9];
-  sr_mhd_riemann_solver(eqn, gkyl_sr_mhd_frame_riemann_hll, type, ql, qr, w, sp, amdq, apdq);
+  return sr_mhd_wave_solver(eqn, gkyl_sr_mhd_frame_waves_hll, type, ql, qr, waves, s);
 }
 
 GKYL_CU_DH static double
@@ -155,20 +109,19 @@ sr_mhd_wave_lax_l(
   const double *qr, double phil, double phir, double *waves, double *s
 )
 {
-  double amdq[9], apdq[9];
-  return sr_mhd_riemann_solver(
-    eqn, gkyl_sr_mhd_frame_riemann_lax, type, ql, qr, waves, s, amdq, apdq
-  );
+  return sr_mhd_wave_solver(eqn, gkyl_sr_mhd_frame_waves_lax, type, ql, qr, waves, s);
 }
 
+// Fluctuations from the waves and their speeds (those of every solver, and the two waves of the
+// first-order flux).
 GKYL_CU_DH static void
-sr_mhd_qfluct_lax_l(
+sr_mhd_qfluct_l(
   const struct gkyl_wv_eqn *eqn, enum gkyl_wv_flux_type type, const double *ql, const double *qr,
   double phil, double phir, const double *waves, const double *s, double *amdq, double *apdq
 )
 {
-  double w[9 * 9], sp[9];
-  sr_mhd_riemann_solver(eqn, gkyl_sr_mhd_frame_riemann_lax, type, ql, qr, w, sp, amdq, apdq);
+  int num_waves = type == GKYL_WV_LOW_ORDER_FLUX ? 2 : eqn->num_waves;
+  gkyl_sr_mhd_frame_qfluct_speeds(num_waves, waves, s, amdq, apdq);
 }
 
 GKYL_CU_DH static double
@@ -293,12 +246,24 @@ sr_mhd_cons_to_diag(const struct gkyl_wv_eqn *eqn, const double *qin, double *di
   diag[9] = 0.5 * (qin[5] * qin[5] + qin[6] * qin[6] + qin[7] * qin[7]);
 }
 
+// Source: the damping of psi of GLM (the mixed correction of Dedner et al. 2002); tau does not
+// hold the energy of psi. Also that of GR MHD, for the densitized potential sqrt(gamma) psi.
 GKYL_CU_DH static inline void
 sr_mhd_source(const struct gkyl_wv_eqn *eqn, const double *qin, double *sout)
 {
+  const struct wv_mhd_base *mhd = container_of(eqn, struct wv_mhd_base, eqn);
   for (int i = 0; i < 9; ++i) {
     sout[i] = 0.0;
   }
+  sout[8] = gkyl_sr_mhd_frame_glm_source(wv_mhd_glm_damp_rate(&mhd->glm), qin[8]);
+}
+
+// Step of the source: psi decays by exp(-rate dt).
+GKYL_CU_DH static inline void
+sr_mhd_source_step(const struct gkyl_wv_eqn *eqn, double dt, double *q)
+{
+  const struct wv_mhd_base *mhd = container_of(eqn, struct wv_mhd_base, eqn);
+  gkyl_sr_mhd_frame_glm_damp(exp(-wv_mhd_glm_damp_rate(&mhd->glm) * dt), &q[8]);
 }
 
 /**
@@ -313,24 +278,21 @@ wv_sr_mhd_set_funcs(struct wv_sr_mhd *sr)
   switch (sr->rp_type) {
     case WV_SR_MHD_RP_ROE:
       sr->eqn.waves_func = sr_mhd_wave_roe_l;
-      sr->eqn.qfluct_func = sr_mhd_qfluct_roe_l;
       break;
 
     case WV_SR_MHD_RP_HLLD:
       sr->eqn.waves_func = sr_mhd_wave_hlld_l;
-      sr->eqn.qfluct_func = sr_mhd_qfluct_hlld_l;
       break;
 
     case WV_SR_MHD_RP_HLL:
       sr->eqn.waves_func = sr_mhd_wave_hll_l;
-      sr->eqn.qfluct_func = sr_mhd_qfluct_hll_l;
       break;
 
     case WV_SR_MHD_RP_LAX:
       sr->eqn.waves_func = sr_mhd_wave_lax_l;
-      sr->eqn.qfluct_func = sr_mhd_qfluct_lax_l;
       break;
   }
+  sr->eqn.qfluct_func = sr_mhd_qfluct_l;
   sr->eqn.ffluct_func = 0; // q-waves only
   sr->eqn.flux_jump = sr_mhd_flux_jump;
   sr->eqn.check_inv_func = sr_mhd_check_inv;
@@ -343,7 +305,9 @@ wv_sr_mhd_set_funcs(struct wv_sr_mhd *sr)
   sr->eqn.no_slip_bc_func = sr_mhd_no_slip;
   sr->eqn.cons_to_diag = sr_mhd_cons_to_diag;
   sr->eqn.source_func = sr_mhd_source;
+  sr->eqn.source_step_func = sr_mhd_source_step;
   sr->eqn.set_face_geom_func = 0;
   sr->eqn.flux_func = 0;
   sr->eqn.lax_limiter_func = 0;
+  sr->eqn.limiter_weights_func = 0;
 }

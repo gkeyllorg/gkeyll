@@ -25,7 +25,6 @@
 #include <gkyl_eval_on_nodes.h>
 #include <gkyl_fv_proj.h>
 #include <gkyl_kep_scheme.h>
-#include <gkyl_mhd_src.h>
 #include <gkyl_moment.h>
 #include <gkyl_moment_braginskii.h>
 #include <gkyl_moment_em_coupling.h>
@@ -43,6 +42,7 @@
 #include <gkyl_gr_euler_source.h>
 #include <gkyl_gr_mhd_source.h>
 #include <gkyl_wv_embed_geo.h>
+#include <gkyl_wv_eqn_src.h>
 #include <gkyl_wv_iso_euler.h>
 #include <gkyl_wv_maxwell.h>
 #include <gkyl_wv_mhd.h>
@@ -313,7 +313,7 @@ struct moment_coupling {
 };
 
 struct mhd_src {
-  gkyl_mhd_src *slvr; // source solver function
+  gkyl_wv_eqn_src *slvr; // source solver function
 };
 
 // Moment app object: used as opaque pointer in user code

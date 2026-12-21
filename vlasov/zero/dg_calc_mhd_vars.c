@@ -17,6 +17,7 @@ gkyl_dg_calc_mhd_vars_inew(const struct gkyl_dg_calc_mhd_vars_inp *inp)
 #endif
   struct gkyl_dg_calc_mhd_vars *up = gkyl_malloc(sizeof(*up));
   dg_calc_mhd_vars_set(up, inp);
+  up->wv_eqn = gkyl_wv_eqn_acquire(inp->wv_eqn);
   int cdim = inp->cbasis->ndim;
   up->to_nodal = mhd_vars_to_nodal_kernels[cdim - 1];
   up->to_modal = mhd_vars_to_modal_kernels[cdim - 1];
@@ -48,21 +49,21 @@ gkyl_dg_calc_mhd_vars_max_speed(
 }
 
 void
-gkyl_dg_calc_mhd_vars_glm_source(
-  const struct gkyl_dg_calc_mhd_vars *up, const struct gkyl_range *conf_range, double rate,
+gkyl_dg_calc_mhd_vars_eqn_source(
+  const struct gkyl_dg_calc_mhd_vars *up, const struct gkyl_range *conf_range,
   const struct gkyl_array *fluid, struct gkyl_array *rhs
 )
 {
 #ifdef GKYL_HAVE_CUDA
   if (gkyl_array_is_cu_dev(rhs)) {
-    return gkyl_dg_calc_mhd_vars_glm_source_cu(up, conf_range, rate, fluid, rhs);
+    return gkyl_dg_calc_mhd_vars_eqn_source_cu(up, conf_range, fluid, rhs);
   }
 #endif
   struct gkyl_range_iter iter;
   gkyl_range_iter_init(&iter, conf_range);
   while (gkyl_range_iter_next(&iter)) {
     long loc = gkyl_range_idx(conf_range, iter.idx);
-    mhd_vars_glm_source_cell(up, rate, gkyl_array_cfetch(fluid, loc), gkyl_array_fetch(rhs, loc));
+    mhd_vars_eqn_source_cell(up, gkyl_array_cfetch(fluid, loc), gkyl_array_fetch(rhs, loc));
   }
 }
 
@@ -91,6 +92,7 @@ gkyl_dg_calc_mhd_vars_release(struct gkyl_dg_calc_mhd_vars *up)
   if (GKYL_IS_CU_ALLOC(up->flags)) {
     gkyl_cu_free(up->on_dev);
   }
+  gkyl_wv_eqn_release(up->wv_eqn);
   gkyl_free(up);
 }
 
