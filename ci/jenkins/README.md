@@ -83,7 +83,8 @@ or both `CANDIDATE_REF` and `BASELINE_REF`. Use
 | A failed stage | `ci-report.md`, then the console and named build/test logs |
 | A warning or timing comparison | `ci-report-details.md`, then `ci-observation-logs/` |
 | Which revisions and settings were used | `ci-selection.txt`; on Slurm, `ci-slurm-profile.json` |
-| Which numerical differences were accepted | `ci-ok2fail-effective.txt` and `ci-ok2fail.json` |
+| Which differences were acknowledged | The Acknowledgments section of `ci-report.md` |
+| Which acknowledgment list and source were used | `ci-ok2fail-input.txt`, `ci-ok2fail-effective.txt`, and `ci-ok2fail.json` |
 | Saved measurements | `ci-candidate-observations.json` and `ci-baseline-observations.json` |
 
 Some artifacts are absent when a build stops before the corresponding stage.
@@ -108,13 +109,83 @@ If CI says the candidate is behind its baseline, merge or rebase the baseline
 into the candidate and rerun. For an intentional historical comparison, add
 `--allow-behind-candidate`, or select `ALLOW_BEHIND_CANDIDATE` in Jenkins.
 
-## Numerical regression differences
+## Dependency and OpenADAS caches
 
-For an expected numerical change, provide an acknowledgment list using either
-method below. Acknowledgments cannot excuse crashes, timeouts, compilation or
-unit-test failures, missing expected files, or invalid output. New diagnostic
-files need no acknowledgment; CI permits additional files while requiring the
-existing baseline files. New tests must still compile, run, and produce output.
+CI stores compiled dependencies under `$GKEYLL_CI_ROOT/dependency-cache/<platform>/`
+and ADAS source and table files under `$GKEYLL_CI_ROOT/adas-cache/`. Cache entries
+are published only after validation. Reuse checks directory entries, symlink targets,
+file contents, and execute permissions against the cache manifest. If CI cannot
+read or search a cached directory, it reports a cache miss. Slurm test jobs
+load the matching build's runtime paths.
+Each build gets private dependency paths;
+the baseline cache also records the dependency key. Candidate changes to a build
+script cause a private build until that revision becomes the reviewed baseline.
+Candidate and baseline check the dependency key independently. On a miss, each
+builds under its own `gkylsoft`. A completed baseline build can publish a
+relocated snapshot, replacing a damaged entry. If two dependency names collide
+on the cache filesystem, publication fails and the baseline keeps its local
+installation. The snapshot preserves the paths of discovered launcher helpers
+so they can find adjacent data files. For ELF files, CI uses
+`file` to identify executables. It also uses `objdump -p` when an older
+position-independent executable resembles a shared library with an entry point. On macOS,
+publication follows the library references of each copied executable and library.
+This includes inherited runpaths and optional libraries present on the build
+machine. If relocation
+changes which library a reference loads, publication fails and reports the
+affected image and library. Reuse checks that recorded host library paths
+still exist and supply the CPU architectures used during publication. The
+snapshot format is part of the cache key, so the first build with a new format
+rebuilds dependencies on each platform.
+These integrity checks detect changed files; they do not provide isolation from
+code deliberately run under the same OS account as the shared cache.
+
+The compiled dependency key covers `install-deps/mkdeps.sh`, the tracked
+`install-deps/build-*.sh` scripts, `configure`, `Makefile`, the selected machine `mkdeps`
+and configure scripts, and the selected Slurm module and profile scripts. The
+Slurm driver and profile are hashed from the trusted CI snapshot; historical
+candidate or baseline checkouts need not contain them. The
+ADAS key covers `install-deps/mkdeps.sh`, `install-deps/download-adas.sh`,
+`gyrokinetic/data/adas/download_adas.py`, and
+`gyrokinetic/data/adas/process_adas.py`. Toolchain settings and
+`GKEYLL_CI_DEPENDENCY_EPOCH` also enter the compiled dependency key. Increment
+that optional epoch when an external toolchain or unpinned upstream dependency
+changes without a tracked script change. An empty epoch is valid.
+If a candidate adds a dependency, its changed build inputs cause a local build.
+The baseline can publish the new installation after the change is reviewed.
+Installed libraries under its private `gkylsoft` are carried into the cache;
+an unfamiliar include or library path in `config.mak` prevents publication until
+the snapshot helper supports that path. The local build can still complete.
+
+On an ADAS cache hit, CI makes no OpenADAS request. A maintainer may set
+`GKEYLL_CI_ADAS_REFRESH=true` to fetch fresh data; if OpenADAS returns HTTP 5xx
+or is unreachable, CI uses the complete matching cached set and reports the
+outage. Without a matching set, CI fails at the dependency stage. Cache status
+and any outage appear in the Check and archived `ci-*-adas-cache.txt` and
+`ci-*-dependency-cache.txt` files.
+OpenADAS requests have a 30-second socket timeout; a complete download attempt
+has a 10-minute deadline so a stalled server cannot hold the cache lock forever.
+
+## Regression differences
+
+An acknowledgment list names tests whose output is expected to change. Each
+entry permits numerical differences and changes in output layout: grid dimensions,
+cell counts, domain bounds, array component counts, and dynvector component or
+sample counts within the same file type. Compatible files still undergo numerical
+comparison. When layouts differ, CI validates the files but cannot establish
+numerical agreement between them.
+
+Acknowledgments apply only to valid output. Candidate and baseline files must be
+readable and complete, with finite data and timestamps and valid grid geometry. Crashes,
+timeouts, compilation or unit-test failures, missing expected files, NaNs,
+infinities, and changes in file type, topology, or structural multiblock metadata
+still fail CI. New tests and additional diagnostic files need no acknowledgment
+when they have no baseline counterpart. Tests must still run successfully, and
+all output must pass validation.
+
+Supply a file for one build or share a list through GitHub using the workflows
+below. An uploaded file replaces the GitHub-derived list for that build; an
+empty upload acknowledges nothing. Without an upload, CI looks for matching
+GitHub comments. Each build keeps the list selected when it starts.
 
 ### Supply a list for one build
 
@@ -126,8 +197,10 @@ existing baseline files. New tests must still compile, run, and produce output.
 
    Copy names from the report. Qualified names such as
    `moments/creg/rt_euler_sodshock` and `moments/rt_euler_sodshock` work, as do
-   unambiguous basenames. Wildcards are not supported. Blank lines and `#`
-   comments are ignored; the file limit is 32 KiB.
+   unambiguous basenames. Wildcards are not supported. Put an optional reason
+   after `#` on the same line; standalone comments and blank lines are ignored.
+   A missing reason appears as "Unspecified" in the report and does not affect
+   acknowledgment. The file limit is 32 KiB.
 2. Submit it with the build:
 
    ```sh
@@ -137,20 +210,20 @@ existing baseline files. New tests must still compile, run, and produce output.
    Use the same flag for Slurm or team CI. Relative paths resolve from your
    current directory. Bare `--ok2fail` reads the local, Git-ignored
    `ci/jenkins/expected_regression_diffs.txt`; merely keeping that file on disk
-   does not activate it.
-3. Alternatively, upload the file through **GKEYLL_CI_OK2FAIL_FILE** in Jenkins
-   **Build with Parameters**. Select a file on the computer running your browser,
-   not a path on the Jenkins agent.
-4. After the build, inspect `ci-ok2fail-effective.txt` and the report to confirm
-   which entries applied. Missing or invalid selected files are errors.
+   does not activate it. A missing or invalid selected file is an error.
 
-An explicit file replaces comment-derived lists for that build. Upload an empty
-file to acknowledge nothing. Without a file, CI checks matching GitHub comments.
-Both CLI and browser submissions freeze their uploaded contents.
+   Alternatively, upload the file through **GKEYLL_CI_OK2FAIL_FILE** in Jenkins
+   **Build with Parameters**. Select a file on the computer running your browser,
+   not a path on the Jenkins agent. Both methods freeze the uploaded contents.
+3. After the build, check `ci-ok2fail-effective.txt` for the loaded entries and
+   the Acknowledgments section of `ci-report.md` for their outcomes. The report
+   distinguishes numerical differences from output layout changes, includes
+   file-level details, and identifies entries that matched no executed test.
 
 ### Share a list through GitHub
 
-Install GitHub CLI and authenticate as yourself with `gh auth login`, then run:
+Prepare a file in the same format as above. Install GitHub CLI and authenticate
+as yourself with `gh auth login`, then publish the list:
 
 ```sh
 ./ci/jenkins/gkeyll-ci.sh ok2fail --pr 1234 --ok2fail accepted-tests.txt
@@ -165,8 +238,8 @@ list to clear your acknowledgments; deleting a comment can expose an older list.
 
 Personal and Slurm users must submit another build after updating a comment.
 Team CI polls for changes and queues a fresh PR build when the effective list
-changes. A running build keeps its original list. A controller operator can
-request polling immediately with `./ci/jenkins/gkeyll-ci.sh team scan`.
+changes. A controller operator can request polling immediately with
+`./ci/jenkins/gkeyll-ci.sh team scan`.
 
 For a comparison outside a PR, repository writers can publish a commit comment:
 

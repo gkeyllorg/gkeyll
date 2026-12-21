@@ -444,7 +444,7 @@ gk_species_source_bgk_rhs(
 void
 gk_species_source_bgk_init(
   struct gkyl_gyrokinetic_app *app, struct gk_species *gks, struct gk_source_bgk *src,
-  enum gkyl_time_stepping_type time_stepping_type
+  enum gkyl_time_stepping_type tstype
 )
 {
   src->step_moms = (struct gk_stepped_moms){};
@@ -490,9 +490,12 @@ gk_species_source_bgk_init(
     gk_integ_moms_init(app, gks, &src->integ_moms, num_integ_moms, integ_mom_types);
     if (num_integ_moms > 0) {
       // Integrated moments of the source term, stepped along with f.
+      gk_stepped_moms_init(&src->step_moms, num_integ_moms);
       for (int m = 0; m < num_integ_moms; m++) {
         struct gkyl_array *marr = src->integ_moms.ops[m].marr;
-        gk_stepped_moms_add(&src->step_moms, app->use_gpu, marr->ncomp, marr->size, &app->local);
+        gk_stepped_moms_init_mom(
+          &src->step_moms, m, app->use_gpu, marr->ncomp, marr->size, &app->local
+        );
       }
 
       src->update_integrated_diags_rhs_func = gk_species_source_bgk_update_integrated_diags_enabled;
@@ -676,7 +679,8 @@ gk_species_source_bgk_init(
 
   gk_rhs_operator_init(
     &src->rhs_op, src, gks - app->species, gks->info.name, "gk_species_source_bgk",
-    src->source_bgk_id, time_stepping_type, GK_RHS_EVAL_RATE, gk_species_source_bgk_rhs
+    src->source_bgk_id, tstype, GKYL_TIME_STEPPING_TYPE_BIT(GKYL_TIME_STEPPING_TYPE_EXPLICIT),
+    gk_species_source_bgk_rhs
   );
 }
 

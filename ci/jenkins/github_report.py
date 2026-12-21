@@ -237,9 +237,14 @@ def unit_section(label, results_file, log_file):
 
 def status_description(result, stage, unit_fail, unit_failing, regression_files):
     """One line for the GitHub status: name what failed, or what passed."""
+    adas = [read_kv('ci-' + label + '-adas-cache.txt') for label in ('candidate', 'baseline')]
+    if any(first(item, 'status') == 'unavailable' and first(item, 'used_cache') != 'true' for item in adas):
+        return 'OpenADAS unavailable; ADAS download failed.'
+    if result == 'success' and any(first(item, 'status') == 'unavailable' for item in adas):
+        return 'Passed using cached ADAS data; OpenADAS unavailable.'
     if result == "success":
         count = sum(int(first(read_kv(path), 'c_regression_acknowledged', '0')) for path in regression_files)
-        return ("Passed with {} acknowledged numerical difference(s).".format(count) if count
+        return ("Passed with {} acknowledged difference(s).".format(count) if count
                 else "Passed: unit tests and C regressions.")
     if result == "error":
         return "Aborted or errored at stage: {}.".format(stage)
@@ -312,10 +317,13 @@ def acknowledgment_section(summary_paths):
   if value.get('comment_url'):
     lines.append('Selected [GitHub comment]({}) by {}.'.format(value['comment_url'], code(value['author'])))
   lines += ['**Warning:** ' + warning for warning in value.get('warnings', [])]
-  observed, acknowledged = {}, set()
+  observed, acknowledged, details = {}, set(), {}
   for path in summary_paths:
     data = read_kv(path)
     acknowledged.update(data.get('c_regression_acknowledged_test', []))
+    for row in data.get('c_regression_acknowledged_detail', []):
+      name, detail = row.split('|', 1)
+      details.setdefault(name, []).append(detail)
     for row in data.get('c_regression_observed', []):
       name, status, kind = row.split('|', 2)
       observed.setdefault(name, []).append((status, kind))
@@ -333,16 +341,22 @@ def acknowledgment_section(summary_paths):
       results = observed[test]
       states = []
       if test in acknowledged:
-        states.append('Numerical differences acknowledged')
+        if any(status == 'fail' and kind == 'layout' for status, kind in results):
+          states.append('Output layout changes acknowledged')
+        if any(status == 'fail' and kind == 'numerical' for status, kind in results):
+          states.append('Numerical differences acknowledged')
       if any(status == 'pass' for status, kind in results):
         states.append('Passed')
       if any(status in ('skip', 'create') for status, kind in results):
         states.append('Not executed for comparison')
-      if any(status == 'fail' and kind not in ('numerical', 'no_baseline') or status in ('crash', 'timeout', 'compile_fail', 'no_output') for status, kind in results):
+      if any(status == 'fail' and kind not in ('numerical', 'layout', 'no_baseline') or status in ('crash', 'timeout', 'compile_fail', 'no_output') for status, kind in results):
         states.append('Failure cannot be acknowledged')
       outcome = '; '.join(states) or 'See regression results'
     escape = lambda text: str(text).replace('|', '&#124;').replace('\n', ' ').replace('<', '&lt;').replace('>', '&gt;')
     lines.append('| {} | {} | {} |'.format(code(name), escape(entry['reason'] or 'Unspecified'), outcome))
+  for name, rows in sorted(details.items()):
+    lines += ['', '<details><summary>{}: acknowledged differences</summary>'.format(code(name)),
+              '', fenced('\n'.join(dict.fromkeys(rows))), '', '</details>']
   lines.append('Exact input, effective list, and revision provenance are archived as `ci-ok2fail*` artifacts.')
   return '\n'.join(lines)
 
@@ -351,6 +365,11 @@ def build_report(args):
     selection = read_kv("ci-selection.txt")
     preflight = read_kv("ci-baseline-preflight.txt")
     cache = read_kv("ci-baseline-cache.txt")
+    dependency_cache = read_kv("ci-candidate-dependency-cache.txt")
+    adas_cache = (next((item for item in
+                       (read_kv("ci-candidate-adas-cache.txt"), read_kv("ci-baseline-adas-cache.txt"))
+                       if first(item, "status") == "unavailable"), None)
+                  or read_kv("ci-candidate-adas-cache.txt") or read_kv("ci-baseline-adas-cache.txt"))
     candidate = read_text("ci-candidate-commit.txt").strip() or first(preflight, "candidate_commit")
     baseline = read_text("ci-baseline-commit.txt").strip() or first(preflight, "baseline_commit")
     failure = read_kv("ci-failure-summary.txt")
@@ -382,6 +401,13 @@ def build_report(args):
     if cache:
         meta.append("**Baseline cache:** {} ({})".format(
             first(cache, "status", "unknown"), code(short(first(cache, "baseline_commit", baseline)))))
+    if dependency_cache:
+        meta.append("**Dependencies:** {}".format(first(dependency_cache, "status", "unknown")))
+    if adas_cache:
+        state = first(adas_cache, "status", "unknown")
+        meta.append("**OpenADAS:** {}".format(
+            ("unavailable; using cached data" if first(adas_cache, "used_cache") == "true"
+             else "unavailable; download failed") if state == "unavailable" else "data cache " + state))
     parts.append("  \n".join(meta))
 
     stage = first(failure, "stage", "unknown")
@@ -1111,10 +1137,10 @@ def observation_sections():
       selected = {t['name']: t for t in record.get('inventory', {}).get('selected', [])}
       for test in record.get('tests', []):
         seconds = test.get('seconds')
-        completed = test['status'] in (-2, 1) or (test['status'] == 0 and test.get('comparison') == 'numerical')
+        completed = test['status'] in (-2, 1) or (test['status'] == 0 and test.get('comparison') in ('numerical', 'layout'))
         if not completed or not isinstance(seconds, (int, float)) or not math.isfinite(seconds) or seconds <= 0:
           continue
-        status = {-2: 'Baseline created', 0: 'Numerical difference', 1: 'Passed'}[test['status']]
+        status = {-2: 'Baseline created', 0: 'Output layout change' if test.get('comparison') == 'layout' else 'Numerical difference', 1: 'Passed'}[test['status']]
         item = (role, test['name'], test['mode'], selected.get(test['name'], {}).get('ranks', '?'), round(seconds, 3), status)
         all_timings[role].append(item)
         if seconds >= 60:

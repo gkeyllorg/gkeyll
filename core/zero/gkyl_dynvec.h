@@ -184,18 +184,20 @@ int gkyl_dynvec_awrite(const gkyl_dynvec vec, const char *fname);
 /**
  * Read number of components from the dynvec file.
  *
- * @param Name of input file
- * @return Element type and number of components
+ * @param fname Name of input file.
+ * @return Element type and number of components; zero components on invalid input.
  */
 struct gkyl_dynvec_etype_ncomp gkyl_dynvec_read_ncomp(const char *fname);
 
 /**
  * Read dynvector from file, appending data to end of the
  * vector. Existing data in vector is retained, and read data is
- * appended.
+ * appended. Every appended record must be complete and match the vector type
+ * and component count. Failed reads preserve the original logical contents.
  *
  * @param vec Vector to read into
  * @param fname Name of input file.
+ * @return True if all records were read successfully; false on invalid or unreadable input.
  */
 bool gkyl_dynvec_read(gkyl_dynvec vec, const char *fname);
 

@@ -23,7 +23,7 @@ gyrokinetic_sundials_error(
 void
 gyrokinetic_sundials_init(
   gkyl_gyrokinetic_app *app, const struct gkyl_gyrokinetic_sundials *inp,
-  enum gkyl_time_stepping_type method
+  enum gkyl_time_stepping_method tsmethod
 )
 {
   if (inp->type != GKYL_GK_SUNDIALS_STANDARD || app->is_multib) {
@@ -34,8 +34,12 @@ gyrokinetic_sundials_init(
   }
 
   struct gk_sundials_tstepper *ss = gkyl_malloc(sizeof *ss);
-  *ss =
-    (struct gk_sundials_tstepper){.type = inp->type, .app = app, .info = *inp, .method = method};
+  *ss = (struct gk_sundials_tstepper){
+    .type = inp->type,
+    .app = app,
+    .info = *inp,
+    .tsmethod = tsmethod,
+  };
 
   app->sundials = ss;
   ss->sungk = gkyl_sundials_gk_new();

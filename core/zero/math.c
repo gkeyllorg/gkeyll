@@ -1,5 +1,6 @@
 #include <gkyl_alloc.h>
 #include <gkyl_math.h>
+#include <gkyl_util.h>
 
 #include <float.h>
 #include <stdbool.h>
@@ -99,6 +100,27 @@ gkyl_ridders(
   int max_iter, double eps
 )
 {
+  if (!func || !gkyl_is_dfinite(xl) || !gkyl_is_dfinite(xr) || !gkyl_is_dfinite(fl) ||
+      !gkyl_is_dfinite(fr) || xr < xl || !gkyl_is_dfinite(eps) || !(eps > 0) || max_iter < 0) {
+    return (struct gkyl_qr_res){.error = DBL_MAX, .res = DBL_MAX, .status = 2};
+  }
+  // An endpoint can itself be the requested root.  Handling that case before
+  // the first Ridders update is essential: with f(xl)==0 the update formula
+  // can otherwise return the opposite end of the interval.
+  if (fl == 0.0) {
+    return (struct gkyl_qr_res){.error = 0.0, .res = xl, .nevals = 0, .status = 0};
+  }
+  if (fr == 0.0) {
+    return (struct gkyl_qr_res){.error = 0.0, .res = xr, .nevals = 0, .status = 0};
+  }
+
+  // The method requires a finite, ordered, sign-changing bracket.  Report an
+  // invalid bracket instead of allowing a negative square-root argument or a
+  // non-finite iterate to propagate into geometry generation.
+  if (xl == xr || (fl > 0.0) == (fr > 0.0)) {
+    return (struct gkyl_qr_res){.error = DBL_MAX, .res = DBL_MAX, .nevals = 0, .status = 2};
+  }
+
   double x0 = xl, x2 = xr, f0 = fl, f2 = fr;
   double res = DBL_MAX, err = DBL_MAX;
 
@@ -109,10 +131,33 @@ gkyl_ridders(
     nev += 1;
     double W = f1 * f1 - f0 * f2;
 
+    if (!gkyl_is_dfinite(f1) || !gkyl_is_dfinite(W) || !(W > 0.0)) {
+      iterating = 0;
+      break;
+    }
+
     double d = x2 - x1;
     double x3 = x1 + dsign(f0) * f1 * d / sqrt(W);
+    if (!gkyl_is_dfinite(x3)) {
+      iterating = 0;
+      break;
+    }
+    // x3 lies in [x0, x2] in exact arithmetic; a root at an end of the
+    // bracket can put it an ulp outside.
+    x3 = fmin(fmax(x3, x0), x2);
     double f3 = func(x3, ctx);
     nev += 1;
+
+    if (!gkyl_is_dfinite(f3)) {
+      iterating = 0;
+      break;
+    }
+    if (f3 == 0.0) {
+      res = x3;
+      err = 0.0;
+      iterating = 0;
+      break;
+    }
 
     if (fabs(res - x3) < eps) {
       err = fabs(res - x3);
@@ -140,7 +185,7 @@ gkyl_ridders(
     .error = err,
     .res = res,
     .nevals = nev,
-    .status = nitr > max_iter ? 1 : 0,
+    .status = nitr > max_iter ? 1 : (!gkyl_is_dfinite(res) || err == DBL_MAX ? 2 : 0),
   };
 }
 

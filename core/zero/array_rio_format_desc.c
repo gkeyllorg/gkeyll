@@ -91,21 +91,21 @@ gkyl_get_gkyl_file_type(const char *fname)
     char g0[6];
     frr = fread(g0, sizeof(char[5]), 1, fp); // no trailing '\0'
     g0[5] = '\0'; // add the NULL
-    if (strcmp(g0, "gkyl0") != 0) {
+    if (frr != 1 || strcmp(g0, "gkyl0") != 0) {
       file_type = -1;
       goto finish_with_file;
     }
 
     uint64_t version;
     frr = fread(&version, sizeof(uint64_t), 1, fp);
-    if (version != 1) {
+    if (frr != 1 || version != 1) {
       file_type = -1;
       goto finish_with_file;
     }
 
     uint64_t file_type_u64;
     frr = fread(&file_type_u64, sizeof(uint64_t), 1, fp);
-    if (1 != frr) {
+    if (1 != frr || file_type_u64 < 1 || file_type_u64 > 5) {
       file_type = -1;
       goto finish_with_file;
     }

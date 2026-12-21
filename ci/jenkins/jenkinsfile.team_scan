@@ -11,7 +11,7 @@ timeout(time: 10, unit: 'MINUTES') {
                 set -euo pipefail
                 python3 -I "$TRUSTED_CI_DIR/ci/jenkins/acknowledgments.py" scan \
                   --jenkins-url "$CI_JENKINS_LOCAL_URL" --auth-file "$CI_JENKINS_READ_AUTH_FILE" \
-                  --root-job "$CI_ACK_ROOT_JOB" --scan-job "$JOB_NAME" $CI_ACK_AUTH
+                  --root-job "$CI_ACK_ROOT_JOB" --scan-job "$JOB_NAME" ${CI_ACK_AUTH:-}
             '''
         }
         if (credential) {

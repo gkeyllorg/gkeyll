@@ -45,8 +45,9 @@ Use the same job selection for `follow`, `status`, or `abort`. To view the paren
 job's scan and acknowledgment-polling logs, open it in Jenkins; the polling job
 has the same name with an `-acknowledgments` suffix.
 
-To acknowledge expected numerical differences without Jenkins access, publish a
-list using the shared [acknowledgment workflow](README.md#numerical-regression-differences).
+To acknowledge expected numerical or output layout changes without Jenkins
+access, publish a list using the shared
+[acknowledgment workflow](README.md#regression-differences).
 Team CI queues a new PR build when the effective list changes; a running build
 keeps its original list. Use `team scan` to request discovery and acknowledgment
 polling immediately. If no rerun appears, check agent availability and the
@@ -134,7 +135,5 @@ Follow the reported retry/reset time. Local installations require no App
 credential; App-enabled pipelines authenticate their PR/ancestry reads, while
 discovery remains anonymous.
 
-For expected numerical changes, follow the shared
-[numerical regression differences policy](README.md#numerical-regression-differences).
 For controller or credential changes, edit the protected setup configuration and
 rerun setup while idle, as described in the shared guide.

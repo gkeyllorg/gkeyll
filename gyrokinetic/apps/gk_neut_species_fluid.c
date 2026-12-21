@@ -5,9 +5,9 @@ gk_neut_species_fluid_release_dynamic(const gkyl_gyrokinetic_app *app, const str
 {
   // Release memory allocated for dynamic neutrals.
   gkyl_array_release(gkns->cflrate);
-  for (int m = 0; m < GKYL_TIME_STEPPING_TYPE_COUNT; ++m) {
-    if (gkns->cflrate_method[m]) {
-      gkyl_array_release(gkns->cflrate_method[m]);
+  for (int tstype = 0; tstype < GKYL_TIME_STEPPING_TYPE_COUNT; ++tstype) {
+    if (gkns->cflrate_tstype[tstype]) {
+      gkyl_array_release(gkns->cflrate_tstype[tstype]);
     }
   }
 
@@ -41,7 +41,6 @@ gk_neut_species_fluid_release(const gkyl_gyrokinetic_app *app, const struct gk_s
 
   // Free boundary flux memory.
   gk_neut_species_bflux_release(app, gkns, &gkns->bflux);
-  gk_stepped_moms_release_window(&gkns->step_moms);
 
   gk_species_lte_release(app, &gkns->lte);
 

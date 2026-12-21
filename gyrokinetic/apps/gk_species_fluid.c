@@ -23,7 +23,7 @@ gk_species_fluid_file_import_init(
 static void
 gk_species_fluid_rhs_dynamic(
   gkyl_gyrokinetic_app *app, struct gk_species *gks, const struct gkyl_gyrokinetic_fdot_args *args,
-  uint64_t methods, double dt, struct gkyl_array *cflrate
+  uint64_t tstypes, double dt, struct gkyl_array *cflrate
 )
 {
   int idx = gks - app->species;
@@ -84,7 +84,6 @@ gk_species_fluid_release(const gkyl_gyrokinetic_app *app, const struct gk_specie
   gk_species_scaling_release(app, &gks->sca);
   gk_species_lbo_release(app, &gks->lbo);
   gk_species_bgk_release(app, &gks->bgk);
-  gk_stepped_moms_release_window(&gks->step_moms);
 
   gkyl_array_release(gks->m0_gyroavg);
   gkyl_array_release(gks->gyro_phi);

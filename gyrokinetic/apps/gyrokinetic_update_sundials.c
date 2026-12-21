@@ -43,7 +43,8 @@ gyrokinetic_sundials_dfdt(struct gk_sundials_tstepper *ss, double t, N_Vector st
   // BCs update ghost cells in the otherwise read-only RHS input.
   gyrokinetic_calc_field_and_apply_bc(ss->app, t, (struct gkyl_array **)ss->fdot_args.fin);
   // A single complete explicit group uses the ordinary CFL/multiplier workflow.
-  double dt_local = gyrokinetic_dfdt(ss->app, t, 0.0, &ss->fdot_args, ss->method);
+  double dt_local =
+    gyrokinetic_dfdt(ss->app, t, 0.0, &ss->fdot_args, GKYL_TIME_STEPPING_TYPE_EXPLICIT);
   return gyrokinetic_tinteg_ops_dt_reduce(ss->app, dt_local);
 }
 
@@ -95,8 +96,9 @@ gyrokinetic_update_sundials(gkyl_gyrokinetic_app *app, double dt0)
       ERKStepCreate(gyrokinetic_sundials_rhs, app->tcurr, ss->state[0]->nvector, ss->sungk->ctx);
     if (!ss->erk || ARKodeSetUserData(ss->erk, ss) != ARK_SUCCESS ||
         ERKStepSetTableNum(
-          ss->erk, ss->method == GKYL_TIME_STEPPING_TYPE_RKSSP_2_2 ? ARKODE_HEUN_EULER_2_1_2 :
-                                                                     ARKODE_SHU_OSHER_3_2_3
+          ss->erk, ss->tsmethod == GKYL_TIME_STEPPING_METHOD_EXPLICIT_RK_SSP_2_2 ?
+                     ARKODE_HEUN_EULER_2_1_2 :
+                     ARKODE_SHU_OSHER_3_2_3
         ) != ARK_SUCCESS ||
         ARKodeSetInterpolantType(ss->erk, ARK_INTERP_NONE) != ARK_SUCCESS) {
       goto failed;

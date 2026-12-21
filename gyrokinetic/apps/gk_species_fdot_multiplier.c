@@ -496,7 +496,7 @@ static void
 gk_fdot_multiplier_check_split_unsupported(void)
 {
   gkyl_exit(
-    "Independent method-group RHS evaluation does not support CFL-dependent df/dt multipliers."
+    "Independent operator-type RHS evaluation does not support CFL-dependent df/dt multipliers."
   );
 }
 

@@ -73,7 +73,7 @@ gk_species_kinetic_cfl_dt(
  * @param app Gyrokinetic app with fields prepared for the trial state.
  * @param species Kinetic species whose timestep bound is computed.
  * @param fin Trial distribution used to evaluate the multiplier and omega_H bound.
- * @param methods Bitmask of the time-stepping groups included in the CFL sum.
+ * @param tstypes Bitmask of the time-stepping groups included in the CFL sum.
  * @param cflrate Accumulated cellwise CFL frequencies, modified by the multiplier;
  *   NULL returns DBL_MAX without updating cached bounds.
  * @return Rank-local stable timestep, or DBL_MAX when unconstrained.
@@ -81,7 +81,7 @@ gk_species_kinetic_cfl_dt(
 static double
 gk_species_kinetic_rhs_cfl(
   gkyl_gyrokinetic_app *app, struct gk_species *species, const struct gkyl_array *fin,
-  uint64_t methods, struct gkyl_array *cflrate
+  uint64_t tstypes, struct gkyl_array *cflrate
 )
 {
   if (!cflrate) {
@@ -96,7 +96,7 @@ gk_species_kinetic_rhs_cfl(
   // Reduce CFL and get dt (local to this MPI process).
   double dt_out = gk_species_kinetic_cfl_dt(app, species, cflrate);
 
-  if (methods & species->collisionless.rhs_op.methods) {
+  if (tstypes & species->collisionless.rhs_op.tstypes) {
     double dt_omegaH = gk_species_kinetic_omegaH_dt(app, species, fin);
     species->dt_omegaH = dt_omegaH;
     dt_out = fmin(dt_out, dt_omegaH);
@@ -224,9 +224,9 @@ gk_species_kinetic_apply_bc_dynamic(
 static void
 gk_species_kinetic_release_dynamic(const gkyl_gyrokinetic_app *app, const struct gk_species *gks)
 {
-  for (int m = 0; m < GKYL_TIME_STEPPING_TYPE_COUNT; ++m) {
-    if (gks->cflrate_method[m]) {
-      gkyl_array_release(gks->cflrate_method[m]);
+  for (int tstype = 0; tstype < GKYL_TIME_STEPPING_TYPE_COUNT; ++tstype) {
+    if (gks->cflrate_tstype[tstype]) {
+      gkyl_array_release(gks->cflrate_tstype[tstype]);
     }
   }
   // Release various arrays and objects for a dynamic species.
@@ -1520,7 +1520,6 @@ gk_species_kinetic_release(const gkyl_gyrokinetic_app *app, const struct gk_spec
 
   // Free boundary flux memory.
   gk_species_bflux_release(app, gks, &gks->bflux);
-  gk_stepped_moms_release_window(&gks->step_moms);
 
   gk_species_lte_release(app, &gks->lte);
 

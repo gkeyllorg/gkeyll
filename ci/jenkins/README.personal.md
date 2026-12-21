@@ -10,6 +10,33 @@ and follow the [personal installation steps](README.setup.md#personal-installati
 For an existing managed installation, use [update a managed installation](README.setup.md#update-a-managed-installation).
 Neither requires an App key; you can [enable GitHub reporting later](README.setup.md#enable-github-reporting-later).
 
+## Run Jenkins only when needed on macOS
+
+Homebrew's `brew services start jenkins-lts` keeps the Jenkins controller running
+and registers it to start again at login, even when no CI build is active. For
+occasional personal CI, stop that service once with
+`brew services stop jenkins-lts`. This also removes its login registration.
+
+Before submitting a build, start Jenkins for the current session without login
+registration:
+
+```sh
+brew services run jenkins-lts
+./ci/jenkins/gkeyll-ci.sh personal active
+```
+
+Wait until `personal active` can connect before submitting a build. After all
+queued and running builds finish and you have inspected the results, stop the
+controller:
+
+```sh
+./ci/jenkins/gkeyll-ci.sh personal active
+brew services stop jenkins-lts
+```
+
+Do not stop Jenkins while a build is queued or running. Start it again with
+`brew services run jenkins-lts` whenever you need CI or retained results.
+
 ## Run a comparison
 
 Run commands from the repository root. To test a PR against its target branch:
@@ -36,10 +63,13 @@ immediately.
 
 In the Jenkins browser, open `gkeyll-ci-personal` (or your configured job name),
 choose **Build with Parameters**, and enter either `CANDIDATE_PR` or both
-`CANDIDATE_REF` and `BASELINE_REF`. Optionally select a local acknowledgment file
-in `GKEYLL_CI_OK2FAIL_FILE`. From the CLI, add `--ok2fail accepted-tests.txt`.
-Omitting the file enables GitHub comment lookup; uploading an empty file explicitly
-acknowledges nothing. See the shared [acknowledgment workflow](README.md#numerical-regression-differences).
+`CANDIDATE_REF` and `BASELINE_REF`.
+
+For expected numerical or output layout changes, follow the shared
+[acknowledgment workflow](README.md#regression-differences). To supply a list for
+one build, add `--ok2fail accepted-tests.txt` to the CLI command or select a local
+file in **GKEYLL_CI_OK2FAIL_FILE** in Jenkins. Without a file, CI looks for matching
+GitHub comments; an empty upload acknowledges nothing.
 
 ## Inspect results and cancel work
 
@@ -85,6 +115,5 @@ Local reporting still needs internet access. If a required GitHub PR/ancestry
 lookup is rate-limited, follow the reported retry/reset time. CI does not skip
 the check. GitHub publication failures leave the local results available.
 
-For expected numerical changes, [submit an acknowledgment list](README.md#numerical-regression-differences).
 To change installation settings, edit the protected setup file and rerun setup
 while idle; use the [managed update steps](README.setup.md#update-a-managed-installation).

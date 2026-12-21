@@ -143,17 +143,17 @@ singleb_app_new_geom(
     app_inp.cells[i] = bgi->cells[i];
   }
 
-  // Set z dir grid extents based on tokamak global normalization
-  if (bgi->geometry.geometry_id == GKYL_GEOMETRY_TOKAMAK ||
-      bgi->geometry.geometry_id == GKYL_GEOMETRY_FROMFILE) {
+  // Store the arc interval on the geometry used to construct this block.
+  app_inp.geometry = bgi->geometry;
+  if (app_inp.geometry.geometry_id == GKYL_GEOMETRY_TOKAMAK ||
+      app_inp.geometry.geometry_id == GKYL_GEOMETRY_FROMFILE) {
     gkyl_gk_geometry_tok_set_grid_extents(
-      bgi->geometry.efit_info, bgi->geometry.tok_grid_info, &app_inp.lower[cdim - 1],
+      app_inp.geometry.efit_info, &app_inp.geometry.tok_grid_info, &app_inp.lower[cdim - 1],
       &app_inp.upper[cdim - 1]
     );
     gkyl_gk_block_geom_reset_block_extents(mbapp->gk_block_geom, bid, app_inp.lower, app_inp.upper);
   }
 
-  app_inp.geometry = bgi->geometry;
   int num_species = app_inp.num_species = mbinp->num_species;
   // Geometry construction needs the species models and velocity cells.
   for (int i = 0; i < num_species; ++i) {
@@ -406,11 +406,11 @@ singleb_app_new_solver(
   memcpy(&app_inp.field, &field_inp, sizeof(struct gkyl_gyrokinetic_field));
 
   gkyl_gyrokinetic_app_new_solver(&app_inp, app);
-  // The multiblock driver currently advances only the RKSSP group.
+  // The multiblock driver currently advances only the explicit group.
   for (int i = 0; i < app->num_species; ++i) {
-    if (app->species[i].rhs_methods &
-        ~GKYL_TIME_STEPPING_TYPE_BIT(GKYL_TIME_STEPPING_TYPE_RKSSP_3_3)) {
-      gkyl_exit("Multiblock time stepping supports only RKSSP_3_3 operator groups.");
+    if (app->species[i].rhs_tstypes &
+        ~GKYL_TIME_STEPPING_TYPE_BIT(GKYL_TIME_STEPPING_TYPE_EXPLICIT)) {
+      gkyl_exit("Multiblock time stepping supports only the explicit operator group.");
     }
   }
 }

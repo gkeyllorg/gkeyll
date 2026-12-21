@@ -79,12 +79,29 @@ gyrokinetic_tinteg_ops_publish(
 }
 
 void
-gyrokinetic_tinteg_ops_release_species(const struct gk_species *species)
+gyrokinetic_tinteg_ops_release(gkyl_gyrokinetic_app *app)
 {
-  for (int fsi = 0; fsi < species->num_fstates; ++fsi) {
-    gkyl_array_release(species->fstates[fsi]);
+#ifdef GKYL_HAVE_SUNDIALS
+  gyrokinetic_sundials_release(app);
+  gkyl_free(app->sundials);
+#endif
+  gyrokinetic_fdot_args_release(&app->fdot_args);
+  for (int i = 0; i < app->num_species; ++i) {
+    struct gk_species *species = &app->species[i];
+    gk_stepped_moms_release_window(&species->step_moms);
+    species->step_moms = (struct gk_stepped_moms){0};
+    gk_stepped_moms_release_fstates(&species->bflux.step_moms);
+    gk_stepped_moms_release_fstates(&species->bgk_src.step_moms);
+    for (int fsi = 0; fsi < species->num_fstates; ++fsi) {
+      gkyl_array_release(species->fstates[fsi]);
+    }
+    gkyl_free(species->fstates);
+    species->fstates = NULL;
+    species->num_fstates = 0;
   }
-  gkyl_free(species->fstates);
+  for (int c = 0; c < app->eirene->info.num_coupling_species; ++c) {
+    gk_stepped_moms_release_fstates(&app->eirene->bgk_src[c].step_moms);
+  }
 }
 
 // Allocate all fstates and bind aggregate moment windows after method selection.
@@ -93,8 +110,8 @@ gyrokinetic_tinteg_ops_alloc(gkyl_gyrokinetic_app *app)
 {
   // Reserve input and output fstates; current Lie-Trotter substeps reuse buffers.
   int num_fstates = 2;
-  for (int i = 0; i < app->num_step_methods; ++i) {
-    num_fstates = GKYL_MAX2(num_fstates, 2 + app->step_methods[i]->num_buffers);
+  for (int i = 0; i < app->num_step_tsmethods; ++i) {
+    num_fstates = GKYL_MAX2(num_fstates, 2 + app->step_tsmethods[i]->num_buffers);
   }
 
   for (int i = 0; i < app->num_species; ++i) {
@@ -103,7 +120,7 @@ gyrokinetic_tinteg_ops_alloc(gkyl_gyrokinetic_app *app)
     species->num_fstates = num_fstates;
     species->fstates = gkyl_malloc(num_fstates * sizeof(*species->fstates));
 
-    species->fstates[0] = species->f; // Adopt the existing allocation; f remains an alias.
+    species->fstates[0] = gkyl_array_acquire(species->f);
     for (int fsi = 1; fsi < num_fstates; ++fsi) {
       species->fstates[fsi] = species->info.is_static ?
                                 gkyl_array_acquire(species->f) :
@@ -139,34 +156,36 @@ gyrokinetic_tinteg_ops_alloc(gkyl_gyrokinetic_app *app)
 }
 
 const struct gk_time_stepper *
-gyrokinetic_tinteg_ops_get_stepper(enum gkyl_time_stepping_type method)
+gyrokinetic_tinteg_ops_get_stepper(enum gkyl_time_stepping_method tsmethod)
 {
-  static const struct gk_time_stepper steppers[GKYL_TIME_STEPPING_TYPE_COUNT] = {
-    [GKYL_TIME_STEPPING_TYPE_RKSSP_3_3] =
+  static const struct gk_time_stepper steppers[GKYL_TIME_STEPPING_METHOD_COUNT] = {
+    [GKYL_TIME_STEPPING_METHOD_EXPLICIT_RK_SSP_3_3] =
       {
-        .eval_type = GK_RHS_EVAL_RATE,
+        .tstype = GKYL_TIME_STEPPING_TYPE_EXPLICIT,
         .can_reduce_dt = true,
         .num_buffers = 1,
         .step = gyrokinetic_step_ssp_rk3,
         .update = gyrokinetic_update_ssp_rk3,
       },
-    [GKYL_TIME_STEPPING_TYPE_RKSSP_2_2] =
+    [GKYL_TIME_STEPPING_METHOD_EXPLICIT_RK_SSP_2_2] =
       {
-        .eval_type = GK_RHS_EVAL_RATE,
+        .tstype = GKYL_TIME_STEPPING_TYPE_EXPLICIT,
         .can_reduce_dt = true,
         .num_buffers = 1,
         .step = gyrokinetic_step_ssp_rk2,
         .update = gyrokinetic_update_ssp_rk2,
       },
-    [GKYL_TIME_STEPPING_TYPE_IMPLICIT] =
+    [GKYL_TIME_STEPPING_METHOD_IMPLICIT_BACKWARD_EULER] =
       {
-        .eval_type = GK_RHS_EVAL_RATE_EFFECTIVE,
+        .tstype = GKYL_TIME_STEPPING_TYPE_IMPLICIT,
         .step = gyrokinetic_step_implicit,
         .update = gyrokinetic_update_implicit,
       },
-    [GKYL_TIME_STEPPING_NONE] = {0},
   };
-  return method >= 0 && method < GKYL_TIME_STEPPING_TYPE_COUNT ? &steppers[method] : NULL;
+  return tsmethod > GKYL_TIME_STEPPING_METHOD_DEFAULT &&
+             tsmethod < GKYL_TIME_STEPPING_METHOD_COUNT ?
+           &steppers[tsmethod] :
+           NULL;
 }
 
 static void
@@ -192,122 +211,102 @@ gyrokinetic_tinteg_ops_init(gkyl_gyrokinetic_app *app, const struct gkyl_gyrokin
   app->sundials = NULL;
   gk_tinteg_check_sanity(app, inp);
 
-  uint64_t active_methods = 0;
+  uint64_t active_tstypes = 0;
   for (int i = 0; i < app->num_species; ++i) {
-    active_methods |= app->species[i].rhs_methods;
+    active_tstypes |= app->species[i].rhs_tstypes;
+  }
+  if (active_tstypes & GKYL_TIME_STEPPING_TYPE_BIT(GKYL_TIME_STEPPING_TYPE_STS)) {
+    gkyl_exit("STS time stepping is not implemented yet.");
   }
 
-  // Infer groups from contributing operators, independently of species order.
-  int explicit_method = -1, implicit_method = -1;
-  for (int m = 0; m < GKYL_TIME_STEPPING_TYPE_COUNT; ++m) {
-    if (!(active_methods & GKYL_TIME_STEPPING_TYPE_BIT(m))) {
-      continue;
-    }
-    const struct gk_time_stepper *stepper = gyrokinetic_tinteg_ops_get_stepper(m);
-    if (!stepper->step) {
-      gkyl_exit("An active operator group has no time stepper.");
-    }
-    int *selected_method = stepper->eval_type == GK_RHS_EVAL_RATE ? &explicit_method :
-                                                                    &implicit_method;
-    if (*selected_method != -1) {
-      gkyl_exit("Only one explicit and one implicit method group are supported.");
-    }
-    *selected_method = m;
-  }
-
-  app->num_step_methods = 0;
+  enum gkyl_time_stepping_method tsmethod_explicit = GKYL_TIME_STEPPING_METHOD_EXPLICIT_RK_SSP_3_3;
+  const struct gk_time_stepper *stepper_by_tstype[GKYL_TIME_STEPPING_TYPE_COUNT] = {0};
   if (inp->num_methods) {
-    uint64_t listed_methods = 0;
+    uint64_t listed_tstypes = 0;
     for (int i = 0; i < inp->num_methods; ++i) {
-      enum gkyl_time_stepping_type method = inp->methods[i];
-      const struct gk_time_stepper *stepper = gyrokinetic_tinteg_ops_get_stepper(method);
+      enum gkyl_time_stepping_method tsmethod = inp->stepping_methods[i];
+      if (tsmethod == GKYL_TIME_STEPPING_METHOD_DEFAULT) {
+        tsmethod = GKYL_TIME_STEPPING_METHOD_EXPLICIT_RK_SSP_3_3;
+      }
+      const struct gk_time_stepper *stepper = gyrokinetic_tinteg_ops_get_stepper(tsmethod);
       if (!stepper || !stepper->step) {
         gkyl_exit("Requested method has no time stepper.");
       }
-      uint64_t method_bit = GKYL_TIME_STEPPING_TYPE_BIT(method);
-      if (listed_methods & method_bit) {
-        gkyl_exit("Duplicate time-stepping method in the schedule.");
+      uint64_t tstype_bit = GKYL_TIME_STEPPING_TYPE_BIT(stepper->tstype);
+      if (listed_tstypes & tstype_bit) {
+        gkyl_exit("Duplicate time-stepping type in the schedule.");
       }
-      listed_methods |= method_bit;
-      if (active_methods & method_bit) {
-        app->step_methods[app->num_step_methods++] = stepper;
+      listed_tstypes |= tstype_bit;
+      stepper_by_tstype[stepper->tstype] = stepper;
+      if (stepper->tstype == GKYL_TIME_STEPPING_TYPE_EXPLICIT) {
+        tsmethod_explicit = tsmethod;
       }
     }
-    if (active_methods & ~listed_methods) {
-      gkyl_exit("The time-stepping schedule omits an active operator group.");
+    if (active_tstypes & ~listed_tstypes) {
+      gkyl_exit("The time-stepping schedule omits an active operator type.");
     }
   } else {
-    if (explicit_method >= 0) {
-      app->step_methods[app->num_step_methods++] =
-        gyrokinetic_tinteg_ops_get_stepper(explicit_method);
-    }
-    if (implicit_method >= 0) {
-      app->step_methods[app->num_step_methods++] =
-        gyrokinetic_tinteg_ops_get_stepper(implicit_method);
+    stepper_by_tstype[GKYL_TIME_STEPPING_TYPE_EXPLICIT] =
+      gyrokinetic_tinteg_ops_get_stepper(GKYL_TIME_STEPPING_METHOD_EXPLICIT_RK_SSP_3_3);
+    stepper_by_tstype[GKYL_TIME_STEPPING_TYPE_IMPLICIT] =
+      gyrokinetic_tinteg_ops_get_stepper(GKYL_TIME_STEPPING_METHOD_IMPLICIT_BACKWARD_EULER);
+  }
+
+  // Native Lie-Trotter advances explicit then implicit, regardless of input order.
+  const enum gkyl_time_stepping_type order[] = {
+    GKYL_TIME_STEPPING_TYPE_EXPLICIT, GKYL_TIME_STEPPING_TYPE_IMPLICIT
+  };
+  app->num_step_tsmethods = 0;
+  for (int i = 0; i < sizeof order / sizeof order[0]; ++i) {
+    if (active_tstypes & GKYL_TIME_STEPPING_TYPE_BIT(order[i])) {
+      app->step_tsmethods[app->num_step_tsmethods++] = stepper_by_tstype[order[i]];
     }
   }
 
   // Preserve identity-step bookkeeping when no operator contributes a rate.
-  if (!app->num_step_methods) {
-    app->step_methods[app->num_step_methods++] =
-      gyrokinetic_tinteg_ops_get_stepper(GKYL_TIME_STEPPING_TYPE_RKSSP_3_3);
+  if (!app->num_step_tsmethods) {
+    app->step_tsmethods[app->num_step_tsmethods++] =
+      gyrokinetic_tinteg_ops_get_stepper(GKYL_TIME_STEPPING_METHOD_EXPLICIT_RK_SSP_3_3);
   }
 
 #ifdef GKYL_HAVE_SUNDIALS
   if (inp->sundials.type != GKYL_GK_SUNDIALS_NONE) {
-    if (implicit_method >= 0 || app->num_step_methods != 1) {
-      gkyl_exit("SUNDIALS currently requires a single SSP RK2 or RK3 operator group.");
+    if (app->num_step_tsmethods != 1 ||
+        app->step_tsmethods[0]->tstype != GKYL_TIME_STEPPING_TYPE_EXPLICIT) {
+      gkyl_exit("SUNDIALS currently requires a single explicit SSP RK2 or RK3 group.");
     }
-
     // SUNDIALS owns its stage buffers and advances the complete step.
     static const struct gk_time_stepper sundials_stepper = {
-      .eval_type = GK_RHS_EVAL_RATE,
+      .tstype = GKYL_TIME_STEPPING_TYPE_EXPLICIT,
       .can_reduce_dt = true,
       .num_buffers = 0,
       .update = gyrokinetic_update_sundials,
     };
-    app->num_step_methods = 1;
-    app->step_methods[0] = &sundials_stepper;
+    app->step_tsmethods[0] = &sundials_stepper;
   }
 #endif
 
-  if (app->num_step_methods == 2) {
-    if (app->step_methods[0]->eval_type != GK_RHS_EVAL_RATE ||
-        app->step_methods[1]->eval_type != GK_RHS_EVAL_RATE_EFFECTIVE ||
-        app->step_methods[1]->can_reduce_dt) {
+  if (app->num_step_tsmethods == 2) {
+    if (app->step_tsmethods[1]->can_reduce_dt) {
       gkyl_exit(
         "Lie-Trotter requires an explicit method followed by a fixed-duration implicit method."
       );
     }
     app->update_func = gyrokinetic_update_lie_trotter;
   } else {
-    app->update_func = app->step_methods[0]->update;
+    app->update_func = app->step_tsmethods[0]->update;
   }
 
   gyrokinetic_tinteg_ops_alloc(app);
+  for (int m = 0; m < app->num_step_tsmethods; ++m) {
+    gyrokinetic_tinteg_ops_check_indices(app, 0, 1, app->step_tsmethods[m]->num_buffers, (int[]){2});
+  }
   gyrokinetic_fdot_args_init(app);
-
 #ifdef GKYL_HAVE_SUNDIALS
   if (inp->sundials.type != GKYL_GK_SUNDIALS_NONE) {
-    gyrokinetic_sundials_init(
-      app, &inp->sundials, explicit_method < 0 ? GKYL_TIME_STEPPING_TYPE_RKSSP_3_3 : explicit_method
-    );
+    gyrokinetic_sundials_init(app, &inp->sundials, tsmethod_explicit);
   }
 #endif
-
-  for (int m = 0; m < app->num_step_methods; ++m) {
-    gyrokinetic_tinteg_ops_check_indices(app, 0, 1, app->step_methods[m]->num_buffers, (int[]){2});
-  }
-}
-
-void
-gyrokinetic_tinteg_ops_release(gkyl_gyrokinetic_app *app)
-{
-#ifdef GKYL_HAVE_SUNDIALS
-  gyrokinetic_sundials_release(app);
-  gkyl_free(app->sundials);
-#endif
-  gyrokinetic_fdot_args_release(&app->fdot_args);
 }
 
 void
@@ -517,7 +516,7 @@ gyrokinetic_tinteg_ops_step_f(
 void
 gyrokinetic_tinteg_ops_forward_euler(
   gkyl_gyrokinetic_app *app, double tcurr, double dt, struct gkyl_gyrokinetic_fdot_args *fdot_args,
-  enum gkyl_time_stepping_type method, struct gkyl_update_status *st
+  enum gkyl_time_stepping_type tstype, struct gkyl_update_status *st
 )
 {
   struct timespec wst_fe = gkyl_wall_clock();
@@ -529,7 +528,7 @@ gyrokinetic_tinteg_ops_forward_euler(
   app->stat.nfeuler += 1;
 
   // Compute the time rate of change of the distributions, df/dt.
-  double dt_local = gyrokinetic_dfdt(app, tcurr, dt, fdot_args, method);
+  double dt_local = gyrokinetic_dfdt(app, tcurr, dt, fdot_args, tstype);
   double dt_global = gyrokinetic_tinteg_ops_dt_reduce(app, dt_local);
   gyrokinetic_tinteg_ops_dt_update(dt, dt_global, st);
 
