@@ -55,6 +55,18 @@
 //   positivity_cold: the same limiter for cold relativistic gases, whose equation for the factor of
 //              the slopes loses digits: the floor is met to a few times the round-off of the energy
 //              and the slopes are not cut below the bound that the concavity of the margin gives.
+//   mhd_smooth: ideal MHD and SR MHD (9 equations, the momentum and the magnetic field the two
+//              vectors), with and without GLM: a state linear in the coordinates, with a strong
+//              field, keeps its slopes in every direction. The margin of MHD is not homogeneous of
+//              degree 1 in the state: the limiter takes it at the cell averages themselves.
+//   mhd_waves: the same systems on single cells, with the eigenvectors of the frame headers at the
+//              cell average in the frame of every direction: of a slope in two of the 9 waves the
+//              limiter keeps the one that the neighbors support, up to what they support, and
+//              removes the other (the eigensystem is that of the cell average, not of the
+//              coefficient of the first basis function).
+//   mhd_positivity: random cells with steep fields whose margin is negative at some vertices: the
+//              cell averages are kept bitwise, the density and the margin at every vertex are at
+//              or above the floor, and the factor of the slopes is that of a bisection, from below.
 //   device   : on the GPU, the states of both limiters on the uniform and on the smoothly mapped
 //              grid are those of the host.
 #include <acutest.h>
@@ -75,6 +87,7 @@
 #include <gkyl_gr_blackhole.h>
 #include <gkyl_gr_metric_point.h>
 #include <gkyl_gr_spacetime_eval.h>
+#include <gkyl_mhd_frame.h>
 #include <gkyl_range.h>
 #include <gkyl_rect_decomp.h>
 #include <gkyl_rect_grid.h>
@@ -84,8 +97,11 @@
 #include <gkyl_wv_gr_euler.h>
 #include <gkyl_wv_gr_ultra_rel_euler.h>
 #include <gkyl_wv_iso_euler.h>
+#include <gkyl_wv_mhd.h>
 #include <gkyl_wv_sr_euler.h>
 #include <gkyl_wv_sr_euler_priv.h>
+#include <gkyl_wv_sr_mhd.h>
+#include <gkyl_wv_sr_mhd_priv.h>
 #include <gkyl_wv_sr_ultra_rel_euler.h>
 #include <gkyl_wv_sr_ultra_rel_euler_priv.h>
 
@@ -1980,6 +1996,502 @@ test_positivity_cold(void)
   test_positivity_cold_case(LIM_ULTRA_REL);
 }
 
+// Limiters of the MHD systems: [rho, M, E, B, psi] (adiabatic index 5/3) and [D, S, tau, B, psi]
+// (ideal gas of adiabatic index 4/3), on 3^cdim cells of the unit box without a map.
+enum mhd_lim_kind { MHD_LIM_NEWTONIAN, MHD_LIM_SR };
+static const double mhd_gamma = 5.0 / 3.0, sr_mhd_gamma = 4.0 / 3.0;
+
+struct mhd_lim {
+  enum mhd_lim_kind kind;
+  enum gkyl_wv_mhd_div_constraint divb;
+  int cdim, nb;
+  struct gkyl_basis basis;
+  struct gkyl_rect_grid grid;
+  struct gkyl_range local, local_ext;
+  double psi[8][8]; // Basis functions at the interior nodes.
+  double vert[8][8]; // Basis functions at the vertices.
+  struct gkyl_wv_eqn *eqn;
+  struct sr_euler_eos eos; // SR MHD.
+  struct gkyl_dg_metric_records *records;
+  struct gkyl_dg_fluid_limiter *up;
+};
+
+// mu0: the permeability of free space of Newtonian MHD.
+static void
+mhd_lim_init_mu0(
+  struct mhd_lim *ml, enum mhd_lim_kind kind, enum gkyl_wv_mhd_div_constraint divb, int cdim,
+  double mu0
+)
+{
+  int nghost[3] = {1, 1, 1}, cells[3] = {3, 3, 3};
+  double lower[3] = {0.0}, upper[3] = {1.0, 1.0, 1.0};
+  *ml = (struct mhd_lim){.kind = kind, .divb = divb, .cdim = cdim};
+  gkyl_cart_modal_serendip(&ml->basis, cdim, 1);
+  ml->nb = ml->basis.num_basis;
+  gkyl_rect_grid_init(&ml->grid, cdim, lower, upper, cells);
+  gkyl_create_grid_ranges(&ml->grid, nghost, &ml->local_ext, &ml->local);
+  for (int n = 0; n < ml->nb; ++n) {
+    double node[3], vert[3];
+    for (int d = 0; d < cdim; ++d) {
+      double sgn = (n / (1 << (cdim - 1 - d))) % 2 ? 1.0 : -1.0;
+      node[d] = sgn / sqrt(3.0);
+      vert[d] = sgn;
+    }
+    ml->basis.eval(node, ml->psi[n]);
+    ml->basis.eval(vert, ml->vert[n]);
+  }
+  if (kind == MHD_LIM_NEWTONIAN) {
+    ml->eqn = gkyl_wv_mhd_inew(&(struct gkyl_wv_mhd_inp){
+      .gas_gamma = mhd_gamma,
+      .mu0 = mu0,
+      .rp_type = WV_MHD_RP_ROE,
+      .divergence_constraint = divb,
+      .glm_ch = divb == GKYL_MHD_DIVB_GLM ? 2.0 : 0.0,
+    });
+  } else {
+    ml->eqn = gkyl_wv_sr_mhd_inew(&(struct gkyl_wv_sr_mhd_inp){
+      .eos = WV_SR_EULER_EOS_IDEAL,
+      .gas_gamma = sr_mhd_gamma,
+      .rp_type = WV_SR_MHD_RP_HLL,
+      .divergence_constraint = divb,
+      .glm_ch = divb == GKYL_MHD_DIVB_GLM ? 1.0 : 0.0,
+    });
+    ml->eos = container_of(ml->eqn, struct wv_sr_mhd, eqn)->eos;
+  }
+  ml->records = gkyl_dg_metric_records_new(&(struct gkyl_dg_metric_records_inp){
+    .grid = &ml->grid,
+    .conf_basis = &ml->basis,
+    .range = &ml->local_ext,
+    .with_center = true,
+  });
+  ml->up = gkyl_dg_fluid_limiter_inew(&(struct gkyl_dg_fluid_limiter_inp){
+    .wv_eqn = ml->eqn,
+    .cbasis = &ml->basis,
+    .range = &ml->local_ext,
+    .records = ml->records,
+  });
+}
+
+static void
+mhd_lim_init(
+  struct mhd_lim *ml, enum mhd_lim_kind kind, enum gkyl_wv_mhd_div_constraint divb, int cdim
+)
+{
+  mhd_lim_init_mu0(ml, kind, divb, cdim, 1.0);
+}
+
+static void
+mhd_lim_release(struct mhd_lim *ml)
+{
+  gkyl_dg_fluid_limiter_release(ml->up);
+  gkyl_dg_metric_records_release(ml->records);
+  gkyl_wv_eqn_release(ml->eqn);
+}
+
+// State of rho (rest-frame), the velocity (SR: the spatial four-velocity), the pressure, the field
+// and psi.
+static void
+mhd_lim_cons(
+  const struct mhd_lim *ml, double rho, const double *v, double p, const double *B, double psi,
+  double *q
+)
+{
+  if (ml->kind == MHD_LIM_NEWTONIAN) {
+    double v2 = v[0] * v[0] + v[1] * v[1] + v[2] * v[2];
+    double b2 = B[0] * B[0] + B[1] * B[1] + B[2] * B[2];
+    q[0] = rho;
+    for (int i = 0; i < 3; ++i) {
+      q[1 + i] = rho * v[i];
+      q[5 + i] = B[i];
+    }
+    q[4] = p / (mhd_gamma - 1.0) + 0.5 * rho * v2 + 0.5 * b2 + 0.5 * psi * psi;
+    q[8] = psi;
+  } else {
+    struct gkyl_sr_mhd_prim pr;
+    gkyl_sr_mhd_prim_init(&ml->eos, rho, p / rho, v, B, &pr);
+    gkyl_sr_mhd_frame_cons(&pr, B, psi, q);
+  }
+}
+
+// Margin of the positivity limiter of a state: the internal energy (MHD) and tau + D -
+// sqrt(D^2 + |S|^2) (SR MHD).
+static double
+mhd_lim_margin(const struct mhd_lim *ml, const double *q)
+{
+  if (ml->kind == MHD_LIM_NEWTONIAN) {
+    return q[4] - 0.5 * (q[1] * q[1] + q[2] * q[2] + q[3] * q[3]) / q[0] -
+           0.5 * (q[5] * q[5] + q[6] * q[6] + q[7] * q[7] + q[8] * q[8]);
+  }
+  return q[4] + q[0] - sqrt(q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3]);
+}
+
+// Expansion of a cell that takes the values q[n] at the interior nodes.
+static void
+mhd_lim_set_cell(const struct mhd_lim *ml, const double q[8][9], double *fluid)
+{
+  for (int m = 0; m < 9; ++m) {
+    for (int k = 0; k < ml->nb; ++k) {
+      fluid[m * ml->nb + k] = 0.0;
+      for (int n = 0; n < ml->nb; ++n) {
+        fluid[m * ml->nb + k] += q[n][m] * ml->psi[n][k];
+      }
+    }
+  }
+}
+
+// Values of a cell at its vertices.
+static void
+mhd_lim_vertices(const struct mhd_lim *ml, const double *fluid, double q[8][9])
+{
+  for (int n = 0; n < ml->nb; ++n) {
+    for (int m = 0; m < 9; ++m) {
+      q[n][m] = 0.0;
+      for (int k = 0; k < ml->nb; ++k) {
+        q[n][m] += fluid[m * ml->nb + k] * ml->vert[n][k];
+      }
+    }
+  }
+}
+
+// Eigenvectors (9, in the order of the amplitudes of the frame headers) at a state, in the frame of
+// direction d (normal e_d, tangents e_{d+1} and e_{d+2}), as global vectors.
+static void
+mhd_lim_eigvecs(const struct mhd_lim *ml, int d, const double *q, double r[9][9])
+{
+  double norm[3] = {0.0}, tau1[3] = {0.0}, tau2[3] = {0.0}, qloc[9];
+  norm[d] = 1.0;
+  tau1[(d + 1) % 3] = 1.0;
+  tau2[(d + 2) % 3] = 1.0;
+  gkyl_mhd_frame_rot_to_local(tau1, tau2, norm, q, qloc);
+  struct gkyl_mhd_frame_eig eig;
+  struct gkyl_sr_mhd_frame_eig eig_sr;
+  if (ml->kind == MHD_LIM_NEWTONIAN) {
+    gkyl_mhd_frame_eig_state(mhd_gamma, qloc, &eig);
+  } else {
+    struct gkyl_sr_mhd_prim pr;
+    gkyl_sr_mhd_frame_prim(&ml->eos, qloc, &pr);
+    gkyl_sr_mhd_frame_eig_init(&ml->eos, &pr, &qloc[5], &eig_sr);
+  }
+  for (int k = 0; k < 9; ++k) {
+    double amp[9] = {0.0}, rloc[9];
+    amp[k] = 1.0;
+    if (ml->kind == MHD_LIM_NEWTONIAN) {
+      gkyl_mhd_frame_char_recomp(ml->divb, &eig, amp, rloc);
+    } else {
+      gkyl_sr_mhd_frame_char_recomp(ml->divb, &eig_sr, amp, rloc);
+    }
+    gkyl_mhd_frame_rot_to_global(tau1, tau2, norm, rloc, r[k]);
+  }
+}
+
+// A reference state with a strong field: |B|^2/2 is 10 times the pressure. The velocity (SR: the
+// four-velocity) and the field have components along every direction.
+static void
+mhd_lim_ref_state(const struct mhd_lim *ml, double *q)
+{
+  double v[3] = {0.3, -0.2, 0.25}, B[3] = {0.75, 1.0, -0.5};
+  double rho = 1.0, p = 0.1 * 0.5 * (B[0] * B[0] + B[1] * B[1] + B[2] * B[2]);
+  mhd_lim_cons(ml, rho, v, p, B, ml->divb == GKYL_MHD_DIVB_GLM ? 0.05 : 0.0, q);
+}
+
+// A state linear in the coordinates, with a strong field, keeps its slopes in every direction.
+static void
+test_mhd_smooth_case(enum mhd_lim_kind kind, enum gkyl_wv_mhd_div_constraint divb, int cdim)
+{
+  struct mhd_lim ml;
+  mhd_lim_init(&ml, kind, divb, cdim);
+  int nb = ml.nb;
+  double q0[9], grad[3][9];
+  mhd_lim_ref_state(&ml, q0);
+  // Gradients: differences of states of nearby primitive variables, different in every direction.
+  for (int d = 0; d < cdim; ++d) {
+    double v[3] = {0.3 + 0.04 * (d + 1), -0.2 + 0.03 * d, 0.25 - 0.02 * (d + 1)};
+    double B[3] = {0.75 + 0.05 * d, 1.0 - 0.06 * (d + 1), -0.5 + 0.04 * (d + 1)};
+    double qd[9];
+    mhd_lim_cons(&ml, 1.0 + 0.1 * (d + 1), v, 0.09 + 0.004 * d, B, 0.02 * (d + 1), qd);
+    for (int m = 0; m < 9; ++m) {
+      grad[d][m] = 0.5 * (qd[m] - q0[m]);
+    }
+    if (divb != GKYL_MHD_DIVB_GLM) {
+      grad[d][8] = 0.0;
+    }
+  }
+  struct gkyl_array *fluid = gkyl_array_new(GKYL_DOUBLE, 9 * nb, ml.local_ext.volume);
+  struct gkyl_array *fluid0 = gkyl_array_new(GKYL_DOUBLE, 9 * nb, ml.local_ext.volume);
+  struct gkyl_range_iter iter;
+  gkyl_range_iter_init(&iter, &ml.local_ext);
+  bool is_admissible = true;
+  while (gkyl_range_iter_next(&iter)) {
+    double xc[3], q[8][9];
+    gkyl_rect_grid_cell_center(&ml.grid, iter.idx, xc);
+    for (int n = 0; n < nb; ++n) {
+      for (int m = 0; m < 9; ++m) {
+        q[n][m] = q0[m];
+        for (int d = 0; d < cdim; ++d) {
+          double x =
+            xc[d] + 0.5 * ml.grid.dx[d] * (2.0 * ((n >> (cdim - 1 - d)) & 1) - 1.0) / sqrt(3.0);
+          q[n][m] += grad[d][m] * (x - 0.5);
+        }
+      }
+      is_admissible = is_admissible && q[n][0] > 0.0 && mhd_lim_margin(&ml, q[n]) > 0.0;
+    }
+    mhd_lim_set_cell(&ml, q, gkyl_array_fetch(fluid, gkyl_range_idx(&ml.local_ext, iter.idx)));
+  }
+  TEST_CHECK(is_admissible);
+  TEST_MSG(
+    "%dx %s divb %d: inadmissible node", cdim, kind == MHD_LIM_NEWTONIAN ? "mhd" : "sr_mhd", divb
+  );
+  gkyl_array_copy(fluid0, fluid);
+  int mid[3] = {2, 2, 2};
+  struct gkyl_range middle;
+  gkyl_sub_range_init(&middle, &ml.local_ext, mid, mid);
+  gkyl_dg_fluid_limiter_slope(ml.up, &middle, 0, 0, fluid);
+  long loc = gkyl_range_idx(&ml.local_ext, mid);
+  const double *f = gkyl_array_cfetch(fluid, loc), *f0 = gkyl_array_cfetch(fluid0, loc);
+  double diff = 0.0, slope = 0.0;
+  for (int k = 0; k < 9 * nb; ++k) {
+    diff = fmax(diff, fabs(f[k] - f0[k]));
+    if (k % nb != 0) {
+      slope = fmax(slope, fabs(f0[k]));
+    }
+  }
+  TEST_CHECK(diff < 1.0e-12 * slope);
+  TEST_MSG(
+    "%dx %s divb %d: the limiter changed a linear state by %g (largest slope %g)", cdim,
+    kind == MHD_LIM_NEWTONIAN ? "mhd" : "sr_mhd", divb, diff, slope
+  );
+  gkyl_array_release(fluid);
+  gkyl_array_release(fluid0);
+  mhd_lim_release(&ml);
+}
+
+static void
+test_mhd_smooth(void)
+{
+  for (int cdim = 1; cdim <= 3; ++cdim) {
+    for (int kind = 0; kind < 2; ++kind) {
+      test_mhd_smooth_case(kind, GKYL_MHD_DIVB_GLM, cdim);
+      test_mhd_smooth_case(kind, GKYL_MHD_DIVB_NONE, cdim);
+    }
+  }
+}
+
+// On single cells with the reference state as their average, in every direction d: for every pair
+// of waves (a, b), the slope alpha r_a + beta r_b with neighbor differences 0.5 alpha r_a - beta r_b
+// (limiter_fac times the differences of the coefficients of the first basis function) keeps
+// 0.5 alpha r_a.
+static void
+test_mhd_waves_case(enum mhd_lim_kind kind, enum gkyl_wv_mhd_div_constraint divb, int cdim)
+{
+  struct mhd_lim ml;
+  mhd_lim_init(&ml, kind, divb, cdim);
+  int nb = ml.nb, mid[3] = {2, 2, 2};
+  double fac = 1.0 / sqrt(3.0), q0[9];
+  mhd_lim_ref_state(&ml, q0);
+  struct gkyl_array *fluid = gkyl_array_new(GKYL_DOUBLE, 9 * nb, ml.local_ext.volume);
+  struct gkyl_range middle;
+  gkyl_sub_range_init(&middle, &ml.local_ext, mid, mid);
+  double *fluid_c = gkyl_array_fetch(fluid, gkyl_range_idx(&ml.local_ext, mid));
+  double err_max = 0.0, others_max = 0.0;
+  uint64_t st = 11 + cdim;
+  for (int d = 0; d < cdim; ++d) {
+    double r[9][9];
+    mhd_lim_eigvecs(&ml, d, q0, r);
+    for (int a = 0; a < 9; ++a) {
+      for (int b = 0; b < 9; ++b) {
+        if (a == b) {
+          continue;
+        }
+        double alpha = 0.01 * random_amp(&st), beta = 0.01 * random_amp(&st);
+        double slope[9], diff[9];
+        for (int m = 0; m < 9; ++m) {
+          slope[m] = alpha * r[a][m] + beta * r[b][m];
+          diff[m] = 0.5 * alpha * r[a][m] - beta * r[b][m];
+        }
+        for (long loc = 0; loc < fluid->size; ++loc) {
+          double *fl = gkyl_array_fetch(fluid, loc);
+          for (int k = 0; k < 9 * nb; ++k) {
+            fl[k] = k % nb == 0 ? q0[k / nb] * sqrt((double)nb) : 0.0;
+          }
+        }
+        int idx_nb[3] = {2, 2, 2};
+        for (int e = -1; e <= 1; e += 2) {
+          idx_nb[d] = 2 + e;
+          double *fl = gkyl_array_fetch(fluid, gkyl_range_idx(&ml.local_ext, idx_nb));
+          for (int m = 0; m < 9; ++m) {
+            fl[m * nb] += e * diff[m] / fac;
+          }
+        }
+        for (int m = 0; m < 9; ++m) {
+          fluid_c[m * nb + 1 + d] = slope[m];
+        }
+        gkyl_dg_fluid_limiter_slope(ml.up, &middle, 0, 0, fluid);
+        double err = 0.0, scale = max_of(9, slope);
+        for (int m = 0; m < 9; ++m) {
+          err = fmax(err, fabs(fluid_c[m * nb + 1 + d] - 0.5 * alpha * r[a][m]));
+          for (int k = 1; k < nb; ++k) {
+            if (k != 1 + d) {
+              others_max = fmax(others_max, fabs(fluid_c[m * nb + k]) / scale);
+            }
+          }
+        }
+        err_max = fmax(err_max, err / scale);
+      }
+    }
+  }
+  // The other slopes are those of the physical state through its nodes: round-off.
+  double tol = kind == MHD_LIM_NEWTONIAN ? 1.0e-12 : 1.0e-10;
+  TEST_CHECK(err_max < tol && others_max < 1.0e-13);
+  TEST_MSG(
+    "%dx %s divb %d: limited slope off by %g, other slopes %g (relative)", cdim,
+    kind == MHD_LIM_NEWTONIAN ? "mhd" : "sr_mhd", divb, err_max, others_max
+  );
+  gkyl_array_release(fluid);
+  mhd_lim_release(&ml);
+}
+
+static void
+test_mhd_waves(void)
+{
+  for (int cdim = 1; cdim <= 3; ++cdim) {
+    for (int kind = 0; kind < 2; ++kind) {
+      test_mhd_waves_case(kind, GKYL_MHD_DIVB_GLM, cdim);
+      test_mhd_waves_case(kind, GKYL_MHD_DIVB_NONE, cdim);
+    }
+  }
+}
+
+// Largest theta in [0, 1] (bisection) for which the density and the margin of avg + theta (q[n] -
+// avg) are at or above eps times those of avg at every vertex n.
+static double
+mhd_lim_theta_bisect(
+  const struct mhd_lim *ml, const double *avg, const double q[8][9], double eps, bool density
+)
+{
+  double lo = 0.0, hi = 1.0, m_avg = mhd_lim_margin(ml, avg);
+  for (int it = 0; it < 60; ++it) {
+    double t = it == 0 ? 1.0 : 0.5 * (lo + hi);
+    bool ok = true;
+    for (int n = 0; n < ml->nb && ok; ++n) {
+      double qt[9];
+      for (int m = 0; m < 9; ++m) {
+        qt[m] = avg[m] + t * (q[n][m] - avg[m]);
+      }
+      ok = density ? qt[0] >= eps * avg[0] : qt[0] > 0.0 && mhd_lim_margin(ml, qt) >= eps * m_avg;
+    }
+    if (it == 0 && ok) {
+      return 1.0;
+    }
+    if (ok) {
+      lo = t;
+    } else {
+      hi = t;
+    }
+  }
+  return lo;
+}
+
+// Random cells about the reference state with steep fields and densities: the margin is negative
+// at some vertices. The positivity limiter keeps every cell average bitwise, leaves the density
+// and the margin at every vertex at or above 1e-2 of those of the cell average, and the factor of
+// the slopes is at most that of a bisection and close to it.
+static void
+test_mhd_positivity_case(enum mhd_lim_kind kind, int cdim)
+{
+  struct mhd_lim ml;
+  mhd_lim_init(&ml, kind, GKYL_MHD_DIVB_GLM, cdim);
+  int nb = ml.nb;
+  double eps = 1.0e-2, q0[9];
+  mhd_lim_ref_state(&ml, q0);
+  struct gkyl_array *fluid = gkyl_array_new(GKYL_DOUBLE, 9 * nb, ml.local_ext.volume);
+  struct gkyl_array *fluid0 = gkyl_array_new(GKYL_DOUBLE, 9 * nb, ml.local_ext.volume);
+  uint64_t st = 7 + cdim;
+  for (long loc = 0; loc < fluid->size; ++loc) {
+    double *fl = gkyl_array_fetch(fluid, loc);
+    for (int m = 0; m < 9; ++m) {
+      fl[m * nb] = q0[m] * sqrt((double)nb);
+      for (int k = 1; k < nb; ++k) {
+        // MHD: field slopes of up to 0.8 of the field (the margin holds |B|^2/2). SR MHD: momentum
+        // and tau slopes of up to half of them (the margin is that of D, S and tau).
+        double size = 0.1;
+        if (m == 0) {
+          size = 0.3;
+        } else if (kind == MHD_LIM_NEWTONIAN && m >= 5 && m <= 7) {
+          size = 0.8;
+        } else if (kind == MHD_LIM_SR && m >= 1 && m <= 4) {
+          size = 0.5;
+        }
+        fl[m * nb + k] = size * fabs(q0[m] * sqrt((double)nb)) * (2.0 * rnd(&st) - 1.0);
+      }
+    }
+  }
+  gkyl_array_copy(fluid0, fluid);
+  gkyl_dg_fluid_limiter_positivity(ml.up, &ml.local, fluid, 0);
+
+  int num_cut = 0;
+  double avg_diff = 0.0, floor_miss = 0.0, theta_over = 0.0, theta_under = 0.0;
+  struct gkyl_range_iter iter;
+  gkyl_range_iter_init(&iter, &ml.local);
+  while (gkyl_range_iter_next(&iter)) {
+    long loc = gkyl_range_idx(&ml.local, iter.idx);
+    const double *f = gkyl_array_cfetch(fluid, loc);
+    double *f0 = gkyl_array_fetch(fluid0, loc);
+    double avg[9], q[8][9], q0v[8][9];
+    for (int m = 0; m < 9; ++m) {
+      avg_diff = fmax(avg_diff, fabs(f[m * nb] - f0[m * nb]));
+      avg[m] = f[m * nb] / sqrt((double)nb);
+    }
+    double m_avg = mhd_lim_margin(&ml, avg);
+    mhd_lim_vertices(&ml, f, q);
+    for (int n = 0; n < nb; ++n) {
+      floor_miss = fmax(floor_miss, eps * avg[0] - q[n][0]);
+      floor_miss = fmax(floor_miss, (eps * m_avg - mhd_lim_margin(&ml, q[n])) / m_avg);
+    }
+    // The density factor, then the factor of every component, against the bisection.
+    mhd_lim_vertices(&ml, f0, q0v);
+    double theta_rho = mhd_lim_theta_bisect(&ml, avg, q0v, eps, true);
+    for (int n = 0; n < nb; ++n) {
+      q0v[n][0] = avg[0] + theta_rho * (q0v[n][0] - avg[0]);
+    }
+    double theta_ref = mhd_lim_theta_bisect(&ml, avg, q0v, eps, false);
+    // The factor applied, from the largest slope of the energy.
+    double num = 0.0, den = 0.0;
+    for (int k = 1; k < nb; ++k) {
+      if (fabs(f0[4 * nb + k]) > den) {
+        den = fabs(f0[4 * nb + k]);
+        num = f[4 * nb + k] / f0[4 * nb + k];
+      }
+    }
+    if (theta_ref < 1.0) {
+      num_cut += 1;
+    }
+    theta_over = fmax(theta_over, num - theta_ref);
+    theta_under = fmax(theta_under, theta_ref - num);
+  }
+  // Newton's iterations bound the root from above and the chord shrinks it to a safe value: the
+  // factor is below that of the bisection by at most a few percent.
+  TEST_CHECK(avg_diff == 0.0 && floor_miss <= 1.0e-12 && num_cut > 0);
+  TEST_CHECK(theta_over <= 1.0e-12 && theta_under < 0.05);
+  TEST_MSG(
+    "%dx %s: average changed by %g, floor missed by %g, %d cells cut, theta above bisection by %g, "
+    "below by %g",
+    cdim, kind == MHD_LIM_NEWTONIAN ? "mhd" : "sr_mhd", avg_diff, floor_miss, num_cut, theta_over,
+    theta_under
+  );
+  gkyl_array_release(fluid);
+  gkyl_array_release(fluid0);
+  mhd_lim_release(&ml);
+}
+
+static void
+test_mhd_positivity(void)
+{
+  for (int cdim = 1; cdim <= 3; ++cdim) {
+    test_mhd_positivity_case(MHD_LIM_NEWTONIAN, cdim);
+    test_mhd_positivity_case(MHD_LIM_SR, cdim);
+  }
+}
+
 #ifdef GKYL_HAVE_CUDA
 // Random states limited on the device against the host, on the uniform and on the smoothly mapped
 // grid, with walls. The recovery of the primitive variables of the relativistic gas is an
@@ -2151,6 +2663,83 @@ test_mask(void)
   }
 }
 
+// Units of Newtonian MHD: with the permeability mu_0 = 4 and a state whose field and psi are twice
+// those of a state of mu_0 = 1 (the same field over sqrt(mu_0)), the slope limiter and the
+// positivity limiter give the same state with the field and psi doubled (the factors are powers of
+// 2: bit for bit), and both limiters act.
+static void
+test_mhd_mu0_case(enum gkyl_wv_mhd_div_constraint divb, int cdim)
+{
+  struct mhd_lim mls[2];
+  struct gkyl_array *fluid[2], *fluid0;
+  for (int k = 0; k < 2; ++k) {
+    mhd_lim_init_mu0(&mls[k], MHD_LIM_NEWTONIAN, divb, cdim, k == 0 ? 1.0 : 4.0);
+    fluid[k] = gkyl_array_new(GKYL_DOUBLE, 9 * mls[k].nb, mls[k].local_ext.volume);
+  }
+  int nb = mls[0].nb;
+  fluid0 = gkyl_array_new(GKYL_DOUBLE, 9 * nb, mls[0].local_ext.volume);
+  double q0[9];
+  mhd_lim_ref_state(&mls[0], q0);
+  uint64_t st = 29 + cdim;
+  for (long loc = 0; loc < fluid0->size; ++loc) {
+    double *fl = gkyl_array_fetch(fluid0, loc);
+    for (int m = 0; m < 9; ++m) {
+      fl[m * nb] = q0[m] * sqrt((double)nb) * (1.0 + 0.1 * (2.0 * rnd(&st) - 1.0));
+      for (int k = 1; k < nb; ++k) {
+        double size = m == 0 ? 0.3 : (m >= 5 && m <= 7 ? 0.8 : 0.1);
+        fl[m * nb + k] = size * fabs(q0[m] * sqrt((double)nb)) * (2.0 * rnd(&st) - 1.0);
+      }
+    }
+  }
+  for (int pass = 0; pass < 2; ++pass) {
+    // The slope limiter, then the positivity limiter, each from the same state.
+    for (int k = 0; k < 2; ++k) {
+      gkyl_array_copy(fluid[k], fluid0);
+      for (long loc = 0; loc < fluid0->size && k == 1; ++loc) {
+        double *fl = gkyl_array_fetch(fluid[k], loc);
+        for (int i = 5 * nb; i < 9 * nb; ++i) {
+          fl[i] *= 2.0;
+        }
+      }
+      if (pass == 0) {
+        gkyl_dg_fluid_limiter_slope(mls[k].up, &mls[k].local, 0, 0, fluid[k]);
+      } else {
+        gkyl_dg_fluid_limiter_positivity(mls[k].up, &mls[k].local, fluid[k], 0);
+      }
+    }
+    bool is_same = true, is_changed = false;
+    struct gkyl_range_iter iter;
+    gkyl_range_iter_init(&iter, &mls[0].local);
+    while (gkyl_range_iter_next(&iter)) {
+      long loc = gkyl_range_idx(&mls[0].local, iter.idx);
+      const double *f1 = gkyl_array_cfetch(fluid[0], loc), *f4 = gkyl_array_cfetch(fluid[1], loc);
+      const double *f0 = gkyl_array_cfetch(fluid0, loc);
+      for (int i = 0; i < 9 * nb; ++i) {
+        is_same = is_same && f4[i] == (i < 5 * nb ? 1.0 : 2.0) * f1[i];
+        is_changed = is_changed || f1[i] != f0[i];
+      }
+    }
+    TEST_CHECK(is_same && is_changed);
+    TEST_MSG(
+      "%dx, divergence scheme %d, %s limiter", cdim, divb, pass == 0 ? "slope" : "positivity"
+    );
+  }
+  for (int k = 0; k < 2; ++k) {
+    gkyl_array_release(fluid[k]);
+    mhd_lim_release(&mls[k]);
+  }
+  gkyl_array_release(fluid0);
+}
+
+static void
+test_mhd_mu0(void)
+{
+  for (int cdim = 1; cdim <= 3; ++cdim) {
+    test_mhd_mu0_case(GKYL_MHD_DIVB_GLM, cdim);
+    test_mhd_mu0_case(GKYL_MHD_DIVB_NONE, cdim);
+  }
+}
+
 TEST_LIST = {
   {"waves", test_waves},
   {"mixed", test_mixed},
@@ -2163,6 +2752,10 @@ TEST_LIST = {
   {"positivity", test_positivity},
   {"positivity_cold", test_positivity_cold},
   {"mask", test_mask},
+  {"mhd_smooth", test_mhd_smooth},
+  {"mhd_waves", test_mhd_waves},
+  {"mhd_positivity", test_mhd_positivity},
+  {"mhd_mu0", test_mhd_mu0},
 #ifdef GKYL_HAVE_CUDA
   {"device", test_device},
 #endif

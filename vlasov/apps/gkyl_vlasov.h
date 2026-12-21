@@ -448,11 +448,18 @@ struct gkyl_vlasov_fluid_species {
   // relativistic Euler on the spacetime of the app (gkyl_wv_gr_euler; state
   // sqrt(gamma) [D, S_x, S_y, S_z, tau] with the momentum index down in the coordinate basis,
   // polynomial order 1, no charge) or of an ultra-relativistic gas (gkyl_wv_gr_ultra_rel_euler;
-  // state sqrt(gamma) [E, S_x, S_y, S_z]), scalar advection, or a canonical Poisson bracket fluid.
-  // Its Riemann solver is the numerical flux of an Euler, isothermal Euler, SR Euler,
-  // ultra-relativistic SR Euler or GR Euler fluid.
+  // state sqrt(gamma) [E, S_x, S_y, S_z]), Newtonian ideal MHD (gkyl_wv_mhd; state
+  // [rho, rho u_x, rho u_y, rho u_z, E, B_x, B_y, B_z, psi], E with psi^2/2, polynomial order 1),
+  // special relativistic ideal MHD (gkyl_wv_sr_mhd; state [D, S_x, S_y, S_z, tau, B_x, B_y, B_z,
+  // psi], polynomial order 1), scalar advection, or a canonical Poisson bracket fluid. Its Riemann
+  // solver is the numerical flux of an Euler, isothermal Euler, SR Euler, ultra-relativistic SR
+  // Euler, GR Euler or MHD fluid. An MHD fluid takes the GLM correction of div B (GKYL_MHD_DIVB_GLM;
+  // with glm_ch = 0 its speed c_h is the largest MHD speed of the domain at the start of each step,
+  // and psi is damped at the rate glm_alpha c_h/dx_min in every stage) or no divergence scheme;
+  // the eight-wave scheme is a finite-volume scheme. It runs on Cartesian grids and position maps,
+  // with no field, no diffusion, no applied acceleration and no held background.
   struct gkyl_wv_eqn *equation;
-  // Limiters of an Euler, isothermal Euler, SR Euler or GR Euler fluid. The positivity limiter
+  // Limiters of an Euler, isothermal Euler, SR Euler, GR Euler or MHD fluid. The positivity limiter
   // (Zhang-Shu, polynomial order 1) is always applied: after every stage and after the implicit
   // fluid-EM source steps of an update, the density and the internal energy (of an isothermal fluid
   // the density only) are kept above positivity_eps times those of the constant physical state with
@@ -477,7 +484,13 @@ struct gkyl_vlasov_fluid_species {
   // (every momentum component at a no-slip wall) mirrored instead, so a linear profile keeps its
   // slope there (a reflecting wall of a GR Euler fluid, where a gas at rest has a normal momentum
   // if the metric has a shift, has the extrapolation of every component); at the other edges it is
-  // the ghost cell of the boundary condition.
+  // the ghost cell of the boundary condition. MHD: the internal energy is
+  // E - |S|^2/(2 rho) - |B|^2/2 - psi^2/2 (in SR MHD the margin is the q of the relativistic gas,
+  // tau + D - sqrt(D^2 + |S|^2), which every admissible state meets but which does not ensure one
+  // with the magnetic field), the characteristic variables are those of
+  // the seven MHD waves with B_n fixed and the two waves of the normal field of the divergence
+  // scheme, and the normal field is mirrored with the normal momentum at a reflecting wall (with
+  // every momentum component at a no-slip wall), a perfectly conducting wall.
   bool limit_fluid; // Apply the characteristic slope limiter (default false).
   // A static fluid keeps its initial condition: it is never advanced and nothing adds to it, while
   // the other species and the field read its state (a collision partner that gives and takes
@@ -549,7 +562,9 @@ struct gkyl_vlasov_fluid_species {
   // rest-frame density and temperature of the initial condition and the four-velocity of the
   // boundary cell, at every node. An open boundary (GKYL_SPECIES_OPEN) of such a fluid does the
   // same in the cells whose mean momentum along the normal points into the domain and copies the
-  // boundary cell elsewhere. Neither is available on a position map.
+  // boundary cell elsewhere. Neither is available on a position map. The ghost cells of a
+  // reflecting or no-slip edge of an MHD fluid hold the mirror image of the boundary cell with the
+  // normal field odd, a perfectly conducting wall.
   struct gkyl_vlasov_bcs bcx, bcy, bcz;
   // Boundary condition of the surface of the excised cells (spacetime.use_excision; a general
   // relativistic fluid), whose faces are those between a live cell and an excised one:

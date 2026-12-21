@@ -26,13 +26,14 @@ struct gkyl_dg_updater_fluid_inp {
   const struct gkyl_range *conf_range; // Configuration-space range.
   const struct gkyl_wv_eqn *wv_eqn; // Wave equation object: selects the fluid equation.
   // Wave geometry of the faces, on the range of the arrays, and position map (both REQUIRED for SR
-  // Euler and ultra-relativistic SR Euler; the records of the other Euler equations hold the
-  // geometry of the grid).
+  // Euler, ultra-relativistic SR Euler and Newtonian and SR MHD; the records of the other Euler
+  // equations hold the geometry of the grid).
   const struct gkyl_wave_geom *geom;
   const struct gkyl_vlasov_position_map *pos_map;
   // Auxiliary arrays: struct gkyl_dg_advection_auxfields, gkyl_dg_euler_auxfields,
   // gkyl_dg_sr_euler_auxfields, gkyl_dg_sr_ultra_rel_euler_auxfields, gkyl_dg_gr_euler_auxfields or
-  // gkyl_dg_canonical_pb_fluid_auxfields, by the equation (the updater sets their conf_flux_surf).
+  // gkyl_dg_canonical_pb_fluid_auxfields, by the equation (the updater sets their conf_flux_surf);
+  // none for MHD.
   void *aux_inp;
   // Numerical fluxes on the lower faces of each cell (REQUIRED; gkyl_dg_conf_flux_surf_num_comp
   // components on the extended range): the updater fills it in every advance, before the surface
@@ -54,7 +55,8 @@ struct gkyl_dg_updater_fluid_inp {
 /**
  * Create new updater to update fluid equations using hyper dg.
  * Supports advection, isothermal Euler, Euler, SR Euler, ultra-relativistic SR Euler, GR Euler,
- * ultra-relativistic GR Euler and canonical Poisson-bracket fluids.
+ * ultra-relativistic GR Euler, Newtonian and SR MHD (gkyl_dg_mhd.h) and canonical Poisson-bracket
+ * fluids.
  * Every advance first computes the numerical flux and the CFL rate of each face once
  * (gkyl_dg_conf_flux_surf with the face-flux terms of the equation object: the interface flux of
  * the equation, or the flux of a flux boundary condition such as the absorbing wall), then the

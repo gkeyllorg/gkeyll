@@ -10,6 +10,7 @@
 #include <gkyl_dg_conf_flux_surf.h>
 #include <gkyl_dg_euler.h>
 #include <gkyl_dg_gr_euler.h>
+#include <gkyl_dg_mhd.h>
 #include <gkyl_dg_sr_euler.h>
 #include <gkyl_dg_sr_ultra_rel_euler.h>
 #include <gkyl_dg_updater_fluid.h>
@@ -86,6 +87,16 @@ gkyl_dg_updater_fluid_inew(const struct gkyl_dg_updater_fluid_inp *inp)
       .geom = inp->geom,
       .pos_map = inp->pos_map,
       .prim = sr_ultra_rel_euler_in->prim,
+      .conf_flux_surf = up->conf_flux_surf,
+      .use_gpu = up->use_gpu,
+    });
+  } else if (up->eqn_id == GKYL_EQN_MHD || up->eqn_id == GKYL_EQN_SR_MHD) {
+    up->eqn_fluid = gkyl_dg_mhd_inew(&(struct gkyl_dg_mhd_inp){
+      .cbasis = inp->cbasis,
+      .conf_range = inp->conf_range,
+      .wv_eqn = inp->wv_eqn,
+      .geom = inp->geom,
+      .pos_map = inp->pos_map,
       .conf_flux_surf = up->conf_flux_surf,
       .use_gpu = up->use_gpu,
     });

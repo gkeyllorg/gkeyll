@@ -1,25 +1,35 @@
+-- 2D Bondi-Hoyle-Lyttleton accretion problem onto a non-static (Kerr) black hole of spin -0.5 in
+-- Cartesian Kerr-Schild coordinates, for general relativistic ideal MHD: the wind of
+-- rt_gr_coord_ks_bhl_spinning with a field along it, sqrt(gamma) B^x = B0 = 0.2 (without
+-- divergence; plasma beta 2.5 in the wind). Based on the analytical solution for stiff relativistic
+-- fluids of L. I. Petrich, S. L. Shapiro and S. A. Teukolsky (1988), "Accretion onto a moving black
+-- hole: An exact solution", Physical Review Letters, Volume 60 (18): 1781-1784. The wind fills the
+-- domain at the start. Uses the Lax flux with the largest speed in the curved coordinates with GLM
+-- cleaning (c_h set each step, no damping); cells in the excision region (inside the horizon) are
+-- masked. Variant of rt_gr_mhd_coord_ks_bhl_spinning_tetrad with the other Riemann solver; GR MHD
+-- twin of rt_gr_coord_ks_bhl_spinning. Figures of merit (256 x 256 cells, 921 steps, t = 15): the
+-- densitized rest mass sqrt(gamma) D peaks at 26.3 at the outflow edge x = 4.99, y = 1.88; at
+-- x = 4.5 the two flanks of the wake have 19.6 (y = 1.87) and 21.4 (y = 2.96) around 13.9 on the
+-- axis, the wake displaced toward lower y by the spin. The smallest sqrt(gamma) D outside the
+-- horizon is 2.22, max |sqrt(gamma) psi| = 0.31 and max |sqrt(gamma) B| = 2.35; the median of
+-- |div(sqrt(gamma) B)| dx/|sqrt(gamma) B| (central differences) is 1.9e-3 (95th percentile 1.1e-2),
+-- and the total rest mass grows from 88.2 to 119.9. Lua twin of
+-- creg/rt_gr_mhd_coord_ks_bhl_spinning.c.
+
 local Moments = G0.Moments
 local GRMHD = G0.Moments.Eq.GRMHD
 
 -- Physical constants (using normalized code units).
 gas_gamma = 5.0 / 3.0 -- Adiabatic index.
 
-rhol = 3.0 -- Left fluid mass density.
-ul = 0.3 -- Left fluid velocity.
-pl = 0.05 -- Left fluid pressure.
-
-rhor = 0.01 -- Right fluid mass density.
-ur = 0.0 -- Right fluid velocity.
-pr = 0.01 -- Right fluid pressure.
-
-B0 = 0.03 -- Reference magnetic field strength.
-
-light_speed = 1.0 -- Speed of light.
-b_fact = 0.8 -- Factor of speed of light for magnetic field correction.
+rho_wind = 3.0 -- Fluid mass density of the wind.
+u_wind = 0.3 -- Fluid velocity of the wind.
+p_wind = 0.05 -- Fluid pressure of the wind.
+mag0 = 0.2 -- Densitized field of the wind, sqrt(gamma) B^x.
 
 -- Spacetime parameters (using geometric units).
 mass = 0.3 -- Mass of the black hole.
-spin = -0.9 -- Spin of the black hole.
+spin = -0.5 -- Spin of the black hole.
 
 pos_x = 2.5 -- Position of the black hole (x-direction).
 pos_y = 2.5 -- Position of the black hole (y-direction).
@@ -30,10 +40,7 @@ Nx = 256 -- Cell count (x-direction).
 Ny = 256 -- Cell count (y-direction).
 Lx = 5.0 -- Domain size (x-direction).
 Ly = 5.0 -- Domain size (y-direction).
-cfl_frac = 0.9 -- CFL coefficient.
-
-spacetime_gauge = G0.SpacetimeGauge.Static -- Spacetime gauge choice.
-reinit_freq = 100 -- Spacetime reinitialization frequency.
+cfl_frac = 0.7 -- CFL coefficient (at most 0.7 with GLM in 2D, see gkyl_wv_mhd.h).
 
 t_end = 15.0 -- Final simulation time.
 num_frames = 1 -- Number of output frames.
@@ -42,10 +49,50 @@ integrated_mom_calcs = GKYL_MAX_INT -- Number of times to calculate integrated m
 dt_failure_tol = 1.0e-4 -- Minimum allowable fraction of initial time-step.
 num_failures_max = 20 -- Maximum allowable number of consecutive small time-steps.
 
-x_loc = 1.0 -- Shock location (x-direction).
+-- Geometry: black hole in Cartesian Kerr-Schild coordinates.
+local black_hole = Moments.Spacetime.BlackHole.new { mass = mass, spin = spin, posX = pos_x, posY = pos_y, posZ = pos_z }
 
--- Metric of the spacetime.
-local metric = Moments.Spacetime.BlackHole.new { mass = mass, spin = spin, posX = pos_x, posY = pos_y, posZ = pos_z }
+-- Conserved state sqrt(gamma) [D, S_i, tau, B^i, psi] of the ideal gas at (x, y, z) of the metric:
+-- rest-mass density rho, pressure p, velocity vel and field mag seen by the Eulerian observer
+-- (indices up), psi = 0. S_i = (rho h W^2 + B^2) v_i - (v.B) B_i and tau = rho h W^2 - p - D +
+-- (B^2 (1 + v^2) - (v.B)^2) / 2, with the rest mass removed term by term: rho W (W - 1) =
+-- rho W^3 v^2 / (W + 1).
+local function cons_vars(x, y, z, rho, p, vel, mag)
+  local spatial_metric = black_hole:spatialMetricTensor(0.0, x, y, z)
+  local sqrt_det = math.sqrt(black_hole:spatialMetricDeterminant(0.0, x, y, z))
+  local cov_vel = { 0.0, 0.0, 0.0 } -- Velocity (index down).
+  local cov_mag = { 0.0, 0.0, 0.0 } -- Field (index down).
+  local v_sq, b_sq, v_dot_b = 0.0, 0.0, 0.0
+  for i = 1, 3 do
+    for j = 1, 3 do
+      cov_vel[i] = cov_vel[i] + spatial_metric[i][j] * vel[j]
+      cov_mag[i] = cov_mag[i] + spatial_metric[i][j] * mag[j]
+    end
+    v_sq = v_sq + cov_vel[i] * vel[i]
+    b_sq = b_sq + cov_mag[i] * mag[i]
+    v_dot_b = v_dot_b + cov_vel[i] * mag[i]
+  end
+  local W = 1.0 / math.sqrt(1.0 - v_sq) -- Lorentz factor.
+  local hm1 = (gas_gamma / (gas_gamma - 1.0)) * (p / rho) -- Specific enthalpy less one.
+  local rho_h_W_sq = rho * (1.0 + hm1) * W * W
+  local mom = { 0.0, 0.0, 0.0 }
+  for i = 1, 3 do
+    mom[i] = sqrt_det * ((rho_h_W_sq + b_sq) * cov_vel[i] - v_dot_b * cov_mag[i])
+  end
+  local tau = sqrt_det * ((rho * W * W * W * v_sq / (W + 1.0)) + (rho * hm1 * W * W) - p +
+    0.5 * (b_sq * (1.0 + v_sq) - v_dot_b * v_dot_b))
+  return sqrt_det * rho * W, mom[1], mom[2], mom[3], tau, sqrt_det * mag[1], sqrt_det * mag[2],
+    sqrt_det * mag[3], 0.0
+end
+
+-- Fluid equations: GLM cleaning (c_h set each step, no damping).
+gr_mhd = GRMHD.new {
+  eos = G0.SrEulerEOS.Ideal,
+  gasGamma = gas_gamma,
+  rpType = "lax",
+  divergenceConstraint = G0.DivB.GLM,
+  glmAlpha = 0.0
+}
 
 momentApp = Moments.App.new {
   
@@ -71,26 +118,16 @@ momentApp = Moments.App.new {
     },
   },
 
-  -- Fluid.
-  fluid = Moments.Species.new {
-    equation = GRMHD.new {
-      gasGamma = gas_gamma,
-      lightSpeed = light_speed,
-      mgnErrorSpeedFactor = b_fact,
-      blackHoleParameters = {
-        mass = mass,
-        spin = spin,
-        posX = pos_x,
-        posY = pos_y,
-        posZ = pos_z
-      },
-      spacetimeGauge = spacetime_gauge,
-      reinitFreq = reinit_freq
-    },
+  -- Spacetime.
+  spacetime = Moments.Spacetime.new {
+    metric = black_hole,
+    excision = true, -- Excise the cells in the excision region of the spacetime.
+  },
 
-    hasGRMHD = true,
-    GRMHDGasGamma = gas_gamma,
-  
+  -- Fluid.
+  gr_mhd = Moments.Species.new {
+    equation = gr_mhd,
+
     -- Initial conditions function.
     init = function (t, xn)
       local x, y = xn[1], xn[2]
@@ -99,153 +136,24 @@ momentApp = Moments.App.new {
       local u = 0.0
       local p = 0.0
     
-      if x < x_loc then
-        rho = rhol -- Fluid mass density (left).
-        u = ul -- Fluid velocity (left).
-        p = pl -- Fluid pressure (left).
-      else
-        rho = rhor -- Fluid mass density (right).
-        u = ur -- Fluid velocity (right).
-        p = pr -- Fluid pressure (right).
-      end
+      rho = rho_wind -- Fluid mass density.
+      u = u_wind -- Fluid velocity.
+      p = p_wind -- Fluid pressure.
 
-      local lapse = metric:lapseFunction(0.0, x, y, 0.0)
-      local shift = metric:shiftVector(0.0, x, y, 0.0)
-      local spatial_metric = metric:spatialMetricTensor(0.0, x, y, 0.0)
-      local spatial_det = metric:spatialMetricDeterminant(0.0, x, y, 0.0)
-      local extrinsic_curvature = metric:extrinsicCurvatureTensor(0.0, x, y, 0.0,
-        math.pow(10.0, -8.0), math.pow(10.0, -8.0), math.pow(10.0, -8.0))
-      local in_excision_region = metric:excisionRegion(0.0, x, y, 0.0)
-      
-      local lapse_der = metric:lapseFunctionDer(0.0, x, y, 0.0,
-        math.pow(10.0, -8.0), math.pow(10.0, -8.0), math.pow(10.0, -8.0))
-      local shift_der = metric:shiftVectorDer(0.0, x, y, 0.0,
-        math.pow(10.0, -8.0), math.pow(10.0, -8.0), math.pow(10.0, -8.0))
-      local spatial_metric_der = metric:spatialMetricTensorDer(0.0, x, y, 0.0,
-        math.pow(10.0, -8.0), math.pow(10.0, -8.0), math.pow(10.0, -8.0))
+      local spatial_det = black_hole:spatialMetricDeterminant(0.0, x, y, 0.0)
+      local in_excision_region = black_hole:excisionRegion(0.0, x, y, 0.0)
 
-      local vel = { u, 0.0, 0.0 }
-      local v_sq = 0.0
-
-      for i = 1, 3 do
-        for j = 1, 3 do
-          v_sq = v_sq + (spatial_metric[i][j] * vel[i] * vel[j])
-        end
-      end
-
-      local W = 1.0 / math.sqrt(1.0 - v_sq)
-      if v_sq > 1.0 - math.pow(10.0, -8.0) then
-        W = 1.0 / math.sqrt(1.0 - pow(10.0, -8.0))
-      end
-
-      local mag = { 0.0, B0, 0.0 }
-
-      local cov_mag = { 0.0, 0.0, 0.0 }
-      for i = 1, 3 do
-        for j = 1, 3 do
-          cov_mag[i] = cov_mag[i] + (spatial_metric[i][j] * mag[j])
-        end
-      end
-
-      local cov_vel = { 0.0, 0.0, 0.0 }
-      for i = 1, 3 do
-        for j = 1, 3 do
-          cov_vel[i] = cov_vel[i] + (spatial_metric[i][j] * vel[j])
-        end
-      end
-
-      local b0 = 0.0
-      for i = 1, 3 do
-        b0 = b0 + (W * mag[i] * (cov_vel[i] / lapse))
-      end
-
-      local spacetime_vel = { W / lapse, 0.0, 0.0, 0.0 }
-      for i = 1, 3 do
-        spacetime_vel[i + 1] = (W * vel[i]) - (shift[i] * (W / lapse))
-      end
-
-      local b = { 0.0, 0.0, 0.0 }
-      for i = 1, 3 do
-        b[i] = (mag[i] + (lapse * b0 * spacetime_vel[i + 1])) / W
-      end
-
-      local b_sq = 0.0
-      for i = 1, 3 do
-        b_sq = b_sq + ((mag[i] * cov_mag[i]) / (W * W))
-      end
-      b_sq = b_sq + (((lapse * lapse) * (b0 * b0)) / (W * W))
-
-      local cov_b = { 0.0, 0.0, 0.0 }
-      for i = 1, 3 do
-        for j = 1, 3 do
-          cov_b[i] = cov_b[i] + (spatial_metric[i][j] * b[j])
-        end
-      end
-
-      local h_star = 1.0 + ((p / rho) * (gas_gamma / (gas_gamma - 1.0))) + (b_sq / rho)
-      local p_star = p + (0.5 * b_sq)
-
-      local rho_rel = math.sqrt(spatial_det) * rho * W -- Fluid relativistic mass density.
-      local mom_x = math.sqrt(spatial_det) * ((rho * h_star * (W * W) * cov_vel[1]) - (lapse * b0 * cov_b[1])) -- Fluid momentum density (x-direction).
-      local mom_y = 0.0 -- Fluid momentum density (y-direction).
-      local mom_z = 0.0 -- Fluid momentum density (z-direction).
-      local Etot = math.sqrt(spatial_det) * ((rho * h_star * (W * W)) - p_star - ((lapse * lapse) * (b0 * b0)) - (rho * W)) -- Fluid total energy density.
-
-      local Bx_rel = 0.0 -- Fluid relativistic magnetic field (x-direction).
-      local By_rel = math.sqrt(spatial_det) * B0 -- Fluid relativistic magnetic field (y-direction).
-      local Bz_rel = 0.0 -- Fluid relativistic magnetic field (z-direction).
-
-      local excision = 0.0
+      -- The state is sqrt(gamma) [D, S_i, tau, B^i, psi]; cells in the excision region start empty.
       if in_excision_region then
-        rho_rel, mom_x, mom_y, mom_z, Etot, Bx_rel, By_rel, Bz_rel, lapse = 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0
-        for i = 1, 3 do
-          shift[i] = 0.0
-          lapse_der[i] = 0.0
-          for j = 1, 3 do
-            spatial_metric[i][j] = 0.0
-            extrinsic_curvature[i][j] = 0.0
-            shift_der[i][j] = 0.0
-            for k = 1, 3 do
-              spatial_metric_der[i][j][k] = 0.0
-            end
-          end  
-        end
-        
-        excision = -1.0
-      else
-        excision = 1.0
+        return 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0
       end
-    
-      return rho_rel, mom_x, mom_y, mom_z, Etot, Bx_rel, By_rel, Bz_rel, 0.0,
-        lapse,
-        shift[1], shift[2], shift[3],
-        spatial_metric[1][1], spatial_metric[1][2], spatial_metric[1][3],
-        spatial_metric[2][1], spatial_metric[2][2], spatial_metric[2][3],
-        spatial_metric[3][1], spatial_metric[3][2], spatial_metric[3][3],
-        extrinsic_curvature[1][1], extrinsic_curvature[1][2], extrinsic_curvature[1][3],
-        extrinsic_curvature[2][1], extrinsic_curvature[2][2], extrinsic_curvature[2][3],
-        extrinsic_curvature[3][1], extrinsic_curvature[3][2], extrinsic_curvature[3][3],
-        excision,
-        lapse_der[1], lapse_der[2], lapse_der[3],
-        shift_der[1][1], shift_der[1][2], shift_der[1][3],
-        shift_der[2][1], shift_der[2][2], shift_der[2][3],
-        shift_der[3][1], shift_der[3][2], shift_der[3][3],
-        spatial_metric_der[1][1][1], spatial_metric_der[1][1][2], spatial_metric_der[1][1][3],
-        spatial_metric_der[1][2][1], spatial_metric_der[1][2][2], spatial_metric_der[1][2][3],
-        spatial_metric_der[1][3][1], spatial_metric_der[1][3][2], spatial_metric_der[1][3][3],
-        spatial_metric_der[2][1][1], spatial_metric_der[2][1][2], spatial_metric_der[2][1][3],
-        spatial_metric_der[2][2][1], spatial_metric_der[2][2][2], spatial_metric_der[2][2][3],
-        spatial_metric_der[2][3][1], spatial_metric_der[2][3][2], spatial_metric_der[2][3][3],
-        spatial_metric_der[3][1][1], spatial_metric_der[3][1][2], spatial_metric_der[3][1][3],
-        spatial_metric_der[3][2][1], spatial_metric_der[3][2][2], spatial_metric_der[3][2][3],
-        spatial_metric_der[3][3][1], spatial_metric_der[3][3][2], spatial_metric_der[3][3][3],
-        0.0,
-        x, y, 0.0
+
+      -- Velocity v^x of the wind and field B^x = B0 / sqrt(gamma) seen by the Eulerian observer.
+      return cons_vars(x, y, 0.0, rho, p, { u, 0.0, 0.0 }, { mag0 / math.sqrt(spatial_det), 0.0, 0.0 })
     end,
 
     evolve = true, -- Evolve species?
-    forceLowOrderFlux = true, -- Use Lax fluxes.
-    bcx = { lower = { type = G0.SpeciesBc.bcCopy }, upper = { type = G0.SpeciesBc.bcCopy } }, -- Copy boundary conditions (x-direction).
+    bcx = { lower = { type = G0.SpeciesBc.bcFixedFunc }, upper = { type = G0.SpeciesBc.bcCopy } }, -- The wind is held at the lower edge; copy at the upper edge (x-direction).
     bcy = { lower = { type = G0.SpeciesBc.bcCopy }, upper = { type = G0.SpeciesBc.bcCopy } } -- Copy boundary conditions (y-direction).
   }
 }

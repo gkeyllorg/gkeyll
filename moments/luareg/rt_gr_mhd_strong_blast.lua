@@ -1,35 +1,80 @@
+-- Strong relativistic blast wave (D. S. Balsara (2001), Astrophys. J. Suppl. Ser. 132, 83, test 3)
+-- for general relativistic ideal MHD on Minkowski spacetime: a thin dense shell between a fast
+-- rarefaction and a fast shock, the gas moving at up to W = 2.1. The Lax flux with the largest
+-- speed in the curved coordinates, with GLM cleaning (c_h set each step, damping 0.4; B_x is
+-- uniform in 1D); 1024 cells, copy boundaries, to t = 0.4. The state is sqrt(gamma) [D, S_x, S_y,
+-- S_z, tau, B^x, B^y, B^z, psi]. The states of rt_sr_mhd_strong_blast_1d (HLLD); GR MHD counterpart
+-- of the GR Euler blast wave rt_gr_strong_blast. Figures of merit (453 steps): L1 errors of rho, p,
+-- v_x and B^y (rest-frame density and pressure, velocity and field), over their mean magnitudes,
+-- against this test at 8192 cells averaged to 1024: 1.4e-1, 1.0e-2, 1.0e-2, 1.5e-2; the density
+-- peak of the shell is 16.97 (17.86 at 8192 cells) and the largest W 2.065 (2.064); psi stays below
+-- 1e-14. Lua twin of creg/rt_gr_mhd_strong_blast.c.
+
 local Moments = G0.Moments
 local GRMHD = G0.Moments.Eq.GRMHD
 
--- Physical constants (using normalized code units).
+-- Spacetime: Minkowski.
+local minkowski = Moments.Spacetime.Minkowski.new { }
+
+-- Conserved state sqrt(gamma) [D, S_i, tau, B^i, psi] of the ideal gas at (x, y, z) of the metric:
+-- rest-mass density rho, pressure p, velocity vel and field mag seen by the Eulerian observer
+-- (indices up), psi = 0. S_i = (rho h W^2 + B^2) v_i - (v.B) B_i and tau = rho h W^2 - p - D +
+-- (B^2 (1 + v^2) - (v.B)^2) / 2, with the rest mass removed term by term: rho W (W - 1) =
+-- rho W^3 v^2 / (W + 1).
+local function cons_vars(x, y, z, rho, p, vel, mag)
+  local spatial_metric = minkowski:spatialMetricTensor(0.0, x, y, z)
+  local sqrt_det = math.sqrt(minkowski:spatialMetricDeterminant(0.0, x, y, z))
+  local cov_vel = { 0.0, 0.0, 0.0 } -- Velocity (index down).
+  local cov_mag = { 0.0, 0.0, 0.0 } -- Field (index down).
+  local v_sq, b_sq, v_dot_b = 0.0, 0.0, 0.0
+  for i = 1, 3 do
+    for j = 1, 3 do
+      cov_vel[i] = cov_vel[i] + spatial_metric[i][j] * vel[j]
+      cov_mag[i] = cov_mag[i] + spatial_metric[i][j] * mag[j]
+    end
+    v_sq = v_sq + cov_vel[i] * vel[i]
+    b_sq = b_sq + cov_mag[i] * mag[i]
+    v_dot_b = v_dot_b + cov_vel[i] * mag[i]
+  end
+  local W = 1.0 / math.sqrt(1.0 - v_sq) -- Lorentz factor.
+  local hm1 = (gas_gamma / (gas_gamma - 1.0)) * (p / rho) -- Specific enthalpy less one.
+  local rho_h_W_sq = rho * (1.0 + hm1) * W * W
+  local mom = { 0.0, 0.0, 0.0 }
+  for i = 1, 3 do
+    mom[i] = sqrt_det * ((rho_h_W_sq + b_sq) * cov_vel[i] - v_dot_b * cov_mag[i])
+  end
+  local tau = sqrt_det * ((rho * W * W * W * v_sq / (W + 1.0)) + (rho * hm1 * W * W) - p +
+    0.5 * (b_sq * (1.0 + v_sq) - v_dot_b * v_dot_b))
+  return sqrt_det * rho * W, mom[1], mom[2], mom[3], tau, sqrt_det * mag[1], sqrt_det * mag[2],
+    sqrt_det * mag[3], 0.0
+end
+
+-- Physical constants (using normalized code units, c = 1).
 gas_gamma = 5.0 / 3.0 -- Adiabatic index.
 
-rhol = 1.0 -- Left fluid mass density.
-ul = 0.0 -- Left fluid velocity.
-pl = 30.0 -- Left fluid pressure.
+rhol = 1.0 -- Left fluid mass density (rest frame).
+pl = 1000.0 -- Left fluid pressure.
+vxl = 0.0 -- Left fluid velocity (x-direction).
+vyl = 0.0 -- Left fluid velocity (y-direction).
+vzl = 0.0 -- Left fluid velocity (z-direction).
+Bxl = 10.0 -- Left magnetic field (x-direction).
+Byl = 7.0 -- Left magnetic field (y-direction).
+Bzl = 7.0 -- Left magnetic field (z-direction).
 
-Bxl = 5.0 -- Left fluid magnetic field (x-direction).
-Byl = 6.0 -- Left fluid magnetic field (y-direction).
-Bzl = 6.0 -- Left fluid magnetic field (z-direction).
-
-rhor = 1.0 -- Right fluid mass density.
-ur = 0.0 -- Right fluid velocity.
-pr = 1.0 -- Right fluid pressure.
-
-Bxr = 5.0 -- Right fluid magnetic field (x-direction).
-Byr = 0.7 -- Right fluid magnetic field (y-direction).
-Bzr = 0.7 -- Right fluid magnetic field (z-direction).
-
-light_speed = 1.0 -- Speed of light.
-b_fact = 0.8 -- Factor of speed of light for magnetic field correction.
+rhor = 1.0 -- Right fluid mass density (rest frame).
+pr = 0.1 -- Right fluid pressure.
+vxr = 0.0 -- Right fluid velocity (x-direction).
+vyr = 0.0 -- Right fluid velocity (y-direction).
+vzr = 0.0 -- Right fluid velocity (z-direction).
+Bxr = 10.0 -- Right magnetic field (x-direction).
+Byr = 0.7 -- Right magnetic field (y-direction).
+Bzr = 0.7 -- Right magnetic field (z-direction).
 
 -- Simulation parameters.
-Nx = 4096 -- Cell count (x-direction).
+Nx = 1024 -- Cell count (x-direction).
 Lx = 1.0 -- Domain size (x-direction).
-cfl_frac = 0.85 -- CFL coefficient.
-
-spacetime_gauge = G0.SpacetimeGauge.Static -- Spacetime gauge choice.
-reinit_freq = 10 -- Spacetime reinitialization frequency.
+cfl_frac = 0.9 -- CFL coefficient.
+glm_alpha = 0.4 -- Damping of the GLM correction potential.
 
 t_end = 0.4 -- Final simulation time.
 num_frames = 1 -- Number of output frames.
@@ -38,11 +83,17 @@ integrated_mom_calcs = GKYL_MAX_INT -- Number of times to calculate integrated m
 dt_failure_tol = 1.0e-4 -- Minimum allowable fraction of initial time-step.
 num_failures_max = 20 -- Maximum allowable number of consecutive small time-steps.
 
--- Metric of the spacetime.
-local metric = Moments.Spacetime.Minkowski.new { }
+-- Fluid equations: GLM divergence cleaning.
+gr_mhd = GRMHD.new {
+  eos = G0.SrEulerEOS.Ideal,
+  gasGamma = gas_gamma,
+  rpType = "lax",
+  divergenceConstraint = G0.DivB.GLM,
+  glmAlpha = glm_alpha
+}
 
 momentApp = Moments.App.new {
-  
+
   tEnd = t_end,
   nFrame = num_frames,
   fieldEnergyCalcs = field_energy_calcs,
@@ -56,7 +107,7 @@ momentApp = Moments.App.new {
 
   -- Decomposition for configuration space.
   decompCuts = { 1 }, -- Cuts in each coodinate direction (x-direction only).
-  
+
   -- Boundary conditions for configuration space.
   geometry = Moments.Geometry.new {
     topology = { -- Kind of the edges of each direction.
@@ -64,183 +115,36 @@ momentApp = Moments.App.new {
     },
   },
 
-  -- Fluid.
-  fluid = Moments.Species.new {
-    equation = GRMHD.new {
-      gasGamma = gas_gamma,
-      lightSpeed = light_speed,
-      mgnErrorSpeedFactor = b_fact,
-      spacetimeGauge = spacetime_gauge,
-      reinitFreq = reinit_freq
-    },
+  -- Spacetime.
+  spacetime = Moments.Spacetime.new {
+    metric = minkowski,
+  },
 
-    hasGRMHD = true,
-    GRMHDGasGamma = gas_gamma,
-  
+  -- Fluid.
+  gr_mhd = Moments.Species.new {
+    equation = gr_mhd,
+
     -- Initial conditions function.
     init = function (t, xn)
       local x = xn[1]
-      
-      local rho = 0.0
-      local u = 0.0
-      local p = 0.0
 
-      local Bx = 0.0
-      local By = 0.0
-      local Bz = 0.0
+      local left = x < 0.5 * Lx
+      local rho = left and rhol or rhor -- Fluid mass density (rest frame).
+      local p = left and pl or pr -- Fluid pressure.
+      local vx = left and vxl or vxr -- Fluid velocity (x-direction).
+      local vy = left and vyl or vyr -- Fluid velocity (y-direction).
+      local vz = left and vzl or vzr -- Fluid velocity (z-direction).
+      local Bx = left and Bxl or Bxr -- Magnetic field (x-direction, lab frame).
+      local By = left and Byl or Byr -- Magnetic field (y-direction, lab frame).
+      local Bz = left and Bzl or Bzr -- Magnetic field (z-direction, lab frame).
 
-      if x < 0.5 then
-        rho = rhol -- Fluid mass density (left).
-        u = ul -- Fluid velocity (left).
-        p = pl -- Fluid pressure (left).
 
-        Bx = Bxl -- Fluid magnetic field (x-direction, left).
-        By = Byl -- Fluid magnetic field (y-direction, left).
-        Bz = Bzl -- Fluid magnetic field (z-direction, left).
-      else
-        rho = rhor -- Fluid mass density (right).
-        u = ur -- Fluid velocity (right).
-        p = pr -- Fluid pressure (right).
-
-        Bx = Bxr -- Fluid magnetic field (x-direction, right).
-        By = Byr -- Fluid magnetic field (y-direction, right).
-        Bz = Bzr -- Fluid magnetic field (z-direction, right).
-      end
-
-      local lapse = metric:lapseFunction(0.0, x, 0.0, 0.0)
-      local shift = metric:shiftVector(0.0, x, 0.0, 0.0)
-      local spatial_metric = metric:spatialMetricTensor(0.0, x, 0.0, 0.0)
-      local spatial_det = metric:spatialMetricDeterminant(0.0, x, 0.0, 0.0)
-      local extrinsic_curvature = metric:extrinsicCurvatureTensor(0.0, x, 0.0, 0.0, 1.0, 1.0, 1.0)
-      local in_excision_region = metric:excisionRegion(0.0, x, 0.0, 0.0)
-
-      local lapse_der = metric:lapseFunctionDer(0.0, x, 0.0, 0.0, 1.0, 1.0, 1.0)
-      local shift_der = metric:shiftVectorDer(0.0, x, 0.0, 0.0, 1.0, 1.0, 1.0)
-      local spatial_metric_der = metric:spatialMetricTensorDer(0.0, x, 0.0, 0.0, 1.0, 1.0, 1.0)
-
-      local vel = { u, 0.0, 0.0 }
-      local v_sq = 0.0
-
-      for i = 1, 3 do
-        for j = 1, 3 do
-          v_sq = v_sq + (spatial_metric[i][j] * vel[i] * vel[j])
-        end
-      end
-
-      local W = 1.0 / math.sqrt(1.0 - v_sq)
-      if v_sq > 1.0 - math.pow(10.0, -8.0) then
-        W = 1.0 / math.sqrt(1.0 - pow(10.0, -8.0))
-      end
-
-      local mag = { Bx, By, Bz }
-
-      local cov_mag = { 0.0, 0.0, 0.0 }
-      for i = 1, 3 do
-        for j = 1, 3 do
-          cov_mag[i] = cov_mag[i] + (spatial_metric[i][j] * mag[j])
-        end
-      end
-
-      local cov_vel = { 0.0, 0.0, 0.0 }
-      for i = 1, 3 do
-        for j = 1, 3 do
-          cov_vel[i] = cov_vel[i] + (spatial_metric[i][j] * vel[j])
-        end
-      end
-
-      local b0 = 0.0
-      for i = 1, 3 do
-        b0 = b0 + (W * mag[i] * (cov_vel[i] / lapse))
-      end
-
-      local spacetime_vel = { W / lapse, 0.0, 0.0, 0.0 }
-      for i = 1, 3 do
-        spacetime_vel[i + 1] = (W * vel[i]) - (shift[i] * (W / lapse))
-      end
-
-      local b = { 0.0, 0.0, 0.0 }
-      for i = 1, 3 do
-        b[i] = (mag[i] + (lapse * b0 * spacetime_vel[i + 1])) / W
-      end
-
-      local b_sq = 0.0
-      for i = 1, 3 do
-        b_sq = b_sq + ((mag[i] * cov_mag[i]) / (W * W))
-      end
-      b_sq = b_sq + (((lapse * lapse) * (b0 * b0)) / (W * W))
-
-      local cov_b = { 0.0, 0.0, 0.0 }
-      for i = 1, 3 do
-        for j = 1, 3 do
-          cov_b[i] = cov_b[i] + (spatial_metric[i][j] * b[j])
-        end
-      end
-
-      local h_star = 1.0 + ((p / rho) * (gas_gamma / (gas_gamma - 1.0))) + (b_sq / rho)
-      local p_star = p + (0.5 * b_sq)
-
-      local rho_rel = math.sqrt(spatial_det) * rho * W -- Fluid relativistic mass density.
-      local mom_x = math.sqrt(spatial_det) * ((rho * h_star * (W * W) * cov_vel[1]) - (lapse * b0 * cov_b[1])) -- Fluid momentum density (x-direction).
-      local mom_y = math.sqrt(spatial_det) * ((rho * h_star * (W * W) * cov_vel[2]) - (lapse * b0 * cov_b[2])) -- Fluid momentum density (y-direction).
-      local mom_z = math.sqrt(spatial_det) * ((rho * h_star * (W * W) * cov_vel[3]) - (lapse * b0 * cov_b[3])) -- Fluid momentum density (z-direction).
-      local Etot = math.sqrt(spatial_det) * ((rho * h_star * (W * W)) - p_star - ((lapse * lapse) * (b0 * b0)) - (rho * W)) -- Fluid total energy density.
-
-      local Bx_rel = math.sqrt(spatial_det) * Bx -- Fluid relativistic magnetic field (x-direction).
-      local By_rel = math.sqrt(spatial_det) * By -- Fluid relativistic magnetic field (y-direction).
-      local Bz_rel = math.sqrt(spatial_det) * Bz -- Fluid relativistic magnetic field (z-direction).
-
-      local excision = 0.0
-      if in_excision_region then
-        rho_rel, mom_x, mom_y, mom_z, Etot, Bx_rel, By_rel, Bz_rel, lapse = 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0
-        for i = 1, 3 do
-          shift[i] = 0.0
-          lapse_der[i] = 0.0
-          for j = 1, 3 do
-            spatial_metric[i][j] = 0.0
-            extrinsic_curvature[i][j] = 0.0
-            shift_der[i][j] = 0.0
-            for k = 1, 3 do
-              spatial_metric_der[i][j][k] = 0.0
-            end
-          end  
-        end
-        
-        excision = -1.0
-      else
-        excision = 1.0
-      end
-    
-      return rho_rel, mom_x, mom_y, mom_z, Etot, Bx_rel, By_rel, Bz_rel, 0.0,
-        lapse,
-        shift[1], shift[2], shift[3],
-        spatial_metric[1][1], spatial_metric[1][2], spatial_metric[1][3],
-        spatial_metric[2][1], spatial_metric[2][2], spatial_metric[2][3],
-        spatial_metric[3][1], spatial_metric[3][2], spatial_metric[3][3],
-        extrinsic_curvature[1][1], extrinsic_curvature[1][2], extrinsic_curvature[1][3],
-        extrinsic_curvature[2][1], extrinsic_curvature[2][2], extrinsic_curvature[2][3],
-        extrinsic_curvature[3][1], extrinsic_curvature[3][2], extrinsic_curvature[3][3],
-        excision,
-        lapse_der[1], lapse_der[2], lapse_der[3],
-        shift_der[1][1], shift_der[1][2], shift_der[1][3],
-        shift_der[2][1], shift_der[2][2], shift_der[2][3],
-        shift_der[3][1], shift_der[3][2], shift_der[3][3],
-        spatial_metric_der[1][1][1], spatial_metric_der[1][1][2], spatial_metric_der[1][1][3],
-        spatial_metric_der[1][2][1], spatial_metric_der[1][2][2], spatial_metric_der[1][2][3],
-        spatial_metric_der[1][3][1], spatial_metric_der[1][3][2], spatial_metric_der[1][3][3],
-        spatial_metric_der[2][1][1], spatial_metric_der[2][1][2], spatial_metric_der[2][1][3],
-        spatial_metric_der[2][2][1], spatial_metric_der[2][2][2], spatial_metric_der[2][2][3],
-        spatial_metric_der[2][3][1], spatial_metric_der[2][3][2], spatial_metric_der[2][3][3],
-        spatial_metric_der[3][1][1], spatial_metric_der[3][1][2], spatial_metric_der[3][1][3],
-        spatial_metric_der[3][2][1], spatial_metric_der[3][2][2], spatial_metric_der[3][2][3],
-        spatial_metric_der[3][3][1], spatial_metric_der[3][3][2], spatial_metric_der[3][3][3],
-        0.0,
-        x, 0.0, 0.0
+      -- sqrt(gamma) [D, S_i, tau, B^i, psi] with the metric at the point.
+      return cons_vars(x, 0.0, 0.0, rho, p, { vx, vy, vz }, { Bx, By, Bz })
     end,
 
     evolve = true, -- Evolve species?
-    limiter = G0.WaveLimiter.MinMod,
-    forceLowOrderFlux = false, -- Use HLL fluxes.
-    bcx = { lower = { type = G0.SpeciesBc.bcCopy }, upper = { type = G0.SpeciesBc.bcCopy } }, -- Copy boundary conditions (x-direction).
+    bcx = { lower = { type = G0.SpeciesBc.bcCopy }, upper = { type = G0.SpeciesBc.bcCopy } } -- Copy boundary conditions (x-direction).
   }
 }
 

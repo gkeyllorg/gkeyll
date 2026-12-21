@@ -364,6 +364,46 @@ euler_reflect_bc(size_t nc, double *out, const double *inp, void *ctx)
   }
 }
 
+// Perfectly conducting reflecting wall of MHD, [rho, rho u, E, B, psi] (Newtonian) or
+// [D, S, tau, B, psi] (SR): the ghost cell is the mirror image of the skin cell, with the normal
+// momentum (block 1 + dir) and the normal field (block 5 + dir) odd and every other block even (B_n
+// = 0 on the wall; psi has no jump).
+GKYL_CU_D static void
+mhd_reflect_bc(size_t nc, double *out, const double *inp, void *ctx)
+{
+  struct dg_bc_ctx *mc = (struct dg_bc_ctx *)ctx;
+  int dir = mc->dir;
+  int nbasis = mc->basis->num_basis;
+  int ncomp = nc / nbasis;
+  for (int i = 0; i < ncomp; ++i) {
+    int loc = nbasis * i;
+    if (i == dir + 1 || i == dir + 5) {
+      mc->basis->flip_even_sign(dir, &inp[loc], &out[loc]);
+    } else {
+      mc->basis->flip_odd_sign(dir, &inp[loc], &out[loc]);
+    }
+  }
+}
+
+// Perfectly conducting no-slip wall of MHD: every momentum component (blocks 1 to 3) and the normal
+// field (block 5 + dir) odd, every other block even.
+GKYL_CU_D static void
+mhd_no_slip_bc(size_t nc, double *out, const double *inp, void *ctx)
+{
+  struct dg_bc_ctx *mc = (struct dg_bc_ctx *)ctx;
+  int dir = mc->dir;
+  int nbasis = mc->basis->num_basis;
+  int ncomp = nc / nbasis;
+  for (int i = 0; i < ncomp; ++i) {
+    int loc = nbasis * i;
+    if ((i >= 1 && i <= 3) || i == dir + 5) {
+      mc->basis->flip_even_sign(dir, &inp[loc], &out[loc]);
+    } else {
+      mc->basis->flip_odd_sign(dir, &inp[loc], &out[loc]);
+    }
+  }
+}
+
 // No-slip wall BCs for Euler equations
 GKYL_CU_D static void
 euler_no_slip_bc(size_t nc, double *out, const double *inp, void *ctx)

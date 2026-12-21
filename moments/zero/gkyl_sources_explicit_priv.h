@@ -377,36 +377,6 @@ void explicit_vacuum_einstein_conformal_source_update(
 );
 
 /**
-* Integrate the general relativistic source terms (general relativistic magnetohydrodynamics equations) in the multi-fluid equation system within a
-single cell, using an explicit forcing solver (specifically a simple first-order forward-Euler method).
-*
-* @param mom_em Moment-EM coupling object.
-* @param gas_gamma Adiabatic index.
-* @param t_curr Current simulation time.
-* @param dt Current stable time-step.
-* @param fluid_old Array of old fluid variables (before source update).
-* @param fluid_new Array of new fluid variables (after source update).
-*/
-void explicit_gr_mhd_source_update_euler(
-  const gkyl_moment_em_coupling *mom_em, const double gas_gamma, double t_curr, const double dt,
-  double *fluid_old, double *fluid_new
-);
-
-/**
-* Integrate the general relativistic source terms (general relativistic magnetohydrodynamics) in the multi-fluid equation system within a
-* single cell, using an explicit forcing solver (specifically a strong stability-preserving third-order Runge-Kutta method).
-*
-* @param mom_em Moment-EM coupling object.
-* @param t_curr Current simulation time.
-* @param dt Current stable time-step.
-* @param fluid_s Array of fluid variables (array size = nfluids).
-*/
-void explicit_gr_mhd_source_update(
-  const gkyl_moment_em_coupling *mom_em, double t_curr, const double dt,
-  double *fluid_s[GKYL_MAX_SPECIES]
-);
-
-/**
 * Integrate the electric field source terms in the multi-field equation system within a single cell, using an explicit forcing solver (specifically
 * a simple first-order forward-Euler method), assuming a cold relativistic fluid.
 *

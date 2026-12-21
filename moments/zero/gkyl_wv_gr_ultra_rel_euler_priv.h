@@ -638,7 +638,7 @@ gr_ultra_rel_euler_lax_limiter(
 )
 {
   const int var_start[3] = {0, 1, 4};
-  gkyl_wv_eqn_lax_limit_vars(2, var_start, limiter, type, jumpl, jump, jumpr, waves);
+  gkyl_wv_eqn_lax_limit_vars(2, var_start, eqn->num_waves, limiter, type, jumpl, jump, jumpr, waves);
 }
 
 // Reflecting wall at rest in the coordinates of the spacetime, on the face of the last call of

@@ -45,7 +45,10 @@ struct gkyl_wave_prop_inp {
   double cfl; // CFL number to use
 
   bool force_low_order_flux; // if true, only low-order flux is used
-  bool check_inv_domain; // flag to indicate if invariant domains are checked
+  // Check the invariant domain of the updated state of every cell after each 1D sweep, and redo
+  // the faces of the cells outside it with the low-order flux. An equation that takes the geometry
+  // of the face checks the state in the frames of both faces of the cell.
+  bool check_inv_domain;
 
   enum gkyl_wave_split_type split_type; // type of splitting to use
 

@@ -41,6 +41,7 @@
 #include <gkyl_wv_apply_bc.h>
 #include <gkyl_wv_euler.h>
 #include <gkyl_gr_euler_source.h>
+#include <gkyl_gr_mhd_source.h>
 #include <gkyl_wv_embed_geo.h>
 #include <gkyl_wv_iso_euler.h>
 #include <gkyl_wv_maxwell.h>
@@ -147,10 +148,6 @@ struct moment_species {
   enum gkyl_spacetime_evolution
     vacuum_einstein_conformal_spacetime_evolution; // Spacetime evolution system for vacuum Einstein equations using the conformal Bona-Masso formalism.
 
-  bool
-    has_gr_mhd; // Run with general relativistic source terms (general relativistic magnetohydrodynamics equations).
-  double gr_mhd_gas_gamma; // Adiabatic index for general relativistic magnetohydrodynamics equations.
-
   void *ctx; // context for initial condition init function
   // pointer to initialization function
   void (*init)(double t, const double *xn, double *fout, void *ctx);
@@ -174,6 +171,11 @@ struct moment_species {
   struct gkyl_array *embed_mask;
   // Geometric source of a general relativistic Euler species on the spacetime of the app (0 if none).
   struct gkyl_gr_euler_source *gr_euler_source;
+  // Geometric source of a general relativistic MHD species on the spacetime of the app (0 if none).
+  struct gkyl_gr_mhd_source *gr_mhd_source;
+  // Adaptive speed of the GLM correction of an MHD species: the largest MHD speed of the last step,
+  // the c_h of the next step (0 before the first step).
+  double glm_ch_next;
   // State held in the ghost cells of edges with a fixed boundary condition (0 if none).
   struct gkyl_array *fixed_bc_state;
 
@@ -506,8 +508,19 @@ void moment_species_apply_bc(
   gkyl_moment_app *app, double tcurr, const struct moment_species *sp, struct gkyl_array *f
 );
 
+// Largest speed of the equation of a species over the local cells, reduced over the ranks
+double moment_species_max_speed(
+  const gkyl_moment_app *app, const struct moment_species *sp, const struct gkyl_array *f
+);
+
 // Maximum stable time-step from species
 double moment_species_max_dt(const gkyl_moment_app *app, const struct moment_species *sp);
+
+// Set the adaptive speed of the GLM correction of an MHD species for the step about to start
+// (nothing for other species): the largest MHD speed of the last step, or before the first step
+// a bound of the speeds of the state (in GR the speed of light). Every part of the step (the two
+// halves of the sources and the hyperbolic update) then takes the same c_h.
+void moment_species_glm_ch_start(const gkyl_moment_app *app, struct moment_species *sp);
 
 // Advance solution of species by time-step dt to tcurr+dt
 struct gkyl_update_status moment_species_update(

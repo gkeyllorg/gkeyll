@@ -349,21 +349,27 @@ limit_waves(
   int meqn = wv->equation->num_equations;
 
   if (wv->equation->lax_limiter_func) {
-    // The waves are the pair of a Lax flux: the equation limits them jointly from the jump of
-    // the state across the face (the sum of the two waves) and across the two neighbouring
-    // faces.
+    // The waves are those of a Lax flux: the equation limits them jointly from the jump of the
+    // state across the face (the sum of the waves) and across the two neighbouring faces.
     double jumpl[meqn], jump[meqn], jumpr[meqn];
     const double *wl = gkyl_array_cfetch(waves, gkyl_ridx(*slice_range, lower - 1));
     const double *wr = gkyl_array_cfetch(waves, gkyl_ridx(*slice_range, lower));
     for (int c = 0; c < meqn; ++c) {
-      jumpl[c] = wl[c] + wl[meqn + c];
-      jump[c] = wr[c] + wr[meqn + c];
+      jumpl[c] = wl[c];
+      jump[c] = wr[c];
+      for (int mw = 1; mw < mwaves; ++mw) {
+        jumpl[c] += wl[mw * meqn + c];
+        jump[c] += wr[mw * meqn + c];
+      }
     }
     for (int i = lower; i <= upper; ++i) {
       double *GKYL_RESTRICT wi = gkyl_array_fetch(waves, gkyl_ridx(*slice_range, i));
       const double *GKYL_RESTRICT wi1 = gkyl_array_cfetch(waves, gkyl_ridx(*slice_range, i + 1));
       for (int c = 0; c < meqn; ++c) {
-        jumpr[c] = wi1[c] + wi1[meqn + c];
+        jumpr[c] = wi1[c];
+        for (int mw = 1; mw < mwaves; ++mw) {
+          jumpr[c] += wi1[mw * meqn + c];
+        }
       }
       wv->equation->lax_limiter_func(
         wv->equation, wave_prop_limiter, wv->limiter, jumpl, jump, jumpr, wi
@@ -420,7 +426,8 @@ gkyl_wave_prop_advance(
 
   double ql_local[meqn], qr_local[meqn];
   double fjump_local[meqn];
-  double waves_local[meqn * mwaves];
+  // Sized for all waves of the equation: the low-order flux takes the first two.
+  double waves_local[meqn * wv->equation->num_waves];
   double amdq_local[meqn], apdq_local[meqn];
   double delta[meqn];
 
@@ -514,6 +521,17 @@ gkyl_wave_prop_advance(
               gkyl_wv_eqn_flux_jump(wv->equation, ql_local, qr_local, delta);
             }
 
+            // The low-order flux of the positivity sweep may have two waves only (the contract of
+            // GKYL_WV_LOW_ORDER_FLUX): the others start at zero, not at those of the first sweep,
+            // which the CFL check would read with the face scaling applied twice.
+            if (ftype == GKYL_WV_LOW_ORDER_FLUX) {
+              for (int mw = 2; mw < mwaves; ++mw) {
+                s[mw] = 0.0;
+                for (int m = 0; m < meqn; ++m) {
+                  waves_local[mw * meqn + m] = 0.0;
+                }
+              }
+            }
             double my_max_speed = gkyl_wv_eqn_waves(
               wv->equation, ftype, delta, ql_local, qr_local, phil[0], phir[0], waves_local, s
             );
@@ -678,12 +696,23 @@ gkyl_wave_prop_advance(
             idxl[dir] = i;
             long cidx = gkyl_range_idx(update_range, idxl);
             const double *qt = gkyl_array_cfetch(qout, cidx);
-            // An equation that takes the geometry of the face checks the state in the frame
-            // of the lower face of the cell; its masked cells hold no state and are not checked.
-            wv->set_face_geom(wv->equation, gkyl_wave_geom_get(wv->geom, idxl), dir);
+            // An equation that takes the geometry of the face checks the state in the frames of
+            // both faces of the cell, whose fluxes its update takes (one face alone would make
+            // the check differ between mirror-image cells); its masked cells hold no state and
+            // are not checked.
             const double *phic = gkyl_array_cfetch(phi, cidx);
             bool is_checked = phic[0] > 0.0 || wv->masked_update_fac != 0.0;
-            if (is_checked && !gkyl_wv_eqn_check_inv(wv->equation, qt)) {
+            bool is_admissible = true;
+            if (is_checked) {
+              wv->set_face_geom(wv->equation, gkyl_wave_geom_get(wv->geom, idxl), dir);
+              is_admissible = gkyl_wv_eqn_check_inv(wv->equation, qt);
+              if (is_admissible && wv->set_face_geom != wave_prop_set_face_geom_none) {
+                idxr[dir] = i + 1; // cell that owns the upper face
+                wv->set_face_geom(wv->equation, gkyl_wave_geom_get(wv->geom, idxr), dir);
+                is_admissible = gkyl_wv_eqn_check_inv(wv->equation, qt);
+              }
+            }
+            if (!is_admissible) {
               double *redo_fluct_l = gkyl_array_fetch(wv->redo_fluct, gkyl_ridx(slice_range, i));
               double *redo_fluct_r =
                 gkyl_array_fetch(wv->redo_fluct, gkyl_ridx(slice_range, i + 1));
@@ -717,12 +746,6 @@ gkyl_wave_prop_advance(
         }
         if (wv->equation->type == GKYL_EQN_GR_TWOFLUID_TETRAD) {
           gr_twofluid_tetrad_impose_gauge(wv, update_range, idxl, loidx_c, upidx_c, qout, dir);
-        }
-        if (wv->equation->type == GKYL_EQN_GR_MHD) {
-          gr_mhd_impose_gauge(wv, update_range, idxl, loidx_c, upidx_c, qout, dir);
-        }
-        if (wv->equation->type == GKYL_EQN_GR_MHD_TETRAD) {
-          gr_mhd_tetrad_impose_gauge(wv, update_range, idxl, loidx_c, upidx_c, qout, dir);
         }
 
         state = next_state; // change state for next sweep

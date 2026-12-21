@@ -196,6 +196,22 @@ gkyl_moment_app_new(struct gkyl_moment *mom)
   app->c2p_ctx = app->mapc2p = 0;
   app->has_mapc2p = mom->geometry.mapc2p ? true : false;
 
+  // The Newtonian and SR MHD solvers hold the fluctuations of the divergence waves as flux
+  // differences, which wave_prop does not scale by the geometry of the faces: Cartesian grids only.
+  // The geometric source of GR MHD takes the metric in the coordinates of the grid: no mapc2p
+  // either. The Newtonian and SR solvers do not take the geometry of a spacetime.
+  for (int i = 0; i < mom->num_species; ++i) {
+    enum gkyl_eqn_type type = mom->species[i].equation->type;
+    bool is_flat_mhd = type == GKYL_EQN_MHD || type == GKYL_EQN_SR_MHD;
+    if (app->has_mapc2p && (is_flat_mhd || type == GKYL_EQN_GR_MHD)) {
+      gkyl_exit("gkyl_moment_app_new: the MHD equations need a Cartesian grid (no mapc2p).");
+    }
+    if (mom->spacetime.metric && is_flat_mhd) {
+      gkyl_exit("gkyl_moment_app_new: the MHD and SR MHD equations take no spacetime (use GR MHD)."
+      );
+    }
+  }
+
   if (app->has_mapc2p) {
     // initialize computational to physical space mapping
     app->c2p_ctx = mom->geometry.c2p_ctx;
@@ -325,8 +341,11 @@ gkyl_moment_app_new(struct gkyl_moment *mom)
     moment_coupling_init(app, &app->sources);
   }
 
+  // MHD sources: the damping of the GLM correction potential (the only MHD source).
   app->update_mhd_source = false;
-  if (ns == 1 && mom->species[0].equation->type == GKYL_EQN_MHD) {
+  if (ns == 1 && gkyl_wv_eqn_is_mhd(mom->species[0].equation) &&
+      gkyl_wv_mhd_divergence_constraint(mom->species[0].equation) == GKYL_MHD_DIVB_GLM &&
+      gkyl_wv_mhd_glm_alpha(mom->species[0].equation) > 0.0) {
     app->update_mhd_source = true;
     mhd_src_init(app, &mom->species[0], &app->mhd_source);
   }
@@ -476,6 +495,8 @@ gkyl_moment_app_apply_ic_species(gkyl_moment_app *app, int sidx, double t0)
   }
 
   moment_species_apply_bc(app, t0, &app->species[sidx], app->species[sidx].fcurr);
+  // The adaptive speed of the GLM correction of an MHD species enters the first time-step.
+  moment_species_glm_ch_start(app, &app->species[sidx]);
 }
 
 void

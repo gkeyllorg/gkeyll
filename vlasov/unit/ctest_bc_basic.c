@@ -405,14 +405,16 @@ test_bc_absorb_3x2v_p2_ho()
   test_bc(3, 2, 2, "absorb", false);
 }
 
-// Fluid wall boundary conditions (reflecting and no-slip) on a [rho, rho u, E] array: the ghost
-// cell must be the mirror image of the skin cell across the wall, with the normal momentum
-// (reflecting) or every momentum component (no-slip) odd and every other component even.
+// Fluid wall boundary conditions (reflecting and no-slip) on a [rho, rho u, E] array, and those of
+// MHD on a [rho, rho u, E, B, psi] array: the ghost cell must be the mirror image of the skin cell
+// across the wall, with the normal momentum (reflecting) or every momentum component (no-slip)
+// odd, the normal field odd (MHD) and every other component even.
 static void
 test_bc_fluid_wall(int cdim, int poly_order, enum gkyl_bc_basic_type bctype)
 {
   double lower[] = {-2.0, -2.0, -2.0}, upper[] = {2.0, 2.0, 2.0};
-  int cells[] = {4, 3, 2}, ghost[] = {1, 1, 1}, num_comp = 5;
+  bool is_mhd = bctype == GKYL_BC_MHD_REFLECT || bctype == GKYL_BC_MHD_NO_SLIP;
+  int cells[] = {4, 3, 2}, ghost[] = {1, 1, 1}, num_comp = is_mhd ? 9 : 5;
 
   struct gkyl_rect_grid grid;
   gkyl_rect_grid_init(&grid, cdim, lower, upper, cells);
@@ -470,7 +472,9 @@ test_bc_fluid_wall(int cdim, int poly_order, enum gkyl_bc_basic_type bctype)
         const double *skin_d = gkyl_array_cfetch(fluid, gkyl_range_idx(&local_ext, idx_skin));
 
         for (int c = 0; c < num_comp; ++c) {
-          bool is_odd = bctype == GKYL_BC_EULER_NO_SLIP ? (c >= 1 && c <= 3) : c == bc_dir + 1;
+          bool no_slip = bctype == GKYL_BC_EULER_NO_SLIP || bctype == GKYL_BC_MHD_NO_SLIP;
+          bool is_odd = no_slip ? (c >= 1 && c <= 3) : c == bc_dir + 1;
+          is_odd = is_odd || (is_mhd && c == bc_dir + 5);
           double val_ghost = basis.eval_expand(xi_ghost, &ghost_d[c * basis.num_basis]);
           double val_skin = basis.eval_expand(xi_skin, &skin_d[c * basis.num_basis]);
           TEST_CHECK(gkyl_compare(val_ghost, is_odd ? -val_skin : val_skin, 1e-14));
@@ -522,6 +526,14 @@ void
 test_bc_pkpm_mom_reflect_3x_p1()
 {
   test_bc_fluid_wall(3, 1, GKYL_BC_PKPM_MOM_REFLECT);
+}
+void
+test_bc_mhd_wall_p1()
+{
+  for (int cdim = 1; cdim <= 3; ++cdim) {
+    test_bc_fluid_wall(cdim, 1, GKYL_BC_MHD_REFLECT);
+    test_bc_fluid_wall(cdim, 1, GKYL_BC_MHD_NO_SLIP);
+  }
 }
 
 #ifdef GKYL_HAVE_CUDA
@@ -634,6 +646,7 @@ TEST_LIST = {
   {"test_bc_euler_no_slip_2x_p1", test_bc_euler_no_slip_2x_p1},
   {"test_bc_euler_no_slip_3x_p1", test_bc_euler_no_slip_3x_p1},
   {"test_bc_pkpm_mom_reflect_3x_p1", test_bc_pkpm_mom_reflect_3x_p1},
+  {"test_bc_mhd_wall_p1", test_bc_mhd_wall_p1},
 #ifdef GKYL_HAVE_CUDA
   {"test_bc_reflect_1x1v_p1_dev", test_bc_reflect_1x1v_p1_dev},
   {"test_bc_reflect_1x2v_p1_dev", test_bc_reflect_1x2v_p1_dev},

@@ -5,8 +5,10 @@
 #include <gkyl_gr_metric_point.h>
 #include <gkyl_gr_stationary_cons.h>
 #include <gkyl_wv_gr_euler.h>
+#include <gkyl_wv_gr_mhd.h>
 #include <gkyl_wv_gr_ultra_rel_euler.h>
 #include <gkyl_wv_sr_euler.h>
+#include <gkyl_wv_sr_mhd.h>
 #include <gkyl_wv_sr_ultra_rel_euler.h>
 
 typedef void (*stationary_cons_eval_t)(
@@ -18,6 +20,7 @@ struct gkyl_gr_stationary_cons {
   struct gkyl_chart_metric_ctx chart_ctx; // Chart and spacetime of the state.
   struct gkyl_wv_eqn *eqn; // Equation object.
   stationary_cons_eval_t eval_func; // Conserved state of the equation at a point.
+  double flow_field; // Field along the flow of an MHD species (flow_field of the input).
 };
 
 // Fluid [rho, U^i, p] of the state (or [e, U^i]), the metric of its chart and the velocity the
@@ -53,6 +56,21 @@ stationary_cons_gr_ultra_rel_euler(
   struct gkyl_gr_metric_point mp;
   stationary_cons_fluid(cons, t, xn, prim, &mp, vel);
   gkyl_wv_gr_ultra_rel_euler_cons_vars(cons->eqn, &mp, prim[0], vel, fout);
+}
+
+// The fluid of the state with the field along the flow, B^i = k alpha rho U^i, and psi = 0.
+static void
+stationary_cons_gr_mhd(
+  const struct gkyl_gr_stationary_cons *cons, double t, const double *xn, double *fout
+)
+{
+  double prim[5], vel[3], mag[3];
+  struct gkyl_gr_metric_point mp;
+  stationary_cons_fluid(cons, t, xn, prim, &mp, vel);
+  for (int i = 0; i < 3; ++i) {
+    mag[i] = cons->flow_field * mp.lapse * prim[0] * prim[1 + i];
+  }
+  gkyl_wv_gr_mhd_cons_vars(cons->eqn, &mp, prim[0], prim[4], vel, mag, 0.0, fout);
 }
 
 static void
@@ -93,6 +111,20 @@ gkyl_gr_stationary_cons_new(const struct gkyl_gr_stationary_inp *inp, const stru
       break;
     }
 
+    case GKYL_EQN_GR_MHD: {
+      // The base of a GR MHD object is its SR MHD object, which holds the equation of state.
+      enum gkyl_wv_sr_euler_eos eos = gkyl_wv_sr_mhd_eos_type(eqn);
+      assert(
+        eos == WV_SR_EULER_EOS_IDEAL ||
+        (eos == WV_SR_EULER_EOS_SYNGE && gkyl_wv_sr_mhd_vdim(eqn) == 3)
+      );
+      inp_eqn.eos = eos == WV_SR_EULER_EOS_IDEAL ? GKYL_GR_STATIONARY_EOS_IDEAL :
+                                                   GKYL_GR_STATIONARY_EOS_SYNGE;
+      inp_eqn.gas_gamma = gkyl_wv_sr_mhd_gas_gamma(eqn);
+      eval_func = stationary_cons_gr_mhd;
+      break;
+    }
+
     case GKYL_EQN_GR_ULTRA_REL_EULER:
       inp_eqn.eos = GKYL_GR_STATIONARY_EOS_ULTRA_REL;
       inp_eqn.gas_gamma = gkyl_wv_sr_ultra_rel_euler_gas_gamma(eqn);
@@ -113,6 +145,7 @@ gkyl_gr_stationary_cons_new(const struct gkyl_gr_stationary_inp *inp, const stru
   cons->chart_ctx = inp->chart_ctx;
   cons->eqn = gkyl_wv_eqn_acquire(eqn);
   cons->eval_func = eval_func;
+  cons->flow_field = inp->flow_field;
   return cons;
 }
 

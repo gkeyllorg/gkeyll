@@ -1,0 +1,73 @@
+#include <gkyl_mhd_kernels.h> 
+GKYL_CU_DH double mhd_surfx_1x_ser_p1(const double *w, const double *dxv, const double *jacob_pos, 
+  const double *flux_l, const double *flux_r, double* GKYL_RESTRICT out) 
+{ 
+  // w[NDIM]:      Cell-center coordinates.
+  // dxv[NDIM]:    Cell spacing (computational).
+  // jacob_pos:    Position-map Jacobian per configuration direction of the cell (cdim blocks of
+  //               2 equal entries): its physical size in direction d is J_d dxv[d].
+  // flux_l/r:     Surface expansions of the numerical flux through the lower/upper face of the
+  //               cell ([F_rho, F_rhoux, F_rhouy, F_rhouz, F_E, F_Bx, F_By, F_Bz, F_psi], 1 modes each).
+  // out:          Incremented output.
+
+  const double dx1 = 2.0/(dxv[0]*jacob_pos[0]); 
+
+  const double *flux_rho_l = &flux_l[0]; 
+  const double *flux_rhoux_l = &flux_l[1]; 
+  const double *flux_rhouy_l = &flux_l[2]; 
+  const double *flux_rhouz_l = &flux_l[3]; 
+  const double *flux_E_l = &flux_l[4]; 
+  const double *flux_Bx_l = &flux_l[5]; 
+  const double *flux_By_l = &flux_l[6]; 
+  const double *flux_Bz_l = &flux_l[7]; 
+  const double *flux_psi_l = &flux_l[8]; 
+
+  const double *flux_rho_r = &flux_r[0]; 
+  const double *flux_rhoux_r = &flux_r[1]; 
+  const double *flux_rhouy_r = &flux_r[2]; 
+  const double *flux_rhouz_r = &flux_r[3]; 
+  const double *flux_E_r = &flux_r[4]; 
+  const double *flux_Bx_r = &flux_r[5]; 
+  const double *flux_By_r = &flux_r[6]; 
+  const double *flux_Bz_r = &flux_r[7]; 
+  const double *flux_psi_r = &flux_r[8]; 
+
+  double *outrho = &out[0]; 
+  double *outrhoux = &out[2]; 
+  double *outrhouy = &out[4]; 
+  double *outrhouz = &out[6]; 
+  double *outE = &out[8]; 
+  double *outBx = &out[10]; 
+  double *outBy = &out[12]; 
+  double *outBz = &out[14]; 
+  double *outpsi = &out[16]; 
+
+  outrho[0] += (0.7071067811865475*flux_rho_l[0]-0.7071067811865475*flux_rho_r[0])*dx1; 
+  outrho[1] += -(1.224744871391589*(flux_rho_r[0]+flux_rho_l[0])*dx1); 
+
+  outrhoux[0] += (0.7071067811865475*flux_rhoux_l[0]-0.7071067811865475*flux_rhoux_r[0])*dx1; 
+  outrhoux[1] += -(1.224744871391589*(flux_rhoux_r[0]+flux_rhoux_l[0])*dx1); 
+
+  outrhouy[0] += (0.7071067811865475*flux_rhouy_l[0]-0.7071067811865475*flux_rhouy_r[0])*dx1; 
+  outrhouy[1] += -(1.224744871391589*(flux_rhouy_r[0]+flux_rhouy_l[0])*dx1); 
+
+  outrhouz[0] += (0.7071067811865475*flux_rhouz_l[0]-0.7071067811865475*flux_rhouz_r[0])*dx1; 
+  outrhouz[1] += -(1.224744871391589*(flux_rhouz_r[0]+flux_rhouz_l[0])*dx1); 
+
+  outE[0] += (0.7071067811865475*flux_E_l[0]-0.7071067811865475*flux_E_r[0])*dx1; 
+  outE[1] += -(1.224744871391589*(flux_E_r[0]+flux_E_l[0])*dx1); 
+
+  outBx[0] += (0.7071067811865475*flux_Bx_l[0]-0.7071067811865475*flux_Bx_r[0])*dx1; 
+  outBx[1] += -(1.224744871391589*(flux_Bx_r[0]+flux_Bx_l[0])*dx1); 
+
+  outBy[0] += (0.7071067811865475*flux_By_l[0]-0.7071067811865475*flux_By_r[0])*dx1; 
+  outBy[1] += -(1.224744871391589*(flux_By_r[0]+flux_By_l[0])*dx1); 
+
+  outBz[0] += (0.7071067811865475*flux_Bz_l[0]-0.7071067811865475*flux_Bz_r[0])*dx1; 
+  outBz[1] += -(1.224744871391589*(flux_Bz_r[0]+flux_Bz_l[0])*dx1); 
+
+  outpsi[0] += (0.7071067811865475*flux_psi_l[0]-0.7071067811865475*flux_psi_r[0])*dx1; 
+  outpsi[1] += -(1.224744871391589*(flux_psi_r[0]+flux_psi_l[0])*dx1); 
+
+  return 0.; 
+} 

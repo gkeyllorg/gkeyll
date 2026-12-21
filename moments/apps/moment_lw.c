@@ -18,6 +18,7 @@
 #include <gkyl_wv_mhd.h>
 #include <gkyl_wv_reactive_euler.h>
 #include <gkyl_wv_sr_euler.h>
+#include <gkyl_wv_sr_mhd.h>
 #include <gkyl_wv_sr_ultra_rel_euler.h>
 #include <gkyl_wv_ten_moment.h>
 #include <gkyl_gr_minkowski.h>
@@ -33,7 +34,6 @@
 #include <gkyl_wv_gr_twofluid.h>
 #include <gkyl_wv_gr_twofluid_tetrad.h>
 #include <gkyl_wv_gr_mhd.h>
-#include <gkyl_wv_gr_mhd_tetrad.h>
 #include <gkyl_wv_advect.h>
 #include <gkyl_wv_burgers.h>
 #include <gkyl_zero_lw.h>
@@ -108,8 +108,22 @@ static const struct gkyl_str_int_pair sr_ultra_rel_euler_rp_type[] = {
 };
 
 // MHD Riemann problem -> enum map.
-static const struct gkyl_str_int_pair mhd_rp_type[] =
-  {{"Roe", WV_MHD_RP_ROE}, {"HLLD", WV_MHD_RP_HLLD}, {"Lax", WV_MHD_RP_LAX}, {0, 0}};
+static const struct gkyl_str_int_pair mhd_rp_type[] = {
+  {"Roe", WV_MHD_RP_ROE},
+  {"HLLD", WV_MHD_RP_HLLD},
+  {"Lax", WV_MHD_RP_LAX},
+  {"HLL", WV_MHD_RP_HLL},
+  {0, 0}
+};
+
+// SR MHD Riemann problem -> enum map.
+static const struct gkyl_str_int_pair sr_mhd_rp_type[] = {
+  {"HLLD", WV_SR_MHD_RP_HLLD},
+  {"HLL", WV_SR_MHD_RP_HLL},
+  {"Lax", WV_SR_MHD_RP_LAX},
+  {"Roe", WV_SR_MHD_RP_ROE},
+  {0, 0}
+};
 
 // MHD divergence correction -> enum map.
 static const struct gkyl_str_int_pair mhd_divb_type[] = {
@@ -193,6 +207,12 @@ gkyl_register_mhd_rp_types(lua_State *L)
 }
 
 void
+gkyl_register_sr_mhd_rp_types(lua_State *L)
+{
+  register_types(L, sr_mhd_rp_type, "SrMHDRP");
+}
+
+void
 gkyl_register_mhd_divb_types(lua_State *L)
 {
   register_types(L, mhd_divb_type, "DivB");
@@ -271,6 +291,15 @@ static const struct gkyl_str_int_pair gr_ultra_rel_euler_rp_type[] = {
 static const struct gkyl_str_int_pair gr_euler_rp_type[] =
   {{"hllc", WV_GR_EULER_RP_HLLC}, {"hll", WV_GR_EULER_RP_HLL}, {"lax", WV_GR_EULER_RP_LAX}, {0, 0}};
 
+// General relativistic ideal MHD Riemann problem -> enum map.
+static const struct gkyl_str_int_pair gr_mhd_rp_type[] = {
+  {"hlld", WV_GR_MHD_RP_HLLD},
+  {"hll", WV_GR_MHD_RP_HLL},
+  {"lax", WV_GR_MHD_RP_LAX},
+  {"roe", WV_GR_MHD_RP_ROE},
+  {0, 0}
+};
+
 // Coupled fluid-Einstein Riemann problem (plane-polarized Gowdy spacetimes) -> enum map.
 static const struct gkyl_str_int_pair gr_medium_rp_type[] = {{"lax", WV_GR_MEDIUM_RP_LAX}, {0, 0}};
 
@@ -292,14 +321,6 @@ static const struct gkyl_str_int_pair gr_twofluid_rp_type[] =
 // General relativistic two-fluid Riemann problem in the tetrad basis -> enum map.
 static const struct gkyl_str_int_pair gr_twofluid_tetrad_rp_type[] =
   {{"hll", WV_GR_TWOFLUID_TETRAD_RP_HLL}, {"lax", WV_GR_TWOFLUID_TETRAD_RP_LAX}, {0, 0}};
-
-// General relativistic magnetohydrodynamics Riemann problem -> enum map.
-static const struct gkyl_str_int_pair gr_mhd_rp_type[] =
-  {{"hll", WV_GR_MHD_RP_HLL}, {"lax", WV_GR_MHD_RP_LAX}, {0, 0}};
-
-// General relativistic magnetohydrodynamics Riemann problem in the tetrad basis -> enum map.
-static const struct gkyl_str_int_pair gr_mhd_tetrad_rp_type[] =
-  {{"hll", WV_GR_MHD_TETRAD_RP_HLL}, {"lax", WV_GR_MHD_TETRAD_RP_LAX}, {0, 0}};
 
 // Value of the Riemann solver named by the "rpType" field of the table on top of the stack
 // (default_name when absent); an unknown name is an error.
@@ -759,25 +780,38 @@ static struct luaL_Reg eqn_tenmoment_ctor[] = {{"new", eqn_tenmoment_lw_new}, {0
 /* MHD Equations */
 /* ************* */
 
-// Mhd.new { gasgamma = 1.4, rpType = "roe", divB = "glm", glmCh = 0.0, glmAlpha = 0.0 }
-// rpType is one of "roe", "hlld", "lax"
-// divB is "none", "glm", "eight_waves"
+// MHD.new { gasGamma = 1.4, rpType = G0.MHDRP.Roe, divergenceConstraint = G0.DivB.GLM,
+//           glmCh = 0.0, glmAlpha = 0.4 }
+// rpType is one of G0.MHDRP.Roe, .HLLD, .HLL, .Lax; divergenceConstraint is one of G0.DivB.GLM,
+// .EightWaves, .None. With GLM, glmCh = 0 sets the correction speed each step to the largest MHD
+// speed of the domain, and glmAlpha is the damping of the correction potential. With GLM in 2D and
+// 3D use cflFrac <= 0.7 (the split update is unstable above; see gkyl_wv_mhd.h).
 static int
 eqn_mhd_lw_new(lua_State *L)
 {
-  struct wv_eqn_lw *mhd_lw = gkyl_malloc(sizeof(*mhd_lw));
-
   double gas_gamma = glua_tbl_get_number(L, "gasGamma", 1.4);
-
   enum gkyl_wv_mhd_rp rp_type = glua_tbl_get_integer(L, "rpType", WV_MHD_RP_ROE);
   enum gkyl_wv_mhd_div_constraint divb =
-    glua_tbl_get_integer(L, "divergenceConstraint", GKYL_MHD_DIVB_NONE);
-
-  double glm_ch = glua_tbl_get_number(L, "glmCh", 1.0);
+    glua_tbl_get_integer(L, "divergenceConstraint", GKYL_MHD_DIVB_GLM);
+  double glm_ch = glua_tbl_get_number(L, "glmCh", 0.0);
   double glm_alpha = glua_tbl_get_number(L, "glmAlpha", 0.4);
+  if (rp_type != WV_MHD_RP_ROE && rp_type != WV_MHD_RP_HLLD && rp_type != WV_MHD_RP_LAX &&
+      rp_type != WV_MHD_RP_HLL) {
+    return luaL_error(
+      L, "MHD: \"rpType\" must be G0.MHDRP.Roe, G0.MHDRP.HLLD, G0.MHDRP.Lax or G0.MHDRP.HLL!"
+    );
+  }
+  if (divb != GKYL_MHD_DIVB_GLM && divb != GKYL_MHD_DIVB_EIGHT_WAVES &&
+      divb != GKYL_MHD_DIVB_NONE) {
+    return luaL_error(
+      L, "MHD: \"divergenceConstraint\" must be G0.DivB.GLM, G0.DivB.EightWaves or G0.DivB.None!"
+    );
+  }
+
+  struct wv_eqn_lw *mhd_lw = gkyl_malloc(sizeof(*mhd_lw));
 
   mhd_lw->magic = MOMENT_EQN_DEFAULT;
-  mhd_lw->eqn = gkyl_wv_mhd_new(&(struct gkyl_wv_mhd_inp){
+  mhd_lw->eqn = gkyl_wv_mhd_inew(&(struct gkyl_wv_mhd_inp){
     .gas_gamma = gas_gamma,
     .rp_type = rp_type,
     .divergence_constraint = divb,
@@ -802,6 +836,127 @@ eqn_mhd_lw_new(lua_State *L)
 
 // Equation constructor.
 static struct luaL_Reg eqn_mhd_ctor[] = {{"new", eqn_mhd_lw_new}, {0, 0}};
+
+/* *********************************** */
+/* Special Relativistic MHD Equations */
+/* *********************************** */
+
+// SrMHD.new { eos = G0.SrEulerEOS.Ideal, gasGamma = 4/3, vdim = 3, rpType = G0.SrMHDRP.HLLD,
+//             divergenceConstraint = G0.DivB.GLM, glmCh = 0.0, glmAlpha = 0.4 }
+// eos is one of G0.SrEulerEOS.Ideal (with gasGamma), .RC or .Synge (with vdim); rpType one of
+// G0.SrMHDRP.HLLD, .HLL, .Lax, .Roe; divergenceConstraint G0.DivB.GLM or .None. With GLM, glmCh = 0 sets
+// the correction speed each step to the largest MHD speed of the domain (glmCh <= 1 otherwise),
+// and glmAlpha is the damping of the correction potential (with GLM in 2D and 3D use
+// cflFrac <= 0.7). The state is [D, S_x, S_y, S_z, tau, B_x, B_y, B_z, psi].
+static int
+eqn_sr_mhd_lw_new(lua_State *L)
+{
+  enum gkyl_wv_sr_euler_eos eos = glua_tbl_get_integer(L, "eos", WV_SR_EULER_EOS_IDEAL);
+  double gas_gamma = glua_tbl_get_number(L, "gasGamma", 4.0 / 3.0);
+  int vdim = glua_tbl_get_integer(L, "vdim", 3);
+  enum gkyl_wv_sr_mhd_rp rp_type = glua_tbl_get_integer(L, "rpType", WV_SR_MHD_RP_HLLD);
+  enum gkyl_wv_mhd_div_constraint divb =
+    glua_tbl_get_integer(L, "divergenceConstraint", GKYL_MHD_DIVB_GLM);
+  double glm_ch = glua_tbl_get_number(L, "glmCh", 0.0);
+  double glm_alpha = glua_tbl_get_number(L, "glmAlpha", 0.4);
+  if (eos != WV_SR_EULER_EOS_IDEAL && eos != WV_SR_EULER_EOS_RC && eos != WV_SR_EULER_EOS_SYNGE) {
+    return luaL_error(
+      L, "SrMHD: \"eos\" must be G0.SrEulerEOS.Ideal, G0.SrEulerEOS.RC or G0.SrEulerEOS.Synge!"
+    );
+  }
+  if (rp_type != WV_SR_MHD_RP_HLLD && rp_type != WV_SR_MHD_RP_HLL && rp_type != WV_SR_MHD_RP_LAX &&
+      rp_type != WV_SR_MHD_RP_ROE) {
+    return luaL_error(
+      L, "SrMHD: \"rpType\" must be G0.SrMHDRP.HLLD, G0.SrMHDRP.HLL, G0.SrMHDRP.Lax or "
+         "G0.SrMHDRP.Roe!"
+    );
+  }
+  if (divb != GKYL_MHD_DIVB_GLM && divb != GKYL_MHD_DIVB_NONE) {
+    return luaL_error(L, "SrMHD: \"divergenceConstraint\" must be G0.DivB.GLM or G0.DivB.None!");
+  }
+
+  struct wv_eqn_lw *sr_mhd_lw = gkyl_malloc(sizeof(*sr_mhd_lw));
+
+  sr_mhd_lw->magic = MOMENT_EQN_DEFAULT;
+  sr_mhd_lw->eqn = gkyl_wv_sr_mhd_inew(&(struct gkyl_wv_sr_mhd_inp){
+    .eos = eos,
+    .gas_gamma = gas_gamma,
+    .vdim = vdim,
+    .rp_type = rp_type,
+    .divergence_constraint = divb,
+    .glm_ch = glm_ch,
+    .glm_alpha = glm_alpha,
+    .use_gpu = false,
+  });
+  sr_mhd_lw->has_nn = false;
+  sr_mhd_lw->ann = 0;
+  sr_mhd_lw->has_spacetime = false;
+  sr_mhd_lw->spacetime = 0;
+
+  // Create Lua userdata.
+  struct wv_eqn_lw **l_sr_mhd_lw = lua_newuserdata(L, sizeof(struct wv_eqn_lw *));
+  *l_sr_mhd_lw = sr_mhd_lw; // Point userdata to the equation object.
+
+  // Set metatable.
+  luaL_getmetatable(L, MOMENT_WAVE_EQN_METATABLE_NM);
+  lua_setmetatable(L, -2);
+
+  return 1;
+}
+
+// The SR MHD equation object at Lua stack index 1.
+static const struct gkyl_wv_eqn *
+eqn_sr_mhd_lw_get(lua_State *L)
+{
+  struct wv_eqn_lw **l_wv_lw = luaL_checkudata(L, 1, MOMENT_WAVE_EQN_METATABLE_NM);
+  const struct gkyl_wv_eqn *eqn = (*l_wv_lw)->eqn;
+  if (eqn->type != GKYL_EQN_SR_MHD) {
+    luaL_error(L, "SrMHD: the equation object is not an SR MHD object!");
+  }
+  return eqn;
+}
+
+// SrMHD.consVars(eqn, rho, theta, ux, uy, uz, Bx, By, Bz, psi) returns the 9 components of the
+// conserved state of rest-frame density rho, Theta = p/rho, four-velocity u, lab-frame field B and
+// GLM potential psi, with the equation of state of eqn.
+static int
+eqn_sr_mhd_lw_cons_vars(lua_State *L)
+{
+  const struct gkyl_wv_eqn *eqn = eqn_sr_mhd_lw_get(L);
+  double u[3] = {luaL_checknumber(L, 4), luaL_checknumber(L, 5), luaL_checknumber(L, 6)};
+  double B[3] = {luaL_checknumber(L, 7), luaL_checknumber(L, 8), luaL_checknumber(L, 9)};
+  double psi = luaL_optnumber(L, 10, 0.0);
+  double q[9];
+  gkyl_wv_sr_mhd_cons_vars(eqn, luaL_checknumber(L, 2), luaL_checknumber(L, 3), u, B, psi, q);
+  for (int i = 0; i < 9; ++i) {
+    lua_pushnumber(L, q[i]);
+  }
+  return 9;
+}
+
+// SrMHD.primVars(eqn, D, Sx, Sy, Sz, tau, Bx, By, Bz, psi) returns rho, theta, ux, uy, uz.
+static int
+eqn_sr_mhd_lw_prim_vars(lua_State *L)
+{
+  const struct gkyl_wv_eqn *eqn = eqn_sr_mhd_lw_get(L);
+  double q[9], v[5];
+  for (int i = 0; i < 9; ++i) {
+    q[i] = luaL_checknumber(L, 2 + i);
+  }
+  gkyl_wv_sr_mhd_prim_vars(eqn, q, v);
+  for (int i = 0; i < 5; ++i) {
+    lua_pushnumber(L, v[i]);
+  }
+  return 5;
+}
+
+// Equation constructor and state maps.
+static struct luaL_Reg eqn_sr_mhd_ctor[] = {
+  {"new", eqn_sr_mhd_lw_new},
+  {"consVars", eqn_sr_mhd_lw_cons_vars},
+  {"primVars", eqn_sr_mhd_lw_prim_vars},
+  {0, 0}
+};
 
 /* ************************ */
 /* Reactive Euler Equations */
@@ -1542,78 +1697,67 @@ static struct luaL_Reg eqn_gr_twofluid_tetrad_ctor[] = {
   {0, 0}
 };
 
-/* ********************************************************************************* */
-/* General Relativistic Magnetohydrodynamics Equations (Ideal Gas Equation of State) */
-/* ********************************************************************************* */
+/* *************************************************** */
+/* General Relativistic Ideal MHD Equations (Valencia) */
+/* *************************************************** */
 
-// GRMHD.new { gasGamma = 5.0 / 3.0, lightSpeed = 1.0, mgnErrorSpeedFactor = 0.0, rpType = "hll" }
-// where rpType is one of "hll" or "lax".
+// GRMHD.new { eos = G0.SrEulerEOS.Ideal, gasGamma = 4/3, vdim = 3, rpType = "hlld",
+//             divergenceConstraint = G0.DivB.GLM, glmCh = 0.0, glmAlpha = 0.4,
+//             excisionWall = false }
+// with the equation of state, the divergence scheme and the GLM options of SrMHD.new (glmCh
+// measured by the Eulerian observer), on the spacetime of the app. rpType is one of "hlld", "hll",
+// "roe" (in the locally flat frame of the face) or "lax" (in the curved coordinates), and
+// excisionWall says whether the surface of an excision region is a perfectly conducting reflecting
+// wall (default: an outflow boundary). The state is sqrt(gamma) [D, S_x, S_y, S_z, tau, B^x, B^y,
+// B^z, psi], the momentum with its index down and the field with its index up.
 static int
 eqn_gr_mhd_lw_new(lua_State *L)
 {
-  struct wv_eqn_lw *gr_mhd_lw = gkyl_malloc(sizeof(*gr_mhd_lw));
-
-  double gas_gamma = glua_tbl_get_number(L, "gasGamma", 5.0 / 3.0);
-  double light_speed = glua_tbl_get_number(L, "lightSpeed", 1.0);
-  double b_fact = glua_tbl_get_number(L, "mgnErrorSpeedFactor", 0.0);
-
-  const char *rp_str = glua_tbl_get_string(L, "rpType", "hll");
-  enum gkyl_wv_gr_mhd_rp rp_type =
-    gkyl_search_str_int_pair_by_str(gr_mhd_rp_type, rp_str, WV_GR_MHD_RP_HLL);
-
-  struct gkyl_gr_spacetime *spacetime = gkyl_gr_minkowski_new(false);
-  int reinit_freq = glua_tbl_get_integer(L, "reinitFreq", 100);
-
-  with_lua_tbl_tbl(L, "blackHoleParameters")
-  {
-    double mass = glua_tbl_get_number(L, "mass", 1.0);
-    double spin = glua_tbl_get_number(L, "spin", 0.0);
-    double pos_x = glua_tbl_get_number(L, "posX", 0.0);
-    double pos_y = glua_tbl_get_number(L, "posY", 0.0);
-    double pos_z = glua_tbl_get_number(L, "posZ", 0.0);
-
-    gkyl_gr_spacetime_release(spacetime);
-    spacetime = gkyl_gr_blackhole_new(false, mass, spin, pos_x, pos_y, pos_z);
+  enum gkyl_wv_sr_euler_eos eos = glua_tbl_get_integer(L, "eos", WV_SR_EULER_EOS_IDEAL);
+  double gas_gamma = glua_tbl_get_number(L, "gasGamma", 4.0 / 3.0);
+  int vdim = glua_tbl_get_integer(L, "vdim", 3);
+  enum gkyl_wv_gr_mhd_rp rp_type = moment_rp_type_by_name(L, gr_mhd_rp_type, "hlld", "GRMHD");
+  enum gkyl_wv_mhd_div_constraint divb =
+    glua_tbl_get_integer(L, "divergenceConstraint", GKYL_MHD_DIVB_GLM);
+  double glm_ch = glua_tbl_get_number(L, "glmCh", 0.0);
+  double glm_alpha = glua_tbl_get_number(L, "glmAlpha", 0.4);
+  if (eos != WV_SR_EULER_EOS_IDEAL && eos != WV_SR_EULER_EOS_RC && eos != WV_SR_EULER_EOS_SYNGE) {
+    return luaL_error(
+      L, "GRMHD: \"eos\" must be G0.SrEulerEOS.Ideal, G0.SrEulerEOS.RC or G0.SrEulerEOS.Synge!"
+    );
   }
-
-  with_lua_tbl_tbl(L, "neutronStarParameters")
-  {
-    double mass = glua_tbl_get_number(L, "mass", 1.0);
-    double spin = glua_tbl_get_number(L, "spin", 0.0);
-    double mass_quadrupole = glua_tbl_get_number(L, "massQuadrupole", 0.0);
-    double spin_octupole = glua_tbl_get_number(L, "spinOctupole", 0.0);
-    double mass_hexadecapole = glua_tbl_get_number(L, "massHexadecapole", 0.0);
-    double pos_x = glua_tbl_get_number(L, "posX", 0.0);
-    double pos_y = glua_tbl_get_number(L, "posY", 0.0);
-    double pos_z = glua_tbl_get_number(L, "posZ", 0.0);
-
-    gkyl_gr_spacetime_release(spacetime);
-    spacetime = gkyl_gr_neutronstar_new(
-      false, mass, spin, mass_quadrupole, spin_octupole, mass_hexadecapole, pos_x, pos_y, pos_z
+  if (divb != GKYL_MHD_DIVB_GLM && divb != GKYL_MHD_DIVB_NONE) {
+    return luaL_error(L, "GRMHD: \"divergenceConstraint\" must be G0.DivB.GLM or G0.DivB.None!");
+  }
+  if (glua_tbl_has_key(L, "blackHoleParameters") || glua_tbl_has_key(L, "neutronStarParameters")) {
+    return luaL_error(
+      L, "GRMHD: the spacetime is the \"spacetime\" of the app (Moments.Spacetime.new { metric = "
+         "Moments.Spacetime.BlackHole.new { ... } })!"
     );
   }
 
-  int spacetime_gauge = glua_tbl_get_integer(L, "spacetimeGauge", GKYL_STATIC_GAUGE);
+  struct wv_eqn_lw *gr_mhd_lw = gkyl_malloc(sizeof(*gr_mhd_lw));
 
   gr_mhd_lw->magic = MOMENT_EQN_DEFAULT;
   gr_mhd_lw->eqn = gkyl_wv_gr_mhd_inew(&(struct gkyl_wv_gr_mhd_inp){
+    .eos = eos,
     .gas_gamma = gas_gamma,
-    .light_speed = light_speed,
-    .b_fact = b_fact,
-    .spacetime = spacetime,
-    .spacetime_gauge = spacetime_gauge,
-    .reinit_freq = reinit_freq,
+    .vdim = vdim,
     .rp_type = rp_type,
+    .divergence_constraint = divb,
+    .glm_ch = glm_ch,
+    .glm_alpha = glm_alpha,
+    .excision_is_wall = glua_tbl_get_bool(L, "excisionWall", false),
     .use_gpu = false,
   });
   gr_mhd_lw->has_nn = false;
   gr_mhd_lw->ann = 0;
-  gr_mhd_lw->has_spacetime = true;
-  gr_mhd_lw->spacetime = spacetime;
+  gr_mhd_lw->has_spacetime = false;
+  gr_mhd_lw->spacetime = 0;
 
   // Create Lua userdata.
   struct wv_eqn_lw **l_gr_mhd_lw = lua_newuserdata(L, sizeof(struct wv_eqn_lw *));
-  *l_gr_mhd_lw = gr_mhd_lw;
+  *l_gr_mhd_lw = gr_mhd_lw; // Point userdata to the equation object.
 
   // Set metatable.
   luaL_getmetatable(L, MOMENT_WAVE_EQN_METATABLE_NM);
@@ -1624,89 +1768,6 @@ eqn_gr_mhd_lw_new(lua_State *L)
 
 // Equation constructor.
 static struct luaL_Reg eqn_gr_mhd_ctor[] = {{"new", eqn_gr_mhd_lw_new}, {0, 0}};
-
-/* ***************************************************************************************************** */
-/* General Relativistic Magnetohydrodynamics Equations in the Tetrad Basis (Ideal Gas Equation of State) */
-/* ***************************************************************************************************** */
-
-// GRMHDTetrad.new { gasGamma = 5.0 / 3.0, lightSpeed = 1.0, mgnErrorSpeedFactor = 0.0, rpType = "hll" }
-// where rpType is one of "hll" or "lax".
-static int
-eqn_gr_mhd_tetrad_lw_new(lua_State *L)
-{
-  struct wv_eqn_lw *gr_mhd_tetrad_lw = gkyl_malloc(sizeof(*gr_mhd_tetrad_lw));
-
-  double gas_gamma = glua_tbl_get_number(L, "gasGamma", 5.0 / 3.0);
-  double light_speed = glua_tbl_get_number(L, "lightSpeed", 1.0);
-  double b_fact = glua_tbl_get_number(L, "mgnErrorSpeedFactor", 0.0);
-
-  const char *rp_str = glua_tbl_get_string(L, "rpType", "hll");
-  enum gkyl_wv_gr_mhd_tetrad_rp rp_type =
-    gkyl_search_str_int_pair_by_str(gr_mhd_tetrad_rp_type, rp_str, WV_GR_MHD_TETRAD_RP_HLL);
-
-  struct gkyl_gr_spacetime *spacetime = gkyl_gr_minkowski_new(false);
-  int reinit_freq = glua_tbl_get_integer(L, "reinitFreq", 100);
-
-  with_lua_tbl_tbl(L, "blackHoleParameters")
-  {
-    double mass = glua_tbl_get_number(L, "mass", 1.0);
-    double spin = glua_tbl_get_number(L, "spin", 0.0);
-    double pos_x = glua_tbl_get_number(L, "posX", 0.0);
-    double pos_y = glua_tbl_get_number(L, "posY", 0.0);
-    double pos_z = glua_tbl_get_number(L, "posZ", 0.0);
-
-    gkyl_gr_spacetime_release(spacetime);
-    spacetime = gkyl_gr_blackhole_new(false, mass, spin, pos_x, pos_y, pos_z);
-  }
-
-  with_lua_tbl_tbl(L, "neutronStarParameters")
-  {
-    double mass = glua_tbl_get_number(L, "mass", 1.0);
-    double spin = glua_tbl_get_number(L, "spin", 0.0);
-    double mass_quadrupole = glua_tbl_get_number(L, "massQuadrupole", 0.0);
-    double spin_octupole = glua_tbl_get_number(L, "spinOctupole", 0.0);
-    double mass_hexadecapole = glua_tbl_get_number(L, "massHexadecapole", 0.0);
-    double pos_x = glua_tbl_get_number(L, "posX", 0.0);
-    double pos_y = glua_tbl_get_number(L, "posY", 0.0);
-    double pos_z = glua_tbl_get_number(L, "posZ", 0.0);
-
-    gkyl_gr_spacetime_release(spacetime);
-    spacetime = gkyl_gr_neutronstar_new(
-      false, mass, spin, mass_quadrupole, spin_octupole, mass_hexadecapole, pos_x, pos_y, pos_z
-    );
-  }
-
-  int spacetime_gauge = glua_tbl_get_integer(L, "spacetimeGauge", GKYL_STATIC_GAUGE);
-
-  gr_mhd_tetrad_lw->magic = MOMENT_EQN_DEFAULT;
-  gr_mhd_tetrad_lw->eqn = gkyl_wv_gr_mhd_tetrad_inew(&(struct gkyl_wv_gr_mhd_tetrad_inp){
-    .gas_gamma = gas_gamma,
-    .light_speed = light_speed,
-    .b_fact = b_fact,
-    .spacetime = spacetime,
-    .spacetime_gauge = spacetime_gauge,
-    .reinit_freq = reinit_freq,
-    .rp_type = rp_type,
-    .use_gpu = false,
-  });
-  gr_mhd_tetrad_lw->has_nn = false;
-  gr_mhd_tetrad_lw->ann = 0;
-  gr_mhd_tetrad_lw->has_spacetime = true;
-  gr_mhd_tetrad_lw->spacetime = spacetime;
-
-  // Create Lua userdata.
-  struct wv_eqn_lw **l_gr_mhd_tetrad_lw = lua_newuserdata(L, sizeof(struct wv_eqn_lw *));
-  *l_gr_mhd_tetrad_lw = gr_mhd_tetrad_lw;
-
-  // Set metatable.
-  luaL_getmetatable(L, MOMENT_WAVE_EQN_METATABLE_NM);
-  lua_setmetatable(L, -2);
-
-  return 1;
-}
-
-// Equation constructor.
-static struct luaL_Reg eqn_gr_mhd_tetrad_ctor[] = {{"new", eqn_gr_mhd_tetrad_lw_new}, {0, 0}};
 
 /* ************************* */
 /* Linear Advection Equation */
@@ -1789,6 +1850,7 @@ eqn_openlibs(lua_State *L)
   luaL_register(L, "G0.Moments.Eq.ColdFluid", eqn_coldfluid_ctor);
   luaL_register(L, "G0.Moments.Eq.TenMoment", eqn_tenmoment_ctor);
   luaL_register(L, "G0.Moments.Eq.MHD", eqn_mhd_ctor);
+  luaL_register(L, "G0.Moments.Eq.SrMHD", eqn_sr_mhd_ctor);
   luaL_register(L, "G0.Moments.Eq.ReactiveEuler", eqn_reactive_euler_ctor);
   luaL_register(L, "G0.Moments.Eq.EulerMixture", eqn_euler_mixture_ctor);
   luaL_register(L, "G0.Moments.Eq.EulerRGFM", eqn_euler_rgfm_ctor);
@@ -1802,7 +1864,6 @@ eqn_openlibs(lua_State *L)
   luaL_register(L, "G0.Moments.Eq.GRTwoFluid", eqn_gr_twofluid_ctor);
   luaL_register(L, "G0.Moments.Eq.GRTwoFluidTetrad", eqn_gr_twofluid_tetrad_ctor);
   luaL_register(L, "G0.Moments.Eq.GRMHD", eqn_gr_mhd_ctor);
-  luaL_register(L, "G0.Moments.Eq.GRMHDTetrad", eqn_gr_mhd_tetrad_ctor);
   luaL_register(L, "G0.Moments.Eq.LinearAdvection", eqn_advect_ctor);
   luaL_register(L, "G0.Moments.Eq.Burgers", eqn_burgers_ctor);
 }
@@ -1996,11 +2057,6 @@ moment_species_lw_new(lua_State *L)
     mom_species.gr_twofluid_gas_gamma_ion =
       glua_tbl_get_number(L, "GRTwoFluidGasGammaIon", 5.0 / 3.0);
     mom_species.gr_twofluid_e_fact = glua_tbl_get_number(L, "GRTwoFluidEFact", 0.0);
-  }
-
-  mom_species.has_gr_mhd = glua_tbl_get_bool(L, "hasGRMHD", false);
-  if (mom_species.has_gr_mhd) {
-    mom_species.gr_mhd_gas_gamma = glua_tbl_get_number(L, "GRMHDGasGamma", 5.0 / 3.0);
   }
 
   mom_species.type_brag = glua_tbl_get_integer(L, "braginskiiType", 0);
@@ -3424,6 +3480,7 @@ gkyl_moment_lw_openlibs(lua_State *L)
   gkyl_register_sr_euler_types(L);
   gkyl_register_sr_ultra_rel_euler_rp_types(L);
   gkyl_register_mhd_rp_types(L);
+  gkyl_register_sr_mhd_rp_types(L);
   gkyl_register_mhd_divb_types(L);
   gkyl_register_braginskii_types(L);
   gkyl_register_spacetime_gauge_types(L);

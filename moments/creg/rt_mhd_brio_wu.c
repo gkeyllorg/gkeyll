@@ -1,3 +1,8 @@
+// Brio-Wu shock tube for ideal MHD (M. Brio and C. C. Wu (1988), J. Comput. Phys. 75, 400),
+// gas_gamma = 2, B_x = 0.75: a fast rarefaction, a slow compound wave, a contact, a slow shock and
+// a fast rarefaction. Roe fluxes (Cargo & Gallice), no divergence treatment (B_x is uniform in
+// 1D); 400 cells, copy boundaries, to t = 0.1.
+
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -195,7 +200,7 @@ main(int argc, char **argv)
   int NX = APP_ARGS_CHOOSE(app_args.xcells[0], ctx.Nx);
 
   // Fluid equations.
-  struct gkyl_wv_eqn *mhd = gkyl_wv_mhd_new(&(struct gkyl_wv_mhd_inp){
+  struct gkyl_wv_eqn *mhd = gkyl_wv_mhd_inew(&(struct gkyl_wv_mhd_inp){
     .gas_gamma = ctx.gas_gamma,
     .divergence_constraint = GKYL_MHD_DIVB_NONE,
   });

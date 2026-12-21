@@ -1,74 +1,50 @@
 #pragma once
 
-#include <math.h>
-
 #include <gkyl_array.h>
-#include <gkyl_eqn_type.h>
 #include <gkyl_range.h>
-#include <gkyl_rect_grid.h>
-#include <gkyl_util.h>
-#include <gkyl_wv_mhd.h>
+#include <gkyl_wv_eqn.h>
 
+// Sources of ideal MHD (gkyl_wv_mhd.h), SR MHD (gkyl_wv_sr_mhd.h) and GR MHD (gkyl_wv_gr_mhd.h)
+// applied by operator splitting. With the GLM divergence cleaning the correction potential is
+// damped, psi -> psi exp(-alpha c_h dt/dx_min) (Mignone & Tzeferacos 2010, eq. 27), with c_h and
+// alpha those of the equation object at the time of the update (in GR, the densitized potential
+// sqrt(gamma) psi, with dx_min in the coordinates); in Newtonian MHD the energy holds psi^2/2
+// (gkyl_mhd_frame.h) and loses what the damping removes, so the pressure is unchanged. Without GLM
+// there is nothing to apply: the Powell source of the eight-wave scheme is in the fluctuations of
+// its Riemann solver. The geometric source of GR MHD is gkyl_gr_mhd_source.h.
+
+// Input of the MHD source updater.
 struct gkyl_mhd_src_inp {
-  const struct gkyl_rect_grid *grid; // grid on which to solve equations
-  enum gkyl_wv_mhd_div_constraint divergence_constraint;
-  double glm_ch;
-  double glm_alpha; // Mignone & Tzeferacos, JCP (2010) 229, 2117, Eq (27).
-  double dxyz_min;
+  const struct gkyl_wv_eqn *equation; // MHD equation object (host copy).
+  double dxyz_min; // Smallest cell spacing.
 };
 
 // Object type
-struct gkyl_mhd_src {
-  struct gkyl_rect_grid grid;
-  int ndim;
-  enum gkyl_wv_mhd_div_constraint divergence_constraint;
-  double glm_ch;
-  double glm_alpha; // Mignone & Tzeferacos, JCP (2010) 229, 2117, Eq (27).
-  double dxyz_min;
-
-  struct gkyl_array *divB_array;
-  struct gkyl_array *B_dot_gradPsi_array;
-};
 typedef struct gkyl_mhd_src gkyl_mhd_src;
 
 /**
- * Create new updater.
+ * Create a new MHD source updater.
  *
- * @param inp Input parameters to updater
+ * @param inp Input parameters.
+ * @return New updater.
  */
-gkyl_mhd_src *gkyl_mhd_src_new(struct gkyl_mhd_src_inp inp, const struct gkyl_range *local_ext);
+gkyl_mhd_src *gkyl_mhd_src_new(struct gkyl_mhd_src_inp inp);
 
 /**
- * @param mes
- * @param dt
+ * Apply the sources over a time step to the cells of a range.
+ *
+ * @param up Updater.
+ * @param dt Time step.
+ * @param update_rng Range of cells to update.
+ * @param q MHD state (9 components); updated in place.
  */
 void gkyl_mhd_src_advance(
-  const gkyl_mhd_src *mes, double dt, const struct gkyl_range *update_rng, struct gkyl_array *q,
-  const struct gkyl_array *app_accel
+  const gkyl_mhd_src *up, double dt, const struct gkyl_range *update_rng, struct gkyl_array *q
 );
 
 /**
- * Delete updater.
+ * Release the updater.
  *
- * @param mes Updater to delete.
+ * @param up Updater.
  */
-void gkyl_mhd_src_release(gkyl_mhd_src *mes);
-
-/**
- * Set ch parameter used by the GLM divergence constraint.
- *
- * @param up MHD source updater
- * @param ch number
- */
-void gkyl_mhd_src_set_glm_ch(struct gkyl_mhd_src *up, double glm_ch);
-
-/**
- * Get average |div(B)| for diagnostic usage.
- *
- * @param up MHD source updater
- * @param update_range
- * @param q_array input field
- */
-double gkyl_mhd_src_calc_divB(
-  const gkyl_mhd_src *up, const struct gkyl_range *update_range, struct gkyl_array *q_array
-);
+void gkyl_mhd_src_release(gkyl_mhd_src *up);
