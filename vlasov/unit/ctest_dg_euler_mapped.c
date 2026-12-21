@@ -764,11 +764,15 @@ reference_rhs(
         }
         if (is_iso) {
           gkyl_iso_euler_frame_numerical_flux(
-            (enum gkyl_wv_iso_euler_rp)rp, param, frame[n].lenr, q_frame[0], q_frame[1], flux_frame
+            gkyl_iso_euler_frame_waves_func((enum gkyl_wv_iso_euler_rp)rp),
+            gkyl_iso_euler_frame_num_waves((enum gkyl_wv_iso_euler_rp)rp), param, frame[n].lenr,
+            q_frame[0], q_frame[1], flux_frame
           );
         } else {
           gkyl_euler_frame_numerical_flux(
-            (enum gkyl_wv_euler_rp)rp, param, frame[n].lenr, q_frame[0], q_frame[1], flux_frame
+            gkyl_euler_frame_waves_func((enum gkyl_wv_euler_rp)rp),
+            gkyl_euler_frame_num_waves((enum gkyl_wv_euler_rp)rp), param, frame[n].lenr, q_frame[0],
+            q_frame[1], flux_frame
           );
         }
         flux[0] = flux_frame[0];

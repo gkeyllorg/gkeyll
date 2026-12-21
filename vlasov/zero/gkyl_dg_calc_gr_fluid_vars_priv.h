@@ -19,9 +19,10 @@
 #define DG_CALC_GR_FLUID_VARS_NUM_PRIM 6
 
 typedef void (*gr_fluid_vars_nodal_t)(const double *in, double *GKYL_RESTRICT out);
-// Functions of the system: the primitive variables of a node, for the update and for output.
+// Functions of the system: the primitive variables of a node, for the update (rjac is the
+// reciprocal of the density factor of the state) and for output.
 typedef void (*gr_fluid_vars_node_prim_t)(
-  const struct gkyl_dg_calc_gr_fluid_vars *up, const struct gkyl_gr_face_frame *frame,
+  const struct gkyl_dg_calc_gr_fluid_vars *up, const struct gkyl_gr_face_frame *frame, double rjac,
   const double *q, double *prim
 );
 typedef void (*gr_fluid_vars_node_prim_out_t)(
@@ -88,7 +89,7 @@ gr_fluid_vars_zero_cell(int num_comp, double *GKYL_RESTRICT out)
 // Primitive variables of a node (gas with a rest-mass density).
 GKYL_CU_DH static inline void
 gr_fluid_vars_node_prim_euler(
-  const struct gkyl_dg_calc_gr_fluid_vars *up, const struct gkyl_gr_face_frame *frame,
+  const struct gkyl_dg_calc_gr_fluid_vars *up, const struct gkyl_gr_face_frame *frame, double rjac,
   const double *q, double *prim
 )
 {
@@ -98,11 +99,21 @@ gr_fluid_vars_node_prim_euler(
 // Primitive variables of a node (ultra-relativistic gas).
 GKYL_CU_DH static inline void
 gr_fluid_vars_node_prim_ultra_rel(
-  const struct gkyl_dg_calc_gr_fluid_vars *up, const struct gkyl_gr_face_frame *frame,
+  const struct gkyl_dg_calc_gr_fluid_vars *up, const struct gkyl_gr_face_frame *frame, double rjac,
   const double *q, double *prim
 )
 {
   gr_ultra_rel_euler_node_prim(up->gas_gamma, frame->norm, frame->tau1, frame->tau2, q, prim);
+}
+
+// Primitive variables of a node (MHD).
+GKYL_CU_DH static inline void
+gr_fluid_vars_node_prim_mhd(
+  const struct gkyl_dg_calc_gr_fluid_vars *up, const struct gkyl_gr_face_frame *frame, double rjac,
+  const double *q, double *prim
+)
+{
+  gr_mhd_node_prim(&up->eos, frame->norm, frame->tau1, frame->tau2, rjac, q, prim);
 }
 
 // Primitive variables of a node for output (gas with a rest-mass density).
@@ -142,14 +153,13 @@ gr_fluid_vars_set_kernels(struct gkyl_dg_calc_gr_fluid_vars *up)
   int cdim = up->cdim;
   up->to_nodal = gr_fluid_vars_to_nodal_kernels[cdim - 1];
   up->to_modal = gr_fluid_vars_to_modal_kernels[cdim - 1];
-  // The volume term of MHD recovers the primitive variables of its nodes itself.
   switch (up->sys) {
     case DG_CALC_GR_FLUID_VARS_ULTRA_REL:
       up->node_prim = gr_fluid_vars_node_prim_ultra_rel;
       up->node_prim_out = gr_fluid_vars_node_prim_out_ultra_rel;
       break;
     case DG_CALC_GR_FLUID_VARS_MHD:
-      up->node_prim = 0;
+      up->node_prim = gr_fluid_vars_node_prim_mhd;
       up->node_prim_out = gr_fluid_vars_node_prim_out_mhd;
       break;
     default:
@@ -172,11 +182,11 @@ gr_fluid_vars_cell_nodal(
 }
 
 // Primitive variables [v^x, v^y, v^z, J p, cs^2, 1/W^2] at the interior nodes of a cell from its
-// state and the geometry of its nodes.
+// state, the geometry of its nodes and the terms of the map there.
 GKYL_CU_DH static inline void
 gr_fluid_vars_advance_cell(
   const struct gkyl_dg_calc_gr_fluid_vars *up, const struct gkyl_gr_node_geom *geom,
-  const double *fluid, double *GKYL_RESTRICT prim
+  const struct gkyl_dg_map_vol *map, const double *fluid, double *GKYL_RESTRICT prim
 )
 {
   int nn = up->num_nodes, ne = up->num_equations;
@@ -187,7 +197,7 @@ gr_fluid_vars_advance_cell(
     for (int m = 0; m < ne; ++m) {
       q[m] = qnodal[m * nn + n];
     }
-    up->node_prim(up, &geom[n].frame, q, pn);
+    up->node_prim(up, &geom[n].frame, map[n].rjac, q, pn);
     for (int m = 0; m < DG_CALC_GR_FLUID_VARS_NUM_PRIM; ++m) {
       prim[m * nn + n] = pn[m];
     }

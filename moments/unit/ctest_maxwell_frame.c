@@ -37,7 +37,9 @@ frame_face_flux(
   gkyl_maxwell_frame_face_init(
     e_fact, b_fact, 1.0, frame->norm, frame->tau1, frame->tau2, frame->lenr, frame->shift, &face
   );
-  return gkyl_maxwell_frame_face_flux(rp_type, tau, c, &face, ql, qr, flux);
+  return gkyl_maxwell_frame_face_flux(
+    gkyl_maxwell_frame_numerical_flux_func(rp_type), tau, c, &face, ql, qr, flux
+  );
 }
 
 static double
@@ -545,12 +547,16 @@ check_wall_flux(double c, double e_fact, double b_fact)
       for (int r = 0; r < 4; ++r) {
         for (int es = -1; es <= 1; es += 2) {
           double flux[8], flux_a[8], ref[8];
-          double smax =
-            gkyl_maxwell_frame_face_wall_flux(rps[r], taus[r], c, &face, sign, es, q, flux);
-          double smax_a =
-            gkyl_maxwell_frame_face_wall_flux(rps[r], taus[r], c, &face_a, sign, es, q, flux_a);
+          double smax = gkyl_maxwell_frame_face_wall_flux(
+            gkyl_maxwell_frame_numerical_flux_func(rps[r]), taus[r], c, &face, sign, es, q, flux
+          );
+          double smax_a = gkyl_maxwell_frame_face_wall_flux(
+            gkyl_maxwell_frame_numerical_flux_func(rps[r]), taus[r], c, &face_a, sign, es, q, flux_a
+          );
           const double *ql = es < 0 ? q_refl : q, *qr = es < 0 ? q : q_refl;
-          double smax_face = gkyl_maxwell_frame_face_flux(rps[r], taus[r], c, &face, ql, qr, ref);
+          double smax_face = gkyl_maxwell_frame_face_flux(
+            gkyl_maxwell_frame_numerical_flux_func(rps[r]), taus[r], c, &face, ql, qr, ref
+          );
           TEST_CHECK(fabs(smax - smax_face) <= 1.0e-14 * smax_ref);
           TEST_CHECK(fabs(smax_a - area * smax) <= 1.0e-14 * area * smax_ref);
           for (int i = 0; i < 8; ++i) {

@@ -469,136 +469,136 @@ sr_ultra_rel_euler_wave_hllc(
   return sr_ultra_rel_euler_hllc_waves(ql, qr, &pl, &pr, fl, fr, lam, waves, s);
 }
 
+// Eigensystem of the flux Jacobian at the primitive variables of a state. With D = 1 - v_x^2, the
+// acoustic eigenvectors of speeds lambda-+ are [1, lambda, v_y (1 - lambda v_x)/D,
+// v_z (1 - lambda v_x)/D], and the two shear waves of speed v_x are the derivatives of the state
+// along v_y and v_z at fixed e and v_x, (E + p) [2 v_k, 2 v_k v + (1 - v^2) e_k]/(1 - v^2).
+struct sr_ultra_rel_euler_eig {
+  double lm, lp; // Acoustic speeds lambda- and lambda+.
+  double smid, rhalf; // (lambda+ + lambda-)/2 and 2/(lambda+ - lambda-).
+  double vx, vy, vz; // Velocity.
+  double vt2; // v_y^2 + v_z^2.
+  double dinv; // 1/(1 - v_x^2).
+  double rw2inv; // W^2.
+  double rep; // 1/(E + p).
+  double r_m[4], r_p[4]; // Acoustic eigenvectors.
+  double r_vy[4], r_vz[4]; // Shear eigenvectors.
+};
+
 /**
- * Primitive variables of the Roe mean state. With the parameter vector w = k (1, v),
- * k = sqrt(E + p), the state and the flux are quadratic in w (p = (w_0^2 - |w|^2)
- * (gas_gamma - 1)/gas_gamma), so the Jacobian of the flux at the state of the mean of w_l and w_r
- * maps q_r - q_l to f_r - f_l exactly. The mean state has the velocity (k_l v_l + k_r v_r)/
- * (k_l + k_r), and its 1 - |v|^2 is the sum of non-negative terms
- * (k_l/W_l^2 + k_r/W_r^2)/(k_l + k_r) + k_l k_r |v_r - v_l|^2/(k_l + k_r)^2.
+ * Eigensystem of the flux Jacobian at a state (recovers its primitive variables).
  *
  * @param gas_gamma Adiabatic index.
- * @param ql Left state.
- * @param qr Right state.
- * @param pl Primitive variables of ql.
- * @param pr Primitive variables of qr.
- * @param pm On output, primitive variables of the mean state.
+ * @param q State.
+ * @param eig On output, the eigensystem.
  */
 GKYL_CU_DH static inline void
-sr_ultra_rel_euler_roe_mean(
-  double gas_gamma, const double *ql, const double *qr, const struct sr_ultra_rel_euler_prim *pl,
-  const struct sr_ultra_rel_euler_prim *pr, struct sr_ultra_rel_euler_prim *pm
-)
+sr_ultra_rel_euler_eig_state(double gas_gamma, const double *q, struct sr_ultra_rel_euler_eig *eig)
 {
-  double kl = sqrt(ql[0] + pl->p), kr = sqrt(qr[0] + pr->p), kinv = 1.0 / (kl + kr);
-  double frac_l = kl * kinv, frac_r = kr * kinv, dv2 = 0.0;
-  for (int i = 0; i < 3; ++i) {
-    double dv = pr->v[i] - pl->v[i];
-    pm->v[i] = frac_l * pl->v[i] + frac_r * pr->v[i];
-    dv2 += dv * dv;
-  }
-  pm->w2inv = frac_l * pl->w2inv + frac_r * pr->w2inv + frac_l * frac_r * dv2;
-  // w_0^2 - |w|^2 = gas_gamma e at the mean of w_l and w_r.
-  double km = 0.5 * (kl + kr);
-  pm->e = km * km * pm->w2inv / gas_gamma;
-  pm->p = (gas_gamma - 1.0) * pm->e;
+  struct sr_ultra_rel_euler_prim pc;
+  sr_ultra_rel_euler_prim_vars(gas_gamma, q, &pc);
+  double smid, shalf;
+  sr_ultra_rel_euler_speeds_mid(gas_gamma, &pc, &smid, &shalf);
+  const double lm = smid - shalf;
+  const double lp = smid + shalf;
+  const double vx = pc.v[0];
+  const double vy = pc.v[1];
+  const double vz = pc.v[2];
+  const double vt2 = vy * vy + vz * vz;
+  const double dinv = 1.0 / (pc.w2inv + vt2);
+  const double rw2inv = 1.0 / pc.w2inv;
+  const double ep = q[0] + pc.p;
+  const double epw = ep * rw2inv;
+  const double tm = (1.0 - lm * vx) * dinv;
+  const double tp = (1.0 - lp * vx) * dinv;
+  eig->lm = lm;
+  eig->lp = lp;
+  eig->smid = smid;
+  eig->rhalf = 1.0 / shalf;
+  eig->vx = vx;
+  eig->vy = vy;
+  eig->vz = vz;
+  eig->vt2 = vt2;
+  eig->dinv = dinv;
+  eig->rw2inv = rw2inv;
+  eig->rep = 1.0 / ep;
+  eig->r_m[0] = 1.0;
+  eig->r_m[1] = lm;
+  eig->r_m[2] = vy * tm;
+  eig->r_m[3] = vz * tm;
+  eig->r_p[0] = 1.0;
+  eig->r_p[1] = lp;
+  eig->r_p[2] = vy * tp;
+  eig->r_p[3] = vz * tp;
+  eig->r_vy[0] = 2.0 * epw * vy;
+  eig->r_vy[1] = 2.0 * epw * vy * vx;
+  eig->r_vy[2] = 2.0 * epw * vy * vy + ep;
+  eig->r_vy[3] = 2.0 * epw * vy * vz;
+  eig->r_vz[0] = 2.0 * epw * vz;
+  eig->r_vz[1] = 2.0 * epw * vz * vx;
+  eig->r_vz[2] = 2.0 * epw * vz * vy;
+  eig->r_vz[3] = 2.0 * epw * vz * vz + ep;
 }
 
 /**
- * Roe waves: the jump q_r - q_l in the eigenvectors of the flux Jacobian at the Roe mean state
- * (sr_ultra_rel_euler_roe_mean), three waves at lambda-, v_x and lambda+ of that state. With
- * D = 1 - v_x^2, the acoustic eigenvectors are
- * [D, lambda D, v_y (1 - lambda v_x), v_z (1 - lambda v_x)] at lambda = lambda-+, and the two shear
- * eigenvectors of v_x, [2 v_y, 2 v_x v_y, D + v_y^2, v_y v_z] and
- * [2 v_z, 2 v_x v_z, v_y v_z, D + v_z^2], are carried by the middle wave. The waves sum to the jump
- * and their speed-weighted sum to f_r - f_l. The eigenvectors merge as W of the states grows and
- * as gas_gamma -> 1, and the round-off of each wave grows as W^2/sqrt(gas_gamma - 1); it is an
- * exchange between the middle and the acoustic waves, which cancels in the sum of the waves and
- * enters their speed-weighted sum times (v_x - lambda-)(lambda+ - v_x). There is no entropy fix,
- * and the intermediate states are not made admissible.
+ * Speeds of the 4 characteristic waves, in the order of their amplitudes
+ * (sr_ultra_rel_euler_char_amp).
  *
- * @param gas_gamma Adiabatic index.
- * @param ql Left state.
- * @param qr Right state.
- * @param pl Primitive variables of ql.
- * @param pr Primitive variables of qr.
- * @param waves On output, 3 waves.
- * @param s On output, 3 speeds.
- * @return Largest absolute wave speed.
+ * @param eig Eigensystem.
+ * @param s On output, the 4 speeds.
  */
-GKYL_CU_DH static inline double
-sr_ultra_rel_euler_roe_waves(
-  double gas_gamma, const double *ql, const double *qr, const struct sr_ultra_rel_euler_prim *pl,
-  const struct sr_ultra_rel_euler_prim *pr, double *waves, double *s
+GKYL_CU_DH static inline void
+sr_ultra_rel_euler_char_speeds(const struct sr_ultra_rel_euler_eig *eig, double *s)
+{
+  s[0] = eig->lm;
+  s[1] = eig->lp;
+  s[2] = eig->vx;
+  s[3] = eig->vx;
+}
+
+/**
+ * Amplitudes of the 4 characteristic waves of a jump: [acoustic wave lambda-, acoustic wave
+ * lambda+, shear amplitudes dv_y and dv_z]. With dn = (dE - v_x dS_x)/(1 - v_x^2), the shear
+ * amplitudes are dv_k = (dS_k - v_k dn)/(E + p), and the acoustic waves take the rest of dE and
+ * dS_x. The two acoustic amplitudes have mirror-image formulas. sr_ultra_rel_euler_char_recomp is
+ * the inverse.
+ *
+ * @param eig Eigensystem.
+ * @param dq Jump of the state (4 components).
+ * @param amp On output, the 4 amplitudes.
+ */
+GKYL_CU_DH static inline void
+sr_ultra_rel_euler_char_amp(const struct sr_ultra_rel_euler_eig *eig, const double *dq, double *amp)
+{
+  const double vx = eig->vx, vy = eig->vy, vz = eig->vz;
+  const double dn = (dq[0] - vx * dq[1]) * eig->dinv;
+  const double sig = (vy * dq[2] + vz * dq[3] - eig->vt2 * dn) * eig->rw2inv;
+  const double de = dq[0] - 2.0 * sig;
+  const double ds = dq[1] - 2.0 * vx * sig;
+  const double ac = 0.5 * (eig->smid * de - ds) * eig->rhalf;
+  amp[0] = 0.5 * de + ac;
+  amp[1] = 0.5 * de - ac;
+  amp[2] = (dq[2] - vy * dn) * eig->rep;
+  amp[3] = (dq[3] - vz * dn) * eig->rep;
+}
+
+/**
+ * Jump of the state from the amplitudes of its 4 characteristic waves (inverse of
+ * sr_ultra_rel_euler_char_amp).
+ *
+ * @param eig Eigensystem.
+ * @param amp Amplitudes (4).
+ * @param dq On output, the jump of the state.
+ */
+GKYL_CU_DH static inline void
+sr_ultra_rel_euler_char_recomp(
+  const struct sr_ultra_rel_euler_eig *eig, const double *amp, double *dq
 )
 {
-  struct sr_ultra_rel_euler_prim pm;
-  double mid, half;
-  sr_ultra_rel_euler_roe_mean(gas_gamma, ql, qr, pl, pr, &pm);
-  sr_ultra_rel_euler_speeds_mid(gas_gamma, &pm, &mid, &half);
-  double lm = mid - half, lp = mid + half;
-
-  double vx = pm.v[0], vy = pm.v[1], vz = pm.v[2];
-  double vt2 = vy * vy + vz * vz, dinv = 1.0 / (pm.w2inv + vt2);
-  double delta[4];
   for (int i = 0; i < 4; ++i) {
-    delta[i] = qr[i] - ql[i];
+    dq[i] =
+      amp[0] * eig->r_m[i] + amp[1] * eig->r_p[i] + amp[2] * eig->r_vy[i] + amp[3] * eig->r_vz[i];
   }
-
-  // Shear content sig = v_y b_y + v_z b_z (b the strengths of the shear eigenvectors), and the
-  // jumps left to the acoustic waves in E and S_x.
-  double dn = (delta[0] - vx * delta[1]) * dinv;
-  double sig = (vy * delta[2] + vz * delta[3] - vt2 * dn) / pm.w2inv;
-  double de = delta[0] - 2.0 * sig, ds = delta[1] - 2.0 * vx * sig;
-  // Strengths of the acoustic eigenvectors, times D: (lambda+ de - ds)/(lambda+ - lambda-) and
-  // (ds - lambda- de)/(lambda+ - lambda-), from the mean and half-difference of the speeds.
-  double ac = 0.5 * (mid * de - ds) / half;
-  double am = 0.5 * de + ac, ap = 0.5 * de - ac;
-  double tm = (1.0 - lm * vx) * dinv, tp = (1.0 - lp * vx) * dinv;
-  // Transverse momentum of the two acoustic waves per unit of v_y, v_z.
-  double tac = dn - 2.0 * sig;
-
-  waves[0] = am;
-  waves[1] = am * lm;
-  waves[2] = am * vy * tm;
-  waves[3] = am * vz * tm;
-
-  waves[4] = 2.0 * sig;
-  waves[5] = 2.0 * vx * sig;
-  waves[6] = delta[2] - vy * tac;
-  waves[7] = delta[3] - vz * tac;
-
-  waves[8] = ap;
-  waves[9] = ap * lp;
-  waves[10] = ap * vy * tp;
-  waves[11] = ap * vz * tp;
-
-  s[0] = lm;
-  s[1] = vx;
-  s[2] = lp;
-  return fmax(fabs(lm), fabs(lp));
-}
-
-/**
- * Roe waves of two states (recovers their primitive variables).
- *
- * @param eqn Equation object.
- * @param ql Left state.
- * @param qr Right state.
- * @param waves On output, 3 waves.
- * @param s On output, 3 speeds.
- * @return Largest absolute wave speed.
- */
-GKYL_CU_DH static double
-sr_ultra_rel_euler_wave_roe(
-  const struct gkyl_wv_eqn *eqn, const double *ql, const double *qr, double *waves, double *s
-)
-{
-  const struct wv_sr_ultra_rel_euler *wv = container_of(eqn, struct wv_sr_ultra_rel_euler, eqn);
-  struct sr_ultra_rel_euler_prim pl, pr;
-  sr_ultra_rel_euler_prim_vars(wv->gas_gamma, ql, &pl);
-  sr_ultra_rel_euler_prim_vars(wv->gas_gamma, qr, &pr);
-  return sr_ultra_rel_euler_roe_waves(wv->gas_gamma, ql, qr, &pl, &pr, waves, s);
 }
 
 /**
@@ -628,50 +628,79 @@ sr_ultra_rel_euler_qfluct_waves(
   }
 }
 
-/**
- * Numerical flux F(q_l) + amdq of a Riemann solver between two states in the frame of an interface
- * (x along the normal), recovering the primitive variables of each state once: the flux of the DG
- * surface terms.
- *
- * @param rp_type Riemann solver.
- * @param gas_gamma Adiabatic index.
- * @param ql Left state.
- * @param qr Right state.
- * @param flux On output, the numerical flux.
- * @return Largest absolute wave speed.
- */
+// Numerical flux F(q_l) + amdq of a Riemann solver between two states in the frame of an interface
+// (x along the normal), the type of the functions sr_ultra_rel_euler_numerical_flux_<solver>: the adiabatic index, the two
+// states, and on output the numerical flux. Returns the largest absolute wave speed. The primitive
+// variables of each state are recovered once: the flux of the DG surface terms.
+typedef double (*sr_ultra_rel_euler_numerical_flux_t)(
+  double gas_gamma, const double *ql, const double *qr, double *flux
+);
+
 GKYL_CU_DH static inline double
-sr_ultra_rel_euler_numerical_flux(
-  enum gkyl_wv_sr_ultra_rel_euler_rp rp_type, double gas_gamma, const double *ql, const double *qr,
-  double *flux
+sr_ultra_rel_euler_numerical_flux_hllc(
+  double gas_gamma, const double *ql, const double *qr, double *flux
 )
 {
   struct sr_ultra_rel_euler_prim pl, pr;
   double fl[4], fr[4], lam[4], waves[12], s[3], amdq[4], apdq[4];
   sr_ultra_rel_euler_riemann_sides(gas_gamma, ql, qr, &pl, &pr, fl, fr, lam);
-  double smax = 0.0;
-  int nwaves = 2;
-  switch (rp_type) {
-    case WV_SR_ULTRA_REL_EULER_RP_HLLC:
-      smax = sr_ultra_rel_euler_hllc_waves(ql, qr, &pl, &pr, fl, fr, lam, waves, s);
-      nwaves = 3;
-      break;
-    case WV_SR_ULTRA_REL_EULER_RP_ROE:
-      smax = sr_ultra_rel_euler_roe_waves(gas_gamma, ql, qr, &pl, &pr, waves, s);
-      nwaves = 3;
-      break;
-    case WV_SR_ULTRA_REL_EULER_RP_HLL:
-      smax = sr_ultra_rel_euler_hll_waves(ql, qr, fl, fr, lam, waves, s);
-      break;
-    case WV_SR_ULTRA_REL_EULER_RP_LAX:
-      smax = sr_ultra_rel_euler_lax_waves(ql, qr, fl, fr, lam, waves, s);
-      break;
-  }
-  sr_ultra_rel_euler_qfluct_waves(nwaves, waves, s, amdq, apdq);
+  double smax = sr_ultra_rel_euler_hllc_waves(ql, qr, &pl, &pr, fl, fr, lam, waves, s);
+  sr_ultra_rel_euler_qfluct_waves(3, waves, s, amdq, apdq);
   for (int i = 0; i < 4; ++i) {
     flux[i] = fl[i] + amdq[i];
   }
   return smax;
+}
+
+GKYL_CU_DH static inline double
+sr_ultra_rel_euler_numerical_flux_hll(
+  double gas_gamma, const double *ql, const double *qr, double *flux
+)
+{
+  struct sr_ultra_rel_euler_prim pl, pr;
+  double fl[4], fr[4], lam[4], waves[12], s[3], amdq[4], apdq[4];
+  sr_ultra_rel_euler_riemann_sides(gas_gamma, ql, qr, &pl, &pr, fl, fr, lam);
+  double smax = sr_ultra_rel_euler_hll_waves(ql, qr, fl, fr, lam, waves, s);
+  sr_ultra_rel_euler_qfluct_waves(2, waves, s, amdq, apdq);
+  for (int i = 0; i < 4; ++i) {
+    flux[i] = fl[i] + amdq[i];
+  }
+  return smax;
+}
+
+GKYL_CU_DH static inline double
+sr_ultra_rel_euler_numerical_flux_lax(
+  double gas_gamma, const double *ql, const double *qr, double *flux
+)
+{
+  struct sr_ultra_rel_euler_prim pl, pr;
+  double fl[4], fr[4], lam[4], waves[12], s[3], amdq[4], apdq[4];
+  sr_ultra_rel_euler_riemann_sides(gas_gamma, ql, qr, &pl, &pr, fl, fr, lam);
+  double smax = sr_ultra_rel_euler_lax_waves(ql, qr, fl, fr, lam, waves, s);
+  sr_ultra_rel_euler_qfluct_waves(2, waves, s, amdq, apdq);
+  for (int i = 0; i < 4; ++i) {
+    flux[i] = fl[i] + amdq[i];
+  }
+  return smax;
+}
+
+/**
+ * Numerical flux function of a Riemann solver (sr_ultra_rel_euler_numerical_flux_<solver>).
+ *
+ * @param rp_type Riemann solver.
+ * @return Its numerical flux function.
+ */
+GKYL_CU_DH static inline sr_ultra_rel_euler_numerical_flux_t
+sr_ultra_rel_euler_numerical_flux_func(enum gkyl_wv_sr_ultra_rel_euler_rp rp_type)
+{
+  switch (rp_type) {
+    case WV_SR_ULTRA_REL_EULER_RP_HLL:
+      return sr_ultra_rel_euler_numerical_flux_hll;
+    case WV_SR_ULTRA_REL_EULER_RP_LAX:
+      return sr_ultra_rel_euler_numerical_flux_lax;
+    default:
+      return sr_ultra_rel_euler_numerical_flux_hllc;
+  }
 }
 
 // Waves of each solver with the low-order fluxes of wave propagation (Lax), and their fluctuations.
@@ -733,33 +762,6 @@ sr_ultra_rel_euler_wave_hllc_l(
 
 GKYL_CU_DH static void
 sr_ultra_rel_euler_qfluct_hllc_l(
-  const struct gkyl_wv_eqn *eqn, enum gkyl_wv_flux_type type, const double *ql, const double *qr,
-  double phil, double phir, const double *waves, const double *s, double *amdq, double *apdq
-)
-{
-  sr_ultra_rel_euler_qfluct_waves(3, waves, s, amdq, apdq);
-}
-
-GKYL_CU_DH static double
-sr_ultra_rel_euler_wave_roe_l(
-  const struct gkyl_wv_eqn *eqn, enum gkyl_wv_flux_type type, const double *delta, const double *ql,
-  const double *qr, double phil, double phir, double *waves, double *s
-)
-{
-  if (type == GKYL_WV_HIGH_ORDER_FLUX) {
-    return sr_ultra_rel_euler_wave_roe(eqn, ql, qr, waves, s);
-  }
-  // Lax in the first two waves, a zero third wave.
-  double amax = sr_ultra_rel_euler_wave_lax(eqn, ql, qr, waves, s);
-  for (int i = 0; i < 4; ++i) {
-    waves[8 + i] = 0.0;
-  }
-  s[2] = 0.0;
-  return amax;
-}
-
-GKYL_CU_DH static void
-sr_ultra_rel_euler_qfluct_roe_l(
   const struct gkyl_wv_eqn *eqn, enum gkyl_wv_flux_type type, const double *ql, const double *qr,
   double phil, double phir, const double *waves, const double *s, double *amdq, double *apdq
 )
@@ -867,23 +869,29 @@ sr_ultra_rel_euler_no_slip(
   ghost[3] = -skin[3];
 }
 
-// Riemann variables are the conserved variables (no characteristic decomposition).
+// Characteristic amplitudes of a vector at a state, both in the frame of a face (x along the
+// normal): those of sr_ultra_rel_euler_char_amp at the eigensystem of the primitive variables of
+// qstate.
 GKYL_CU_DH static inline void
 sr_ultra_rel_euler_cons_to_riem(
   const struct gkyl_wv_eqn *eqn, const double *qstate, const double *qin, double *wout
 )
 {
-  for (int i = 0; i < 4; ++i) {
-    wout[i] = qin[i];
-  }
+  const struct wv_sr_ultra_rel_euler *wv = container_of(eqn, struct wv_sr_ultra_rel_euler, eqn);
+  struct sr_ultra_rel_euler_eig eig;
+  sr_ultra_rel_euler_eig_state(wv->gas_gamma, qstate, &eig);
+  sr_ultra_rel_euler_char_amp(&eig, qin, wout);
 }
 
+// Vector from its characteristic amplitudes at a state (inverse of
+// sr_ultra_rel_euler_cons_to_riem).
 GKYL_CU_DH static inline void
 sr_ultra_rel_euler_riem_to_cons(
   const struct gkyl_wv_eqn *eqn, const double *qstate, const double *win, double *qout
 )
 {
-  for (int i = 0; i < 4; ++i) {
-    qout[i] = win[i];
-  }
+  const struct wv_sr_ultra_rel_euler *wv = container_of(eqn, struct wv_sr_ultra_rel_euler, eqn);
+  struct sr_ultra_rel_euler_eig eig;
+  sr_ultra_rel_euler_eig_state(wv->gas_gamma, qstate, &eig);
+  sr_ultra_rel_euler_char_recomp(&eig, win, qout);
 }

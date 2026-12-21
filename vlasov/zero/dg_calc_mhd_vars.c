@@ -29,6 +29,26 @@ gkyl_dg_calc_mhd_vars_inew(const struct gkyl_dg_calc_mhd_vars_inp *inp)
 }
 
 void
+gkyl_dg_calc_mhd_vars_advance(
+  const struct gkyl_dg_calc_mhd_vars *up, const struct gkyl_range *conf_range,
+  const struct gkyl_array *fluid, struct gkyl_array *prim
+)
+{
+  assert(up->is_sr);
+#ifdef GKYL_HAVE_CUDA
+  if (gkyl_array_is_cu_dev(prim)) {
+    return gkyl_dg_calc_mhd_vars_advance_cu(up, conf_range, fluid, prim);
+  }
+#endif
+  struct gkyl_range_iter iter;
+  gkyl_range_iter_init(&iter, conf_range);
+  while (gkyl_range_iter_next(&iter)) {
+    long loc = gkyl_range_idx(conf_range, iter.idx);
+    mhd_vars_advance_cell(up, gkyl_array_cfetch(fluid, loc), gkyl_array_fetch(prim, loc));
+  }
+}
+
+void
 gkyl_dg_calc_mhd_vars_max_speed(
   const struct gkyl_dg_calc_mhd_vars *up, const struct gkyl_range *conf_range,
   const struct gkyl_array *fluid, struct gkyl_array *speed

@@ -84,10 +84,10 @@ GKYL_CU_DH double gr_ultra_rel_euler_flux_surfy_3x_ser_p1(const gkyl_gr_ultra_re
   gr_ultra_rel_euler_frame_rot_to_local(frame[3].tau1, frame[3].tau2, frame[3].norm, q_r[3], q_r_local[3]); 
 
   double rate = 0.0; 
-  rate = fmax(rate, fmax(map[0].rjac[0], map[0].rjac[1])*gr_ultra_rel_euler_numerical_flux(par->rp_type, par->gas_gamma, q_l_local[0], q_r_local[0], frame[0].lenr, frame[0].shift[0], fhat_local[0])); 
-  rate = fmax(rate, fmax(map[1].rjac[0], map[1].rjac[1])*gr_ultra_rel_euler_numerical_flux(par->rp_type, par->gas_gamma, q_l_local[1], q_r_local[1], frame[1].lenr, frame[1].shift[0], fhat_local[1])); 
-  rate = fmax(rate, fmax(map[2].rjac[0], map[2].rjac[1])*gr_ultra_rel_euler_numerical_flux(par->rp_type, par->gas_gamma, q_l_local[2], q_r_local[2], frame[2].lenr, frame[2].shift[0], fhat_local[2])); 
-  rate = fmax(rate, fmax(map[3].rjac[0], map[3].rjac[1])*gr_ultra_rel_euler_numerical_flux(par->rp_type, par->gas_gamma, q_l_local[3], q_r_local[3], frame[3].lenr, frame[3].shift[0], fhat_local[3])); 
+  rate = fmax(rate, fmax(map[0].rjac[0], map[0].rjac[1])*par->numerical_flux(par->gas_gamma, q_l_local[0], q_r_local[0], frame[0].lenr, frame[0].shift[0], fhat_local[0])); 
+  rate = fmax(rate, fmax(map[1].rjac[0], map[1].rjac[1])*par->numerical_flux(par->gas_gamma, q_l_local[1], q_r_local[1], frame[1].lenr, frame[1].shift[0], fhat_local[1])); 
+  rate = fmax(rate, fmax(map[2].rjac[0], map[2].rjac[1])*par->numerical_flux(par->gas_gamma, q_l_local[2], q_r_local[2], frame[2].lenr, frame[2].shift[0], fhat_local[2])); 
+  rate = fmax(rate, fmax(map[3].rjac[0], map[3].rjac[1])*par->numerical_flux(par->gas_gamma, q_l_local[3], q_r_local[3], frame[3].lenr, frame[3].shift[0], fhat_local[3])); 
 
   gr_ultra_rel_euler_frame_rot_to_global(frame[0].tau1, frame[0].tau2, frame[0].norm, fhat_local[0], fhat[0]); 
   flux_E_quad[0] = fhat[0][0]; 

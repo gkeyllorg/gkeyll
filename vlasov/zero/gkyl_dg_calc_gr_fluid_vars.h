@@ -35,9 +35,8 @@ struct gkyl_dg_calc_gr_fluid_vars_inp {
  * (gkyl_wv_gr_ultra_rel_euler.h), or of the general relativistic ideal MHD equations, in the state
  * J [D, S_x, S_y, S_z, tau, B^x, B^y, B^z, psi] (gkyl_wv_gr_mhd.h), J the Jacobian of the map of
  * the grid times sqrt(gamma): the primitive variables at the 2^cdim interior Gauss-Legendre nodes
- * of each cell (the node order of gkyl_dg_conf_nodal; not for MHD, whose volume term recovers
- * them), their expansions for output, the integrated quantities and (MHD) the largest
- * characteristic speed of each cell. Every node takes one primitive recovery, that of the special
+ * of each cell (the node order of gkyl_dg_conf_nodal), their expansions for output, the integrated
+ * quantities and (MHD) the largest characteristic speed of each cell. Every node takes one primitive recovery, that of the special
  * relativistic system from the components of its own node value of the state in the orthonormal
  * frame of the node.
  *
@@ -67,8 +66,8 @@ int gkyl_dg_calc_gr_fluid_vars_num_integrated(const struct gkyl_dg_calc_gr_fluid
 int gkyl_dg_calc_gr_fluid_vars_num_prim_out(const struct gkyl_dg_calc_gr_fluid_vars *up);
 
 /**
- * Primitive variables at the interior Gauss-Legendre nodes (the Euler systems), as the volume term
- * of the equation object takes them: six blocks of 2^cdim node values,
+ * Primitive variables at the interior Gauss-Legendre nodes, as the volume term of the equation
+ * object takes them: six blocks of 2^cdim node values,
  * [v^x, v^y, v^z, J p, cs^2, 1/W^2], with v^i the velocity seen by the Eulerian observer (index up,
  * coordinate basis), p the pressure, cs the sound speed and W the Lorentz factor.
  *

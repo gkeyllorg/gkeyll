@@ -1,5 +1,5 @@
 #include <gkyl_mhd_kernels.h> 
-GKYL_CU_DH double sr_mhd_flux_surfx_1x_ser_p1(const gkyl_mhd_inp *par, const double *dx, const double *jacob_pos_l, 
+GKYL_CU_DH double sr_mhd_flux_surfx_1x_ser_p1(const gkyl_sr_mhd_inp *par, const double *dx, const double *jacob_pos_l, 
   const double *jacob_pos_r, const struct gkyl_wave_cell_geom *geom, 
   const double *fluid_l, const double *fluid_r, double* GKYL_RESTRICT flux) 
 { 
@@ -65,7 +65,7 @@ GKYL_CU_DH double sr_mhd_flux_surfx_1x_ser_p1(const gkyl_mhd_inp *par, const dou
   gkyl_mhd_frame_rot_to_local(geom->tau1[0], geom->tau2[0], geom->norm[0], q_r[0], q_r_local[0]); 
 
   double amax = 0.0; 
-  amax = fmax(amax, gkyl_sr_mhd_frame_numerical_flux((enum gkyl_wv_sr_mhd_rp) par->rp_type, par->divb, &par->eos, par->ch, &face, q_l_local[0], q_r_local[0], fhat_local[0])); 
+  amax = fmax(amax, par->numerical_flux(par->divb, &par->eos, par->ch, &face, q_l_local[0], q_r_local[0], fhat_local[0])); 
 
   gkyl_mhd_frame_rot_to_global(geom->tau1[0], geom->tau2[0], geom->norm[0], fhat_local[0], fhat[0]); 
   flux[0] = fhat[0][0]; 

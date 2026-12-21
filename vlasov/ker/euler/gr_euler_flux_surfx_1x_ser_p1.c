@@ -48,7 +48,7 @@ GKYL_CU_DH double gr_euler_flux_surfx_1x_ser_p1(const gkyl_gr_euler_inp *par, co
   gr_euler_frame_rot_to_local(frame[0].tau1, frame[0].tau2, frame[0].norm, q_r[0], q_r_local[0]); 
 
   double rate = 0.0; 
-  rate = fmax(rate, fmax(map[0].rjac[0], map[0].rjac[1])*gr_euler_numerical_flux(par->rp_type, &par->eos, q_l_local[0], q_r_local[0], frame[0].lenr, frame[0].shift[0], fhat_local[0])); 
+  rate = fmax(rate, fmax(map[0].rjac[0], map[0].rjac[1])*par->numerical_flux(&par->eos, q_l_local[0], q_r_local[0], frame[0].lenr, frame[0].shift[0], fhat_local[0])); 
 
   gr_euler_frame_rot_to_global(frame[0].tau1, frame[0].tau2, frame[0].norm, fhat_local[0], fhat[0]); 
   flux[0] = fhat[0][0]; 

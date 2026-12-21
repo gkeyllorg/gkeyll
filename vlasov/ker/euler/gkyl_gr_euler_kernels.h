@@ -7,7 +7,10 @@
 #include <gkyl_wv_gr_euler_priv.h> 
 #include <gkyl_util.h> 
 EXTERN_C_BEG 
-typedef struct { enum gkyl_wv_gr_euler_rp rp_type; struct sr_euler_eos eos; } gkyl_gr_euler_inp; 
+// Parameters of the fluxes: the Riemann solver, the equation of state, and the numerical flux 
+// function of the solver (gr_euler_numerical_flux_func; set where the struct lives, host or 
+// device). 
+typedef struct { enum gkyl_wv_gr_euler_rp rp_type; struct sr_euler_eos eos; gr_euler_numerical_flux_t numerical_flux; } gkyl_gr_euler_inp; 
 
 GKYL_CU_DH void gr_euler_vol_1x_ser_p1(const double *dxv, const struct gkyl_gr_node_geom *geom, const struct gkyl_dg_map_vol *map, const double *press_fac, const double *prim, const double *fluid, double* GKYL_RESTRICT out); 
 GKYL_CU_DH double gr_euler_flux_surfx_1x_ser_p1(const gkyl_gr_euler_inp *par, const double *dx, const struct gkyl_gr_face_frame *frame, const struct gkyl_dg_map_face *map, const double *fluid_l, const double *fluid_r, double* GKYL_RESTRICT flux); 

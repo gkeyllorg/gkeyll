@@ -45,10 +45,8 @@ gkyl_wv_gr_ultra_rel_euler_inew(const struct gkyl_wv_gr_ultra_rel_euler_inp *inp
   struct gkyl_wv_eqn *eqn = &gr_ultra_rel_euler->sr.eqn;
   eqn->type = GKYL_EQN_GR_ULTRA_REL_EULER;
   eqn->num_equations = 4;
-  // HLLC and Roe have a middle (shear) wave.
-  bool has_shear_wave = inp->rp_type == WV_GR_ULTRA_REL_EULER_RP_HLLC ||
-                        inp->rp_type == WV_GR_ULTRA_REL_EULER_RP_ROE;
-  eqn->num_waves = has_shear_wave ? 3 : 2;
+  // HLLC has a middle (shear) wave.
+  eqn->num_waves = inp->rp_type == WV_GR_ULTRA_REL_EULER_RP_HLLC ? 3 : 2;
   eqn->num_diag = 4;
 
   assert(inp->excision_bc != GKYL_WV_EXCISION_ABSORB);

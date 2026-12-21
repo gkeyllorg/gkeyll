@@ -3,7 +3,7 @@ GKYL_CU_DH double maxwell_flux_surfy_3x_ser_p1(const gkyl_maxwell_inp *meq, cons
     const double *jacob_pos_l, const double *jacob_pos_r, const struct gkyl_maxwell_frame_face *face,
     int face_stride, const double *em_l, const double *em_r, double* GKYL_RESTRICT flux) 
 { 
-  // meq:           Riemann solver (rp_type), fraction tau of the Roe dissipation, speed of
+  // meq:           Riemann solver (numerical_flux), fraction tau of the Roe dissipation, speed of
   //                light c and correction speeds chi, gamma (in units of c).
   // dx[NDIM]:      Cell spacing.
   // jacob_pos_l/r: Position-map Jacobian of the cells left/right of the interface.
@@ -109,7 +109,7 @@ GKYL_CU_DH double maxwell_flux_surfy_3x_ser_p1(const gkyl_maxwell_inp *meq, cons
   double smax = 0.0; 
   for (int i = 0; i < 4; ++i) { 
     double fhat[8]; 
-    double s = gkyl_maxwell_frame_face_flux(meq->rp_type, meq->tau, meq->c, &face[i*face_stride], 
+    double s = gkyl_maxwell_frame_face_flux(meq->numerical_flux, meq->tau, meq->c, &face[i*face_stride], 
       &q_l[8*i], &q_r[8*i], fhat); 
     smax = fmax(smax, s); 
     for (int k = 0; k < 8; ++k) { 

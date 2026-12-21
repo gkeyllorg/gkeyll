@@ -150,10 +150,10 @@ GKYL_CU_DH double ten_moment_flux_surfz_3x_ser_p1(const gkyl_ten_moment_inp *par
   gkyl_ten_moment_frame_rot_to_local(geom->tau1[2], geom->tau2[2], geom->norm[2], q_r[3], q_r_local[3]); 
 
   double amax = 0.0; 
-  amax = fmax(amax, gkyl_ten_moment_frame_numerical_flux((enum gkyl_wv_ten_moment_rp) par->rp_type, lenr, q_l_local[0], q_r_local[0], fhat_local[0])); 
-  amax = fmax(amax, gkyl_ten_moment_frame_numerical_flux((enum gkyl_wv_ten_moment_rp) par->rp_type, lenr, q_l_local[1], q_r_local[1], fhat_local[1])); 
-  amax = fmax(amax, gkyl_ten_moment_frame_numerical_flux((enum gkyl_wv_ten_moment_rp) par->rp_type, lenr, q_l_local[2], q_r_local[2], fhat_local[2])); 
-  amax = fmax(amax, gkyl_ten_moment_frame_numerical_flux((enum gkyl_wv_ten_moment_rp) par->rp_type, lenr, q_l_local[3], q_r_local[3], fhat_local[3])); 
+  amax = fmax(amax, gkyl_ten_moment_frame_numerical_flux(par->waves, par->num_waves, lenr, q_l_local[0], q_r_local[0], fhat_local[0])); 
+  amax = fmax(amax, gkyl_ten_moment_frame_numerical_flux(par->waves, par->num_waves, lenr, q_l_local[1], q_r_local[1], fhat_local[1])); 
+  amax = fmax(amax, gkyl_ten_moment_frame_numerical_flux(par->waves, par->num_waves, lenr, q_l_local[2], q_r_local[2], fhat_local[2])); 
+  amax = fmax(amax, gkyl_ten_moment_frame_numerical_flux(par->waves, par->num_waves, lenr, q_l_local[3], q_r_local[3], fhat_local[3])); 
 
   gkyl_ten_moment_frame_rot_to_global(geom->tau1[2], geom->tau2[2], geom->norm[2], fhat_local[0], fhat[0]); 
   flux_rho_quad[0] = fhat[0][0]; 

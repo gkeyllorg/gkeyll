@@ -145,7 +145,7 @@ gkyl_dg_fluid_limiter_cu_dev_inew(const struct gkyl_dg_fluid_limiter_inp *inp)
   if (up->system == DG_FLUID_LIMITER_SR_EULER) {
     up_dev.eos = container_of(inp->wv_eqn, struct wv_sr_euler, eqn)->eos_dev;
   } else if (up->system == DG_FLUID_LIMITER_SR_MHD) {
-    up_dev.mhd.eos = container_of(inp->wv_eqn, struct wv_sr_mhd, eqn)->eos_dev;
+    up_dev.sr_mhd.eos = container_of(inp->wv_eqn, struct wv_sr_mhd, eqn)->eos_dev;
   }
   up_dev.wv_eqn = inp->wv_eqn->on_dev;
   up_dev.face = up->face->on_dev;

@@ -1,26 +1,26 @@
 -- MHD limit of a special relativistic two-fluid Riemann problem with two DG SR Euler fluids and the
 -- Maxwell field of the Vlasov app (1x, serendipity p1; c = 1), the counterpart of
--- rt_dg_5m_riem_mhd_limit_1x.c: the relativistic Brio-Wu shock tube, test 1 of D. Balsara (2001),
--- "Total variation diminishing scheme for relativistic magnetohydrodynamics", Astrophys. J. Suppl.
--- 132, 83, with the gas divided between ions and electrons. Ideal gases with gas_gamma = 2 at rest,
--- the total rest-frame mass density 1 (left) and 0.125 (right) in ions and electrons of the same
--- number density (m_i / m_e = 1836.2), the pressure 0.5 (left) and 0.05 (right) of each species, B
--- = (0.5, 1, 0) (left) and (0.5, -1, 0) (right), no electric field, the jump at x = 0.5. q_i / m_i
--- = 1000: the plasma frequency of the left state, omega_p^2 = sum_s q_s^2 n^2 / (epsilon_0 (rho_s +
--- 2 p_s)), is 1.22e3 (skin depth 8.2e-4). As q_i / m_i grows the solution tends to that of SR MHD
--- with the total density and pressure, moments/creg/rt_sr_mhd_brio_wu.c (finite volume, the same
--- states on 1024 cells; DG: vlasov/creg/rt_dg_sr_mhd_brio_wu_1x.c). The fluid-field coupling is the
--- staggered operator split with the implicit fluid-Maxwell source step; the fluids use the HLLC
--- flux with the vertex positivity limiter, and the field the central flux plus a quarter of the
--- upwind penalty of its Riemann solver (upwind_tau = 0.25), with no slope limiter. [0, 1] with 1024
--- cells and copy edges, to t = 0.4, cfl_frac 0.9.
+-- rt_dg_5m_brio_wu_mhd_limit_1x.c: the relativistic Brio-Wu shock tube, test 1 of D. Balsara
+-- (2001), "Total variation diminishing scheme for relativistic magnetohydrodynamics", Astrophys. J.
+-- Suppl. 132, 83, with the gas divided between ions and electrons. Ideal gases with gas_gamma = 2
+-- at rest, the total rest-frame mass density 1 (left) and 0.125 (right) in ions and electrons of
+-- the same number density (m_i / m_e = 1836.2), the pressure 0.5 (left) and 0.05 (right) of each
+-- species, B = (0.5, 1, 0) (left) and (0.5, -1, 0) (right), no electric field, the jump at x = 0.5.
+-- q_i / m_i = 1000: the plasma frequency of the left state, omega_p^2 = sum_s q_s^2 n^2 /
+-- (epsilon_0 (rho_s + 2 p_s)), is 1.22e3 (skin depth 8.2e-4). As q_i / m_i grows the solution tends
+-- to that of SR MHD with the total density and pressure, moments/creg/rt_sr_mhd_brio_wu.c (finite
+-- volume, the same states on 1024 cells; DG: vlasov/creg/rt_dg_sr_mhd_brio_wu_1x.c). The
+-- fluid-field coupling is the staggered operator split with the implicit fluid-Maxwell source step;
+-- the fluids use the HLLC flux with the vertex positivity limiter, and the field the central flux
+-- plus a quarter of the upwind penalty of its Riemann solver (upwind_tau = 0.25), with no slope
+-- limiter. [0, 1] with 1024 cells and copy edges, to t = 0.4, cfl_frac 0.9.
 --
 -- Figures of merit (1366 steps): L1 differences of the cell averages of the one-fluid state (D,
 -- S_x, S_y, tau and B_y; D and tau the sums of the species, S with the momentum E x B and tau with
 -- the energy of the field) from those of moments/creg/rt_sr_mhd_brio_wu.c, over the mean magnitudes
 -- of the latter: 1.5e-2, 4.6e-2, 1.2e-1, 3.6e-2, 2.2e-2. The electron and ion number densities
 -- differ by at most 0.55 of the ion density, and by 1.4e-2 on average. This Lua run matches the C
--- twin (vlasov/creg/rt_dg_sr_5m_riem_mhd_limit_1x.c) to round-off.
+-- twin (vlasov/creg/rt_dg_sr_5m_brio_wu_mhd_limit_1x.c) bit for bit.
 
 local Vlasov = G0.Vlasov
 local SrEuler = G0.Vlasov.Eq.SrEuler

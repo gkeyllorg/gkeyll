@@ -16,6 +16,8 @@
 #include <gkyl_dg_conf_flux_surf.h>
 #include <gkyl_dg_mhd.h>
 #include <gkyl_dg_mhd_priv.h>
+#include <gkyl_dg_sr_mhd.h>
+#include <gkyl_dg_sr_mhd_priv.h>
 #include <gkyl_dg_updater_fluid.h>
 #include <gkyl_mhd_frame.h>
 #include <gkyl_range.h>
@@ -48,6 +50,7 @@ struct mhd_eqn_test {
   struct gkyl_array *conf_flux_surf; // numerical fluxes on the lower faces of each cell
   struct gkyl_dg_eqn *eqn;
   struct gkyl_dg_calc_mhd_vars *calc;
+  struct gkyl_array *prim; // Node primitive variables of the volume term (SR).
 };
 
 // rp: the Riemann solver, an enum gkyl_wv_mhd_rp (Newtonian) or gkyl_wv_sr_mhd_rp (SR); mu0: the
@@ -85,14 +88,27 @@ mhd_eqn_test_new_mu0(bool is_sr, int cdim, const int *cells, int rp, double glm_
   }
   et.conf_flux_surf =
     gkyl_array_new(GKYL_DOUBLE, gkyl_dg_conf_flux_surf_num_comp(&et.basis, 9), et.local_ext.volume);
-  et.eqn = gkyl_dg_mhd_inew(&(struct gkyl_dg_mhd_inp){
-    .cbasis = &et.basis,
-    .conf_range = &et.local_ext,
-    .wv_eqn = et.wv,
-    .geom = et.geom,
-    .pos_map = et.pos_map,
-    .conf_flux_surf = et.conf_flux_surf,
-  });
+  et.prim = gkyl_array_new(GKYL_DOUBLE, 5 * et.basis.num_basis, et.local_ext.volume);
+  if (is_sr) {
+    et.eqn = gkyl_dg_sr_mhd_inew(&(struct gkyl_dg_sr_mhd_inp){
+      .cbasis = &et.basis,
+      .conf_range = &et.local_ext,
+      .wv_eqn = et.wv,
+      .geom = et.geom,
+      .pos_map = et.pos_map,
+      .prim = et.prim,
+      .conf_flux_surf = et.conf_flux_surf,
+    });
+  } else {
+    et.eqn = gkyl_dg_mhd_inew(&(struct gkyl_dg_mhd_inp){
+      .cbasis = &et.basis,
+      .conf_range = &et.local_ext,
+      .wv_eqn = et.wv,
+      .geom = et.geom,
+      .pos_map = et.pos_map,
+      .conf_flux_surf = et.conf_flux_surf,
+    });
+  }
   et.calc = gkyl_dg_calc_mhd_vars_inew(&(struct gkyl_dg_calc_mhd_vars_inp){
     .wv_eqn = et.wv,
     .cbasis = &et.basis,
@@ -112,6 +128,7 @@ mhd_eqn_test_release(struct mhd_eqn_test *et)
   gkyl_dg_eqn_release(et->eqn);
   gkyl_dg_calc_mhd_vars_release(et->calc);
   gkyl_array_release(et->conf_flux_surf);
+  gkyl_array_release(et->prim);
   gkyl_wv_eqn_release(et->wv);
   gkyl_vlasov_position_map_release(et->pos_map);
   gkyl_wave_geom_release(et->geom);
@@ -186,23 +203,24 @@ eval_state(const struct gkyl_basis *basis, const double *z, const double *f, dou
 // the largest speed of the solver (the frame solvers multiply the flux by lenr).
 static double
 face_flux(
-  const struct mhd_eqn_test *et, const gkyl_mhd_inp *par, const struct gkyl_wave_cell_geom *g,
-  int dir, const double *ql, const double *qr, double *flux
+  const struct mhd_eqn_test *et, const struct gkyl_wave_cell_geom *g, int dir, const double *ql,
+  const double *qr, double *flux
 )
 {
   double ql_loc[9], qr_loc[9], flux_loc[9], amax;
   gkyl_mhd_frame_rot_to_local(g->tau1[dir], g->tau2[dir], g->norm[dir], ql, ql_loc);
   gkyl_mhd_frame_rot_to_local(g->tau1[dir], g->tau2[dir], g->norm[dir], qr, qr_loc);
   if (et->is_sr) {
+    const gkyl_sr_mhd_inp *par = &container_of(et->eqn, struct dg_sr_mhd, eqn)->par;
     struct gkyl_sr_mhd_face face = {.lenr = g->lenr[dir], .shift = 0.0};
-    amax = gkyl_sr_mhd_frame_numerical_flux(
-      (enum gkyl_wv_sr_mhd_rp)par->rp_type, par->divb, &par->eos, par->ch, &face, ql_loc, qr_loc,
-      flux_loc
+    amax = gkyl_sr_mhd_frame_numerical_flux_func(par->rp_type)(
+      par->divb, &par->eos, par->ch, &face, ql_loc, qr_loc, flux_loc
     );
   } else {
+    const gkyl_mhd_inp *par = &container_of(et->eqn, struct dg_mhd, eqn)->par;
     amax = gkyl_mhd_frame_numerical_flux(
-      (enum gkyl_wv_mhd_rp)par->rp_type, par->divb, par->gas_gamma, par->ch, g->lenr[dir], ql_loc,
-      qr_loc, flux_loc
+      gkyl_mhd_frame_waves_func(par->rp_type), gkyl_mhd_frame_num_waves(par->rp_type), par->divb,
+      par->gas_gamma, par->ch, g->lenr[dir], ql_loc, qr_loc, flux_loc
     );
   }
   gkyl_mhd_frame_rot_to_global(g->tau1[dir], g->tau2[dir], g->norm[dir], flux_loc, flux);
@@ -212,45 +230,83 @@ face_flux(
 // Physical flux along direction dir (Cartesian frame of the wave geometry of the cell).
 static void
 phys_flux(
-  const struct mhd_eqn_test *et, const gkyl_mhd_inp *par, const struct gkyl_wave_cell_geom *g,
-  int dir, const double *q, double *flux
+  const struct mhd_eqn_test *et, const struct gkyl_wave_cell_geom *g, int dir, const double *q,
+  double *flux
 )
 {
   double q_loc[9], flux_loc[9];
   gkyl_mhd_frame_rot_to_local(g->tau1[dir], g->tau2[dir], g->norm[dir], q, q_loc);
-  double ch = par->divb == GKYL_MHD_DIVB_GLM ? par->ch : 0.0;
+  bool is_glm = gkyl_wv_mhd_divergence_constraint(et->wv) == GKYL_MHD_DIVB_GLM;
+  double ch = is_glm ? gkyl_wv_mhd_glm_ch(et->wv) : 0.0;
   if (et->is_sr) {
+    const gkyl_sr_mhd_inp *par = &container_of(et->eqn, struct dg_sr_mhd, eqn)->par;
     struct gkyl_sr_mhd_prim p;
     gkyl_sr_mhd_frame_prim(&par->eos, q_loc, &p);
     gkyl_sr_mhd_frame_flux(ch, q_loc, &p, flux_loc);
   } else {
-    gkyl_mhd_frame_flux(par->gas_gamma, ch, q_loc, flux_loc);
+    gkyl_mhd_frame_flux(gkyl_wv_mhd_gas_gamma(et->wv), ch, q_loc, flux_loc);
   }
   gkyl_mhd_frame_rot_to_global(g->tau1[dir], g->tau2[dir], g->norm[dir], flux_loc, flux);
 }
 
+// Interface flux kernel of the object with its parameters: the CFL rate of the face.
+static double
+kernel_flux(
+  const struct mhd_eqn_test *et, int dir, const double *jac_l, const double *jac_r,
+  const struct gkyl_wave_cell_geom *g, const double *fl, const double *fr, double *flux
+)
+{
+  if (et->is_sr) {
+    const struct dg_sr_mhd *sr_mhd = container_of(et->eqn, struct dg_sr_mhd, eqn);
+    return sr_mhd->flux_surf[dir](&sr_mhd->par, et->grid.dx, jac_l, jac_r, g, fl, fr, flux);
+  }
+  const struct dg_mhd *mhd = container_of(et->eqn, struct dg_mhd, eqn);
+  return mhd->flux_surf[dir](&mhd->par, et->grid.dx, jac_l, jac_r, g, fl, fr, flux);
+}
+
+// The terms, the kernels and the parameters of the object (test_surf checks that the function of
+// the Riemann solver is that of rp_type).
 static void
 test_ctor(bool is_sr, int cdim)
 {
   int cells[3] = {4, 3, 2};
   struct mhd_eqn_test et = mhd_eqn_test_new(is_sr, cdim, cells, 0, 0.875);
-  struct dg_mhd *mhd = container_of(et.eqn, struct dg_mhd, eqn);
   TEST_CHECK(et.eqn->num_equations == 9);
   TEST_CHECK(et.eqn->vol_term != 0);
   TEST_CHECK(et.eqn->surf_term != 0);
   TEST_CHECK(et.eqn->face_flux_term != 0);
   TEST_CHECK(et.eqn->boundary_surf_term == 0);
-  TEST_CHECK(mhd->kind == (is_sr ? DG_MHD_SR : DG_MHD_NEWTONIAN));
-  TEST_CHECK(mhd->vol == dg_mhd_vol_kernels[mhd->kind][cdim - 1]);
-  for (int d = 0; d < cdim; ++d) {
-    TEST_CHECK(mhd->surf[d] == dg_mhd_surf_kernels[d][cdim - 1]);
-    TEST_CHECK(mhd->flux_surf[d] == dg_mhd_flux_surf_kernels[mhd->kind][d][cdim - 1]);
+  if (is_sr) {
+    struct dg_sr_mhd *sr_mhd = container_of(et.eqn, struct dg_sr_mhd, eqn);
+    TEST_CHECK(sr_mhd->vol == dg_sr_mhd_vol_kernels[cdim - 1]);
+    for (int d = 0; d < cdim; ++d) {
+      TEST_CHECK(sr_mhd->surf[d] == dg_sr_mhd_surf_kernels[d][cdim - 1]);
+      TEST_CHECK(sr_mhd->flux_surf[d] == dg_sr_mhd_flux_surf_kernels[d][cdim - 1]);
+    }
+    TEST_CHECK(sr_mhd->par.rp_type == WV_SR_MHD_RP_HLLD);
+    TEST_CHECK(sr_mhd->par.numerical_flux != 0);
+    TEST_CHECK(sr_mhd->par.divb == GKYL_MHD_DIVB_GLM);
+    TEST_CHECK(sr_mhd->par.ch == 0.875);
+    gkyl_dg_sr_mhd_set_glm_ch(et.eqn, 0.75);
+    TEST_CHECK(sr_mhd->par.ch == 0.75);
+    TEST_CHECK(sr_mhd->conf_flux_surf == et.conf_flux_surf && sr_mhd->prim == et.prim);
+  } else {
+    struct dg_mhd *mhd = container_of(et.eqn, struct dg_mhd, eqn);
+    TEST_CHECK(mhd->vol == dg_mhd_vol_kernels[cdim - 1]);
+    for (int d = 0; d < cdim; ++d) {
+      TEST_CHECK(mhd->surf[d] == dg_mhd_surf_kernels[d][cdim - 1]);
+      TEST_CHECK(mhd->flux_surf[d] == dg_mhd_flux_surf_kernels[d][cdim - 1]);
+    }
+    enum gkyl_wv_mhd_rp rp = (enum gkyl_wv_mhd_rp)0;
+    TEST_CHECK(mhd->par.rp_type == rp);
+    TEST_CHECK(mhd->par.waves != 0);
+    TEST_CHECK(mhd->par.num_waves == gkyl_mhd_frame_num_waves(rp));
+    TEST_CHECK(mhd->par.divb == GKYL_MHD_DIVB_GLM);
+    TEST_CHECK(mhd->par.ch == 0.875);
+    gkyl_dg_mhd_set_glm_ch(et.eqn, 0.75);
+    TEST_CHECK(mhd->par.ch == 0.75);
+    TEST_CHECK(mhd->conf_flux_surf == et.conf_flux_surf);
   }
-  TEST_CHECK(mhd->par.divb == GKYL_MHD_DIVB_GLM);
-  TEST_CHECK(mhd->par.ch == 0.875);
-  gkyl_dg_mhd_set_glm_ch(et.eqn, 0.75);
-  TEST_CHECK(mhd->par.ch == 0.75);
-  TEST_CHECK(mhd->conf_flux_surf == et.conf_flux_surf);
   mhd_eqn_test_release(&et);
 }
 
@@ -264,7 +320,6 @@ test_surf(bool is_sr, int cdim, int rp, double glm_ch)
 {
   int cells[3] = {4, 4, 4};
   struct mhd_eqn_test et = mhd_eqn_test_new(is_sr, cdim, cells, rp, glm_ch);
-  const gkyl_mhd_inp *par = &container_of(et.eqn, struct dg_mhd, eqn)->par;
   int nb = et.basis.num_basis;
   int nsurf = 1 << (cdim - 1);
   uint64_t st = 5;
@@ -291,13 +346,8 @@ test_surf(bool is_sr, int cdim, int rp, double glm_ch)
       const struct gkyl_wave_cell_geom *g_up = gkyl_wave_geom_get(et.geom, idxr);
       double *flux_lo = gkyl_array_fetch(et.conf_flux_surf, gkyl_range_idx(&et.local_ext, idxc));
       double *flux_up = gkyl_array_fetch(et.conf_flux_surf, gkyl_range_idx(&et.local_ext, idxr));
-      int kind = is_sr ? DG_MHD_SR : DG_MHD_NEWTONIAN;
-      double rate_lo = dg_mhd_flux_surf_kernels[kind][dir][cdim - 1](
-        par, et.grid.dx, jac_l, jac_c, g_lo, fl, fc, &flux_lo[dir * 9 * nsurf]
-      );
-      double rate_up = dg_mhd_flux_surf_kernels[kind][dir][cdim - 1](
-        par, et.grid.dx, jac_c, jac_r, g_up, fc, fr, &flux_up[dir * 9 * nsurf]
-      );
+      double rate_lo = kernel_flux(&et, dir, jac_l, jac_c, g_lo, fl, fc, &flux_lo[dir * 9 * nsurf]);
+      double rate_up = kernel_flux(&et, dir, jac_c, jac_r, g_up, fc, fr, &flux_up[dir * 9 * nsurf]);
       et.eqn->surf_term(
         et.eqn, dir, xl, xc, xr, et.grid.dx, et.grid.dx, et.grid.dx, idxl, idxc, idxr, fl, fc, fr,
         out
@@ -323,8 +373,8 @@ test_surf(bool is_sr, int cdim, int rp, double glm_ch)
         eval_state(&et.basis, zm, fc, q_cl);
         eval_state(&et.basis, zp, fc, q_cr);
         eval_state(&et.basis, zm, fr, q_rl);
-        amax_lo = fmax(amax_lo, face_flux(&et, par, g_lo, dir, q_lr, q_cl, fn_lo));
-        amax_up = fmax(amax_up, face_flux(&et, par, g_up, dir, q_cr, q_rl, fn_up));
+        amax_lo = fmax(amax_lo, face_flux(&et, g_lo, dir, q_lr, q_cl, fn_lo));
+        amax_up = fmax(amax_up, face_flux(&et, g_up, dir, q_cr, q_rl, fn_up));
         for (int k = 0; k < nb; ++k) {
           double ek[8] = {0.0};
           ek[k] = 1.0;
@@ -369,11 +419,13 @@ test_vol(bool is_sr, int cdim, double glm_ch)
 {
   int cells[3] = {3, 3, 3};
   struct mhd_eqn_test et = mhd_eqn_test_new(is_sr, cdim, cells, 0, glm_ch);
-  const gkyl_mhd_inp *par = &container_of(et.eqn, struct dg_mhd, eqn)->par;
   int nb = et.basis.num_basis;
   uint64_t st = 9;
   struct gkyl_array *fluid = gkyl_array_new(GKYL_DOUBLE, 9 * nb, et.local_ext.volume);
   random_fill(&et, 0.05, &st, &et.local_ext, fluid);
+  if (is_sr) {
+    gkyl_dg_calc_mhd_vars_advance(et.calc, &et.local, fluid, et.prim);
+  }
 
   double worst = 0.0;
   struct gkyl_range_iter iter;
@@ -395,7 +447,7 @@ test_vol(bool is_sr, int cdim, double glm_ch)
       eval_state(&et.basis, z, f, q);
       for (int d = 0; d < cdim; ++d) {
         double F[9];
-        phys_flux(&et, par, g, d, q, F);
+        phys_flux(&et, g, d, q, F);
         for (int k = 0; k < nb; ++k) {
           double ek[8] = {0.0};
           ek[k] = 1.0;
@@ -433,6 +485,7 @@ test_updater(bool is_sr, int cdim, int rp, double glm_ch)
   int cells[3] = {6, 5, 4};
   struct mhd_eqn_test et = mhd_eqn_test_new(is_sr, cdim, cells, rp, glm_ch);
   int nb = et.basis.num_basis;
+  struct gkyl_dg_sr_mhd_auxfields aux_inp = {.prim = et.prim};
   struct gkyl_dg_updater_fluid *up = gkyl_dg_updater_fluid_inew(&(struct gkyl_dg_updater_fluid_inp){
     .grid = &et.grid,
     .cbasis = &et.basis,
@@ -440,6 +493,7 @@ test_updater(bool is_sr, int cdim, int rp, double glm_ch)
     .wv_eqn = et.wv,
     .geom = et.geom,
     .pos_map = et.pos_map,
+    .aux_inp = is_sr ? &aux_inp : 0,
     .conf_flux_surf = et.conf_flux_surf,
   });
   struct gkyl_array *fluid = gkyl_array_new(GKYL_DOUBLE, 9 * nb, et.local_ext.volume);
@@ -472,6 +526,9 @@ test_updater(bool is_sr, int cdim, int rp, double glm_ch)
     }
     gkyl_array_clear(rhs, 0.0);
     gkyl_array_clear(cflrate, 0.0);
+    if (is_sr) {
+      gkyl_dg_calc_mhd_vars_advance(et.calc, &et.local, fluid, et.prim);
+    }
     gkyl_dg_updater_fluid_advance(up, &et.local, fluid, cflrate, rhs);
 
     double sum[9] = {0.0}, scale = 0.0, worst = 0.0;
@@ -507,7 +564,8 @@ test_updater(bool is_sr, int cdim, int rp, double glm_ch)
   mhd_eqn_test_release(&et);
 }
 
-// The MHD variables against their node values: the speed bound is the largest over the nodes, the
+// The MHD variables against their node values: the node primitive variables of SR MHD are those of
+// the state at the node, the speed bound is the largest over the nodes, the
 // GLM damping of psi is -rate psi (every coefficient) and that of the Newtonian energy the
 // expansion of -rate psi^2 at the nodes, and the primitive output takes the node primitives.
 static void
@@ -532,7 +590,11 @@ test_vars(bool is_sr, int cdim)
   const struct sr_euler_eos *eos = &container_of(et.wv, struct wv_sr_mhd, eqn)->eos;
   double gas_gamma = is_sr ? 0.0 : gkyl_wv_mhd_gas_gamma(et.wv);
 
-  double worst_speed = 0.0, worst_glm = 0.0, worst_prim = 0.0;
+  if (is_sr) {
+    gkyl_dg_calc_mhd_vars_advance(et.calc, &et.local, fluid, et.prim);
+  }
+
+  double worst_speed = 0.0, worst_glm = 0.0, worst_prim = 0.0, worst_node = 0.0;
   struct gkyl_range_iter iter;
   gkyl_range_iter_init(&iter, &et.local);
   while (gkyl_range_iter_next(&iter)) {
@@ -557,6 +619,16 @@ test_vars(bool is_sr, int cdim)
         v[2] = p.v[1];
         v[3] = p.v[2];
         v[4] = p.rho * p.theta;
+        const double *pn = gkyl_array_cfetch(et.prim, loc);
+        // Node n in the order of gkyl_dg_conf_nodal (the last direction fastest).
+        int nq = 0;
+        for (int d = 0; d < cdim; ++d) {
+          nq = 2 * nq + (z[d] > 0.0 ? 1 : 0);
+        }
+        const double node_ref[5] = {p.v[0], p.v[1], p.v[2], p.rho * p.theta, 1.0 / (p.w * p.w)};
+        for (int c = 0; c < 5; ++c) {
+          worst_node = fmax(worst_node, fabs(pn[c * nb + nq] - node_ref[c]));
+        }
       } else {
         double u2 = (q[1] * q[1] + q[2] * q[2] + q[3] * q[3]) / (q[0] * q[0]);
         double b2 = (q[5] * q[5] + q[6] * q[6] + q[7] * q[7]) / q[0];
@@ -593,6 +665,8 @@ test_vars(bool is_sr, int cdim)
   TEST_MSG("%dx: largest relative difference of the speed bound %.3e", cdim, worst_speed);
   TEST_CHECK(worst_glm < 1.0e-14);
   TEST_MSG("%dx: largest difference of the GLM damping %.3e", cdim, worst_glm);
+  TEST_CHECK(worst_node < 1.0e-12);
+  TEST_MSG("%dx: largest difference of the node primitive variables %.3e", cdim, worst_node);
   TEST_CHECK(worst_prim < 1.0e-13);
   TEST_MSG("%dx: largest relative difference of the primitive output %.3e", cdim, worst_prim);
 
@@ -727,7 +801,6 @@ test_surf_sr_mhd()
     test_surf(true, cdim, WV_SR_MHD_RP_HLL, 0.0);
     test_surf(true, cdim, WV_SR_MHD_RP_HLL, 0.9);
     test_surf(true, cdim, WV_SR_MHD_RP_LAX, 0.9);
-    test_surf(true, cdim, WV_SR_MHD_RP_ROE, 0.9);
     test_surf(true, cdim, WV_SR_MHD_RP_HLLD, 0.9);
   }
 }

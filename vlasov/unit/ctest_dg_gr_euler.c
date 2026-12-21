@@ -763,6 +763,7 @@ test_horizon_flux(bool is_ultra_rel)
         .rp_type = gr_rps[rp],
       });
       par_ultra_rel.rp_type = gr_rps[rp];
+      par_ultra_rel.numerical_flux = gr_ultra_rel_euler_numerical_flux_func(gr_rps[rp]);
       par_ultra_rel.gas_gamma = gas_gamma_ultra_rel;
     } else {
       enum gkyl_wv_gr_euler_rp gr_rps[3] = {
@@ -774,6 +775,7 @@ test_horizon_flux(bool is_ultra_rel)
         .rp_type = gr_rps[rp],
       });
       par_euler.rp_type = gr_rps[rp];
+      par_euler.numerical_flux = gr_euler_numerical_flux_func(gr_rps[rp]);
       par_euler.eos = container_of(et.wv, struct wv_gr_euler, sr.eqn)->sr.eos;
     }
     const double ex[3] = {1.0, 0.0, 0.0}, ey[3] = {0.0, 1.0, 0.0}, ez[3] = {0.0, 0.0, 1.0};

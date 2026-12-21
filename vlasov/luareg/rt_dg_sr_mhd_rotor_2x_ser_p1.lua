@@ -5,7 +5,7 @@
 -- rotor of Toth (2000). The HLLD flux and the GLM correction, copy boundaries. The DG twin of
 -- moments/creg/rt_sr_mhd_rotor.c.
 --
--- Figures of merit (serendipity p1, 100 x 100 cells, 257 steps): D lies in [0.431, 7.48] and the
+-- Figures of merit (serendipity p1, 100 x 100 cells, 257 steps): D lies in [0.43, 7.5] and the
 -- largest |B| is 2.51; the mean |div B| dx/|B|, with central differences of the cell averages, is
 -- 4.7e-3 and |psi| stays below 0.027; D and tau change by less than 6e-10 of their initial values.
 -- Against the twin at 400 x 400 cells, averaged to this grid, the L1 differences of D, S, tau and B

@@ -1852,6 +1852,7 @@ test_dg_maxwell_gr_lax_equals_coord(void)
     .c = 1.0,
     .chi = 1.3,
     .gamma = 0.7,
+    .numerical_flux = gkyl_maxwell_frame_numerical_flux_func(GKYL_MAXWELL_FRAME_RP_LAX),
   };
   gkyl_dg_gr_maxwell_inp meq_coord = {
     .chi = meq.chi,
@@ -1940,7 +1941,9 @@ frame_face_flux(
   gkyl_maxwell_frame_face_init(
     e_fact, b_fact, 1.0, frame->norm, frame->tau1, frame->tau2, frame->lenr, frame->shift, &face
   );
-  return gkyl_maxwell_frame_face_flux(rp_type, tau, c, &face, ql, qr, flux);
+  return gkyl_maxwell_frame_face_flux(
+    gkyl_maxwell_frame_numerical_flux_func(rp_type), tau, c, &face, ql, qr, flux
+  );
 }
 
 // Upwind flux at a node of a face in a conformally flat metric gamma_ij = s^2 delta_ij with lapse

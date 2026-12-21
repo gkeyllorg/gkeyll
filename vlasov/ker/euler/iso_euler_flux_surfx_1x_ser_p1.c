@@ -54,10 +54,10 @@ GKYL_CU_DH double iso_euler_flux_surfx_1x_ser_p1(const gkyl_iso_euler_inp *par, 
   } 
 
   for (int n = 0; n < 1; ++n) { 
-    smax[n] = gkyl_iso_euler_frame_waves(par->rp_type, par->vt, delta[n], q_l_local[n], q_r_local[n], waves[n], speeds[n]); 
+    smax[n] = par->waves(par->vt, delta[n], q_l_local[n], q_r_local[n], waves[n], speeds[n]); 
   } 
 
-  const int num_waves = gkyl_iso_euler_frame_num_waves(par->rp_type); 
+  const int num_waves = par->num_waves; 
   double rate = 0.0; 
   for (int n = 0; n < 1; ++n) { 
     for (int i = 0; i < num_waves; ++i) { 

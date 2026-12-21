@@ -238,7 +238,9 @@ frame_face_flux(
   gkyl_maxwell_frame_face_init(
     e_fact, b_fact, 1.0, frame->norm, frame->tau1, frame->tau2, frame->lenr, frame->shift, &face
   );
-  return gkyl_maxwell_frame_face_flux(rp_type, tau, c, &face, ql, qr, flux);
+  return gkyl_maxwell_frame_face_flux(
+    gkyl_maxwell_frame_numerical_flux_func(rp_type), tau, c, &face, ql, qr, flux
+  );
 }
 
 // Records of a metric that varies from node to node. The fluxes through the frames of the records
@@ -966,7 +968,9 @@ check_free_stream(
                   ql[m] *= fmap[d * nsn + s].rjac[0];
                   qr[m] *= fmap[d * nsn + s].rjac[1];
                 }
-                gkyl_maxwell_frame_face_flux(rps[r], 1.0, c, &face, ql, qr, fhat);
+                gkyl_maxwell_frame_face_flux(
+                  gkyl_maxwell_frame_numerical_flux_func(rps[r]), 1.0, c, &face, ql, qr, fhat
+                );
                 const double *phi_c = &phi_surf[((d * 2 + side) * nsn + s) * nb];
                 for (int m = 0; m < 8; ++m) {
                   for (int k = 0; k < nb; ++k) {

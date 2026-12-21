@@ -29,6 +29,21 @@ struct gkyl_dg_calc_mhd_vars *gkyl_dg_calc_mhd_vars_inew(const struct gkyl_dg_ca
 );
 
 /**
+ * Primitive variables at the interior Gauss-Legendre nodes (SR MHD only), as the volume term of
+ * the equation object takes them: five blocks of 2^cdim node values, [v_x, v_y, v_z, p, 1/W^2],
+ * with v the velocity, p the pressure of the gas and W the Lorentz factor.
+ *
+ * @param up Updater of an SR MHD equation object.
+ * @param conf_range Configuration-space range.
+ * @param fluid State.
+ * @param prim Output node primitive variables (5*2^cdim components).
+ */
+void gkyl_dg_calc_mhd_vars_advance(
+  const struct gkyl_dg_calc_mhd_vars *up, const struct gkyl_range *conf_range,
+  const struct gkyl_array *fluid, struct gkyl_array *prim
+);
+
+/**
  * Bound of the largest MHD speed in any direction of each cell, the largest over its nodes, without
  * the speed of the GLM waves: |u| + sqrt(a^2 + |B|^2/rho) (Newtonian), or the bound of
  * gkyl_sr_mhd_frame_speed_bound (SR). Its largest value over the domain sets c_h.

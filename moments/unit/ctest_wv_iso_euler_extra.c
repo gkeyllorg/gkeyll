@@ -157,7 +157,8 @@ test_iso_euler_flux_jump()
   gkyl_wv_eqn_release(eqn);
 }
 
-// Riemann round-trip recovers conserved state (identity transform here).
+// Riemann round-trip (the characteristic amplitudes at another state, and back) recovers the
+// conserved state.
 void
 test_iso_euler_riem_roundtrip()
 {

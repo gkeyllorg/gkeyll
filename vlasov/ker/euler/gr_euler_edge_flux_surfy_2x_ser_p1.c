@@ -79,7 +79,7 @@ GKYL_CU_DH double gr_euler_edge_flux_surfy_2x_ser_p1(const gkyl_gr_euler_inp *pa
     } 
     gr_euler_frame_rot_to_local(frame[i].tau1, frame[i].tau2, frame[i].norm, q[i], q_local); 
     gr_euler_frame_rot_to_local(frame_ext[i].tau1, frame_ext[i].tau2, frame_ext[i].norm, q_ext[i], q_ext_local); 
-    double s = gr_euler_edge_numerical_flux(par->rp_type, &par->eos, frame[i].lenr, frame[i].shift[0], 
+    double s = gr_euler_edge_numerical_flux(par->numerical_flux, &par->eos, frame[i].lenr, frame[i].shift[0], 
       edge_sign, is_wall, q_local, q_ext_local, fhat_local); 
     rate = fmax(rate, rjac*s); 
     gr_euler_frame_rot_to_global(frame[i].tau1, frame[i].tau2, frame[i].norm, fhat_local, fhat); 

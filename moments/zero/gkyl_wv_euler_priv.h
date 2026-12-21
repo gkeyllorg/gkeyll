@@ -60,25 +60,29 @@ gkyl_euler_max_abs_speed(double gas_gamma, const double q[5])
   return fabs(u2) + sqrt(gas_gamma * pr / q[0]);
 }
 
+// Characteristic amplitudes of a vector at a state, both in the frame of a face (x along the
+// normal): those of gkyl_euler_frame_char_amp at the eigensystem of qstate.
 GKYL_CU_DH static inline void
 euler_cons_to_riem(
   const struct gkyl_wv_eqn *eqn, const double *qstate, const double *qin, double *wout
 )
 {
-  // TODO: this should use proper L matrix
-  for (int i = 0; i < 5; ++i) {
-    wout[i] = qin[i];
-  }
+  const struct wv_euler *euler = container_of(eqn, struct wv_euler, eqn);
+  struct gkyl_euler_frame_eig eig;
+  gkyl_euler_frame_eig_state(euler->gas_gamma, qstate, &eig);
+  gkyl_euler_frame_char_amp(&eig, qin, wout);
 }
+
+// Vector from its characteristic amplitudes at a state (inverse of euler_cons_to_riem).
 GKYL_CU_DH static inline void
 euler_riem_to_cons(
   const struct gkyl_wv_eqn *eqn, const double *qstate, const double *win, double *qout
 )
 {
-  // TODO: this should use proper L matrix
-  for (int i = 0; i < 5; ++i) {
-    qout[i] = win[i];
-  }
+  const struct wv_euler *euler = container_of(eqn, struct wv_euler, eqn);
+  struct gkyl_euler_frame_eig eig;
+  gkyl_euler_frame_eig_state(euler->gas_gamma, qstate, &eig);
+  gkyl_euler_frame_char_recomp(&eig, win, qout);
 }
 
 // Euler perfectly reflecting wall

@@ -32,8 +32,8 @@ struct gkyl_dg_updater_fluid_inp {
   const struct gkyl_vlasov_position_map *pos_map;
   // Auxiliary arrays: struct gkyl_dg_advection_auxfields, gkyl_dg_euler_auxfields,
   // gkyl_dg_sr_euler_auxfields, gkyl_dg_sr_ultra_rel_euler_auxfields, gkyl_dg_gr_euler_auxfields,
-  // gkyl_dg_gr_mhd_auxfields or gkyl_dg_canonical_pb_fluid_auxfields, by the equation (the updater
-  // sets their conf_flux_surf); none for Newtonian and SR MHD and ten-moment.
+  // gkyl_dg_sr_mhd_auxfields, gkyl_dg_gr_mhd_auxfields or gkyl_dg_canonical_pb_fluid_auxfields, by
+  // the equation (the updater sets their conf_flux_surf); none for Newtonian MHD and ten-moment.
   void *aux_inp;
   // Numerical fluxes on the lower faces of each cell (REQUIRED; gkyl_dg_conf_flux_surf_num_comp
   // components on the extended range): the updater fills it in every advance, before the surface
@@ -55,7 +55,7 @@ struct gkyl_dg_updater_fluid_inp {
 /**
  * Create new updater to update fluid equations using hyper dg.
  * Supports advection, isothermal Euler, Euler, SR Euler, ultra-relativistic SR Euler, GR Euler,
- * ultra-relativistic GR Euler, Newtonian and SR MHD (gkyl_dg_mhd.h), GR MHD (gkyl_dg_gr_mhd.h),
+ * ultra-relativistic GR Euler, MHD (gkyl_dg_mhd.h), SR MHD (gkyl_dg_sr_mhd.h), GR MHD (gkyl_dg_gr_mhd.h),
  * ten-moment (gkyl_dg_ten_moment.h) and canonical Poisson-bracket fluids.
  * Every advance first computes the numerical flux and the CFL rate of each face once
  * (gkyl_dg_conf_flux_surf with the face-flux terms of the equation object: the interface flux of

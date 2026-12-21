@@ -1,5 +1,6 @@
 // Unit tests of the special relativistic Euler equation object (wv_sr_euler): equations of state,
-// primitive recovery, fluxes and the Lax, HLL and HLLC Riemann solvers.
+// primitive recovery, fluxes, the Lax, HLL and HLLC Riemann solvers, and the eigensystem of the
+// flux Jacobian with the Riemann variables of the object.
 #include <acutest.h>
 
 #include <gkyl_util.h>
@@ -423,6 +424,305 @@ test_first_order_positivity(void)
   }
 }
 
+// Units of the eigensystem of a state. Of the amplitudes: [D, D, rho, vu, vu] with vu = c_s/W^2,
+// a change of the velocity of the size of the sound speed that keeps |v| < 1. Of the components of
+// a jump: the largest component among the jumps of the unit amplitudes. Returns the condition
+// number of the eigenvectors in these units, the largest amplitude of a jump of unit components
+// (of the order of W^2: the eigenvectors of a fast flow are parallel to within 1/W^2).
+static double
+eig_units(
+  const struct sr_euler_eos *eos, const double *q, const struct sr_euler_eig *eig, double *q_unit,
+  double *amp_unit
+)
+{
+  struct sr_euler_prim prim;
+  sr_euler_prim_vars(eos, q, &prim);
+  amp_unit[0] = amp_unit[1] = q[0];
+  amp_unit[2] = prim.rho;
+  amp_unit[3] = amp_unit[4] = sqrt(prim.cs2) * eig->winv * eig->winv;
+  for (int i = 0; i < 5; ++i) {
+    q_unit[i] = 0.0;
+  }
+  for (int k = 0; k < 5; ++k) {
+    double amp[5] = {0.0}, r[5];
+    amp[k] = amp_unit[k];
+    sr_euler_char_recomp(eig, amp, r);
+    for (int i = 0; i < 5; ++i) {
+      q_unit[i] = fmax(q_unit[i], fabs(r[i]));
+    }
+  }
+  double amp_sum[5] = {0.0}, cond = 0.0;
+  for (int i = 0; i < 5; ++i) {
+    double dq[5] = {0.0}, amp[5];
+    dq[i] = q_unit[i];
+    sr_euler_char_amp(eig, dq, amp);
+    for (int k = 0; k < 5; ++k) {
+      amp_sum[k] += fabs(amp[k]) / amp_unit[k];
+    }
+  }
+  for (int k = 0; k < 5; ++k) {
+    cond = fmax(cond, amp_sum[k]);
+  }
+  return cond;
+}
+
+// A state of the tests of the eigensystem: at rest, a flow along the normal, a flow across it,
+// then random states with Theta in [1e-6, 1e2] and W up to wmax, in any direction.
+static void
+eig_state(const struct sr_euler_eos *eos, uint64_t *st, int n, double wmax, double *q)
+{
+  const double u_fixed[3][3] = {{0.0, 0.0, 0.0}, {1.5, 0.0, 0.0}, {0.0, -0.9, 1.2}};
+  double rho = 1.3, theta = 0.4, u[3];
+  if (n < 3) {
+    for (int i = 0; i < 3; ++i) {
+      u[i] = u_fixed[n][i];
+    }
+  } else {
+    random_prim(st, 1e-6, 1e2, wmax, &rho, &theta, u);
+  }
+  sr_euler_cons_vars(eos, rho, theta, u, q);
+}
+
+void
+test_eig_roundtrip(void)
+{
+  // sr_euler_char_recomp inverts sr_euler_char_amp, and the reverse, for the unit jumps and random
+  // jumps (unit amplitudes and random amplitudes) in the units of each state, at Lorentz factors
+  // up to 50. The amplitudes of the jump of given amplitudes are compared in the units of the
+  // amplitudes, and the jump of the amplitudes of a given jump in the units of the jump plus the
+  // sizes of the terms of its recomposition (the amplitudes of a jump of unit components are of
+  // the size of the condition number, and cancel): both to round-off times the condition number of
+  // the eigenvectors.
+  for (int e = 0; e < num_eos; ++e) {
+    struct sr_euler_eos eos =
+      sr_euler_eos_init(eos_inp[e].eos, eos_inp[e].gas_gamma, eos_inp[e].vdim);
+    uint64_t st = 31;
+    double worst_dq = 0.0, worst_amp = 0.0, cond_max = 0.0;
+    for (int n = 0; n < 300; ++n) {
+      double q[5], q_unit[5], amp_unit[5];
+      eig_state(&eos, &st, n, 50.0, q);
+      struct sr_euler_eig eig;
+      sr_euler_eig_state(&eos, q, &eig);
+      double cond = eig_units(&eos, q, &eig, q_unit, amp_unit);
+      cond_max = fmax(cond_max, cond);
+      for (int m = 0; m < 10; ++m) {
+        double dq[5], amp[5], dq_back[5], amp_back[5], terms[5] = {0.0};
+        for (int i = 0; i < 5; ++i) {
+          double coeff = m < 5 ? (i == m ? 1.0 : 0.0) : 2.0 * rnd(&st) - 1.0;
+          dq[i] = coeff * q_unit[i];
+        }
+        sr_euler_char_amp(&eig, dq, amp);
+        sr_euler_char_recomp(&eig, amp, dq_back);
+        for (int k = 0; k < 5; ++k) {
+          double amp_k[5] = {0.0}, term[5];
+          amp_k[k] = amp[k];
+          sr_euler_char_recomp(&eig, amp_k, term);
+          for (int i = 0; i < 5; ++i) {
+            terms[i] += fabs(term[i]);
+          }
+        }
+        for (int i = 0; i < 5; ++i) {
+          double scale = (q_unit[i] + terms[i]) * cond;
+          worst_dq = fmax(worst_dq, fabs(dq_back[i] - dq[i]) / scale);
+        }
+
+        for (int i = 0; i < 5; ++i) {
+          double coeff = m < 5 ? (i == m ? 1.0 : 0.0) : 2.0 * rnd(&st) - 1.0;
+          amp[i] = coeff * amp_unit[i];
+        }
+        sr_euler_char_recomp(&eig, amp, dq);
+        sr_euler_char_amp(&eig, dq, amp_back);
+        for (int i = 0; i < 5; ++i) {
+          worst_amp = fmax(worst_amp, fabs(amp_back[i] - amp[i]) / (amp_unit[i] * cond));
+        }
+      }
+    }
+    TEST_CHECK(worst_dq <= 8.0 * DBL_EPSILON && worst_amp <= 8.0 * DBL_EPSILON);
+    TEST_MSG(
+      "eos %d: recomp(amp(dq)) - dq %.2f, amp(recomp(amp)) - amp %.2f of eps cond (largest "
+      "condition number %.3g)",
+      e, worst_dq / DBL_EPSILON, worst_amp / DBL_EPSILON, cond_max
+    );
+  }
+}
+
+void
+test_eig_eigenvectors(void)
+{
+  // The jump of each unit amplitude is an eigenvector of the Jacobian of the flux, with the speed
+  // of sr_euler_char_speeds: the fourth-order centred difference of the flux along it is the speed
+  // times the jump. The steps are 1e-3 of the unit amplitude, shortened to change the
+  // admissibility function sr_euler_q by no more than 1e-3 of its value (the flux of a hot or fast
+  // gas bends within its distance to the edge of the admissible states). Lorentz factors up to 10.
+  // The acoustic speeds are those of sr_euler_speeds, which takes the sound speed of the recovery:
+  // that of Theta with h and h' of its last iterate. The sound of the hot Synge gas with vdim 1
+  // moves near the speed of light: its recovery is ill-conditioned (wider tolerance of the
+  // differences), and its speeds amplify the difference of the two sound speeds.
+  for (int e = 0; e < num_eos; ++e) {
+    struct sr_euler_eos eos =
+      sr_euler_eos_init(eos_inp[e].eos, eos_inp[e].gas_gamma, eos_inp[e].vdim);
+    uint64_t st = 41;
+    double worst = 0.0, worst_speed = 0.0;
+    for (int n = 0; n < 200; ++n) {
+      double q[5], q_unit[5], amp_unit[5], s[5], lm, lp;
+      eig_state(&eos, &st, n, 10.0, q);
+      struct sr_euler_eig eig;
+      sr_euler_eig_state(&eos, q, &eig);
+      eig_units(&eos, q, &eig, q_unit, amp_unit);
+      sr_euler_char_speeds(&eig, s);
+      struct sr_euler_prim prim;
+      sr_euler_prim_vars(&eos, q, &prim);
+      sr_euler_speeds(&prim, &lm, &lp);
+      worst_speed = fmax(worst_speed, fmax(fabs(s[0] - lm), fabs(s[1] - lp)));
+      for (int k = 0; k < 5; ++k) {
+        double amp[5] = {0.0}, r[5], jac_r[5] = {0.0}, q_plus[5], q_minus[5];
+        amp[k] = amp_unit[k];
+        sr_euler_char_recomp(&eig, amp, r);
+        double step = 1.0e-3;
+        for (int i = 0; i < 5; ++i) {
+          q_plus[i] = q[i] + step * r[i];
+          q_minus[i] = q[i] - step * r[i];
+        }
+        double adm = sr_euler_q(q);
+        double adm_change = fmax(fabs(sr_euler_q(q_plus) - adm), fabs(sr_euler_q(q_minus) - adm));
+        step *= fmin(1.0, step * adm / adm_change);
+        const double weights[2] = {8.0, -1.0};
+        for (int o = 0; o < 2; ++o) {
+          double f_plus[5], f_minus[5];
+          for (int i = 0; i < 5; ++i) {
+            q_plus[i] = q[i] + (o + 1) * step * r[i];
+            q_minus[i] = q[i] - (o + 1) * step * r[i];
+          }
+          struct sr_euler_prim prim_plus, prim_minus;
+          sr_euler_prim_vars(&eos, q_plus, &prim_plus);
+          sr_euler_prim_vars(&eos, q_minus, &prim_minus);
+          sr_euler_flux(q_plus, &prim_plus, f_plus);
+          sr_euler_flux(q_minus, &prim_minus, f_minus);
+          for (int i = 0; i < 5; ++i) {
+            jac_r[i] += weights[o] * (f_plus[i] - f_minus[i]) / (12.0 * step);
+          }
+        }
+        for (int i = 0; i < 5; ++i) {
+          worst = fmax(worst, fabs(jac_r[i] - s[k] * r[i]) / q_unit[i]);
+        }
+      }
+    }
+    bool is_stiff = eos.type == WV_SR_EULER_EOS_SYNGE && eos.vdim == 1;
+    TEST_CHECK(
+      worst <= (is_stiff ? 5.0e-8 : 2.0e-9) && worst_speed <= (is_stiff ? 1.0e-8 : 1.0e-12)
+    );
+    TEST_MSG(
+      "eos %d: |J r - s r| %.2e in the units of the jumps, acoustic speeds - sr_euler_speeds %.2e",
+      e, worst, worst_speed
+    );
+  }
+}
+
+void
+test_eig_mirror(void)
+{
+  // The mirror image along x of a state and of a jump (S_x and its jump change sign) exchanges the
+  // two acoustic waves: their speeds change sign, to the last bit, and their amplitudes are
+  // exchanged. The speed v_x of the other three waves changes sign, to the last bit, and their
+  // amplitudes (changes of rho, v_y and v_z, which the mirror leaves as they are) do not change.
+  // The amplitudes are those of jumps of unit and random amplitudes, and agree to round-off times
+  // the condition number of the eigenvectors (to the last bit without the contraction of
+  // multiply-adds, which rounds the mirror-image formulas of the eigensystem differently).
+  for (int e = 0; e < num_eos; ++e) {
+    struct sr_euler_eos eos =
+      sr_euler_eos_init(eos_inp[e].eos, eos_inp[e].gas_gamma, eos_inp[e].vdim);
+    uint64_t st = 43;
+    int num_speed_diff = 0;
+    double worst_acoustic = 0.0, worst_other = 0.0;
+    for (int n = 0; n < 300; ++n) {
+      double q[5], q_unit[5], amp_unit[5], s[5], s_mirror[5];
+      eig_state(&eos, &st, n, 50.0, q);
+      const double q_mirror[5] = {q[0], -q[1], q[2], q[3], q[4]};
+      struct sr_euler_eig eig, eig_mirror;
+      sr_euler_eig_state(&eos, q, &eig);
+      sr_euler_eig_state(&eos, q_mirror, &eig_mirror);
+      double cond = eig_units(&eos, q, &eig, q_unit, amp_unit);
+      sr_euler_char_speeds(&eig, s);
+      sr_euler_char_speeds(&eig_mirror, s_mirror);
+      num_speed_diff += !(s_mirror[0] == -s[1] && s_mirror[1] == -s[0] && s_mirror[2] == -s[2]);
+      for (int m = 0; m < 10; ++m) {
+        double dq[5], dq_mirror[5], amp[5], amp_mirror[5];
+        for (int i = 0; i < 5; ++i) {
+          double coeff = m < 5 ? (i == m ? 1.0 : 0.0) : 2.0 * rnd(&st) - 1.0;
+          amp[i] = coeff * amp_unit[i];
+        }
+        sr_euler_char_recomp(&eig, amp, dq);
+        for (int i = 0; i < 5; ++i) {
+          dq_mirror[i] = i == 1 ? -dq[i] : dq[i];
+        }
+        sr_euler_char_amp(&eig, dq, amp);
+        sr_euler_char_amp(&eig_mirror, dq_mirror, amp_mirror);
+        worst_acoustic = fmax(worst_acoustic, fabs(amp_mirror[0] - amp[1]) / (amp_unit[1] * cond));
+        worst_acoustic = fmax(worst_acoustic, fabs(amp_mirror[1] - amp[0]) / (amp_unit[0] * cond));
+        for (int k = 2; k < 5; ++k) {
+          worst_other = fmax(worst_other, fabs(amp_mirror[k] - amp[k]) / (amp_unit[k] * cond));
+        }
+      }
+    }
+    TEST_CHECK(num_speed_diff == 0);
+    TEST_MSG("eos %d: the speeds of %d mirror images differ", e, num_speed_diff);
+    TEST_CHECK(worst_acoustic <= 4.0 * DBL_EPSILON && worst_other <= 4.0 * DBL_EPSILON);
+    TEST_MSG(
+      "eos %d: amplitudes of the mirror image, acoustic %.2f, others %.2f of eps cond", e,
+      worst_acoustic / DBL_EPSILON, worst_other / DBL_EPSILON
+    );
+  }
+}
+
+// The Riemann variables of a jump at a state are the characteristic amplitudes of sr_euler_char_amp
+// at the eigensystem of the state, and riem_to_cons is the inverse, for each equation of state: to
+// round-off times the condition number of the eigenvectors, and for the amplitudes of two compiled
+// copies of the recovery also times that of the recovery, W^2 (1 + 1/Theta).
+void
+test_riem(void)
+{
+  const enum gkyl_wv_sr_euler_eos types[3] = {
+    WV_SR_EULER_EOS_IDEAL, WV_SR_EULER_EOS_RC, WV_SR_EULER_EOS_SYNGE
+  };
+  for (int e = 0; e < 3; ++e) {
+    struct gkyl_wv_eqn *eqn = gkyl_wv_sr_euler_inew(&(struct gkyl_wv_sr_euler_inp){
+      .eos = types[e],
+      .gas_gamma = 5.0 / 3.0,
+      .vdim = 3,
+    });
+    struct sr_euler_eos eos = sr_euler_eos_init(types[e], 5.0 / 3.0, 3);
+    uint64_t st = 43;
+    double worst_amp = 0.0, worst_back = 0.0;
+    for (int n = 0; n < 200; ++n) {
+      double q[5], q_unit[5], amp_unit[5], dq[5], w[5], w_ref[5], back[5];
+      eig_state(&eos, &st, n, 10.0, q);
+      struct sr_euler_eig eig;
+      sr_euler_eig_state(&eos, q, &eig);
+      double cond = eig_units(&eos, q, &eig, q_unit, amp_unit);
+      struct sr_euler_prim prim;
+      sr_euler_prim_vars(&eos, q, &prim);
+      double cond_prim = prim.w * prim.w * (1.0 + 1.0 / prim.theta);
+      for (int i = 0; i < 5; ++i) {
+        dq[i] = (2.0 * rnd(&st) - 1.0) * q_unit[i];
+      }
+      sr_euler_char_amp(&eig, dq, w_ref);
+      eqn->cons_to_riem(eqn, q, dq, w);
+      eqn->riem_to_cons(eqn, q, w, back);
+      for (int i = 0; i < 5; ++i) {
+        worst_amp = fmax(worst_amp, fabs(w[i] - w_ref[i]) / (amp_unit[i] * cond * cond_prim));
+        worst_back = fmax(worst_back, fabs(back[i] - dq[i]) / (q_unit[i] * cond));
+      }
+    }
+    TEST_CHECK(worst_amp <= 1.0e-12 && worst_back <= 1.0e-12);
+    TEST_MSG(
+      "equation of state %d: cons_to_riem - char_amp %.2e, riem_to_cons(cons_to_riem(dq)) - dq "
+      "%.2e in units of the conditioning",
+      e, worst_amp, worst_back
+    );
+    gkyl_wv_eqn_release(eqn);
+  }
+}
+
 TEST_LIST = {
   {"eos_values", test_eos_values},
   {"theta_of_eps", test_theta_of_eps},
@@ -434,5 +734,9 @@ TEST_LIST = {
   {"hllc_contact", test_hllc_contact},
   {"degenerate_bracket", test_degenerate_bracket},
   {"first_order_positivity", test_first_order_positivity},
+  {"eig_roundtrip", test_eig_roundtrip},
+  {"eig_eigenvectors", test_eig_eigenvectors},
+  {"eig_mirror", test_eig_mirror},
+  {"riem", test_riem},
   {NULL, NULL}
 };

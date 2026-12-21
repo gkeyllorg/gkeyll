@@ -1,12 +1,14 @@
 #include <gkyl_mhd_kernels.h> 
 GKYL_CU_DH void sr_mhd_vol_2x_ser_p1(const double *w, const double *dxv, const double *jacob_pos, 
-  const gkyl_mhd_inp *par, const double *fluid, double* GKYL_RESTRICT out) 
+  const gkyl_sr_mhd_inp *par, const double *prim, const double *fluid, double* GKYL_RESTRICT out) 
 { 
   // w[NDIM]:   Cell-center coordinates.
   // dxv[NDIM]: Cell spacing (computational).
   // jacob_pos: Position-map Jacobian per configuration direction (cdim blocks of 2 equal
   //            entries): the physical size of the cell in direction d is J_d dxv[d].
-  // par:       Equation of state, divergence scheme and speed c_h of the GLM correction.
+  // par:       Divergence scheme and speed c_h of the GLM correction.
+  // prim:      Primitive variables at the 4 interior Gauss-Legendre nodes (node order of
+  //            gkyl_dg_conf_nodal), in blocks [v_x, v_y, v_z, p, 1/W^2].
   // fluid:     [D, S_x, S_y, S_z, tau, B_x, B_y, B_z, psi], Fluid input state vector.
   // out:       Incremented output.
 
@@ -28,55 +30,13 @@ GKYL_CU_DH void sr_mhd_vol_2x_ser_p1(const double *w, const double *dxv, const d
   double fluxx[36]; 
   double fluxy[36]; 
   for (int q = 0; q < 4; ++q) { 
-    const double qq[9] = {qn[q], qn[4 + q], qn[8 + q], qn[12 + q], qn[16 + q], qn[20 + q], qn[24 + q], qn[28 + q], qn[32 + q]}; 
-    struct gkyl_sr_mhd_prim pq; 
-    gkyl_sr_mhd_frame_prim(&par->eos, qq, &pq); 
-    // Direction x along the normal: vector components in the order (x, y, z). 
-    const double qx[9] = {qn[q], qn[4 + q], qn[8 + q], qn[12 + q], qn[16 + q], qn[20 + q], qn[24 + q], qn[28 + q], qn[32 + q]}; 
-    double fx[9]; 
-    struct gkyl_sr_mhd_prim px = pq; 
-    px.u[0] = pq.u[0]; 
-    px.v[0] = pq.v[0]; 
-    px.b[0] = pq.b[0]; 
-    px.u[1] = pq.u[1]; 
-    px.v[1] = pq.v[1]; 
-    px.b[1] = pq.b[1]; 
-    px.u[2] = pq.u[2]; 
-    px.v[2] = pq.v[2]; 
-    px.b[2] = pq.b[2]; 
-    gkyl_sr_mhd_frame_flux(ch, qx, &px, fx); 
-    fluxx[q] = fx[0]; 
-    fluxx[4 + q] = fx[1]; 
-    fluxx[8 + q] = fx[2]; 
-    fluxx[12 + q] = fx[3]; 
-    fluxx[16 + q] = fx[4]; 
-    fluxx[20 + q] = fx[5]; 
-    fluxx[24 + q] = fx[6]; 
-    fluxx[28 + q] = fx[7]; 
-    fluxx[32 + q] = fx[8]; 
-    // Direction y along the normal: vector components in the order (y, z, x). 
-    const double qy[9] = {qn[q], qn[8 + q], qn[12 + q], qn[4 + q], qn[16 + q], qn[24 + q], qn[28 + q], qn[20 + q], qn[32 + q]}; 
-    double fy[9]; 
-    struct gkyl_sr_mhd_prim py = pq; 
-    py.u[0] = pq.u[1]; 
-    py.v[0] = pq.v[1]; 
-    py.b[0] = pq.b[1]; 
-    py.u[1] = pq.u[2]; 
-    py.v[1] = pq.v[2]; 
-    py.b[1] = pq.b[2]; 
-    py.u[2] = pq.u[0]; 
-    py.v[2] = pq.v[0]; 
-    py.b[2] = pq.b[0]; 
-    gkyl_sr_mhd_frame_flux(ch, qy, &py, fy); 
-    fluxy[q] = fy[0]; 
-    fluxy[8 + q] = fy[1]; 
-    fluxy[12 + q] = fy[2]; 
-    fluxy[4 + q] = fy[3]; 
-    fluxy[16 + q] = fy[4]; 
-    fluxy[24 + q] = fy[5]; 
-    fluxy[28 + q] = fy[6]; 
-    fluxy[20 + q] = fy[7]; 
-    fluxy[32 + q] = fy[8]; 
+    const double qv[9] = {qn[q], qn[4 + q], qn[8 + q], qn[12 + q], qn[16 + q], qn[20 + q], qn[24 + q], qn[28 + q], qn[32 + q]}; 
+    const double pv[5] = {prim[q], prim[4 + q], prim[8 + q], prim[12 + q], prim[16 + q]}; 
+    double f[9]; 
+    gkyl_sr_mhd_frame_node_flux(ch, 0, qv, pv, f); 
+    for (int m = 0; m < 9; ++m) fluxx[4*m + q] = f[m]; 
+    gkyl_sr_mhd_frame_node_flux(ch, 1, qv, pv, f); 
+    for (int m = 0; m < 9; ++m) fluxy[4*m + q] = f[m]; 
   } 
 
   double *outD = &out[0]; 

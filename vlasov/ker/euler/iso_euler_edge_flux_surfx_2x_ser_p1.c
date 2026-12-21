@@ -72,7 +72,7 @@ GKYL_CU_DH double iso_euler_edge_flux_surfx_2x_ser_p1(const gkyl_iso_euler_inp *
     } 
     gkyl_iso_euler_frame_rot_to_local(frame[i].tau1, frame[i].tau2, frame[i].norm, q[i], q_local); 
     gkyl_iso_euler_frame_rot_to_local(frame_ext[i].tau1, frame_ext[i].tau2, frame_ext[i].norm, q_ext[i], q_ext_local); 
-    double s = gkyl_iso_euler_frame_edge_numerical_flux(par->rp_type, par->vt, frame[i].lenr, edge_sign, edge_type, 
+    double s = gkyl_iso_euler_frame_edge_numerical_flux(par->waves, par->num_waves, par->vt, frame[i].lenr, edge_sign, edge_type, 
       q_local, q_ext_local, fhat_local); 
     rate = fmax(rate, rjac*s); 
     gkyl_gr_metric_point_recip_triple(frame[i].norm, frame[i].tau1, frame[i].tau2, conorm, cotau1, cotau2); 

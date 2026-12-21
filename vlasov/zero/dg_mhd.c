@@ -1,6 +1,6 @@
 #include <assert.h>
+#include <math.h>
 #include <stdlib.h>
-#include <string.h>
 
 #include <gkyl_alloc.h>
 #include <gkyl_alloc_flags_priv.h>
@@ -8,8 +8,6 @@
 #include <gkyl_dg_mhd_priv.h>
 #include <gkyl_util.h>
 #include <gkyl_wv_mhd.h>
-#include <gkyl_wv_sr_mhd.h>
-#include <gkyl_wv_sr_mhd_priv.h>
 
 void
 gkyl_dg_mhd_free(const struct gkyl_ref_count *ref)
@@ -30,7 +28,7 @@ void
 dg_mhd_setup(struct dg_mhd *mhd, const struct gkyl_dg_mhd_inp *inp)
 {
   const struct gkyl_wv_eqn *wv = inp->wv_eqn;
-  assert(wv->type == GKYL_EQN_MHD || wv->type == GKYL_EQN_SR_MHD);
+  assert(wv->type == GKYL_EQN_MHD);
   assert(inp->cbasis->poly_order == 1);
   assert(
     inp->cbasis->b_type == GKYL_BASIS_MODAL_SERENDIPITY ||
@@ -42,7 +40,6 @@ dg_mhd_setup(struct dg_mhd *mhd, const struct gkyl_dg_mhd_inp *inp)
   assert(divb == GKYL_MHD_DIVB_NONE || divb == GKYL_MHD_DIVB_GLM);
   int cdim = inp->cbasis->ndim;
 
-  mhd->kind = wv->type == GKYL_EQN_MHD ? DG_MHD_NEWTONIAN : DG_MHD_SR;
   mhd->eqn.num_equations = wv->num_equations;
   mhd->conf_range = *inp->conf_range;
   mhd->conf_flux_surf = gkyl_array_acquire(inp->conf_flux_surf);
@@ -51,18 +48,15 @@ dg_mhd_setup(struct dg_mhd *mhd, const struct gkyl_dg_mhd_inp *inp)
   mhd->jacob_pos = inp->pos_map->jacob_pos; // Borrowed; kept alive by the acquired pos_map.
   mhd->eqn.boundary_surf_term = 0;
   mhd->eqn.num_face_flux = mhd->eqn.num_equations * mhd->num_surf;
-  memset(&mhd->par, 0, sizeof(mhd->par));
-  mhd->par.divb = divb;
-  mhd->par.ch = gkyl_wv_mhd_glm_ch(wv);
-  if (mhd->kind == DG_MHD_NEWTONIAN) {
-    mhd->par.rp_type = gkyl_wv_mhd_rp_type(wv);
-    mhd->par.gas_gamma = gkyl_wv_mhd_gas_gamma(wv);
-    mhd->par.sqrt_mu0 = sqrt(gkyl_wv_mhd_mu0(wv));
-    mhd->par.rsqrt_mu0 = 1.0 / mhd->par.sqrt_mu0;
-  } else {
-    mhd->par.rp_type = gkyl_wv_sr_mhd_rp_type(wv);
-    mhd->par.eos = container_of(wv, struct wv_sr_mhd, eqn)->eos;
-  }
+  double sqrt_mu0 = sqrt(gkyl_wv_mhd_mu0(wv));
+  mhd->par = (gkyl_mhd_inp){
+    .rp_type = gkyl_wv_mhd_rp_type(wv),
+    .divb = divb,
+    .gas_gamma = gkyl_wv_mhd_gas_gamma(wv),
+    .ch = gkyl_wv_mhd_glm_ch(wv),
+    .sqrt_mu0 = sqrt_mu0,
+    .rsqrt_mu0 = 1.0 / sqrt_mu0,
+  };
   mhd->geom = gkyl_wave_geom_acquire(inp->geom);
   mhd->eqn.ref_count = gkyl_ref_count_init(gkyl_dg_mhd_free);
 }

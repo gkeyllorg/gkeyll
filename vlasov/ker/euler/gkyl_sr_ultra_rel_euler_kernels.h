@@ -5,7 +5,10 @@
 #include <gkyl_wv_sr_ultra_rel_euler_priv.h> 
 #include <gkyl_util.h> 
 EXTERN_C_BEG 
-typedef struct { enum gkyl_wv_sr_ultra_rel_euler_rp rp_type; double gas_gamma; } gkyl_sr_ultra_rel_euler_inp; 
+// Parameters of the fluxes: the Riemann solver, the adiabatic index, and the numerical flux 
+// function of the solver (sr_ultra_rel_euler_numerical_flux_func; set where the struct lives, 
+// host or device). 
+typedef struct { enum gkyl_wv_sr_ultra_rel_euler_rp rp_type; double gas_gamma; sr_ultra_rel_euler_numerical_flux_t numerical_flux; } gkyl_sr_ultra_rel_euler_inp; 
 
 GKYL_CU_DH void sr_ultra_rel_euler_vol_1x_ser_p1(const double *w, const double *dxv, const double *jacob_pos, const double *prim, const double *fluid, double* GKYL_RESTRICT out); 
 GKYL_CU_DH double sr_ultra_rel_euler_flux_surfx_1x_ser_p1(const gkyl_sr_ultra_rel_euler_inp *par, const double *dx, const double *jacob_pos_l, const double *jacob_pos_r, const struct gkyl_wave_cell_geom *geom, const double *fluid_l, const double *fluid_r, double* GKYL_RESTRICT flux); 

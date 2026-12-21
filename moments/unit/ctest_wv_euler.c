@@ -1,5 +1,6 @@
 #include <gkyl_util.h>
 #include <acutest.h>
+#include <gkyl_euler_frame.h>
 #include <gkyl_wv_euler.h>
 #include <gkyl_wv_euler_priv.h>
 
@@ -64,13 +65,20 @@ test_euler_basic_ho()
       TEST_CHECK(q[m] == q_g[m]);
     }
 
-    // check Riemann transform
-    double w1[5], q1[5];
-    euler->cons_to_riem(euler, q_local, q_local, w1);
-    euler->riem_to_cons(euler, q_local, w1, q1);
+    // check Riemann transform at a state with a sound speed: the characteristic amplitudes of
+    // gkyl_euler_frame_char_amp, and back
+    double q_gas[5], q_gas_local[5], w1[5], w_ref[5], q1[5];
+    calcq(gas_gamma, (double[5]){rho, u, v, w, 1.5}, q_gas);
+    gkyl_wv_eqn_rotate_to_local(euler, tau1[d], tau2[d], norm[d], q_gas, q_gas_local);
+    struct gkyl_euler_frame_eig eig;
+    gkyl_euler_frame_eig_state(gas_gamma, q_gas_local, &eig);
+    gkyl_euler_frame_char_amp(&eig, q_local, w_ref);
+    euler->cons_to_riem(euler, q_gas_local, q_local, w1);
+    euler->riem_to_cons(euler, q_gas_local, w1, q1);
 
     for (int m = 0; m < 5; ++m) {
-      TEST_CHECK(gkyl_compare_double(q_local[m], q1[m], 1e-14));
+      TEST_CHECK(gkyl_compare_double(w_ref[m], w1[m], 1e-14));
+      TEST_CHECK(fabs(q_local[m] - q1[m]) < 1e-14);
     }
   }
 

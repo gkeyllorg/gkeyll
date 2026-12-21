@@ -132,48 +132,27 @@ gr_ultra_rel_euler_lax_waves(
 }
 
 /**
- * Numerical flux through a face of a Riemann solver between two states in the
- * orthonormal frame of the face (x along the normal), in the coordinates of the spacetime:
- * lenr f(q_l) - shift q_l + sum_k min(lenr s_k - shift, 0) W_k, with the waves W_k and speeds s_k
- * of the solver in the frame (HLLC, HLL or Roe), or of the Lax flux in the curved coordinates. The
- * primitive variables of each state are recovered once. With lenr = 1 and shift = 0 the HLLC, HLL
- * and Roe fluxes are those of sr_ultra_rel_euler_numerical_flux.
+ * Numerical flux through a face in the coordinates of the spacetime from the waves and speeds (in
+ * the frame of the face) of a Riemann solver: lenr f(q_l) - shift q_l +
+ * sum_k min(lenr s_k - shift, 0) W_k.
  *
- * @param rp_type Riemann solver.
- * @param gas_gamma Adiabatic index.
+ * @param nwaves Number of waves.
+ * @param waves Waves in the frame (4 components each).
+ * @param s Their speeds in the frame.
  * @param ql Left state in the frame of the face.
- * @param qr Right state in the frame of the face.
+ * @param fl Its flux in the frame.
  * @param lenr lenr of the face, lapse times the length of the covector of the face.
  * @param shift_n Shift through the face.
  * @param flux On output, the numerical flux in the frame.
  * @return Largest absolute wave speed through the face, |lenr s_k - shift|.
  */
 GKYL_CU_DH static inline double
-gr_ultra_rel_euler_numerical_flux(
-  enum gkyl_wv_gr_ultra_rel_euler_rp rp_type, double gas_gamma, const double *ql, const double *qr,
-  double lenr, double shift_n, double *flux
+gr_ultra_rel_euler_waves_flux(
+  int nwaves, const double *waves, const double *s, const double *ql, const double *fl, double lenr,
+  double shift_n, double *flux
 )
 {
-  struct sr_ultra_rel_euler_prim pl, pr;
-  double fl[4], fr[4], lam[4], waves[12], s[3], amdq[4];
-  sr_ultra_rel_euler_riemann_sides(gas_gamma, ql, qr, &pl, &pr, fl, fr, lam);
-  int nwaves = 2;
-  switch (rp_type) {
-    case WV_GR_ULTRA_REL_EULER_RP_HLLC:
-      sr_ultra_rel_euler_hllc_waves(ql, qr, &pl, &pr, fl, fr, lam, waves, s);
-      nwaves = 3;
-      break;
-    case WV_GR_ULTRA_REL_EULER_RP_ROE:
-      sr_ultra_rel_euler_roe_waves(gas_gamma, ql, qr, &pl, &pr, waves, s);
-      nwaves = 3;
-      break;
-    case WV_GR_ULTRA_REL_EULER_RP_HLL:
-      sr_ultra_rel_euler_hll_waves(ql, qr, fl, fr, lam, waves, s);
-      break;
-    case WV_GR_ULTRA_REL_EULER_RP_LAX:
-      gr_ultra_rel_euler_lax_waves(ql, qr, fl, fr, lam, lenr, shift_n, waves, s);
-      break;
-  }
+  double amdq[4];
   double smax = 0.0;
   for (int i = 0; i < 4; ++i) {
     amdq[i] = 0.0;
@@ -190,6 +169,74 @@ gr_ultra_rel_euler_numerical_flux(
     flux[i] = lenr * fl[i] - shift_n * ql[i] + amdq[i];
   }
   return smax;
+}
+
+// Numerical flux through a face of a Riemann solver between two states in the orthonormal frame of
+// the face (x along the normal), in the coordinates of the spacetime, the type of the functions
+// gr_ultra_rel_euler_numerical_flux_<solver>: the adiabatic index, the two states in the frame of the face, lenr of
+// the face (lapse times the length of its covector), the shift through the face, and on output
+// the numerical flux in the frame (gr_ultra_rel_euler_waves_flux), with the waves and speeds of the solver in
+// the frame (HLLC or HLL), or of the Lax flux in the curved coordinates. Returns the largest
+// absolute wave speed through the face, |lenr s_k - shift|. The primitive variables of each state
+// are recovered once. With lenr = 1 and shift = 0 the HLLC and HLL fluxes are those of
+// sr_ultra_rel_euler_numerical_flux_t.
+typedef double (*gr_ultra_rel_euler_numerical_flux_t)(
+  double gas_gamma, const double *ql, const double *qr, double lenr, double shift_n, double *flux
+);
+
+GKYL_CU_DH static inline double
+gr_ultra_rel_euler_numerical_flux_hllc(
+  double gas_gamma, const double *ql, const double *qr, double lenr, double shift_n, double *flux
+)
+{
+  struct sr_ultra_rel_euler_prim pl, pr;
+  double fl[4], fr[4], lam[4], waves[12], s[3];
+  sr_ultra_rel_euler_riemann_sides(gas_gamma, ql, qr, &pl, &pr, fl, fr, lam);
+  sr_ultra_rel_euler_hllc_waves(ql, qr, &pl, &pr, fl, fr, lam, waves, s);
+  return gr_ultra_rel_euler_waves_flux(3, waves, s, ql, fl, lenr, shift_n, flux);
+}
+
+GKYL_CU_DH static inline double
+gr_ultra_rel_euler_numerical_flux_hll(
+  double gas_gamma, const double *ql, const double *qr, double lenr, double shift_n, double *flux
+)
+{
+  struct sr_ultra_rel_euler_prim pl, pr;
+  double fl[4], fr[4], lam[4], waves[12], s[3];
+  sr_ultra_rel_euler_riemann_sides(gas_gamma, ql, qr, &pl, &pr, fl, fr, lam);
+  sr_ultra_rel_euler_hll_waves(ql, qr, fl, fr, lam, waves, s);
+  return gr_ultra_rel_euler_waves_flux(2, waves, s, ql, fl, lenr, shift_n, flux);
+}
+
+GKYL_CU_DH static inline double
+gr_ultra_rel_euler_numerical_flux_lax(
+  double gas_gamma, const double *ql, const double *qr, double lenr, double shift_n, double *flux
+)
+{
+  struct sr_ultra_rel_euler_prim pl, pr;
+  double fl[4], fr[4], lam[4], waves[12], s[3];
+  sr_ultra_rel_euler_riemann_sides(gas_gamma, ql, qr, &pl, &pr, fl, fr, lam);
+  gr_ultra_rel_euler_lax_waves(ql, qr, fl, fr, lam, lenr, shift_n, waves, s);
+  return gr_ultra_rel_euler_waves_flux(2, waves, s, ql, fl, lenr, shift_n, flux);
+}
+
+/**
+ * Numerical flux function of a Riemann solver (gr_ultra_rel_euler_numerical_flux_<solver>).
+ *
+ * @param rp_type Riemann solver.
+ * @return Its numerical flux function.
+ */
+GKYL_CU_DH static inline gr_ultra_rel_euler_numerical_flux_t
+gr_ultra_rel_euler_numerical_flux_func(enum gkyl_wv_gr_ultra_rel_euler_rp rp_type)
+{
+  switch (rp_type) {
+    case WV_GR_ULTRA_REL_EULER_RP_HLL:
+      return gr_ultra_rel_euler_numerical_flux_hll;
+    case WV_GR_ULTRA_REL_EULER_RP_LAX:
+      return gr_ultra_rel_euler_numerical_flux_lax;
+    default:
+      return gr_ultra_rel_euler_numerical_flux_hllc;
+  }
 }
 
 /**
@@ -236,7 +283,7 @@ gr_ultra_rel_euler_wall_image(
  * through the face at rest in the coordinates, the flux lenr f - shift q is lenr p_w for the
  * normal momentum, shift_n p_w for the energy and zero for the tangential momentum.
  *
- * @param rp_type Riemann solver.
+ * @param numerical_flux Numerical flux function of the Riemann solver.
  * @param gas_gamma Adiabatic index.
  * @param lenr lenr of the face, above |shift_n|.
  * @param shift_n Shift through the face.
@@ -249,7 +296,7 @@ gr_ultra_rel_euler_wall_image(
  */
 GKYL_CU_DH static inline double
 gr_ultra_rel_euler_wall_numerical_flux(
-  enum gkyl_wv_gr_ultra_rel_euler_rp rp_type, double gas_gamma, double lenr, double shift_n,
+  gr_ultra_rel_euler_numerical_flux_t numerical_flux, double gas_gamma, double lenr, double shift_n,
   int edge_sign, const double *q, double *flux
 )
 {
@@ -267,7 +314,7 @@ gr_ultra_rel_euler_wall_numerical_flux(
   const double *ql = edge_sign < 0 ? qm : qw;
   const double *qr = edge_sign < 0 ? qw : qm;
   double fw[4];
-  double s = fmin(gr_ultra_rel_euler_numerical_flux(rp_type, gas_gamma, ql, qr, 1.0, 0.0, fw), 1.0);
+  double s = fmin(numerical_flux(gas_gamma, ql, qr, 1.0, 0.0, fw), 1.0);
 
   flux[0] = shift_n * fw[1];
   flux[1] = lenr * fw[1];
@@ -279,9 +326,9 @@ gr_ultra_rel_euler_wall_numerical_flux(
 /**
  * Numerical flux through a face on an edge of a domain: that of a wall
  * (gr_ultra_rel_euler_wall_numerical_flux) or that between the state and an exterior state
- * (gr_ultra_rel_euler_numerical_flux).
+ * (gr_ultra_rel_euler_numerical_flux_t).
  *
- * @param rp_type Riemann solver.
+ * @param numerical_flux Numerical flux function of the Riemann solver.
  * @param gas_gamma Adiabatic index.
  * @param lenr lenr of the face.
  * @param shift_n Shift through the face.
@@ -295,18 +342,18 @@ gr_ultra_rel_euler_wall_numerical_flux(
  */
 GKYL_CU_DH static inline double
 gr_ultra_rel_euler_edge_numerical_flux(
-  enum gkyl_wv_gr_ultra_rel_euler_rp rp_type, double gas_gamma, double lenr, double shift_n,
+  gr_ultra_rel_euler_numerical_flux_t numerical_flux, double gas_gamma, double lenr, double shift_n,
   int edge_sign, int is_wall, const double *q, const double *q_ext, double *flux
 )
 {
   if (is_wall) {
     return gr_ultra_rel_euler_wall_numerical_flux(
-      rp_type, gas_gamma, lenr, shift_n, edge_sign, q, flux
+      numerical_flux, gas_gamma, lenr, shift_n, edge_sign, q, flux
     );
   }
   const double *ql = edge_sign < 0 ? q_ext : q;
   const double *qr = edge_sign < 0 ? q : q_ext;
-  return gr_ultra_rel_euler_numerical_flux(rp_type, gas_gamma, ql, qr, lenr, shift_n, flux);
+  return numerical_flux(gas_gamma, ql, qr, lenr, shift_n, flux);
 }
 
 /**
@@ -458,16 +505,6 @@ gr_ultra_rel_euler_face_waves_hllc(
 )
 {
   sr_ultra_rel_euler_hllc_waves(rp->ql, rp->qr, &rp->pl, &rp->pr, rp->fl, rp->fr, rp->lam, waves, s);
-}
-
-// The three waves of Roe in the frame.
-GKYL_CU_DH static void
-gr_ultra_rel_euler_face_waves_roe(
-  const struct gr_ultra_rel_euler_riemann *rp, double lenr, double shift_n, int num_waves,
-  double *waves, double *s
-)
-{
-  sr_ultra_rel_euler_roe_waves(rp->gas_gamma, rp->ql, rp->qr, &rp->pl, &rp->pr, waves, s);
 }
 
 // Waves and speeds of the face between ql and qr in the frame of the face: those of the solver of
@@ -731,10 +768,6 @@ gr_ultra_rel_euler_set_funcs(
       gr_ultra_rel_euler->face_waves_func = gr_ultra_rel_euler_face_waves_hllc;
       break;
 
-    case WV_GR_ULTRA_REL_EULER_RP_ROE:
-      gr_ultra_rel_euler->face_waves_func = gr_ultra_rel_euler_face_waves_roe;
-      break;
-
     case WV_GR_ULTRA_REL_EULER_RP_HLL:
       gr_ultra_rel_euler->face_waves_func = gr_ultra_rel_euler_face_waves_hll;
       break;
@@ -768,7 +801,7 @@ gr_ultra_rel_euler_set_funcs(
 
   eqn->set_face_geom_func = gr_ultra_rel_euler_set_face_geom;
   eqn->flux_func = gr_ultra_rel_euler_flux;
-  // The waves of the Lax flux are limited jointly; those of HLLC, HLL and Roe one by one.
+  // The waves of the Lax flux are limited jointly; those of HLLC and HLL one by one.
   eqn->lax_limiter_func = rp_type == WV_GR_ULTRA_REL_EULER_RP_LAX ? gr_ultra_rel_euler_lax_limiter :
                                                                     0;
   eqn->limiter_weights_func = 0;

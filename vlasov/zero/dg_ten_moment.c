@@ -45,8 +45,7 @@ dg_ten_moment_setup(struct dg_ten_moment *tm, const struct gkyl_dg_ten_moment_in
   tm->jacob_pos = inp->pos_map->jacob_pos; // Borrowed; kept alive by the acquired pos_map.
   tm->eqn.boundary_surf_term = 0;
   tm->eqn.num_face_flux = tm->eqn.num_equations * tm->num_surf;
-  memset(&tm->par, 0, sizeof(tm->par));
-  tm->par.rp_type = gkyl_wv_ten_moment_rp_type(wv);
+  tm->par = (gkyl_ten_moment_inp){.rp_type = gkyl_wv_ten_moment_rp_type(wv)};
   tm->geom = gkyl_wave_geom_acquire(inp->geom);
   tm->eqn.ref_count = gkyl_ref_count_init(gkyl_dg_ten_moment_free);
 }

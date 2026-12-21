@@ -476,39 +476,54 @@ gkyl_maxwell_frame_roe_flux(
   return gkyl_maxwell_frame_max_speed(lenr, shift, c_phi, c_psi);
 }
 
-/**
- * Flux through the face, in the frame, of a Riemann solver: the Lax flux
- * (gkyl_maxwell_frame_lax_flux) or the Roe flux (gkyl_maxwell_frame_roe_flux).
- *
- * @param rp_type Riemann solver (GKYL_MAXWELL_FRAME_RP_ROE or GKYL_MAXWELL_FRAME_RP_LAX).
- * @param tau Fraction of the dissipation in the Roe flux (unused by the Lax flux).
- * @param lenr lenr of the frame.
- * @param shift Shift of the frame (3 components).
- * @param c_phi Speed of the electric correction potential through the face.
- * @param c_psi Speed of the magnetic correction potential through the face.
- * @param ql Left state in the frame.
- * @param qr Right state in the frame.
- * @param flux On output, the flux in the frame.
- * @return Largest absolute wave speed.
- */
+// Flux through the face, in the frame, of a Riemann solver, the type of the functions
+// gkyl_maxwell_frame_numerical_flux_<solver>: the fraction tau of the dissipation in the Roe flux
+// (unused by the Lax flux), lenr and the shift (3 components) of the frame, the speeds of the
+// electric and magnetic correction potentials through the face, the two states in the frame, and
+// on output the flux in the frame. Returns the largest absolute wave speed.
+typedef double (*gkyl_maxwell_frame_numerical_flux_t)(
+  double tau, double lenr, const double *shift, double c_phi, double c_psi, const double *ql,
+  const double *qr, double *flux
+);
+
 GKYL_CU_DH static inline double
-gkyl_maxwell_frame_numerical_flux(
-  enum gkyl_maxwell_frame_rp rp_type, double tau, double lenr, const double *shift, double c_phi,
-  double c_psi, const double *ql, const double *qr, double *flux
+gkyl_maxwell_frame_numerical_flux_roe(
+  double tau, double lenr, const double *shift, double c_phi, double c_psi, const double *ql,
+  const double *qr, double *flux
 )
 {
-  return rp_type == GKYL_MAXWELL_FRAME_RP_LAX ?
-           gkyl_maxwell_frame_lax_flux(lenr, shift, c_phi, c_psi, ql, qr, flux) :
-           gkyl_maxwell_frame_roe_flux(lenr, shift, c_phi, c_psi, tau, ql, qr, flux);
+  return gkyl_maxwell_frame_roe_flux(lenr, shift, c_phi, c_psi, tau, ql, qr, flux);
+}
+
+GKYL_CU_DH static inline double
+gkyl_maxwell_frame_numerical_flux_lax(
+  double tau, double lenr, const double *shift, double c_phi, double c_psi, const double *ql,
+  const double *qr, double *flux
+)
+{
+  return gkyl_maxwell_frame_lax_flux(lenr, shift, c_phi, c_psi, ql, qr, flux);
+}
+
+/**
+ * Numerical flux function of a Riemann solver (gkyl_maxwell_frame_numerical_flux_<solver>).
+ *
+ * @param rp_type Riemann solver (GKYL_MAXWELL_FRAME_RP_ROE or GKYL_MAXWELL_FRAME_RP_LAX).
+ * @return Its numerical flux function.
+ */
+GKYL_CU_DH static inline gkyl_maxwell_frame_numerical_flux_t
+gkyl_maxwell_frame_numerical_flux_func(enum gkyl_maxwell_frame_rp rp_type)
+{
+  return rp_type == GKYL_MAXWELL_FRAME_RP_LAX ? gkyl_maxwell_frame_numerical_flux_lax :
+                                                gkyl_maxwell_frame_numerical_flux_roe;
 }
 
 /**
  * Flux through a face of two states in coordinates, along the coordinate direction of the face,
  * with the speed of light c, F(q) = c S^-1 G(S q) (see above): the scaled states S q go to the
- * frame of the face, the Riemann solver gives the flux G there (gkyl_maxwell_frame_numerical_flux),
+ * frame of the face, the Riemann solver gives the flux G there (gkyl_maxwell_frame_numerical_flux_t),
  * and the flux goes back to the coordinates, where c S^-1 multiplies it.
  *
- * @param rp_type Riemann solver (GKYL_MAXWELL_FRAME_RP_ROE or GKYL_MAXWELL_FRAME_RP_LAX).
+ * @param numerical_flux Numerical flux function of the Riemann solver.
  * @param tau Fraction of the dissipation in the Roe flux (unused by the Lax flux).
  * @param c Speed of light.
  * @param face Prepared face (gkyl_maxwell_frame_face_init).
@@ -519,7 +534,7 @@ gkyl_maxwell_frame_numerical_flux(
  */
 GKYL_CU_DH static inline double
 gkyl_maxwell_frame_face_flux(
-  enum gkyl_maxwell_frame_rp rp_type, double tau, double c,
+  gkyl_maxwell_frame_numerical_flux_t numerical_flux, double tau, double c,
   const struct gkyl_maxwell_frame_face *face, const double *GKYL_RESTRICT ql,
   const double *GKYL_RESTRICT qr, double *GKYL_RESTRICT flux
 )
@@ -534,8 +549,8 @@ gkyl_maxwell_frame_face_flux(
   double ql_local[8], qr_local[8], flux_local[8], flux_s[8];
   gkyl_maxwell_frame_rot_to_local_recip(face->conorm, face->cotau1, face->cotau2, ql_s, ql_local);
   gkyl_maxwell_frame_rot_to_local_recip(face->conorm, face->cotau1, face->cotau2, qr_s, qr_local);
-  double smax = gkyl_maxwell_frame_numerical_flux(
-    rp_type, tau, face->lenr, face->shift, face->c_phi, face->c_psi, ql_local, qr_local, flux_local
+  double smax = numerical_flux(
+    tau, face->lenr, face->shift, face->c_phi, face->c_psi, ql_local, qr_local, flux_local
   );
   gkyl_maxwell_frame_rot_to_global(face->tau1, face->tau2, face->norm, flux_local, flux_s);
   for (int i = 0; i < 8; ++i) {
@@ -551,7 +566,7 @@ gkyl_maxwell_frame_face_flux(
  * psi]). A perfect electrical conductor has the signs (1, -1, -1, -1, 1, 1, -1, 1) and a symmetry
  * plane (-1, 1, 1, 1, -1, -1, -1, 1).
  *
- * @param rp_type Riemann solver (GKYL_MAXWELL_FRAME_RP_ROE or GKYL_MAXWELL_FRAME_RP_LAX).
+ * @param numerical_flux Numerical flux function of the Riemann solver.
  * @param tau Fraction of the dissipation in the Roe flux (unused by the Lax flux).
  * @param c Speed of light.
  * @param face Prepared face (gkyl_maxwell_frame_face_init).
@@ -564,7 +579,7 @@ gkyl_maxwell_frame_face_flux(
  */
 GKYL_CU_DH static inline double
 gkyl_maxwell_frame_face_wall_flux(
-  enum gkyl_maxwell_frame_rp rp_type, double tau, double c,
+  gkyl_maxwell_frame_numerical_flux_t numerical_flux, double tau, double c,
   const struct gkyl_maxwell_frame_face *face, const double *sign, int edge_sign,
   const double *GKYL_RESTRICT q, double *GKYL_RESTRICT flux
 )
@@ -582,9 +597,8 @@ gkyl_maxwell_frame_face_wall_flux(
   }
   const double *ql = edge_sign < 0 ? q_refl : q_local;
   const double *qr = edge_sign < 0 ? q_local : q_refl;
-  double smax = gkyl_maxwell_frame_numerical_flux(
-    rp_type, tau, face->lenr, face->shift, face->c_phi, face->c_psi, ql, qr, flux_local
-  );
+  double smax =
+    numerical_flux(tau, face->lenr, face->shift, face->c_phi, face->c_psi, ql, qr, flux_local);
   gkyl_maxwell_frame_rot_to_global(face->tau1, face->tau2, face->norm, flux_local, flux_s);
   for (int i = 0; i < 8; ++i) {
     flux[i] = c_s_inv[i] * flux_s[i];

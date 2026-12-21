@@ -19,6 +19,7 @@ gkyl_dg_gr_mhd_free(const struct gkyl_ref_count *ref)
   gkyl_array_release(gr_mhd->node_geom);
   gkyl_array_release(gr_mhd->vol_map);
   gkyl_array_release(gr_mhd->press_fac);
+  gkyl_array_release(gr_mhd->prim);
   gkyl_array_release(gr_mhd->conf_flux_surf);
   if (gkyl_dg_eqn_is_cu_dev(base)) {
     // free inner on_dev object
@@ -37,7 +38,7 @@ dg_gr_mhd_setup(struct dg_gr_mhd *gr_mhd, const struct gkyl_dg_gr_mhd_inp *inp)
     inp->cbasis->b_type == GKYL_BASIS_MODAL_SERENDIPITY ||
     inp->cbasis->b_type == GKYL_BASIS_MODAL_TENSOR
   );
-  assert(inp->conf_flux_surf);
+  assert(inp->prim && inp->conf_flux_surf);
   enum gkyl_wv_mhd_div_constraint divb = gkyl_wv_mhd_divergence_constraint(wv);
   // The eight-wave scheme is a finite-volume scheme (its source is that of the jumps of B_n).
   assert(divb == GKYL_MHD_DIVB_NONE || divb == GKYL_MHD_DIVB_GLM);
@@ -51,6 +52,7 @@ dg_gr_mhd_setup(struct dg_gr_mhd *gr_mhd, const struct gkyl_dg_gr_mhd_inp *inp)
 
   gr_mhd->eqn.num_equations = wv->num_equations;
   gr_mhd->conf_range = *inp->conf_range;
+  gr_mhd->prim = gkyl_array_acquire(inp->prim);
   gr_mhd->conf_flux_surf = gkyl_array_acquire(inp->conf_flux_surf);
   gr_mhd->num_surf = cdim == 1 ? 1 : inp->cbasis->num_basis / 2;
   gr_mhd->eqn.boundary_surf_term = 0;
@@ -76,13 +78,13 @@ dg_gr_mhd_setup(struct dg_gr_mhd *gr_mhd, const struct gkyl_dg_gr_mhd_inp *inp)
     inp->excision_bc == GKYL_DG_FLUID_FLUX_BC_REFLECT
   );
   gr_mhd->excision_bc = inp->excision_bc;
-  // The parameters of the SR MHD solver of the object (its base).
   const struct wv_gr_mhd *wv_gr_mhd = container_of(wv, struct wv_gr_mhd, sr.eqn);
-  memset(&gr_mhd->par, 0, sizeof(gr_mhd->par));
-  gr_mhd->par.rp_type = wv_gr_mhd->sr.rp_type;
-  gr_mhd->par.divb = divb;
-  gr_mhd->par.eos = wv_gr_mhd->sr.eos;
-  gr_mhd->par.ch = gkyl_wv_mhd_glm_ch(wv);
+  gr_mhd->par = (gkyl_gr_mhd_inp){
+    .rp_type = wv_gr_mhd->rp_type,
+    .divb = divb,
+    .eos = wv_gr_mhd->sr.eos,
+    .ch = gkyl_wv_mhd_glm_ch(wv),
+  };
   gr_mhd->eqn.ref_count = gkyl_ref_count_init(gkyl_dg_gr_mhd_free);
 }
 

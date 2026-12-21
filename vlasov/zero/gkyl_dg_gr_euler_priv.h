@@ -399,6 +399,11 @@ GKYL_CU_D static void
 dg_gr_euler_set_kernels(struct dg_gr_euler *gr_euler)
 {
   int cdim = gr_euler->cdim, sys = gr_euler->sys;
+  // Riemann solver of the fluxes of each system.
+  gr_euler->par.numerical_flux = gr_euler_numerical_flux_func(gr_euler->par.rp_type);
+  gr_euler->ultra_rel_par.numerical_flux =
+    gr_ultra_rel_euler_numerical_flux_func(gr_euler->ultra_rel_par.rp_type);
+
   gr_euler->vol = dg_gr_euler_vol_kernels[sys].kernels[cdim - 1];
   for (int d = 0; d < 3; ++d) {
     gr_euler->surf[d] = 0;

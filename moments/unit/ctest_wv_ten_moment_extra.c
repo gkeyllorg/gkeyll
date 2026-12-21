@@ -152,7 +152,8 @@ test_ten_moment_rotate_roundtrip()
   gkyl_wv_eqn_release(eqn);
 }
 
-// Riemann round-trip recovers conserved state (identity transform).
+// Riemann round-trip (the characteristic amplitudes at another state, and back) recovers the
+// conserved state.
 void
 test_ten_moment_riem_roundtrip()
 {

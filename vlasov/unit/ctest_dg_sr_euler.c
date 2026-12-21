@@ -167,7 +167,7 @@ face_flux(
   double ql_loc[5], qr_loc[5], flux_loc[5];
   sr_euler_frame_rot_to_local(g->tau1[dir], g->tau2[dir], g->norm[dir], ql, ql_loc);
   sr_euler_frame_rot_to_local(g->tau1[dir], g->tau2[dir], g->norm[dir], qr, qr_loc);
-  double amax = sr_euler_numerical_flux(par->rp_type, &par->eos, ql_loc, qr_loc, flux_loc);
+  double amax = sr_euler_numerical_flux_func(par->rp_type)(&par->eos, ql_loc, qr_loc, flux_loc);
   for (int m = 0; m < 5; ++m) {
     flux_loc[m] *= g->lenr[dir];
   }
@@ -189,6 +189,7 @@ test_surf(int cdim, enum gkyl_wv_sr_euler_rp rp_type)
   gkyl_sr_euler_inp par = {
     .rp_type = rp_type,
     .eos = container_of(et.wv, struct wv_sr_euler, eqn)->eos,
+    .numerical_flux = sr_euler_numerical_flux_func(rp_type),
   };
   int nb = et.basis.num_basis;
   int nsurf = 1 << (cdim - 1);

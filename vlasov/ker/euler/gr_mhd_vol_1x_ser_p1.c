@@ -1,9 +1,9 @@
 #include <gkyl_gr_mhd_kernels.h> 
-GKYL_CU_DH void gr_mhd_vol_1x_ser_p1(const gkyl_mhd_inp *par, const double *dxv, 
+GKYL_CU_DH void gr_mhd_vol_1x_ser_p1(const gkyl_gr_mhd_inp *par, const double *dxv, 
   const struct gkyl_gr_node_geom *geom, const struct gkyl_dg_map_vol *map, const double *press_fac, 
-  const double *fluid, double* GKYL_RESTRICT out) 
+  const double *prim, const double *fluid, double* GKYL_RESTRICT out) 
 { 
-  // par:       Equation of state, divergence scheme and speed c_h of the GLM correction.
+  // par:       Divergence scheme and speed c_h of the GLM correction.
   // dxv[NDIM]: Cell spacing (computational).
   // geom:      Metric, its gradient and an orthonormal frame at the 2 volume Gauss-Legendre
   //            nodes (node order of gkyl_dg_conf_nodal).
@@ -12,6 +12,8 @@ GKYL_CU_DH void gr_mhd_vol_1x_ser_p1(const gkyl_mhd_inp *par, const double *dxv,
   // press_fac: At each node, 3 values: for each momentum component, rjac times the weak
   //            divergence of alpha J e^a_i (nodes of the fluxes of the solve) minus
   //            d_i (alpha sqrt(gamma)) / sqrt(gamma) at the node.
+  // prim:      Primitive variables at the same nodes, in blocks
+  //            [v^x, v^y, v^z, p/rjac, cs^2, 1/W^2].
   // fluid:     J [D, S_x, S_y, S_z, tau, B^x, B^y, B^z, psi], Fluid input state vector (momentum with
   //            the index down, field with the index up, in the basis of the chart).
   // out:       Incremented output.
@@ -33,14 +35,39 @@ GKYL_CU_DH void gr_mhd_vol_1x_ser_p1(const gkyl_mhd_inp *par, const double *dxv,
   double fluxx[18]; 
   double src[18]; 
   for (int q = 0; q < 2; ++q) { 
+    const struct gkyl_gr_metric_point *mp = &geom[q].metric; 
+    const struct gkyl_gr_face_frame *fr = &geom[q].frame; 
     const double qv[9] = {qn[q], qn[2 + q], qn[4 + q], qn[6 + q], qn[8 + q], qn[10 + q], qn[12 + q], qn[14 + q], qn[16 + q]}; 
-    double f[9], s[9]; 
-    gr_mhd_node_terms(&par->eos, ch, 1, &geom[q].metric, &geom[q].frame, map[q].rjac, 
-      (const double (*)[3])map[q].jac_dual, &press_fac[3*q], qv, f, s); 
-    for (int c = 0; c < 9; ++c) { 
-      fluxx[2*c + q] = f[c]; 
-      src[2*c + q] = s[c]; 
-    } 
+    const double pv[6] = {prim[q], prim[2 + q], prim[4 + q], prim[6 + q], prim[8 + q], prim[10 + q]}; 
+    struct gr_mhd_node_field fld; 
+    gr_mhd_node_field_init(mp, fr->norm, fr->tau1, fr->tau2, map[q].rjac, qv, pv, &fld); 
+
+    // Geometric source: the momentum, the energy, the field and psi. 
+    double s[9]; 
+    gr_mhd_source_node_rate(ch, mp, map[q].rjac, qv, pv, &fld, s); 
+    const double pstar = fld.pstar/map[q].rjac; 
+    src[q] = s[0]; 
+    src[2 + q] = s[1] + pstar*press_fac[3*q + 0]; 
+    src[4 + q] = s[2] + pstar*press_fac[3*q + 1]; 
+    src[6 + q] = s[3] + pstar*press_fac[3*q + 2]; 
+    src[8 + q] = s[4]; 
+    src[10 + q] = s[5]; 
+    src[12 + q] = s[6]; 
+    src[14 + q] = s[7]; 
+    src[16 + q] = s[8]; 
+
+    double f[9]; 
+    // Direction x of the grid: rjac J e^x_i (alpha f^i - beta^i q). 
+    gr_mhd_node_flux(ch, mp->lapse, mp->shift, map[q].rjac, map[q].jac_dual[0], qv, pv, &fld, f); 
+    fluxx[q] = f[0]; 
+    fluxx[2 + q] = f[1]; 
+    fluxx[4 + q] = f[2]; 
+    fluxx[6 + q] = f[3]; 
+    fluxx[8 + q] = f[4]; 
+    fluxx[10 + q] = f[5]; 
+    fluxx[12 + q] = f[6]; 
+    fluxx[14 + q] = f[7]; 
+    fluxx[16 + q] = f[8]; 
   } 
 
   double *outD = &out[0]; 

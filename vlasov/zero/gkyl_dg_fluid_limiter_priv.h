@@ -46,8 +46,8 @@
 // Systems of the limiters: the state in an orthonormal frame, where that of a general relativistic
 // gas is that of the special relativistic one. The eigensystem of the first three has one parameter
 // (the adiabatic index, or the thermal speed of isothermal Euler), that of SR Euler the equation of
-// state, those of MHD the parameters of gkyl_mhd_inp (the divergence scheme, with the adiabatic
-// index or the equation of state), and that of the ten-moment system none. The vectors (one, or
+// state, those of MHD the parameters of gkyl_mhd_inp or gkyl_sr_mhd_inp (the divergence scheme, with
+// the adiabatic index or the equation of state), and that of the ten-moment system none. The vectors (one, or
 // two for MHD) start at the components 1 + 4 v, and the other components are scalars
 // (dg_fluid_limiter_is_scalar). The second moment of the ten-moment system is a tensor, which only
 // a frame of the coordinate axes at every node (no chart) maps as its six components: the system
@@ -370,7 +370,8 @@ struct gkyl_dg_fluid_limiter {
   enum dg_fluid_limiter_system system; // System of the state in an orthonormal frame.
   struct sr_euler_eos eos; // Equation of state (relativistic gas with a rest-mass density).
   double param; // Parameter of the other systems.
-  gkyl_mhd_inp mhd; // Parameters of the MHD systems (divergence scheme, adiabatic index or eos).
+  gkyl_mhd_inp mhd; // Parameters of MHD (divergence scheme, adiabatic index, permeability).
+  gkyl_sr_mhd_inp sr_mhd; // Parameters of SR and GR MHD (divergence scheme, equation of state).
   gkyl_ten_moment_inp ten_moment; // Parameters of the ten-moment system (none the limiter reads).
   int cdim; // Configuration-space dimensions.
   int num_equations; // Equations of the system.
@@ -479,26 +480,26 @@ DG_FLUID_LIMITER_EOS_DIR(fluid_vars_sr_limitery_2x_ser_p1)
 DG_FLUID_LIMITER_EOS_DIR(fluid_vars_sr_limiterx_3x_ser_p1)
 DG_FLUID_LIMITER_EOS_DIR(fluid_vars_sr_limitery_3x_ser_p1)
 DG_FLUID_LIMITER_EOS_DIR(fluid_vars_sr_limiterz_3x_ser_p1)
-#define DG_FLUID_LIMITER_MHD_DIR(kern)                                            \
+#define DG_FLUID_LIMITER_MHD_DIR(kern, par)                                       \
   GKYL_CU_DH static void dg_##kern(                                               \
     double limiter_fac, const struct gkyl_dg_fluid_limiter *up,                   \
     const struct gkyl_wave_cell_geom *geom, double *q_l, double *q_c, double *q_r \
   )                                                                               \
   {                                                                               \
-    kern(limiter_fac, &up->mhd, geom, q_l, q_c, q_r);                             \
+    kern(limiter_fac, &up->par, geom, q_l, q_c, q_r);                             \
   }
-DG_FLUID_LIMITER_MHD_DIR(fluid_vars_mhd_limiterx_1x_ser_p1)
-DG_FLUID_LIMITER_MHD_DIR(fluid_vars_mhd_limiterx_2x_ser_p1)
-DG_FLUID_LIMITER_MHD_DIR(fluid_vars_mhd_limitery_2x_ser_p1)
-DG_FLUID_LIMITER_MHD_DIR(fluid_vars_mhd_limiterx_3x_ser_p1)
-DG_FLUID_LIMITER_MHD_DIR(fluid_vars_mhd_limitery_3x_ser_p1)
-DG_FLUID_LIMITER_MHD_DIR(fluid_vars_mhd_limiterz_3x_ser_p1)
-DG_FLUID_LIMITER_MHD_DIR(fluid_vars_sr_mhd_limiterx_1x_ser_p1)
-DG_FLUID_LIMITER_MHD_DIR(fluid_vars_sr_mhd_limiterx_2x_ser_p1)
-DG_FLUID_LIMITER_MHD_DIR(fluid_vars_sr_mhd_limitery_2x_ser_p1)
-DG_FLUID_LIMITER_MHD_DIR(fluid_vars_sr_mhd_limiterx_3x_ser_p1)
-DG_FLUID_LIMITER_MHD_DIR(fluid_vars_sr_mhd_limitery_3x_ser_p1)
-DG_FLUID_LIMITER_MHD_DIR(fluid_vars_sr_mhd_limiterz_3x_ser_p1)
+DG_FLUID_LIMITER_MHD_DIR(fluid_vars_mhd_limiterx_1x_ser_p1, mhd)
+DG_FLUID_LIMITER_MHD_DIR(fluid_vars_mhd_limiterx_2x_ser_p1, mhd)
+DG_FLUID_LIMITER_MHD_DIR(fluid_vars_mhd_limitery_2x_ser_p1, mhd)
+DG_FLUID_LIMITER_MHD_DIR(fluid_vars_mhd_limiterx_3x_ser_p1, mhd)
+DG_FLUID_LIMITER_MHD_DIR(fluid_vars_mhd_limitery_3x_ser_p1, mhd)
+DG_FLUID_LIMITER_MHD_DIR(fluid_vars_mhd_limiterz_3x_ser_p1, mhd)
+DG_FLUID_LIMITER_MHD_DIR(fluid_vars_sr_mhd_limiterx_1x_ser_p1, sr_mhd)
+DG_FLUID_LIMITER_MHD_DIR(fluid_vars_sr_mhd_limiterx_2x_ser_p1, sr_mhd)
+DG_FLUID_LIMITER_MHD_DIR(fluid_vars_sr_mhd_limitery_2x_ser_p1, sr_mhd)
+DG_FLUID_LIMITER_MHD_DIR(fluid_vars_sr_mhd_limiterx_3x_ser_p1, sr_mhd)
+DG_FLUID_LIMITER_MHD_DIR(fluid_vars_sr_mhd_limitery_3x_ser_p1, sr_mhd)
+DG_FLUID_LIMITER_MHD_DIR(fluid_vars_sr_mhd_limiterz_3x_ser_p1, sr_mhd)
 #define DG_FLUID_LIMITER_TEN_MOMENT_DIR(kern)                                     \
   GKYL_CU_DH static void dg_##kern(                                               \
     double limiter_fac, const struct gkyl_dg_fluid_limiter *up,                   \
@@ -1364,15 +1365,16 @@ dg_fluid_limiter_set(struct gkyl_dg_fluid_limiter *up, const struct gkyl_dg_flui
   }
   up->param = dg_fluid_limiter_param(eqn);
   memset(&up->mhd, 0, sizeof(up->mhd));
-  if (dg_fluid_limiter_is_mhd(up->system)) {
+  if (up->system == DG_FLUID_LIMITER_MHD) {
     up->mhd.divb = gkyl_wv_mhd_divergence_constraint(eqn);
-    if (up->system == DG_FLUID_LIMITER_MHD) {
-      up->mhd.gas_gamma = gkyl_wv_mhd_gas_gamma(eqn);
-      up->mhd.sqrt_mu0 = sqrt(gkyl_wv_mhd_mu0(eqn));
-      up->mhd.rsqrt_mu0 = 1.0 / up->mhd.sqrt_mu0;
-    } else {
-      up->mhd.eos = container_of(eqn, struct wv_sr_mhd, eqn)->eos;
-    }
+    up->mhd.gas_gamma = gkyl_wv_mhd_gas_gamma(eqn);
+    up->mhd.sqrt_mu0 = sqrt(gkyl_wv_mhd_mu0(eqn));
+    up->mhd.rsqrt_mu0 = 1.0 / up->mhd.sqrt_mu0;
+  }
+  memset(&up->sr_mhd, 0, sizeof(up->sr_mhd));
+  if (up->system == DG_FLUID_LIMITER_SR_MHD) {
+    up->sr_mhd.divb = gkyl_wv_mhd_divergence_constraint(eqn);
+    up->sr_mhd.eos = container_of(eqn, struct wv_sr_mhd, eqn)->eos;
   }
   memset(&up->ten_moment, 0, sizeof(up->ten_moment));
   if (up->system == DG_FLUID_LIMITER_TEN_MOMENT) {

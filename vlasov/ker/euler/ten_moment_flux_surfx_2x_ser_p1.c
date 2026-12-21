@@ -104,8 +104,8 @@ GKYL_CU_DH double ten_moment_flux_surfx_2x_ser_p1(const gkyl_ten_moment_inp *par
   gkyl_ten_moment_frame_rot_to_local(geom->tau1[0], geom->tau2[0], geom->norm[0], q_r[1], q_r_local[1]); 
 
   double amax = 0.0; 
-  amax = fmax(amax, gkyl_ten_moment_frame_numerical_flux((enum gkyl_wv_ten_moment_rp) par->rp_type, lenr, q_l_local[0], q_r_local[0], fhat_local[0])); 
-  amax = fmax(amax, gkyl_ten_moment_frame_numerical_flux((enum gkyl_wv_ten_moment_rp) par->rp_type, lenr, q_l_local[1], q_r_local[1], fhat_local[1])); 
+  amax = fmax(amax, gkyl_ten_moment_frame_numerical_flux(par->waves, par->num_waves, lenr, q_l_local[0], q_r_local[0], fhat_local[0])); 
+  amax = fmax(amax, gkyl_ten_moment_frame_numerical_flux(par->waves, par->num_waves, lenr, q_l_local[1], q_r_local[1], fhat_local[1])); 
 
   gkyl_ten_moment_frame_rot_to_global(geom->tau1[0], geom->tau2[0], geom->norm[0], fhat_local[0], fhat[0]); 
   flux_rho_quad[0] = fhat[0][0]; 

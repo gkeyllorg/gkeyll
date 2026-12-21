@@ -100,8 +100,8 @@ GKYL_CU_DH double mhd_flux_surfx_2x_ser_p1(const gkyl_mhd_inp *par, const double
   gkyl_mhd_frame_scale_field(par->rsqrt_mu0, q_r_local[1], q_r_local[1]); 
 
   double amax = 0.0; 
-  amax = fmax(amax, gkyl_mhd_frame_numerical_flux((enum gkyl_wv_mhd_rp) par->rp_type, par->divb, par->gas_gamma, par->ch, lenr, q_l_local[0], q_r_local[0], fhat_local[0])); 
-  amax = fmax(amax, gkyl_mhd_frame_numerical_flux((enum gkyl_wv_mhd_rp) par->rp_type, par->divb, par->gas_gamma, par->ch, lenr, q_l_local[1], q_r_local[1], fhat_local[1])); 
+  amax = fmax(amax, gkyl_mhd_frame_numerical_flux(par->waves, par->num_waves, par->divb, par->gas_gamma, par->ch, lenr, q_l_local[0], q_r_local[0], fhat_local[0])); 
+  amax = fmax(amax, gkyl_mhd_frame_numerical_flux(par->waves, par->num_waves, par->divb, par->gas_gamma, par->ch, lenr, q_l_local[1], q_r_local[1], fhat_local[1])); 
 
   gkyl_mhd_frame_scale_field(par->sqrt_mu0, fhat_local[0], fhat_local[0]); 
   gkyl_mhd_frame_rot_to_global(geom->tau1[0], geom->tau2[0], geom->norm[0], fhat_local[0], fhat[0]); 

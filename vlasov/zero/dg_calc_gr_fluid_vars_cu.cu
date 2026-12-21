@@ -30,6 +30,7 @@ gkyl_dg_calc_gr_fluid_vars_advance_cu_kernel(
     long loc = gkyl_range_idx(&conf_range, idx);
     gr_fluid_vars_advance_cell(
       up, (const struct gkyl_gr_node_geom *)gkyl_array_cfetch(up->node_geom, loc),
+      (const struct gkyl_dg_map_vol *)gkyl_array_cfetch(up->vol_map, loc),
       (const double *)gkyl_array_cfetch(fluid, loc), (double *)gkyl_array_fetch(prim, loc)
     );
   }

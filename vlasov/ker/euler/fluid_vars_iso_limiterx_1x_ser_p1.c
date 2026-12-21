@@ -68,23 +68,17 @@ GKYL_CU_DH void fluid_vars_iso_limiterx_1x_ser_p1(double limiter_fac, double vt,
   double delta_c_local[4] = {0.0}; 
   gkyl_iso_euler_frame_rot_to_local(tau1, tau2, norm, delta_c, delta_c_local); 
 
-  // Flux Jacobian of the isothermal equations at the cell average: the sound waves (u -+ vt),
-  // by their amplitudes, and the shear wave (u), by its components.
-  const double rrho = 1.0/q_c_local[0]; 
-  const double rvt = 1.0/vt; 
-  const double u = q_c_local[1]*rrho; 
-  const double v = q_c_local[2]*rrho; 
-  const double w = q_c_local[3]*rrho; 
-  const double evec_m[4] = {1.0, u - vt, v, w}; 
-  const double evec_p[4] = {1.0, u + vt, v, w}; 
+  // Eigensystem of the flux Jacobian at the cell average.
+  struct gkyl_iso_euler_frame_eig eig; 
+  gkyl_iso_euler_frame_eig_state(vt, q_c_local, &eig); 
 
   // Amplitudes of the three slopes. 
-  const double amp_l[4] = {0.5*(delta_l[0]*(vt + u) - delta_l[1])*rvt, 0.5*(delta_l[0]*(vt - u) + delta_l[1])*rvt, 
-    delta_l[2] - delta_l[0]*v, delta_l[3] - delta_l[0]*w}; 
-  const double amp_c[4] = {0.5*(delta_c_local[0]*(vt + u) - delta_c_local[1])*rvt, 0.5*(delta_c_local[0]*(vt - u) + delta_c_local[1])*rvt, 
-    delta_c_local[2] - delta_c_local[0]*v, delta_c_local[3] - delta_c_local[0]*w}; 
-  const double amp_r[4] = {0.5*(delta_r[0]*(vt + u) - delta_r[1])*rvt, 0.5*(delta_r[0]*(vt - u) + delta_r[1])*rvt, 
-    delta_r[2] - delta_r[0]*v, delta_r[3] - delta_r[0]*w}; 
+  double amp_l[4]; 
+  gkyl_iso_euler_frame_char_amp(&eig, delta_l, amp_l); 
+  double amp_c[4]; 
+  gkyl_iso_euler_frame_char_amp(&eig, delta_c_local, amp_c); 
+  double amp_r[4]; 
+  gkyl_iso_euler_frame_char_amp(&eig, delta_r, amp_r); 
 
   // minmod of the three slopes of each amplitude (min + max form: no branch on the data) 
   // and the part of the amplitude of the cell it removes. 
@@ -96,7 +90,8 @@ GKYL_CU_DH void fluid_vars_iso_limiterx_1x_ser_p1(double limiter_fac, double vt,
   } 
 
   // The cell loses the eigenvectors times the removed amplitudes. 
-  const double dslope[4] = {da[0]*evec_m[0] + da[1]*evec_p[0], da[0]*evec_m[1] + da[1]*evec_p[1], da[0]*evec_m[2] + da[2] + da[1]*evec_p[2], da[0]*evec_m[3] + da[3] + da[1]*evec_p[3]}; 
+  double dslope[4]; 
+  gkyl_iso_euler_frame_char_recomp(&eig, da, dslope); 
   rho_c[1] -= dslope[0]; 
   rhoux_c[1] -= dslope[1]*norm[0] + dslope[2]*tau1[0] + dslope[3]*tau2[0]; 
   rhouy_c[1] -= dslope[1]*norm[1] + dslope[2]*tau1[1] + dslope[3]*tau2[1]; 

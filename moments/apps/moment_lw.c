@@ -106,7 +106,6 @@ static const struct gkyl_str_int_pair sr_euler_eos_type[] = {
 static const struct gkyl_str_int_pair sr_ultra_rel_euler_rp_type[] = {
   {"HLLC", WV_SR_ULTRA_REL_EULER_RP_HLLC},
   {"HLL", WV_SR_ULTRA_REL_EULER_RP_HLL},
-  {"Roe", WV_SR_ULTRA_REL_EULER_RP_ROE},
   {"Lax", WV_SR_ULTRA_REL_EULER_RP_LAX},
   {0, 0}
 };
@@ -125,13 +124,8 @@ static const struct gkyl_str_int_pair ten_moment_rp_type[] =
   {{"Roe", WV_TEN_MOMENT_RP_ROE}, {"Lax", WV_TEN_MOMENT_RP_LAX}, {0, 0}};
 
 // SR MHD Riemann problem -> enum map.
-static const struct gkyl_str_int_pair sr_mhd_rp_type[] = {
-  {"HLLD", WV_SR_MHD_RP_HLLD},
-  {"HLL", WV_SR_MHD_RP_HLL},
-  {"Lax", WV_SR_MHD_RP_LAX},
-  {"Roe", WV_SR_MHD_RP_ROE},
-  {0, 0}
-};
+static const struct gkyl_str_int_pair sr_mhd_rp_type[] =
+  {{"HLLD", WV_SR_MHD_RP_HLLD}, {"HLL", WV_SR_MHD_RP_HLL}, {"Lax", WV_SR_MHD_RP_LAX}, {0, 0}};
 
 // MHD divergence correction -> enum map.
 static const struct gkyl_str_int_pair mhd_divb_type[] = {
@@ -297,7 +291,6 @@ static const struct gkyl_str_int_pair gr_maxwell_rp_type[] =
 static const struct gkyl_str_int_pair gr_ultra_rel_euler_rp_type[] = {
   {"hllc", WV_GR_ULTRA_REL_EULER_RP_HLLC},
   {"hll", WV_GR_ULTRA_REL_EULER_RP_HLL},
-  {"roe", WV_GR_ULTRA_REL_EULER_RP_ROE},
   {"lax", WV_GR_ULTRA_REL_EULER_RP_LAX},
   {0, 0}
 };
@@ -307,13 +300,8 @@ static const struct gkyl_str_int_pair gr_euler_rp_type[] =
   {{"hllc", WV_GR_EULER_RP_HLLC}, {"hll", WV_GR_EULER_RP_HLL}, {"lax", WV_GR_EULER_RP_LAX}, {0, 0}};
 
 // General relativistic ideal MHD Riemann problem -> enum map.
-static const struct gkyl_str_int_pair gr_mhd_rp_type[] = {
-  {"hlld", WV_GR_MHD_RP_HLLD},
-  {"hll", WV_GR_MHD_RP_HLL},
-  {"lax", WV_GR_MHD_RP_LAX},
-  {"roe", WV_GR_MHD_RP_ROE},
-  {0, 0}
-};
+static const struct gkyl_str_int_pair gr_mhd_rp_type[] =
+  {{"hlld", WV_GR_MHD_RP_HLLD}, {"hll", WV_GR_MHD_RP_HLL}, {"lax", WV_GR_MHD_RP_LAX}, {0, 0}};
 
 // Coupled fluid-Einstein Riemann problem (plane-polarized Gowdy spacetimes) -> enum map.
 static const struct gkyl_str_int_pair gr_medium_rp_type[] = {{"lax", WV_GR_MEDIUM_RP_LAX}, {0, 0}};
@@ -606,9 +594,8 @@ static struct luaL_Reg eqn_sr_euler_ctor[] = {
 /* ******************************************************************************* */
 
 // SrUltraRelEuler.new { gasGamma = 4/3, rpType = G0.SrUltraRelEulerRP.HLLC }
-// where rpType is one of G0.SrUltraRelEulerRP.HLLC, G0.SrUltraRelEulerRP.HLL,
-// G0.SrUltraRelEulerRP.Roe or G0.SrUltraRelEulerRP.Lax (default HLLC). The state is
-// [E, S_x, S_y, S_z].
+// where rpType is one of G0.SrUltraRelEulerRP.HLLC, G0.SrUltraRelEulerRP.HLL or
+// G0.SrUltraRelEulerRP.Lax (default HLLC). The state is [E, S_x, S_y, S_z].
 static int
 eqn_sr_ultra_rel_euler_lw_new(lua_State *L)
 {
@@ -616,10 +603,10 @@ eqn_sr_ultra_rel_euler_lw_new(lua_State *L)
   enum gkyl_wv_sr_ultra_rel_euler_rp rp_type =
     glua_tbl_get_integer(L, "rpType", WV_SR_ULTRA_REL_EULER_RP_HLLC);
   if (rp_type != WV_SR_ULTRA_REL_EULER_RP_HLLC && rp_type != WV_SR_ULTRA_REL_EULER_RP_HLL &&
-      rp_type != WV_SR_ULTRA_REL_EULER_RP_ROE && rp_type != WV_SR_ULTRA_REL_EULER_RP_LAX) {
+      rp_type != WV_SR_ULTRA_REL_EULER_RP_LAX) {
     return luaL_error(
       L, "SrUltraRelEuler: \"rpType\" must be G0.SrUltraRelEulerRP.HLLC, "
-         "G0.SrUltraRelEulerRP.HLL, G0.SrUltraRelEulerRP.Roe or G0.SrUltraRelEulerRP.Lax!"
+         "G0.SrUltraRelEulerRP.HLL or G0.SrUltraRelEulerRP.Lax!"
     );
   }
 
@@ -879,7 +866,7 @@ static struct luaL_Reg eqn_mhd_ctor[] = {{"new", eqn_mhd_lw_new}, {0, 0}};
 // SrMHD.new { eos = G0.SrEulerEOS.Ideal, gasGamma = 4/3, vdim = 3, rpType = G0.SrMHDRP.HLLD,
 //             divergenceConstraint = G0.DivB.GLM, glmCh = 0.0, glmAlpha = 0.4 }
 // eos is one of G0.SrEulerEOS.Ideal (with gasGamma), .RC or .Synge (with vdim); rpType one of
-// G0.SrMHDRP.HLLD, .HLL, .Lax, .Roe; divergenceConstraint G0.DivB.GLM or .None. With GLM, glmCh = 0 sets
+// G0.SrMHDRP.HLLD, .HLL, .Lax; divergenceConstraint G0.DivB.GLM or .None. With GLM, glmCh = 0 sets
 // the correction speed each step to the largest MHD speed of the domain (glmCh <= 1 otherwise),
 // and glmAlpha is the damping of the correction potential (with GLM in 2D and 3D use
 // cflFrac <= 0.7, and <= 0.5 where the field dominates; see gkyl_wv_mhd.h). The state is
@@ -901,11 +888,9 @@ eqn_sr_mhd_lw_new(lua_State *L)
       L, "SrMHD: \"eos\" must be G0.SrEulerEOS.Ideal, G0.SrEulerEOS.RC or G0.SrEulerEOS.Synge!"
     );
   }
-  if (rp_type != WV_SR_MHD_RP_HLLD && rp_type != WV_SR_MHD_RP_HLL && rp_type != WV_SR_MHD_RP_LAX &&
-      rp_type != WV_SR_MHD_RP_ROE) {
+  if (rp_type != WV_SR_MHD_RP_HLLD && rp_type != WV_SR_MHD_RP_HLL && rp_type != WV_SR_MHD_RP_LAX) {
     return luaL_error(
-      L, "SrMHD: \"rpType\" must be G0.SrMHDRP.HLLD, G0.SrMHDRP.HLL, G0.SrMHDRP.Lax or "
-         "G0.SrMHDRP.Roe!"
+      L, "SrMHD: \"rpType\" must be G0.SrMHDRP.HLLD, G0.SrMHDRP.HLL or G0.SrMHDRP.Lax!"
     );
   }
   if (divb != GKYL_MHD_DIVB_GLM && divb != GKYL_MHD_DIVB_NONE) {
@@ -1293,7 +1278,7 @@ static struct luaL_Reg eqn_gr_maxwell_ctor[] = {{"new", eqn_gr_maxwell_lw_new}, 
 /* *************************************************************************** */
 
 // GRUltraRelEuler.new { gasGamma = 4.0 / 3.0, rpType = "hllc", bcExcision = G0.SpeciesBc.bcCopy }
-// where rpType is one of "hllc", "hll", "roe" (in the locally flat frame of the face) or "lax" (in
+// where rpType is one of "hllc", "hll" (in the locally flat frame of the face) or "lax" (in
 // the curved coordinates), and bcExcision is the boundary condition of the surface of an excision
 // region: bcCopy (an outflow boundary), bcReflect (a wall at rest in the coordinates) or
 // bcFixedFunc (the excised cells hold the initial condition). The state is sqrt(gamma) (E, S_i).
@@ -1743,8 +1728,8 @@ static struct luaL_Reg eqn_gr_twofluid_tetrad_ctor[] = {
 //             divergenceConstraint = G0.DivB.GLM, glmCh = 0.0, glmAlpha = 0.4,
 //             bcExcision = G0.SpeciesBc.bcCopy }
 // with the equation of state, the divergence scheme and the GLM options of SrMHD.new (glmCh
-// measured by the Eulerian observer), on the spacetime of the app. rpType is one of "hlld", "hll",
-// "roe" (in the locally flat frame of the face) or "lax" (in the curved coordinates), and
+// measured by the Eulerian observer), on the spacetime of the app. rpType is one of "hlld", "hll"
+// (in the locally flat frame of the face) or "lax" (in the curved coordinates), and
 // bcExcision is the boundary condition of the surface of an excision region: bcCopy (an outflow
 // boundary), bcReflect (a perfectly conducting wall at rest in the coordinates) or bcFixedFunc (the
 // excised cells hold the initial condition). The state is sqrt(gamma) [D, S_x, S_y, S_z, tau, B^x,

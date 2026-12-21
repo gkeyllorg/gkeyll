@@ -33,8 +33,6 @@ gr_mhd_sr_rp(enum gkyl_wv_gr_mhd_rp rp_type)
       return WV_SR_MHD_RP_HLL;
     case WV_GR_MHD_RP_LAX:
       return WV_SR_MHD_RP_LAX;
-    case WV_GR_MHD_RP_ROE:
-      return WV_SR_MHD_RP_ROE;
     case WV_GR_MHD_RP_HLLD:
     default:
       return WV_SR_MHD_RP_HLLD;
@@ -72,7 +70,7 @@ static void
 gr_mhd_check_inp(const struct gkyl_wv_gr_mhd_inp *inp)
 {
   if (!(inp->rp_type == WV_GR_MHD_RP_HLLD || inp->rp_type == WV_GR_MHD_RP_HLL ||
-        inp->rp_type == WV_GR_MHD_RP_LAX || inp->rp_type == WV_GR_MHD_RP_ROE)) {
+        inp->rp_type == WV_GR_MHD_RP_LAX)) {
     gkyl_exit("gkyl_wv_gr_mhd_inew: unknown Riemann solver.");
   }
   if (inp->eos == WV_SR_EULER_EOS_IDEAL && !(inp->gas_gamma > 1.0 && inp->gas_gamma <= 2.0)) {

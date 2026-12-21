@@ -1,5 +1,5 @@
 #include <gkyl_gr_mhd_kernels.h> 
-GKYL_CU_DH double gr_mhd_edge_flux_surfx_1x_ser_p1(const gkyl_mhd_inp *par, const double *dx, 
+GKYL_CU_DH double gr_mhd_edge_flux_surfx_1x_ser_p1(const gkyl_gr_mhd_inp *par, const double *dx, 
   const struct gkyl_gr_face_frame *frame, const struct gkyl_dg_map_face *map, 
   const struct gkyl_gr_face_frame *frame_ext, const struct gkyl_dg_map_face *map_ext, 
   int edge_sign, int ext_side, int is_wall, 
@@ -69,7 +69,6 @@ GKYL_CU_DH double gr_mhd_edge_flux_surfx_1x_ser_p1(const gkyl_mhd_inp *par, cons
   q[0][8] = (0.7071067811865475*psi_skin[0])+es*(1.224744871391589*psi_skin[1]); 
   q_ext[0][8] = (0.7071067811865475*psi_skin[0])+es_ext*(1.224744871391589*psi_skin[1]); 
 
-  const enum gkyl_wv_sr_mhd_rp rp_type = (enum gkyl_wv_sr_mhd_rp)par->rp_type; 
   double flux_n[9][1]; 
   double rate = 0.0; 
   for (int i = 0; i < 1; ++i) { 
@@ -80,7 +79,7 @@ GKYL_CU_DH double gr_mhd_edge_flux_surfx_1x_ser_p1(const gkyl_mhd_inp *par, cons
       q[i][k] *= rjac; 
       q_ext[i][k] *= rjac_ext; 
     } 
-    double s = gr_mhd_node_edge_flux(rp_type, par->divb, &par->eos, par->ch, &frame[i], &frame_ext[i], 
+    double s = gr_mhd_node_edge_flux(par->numerical_flux, par->divb, &par->eos, par->ch, &frame[i], &frame_ext[i], 
       edge_sign, is_wall, q[i], q_ext[i], fhat); 
     rate = fmax(rate, rjac*s); 
     for (int k = 0; k < 9; ++k) { 

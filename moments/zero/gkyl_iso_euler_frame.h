@@ -218,6 +218,93 @@ gkyl_iso_euler_frame_roe_waves(
          vt;
 }
 
+// Eigensystem of the flux Jacobian of the isothermal Euler equations at a state: the sound waves
+// of speeds u_n -+ vt, eigenvectors [1, u_n -+ vt, u_1, u_2], and the two shear waves of speed
+// u_n, rho times the changes of the tangential velocities, [0, 0, 1, 0] and [0, 0, 0, 1]. With the
+// Roe-averaged velocity of two states it is that of gkyl_iso_euler_frame_roe_waves.
+struct gkyl_iso_euler_frame_eig {
+  double u, v, w; // Velocity in the frame (normal, first tangent, second tangent).
+  double vt, rvt; // Thermal speed and its reciprocal.
+};
+
+/**
+ * Eigensystem of the flux Jacobian at a state. It does not change with a positive factor of the
+ * state.
+ *
+ * @param vt Thermal speed.
+ * @param q State in the frame.
+ * @param eig On output, the eigensystem.
+ */
+GKYL_CU_DH static inline void
+gkyl_iso_euler_frame_eig_state(double vt, const double *q, struct gkyl_iso_euler_frame_eig *eig)
+{
+  const double rrho = 1.0 / q[0];
+  eig->u = q[1] * rrho;
+  eig->v = q[2] * rrho;
+  eig->w = q[3] * rrho;
+  eig->vt = vt;
+  eig->rvt = 1.0 / vt;
+}
+
+/**
+ * Speeds of the 4 characteristic waves, in the order of their amplitudes
+ * (gkyl_iso_euler_frame_char_amp).
+ *
+ * @param eig Eigensystem.
+ * @param s On output, the 4 speeds.
+ */
+GKYL_CU_DH static inline void
+gkyl_iso_euler_frame_char_speeds(const struct gkyl_iso_euler_frame_eig *eig, double *s)
+{
+  s[0] = eig->u - eig->vt;
+  s[1] = eig->u + eig->vt;
+  s[2] = eig->u;
+  s[3] = eig->u;
+}
+
+/**
+ * Amplitudes of the 4 characteristic waves of a jump: [sound wave u_n - vt, sound wave u_n + vt,
+ * shear wave of u_1, shear wave of u_2]. The two sound amplitudes have mirror-image formulas.
+ * gkyl_iso_euler_frame_char_recomp is the inverse.
+ *
+ * @param eig Eigensystem.
+ * @param dq Jump of the state in the frame (4 components).
+ * @param amp On output, the 4 amplitudes.
+ */
+GKYL_CU_DH static inline void
+gkyl_iso_euler_frame_char_amp(
+  const struct gkyl_iso_euler_frame_eig *eig, const double *dq, double *amp
+)
+{
+  const double u = eig->u, vt = eig->vt;
+  amp[0] = 0.5 * (dq[0] * (vt + u) - dq[1]) * eig->rvt;
+  amp[1] = 0.5 * (dq[0] * (vt - u) + dq[1]) * eig->rvt;
+  amp[2] = dq[2] - dq[0] * eig->v;
+  amp[3] = dq[3] - dq[0] * eig->w;
+}
+
+/**
+ * Jump of the state from the amplitudes of its 4 characteristic waves (inverse of
+ * gkyl_iso_euler_frame_char_amp).
+ *
+ * @param eig Eigensystem.
+ * @param amp Amplitudes (4).
+ * @param dq On output, the jump of the state in the frame.
+ */
+GKYL_CU_DH static inline void
+gkyl_iso_euler_frame_char_recomp(
+  const struct gkyl_iso_euler_frame_eig *eig, const double *amp, double *dq
+)
+{
+  const double u = eig->u, v = eig->v, w = eig->w, vt = eig->vt;
+  const double evec_m[4] = {1.0, u - vt, v, w};
+  const double evec_p[4] = {1.0, u + vt, v, w};
+  dq[0] = amp[0] * evec_m[0] + amp[1] * evec_p[0];
+  dq[1] = amp[0] * evec_m[1] + amp[1] * evec_p[1];
+  dq[2] = amp[0] * evec_m[2] + amp[2] + amp[1] * evec_p[2];
+  dq[3] = amp[0] * evec_m[3] + amp[3] + amp[1] * evec_p[3];
+}
+
 /**
  * Number of waves of a Riemann solver.
  *
@@ -230,27 +317,41 @@ gkyl_iso_euler_frame_num_waves(enum gkyl_wv_iso_euler_rp rp_type)
   return rp_type == WV_ISO_EULER_RP_LAX ? 2 : 3;
 }
 
-/**
- * Waves and speeds of a Riemann solver.
- *
- * @param rp_type Riemann solver.
- * @param vt Thermal speed.
- * @param delta Jump qr - ql.
- * @param ql Left state in the frame.
- * @param qr Right state in the frame.
- * @param waves On output, the waves (gkyl_iso_euler_frame_num_waves of them, 4 components each).
- * @param s On output, their speeds.
- * @return Largest absolute speed.
- */
+// Waves and speeds of a Riemann solver between two states in the frame, the type of the functions
+// gkyl_iso_euler_frame_waves_<solver>: the jump delta = qr - ql, the two states, and on output the
+// waves (gkyl_iso_euler_frame_num_waves of them, 4 components each) and their speeds. Returns the
+// largest absolute speed.
+typedef double (*gkyl_iso_euler_frame_waves_t)(
+  double vt, const double *delta, const double *ql, const double *qr, double *waves, double *s
+);
+
 GKYL_CU_DH static inline double
-gkyl_iso_euler_frame_waves(
-  enum gkyl_wv_iso_euler_rp rp_type, double vt, const double *delta, const double *ql,
-  const double *qr, double *waves, double *s
+gkyl_iso_euler_frame_waves_roe(
+  double vt, const double *delta, const double *ql, const double *qr, double *waves, double *s
 )
 {
-  return rp_type == WV_ISO_EULER_RP_LAX ?
-           gkyl_iso_euler_frame_lax_waves(vt, ql, qr, waves, s) :
-           gkyl_iso_euler_frame_roe_waves(vt, delta, ql, qr, waves, s);
+  return gkyl_iso_euler_frame_roe_waves(vt, delta, ql, qr, waves, s);
+}
+
+GKYL_CU_DH static inline double
+gkyl_iso_euler_frame_waves_lax(
+  double vt, const double *delta, const double *ql, const double *qr, double *waves, double *s
+)
+{
+  return gkyl_iso_euler_frame_lax_waves(vt, ql, qr, waves, s);
+}
+
+/**
+ * Waves function of a Riemann solver (gkyl_iso_euler_frame_waves_<solver>).
+ *
+ * @param rp_type Riemann solver.
+ * @return Its waves function.
+ */
+GKYL_CU_DH static inline gkyl_iso_euler_frame_waves_t
+gkyl_iso_euler_frame_waves_func(enum gkyl_wv_iso_euler_rp rp_type)
+{
+  return rp_type == WV_ISO_EULER_RP_LAX ? gkyl_iso_euler_frame_waves_lax :
+                                          gkyl_iso_euler_frame_waves_roe;
 }
 
 /**
@@ -290,7 +391,8 @@ gkyl_iso_euler_frame_qfluct(
  * speeds scaled by lenr (the ratio of the face length to the cell spacing, or the area of the
  * face of a mapped grid).
  *
- * @param rp_type Riemann solver.
+ * @param waves_func Waves function of the Riemann solver.
+ * @param num_waves Number of waves of the Riemann solver.
  * @param vt Thermal speed.
  * @param lenr Scale of the flux and of the wave speeds.
  * @param ql Left state in the frame.
@@ -300,16 +402,15 @@ gkyl_iso_euler_frame_qfluct(
  */
 GKYL_CU_DH static inline double
 gkyl_iso_euler_frame_numerical_flux(
-  enum gkyl_wv_iso_euler_rp rp_type, double vt, double lenr, const double *ql, const double *qr,
-  double *flux
+  gkyl_iso_euler_frame_waves_t waves_func, int num_waves, double vt, double lenr, const double *ql,
+  const double *qr, double *flux
 )
 {
   double delta[4], waves[12], s[3], amdq[4], apdq[4];
   for (int i = 0; i < 4; ++i) {
     delta[i] = qr[i] - ql[i];
   }
-  int num_waves = gkyl_iso_euler_frame_num_waves(rp_type);
-  double smax = gkyl_iso_euler_frame_waves(rp_type, vt, delta, ql, qr, waves, s);
+  double smax = waves_func(vt, delta, ql, qr, waves, s);
   for (int i = 0; i < num_waves; ++i) {
     s[i] *= lenr;
   }
@@ -357,7 +458,8 @@ gkyl_iso_euler_frame_split_flux(double vt, double sgn, const double *q, double *
  * reversed), and at an absorbing wall the flux of the particles that move toward the wall
  * (gkyl_iso_euler_frame_split_flux), with the largest characteristic speed of the state.
  *
- * @param rp_type Riemann solver.
+ * @param waves_func Waves function of the Riemann solver.
+ * @param num_waves Number of waves of the Riemann solver.
  * @param vt Thermal speed.
  * @param lenr Scale of the flux and of the speeds.
  * @param edge_sign -1: the state is right of the face (the exterior left of it); +1: the state is
@@ -370,7 +472,7 @@ gkyl_iso_euler_frame_split_flux(double vt, double sgn, const double *q, double *
  */
 GKYL_CU_DH static inline double
 gkyl_iso_euler_frame_edge_numerical_flux(
-  enum gkyl_wv_iso_euler_rp rp_type, double vt, double lenr, int edge_sign,
+  gkyl_iso_euler_frame_waves_t waves_func, int num_waves, double vt, double lenr, int edge_sign,
   enum gkyl_fluid_edge_type edge_type, const double *q, const double *q_ext, double *flux
 )
 {
@@ -385,5 +487,5 @@ gkyl_iso_euler_frame_edge_numerical_flux(
   const double *q_out = edge_type == GKYL_FLUID_EDGE_REFLECT ? q_mirror : q_ext;
   const double *ql = edge_sign < 0 ? q_out : q;
   const double *qr = edge_sign < 0 ? q : q_out;
-  return gkyl_iso_euler_frame_numerical_flux(rp_type, vt, lenr, ql, qr, flux);
+  return gkyl_iso_euler_frame_numerical_flux(waves_func, num_waves, vt, lenr, ql, qr, flux);
 }

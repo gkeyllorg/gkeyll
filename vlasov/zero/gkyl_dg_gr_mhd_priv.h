@@ -15,17 +15,17 @@
 // reflecting edge (between the trace of the boundary cell and its exterior state), each flux
 // returning the CFL rate of the face, and the increments of a cell from the stored fluxes.
 typedef void (*gr_mhd_vol_t)(
-  const gkyl_mhd_inp *par, const double *dxv, const struct gkyl_gr_node_geom *geom,
-  const struct gkyl_dg_map_vol *map, const double *press_fac, const double *fluid,
-  double *GKYL_RESTRICT out
+  const gkyl_gr_mhd_inp *par, const double *dxv, const struct gkyl_gr_node_geom *geom,
+  const struct gkyl_dg_map_vol *map, const double *press_fac, const double *prim,
+  const double *fluid, double *GKYL_RESTRICT out
 );
 typedef double (*gr_mhd_flux_surf_t)(
-  const gkyl_mhd_inp *par, const double *dx, const struct gkyl_gr_face_frame *frame,
+  const gkyl_gr_mhd_inp *par, const double *dx, const struct gkyl_gr_face_frame *frame,
   const struct gkyl_dg_map_face *map, const double *fluid_l, const double *fluid_r,
   double *GKYL_RESTRICT flux
 );
 typedef double (*gr_mhd_edge_flux_surf_t)(
-  const gkyl_mhd_inp *par, const double *dx, const struct gkyl_gr_face_frame *frame,
+  const gkyl_gr_mhd_inp *par, const double *dx, const struct gkyl_gr_face_frame *frame,
   const struct gkyl_dg_map_face *map, const struct gkyl_gr_face_frame *frame_ext,
   const struct gkyl_dg_map_face *map_ext, int edge_sign, int ext_side, int is_wall,
   const double *fluid_skin, double *GKYL_RESTRICT flux
@@ -58,8 +58,8 @@ struct dg_gr_mhd {
   gr_mhd_surf_t surf[3]; // Surface kernels.
   gr_mhd_flux_surf_t flux_surf[3]; // Interface fluxes.
   gr_mhd_edge_flux_surf_t edge_flux_surf[3]; // Fluxes of the faces of a copy or reflecting edge.
-  // Riemann solver (of SR MHD), divergence scheme, equation of state and speed c_h.
-  gkyl_mhd_inp par;
+  // Riemann solver, divergence scheme, equation of state and speed c_h.
+  gkyl_gr_mhd_inp par;
   // Records of the geometry (acquired), as in struct dg_gr_euler.
   const struct gkyl_array *face_frame;
   const struct gkyl_array *face_map;
@@ -67,6 +67,7 @@ struct dg_gr_mhd {
   const struct gkyl_array *node_geom;
   const struct gkyl_array *vol_map;
   const struct gkyl_array *press_fac;
+  const struct gkyl_array *prim; // Node primitive variables [v^x, v^y, v^z, J p, cs^2, 1/W^2].
   // Flux boundary condition of each edge ([d] lower, [d + cdim] upper), and that of the surface of
   // the excised cells.
   enum gkyl_dg_fluid_flux_bc bc[2 * GKYL_MAX_CDIM];
@@ -140,7 +141,8 @@ dg_gr_mhd_vol(
   gr_mhd->vol(
     &gr_mhd->par, dx, (const struct gkyl_gr_node_geom *)gkyl_array_cfetch(gr_mhd->node_geom, cidx),
     (const struct gkyl_dg_map_vol *)gkyl_array_cfetch(gr_mhd->vol_map, cidx),
-    (const double *)gkyl_array_cfetch(gr_mhd->press_fac, cidx), qIn, qRhsOut
+    (const double *)gkyl_array_cfetch(gr_mhd->press_fac, cidx),
+    (const double *)gkyl_array_cfetch(gr_mhd->prim, cidx), qIn, qRhsOut
   );
   return 0.0;
 }
@@ -278,6 +280,7 @@ GKYL_CU_D static void
 dg_gr_mhd_set_kernels(struct dg_gr_mhd *gr_mhd)
 {
   int cdim = gr_mhd->cdim;
+  gr_mhd->par.numerical_flux = gr_mhd_numerical_flux_func(gr_mhd->par.rp_type);
   gr_mhd->vol = dg_gr_mhd_vol_kernels.kernels[cdim - 1];
   for (int d = 0; d < 3; ++d) {
     gr_mhd->surf[d] = 0;

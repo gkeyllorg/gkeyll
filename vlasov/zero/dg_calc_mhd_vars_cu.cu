@@ -9,6 +9,34 @@ extern "C" {
 }
 
 __global__ static void
+gkyl_dg_calc_mhd_vars_advance_cu_kernel(
+  const struct gkyl_dg_calc_mhd_vars *up, struct gkyl_range conf_range,
+  const struct gkyl_array *fluid, struct gkyl_array *prim
+)
+{
+  int idx[GKYL_MAX_DIM];
+  for (unsigned long linc = threadIdx.x + blockIdx.x * blockDim.x; linc < conf_range.volume;
+       linc += gridDim.x * blockDim.x) {
+    gkyl_sub_range_inv_idx(&conf_range, linc, idx);
+    long loc = gkyl_range_idx(&conf_range, idx);
+    mhd_vars_advance_cell(
+      up, (const double *)gkyl_array_cfetch(fluid, loc), (double *)gkyl_array_fetch(prim, loc)
+    );
+  }
+}
+
+void
+gkyl_dg_calc_mhd_vars_advance_cu(
+  const struct gkyl_dg_calc_mhd_vars *up, const struct gkyl_range *conf_range,
+  const struct gkyl_array *fluid, struct gkyl_array *prim
+)
+{
+  gkyl_dg_calc_mhd_vars_advance_cu_kernel<<<conf_range->nblocks, conf_range->nthreads>>>(
+    up->on_dev, *conf_range, fluid->on_dev, prim->on_dev
+  );
+}
+
+__global__ static void
 gkyl_dg_calc_mhd_vars_max_speed_cu_kernel(
   const struct gkyl_dg_calc_mhd_vars *up, struct gkyl_range conf_range,
   const struct gkyl_array *fluid, struct gkyl_array *speed

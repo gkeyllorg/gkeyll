@@ -4,7 +4,11 @@
 #include <gkyl_maxwell_frame.h> 
 #include <gkyl_util.h> 
 EXTERN_C_BEG 
-typedef struct { enum gkyl_maxwell_frame_rp rp_type; double tau, c, chi, gamma; } gkyl_maxwell_inp; 
+// Parameters of the kernels: the Riemann solver, the fraction tau of the Roe dissipation, the 
+// speed of light, the factors of the speeds of the correction potentials, and the numerical flux 
+// function of the solver (gkyl_maxwell_frame_numerical_flux_func; set where the struct lives, 
+// host or device). 
+typedef struct { enum gkyl_maxwell_frame_rp rp_type; double tau, c, chi, gamma; gkyl_maxwell_frame_numerical_flux_t numerical_flux; } gkyl_maxwell_inp; 
 
 // Volume terms (maxwell/ms-maxwell-vol.mac).
 GKYL_CU_DH void maxwell_vol_1x_ser_p1(const gkyl_maxwell_inp *meq, const double *dx, const double *jacob_pos, const struct gkyl_gr_node_metric *metric, int metric_stride, const double *q, double* GKYL_RESTRICT out);

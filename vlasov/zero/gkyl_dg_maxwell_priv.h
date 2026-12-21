@@ -961,6 +961,13 @@ dg_maxwell_set_kernels(
 {
   bool is_ser = b_type == GKYL_BASIS_MODAL_SERENDIPITY;
   assert(is_ser || b_type == GKYL_BASIS_MODAL_TENSOR);
+
+  // Riemann solver of the interface fluxes and of the flux boundary conditions.
+  maxwell->maxwell_data.numerical_flux =
+    gkyl_maxwell_frame_numerical_flux_func(maxwell->maxwell_data.rp_type);
+  maxwell->params_bc.numerical_flux =
+    gkyl_maxwell_frame_numerical_flux_func(maxwell->params_bc.rp_type);
+
   const gkyl_dg_maxwell_vol_kern_list *vol_kernels =
     is_mapped ? (is_ser ? ser_mapped_vol_kernels : ten_mapped_vol_kernels) :
                 (is_ser ? ser_vol_kernels : ten_vol_kernels);

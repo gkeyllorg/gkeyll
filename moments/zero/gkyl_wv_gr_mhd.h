@@ -46,8 +46,7 @@
 enum gkyl_wv_gr_mhd_rp {
   WV_GR_MHD_RP_HLLD = 0, // HLLD in the locally flat frame of the face (default).
   WV_GR_MHD_RP_HLL, // HLL in the locally flat frame of the face.
-  WV_GR_MHD_RP_LAX, // Local Lax-Friedrichs with the largest speed in the curved coordinates.
-  WV_GR_MHD_RP_ROE // Roe-type in the locally flat frame of the face.
+  WV_GR_MHD_RP_LAX // Local Lax-Friedrichs with the largest speed in the curved coordinates.
 };
 
 // Input of the GR MHD equation object.

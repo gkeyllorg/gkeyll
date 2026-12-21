@@ -108,7 +108,9 @@ test_waves(void)
   double waves_ref[81], s_ref[9], amdq_ref[9], apdq_ref[9];
   double smax = gkyl_wv_eqn_waves(eqn, GKYL_WV_HIGH_ORDER_FLUX, delta, ql, qr, 1.0, 1.0, waves, s);
   gkyl_wv_eqn_qfluct(eqn, GKYL_WV_HIGH_ORDER_FLUX, ql, qr, 1.0, 1.0, waves, s, amdq, apdq);
-  gkyl_mhd_frame_waves(WV_MHD_RP_ROE, GKYL_MHD_DIVB_GLM, gas_gamma, ch, ql, qr, waves_ref, s_ref);
+  gkyl_mhd_frame_waves_func(WV_MHD_RP_ROE)(
+    GKYL_MHD_DIVB_GLM, gas_gamma, ch, ql, qr, waves_ref, s_ref
+  );
   gkyl_mhd_frame_qfluct_waves(9, waves_ref, s_ref, amdq_ref, apdq_ref);
   // Same code in another translation unit: equal up to the contraction of multiply-adds.
   for (int i = 0; i < 81; ++i) {
@@ -307,10 +309,64 @@ test_state_funcs(void)
   gkyl_wv_eqn_release(eqn);
 }
 
+// The Riemann variables of a jump at a state are the characteristic amplitudes of
+// gkyl_mhd_frame_char_amp at the eigensystem of the state, and riem_to_cons is the inverse, for
+// every divergence scheme. In the units of an object with mu_0 = 4 (the field and psi doubled) the
+// amplitudes are the same.
+static void
+test_riem(void)
+{
+  const enum gkyl_wv_mhd_div_constraint divbs[] = {
+    GKYL_MHD_DIVB_NONE, GKYL_MHD_DIVB_EIGHT_WAVES, GKYL_MHD_DIVB_GLM
+  };
+  double gas_gamma = 5.0 / 3.0;
+  double vs[9] = {1.4, 0.6, -0.3, 0.2, 0.8, 0.7, -0.5, 1.1, 0.3};
+  double vl[9] = {2.0, -0.4, 0.7, -1.1, 3.0, 0.9, -0.3, 1.5, 0.2};
+  double vr[9] = {0.6, 1.3, -0.2, 0.4, 0.2, 1.4, 2.0, -0.7, -0.5};
+  double qs[9], ql[9], qr[9], dq[9], qs4[9], dq4[9];
+  cons_from_prim(gas_gamma, vs, qs);
+  cons_from_prim(gas_gamma, vl, ql);
+  cons_from_prim(gas_gamma, vr, qr);
+  for (int i = 0; i < 9; ++i) {
+    dq[i] = qr[i] - ql[i];
+  }
+  gkyl_mhd_frame_scale_field(2.0, qs, qs4);
+  gkyl_mhd_frame_scale_field(2.0, dq, dq4);
+  for (int d = 0; d < 3; ++d) {
+    struct gkyl_wv_eqn *eqns[2];
+    for (int k = 0; k < 2; ++k) {
+      eqns[k] = gkyl_wv_mhd_inew(&(struct gkyl_wv_mhd_inp){
+        .gas_gamma = gas_gamma,
+        .mu0 = k == 0 ? 1.0 : 4.0,
+        .divergence_constraint = divbs[d],
+      });
+    }
+    struct gkyl_mhd_frame_eig eig;
+    gkyl_mhd_frame_eig_state(gas_gamma, qs, &eig);
+    double amp[9], w[9], w4[9], back[9], back4[9];
+    gkyl_mhd_frame_char_amp(divbs[d], &eig, dq, amp);
+    eqns[0]->cons_to_riem(eqns[0], qs, dq, w);
+    eqns[0]->riem_to_cons(eqns[0], qs, w, back);
+    eqns[1]->cons_to_riem(eqns[1], qs4, dq4, w4);
+    eqns[1]->riem_to_cons(eqns[1], qs4, w4, back4);
+    for (int i = 0; i < 9; ++i) {
+      TEST_CHECK(fabs(w[i] - amp[i]) < 1e-14 && w4[i] == w[i]);
+      TEST_MSG(
+        "scheme %d, amplitude %d: %.17g, header %.17g, mu_0 = 4 %.17g", d, i, w[i], amp[i], w4[i]
+      );
+      TEST_CHECK(fabs(back[i] - dq[i]) < 1e-14 && back4[i] == (i < 5 ? 1.0 : 2.0) * back[i]);
+      TEST_MSG("scheme %d, component %d: %.17g, jump %.17g", d, i, back[i], dq[i]);
+    }
+    gkyl_wv_eqn_release(eqns[0]);
+    gkyl_wv_eqn_release(eqns[1]);
+  }
+}
+
 TEST_LIST = {
   {"ctor", test_ctor},
   {"waves", test_waves},
   {"mu0", test_mu0},
+  {"riem", test_riem},
   {"state_funcs", test_state_funcs},
   {NULL, NULL}
 };

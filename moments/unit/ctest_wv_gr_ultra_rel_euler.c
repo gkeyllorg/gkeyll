@@ -14,14 +14,12 @@
 #include <gkyl_wv_gr_ultra_rel_euler_priv.h>
 #include <gkyl_wv_sr_ultra_rel_euler.h>
 
-#define NUM_RP 4
+#define NUM_RP 3
 static const enum gkyl_wv_gr_ultra_rel_euler_rp gr_rps[NUM_RP] = {
-  WV_GR_ULTRA_REL_EULER_RP_HLLC, WV_GR_ULTRA_REL_EULER_RP_ROE, WV_GR_ULTRA_REL_EULER_RP_HLL,
-  WV_GR_ULTRA_REL_EULER_RP_LAX
+  WV_GR_ULTRA_REL_EULER_RP_HLLC, WV_GR_ULTRA_REL_EULER_RP_HLL, WV_GR_ULTRA_REL_EULER_RP_LAX
 };
 static const enum gkyl_wv_sr_ultra_rel_euler_rp sr_rps[NUM_RP] = {
-  WV_SR_ULTRA_REL_EULER_RP_HLLC, WV_SR_ULTRA_REL_EULER_RP_ROE, WV_SR_ULTRA_REL_EULER_RP_HLL,
-  WV_SR_ULTRA_REL_EULER_RP_LAX
+  WV_SR_ULTRA_REL_EULER_RP_HLLC, WV_SR_ULTRA_REL_EULER_RP_HLL, WV_SR_ULTRA_REL_EULER_RP_LAX
 };
 
 #define NUM_GAS_GAMMA 2
@@ -117,6 +115,15 @@ test_flat(void)
         for (int i = 0; i < 4; ++i) {
           delta[i] = qr[i] - ql[i];
         }
+        // The characteristic amplitudes of the jump at the left state, and back.
+        double rg[4], rs[4], back[4];
+        gr->cons_to_riem(gr, ql, delta, rg);
+        sr->cons_to_riem(sr, ql, delta, rs);
+        gr->riem_to_cons(gr, ql, rg, back);
+        for (int i = 0; i < 4; ++i) {
+          TEST_CHECK(fabs(rg[i] - rs[i]) < 1.0e-12 * (1.0 + fabs(rs[i])));
+          TEST_CHECK(fabs(back[i] - delta[i]) < 1.0e-12 * (1.0 + fabs(delta[i])));
+        }
         double wg[12], ws[12], sg[3], ss[3], amg[4], apg[4], ams[4], aps[4];
         gkyl_wv_eqn_waves(gr, GKYL_WV_HIGH_ORDER_FLUX, delta, ql, qr, 1.0, 1.0, wg, sg);
         gkyl_wv_eqn_waves(sr, GKYL_WV_HIGH_ORDER_FLUX, delta, ql, qr, 1.0, 1.0, ws, ss);
@@ -185,7 +192,7 @@ kerr_faces(double gas_gamma)
   struct gkyl_gr_spacetime *spacetime = gkyl_gr_blackhole_new(false, 1.0, 0.9, 0.0, 0.0, 0.0);
   struct gkyl_wv_eqn *sr = gkyl_wv_sr_ultra_rel_euler_inew(&(struct gkyl_wv_sr_ultra_rel_euler_inp){
     .gas_gamma = gas_gamma,
-    .rp_type = WV_SR_ULTRA_REL_EULER_RP_ROE,
+    .rp_type = WV_SR_ULTRA_REL_EULER_RP_HLLC,
   });
   double points[4][3] = {{2.5, 0.4, 0.3}, {-1.9, 1.6, -0.5}, {0.3, -2.2, 1.1}, {1.2, 1.1, 0.0}};
   for (int r = 0; r < NUM_RP; ++r) {
@@ -321,7 +328,7 @@ test_prim_round_trip(void)
   struct gkyl_gr_spacetime *spacetime = gkyl_gr_blackhole_new(false, 1.0, 0.9, 0.0, 0.0, 0.0);
   double points[4][3] = {{2.5, 0.4, 0.3}, {-1.9, 1.6, -0.5}, {0.3, -2.2, 1.1}, {1.2, 1.1, 0.0}};
   for (int g = 0; g < NUM_GAS_GAMMA; ++g) {
-    struct gkyl_wv_eqn *gr = new_gr(gas_gammas[g], WV_GR_ULTRA_REL_EULER_RP_ROE);
+    struct gkyl_wv_eqn *gr = new_gr(gas_gammas[g], WV_GR_ULTRA_REL_EULER_RP_HLLC);
     double worst_e = 0.0, worst_vel = 0.0;
     for (int pt = 0; pt < 4; ++pt) {
       struct gkyl_gr_metric_point mp;
@@ -356,7 +363,7 @@ source(double gas_gamma)
 {
   srand(3);
   struct gkyl_gr_spacetime *spacetime = gkyl_gr_blackhole_new(false, 1.0, 0.9, 0.0, 0.0, 0.0);
-  struct gkyl_wv_eqn *gr = new_gr(gas_gamma, WV_GR_ULTRA_REL_EULER_RP_ROE);
+  struct gkyl_wv_eqn *gr = new_gr(gas_gamma, WV_GR_ULTRA_REL_EULER_RP_HLLC);
   double points[3][3] = {{2.5, 0.4, 0.3}, {-1.9, 1.6, -0.5}, {0.3, -2.2, 1.1}};
   double worst_mom = 0.0, worst_energy = 0.0;
   for (int pt = 0; pt < 3; ++pt) {
@@ -455,7 +462,7 @@ test_source_updater(void)
   srand(13);
   double gas_gamma = 4.0 / 3.0;
   struct gkyl_gr_spacetime *spacetime = gkyl_gr_blackhole_new(false, 0.3, 0.9, 2.5, 2.5, 0.0);
-  struct gkyl_wv_eqn *gr = new_gr(gas_gamma, WV_GR_ULTRA_REL_EULER_RP_ROE);
+  struct gkyl_wv_eqn *gr = new_gr(gas_gamma, WV_GR_ULTRA_REL_EULER_RP_HLLC);
 
   struct gkyl_rect_grid grid;
   gkyl_rect_grid_init(&grid, 2, (double[]){0.0, 0.0}, (double[]){5.0, 5.0}, (int[]){16, 16});
@@ -546,12 +553,9 @@ void
 test_lax_limiter(void)
 {
   struct gkyl_wv_eqn *hllc = new_gr(4.0 / 3.0, WV_GR_ULTRA_REL_EULER_RP_HLLC);
-  struct gkyl_wv_eqn *roe = new_gr(4.0 / 3.0, WV_GR_ULTRA_REL_EULER_RP_ROE);
   struct gkyl_wv_eqn *hll = new_gr(4.0 / 3.0, WV_GR_ULTRA_REL_EULER_RP_HLL);
   struct gkyl_wv_eqn *lax = new_gr(4.0 / 3.0, WV_GR_ULTRA_REL_EULER_RP_LAX);
-  TEST_CHECK(
-    hllc->lax_limiter_func == 0 && roe->lax_limiter_func == 0 && hll->lax_limiter_func == 0
-  );
+  TEST_CHECK(hllc->lax_limiter_func == 0 && hll->lax_limiter_func == 0);
   TEST_CHECK(lax->lax_limiter_func != 0);
 
   // Waves of the face and of its two neighbours. First set: the waves of E of the lower face are
@@ -585,7 +589,6 @@ test_lax_limiter(void)
   }
 
   gkyl_wv_eqn_release(hllc);
-  gkyl_wv_eqn_release(roe);
   gkyl_wv_eqn_release(hll);
   gkyl_wv_eqn_release(lax);
 }
@@ -621,8 +624,9 @@ test_numerical_flux(void)
       gkyl_wv_gr_ultra_rel_euler_cons_vars(gr, &flat_mp, e, vel, ql);
       rand_prim(&flat_mp, 0.8, &e, vel);
       gkyl_wv_gr_ultra_rel_euler_cons_vars(gr, &flat_mp, e, vel, qr);
-      double sg = gr_ultra_rel_euler_numerical_flux(gr_rps[r], gas_gamma, ql, qr, 1.0, 0.0, fg);
-      double ss = sr_ultra_rel_euler_numerical_flux(sr_rps[r], gas_gamma, ql, qr, fs);
+      double sg =
+        gr_ultra_rel_euler_numerical_flux_func(gr_rps[r])(gas_gamma, ql, qr, 1.0, 0.0, fg);
+      double ss = sr_ultra_rel_euler_numerical_flux_func(sr_rps[r])(gas_gamma, ql, qr, fs);
       worst = fmax(worst, fabs(sg - ss));
       for (int i = 0; i < 4; ++i) {
         worst = fmax(worst, fabs(fg[i] - fs[i]) / (1.0 + fabs(fs[i])));
@@ -674,15 +678,16 @@ test_numerical_flux(void)
           }
           gkyl_wv_eqn_qfluct(gr, GKYL_WV_HIGH_ORDER_FLUX, qll, qrl, 1.0, 1.0, waves, s, amdq, apdq);
           gr->flux_func(gr, qll, fl);
-          gr_ultra_rel_euler_numerical_flux(gr_rps[r], gas_gamma, qll, qrl, lenr, shift, flux);
+          gr_ultra_rel_euler_numerical_flux_func(gr_rps[r])(gas_gamma, qll, qrl, lenr, shift, flux);
           for (int i = 0; i < 4; ++i) {
             double scale = 1.0 + fabs(qll[i]) + fabs(qrl[i]);
             worst_fluct = fmax(worst_fluct, fabs(flux[i] - (fl[i] + amdq[i])) / scale);
           }
 
           // Equal states: the flux of the state through the face, and its largest speed.
-          double speed =
-            gr_ultra_rel_euler_numerical_flux(gr_rps[r], gas_gamma, qll, qll, lenr, shift, flux);
+          double speed = gr_ultra_rel_euler_numerical_flux_func(gr_rps[r])(
+            gas_gamma, qll, qll, lenr, shift, flux
+          );
           for (int i = 0; i < 4; ++i) {
             worst_same = fmax(worst_same, fabs(flux[i] - fl[i]) / (1.0 + fabs(qll[i])));
           }
@@ -775,8 +780,9 @@ test_wall_flux(void)
       gkyl_wv_gr_ultra_rel_euler_cons_vars(gr, &flat_mp, e, vel_w, qw);
       double qm[4] = {qw[0], -qw[1], qw[2], qw[3]};
       const double *ql = edge < 0 ? qm : qw, *qr = edge < 0 ? qw : qm;
-      double s_w =
-        fmin(gr_ultra_rel_euler_numerical_flux(gr_rps[r], gas_gamma, ql, qr, 1.0, 0.0, fw), 1.0);
+      double s_w = fmin(
+        gr_ultra_rel_euler_numerical_flux_func(gr_rps[r])(gas_gamma, ql, qr, 1.0, 0.0, fw), 1.0
+      );
       for (int i = 0; i < 4; ++i) {
         worst_sym = fmax(worst_sym, i == 1 ? 0.0 : fabs(fw[i]) / (qw[0] + fw[1]));
       }
@@ -788,8 +794,9 @@ test_wall_flux(void)
       vel[1] = vel_w[1] * sqrt(1.0 - v * v) / den;
       vel[2] = vel_w[2] * sqrt(1.0 - v * v) / den;
       gkyl_wv_gr_ultra_rel_euler_cons_vars(gr, &flat_mp, e, vel, q);
-      double s =
-        gr_ultra_rel_euler_wall_numerical_flux(gr_rps[r], gas_gamma, lenr, shift, edge, q, flux);
+      double s = gr_ultra_rel_euler_wall_numerical_flux(
+        gr_ultra_rel_euler_numerical_flux_func(gr_rps[r]), gas_gamma, lenr, shift, edge, q, flux
+      );
       is_zero = is_zero && flux[2] == 0.0 && flux[3] == 0.0;
       worst_flux = fmax(worst_flux, fabs(flux[1] / (lenr * fw[1]) - 1.0));
       worst_flux = fmax(worst_flux, fabs(flux[0] - shift * fw[1]) / (lenr * fw[1]));
@@ -842,8 +849,11 @@ test_wall_image(void)
     const double *ql = edge < 0 ? q_image : q, *qr = edge < 0 ? q : q_image;
     for (int r = 0; r < NUM_RP; ++r) {
       double flux[4], flux_wall[4];
-      gr_ultra_rel_euler_numerical_flux(gr_rps[r], gas_gamma, ql, qr, lenr, shift, flux);
-      gr_ultra_rel_euler_wall_numerical_flux(gr_rps[r], gas_gamma, lenr, shift, edge, q, flux_wall);
+      gr_ultra_rel_euler_numerical_flux_func(gr_rps[r])(gas_gamma, ql, qr, lenr, shift, flux);
+      gr_ultra_rel_euler_wall_numerical_flux(
+        gr_ultra_rel_euler_numerical_flux_func(gr_rps[r]), gas_gamma, lenr, shift, edge, q,
+        flux_wall
+      );
       for (int i = 0; i < 4; ++i) {
         worst_flux[r] = fmax(worst_flux[r], fabs(flux[i] - flux_wall[i]) / (lenr * q_image[0]));
       }
@@ -861,8 +871,7 @@ test_wall_image(void)
   TEST_CHECK(worst_rest < 1.0e-12);
   TEST_MSG("gas at rest with the wall: %g", worst_rest);
   for (int r = 0; r < NUM_RP; ++r) {
-    double tol = gr_rps[r] == WV_GR_ULTRA_REL_EULER_RP_ROE ? 1.0e-12 : 1.0e-7;
-    TEST_CHECK(gr_rps[r] == WV_GR_ULTRA_REL_EULER_RP_LAX || worst_flux[r] < tol);
+    TEST_CHECK(gr_rps[r] == WV_GR_ULTRA_REL_EULER_RP_LAX || worst_flux[r] < 1.0e-7);
     TEST_MSG("flux between a state and its image, solver %d: %g", r, worst_flux[r]);
   }
   gkyl_wv_eqn_release(gr);

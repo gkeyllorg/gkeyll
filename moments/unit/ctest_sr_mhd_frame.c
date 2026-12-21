@@ -418,7 +418,7 @@ riemann_flat(
   double *apdq
 )
 {
-  double smax = gkyl_sr_mhd_frame_waves(rp, divb, eos, ch, ql, qr, waves, s);
+  double smax = gkyl_sr_mhd_frame_waves_func(rp)(divb, eos, ch, ql, qr, waves, s);
   gkyl_sr_mhd_frame_qfluct_speeds(gkyl_sr_mhd_frame_num_waves(rp), waves, s, amdq, apdq);
   return smax;
 }
@@ -432,7 +432,7 @@ riemann_face(
   double *s, double *amdq, double *apdq
 )
 {
-  double smax = gkyl_sr_mhd_frame_face_waves(rp, divb, eos, ch, face, ql, qr, waves, s);
+  double smax = gkyl_sr_mhd_frame_face_waves_func(rp)(divb, eos, ch, face, ql, qr, waves, s);
   int nw = gkyl_sr_mhd_frame_num_waves(rp);
   double sf[9];
   for (int k = 0; k < nw; ++k) {
@@ -457,9 +457,7 @@ test_riemann(void)
 {
   unsigned long long st = 99ULL;
   const struct gkyl_sr_mhd_face flat = gkyl_sr_mhd_frame_face_flat();
-  const enum gkyl_wv_sr_mhd_rp rps[4] = {
-    WV_SR_MHD_RP_HLLD, WV_SR_MHD_RP_HLL, WV_SR_MHD_RP_LAX, WV_SR_MHD_RP_ROE
-  };
+  const enum gkyl_wv_sr_mhd_rp rps[3] = {WV_SR_MHD_RP_HLLD, WV_SR_MHD_RP_HLL, WV_SR_MHD_RP_LAX};
   for (int t = 0; t < 6 * 100; ++t) {
     struct sr_euler_eos eos = eos_of(t % NUM_EOS);
     struct gkyl_sr_mhd_prim pl, pr;
@@ -468,7 +466,7 @@ test_riemann(void)
     random_prim(&st, &eos, 0.9, &pr, Br);
     gkyl_sr_mhd_frame_cons(&pl, Bl, 0.1 * (rnd(&st) - 0.5), ql);
     gkyl_sr_mhd_frame_cons(&pr, Br, 0.1 * (rnd(&st) - 0.5), qr);
-    for (int r = 0; r < 4; ++r) {
+    for (int r = 0; r < 3; ++r) {
       for (int d = 0; d < 2; ++d) {
         enum gkyl_wv_mhd_div_constraint divb = d == 0 ? GKYL_MHD_DIVB_GLM : GKYL_MHD_DIVB_NONE;
         double ch = 0.9;
@@ -489,9 +487,7 @@ test_riemann(void)
             sw += waves[9 * k + i];
             swf += wavesf[9 * k + i];
           }
-          // The Roe waves are amplitudes of a solve with the eigenvectors: round-off times their
-          // condition number, which is large for cold states (slow and entropy waves align).
-          double wtol = (rps[r] == WV_SR_MHD_RP_ROE ? 1e-7 : 1e-13) * sc;
+          double wtol = 1e-13 * sc;
           bool is_state_jump = d == 1 || i == 0 || i == 5 || i == 8;
           TEST_CHECK(!is_state_jump || fabs(sw - (qr[i] - ql[i])) < wtol);
           TEST_MSG("rp %d divb %d comp %d: waves %.17g vs %.17g", r, d, i, sw, qr[i] - ql[i]);
@@ -508,9 +504,7 @@ test_riemann(void)
             "rp %d divb %d comp %d: flat %.17g %.17g, face %.17g %.17g", r, d, i, amdq[i], apdq[i],
             amdqf[i], apdqf[i]
           );
-          // Round-off of the sum of the speeds times the waves: the Roe waves of very different
-          // states can be much larger than the jump of the state (ill-conditioned eigenvectors),
-          // and cancel.
+          // Round-off of the sum of the speeds times the waves.
           double fsc = fabs(fl[i]) + fabs(fr[i]) + 1.0;
           for (int k = 0; k < nw; ++k) {
             fsc += fabs(s[k] * waves[9 * k + i]);
@@ -534,7 +528,7 @@ test_riemann(void)
   }
 }
 
-// A state moving faster than every wave to the right: no left-going fluctuation (HLLD, HLL, Roe).
+// A state moving faster than every wave to the right: no left-going fluctuation (HLLD, HLL).
 static void
 test_upwind(void)
 {
@@ -548,8 +542,8 @@ test_upwind(void)
   double ql[9], qr[9];
   gkyl_sr_mhd_frame_cons(&pl, Bl, 0.0, ql);
   gkyl_sr_mhd_frame_cons(&pr, Br, 0.0, qr);
-  const enum gkyl_wv_sr_mhd_rp rps[3] = {WV_SR_MHD_RP_HLLD, WV_SR_MHD_RP_HLL, WV_SR_MHD_RP_ROE};
-  for (int r = 0; r < 3; ++r) {
+  const enum gkyl_wv_sr_mhd_rp rps[2] = {WV_SR_MHD_RP_HLLD, WV_SR_MHD_RP_HLL};
+  for (int r = 0; r < 2; ++r) {
     double waves[9 * 9], s[9], amdq[9], apdq[9];
     riemann_flat(rps[r], GKYL_MHD_DIVB_NONE, &eos, 0.0, ql, qr, waves, s, amdq, apdq);
     for (int i = 0; i < 9; ++i) {
@@ -676,11 +670,11 @@ test_hlld_rotational(void)
   // Upwind flux of the isolated wave.
   const struct gkyl_sr_mhd_face flat = gkyl_sr_mhd_frame_face_flat();
   double fh[9], fhll[9], e_hlld = 0.0, e_hll = 0.0, fsc = 0.0;
-  gkyl_sr_mhd_frame_numerical_flux(
-    WV_SR_MHD_RP_HLLD, GKYL_MHD_DIVB_NONE, &eos, 0.0, &flat, ql, qr, fh
+  gkyl_sr_mhd_frame_numerical_flux_func(WV_SR_MHD_RP_HLLD)(
+    GKYL_MHD_DIVB_NONE, &eos, 0.0, &flat, ql, qr, fh
   );
-  gkyl_sr_mhd_frame_numerical_flux(
-    WV_SR_MHD_RP_HLL, GKYL_MHD_DIVB_NONE, &eos, 0.0, &flat, ql, qr, fhll
+  gkyl_sr_mhd_frame_numerical_flux_func(WV_SR_MHD_RP_HLL)(
+    GKYL_MHD_DIVB_NONE, &eos, 0.0, &flat, ql, qr, fhll
   );
   const double *fup = sa > 0.0 ? fl : fr;
   for (int i = 0; i < 8; ++i) {
@@ -825,7 +819,7 @@ test_face(void)
 {
   unsigned long long st = 7ULL;
   struct sr_euler_eos eos = eos_of(0);
-  const enum gkyl_wv_sr_mhd_rp rps[3] = {WV_SR_MHD_RP_HLL, WV_SR_MHD_RP_LAX, WV_SR_MHD_RP_ROE};
+  const enum gkyl_wv_sr_mhd_rp rps[2] = {WV_SR_MHD_RP_HLL, WV_SR_MHD_RP_LAX};
   for (int t = 0; t < 200; ++t) {
     struct gkyl_sr_mhd_prim pl, pr;
     double Bl[3], Br[3], ql[9], qr[9];
@@ -837,7 +831,7 @@ test_face(void)
     face.lenr = 0.3 + 1.7 * rnd(&st);
     double inside = t % 4 == 3 ? 3.0 : 0.9; // |shift_n| above lenr in one face of four.
     face.shift = inside * face.lenr * (2.0 * rnd(&st) - 1.0);
-    for (int r = 0; r < 3; ++r) {
+    for (int r = 0; r < 2; ++r) {
       for (int d = 0; d < 2; ++d) {
         enum gkyl_wv_mhd_div_constraint divb = d == 0 ? GKYL_MHD_DIVB_GLM : GKYL_MHD_DIVB_NONE;
         double ch = 0.9, chf = d == 0 ? ch : 0.0;
@@ -855,10 +849,8 @@ test_face(void)
           for (int k = 0; k < nw; ++k) {
             sw += waves[9 * k + i];
           }
-          TEST_CHECK(fabs(sw - (qr[i] - ql[i])) < (rps[r] == WV_SR_MHD_RP_ROE ? 1e-7 : 1e-13) * sc);
-          // Round-off of the sum of the speeds through the face times the waves: the Roe waves of
-          // very different states can be much larger than the jump of the state (ill-conditioned
-          // eigenvectors), and cancel.
+          TEST_CHECK(fabs(sw - (qr[i] - ql[i])) < 1e-13 * sc);
+          // Round-off of the sum of the speeds through the face times the waves.
           double fsc = fabs(fl[i]) + fabs(fr[i]) + 1.0;
           for (int k = 0; k < nw; ++k) {
             fsc += (face.lenr * fabs(s[k]) + fabs(face.shift)) * fabs(waves[9 * k + i]);
@@ -877,7 +869,7 @@ test_face(void)
           double wp = lam_p > 0.0 ? ql[5] + ql[8] : qr[5] + qr[8];
           double fbn = 0.5 * (lam_p * wp + lam_m * wm), fpsi = 0.5 * (lam_p * wp - lam_m * wm);
           double fhat[9];
-          gkyl_sr_mhd_frame_numerical_flux(rps[r], divb, &eos, ch, &face, ql, qr, fhat);
+          gkyl_sr_mhd_frame_numerical_flux_func(rps[r])(divb, &eos, ch, &face, ql, qr, fhat);
           TEST_CHECK(fabs(fhat[5] - fbn) < 1e-13 * (1.0 + fabs(fbn)));
           TEST_CHECK(fabs(fhat[8] - fpsi) < 1e-13 * (1.0 + fabs(fpsi)));
           TEST_MSG(

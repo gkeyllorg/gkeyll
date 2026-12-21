@@ -1,7 +1,7 @@
 #include <gkyl_gr_mhd_kernels.h> 
 #include <gkyl_basis_ser_2x_p1_surfx1_eval_quad.h> 
 #include <gkyl_basis_ser_2x_p1_upwind_quad_to_modal.h> 
-GKYL_CU_DH double gr_mhd_flux_surfx_2x_ser_p1(const gkyl_mhd_inp *par, const double *dx, 
+GKYL_CU_DH double gr_mhd_flux_surfx_2x_ser_p1(const gkyl_gr_mhd_inp *par, const double *dx, 
   const struct gkyl_gr_face_frame *frame, const struct gkyl_dg_map_face *map, 
   const double *fluid_l, const double *fluid_r, double* GKYL_RESTRICT flux) 
 { 
@@ -91,10 +91,9 @@ GKYL_CU_DH double gr_mhd_flux_surfx_2x_ser_p1(const gkyl_mhd_inp *par, const dou
   q_r[1][7] = map[1].rjac[1]*(ser_2x_p1_surfx1_eval_quad_node_1_l(Bz_r)); 
   q_r[1][8] = map[1].rjac[1]*(ser_2x_p1_surfx1_eval_quad_node_1_l(psi_r)); 
 
-  const enum gkyl_wv_sr_mhd_rp rp_type = (enum gkyl_wv_sr_mhd_rp)par->rp_type; 
   double rate = 0.0; 
-  rate = fmax(rate, fmax(map[0].rjac[0], map[0].rjac[1])*gr_mhd_node_face_flux(rp_type, par->divb, &par->eos, par->ch, &frame[0], q_l[0], q_r[0], fhat[0])); 
-  rate = fmax(rate, fmax(map[1].rjac[0], map[1].rjac[1])*gr_mhd_node_face_flux(rp_type, par->divb, &par->eos, par->ch, &frame[1], q_l[1], q_r[1], fhat[1])); 
+  rate = fmax(rate, fmax(map[0].rjac[0], map[0].rjac[1])*gr_mhd_node_face_flux(par->numerical_flux, par->divb, &par->eos, par->ch, &frame[0], q_l[0], q_r[0], fhat[0])); 
+  rate = fmax(rate, fmax(map[1].rjac[0], map[1].rjac[1])*gr_mhd_node_face_flux(par->numerical_flux, par->divb, &par->eos, par->ch, &frame[1], q_l[1], q_r[1], fhat[1])); 
 
   flux_D_quad[0] = fhat[0][0]; 
   flux_Sx_quad[0] = fhat[0][1]; 

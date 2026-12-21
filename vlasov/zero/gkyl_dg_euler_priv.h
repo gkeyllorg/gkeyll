@@ -418,6 +418,12 @@ dg_euler_set_kernels(struct dg_euler *euler)
   int cdim = euler->cdim;
   bool is_iso = euler->eqn_type == GKYL_EQN_ISO_EULER;
 
+  // Riemann solver of the fluxes of each system.
+  euler->euler_par.num_waves = gkyl_euler_frame_num_waves(euler->euler_par.rp_type);
+  euler->euler_par.waves = gkyl_euler_frame_waves_func(euler->euler_par.rp_type);
+  euler->iso_euler_par.num_waves = gkyl_iso_euler_frame_num_waves(euler->iso_euler_par.rp_type);
+  euler->iso_euler_par.waves = gkyl_iso_euler_frame_waves_func(euler->iso_euler_par.rp_type);
+
   euler->eqn.vol_term = euler->chart_src ? vol_chart : vol;
   euler->eqn.surf_term = surf;
   // No boundary surface term: the faces with a flux boundary condition store its flux.

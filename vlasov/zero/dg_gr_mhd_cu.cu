@@ -49,6 +49,7 @@ gkyl_dg_gr_mhd_cu_dev_inew(const struct gkyl_dg_gr_mhd_inp *inp)
   gr_mhd_dev.node_geom = gr_mhd->node_geom->on_dev;
   gr_mhd_dev.vol_map = gr_mhd->vol_map->on_dev;
   gr_mhd_dev.press_fac = gr_mhd->press_fac->on_dev;
+  gr_mhd_dev.prim = gr_mhd->prim->on_dev;
   gr_mhd_dev.conf_flux_surf = gr_mhd->conf_flux_surf->on_dev;
 
   struct dg_gr_mhd *gr_mhd_cu = (struct dg_gr_mhd *)gkyl_cu_malloc(sizeof(struct dg_gr_mhd));

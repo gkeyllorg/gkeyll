@@ -41,6 +41,7 @@
 #include <gkyl_dg_gr_euler.h>
 #include <gkyl_dg_gr_mhd.h>
 #include <gkyl_dg_mhd.h>
+#include <gkyl_dg_sr_mhd.h>
 #include <gkyl_wv_mhd.h>
 #include <gkyl_wv_ten_moment.h>
 #include <gkyl_dg_sr_euler.h>
@@ -1392,6 +1393,8 @@ struct vm_fluid_species {
   struct gkyl_array *mhd_speed; // Bound of the largest MHD speed of each cell (for c_h).
   double *red_mhd_speed; // Its largest value over the range (device memory on the GPU).
   struct gkyl_dg_eqn *mhd_eqn; // Equation object of the solver (acquired), whose c_h is set.
+  // Function of the equation object (MHD, SR MHD or GR MHD) that sets its c_h.
+  void (*mhd_set_glm_ch_func)(struct gkyl_dg_eqn *eqn, double glm_ch);
   bool glm_ch_adaptive; // c_h of each step is the largest MHD speed at its start.
   double glm_alpha; // Damping of psi, alpha of Mignone & Tzeferacos (2010) (0: none).
   double glm_dx_min; // Smallest physical cell size: the damping rate is alpha c_h/dx_min.
@@ -1425,10 +1428,13 @@ struct vm_fluid_species {
     };
     // Newtonian and SR MHD (with the GLM members above)
     struct {
+      // SR MHD: node primitive variables [v_x, v_y, v_z, p, 1/W^2] (0 for Newtonian MHD), read by
+      // the volume term.
+      struct gkyl_array *sr_mhd_prim;
       // The expansions [rho, u_x, u_y, u_z, p] written with each frame (u the three-velocity).
       struct gkyl_array *mhd_prim_out;
       struct gkyl_array *mhd_prim_out_host;
-      struct gkyl_dg_calc_mhd_vars *calc_mhd_vars; // Speed bound, GLM damping, primitive output.
+      struct gkyl_dg_calc_mhd_vars *calc_mhd_vars; // Recovery (SR), speed bound, GLM damping, output.
     };
     // Ten-moment
     struct {
@@ -1454,8 +1460,8 @@ struct vm_fluid_species {
     struct {
       // Primitive variables at the interior Gauss-Legendre nodes,
       // [v^x, v^y, v^z, J sqrt(gamma) p, cs^2, 1/W^2] with J the Jacobian of the map of the grid
-      // (read by the volume term; none for GR MHD, whose volume term recovers them), and the
-      // expansions [rho, v^x, v^y, v^z, p] or [e, v^x, v^y, v^z] written with each frame.
+      // (read by the volume term), and the expansions [rho, v^x, v^y, v^z, p] or
+      // [e, v^x, v^y, v^z] written with each frame.
       struct gkyl_array *gr_prim;
       struct gkyl_array *gr_prim_out;
       struct gkyl_array *gr_prim_out_host; // Output expansions on the host (I/O).

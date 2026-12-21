@@ -1,7 +1,7 @@
 #include <gkyl_mhd_kernels.h> 
 #include <gkyl_basis_ser_3x_p1_surfx2_eval_quad.h> 
 #include <gkyl_basis_ser_3x_p1_upwind_quad_to_modal.h> 
-GKYL_CU_DH double sr_mhd_flux_surfy_3x_ser_p1(const gkyl_mhd_inp *par, const double *dx, const double *jacob_pos_l, 
+GKYL_CU_DH double sr_mhd_flux_surfy_3x_ser_p1(const gkyl_sr_mhd_inp *par, const double *dx, const double *jacob_pos_l, 
   const double *jacob_pos_r, const struct gkyl_wave_cell_geom *geom, 
   const double *fluid_l, const double *fluid_r, double* GKYL_RESTRICT flux) 
 { 
@@ -139,10 +139,10 @@ GKYL_CU_DH double sr_mhd_flux_surfy_3x_ser_p1(const gkyl_mhd_inp *par, const dou
   gkyl_mhd_frame_rot_to_local(geom->tau1[1], geom->tau2[1], geom->norm[1], q_r[3], q_r_local[3]); 
 
   double amax = 0.0; 
-  amax = fmax(amax, gkyl_sr_mhd_frame_numerical_flux((enum gkyl_wv_sr_mhd_rp) par->rp_type, par->divb, &par->eos, par->ch, &face, q_l_local[0], q_r_local[0], fhat_local[0])); 
-  amax = fmax(amax, gkyl_sr_mhd_frame_numerical_flux((enum gkyl_wv_sr_mhd_rp) par->rp_type, par->divb, &par->eos, par->ch, &face, q_l_local[1], q_r_local[1], fhat_local[1])); 
-  amax = fmax(amax, gkyl_sr_mhd_frame_numerical_flux((enum gkyl_wv_sr_mhd_rp) par->rp_type, par->divb, &par->eos, par->ch, &face, q_l_local[2], q_r_local[2], fhat_local[2])); 
-  amax = fmax(amax, gkyl_sr_mhd_frame_numerical_flux((enum gkyl_wv_sr_mhd_rp) par->rp_type, par->divb, &par->eos, par->ch, &face, q_l_local[3], q_r_local[3], fhat_local[3])); 
+  amax = fmax(amax, par->numerical_flux(par->divb, &par->eos, par->ch, &face, q_l_local[0], q_r_local[0], fhat_local[0])); 
+  amax = fmax(amax, par->numerical_flux(par->divb, &par->eos, par->ch, &face, q_l_local[1], q_r_local[1], fhat_local[1])); 
+  amax = fmax(amax, par->numerical_flux(par->divb, &par->eos, par->ch, &face, q_l_local[2], q_r_local[2], fhat_local[2])); 
+  amax = fmax(amax, par->numerical_flux(par->divb, &par->eos, par->ch, &face, q_l_local[3], q_r_local[3], fhat_local[3])); 
 
   gkyl_mhd_frame_rot_to_global(geom->tau1[1], geom->tau2[1], geom->norm[1], fhat_local[0], fhat[0]); 
   flux_D_quad[0] = fhat[0][0]; 

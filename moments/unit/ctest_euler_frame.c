@@ -1,5 +1,7 @@
 #include <acutest.h>
+#include <float.h>
 #include <math.h>
+#include <stdint.h>
 
 #include <gkyl_euler_frame.h>
 #include <gkyl_util.h>
@@ -52,7 +54,10 @@ test_consistency(void)
         double q[5], f[5], fhat[5];
         cons_from_prim(gas_gamma, prim_pairs[p][side], q);
         gkyl_euler_frame_flux(gas_gamma, q, f);
-        gkyl_euler_frame_numerical_flux(rp_types[r], gas_gamma, lenr, q, q, fhat);
+        gkyl_euler_frame_numerical_flux(
+          gkyl_euler_frame_waves_func(rp_types[r]), gkyl_euler_frame_num_waves(rp_types[r]),
+          gas_gamma, lenr, q, q, fhat
+        );
         double scale = max_abs(5, f);
         for (int m = 0; m < 5; ++m) {
           TEST_CHECK(fabs(fhat[m] - lenr * f[m]) <= 1e-14 * lenr * scale);
@@ -83,7 +88,7 @@ test_conservation(void)
         delta[m] = qr[m] - ql[m];
       }
       int num_waves = gkyl_euler_frame_num_waves(rp_types[r]);
-      gkyl_euler_frame_waves(rp_types[r], gas_gamma, delta, ql, qr, waves, s);
+      gkyl_euler_frame_waves_func(rp_types[r])(gas_gamma, delta, ql, qr, waves, s);
       gkyl_euler_frame_qfluct(num_waves, waves, s, amdq, apdq);
 
       double fscale = fmax(max_abs(5, fl), max_abs(5, fr));
@@ -119,7 +124,10 @@ test_upwind(void)
     if (rp_types[r] == WV_EULER_RP_LAX) {
       continue;
     }
-    double smax = gkyl_euler_frame_numerical_flux(rp_types[r], gas_gamma, lenr, ql, qr, fhat);
+    double smax = gkyl_euler_frame_numerical_flux(
+      gkyl_euler_frame_waves_func(rp_types[r]), gkyl_euler_frame_num_waves(rp_types[r]), gas_gamma,
+      lenr, ql, qr, fhat
+    );
     for (int m = 0; m < 5; ++m) {
       TEST_CHECK(fabs(fhat[m] - lenr * fl[m]) <= 1e-15 * lenr * max_abs(5, fl));
     }
@@ -127,7 +135,7 @@ test_upwind(void)
     for (int m = 0; m < 5; ++m) {
       delta[m] = qr[m] - ql[m];
     }
-    gkyl_euler_frame_waves(rp_types[r], gas_gamma, delta, ql, qr, waves, s);
+    gkyl_euler_frame_waves_func(rp_types[r])(gas_gamma, delta, ql, qr, waves, s);
     for (int w = 0; w < gkyl_euler_frame_num_waves(rp_types[r]); ++w) {
       TEST_CHECK(s[w] > 0.0);
       TEST_CHECK(lenr * fabs(s[w]) <= smax);
@@ -187,7 +195,7 @@ test_wv_euler(void)
       }
       double waves[15] = {0.0}, s[3] = {0.0}, amdq[5], apdq[5];
       double waves_wv[15] = {0.0}, s_wv[3] = {0.0}, amdq_wv[5], apdq_wv[5];
-      double smax = gkyl_euler_frame_waves(rp_types[r], gas_gamma, delta, ql, qr, waves, s);
+      double smax = gkyl_euler_frame_waves_func(rp_types[r])(gas_gamma, delta, ql, qr, waves, s);
       gkyl_euler_frame_qfluct(num_waves, waves, s, amdq, apdq);
       double smax_wv =
         gkyl_wv_eqn_waves(eqn, GKYL_WV_HIGH_ORDER_FLUX, delta, ql, qr, 1.0, 1.0, waves_wv, s_wv);
@@ -324,7 +332,7 @@ test_max_abs_speed(void)
     for (int i = 0; i < 5; ++i) {
       delta[i] = qr[i] - ql[i];
     }
-    double smax = gkyl_euler_frame_waves(WV_EULER_RP_LAX, gas_gamma, delta, ql, qr, waves, s);
+    double smax = gkyl_euler_frame_waves_func(WV_EULER_RP_LAX)(gas_gamma, delta, ql, qr, waves, s);
     TEST_CHECK(
       smax ==
       fmax(
@@ -351,10 +359,12 @@ test_edge_flux(void)
           cons_from_prim(gas_gamma, prim_pairs[p][1 - side], q_ext);
 
           double s = gkyl_euler_frame_edge_numerical_flux(
-            rp_types[r], gas_gamma, lenr, edge, GKYL_FLUID_EDGE_OPEN, q, q_ext, flux
+            gkyl_euler_frame_waves_func(rp_types[r]), gkyl_euler_frame_num_waves(rp_types[r]),
+            gas_gamma, lenr, edge, GKYL_FLUID_EDGE_OPEN, q, q_ext, flux
           );
           double s_ref = gkyl_euler_frame_numerical_flux(
-            rp_types[r], gas_gamma, lenr, edge < 0 ? q_ext : q, edge < 0 ? q : q_ext, ref
+            gkyl_euler_frame_waves_func(rp_types[r]), gkyl_euler_frame_num_waves(rp_types[r]),
+            gas_gamma, lenr, edge < 0 ? q_ext : q, edge < 0 ? q : q_ext, ref
           );
           TEST_CHECK(s == s_ref);
           for (int m = 0; m < 5; ++m) {
@@ -366,7 +376,8 @@ test_edge_flux(void)
             q_ext[m] = NAN;
           }
           s = gkyl_euler_frame_edge_numerical_flux(
-            rp_types[r], gas_gamma, lenr, edge, GKYL_FLUID_EDGE_REFLECT, q, q_ext, flux
+            gkyl_euler_frame_waves_func(rp_types[r]), gkyl_euler_frame_num_waves(rp_types[r]),
+            gas_gamma, lenr, edge, GKYL_FLUID_EDGE_REFLECT, q, q_ext, flux
           );
           TEST_CHECK(s > 0.0);
           for (int m = 0; m < 5; ++m) {
@@ -377,12 +388,14 @@ test_edge_flux(void)
           double prim[5] = {prim_pairs[p][side][0], 0.0, 0.3, -0.2, prim_pairs[p][side][4]};
           cons_from_prim(gas_gamma, prim, q_rest);
           gkyl_euler_frame_edge_numerical_flux(
-            rp_types[r], gas_gamma, lenr, edge, GKYL_FLUID_EDGE_REFLECT, q_rest, q_ext, flux
+            gkyl_euler_frame_waves_func(rp_types[r]), gkyl_euler_frame_num_waves(rp_types[r]),
+            gas_gamma, lenr, edge, GKYL_FLUID_EDGE_REFLECT, q_rest, q_ext, flux
           );
           TEST_CHECK(gkyl_compare(flux[1], lenr * prim_pairs[p][side][4], 1e-13));
 
           s = gkyl_euler_frame_edge_numerical_flux(
-            rp_types[r], gas_gamma, lenr, edge, GKYL_FLUID_EDGE_ABSORB, q, q_ext, flux
+            gkyl_euler_frame_waves_func(rp_types[r]), gkyl_euler_frame_num_waves(rp_types[r]),
+            gas_gamma, lenr, edge, GKYL_FLUID_EDGE_ABSORB, q, q_ext, flux
           );
           gkyl_euler_frame_split_flux(gas_gamma, edge, q, ref);
           TEST_CHECK(edge * flux[0] > 0.0);
@@ -398,6 +411,257 @@ test_edge_flux(void)
   }
 }
 
+// Primitive states [rho, u_n, u_1, u_2, p] of the tests of the eigensystem: at rest, subsonic and
+// oblique, sonic along the normal (at gas_gamma = 1.4), supersonic along and against the normal,
+// an oblique flow at Mach 30, a fast flow across the normal, and a dilute fast gas in other units.
+static const double eig_prims[][5] = {
+  {1.0, 0.0, 0.0, 0.0, 1.0},        {1.3, 0.3, -0.2, 0.1, 0.7},
+  {1.0, 1.0, 0.4, -0.3, 1.0 / 1.4}, {0.5, 2.5, 0.3, 0.5, 0.2},
+  {1.5, -3.0, -0.6, 0.2, 0.4},      {2.0, 20.0, -15.0, 12.0, 1.0},
+  {0.8, 1.0e-3, 9.0, -4.0, 0.5},    {1.0e-6, 300.0, -200.0, 500.0, 1.0e-3}
+};
+#define NUM_EIG_PRIMS ((int)(sizeof(eig_prims) / sizeof(eig_prims[0])))
+
+static const double eig_gammas[] = {1.4, 5.0 / 3.0, 3.0};
+#define NUM_EIG_GAMMAS ((int)(sizeof(eig_gammas) / sizeof(eig_gammas[0])))
+
+// Uniform deviate in [0, 1) from a 64-bit linear congruential generator.
+static double
+rnd(uint64_t *state)
+{
+  *state = *state * 6364136223846793005ULL + 1442695040888963407ULL;
+  return (*state >> 11) * 0x1.0p-53;
+}
+
+// Units of the components of a jump at an eigensystem, [1, c, c, c, c^2] per unit of density with
+// c = |u| + a, and of its amplitudes, [1, 1, 1, c, c]. Returns (c/a)^2, the conditioning of the
+// eigenvectors in these units: the entropy amplitude is a difference of terms (c/a)^2 times the
+// unit of density.
+static double
+eig_units(const struct gkyl_euler_frame_eig *eig, double *q_unit, double *amp_unit)
+{
+  double c = sqrt(eig->q2) + eig->a;
+  q_unit[0] = 1.0;
+  q_unit[1] = q_unit[2] = q_unit[3] = c;
+  q_unit[4] = c * c;
+  amp_unit[0] = amp_unit[1] = amp_unit[2] = 1.0;
+  amp_unit[3] = amp_unit[4] = c;
+  return (c * eig->ra) * (c * eig->ra);
+}
+
+// gkyl_euler_frame_char_recomp inverts gkyl_euler_frame_char_amp, and the reverse, for the unit
+// jumps and random jumps (unit amplitudes and random amplitudes) in the units of each state: to
+// round-off times the conditioning (c/a)^2 of the eigenvectors.
+static void
+test_eig_roundtrip(void)
+{
+  uint64_t st = 31;
+  for (int g = 0; g < NUM_EIG_GAMMAS; ++g) {
+    double gas_gamma = eig_gammas[g];
+    for (int p = 0; p < NUM_EIG_PRIMS; ++p) {
+      double q[5], q_unit[5], amp_unit[5];
+      cons_from_prim(gas_gamma, eig_prims[p], q);
+      struct gkyl_euler_frame_eig eig;
+      gkyl_euler_frame_eig_state(gas_gamma, q, &eig);
+      double cond = eig_units(&eig, q_unit, amp_unit);
+      double worst_dq = 0.0, worst_amp = 0.0;
+      for (int n = 0; n < 25; ++n) {
+        double dq[5], amp[5], dq_back[5], amp_back[5];
+        for (int i = 0; i < 5; ++i) {
+          double coeff = n < 5 ? (i == n ? 1.0 : 0.0) : 2.0 * rnd(&st) - 1.0;
+          dq[i] = coeff * q_unit[i];
+        }
+        gkyl_euler_frame_char_amp(&eig, dq, amp);
+        gkyl_euler_frame_char_recomp(&eig, amp, dq_back);
+        for (int i = 0; i < 5; ++i) {
+          worst_dq = fmax(worst_dq, fabs(dq_back[i] - dq[i]) / q_unit[i]);
+        }
+
+        for (int i = 0; i < 5; ++i) {
+          double coeff = n < 5 ? (i == n ? 1.0 : 0.0) : 2.0 * rnd(&st) - 1.0;
+          amp[i] = coeff * amp_unit[i];
+        }
+        gkyl_euler_frame_char_recomp(&eig, amp, dq);
+        gkyl_euler_frame_char_amp(&eig, dq, amp_back);
+        for (int i = 0; i < 5; ++i) {
+          worst_amp = fmax(worst_amp, fabs(amp_back[i] - amp[i]) / amp_unit[i]);
+        }
+      }
+      TEST_CHECK(worst_dq <= 8.0 * DBL_EPSILON * cond && worst_amp <= 8.0 * DBL_EPSILON * cond);
+      TEST_MSG(
+        "gamma %g, state %d: recomp(amp(dq)) - dq %.2e, amp(recomp(amp)) - amp %.2e (%.2f and %.2f "
+        "of eps (c/a)^2, (c/a)^2 = %.3g)",
+        gas_gamma, p, worst_dq, worst_amp, worst_dq / (DBL_EPSILON * cond),
+        worst_amp / (DBL_EPSILON * cond), cond
+      );
+    }
+  }
+}
+
+// The jump of each unit amplitude is an eigenvector of the Jacobian of the flux, with the speed of
+// gkyl_euler_frame_char_speeds: the fourth-order centred difference of the flux along it, with
+// steps of 1e-3 of the density in the units of the state, is the speed times the jump.
+static void
+test_eig_eigenvectors(void)
+{
+  for (int g = 0; g < NUM_EIG_GAMMAS; ++g) {
+    double gas_gamma = eig_gammas[g];
+    for (int p = 0; p < NUM_EIG_PRIMS; ++p) {
+      double q[5], q_unit[5], amp_unit[5], s[5];
+      cons_from_prim(gas_gamma, eig_prims[p], q);
+      struct gkyl_euler_frame_eig eig;
+      gkyl_euler_frame_eig_state(gas_gamma, q, &eig);
+      eig_units(&eig, q_unit, amp_unit);
+      gkyl_euler_frame_char_speeds(&eig, s);
+      for (int k = 0; k < 5; ++k) {
+        double amp[5] = {0.0}, r[5], jac_r[5] = {0.0};
+        amp[k] = q[0] * amp_unit[k];
+        gkyl_euler_frame_char_recomp(&eig, amp, r);
+        const double step = 1.0e-3, weights[2] = {8.0, -1.0};
+        for (int o = 0; o < 2; ++o) {
+          double q_plus[5], q_minus[5], f_plus[5], f_minus[5];
+          for (int i = 0; i < 5; ++i) {
+            q_plus[i] = q[i] + (o + 1) * step * r[i];
+            q_minus[i] = q[i] - (o + 1) * step * r[i];
+          }
+          gkyl_euler_frame_flux(gas_gamma, q_plus, f_plus);
+          gkyl_euler_frame_flux(gas_gamma, q_minus, f_minus);
+          for (int i = 0; i < 5; ++i) {
+            jac_r[i] += weights[o] * (f_plus[i] - f_minus[i]) / (12.0 * step);
+          }
+        }
+        double worst = 0.0;
+        for (int i = 0; i < 5; ++i) {
+          worst = fmax(worst, fabs(jac_r[i] - s[k] * r[i]) / (q[0] * q_unit[1] * q_unit[i]));
+        }
+        TEST_CHECK(worst <= 1.0e-10);
+        TEST_MSG(
+          "gamma %g, state %d, wave %d: |J r - s r| %.2e in the units of the flux", gas_gamma, p, k,
+          worst
+        );
+      }
+    }
+  }
+}
+
+// The mirror image along the normal of a state and of a jump (the normal momentum and its jump
+// change sign) exchanges the two sound waves: their speeds change sign and their amplitudes are
+// exchanged, to the last bit. The speed of the entropy and shear waves changes sign, and their
+// amplitudes (a density and the two tangential momenta, which the mirror leaves as they are) do
+// not change, to the last bit.
+static void
+test_eig_mirror(void)
+{
+  uint64_t st = 37;
+  for (int g = 0; g < NUM_EIG_GAMMAS; ++g) {
+    double gas_gamma = eig_gammas[g];
+    for (int p = 0; p < NUM_EIG_PRIMS; ++p) {
+      double q[5], q_unit[5], amp_unit[5], s[5], s_mirror[5];
+      cons_from_prim(gas_gamma, eig_prims[p], q);
+      const double q_mirror[5] = {q[0], -q[1], q[2], q[3], q[4]};
+      struct gkyl_euler_frame_eig eig, eig_mirror;
+      gkyl_euler_frame_eig_state(gas_gamma, q, &eig);
+      gkyl_euler_frame_eig_state(gas_gamma, q_mirror, &eig_mirror);
+      eig_units(&eig, q_unit, amp_unit);
+      gkyl_euler_frame_char_speeds(&eig, s);
+      gkyl_euler_frame_char_speeds(&eig_mirror, s_mirror);
+      TEST_CHECK(s_mirror[0] == -s[1] && s_mirror[1] == -s[0]);
+      TEST_CHECK(s_mirror[2] == -s[2] && s_mirror[3] == -s[3] && s_mirror[4] == -s[4]);
+      for (int n = 0; n < 25; ++n) {
+        double dq[5], dq_mirror[5], amp[5], amp_mirror[5];
+        for (int i = 0; i < 5; ++i) {
+          double coeff = n < 5 ? (i == n ? 1.0 : 0.0) : 2.0 * rnd(&st) - 1.0;
+          dq[i] = coeff * q_unit[i];
+          dq_mirror[i] = i == 1 ? -dq[i] : dq[i];
+        }
+        gkyl_euler_frame_char_amp(&eig, dq, amp);
+        gkyl_euler_frame_char_amp(&eig_mirror, dq_mirror, amp_mirror);
+        TEST_CHECK(amp_mirror[0] == amp[1] && amp_mirror[1] == amp[0]);
+        TEST_MSG(
+          "gamma %g, state %d, jump %d: sound amplitudes %.17g %.17g, of the mirror image %.17g "
+          "%.17g",
+          gas_gamma, p, n, amp[0], amp[1], amp_mirror[0], amp_mirror[1]
+        );
+        TEST_CHECK(amp_mirror[2] == amp[2] && amp_mirror[3] == amp[3] && amp_mirror[4] == amp[4]);
+        TEST_MSG(
+          "gamma %g, state %d, jump %d: entropy and shear amplitudes %.17g %.17g %.17g, of the "
+          "mirror image %.17g %.17g %.17g",
+          gas_gamma, p, n, amp[2], amp[3], amp[4], amp_mirror[2], amp_mirror[3], amp_mirror[4]
+        );
+      }
+    }
+  }
+}
+
+// The Roe waves between every pair of the states of the eigensystem tests: they are the jumps of
+// the amplitudes of each speed at the eigensystem of the Roe averages (gkyl_euler_frame_eig_roe),
+// they sum to the jump of the state, and the speeds times the waves sum to the jump of the flux
+// (the Roe property). The sums are compared in the units of the Roe eigensystem times the size of
+// the jump in them (for the flux, plus the fluxes of the two states), to round-off times the
+// conditioning (c/a)^2 of the eigenvectors.
+static void
+test_roe_property(void)
+{
+  for (int g = 0; g < NUM_EIG_GAMMAS; ++g) {
+    double gas_gamma = eig_gammas[g];
+    double worst_trio = 0.0, worst_sum = 0.0, worst_flux = 0.0;
+    for (int pl = 0; pl < NUM_EIG_PRIMS; ++pl) {
+      for (int pr = 0; pr < NUM_EIG_PRIMS; ++pr) {
+        double ql[5], qr[5], fl[5], fr[5], delta[5], waves[15], s[3];
+        cons_from_prim(gas_gamma, eig_prims[pl], ql);
+        cons_from_prim(gas_gamma, eig_prims[pr], qr);
+        gkyl_euler_frame_flux(gas_gamma, ql, fl);
+        gkyl_euler_frame_flux(gas_gamma, qr, fr);
+        for (int i = 0; i < 5; ++i) {
+          delta[i] = qr[i] - ql[i];
+        }
+        double smax = gkyl_euler_frame_roe_waves(gas_gamma, delta, ql, qr, waves, s);
+
+        struct gkyl_euler_frame_eig eig;
+        double amp[5], s_char[5], q_unit[5], amp_unit[5];
+        gkyl_euler_frame_eig_roe(gas_gamma, ql, qr, &eig);
+        gkyl_euler_frame_char_amp(&eig, delta, amp);
+        gkyl_euler_frame_char_speeds(&eig, s_char);
+        const double amp_waves[3][5] = {
+          {amp[0], 0.0, 0.0, 0.0, 0.0},
+          {0.0, 0.0, amp[2], amp[3], amp[4]},
+          {0.0, amp[1], 0.0, 0.0, 0.0}
+        };
+        TEST_CHECK(s[0] == s_char[0] && s[1] == s_char[2] && s[2] == s_char[1]);
+        TEST_CHECK(smax == fmax(fabs(s[0]), fabs(s[2])));
+        double cond = eig_units(&eig, q_unit, amp_unit), jump_size = 0.0;
+        for (int i = 0; i < 5; ++i) {
+          jump_size = fmax(jump_size, fabs(delta[i]) / q_unit[i]);
+        }
+        for (int i = 0; i < 5; ++i) {
+          double wave_sum = 0.0, flux_sum = 0.0;
+          for (int w = 0; w < 3; ++w) {
+            double wave_ref[5];
+            gkyl_euler_frame_char_recomp(&eig, amp_waves[w], wave_ref);
+            double scale = fmax(fabs(wave_ref[i]), DBL_MIN);
+            worst_trio = fmax(worst_trio, fabs(waves[5 * w + i] - wave_ref[i]) / scale);
+            wave_sum += waves[5 * w + i];
+            flux_sum += s[w] * waves[5 * w + i];
+          }
+          double wave_scale = fmax(jump_size * q_unit[i], DBL_MIN);
+          double flux_scale = q_unit[1] * wave_scale + fabs(fl[i]) + fabs(fr[i]);
+          worst_sum = fmax(worst_sum, fabs(wave_sum - delta[i]) / (wave_scale * cond));
+          worst_flux = fmax(worst_flux, fabs(flux_sum - (fr[i] - fl[i])) / (flux_scale * cond));
+        }
+      }
+    }
+    TEST_CHECK(worst_trio <= 4.0 * DBL_EPSILON);
+    TEST_MSG(
+      "gamma %g: waves against the amplitudes of the eigensystem %.2e", gas_gamma, worst_trio
+    );
+    TEST_CHECK(worst_sum <= 8.0 * DBL_EPSILON && worst_flux <= 8.0 * DBL_EPSILON);
+    TEST_MSG(
+      "gamma %g: sum W - dq %.2f, sum s W - dF %.2f of eps (c/a)^2 in the units of the jump",
+      gas_gamma, worst_sum / DBL_EPSILON, worst_flux / DBL_EPSILON
+    );
+  }
+}
+
 TEST_LIST = {
   {"consistency", test_consistency},
   {"conservation", test_conservation},
@@ -410,5 +674,9 @@ TEST_LIST = {
   {"split_flux_monotone", test_split_flux_monotone},
   {"max_abs_speed", test_max_abs_speed},
   {"edge_flux", test_edge_flux},
+  {"eig_roundtrip", test_eig_roundtrip},
+  {"eig_eigenvectors", test_eig_eigenvectors},
+  {"eig_mirror", test_eig_mirror},
+  {"roe_property", test_roe_property},
   {NULL, NULL}
 };

@@ -1,19 +1,23 @@
-// MHD limit of the generalized Brio-Wu Riemann problem of the 5-moment equations
-// (moments/creg/rt_5m_riem.c; entry JE4 of Ammar's Simulation Journal
-// (https://ammar-hakim.org/sj/je/je4/je4-twofluid-shock.html), after Section 7.1 of A. Hakim, J.
-// Loverich and U. Shumlak (2006), "A high resolution wave propagation scheme for ideal Two-Fluid
-// plasma equations", J. Comput. Phys. 219 (1), 418-442), with the finite-volume solver: the same
-// states with q_i / m_i = 1000 in place of 1, so that the ion skin depth of the left state is 1e-3
-// of the interval [0, 1] (m_i / m_e = 1836.2, c = 1, Alfven speed of the left state 0.0125). As q_i
-// / m_i grows the solution tends to that of ideal MHD with the total mass density and pressure of
-// the two species, moments/creg/rt_mhd_riem.c. HLLC fluxes, [0, 1] with 4000 cells and copy edges,
-// to t = 10, cfl_frac 0.95.
+// MHD limit of the Brio-Wu shock tube (M. Brio and C. C. Wu (1988), J. Comput. Phys. 75, 400) with
+// the 5-moment equations of ions and electrons and Maxwell's equations, with the finite-volume
+// solver: the states of moments/creg/rt_mhd_brio_wu.c, gas_gamma = 2, total mass density 1 (left)
+// and 0.125 (right), total pressure 1 and 0.1, B = (0.75, 1, 0) and (0.75, -1, 0), at rest, the
+// jump at x = 0.5, with the mass density and the pressure divided between ions and electrons of the
+// same number density and pressure (m_i / m_e = 1836.2). mu_0 = 1 and epsilon_0 = 1e-4: the speed
+// of light is 100, 80 times the Alfven speed of the left state, and q_i / m_i = 1000 puts the ion
+// skin depth of the left state at 1e-3 of the interval [0, 1]. As q_i / m_i grows the solution
+// tends to that of ideal MHD, rt_mhd_brio_wu.c. (The two-fluid shock tube with the ion skin depth
+// as wide as the interval, which resolves the dispersive waves of the two fluids, is
+// moments/creg/rt_5m_riem.c.) HLLC fluxes, [0, 1] with 4000 cells and copy edges, to t = 0.1,
+// cfl_frac 0.95.
 //
-// Figures of merit (42106 steps): L1 differences of the cell averages from those of rt_mhd_riem.c,
-// over the L1 norms of the latter: total mass density 1.2e-2, total pressure 1.9e-2, B_z 2.3e-2,
-// mass-weighted u_x 1.1e-1 and u_z 1.3e-1. The electron and ion number densities differ by at most
-// 0.24 of the ion density, and by 1.8e-3 on average. DG counterpart:
-// vlasov/creg/rt_dg_5m_riem_mhd_limit_1x.c. Lua twin: moments/luareg/rt_5m_riem_mhd_limit.lua.
+// Figures of merit (42106 steps): L1 differences of the cell averages from those of
+// moments/creg/rt_mhd_brio_wu.c at 10000 cells (-x 10000) averaged onto these cells, over the L1
+// norms of the latter: total mass density 1.6e-2, total pressure 3.3e-2, B_y 3.5e-2, mass-weighted
+// u_x 1.6e-1 and u_y 2.2e-1. The electron and ion number densities differ by at most 0.18 of the
+// ion density, and by 1.6e-3 on average. DG counterpart:
+// vlasov/creg/rt_dg_5m_brio_wu_mhd_limit_1x.c. Lua twin:
+// moments/luareg/rt_5m_brio_wu_mhd_limit.lua.
 
 #include <math.h>
 #include <stdio.h>
@@ -36,7 +40,7 @@
 
 #include <rt_arg_parse.h>
 
-struct riem_ctx {
+struct brio_wu_ctx {
   // Physical constants (using normalized code units).
   double gas_gamma; // Adiabatic index.
   double epsilon0; // Permittivity of free space.
@@ -46,19 +50,21 @@ struct riem_ctx {
   double mass_elc; // Electron mass.
   double charge_elc; // Electron charge.
 
-  double rhol_ion; // Left ion mass density.
-  double rhor_ion; // Right ion mass density;
+  double rhol; // Left total mass density.
+  double rhor; // Right total mass density.
   double pl; // Left electron/ion pressure.
   double pr; // Right electron/ion pressure.
 
   double Bx; // Total magnetic field (x-direction).
-  double Bzl; // Left total magneic field (z-direction).
-  double Bzr; // Right total magnetic field (z-direction).
+  double Byl; // Left total magnetic field (y-direction).
+  double Byr; // Right total magnetic field (y-direction).
 
   bool has_collision; // Whether to include collisions.
   double nu_base_ei; // Base electron-ion collision frequency.
 
   // Derived physical quantities (using normalized code units).
+  double rhol_ion; // Left ion mass density.
+  double rhor_ion; // Right ion mass density.
   double rhol_elc; // Left electron mass density.
   double rhor_elc; // Right electron mass density.
 
@@ -74,46 +80,48 @@ struct riem_ctx {
   int num_failures_max; // Maximum allowable number of consecutive small time-steps.
 };
 
-struct riem_ctx
+struct brio_wu_ctx
 create_ctx(void)
 {
   // Physical constants (using normalized code units).
-  double gas_gamma = 5.0 / 3.0; // Adiabatic index.
-  double epsilon0 = 1.0; // Permittivity of free space.
+  double gas_gamma = 2.0; // Adiabatic index.
+  double epsilon0 = 1.0e-4; // Permittivity of free space.
   double mu0 = 1.0; // Permeability of free space.
   double mass_ion = 1.0; // Proton mass.
   double charge_ion = 1000.0; // Proton charge.
   double mass_elc = 1.0 / 1836.2; // Electron mass.
   double charge_elc = -charge_ion; // Electron charge.
 
-  double rhol_ion = 1.0; // Left ion mass density.
-  double rhor_ion = 0.125; // Right ion mass density;
-  double pl = 5.0e-5; // Left electron/ion pressure.
-  double pr = 5.0e-6; // Right electron/ion pressure.
+  double rhol = 1.0; // Left total mass density.
+  double rhor = 0.125; // Right total mass density.
+  double pl = 0.5; // Left electron/ion pressure.
+  double pr = 0.05; // Right electron/ion pressure.
 
-  double Bx = 0.75e-2; // Total magnetic field (x-direction).
-  double Bzl = 1.0e-2; // Left total magneic field (z-direction).
-  double Bzr = -1.0e-2; // Right total magnetic field (z-direction).
+  double Bx = 0.75; // Total magnetic field (x-direction).
+  double Byl = 1.0; // Left total magnetic field (y-direction).
+  double Byr = -1.0; // Right total magnetic field (y-direction).
 
   bool has_collision = false; // Whether to include collisions.
   double nu_base_ei = 0.5; // Base electron-ion collision frequency.
 
   // Derived physical quantities (using normalized code units).
-  double rhol_elc = rhol_ion * mass_elc / mass_ion; // Left electron mass density.
-  double rhor_elc = rhor_ion * mass_elc / mass_ion; // Right electron mass density.
+  double rhol_ion = rhol * mass_ion / (mass_ion + mass_elc); // Left ion mass density.
+  double rhor_ion = rhor * mass_ion / (mass_ion + mass_elc); // Right ion mass density.
+  double rhol_elc = rhol * mass_elc / (mass_ion + mass_elc); // Left electron mass density.
+  double rhor_elc = rhor * mass_elc / (mass_ion + mass_elc); // Right electron mass density.
 
   // Simulation parameters.
   int Nx = 4000; // Cell count (x-direction).
   double cfl_frac = 0.95; // CFL coefficient.
 
-  double t_end = 10.0; // Final simulation time.
+  double t_end = 0.1; // Final simulation time.
   int num_frames = 1; // Number of output frames.
   int field_energy_calcs = INT_MAX; // Number of times to calculate field energy.
   int integrated_mom_calcs = INT_MAX; // Number of times to calculate integrated moments.
   double dt_failure_tol = 1.0e-4; // Minimum allowable fraction of initial time-step.
   int num_failures_max = 20; // Maximum allowable number of consecutive small time-steps.
 
-  struct riem_ctx ctx = {
+  struct brio_wu_ctx ctx = {
     .gas_gamma = gas_gamma,
     .epsilon0 = epsilon0,
     .mu0 = mu0,
@@ -121,15 +129,17 @@ create_ctx(void)
     .charge_ion = charge_ion,
     .mass_elc = mass_elc,
     .charge_elc = charge_elc,
-    .rhol_ion = rhol_ion,
-    .rhor_ion = rhor_ion,
+    .rhol = rhol,
+    .rhor = rhor,
     .pl = pl,
     .pr = pr,
     .Bx = Bx,
-    .Bzl = Bzl,
-    .Bzr = Bzr,
+    .Byl = Byl,
+    .Byr = Byr,
     .has_collision = has_collision,
     .nu_base_ei = nu_base_ei,
+    .rhol_ion = rhol_ion,
+    .rhor_ion = rhor_ion,
     .rhol_elc = rhol_elc,
     .rhor_elc = rhor_elc,
     .Nx = Nx,
@@ -149,7 +159,7 @@ void
 evalElcInit(double t, const double *GKYL_RESTRICT xn, double *GKYL_RESTRICT fout, void *ctx)
 {
   double x = xn[0];
-  struct riem_ctx *app = ctx;
+  struct brio_wu_ctx *app = ctx;
 
   double gas_gamma = app->gas_gamma;
 
@@ -190,7 +200,7 @@ void
 evalIonInit(double t, const double *GKYL_RESTRICT xn, double *GKYL_RESTRICT fout, void *ctx)
 {
   double x = xn[0];
-  struct riem_ctx *app = ctx;
+  struct brio_wu_ctx *app = ctx;
 
   double gas_gamma = app->gas_gamma;
 
@@ -231,23 +241,23 @@ void
 evalFieldInit(double t, const double *GKYL_RESTRICT xn, double *GKYL_RESTRICT fout, void *ctx)
 {
   double x = xn[0];
-  struct riem_ctx *app = ctx;
+  struct brio_wu_ctx *app = ctx;
 
   double Bx = app->Bx; // Total magnetic field (x-direction).
-  double Bzl = app->Bzl;
-  double Bzr = app->Bzr;
+  double Byl = app->Byl;
+  double Byr = app->Byr;
 
   double Ex = 0.0; // Total electric field (x-direction).
   double Ey = 0.0; // Total electric field (y-direction).
   double Ez = 0.0; // Total electric field (z-direction).
 
-  double By = 0.0; // Total magnetic field (y-direction).
-  double Bz = 0.0;
+  double By = 0.0;
+  double Bz = 0.0; // Total magnetic field (z-direction).
 
   if (x < 0.5) {
-    Bz = Bzl; // Total magnetic field (z-direction, left).
+    By = Byl; // Total magnetic field (y-direction, left).
   } else {
-    Bz = Bzr; // Total magnetic field (z-direction, right).
+    By = Byr; // Total magnetic field (y-direction, right).
   }
 
   // Set electric field.
@@ -281,7 +291,7 @@ main(int argc, char **argv)
   // communicator selects this rank's device).
   struct gkyl_comm *comm = gkyl_moment_comms_new(app_args.use_mpi, app_args.use_gpu, false, stderr);
 
-  struct riem_ctx ctx = create_ctx(); // Context for initialization functions.
+  struct brio_wu_ctx ctx = create_ctx(); // Context for initialization functions.
 
   int NX = APP_ARGS_CHOOSE(app_args.xcells[0], ctx.Nx);
 

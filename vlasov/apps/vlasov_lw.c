@@ -642,7 +642,7 @@ static struct luaL_Reg eqn_ten_moment_ctor[] = {{"new", eqn_ten_moment_lw_new}, 
 // SrMHD.new { eos = G0.SrEulerEOS.Ideal, gasGamma = 4/3, vdim = 3, rpType = G0.SrMHDRP.HLLD,
 //             divergenceConstraint = G0.DivB.GLM, glmCh = 0.0, glmAlpha = 0.4 }
 // eos is one of G0.SrEulerEOS.Ideal (with gasGamma), .RC or .Synge (with vdim); rpType one of
-// G0.SrMHDRP.HLLD, .HLL, .Lax or .Roe: the Riemann solver of the numerical flux of the DG SR MHD fluid
+// G0.SrMHDRP.HLLD, .HLL or .Lax: the Riemann solver of the numerical flux of the DG SR MHD fluid
 // (polynomial order 1), state [D, S_x, S_y, S_z, tau, B_x, B_y, B_z, psi]. divergenceConstraint is
 // G0.DivB.GLM or G0.DivB.None. With GLM, glmCh = 0 sets the correction speed each step to the
 // largest MHD speed of the domain (glmCh <= 1 otherwise), and glmAlpha is the damping of the
@@ -664,11 +664,9 @@ eqn_sr_mhd_lw_new(lua_State *L)
       L, "SrMHD: \"eos\" must be G0.SrEulerEOS.Ideal, G0.SrEulerEOS.RC or G0.SrEulerEOS.Synge!"
     );
   }
-  if (rp_type != WV_SR_MHD_RP_HLLD && rp_type != WV_SR_MHD_RP_HLL && rp_type != WV_SR_MHD_RP_LAX &&
-      rp_type != WV_SR_MHD_RP_ROE) {
+  if (rp_type != WV_SR_MHD_RP_HLLD && rp_type != WV_SR_MHD_RP_HLL && rp_type != WV_SR_MHD_RP_LAX) {
     return luaL_error(
-      L, "SrMHD: \"rpType\" must be G0.SrMHDRP.HLLD, G0.SrMHDRP.HLL, G0.SrMHDRP.Lax or "
-         "G0.SrMHDRP.Roe!"
+      L, "SrMHD: \"rpType\" must be G0.SrMHDRP.HLLD, G0.SrMHDRP.HLL or G0.SrMHDRP.Lax!"
     );
   }
   if (divb != GKYL_MHD_DIVB_GLM && divb != GKYL_MHD_DIVB_NONE) {
@@ -763,9 +761,9 @@ static struct luaL_Reg eqn_sr_mhd_ctor[] = {
 /* ******************************************************************************* */
 
 // SrUltraRelEuler.new { gasGamma = 4/3, rpType = G0.SrUltraRelEulerRP.HLLC }
-// where rpType is one of G0.SrUltraRelEulerRP.HLLC, G0.SrUltraRelEulerRP.HLL,
-// G0.SrUltraRelEulerRP.Roe or G0.SrUltraRelEulerRP.Lax (default HLLC): the Riemann solver of the
-// numerical flux of the DG SR Euler fluid of an ultra-relativistic gas, state [E, S_x, S_y, S_z].
+// where rpType is one of G0.SrUltraRelEulerRP.HLLC, G0.SrUltraRelEulerRP.HLL or
+// G0.SrUltraRelEulerRP.Lax (default HLLC): the Riemann solver of the numerical flux of the DG SR
+// Euler fluid of an ultra-relativistic gas, state [E, S_x, S_y, S_z].
 static int
 eqn_sr_ultra_rel_euler_lw_new(lua_State *L)
 {
@@ -773,10 +771,10 @@ eqn_sr_ultra_rel_euler_lw_new(lua_State *L)
   enum gkyl_wv_sr_ultra_rel_euler_rp rp_type =
     glua_tbl_get_integer(L, "rpType", WV_SR_ULTRA_REL_EULER_RP_HLLC);
   if (rp_type != WV_SR_ULTRA_REL_EULER_RP_HLLC && rp_type != WV_SR_ULTRA_REL_EULER_RP_HLL &&
-      rp_type != WV_SR_ULTRA_REL_EULER_RP_ROE && rp_type != WV_SR_ULTRA_REL_EULER_RP_LAX) {
+      rp_type != WV_SR_ULTRA_REL_EULER_RP_LAX) {
     return luaL_error(
       L, "SrUltraRelEuler: \"rpType\" must be G0.SrUltraRelEulerRP.HLLC, "
-         "G0.SrUltraRelEulerRP.HLL, G0.SrUltraRelEulerRP.Roe or G0.SrUltraRelEulerRP.Lax!"
+         "G0.SrUltraRelEulerRP.HLL or G0.SrUltraRelEulerRP.Lax!"
     );
   }
 
@@ -864,7 +862,6 @@ static const struct gkyl_str_int_pair vm_gr_euler_rp_type[] =
 static const struct gkyl_str_int_pair vm_gr_ultra_rel_euler_rp_type[] = {
   {"hllc", WV_GR_ULTRA_REL_EULER_RP_HLLC},
   {"hll", WV_GR_ULTRA_REL_EULER_RP_HLL},
-  {"roe", WV_GR_ULTRA_REL_EULER_RP_ROE},
   {"lax", WV_GR_ULTRA_REL_EULER_RP_LAX},
   {0, 0}
 };
@@ -920,7 +917,7 @@ eqn_gr_euler_lw_new(lua_State *L)
 static struct luaL_Reg eqn_gr_euler_ctor[] = {{"new", eqn_gr_euler_lw_new}, {0, 0}};
 
 // GRUltraRelEuler.new { gasGamma = 4/3, rpType = "hllc" }
-// where rpType is one of "hllc", "hll", "roe" (in the locally flat frame of each face node) or
+// where rpType is one of "hllc", "hll" (in the locally flat frame of each face node) or
 // "lax" (in the curved coordinates): the DG GR Euler fluid of an ultra-relativistic gas, state
 // sqrt(gamma) [E, S_x, S_y, S_z], on the spacetime of the app (Spacetime.new).
 static int
@@ -962,17 +959,12 @@ static struct luaL_Reg eqn_gr_ultra_rel_euler_ctor[] = {
 /* ********************************************* */
 
 // Riemann solvers of the GR MHD object by name.
-static const struct gkyl_str_int_pair vm_gr_mhd_rp_type[] = {
-  {"hlld", WV_GR_MHD_RP_HLLD},
-  {"hll", WV_GR_MHD_RP_HLL},
-  {"roe", WV_GR_MHD_RP_ROE},
-  {"lax", WV_GR_MHD_RP_LAX},
-  {0, 0}
-};
+static const struct gkyl_str_int_pair vm_gr_mhd_rp_type[] =
+  {{"hlld", WV_GR_MHD_RP_HLLD}, {"hll", WV_GR_MHD_RP_HLL}, {"lax", WV_GR_MHD_RP_LAX}, {0, 0}};
 
 // GRMHD.new { eos = G0.SrEulerEOS.Ideal, gasGamma = 4/3, vdim = 3, rpType = "hlld",
 //             divergenceConstraint = G0.DivB.GLM, glmCh = 0.0, glmAlpha = 0.4 }
-// where rpType is one of "hlld" (default, as "hllc" for GREuler), "hll" or "roe", each in the
+// where rpType is one of "hlld" (default, as "hllc" for GREuler) or "hll", each in the
 // locally flat frame of each face node, or "lax" with the largest speed through the face in the
 // curved coordinates: the DG GR MHD fluid (polynomial order 1), state
 // sqrt(gamma) [D, S_x, S_y, S_z, tau, B^x, B^y, B^z, psi] (the momentum with its index down and the

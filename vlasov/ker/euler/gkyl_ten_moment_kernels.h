@@ -6,8 +6,9 @@
 #include <gkyl_util.h> 
 EXTERN_C_BEG 
 // Parameters of the fluxes and of the limiter of the ten-moment equations: the Riemann 
-// solver (enum gkyl_wv_ten_moment_rp). 
-typedef struct { int rp_type; } gkyl_ten_moment_inp; 
+// solver, and its number of waves and its waves function (gkyl_ten_moment_frame_num_waves, 
+// gkyl_ten_moment_frame_waves_func; set where the struct lives, host or device). 
+typedef struct { enum gkyl_wv_ten_moment_rp rp_type; int num_waves; gkyl_ten_moment_frame_waves_t waves; } gkyl_ten_moment_inp; 
 
 GKYL_CU_DH void ten_moment_vol_1x_ser_p1(const double *w, const double *dxv, const double *jacob_pos, const gkyl_ten_moment_inp *par, const double *fluid, double* GKYL_RESTRICT out); 
 GKYL_CU_DH double ten_moment_flux_surfx_1x_ser_p1(const gkyl_ten_moment_inp *par, const double *dx, const double *jacob_pos_l, const double *jacob_pos_r, const struct gkyl_wave_cell_geom *geom, const double *fluid_l, const double *fluid_r, double* GKYL_RESTRICT flux); 

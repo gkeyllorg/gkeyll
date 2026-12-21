@@ -43,7 +43,7 @@ GKYL_CU_DH double sr_ultra_rel_euler_flux_surfx_1x_ser_p1(const gkyl_sr_ultra_re
   sr_ultra_rel_euler_frame_rot_to_local(geom->tau1[0], geom->tau2[0], geom->norm[0], q_r[0], q_r_local[0]); 
 
   double amax = 0.0; 
-  amax = fmax(amax, sr_ultra_rel_euler_numerical_flux(par->rp_type, par->gas_gamma, q_l_local[0], q_r_local[0], fhat_local[0])); 
+  amax = fmax(amax, par->numerical_flux(par->gas_gamma, q_l_local[0], q_r_local[0], fhat_local[0])); 
 
   for (int i = 0; i < 4; ++i) { 
     fhat_local[0][i] *= lenr; 

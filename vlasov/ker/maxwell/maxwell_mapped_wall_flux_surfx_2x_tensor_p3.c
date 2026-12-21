@@ -3,7 +3,7 @@ GKYL_CU_DH double maxwell_mapped_wall_flux_surfx_2x_tensor_p3(const gkyl_maxwell
     const struct gkyl_maxwell_frame_face *face, const struct gkyl_dg_map_face *map, int edge_sign,
     const double *sign, const double *em, double* GKYL_RESTRICT flux) 
 { 
-  // meq:       Riemann solver (rp_type), fraction tau of the Roe dissipation, speed of light c
+  // meq:       Riemann solver (numerical_flux), fraction tau of the Roe dissipation, speed of light c
   //            and correction speeds chi, gamma (in units of c).
   // dx[NDIM]:  Cell spacing.
   // face:      Prepared faces of the boundary face: node i (of 5 surface Gauss-Legendre
@@ -79,7 +79,7 @@ GKYL_CU_DH double maxwell_mapped_wall_flux_surfx_2x_tensor_p3(const gkyl_maxwell
   double rate = 0.0; 
   for (int i = 0; i < 5; ++i) { 
     double fhat[8]; 
-    double s = gkyl_maxwell_frame_face_wall_flux(meq->rp_type, meq->tau, meq->c, &face[i], sign, 
+    double s = gkyl_maxwell_frame_face_wall_flux(meq->numerical_flux, meq->tau, meq->c, &face[i], sign, 
       edge_sign, &q[8*i], fhat); 
     rate = fmax(rate, 7.0*map[i].rjac[side]*s); 
     for (int k = 0; k < 8; ++k) { 

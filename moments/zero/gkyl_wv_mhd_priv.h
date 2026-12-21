@@ -117,12 +117,6 @@ mhd_flux_ch(const struct wv_mhd *mhd)
   return mhd->glm.divb == GKYL_MHD_DIVB_GLM ? mhd->glm.ch : 0.0;
 }
 
-// Type of the wave functions of gkyl_mhd_frame.h, one per Riemann solver.
-typedef double (*mhd_frame_waves_t)(
-  enum gkyl_wv_mhd_div_constraint divb, double gas_gamma, double ch, const double *ql,
-  const double *qr, double *waves, double *s
-);
-
 /**
  * Waves of a Riemann solver (high order), or the two waves of the local Lax flux of the full
  * system (low order: gkyl_wave_prop takes two waves, and the others are not written), in the
@@ -141,7 +135,7 @@ typedef double (*mhd_frame_waves_t)(
  */
 GKYL_CU_DH static inline double
 mhd_wave_solver(
-  const struct gkyl_wv_eqn *eqn, mhd_frame_waves_t frame_waves, int num_waves,
+  const struct gkyl_wv_eqn *eqn, gkyl_mhd_frame_waves_t frame_waves, int num_waves,
   enum gkyl_wv_flux_type type, const double *ql, const double *qr, double *waves, double *s
 )
 {
@@ -281,26 +275,36 @@ mhd_rot_to_global(
   gkyl_mhd_frame_rot_to_global(tau1, tau2, norm, qlocal, qglobal);
 }
 
-// Riemann variables are the conserved variables (the characteristic decomposition depends on a
-// direction: gkyl_mhd_frame_char_amp).
+// Characteristic amplitudes of a vector at a state, both in the frame of a face (x along the
+// normal): those of gkyl_mhd_frame_char_amp at the eigensystem of qstate, in the units of
+// gkyl_mhd_frame.h.
 GKYL_CU_DH static inline void
 mhd_cons_to_riem(
   const struct gkyl_wv_eqn *eqn, const double *qstate, const double *qin, double *wout
 )
 {
-  for (int i = 0; i < 9; ++i) {
-    wout[i] = qin[i];
-  }
+  const struct wv_mhd *mhd = container_of(eqn, struct wv_mhd, eqn);
+  double qs[9], dq[9];
+  mhd_frame_units(mhd, qstate, qs);
+  mhd_frame_units(mhd, qin, dq);
+  struct gkyl_mhd_frame_eig eig;
+  gkyl_mhd_frame_eig_state(mhd->gas_gamma, qs, &eig);
+  gkyl_mhd_frame_char_amp(mhd->glm.divb, &eig, dq, wout);
 }
 
+// Vector from its characteristic amplitudes at a state (inverse of mhd_cons_to_riem).
 GKYL_CU_DH static inline void
 mhd_riem_to_cons(
   const struct gkyl_wv_eqn *eqn, const double *qstate, const double *win, double *qout
 )
 {
-  for (int i = 0; i < 9; ++i) {
-    qout[i] = win[i];
-  }
+  const struct wv_mhd *mhd = container_of(eqn, struct wv_mhd, eqn);
+  double qs[9];
+  mhd_frame_units(mhd, qstate, qs);
+  struct gkyl_mhd_frame_eig eig;
+  gkyl_mhd_frame_eig_state(mhd->gas_gamma, qs, &eig);
+  gkyl_mhd_frame_char_recomp(mhd->glm.divb, &eig, win, qout);
+  gkyl_mhd_frame_scale_field(mhd->sqrt_mu0, qout, qout);
 }
 
 // Perfectly conducting reflecting wall, in the frame of the wall: the normal momentum and the

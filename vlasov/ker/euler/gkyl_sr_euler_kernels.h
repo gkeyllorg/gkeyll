@@ -5,7 +5,10 @@
 #include <gkyl_wv_sr_euler_priv.h> 
 #include <gkyl_util.h> 
 EXTERN_C_BEG 
-typedef struct { enum gkyl_wv_sr_euler_rp rp_type; struct sr_euler_eos eos; } gkyl_sr_euler_inp; 
+// Parameters of the fluxes: the Riemann solver, the equation of state, and the numerical flux 
+// function of the solver (sr_euler_numerical_flux_func; set where the struct lives, host or 
+// device). 
+typedef struct { enum gkyl_wv_sr_euler_rp rp_type; struct sr_euler_eos eos; sr_euler_numerical_flux_t numerical_flux; } gkyl_sr_euler_inp; 
 
 // Largest |lambda| along direction d of a state with velocity component v_d, |v|^2 = v2 and 
 // sound speed squared c2: (|v_d| (1 - c2) + c sqrt((1 - v2)(1 - v_d^2 - c2 v_t^2)))/(1 - v2 c2), 

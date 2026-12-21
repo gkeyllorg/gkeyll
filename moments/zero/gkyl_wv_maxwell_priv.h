@@ -125,10 +125,8 @@ gkyl_maxwell_flux_deriv(double c, double e_fact, double b_fact, const double *q,
 GKYL_CU_DH static inline void
 cons_to_riem(const struct gkyl_wv_eqn *eqn, const double *qstate, const double *qin, double *wout)
 {
-  // TODO: This should use a proper L matrix.
-  for (int i = 0; i < 8; i++) {
-    wout[i] = qin[i];
-  }
+  const struct wv_maxwell *maxwell = container_of(eqn, struct wv_maxwell, eqn);
+  gkyl_maxwell_frame_char_amp(maxwell->c, qin, wout);
 }
 
 /**
@@ -142,10 +140,8 @@ cons_to_riem(const struct gkyl_wv_eqn *eqn, const double *qstate, const double *
 GKYL_CU_DH static inline void
 riem_to_cons(const struct gkyl_wv_eqn *eqn, const double *qstate, const double *win, double *qout)
 {
-  // TODO: This should use a proper L matrix.
-  for (int i = 0; i < 8; i++) {
-    qout[i] = win[i];
-  }
+  const struct wv_maxwell *maxwell = container_of(eqn, struct wv_maxwell, eqn);
+  gkyl_maxwell_frame_char_recomp(maxwell->c, win, qout);
 }
 
 /**

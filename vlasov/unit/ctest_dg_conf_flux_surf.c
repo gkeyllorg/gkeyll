@@ -725,7 +725,12 @@ test_euler_faces(int cdim)
   struct gkyl_dg_conf_flux_surf *up = gkyl_dg_conf_flux_surf_new(&ft.grid, eqn, false);
   struct gkyl_array *rate_surf = gkyl_array_new(GKYL_DOUBLE, cdim, ft.local_ext.volume);
   struct gkyl_array *cflrate = gkyl_array_new(GKYL_DOUBLE, 1, ft.local_ext.volume);
-  const gkyl_euler_inp par = {.rp_type = WV_EULER_RP_HLLC, .gas_gamma = gas_gamma};
+  const gkyl_euler_inp par = {
+    .rp_type = WV_EULER_RP_HLLC,
+    .gas_gamma = gas_gamma,
+    .num_waves = gkyl_euler_frame_num_waves(WV_EULER_RP_HLLC),
+    .waves = gkyl_euler_frame_waves_func(WV_EULER_RP_HLLC),
+  };
 
   // Random states: the flux and the rate stored on the lower face of each cell, and on the ghost
   // cell beyond the last cell of each direction, are those of the two cells of the face.
@@ -928,7 +933,12 @@ test_euler_walls_2x()
 
   // The wall faces hold the wall flux of their boundary cell (the ghost cells in x, random
   // states here, are not read): the lower wall on the boundary cell, the upper on the ghost cell.
-  const gkyl_euler_inp par = {.rp_type = WV_EULER_RP_HLLC, .gas_gamma = gas_gamma};
+  const gkyl_euler_inp par = {
+    .rp_type = WV_EULER_RP_HLLC,
+    .gas_gamma = gas_gamma,
+    .num_waves = gkyl_euler_frame_num_waves(WV_EULER_RP_HLLC),
+    .waves = gkyl_euler_frame_waves_func(WV_EULER_RP_HLLC),
+  };
   euler_edge_flux_surf_t edge_kernel = dg_euler_edge_flux_surf_kernels[0][cdim - 1];
   const struct gkyl_gr_face_frame *frame =
     gkyl_dg_metric_records_face_frames(rec->face, rec->stride, rec->num_surf_nodes, 0, 0);

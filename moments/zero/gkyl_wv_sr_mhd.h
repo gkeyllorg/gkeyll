@@ -29,8 +29,7 @@
 enum gkyl_wv_sr_mhd_rp {
   WV_SR_MHD_RP_HLLD = 0, // Mignone, Ugliano & Bodo (2009) HLLD, 5 waves (default).
   WV_SR_MHD_RP_HLL, // HLL with the fast speeds of the two states (Davis).
-  WV_SR_MHD_RP_LAX, // Local Lax-Friedrichs.
-  WV_SR_MHD_RP_ROE // Roe-type: 7 characteristic waves at the average state, exactly conservative.
+  WV_SR_MHD_RP_LAX // Local Lax-Friedrichs.
 };
 
 // Input of the SR MHD equation object.

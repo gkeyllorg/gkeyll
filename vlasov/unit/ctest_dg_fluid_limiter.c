@@ -142,7 +142,7 @@ lim_eqn_new(enum lim_system sys, bool use_gpu)
     default:
       return gkyl_wv_sr_ultra_rel_euler_inew(&(struct gkyl_wv_sr_ultra_rel_euler_inp){
         .gas_gamma = gas_gamma,
-        .rp_type = WV_SR_ULTRA_REL_EULER_RP_ROE,
+        .rp_type = WV_SR_ULTRA_REL_EULER_RP_HLLC,
         .use_gpu = use_gpu,
       });
   }

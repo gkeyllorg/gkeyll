@@ -1,50 +1,54 @@
--- MHD limit of the generalized Brio-Wu Riemann problem of the 5-moment equations
--- (vlasov/creg/rt_dg_5m_riem_1x.c; entry JE4 of Ammar's Simulation Journal
--- (https://ammar-hakim.org/sj/je/je4/je4-twofluid-shock.html), after Section 7.1 of A. Hakim, J.
--- Loverich and U. Shumlak (2006), "A high resolution wave propagation scheme for ideal Two-Fluid
--- plasma equations", J. Comput. Phys. 219 (1), 418-442), with two DG 5-moment (Euler) fluids and
--- the Maxwell field of the Vlasov app (1x, serendipity p1): the same states with q_i / m_i = 1000
--- in place of 1, so that the ion skin depth of the left state is 1e-3 of the interval [0, 1] (m_i /
--- m_e = 1836.2, c = 1, Alfven speed of the left state 0.0125). As q_i / m_i grows the solution
--- tends to that of ideal MHD with the total mass density and pressure of the two species,
--- vlasov/creg/rt_dg_mhd_riem_1x.c. The fluid-field coupling is the staggered operator split with
--- the implicit fluid-Maxwell source step; the fluids use the HLLC flux with the vertex positivity
--- limiter, and the field the central flux plus a quarter of the upwind penalty of its Riemann
--- solver (upwind_tau = 0.25), with no slope limiter. [0, 1] with 1000 cells and copy edges, to t =
--- 10, cfl_frac 0.9.
+-- MHD limit of the Brio-Wu shock tube (M. Brio and C. C. Wu (1988), J. Comput. Phys. 75, 400) with
+-- the 5-moment equations of ions and electrons and Maxwell's equations, with two DG 5-moment
+-- (Euler) fluids and the Maxwell field of the Vlasov app (1x, serendipity p1): the states of
+-- moments/creg/rt_mhd_brio_wu.c, gas_gamma = 2, total mass density 1 (left) and 0.125 (right),
+-- total pressure 1 and 0.1, B = (0.75, 1, 0) and (0.75, -1, 0), at rest, the jump at x = 0.5, with
+-- the mass density and the pressure divided between ions and electrons of the same number density
+-- and pressure (m_i / m_e = 1836.2). mu_0 = 1 and epsilon_0 = 1e-4: the speed of light is 100, 80
+-- times the Alfven speed of the left state, and q_i / m_i = 1000 puts the ion skin depth of the
+-- left state at 1e-3 of the interval [0, 1]. As q_i / m_i grows the solution tends to that of ideal
+-- MHD, rt_mhd_brio_wu.c. (The two-fluid shock tube with the ion skin depth as wide as the interval,
+-- which resolves the dispersive waves of the two fluids, is vlasov/creg/rt_dg_5m_riem_1x.c.) The
+-- fluid-field coupling is the staggered operator split with the implicit fluid-Maxwell source step;
+-- the fluids use the HLLC flux with the vertex positivity limiter, and the field the central flux
+-- plus a quarter of the upwind penalty of its Riemann solver (upwind_tau = 0.25), with no slope
+-- limiter. [0, 1] with 1000 cells and copy edges, to t = 0.1, cfl_frac 0.9.
 --
 -- Figures of merit (33334 steps): L1 differences of the cell averages from those of
--- rt_dg_mhd_riem_1x.c, over the L1 norms of the latter: total mass density 1.4e-2, total pressure
--- 2.0e-2, B_z 2.3e-2, mass-weighted u_x 1.0e-1 and u_z 1.3e-1. The electron and ion number
--- densities differ by at most 0.062 of the ion density, and by 3.7e-4 on average. The finite-volume
--- counterpart moments/creg/rt_5m_riem_mhd_limit.c (4000 cells) is at 1.2e-2, 1.9e-2, 2.3e-2, 1.1e-1
--- and 1.3e-1 from its MHD twin. This Lua run matches the C twin
--- (vlasov/creg/rt_dg_5m_riem_mhd_limit_1x.c) to round-off.
+-- moments/creg/rt_mhd_brio_wu.c at 10000 cells (-x 10000) averaged onto these cells, over the L1
+-- norms of the latter: total mass density 1.5e-2, total pressure 2.8e-2, B_y 3.0e-2, mass-weighted
+-- u_x 1.3e-1 and u_y 1.8e-1. The electron and ion number densities differ by at most 0.097 of the
+-- ion density, and by 4.6e-4 on average. The finite-volume counterpart
+-- moments/creg/rt_5m_brio_wu_mhd_limit.c (4000 cells) is at 1.6e-2, 3.3e-2, 3.5e-2, 1.6e-1 and
+-- 2.2e-1 from the same reference. This Lua run matches the C twin
+-- (vlasov/creg/rt_dg_5m_brio_wu_mhd_limit_1x.c) bit for bit.
 
 local Vlasov = G0.Vlasov
 local Euler = G0.Vlasov.Eq.Euler
 
 -- Physical constants (using normalized code units).
-gas_gamma = 5.0 / 3.0 -- Adiabatic index.
-epsilon0 = 1.0 -- Permittivity of free space.
+gas_gamma = 2.0 -- Adiabatic index.
+epsilon0 = 1.0e-4 -- Permittivity of free space.
 mu0 = 1.0 -- Permeability of free space.
 mass_ion = 1.0 -- Proton mass.
 charge_ion = 1000.0 -- Proton charge.
 mass_elc = 1.0 / 1836.2 -- Electron mass.
 charge_elc = -charge_ion -- Electron charge.
 
-rhol_ion = 1.0 -- Left ion mass density.
-rhor_ion = 0.125 -- Right ion mass density.
-pl = 5.0e-5 -- Left electron/ion pressure.
-pr = 5.0e-6 -- Right electron/ion pressure.
+rhol = 1.0 -- Left total mass density.
+rhor = 0.125 -- Right total mass density.
+pl = 0.5 -- Left electron/ion pressure.
+pr = 0.05 -- Right electron/ion pressure.
 
-Bx = 0.75e-2 -- Total magnetic field (x-direction).
-Bzl = 1.0e-2 -- Left total magnetic field (z-direction).
-Bzr = -1.0e-2 -- Right total magnetic field (z-direction).
+Bx = 0.75 -- Total magnetic field (x-direction).
+Byl = 1.0 -- Left total magnetic field (y-direction).
+Byr = -1.0 -- Right total magnetic field (y-direction).
 
 -- Derived physical quantities (using normalized code units).
-rhol_elc = rhol_ion * mass_elc / mass_ion -- Left electron mass density.
-rhor_elc = rhor_ion * mass_elc / mass_ion -- Right electron mass density.
+rhol_ion = rhol * mass_ion / (mass_ion + mass_elc) -- Left ion mass density.
+rhor_ion = rhor * mass_ion / (mass_ion + mass_elc) -- Right ion mass density.
+rhol_elc = rhol * mass_elc / (mass_ion + mass_elc) -- Left electron mass density.
+rhor_elc = rhor * mass_elc / (mass_ion + mass_elc) -- Right electron mass density.
 
 -- Simulation parameters.
 Nx = 1000 -- Cell count (configuration space: x-direction).
@@ -53,7 +57,7 @@ basis_type = "serendipity" -- Basis function set.
 time_stepper = "rk3" -- Time integrator.
 cfl_frac = 0.9 -- CFL coefficient.
 
-t_end = 10.0 -- Final simulation time.
+t_end = 0.1 -- Final simulation time.
 num_frames = 1 -- Number of output frames.
 field_energy_calcs = GKYL_MAX_INT -- Number of times to calculate field energy.
 integrated_mom_calcs = GKYL_MAX_INT -- Number of times to calculate integrated moments.
@@ -136,9 +140,9 @@ vlasovApp = Vlasov.App.new {
     init = function (t, xn)
       local x = xn[1]
 
-      local Bz = x < 0.5 and Bzl or Bzr
+      local By = x < 0.5 and Byl or Byr
 
-      return 0.0, 0.0, 0.0, Bx, 0.0, Bz, 0.0, 0.0
+      return 0.0, 0.0, 0.0, Bx, By, 0.0, 0.0, 0.0
     end,
 
     bcx = { lower = { type = G0.FieldBc.bcCopy }, upper = { type = G0.FieldBc.bcCopy } },

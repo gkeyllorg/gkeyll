@@ -576,29 +576,41 @@ gkyl_ten_moment_frame_num_waves(enum gkyl_wv_ten_moment_rp rp_type)
   return rp_type == WV_TEN_MOMENT_RP_LAX ? 2 : GKYL_TEN_MOMENT_FRAME_NUM_ROE_WAVES;
 }
 
-/**
- * Waves and speeds of a Riemann solver.
- *
- * @param rp_type Riemann solver.
- * @param ql Left state in the frame.
- * @param qr Right state in the frame.
- * @param waves On output, the waves (10 values each).
- * @param s On output, their speeds.
- * @return Largest absolute speed.
- */
+// Waves and speeds of a Riemann solver between two states in the frame, the type of the functions
+// gkyl_ten_moment_frame_waves_<solver>: the two states, and on output the waves
+// (gkyl_ten_moment_frame_num_waves of them, 10 values each) and their speeds. Returns the largest
+// absolute speed.
+typedef double (*gkyl_ten_moment_frame_waves_t)(
+  const double *ql, const double *qr, double *waves, double *s
+);
+
 GKYL_CU_DH static inline double
-gkyl_ten_moment_frame_waves(
-  enum gkyl_wv_ten_moment_rp rp_type, const double *ql, const double *qr, double *waves, double *s
-)
+gkyl_ten_moment_frame_waves_roe(const double *ql, const double *qr, double *waves, double *s)
 {
-  if (rp_type == WV_TEN_MOMENT_RP_LAX) {
-    return gkyl_ten_moment_frame_lax_waves(ql, qr, waves, s);
-  }
   double delta[10];
   for (int i = 0; i < 10; ++i) {
     delta[i] = qr[i] - ql[i];
   }
   return gkyl_ten_moment_frame_roe_waves(delta, ql, qr, waves, s);
+}
+
+GKYL_CU_DH static inline double
+gkyl_ten_moment_frame_waves_lax(const double *ql, const double *qr, double *waves, double *s)
+{
+  return gkyl_ten_moment_frame_lax_waves(ql, qr, waves, s);
+}
+
+/**
+ * Waves function of a Riemann solver (gkyl_ten_moment_frame_waves_<solver>).
+ *
+ * @param rp_type Riemann solver.
+ * @return Its waves function.
+ */
+GKYL_CU_DH static inline gkyl_ten_moment_frame_waves_t
+gkyl_ten_moment_frame_waves_func(enum gkyl_wv_ten_moment_rp rp_type)
+{
+  return rp_type == WV_TEN_MOMENT_RP_LAX ? gkyl_ten_moment_frame_waves_lax :
+                                           gkyl_ten_moment_frame_waves_roe;
 }
 
 /**
@@ -635,7 +647,8 @@ gkyl_ten_moment_frame_qfluct(
  * scaled by lenr (the ratio of the face length to the cell spacing, or the area of the face of a
  * mapped grid).
  *
- * @param rp_type Riemann solver.
+ * @param waves_func Waves function of the Riemann solver.
+ * @param num_waves Number of waves of the Riemann solver.
  * @param lenr Scale of the flux and of the wave speeds.
  * @param ql Left state in the frame.
  * @param qr Right state in the frame.
@@ -646,13 +659,14 @@ gkyl_ten_moment_frame_qfluct(
  */
 GKYL_CU_DH static inline double
 gkyl_ten_moment_frame_numerical_flux(
-  enum gkyl_wv_ten_moment_rp rp_type, double lenr, const double *ql, const double *qr, double *flux
+  gkyl_ten_moment_frame_waves_t waves_func, int num_waves, double lenr, const double *ql,
+  const double *qr, double *flux
 )
 {
   double waves[10 * GKYL_TEN_MOMENT_FRAME_NUM_ROE_WAVES], s[GKYL_TEN_MOMENT_FRAME_NUM_ROE_WAVES];
   double amdq[10], apdq[10];
-  double smax = gkyl_ten_moment_frame_waves(rp_type, ql, qr, waves, s);
-  gkyl_ten_moment_frame_qfluct(gkyl_ten_moment_frame_num_waves(rp_type), waves, s, amdq, apdq);
+  double smax = waves_func(ql, qr, waves, s);
+  gkyl_ten_moment_frame_qfluct(num_waves, waves, s, amdq, apdq);
   gkyl_ten_moment_frame_flux(ql, flux);
   for (int i = 0; i < 10; ++i) {
     flux[i] = lenr * (flux[i] + amdq[i]);

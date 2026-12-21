@@ -213,7 +213,7 @@ test_conservation(void)
         cons_from_prim(gas_gamma, prim_pairs[p][0], ql);
         cons_from_prim(gas_gamma, prim_pairs[p][1], qr);
         double waves[81], s[9], amdq[9], apdq[9];
-        gkyl_mhd_frame_waves(rp_types[r], divb, gas_gamma, ch, ql, qr, waves, s);
+        gkyl_mhd_frame_waves_func(rp_types[r])(divb, gas_gamma, ch, ql, qr, waves, s);
         gkyl_mhd_frame_qfluct_waves(nw, waves, s, amdq, apdq);
 
         double chf = divb == GKYL_MHD_DIVB_GLM ? ch : 0.0;
@@ -272,7 +272,10 @@ test_consistency(void)
           cons_from_prim(gas_gamma, prim_pairs[p][side], q);
           double chf = divbs[d] == GKYL_MHD_DIVB_GLM ? ch : 0.0;
           gkyl_mhd_frame_flux(gas_gamma, chf, q, f);
-          gkyl_mhd_frame_numerical_flux(rp_types[r], divbs[d], gas_gamma, ch, lenr, q, q, fhat);
+          gkyl_mhd_frame_numerical_flux(
+            gkyl_mhd_frame_waves_func(rp_types[r]), gkyl_mhd_frame_num_waves(rp_types[r]), divbs[d],
+            gas_gamma, ch, lenr, q, q, fhat
+          );
           double scale = max_abs(9, f);
           for (int m = 0; m < 9; ++m) {
             TEST_CHECK(fabs(fhat[m] - lenr * f[m]) <= 1e-14 * lenr * scale);
@@ -299,7 +302,8 @@ test_glm_flux(void)
       cons_from_prim(gas_gamma, prim_pairs[p][0], ql);
       cons_from_prim(gas_gamma, prim_pairs[p][1], qr);
       gkyl_mhd_frame_numerical_flux(
-        rp_types[r], GKYL_MHD_DIVB_GLM, gas_gamma, ch, 1.0, ql, qr, fhat
+        gkyl_mhd_frame_waves_func(rp_types[r]), gkyl_mhd_frame_num_waves(rp_types[r]),
+        GKYL_MHD_DIVB_GLM, gas_gamma, ch, 1.0, ql, qr, fhat
       );
       double bns = 0.5 * (ql[5] + qr[5]) - 0.5 * (qr[8] - ql[8]);
       double psis = 0.5 * (ql[8] + qr[8]) - 0.5 * (qr[5] - ql[5]);
@@ -329,7 +333,10 @@ test_glm_energy(void)
     cons_from_prim(gas_gamma, vl, ql);
     cons_from_prim(gas_gamma, vr, qr);
     gkyl_mhd_frame_flux(gas_gamma, ch, ql, fl);
-    gkyl_mhd_frame_numerical_flux(rp_types[r], GKYL_MHD_DIVB_GLM, gas_gamma, ch, 1.0, ql, qr, fhat);
+    gkyl_mhd_frame_numerical_flux(
+      gkyl_mhd_frame_waves_func(rp_types[r]), gkyl_mhd_frame_num_waves(rp_types[r]),
+      GKYL_MHD_DIVB_GLM, gas_gamma, ch, 1.0, ql, qr, fhat
+    );
     TEST_CHECK(gkyl_compare_double(fhat[0], 0.0, 1e-15));
     double bns = 0.5 * (ql[5] + qr[5]), psis = -0.5 * (qr[5] - ql[5]);
     TEST_CHECK(gkyl_compare_double(fhat[4], ch * psis * bns, 1e-14));
@@ -360,7 +367,10 @@ test_contact(void)
     cons_from_prim(gas_gamma, vl, ql);
     cons_from_prim(gas_gamma, vr, qr);
     gkyl_mhd_frame_flux(gas_gamma, 0.0, ql, fl);
-    gkyl_mhd_frame_numerical_flux(exact[r], GKYL_MHD_DIVB_NONE, gas_gamma, 0.0, 1.0, ql, qr, fhat);
+    gkyl_mhd_frame_numerical_flux(
+      gkyl_mhd_frame_waves_func(exact[r]), gkyl_mhd_frame_num_waves(exact[r]), GKYL_MHD_DIVB_NONE,
+      gas_gamma, 0.0, 1.0, ql, qr, fhat
+    );
     for (int m = 0; m < 9; ++m) {
       TEST_CHECK(fabs(fhat[m] - fl[m]) < 1e-14 * fmax(1.0, max_abs(9, fl)));
       TEST_MSG("rp %d comp %d: %.17g against %.17g", r, m, fhat[m], fl[m]);
@@ -385,7 +395,8 @@ test_upwind(void)
     }
     double fhat[9];
     gkyl_mhd_frame_numerical_flux(
-      rp_types[r], GKYL_MHD_DIVB_NONE, gas_gamma, 0.0, 1.0, ql, qr, fhat
+      gkyl_mhd_frame_waves_func(rp_types[r]), gkyl_mhd_frame_num_waves(rp_types[r]),
+      GKYL_MHD_DIVB_NONE, gas_gamma, 0.0, 1.0, ql, qr, fhat
     );
     for (int m = 0; m < 9; ++m) {
       TEST_CHECK(fabs(fhat[m] - fl[m]) < 1e-13 * fmax(1.0, max_abs(9, fl)));
@@ -465,9 +476,9 @@ test_hlld_fallback(void)
   TEST_CHECK(!gkyl_mhd_frame_hlld_waves(5.0 / 3.0, ql, qr, wd, sd));
   double waves[81], s[9], wh[36], sh[4];
   double smax =
-    gkyl_mhd_frame_waves(WV_MHD_RP_HLLD, GKYL_MHD_DIVB_NONE, 5.0 / 3.0, 0.0, ql, qr, waves, s);
+    gkyl_mhd_frame_waves_func(WV_MHD_RP_HLLD)(GKYL_MHD_DIVB_NONE, 5.0 / 3.0, 0.0, ql, qr, waves, s);
   double smax_hll =
-    gkyl_mhd_frame_waves(WV_MHD_RP_HLL, GKYL_MHD_DIVB_NONE, 5.0 / 3.0, 0.0, ql, qr, wh, sh);
+    gkyl_mhd_frame_waves_func(WV_MHD_RP_HLL)(GKYL_MHD_DIVB_NONE, 5.0 / 3.0, 0.0, ql, qr, wh, sh);
   TEST_CHECK(smax == smax_hll);
   TEST_CHECK(s[1] == sh[1] && s[nb] == sh[2]);
   for (int i = 0; i < 9; ++i) {

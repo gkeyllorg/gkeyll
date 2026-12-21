@@ -106,6 +106,28 @@ mhd_vars_prim_sr(const struct gkyl_dg_calc_mhd_vars *up, const double *q, double
   v[4] = p.rho * p.theta;
 }
 
+// SR MHD: the primitive variables [v_x, v_y, v_z, p, 1/W^2] at the nodes of a cell (blocks of
+// num_nodes).
+GKYL_CU_DH static inline void
+mhd_vars_advance_cell(
+  const struct gkyl_dg_calc_mhd_vars *up, const double *fluid, double *GKYL_RESTRICT prim
+)
+{
+  int nn = up->num_nodes;
+  double qnodal[9 * DG_CALC_MHD_VARS_MAX_NODES];
+  for (int m = 0; m < 9; ++m) {
+    up->to_nodal(&fluid[m * nn], &qnodal[m * nn]);
+  }
+  for (int n = 0; n < nn; ++n) {
+    double q[9], pn[5];
+    mhd_vars_node_state(nn, qnodal, n, q);
+    gkyl_sr_mhd_frame_node_prim(&up->eos, q, pn);
+    for (int m = 0; m < 5; ++m) {
+      prim[m * nn + n] = pn[m];
+    }
+  }
+}
+
 // Bound of the largest MHD speed in any direction of a cell, over its nodes.
 GKYL_CU_DH static inline double
 mhd_vars_max_speed_cell(const struct gkyl_dg_calc_mhd_vars *up, const double *fluid)
@@ -223,6 +245,10 @@ struct gkyl_dg_calc_mhd_vars *gkyl_dg_calc_mhd_vars_cu_dev_inew(
 );
 
 // Device versions of the methods.
+void gkyl_dg_calc_mhd_vars_advance_cu(
+  const struct gkyl_dg_calc_mhd_vars *up, const struct gkyl_range *conf_range,
+  const struct gkyl_array *fluid, struct gkyl_array *prim
+);
 void gkyl_dg_calc_mhd_vars_max_speed_cu(
   const struct gkyl_dg_calc_mhd_vars *up, const struct gkyl_range *conf_range,
   const struct gkyl_array *fluid, struct gkyl_array *speed

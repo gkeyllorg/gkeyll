@@ -178,7 +178,7 @@ face_flux(
   sr_ultra_rel_euler_frame_rot_to_local(g->tau1[dir], g->tau2[dir], g->norm[dir], ql, ql_loc);
   sr_ultra_rel_euler_frame_rot_to_local(g->tau1[dir], g->tau2[dir], g->norm[dir], qr, qr_loc);
   double amax =
-    sr_ultra_rel_euler_numerical_flux(par->rp_type, par->gas_gamma, ql_loc, qr_loc, flux_loc);
+    sr_ultra_rel_euler_numerical_flux_func(par->rp_type)(par->gas_gamma, ql_loc, qr_loc, flux_loc);
   for (int m = 0; m < 4; ++m) {
     flux_loc[m] *= g->lenr[dir];
   }
@@ -197,7 +197,11 @@ test_surf(int cdim, enum gkyl_wv_sr_ultra_rel_euler_rp rp_type)
 {
   int cells[3] = {4, 4, 4};
   struct ur_eqn_test et = ur_eqn_test_new(cdim, cells, rp_type);
-  gkyl_sr_ultra_rel_euler_inp par = {.rp_type = rp_type, .gas_gamma = gas_gamma};
+  gkyl_sr_ultra_rel_euler_inp par = {
+    .rp_type = rp_type,
+    .gas_gamma = gas_gamma,
+    .numerical_flux = sr_ultra_rel_euler_numerical_flux_func(rp_type),
+  };
   int nb = et.basis.num_basis;
   int nsurf = 1 << (cdim - 1);
   uint64_t st = 5;
@@ -492,7 +496,6 @@ test_surf_1x()
 static void
 test_surf_2x()
 {
-  test_surf(2, WV_SR_ULTRA_REL_EULER_RP_ROE);
   test_surf(2, WV_SR_ULTRA_REL_EULER_RP_HLL);
 }
 
@@ -530,7 +533,6 @@ test_updater_1x()
 static void
 test_updater_2x()
 {
-  test_updater(2, WV_SR_ULTRA_REL_EULER_RP_ROE);
   test_updater(2, WV_SR_ULTRA_REL_EULER_RP_LAX);
 }
 

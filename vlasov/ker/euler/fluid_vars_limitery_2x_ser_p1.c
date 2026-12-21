@@ -77,52 +77,17 @@ GKYL_CU_DH void fluid_vars_limitery_2x_ser_p1(double limiter_fac, double gas_gam
   double delta_c_local[5] = {0.0}; 
   gkyl_euler_frame_rot_to_local(tau1, tau2, norm, delta_c, delta_c_local); 
 
-  // Flux Jacobian of the Euler equations at the cell average (the Roe average of two equal
-  // states): the sound waves (u -+ a) and the middle wave (u), by the amplitudes of its
-  // entropy wave and its two shear waves.
-  const double g1 = gas_gamma - 1.0; 
-  const double rrho = 1.0/q_c_local[0]; 
-  const double u = q_c_local[1]*rrho; 
-  const double v = q_c_local[2]*rrho; 
-  const double w = q_c_local[3]*rrho; 
-  const double q2 = u*u + v*v + w*w; 
-  const double enth = (q_c_local[4] + g1*(q_c_local[4] - 0.5*q_c_local[0]*q2))*rrho; 
-  const double aa2 = g1*(enth - 0.5*q2); 
-  const double a = sqrt(aa2); 
-  const double ra = 1.0/a; 
-  const double g1a2 = g1/aa2; 
-  const double euv = enth - q2; 
-  const double evec_m[5] = {1.0, u - a, v, w, enth - u*a}; 
-  const double evec_p[5] = {1.0, u + a, v, w, enth + u*a}; 
+  // Eigensystem of the flux Jacobian at the cell average.
+  struct gkyl_euler_frame_eig eig; 
+  gkyl_euler_frame_eig_state(gas_gamma, q_c_local, &eig); 
 
   // Amplitudes of the three slopes. 
   double amp_l[5]; 
-  { 
-    const double a4 = g1a2*(euv*delta_l[0] + u*delta_l[1] + v*delta_l[2] + w*delta_l[3] - delta_l[4]); 
-    amp_l[0] = 0.5*((a + u)*delta_l[0] - delta_l[1] - a*a4)*ra; 
-    amp_l[1] = 0.5*((a - u)*delta_l[0] + delta_l[1] - a*a4)*ra; 
-    amp_l[2] = a4; 
-    amp_l[3] = delta_l[2] - v*delta_l[0]; 
-    amp_l[4] = delta_l[3] - w*delta_l[0]; 
-  } 
+  gkyl_euler_frame_char_amp(&eig, delta_l, amp_l); 
   double amp_c[5]; 
-  { 
-    const double a4 = g1a2*(euv*delta_c_local[0] + u*delta_c_local[1] + v*delta_c_local[2] + w*delta_c_local[3] - delta_c_local[4]); 
-    amp_c[0] = 0.5*((a + u)*delta_c_local[0] - delta_c_local[1] - a*a4)*ra; 
-    amp_c[1] = 0.5*((a - u)*delta_c_local[0] + delta_c_local[1] - a*a4)*ra; 
-    amp_c[2] = a4; 
-    amp_c[3] = delta_c_local[2] - v*delta_c_local[0]; 
-    amp_c[4] = delta_c_local[3] - w*delta_c_local[0]; 
-  } 
+  gkyl_euler_frame_char_amp(&eig, delta_c_local, amp_c); 
   double amp_r[5]; 
-  { 
-    const double a4 = g1a2*(euv*delta_r[0] + u*delta_r[1] + v*delta_r[2] + w*delta_r[3] - delta_r[4]); 
-    amp_r[0] = 0.5*((a + u)*delta_r[0] - delta_r[1] - a*a4)*ra; 
-    amp_r[1] = 0.5*((a - u)*delta_r[0] + delta_r[1] - a*a4)*ra; 
-    amp_r[2] = a4; 
-    amp_r[3] = delta_r[2] - v*delta_r[0]; 
-    amp_r[4] = delta_r[3] - w*delta_r[0]; 
-  } 
+  gkyl_euler_frame_char_amp(&eig, delta_r, amp_r); 
 
   // minmod of the three slopes of each amplitude (min + max form: no branch on the data) 
   // and the part of the amplitude of the cell it removes. 
@@ -134,7 +99,8 @@ GKYL_CU_DH void fluid_vars_limitery_2x_ser_p1(double limiter_fac, double gas_gam
   } 
 
   // The cell loses the eigenvectors times the removed amplitudes. 
-  const double dslope[5] = {da[0]*evec_m[0] + da[2] + da[1]*evec_p[0], da[0]*evec_m[1] + da[2]*u + da[1]*evec_p[1], da[0]*evec_m[2] + (da[2]*v + da[3]) + da[1]*evec_p[2], da[0]*evec_m[3] + (da[2]*w + da[4]) + da[1]*evec_p[3], da[0]*evec_m[4] + (0.5*da[2]*q2 + da[3]*v + da[4]*w) + da[1]*evec_p[4]}; 
+  double dslope[5]; 
+  gkyl_euler_frame_char_recomp(&eig, da, dslope); 
   rho_c[2] -= dslope[0]; 
   rhoux_c[2] -= dslope[1]*norm[0] + dslope[2]*tau1[0] + dslope[3]*tau2[0]; 
   rhouy_c[2] -= dslope[1]*norm[1] + dslope[2]*tau1[1] + dslope[3]*tau2[1]; 
@@ -146,14 +112,7 @@ GKYL_CU_DH void fluid_vars_limitery_2x_ser_p1(double limiter_fac, double gas_gam
   double hi3_local[5] = {0.0}; 
   gkyl_euler_frame_rot_to_local(tau1, tau2, norm, hi3, hi3_local); 
   double beta3[5]; 
-  { 
-    const double a4 = g1a2*(euv*hi3_local[0] + u*hi3_local[1] + v*hi3_local[2] + w*hi3_local[3] - hi3_local[4]); 
-    beta3[0] = 0.5*((a + u)*hi3_local[0] - hi3_local[1] - a*a4)*ra; 
-    beta3[1] = 0.5*((a - u)*hi3_local[0] + hi3_local[1] - a*a4)*ra; 
-    beta3[2] = a4; 
-    beta3[3] = hi3_local[2] - v*hi3_local[0]; 
-    beta3[4] = hi3_local[3] - w*hi3_local[0]; 
-  } 
+  gkyl_euler_frame_char_amp(&eig, hi3_local, beta3); 
 
   // The mixed and transverse higher amplitudes of each wave lose the fraction 
   // |da| / (|amp_c| + sum |beta|) of them. 
@@ -162,7 +121,8 @@ GKYL_CU_DH void fluid_vars_limitery_2x_ser_p1(double limiter_fac, double gas_gam
     frac[i] = fabs(da[i])/fmax(fabs(amp_c[i]) + fabs(beta3[i]), DBL_MIN); 
   double dbeta3[5]; 
   for (int i = 0; i < 5; ++i) dbeta3[i] = frac[i]*beta3[i]; 
-  const double dhi3[5] = {dbeta3[0]*evec_m[0] + dbeta3[2] + dbeta3[1]*evec_p[0], dbeta3[0]*evec_m[1] + dbeta3[2]*u + dbeta3[1]*evec_p[1], dbeta3[0]*evec_m[2] + (dbeta3[2]*v + dbeta3[3]) + dbeta3[1]*evec_p[2], dbeta3[0]*evec_m[3] + (dbeta3[2]*w + dbeta3[4]) + dbeta3[1]*evec_p[3], dbeta3[0]*evec_m[4] + (0.5*dbeta3[2]*q2 + dbeta3[3]*v + dbeta3[4]*w) + dbeta3[1]*evec_p[4]}; 
+  double dhi3[5]; 
+  gkyl_euler_frame_char_recomp(&eig, dbeta3, dhi3); 
   rho_c[3] -= dhi3[0]; 
   rhoux_c[3] -= dhi3[1]*norm[0] + dhi3[2]*tau1[0] + dhi3[3]*tau2[0]; 
   rhouy_c[3] -= dhi3[1]*norm[1] + dhi3[2]*tau1[1] + dhi3[3]*tau2[1]; 

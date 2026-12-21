@@ -113,10 +113,10 @@ GKYL_CU_DH double euler_flux_surfy_3x_ser_p1(const gkyl_euler_inp *par, const do
   } 
 
   for (int n = 0; n < 4; ++n) { 
-    smax[n] = gkyl_euler_frame_waves(par->rp_type, par->gas_gamma, delta[n], q_l_local[n], q_r_local[n], waves[n], speeds[n]); 
+    smax[n] = par->waves(par->gas_gamma, delta[n], q_l_local[n], q_r_local[n], waves[n], speeds[n]); 
   } 
 
-  const int num_waves = gkyl_euler_frame_num_waves(par->rp_type); 
+  const int num_waves = par->num_waves; 
   double rate = 0.0; 
   for (int n = 0; n < 4; ++n) { 
     for (int i = 0; i < num_waves; ++i) { 

@@ -269,6 +269,8 @@ test_lax_flux_1x()
   const gkyl_euler_inp par = {
     .rp_type = gkyl_wv_euler_rp_type(ft.wv_eqn),
     .gas_gamma = gkyl_wv_euler_gas_gamma(ft.wv_eqn),
+    .num_waves = gkyl_euler_frame_num_waves(gkyl_wv_euler_rp_type(ft.wv_eqn)),
+    .waves = gkyl_euler_frame_waves_func(gkyl_wv_euler_rp_type(ft.wv_eqn)),
   };
   euler_flux_surfx_1x_ser_p1(&par, dx, frame, map, fluid_l, fluid_l, fhat_ll);
   double rate_lr = euler_flux_surfx_1x_ser_p1(&par, dx, frame, map, fluid_l, fluid_r, fhat_lr);

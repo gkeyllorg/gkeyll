@@ -51,12 +51,12 @@ rel_diff(int n, const double *a, const double *b)
 }
 
 // The solvers, and those of SR MHD they use in the frame of a face.
-enum { NUM_RP = 4 };
+enum { NUM_RP = 3 };
 static const enum gkyl_wv_gr_mhd_rp gr_rps[NUM_RP] = {
-  WV_GR_MHD_RP_HLLD, WV_GR_MHD_RP_HLL, WV_GR_MHD_RP_LAX, WV_GR_MHD_RP_ROE
+  WV_GR_MHD_RP_HLLD, WV_GR_MHD_RP_HLL, WV_GR_MHD_RP_LAX
 };
 static const enum gkyl_wv_sr_mhd_rp sr_rps[NUM_RP] = {
-  WV_SR_MHD_RP_HLLD, WV_SR_MHD_RP_HLL, WV_SR_MHD_RP_LAX, WV_SR_MHD_RP_ROE
+  WV_SR_MHD_RP_HLLD, WV_SR_MHD_RP_HLL, WV_SR_MHD_RP_LAX
 };
 
 static struct gkyl_wv_eqn *
@@ -139,7 +139,7 @@ face_geom(const struct gkyl_gr_metric_point *mp, int d)
 static void
 test_ctor(void)
 {
-  const int nwaves[NUM_RP] = {7, 4, 4, 9};
+  const int nwaves[NUM_RP] = {7, 4, 4};
   for (int r = 0; r < NUM_RP; ++r) {
     struct gkyl_wv_eqn *eqn = gr_mhd_new(gr_rps[r], GKYL_MHD_DIVB_GLM, 0.0);
     TEST_CHECK(eqn->type == GKYL_EQN_GR_MHD);
@@ -207,6 +207,13 @@ test_flat(void)
       for (int i = 0; i < 9; ++i) {
         delta[i] = qr[i] - ql[i];
       }
+      // The characteristic amplitudes of the jump at the left state, and back.
+      double rg[9], rs[9], back[9];
+      gr->cons_to_riem(gr, ql, delta, rg);
+      sr->cons_to_riem(sr, ql, delta, rs);
+      gr->riem_to_cons(gr, ql, rg, back);
+      TEST_CHECK(rel_diff(9, rg, rs) < 1.0e-10);
+      TEST_CHECK(rel_diff(9, back, delta) < 1.0e-10);
       double mg = gkyl_wv_eqn_waves(gr, GKYL_WV_HIGH_ORDER_FLUX, delta, ql, qr, 1.0, 1.0, wg, sg);
       double ms = gkyl_wv_eqn_waves(sr, GKYL_WV_HIGH_ORDER_FLUX, delta, ql, qr, 1.0, 1.0, ws, ss);
       face_qfluct(gr, GKYL_WV_HIGH_ORDER_FLUX, ql, qr, 1.0, 1.0, wg, sg, ag, pg);
@@ -305,8 +312,7 @@ test_face(void)
             fd[i] = fr[i] - fl[i];
           }
           TEST_CHECK(rel_diff(9, fjump, fd) < 1.0e-12);
-          bool roe = k == 0 && gr_rps[r] == WV_GR_MHD_RP_ROE;
-          TEST_CHECK(rel_diff(9, wsum, delta) < (roe ? 1.0e-7 : 1.0e-12));
+          TEST_CHECK(rel_diff(9, wsum, delta) < 1.0e-12);
           TEST_MSG("rp %d divb %d n %d flux %d", r, g, n, k);
 
           // A masked side: no waves, no fluctuations.

@@ -470,14 +470,29 @@ vm_fluid_species_stage_start(
   fluid_species->stage_start_func(app, fluid_species, stage, fluid);
 }
 
-// Newtonian and SR MHD: the speed c_h of the GLM correction of each step, the damping of psi,
-// output, integrated quantities and release. The volume term recovers the primitive variables at
-// the nodes itself: there are no node primitive variables to compute.
+// Newtonian and SR MHD: the primitive variables at the interior Gauss-Legendre nodes (SR MHD, read
+// by the volume term of the stage), the speed c_h of the GLM correction of each step, the damping of
+// psi, output, integrated quantities and release.
 static void
 vm_fluid_species_mhd_prim_vars(
   gkyl_vlasov_app *app, struct vm_fluid_species *f, const struct gkyl_array *fluid
 )
 {
+  // The volume term of Newtonian MHD takes the state alone.
+}
+
+static void
+vm_fluid_species_sr_mhd_prim_vars(
+  gkyl_vlasov_app *app, struct vm_fluid_species *f, const struct gkyl_array *fluid
+)
+{
+  struct timespec tm = gkyl_wall_clock();
+
+  gkyl_dg_calc_mhd_vars_advance(
+    f->calc_mhd_vars, &app->local, f->physical_func(app, f, fluid), f->sr_mhd_prim
+  );
+
+  app->stat.fluid_species_vars_tm += gkyl_time_diff_now_sec(tm);
 }
 
 // Largest value of the speed bounds of the cells (mhd_speed) over the domain (all ranks).
@@ -517,7 +532,7 @@ vm_fluid_species_mhd_stage_start(
   if (stage == 1 && f->glm_ch_adaptive) {
     struct timespec tm = gkyl_wall_clock();
     double ch = vm_fluid_species_mhd_max_speed(app, f, fluid);
-    gkyl_dg_mhd_set_glm_ch(f->mhd_eqn, ch);
+    f->mhd_set_glm_ch_func(f->mhd_eqn, ch);
     gkyl_wv_mhd_set_glm_ch(f->equation, ch);
     app->stat.fluid_species_vars_tm += gkyl_time_diff_now_sec(tm);
   }
@@ -598,6 +613,9 @@ vm_fluid_species_mhd_write(gkyl_vlasov_app *app, struct vm_fluid_species *f, dou
 static void
 vm_fluid_species_mhd_release(const gkyl_vlasov_app *app, struct vm_fluid_species *f)
 {
+  if (f->sr_mhd_prim) {
+    gkyl_array_release(f->sr_mhd_prim);
+  }
   gkyl_array_release(f->mhd_prim_out);
   gkyl_array_release(f->mhd_prim_out_host);
   gkyl_array_release(f->mhd_speed);
@@ -833,6 +851,8 @@ vm_fluid_species_mhd_init(
   }
 
   int nb = app->basis.num_basis;
+  bool is_sr = f->eqn_type == GKYL_EQN_SR_MHD;
+  f->sr_mhd_prim = is_sr ? mkarr(app->use_gpu, 5 * nb, app->local_ext.volume) : 0;
   f->mhd_prim_out = mkarr(app->use_gpu, 5 * nb, app->local_ext.volume);
   f->mhd_prim_out_host = app->use_gpu ? mkarr(false, 5 * nb, app->local_ext.volume) :
                                         gkyl_array_acquire(f->mhd_prim_out);
@@ -844,6 +864,7 @@ vm_fluid_species_mhd_init(
     .use_gpu = app->use_gpu,
   });
 
+  struct gkyl_dg_sr_mhd_auxfields aux_inp = {.prim = f->sr_mhd_prim};
   f->advect_slvr = gkyl_dg_updater_fluid_inew(&(struct gkyl_dg_updater_fluid_inp){
     .grid = &app->grid,
     .cbasis = &app->basis,
@@ -851,10 +872,12 @@ vm_fluid_species_mhd_init(
     .wv_eqn = f->equation,
     .geom = app->geom,
     .pos_map = app->pos_map,
+    .aux_inp = is_sr ? &aux_inp : 0,
     .conf_flux_surf = f->conf_flux_surf,
     .use_gpu = app->use_gpu,
   });
   f->mhd_eqn = gkyl_dg_updater_fluid_acquire_eqn(f->advect_slvr);
+  f->mhd_set_glm_ch_func = is_sr ? gkyl_dg_sr_mhd_set_glm_ch : gkyl_dg_mhd_set_glm_ch;
 
   bool is_glm = divb == GKYL_MHD_DIVB_GLM;
   f->glm_ch_adaptive = is_glm && gkyl_wv_mhd_glm_ch_is_adaptive(f->equation);
@@ -874,7 +897,7 @@ vm_fluid_species_mhd_init(
   f->integ_diag = gkyl_dynvec_new(GKYL_DOUBLE, 9);
   f->is_first_integ_write_call = true;
 
-  f->prim_vars_func = vm_fluid_species_mhd_prim_vars;
+  f->prim_vars_func = is_sr ? vm_fluid_species_sr_mhd_prim_vars : vm_fluid_species_mhd_prim_vars;
   f->calc_integrated_mom_func = vm_fluid_species_mhd_calc_integrated;
   f->write_func = vm_fluid_species_mhd_write;
   f->release_func = vm_fluid_species_mhd_release;
@@ -1302,15 +1325,8 @@ vm_fluid_species_gr_euler_init(
 }
 
 // GR MHD on the spacetime of the app: the speed c_h of the GLM correction of each step, the damping
-// of psi, release (the integrated quantities and the output are those of GR Euler). The volume term
-// recovers the primitive variables at the nodes itself: there are no node primitive variables to
-// compute.
-static void
-vm_fluid_species_gr_mhd_prim_vars(
-  gkyl_vlasov_app *app, struct vm_fluid_species *f, const struct gkyl_array *fluid
-)
-{
-}
+// of psi, release (the node primitive variables, the integrated quantities and the output are those
+// of GR Euler).
 
 // Start of a stage: with an adaptive c_h the first stage of a step sets c_h of the step (the same
 // in its three stages) to the largest characteristic speed of the state at its start, in the frame
@@ -1324,7 +1340,7 @@ vm_fluid_species_gr_mhd_stage_start(
     struct timespec tm = gkyl_wall_clock();
     gkyl_dg_calc_gr_fluid_vars_max_speed(f->calc_gr_fluid_vars, &app->local, fluid, f->mhd_speed);
     double ch = vm_fluid_species_mhd_speed_reduce(app, f);
-    gkyl_dg_gr_mhd_set_glm_ch(f->mhd_eqn, ch);
+    f->mhd_set_glm_ch_func(f->mhd_eqn, ch);
     gkyl_wv_mhd_set_glm_ch(f->equation, ch);
     app->stat.fluid_species_vars_tm += gkyl_time_diff_now_sec(tm);
   }
@@ -1344,6 +1360,7 @@ vm_fluid_species_gr_mhd_rhs_source(
 static void
 vm_fluid_species_gr_mhd_release(const gkyl_vlasov_app *app, struct vm_fluid_species *f)
 {
+  gkyl_array_release(f->gr_prim);
   gkyl_array_release(f->gr_prim_out);
   gkyl_array_release(f->gr_prim_out_host);
   gkyl_array_release(f->mhd_speed);
@@ -1394,7 +1411,7 @@ vm_fluid_species_gr_mhd_init(
   vm_fluid_species_gr_euler_check_excision_wall(app, f);
 
   int nb = app->basis.num_basis;
-  f->gr_prim = 0;
+  f->gr_prim = mkarr(app->use_gpu, 6 * nb, app->local_ext.volume);
   f->calc_gr_fluid_vars = gkyl_dg_calc_gr_fluid_vars_inew(&(struct gkyl_dg_calc_gr_fluid_vars_inp){
     .wv_eqn = f->equation,
     .cbasis = &app->basis,
@@ -1410,7 +1427,7 @@ vm_fluid_species_gr_mhd_init(
   f->red_mhd_speed = app->use_gpu ? gkyl_cu_malloc(sizeof(double)) : gkyl_malloc(sizeof(double));
 
   // The faces of the edges this rank holds with a flux boundary condition take its flux.
-  struct gkyl_dg_gr_mhd_auxfields aux_inp = {.records = f->map_records};
+  struct gkyl_dg_gr_mhd_auxfields aux_inp = {.prim = f->gr_prim, .records = f->map_records};
   struct gkyl_dg_updater_fluid_inp up_inp = {
     .grid = &app->grid,
     .cbasis = &app->basis,
@@ -1427,6 +1444,7 @@ vm_fluid_species_gr_mhd_init(
   }
   f->advect_slvr = gkyl_dg_updater_fluid_inew(&up_inp);
   f->mhd_eqn = gkyl_dg_updater_fluid_acquire_eqn(f->advect_slvr);
+  f->mhd_set_glm_ch_func = gkyl_dg_gr_mhd_set_glm_ch;
 
   bool is_glm = divb == GKYL_MHD_DIVB_GLM;
   f->glm_ch_adaptive = is_glm && gkyl_wv_mhd_glm_ch_is_adaptive(f->equation);
@@ -1447,7 +1465,7 @@ vm_fluid_species_gr_mhd_init(
   f->integ_diag = gkyl_dynvec_new(GKYL_DOUBLE, num_integ);
   f->is_first_integ_write_call = true;
 
-  f->prim_vars_func = vm_fluid_species_gr_mhd_prim_vars;
+  f->prim_vars_func = vm_fluid_species_gr_euler_prim_vars;
   f->calc_integrated_mom_func = vm_fluid_species_gr_euler_calc_integrated;
   f->write_func = vm_fluid_species_gr_euler_write;
   f->release_func = vm_fluid_species_gr_mhd_release;

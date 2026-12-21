@@ -11,12 +11,10 @@
 static void
 test_ctor(void)
 {
-  const enum gkyl_wv_sr_mhd_rp rps[] = {
-    WV_SR_MHD_RP_HLLD, WV_SR_MHD_RP_HLL, WV_SR_MHD_RP_LAX, WV_SR_MHD_RP_ROE
-  };
-  const int nwaves[] = {7, 4, 4, 9};
+  const enum gkyl_wv_sr_mhd_rp rps[] = {WV_SR_MHD_RP_HLLD, WV_SR_MHD_RP_HLL, WV_SR_MHD_RP_LAX};
+  const int nwaves[] = {7, 4, 4};
   const enum gkyl_wv_mhd_div_constraint divbs[] = {GKYL_MHD_DIVB_GLM, GKYL_MHD_DIVB_NONE};
-  for (int r = 0; r < 4; ++r) {
+  for (int r = 0; r < 3; ++r) {
     for (int d = 0; d < 2; ++d) {
       struct gkyl_wv_eqn *eqn = gkyl_wv_sr_mhd_inew(&(struct gkyl_wv_sr_mhd_inp){
         .eos = WV_SR_EULER_EOS_IDEAL,
@@ -60,7 +58,7 @@ test_ctor(void)
   gkyl_wv_eqn_release(eqn);
 }
 
-// The waves and fluctuations of the object are those of gkyl_sr_mhd_frame_waves, the low-order
+// The waves and fluctuations of the object are those of gkyl_sr_mhd_frame_waves_t, the low-order
 // flux is the local Lax flux of the full system in two waves (the contract of gkyl_wave_prop: the
 // others are not written), and the returned speed is the largest MHD speed (not c_h).
 static void
@@ -70,7 +68,7 @@ test_waves(void)
   struct gkyl_wv_eqn *eqn = gkyl_wv_sr_mhd_inew(&(struct gkyl_wv_sr_mhd_inp){
     .eos = WV_SR_EULER_EOS_IDEAL,
     .gas_gamma = 5.0 / 3.0,
-    .rp_type = WV_SR_MHD_RP_ROE,
+    .rp_type = WV_SR_MHD_RP_HLLD,
     .divergence_constraint = GKYL_MHD_DIVB_GLM,
     .glm_ch = ch,
   });
@@ -84,35 +82,37 @@ test_waves(void)
     delta[i] = qr[i] - ql[i];
   }
 
-  double waves[81], s[9], amdq[9], apdq[9];
-  double waves_ref[81], s_ref[9], amdq_ref[9], apdq_ref[9];
+  double waves[63], s[7], amdq[9], apdq[9];
+  double waves_ref[63], s_ref[7], amdq_ref[9], apdq_ref[9];
   double smax = gkyl_wv_eqn_waves(eqn, GKYL_WV_HIGH_ORDER_FLUX, delta, ql, qr, 1.0, 1.0, waves, s);
   gkyl_wv_eqn_qfluct(eqn, GKYL_WV_HIGH_ORDER_FLUX, ql, qr, 1.0, 1.0, waves, s, amdq, apdq);
-  double smax_ref = gkyl_sr_mhd_frame_waves(
-    WV_SR_MHD_RP_ROE, GKYL_MHD_DIVB_GLM, &eos, ch, ql, qr, waves_ref, s_ref
+  double smax_ref = gkyl_sr_mhd_frame_waves_func(WV_SR_MHD_RP_HLLD)(
+    GKYL_MHD_DIVB_GLM, &eos, ch, ql, qr, waves_ref, s_ref
   );
-  gkyl_sr_mhd_frame_qfluct_speeds(9, waves_ref, s_ref, amdq_ref, apdq_ref);
+  gkyl_sr_mhd_frame_qfluct_speeds(7, waves_ref, s_ref, amdq_ref, apdq_ref);
   // Same code in another translation unit: equal up to the contraction of multiply-adds (and their
-  // amplification by the root finders and the solve with the eigenvectors).
-  for (int i = 0; i < 81; ++i) {
+  // amplification by the root finders).
+  for (int i = 0; i < 63; ++i) {
     TEST_CHECK(fabs(waves[i] - waves_ref[i]) < 1e-11 * (1.0 + fabs(waves_ref[i])));
   }
-  for (int i = 0; i < 9; ++i) {
+  for (int i = 0; i < 7; ++i) {
     TEST_CHECK(fabs(s[i] - s_ref[i]) < 1e-11);
+  }
+  for (int i = 0; i < 9; ++i) {
     TEST_CHECK(fabs(amdq[i] - amdq_ref[i]) < 1e-11 * (1.0 + fabs(amdq_ref[i])));
     TEST_CHECK(fabs(apdq[i] - apdq_ref[i]) < 1e-11 * (1.0 + fabs(apdq_ref[i])));
   }
   TEST_CHECK(fabs(smax - smax_ref) < 1e-12);
   TEST_CHECK(smax < 1.0);
-  TEST_CHECK(s[0] == -ch && s[8] == ch);
+  TEST_CHECK(s[0] == -ch && s[6] == ch);
 
   // Low-order flux: two waves at -+alpha, alpha the largest of the fast speeds of the two states
   // and c_h, that sum to the jump of the state, with fluctuations -+alpha W_-+ that sum to the jump
   // of the flux. The entries beyond the two waves keep their values.
-  for (int i = 0; i < 81; ++i) {
+  for (int i = 0; i < 63; ++i) {
     waves[i] = 7.0;
   }
-  for (int i = 0; i < 9; ++i) {
+  for (int i = 0; i < 7; ++i) {
     s[i] = 7.0;
   }
   double smax_low =
@@ -130,10 +130,10 @@ test_waves(void)
   // multiply-adds).
   TEST_CHECK(fabs(smax_low - fast_max) < 1e-13);
   TEST_CHECK(fabs(s[0] + alpha) < 1e-13 && fabs(s[1] - alpha) < 1e-13);
-  for (int i = 18; i < 81; ++i) {
+  for (int i = 18; i < 63; ++i) {
     TEST_CHECK(waves[i] == 7.0);
   }
-  for (int i = 2; i < 9; ++i) {
+  for (int i = 2; i < 7; ++i) {
     TEST_CHECK(s[i] == 7.0);
   }
   double fj[9];
@@ -221,5 +221,56 @@ test_state_funcs(void)
   gkyl_wv_eqn_release(eqn);
 }
 
-TEST_LIST =
-  {{"ctor", test_ctor}, {"waves", test_waves}, {"state_funcs", test_state_funcs}, {NULL, NULL}};
+// The Riemann variables of a jump at a state are the characteristic amplitudes of
+// gkyl_sr_mhd_frame_char_amp at the eigensystem of the primitive variables of the state, and
+// riem_to_cons is the inverse, for both divergence schemes.
+static void
+test_riem(void)
+{
+  const enum gkyl_wv_mhd_div_constraint divbs[] = {GKYL_MHD_DIVB_GLM, GKYL_MHD_DIVB_NONE};
+  for (int d = 0; d < 2; ++d) {
+    struct gkyl_wv_eqn *eqn = gkyl_wv_sr_mhd_inew(&(struct gkyl_wv_sr_mhd_inp){
+      .eos = WV_SR_EULER_EOS_RC,
+      .divergence_constraint = divbs[d],
+    });
+    double qs[9], ql[9], qr[9], dq[9], w[9], back[9], v[5];
+    double us[3] = {0.6, -0.8, 0.3}, Bs[3] = {0.7, 0.5, -0.9};
+    double ul[3] = {1.2, -0.4, 0.5}, Bl[3] = {0.8, -0.6, 0.2};
+    double ur[3] = {-0.3, 0.2, 0.9}, Br[3] = {0.1, 0.4, 1.0};
+    gkyl_wv_sr_mhd_cons_vars(eqn, 1.1, 0.4, us, Bs, 0.2, qs);
+    gkyl_wv_sr_mhd_cons_vars(eqn, 1.3, 0.25, ul, Bl, 0.1, ql);
+    gkyl_wv_sr_mhd_cons_vars(eqn, 0.7, 0.6, ur, Br, -0.3, qr);
+    TEST_CHECK(gkyl_wv_sr_mhd_prim_vars(eqn, qs, v));
+    for (int i = 0; i < 9; ++i) {
+      dq[i] = qr[i] - ql[i];
+    }
+    struct sr_euler_eos eos = sr_euler_eos_init(WV_SR_EULER_EOS_RC, 0.0, 3);
+    struct gkyl_sr_mhd_prim p;
+    gkyl_sr_mhd_frame_prim(&eos, qs, &p);
+    struct gkyl_sr_mhd_frame_eig eig;
+    gkyl_sr_mhd_frame_eig_init(&eos, &p, &qs[5], &eig);
+    double amp[9];
+    gkyl_sr_mhd_frame_char_amp(divbs[d], &eig, dq, amp);
+    eqn->cons_to_riem(eqn, qs, dq, w);
+    eqn->riem_to_cons(eqn, qs, w, back);
+    double amp_size = 0.0;
+    for (int i = 0; i < 9; ++i) {
+      amp_size = fmax(amp_size, fabs(amp[i]));
+    }
+    for (int i = 0; i < 9; ++i) {
+      TEST_CHECK(fabs(w[i] - amp[i]) < 1e-11 * amp_size);
+      TEST_MSG("scheme %d, amplitude %d: %.17g, header %.17g", d, i, w[i], amp[i]);
+      TEST_CHECK(fabs(back[i] - dq[i]) < 1e-11);
+      TEST_MSG("scheme %d, component %d: %.17g, jump %.17g", d, i, back[i], dq[i]);
+    }
+    gkyl_wv_eqn_release(eqn);
+  }
+}
+
+TEST_LIST = {
+  {"ctor", test_ctor},
+  {"waves", test_waves},
+  {"state_funcs", test_state_funcs},
+  {"riem", test_riem},
+  {NULL, NULL}
+};

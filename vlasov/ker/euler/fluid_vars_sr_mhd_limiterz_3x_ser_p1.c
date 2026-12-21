@@ -1,6 +1,6 @@
 #include <float.h> 
 #include <gkyl_mhd_kernels.h> 
-GKYL_CU_DH void fluid_vars_sr_mhd_limiterz_3x_ser_p1(double limiter_fac, const gkyl_mhd_inp *par, 
+GKYL_CU_DH void fluid_vars_sr_mhd_limiterz_3x_ser_p1(double limiter_fac, const gkyl_sr_mhd_inp *par, 
   const struct gkyl_wave_cell_geom *geom, 
   double *fluid_l, double *fluid_c, double *fluid_r)
 { 

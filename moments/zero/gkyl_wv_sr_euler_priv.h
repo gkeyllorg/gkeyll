@@ -834,6 +834,215 @@ sr_euler_wave_hllc(
   return sr_euler_hllc_waves(ql, qr, &pl, &pr, fl, fr, lam, waves, s);
 }
 
+// Eigensystem of the flux Jacobian at the primitive variables of a state, for any equation of
+// state. The acoustic eigenvectors of speeds lambda-+ are
+// r-+ = [1, h W A lambda, h W v_y, h W v_z, h W A - 1], A = (1 - v_x^2)/(1 - v_x lambda) (Donat,
+// Font, Ibanez & Marquina 1998). Across the three waves of speed v_x (entropy and shear) the
+// pressure and v_x are continuous: their eigenvectors are the derivatives of the state along the
+// rest-frame density rho, v_y and v_z at fixed p and v_x,
+//   d/drho = [W, g W^2 v, g W^2 - W], g = h - Theta h',
+//   d/dv_k = [rho W^3 v_k, rho h (2 W^4 v_k v + W^2 e_k), rho W^3 v_k (2 h W - 1)].
+// The terms with the rest mass (dp along dD, h W A - 1, g W^2 - W) are written without its
+// cancellation.
+struct sr_euler_eig {
+  double lm, lp; // Acoustic speeds lambda- and lambda+.
+  double vx, vy, vz; // Velocity.
+  double v2; // |v|^2.
+  double winv; // 1/W.
+  double rh; // 1/h.
+  double rrhohW2; // 1/(rho h W^2).
+  double pE, pS, pD; // dp = pE dtau - pS v.dS + pD dD.
+  // dv_x (mat_a, mat_b) and dp (mat_c, mat_d) of the acoustic eigenvectors r-, r+, and the
+  // reciprocal of the determinant of this 2 x 2 system.
+  double mat_a, mat_b, mat_c, mat_d, rdet;
+  double r_m[5], r_p[5]; // Acoustic eigenvectors.
+  double r_rho[5], r_vy[5], r_vz[5]; // Eigenvectors of the waves of speed v_x.
+};
+
+/**
+ * Linearized change of the pressure of a jump of the state,
+ * dp = [(kt + c2 v^2) dE - (kt + c2) v.dS + h (c2 - kt) dD/W]/(1 - c2 v^2), dE = dtau + dD,
+ * kt = 1/(h' - 1).
+ *
+ * @param eig Eigensystem.
+ * @param dq Jump of the state.
+ * @return dp.
+ */
+GKYL_CU_DH static inline double
+sr_euler_eig_dp(const struct sr_euler_eig *eig, const double *dq)
+{
+  return eig->pE * dq[4] - eig->pS * (eig->vx * dq[1] + eig->vy * dq[2] + eig->vz * dq[3]) +
+         eig->pD * dq[0];
+}
+
+/**
+ * Linearized change of v_x of a jump of the state, dv_x = (dS_x - v_x (dE + dp))/(rho h W^2).
+ *
+ * @param eig Eigensystem.
+ * @param dq Jump of the state.
+ * @param dp Linearized change of the pressure of the jump (sr_euler_eig_dp).
+ * @return dv_x.
+ */
+GKYL_CU_DH static inline double
+sr_euler_eig_dvx(const struct sr_euler_eig *eig, const double *dq, double dp)
+{
+  return (dq[1] - eig->vx * (dq[4] + dq[0] + dp)) * eig->rrhohW2;
+}
+
+/**
+ * Eigensystem of the flux Jacobian at a state (recovers its primitive variables).
+ *
+ * @param eos Equation of state.
+ * @param q State.
+ * @param eig On output, the eigensystem.
+ */
+GKYL_CU_DH static inline void
+sr_euler_eig_state(const struct sr_euler_eos *eos, const double *q, struct sr_euler_eig *eig)
+{
+  struct sr_euler_prim pc;
+  sr_euler_prim_vars(eos, q, &pc);
+  double hm1, dh;
+  sr_euler_eos_hm1_dh(eos, pc.theta, &hm1, &dh);
+  const double h = 1.0 + hm1;
+  const double c2 = sr_euler_cs2(pc.theta, h, dh);
+  const double kt = 1.0 / (dh - 1.0);
+  const double W = pc.w;
+  const double winv = 1.0 / W;
+  const double u2 = pc.u[0] * pc.u[0] + pc.u[1] * pc.u[1] + pc.u[2] * pc.u[2];
+  const double wm1 = u2 / (W + 1.0);
+  const double vx = pc.u[0] * winv;
+  const double vy = pc.u[1] * winv;
+  const double vz = pc.u[2] * winv;
+  const double v2 = u2 * winv * winv;
+  const double vt2 = (pc.u[1] * pc.u[1] + pc.u[2] * pc.u[2]) * winv * winv;
+  const double rhohW2 = pc.rho * h * W * W;
+  eig->vx = vx;
+  eig->vy = vy;
+  eig->vz = vz;
+  eig->v2 = v2;
+  eig->winv = winv;
+  eig->rh = 1.0 / h;
+  eig->rrhohW2 = 1.0 / rhohW2;
+  // dp = pE dtau - pS v.dS + pD dD.
+  const double rden = 1.0 / (1.0 - c2 * v2);
+  eig->pE = (kt + c2 * v2) * rden;
+  eig->pS = (kt + c2) * rden;
+  eig->pD = (kt * (wm1 - hm1) * winv + c2 * (v2 + h * winv)) * rden;
+  // Acoustic speeds and eigenvectors.
+  const double rad = sqrt(c2) * winv * sqrt(winv * winv + vt2 * (1.0 - c2));
+  const double lden = 1.0 / ((1.0 - c2) + c2 * winv * winv);
+  const double lm = (vx * (1.0 - c2) - rad) * lden;
+  const double lp = (vx * (1.0 - c2) + rad) * lden;
+  const double hW = h * W;
+  const double onemvx2 = winv * winv + vt2;
+  const double dm = 1.0 / (1.0 - vx * lm);
+  const double dpp = 1.0 / (1.0 - vx * lp);
+  const double A_m = onemvx2 * dm;
+  const double A_p = onemvx2 * dpp;
+  eig->lm = lm;
+  eig->lp = lp;
+  eig->r_m[0] = 1.0;
+  eig->r_m[1] = hW * A_m * lm;
+  eig->r_m[2] = hW * vy;
+  eig->r_m[3] = hW * vz;
+  eig->r_m[4] = (hm1 * W + wm1) * A_m + vx * (lm - vx) * dm;
+  eig->r_p[0] = 1.0;
+  eig->r_p[1] = hW * A_p * lp;
+  eig->r_p[2] = hW * vy;
+  eig->r_p[3] = hW * vz;
+  eig->r_p[4] = (hm1 * W + wm1) * A_p + vx * (lp - vx) * dpp;
+  // dv_x and dp of the acoustic eigenvectors: the 2 x 2 system of the acoustic amplitudes.
+  eig->mat_c = sr_euler_eig_dp(eig, eig->r_m);
+  eig->mat_d = sr_euler_eig_dp(eig, eig->r_p);
+  eig->mat_a = sr_euler_eig_dvx(eig, eig->r_m, eig->mat_c);
+  eig->mat_b = sr_euler_eig_dvx(eig, eig->r_p, eig->mat_d);
+  eig->rdet = 1.0 / (eig->mat_a * eig->mat_d - eig->mat_b * eig->mat_c);
+  // Eigenvectors of speed v_x: d/drho, d/dv_y, d/dv_z at fixed p, v_x.
+  const double gW2 = (1.0 + hm1 - pc.theta * dh) * W * W;
+  const double rho_w = pc.rho * W;
+  const double rhoh2W4 = 2.0 * rhohW2 * W * W;
+  const double tw = 2.0 * hW - 1.0;
+  eig->r_rho[0] = W;
+  eig->r_rho[1] = gW2 * vx;
+  eig->r_rho[2] = gW2 * vy;
+  eig->r_rho[3] = gW2 * vz;
+  eig->r_rho[4] = W * ((hm1 - pc.theta * dh) * W + wm1);
+  eig->r_vy[0] = rho_w * W * W * vy;
+  eig->r_vy[1] = rhoh2W4 * vy * vx;
+  eig->r_vy[2] = rhoh2W4 * vy * vy + rhohW2;
+  eig->r_vy[3] = rhoh2W4 * vy * vz;
+  eig->r_vy[4] = rho_w * W * W * vy * tw;
+  eig->r_vz[0] = rho_w * W * W * vz;
+  eig->r_vz[1] = rhoh2W4 * vz * vx;
+  eig->r_vz[2] = rhoh2W4 * vz * vy;
+  eig->r_vz[3] = rhoh2W4 * vz * vz + rhohW2;
+  eig->r_vz[4] = rho_w * W * W * vz * tw;
+}
+
+/**
+ * Speeds of the 5 characteristic waves, in the order of their amplitudes (sr_euler_char_amp).
+ *
+ * @param eig Eigensystem.
+ * @param s On output, the 5 speeds.
+ */
+GKYL_CU_DH static inline void
+sr_euler_char_speeds(const struct sr_euler_eig *eig, double *s)
+{
+  s[0] = eig->lm;
+  s[1] = eig->lp;
+  s[2] = eig->vx;
+  s[3] = eig->vx;
+  s[4] = eig->vx;
+}
+
+/**
+ * Amplitudes of the 5 characteristic waves of a jump: [acoustic wave lambda-, acoustic wave
+ * lambda+, drho, dv_y, dv_z of the waves of speed v_x]. The acoustic amplitudes follow from the
+ * linearized changes of v_x and p alone (the waves of speed v_x change neither), by the 2 x 2
+ * solve on their values for the acoustic eigenvectors; the other three are the linearized changes
+ * of rho, v_y and v_z of the rest, m = dq - a- r- - a+ r+:
+ * drho = m_D/W + (v^2 m_E - v.m_S)/h, dv_k = (m_S_k - v_k m_E)/(rho h W^2). The two acoustic
+ * amplitudes have mirror-image formulas. sr_euler_char_recomp is the inverse.
+ *
+ * @param eig Eigensystem.
+ * @param dq Jump of the state (5 components).
+ * @param amp On output, the 5 amplitudes.
+ */
+GKYL_CU_DH static inline void
+sr_euler_char_amp(const struct sr_euler_eig *eig, const double *dq, double *amp)
+{
+  const double dpr = sr_euler_eig_dp(eig, dq);
+  const double dvx = sr_euler_eig_dvx(eig, dq, dpr);
+  amp[0] = (eig->mat_d * dvx - eig->mat_b * dpr) * eig->rdet;
+  amp[1] = (eig->mat_a * dpr - eig->mat_c * dvx) * eig->rdet;
+  double m[5];
+  for (int i = 0; i < 5; ++i) {
+    m[i] = dq[i] - (amp[0] * eig->r_m[i] + amp[1] * eig->r_p[i]);
+  }
+  const double mE = m[4] + m[0];
+  amp[2] = m[0] * eig->winv +
+           (eig->v2 * mE - (eig->vx * m[1] + eig->vy * m[2] + eig->vz * m[3])) * eig->rh;
+  amp[3] = (m[2] - eig->vy * mE) * eig->rrhohW2;
+  amp[4] = (m[3] - eig->vz * mE) * eig->rrhohW2;
+}
+
+/**
+ * Jump of the state from the amplitudes of its 5 characteristic waves (inverse of
+ * sr_euler_char_amp).
+ *
+ * @param eig Eigensystem.
+ * @param amp Amplitudes (5).
+ * @param dq On output, the jump of the state.
+ */
+GKYL_CU_DH static inline void
+sr_euler_char_recomp(const struct sr_euler_eig *eig, const double *amp, double *dq)
+{
+  for (int i = 0; i < 5; ++i) {
+    dq[i] = amp[0] * eig->r_m[i] + amp[1] * eig->r_p[i] + amp[2] * eig->r_rho[i] +
+            amp[3] * eig->r_vy[i] + amp[4] * eig->r_vz[i];
+  }
+}
+
 /**
  * Fluctuations from waves: amdq = sum min(s, 0) W, apdq = sum max(s, 0) W.
  *
@@ -859,46 +1068,79 @@ sr_euler_qfluct_waves(int nwaves, const double *waves, const double *s, double *
   }
 }
 
-/**
- * Numerical flux F(q_l) + amdq of a Riemann solver between two states in the frame of an interface
- * (x along the normal), recovering the primitive variables of each state once: the flux of the DG
- * surface terms.
- *
- * @param rp_type Riemann solver.
- * @param eos Equation of state.
- * @param ql Left state.
- * @param qr Right state.
- * @param flux On output, the numerical flux.
- * @return Largest absolute wave speed.
- */
+// Numerical flux F(q_l) + amdq of a Riemann solver between two states in the frame of an interface
+// (x along the normal), the type of the functions sr_euler_numerical_flux_<solver>: the equation of state, the two
+// states, and on output the numerical flux. Returns the largest absolute wave speed. The primitive
+// variables of each state are recovered once: the flux of the DG surface terms.
+typedef double (*sr_euler_numerical_flux_t)(
+  const struct sr_euler_eos *eos, const double *ql, const double *qr, double *flux
+);
+
 GKYL_CU_DH static inline double
-sr_euler_numerical_flux(
-  enum gkyl_wv_sr_euler_rp rp_type, const struct sr_euler_eos *eos, const double *ql,
-  const double *qr, double *flux
+sr_euler_numerical_flux_hllc(
+  const struct sr_euler_eos *eos, const double *ql, const double *qr, double *flux
 )
 {
   struct sr_euler_prim pl, pr;
   double fl[5], fr[5], lam[4], waves[15], s[3], amdq[5], apdq[5];
   sr_euler_riemann_sides(eos, ql, qr, &pl, &pr, fl, fr, lam);
-  double smax = 0.0;
-  int nwaves = 2;
-  switch (rp_type) {
-    case WV_SR_EULER_RP_HLLC:
-      smax = sr_euler_hllc_waves(ql, qr, &pl, &pr, fl, fr, lam, waves, s);
-      nwaves = 3;
-      break;
-    case WV_SR_EULER_RP_HLL:
-      smax = sr_euler_hll_waves(ql, qr, fl, fr, lam, waves, s);
-      break;
-    case WV_SR_EULER_RP_LAX:
-      smax = sr_euler_lax_waves(ql, qr, fl, fr, lam, waves, s);
-      break;
-  }
-  sr_euler_qfluct_waves(nwaves, waves, s, amdq, apdq);
+  double smax = sr_euler_hllc_waves(ql, qr, &pl, &pr, fl, fr, lam, waves, s);
+  sr_euler_qfluct_waves(3, waves, s, amdq, apdq);
   for (int i = 0; i < 5; ++i) {
     flux[i] = fl[i] + amdq[i];
   }
   return smax;
+}
+
+GKYL_CU_DH static inline double
+sr_euler_numerical_flux_hll(
+  const struct sr_euler_eos *eos, const double *ql, const double *qr, double *flux
+)
+{
+  struct sr_euler_prim pl, pr;
+  double fl[5], fr[5], lam[4], waves[15], s[3], amdq[5], apdq[5];
+  sr_euler_riemann_sides(eos, ql, qr, &pl, &pr, fl, fr, lam);
+  double smax = sr_euler_hll_waves(ql, qr, fl, fr, lam, waves, s);
+  sr_euler_qfluct_waves(2, waves, s, amdq, apdq);
+  for (int i = 0; i < 5; ++i) {
+    flux[i] = fl[i] + amdq[i];
+  }
+  return smax;
+}
+
+GKYL_CU_DH static inline double
+sr_euler_numerical_flux_lax(
+  const struct sr_euler_eos *eos, const double *ql, const double *qr, double *flux
+)
+{
+  struct sr_euler_prim pl, pr;
+  double fl[5], fr[5], lam[4], waves[15], s[3], amdq[5], apdq[5];
+  sr_euler_riemann_sides(eos, ql, qr, &pl, &pr, fl, fr, lam);
+  double smax = sr_euler_lax_waves(ql, qr, fl, fr, lam, waves, s);
+  sr_euler_qfluct_waves(2, waves, s, amdq, apdq);
+  for (int i = 0; i < 5; ++i) {
+    flux[i] = fl[i] + amdq[i];
+  }
+  return smax;
+}
+
+/**
+ * Numerical flux function of a Riemann solver (sr_euler_numerical_flux_<solver>).
+ *
+ * @param rp_type Riemann solver.
+ * @return Its numerical flux function.
+ */
+GKYL_CU_DH static inline sr_euler_numerical_flux_t
+sr_euler_numerical_flux_func(enum gkyl_wv_sr_euler_rp rp_type)
+{
+  switch (rp_type) {
+    case WV_SR_EULER_RP_HLL:
+      return sr_euler_numerical_flux_hll;
+    case WV_SR_EULER_RP_LAX:
+      return sr_euler_numerical_flux_lax;
+    default:
+      return sr_euler_numerical_flux_hllc;
+  }
 }
 
 // Waves of each solver with the low-order fluxes of wave propagation (Lax), and their fluctuations.
@@ -1071,24 +1313,27 @@ sr_euler_no_slip(
   ghost[4] = skin[4];
 }
 
-// Riemann variables are the conserved variables (no characteristic decomposition for a general
-// equation of state).
+// Characteristic amplitudes of a vector at a state, both in the frame of a face (x along the
+// normal): those of sr_euler_char_amp at the eigensystem of the primitive variables of qstate.
 GKYL_CU_DH static inline void
 sr_euler_cons_to_riem(
   const struct gkyl_wv_eqn *eqn, const double *qstate, const double *qin, double *wout
 )
 {
-  for (int i = 0; i < 5; ++i) {
-    wout[i] = qin[i];
-  }
+  const struct wv_sr_euler *sr_euler = container_of(eqn, struct wv_sr_euler, eqn);
+  struct sr_euler_eig eig;
+  sr_euler_eig_state(&sr_euler->eos, qstate, &eig);
+  sr_euler_char_amp(&eig, qin, wout);
 }
 
+// Vector from its characteristic amplitudes at a state (inverse of sr_euler_cons_to_riem).
 GKYL_CU_DH static inline void
 sr_euler_riem_to_cons(
   const struct gkyl_wv_eqn *eqn, const double *qstate, const double *win, double *qout
 )
 {
-  for (int i = 0; i < 5; ++i) {
-    qout[i] = win[i];
-  }
+  const struct wv_sr_euler *sr_euler = container_of(eqn, struct wv_sr_euler, eqn);
+  struct sr_euler_eig eig;
+  sr_euler_eig_state(&sr_euler->eos, qstate, &eig);
+  sr_euler_char_recomp(&eig, win, qout);
 }

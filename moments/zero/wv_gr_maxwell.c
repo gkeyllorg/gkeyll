@@ -250,9 +250,7 @@ gr_maxwell_cons_to_riem(
   const struct gkyl_wv_eqn *eqn, const double *qstate, const double *qin, double *wout
 )
 {
-  for (int i = 0; i < 8; ++i) {
-    wout[i] = qin[i];
-  }
+  gkyl_maxwell_frame_char_amp(1.0, qin, wout);
 }
 
 static inline void
@@ -260,9 +258,7 @@ gr_maxwell_riem_to_cons(
   const struct gkyl_wv_eqn *eqn, const double *qstate, const double *win, double *qout
 )
 {
-  for (int i = 0; i < 8; ++i) {
-    qout[i] = win[i];
-  }
+  gkyl_maxwell_frame_char_recomp(1.0, win, qout);
 }
 
 // Conducting walls need the tangential part of E = alpha D + beta x B, which takes the geometry

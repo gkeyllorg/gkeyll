@@ -76,8 +76,8 @@ face_geom(
   }
 }
 
-// With the identity metric the waves, speeds and fluctuations are those of the special
-// relativistic object.
+// With the identity metric the characteristic amplitudes, waves, speeds and fluctuations are those
+// of the special relativistic object.
 void
 test_flat(void)
 {
@@ -102,6 +102,16 @@ test_flat(void)
       gkyl_wv_gr_euler_cons_vars(gr, &mp, rho, pr, vel, qr);
       for (int i = 0; i < 5; ++i) {
         delta[i] = qr[i] - ql[i];
+      }
+      // The characteristic amplitudes of the jump at the left state, and back (the acoustic waves of
+      // the coldest states nearly merge with the middle one).
+      double rg[5], rs[5], back[5];
+      gr->cons_to_riem(gr, ql, delta, rg);
+      sr->cons_to_riem(sr, ql, delta, rs);
+      gr->riem_to_cons(gr, ql, rg, back);
+      for (int i = 0; i < 5; ++i) {
+        TEST_CHECK(fabs(rg[i] - rs[i]) < 1.0e-10 * (1.0 + fabs(rs[i])));
+        TEST_CHECK(fabs(back[i] - delta[i]) < 1.0e-10 * (1.0 + fabs(delta[i])));
       }
       double wg[15], ws[15], sg[3], ss[3], amg[5], apg[5], ams[5], aps[5];
       gkyl_wv_eqn_waves(gr, GKYL_WV_HIGH_ORDER_FLUX, delta, ql, qr, 1.0, 1.0, wg, sg);
@@ -374,8 +384,8 @@ test_numerical_flux(void)
       gkyl_wv_gr_euler_cons_vars(gr, &flat_mp, rho, pr, vel, ql);
       rand_prim(&flat_mp, &rho, &pr, vel);
       gkyl_wv_gr_euler_cons_vars(gr, &flat_mp, rho, pr, vel, qr);
-      double sg = gr_euler_numerical_flux(gr_rps[r], gr_eos, ql, qr, 1.0, 0.0, fg);
-      double ss = sr_euler_numerical_flux(sr_rps[r], sr_eos, ql, qr, fs);
+      double sg = gr_euler_numerical_flux_func(gr_rps[r])(gr_eos, ql, qr, 1.0, 0.0, fg);
+      double ss = sr_euler_numerical_flux_func(sr_rps[r])(sr_eos, ql, qr, fs);
       worst = fmax(worst, fabs(sg - ss));
       for (int i = 0; i < 5; ++i) {
         worst = fmax(worst, fabs(fg[i] - fs[i]) / (1.0 + fabs(fs[i])));
@@ -429,14 +439,15 @@ test_numerical_flux(void)
           }
           gkyl_wv_eqn_qfluct(gr, GKYL_WV_HIGH_ORDER_FLUX, qll, qrl, 1.0, 1.0, waves, s, amdq, apdq);
           gr->flux_func(gr, qll, fl);
-          gr_euler_numerical_flux(gr_rps[r], gr_eos, qll, qrl, lenr, shift, flux);
+          gr_euler_numerical_flux_func(gr_rps[r])(gr_eos, qll, qrl, lenr, shift, flux);
           for (int i = 0; i < 5; ++i) {
             double scale = 1.0 + fabs(qll[i]) + fabs(qrl[i]);
             worst_fluct = fmax(worst_fluct, fabs(flux[i] - (fl[i] + amdq[i])) / scale);
           }
 
           // Equal states: the flux of the state through the face, and its largest speed.
-          double speed = gr_euler_numerical_flux(gr_rps[r], gr_eos, qll, qll, lenr, shift, flux);
+          double speed =
+            gr_euler_numerical_flux_func(gr_rps[r])(gr_eos, qll, qll, lenr, shift, flux);
           for (int i = 0; i < 5; ++i) {
             worst_same = fmax(worst_same, fabs(flux[i] - fl[i]) / (1.0 + fabs(qll[i])));
           }
@@ -527,7 +538,7 @@ test_wall_flux(void)
       gkyl_wv_gr_euler_cons_vars(gr, &flat_mp, rho, pr, vel_w, qw);
       double qm[5] = {qw[0], -qw[1], qw[2], qw[3], qw[4]};
       const double *ql = edge < 0 ? qm : qw, *qr = edge < 0 ? qw : qm;
-      double s_w = fmin(gr_euler_numerical_flux(gr_rps[r], eos, ql, qr, 1.0, 0.0, fw), 1.0);
+      double s_w = fmin(gr_euler_numerical_flux_func(gr_rps[r])(eos, ql, qr, 1.0, 0.0, fw), 1.0);
       for (int i = 0; i < 5; ++i) {
         worst_sym = fmax(worst_sym, i == 1 ? 0.0 : fabs(fw[i]) / (qw[0] + qw[4] + fw[1]));
       }
@@ -539,7 +550,9 @@ test_wall_flux(void)
       vel[1] = vel_w[1] * sqrt(1.0 - v * v) / den;
       vel[2] = vel_w[2] * sqrt(1.0 - v * v) / den;
       gkyl_wv_gr_euler_cons_vars(gr, &flat_mp, rho, pr, vel, q);
-      double s = gr_euler_wall_numerical_flux(gr_rps[r], eos, lenr, shift, edge, q, flux);
+      double s = gr_euler_wall_numerical_flux(
+        gr_euler_numerical_flux_func(gr_rps[r]), eos, lenr, shift, edge, q, flux
+      );
       is_zero = is_zero && flux[0] == 0.0 && flux[2] == 0.0 && flux[3] == 0.0;
       worst_flux = fmax(worst_flux, fabs(flux[1] / (lenr * fw[1]) - 1.0));
       worst_flux = fmax(worst_flux, fabs(flux[4] - shift * fw[1]) / (lenr * fw[1]));
@@ -593,8 +606,10 @@ test_wall_image(void)
     const double *ql = edge < 0 ? q_image : q, *qr = edge < 0 ? q : q_image;
     for (int r = 0; r < 2; ++r) {
       double flux[5], flux_wall[5];
-      gr_euler_numerical_flux(rps[r], eos, ql, qr, lenr, shift, flux);
-      gr_euler_wall_numerical_flux(rps[r], eos, lenr, shift, edge, q, flux_wall);
+      gr_euler_numerical_flux_func(rps[r])(eos, ql, qr, lenr, shift, flux);
+      gr_euler_wall_numerical_flux(
+        gr_euler_numerical_flux_func(rps[r]), eos, lenr, shift, edge, q, flux_wall
+      );
       for (int i = 0; i < 5; ++i) {
         worst_flux = fmax(worst_flux, fabs(flux[i] - flux_wall[i]) / (lenr * scale));
       }

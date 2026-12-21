@@ -190,7 +190,9 @@ face_flux(
   gkyl_ten_moment_frame_rot_to_local(g->tau1[dir], g->tau2[dir], g->norm[dir], ql, ql_loc);
   gkyl_ten_moment_frame_rot_to_local(g->tau1[dir], g->tau2[dir], g->norm[dir], qr, qr_loc);
   double amax = gkyl_ten_moment_frame_numerical_flux(
-    (enum gkyl_wv_ten_moment_rp)par->rp_type, g->lenr[dir], ql_loc, qr_loc, flux_loc
+    gkyl_ten_moment_frame_waves_func((enum gkyl_wv_ten_moment_rp)par->rp_type),
+    gkyl_ten_moment_frame_num_waves((enum gkyl_wv_ten_moment_rp)par->rp_type), g->lenr[dir], ql_loc,
+    qr_loc, flux_loc
   );
   gkyl_ten_moment_frame_rot_to_global(g->tau1[dir], g->tau2[dir], g->norm[dir], flux_loc, flux);
   return amax;

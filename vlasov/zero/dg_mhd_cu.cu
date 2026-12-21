@@ -6,7 +6,6 @@ extern "C" {
 #include <gkyl_dg_mhd.h>
 #include <gkyl_dg_mhd_priv.h>
 #include <gkyl_util.h>
-#include <gkyl_wv_sr_mhd_priv.h>
 }
 
 #include <cassert>
@@ -44,10 +43,6 @@ gkyl_dg_mhd_cu_dev_inew(const struct gkyl_dg_mhd_inp *inp)
   mhd_dev.jacob_pos = mhd->jacob_pos->on_dev;
   mhd_dev.pos_map = 0;
   mhd_dev.geom = mhd->geom->on_dev;
-  // The tables of the equation of state on the device (SR MHD).
-  if (mhd->kind == DG_MHD_SR) {
-    mhd_dev.par.eos = container_of(inp->wv_eqn, struct wv_sr_mhd, eqn)->eos_dev;
-  }
   struct dg_mhd *mhd_cu = (struct dg_mhd *)gkyl_cu_malloc(sizeof(struct dg_mhd));
   gkyl_cu_memcpy(mhd_cu, &mhd_dev, sizeof(struct dg_mhd), GKYL_CU_MEMCPY_H2D);
 

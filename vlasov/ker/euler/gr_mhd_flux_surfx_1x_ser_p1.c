@@ -1,5 +1,5 @@
 #include <gkyl_gr_mhd_kernels.h> 
-GKYL_CU_DH double gr_mhd_flux_surfx_1x_ser_p1(const gkyl_mhd_inp *par, const double *dx, 
+GKYL_CU_DH double gr_mhd_flux_surfx_1x_ser_p1(const gkyl_gr_mhd_inp *par, const double *dx, 
   const struct gkyl_gr_face_frame *frame, const struct gkyl_dg_map_face *map, 
   const double *fluid_l, const double *fluid_r, double* GKYL_RESTRICT flux) 
 { 
@@ -60,9 +60,8 @@ GKYL_CU_DH double gr_mhd_flux_surfx_1x_ser_p1(const gkyl_mhd_inp *par, const dou
   q_r[0][7] = map[0].rjac[1]*(0.7071067811865475*Bz_r[0]-1.224744871391589*Bz_r[1]); 
   q_r[0][8] = map[0].rjac[1]*(0.7071067811865475*psi_r[0]-1.224744871391589*psi_r[1]); 
 
-  const enum gkyl_wv_sr_mhd_rp rp_type = (enum gkyl_wv_sr_mhd_rp)par->rp_type; 
   double rate = 0.0; 
-  rate = fmax(rate, fmax(map[0].rjac[0], map[0].rjac[1])*gr_mhd_node_face_flux(rp_type, par->divb, &par->eos, par->ch, &frame[0], q_l[0], q_r[0], fhat[0])); 
+  rate = fmax(rate, fmax(map[0].rjac[0], map[0].rjac[1])*gr_mhd_node_face_flux(par->numerical_flux, par->divb, &par->eos, par->ch, &frame[0], q_l[0], q_r[0], fhat[0])); 
 
   flux[0] = fhat[0][0]; 
   flux[1] = fhat[0][1]; 

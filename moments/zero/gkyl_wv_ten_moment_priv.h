@@ -33,22 +33,23 @@ struct wv_ten_moment {
  */
 void gkyl_ten_moment_free(const struct gkyl_ref_count *ref);
 
+// Characteristic amplitudes of a vector at a state, both in the frame of a face (x along the
+// normal): those of gkyl_ten_moment_frame_char_amp at the eigensystem of qstate.
 GKYL_CU_DH static inline void
 cons_to_riem(const struct gkyl_wv_eqn *eqn, const double *qstate, const double *qin, double *wout)
 {
-  // TODO: this should use proper L matrix
-  for (int i = 0; i < 10; ++i) {
-    wout[i] = qin[i];
-  }
+  struct gkyl_ten_moment_frame_eig eig;
+  gkyl_ten_moment_frame_eig_state(qstate, &eig);
+  gkyl_ten_moment_frame_char_amp(&eig, qin, wout);
 }
 
+// Vector from its characteristic amplitudes at a state (inverse of cons_to_riem).
 GKYL_CU_DH static inline void
 riem_to_cons(const struct gkyl_wv_eqn *eqn, const double *qstate, const double *win, double *qout)
 {
-  // TODO: this should use proper L matrix
-  for (int i = 0; i < 10; ++i) {
-    qout[i] = win[i];
-  }
+  struct gkyl_ten_moment_frame_eig eig;
+  gkyl_ten_moment_frame_eig_state(qstate, &eig);
+  gkyl_ten_moment_frame_char_recomp(&eig, win, qout);
 }
 
 /**

@@ -171,73 +171,153 @@ gkyl_euler_frame_roe_avg(double gas_gamma, const double *ql, const double *qr, d
   avg[3] = enth;
 }
 
+// Eigensystem of the flux Jacobian of the Euler equations at a state, or at the Roe averages of two
+// states (http://ammar-hakim.org/sj/euler-eigensystem.html): the sound waves of speeds u_n -+ a,
+// eigenvectors [1, u_n -+ a, u_1, u_2, h -+ u_n a], and three waves of speed u_n: the entropy wave,
+// the density change at fixed pressure and velocity, [1, u_n, u_1, u_2, |u|^2/2], and the two shear
+// waves, rho times the changes of the tangential velocities, [0, 0, 1, 0, u_1] and
+// [0, 0, 0, 1, u_2].
+struct gkyl_euler_frame_eig {
+  double u, v, w; // Velocity in the frame (normal, first tangent, second tangent).
+  double enth; // Specific enthalpy h.
+  double q2; // Square of the velocity.
+  double a, ra; // Sound speed and its reciprocal.
+  double g1a2; // (gas_gamma - 1)/a^2.
+  double euv; // h - |u|^2.
+};
+
 /**
- * Projection of a jump onto the right eigenvectors of the flux Jacobian at the averages
- * avg = {u_n, u_1, u_2, enthalpy} (http://ammar-hakim.org/sj/euler-eigensystem.html): three
- * waves with speeds u_n - c, u_n (the three waves of that speed lumped into one) and u_n + c.
+ * Eigensystem of the flux Jacobian at a velocity and a specific enthalpy.
  *
  * @param gas_gamma Adiabatic index.
- * @param delta Jump.
- * @param avg Averages at which the eigenvectors are evaluated.
- * @param waves On output, the three waves (5 components each).
- * @param s On output, their speeds.
- * @return Largest absolute speed, |u_n| + c.
+ * @param avg {u_n, u_1, u_2, enthalpy}.
+ * @param eig On output, the eigensystem.
  */
-GKYL_CU_DH static inline double
-gkyl_euler_frame_roe_proj(
-  double gas_gamma, const double *delta, const double *avg, double *waves, double *s
+GKYL_CU_DH static inline void
+gkyl_euler_frame_eig_init(double gas_gamma, const double *avg, struct gkyl_euler_frame_eig *eig)
+{
+  const double g1 = gas_gamma - 1.0;
+  const double u = avg[0], v = avg[1], w = avg[2], enth = avg[3];
+  const double q2 = u * u + v * v + w * w;
+  const double aa2 = g1 * (enth - 0.5 * q2);
+  const double a = sqrt(aa2);
+  eig->u = u;
+  eig->v = v;
+  eig->w = w;
+  eig->enth = enth;
+  eig->q2 = q2;
+  eig->a = a;
+  eig->ra = 1.0 / a;
+  eig->g1a2 = g1 / aa2;
+  eig->euv = enth - q2;
+}
+
+/**
+ * Eigensystem of the flux Jacobian at a state. It does not change with a positive factor of the
+ * state.
+ *
+ * @param gas_gamma Adiabatic index.
+ * @param q State in the frame.
+ * @param eig On output, the eigensystem.
+ */
+GKYL_CU_DH static inline void
+gkyl_euler_frame_eig_state(double gas_gamma, const double *q, struct gkyl_euler_frame_eig *eig)
+{
+  const double g1 = gas_gamma - 1.0;
+  const double rrho = 1.0 / q[0];
+  const double u = q[1] * rrho;
+  const double v = q[2] * rrho;
+  const double w = q[3] * rrho;
+  const double q2 = u * u + v * v + w * w;
+  const double enth = (q[4] + g1 * (q[4] - 0.5 * q[0] * q2)) * rrho;
+  const double avg[4] = {u, v, w, enth};
+  gkyl_euler_frame_eig_init(gas_gamma, avg, eig);
+}
+
+/**
+ * Eigensystem of the Roe linearization of two states (Roe 1981): for any jump,
+ * sum_k lambda_k amp_k r_k is the jump in the flux.
+ *
+ * @param gas_gamma Adiabatic index.
+ * @param ql Left state in the frame.
+ * @param qr Right state in the frame.
+ * @param eig On output, the eigensystem.
+ */
+GKYL_CU_DH static inline void
+gkyl_euler_frame_eig_roe(
+  double gas_gamma, const double *ql, const double *qr, struct gkyl_euler_frame_eig *eig
 )
 {
-  double g1 = gas_gamma - 1;
+  double avg[4];
+  gkyl_euler_frame_roe_avg(gas_gamma, ql, qr, avg);
+  gkyl_euler_frame_eig_init(gas_gamma, avg, eig);
+}
 
-  double u = avg[0], v = avg[1], w = avg[2], enth = avg[3];
+/**
+ * Speeds of the 5 characteristic waves, in the order of their amplitudes
+ * (gkyl_euler_frame_char_amp).
+ *
+ * @param eig Eigensystem.
+ * @param s On output, the 5 speeds.
+ */
+GKYL_CU_DH static inline void
+gkyl_euler_frame_char_speeds(const struct gkyl_euler_frame_eig *eig, double *s)
+{
+  s[0] = eig->u - eig->a;
+  s[1] = eig->u + eig->a;
+  s[2] = eig->u;
+  s[3] = eig->u;
+  s[4] = eig->u;
+}
 
-  double q2 = u * u + v * v + w * w;
-  double aa2 = g1 * (enth - 0.5 * q2);
-  double a = sqrt(aa2);
-  double g1a2 = g1 / aa2, euv = enth - q2;
+/**
+ * Amplitudes of the 5 characteristic waves of a jump: [sound wave u_n - a, sound wave u_n + a,
+ * entropy wave, shear wave of u_1, shear wave of u_2]. The two sound amplitudes have mirror-image
+ * formulas: a jump and its mirror image along the normal give amplitudes that are mirror images to
+ * the last bit. gkyl_euler_frame_char_recomp is the inverse.
+ *
+ * @param eig Eigensystem.
+ * @param dq Jump of the state in the frame (5 components).
+ * @param amp On output, the 5 amplitudes.
+ */
+GKYL_CU_DH static inline void
+gkyl_euler_frame_char_amp(const struct gkyl_euler_frame_eig *eig, const double *dq, double *amp)
+{
+  const double u = eig->u, v = eig->v, w = eig->w, a = eig->a;
+  const double a4 = eig->g1a2 * (eig->euv * dq[0] + u * dq[1] + v * dq[2] + w * dq[3] - dq[4]);
+  amp[0] = 0.5 * ((a + u) * dq[0] - dq[1] - a * a4) * eig->ra;
+  amp[1] = 0.5 * ((a - u) * dq[0] + dq[1] - a * a4) * eig->ra;
+  amp[2] = a4;
+  amp[3] = dq[2] - v * dq[0];
+  amp[4] = dq[3] - w * dq[0];
+}
 
-  // Projections of the jump.
-  double a4 = g1a2 * (euv * delta[0] + u * delta[1] + v * delta[2] + w * delta[3] - delta[4]);
-  double a2 = delta[2] - v * delta[0];
-  double a3 = delta[3] - w * delta[0];
-  double a5 = 0.5 * (delta[1] + (a - u) * delta[0] - a * a4) / a;
-  double a1 = delta[0] - a4 - a5;
-
-  double *wv;
-  // Wave 1: speed u - c.
-  wv = &waves[0];
-  wv[0] = a1;
-  wv[1] = a1 * (u - a);
-  wv[2] = a1 * v;
-  wv[3] = a1 * w;
-  wv[4] = a1 * (enth - u * a);
-  s[0] = u - a;
-
-  // Wave 2: speed u; the three waves of this speed are lumped into one.
-  wv = &waves[5];
-  wv[0] = a4;
-  wv[1] = a4 * u;
-  wv[2] = a4 * v + a2;
-  wv[3] = a4 * w + a3;
-  wv[4] = a4 * 0.5 * q2 + a2 * v + a3 * w;
-  s[1] = u;
-
-  // Wave 3: speed u + c.
-  wv = &waves[10];
-  wv[0] = a5;
-  wv[1] = a5 * (u + a);
-  wv[2] = a5 * v;
-  wv[3] = a5 * w;
-  wv[4] = a5 * (enth + u * a);
-  s[2] = u + a;
-
-  return fabs(u) + a;
+/**
+ * Jump of the state from the amplitudes of its 5 characteristic waves (inverse of
+ * gkyl_euler_frame_char_amp).
+ *
+ * @param eig Eigensystem.
+ * @param amp Amplitudes (5).
+ * @param dq On output, the jump of the state in the frame.
+ */
+GKYL_CU_DH static inline void
+gkyl_euler_frame_char_recomp(const struct gkyl_euler_frame_eig *eig, const double *amp, double *dq)
+{
+  const double u = eig->u, v = eig->v, w = eig->w, a = eig->a, enth = eig->enth;
+  const double evec_m[5] = {1.0, u - a, v, w, enth - u * a};
+  const double evec_p[5] = {1.0, u + a, v, w, enth + u * a};
+  dq[0] = amp[0] * evec_m[0] + amp[2] + amp[1] * evec_p[0];
+  dq[1] = amp[0] * evec_m[1] + amp[2] * u + amp[1] * evec_p[1];
+  dq[2] = amp[0] * evec_m[2] + (amp[2] * v + amp[3]) + amp[1] * evec_p[2];
+  dq[3] = amp[0] * evec_m[3] + (amp[2] * w + amp[4]) + amp[1] * evec_p[3];
+  dq[4] =
+    amp[0] * evec_m[4] + (0.5 * amp[2] * eig->q2 + amp[3] * v + amp[4] * w) + amp[1] * evec_p[4];
 }
 
 /**
  * Waves and speeds of the Roe flux: the jump projected onto the eigenvectors at the Roe
- * averages of the two states.
+ * averages of the two states, three waves with speeds u_n - a, u_n (the entropy wave and the two
+ * shear waves lumped into one) and u_n + a.
  *
  * @param gas_gamma Adiabatic index.
  * @param delta Jump qr - ql.
@@ -253,9 +333,41 @@ gkyl_euler_frame_roe_waves(
   double *s
 )
 {
-  double avg[4];
-  gkyl_euler_frame_roe_avg(gas_gamma, ql, qr, avg);
-  return gkyl_euler_frame_roe_proj(gas_gamma, delta, avg, waves, s);
+  struct gkyl_euler_frame_eig eig;
+  double amp[5];
+  gkyl_euler_frame_eig_roe(gas_gamma, ql, qr, &eig);
+  gkyl_euler_frame_char_amp(&eig, delta, amp);
+  const double u = eig.u, v = eig.v, w = eig.w, a = eig.a, enth = eig.enth;
+
+  double *wv;
+  // Wave 1: speed u - a.
+  wv = &waves[0];
+  wv[0] = amp[0];
+  wv[1] = amp[0] * (u - a);
+  wv[2] = amp[0] * v;
+  wv[3] = amp[0] * w;
+  wv[4] = amp[0] * (enth - u * a);
+  s[0] = u - a;
+
+  // Wave 2: speed u; the three waves of this speed are lumped into one.
+  wv = &waves[5];
+  wv[0] = amp[2];
+  wv[1] = amp[2] * u;
+  wv[2] = amp[2] * v + amp[3];
+  wv[3] = amp[2] * w + amp[4];
+  wv[4] = amp[2] * 0.5 * eig.q2 + amp[3] * v + amp[4] * w;
+  s[1] = u;
+
+  // Wave 3: speed u + a.
+  wv = &waves[10];
+  wv[0] = amp[1];
+  wv[1] = amp[1] * (u + a);
+  wv[2] = amp[1] * v;
+  wv[3] = amp[1] * w;
+  wv[4] = amp[1] * (enth + u * a);
+  s[2] = u + a;
+
+  return fabs(u) + a;
 }
 
 /**
@@ -472,33 +584,69 @@ gkyl_euler_frame_num_waves(enum gkyl_wv_euler_rp rp_type)
   return (rp_type == WV_EULER_RP_LAX || rp_type == WV_EULER_RP_HLL) ? 2 : 3;
 }
 
+// Waves and speeds of a Riemann solver between two states in the frame, the type of the functions
+// gkyl_euler_frame_waves_<solver>: the jump delta = qr - ql, the two states, and on output the
+// waves (gkyl_euler_frame_num_waves of them, 5 components each) and their speeds. Returns the
+// largest absolute speed.
+typedef double (*gkyl_euler_frame_waves_t)(
+  double gas_gamma, const double *delta, const double *ql, const double *qr, double *waves,
+  double *s
+);
+
+GKYL_CU_DH static inline double
+gkyl_euler_frame_waves_roe(
+  double gas_gamma, const double *delta, const double *ql, const double *qr, double *waves,
+  double *s
+)
+{
+  return gkyl_euler_frame_roe_waves(gas_gamma, delta, ql, qr, waves, s);
+}
+
+GKYL_CU_DH static inline double
+gkyl_euler_frame_waves_hllc(
+  double gas_gamma, const double *delta, const double *ql, const double *qr, double *waves,
+  double *s
+)
+{
+  return gkyl_euler_frame_hllc_waves(gas_gamma, ql, qr, waves, s);
+}
+
+GKYL_CU_DH static inline double
+gkyl_euler_frame_waves_hll(
+  double gas_gamma, const double *delta, const double *ql, const double *qr, double *waves,
+  double *s
+)
+{
+  return gkyl_euler_frame_hll_waves(gas_gamma, ql, qr, waves, s);
+}
+
+GKYL_CU_DH static inline double
+gkyl_euler_frame_waves_lax(
+  double gas_gamma, const double *delta, const double *ql, const double *qr, double *waves,
+  double *s
+)
+{
+  return gkyl_euler_frame_lax_waves(gas_gamma, ql, qr, waves, s);
+}
+
 /**
- * Waves and speeds of a Riemann solver.
+ * Waves function of a Riemann solver (gkyl_euler_frame_waves_<solver>).
  *
  * @param rp_type Riemann solver.
- * @param gas_gamma Adiabatic index.
- * @param delta Jump qr - ql.
- * @param ql Left state in the frame.
- * @param qr Right state in the frame.
- * @param waves On output, the waves (gkyl_euler_frame_num_waves of them, 5 components each).
- * @param s On output, their speeds.
- * @return Largest absolute speed.
+ * @return Its waves function.
  */
-GKYL_CU_DH static inline double
-gkyl_euler_frame_waves(
-  enum gkyl_wv_euler_rp rp_type, double gas_gamma, const double *delta, const double *ql,
-  const double *qr, double *waves, double *s
-)
+GKYL_CU_DH static inline gkyl_euler_frame_waves_t
+gkyl_euler_frame_waves_func(enum gkyl_wv_euler_rp rp_type)
 {
   switch (rp_type) {
     case WV_EULER_RP_HLLC:
-      return gkyl_euler_frame_hllc_waves(gas_gamma, ql, qr, waves, s);
+      return gkyl_euler_frame_waves_hllc;
     case WV_EULER_RP_LAX:
-      return gkyl_euler_frame_lax_waves(gas_gamma, ql, qr, waves, s);
+      return gkyl_euler_frame_waves_lax;
     case WV_EULER_RP_HLL:
-      return gkyl_euler_frame_hll_waves(gas_gamma, ql, qr, waves, s);
+      return gkyl_euler_frame_waves_hll;
     default:
-      return gkyl_euler_frame_roe_waves(gas_gamma, delta, ql, qr, waves, s);
+      return gkyl_euler_frame_waves_roe;
   }
 }
 
@@ -539,7 +687,8 @@ gkyl_euler_frame_qfluct(
  * speeds scaled by lenr (the ratio of the face length to the cell spacing, or the area of the
  * face of a mapped grid).
  *
- * @param rp_type Riemann solver.
+ * @param waves_func Waves function of the Riemann solver.
+ * @param num_waves Number of waves of the Riemann solver.
  * @param gas_gamma Adiabatic index.
  * @param lenr Scale of the flux and of the wave speeds.
  * @param ql Left state in the frame.
@@ -549,16 +698,15 @@ gkyl_euler_frame_qfluct(
  */
 GKYL_CU_DH static inline double
 gkyl_euler_frame_numerical_flux(
-  enum gkyl_wv_euler_rp rp_type, double gas_gamma, double lenr, const double *ql, const double *qr,
-  double *flux
+  gkyl_euler_frame_waves_t waves_func, int num_waves, double gas_gamma, double lenr,
+  const double *ql, const double *qr, double *flux
 )
 {
   double delta[5], waves[15], s[3], amdq[5], apdq[5];
   for (int i = 0; i < 5; ++i) {
     delta[i] = qr[i] - ql[i];
   }
-  int num_waves = gkyl_euler_frame_num_waves(rp_type);
-  double smax = gkyl_euler_frame_waves(rp_type, gas_gamma, delta, ql, qr, waves, s);
+  double smax = waves_func(gas_gamma, delta, ql, qr, waves, s);
   for (int i = 0; i < num_waves; ++i) {
     s[i] *= lenr;
   }
@@ -613,7 +761,8 @@ gkyl_euler_frame_split_flux(double gas_gamma, double sgn, const double *q, doubl
  * reversed), and at an absorbing wall the flux of the particles that move toward the wall
  * (gkyl_euler_frame_split_flux), with the largest characteristic speed of the state.
  *
- * @param rp_type Riemann solver.
+ * @param waves_func Waves function of the Riemann solver.
+ * @param num_waves Number of waves of the Riemann solver.
  * @param gas_gamma Adiabatic index.
  * @param lenr Scale of the flux and of the speeds.
  * @param edge_sign -1: the state is right of the face (the exterior left of it); +1: the state is
@@ -626,7 +775,7 @@ gkyl_euler_frame_split_flux(double gas_gamma, double sgn, const double *q, doubl
  */
 GKYL_CU_DH static inline double
 gkyl_euler_frame_edge_numerical_flux(
-  enum gkyl_wv_euler_rp rp_type, double gas_gamma, double lenr, int edge_sign,
+  gkyl_euler_frame_waves_t waves_func, int num_waves, double gas_gamma, double lenr, int edge_sign,
   enum gkyl_fluid_edge_type edge_type, const double *q, const double *q_ext, double *flux
 )
 {
@@ -641,5 +790,5 @@ gkyl_euler_frame_edge_numerical_flux(
   const double *q_out = edge_type == GKYL_FLUID_EDGE_REFLECT ? q_mirror : q_ext;
   const double *ql = edge_sign < 0 ? q_out : q;
   const double *qr = edge_sign < 0 ? q : q_out;
-  return gkyl_euler_frame_numerical_flux(rp_type, gas_gamma, lenr, ql, qr, flux);
+  return gkyl_euler_frame_numerical_flux(waves_func, num_waves, gas_gamma, lenr, ql, qr, flux);
 }

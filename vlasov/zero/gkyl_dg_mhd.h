@@ -12,8 +12,8 @@
 struct gkyl_dg_mhd_inp {
   const struct gkyl_basis *cbasis; // Configuration-space basis functions (polynomial order 1).
   const struct gkyl_range *conf_range; // Configuration-space range for indexing the arrays.
-  // Newtonian (gkyl_wv_mhd) or special relativistic (gkyl_wv_sr_mhd) MHD wave equation object,
-  // with the GLM correction or no divergence scheme (the eight-wave scheme is finite-volume only).
+  // MHD wave equation object (gkyl_wv_mhd), with the GLM correction or no divergence scheme (the
+  // eight-wave scheme is finite-volume only).
   const struct gkyl_wv_eqn *wv_eqn;
   // Wave geometry of the faces, on the range of the arrays (required).
   const struct gkyl_wave_geom *geom;
@@ -28,13 +28,11 @@ struct gkyl_dg_mhd_inp {
 };
 
 /**
- * Create a new ideal MHD equation object at polynomial order 1, for the Newtonian state
- * [rho, rho u_i, E, B_i, psi] (gkyl_wv_mhd.h, E with psi^2/2) or the special relativistic one
- * [D, S_i, tau, B_i, psi] (gkyl_wv_sr_mhd.h). The volume term is the Gauss-Legendre quadrature of
- * the flux at the interior nodes (in SR with one primitive recovery per node); the surface term
- * reads the numerical fluxes stored on the faces, which gkyl_dg_conf_flux_surf fills with the
- * face-flux term of the object: the Riemann solver of the wave equation object (Lax, HLL, Roe,
- * and in Newtonian MHD HLLD) at each surface node, with the GLM waves of speed c_h, and the CFL
+ * Create a new Newtonian ideal MHD equation object, [rho, rho u_i, E, B_i, psi] (gkyl_wv_mhd.h, E
+ * with psi^2/2), at polynomial order 1. The volume term is the Gauss-Legendre quadrature of the
+ * flux at the interior nodes; the surface term reads the numerical fluxes stored on the faces,
+ * which gkyl_dg_conf_flux_surf fills with the face-flux term of the object: the Riemann solver of
+ * the wave equation object at each surface node, with the GLM waves of speed c_h, and the CFL
  * rate (2p+1) s max(1/J_l, 1/J_r)/dx of the face (J the position-map Jacobian of its two cells, s
  * the largest speed of the solver over the nodes, at least c_h with GLM). The speed c_h of the GLM
  * correction is that of gkyl_dg_mhd_set_glm_ch (initially that of the wave equation object). The

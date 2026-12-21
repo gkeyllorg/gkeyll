@@ -94,7 +94,6 @@ gkyl_dg_calc_gr_fluid_vars_advance(
     return gkyl_dg_calc_gr_fluid_vars_advance_cu(up, conf_range, fluid, prim);
   }
 #endif
-  assert(up->sys != DG_CALC_GR_FLUID_VARS_MHD);
   struct gkyl_range_iter iter;
   gkyl_range_iter_init(&iter, conf_range);
   while (gkyl_range_iter_next(&iter)) {
@@ -103,8 +102,8 @@ gkyl_dg_calc_gr_fluid_vars_advance(
     }
     long loc = gkyl_range_idx(conf_range, iter.idx);
     gr_fluid_vars_advance_cell(
-      up, gkyl_array_cfetch(up->node_geom, loc), gkyl_array_cfetch(fluid, loc),
-      gkyl_array_fetch(prim, loc)
+      up, gkyl_array_cfetch(up->node_geom, loc), gkyl_array_cfetch(up->vol_map, loc),
+      gkyl_array_cfetch(fluid, loc), gkyl_array_fetch(prim, loc)
     );
   }
 }

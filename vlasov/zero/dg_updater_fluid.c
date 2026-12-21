@@ -14,6 +14,7 @@
 #include <gkyl_dg_mhd.h>
 #include <gkyl_dg_ten_moment.h>
 #include <gkyl_dg_sr_euler.h>
+#include <gkyl_dg_sr_mhd.h>
 #include <gkyl_dg_sr_ultra_rel_euler.h>
 #include <gkyl_dg_updater_fluid.h>
 #include <gkyl_dg_updater_fluid_priv.h>
@@ -93,13 +94,25 @@ gkyl_dg_updater_fluid_inew(const struct gkyl_dg_updater_fluid_inp *inp)
       .conf_flux_surf = up->conf_flux_surf,
       .use_gpu = up->use_gpu,
     });
-  } else if (up->eqn_id == GKYL_EQN_MHD || up->eqn_id == GKYL_EQN_SR_MHD) {
+  } else if (up->eqn_id == GKYL_EQN_MHD) {
     up->eqn_fluid = gkyl_dg_mhd_inew(&(struct gkyl_dg_mhd_inp){
       .cbasis = inp->cbasis,
       .conf_range = inp->conf_range,
       .wv_eqn = inp->wv_eqn,
       .geom = inp->geom,
       .pos_map = inp->pos_map,
+      .conf_flux_surf = up->conf_flux_surf,
+      .use_gpu = up->use_gpu,
+    });
+  } else if (up->eqn_id == GKYL_EQN_SR_MHD) {
+    struct gkyl_dg_sr_mhd_auxfields *sr_mhd_in = inp->aux_inp;
+    up->eqn_fluid = gkyl_dg_sr_mhd_inew(&(struct gkyl_dg_sr_mhd_inp){
+      .cbasis = inp->cbasis,
+      .conf_range = inp->conf_range,
+      .wv_eqn = inp->wv_eqn,
+      .geom = inp->geom,
+      .pos_map = inp->pos_map,
+      .prim = sr_mhd_in->prim,
       .conf_flux_surf = up->conf_flux_surf,
       .use_gpu = up->use_gpu,
     });
@@ -136,6 +149,7 @@ gkyl_dg_updater_fluid_inew(const struct gkyl_dg_updater_fluid_inp *inp)
       .conf_range = inp->conf_range,
       .wv_eqn = inp->wv_eqn,
       .records = gr_mhd_in->records,
+      .prim = gr_mhd_in->prim,
       .conf_flux_surf = up->conf_flux_surf,
       .excision_bc = inp->excision_bc,
       .use_gpu = up->use_gpu,

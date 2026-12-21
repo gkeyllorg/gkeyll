@@ -143,6 +143,8 @@ dg_ten_moment_face_flux(
 GKYL_CU_D static void
 dg_ten_moment_set_kernels(struct dg_ten_moment *tm, int cdim)
 {
+  tm->par.num_waves = gkyl_ten_moment_frame_num_waves(tm->par.rp_type);
+  tm->par.waves = gkyl_ten_moment_frame_waves_func(tm->par.rp_type);
   tm->vol = dg_ten_moment_vol_kernels[cdim - 1];
   for (int d = 0; d < 3; ++d) {
     tm->surf[d] = 0;

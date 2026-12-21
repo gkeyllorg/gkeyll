@@ -10,7 +10,7 @@
 #include <gkyl_wave_geom.h>
 #include <gkyl_wv_eqn.h>
 
-// Private header for use in the ideal MHD DG equation object.
+// Private header for use in the DG equation object of Newtonian ideal MHD.
 
 // Types for various kernels
 typedef void (*mhd_vol_t)(
@@ -31,17 +31,12 @@ typedef double (*mhd_flux_surf_t)(
   double *GKYL_RESTRICT flux
 );
 
-// Kinds of MHD: the index of the kernel tables.
-enum dg_mhd_kind { DG_MHD_NEWTONIAN = 0, DG_MHD_SR };
-
 struct dg_mhd {
   struct gkyl_dg_eqn eqn; // Base object.
-  enum dg_mhd_kind kind; // Newtonian or special relativistic.
   mhd_vol_t vol; // Volume kernel.
   mhd_surf_t surf[3]; // Surface kernels.
   mhd_flux_surf_t flux_surf[3]; // Interface flux kernels.
-  // Riemann solver, divergence scheme, adiabatic index or equation of state (its tables in the
-  // memory where the object lives) and c_h of the fluxes.
+  // Riemann solver, divergence scheme, adiabatic index, c_h and permeability of the fluxes.
   gkyl_mhd_inp par;
   // Wave geometry of the faces (acquired; host pointer on the host struct, device pointer on the
   // device copy).
@@ -56,27 +51,23 @@ struct dg_mhd {
   const struct gkyl_array *jacob_pos;
 };
 
-// Volume kernels by kind, then by cdim.
-GKYL_CU_D static const mhd_vol_t dg_mhd_vol_kernels[2][3] = {
-  {mhd_vol_1x_ser_p1, mhd_vol_2x_ser_p1, mhd_vol_3x_ser_p1},
-  {sr_mhd_vol_1x_ser_p1, sr_mhd_vol_2x_ser_p1, sr_mhd_vol_3x_ser_p1}
+// Volume kernels by cdim.
+GKYL_CU_D static const mhd_vol_t dg_mhd_vol_kernels[3] = {
+  mhd_vol_1x_ser_p1, mhd_vol_2x_ser_p1, mhd_vol_3x_ser_p1
 };
 
-// Surface kernels (the same for both kinds) by direction, then by cdim.
+// Surface kernels by direction, then by cdim.
 GKYL_CU_D static const mhd_surf_t dg_mhd_surf_kernels[3][3] = {
   {mhd_surfx_1x_ser_p1, mhd_surfx_2x_ser_p1, mhd_surfx_3x_ser_p1},
   {NULL, mhd_surfy_2x_ser_p1, mhd_surfy_3x_ser_p1},
   {NULL, NULL, mhd_surfz_3x_ser_p1}
 };
 
-// Interface flux kernels by kind, direction, then cdim.
-GKYL_CU_D static const mhd_flux_surf_t dg_mhd_flux_surf_kernels[2][3][3] = {
-  {{mhd_flux_surfx_1x_ser_p1, mhd_flux_surfx_2x_ser_p1, mhd_flux_surfx_3x_ser_p1},
-   {NULL, mhd_flux_surfy_2x_ser_p1, mhd_flux_surfy_3x_ser_p1},
-   {NULL, NULL, mhd_flux_surfz_3x_ser_p1}},
-  {{sr_mhd_flux_surfx_1x_ser_p1, sr_mhd_flux_surfx_2x_ser_p1, sr_mhd_flux_surfx_3x_ser_p1},
-   {NULL, sr_mhd_flux_surfy_2x_ser_p1, sr_mhd_flux_surfy_3x_ser_p1},
-   {NULL, NULL, sr_mhd_flux_surfz_3x_ser_p1}}
+// Interface flux kernels by direction, then by cdim.
+GKYL_CU_D static const mhd_flux_surf_t dg_mhd_flux_surf_kernels[3][3] = {
+  {mhd_flux_surfx_1x_ser_p1, mhd_flux_surfx_2x_ser_p1, mhd_flux_surfx_3x_ser_p1},
+  {NULL, mhd_flux_surfy_2x_ser_p1, mhd_flux_surfy_3x_ser_p1},
+  {NULL, NULL, mhd_flux_surfz_3x_ser_p1}
 };
 
 /**
@@ -147,19 +138,22 @@ dg_mhd_face_flux(
   );
 }
 
-// Set the kernels and the volume, surface and face-flux terms; host function called by the host
+// Set the kernels, the Riemann solver they call, and the volume, surface and face-flux terms;
+// host function called by the host
 // constructor, device function called on the device copy.
 GKYL_CU_D static void
 dg_mhd_set_kernels(struct dg_mhd *mhd, int cdim)
 {
-  mhd->vol = dg_mhd_vol_kernels[mhd->kind][cdim - 1];
+  mhd->par.num_waves = gkyl_mhd_frame_num_waves(mhd->par.rp_type);
+  mhd->par.waves = gkyl_mhd_frame_waves_func(mhd->par.rp_type);
+  mhd->vol = dg_mhd_vol_kernels[cdim - 1];
   for (int d = 0; d < 3; ++d) {
     mhd->surf[d] = 0;
     mhd->flux_surf[d] = 0;
   }
   for (int d = 0; d < cdim; ++d) {
     mhd->surf[d] = dg_mhd_surf_kernels[d][cdim - 1];
-    mhd->flux_surf[d] = dg_mhd_flux_surf_kernels[mhd->kind][d][cdim - 1];
+    mhd->flux_surf[d] = dg_mhd_flux_surf_kernels[d][cdim - 1];
   }
   mhd->eqn.vol_term = dg_mhd_vol;
   mhd->eqn.surf_term = dg_mhd_surf;

@@ -12,7 +12,6 @@
 enum gkyl_wv_sr_ultra_rel_euler_rp {
   WV_SR_ULTRA_REL_EULER_RP_HLLC = 0, // Mignone & Bodo (2005) HLLC (default).
   WV_SR_ULTRA_REL_EULER_RP_HLL, // HLL with the Davis wave speeds.
-  WV_SR_ULTRA_REL_EULER_RP_ROE, // Roe, linearised in sqrt(E + p) (1, v).
   WV_SR_ULTRA_REL_EULER_RP_LAX // Local Lax-Friedrichs.
 };
 

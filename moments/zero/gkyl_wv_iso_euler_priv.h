@@ -35,7 +35,9 @@ struct wv_iso_euler {
 };
 
 /**
-* Compute Riemann variables given the conserved variables.
+* Compute Riemann variables given the conserved variables: the characteristic amplitudes of
+* gkyl_iso_euler_frame_char_amp at the eigensystem of the state, in the frame of a face (x along
+* the normal).
 *
 * @param eqn Base equation object.
 * @param qstate Current state vector.
@@ -47,10 +49,10 @@ iso_euler_cons_to_riem(
   const struct gkyl_wv_eqn *eqn, const double *qstate, const double *qin, double *wout
 )
 {
-  // TODO: This should use a proper L matrix.
-  for (int i = 0; i < 4; i++) {
-    wout[i] = qin[i];
-  }
+  const struct wv_iso_euler *iso_euler = container_of(eqn, struct wv_iso_euler, eqn);
+  struct gkyl_iso_euler_frame_eig eig;
+  gkyl_iso_euler_frame_eig_state(iso_euler->vt, qstate, &eig);
+  gkyl_iso_euler_frame_char_amp(&eig, qin, wout);
 }
 
 /**
@@ -66,10 +68,10 @@ iso_euler_riem_to_cons(
   const struct gkyl_wv_eqn *eqn, const double *qstate, const double *win, double *qout
 )
 {
-  // TODO: This should use a proper L matrix.
-  for (int i = 0; i < 4; i++) {
-    qout[i] = win[i];
-  }
+  const struct wv_iso_euler *iso_euler = container_of(eqn, struct wv_iso_euler, eqn);
+  struct gkyl_iso_euler_frame_eig eig;
+  gkyl_iso_euler_frame_eig_state(iso_euler->vt, qstate, &eig);
+  gkyl_iso_euler_frame_char_recomp(&eig, win, qout);
 }
 
 /**

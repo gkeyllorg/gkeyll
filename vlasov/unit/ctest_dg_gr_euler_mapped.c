@@ -667,7 +667,8 @@ test_affine_case(int cdim, bool is_ultra_rel, int rp, enum gkyl_dg_fluid_flux_bc
   struct gkyl_array *rhs_map = gkyl_array_new(GKYL_DOUBLE, ncomp, vol);
   struct gkyl_array *limited = gkyl_array_new(GKYL_DOUBLE, ncomp, vol);
   uint64_t st = 29 + cdim;
-  random_fill(&box, 0.05, &st, fluid);
+  // Slopes with which the traces on every face are admissible.
+  random_fill(&box, 0.02, &st, fluid);
   gr_solve_rhs(&box, fluid, rhs);
   gkyl_array_copy(limited, fluid);
   gkyl_dg_fluid_limiter_slope(box.limiter, &box.local, 0, 0, limited);
@@ -685,9 +686,10 @@ test_affine_case(int cdim, bool is_ultra_rel, int rp, enum gkyl_dg_fluid_flux_bc
     double err = scaled_diff(rhs_map, jac, rhs, &box.local);
     double err_rate = scaled_diff(s->rate_surf, 1.0, box.rate_surf, &box.local);
     double err_limited = scaled_diff(fluid_map, jac, limited, &box.local);
-    TEST_CHECK(err < 1.0e-12 * scale);
-    TEST_CHECK(err_rate < 1.0e-12 * scale_rate);
-    TEST_CHECK(err_limited < 1.0e-12 * scale_fluid);
+    TEST_CHECK(
+      err < 1.0e-12 * scale && err_rate < 1.0e-12 * scale_rate &&
+      err_limited < 1.0e-12 * scale_fluid
+    );
     TEST_MSG(
       "%dx %s rp %d bc %d %s: right side %.3e of %.3e, CFL rates %.3e of %.3e, limited state %.3e "
       "of %.3e",

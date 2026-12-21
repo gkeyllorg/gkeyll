@@ -1,7 +1,7 @@
 // Tests of the DG equation object of the GR ideal MHD equations (gkyl_dg_gr_mhd) and of its
 // interface fluxes, with the GLM correction: with the identity metric the volume term, the
 // interface fluxes and the CFL rates of the faces are those of the special relativistic object
-// (gkyl_dg_mhd with gkyl_wv_sr_mhd), for every solver. On a Kerr spacetime in Kerr-Schild
+// (gkyl_dg_sr_mhd), for every solver. On a Kerr spacetime in Kerr-Schild
 // coordinates the volume term is the quadrature of the flux in the coordinates (written here from
 // the 3+1 stress of the gas and of the field) and of the source of the finite-volume solver plus
 // the pressure factor of the records times J (p + b^2/2); the interface flux of two equal states
@@ -33,7 +33,8 @@
 #include <gkyl_dg_gr_mhd.h>
 #include <gkyl_dg_gr_mhd_priv.h>
 #include <gkyl_dg_metric_records.h>
-#include <gkyl_dg_mhd.h>
+#include <gkyl_dg_calc_mhd_vars.h>
+#include <gkyl_dg_sr_mhd.h>
 #include <gkyl_gr_blackhole.h>
 #include <gkyl_gr_mhd_source_priv.h>
 #include <gkyl_gr_minkowski.h>
@@ -73,10 +74,14 @@ struct gr_mhd_test {
   struct gkyl_wv_eqn *wv, *wv_flat;
   struct gkyl_array *conf_flux_surf, *conf_flux_surf_flat;
   struct gkyl_dg_eqn *eqn, *eqn_flat;
+  // Node primitive variables of the volume terms and their updaters.
+  struct gkyl_array *prim, *prim_flat;
+  struct gkyl_dg_calc_gr_fluid_vars *vars;
+  struct gkyl_dg_calc_mhd_vars *vars_flat;
   struct gkyl_dg_fluid_limiter *limiter, *limiter_flat;
 };
 
-// Solver rp: 0 HLLD, 1 HLL, 2 Lax, 3 Roe (the same order in GR and SR).
+// Solver rp: 0 HLLD, 1 HLL, 2 Lax (the same order in GR and SR).
 static struct gr_mhd_test
 gr_mhd_test_new(int cdim, int rp, bool is_curved)
 {
@@ -130,19 +135,32 @@ gr_mhd_test_new(int cdim, int rp, bool is_curved)
   int num_flux = gkyl_dg_conf_flux_surf_num_comp(&et.basis, NUM_EQ);
   et.conf_flux_surf = gkyl_array_new(GKYL_DOUBLE, num_flux, et.local_ext.volume);
   et.conf_flux_surf_flat = gkyl_array_new(GKYL_DOUBLE, num_flux, et.local_ext.volume);
+  et.prim = gkyl_array_new(GKYL_DOUBLE, 6 * et.basis.num_basis, et.local_ext.volume);
+  et.prim_flat = gkyl_array_new(GKYL_DOUBLE, 5 * et.basis.num_basis, et.local_ext.volume);
+  et.vars = gkyl_dg_calc_gr_fluid_vars_inew(&(struct gkyl_dg_calc_gr_fluid_vars_inp){
+    .wv_eqn = et.wv,
+    .cbasis = &et.basis,
+    .records = et.records,
+  });
+  et.vars_flat = gkyl_dg_calc_mhd_vars_inew(&(struct gkyl_dg_calc_mhd_vars_inp){
+    .wv_eqn = et.wv_flat,
+    .cbasis = &et.basis,
+  });
   et.eqn = gkyl_dg_gr_mhd_inew(&(struct gkyl_dg_gr_mhd_inp){
     .cbasis = &et.basis,
     .conf_range = &et.local_ext,
     .wv_eqn = et.wv,
     .records = et.records,
+    .prim = et.prim,
     .conf_flux_surf = et.conf_flux_surf,
   });
-  et.eqn_flat = gkyl_dg_mhd_inew(&(struct gkyl_dg_mhd_inp){
+  et.eqn_flat = gkyl_dg_sr_mhd_inew(&(struct gkyl_dg_sr_mhd_inp){
     .cbasis = &et.basis,
     .conf_range = &et.local_ext,
     .wv_eqn = et.wv_flat,
     .geom = et.geom,
     .pos_map = et.pos_map,
+    .prim = et.prim_flat,
     .conf_flux_surf = et.conf_flux_surf_flat,
   });
   et.limiter = gkyl_dg_fluid_limiter_inew(&(struct gkyl_dg_fluid_limiter_inp){
@@ -165,6 +183,10 @@ gr_mhd_test_release(struct gr_mhd_test *et)
 {
   gkyl_dg_eqn_release(et->eqn);
   gkyl_dg_eqn_release(et->eqn_flat);
+  gkyl_dg_calc_gr_fluid_vars_release(et->vars);
+  gkyl_dg_calc_mhd_vars_release(et->vars_flat);
+  gkyl_array_release(et->prim);
+  gkyl_array_release(et->prim_flat);
   gkyl_dg_fluid_limiter_release(et->limiter);
   gkyl_dg_fluid_limiter_release(et->limiter_flat);
   gkyl_array_release(et->conf_flux_surf);
@@ -407,6 +429,8 @@ test_flat_vol(int cdim)
   struct gkyl_array *fluid = gkyl_array_new(GKYL_DOUBLE, NUM_EQ * nb, et.local_ext.volume);
   uint64_t st = 7;
   random_fill(&et, 0.02, &st, fluid);
+  gkyl_dg_calc_gr_fluid_vars_advance(et.vars, &et.local_ext, fluid, et.prim);
+  gkyl_dg_calc_mhd_vars_advance(et.vars_flat, &et.local_ext, fluid, et.prim_flat);
 
   double worst = 0.0;
   struct gkyl_range_iter iter;
@@ -437,7 +461,7 @@ test_flat_vol(int cdim)
 static void
 test_flat_flux(int cdim)
 {
-  for (int rp = 0; rp < 4; ++rp) {
+  for (int rp = 0; rp < 3; ++rp) {
     struct gr_mhd_test et = gr_mhd_test_new(cdim, rp, false);
     int nb = et.basis.num_basis;
     struct gkyl_array *fluid = gkyl_array_new(GKYL_DOUBLE, NUM_EQ * nb, et.local_ext.volume);
@@ -487,7 +511,8 @@ test_flat_flux(int cdim)
 // Kerr spacetime: the volume term against the 2^cdim-point Gauss-Legendre quadrature of the flux in
 // the coordinates and of the source of the finite-volume solver (in the frame of the metric of the
 // node, with the gradients of the node in the terms with B^j), plus the pressure factor of the
-// records times J (p + b^2/2), with the metric of the spacetime at each node.
+// records times J (p + b^2/2), with the metric of the spacetime at each node. The node primitive
+// variables are those of the recovery in that frame.
 static void
 test_curved_vol(int cdim)
 {
@@ -497,8 +522,9 @@ test_curved_vol(int cdim)
   struct gkyl_array *fluid = gkyl_array_new(GKYL_DOUBLE, NUM_EQ * nb, et.local_ext.volume);
   uint64_t st = 13;
   random_fill(&et, 0.02, &st, fluid);
+  gkyl_dg_calc_gr_fluid_vars_advance(et.vars, &et.local_ext, fluid, et.prim);
 
-  double worst = 0.0, recon_err = 0.0, press_fac_max = 0.0;
+  double worst = 0.0, recon_err = 0.0, press_fac_max = 0.0, worst_prim = 0.0;
   struct gkyl_range_iter iter;
   gkyl_range_iter_init(&iter, &et.local);
   while (gkyl_range_iter_next(&iter)) {
@@ -533,6 +559,16 @@ test_curved_vol(int cdim)
       gr_mhd_source_rate_prim(
         glm_ch, &mp, &frame, sq, q, ql, &p, mp.dlapse, (const double(*)[3])mp.dshift, rate
       );
+      // The node primitive variables [v^x, v^y, v^z, J p, cs^2, 1/W^2], here with J = sqrt(gamma).
+      const double *pn = gkyl_array_cfetch(et.prim, loc);
+      for (int i = 0; i < 3; ++i) {
+        double vi = p.v[0] * frame.e[0][i] + p.v[1] * frame.e[1][i] + p.v[2] * frame.e[2][i];
+        worst_prim = fmax(worst_prim, fabs(pn[i * nb + n] - vi));
+      }
+      double pr = p.rho * p.theta;
+      worst_prim = fmax(worst_prim, fabs(pn[3 * nb + n] / sq - pr) / pr);
+      worst_prim = fmax(worst_prim, fabs(pn[4 * nb + n] - p.cs2));
+      worst_prim = fmax(worst_prim, fabs(pn[5 * nb + n] - 1.0 / (p.w * p.w)));
       struct eulerian_state es;
       eulerian_state(et.wv, &mp, q, &es);
       for (int i = 0; i < 3; ++i) {
@@ -566,6 +602,8 @@ test_curved_vol(int cdim)
       worst = fmax(worst, fabs(rhs[i] - ref[i]) / scale);
     }
   }
+  TEST_CHECK(worst_prim < 1.0e-11);
+  TEST_MSG("%dx: largest difference of the node primitive variables %.3e", cdim, worst_prim);
   TEST_CHECK(recon_err < 1.0e-12);
   TEST_MSG("3+1 state of the reference flux minus q: %g", recon_err);
   TEST_CHECK(worst < 1.0e-12);
@@ -582,7 +620,7 @@ test_curved_vol(int cdim)
 static void
 test_curved_flux(int cdim)
 {
-  for (int rp = 0; rp < 4; ++rp) {
+  for (int rp = 0; rp < 3; ++rp) {
     struct gr_mhd_test et = gr_mhd_test_new(cdim, rp, true);
     int nb = et.basis.num_basis, nsurf = 1 << (cdim - 1);
     struct dg_gr_mhd *gr_mhd = container_of(et.eqn, struct dg_gr_mhd, eqn);
@@ -705,6 +743,7 @@ test_curved_balance(int cdim)
   const double *fc = gkyl_array_cfetch(fluid, locc);
   double rhs[NUM_EQ * 8] = {0.0}, xc[3];
   gkyl_rect_grid_cell_center(&et.grid, idxc, xc);
+  gkyl_dg_calc_gr_fluid_vars_advance(et.vars, &et.local_ext, fluid, et.prim);
   et.eqn->vol_term(et.eqn, xc, et.grid.dx, idxc, fc, rhs);
   for (int dir = 0; dir < cdim; ++dir) {
     int idxl[3] = {2, 2, 1}, idxu[3] = {2, 2, 1};
@@ -772,10 +811,16 @@ face_x_at(
 }
 
 // Parameters of the kernels of the solver rp with GLM.
-static gkyl_mhd_inp
+static gkyl_gr_mhd_inp
 kernel_par(const struct gkyl_wv_eqn *wv, int rp, enum gkyl_wv_mhd_div_constraint divb)
 {
-  return (gkyl_mhd_inp){.rp_type = rp, .divb = divb, .eos = *gr_mhd_eos(wv), .ch = glm_ch};
+  return (gkyl_gr_mhd_inp){
+    .rp_type = (enum gkyl_wv_gr_mhd_rp)rp,
+    .divb = divb,
+    .eos = *gr_mhd_eos(wv),
+    .ch = glm_ch,
+    .numerical_flux = gr_mhd_numerical_flux_func((enum gkyl_wv_gr_mhd_rp)rp),
+  };
 }
 
 // Inside the horizon of a Schwarzschild hole on the x axis every characteristic (and the GLM waves)
@@ -784,7 +829,7 @@ kernel_par(const struct gkyl_wv_eqn *wv, int rp, enum gkyl_wv_mhd_div_constraint
 static void
 test_horizon_flux(void)
 {
-  for (int rp = 0; rp < 4; ++rp) {
+  for (int rp = 0; rp < 3; ++rp) {
     struct gr_mhd_test et = {.cdim = 1};
     et.spacetime = gkyl_gr_blackhole_new(false, 1.0, 0.0, 0.0, 0.0, 0.0);
     et.wv = gkyl_wv_gr_mhd_inew(&(struct gkyl_wv_gr_mhd_inp){
@@ -794,7 +839,7 @@ test_horizon_flux(void)
       .divergence_constraint = GKYL_MHD_DIVB_GLM,
       .glm_ch = glm_ch,
     });
-    gkyl_mhd_inp par = kernel_par(et.wv, rp, GKYL_MHD_DIVB_GLM);
+    gkyl_gr_mhd_inp par = kernel_par(et.wv, rp, GKYL_MHD_DIVB_GLM);
     const double dx[1] = {1.0};
     uint64_t st = 19;
     double worst = 0.0, lax_diff = 0.0, recon_err = 0.0;
@@ -844,7 +889,7 @@ test_wall_flux(void)
   uint64_t st = 23;
   double worst_mass = 0.0, worst_energy = 0.0, worst_tan = 0.0, worst_field = 0.0;
   double worst_glm_dir = 0.0, min_rate = INFINITY, max_bn = 0.0;
-  for (int rp = 0; rp < 4; ++rp) {
+  for (int rp = 0; rp < 3; ++rp) {
     for (int glm = 0; glm < 2; ++glm) {
       enum gkyl_wv_mhd_div_constraint divb = glm ? GKYL_MHD_DIVB_GLM : GKYL_MHD_DIVB_NONE;
       struct gr_mhd_test et = {.cdim = 1};
@@ -855,7 +900,7 @@ test_wall_flux(void)
         .divergence_constraint = divb,
         .glm_ch = glm_ch,
       });
-      gkyl_mhd_inp par = kernel_par(et.wv, rp, divb);
+      gkyl_gr_mhd_inp par = kernel_par(et.wv, rp, divb);
       for (int trial = 0; trial < 40; ++trial) {
         // A point of radius about 2.5 to 4.5, outside the horizon and the ergosphere.
         double dir[3] = {2.0 * rnd(&st) - 1.0, 2.0 * rnd(&st) - 1.0, 2.0 * rnd(&st) - 1.0};
@@ -1202,6 +1247,7 @@ test_excision_terms(void)
       .conf_range = &et.local_ext,
       .wv_eqn = et.wv,
       .records = et.records,
+      .prim = et.prim,
       .conf_flux_surf = et.conf_flux_surf,
       .excision_bc = bcs[b],
     };

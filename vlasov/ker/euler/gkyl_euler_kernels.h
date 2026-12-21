@@ -7,7 +7,10 @@
 #include <gkyl_wave_geom.h> 
 #include <gkyl_util.h> 
 EXTERN_C_BEG 
-typedef struct { enum gkyl_wv_euler_rp rp_type; double gas_gamma; } gkyl_euler_inp; 
+// Parameters of the fluxes: the Riemann solver, the adiabatic index, and the number of waves 
+// and the waves function of the solver (gkyl_euler_frame_num_waves, 
+// gkyl_euler_frame_waves_func; set where the struct lives, host or device). 
+typedef struct { enum gkyl_wv_euler_rp rp_type; double gas_gamma; int num_waves; gkyl_euler_frame_waves_t waves; } gkyl_euler_inp; 
 
 // Volume terms: fluxes and chart source (dg_fluid/ms-fluid-euler-vol.mac).
 GKYL_CU_DH void euler_vol_1x_ser_p1(double gas_gamma, const double *dxv, const struct gkyl_gr_node_metric *metric, const struct gkyl_dg_map_vol *map, const double *fluid, double* GKYL_RESTRICT out);

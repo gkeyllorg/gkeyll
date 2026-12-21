@@ -187,7 +187,7 @@ dg_sr_euler_face_flux(
   );
 }
 
-// Set the face-flux terms and their kernels; host function called by the host constructor, device
+// Set the face-flux terms, their kernels and the Riemann solver they call; host function called by the host constructor, device
 // function called on the device copy.
 GKYL_CU_D static void
 dg_sr_euler_set_face_flux(struct dg_sr_euler *sr_euler, int cdim)
@@ -198,6 +198,7 @@ dg_sr_euler_set_face_flux(struct dg_sr_euler *sr_euler, int cdim)
   for (int d = 0; d < cdim; ++d) {
     sr_euler->flux_surf[d] = dg_sr_euler_flux_surf_kernels[d].kernels[cdim - 1];
   }
+  sr_euler->par.numerical_flux = sr_euler_numerical_flux_func(sr_euler->par.rp_type);
   sr_euler->eqn.face_flux_term = dg_sr_euler_face_flux;
   sr_euler->eqn.excision_face_flux_term = 0;
   for (int e = 0; e < 2 * GKYL_MAX_CDIM; ++e) {
