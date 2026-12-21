@@ -101,6 +101,8 @@ gyrokinetic_update_sundials(gkyl_gyrokinetic_app *app, double dt0)
                      ARKODE_SHU_OSHER_3_2_3
         ) != ARK_SUCCESS ||
         ARKodeSetInterpolantType(ss->erk, ARK_INTERP_NONE) != ARK_SUCCESS) {
+      // A later update must retry setup, not reuse a partially configured integrator.
+      ARKodeFree(&ss->erk);
       goto failed;
     }
   }
