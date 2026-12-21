@@ -73,6 +73,8 @@ GKYL_CU_DH double mhd_flux_surfy_2x_ser_p1(const gkyl_mhd_inp *par, const double
   q_r[0][8] = ser_2x_p1_surfx2_eval_quad_node_0_l(psi_r); 
   gkyl_mhd_frame_rot_to_local(geom->tau1[1], geom->tau2[1], geom->norm[1], q_l[0], q_l_local[0]); 
   gkyl_mhd_frame_rot_to_local(geom->tau1[1], geom->tau2[1], geom->norm[1], q_r[0], q_r_local[0]); 
+  gkyl_mhd_frame_scale_field(par->rsqrt_mu0, q_l_local[0], q_l_local[0]); 
+  gkyl_mhd_frame_scale_field(par->rsqrt_mu0, q_r_local[0], q_r_local[0]); 
 
   q_l[1][0] = ser_2x_p1_surfx2_eval_quad_node_1_r(rho_l); 
   q_l[1][1] = ser_2x_p1_surfx2_eval_quad_node_1_r(rhoux_l); 
@@ -94,11 +96,14 @@ GKYL_CU_DH double mhd_flux_surfy_2x_ser_p1(const gkyl_mhd_inp *par, const double
   q_r[1][8] = ser_2x_p1_surfx2_eval_quad_node_1_l(psi_r); 
   gkyl_mhd_frame_rot_to_local(geom->tau1[1], geom->tau2[1], geom->norm[1], q_l[1], q_l_local[1]); 
   gkyl_mhd_frame_rot_to_local(geom->tau1[1], geom->tau2[1], geom->norm[1], q_r[1], q_r_local[1]); 
+  gkyl_mhd_frame_scale_field(par->rsqrt_mu0, q_l_local[1], q_l_local[1]); 
+  gkyl_mhd_frame_scale_field(par->rsqrt_mu0, q_r_local[1], q_r_local[1]); 
 
   double amax = 0.0; 
   amax = fmax(amax, gkyl_mhd_frame_numerical_flux((enum gkyl_wv_mhd_rp) par->rp_type, par->divb, par->gas_gamma, par->ch, lenr, q_l_local[0], q_r_local[0], fhat_local[0])); 
   amax = fmax(amax, gkyl_mhd_frame_numerical_flux((enum gkyl_wv_mhd_rp) par->rp_type, par->divb, par->gas_gamma, par->ch, lenr, q_l_local[1], q_r_local[1], fhat_local[1])); 
 
+  gkyl_mhd_frame_scale_field(par->sqrt_mu0, fhat_local[0], fhat_local[0]); 
   gkyl_mhd_frame_rot_to_global(geom->tau1[1], geom->tau2[1], geom->norm[1], fhat_local[0], fhat[0]); 
   flux_rho_quad[0] = fhat[0][0]; 
   flux_rhoux_quad[0] = fhat[0][1]; 
@@ -110,6 +115,7 @@ GKYL_CU_DH double mhd_flux_surfy_2x_ser_p1(const gkyl_mhd_inp *par, const double
   flux_Bz_quad[0] = fhat[0][7]; 
   flux_psi_quad[0] = fhat[0][8]; 
 
+  gkyl_mhd_frame_scale_field(par->sqrt_mu0, fhat_local[1], fhat_local[1]); 
   gkyl_mhd_frame_rot_to_global(geom->tau1[1], geom->tau2[1], geom->norm[1], fhat_local[1], fhat[1]); 
   flux_rho_quad[1] = fhat[1][0]; 
   flux_rhoux_quad[1] = fhat[1][1]; 

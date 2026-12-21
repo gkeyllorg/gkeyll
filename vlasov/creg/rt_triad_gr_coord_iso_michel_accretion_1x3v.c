@@ -4,18 +4,20 @@
 // maps). The exact transonic Michel solution with sonic radius 8 M (temperature 0.037 at r = 15 M
 // rising to 0.088 at r = 4 M, radial four-velocity U^r -0.14 to -0.45; the observers of these
 // coordinates are at rest and see the gas fall at the four-velocity -0.15 to -0.63, so the map of
-// the radial momentum is centred on -0.4) is the initial state (the Michel state of
-// gkyl_gr_stationary, GKYL_GR_STATIONARY_MICHEL, projected as a local thermal equilibrium); both
-// radial boundaries, at the areal radii r = 4 M and 15 M (rho = 2.914 M and 13.982 M), hold the
-// Michel state: these coordinates end at the horizon, and outside of it collisions can scatter a
-// particle back out, so an absorbing edge is not the flow into the hole. The accretion rate r^2 n
-// U^r computed from the rest-frame LTE moments must equal the exact -16 M^2 at every radius, and
-// the profile must stay stationary over the run. Twin of rt_triad_gr_coord_ks_michel_accretion_1x3v
-// (Kerr-Schild coordinates, through the horizon). Figures of merit (serendipity p2, 16 x 8 x 6 x 6
-// cells on cubic velocity maps, 151 steps): the accretion rate r^2 n U^r from the rest-frame LTE
-// moments is -16.000 at t = 0 (exact -16, constant in r to 2.7e-4) and -16.002 at t = 20 M
-// (constant to 2.7e-3); over the run the density, temperature and drift profiles change by at most
-// 2.3e-3, 1.3e-2 and 7.8e-4 inside r = 12 M; the mass changes by -6.4e-4.
+// the radial momentum is centred on -0.4 and reaches -2.4: the distribution of a gas that moves at
+// this speed has a long tail along its motion, 1e-2 of its peak at a momentum of -1.9 and 6e-4 at
+// -2.4 in the innermost cell) is the initial state (the Michel state of gkyl_gr_stationary,
+// GKYL_GR_STATIONARY_MICHEL, projected as a local thermal equilibrium); both radial boundaries, at
+// the areal radii r = 4 M and 15 M (rho = 2.914 M and 13.982 M), hold the Michel state: these
+// coordinates end at the horizon, and outside of it collisions can scatter a particle back out, so
+// an absorbing edge is not the flow into the hole. The accretion rate r^2 n U^r computed from the
+// rest-frame LTE moments must equal the exact -16 M^2 at every radius, and the profile must stay
+// stationary over the run. Twin of rt_triad_gr_coord_ks_michel_accretion_1x3v (Kerr-Schild
+// coordinates, through the horizon). Figures of merit (serendipity p2, 16 x 6 x 6 x 6 cells on
+// cubic velocity maps, 141 steps): the accretion rate r^2 n U^r from the rest-frame LTE moments is
+// -16.000 at t = 0 (exact -16, constant in r to 2.7e-4) and -15.984 at t = 20 M (constant to
+// 3.3e-3); over the run the density, temperature and drift profiles change by at most 3.8e-3,
+// 4.2e-3 and 7.0e-4 inside r = 12 M; the mass changes by -1.4e-3.
 
 #include <math.h>
 #include <stdio.h>
@@ -83,7 +85,7 @@ create_ctx(void)
   double vt = 1.0; // Momentum scale (units of m c).
 
   int Nr = 16; // Cell count (configuration space: radial direction).
-  int Nvr = 8; // Cell count (velocity space: radial momentum).
+  int Nvr = 6; // Cell count (velocity space: radial momentum).
   int Nvtheta = 6; // Cell count (velocity space: polar momentum).
   int Nvphi = 6; // Cell count (velocity space: azimuthal momentum).
   double rad_min = 4.0; // Areal radius of the inner edge.
@@ -93,7 +95,7 @@ create_ctx(void)
                        ); // Inner radius (fixed to the Michel state).
   double r_max = 0.5 * (rad_max - mass_bh + sqrt(rad_max * (rad_max - 2.0 * mass_bh))
                        ); // Outer radius (fixed to the Michel state).
-  double vr_max = 1.5 * vt; // Half-width of the radial momentum domain.
+  double vr_max = 2.0 * vt; // Half-width of the radial momentum domain.
   double pr_mid = -0.4 * vt; // Centre of the map of the radial momentum.
   double vtheta_max = 1.5 * vt; // Domain boundary (velocity space: polar momentum).
   double vphi_max = 1.5 * vt; // Domain boundary (velocity space: azimuthal momentum).

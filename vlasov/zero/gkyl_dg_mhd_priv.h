@@ -164,6 +164,7 @@ dg_mhd_set_kernels(struct dg_mhd *mhd, int cdim)
   mhd->eqn.vol_term = dg_mhd_vol;
   mhd->eqn.surf_term = dg_mhd_surf;
   mhd->eqn.face_flux_term = dg_mhd_face_flux;
+  mhd->eqn.excision_face_flux_term = 0;
   for (int e = 0; e < 2 * GKYL_MAX_CDIM; ++e) {
     mhd->eqn.boundary_face_flux_term[e] = 0;
   }

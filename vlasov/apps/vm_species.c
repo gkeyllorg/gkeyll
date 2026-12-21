@@ -1631,23 +1631,6 @@ vm_species_from_file_distf(gkyl_vlasov_app *app, struct vm_species *vms, const c
   return rstat;
 }
 
-// Exit with a message if the kernels of the requested basis were not built: the
-// 2x3v tensor p=2 kernels are an optional build set (see ./configure --help and
-// the top-level Makefile).
-static void
-vm_species_check_build(struct gkyl_vlasov_app *app, struct vm_species *vms)
-{
-#ifndef GKYL_BUILD_VLASOV_TEN_2X3V_P2
-  int cdim = app->cdim, vdim = vms->basis.ndim - cdim;
-  if (vms->basis.b_type == GKYL_BASIS_MODAL_TENSOR && vms->basis.poly_order == 2 && cdim == 2 &&
-      vdim == 3) {
-    gkyl_exit(
-      "vm_species: the 2x3v tensor p=2 kernels were not built. Reconfigure with --build-vlasov-ten-2x3v-p2=yes."
-    );
-  }
-#endif
-}
-
 // End static function definitions.
 
 // Initialize species object.
@@ -1826,7 +1809,6 @@ vm_species_init(struct gkyl_vm *vm_app_inp, struct gkyl_vlasov_app *app, struct 
 
   // Construct Hamiltonian.
   vm_species_new_hamil(vm_app_inp, app, vms);
-  vm_species_check_build(app, vms);
 
   // Only the tensor p=1 hybrid has distinct low-order surface kernels (p+1 velocity
   // nodes). A pure tensor p>=2 basis has just the (p+2)-node kernels, which the low-order

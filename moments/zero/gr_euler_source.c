@@ -63,10 +63,15 @@ gkyl_gr_euler_source_inew(const struct gkyl_gr_euler_source_inp *inp)
     if (up->mask && ((const double *)gkyl_array_cfetch(up->mask, loc))[0] < 0.0) {
       continue;
     }
-    double xc[3] = {0.0, 0.0, 0.0};
+    double xc[3] = {0.0, 0.0, 0.0}, xp[3] = {0.0, 0.0, 0.0};
     gkyl_rect_grid_cell_center(inp->grid, iter.idx, xc);
+    if (inp->mapc2p) {
+      inp->mapc2p(0.0, xc, xp, inp->c2p_ctx);
+    } else {
+      gkyl_copy_double_arr(3, xc, xp);
+    }
     struct gkyl_gr_metric_point *mp = gkyl_array_fetch(up->metric, loc);
-    inp->spacetime->metric_point_func(inp->spacetime, 0.0, xc[0], xc[1], xc[2], mp);
+    inp->spacetime->metric_point_func(inp->spacetime, 0.0, xp[0], xp[1], xp[2], mp);
     gkyl_gr_metric_point_slab(inp->grid->ndim, mp);
   }
   return up;

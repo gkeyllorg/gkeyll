@@ -14,6 +14,11 @@ gkyl_dg_fluid_limiter_inew(const struct gkyl_dg_fluid_limiter_inp *inp)
   struct gkyl_dg_fluid_limiter *up = gkyl_malloc(sizeof(*up));
   dg_fluid_limiter_set(up, inp);
   dg_fluid_limiter_set_kernels(up);
+  up->mask = inp->mask ? gkyl_dg_array_mask_acquire(inp->mask) :
+                         gkyl_dg_array_mask_new((struct gkyl_dg_array_mask_inp){
+                           .type = GKYL_DG_ARRAY_MASK_NONE,
+                           .default_value = true,
+                         });
   up->phys = up->frame ?
                gkyl_array_new(GKYL_DOUBLE, up->num_equations * up->num_nodes, inp->range->volume) :
                0;
@@ -36,12 +41,15 @@ gkyl_dg_fluid_limiter_slope(
     return gkyl_dg_fluid_limiter_slope_cu(up, conf_range, num_ghost, ghost, fluid);
   }
 #endif
-  // The physical state, in the cells of the limiter and their neighbors.
+  // The physical state, in the cells of the limiter and their neighbors that hold a state.
   struct gkyl_range ext_range;
   dg_fluid_limiter_ext_range(conf_range, &ext_range);
   struct gkyl_range_iter iter;
   gkyl_range_iter_init(&iter, &ext_range);
   while (gkyl_range_iter_next(&iter)) {
+    if (!up->excision_is_held && !gkyl_dg_array_mask_eval_idx_ker(up->mask, iter.idx)) {
+      continue;
+    }
     long loc = gkyl_range_idx(conf_range, iter.idx);
     dg_fluid_limiter_phys_cell(
       up, loc, gkyl_array_cfetch(fluid, loc), gkyl_array_fetch(up->phys, loc)
@@ -71,6 +79,9 @@ gkyl_dg_fluid_limiter_positivity(
   struct gkyl_range_iter iter;
   gkyl_range_iter_init(&iter, conf_range);
   while (gkyl_range_iter_next(&iter)) {
+    if (!gkyl_dg_array_mask_eval_idx_ker(up->mask, iter.idx)) {
+      continue;
+    }
     double *count_c = count ? gkyl_array_fetch(count, gkyl_range_idx(conf_range, iter.idx)) :
                               no_count;
     up->positivity(up, conf_range, iter.idx, fluid, count_c);
@@ -81,6 +92,7 @@ void
 gkyl_dg_fluid_limiter_release(struct gkyl_dg_fluid_limiter *up)
 {
   gkyl_wv_eqn_release(up->wv_eqn);
+  gkyl_dg_array_mask_release(up->mask);
   gkyl_array_release(up->face);
   gkyl_array_release(up->geom);
   if (up->frame) {

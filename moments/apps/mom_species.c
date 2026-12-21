@@ -1,4 +1,5 @@
 #include <gkyl_wv_gr_euler.h>
+#include <gkyl_wv_gr_maxwell.h>
 #include <gkyl_wv_gr_mhd.h>
 #include <gkyl_wv_gr_ultra_rel_euler.h>
 #include <gkyl_moment_priv.h>
@@ -76,12 +77,32 @@ moment_species_check_gr_excision_wall(
       // normal, which is below the speed of light only outside of the horizons.
       const struct gkyl_wave_cell_geom *cg = gkyl_wave_geom_get(app->geom, iter.idx);
       if (!(cg->lenr[d] > fabs(cg->shift[d][0]))) {
-        gkyl_exit("moment_species: the excision surface of a GR species for which it is a wall "
-                  "(excision_is_wall) is at rest in the coordinates of the spacetime, and must "
-                  "lie outside of the horizons.");
+        gkyl_exit(
+          "moment_species: the excision surface of a GR species for which it is a wall "
+          "(GKYL_WV_EXCISION_REFLECT) is at rest in the coordinates of the spacetime, and must "
+          "lie outside of the horizons."
+        );
       }
     }
   }
+}
+
+enum gkyl_wv_excision_bc
+moment_species_excision_bc(const struct gkyl_wv_eqn *eqn)
+{
+  if (eqn->type == GKYL_EQN_GR_EULER) {
+    return gkyl_wv_gr_euler_excision_bc(eqn);
+  }
+  if (eqn->type == GKYL_EQN_GR_ULTRA_REL_EULER) {
+    return gkyl_wv_gr_ultra_rel_euler_excision_bc(eqn);
+  }
+  if (eqn->type == GKYL_EQN_GR_MAXWELL) {
+    return gkyl_wv_gr_maxwell_excision_bc(eqn);
+  }
+  if (eqn->type == GKYL_EQN_GR_MHD) {
+    return gkyl_wv_gr_mhd_excision_bc(eqn);
+  }
+  return GKYL_WV_EXCISION_COPY;
 }
 
 // initialize species
@@ -491,15 +512,7 @@ moment_species_init(
       mom_sp->equation->type == GKYL_EQN_GR_ULTRA_REL_EULER ||
       mom_sp->equation->type == GKYL_EQN_GR_MHD) {
     moment_species_check_gr_walls(app, sp);
-    bool excision_is_wall = false;
-    if (mom_sp->equation->type == GKYL_EQN_GR_EULER) {
-      excision_is_wall = gkyl_wv_gr_euler_excision_is_wall(mom_sp->equation);
-    } else if (mom_sp->equation->type == GKYL_EQN_GR_ULTRA_REL_EULER) {
-      excision_is_wall = gkyl_wv_gr_ultra_rel_euler_excision_is_wall(mom_sp->equation);
-    } else {
-      excision_is_wall = gkyl_wv_gr_mhd_excision_is_wall(mom_sp->equation);
-    }
-    if (excision_is_wall) {
+    if (moment_species_excision_bc(mom_sp->equation) == GKYL_WV_EXCISION_REFLECT) {
       moment_species_check_gr_excision_wall(app, sp);
     }
   }
@@ -525,6 +538,8 @@ moment_species_init(
       .range_ext = &app->local_ext,
       .equation = mom_sp->equation,
       .spacetime = mom->spacetime.metric,
+      .mapc2p = app->mapc2p,
+      .c2p_ctx = app->c2p_ctx,
       .mask = sp->embed_mask,
     });
   }

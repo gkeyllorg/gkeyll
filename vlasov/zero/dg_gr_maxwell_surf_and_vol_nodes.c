@@ -25,6 +25,11 @@ struct gkyl_dg_gr_maxwell_surf_and_vol_nodes {
 
   dg_gr_maxwell_nodes_c2p_t c2p; // Function transformation comp to phys coords.
   void *c2p_ctx; // Context for the c2p mapping.
+
+  // Mask of the live cells (acquired; 0 for none) and the context of the function at the nodes
+  // that no live cell reads.
+  struct gkyl_dg_array_mask *mask;
+  void *ctx_excised;
 };
 
 void
@@ -98,6 +103,8 @@ gkyl_dg_gr_maxwell_surf_and_vol_nodes_inew(
   up->num_ret_vals = inp->num_ret_vals;
   up->eval = inp->eval;
   up->ctx = inp->ctx;
+  up->mask = inp->mask ? gkyl_dg_array_mask_acquire(inp->mask) : 0;
+  up->ctx_excised = inp->ctx_excised;
 
   // Number of surface and volume nodes
   int ndim = inp->grid->ndim;
@@ -270,6 +277,32 @@ gkyl_copy_to_nodal_array(
   }
 }
 
+// Context of the function at the nodes of the cell with index idx: its volume nodes (dir < 0) or
+// those of its lower face in direction dir. That of the input, or ctx_excised at the nodes no live
+// cell reads: the volume nodes of an excised cell, and the nodes of its lower face when the cell
+// below it is excised too (a cell on the lower edge of range: when it is excised).
+static void *
+surf_and_vol_nodes_ctx(
+  const struct gkyl_dg_gr_maxwell_surf_and_vol_nodes *up, const struct gkyl_range *range,
+  const int *idx, int dir
+)
+{
+  if (!up->mask) {
+    return up->ctx;
+  }
+  bool is_live = true;
+  gkyl_dg_array_mask_eval_idx(up->mask, idx, &is_live);
+  if (!is_live && dir >= 0 && idx[dir] > range->lower[dir]) {
+    int idx_l[GKYL_MAX_DIM];
+    for (int d = 0; d < range->ndim; ++d) {
+      idx_l[d] = idx[d];
+    }
+    idx_l[dir] -= 1;
+    gkyl_dg_array_mask_eval_idx(up->mask, idx_l, &is_live);
+  }
+  return is_live ? up->ctx : up->ctx_excised;
+}
+
 void
 gkyl_dg_gr_maxwell_surf_and_vol_nodes_advance(
   const struct gkyl_dg_gr_maxwell_surf_and_vol_nodes *up, double tm,
@@ -296,11 +329,12 @@ gkyl_dg_gr_maxwell_surf_and_vol_nodes_advance(
 
   while (gkyl_range_iter_next(&iter)) {
     gkyl_rect_grid_cell_center(&up->grid, iter.idx, xc);
+    void *ctx = surf_and_vol_nodes_ctx(up, update_range, iter.idx, -1);
 
     for (int i = 0; i < num_nodes_vol; ++i) {
       log_to_comp(up->grid.ndim, gkyl_array_cfetch(up->vol_nodes, i), up->grid.dx, xc, xmu);
       up->c2p(xmu, xmu, up->c2p_ctx);
-      up->eval(tm, xmu, gkyl_array_fetch(vol_func, i), up->ctx);
+      up->eval(tm, xmu, gkyl_array_fetch(vol_func, i), ctx);
     }
 
     // Copy local array to the nodal array
@@ -312,11 +346,12 @@ gkyl_dg_gr_maxwell_surf_and_vol_nodes_advance(
   gkyl_range_iter_init(&iter, update_range);
   while (gkyl_range_iter_next(&iter)) {
     gkyl_rect_grid_cell_center(&up->grid, iter.idx, xc);
+    void *ctx = surf_and_vol_nodes_ctx(up, update_range, iter.idx, 0);
 
     for (int i = 0; i < num_nodes_surf; ++i) {
       log_to_comp(up->grid.ndim, gkyl_array_cfetch(up->surf_nodes_x, i), up->grid.dx, xc, xmu);
       up->c2p(xmu, xmu, up->c2p_ctx);
-      up->eval(tm, xmu, gkyl_array_fetch(surf_func, i), up->ctx);
+      up->eval(tm, xmu, gkyl_array_fetch(surf_func, i), ctx);
     }
 
     // Copy local array to the nodal array
@@ -331,11 +366,12 @@ gkyl_dg_gr_maxwell_surf_and_vol_nodes_advance(
     gkyl_range_iter_init(&iter, update_range);
     while (gkyl_range_iter_next(&iter)) {
       gkyl_rect_grid_cell_center(&up->grid, iter.idx, xc);
+      void *ctx = surf_and_vol_nodes_ctx(up, update_range, iter.idx, 1);
 
       for (int i = 0; i < num_nodes_surf; ++i) {
         log_to_comp(up->grid.ndim, gkyl_array_cfetch(up->surf_nodes_y, i), up->grid.dx, xc, xmu);
         up->c2p(xmu, xmu, up->c2p_ctx);
-        up->eval(tm, xmu, gkyl_array_fetch(surf_func, i), up->ctx);
+        up->eval(tm, xmu, gkyl_array_fetch(surf_func, i), ctx);
       }
 
       // Copy local array to the nodal array
@@ -351,11 +387,12 @@ gkyl_dg_gr_maxwell_surf_and_vol_nodes_advance(
     gkyl_range_iter_init(&iter, update_range);
     while (gkyl_range_iter_next(&iter)) {
       gkyl_rect_grid_cell_center(&up->grid, iter.idx, xc);
+      void *ctx = surf_and_vol_nodes_ctx(up, update_range, iter.idx, 2);
 
       for (int i = 0; i < num_nodes_surf; ++i) {
         log_to_comp(up->grid.ndim, gkyl_array_cfetch(up->surf_nodes_z, i), up->grid.dx, xc, xmu);
         up->c2p(xmu, xmu, up->c2p_ctx);
-        up->eval(tm, xmu, gkyl_array_fetch(surf_func, i), up->ctx);
+        up->eval(tm, xmu, gkyl_array_fetch(surf_func, i), ctx);
       }
 
       // Copy local array to the nodal array
@@ -396,6 +433,9 @@ gkyl_dg_gr_maxwell_surf_and_vol_nodes_release(struct gkyl_dg_gr_maxwell_surf_and
   gkyl_array_release(up->surf_nodes_x);
   gkyl_array_release(up->surf_nodes_y);
   gkyl_array_release(up->surf_nodes_z);
+  if (up->mask) {
+    gkyl_dg_array_mask_release(up->mask);
+  }
   gkyl_free(up);
 }
 

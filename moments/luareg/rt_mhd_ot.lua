@@ -6,6 +6,7 @@ pi = math.pi
 
 -- Physical constants (using normalized code units).
 gas_gamma = 5.0 / 3.0 -- Adiabatic index.
+mu0 = 1.0 -- Permeability of free space.
 
 rho = 25.0 / (36.0 * pi) -- Fluid mass density.
 p = 5.0 / (12.0 * pi) -- Fluid pressure.
@@ -53,6 +54,7 @@ momentApp = Moments.App.new {
   fluid = Moments.Species.new {
     equation = MHD.new {
       gasGamma = gas_gamma,
+      mu0 = mu0,
       divergenceConstraint = G0.DivB.EightWaves
     },
     
@@ -71,7 +73,7 @@ momentApp = Moments.App.new {
       local mom_x = rho * u -- Fluid momentum density (x-direction).
       local mom_y = rho * v -- Fluid momentum density (y-direction).
       local mom_z = rho * w -- Fluid momentum density (z-direction).
-      local Etot = (p / (gas_gamma - 1.0)) + (0.5 * rho * ((u * u) + (v * v) + (w * w))) + (0.5 * ((Bx * Bx) + (By * By) + (Bz * Bz))) -- Fluid total energy density.
+      local Etot = (p / (gas_gamma - 1.0)) + (0.5 * rho * ((u * u) + (v * v) + (w * w))) + (0.5 * ((Bx * Bx) + (By * By) + (Bz * Bz)) / mu0) -- Fluid total energy density.
       
       return rho, mom_x, mom_y, mom_z, Etot, Bx, By, Bz, 0.0
     end,

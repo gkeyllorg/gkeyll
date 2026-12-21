@@ -9,6 +9,7 @@
 #include <gkyl_dflt.h>
 #include <gkyl_dynvec.h>
 #include <gkyl_null_comm.h>
+#include <gkyl_vlasov_basis_support.h>
 
 #include <gkyl_vlasov_priv.h>
 #include <gkyl_app_priv.h>
@@ -303,6 +304,116 @@ vlasov_check_species_partners(const gkyl_vlasov_app *app, const struct gkyl_vm *
   }
 }
 
+// The supported polynomial orders 1 to max_order as text ("none", "1", "1 to 3").
+static void
+vlasov_orders_str(int max_order, int size, char *str)
+{
+  if (max_order < 1) {
+    snprintf(str, size, "none");
+  } else if (max_order == 1) {
+    snprintf(str, size, "1");
+  } else {
+    snprintf(str, size, "1 to %d", max_order);
+  }
+}
+
+// Exit unless the solver has kernels for what the input asks for (gkyl_vlasov_basis_support.h):
+// the basis of every kinetic species for its model and the dimensions, the basis of the field, and
+// the collision operator of every kinetic species for its model. This is the one check of these;
+// it runs before any basis is built, and the updaters select their kernels without one.
+static void
+vlasov_check_basis_support(const struct gkyl_vm *vm, bool has_field)
+{
+  static const char *model_names[] = {
+    [GKYL_MODEL_DEFAULT] = "GKYL_MODEL_DEFAULT",
+    [GKYL_MODEL_SR] = "GKYL_MODEL_SR",
+    [GKYL_MODEL_CANONICAL_PB] = "GKYL_MODEL_CANONICAL_PB",
+    [GKYL_MODEL_CANONICAL_PB_GR] = "GKYL_MODEL_CANONICAL_PB_GR",
+    [GKYL_MODEL_TRIAD] = "GKYL_MODEL_TRIAD",
+    [GKYL_MODEL_TRIAD_GR] = "GKYL_MODEL_TRIAD_GR",
+  };
+  enum gkyl_basis_type b_type = vm->basis_type;
+  if (b_type != GKYL_BASIS_MODAL_SERENDIPITY && b_type != GKYL_BASIS_MODAL_TENSOR) {
+    gkyl_exit("gkyl_vlasov_app_new: the basis (basis_type) is GKYL_BASIS_MODAL_SERENDIPITY or "
+              "GKYL_BASIS_MODAL_TENSOR.");
+  }
+  const char *b_name = b_type == GKYL_BASIS_MODAL_TENSOR ? "tensor" : "serendipity";
+  int cdim = vm->cdim, vdim = vm->vdim, poly_order = vm->poly_order;
+  char msg[512], orders_ser[16], orders_ten[16];
+
+  for (int i = 0; i < vm->num_species; ++i) {
+    if (vm->species[i].type != GKYL_SPECIES_VLASOV) {
+      continue;
+    }
+    const struct gkyl_vlasov_kinetic_species *kin = &vm->species[i].kinetic;
+    enum gkyl_model_id model_id = kin->model_id;
+    int max_order = gkyl_vlasov_basis_support_species_max_order(model_id, b_type, cdim, vdim);
+    if (poly_order < 1 || poly_order > max_order) {
+      vlasov_orders_str(
+        gkyl_vlasov_basis_support_species_max_order(
+          model_id, GKYL_BASIS_MODAL_SERENDIPITY, cdim, vdim
+        ),
+        sizeof(orders_ser), orders_ser
+      );
+      vlasov_orders_str(
+        gkyl_vlasov_basis_support_species_max_order(model_id, GKYL_BASIS_MODAL_TENSOR, cdim, vdim),
+        sizeof(orders_ten), orders_ten
+      );
+      snprintf(
+        msg, sizeof(msg),
+        "gkyl_vlasov_app_new: species %s asks for the %s basis with polyOrder = %d in %dx%dv; "
+        "supported polyOrder of %s in these dimensions: serendipity %s, tensor %s (1 is the hybrid "
+        "basis of the family).",
+        vm->species[i].name, b_name, poly_order, cdim, vdim, model_names[model_id], orders_ser,
+        orders_ten
+      );
+      gkyl_exit(msg);
+    }
+    enum gkyl_collision_id collision_id = kin->collisions.collision_id;
+    if (collision_id == GKYL_LBO_COLLISIONS && model_id != GKYL_MODEL_DEFAULT) {
+      snprintf(
+        msg, sizeof(msg),
+        "gkyl_vlasov_app_new: species %s: the LBO collision operator takes GKYL_MODEL_DEFAULT "
+        "only.",
+        vm->species[i].name
+      );
+      gkyl_exit(msg);
+    }
+    if (collision_id == GKYL_BGK_COLLISIONS && model_id == GKYL_MODEL_CANONICAL_PB_GR) {
+      snprintf(
+        msg, sizeof(msg),
+        "gkyl_vlasov_app_new: species %s: GKYL_MODEL_CANONICAL_PB_GR takes no BGK collision "
+        "operator.",
+        vm->species[i].name
+      );
+      gkyl_exit(msg);
+    }
+  }
+
+  if (has_field) {
+    enum gkyl_field_id field_id = vm->field.field_id;
+    int max_order = gkyl_vlasov_basis_support_field_max_order(field_id, b_type, cdim);
+    if (poly_order < 1 || poly_order > max_order) {
+      vlasov_orders_str(
+        gkyl_vlasov_basis_support_field_max_order(field_id, GKYL_BASIS_MODAL_SERENDIPITY, cdim),
+        sizeof(orders_ser), orders_ser
+      );
+      vlasov_orders_str(
+        gkyl_vlasov_basis_support_field_max_order(field_id, GKYL_BASIS_MODAL_TENSOR, cdim),
+        sizeof(orders_ten), orders_ten
+      );
+      snprintf(
+        msg, sizeof(msg),
+        "gkyl_vlasov_app_new: the field asks for the %s basis with polyOrder = %d in %dx; "
+        "supported polyOrder of the %s field in these dimensions: serendipity %s, tensor %s.",
+        b_name, poly_order, cdim, field_id == GKYL_FIELD_PHI ? "Poisson" : "Maxwell", orders_ser,
+        orders_ten
+      );
+      gkyl_exit(msg);
+    }
+  }
+}
+
 // The Jacobian of the grid at the configuration-space nodes of each cell and the reciprocal of its
 // cell average (struct gkyl_vlasov_app): on the mapping mapc2p from the geometry of a fluid species
 // (the fluid species share the map), none without one; otherwise from the position map, whose
@@ -467,6 +578,8 @@ gkyl_vlasov_app_new(struct gkyl_vm *vm)
       "gkyl_vlasov_app_new: collisions and implicit temperature sources of fluid species need polyOrder = 1."
     );
   }
+
+  vlasov_check_basis_support(vm, app->has_field);
 
   if (app->use_gpu) {
     // allocate device basis if we are using GPUs
@@ -714,8 +827,13 @@ gkyl_vlasov_app_new(struct gkyl_vm *vm)
   // the kinetic species with the triad and canonical Poisson-bracket models and the field (D, B);
   // a Poisson field with external potentials alone acts on those kinetic species. The other
   // solvers are those of flat space.
-  if (vm->spacetime.use_excision) {
-    gkyl_exit("gkyl_vlasov_app_new: the app takes no excision (spacetime.use_excision).");
+  // Deferred, not fundamental: the excised cells are skipped by the updaters of the fluid species
+  // and of the field; those of the kinetic species do not read the mask.
+  for (int i = 0; vm->spacetime.use_excision && i < ntot; ++i) {
+    if (vm->species[i].type != GKYL_SPECIES_FLUID) {
+      gkyl_exit("gkyl_vlasov_app_new: excision (spacetime.use_excision) takes fluid species and "
+                "the field (D, B).");
+    }
   }
   if (vm->spacetime.metric) {
     if (app->has_field && vm->field.field_id != GKYL_FIELD_GR_D_B && !is_fixed_potential) {

@@ -26,11 +26,12 @@ enum gkyl_wv_gr_ultra_rel_euler_rp {
 struct gkyl_wv_gr_ultra_rel_euler_inp {
   double gas_gamma; // Adiabatic index, 1 < gas_gamma <= 2.
   enum gkyl_wv_gr_ultra_rel_euler_rp rp_type; // Riemann solver.
-  // Whether the surface of an excision region is a reflecting wall at rest in the coordinates of
-  // the spacetime: at a face between a masked (excised) and a live cell, the masked side is the
-  // image of the live side in the wall. Otherwise (the default) it is a copy of the live side, an
-  // outflow boundary.
-  bool excision_is_wall;
+  // Boundary condition of the surface of an excision region, the faces between a masked (excised)
+  // and a live cell: the masked side is a copy of the live side, an outflow boundary
+  // (GKYL_WV_EXCISION_COPY, the default); its image in a reflecting wall at rest in the
+  // coordinates of the spacetime (GKYL_WV_EXCISION_REFLECT); or the state the masked cell holds
+  // (GKYL_WV_EXCISION_FIXED_FUNC).
+  enum gkyl_wv_excision_bc excision_bc;
   bool use_gpu; // Whether the object also has a device copy (on_dev).
 };
 
@@ -53,12 +54,12 @@ enum gkyl_wv_gr_ultra_rel_euler_rp gkyl_wv_gr_ultra_rel_euler_rp_type(const stru
 );
 
 /**
- * Whether the surface of an excision region is a reflecting wall for the object.
+ * Boundary condition of the surface of an excision region for the object.
  *
  * @param eqn Ultra-relativistic GR Euler equation object.
- * @return Whether a masked (excised) side is the image of the live side in a wall.
+ * @return Boundary condition of the faces between a masked (excised) and a live cell.
  */
-bool gkyl_wv_gr_ultra_rel_euler_excision_is_wall(const struct gkyl_wv_eqn *eqn);
+enum gkyl_wv_excision_bc gkyl_wv_gr_ultra_rel_euler_excision_bc(const struct gkyl_wv_eqn *eqn);
 
 /**
  * Conserved state from the rest-frame energy density and the velocity seen by the Eulerian

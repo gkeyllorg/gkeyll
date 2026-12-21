@@ -122,6 +122,7 @@ gkyl_dg_updater_fluid_inew(const struct gkyl_dg_updater_fluid_inp *inp)
       .records = gr_euler_in->records,
       .prim = gr_euler_in->prim,
       .conf_flux_surf = up->conf_flux_surf,
+      .excision_bc = inp->excision_bc,
       .use_gpu = up->use_gpu,
     };
     for (int e = 0; e < 2 * GKYL_MAX_CDIM; ++e) {
@@ -136,6 +137,7 @@ gkyl_dg_updater_fluid_inew(const struct gkyl_dg_updater_fluid_inp *inp)
       .wv_eqn = inp->wv_eqn,
       .records = gr_mhd_in->records,
       .conf_flux_surf = up->conf_flux_surf,
+      .excision_bc = inp->excision_bc,
       .use_gpu = up->use_gpu,
     };
     for (int e = 0; e < 2 * GKYL_MAX_CDIM; ++e) {
@@ -150,7 +152,12 @@ gkyl_dg_updater_fluid_inew(const struct gkyl_dg_updater_fluid_inp *inp)
     can_pb_in.conf_flux_surf = up->conf_flux_surf;
     gkyl_canonical_pb_fluid_set_auxfields(up->eqn_fluid, can_pb_in);
   }
-  up->flux_slvr = gkyl_dg_conf_flux_surf_new(inp->grid, up->eqn_fluid, up->use_gpu);
+  up->flux_slvr = gkyl_dg_conf_flux_surf_inew(&(struct gkyl_dg_conf_flux_surf_inp){
+    .conf_grid = inp->grid,
+    .equation = up->eqn_fluid,
+    .mask = inp->mask,
+    .use_gpu = up->use_gpu,
+  });
 
   // Every face of the range has its flux stored (a flux boundary condition stores its own), so
   // the surface term of the equation is the same in every cell: no zero-flux edges.
@@ -165,6 +172,10 @@ gkyl_dg_updater_fluid_inew(const struct gkyl_dg_updater_fluid_inp *inp)
   up->up_fluid = gkyl_hyper_dg_new(
     inp->grid, inp->cbasis, up->eqn_fluid, num_up_dirs, up_dirs, zero_flux_flags, 1, up->use_gpu
   );
+
+  if (inp->mask) {
+    gkyl_hyper_dg_set_mask(up->up_fluid, inp->mask);
+  }
 
   up->fluid_tm = 0.0;
 

@@ -59,6 +59,11 @@ gkyl_dg_calc_gr_fluid_vars_inew(const struct gkyl_dg_calc_gr_fluid_vars_inp *inp
   struct gkyl_dg_calc_gr_fluid_vars *up = gkyl_malloc(sizeof(*up));
   gr_fluid_vars_set(up, inp);
   gr_fluid_vars_set_kernels(up);
+  up->mask = inp->mask ? gkyl_dg_array_mask_acquire(inp->mask) :
+                         gkyl_dg_array_mask_new((struct gkyl_dg_array_mask_inp){
+                           .type = GKYL_DG_ARRAY_MASK_NONE,
+                           .default_value = true,
+                         });
   up->flags = 0;
   GKYL_CLEAR_CU_ALLOC(up->flags);
   up->on_dev = up; // self-reference on host
@@ -92,6 +97,9 @@ gkyl_dg_calc_gr_fluid_vars_advance(
   struct gkyl_range_iter iter;
   gkyl_range_iter_init(&iter, conf_range);
   while (gkyl_range_iter_next(&iter)) {
+    if (!gkyl_dg_array_mask_eval_idx_ker(up->mask, iter.idx)) {
+      continue;
+    }
     long loc = gkyl_range_idx(conf_range, iter.idx);
     gr_fluid_vars_advance_cell(
       up, gkyl_array_cfetch(up->node_geom, loc), gkyl_array_cfetch(fluid, loc),
@@ -115,6 +123,10 @@ gkyl_dg_calc_gr_fluid_vars_prim_out(
   gkyl_range_iter_init(&iter, conf_range);
   while (gkyl_range_iter_next(&iter)) {
     long loc = gkyl_range_idx(conf_range, iter.idx);
+    if (!gkyl_dg_array_mask_eval_idx_ker(up->mask, iter.idx)) {
+      gr_fluid_vars_zero_cell(prim_out->ncomp, gkyl_array_fetch(prim_out, loc));
+      continue;
+    }
     gr_fluid_vars_prim_out_cell(
       up, gkyl_array_cfetch(up->node_geom, loc), gkyl_array_cfetch(fluid, loc),
       gkyl_array_fetch(prim_out, loc)
@@ -137,6 +149,10 @@ gkyl_dg_calc_gr_fluid_vars_integrated(
   gkyl_range_iter_init(&iter, conf_range);
   while (gkyl_range_iter_next(&iter)) {
     long loc = gkyl_range_idx(conf_range, iter.idx);
+    if (!gkyl_dg_array_mask_eval_idx_ker(up->mask, iter.idx)) {
+      gr_fluid_vars_zero_cell(integ->ncomp, gkyl_array_fetch(integ, loc));
+      continue;
+    }
     gr_fluid_vars_integrated_cell(
       up, gkyl_array_cfetch(up->node_geom, loc), gkyl_array_cfetch(fluid, loc),
       gkyl_array_fetch(integ, loc)
@@ -161,6 +177,10 @@ gkyl_dg_calc_gr_fluid_vars_max_speed(
   while (gkyl_range_iter_next(&iter)) {
     long loc = gkyl_range_idx(conf_range, iter.idx);
     double *s = gkyl_array_fetch(speed, loc);
+    if (!gkyl_dg_array_mask_eval_idx_ker(up->mask, iter.idx)) {
+      gr_fluid_vars_zero_cell(1, s);
+      continue;
+    }
     s[0] = gr_fluid_vars_max_speed_cell(
       up, gkyl_array_cfetch(up->node_geom, loc), gkyl_array_cfetch(up->vol_map, loc),
       gkyl_array_cfetch(fluid, loc)
@@ -183,6 +203,9 @@ gkyl_dg_calc_gr_fluid_vars_glm_source(
   struct gkyl_range_iter iter;
   gkyl_range_iter_init(&iter, conf_range);
   while (gkyl_range_iter_next(&iter)) {
+    if (!gkyl_dg_array_mask_eval_idx_ker(up->mask, iter.idx)) {
+      continue;
+    }
     long loc = gkyl_range_idx(conf_range, iter.idx);
     gr_fluid_vars_glm_source_cell(
       up, rate, gkyl_array_cfetch(fluid, loc), gkyl_array_fetch(rhs, loc)
@@ -195,6 +218,7 @@ gkyl_dg_calc_gr_fluid_vars_release(struct gkyl_dg_calc_gr_fluid_vars *up)
 {
   gkyl_array_release(up->node_geom);
   gkyl_array_release(up->vol_map);
+  gkyl_dg_array_mask_release(up->mask);
   if (GKYL_IS_CU_ALLOC(up->flags)) {
     gkyl_cu_free(up->on_dev);
   }

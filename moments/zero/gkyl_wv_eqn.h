@@ -10,6 +10,16 @@
 // its positivity sweep the others start at zero.
 enum gkyl_wv_flux_type { GKYL_WV_HIGH_ORDER_FLUX, GKYL_WV_LOW_ORDER_FLUX };
 
+// Boundary condition of the surface of the masked (excised) cells of a spacetime, for the equation
+// objects that read the mask in their wave functions: the state of the masked side of a face
+// between a masked and an unmasked cell. A masked cell takes no fluctuation.
+enum gkyl_wv_excision_bc {
+  GKYL_WV_EXCISION_COPY = 0, // The state of the unmasked cell: an outflow boundary.
+  GKYL_WV_EXCISION_REFLECT, // The image of the unmasked cell in a wall at rest in the coordinates.
+  GKYL_WV_EXCISION_ABSORB, // No state: waves leave and none enter.
+  GKYL_WV_EXCISION_FIXED_FUNC // The state the masked cell holds.
+};
+
 // Forward declare for use in function pointers
 struct gkyl_wv_eqn;
 

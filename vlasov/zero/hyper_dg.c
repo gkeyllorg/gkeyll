@@ -48,6 +48,19 @@ gkyl_hyper_dg_set_update_vol(gkyl_hyper_dg *up, int update_vol_term)
 }
 
 void
+gkyl_hyper_dg_set_mask(gkyl_hyper_dg *up, struct gkyl_dg_array_mask *mask)
+{
+#ifdef GKYL_HAVE_CUDA
+  if (up->use_gpu) {
+    gkyl_hyper_dg_set_mask_cu(up, mask);
+    return;
+  }
+#endif
+  gkyl_dg_array_mask_release(up->mask);
+  up->mask = gkyl_dg_array_mask_acquire(mask);
+}
+
+void
 gkyl_hyper_dg_advance(
   struct gkyl_hyper_dg *up, const struct gkyl_range *update_range, const struct gkyl_array *fIn,
   struct gkyl_array *cflrate, struct gkyl_array *rhs
@@ -69,6 +82,9 @@ gkyl_hyper_dg_advance(
   struct gkyl_range_iter iter;
   gkyl_range_iter_init(&iter, update_range);
   while (gkyl_range_iter_next(&iter)) {
+    if (!gkyl_dg_array_mask_eval_idx_ker(up->mask, iter.idx)) {
+      continue;
+    }
     gkyl_copy_int_arr(ndim, iter.idx, idxc);
     gkyl_rect_grid_cell_center(&up->grid, idxc, xcc);
 
@@ -233,6 +249,10 @@ gkyl_hyper_dg_new(
 
   up->update_vol_term = update_vol_term;
   up->equation = gkyl_dg_eqn_acquire(equation);
+  up->mask = gkyl_dg_array_mask_new((struct gkyl_dg_array_mask_inp){
+    .type = GKYL_DG_ARRAY_MASK_NONE,
+    .default_value = true,
+  });
 
   up->flags = 0;
   GKYL_CLEAR_CU_ALLOC(up->flags);
@@ -247,6 +267,7 @@ void
 gkyl_hyper_dg_release(struct gkyl_hyper_dg *up)
 {
   gkyl_dg_eqn_release(up->equation);
+  gkyl_dg_array_mask_release(up->mask);
   if (GKYL_IS_CU_ALLOC(up->flags)) {
     gkyl_cu_free(up->on_dev);
   }

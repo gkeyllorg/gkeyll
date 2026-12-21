@@ -71,6 +71,7 @@ gkyl_chart_eval_div_metric_inv(double t, const double *xn, double *fout, void *c
 {
   struct gkyl_gr_metric_point mp;
   chart_eval_metric_point(t, xn, ctx, &mp);
+  gkyl_gr_metric_point_slab(((const struct gkyl_chart_metric_ctx *)ctx)->ndim, &mp);
   double inv[3][3];
   gkyl_gr_metric_point_inv(&mp, inv);
 

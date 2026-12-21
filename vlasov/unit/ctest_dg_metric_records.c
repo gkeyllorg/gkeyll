@@ -5,6 +5,7 @@
 
 #include <gkyl_array.h>
 #include <gkyl_basis.h>
+#include <gkyl_dg_array_mask.h>
 #include <gkyl_dg_conf_nodal_kernels.h>
 #include <gkyl_dg_geom.h>
 #include <gkyl_dg_metric_records.h>
@@ -1425,6 +1426,145 @@ test_minkowski(void)
   gkyl_gr_spacetime_release(st);
 }
 
+// Metric of the mask test: that of a Schwarzschild hole in Cartesian Kerr-Schild coordinates
+// (ctx: a struct mask_metric_ctx); it counts its calls and keeps the smallest radius it is read
+// at.
+struct mask_metric_ctx {
+  struct gkyl_gr_spacetime_eval_ctx eval_ctx;
+  long num_calls;
+  double r_min;
+};
+
+static void
+mask_metric(double t, const double *xn, double *fout, void *ctx)
+{
+  struct mask_metric_ctx *mc = ctx;
+  mc->num_calls += 1;
+  mc->r_min = fmin(mc->r_min, sqrt(xn[0] * xn[0] + xn[1] * xn[1]));
+  gkyl_gr_spacetime_eval_metric_point(t, xn, fout, &mc->eval_ctx);
+}
+
+// With a mask the metric is read at the volume nodes of the live cells and on the faces of the
+// live cells only: their records are those without a mask bit for bit, the other nodes have the
+// records of flat space, and no point inside of the block of excised cells is read.
+static void
+test_mask(void)
+{
+  // A 2x grid around a hole at the origin, which is a corner of four cells; the block of the
+  // 4 x 4 cells around it is excised, and holds the horizon (radius 2 M = 0.5).
+  int cells[] = {8, 8}, nghost[] = {1, 1};
+  double lower[] = {-2.0, -2.0}, upper[] = {2.0, 2.0};
+  struct gkyl_rect_grid grid;
+  gkyl_rect_grid_init(&grid, 2, lower, upper, cells);
+  struct gkyl_range local, local_ext;
+  gkyl_create_grid_ranges(&grid, nghost, &local_ext, &local);
+  struct gkyl_basis basis;
+  gkyl_cart_modal_serendip(&basis, 2, 1);
+  struct gkyl_gr_spacetime *hole = gkyl_gr_blackhole_new(false, 0.25, 0.0, 0.0, 0.0, 0.0);
+
+  struct gkyl_array *indicator = gkyl_array_new(GKYL_DOUBLE, 1, local_ext.volume);
+  struct gkyl_range_iter iter;
+  gkyl_range_iter_init(&iter, &local_ext);
+  while (gkyl_range_iter_next(&iter)) {
+    bool is_excised = iter.idx[0] >= 3 && iter.idx[0] <= 6 && iter.idx[1] >= 3 && iter.idx[1] <= 6;
+    double *ind = gkyl_array_fetch(indicator, gkyl_range_idx(&local_ext, iter.idx));
+    ind[0] = is_excised ? 0.0 : 2.0;
+  }
+  struct gkyl_dg_array_mask *mask = gkyl_dg_array_mask_new((struct gkyl_dg_array_mask_inp){
+    .type = GKYL_DG_ARRAY_MASK_C0_GREATER,
+    .threshold = 0.5,
+    .conf_rng = &local_ext,
+    .conf_rng_ext = &local_ext,
+  });
+  gkyl_dg_array_mask_advance(mask, indicator);
+
+  struct gkyl_dg_metric_records *rec[2];
+  struct mask_metric_ctx mc[2];
+  for (int with_mask = 0; with_mask < 2; ++with_mask) {
+    mc[with_mask] =
+      (struct mask_metric_ctx){.eval_ctx = {.spacetime = hole, .ndim = 2}, .r_min = 100.0};
+    rec[with_mask] = gkyl_dg_metric_records_new(&(struct gkyl_dg_metric_records_inp){
+      .grid = &grid,
+      .conf_basis = &basis,
+      .range = &local_ext,
+      .metric_func = mask_metric,
+      .metric_ctx = &mc[with_mask],
+      .mask = with_mask ? mask : 0,
+      .with_center = true,
+      .with_fluid_terms = true,
+    });
+  }
+  // Without a mask the nodes next to the hole are read; with it nothing inside the ring of the
+  // rim cells is: the nodes of the faces of the block are at least 1 from the origin.
+  TEST_CHECK(mc[0].r_min < 0.3);
+  TEST_CHECK(mc[1].r_min >= 1.0);
+  TEST_CHECK(mc[1].num_calls < mc[0].num_calls);
+
+  int nvn = rec[0]->num_vol_nodes, nsn = rec[0]->num_surf_nodes;
+  size_t vol_sz = sizeof(struct gkyl_gr_node_metric[nvn]);
+  size_t face_sz = sizeof(struct gkyl_gr_face_frame[nsn]);
+  int num_live = 0, num_excised = 0, num_rim_faces = 0, num_flat_faces = 0;
+  gkyl_range_iter_init(&iter, &local_ext);
+  while (gkyl_range_iter_next(&iter)) {
+    long loc = gkyl_range_idx(&local_ext, iter.idx);
+    bool is_live;
+    gkyl_dg_array_mask_eval_idx(mask, iter.idx, &is_live);
+    const struct gkyl_gr_node_metric *vol_plain = gkyl_array_cfetch(rec[0]->vol, loc);
+    const struct gkyl_gr_node_metric *vol_mask = gkyl_array_cfetch(rec[1]->vol, loc);
+    if (is_live) {
+      TEST_CHECK(memcmp(vol_plain, vol_mask, vol_sz) == 0);
+      TEST_CHECK(
+        memcmp(
+          gkyl_array_cfetch(rec[0]->node_geom, loc), gkyl_array_cfetch(rec[1]->node_geom, loc),
+          sizeof(struct gkyl_gr_node_geom[nvn])
+        ) == 0
+      );
+      num_live += 1;
+    } else {
+      for (int n = 0; n < nvn; ++n) {
+        TEST_CHECK(vol_mask[n].lapse == 1.0 && vol_mask[n].sqrt_det == 1.0);
+        TEST_CHECK(vol_mask[n].shift[0] == 0.0 && vol_mask[n].metric[0] == 1.0);
+        TEST_CHECK(vol_plain[n].lapse < 1.0);
+      }
+      num_excised += 1;
+    }
+    for (int d = 0; d < 2; ++d) {
+      // The lower face in direction d: read when the cell or the cell below it is live.
+      bool is_live_l = is_live;
+      if (iter.idx[d] > local_ext.lower[d]) {
+        int idx_l[2] = {iter.idx[0], iter.idx[1]};
+        idx_l[d] -= 1;
+        gkyl_dg_array_mask_eval_idx(mask, idx_l, &is_live_l);
+      }
+      const struct gkyl_gr_face_frame *face_plain =
+        gkyl_dg_metric_records_face_frames(rec[0]->face, rec[0]->stride, nsn, d, loc);
+      const struct gkyl_gr_face_frame *face_mask =
+        gkyl_dg_metric_records_face_frames(rec[1]->face, rec[1]->stride, nsn, d, loc);
+      if (is_live || is_live_l) {
+        TEST_CHECK(memcmp(face_plain, face_mask, face_sz) == 0);
+        num_rim_faces += !is_live || !is_live_l;
+      } else {
+        // flat space on a unit grid cell: no shift, and the frame of the coordinate directions
+        for (int s = 0; s < nsn; ++s) {
+          TEST_CHECK(face_mask[s].shift[0] == 0.0 && face_mask[s].norm[d] == 1.0);
+          TEST_CHECK(face_plain[s].shift[0] != 0.0 || face_plain[s].shift[1] != 0.0);
+        }
+        num_flat_faces += 1;
+      }
+    }
+  }
+  TEST_CHECK(num_excised == 16 && num_live == local_ext.volume - 16);
+  // 4 faces on each of the four sides of the block; 12 faces in each direction inside of it
+  TEST_CHECK(num_rim_faces == 16 && num_flat_faces == 24);
+
+  for (int i = 0; i < 2; ++i) {
+    gkyl_dg_metric_records_release(rec[i]);
+  }
+  gkyl_dg_array_mask_release(mask);
+  gkyl_array_release(indicator);
+  gkyl_gr_spacetime_release(hole);
+}
+
 TEST_LIST = {
   {"uniform", test_uniform},
   {"frames_and_metric", test_frames_and_metric},
@@ -1437,5 +1577,6 @@ TEST_LIST = {
   {"mapped_free_stream", test_mapped_free_stream},
   {"mapped_geom_nodes", test_mapped_geom_nodes},
   {"mapped_center", test_mapped_center},
+  {"mask", test_mask},
   {NULL, NULL}
 };

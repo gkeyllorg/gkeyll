@@ -41,6 +41,7 @@
 struct brio_wu_ctx {
   // Physical constants (using normalized code units).
   double gas_gamma; // Adiabatic index.
+  double mu0; // Permeability of free space.
 
   double rhol; // Left fluid mass density.
   double pl; // Left fluid pressure.
@@ -73,6 +74,7 @@ create_ctx(void)
 {
   // Physical constants (using normalized code units).
   double gas_gamma = 2.0; // Adiabatic index.
+  double mu0 = 1.0; // Permeability of free space.
 
   double rhol = 1.0; // Left fluid mass density.
   double pl = 1.0; // Left fluid pressure.
@@ -102,6 +104,7 @@ create_ctx(void)
 
   struct brio_wu_ctx ctx = {
     .gas_gamma = gas_gamma,
+    .mu0 = mu0,
     .rhol = rhol,
     .pl = pl,
     .Byl = Byl,
@@ -144,7 +147,7 @@ evalMHDInit(double t, const double *GKYL_RESTRICT xn, double *GKYL_RESTRICT fout
   fout[1] = 0.0;
   fout[2] = 0.0;
   fout[3] = 0.0;
-  fout[4] = p / (app->gas_gamma - 1.0) + 0.5 * (app->Bx * app->Bx + By * By);
+  fout[4] = p / (app->gas_gamma - 1.0) + 0.5 * (app->Bx * app->Bx + By * By) / app->mu0;
   fout[5] = app->Bx;
   fout[6] = By;
   fout[7] = 0.0;
@@ -177,6 +180,7 @@ main(int argc, char **argv)
   // Fluid equations: GLM with c_h set each step (glm_ch = 0).
   struct gkyl_wv_eqn *mhd = gkyl_wv_mhd_inew(&(struct gkyl_wv_mhd_inp){
     .gas_gamma = ctx.gas_gamma,
+    .mu0 = ctx.mu0,
     .rp_type = WV_MHD_RP_HLLD,
     .divergence_constraint = GKYL_MHD_DIVB_GLM,
     .use_gpu = app_args.use_gpu,

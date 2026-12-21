@@ -32,6 +32,7 @@ test_ctor(void)
     for (int d = 0; d < 3; ++d) {
       struct gkyl_wv_eqn *eqn = gkyl_wv_mhd_inew(&(struct gkyl_wv_mhd_inp){
         .gas_gamma = 5.0 / 3.0,
+        .mu0 = 1.0,
         .rp_type = rps[r],
         .divergence_constraint = divbs[d],
         .glm_alpha = 0.3,
@@ -57,12 +58,13 @@ test_ctor(void)
   }
 
   // Defaults: Roe with GLM cleaning at the adaptive speed (damped in gkyl_wv_mhd_new).
-  struct gkyl_wv_eqn *eqn = gkyl_wv_mhd_inew(&(struct gkyl_wv_mhd_inp){.gas_gamma = 1.4});
+  struct gkyl_wv_eqn *eqn =
+    gkyl_wv_mhd_inew(&(struct gkyl_wv_mhd_inp){.gas_gamma = 1.4, .mu0 = 1.0});
   TEST_CHECK(gkyl_wv_mhd_rp_type(eqn) == WV_MHD_RP_ROE);
   TEST_CHECK(gkyl_wv_mhd_divergence_constraint(eqn) == GKYL_MHD_DIVB_GLM);
   TEST_CHECK(gkyl_wv_mhd_glm_ch_is_adaptive(eqn));
   gkyl_wv_eqn_release(eqn);
-  eqn = gkyl_wv_mhd_new(1.4, false);
+  eqn = gkyl_wv_mhd_new(1.4, 1.0, false);
   TEST_CHECK(gkyl_wv_mhd_divergence_constraint(eqn) == GKYL_MHD_DIVB_GLM);
   TEST_CHECK(gkyl_wv_mhd_glm_ch_is_adaptive(eqn) && gkyl_wv_mhd_glm_alpha(eqn) == 0.4);
   gkyl_wv_eqn_release(eqn);
@@ -77,6 +79,7 @@ test_waves(void)
   double gas_gamma = 5.0 / 3.0, ch = 9.0;
   struct gkyl_wv_eqn *eqn = gkyl_wv_mhd_inew(&(struct gkyl_wv_mhd_inp){
     .gas_gamma = gas_gamma,
+    .mu0 = 1.0,
     .rp_type = WV_MHD_RP_ROE,
     .divergence_constraint = GKYL_MHD_DIVB_GLM,
     .glm_ch = ch,
@@ -147,12 +150,100 @@ test_waves(void)
   gkyl_wv_eqn_release(eqn);
 }
 
+// Units: the object with the permeability mu_0 = 4 and a state whose field and psi are twice those
+// of a state of the object with mu_0 = 1 (the same field over sqrt(mu_0)) gives the same waves,
+// fluctuations and flux jump with their field and psi components doubled, and the same speeds,
+// admissibility and energies (the factors are powers of 2: bit for bit), for every solver,
+// divergence scheme and both flux types.
+static void
+test_mu0(void)
+{
+  const enum gkyl_wv_mhd_rp rps[] = {WV_MHD_RP_ROE, WV_MHD_RP_HLLD, WV_MHD_RP_LAX, WV_MHD_RP_HLL};
+  const enum gkyl_wv_mhd_div_constraint divbs[] = {
+    GKYL_MHD_DIVB_NONE, GKYL_MHD_DIVB_EIGHT_WAVES, GKYL_MHD_DIVB_GLM
+  };
+  double gas_gamma = 5.0 / 3.0;
+  double vl[9] = {2.0, -0.4, 0.7, -1.1, 3.0, 0.9, -0.3, 1.5, 0.2};
+  double vr[9] = {0.6, 1.3, -0.2, 0.4, 0.2, 1.4, 2.0, -0.7, -0.5};
+  double ql[9], qr[9], ql4[9], qr4[9], delta[9] = {0.0};
+  cons_from_prim(gas_gamma, vl, ql);
+  cons_from_prim(gas_gamma, vr, qr);
+  gkyl_mhd_frame_scale_field(2.0, ql, ql4);
+  gkyl_mhd_frame_scale_field(2.0, qr, qr4);
+
+  for (int r = 0; r < 4; ++r) {
+    for (int d = 0; d < 3; ++d) {
+      struct gkyl_wv_eqn *eqns[2];
+      for (int k = 0; k < 2; ++k) {
+        eqns[k] = gkyl_wv_mhd_inew(&(struct gkyl_wv_mhd_inp){
+          .gas_gamma = gas_gamma,
+          .mu0 = k == 0 ? 1.0 : 4.0,
+          .rp_type = rps[r],
+          .divergence_constraint = divbs[d],
+          .glm_ch = 3.5,
+        });
+      }
+      TEST_CHECK(gkyl_wv_mhd_mu0(eqns[0]) == 1.0 && gkyl_wv_mhd_mu0(eqns[1]) == 4.0);
+      for (int f = 0; f < 2; ++f) {
+        enum gkyl_wv_flux_type ft = f == 0 ? GKYL_WV_HIGH_ORDER_FLUX : GKYL_WV_LOW_ORDER_FLUX;
+        int nw = f == 0 ? eqns[0]->num_waves : 2;
+        double waves[81], s[9], amdq[9], apdq[9], waves4[81], s4[9], amdq4[9], apdq4[9];
+        double smax = gkyl_wv_eqn_waves(eqns[0], ft, delta, ql, qr, 1.0, 1.0, waves, s);
+        double smax4 = gkyl_wv_eqn_waves(eqns[1], ft, delta, ql4, qr4, 1.0, 1.0, waves4, s4);
+        gkyl_wv_eqn_qfluct(eqns[0], ft, ql, qr, 1.0, 1.0, waves, s, amdq, apdq);
+        gkyl_wv_eqn_qfluct(eqns[1], ft, ql4, qr4, 1.0, 1.0, waves4, s4, amdq4, apdq4);
+        bool is_same = smax == smax4;
+        for (int w = 0; w < nw; ++w) {
+          is_same = is_same && s[w] == s4[w];
+          for (int i = 0; i < 9; ++i) {
+            is_same = is_same && waves4[9 * w + i] == (i < 5 ? 1.0 : 2.0) * waves[9 * w + i];
+          }
+        }
+        for (int i = 0; i < 9; ++i) {
+          is_same = is_same && amdq4[i] == (i < 5 ? 1.0 : 2.0) * amdq[i];
+          is_same = is_same && apdq4[i] == (i < 5 ? 1.0 : 2.0) * apdq[i];
+        }
+        TEST_CHECK(is_same);
+        TEST_MSG("solver %d, divergence scheme %d, flux type %d", r, d, f);
+      }
+
+      double fj[9], fj4[9];
+      double sj = gkyl_wv_eqn_flux_jump(eqns[0], ql, qr, fj);
+      double sj4 = gkyl_wv_eqn_flux_jump(eqns[1], ql4, qr4, fj4);
+      TEST_CHECK(sj == sj4);
+      for (int i = 0; i < 9; ++i) {
+        TEST_CHECK(fj4[i] == (i < 5 ? 1.0 : 2.0) * fj[i]);
+      }
+      TEST_CHECK(gkyl_wv_eqn_max_speed(eqns[0], ql) == gkyl_wv_eqn_max_speed(eqns[1], ql4));
+      // Admissible in both, and not without the energy of the field.
+      TEST_CHECK(gkyl_wv_eqn_check_inv(eqns[0], ql) && gkyl_wv_eqn_check_inv(eqns[1], ql4));
+      double qbad[9];
+      for (int i = 0; i < 9; ++i) {
+        qbad[i] = ql4[i];
+      }
+      qbad[4] = 0.5 * (ql[1] * ql[1] + ql[2] * ql[2] + ql[3] * ql[3]) / ql[0];
+      TEST_CHECK(!gkyl_wv_eqn_check_inv(eqns[1], qbad));
+      double diag[12], diag4[12];
+      eqns[0]->cons_to_diag(eqns[0], ql, diag);
+      eqns[1]->cons_to_diag(eqns[1], ql4, diag4);
+      for (int i = 0; i < 12; ++i) {
+        TEST_CHECK(diag4[i] == (i >= 5 && i < 9 ? 2.0 : 1.0) * diag[i]);
+      }
+      // Magnetic energy |B|^2/(2 mu_0).
+      double b_sq = ql4[5] * ql4[5] + ql4[6] * ql4[6] + ql4[7] * ql4[7];
+      TEST_CHECK(gkyl_compare_double(diag4[10], 0.5 * b_sq / 4.0, 1e-14));
+      gkyl_wv_eqn_release(eqns[0]);
+      gkyl_wv_eqn_release(eqns[1]);
+    }
+  }
+}
+
 // Invariant domain, walls, diagnostics and the speed bound.
 static void
 test_state_funcs(void)
 {
   double gas_gamma = 1.4;
-  struct gkyl_wv_eqn *eqn = gkyl_wv_mhd_new(gas_gamma, false);
+  struct gkyl_wv_eqn *eqn = gkyl_wv_mhd_new(gas_gamma, 1.0, false);
   double v[9] = {1.2, 0.3, -0.4, 0.5, 0.7, 0.8, -0.6, 0.2, 0.1}, q[9];
   cons_from_prim(gas_gamma, v, q);
 
@@ -198,5 +289,10 @@ test_state_funcs(void)
   gkyl_wv_eqn_release(eqn);
 }
 
-TEST_LIST =
-  {{"ctor", test_ctor}, {"waves", test_waves}, {"state_funcs", test_state_funcs}, {NULL, NULL}};
+TEST_LIST = {
+  {"ctor", test_ctor},
+  {"waves", test_waves},
+  {"mu0", test_mu0},
+  {"state_funcs", test_state_funcs},
+  {NULL, NULL}
+};

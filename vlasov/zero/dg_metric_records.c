@@ -544,6 +544,69 @@ dg_metric_records_press_fac(
   }
 }
 
+// Which nodes of the cell with index idx take the Minkowski metric in place of that of
+// metric_func (the mask of the input): its volume nodes and its center when it is excised, and
+// the nodes of its lower face in a direction when the cell below it is excised too (a cell on the
+// lower edge of range: when it is excised).
+static void
+dg_metric_records_flat_nodes(
+  const struct gkyl_dg_metric_records_inp *inp, const struct gkyl_range *range, const int *idx,
+  bool *is_flat_vol, bool *is_flat_face
+)
+{
+  int cdim = range->ndim;
+  bool is_live = true;
+  if (inp->mask) {
+    gkyl_dg_array_mask_eval_idx(inp->mask, idx, &is_live);
+  }
+  *is_flat_vol = !is_live;
+  for (int d = 0; d < cdim; ++d) {
+    bool is_live_l = is_live;
+    if (inp->mask && idx[d] > range->lower[d]) {
+      int idx_l[GKYL_MAX_DIM];
+      gkyl_copy_int_arr(cdim, idx, idx_l);
+      idx_l[d] -= 1;
+      gkyl_dg_array_mask_eval_idx(inp->mask, idx_l, &is_live_l);
+    }
+    is_flat_face[d] = !is_live && !is_live_l;
+  }
+}
+
+// Records of the surface nodes of an excised cell at loc: as dg_metric_records_surf_nodes, with the
+// Minkowski metric in place of that of metric_func on the faces of the directions with
+// is_flat_face. (A function of its own: the records of the other cells are those of
+// dg_metric_records_surf_nodes to the last bit with and without a mask.)
+static void
+dg_metric_records_surf_nodes_excised(
+  const struct gkyl_dg_metric_records_inp *inp, const struct dg_metric_records_quad *quad,
+  const struct gkyl_dg_surf_geom *surf, long loc, const bool *is_flat_face,
+  struct gkyl_dg_metric_records *rec, double *face_press
+)
+{
+  bool carries_sqrt_det = dg_metric_records_carries_sqrt_det(inp);
+  struct gkyl_gr_face_frame *frame = gkyl_array_fetch(rec->face, rec->stride * loc);
+  struct gkyl_dg_map_face *fmap = gkyl_array_fetch(rec->face_map, rec->map_stride * loc);
+  for (int f = 0; f < quad->cdim * quad->num_surf_nodes; ++f) {
+    struct gkyl_gr_metric_point mp = dg_metric_records_flat;
+    if (!is_flat_face[f / quad->num_surf_nodes]) {
+      mp = dg_metric_records_metric_at(inp, surf[f].x);
+    }
+    double sqrt_det = dg_metric_records_sqrt_det(&mp);
+    gkyl_gr_metric_point_face_frame(&mp, surf[f].norm.x, surf[f].tau1.x, surf[f].tau2.x, &frame[f]);
+    fmap[f].area = surf[f].area_elem;
+    double fac = surf[f].area_elem * (carries_sqrt_det ? sqrt_det : 1.0);
+    frame[f].lenr = carries_sqrt_det && !(sqrt_det > 0.0) ? 0.0 : fac * frame[f].lenr;
+    for (int i = 0; i < 3; ++i) {
+      frame[f].shift[i] *= fac;
+    }
+    if (face_press) {
+      for (int i = 0; i < 3; ++i) {
+        face_press[3 * f + i] = mp.lapse * surf[f].area_elem * sqrt_det * surf[f].norm.x[i];
+      }
+    }
+  }
+}
+
 // Fill the host arrays of the records in the cells of range (one cell when all cells share their
 // records).
 static void
@@ -562,6 +625,11 @@ dg_metric_records_fill(
   struct gkyl_dg_vol_geom *vol = gkyl_malloc(sizeof(struct gkyl_dg_vol_geom[nvn]));
   struct gkyl_dg_surf_geom *surf = gkyl_malloc(sizeof(struct gkyl_dg_surf_geom[cdim * nsn]));
 
+  // The input without its metric_func: the Minkowski metric, for the nodes of excised cells that
+  // no live cell reads (dg_metric_records_flat_nodes).
+  struct gkyl_dg_metric_records_inp inp_flat = *inp;
+  inp_flat.metric_func = 0;
+
   struct gkyl_range_iter iter;
   gkyl_range_iter_init(&iter, range);
   while (gkyl_range_iter_next(&iter)) {
@@ -571,12 +639,23 @@ dg_metric_records_fill(
     } else {
       dg_metric_records_pos_map_cell(inp, &quad, iter.idx, vol, surf);
     }
-    dg_metric_records_vol_nodes(inp, &quad, vol, loc, rec, gkyl_array_fetch(jac, loc));
-    dg_metric_records_surf_nodes(
-      inp, &quad, surf, loc, rec, has_press ? gkyl_array_fetch(face_press, loc) : 0
-    );
+    bool is_flat_vol, is_flat_face[GKYL_MAX_CDIM];
+    dg_metric_records_flat_nodes(inp, range, iter.idx, &is_flat_vol, is_flat_face);
+    const struct gkyl_dg_metric_records_inp *inp_vol = is_flat_vol ? &inp_flat : inp;
+    dg_metric_records_vol_nodes(inp_vol, &quad, vol, loc, rec, gkyl_array_fetch(jac, loc));
+    if (is_flat_vol) {
+      dg_metric_records_surf_nodes_excised(
+        inp, &quad, surf, loc, is_flat_face, rec, has_press ? gkyl_array_fetch(face_press, loc) : 0
+      );
+    } else {
+      dg_metric_records_surf_nodes(
+        inp, &quad, surf, loc, rec, has_press ? gkyl_array_fetch(face_press, loc) : 0
+      );
+    }
     if (rec->center) {
-      dg_metric_records_center(inp, &quad, vol, gkyl_array_fetch(rec->center, rec->stride * loc));
+      dg_metric_records_center(
+        inp_vol, &quad, vol, gkyl_array_fetch(rec->center, rec->stride * loc)
+      );
     }
   }
 

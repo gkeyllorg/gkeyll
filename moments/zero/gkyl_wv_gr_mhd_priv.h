@@ -126,7 +126,7 @@ struct wv_gr_mhd {
   // wv_mhd_base), whose equation of state and solver this object uses.
   struct wv_sr_mhd sr;
   enum gkyl_wv_gr_mhd_rp rp_type; // Riemann solver (that of the base is its SR MHD solver).
-  bool excision_is_wall; // Whether a masked (excised) side is the image of the live side in a wall.
+  enum gkyl_wv_excision_bc excision_bc; // Boundary condition of the surface of the masked cells.
 
   // Face of the next calls of the wave functions, set by gr_mhd_set_face_geom. It is state of the
   // object, on the host and in the device copy alike: device code that sets the face of the
@@ -219,7 +219,8 @@ gr_mhd_wall_image(
  * sqrt(gamma) of the face, scaled back. A masked (excised) side (phi < 0) is, with is_wall, the
  * image of the live side in a wall at rest in the coordinates of the spacetime
  * (gr_mhd_wall_image), and the solver acts between the two; without it, an outflow boundary: no
- * waves and no fluctuations (the face carries the flux of the live state, gkyl_wave_prop).
+ * waves and no fluctuations (the face carries the flux of the live state, gkyl_wave_prop). A
+ * masked cell takes no fluctuation.
  *
  * @param eqn GR MHD equation object.
  * @param type Flux type.
@@ -283,9 +284,43 @@ gr_mhd_riemann_side(
   for (int i = 0; i < 9 * nw; ++i) {
     waves[i] *= sq;
   }
+  double keep_l = phil < 0.0 ? 0.0 : sq, keep_r = phir < 0.0 ? 0.0 : sq;
   for (int i = 0; i < 9; ++i) {
-    amdq[i] *= sq;
-    apdq[i] *= sq;
+    amdq[i] *= keep_l;
+    apdq[i] *= keep_r;
+  }
+  return smax;
+}
+
+/**
+ * As gr_mhd_riemann_side for an object whose masked cells hold a state: the face of a masked and
+ * a live cell is that of two live cells, a face between two masked cells has nothing, and a masked
+ * cell takes no fluctuation.
+ *
+ * @param eqn GR MHD equation object.
+ * @param type Flux type.
+ * @param ql Left state in the frame of the face.
+ * @param qr Right state in the frame of the face.
+ * @param phil Mask of the left cell.
+ * @param phir Mask of the right cell.
+ * @param waves On output, the waves.
+ * @param s On output, their speeds in the frame.
+ * @param amdq On output, the left-going fluctuation.
+ * @param apdq On output, the right-going fluctuation.
+ * @return Largest MHD speed in the frame.
+ */
+GKYL_CU_DH static inline double
+gr_mhd_riemann_held(
+  const struct gkyl_wv_eqn *eqn, enum gkyl_wv_flux_type type, const double *ql, const double *qr,
+  double phil, double phir, double *waves, double *s, double *amdq, double *apdq
+)
+{
+  double phi = phil < 0.0 && phir < 0.0 ? -1.0 : 1.0;
+  double smax = gr_mhd_riemann_side(eqn, type, ql, qr, phi, phi, false, waves, s, amdq, apdq);
+  double keep_l = phil < 0.0 ? 0.0 : 1.0, keep_r = phir < 0.0 ? 0.0 : 1.0;
+  for (int i = 0; i < 9; ++i) {
+    amdq[i] *= keep_l;
+    apdq[i] *= keep_r;
   }
   return smax;
 }
@@ -312,6 +347,17 @@ gr_mhd_waves_excision_wall(
   return gr_mhd_riemann_side(eqn, type, ql, qr, phil, phir, true, waves, s, amdq, apdq);
 }
 
+// Waves of an object whose masked cells hold a state.
+GKYL_CU_DH static double
+gr_mhd_waves_excision_held(
+  const struct gkyl_wv_eqn *eqn, enum gkyl_wv_flux_type type, const double *delta, const double *ql,
+  const double *qr, double phil, double phir, double *waves, double *s
+)
+{
+  double amdq[9], apdq[9];
+  return gr_mhd_riemann_held(eqn, type, ql, qr, phil, phir, waves, s, amdq, apdq);
+}
+
 // Fluctuations of an object whose excision surface is an outflow boundary: recomputed from the
 // states (see sr_mhd_qfluct).
 GKYL_CU_DH static void
@@ -333,6 +379,17 @@ gr_mhd_qfluct_excision_wall(
 {
   double w[9 * 9], sp[9];
   gr_mhd_riemann_side(eqn, type, ql, qr, phil, phir, true, w, sp, amdq, apdq);
+}
+
+// Fluctuations of an object whose masked cells hold a state.
+GKYL_CU_DH static void
+gr_mhd_qfluct_excision_held(
+  const struct gkyl_wv_eqn *eqn, enum gkyl_wv_flux_type type, const double *ql, const double *qr,
+  double phil, double phir, const double *waves, const double *s, double *amdq, double *apdq
+)
+{
+  double w[9 * 9], sp[9];
+  gr_mhd_riemann_held(eqn, type, ql, qr, phil, phir, w, sp, amdq, apdq);
 }
 
 // Flux of a state in the frame of the current face through the face (gkyl_sr_mhd_frame_face_flux
@@ -493,8 +550,13 @@ GKYL_CU_DH static inline void
 wv_gr_mhd_set_funcs(struct wv_gr_mhd *gr)
 {
   struct gkyl_wv_eqn *eqn = &gr->sr.eqn;
-  eqn->waves_func = gr->excision_is_wall ? gr_mhd_waves_excision_wall : gr_mhd_waves;
-  eqn->qfluct_func = gr->excision_is_wall ? gr_mhd_qfluct_excision_wall : gr_mhd_qfluct;
+  enum gkyl_wv_excision_bc excision_bc = gr->excision_bc;
+  eqn->waves_func = excision_bc == GKYL_WV_EXCISION_REFLECT    ? gr_mhd_waves_excision_wall :
+                    excision_bc == GKYL_WV_EXCISION_FIXED_FUNC ? gr_mhd_waves_excision_held :
+                                                                 gr_mhd_waves;
+  eqn->qfluct_func = excision_bc == GKYL_WV_EXCISION_REFLECT    ? gr_mhd_qfluct_excision_wall :
+                     excision_bc == GKYL_WV_EXCISION_FIXED_FUNC ? gr_mhd_qfluct_excision_held :
+                                                                  gr_mhd_qfluct;
   eqn->ffluct_func = 0;
   eqn->flux_jump = gr_mhd_flux_jump;
   eqn->check_inv_func = gr_mhd_check_inv;

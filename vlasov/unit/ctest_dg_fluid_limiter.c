@@ -79,6 +79,7 @@
 #include <gkyl_array_ops.h>
 #include <gkyl_basis.h>
 #include <gkyl_chart.h>
+#include <gkyl_dg_array_mask.h>
 #include <gkyl_dg_fluid_limiter.h>
 #include <gkyl_dg_geom.h>
 #include <gkyl_dg_limiter_ghost.h>
@@ -341,6 +342,8 @@ struct lim_test_inp {
   bool has_pos_map; // Whether the grid has a position map, of a random Jacobian in every cell.
   double limiter_fac;
   bool has_walls; // Whether the edges of direction 0 have the ghost averages of reflecting walls.
+  int excised_idx; // First index of a slab of excised cells (0: no excised cells).
+  enum gkyl_dg_fluid_flux_bc excision_bc; // Flux boundary condition of their surface.
   bool use_gpu;
 };
 
@@ -359,6 +362,7 @@ struct lim_test {
   struct gkyl_dg_metric_records *records;
   struct gkyl_dg_fluid_limiter *up;
   struct gkyl_dg_limiter_ghost *lim_ghost[2];
+  struct gkyl_dg_array_mask *mask; // 0 without excised cells.
 };
 
 static void
@@ -418,12 +422,32 @@ lim_test_init(struct lim_test *lt, const struct lim_test_inp *inp)
     .with_center = true,
     .use_gpu = inp->use_gpu,
   });
+  if (inp->excised_idx) {
+    // The cells with first index excised_idx are excised.
+    struct gkyl_array *indicator = gkyl_array_new(GKYL_DOUBLE, 1, lt->local_ext.volume);
+    struct gkyl_range_iter iter;
+    gkyl_range_iter_init(&iter, &lt->local_ext);
+    while (gkyl_range_iter_next(&iter)) {
+      double *ind = gkyl_array_fetch(indicator, gkyl_range_idx(&lt->local_ext, iter.idx));
+      ind[0] = iter.idx[0] == inp->excised_idx ? 0.0 : pow(sqrt(2.0), cdim);
+    }
+    lt->mask = gkyl_dg_array_mask_new((struct gkyl_dg_array_mask_inp){
+      .type = GKYL_DG_ARRAY_MASK_C0_GREATER,
+      .threshold = 0.5,
+      .conf_rng = &lt->local_ext,
+      .conf_rng_ext = &lt->local_ext,
+    });
+    gkyl_dg_array_mask_advance(lt->mask, indicator);
+    gkyl_array_release(indicator);
+  }
   lt->up = gkyl_dg_fluid_limiter_inew(&(struct gkyl_dg_fluid_limiter_inp){
     .wv_eqn = lt->eqn,
     .cbasis = &lt->basis,
     .range = &lt->local_ext,
     .records = lt->records,
     .limiter_fac = inp->limiter_fac,
+    .mask = lt->mask,
+    .excision_bc = inp->excision_bc,
     .use_gpu = inp->use_gpu,
   });
   for (int e = 0; e < 2 && inp->has_walls; ++e) {
@@ -452,6 +476,9 @@ lim_test_release(struct lim_test *lt)
     gkyl_dg_limiter_ghost_release(lt->lim_ghost[i]);
   }
   gkyl_dg_fluid_limiter_release(lt->up);
+  if (lt->mask) {
+    gkyl_dg_array_mask_release(lt->mask);
+  }
   gkyl_dg_metric_records_release(lt->records);
   if (lt->jacob_pos) {
     gkyl_array_release(lt->jacob_pos);
@@ -1989,9 +2016,11 @@ struct mhd_lim {
   struct gkyl_dg_fluid_limiter *up;
 };
 
+// mu0: the permeability of free space of Newtonian MHD.
 static void
-mhd_lim_init(
-  struct mhd_lim *ml, enum mhd_lim_kind kind, enum gkyl_wv_mhd_div_constraint divb, int cdim
+mhd_lim_init_mu0(
+  struct mhd_lim *ml, enum mhd_lim_kind kind, enum gkyl_wv_mhd_div_constraint divb, int cdim,
+  double mu0
 )
 {
   int nghost[3] = {1, 1, 1}, cells[3] = {3, 3, 3};
@@ -2014,6 +2043,7 @@ mhd_lim_init(
   if (kind == MHD_LIM_NEWTONIAN) {
     ml->eqn = gkyl_wv_mhd_inew(&(struct gkyl_wv_mhd_inp){
       .gas_gamma = mhd_gamma,
+      .mu0 = mu0,
       .rp_type = WV_MHD_RP_ROE,
       .divergence_constraint = divb,
       .glm_ch = divb == GKYL_MHD_DIVB_GLM ? 2.0 : 0.0,
@@ -2040,6 +2070,14 @@ mhd_lim_init(
     .range = &ml->local_ext,
     .records = ml->records,
   });
+}
+
+static void
+mhd_lim_init(
+  struct mhd_lim *ml, enum mhd_lim_kind kind, enum gkyl_wv_mhd_div_constraint divb, int cdim
+)
+{
+  mhd_lim_init_mu0(ml, kind, divb, cdim, 1.0);
 }
 
 static void
@@ -2516,6 +2554,192 @@ test_device(void)
 }
 #endif
 
+// The limiters with excised cells (the cells with first index 4 of a grid of 6 cells along the
+// first direction): an excised cell is left as it is by both limiters; the slope limiter gives a
+// live neighbor what it gets without a mask when the excised cell holds, as its averages, those of
+// the live cell extrapolated through it from its other neighbor (a copy on the surface of the
+// excised cells) or the state it has (is_held: the excised cells hold a state); the cells with no
+// excised neighbor get what they get without a mask.
+static void
+test_mask_case(enum lim_system sys, int cdim, bool is_held)
+{
+  struct lim_test_inp inp = {
+    .sys = sys,
+    .cdim = cdim,
+    .upper = {1.0, 1.0, 1.0},
+    .cells = {6, 3, 3},
+    .limiter_fac = 0.4,
+  };
+  struct lim_test lt_plain, lt_mask;
+  lim_test_init(&lt_plain, &inp);
+  inp.excised_idx = 4;
+  inp.excision_bc = is_held ? GKYL_DG_FLUID_FLUX_BC_NONE : GKYL_DG_FLUID_FLUX_BC_COPY;
+  lim_test_init(&lt_mask, &inp);
+  int nb = lt_plain.num_basis, ne = lt_plain.num_eq;
+
+  struct gkyl_array *fluid0 = lim_array_new(&lt_plain), *fluid_mask = lim_array_new(&lt_plain);
+  struct gkyl_array *fluid_lo = lim_array_new(&lt_plain), *fluid_up = lim_array_new(&lt_plain);
+  lim_random_state(&lt_plain, 91 + cdim, fluid0);
+  gkyl_array_copy(fluid_mask, fluid0);
+  gkyl_array_copy(fluid_lo, fluid0);
+  gkyl_array_copy(fluid_up, fluid0);
+  // The stand-ins of the excised cells for their lower (index 3) and upper (index 5) neighbors.
+  struct gkyl_range_iter iter;
+  gkyl_range_iter_init(&iter, &lt_plain.local_ext);
+  while (gkyl_range_iter_next(&iter)) {
+    if (iter.idx[0] != 4 || is_held) {
+      continue;
+    }
+    for (int side = 0; side < 2; ++side) {
+      int idx_c[3] = {iter.idx[0], iter.idx[1], iter.idx[2]}, idx_o[3];
+      idx_c[0] = side == 0 ? 3 : 5;
+      gkyl_copy_int_arr(3, idx_c, idx_o);
+      idx_o[0] = side == 0 ? 2 : 6;
+      const double *q_c = gkyl_array_cfetch(fluid0, gkyl_range_idx(&lt_plain.local_ext, idx_c));
+      const double *q_o = gkyl_array_cfetch(fluid0, gkyl_range_idx(&lt_plain.local_ext, idx_o));
+      double *q_x = gkyl_array_fetch(
+        side == 0 ? fluid_lo : fluid_up, gkyl_range_idx(&lt_plain.local_ext, iter.idx)
+      );
+      for (int m = 0; m < ne; ++m) {
+        for (int k = 0; k < nb; ++k) {
+          q_x[m * nb + k] = k == 0 ? 2.0 * q_c[m * nb] - q_o[m * nb] : 0.0;
+        }
+      }
+    }
+  }
+  lim_apply(&lt_mask, &lt_plain.local, fluid_mask);
+  lim_apply(&lt_plain, &lt_plain.local, fluid_lo);
+  lim_apply(&lt_plain, &lt_plain.local, fluid_up);
+  gkyl_dg_fluid_limiter_positivity(lt_mask.up, &lt_plain.local, fluid_mask, 0);
+  gkyl_dg_fluid_limiter_positivity(lt_plain.up, &lt_plain.local, fluid_lo, 0);
+  gkyl_dg_fluid_limiter_positivity(lt_plain.up, &lt_plain.local, fluid_up, 0);
+
+  double scale = max_abs(fluid0), changed = 0.0;
+  int num_excised = 0, num_next = 0, num_far = 0;
+  gkyl_range_iter_init(&iter, &lt_plain.local);
+  while (gkyl_range_iter_next(&iter)) {
+    long loc = gkyl_range_idx(&lt_plain.local_ext, iter.idx);
+    const double *q0 = gkyl_array_cfetch(fluid0, loc), *qm = gkyl_array_cfetch(fluid_mask, loc);
+    const double *ql = gkyl_array_cfetch(fluid_lo, loc), *qu = gkyl_array_cfetch(fluid_up, loc);
+    for (int k = 0; k < ne * nb; ++k) {
+      if (iter.idx[0] == 4) {
+        TEST_CHECK(qm[k] == q0[k]);
+      } else if (iter.idx[0] == 3) {
+        TEST_CHECK(fabs(qm[k] - ql[k]) <= 1.0e-13 * scale);
+        TEST_MSG("lower neighbor: %.17g, expected %.17g", qm[k], ql[k]);
+      } else if (iter.idx[0] == 5) {
+        TEST_CHECK(fabs(qm[k] - qu[k]) <= 1.0e-13 * scale);
+        TEST_MSG("upper neighbor: %.17g, expected %.17g", qm[k], qu[k]);
+      } else {
+        TEST_CHECK(qm[k] == ql[k] && qm[k] == qu[k]);
+      }
+      changed = fmax(changed, fabs(qm[k] - q0[k]));
+    }
+    num_excised += iter.idx[0] == 4;
+    num_next += iter.idx[0] == 3 || iter.idx[0] == 5;
+    num_far += iter.idx[0] < 3 || iter.idx[0] > 5;
+  }
+  TEST_CHECK(num_excised > 0 && num_next == 2 * num_excised && num_far == 3 * num_excised);
+  // the limiter acts on the random state
+  TEST_CHECK(changed > 1.0e-3 * scale);
+
+  gkyl_array_release(fluid0);
+  gkyl_array_release(fluid_mask);
+  gkyl_array_release(fluid_lo);
+  gkyl_array_release(fluid_up);
+  lim_test_release(&lt_plain);
+  lim_test_release(&lt_mask);
+}
+
+static void
+test_mask(void)
+{
+  for (int sys = 0; sys < LIM_NUM_SYSTEMS; ++sys) {
+    for (int cdim = 1; cdim <= 3; ++cdim) {
+      TEST_CASE(lim_system_names[sys]);
+      test_mask_case(sys, cdim, false);
+      test_mask_case(sys, cdim, true);
+    }
+  }
+}
+
+// Units of Newtonian MHD: with the permeability mu_0 = 4 and a state whose field and psi are twice
+// those of a state of mu_0 = 1 (the same field over sqrt(mu_0)), the slope limiter and the
+// positivity limiter give the same state with the field and psi doubled (the factors are powers of
+// 2: bit for bit), and both limiters act.
+static void
+test_mhd_mu0_case(enum gkyl_wv_mhd_div_constraint divb, int cdim)
+{
+  struct mhd_lim mls[2];
+  struct gkyl_array *fluid[2], *fluid0;
+  for (int k = 0; k < 2; ++k) {
+    mhd_lim_init_mu0(&mls[k], MHD_LIM_NEWTONIAN, divb, cdim, k == 0 ? 1.0 : 4.0);
+    fluid[k] = gkyl_array_new(GKYL_DOUBLE, 9 * mls[k].nb, mls[k].local_ext.volume);
+  }
+  int nb = mls[0].nb;
+  fluid0 = gkyl_array_new(GKYL_DOUBLE, 9 * nb, mls[0].local_ext.volume);
+  double q0[9];
+  mhd_lim_ref_state(&mls[0], q0);
+  uint64_t st = 29 + cdim;
+  for (long loc = 0; loc < fluid0->size; ++loc) {
+    double *fl = gkyl_array_fetch(fluid0, loc);
+    for (int m = 0; m < 9; ++m) {
+      fl[m * nb] = q0[m] * sqrt((double)nb) * (1.0 + 0.1 * (2.0 * rnd(&st) - 1.0));
+      for (int k = 1; k < nb; ++k) {
+        double size = m == 0 ? 0.3 : (m >= 5 && m <= 7 ? 0.8 : 0.1);
+        fl[m * nb + k] = size * fabs(q0[m] * sqrt((double)nb)) * (2.0 * rnd(&st) - 1.0);
+      }
+    }
+  }
+  for (int pass = 0; pass < 2; ++pass) {
+    // The slope limiter, then the positivity limiter, each from the same state.
+    for (int k = 0; k < 2; ++k) {
+      gkyl_array_copy(fluid[k], fluid0);
+      for (long loc = 0; loc < fluid0->size && k == 1; ++loc) {
+        double *fl = gkyl_array_fetch(fluid[k], loc);
+        for (int i = 5 * nb; i < 9 * nb; ++i) {
+          fl[i] *= 2.0;
+        }
+      }
+      if (pass == 0) {
+        gkyl_dg_fluid_limiter_slope(mls[k].up, &mls[k].local, 0, 0, fluid[k]);
+      } else {
+        gkyl_dg_fluid_limiter_positivity(mls[k].up, &mls[k].local, fluid[k], 0);
+      }
+    }
+    bool is_same = true, is_changed = false;
+    struct gkyl_range_iter iter;
+    gkyl_range_iter_init(&iter, &mls[0].local);
+    while (gkyl_range_iter_next(&iter)) {
+      long loc = gkyl_range_idx(&mls[0].local, iter.idx);
+      const double *f1 = gkyl_array_cfetch(fluid[0], loc), *f4 = gkyl_array_cfetch(fluid[1], loc);
+      const double *f0 = gkyl_array_cfetch(fluid0, loc);
+      for (int i = 0; i < 9 * nb; ++i) {
+        is_same = is_same && f4[i] == (i < 5 * nb ? 1.0 : 2.0) * f1[i];
+        is_changed = is_changed || f1[i] != f0[i];
+      }
+    }
+    TEST_CHECK(is_same && is_changed);
+    TEST_MSG(
+      "%dx, divergence scheme %d, %s limiter", cdim, divb, pass == 0 ? "slope" : "positivity"
+    );
+  }
+  for (int k = 0; k < 2; ++k) {
+    gkyl_array_release(fluid[k]);
+    mhd_lim_release(&mls[k]);
+  }
+  gkyl_array_release(fluid0);
+}
+
+static void
+test_mhd_mu0(void)
+{
+  for (int cdim = 1; cdim <= 3; ++cdim) {
+    test_mhd_mu0_case(GKYL_MHD_DIVB_GLM, cdim);
+    test_mhd_mu0_case(GKYL_MHD_DIVB_NONE, cdim);
+  }
+}
+
 TEST_LIST = {
   {"waves", test_waves},
   {"mixed", test_mixed},
@@ -2527,9 +2751,11 @@ TEST_LIST = {
   {"polar", test_polar},
   {"positivity", test_positivity},
   {"positivity_cold", test_positivity_cold},
+  {"mask", test_mask},
   {"mhd_smooth", test_mhd_smooth},
   {"mhd_waves", test_mhd_waves},
   {"mhd_positivity", test_mhd_positivity},
+  {"mhd_mu0", test_mhd_mu0},
 #ifdef GKYL_HAVE_CUDA
   {"device", test_device},
 #endif

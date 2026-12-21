@@ -3,6 +3,7 @@ local MHD = G0.Moments.Eq.MHD
 
 -- Physical constants (using normalized code units).
 gas_gamma = 2.0 -- Adiabatic index.
+mu0 = 1.0 -- Permeability of free space.
 
 rhol = 1.0 -- Left fluid mass density.
 ul = 0.0 -- Left fluid velocity.
@@ -55,6 +56,7 @@ momentApp = Moments.App.new {
   fluid = Moments.Species.new {
     equation = MHD.new {
       gasGamma = gas_gamma,
+      mu0 = mu0,
       divergenceConstraint = G0.DivB.None
     },
     
@@ -89,7 +91,7 @@ momentApp = Moments.App.new {
       local mom_x = rho * u -- Fluid momentum density (x-direction).
       local mom_y = 0.0 -- Fluid momentum density (y-direction).
       local mom_z = 0.0 -- Fluid momentum density (z-direction).
-      local Etot = (p / (gas_gamma - 1.0)) + (0.5 * rho * u * u) + (0.5 * ((Bx * Bx) + (By * By) + (Bz * Bz))) -- Fluid total energy density.
+      local Etot = (p / (gas_gamma - 1.0)) + (0.5 * rho * u * u) + (0.5 * ((Bx * Bx) + (By * By) + (Bz * Bz)) / mu0) -- Fluid total energy density.
       
       return rho, mom_x, mom_y, mom_z, Etot, Bx, By, Bz, 0.0
     end,

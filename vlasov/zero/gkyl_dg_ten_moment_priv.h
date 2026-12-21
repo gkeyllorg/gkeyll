@@ -155,6 +155,7 @@ dg_ten_moment_set_kernels(struct dg_ten_moment *tm, int cdim)
   tm->eqn.vol_term = dg_ten_moment_vol;
   tm->eqn.surf_term = dg_ten_moment_surf;
   tm->eqn.face_flux_term = dg_ten_moment_face_flux;
+  tm->eqn.excision_face_flux_term = 0;
   for (int e = 0; e < 2 * GKYL_MAX_CDIM; ++e) {
     tm->eqn.boundary_face_flux_term[e] = 0;
   }

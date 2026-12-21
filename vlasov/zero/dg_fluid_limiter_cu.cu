@@ -21,6 +21,9 @@ gkyl_dg_fluid_limiter_phys_cu_kernel(
   for (unsigned long linc = threadIdx.x + blockIdx.x * blockDim.x; linc < ext_range.volume;
        linc += gridDim.x * blockDim.x) {
     gkyl_sub_range_inv_idx(&ext_range, linc, idx);
+    if (!up->excision_is_held && !gkyl_dg_array_mask_eval_idx_ker(up->mask, idx)) {
+      continue;
+    }
     long loc = gkyl_range_idx(&conf_range, idx);
     dg_fluid_limiter_phys_cell(
       up, loc, (const double *)gkyl_array_cfetch(fluid, loc),
@@ -53,6 +56,9 @@ gkyl_dg_fluid_limiter_positivity_cu_kernel(
   for (unsigned long linc = threadIdx.x + blockIdx.x * blockDim.x; linc < conf_range.volume;
        linc += gridDim.x * blockDim.x) {
     gkyl_sub_range_inv_idx(&conf_range, linc, idx);
+    if (!gkyl_dg_array_mask_eval_idx_ker(up->mask, idx)) {
+      continue;
+    }
     double *count_c = count ? (double *)gkyl_array_fetch(count, gkyl_range_idx(&conf_range, idx)) :
                               no_count;
     up->positivity(up, &conf_range, idx, fluid, count_c);
@@ -110,6 +116,9 @@ gkyl_dg_fluid_limiter_cu_dev_inew(const struct gkyl_dg_fluid_limiter_inp *inp)
 {
   struct gkyl_dg_fluid_limiter *up = (struct gkyl_dg_fluid_limiter *)gkyl_malloc(sizeof(*up));
   dg_fluid_limiter_set(up, inp);
+  struct gkyl_dg_array_mask_inp mask_inp = {GKYL_DG_ARRAY_MASK_NONE, true};
+  mask_inp.use_gpu = true;
+  up->mask = inp->mask ? gkyl_dg_array_mask_acquire(inp->mask) : gkyl_dg_array_mask_new(mask_inp);
   dg_fluid_limiter_to_dev(&up->geom);
   up->phys = 0;
   if (up->frame) {
@@ -140,6 +149,7 @@ gkyl_dg_fluid_limiter_cu_dev_inew(const struct gkyl_dg_fluid_limiter_inp *inp)
   }
   up_dev.wv_eqn = inp->wv_eqn->on_dev;
   up_dev.face = up->face->on_dev;
+  up_dev.mask = up->mask->on_dev;
   up_dev.geom = up->geom->on_dev;
   if (up->frame) {
     up_dev.frame = up->frame->on_dev;

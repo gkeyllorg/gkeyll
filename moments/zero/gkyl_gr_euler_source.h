@@ -1,6 +1,7 @@
 #pragma once
 
 #include <gkyl_array.h>
+#include <gkyl_evalf_def.h>
 #include <gkyl_gr_spacetime.h>
 #include <gkyl_range.h>
 #include <gkyl_rect_grid.h>
@@ -19,13 +20,17 @@ struct gkyl_gr_euler_source_inp {
   const struct gkyl_range *range_ext; // Range the arrays are indexed with.
   const struct gkyl_wv_eqn *equation; // GR Euler or ultra-relativistic GR Euler equation object.
   const struct gkyl_gr_spacetime *spacetime; // Spacetime, with a metric that does not depend on time.
+  // Mapping from the computational to the physical coordinates, which are those of the spacetime
+  // (NULL for none).
+  evalf_t mapc2p;
+  void *c2p_ctx; // Context of the mapping.
   const struct gkyl_array *mask; // Cells with a negative value are left as they are (may be 0).
 };
 
 /**
- * Create a new updater. The metric and its gradient are evaluated at the cell centres; the
- * gradient is that of the slab metric with the coordinates of the grid
- * (gkyl_gr_metric_point_slab).
+ * Create a new updater. The metric and its gradient are evaluated at the physical positions of
+ * the cell centres; the gradient is that of the slab metric with the physical coordinates of the
+ * dimensions of the grid (gkyl_gr_metric_point_slab).
  *
  * @param inp Input parameters.
  * @return New updater.

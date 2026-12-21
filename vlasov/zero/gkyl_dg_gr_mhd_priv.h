@@ -67,11 +67,10 @@ struct dg_gr_mhd {
   const struct gkyl_array *node_geom;
   const struct gkyl_array *vol_map;
   const struct gkyl_array *press_fac;
-  // Flux boundary condition of each edge ([d] lower, [d + cdim] upper), whether it is a wall, and
-  // the side of the boundary cell whose trace is the exterior state (as in struct dg_gr_euler).
+  // Flux boundary condition of each edge ([d] lower, [d + cdim] upper), and that of the surface of
+  // the excised cells.
   enum gkyl_dg_fluid_flux_bc bc[2 * GKYL_MAX_CDIM];
-  int ext_side[2 * GKYL_MAX_CDIM];
-  int is_wall[2 * GKYL_MAX_CDIM];
+  enum gkyl_dg_fluid_flux_bc excision_bc;
   int cdim; // Configuration-space dimensions.
   struct gkyl_range conf_range; // Configuration-space range.
   // Numerical fluxes on the lower faces of each cell (gkyl_dg_conf_flux_surf): for each
@@ -213,8 +212,9 @@ dg_gr_mhd_axis_face_flux(
   return 0.0;
 }
 
-// Flux of a face of a reflecting edge: a perfectly conducting wall at rest in the coordinates of
-// the spacetime. edge = -1 on a lower edge, +1 on an upper edge.
+// Flux of a face of a reflecting boundary: a perfectly conducting wall at rest in the coordinates
+// of the spacetime. edge = -1 when the boundary cell is the upper cell of the face (a lower edge,
+// or an excised cell below a live one), +1 when it is the lower one.
 GKYL_CU_D static double
 dg_gr_mhd_wall_face_flux(
   const struct gkyl_dg_eqn *eqn, int dir, int edge, const double *dx, const int *idx_face,
@@ -222,22 +222,20 @@ dg_gr_mhd_wall_face_flux(
 )
 {
   const struct dg_gr_mhd *gr_mhd = container_of(eqn, struct dg_gr_mhd, eqn);
-  int e = edge < 0 ? dir : dir + gr_mhd->cdim;
-  int ext_side = gr_mhd->ext_side[e];
   long loc_face = gkyl_dg_metric_records_skin_face_loc(edge, edge, loc_skin, loc_ghost);
-  long loc_ext = gkyl_dg_metric_records_skin_face_loc(edge, ext_side, loc_skin, loc_ghost);
   const struct gkyl_gr_face_frame *frame = dg_gr_mhd_face_frames(gr_mhd, dir, loc_face);
+  const struct gkyl_dg_map_face *map = dg_gr_mhd_face_map(gr_mhd, dir, loc_face);
   return gr_mhd->edge_flux_surf[dir](
-    &gr_mhd->par, dx, frame, dg_gr_mhd_face_map(gr_mhd, dir, loc_face), frame,
-    dg_gr_mhd_face_map(gr_mhd, dir, loc_ext), edge, ext_side, gr_mhd->is_wall[e], q_skin, flux
+    &gr_mhd->par, dx, frame, map, frame, map, edge, edge, 1, q_skin, flux
   );
 }
 
-// Riemann flux of a face of a copy edge: between the trace of the boundary cell and the exterior
-// state, its trace on its face on the side ext_side, with the momentum and the field taken along
-// the legs of the frames of the edge carried to that face (gkyl_gr_metric_point_carry_frame), so
-// that the edge repeats the components of the velocity and of the field in the orthonormal frame of
-// the coordinates. edge = -1 on a lower edge, +1 on an upper edge.
+// Riemann flux of a face of a copy boundary: between the trace of the boundary cell and the
+// exterior state, its trace on its opposite face, with the momentum and the field taken along the
+// legs of the frames of the boundary face carried to that face (gkyl_gr_metric_point_carry_frame),
+// so that the boundary repeats the components of the velocity and of the field in the orthonormal
+// frame of the coordinates. edge = -1 when the boundary cell is the upper cell of the face (a lower
+// edge, or an excised cell below a live one), +1 when it is the lower one.
 GKYL_CU_D static double
 dg_gr_mhd_copy_face_flux(
   const struct gkyl_dg_eqn *eqn, int dir, int edge, const double *dx, const int *idx_face,
@@ -245,10 +243,8 @@ dg_gr_mhd_copy_face_flux(
 )
 {
   const struct dg_gr_mhd *gr_mhd = container_of(eqn, struct dg_gr_mhd, eqn);
-  int e = edge < 0 ? dir : dir + gr_mhd->cdim;
-  int ext_side = gr_mhd->ext_side[e];
   long loc_face = gkyl_dg_metric_records_skin_face_loc(edge, edge, loc_skin, loc_ghost);
-  long loc_ext = gkyl_dg_metric_records_skin_face_loc(edge, ext_side, loc_skin, loc_ghost);
+  long loc_ext = gkyl_dg_metric_records_skin_face_loc(edge, -edge, loc_skin, loc_ghost);
   const struct gkyl_gr_face_frame *frame = dg_gr_mhd_face_frames(gr_mhd, dir, loc_face);
   const struct gkyl_gr_face_frame *frame_to = dg_gr_mhd_face_frames(gr_mhd, dir, loc_ext);
   struct gkyl_gr_face_frame frame_ext[DG_GR_MHD_MAX_SURF_NODES];
@@ -257,8 +253,24 @@ dg_gr_mhd_copy_face_flux(
   }
   return gr_mhd->edge_flux_surf[dir](
     &gr_mhd->par, dx, frame, dg_gr_mhd_face_map(gr_mhd, dir, loc_face), frame_ext,
-    dg_gr_mhd_face_map(gr_mhd, dir, loc_ext), edge, ext_side, gr_mhd->is_wall[e], q_skin, flux
+    dg_gr_mhd_face_map(gr_mhd, dir, loc_ext), edge, -edge, 0, q_skin, flux
   );
+}
+
+// Face-flux term of a flux boundary condition (0 for the interface flux with the ghost cell).
+GKYL_CU_D static boundary_face_flux_termf_t
+dg_gr_mhd_boundary_term(enum gkyl_dg_fluid_flux_bc bc)
+{
+  if (bc == GKYL_DG_FLUID_FLUX_BC_AXIS) {
+    return dg_gr_mhd_axis_face_flux;
+  }
+  if (bc == GKYL_DG_FLUID_FLUX_BC_COPY) {
+    return dg_gr_mhd_copy_face_flux;
+  }
+  if (bc == GKYL_DG_FLUID_FLUX_BC_REFLECT) {
+    return dg_gr_mhd_wall_face_flux;
+  }
+  return 0;
 }
 
 // Set the kernels and the terms of the equation object for its cdim and flux boundary conditions.
@@ -278,18 +290,14 @@ dg_gr_mhd_set_kernels(struct dg_gr_mhd *gr_mhd)
     gr_mhd->edge_flux_surf[d] = dg_gr_mhd_edge_flux_surf_kernels[d].kernels[cdim - 1];
   }
   gr_mhd->eqn.face_flux_term = dg_gr_mhd_face_flux;
+  // The faces of each edge with a flux boundary condition, and those of the surface of the excised
+  // cells, take the face-flux term of the condition.
+  gr_mhd->eqn.excision_face_flux_term = dg_gr_mhd_boundary_term(gr_mhd->excision_bc);
   for (int e = 0; e < 2 * GKYL_MAX_CDIM; ++e) {
     gr_mhd->eqn.boundary_face_flux_term[e] = 0;
   }
   for (int e = 0; e < 2 * cdim; ++e) {
-    enum gkyl_dg_fluid_flux_bc bc = gr_mhd->bc[e];
-    if (bc == GKYL_DG_FLUID_FLUX_BC_AXIS) {
-      gr_mhd->eqn.boundary_face_flux_term[e] = dg_gr_mhd_axis_face_flux;
-    } else if (bc == GKYL_DG_FLUID_FLUX_BC_COPY) {
-      gr_mhd->eqn.boundary_face_flux_term[e] = dg_gr_mhd_copy_face_flux;
-    } else if (bc == GKYL_DG_FLUID_FLUX_BC_REFLECT) {
-      gr_mhd->eqn.boundary_face_flux_term[e] = dg_gr_mhd_wall_face_flux;
-    }
+    gr_mhd->eqn.boundary_face_flux_term[e] = dg_gr_mhd_boundary_term(gr_mhd->bc[e]);
   }
   gr_mhd->eqn.vol_term = dg_gr_mhd_vol;
   gr_mhd->eqn.surf_term = dg_gr_mhd_surf;

@@ -31,6 +31,8 @@ GKYL_CU_D static const mhd_vars_nodal_t mhd_vars_to_modal_kernels[3] = {
 struct gkyl_dg_calc_mhd_vars {
   bool is_sr; // Special relativistic MHD (otherwise Newtonian).
   double gas_gamma; // Adiabatic index (Newtonian).
+  // Reciprocals of the permeability of free space and of its square root (Newtonian; 1 in SR).
+  double rmu0, rsqrt_mu0;
   struct sr_euler_eos eos; // Equation of state (SR), with its tables where the object lives.
   int num_nodes; // Interior Gauss-Legendre nodes of a cell (2^cdim).
   mhd_vars_nodal_t to_nodal; // Expansion to node values.
@@ -67,6 +69,7 @@ mhd_vars_max_speed_cell(const struct gkyl_dg_calc_mhd_vars *up, const double *fl
       gkyl_sr_mhd_frame_prim(&up->eos, q, &p);
       smax = fmax(smax, gkyl_sr_mhd_frame_speed_bound(&p));
     } else {
+      gkyl_mhd_frame_scale_field(up->rsqrt_mu0, q, q);
       double rho = q[0];
       double u2 = (q[1] * q[1] + q[2] * q[2] + q[3] * q[3]) / (rho * rho);
       double b2 = (q[5] * q[5] + q[6] * q[6] + q[7] * q[7]) / rho;
@@ -93,8 +96,9 @@ mhd_vars_glm_source_cell(
     double psi_n[DG_CALC_MHD_VARS_MAX_NODES], src_n[DG_CALC_MHD_VARS_MAX_NODES];
     double src[DG_CALC_MHD_VARS_MAX_NODES];
     up->to_nodal(psi, psi_n);
+    // The energy holds psi^2/(2 mu_0).
     for (int n = 0; n < nn; ++n) {
-      src_n[n] = rate * psi_n[n] * psi_n[n];
+      src_n[n] = rate * psi_n[n] * psi_n[n] * up->rmu0;
     }
     up->to_modal(src_n, src);
     for (int k = 0; k < nn; ++k) {
@@ -126,6 +130,7 @@ mhd_vars_prim_out_cell(
       }
       vnodal[4 * nn + n] = p.rho * p.theta;
     } else {
+      gkyl_mhd_frame_scale_field(up->rsqrt_mu0, q, q);
       vnodal[n] = q[0];
       for (int i = 0; i < 3; ++i) {
         vnodal[(1 + i) * nn + n] = q[1 + i] / q[0];
@@ -147,6 +152,8 @@ dg_calc_mhd_vars_set(struct gkyl_dg_calc_mhd_vars *up, const struct gkyl_dg_calc
   assert(inp->cbasis->poly_order == 1);
   up->is_sr = wv->type == GKYL_EQN_SR_MHD;
   up->gas_gamma = up->is_sr ? 0.0 : gkyl_wv_mhd_gas_gamma(wv);
+  up->rmu0 = up->is_sr ? 1.0 : 1.0 / gkyl_wv_mhd_mu0(wv);
+  up->rsqrt_mu0 = sqrt(up->rmu0);
   memset(&up->eos, 0, sizeof(up->eos));
   if (up->is_sr) {
     up->eos = container_of(wv, struct wv_sr_mhd, eqn)->eos;

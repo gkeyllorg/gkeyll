@@ -22,9 +22,7 @@ return {
          "rt_gr_kh_2d",
          "rt_10m_ot_nn_closure",
          "rt_10m_burch",
-         "rt_gr_wald_magnetosphere_spinning_neutronstar",
          "rt_iso_euler_mixture_shock_bubble",
-         "rt_gr_wald_magnetosphere_static_neutronstar",
       },
       gpu = {
       },

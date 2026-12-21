@@ -528,8 +528,9 @@ static struct luaL_Reg eqn_sr_euler_ctor[] = {
 /* MHD Equations */
 /* ************* */
 
-// MHD.new { gasGamma = 1.4, rpType = G0.MHDRP.HLLD, divergenceConstraint = G0.DivB.GLM,
+// MHD.new { gasGamma = 1.4, mu0 = 1.0, rpType = G0.MHDRP.HLLD, divergenceConstraint = G0.DivB.GLM,
 //           glmCh = 0.0, glmAlpha = 0.4 }
+// mu0 is the permeability of free space (SI units: the magnetic pressure is |B|^2/(2 mu0)).
 // rpType is one of G0.MHDRP.HLLD (default, as HLLC for the DG Euler fluid), .Roe, .HLL or .Lax: the Riemann solver of the numerical flux of
 // the DG MHD fluid (polynomial order 1), state [rho, rho u_x, rho u_y, rho u_z, E, B_x, B_y, B_z,
 // psi]. divergenceConstraint is G0.DivB.GLM or G0.DivB.None (the eight-wave scheme is a
@@ -539,6 +540,7 @@ static int
 eqn_mhd_lw_new(lua_State *L)
 {
   double gas_gamma = glua_tbl_get_number(L, "gasGamma", 1.4);
+  double mu0 = glua_tbl_get_number(L, "mu0", 1.0);
   enum gkyl_wv_mhd_rp rp_type = glua_tbl_get_integer(L, "rpType", WV_MHD_RP_HLLD);
   enum gkyl_wv_mhd_div_constraint divb =
     glua_tbl_get_integer(L, "divergenceConstraint", GKYL_MHD_DIVB_GLM);
@@ -550,6 +552,9 @@ eqn_mhd_lw_new(lua_State *L)
       L, "MHD: \"rpType\" must be G0.MHDRP.Roe, G0.MHDRP.HLLD, G0.MHDRP.HLL or G0.MHDRP.Lax!"
     );
   }
+  if (!(mu0 > 0.0)) {
+    return luaL_error(L, "MHD: \"mu0\" must be positive!");
+  }
   if (divb != GKYL_MHD_DIVB_GLM && divb != GKYL_MHD_DIVB_NONE) {
     return luaL_error(L, "MHD: \"divergenceConstraint\" must be G0.DivB.GLM or G0.DivB.None!");
   }
@@ -560,6 +565,7 @@ eqn_mhd_lw_new(lua_State *L)
   mhd_lw->magic = VLASOV_EQN_DEFAULT;
   mhd_lw->eqn = gkyl_wv_mhd_inew(&(struct gkyl_wv_mhd_inp){
     .gas_gamma = gas_gamma,
+    .mu0 = mu0,
     .rp_type = rp_type,
     .divergence_constraint = divb,
     .glm_ch = glm_ch,
@@ -2283,6 +2289,7 @@ vlasov_fluid_species_lw_new(lua_State *L)
   vm_lw_get_species_bcs(L, "FluidSpecies", "bcy", &vm_fluid_species.bcy);
 
   vm_lw_get_species_bcs(L, "FluidSpecies", "bcz", &vm_fluid_species.bcz);
+  vm_fluid_species.bc_excision = glua_tbl_get_integer(L, "bcExcision", GKYL_SPECIES_BC_UNSET);
 
   struct vlasov_fluid_species_lw *vmfs_lw = lua_newuserdata(L, sizeof(*vmfs_lw));
   vmfs_lw->magic = VLASOV_FLUID_SPECIES_DEFAULT;
@@ -2930,6 +2937,7 @@ vlasov_field_lw_new(lua_State *L)
   vm_lw_get_field_bcs(L, "bcy", &vm_field.bcy);
 
   vm_lw_get_field_bcs(L, "bcz", &vm_field.bcz);
+  vm_field.bc_excision = glua_tbl_get_integer(L, "bcExcision", GKYL_FIELD_BC_UNSET);
 
   with_lua_tbl_tbl(L, "poissonBcs")
   {
@@ -4146,9 +4154,6 @@ vm_app_new(lua_State *L)
 
   // Spacetime of the app.
   gkyl_lw_get_spacetime(L, &vm.spacetime);
-  if (vm.spacetime.use_excision) {
-    return luaL_error(L, "Spacetime: the Vlasov app takes no excision (\"excision\")!");
-  }
 
   vm.cfl_frac = glua_tbl_get_number(L, "cflFrac", 0.95);
   vm.poly_order = glua_tbl_get_integer(L, "polyOrder", 1);

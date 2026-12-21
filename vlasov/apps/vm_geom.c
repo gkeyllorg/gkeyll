@@ -176,6 +176,8 @@ vm_dg_maxwell_geom_new(struct gkyl_vm *vm_app_inp, struct gkyl_vlasov_app *app, 
       .polyorder = vm_app_inp->poly_order,
       .eval = lapse_func,
       .ctx = ctx,
+      .mask = vmg->excision_geom_mask,
+      .ctx_excised = &vmg->chart_ctx_excised,
       // Sample the GR geometry at physical conf coordinates on mapped meshes.
       .c2p_func = vm_pos_c2p,
       .c2p_func_ctx = app->pos_map,
@@ -199,6 +201,8 @@ vm_dg_maxwell_geom_new(struct gkyl_vm *vm_app_inp, struct gkyl_vlasov_app *app, 
       .polyorder = vm_app_inp->poly_order,
       .eval = shift_func,
       .ctx = ctx,
+      .mask = vmg->excision_geom_mask,
+      .ctx_excised = &vmg->chart_ctx_excised,
       // Sample the GR geometry at physical conf coordinates on mapped meshes.
       .c2p_func = vm_pos_c2p,
       .c2p_func_ctx = app->pos_map,
@@ -222,6 +226,8 @@ vm_dg_maxwell_geom_new(struct gkyl_vm *vm_app_inp, struct gkyl_vlasov_app *app, 
       .polyorder = vm_app_inp->poly_order,
       .eval = geom_factor_con_func,
       .ctx = ctx,
+      .mask = vmg->excision_geom_mask,
+      .ctx_excised = &vmg->chart_ctx_excised,
       // Sample the GR geometry at physical conf coordinates on mapped meshes.
       .c2p_func = vm_pos_c2p,
       .c2p_func_ctx = app->pos_map,
@@ -249,6 +255,8 @@ vm_dg_maxwell_geom_new(struct gkyl_vm *vm_app_inp, struct gkyl_vlasov_app *app, 
       .polyorder = vm_app_inp->poly_order,
       .eval = h_ij_func,
       .ctx = ctx,
+      .mask = vmg->excision_geom_mask,
+      .ctx_excised = &vmg->chart_ctx_excised,
       // Sample the GR geometry at physical conf coordinates on mapped meshes.
       .c2p_func = vm_pos_c2p,
       .c2p_func_ctx = app->pos_map,
@@ -274,6 +282,8 @@ vm_dg_maxwell_geom_new(struct gkyl_vm *vm_app_inp, struct gkyl_vlasov_app *app, 
       .polyorder = vm_app_inp->poly_order,
       .eval = h_ij_inv_func,
       .ctx = ctx,
+      .mask = vmg->excision_geom_mask,
+      .ctx_excised = &vmg->chart_ctx_excised,
       // Sample the GR geometry at physical conf coordinates on mapped meshes.
       .c2p_func = vm_pos_c2p,
       .c2p_func_ctx = app->pos_map,
@@ -299,6 +309,8 @@ vm_dg_maxwell_geom_new(struct gkyl_vm *vm_app_inp, struct gkyl_vlasov_app *app, 
       .polyorder = vm_app_inp->poly_order,
       .eval = det_h_func,
       .ctx = ctx,
+      .mask = vmg->excision_geom_mask,
+      .ctx_excised = &vmg->chart_ctx_excised,
       // Sample the GR geometry at physical conf coordinates on mapped meshes.
       .c2p_func = vm_pos_c2p,
       .c2p_func_ctx = app->pos_map,
@@ -425,13 +437,14 @@ vm_geom_init(struct gkyl_vm *vm_app_inp, struct gkyl_vlasov_app *app, struct vm_
   // kinetic block carries a model_id, so scan the kinetic species and require at
   // least one.
   int num_kinetic = 0;
-  bool all_triad = true;
+  bool all_triad = true, has_triad_gr = false;
   for (int i = 0; i < vm_app_inp->num_species; ++i) {
     if (vm_app_inp->species[i].type == GKYL_SPECIES_FLUID) {
       continue;
     }
     enum gkyl_model_id model_id = vm_app_inp->species[i].kinetic.model_id;
     all_triad = all_triad && (model_id == GKYL_MODEL_TRIAD || model_id == GKYL_MODEL_TRIAD_GR);
+    has_triad_gr = has_triad_gr || model_id == GKYL_MODEL_TRIAD_GR;
     num_kinetic += 1;
   }
   // GR fields couple only to triad species: any other kinetic species would neither
@@ -446,6 +459,12 @@ vm_geom_init(struct gkyl_vm *vm_app_inp, struct gkyl_vlasov_app *app, struct vm_
   // Gauss-Legendre nodes of polynomial order 1.
   if (vmg->has_gr_em_triad_coupling && app->poly_order != 1) {
     gkyl_exit("vm_geom: GR-Maxwell fields coupled to kinetic species need polyOrder = 1.");
+  }
+  // Deferred, not fundamental: the buffer of the force factors of the velocity-space fluxes is
+  // sized for the coupling of the triad model of a spacetime in one and two dimensions.
+  if (vmg->has_gr_em_triad_coupling && app->cdim == 3 && has_triad_gr) {
+    gkyl_exit("vm_geom: GR-Maxwell fields couple to GKYL_MODEL_TRIAD_GR kinetic species in 1x "
+              "and 2x.");
   }
   // Metric of the GR geometry at a physical position: that of the spacetime of the app in its
   // chart (flat space without a spacetime).
@@ -476,6 +495,8 @@ vm_geom_init(struct gkyl_vm *vm_app_inp, struct gkyl_vlasov_app *app, struct vm_
     vmg->metric_ctx = &vmg->chart_ctx;
   }
 
+  vm_excision_init(vm_app_inp, app, vmg);
+
   // If the fields are included, and are GR, then build the gr maxwell geometry
   if (vmg->has_gr_fields) {
     vm_dg_maxwell_geom_new(vm_app_inp, app, vmg);
@@ -485,6 +506,7 @@ vm_geom_init(struct gkyl_vm *vm_app_inp, struct gkyl_vlasov_app *app, struct vm_
 void
 vm_geom_release(const gkyl_vlasov_app *app, const struct vm_geom *vmg)
 {
+  vm_excision_release(vmg);
   // Release all variables associated with vm geom for dg-gr-maxwells
   if (vmg->has_gr_fields) {
     gkyl_surf_and_vol_node_arrays_release(vmg->lapse);

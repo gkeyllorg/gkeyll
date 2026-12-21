@@ -194,6 +194,7 @@ struct vm_field {
 
       // boundary conditions on lower/upper edges in each direction
       enum gkyl_field_bc_type lower_bc[3], upper_bc[3];
+      enum gkyl_field_bc_type excision_bc; // That of the surface of the excised cells.
       // Pointers to updaters that apply BC.
       struct gkyl_bc_basic *bc_lo[3];
       struct gkyl_bc_basic *bc_up[3];

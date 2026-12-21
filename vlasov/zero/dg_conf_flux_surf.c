@@ -38,13 +38,25 @@ gkyl_dg_conf_flux_surf_num_comp(const struct gkyl_basis *conf_basis, int num_equ
 }
 
 gkyl_dg_conf_flux_surf *
-gkyl_dg_conf_flux_surf_new(
-  const struct gkyl_rect_grid *conf_grid, const struct gkyl_dg_eqn *equation, bool use_gpu
-)
+gkyl_dg_conf_flux_surf_inew(const struct gkyl_dg_conf_flux_surf_inp *inp)
 {
+  const struct gkyl_rect_grid *conf_grid = inp->conf_grid;
+  const struct gkyl_dg_eqn *equation = inp->equation;
+  // Without a mask every cell is live: a mask of no type, true everywhere.
+  struct gkyl_dg_array_mask *mask = inp->mask ?
+                                      gkyl_dg_array_mask_acquire(inp->mask) :
+                                      gkyl_dg_array_mask_new((struct gkyl_dg_array_mask_inp){
+                                        .type = GKYL_DG_ARRAY_MASK_NONE,
+                                        .default_value = true,
+                                        .use_gpu = inp->use_gpu,
+                                      });
 #ifdef GKYL_HAVE_CUDA
-  if (use_gpu) {
-    return gkyl_dg_conf_flux_surf_cu_dev_new(conf_grid, equation);
+  if (inp->use_gpu) {
+    struct gkyl_dg_conf_flux_surf_inp inp_dev = *inp;
+    inp_dev.mask = mask;
+    struct gkyl_dg_conf_flux_surf *up_dev = gkyl_dg_conf_flux_surf_cu_dev_inew(&inp_dev);
+    gkyl_dg_array_mask_release(mask);
+    return up_dev;
   }
 #endif
   struct gkyl_dg_conf_flux_surf *up = gkyl_malloc(sizeof(*up));
@@ -55,6 +67,7 @@ gkyl_dg_conf_flux_surf_new(
   }
   assert(equation->face_flux_term);
   up->equation = gkyl_dg_eqn_acquire(equation);
+  up->mask = mask;
 
   up->use_gpu = false;
   up->flags = 0;
@@ -62,6 +75,18 @@ gkyl_dg_conf_flux_surf_new(
   up->on_dev = up; // self-reference on host
 
   return up;
+}
+
+gkyl_dg_conf_flux_surf *
+gkyl_dg_conf_flux_surf_new(
+  const struct gkyl_rect_grid *conf_grid, const struct gkyl_dg_eqn *equation, bool use_gpu
+)
+{
+  return gkyl_dg_conf_flux_surf_inew(&(struct gkyl_dg_conf_flux_surf_inp){
+    .conf_grid = conf_grid,
+    .equation = equation,
+    .use_gpu = use_gpu,
+  });
 }
 
 void
@@ -85,7 +110,7 @@ gkyl_dg_conf_flux_surf_advance(
     unit[dir] = 1;
     offset_up[dir] = gkyl_range_offset(conf_range, unit);
   }
-  int idx_r[GKYL_MAX_DIM];
+  int idx_l[GKYL_MAX_DIM], idx_r[GKYL_MAX_DIM];
   struct gkyl_range_iter iter;
   gkyl_range_iter_init(&iter, conf_range);
 
@@ -94,6 +119,7 @@ gkyl_dg_conf_flux_surf_advance(
     const double *q_c = gkyl_array_cfetch(q, loc);
     double *rate_c = gkyl_array_fetch(rate_surf, loc);
     double *flux_c = gkyl_array_fetch(conf_flux_surf, loc);
+    bool is_live_c = gkyl_dg_array_mask_eval_idx_ker(up->mask, iter.idx);
 
     for (int dir = 0; dir < cdim; ++dir) {
       // Each cell owns the flux and the CFL rate of its lower face in each direction: the
@@ -101,13 +127,17 @@ gkyl_dg_conf_flux_surf_advance(
       // of the flux boundary condition of the lower edge.
       long loc_l = loc - offset_up[dir];
       if (eqn->boundary_face_flux_term[dir] && iter.idx[dir] == conf_range->lower[dir]) {
-        rate_c[dir] = eqn->boundary_face_flux_term[dir](
-          eqn, dir, -1, up->dx, iter.idx, loc, loc_l, q_c, &flux_c[dir * num_face_flux]
+        rate_c[dir] = dg_conf_flux_surf_edge_face(
+          up, dir, -1, iter.idx, loc, loc_l, is_live_c, q_c, &flux_c[dir * num_face_flux]
         );
       } else {
+        gkyl_copy_int_arr(cdim, iter.idx, idx_l);
+        idx_l[dir] = idx_l[dir] - 1;
+        bool is_live_l = gkyl_dg_array_mask_eval_idx_ker(up->mask, idx_l);
         const double *q_l = gkyl_array_cfetch(q, loc_l);
-        rate_c[dir] = eqn->face_flux_term(
-          eqn, dir, up->dx, iter.idx, loc_l, loc, q_l, q_c, &flux_c[dir * num_face_flux]
+        rate_c[dir] = dg_conf_flux_surf_face(
+          up, dir, iter.idx, loc_l, loc, is_live_l, is_live_c, q_l, q_c,
+          &flux_c[dir * num_face_flux]
         );
       }
 
@@ -120,23 +150,27 @@ gkyl_dg_conf_flux_surf_advance(
         double *rate_r = gkyl_array_fetch(rate_surf, loc_r);
         double *flux_r = gkyl_array_fetch(conf_flux_surf, loc_r);
         if (eqn->boundary_face_flux_term[dir + cdim]) {
-          rate_r[dir] = eqn->boundary_face_flux_term[dir + cdim](
-            eqn, dir, 1, up->dx, idx_r, loc, loc_r, q_c, &flux_r[dir * num_face_flux]
+          rate_r[dir] = dg_conf_flux_surf_edge_face(
+            up, dir, 1, idx_r, loc, loc_r, is_live_c, q_c, &flux_r[dir * num_face_flux]
           );
         } else {
+          bool is_live_r = gkyl_dg_array_mask_eval_idx_ker(up->mask, idx_r);
           const double *q_r = gkyl_array_cfetch(q, loc_r);
-          rate_r[dir] = eqn->face_flux_term(
-            eqn, dir, up->dx, idx_r, loc, loc_r, q_c, q_r, &flux_r[dir * num_face_flux]
+          rate_r[dir] = dg_conf_flux_surf_face(
+            up, dir, idx_r, loc, loc_r, is_live_c, is_live_r, q_c, q_r, &flux_r[dir * num_face_flux]
           );
         }
       }
     }
   }
 
-  // A cell takes, in each direction, the larger of the rates of its two faces (its own lower
-  // face and that of its upper neighbor); the rates of the directions add.
+  // A live cell takes, in each direction, the larger of the rates of its two faces (its own
+  // lower face and that of its upper neighbor); the rates of the directions add.
   gkyl_range_iter_init(&iter, conf_range);
   while (gkyl_range_iter_next(&iter)) {
+    if (!gkyl_dg_array_mask_eval_idx_ker(up->mask, iter.idx)) {
+      continue;
+    }
     long loc = gkyl_range_idx(conf_range, iter.idx);
     const double *rate_lo = gkyl_array_cfetch(rate_surf, loc);
     double *cflrate_c = gkyl_array_fetch(cflrate, loc);
@@ -151,6 +185,7 @@ void
 gkyl_dg_conf_flux_surf_release(struct gkyl_dg_conf_flux_surf *up)
 {
   gkyl_dg_eqn_release(up->equation);
+  gkyl_dg_array_mask_release(up->mask);
   if (GKYL_IS_CU_ALLOC(up->flags)) {
     gkyl_cu_free(up->on_dev);
   }
@@ -160,9 +195,7 @@ gkyl_dg_conf_flux_surf_release(struct gkyl_dg_conf_flux_surf *up)
 #ifndef GKYL_HAVE_CUDA
 
 struct gkyl_dg_conf_flux_surf *
-gkyl_dg_conf_flux_surf_cu_dev_new(
-  const struct gkyl_rect_grid *conf_grid, const struct gkyl_dg_eqn *equation
-)
+gkyl_dg_conf_flux_surf_cu_dev_inew(const struct gkyl_dg_conf_flux_surf_inp *inp)
 {
   assert(false);
   return 0;

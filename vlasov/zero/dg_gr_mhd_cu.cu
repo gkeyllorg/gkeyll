@@ -31,6 +31,7 @@ gkyl_dg_gr_mhd_cu_dev_inew(const struct gkyl_dg_gr_mhd_inp *inp)
   gr_mhd->eqn.vol_term = 0;
   gr_mhd->eqn.surf_term = 0;
   gr_mhd->eqn.face_flux_term = 0;
+  gr_mhd->eqn.excision_face_flux_term = 0;
   for (int e = 0; e < 2 * GKYL_MAX_CDIM; ++e) {
     gr_mhd->eqn.boundary_face_flux_term[e] = 0;
   }

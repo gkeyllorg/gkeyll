@@ -15,7 +15,7 @@ wv_gr_ultra_rel_euler_set_cu_dev_ptrs(
 )
 {
   gr_ultra_rel_euler_set_funcs(
-    &gr_ultra_rel_euler->sr.eqn, rp_type, gr_ultra_rel_euler->excision_is_wall
+    &gr_ultra_rel_euler->sr.eqn, rp_type, gr_ultra_rel_euler->excision_bc
   );
 }
 

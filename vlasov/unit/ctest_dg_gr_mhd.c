@@ -12,7 +12,9 @@
 // for the GLM waves) no field through. The characteristic limiter with the identity metric is that
 // of the special relativistic object; on the Kerr spacetime it keeps a state linear in the
 // coordinates after the division by sqrt(gamma) (with the field along the legs of the frames of
-// the nodes) and the cell averages.
+// the nodes) and the cell averages. With excised cells, their surface takes the flux of an edge with
+// the same condition, they take no damping of psi and no part in the speed c_h, and the limiter
+// takes for them the state of that condition (at a wall with the normal field reversed too).
 #include <acutest.h>
 
 #include <float.h>
@@ -22,6 +24,8 @@
 #include <gkyl_array.h>
 #include <gkyl_array_ops.h>
 #include <gkyl_basis.h>
+#include <gkyl_dg_array_mask.h>
+#include <gkyl_dg_calc_gr_fluid_vars.h>
 #include <gkyl_dg_calc_gr_fluid_vars_priv.h>
 #include <gkyl_dg_conf_flux_surf.h>
 #include <gkyl_dg_fluid_limiter.h>
@@ -1180,6 +1184,221 @@ test_curved_limiter(int cdim)
   gr_mhd_test_release(&et);
 }
 
+// The faces of the surface of the excised cells take the face-flux term of an edge with the same
+// flux boundary condition, and none where the excised cells hold a state.
+static void
+test_excision_terms(void)
+{
+  enum gkyl_dg_fluid_flux_bc bcs[3] = {
+    GKYL_DG_FLUID_FLUX_BC_NONE, GKYL_DG_FLUID_FLUX_BC_COPY, GKYL_DG_FLUID_FLUX_BC_REFLECT
+  };
+  struct gr_mhd_test et = gr_mhd_test_new(2, 0, true);
+  // The object of the other tests has no condition there: the interface flux with a held state.
+  TEST_CHECK(et.eqn->excision_face_flux_term == 0);
+  TEST_CHECK(et.eqn_flat->excision_face_flux_term == 0);
+  for (int b = 0; b < 3; ++b) {
+    struct gkyl_dg_gr_mhd_inp inp = {
+      .cbasis = &et.basis,
+      .conf_range = &et.local_ext,
+      .wv_eqn = et.wv,
+      .records = et.records,
+      .conf_flux_surf = et.conf_flux_surf,
+      .excision_bc = bcs[b],
+    };
+    // The lower edge of the second direction has the condition of the excised cells.
+    inp.bc[1] = bcs[b];
+    struct gkyl_dg_eqn *eqn = gkyl_dg_gr_mhd_inew(&inp);
+    TEST_CHECK(eqn->excision_face_flux_term == eqn->boundary_face_flux_term[1]);
+    TEST_CHECK((eqn->excision_face_flux_term == 0) == (bcs[b] == GKYL_DG_FLUID_FLUX_BC_NONE));
+    TEST_CHECK(eqn->boundary_face_flux_term[0] == 0);
+    gkyl_dg_eqn_release(eqn);
+  }
+  gr_mhd_test_release(&et);
+}
+
+// First index of the slab of excised cells of the tests with a mask.
+#define EXCISED_IDX 3
+
+// Mask of the extended range that is false in the cells with first index EXCISED_IDX.
+static struct gkyl_dg_array_mask *
+excision_mask_new(const struct gr_mhd_test *et)
+{
+  struct gkyl_array *live = gkyl_array_new(GKYL_DOUBLE, 1, et->local_ext.volume);
+  struct gkyl_range_iter iter;
+  gkyl_range_iter_init(&iter, &et->local_ext);
+  while (gkyl_range_iter_next(&iter)) {
+    double *l = gkyl_array_fetch(live, gkyl_range_idx(&et->local_ext, iter.idx));
+    l[0] = iter.idx[0] == EXCISED_IDX ? 0.0 : 1.0;
+  }
+  struct gkyl_dg_array_mask *mask = gkyl_dg_array_mask_new((struct gkyl_dg_array_mask_inp){
+    .type = GKYL_DG_ARRAY_MASK_C0_GREATER,
+    .threshold = 0.25,
+    .conf_rng = &et->local_ext,
+    .conf_rng_ext = &et->local_ext,
+  });
+  gkyl_dg_array_mask_advance(mask, live);
+  gkyl_array_release(live);
+  return mask;
+}
+
+// Fluid variables with excised cells on the Kerr spacetime: an excised cell that holds a state gets
+// no damping of psi and the speed 0, and every other cell what it gets without a mask.
+static void
+test_excision_vars(void)
+{
+  for (int cdim = 1; cdim <= 3; ++cdim) {
+    struct gr_mhd_test et = gr_mhd_test_new(cdim, 0, true);
+    struct gkyl_dg_array_mask *mask = excision_mask_new(&et);
+    struct gkyl_dg_calc_gr_fluid_vars *vars[2];
+    struct gkyl_array *rhs[2], *speed[2];
+    int ncomp = NUM_EQ * et.basis.num_basis;
+    struct gkyl_array *fluid = gkyl_array_new(GKYL_DOUBLE, ncomp, et.local_ext.volume);
+    uint64_t st = 3 + cdim;
+    random_fill(&et, 0.05, &st, fluid);
+    for (int k = 0; k < 2; ++k) {
+      vars[k] = gkyl_dg_calc_gr_fluid_vars_inew(&(struct gkyl_dg_calc_gr_fluid_vars_inp){
+        .wv_eqn = et.wv,
+        .cbasis = &et.basis,
+        .records = et.records,
+        .mask = k == 0 ? 0 : mask,
+      });
+      rhs[k] = gkyl_array_new(GKYL_DOUBLE, ncomp, et.local_ext.volume);
+      speed[k] = gkyl_array_new(GKYL_DOUBLE, 1, et.local_ext.volume);
+      gkyl_array_clear(rhs[k], 0.0);
+      gkyl_array_clear(speed[k], 9.0);
+      gkyl_dg_calc_gr_fluid_vars_glm_source(vars[k], &et.local, 0.7, fluid, rhs[k]);
+      gkyl_dg_calc_gr_fluid_vars_max_speed(vars[k], &et.local, fluid, speed[k]);
+    }
+    int num_excised = 0;
+    double damp = 0.0;
+    struct gkyl_range_iter iter;
+    gkyl_range_iter_init(&iter, &et.local);
+    while (gkyl_range_iter_next(&iter)) {
+      long loc = gkyl_range_idx(&et.local_ext, iter.idx);
+      const double *r0 = gkyl_array_cfetch(rhs[0], loc), *r1 = gkyl_array_cfetch(rhs[1], loc);
+      const double *s0 = gkyl_array_cfetch(speed[0], loc), *s1 = gkyl_array_cfetch(speed[1], loc);
+      bool is_excised = iter.idx[0] == EXCISED_IDX;
+      num_excised += is_excised;
+      TEST_CHECK(s0[0] > 0.0 && s0[0] <= 1.0);
+      TEST_CHECK(s1[0] == (is_excised ? 0.0 : s0[0]));
+      for (int i = 0; i < ncomp; ++i) {
+        TEST_CHECK(r1[i] == (is_excised ? 0.0 : r0[i]));
+        damp = fmax(damp, is_excised ? fabs(r0[i]) : 0.0);
+      }
+    }
+    // Without the mask the damping acts in those cells.
+    TEST_CHECK(num_excised > 0 && damp > 0.0);
+    for (int k = 0; k < 2; ++k) {
+      gkyl_dg_calc_gr_fluid_vars_release(vars[k]);
+      gkyl_array_release(rhs[k]);
+      gkyl_array_release(speed[k]);
+    }
+    gkyl_array_release(fluid);
+    gkyl_dg_array_mask_release(mask);
+    gr_mhd_test_release(&et);
+  }
+}
+
+// Slope limiter with excised cells, with the identity metric: an excised cell is left as it is, and
+// its live neighbor gets what it gets without a mask when the excised cell holds the averages that
+// stand for it: with a copy the averages of the neighbor extrapolated from its other neighbor, at a
+// wall those of the neighbor with the normal momentum and the normal field reversed. An excised
+// cell that holds a state (no condition) stands for itself. The other cells do not change.
+static void
+test_excision_limiter(void)
+{
+  enum gkyl_dg_fluid_flux_bc bcs[3] = {
+    GKYL_DG_FLUID_FLUX_BC_COPY, GKYL_DG_FLUID_FLUX_BC_REFLECT, GKYL_DG_FLUID_FLUX_BC_NONE
+  };
+  for (int c = 0; c < 9; ++c) {
+    int cdim = 1 + c % 3;
+    enum gkyl_dg_fluid_flux_bc bc = bcs[c / 3];
+    struct gr_mhd_test et = gr_mhd_test_new(cdim, 0, false);
+    int nb = et.basis.num_basis, ncomp = NUM_EQ * nb;
+    struct gkyl_dg_array_mask *mask = excision_mask_new(&et);
+    struct gkyl_dg_fluid_limiter *limiter =
+      gkyl_dg_fluid_limiter_inew(&(struct gkyl_dg_fluid_limiter_inp){
+        .wv_eqn = et.wv,
+        .cbasis = &et.basis,
+        .range = &et.local_ext,
+        .records = et.records,
+        .mask = mask,
+        .excision_bc = bc,
+      });
+    struct gkyl_array *fluid0 = gkyl_array_new(GKYL_DOUBLE, ncomp, et.local_ext.volume);
+    struct gkyl_array *fluid = gkyl_array_new(GKYL_DOUBLE, ncomp, et.local_ext.volume);
+    struct gkyl_array *ref[2]; // Without a mask, the cells that stand for the lower/upper neighbor.
+    uint64_t st = 21 + c;
+    random_fill(&et, 0.1, &st, fluid0);
+    gkyl_array_copy(fluid, fluid0);
+    for (int side = 0; side < 2; ++side) {
+      ref[side] = gkyl_array_new(GKYL_DOUBLE, ncomp, et.local_ext.volume);
+      gkyl_array_copy(ref[side], fluid0);
+      struct gkyl_range_iter iter;
+      gkyl_range_iter_init(&iter, &et.local_ext);
+      while (gkyl_range_iter_next(&iter)) {
+        if (iter.idx[0] != EXCISED_IDX || bc == GKYL_DG_FLUID_FLUX_BC_NONE) {
+          continue;
+        }
+        int idx_c[GKYL_MAX_DIM], idx_o[GKYL_MAX_DIM], step = side == 0 ? -1 : 1;
+        gkyl_copy_int_arr(cdim, iter.idx, idx_c);
+        gkyl_copy_int_arr(cdim, iter.idx, idx_o);
+        idx_c[0] += step;
+        idx_o[0] += 2 * step;
+        if (idx_o[0] > et.local_ext.upper[0]) {
+          idx_o[0] = et.local_ext.upper[0]; // not read: the upper neighbor is the last cell
+        }
+        const double *qc = gkyl_array_cfetch(fluid0, gkyl_range_idx(&et.local_ext, idx_c));
+        const double *qo = gkyl_array_cfetch(fluid0, gkyl_range_idx(&et.local_ext, idx_o));
+        double *qx = gkyl_array_fetch(ref[side], gkyl_range_idx(&et.local_ext, iter.idx));
+        for (int m = 0; m < NUM_EQ; ++m) {
+          double img = m == 1 || m == 5 ? -qc[m * nb] : qc[m * nb];
+          for (int k = 0; k < nb; ++k) {
+            qx[m * nb + k] = 0.0;
+          }
+          qx[m * nb] = bc == GKYL_DG_FLUID_FLUX_BC_REFLECT ? img : 2.0 * qc[m * nb] - qo[m * nb];
+        }
+      }
+      gkyl_dg_fluid_limiter_slope(et.limiter, &et.local, 0, 0, ref[side]);
+    }
+    gkyl_dg_fluid_limiter_slope(limiter, &et.local, 0, 0, fluid);
+
+    double diff_next = 0.0, scale = 0.0, changed = 0.0;
+    bool is_same_far = true, is_same_excised = true;
+    struct gkyl_range_iter iter;
+    gkyl_range_iter_init(&iter, &et.local);
+    while (gkyl_range_iter_next(&iter)) {
+      long loc = gkyl_range_idx(&et.local_ext, iter.idx);
+      const double *q0 = gkyl_array_cfetch(fluid0, loc), *q = gkyl_array_cfetch(fluid, loc);
+      const double *q_lo = gkyl_array_cfetch(ref[0], loc), *q_up = gkyl_array_cfetch(ref[1], loc);
+      int offset = iter.idx[0] - EXCISED_IDX;
+      for (int i = 0; i < ncomp; ++i) {
+        scale = fmax(scale, fabs(q0[i]));
+        if (offset == 0) {
+          is_same_excised = is_same_excised && q[i] == q0[i];
+        } else if (offset == -1 || offset == 1) {
+          diff_next = fmax(diff_next, fabs(q[i] - (offset < 0 ? q_lo[i] : q_up[i])));
+          changed = fmax(changed, fabs(q[i] - q0[i]));
+        } else {
+          is_same_far = is_same_far && q[i] == q_lo[i];
+        }
+      }
+    }
+    TEST_CHECK(is_same_excised && is_same_far);
+    TEST_CHECK(diff_next < 1.0e-13 * scale);
+    TEST_MSG("%dx, condition %d: neighbors differ by %g of %g", cdim, bc, diff_next, scale);
+    TEST_CHECK(changed > 1.0e-3 * scale);
+
+    gkyl_array_release(fluid0);
+    gkyl_array_release(fluid);
+    gkyl_array_release(ref[0]);
+    gkyl_array_release(ref[1]);
+    gkyl_dg_fluid_limiter_release(limiter);
+    gkyl_dg_array_mask_release(mask);
+    gr_mhd_test_release(&et);
+  }
+}
+
 void
 test_flat_vol_1x(void)
 {
@@ -1304,6 +1523,9 @@ TEST_LIST = {
   {"curved_balance_3x", test_curved_balance_3x},
   {"horizon_flux", test_horizon_flux},
   {"wall_flux", test_wall_flux},
+  {"excision_terms", test_excision_terms},
+  {"excision_vars", test_excision_vars},
+  {"excision_limiter", test_excision_limiter},
   {"flat_limiter_1x", test_flat_limiter_1x},
   {"flat_limiter_2x", test_flat_limiter_2x},
   {"flat_limiter_3x", test_flat_limiter_3x},

@@ -1,9 +1,11 @@
 #include <acutest.h>
+#include <math.h>
 #include <gkyl_alloc.h>
 #include <gkyl_array.h>
 #include <gkyl_array_ops.h>
 #include <gkyl_array_reduce.h>
 #include <gkyl_basis.h>
+#include <gkyl_dg_array_mask.h>
 #include <gkyl_dg_vlasov_calc_hamil.h>
 #include <gkyl_dg_vlasov_vel_flux_surf.h>
 #include <gkyl_dg_vlasov.h>
@@ -656,9 +658,127 @@ hyper_dg_kernel_test(const gkyl_hyper_dg *slvr)
 }
 #endif
 
+// Mock equation of the mask test: the volume term adds 1 and the surface term of each direction
+// adds 10^(dir + 1) to the first component of the right-hand side of the cell; their rates are
+// 0.5 and 0.25.
+static double
+mock_vol(
+  const struct gkyl_dg_eqn *eqn, const double *xc, const double *dx, const int *idx,
+  const double *qIn, double *GKYL_RESTRICT qRhsOut
+)
+{
+  qRhsOut[0] += 1.0;
+  return 0.5;
+}
+
+static double
+mock_surf(
+  const struct gkyl_dg_eqn *eqn, int dir, const double *xcL, const double *xcC, const double *xcR,
+  const double *dxL, const double *dxC, const double *dxR, const int *idxL, const int *idxC,
+  const int *idxR, const double *qInL, const double *qInC, const double *qInR,
+  double *GKYL_RESTRICT qRhsOut
+)
+{
+  qRhsOut[0] += dir == 0 ? 10.0 : 100.0;
+  return 0.25;
+}
+
+static void
+mock_free(const struct gkyl_ref_count *ref)
+{
+}
+
+// With a mask the cells where it is false are left as they are (right-hand side and CFL rate),
+// and the other cells get what they get without a mask. The mask is over the first direction
+// alone: the index of a cell is read by its first entries, as a configuration-space mask is by
+// the index of a phase-space cell.
+void
+test_hyper_dg_mask()
+{
+  int cells[] = {5, 4}, nghost[] = {1, 1};
+  double lower[] = {0.0, 0.0}, upper[] = {1.0, 1.0};
+  struct gkyl_rect_grid grid;
+  gkyl_rect_grid_init(&grid, 2, lower, upper, cells);
+  struct gkyl_range local, local_ext;
+  gkyl_create_grid_ranges(&grid, nghost, &local_ext, &local);
+  struct gkyl_basis basis;
+  gkyl_cart_modal_serendip(&basis, 2, 1);
+
+  struct gkyl_dg_eqn eqn = {.num_equations = 1, .vol_term = mock_vol, .surf_term = mock_surf};
+  eqn.ref_count = gkyl_ref_count_init(mock_free);
+  eqn.on_dev = &eqn;
+  int up_dirs[GKYL_MAX_DIM] = {0, 1}, zero_flux_flags[2 * GKYL_MAX_DIM] = {0};
+
+  // Mask over the first direction: the cells with first index 2 and 4 are masked.
+  struct gkyl_range conf_local, conf_local_ext;
+  struct gkyl_rect_grid conf_grid;
+  gkyl_rect_grid_init(&conf_grid, 1, lower, upper, cells);
+  gkyl_create_grid_ranges(&conf_grid, nghost, &conf_local_ext, &conf_local);
+  struct gkyl_array *indicator = gkyl_array_new(GKYL_DOUBLE, 1, conf_local_ext.volume);
+  gkyl_array_clear(indicator, sqrt(2.0));
+  for (int i = 2; i <= 4; i += 2) {
+    double *ind = gkyl_array_fetch(indicator, gkyl_range_idx(&conf_local_ext, (int[]){i}));
+    ind[0] = 0.0;
+  }
+  struct gkyl_dg_array_mask *mask = gkyl_dg_array_mask_new((struct gkyl_dg_array_mask_inp){
+    .type = GKYL_DG_ARRAY_MASK_C0_GREATER,
+    .threshold = 0.5,
+    .conf_rng = &conf_local_ext,
+    .conf_rng_ext = &conf_local_ext,
+  });
+  gkyl_dg_array_mask_advance(mask, indicator);
+
+  struct gkyl_array *q = gkyl_array_new(GKYL_DOUBLE, basis.num_basis, local_ext.volume);
+  gkyl_array_clear(q, 1.0);
+  struct gkyl_array *rhs[2], *cflrate[2];
+  for (int with_mask = 0; with_mask < 2; ++with_mask) {
+    gkyl_hyper_dg *slvr =
+      gkyl_hyper_dg_new(&grid, &basis, &eqn, 2, up_dirs, zero_flux_flags, 1, false);
+    if (with_mask) {
+      gkyl_hyper_dg_set_mask(slvr, mask);
+    }
+    rhs[with_mask] = gkyl_array_new(GKYL_DOUBLE, basis.num_basis, local_ext.volume);
+    cflrate[with_mask] = gkyl_array_new(GKYL_DOUBLE, 1, local_ext.volume);
+    gkyl_array_clear(rhs[with_mask], -7.0);
+    gkyl_array_clear(cflrate[with_mask], 0.125);
+    gkyl_hyper_dg_advance(slvr, &local, q, cflrate[with_mask], rhs[with_mask]);
+    gkyl_hyper_dg_release(slvr);
+  }
+
+  int num_masked = 0, num_live = 0;
+  struct gkyl_range_iter iter;
+  gkyl_range_iter_init(&iter, &local);
+  while (gkyl_range_iter_next(&iter)) {
+    long loc = gkyl_range_idx(&local_ext, iter.idx);
+    const double *rhs_plain = gkyl_array_cfetch(rhs[0], loc),
+                 *rhs_mask = gkyl_array_cfetch(rhs[1], loc);
+    const double *cfl_plain = gkyl_array_cfetch(cflrate[0], loc);
+    const double *cfl_mask = gkyl_array_cfetch(cflrate[1], loc);
+    // without a mask: the volume term and the surface term of both directions
+    TEST_CHECK(rhs_plain[0] == -7.0 + 111.0 && cfl_plain[0] == 0.125 + 1.0);
+    if (iter.idx[0] == 2 || iter.idx[0] == 4) {
+      TEST_CHECK(rhs_mask[0] == -7.0 && cfl_mask[0] == 0.125);
+      num_masked += 1;
+    } else {
+      TEST_CHECK(rhs_mask[0] == rhs_plain[0] && cfl_mask[0] == cfl_plain[0]);
+      num_live += 1;
+    }
+  }
+  TEST_CHECK(num_masked == 8 && num_live == 12);
+
+  for (int i = 0; i < 2; ++i) {
+    gkyl_array_release(rhs[i]);
+    gkyl_array_release(cflrate[i]);
+  }
+  gkyl_array_release(q);
+  gkyl_array_release(indicator);
+  gkyl_dg_array_mask_release(mask);
+}
+
 TEST_LIST = {
   {"test_hyper_dg_vlasov_1x2v_p2_ho", test_hyper_dg_vlasov_1x2v_p2_ho},
   {"test_hyper_dg_vlasov_2x3v_p1_ho", test_hyper_dg_vlasov_2x3v_p1_ho},
+  {"test_hyper_dg_mask", test_hyper_dg_mask},
 #ifdef GKYL_HAVE_CUDA
   {"test_hyper_dg_vlasov_1x2v_p2_dev", test_hyper_dg_vlasov_1x2v_p2_dev},
   {"test_hyper_dg_vlasov_2x3v_p1_dev", test_hyper_dg_vlasov_2x3v_p1_dev},

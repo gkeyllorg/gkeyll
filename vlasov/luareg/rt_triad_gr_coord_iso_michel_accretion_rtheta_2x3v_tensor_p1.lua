@@ -4,21 +4,23 @@
 -- reflecting theta cell about the equator, on cubic velocity maps). The exact transonic Michel
 -- solution with sonic radius 8 M (temperature 0.037 at r = 15 M rising to 0.088 at r = 4 M, radial
 -- four-velocity U^r -0.14 to -0.45; the observers of these coordinates are at rest and see the gas
--- fall at the four-velocity -0.15 to -0.63, so the map of the radial momentum is centred on -0.4)
--- is the initial state (the Michel state of gkyl_gr_stationary, GKYL_GR_STATIONARY_MICHEL,
--- projected as a local thermal equilibrium); both radial boundaries, at the areal radii r = 4 M and
--- 15 M (rho = 2.914 M and 13.982 M), hold the Michel state: these coordinates end at the horizon,
--- and outside of it collisions can scatter a particle back out, so an absorbing edge is not the
--- flow into the hole. The driver runs the tensor p = 1 hybrid basis on a coarser grid and shorter
--- run (t = 5 M) than the radial driver and must reproduce it at equal resolution. The accretion
--- rate r^2 n U^r computed from the rest-frame LTE moments must equal the exact -16 M^2 at every
--- radius, and the profile must stay stationary over the run. Twin of
+-- fall at the four-velocity -0.15 to -0.63, so the map of the radial momentum is centred on -0.4
+-- and reaches -2.4: the distribution of a gas that moves at this speed has a long tail along its
+-- motion, 1e-2 of its peak at a momentum of -1.9 and 6e-4 at -2.4 in the innermost cell) is the
+-- initial state (the Michel state of gkyl_gr_stationary, GKYL_GR_STATIONARY_MICHEL, projected as a
+-- local thermal equilibrium); both radial boundaries, at the areal radii r = 4 M and 15 M (rho =
+-- 2.914 M and 13.982 M), hold the Michel state: these coordinates end at the horizon, and outside
+-- of it collisions can scatter a particle back out, so an absorbing edge is not the flow into the
+-- hole. The driver runs the tensor p = 1 hybrid basis on a coarser grid and shorter run (t = 5 M)
+-- than the radial driver and must reproduce it at equal resolution. The accretion rate r^2 n U^r
+-- computed from the rest-frame LTE moments must equal the exact -16 M^2 at every radius, and the
+-- profile must stay stationary over the run. Twin of
 -- rt_triad_gr_coord_ks_michel_accretion_rtheta_2x3v (Kerr-Schild coordinates, through the horizon).
--- Figures of merit (tensor p1 hybrid, 10 x 1 x 8 x 6 x 6 cells on cubic velocity maps, 43 steps):
+-- Figures of merit (tensor p1 hybrid, 10 x 1 x 6 x 6 x 6 cells on cubic velocity maps, 34 steps):
 -- the accretion rate r^2 n U^r from the rest-frame LTE moments is -16.010 at t = 0 (exact -16,
--- constant in r to 2.0e-3) and -16.04 at t = 5 M (constant to 1.3e-2); over the run the density,
--- temperature and drift profiles change by at most 1.3e-2, 3.3e-2 and 8.1e-3 inside r = 12 M; the
--- mass changes by 1.4e-4.
+-- constant in r to 2.0e-3) and -16.08 at t = 5 M (constant to 1.1e-2); over the run the density,
+-- temperature and drift profiles change by at most 1.1e-2, 2.6e-2 and 7.4e-3 inside r = 12 M; the
+-- mass changes by 6.9e-4.
 local Vlasov = G0.Vlasov
 
 mass = 1.0 -- Neutral mass.
@@ -31,7 +33,7 @@ vt = 1.0 -- Momentum scale (units of m c).
 
 Nr = 10 -- Cell count (configuration space: radial direction).
 Ntheta = 1 -- Cell count (configuration space: polar direction).
-Nvr = 8 -- Cell count (velocity space: radial momentum).
+Nvr = 6 -- Cell count (velocity space: radial momentum).
 Nvtheta = 6 -- Cell count (velocity space: polar momentum).
 Nvphi = 6 -- Cell count (velocity space: azimuthal momentum).
 dtheta = 0.1 -- Polar extent of the single cell about the equator.
@@ -40,7 +42,7 @@ rad_max = 15.0 -- Areal radius of the outer edge.
 -- Edges: the isotropic radius of the areal radius r, (r - M + sqrt(r (r - 2 M))) / 2.
 r_min = 0.5 * (rad_min - mass_bh + math.sqrt(rad_min * (rad_min - 2.0 * mass_bh))) -- Inner radius (fixed to the Michel state).
 r_max = 0.5 * (rad_max - mass_bh + math.sqrt(rad_max * (rad_max - 2.0 * mass_bh))) -- Outer radius (fixed to the Michel state).
-vr_max = 1.5 * vt -- Half-width of the radial momentum domain.
+vr_max = 2.0 * vt -- Half-width of the radial momentum domain.
 pr_mid = -0.4 * vt -- Centre of the map of the radial momentum.
 vtheta_max = 1.5 * vt -- Domain boundary (velocity space: polar momentum).
 vphi_max = 1.5 * vt -- Domain boundary (velocity space: azimuthal momentum).

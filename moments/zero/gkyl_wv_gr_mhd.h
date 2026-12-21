@@ -37,10 +37,10 @@
 // (gkyl_wv_sr_mhd.h).
 //
 // A wall at rest in the coordinates of the spacetime (a reflecting edge of the domain, and with
-// excision_is_wall the surface of an excision region) is a perfectly conducting wall: in its rest
-// frame, which moves at shift/lenr along the normal in the frame of the face, the exterior state
-// is the image of the interior one with the opposite normal four-velocity and normal field
-// (gr_mhd_wall_image).
+// GKYL_WV_EXCISION_REFLECT the surface of an excision region) is a perfectly conducting wall: in
+// its rest frame, which moves at shift/lenr along the normal in the frame of the face, the
+// exterior state is the image of the interior one with the opposite normal four-velocity and
+// normal field (gr_mhd_wall_image).
 
 // Riemann solver.
 enum gkyl_wv_gr_mhd_rp {
@@ -63,11 +63,12 @@ struct gkyl_wv_gr_mhd_inp {
   double glm_ch;
   // GLM: damping of psi, alpha of Mignone & Tzeferacos (2010) (see gkyl_wv_sr_mhd.h).
   double glm_alpha;
-  // Whether the surface of an excision region is a perfectly conducting reflecting wall at rest in
-  // the coordinates of the spacetime: at a face between a masked (excised) and a live cell, the
-  // masked side is the image of the live side in the wall. Otherwise (the default) the face is an
-  // outflow boundary: it carries the flux of the live state and no waves.
-  bool excision_is_wall;
+  // Boundary condition of the surface of an excision region, the faces between a masked (excised)
+  // and a live cell: the masked side is a copy of the live side, an outflow boundary
+  // (GKYL_WV_EXCISION_COPY, the default); its image in a perfectly conducting reflecting wall at
+  // rest in the coordinates of the spacetime (GKYL_WV_EXCISION_REFLECT); or the state the masked
+  // cell holds (GKYL_WV_EXCISION_FIXED_FUNC).
+  enum gkyl_wv_excision_bc excision_bc;
   bool use_gpu; // Whether the object lives on the device.
 };
 
@@ -96,12 +97,12 @@ struct gkyl_wv_eqn *gkyl_wv_gr_mhd_cu_dev_inew(const struct gkyl_wv_gr_mhd_inp *
 enum gkyl_wv_gr_mhd_rp gkyl_wv_gr_mhd_rp_type(const struct gkyl_wv_eqn *eqn);
 
 /**
- * Whether the surface of an excision region is a reflecting wall for the object.
+ * Boundary condition of the surface of an excision region for the object.
  *
  * @param eqn GR MHD equation object.
- * @return Whether a masked (excised) side is the image of the live side in a wall.
+ * @return Boundary condition of the faces between a masked (excised) and a live cell.
  */
-bool gkyl_wv_gr_mhd_excision_is_wall(const struct gkyl_wv_eqn *eqn);
+enum gkyl_wv_excision_bc gkyl_wv_gr_mhd_excision_bc(const struct gkyl_wv_eqn *eqn);
 
 /**
  * Conserved state from the rest-frame density, the pressure, the velocity and the magnetic field

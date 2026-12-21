@@ -53,8 +53,9 @@ gkyl_wv_gr_euler_inew(const struct gkyl_wv_gr_euler_inp *inp)
   eqn->num_waves = inp->rp_type == WV_GR_EULER_RP_HLLC ? 3 : 2;
   eqn->num_diag = 5;
 
-  gr_euler->excision_is_wall = inp->excision_is_wall;
-  gr_euler_set_funcs(eqn, inp->rp_type, inp->excision_is_wall);
+  assert(inp->excision_bc != GKYL_WV_EXCISION_ABSORB);
+  gr_euler->excision_bc = inp->excision_bc;
+  gr_euler_set_funcs(eqn, inp->rp_type, inp->excision_bc);
 
   eqn->embed_geo = 0;
 
@@ -78,11 +79,11 @@ gkyl_wv_gr_euler_rp_type(const struct gkyl_wv_eqn *eqn)
   return gr_euler->rp_type;
 }
 
-bool
-gkyl_wv_gr_euler_excision_is_wall(const struct gkyl_wv_eqn *eqn)
+enum gkyl_wv_excision_bc
+gkyl_wv_gr_euler_excision_bc(const struct gkyl_wv_eqn *eqn)
 {
   const struct wv_gr_euler *gr_euler = container_of(eqn, struct wv_gr_euler, sr.eqn);
-  return gr_euler->excision_is_wall;
+  return gr_euler->excision_bc;
 }
 
 // Square root of the determinant of the spatial metric.

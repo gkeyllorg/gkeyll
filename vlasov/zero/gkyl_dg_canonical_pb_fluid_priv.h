@@ -384,6 +384,7 @@ dg_canonical_pb_fluid_set_face_flux(
     can_pb_fluid->flux_surf[d] = flux_kernels[d][cdim - 1].kernels[poly_order];
   }
   can_pb_fluid->eqn.face_flux_term = dg_canonical_pb_fluid_face_flux;
+  can_pb_fluid->eqn.excision_face_flux_term = 0;
   for (int e = 0; e < 2 * GKYL_MAX_CDIM; ++e) {
     can_pb_fluid->eqn.boundary_face_flux_term[e] = 0;
   }

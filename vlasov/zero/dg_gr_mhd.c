@@ -62,21 +62,20 @@ dg_gr_mhd_setup(struct dg_gr_mhd *gr_mhd, const struct gkyl_dg_gr_mhd_inp *inp)
   gr_mhd->node_geom = gkyl_array_acquire(rec->node_geom);
   gr_mhd->vol_map = gkyl_array_acquire(rec->vol_map);
   gr_mhd->press_fac = gkyl_array_acquire(rec->press_fac);
-  // Flux boundary conditions of the edges.
+  // Flux boundary conditions of the edges and of the surface of the excised cells.
   for (int e = 0; e < 2 * GKYL_MAX_CDIM; ++e) {
     gr_mhd->bc[e] = GKYL_DG_FLUID_FLUX_BC_NONE;
-    gr_mhd->ext_side[e] = 1;
-    gr_mhd->is_wall[e] = 0;
   }
   for (int e = 0; e < 2 * cdim; ++e) {
-    enum gkyl_dg_fluid_flux_bc bc = inp->bc[e];
-    assert(bc != GKYL_DG_FLUID_FLUX_BC_ABSORB);
-    gr_mhd->bc[e] = bc;
-    // The exterior state of a copy is the trace on the face of the cell opposite to the edge.
-    int edge = e < cdim ? -1 : 1;
-    gr_mhd->is_wall[e] = bc == GKYL_DG_FLUID_FLUX_BC_REFLECT;
-    gr_mhd->ext_side[e] = gr_mhd->is_wall[e] ? edge : -edge;
+    assert(inp->bc[e] != GKYL_DG_FLUID_FLUX_BC_ABSORB);
+    gr_mhd->bc[e] = inp->bc[e];
   }
+  assert(
+    inp->excision_bc == GKYL_DG_FLUID_FLUX_BC_NONE ||
+    inp->excision_bc == GKYL_DG_FLUID_FLUX_BC_COPY ||
+    inp->excision_bc == GKYL_DG_FLUID_FLUX_BC_REFLECT
+  );
+  gr_mhd->excision_bc = inp->excision_bc;
   // The parameters of the SR MHD solver of the object (its base).
   const struct wv_gr_mhd *wv_gr_mhd = container_of(wv, struct wv_gr_mhd, sr.eqn);
   memset(&gr_mhd->par, 0, sizeof(gr_mhd->par));

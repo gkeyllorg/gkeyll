@@ -10,6 +10,7 @@
 #include <gkyl_basis.h>
 #include <gkyl_bc_basic.h>
 #include <gkyl_dg_bc_wedge.h>
+#include <gkyl_dg_array_mask.h>
 #include <gkyl_dg_conf_flux_surf.h>
 #include <gkyl_dg_eqn.h>
 #include <gkyl_dg_geom.h>
@@ -2593,6 +2594,256 @@ test_dg_maxwell_flux_device_3x(void)
 }
 #endif
 
+// A face between a live cell and an excised one is a face of a boundary, with the flux boundary
+// condition excision_bc of the equation object. On a grid with one excised cell the flux of each
+// face of that cell equals the interface flux of the grid without a mask whose cell holds the
+// exterior state of the condition: what the excised cell holds (GKYL_DG_MAXWELL_FLUX_BC_NONE);
+// the expansion of the neighbor across the face (copy); its mirror image with the signs of a wall
+// on the components along the direction of the face and across it (conducting and symmetry
+// walls); all with the flux of the interfaces; or nothing, with the Roe flux at tau = 1
+// (absorbing). The other faces have the fluxes of the grid without a mask. The copy is also checked
+// as the condition of an edge.
+static void
+test_dg_maxwell_excision(int cdim, int poly_order, enum gkyl_dg_maxwell_flux_bc bc)
+{
+  double lower[] = {-2.0, -1.0, 0.5}, upper[] = {2.0, 2.0, 1.75};
+  int cells[] = {4, 3, 3}, ghost[] = {1, 1, 1}, idx_excised[] = {2, 2, 2};
+
+  struct gkyl_rect_grid grid;
+  gkyl_rect_grid_init(&grid, cdim, lower, upper, cells);
+  struct gkyl_basis basis, surf_basis;
+  gkyl_cart_modal_serendip(&basis, cdim, poly_order);
+  if (cdim > 1) {
+    gkyl_cart_modal_serendip(&surf_basis, cdim - 1, poly_order);
+  }
+  int nb = basis.num_basis, ns = cdim > 1 ? surf_basis.num_basis : 1, np = poly_order + 1;
+  struct gkyl_range local, local_ext;
+  gkyl_create_grid_ranges(&grid, ghost, &local_ext, &local);
+
+  struct gkyl_array *em = gkyl_array_new(GKYL_DOUBLE, 8 * nb, local_ext.volume);
+  struct gkyl_array *em_ext = gkyl_array_new(GKYL_DOUBLE, 8 * nb, local_ext.volume);
+  struct gkyl_array *jacob = gkyl_array_new(GKYL_DOUBLE, cdim * np, local_ext.volume);
+  int num_comp = gkyl_dg_conf_flux_surf_num_comp(&basis, 8);
+  struct gkyl_array *flux_mask = gkyl_array_new(GKYL_DOUBLE, num_comp, local_ext.volume);
+  struct gkyl_array *flux_plain = gkyl_array_new(GKYL_DOUBLE, num_comp, local_ext.volume);
+  struct gkyl_array *flux_ext = gkyl_array_new(GKYL_DOUBLE, num_comp, local_ext.volume);
+  struct gkyl_array *rate_surf = gkyl_array_new(GKYL_DOUBLE, cdim, local_ext.volume);
+  struct gkyl_array *cflrate = gkyl_array_new(GKYL_DOUBLE, 1, local_ext.volume);
+  fill_array(em, 0.3);
+  gkyl_array_clear(jacob, 1.0);
+
+  // The mask: every cell live but one.
+  struct gkyl_array *indicator = gkyl_array_new(GKYL_DOUBLE, 1, local_ext.volume);
+  gkyl_array_clear(indicator, pow(sqrt(2.0), cdim));
+  long loc_excised = gkyl_range_idx(&local_ext, idx_excised);
+  ((double *)gkyl_array_fetch(indicator, loc_excised))[0] = 0.0;
+  struct gkyl_dg_array_mask *mask = gkyl_dg_array_mask_new((struct gkyl_dg_array_mask_inp){
+    .type = GKYL_DG_ARRAY_MASK_C0_GREATER,
+    .threshold = 0.5,
+    .conf_rng = &local_ext,
+    .conf_rng_ext = &local_ext,
+  });
+  gkyl_dg_array_mask_advance(mask, indicator);
+
+  struct gkyl_dg_metric_records *records = gkyl_dg_metric_records_new(
+    &(struct gkyl_dg_metric_records_inp){.grid = &grid, .conf_basis = &basis, .range = &local_ext}
+  );
+  // The interfaces take a part of the upwind penalty; the absorbing faces all of it.
+  struct gkyl_dg_maxwell_inp inp = {
+    .cbasis = &basis,
+    .crange = &local,
+    .records = records,
+    .jacob_pos = jacob,
+    .rp_type = GKYL_MAXWELL_FRAME_RP_ROE,
+    .tau = 0.3,
+    .lightSpeed = 1.7,
+    .elcErrorSpeedFactor = 0.6,
+    .mgnErrorSpeedFactor = 1.3,
+  };
+  struct gkyl_dg_maxwell_inp inp_upwind = inp, inp_excision = inp;
+  inp_upwind.tau = 1.0;
+  inp_excision.excision_bc = bc;
+  bool is_absorb = bc == GKYL_DG_MAXWELL_FLUX_BC_ABSORB;
+  struct maxwell_flux mf = maxwell_flux_new(&grid, &inp, flux_plain);
+  struct maxwell_flux mf_ext = maxwell_flux_new(&grid, is_absorb ? &inp_upwind : &inp, flux_ext);
+  struct maxwell_flux mf_excision = maxwell_flux_new(&grid, &inp_excision, flux_mask);
+  struct gkyl_dg_conf_flux_surf *up_mask =
+    gkyl_dg_conf_flux_surf_inew(&(struct gkyl_dg_conf_flux_surf_inp){
+      .conf_grid = &grid,
+      .equation = mf_excision.eqn,
+      .mask = mask,
+    });
+  gkyl_array_clear(flux_mask, 0.0);
+  gkyl_array_clear(flux_plain, 0.0);
+  gkyl_dg_conf_flux_surf_advance(up_mask, &local, em, rate_surf, cflrate, flux_mask);
+  gkyl_dg_conf_flux_surf_advance(mf.up, &local, em, rate_surf, cflrate, flux_plain);
+
+  // Signs of [D^(n), D^(t), B^(n), B^(t), phi, psi] in the image of a wall.
+  const double pec_sign[6] = {1.0, -1.0, -1.0, 1.0, -1.0, 1.0};
+  const double sym_sign[6] = {-1.0, 1.0, 1.0, -1.0, -1.0, 1.0};
+  const double *wall_sign = bc == GKYL_DG_MAXWELL_FLUX_BC_PEC_WALL ? pec_sign : sym_sign;
+  bool is_wall = bc == GKYL_DG_MAXWELL_FLUX_BC_PEC_WALL || bc == GKYL_DG_MAXWELL_FLUX_BC_SYM_WALL;
+
+  // The faces of the excised cell.
+  double worst_face = 0.0, size_face = 0.0;
+  for (int d = 0; d < cdim; ++d) {
+    for (int side = -1; side <= 1; side += 2) {
+      int idx_live[GKYL_MAX_CDIM];
+      for (int k = 0; k < cdim; ++k) {
+        idx_live[k] = idx_excised[k];
+      }
+      idx_live[d] += side;
+      long loc_live = gkyl_range_idx(&local_ext, idx_live);
+      gkyl_array_copy(em_ext, em);
+      const double *em_live = gkyl_array_cfetch(em, loc_live);
+      double *ext = gkyl_array_fetch(em_ext, loc_excised);
+      for (int c = 0; c < 8; ++c) {
+        int sign_idx = c < 3 ? (c == d ? 0 : 1) : c < 6 ? (c - 3 == d ? 2 : 3) : c - 2;
+        double mirror[MAXWELL_FLUX_MAX_CONF_BASIS];
+        basis.flip_odd_sign(d, &em_live[c * nb], mirror);
+        for (int k = 0; k < nb; ++k) {
+          if (bc == GKYL_DG_MAXWELL_FLUX_BC_COPY) {
+            ext[c * nb + k] = em_live[c * nb + k];
+          } else if (is_wall) {
+            ext[c * nb + k] = wall_sign[sign_idx] * mirror[k];
+          } else if (is_absorb) {
+            ext[c * nb + k] = 0.0;
+          }
+        }
+      }
+      gkyl_array_clear(flux_ext, 0.0);
+      gkyl_dg_conf_flux_surf_advance(mf_ext.up, &local, em_ext, rate_surf, cflrate, flux_ext);
+      // The face is the lower face of the upper one of the two cells.
+      long loc_face = side < 0 ? loc_excised : loc_live;
+      const double *flux_mask_d = gkyl_array_cfetch(flux_mask, loc_face);
+      const double *flux_ext_d = gkyl_array_cfetch(flux_ext, loc_face);
+      for (int k = d * 8 * ns; k < (d + 1) * 8 * ns; ++k) {
+        worst_face = fmax(worst_face, fabs(flux_mask_d[k] - flux_ext_d[k]));
+        size_face = fmax(size_face, fabs(flux_mask_d[k]));
+      }
+    }
+  }
+  TEST_CHECK(worst_face < 1.0e-13 && size_face > 0.1);
+  TEST_MSG(
+    "%dx p%d, condition %d: faces of the excised cell, largest difference %g of %g", cdim,
+    poly_order, bc, worst_face, size_face
+  );
+
+  // The other faces.
+  double worst_other = 0.0;
+  struct gkyl_range_iter iter;
+  gkyl_range_iter_init(&iter, &local);
+  while (gkyl_range_iter_next(&iter)) {
+    long loc = gkyl_range_idx(&local_ext, iter.idx);
+    const double *flux_mask_d = gkyl_array_cfetch(flux_mask, loc);
+    const double *flux_plain_d = gkyl_array_cfetch(flux_plain, loc);
+    for (int d = 0; d < cdim; ++d) {
+      // The lower face along d of this cell touches the excised cell when the cell is the excised
+      // one or its upper neighbor along d.
+      bool is_same_line = true;
+      for (int k = 0; k < cdim; ++k) {
+        is_same_line = is_same_line && (k == d || iter.idx[k] == idx_excised[k]);
+      }
+      bool touches = is_same_line &&
+                     (iter.idx[d] == idx_excised[d] || iter.idx[d] == idx_excised[d] + 1);
+      if (!touches) {
+        for (int k = d * 8 * ns; k < (d + 1) * 8 * ns; ++k) {
+          worst_other = fmax(worst_other, fabs(flux_mask_d[k] - flux_plain_d[k]));
+        }
+      }
+    }
+  }
+  TEST_CHECK(worst_other == 0.0);
+  TEST_MSG(
+    "%dx p%d, condition %d: other faces, largest difference %g", cdim, poly_order, bc, worst_other
+  );
+
+  if (bc == GKYL_DG_MAXWELL_FLUX_BC_COPY) {
+    // The same condition on the two edges of the first direction, without a mask: the faces of
+    // the edges take the interface flux with ghost cells that repeat the boundary cells.
+    struct gkyl_dg_maxwell_inp inp_edge = inp;
+    inp_edge.bc[0] = inp_edge.bc[cdim] = GKYL_DG_MAXWELL_FLUX_BC_COPY;
+    struct maxwell_flux mf_edge = maxwell_flux_new(&grid, &inp_edge, flux_mask);
+    gkyl_array_copy(em_ext, em);
+    double worst_edge = 0.0, size_edge = 0.0;
+    for (int pass = 0; pass < 2; ++pass) {
+      gkyl_range_iter_init(&iter, &local);
+      while (gkyl_range_iter_next(&iter)) {
+        bool on_lower = iter.idx[0] == local.lower[0], on_upper = iter.idx[0] == local.upper[0];
+        for (int side = -1; side <= 1; side += 2) {
+          if ((side < 0 && !on_lower) || (side > 0 && !on_upper)) {
+            continue;
+          }
+          int idx_ghost[GKYL_MAX_CDIM];
+          gkyl_copy_int_arr(cdim, iter.idx, idx_ghost);
+          idx_ghost[0] += side;
+          long loc_skin = gkyl_range_idx(&local_ext, iter.idx);
+          long loc_ghost = gkyl_range_idx(&local_ext, idx_ghost);
+          if (pass == 0) {
+            memcpy(
+              gkyl_array_fetch(em_ext, loc_ghost), gkyl_array_cfetch(em, loc_skin),
+              8 * nb * sizeof(double)
+            );
+          } else {
+            // The face is the lower face of the upper one of the two cells.
+            long loc_face = side < 0 ? loc_skin : loc_ghost;
+            const double *flux_edge_d = gkyl_array_cfetch(flux_mask, loc_face);
+            const double *flux_ext_d = gkyl_array_cfetch(flux_ext, loc_face);
+            for (int k = 0; k < 8 * ns; ++k) {
+              worst_edge = fmax(worst_edge, fabs(flux_edge_d[k] - flux_ext_d[k]));
+              size_edge = fmax(size_edge, fabs(flux_edge_d[k]));
+            }
+          }
+        }
+      }
+      if (pass == 0) {
+        gkyl_array_clear(flux_mask, 0.0);
+        gkyl_array_clear(flux_ext, 0.0);
+        gkyl_dg_conf_flux_surf_advance(mf_edge.up, &local, em, rate_surf, cflrate, flux_mask);
+        gkyl_dg_conf_flux_surf_advance(mf.up, &local, em_ext, rate_surf, cflrate, flux_ext);
+      }
+    }
+    TEST_CHECK(worst_edge < 1.0e-13 && size_edge > 0.1);
+    TEST_MSG(
+      "%dx p%d: faces of copy edges, largest difference %g of %g", cdim, poly_order, worst_edge,
+      size_edge
+    );
+    maxwell_flux_release(&mf_edge);
+  }
+
+  gkyl_dg_conf_flux_surf_release(up_mask);
+  maxwell_flux_release(&mf);
+  maxwell_flux_release(&mf_ext);
+  maxwell_flux_release(&mf_excision);
+  gkyl_dg_metric_records_release(records);
+  gkyl_dg_array_mask_release(mask);
+  gkyl_array_release(indicator);
+  gkyl_array_release(em);
+  gkyl_array_release(em_ext);
+  gkyl_array_release(jacob);
+  gkyl_array_release(flux_mask);
+  gkyl_array_release(flux_plain);
+  gkyl_array_release(flux_ext);
+  gkyl_array_release(rate_surf);
+  gkyl_array_release(cflrate);
+}
+
+static void
+test_dg_maxwell_excision_all(void)
+{
+  enum gkyl_dg_maxwell_flux_bc bcs[5] = {
+    GKYL_DG_MAXWELL_FLUX_BC_NONE, GKYL_DG_MAXWELL_FLUX_BC_COPY, GKYL_DG_MAXWELL_FLUX_BC_ABSORB,
+    GKYL_DG_MAXWELL_FLUX_BC_PEC_WALL, GKYL_DG_MAXWELL_FLUX_BC_SYM_WALL
+  };
+  for (int cdim = 1; cdim <= 3; ++cdim) {
+    for (int poly_order = 1; poly_order <= 2; ++poly_order) {
+      for (int b = 0; b < 5; ++b) {
+        test_dg_maxwell_excision(cdim, poly_order, bcs[b]);
+      }
+    }
+  }
+}
+
 TEST_LIST = {
   {"dg_max_ho", test_dg_max_ho},
   {"dg_maxwell_p1_tensor_kernels", test_dg_maxwell_p1_tensor_kernels},
@@ -2610,6 +2861,7 @@ TEST_LIST = {
   {"dg_maxwell_gr_cfl_face_max", test_dg_maxwell_gr_cfl_face_max},
   {"dg_maxwell_gr_theta_pole", test_dg_maxwell_gr_theta_pole_all},
   {"dg_maxwell_wall_vs_ghost", test_dg_maxwell_wall_vs_ghost_all},
+  {"dg_maxwell_excision", test_dg_maxwell_excision_all},
 #ifdef GKYL_HAVE_CUDA
   {"dg_max_dev", test_dg_max_dev},
   {"dg_maxwell_mapped_device", test_dg_maxwell_mapped_device},

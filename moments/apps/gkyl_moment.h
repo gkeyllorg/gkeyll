@@ -199,12 +199,14 @@ struct gkyl_moment {
   // mapping that repeats up to a rotation over the extent of the direction).
   struct gkyl_app_geometry geometry;
   // Spacetime (none: flat space). Its metric sets the frames of the faces of the grid (see
-  // gkyl_wave_geom_inp), for equations that are solved in the frame of each face. At a face
-  // between an excised and a live cell (use_excision), the general relativistic fluids see the
-  // masked side as a copy of the live cell (an outflow boundary) or, by the input of their
-  // equation object (excision_is_wall), as its image in a wall at rest in the coordinates, which
-  // must lie outside of the horizons; Maxwell's equations see it as empty (waves leave, none
-  // enter). The app exits on a frame rotation.
+  // gkyl_wave_geom_inp), for equations that are solved in the frame of each face. A face between
+  // an excised and a live cell (use_excision) is a face of a boundary, whose condition is an
+  // input of the equation object of the species (excision_bc): the masked side is a copy of the
+  // live cell (an outflow boundary, the default), its image in a wall at rest in the coordinates
+  // (the general relativistic fluids; the wall must lie outside of the horizons), empty
+  // (Maxwell's equations: waves leave, none enter), or the state the masked cell holds: the
+  // masked cells across those faces then keep the initial condition. The app exits on a frame
+  // rotation.
   struct gkyl_app_spacetime spacetime;
 
   void (*embed_geo)(double t, const double *xn, double *phi, void *ctx);

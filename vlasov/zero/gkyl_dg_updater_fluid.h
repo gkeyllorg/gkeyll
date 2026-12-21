@@ -1,5 +1,6 @@
 #pragma once
 
+#include <gkyl_dg_array_mask.h>
 #include <gkyl_array.h>
 #include <gkyl_basis.h>
 #include <gkyl_dg_euler.h>
@@ -42,6 +43,12 @@ struct gkyl_dg_updater_fluid_inp {
   // Euler and MHD equations; none for the others): [d] the lower edge of direction d, [d + cdim]
   // the upper one. Set only on the ranks whose range holds that edge of the global domain.
   enum gkyl_dg_fluid_flux_bc bc[2 * GKYL_MAX_CDIM];
+  // Mask of the live cells (true: live, false: excised), or 0: every cell is live. An excised
+  // cell is not updated, and a face between a live cell and an excised one takes the flux of
+  // the flux boundary condition excision_bc of the surface of the excised cells (the general
+  // relativistic Euler and MHD equations; see gkyl_dg_gr_euler_inp and gkyl_dg_gr_mhd_inp).
+  struct gkyl_dg_array_mask *mask;
+  enum gkyl_dg_fluid_flux_bc excision_bc;
   bool use_gpu; // bool to determine if on GPU.
 };
 

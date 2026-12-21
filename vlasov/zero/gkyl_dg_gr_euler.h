@@ -47,6 +47,11 @@ struct gkyl_dg_gr_euler_inp {
   // (GKYL_DG_FLUID_FLUX_BC_REFLECT) edge: the Riemann flux between the trace of the boundary cell
   // and the exterior state (see gkyl_dg_gr_euler_inew).
   enum gkyl_dg_fluid_flux_bc bc[2 * GKYL_MAX_CDIM];
+  // Flux boundary condition of the surface of the excised cells, the faces between a live cell
+  // and an excised one (gkyl_dg_conf_flux_surf with a mask): GKYL_DG_FLUID_FLUX_BC_COPY or
+  // GKYL_DG_FLUID_FLUX_BC_REFLECT as on an edge, with the live cell as the boundary cell, or
+  // GKYL_DG_FLUID_FLUX_BC_NONE, the interface flux with the state the excised cell holds.
+  enum gkyl_dg_fluid_flux_bc excision_bc;
   // Whether the object lives on the device. The arrays above are then device arrays, and the wave
   // equation object must have been created with use_gpu (its equation of state on the device).
   bool use_gpu;

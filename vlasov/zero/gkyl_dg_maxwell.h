@@ -22,7 +22,10 @@ enum gkyl_dg_maxwell_flux_bc {
   GKYL_DG_MAXWELL_FLUX_BC_THETA_POLE, // A theta pole of GR fields: the reflection of the field outside.
   // A perfect electrical conductor (zero tangential E, normal B) of a mapped grid.
   GKYL_DG_MAXWELL_FLUX_BC_PEC_WALL,
-  GKYL_DG_MAXWELL_FLUX_BC_SYM_WALL // A symmetry plane (zero normal E, tangential B) of a mapped grid.
+  GKYL_DG_MAXWELL_FLUX_BC_SYM_WALL, // A symmetry plane (zero normal E, tangential B) of a mapped grid.
+  // Copy: the flux of the interfaces between the boundary cell and its expansion repeated in the
+  // exterior (the flux with the boundary cell copied into the ghost cell).
+  GKYL_DG_MAXWELL_FLUX_BC_COPY
 };
 
 // Input packaged as a struct
@@ -51,6 +54,14 @@ struct gkyl_dg_maxwell_inp {
   // Flux boundary condition of each edge: [d] the lower edge of direction d, [d + cdim] the upper
   // one. Set only on the ranks whose range holds that edge of the global domain.
   enum gkyl_dg_maxwell_flux_bc bc[2 * GKYL_MAX_CDIM];
+  // Flux boundary condition of the surface of the excised cells, the faces between a live cell
+  // and an excised one (gkyl_dg_conf_flux_surf with a mask), with the live cell as the boundary
+  // cell. GKYL_DG_MAXWELL_FLUX_BC_NONE: the interface flux with the state the excised cell holds.
+  // On a grid without a map also GKYL_DG_MAXWELL_FLUX_BC_ABSORB, GKYL_DG_MAXWELL_FLUX_BC_COPY, and
+  // GKYL_DG_MAXWELL_FLUX_BC_PEC_WALL or GKYL_DG_MAXWELL_FLUX_BC_SYM_WALL: the flux of the
+  // interfaces with the mirror image of the boundary cell, the components of D and B along the
+  // direction of the face and across it taking the signs of the wall.
+  enum gkyl_dg_maxwell_flux_bc excision_bc;
   // Held field [E (3), B (3), phi, psi] read in the ghost cells of the open edges (NULL without
   // open edges), and written there by gkyl_dg_maxwell_relax_held on the
   // GKYL_DG_MAXWELL_FLUX_BC_OPEN_RELAX edges.

@@ -12,7 +12,7 @@ extern "C" {
 __global__ static void
 wv_gr_euler_set_cu_dev_ptrs(struct wv_gr_euler *gr_euler, enum gkyl_wv_gr_euler_rp rp_type)
 {
-  gr_euler_set_funcs(&gr_euler->sr.eqn, rp_type, gr_euler->excision_is_wall);
+  gr_euler_set_funcs(&gr_euler->sr.eqn, rp_type, gr_euler->excision_bc);
 }
 
 struct gkyl_wv_eqn *

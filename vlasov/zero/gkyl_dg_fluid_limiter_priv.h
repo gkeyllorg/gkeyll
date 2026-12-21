@@ -8,6 +8,7 @@
 #include <gkyl_alloc.h>
 #include <gkyl_array.h>
 #include <gkyl_array_ops.h>
+#include <gkyl_dg_array_mask_priv.h>
 #include <gkyl_dg_fluid_limiter.h>
 #include <gkyl_euler_kernels.h>
 #include <gkyl_fluid_limiter_kernels.h>
@@ -22,6 +23,8 @@
 #include <gkyl_util.h>
 #include <gkyl_wave_geom.h>
 #include <gkyl_wv_euler.h>
+#include <gkyl_wv_gr_euler.h>
+#include <gkyl_wv_gr_ultra_rel_euler.h>
 #include <gkyl_wv_iso_euler.h>
 #include <gkyl_wv_mhd.h>
 #include <gkyl_wv_sr_euler_priv.h>
@@ -173,7 +176,8 @@ dg_fluid_limiter_is_scalar(enum dg_fluid_limiter_system system, int m)
  * Euler: the internal energy E - |M|^2/(2 rho). Relativistic gases: e - sqrt(m^2 + |S|^2), with m the
  * rest-mass density (0 for an ultra-relativistic gas) and e the energy density with the rest mass.
  * Isothermal Euler has no condition but the density. MHD: the internal energy
- * E - |M|^2/(2 rho) - |B|^2/2 - psi^2/2 (E holds the energy of psi). SR MHD: that of SR Euler, the
+ * E - |M|^2/(2 rho) - |B|^2/2 - psi^2/2 (E holds the energy of psi) of the state with its field and
+ * psi over sqrt(mu_0) (dg_fluid_limiter_true_state). SR MHD: that of SR Euler, the
  * condition tau + D > sqrt(D^2 + |S|^2), which every admissible state meets (Wu & Tang 2017) but
  * which does not ensure one with the magnetic field: the primitive recovery
  * (gkyl_sr_mhd_frame_prim) maps a state with D > 0 outside the admissible set to a nearby one.
@@ -390,6 +394,12 @@ struct gkyl_dg_fluid_limiter {
   // the coordinate directions at the center, and the physical state in the range of the records.
   struct gkyl_array *frame;
   struct gkyl_array *phys;
+  // Mask of the live cells (host pointer on the host struct, device pointer on the device copy;
+  // a mask of no type, true everywhere, without excised cells), and whether the surface of the
+  // excised cells is a wall, or a boundary whose excised cells hold a state.
+  struct gkyl_dg_array_mask *mask;
+  bool excision_is_wall;
+  bool excision_is_held;
   dg_fluid_limiter_phys_scalar_t phys_scalar; // Physical from evolved state.
   dg_fluid_limiter_phys_vector_t phys_vector;
   dg_fluid_limiter_change_scalar_t change_scalar; // Change of the evolved state.
@@ -401,6 +411,33 @@ struct gkyl_dg_fluid_limiter {
   uint32_t flags;
   struct gkyl_dg_fluid_limiter *on_dev; // pointer to itself or device data
 };
+
+/**
+ * State the margin takes from a state the limiter forms up to a positive factor: the state times
+ * dg_fluid_limiter_true_fac and, for MHD, with its field and psi over sqrt(mu_0), the units of the
+ * margin (the other systems keep their states bit for bit).
+ *
+ * @param up Updater.
+ * @param system System of the updater.
+ * @param cdim Configuration-space dimensions of the updater.
+ * @param q In/out state.
+ */
+GKYL_CU_DH static inline void
+dg_fluid_limiter_true_state(
+  const struct gkyl_dg_fluid_limiter *up, enum dg_fluid_limiter_system system, int cdim, double *q
+)
+{
+  if (system != DG_FLUID_LIMITER_MHD) {
+    return;
+  }
+  double fac = dg_fluid_limiter_true_fac(system, cdim), fac_field = fac * up->mhd.rsqrt_mu0;
+  for (int m = 0; m < 5; ++m) {
+    q[m] *= fac;
+  }
+  for (int m = 5; m < 9; ++m) {
+    q[m] *= fac_field;
+  }
+}
 
 #define DG_FLUID_LIMITER_PARAM_DIR(kern)                                          \
   GKYL_CU_DH static void dg_##kern(                                               \
@@ -619,13 +656,51 @@ dg_fluid_limiter_phys_cell(
   }
 }
 
+// Cell averages that stand in for an excised neighbor of a live cell in direction dir that holds
+// no state (phys_nb, its other coefficients zero): where the surface of the excised cells is a
+// wall, the averages of the cell (phys_c) with its vectors (the momentum and, for MHD, the field:
+// the wall is perfectly conducting) reversed along the normal of the direction; otherwise their
+// extrapolation through the cell from its neighbor on the other side (phys_other; 0 when that one
+// is excised too: the averages of the cell).
+GKYL_CU_DH static inline void
+dg_fluid_limiter_excised_neighbor(
+  const struct gkyl_dg_fluid_limiter *up, const struct gkyl_wave_cell_geom *frame, int dir,
+  const double *phys_c, const double *phys_other, double *phys_nb
+)
+{
+  int nn = up->num_nodes;
+  for (int k = 0; k < up->num_equations * nn; ++k) {
+    phys_nb[k] = 0.0;
+  }
+  for (int m = 0; m < up->num_equations; ++m) {
+    double other = phys_other && !up->excision_is_wall ? phys_other[m * nn] : phys_c[m * nn];
+    phys_nb[m * nn] = 2.0 * phys_c[m * nn] - other;
+  }
+  if (up->excision_is_wall) {
+    const double *norm = frame->norm[dir];
+    for (int v = 0; v < dg_fluid_limiter_num_vectors(up->system); ++v) {
+      const double *vec_c = &phys_c[(1 + 4 * v) * nn];
+      double *vec_nb = &phys_nb[(1 + 4 * v) * nn], vec_n = 0.0;
+      for (int i = 0; i < 3; ++i) {
+        vec_n += vec_c[i * nn] * norm[i];
+      }
+      for (int i = 0; i < 3; ++i) {
+        vec_nb[i * nn] = vec_c[i * nn] - 2.0 * vec_n * norm[i];
+      }
+    }
+  }
+}
+
 /**
  * Limit the slopes of a cell: the change of its physical state is the sum of those of the
  * directions, each from the unlimited cell, and the evolved state takes it in its coefficients
  * above the cell average. The system has no real characteristic speeds at a cell average outside its
  * admissible set: there the cell takes the constant physical state.
  *
- * @param up Updater (phys holds the physical state of the cell and of its neighbors).
+ * An excised cell is left as it is; an excised neighbor of a live cell stands for the state it
+ * holds or, when it holds none, for the averages of dg_fluid_limiter_excised_neighbor.
+ *
+ * @param up Updater (phys holds the physical state of the cell and of its neighbors with a state).
  * @param range Range of the arrays.
  * @param idx Index of the cell.
  * @param fluid In/out evolved state.
@@ -636,6 +711,9 @@ dg_fluid_limiter_slope_cell(
   struct gkyl_array *fluid
 )
 {
+  if (!gkyl_dg_array_mask_eval_idx_ker(up->mask, idx)) {
+    return;
+  }
   int nn = up->num_nodes, ncomp = up->num_equations * nn, idx_nb[GKYL_MAX_DIM];
   long loc = gkyl_range_idx(range, idx);
   struct dg_fluid_limiter_geom geom = dg_fluid_limiter_geom_at(
@@ -646,10 +724,11 @@ dg_fluid_limiter_slope_cell(
 
   const double *phys_c = (const double *)gkyl_array_cfetch(up->phys, loc);
   double phys_dir[DG_FLUID_LIMITER_MAX_NCOMP], dphys[DG_FLUID_LIMITER_MAX_NCOMP] = {0.0};
-  double q_avg[DG_FLUID_LIMITER_MAX_NEQ], fac = dg_fluid_limiter_true_fac(up->system, up->cdim);
+  double q_avg[DG_FLUID_LIMITER_MAX_NEQ];
   for (int m = 0; m < up->num_equations; ++m) {
-    q_avg[m] = fac * phys_c[m * nn];
+    q_avg[m] = phys_c[m * nn];
   }
+  dg_fluid_limiter_true_state(up, up->system, up->cdim, q_avg);
   bool is_admissible = q_avg[0] > 0.0 && dg_fluid_limiter_margin(up->system, q_avg) > 0.0;
   for (int k = 0; k < ncomp; ++k) {
     dphys[k] = is_admissible || k % nn == 0 ? 0.0 : -phys_c[k];
@@ -657,9 +736,24 @@ dg_fluid_limiter_slope_cell(
   for (int dir = 0; dir < up->cdim && is_admissible; ++dir) {
     gkyl_copy_int_arr(up->cdim, idx, idx_nb);
     idx_nb[dir] = idx[dir] - 1;
+    bool is_live_l = up->excision_is_held || gkyl_dg_array_mask_eval_idx_ker(up->mask, idx_nb);
     double *phys_l = (double *)gkyl_array_fetch(up->phys, gkyl_range_idx(range, idx_nb));
     idx_nb[dir] = idx[dir] + 1;
+    bool is_live_r = up->excision_is_held || gkyl_dg_array_mask_eval_idx_ker(up->mask, idx_nb);
     double *phys_r = (double *)gkyl_array_fetch(up->phys, gkyl_range_idx(range, idx_nb));
+    double phys_excised_l[DG_FLUID_LIMITER_MAX_NCOMP], phys_excised_r[DG_FLUID_LIMITER_MAX_NCOMP];
+    if (!is_live_l) {
+      dg_fluid_limiter_excised_neighbor(
+        up, frame, dir, phys_c, is_live_r ? phys_r : 0, phys_excised_l
+      );
+    }
+    if (!is_live_r) {
+      dg_fluid_limiter_excised_neighbor(
+        up, frame, dir, phys_c, is_live_l ? phys_l : 0, phys_excised_r
+      );
+    }
+    phys_l = is_live_l ? phys_l : phys_excised_l;
+    phys_r = is_live_r ? phys_r : phys_excised_r;
     for (int k = 0; k < ncomp; ++k) {
       phys_dir[k] = phys_c[k];
     }
@@ -812,13 +906,8 @@ dg_fluid_limiter_point_states(
       }
     }
   }
-  double fac = dg_fluid_limiter_true_fac(system, cdim);
-  if (fac != 1.0) {
-    for (int k = 0; k < num; ++k) {
-      for (int m = 0; m < dg_fluid_limiter_num_equations(system); ++m) {
-        q[k][m] *= fac;
-      }
-    }
+  for (int k = 0; k < num; ++k) {
+    dg_fluid_limiter_true_state(up, system, cdim, q[k]);
   }
   return num;
 }
@@ -907,7 +996,7 @@ dg_fluid_limiter_positivity_cell(
   );
 
   // The constant physical state: avg_fac and avg_mat, reciprocals of sums over the 2^cdim nodes,
-  // give 2^(-cdim/2) times it.
+  // give 2^(-cdim/2) times it (MHD: the state itself, with its field and psi over sqrt(mu_0)).
   double phys[DG_FLUID_LIMITER_MAX_NEQ];
   const double *avg_mat[3] = {&geom.avg_mat[0], &geom.avg_mat[3], &geom.avg_mat[6]};
   const double *avg_mat_b[3] = {&geom.avg_mat_b[0], &geom.avg_mat_b[3], &geom.avg_mat_b[6]};
@@ -916,6 +1005,9 @@ dg_fluid_limiter_positivity_cell(
   if (phys_fac != 1.0) {
     for (int m = 0; m < neq; ++m) {
       phys[m] /= phys_fac;
+    }
+    for (int m = 5; m < neq; ++m) {
+      phys[m] *= up->mhd.rsqrt_mu0;
     }
   }
   if (!(phys[0] > 0.0 && dg_fluid_limiter_margin(system, phys) > 0.0)) {
@@ -1276,6 +1368,8 @@ dg_fluid_limiter_set(struct gkyl_dg_fluid_limiter *up, const struct gkyl_dg_flui
     up->mhd.divb = gkyl_wv_mhd_divergence_constraint(eqn);
     if (up->system == DG_FLUID_LIMITER_MHD) {
       up->mhd.gas_gamma = gkyl_wv_mhd_gas_gamma(eqn);
+      up->mhd.sqrt_mu0 = sqrt(gkyl_wv_mhd_mu0(eqn));
+      up->mhd.rsqrt_mu0 = 1.0 / up->mhd.sqrt_mu0;
     } else {
       up->mhd.eos = container_of(eqn, struct wv_sr_mhd, eqn)->eos;
     }
@@ -1308,4 +1402,11 @@ dg_fluid_limiter_set(struct gkyl_dg_fluid_limiter *up, const struct gkyl_dg_flui
   for (int e = 0; e < 2 * GKYL_MAX_CDIM; ++e) {
     up->axis[e] = inp->axis[e];
   }
+  assert(
+    inp->excision_bc == GKYL_DG_FLUID_FLUX_BC_NONE ||
+    inp->excision_bc == GKYL_DG_FLUID_FLUX_BC_COPY ||
+    inp->excision_bc == GKYL_DG_FLUID_FLUX_BC_REFLECT
+  );
+  up->excision_is_wall = inp->excision_bc == GKYL_DG_FLUID_FLUX_BC_REFLECT;
+  up->excision_is_held = inp->mask && inp->excision_bc == GKYL_DG_FLUID_FLUX_BC_NONE;
 }

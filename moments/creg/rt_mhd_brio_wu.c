@@ -27,6 +27,7 @@
 struct brio_wu_ctx {
   // Physical constants (using normalized code units).
   double gas_gamma; // Adiabatic index.
+  double mu0; // Permeability of free space.
 
   double rhol; // Left fluid mass density.
   double ul; // Left fluid velocity.
@@ -58,6 +59,7 @@ create_ctx(void)
 {
   // Physical constants (using normalized code units).
   double gas_gamma = 2.0; // Adiabatic index.
+  double mu0 = 1.0; // Permeability of free space.
 
   double rhol = 1.0; // Left fluid mass density.
   double ul = 0.0; // Left fluid velocity.
@@ -85,6 +87,7 @@ create_ctx(void)
 
   struct brio_wu_ctx ctx = {
     .gas_gamma = gas_gamma,
+    .mu0 = mu0,
     .rhol = rhol,
     .ul = ul,
     .pl = pl,
@@ -116,6 +119,7 @@ evalMHDInit(double t, const double *GKYL_RESTRICT xn, double *GKYL_RESTRICT fout
   struct brio_wu_ctx *app = ctx;
 
   double gas_gamma = app->gas_gamma;
+  double mu0 = app->mu0;
 
   double rhol = app->rhol;
   double ul = app->ul;
@@ -157,7 +161,7 @@ evalMHDInit(double t, const double *GKYL_RESTRICT xn, double *GKYL_RESTRICT fout
   double mom_y = 0.0; // Fluid momentum density (y-direction).
   double mom_z = 0.0; // Fluid momentum density (z-direction).
   double Etot = (p / (gas_gamma - 1.0)) + (0.5 * rho * u * u) +
-                (0.5 * ((Bx * Bx) + (By * By) + (Bz * Bz))); // Fluid total energy density.
+                (0.5 * ((Bx * Bx) + (By * By) + (Bz * Bz)) / mu0); // Fluid total energy density.
 
   // Set fluid mass density.
   fout[0] = rho;
@@ -202,6 +206,7 @@ main(int argc, char **argv)
   // Fluid equations.
   struct gkyl_wv_eqn *mhd = gkyl_wv_mhd_inew(&(struct gkyl_wv_mhd_inp){
     .gas_gamma = ctx.gas_gamma,
+    .mu0 = ctx.mu0,
     .divergence_constraint = GKYL_MHD_DIVB_NONE,
   });
 

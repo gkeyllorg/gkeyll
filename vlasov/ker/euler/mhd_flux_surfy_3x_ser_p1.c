@@ -73,6 +73,8 @@ GKYL_CU_DH double mhd_flux_surfy_3x_ser_p1(const gkyl_mhd_inp *par, const double
   q_r[0][8] = ser_3x_p1_surfx2_eval_quad_node_0_l(psi_r); 
   gkyl_mhd_frame_rot_to_local(geom->tau1[1], geom->tau2[1], geom->norm[1], q_l[0], q_l_local[0]); 
   gkyl_mhd_frame_rot_to_local(geom->tau1[1], geom->tau2[1], geom->norm[1], q_r[0], q_r_local[0]); 
+  gkyl_mhd_frame_scale_field(par->rsqrt_mu0, q_l_local[0], q_l_local[0]); 
+  gkyl_mhd_frame_scale_field(par->rsqrt_mu0, q_r_local[0], q_r_local[0]); 
 
   q_l[1][0] = ser_3x_p1_surfx2_eval_quad_node_1_r(rho_l); 
   q_l[1][1] = ser_3x_p1_surfx2_eval_quad_node_1_r(rhoux_l); 
@@ -94,6 +96,8 @@ GKYL_CU_DH double mhd_flux_surfy_3x_ser_p1(const gkyl_mhd_inp *par, const double
   q_r[1][8] = ser_3x_p1_surfx2_eval_quad_node_1_l(psi_r); 
   gkyl_mhd_frame_rot_to_local(geom->tau1[1], geom->tau2[1], geom->norm[1], q_l[1], q_l_local[1]); 
   gkyl_mhd_frame_rot_to_local(geom->tau1[1], geom->tau2[1], geom->norm[1], q_r[1], q_r_local[1]); 
+  gkyl_mhd_frame_scale_field(par->rsqrt_mu0, q_l_local[1], q_l_local[1]); 
+  gkyl_mhd_frame_scale_field(par->rsqrt_mu0, q_r_local[1], q_r_local[1]); 
 
   q_l[2][0] = ser_3x_p1_surfx2_eval_quad_node_2_r(rho_l); 
   q_l[2][1] = ser_3x_p1_surfx2_eval_quad_node_2_r(rhoux_l); 
@@ -115,6 +119,8 @@ GKYL_CU_DH double mhd_flux_surfy_3x_ser_p1(const gkyl_mhd_inp *par, const double
   q_r[2][8] = ser_3x_p1_surfx2_eval_quad_node_2_l(psi_r); 
   gkyl_mhd_frame_rot_to_local(geom->tau1[1], geom->tau2[1], geom->norm[1], q_l[2], q_l_local[2]); 
   gkyl_mhd_frame_rot_to_local(geom->tau1[1], geom->tau2[1], geom->norm[1], q_r[2], q_r_local[2]); 
+  gkyl_mhd_frame_scale_field(par->rsqrt_mu0, q_l_local[2], q_l_local[2]); 
+  gkyl_mhd_frame_scale_field(par->rsqrt_mu0, q_r_local[2], q_r_local[2]); 
 
   q_l[3][0] = ser_3x_p1_surfx2_eval_quad_node_3_r(rho_l); 
   q_l[3][1] = ser_3x_p1_surfx2_eval_quad_node_3_r(rhoux_l); 
@@ -136,6 +142,8 @@ GKYL_CU_DH double mhd_flux_surfy_3x_ser_p1(const gkyl_mhd_inp *par, const double
   q_r[3][8] = ser_3x_p1_surfx2_eval_quad_node_3_l(psi_r); 
   gkyl_mhd_frame_rot_to_local(geom->tau1[1], geom->tau2[1], geom->norm[1], q_l[3], q_l_local[3]); 
   gkyl_mhd_frame_rot_to_local(geom->tau1[1], geom->tau2[1], geom->norm[1], q_r[3], q_r_local[3]); 
+  gkyl_mhd_frame_scale_field(par->rsqrt_mu0, q_l_local[3], q_l_local[3]); 
+  gkyl_mhd_frame_scale_field(par->rsqrt_mu0, q_r_local[3], q_r_local[3]); 
 
   double amax = 0.0; 
   amax = fmax(amax, gkyl_mhd_frame_numerical_flux((enum gkyl_wv_mhd_rp) par->rp_type, par->divb, par->gas_gamma, par->ch, lenr, q_l_local[0], q_r_local[0], fhat_local[0])); 
@@ -143,6 +151,7 @@ GKYL_CU_DH double mhd_flux_surfy_3x_ser_p1(const gkyl_mhd_inp *par, const double
   amax = fmax(amax, gkyl_mhd_frame_numerical_flux((enum gkyl_wv_mhd_rp) par->rp_type, par->divb, par->gas_gamma, par->ch, lenr, q_l_local[2], q_r_local[2], fhat_local[2])); 
   amax = fmax(amax, gkyl_mhd_frame_numerical_flux((enum gkyl_wv_mhd_rp) par->rp_type, par->divb, par->gas_gamma, par->ch, lenr, q_l_local[3], q_r_local[3], fhat_local[3])); 
 
+  gkyl_mhd_frame_scale_field(par->sqrt_mu0, fhat_local[0], fhat_local[0]); 
   gkyl_mhd_frame_rot_to_global(geom->tau1[1], geom->tau2[1], geom->norm[1], fhat_local[0], fhat[0]); 
   flux_rho_quad[0] = fhat[0][0]; 
   flux_rhoux_quad[0] = fhat[0][1]; 
@@ -154,6 +163,7 @@ GKYL_CU_DH double mhd_flux_surfy_3x_ser_p1(const gkyl_mhd_inp *par, const double
   flux_Bz_quad[0] = fhat[0][7]; 
   flux_psi_quad[0] = fhat[0][8]; 
 
+  gkyl_mhd_frame_scale_field(par->sqrt_mu0, fhat_local[1], fhat_local[1]); 
   gkyl_mhd_frame_rot_to_global(geom->tau1[1], geom->tau2[1], geom->norm[1], fhat_local[1], fhat[1]); 
   flux_rho_quad[1] = fhat[1][0]; 
   flux_rhoux_quad[1] = fhat[1][1]; 
@@ -165,6 +175,7 @@ GKYL_CU_DH double mhd_flux_surfy_3x_ser_p1(const gkyl_mhd_inp *par, const double
   flux_Bz_quad[1] = fhat[1][7]; 
   flux_psi_quad[1] = fhat[1][8]; 
 
+  gkyl_mhd_frame_scale_field(par->sqrt_mu0, fhat_local[2], fhat_local[2]); 
   gkyl_mhd_frame_rot_to_global(geom->tau1[1], geom->tau2[1], geom->norm[1], fhat_local[2], fhat[2]); 
   flux_rho_quad[2] = fhat[2][0]; 
   flux_rhoux_quad[2] = fhat[2][1]; 
@@ -176,6 +187,7 @@ GKYL_CU_DH double mhd_flux_surfy_3x_ser_p1(const gkyl_mhd_inp *par, const double
   flux_Bz_quad[2] = fhat[2][7]; 
   flux_psi_quad[2] = fhat[2][8]; 
 
+  gkyl_mhd_frame_scale_field(par->sqrt_mu0, fhat_local[3], fhat_local[3]); 
   gkyl_mhd_frame_rot_to_global(geom->tau1[1], geom->tau2[1], geom->norm[1], fhat_local[3], fhat[3]); 
   flux_rho_quad[3] = fhat[3][0]; 
   flux_rhoux_quad[3] = fhat[3][1]; 

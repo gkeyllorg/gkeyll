@@ -31,6 +31,7 @@ gkyl_dg_ten_moment_cu_dev_inew(const struct gkyl_dg_ten_moment_inp *inp)
   tm->eqn.vol_term = 0;
   tm->eqn.surf_term = 0;
   tm->eqn.face_flux_term = 0;
+  tm->eqn.excision_face_flux_term = 0;
 
   tm->eqn.flags = 0;
   GKYL_SET_CU_ALLOC(tm->eqn.flags);
