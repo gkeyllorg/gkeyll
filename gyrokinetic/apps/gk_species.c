@@ -121,6 +121,8 @@ gk_species_dfdt_sts_dynamic(gkyl_gyrokinetic_app *app, struct gk_species *specie
   const struct gkyl_array *fin, struct gkyl_array *rhs, struct gkyl_array **bflux_moms, struct gkyl_array *cflrate)
 {
   // Time rate of change of the distribution due to terms stepped with STS.
+  // Terms added here must be local in configuration space and must not use
+  // the field: STS stages get no boundary conditions and no field solve.
 
   // LBO Collisions.
   gk_species_lbo_rhs(app, species, &species->lbo, fin, rhs, cflrate);

@@ -83,20 +83,16 @@ snvec_clone_empty(N_Vector nvin)
   // Attach content.
   nvout->content = content;
 
-  // Initialize content.
-  content->own_vector = SUNFALSE;
-  // gkyl_sundials_nvec_clone_empty must be called only in
-  // gkyl_sundials_nvec_clone to ensure use_gpu has the correct flag.
-  // Otherwise, use_gpu flag will be false even if it must be true.
-
-  // TO DO: Check to verify if this function is called separately
-  content->use_gpu       = SUNFALSE;
+  // Initialize content: same as the input vector, but without an array.
+  content->own_vector    = SUNFALSE;
   content->arr           = NULL;
-  content->comm          = NULL;
-  content->local_range   = NULL;
-  content->no_error_norm = SUNFALSE;
-  content->not_stepped   = SUNFALSE;
-  content->red_mem       = NULL;
+  content->use_gpu       = NV_CONTENT_GKZ(nvin)->use_gpu;
+  content->comm          = NV_CONTENT_GKZ(nvin)->comm;
+  content->local_range   = NV_CONTENT_GKZ(nvin)->local_range;
+  content->global_volume = NV_CONTENT_GKZ(nvin)->global_volume;
+  content->no_error_norm = NV_CONTENT_GKZ(nvin)->no_error_norm;
+  content->not_stepped   = NV_CONTENT_GKZ(nvin)->not_stepped;
+  content->red_mem       = NV_CONTENT_GKZ(nvin)->red_mem;
 
   return nvout;
 }
@@ -356,7 +352,7 @@ snvec_add_const(N_Vector u, sunrealtype x, N_Vector v)
 static sunrealtype
 snvec_dot_product(N_Vector x, N_Vector y)
 {
-  bool no_error_norm = NV_CONTENT_GKZ(x)->no_error_norm;
+  bool no_error_norm = NV_CONTENT_GKZ(x)->no_error_norm || NV_CONTENT_GKZ(y)->no_error_norm;
   if (no_error_norm)
     return 0.0;
 

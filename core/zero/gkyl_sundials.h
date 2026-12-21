@@ -80,7 +80,9 @@ struct gkyl_sundials_stepper_inp {
   long max_steps; // Maximum number of steps (default: 1e5).
   unsigned int num_stages; // Number of stages in a step, for methods with fixed number of stages.
   unsigned int max_num_stages; // Maximum number of stages, for methods with adaptive number of stages (default: 200).
-  enum gkyl_sundials_rk_method rk_method; // Time stepping method (default: GKYL_SUNDIALS_METHOD_RK_SSP_3_3).
+  // Time stepping method: at most one SSP-RK and one STS method. There is no
+  // default (with GKYL_SUNDIALS_METHOD_NONE the app does not use SUNDIALS).
+  enum gkyl_sundials_rk_method rk_method;
   enum gkyl_sundials_opsplit_method opsplit_method; // Operator split type (default: GKYL_SUNDIALS_OPSPLIT_METHOD_LIE_TROTTER_1_1_2)
   int mri_coupling; // ARKODE_MRITableID of the outer ExtSTS method (default: 0 = SUNDIALS default).
   bool fixed_step; // Fixed time step set by the CFL limit of the SSP-RK terms, instead of adaptive steps (default: false; the operator split always uses fixed steps; not available for STS-only methods).
@@ -129,6 +131,11 @@ bool gkyl_sundials_check_rk_method(enum gkyl_sundials_rk_method rk_method,
 
 /**
  * Initialize the SUNDIALS time stepper.
+ *
+ * NOTE: with an STS method this overwrites the state vector in inp->gsnv
+ * (it is filled with random numbers to start the dominant eigenvalue
+ * estimator and is zero on return), so this method must be called before
+ * the initial conditions are set.
  *
  * @param gksun SUNDIALS object.
  * @param inp SUNDIALS inputs for time stepper.
