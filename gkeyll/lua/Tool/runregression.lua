@@ -1476,10 +1476,10 @@ local function shortPath(p)
    return p
 end
 
--- Type-5 files contain only a base header and MessagePack metadata, not an
+-- Type-4/5 files contain only a base header and MessagePack metadata, not an
 -- array. Read the native-endian uint64 header as written by array_rio.c and
 -- check its length before decoding, so truncated metadata cannot pass.
-local function readMultiblockMeta(path)
+local function readMetadataFile(path, fileType)
    local file = io.open(path, "rb")
    if not file then return nil end
    local data = file:read("*a")
@@ -1489,11 +1489,35 @@ local function readMultiblockMeta(path)
    local ffi = require "ffi"
    local header = ffi.new("uint64_t[3]")
    ffi.copy(header, data:sub(6, 29), 24)
-   if header[0] ~= 1 or header[1] ~= 5 or header[2] ~= #data - 29 then
+   if header[0] ~= 1 or header[1] ~= fileType or header[2] ~= #data - 29 then
       return nil
    end
    local ok, meta = pcall(require("Lib.MessagePack").unpack, data:sub(30))
    if not ok or type(meta) ~= "table" then return nil end
+   return meta
+end
+
+local function readTopologyMeta(path)
+   local meta = readMetadataFile(path, 4)
+   local function integer(value)
+      return type(value) == "number" and value == value and math.abs(value) < math.huge
+         and value == math.floor(value)
+   end
+   if not meta or not integer(meta.ndim) or meta.ndim < 1 or meta.ndim > 3
+      or not integer(meta.num_blocks) or meta.num_blocks < 1
+      or type(meta.connections) ~= "table"
+      or #meta.connections ~= 6 * meta.ndim * meta.num_blocks then return nil end
+   for i = 1, #meta.connections, 3 do
+      local bid, dir, edge = meta.connections[i], meta.connections[i+1], meta.connections[i+2]
+      if not integer(bid) or not integer(dir) or not integer(edge) or edge < 1 or edge > 5 then return nil end
+      if edge ~= 5 and (bid < 0 or bid >= meta.num_blocks or dir < 0 or dir >= meta.ndim) then return nil end
+   end
+   return meta
+end
+
+local function readMultiblockMeta(path)
+   local meta = readMetadataFile(path, 5)
+   if not meta then return nil end
    if type(meta.time) ~= "number" or meta.time ~= meta.time
       or math.abs(meta.time) == math.huge
       or type(meta.frame) ~= "number" or meta.frame < 0
@@ -1647,6 +1671,24 @@ local function modalGyrokineticRetry(f1, f2, g1, a1, a2, absTol, relTol)
    return G0.Zero.modalFieldDiff(a1, a2, g1, meta1.basis_type, meta1.poly_order, absTol, relTol)
 end
 
+-- Only this LBO output currently uses the generic baseline spatial RMS check.
+local function spatialRmsGyrokineticRetry(f1, f2, a1, a2, range, absTol, relTol)
+   if not f1:find("/gyrokinetic/", 1, true)
+      or not f1:match("[_%-][^/]+_lbo_nu_prim_moms_%d+%.gkyl$")
+      or not f2:match("[_%-][^/]+_lbo_nu_prim_moms_%d+%.gkyl$") then return nil end
+   local meta1, meta2 = readFileMetadata(f1), readFileMetadata(f2)
+   local description = "Drift velocity and thermal speed squared, times collision frequency, summed over "
+      .. "colliding species."
+   if not meta1 or not meta2 or meta1.Description ~= description
+      or meta2.Description ~= description or meta1.value_form ~= "modal"
+      or meta2.value_form ~= "modal" or type(meta1.basis_type) ~= "string"
+      or meta1.basis_type ~= meta2.basis_type or type(meta1.poly_order) ~= "number"
+      or meta1.poly_order ~= meta2.poly_order or meta1.vdim ~= meta2.vdim then
+      return nil, "missing or incompatible LBO modal metadata"
+   end
+   return G0.Zero.spatialRmsDiff(a1, a2, range, absTol, relTol)
+end
+
 -- Named GK moments only: legacy integrated_moms files no longer select this retry.
 local function scaledGyrokineticIntegratedRetry(f1, f2, absTol, relTol)
    if not f1:find("/gyrokinetic/", 1, true) then return nil end
@@ -1674,6 +1716,27 @@ local function scaledGyrokineticIntegratedRetry(f1, f2, absTol, relTol)
    end
    return G0.Zero.scaledGyrokineticIntegratedDiff(
       f1, f2, relTol, kind, scaleFile, dtFile, mass, absTol)
+end
+
+-- Validate output which has no baseline counterpart. Existing files are
+-- validated while comparing, so their payloads need not be read twice.
+local function validateOutput(path)
+   local ok, valid, detail = pcall(function()
+      local kind = G0.Zero.gkylFileType(path)
+      if kind == "dynvector" then
+         return G0.Zero.dynvecValid(path), "unreadable or nonfinite dynvector"
+      elseif kind == "field" or kind == "multi-range-field" then
+         local grid, array = G0.Zero.arrayNewFromFile(path)
+         return grid ~= nil and G0.Zero.arrayFinite(array), "unreadable or nonfinite array"
+      elseif kind == "block-topology" then
+         return readTopologyMeta(path) ~= nil, "invalid topology"
+      elseif kind == "multi-block-meta" then
+         return readMultiblockMeta(path) ~= nil, "invalid multiblock metadata"
+      end
+      return false, "unsupported file type: " .. tostring(kind)
+   end)
+   if not ok then return false, tostring(valid) end
+   return valid, not valid and detail or nil
 end
 
 local function compareFiles(f1, f2, absTol, relTol)
@@ -1705,8 +1768,10 @@ local function compareFiles(f1, f2, absTol, relTol)
       if f1type == "dynvector" then
          local diff = G0.Zero.dynvecDiff(f1, f2, absTol, relTol)
          if not diff.is_compatible then
-            verboseLog("    ... dynvector files not compatible (size/type mismatch or read failure)\n")
-            return false, "dynvec not compatible"
+            if diff.failure_kind == "layout" and diff.is_finite == true then
+               return false, "dynvector layout: " .. diff.layout_detail, "layout"
+            end
+            return false, "unreadable, unsupported, or nonfinite dynvector", "invalid"
          end
          if diff.is_finite ~= true then return false, "nonfinite or unclassified dynvector data" end
          -- Both thresholds must be exceeded by the same data component.
@@ -1714,7 +1779,20 @@ local function compareFiles(f1, f2, absTol, relTol)
          local balanceName = f1:match("[_%-]balance_([a-z]+)%.gkyl$")
          if f1:find("/gyrokinetic/", 1, true) and
             (balanceName == "particle" or balanceName == "energy") then
-            local passed, reason = G0.Zero.scaledGyrokineticBalanceDiff(f1, f2, absTol, relTol)
+            local scaleFile, dtFile
+            if balanceName == "particle" then
+               local prefix = f1:match("^(.*)_balance_particle%.gkyl$")
+               local app = prefix and prefix:match("^(.*)%-[^/]+$")
+               if app then
+                  scaleFile = prefix .. "_integrated_M0M1M2parM2perp.gkyl"
+                  dtFile = app .. "-dt.gkyl"
+                  if not lfs.attributes(scaleFile) or not lfs.attributes(dtFile) then
+                     scaleFile, dtFile = nil, nil
+                  end
+               end
+            end
+            local passed, reason = G0.Zero.scaledGyrokineticBalanceDiff(
+               f1, f2, absTol, relTol, scaleFile, dtFile)
             if passed == nil then return false, reason end
             if not passed then return false, reason, "numerical" end
             return true
@@ -1731,7 +1809,7 @@ local function compareFiles(f1, f2, absTol, relTol)
             local scaled, ratio = scaledGyrokineticIntegratedRetry(f1, f2, absTol, relTol)
             if scaled then return true end
             if scaled == false then
-               return false, string.format("GK integrated momentum scale-aware max_ratio=%.3g", ratio), "numerical"
+               return false, string.format("GK integrated scale-aware max_ratio=%.3g", ratio), "numerical"
             end
             verboseLog(string.format(
                "    ... dynvec max abs diff %g (tol %g), max rel diff %g (tol %g)\n",
@@ -1747,7 +1825,12 @@ local function compareFiles(f1, f2, absTol, relTol)
       end
 
       if f1type == "block-topology" then
-         local equal = G0.Zero.blockTopoCmp(f1, f2)
+         local first, second = readTopologyMeta(f1), readTopologyMeta(f2)
+         if not first or not second then return false, "topology read failed" end
+         local equal = first.ndim == second.ndim and first.num_blocks == second.num_blocks
+         for i, value in ipairs(first.connections) do
+            if value ~= second.connections[i] then equal = false end
+         end
          if not equal then
             verboseLog("    ... block topology mismatch\n")
             return false, "topology mismatch"
@@ -1775,11 +1858,14 @@ local function compareFiles(f1, f2, absTol, relTol)
          return true
       end
 
+      if f1type ~= "field" and f1type ~= "multi-range-field" then
+         return false, "unsupported file type: " .. tostring(f1type)
+      end
+
       -- arrayNewFromFile returns (nil, nil) on failure rather than throwing.
       local g1, a1 = G0.Zero.arrayNewFromFile(f1)
       local g2, a2 = G0.Zero.arrayNewFromFile(f2)
-      -- Diagnose the candidate first: a broken baseline must never hide broken
-      -- candidate output. A baseline-only failure can be acknowledged narrowly.
+      -- A read failure in either file is never an acknowledgeable layout change.
       if not g2 then return false, "candidate array read failed" end
       if not g1 then return false, "baseline array read failed (candidate readable)" end
       if not G0.Zero.arrayFinite(a1) or not G0.Zero.arrayFinite(a2) then
@@ -1787,7 +1873,8 @@ local function compareFiles(f1, f2, absTol, relTol)
       end
 
       if not G0.Zero.rectGridCmp(g1, g2) then
-         return false, "grid mismatch"
+         return false, "grid layout: " .. G0.Zero.arrayLayout(g1, a1)
+            .. " -> " .. G0.Zero.arrayLayout(g2, a2), "layout"
       end
 
       local nghost = { 0, 0, 0, 0, 0, 0, 0 }
@@ -1796,7 +1883,10 @@ local function compareFiles(f1, f2, absTol, relTol)
 
       local diff = G0.Zero.arrayDiff(a1, a2, r1, absTol, relTol)
 
-      if not diff.is_compatible then return false, "incompatible arrays" end
+      if not diff.is_compatible then
+         return false, "array layout: " .. G0.Zero.arrayLayout(g1, a1)
+            .. " -> " .. G0.Zero.arrayLayout(g2, a2), "layout"
+      end
       -- Both thresholds must be exceeded by the same data component.
       local absD, relD = diffMagnitudes(diff)
       if not diff.within_combined_tol then
@@ -1808,6 +1898,15 @@ local function compareFiles(f1, f2, absTol, relTol)
          if vlasovRatio then verboseLog("    ... Vlasov scale-aware retry unavailable: " .. vlasovRatio .. "\n") end
          local scaled, ratio = scaledGyrokineticRetry(f1, g1, a1, a2, relTol)
          if scaled then return true end
+         local spatial, spatialRatio, spatialCell, spatialCoefficient =
+            spatialRmsGyrokineticRetry(f1, f2, a1, a2, r1, absTol, relTol)
+         if spatial ~= nil then
+            local message = string.format("GK spatial RMS max_ratio=%.3g cell=(%s) coefficient=%d",
+               spatialRatio, table.concat(spatialCell, ","), spatialCoefficient)
+            verboseLog("    ... " .. message .. (spatial and " (passed)\n" or " (failed)\n"))
+            return spatial, not spatial and message or nil, "numerical"
+         end
+         if spatialRatio then verboseLog("    ... spatial RMS retry unavailable: " .. spatialRatio .. "\n") end
          local modal, modalRatio, cell, component = modalGyrokineticRetry(f1, f2, g1, a1, a2, absTol, relTol)
          if modal ~= nil then
             local message = string.format("GK cellwise modal max_ratio=%.3g cell=(%s) component=%d",
@@ -1905,7 +2004,11 @@ local function check_action(test, runDir, testType, absTol, relTol)
             else
                local ok, detail, kind = compareFiles(accFile, runFile, absTol, relTol)
                if not ok then
-                  if kind ~= "numerical" then failureKind = "invalid" end
+                  if kind ~= "numerical" and kind ~= "layout" then
+                     failureKind = "invalid"
+                  elseif kind == "layout" and failureKind ~= "invalid" then
+                     failureKind = "layout"
+                  end
                   local entry = fn .. "  [DIFF]"
                   if detail and detail ~= "" then entry = entry .. "  " .. detail end
                   table.insert(failedFiles, entry)
@@ -1916,23 +2019,23 @@ local function check_action(test, runDir, testType, absTol, relTol)
       end
    end
 
-   -- New diagnostics have no baseline to compare against. Report them without
-   -- failing the test; every existing baseline file must still match above.
+   -- Validate additional output, including all files of a candidate-only test.
    local newFiles = {}
-   if lfs.attributes(aDir) then
-      for fn in lfs.dir(runDir) do
-         local isGkyl  = (string.sub(fn, -5) == ".gkyl")
-         local inScope = isGkyl and (
-            testPrefix == nil or string.find(fn, "^" .. testPrefix) ~= nil)
-         if inScope and not lfs.attributes(aDir .. "/" .. fn) then
-            table.insert(newFiles, fn)
+   for fn in lfs.dir(runDir) do
+      local inScope = string.sub(fn, -5) == ".gkyl" and (
+         testPrefix == nil or string.find(fn, "^" .. testPrefix) ~= nil)
+      if inScope and not lfs.attributes(aDir .. "/" .. fn) then
+         table.insert(newFiles, fn)
+         local valid, detail = validateOutput(runDir .. "/" .. fn)
+         if not valid then
+            passed, failureKind = false, "invalid"
+            table.insert(failedFiles, fn .. "  [INVALID]  " .. tostring(detail))
          end
       end
    end
 
-   -- count == 0 means either no accepted files exist (create not yet run) or the
-   -- accepted directory itself is absent. Either way the check cannot pass.
-   if count == 0 then passed = false; failureKind = "no_baseline" end
+   -- Absence of a baseline must not override invalid candidate output.
+   if count == 0 and passed then passed = false; failureKind = "no_baseline" end
 
    -- Build the comparison log (stored in the DB so queryrdb can surface it later).
    local checkLog = ""
@@ -1954,7 +2057,7 @@ local function check_action(test, runDir, testType, absTol, relTol)
          for _, ff in ipairs(failedFiles) do
             log(string.format("    %s\n", ff))
          end
-         log("  Legend: [DIFF] comparison failed  [MISSING] file not produced by run\n")
+         log("  Legend: [DIFF] comparison failed  [MISSING] file not produced by run  [INVALID] invalid new output\n")
          -- Build checkLog for DB storage so queryrdb --test N surfaces magnitudes.
          checkLog = checkLog .. "--- Comparison failures ---\n"
             .. table.concat(failedFiles, "\n")

@@ -80,6 +80,13 @@ find_lower_turning_point(
   }
 }
 
+void
+tok_core_turning_points(struct gkyl_tok_geo *geo, double psi, double *zlo, double *zup)
+{
+  find_upper_turning_point(geo, psi, geo->zmaxis, zup, 0);
+  find_lower_turning_point(geo, psi, geo->zmaxis, zlo, 0);
+}
+
 // This function will set zmin to be the upper lower point location
 void
 find_lower_turning_point_pf_up(struct gkyl_tok_geo *geo, double psi_curr, double zup, double *zmin)
@@ -166,44 +173,135 @@ find_upper_turning_point_pf_lo(struct gkyl_tok_geo *geo, double psi_curr, double
   }
 }
 
-// Sets zmax if plate is specified
-void
-set_upper_plate(
-  struct gkyl_tok_geo *geo, struct arc_length_ctx *arc_ctx, struct plate_ctx *pctx, double psi_curr
-)
+/**
+ * Locate the requested flux on the selected plate before evaluating its coordinates.
+ *
+ * @param pctx Plate, equilibrium and target flux.
+ * @return Plate parameter in [0,1], or -1 if the row does not intersect the plate.
+ */
+static double
+tok_try_plate_param(struct plate_ctx *pctx)
 {
-  double rzplate[2];
-  pctx->psi_curr = psi_curr;
-  pctx->lower = false;
-  double a = 0;
-  double b = 1;
-  double fa = tok_plate_psi_func(a, pctx);
-  double fb = tok_plate_psi_func(b, pctx);
-  struct gkyl_qr_res res =
-    gkyl_ridders(tok_plate_psi_func, pctx, a, b, fa, fb, geo->root_param.max_iter, 1e-10);
-  double smax = res.res;
-  geo->plate_func_upper(smax, rzplate);
-  arc_ctx->zmax = rzplate[1];
+  double flo = tok_plate_psi_func(0, pctx), fhi = tok_plate_psi_func(1, pctx);
+  double tol = 8 * DBL_EPSILON * fmax(fabs(pctx->psi_curr), fmax(fabs(flo), fabs(fhi)));
+  if (gkyl_is_dfinite(flo) && gkyl_is_dfinite(fhi)) {
+    if (fabs(flo) <= tol) {
+      return 0;
+    }
+    if (fabs(fhi) <= tol) {
+      return 1;
+    }
+  }
+  struct gkyl_qr_res root =
+    gkyl_ridders(tok_plate_psi_func, pctx, 0, 1, flo, fhi, pctx->geo->root_param.max_iter, 1e-10);
+  if (root.status || !gkyl_is_dfinite(root.res) || root.res < 0 || root.res > 1) {
+    fprintf(
+      stderr, "Cannot locate %s plate at psi %.16g (endpoint residuals %.16g, %.16g).\n",
+      pctx->lower != pctx->reflect ? "lower" : "upper", pctx->psi_curr, flo, fhi
+    );
+    return -1;
+  }
+  return root.res;
 }
 
-// Sets zmin if plate is specified
-void
-set_lower_plate(
-  struct gkyl_tok_geo *geo, struct arc_length_ctx *arc_ctx, struct plate_ctx *pctx, double psi_curr
+/**
+ * Find the plate parameter required for simulation geometry.
+ *
+ * @param pctx Plate, equilibrium and target flux.
+ * @return Parameter in [0,1]. Stops if the plate does not intersect the row.
+ */
+static double
+tok_plate_param(struct plate_ctx *pctx)
+{
+  double param = tok_try_plate_param(pctx);
+  if (param < 0) {
+    gkyl_exit("Invalid tokamak plate intersection.");
+  }
+  return param;
+}
+
+bool
+tok_try_plate_point(const struct plate_ctx *pctx, bool lower, bool reflect_missing, double rz[2])
+{
+  const struct gkyl_tok_geo *geo = pctx->geo;
+  plate_func plate = lower ? geo->plate_func_lower : geo->plate_func_upper;
+  plate_func opposite = lower ? geo->plate_func_upper : geo->plate_func_lower;
+  if (!plate && !(reflect_missing && opposite)) {
+    return false;
+  }
+  struct plate_ctx strike = {
+    .geo = geo,
+    .psi_curr = pctx->psi_curr,
+    .lower = plate ? lower : !lower,
+    .reflect = !plate,
+  };
+  double param = tok_try_plate_param(&strike);
+  if (param < 0) {
+    return false;
+  }
+  tok_plate_coords(&strike, param, rz);
+  return true;
+}
+
+bool
+tok_try_set_pf_plates(
+  const struct gkyl_tok_geo_grid_inp *inp, struct arc_length_ctx *ctx, struct plate_ctx *pctx,
+  double psi, bool upper
 )
 {
-  double rzplate[2];
-  pctx->psi_curr = psi_curr;
-  pctx->lower = true;
-  double a = 0;
-  double b = 1;
-  double fa = tok_plate_psi_func(a, pctx);
-  double fb = tok_plate_psi_func(b, pctx);
-  struct gkyl_qr_res res =
-    gkyl_ridders(tok_plate_psi_func, pctx, a, b, fa, fb, geo->root_param.max_iter, 1e-10);
-  double smin = res.res;
-  geo->plate_func_lower(smin, rzplate);
-  arc_ctx->zmin = rzplate[1];
+  double *left = upper ? &ctx->zmax_left : &ctx->zmin_left;
+  double *right = upper ? &ctx->zmax_right : &ctx->zmin_right;
+  if (!pctx->geo->plate_spec) {
+    *left = upper ? inp->zmax_left : inp->zmin_left;
+    *right = upper ? inp->zmax_right : inp->zmin_right;
+    return true;
+  }
+
+  // The lower callback supplies the outboard strike below the axis and the inboard strike above it.
+  double first[2], last[2];
+  pctx->psi_curr = psi;
+  double first_ref = upper ? inp->rleft : inp->rright;
+  double last_ref = upper ? inp->rright : inp->rleft;
+  if (!tok_try_plate_point(pctx, false, false, last) ||
+      !tok_try_plate_point(pctx, true, false, first) ||
+      !tok_plate_on_expected_leg(pctx->geo, psi, first, first_ref, last_ref) ||
+      !tok_plate_on_expected_leg(pctx->geo, psi, last, last_ref, first_ref)) {
+    return false;
+  }
+  ctx->rplate = first[0];
+  ctx->rplate_upper = last[0];
+  *left = upper ? first[1] : last[1];
+  *right = upper ? last[1] : first[1];
+  return true;
+}
+
+void
+tok_set_pf_plates(
+  const struct gkyl_tok_geo_grid_inp *inp, struct arc_length_ctx *ctx, struct plate_ctx *pctx,
+  double psi, bool upper
+)
+{
+  if (!tok_try_set_pf_plates(inp, ctx, pctx, psi, upper)) {
+    gkyl_exit("Invalid tokamak plate intersection.");
+  }
+}
+
+/**
+ * Set the strike coordinates needed for integration along a double-null SOL flux row.
+ *
+ * @param inp Block supplying the fixed plate heights and domain selection.
+ * @param geo Active equilibrium and plate specification.
+ * @param ctx Row flux and branch reference, updated with the strike coordinates.
+ */
+static void
+tok_set_sol_strikes(
+  const struct gkyl_tok_geo_grid_inp *inp, const struct gkyl_tok_geo *geo,
+  struct arc_length_ctx *ctx
+)
+{
+  if (!tok_try_set_sol_strikes(inp, geo, ctx)) {
+    gkyl_exit("Cannot locate the double-null SOL strike. Check the plate and radial bounds.");
+  }
 }
 
 // Sets zmax if plate is specified
@@ -215,13 +313,7 @@ set_upper_iwl_plate(
   double rzplate[2];
   pctx->psi_curr = psi_curr;
   pctx->lower = false;
-  double a = 0;
-  double b = 1;
-  double fa = tok_plate_psi_func(a, pctx);
-  double fb = tok_plate_psi_func(b, pctx);
-  struct gkyl_qr_res res =
-    gkyl_ridders(tok_plate_psi_func, pctx, a, b, fa, fb, geo->root_param.max_iter, 1e-10);
-  double smax = res.res;
+  double smax = tok_plate_param(pctx);
   geo->plate_func_upper(smax, rzplate);
   arc_ctx->zmax_iwl_plate = rzplate[1];
   geo->rmin = rzplate[0];
@@ -236,21 +328,60 @@ set_lower_iwl_plate(
   double rzplate[2];
   pctx->psi_curr = psi_curr;
   pctx->lower = true;
-  double a = 0;
-  double b = 1;
-  double fa = tok_plate_psi_func(a, pctx);
-  double fb = tok_plate_psi_func(b, pctx);
-  struct gkyl_qr_res res =
-    gkyl_ridders(tok_plate_psi_func, pctx, a, b, fa, fb, geo->root_param.max_iter, 1e-10);
-  double smin = res.res;
+  double smin = tok_plate_param(pctx);
   geo->plate_func_lower(smin, rzplate);
   arc_ctx->zmin_iwl_plate = rzplate[1];
   geo->rmin = rzplate[0];
 }
 
+bool
+tok_check_xpts(const struct gkyl_tok_geo_grid_inp *inp, const struct gkyl_tok_geo *geo, bool fatal)
+{
+  int required;
+  switch (inp->ftype) {
+    case GKYL_GEOMETRY_TOKAMAK_DN_SOL_OUT_LO:
+    case GKYL_GEOMETRY_TOKAMAK_DN_SOL_OUT_MID:
+    case GKYL_GEOMETRY_TOKAMAK_DN_SOL_OUT_UP:
+    case GKYL_GEOMETRY_TOKAMAK_DN_SOL_IN_LO:
+    case GKYL_GEOMETRY_TOKAMAK_DN_SOL_IN_MID:
+    case GKYL_GEOMETRY_TOKAMAK_DN_SOL_IN_UP:
+    case GKYL_GEOMETRY_TOKAMAK_PF_UP_L:
+    case GKYL_GEOMETRY_TOKAMAK_PF_UP_R:
+      required = 2;
+      break;
+    case GKYL_GEOMETRY_TOKAMAK_CORE:
+    case GKYL_GEOMETRY_TOKAMAK_CORE_L:
+    case GKYL_GEOMETRY_TOKAMAK_CORE_R:
+      // Single-null core blocks supply the upper turning-point bracket explicitly.
+      required = inp->zmax ? 1 : 2;
+      break;
+    case GKYL_GEOMETRY_TOKAMAK_LSN_SOL_LO:
+    case GKYL_GEOMETRY_TOKAMAK_LSN_SOL_MID:
+    case GKYL_GEOMETRY_TOKAMAK_LSN_SOL_UP:
+    case GKYL_GEOMETRY_TOKAMAK_PF_LO_L:
+    case GKYL_GEOMETRY_TOKAMAK_PF_LO_R:
+      required = 1;
+      break;
+    default:
+      return true;
+  }
+  int found = geo->use_cubics ? geo->efit->num_xpts_cubic : geo->efit->num_xpts;
+  if (fatal && found < required) {
+    char message[256];
+    snprintf(
+      message, sizeof message,
+      "Tokamak block type %d requires %d X-point(s), but the %s flux search found %d in %.128s.",
+      inp->ftype, required, geo->use_cubics ? "cubic" : "DG", found, geo->efit->name
+    );
+    gkyl_exit(message);
+  }
+  return found >= required;
+}
+
 void
 tok_geo_set_extent(
-  struct gkyl_tok_geo_grid_inp *inp, struct gkyl_tok_geo *geo, double *theta_lo, double *theta_up
+  const struct gkyl_tok_geo_grid_inp *inp, struct gkyl_tok_geo *geo, double *theta_lo,
+  double *theta_up
 )
 {
   geo->rleft = inp->rleft;
@@ -260,6 +391,42 @@ tok_geo_set_extent(
 
   geo->rmax = inp->rmax;
   geo->rmin = inp->rmin;
+
+  const double del = 1.0e-14;
+  // The full contour spans both endpoints and needs no X-point subdivision.
+  if (inp->ftype == GKYL_GEOMETRY_TOKAMAK_DN_SOL_OUT ||
+      inp->ftype == GKYL_GEOMETRY_TOKAMAK_DN_SOL_IN ||
+      inp->ftype == GKYL_GEOMETRY_TOKAMAK_LSN_SOL || inp->ftype == GKYL_GEOMETRY_TOKAMAK_IWL) {
+    *theta_lo = -M_PI + del;
+    *theta_up = M_PI - del;
+    return;
+  }
+  tok_check_xpts(inp, geo, true);
+  if ((inp->straight_xpt_ray || inp->straight_core_xpt_ray) &&
+      (inp->ftype == GKYL_GEOMETRY_TOKAMAK_CORE_R || inp->ftype == GKYL_GEOMETRY_TOKAMAK_CORE_L)) {
+    struct tok_flux_trace row = {0};
+    tok_split_core_extent(inp, geo, &row);
+    *theta_lo = row.theta_lo;
+    *theta_up = row.theta_up;
+    gkyl_free(row.points);
+    return;
+  }
+  bool pf = tok_pf_segment(inp->ftype) >= 0;
+  if (inp->straight_xpt_ray && (pf || tok_dn_sol_segment(inp) >= 0)) {
+    struct tok_flux_trace row = {0};
+    double extent[2];
+    if (pf) {
+      if (!(tok_pf_extent(inp, geo, &row, extent) > 0)) {
+        gkyl_exit("Cannot measure the private-flux separatrix chain.");
+      }
+    } else {
+      tok_split_sol_extent(inp, geo, &row, extent);
+    }
+    *theta_lo = extent[0];
+    *theta_up = extent[1];
+    gkyl_free(row.points);
+    return;
+  }
   int nzcells;
   if (geo->use_cubics) {
     nzcells = geo->rzgrid_cubic.cells[1];
@@ -272,6 +439,7 @@ tok_geo_set_extent(
 
   struct arc_length_ctx arc_ctx = {
     .geo = geo,
+    .psi = geo->psisep,
     .arc_memo = arc_memo,
     .arc_memo_right = arc_memo_right,
     .arc_memo_left = arc_memo_left,
@@ -280,41 +448,25 @@ tok_geo_set_extent(
   };
   struct plate_ctx pctx = {.geo = geo};
 
-  double del = 1.0e-14;
-
-  if (inp->ftype == GKYL_GEOMETRY_TOKAMAK_DN_SOL_OUT ||
-      inp->ftype == GKYL_GEOMETRY_TOKAMAK_DN_SOL_OUT_LO ||
+  if (inp->ftype == GKYL_GEOMETRY_TOKAMAK_DN_SOL_OUT_LO ||
       inp->ftype == GKYL_GEOMETRY_TOKAMAK_DN_SOL_OUT_MID ||
       inp->ftype == GKYL_GEOMETRY_TOKAMAK_DN_SOL_OUT_UP) {
     // Immediately set rclose
     arc_ctx.rclose = inp->rright;
-    // Set zmin and zmax either fixed or with plate
-    if (geo->plate_spec) {
-      set_upper_plate(geo, &arc_ctx, &pctx, geo->psisep);
-      set_lower_plate(geo, &arc_ctx, &pctx, geo->psisep);
-    } else {
-      arc_ctx.zmin = inp->zmin;
-      arc_ctx.zmax = inp->zmax;
-    }
+    tok_set_sol_strikes(inp, geo, &arc_ctx);
     double zxpt_up = geo->use_cubics ? geo->efit->Zxpt_cubic[1] : geo->efit->Zxpt[1];
     double zxpt_lo = geo->use_cubics ? geo->efit->Zxpt_cubic[0] : geo->efit->Zxpt[0];
     // Set the arc length
-    double arcL_tot = integrate_psi_contour_memo(
-      geo, geo->psisep, arc_ctx.zmin, arc_ctx.zmax, arc_ctx.rclose, false, false, arc_memo
+    double arcL_tot = tok_integrate_psi_contour_memo(
+      &arc_ctx, arc_ctx.zmin, arc_ctx.zmax, arc_ctx.rclose, false, false, arc_memo
     );
-    double arcL_lo = integrate_psi_contour_memo(
-      geo, geo->psisep, arc_ctx.zmin, zxpt_lo, arc_ctx.rclose, false, false, arc_memo
+    double arcL_lo = tok_integrate_psi_contour_memo(
+      &arc_ctx, arc_ctx.zmin, zxpt_lo, arc_ctx.rclose, false, false, arc_memo
     );
-    double arcL_mid = integrate_psi_contour_memo(
-      geo, geo->psisep, zxpt_lo, zxpt_up, arc_ctx.rclose, false, false, arc_memo
+    double arcL_up = tok_integrate_psi_contour_memo(
+      &arc_ctx, zxpt_up, arc_ctx.zmax, arc_ctx.rclose, false, false, arc_memo
     );
-    double arcL_up = integrate_psi_contour_memo(
-      geo, geo->psisep, zxpt_up, arc_ctx.zmax, arc_ctx.rclose, false, false, arc_memo
-    );
-    if (inp->ftype == GKYL_GEOMETRY_TOKAMAK_DN_SOL_OUT) {
-      *theta_lo = -M_PI + del;
-      *theta_up = M_PI - del;
-    } else if (inp->ftype == GKYL_GEOMETRY_TOKAMAK_DN_SOL_OUT_LO) {
+    if (inp->ftype == GKYL_GEOMETRY_TOKAMAK_DN_SOL_OUT_LO) {
       *theta_lo = -M_PI + del;
       *theta_up = -M_PI + del + arcL_lo / arcL_tot * 2.0 * M_PI;
     } else if (inp->ftype == GKYL_GEOMETRY_TOKAMAK_DN_SOL_OUT_MID) {
@@ -326,46 +478,35 @@ tok_geo_set_extent(
     }
   }
 
-  else if (inp->ftype == GKYL_GEOMETRY_TOKAMAK_DN_SOL_IN ||
-           inp->ftype == GKYL_GEOMETRY_TOKAMAK_DN_SOL_IN_LO ||
+  else if (inp->ftype == GKYL_GEOMETRY_TOKAMAK_DN_SOL_IN_LO ||
            inp->ftype == GKYL_GEOMETRY_TOKAMAK_DN_SOL_IN_MID ||
            inp->ftype == GKYL_GEOMETRY_TOKAMAK_DN_SOL_IN_UP) {
     // Immediately set rclose
     arc_ctx.rclose = inp->rleft;
-    // Set zmin and zmax either fixed or with plate
-    if (geo->plate_spec) {
-      set_upper_plate(geo, &arc_ctx, &pctx, geo->psisep);
-      set_lower_plate(geo, &arc_ctx, &pctx, geo->psisep);
-    } else {
-      arc_ctx.zmin = inp->zmin;
-      arc_ctx.zmax = inp->zmax;
-    }
+    tok_set_sol_strikes(inp, geo, &arc_ctx);
     double zxpt_up = geo->use_cubics ? geo->efit->Zxpt_cubic[1] : geo->efit->Zxpt[1];
     double zxpt_lo = geo->use_cubics ? geo->efit->Zxpt_cubic[0] : geo->efit->Zxpt[0];
-    // Set the arc Length
-    double arcL_tot = integrate_psi_contour_memo(
-      geo, geo->psisep, arc_ctx.zmin, arc_ctx.zmax, arc_ctx.rclose, false, false, arc_memo
+    // Measure each inboard leg from its plate to the X-point on the same side.
+    double arcL_tot = tok_integrate_psi_contour_memo(
+      &arc_ctx, arc_ctx.zmin, arc_ctx.zmax, arc_ctx.rclose, false, false, arc_memo
     );
-    double arcL_lo = integrate_psi_contour_memo(
-      geo, geo->psisep, arc_ctx.zmin, zxpt_lo, arc_ctx.rclose, false, false, arc_memo
+    double arcL_lo = tok_integrate_psi_contour_memo(
+      &arc_ctx, arc_ctx.zmin, zxpt_lo, arc_ctx.rclose, false, false, arc_memo
     );
-    double arcL_mid = integrate_psi_contour_memo(
-      geo, geo->psisep, zxpt_lo, zxpt_up, arc_ctx.rclose, false, false, arc_memo
+    double arcL_up = tok_integrate_psi_contour_memo(
+      &arc_ctx, zxpt_up, arc_ctx.zmax, arc_ctx.rclose, false, false, arc_memo
     );
-    double arcL_up = integrate_psi_contour_memo(
-      geo, geo->psisep, zxpt_up, arc_ctx.zmax, arc_ctx.rclose, false, false, arc_memo
-    );
-    if (inp->ftype == GKYL_GEOMETRY_TOKAMAK_DN_SOL_IN) {
+    // Inboard theta runs from the upper plate at -pi to the lower plate at +pi.
+    const double theta_xpt_up = -M_PI + del + arcL_up / arcL_tot * 2.0 * M_PI;
+    const double theta_xpt_lo = M_PI - del - arcL_lo / arcL_tot * 2.0 * M_PI;
+    if (inp->ftype == GKYL_GEOMETRY_TOKAMAK_DN_SOL_IN_UP) {
       *theta_lo = -M_PI + del;
-      *theta_up = M_PI - del;
-    } else if (inp->ftype == GKYL_GEOMETRY_TOKAMAK_DN_SOL_IN_UP) {
-      *theta_lo = -M_PI + del;
-      *theta_up = -M_PI + del + arcL_lo / arcL_tot * 2.0 * M_PI;
+      *theta_up = theta_xpt_up;
     } else if (inp->ftype == GKYL_GEOMETRY_TOKAMAK_DN_SOL_IN_MID) {
-      *theta_lo = inp->half_domain ? 0.0 : -M_PI + del + arcL_lo / arcL_tot * 2.0 * M_PI;
-      *theta_up = M_PI - del - arcL_up / arcL_tot * 2.0 * M_PI;
+      *theta_lo = inp->half_domain ? 0.0 : theta_xpt_up;
+      *theta_up = theta_xpt_lo;
     } else if (inp->ftype == GKYL_GEOMETRY_TOKAMAK_DN_SOL_IN_LO) {
-      *theta_lo = M_PI - del - arcL_up / arcL_tot * 2.0 * M_PI;
+      *theta_lo = theta_xpt_lo;
       *theta_up = M_PI - del;
     }
   } else if (inp->ftype == GKYL_GEOMETRY_TOKAMAK_CORE ||
@@ -377,21 +518,16 @@ tok_geo_set_extent(
 
     double zxpt_up = geo->use_cubics ? geo->efit->Zxpt_cubic[1] : geo->efit->Zxpt[1];
     double zxpt_lo = geo->use_cubics ? geo->efit->Zxpt_cubic[0] : geo->efit->Zxpt[0];
-    arc_ctx.zmax = inp->zmax ? inp->zmax : zxpt_up; // Initial guess.
-    // zmax is specified for single null full core
-    double zlo = geo->zmaxis;
-    find_upper_turning_point(geo, geo->psisep, zlo, &arc_ctx.zmax, 0);
-    arc_ctx.zmin = zxpt_lo; // Initial guess
-    double zup = geo->zmaxis;
-    find_lower_turning_point(geo, geo->psisep, zup, &arc_ctx.zmin, 0);
-    // Done finding turning points
+    arc_ctx.zmax = inp->zmax ? inp->zmax : zxpt_up; // Upper bracket for a single-null core.
+    arc_ctx.zmin = zxpt_lo;
+    tok_core_turning_points(geo, geo->psisep, &arc_ctx.zmin, &arc_ctx.zmax);
     arc_ctx.right = true;
-    double arcL_r = integrate_psi_contour_memo(
-      geo, geo->psisep, arc_ctx.zmin, arc_ctx.zmax, arc_ctx.rright, false, false, arc_memo_right
+    double arcL_r = tok_integrate_psi_contour_memo(
+      &arc_ctx, arc_ctx.zmin, arc_ctx.zmax, arc_ctx.rright, false, false, arc_memo_right
     );
     arc_ctx.right = false;
-    double arcL_l = integrate_psi_contour_memo(
-      geo, geo->psisep, arc_ctx.zmin, arc_ctx.zmax, arc_ctx.rleft, false, false, arc_memo_left
+    double arcL_l = tok_integrate_psi_contour_memo(
+      &arc_ctx, arc_ctx.zmin, arc_ctx.zmax, arc_ctx.rleft, false, false, arc_memo_left
     );
     double arcL_tot = arcL_l + arcL_r;
 
@@ -407,8 +543,7 @@ tok_geo_set_extent(
                                      M_PI - del - arcL_l / arcL_tot * 2.0 * M_PI;
       *theta_up = M_PI - del;
     }
-  } else if (inp->ftype == GKYL_GEOMETRY_TOKAMAK_LSN_SOL ||
-             inp->ftype == GKYL_GEOMETRY_TOKAMAK_LSN_SOL_LO ||
+  } else if (inp->ftype == GKYL_GEOMETRY_TOKAMAK_LSN_SOL_LO ||
              inp->ftype == GKYL_GEOMETRY_TOKAMAK_LSN_SOL_MID ||
              inp->ftype == GKYL_GEOMETRY_TOKAMAK_LSN_SOL_UP) {
     // Immediately set rleft and rright. Will need both
@@ -420,59 +555,38 @@ tok_geo_set_extent(
     double zlo = fmax(inp->zmin_left, inp->zmin_right);
     find_upper_turning_point(geo, geo->psisep, zlo, &arc_ctx.zmax, 0);
 
-    // Set zmin left and zmin right wither with plate or fixed
-    // This one can't be used with the general func for setting upper and lower plates because it uses zmin left and zmin right
-    if (geo->plate_spec) {
-      double rzplate[2];
-      pctx.psi_curr = geo->psisep;
-      pctx.lower = false;
-      double a = 0;
-      double b = 1;
-      double fa = tok_plate_psi_func(a, &pctx);
-      double fb = tok_plate_psi_func(b, &pctx);
-      struct gkyl_qr_res res =
-        gkyl_ridders(tok_plate_psi_func, &pctx, a, b, fa, fb, geo->root_param.max_iter, 1e-10);
-      double smax = res.res;
-      geo->plate_func_upper(smax, rzplate);
-      arc_ctx.zmin_left = rzplate[1];
+    tok_set_pf_plates(inp, &arc_ctx, &pctx, geo->psisep, false);
 
-      pctx.lower = true;
-      a = 0;
-      b = 1;
-      fa = tok_plate_psi_func(a, &pctx);
-      fb = tok_plate_psi_func(b, &pctx);
-      res = gkyl_ridders(tok_plate_psi_func, &pctx, a, b, fa, fb, geo->root_param.max_iter, 1e-10);
-      double smin = res.res;
-      geo->plate_func_lower(smin, rzplate);
-      arc_ctx.zmin_right = rzplate[1];
+    // Cut all three blocks at the two separatrix visits to the lower saddle.
+    struct tok_flux_trace row = {0};
+    double arcL_lo, arcL_up, arcL_tot;
+    if (tok_lsn_exact_row(&arc_ctx, &row)) {
+      arcL_tot = row.s[row.n - 1];
+      arcL_lo = row.s[1];
+      arcL_up = arcL_tot - row.s[row.n - 2];
     } else {
-      arc_ctx.zmin_left = inp->zmin_left;
-      arc_ctx.zmin_right = inp->zmin_right;
+      // Keep the integrated cuts when the full contour cannot be traced.
+      double zxpt = geo->use_cubics ? geo->efit->Zxpt_cubic[0] : geo->efit->Zxpt[0];
+
+      arc_ctx.right = true;
+      double arcL_mid_r = tok_integrate_psi_contour_memo(
+        &arc_ctx, zxpt, arc_ctx.zmax, arc_ctx.rright, false, false, arc_memo_right
+      );
+      arcL_lo = tok_integrate_psi_contour_memo(
+        &arc_ctx, arc_ctx.zmin_right, zxpt, arc_ctx.rright, false, false, arc_memo_right
+      );
+      arc_ctx.right = false;
+      double arcL_mid_l = tok_integrate_psi_contour_memo(
+        &arc_ctx, zxpt, arc_ctx.zmax, arc_ctx.rleft, false, false, arc_memo_right
+      );
+      arcL_up = tok_integrate_psi_contour_memo(
+        &arc_ctx, arc_ctx.zmin_left, zxpt, arc_ctx.rleft, false, false, arc_memo_left
+      );
+      arcL_tot = arcL_lo + arcL_mid_l + arcL_mid_r + arcL_up;
     }
+    gkyl_free(row.points);
 
-    // Done finding turning points
-    double zxpt = geo->use_cubics ? geo->efit->Zxpt_cubic[0] : geo->efit->Zxpt[0];
-
-    arc_ctx.right = true;
-    double arcL_mid_r = integrate_psi_contour_memo(
-      geo, geo->psisep, zxpt, arc_ctx.zmax, arc_ctx.rright, false, false, arc_memo_right
-    );
-    double arcL_lo = integrate_psi_contour_memo(
-      geo, geo->psisep, arc_ctx.zmin_right, zxpt, arc_ctx.rright, false, false, arc_memo_right
-    );
-    arc_ctx.right = false;
-    double arcL_mid_l = integrate_psi_contour_memo(
-      geo, geo->psisep, zxpt, arc_ctx.zmax, arc_ctx.rleft, false, false, arc_memo_right
-    );
-    double arcL_up = integrate_psi_contour_memo(
-      geo, geo->psisep, arc_ctx.zmin_left, zxpt, arc_ctx.rleft, false, false, arc_memo_left
-    );
-    double arcL_tot = arcL_lo + arcL_mid_l + arcL_mid_r + arcL_up;
-
-    if (inp->ftype == GKYL_GEOMETRY_TOKAMAK_LSN_SOL) {
-      *theta_lo = -M_PI + del;
-      *theta_up = M_PI - del;
-    } else if (inp->ftype == GKYL_GEOMETRY_TOKAMAK_LSN_SOL_LO) {
+    if (inp->ftype == GKYL_GEOMETRY_TOKAMAK_LSN_SOL_LO) {
       *theta_lo = -M_PI + del;
       *theta_up = -M_PI + del + arcL_lo / arcL_tot * 2.0 * M_PI;
     } else if (inp->ftype == GKYL_GEOMETRY_TOKAMAK_LSN_SOL_MID) {
@@ -495,49 +609,20 @@ tok_geo_set_extent(
     double zlo = fmin(inp->zmin_left, inp->zmin_right);
     find_upper_turning_point(geo, geo->psisep, zlo, &arc_ctx.zmax, 1e-15);
 
-    // Set zmin left and zmin right wither with plate or fixed
-    // This one can't be used with the general func for setting upper and lower plates because it uses zmin left and zmin right
-    if (geo->plate_spec) {
-      double rzplate[2];
-      pctx.psi_curr = geo->psisep;
-      pctx.lower = false;
-      double a = 0;
-      double b = 1;
-      double fa = tok_plate_psi_func(a, &pctx);
-      double fb = tok_plate_psi_func(b, &pctx);
-      struct gkyl_qr_res res =
-        gkyl_ridders(tok_plate_psi_func, &pctx, a, b, fa, fb, geo->root_param.max_iter, 1e-10);
-      double smax = res.res;
-      geo->plate_func_upper(smax, rzplate);
-      arc_ctx.zmin_left = rzplate[1];
-
-      pctx.lower = true;
-      a = 0;
-      b = 1;
-      fa = tok_plate_psi_func(a, &pctx);
-      fb = tok_plate_psi_func(b, &pctx);
-      res = gkyl_ridders(tok_plate_psi_func, &pctx, a, b, fa, fb, geo->root_param.max_iter, 1e-10);
-      double smin = res.res;
-      geo->plate_func_lower(smin, rzplate);
-      arc_ctx.zmin_right = rzplate[1];
-    } else {
-      arc_ctx.zmin_left = inp->zmin_left;
-      arc_ctx.zmin_right = inp->zmin_right;
-    }
+    tok_set_pf_plates(inp, &arc_ctx, &pctx, geo->psisep, false);
 
     // Set arc length
     arc_ctx.rclose = inp->rright;
     arc_ctx.right = true;
-    double arcL_r = integrate_psi_contour_memo(
-      geo, geo->psisep, arc_ctx.zmin_right, arc_ctx.zmax, arc_ctx.rright, false, false,
-      arc_memo_right
+    double arcL_r = tok_integrate_psi_contour_memo(
+      &arc_ctx, arc_ctx.zmin_right, arc_ctx.zmax, arc_ctx.rright, false, false, arc_memo_right
     );
 
     // Immediately set rclose
     arc_ctx.rclose = inp->rleft;
     arc_ctx.right = false;
-    double arcL_l = integrate_psi_contour_memo(
-      geo, geo->psisep, arc_ctx.zmin_left, arc_ctx.zmax, arc_ctx.rleft, false, false, arc_memo_left
+    double arcL_l = tok_integrate_psi_contour_memo(
+      &arc_ctx, arc_ctx.zmin_left, arc_ctx.zmax, arc_ctx.rleft, false, false, arc_memo_left
     );
     double arcL_tot = arcL_l + arcL_r;
 
@@ -561,49 +646,20 @@ tok_geo_set_extent(
     find_lower_turning_point(geo, geo->psisep, zup, &arc_ctx.zmin, 1e-15);
     // Done finding turning point
 
-    // Set zmax left and zmax right wither with plate or fixed
-    // This one can't be used with the general func for setting upper and lower plates because it uses zmax left and zmax right
-    if (geo->plate_spec) {
-      double rzplate[2];
-      pctx.psi_curr = geo->psisep;
-      pctx.lower = false;
-      double a = 0;
-      double b = 1;
-      double fa = tok_plate_psi_func(a, &pctx);
-      double fb = tok_plate_psi_func(b, &pctx);
-      struct gkyl_qr_res res =
-        gkyl_ridders(tok_plate_psi_func, &pctx, a, b, fa, fb, geo->root_param.max_iter, 1e-10);
-      double smax = res.res;
-      geo->plate_func_upper(smax, rzplate);
-      arc_ctx.zmax_right = rzplate[1];
-
-      pctx.lower = true;
-      a = 0;
-      b = 1;
-      fa = tok_plate_psi_func(a, &pctx);
-      fb = tok_plate_psi_func(b, &pctx);
-      res = gkyl_ridders(tok_plate_psi_func, &pctx, a, b, fa, fb, geo->root_param.max_iter, 1e-10);
-      double smin = res.res;
-      geo->plate_func_lower(smin, rzplate);
-      arc_ctx.zmax_left = rzplate[1];
-    } else {
-      arc_ctx.zmax_left = inp->zmax_left;
-      arc_ctx.zmax_right = inp->zmax_right;
-    }
+    tok_set_pf_plates(inp, &arc_ctx, &pctx, geo->psisep, true);
 
     // Immediately set rclose
     arc_ctx.rclose = inp->rleft;
     arc_ctx.right = false;
-    double arcL_l = integrate_psi_contour_memo(
-      geo, geo->psisep, arc_ctx.zmin, arc_ctx.zmax_left, arc_ctx.rleft, false, false, arc_memo_left
+    double arcL_l = tok_integrate_psi_contour_memo(
+      &arc_ctx, arc_ctx.zmin, arc_ctx.zmax_left, arc_ctx.rleft, false, false, arc_memo_left
     );
 
     // Immediately set rclose
     arc_ctx.rclose = inp->rright;
     arc_ctx.right = true;
-    double arcL_r = integrate_psi_contour_memo(
-      geo, geo->psisep, arc_ctx.zmin, arc_ctx.zmax_right, arc_ctx.rright, false, false,
-      arc_memo_right
+    double arcL_r = tok_integrate_psi_contour_memo(
+      &arc_ctx, arc_ctx.zmin, arc_ctx.zmax_right, arc_ctx.rright, false, false, arc_memo_right
     );
     double arcL_tot = arcL_r + arcL_l;
 
@@ -614,6 +670,8 @@ tok_geo_set_extent(
       *theta_lo = M_PI - del - arcL_r / arcL_tot * 2.0 * M_PI;
       *theta_up = M_PI - del;
     }
+  } else {
+    gkyl_exit("No poloidal extent is defined for this tokamak block type.");
   }
 
   // Computational theta increases along B_p. Reverse bounds without exchanging
@@ -624,6 +682,8 @@ tok_geo_set_extent(
     *theta_up = -lower_ref;
   }
 
+  gkyl_free(arc_ctx.dg_pieces);
+  gkyl_free(arc_ctx.face_z);
   gkyl_free(arc_memo);
   gkyl_free(arc_memo_left);
   gkyl_free(arc_memo_right);
@@ -639,6 +699,8 @@ tok_find_endpoints(
   enum { PH_IDX, AL_IDX, TH_IDX }; // arrangement of computational coordinates
   enum { X_IDX, Y_IDX, Z_IDX }; // arrangement of cartesian coordinates
 
+  tok_check_xpts(inp, geo, true);
+
   // Set psicurr no matter what
   arc_ctx->psi = psi_curr;
 
@@ -650,40 +712,29 @@ tok_find_endpoints(
 
     double zxpt_up = geo->use_cubics ? geo->efit->Zxpt_cubic[1] : geo->efit->Zxpt[1];
     double zxpt_lo = geo->use_cubics ? geo->efit->Zxpt_cubic[0] : geo->efit->Zxpt[0];
-    arc_ctx->zmax = inp->zmax ? inp->zmax : zxpt_up; // Initial guess.
-    // zmax is specified for single null full core
-    double zlo = geo->zmaxis;
-    find_upper_turning_point(geo, psi_curr, zlo, &arc_ctx->zmax, 0);
-    arc_ctx->zmin = zxpt_lo; // Initial guess
-    double zup = geo->zmaxis;
-    find_lower_turning_point(geo, psi_curr, zup, &arc_ctx->zmin, 0);
-    // Done finding turning points
-    arc_ctx->arcL_right = integrate_psi_contour_memo(
-      geo, psi_curr, arc_ctx->zmin, arc_ctx->zmax, arc_ctx->rright, true, true, arc_memo_right
+    arc_ctx->zmax = inp->zmax ? inp->zmax : zxpt_up; // Upper bracket for a single-null core.
+    arc_ctx->zmin = zxpt_lo;
+    tok_core_turning_points(geo, psi_curr, &arc_ctx->zmin, &arc_ctx->zmax);
+    arc_ctx->arcL_right = tok_integrate_psi_contour_memo(
+      arc_ctx, arc_ctx->zmin, arc_ctx->zmax, arc_ctx->rright, true, true, arc_memo_right
     );
     arc_ctx->right = false;
-    arc_ctx->arcL_left = integrate_psi_contour_memo(
-      geo, psi_curr, arc_ctx->zmin, arc_ctx->zmax, arc_ctx->rleft, true, true, arc_memo_left
+    arc_ctx->arcL_left = tok_integrate_psi_contour_memo(
+      arc_ctx, arc_ctx->zmin, arc_ctx->zmax, arc_ctx->rleft, true, true, arc_memo_left
     );
     arc_ctx->arcL_tot = arc_ctx->arcL_left + arc_ctx->arcL_right;
 
-    // Adjust the starting point (theta=0) so that the core blocks
-    // are up-down symmetric
-    if (inp->ftype == GKYL_GEOMETRY_TOKAMAK_CORE_R) {
-      double theta_extent = inp->half_domain ?
-                              2.0 * (inp->cgrid.upper[TH_IDX] - inp->cgrid.lower[TH_IDX]) :
-                              inp->cgrid.upper[TH_IDX] - inp->cgrid.lower[TH_IDX];
+    // Use the complete block's reference span so relabeling and cropping preserve the seam.
+    double theta_span = inp->arc_frac_valid ? 2.0 * M_PI * (inp->arc_frac_hi - inp->arc_frac_lo) :
+                                              inp->cgrid.upper[TH_IDX] - inp->cgrid.lower[TH_IDX];
+    if (inp->half_domain) {
+      theta_span *= 2.0;
+    }
+    if (inp->ftype == GKYL_GEOMETRY_TOKAMAK_CORE_R || inp->ftype == GKYL_GEOMETRY_TOKAMAK_CORE_L) {
+      double theta_extent = inp->ftype == GKYL_GEOMETRY_TOKAMAK_CORE_R ? theta_span :
+                                                                         2.0 * M_PI - theta_span;
       double arcL_extent = theta_extent / (2.0 * M_PI) * arc_ctx->arcL_tot;
-      double extra_arcL = arcL_extent - arc_ctx->arcL_right;
-      arc_ctx->arcL_start = extra_arcL / 2.0;
-    } else if (inp->ftype == GKYL_GEOMETRY_TOKAMAK_CORE_L) {
-      double theta_extent =
-        inp->half_domain ?
-          2.0 * M_PI - 2.0 * (inp->cgrid.upper[TH_IDX] - inp->cgrid.lower[TH_IDX]) :
-          2.0 * M_PI - (inp->cgrid.upper[TH_IDX] - inp->cgrid.lower[TH_IDX]);
-      double arcL_extent = theta_extent / (2.0 * M_PI) * arc_ctx->arcL_tot;
-      double extra_arcL = arcL_extent - arc_ctx->arcL_right;
-      arc_ctx->arcL_start = extra_arcL / 2.0;
+      arc_ctx->arcL_start = (arcL_extent - arc_ctx->arcL_right) / 2.0;
     }
 
     arc_ctx->right = true;
@@ -709,48 +760,20 @@ tok_find_endpoints(
     double zlo = fmin(inp->zmin_left, inp->zmin_right);
     find_upper_turning_point(geo, psi_curr, zlo, &arc_ctx->zmax, 1e-15);
 
-    // Set zmin left and zmin right wither with plate or fixed
-    // This one can't be used with the general func for setting upper and lower plates because it uses zmin left and zmin right
-    if (geo->plate_spec) {
-      double rzplate[2];
-      pctx->psi_curr = psi_curr;
-      pctx->lower = false;
-      double a = 0;
-      double b = 1;
-      double fa = tok_plate_psi_func(a, pctx);
-      double fb = tok_plate_psi_func(b, pctx);
-      struct gkyl_qr_res res =
-        gkyl_ridders(tok_plate_psi_func, pctx, a, b, fa, fb, geo->root_param.max_iter, 1e-10);
-      double smax = res.res;
-      geo->plate_func_upper(smax, rzplate);
-      arc_ctx->zmin_left = rzplate[1];
-
-      pctx->lower = true;
-      a = 0;
-      b = 1;
-      fa = tok_plate_psi_func(a, pctx);
-      fb = tok_plate_psi_func(b, pctx);
-      res = gkyl_ridders(tok_plate_psi_func, pctx, a, b, fa, fb, geo->root_param.max_iter, 1e-10);
-      double smin = res.res;
-      geo->plate_func_lower(smin, rzplate);
-      arc_ctx->zmin_right = rzplate[1];
-    } else {
-      arc_ctx->zmin_left = inp->zmin_left;
-      arc_ctx->zmin_right = inp->zmin_right;
-    }
+    tok_set_pf_plates(inp, arc_ctx, pctx, psi_curr, false);
 
     // Immediately set rclose
     arc_ctx->rclose = inp->rright;
     arc_ctx->right = true;
     // Set arc length
-    arc_ctx->arcL_right = integrate_psi_contour_memo(
-      geo, psi_curr, arc_ctx->zmin_right, arc_ctx->zmax, arc_ctx->rright, true, true, arc_memo_right
+    arc_ctx->arcL_right = tok_integrate_psi_contour_memo(
+      arc_ctx, arc_ctx->zmin_right, arc_ctx->zmax, arc_ctx->rright, true, true, arc_memo_right
     );
     // Immediately set rclose
     arc_ctx->right = false;
     arc_ctx->rclose = inp->rleft;
-    double arcL_l = integrate_psi_contour_memo(
-      geo, psi_curr, arc_ctx->zmin_left, arc_ctx->zmax, arc_ctx->rleft, true, true, arc_memo_left
+    double arcL_l = tok_integrate_psi_contour_memo(
+      arc_ctx, arc_ctx->zmin_left, arc_ctx->zmax, arc_ctx->rleft, true, true, arc_memo_left
     );
     arc_ctx->arcL_tot = arcL_l + arc_ctx->arcL_right;
 
@@ -775,48 +798,20 @@ tok_find_endpoints(
     find_lower_turning_point(geo, psi_curr, zup, &arc_ctx->zmin, 1e-15);
     // Done finding turning point
 
-    // Set zmax left and zmax right wither with plate or fixed
-    // This one can't be used with the general func for setting upper and lower plates because it uses zmax left and zmax right
-    if (geo->plate_spec) {
-      double rzplate[2];
-      pctx->psi_curr = psi_curr;
-      pctx->lower = false;
-      double a = 0;
-      double b = 1;
-      double fa = tok_plate_psi_func(a, pctx);
-      double fb = tok_plate_psi_func(b, pctx);
-      struct gkyl_qr_res res =
-        gkyl_ridders(tok_plate_psi_func, pctx, a, b, fa, fb, geo->root_param.max_iter, 1e-10);
-      double smax = res.res;
-      geo->plate_func_upper(smax, rzplate);
-      arc_ctx->zmax_right = rzplate[1];
-
-      pctx->lower = true;
-      a = 0;
-      b = 1;
-      fa = tok_plate_psi_func(a, pctx);
-      fb = tok_plate_psi_func(b, pctx);
-      res = gkyl_ridders(tok_plate_psi_func, pctx, a, b, fa, fb, geo->root_param.max_iter, 1e-10);
-      double smin = res.res;
-      geo->plate_func_lower(smin, rzplate);
-      arc_ctx->zmax_left = rzplate[1];
-    } else {
-      arc_ctx->zmax_left = inp->zmax_left;
-      arc_ctx->zmax_right = inp->zmax_right;
-    }
+    tok_set_pf_plates(inp, arc_ctx, pctx, psi_curr, true);
 
     // Immediately set rclose
     arc_ctx->rclose = inp->rleft;
     arc_ctx->right = false;
-    arc_ctx->arcL_left = integrate_psi_contour_memo(
-      geo, psi_curr, arc_ctx->zmin, arc_ctx->zmax_left, arc_ctx->rleft, true, true, arc_memo_left
+    arc_ctx->arcL_left = tok_integrate_psi_contour_memo(
+      arc_ctx, arc_ctx->zmin, arc_ctx->zmax_left, arc_ctx->rleft, true, true, arc_memo_left
     );
 
     // Immediately set rclose
     arc_ctx->rclose = inp->rright;
     arc_ctx->right = true;
-    double arcL_r = integrate_psi_contour_memo(
-      geo, psi_curr, arc_ctx->zmin, arc_ctx->zmax_right, arc_ctx->rright, true, true, arc_memo_right
+    double arcL_r = tok_integrate_psi_contour_memo(
+      arc_ctx, arc_ctx->zmin, arc_ctx->zmax_right, arc_ctx->rright, true, true, arc_memo_right
     );
     arc_ctx->arcL_tot = arcL_r + arc_ctx->arcL_left;
 
@@ -835,17 +830,10 @@ tok_find_endpoints(
            inp->ftype == GKYL_GEOMETRY_TOKAMAK_DN_SOL_OUT_UP) {
     // Immediately set rclose
     arc_ctx->rclose = inp->rright;
-    // Set zmin and zmax either fixed or with plate
-    if (geo->plate_spec) {
-      set_upper_plate(geo, arc_ctx, pctx, arc_ctx->psi);
-      set_lower_plate(geo, arc_ctx, pctx, arc_ctx->psi);
-    } else {
-      arc_ctx->zmin = inp->zmin;
-      arc_ctx->zmax = inp->zmax;
-    }
+    tok_set_sol_strikes(inp, geo, arc_ctx);
     // Set the arc length
-    arc_ctx->arcL_tot = integrate_psi_contour_memo(
-      geo, psi_curr, arc_ctx->zmin, arc_ctx->zmax, arc_ctx->rclose, true, true, arc_memo
+    arc_ctx->arcL_tot = tok_integrate_psi_contour_memo(
+      arc_ctx, arc_ctx->zmin, arc_ctx->zmax, arc_ctx->rclose, true, true, arc_memo
     );
   }
 
@@ -855,17 +843,10 @@ tok_find_endpoints(
            inp->ftype == GKYL_GEOMETRY_TOKAMAK_DN_SOL_IN_UP) {
     // Immediately set rclose
     arc_ctx->rclose = inp->rleft;
-    // Set zmin and zmax either fixed or with plate
-    if (geo->plate_spec) {
-      set_upper_plate(geo, arc_ctx, pctx, arc_ctx->psi);
-      set_lower_plate(geo, arc_ctx, pctx, arc_ctx->psi);
-    } else {
-      arc_ctx->zmin = inp->zmin;
-      arc_ctx->zmax = inp->zmax;
-    }
+    tok_set_sol_strikes(inp, geo, arc_ctx);
     // Set the arc Length
-    arc_ctx->arcL_tot = integrate_psi_contour_memo(
-      geo, psi_curr, arc_ctx->zmin, arc_ctx->zmax, arc_ctx->rclose, true, true, arc_memo
+    arc_ctx->arcL_tot = tok_integrate_psi_contour_memo(
+      arc_ctx, arc_ctx->zmin, arc_ctx->zmax, arc_ctx->rclose, true, true, arc_memo
     );
   }
 
@@ -881,43 +862,15 @@ tok_find_endpoints(
     double zlo = fmax(inp->zmin_left, inp->zmin_right);
     find_upper_turning_point(geo, psi_curr, zlo, &arc_ctx->zmax, 0);
 
-    // Set zmin left and zmin right wither with plate or fixed
-    // This one can't be used with the general func for setting upper and lower plates because it uses zmin left and zmin right
-    if (geo->plate_spec) {
-      double rzplate[2];
-      pctx->psi_curr = psi_curr;
-      pctx->lower = false;
-      double a = 0;
-      double b = 1;
-      double fa = tok_plate_psi_func(a, pctx);
-      double fb = tok_plate_psi_func(b, pctx);
-      struct gkyl_qr_res res =
-        gkyl_ridders(tok_plate_psi_func, pctx, a, b, fa, fb, geo->root_param.max_iter, 1e-10);
-      double smax = res.res;
-      geo->plate_func_upper(smax, rzplate);
-      arc_ctx->zmin_left = rzplate[1];
-
-      pctx->lower = true;
-      a = 0;
-      b = 1;
-      fa = tok_plate_psi_func(a, pctx);
-      fb = tok_plate_psi_func(b, pctx);
-      res = gkyl_ridders(tok_plate_psi_func, pctx, a, b, fa, fb, geo->root_param.max_iter, 1e-10);
-      double smin = res.res;
-      geo->plate_func_lower(smin, rzplate);
-      arc_ctx->zmin_right = rzplate[1];
-    } else {
-      arc_ctx->zmin_left = inp->zmin_left;
-      arc_ctx->zmin_right = inp->zmin_right;
-    }
+    tok_set_pf_plates(inp, arc_ctx, pctx, psi_curr, false);
 
     // Done finding turning point
-    arc_ctx->arcL_right = integrate_psi_contour_memo(
-      geo, psi_curr, arc_ctx->zmin_right, arc_ctx->zmax, arc_ctx->rright, true, true, arc_memo_right
+    arc_ctx->arcL_right = tok_integrate_psi_contour_memo(
+      arc_ctx, arc_ctx->zmin_right, arc_ctx->zmax, arc_ctx->rright, true, true, arc_memo_right
     );
     arc_ctx->right = false;
-    double arcL_l = integrate_psi_contour_memo(
-      geo, psi_curr, arc_ctx->zmin_left, arc_ctx->zmax, arc_ctx->rleft, true, true, arc_memo_left
+    double arcL_l = tok_integrate_psi_contour_memo(
+      arc_ctx, arc_ctx->zmin_left, arc_ctx->zmax, arc_ctx->rleft, true, true, arc_memo_left
     );
     arc_ctx->arcL_tot = arcL_l + arc_ctx->arcL_right;
 
@@ -989,20 +942,20 @@ tok_find_endpoints(
     geo->rmin = rmin_old;
 
     arc_ctx->right = true;
-    arc_ctx->arcL_q1 = integrate_psi_contour_memo(
-      geo, psi_curr, geo->zmaxis, arc_ctx->zmax, arc_ctx->rright, false, false, arc_memo
+    arc_ctx->arcL_q1 = tok_integrate_psi_contour_memo(
+      arc_ctx, geo->zmaxis, arc_ctx->zmax, arc_ctx->rright, false, false, arc_memo
     );
     arc_ctx->right = false;
-    arc_ctx->arcL_q2 = integrate_psi_contour_memo(
-      geo, psi_curr, arc_ctx->zmin_iwl_plate, arc_ctx->zmax, arc_ctx->rleft, false, false, arc_memo
+    arc_ctx->arcL_q2 = tok_integrate_psi_contour_memo(
+      arc_ctx, arc_ctx->zmin_iwl_plate, arc_ctx->zmax, arc_ctx->rleft, false, false, arc_memo
     );
     arc_ctx->right = false;
-    arc_ctx->arcL_q3 = integrate_psi_contour_memo(
-      geo, psi_curr, arc_ctx->zmin, arc_ctx->zmax_iwl_plate, arc_ctx->rleft, false, false, arc_memo
+    arc_ctx->arcL_q3 = tok_integrate_psi_contour_memo(
+      arc_ctx, arc_ctx->zmin, arc_ctx->zmax_iwl_plate, arc_ctx->rleft, false, false, arc_memo
     );
     arc_ctx->right = true;
-    arc_ctx->arcL_q4 = integrate_psi_contour_memo(
-      geo, psi_curr, arc_ctx->zmin, geo->zmaxis, arc_ctx->rright, false, false, arc_memo
+    arc_ctx->arcL_q4 = tok_integrate_psi_contour_memo(
+      arc_ctx, arc_ctx->zmin, geo->zmaxis, arc_ctx->rright, false, false, arc_memo
     );
 
     arc_ctx->arcL_tot = arc_ctx->arcL_q1 + arc_ctx->arcL_q2 + arc_ctx->arcL_q3 + arc_ctx->arcL_q4;
@@ -1090,7 +1043,6 @@ tok_set_ridders(
   }
 
   else if ((arc_ctx->ftype == GKYL_GEOMETRY_TOKAMAK_DN_SOL_OUT) ||
-           (arc_ctx->ftype == GKYL_GEOMETRY_TOKAMAK_DN_SOL_OUT) ||
            (arc_ctx->ftype == GKYL_GEOMETRY_TOKAMAK_DN_SOL_OUT_LO) ||
            (arc_ctx->ftype == GKYL_GEOMETRY_TOKAMAK_DN_SOL_OUT_MID) ||
            (arc_ctx->ftype == GKYL_GEOMETRY_TOKAMAK_DN_SOL_OUT_UP)) {
@@ -1099,7 +1051,6 @@ tok_set_ridders(
     *ridders_max = arc_ctx->arcL_tot - arcL_curr;
     *rclose = arc_ctx->rclose;
   } else if ((arc_ctx->ftype == GKYL_GEOMETRY_TOKAMAK_DN_SOL_IN) ||
-             (arc_ctx->ftype == GKYL_GEOMETRY_TOKAMAK_DN_SOL_IN) ||
              (arc_ctx->ftype == GKYL_GEOMETRY_TOKAMAK_DN_SOL_IN_LO) ||
              (arc_ctx->ftype == GKYL_GEOMETRY_TOKAMAK_DN_SOL_IN_MID) ||
              (arc_ctx->ftype == GKYL_GEOMETRY_TOKAMAK_DN_SOL_IN_UP)) {

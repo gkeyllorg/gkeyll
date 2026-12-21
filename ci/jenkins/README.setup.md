@@ -262,6 +262,11 @@ Use `slurm` or `team` for those installations. To select a different configurati
 file, pass `--config /absolute/path/to/config.sh` explicitly. Follow any restart
 instructions and rerun setup until ready.
 
+When updating regression comparison rules, ensure the controller's trusted CI
+revision includes the changes and rebuild/rerun the candidate with the updated
+comparison code. Existing build results keep their original classifications;
+inspect a new build to verify the update. Valid baseline caches can be reused.
+
 Setup preserves accounts, history, credentials, and caches. After an interruption,
 correct the reported problem and rerun with the same file. Before the first
 successful setup, always pass `--config` explicitly. Do not remove authentication

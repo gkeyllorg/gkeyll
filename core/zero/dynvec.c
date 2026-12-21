@@ -5,6 +5,7 @@
 #include <gkyl_util.h>
 
 #include <errno.h>
+#include <limits.h>
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdio.h>
@@ -275,54 +276,46 @@ gkyl_dynvec_write_wmeta(
   return gkyl_dynvec_write_mode_wmeta(vec, fname, meta, "w");
 }
 
-// ncomp returned in 'ncomp'
+// Read and validate one record header, including the complete payload extent.
+// Checking the extent before allocation also rejects truncated appended records.
 static bool
-gkyl_dynvec_read_ncomp_1(FILE *fp, struct gkyl_dynvec_etype_ncomp *enc)
+dynvec_read_header(FILE *fp, struct gkyl_dynvec_etype_ncomp *enc, uint64_t *size)
 {
-  size_t frr;
-  // Version 1 header
-  char g0[6];
-  if (1 != fread(g0, sizeof(char[5]), 1, fp)) {
+  char magic[5];
+  uint64_t version, file_type, meta_size, real_code, esznc;
+  if (fread(magic, 1, 5, fp) != 5 || memcmp(magic, "gkyl0", 5) != 0 ||
+      fread(&version, sizeof version, 1, fp) != 1 || version != 1 ||
+      fread(&file_type, sizeof file_type, 1, fp) != 1 ||
+      file_type != gkyl_file_type_int[GKYL_DYNVEC_DATA_FILE] ||
+      fread(&meta_size, sizeof meta_size, 1, fp) != 1) {
     return false;
   }
-  g0[5] = '\0'; // add the NULL
-  if (strcmp(g0, "gkyl0") != 0) {
+  long position = ftell(fp);
+  if (position < 0 || fseek(fp, 0, SEEK_END) != 0) {
     return false;
   }
-
-  uint64_t version;
-  frr = fread(&version, sizeof(uint64_t), 1, fp);
-  if (version != 1) {
+  long end = ftell(fp);
+  if (end < position || meta_size > (uint64_t)(end - position) ||
+      fseek(fp, position + (long)meta_size, SEEK_SET) != 0) {
     return false;
   }
-
-  uint64_t file_type;
-  frr = fread(&file_type, sizeof(uint64_t), 1, fp);
-  if (file_type != gkyl_file_type_int[GKYL_DYNVEC_DATA_FILE]) {
+  if (fread(&real_code, sizeof real_code, 1, fp) != 1 || (real_code > 4 && real_code != 32) ||
+      fread(&esznc, sizeof esznc, 1, fp) != 1 || fread(size, sizeof *size, 1, fp) != 1) {
     return false;
   }
-
-  uint64_t meta_size;
-  frr = fread(&meta_size, sizeof(uint64_t), 1, fp);
-
-  // read ahead by specified bytes: meta-data is not read in this
-  // method
-  fseek(fp, meta_size, SEEK_CUR);
-
-  uint64_t real_code = 0;
-  if (1 != fread(&real_code, sizeof(uint64_t), 1, fp)) {
+  int type = gkyl_array_code_to_data_type[real_code];
+  size_t elemsz = gkyl_elem_type_size[type];
+  if (esznc == 0 || esznc % elemsz != 0 || esznc / elemsz > INT_MAX ||
+      esznc > SIZE_MAX / DYNVEC_ALLOC_SZ || esznc > SIZE_MAX - sizeof(double)) {
     return false;
   }
-  enc->type = gkyl_array_code_to_data_type[real_code];
-
-  uint64_t esznc;
-  if (1 != fread(&esznc, sizeof(uint64_t), 1, fp)) {
+  position = ftell(fp);
+  if (position < 0 || position > end ||
+      *size > (uint64_t)(end - position) / (esznc + sizeof(double))) {
     return false;
   }
-
-  int real_type = gkyl_array_code_to_data_type[real_code];
-  enc->ncomp = esznc / gkyl_elem_type_size[real_type];
-
+  enc->type = type;
+  enc->ncomp = esznc / elemsz;
   return true;
 }
 
@@ -330,98 +323,60 @@ struct gkyl_dynvec_etype_ncomp
 gkyl_dynvec_read_ncomp(const char *fname)
 {
   struct gkyl_dynvec_etype_ncomp enc = {.type = GKYL_DOUBLE, .ncomp = 0};
-  FILE *fp = 0;
-  with_file(fp, fname, "r") gkyl_dynvec_read_ncomp_1(fp, &enc);
+  FILE *fp = fopen(fname, "rb");
+  if (fp) {
+    uint64_t size;
+    if (!dynvec_read_header(fp, &enc, &size)) {
+      enc.ncomp = 0;
+    }
+    fclose(fp);
+  }
   return enc;
-}
-
-static bool
-gkyl_dynvec_read_1(gkyl_dynvec vec, FILE *fp)
-{
-  size_t frr;
-  // Version 1 header
-  char g0[6];
-  if (1 != fread(g0, sizeof(char[5]), 1, fp)) {
-    return false;
-  }
-  g0[5] = '\0'; // add the NULL
-  if (strcmp(g0, "gkyl0") != 0) {
-    return false;
-  }
-
-  uint64_t version;
-  frr = fread(&version, sizeof(uint64_t), 1, fp);
-  if (version != 1) {
-    return false;
-  }
-
-  uint64_t file_type;
-  frr = fread(&file_type, sizeof(uint64_t), 1, fp);
-  if (file_type != gkyl_file_type_int[GKYL_DYNVEC_DATA_FILE]) {
-    return false;
-  }
-
-  uint64_t meta_size;
-  frr = fread(&meta_size, sizeof(uint64_t), 1, fp);
-
-  // read ahead by specified bytes: meta-data is not read in this
-  // method
-  fseek(fp, meta_size, SEEK_CUR);
-
-  uint64_t real_type = 0;
-  if (1 != fread(&real_type, sizeof(uint64_t), 1, fp)) {
-    return false;
-  }
-  if (real_type != gkyl_array_data_type[vec->type]) {
-    return false;
-  }
-
-  uint64_t esznc, size;
-  if (1 != fread(&esznc, sizeof(uint64_t), 1, fp)) {
-    return false;
-  }
-  if (vec->esznc != esznc) {
-    return false;
-  }
-
-  if (1 != fread(&size, sizeof(uint64_t), 1, fp)) {
-    return false;
-  }
-
-  // resize vector to allow storing new data
-  gkyl_dynvec_reserve_more(vec, size);
-
-  // read time-mesh data
-  frr = fread(&vec->tm_mesh[vec->cloc], sizeof(double[size]), 1, fp);
-  // read dynvec data
-  frr = fread((char *)vec->data + vec->esznc * vec->cloc, size * esznc, 1, fp);
-
-  // bump location so further inserts occurs after newly read data
-  vec->cloc = vec->cloc + size;
-
-  return true;
 }
 
 bool
 gkyl_dynvec_read(gkyl_dynvec vec, const char *fname)
 {
+  FILE *fp = fopen(fname, "rb");
+  if (!fp) {
+    return false;
+  }
+  size_t original_size = vec->cloc;
   bool status = false;
-  FILE *fp = fopen(fname, "r");
-
-  // keep reading till we have no more datasets
-  while (1) {
-    status = gkyl_dynvec_read_1(vec, fp);
-    fpos_t curr_pos;
-    fgetpos(fp, &curr_pos);
-
-    char g0[6];
-    if (1 != fread(g0, sizeof(char[5]), 1, fp)) {
+  while (true) {
+    struct gkyl_dynvec_etype_ncomp enc;
+    uint64_t size;
+    if (!dynvec_read_header(fp, &enc, &size) || enc.type != vec->type || enc.ncomp != vec->ncomp ||
+        size > INT_MAX - DYNVEC_ALLOC_SZ || size > SIZE_MAX - vec->csize - DYNVEC_ALLOC_SZ) {
+      status = false;
       break;
     }
-    fsetpos(fp, &curr_pos);
+    size_t capacity = vec->csize + size + DYNVEC_ALLOC_SZ;
+    if (capacity > SIZE_MAX / vec->esznc || capacity > SIZE_MAX / sizeof(double)) {
+      status = false;
+      break;
+    }
+    if (size > vec->csize - vec->cloc) {
+      gkyl_dynvec_reserve_more(vec, size);
+    }
+    if (fread(&vec->tm_mesh[vec->cloc], sizeof(double), size, fp) != size ||
+        fread((char *)vec->data + vec->esznc * vec->cloc, vec->esznc, size, fp) != size) {
+      status = false;
+      break;
+    }
+    vec->cloc += size;
+    // Only a clean EOF is success; any trailing partial record is an error.
+    int next = fgetc(fp);
+    if (next == EOF) {
+      status = !ferror(fp);
+      break;
+    }
+    ungetc(next, fp);
   }
   fclose(fp);
-
+  if (!status) {
+    vec->cloc = original_size;
+  }
   return status;
 }
 

@@ -15,6 +15,8 @@ cd "$CI_UNIT_DIR"
 
 # Load the build environment explicitly in this batch shell.
 . machines/module_load.perlmutter-gpu.sh
+. "$CI_TRUSTED_DIR/ci/jenkins/slurm-runtime-env.sh"
+ci_runtime_activate "${CI_UNIT_DIR%/gkeyll}"
 # Add site-specific module unloads or runtime exports here, before launching tests.
 
 export SLURM_CPU_BIND=cores

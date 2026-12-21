@@ -1,5 +1,7 @@
 #include <assert.h>
 #include <stdint.h>
+#include <limits.h>
+#include <string.h>
 #include <math.h>
 
 #include <gkyl_alloc.h>
@@ -195,13 +197,25 @@ gkyl_rect_grid_write(const struct gkyl_rect_grid *grid, const char *nm, FILE *fp
   }
 }
 
+// Check computed geometry by its bits: fast-math may eliminate isfinite tests.
+static bool
+positive_finite_grid_value(double value)
+{
+  volatile uint64_t bits;
+  memcpy((void *)&bits, &value, sizeof bits);
+  return bits > 0 && bits < UINT64_C(0x7ff0000000000000);
+}
+
 bool
 gkyl_rect_grid_read(struct gkyl_rect_grid *grid, FILE *fp)
 {
-  uint64_t ndim = grid->ndim;
+  uint64_t ndim = 0;
   uint64_t cells64[GKYL_MAX_DIM];
 
   if (1 != fread(&ndim, sizeof(uint64_t), 1, fp)) {
+    return false;
+  }
+  if (ndim == 0 || ndim > GKYL_MAX_DIM) {
     return false;
   }
   if (ndim != fread(cells64, sizeof(uint64_t), ndim, fp)) {
@@ -218,11 +232,31 @@ gkyl_rect_grid_read(struct gkyl_rect_grid *grid, FILE *fp)
 
   // copy into regular int array
   int cells[GKYL_MAX_DIM];
+  uint64_t volume = 1;
   for (int d = 0; d < ndim; ++d) {
+    // Bit tests remain reliable when compiled with -ffast-math.
+    volatile uint64_t lo_bits, up_bits;
+    memcpy((void *)&lo_bits, &lower[d], sizeof lo_bits);
+    memcpy((void *)&up_bits, &upper[d], sizeof up_bits);
+    if ((lo_bits & UINT64_C(0x7ff0000000000000)) == UINT64_C(0x7ff0000000000000) ||
+        (up_bits & UINT64_C(0x7ff0000000000000)) == UINT64_C(0x7ff0000000000000) ||
+        upper[d] <= lower[d] || cells64[d] == 0 || cells64[d] > INT_MAX ||
+        volume > LONG_MAX / cells64[d]) {
+      return false;
+    }
+    volume *= cells64[d];
     cells[d] = cells64[d];
   }
 
   gkyl_rect_grid_init(grid, ndim, lower, upper, cells);
+  for (int d = 0; d < ndim; ++d) {
+    if (!positive_finite_grid_value(grid->dx[d])) {
+      return false;
+    }
+  }
+  if (!positive_finite_grid_value(grid->cellVolume)) {
+    return false;
+  }
 
   return true;
 }

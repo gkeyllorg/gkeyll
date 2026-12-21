@@ -5,6 +5,12 @@ set -euo pipefail
 
 readonly SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 
+require_python3() {
+    command -v python3 >/dev/null 2>&1 &&
+        python3 -c 'import sys; sys.exit(sys.version_info < (3, 9))' ||
+        die 'CI commands require Python 3.9 or newer; select a newer python3 (for example, load the site Python module)'
+}
+
 list_slurm_profiles() {
     local profile_file profile_name
     echo "Configured Slurm profiles:"
@@ -78,7 +84,7 @@ Flags:
   --candidate-ref REF   Candidate branch or commit; requires --baseline-ref.
   --baseline-ref REF    Baseline branch or commit; requires --candidate-ref.
   --allow-behind-candidate  Permit a candidate that does not contain the baseline.
-  --ok2fail [FILE]      Upload a local acknowledgment list (bare flag uses the local default).
+  --ok2fail [FILE]      Upload numerical/layout acknowledgments (bare flag uses the local default).
   --follow              Stream the build console after Jenkins queues it.
 
 Specify a platform to run the build: gkeyll-ci.sh <platform> run ...
@@ -226,14 +232,27 @@ main() {
     exec "$SCRIPT_DIR/$client" "$@"
 }
 
+# Help defined in this shell script does not need the Python client.
+if (( $# == 2 )) && [[ "$1" == slurm && ( "$2" == -h || "$2" == --help || "$2" == help ) ]]; then
+    main "$@"
+    exit 0
+fi
+if (( $# == 3 )) && [[ "$1" == personal || "$1" == slurm || "$1" == team ]] &&
+   [[ "$2" == run && ( "$3" == -h || "$3" == --help ) ]]; then
+    main "$@"
+    exit 0
+fi
+
 # Snapshot local inputs before setup/client re-exec. The helper owns temporary cleanup.
 if [[ "${1:-}" == ok2fail ]]; then
     shift
+    require_python3
     exec python3 "$SCRIPT_DIR/acknowledgments.py" publish "$@"
 fi
 if [[ "${2:-}" == run && -z "${GKEYLL_CI_OK2FAIL_UPLOAD:-}" ]]; then
     for argument in "$@"; do
         if [[ "$argument" == --ok2fail ]]; then
+            require_python3
             exec python3 "$SCRIPT_DIR/acknowledgments.py" submit -- "$0" "$@"
         fi
     done
@@ -244,9 +263,17 @@ if (( $# >= 2 )) && [[ "$1" == personal || "$1" == slurm || "$1" == team ]]; the
     if [[ "$2" == setup ]]; then
         platform="$1"
         shift 2
+        for argument in "$@"; do
+            if [[ "$argument" == -h || "$argument" == --help ]]; then
+                command_usage setup
+                exit 0
+            fi
+        done
+        require_python3
         exec python3 "$SCRIPT_DIR/jenkins_setup.py" "$platform" setup "$@"
     fi
     if [[ "${GKEYLL_CI_CLIENT_APPLIED:-}" != 1 ]]; then
+        require_python3
         export GKEYLL_CI_CLIENT_APPLIED=1
         platform="$1"
         shift

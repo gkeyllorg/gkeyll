@@ -44,7 +44,7 @@ if not resultsDir then
    os.exit(1)
 end
 
--- Only an explicitly supplied, frozen file may authorize numerical differences.
+-- Only an explicitly supplied, frozen file may authorize numerical or layout differences.
 local acked = {}
 if ackFile and ackFile ~= "" then
    local file = assert(io.open(ackFile, "r"), "Cannot read explicit acknowledgment input")
@@ -119,7 +119,7 @@ local function isAcked(layer, name)
    end
    return false
 end
-local observations = {}
+local observations, ackedDetails = {}, {}
 
 -- Per-file comparison lines from the stored run log, for the CI report.
 local function comparisonLines(runlog, maxLines)
@@ -173,8 +173,9 @@ for _, layer in ipairs(LAYERS) do
                -- output remain CI failures even for candidate-only tests.
                if status == 0 and kind == "no_baseline" and isCandidateOnly(layer, key) then
                   table.insert(candidateOnly, key)
-               elseif status == 0 and kind == "numerical" and isAcked(layer, key) then
+               elseif status == 0 and (kind == "numerical" or kind == "layout") and isAcked(layer, key) then
                   table.insert(ackedHits, key)
+                  table.insert(ackedDetails, {key = key, kind = kind, detail = comparisonLines(t.runlog[i], 10)})
                   layerCounts[layer].acked = layerCounts[layer].acked + 1
                else
                   layerCounts[layer].failed = layerCounts[layer].failed + 1
@@ -191,7 +192,7 @@ for _, layer in ipairs(LAYERS) do
 end
 
 print(string.format(
-   "Regression results: %d passed, %d candidate-only, %d acknowledged diff(s), %d unacknowledged failure(s)",
+   "Regression results: %d passed, %d candidate-only, %d acknowledged difference(s), %d unacknowledged failure(s)",
    npass, #candidateOnly, #ackedHits, #unacked))
 
 if summaryFile then
@@ -220,6 +221,12 @@ if summaryFile then
    for _, key in ipairs(ackedHits) do
       summary:write(string.format("c_regression_acknowledged_test=%s\n", key))
    end
+   for _, item in ipairs(ackedDetails) do
+      summary:write(string.format("c_regression_acknowledged_kind=%s|%s\n", item.key, item.kind))
+      for _, line in ipairs(item.detail) do
+         summary:write(string.format("c_regression_acknowledged_detail=%s|%s\n", item.key, line))
+      end
+   end
    for _, key in ipairs(candidateOnly) do
       summary:write(string.format("c_regression_candidate_only_test=%s\n", key))
    end
@@ -231,7 +238,10 @@ end
 
 if #ackedHits > 0 then
    print(string.format("Acknowledged (per %s):", tostring(ackFile)))
-   for _, key in ipairs(ackedHits) do print("  " .. key) end
+   for _, item in ipairs(ackedDetails) do
+      print("  " .. item.key .. " [" .. item.kind .. "]")
+      for _, line in ipairs(item.detail) do print("    " .. line) end
+   end
 end
 
 if #candidateOnly > 0 then
@@ -247,7 +257,7 @@ if #unacked > 0 then
       for _, line in ipairs(u.detail) do print("      " .. line) end
    end
    print("")
-   print("Only classified numerical differences may be acknowledged.")
+   print("Only validated numerical or output layout differences may be acknowledged.")
    print("Supply a file with --ok2fail or publish a revision-matched GitHub acknowledgment.")
    os.exit(1)
 end
