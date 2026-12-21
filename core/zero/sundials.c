@@ -15,6 +15,18 @@
 
 #include <gkyl_sundials_priv.h>
 
+// Largest time step any stepper is allowed to take, in the units of time of
+// the simulation.
+// TODO: this is a temporary safeguard and should be replaced. With operator
+// splitting, fixed steps or ExtSTS the step is set by the CFL constraint of
+// the terms stepped with SSP-RK alone. If those terms are zero (or very slow)
+// nothing else limits the step, and without this value a simulation hangs or
+// fails in its first steps. A fixed value only hides the issue: it is not a
+// time scale of the problem. A proper limit could come from the terms stepped
+// with STS, e.g. if the STS integrator measured its own error and communicated
+// it back to the stepper.
+#define GKYL_SUNDIALS_DT_MAX 10.0
+
 /**
  * Create a new Gkeyll array.
  *
@@ -1290,6 +1302,23 @@ gkyl_sundials_stepper_init_mri_extsts(struct gkyl_sundials *gksun,
   sundials_check_flag(&flag, "ARKodeSetPostStepFn", 1);
 }
 
+/**
+ * Limit the step of adaptive time stepping to GKYL_SUNDIALS_DT_MAX. Fixed
+ * steps (the only ones the operator split integrator takes) are limited
+ * when they are set instead.
+ *
+ * @param gksun SUNDIALS object.
+ */
+static void
+gkyl_sundials_stepper_set_dt_max(struct gkyl_sundials *gksun)
+{
+  if (gksun->is_opsplit)
+    return;
+
+  int flag = ARKodeSetMaxStep(gksun->arkode_mem_outer, GKYL_SUNDIALS_DT_MAX);
+  sundials_check_flag(&flag, "ARKodeSetMaxStep", 1);
+}
+
 void
 gkyl_sundials_stepper_init(struct gkyl_sundials *gksun,
   struct gkyl_sundials_stepper_inp *inp)
@@ -1329,6 +1358,8 @@ gkyl_sundials_stepper_init(struct gkyl_sundials *gksun,
 
     // Store outermost stepper mem in context so it can be accessed in methods.
     inp->app_ctx->arkode_mem_outer = gksun->arkode_mem_outer;
+
+    gkyl_sundials_stepper_set_dt_max(gksun);
     return;
   }
 
@@ -1431,6 +1462,8 @@ gkyl_sundials_stepper_init(struct gkyl_sundials *gksun,
   // Store outermost stepper mem in context so it can be accessed in methods.
   inp->app_ctx->arkode_mem_outer = gksun->arkode_mem_outer;
 
+  gkyl_sundials_stepper_set_dt_max(gksun);
+
 }
 
 void
@@ -1492,21 +1525,21 @@ gkyl_sundials_arkode_reset(struct gkyl_sundials *gksun, double time,
 void
 gkyl_sundials_set_fixed_step(struct gkyl_sundials *gksun, double dt)
 {
-  int flag = ARKodeSetFixedStep(gksun->arkode_mem_outer, dt);
+  int flag = ARKodeSetFixedStep(gksun->arkode_mem_outer, fmin(dt, GKYL_SUNDIALS_DT_MAX));
   sundials_check_flag(&flag, "ARKodeSetFixedStep", 1);
 }
 
 void
 gkyl_sundials_set_fixed_step_ssprk(struct gkyl_sundials *gksun, double dt)
 {
-  int flag = ARKodeSetFixedStep(gksun->arkode_mem_ssprk, dt);
+  int flag = ARKodeSetFixedStep(gksun->arkode_mem_ssprk, fmin(dt, GKYL_SUNDIALS_DT_MAX));
   sundials_check_flag(&flag, "ARKodeSetFixedStep", 1);
 }
 
 void
 gkyl_sundials_set_fixed_step_sts(struct gkyl_sundials *gksun, double dt)
 {
-  int flag = ARKodeSetFixedStep(gksun->arkode_mem_sts, dt);
+  int flag = ARKodeSetFixedStep(gksun->arkode_mem_sts, fmin(dt, GKYL_SUNDIALS_DT_MAX));
   sundials_check_flag(&flag, "ARKodeSetFixedStep", 1);
 }
 
@@ -1547,6 +1580,17 @@ gkyl_sundials_evolve(struct gkyl_sundials *gksun, double t_new,
   int flag = ARKodeEvolve(gksun->arkode_mem_outer, t_new, nvin, t_curr, ARK_ONE_STEP);
   sundials_check_flag(&flag, "ARKodeEvolve", 1);
 
+  // Warn (once) if the step taken was the largest one allowed: it is then
+  // not a step chosen by the stepper (see GKYL_SUNDIALS_DT_MAX).
+  static bool warned_dt_max = false;
+  if (!warned_dt_max && gkyl_sundials_get_last_dt(gksun) >= GKYL_SUNDIALS_DT_MAX*(1.0-1.0e-12)) {
+    fprintf(stderr, "\nWarning: gkyl_sundials_evolve: the time step was limited to the maximum allowed (GKYL_SUNDIALS_DT_MAX = %g).\n"
+      "This is a temporary safeguard, not a step chosen by the stepper. Either the terms stepped with SSP-RK\n"
+      "give no CFL limit (then use an STS method alone), or the simulation needs steps larger than this value.\n",
+      GKYL_SUNDIALS_DT_MAX);
+    warned_dt_max = true;
+  }
+
   if (gksun->stepper_inp->print_arkode_stats) {
     printf("\n\n\nStep successful: advanced to time %g\n", *t_curr);
     int stat_flag = ARKodePrintAllStats(gksun->arkode_mem_outer, stdout, SUN_OUTPUTFORMAT_TABLE);
@@ -1564,16 +1608,18 @@ long
 gkyl_sundials_get_num_error_test_failures(struct gkyl_sundials *gksun)
 {
   long num_fail = 0;
-  if (gksun->has_ssprk) {
+  if (gksun->has_ssprk || gksun->is_extsts) {
+    // For ExtSTS arkode_mem_ssprk is the MRIStep memory, where the error test
+    // is made.
     long num_fail_ssprk;
-    int flag = ARKodeGetNumErrTestFails(gksun->arkode_mem_outer, &num_fail_ssprk); 
+    int flag = ARKodeGetNumErrTestFails(gksun->arkode_mem_ssprk, &num_fail_ssprk); 
     sundials_check_flag(&flag, "ARKodeGetNumErrTestFails", 1);
     num_fail += num_fail_ssprk;
   }
 
   if (gksun->has_sts) {
     long num_fail_sts;
-    int flag = ARKodeGetNumErrTestFails(gksun->arkode_mem_outer, &num_fail_sts); 
+    int flag = ARKodeGetNumErrTestFails(gksun->arkode_mem_sts, &num_fail_sts); 
     sundials_check_flag(&flag, "ARKodeGetNumErrTestFails", 1);
     num_fail += num_fail_sts;
   }
