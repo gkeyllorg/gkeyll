@@ -1,0 +1,460 @@
+// Orszag-Tang vortex with the DG ten-moment two-fluid equations (2x, polynomial order 1, the Roe
+// flux, the characteristic slope limiter and the Maxwell field with the implicit fluid-field source
+// step), with the closure of the heat flux k0 = 5 for both species: m_i / m_e = 25, electron Alfven
+// speed 0.5 c, beta = 0.08, a guide field B_0 along z with perturbations of 0.2 B_0 and 0.2 v_A in
+// a periodic box of 20.48 d_i, to t = 75 / Omega_ci. The DG twin of moments/creg/rt_10m_ot.c.
+//
+// Figures of merit (serendipity p1, 32 x 32 cells, 7813 steps): the field energy falls from 1363.69
+// to 1356.19 (to 1357.87 in the twin on 64 x 64 cells, as many values, and 1361.06 on 128 x 128
+// cells); the numbers of both species are conserved to 5e-13. The L1 differences from the twin on
+// 128 x 128 cells, averaged to this grid, are 5.4e-2 in the densities and 5.6e-2 in B (5.1e-2 and
+// 4.6e-2 for the twin on 64 x 64 cells). Lua twin: vlasov/luareg/rt_dg_10m_ot_2x_ser_p1.lua.
+
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <time.h>
+
+#include <gkyl_alloc.h>
+#include <gkyl_util.h>
+#include <gkyl_vlasov.h>
+#include <gkyl_vlasov_run.h>
+#include <gkyl_wv_ten_moment.h>
+
+#include <gkyl_null_comm.h>
+
+#ifdef GKYL_HAVE_MPI
+#include <mpi.h>
+#include <gkyl_mpi_comm.h>
+#ifdef GKYL_HAVE_NCCL
+#include <gkyl_nccl_comm.h>
+#endif
+#endif
+
+#include <rt_arg_parse.h>
+#include <gkyl_knutils.h>
+
+struct ot_ctx {
+  // Mathematical constants (dimensionless).
+  double pi;
+
+  // Physical constants (using normalized code units).
+  double epsilon0; // Permittivity of free space.
+  double mu0; // Permeability of free space.
+  double mass_elc; // Electron mass.
+  double charge_elc; // Electron charge.
+  double mass_ion; // Ion mass.
+  double charge_ion; // Ion charge.
+
+  double n0; // Reference number density.
+  double vAe; // Electron Alfven velocity.
+  double beta; // Plasma beta.
+
+  // Derived physical quantities (using normalized code units).
+  double B0; // Reference magnetic field strength.
+  double vAi; // Ion Alfven velocity.
+
+  double vte; // Electron thermal velocity.
+  double vti; // Ion thermal velocity.
+
+  double omega_ci; // Ion cyclotron frequency.
+  double d_i; // Ion sound inertial length.
+
+  double delta_B0; // Reference magnetic field strength perturbation.
+  double delta_u0; // Reference fluid velocity perturbation.
+
+  // Simulation parameters.
+  int Nx; // Cell count (x-direction).
+  int Ny; // Cell count (y-direction).
+  double Lx; // Domain size (x-direction).
+  double Ly; // Domain size (y-direction).
+  double k0; // Closure parameter.
+  int poly_order; // Polynomial order.
+  double cfl_frac; // CFL coefficient.
+
+  double t_end; // Final simulation time.
+  int num_frames; // Number of output frames.
+  int field_energy_calcs; // Number of times to calculate field energy.
+  int integrated_mom_calcs; // Number of times to calculate integrated moments.
+  int integrated_L2_f_calcs; // Number of times to calculate integrated L2 norm of distribution function.
+  double dt_failure_tol; // Minimum allowable fraction of initial time-step.
+  int num_failures_max; // Maximum allowable number of consecutive small time-steps.
+};
+
+struct ot_ctx
+create_ctx(void)
+{
+  // Mathematical constants (dimensionless).
+  double pi = M_PI;
+
+  // Physical constants (using normalized code units).
+  double epsilon0 = 1.0; // Permittivity of free space.
+  double mu0 = 1.0; // Permeability of free space.
+  double mass_elc = 1.0; // Electron mass.
+  double charge_elc = -1.0; // Electron charge.
+  double mass_ion = 25.0; // Ion mass.
+  double charge_ion = 1.0; // Ion charge.
+
+  double n0 = 1.0; // Reference number density.
+  double vAe = 0.5; // Electron Alfven velocity.
+  double beta = 0.08; // Plasma beta.
+
+  // Derived physical quantities (using normalized code units).
+  double B0 = vAe * sqrt(mu0 * n0 * mass_elc); // Reference magnetic field strength.
+  double vAi = vAe / sqrt(mass_ion); // Ion Alfven velocity.
+
+  double vte = vAe * sqrt(beta / 2.0); // Electron thermal velocity.
+  double vti = vte / sqrt(mass_ion); // Ion thermal velocity.
+
+  double omega_ci = charge_ion * B0 / mass_ion; // Ion cyclotron frequency.
+  double d_i = vAi / omega_ci; // Ion sound inertial length.
+
+  double delta_B0 = 0.2 * B0; // Reference magnetic field strength perturbation.
+  double delta_u0 = 0.2 * vAi; // Reference fluid velocity perturbation.
+
+  // Simulation parameters.
+  int Nx = 32; // Cell count (x-direction).
+  int Ny = 32; // Cell count (y-direction).
+  double Lx = 20.48 * d_i; // Domain size (x-direction).
+  double Ly = 20.48 * d_i; // Domain size (y-direction).
+  double k0 = 5.0; // Closure parameter.
+  int poly_order = 1; // Polynomial order.
+  double cfl_frac = 0.9; // CFL coefficient.
+
+  double t_end = 75.0 / omega_ci; // Final simulation time.
+  int num_frames = 1; // Number of output frames.
+  int field_energy_calcs = INT_MAX; // Number of times to calculate field energy.
+  int integrated_mom_calcs = INT_MAX; // Number of times to calculate integrated moments.
+  int integrated_L2_f_calcs =
+    INT_MAX; // Number of times to calculate integrated L2 norm of distribution function.
+  double dt_failure_tol = 1.0e-4; // Minimum allowable fraction of initial time-step.
+  int num_failures_max = 20; // Maximum allowable number of consecutive small time-steps.
+
+  struct ot_ctx ctx = {
+    .pi = pi,
+    .epsilon0 = epsilon0,
+    .mu0 = mu0,
+    .mass_elc = mass_elc,
+    .charge_elc = charge_elc,
+    .mass_ion = mass_ion,
+    .charge_ion = charge_ion,
+    .n0 = n0,
+    .vAe = vAe,
+    .beta = beta,
+    .B0 = B0,
+    .vAi = vAi,
+    .vte = vte,
+    .vti = vti,
+    .omega_ci = omega_ci,
+    .d_i = d_i,
+    .delta_B0 = delta_B0,
+    .delta_u0 = delta_u0,
+    .Nx = Nx,
+    .Ny = Ny,
+    .Lx = Lx,
+    .Ly = Ly,
+    .k0 = k0,
+    .poly_order = poly_order,
+    .cfl_frac = cfl_frac,
+    .t_end = t_end,
+    .num_frames = num_frames,
+    .field_energy_calcs = field_energy_calcs,
+    .integrated_mom_calcs = integrated_mom_calcs,
+    .integrated_L2_f_calcs = integrated_L2_f_calcs,
+    .dt_failure_tol = dt_failure_tol,
+    .num_failures_max = num_failures_max,
+  };
+
+  return ctx;
+}
+
+void
+evalElcInit(double t, const double *GKYL_RESTRICT xn, double *GKYL_RESTRICT fout, void *ctx)
+{
+  struct ot_ctx *app = ctx;
+  double x = xn[0], y = xn[1];
+
+  double pi = app->pi;
+  double mu0 = app->mu0;
+  double mass_elc = app->mass_elc;
+  double charge_ion = app->charge_ion;
+
+  double n0 = app->n0;
+  double vte = app->vte;
+
+  double delta_B0 = app->delta_B0;
+  double delta_u0 = app->delta_u0;
+
+  double Lx = app->Lx;
+  double Ly = app->Ly;
+
+  double Jz = (delta_B0 * (4.0 * pi / Lx) * cos(4.0 * pi * x / Lx) +
+               delta_B0 * (2.0 * pi / Ly) * cos(2.0 * pi * y / Ly)) /
+              mu0;
+
+  double vx_drift = -delta_u0 * sin(2.0 * pi * y / Ly); // Electron drift velocity (x-direction).
+  double vy_drift = delta_u0 * sin(2.0 * pi * x / Lx); // Electron drift velocity (y-direction).
+  double vz_drift = -Jz / charge_ion; // Electron drift velocity (z-direction).
+
+  double rhoe = n0 * mass_elc; // Electron mass density.
+  double mome_x = mass_elc * vx_drift; // Electron total momentum density (x-direction).
+  double mome_y = mass_elc * vy_drift; // Electron total momentum density (y-direction).
+  double mome_z = mass_elc * vz_drift; // Electron total momentum density (z-direction).
+  double pre = vte * vte * rhoe; // Electron pressure (scalar).
+
+  double pre_xx = pre + (mome_x * mome_x) / rhoe; // Electron pressure tensor (xx-component).
+  double pre_xy = 0.0; // Electron pressure tensor (xy-component).
+  double pre_xz = 0.0; // Electron pressure tensor (xz-component).
+  double pre_yy = pre + (mome_y * mome_y) / rhoe; // Electron pressure tensor (yy-component).
+  double pre_yz = 0.0; // Electron pressure tensor (yz-component).
+  double pre_zz = pre + (mome_z * mome_z) / rhoe; // Electron pressure tensor (zz-component).
+
+  // Set electron mass density.
+  fout[0] = rhoe;
+  // Set electron momentum density.
+  fout[1] = mome_x;
+  fout[2] = mome_y;
+  fout[3] = mome_z;
+  // Set electron pressure tensor.
+  fout[4] = pre_xx;
+  fout[5] = pre_xy;
+  fout[6] = pre_xz;
+  fout[7] = pre_yy;
+  fout[8] = pre_yz;
+  fout[9] = pre_zz;
+}
+
+void
+evalIonInit(double t, const double *GKYL_RESTRICT xn, double *GKYL_RESTRICT fout, void *ctx)
+{
+  struct ot_ctx *app = ctx;
+  double x = xn[0], y = xn[1];
+
+  double pi = app->pi;
+  double mass_ion = app->mass_ion;
+
+  double n0 = app->n0;
+  double vti = app->vti;
+
+  double delta_u0 = app->delta_u0;
+
+  double Lx = app->Lx;
+  double Ly = app->Ly;
+
+  double vx_drift = -delta_u0 * sin(2.0 * pi * y / Ly); // Ion drift velocity (x-direction).
+  double vy_drift = delta_u0 * sin(2.0 * pi * x / Lx); // Ion drift velocity (y-direction).
+  double vz_drift = 0.0; // Ion drift velocity (z-direction).
+
+  double rhoi = n0 * mass_ion; // Ion mass density.
+  double momi_x = mass_ion * vx_drift; // Ion total momentum density (x-direction).
+  double momi_y = mass_ion * vy_drift; // Ion total momentum density (y-direction).
+  double momi_z = mass_ion * vz_drift; // Ion total momentum density (z-direction).
+  double pri = vti * vti * rhoi; // Ion pressure (scalar).
+
+  double pri_xx = pri + (momi_x * momi_x) / rhoi; // Ion pressure tensor (xx-component).
+  double pri_xy = 0.0; // Ion pressure tensor (xy-component).
+  double pri_xz = 0.0; // Ion pressure tensor (xz-component).
+  double pri_yy = pri + (momi_y * momi_y) / rhoi; // Ion pressure tensor (yy-component).
+  double pri_yz = 0.0; // Ion pressure tensor (yz-component).
+  double pri_zz = pri + (momi_z * momi_z) / rhoi; // Ion pressure tensor (zz-component).
+
+  // Set ion mass density.
+  fout[0] = rhoi;
+  // Set ion momentum density.
+  fout[1] = momi_x;
+  fout[2] = momi_y;
+  fout[3] = momi_z;
+  // Set ion pressure tensor.
+  fout[4] = pri_xx;
+  fout[5] = pri_xy;
+  fout[6] = pri_xz;
+  fout[7] = pri_yy;
+  fout[8] = pri_yz;
+  fout[9] = pri_zz;
+}
+
+void
+evalFieldInit(double t, const double *GKYL_RESTRICT xn, double *GKYL_RESTRICT fout, void *ctx)
+{
+  struct ot_ctx *app = ctx;
+  double x = xn[0], y = xn[1];
+
+  double pi = app->pi;
+  double mu0 = app->mu0;
+  double mass_elc = app->mass_elc;
+  double charge_ion = app->charge_ion;
+
+  double B0 = app->B0;
+  double delta_B0 = app->delta_B0;
+  double delta_u0 = app->delta_u0;
+
+  double Lx = app->Lx;
+  double Ly = app->Ly;
+
+  double Jz = (delta_B0 * (4.0 * pi / Lx) * cos(4.0 * pi * x / Lx) +
+               delta_B0 * (2.0 * pi / Ly) * cos(2.0 * pi * y / Ly)) /
+              mu0;
+
+  double Bx = -delta_B0 * sin(2.0 * pi * y / Ly); // Total magnetic field (x-direction).
+  double By = delta_B0 * sin(4.0 * pi * x / Lx); // Total magnetic field (y-direction).
+  double Bz = B0; // Total magnetic field (z-direction).
+
+  double vx_drift = -delta_u0 * sin(2.0 * pi * y / Ly); // Electron drift velocity (x-direction).
+  double vy_drift = delta_u0 * sin(2.0 * pi * x / Lx); // Electron drift velocity (y-direction).
+  double vz_drift = -Jz / charge_ion; // Electron drift velocity (z-direction).
+
+  double Ex = -((vy_drift * Bz) - (vz_drift * By)); // Total electric field (x-direction).
+  double Ey = -((vz_drift * Bx) - (vx_drift * Bz)); // Total electric field (y-direction).
+  double Ez = -((vx_drift * By) - (vy_drift * Bx)); // Total electric field (z-direction).
+
+  // Set electric field.
+  fout[0] = Ex;
+  fout[1] = Ey, fout[2] = Ez;
+  // Set magnetic field.
+  fout[3] = Bx;
+  fout[4] = By;
+  fout[5] = Bz;
+  // Set correction potentials.
+  fout[6] = 0.0;
+  fout[7] = 0.0;
+}
+
+int
+main(int argc, char **argv)
+{
+  struct gkyl_app_args app_args = parse_app_args(argc, argv);
+
+#ifdef GKYL_HAVE_MPI
+  if (app_args.use_mpi) {
+    MPI_Init(&argc, &argv);
+  }
+#endif
+
+  if (app_args.trace_mem) {
+    gkyl_cu_dev_mem_debug_set(true);
+    gkyl_mem_debug_set(true);
+  }
+
+  // Construct communicator for use in app (before any device object: on GPUs under MPI the
+  // communicator selects this rank's device).
+  struct gkyl_comm *comm = gkyl_vlasov_comms_new(app_args.use_mpi, app_args.use_gpu, false, stderr);
+
+  struct ot_ctx ctx = create_ctx(); // Context for initialization functions.
+
+  int NX = APP_ARGS_CHOOSE(app_args.xcells[0], ctx.Nx);
+  int NY = APP_ARGS_CHOOSE(app_args.xcells[1], ctx.Ny);
+
+  // Electron/ion equations.
+  struct gkyl_wv_eqn *elc_ten_moment = gkyl_wv_ten_moment_inew(&(struct gkyl_wv_ten_moment_inp){
+    .k0 = ctx.k0,
+    .rp_type = WV_TEN_MOMENT_RP_ROE,
+    .use_gpu = app_args.use_gpu,
+  });
+  struct gkyl_wv_eqn *ion_ten_moment = gkyl_wv_ten_moment_inew(&(struct gkyl_wv_ten_moment_inp){
+    .k0 = ctx.k0,
+    .rp_type = WV_TEN_MOMENT_RP_ROE,
+    .use_gpu = app_args.use_gpu,
+  });
+
+  struct gkyl_vlasov_fluid_species elc = {
+    .equation = elc_ten_moment,
+    .init = evalElcInit,
+    .ctx = &ctx,
+    .limit_fluid = true,
+  };
+
+  struct gkyl_vlasov_fluid_species ion = {
+    .equation = ion_ten_moment,
+    .init = evalIonInit,
+    .ctx = &ctx,
+    .limit_fluid = true,
+  };
+
+  // Field.
+  struct gkyl_vlasov_field field = {
+    .epsilon0 = ctx.epsilon0,
+    .mu0 = ctx.mu0,
+    .mgnErrorSpeedFactor = 1.0,
+
+    .init = evalFieldInit,
+    .ctx = &ctx,
+  };
+  // Vlasov app (fluids and field).
+  struct gkyl_vm app_inp = {
+
+    .cdim = 2,
+    .vdim = 0,
+    .lower = {0.0, 0.0},
+    .upper = {ctx.Lx, ctx.Ly},
+    .cells = {NX, NY},
+
+    .poly_order = ctx.poly_order,
+    .basis_type = app_args.basis_type,
+    .cfl_frac = ctx.cfl_frac,
+
+    .geometry =
+      {
+        .topology =
+          {
+            {.lower = GKYL_TOPOLOGY_PERIODIC, .upper = GKYL_TOPOLOGY_PERIODIC},
+            {.lower = GKYL_TOPOLOGY_PERIODIC, .upper = GKYL_TOPOLOGY_PERIODIC},
+          },
+      },
+
+    .num_species = 2,
+    .species =
+      {
+        {
+          .name = "elc",
+          .type = GKYL_SPECIES_FLUID,
+          .charge = ctx.charge_elc,
+          .mass = ctx.mass_elc,
+          .fluid = elc,
+        },
+        {
+          .name = "ion",
+          .type = GKYL_SPECIES_FLUID,
+          .charge = ctx.charge_ion,
+          .mass = ctx.mass_ion,
+          .fluid = ion,
+        },
+      },
+
+    .field = field,
+
+    .parallelism =
+      {.use_gpu = app_args.use_gpu, .cuts = {app_args.cuts[0], app_args.cuts[1]}, .comm = comm},
+  };
+
+  // Set app output name from the executable name (argv[0]).
+  snprintf(app_inp.name, sizeof(app_inp.name), "%s", app_args.app_name);
+  struct gkyl_vlasov_run_inp run_inp = {
+    .app_inp = app_inp,
+    .time_stepping =
+      {
+        .t_end = ctx.t_end,
+        .num_frames = ctx.num_frames,
+        .field_energy_calcs = ctx.field_energy_calcs,
+        .integrated_mom_calcs = ctx.integrated_mom_calcs,
+        .integrated_L2_f_calcs = ctx.integrated_L2_f_calcs,
+        .dt_failure_tol = ctx.dt_failure_tol,
+        .num_failures_max = ctx.num_failures_max,
+        .is_restart = app_args.is_restart,
+        .restart_frame = app_args.restart_frame,
+        .num_steps = app_args.num_steps,
+      },
+  };
+  int status = gkyl_vlasov_run_simulation(&run_inp);
+
+  gkyl_vlasov_comms_release(comm);
+  gkyl_wv_eqn_release(elc_ten_moment);
+  gkyl_wv_eqn_release(ion_ten_moment);
+
+#ifdef GKYL_HAVE_MPI
+  if (app_args.use_mpi) {
+    MPI_Finalize();
+  }
+#endif
+
+  return status;
+}

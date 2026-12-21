@@ -11,15 +11,16 @@ bool
 vm_fluid_em_coupling_supported(const struct vlasov_species *sp)
 {
   // The fluid aspects that carry a charge density and a momentum: that of a PKPM species, and the
-  // Euler, isothermal Euler and special relativistic Euler equations of a fluid species (not the
-  // special relativistic Euler equations of an ultra-relativistic gas, which has no rest-mass
-  // density).
+  // Euler, isothermal Euler, special relativistic Euler and ten-moment equations of a fluid species
+  // (not the special relativistic Euler equations of an ultra-relativistic gas, which has no
+  // rest-mass density).
   if (sp->type == GKYL_SPECIES_PKPM) {
     return true;
   }
   return sp->type == GKYL_SPECIES_FLUID && (sp->fluid->info.equation->type == GKYL_EQN_EULER ||
                                             sp->fluid->info.equation->type == GKYL_EQN_ISO_EULER ||
-                                            sp->fluid->info.equation->type == GKYL_EQN_SR_EULER);
+                                            sp->fluid->info.equation->type == GKYL_EQN_SR_EULER ||
+                                            sp->fluid->info.equation->type == GKYL_EQN_TEN_MOMENT);
 }
 
 bool
@@ -260,6 +261,38 @@ fluid_em_coupling_fluids(
   }
 }
 
+// Ten-moment species: their states at the start of the solve of a source step.
+static void
+fluid_em_coupling_ten_moment_save(struct gkyl_vlasov_app *app, struct vm_fluid_em_coupling *fl_em)
+{
+  for (int i = 0; i < fl_em->num_fluid; ++i) {
+    if (fl_em->ten_moment_old[i]) {
+      gkyl_array_copy(fl_em->ten_moment_old[i], fl_em->species[i]->fluid->fluid);
+    }
+  }
+}
+
+// Ten-moment species: after the solve, which advanced their momenta only, the sources of the
+// pressure tensor at the nodes over the step (its rotation in the magnetic field of the solve, em
+// over its Jacobian jacob_em with the external field, and its relaxation to isotropy), and the
+// second moment of the new momentum.
+static void
+fluid_em_coupling_ten_moment_sources(
+  struct gkyl_vlasov_app *app, struct vm_fluid_em_coupling *fl_em, double dt,
+  const struct gkyl_array *em, const struct gkyl_array *jacob_em
+)
+{
+  for (int i = 0; i < fl_em->num_fluid; ++i) {
+    if (fl_em->ten_moment_old[i]) {
+      struct vm_fluid_species *fs = fl_em->species[i]->fluid;
+      gkyl_dg_calc_ten_moment_vars_pressure_source(
+        fs->calc_ten_moment_vars, &app->local, fl_em->qbym[i], fs->ten_moment_k0, dt, em, jacob_em,
+        fl_em->ext_em_nodal, fl_em->ten_moment_old[i], fs->fluid
+      );
+    }
+  }
+}
+
 // The boundary conditions of the fluids the solve has advanced.
 static void
 fluid_em_coupling_apply_bc_fluids(struct gkyl_vlasov_app *app, struct vm_fluid_em_coupling *fl_em)
@@ -319,7 +352,9 @@ fluid_em_coupling_update_maxwell(
   // Collisions with static species: their coefficients from the fluid states at the start of the
   // step, and the gains of the species over the step.
   vm_coll_static_source_coefs(app);
+  fluid_em_coupling_ten_moment_save(app, fl_em);
   fl_em->advance_func(app, fl_em, dt, fluids);
+  fluid_em_coupling_ten_moment_sources(app, fl_em, dt, app->field->em, app->field->jacob_nodes);
   vm_coll_static_source_record(app, dt);
 
   // BCs of the updated fluids and field.
@@ -353,14 +388,16 @@ fluid_em_coupling_update_poisson(
   vp_field_calc_kick(app, app->field);
 
   vm_coll_static_source_coefs(app);
+  fluid_em_coupling_ten_moment_save(app, fl_em);
   gkyl_dg_calc_fluid_em_coupling_advance(fl_em->slvr, dt, fluids, app->field->em_pot);
+  fluid_em_coupling_ten_moment_sources(app, fl_em, dt, app->field->em_pot, 0);
   vm_coll_static_source_record(app, dt);
 
   fluid_em_coupling_apply_bc_fluids(app, fl_em);
 }
 
-// The source step of a run without a field: the collisions with static species alone (the solve
-// with a static field that is zero).
+// The source step of a run without a field: the collisions with static species and the relaxation
+// of the pressure tensor of ten-moment species (the solve with a static field that is zero).
 static void
 fluid_em_coupling_update_null(
   struct gkyl_vlasov_app *app, struct vm_fluid_em_coupling *fl_em, double tcurr, double dt
@@ -370,7 +407,9 @@ fluid_em_coupling_update_null(
   fluid_em_coupling_fluids(app, fl_em, fluids);
 
   vm_coll_static_source_coefs(app);
+  fluid_em_coupling_ten_moment_save(app, fl_em);
   gkyl_dg_calc_fluid_em_coupling_advance(fl_em->slvr, dt, fluids, fl_em->em_null);
+  fluid_em_coupling_ten_moment_sources(app, fl_em, dt, fl_em->em_null, 0);
   vm_coll_static_source_record(app, dt);
 
   fluid_em_coupling_apply_bc_fluids(app, fl_em);
@@ -409,7 +448,8 @@ fluid_em_coupling_fric_arrays(
 }
 
 // Gather the species whose fluid aspect carries a momentum the coupling advances (evolving fluid
-// species and PKPM species; without a field, those of them that collide with static species) and
+// species and PKPM species; without a field, those of them that collide with static species and
+// the ten-moment species with a relaxation of the pressure tensor, k0 > 0) and
 // the species whose current is a known one (kinetic species and static fluid species that carry
 // a momentum) in declaration order, whether each fluid state carries an energy, and the equation
 // object of each special relativistic Euler fluid (NULL for the others).
@@ -423,10 +463,14 @@ fluid_em_coupling_gather(
   fl_em->num_kinetic = 0;
   for (int i = 0; i < app->num_species; ++i) {
     struct vlasov_species *sp = &app->species[i];
-    bool is_solved = app->has_field || (sp->coll_cross && sp->coll_cross->num_static > 0);
+    bool is_ten_moment = sp->type == GKYL_SPECIES_FLUID &&
+                         sp->fluid->eqn_type == GKYL_EQN_TEN_MOMENT;
+    bool is_solved = app->has_field || (sp->coll_cross && sp->coll_cross->num_static > 0) ||
+                     (is_ten_moment && sp->fluid->ten_moment_k0 > 0.0);
     if (vm_fluid_em_coupling_advanced(sp) && is_solved) {
       fl_em->species[fl_em->num_fluid] = sp;
-      fl_em->qbym[fl_em->num_fluid] = sp->charge / sp->mass;
+      // A neutral species (a ten-moment fluid relaxing without a field) need not give a mass.
+      fl_em->qbym[fl_em->num_fluid] = sp->charge != 0.0 ? sp->charge / sp->mass : 0.0;
       bool is_sr = sp->type == GKYL_SPECIES_FLUID && sp->fluid->eqn_type == GKYL_EQN_SR_EULER;
       has_energy[fl_em->num_fluid] = sp->type == GKYL_SPECIES_PKPM ||
                                      sp->fluid->eqn_type == GKYL_EQN_EULER || is_sr;
@@ -568,7 +612,9 @@ fluid_em_coupling_init_null(
   }
   const struct gkyl_array *fric[GKYL_MAX_SPECIES];
   struct gkyl_array *fric_avg[GKYL_MAX_SPECIES];
-  fluid_em_coupling_fric_arrays(app, fl_em, fric, fric_avg);
+  // Without a field the solve may have no collisions with static species: the relaxation of the
+  // pressure tensor of ten-moment species alone.
+  bool has_fric = fluid_em_coupling_fric_arrays(app, fl_em, fric, fric_avg);
   fl_em->slvr = gkyl_dg_calc_fluid_em_coupling_inew(&(struct gkyl_dg_calc_fluid_em_coupling_inp){
     .conf_basis = &app->basis,
     .conf_range = &app->local,
@@ -581,8 +627,8 @@ fluid_em_coupling_init_null(
     .curl_current = fl_em->curl_current,
     .sigma = 0,
     .jacob = app->jacob_nodes,
-    .fric = fric,
-    .fric_avg = fric_avg,
+    .fric = has_fric ? fric : 0,
+    .fric_avg = has_fric ? fric_avg : 0,
     .epsilon0 = 1.0,
     .is_field_static = true,
     .use_gpu = app->use_gpu,
@@ -608,6 +654,18 @@ vm_fluid_em_coupling_new(struct gkyl_vlasov_app *app)
   const struct gkyl_wv_eqn *sr_eqn[GKYL_MAX_SPECIES];
   fluid_em_coupling_gather(app, fl_em, has_energy, sr_eqn);
   fl_em->em_null = 0;
+  // The states of the ten-moment species at the start of a solve (their momenta are those of the
+  // solve, their second moments complete the step after it).
+  for (int i = 0; i < GKYL_MAX_SPECIES; ++i) {
+    fl_em->ten_moment_old[i] = 0;
+  }
+  for (int i = 0; i < fl_em->num_fluid; ++i) {
+    struct vlasov_species *sp = fl_em->species[i];
+    if (sp->type == GKYL_SPECIES_FLUID && sp->fluid->eqn_type == GKYL_EQN_TEN_MOMENT) {
+      const struct gkyl_array *fluid = sp->fluid->fluid;
+      fl_em->ten_moment_old[i] = mkarr(app->use_gpu, fluid->ncomp, fluid->size);
+    }
+  }
 
   // The source update is solved at the Gauss-Legendre nodes of the p = 1 basis.
   if (app->poly_order != 1) {
@@ -787,6 +845,9 @@ vm_fluid_em_coupling_release(struct gkyl_vlasov_app *app, struct vm_fluid_em_cou
   }
   for (int i = 0; i < fl_em->num_fluid; ++i) {
     gkyl_array_release(fl_em->fluid_stag[i]);
+    if (fl_em->ten_moment_old[i]) {
+      gkyl_array_release(fl_em->ten_moment_old[i]);
+    }
   }
   if (fl_em->em_stag) {
     gkyl_array_release(fl_em->em_stag);

@@ -814,7 +814,8 @@ gkyl_vlasov_app_new(struct gkyl_vm *vm)
                   "kinetic species only.");
       }
       enum gkyl_eqn_type eqn_type = vm->species[i].fluid.equation->type;
-      bool is_gr_fluid = eqn_type == GKYL_EQN_GR_EULER || eqn_type == GKYL_EQN_GR_ULTRA_REL_EULER;
+      bool is_gr_fluid = eqn_type == GKYL_EQN_GR_EULER || eqn_type == GKYL_EQN_GR_ULTRA_REL_EULER ||
+                         eqn_type == GKYL_EQN_GR_MHD;
       if (is_gr_fluid != (vm->spacetime.metric != 0)) {
         gkyl_exit("gkyl_vlasov_app_new: in a chart (geometry.chart) the general relativistic "
                   "fluid species need the spacetime of the app, and the other fluid species take "
@@ -849,7 +850,8 @@ gkyl_vlasov_app_new(struct gkyl_vm *vm)
                           model_id == GKYL_MODEL_CANONICAL_PB_GR;
       } else if (vm->species[i].type == GKYL_SPECIES_FLUID) {
         enum gkyl_eqn_type eqn_type = vm->species[i].fluid.equation->type;
-        takes_spacetime = eqn_type == GKYL_EQN_GR_EULER || eqn_type == GKYL_EQN_GR_ULTRA_REL_EULER;
+        takes_spacetime = eqn_type == GKYL_EQN_GR_EULER ||
+                          eqn_type == GKYL_EQN_GR_ULTRA_REL_EULER || eqn_type == GKYL_EQN_GR_MHD;
       }
       if (!takes_spacetime) {
         gkyl_exit("gkyl_vlasov_app_new: a spacetime (spacetime.metric) takes the general "
@@ -889,6 +891,7 @@ gkyl_vlasov_app_new(struct gkyl_vm *vm)
       enum gkyl_eqn_type eqn_type = vm->species[i].fluid.equation->type;
       bool is_euler = eqn_type == GKYL_EQN_EULER || eqn_type == GKYL_EQN_ISO_EULER;
       takes_dirs = eqn_type == GKYL_EQN_GR_EULER || eqn_type == GKYL_EQN_GR_ULTRA_REL_EULER ||
+                   eqn_type == GKYL_EQN_GR_MHD ||
                    (is_euler && vm->geometry.chart != GKYL_CHART_CART);
     }
     if ((has_dirs && !takes_dirs) || (has_rotation && !takes_rotation)) {
@@ -1002,10 +1005,15 @@ gkyl_vlasov_app_new(struct gkyl_vm *vm)
       }
     }
   }
-  int num_coupled_fluids = 0;
+  int num_coupled_fluids = 0, num_relaxed_ten_moment = 0;
   for (int i = 0; i < ntot; ++i) {
-    if (vm_fluid_em_coupling_advanced(&app->species[i])) {
+    struct vlasov_species *sp = &app->species[i];
+    if (vm_fluid_em_coupling_advanced(sp)) {
       num_coupled_fluids += 1;
+      if (sp->type == GKYL_SPECIES_FLUID && sp->fluid->eqn_type == GKYL_EQN_TEN_MOMENT &&
+          sp->fluid->ten_moment_k0 > 0.0) {
+        num_relaxed_ten_moment += 1;
+      }
     }
   }
   app->has_fluid_em_coupling = false;
@@ -1036,9 +1044,11 @@ gkyl_vlasov_app_new(struct gkyl_vm *vm)
       app->fl_em = vm_fluid_em_coupling_new(app);
       vm_field_set_source_split(app, app->field);
     }
-  } else if (!app->has_field && !app->use_explicit_sources && app->coll_exchange.num_fric > 0) {
-    // Without a field, the collisions with static species are the sources of the split (with
-    // use_explicit_sources they are in the right-hand sides of the stages).
+  } else if (!app->has_field && !app->use_explicit_sources &&
+             (app->coll_exchange.num_fric > 0 || num_relaxed_ten_moment > 0)) {
+    // Without a field, the collisions with static species and the relaxation of the pressure
+    // tensor of ten-moment species are the sources of the split (with use_explicit_sources the
+    // collisions are in the right-hand sides of the stages; a ten-moment species takes none).
     app->has_fluid_em_coupling = true;
     app->fl_em = vm_fluid_em_coupling_new(app);
   }

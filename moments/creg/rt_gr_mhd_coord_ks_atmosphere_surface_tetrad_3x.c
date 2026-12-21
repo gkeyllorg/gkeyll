@@ -15,11 +15,11 @@
 // psi], momentum index down, field index up. Variant of rt_gr_mhd_coord_ks_atmosphere_surface_3x
 // with the other Riemann solver; GR MHD twin of rt_gr_euler_coord_ks_atmosphere_surface_tetrad_3x,
 // from which it differs by the mesh (48^3 cells for 64^3) and cfl_frac (0.7 for 0.9, see
-// gkyl_wv_mhd.h). Figures of merit (54 steps): the 7208 excised cells are zero at the end; at t =
+// gkyl_wv_mhd.h). Figures of merit (27 steps): the 7208 excised cells are zero at the end; at t =
 // 10 the L1 difference between the cell averages and those of the start, the exact state, over the
-// L1 norm of the latter, is 1.6e-2, 5.7e-2, 4.1e-2 (sqrt(gamma) D, the three components of
+// L1 norm of the latter, is 1.7e-2, 5.7e-2, 4.3e-2 (sqrt(gamma) D, the three components of
 // sqrt(gamma) S over the norm of sqrt(gamma) D, and sqrt(gamma) tau); the field and psi stay 0
-// (rt_gr_euler_coord_ks_atmosphere_surface_tetrad_3x: 2.5e-2, 8.0e-2, 6.8e-2 on 64^3 cells in 22
+// (rt_gr_euler_coord_ks_atmosphere_surface_tetrad_3x: 2.2e-2, 7.2e-2, 5.8e-2 on 64^3 cells in 13
 // steps).
 
 #include <math.h>

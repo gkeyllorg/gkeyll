@@ -16,8 +16,8 @@
 -- y = 0 the bow shock, where the density cell averages fall through 1.25, is at x = 0.6899 and the
 -- head of the jet gas, where they fall through 3.5, at x = 0.6236; the density cell averages lie in
 -- [0.0436, 24.57] and the pressure cell averages in [0.4127, 1.738e5]. On the same cells, with one
--- value per cell instead of four, the finite-volume counterpart (HLLC flux) has the bow shock at
--- x = 0.6919, the head at 0.6351, densities in [0.0183, 20.67] and pressures in [0.0744, 1.683e5].
+-- value per cell instead of four, the finite-volume counterpart (HLLC flux) has the bow shock at x
+-- = 0.6859, the head at 0.6223, densities in [0.0147, 30.58] and pressures in [0.1226, 1.764e5].
 -- This Lua input reproduces the C run bit for bit.
 local Vlasov = G0.Vlasov
 local Euler = G0.Vlasov.Eq.Euler

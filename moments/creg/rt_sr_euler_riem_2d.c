@@ -2,17 +2,17 @@
 // Mignone & Bodo 2005) for the special relativistic Euler equations with an ideal gas, gas_gamma =
 // 5/3, and the HLLC Riemann solver, on [-1, 1]^2 with 256 x 256 cells to t = 0.8. Quadrants (rho,
 // v_x, v_y, p): (5.477875e-3, 0, 0, 2.762987e-3) for x, y > 0; (0.1, 0.99, 0, 1) for x < 0 < y;
-// (0.5, 0, 0, 1) for x, y < 0; (0.1, 0, 0.99, 1) for y < 0 < x. Rho is the rest-frame density.
-// The lower-left quadrant is bounded by two tangential discontinuities and a jet emerges along the
-// main diagonal.
-// HLLC keeps the tangential discontinuities sharp, so the jet is resolved: in the final frame the
-// Lorentz factor on the diagonal at x = y = -0.2 is 14.9 (rho = 0.023), against 3.51 (rho = 0.156)
-// with rt_sr_euler_riem_2d_hll and 2.99 with rt_sr_euler_riem_2d_lax, whose extra diffusion
-// spreads the jet. The largest Lorentz factor, 67.8, is in a cell with rho = 1.8e-3 at (x, y) =
-// (-0.32, -0.36); rho ranges from 2.9e-4 to 2.21. The solution is symmetric about the diagonal; the
-// final frame departs from that by 1.6e-2 in L1 of rho (dimensional splitting).
-// References: L. Del Zanna & N. Bucciantini (2002), Astron. Astrophys. 390, 1177; A. Mignone &
-// G. Bodo (2005), Mon. Not. R. Astron. Soc. 364, 126.
+// (0.5, 0, 0, 1) for x, y < 0; (0.1, 0, 0.99, 1) for y < 0 < x. Rho is the rest-frame density. The
+// lower-left quadrant is bounded by two tangential discontinuities and a jet emerges along the main
+// diagonal. HLLC keeps the tangential discontinuities sharp, so the jet is resolved: in the final
+// frame the Lorentz factor on the diagonal at x = y = -0.2 is 14.9 (rho = 0.023), against 3.51 (rho
+// = 0.156) with rt_sr_euler_riem_2d_hll and 2.99 with rt_sr_euler_riem_2d_lax, whose extra
+// diffusion spreads the jet. The largest Lorentz factor, 68.9, is in a cell with rho = 2.7e-3 at
+// (x, y) = (-0.24, -0.29); rho ranges from 8.1e-5 to 2.57. The solution is symmetric about the
+// diagonal; the final frame departs from that by 9.2e-3 in L1 of rho (dimensional splitting; 1.6e-2
+// with the sweeps in the order x, y in every step). References: L. Del Zanna & N. Bucciantini
+// (2002), Astron. Astrophys. 390, 1177; A. Mignone & G. Bodo (2005), Mon. Not. R. Astron. Soc. 364,
+// 126.
 
 #include <math.h>
 #include <stdio.h>

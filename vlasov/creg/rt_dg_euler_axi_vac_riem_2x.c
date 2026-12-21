@@ -23,7 +23,7 @@
 // their initial values. On the same cells, with one value per cell instead of four, the
 // finite-volume counterpart (HLLC flux) differs from 3 by at most 0.067 inside the head, has p /
 // rho^gamma within a factor 3.2 of its initial value in its rings with density above 1e-2 (r <
-// 1.078) and ring density 0.3 at r = 0.8802, and its gas leaves through the outer edge at the speed
+// 1.078) and ring density 0.3 at r = 0.8804, and its gas leaves through the outer edge at the speed
 // 5.56; the two radial density profiles differ by 5.1e-3 of the mean density on average.
 
 #include <math.h>

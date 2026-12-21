@@ -13,10 +13,12 @@
 // (u_jet - v)^2 = rho_amb v^2, gives the estimate v = u_jet / (1 + sqrt(rho_amb / rho_jet)) = 22.79
 // for the speed of the head (derived), which puts it at x = 1.5955 at t_end.
 //
-// Figures of merit (320 x 80 cells, 427 steps): along the row of cells on the wall y = 0 the bow
-// shock, where the density falls through 1.25, is at x = 1.713 and the head of the jet gas, where
-// it falls through 3.5, at x = 1.634; the density lies in [0.0820, 23.18] and the pressure lies in
-// [0.2407, 226.8].
+// Figures of merit (320 x 80 cells, 223 steps): along the row of cells on the wall y = 0 the bow
+// shock, where the density falls through 1.25, is at x = 1.706 and the head of the jet gas, where
+// it falls through 3.5, at x = 1.608; the density lies in [0.0785, 29.44] and the pressure lies in
+// [0.3621, 314]. On finer grids the row of cells on the wall gathers a narrow dense spike behind
+// the head (density 46 at 640 x 160 cells, 121 at 1280 x 320), with the HLLC, Roe, HLL and Lax
+// fluxes alike; the DG solution has none at 640 x 160 cells (31).
 
 #include <math.h>
 #include <stdio.h>

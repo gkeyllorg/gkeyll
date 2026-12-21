@@ -12,13 +12,14 @@
 // 1, pressure 0.5 of each species and q_i / m_i = 100: omega = (1 - 1.6e-2) k v_A, v_e = -0.3580
 // and v_i = -0.4073, where v_A = 0.38195 is the speed of the SR MHD wave of
 // vlasov/creg/rt_dg_sr_mhd_cp_alfven_1x.c, to which this wave tends as q_i / m_i grows. Periodic,
-// 128 cells, one period, HLLC fluxes, central flux for the field, the implicit fluid-Maxwell source
-// step, cfl_frac 0.9.
+// 128 cells, one period, HLLC fluxes, for the field the central flux plus a quarter of the upwind
+// penalty of its Riemann solver (upwind_tau = 0.25), the implicit fluid-Maxwell source step,
+// cfl_frac 0.9.
 //
 // Figures of merit (1136 steps): after one period the exact solution is the initial condition. The
-// wave field of the cell averages (B_y + i B_z) has the amplitude 1.00001 of the initial one and
-// the phase error 3.1e-4 rad (leading); the L2 difference of the wave field from the initial one is
-// 3.1e-4 of its norm, and the lab-frame densities of the species stay uniform to round-off. SR MHD
+// wave field of the cell averages (B_y + i B_z) has the amplitude 0.99995 of the initial one and
+// the phase error 1.1e-5 rad (lagging); the L2 difference of the wave field from the initial one is
+// 5.2e-5 of its norm, and the lab-frame densities of the species stay uniform to round-off. SR MHD
 // wave of rt_dg_sr_mhd_cp_alfven_1x.c on the same mesh: phase error 6.7e-6 rad (leading), L2
 // difference 1.4e-5. Lua twin: vlasov/luareg/rt_dg_sr_5m_cp_alfven_1x_ser_p1.lua.
 
@@ -299,6 +300,7 @@ main(int argc, char **argv)
   struct gkyl_vlasov_field field = {
     .epsilon0 = ctx.epsilon0,
     .mu0 = ctx.mu0,
+    .upwind_tau = 0.25,
 
     .init = evalFieldInit,
     .ctx = &ctx,

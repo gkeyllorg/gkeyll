@@ -61,6 +61,10 @@
 static const struct gkyl_str_int_pair moment_scheme_type[] =
   {{"WaveProp", GKYL_MOMENT_WAVE_PROP}, {"MP", GKYL_MOMENT_MP}, {"KEP", GKYL_MOMENT_KEP}, {0, 0}};
 
+// Place of the sources in a step -> enum map.
+static const struct gkyl_str_int_pair moment_source_split[] =
+  {{"Outer", GKYL_MOMENT_SOURCE_OUTER}, {"Middle", GKYL_MOMENT_SOURCE_MIDDLE}, {0, 0}};
+
 // Wave limiter -> enum map.
 static const struct gkyl_str_int_pair wave_limiter[] = {
   {"NoLimiter", GKYL_NO_LIMITER},
@@ -116,6 +120,10 @@ static const struct gkyl_str_int_pair mhd_rp_type[] = {
   {0, 0}
 };
 
+// Ten-moment Riemann problem -> enum map.
+static const struct gkyl_str_int_pair ten_moment_rp_type[] =
+  {{"Roe", WV_TEN_MOMENT_RP_ROE}, {"Lax", WV_TEN_MOMENT_RP_LAX}, {0, 0}};
+
 // SR MHD Riemann problem -> enum map.
 static const struct gkyl_str_int_pair sr_mhd_rp_type[] = {
   {"HLLD", WV_SR_MHD_RP_HLLD},
@@ -167,6 +175,7 @@ void
 gkyl_register_moment_scheme_types(lua_State *L)
 {
   register_types(L, moment_scheme_type, "SchemeType");
+  register_types(L, moment_source_split, "SourceSplit");
 }
 
 void
@@ -204,6 +213,12 @@ void
 gkyl_register_mhd_rp_types(lua_State *L)
 {
   register_types(L, mhd_rp_type, "MHDRP");
+}
+
+void
+gkyl_register_ten_moment_rp_types(lua_State *L)
+{
+  register_types(L, ten_moment_rp_type, "TenMomentRP");
 }
 
 void
@@ -721,10 +736,16 @@ static struct luaL_Reg eqn_coldfluid_ctor[] = {{"new", eqn_coldfluid_lw_new}, {0
 /* Ten-moment Equations */
 /* ******************** */
 
-// TenMoment.new { k0 = 1, hasGradClosure = false }
+// TenMoment.new { k0 = 1, hasGradClosure = false, rpType = G0.TenMomentRP.Roe }
+// rpType is G0.TenMomentRP.Roe (default) or .Lax: the Riemann solver of the high-order flux (the
+// first-order flux is Lax).
 static int
 eqn_tenmoment_lw_new(lua_State *L)
 {
+  enum gkyl_wv_ten_moment_rp rp_type = glua_tbl_get_integer(L, "rpType", WV_TEN_MOMENT_RP_ROE);
+  if (rp_type != WV_TEN_MOMENT_RP_ROE && rp_type != WV_TEN_MOMENT_RP_LAX) {
+    return luaL_error(L, "TenMoment: \"rpType\" must be G0.TenMomentRP.Roe or G0.TenMomentRP.Lax!");
+  }
   struct wv_eqn_lw *tenm_lw = gkyl_malloc(sizeof(*tenm_lw));
 
   double k0 = glua_tbl_get_number(L, "k0", 1.0);
@@ -755,8 +776,14 @@ eqn_tenmoment_lw_new(lua_State *L)
   }
 
   tenm_lw->magic = MOMENT_EQN_DEFAULT;
-  tenm_lw->eqn =
-    gkyl_wv_ten_moment_new(k0, has_grad_closure, has_nn_closure, poly_order, ann, false);
+  tenm_lw->eqn = gkyl_wv_ten_moment_inew(&(struct gkyl_wv_ten_moment_inp){
+    .k0 = k0,
+    .rp_type = rp_type,
+    .use_grad_closure = has_grad_closure,
+    .use_nn_closure = has_nn_closure,
+    .poly_order = poly_order,
+    .ann = ann,
+  });
   tenm_lw->has_nn = has_nn_closure;
   tenm_lw->ann = ann;
   tenm_lw->has_spacetime = false;
@@ -855,7 +882,8 @@ static struct luaL_Reg eqn_mhd_ctor[] = {{"new", eqn_mhd_lw_new}, {0, 0}};
 // G0.SrMHDRP.HLLD, .HLL, .Lax, .Roe; divergenceConstraint G0.DivB.GLM or .None. With GLM, glmCh = 0 sets
 // the correction speed each step to the largest MHD speed of the domain (glmCh <= 1 otherwise),
 // and glmAlpha is the damping of the correction potential (with GLM in 2D and 3D use
-// cflFrac <= 0.7). The state is [D, S_x, S_y, S_z, tau, B_x, B_y, B_z, psi].
+// cflFrac <= 0.7, and <= 0.5 where the field dominates; see gkyl_wv_mhd.h). The state is
+// [D, S_x, S_y, S_z, tau, B_x, B_y, B_z, psi].
 // glmAlpha = 0.0 gives no damping (the default is 0.4).
 static int
 eqn_sr_mhd_lw_new(lua_State *L)
@@ -2417,6 +2445,7 @@ mom_app_new(lua_State *L)
   mom.cfl_frac = glua_tbl_get_number(L, "cflFrac", 0.95);
 
   mom.scheme_type = glua_tbl_get_integer(L, "schemeType", 0);
+  mom.source_split = glua_tbl_get_integer(L, "sourceSplit", GKYL_MOMENT_SOURCE_OUTER);
 
   mom.has_braginskii = glua_tbl_get_bool(L, "hasBraginskii", false);
   mom.coll_fac = glua_tbl_get_number(L, "collisionFactor", 0.0);
@@ -3494,6 +3523,7 @@ gkyl_moment_lw_openlibs(lua_State *L)
   gkyl_register_sr_ultra_rel_euler_rp_types(L);
   gkyl_register_mhd_rp_types(L);
   gkyl_register_sr_mhd_rp_types(L);
+  gkyl_register_ten_moment_rp_types(L);
   gkyl_register_mhd_divb_types(L);
   gkyl_register_braginskii_types(L);
   gkyl_register_spacetime_gauge_types(L);

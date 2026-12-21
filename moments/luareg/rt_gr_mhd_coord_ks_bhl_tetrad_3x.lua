@@ -12,10 +12,10 @@
 -- B^x, B^y, B^z, psi], momentum index down, field index up. Variant of rt_gr_mhd_coord_ks_bhl_3x
 -- with the other Riemann solver; GR MHD twin of rt_gr_euler_coord_ks_bhl_tetrad_3x, from which it
 -- differs by the field, the mesh (48^3 cells for 64^3) and cfl_frac (0.7 for 0.9, see
--- gkyl_wv_mhd.h). Figures of merit (60 steps): the 1944 excised cells are zero at the end; over the
--- run the sum of the cell averages of sqrt(gamma) D over the live cells changes by the factor 1.935
--- (rt_gr_euler_coord_ks_bhl_tetrad_3x: 1.923 on 64^3 cells); at the end the largest |sqrt(gamma) B|
--- is 5.51 (0.2 at the start) and the largest |sqrt(gamma) psi| 0.551. The problem is mirror
+-- gkyl_wv_mhd.h). Figures of merit (31 steps): the 1944 excised cells are zero at the end; over the
+-- run the sum of the cell averages of sqrt(gamma) D over the live cells changes by the factor 1.931
+-- (rt_gr_euler_coord_ks_bhl_tetrad_3x: 1.919 on 64^3 cells); at the end the largest |sqrt(gamma) B|
+-- is 5.55 (0.2 at the start) and the largest |sqrt(gamma) psi| 0.482. The problem is mirror
 -- symmetric in z: the state is so to within 4e-2 of the largest sqrt(gamma) D, a difference that
 -- grows from round-off (rt_gr_euler_coord_ks_bhl_tetrad_3x: to round-off).
 

@@ -2,15 +2,14 @@
 -- Mignone & Bodo 2005) for the special relativistic Euler equations with an ideal gas, gas_gamma =
 -- 5/3, and the HLL Riemann solver, on [-1, 1]^2 with 256 x 256 cells to t = 0.8. Quadrants (rho,
 -- v_x, v_y, p): (5.477875e-3, 0, 0, 2.762987e-3) for x, y > 0; (0.1, 0.99, 0, 1) for x < 0 < y;
--- (0.5, 0, 0, 1) for x, y < 0; (0.1, 0, 0.99, 1) for y < 0 < x. Rho is the rest-frame density.
--- The lower-left quadrant is bounded by two tangential discontinuities and a jet emerges along the
--- main diagonal.
--- HLL spreads the tangential discontinuities: in the final frame the Lorentz factor on the diagonal
--- at x = y = -0.2 is 3.51 (rho = 0.156), against 14.9 (rho = 0.023) with the HLLC solver of
--- rt_sr_euler_riem_2d. The largest Lorentz factor is 10.2; rho ranges from 5.48e-3 to 1.32, and the
--- departure from the diagonal symmetry is 6.1e-3 in L1 of rho.
--- References: L. Del Zanna & N. Bucciantini (2002), Astron. Astrophys. 390, 1177; A. Mignone &
--- G. Bodo (2005), Mon. Not. R. Astron. Soc. 364, 126.
+-- (0.5, 0, 0, 1) for x, y < 0; (0.1, 0, 0.99, 1) for y < 0 < x. Rho is the rest-frame density. The
+-- lower-left quadrant is bounded by two tangential discontinuities and a jet emerges along the main
+-- diagonal. HLL spreads the tangential discontinuities: in the final frame the Lorentz factor on
+-- the diagonal at x = y = -0.2 is 3.52 (rho = 0.156), against 14.9 (rho = 0.023) with the HLLC
+-- solver of rt_sr_euler_riem_2d. The largest Lorentz factor is 8.37; rho ranges from 5.48e-3 to
+-- 1.31, and the departure from the diagonal symmetry is 1.5e-3 in L1 of rho. References: L. Del
+-- Zanna & N. Bucciantini (2002), Astron. Astrophys. 390, 1177; A. Mignone & G. Bodo (2005), Mon.
+-- Not. R. Astron. Soc. 364, 126.
 
 local Moments = G0.Moments
 local SrEuler = G0.Moments.Eq.SrEuler

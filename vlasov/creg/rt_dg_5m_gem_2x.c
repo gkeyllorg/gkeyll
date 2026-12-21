@@ -16,9 +16,9 @@
 // reconnected flux int |B_y(x, y = 0)| dx / 2 grows from 0.0200 to 0.1277 and the field energy
 // falls from 1.511 to 1.280, while the total energy (field plus fluid kinetic and internal energy)
 // changes by less than 1e-5 of its value; the Lua input gives the same figures. From the cell
-// averages of the two rows next to y = 0 the flux is 0.131 here and 0.114 in the finite-volume
+// averages of the two rows next to y = 0 the flux is 0.131 here and 0.136 in the finite-volume
 // counterpart (HLLC flux, 128 x 64 cells, as many values as here), whose field energy falls from
-// 1.510 to 1.370.
+// 1.510 to 1.384.
 
 #include <math.h>
 #include <stdio.h>

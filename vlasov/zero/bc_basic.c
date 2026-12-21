@@ -98,6 +98,11 @@ gkyl_bc_basic_create_arr_copy_func(
       fout->func = mhd_no_slip_bc;
       break;
 
+    // Ten-moment reflecting wall
+    case GKYL_BC_TEN_MOMENT_REFLECT:
+      fout->func = ten_moment_reflect_bc;
+      break;
+
     default:
       assert(false);
       break;
@@ -167,6 +172,7 @@ gkyl_bc_basic_advance(
     case GKYL_BC_EULER_NO_SLIP:
     case GKYL_BC_MHD_REFLECT:
     case GKYL_BC_MHD_NO_SLIP:
+    case GKYL_BC_TEN_MOMENT_REFLECT:
       gkyl_array_copy_to_buffer_fn(buff_arr->data, f_arr, up->skin_r, up->array_copy_func->on_dev);
       break;
 

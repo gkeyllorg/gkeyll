@@ -33,8 +33,8 @@
 // geometric source of the momentum and of the energy, from the stress of the gas and of the field,
 // and those of the field and of psi) are applied by gkyl_gr_mhd_source (see
 // gkyl_gr_mhd_source_priv.h); the damping of psi by the source of the object (gkyl_wv_eqn_src). As
-// in SR MHD, use cfl_frac <= 0.7 with GLM in 2D and 3D (gkyl_wv_mhd.h) and glm_alpha = 0 where
-// beta is low (gkyl_wv_sr_mhd.h).
+// in SR MHD, use cfl_frac <= 0.7 with GLM in 2D and 3D, <= 0.5 where the field dominates
+// (gkyl_wv_mhd.h), and glm_alpha = 0 where beta is low (gkyl_wv_sr_mhd.h).
 //
 // A wall at rest in the coordinates of the spacetime (a reflecting edge of the domain, and with
 // GKYL_WV_EXCISION_REFLECT the surface of an excision region) is a perfectly conducting wall: in

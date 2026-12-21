@@ -12,10 +12,10 @@
 -- rho_jet (u_jet - v)^2 = rho_amb v^2, gives the estimate v = u_jet / (1 + sqrt(rho_amb /
 -- rho_jet)) = 607.8 for the speed of the head (derived), which puts it at x = 0.6078 at t_end.
 --
--- Figures of merit (320 x 80 cells, 333 steps): along the row of cells on the wall y = 0 the bow
--- shock, where the density falls through 1.25, is at x = 0.6919 and the head of the jet gas, where
--- it falls through 3.5, at x = 0.6351; the density lies in [0.0183, 20.67] and the pressure lies in
--- [0.0744, 1.683e5]. This Lua input reproduces the C run bit for bit.
+-- Figures of merit (320 x 80 cells, 177 steps): along the row of cells on the wall y = 0 the bow
+-- shock, where the density falls through 1.25, is at x = 0.6859 and the head of the jet gas, where
+-- it falls through 3.5, at x = 0.6223; the density lies in [0.0147, 30.58] and the pressure lies in
+-- [0.1226, 1.764e5]. This Lua input reproduces the C run bit for bit.
 local Moments = G0.Moments
 local Euler = G0.Moments.Eq.Euler
 

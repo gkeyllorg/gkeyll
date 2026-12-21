@@ -2,14 +2,14 @@
 // grid (3x). The grid (r, theta, z) on [2, 5] x [-0.05, 0.05] x [0, 10] is mapped by mapc2p to a
 // wedge of the space between two cylinders, with perfectly conducting walls at r = 2 and r = 5,
 // wedge edges in theta (the field beyond an edge is that of the opposite edge with E and B rotated
-// by the angle of the wedge) and z periodic. It carries the axisymmetric TM mode
-// E_z = R(r) cos(kz z), E_r = -(kz / kc^2) R'(r) sin(kz z), with kz = 2 pi / 10, R a combination of
-// Bessel functions of order 0 of kc r vanishing at both walls and kc^2 = w^2 - kz^2, at frequency
-// w = 1.21217; the fields are the Cartesian components (E_x, E_y, E_z, B_x, B_y, B_z). It is
-// advanced for two periods, after which the field must coincide with its initial state.
-// Finite-volume counterpart of vlasov/creg/rt_dg_maxwell_axi_wg_3x.c. After two periods the cell
-// averages return to their initial state to 3.7e-2 in the relative L2 norm (each cell weighted by
-// its volume), with the energy lower by 6.8e-2.
+// by the angle of the wedge) and z periodic. It carries the axisymmetric TM mode E_z = R(r) cos(kz
+// z), E_r = -(kz / kc^2) R'(r) sin(kz z), with kz = 2 pi / 10, R a combination of Bessel functions
+// of order 0 of kc r vanishing at both walls and kc^2 = w^2 - kz^2, at frequency w = 1.21217; the
+// fields are the Cartesian components (E_x, E_y, E_z, B_x, B_y, B_z). It is advanced for two
+// periods, after which the field must coincide with its initial state. Finite-volume counterpart of
+// vlasov/creg/rt_dg_maxwell_axi_wg_3x.c. After two periods the cell averages return to their
+// initial state to 3.8e-2 in the relative L2 norm (each cell weighted by its volume), with the
+// energy lower by 6.8e-2.
 
 #include <math.h>
 #include <stdio.h>

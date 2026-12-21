@@ -9,6 +9,14 @@
 #include <gkyl_rect_grid.h>
 #include <gkyl_util.h>
 #include <gkyl_gr_spacetime.h>
+#include <gkyl_wv_eqn.h>
+
+// Part of a time step that an update of the sources covers.
+enum gkyl_moment_step_part {
+  GKYL_MOMENT_STEP_FIRST_HALF = 0,
+  GKYL_MOMENT_STEP_SECOND_HALF,
+  GKYL_MOMENT_STEP_WHOLE
+};
 
 struct gkyl_moment_em_coupling_data {
   enum gkyl_eqn_type type; // Equation type.
@@ -17,6 +25,10 @@ struct gkyl_moment_em_coupling_data {
   double mass; // Species mass.
 
   double k0; // Closure parameter (for 10-moment equations only; defaults to 0.0).
+
+  // Equation object of a special relativistic Euler species, for its equation of state (not read
+  // for the other species).
+  const struct gkyl_wv_eqn *equation;
 };
 
 struct gkyl_moment_em_coupling_inp {
@@ -112,31 +124,59 @@ typedef struct gkyl_moment_em_coupling gkyl_moment_em_coupling;
 gkyl_moment_em_coupling *gkyl_moment_em_coupling_new(struct gkyl_moment_em_coupling_inp inp);
 
 /**
-* Integrate the electromagnetic source terms in the multi-fluid equation system using an implicit forcing solver (specifically the time-centered
-* Crank-Nicolson/implicit Runge-Kutta method). The gkyl_range object to be updated should be a (non-strict) subrange of the range over which the
-* fluid variable array is defined (i.e. either the fluid variable array gkyl_range object itself, or a gkyl_range object initialized using the
-* gkyl_sub_range_init method).
-*
-* @param mom_em Moment-EM coupling object.
-* @param t_curr Current simulation time.
-* @param dt Current stable time-step.
-* @param update_range Range object over which to integrate the electromagnetic sources using an implicit time-centered method.
-* @param fluid Array of fluid variables (array size = nfluids).
-* @param app_accel Array of acceleration terms to be applied to the fluid equations (for external forces).
-* @param p_rhs Array of RHS/source terms to be applied to the fluid variables  
-*              (e.g., Braginskii transport for Euler/Isothermal Euler; gradient-based closure for ten-moment).
-* @param em Array of electromagnetic variables.
-* @param app_current Array of current terms to be applied to the fluid equations (for external current driving).
-* @param ext_em External electromagnetic variables (for EM fields coming from external sources, e.g. coils, capacitors, etc.).
-* @param nT_sources Array of number density and temperature source terms.
-*/
+ * Integrate the sources of the multi-fluid equations over a part of a time step. The electromagnetic
+ * forces, the applied accelerations and the sources of the transport terms are solved together with
+ * the electric field, centred in time (Wang et al., JCP 415, 2020; the solve of the DG fluids), for
+ * Newtonian and special relativistic species: the step is stable for any plasma and cyclotron
+ * frequency. The other sources are split from this one: the two halves of a step take them in
+ * opposite orders, and a whole step takes them in halves around the solve of the fluids with the
+ * field.
+ *
+ * @param mom_em Moment-EM coupling object.
+ * @param t_curr Time at the start of the part of the step.
+ * @param dt Size of the part of the step.
+ * @param update_range Range of the cells to update.
+ * @param fluid Fluid variables of each species (array size = nfluids), updated in place.
+ * @param app_accel Applied acceleration of each species. For a scheme of second order it is the one
+ *   at the middle of the part, as are the current, the field and the sources below.
+ * @param p_rhs Rate of change of the fluid variables of each species by the transport terms
+ *   (e.g., Braginskii transport for Euler/isothermal Euler; the heat flux of a ten-moment closure).
+ * @param em Electromagnetic field, updated in place (0 for fluids without one).
+ * @param app_current Applied current (0 without a field).
+ * @param ext_em External electromagnetic field, e.g. of coils (0 without a field).
+ * @param nT_sources Sources of the number density and the temperature of each species.
+ * @param background Charge density of a background at rest that is not one of the fluids, which is
+ *   the difference of epsilon_0 div(E) and the charge density rho_q of the fluids. With it, the
+ *   fluids and the field are solved with the current relative to the bulk flow of the fluids,
+ *   J - (rho_q + background) w, and the field equation lacks the other part of the current, which
+ *   the caller takes as the convection of the field (gkyl_bulk_convect_field, with the velocity w of
+ *   gkyl_moment_em_coupling_bulk_velocity): for relativistic flows. 0: the solve has the whole
+ *   current.
+ * @param part Part of the step.
+ */
 void gkyl_moment_em_coupling_implicit_advance(
   const gkyl_moment_em_coupling *mom_em, double t_curr, double dt,
   const struct gkyl_range *update_range, struct gkyl_array *fluid[GKYL_MAX_SPECIES],
   const struct gkyl_array *app_accel[GKYL_MAX_SPECIES],
   const struct gkyl_array *p_rhs[GKYL_MAX_SPECIES], struct gkyl_array *em,
   const struct gkyl_array *app_current, const struct gkyl_array *ext_em,
-  const struct gkyl_array *nT_sources[GKYL_MAX_SPECIES]
+  const struct gkyl_array *nT_sources[GKYL_MAX_SPECIES], const struct gkyl_array *background,
+  enum gkyl_moment_step_part part
+);
+
+/**
+ * Velocity w of the bulk flow of the charged fluids: their momentum over their mass, or over their
+ * energy (c = 1) for the relativistic ones. The implicit solve takes the same one from the fluids it
+ * is given.
+ *
+ * @param mom_em Moment-EM coupling object.
+ * @param range Range of the cells to compute it in.
+ * @param fluid Fluid variables of each species (array size = nfluids).
+ * @param vel On output, the velocity (three components).
+ */
+void gkyl_moment_em_coupling_bulk_velocity(
+  const gkyl_moment_em_coupling *mom_em, const struct gkyl_range *range,
+  struct gkyl_array *const fluid[], struct gkyl_array *vel
 );
 
 /**

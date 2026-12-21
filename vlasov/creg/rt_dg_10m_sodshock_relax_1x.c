@@ -1,22 +1,21 @@
-// Relativistic Brio-Wu shock tube with the DG SR MHD solver (1x, polynomial order 1, characteristic
-// slope limiter and positivity limiter) on the mesh of its two-fluid counterpart
-// vlasov/creg/rt_dg_sr_5m_riem_mhd_limit_1x.c, whose solution tends to this one as q_i / m_i grows:
-// test 1 of Balsara (2001), an ideal gas of gas_gamma = 2 with B_x = 0.5, rho = 1, p = 1, B_y = 1
-// (left) and rho = 0.125, p = 0.1, B_y = -1 (right), at rest, discontinuity at x = 0.5, t = 0.4. A
-// fast rarefaction, a slow compound wave, a contact, a slow shock and a fast rarefaction. The HLLD
-// flux (Mignone, Ugliano & Bodo 2009) and the GLM correction with c_h set each step (damping alpha
-// = 0.4). The problem of vlasov/creg/rt_dg_sr_mhd_brio_wu_1x.c (512 cells) on 1024 cells;
-// finite-volume twin moments/creg/rt_sr_mhd_brio_wu.c (1024 cells).
-// D. Balsara (2001), "Total variation diminishing scheme for relativistic magnetohydrodynamics",
-// Astrophys. J. Suppl. 132, 83.
-// A. Mignone, M. Ugliano and G. Bodo (2009), "A five-wave Harten-Lax-van Leer Riemann solver for
-// relativistic magnetohydrodynamics", Mon. Not. R. Astron. Soc. 393, 1141.
+// Sod-type shock tube with the DG ten-moment solver and a strong relaxation of the pressure tensor
+// to isotropy (1x): the states of moments/creg/rt_10m_sodshock.c, (rho, u, p) = (3, 0, 3) and (1,
+// 0, 1) meeting at x = 0.75 (Section 2.6.2 of A. Hakim's 2006 thesis, High Resolution Wave
+// Propagation Schemes for Two-Fluid Plasma Simulations), with k0 = 1e5, a mean free path 1 / k0 far
+// below the cell size. The relaxation at the rate k0 sqrt(p / rho) is the source of the implicit
+// source step at the nodes (without a field), integrated exactly with the exponential integrating
+// factor; in the limit the solution is that of the Euler equations with gamma = 5/3, whose exact
+// Riemann solution is the reference.
 //
-// Figures of merit (serendipity p1, 1024 cells, 1345 steps): L1 errors of the cell averages of D,
-// S_x, S_y, tau and B_y, over their mean magnitudes, against rt_sr_mhd_brio_wu.c at 8192 cells
-// averaged to 1024: 3.5e-3, 7.9e-3, 8.0e-3, 2.9e-3, 2.3e-3 (rt_sr_mhd_brio_wu.c at 1024 cells:
-// 3.4e-3, 5.2e-3, 1.1e-2, 2.6e-3, 2.3e-3). The largest D is 1.045 and the smallest S_y -2.639; B_x
-// stays 0.5 and psi 0. Lua twin: vlasov/luareg/rt_dg_sr_mhd_riem_1x_ser_p1.lua.
+// The fluid uses the Roe flux of the Riemann solver (rp_type) with the vertex positivity limiter
+// (no slope limiter).
+//
+// Figures of merit at t = 0.1 (256 cells, serendipity p1, 205 steps): against the exact Euler
+// solution with gamma = 5/3 (p* = 1.6802, u* = 0.4240, shock speed 1.6042), L1 errors of 4.6e-3 in
+// density, 1.8e-3 in velocity and 4.4e-3 in the pressure tr(p) / 3, with p isotropic at the nodes
+// to 7e-9 (the anisotropy the transport step creates within the last half step of the source); the
+// input without relaxation (rt_dg_10m_sodshock_1x.c) has 4.2e-3, 1.0e-3 and 3.1e-3 against its own
+// (gamma = 3) exact solution.
 
 #include <math.h>
 #include <stdio.h>
@@ -27,8 +26,7 @@
 #include <gkyl_vlasov.h>
 #include <gkyl_vlasov_run.h>
 #include <gkyl_util.h>
-#include <gkyl_wv_mhd.h>
-#include <gkyl_wv_sr_mhd.h>
+#include <gkyl_wv_ten_moment.h>
 
 #include <gkyl_null_comm.h>
 
@@ -42,25 +40,17 @@
 
 #include <rt_arg_parse.h>
 
-struct riem_ctx {
-  // Physical constants (using normalized code units).
-  double gas_gamma; // Adiabatic index.
-
+struct sodshock_ctx {
   double rhol; // Left fluid mass density.
+  double ul; // Left fluid velocity.
   double pl; // Left fluid pressure.
-  double Byl; // Left magnetic field (y-direction).
-
   double rhor; // Right fluid mass density.
+  double ur; // Right fluid velocity.
   double pr; // Right fluid pressure.
-  double Byr; // Right magnetic field (y-direction).
+  double k0; // Closure parameter (relaxation to isotropy at the rate k0 sqrt(p / rho)).
 
-  double Bx; // Magnetic field (x-direction).
-  double glm_alpha; // Damping of the GLM correction potential.
-
-  // Simulation parameters.
   int Nx; // Cell count (x-direction).
   double Lx; // Domain size (x-direction).
-  double x0; // Initial position of the discontinuity.
   int poly_order; // Polynomial order.
   double cfl_frac; // CFL coefficient.
 
@@ -71,35 +61,25 @@ struct riem_ctx {
   int integrated_L2_f_calcs; // Number of times to calculate integrated L2 norm of distribution function.
   double dt_failure_tol; // Minimum allowable fraction of initial time-step.
   int num_failures_max; // Maximum allowable number of consecutive small time-steps.
-
-  struct gkyl_wv_eqn *eqn; // Equation object (for the initial state).
 };
 
-struct riem_ctx
+struct sodshock_ctx
 create_ctx(void)
 {
-  // Physical constants (using normalized code units).
-  double gas_gamma = 2.0; // Adiabatic index.
+  double rhol = 3.0; // Left fluid mass density.
+  double ul = 0.0; // Left fluid velocity.
+  double pl = 3.0; // Left fluid pressure.
+  double rhor = 1.0; // Right fluid mass density.
+  double ur = 0.0; // Right fluid velocity.
+  double pr = 1.0; // Right fluid pressure.
+  double k0 = 1.0e5; // Closure parameter.
 
-  double rhol = 1.0; // Left fluid mass density.
-  double pl = 1.0; // Left fluid pressure.
-  double Byl = 1.0; // Left magnetic field (y-direction).
-
-  double rhor = 0.125; // Right fluid mass density.
-  double pr = 0.1; // Right fluid pressure.
-  double Byr = -1.0; // Right magnetic field (y-direction).
-
-  double Bx = 0.5; // Magnetic field (x-direction).
-  double glm_alpha = 0.4; // Damping of the GLM correction potential.
-
-  // Simulation parameters.
-  int Nx = 1024; // Cell count (x-direction).
+  int Nx = 256; // Cell count (x-direction).
   double Lx = 1.0; // Domain size (x-direction).
-  double x0 = 0.5; // Initial position of the discontinuity.
   int poly_order = 1; // Polynomial order.
   double cfl_frac = 0.9; // CFL coefficient.
 
-  double t_end = 0.4; // Final simulation time.
+  double t_end = 0.1; // Final simulation time.
   int num_frames = 1; // Number of output frames.
   int field_energy_calcs = INT_MAX; // Number of times to calculate field energy.
   int integrated_mom_calcs = INT_MAX; // Number of times to calculate integrated moments.
@@ -108,19 +88,16 @@ create_ctx(void)
   double dt_failure_tol = 1.0e-4; // Minimum allowable fraction of initial time-step.
   int num_failures_max = 20; // Maximum allowable number of consecutive small time-steps.
 
-  struct riem_ctx ctx = {
-    .gas_gamma = gas_gamma,
+  struct sodshock_ctx ctx = {
     .rhol = rhol,
+    .ul = ul,
     .pl = pl,
-    .Byl = Byl,
     .rhor = rhor,
+    .ur = ur,
     .pr = pr,
-    .Byr = Byr,
-    .Bx = Bx,
-    .glm_alpha = glm_alpha,
+    .k0 = k0,
     .Nx = Nx,
     .Lx = Lx,
-    .x0 = x0,
     .poly_order = poly_order,
     .cfl_frac = cfl_frac,
     .t_end = t_end,
@@ -136,21 +113,27 @@ create_ctx(void)
 }
 
 void
-evalMHDInit(double t, const double *GKYL_RESTRICT xn, double *GKYL_RESTRICT fout, void *ctx)
+evalTenMomentInit(double t, const double *GKYL_RESTRICT xn, double *GKYL_RESTRICT fout, void *ctx)
 {
+  struct sodshock_ctx *app = ctx;
   double x = xn[0];
-  struct riem_ctx *app = ctx;
 
-  double rho = app->rhor, p = app->pr, By = app->Byr;
-  if (x < app->x0) {
-    rho = app->rhol;
-    p = app->pl;
-    By = app->Byl;
-  }
+  // Left and right states separated at x = 0.75.
+  double rho = (x < 0.75) ? app->rhol : app->rhor;
+  double u = (x < 0.75) ? app->ul : app->ur;
+  double p = (x < 0.75) ? app->pl : app->pr;
 
-  // [D, S, tau, B, psi] at rest, with psi = 0.
-  double u[3] = {0.0, 0.0, 0.0}, B[3] = {app->Bx, By, 0.0};
-  gkyl_wv_sr_mhd_cons_vars(app->eqn, rho, p / rho, u, B, 0.0, fout);
+  // Set fluid mass density, momentum density and second moment P = p I + rho u u.
+  fout[0] = rho;
+  fout[1] = rho * u;
+  fout[2] = 0.0;
+  fout[3] = 0.0;
+  fout[4] = p + rho * u * u;
+  fout[5] = 0.0;
+  fout[6] = 0.0;
+  fout[7] = p;
+  fout[8] = 0.0;
+  fout[9] = p;
 }
 
 int
@@ -169,28 +152,24 @@ main(int argc, char **argv)
     gkyl_mem_debug_set(true);
   }
 
-  struct riem_ctx ctx = create_ctx(); // Context for initialization functions.
+  struct sodshock_ctx ctx = create_ctx(); // Context for initialization functions.
 
   int NX = APP_ARGS_CHOOSE(app_args.xcells[0], ctx.Nx);
 
   // Construct communicator for use in app.
   struct gkyl_comm *comm = gkyl_vlasov_comms_new(app_args.use_mpi, app_args.use_gpu, false, stderr);
 
-  // Fluid equations: ideal gas, GLM with c_h set each step (glm_ch = 0).
-  struct gkyl_wv_eqn *mhd = gkyl_wv_sr_mhd_inew(&(struct gkyl_wv_sr_mhd_inp){
-    .eos = WV_SR_EULER_EOS_IDEAL,
-    .gas_gamma = ctx.gas_gamma,
-    .rp_type = WV_SR_MHD_RP_HLLD,
-    .divergence_constraint = GKYL_MHD_DIVB_GLM,
-    .glm_alpha = ctx.glm_alpha,
+  // Fluid equations. Created after the communicator: on GPUs under MPI the communicator
+  // selects this rank's device, where the equation's device copy must live.
+  struct gkyl_wv_eqn *ten_moment = gkyl_wv_ten_moment_inew(&(struct gkyl_wv_ten_moment_inp){
+    .k0 = ctx.k0,
+    .rp_type = WV_TEN_MOMENT_RP_ROE,
     .use_gpu = app_args.use_gpu,
   });
-  ctx.eqn = mhd;
 
   struct gkyl_vlasov_fluid_species fluid = {
-    .equation = mhd,
-    .limit_fluid = true,
-    .init = evalMHDInit,
+    .equation = ten_moment,
+    .init = evalTenMomentInit,
     .ctx = &ctx,
 
     .bcx = {.lower = {.type = GKYL_SPECIES_COPY}, .upper = {.type = GKYL_SPECIES_COPY}},
@@ -201,8 +180,8 @@ main(int argc, char **argv)
 
     .cdim = 1,
     .vdim = 0,
-    .lower = {0.0},
-    .upper = {ctx.Lx},
+    .lower = {0.25},
+    .upper = {0.25 + ctx.Lx},
     .cells = {NX},
 
     .poly_order = ctx.poly_order,
@@ -212,7 +191,7 @@ main(int argc, char **argv)
     .geometry = {.topology = {{.lower = GKYL_TOPOLOGY_PHYSICAL, .upper = GKYL_TOPOLOGY_PHYSICAL}}},
 
     .num_species = 1,
-    .species = {{.name = "mhd", .type = GKYL_SPECIES_FLUID, .fluid = fluid}},
+    .species = {{.name = "neut", .type = GKYL_SPECIES_FLUID, .fluid = fluid}},
 
     .skip_field = true,
 
@@ -240,7 +219,7 @@ main(int argc, char **argv)
   int status = gkyl_vlasov_run_simulation(&run_inp);
 
   gkyl_vlasov_comms_release(comm);
-  gkyl_wv_eqn_release(mhd);
+  gkyl_wv_eqn_release(ten_moment);
 
 #ifdef GKYL_HAVE_MPI
   if (app_args.use_mpi) {

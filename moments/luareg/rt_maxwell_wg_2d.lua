@@ -2,7 +2,8 @@
 -- E_z = sin(pi x) sin(pi y) and the TE mode B_z = cos(pi x) cos(pi y) of a 7 by 5 box with
 -- perfectly conducting walls, both at frequency sqrt(2) pi, are advanced for ten periods, after
 -- which the field must coincide with its initial state. After ten periods the cell averages return
--- to their initial state to 1e-1 in the relative L2 norm, with the energy conserved to 2e-3.
+-- to their initial state to 5e-1 in the relative L2 norm (a phase error of 0.53 rad in 63; 1.3e-1
+-- at 140 x 100 cells and 3.2e-2 at 280 x 200), with the energy conserved to 2e-3.
 local Moments = G0.Moments
 
 -- Mathematical constants (dimensionless).

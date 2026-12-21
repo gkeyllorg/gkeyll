@@ -41,6 +41,8 @@ moment_field_init(
     for (int d = 0; d < ndim; ++d) {
       fld->slvr[d] = gkyl_wave_prop_new(&(struct gkyl_wave_prop_inp){
         .grid = &app->grid,
+        .update_range = &app->local,
+        .update_range_ext = &app->local_ext,
         .equation = maxwell,
         .split_type = GKYL_WAVE_QWAVE, // q-waves is fine for linear systems
         .limiter = limiter,
@@ -349,33 +351,19 @@ moment_field_max_dt(const gkyl_moment_app *app, const struct moment_field *fld)
   return max_dt;
 }
 
-// update solution: initial solution is in fld->f[0] and updated
-// solution in fld->f[ndim]
 struct gkyl_update_status
-moment_field_update(gkyl_moment_app *app, const struct moment_field *fld, double tcurr, double dt)
+moment_field_update(
+  gkyl_moment_app *app, enum gkyl_moment_step_part part, struct moment_field *fld, double tcurr,
+  double dt
+)
 {
-  int ndim = fld->ndim;
-  struct gkyl_wave_prop_status stat = {true, DBL_MAX};
-
-  if (!fld->is_static) {
-    for (int d = 0; d < ndim; ++d) {
-      // update solution
-      stat = gkyl_wave_prop_advance(
-        fld->slvr[d], tcurr, dt, &app->local, fld->embed_mask, fld->f[d], fld->f[d + 1]
-      );
-
-      if (!stat.success) {
-        return (struct gkyl_update_status){.success = false, .dt_suggested = stat.dt_suggested};
-      }
-      // apply BC
-      moment_field_apply_bc(app, tcurr, fld, fld->f[d + 1]);
-    }
-  } else {
-    // The second source half-step and final copy use f[ndim] even for static fields.
-    gkyl_array_copy(fld->f[ndim], fld->f[0]);
+  if (fld->is_static) {
+    return (struct gkyl_update_status){.success = true, .dt_suggested = DBL_MAX};
   }
-
-  return (struct gkyl_update_status){.success = true, .dt_suggested = stat.dt_suggested};
+  struct gkyl_wave_prop_status stat =
+    moment_wave_prop_sweeps(app, part, tcurr, dt, fld->slvr, fld->embed_mask, fld->f, 0, fld);
+  fld->fcurr = fld->f[part == GKYL_MOMENT_STEP_FIRST_HALF ? app->num_sweeps / 2 : 0];
+  return (struct gkyl_update_status){.success = stat.success, .dt_suggested = stat.dt_suggested};
 }
 
 // Compute RHS of EM equations

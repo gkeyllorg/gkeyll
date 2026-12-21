@@ -26,6 +26,7 @@
 #include <gkyl_dg_calc_fluid_vars.h>
 #include <gkyl_dg_calc_gr_fluid_vars.h>
 #include <gkyl_dg_calc_mhd_vars.h>
+#include <gkyl_dg_calc_ten_moment_vars.h>
 #include <gkyl_dg_calc_sr_fluid_vars.h>
 #include <gkyl_dg_calc_sr_ultra_rel_fluid_vars.h>
 #include <gkyl_dg_calc_fluid_em_coupling.h>
@@ -38,8 +39,10 @@
 #include <gkyl_dg_euler.h>
 #include <gkyl_dg_conf_flux_surf.h>
 #include <gkyl_dg_gr_euler.h>
+#include <gkyl_dg_gr_mhd.h>
 #include <gkyl_dg_mhd.h>
 #include <gkyl_wv_mhd.h>
+#include <gkyl_wv_ten_moment.h>
 #include <gkyl_dg_sr_euler.h>
 #include <gkyl_dg_sr_ultra_rel_euler.h>
 #include <gkyl_dg_gaussian_filter.h>
@@ -1385,6 +1388,13 @@ struct vm_fluid_species {
   int num_equations; // number of equations in species
   struct gkyl_wv_eqn *equation; // equation object
   bool has_poisson;
+  // The GLM correction of an MHD fluid (Newtonian, SR and GR MHD).
+  struct gkyl_array *mhd_speed; // Bound of the largest MHD speed of each cell (for c_h).
+  double *red_mhd_speed; // Its largest value over the range (device memory on the GPU).
+  struct gkyl_dg_eqn *mhd_eqn; // Equation object of the solver (acquired), whose c_h is set.
+  bool glm_ch_adaptive; // c_h of each step is the largest MHD speed at its start.
+  double glm_alpha; // Damping of psi, alpha of Mignone & Tzeferacos (2010) (0: none).
+  double glm_dx_min; // Smallest physical cell size: the damping rate is alpha c_h/dx_min.
   // organization of the different equation objects and the required data and solvers
   union {
     // Applied advection
@@ -1413,18 +1423,23 @@ struct vm_fluid_species {
       struct gkyl_array *sr_prim_out_host;
       struct gkyl_dg_calc_sr_fluid_vars *calc_sr_fluid_vars; // Recovery.
     };
-    // Newtonian and SR MHD
+    // Newtonian and SR MHD (with the GLM members above)
     struct {
       // The expansions [rho, u_x, u_y, u_z, p] written with each frame (u the three-velocity).
       struct gkyl_array *mhd_prim_out;
       struct gkyl_array *mhd_prim_out_host;
-      struct gkyl_array *mhd_speed; // Bound of the largest MHD speed of each cell (for c_h).
-      double *red_mhd_speed; // Its largest value over the range (device memory on the GPU).
       struct gkyl_dg_calc_mhd_vars *calc_mhd_vars; // Speed bound, GLM damping, primitive output.
-      struct gkyl_dg_eqn *mhd_eqn; // Equation object of the solver (acquired), whose c_h is set.
-      bool glm_ch_adaptive; // c_h of each step is the largest MHD speed at its start.
-      double glm_alpha; // Damping of psi, alpha of Mignone & Tzeferacos (2010) (0: none).
-      double glm_dx_min; // Smallest physical cell size: the damping rate is alpha c_h/dx_min.
+    };
+    // Ten-moment
+    struct {
+      // The expansions [rho, u_x, u_y, u_z, p_xx, p_xy, p_xz, p_yy, p_yz, p_zz] written with each
+      // frame.
+      struct gkyl_array *ten_moment_prim_out;
+      struct gkyl_array *ten_moment_prim_out_host;
+      // Sources of the pressure tensor at the nodes (in the implicit source step) and primitive
+      // output.
+      struct gkyl_dg_calc_ten_moment_vars *calc_ten_moment_vars;
+      double ten_moment_k0; // Closure parameter: the relaxation rate per thermal speed.
     };
     // Ultra-relativistic SR Euler
     struct {
@@ -1435,12 +1450,12 @@ struct vm_fluid_species {
       struct gkyl_array *sr_ultra_rel_prim_out_host;
       struct gkyl_dg_calc_sr_ultra_rel_fluid_vars *calc_sr_ultra_rel_fluid_vars; // Recovery.
     };
-    // GR Euler and ultra-relativistic GR Euler
+    // GR Euler, ultra-relativistic GR Euler and GR MHD (with the GLM members above)
     struct {
       // Primitive variables at the interior Gauss-Legendre nodes,
       // [v^x, v^y, v^z, J sqrt(gamma) p, cs^2, 1/W^2] with J the Jacobian of the map of the grid
-      // (read by the volume term), and the expansions [rho, v^x, v^y, v^z, p] or
-      // [e, v^x, v^y, v^z] written with each frame.
+      // (read by the volume term; none for GR MHD, whose volume term recovers them), and the
+      // expansions [rho, v^x, v^y, v^z, p] or [e, v^x, v^y, v^z] written with each frame.
       struct gkyl_array *gr_prim;
       struct gkyl_array *gr_prim_out;
       struct gkyl_array *gr_prim_out_host; // Output expansions on the host (I/O).

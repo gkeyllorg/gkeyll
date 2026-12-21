@@ -15,8 +15,8 @@
 -- while the pressure gradient acts in the transport step.
 --
 -- Figures of merit at t = 5e-9 (200 cells, 316 steps): the maximum of |E_perp| = sqrt(E_y^2 +
--- E_z^2) is 2.74e5 V/m at x = 0.6275, 1.71 times the amplitude mu_0 c J_0 / 800 the antenna
--- radiates to each side in free space; the maxima of |E_y| and |E_z| are 1.31 and 1.17 times that
+-- E_z^2) is 2.81e5 V/m at x = 0.6275, 1.76 times the amplitude mu_0 c J_0 / 800 the antenna
+-- radiates to each side in free space; the maxima of |E_y| and |E_z| are 1.34 and 1.18 times that
 -- amplitude. In the wave E_x reaches 3.2e3 V/m and the density changes by up to 2.7% (at x =
 -- 0.8075). For x < 0.3 the residual of the hold dominates, as in moments/creg/rt_5m_mom_beach.c:
 -- |E_x| reaches 69.5 V/m at x = 0.0275 (omega_p dt = 10.3), and the density changes by up to 3.3e-3

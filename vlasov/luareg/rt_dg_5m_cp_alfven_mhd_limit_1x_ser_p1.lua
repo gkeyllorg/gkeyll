@@ -9,14 +9,15 @@
 -- (B_0^2 (1 - omega / Omega_s)) + epsilon_0 mu_0] = k^2, is 0.9984 k v_A (the ion inertia lowers it
 -- by 3.1e-4, the displacement current by 1.2e-3); it tends to k v_A, the frequency of the MHD wave
 -- of vlasov/creg/rt_dg_mhd_cp_alfven_1x.c, as q_i / m_i grows and v_A / c falls. Periodic, 128
--- cells, one period, HLLC fluxes, central flux for the field, the implicit fluid-Maxwell source
--- step, cfl_frac 0.9.
+-- cells, one period, HLLC fluxes, for the field the central flux plus a quarter of the upwind
+-- penalty of its Riemann solver (upwind_tau = 0.25), the implicit fluid-Maxwell source step,
+-- cfl_frac 0.9.
 --
 -- Figures of merit (8549 steps): after one period the exact solution is the initial condition. The
--- wave field of the cell averages (B_y + i B_z) has the amplitude 1.00000 of the initial one and
--- the phase error 3.2e-4 rad (leading); the L2 difference of the wave field from the initial one is
--- 3.2e-4 of its norm, and the ion density stays uniform to 1.9e-8. Finite-volume counterpart
--- moments/creg/rt_5m_cp_alfven_mhd_limit.c: phase error 5.7e-1 rad (leading), L2 difference 7.7e-1.
+-- wave field of the cell averages (B_y + i B_z) has the amplitude 0.99975 of the initial one and
+-- the phase error 1.6e-4 rad (leading); the L2 difference of the wave field from the initial one is
+-- 2.9e-4 of its norm, and the ion density stays uniform to 1.1e-11. Finite-volume counterpart
+-- moments/creg/rt_5m_cp_alfven_mhd_limit.c: phase error 2.5e-3 rad (lagging), L2 difference 2.5e-3.
 -- This Lua run differs from the C twin (vlasov/creg/rt_dg_5m_cp_alfven_mhd_limit_1x.c) by 8.5e-7 of
 -- the largest value.
 
@@ -152,6 +153,7 @@ vlasovApp = Vlasov.App.new {
   -- Field.
   field = Vlasov.Field.new {
     epsilon0 = epsilon0, mu0 = mu0,
+    upwindTau = 0.25,
 
     -- Initial conditions function.
     init = function (t, xn)

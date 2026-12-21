@@ -1,14 +1,14 @@
-// Standing mode in an annular waveguide with the Maxwell solver on a mapped grid (2x). The grid
-// (r, theta) on [2, 5] x [0, 2 pi] is mapped by mapc2p to the annulus in the plane, with perfectly
-// conducting walls at r = 2 and r = 5 and theta periodic, and carries the m = 2 TM mode
-// E_z = R(r) cos(2 theta), R a combination of Bessel functions of order 2 vanishing at both walls,
-// at frequency 1.19319; the fields are the Cartesian components (E_x, E_y, E_z, B_x, B_y, B_z). It
-// is advanced for two periods, after which the field must coincide with its initial state.
-// Discontinuous Galerkin counterpart of rt_maxwell_annular_wg (finite volume, same mode).
-// After two periods the field returns to its initial state to 5.2e-5 in the relative L2 norm (each
-// cell weighted by its area), with the energy conserved to 6.6e-6. The initial energy is that of
-// the mode, (pi/2) int_2^5 R^2 r dr, to 6.6e-11. On twice the cells in each direction the
-// finite-volume counterpart returns to its initial state to 3e-2.
+// Standing mode in an annular waveguide with the Maxwell solver on a mapped grid (2x). The grid (r,
+// theta) on [2, 5] x [0, 2 pi] is mapped by mapc2p to the annulus in the plane, with perfectly
+// conducting walls at r = 2 and r = 5 and theta periodic, and carries the m = 2 TM mode E_z = R(r)
+// cos(2 theta), R a combination of Bessel functions of order 2 vanishing at both walls, at
+// frequency 1.19319; the fields are the Cartesian components (E_x, E_y, E_z, B_x, B_y, B_z). It is
+// advanced for two periods, after which the field must coincide with its initial state.
+// Discontinuous Galerkin counterpart of rt_maxwell_annular_wg (finite volume, same mode). After two
+// periods the field returns to its initial state to 5.2e-5 in the relative L2 norm (each cell
+// weighted by its area), with the energy conserved to 6.6e-6. The initial energy is that of the
+// mode, (pi/2) int_2^5 R^2 r dr, to 6.6e-11. On twice the cells in each direction the finite-volume
+// counterpart returns to its initial state to 2.4e-2.
 
 #include <math.h>
 #include <stdio.h>

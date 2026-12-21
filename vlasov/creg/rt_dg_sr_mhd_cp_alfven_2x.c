@@ -18,7 +18,7 @@
 // the amplitude 0.99931 of the initial one and the phase error 4.2e-4 rad (leading); the L2
 // difference of the wave field from the initial one is 8.4e-4 of its norm, and the lab-frame
 // density stays uniform to 1.8e-4. Finite-volume counterpart moments/creg/rt_sr_mhd_cp_alfven_2d.c:
-// phase error 5.9e-3 rad (lagging), L2 difference 2.2e-2. Lua twin:
+// phase error 7.9e-3 rad (lagging), L2 difference 2.4e-2. Lua twin:
 // vlasov/luareg/rt_dg_sr_mhd_cp_alfven_2x_ser_p1.lua.
 
 #include <math.h>

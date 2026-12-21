@@ -32,6 +32,7 @@ gkyl_dg_mhd_cu_dev_inew(const struct gkyl_dg_mhd_inp *inp)
   mhd->eqn.vol_term = 0;
   mhd->eqn.surf_term = 0;
   mhd->eqn.face_flux_term = 0;
+  mhd->eqn.excision_face_flux_term = 0;
 
   mhd->eqn.flags = 0;
   GKYL_SET_CU_ALLOC(mhd->eqn.flags);

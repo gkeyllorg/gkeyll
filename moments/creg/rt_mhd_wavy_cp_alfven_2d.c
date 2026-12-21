@@ -8,11 +8,11 @@
 // The faces of the mesh are not aligned with the coordinates, so that every Riemann problem is
 // solved in a rotated frame and the wave speeds are scaled by the face areas.
 //
-// Figures of merit (145 steps): after one period the exact solution is the initial condition.
-// The L2 difference of the field of the cell averages from the initial one is 1.1e-02 of the norm
+// Figures of merit (74 steps): after one period the exact solution is the initial condition.
+// The L2 difference of the field of the cell averages from the initial one is 8.8e-03 of the norm
 // of its wave part (the field less its mean over the cells), and the density stays uniform to
-// 4.9e-03. On the Cartesian mesh (rt_mhd_cp_alfven_2d) the same two figures are 8.0e-03 and
-// 1.0e-03. Lua twin: moments/luareg/rt_mhd_wavy_cp_alfven_2d.lua.
+// 5.6e-03. On the Cartesian mesh (rt_mhd_cp_alfven_2d) the same two figures are 4.6e-03 and
+// 7.6e-04. Lua twin: moments/luareg/rt_mhd_wavy_cp_alfven_2d.lua.
 
 #include <math.h>
 #include <stdio.h>

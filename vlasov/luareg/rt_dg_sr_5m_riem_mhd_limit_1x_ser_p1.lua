@@ -8,8 +8,8 @@
 -- = (0.5, 1, 0) (left) and (0.5, -1, 0) (right), no electric field, the jump at x = 0.5. q_i / m_i
 -- = 1000: the plasma frequency of the left state, omega_p^2 = sum_s q_s^2 n^2 / (epsilon_0 (rho_s +
 -- 2 p_s)), is 1.22e3 (skin depth 8.2e-4). As q_i / m_i grows the solution tends to that of SR MHD
--- with the total density and pressure, vlasov/creg/rt_dg_sr_mhd_riem_1x.c (finite volume:
--- moments/creg/rt_sr_mhd_brio_wu.c, the same states on 1024 cells). The fluid-field coupling is the
+-- with the total density and pressure, moments/creg/rt_sr_mhd_brio_wu.c (finite volume, the same
+-- states on 1024 cells; DG: vlasov/creg/rt_dg_sr_mhd_brio_wu_1x.c). The fluid-field coupling is the
 -- staggered operator split with the implicit fluid-Maxwell source step; the fluids use the HLLC
 -- flux with the vertex positivity limiter, and the field the central flux plus a quarter of the
 -- upwind penalty of its Riemann solver (upwind_tau = 0.25), with no slope limiter. [0, 1] with 1024
@@ -17,11 +17,10 @@
 --
 -- Figures of merit (1366 steps): L1 differences of the cell averages of the one-fluid state (D,
 -- S_x, S_y, tau and B_y; D and tau the sums of the species, S with the momentum E x B and tau with
--- the energy of the field) from those of rt_dg_sr_mhd_riem_1x.c, over the mean magnitudes of the
--- latter: 1.5e-2, 4.6e-2, 1.2e-1, 3.6e-2, 2.3e-2 (from those of moments/creg/rt_sr_mhd_brio_wu.c:
--- 1.5e-2, 4.6e-2, 1.2e-1, 3.6e-2, 2.2e-2). The electron and ion number densities differ by at most
--- 0.55 of the ion density, and by 1.4e-2 on average. This Lua run matches the C twin
--- (vlasov/creg/rt_dg_sr_5m_riem_mhd_limit_1x.c) to round-off.
+-- the energy of the field) from those of moments/creg/rt_sr_mhd_brio_wu.c, over the mean magnitudes
+-- of the latter: 1.5e-2, 4.6e-2, 1.2e-1, 3.6e-2, 2.2e-2. The electron and ion number densities
+-- differ by at most 0.55 of the ion density, and by 1.4e-2 on average. This Lua run matches the C
+-- twin (vlasov/creg/rt_dg_sr_5m_riem_mhd_limit_1x.c) to round-off.
 
 local Vlasov = G0.Vlasov
 local SrEuler = G0.Vlasov.Eq.SrEuler

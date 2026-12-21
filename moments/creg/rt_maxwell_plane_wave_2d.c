@@ -1,8 +1,8 @@
 // Traveling electromagnetic plane wave with the finite-volume Maxwell solver (2D). A unit-amplitude
 // plane wave with two wavelengths per box length along the diagonal is advanced for five periods on
 // a periodic domain, after which it must coincide with its initial state. After five periods the
-// cell averages return to their initial state to 3e-2 in the relative L2 norm, with the energy
-// conserved to 2e-4.
+// cell averages return to their initial state to 1e-1 in the relative L2 norm, with the energy
+// conserved to 5e-4.
 
 #include <math.h>
 #include <stdio.h>

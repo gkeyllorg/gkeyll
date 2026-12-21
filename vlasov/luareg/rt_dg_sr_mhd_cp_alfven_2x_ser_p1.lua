@@ -18,7 +18,7 @@
 -- the amplitude 0.99931 of the initial one and the phase error 4.2e-4 rad (leading); the L2
 -- difference of the wave field from the initial one is 8.4e-4 of its norm, and the lab-frame
 -- density stays uniform to 1.8e-4. Finite-volume counterpart moments/creg/rt_sr_mhd_cp_alfven_2d.c:
--- phase error 5.9e-3 rad (lagging), L2 difference 2.2e-2. This Lua run matches the C twin
+-- phase error 7.9e-3 rad (lagging), L2 difference 2.4e-2. This Lua run matches the C twin
 -- (vlasov/creg/rt_dg_sr_mhd_cp_alfven_2x.c) to round-off.
 
 local Vlasov = G0.Vlasov

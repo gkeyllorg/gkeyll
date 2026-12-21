@@ -8,11 +8,11 @@
 // sqrt(5)/2 (one wavelength along x and along y), 128 x 64 cells, one period, Roe fluxes, GLM
 // cleaning (c_h set each step, no damping), cfl_frac 0.7.
 //
-// Figures of merit (91 steps): after one period the exact solution is the initial condition. The
+// Figures of merit (46 steps): after one period the exact solution is the initial condition. The
 // wave field of the cell averages (its component along (-sin(alpha), cos(alpha), 0) plus i B_z) has
-// the amplitude 0.99968 of the initial one and the phase error 7.3e-4 rad (lagging); the L2
-// difference of the wave field from the initial one is 4.3e-3 of its norm, and the density stays
-// uniform to 1.0e-3. Lua twin: moments/luareg/rt_mhd_cp_alfven_2d.lua.
+// the amplitude 0.99970 of the initial one and the phase error 2.1e-3 rad (lagging); the L2
+// difference of the wave field from the initial one is 4.6e-3 of its norm, and the density stays
+// uniform to 7.6e-4. Lua twin: moments/luareg/rt_mhd_cp_alfven_2d.lua.
 
 #include <math.h>
 #include <stdio.h>

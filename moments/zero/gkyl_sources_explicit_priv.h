@@ -33,24 +33,31 @@ void explicit_nT_source_update(
 );
 
 /**
-* Integrate the frictional source terms in the multi-fluid equation system within a single cell, using an explicit forcing solver (specifically a
-* simple first-order forward-Euler method).
-*
-* @param mom_em Moment-EM coupling object.
-* @param Z Ionization number.
-* @param T_elc Electron temperature.
-* @param Lambda_ee Electron-electron collisional term.
-* @param t_curr Current simulation time.
-* @param dt Current stable time-step.
-* @param f_elc_old Array of old electron fluid variables (before source update).
-* @param f_ion_old Array of old ion fluid variables (before source update).
-* @param f_elc_new Array of new electron fluid variables (after source update).
-* @param f_ion_new Array of new ion fluid variables (after source update).
-*/
+ * Rate of the friction between the electrons (species 0) and the ions (species 1) at which the
+ * electrons lose their velocity relative to the ions: alpha_par / tau_ei, with the electron-ion
+ * collision time of Braginskii and the correction alpha_par of the parallel resistivity for the
+ * ionization number Z.
+ *
+ * @param mom_em Moment-EM coupling object.
+ * @param rho_elc Mass density of the electrons.
+ * @return Rate of the friction on the electrons; that on the ions is rho_elc/rho_ion times it.
+ */
+double frictional_source_rate(const gkyl_moment_em_coupling *mom_em, double rho_elc);
+
+/**
+ * Forward Euler step of the friction between the electrons (species 0) and the ions (species 1) of
+ * a cell. The heat goes to the electrons.
+ *
+ * @param mom_em Moment-EM coupling object.
+ * @param dt Time step.
+ * @param f_elc_old Electron fluid variables at the start of the step.
+ * @param f_ion_old Ion fluid variables at the start of the step.
+ * @param f_elc_new On output, the electron fluid variables at the end of the step.
+ * @param f_ion_new On output, the ion fluid variables at the end of the step.
+ */
 void explicit_frictional_source_update_euler(
-  const gkyl_moment_em_coupling *mom_em, const double Z, const double T_elc, const double Lambda_ee,
-  double t_curr, const double dt, double *f_elc_old, double *f_ion_old, double *f_elc_new,
-  double *f_ion_new
+  const gkyl_moment_em_coupling *mom_em, const double dt, const double *f_elc_old,
+  const double *f_ion_old, double *f_elc_new, double *f_ion_new
 );
 
 /**

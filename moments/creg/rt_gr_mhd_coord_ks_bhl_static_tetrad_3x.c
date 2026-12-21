@@ -12,9 +12,9 @@
 // B^x, B^y, B^z, psi], momentum index down, field index up. Variant of
 // rt_gr_mhd_coord_ks_bhl_static_3x with the other Riemann solver; the test
 // rt_gr_mhd_coord_ks_bhl_tetrad_3x with a hole without spin (no GR Euler twin). Figures of merit
-// (56 steps): the 3648 excised cells are zero at the end; over the run the sum of the cell averages
-// of sqrt(gamma) D over the live cells changes by the factor 1.865; at the end the largest
-// |sqrt(gamma) B| is 3.31 (0.2 at the start) and the largest |sqrt(gamma) psi| 0.228. The problem
+// (29 steps): the 3648 excised cells are zero at the end; over the run the sum of the cell averages
+// of sqrt(gamma) D over the live cells changes by the factor 1.862; at the end the largest
+// |sqrt(gamma) B| is 3.41 (0.2 at the start) and the largest |sqrt(gamma) psi| 0.221. The problem
 // is mirror symmetric in y and in z: the state is so to within 2e-2 of the largest sqrt(gamma) D, a
 // difference that grows from round-off.
 

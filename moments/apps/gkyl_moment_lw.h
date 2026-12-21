@@ -69,6 +69,14 @@ void gkyl_register_mhd_rp_types(lua_State *L);
 void gkyl_register_sr_mhd_rp_types(lua_State *L);
 
 /**
+* Add Riemann problem type flags for the ten-moment equations (G0.TenMomentRP) into Lua
+* interpreter.
+*
+* @param L Lua state to use.
+ */
+void gkyl_register_ten_moment_rp_types(lua_State *L);
+
+/**
 * Add divergence correction type flags for MHD equations into Lua interpreter.
 *
 * @param L Lua state to use.

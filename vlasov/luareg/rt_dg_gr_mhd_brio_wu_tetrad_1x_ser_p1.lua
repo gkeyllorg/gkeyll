@@ -1,26 +1,22 @@
--- Relativistic Brio-Wu shock tube with the DG SR MHD solver (1x, polynomial order 1, characteristic
--- slope limiter and positivity limiter) on the mesh of its two-fluid counterpart
--- vlasov/creg/rt_dg_sr_5m_riem_mhd_limit_1x.c, whose solution tends to this one as q_i / m_i grows:
--- test 1 of Balsara (2001), an ideal gas of gas_gamma = 2 with B_x = 0.5, rho = 1, p = 1, B_y = 1
--- (left) and rho = 0.125, p = 0.1, B_y = -1 (right), at rest, discontinuity at x = 0.5, t = 0.4. A
--- fast rarefaction, a slow compound wave, a contact, a slow shock and a fast rarefaction. The HLLD
--- flux (Mignone, Ugliano & Bodo 2009) and the GLM correction with c_h set each step (damping alpha
--- = 0.4). The problem of vlasov/creg/rt_dg_sr_mhd_brio_wu_1x.c (512 cells) on 1024 cells;
--- finite-volume twin moments/creg/rt_sr_mhd_brio_wu.c (1024 cells).
+-- Relativistic Brio-Wu shock tube with the DG GR MHD solver on the Minkowski spacetime (1x,
+-- polynomial order 1, characteristic slope limiter and positivity limiter): test 1 of Balsara
+-- (2001), an ideal gas of gas_gamma = 2 with B_x = 0.5, rho = 1, p = 1, B_y = 1 (left) and rho =
+-- 0.125, p = 0.1, B_y = -1 (right), at rest, discontinuity at x = 0.5, t = 0.4. HLLD in the locally
+-- flat frame of each face (Mignone, Ugliano & Bodo 2009) and GLM cleaning with c_h set each step
+-- (damping alpha = 0.4). The state is sqrt(gamma) [D, S_x, S_y, S_z, tau, B^x, B^y, B^z, psi]. GR
+-- twin of rt_dg_sr_mhd_brio_wu_1x and DG twin of moments/creg/rt_gr_mhd_brio_wu_tetrad.c. Variant of
+-- rt_dg_gr_mhd_brio_wu_1x with the other Riemann solver.
 -- D. Balsara (2001), "Total variation diminishing scheme for relativistic magnetohydrodynamics",
 -- Astrophys. J. Suppl. 132, 83.
--- A. Mignone, M. Ugliano and G. Bodo (2009), "A five-wave Harten-Lax-van Leer Riemann solver for
+-- A. Mignone, M. Ugliano & G. Bodo (2009), "A five-wave Harten-Lax-van Leer Riemann solver for
 -- relativistic magnetohydrodynamics", Mon. Not. R. Astron. Soc. 393, 1141.
 --
--- Figures of merit (serendipity p1, 1024 cells, 1345 steps): L1 errors of the cell averages of D,
--- S_x, S_y, tau and B_y, over their mean magnitudes, against rt_sr_mhd_brio_wu.c at 8192 cells
--- averaged to 1024: 3.5e-3, 7.9e-3, 8.0e-3, 2.9e-3, 2.3e-3 (rt_sr_mhd_brio_wu.c at 1024 cells:
--- 3.4e-3, 5.2e-3, 1.1e-2, 2.6e-3, 2.3e-3). The largest D is 1.045 and the smallest S_y -2.639; B_x
--- stays 0.5 and psi 0. This Lua run matches the C twin (vlasov/creg/rt_dg_sr_mhd_riem_1x.c) to
--- round-off.
+-- Figures of merit (serendipity p1, 512 cells, 673 steps): every coefficient differs from that of
+-- rt_dg_sr_mhd_brio_wu_1x (673 steps) by less than 1e-13, round-off of the largest magnitudes of
+-- the components (1.5 for D, 3.7 for S_y); B_x stays 0.5 and psi 0.
 
 local Vlasov = G0.Vlasov
-local SrMHD = G0.Vlasov.Eq.SrMHD
+local GRMHD = G0.Vlasov.Eq.GRMHD
 
 -- Physical constants (using normalized code units, c = 1).
 gas_gamma = 2.0 -- Adiabatic index.
@@ -37,7 +33,7 @@ Bx = 0.5 -- Magnetic field (x-direction).
 glm_alpha = 0.4 -- Damping of the GLM correction potential.
 
 -- Simulation parameters.
-Nx = 1024 -- Cell count (x-direction).
+Nx = 512 -- Cell count (x-direction).
 Lx = 1.0 -- Domain size (x-direction).
 x0 = 0.5 -- Initial position of the discontinuity.
 poly_order = 1 -- Polynomial order.
@@ -54,10 +50,10 @@ dt_failure_tol = 1.0e-4 -- Minimum allowable fraction of initial time-step.
 num_failures_max = 20 -- Maximum allowable number of consecutive small time-steps.
 
 -- Fluid equations: GLM with c_h set each step (glmCh = 0).
-sr_mhd = SrMHD.new {
+mhd = GRMHD.new {
   eos = G0.SrEulerEOS.Ideal,
   gasGamma = gas_gamma,
-  rpType = G0.SrMHDRP.HLLD,
+  rpType = "hlld",
   divergenceConstraint = G0.DivB.GLM,
   glmAlpha = glm_alpha,
 }
@@ -80,6 +76,9 @@ vlasovApp = Vlasov.App.new {
   polyOrder = poly_order,
   timeStepper = time_stepper,
 
+  -- Geometry: Minkowski spacetime.
+  spacetime = Vlasov.Spacetime.new { metric = Vlasov.Spacetime.Minkowski.new { } },
+
   -- Decomposition for configuration space.
   decompCuts = { 1 }, -- Cuts in each coodinate direction (x-direction only).
 
@@ -92,7 +91,7 @@ vlasovApp = Vlasov.App.new {
 
   -- Fluid.
   mhd = Vlasov.FluidSpecies.new {
-    equation = sr_mhd,
+    equation = mhd,
     limitFluid = true, -- Characteristic slope limiter.
 
     -- Initial conditions function.
@@ -104,8 +103,10 @@ vlasovApp = Vlasov.App.new {
         rho, p, By = rhol, pl, Byl
       end
 
-      -- Conserved state [D, S, tau, B, psi] at rest, with psi = 0.
-      return SrMHD.consVars(sr_mhd, rho, p / rho, 0.0, 0.0, 0.0, Bx, By, 0.0, 0.0)
+      -- sqrt(gamma) [D, S_i, tau, B^i, psi] at rest in the flat metric (sqrt(gamma) = 1), with
+      -- psi = 0: tau = rho (h - 1) - p + B^2 / 2.
+      local tau = gas_gamma / (gas_gamma - 1.0) * p - p + 0.5 * (Bx * Bx + By * By)
+      return rho, 0.0, 0.0, 0.0, tau, Bx, By, 0.0, 0.0
     end,
 
     bcx = { lower = { type = G0.SpeciesBc.bcCopy }, upper = { type = G0.SpeciesBc.bcCopy } } -- Boundary conditions (x-direction).

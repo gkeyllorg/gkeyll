@@ -13,11 +13,11 @@
 // Periodic box sqrt(5) x sqrt(5)/2 (one wavelength along x and along y), 128 x 64 cells, one
 // period, HLLD fluxes, GLM cleaning (c_h set each step, no damping), cfl_frac 0.7.
 //
-// Figures of merit (177 steps): after one period the exact solution is the initial condition. The
+// Figures of merit (89 steps): after one period the exact solution is the initial condition. The
 // wave field of the cell averages (its component along (-sin(alpha), cos(alpha), 0) plus i B_z) has
-// the amplitude 0.99568 of the initial one and the phase error 5.9e-3 rad (lagging); the L2
-// difference of the wave field from the initial one is 2.2e-2 of its norm, and the lab-frame
-// density stays uniform to 7.9e-3. Lua twin: moments/luareg/rt_sr_mhd_cp_alfven_2d.lua.
+// the amplitude 0.99866 of the initial one and the phase error 7.9e-3 rad (lagging); the L2
+// difference of the wave field from the initial one is 2.4e-2 of its norm, and the lab-frame
+// density stays uniform to 1.5e-2. Lua twin: moments/luareg/rt_sr_mhd_cp_alfven_2d.lua.
 
 #include <math.h>
 #include <stdio.h>

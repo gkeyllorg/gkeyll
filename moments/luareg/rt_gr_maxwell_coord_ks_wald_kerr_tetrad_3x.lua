@@ -11,11 +11,11 @@
 -- those faces hold the exact field, and the others stay empty. The edges of the box hold the exact
 -- field (fixed function); to t = 10. The state is sqrt(gamma) (D, B, phi, psi). Variant of
 -- rt_gr_maxwell_coord_ks_wald_kerr_3x with the other Riemann solver; finite-volume twin of
--- vlasov/creg/rt_dg_gr_maxwell_coord_ks_wald_kerr_excision_tetrad_3x.c. Figures of merit (72
+-- vlasov/creg/rt_dg_gr_maxwell_coord_ks_wald_kerr_excision_tetrad_3x.c. Figures of merit (36
 -- steps): of the 4520 excised cells, the 1048 across the faces of the surface hold the exact field
 -- at the end, to round-off, and the others are zero; at t = 10 the L1 difference between the cell
 -- averages and those of the start, the exact state, over the L1 norm of the latter, is 2.2e-2,
--- 9.8e-3 (the three components of sqrt(gamma) D and those of sqrt(gamma) B).
+-- 8.0e-3 (the three components of sqrt(gamma) D and those of sqrt(gamma) B).
 
 local Moments = G0.Moments
 local GRMaxwell = G0.Moments.Eq.GRMaxwell

@@ -19,6 +19,7 @@
 #include <gkyl_range.h>
 #include <gkyl_sr_euler_kernels.h>
 #include <gkyl_sr_ultra_rel_euler_kernels.h>
+#include <gkyl_ten_moment_kernels.h>
 #include <gkyl_util.h>
 #include <gkyl_wave_geom.h>
 #include <gkyl_wv_euler.h>
@@ -30,11 +31,12 @@
 #include <gkyl_wv_sr_mhd_priv.h>
 #include <gkyl_wv_sr_ultra_rel_euler.h>
 #include <gkyl_wv_sr_ultra_rel_euler_priv.h>
+#include <gkyl_wv_ten_moment.h>
 
-// Largest number of equations of a system (MHD).
-#define DG_FLUID_LIMITER_MAX_NEQ 9
-// Largest number of coefficients of the state of a cell (9 equations, 8 basis functions in 3x).
-#define DG_FLUID_LIMITER_MAX_NCOMP 72
+// Largest number of equations of a system (ten-moment).
+#define DG_FLUID_LIMITER_MAX_NEQ 10
+// Largest number of coefficients of the state of a cell (10 equations, 8 basis functions in 3x).
+#define DG_FLUID_LIMITER_MAX_NCOMP 80
 // Largest number of nodes of a cell.
 #define DG_FLUID_LIMITER_MAX_NNODE 8
 // Largest number of points of the positivity limiter in a cell (in 3x, 8 nodes of the cell and 4 of
@@ -44,9 +46,12 @@
 // Systems of the limiters: the state in an orthonormal frame, where that of a general relativistic
 // gas is that of the special relativistic one. The eigensystem of the first three has one parameter
 // (the adiabatic index, or the thermal speed of isothermal Euler), that of SR Euler the equation of
-// state, and those of MHD the parameters of gkyl_mhd_inp (the divergence scheme, with the adiabatic
-// index or the equation of state). The components m with m % 4 = 0 are scalars, and the vectors
-// (one, or two for MHD) start at the components 1 + 4 v.
+// state, those of MHD the parameters of gkyl_mhd_inp (the divergence scheme, with the adiabatic
+// index or the equation of state), and that of the ten-moment system none. The vectors (one, or
+// two for MHD) start at the components 1 + 4 v, and the other components are scalars
+// (dg_fluid_limiter_is_scalar). The second moment of the ten-moment system is a tensor, which only
+// a frame of the coordinate axes at every node (no chart) maps as its six components: the system
+// takes them as scalars and has no chart.
 enum dg_fluid_limiter_system {
   DG_FLUID_LIMITER_EULER = 0, // [rho, M, E]
   DG_FLUID_LIMITER_ISO_EULER, // [rho, M]
@@ -55,6 +60,7 @@ enum dg_fluid_limiter_system {
   DG_FLUID_LIMITER_SR_EULER = DG_FLUID_LIMITER_NUM_PARAM, // [D, S, tau]
   DG_FLUID_LIMITER_MHD, // [rho, M, E, B, psi]
   DG_FLUID_LIMITER_SR_MHD, // [D, S, tau, B, psi]
+  DG_FLUID_LIMITER_TEN_MOMENT, // [rho, M, P_xx, P_xy, P_xz, P_yy, P_yz, P_zz]
   DG_FLUID_LIMITER_NUM_SYSTEM
 };
 
@@ -139,6 +145,9 @@ dg_fluid_limiter_is_mhd(enum dg_fluid_limiter_system system)
 GKYL_CU_DH static inline int
 dg_fluid_limiter_num_equations(enum dg_fluid_limiter_system system)
 {
+  if (system == DG_FLUID_LIMITER_TEN_MOMENT) {
+    return 10;
+  }
   if (dg_fluid_limiter_is_mhd(system)) {
     return 9;
   }
@@ -150,6 +159,14 @@ GKYL_CU_DH static inline int
 dg_fluid_limiter_num_vectors(enum dg_fluid_limiter_system system)
 {
   return dg_fluid_limiter_is_mhd(system) ? 2 : 1;
+}
+
+// Whether the component m of a system is a scalar: m % 4 = 0, and the second moment of the
+// ten-moment system (m >= 4).
+GKYL_CU_DH static inline bool
+dg_fluid_limiter_is_scalar(enum dg_fluid_limiter_system system, int m)
+{
+  return m % 4 == 0 || (system == DG_FLUID_LIMITER_TEN_MOMENT && m >= 4);
 }
 
 /**
@@ -164,6 +181,8 @@ dg_fluid_limiter_num_vectors(enum dg_fluid_limiter_system system)
  * condition tau + D > sqrt(D^2 + |S|^2), which every admissible state meets (Wu & Tang 2017) but
  * which does not ensure one with the magnetic field: the primitive recovery
  * (gkyl_sr_mhd_frame_prim) maps a state with D > 0 outside the admissible set to a nearby one.
+ * Ten-moment: the smallest eigenvalue of the pressure tensor P - M M^T/rho (concave: P - M M^T/rho
+ * is matrix-concave and the smallest eigenvalue concave and nondecreasing).
  *
  * @param system System.
  * @param q State.
@@ -183,6 +202,8 @@ dg_fluid_limiter_margin(enum dg_fluid_limiter_system system, const double *q)
     case DG_FLUID_LIMITER_MHD:
       return q[4] - 0.5 * (q[1] * q[1] + q[2] * q[2] + q[3] * q[3]) / q[0] -
              0.5 * (q[5] * q[5] + q[6] * q[6] + q[7] * q[7] + q[8] * q[8]);
+    case DG_FLUID_LIMITER_TEN_MOMENT:
+      return gkyl_ten_moment_frame_pressure_min_eig(q);
     default:
       return 1.0;
   }
@@ -213,7 +234,8 @@ dg_fluid_limiter_true_fac(enum dg_fluid_limiter_system system, int cdim)
  * Coefficients of the polynomial coef[0] t^2 + coef[1] t + coef[2] whose smallest positive root is
  * that of margin(q + t dq) = margin_min. Euler: rho(t) (margin(t) - margin_min). Relativistic gases
  * (with SR MHD): (e(t) - margin_min)^2 - m(t)^2 - |S(t)|^2. (Isothermal Euler has a constant margin;
- * the root of MHD is that of dg_fluid_limiter_mhd_root.)
+ * the roots of MHD and of the ten-moment system are those of dg_fluid_limiter_mhd_root and
+ * dg_fluid_limiter_ten_moment_root.)
  *
  * @param system System.
  * @param q State with margin > margin_min.
@@ -280,6 +302,41 @@ dg_fluid_limiter_mhd_root(const double *q, const double *dq, double margin_min)
   return t;
 }
 
+/**
+ * Lower bound of the root in (0, 1] of g(t) = margin(q + t dq) - margin_min for the ten-moment
+ * system, whose margin is concave but not the root of a polynomial of low degree: regula falsi
+ * between the chord root t_0 = g(0)/(g(0) - g(1)) and t = 1. With g concave, the secant between
+ * a point where g >= 0 and t = 1 (where g < 0) crosses zero at or below the root, so every
+ * iterate is a lower bound (safe as it is) and they increase to the root.
+ *
+ * @param q State with margin > margin_min and rho > 0.
+ * @param dq Direction, with rho + dq_rho > 0.
+ * @param margin Margin of q.
+ * @param margin_pt Margin of q + dq (< margin_min).
+ * @param margin_min Floor of the margin.
+ * @return The lower bound of the root.
+ */
+GKYL_CU_DH static inline double
+dg_fluid_limiter_ten_moment_root(
+  const double *q, const double *dq, double margin, double margin_pt, double margin_min
+)
+{
+  double g1 = margin_pt - margin_min;
+  double t = (margin - margin_min) / (margin - margin_pt);
+  for (int it = 0; it < 3; ++it) {
+    double qt[10];
+    for (int m = 0; m < 10; ++m) {
+      qt[m] = q[m] + t * dq[m];
+    }
+    double g = gkyl_ten_moment_frame_pressure_min_eig(qt) - margin_min;
+    if (!(g > 0.0)) {
+      break;
+    }
+    t += (1.0 - t) * g / (g - g1);
+  }
+  return t;
+}
+
 // Geometry of a cell between the evolved state [s, S_i] (s a scalar density) and the physical state
 // [s/J, S_i e_a^i/J] at its nodes, with J the Jacobian of the records, e_a the legs of the frame of
 // the node and e^a their reciprocals: an array of num_nodes values per entry and node, and the
@@ -288,6 +345,9 @@ dg_fluid_limiter_mhd_root(const double *q, const double *dq, double margin_min)
 // state of this constant physical state, the others being the cell averages, are the products of
 // the averages with the arrays const_scalar and const_vector of num_nodes values per entry (those
 // of k = 0 are not used). They are zero where J and the frame do not change in the cell.
+// A contravariant vector B^i (the field of general relativistic MHD) has its own block, with the
+// roles of the legs and of their reciprocals exchanged: [B^i e^a_i/J] at the nodes, and the
+// change J e_a^i; without one the block is that of the covariant vectors.
 struct dg_fluid_limiter_geom {
   const double *rjac; // 1/J.
   const double *leg; // e_a^i/J, entry 3 a + i.
@@ -297,6 +357,12 @@ struct dg_fluid_limiter_geom {
   const double *avg_mat; // Reciprocal triple of the sums of coleg, entry 3 a + i.
   const double *const_scalar; // Coefficients of a scalar over its average.
   const double *const_vector; // Coefficients of S_i for an average of S_j, entry 3 i + j.
+  // The second vector (B, at the components 5): those of the block of the covariant vectors, or of
+  // the contravariant one (leg_b = e^a_i/J, coleg_b = J e_a^i).
+  const double *leg_b;
+  const double *coleg_b;
+  const double *avg_mat_b;
+  const double *const_vector_b;
 };
 
 struct gkyl_dg_fluid_limiter {
@@ -305,9 +371,13 @@ struct gkyl_dg_fluid_limiter {
   struct sr_euler_eos eos; // Equation of state (relativistic gas with a rest-mass density).
   double param; // Parameter of the other systems.
   gkyl_mhd_inp mhd; // Parameters of the MHD systems (divergence scheme, adiabatic index or eos).
+  gkyl_ten_moment_inp ten_moment; // Parameters of the ten-moment system (none the limiter reads).
   int cdim; // Configuration-space dimensions.
   int num_equations; // Equations of the system.
   int num_nodes; // Interior Gauss-Legendre nodes of a cell (2^cdim).
+  // Whether the second vector is contravariant (general relativistic MHD: B^i), with its own block
+  // of the geometry.
+  bool contra_b;
   double limiter_fac; // Factor of the differences of the neighboring cell averages.
   // Positivity limiter.
   double positivity_eps; // Floor relative to the values of the constant physical state.
@@ -429,9 +499,24 @@ DG_FLUID_LIMITER_MHD_DIR(fluid_vars_sr_mhd_limitery_2x_ser_p1)
 DG_FLUID_LIMITER_MHD_DIR(fluid_vars_sr_mhd_limiterx_3x_ser_p1)
 DG_FLUID_LIMITER_MHD_DIR(fluid_vars_sr_mhd_limitery_3x_ser_p1)
 DG_FLUID_LIMITER_MHD_DIR(fluid_vars_sr_mhd_limiterz_3x_ser_p1)
+#define DG_FLUID_LIMITER_TEN_MOMENT_DIR(kern)                                     \
+  GKYL_CU_DH static void dg_##kern(                                               \
+    double limiter_fac, const struct gkyl_dg_fluid_limiter *up,                   \
+    const struct gkyl_wave_cell_geom *geom, double *q_l, double *q_c, double *q_r \
+  )                                                                               \
+  {                                                                               \
+    kern(limiter_fac, &up->ten_moment, geom, q_l, q_c, q_r);                      \
+  }
+DG_FLUID_LIMITER_TEN_MOMENT_DIR(fluid_vars_ten_moment_limiterx_1x_ser_p1)
+DG_FLUID_LIMITER_TEN_MOMENT_DIR(fluid_vars_ten_moment_limiterx_2x_ser_p1)
+DG_FLUID_LIMITER_TEN_MOMENT_DIR(fluid_vars_ten_moment_limitery_2x_ser_p1)
+DG_FLUID_LIMITER_TEN_MOMENT_DIR(fluid_vars_ten_moment_limiterx_3x_ser_p1)
+DG_FLUID_LIMITER_TEN_MOMENT_DIR(fluid_vars_ten_moment_limitery_3x_ser_p1)
+DG_FLUID_LIMITER_TEN_MOMENT_DIR(fluid_vars_ten_moment_limiterz_3x_ser_p1)
 #undef DG_FLUID_LIMITER_PARAM_DIR
 #undef DG_FLUID_LIMITER_EOS_DIR
 #undef DG_FLUID_LIMITER_MHD_DIR
+#undef DG_FLUID_LIMITER_TEN_MOMENT_DIR
 
 // Characteristic limiter by system, cdim and direction.
 GKYL_CU_D static const dg_fluid_limiter_dir_t
@@ -468,6 +553,13 @@ GKYL_CU_D static const dg_fluid_limiter_dir_t dg_fluid_limiter_mhd_kernels[2][3]
    {dg_fluid_vars_sr_mhd_limiterx_3x_ser_p1, dg_fluid_vars_sr_mhd_limitery_3x_ser_p1,
     dg_fluid_vars_sr_mhd_limiterz_3x_ser_p1}}
 };
+// Characteristic limiter of the ten-moment system by cdim and direction.
+GKYL_CU_D static const dg_fluid_limiter_dir_t dg_fluid_limiter_ten_moment_kernels[3][3] = {
+  {dg_fluid_vars_ten_moment_limiterx_1x_ser_p1, NULL, NULL},
+  {dg_fluid_vars_ten_moment_limiterx_2x_ser_p1, dg_fluid_vars_ten_moment_limitery_2x_ser_p1, NULL},
+  {dg_fluid_vars_ten_moment_limiterx_3x_ser_p1, dg_fluid_vars_ten_moment_limitery_3x_ser_p1,
+   dg_fluid_vars_ten_moment_limiterz_3x_ser_p1}
+};
 
 // System of an equation type.
 static inline enum dg_fluid_limiter_system
@@ -484,23 +576,27 @@ dg_fluid_limiter_system_of(enum gkyl_eqn_type eqn_type)
     case GKYL_EQN_MHD:
       return DG_FLUID_LIMITER_MHD;
     case GKYL_EQN_SR_MHD:
+    case GKYL_EQN_GR_MHD:
       return DG_FLUID_LIMITER_SR_MHD;
+    case GKYL_EQN_TEN_MOMENT:
+      return DG_FLUID_LIMITER_TEN_MOMENT;
     default:
       assert(eqn_type == GKYL_EQN_SR_EULER || eqn_type == GKYL_EQN_GR_EULER);
       return DG_FLUID_LIMITER_SR_EULER;
   }
 }
 
-// Number of values of the geometry of a cell with num_nodes nodes.
+// Number of values of the geometry of a cell with num_nodes nodes, with or without the block of a
+// contravariant vector.
 GKYL_CU_DH static inline int
-dg_fluid_limiter_geom_num(int num_nodes)
+dg_fluid_limiter_geom_num(int num_nodes, bool contra_b)
 {
-  return 30 * num_nodes + 10;
+  return 30 * num_nodes + 10 + (contra_b ? 27 * num_nodes + 9 : 0);
 }
 
 // Geometry of a cell from its array of values.
 GKYL_CU_DH static inline struct dg_fluid_limiter_geom
-dg_fluid_limiter_geom_at(int num_nodes, const double *vals)
+dg_fluid_limiter_geom_at(int num_nodes, bool contra_b, const double *vals)
 {
   struct dg_fluid_limiter_geom geom = {
     .rjac = vals,
@@ -512,6 +608,18 @@ dg_fluid_limiter_geom_at(int num_nodes, const double *vals)
     .const_scalar = vals + 20 * num_nodes + 10,
     .const_vector = vals + 21 * num_nodes + 10,
   };
+  if (contra_b) {
+    const double *b = vals + 30 * num_nodes + 10;
+    geom.leg_b = b;
+    geom.coleg_b = b + 9 * num_nodes;
+    geom.avg_mat_b = b + 18 * num_nodes;
+    geom.const_vector_b = b + 18 * num_nodes + 9;
+  } else {
+    geom.leg_b = geom.leg;
+    geom.coleg_b = geom.coleg;
+    geom.avg_mat_b = geom.avg_mat;
+    geom.const_vector_b = geom.const_vector;
+  }
   return geom;
 }
 
@@ -519,7 +627,7 @@ dg_fluid_limiter_geom_at(int num_nodes, const double *vals)
  * Physical state of a cell: its cell average is the constant physical state whose evolved state has
  * the cell average of the cell, and its other coefficients are those of the expansion that takes
  * the values of the physical state at the nodes. Of the equations, the vectors start at 1 + 4 v (the
- * momentum, and the magnetic field of MHD) and the others are scalars.
+ * momentum, and the magnetic field of MHD) and the others are scalars (dg_fluid_limiter_is_scalar).
  *
  * @param up Updater.
  * @param loc Linear index of the cell in the range of the records.
@@ -532,20 +640,26 @@ dg_fluid_limiter_phys_cell(
 )
 {
   int nn = up->num_nodes;
-  struct dg_fluid_limiter_geom geom =
-    dg_fluid_limiter_geom_at(nn, (const double *)gkyl_array_cfetch(up->geom, up->stride * loc));
-  for (int m = 0; m < up->num_equations; m += 4) {
-    up->phys_scalar(geom.rjac, geom.avg_fac[0], &fluid[m * nn], &phys[m * nn]);
+  struct dg_fluid_limiter_geom geom = dg_fluid_limiter_geom_at(
+    nn, up->contra_b, (const double *)gkyl_array_cfetch(up->geom, up->stride * loc)
+  );
+  for (int m = 0; m < up->num_equations; ++m) {
+    if (dg_fluid_limiter_is_scalar(up->system, m)) {
+      up->phys_scalar(geom.rjac, geom.avg_fac[0], &fluid[m * nn], &phys[m * nn]);
+    }
   }
   for (int v = 0; v < dg_fluid_limiter_num_vectors(up->system); ++v) {
-    up->phys_vector(geom.leg, geom.avg_mat, &fluid[(1 + 4 * v) * nn], &phys[(1 + 4 * v) * nn]);
+    up->phys_vector(
+      v == 0 ? geom.leg : geom.leg_b, v == 0 ? geom.avg_mat : geom.avg_mat_b,
+      &fluid[(1 + 4 * v) * nn], &phys[(1 + 4 * v) * nn]
+    );
   }
 }
 
 // Cell averages that stand in for an excised neighbor of a live cell in direction dir that holds
 // no state (phys_nb, its other coefficients zero): where the surface of the excised cells is a
-// wall, the averages of
-// the cell (phys_c) with the momentum reversed along the normal of the direction; otherwise their
+// wall, the averages of the cell (phys_c) with its vectors (the momentum and, for MHD, the field:
+// the wall is perfectly conducting) reversed along the normal of the direction; otherwise their
 // extrapolation through the cell from its neighbor on the other side (phys_other; 0 when that one
 // is excised too: the averages of the cell).
 GKYL_CU_DH static inline void
@@ -564,12 +678,15 @@ dg_fluid_limiter_excised_neighbor(
   }
   if (up->excision_is_wall) {
     const double *norm = frame->norm[dir];
-    double mom_n = 0.0;
-    for (int i = 0; i < 3; ++i) {
-      mom_n += phys_c[(1 + i) * nn] * norm[i];
-    }
-    for (int i = 0; i < 3; ++i) {
-      phys_nb[(1 + i) * nn] = phys_c[(1 + i) * nn] - 2.0 * mom_n * norm[i];
+    for (int v = 0; v < dg_fluid_limiter_num_vectors(up->system); ++v) {
+      const double *vec_c = &phys_c[(1 + 4 * v) * nn];
+      double *vec_nb = &phys_nb[(1 + 4 * v) * nn], vec_n = 0.0;
+      for (int i = 0; i < 3; ++i) {
+        vec_n += vec_c[i * nn] * norm[i];
+      }
+      for (int i = 0; i < 3; ++i) {
+        vec_nb[i * nn] = vec_c[i * nn] - 2.0 * vec_n * norm[i];
+      }
     }
   }
 }
@@ -599,8 +716,9 @@ dg_fluid_limiter_slope_cell(
   }
   int nn = up->num_nodes, ncomp = up->num_equations * nn, idx_nb[GKYL_MAX_DIM];
   long loc = gkyl_range_idx(range, idx);
-  struct dg_fluid_limiter_geom geom =
-    dg_fluid_limiter_geom_at(nn, (const double *)gkyl_array_cfetch(up->geom, up->stride * loc));
+  struct dg_fluid_limiter_geom geom = dg_fluid_limiter_geom_at(
+    nn, up->contra_b, (const double *)gkyl_array_cfetch(up->geom, up->stride * loc)
+  );
   const struct gkyl_wave_cell_geom *frame =
     (const struct gkyl_wave_cell_geom *)gkyl_array_cfetch(up->frame, up->stride * loc);
 
@@ -646,33 +764,40 @@ dg_fluid_limiter_slope_cell(
   }
 
   double *fluid_c = (double *)gkyl_array_fetch(fluid, loc);
-  for (int m = 0; m < up->num_equations; m += 4) {
-    up->change_scalar(geom.jac, geom.avg_fac[0], &dphys[m * nn], &fluid_c[m * nn]);
+  for (int m = 0; m < up->num_equations; ++m) {
+    if (dg_fluid_limiter_is_scalar(up->system, m)) {
+      up->change_scalar(geom.jac, geom.avg_fac[0], &dphys[m * nn], &fluid_c[m * nn]);
+    }
   }
   for (int v = 0; v < dg_fluid_limiter_num_vectors(up->system); ++v) {
     up->change_vector(
-      geom.coleg, geom.avg_mat, &dphys[(1 + 4 * v) * nn], &fluid_c[(1 + 4 * v) * nn]
+      v == 0 ? geom.coleg : geom.coleg_b, v == 0 ? geom.avg_mat : geom.avg_mat_b,
+      &dphys[(1 + 4 * v) * nn], &fluid_c[(1 + 4 * v) * nn]
     );
   }
 }
 
 // State q of a system in the frame of a point from the evolved state there, whose component m is
 // val[m * val_inc]: the scalars times fac, and the components of each vector along the legs of the
-// frame, the component i of leg a being leg[a][i * leg_inc].
+// frame, the component i of leg a being leg[a][i * leg_inc] for the first vector and
+// leg_b[a][i * leg_inc] for the second.
 GKYL_CU_DH static inline void
 dg_fluid_limiter_point_state(
-  enum dg_fluid_limiter_system system, double fac, const double *const *leg, int leg_inc,
-  const double *val, int val_inc, double *q
+  enum dg_fluid_limiter_system system, double fac, const double *const *leg,
+  const double *const *leg_b, int leg_inc, const double *val, int val_inc, double *q
 )
 {
-  for (int m = 0; m < dg_fluid_limiter_num_equations(system); m += 4) {
-    q[m] = fac * val[m * val_inc];
+  for (int m = 0; m < dg_fluid_limiter_num_equations(system); ++m) {
+    if (dg_fluid_limiter_is_scalar(system, m)) {
+      q[m] = fac * val[m * val_inc];
+    }
   }
   for (int v = 0; v < dg_fluid_limiter_num_vectors(system); ++v) {
     const double *vec = &val[(1 + 4 * v) * val_inc];
+    const double *const *lg = v == 0 ? leg : leg_b;
     for (int a = 0; a < 3; ++a) {
-      q[1 + 4 * v + a] = leg[a][0] * vec[0] + leg[a][leg_inc] * vec[val_inc] +
-                         leg[a][2 * leg_inc] * vec[2 * val_inc];
+      q[1 + 4 * v + a] =
+        lg[a][0] * vec[0] + lg[a][leg_inc] * vec[val_inc] + lg[a][2 * leg_inc] * vec[2 * val_inc];
     }
   }
 }
@@ -693,17 +818,20 @@ dg_fluid_limiter_const_state(
 )
 {
   int nn = num_nodes;
-  for (int m = 0; m < dg_fluid_limiter_num_equations(system); m += 4) {
-    fluid_const[m * nn] = fluid[m * nn];
-    for (int k = 1; k < nn; ++k) {
-      fluid_const[m * nn + k] = geom->const_scalar[k] * fluid[m * nn];
+  for (int m = 0; m < dg_fluid_limiter_num_equations(system); ++m) {
+    if (dg_fluid_limiter_is_scalar(system, m)) {
+      fluid_const[m * nn] = fluid[m * nn];
+      for (int k = 1; k < nn; ++k) {
+        fluid_const[m * nn + k] = geom->const_scalar[k] * fluid[m * nn];
+      }
     }
   }
   for (int v = 0; v < dg_fluid_limiter_num_vectors(system); ++v) {
     const double *vec = &fluid[(1 + 4 * v) * nn];
     double *vec_const = &fluid_const[(1 + 4 * v) * nn];
+    const double *const_vector = v == 0 ? geom->const_vector : geom->const_vector_b;
     for (int i = 0; i < 3; ++i) {
-      const double *mat = &geom->const_vector[3 * i * nn];
+      const double *mat = &const_vector[3 * i * nn];
       vec_const[i * nn] = vec[i * nn];
       for (int k = 1; k < nn; ++k) {
         vec_const[i * nn + k] =
@@ -744,7 +872,8 @@ dg_fluid_limiter_point_states(
   }
   for (int n = 0; n < nn; ++n) {
     const double *leg[3] = {&geom->leg[n], &geom->leg[3 * nn + n], &geom->leg[6 * nn + n]};
-    dg_fluid_limiter_point_state(system, geom->rjac[n], leg, nn, &vals[n], np, q[num]);
+    const double *leg_b[3] = {&geom->leg_b[n], &geom->leg_b[3 * nn + n], &geom->leg_b[6 * nn + n]};
+    dg_fluid_limiter_point_state(system, geom->rjac[n], leg, leg_b, nn, &vals[n], np, q[num]);
     num += 1;
   }
   for (int d = 0; d < up->num_face_dirs; ++d) {
@@ -762,7 +891,16 @@ dg_fluid_limiter_point_states(
       for (int n = 0; n < ns; ++n) {
         if (!is_axis && frame[n].lenr > 0.0) {
           const double *leg[3] = {frame[n].norm, frame[n].tau1, frame[n].tau2};
-          dg_fluid_limiter_point_state(system, 1.0, leg, 1, &face_vals[n], np, q[num]);
+          // A contravariant vector takes the reciprocal triple of the legs.
+          double co[3][3];
+          const double *leg_b[3] = {leg[0], leg[1], leg[2]};
+          if (up->contra_b) {
+            gkyl_gr_metric_point_recip_triple(leg[0], leg[1], leg[2], co[0], co[1], co[2]);
+            leg_b[0] = co[0];
+            leg_b[1] = co[1];
+            leg_b[2] = co[2];
+          }
+          dg_fluid_limiter_point_state(system, 1.0, leg, leg_b, 1, &face_vals[n], np, q[num]);
           num += 1;
         }
       }
@@ -806,6 +944,8 @@ dg_fluid_limiter_theta(
   }
   if (system == DG_FLUID_LIMITER_MHD) {
     root = dg_fluid_limiter_mhd_root(q_const, dq, margin_min);
+  } else if (system == DG_FLUID_LIMITER_TEN_MOMENT) {
+    root = dg_fluid_limiter_ten_moment_root(q_const, dq, margin, margin_pt, margin_min);
   } else {
     double coef[3];
     dg_fluid_limiter_margin_poly(system, q_const, dq, margin, margin_min, coef);
@@ -851,14 +991,16 @@ dg_fluid_limiter_positivity_cell(
   bool has_density = system != DG_FLUID_LIMITER_ULTRA_REL;
   long loc = gkyl_range_idx(range, idx);
   double *fluid_c = (double *)gkyl_array_fetch(fluid, loc);
-  struct dg_fluid_limiter_geom geom =
-    dg_fluid_limiter_geom_at(nn, (const double *)gkyl_array_cfetch(up->geom, up->stride * loc));
+  struct dg_fluid_limiter_geom geom = dg_fluid_limiter_geom_at(
+    nn, up->contra_b, (const double *)gkyl_array_cfetch(up->geom, up->stride * loc)
+  );
 
   // The constant physical state: avg_fac and avg_mat, reciprocals of sums over the 2^cdim nodes,
   // give 2^(-cdim/2) times it (MHD: the state itself, with its field and psi over sqrt(mu_0)).
   double phys[DG_FLUID_LIMITER_MAX_NEQ];
   const double *avg_mat[3] = {&geom.avg_mat[0], &geom.avg_mat[3], &geom.avg_mat[6]};
-  dg_fluid_limiter_point_state(system, geom.avg_fac[0], avg_mat, 1, fluid_c, nn, phys);
+  const double *avg_mat_b[3] = {&geom.avg_mat_b[0], &geom.avg_mat_b[3], &geom.avg_mat_b[6]};
+  dg_fluid_limiter_point_state(system, geom.avg_fac[0], avg_mat, avg_mat_b, 1, fluid_c, nn, phys);
   double phys_fac = dg_fluid_limiter_true_fac(system, cdim);
   if (phys_fac != 1.0) {
     for (int m = 0; m < neq; ++m) {
@@ -949,6 +1091,9 @@ DG_FLUID_LIMITER_POSITIVITY(mhd, DG_FLUID_LIMITER_MHD, 3)
 DG_FLUID_LIMITER_POSITIVITY(sr_mhd, DG_FLUID_LIMITER_SR_MHD, 1)
 DG_FLUID_LIMITER_POSITIVITY(sr_mhd, DG_FLUID_LIMITER_SR_MHD, 2)
 DG_FLUID_LIMITER_POSITIVITY(sr_mhd, DG_FLUID_LIMITER_SR_MHD, 3)
+DG_FLUID_LIMITER_POSITIVITY(ten_moment, DG_FLUID_LIMITER_TEN_MOMENT, 1)
+DG_FLUID_LIMITER_POSITIVITY(ten_moment, DG_FLUID_LIMITER_TEN_MOMENT, 2)
+DG_FLUID_LIMITER_POSITIVITY(ten_moment, DG_FLUID_LIMITER_TEN_MOMENT, 3)
 #undef DG_FLUID_LIMITER_POSITIVITY
 
 // By system and cdim.
@@ -965,7 +1110,9 @@ GKYL_CU_D static const dg_fluid_limiter_positivity_t
     {dg_fluid_limiter_positivity_mhd_1x, dg_fluid_limiter_positivity_mhd_2x,
      dg_fluid_limiter_positivity_mhd_3x},
     {dg_fluid_limiter_positivity_sr_mhd_1x, dg_fluid_limiter_positivity_sr_mhd_2x,
-     dg_fluid_limiter_positivity_sr_mhd_3x}
+     dg_fluid_limiter_positivity_sr_mhd_3x},
+    {dg_fluid_limiter_positivity_ten_moment_1x, dg_fluid_limiter_positivity_ten_moment_2x,
+     dg_fluid_limiter_positivity_ten_moment_3x}
 };
 
 // Set the kernels of the updater, from its system and its points.
@@ -984,6 +1131,8 @@ dg_fluid_limiter_set_kernels(struct gkyl_dg_fluid_limiter *up)
     if (dg_fluid_limiter_is_mhd(up->system)) {
       int kind = up->system == DG_FLUID_LIMITER_SR_MHD;
       up->limit[d] = dg_fluid_limiter_mhd_kernels[kind][up->cdim - 1][d];
+    } else if (up->system == DG_FLUID_LIMITER_TEN_MOMENT) {
+      up->limit[d] = dg_fluid_limiter_ten_moment_kernels[up->cdim - 1][d];
     } else {
       up->limit[d] = is_eos ? dg_fluid_limiter_eos_kernels[up->cdim - 1][d] :
                               dg_fluid_limiter_param_kernels[up->system][up->cdim - 1][d];
@@ -1016,14 +1165,14 @@ dg_fluid_limiter_host_copy(const struct gkyl_array *arr)
 // element n num_nodes + k.
 static inline void
 dg_fluid_limiter_geom_set(
-  int num_nodes, const double *basis_at_nodes, const struct gkyl_gr_node_metric *metric,
-  const struct gkyl_dg_map_vol *map, double *vals
+  int num_nodes, bool contra_b, const double *basis_at_nodes,
+  const struct gkyl_gr_node_metric *metric, const struct gkyl_dg_map_vol *map, double *vals
 )
 {
   const double ex[3] = {1.0, 0.0, 0.0}, ey[3] = {0.0, 1.0, 0.0}, ez[3] = {0.0, 0.0, 1.0};
   const int comp[3][3] = {{0, 1, 2}, {1, 3, 4}, {2, 4, 5}};
-  struct dg_fluid_limiter_geom geom = dg_fluid_limiter_geom_at(num_nodes, vals);
-  double jac_sum = 0.0, coleg_sum[3][3] = {{0.0}}, coleg[3][3];
+  struct dg_fluid_limiter_geom geom = dg_fluid_limiter_geom_at(num_nodes, contra_b, vals);
+  double jac_sum = 0.0, coleg_sum[3][3] = {{0.0}}, coleg[3][3], coleg_b_sum[3][3] = {{0.0}};
   double *rjac = (double *)geom.rjac, *jac = (double *)geom.jac;
   for (int n = 0; n < num_nodes; ++n) {
     struct gkyl_gr_metric_point mp = {.lapse = metric[n].lapse};
@@ -1046,6 +1195,11 @@ dg_fluid_limiter_geom_set(
         ((double *)geom.leg)[(3 * a + i) * num_nodes + n] = rjac[n] * leg[a][i];
         ((double *)geom.coleg)[(3 * a + i) * num_nodes + n] = jac[n] * coleg[a][i];
         coleg_sum[a][i] += jac[n] * coleg[a][i];
+        if (contra_b) {
+          ((double *)geom.leg_b)[(3 * a + i) * num_nodes + n] = rjac[n] * coleg[a][i];
+          ((double *)geom.coleg_b)[(3 * a + i) * num_nodes + n] = jac[n] * leg[a][i];
+          coleg_b_sum[a][i] += jac[n] * leg[a][i];
+        }
       }
     }
   }
@@ -1054,16 +1208,25 @@ dg_fluid_limiter_geom_set(
   gkyl_gr_metric_point_recip_triple(
     coleg_sum[0], coleg_sum[1], coleg_sum[2], &avg_mat[0], &avg_mat[3], &avg_mat[6]
   );
+  double *avg_mat_b = (double *)geom.avg_mat_b;
+  if (contra_b) {
+    gkyl_gr_metric_point_recip_triple(
+      coleg_b_sum[0], coleg_b_sum[1], coleg_b_sum[2], &avg_mat_b[0], &avg_mat_b[3], &avg_mat_b[6]
+    );
+  }
 
   // The weights of the 2 Gauss-Legendre nodes per direction are 1.
   for (int k = 0; k < num_nodes; ++k) {
-    double jac_k = 0.0, coleg_k[3][3] = {{0.0}};
+    double jac_k = 0.0, coleg_k[3][3] = {{0.0}}, coleg_b_k[3][3] = {{0.0}};
     for (int n = 0; n < num_nodes; ++n) {
       double phi = basis_at_nodes[n * num_nodes + k];
       jac_k += phi * jac[n];
       for (int a = 0; a < 3; ++a) {
         for (int i = 0; i < 3; ++i) {
           coleg_k[a][i] += phi * geom.coleg[(3 * a + i) * num_nodes + n];
+          if (contra_b) {
+            coleg_b_k[a][i] += phi * geom.coleg_b[(3 * a + i) * num_nodes + n];
+          }
         }
       }
     }
@@ -1073,6 +1236,11 @@ dg_fluid_limiter_geom_set(
         ((double *)geom.const_vector)[(3 * i + j) * num_nodes + k] =
           coleg_k[0][i] * avg_mat[j] + coleg_k[1][i] * avg_mat[3 + j] +
           coleg_k[2][i] * avg_mat[6 + j];
+        if (contra_b) {
+          ((double *)geom.const_vector_b)[(3 * i + j) * num_nodes + k] =
+            coleg_b_k[0][i] * avg_mat_b[j] + coleg_b_k[1][i] * avg_mat_b[3 + j] +
+            coleg_b_k[2][i] * avg_mat_b[6 + j];
+        }
       }
     }
   }
@@ -1133,10 +1301,11 @@ dg_fluid_limiter_set_geom(
   struct gkyl_array *vol = dg_fluid_limiter_host_copy(records->vol);
   struct gkyl_array *vol_map = dg_fluid_limiter_host_copy(records->vol_map);
   long num_elem = vol->size;
-  up->geom = gkyl_array_new(GKYL_DOUBLE, dg_fluid_limiter_geom_num(nn), num_elem);
+  up->geom = gkyl_array_new(GKYL_DOUBLE, dg_fluid_limiter_geom_num(nn, up->contra_b), num_elem);
   for (long loc = 0; loc < num_elem; ++loc) {
     dg_fluid_limiter_geom_set(
-      nn, basis_at_nodes, (const struct gkyl_gr_node_metric *)gkyl_array_cfetch(vol, loc),
+      nn, up->contra_b, basis_at_nodes,
+      (const struct gkyl_gr_node_metric *)gkyl_array_cfetch(vol, loc),
       (const struct gkyl_dg_map_vol *)gkyl_array_cfetch(vol_map, records->map_stride * loc),
       (double *)gkyl_array_fetch(up->geom, loc)
     );
@@ -1187,7 +1356,8 @@ dg_fluid_limiter_set(struct gkyl_dg_fluid_limiter *up, const struct gkyl_dg_flui
 
   up->wv_eqn = gkyl_wv_eqn_acquire(eqn);
   up->system = dg_fluid_limiter_system_of(eqn->type);
-  // The general relativistic object starts with the flat object, with its equation of state.
+  up->contra_b = eqn->type == GKYL_EQN_GR_MHD;
+  // The general relativistic objects start with the flat object, with its equation of state.
   memset(&up->eos, 0, sizeof(up->eos));
   if (up->system == DG_FLUID_LIMITER_SR_EULER) {
     up->eos = container_of(eqn, struct wv_sr_euler, eqn)->eos;
@@ -1204,6 +1374,10 @@ dg_fluid_limiter_set(struct gkyl_dg_fluid_limiter *up, const struct gkyl_dg_flui
       up->mhd.eos = container_of(eqn, struct wv_sr_mhd, eqn)->eos;
     }
   }
+  memset(&up->ten_moment, 0, sizeof(up->ten_moment));
+  if (up->system == DG_FLUID_LIMITER_TEN_MOMENT) {
+    up->ten_moment.rp_type = gkyl_wv_ten_moment_rp_type(eqn);
+  }
   up->cdim = inp->cbasis->ndim;
   up->num_equations = eqn->num_equations;
   up->num_nodes = records->num_vol_nodes;
@@ -1219,6 +1393,9 @@ dg_fluid_limiter_set(struct gkyl_dg_fluid_limiter *up, const struct gkyl_dg_flui
   // The states of the face points carry the Jacobian (dg_fluid_limiter_point_states), which the
   // margin of MHD does not take as a factor.
   assert(!(is_chart && up->system == DG_FLUID_LIMITER_MHD));
+  // The second moment of the ten-moment system is a tensor that the frames of a chart (or of
+  // mapc2p) rotate: the system has its components as scalars, along the coordinate axes.
+  assert(!(up->system == DG_FLUID_LIMITER_TEN_MOMENT && (is_chart || records->is_mapped)));
   up->num_points = up->num_nodes + 2 * up->num_face_dirs * records->num_surf_nodes;
   assert(up->num_points <= DG_FLUID_LIMITER_MAX_NPOINT);
   up->face = gkyl_array_acquire(records->face);

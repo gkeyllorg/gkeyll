@@ -9,8 +9,8 @@
 // Comput. Phys. 161, 605.
 //
 // Figures of merit (serendipity p1, 128 x 128 cells, 527 steps): density 0.474 to 10.125, pressure
-// 0.037 to 1.894, largest |B| 2.255 and |u| 1.145 (rt_mhd_rotor.c at 128 x 128 cells: 0.500 to
-// 11.357, 0.031 to 1.879, 2.275 and 1.182). The mass changes by -9.3e-8 of its initial value (the
+// 0.037 to 1.894, largest |B| 2.255 and |u| 1.145 (rt_mhd_rotor.c at 128 x 128 cells: 0.586 to
+// 11.044, 0.035 to 1.939, 2.243 and 1.225). The mass changes by -9.3e-8 of its initial value (the
 // fluxes through the copy boundaries) and the energy by -4.5e-5. The mean |div B| dx/|B|, with
 // central differences of the cell averages, is 1.2e-3 (rt_mhd_rotor.c: 2.1e-3), and |psi| stays
 // below 0.050.

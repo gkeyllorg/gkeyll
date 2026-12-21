@@ -12,11 +12,11 @@
 -- sqrt(gamma) [D, S_x, S_y, S_z, tau, B^x, B^y, B^z, psi], momentum index down, field index up.
 -- Variant of rt_gr_mhd_coord_ks_bhl_tetrad_3x with the other Riemann solver; GR MHD twin of
 -- rt_gr_euler_coord_ks_bhl_3x, from which it differs by the field, the mesh (48^3 cells for 64^3)
--- and cfl_frac (0.7 for 0.9, see gkyl_wv_mhd.h). Figures of merit (60 steps): the 1944 excised
+-- and cfl_frac (0.7 for 0.9, see gkyl_wv_mhd.h). Figures of merit (30 steps): the 1944 excised
 -- cells are zero at the end; over the run the sum of the cell averages of sqrt(gamma) D over the
--- live cells changes by the factor 1.953 (rt_gr_euler_coord_ks_bhl_3x: 1.934 on 64^3 cells); at the
--- end the largest |sqrt(gamma) B| is 5.46 (0.2 at the start) and the largest |sqrt(gamma) psi|
--- 0.458. The problem is mirror symmetric in z: the state is so to round-off.
+-- live cells changes by the factor 1.949 (rt_gr_euler_coord_ks_bhl_3x: 1.930 on 64^3 cells); at the
+-- end the largest |sqrt(gamma) B| is 5.10 (0.2 at the start) and the largest |sqrt(gamma) psi|
+-- 0.573. The problem is mirror symmetric in z: the state is so to round-off.
 
 local Moments = G0.Moments
 local GRMHD = G0.Moments.Eq.GRMHD

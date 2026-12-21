@@ -10,15 +10,15 @@
 -- it. The copy edges are not the exact inflow: what they change moves inward at unit speed and
 -- stays in x > 0.4 or y > 0.4 (derived: 1 - t_end), so the figures are taken in r < 0.35.
 --
--- Figures of merit (serendipity p1, 128 x 128 cells, 540 steps): over the cells with centres in
--- r < 0.15 the density cell averages have the mean 16.06 and lie in [13.03, 18.85]; the shock,
--- where they fall through 10, is at r = 0.2152 along the rows of cells on the two walls and at
--- 0.2045 on the diagonal; over r < 0.35 they differ from the exact cell averages by 9.2% of their
--- mean (L1), and between r = 0.25 and 0.35 by up to 0.49. On the same cells, with one value per
--- cell instead of four, the finite-volume counterpart (HLLC flux) has the mean 15.44 in [13.69,
--- 16.42], the shock at 0.2062 on the wall y = 0, 0.2041 on the wall x = 0 and 0.2011 on the
--- diagonal, an L1 difference of 5.3% and up to 0.21 between r = 0.25 and 0.35. This Lua input
--- reproduces the C run bit for bit.
+-- Figures of merit (serendipity p1, 128 x 128 cells, 540 steps): over the cells with centres in r <
+-- 0.15 the density cell averages have the mean 16.06 and lie in [13.03, 18.85]; the shock, where
+-- they fall through 10, is at r = 0.2152 along the rows of cells on the two walls and at 0.2045 on
+-- the diagonal; over r < 0.35 they differ from the exact cell averages by 9.2% of their mean (L1),
+-- and between r = 0.25 and 0.35 by up to 0.49. On the same cells, with one value per cell instead
+-- of four, the finite-volume counterpart (HLLC flux) has the mean 15.48 in [11.95, 16.72], the
+-- shock at 0.2038 on the wall y = 0, 0.2037 on the wall x = 0 and 0.2002 on the diagonal, an L1
+-- difference of 5.2% and up to 0.55 between r = 0.25 and 0.35. This Lua input reproduces the C run
+-- bit for bit.
 local Vlasov = G0.Vlasov
 local Euler = G0.Vlasov.Eq.Euler
 

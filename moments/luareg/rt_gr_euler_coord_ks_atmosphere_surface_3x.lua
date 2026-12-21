@@ -13,9 +13,9 @@
 -- equation object). The edges of the box hold the exact state (fixed function); to t = 10. The
 -- state is sqrt(gamma) [D, S_x, S_y, S_z, tau], momentum index down. Variant of
 -- rt_gr_euler_coord_ks_atmosphere_surface_tetrad_3x with the other Riemann solver; finite-volume
--- twin of vlasov/creg/rt_dg_gr_euler_coord_ks_atmosphere_surface_3x.c. Figures of merit (24 steps):
+-- twin of vlasov/creg/rt_dg_gr_euler_coord_ks_atmosphere_surface_3x.c. Figures of merit (13 steps):
 -- the 17256 excised cells are zero at the end; at t = 10 the L1 difference between the cell
--- averages and those of the start, the exact state, over the L1 norm of the latter, is 9.0e-2,
+-- averages and those of the start, the exact state, over the L1 norm of the latter, is 8.7e-2,
 -- 2.4e-1, 1.9e-1 (sqrt(gamma) D, the three components of sqrt(gamma) S over the norm of sqrt(gamma)
 -- D, and sqrt(gamma) tau).
 

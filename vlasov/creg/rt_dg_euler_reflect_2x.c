@@ -7,8 +7,8 @@
 // energy are conserved to round-off (below 2e-13) throughout the run. The pressure spans [0.9935,
 // 1.0477]. The density cell averages keep the mirror symmetries in x, in y and about the diagonal
 // to round-off (below 5e-14). On the same cells, with one value per cell instead of four, the
-// finite-volume counterpart (HLLC flux) gives the pressure range [0.9935, 1.0476] and departs from
-// the diagonal symmetry by up to 2.1e-4 in its density cell averages.
+// finite-volume counterpart (HLLC flux) gives the pressure range [0.9935, 1.0475] and departs from
+// the diagonal symmetry by up to 1.0e-5 in its density cell averages.
 
 #include <math.h>
 #include <stdio.h>

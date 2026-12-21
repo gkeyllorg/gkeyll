@@ -2,15 +2,14 @@
 -- ideal gas, gas_gamma = 4/3, and the HLLC Riemann solver, on [0, 1] x [-0.25, 0.25] with 128 x 64
 -- cells, periodic in x with copy boundaries in y, to t = 5: p = 20, rest-frame density 1 + 0.5
 -- tanh(y/a), shear velocity v_x = 0.25 tanh(y/a) with a = 0.05, and a seed v_y = 0.01 sin(2 pi x)
--- exp(-100 y^2).
--- The m = 1 Fourier amplitude of v_y in x at y = 0 is 9.9e-3, 4.3e-3, 1.03e-2, 2.07e-2, 4.72e-2 and
--- 0.098 in the frames at t = 0, 1, ..., 5: the seed is not an eigenmode and first decays; from t =
--- 2 to 5 the mode grows at the rate 0.750, against 0.752 in the DG twin
+-- exp(-100 y^2). The m = 1 Fourier amplitude of v_y in x at y = 0 is 9.9e-3, 4.3e-3, 1.03e-2,
+-- 2.05e-2, 4.74e-2 and 0.098 in the frames at t = 0, 1, ..., 5: the seed is not an eigenmode and
+-- first decays; from t = 2 to 5 the mode grows at the rate 0.750, against 0.752 in the DG twin
 -- vlasov/creg/rt_dg_sr_euler_kh_2x.c and below the incompressible vortex-sheet rate k |dv|
 -- sqrt(rho_1 rho_2)/(rho_1 + rho_2) = 1.36 of the same contrast. At t = 5 the harmonics m = 2 and 3
--- are 0.047 and 4.5e-3, every other mode is below 4.1e-3, the largest Lorentz factor is 1.0574, and
--- the total D has changed by -0.65% through the copy boundaries in y.
--- Reference: J. M. Stone et al. (2020), Astrophys. J. Suppl. 249, 4, section 4.3.2.
+-- are 0.048 and 3.9e-3, every other mode is below 4.3e-3, the largest Lorentz factor is 1.0575, and
+-- the total D has changed by -0.65% through the copy boundaries in y. Reference: J. M. Stone et al.
+-- (2020), Astrophys. J. Suppl. 249, 4, section 4.3.2.
 
 local Moments = G0.Moments
 local SrEuler = G0.Moments.Eq.SrEuler

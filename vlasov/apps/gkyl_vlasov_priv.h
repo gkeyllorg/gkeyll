@@ -183,6 +183,11 @@ struct vm_fluid_em_coupling {
   struct gkyl_array *fluid_stag[GKYL_MAX_SPECIES];
   struct gkyl_array *em_stag;
 
+  // Ten-moment species: the state at the start of the solve of a source step, from which the
+  // sources of the pressure tensor at the nodes complete the step of the second moment after the
+  // solve (gkyl_dg_calc_ten_moment_vars_pressure_source); NULL for the other species.
+  struct gkyl_array *ten_moment_old[GKYL_MAX_SPECIES];
+
   // Ghost current (1x periodic; allocated with it): the fluids and the field at the start of a
   // source step, and the solve of the step (with or without the ghost current of the fluids).
   struct gkyl_array *fluid_ghost[GKYL_MAX_SPECIES];

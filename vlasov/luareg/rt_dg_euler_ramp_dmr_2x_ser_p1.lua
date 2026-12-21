@@ -23,8 +23,8 @@
 -- foot of the Mach stem; the largest density of the cells with x > 0.5 is 16.65, at (0.888, 0.526),
 -- near the ramp; the cells of the inflow column keep the state behind the shock to round-off. With
 -- twice the cells per direction and one value per cell instead of four, the finite-volume
--- counterpart (HLLC flux) has the shock at x = 1.0013, the Mach stem at x = 1.1333 and the largest
--- density 18.25 at (0.910, 0.527); its density, averaged over the cells of this grid, differs by
+-- counterpart (HLLC flux) has the shock at x = 1.0013, the Mach stem at x = 1.1335 and the largest
+-- density 17.95 at (0.906, 0.526); its density, averaged over the cells of this grid, differs by
 -- 0.60% of the mean density on average. This run gives the same figures; the cell values of the
 -- density differ from those of the C run by less than 1e-6 on average and by less than 1e-3 in
 -- every cell, the most in a cell of the incident shock near the upper wall.

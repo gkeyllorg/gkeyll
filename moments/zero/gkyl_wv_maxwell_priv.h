@@ -339,6 +339,8 @@ wave_embed_pec(const double *q, double *qphi, double *delta, void *ctx)
   qphi[7] = q[7];
 }
 
+// Waves and speeds of a face between a cell and a masked one: the Lax waves between the state of the
+// cell and the one the surface gives (none between two masked cells).
 GKYL_CU_DH static double
 wave_embedded(
   const struct gkyl_wv_eqn *eqn, const double *delta, const double *ql, const double *qr,
@@ -350,20 +352,19 @@ wave_embedded(
 
   if ((phil < 0.0) && (phir > 0.0)) {
     eqn->embed_geo->embed_func(qr, qphi, deltaphi, eqn->embed_geo->ctx);
-
-    for (int d = 0; d < 8; ++d) {
-      deltaphi[d] = qr[d] - qphi[d];
-    }
+    return wave_lax(eqn, delta, qphi, qr, waves, s);
   }
   if ((phil > 0.0) && (phir < 0.0)) {
     eqn->embed_geo->embed_func(ql, qphi, deltaphi, eqn->embed_geo->ctx);
-
-    for (int d = 0; d < 8; ++d) {
-      deltaphi[d] = qphi[d] - ql[d];
-    }
+    return wave_lax(eqn, delta, ql, qphi, waves, s);
   }
 
-  return wave_lax(eqn, deltaphi, ql, qr, waves, s);
+  for (int i = 0; i < 16; ++i) {
+    waves[i] = 0.0;
+  }
+  s[0] = 0.0;
+  s[1] = 0.0;
+  return 0.0;
 }
 
 /**

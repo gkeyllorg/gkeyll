@@ -11,10 +11,10 @@
 // lower x edge (fixed function), and the other edges copy; to t = 10. The state is sqrt(gamma) [D,
 // S_x, S_y, S_z, tau, B^x, B^y, B^z, psi], momentum index down, field index up. Variant of
 // rt_gr_mhd_coord_ks_bhl_static_tetrad_3x with the other Riemann solver; the test
-// rt_gr_mhd_coord_ks_bhl_3x with a hole without spin (no GR Euler twin). Figures of merit (56
+// rt_gr_mhd_coord_ks_bhl_3x with a hole without spin (no GR Euler twin). Figures of merit (29
 // steps): the 3648 excised cells are zero at the end; over the run the sum of the cell averages of
-// sqrt(gamma) D over the live cells changes by the factor 1.879; at the end the largest
-// |sqrt(gamma) B| is 3.51 (0.2 at the start) and the largest |sqrt(gamma) psi| 0.234. The problem
+// sqrt(gamma) D over the live cells changes by the factor 1.876; at the end the largest
+// |sqrt(gamma) B| is 3.38 (0.2 at the start) and the largest |sqrt(gamma) psi| 0.226. The problem
 // is mirror symmetric in y and in z: the state is so to round-off.
 
 #include <math.h>

@@ -5,13 +5,13 @@
 // the eight-wave scheme, a finite-volume scheme only).
 //
 // Figures of merit (serendipity p1, 128 x 128 cells, 1186 steps): density 0.094 to 0.496, pressure
-// 0.032 to 0.511, largest |B| 0.832 and |u| 1.640 (rt_mhd_ot.c at 128 x 128 cells: 0.087 to 0.486,
-// 0.027 to 0.500, 0.841 and 1.658). The mass changes by less than 1e-13 of its initial value and
+// 0.032 to 0.511, largest |B| 0.832 and |u| 1.640 (rt_mhd_ot.c at 128 x 128 cells: 0.086 to 0.485,
+// 0.027 to 0.498, 0.835 and 1.655). The mass changes by less than 1e-13 of its initial value and
 // the energy by -1.7e-4, the energy of psi that the GLM damping takes (without damping it changes
 // by less than 3e-14 to t = 0.1). The mean |div B| dx/|B|, with central differences of the cell
-// averages, is 4.0e-3 (rt_mhd_ot.c: 8.8e-3), and |psi| stays below 0.017.
-// S. A. Orszag & C.-M. Tang (1979), "Small-scale structure of two-dimensional magnetohydrodynamic
-// turbulence", J. Fluid Mech. 90, 129.
+// averages, is 4.0e-3 (rt_mhd_ot.c: 8.8e-3), and |psi| stays below 0.017. S. A. Orszag & C.-M. Tang
+// (1979), "Small-scale structure of two-dimensional magnetohydrodynamic turbulence", J. Fluid Mech.
+// 90, 129.
 
 #include <math.h>
 #include <stdio.h>

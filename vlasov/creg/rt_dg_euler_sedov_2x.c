@@ -18,9 +18,9 @@
 // differ from those of the similarity solution by 5.6% of the mean density (L1); the cell averages
 // are symmetric about the diagonal to round-off (below 2e-13), and mass and energy change by less
 // than 1e-12 of their initial values. On the same cells, with one value per cell instead of four,
-// the finite-volume counterpart (HLLC flux) has the shock at 0.9968 on the wall y = 0, 1.0053 on
-// the wall x = 0 and 1.0036 on the diagonal, a largest density of 5.044 and an L1 difference of
-// 7.1%.
+// the finite-volume counterpart (HLLC flux) has the shock at 1.0010 on the wall y = 0, 1.0034 on
+// the wall x = 0 and 1.0044 on the diagonal, a largest density of 5.042 and an L1 difference of
+// 7.3%.
 
 #include <math.h>
 #include <stdio.h>

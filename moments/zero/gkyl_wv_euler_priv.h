@@ -2,6 +2,7 @@
 
 // Private header, not for direct use in user code
 
+#include <float.h>
 #include <math.h>
 #include <gkyl_array.h>
 #include <gkyl_euler_frame.h>
@@ -135,7 +136,7 @@ euler_rot_to_global(
 GKYL_CU_DH static void
 euler_embed_absorb(const double *q, double *qphi, double *delta, void *ctx)
 {
-  qphi[0] = 0.0;
+  qphi[0] = DBL_EPSILON; // vacuum at rest, whose flux is zero
   qphi[1] = 0.0;
   qphi[2] = 0.0;
   qphi[3] = 0.0;
@@ -164,7 +165,11 @@ euler_wave_embedded(
   double qphi[5] = {0.0};
   double deltaphi[5] = {0.0};
 
+  // no waves between two masked cells
   double amax = 0.0;
+  for (int i = 0; i < 10; ++i) {
+    waves[i] = 0.0;
+  }
 
   double fl[5], fr[5] = {0.0};
   if ((phil < 0.0) && (phir > 0.0)) {
@@ -181,6 +186,7 @@ euler_wave_embedded(
 
     double *w0 = &waves[0], *w1 = &waves[5];
     for (int i = 0; i < 5; ++i) {
+      w0[i] = 0.5 * ((qr[i] - qphi[i]) - (fr[i] - fl[i]) / amax);
       w1[i] = 0.5 * ((qr[i] - qphi[i]) + (fr[i] - fl[i]) / amax);
     }
   }
@@ -200,6 +206,7 @@ euler_wave_embedded(
     double *w0 = &waves[0], *w1 = &waves[5];
     for (int i = 0; i < 5; ++i) {
       w0[i] = 0.5 * ((qphi[i] - ql[i]) - (fr[i] - fl[i]) / amax);
+      w1[i] = 0.5 * ((qphi[i] - ql[i]) + (fr[i] - fl[i]) / amax);
     }
   }
 
