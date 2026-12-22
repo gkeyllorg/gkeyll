@@ -37,44 +37,45 @@ gk_field_2x3x_par_ghosts_ts(
   gkyl_bc_basic_gyrokinetic_advance(field->gfss_bc_op_core_up, field->bc_buffer, arr_global);
 }
 
-// Project a DG charge density onto the parallel FEM basis to make it
-// continuous along z using different BCs in the core and SOL.
+// Function that makes the twist-shifted field in the lower parallel ghost cells
+// continuous in x-y (one for the potential and one for A_parallel).
+typedef void (*gk_field_2x3x_ts_perpproj_t)(
+  const gkyl_gyrokinetic_app *app, struct gk_field *field, struct gkyl_array *arr_global
+);
+
+// Smooth with a single parallel projector.
 static void
-gk_field_fem_projection_par_rho_ts_2x(
-  gkyl_gyrokinetic_app *app, struct gk_field *field, struct gkyl_array *arr_dg,
-  struct gkyl_array *arr_fem
+gk_field_2x3x_smooth_par(
+  gkyl_gyrokinetic_app *app, struct gk_field *field, struct gkyl_fem_parproj *parproj,
+  struct gkyl_array *arr_dg, struct gkyl_array *arr_fem
 )
 {
   // Gather the DG array into a global (in z) array.
   gkyl_comm_array_allgather(app->comm, &app->local, &app->global, arr_dg, field->rho_c_global_dg);
 
   // Smooth the DG array.
-  gkyl_fem_parproj_set_rhs(
-    field->fem_parproj_rho_core, field->rho_c_global_dg, field->rho_c_global_dg
-  );
-  gkyl_fem_parproj_solve(field->fem_parproj_rho_core, field->phi_fem);
+  gkyl_fem_parproj_set_rhs(parproj, field->rho_c_global_dg, field->rho_c_global_dg);
+  gkyl_fem_parproj_solve(parproj, field->phi_fem);
 
   // Copy global, continuous FEM array to a local array.
   gkyl_array_copy_range_to_range(arr_fem, field->phi_fem, &app->local, &field->global_sub_range);
 }
 
+// Smooth with a LCFS, using different parallel BCs (projectors) in the core and SOL.
 static void
-gk_field_fem_projection_par_phi_ts_2x(
-  gkyl_gyrokinetic_app *app, struct gk_field *field, struct gkyl_array *arr_dg,
-  struct gkyl_array *arr_fem
+gk_field_2x3x_smooth_par_iwl(
+  gkyl_gyrokinetic_app *app, struct gk_field *field, struct gkyl_fem_parproj *parproj_core,
+  struct gkyl_fem_parproj *parproj_sol, struct gkyl_array *arr_dg, struct gkyl_array *arr_fem
 )
 {
-  // Project a DG potential onto the parallel FEM basis to make it
-  // continuous along z using different BCs in the core and SOL.
-
   // Gather the DG array into a global (in z) array.
   gkyl_comm_array_allgather(app->comm, &app->local, &app->global, arr_dg, field->rho_c_global_dg);
 
-  // Smooth the the DG array.
-  gkyl_fem_parproj_set_rhs(
-    field->fem_parproj_phi_core, field->rho_c_global_dg, field->rho_c_global_dg
-  );
-  gkyl_fem_parproj_solve(field->fem_parproj_phi_core, field->phi_fem);
+  // Smooth the DG array.
+  gkyl_fem_parproj_set_rhs(parproj_core, field->rho_c_global_dg, field->rho_c_global_dg);
+  gkyl_fem_parproj_solve(parproj_core, field->phi_fem);
+  gkyl_fem_parproj_set_rhs(parproj_sol, field->rho_c_global_dg, field->rho_c_global_dg);
+  gkyl_fem_parproj_solve(parproj_sol, field->phi_fem);
 
   // Copy global, continuous FEM array to a local array.
   gkyl_array_copy_range_to_range(arr_fem, field->phi_fem, &app->local, &field->global_sub_range);
@@ -84,9 +85,9 @@ gk_field_fem_projection_par_phi_ts_2x(
 // continuous along z (or to solve a Poisson equation in 1x),
 // using twistshift BCs in the parallel direction.
 static void
-gk_field_fem_projection_par_phi_ts_3x(
-  gkyl_gyrokinetic_app *app, struct gk_field *field, struct gkyl_array *arr_dg,
-  struct gkyl_array *arr_fem
+gk_field_2x3x_smooth_par_ts_3x(
+  gkyl_gyrokinetic_app *app, struct gk_field *field, struct gkyl_fem_parproj *parproj,
+  gk_field_2x3x_ts_perpproj_t ts_perpproj, struct gkyl_array *arr_dg, struct gkyl_array *arr_fem
 )
 {
   // Gather the DG array into a global (in z) array.
@@ -99,78 +100,24 @@ gk_field_fem_projection_par_phi_ts_3x(
     field, field->rho_c_global_dg, &app->global_lower_ghost[par_dir],
     &app->global_upper_skin[par_dir]
   );
-  // Make the shifted potential in the lower ghost continuous in x-y.
-  gk_field_ts_fem_perpproj_advance(app, field, field->rho_c_global_dg);
-
-  // Smooth the the DG array.
-  gkyl_fem_parproj_set_rhs(
-    field->fem_parproj_phi_core, field->rho_c_global_dg, field->rho_c_global_dg
-  );
-  gkyl_fem_parproj_solve(field->fem_parproj_phi_core, field->phi_fem);
-
-  // Copy global, continuous FEM array to a local array.
-  gkyl_array_copy_range_to_range(arr_fem, field->phi_fem, &app->local, &field->global_sub_range);
-}
-
-static void
-gk_field_fem_projection_par_rho_iwl_2x(
-  gkyl_gyrokinetic_app *app, struct gk_field *field, struct gkyl_array *arr_dg,
-  struct gkyl_array *arr_fem
-)
-{
-  // Project a DG charge density onto the parallel FEM basis to make it
-  // continuous along z using different BCs in the core and SOL.
-
-  // Gather the DG array into a global (in z) array.
-  gkyl_comm_array_allgather(app->comm, &app->local, &app->global, arr_dg, field->rho_c_global_dg);
+  // Make the shifted field in the lower ghost continuous in x-y.
+  ts_perpproj(app, field, field->rho_c_global_dg);
 
   // Smooth the DG array.
-  gkyl_fem_parproj_set_rhs(
-    field->fem_parproj_rho_core, field->rho_c_global_dg, field->rho_c_global_dg
-  );
-  gkyl_fem_parproj_solve(field->fem_parproj_rho_core, field->phi_fem);
-  gkyl_fem_parproj_set_rhs(
-    field->fem_parproj_rho_sol, field->rho_c_global_dg, field->rho_c_global_dg
-  );
-  gkyl_fem_parproj_solve(field->fem_parproj_rho_sol, field->phi_fem);
+  gkyl_fem_parproj_set_rhs(parproj, field->rho_c_global_dg, field->rho_c_global_dg);
+  gkyl_fem_parproj_solve(parproj, field->phi_fem);
 
   // Copy global, continuous FEM array to a local array.
   gkyl_array_copy_range_to_range(arr_fem, field->phi_fem, &app->local, &field->global_sub_range);
 }
 
+// Smooth in 3x with a LCFS: twist-shift BCs in the core and different parallel
+// BCs (projectors) in the core and SOL.
 static void
-gk_field_fem_projection_par_phi_iwl_2x(
-  gkyl_gyrokinetic_app *app, struct gk_field *field, struct gkyl_array *arr_dg,
-  struct gkyl_array *arr_fem
-)
-{
-  // Project a DG potential onto the parallel FEM basis to make it
-  // continuous along z using different BCs in the core and SOL.
-
-  // Gather the DG array into a global (in z) array.
-  gkyl_comm_array_allgather(app->comm, &app->local, &app->global, arr_dg, field->rho_c_global_dg);
-
-  // Smooth the the DG array.
-  gkyl_fem_parproj_set_rhs(
-    field->fem_parproj_phi_core, field->rho_c_global_dg, field->rho_c_global_dg
-  );
-  gkyl_fem_parproj_solve(field->fem_parproj_phi_core, field->phi_fem);
-  gkyl_fem_parproj_set_rhs(
-    field->fem_parproj_phi_sol, field->rho_c_global_dg, field->rho_c_global_dg
-  );
-  gkyl_fem_parproj_solve(field->fem_parproj_phi_sol, field->phi_fem);
-
-  // Copy global, continuous FEM array to a local array.
-  gkyl_array_copy_range_to_range(arr_fem, field->phi_fem, &app->local, &field->global_sub_range);
-}
-
-// Project a DG field onto the parallel FEM basis to make it
-// continuous along z (or to solve a Poisson equation in 1x),
-// using different BCs in the core and SOL.
-static void
-gk_field_fem_projection_par_phi_iwl_3x(
-  gkyl_gyrokinetic_app *app, struct gk_field *field, struct gkyl_array *arr_dg,
-  struct gkyl_array *arr_fem
+gk_field_2x3x_smooth_par_iwl_3x(
+  gkyl_gyrokinetic_app *app, struct gk_field *field, struct gkyl_fem_parproj *parproj_core,
+  struct gkyl_fem_parproj *parproj_sol, gk_field_2x3x_ts_perpproj_t ts_perpproj,
+  struct gkyl_array *arr_dg, struct gkyl_array *arr_fem
 )
 {
   // Gather the DG array into a global (in z) array.
@@ -182,21 +129,84 @@ gk_field_fem_projection_par_phi_iwl_3x(
     field, field->rho_c_global_dg, &app->global_lower_ghost_par_core,
     &app->global_upper_skin_par_core
   );
-  // Make the shifted potential in the core lower ghost continuous in x-y.
-  gk_field_ts_fem_perpproj_advance(app, field, field->rho_c_global_dg);
+  // Make the shifted field in the core lower ghost continuous in x-y.
+  ts_perpproj(app, field, field->rho_c_global_dg);
 
-  // Smooth the the DG array.
-  gkyl_fem_parproj_set_rhs(
-    field->fem_parproj_phi_core, field->rho_c_global_dg, field->rho_c_global_dg
-  );
-  gkyl_fem_parproj_solve(field->fem_parproj_phi_core, field->phi_fem);
-  gkyl_fem_parproj_set_rhs(
-    field->fem_parproj_phi_sol, field->rho_c_global_dg, field->rho_c_global_dg
-  );
-  gkyl_fem_parproj_solve(field->fem_parproj_phi_sol, field->phi_fem);
+  // Smooth the DG array.
+  gkyl_fem_parproj_set_rhs(parproj_core, field->rho_c_global_dg, field->rho_c_global_dg);
+  gkyl_fem_parproj_solve(parproj_core, field->phi_fem);
+  gkyl_fem_parproj_set_rhs(parproj_sol, field->rho_c_global_dg, field->rho_c_global_dg);
+  gkyl_fem_parproj_solve(parproj_sol, field->phi_fem);
 
   // Copy global, continuous FEM array to a local array.
   gkyl_array_copy_range_to_range(arr_fem, field->phi_fem, &app->local, &field->global_sub_range);
+}
+
+// Smoothers of the charge density, with twist-shift BCs (2x) and with a LCFS (2x).
+static void
+gk_field_fem_projection_par_rho_ts_2x(
+  gkyl_gyrokinetic_app *app, struct gk_field *field, struct gkyl_array *arr_dg,
+  struct gkyl_array *arr_fem
+)
+{
+  gk_field_2x3x_smooth_par(app, field, field->fem_parproj_rho_core, arr_dg, arr_fem);
+}
+
+static void
+gk_field_fem_projection_par_rho_iwl_2x(
+  gkyl_gyrokinetic_app *app, struct gk_field *field, struct gkyl_array *arr_dg,
+  struct gkyl_array *arr_fem
+)
+{
+  gk_field_2x3x_smooth_par_iwl(
+    app, field, field->fem_parproj_rho_core, field->fem_parproj_rho_sol, arr_dg, arr_fem
+  );
+}
+
+// Project a DG field onto the parallel FEM basis to make it
+// continuous along z (or to solve a Poisson equation in 1x),
+// using different BCs in the core and SOL.
+static void
+gk_field_fem_projection_par_phi_ts_2x(
+  gkyl_gyrokinetic_app *app, struct gk_field *field, struct gkyl_array *arr_dg,
+  struct gkyl_array *arr_fem
+)
+{
+  gk_field_2x3x_smooth_par(app, field, field->fem_parproj_phi_core, arr_dg, arr_fem);
+}
+
+static void
+gk_field_fem_projection_par_phi_ts_3x(
+  gkyl_gyrokinetic_app *app, struct gk_field *field, struct gkyl_array *arr_dg,
+  struct gkyl_array *arr_fem
+)
+{
+  gk_field_2x3x_smooth_par_ts_3x(
+    app, field, field->fem_parproj_phi_core, gk_field_ts_fem_perpproj_advance, arr_dg, arr_fem
+  );
+}
+
+static void
+gk_field_fem_projection_par_phi_iwl_2x(
+  gkyl_gyrokinetic_app *app, struct gk_field *field, struct gkyl_array *arr_dg,
+  struct gkyl_array *arr_fem
+)
+{
+  gk_field_2x3x_smooth_par_iwl(
+    app, field, field->fem_parproj_phi_core, field->fem_parproj_phi_sol, arr_dg, arr_fem
+  );
+}
+
+static void
+gk_field_fem_projection_par_phi_iwl_3x(
+  gkyl_gyrokinetic_app *app, struct gk_field *field, struct gkyl_array *arr_dg,
+  struct gkyl_array *arr_fem
+)
+{
+  gk_field_2x3x_smooth_par_iwl_3x(
+    app, field, field->fem_parproj_phi_core, field->fem_parproj_phi_sol,
+    gk_field_ts_fem_perpproj_advance, arr_dg, arr_fem
+  );
 }
 
 // Project the DG Apar onto the parallel FEM basis to make it continuous
@@ -207,15 +217,7 @@ gk_field_fem_projection_par_apar(
   struct gkyl_array *arr_fem
 )
 {
-  // Gather the DG array into a global (in z) array.
-  gkyl_comm_array_allgather(app->comm, &app->local, &app->global, arr_dg, field->rho_c_global_dg);
-
-  // Smooth the the DG array.
-  gkyl_fem_parproj_set_rhs(field->fem_apar_parproj, field->rho_c_global_dg, field->rho_c_global_dg);
-  gkyl_fem_parproj_solve(field->fem_apar_parproj, field->phi_fem);
-
-  // Copy global, continuous FEM array to a local array.
-  gkyl_array_copy_range_to_range(arr_fem, field->phi_fem, &app->local, &field->global_sub_range);
+  gk_field_2x3x_smooth_par(app, field, field->fem_apar_parproj, arr_dg, arr_fem);
 }
 
 // Project the DG Apar onto the parallel FEM basis to make it continuous
@@ -226,25 +228,9 @@ gk_field_fem_projection_par_apar_ts_3x(
   struct gkyl_array *arr_fem
 )
 {
-  // Gather the DG array into a global (in z) array.
-  gkyl_comm_array_allgather(app->comm, &app->local, &app->global, arr_dg, field->rho_c_global_dg);
-
-  // Apply TS BC in the lower parallel boundary, and
-  // fill upper parallel boundary ghost with skin boundary value.
-  int par_dir = app->cdim - 1; // Parallel direction index.
-  gk_field_2x3x_par_ghosts_ts(
-    field, field->rho_c_global_dg, &app->global_lower_ghost[par_dir],
-    &app->global_upper_skin[par_dir]
+  gk_field_2x3x_smooth_par_ts_3x(
+    app, field, field->fem_apar_parproj, gk_field_ts_fem_perpproj_apar_advance, arr_dg, arr_fem
   );
-  // Make the shifted Apar in the lower ghost continuous in x-y.
-  gk_field_ts_fem_perpproj_apar_advance(app, field, field->rho_c_global_dg);
-
-  // Smooth the the DG array.
-  gkyl_fem_parproj_set_rhs(field->fem_apar_parproj, field->rho_c_global_dg, field->rho_c_global_dg);
-  gkyl_fem_parproj_solve(field->fem_apar_parproj, field->phi_fem);
-
-  // Copy global, continuous FEM array to a local array.
-  gkyl_array_copy_range_to_range(arr_fem, field->phi_fem, &app->local, &field->global_sub_range);
 }
 
 // Project the DG Apar onto the parallel FEM basis to make it continuous
@@ -255,19 +241,9 @@ gk_field_fem_projection_par_apar_iwl_2x(
   struct gkyl_array *arr_fem
 )
 {
-  // Gather the DG array into a global (in z) array.
-  gkyl_comm_array_allgather(app->comm, &app->local, &app->global, arr_dg, field->rho_c_global_dg);
-
-  // Smooth the the DG array.
-  gkyl_fem_parproj_set_rhs(field->fem_apar_parproj, field->rho_c_global_dg, field->rho_c_global_dg);
-  gkyl_fem_parproj_solve(field->fem_apar_parproj, field->phi_fem);
-  gkyl_fem_parproj_set_rhs(
-    field->fem_apar_parproj_sol, field->rho_c_global_dg, field->rho_c_global_dg
+  gk_field_2x3x_smooth_par_iwl(
+    app, field, field->fem_apar_parproj, field->fem_apar_parproj_sol, arr_dg, arr_fem
   );
-  gkyl_fem_parproj_solve(field->fem_apar_parproj_sol, field->phi_fem);
-
-  // Copy global, continuous FEM array to a local array.
-  gkyl_array_copy_range_to_range(arr_fem, field->phi_fem, &app->local, &field->global_sub_range);
 }
 
 // Project the DG Apar onto the parallel FEM basis to make it continuous
@@ -279,28 +255,10 @@ gk_field_fem_projection_par_apar_iwl_3x(
   struct gkyl_array *arr_fem
 )
 {
-  // Gather the DG array into a global (in z) array.
-  gkyl_comm_array_allgather(app->comm, &app->local, &app->global, arr_dg, field->rho_c_global_dg);
-
-  // Apply TS BC in the core lower parallel boundary, and
-  // fill core upper parallel boundary ghost with skin boundary value.
-  gk_field_2x3x_par_ghosts_ts(
-    field, field->rho_c_global_dg, &app->global_lower_ghost_par_core,
-    &app->global_upper_skin_par_core
+  gk_field_2x3x_smooth_par_iwl_3x(
+    app, field, field->fem_apar_parproj, field->fem_apar_parproj_sol,
+    gk_field_ts_fem_perpproj_apar_advance, arr_dg, arr_fem
   );
-  // Make the shifted Apar in the core lower ghost continuous in x-y.
-  gk_field_ts_fem_perpproj_apar_advance(app, field, field->rho_c_global_dg);
-
-  // Smooth the the DG array.
-  gkyl_fem_parproj_set_rhs(field->fem_apar_parproj, field->rho_c_global_dg, field->rho_c_global_dg);
-  gkyl_fem_parproj_solve(field->fem_apar_parproj, field->phi_fem);
-  gkyl_fem_parproj_set_rhs(
-    field->fem_apar_parproj_sol, field->rho_c_global_dg, field->rho_c_global_dg
-  );
-  gkyl_fem_parproj_solve(field->fem_apar_parproj_sol, field->phi_fem);
-
-  // Copy global, continuous FEM array to a local array.
-  gkyl_array_copy_range_to_range(arr_fem, field->phi_fem, &app->local, &field->global_sub_range);
 }
 
 static void
