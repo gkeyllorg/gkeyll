@@ -88,3 +88,19 @@ bool tok_geometry_check_opoints(
 int tok_geometry_axis_index(
   const struct gkyl_efit *efit, int count, const double *R, const double *Z, const int *is_o
 );
+
+/**
+ * Check one physical block using an immutable, fully deduplicated catalogue.
+ *
+ * @param geo Block-local contour state borrowing the catalogue's equilibrium.
+ * @param inp Block grid and endpoint inputs.
+ * @param pmap Resolved position map.
+ * @param world_dim Simulation dimension before augmentation.
+ * @param set_extents Whether to measure the complete block's theta extent.
+ * @param points Complete critical-point catalogue for geo->efit; not modified.
+ * @return True if the physical block contains no additional O-point.
+ */
+bool tok_geometry_check_opoints_catalogue(
+  struct gkyl_tok_geo *geo, const struct gkyl_tok_geo_grid_inp *inp, struct gkyl_position_map *pmap,
+  int world_dim, bool set_extents, const struct tok_critical_points *points
+);

@@ -1015,12 +1015,12 @@ tok_geo_calc_psi_cell_bounds(struct gkyl_tok_geo *geo)
 }
 
 struct gkyl_tok_geo *
-gkyl_tok_geo_new(const struct gkyl_efit_inp *inp, const struct gkyl_tok_geo_grid_inp *ginp)
+tok_geo_new_from_efit(struct gkyl_efit *efit, const struct gkyl_tok_geo_grid_inp *ginp)
 {
   struct gkyl_tok_geo *geo = gkyl_malloc(sizeof(*geo));
   *geo = (struct gkyl_tok_geo){};
 
-  geo->efit = gkyl_efit_new(inp);
+  geo->efit = efit;
   if (!geo->efit) {
     gkyl_free(geo);
     return NULL;
@@ -1110,6 +1110,16 @@ gkyl_tok_geo_new(const struct gkyl_efit_inp *inp, const struct gkyl_tok_geo_grid
   geo->stat = (struct gkyl_tok_geo_stat){};
   tok_geo_calc_psi_cell_bounds(geo);
 
+  return geo;
+}
+
+struct gkyl_tok_geo *
+gkyl_tok_geo_new(const struct gkyl_efit_inp *inp, const struct gkyl_tok_geo_grid_inp *ginp)
+{
+  struct gkyl_tok_geo *geo = tok_geo_new_from_efit(gkyl_efit_new(inp), ginp);
+  if (geo) {
+    geo->owns_efit = true;
+  }
   return geo;
 }
 
@@ -5804,6 +5814,8 @@ gkyl_tok_geo_release(struct gkyl_tok_geo *geo)
   for (int slot = 0; slot < 2; ++slot) {
     gkyl_free((void *)geo->divertor_wall[slot].segments);
   }
-  gkyl_efit_release(geo->efit);
+  if (geo->owns_efit) {
+    gkyl_efit_release(geo->efit);
+  }
   gkyl_free(geo);
 }

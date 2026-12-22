@@ -1,6 +1,7 @@
 #include <acutest.h>
 #include <gkyl_gk_geometry_tok_opoint_priv.h>
 #include <gkyl_gk_geometry.h>
+#include <gkyl_tok_geo_priv.h>
 #include <math.h>
 #include <unistd.h>
 
@@ -143,6 +144,34 @@ test_tok_opoint_core_hole_ho(void)
   TEST_CHECK(tok_geometry_classify_points(geo, &inp, pmap, 3, 2, R, Z, membership));
   TEST_CHECK(membership[0] == TOK_POINT_OUTSIDE);
   TEST_CHECK(membership[1] == TOK_POINT_OUTSIDE);
+
+  // A second block owns its contour state but borrows the immutable equilibrium.
+  struct gkyl_tok_geo_grid_inp other = inp;
+  other.use_cubics = true;
+  struct gkyl_tok_geo *borrowed = tok_geo_new_from_efit(geo->efit, &other);
+  TEST_ASSERT(borrowed != NULL);
+  TEST_CHECK(borrowed->efit == geo->efit && !borrowed->owns_efit && geo->owns_efit);
+  TEST_CHECK(borrowed->use_cubics && !geo->use_cubics);
+  gkyl_tok_geo_release(borrowed);
+
+  // Repeated block checks must not compact or otherwise mutate the shared catalogue.
+  struct tok_critical_points points = {0};
+  TEST_ASSERT(tok_geometry_critical_points(geo->efit, 32, &points));
+  double R_before[100], Z_before[100], psi_before[100];
+  int is_o_before[100];
+  TEST_ASSERT(points.count <= 100);
+  memcpy(R_before, points.R, points.count * sizeof(double));
+  memcpy(Z_before, points.Z, points.count * sizeof(double));
+  memcpy(psi_before, points.psi, points.count * sizeof(double));
+  memcpy(is_o_before, points.is_o, points.count * sizeof(int));
+  for (int repeat = 0; repeat < 2; ++repeat) {
+    TEST_CHECK(tok_geometry_check_opoints_catalogue(geo, &inp, pmap, 3, false, &points));
+    TEST_CHECK(memcmp(R_before, points.R, points.count * sizeof(double)) == 0);
+    TEST_CHECK(memcmp(Z_before, points.Z, points.count * sizeof(double)) == 0);
+    TEST_CHECK(memcmp(psi_before, points.psi, points.count * sizeof(double)) == 0);
+    TEST_CHECK(memcmp(is_o_before, points.is_o, points.count * sizeof(int)) == 0);
+  }
+  tok_geometry_critical_points_release(&points);
 
   // Release the test geometry and identity map.
   gkyl_position_map_release(pmap);

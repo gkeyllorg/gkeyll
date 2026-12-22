@@ -1,3 +1,4 @@
+#include <gkyl_tok_geo_priv.h>
 #include <gkyl_gyrokinetic_xptcut_optimize_priv.h>
 #include <gkyl_gyrokinetic_geometry_interface_priv.h>
 #include <gkyl_gyrokinetic_geometry_diag_priv.h>
@@ -620,11 +621,82 @@ tok_preflight_map_unresolved(const struct gkyl_gk_block_geom_info *bi)
   return pmi->id != GKYL_PMAP_USER_INPUT && pmi->id != GKYL_PMAP_USER_INPUT_W_DERIVATIVE;
 }
 
+// One-entry operation cache: consecutive equal declarations share immutable data.
+struct multib_preflight_cache {
+  const struct gkyl_efit_inp *input; // Borrowed declaration; stable for this preflight.
+  struct gkyl_efit *efit; // Owned equilibrium shared by block-local helpers.
+  struct tok_critical_points points; // Owned immutable critical-point catalogue.
+  bool points_ready; // True after a complete scan, including an empty catalogue.
+};
+
+/**
+ * Compare all equilibrium inputs, including polygon contents rather than addresses.
+ *
+ * @param a First declaration, or NULL for an empty cache.
+ * @param b Requested declaration.
+ * @return True when the immutable equilibrium inputs agree.
+ */
+static bool
+multib_preflight_same_efit(const struct gkyl_efit_inp *a, const struct gkyl_efit_inp *b)
+{
+  if (!a || strcmp(a->filepath, b->filepath) || a->eqdsk_cocos_index != b->eqdsk_cocos_index ||
+      a->rz_poly_order != b->rz_poly_order || a->flux_poly_order != b->flux_poly_order ||
+      a->reflect != b->reflect || a->use_gpu != b->use_gpu || a->is_verbose != b->is_verbose ||
+      a->xpt_bound_n != b->xpt_bound_n) {
+    return false;
+  }
+  for (int k = 0; k < a->xpt_bound_n; ++k) {
+    if (!a->xpt_bound_R || !a->xpt_bound_Z || !b->xpt_bound_R || !b->xpt_bound_Z ||
+        a->xpt_bound_R[k] != b->xpt_bound_R[k] || a->xpt_bound_Z[k] != b->xpt_bound_Z[k]) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/**
+ * Release cached equilibrium and catalogue after all borrowed helpers are released.
+ *
+ * @param cache Operation-owned cache; empty caches are accepted.
+ */
+static void
+multib_preflight_cache_release(struct multib_preflight_cache *cache)
+{
+  tok_geometry_critical_points_release(&cache->points);
+  if (cache->efit) {
+    gkyl_efit_release(cache->efit);
+  }
+  *cache = (struct multib_preflight_cache){0};
+}
+
+/**
+ * Construct block-local state with operation-scoped equilibrium reuse.
+ *
+ * @param cache Operation-owned cache.
+ * @param input Immutable equilibrium declaration.
+ * @param grid Block-specific tracing options; never cached or shared.
+ * @return Owned block-local helper borrowing the cached equilibrium, or NULL.
+ */
+static struct gkyl_tok_geo *
+multib_preflight_geo(
+  struct multib_preflight_cache *cache, const struct gkyl_efit_inp *input,
+  const struct gkyl_tok_geo_grid_inp *grid
+)
+{
+  if (!multib_preflight_same_efit(cache->input, input)) {
+    multib_preflight_cache_release(cache);
+    cache->efit = gkyl_efit_new(input);
+    cache->input = input;
+  }
+  return tok_geo_new_from_efit(cache->efit, grid);
+}
+
 // Check each equilibrium and physical block independently. Built-in position maps
 // are checked after initialization; an unresolved early check is never a PASS.
 static bool
 gyrokinetic_multib_opoint_preflight(const struct gkyl_gyrokinetic_multib *inp)
 {
+  struct multib_preflight_cache cache = {0};
   const struct gkyl_gk_block_geom *bg = inp->gk_block_geom;
   bool verbose = gkyl_gk_block_geom_is_verbose(bg);
   int ndim = gkyl_gk_block_geom_ndim(bg);
@@ -641,16 +713,18 @@ gyrokinetic_multib_opoint_preflight(const struct gkyl_gyrokinetic_multib *inp)
         "GKYL_OPOINT_PREFLIGHT status=FAIL block=%d reason=equilibrium_unreadable file=%s\n", b,
         bi->geometry.efit_info.filepath
       );
+      multib_preflight_cache_release(&cache);
       return false;
     }
     fclose(input);
     struct gkyl_tok_geo_grid_inp block = bi->geometry.tok_grid_info;
     block.is_verbose |= verbose;
-    struct gkyl_tok_geo *geo = gkyl_tok_geo_new(&bi->geometry.efit_info, &block);
+    struct gkyl_tok_geo *geo = multib_preflight_geo(&cache, &bi->geometry.efit_info, &block);
     if (!geo) {
       fprintf(
         stderr, "GKYL_OPOINT_PREFLIGHT status=FAIL block=%d reason=equilibrium_construction\n", b
       );
+      multib_preflight_cache_release(&cache);
       return false;
     }
     const struct gkyl_position_map_inp *map = &bi->geometry.position_map_info;
@@ -678,15 +752,21 @@ gyrokinetic_multib_opoint_preflight(const struct gkyl_gyrokinetic_multib *inp)
           pmap->ctxs[d] = map->ctxs[d];
         }
       }
-      ok = tok_geometry_check_opoints(geo, &block, pmap, ndim, true);
+      if (!cache.points_ready) {
+        cache.points_ready = tok_geometry_critical_points(geo->efit, 32, &cache.points);
+      }
+      ok = cache.points_ready &&
+           tok_geometry_check_opoints_catalogue(geo, &block, pmap, ndim, true, &cache.points);
       gkyl_position_map_release(pmap);
     }
     gkyl_tok_geo_release(geo);
     if (!ok) {
       fprintf(stderr, "GKYL_OPOINT_PREFLIGHT status=FAIL block=%d\n", b);
+      multib_preflight_cache_release(&cache);
       return false;
     }
   }
+  multib_preflight_cache_release(&cache);
   return true;
 }
 
@@ -710,6 +790,7 @@ multib_setup_agrees(struct gkyl_comm *comm, bool local_ok)
 static bool
 gyrokinetic_multib_material_preflight(const struct gkyl_gyrokinetic_multib *inp)
 {
+  struct multib_preflight_cache cache = {0};
   const struct gkyl_gk_block_geom *bg = inp->gk_block_geom;
   const bool verbose = gkyl_gk_block_geom_is_verbose(bg);
   const int ndim = gkyl_gk_block_geom_ndim(bg);
@@ -719,7 +800,11 @@ gyrokinetic_multib_material_preflight(const struct gkyl_gyrokinetic_multib *inp)
       continue;
     }
     const struct gkyl_tok_geo_grid_inp *ti = &bi->geometry.tok_grid_info;
-    struct gkyl_tok_geo *geo = gkyl_tok_geo_new(&bi->geometry.efit_info, ti);
+    struct gkyl_tok_geo *geo = multib_preflight_geo(&cache, &bi->geometry.efit_info, ti);
+    if (!geo) {
+      multib_preflight_cache_release(&cache);
+      return false;
+    }
     enum gkyl_tok_wall_policy policy = gkyl_tok_wall_policy_for(ti, geo->efit);
     bool ok = policy == GKYL_TOK_WALL_ENFORCE || policy == GKYL_TOK_WALL_NOT_ENFORCED;
     if (!ok) {
@@ -766,12 +851,14 @@ gyrokinetic_multib_material_preflight(const struct gkyl_gyrokinetic_multib *inp)
     gkyl_tok_geo_release(geo);
     if (!ok) {
       fprintf(stderr, "GKYL_MATERIAL_PREFLIGHT status=FAIL block=%d\n", b);
+      multib_preflight_cache_release(&cache);
       return false;
     }
   }
   if (verbose) {
     fprintf(stdout, "GKYL_MATERIAL_PREFLIGHT status=PASS\n");
   }
+  multib_preflight_cache_release(&cache);
   return true;
 }
 

@@ -70,6 +70,7 @@ struct tok_wall_trial;
 
 struct gkyl_tok_geo {
   struct gkyl_efit *efit;
+  bool owns_efit; // Release the equilibrium when this contour helper owns it.
 
   struct gkyl_rect_grid rzgrid; // RZ grid on which psi(R,Z) is defined
   struct gkyl_range rzlocal; // local range over which psiRZ is defined

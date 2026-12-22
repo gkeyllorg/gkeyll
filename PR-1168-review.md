@@ -2756,3 +2756,5 @@ Authorized baseline: `45bcfeb3b`. Implement and independently review the followi
 **Evidence:** `pr1168-performance/`. Source snapshots, executable/library hashes, commands, reviews, correctness results and before/after measurements accompany the series. The inherited ASDEX rank-count dependence is a baseline qualification; use same-rank comparisons to validate preservation.
 
 **Status:** item 1 implemented and independently reviewed; five O-point tests and focused native leak check pass. Paired GPU measurements of frozen v00/v01 libraries are running in job 96310. Items 2–10 pending.
+
+**Item 2:** bounded per-preflight EFIT/catalogue reuse implemented and independently reviewed. Unit, preflight, wall-adjustment cases and native leak checks pass; the wall restriction fixture required a missing mock reduction callback already required by baseline. GPU measurements pending.

@@ -283,38 +283,38 @@ tok_geometry_critical_points(
 }
 
 bool
-tok_geometry_check_opoints(
+tok_geometry_check_opoints_catalogue(
   struct gkyl_tok_geo *geo, const struct gkyl_tok_geo_grid_inp *inp, struct gkyl_position_map *pmap,
-  int world_dim, bool set_extents
+  int world_dim, bool set_extents, const struct tok_critical_points *points
 )
 {
   struct gkyl_efit *efit = geo->efit;
-  struct tok_critical_points points = {0};
-  if (!tok_geometry_critical_points(efit, 32, &points)) {
-    return false;
-  }
-  int count = points.count;
-  double *R = points.R, *Z = points.Z, *psi = points.psi;
-  int *is_o = points.is_o;
+  int count = points->count;
+  // Keep the shared catalogue immutable while compacting this block's extra O-points.
+  double *R = gkyl_malloc(count * sizeof(double));
+  double *Z = gkyl_malloc(count * sizeof(double));
+  double *psi = gkyl_malloc(count * sizeof(double));
+  const int *is_o = points->is_o;
   bool ok = true;
-  int axis = tok_geometry_axis_index(efit, count, R, Z, is_o);
+  int axis = tok_geometry_axis_index(efit, count, points->R, points->Z, is_o);
 
   int n = 0;
-  // Compact candidates in place. Arbitrary user maps are never bounded by endpoint samples.
+  // Compact into block-local storage. Arbitrary maps are never bounded by endpoint samples.
   for (int k = 0; k < count; ++k) {
     if (!is_o[k] || k == axis) {
       continue;
     }
-    if (efit->limiter_xpt_filter && !efit_outline_contains(
-                                      efit->limiter_n, efit->limiter_R, efit->limiter_Z, R[k], Z[k],
-                                      8 * DBL_EPSILON * fmax(fabs(efit->rmin), fabs(efit->rmax)),
-                                      8 * DBL_EPSILON * fmax(fabs(efit->zmin), fabs(efit->zmax))
-                                    )) {
+    if (efit->limiter_xpt_filter &&
+        !efit_outline_contains(
+          efit->limiter_n, efit->limiter_R, efit->limiter_Z, points->R[k], points->Z[k],
+          8 * DBL_EPSILON * fmax(fabs(efit->rmin), fabs(efit->rmax)),
+          8 * DBL_EPSILON * fmax(fabs(efit->zmin), fabs(efit->zmax))
+        )) {
       continue;
     }
-    R[n] = R[k];
-    Z[n] = Z[k];
-    psi[n] = psi[k];
+    R[n] = points->R[k];
+    Z[n] = points->Z[k];
+    psi[n] = points->psi[k];
     ++n;
   }
   if (n > 0 && ok) {
@@ -364,6 +364,23 @@ tok_geometry_check_opoints(
       efit->name, n
     );
   }
+  gkyl_free(R);
+  gkyl_free(Z);
+  gkyl_free(psi);
+  return ok;
+}
+
+bool
+tok_geometry_check_opoints(
+  struct gkyl_tok_geo *geo, const struct gkyl_tok_geo_grid_inp *inp, struct gkyl_position_map *pmap,
+  int world_dim, bool set_extents
+)
+{
+  struct tok_critical_points points = {0};
+  if (!tok_geometry_critical_points(geo->efit, 32, &points)) {
+    return false;
+  }
+  bool ok = tok_geometry_check_opoints_catalogue(geo, inp, pmap, world_dim, set_extents, &points);
   tok_geometry_critical_points_release(&points);
   return ok;
 }

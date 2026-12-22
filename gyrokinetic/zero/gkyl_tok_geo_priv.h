@@ -1929,3 +1929,14 @@ bool tok_build_core_block_trace(
   const struct tok_core_ray *lower, const struct tok_core_ray *upper, double psi, double zlo,
   double zup, int n, double *r, double *z
 );
+
+/**
+ * Construct block-local contour state borrowing an immutable equilibrium.
+ *
+ * @param efit Equilibrium; must outlive the returned geometry.
+ * @param ginp Block-specific tracing and endpoint inputs.
+ * @return Owned contour helper, or NULL when efit is NULL.
+ */
+struct gkyl_tok_geo *tok_geo_new_from_efit(
+  struct gkyl_efit *efit, const struct gkyl_tok_geo_grid_inp *ginp
+);
