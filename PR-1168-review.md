@@ -2772,3 +2772,5 @@ Authorized baseline: `45bcfeb3b`. Implement and independently review the followi
 **Item 8:** modal-report buffer reuse implemented and reviewed. One/four-rank tests pass; 354/386 numerical output payloads match pre-change controls exactly.
 
 **Item 9:** participant-only optimizer EFIT construction implemented and reviewed. Spectator/split MPI tests pass with exact candidate-history preservation.
+
+**Item 10:** redundant positive surface-J sign state removed and independently reviewed. Focused metric tests and MPI optimizer/history comparisons pass. All ten implementations are complete; per-version GPU measurements and final evidence collection remain in progress.

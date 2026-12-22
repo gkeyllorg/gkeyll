@@ -338,18 +338,14 @@ tok_xpt_trial_preflight_interior_map(
 // Keep the additional near-degeneracy screen local to each surface sweep.
 static bool
 tok_xpt_trial_check_metric_jacobian(
-  struct gkyl_tok_geo_xptcut_trial_status *status, int *sign_state, double jacobian, double scale
+  struct gkyl_tok_geo_xptcut_trial_status *status, double jacobian, double scale
 )
 {
   double relative = fabs(jacobian) / fmax(scale, DBL_MIN);
-  int sign = jacobian < 0.0 ? -1 : 1;
   if (!gkyl_is_dfinite(jacobian) || !(jacobian > 0.0) || !gkyl_is_dfinite(relative) ||
-      relative <= 256.0 * DBL_EPSILON || (*sign_state != 0 && sign != *sign_state)) {
+      relative <= 256.0 * DBL_EPSILON) {
     tok_xpt_trial_reject(status, GKYL_XPTCUT_TRIAL_METRIC_JACOBIAN);
     return false;
-  }
-  if (*sign_state == 0) {
-    *sign_state = sign;
   }
   return true;
 }
@@ -364,8 +360,6 @@ tok_xpt_trial_preflight_surface_maps(
   int idx[3];
   for (int dir = 0; dir < up->grid.ndim; ++dir) {
     const struct gkyl_range *range = &up->nrange_surf[dir];
-    // Track the accepted positive orientation for this surface sweep.
-    int surface_jacobian_sign = 0;
     for (int ia = range->lower[1]; ia <= range->upper[1]; ++ia) {
       for (int ip = range->lower[0]; ip <= range->upper[0]; ++ip) {
         for (int it = range->lower[2]; it <= range->upper[2]; ++it) {
@@ -405,9 +399,7 @@ tok_xpt_trial_preflight_surface_maps(
 
           double jacobian = R * (dR_dpsi * dtheta[1] - dtheta[0] * dZ_dpsi);
           double scale = R * hypot(dR_dpsi, dZ_dpsi) * hypot(dtheta[0], dtheta[1]);
-          if (!tok_xpt_trial_check_metric_jacobian(
-                status, &surface_jacobian_sign, jacobian, scale
-              )) {
+          if (!tok_xpt_trial_check_metric_jacobian(status, jacobian, scale)) {
             return false;
           }
           if (!psi_boundary) {
