@@ -243,7 +243,7 @@ check_orthonormality(
     fprintf(
       stderr,
       "calc_metric.c: tangent-dual identity at node (%d,%d,%d), dir=%d: "
-      "e_%d . e^%d = %.17g, residual = %.6g roundoff bounds.\n",
+      "e_%d . e^%d = %.17g, residual = %.6g times the roundoff bounds.\n",
       idx[0], idx[1], idx[2], dir, pair[0] + 1, pair[1] + 1, product, residual
     );
     *max_residual = residual;
