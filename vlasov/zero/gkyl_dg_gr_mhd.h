@@ -82,8 +82,9 @@ struct gkyl_dg_gr_mhd_inp {
  * the legs of the frames of the edge carried there. A reflecting edge is a perfectly conducting
  * wall at rest in the coordinates of the spacetime (gr_mhd_wall_numerical_flux): no rest mass, no
  * energy at infinity, no tangential momentum and no magnetic flux cross it, with every solver, and
- * with GLM B_n and psi take the upwind flux of the GLM waves against the image (-B_n, psi). Such a
- * wall needs lenr > |shift| on its faces, that is faces outside of the horizons. There is no
+ * with GLM the MHD part takes the normal field decoupled from the image (-B_n, psi), B_n* = 0, as
+ * the interior faces do, and B_n and psi take the upwind flux of the GLM waves against the image.
+ * Such a wall needs lenr > |shift| on its faces, that is faces outside of the horizons. There is no
  * boundary surface term.
  *
  * The speed c_h of the GLM correction is that of gkyl_dg_gr_mhd_set_glm_ch (initially that of the

@@ -11,16 +11,11 @@
 //              (gkyl_dg_gr_mhd) in Minkowski space to round-off: on a periodic wavy map, on the same
 //              map with reflecting edges in direction 0, on an affine map with copy and reflecting
 //              edges, and on a position map without and with copy and reflecting edges, with the GLM
-//              correction but on the reflecting edges. The general relativistic copy edge keeps the
-//              components of the momentum and the field in the frame of the coordinate directions,
-//              the special relativistic one the Cartesian components; the two agree where the frames
-//              of the two faces of the boundary cell are the same, as on the affine map and the
-//              position map. With GLM the general relativistic wall solves the MHD part without the
-//              divergence scheme, whose flux jumps of the divergence waves enter the normal
-//              momentum, and the special relativistic wall the solver between the trace and its
-//              mirror image (the MHD part from the states decoupled by the GLM correction, as on the
-//              interior faces): the two differ by those jumps. The ghost cells of the edges hold
-//              NaN.
+//              correction. The general relativistic copy edge keeps the components of the momentum
+//              and the field in the frame of the coordinate directions, the special relativistic
+//              one the Cartesian components; the two agree where the frames of the two faces of the
+//              boundary cell are the same, as on the affine map and the position map. The ghost
+//              cells of the edges hold NaN.
 //   uniform  : on a periodic wavy map the right side of a uniform state (the projection of the state
 //              times J) vanishes to round-off, for both objects, with the GLM correction.
 //   walls    : on the wavy map with reflecting edges in direction 0 (curved walls whose ghost cells
@@ -514,8 +509,7 @@ box_of(enum map_kind kind)
 
 // The right sides and the CFL rates of the special and general relativistic solves of the same
 // state, on the map of the kind, with the flux boundary condition edge_bc on the two edges of
-// direction 0 (the other directions are periodic); with the GLM correction but on reflecting
-// edges.
+// direction 0 (the other directions are periodic); with the GLM correction.
 static void
 test_minkowski_case(int cdim, int rp, enum map_kind kind, enum gkyl_dg_fluid_flux_bc edge_bc)
 {
@@ -531,10 +525,9 @@ test_minkowski_case(int cdim, int rp, enum map_kind kind, enum gkyl_dg_fluid_flu
   enum gkyl_dg_fluid_flux_bc bc[6] = {GKYL_DG_FLUID_FLUX_BC_NONE};
   bc[0] = bc[cdim] = edge_bc;
   int cells[3] = {5, 4, 3};
-  bool is_glm = edge_bc != GKYL_DG_FLUID_FLUX_BC_REFLECT;
   struct mhd_solve sr, gr;
-  mhd_solve_init(&sr, cdim, SYS_SR_MHD, rp, is_glm, cells, map, &bm, pm, bc);
-  mhd_solve_init(&gr, cdim, SYS_GR_MHD, rp, is_glm, cells, map, &bm, pm, bc);
+  mhd_solve_init(&sr, cdim, SYS_SR_MHD, rp, true, cells, map, &bm, pm, bc);
+  mhd_solve_init(&gr, cdim, SYS_GR_MHD, rp, true, cells, map, &bm, pm, bc);
 
   int ncomp = 9 * sr.num_basis;
   long vol = sr.local_ext.volume;

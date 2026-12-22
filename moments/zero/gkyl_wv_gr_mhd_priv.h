@@ -880,16 +880,19 @@ gr_mhd_node_face_flux(
  * Numerical flux through a face on a perfectly conducting wall at rest in the coordinates of the
  * spacetime, for solvers that form the exterior state of the wall themselves. The wall moves at
  * v = shift/lenr along the normal in the frame of the face (below the speed of light: the face is
- * outside of every horizon). The MHD part is solved in the rest frame of the wall, without the
- * divergence scheme, between the state and its mirror image there (the normal four-velocity and the
- * normal field reversed, as gr_mhd_wall_image): by symmetry nothing crosses the wall but the normal
- * momentum, at the rate p_w of the solver (the normal velocity and the normal field vanish on the
- * wall, and with them the fluxes of D, tau, the tangential momentum and the field). Back in the
- * frame of the face and through the face at rest in the coordinates, the flux lenr f - shift q is
- * lenr p_w for the normal momentum, shift p_w for tau and zero for D, the tangential momentum and
- * the tangential field (as gr_euler_wall_numerical_flux). With GLM, B_n and psi take the upwind
- * flux of the linear system of the face, f = lenr c_h (psi, B_n) - shift (B_n, psi) with speeds
- * -+lenr c_h - shift, between the state and its image (-B_n, psi).
+ * outside of every horizon). With GLM the state first takes the normal field of the state and its
+ * image (-B_n, psi) decoupled by the GLM correction, B_n* = 0, at fixed primitive variables
+ * (gkyl_sr_mhd_frame_div_states), as on the interior faces. The MHD part is solved in the rest
+ * frame of the wall, without the divergence scheme, between the state and its mirror image there
+ * (the normal four-velocity and the normal field reversed, as gr_mhd_wall_image): by symmetry
+ * nothing crosses the wall but the normal momentum, at the rate p_w of the solver (the normal
+ * velocity and the normal field vanish on the wall, and with them the fluxes of D, tau, the
+ * tangential momentum and the field). Back in the frame of the face and through the face at rest
+ * in the coordinates, the flux lenr f - shift q is lenr p_w for the normal momentum, shift p_w for
+ * tau and zero for D, the tangential momentum and the tangential field (as
+ * gr_euler_wall_numerical_flux). With GLM, B_n and psi take the upwind flux of the linear system
+ * of the face, f = lenr c_h (psi, B_n) - shift (B_n, psi) with speeds -+lenr c_h - shift, between
+ * the state and its image (-B_n, psi).
  *
  * @param numerical_flux Numerical flux function of the Riemann solver.
  * @param divb Divergence scheme (GLM or none).
@@ -912,11 +915,11 @@ gr_mhd_wall_numerical_flux(
 )
 {
   // The state in the rest frame of the wall (B_n does not change under the boost along the
-  // normal) and its mirror image.
+  // normal) and its mirror image, with GLM on the decoupled normal field B_n* = 0.
   struct gkyl_sr_mhd_prim p, pw;
   gkyl_sr_mhd_frame_prim(eos, q, &p);
   double v = shift / lenr, winv2 = (1.0 - v) * (1.0 + v), g = 1.0 / sqrt(winv2);
-  const double *B = &q[5];
+  const double B[3] = {divb == GKYL_MHD_DIVB_GLM ? 0.0 : q[5], q[6], q[7]};
   double ez = -(p.v[0] * B[1] - p.v[1] * B[0]), ey = -(p.v[2] * B[0] - p.v[0] * B[2]);
   double bw[3] = {B[0], g * (B[1] + v * ez), g * (B[2] - v * ey)};
   double uw[3] = {g * (p.u[0] - v * p.w), p.u[1], p.u[2]};
@@ -940,7 +943,7 @@ gr_mhd_wall_numerical_flux(
   double smax = lenr * s * winv2 / (1.0 - s * fabs(v));
   if (divb == GKYL_MHD_DIVB_GLM) {
     // u = (B_n, psi) on the two sides; the jump u_r - u_l = a_m (1, -1) + a_p (1, 1).
-    double bn = edge_sign < 0 ? -B[0] : B[0];
+    double bn = edge_sign < 0 ? -q[5] : q[5];
     double ul[2] = {bn, q[8]}, ur[2] = {-bn, q[8]};
     double lm = -lenr * ch - shift, lp = lenr * ch - shift;
     double d0 = ur[0] - ul[0], d1 = ur[1] - ul[1];
