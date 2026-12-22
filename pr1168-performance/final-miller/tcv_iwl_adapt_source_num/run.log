@@ -1,0 +1,71 @@
+TCV Miller: R_omp=[1.05346628698, 1.15559308033] m, psi_LCFS=0.03483576483 Wb/rad (2/5 of radial grid).
+
+Number of update calls 1
+Number of forward-Euler calls 8
+Number of RK stage-2 failures 2
+  Max rel dt diff for RK stage-2 failures 0.0268953
+  Min rel dt diff for RK stage-2 failures 0.0268953
+Number of RK stage-3 failures 1
+Number of write calls 8
+Timing:
+  - Time loop:                         9.8202e-02 sec.
+    * Forward Euler:                   7.6321e-02 sec. / 77.72 %.
+      ^ Collision moments (charged):   1.1222e-02 sec. / 14.70 %.
+      ^ Reaction moments (charged):    0.0000e+00 sec. / 0.00 %.
+      ^ Collision moments (neutral):   0.0000e+00 sec. / 0.00 %.
+      ^ Reaction moments (neutral):    0.0000e+00 sec. / 0.00 %.
+      ^ Radiation moments:             0.0000e+00 sec. / 0.00 %.
+      ^ Species gyroaverage:           0.0000e+00 sec. / 0.00 %.
+      ^ Species LTE:                   9.6330e-03 sec. / 12.62 %.
+      ^ Collisionless terms (charged): 3.7030e-02 sec. / 48.52 %.
+      ^ Collision terms (charged):     2.1308e-02 sec. / 27.92 %.
+      ^ Damping (charged):             0.0000e+00 sec. / 0.00 %.
+      ^ df/dt multiplier (charged):    0.0000e+00 sec. / 0.00 %.
+      ^ Diffusion (charged):           0.0000e+00 sec. / 0.00 %.
+      ^ Radiation terms:               0.0000e+00 sec. / 0.00 %.
+      ^ Reaction terms (charged):      0.0000e+00 sec. / 0.00 %.
+      ^ Boundary fluxes (charged):     5.0850e-03 sec. / 6.66 %.
+      ^ omega_cfl (charged):           3.3800e-04 sec. / 0.44 %.
+      ^ Sources (charged):             5.6720e-03 sec. / 7.43 %.
+      ^ BGK Sources (charged):             0.0000e+00 sec. / 0.00 %.
+      ^ Collisionless terms (neutral): 0.0000e+00 sec. / 0.00 %.
+      ^ Species LTE (neutral):         0.0000e+00 sec. / 0.00 %.
+      ^ Boundary fluxes (neutral):     0.0000e+00 sec. / 0.00 %.
+      ^ Collision terms (neutral):     0.0000e+00 sec. / 0.00 %.
+      ^ Reaction terms (neutral):      0.0000e+00 sec. / 0.00 %.
+      ^ omega_cfl (neutral):           0.0000e+00 sec. / 0.00 %.
+      ^ Sources (neutral):             0.0000e+00 sec. / 0.00 %.
+      ^ Time step reduction:           1.0000e-06 sec. / 0.00 %.
+      ^ Step f:                        1.1620e-03 sec. / 1.52 %.
+      ^ Accounted for:                 107.20 %.
+    * Field solves:                    2.0730e-03 sec. / 2.11 %.
+      ^ Phi eqn RHS:                   4.1600e-04 sec. / 20.07 %.
+      ^ Phi eqn solve:                 1.6540e-03 sec. / 79.79 %.
+      ^ Accounted for:                 99.86 %.
+    * Boundary conditions::            1.4424e-02 sec. / 14.69 %.
+      ^ Species (charged):             1.8250e-02 sec. / 126.53 %.
+      ^ Species (neutral):             0.0000e+00 sec. / 0.00 %.
+      ^ Accounted for:                 126.53 %.
+    * Time rate diagnostics:           1.7000e-04 sec. / 0.17 %.
+      ^ Charged species:               1.5300e-04 sec. / 90.00 %.
+      ^ Phi:                           1.7000e-05 sec. / 10.00 %.
+      ^ Accounted for:                 100.00 %.
+    * Positivity:                      0.0000e+00 sec. / 0.00 %.
+      ^ Species (charged):             0.0000e+00 sec. / 0.00 %.
+      ^ Species (neutral):             0.0000e+00 sec. / 0.00 %.
+      ^ Quasineutrality:               0.0000e+00 sec. / 0.00 %.
+      ^ Accounted for:                 100.00 %.
+    * Time stepper arithmetic:         7.8900e-04 sec. / 0.80 %.
+    * Accounted for:                   95.49 %.
+  - I/O:                               2.4086e-02 sec.
+    * f write (charged):               1.7900e-03 sec. / 7.43 %.
+    * Species diag calc (charged):     4.6320e-03 sec. / 19.23 %.
+    * Species diag write (charged):    1.6799e-02 sec. / 69.75 %.
+    * f write (neutral):               0.0000e+00 sec. / 0.00 %.
+    * Species diag calc (neutral):     0.0000e+00 sec. / 0.00 %.
+    * Species diag write (neutral):    0.0000e+00 sec. / 0.00 %.
+    * Field write:                     5.0900e-04 sec. / 2.11 %.
+    * Field diag calc:                 1.8000e-05 sec. / 0.07 %.
+    * Field diag write:                2.1800e-04 sec. / 0.91 %.
+    * Common write:                    1.2000e-04 sec. / 0.50 %.
+    * Accounted for:                   100.00 %.

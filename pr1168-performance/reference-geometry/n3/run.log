@@ -1,0 +1,60 @@
+  shift_fac_core = 1.014971e+00
+  shift_fac_pf = 9.800778e-01
+  X-point @ (R,Z) = (1.442218059e+00,-9.235165e-01)
+  psi_axis = -9.2769770000000e-02
+  psi_sep = 1.4975397622291e-01
+  psi_min_core = 1.0522661641638e-01
+  psi_max_sol = 1.6954391391470e-01
+  psi_min_pf = 1.4480649179996e-01
+  Npsi_sol        = 8
+  Npsi_pf         = 2
+  Npsi_core       = 18
+  Ntheta_divertor = 6
+  Ntheta_sol      = 12
+  shift_fac_core = 1.014971e+00
+  shift_fac_pf = 9.800778e-01
+  X-point @ (R,Z) = (1.442218059e+00,-9.235165e-01)
+  psi_axis = -9.2769770000000e-02
+  psi_sep = 1.4975397622291e-01
+  psi_min_core = 1.0522661641638e-01
+  psi_max_sol = 1.6954391391470e-01
+  psi_min_pf = 1.4480649179996e-01
+  Npsi_sol        = 8
+  Npsi_pf         = 2
+  Npsi_core       = 18
+  Ntheta_divertor = 6
+  Ntheta_sol      = 12
+  shift_fac_core = 1.014971e+00
+  shift_fac_pf = 9.800778e-01
+  X-point @ (R,Z) = (1.442218059e+00,-9.235165e-01)
+  psi_axis = -9.2769770000000e-02
+  psi_sep = 1.4975397622291e-01
+  psi_min_core = 1.0522661641638e-01
+  psi_max_sol = 1.6954391391470e-01
+  psi_min_pf = 1.4480649179996e-01
+  Npsi_sol        = 8
+  Npsi_pf         = 2
+  Npsi_core       = 18
+  Ntheta_divertor = 6
+  Ntheta_sol      = 12
+Rank 0 handles 6 Apps
+  Rank 0 handles block 0
+  Rank 0 handles block 1
+  Rank 0 handles block 2
+  Rank 0 handles block 3
+  Rank 0 handles block 4
+  Rank 0 handles block 5
+Rank 1 handles 6 Apps
+  Rank 1 handles block 0
+  Rank 1 handles block 1
+  Rank 1 handles block 2
+  Rank 1 handles block 3
+  Rank 1 handles block 4
+  Rank 1 handles block 5
+Rank 2 handles 6 Apps
+  Rank 2 handles block 0
+  Rank 2 handles block 1
+  Rank 2 handles block 2
+  Rank 2 handles block 3
+  Rank 2 handles block 4
+  Rank 2 handles block 5

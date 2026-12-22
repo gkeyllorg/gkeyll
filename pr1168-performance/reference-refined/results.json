@@ -1,0 +1,28 @@
+[
+  {
+    "command": [
+      "/Users/mfrancis/Documents/gkeyll/code/gkeyll_v5/gkylsoft/openmpi/bin/mpirun",
+      "-np",
+      "1",
+      "/Users/mfrancis/Documents/gkeyll/code/gkeyll_v5/gkeyll/pr1168-performance/asdex_reference",
+      "-M",
+      "-d1",
+      "-s2"
+    ],
+    "returncode": 0,
+    "seconds": 31.766307708006934
+  },
+  {
+    "command": [
+      "/Users/mfrancis/Documents/gkeyll/code/gkeyll_v5/gkylsoft/openmpi/bin/mpirun",
+      "-np",
+      "3",
+      "/Users/mfrancis/Documents/gkeyll/code/gkeyll_v5/gkeyll/pr1168-performance/asdex_reference",
+      "-M",
+      "-d3",
+      "-s2"
+    ],
+    "returncode": 134,
+    "seconds": 36.77321237500291
+  }
+]

@@ -1,0 +1,183 @@
+  shift_fac_core = 1.014971e+00
+  shift_fac_pf = 9.800778e-01
+  X-point @ (R,Z) = (1.442218059e+00,-9.235165e-01)
+  psi_axis = -9.2769770000000e-02
+  psi_sep = 1.4975397622291e-01
+  psi_min_core = 1.0522661641638e-01
+  psi_max_sol = 1.6954391391470e-01
+  psi_min_pf = 1.4480649179996e-01
+  Npsi_sol        = 8
+  Npsi_pf         = 2
+  Npsi_core       = 18
+  Ntheta_divertor = 6
+  Ntheta_sol      = 12
+  shift_fac_core = 1.014971e+00
+  shift_fac_pf = 9.800778e-01
+  X-point @ (R,Z) = (1.442218059e+00,-9.235165e-01)
+  psi_axis = -9.2769770000000e-02
+  psi_sep = 1.4975397622291e-01
+  psi_min_core = 1.0522661641638e-01
+  psi_max_sol = 1.6954391391470e-01
+  psi_min_pf = 1.4480649179996e-01
+  Npsi_sol        = 8
+  Npsi_pf         = 2
+  Npsi_core       = 18
+  Ntheta_divertor = 6
+  Ntheta_sol      = 12
+  shift_fac_core = 1.014971e+00
+  shift_fac_pf = 9.800778e-01
+  X-point @ (R,Z) = (1.442218059e+00,-9.235165e-01)
+  psi_axis = -9.2769770000000e-02
+  psi_sep = 1.4975397622291e-01
+  psi_min_core = 1.0522661641638e-01
+  psi_max_sol = 1.6954391391470e-01
+  psi_min_pf = 1.4480649179996e-01
+  Npsi_sol        = 8
+  Npsi_pf         = 2
+  Npsi_core       = 18
+  Ntheta_divertor = 6
+  Ntheta_sol      = 12
+Rank 0 handles 6 Apps
+  Rank 0 handles block 0
+  Rank 0 handles block 1
+  Rank 0 handles block 2
+  Rank 0 handles block 3
+  Rank 0 handles block 4
+  Rank 0 handles block 5
+Rank 1 handles 6 Apps
+  Rank 1 handles block 0
+  Rank 1 handles block 1
+  Rank 1 handles block 2
+  Rank 1 handles block 3
+  Rank 1 handles block 4
+  Rank 1 handles block 5
+Rank 2 handles 6 Apps
+  Rank 2 handles block 0
+  Rank 2 handles block 1
+  Rank 2 handles block 2
+  Rank 2 handles block 3
+  Rank 2 handles block 4
+  Rank 2 handles block 5
+0[mfrancis-lt1:78619] *** Process received signal ***
+[mfrancis-lt1:78619] Signal: Abort trap: 6 (6)
+[mfrancis-lt1:78619] Signal code:  (0)
+[mfrancis-lt1:78619] [ 0] 0   libsystem_platform.dylib            0x000000019b62f144 _sigtramp + 56
+[mfrancis-lt1:78620] *** Process received signal ***
+[mfrancis-lt1:78620] Signal: Abort trap: 6 (6)
+[mfrancis-lt1:78620] Signal code:  (0)
+[mfrancis-lt1:78620] [ 0] 0   libsystem_platform.dylib            0x000000019b62f144 _sigtramp + 56
+[mfrancis-lt1:78620] [ 1] 0   libsystem_pthread.dylib             0x00000001965d1960 pthread_kill + 296
+[mfrancis-lt1:78620] [mfrancis-lt1:78619] [ 1] 0   libsystem_pthread.dylib             0x00000001965d1960 pthread_kill + 296
+[mfrancis-lt1:78619] [ 2] 0   libsystem_c.dylib                   0x00000001966654ac abort + 148
+[ 2] 0   libsystem_c.dylib                   0x00000001966654ac abort + 148
+[mfrancis-lt1:78620] [ 3] [mfrancis-lt1:78619] [ 3] 0   libsystem_malloc.dylib              0x0000000197eeac6c malloc_vreport + 900
+[mfrancis-lt1:78619] [ 4] 0   libsystem_malloc.dylib              0x0000000197eee638 malloc_report + 64
+[mfrancis-lt1:78619] [ 5] 0   libsystem_malloc.dylib              0x0000000197ef3a18 ___BUG_IN_CLIENT_OF_LIBMALLOC_POINTER_BEING_FREED_WAS_NOT_ALLOCATED + 48
+[mfrancis-lt1:78619] [ 6] 0   libsystem_malloc.dylib              0x0000000197eeac6c malloc_vreport + 900
+[mfrancis-lt1:78620] [ 4] 0   libsystem_malloc.dylib              0x0000000197eee638 malloc_report + 64
+[mfrancis-lt1:78620] [ 5] 0   libsystem_malloc.dylib              0x0000000197ef3a18 ___BUG_IN_CLIENT_OF_LIBMALLOC_POINTER_BEING_FREED_WAS_NOT_ALLOCATED + 48
+[mfrancis-lt1:78620] [ 6] 
+Number of update calls 2
+Number of forward-Euler calls 6
+Number of RK stage-2 failures 0
+Number of RK stage-3 failures 0
+Number of write calls 26.
+Timing:
+  - Time loop:                         2.0887e-01 sec.
+    * Forward Euler:                   1.8746e-01 sec. / 89.75 %.
+      ^ Collision moments (charged):   9.6470e-03 sec. / 5.15 %.
+      ^ Reaction moments (charged):    0.0000e+00 sec. / 0.00 %.
+      ^ Collision moments (neutral):   0.0000e+00 sec. / 0.00 %.
+      ^ Reaction moments (neutral):    0.0000e+00 sec. / 0.00 %.
+      ^ Radiation moments:             0.0000e+00 sec. / 0.00 %.
+      ^ Species gyroaverage:           0.0000e+00 sec. / 0.00 %.
+      ^ Collisionless terms (charged): 0.0000e+00 sec. / 0.00 %.
+      ^ Collision terms (charged):     5.2505e-02 sec. / 28.01 %.
+      ^ Diffusion (charged):           0.0000e+00 sec. / 0.00 %.
+      ^ Radiation terms:               0.0000e+00 sec. / 0.00 %.
+      ^ Reaction terms (charged):      0.0000e+00 sec. / 0.00 %.
+      ^ Boundary fluxes (charged):     0.0000e+00 sec. / 0.00 %.
+      ^ omega_cfl (charged):           1.9940e-03 sec. / 1.06 %.
+      ^ Sources (charged):             0.0000e+00 sec. / 0.00 %.
+      ^ Collisionless terms (neutral): 0.0000e+00 sec. / 0.00 %.
+      ^ Collision terms (neutral):     0.0000e+00 sec. / 0.00 %.
+      ^ Reaction terms (neutral):      0.0000e+00 sec. / 0.00 %.
+      ^ omega_cfl (neutral):           0.0000e+00 sec. / 0.00 %.
+      ^ Sources (neutral):             0.0000e+00 sec. / 0.00 %.
+      ^ Time step reduction:           1.1000e-05 sec. / 0.01 %.
+      ^ Step f:                        7.3370e-03 sec. / 3.91 %.
+      ^ Accounted for:                 98.44 %.
+    * Field solves:                    6.3940e-03 sec. / 3.06 %.
+      ^ Phi eqn RHS:                   1.9480e-03 sec. / 30.47 %.
+      ^ Phi eqn solve:                 4.4390e-03 sec. / 69.42 %.
+      ^ Accounted for:                 99.89 %.
+    * Boundary conditions::            1.1121e-02 sec. / 5.32 %.
+      ^ Species (charged):             1.1108e-02 sec. / 99.88 %.
+      ^ Species (neutral):             0.0000e+00 sec. / 0.00 %.
+      ^ Accounted for:                 99.88 %.
+    * Time rate diagnostics:           1.2500e-03 sec. / 0.60 %.
+      ^ Charged species:               0.0000e+00 sec. / 0.00 %.
+      ^ Phi:                           0.0000e+00 sec. / 0.00 %.
+      ^ Accounted for:                 100.00 %.
+    * Positivity shift:                0.0000e+00 sec. / 0.00 %.
+      ^ Species (charged):             0.0000e+00 sec. / 0.00 %.
+      ^ Species (neutral):             0.0000e+00 sec. / 0.00 %.
+      ^ Quasineutrality:               0.0000e+00 sec. / 0.00 %.
+      ^ Accounted for:                 100.00 %.
+    * Time stepper arithmetic:         7.3040e-03 sec. / 3.50 %.
+    * Accounted for:                   102.23 %.
+  - I/O:                               1.4750e-01 sec.
+    * f write (charged):               3.0123e-02 sec. / 20.42 %.
+    * Species diag calc (charged):     5.3000e-03 sec. / 3.59 %.
+    * Species diag write (charged):    1.0075e-01 sec. / 68.30 %.
+    * f write (neutral):               0.0000e+00 sec. / 0.00 %.
+    * Species diag calc (neutral):     0.0000e+00 sec. / 0.00 %.
+    * Species diag write (neutral):    0.0000e+00 sec. / 0.00 %.
+    * Field write:                     0.0000e+00 sec. / 0.00 %.
+    * Field diag calc:                 0.0000e+00 sec. / 0.00 %.
+    * Field diag write:                0.0000e+00 sec. / 0.00 %.
+    * Common write:                    1.0000e-04 sec. / 0.07 %.
+    * Accounted for:                   100.00 %.
+[mfrancis-lt1:78618] *** Process received signal ***
+[mfrancis-lt1:78618] Signal: Abort trap: 6 (6)
+[mfrancis-lt1:78618] Signal code:  (0)
+[mfrancis-lt1:78618] [ 0] 0   libsystem_platform.dylib            0x000000019b62f144 _sigtramp + 56
+[mfrancis-lt1:78618] [ 1] 0   libsystem_pthread.dylib             0x00000001965d1960 pthread_kill + 296
+[mfrancis-lt1:78618] [ 2] 0   libsystem_c.dylib                   0x00000001966654ac abort + 148
+[mfrancis-lt1:78618] [ 3] 0   libsystem_malloc.dylib              0x0000000197eeac6c malloc_vreport + 900
+[mfrancis-lt1:78618] [ 4] 0   libsystem_malloc.dylib              0x0000000197eee638 malloc_report + 64
+[mfrancis-lt1:78618] [ 5] 0   libsystem_malloc.dylib              0x0000000197ef3a18 ___BUG_IN_CLIENT_OF_LIBMALLOC_POINTER_BEING_FREED_WAS_NOT_ALLOCATED + 48
+[mfrancis-lt1:78618] [ 6] 0   libg0gyrokinetic.so                 0x0000000108400400 array_free + 60
+[mfrancis-lt1:78618] [ 7] 0   libg0gyrokinetic.so                 0x00000001062b4400 array_free + 60
+[mfrancis-lt1:78619] [ 7] 0   libg0gyrokinetic.so                 0x0000000108420400 array_free + 60
+[mfrancis-lt1:78620] [ 7] 0   libg0gyrokinetic.so                 0x0000000107f6d2f4 gk_species_moment_release_kinetic + 28
+[mfrancis-lt1:78619] [ 8] 0   libg0gyrokinetic.so                 0x000000010a0d92f4 gk_species_moment_release_kinetic + 28
+[mfrancis-lt1:78620] [ 8] 0   libg0gyrokinetic.so                 0x000000010a0b92f4 gk_species_moment_release_kinetic + 28
+[mfrancis-lt1:78618] [ 8] 0   libg0gyrokinetic.so                 0x000000010a0b47e4 gk_species_kinetic_release + 284
+[mfrancis-lt1:78618] [ 9] 0   libg0gyrokinetic.so                 0x0000000107f687e4 gk_species_kinetic_release + 284
+[mfrancis-lt1:78619] [ 9] 0   libg0gyrokinetic.so                 0x000000010a0d47e4 gk_species_kinetic_release + 284
+[mfrancis-lt1:78620] [ 9] 0   libg0gyrokinetic.so                 0x0000000107f8a878 gkyl_gyrokinetic_app_release + 332
+[mfrancis-lt1:78619] [10] 0   libg0gyrokinetic.so                 0x000000010a0f6878 gkyl_gyrokinetic_app_release + 332
+[mfrancis-lt1:78620] [10] 0   libg0gyrokinetic.so                 0x000000010a0d6878 gkyl_gyrokinetic_app_release + 332
+[mfrancis-lt1:78618] [10] 0   libg0gyrokinetic.so                 0x0000000107f9d760 gkyl_gyrokinetic_multib_app_release + 800
+[mfrancis-lt1:78619] [11] 0   libg0gyrokinetic.so                 0x000000010a109760 gkyl_gyrokinetic_multib_app_release + 800
+[mfrancis-lt1:78620] [11] 0   libg0gyrokinetic.so                 0x000000010a0e9760 gkyl_gyrokinetic_multib_app_release + 800
+[mfrancis-lt1:78618] [11] 0   libg0gyrokinetic.so                 0x000000010a0f3538 gyrokinetic_run_multib_simulation + 1588
+[mfrancis-lt1:78618] [12] 0   libg0gyrokinetic.so                 0x0000000107fa7538 gyrokinetic_run_multib_simulation + 1588
+[mfrancis-lt1:78619] [12] 0   libg0gyrokinetic.so                 0x000000010a113538 gyrokinetic_run_multib_simulation + 1588
+[mfrancis-lt1:78620] [12] 0   asdex_reference                     0x000000010454f1c8 main + 5468
+0   asdex_reference                     0x00000001046e71c8 main + 5468
+[mfrancis-lt1:78618] [13] 0   asdex_reference                     0x000000010224f1c8 main + 5468
+[mfrancis-lt1:78619] [13] [mfrancis-lt1:78620] [13] 0   dyld                                0x00000001964fcf90 start + 6652
+[mfrancis-lt1:78618] *** End of error message ***
+0   dyld                                0x00000001964fcf90 start + 6652
+[mfrancis-lt1:78619] *** End of error message ***
+0   dyld                                0x00000001964fcf90 start + 6652
+[mfrancis-lt1:78620] *** End of error message ***
+--------------------------------------------------------------------------
+Primary job  terminated normally, but 1 process returned
+a non-zero exit code. Per user-direction, the job has been aborted.
+--------------------------------------------------------------------------
+--------------------------------------------------------------------------
+mpirun noticed that process rank 2 with PID 0 on node mfrancis-lt1 exited on signal 6 (Abort trap: 6).
+--------------------------------------------------------------------------

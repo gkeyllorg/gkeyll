@@ -1,0 +1,82 @@
+  shift_fac_core = 1.014971e+00
+  shift_fac_pf = 9.800778e-01
+  X-point @ (R,Z) = (1.442218059e+00,-9.235165e-01)
+  psi_axis = -9.2769770000000e-02
+  psi_sep = 1.4975397622291e-01
+  psi_min_core = 1.0522661641638e-01
+  psi_max_sol = 1.6954391391470e-01
+  psi_min_pf = 1.4480649179996e-01
+  Npsi_sol        = 8
+  Npsi_pf         = 2
+  Npsi_core       = 18
+  shift_fac_core = 1.014971e+00
+  shift_fac_pf = 9.800778e-01
+  X-point @ (R,Z) = (1.442218059e+00,-9.235165e-01)
+  psi_axis = -9.2769770000000e-02
+  psi_sep = 1.4975397622291e-01
+  psi_min_core = 1.0522661641638e-01
+  psi_max_sol = 1.6954391391470e-01
+  psi_min_pf = 1.4480649179996e-01
+  Npsi_sol        = 8
+  Npsi_pf         = 2
+  Npsi_core       = 18
+  Ntheta_divertor = 6
+  Ntheta_sol      = 12
+  Ntheta_divertor = 6
+  Ntheta_sol      = 12
+  shift_fac_core = 1.014971e+00
+  shift_fac_pf = 9.800778e-01
+  X-point @ (R,Z) = (1.442218059e+00,-9.235165e-01)
+  psi_axis = -9.2769770000000e-02
+  psi_sep = 1.4975397622291e-01
+  psi_min_core = 1.0522661641638e-01
+  psi_max_sol = 1.6954391391470e-01
+  psi_min_pf = 1.4480649179996e-01
+  Npsi_sol        = 8
+  Npsi_pf         = 2
+  Npsi_core       = 18
+  Ntheta_divertor = 6
+  Ntheta_sol      = 12
+Rank 0 handles 6 Apps
+  Rank 0 handles block 0
+  Rank 0 handles block 1
+  Rank 0 handles block 2
+  Rank 0 handles block 3
+  Rank 0 handles block 4
+  Rank 0 handles block 5
+Rank 1 handles 6 Apps
+  Rank 1 handles block 0
+  Rank 1 handles block 1
+  Rank 1 handles block 2
+  Rank 1 handles block 3
+  Rank 1 handles block 4
+  Rank 1 handles block 5
+Rank 2 handles 6 Apps
+  Rank 2 handles block 0
+  Rank 2 handles block 1
+  Rank 2 handles block 2
+  Rank 2 handles block 3
+  Rank 2 handles block 4
+  Rank 2 handles block 5
+[mfrancis-lt1:76763] *** Process received signal ***
+[mfrancis-lt1:76763] Signal: Segmentation fault: 11 (11)
+[mfrancis-lt1:76763] Signal code: Invalid permissions (2)
+[mfrancis-lt1:76763] Failing at address: 0x2000000771488db
+[mfrancis-lt1:76763] [ 0] 0   libsystem_platform.dylib            0x000000019b62f144 _sigtramp + 56
+[mfrancis-lt1:76763] [ 1] 0   libg0gyrokinetic.so                 0x00000001082c4d8c gkyl_proj_on_basis_advance + 120
+[mfrancis-lt1:76763] [ 2] 0   libg0gyrokinetic.so                 0x0000000109f4f50c gk_species_projection_calc_max_prim + 108
+[mfrancis-lt1:76763] [ 3] 0   libg0gyrokinetic.so                 0x0000000109f4f0e4 gk_species_projection_calc_kinetic + 48
+[mfrancis-lt1:76763] [ 4] 0   libg0gyrokinetic.so                 0x0000000109f3b318 gk_species_apply_ic + 116
+[mfrancis-lt1:76763] [ 5] 0   libg0gyrokinetic.so                 0x0000000109f5fc98 gkyl_gyrokinetic_app_apply_ic_species + 92
+[mfrancis-lt1:76763] [ 6] 0   libg0gyrokinetic.so                 0x0000000109f760bc gkyl_gyrokinetic_multib_app_apply_ic + 148
+[mfrancis-lt1:76763] [ 7] 0   libg0gyrokinetic.so                 0x0000000109f86b60 gyrokinetic_run_multib_simulation + 280
+[mfrancis-lt1:76763] [ 8] 0   asdex_reference                     0x00000001042e71c8 main + 5468
+[mfrancis-lt1:76763] [ 9] 0   dyld                                0x00000001964fcf90 start + 6652
+[mfrancis-lt1:76763] *** End of error message ***
+--------------------------------------------------------------------------
+Primary job  terminated normally, but 1 process returned
+a non-zero exit code. Per user-direction, the job has been aborted.
+--------------------------------------------------------------------------
+--------------------------------------------------------------------------
+mpirun noticed that process rank 0 with PID 0 on node mfrancis-lt1 exited on signal 11 (Segmentation fault: 11).
+--------------------------------------------------------------------------

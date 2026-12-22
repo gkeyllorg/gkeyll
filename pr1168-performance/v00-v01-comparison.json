@@ -1,0 +1,2767 @@
+[
+  {
+    "fixture": "asdex",
+    "ranks": 1,
+    "files": 856,
+    "same_files": true,
+    "binary_payload_mismatches": [
+      "asdex_b5-balance_particle.gkyl",
+      "asdex_b1-ion_balance_energy.gkyl",
+      "asdex_b0-ion_fdot_integrated_HamiltonianMoments.gkyl",
+      "asdex_b3-field_energy.gkyl",
+      "asdex_b0-elc_M2perp_0.gkyl",
+      "asdex_b2-elc_M2perp_0.gkyl",
+      "asdex_b0-balance_energy.gkyl",
+      "asdex_b1-ion_M2par_1.gkyl",
+      "asdex_b3-ion_1.gkyl",
+      "asdex_b0-ion_0.gkyl",
+      "asdex_b3-ion_M1_1.gkyl",
+      "asdex_b5-elc_bflux_yupper_integrated_HamiltonianMoments.gkyl",
+      "asdex_b3-elc_bflux_xlower_integrated_HamiltonianMoments.gkyl",
+      "asdex_b1-ion_1.gkyl",
+      "asdex_b3-elc_balance_energy.gkyl",
+      "asdex_b2-field_energy.gkyl",
+      "asdex_b2-elc_fdot_integrated_HamiltonianMoments.gkyl",
+      "asdex_b4-elc_BiMaxwellianMoments_0.gkyl",
+      "asdex_b5-ion_M1_1.gkyl",
+      "asdex_b4-ion_bc_zupper_vcutsq_1.gkyl",
+      "asdex_b4-ion_bflux_xupper_integrated_HamiltonianMoments.gkyl",
+      "asdex_b3-ion_integrated_HamiltonianMoments.gkyl",
+      "asdex_b5-elc_0.gkyl",
+      "asdex_b5-ion_BiMaxwellianMoments_1.gkyl",
+      "asdex_b1-elc_M1_0.gkyl",
+      "asdex_b5-ion_balance_particle.gkyl",
+      "asdex_b5-ion_1.gkyl",
+      "asdex_b3-ion_BiMaxwellianMoments_0.gkyl",
+      "asdex_b2-ion_balance_particle.gkyl",
+      "asdex_b4-elc_integrated_HamiltonianMoments.gkyl",
+      "asdex_b4-elc_M1_0.gkyl",
+      "asdex_b0-ion_M2par_0.gkyl",
+      "asdex_b5-ion_source_0.gkyl",
+      "asdex_b2-elc_M2par_0.gkyl",
+      "asdex_b5-ion_balance_energy.gkyl",
+      "asdex_b2-elc_balance_particle.gkyl",
+      "asdex_b0-ion_bc_zlower_vcutsq_1.gkyl",
+      "asdex_b3-ion_0.gkyl",
+      "asdex_b0-field_energy_dot.gkyl",
+      "asdex_b3-elc_integrated_HamiltonianMoments.gkyl",
+      "asdex_b5-ion_M2perp_0.gkyl",
+      "asdex_b4-elc_bflux_xlower_integrated_HamiltonianMoments.gkyl",
+      "asdex_b4-ion_BiMaxwellianMoments_1.gkyl",
+      "asdex_b4-field_energy_dot.gkyl",
+      "asdex_b0-elc_M2perp_1.gkyl",
+      "asdex_b4-balance_energy.gkyl",
+      "asdex_b1-balance_particle.gkyl",
+      "asdex_b1-ion_integrated_HamiltonianMoments.gkyl",
+      "asdex_b2-ion_integrated_HamiltonianMoments.gkyl",
+      "asdex_b0-elc_bc_zlower_vcutsq_1.gkyl",
+      "asdex_b1-elc_M2par_0.gkyl",
+      "asdex_b1-elc_bc_zlower_vcutsq_0.gkyl",
+      "asdex_b1-ion_bflux_yupper_integrated_HamiltonianMoments.gkyl",
+      "asdex_b0-elc_bflux_xupper_integrated_HamiltonianMoments.gkyl",
+      "asdex_b0-elc_fdot_integrated_HamiltonianMoments.gkyl",
+      "asdex_b1-elc_fdot_integrated_HamiltonianMoments.gkyl",
+      "asdex_b0-balance_particle.gkyl",
+      "asdex_b5-elc_BiMaxwellianMoments_0.gkyl",
+      "asdex_b4-balance_particle.gkyl",
+      "asdex_b1-field_1.gkyl",
+      "asdex_b2-elc_bflux_xlower_integrated_HamiltonianMoments.gkyl",
+      "asdex_b2-elc_0.gkyl",
+      "asdex_b5-ion_M2perp_1.gkyl",
+      "asdex_b2-elc_1.gkyl",
+      "asdex_b5-ion_fdot_integrated_HamiltonianMoments.gkyl",
+      "asdex_b2-elc_balance_energy.gkyl",
+      "asdex_b4-elc_balance_particle.gkyl",
+      "asdex_b1-elc_M2perp_0.gkyl",
+      "asdex_b4-ion_1.gkyl",
+      "asdex_b5-ion_M1_0.gkyl",
+      "asdex_b0-elc_balance_energy.gkyl",
+      "asdex_b4-ion_integrated_HamiltonianMoments.gkyl",
+      "asdex_b3-ion_BiMaxwellianMoments_1.gkyl",
+      "asdex_b5-elc_source_0.gkyl",
+      "asdex_b0-elc_balance_particle.gkyl",
+      "asdex_b4-elc_M2par_0.gkyl",
+      "asdex_b1-ion_fdot_integrated_HamiltonianMoments.gkyl",
+      "asdex_b4-elc_0.gkyl",
+      "asdex_b2-ion_BiMaxwellianMoments_0.gkyl",
+      "asdex_b3-elc_bc_zupper_vcutsq_1.gkyl",
+      "asdex_b1-elc_balance_energy.gkyl",
+      "asdex_b2-ion_M1_1.gkyl",
+      "asdex_b3-elc_balance_particle.gkyl",
+      "asdex_b2-balance_particle.gkyl",
+      "asdex_b4-ion_M1_0.gkyl",
+      "asdex_b0-elc_bflux_ylower_integrated_HamiltonianMoments.gkyl",
+      "asdex_b4-ion_M2par_1.gkyl",
+      "asdex_b1-ion_bc_zlower_vcutsq_1.gkyl",
+      "asdex_b4-elc_M2perp_0.gkyl",
+      "asdex_b3-balance_energy.gkyl",
+      "asdex_b0-elc_M2par_0.gkyl",
+      "asdex_b1-elc_bflux_xupper_integrated_HamiltonianMoments.gkyl",
+      "asdex_b3-field_energy_dot.gkyl",
+      "asdex_b2-field_energy_dot.gkyl",
+      "asdex_b4-ion_M2perp_1.gkyl",
+      "asdex_b5-field_1.gkyl",
+      "asdex_b1-ion_M2perp_0.gkyl",
+      "asdex_b1-ion_BiMaxwellianMoments_0.gkyl",
+      "asdex_b2-elc_integrated_HamiltonianMoments.gkyl",
+      "asdex_b1-elc_BiMaxwellianMoments_1.gkyl",
+      "asdex_b5-ion_source_M0M1M2parM2perp_0.gkyl",
+      "asdex_b2-ion_M2par_1.gkyl",
+      "asdex_b4-ion_bflux_xlower_integrated_HamiltonianMoments.gkyl",
+      "asdex_b3-ion_M2perp_0.gkyl",
+      "asdex_b3-ion_balance_particle.gkyl",
+      "asdex_b3-ion_M2par_0.gkyl",
+      "asdex_b3-elc_bflux_xupper_integrated_HamiltonianMoments.gkyl",
+      "asdex_b4-elc_M2par_1.gkyl",
+      "asdex_b4-ion_BiMaxwellianMoments_0.gkyl",
+      "asdex_b0-ion_bflux_yupper_integrated_HamiltonianMoments.gkyl",
+      "asdex_b1-ion_bflux_ylower_integrated_HamiltonianMoments.gkyl",
+      "asdex_b1-elc_bflux_ylower_integrated_HamiltonianMoments.gkyl",
+      "asdex_b4-ion_M2par_0.gkyl",
+      "asdex_b0-ion_balance_energy.gkyl",
+      "asdex_b5-elc_integrated_HamiltonianMoments.gkyl",
+      "asdex_b2-elc_M2par_1.gkyl",
+      "asdex_b1-elc_1.gkyl",
+      "asdex_b0-ion_bflux_ylower_integrated_HamiltonianMoments.gkyl",
+      "asdex_b2-ion_balance_energy.gkyl",
+      "asdex_b1-field_energy_dot.gkyl",
+      "asdex_b1-balance_energy.gkyl",
+      "asdex_b0-elc_M1_1.gkyl",
+      "asdex_b4-ion_M2perp_0.gkyl",
+      "asdex_b5-elc_M2perp_1.gkyl",
+      "asdex_b1-field_energy.gkyl",
+      "asdex_b2-ion_M2par_0.gkyl",
+      "asdex_b0-ion_BiMaxwellianMoments_0.gkyl",
+      "asdex_b2-ion_bflux_ylower_integrated_HamiltonianMoments.gkyl",
+      "asdex_b4-elc_bc_zupper_vcutsq_0.gkyl",
+      "asdex_b1-ion_bflux_xlower_integrated_HamiltonianMoments.gkyl",
+      "asdex_b5-field_energy_dot.gkyl",
+      "asdex_b1-elc_bc_zlower_vcutsq_1.gkyl",
+      "asdex_b5-elc_M2par_0.gkyl",
+      "asdex_b3-elc_M1_0.gkyl",
+      "asdex_b3-ion_bflux_xlower_integrated_HamiltonianMoments.gkyl",
+      "asdex_b2-elc_M2perp_1.gkyl",
+      "asdex_b1-ion_M2perp_1.gkyl",
+      "asdex_b1-ion_BiMaxwellianMoments_1.gkyl",
+      "asdex_b5-elc_source_M0M1M2parM2perp_0.gkyl",
+      "asdex_b2-ion_BiMaxwellianMoments_1.gkyl",
+      "asdex_b1-elc_bflux_yupper_integrated_HamiltonianMoments.gkyl",
+      "asdex_b0-elc_integrated_HamiltonianMoments.gkyl",
+      "asdex_b5-ion_M2par_1.gkyl",
+      "asdex_b0-ion_BiMaxwellianMoments_1.gkyl",
+      "asdex_b0-field_0.gkyl",
+      "asdex_b5-elc_M2par_1.gkyl",
+      "asdex_b5-elc_source_integrated_HamiltonianMoments.gkyl",
+      "asdex_b2-ion_bflux_xlower_integrated_HamiltonianMoments.gkyl",
+      "asdex_b5-ion_bflux_ylower_integrated_HamiltonianMoments.gkyl",
+      "asdex_b4-elc_bflux_ylower_integrated_HamiltonianMoments.gkyl",
+      "asdex_b3-elc_M1_1.gkyl",
+      "asdex_b0-elc_bflux_yupper_integrated_HamiltonianMoments.gkyl",
+      "asdex_b2-ion_bflux_xupper_integrated_HamiltonianMoments.gkyl",
+      "asdex_b0-ion_M2perp_1.gkyl",
+      "asdex_b3-elc_fdot_integrated_HamiltonianMoments.gkyl",
+      "asdex_b2-ion_M1_0.gkyl",
+      "asdex_b3-field_0.gkyl",
+      "asdex_b1-elc_M2par_1.gkyl",
+      "asdex_b1-elc_bflux_xlower_integrated_HamiltonianMoments.gkyl",
+      "asdex_b3-elc_BiMaxwellianMoments_1.gkyl",
+      "asdex_b1-ion_M1_1.gkyl",
+      "asdex_b1-field_0.gkyl",
+      "asdex_b3-ion_M2perp_1.gkyl",
+      "asdex_b3-elc_M2perp_1.gkyl",
+      "asdex_b5-ion_integrated_HamiltonianMoments.gkyl",
+      "asdex_b0-elc_M2par_1.gkyl",
+      "asdex_b5-elc_balance_particle.gkyl",
+      "asdex_b2-elc_BiMaxwellianMoments_0.gkyl",
+      "asdex_b1-elc_BiMaxwellianMoments_0.gkyl",
+      "asdex_b5-elc_M1_1.gkyl",
+      "asdex_b4-elc_balance_energy.gkyl",
+      "asdex_b4-elc_bflux_yupper_integrated_HamiltonianMoments.gkyl",
+      "asdex_b5-elc_M2perp_0.gkyl",
+      "asdex_b4-ion_bflux_ylower_integrated_HamiltonianMoments.gkyl",
+      "asdex_b1-ion_balance_particle.gkyl",
+      "asdex_b4-elc_1.gkyl",
+      "asdex_b4-elc_bc_zupper_vcutsq_1.gkyl",
+      "asdex_b5-field_0.gkyl",
+      "asdex_b0-elc_bflux_xlower_integrated_HamiltonianMoments.gkyl",
+      "asdex_b1-ion_M1_0.gkyl",
+      "asdex_b0-elc_bc_zlower_vcutsq_0.gkyl",
+      "asdex_b5-ion_bflux_yupper_integrated_HamiltonianMoments.gkyl",
+      "asdex_b4-ion_bc_zupper_vcutsq_0.gkyl",
+      "asdex_b2-elc_bflux_yupper_integrated_HamiltonianMoments.gkyl",
+      "asdex_b3-elc_M2par_0.gkyl",
+      "asdex_b2-ion_1.gkyl",
+      "asdex_b0-ion_bflux_xupper_integrated_HamiltonianMoments.gkyl",
+      "asdex_b3-elc_M2par_1.gkyl",
+      "asdex_b0-ion_integrated_HamiltonianMoments.gkyl",
+      "asdex_b2-elc_bflux_xupper_integrated_HamiltonianMoments.gkyl",
+      "asdex_b3-ion_bflux_xupper_integrated_HamiltonianMoments.gkyl",
+      "asdex_b2-field_0.gkyl",
+      "asdex_b0-ion_bflux_xlower_integrated_HamiltonianMoments.gkyl",
+      "asdex_b4-field_0.gkyl",
+      "asdex_b2-ion_fdot_integrated_HamiltonianMoments.gkyl",
+      "asdex_b1-ion_bflux_xupper_integrated_HamiltonianMoments.gkyl",
+      "asdex_b5-ion_M2par_0.gkyl",
+      "asdex_b2-elc_bflux_ylower_integrated_HamiltonianMoments.gkyl",
+      "asdex_b3-elc_M2perp_0.gkyl",
+      "asdex_b1-elc_M1_1.gkyl",
+      "asdex_b2-field_1.gkyl",
+      "asdex_b0-ion_M2par_1.gkyl",
+      "asdex_b3-field_1.gkyl",
+      "asdex_b3-ion_bc_zupper_vcutsq_0.gkyl",
+      "asdex_b3-elc_bflux_ylower_integrated_HamiltonianMoments.gkyl",
+      "asdex_b4-elc_bflux_xupper_integrated_HamiltonianMoments.gkyl",
+      "asdex_b4-ion_bflux_yupper_integrated_HamiltonianMoments.gkyl",
+      "asdex_b3-ion_M2par_1.gkyl",
+      "asdex_b4-elc_fdot_integrated_HamiltonianMoments.gkyl",
+      "asdex_b5-ion_bflux_xupper_integrated_HamiltonianMoments.gkyl",
+      "asdex_b3-elc_bflux_yupper_integrated_HamiltonianMoments.gkyl",
+      "asdex_b2-ion_bflux_yupper_integrated_HamiltonianMoments.gkyl",
+      "asdex_b5-elc_balance_energy.gkyl",
+      "asdex_b5-field_energy.gkyl",
+      "asdex_b2-ion_0.gkyl",
+      "asdex_b0-elc_M1_0.gkyl",
+      "asdex_b1-elc_balance_particle.gkyl",
+      "asdex_b1-elc_M2perp_1.gkyl",
+      "asdex_b1-ion_bc_zlower_vcutsq_0.gkyl",
+      "asdex_b3-ion_fdot_integrated_HamiltonianMoments.gkyl",
+      "asdex_b0-elc_1.gkyl",
+      "asdex_b4-ion_balance_particle.gkyl",
+      "asdex_b1-elc_integrated_HamiltonianMoments.gkyl",
+      "asdex_b0-elc_BiMaxwellianMoments_1.gkyl",
+      "asdex_b4-elc_BiMaxwellianMoments_1.gkyl",
+      "asdex_b4-ion_balance_energy.gkyl",
+      "asdex_b0-ion_balance_particle.gkyl",
+      "asdex_b5-ion_source_integrated_HamiltonianMoments.gkyl",
+      "asdex_b3-elc_BiMaxwellianMoments_0.gkyl",
+      "asdex_b3-ion_bflux_ylower_integrated_HamiltonianMoments.gkyl",
+      "asdex_b5-elc_1.gkyl",
+      "asdex_b4-field_1.gkyl",
+      "asdex_b0-ion_1.gkyl",
+      "asdex_b0-elc_BiMaxwellianMoments_0.gkyl",
+      "asdex_b3-balance_particle.gkyl",
+      "asdex_b4-ion_M1_1.gkyl",
+      "asdex_b3-elc_bc_zupper_vcutsq_0.gkyl",
+      "asdex_b0-field_1.gkyl",
+      "asdex_b5-elc_bflux_xupper_integrated_HamiltonianMoments.gkyl",
+      "asdex_b1-ion_0.gkyl",
+      "asdex_b0-ion_bc_zlower_vcutsq_0.gkyl",
+      "asdex_b1-elc_0.gkyl",
+      "asdex_b1-ion_M2par_0.gkyl",
+      "asdex_b2-elc_M1_0.gkyl",
+      "asdex_b4-elc_M1_1.gkyl",
+      "asdex_b3-elc_0.gkyl",
+      "asdex_b4-elc_M2perp_1.gkyl",
+      "asdex_b3-ion_bflux_yupper_integrated_HamiltonianMoments.gkyl",
+      "asdex_b3-ion_M1_0.gkyl",
+      "asdex_b5-ion_0.gkyl",
+      "asdex_b2-balance_energy.gkyl",
+      "asdex_b5-elc_BiMaxwellianMoments_1.gkyl",
+      "asdex_b5-balance_energy.gkyl",
+      "asdex_b5-elc_bflux_ylower_integrated_HamiltonianMoments.gkyl",
+      "asdex_b4-field_energy.gkyl",
+      "asdex_b4-ion_fdot_integrated_HamiltonianMoments.gkyl",
+      "asdex_b5-elc_M1_0.gkyl",
+      "asdex_b5-ion_BiMaxwellianMoments_0.gkyl",
+      "asdex_b0-elc_0.gkyl",
+      "asdex_b4-ion_0.gkyl",
+      "asdex_b3-ion_balance_energy.gkyl",
+      "asdex_b2-elc_M1_1.gkyl",
+      "asdex_b3-elc_1.gkyl",
+      "asdex_b0-ion_M1_0.gkyl",
+      "asdex_b2-ion_M2perp_1.gkyl",
+      "asdex_b0-field_energy.gkyl",
+      "asdex_b3-ion_bc_zupper_vcutsq_1.gkyl",
+      "asdex_b5-elc_fdot_integrated_HamiltonianMoments.gkyl",
+      "asdex_b0-ion_M2perp_0.gkyl",
+      "asdex_b0-ion_M1_1.gkyl",
+      "asdex_b2-elc_BiMaxwellianMoments_1.gkyl",
+      "asdex_b2-ion_M2perp_0.gkyl"
+    ],
+    "numerical_differences": {
+      "asdex_b5-balance_particle.gkyl": {
+        "max_absolute": 472497455104.0,
+        "max_relative": 2.2443344473689875e-10
+      },
+      "asdex_b1-ion_balance_energy.gkyl": {
+        "max_absolute": 0.030925989151000977,
+        "max_relative": 3.0072965122291576e-11
+      },
+      "asdex_b0-ion_fdot_integrated_HamiltonianMoments.gkyl": {
+        "max_absolute": 10737418240.0,
+        "max_relative": 2.6576858519849843e-11
+      },
+      "asdex_b3-field_energy.gkyl": {
+        "max_absolute": 3.7426658994199613e-16,
+        "max_relative": 0.054911406366381414
+      },
+      "asdex_b0-elc_M2perp_0.gkyl": {
+        "max_absolute": 2.161727821137838e+17,
+        "max_relative": 4.719054395975363e-16
+      },
+      "asdex_b2-elc_M2perp_0.gkyl": {
+        "max_absolute": 3.242591731706757e+17,
+        "max_relative": 1.3196586078631301e-15
+      },
+      "asdex_b0-balance_energy.gkyl": {
+        "max_absolute": 1.6474805306643248e-06,
+        "max_relative": 6.7279686068913354e-12
+      },
+      "asdex_b1-ion_M2par_1.gkyl": {
+        "max_absolute": 30786325577728.0,
+        "max_relative": 9.43452495267499e-16
+      },
+      "asdex_b3-ion_1.gkyl": {
+        "max_absolute": 5.4936304959696244e-18,
+        "max_relative": 1.7427902130270033e-12
+      },
+      "asdex_b0-ion_0.gkyl": {
+        "max_absolute": 1.0587911840678754e-22,
+        "max_relative": 3.6165161065269535e-16
+      },
+      "asdex_b3-ion_M1_1.gkyl": {
+        "max_absolute": 248307712.0,
+        "max_relative": 2.2191318038620646e-12
+      },
+      "asdex_b5-elc_bflux_yupper_integrated_HamiltonianMoments.gkyl": {
+        "max_absolute": 2076180480.0,
+        "max_relative": 1.0036627537645997e-13
+      },
+      "asdex_b3-elc_bflux_xlower_integrated_HamiltonianMoments.gkyl": {
+        "max_absolute": 5888.0,
+        "max_relative": 2.7217349248161154e-15
+      },
+      "asdex_b1-ion_1.gkyl": {
+        "max_absolute": 1.2705494208814505e-21,
+        "max_relative": 3.9958010464769557e-16
+      },
+      "asdex_b3-elc_balance_energy.gkyl": {
+        "max_absolute": 0.007800102233886719,
+        "max_relative": 8.394014855083306e-12
+      },
+      "asdex_b2-field_energy.gkyl": {
+        "max_absolute": 1.1535260593942276e-14,
+        "max_relative": 0.05410398823407768
+      },
+      "asdex_b2-elc_fdot_integrated_HamiltonianMoments.gkyl": {
+        "max_absolute": 23622320128.0,
+        "max_relative": 1.7909145076327304e-12
+      },
+      "asdex_b4-elc_BiMaxwellianMoments_0.gkyl": {
+        "max_absolute": 8192.0,
+        "max_relative": 5.934346400680971e-16
+      },
+      "asdex_b5-ion_M1_1.gkyl": {
+        "max_absolute": 3709190144.0,
+        "max_relative": 3.569463586632923e-11
+      },
+      "asdex_b4-ion_bc_zupper_vcutsq_1.gkyl": {
+        "max_absolute": 0.11427688598632812,
+        "max_relative": 3.391388101700901e-12
+      },
+      "asdex_b4-ion_bflux_xupper_integrated_HamiltonianMoments.gkyl": {
+        "max_absolute": 10496.0,
+        "max_relative": 4.8513817523520046e-15
+      },
+      "asdex_b3-ion_integrated_HamiltonianMoments.gkyl": {
+        "max_absolute": 32.0,
+        "max_relative": 1.7838509393030466e-16
+      },
+      "asdex_b5-elc_0.gkyl": {
+        "max_absolute": 1.6802106192483375e-25,
+        "max_relative": 7.86472099718966e-16
+      },
+      "asdex_b5-ion_BiMaxwellianMoments_1.gkyl": {
+        "max_absolute": 57344.0,
+        "max_relative": 1.4354050919476555e-15
+      },
+      "asdex_b1-elc_M1_0.gkyl": {
+        "max_absolute": 6086328084.27095,
+        "max_relative": 0.6748618677946477
+      },
+      "asdex_b5-ion_balance_particle.gkyl": {
+        "max_absolute": 335008169984.0,
+        "max_relative": 3.1825372514636905e-10
+      },
+      "asdex_b5-ion_1.gkyl": {
+        "max_absolute": 6.352747104407253e-22,
+        "max_relative": 8.041023977942516e-16
+      },
+      "asdex_b3-ion_BiMaxwellianMoments_0.gkyl": {
+        "max_absolute": 8192.0,
+        "max_relative": 7.957539815386024e-16
+      },
+      "asdex_b2-ion_balance_particle.gkyl": {
+        "max_absolute": 229781274624.0,
+        "max_relative": 2.016726391083189e-10
+      },
+      "asdex_b4-elc_integrated_HamiltonianMoments.gkyl": {
+        "max_absolute": 16.0,
+        "max_relative": 1.5274764789403205e-16
+      },
+      "asdex_b4-elc_M1_0.gkyl": {
+        "max_absolute": 15901855259.853165,
+        "max_relative": 1.109163738967725
+      },
+      "asdex_b0-ion_M2par_0.gkyl": {
+        "max_absolute": 43980465111040.0,
+        "max_relative": 7.107831728969208e-16
+      },
+      "asdex_b5-ion_source_0.gkyl": {
+        "max_absolute": 2.981555974335137e-19,
+        "max_relative": 1.6195386422792212e-15
+      },
+      "asdex_b2-elc_M2par_0.gkyl": {
+        "max_absolute": 1.6212958658533786e+17,
+        "max_relative": 1.3435589996463498e-15
+      },
+      "asdex_b5-ion_balance_energy.gkyl": {
+        "max_absolute": 4.269683837890625,
+        "max_relative": 5.299017882715179e-11
+      },
+      "asdex_b2-elc_balance_particle.gkyl": {
+        "max_absolute": 23622320128.0,
+        "max_relative": 1.7909145076327304e-12
+      },
+      "asdex_b0-ion_bc_zlower_vcutsq_1.gkyl": {
+        "max_absolute": 0.049259185791015625,
+        "max_relative": 1.6238286213408328e-12
+      },
+      "asdex_b3-ion_0.gkyl": {
+        "max_absolute": 1.2705494208814505e-21,
+        "max_relative": 4.0307303590071557e-16
+      },
+      "asdex_b0-field_energy_dot.gkyl": {
+        "max_absolute": 2.144952304661274e-08,
+        "max_relative": 1.0548003888132525e-13
+      },
+      "asdex_b3-elc_integrated_HamiltonianMoments.gkyl": {
+        "max_absolute": 4.472644477004906e-12,
+        "max_relative": 2.493406055601788e-29
+      },
+      "asdex_b5-ion_M2perp_0.gkyl": {
+        "max_absolute": 1266637395197952.0,
+        "max_relative": 1.1785950400470238e-15
+      },
+      "asdex_b4-elc_bflux_xlower_integrated_HamiltonianMoments.gkyl": {
+        "max_absolute": 8192.0,
+        "max_relative": 1.3228457439639592e-16
+      },
+      "asdex_b4-ion_BiMaxwellianMoments_1.gkyl": {
+        "max_absolute": 6144.0,
+        "max_relative": 4.45076418901788e-16
+      },
+      "asdex_b4-field_energy_dot.gkyl": {
+        "max_absolute": 2.6184716261923313e-07,
+        "max_relative": 1.949691648385263e-12
+      },
+      "asdex_b0-elc_M2perp_1.gkyl": {
+        "max_absolute": 3.4023287809900544e+17,
+        "max_relative": 7.427476122644983e-16
+      },
+      "asdex_b4-balance_energy.gkyl": {
+        "max_absolute": 3.003660822287202e-06,
+        "max_relative": 1.755316671520554e-11
+      },
+      "asdex_b1-balance_particle.gkyl": {
+        "max_absolute": 58518929408.0,
+        "max_relative": 5.208702562056921e-12
+      },
+      "asdex_b1-ion_integrated_HamiltonianMoments.gkyl": {
+        "max_absolute": 64.0,
+        "max_relative": 2.9932523798659386e-16
+      },
+      "asdex_b2-ion_integrated_HamiltonianMoments.gkyl": {
+        "max_absolute": 3.014122285094345e-11,
+        "max_relative": 2.5372288033717645e-29
+      },
+      "asdex_b0-elc_bc_zlower_vcutsq_1.gkyl": {
+        "max_absolute": 182.15625,
+        "max_relative": 1.6237859705367333e-12
+      },
+      "asdex_b1-elc_M2par_0.gkyl": {
+        "max_absolute": 5.404319552844595e+16,
+        "max_relative": 4.478529998821171e-16
+      },
+      "asdex_b1-elc_bc_zlower_vcutsq_0.gkyl": {
+        "max_absolute": 38.79911723449362,
+        "max_relative": 0.19519615264606568
+      },
+      "asdex_b1-ion_bflux_yupper_integrated_HamiltonianMoments.gkyl": {
+        "max_absolute": 114688.0,
+        "max_relative": 8.464131960115555e-16
+      },
+      "asdex_b0-elc_bflux_xupper_integrated_HamiltonianMoments.gkyl": {
+        "max_absolute": 6144.0,
+        "max_relative": 1.6866191190732463e-15
+      },
+      "asdex_b0-elc_fdot_integrated_HamiltonianMoments.gkyl": {
+        "max_absolute": 45097156608.0,
+        "max_relative": 5.800257390102971e-12
+      },
+      "asdex_b1-elc_fdot_integrated_HamiltonianMoments.gkyl": {
+        "max_absolute": 55297703936.0,
+        "max_relative": 5.359747748076487e-12
+      },
+      "asdex_b0-balance_particle.gkyl": {
+        "max_absolute": 55834574848.0,
+        "max_relative": 6.82654329158728e-12
+      },
+      "asdex_b5-elc_BiMaxwellianMoments_0.gkyl": {
+        "max_absolute": 57344.0,
+        "max_relative": 1.4354081546845415e-15
+      },
+      "asdex_b4-balance_particle.gkyl": {
+        "max_absolute": 12039880704.0,
+        "max_relative": 2.303608287779292e-12
+      },
+      "asdex_b1-field_1.gkyl": {
+        "max_absolute": 2.7421265258453786e-09,
+        "max_relative": 9.99126632147381e-12
+      },
+      "asdex_b2-elc_bflux_xlower_integrated_HamiltonianMoments.gkyl": {
+        "max_absolute": 163840.0,
+        "max_relative": 6.038451922938162e-16
+      },
+      "asdex_b2-elc_0.gkyl": {
+        "max_absolute": 1.550963648536927e-25,
+        "max_relative": 7.600683724596193e-16
+      },
+      "asdex_b5-ion_M2perp_1.gkyl": {
+        "max_absolute": 1266637395197952.0,
+        "max_relative": 1.1785962765631367e-15
+      },
+      "asdex_b2-elc_1.gkyl": {
+        "max_absolute": 1.9447604880683593e-23,
+        "max_relative": 9.527070523637606e-14
+      },
+      "asdex_b5-ion_fdot_integrated_HamiltonianMoments.gkyl": {
+        "max_absolute": 335007449088.0,
+        "max_relative": 4.2876497376378246e-10
+      },
+      "asdex_b2-elc_balance_energy.gkyl": {
+        "max_absolute": 0.14053821563720703,
+        "max_relative": 1.8206321786944412e-11
+      },
+      "asdex_b4-elc_balance_particle.gkyl": {
+        "max_absolute": 12039749632.0,
+        "max_relative": 2.446604905380039e-12
+      },
+      "asdex_b1-elc_M2perp_0.gkyl": {
+        "max_absolute": 1.4411518807585587e+17,
+        "max_relative": 5.944501126571767e-16
+      },
+      "asdex_b4-ion_1.gkyl": {
+        "max_absolute": 3.6705362907746627e-19,
+        "max_relative": 1.2209212744659088e-12
+      },
+      "asdex_b5-ion_M1_0.gkyl": {
+        "max_absolute": 1392767993.907529,
+        "max_relative": 1.4135286646719578
+      },
+      "asdex_b0-elc_balance_energy.gkyl": {
+        "max_absolute": 0.012990951538085938,
+        "max_relative": 1.583792514005997e-11
+      },
+      "asdex_b4-ion_integrated_HamiltonianMoments.gkyl": {
+        "max_absolute": 16.0,
+        "max_relative": 1.527481114795181e-16
+      },
+      "asdex_b3-ion_BiMaxwellianMoments_1.gkyl": {
+        "max_absolute": 6144.0,
+        "max_relative": 5.968152883418603e-16
+      },
+      "asdex_b5-elc_source_0.gkyl": {
+        "max_absolute": 2.3161057151484775e-23,
+        "max_relative": 4.652377867943911e-16
+      },
+      "asdex_b0-elc_balance_particle.gkyl": {
+        "max_absolute": 45097156608.0,
+        "max_relative": 5.800257390102971e-12
+      },
+      "asdex_b4-elc_M2par_0.gkyl": {
+        "max_absolute": 7.205759403792794e+16,
+        "max_relative": 3.1491171854838457e-16
+      },
+      "asdex_b1-ion_fdot_integrated_HamiltonianMoments.gkyl": {
+        "max_absolute": 3221225472.0,
+        "max_relative": 3.5104262140208352e-12
+      },
+      "asdex_b4-elc_0.gkyl": {
+        "max_absolute": 1.2924697071141057e-26,
+        "max_relative": 1.5898361747647438e-16
+      },
+      "asdex_b2-ion_BiMaxwellianMoments_0.gkyl": {
+        "max_absolute": 11264.0,
+        "max_relative": 1.0941617246155791e-15
+      },
+      "asdex_b3-elc_bc_zupper_vcutsq_1.gkyl": {
+        "max_absolute": 508.03125,
+        "max_relative": 3.446363286407551e-12
+      },
+      "asdex_b1-elc_balance_energy.gkyl": {
+        "max_absolute": 0.030926227569580078,
+        "max_relative": 3.008198918799413e-11
+      },
+      "asdex_b2-ion_M1_1.gkyl": {
+        "max_absolute": 653450512.0,
+        "max_relative": 4.267210938090241e-11
+      },
+      "asdex_b3-elc_balance_particle.gkyl": {
+        "max_absolute": 101468602368.0,
+        "max_relative": 1.3990957417895314e-11
+      },
+      "asdex_b2-balance_particle.gkyl": {
+        "max_absolute": 253403070464.0,
+        "max_relative": 2.102806047851407e-11
+      },
+      "asdex_b4-ion_M1_0.gkyl": {
+        "max_absolute": 125195396.2676665,
+        "max_relative": 1.1317577560828938
+      },
+      "asdex_b0-elc_bflux_ylower_integrated_HamiltonianMoments.gkyl": {
+        "max_absolute": 11750342656.0,
+        "max_relative": 1.5752041946522981e-12
+      },
+      "asdex_b4-ion_M2par_1.gkyl": {
+        "max_absolute": 1970342553714688.0,
+        "max_relative": 3.1843405991479184e-14
+      },
+      "asdex_b1-ion_bc_zlower_vcutsq_1.gkyl": {
+        "max_absolute": 0.06861114501953125,
+        "max_relative": 1.9349578130106605e-12
+      },
+      "asdex_b4-elc_M2perp_0.gkyl": {
+        "max_absolute": 1.4411518807585587e+17,
+        "max_relative": 3.1472211999749135e-16
+      },
+      "asdex_b3-balance_energy.gkyl": {
+        "max_absolute": 1.3113021850585938e-06,
+        "max_relative": 3.0143518970495347e-12
+      },
+      "asdex_b0-elc_M2par_0.gkyl": {
+        "max_absolute": 2.5220157913274778e+17,
+        "max_relative": 1.1021910149193465e-15
+      },
+      "asdex_b1-elc_bflux_xupper_integrated_HamiltonianMoments.gkyl": {
+        "max_absolute": 131072.0,
+        "max_relative": 3.6388568077101576e-16
+      },
+      "asdex_b3-field_energy_dot.gkyl": {
+        "max_absolute": 4.593748599290848e-07,
+        "max_relative": 4.8891089530284574e-12
+      },
+      "asdex_b2-field_energy_dot.gkyl": {
+        "max_absolute": 2.1189916878938675e-05,
+        "max_relative": 7.8146948414087e-12
+      },
+      "asdex_b4-ion_M2perp_1.gkyl": {
+        "max_absolute": 87960930222080.0,
+        "max_relative": 7.103722767662796e-16
+      },
+      "asdex_b5-field_1.gkyl": {
+        "max_absolute": 9.382176813232945e-09,
+        "max_relative": 3.196151878813534e-11
+      },
+      "asdex_b1-ion_M2perp_0.gkyl": {
+        "max_absolute": 43980465111040.0,
+        "max_relative": 6.708628360212657e-16
+      },
+      "asdex_b1-ion_BiMaxwellianMoments_0.gkyl": {
+        "max_absolute": 8192.0,
+        "max_relative": 7.957539815386036e-16
+      },
+      "asdex_b2-elc_integrated_HamiltonianMoments.gkyl": {
+        "max_absolute": 3.014655192146165e-11,
+        "max_relative": 2.537645702471448e-29
+      },
+      "asdex_b1-elc_BiMaxwellianMoments_1.gkyl": {
+        "max_absolute": 6144.0,
+        "max_relative": 5.967931704431207e-16
+      },
+      "asdex_b5-ion_source_M0M1M2parM2perp_0.gkyl": {
+        "max_absolute": 1.152921504606847e+18,
+        "max_relative": 1.723583857325125e-15
+      },
+      "asdex_b2-ion_M2par_1.gkyl": {
+        "max_absolute": 43980465111040.0,
+        "max_relative": 1.347783852739241e-15
+      },
+      "asdex_b4-ion_bflux_xlower_integrated_HamiltonianMoments.gkyl": {
+        "max_absolute": 8192.0,
+        "max_relative": 1.322582347019081e-16
+      },
+      "asdex_b3-ion_M2perp_0.gkyl": {
+        "max_absolute": 43980465111040.0,
+        "max_relative": 6.718603951602625e-16
+      },
+      "asdex_b3-ion_balance_particle.gkyl": {
+        "max_absolute": 23085449216.0,
+        "max_relative": 3.699617088700194e-11
+      },
+      "asdex_b3-ion_M2par_0.gkyl": {
+        "max_absolute": 17592186044416.0,
+        "max_relative": 5.391163851083441e-16
+      },
+      "asdex_b3-elc_bflux_xupper_integrated_HamiltonianMoments.gkyl": {
+        "max_absolute": 7.032623393476837e-19,
+        "max_relative": 3.698592094507797e-39
+      },
+      "asdex_b4-elc_M2par_1.gkyl": {
+        "max_absolute": 5.421383973307679e+17,
+        "max_relative": 2.369230591548201e-15
+      },
+      "asdex_b4-ion_BiMaxwellianMoments_0.gkyl": {
+        "max_absolute": 14336.0,
+        "max_relative": 1.0385106201191697e-15
+      },
+      "asdex_b0-ion_bflux_yupper_integrated_HamiltonianMoments.gkyl": {
+        "max_absolute": 18432.0,
+        "max_relative": 4.856448146032438e-15
+      },
+      "asdex_b1-ion_bflux_ylower_integrated_HamiltonianMoments.gkyl": {
+        "max_absolute": 65536.0,
+        "max_relative": 1.5400711191676068e-16
+      },
+      "asdex_b1-elc_bflux_ylower_integrated_HamiltonianMoments.gkyl": {
+        "max_absolute": 9257877504.0,
+        "max_relative": 5.611024795556534e-12
+      },
+      "asdex_b4-ion_M2par_0.gkyl": {
+        "max_absolute": 52776558133248.0,
+        "max_relative": 8.529398074763046e-16
+      },
+      "asdex_b0-ion_balance_energy.gkyl": {
+        "max_absolute": 0.012992262840270996,
+        "max_relative": 1.5843567622122934e-11
+      },
+      "asdex_b5-elc_integrated_HamiltonianMoments.gkyl": {
+        "max_absolute": 2048.0,
+        "max_relative": 2.1526655008044466e-16
+      },
+      "asdex_b2-elc_M2par_1.gkyl": {
+        "max_absolute": 1.2610078956637389e+17,
+        "max_relative": 1.0446547171259877e-15
+      },
+      "asdex_b1-elc_1.gkyl": {
+        "max_absolute": 1.1996400141539056e-20,
+        "max_relative": 1.3942801176975504e-11
+      },
+      "asdex_b0-ion_bflux_ylower_integrated_HamiltonianMoments.gkyl": {
+        "max_absolute": 65536.0,
+        "max_relative": 2.0959461437789468e-16
+      },
+      "asdex_b2-ion_balance_energy.gkyl": {
+        "max_absolute": 0.1405315399169922,
+        "max_relative": 1.8207643868359645e-11
+      },
+      "asdex_b1-field_energy_dot.gkyl": {
+        "max_absolute": 9.39791789278388e-07,
+        "max_relative": 9.462498666117437e-12
+      },
+      "asdex_b1-balance_energy.gkyl": {
+        "max_absolute": 1.1782103683799505e-06,
+        "max_relative": 2.796121514897927e-12
+      },
+      "asdex_b0-elc_M1_1.gkyl": {
+        "max_absolute": 508634857472.0,
+        "max_relative": 1.1569797686095835e-12
+      },
+      "asdex_b4-ion_M2perp_0.gkyl": {
+        "max_absolute": 105553116266496.0,
+        "max_relative": 8.524262789476046e-16
+      },
+      "asdex_b5-elc_M2perp_1.gkyl": {
+        "max_absolute": 4.611686018427388e+18,
+        "max_relative": 1.1604932521585217e-15
+      },
+      "asdex_b1-field_energy.gkyl": {
+        "max_absolute": 3.8415993476592636e-16,
+        "max_relative": 1.5955059101155713
+      },
+      "asdex_b2-ion_M2par_0.gkyl": {
+        "max_absolute": 52776558133248.0,
+        "max_relative": 1.617349155325032e-15
+      },
+      "asdex_b0-ion_BiMaxwellianMoments_0.gkyl": {
+        "max_absolute": 8192.0,
+        "max_relative": 5.934346400680968e-16
+      },
+      "asdex_b2-ion_bflux_ylower_integrated_HamiltonianMoments.gkyl": {
+        "max_absolute": 98304.0,
+        "max_relative": 7.254970251527623e-16
+      },
+      "asdex_b4-elc_bc_zupper_vcutsq_0.gkyl": {
+        "max_absolute": 201.5296382432683,
+        "max_relative": 0.445820518071078
+      },
+      "asdex_b1-ion_bflux_xlower_integrated_HamiltonianMoments.gkyl": {
+        "max_absolute": 29184.0,
+        "max_relative": 8.00957122423603e-15
+      },
+      "asdex_b5-field_energy_dot.gkyl": {
+        "max_absolute": 7.720113899267744e-07,
+        "max_relative": 2.6563913687711445e-10
+      },
+      "asdex_b1-elc_bc_zlower_vcutsq_1.gkyl": {
+        "max_absolute": 253.703125,
+        "max_relative": 1.9347925000378434e-12
+      },
+      "asdex_b5-elc_M2par_0.gkyl": {
+        "max_absolute": 2.0176126330619822e+18,
+        "max_relative": 9.588149791143863e-16
+      },
+      "asdex_b3-elc_M1_0.gkyl": {
+        "max_absolute": 5045192029.435394,
+        "max_relative": 1.1041613556798708
+      },
+      "asdex_b3-ion_bflux_xlower_integrated_HamiltonianMoments.gkyl": {
+        "max_absolute": 10496.0,
+        "max_relative": 4.851381752352019e-15
+      },
+      "asdex_b2-elc_M2perp_1.gkyl": {
+        "max_absolute": 2.8823037615171174e+17,
+        "max_relative": 1.1728883506738934e-15
+      },
+      "asdex_b1-ion_M2perp_1.gkyl": {
+        "max_absolute": 43980465111040.0,
+        "max_relative": 6.70864592484267e-16
+      },
+      "asdex_b1-ion_BiMaxwellianMoments_1.gkyl": {
+        "max_absolute": 8192.0,
+        "max_relative": 7.957534983295827e-16
+      },
+      "asdex_b5-elc_source_M0M1M2parM2perp_0.gkyl": {
+        "max_absolute": 1.770887431076117e+21,
+        "max_relative": 7.159049718886946e-16
+      },
+      "asdex_b2-ion_BiMaxwellianMoments_1.gkyl": {
+        "max_absolute": 12288.0,
+        "max_relative": 1.1936280582861328e-15
+      },
+      "asdex_b1-elc_bflux_yupper_integrated_HamiltonianMoments.gkyl": {
+        "max_absolute": 57671680.0,
+        "max_relative": 6.939433307884878e-15
+      },
+      "asdex_b0-elc_integrated_HamiltonianMoments.gkyl": {
+        "max_absolute": 32.0,
+        "max_relative": 2.6963060291983685e-16
+      },
+      "asdex_b5-ion_M2par_1.gkyl": {
+        "max_absolute": 844424930131968.0,
+        "max_relative": 1.4839687253023441e-15
+      },
+      "asdex_b0-ion_BiMaxwellianMoments_1.gkyl": {
+        "max_absolute": 8192.0,
+        "max_relative": 5.934353138322352e-16
+      },
+      "asdex_b0-field_0.gkyl": {
+        "max_absolute": 3.080019941966958e-10,
+        "max_relative": 0.5721958015490604
+      },
+      "asdex_b5-elc_M2par_1.gkyl": {
+        "max_absolute": 2.0176126330619822e+18,
+        "max_relative": 9.58630700529639e-16
+      },
+      "asdex_b5-elc_source_integrated_HamiltonianMoments.gkyl": {
+        "max_absolute": 2.048836904577911e-07,
+        "max_relative": 1.9463703739834706e-28
+      },
+      "asdex_b2-ion_bflux_xlower_integrated_HamiltonianMoments.gkyl": {
+        "max_absolute": 393216.0,
+        "max_relative": 1.4493037083893977e-15
+      },
+      "asdex_b5-ion_bflux_ylower_integrated_HamiltonianMoments.gkyl": {
+        "max_absolute": 327680.0,
+        "max_relative": 9.643402334396437e-16
+      },
+      "asdex_b4-elc_bflux_ylower_integrated_HamiltonianMoments.gkyl": {
+        "max_absolute": 108429312.0,
+        "max_relative": 4.756790389158527e-13
+      },
+      "asdex_b3-elc_M1_1.gkyl": {
+        "max_absolute": 821311832064.0,
+        "max_relative": 1.8267865913004755e-12
+      },
+      "asdex_b0-elc_bflux_yupper_integrated_HamiltonianMoments.gkyl": {
+        "max_absolute": 99516416.0,
+        "max_relative": 4.365781931663139e-13
+      },
+      "asdex_b2-ion_bflux_xupper_integrated_HamiltonianMoments.gkyl": {
+        "max_absolute": 262144.0,
+        "max_relative": 1.5912187892608363e-16
+      },
+      "asdex_b0-ion_M2perp_1.gkyl": {
+        "max_absolute": 70368744177664.0,
+        "max_relative": 5.680709948905979e-16
+      },
+      "asdex_b3-elc_fdot_integrated_HamiltonianMoments.gkyl": {
+        "max_absolute": 101468602368.0,
+        "max_relative": 1.3990957417895314e-11
+      },
+      "asdex_b2-ion_M1_0.gkyl": {
+        "max_absolute": 129283465.88284919,
+        "max_relative": 1.1168835017098508
+      },
+      "asdex_b3-field_0.gkyl": {
+        "max_absolute": 1.1588057256090985e-09,
+        "max_relative": 0.4378816976409063
+      },
+      "asdex_b1-elc_M2par_1.gkyl": {
+        "max_absolute": 1.1190515326983235e+20,
+        "max_relative": 9.27279095867824e-13
+      },
+      "asdex_b1-elc_bflux_xlower_integrated_HamiltonianMoments.gkyl": {
+        "max_absolute": 5120.0,
+        "max_relative": 1.4055159325610424e-15
+      },
+      "asdex_b3-elc_BiMaxwellianMoments_1.gkyl": {
+        "max_absolute": 6144.0,
+        "max_relative": 5.968032992307674e-16
+      },
+      "asdex_b1-ion_M1_1.gkyl": {
+        "max_absolute": 157085696.0,
+        "max_relative": 1.6078167122808327e-12
+      },
+      "asdex_b1-field_0.gkyl": {
+        "max_absolute": 4.29266764982909e-10,
+        "max_relative": 1.1271854498663572
+      },
+      "asdex_b3-ion_M2perp_1.gkyl": {
+        "max_absolute": 35184372088832.0,
+        "max_relative": 5.37488112189571e-16
+      },
+      "asdex_b3-elc_M2perp_1.gkyl": {
+        "max_absolute": 1.4411518807585587e+17,
+        "max_relative": 5.953209287545375e-16
+      },
+      "asdex_b5-ion_integrated_HamiltonianMoments.gkyl": {
+        "max_absolute": 2048.0,
+        "max_relative": 2.1526656847485574e-16
+      },
+      "asdex_b0-elc_M2par_1.gkyl": {
+        "max_absolute": 1.1042284446982288e+20,
+        "max_relative": 4.825613757584953e-13
+      },
+      "asdex_b5-elc_balance_particle.gkyl": {
+        "max_absolute": 137489285120.0,
+        "max_relative": 1.306131643274284e-10
+      },
+      "asdex_b2-elc_BiMaxwellianMoments_0.gkyl": {
+        "max_absolute": 14336.0,
+        "max_relative": 1.3925694676925558e-15
+      },
+      "asdex_b1-elc_BiMaxwellianMoments_0.gkyl": {
+        "max_absolute": 4096.0,
+        "max_relative": 3.9787699076930196e-16
+      },
+      "asdex_b5-elc_M1_1.gkyl": {
+        "max_absolute": 31210617176064.0,
+        "max_relative": 1.0780052800034108e-10
+      },
+      "asdex_b4-elc_balance_energy.gkyl": {
+        "max_absolute": 0.003411412239074707,
+        "max_relative": 4.669391270887906e-12
+      },
+      "asdex_b4-elc_bflux_yupper_integrated_HamiltonianMoments.gkyl": {
+        "max_absolute": 11930697728.0,
+        "max_relative": 2.3463184088833223e-12
+      },
+      "asdex_b5-elc_M2perp_0.gkyl": {
+        "max_absolute": 4.0352252661239644e+18,
+        "max_relative": 1.0153407872254215e-15
+      },
+      "asdex_b4-ion_bflux_ylower_integrated_HamiltonianMoments.gkyl": {
+        "max_absolute": 11776.0,
+        "max_relative": 3.1027307599654026e-15
+      },
+      "asdex_b1-ion_balance_particle.gkyl": {
+        "max_absolute": 3221356544.0,
+        "max_relative": 3.510569053629153e-12
+      },
+      "asdex_b4-elc_1.gkyl": {
+        "max_absolute": 2.100263274060422e-25,
+        "max_relative": 2.5816952642142513e-15
+      },
+      "asdex_b4-elc_bc_zupper_vcutsq_1.gkyl": {
+        "max_absolute": 422.625,
+        "max_relative": 3.3916109082809132e-12
+      },
+      "asdex_b5-field_0.gkyl": {
+        "max_absolute": 8.413896740259355e-09,
+        "max_relative": 2.30714505580181
+      },
+      "asdex_b0-elc_bflux_xlower_integrated_HamiltonianMoments.gkyl": {
+        "max_absolute": 16384.0,
+        "max_relative": 1.9535059506893777e-16
+      },
+      "asdex_b1-ion_M1_0.gkyl": {
+        "max_absolute": 120450121.07429445,
+        "max_relative": 0.7037807889992008
+      },
+      "asdex_b0-elc_bc_zlower_vcutsq_0.gkyl": {
+        "max_absolute": 27.82251162846886,
+        "max_relative": 0.18374186505209825
+      },
+      "asdex_b5-ion_bflux_yupper_integrated_HamiltonianMoments.gkyl": {
+        "max_absolute": 1376256.0,
+        "max_relative": 4.050228980446546e-15
+      },
+      "asdex_b4-ion_bc_zupper_vcutsq_0.gkyl": {
+        "max_absolute": 0.05449675841100399,
+        "max_relative": 0.44582051807107786
+      },
+      "asdex_b2-elc_bflux_yupper_integrated_HamiltonianMoments.gkyl": {
+        "max_absolute": 776994816.0,
+        "max_relative": 1.2421015949772982e-13
+      },
+      "asdex_b3-elc_M2par_0.gkyl": {
+        "max_absolute": 5.404319552844595e+16,
+        "max_relative": 4.478529998821169e-16
+      },
+      "asdex_b2-ion_1.gkyl": {
+        "max_absolute": 7.411538288475128e-22,
+        "max_relative": 9.821727625266754e-16
+      },
+      "asdex_b0-ion_bflux_xupper_integrated_HamiltonianMoments.gkyl": {
+        "max_absolute": 30208.0,
+        "max_relative": 8.290608811051305e-15
+      },
+      "asdex_b3-elc_M2par_1.gkyl": {
+        "max_absolute": 2.1861809597395763e+17,
+        "max_relative": 1.8115842036195993e-15
+      },
+      "asdex_b0-ion_integrated_HamiltonianMoments.gkyl": {
+        "max_absolute": 4.406253140132321e-12,
+        "max_relative": 3.712454259908195e-29
+      },
+      "asdex_b2-elc_bflux_xupper_integrated_HamiltonianMoments.gkyl": {
+        "max_absolute": 262144.0,
+        "max_relative": 1.5912165481734703e-16
+      },
+      "asdex_b3-ion_bflux_xupper_integrated_HamiltonianMoments.gkyl": {
+        "max_absolute": 7.617018127348274e-12,
+        "max_relative": 4.0057207770394445e-32
+      },
+      "asdex_b2-field_0.gkyl": {
+        "max_absolute": 2.010924188524939e-09,
+        "max_relative": 1.1559008880902215
+      },
+      "asdex_b0-ion_bflux_xlower_integrated_HamiltonianMoments.gkyl": {
+        "max_absolute": 2.2737367544323206e-13,
+        "max_relative": 2.7102163707541636e-33
+      },
+      "asdex_b4-field_0.gkyl": {
+        "max_absolute": 5.492751219194399e-10,
+        "max_relative": 0.24536092437572832
+      },
+      "asdex_b2-ion_fdot_integrated_HamiltonianMoments.gkyl": {
+        "max_absolute": 229780750336.0,
+        "max_relative": 2.016721789553113e-10
+      },
+      "asdex_b1-ion_bflux_xupper_integrated_HamiltonianMoments.gkyl": {
+        "max_absolute": 1.3815636765309672e-18,
+        "max_relative": 3.835304867598504e-39
+      },
+      "asdex_b5-ion_M2par_0.gkyl": {
+        "max_absolute": 562949953421312.0,
+        "max_relative": 9.893160714991152e-16
+      },
+      "asdex_b2-elc_bflux_ylower_integrated_HamiltonianMoments.gkyl": {
+        "max_absolute": 54525952.0,
+        "max_relative": 6.5609187638184366e-15
+      },
+      "asdex_b3-elc_M2perp_0.gkyl": {
+        "max_absolute": 7.205759403792794e+16,
+        "max_relative": 2.9766702382978086e-16
+      },
+      "asdex_b1-elc_M1_1.gkyl": {
+        "max_absolute": 415420645376.0,
+        "max_relative": 1.0197506596253262e-12
+      },
+      "asdex_b2-field_1.gkyl": {
+        "max_absolute": 2.7490614229463972e-09,
+        "max_relative": 7.666764614052801e-12
+      },
+      "asdex_b0-ion_M2par_1.gkyl": {
+        "max_absolute": 35184372088832.0,
+        "max_relative": 5.68627085086885e-16
+      },
+      "asdex_b3-field_1.gkyl": {
+        "max_absolute": 1.2049152786630657e-09,
+        "max_relative": 3.4775696909365117e-12
+      },
+      "asdex_b3-ion_bc_zupper_vcutsq_0.gkyl": {
+        "max_absolute": 0.094558160846739,
+        "max_relative": 0.5589197386805344
+      },
+      "asdex_b3-elc_bflux_ylower_integrated_HamiltonianMoments.gkyl": {
+        "max_absolute": 778043392.0,
+        "max_relative": 1.2437778454428534e-13
+      },
+      "asdex_b4-elc_bflux_xupper_integrated_HamiltonianMoments.gkyl": {
+        "max_absolute": 5120.0,
+        "max_relative": 2.366726021579224e-15
+      },
+      "asdex_b4-ion_bflux_yupper_integrated_HamiltonianMoments.gkyl": {
+        "max_absolute": 131072.0,
+        "max_relative": 5.345059156920973e-16
+      },
+      "asdex_b3-ion_M2par_1.gkyl": {
+        "max_absolute": 2162992808460288.0,
+        "max_relative": 6.62853359523253e-14
+      },
+      "asdex_b4-elc_fdot_integrated_HamiltonianMoments.gkyl": {
+        "max_absolute": 8589934592.0,
+        "max_relative": 1.7455658757431162e-12
+      },
+      "asdex_b5-ion_bflux_xupper_integrated_HamiltonianMoments.gkyl": {
+        "max_absolute": 491520.0,
+        "max_relative": 1.8116296354867464e-15
+      },
+      "asdex_b3-elc_bflux_yupper_integrated_HamiltonianMoments.gkyl": {
+        "max_absolute": 7203717120.0,
+        "max_relative": 8.90472962094581e-12
+      },
+      "asdex_b2-ion_bflux_yupper_integrated_HamiltonianMoments.gkyl": {
+        "max_absolute": 229376.0,
+        "max_relative": 2.2654088556193975e-15
+      },
+      "asdex_b5-elc_balance_energy.gkyl": {
+        "max_absolute": 4.2695465087890625,
+        "max_relative": 5.298850471324549e-11
+      },
+      "asdex_b5-field_energy.gkyl": {
+        "max_absolute": 4.104946126125362e-16,
+        "max_relative": 0.0784555091029898
+      },
+      "asdex_b2-ion_0.gkyl": {
+        "max_absolute": 6.352747104407253e-22,
+        "max_relative": 8.418686827165646e-16
+      },
+      "asdex_b0-elc_M1_0.gkyl": {
+        "max_absolute": 7870775079.973609,
+        "max_relative": 1.5396428351615823
+      },
+      "asdex_b1-elc_balance_particle.gkyl": {
+        "max_absolute": 55297703936.0,
+        "max_relative": 5.359747748076487e-12
+      },
+      "asdex_b1-elc_M2perp_1.gkyl": {
+        "max_absolute": 2.0174499053410714e+17,
+        "max_relative": 8.322955950617363e-16
+      },
+      "asdex_b1-ion_bc_zlower_vcutsq_0.gkyl": {
+        "max_absolute": 0.010491886637220456,
+        "max_relative": 0.19519615264606557
+      },
+      "asdex_b3-ion_fdot_integrated_HamiltonianMoments.gkyl": {
+        "max_absolute": 23085449216.0,
+        "max_relative": 3.699617089258633e-11
+      },
+      "asdex_b0-elc_1.gkyl": {
+        "max_absolute": 1.016263582226884e-21,
+        "max_relative": 1.282863492574629e-11
+      },
+      "asdex_b4-ion_balance_particle.gkyl": {
+        "max_absolute": 8590065664.0,
+        "max_relative": 2.8115437846035236e-11
+      },
+      "asdex_b1-elc_integrated_HamiltonianMoments.gkyl": {
+        "max_absolute": 32.0,
+        "max_relative": 1.4967122699924276e-16
+      },
+      "asdex_b0-elc_BiMaxwellianMoments_1.gkyl": {
+        "max_absolute": 12590.0,
+        "max_relative": 9.120138701044048e-16
+      },
+      "asdex_b4-elc_BiMaxwellianMoments_1.gkyl": {
+        "max_absolute": 14806.0,
+        "max_relative": 1.0725440943826486e-15
+      },
+      "asdex_b4-ion_balance_energy.gkyl": {
+        "max_absolute": 0.003408670425415039,
+        "max_relative": 4.66664835260328e-12
+      },
+      "asdex_b0-ion_balance_particle.gkyl": {
+        "max_absolute": 10737418240.0,
+        "max_relative": 2.657685851771837e-11
+      },
+      "asdex_b5-ion_source_integrated_HamiltonianMoments.gkyl": {
+        "max_absolute": 131072.0,
+        "max_relative": 1.2451682078194438e-16
+      },
+      "asdex_b3-elc_BiMaxwellianMoments_0.gkyl": {
+        "max_absolute": 4096.0,
+        "max_relative": 3.978769907693014e-16
+      },
+      "asdex_b3-ion_bflux_ylower_integrated_HamiltonianMoments.gkyl": {
+        "max_absolute": 245760.0,
+        "max_relative": 2.4272237738779244e-15
+      },
+      "asdex_b5-elc_1.gkyl": {
+        "max_absolute": 4.9489472878966055e-24,
+        "max_relative": 2.3160138517618255e-14
+      },
+      "asdex_b4-field_1.gkyl": {
+        "max_absolute": 8.889120550747975e-10,
+        "max_relative": 3.3145844374975168e-12
+      },
+      "asdex_b0-ion_1.gkyl": {
+        "max_absolute": 1.0587911840678754e-22,
+        "max_relative": 3.616473111077848e-16
+      },
+      "asdex_b0-elc_BiMaxwellianMoments_0.gkyl": {
+        "max_absolute": 4096.0,
+        "max_relative": 2.9671732003404857e-16
+      },
+      "asdex_b3-balance_particle.gkyl": {
+        "max_absolute": 78383153152.0,
+        "max_relative": 9.951599974646326e-12
+      },
+      "asdex_b4-ion_M1_1.gkyl": {
+        "max_absolute": 191463424.0,
+        "max_relative": 1.587814687142184e-12
+      },
+      "asdex_b3-elc_bc_zupper_vcutsq_0.gkyl": {
+        "max_absolute": 349.67716436771104,
+        "max_relative": 0.5589197386805344
+      },
+      "asdex_b0-field_1.gkyl": {
+        "max_absolute": 1.4969145922805183e-09,
+        "max_relative": 5.655670939641199e-12
+      },
+      "asdex_b5-elc_bflux_xupper_integrated_HamiltonianMoments.gkyl": {
+        "max_absolute": 131072.0,
+        "max_relative": 4.830761538350526e-16
+      },
+      "asdex_b1-ion_0.gkyl": {
+        "max_absolute": 8.470329472543003e-22,
+        "max_relative": 2.6638953990842134e-16
+      },
+      "asdex_b0-ion_bc_zlower_vcutsq_0.gkyl": {
+        "max_absolute": 0.007523641226278362,
+        "max_relative": 0.18374186505209836
+      },
+      "asdex_b1-elc_0.gkyl": {
+        "max_absolute": 2.5849394142282115e-25,
+        "max_relative": 3.006321950727387e-16
+      },
+      "asdex_b1-ion_M2par_0.gkyl": {
+        "max_absolute": 17592186044416.0,
+        "max_relative": 5.391163851083445e-16
+      },
+      "asdex_b2-elc_M1_0.gkyl": {
+        "max_absolute": 8377862576.97637,
+        "max_relative": 0.9674743213839683
+      },
+      "asdex_b4-elc_M1_1.gkyl": {
+        "max_absolute": 471100030976.0,
+        "max_relative": 9.20068590215183e-13
+      },
+      "asdex_b3-elc_0.gkyl": {
+        "max_absolute": 1.550963648536927e-25,
+        "max_relative": 1.8195418874047772e-16
+      },
+      "asdex_b4-elc_M2perp_1.gkyl": {
+        "max_absolute": 5.0440315826549555e+17,
+        "max_relative": 1.1016422458251417e-15
+      },
+      "asdex_b3-ion_bflux_yupper_integrated_HamiltonianMoments.gkyl": {
+        "max_absolute": 3.555396688170731e-08,
+        "max_relative": 1.06209183811829e-28
+      },
+      "asdex_b3-ion_M1_0.gkyl": {
+        "max_absolute": 63659904.19969588,
+        "max_relative": 0.8591127867509756
+      },
+      "asdex_b5-ion_0.gkyl": {
+        "max_absolute": 5.823351512373315e-22,
+        "max_relative": 7.370964953559066e-16
+      },
+      "asdex_b2-balance_energy.gkyl": {
+        "max_absolute": 2.5958288460969925e-05,
+        "max_relative": 7.862326468452677e-12
+      },
+      "asdex_b5-elc_BiMaxwellianMoments_1.gkyl": {
+        "max_absolute": 53248.0,
+        "max_relative": 1.3327513150595377e-15
+      },
+      "asdex_b5-balance_energy.gkyl": {
+        "max_absolute": 0.00013810111340717413,
+        "max_relative": 9.858614548595351e-10
+      },
+      "asdex_b5-elc_bflux_ylower_integrated_HamiltonianMoments.gkyl": {
+        "max_absolute": 2126512128.0,
+        "max_relative": 1.0279939720376715e-13
+      },
+      "asdex_b4-field_energy.gkyl": {
+        "max_absolute": 3.462941738918701e-16,
+        "max_relative": 0.35919555665521274
+      },
+      "asdex_b4-ion_fdot_integrated_HamiltonianMoments.gkyl": {
+        "max_absolute": 8589934592.0,
+        "max_relative": 2.8115008848840113e-11
+      },
+      "asdex_b5-elc_M1_0.gkyl": {
+        "max_absolute": 65839568042.30314,
+        "max_relative": 0.9050890707296289
+      },
+      "asdex_b5-ion_BiMaxwellianMoments_0.gkyl": {
+        "max_absolute": 40960.0,
+        "max_relative": 1.025291539060387e-15
+      },
+      "asdex_b0-elc_0.gkyl": {
+        "max_absolute": 1.2924697071141057e-26,
+        "max_relative": 1.6325583594534246e-16
+      },
+      "asdex_b4-ion_0.gkyl": {
+        "max_absolute": 7.940933880509066e-23,
+        "max_relative": 2.6414070128712903e-16
+      },
+      "asdex_b3-ion_balance_energy.gkyl": {
+        "max_absolute": 0.00779879093170166,
+        "max_relative": 8.390118697661441e-12
+      },
+      "asdex_b2-elc_M1_1.gkyl": {
+        "max_absolute": 2309578293248.0,
+        "max_relative": 5.047250419334021e-11
+      },
+      "asdex_b3-elc_1.gkyl": {
+        "max_absolute": 7.134432783269864e-24,
+        "max_relative": 8.361887806746103e-15
+      },
+      "asdex_b0-ion_M1_0.gkyl": {
+        "max_absolute": 105087875.33769108,
+        "max_relative": 1.049439032265122
+      },
+      "asdex_b2-ion_M2perp_1.gkyl": {
+        "max_absolute": 87960930222080.0,
+        "max_relative": 1.323812382869497e-15
+      },
+      "asdex_b0-field_energy.gkyl": {
+        "max_absolute": 3.8903884454211113e-16,
+        "max_relative": 0.953860540809108
+      },
+      "asdex_b3-ion_bc_zupper_vcutsq_1.gkyl": {
+        "max_absolute": 0.13738250732421875,
+        "max_relative": 3.446436817493736e-12
+      },
+      "asdex_b5-elc_fdot_integrated_HamiltonianMoments.gkyl": {
+        "max_absolute": 137438953472.0,
+        "max_relative": 1.7590675052965837e-10
+      },
+      "asdex_b0-ion_M2perp_0.gkyl": {
+        "max_absolute": 105553116266496.0,
+        "max_relative": 8.521053385008708e-16
+      },
+      "asdex_b0-ion_M1_1.gkyl": {
+        "max_absolute": 234569728.0,
+        "max_relative": 2.4234593740902963e-12
+      },
+      "asdex_b2-elc_BiMaxwellianMoments_1.gkyl": {
+        "max_absolute": 12288.0,
+        "max_relative": 1.1934520047139347e-15
+      },
+      "asdex_b2-ion_M2perp_0.gkyl": {
+        "max_absolute": 52776558133248.0,
+        "max_relative": 7.942891734961558e-16
+      }
+    },
+    "optimizer_histories_equal": true
+  },
+  {
+    "fixture": "asdex",
+    "ranks": 3,
+    "files": 856,
+    "same_files": true,
+    "binary_payload_mismatches": [
+      "asdex_b5-balance_particle.gkyl",
+      "asdex_b1-ion_balance_energy.gkyl",
+      "asdex_b0-ion_fdot_integrated_HamiltonianMoments.gkyl",
+      "asdex_b3-field_energy.gkyl",
+      "asdex_b0-elc_M2perp_0.gkyl",
+      "asdex_b2-elc_M2perp_0.gkyl",
+      "asdex_b0-balance_energy.gkyl",
+      "asdex_b1-ion_M2par_1.gkyl",
+      "asdex_b3-ion_1.gkyl",
+      "asdex_b0-ion_0.gkyl",
+      "asdex_b3-ion_M1_1.gkyl",
+      "asdex_b5-elc_bflux_yupper_integrated_HamiltonianMoments.gkyl",
+      "asdex_b3-elc_bflux_xlower_integrated_HamiltonianMoments.gkyl",
+      "asdex_b1-ion_1.gkyl",
+      "asdex_b3-elc_balance_energy.gkyl",
+      "asdex_b2-field_energy.gkyl",
+      "asdex_b2-elc_fdot_integrated_HamiltonianMoments.gkyl",
+      "asdex_b4-elc_BiMaxwellianMoments_0.gkyl",
+      "asdex_b5-ion_M1_1.gkyl",
+      "asdex_b4-ion_bc_zupper_vcutsq_1.gkyl",
+      "asdex_b4-ion_bflux_xupper_integrated_HamiltonianMoments.gkyl",
+      "asdex_b3-ion_integrated_HamiltonianMoments.gkyl",
+      "asdex-dt.gkyl",
+      "asdex_b5-elc_0.gkyl",
+      "asdex_b5-ion_BiMaxwellianMoments_1.gkyl",
+      "asdex_b1-elc_M1_0.gkyl",
+      "asdex_b5-ion_balance_particle.gkyl",
+      "asdex_b5-ion_1.gkyl",
+      "asdex_b3-ion_BiMaxwellianMoments_0.gkyl",
+      "asdex_b2-ion_balance_particle.gkyl",
+      "asdex_b4-elc_integrated_HamiltonianMoments.gkyl",
+      "asdex_b4-elc_M1_0.gkyl",
+      "asdex_b0-ion_M2par_0.gkyl",
+      "asdex_b5-ion_source_0.gkyl",
+      "asdex_b2-elc_M2par_0.gkyl",
+      "asdex_b5-ion_balance_energy.gkyl",
+      "asdex_b2-elc_balance_particle.gkyl",
+      "asdex_b0-ion_bc_zlower_vcutsq_1.gkyl",
+      "asdex_b3-ion_0.gkyl",
+      "asdex_b0-field_energy_dot.gkyl",
+      "asdex_b3-elc_integrated_HamiltonianMoments.gkyl",
+      "asdex_b5-ion_M2perp_0.gkyl",
+      "asdex_b4-elc_bflux_xlower_integrated_HamiltonianMoments.gkyl",
+      "asdex_b4-ion_BiMaxwellianMoments_1.gkyl",
+      "asdex_b4-field_energy_dot.gkyl",
+      "asdex_b0-elc_M2perp_1.gkyl",
+      "asdex_b4-balance_energy.gkyl",
+      "asdex_b1-balance_particle.gkyl",
+      "asdex_b1-ion_integrated_HamiltonianMoments.gkyl",
+      "asdex_b2-ion_integrated_HamiltonianMoments.gkyl",
+      "asdex_b0-elc_bc_zlower_vcutsq_1.gkyl",
+      "asdex_b1-elc_M2par_0.gkyl",
+      "asdex_b1-elc_bc_zlower_vcutsq_0.gkyl",
+      "asdex_b1-ion_bflux_yupper_integrated_HamiltonianMoments.gkyl",
+      "asdex_b0-elc_bflux_xupper_integrated_HamiltonianMoments.gkyl",
+      "asdex_b0-elc_fdot_integrated_HamiltonianMoments.gkyl",
+      "asdex_b1-elc_fdot_integrated_HamiltonianMoments.gkyl",
+      "asdex_b0-balance_particle.gkyl",
+      "asdex_b5-elc_BiMaxwellianMoments_0.gkyl",
+      "asdex_b4-balance_particle.gkyl",
+      "asdex_b1-field_1.gkyl",
+      "asdex_b2-elc_bflux_xlower_integrated_HamiltonianMoments.gkyl",
+      "asdex_b2-elc_0.gkyl",
+      "asdex_b5-ion_M2perp_1.gkyl",
+      "asdex_b2-elc_1.gkyl",
+      "asdex_b5-ion_fdot_integrated_HamiltonianMoments.gkyl",
+      "asdex_b2-elc_balance_energy.gkyl",
+      "asdex_b4-elc_balance_particle.gkyl",
+      "asdex_b1-elc_M2perp_0.gkyl",
+      "asdex_b4-ion_1.gkyl",
+      "asdex_b5-ion_M1_0.gkyl",
+      "asdex_b0-elc_balance_energy.gkyl",
+      "asdex_b4-ion_integrated_HamiltonianMoments.gkyl",
+      "asdex_b3-ion_BiMaxwellianMoments_1.gkyl",
+      "asdex_b5-elc_source_0.gkyl",
+      "asdex_b0-elc_balance_particle.gkyl",
+      "asdex_b4-elc_M2par_0.gkyl",
+      "asdex_b1-ion_fdot_integrated_HamiltonianMoments.gkyl",
+      "asdex_b4-elc_0.gkyl",
+      "asdex_b2-ion_BiMaxwellianMoments_0.gkyl",
+      "asdex_b3-elc_bc_zupper_vcutsq_1.gkyl",
+      "asdex_b1-elc_balance_energy.gkyl",
+      "asdex_b2-ion_M1_1.gkyl",
+      "asdex_b3-elc_balance_particle.gkyl",
+      "asdex_b2-balance_particle.gkyl",
+      "asdex_b4-ion_M1_0.gkyl",
+      "asdex_b0-elc_bflux_ylower_integrated_HamiltonianMoments.gkyl",
+      "asdex_b4-ion_M2par_1.gkyl",
+      "asdex_b1-ion_bc_zlower_vcutsq_1.gkyl",
+      "asdex_b4-elc_M2perp_0.gkyl",
+      "asdex_b3-balance_energy.gkyl",
+      "asdex_b0-elc_M2par_0.gkyl",
+      "asdex_b1-elc_bflux_xupper_integrated_HamiltonianMoments.gkyl",
+      "asdex_b3-field_energy_dot.gkyl",
+      "asdex_b2-field_energy_dot.gkyl",
+      "asdex_b4-ion_M2perp_1.gkyl",
+      "asdex_b5-field_1.gkyl",
+      "asdex_b1-ion_M2perp_0.gkyl",
+      "asdex_b1-ion_BiMaxwellianMoments_0.gkyl",
+      "asdex_b2-elc_integrated_HamiltonianMoments.gkyl",
+      "asdex_b1-elc_BiMaxwellianMoments_1.gkyl",
+      "asdex_b5-ion_source_M0M1M2parM2perp_0.gkyl",
+      "asdex_b2-ion_M2par_1.gkyl",
+      "asdex_b4-ion_bflux_xlower_integrated_HamiltonianMoments.gkyl",
+      "asdex_b3-ion_M2perp_0.gkyl",
+      "asdex_b3-ion_balance_particle.gkyl",
+      "asdex_b3-ion_M2par_0.gkyl",
+      "asdex_b3-elc_bflux_xupper_integrated_HamiltonianMoments.gkyl",
+      "asdex_b4-elc_M2par_1.gkyl",
+      "asdex_b4-ion_BiMaxwellianMoments_0.gkyl",
+      "asdex_b0-ion_bflux_yupper_integrated_HamiltonianMoments.gkyl",
+      "asdex_b1-ion_bflux_ylower_integrated_HamiltonianMoments.gkyl",
+      "asdex_b1-elc_bflux_ylower_integrated_HamiltonianMoments.gkyl",
+      "asdex_b4-ion_M2par_0.gkyl",
+      "asdex_b0-ion_balance_energy.gkyl",
+      "asdex_b5-elc_integrated_HamiltonianMoments.gkyl",
+      "asdex_b2-elc_M2par_1.gkyl",
+      "asdex_b1-elc_1.gkyl",
+      "asdex_b0-ion_bflux_ylower_integrated_HamiltonianMoments.gkyl",
+      "asdex_b2-ion_balance_energy.gkyl",
+      "asdex_b1-field_energy_dot.gkyl",
+      "asdex_b1-balance_energy.gkyl",
+      "asdex_b0-elc_M1_1.gkyl",
+      "asdex_b4-ion_M2perp_0.gkyl",
+      "asdex_b5-elc_M2perp_1.gkyl",
+      "asdex_b1-field_energy.gkyl",
+      "asdex_b2-ion_M2par_0.gkyl",
+      "asdex_b0-ion_BiMaxwellianMoments_0.gkyl",
+      "asdex_b2-ion_bflux_ylower_integrated_HamiltonianMoments.gkyl",
+      "asdex_b4-elc_bc_zupper_vcutsq_0.gkyl",
+      "asdex_b1-ion_bflux_xlower_integrated_HamiltonianMoments.gkyl",
+      "asdex_b5-field_energy_dot.gkyl",
+      "asdex_b1-elc_bc_zlower_vcutsq_1.gkyl",
+      "asdex_b5-elc_M2par_0.gkyl",
+      "asdex_b3-elc_M1_0.gkyl",
+      "asdex_b3-ion_bflux_xlower_integrated_HamiltonianMoments.gkyl",
+      "asdex_b2-elc_M2perp_1.gkyl",
+      "asdex_b1-ion_M2perp_1.gkyl",
+      "asdex_b1-ion_BiMaxwellianMoments_1.gkyl",
+      "asdex_b5-elc_source_M0M1M2parM2perp_0.gkyl",
+      "asdex_b2-ion_BiMaxwellianMoments_1.gkyl",
+      "asdex_b1-elc_bflux_yupper_integrated_HamiltonianMoments.gkyl",
+      "asdex_b0-elc_integrated_HamiltonianMoments.gkyl",
+      "asdex_b5-ion_M2par_1.gkyl",
+      "asdex_b0-ion_BiMaxwellianMoments_1.gkyl",
+      "asdex_b0-field_0.gkyl",
+      "asdex_b5-elc_M2par_1.gkyl",
+      "asdex_b5-elc_source_integrated_HamiltonianMoments.gkyl",
+      "asdex_b2-ion_bflux_xlower_integrated_HamiltonianMoments.gkyl",
+      "asdex_b5-ion_bflux_ylower_integrated_HamiltonianMoments.gkyl",
+      "asdex_b4-elc_bflux_ylower_integrated_HamiltonianMoments.gkyl",
+      "asdex_b3-elc_M1_1.gkyl",
+      "asdex_b0-elc_bflux_yupper_integrated_HamiltonianMoments.gkyl",
+      "asdex_b2-ion_bflux_xupper_integrated_HamiltonianMoments.gkyl",
+      "asdex_b0-ion_M2perp_1.gkyl",
+      "asdex_b3-elc_fdot_integrated_HamiltonianMoments.gkyl",
+      "asdex_b2-ion_M1_0.gkyl",
+      "asdex_b3-field_0.gkyl",
+      "asdex_b1-elc_M2par_1.gkyl",
+      "asdex_b1-elc_bflux_xlower_integrated_HamiltonianMoments.gkyl",
+      "asdex_b3-elc_BiMaxwellianMoments_1.gkyl",
+      "asdex_b1-ion_M1_1.gkyl",
+      "asdex_b1-field_0.gkyl",
+      "asdex_b3-ion_M2perp_1.gkyl",
+      "asdex_b3-elc_M2perp_1.gkyl",
+      "asdex_b5-ion_integrated_HamiltonianMoments.gkyl",
+      "asdex_b0-elc_M2par_1.gkyl",
+      "asdex_b5-elc_balance_particle.gkyl",
+      "asdex_b2-elc_BiMaxwellianMoments_0.gkyl",
+      "asdex_b1-elc_BiMaxwellianMoments_0.gkyl",
+      "asdex_b5-elc_M1_1.gkyl",
+      "asdex_b4-elc_balance_energy.gkyl",
+      "asdex_b4-elc_bflux_yupper_integrated_HamiltonianMoments.gkyl",
+      "asdex_b5-elc_M2perp_0.gkyl",
+      "asdex_b4-ion_bflux_ylower_integrated_HamiltonianMoments.gkyl",
+      "asdex_b1-ion_balance_particle.gkyl",
+      "asdex_b4-elc_1.gkyl",
+      "asdex_b4-elc_bc_zupper_vcutsq_1.gkyl",
+      "asdex_b5-field_0.gkyl",
+      "asdex_b0-elc_bflux_xlower_integrated_HamiltonianMoments.gkyl",
+      "asdex_b1-ion_M1_0.gkyl",
+      "asdex_b0-elc_bc_zlower_vcutsq_0.gkyl",
+      "asdex_b5-ion_bflux_yupper_integrated_HamiltonianMoments.gkyl",
+      "asdex_b4-ion_bc_zupper_vcutsq_0.gkyl",
+      "asdex_b2-elc_bflux_yupper_integrated_HamiltonianMoments.gkyl",
+      "asdex_b3-elc_M2par_0.gkyl",
+      "asdex_b2-ion_1.gkyl",
+      "asdex_b0-ion_bflux_xupper_integrated_HamiltonianMoments.gkyl",
+      "asdex_b3-elc_M2par_1.gkyl",
+      "asdex_b0-ion_integrated_HamiltonianMoments.gkyl",
+      "asdex_b2-elc_bflux_xupper_integrated_HamiltonianMoments.gkyl",
+      "asdex_b3-ion_bflux_xupper_integrated_HamiltonianMoments.gkyl",
+      "asdex_b2-field_0.gkyl",
+      "asdex_b0-ion_bflux_xlower_integrated_HamiltonianMoments.gkyl",
+      "asdex_b4-field_0.gkyl",
+      "asdex_b2-ion_fdot_integrated_HamiltonianMoments.gkyl",
+      "asdex_b1-ion_bflux_xupper_integrated_HamiltonianMoments.gkyl",
+      "asdex_b5-ion_M2par_0.gkyl",
+      "asdex_b2-elc_bflux_ylower_integrated_HamiltonianMoments.gkyl",
+      "asdex_b3-elc_M2perp_0.gkyl",
+      "asdex_b1-elc_M1_1.gkyl",
+      "asdex_b2-field_1.gkyl",
+      "asdex_b0-ion_M2par_1.gkyl",
+      "asdex_b3-field_1.gkyl",
+      "asdex_b3-ion_bc_zupper_vcutsq_0.gkyl",
+      "asdex_b3-elc_bflux_ylower_integrated_HamiltonianMoments.gkyl",
+      "asdex_b4-elc_bflux_xupper_integrated_HamiltonianMoments.gkyl",
+      "asdex_b4-ion_bflux_yupper_integrated_HamiltonianMoments.gkyl",
+      "asdex_b3-ion_M2par_1.gkyl",
+      "asdex_b4-elc_fdot_integrated_HamiltonianMoments.gkyl",
+      "asdex_b5-ion_bflux_xupper_integrated_HamiltonianMoments.gkyl",
+      "asdex_b3-elc_bflux_yupper_integrated_HamiltonianMoments.gkyl",
+      "asdex_b2-ion_bflux_yupper_integrated_HamiltonianMoments.gkyl",
+      "asdex_b5-elc_balance_energy.gkyl",
+      "asdex_b5-field_energy.gkyl",
+      "asdex_b2-ion_0.gkyl",
+      "asdex_b0-elc_M1_0.gkyl",
+      "asdex_b1-elc_balance_particle.gkyl",
+      "asdex_b1-elc_M2perp_1.gkyl",
+      "asdex_b1-ion_bc_zlower_vcutsq_0.gkyl",
+      "asdex_b3-ion_fdot_integrated_HamiltonianMoments.gkyl",
+      "asdex_b0-elc_1.gkyl",
+      "asdex_b4-ion_balance_particle.gkyl",
+      "asdex_b1-elc_integrated_HamiltonianMoments.gkyl",
+      "asdex_b0-elc_BiMaxwellianMoments_1.gkyl",
+      "asdex_b4-elc_BiMaxwellianMoments_1.gkyl",
+      "asdex_b4-ion_balance_energy.gkyl",
+      "asdex_b0-ion_balance_particle.gkyl",
+      "asdex_b5-ion_source_integrated_HamiltonianMoments.gkyl",
+      "asdex_b3-elc_BiMaxwellianMoments_0.gkyl",
+      "asdex_b3-ion_bflux_ylower_integrated_HamiltonianMoments.gkyl",
+      "asdex_b5-elc_1.gkyl",
+      "asdex_b4-field_1.gkyl",
+      "asdex_b0-ion_1.gkyl",
+      "asdex_b0-elc_BiMaxwellianMoments_0.gkyl",
+      "asdex_b3-balance_particle.gkyl",
+      "asdex_b4-ion_M1_1.gkyl",
+      "asdex_b3-elc_bc_zupper_vcutsq_0.gkyl",
+      "asdex_b0-field_1.gkyl",
+      "asdex_b5-elc_bflux_xupper_integrated_HamiltonianMoments.gkyl",
+      "asdex_b1-ion_0.gkyl",
+      "asdex_b0-ion_bc_zlower_vcutsq_0.gkyl",
+      "asdex_b1-elc_0.gkyl",
+      "asdex_b1-ion_M2par_0.gkyl",
+      "asdex_b2-elc_M1_0.gkyl",
+      "asdex_b4-elc_M1_1.gkyl",
+      "asdex_b3-elc_0.gkyl",
+      "asdex_b4-elc_M2perp_1.gkyl",
+      "asdex_b3-ion_bflux_yupper_integrated_HamiltonianMoments.gkyl",
+      "asdex_b3-ion_M1_0.gkyl",
+      "asdex_b5-ion_0.gkyl",
+      "asdex_b2-balance_energy.gkyl",
+      "asdex_b5-elc_BiMaxwellianMoments_1.gkyl",
+      "asdex_b5-balance_energy.gkyl",
+      "asdex_b5-elc_bflux_ylower_integrated_HamiltonianMoments.gkyl",
+      "asdex_b4-field_energy.gkyl",
+      "asdex_b4-ion_fdot_integrated_HamiltonianMoments.gkyl",
+      "asdex_b5-elc_M1_0.gkyl",
+      "asdex_b5-ion_BiMaxwellianMoments_0.gkyl",
+      "asdex_b0-elc_0.gkyl",
+      "asdex_b4-ion_0.gkyl",
+      "asdex_b3-ion_balance_energy.gkyl",
+      "asdex_b2-elc_M1_1.gkyl",
+      "asdex_b3-elc_1.gkyl",
+      "asdex_b0-ion_M1_0.gkyl",
+      "asdex_b2-ion_M2perp_1.gkyl",
+      "asdex_b0-field_energy.gkyl",
+      "asdex_b3-ion_bc_zupper_vcutsq_1.gkyl",
+      "asdex_b5-elc_fdot_integrated_HamiltonianMoments.gkyl",
+      "asdex_b0-ion_M2perp_0.gkyl",
+      "asdex_b0-ion_M1_1.gkyl",
+      "asdex_b2-elc_BiMaxwellianMoments_1.gkyl",
+      "asdex_b2-ion_M2perp_0.gkyl"
+    ],
+    "numerical_differences": {
+      "asdex_b5-balance_particle.gkyl": {
+        "max_absolute": 1288501198848.0,
+        "max_relative": 6.12030307213886e-10
+      },
+      "asdex_b1-ion_balance_energy.gkyl": {
+        "max_absolute": 0.003537774085998535,
+        "max_relative": 3.4401942531428406e-12
+      },
+      "asdex_b0-ion_fdot_integrated_HamiltonianMoments.gkyl": {
+        "max_absolute": 25769803776.0,
+        "max_relative": 6.378446043441714e-11
+      },
+      "asdex_b3-field_energy.gkyl": {
+        "max_absolute": 5.102933050074587e-16,
+        "max_relative": 0.33381082806976037
+      },
+      "asdex_b0-elc_M2perp_0.gkyl": {
+        "max_absolute": 2.8823037615171174e+17,
+        "max_relative": 6.292072527967152e-16
+      },
+      "asdex_b2-elc_M2perp_0.gkyl": {
+        "max_absolute": 2.8823037615171174e+17,
+        "max_relative": 1.1730298736561158e-15
+      },
+      "asdex_b0-balance_energy.gkyl": {
+        "max_absolute": 6.383634172379971e-07,
+        "max_relative": 2.606941914199692e-12
+      },
+      "asdex_b1-ion_M2par_1.gkyl": {
+        "max_absolute": 4457891243229184.0,
+        "max_relative": 1.3661288049764138e-13
+      },
+      "asdex_b3-ion_1.gkyl": {
+        "max_absolute": 9.143314933519715e-18,
+        "max_relative": 2.9006100424434326e-12
+      },
+      "asdex_b0-ion_0.gkyl": {
+        "max_absolute": 5.293955920339377e-23,
+        "max_relative": 1.8082580532634768e-16
+      },
+      "asdex_b3-ion_M1_1.gkyl": {
+        "max_absolute": 208158720.0,
+        "max_relative": 1.8603276606723177e-12
+      },
+      "asdex_b5-elc_bflux_yupper_integrated_HamiltonianMoments.gkyl": {
+        "max_absolute": 218103808.0,
+        "max_relative": 1.0543528019923104e-14
+      },
+      "asdex_b3-elc_bflux_xlower_integrated_HamiltonianMoments.gkyl": {
+        "max_absolute": 8192.0,
+        "max_relative": 3.786761631988283e-15
+      },
+      "asdex_b1-ion_1.gkyl": {
+        "max_absolute": 8.596667662630371e-18,
+        "max_relative": 2.7035999612741885e-12
+      },
+      "asdex_b3-elc_balance_energy.gkyl": {
+        "max_absolute": 0.014814019203186035,
+        "max_relative": 1.5942004763607523e-11
+      },
+      "asdex_b2-field_energy.gkyl": {
+        "max_absolute": 1.5792705684858355e-14,
+        "max_relative": 0.10849215867977917
+      },
+      "asdex_b2-elc_fdot_integrated_HamiltonianMoments.gkyl": {
+        "max_absolute": 10737418240.0,
+        "max_relative": 8.140522009315601e-13
+      },
+      "asdex_b4-elc_BiMaxwellianMoments_0.gkyl": {
+        "max_absolute": 10240.0,
+        "max_relative": 7.41793300085121e-16
+      },
+      "asdex_b5-ion_M1_1.gkyl": {
+        "max_absolute": 3395606528.0,
+        "max_relative": 3.267754950040108e-11
+      },
+      "asdex_b4-ion_bc_zupper_vcutsq_1.gkyl": {
+        "max_absolute": 0.004871368408203125,
+        "max_relative": 1.4456702406104116e-13
+      },
+      "asdex_b4-ion_bflux_xupper_integrated_HamiltonianMoments.gkyl": {
+        "max_absolute": 1280.0,
+        "max_relative": 5.916319209572477e-16
+      },
+      "asdex_b3-ion_integrated_HamiltonianMoments.gkyl": {
+        "max_absolute": 32.0,
+        "max_relative": 1.9875232465732533e-16
+      },
+      "asdex-dt.gkyl": {
+        "max_absolute": 2.0679515313825692e-25,
+        "max_relative": 1.9875232465732533e-16
+      },
+      "asdex_b5-elc_0.gkyl": {
+        "max_absolute": 2.5849394142282115e-25,
+        "max_relative": 1.2099570764907165e-15
+      },
+      "asdex_b5-ion_BiMaxwellianMoments_1.gkyl": {
+        "max_absolute": 57344.0,
+        "max_relative": 1.4354050919802309e-15
+      },
+      "asdex_b1-elc_M1_0.gkyl": {
+        "max_absolute": 3394212145.519079,
+        "max_relative": 0.7741216395534406
+      },
+      "asdex_b5-ion_balance_particle.gkyl": {
+        "max_absolute": 120260657152.0,
+        "max_relative": 1.1424617533656648e-10
+      },
+      "asdex_b5-ion_1.gkyl": {
+        "max_absolute": 6.88214269644119e-22,
+        "max_relative": 8.711109310140591e-16
+      },
+      "asdex_b3-ion_BiMaxwellianMoments_0.gkyl": {
+        "max_absolute": 11264.0,
+        "max_relative": 1.094161724615579e-15
+      },
+      "asdex_b2-ion_balance_particle.gkyl": {
+        "max_absolute": 315681669120.0,
+        "max_relative": 2.7706502809128833e-10
+      },
+      "asdex_b4-elc_integrated_HamiltonianMoments.gkyl": {
+        "max_absolute": 16.0,
+        "max_relative": 1.9875232465732533e-16
+      },
+      "asdex_b4-elc_M1_0.gkyl": {
+        "max_absolute": 12347650703.306042,
+        "max_relative": 1.3642208353653156
+      },
+      "asdex_b0-ion_M2par_0.gkyl": {
+        "max_absolute": 26388279066624.0,
+        "max_relative": 4.2646990373815247e-16
+      },
+      "asdex_b5-ion_source_0.gkyl": {
+        "max_absolute": 1.4907779871675686e-19,
+        "max_relative": 8.097693211396118e-16
+      },
+      "asdex_b2-elc_M2par_0.gkyl": {
+        "max_absolute": 1.2610078956637389e+17,
+        "max_relative": 1.0449903330582727e-15
+      },
+      "asdex_b5-ion_balance_energy.gkyl": {
+        "max_absolute": 2.8284759521484375,
+        "max_relative": 3.510358215441171e-11
+      },
+      "asdex_b2-elc_balance_particle.gkyl": {
+        "max_absolute": 11343495168.0,
+        "max_relative": 8.600016318036098e-13
+      },
+      "asdex_b0-ion_bc_zlower_vcutsq_1.gkyl": {
+        "max_absolute": 0.0145111083984375,
+        "max_relative": 4.783591823022776e-13
+      },
+      "asdex_b3-ion_0.gkyl": {
+        "max_absolute": 8.470329472543003e-22,
+        "max_relative": 2.687153572671436e-16
+      },
+      "asdex_b0-field_energy_dot.gkyl": {
+        "max_absolute": 6.383634172379971e-07,
+        "max_relative": 3.1392294492739105e-12
+      },
+      "asdex_b3-elc_integrated_HamiltonianMoments.gkyl": {
+        "max_absolute": 32.0,
+        "max_relative": 1.9875232465732533e-16
+      },
+      "asdex_b5-ion_M2perp_0.gkyl": {
+        "max_absolute": 1266637395197952.0,
+        "max_relative": 1.1785950400470244e-15
+      },
+      "asdex_b4-elc_bflux_xlower_integrated_HamiltonianMoments.gkyl": {
+        "max_absolute": 16384.0,
+        "max_relative": 2.6456914834396795e-16
+      },
+      "asdex_b4-ion_BiMaxwellianMoments_1.gkyl": {
+        "max_absolute": 6144.0,
+        "max_relative": 4.450764188971205e-16
+      },
+      "asdex_b4-field_energy_dot.gkyl": {
+        "max_absolute": 1.3096723705530167e-08,
+        "max_relative": 9.751798891624896e-14
+      },
+      "asdex_b0-elc_M2perp_1.gkyl": {
+        "max_absolute": 1.1832504333474202e+18,
+        "max_relative": 2.583102605357459e-15
+      },
+      "asdex_b4-balance_energy.gkyl": {
+        "max_absolute": 5.960464477539062e-07,
+        "max_relative": 3.48325155688767e-12
+      },
+      "asdex_b1-balance_particle.gkyl": {
+        "max_absolute": 69793218560.0,
+        "max_relative": 6.212215191187822e-12
+      },
+      "asdex_b1-ion_integrated_HamiltonianMoments.gkyl": {
+        "max_absolute": 4.799716180059477e-12,
+        "max_relative": 1.9875232465732533e-16
+      },
+      "asdex_b2-ion_integrated_HamiltonianMoments.gkyl": {
+        "max_absolute": 5.044853423896711e-11,
+        "max_relative": 1.9875232465732533e-16
+      },
+      "asdex_b0-elc_bc_zlower_vcutsq_1.gkyl": {
+        "max_absolute": 53.671875,
+        "max_relative": 4.784450226157017e-13
+      },
+      "asdex_b1-elc_M2par_0.gkyl": {
+        "max_absolute": 1.080863910568919e+17,
+        "max_relative": 8.957059997642336e-16
+      },
+      "asdex_b1-elc_bc_zlower_vcutsq_0.gkyl": {
+        "max_absolute": 289.4233622356891,
+        "max_relative": 2.252735826769053
+      },
+      "asdex_b1-ion_bflux_yupper_integrated_HamiltonianMoments.gkyl": {
+        "max_absolute": 16384.0,
+        "max_relative": 1.9875232465732533e-16
+      },
+      "asdex_b0-elc_bflux_xupper_integrated_HamiltonianMoments.gkyl": {
+        "max_absolute": 17408.0,
+        "max_relative": 4.778754162234557e-15
+      },
+      "asdex_b0-elc_fdot_integrated_HamiltonianMoments.gkyl": {
+        "max_absolute": 25769803776.0,
+        "max_relative": 3.3144306295621866e-12
+      },
+      "asdex_b1-elc_fdot_integrated_HamiltonianMoments.gkyl": {
+        "max_absolute": 77846282240.0,
+        "max_relative": 7.545277446426014e-12
+      },
+      "asdex_b0-balance_particle.gkyl": {
+        "max_absolute": 51539607552.0,
+        "max_relative": 6.301420664273635e-12
+      },
+      "asdex_b5-elc_BiMaxwellianMoments_0.gkyl": {
+        "max_absolute": 90112.0,
+        "max_relative": 2.25564138593285e-15
+      },
+      "asdex_b4-balance_particle.gkyl": {
+        "max_absolute": 4728225792.0,
+        "max_relative": 9.046585848077244e-13
+      },
+      "asdex_b1-field_1.gkyl": {
+        "max_absolute": 1.616911049495684e-09,
+        "max_relative": 5.891473056563736e-12
+      },
+      "asdex_b2-elc_bflux_xlower_integrated_HamiltonianMoments.gkyl": {
+        "max_absolute": 1310720.0,
+        "max_relative": 4.830761540136635e-15
+      },
+      "asdex_b2-elc_0.gkyl": {
+        "max_absolute": 1.550963648536927e-25,
+        "max_relative": 7.600683724596193e-16
+      },
+      "asdex_b5-ion_M2perp_1.gkyl": {
+        "max_absolute": 1125899906842624.0,
+        "max_relative": 1.0476411347111e-15
+      },
+      "asdex_b2-elc_1.gkyl": {
+        "max_absolute": 1.8498523170168573e-23,
+        "max_relative": 9.062130650267194e-14
+      },
+      "asdex_b5-ion_fdot_integrated_HamiltonianMoments.gkyl": {
+        "max_absolute": 120259084288.0,
+        "max_relative": 1.5391563159566665e-10
+      },
+      "asdex_b2-elc_balance_energy.gkyl": {
+        "max_absolute": 0.04221153259277344,
+        "max_relative": 5.468380130302431e-12
+      },
+      "asdex_b4-elc_balance_particle.gkyl": {
+        "max_absolute": 11170480128.0,
+        "max_relative": 2.269960408236845e-12
+      },
+      "asdex_b1-elc_M2perp_0.gkyl": {
+        "max_absolute": 1.080863910568919e+17,
+        "max_relative": 4.458375844928824e-16
+      },
+      "asdex_b4-ion_1.gkyl": {
+        "max_absolute": 8.438528513893402e-19,
+        "max_relative": 2.8068865621728485e-12
+      },
+      "asdex_b5-ion_M1_0.gkyl": {
+        "max_absolute": 1458995169.6987386,
+        "max_relative": 1.408966967103375
+      },
+      "asdex_b0-elc_balance_energy.gkyl": {
+        "max_absolute": 0.0015047788619995117,
+        "max_relative": 1.8345521853469807e-12
+      },
+      "asdex_b4-ion_integrated_HamiltonianMoments.gkyl": {
+        "max_absolute": 16.0,
+        "max_relative": 1.9875232465732533e-16
+      },
+      "asdex_b3-ion_BiMaxwellianMoments_1.gkyl": {
+        "max_absolute": 6144.0,
+        "max_relative": 5.968152883439647e-16
+      },
+      "asdex_b5-elc_source_0.gkyl": {
+        "max_absolute": 4.632211430296955e-23,
+        "max_relative": 9.304755735887822e-16
+      },
+      "asdex_b0-elc_balance_particle.gkyl": {
+        "max_absolute": 25769803776.0,
+        "max_relative": 3.3144306295494873e-12
+      },
+      "asdex_b4-elc_M2par_0.gkyl": {
+        "max_absolute": 1.8014398509481984e+17,
+        "max_relative": 7.872792963709611e-16
+      },
+      "asdex_b1-ion_fdot_integrated_HamiltonianMoments.gkyl": {
+        "max_absolute": 8053063680.0,
+        "max_relative": 8.77606552626675e-12
+      },
+      "asdex_b4-elc_0.gkyl": {
+        "max_absolute": 5.169878828456423e-26,
+        "max_relative": 6.359344699058977e-16
+      },
+      "asdex_b2-ion_BiMaxwellianMoments_0.gkyl": {
+        "max_absolute": 18432.0,
+        "max_relative": 1.7904464584618585e-15
+      },
+      "asdex_b3-elc_bc_zupper_vcutsq_1.gkyl": {
+        "max_absolute": 108.984375,
+        "max_relative": 7.393214422218191e-13
+      },
+      "asdex_b1-elc_balance_energy.gkyl": {
+        "max_absolute": 0.0035338401794433594,
+        "max_relative": 3.4373735063851456e-12
+      },
+      "asdex_b2-ion_M1_1.gkyl": {
+        "max_absolute": 529748480.0,
+        "max_relative": 3.459471427647943e-11
+      },
+      "asdex_b3-elc_balance_particle.gkyl": {
+        "max_absolute": 17448304640.0,
+        "max_relative": 2.4058540500476277e-12
+      },
+      "asdex_b2-balance_particle.gkyl": {
+        "max_absolute": 327025164288.0,
+        "max_relative": 2.7137423100578504e-11
+      },
+      "asdex_b4-ion_M1_0.gkyl": {
+        "max_absolute": 239228147.77309507,
+        "max_relative": 1.404804693209162
+      },
+      "asdex_b0-elc_bflux_ylower_integrated_HamiltonianMoments.gkyl": {
+        "max_absolute": 1238368256.0,
+        "max_relative": 1.6601061001540368e-13
+      },
+      "asdex_b4-ion_M2par_1.gkyl": {
+        "max_absolute": 4510058452877312.0,
+        "max_relative": 7.28886568926346e-14
+      },
+      "asdex_b1-ion_bc_zlower_vcutsq_1.gkyl": {
+        "max_absolute": 0.01947784423828125,
+        "max_relative": 5.493103152158432e-13
+      },
+      "asdex_b4-elc_M2perp_0.gkyl": {
+        "max_absolute": 3.602879701896397e+17,
+        "max_relative": 7.868052999937284e-16
+      },
+      "asdex_b3-balance_energy.gkyl": {
+        "max_absolute": 3.2186508178710938e-06,
+        "max_relative": 7.398929878227334e-12
+      },
+      "asdex_b0-elc_M2par_0.gkyl": {
+        "max_absolute": 1.8014398509481984e+17,
+        "max_relative": 7.87279296370962e-16
+      },
+      "asdex_b1-elc_bflux_xupper_integrated_HamiltonianMoments.gkyl": {
+        "max_absolute": 6.207301339600235e-10,
+        "max_relative": 1.9875232465732533e-16
+      },
+      "asdex_b3-field_energy_dot.gkyl": {
+        "max_absolute": 8.725910447537899e-07,
+        "max_relative": 9.28702118831653e-12
+      },
+      "asdex_b2-field_energy_dot.gkyl": {
+        "max_absolute": 2.1459534764289856e-05,
+        "max_relative": 7.914176000210527e-12
+      },
+      "asdex_b4-ion_M2perp_1.gkyl": {
+        "max_absolute": 52776558133248.0,
+        "max_relative": 4.2622336595099345e-16
+      },
+      "asdex_b5-field_1.gkyl": {
+        "max_absolute": 1.2309214980632532e-08,
+        "max_relative": 4.193324246349628e-11
+      },
+      "asdex_b1-ion_M2perp_0.gkyl": {
+        "max_absolute": 35184372088832.0,
+        "max_relative": 5.366902688170123e-16
+      },
+      "asdex_b1-ion_BiMaxwellianMoments_0.gkyl": {
+        "max_absolute": 8192.0,
+        "max_relative": 7.957539815386032e-16
+      },
+      "asdex_b2-elc_integrated_HamiltonianMoments.gkyl": {
+        "max_absolute": 5.0456527844744414e-11,
+        "max_relative": 1.9875232465732533e-16
+      },
+      "asdex_b1-elc_BiMaxwellianMoments_1.gkyl": {
+        "max_absolute": 9216.0,
+        "max_relative": 8.951897560206502e-16
+      },
+      "asdex_b5-ion_source_M0M1M2parM2perp_0.gkyl": {
+        "max_absolute": 1.2970366926827028e+18,
+        "max_relative": 1.939031839490767e-15
+      },
+      "asdex_b2-ion_M2par_1.gkyl": {
+        "max_absolute": 52776558133248.0,
+        "max_relative": 1.6173406233778725e-15
+      },
+      "asdex_b4-ion_bflux_xlower_integrated_HamiltonianMoments.gkyl": {
+        "max_absolute": 16384.0,
+        "max_relative": 2.64516469386884e-16
+      },
+      "asdex_b3-ion_M2perp_0.gkyl": {
+        "max_absolute": 26388279066624.0,
+        "max_relative": 4.031162370961575e-16
+      },
+      "asdex_b3-ion_balance_particle.gkyl": {
+        "max_absolute": 6979321856.0,
+        "max_relative": 1.1184888859664234e-11
+      },
+      "asdex_b3-ion_M2par_0.gkyl": {
+        "max_absolute": 13194139533312.0,
+        "max_relative": 4.0433728883125807e-16
+      },
+      "asdex_b3-elc_bflux_xupper_integrated_HamiltonianMoments.gkyl": {
+        "max_absolute": 32768.0,
+        "max_relative": 1.9875232465732533e-16
+      },
+      "asdex_b4-elc_M2par_1.gkyl": {
+        "max_absolute": 1.8014398509481984e+17,
+        "max_relative": 7.87257723478348e-16
+      },
+      "asdex_b4-ion_BiMaxwellianMoments_0.gkyl": {
+        "max_absolute": 8192.0,
+        "max_relative": 5.934346400680971e-16
+      },
+      "asdex_b0-ion_bflux_yupper_integrated_HamiltonianMoments.gkyl": {
+        "max_absolute": 54784.0,
+        "max_relative": 1.4434443125019377e-14
+      },
+      "asdex_b1-ion_bflux_ylower_integrated_HamiltonianMoments.gkyl": {
+        "max_absolute": 262144.0,
+        "max_relative": 6.160284471560367e-16
+      },
+      "asdex_b1-elc_bflux_ylower_integrated_HamiltonianMoments.gkyl": {
+        "max_absolute": 985923584.0,
+        "max_relative": 5.975500302901631e-13
+      },
+      "asdex_b4-ion_M2par_0.gkyl": {
+        "max_absolute": 70368744177664.0,
+        "max_relative": 1.137253076635073e-15
+      },
+      "asdex_b0-ion_balance_energy.gkyl": {
+        "max_absolute": 0.0015044212341308594,
+        "max_relative": 1.8345844308720334e-12
+      },
+      "asdex_b5-elc_integrated_HamiltonianMoments.gkyl": {
+        "max_absolute": 2.729052539507393e-09,
+        "max_relative": 1.9875232465732533e-16
+      },
+      "asdex_b2-elc_M2par_1.gkyl": {
+        "max_absolute": 1.2610078956637389e+17,
+        "max_relative": 1.04465472074622e-15
+      },
+      "asdex_b1-elc_1.gkyl": {
+        "max_absolute": 9.689558273698256e-20,
+        "max_relative": 1.1261677247145667e-10
+      },
+      "asdex_b0-ion_bflux_ylower_integrated_HamiltonianMoments.gkyl": {
+        "max_absolute": 196608.0,
+        "max_relative": 6.28783842802947e-16
+      },
+      "asdex_b2-ion_balance_energy.gkyl": {
+        "max_absolute": 0.04220390319824219,
+        "max_relative": 5.468048520446537e-12
+      },
+      "asdex_b1-field_energy_dot.gkyl": {
+        "max_absolute": 9.735231287777424e-07,
+        "max_relative": 9.802189079055875e-12
+      },
+      "asdex_b1-balance_energy.gkyl": {
+        "max_absolute": 5.245208740234375e-06,
+        "max_relative": 1.2448015147881168e-11
+      },
+      "asdex_b0-elc_M1_1.gkyl": {
+        "max_absolute": 3717336137728.0,
+        "max_relative": 8.455795443358242e-12
+      },
+      "asdex_b4-ion_M2perp_0.gkyl": {
+        "max_absolute": 70368744177664.0,
+        "max_relative": 5.682841859650697e-16
+      },
+      "asdex_b5-elc_M2perp_1.gkyl": {
+        "max_absolute": 4.611686018427388e+18,
+        "max_relative": 1.1604932510413359e-15
+      },
+      "asdex_b1-field_energy.gkyl": {
+        "max_absolute": 6.557796840278574e-16,
+        "max_relative": 0.05381445022578955
+      },
+      "asdex_b2-ion_M2par_0.gkyl": {
+        "max_absolute": 61572651155456.0,
+        "max_relative": 1.886907347879206e-15
+      },
+      "asdex_b0-ion_BiMaxwellianMoments_0.gkyl": {
+        "max_absolute": 6144.0,
+        "max_relative": 4.450759800510726e-16
+      },
+      "asdex_b2-ion_bflux_ylower_integrated_HamiltonianMoments.gkyl": {
+        "max_absolute": 16384.0,
+        "max_relative": 1.9875232465732533e-16
+      },
+      "asdex_b4-elc_bc_zupper_vcutsq_0.gkyl": {
+        "max_absolute": 310.8146211325415,
+        "max_relative": 8.374344792918013
+      },
+      "asdex_b1-ion_bflux_xlower_integrated_HamiltonianMoments.gkyl": {
+        "max_absolute": 3584.0,
+        "max_relative": 9.83631553727518e-16
+      },
+      "asdex_b5-field_energy_dot.gkyl": {
+        "max_absolute": 1.8226110114483163e-06,
+        "max_relative": 6.271679204976368e-10
+      },
+      "asdex_b1-elc_bc_zlower_vcutsq_1.gkyl": {
+        "max_absolute": 72.015625,
+        "max_relative": 5.492060908538764e-13
+      },
+      "asdex_b5-elc_M2par_0.gkyl": {
+        "max_absolute": 2.5940733853654057e+18,
+        "max_relative": 1.2327621160042106e-15
+      },
+      "asdex_b3-elc_M1_0.gkyl": {
+        "max_absolute": 6615797890.647745,
+        "max_relative": 0.7544602472893537
+      },
+      "asdex_b3-ion_bflux_xlower_integrated_HamiltonianMoments.gkyl": {
+        "max_absolute": 1536.0,
+        "max_relative": 7.099583051486995e-16
+      },
+      "asdex_b2-elc_M2perp_1.gkyl": {
+        "max_absolute": 2.5220157913274778e+17,
+        "max_relative": 1.0262773081568936e-15
+      },
+      "asdex_b1-ion_M2perp_1.gkyl": {
+        "max_absolute": 43980465111040.0,
+        "max_relative": 6.708645924655855e-16
+      },
+      "asdex_b1-ion_BiMaxwellianMoments_1.gkyl": {
+        "max_absolute": 12288.0,
+        "max_relative": 1.1936302475020851e-15
+      },
+      "asdex_b5-elc_source_M0M1M2parM2perp_0.gkyl": {
+        "max_absolute": 3.541774862152234e+21,
+        "max_relative": 1.431809943777389e-15
+      },
+      "asdex_b2-ion_BiMaxwellianMoments_1.gkyl": {
+        "max_absolute": 22528.0,
+        "max_relative": 2.1883181069147314e-15
+      },
+      "asdex_b1-elc_bflux_yupper_integrated_HamiltonianMoments.gkyl": {
+        "max_absolute": 216006656.0,
+        "max_relative": 2.599133531656358e-14
+      },
+      "asdex_b0-elc_integrated_HamiltonianMoments.gkyl": {
+        "max_absolute": 32.0,
+        "max_relative": 2.6961255236860037e-16
+      },
+      "asdex_b5-ion_M2par_1.gkyl": {
+        "max_absolute": 703687441776640.0,
+        "max_relative": 1.2366406044663226e-15
+      },
+      "asdex_b0-ion_BiMaxwellianMoments_1.gkyl": {
+        "max_absolute": 10240.0,
+        "max_relative": 7.417941422813367e-16
+      },
+      "asdex_b0-field_0.gkyl": {
+        "max_absolute": 4.452702794584416e-10,
+        "max_relative": 0.818073047900884
+      },
+      "asdex_b5-elc_M2par_1.gkyl": {
+        "max_absolute": 3.458764513820541e+18,
+        "max_relative": 1.6433669185512389e-15
+      },
+      "asdex_b5-elc_source_integrated_HamiltonianMoments.gkyl": {
+        "max_absolute": 262144.0,
+        "max_relative": 2.4903364156388875e-16
+      },
+      "asdex_b2-ion_bflux_xlower_integrated_HamiltonianMoments.gkyl": {
+        "max_absolute": 1703936.0,
+        "max_relative": 6.280316069686365e-15
+      },
+      "asdex_b5-ion_bflux_ylower_integrated_HamiltonianMoments.gkyl": {
+        "max_absolute": 3080192.0,
+        "max_relative": 9.064798194735674e-15
+      },
+      "asdex_b4-elc_bflux_ylower_integrated_HamiltonianMoments.gkyl": {
+        "max_absolute": 14286848.0,
+        "max_relative": 6.267634647380134e-14
+      },
+      "asdex_b3-elc_M1_1.gkyl": {
+        "max_absolute": 669310255104.0,
+        "max_relative": 1.4887074362840123e-12
+      },
+      "asdex_b0-elc_bflux_yupper_integrated_HamiltonianMoments.gkyl": {
+        "max_absolute": 12976128.0,
+        "max_relative": 5.692622294409294e-14
+      },
+      "asdex_b2-ion_bflux_xupper_integrated_HamiltonianMoments.gkyl": {
+        "max_absolute": 3.246128369771243e-17,
+        "max_relative": 1.9875232465732533e-16
+      },
+      "asdex_b0-ion_M2perp_1.gkyl": {
+        "max_absolute": 35184372088832.0,
+        "max_relative": 2.840354974412083e-16
+      },
+      "asdex_b3-elc_fdot_integrated_HamiltonianMoments.gkyl": {
+        "max_absolute": 17448304640.0,
+        "max_relative": 2.4058540500601667e-12
+      },
+      "asdex_b2-ion_M1_0.gkyl": {
+        "max_absolute": 228273729.90316385,
+        "max_relative": 1.038431311618577
+      },
+      "asdex_b3-field_0.gkyl": {
+        "max_absolute": 1.0318603792238461e-09,
+        "max_relative": 0.5597139047755504
+      },
+      "asdex_b1-elc_M2par_1.gkyl": {
+        "max_absolute": 8.6822129965211e+20,
+        "max_relative": 7.1943376951729105e-12
+      },
+      "asdex_b1-elc_bflux_xlower_integrated_HamiltonianMoments.gkyl": {
+        "max_absolute": 16384.0,
+        "max_relative": 4.497650976220774e-15
+      },
+      "asdex_b3-elc_BiMaxwellianMoments_1.gkyl": {
+        "max_absolute": 8192.0,
+        "max_relative": 7.957377324794435e-16
+      },
+      "asdex_b1-ion_M1_1.gkyl": {
+        "max_absolute": 334577664.0,
+        "max_relative": 3.4245166230325126e-12
+      },
+      "asdex_b1-field_0.gkyl": {
+        "max_absolute": 8.551590721470171e-10,
+        "max_relative": 1.2192263816968876
+      },
+      "asdex_b3-ion_M2perp_1.gkyl": {
+        "max_absolute": 26388279066624.0,
+        "max_relative": 4.0311608414380513e-16
+      },
+      "asdex_b3-elc_M2perp_1.gkyl": {
+        "max_absolute": 1.4411518807585587e+17,
+        "max_relative": 5.95320928893482e-16
+      },
+      "asdex_b5-ion_integrated_HamiltonianMoments.gkyl": {
+        "max_absolute": 2.729052539507393e-09,
+        "max_relative": 1.9875232465732533e-16
+      },
+      "asdex_b0-elc_M2par_1.gkyl": {
+        "max_absolute": 9.44072912493307e+20,
+        "max_relative": 4.125714437339249e-12
+      },
+      "asdex_b5-elc_balance_particle.gkyl": {
+        "max_absolute": 1408761856000.0,
+        "max_relative": 1.3383067897643384e-09
+      },
+      "asdex_b2-elc_BiMaxwellianMoments_0.gkyl": {
+        "max_absolute": 12288.0,
+        "max_relative": 1.1936309723079051e-15
+      },
+      "asdex_b1-elc_BiMaxwellianMoments_0.gkyl": {
+        "max_absolute": 4096.0,
+        "max_relative": 3.9787699076930186e-16
+      },
+      "asdex_b5-elc_M1_1.gkyl": {
+        "max_absolute": 32476890136576.0,
+        "max_relative": 1.1217663656028628e-10
+      },
+      "asdex_b4-elc_balance_energy.gkyl": {
+        "max_absolute": 0.003899216651916504,
+        "max_relative": 5.337080196528709e-12
+      },
+      "asdex_b4-elc_bflux_yupper_integrated_HamiltonianMoments.gkyl": {
+        "max_absolute": 419430400.0,
+        "max_relative": 8.248615522448684e-14
+      },
+      "asdex_b5-elc_M2perp_0.gkyl": {
+        "max_absolute": 9.223372036854776e+18,
+        "max_relative": 2.320778942229534e-15
+      },
+      "asdex_b4-ion_bflux_ylower_integrated_HamiltonianMoments.gkyl": {
+        "max_absolute": 89088.0,
+        "max_relative": 2.347283274536029e-14
+      },
+      "asdex_b1-ion_balance_particle.gkyl": {
+        "max_absolute": 8053325824.0,
+        "max_relative": 8.776351205443044e-12
+      },
+      "asdex_b4-elc_1.gkyl": {
+        "max_absolute": 3.390713497257162e-25,
+        "max_relative": 4.167948475201592e-15
+      },
+      "asdex_b4-elc_bc_zupper_vcutsq_1.gkyl": {
+        "max_absolute": 17.984375,
+        "max_relative": 1.443262608869337e-13
+      },
+      "asdex_b5-field_0.gkyl": {
+        "max_absolute": 2.05642237048434e-09,
+        "max_relative": 0.3514927437947254
+      },
+      "asdex_b0-elc_bflux_xlower_integrated_HamiltonianMoments.gkyl": {
+        "max_absolute": 32768.0,
+        "max_relative": 3.907011892054584e-16
+      },
+      "asdex_b1-ion_M1_0.gkyl": {
+        "max_absolute": 89429592.32832277,
+        "max_relative": 1.673737784670765
+      },
+      "asdex_b0-elc_bc_zlower_vcutsq_0.gkyl": {
+        "max_absolute": 219.4693265085711,
+        "max_relative": 2.1441199943206395
+      },
+      "asdex_b5-ion_bflux_yupper_integrated_HamiltonianMoments.gkyl": {
+        "max_absolute": 3145728.0,
+        "max_relative": 9.257666241432256e-15
+      },
+      "asdex_b4-ion_bc_zupper_vcutsq_0.gkyl": {
+        "max_absolute": 0.08404912282937443,
+        "max_relative": 8.374344792918015
+      },
+      "asdex_b2-elc_bflux_yupper_integrated_HamiltonianMoments.gkyl": {
+        "max_absolute": 390070272.0,
+        "max_relative": 6.235653137266638e-14
+      },
+      "asdex_b3-elc_M2par_0.gkyl": {
+        "max_absolute": 5.404319552844595e+16,
+        "max_relative": 4.478529998821169e-16
+      },
+      "asdex_b2-ion_1.gkyl": {
+        "max_absolute": 6.352747104407253e-22,
+        "max_relative": 8.418623680068464e-16
+      },
+      "asdex_b0-ion_bflux_xupper_integrated_HamiltonianMoments.gkyl": {
+        "max_absolute": 3584.0,
+        "max_relative": 9.836315537275148e-16
+      },
+      "asdex_b3-elc_M2par_1.gkyl": {
+        "max_absolute": 9.907919180215091e+16,
+        "max_relative": 8.210221485959918e-16
+      },
+      "asdex_b0-ion_integrated_HamiltonianMoments.gkyl": {
+        "max_absolute": 1.319833131674386e-12,
+        "max_relative": 1.9875232465732533e-16
+      },
+      "asdex_b2-elc_bflux_xupper_integrated_HamiltonianMoments.gkyl": {
+        "max_absolute": 262144.0,
+        "max_relative": 1.9875232465732533e-16
+      },
+      "asdex_b3-ion_bflux_xupper_integrated_HamiltonianMoments.gkyl": {
+        "max_absolute": 32768.0,
+        "max_relative": 1.9875232465732533e-16
+      },
+      "asdex_b2-field_0.gkyl": {
+        "max_absolute": 8.853541998712906e-10,
+        "max_relative": 0.33529810750415384
+      },
+      "asdex_b0-ion_bflux_xlower_integrated_HamiltonianMoments.gkyl": {
+        "max_absolute": 16384.0,
+        "max_relative": 1.9875232465732533e-16
+      },
+      "asdex_b4-field_0.gkyl": {
+        "max_absolute": 8.863636987099516e-10,
+        "max_relative": 0.9922212115085401
+      },
+      "asdex_b2-ion_fdot_integrated_HamiltonianMoments.gkyl": {
+        "max_absolute": 315680096256.0,
+        "max_relative": 2.770636476322659e-10
+      },
+      "asdex_b1-ion_bflux_xupper_integrated_HamiltonianMoments.gkyl": {
+        "max_absolute": 1.5916157281026244e-11,
+        "max_relative": 1.9875232465732533e-16
+      },
+      "asdex_b5-ion_M2par_0.gkyl": {
+        "max_absolute": 844424930131968.0,
+        "max_relative": 1.4839741072486724e-15
+      },
+      "asdex_b2-elc_bflux_ylower_integrated_HamiltonianMoments.gkyl": {
+        "max_absolute": 217055232.0,
+        "max_relative": 2.611750684722652e-14
+      },
+      "asdex_b3-elc_M2perp_0.gkyl": {
+        "max_absolute": 2.161727821137838e+17,
+        "max_relative": 8.930010714893429e-16
+      },
+      "asdex_b1-elc_M1_1.gkyl": {
+        "max_absolute": 2925149552640.0,
+        "max_relative": 7.180532597892708e-12
+      },
+      "asdex_b2-field_1.gkyl": {
+        "max_absolute": 2.666467935341643e-09,
+        "max_relative": 7.43649815485232e-12
+      },
+      "asdex_b0-ion_M2par_1.gkyl": {
+        "max_absolute": 4540580906401792.0,
+        "max_relative": 7.338193442427662e-14
+      },
+      "asdex_b3-field_1.gkyl": {
+        "max_absolute": 1.4388206182047725e-09,
+        "max_relative": 4.152701447715449e-12
+      },
+      "asdex_b3-ion_bc_zupper_vcutsq_0.gkyl": {
+        "max_absolute": 0.11499102770636571,
+        "max_relative": 3.281311572961785
+      },
+      "asdex_b3-elc_bflux_ylower_integrated_HamiltonianMoments.gkyl": {
+        "max_absolute": 393216000.0,
+        "max_relative": 6.285940662567166e-14
+      },
+      "asdex_b4-elc_bflux_xupper_integrated_HamiltonianMoments.gkyl": {
+        "max_absolute": 7680.0,
+        "max_relative": 3.550089029989004e-15
+      },
+      "asdex_b4-ion_bflux_yupper_integrated_HamiltonianMoments.gkyl": {
+        "max_absolute": 98304.0,
+        "max_relative": 4.0087943657148776e-16
+      },
+      "asdex_b3-ion_M2par_1.gkyl": {
+        "max_absolute": 3842229961490432.0,
+        "max_relative": 1.1774588561247961e-13
+      },
+      "asdex_b4-elc_fdot_integrated_HamiltonianMoments.gkyl": {
+        "max_absolute": 10737418240.0,
+        "max_relative": 2.1819576251314974e-12
+      },
+      "asdex_b5-ion_bflux_xupper_integrated_HamiltonianMoments.gkyl": {
+        "max_absolute": 1638400.0,
+        "max_relative": 6.038765451621501e-15
+      },
+      "asdex_b3-elc_bflux_yupper_integrated_HamiltonianMoments.gkyl": {
+        "max_absolute": 85590016.0,
+        "max_relative": 1.0580081207255297e-13
+      },
+      "asdex_b2-ion_bflux_yupper_integrated_HamiltonianMoments.gkyl": {
+        "max_absolute": 98304.0,
+        "max_relative": 9.708895057430391e-16
+      },
+      "asdex_b5-elc_balance_energy.gkyl": {
+        "max_absolute": 2.828582763671875,
+        "max_relative": 3.51049278089398e-11
+      },
+      "asdex_b5-field_energy.gkyl": {
+        "max_absolute": 9.960844879496923e-16,
+        "max_relative": 0.35167182703164834
+      },
+      "asdex_b2-ion_0.gkyl": {
+        "max_absolute": 5.293955920339377e-22,
+        "max_relative": 7.015572355971376e-16
+      },
+      "asdex_b0-elc_M1_0.gkyl": {
+        "max_absolute": 5275621725.823457,
+        "max_relative": 0.8115221576904116
+      },
+      "asdex_b1-elc_balance_particle.gkyl": {
+        "max_absolute": 77846282240.0,
+        "max_relative": 7.545277446426014e-12
+      },
+      "asdex_b1-elc_M2perp_1.gkyl": {
+        "max_absolute": 1.5570788892331213e+18,
+        "max_relative": 6.423702987834592e-15
+      },
+      "asdex_b1-ion_bc_zlower_vcutsq_0.gkyl": {
+        "max_absolute": 0.07826459268100086,
+        "max_relative": 2.252735826769053
+      },
+      "asdex_b3-ion_fdot_integrated_HamiltonianMoments.gkyl": {
+        "max_absolute": 6979321856.0,
+        "max_relative": 1.1184888860563623e-11
+      },
+      "asdex_b0-elc_1.gkyl": {
+        "max_absolute": 8.65100014943044e-21,
+        "max_relative": 1.0920446836238946e-10
+      },
+      "asdex_b4-ion_balance_particle.gkyl": {
+        "max_absolute": 6442450944.0,
+        "max_relative": 2.108625662471251e-11
+      },
+      "asdex_b1-elc_integrated_HamiltonianMoments.gkyl": {
+        "max_absolute": 32.0,
+        "max_relative": 1.9875232465732533e-16
+      },
+      "asdex_b0-elc_BiMaxwellianMoments_1.gkyl": {
+        "max_absolute": 10240.0,
+        "max_relative": 7.417809397539593e-16
+      },
+      "asdex_b4-elc_BiMaxwellianMoments_1.gkyl": {
+        "max_absolute": 8192.0,
+        "max_relative": 5.934270716159481e-16
+      },
+      "asdex_b4-ion_balance_energy.gkyl": {
+        "max_absolute": 0.00389862060546875,
+        "max_relative": 5.337419478227342e-12
+      },
+      "asdex_b0-ion_balance_particle.gkyl": {
+        "max_absolute": 25770000384.0,
+        "max_relative": 6.378494705316864e-11
+      },
+      "asdex_b5-ion_source_integrated_HamiltonianMoments.gkyl": {
+        "max_absolute": 131072.0,
+        "max_relative": 1.9875232465732533e-16
+      },
+      "asdex_b3-elc_BiMaxwellianMoments_0.gkyl": {
+        "max_absolute": 6144.0,
+        "max_relative": 5.968154861539524e-16
+      },
+      "asdex_b3-ion_bflux_ylower_integrated_HamiltonianMoments.gkyl": {
+        "max_absolute": 81920.0,
+        "max_relative": 8.09074588119199e-16
+      },
+      "asdex_b5-elc_1.gkyl": {
+        "max_absolute": 1.877635367010017e-23,
+        "max_relative": 8.786978899938869e-14
+      },
+      "asdex_b4-field_1.gkyl": {
+        "max_absolute": 4.994546998204896e-10,
+        "max_relative": 1.8623925635926668e-12
+      },
+      "asdex_b0-ion_1.gkyl": {
+        "max_absolute": 7.324179485489461e-19,
+        "max_relative": 2.5016923615442027e-12
+      },
+      "asdex_b0-elc_BiMaxwellianMoments_0.gkyl": {
+        "max_absolute": 8192.0,
+        "max_relative": 5.934346400680972e-16
+      },
+      "asdex_b3-balance_particle.gkyl": {
+        "max_absolute": 10468982784.0,
+        "max_relative": 1.3291528570580342e-12
+      },
+      "asdex_b4-ion_M1_1.gkyl": {
+        "max_absolute": 136155136.0,
+        "max_relative": 1.1291460081370983e-12
+      },
+      "asdex_b3-elc_bc_zupper_vcutsq_0.gkyl": {
+        "max_absolute": 425.2381405901421,
+        "max_relative": 3.281311572961786
+      },
+      "asdex_b0-field_1.gkyl": {
+        "max_absolute": 4.0110137433657655e-10,
+        "max_relative": 1.5154639477502585e-12
+      },
+      "asdex_b5-elc_bflux_xupper_integrated_HamiltonianMoments.gkyl": {
+        "max_absolute": 1376256.0,
+        "max_relative": 5.072299617143464e-15
+      },
+      "asdex_b1-ion_0.gkyl": {
+        "max_absolute": 1.6940658945086007e-21,
+        "max_relative": 5.327790798168426e-16
+      },
+      "asdex_b0-ion_bc_zlower_vcutsq_0.gkyl": {
+        "max_absolute": 0.05934793000980772,
+        "max_relative": 2.1441199943206395
+      },
+      "asdex_b1-elc_0.gkyl": {
+        "max_absolute": 1.550963648536927e-25,
+        "max_relative": 1.8037931704364324e-16
+      },
+      "asdex_b1-ion_M2par_0.gkyl": {
+        "max_absolute": 13194139533312.0,
+        "max_relative": 4.0433728883125847e-16
+      },
+      "asdex_b2-elc_M1_0.gkyl": {
+        "max_absolute": 7592392062.149173,
+        "max_relative": 1.9910810615125754
+      },
+      "asdex_b4-elc_M1_1.gkyl": {
+        "max_absolute": 921966215168.0,
+        "max_relative": 1.800630032159452e-12
+      },
+      "asdex_b3-elc_0.gkyl": {
+        "max_absolute": 2.0679515313825692e-25,
+        "max_relative": 2.4260558498730365e-16
+      },
+      "asdex_b4-elc_M2perp_1.gkyl": {
+        "max_absolute": 2.8823037615171174e+17,
+        "max_relative": 6.295098547402594e-16
+      },
+      "asdex_b3-ion_bflux_yupper_integrated_HamiltonianMoments.gkyl": {
+        "max_absolute": 3.637978807091713e-10,
+        "max_relative": 1.9875232465732533e-16
+      },
+      "asdex_b3-ion_M1_0.gkyl": {
+        "max_absolute": 156940522.1658954,
+        "max_relative": 1.6612370057858974
+      },
+      "asdex_b5-ion_0.gkyl": {
+        "max_absolute": 4.764560328305439e-22,
+        "max_relative": 6.030789507457421e-16
+      },
+      "asdex_b2-balance_energy.gkyl": {
+        "max_absolute": 2.7181580662727356e-05,
+        "max_relative": 8.232891343536317e-12
+      },
+      "asdex_b5-elc_BiMaxwellianMoments_1.gkyl": {
+        "max_absolute": 40960.0,
+        "max_relative": 1.0251933203207692e-15
+      },
+      "asdex_b5-balance_energy.gkyl": {
+        "max_absolute": 0.0001068115234375,
+        "max_relative": 7.624946772252949e-10
+      },
+      "asdex_b5-elc_bflux_ylower_integrated_HamiltonianMoments.gkyl": {
+        "max_absolute": 205520896.0,
+        "max_relative": 9.935247557235164e-15
+      },
+      "asdex_b4-field_energy.gkyl": {
+        "max_absolute": 6.976840979944221e-17,
+        "max_relative": 0.6444385349136509
+      },
+      "asdex_b4-ion_fdot_integrated_HamiltonianMoments.gkyl": {
+        "max_absolute": 6442450944.0,
+        "max_relative": 2.1086256624921487e-11
+      },
+      "asdex_b5-elc_M1_0.gkyl": {
+        "max_absolute": 79302867591.8243,
+        "max_relative": 1.7857421666516478
+      },
+      "asdex_b5-ion_BiMaxwellianMoments_0.gkyl": {
+        "max_absolute": 65536.0,
+        "max_relative": 1.6404664624966196e-15
+      },
+      "asdex_b0-elc_0.gkyl": {
+        "max_absolute": 1.9387045606711586e-26,
+        "max_relative": 2.448837539180137e-16
+      },
+      "asdex_b4-ion_0.gkyl": {
+        "max_absolute": 5.293955920339377e-23,
+        "max_relative": 1.760938008580861e-16
+      },
+      "asdex_b3-ion_balance_energy.gkyl": {
+        "max_absolute": 0.014816045761108398,
+        "max_relative": 1.593946465611159e-11
+      },
+      "asdex_b2-elc_M1_1.gkyl": {
+        "max_absolute": 5693138010112.0,
+        "max_relative": 1.2441806520963172e-10
+      },
+      "asdex_b3-elc_1.gkyl": {
+        "max_absolute": 5.221577616740987e-24,
+        "max_relative": 6.119932506623217e-15
+      },
+      "asdex_b0-ion_M1_0.gkyl": {
+        "max_absolute": 145871154.0288982,
+        "max_relative": 2.043148362035216
+      },
+      "asdex_b2-ion_M2perp_1.gkyl": {
+        "max_absolute": 79164837199872.0,
+        "max_relative": 1.191431144610367e-15
+      },
+      "asdex_b0-field_energy.gkyl": {
+        "max_absolute": 6.952446431063297e-17,
+        "max_relative": 0.17432305326647066
+      },
+      "asdex_b3-ion_bc_zupper_vcutsq_1.gkyl": {
+        "max_absolute": 0.02947235107421875,
+        "max_relative": 7.393534453470043e-13
+      },
+      "asdex_b5-elc_fdot_integrated_HamiltonianMoments.gkyl": {
+        "max_absolute": 1408749273088.0,
+        "max_relative": 1.8030441944950135e-09
+      },
+      "asdex_b0-ion_M2perp_0.gkyl": {
+        "max_absolute": 140737488355328.0,
+        "max_relative": 1.1361404513344952e-15
+      },
+      "asdex_b0-ion_M1_1.gkyl": {
+        "max_absolute": 365166592.0,
+        "max_relative": 3.772744923171182e-12
+      },
+      "asdex_b2-elc_BiMaxwellianMoments_1.gkyl": {
+        "max_absolute": 10240.0,
+        "max_relative": 9.945433388463376e-16
+      },
+      "asdex_b2-ion_M2perp_0.gkyl": {
+        "max_absolute": 87960930222080.0,
+        "max_relative": 1.3238152891602613e-15
+      }
+    },
+    "optimizer_histories_equal": true
+  },
+  {
+    "fixture": "optimizer",
+    "ranks": 1,
+    "files": 260,
+    "same_files": true,
+    "binary_payload_mismatches": [],
+    "numerical_differences": {},
+    "optimizer_histories_equal": true
+  },
+  {
+    "fixture": "optimizer",
+    "ranks": 3,
+    "files": 260,
+    "same_files": true,
+    "binary_payload_mismatches": [],
+    "numerical_differences": {},
+    "optimizer_histories_equal": true
+  }
+]

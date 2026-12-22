@@ -1,0 +1,15 @@
+[
+  {
+    "command": [
+      "/Users/mfrancis/Documents/gkeyll/code/gkeyll_v5/gkylsoft/openmpi/bin/mpirun",
+      "-np",
+      "1",
+      "/Users/mfrancis/Documents/gkeyll/code/gkeyll_v5/gkeyll/pr1168-performance/asdex_reference_geom",
+      "-M",
+      "-d1",
+      "-s2"
+    ],
+    "returncode": 0,
+    "seconds": 31.22892395799863
+  }
+]

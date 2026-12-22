@@ -1,0 +1,20 @@
+[
+  {
+    "case": "cbc_adiabatic_num",
+    "returncode": 0,
+    "seconds": 2.87879950000206,
+    "command": [
+      "/Users/mfrancis/Documents/gkeyll/code/gkeyll_v5/gkeyll/build/gyrokinetic/creg/rt_gk_cbc_adiabatic_num_3x2v_p1",
+      "-s1"
+    ]
+  },
+  {
+    "case": "tcv_iwl_adapt_source_num",
+    "returncode": 0,
+    "seconds": 4.155561208011932,
+    "command": [
+      "/Users/mfrancis/Documents/gkeyll/code/gkeyll_v5/gkeyll/build/gyrokinetic/creg/rt_gk_tcv_iwl_adapt_source_num_3x2v_p1",
+      "-s1"
+    ]
+  }
+]

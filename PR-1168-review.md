@@ -2747,7 +2747,7 @@ Authorized baseline: `45bcfeb3b`. Implement and independently review the followi
 5. Use host communicators for host-side nodal output.
 6. Check physical-edge ownership before allocating/copying local modal diagnostic buffers.
 7. Batch compatible optimizer guard reductions.
-8. Reuse modal-report scratch arrays across quantities.
+8. Reuse modal-report buffers across quantities.
 9. Avoid optimizer EFIT reconstruction for blocks outside requested optimization pairs.
 10. Remove redundant positive-metric-Jacobian sign bookkeeping, preserving necessary orientation checks.
 
@@ -2755,7 +2755,7 @@ Authorized baseline: `45bcfeb3b`. Implement and independently review the followi
 
 **Evidence:** `pr1168-performance/`. Source snapshots, executable/library hashes, commands, reviews, correctness results and before/after measurements accompany the series. The inherited ASDEX rank-count dependence is a baseline qualification; use same-rank comparisons to validate preservation.
 
-**Status:** item 1 implemented and independently reviewed; five O-point tests and focused native leak check pass. Paired GPU measurements of frozen v00/v01 libraries are running in job 96310. Items 2–10 pending.
+**Status:** all ten implementations have separate commits and independent reviews; focused CPU/MPI tests pass. Frozen per-commit GPU measurements are in progress. Final serial optimizer leak check reports zero leaks. See the per-item notes below and `pr1168-performance/` for evidence.
 
 **Item 2:** bounded per-preflight EFIT/catalogue reuse implemented and independently reviewed. Unit, preflight, wall-adjustment cases and native leak checks pass; the wall restriction fixture required a missing mock reduction callback already required by baseline. GPU measurements pending.
 
@@ -2774,3 +2774,7 @@ Authorized baseline: `45bcfeb3b`. Implement and independently review the followi
 **Item 9:** participant-only optimizer EFIT construction implemented and reviewed. Spectator/split MPI tests pass with exact candidate-history preservation.
 
 **Item 10:** redundant positive surface-J sign state removed and independently reviewed. Focused metric tests and MPI optimizer/history comparisons pass. All ten implementations are complete; per-version GPU measurements and final evidence collection remain in progress.
+
+**Measurement checkpoint:** changes 1–2 have complete paired one/three-GPU data. Geometry payloads and optimizer histories are exact; small evolved GPU differences are documented alongside same-version repeat controls. Item 1 has no demonstrated runtime/RSS benefit in these fixtures; item 2 saves approximately 1.24%/2.32% ASDEX elapsed time on one/three GPUs. These are setup/output/two-step timings, not steady-state throughput. Monitoring of the remaining GPU series was interrupted by expiration of the SSH control connection; renewed Duo access is required to determine whether the remote jobs continued. See [measurements](pr1168-performance/measurements.md) and [validation qualifications](pr1168-performance/validation.md).
+
+**Item 3 coverage qualification:** an isolated reference-ASDEX instrumentation run records zero cache hits and 72 misses. Successful phase tracing bypasses the fallback second q call; the repeated-call unit test establishes reuse/invalidation but not application speedup. Retain that distinction when evaluating this optimization.

@@ -1,0 +1,56 @@
+[
+  {
+    "version": "v00",
+    "commit": "45bcfeb3b"
+  },
+  {
+    "version": "v01",
+    "commit": "23dc9f127d6c5da1154859310e9d49a29292ca0f",
+    "source_archive_sha256": "06d323baefc4fe1345ada204313110c304901b200181f109030d8c9568ccc9f4"
+  },
+  {
+    "version": "v02",
+    "commit": "0b75b5585785cefac34789cef5c685f82de0aaf1",
+    "source_archive_sha256": "7f109958e0b23e4ed07865d285870d7d7baf01c4e7f8451141a5178150ea8b8b"
+  },
+  {
+    "version": "v03",
+    "commit": "18b920b4268f6e4bff2a74134a1d9cc41d291c91",
+    "source_archive_sha256": "5182dec0a813005923ab1ee507114acf18983835108b189195ec02986b78fbe4"
+  },
+  {
+    "version": "v04",
+    "commit": "b0cb7aa3301164a1bf114551c94e8d51e8fd8e11",
+    "source_archive_sha256": "36737fc04b1413361022c52835054fc1cacf46d400476677fafca5c817d9243f"
+  },
+  {
+    "version": "v05",
+    "commit": "0065f3ea9d798126d5e36e71d539d1ef5b2aee4c",
+    "source_archive_sha256": "63362dd8745b728cb9d93dcc8078ab99d6327ae95bc6dbe2e2a288aa9b9bc94c"
+  },
+  {
+    "version": "v06",
+    "commit": "5dcb7a4eaf6bd50aa1e793ad1827ac1ab4792b83",
+    "source_archive_sha256": "a733e4b6c1322bcdbe20ac33c8f51faa4b139a1958691dc80ed51f204e1a0d5b"
+  },
+  {
+    "version": "v07",
+    "commit": "329ccfdee3970f4e509f52e06410c73c8ff6af41",
+    "source_archive_sha256": "32dea9e015b8afa059236aad9ea29fc9999a1935b9b925774357aa2e4297b2f7"
+  },
+  {
+    "version": "v08",
+    "commit": "b3729dc7a1340105e35406fb38de53e7b82beba7",
+    "source_archive_sha256": "1c7e50954146c55ff7ec8e41aa962cd9a1a51901a55e2be63e89b59f6f8609e1"
+  },
+  {
+    "version": "v09",
+    "commit": "03d399217d01553211935eb7a420859e83a1c3af",
+    "source_archive_sha256": "55af85ea4caf5799438b6dc0fd37ac306ae967a5b900c4d08fbf6d80222ecb4f"
+  },
+  {
+    "version": "v10",
+    "commit": "8c47357c09212b3d34ed971210571d3195806b0c",
+    "source_archive_sha256": "56bf923604e7946dfa9b8b191c1331c46ae29d345092ed5ba070b8ac6892734e"
+  }
+]

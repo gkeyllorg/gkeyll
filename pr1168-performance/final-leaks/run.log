@@ -1,0 +1,33 @@
+  npsi=2 ntheta=4 bound=0.005 optimize=1 cuts=(1,1)
+Relaxed X-point cut regression: shot=203877 ms=655 psisep=0.0058762 psimag=-0.0661043
+Rank 0 handles 3 Apps
+  Rank 0 handles block 0
+  Rank 0 handles block 1
+  Rank 0 handles block 2
+Process 70450 is not debuggable. Due to security restrictions, leaks can only show or save contents of readonly memory of restricted processes.
+
+Process:         rt_gk_multib_nstxu_relaxed_xptcut_geom [70450]
+Path:            /Users/USER/Documents/*/rt_gk_multib_nstxu_relaxed_xptcut_geom
+Load Address:    0x100994000
+Identifier:      rt_gk_multib_nstxu_relaxed_xptcut_geom
+Version:         0
+Code Type:       ARM64
+Platform:        macOS
+Parent Process:  leaks [70449]
+Target Type:     live task
+
+Date/Time:       2026-12-22 00:06:37.524 -0700
+Launch Time:     2026-12-22 00:06:04.587 -0700
+OS Version:      macOS 27.3 (26C62)
+Report Version:  7
+Analysis Tool:   /usr/bin/leaks
+
+Physical footprint:         28.7M
+Physical footprint (peak):  28.7M
+Idle exit:                  untracked
+----
+
+leaks Report Version: 4.0, multi-line stacks
+Process 70450: 854 nodes malloced for 83 KB
+Process 70450: 0 leaks for 0 total leaked bytes.
+

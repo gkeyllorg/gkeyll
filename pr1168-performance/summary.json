@@ -1,0 +1,514 @@
+[
+  {
+    "change": 1,
+    "fixture": "asdex",
+    "ranks": 1,
+    "before": {
+      "seconds": {
+        "median": 84.93107239203528,
+        "minimum": 84.48067432991229,
+        "maximum": 85.48389033414423,
+        "count": 3
+      },
+      "host_peak_rss_kib": {
+        "median": 6156872,
+        "minimum": 6154360,
+        "maximum": 6161004,
+        "count": 3
+      },
+      "gpu_peak_mib": {
+        "median": 40856.0,
+        "minimum": 40468.0,
+        "maximum": 43756.0,
+        "count": 3
+      },
+      "jobs": [
+        "96310"
+      ],
+      "nodes": [
+        "sai-n01g3 (job 96310)"
+      ]
+    },
+    "after": {
+      "seconds": {
+        "median": 85.38356924802065,
+        "minimum": 84.93073801882565,
+        "maximum": 85.43304111482576,
+        "count": 3
+      },
+      "host_peak_rss_kib": {
+        "median": 6159772,
+        "minimum": 6154516,
+        "maximum": 6170320,
+        "count": 3
+      },
+      "gpu_peak_mib": {
+        "median": 43756.0,
+        "minimum": 40856.0,
+        "maximum": 43756.0,
+        "count": 3
+      },
+      "jobs": [
+        "96310"
+      ],
+      "nodes": [
+        "sai-n01g3 (job 96310)"
+      ]
+    },
+    "timing_ranges_overlap": true,
+    "host_peak_ranges_overlap": true,
+    "gpu_peak_ranges_overlap": true,
+    "speedup": 0.9947004223415519,
+    "time_saved_percent": -0.5327812816217303,
+    "host_peak_saved_mib": -2.83203125,
+    "gpu_peak_saved_mib": -2900.0
+  },
+  {
+    "change": 1,
+    "fixture": "asdex",
+    "ranks": 3,
+    "before": {
+      "seconds": {
+        "median": 54.34165157098323,
+        "minimum": 54.09327220590785,
+        "maximum": 54.443272836040705,
+        "count": 3
+      },
+      "host_peak_rss_kib": {
+        "median": 6328612,
+        "minimum": 6327248,
+        "maximum": 6338172,
+        "count": 3
+      },
+      "gpu_peak_mib": {
+        "median": 21624.0,
+        "minimum": 21296.0,
+        "maximum": 21624.0,
+        "count": 3
+      },
+      "jobs": [
+        "96310"
+      ],
+      "nodes": [
+        "sai-n01g3 (job 96310)"
+      ]
+    },
+    "after": {
+      "seconds": {
+        "median": 54.09228237904608,
+        "minimum": 53.78964751213789,
+        "maximum": 54.3903383819852,
+        "count": 3
+      },
+      "host_peak_rss_kib": {
+        "median": 6335932,
+        "minimum": 6335440,
+        "maximum": 6340276,
+        "count": 3
+      },
+      "gpu_peak_mib": {
+        "median": 21296.0,
+        "minimum": 17578.0,
+        "maximum": 21296.0,
+        "count": 3
+      },
+      "jobs": [
+        "96310"
+      ],
+      "nodes": [
+        "sai-n01g3 (job 96310)"
+      ]
+    },
+    "timing_ranges_overlap": true,
+    "host_peak_ranges_overlap": true,
+    "gpu_peak_ranges_overlap": true,
+    "speedup": 1.0046100696988476,
+    "time_saved_percent": 0.4588914483237838,
+    "host_peak_saved_mib": -7.1484375,
+    "gpu_peak_saved_mib": 328.0
+  },
+  {
+    "change": 1,
+    "fixture": "optimizer",
+    "ranks": 1,
+    "before": {
+      "seconds": {
+        "median": 66.25261481408961,
+        "minimum": 66.20458745211363,
+        "maximum": 66.3066091928631,
+        "count": 3
+      },
+      "host_peak_rss_kib": {
+        "median": 5217424,
+        "minimum": 5212440,
+        "maximum": 5219536,
+        "count": 3
+      },
+      "gpu_peak_mib": {
+        "median": 10446.0,
+        "minimum": 10446.0,
+        "maximum": 10446.0,
+        "count": 3
+      },
+      "jobs": [
+        "96310"
+      ],
+      "nodes": [
+        "sai-n01g3 (job 96310)"
+      ]
+    },
+    "after": {
+      "seconds": {
+        "median": 66.30473631084897,
+        "minimum": 66.25391758792102,
+        "maximum": 66.35387255297974,
+        "count": 3
+      },
+      "host_peak_rss_kib": {
+        "median": 5217404,
+        "minimum": 5211356,
+        "maximum": 5217448,
+        "count": 3
+      },
+      "gpu_peak_mib": {
+        "median": 10446.0,
+        "minimum": 10446.0,
+        "maximum": 10446.0,
+        "count": 3
+      },
+      "jobs": [
+        "96310"
+      ],
+      "nodes": [
+        "sai-n01g3 (job 96310)"
+      ]
+    },
+    "timing_ranges_overlap": true,
+    "host_peak_ranges_overlap": true,
+    "gpu_peak_ranges_overlap": true,
+    "speedup": 0.9992139099005688,
+    "time_saved_percent": -0.07867085232124982,
+    "host_peak_saved_mib": 0.01953125,
+    "gpu_peak_saved_mib": 0.0
+  },
+  {
+    "change": 1,
+    "fixture": "optimizer",
+    "ranks": 3,
+    "before": {
+      "seconds": {
+        "median": 39.87491100397892,
+        "minimum": 39.87240094714798,
+        "maximum": 39.92364694410935,
+        "count": 3
+      },
+      "host_peak_rss_kib": {
+        "median": 5611560,
+        "minimum": 5607832,
+        "maximum": 5612380,
+        "count": 3
+      },
+      "gpu_peak_mib": {
+        "median": 5864.0,
+        "minimum": 5864.0,
+        "maximum": 5864.0,
+        "count": 3
+      },
+      "jobs": [
+        "96310"
+      ],
+      "nodes": [
+        "sai-n01g3 (job 96310)"
+      ]
+    },
+    "after": {
+      "seconds": {
+        "median": 39.87228931696154,
+        "minimum": 39.82203072705306,
+        "maximum": 40.12594597483985,
+        "count": 3
+      },
+      "host_peak_rss_kib": {
+        "median": 5609448,
+        "minimum": 5607572,
+        "maximum": 5614792,
+        "count": 3
+      },
+      "gpu_peak_mib": {
+        "median": 5864.0,
+        "minimum": 5864.0,
+        "maximum": 5864.0,
+        "count": 3
+      },
+      "jobs": [
+        "96310"
+      ],
+      "nodes": [
+        "sai-n01g3 (job 96310)"
+      ]
+    },
+    "timing_ranges_overlap": true,
+    "host_peak_ranges_overlap": true,
+    "gpu_peak_ranges_overlap": true,
+    "speedup": 1.0000657521065957,
+    "time_saved_percent": 0.0065747783540404114,
+    "host_peak_saved_mib": 2.0625,
+    "gpu_peak_saved_mib": 0.0
+  },
+  {
+    "change": 2,
+    "fixture": "asdex",
+    "ranks": 1,
+    "before": {
+      "seconds": {
+        "median": 84.92884748801589,
+        "minimum": 83.98113914718851,
+        "maximum": 85.93208963610232,
+        "count": 3
+      },
+      "host_peak_rss_kib": {
+        "median": 6164632,
+        "minimum": 6157296,
+        "maximum": 6170972,
+        "count": 3
+      },
+      "gpu_peak_mib": {
+        "median": 43756.0,
+        "minimum": 40080.0,
+        "maximum": 44076.0,
+        "count": 3
+      },
+      "jobs": [
+        "96321"
+      ],
+      "nodes": [
+        "sai-n02g3"
+      ]
+    },
+    "after": {
+      "seconds": {
+        "median": 83.87812073505484,
+        "minimum": 82.93082447699271,
+        "maximum": 83.93091663299128,
+        "count": 3
+      },
+      "host_peak_rss_kib": {
+        "median": 6158776,
+        "minimum": 6154640,
+        "maximum": 6165020,
+        "count": 3
+      },
+      "gpu_peak_mib": {
+        "median": 40856.0,
+        "minimum": 40080.0,
+        "maximum": 40856.0,
+        "count": 3
+      },
+      "jobs": [
+        "96321"
+      ],
+      "nodes": [
+        "sai-n02g3"
+      ]
+    },
+    "timing_ranges_overlap": false,
+    "host_peak_ranges_overlap": true,
+    "gpu_peak_ranges_overlap": true,
+    "speedup": 1.0125268275415942,
+    "time_saved_percent": 1.2371847541076342,
+    "host_peak_saved_mib": 5.71875,
+    "gpu_peak_saved_mib": 2900.0
+  },
+  {
+    "change": 2,
+    "fixture": "asdex",
+    "ranks": 3,
+    "before": {
+      "seconds": {
+        "median": 54.042821136070415,
+        "minimum": 53.74105037399568,
+        "maximum": 54.04345743590966,
+        "count": 3
+      },
+      "host_peak_rss_kib": {
+        "median": 6331212,
+        "minimum": 6331072,
+        "maximum": 6332496,
+        "count": 3
+      },
+      "gpu_peak_mib": {
+        "median": 21186.0,
+        "minimum": 20938.0,
+        "maximum": 21624.0,
+        "count": 3
+      },
+      "jobs": [
+        "96321"
+      ],
+      "nodes": [
+        "sai-n02g3"
+      ]
+    },
+    "after": {
+      "seconds": {
+        "median": 52.7897156230174,
+        "minimum": 52.78892236202955,
+        "maximum": 53.24074660986662,
+        "count": 3
+      },
+      "host_peak_rss_kib": {
+        "median": 6337556,
+        "minimum": 6331924,
+        "maximum": 6339264,
+        "count": 3
+      },
+      "gpu_peak_mib": {
+        "median": 21296.0,
+        "minimum": 21296.0,
+        "maximum": 21624.0,
+        "count": 3
+      },
+      "jobs": [
+        "96321"
+      ],
+      "nodes": [
+        "sai-n02g3"
+      ]
+    },
+    "timing_ranges_overlap": false,
+    "host_peak_ranges_overlap": true,
+    "gpu_peak_ranges_overlap": true,
+    "speedup": 1.023737682581996,
+    "time_saved_percent": 2.318727051457792,
+    "host_peak_saved_mib": -6.1953125,
+    "gpu_peak_saved_mib": -110.0
+  },
+  {
+    "change": 2,
+    "fixture": "optimizer",
+    "ranks": 1,
+    "before": {
+      "seconds": {
+        "median": 66.2556043008808,
+        "minimum": 66.20591182005592,
+        "maximum": 66.25938125606626,
+        "count": 3
+      },
+      "host_peak_rss_kib": {
+        "median": 5217088,
+        "minimum": 5216832,
+        "maximum": 5217088,
+        "count": 3
+      },
+      "gpu_peak_mib": {
+        "median": 10446.0,
+        "minimum": 10446.0,
+        "maximum": 10446.0,
+        "count": 3
+      },
+      "jobs": [
+        "96321"
+      ],
+      "nodes": [
+        "sai-n02g3"
+      ]
+    },
+    "after": {
+      "seconds": {
+        "median": 66.25470822001807,
+        "minimum": 66.21020157798193,
+        "maximum": 66.30518780881539,
+        "count": 3
+      },
+      "host_peak_rss_kib": {
+        "median": 5210836,
+        "minimum": 5210460,
+        "maximum": 5218560,
+        "count": 3
+      },
+      "gpu_peak_mib": {
+        "median": 10446.0,
+        "minimum": 10446.0,
+        "maximum": 10446.0,
+        "count": 3
+      },
+      "jobs": [
+        "96321"
+      ],
+      "nodes": [
+        "sai-n02g3"
+      ]
+    },
+    "timing_ranges_overlap": true,
+    "host_peak_ranges_overlap": true,
+    "gpu_peak_ranges_overlap": true,
+    "speedup": 1.000013524787699,
+    "time_saved_percent": 0.0013524604781545158,
+    "host_peak_saved_mib": 6.10546875,
+    "gpu_peak_saved_mib": 0.0
+  },
+  {
+    "change": 2,
+    "fixture": "optimizer",
+    "ranks": 3,
+    "before": {
+      "seconds": {
+        "median": 39.87230807892047,
+        "minimum": 39.82164545916021,
+        "maximum": 39.873693626141176,
+        "count": 3
+      },
+      "host_peak_rss_kib": {
+        "median": 5612212,
+        "minimum": 5608436,
+        "maximum": 5613596,
+        "count": 3
+      },
+      "gpu_peak_mib": {
+        "median": 5864.0,
+        "minimum": 5864.0,
+        "maximum": 5864.0,
+        "count": 3
+      },
+      "jobs": [
+        "96321"
+      ],
+      "nodes": [
+        "sai-n02g3"
+      ]
+    },
+    "after": {
+      "seconds": {
+        "median": 39.7729730529245,
+        "minimum": 39.72191404993646,
+        "maximum": 40.023178186034784,
+        "count": 3
+      },
+      "host_peak_rss_kib": {
+        "median": 5610044,
+        "minimum": 5604704,
+        "maximum": 5610584,
+        "count": 3
+      },
+      "gpu_peak_mib": {
+        "median": 5864.0,
+        "minimum": 5864.0,
+        "maximum": 5864.0,
+        "count": 3
+      },
+      "jobs": [
+        "96321"
+      ],
+      "nodes": [
+        "sai-n02g3"
+      ]
+    },
+    "timing_ranges_overlap": true,
+    "host_peak_ranges_overlap": true,
+    "gpu_peak_ranges_overlap": true,
+    "speedup": 1.002497550933992,
+    "time_saved_percent": 0.24913287136363316,
+    "host_peak_saved_mib": 2.1171875,
+    "gpu_peak_saved_mib": 0.0
+  }
+]
