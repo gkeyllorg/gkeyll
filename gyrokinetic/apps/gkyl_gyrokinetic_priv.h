@@ -1833,7 +1833,6 @@ struct gkyl_gyrokinetic_app {
   char name[128]; // Simulation name.
   char io_prefix[160]; // Filename prefix including the quantity separator.
 
-  bool is_multib; // Is this a block in a multiblock sim?
   int multib_bid; // Global block index, or -1 for a single-block app.
 
   int cdim; // Configuration space dimensions.

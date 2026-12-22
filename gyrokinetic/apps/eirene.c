@@ -139,10 +139,9 @@ gk_eirene_init(struct gkyl_gyrokinetic_app *app, struct gkyl_gk *gk)
   for (int i = 0; i < eirene->info.num_coupling_species; ++i) {
     struct gk_species *gks = eirene->coupling_species[i];
     double coll_factor = 1.0;
-    if ((app->is_multib && (app->multib_bid == 6 || app->multib_bid == 7)) &&
-        app->gk_geom->half_domain) {
+    if ((app->multib_bid == 6 || app->multib_bid == 7) && app->gk_geom->half_domain) {
       coll_factor = eirene->info.core_coll_factor[i];
-    } else if ((app->is_multib && (app->multib_bid == 10 || app->multib_bid == 11))) {
+    } else if (app->multib_bid == 10 || app->multib_bid == 11) {
       coll_factor = eirene->info.core_coll_factor[i];
     }
     eirene->bgk_src[i].injection_time = eirene->info.injection_time[i] / coll_factor;

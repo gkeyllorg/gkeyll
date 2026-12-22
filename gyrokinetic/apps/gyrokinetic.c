@@ -419,8 +419,7 @@ gyrokinetic_app_new_geom_for_multib(
   const struct gkyl_gyrokinetic_app *prepared
 )
 {
-  bool is_multib = multib_bid >= 0;
-  if (!is_multib) {
+  if (multib_bid < 0) {
     gyrokinetic_check_input_metadata(&gk->metadata);
   }
   if (!gyrokinetic_prepare_miller(gk)) {
@@ -433,8 +432,7 @@ gyrokinetic_app_new_geom_for_multib(
   gkyl_gyrokinetic_app *app = gkyl_malloc(sizeof(gkyl_gyrokinetic_app));
   app->fdot_args = (struct gkyl_gyrokinetic_fdot_args){0};
 
-  // Only the private multiblock construction path supplies this flag.
-  app->is_multib = is_multib;
+  app->multib_bid = multib_bid;
 
   int cdim = app->cdim = gk->cdim;
   int poly_order = app->poly_order = gk->poly_order;
@@ -471,8 +469,7 @@ gyrokinetic_app_new_geom_for_multib(
   }
 
   strcpy(app->name, gk->name);
-  app->multib_bid = multib_bid;
-  if (is_multib) {
+  if (app->multib_bid >= 0) {
     snprintf(app->io_prefix, sizeof app->io_prefix, "%s-b%d_", app->name, app->multib_bid);
   } else {
     snprintf(app->io_prefix, sizeof app->io_prefix, "%s-", app->name);
@@ -737,8 +734,8 @@ gyrokinetic_app_new_geom_for_multib(
   // deltats is only a diagnostic, computed if possible.
   if (gk->geometry.geometry_id == GKYL_GEOMETRY_MAPC2P && uses_twistshift) {
     // The multiblock app uses the tokamak geometry path to get the shift.
-    assert(!app->is_multib || user_ts_shift);
-    if (!app->is_multib) {
+    assert(app->multib_bid < 0 || user_ts_shift);
+    if (app->multib_bid < 0) {
       geometry_inp.calc_deltats_mapc2p = gkyl_gk_geometry_mapc2p_z_ends_match(&geometry_inp);
       if (!geometry_inp.calc_deltats_mapc2p) {
         if (!user_ts_shift) {
@@ -876,7 +873,7 @@ gyrokinetic_app_new_geom_for_multib(
   // Basic metadata for I/O (including metadata optional from user).
   const char *build_id = GIT_COMMIT_ID;
   const char *build_date = GKYL_BUILD_DATE;
-  if (app->is_multib) {
+  if (app->multib_bid >= 0) {
     app->io_meta_basic_len = gk->metadata.num_attributes;
     app->io_meta_basic =
       gkyl_msgpack_map_elem_clone(app->io_meta_basic_len, gk->metadata.attributes);
@@ -1107,7 +1104,7 @@ gyrokinetic_app_new_geom_for_multib(
         gkyl_eval_on_nodes_advance(ev, 0.0, &app->delta_ts_x_rng, delta_ts_x[e]);
         gkyl_eval_on_nodes_release(ev);
       }
-    } else if (!app->is_multib) {
+    } else if (app->multib_bid < 0) {
       gyrokinetic_calc_periodic_ts_shift(app);
     }
   }
@@ -2156,7 +2153,7 @@ gyrokinetic_app_write_geometry(gkyl_gyrokinetic_app *app, struct gkyl_gk_geometr
   int rank;
   gkyl_comm_get_rank(app->comm, &rank);
   if (rank == 0 && geometry_inp->geometry_id == GKYL_GEOMETRY_TOKAMAK) {
-    if (!app->is_multib || app->multib_bid == 0) {
+    if (app->multib_bid <= 0) {
       // All blocks share the simulation's discrete equilibrium file.
       cstr file_name = cstr_from_fmt("%s-psi.gkyl", app->name);
       struct gkyl_msgpack_map_elem shared_meta[app->io_meta_basic_len];
@@ -2567,7 +2564,7 @@ gyrokinetic_app_write_geometry(gkyl_gyrokinetic_app *app, struct gkyl_gk_geometr
   }
 
   // Write twistshift shift.
-  if (!app->is_multib) {
+  if (app->multib_bid < 0) {
     status |= gyrokinetic_app_write_ts_shift(app);
   }
 
