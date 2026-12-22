@@ -13,7 +13,7 @@
 // of a cell along the angle is below 8e-14 of the largest momentum; the shock (rho = 1.2) is at r =
 // 0.8813, against 0.8799 without the limiter; D and tau change by less than 2e-13 of their initial
 // values. The radial profile of the cell averages of rho differs from that of
-// rt_dg_sr_euler_wedge_sodshock_limited_2x.c (the thin wedge, with the same radial cells) by 2.1e-5
+// rt_dg_sr_euler_wedge_sodshock_limited_2x.c (the thin wedge, with the same radial cells) by 2.8e-4
 // on average.
 
 #include <math.h>

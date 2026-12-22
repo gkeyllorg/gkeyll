@@ -1,17 +1,17 @@
 -- Shock tube in axial symmetry on a thin wedge with the DG special relativistic Euler solver of an
 -- ultra-relativistic gas, p = (gas_gamma - 1) e with gas_gamma = 4/3 (2x), and the HLLC flux:
 -- rt_dg_sr_euler_wedge_sodshock_2x.c for the ultra-relativistic gas. The computational coordinates
--- (r, theta) on [0.25, 1.25] x [-0.005, 0.005] are mapped to x = r cos(theta), y = r sin(theta),
--- with copy boundaries in r and wedge boundaries in theta: the map repeats up to the rotation by
--- 0.01 over the extent of theta, so the cells beyond an edge are those of the opposite edge
--- rotated, and the ghost cells take their state with the momentum rotated. The evolved state is
+-- (r, theta) on [0.25, 1.25] x [-0.1, 0.1] are mapped to x = r cos(theta), y = r sin(theta), with
+-- copy boundaries in r and wedge boundaries in theta: the map repeats up to the rotation by 0.2
+-- over the extent of theta, so the cells beyond an edge are those of the opposite edge rotated, and
+-- the ghost cells take their state with the momentum rotated. The evolved state is
 -- J [E, S_x, S_y, S_z], with J the Jacobian of the map and the momentum in the Cartesian
 -- components. (e, v) = (3, 0) inside r < 0.75 and (1, 0) outside, with e the rest-frame energy
--- density, t_end = 0.2. Figures of merit (serendipity p1, 64 x 2 cells, 329 steps): the expansions
+-- density, t_end = 0.2. Figures of merit (serendipity p1, 64 x 2 cells, 40 steps): the expansions
 -- of E of the two cells at one radius differ by less than 2e-14 of their largest value, and the
 -- momentum of a cell along the angle is below 7e-13 of the largest momentum; the shock (e = 1.3) is
 -- at r = 0.8847; E changes by less than 4e-14 of its initial value. The cell averages of e lie in
--- [0.947, 3.049].
+-- [0.949, 3.049].
 
 local Vlasov = G0.Vlasov
 local SrUltraRelEuler = G0.Vlasov.Eq.SrUltraRelEuler
@@ -20,7 +20,7 @@ local SrUltraRelEuler = G0.Vlasov.Eq.SrUltraRelEuler
 gas_gamma = 4.0 / 3.0 -- Adiabatic index.
 el = 3.0 -- Inner rest-frame energy density.
 er = 1.0 -- Outer rest-frame energy density.
-theta = 0.01 -- Wedge angle.
+theta = 0.2 -- Wedge angle.
 
 -- Simulation parameters.
 Nr = 64 -- Cell count (radial direction).

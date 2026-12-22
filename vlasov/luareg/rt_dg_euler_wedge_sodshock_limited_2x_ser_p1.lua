@@ -1,24 +1,24 @@
 -- Sod-type shock tube in axial symmetry on a thin wedge with the DG Euler solver (2x), the HLLC
 -- flux and the characteristic slope limiter: rt_dg_euler_wedge_sodshock_2x with limit_fluid, the
 -- counterpart of moments/creg/rt_euler_wedge_sodshock.c. The computational coordinates
--- (r, theta) on [0.25, 1.25] x [-0.005, 0.005] are mapped to x = r cos(theta), y = r sin(theta),
--- with copy boundaries in r and wedge boundaries in theta: the map repeats up to the rotation by
--- 0.01 over the extent of theta, so the cells beyond an edge are those of the opposite edge
--- rotated, and the ghost cells take their state with the momentum rotated. The evolved state is
--- J [rho, rho u, E], with J the Jacobian of the map and the momentum in the Cartesian
--- components. (rho, u, p) = (3, 0, 3) inside r < 0.75 and (1, 0, 1) outside, gamma = 1.4,
--- t_end = 0.1; the axisymmetric generalization of Section 2.6.2 of A. Hakim (2006), "High
--- Resolution Wave Propagation Schemes for Two-Fluid Plasma Simulations", PhD thesis, University
--- of Washington. The limiter acts on the state without the Jacobian, in the frames of the
--- centers of the cells, and reads the averages of the rotated ghost cells across the wedge
--- edges. Figures of merit (serendipity p1, 64 x 2 cells, 337 steps): the cell values of the
--- density of the two cells at one radius differ by less than 1e-12 and lie in [1.0000, 3.0004],
--- and the momentum of a cell along the angle is below 1e-11; the shock (rho = 1.2) is at
--- r = 0.9012; mass and energy change by less than 1e-12 of their initial values. The radial
--- density profile differs from that of rt_dg_euler_axi_sodshock_limited_2x (the full annulus,
--- with the same radial cells) by 1.5e-5 on average. On the same cells, with one value per cell
--- instead of four, the finite-volume counterpart (HLLC flux) has its shock at r = 0.9000; the
--- two radial density profiles differ by 4.6e-3 on average.
+-- (r, theta) on [0.25, 1.25] x [-0.1, 0.1] are mapped to x = r cos(theta), y = r sin(theta), with
+-- copy boundaries in r and wedge boundaries in theta: the map repeats up to the rotation by 0.2
+-- over the extent of theta, so the cells beyond an edge are those of the opposite edge rotated, and
+-- the ghost cells take their state with the momentum rotated. The evolved state is
+-- J [rho, rho u, E], with J the Jacobian of the map and the momentum in the Cartesian components.
+-- (rho, u, p) = (3, 0, 3) inside r < 0.75 and (1, 0, 1) outside, gamma = 1.4, t_end = 0.1; the
+-- axisymmetric generalization of Section 2.6.2 of A. Hakim (2006), "High Resolution Wave
+-- Propagation Schemes for Two-Fluid Plasma Simulations", PhD thesis, University of Washington. The
+-- limiter acts on the state without the Jacobian, in the frames of the centers of the cells, and
+-- reads the averages of the rotated ghost cells across the wedge edges. Figures of merit
+-- (serendipity p1, 64 x 2 cells, 42 steps): the cell values of the density of the two cells at one
+-- radius differ by less than 1e-12 and lie in [1.0000, 3.0005], and the momentum of a cell along
+-- the angle is below 1e-11; the shock (rho = 1.2) is at r = 0.9012; mass and energy change by less
+-- than 1e-12 of their initial values. The radial density profile differs from that of
+-- rt_dg_euler_axi_sodshock_limited_2x (the full annulus, with the same radial cells) by 2.5e-4 on
+-- average. On the same cells, with one value per cell instead of four, the finite-volume
+-- counterpart (HLLC flux) has its shock at r = 0.8972; the two radial density profiles differ by
+-- 5.1e-3 on average.
 local Vlasov = G0.Vlasov
 local Euler = G0.Vlasov.Eq.Euler
 
@@ -28,7 +28,7 @@ rhol = 3.0 -- Inner fluid mass density.
 pl = 3.0 -- Inner fluid pressure.
 rhor = 1.0 -- Outer fluid mass density.
 pr = 1.0 -- Outer fluid pressure.
-theta = 0.01 -- Wedge angle.
+theta = 0.2 -- Wedge angle.
 
 -- Simulation parameters.
 Nr = 64 -- Cell count (radial direction).

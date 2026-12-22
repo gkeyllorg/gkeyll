@@ -18,7 +18,7 @@ rhor = 1.0 -- Right/outer fluid mass density.
 ur = 0.0 -- Right/outer fluid velocity.
 pr = 1.0 -- Right/outer fluid pressure.
 
-theta = 0.01 -- Wedge angle.
+theta = 0.2 -- Wedge angle.
 
 -- Simulation parameters.
 Nr = 64 -- Cell count (radial direction).

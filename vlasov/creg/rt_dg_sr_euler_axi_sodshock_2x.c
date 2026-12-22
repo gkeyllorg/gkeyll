@@ -11,7 +11,7 @@
 // momentum; the shock (rho = 1.2) is at r = 0.8799; D and tau change by less than 2e-13 of their
 // initial values. The cell averages of rho lie in [0.947, 3.026], and their radial profile differs
 // from that of rt_dg_sr_euler_wedge_sodshock_2x.c (the thin wedge, with the same radial cells) by
-// 4.8e-6 on average.
+// 1.2e-4 on average.
 
 #include <math.h>
 #include <stdio.h>

@@ -1,18 +1,17 @@
 -- Sod-type shock tube in axial symmetry on a thin wedge with the DG special relativistic Euler
 -- solver (2x), an ideal gas and the HLLC flux: rt_dg_euler_wedge_sodshock_2x.c for the special
 -- relativistic Euler equations. The computational coordinates (r, theta) on
--- [0.25, 1.25] x [-0.005, 0.005] are mapped to x = r cos(theta), y = r sin(theta), with copy
--- boundaries in r and wedge boundaries in theta: the map repeats up to the rotation by 0.01 over
--- the extent of theta, so the cells beyond an edge are those of the opposite edge rotated, and the
--- ghost cells take their state with the momentum rotated. The evolved state is
--- J [D, S_x, S_y, S_z, tau], with J the Jacobian of the map and the momentum in the Cartesian
--- components. (rho, v, p) = (3, 0, 3) inside r < 0.75 and (1, 0, 1) outside, with rho the
--- rest-frame mass density (Theta = p / rho = 1 on both sides), gas_gamma = 1.4, t_end = 0.2.
--- Figures of merit (serendipity p1, 64 x 2 cells, 318 steps): the expansions of D and tau of the
--- two cells at one radius differ by less than 2e-14 of their largest value, and the momentum of a
--- cell along the angle is below 6e-13 of the largest momentum; the shock (rho = 1.2) is at r =
--- 0.8799; D and tau change by less than 4e-14 of their initial values. The cell averages of rho lie
--- in [0.947, 3.026].
+-- [0.25, 1.25] x [-0.1, 0.1] are mapped to x = r cos(theta), y = r sin(theta), with copy boundaries
+-- in r and wedge boundaries in theta: the map repeats up to the rotation by 0.2 over the extent of
+-- theta, so the cells beyond an edge are those of the opposite edge rotated, and the ghost cells
+-- take their state with the momentum rotated. The evolved state is J [D, S_x, S_y, S_z, tau], with
+-- J the Jacobian of the map and the momentum in the Cartesian components. (rho, v, p) = (3, 0, 3)
+-- inside r < 0.75 and (1, 0, 1) outside, with rho the rest-frame mass density (Theta = p / rho = 1
+-- on both sides), gas_gamma = 1.4, t_end = 0.2. Figures of merit (serendipity p1, 64 x 2 cells, 39
+-- steps): the expansions of D and tau of the two cells at one radius differ by less than 2e-14 of
+-- their largest value, and the momentum of a cell along the angle is below 6e-13 of the largest
+-- momentum; the shock (rho = 1.2) is at r = 0.8799; D and tau change by less than 4e-14 of their
+-- initial values. The cell averages of rho lie in [0.947, 3.026].
 
 local Vlasov = G0.Vlasov
 local SrEuler = G0.Vlasov.Eq.SrEuler
@@ -23,7 +22,7 @@ rhol = 3.0 -- Inner rest-frame mass density.
 pl = 3.0 -- Inner fluid pressure.
 rhor = 1.0 -- Outer rest-frame mass density.
 pr = 1.0 -- Outer fluid pressure.
-theta = 0.01 -- Wedge angle.
+theta = 0.2 -- Wedge angle.
 
 -- Simulation parameters.
 Nr = 64 -- Cell count (radial direction).
