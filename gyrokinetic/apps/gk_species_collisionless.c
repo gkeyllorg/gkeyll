@@ -42,7 +42,7 @@ gk_species_collisionless_flux_em_enabled(
   const struct gkyl_array *fin
 )
 {
-  // Compute the surface expansion of the phase space flux for ES + Apar contributions.
+  // EM completion pass: surface expansion of the vpar phase-space flux, which needs dApar/dt.
   gkyl_gk_collisionless_flux_surf(
     gkcls->surf_flux_em_complete_op, &app->local, &species->local, &app->local_ext,
     &species->local_ext, species->gyro_phi, species->gyro_apar, species->gyro_apardot, fin,

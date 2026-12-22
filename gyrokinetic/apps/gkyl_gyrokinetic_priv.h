@@ -349,11 +349,14 @@ struct gk_collisionless {
     struct {
       struct gkyl_array *flux_surf; // Array for surface phase space flux
       struct gkyl_array *flux_surf_ho; // Host array for surface phase space flux
+      // With EM terms the RHS is built in two passes (see gkyl_dg_gyrokinetic_new): the
+      // first pass uses surf_flux_op and slvr, the completion pass the _em_complete objects.
       struct gkyl_gk_collisionless_flux *surf_flux_op; // Collisionless fluxes.
       struct gkyl_gk_collisionless_flux
-        *surf_flux_em_complete_op; // EM collisionless fluxes without Apardot contribution.
+        *surf_flux_em_complete_op; // EM completion pass: vpar flux, which needs dApar/dt.
       gkyl_dg_updater_gyrokinetic *slvr; // Collisionless solver.
-      gkyl_dg_updater_gyrokinetic *slvr_em_complete; // EM without Apardot contribution.
+      gkyl_dg_updater_gyrokinetic
+        *slvr_em_complete; // EM completion pass: vpar surface and dApar/dt volume terms.
 
       // Passive advection (only for GKYL_GK_COLLISIONLESS_PASSIVE).
       struct gkyl_array *passive_speeds; // Conf-space passive speeds.
@@ -1445,12 +1448,14 @@ struct gk_species {
 
   struct gk_positivity positivity; // Positivity enforcing operator.
 
-  // Pointer to full RHS (ES + [Apar + Apardot]).
+  // Pointer to the RHS function. For a species with EM collisionless terms this is the
+  // first pass: every term except the vpar surface flux and the dApar/dt volume term.
   void (*rhs_func)(
     gkyl_gyrokinetic_app *app, struct gk_species *species, const struct gkyl_array *fin,
     struct gkyl_array *rhs, struct gkyl_array **bflux_moms
   );
-  // Pointer to RHS star function (ES + [Apar]).
+  // Pointer to the EM completion pass: adds the vpar surface flux and the dApar/dt volume
+  // term once Ohm's law is solved (does nothing for species without EM terms).
   void (*rhs_em_complete_func)(
     gkyl_gyrokinetic_app *app, struct gk_species *species, const struct gkyl_array *fin,
     struct gkyl_array *rhs, struct gkyl_array **bflux_moms
@@ -3014,7 +3019,8 @@ void gk_species_collisionless_rhs(
 );
 
 /**
- * Compute RHS star (ES + Aparallel).
+ * EM completion pass of the collisionless terms: add the vpar surface flux and the
+ * dApar/dt volume term to the RHS, once dApar/dt is known from Ohm's law.
  *
  * @param app Gyrokinetic app object.
  * @param gks Pointer to species.

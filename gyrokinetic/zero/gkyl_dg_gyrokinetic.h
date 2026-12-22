@@ -28,7 +28,7 @@ struct gkyl_dg_gyrokinetic_auxfields {
  * @param mass Species mass
  * @param collless_type Type of collisionless terms.
  * @param no_by Whether to neglect the toroidal field (set b_y=0).
- * @param complete_em Whether to compute RHS star (i.e. ES + Apardot) RHS for electromagnetic simulations.
+ * @param complete_em Whether to complete the EM RHS (i.e. vpar flux ES + Apardot).
  * @param gk_geom Geometry struct
  * @param vel_map Velocity space mapping object.
  * @param use_gpu Boolean to determine if gyrokinetic equation object is on device

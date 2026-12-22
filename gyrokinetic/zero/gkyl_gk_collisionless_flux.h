@@ -25,7 +25,7 @@ typedef struct gkyl_gk_collisionless_flux gkyl_gk_collisionless_flux;
  * @param mass Species mass
  * @param collless_type Type of collisionless terms.
  * @param no_by Whether to neglect the toroidal field (set b_y=0).
- * @param complete_em Whether it is meant to complete the RHS after partial EM update.
+ * @param complete_em Whether it is meant to complete the EM RHS.
  * @param gk_geom Gyrokinetic geometry object.
  * @param gk_dg_geom DG geometry object.
  * @param vel_map Velocity space mapping object.

@@ -29,7 +29,7 @@ struct gkyl_dg_updater_gyrokinetic_tm {
  * @param mass Species mass
  * @param collless_type Type of collisionless terms.
  * @param no_by Whether to neglect the toroidal field (set b_y=0).
- * @param complete_em Whether it is meant to complete the RHS after partial EM update.
+ * @param complete_em Whether it is meant to complete the EM RHS.
  * @param gk_geom Geometry struct 
  * @param vel_map Velocity space mapping object.
  * @param aux_inp Void pointer to auxiliary fields. Void to be flexible to different auxfields structs
