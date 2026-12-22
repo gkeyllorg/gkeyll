@@ -1980,7 +1980,10 @@ gyrokinetic_surf_io_new(struct gkyl_gyrokinetic_app *app, int dir)
     ranks[r] = r;
   }
   bool valid;
-  io.comm = gkyl_comm_create_comm_from_ranks(app->comm, decomp->ndecomp, ranks, decomp, &valid);
+  // Nodal diagnostics reside on the host; avoid constructing a device communicator for I/O.
+  struct gkyl_comm *host = gkyl_comm_acquire_host(app->comm);
+  io.comm = gkyl_comm_create_comm_from_ranks(host, decomp->ndecomp, ranks, decomp, &valid);
+  gkyl_comm_release(host);
   assert(valid);
   gkyl_rect_decomp_release(decomp);
   return io;

@@ -2762,3 +2762,5 @@ Authorized baseline: `45bcfeb3b`. Implement and independently review the followi
 **Item 3:** pass-owned last closed-core q integral reuse implemented and independently reviewed. Full tokamak unit suite passes, including new flux/branch invalidation and exact-separatrix checks. GPU measurements pending.
 
 **Item 4:** operation-owned optimizer exchange buffers implemented and reviewed. Three-rank spectator and four-rank split-3x useful-selection tests pass. Retention can raise peak RSS; measure rather than assume memory savings.
+
+**Item 5:** host communicator for nodal I/O implemented and reviewed. One/three-rank surface output/reload tests pass across 1x/2x/3x; GPU validation and timings pending.
