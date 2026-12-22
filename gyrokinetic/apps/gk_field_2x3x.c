@@ -961,10 +961,6 @@ gk_field_fem_new_2x3x(struct gkyl_gyrokinetic_app *app, struct gk_field *gkf)
       gkf->dApartdtSlvr_kSq, app->use_gpu
     );
 
-    // We have to advance the updater once to be able to update the kSq later.
-    gkyl_fem_poisson_perp_set_rhs(gkf->fem_apardot_solver, gkf->currentDensdot);
-    gkyl_fem_poisson_perp_solve(gkf->fem_apardot_solver, gkf->apardot);
-
     gkf->ampere_solve = gk_field_ampere_solve_enabled;
     gkf->em_rhs_func = gkf->info.is_apar_static ? gk_field_em_rhs_none : gk_field_em_rhs_enabled;
 
