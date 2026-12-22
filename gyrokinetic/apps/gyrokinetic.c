@@ -1640,12 +1640,10 @@ gkyl_gyrokinetic_app_apply_ic(gkyl_gyrokinetic_app *app, double t0)
 
   // Compute the fields and apply BCs.
   struct gkyl_array *distf[app->num_species];
-  struct gkyl_array *distfdot[app->num_species];
   struct gkyl_array **bflux[app->num_species];
   struct gkyl_array *distf_neut[app->num_neut_species];
   for (int i = 0; i < app->num_species; ++i) {
     distf[i] = app->species[i].f;
-    distfdot[i] = app->species[i].f1;
     bflux[i] = app->species[i].step_moms.rate;
   }
   for (int i = 0; i < app->num_neut_species; ++i) {
@@ -1658,16 +1656,10 @@ gkyl_gyrokinetic_app_apply_ic(gkyl_gyrokinetic_app *app, double t0)
       // this may require removing 'const' from a lot of places.
       gyrokinetic_calc_field_enabled(app, t0, (const struct gkyl_array **)distf);
 
-      // This does not seem to work well when using multiple MPI processes.
-      // It benign because this will be overwritten by the first RHS calls.
+      // Initial A_parallel from Ampere's law. dApar/dt is zero in the t=0 output.
       if (app->field->is_em) {
         gk_field_accumulate_current_dens(app, app->field, (const struct gkyl_array **)distf);
         gk_field_calc_apar_ic(app, app->field, app->field->apar);
-        for (int i = 0; i < app->num_species; ++i) {
-          struct gk_species *gk_s = &app->species[i];
-          gk_species_rhs_em_complete(app, gk_s, distf[i], distfdot[i], bflux[i]);
-        }
-        gk_field_em_rhs(app, app->field, (const struct gkyl_array **)distf, distfdot);
       }
     } else {
       if (app->field->info.init_field_profile == 0) {
@@ -5187,12 +5179,10 @@ gkyl_gyrokinetic_app_read_from_frame(gkyl_gyrokinetic_app *app, int frame)
   if (rstat.io_status == GKYL_ARRAY_RIO_SUCCESS) {
     // Compute the fields and apply BCs.
     struct gkyl_array *distf[app->num_species];
-    struct gkyl_array *distfdot[app->num_species];
     struct gkyl_array **bflux[app->num_species];
     struct gkyl_array *distf_neut[app->num_neut_species];
     for (int i = 0; i < app->num_species; ++i) {
       distf[i] = app->species[i].f;
-      distfdot[i] = app->species[i].f1;
       bflux[i] = app->species[i].step_moms.rate;
     }
     for (int i = 0; i < app->num_neut_species; ++i) {
@@ -5209,12 +5199,6 @@ gkyl_gyrokinetic_app_read_from_frame(gkyl_gyrokinetic_app *app, int frame)
           // Compute Apar.
           gk_field_accumulate_current_dens(app, app->field, (const struct gkyl_array **)distf);
           gk_field_calc_apar_ic(app, app->field, app->field->apar);
-          // We also compute Apardot here to output the first frame.
-          for (int i = 0; i < app->num_species; ++i) {
-            struct gk_species *gk_s = &app->species[i];
-            gk_species_rhs_em_complete(app, gk_s, distf[i], distfdot[i], bflux[i]);
-          }
-          gk_field_em_rhs(app, app->field, (const struct gkyl_array **)distf, distfdot);
         } else {
           // Load Apar and Apardot from last frame.
           gkyl_gyrokinetic_app_from_frame_em(app, frame);
