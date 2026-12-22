@@ -48,6 +48,25 @@ gk_field_ohm_solve_1x(
   app->stat.field_apar_solve_tm += gkyl_time_diff_now_sec(wst);
 }
 
+// Project the DG Apar onto the parallel FEM basis to make it continuous along z
+// using the unweighted Apar smoother.
+static void
+gk_field_fem_projection_par_apar_1x(
+  gkyl_gyrokinetic_app *app, struct gk_field *field, struct gkyl_array *arr_dg,
+  struct gkyl_array *arr_fem
+)
+{
+  // Gather the DG array into a global (in z) array.
+  gkyl_comm_array_allgather(app->comm, &app->local, &app->global, arr_dg, field->rho_c_global_dg);
+
+  // Smooth the DG array.
+  gkyl_fem_parproj_set_rhs(field->fem_apar_parproj, field->rho_c_global_dg, field->rho_c_global_dg);
+  gkyl_fem_parproj_solve(field->fem_apar_parproj, field->phi_fem);
+
+  // Copy global, continuous FEM array to a local array.
+  gkyl_array_copy_range_to_range(arr_fem, field->phi_fem, &app->local, &field->global_sub_range);
+}
+
 static void
 gk_field_ampere_solve_1x_enabled(
   gkyl_gyrokinetic_app *app, struct gk_field *field, struct gkyl_array *out
@@ -62,7 +81,7 @@ gk_field_ampere_solve_1x_enabled(
   );
 
   // Smooth Apar after solving Ampere's law.
-  gk_field_fem_projection_par(app, field, out, out);
+  gk_field_fem_projection_par_apar_1x(app, field, out, out);
 
   app->stat.field_apar_solve_tm += gkyl_time_diff_now_sec(wst);
 }
@@ -127,6 +146,7 @@ gk_field_fem_release_1x(const gkyl_gyrokinetic_app *app, struct gk_field *gkf)
     gkyl_array_release(gkf->lapWeightAmpere);
     gkyl_array_release(gkf->dApartdtSlvr_kSq);
     gkyl_dg_bin_op_mem_release(gkf->div_mem);
+    gkyl_fem_parproj_release(gkf->fem_apar_parproj);
     if (app->use_gpu) {
       gkyl_array_release(gkf->apar_host);
       gkyl_array_release(gkf->apardot_host);
@@ -201,6 +221,10 @@ gk_field_fem_new_1x(struct gkyl_gyrokinetic_app *app, struct gk_field *gkf)
         gkf->fem_parproj_ampere_bc = GKYL_FEM_PARPROJ_PERIODIC;
       }
     }
+    // Unweighted parallel smoother for Apar.
+    gkf->fem_apar_parproj = gkyl_fem_parproj_new(
+      &app->global, &app->grid, &app->basis, gkf->fem_parproj_ampere_bc, 0, 0, 0, app->use_gpu
+    );
 
     gkf->apar_energy_fac_1d = 0.5 / gkf->mu0 * gkf->info.kperpSq;
     gkf->apar_energy_fac_1d *= -1.0; // the -1 is to be consistent with ES energy.
