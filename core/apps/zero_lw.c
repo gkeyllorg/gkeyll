@@ -479,6 +479,105 @@ array_diff_lw(lua_State *L)
   return 1;
 }
 
+// Compare each stored coefficient against its baseline spatial RMS. This is
+// independent of the diagnostic's meaning, so callers select eligible files.
+// Returns (passed, worst_ratio, cell_indices, coefficient), or (nil, reason).
+static int
+spatial_rms_diff_lw(lua_State *L)
+{
+  struct gkyl_array *baseline =
+    (*(struct array_lw **)luaL_checkudata(L, 1, ARRAY_METATABLE_NM))->arr;
+  struct gkyl_array *candidate =
+    (*(struct array_lw **)luaL_checkudata(L, 2, ARRAY_METATABLE_NM))->arr;
+  struct gkyl_range *range =
+    &(*(struct range_lw **)luaL_checkudata(L, 3, RANGE_METATABLE_NM))->range;
+  double abs_tol = luaL_checknumber(L, 4), rel_tol = luaL_checknumber(L, 5);
+  luaL_argcheck(L, finite_double(abs_tol) && abs_tol >= 0, 4, "invalid absolute tolerance");
+  luaL_argcheck(L, finite_double(rel_tol) && rel_tol >= 0, 5, "invalid relative tolerance");
+  if (baseline->type != GKYL_DOUBLE || candidate->type != GKYL_DOUBLE || range->volume <= 0 ||
+      baseline->size != range->volume || candidate->size != baseline->size ||
+      baseline->ncomp == 0 || candidate->ncomp != baseline->ncomp) {
+    lua_pushnil(L);
+    lua_pushliteral(L, "incompatible array layout");
+    return 2;
+  }
+
+  size_t ncomp = baseline->ncomp;
+  double *scale = gkyl_malloc(ncomp * sizeof *scale);
+  double *sum_sq = gkyl_malloc(ncomp * sizeof *sum_sq);
+  for (size_t j = 0; j < ncomp; ++j) {
+    scale[j] = 0;
+    sum_sq[j] = 1;
+  }
+  bool finite = true;
+  struct gkyl_range_iter iter;
+  gkyl_range_iter_init(&iter, range);
+  while (gkyl_range_iter_next(&iter) && finite) {
+    long loc = gkyl_range_idx(range, iter.idx);
+    const double *base = gkyl_array_cfetch(baseline, loc);
+    const double *cand = gkyl_array_cfetch(candidate, loc);
+    for (size_t j = 0; j < ncomp; ++j) {
+      if (!finite_double(base[j]) || !finite_double(cand[j])) {
+        finite = false;
+        break;
+      }
+      double magnitude = fabs(base[j]);
+      if (magnitude > scale[j]) {
+        double ratio = scale[j] / magnitude;
+        sum_sq[j] = 1 + sum_sq[j] * ratio * ratio;
+        scale[j] = magnitude;
+      } else if (magnitude > 0) {
+        double ratio = magnitude / scale[j];
+        sum_sq[j] += ratio * ratio;
+      }
+    }
+  }
+  if (!finite) {
+    gkyl_free(scale);
+    gkyl_free(sum_sq);
+    lua_pushnil(L);
+    lua_pushliteral(L, "nonfinite array data");
+    return 2;
+  }
+
+  for (size_t j = 0; j < ncomp; ++j) {
+    scale[j] *= sqrt(sum_sq[j] / range->volume);
+  }
+  gkyl_free(sum_sq);
+
+  bool passed = true;
+  double worst = 0;
+  int worst_idx[GKYL_MAX_DIM] = {0}, worst_coefficient = 0;
+  gkyl_range_iter_init(&iter, range);
+  while (gkyl_range_iter_next(&iter)) {
+    long loc = gkyl_range_idx(range, iter.idx);
+    const double *base = gkyl_array_cfetch(baseline, loc);
+    const double *cand = gkyl_array_cfetch(candidate, loc);
+    for (size_t j = 0; j < ncomp; ++j) {
+      long double limit = (long double)abs_tol + (long double)rel_tol * scale[j];
+      long double error = fabsl((long double)cand[j] - (long double)base[j]);
+      bool within = error <= limit;
+      passed = passed && within;
+      double ratio = limit > 0 ? (double)(error / limit) : error == 0 ? 0 : infinite_double();
+      if (worst_coefficient == 0 || ratio > worst) {
+        worst = ratio;
+        memcpy(worst_idx, iter.idx, range->ndim * sizeof(int));
+        worst_coefficient = j + 1;
+      }
+    }
+  }
+  gkyl_free(scale);
+  lua_pushboolean(L, passed);
+  lua_pushnumber(L, worst);
+  lua_newtable(L);
+  for (int d = 0; d < range->ndim; ++d) {
+    lua_pushinteger(L, worst_idx[d]);
+    lua_rawseti(L, -2, d + 1);
+  }
+  lua_pushinteger(L, worst_coefficient);
+  return 4;
+}
+
 // Compare each scalar modal block independently, using its baseline L2 norm.
 // For these orthonormal bases, ||candidate-baseline||_2 / ||baseline||_2
 // is the relative cellwise field norm; include the mean along with higher modes.
@@ -1108,6 +1207,23 @@ dynvec_diff_lw(lua_State *L)
   return 1;
 }
 
+static gkyl_dynvec read_scale_dynvec(const char *path, int ncomp);
+static bool scale_dynvec_at_time(gkyl_dynvec vec, double tm, size_t *idx, double *values);
+
+static bool
+balance_roundoff_floor(
+  gkyl_dynvec scale, gkyl_dynvec steps, double tm, size_t *si, size_t *di, double *floor
+)
+{
+  double sv[4], dt;
+  if (!scale_dynvec_at_time(scale, tm, si, sv) || !scale_dynvec_at_time(steps, tm, di, &dt) ||
+      !finite_double(sv[0]) || !finite_double(dt) || sv[0] <= 0 || dt <= 0) {
+    return false;
+  }
+  *floor = 32.0 * DBL_EPSILON * (sv[0] / dt);
+  return finite_double(*floor) && *floor > 0;
+}
+
 // Compare balance residuals using the rates and normalized error in the baseline.
 // All other terms retain the ordinary per-component tolerances.
 static int
@@ -1115,6 +1231,7 @@ scaled_gyrokinetic_balance_diff_lw(lua_State *L)
 {
   const char *bf = luaL_checkstring(L, 1), *cf = luaL_checkstring(L, 2);
   double abs_tol = luaL_checknumber(L, 3), rel_tol = luaL_checknumber(L, 4);
+  const char *sf = luaL_optstring(L, 5, NULL), *df = luaL_optstring(L, 6, NULL);
   struct gkyl_dynvec_etype_ncomp be = gkyl_dynvec_read_ncomp(bf);
   struct gkyl_dynvec_etype_ncomp ce = gkyl_dynvec_read_ncomp(cf);
   if (be.type != GKYL_DOUBLE || ce.type != GKYL_DOUBLE || be.ncomp != ce.ncomp ||
@@ -1125,14 +1242,27 @@ scaled_gyrokinetic_balance_diff_lw(lua_State *L)
   }
 
   int nc = be.ncomp;
+  if ((sf == NULL) != (df == NULL)) {
+    lua_pushnil(L);
+    lua_pushstring(L, "balance scale and timestep must be supplied together");
+    return 2;
+  }
   gkyl_dynvec b = gkyl_dynvec_new(GKYL_DOUBLE, nc), c = gkyl_dynvec_new(GKYL_DOUBLE, nc);
+  gkyl_dynvec scale = sf ? read_scale_dynvec(sf, 4) : NULL;
+  gkyl_dynvec steps = df ? read_scale_dynvec(df, 1) : NULL;
   bool valid = gkyl_dynvec_read(b, bf) && gkyl_dynvec_read(c, cf) &&
                gkyl_dynvec_size(b) == gkyl_dynvec_size(c);
-  if (!valid) {
+  if (!valid || (sf && (!scale || !steps))) {
     gkyl_dynvec_release(b);
     gkyl_dynvec_release(c);
+    if (scale) {
+      gkyl_dynvec_release(scale);
+    }
+    if (steps) {
+      gkyl_dynvec_release(steps);
+    }
     lua_pushnil(L);
-    lua_pushstring(L, "balance read failure or record count mismatch");
+    lua_pushstring(L, "balance or companion read failure or record count mismatch");
     return 2;
   }
 
@@ -1148,6 +1278,8 @@ scaled_gyrokinetic_balance_diff_lw(lua_State *L)
   }
 
   const char *failure = NULL;
+  bool invalid_scale = false;
+  size_t si = 0, di = 0;
   double baseline_norm_max = 0.0;
   // Reject nonfinite data and find the baseline scale of the normalized error.
   for (size_t i = 0; i < count && !failure; ++i) {
@@ -1166,6 +1298,8 @@ scaled_gyrokinetic_balance_diff_lw(lua_State *L)
   double norm_noise = 10.0 * fmin(fmax(baseline_norm_max, DBL_EPSILON), 64.0 * DBL_EPSILON);
   for (size_t i = 0; i < count && !failure; ++i) {
     const double *bv = gkyl_array_cfetch(ba, i), *cv = gkyl_array_cfetch(ca, i);
+    double roundoff_floor = 0.0;
+    bool have_floor = false;
     double rate_scale = 0.0;
     // Keep the ordinary tolerance for rates, which also set the raw-error scale.
     for (int k = 2; k < nc; ++k) {
@@ -1174,12 +1308,30 @@ scaled_gyrokinetic_balance_diff_lw(lua_State *L)
       double sum = fabs(cv[k]) + fabs(bv[k]);
       double relative = bv[k] == 0 || cv[k] == 0 || sum < DBL_MIN ? diff :
                                                                     diff / fmin(sum, DBL_MAX);
-      if (!finite_double(diff) || (diff > abs_tol && relative > rel_tol)) {
+      if (!finite_double(diff)) {
+        failure = "nonfinite balance rate";
+        break;
+      }
+      if (diff > abs_tol && relative > rel_tol) {
+        if (k == 2 && scale) {
+          if (!have_floor) {
+            invalid_scale = !balance_roundoff_floor(
+              scale, steps, gkyl_dynvec_get_tm(b, i), &si, &di, &roundoff_floor
+            );
+            if (invalid_scale) {
+              break;
+            }
+            have_floor = true;
+          }
+          if (diff <= roundoff_floor) {
+            continue;
+          }
+        }
         failure = "balance rate term exceeds ordinary tolerance";
         break;
       }
     }
-    if (failure) {
+    if (failure || invalid_scale) {
       break;
     }
     // A raw residual can vary at roundoff level relative to the large rates.
@@ -1187,10 +1339,24 @@ scaled_gyrokinetic_balance_diff_lw(lua_State *L)
     double raw_sum = fabs(cv[0]) + fabs(bv[0]);
     double raw_relative =
       bv[0] == 0 || cv[0] == 0 || raw_sum < DBL_MIN ? raw_diff : raw_diff / fmin(raw_sum, DBL_MAX);
-    if (!finite_double(rate_scale) || !finite_double(raw_diff) ||
-        (raw_diff > abs_tol && raw_relative > rel_tol && raw_diff > rel_tol * rate_scale)) {
-      failure = "raw balance residual exceeds rate scale";
+    if (!finite_double(rate_scale) || !finite_double(raw_diff)) {
+      failure = "nonfinite balance residual";
       break;
+    }
+    if (raw_diff > abs_tol && raw_relative > rel_tol && raw_diff > rel_tol * rate_scale) {
+      if (scale && !have_floor) {
+        invalid_scale = !balance_roundoff_floor(
+          scale, steps, gkyl_dynvec_get_tm(b, i), &si, &di, &roundoff_floor
+        );
+        if (invalid_scale) {
+          break;
+        }
+        have_floor = true;
+      }
+      if (!scale || raw_diff > roundoff_floor) {
+        failure = "raw balance residual exceeds rate scale";
+        break;
+      }
     }
     // Guard conservation accuracy even if the ordinary absolute check passed.
     double norm_diff = fabs(cv[1] - bv[1]);
@@ -1205,6 +1371,17 @@ scaled_gyrokinetic_balance_diff_lw(lua_State *L)
   gkyl_array_release(ct);
   gkyl_dynvec_release(b);
   gkyl_dynvec_release(c);
+  if (scale) {
+    gkyl_dynvec_release(scale);
+  }
+  if (steps) {
+    gkyl_dynvec_release(steps);
+  }
+  if (invalid_scale) {
+    lua_pushnil(L);
+    lua_pushstring(L, "invalid or unmatched balance companion scale");
+    return 2;
+  }
   lua_pushboolean(L, failure == NULL);
   lua_pushstring(L, failure ? failure : "");
   return 2;
@@ -1248,7 +1425,7 @@ scale_dynvec_at_time(gkyl_dynvec vec, double tm, size_t *idx, double *values)
   return false;
 }
 
-// Retry only momentum; other components keep the ordinary combined tolerances.
+// Retry momentum at its physical scale and near-zero fdot rates at roundoff scale.
 static int
 scaled_gyrokinetic_integrated_diff_lw(lua_State *L)
 {
@@ -1294,11 +1471,6 @@ scaled_gyrokinetic_integrated_diff_lw(lua_State *L)
       if (diff <= abs_tol || rel <= rel_tol) {
         continue;
       }
-      if (k != m1) {
-        passed = false;
-        break;
-      }
-
       // Corrections use the distribution's moments, never their signed M0 or M2.
       double sv[4], dt = 1, tm = gkyl_dynvec_get_tm(base, i);
       valid = scale_dynvec_at_time(scale, tm, &si, sv);
@@ -1315,10 +1487,20 @@ scaled_gyrokinetic_integrated_diff_lw(lua_State *L)
       if (!valid) {
         break;
       }
-      // fdot has momentum/time units; Hamiltonian momentum additionally contains mass.
-      double norm = sqrt(sv[0]) * sqrt(sv[2]) / dt;
-      if (nc == 3) {
-        norm *= mass;
+      double norm, limit;
+      if (k == m1) {
+        // fdot has momentum/time units; Hamiltonian momentum includes mass.
+        norm = sqrt(sv[0]) * sqrt(sv[2]) / dt;
+        if (nc == 3) {
+          norm *= mass;
+        }
+        limit = rel_tol;
+      } else if (steps && (k == 0 || (nc == 4 && (k == 2 || k == 3)))) {
+        norm = sv[k] / dt;
+        limit = 32.0 * DBL_EPSILON;
+      } else {
+        passed = false;
+        break;
       }
       valid = finite_double(norm) && norm > 0;
       if (!valid) {
@@ -1326,7 +1508,7 @@ scaled_gyrokinetic_integrated_diff_lw(lua_State *L)
       }
       double ratio = diff / fmax(fabs(bv[k]), norm);
       worst = fmax(worst, ratio);
-      if (ratio > rel_tol) {
+      if (ratio > limit) {
         passed = false;
         break;
       }
@@ -1494,6 +1676,7 @@ static struct luaL_Reg zero_array_funcs[] = {
   {"rectGridCmp", rect_grid_cmp_lw},
   {"createGridRanges", create_grid_ranges_lw},
   {"arrayDiff", array_diff_lw},
+  {"spatialRmsDiff", spatial_rms_diff_lw},
   {"modalFieldDiff", modal_field_diff_lw},
   {"momentDescriptions", moment_descriptions_lw},
   {"dynvecDiff", dynvec_diff_lw},

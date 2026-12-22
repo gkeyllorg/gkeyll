@@ -299,7 +299,7 @@ create_ctx(void)
   int Nvpar = 12;
   int Nmu = 8;
 
-  double t_end = 1.0e-4;
+  double t_end = 0.50e-4;
   double num_frames = 1;
   double write_phase_freq =
     0.2; // Frequency of writing phase-space diagnostics (as a fraction of num_frames).

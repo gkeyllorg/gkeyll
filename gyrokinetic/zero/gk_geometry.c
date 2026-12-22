@@ -17,6 +17,19 @@
 #include <float.h>
 #include <ctype.h>
 
+void
+gk_geometry_set_position_map_bmag(struct gkyl_gk_geometry_inp *inp, struct gk_geometry *geo_3d)
+{
+  // Gather on the simulation grid, including when it is a slice of the 3D geometry.
+  struct gk_geometry *geo = inp->grid.ndim < 3 ? gkyl_gk_geometry_deflate(geo_3d, inp) :
+                                                 gkyl_gk_geometry_acquire(geo_3d);
+  // The numerical inverse needs a field continuous across cell faces.
+  struct gkyl_array *bmag =
+    inp->position_map->id == GKYL_PMAP_CONSTANT_DB_NUMERIC ? geo->geo_corn.bmag : geo->geo_int.bmag;
+  gkyl_position_map_set_bmag(inp->position_map, inp->comm, bmag);
+  gkyl_gk_geometry_release(geo);
+}
+
 struct gk_geometry *
 gkyl_gk_geometry_new(
   struct gk_geometry *geo_host, struct gkyl_gk_geometry_inp *geometry_inp, bool use_gpu
@@ -931,6 +944,10 @@ gkyl_gk_geometry_deflate(const struct gk_geometry *up_3d, struct gkyl_gk_geometr
       );
       gkyl_deflate_geo_surf_advance_nodal(
         deflator_surf, &up_3d->nrange_surf[dir], &up->nrange_surf[count],
+        up_3d->geo_surf[dir].jacobgeo_signed_nodal, up->geo_surf[count].jacobgeo_signed_nodal, 1
+      );
+      gkyl_deflate_geo_surf_advance_nodal(
+        deflator_surf, &up_3d->nrange_surf[dir], &up->nrange_surf[count],
         up_3d->geo_surf[dir].B3_nodal, up->geo_surf[count].B3_nodal, 1
       );
       gkyl_deflate_geo_surf_advance_nodal(
@@ -1016,7 +1033,7 @@ gkyl_gk_geometry_write_efit(
     {.key = "bcentr", .elem_type = GKYL_MP_DOUBLE, .dval = efit->bcentr},
     {.key = "current", .elem_type = GKYL_MP_DOUBLE, .dval = efit->current},
     {.key = "rmaxis", .elem_type = GKYL_MP_DOUBLE, .dval = efit->rmaxis},
-    {.key = "rcentr", .elem_type = GKYL_MP_DOUBLE, .dval = efit->zmaxis},
+    {.key = "rcentr", .elem_type = GKYL_MP_DOUBLE, .dval = efit->rcentr},
     {.key = "rleft", .elem_type = GKYL_MP_DOUBLE, .dval = efit->rleft},
     {.key = "rdim", .elem_type = GKYL_MP_DOUBLE, .dval = efit->rdim},
     {.key = "zmaxis", .elem_type = GKYL_MP_DOUBLE, .dval = efit->zmaxis},

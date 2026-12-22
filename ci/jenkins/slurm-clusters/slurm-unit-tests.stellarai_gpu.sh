@@ -15,6 +15,8 @@ cd "$CI_UNIT_DIR"
 
 # Load the build environment explicitly in this batch shell.
 . machines/module_load.stellarai-gpu.sh
+. "$CI_TRUSTED_DIR/ci/jenkins/slurm-runtime-env.sh"
+ci_runtime_activate "${CI_UNIT_DIR%/gkeyll}"
 # Anaconda is needed to download ADAS during builds, but interferes with Open MPI.
 module unload anaconda3/2026.7
 # These tests stay on one node; allow shared-memory and CUDA-copy MPI transports.
