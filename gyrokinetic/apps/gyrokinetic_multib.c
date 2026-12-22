@@ -2890,10 +2890,12 @@ multib_diag_modal_collect(gkyl_gyrokinetic_multib_app *app, FILE *stream, bool *
       int nm = ratio->ncomp;
       const char *names[] = {"jacobtot_inv", "B3", "lenr", "cmag"};
       const struct gkyl_array *arrays[] = {surf->jacobtot_inv, surf->B3, surf->lenr, surf->cmag};
+      // All four scalar surface fields share this modal layout and cell storage.
+      struct gkyl_array *raw = gkyl_array_new(GKYL_DOUBLE, nm, ratio->size);
+      struct gkyl_array *product = gkyl_array_new(GKYL_DOUBLE, nm, ratio->size);
       for (int q = 0; q < 4; ++q) {
         struct gkyl_array *host = pointwise_host_copy(arrays[q]);
-        struct gkyl_array *raw = gkyl_array_new(GKYL_DOUBLE, nm, host->size);
-        struct gkyl_array *product = gkyl_array_new(GKYL_DOUBLE, nm, host->size);
+        assert(host->size == ratio->size);
         gkyl_array_clear(raw, 0);
         gkyl_array_clear(product, 0);
         for (int edge = 0; edge < 2; ++edge) {
@@ -2946,10 +2948,10 @@ multib_diag_modal_collect(gkyl_gyrokinetic_multib_app *app, FILE *stream, bool *
             );
           }
         }
-        gkyl_array_release(raw);
-        gkyl_array_release(product);
         gkyl_array_release(host);
       }
+      gkyl_array_release(raw);
+      gkyl_array_release(product);
       gkyl_array_release(ratio);
     }
   }

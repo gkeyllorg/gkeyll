@@ -2768,3 +2768,5 @@ Authorized baseline: `45bcfeb3b`. Implement and independently review the followi
 **Item 6:** skip unowned modal-report preparation implemented and reviewed. One/four-rank interface-report tests pass. Benefit is expected only where local partitions own no enabled physical face.
 
 **Item 7:** guard reduction batching implemented and reviewed. Spectator/split MPI tests pass with exact complete-history agreement against pre-batching controls.
+
+**Item 8:** modal-report buffer reuse implemented and reviewed. One/four-rank tests pass; 354/386 numerical output payloads match pre-change controls exactly.
