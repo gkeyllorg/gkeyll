@@ -6,7 +6,7 @@ root=Path('/scratch/gpfs/CSD/manaurer/gkeyll/code/gkeyll_gpu3/gkeyll')
 old,new=sys.argv[1:3]
 metadata=base/f'job-{os.environ.get("SLURM_JOB_ID","unknown")}-hardware.txt'
 with metadata.open('w') as log:
-    subprocess.run(['nvidia-smi','--query-gpu=name,driver_version,memory.total','--format=csv'],stdout=log,stderr=subprocess.STDOUT,check=True)
+    subprocess.run(['srun','-N1','-n1','nvidia-smi','--query-gpu=name,driver_version,memory.total','--format=csv'],stdout=log,stderr=subprocess.STDOUT,check=True)
 if new=='v05':
     env=os.environ.copy();env['LD_LIBRARY_PATH']=str(base/new)+':'+':'.join(str(root/'cuda-build'/s) for s in ['gyrokinetic','core','vlasov','moments'])+':'+env.get('LD_LIBRARY_PATH','')
     for n in [1,3]:
