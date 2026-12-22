@@ -620,9 +620,9 @@ gk_field_ohm_solve(struct gkyl_gyrokinetic_app *app, struct gk_field *field, str
   gkyl_fem_poisson_perp_set_rhs(field->fem_apardot_solver, field->currentDensdot);
   gkyl_fem_poisson_perp_solve(field->fem_apardot_solver, out);
 
-  field->invert_flr(app, field, field->apardot);
+  field->invert_flr(app, field, out);
 
-  field->remove_em_zonal_func(app, field, field->apardot);
+  field->remove_em_zonal_func(app, field, out);
 
   app->stat.field_apar_solve_tm += gkyl_time_diff_now_sec(wst);
 }
