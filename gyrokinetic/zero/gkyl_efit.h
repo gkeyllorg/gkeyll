@@ -91,7 +91,7 @@ struct gkyl_efit {
   struct gkyl_range fluxlocal_ext;
   struct gkyl_array *fpolflux;
   struct gkyl_array *fpolprimeflux;
-  struct gkyl_array *qflux;
+  struct gkyl_array *qflux; // Imported QPSI converted to COCOS 3; not field-derived.
 
   int num_xpts; // Number of X-points
   double *Rxpt; // R coordinates of X points

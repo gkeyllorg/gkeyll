@@ -1848,7 +1848,7 @@ gyrokinetic_app_write_qsafety(gkyl_gyrokinetic_app *app, const struct gkyl_array
     {
       .key = "Description",
       .elem_type = GKYL_MP_STRING,
-      .cval = "Signed safety factor on closed contours; full-connection winding on open contours.",
+      .cval = "Field-derived COCOS 3 q (closed); full-connection winding (open).",
     },
   };
   struct gkyl_msgpack_map_elem *profile_meta =
@@ -4902,7 +4902,7 @@ gkyl_gyrokinetic_app_read_geometry(
       struct gkyl_msgpack_map_elem elem_list_numeq[] = {
         {.key = "geqdsk_sign_convention", .elem_type = GKYL_MP_UNSIGNED_INT, .uval = 0},
       };
-      int elem_list_numeq_len = sizeof(elem_list) / sizeof(elem_list[0]);
+      int elem_list_numeq_len = sizeof(elem_list_numeq) / sizeof(elem_list_numeq[0]);
       gkyl_msgpack_to_map_elem_list(
         &(struct gkyl_msgpack_data){.meta = hdr.meta, .meta_sz = hdr.meta_size},
         elem_list_numeq_len, elem_list_numeq
@@ -4917,7 +4917,7 @@ gkyl_gyrokinetic_app_read_geometry(
       struct gkyl_msgpack_map_elem elem_list_numeq[] = {
         {.key = "half_domain", .elem_type = GKYL_MP_UNSIGNED_INT, .uval = 0},
       };
-      int elem_list_numeq_len = sizeof(elem_list) / sizeof(elem_list[0]);
+      int elem_list_numeq_len = sizeof(elem_list_numeq) / sizeof(elem_list_numeq[0]);
       gkyl_msgpack_to_map_elem_list(
         &(struct gkyl_msgpack_data){.meta = hdr.meta, .meta_sz = hdr.meta_size},
         elem_list_numeq_len, elem_list_numeq
@@ -4934,46 +4934,45 @@ gkyl_gyrokinetic_app_read_geometry(
       gkyl_msgpack_to_map_elem_list(
         &(struct gkyl_msgpack_data){.meta = hdr.meta, .meta_sz = hdr.meta_size}, 2, convention
       );
-      if (convention[0].uval != 0) {
-        struct gkyl_msgpack_map_elem theta_meta[] = {
-          {
-            .key = "equilibrium_cocos",
-            .elem_type = GKYL_MP_UNSIGNED_INT,
-            .uval = convention[0].uval,
-          },
-          {.key = "parallel_coordinate", .elem_type = GKYL_MP_STRING, .cval = convention[1].cval},
-        };
-        // Existing geometry owns its strings. Replace those values explicitly;
-        // only new keys may be appended by a metadata union.
-        int num_missing = 0;
-        for (int i = 0; i < (convention[1].cval ? 2 : 1); ++i) {
-          if (gkyl_msgpack_map_elem_has_key(
-                app->gk_geom->io_meta_basic_len, app->gk_geom->io_meta_basic, theta_meta[i].key
-              )) {
-            if (i == 0) {
-              gkyl_msgpack_map_elem_set_uint(
-                app->gk_geom->io_meta_basic_len, app->gk_geom->io_meta_basic, theta_meta[i].key,
-                theta_meta[i].uval
-              );
-            } else {
-              gkyl_msgpack_map_elem_set_string(
-                app->gk_geom->io_meta_basic_len, app->gk_geom->io_meta_basic, theta_meta[i].key,
-                theta_meta[i].cval
-              );
-            }
-          } else {
-            theta_meta[num_missing++] = theta_meta[i];
-          }
-        }
-        int lengths[] = {app->gk_geom->io_meta_basic_len, num_missing};
-        const struct gkyl_msgpack_map_elem *lists[] = {app->gk_geom->io_meta_basic, theta_meta};
-        int new_len;
-        struct gkyl_msgpack_map_elem *metadata =
-          gkyl_msgpack_map_elem_union(2, lengths, lists, &new_len);
-        gkyl_msgpack_map_elem_release(app->gk_geom->io_meta_basic_len, app->gk_geom->io_meta_basic);
-        app->gk_geom->io_meta_basic = metadata;
-        app->gk_geom->io_meta_basic_len = new_len;
+      // Stored metric and field arrays cannot be converted by changing their labels.
+      if (convention[0].uval != 3 || !convention[1].cval ||
+          strcmp(convention[1].cval, "field_aligned_theta") != 0) {
+        gkyl_exit("TOKAMAK geometry reload requires COCOS 3 and field-aligned theta metadata.");
       }
+      struct gkyl_msgpack_map_elem theta_meta[] = {
+        {.key = "equilibrium_cocos", .elem_type = GKYL_MP_UNSIGNED_INT, .uval = convention[0].uval},
+        {.key = "parallel_coordinate", .elem_type = GKYL_MP_STRING, .cval = convention[1].cval},
+      };
+      // Existing geometry owns its strings. Replace those values explicitly;
+      // only new keys may be appended by a metadata union.
+      int num_missing = 0;
+      for (int i = 0; i < 2; ++i) {
+        if (gkyl_msgpack_map_elem_has_key(
+              app->gk_geom->io_meta_basic_len, app->gk_geom->io_meta_basic, theta_meta[i].key
+            )) {
+          if (i == 0) {
+            gkyl_msgpack_map_elem_set_uint(
+              app->gk_geom->io_meta_basic_len, app->gk_geom->io_meta_basic, theta_meta[i].key,
+              theta_meta[i].uval
+            );
+          } else {
+            gkyl_msgpack_map_elem_set_string(
+              app->gk_geom->io_meta_basic_len, app->gk_geom->io_meta_basic, theta_meta[i].key,
+              theta_meta[i].cval
+            );
+          }
+        } else {
+          theta_meta[num_missing++] = theta_meta[i];
+        }
+      }
+      int lengths[] = {app->gk_geom->io_meta_basic_len, num_missing};
+      const struct gkyl_msgpack_map_elem *lists[] = {app->gk_geom->io_meta_basic, theta_meta};
+      int new_len;
+      struct gkyl_msgpack_map_elem *metadata =
+        gkyl_msgpack_map_elem_union(2, lengths, lists, &new_len);
+      gkyl_msgpack_map_elem_release(app->gk_geom->io_meta_basic_len, app->gk_geom->io_meta_basic);
+      app->gk_geom->io_meta_basic = metadata;
+      app->gk_geom->io_meta_basic_len = new_len;
       gkyl_free((void *)convention[1].cval);
     }
 

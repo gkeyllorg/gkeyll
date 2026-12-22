@@ -356,6 +356,95 @@ tok_check_map(struct gk_geometry *geometry, struct gkyl_gk_geometry_inp *inp)
 }
 
 /**
+ * Check the solver's characteristic coefficients against Cartesian field derivatives.
+ * The model uses B, rather than B-star-parallel, in the phase-space denominator.
+ *
+ * @param ctx Analytic equilibrium with independently selected poloidal/toroidal signs.
+ * @param geo Discrete geometry on the same physical equilibrium.
+ */
+static void
+tok_check_characteristics(const struct tok_field_ctx *ctx, const struct gk_geometry *geo)
+{
+  const struct gk_geom_int *g = &geo->geo_int;
+  struct gkyl_range_iter iter;
+  double max_transport_error = 0, max_mirror_error = 0;
+  int samples = 0;
+  gkyl_range_iter_init(&iter, &geo->nrange_int);
+  while (gkyl_range_iter_next(&iter)) {
+    long loc = gkyl_range_idx(&geo->nrange_int, iter.idx);
+    const double *rzphi = gkyl_array_cfetch(g->mc2p_nodal, loc);
+    double xyz[] = {rzphi[0] * cos(rzphi[2]), rzphi[0] * sin(rzphi[2]), rzphi[1]};
+    double bhat[3], gradB[3], db[3][3], flux;
+    double B = tok_reference_bhat(ctx, xyz, NULL, bhat, &flux);
+    if (fabs(flux - 0.125) < 1e-5) {
+      continue; // F' jumps at this synthetic LCFS.
+    }
+
+    // Differentiate the independent Cartesian equilibrium, not the stored metrics.
+    const double step = 1e-5;
+    for (int d = 0; d < 3; ++d) {
+      double plus[3], minus[3], bp[3], bm[3];
+      memcpy(plus, xyz, sizeof xyz);
+      memcpy(minus, xyz, sizeof xyz);
+      plus[d] += step;
+      minus[d] -= step;
+      double Bp = tok_reference_bhat(ctx, plus, NULL, bp, NULL);
+      double Bm = tok_reference_bhat(ctx, minus, NULL, bm, NULL);
+      gradB[d] = (Bp - Bm) / (2 * step);
+      for (int k = 0; k < 3; ++k) {
+        db[d][k] = (bp[k] - bm[k]) / (2 * step);
+      }
+    }
+    double curl[] = {db[1][2] - db[2][1], db[2][0] - db[0][2], db[0][1] - db[1][0]};
+    const double *tangent = gkyl_array_cfetch(g->dxdz_nodal, loc);
+    const double *curl_over_B = gkyl_array_cfetch(g->dualcurlbhatoverB_nodal, loc);
+    const double *b_over_JB = gkyl_array_cfetch(g->bioverJB_nodal, loc);
+    const double *b3 = gkyl_array_cfetch(g->B3overB_nodal, loc);
+    const double *jacobian = gkyl_array_cfetch(g->jacobgeo_nodal, loc);
+    TEST_CHECK(jacobian[0] > 0 && b3[0] > 0);
+
+    // For H=v_parallel^2/2+mu B, transform the solver coefficients back to Cartesian space.
+    const double mu = 0.2;
+    double dH[3] = {0};
+    for (int d = 0; d < 3; ++d) {
+      for (int k = 0; k < 3; ++k) {
+        dH[d] += mu * tangent[3 * d + k] * gradB[k];
+      }
+    }
+    for (int velocity_sign = -1; velocity_sign <= 1; velocity_sign += 2) {
+      for (int charge = -1; charge <= 1; charge += 2) {
+        double vpar = velocity_sign * 0.3, actual[3] = {0}, mirror = 0;
+        double reference_mirror = 0;
+        for (int d = 0; d < 3; ++d) {
+          int j = (d + 1) % 3, k = (d + 2) % 3;
+          double coefficient = (d == 2 ? vpar * b3[0] : 0) + vpar * vpar * curl_over_B[d] / charge +
+                               (b_over_JB[j] * dH[k] - b_over_JB[k] * dH[j]) / charge;
+          for (int component = 0; component < 3; ++component) {
+            actual[component] += tangent[3 * d + component] * coefficient;
+          }
+          mirror -= ((d == 2 ? b3[0] : 0) + vpar * curl_over_B[d] / charge) * dH[d];
+          reference_mirror -= mu * (bhat[d] + vpar * curl[d] / (charge * B)) * gradB[d];
+        }
+        for (int d = 0; d < 3; ++d) {
+          int j = (d + 1) % 3, k = (d + 2) % 3;
+          double reference = vpar * bhat[d] + vpar * vpar * curl[d] / (charge * B) +
+                             mu * (bhat[j] * gradB[k] - bhat[k] * gradB[j]) / (charge * B);
+          max_transport_error = fmax(max_transport_error, fabs(actual[d] - reference));
+        }
+        max_mirror_error = fmax(max_mirror_error, fabs(mirror - reference_mirror));
+      }
+    }
+    ++samples;
+  }
+  TEST_CHECK(samples > 0);
+  TEST_CHECK(max_transport_error < 4e-3 && max_mirror_error < 4e-3);
+  TEST_MSG(
+    "psi sign %.0f, toroidal sign %.0f, transport %.9g, mirror %.9g", ctx->psi_sign, ctx->tor_sign,
+    max_transport_error, max_mirror_error
+  );
+}
+
+/**
  * Check both field signs and flux orientations at interior and face nodes, in core and SOL.
  *
  * @param cubic Whether to use the cubic EQDSK reconstruction.
@@ -413,6 +502,7 @@ tok_check_curl(bool cubic, int rz_order)
         struct gk_geometry *geo = gkyl_gk_geometry_tok_new(&inp);
         if (rz_order == 2) {
           tok_check_q(&ctx, geo);
+          tok_check_characteristics(&ctx, geo);
         }
         double errors[4] = {0};
         tok_check_field(
