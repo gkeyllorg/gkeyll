@@ -783,22 +783,25 @@ xpt_optimize_check_local_block(
  * @param pair Borrowed X-point cut pair.
  * @param efit Borrowed rank-local equilibrium pointers.
  * @param candidate Candidate measurements updated by this operation.
+ * @param side Operation-owned reusable exchange buffers, allocated lazily.
  */
 static void
 xpt_optimize_measure_pair(
   gkyl_gyrokinetic_multib_app *app, struct gkyl_gyrokinetic_app **trial_apps,
   const struct xpt_optimize_pair *pair, struct gkyl_efit **efit,
-  struct xpt_optimize_candidate *candidate
+  struct xpt_optimize_candidate *candidate, struct gkyl_array **side
 )
 {
   enum { NUM_QUAD = 2 };
   int cdim = gkyl_gk_block_geom_ndim(app->gk_block_geom), theta = cdim - 1;
   int nodes_per_face = 1 << theta;
   int packed_ncomp = 2 * nodes_per_face * POINTWISE_NUM_FIELDS;
-  struct gkyl_array *side[app->num_local_blocks];
   for (int b = 0; b < app->num_local_blocks; ++b) {
     struct gkyl_gyrokinetic_app *sbapp = trial_apps[b];
-    side[b] = mkarr(false, packed_ncomp, sbapp->local_ext.volume);
+    if (!side[b]) {
+      side[b] = mkarr(false, packed_ncomp, sbapp->local_ext.volume);
+    }
+    assert(side[b]->ncomp == packed_ncomp && side[b]->size == sbapp->local_ext.volume);
     gkyl_array_clear(side[b], 0.0);
     int bid = app->local_blocks[b];
     if ((bid != pair->bid[0] && bid != pair->bid[1]) || !efit[b]) {
@@ -895,10 +898,6 @@ xpt_optimize_measure_pair(
   gkyl_comm_allreduce_host(app->comm, GKYL_DOUBLE, GKYL_SUM, 4, local_sum, global_sum);
   gkyl_comm_allreduce_host(app->comm, GKYL_INT_64, GKYL_SUM, 1, &local_count, &global_count);
   gkyl_comm_allreduce_host(app->comm, GKYL_INT_64, GKYL_MAX, 1, &local_invalid, &global_invalid);
-  for (int b = 0; b < app->num_local_blocks; ++b) {
-    gkyl_array_release(side[b]);
-  }
-
   const struct gkyl_gk_block_geom_info *owner_bgi =
     gkyl_gk_block_geom_get_block(app->gk_block_geom, pair->bid[0]);
   candidate->expected_sample_count = nodes_per_face;
@@ -984,13 +983,15 @@ xpt_optimize_trial_input(
  * @param refinement_round Zero for coarse samples or a positive refinement round.
  * @param efit Borrowed rank-local equilibrium pointers.
  * @param prepared Optional output retaining valid prepared apps; NULL releases every trial.
+ * @param side Borrowed operation-owned exchange buffers.
  * @return Candidate result; failed construction is represented by rejection flags.
  */
 static struct xpt_optimize_candidate
 xpt_optimize_evaluate_candidate(
   const struct gkyl_gyrokinetic_multib *mbinp, gkyl_gyrokinetic_multib_app *app,
   const struct xpt_optimize_pair *pair, double coefficient, int candidate_index,
-  int refinement_round, struct gkyl_efit **efit, struct gkyl_gyrokinetic_app ***prepared
+  int refinement_round, struct gkyl_efit **efit, struct gkyl_gyrokinetic_app ***prepared,
+  struct gkyl_array **side
 )
 {
   struct xpt_optimize_candidate result = {
@@ -1131,7 +1132,7 @@ xpt_optimize_evaluate_candidate(
   } else if (global_flags[4]) {
     result.reject_reason = XPT_OPT_JACOBIAN_GUARD_FAILED;
   } else {
-    xpt_optimize_measure_pair(app, trial_apps, pair, efit, &result);
+    xpt_optimize_measure_pair(app, trial_apps, pair, efit, &result, side);
   }
 
   result.valid = result.reject_reason == XPT_OPT_ACCEPTED && result.pointwise_constraints_valid &&
@@ -1273,6 +1274,7 @@ struct xpt_optimize_search_ctx {
   const struct xpt_optimize_pair *pair; // Compatible interface declaration.
   struct gkyl_efit **efit; // Rank-local equilibrium pointers.
   struct xpt_optimize_search *search; // Full candidate history to populate.
+  struct gkyl_array **side; // Borrowed operation-owned face exchange buffers, including spectators.
 };
 
 /**
@@ -1291,7 +1293,7 @@ xpt_optimize_evaluate_sample(double coefficient, int index, int round, void *ctx
   struct xpt_optimize_search_ctx *c = ctx;
   struct xpt_optimize_candidate *candidate = &c->search->candidates[index];
   *candidate = xpt_optimize_evaluate_candidate(
-    c->input, c->app, c->pair, coefficient, index, round, c->efit, NULL
+    c->input, c->app, c->pair, coefficient, index, round, c->efit, NULL, c->side
   );
   *objective = candidate->objective;
   return candidate->valid;
@@ -1304,16 +1306,17 @@ xpt_optimize_evaluate_sample(double coefficient, int index, int round, void *ctx
  * @param app Live baseline application.
  * @param pair Compatible pair declaration.
  * @param efit Rank-local equilibrium pointers.
+ * @param side Borrowed operation-owned exchange buffers.
  * @return Full trial history and recommendation.
  */
 static struct xpt_optimize_search
 xpt_optimize_run_search(
   const struct gkyl_gyrokinetic_multib *mbinp, struct gkyl_gyrokinetic_multib_app *app,
-  const struct xpt_optimize_pair *pair, struct gkyl_efit **efit
+  const struct xpt_optimize_pair *pair, struct gkyl_efit **efit, struct gkyl_array **side
 )
 {
   struct xpt_optimize_search search = {.zero_objective = gkyl_get_dnan()};
-  struct xpt_optimize_search_ctx ctx = {mbinp, app, pair, efit, &search};
+  struct xpt_optimize_search_ctx ctx = {mbinp, app, pair, efit, &search, side};
   struct gkyl_xpt_optimize_search policy =
     gkyl_gyrokinetic_xptcut_search(pair->bound, xpt_optimize_evaluate_sample, &ctx);
   search.count = policy.count;
@@ -1434,19 +1437,20 @@ xpt_apply_status_name(enum xpt_apply_status status)
  * @param selected Selected search result to reproduce.
  * @param zero_objective Valid zero-displacement reference objective.
  * @param efit Borrowed rank-local equilibria for independent interface remeasurement.
+ * @param side Borrowed operation-owned exchange buffers.
  * @return Applied or revalidation-failed status; failure leaves live state unchanged.
  */
 static enum xpt_apply_status
 xpt_optimize_apply_selection(
   const struct gkyl_gyrokinetic_multib *mbinp, gkyl_gyrokinetic_multib_app *app,
   const struct xpt_optimize_pair *pair, const struct xpt_optimize_candidate *selected,
-  double zero_objective, struct gkyl_efit **efit
+  double zero_objective, struct gkyl_efit **efit, struct gkyl_array **side
 )
 {
   struct gkyl_gyrokinetic_app **prepared = NULL;
   struct xpt_optimize_candidate measured = xpt_optimize_evaluate_candidate(
     mbinp, app, pair, selected->coefficient, selected->candidate_index, selected->refinement_round,
-    efit, &prepared
+    efit, &prepared, side
   );
 
   // Compare each measured term, not just a potentially compensating total.
@@ -1647,6 +1651,10 @@ xpt_optimize_host_run(
     gkyl_exit("X-point cut optimization could not construct an equilibrium.");
   }
 
+  // Lazily allocate each rank-local buffer on the first valid measurement. Reuse
+  // across candidates and final validation; spectator blocks still exchange zeros.
+  struct gkyl_array **side = gkyl_calloc(mbapp->num_local_blocks + 1, sizeof(*side));
+
   bool diagnostics = gyrokinetic_multib_diag_any(mbapp), first_pair = true;
   cstr file_name = cstr_from_fmt("%s-geometry_xptcut_optimization.json", mbapp->name);
   FILE *fp = diagnostics ? gk_geometry_diag_open(mbapp->comm, file_name.str, rank == 0) : NULL;
@@ -1666,7 +1674,7 @@ xpt_optimize_host_run(
 
     bool report_pair =
       fp && (bgi0->geometry.write_diagnostics || (bgi1 && bgi1->geometry.write_diagnostics));
-    struct xpt_optimize_search search = xpt_optimize_run_search(mbinp, mbapp, pair, efit);
+    struct xpt_optimize_search search = xpt_optimize_run_search(mbinp, mbapp, pair, efit, side);
 
     bool has_recommendation = search.recommended_index >= 0;
     const struct xpt_optimize_candidate *best =
@@ -1687,7 +1695,7 @@ xpt_optimize_host_run(
       apply_status = XPT_APPLY_NOT_USEFUL;
     } else {
       apply_status =
-        xpt_optimize_apply_selection(mbinp, mbapp, pair, best, search.zero_objective, efit);
+        xpt_optimize_apply_selection(mbinp, mbapp, pair, best, search.zero_objective, efit, side);
       applied = apply_status == XPT_APPLY_APPLIED;
     }
 
@@ -1730,7 +1738,11 @@ xpt_optimize_host_run(
     if (efit[b]) {
       gkyl_efit_release(efit[b]);
     }
+    if (side[b]) {
+      gkyl_array_release(side[b]);
+    }
   }
+  gkyl_free(side);
 }
 
 bool

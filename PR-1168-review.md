@@ -2760,3 +2760,5 @@ Authorized baseline: `45bcfeb3b`. Implement and independently review the followi
 **Item 2:** bounded per-preflight EFIT/catalogue reuse implemented and independently reviewed. Unit, preflight, wall-adjustment cases and native leak checks pass; the wall restriction fixture required a missing mock reduction callback already required by baseline. GPU measurements pending.
 
 **Item 3:** pass-owned last closed-core q integral reuse implemented and independently reviewed. Full tokamak unit suite passes, including new flux/branch invalidation and exact-separatrix checks. GPU measurements pending.
+
+**Item 4:** operation-owned optimizer exchange buffers implemented and reviewed. Three-rank spectator and four-rank split-3x useful-selection tests pass. Retention can raise peak RSS; measure rather than assume memory savings.
