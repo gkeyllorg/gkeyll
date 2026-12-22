@@ -1083,37 +1083,27 @@ xpt_optimize_evaluate_candidate(
       fmax(local_max_anchor_position_difference, guard.max_anchor_position_difference);
   }
 
-  int64_t local_flags[5] = {
-    local_mapping_failed, local_zero_failed, local_fixed_failed, local_ordering_failed,
-    local_jacobian_failed
+  // Batch values with identical reduction type/operator; every rank keeps the same order.
+  int64_t local_flags[6] = {local_mapping_failed,  local_zero_failed,     local_fixed_failed,
+                            local_ordering_failed, local_jacobian_failed, local_failure_reason};
+  int64_t global_flags[6] = {0};
+  double local_max[4] = {
+    local_max_displacement, local_max_jacobian_ratio, local_max_fixed_position_difference,
+    local_max_anchor_position_difference
   };
-  int64_t global_flags[5] = {0};
-  int64_t global_failure_reason = 0;
-  gkyl_comm_allreduce_host(app->comm, GKYL_INT_64, GKYL_MAX, 5, local_flags, global_flags);
-  gkyl_comm_allreduce_host(
-    app->comm, GKYL_INT_64, GKYL_MAX, 1, &local_failure_reason, &global_failure_reason
-  );
-  gkyl_comm_allreduce_host(
-    app->comm, GKYL_DOUBLE, GKYL_MAX, 1, &local_max_displacement, &result.max_realized_displacement
-  );
-  gkyl_comm_allreduce_host(
-    app->comm, GKYL_DOUBLE, GKYL_MIN, 1, &local_min_margin, &result.min_cell_jacobian_margin
-  );
-  gkyl_comm_allreduce_host(
-    app->comm, GKYL_DOUBLE, GKYL_MIN, 1, &local_min_jacobian_ratio, &result.min_jacobian_ratio
-  );
-  gkyl_comm_allreduce_host(
-    app->comm, GKYL_DOUBLE, GKYL_MAX, 1, &local_max_jacobian_ratio, &result.max_jacobian_ratio
-  );
-  gkyl_comm_allreduce_host(
-    app->comm, GKYL_DOUBLE, GKYL_MAX, 1, &local_max_fixed_position_difference,
-    &result.max_fixed_position_difference
-  );
-  gkyl_comm_allreduce_host(
-    app->comm, GKYL_DOUBLE, GKYL_MAX, 1, &local_max_anchor_position_difference,
-    &result.max_anchor_position_difference
-  );
-  result.trial_failure_reason = global_failure_reason;
+  double global_max[4] = {0};
+  double local_min[2] = {local_min_margin, local_min_jacobian_ratio};
+  double global_min[2] = {0};
+  gkyl_comm_allreduce_host(app->comm, GKYL_INT_64, GKYL_MAX, 6, local_flags, global_flags);
+  gkyl_comm_allreduce_host(app->comm, GKYL_DOUBLE, GKYL_MAX, 4, local_max, global_max);
+  gkyl_comm_allreduce_host(app->comm, GKYL_DOUBLE, GKYL_MIN, 2, local_min, global_min);
+  result.trial_failure_reason = global_flags[5];
+  result.max_realized_displacement = global_max[0];
+  result.max_jacobian_ratio = global_max[1];
+  result.max_fixed_position_difference = global_max[2];
+  result.max_anchor_position_difference = global_max[3];
+  result.min_cell_jacobian_margin = global_min[0];
+  result.min_jacobian_ratio = global_min[1];
   result.zero_map_equivalent = !global_flags[1];
   result.fixed_interfaces_valid = !global_flags[2];
   result.radial_ordering_valid = !global_flags[3];
