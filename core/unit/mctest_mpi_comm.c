@@ -1701,7 +1701,32 @@ mpi_write_status_ho(void)
   gkyl_rect_decomp_release(decomp);
 }
 
+#include "comm_host_test.h"
+
+/**
+ * Exercise the host companion using the configured communicator backend.
+ */
+static void
+test_mpi_comm_host_companion_ho(void)
+{
+  int size = 1;
+  MPI_Comm_size(MPI_COMM_WORLD, &size);
+  struct gkyl_range global;
+  gkyl_range_init(&global, 1, (int[]){1}, (int[]){2 * size});
+  struct gkyl_rect_decomp *decomp = gkyl_rect_decomp_new_from_cuts(1, &size, &global);
+  MPI_Comm owned;
+  MPI_Comm_dup(MPI_COMM_WORLD, &owned);
+  struct gkyl_comm *comm = gkyl_mpi_comm_new(&(struct gkyl_mpi_comm_inp){
+    .mpi_comm = owned,
+    .decomp = decomp,
+    .take_ownership = true,
+  });
+  test_comm_host_companion(comm, decomp);
+  gkyl_rect_decomp_release(decomp);
+}
+
 TEST_LIST = {
+  {"test_mpi_comm_host_companion_ho", test_mpi_comm_host_companion_ho},
   {"mpi_write_status_ho", mpi_write_status_ho},
   {"mpi_0_ho", mpi_0_ho},
   {"mpi_1_ho", mpi_1_ho},

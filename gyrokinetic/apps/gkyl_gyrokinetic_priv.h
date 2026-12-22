@@ -5652,3 +5652,18 @@ void gyrokinetic_post_positivity_quasineut(gkyl_gyrokinetic_app *app, struct gky
  * @param app Gyrokinetic app object.
  */
 void gyrokinetic_post_positivity_quasineut_release(gkyl_gyrokinetic_app *app);
+
+/**
+ * Initialize an app using an optional already-validated host geometry and position map.
+ *
+ * @param gk Input for the target backend.
+ * @param is_multib Whether this is a multiblock child.
+ * @param write_geometry Whether to publish files.
+ * @param trial Optional recoverable construction context.
+ * @param prepared Borrowed CPU geometry-only app, or NULL to construct normally.
+ * @return Initialized app, or NULL on recoverable refusal.
+ */
+struct gkyl_gyrokinetic_app *gyrokinetic_app_new_geom_prepared(
+  struct gkyl_gk *gk, bool is_multib, bool write_geometry, struct tok_wall_trial *trial,
+  const struct gkyl_gyrokinetic_app *prepared
+);

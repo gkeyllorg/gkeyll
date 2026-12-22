@@ -842,6 +842,7 @@ mpi_comm_new(const struct gkyl_mpi_comm_inp *inp, const struct extra_mpi_comm_in
   mpi->priv_comm.gkyl_array_allgather = array_allgather;
   mpi->priv_comm.gkyl_array_allgather_host = array_allgather;
 
+  mpi->priv_comm.acquire_host = gkyl_comm_acquire;
   mpi->priv_comm.get_rank = get_rank;
   mpi->priv_comm.get_size = get_size;
   mpi->priv_comm.barrier = barrier;
@@ -861,7 +862,7 @@ mpi_comm_new(const struct gkyl_mpi_comm_inp *inp, const struct extra_mpi_comm_in
 struct gkyl_comm *
 gkyl_mpi_comm_new(const struct gkyl_mpi_comm_inp *inp)
 {
-  return mpi_comm_new(inp, &(struct extra_mpi_comm_inp){.is_comm_allocated = false});
+  return mpi_comm_new(inp, &(struct extra_mpi_comm_inp){.is_comm_allocated = inp->take_ownership});
 }
 
 #endif

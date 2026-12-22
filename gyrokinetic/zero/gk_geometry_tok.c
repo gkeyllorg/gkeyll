@@ -875,10 +875,26 @@ tok_geometry_new_trial(struct gkyl_gk_geometry_inp *geometry_inp, struct tok_wal
     struct gkyl_gk_geometry_inp uniform_inp = *geometry_inp;
     uniform_inp.tok_grid_info.check_opoints =
       false; // This auxiliary grid is not the requested mapped domain.
-    uniform_inp.tok_grid_info.relaxed_xptcut_optimizer_trial = false;
-    uniform_inp.tok_grid_info.relaxed_xptcut_trial_status = 0;
+    // The auxiliary magnetic-field map defines the common position mapping;
+    // it must not depend on the candidate's X-point cut displacement.
+    uniform_inp.tok_grid_info.relaxed_xptcut_delta_s_coeff = 0.0;
+    uniform_inp.tok_grid_info.relaxed_xptcut_sweep = false;
+    bool optimizer_trial = tok_xpt_trial_active(&geometry_inp->tok_grid_info);
+    struct gkyl_tok_geo_xptcut_trial_status auxiliary_status;
+    if (optimizer_trial) {
+      auxiliary_status = *geometry_inp->tok_grid_info.relaxed_xptcut_trial_status;
+      uniform_inp.tok_grid_info.relaxed_xptcut_trial_status = &auxiliary_status;
+    }
     gk_geom_3d = gk_geometry_tok_init(&uniform_inp, true, trial);
     if (!gk_geom_3d) {
+      if (optimizer_trial) {
+        tok_xpt_trial_reject(
+          geometry_inp->tok_grid_info.relaxed_xptcut_trial_status,
+          auxiliary_status.first_failure_reason == GKYL_XPTCUT_TRIAL_OK ?
+            GKYL_XPTCUT_TRIAL_INVALID_PARAMETER :
+            auxiliary_status.first_failure_reason
+        );
+      }
       return NULL;
     }
     gk_geometry_set_position_map_bmag(&uniform_inp, gk_geom_3d);

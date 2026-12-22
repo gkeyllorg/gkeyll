@@ -464,8 +464,9 @@ gyrokinetic_app_release_geom_setup(gkyl_gyrokinetic_app *app)
 }
 
 gkyl_gyrokinetic_app *
-gyrokinetic_app_new_geom(
-  struct gkyl_gk *gk, bool is_multib, bool write_geometry, struct tok_wall_trial *trial
+gyrokinetic_app_new_geom_prepared(
+  struct gkyl_gk *gk, bool is_multib, bool write_geometry, struct tok_wall_trial *trial,
+  const struct gkyl_gyrokinetic_app *prepared
 )
 {
   if (!is_multib) {
@@ -674,10 +675,11 @@ gyrokinetic_app_new_geom(
   gkyl_comm_get_size(app->comm, &comm_sz);
 
   // Configuration space geometry initialization
-  app->position_map = gkyl_position_map_new(
-    gk->geometry.position_map_info, app->grid, app->local, app->local_ext, app->global,
-    app->global_ext, app->basis
-  );
+  app->position_map = prepared ? gkyl_position_map_acquire(prepared->position_map) :
+                                 gkyl_position_map_new(
+                                   gk->geometry.position_map_info, app->grid, app->local,
+                                   app->local_ext, app->global, app->global_ext, app->basis
+                                 );
 
   // Twist-shift BCs (3x only) are used in the core of a geometry with an LCFS, or
   // as a species BC.
@@ -799,49 +801,56 @@ gyrokinetic_app_new_geom(
     }
   }
 
-  struct gk_geometry *gk_geom_3d;
-  switch (geometry_inp.geometry_id) {
-    case GKYL_GEOMETRY_MILLER:
-      // geometry_id should've been set to tokamak by gyrokinetic_prepare_miller.
-      assert(false);
-      abort();
-    case GKYL_GEOMETRY_FROMFILE:
-      gk_geom_3d = gkyl_gk_geometry_new(NULL, &geometry_inp, false);
-      break;
-    case GKYL_GEOMETRY_TOKAMAK:
-      gk_geom_3d = tok_geometry_new_trial(&geometry_inp, trial);
-      break;
-    case GKYL_GEOMETRY_MIRROR:
-      gk_geom_3d = gkyl_gk_geometry_mirror_new(&geometry_inp);
-      break;
-    case GKYL_GEOMETRY_MAPC2P:
-    case GKYL_GEOMETRY_NONE:
-      gk_geom_3d = gkyl_gk_geometry_mapc2p_new(&geometry_inp);
-      break;
-  }
+  if (prepared) {
+    // Reuse the validated host map; device objects are populated below by the
+    // same copy routines used for ordinary initialization.
+    assert(!prepared->use_gpu);
+    app->gk_geom = gkyl_gk_geometry_acquire(prepared->gk_geom);
+  } else {
+    struct gk_geometry *gk_geom_3d;
+    switch (geometry_inp.geometry_id) {
+      case GKYL_GEOMETRY_MILLER:
+        // geometry_id should've been set to tokamak by gyrokinetic_prepare_miller.
+        assert(false);
+        abort();
+      case GKYL_GEOMETRY_FROMFILE:
+        gk_geom_3d = gkyl_gk_geometry_new(NULL, &geometry_inp, false);
+        break;
+      case GKYL_GEOMETRY_TOKAMAK:
+        gk_geom_3d = tok_geometry_new_trial(&geometry_inp, trial);
+        break;
+      case GKYL_GEOMETRY_MIRROR:
+        gk_geom_3d = gkyl_gk_geometry_mirror_new(&geometry_inp);
+        break;
+      case GKYL_GEOMETRY_MAPC2P:
+      case GKYL_GEOMETRY_NONE:
+        gk_geom_3d = gkyl_gk_geometry_mapc2p_new(&geometry_inp);
+        break;
+    }
 
-  if (!gk_geom_3d) {
-    gyrokinetic_app_release_geom_setup(app);
-    return NULL;
-  }
+    if (!gk_geom_3d) {
+      gyrokinetic_app_release_geom_setup(app);
+      return NULL;
+    }
 
-  if (geometry_inp.geometry_id != GKYL_GEOMETRY_FROMFILE) {
-    // Deflate geometry if necessary.
-    if (app->cdim < 3) {
-      app->gk_geom = gk_geometry_deflate_trial(gk_geom_3d, &geometry_inp, trial);
+    if (geometry_inp.geometry_id != GKYL_GEOMETRY_FROMFILE) {
+      // Deflate geometry if necessary.
+      if (app->cdim < 3) {
+        app->gk_geom = gk_geometry_deflate_trial(gk_geom_3d, &geometry_inp, trial);
+      } else {
+        app->gk_geom = gkyl_gk_geometry_acquire(gk_geom_3d);
+      }
     } else {
       app->gk_geom = gkyl_gk_geometry_acquire(gk_geom_3d);
+      gkyl_gyrokinetic_app_read_geometry(app, &geometry_inp);
+      gkyl_gk_geometry_populate_nodal(app->gk_geom);
     }
-  } else {
-    app->gk_geom = gkyl_gk_geometry_acquire(gk_geom_3d);
-    gkyl_gyrokinetic_app_read_geometry(app, &geometry_inp);
-    gkyl_gk_geometry_populate_nodal(app->gk_geom);
-  }
 
-  gkyl_gk_geometry_release(gk_geom_3d); // Release temporary 3d geometry.
-  if (!app->gk_geom) {
-    gyrokinetic_app_release_geom_setup(app);
-    return NULL;
+    gkyl_gk_geometry_release(gk_geom_3d); // Release temporary 3d geometry.
+    if (!app->gk_geom) {
+      gyrokinetic_app_release_geom_setup(app);
+      return NULL;
+    }
   }
 
   // Twist-shift BCs get their shift either from the user or from mapc2p/tokamak geometry.
@@ -883,7 +892,8 @@ gyrokinetic_app_new_geom(
   gkyl_gk_dg_geom_populate_surf(app->dg_geom, app->gk_dg_geom, app->gk_geom);
 
   // Retain the host geometry before a possible device replacement.
-  app->gk_geom_ho = gk->geometry.set_gk_geometry ? gkyl_gk_geometry_acquire(app->gk_geom) : NULL;
+  app->gk_geom_ho =
+    (gk->geometry.set_gk_geometry || prepared) ? gkyl_gk_geometry_acquire(app->gk_geom) : NULL;
 
   // If we are on the gpu, copy from host.
   if (app->use_gpu) {
@@ -1154,6 +1164,14 @@ gyrokinetic_app_new_geom(
   }
 
   return app;
+}
+
+gkyl_gyrokinetic_app *
+gyrokinetic_app_new_geom(
+  struct gkyl_gk *gk, bool is_multib, bool write_geometry, struct tok_wall_trial *trial
+)
+{
+  return gyrokinetic_app_new_geom_prepared(gk, is_multib, write_geometry, trial, NULL);
 }
 
 gkyl_gyrokinetic_app *

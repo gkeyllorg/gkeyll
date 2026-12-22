@@ -242,3 +242,31 @@ struct gkyl_gyrokinetic_app *gyrokinetic_multib_app_new_geom_from_block(
   const struct gkyl_gyrokinetic_multib_app *mbapp, const struct gkyl_gk_block_geom_info *bgi,
   bool write_geometry, struct tok_wall_trial *trial
 );
+
+/**
+ * Build an unpublished CPU geometry app using the block's host communicator.
+ *
+ * @param mbinp Borrowed requested simulation input (including target backend).
+ * @param bid Global block ID.
+ * @param mbapp Borrowed parent decomposition and topology.
+ * @param bgi Geometry declaration, possibly a disposable trial.
+ * @return Owned host app or NULL on recoverable refusal.
+ */
+struct gkyl_gyrokinetic_app *gyrokinetic_multib_app_new_geom_host(
+  const struct gkyl_gyrokinetic_multib *mbinp, int bid,
+  const struct gkyl_gyrokinetic_multib_app *mbapp, const struct gkyl_gk_block_geom_info *bgi
+);
+
+/**
+ * Populate the requested backend from an already validated host map, without retracing.
+ *
+ * @param mbinp Borrowed target simulation input.
+ * @param bid Global block ID.
+ * @param mbapp Borrowed parent decomposition and topology.
+ * @param prepared Borrowed host geometry-only app.
+ * @return Owned target-backend geometry app; no callbacks or output are published.
+ */
+struct gkyl_gyrokinetic_app *gyrokinetic_multib_app_new_geom_from_host(
+  const struct gkyl_gyrokinetic_multib *mbinp, int bid,
+  const struct gkyl_gyrokinetic_multib_app *mbapp, const struct gkyl_gyrokinetic_app *prepared
+);

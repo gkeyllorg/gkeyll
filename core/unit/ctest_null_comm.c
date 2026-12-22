@@ -550,7 +550,45 @@ test_null_comm_write_status_ho(void)
   gkyl_rect_decomp_release(decomp);
 }
 
+#include "comm_host_test.h"
+
+/**
+ * Exercise the host companion using the configured communicator backend.
+ */
+static void
+test_null_comm_host_companion_ho(void)
+{
+  int size = 1;
+  struct gkyl_range global;
+  gkyl_range_init(&global, 1, (int[]){1}, (int[]){2 * size});
+  struct gkyl_rect_decomp *decomp = gkyl_rect_decomp_new_from_cuts(1, &size, &global);
+  struct gkyl_comm *comm = gkyl_null_comm_inew(&(struct gkyl_null_comm_inp){.decomp = decomp});
+  test_comm_host_companion(comm, decomp);
+  gkyl_rect_decomp_release(decomp);
+}
+
+#ifdef GKYL_HAVE_CUDA
+/**
+ * Verify that a device null communicator supplies a CPU-array companion.
+ */
+static void
+test_null_comm_host_companion_dev(void)
+{
+  struct gkyl_range global;
+  gkyl_range_init(&global, 1, (int[]){1}, (int[]){2});
+  struct gkyl_rect_decomp *decomp = gkyl_rect_decomp_new_from_cuts(1, (int[]){1}, &global);
+  struct gkyl_comm *comm =
+    gkyl_null_comm_inew(&(struct gkyl_null_comm_inp){.decomp = decomp, .use_gpu = true});
+  test_comm_host_companion(comm, decomp);
+  gkyl_rect_decomp_release(decomp);
+}
+#endif
+
 TEST_LIST = {
+#ifdef GKYL_HAVE_CUDA
+  {"test_null_comm_host_companion_dev", test_null_comm_host_companion_dev},
+#endif
+  {"test_null_comm_host_companion_ho", test_null_comm_host_companion_ho},
   {"test_null_comm_write_status_ho", test_null_comm_write_status_ho},
   {"test_null_comm_1d_ho", test_null_comm_1d_ho},
   {"test_null_comm_allgather_1d_ho", test_null_comm_allgather_1d_ho},

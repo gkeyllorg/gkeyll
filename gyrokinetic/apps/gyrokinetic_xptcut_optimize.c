@@ -981,15 +981,16 @@ xpt_optimize_trial_input(
  * @param pair Borrowed X-point cut pair.
  * @param coefficient Requested X-point cut-displacement coefficient in metres.
  * @param candidate_index Index of this candidate in the search history.
- * @param refinement_round Zero for coarse sampling, otherwise the refinement round.
+ * @param refinement_round Zero for coarse samples or a positive refinement round.
  * @param efit Borrowed rank-local equilibrium pointers.
+ * @param prepared Optional output retaining valid prepared apps; NULL releases every trial.
  * @return Candidate result; failed construction is represented by rejection flags.
  */
 static struct xpt_optimize_candidate
 xpt_optimize_evaluate_candidate(
   const struct gkyl_gyrokinetic_multib *mbinp, gkyl_gyrokinetic_multib_app *app,
   const struct xpt_optimize_pair *pair, double coefficient, int candidate_index,
-  int refinement_round, struct gkyl_efit **efit
+  int refinement_round, struct gkyl_efit **efit, struct gkyl_gyrokinetic_app ***prepared
 )
 {
   struct xpt_optimize_candidate result = {
@@ -1046,8 +1047,11 @@ xpt_optimize_evaluate_candidate(
       gkyl_gk_block_geom_get_block(app->gk_block_geom, bid);
     struct gkyl_gk_block_geom_info trial_bgi =
       xpt_optimize_trial_input(base_bgi, coefficient, pair->bound, &status[pair_side]);
-    trial_apps[b] =
-      gyrokinetic_multib_app_new_geom_from_block(mbinp, bid, app, &trial_bgi, false, NULL);
+    // Retain final diagnostic arrays without publishing files or callbacks.
+    if (prepared) {
+      trial_bgi.geometry.write_diagnostics = base_bgi->geometry.write_diagnostics;
+    }
+    trial_apps[b] = gyrokinetic_multib_app_new_geom_host(mbinp, bid, app, &trial_bgi);
     owned[b] = true;
 
     bool status_valid = trial_apps[b] && xpt_optimize_status_valid(&status[pair_side]);
@@ -1133,12 +1137,19 @@ xpt_optimize_evaluate_candidate(
   result.valid = result.reject_reason == XPT_OPT_ACCEPTED && result.pointwise_constraints_valid &&
                  gkyl_is_dfinite(result.objective);
   for (int b = 0; b < app->num_local_blocks; ++b) {
-    if (owned[b]) {
+    if (owned[b] && !(prepared && result.valid)) {
       gkyl_gyrokinetic_app_release_geom(trial_apps[b]);
     }
   }
   gkyl_free(owned);
-  gkyl_free(trial_apps);
+  if (prepared && result.valid) {
+    *prepared = trial_apps;
+  } else {
+    if (prepared) {
+      *prepared = NULL;
+    }
+    gkyl_free(trial_apps);
+  }
   if (gkyl_gk_block_geom_is_verbose(app->gk_block_geom)) {
     fprintf(stdout, "TOK_GEO_OPTIMIZER_SCOPE kind=candidate event=end accepted=0\n");
     fflush(stdout);
@@ -1279,8 +1290,9 @@ xpt_optimize_evaluate_sample(double coefficient, int index, int round, void *ctx
 {
   struct xpt_optimize_search_ctx *c = ctx;
   struct xpt_optimize_candidate *candidate = &c->search->candidates[index];
-  *candidate =
-    xpt_optimize_evaluate_candidate(c->input, c->app, c->pair, coefficient, index, round, c->efit);
+  *candidate = xpt_optimize_evaluate_candidate(
+    c->input, c->app, c->pair, coefficient, index, round, c->efit, NULL
+  );
   *objective = candidate->objective;
   return candidate->valid;
 }
@@ -1411,144 +1423,79 @@ xpt_apply_status_name(enum xpt_apply_status status)
   return "unknown";
 }
 
-// Rebuild write-enabled, production geometry for both (locally-owned) blocks
-// in `pair` at `coefficient`, re-running the same hard guards used during
-// the search on this fresh construction -- this is the last gate before
-// touching mbapp->singleb_apps, so a trial that merely looked good during
-// the (no-write) search is not trusted blindly. On success, releases the
-// previous (straight) singleb_apps for this pair's local blocks and installs
-// the new ones; every other block is untouched. On failure, releases the
-// newly-built candidates and leaves mbapp->singleb_apps exactly as it was:
-// the guarded fallback to the straight map is simply "do nothing".
 /**
- * Revalidate a recommended coefficient and apply the existing replacement procedure.
+ * Prepare and remeasure both maps before committing the complete pair.
+ * Prepared apps use the production numerical path with recoverable failure guards;
+ * installing those exact objects avoids an unchecked second numerical construction.
  *
  * @param mbinp Borrowed multiblock input.
- * @param app Borrowed parent multiblock app.
- * @param pair Borrowed X-point cut pair.
- * @param coefficient Requested X-point cut-displacement coefficient in metres.
- * @return Whether the coefficient was applied or revalidation failed.
+ * @param app Live host-stage application.
+ * @param pair Compatible pair declaration.
+ * @param selected Selected search result to reproduce.
+ * @param zero_objective Valid zero-displacement reference objective.
+ * @param efit Borrowed rank-local equilibria for independent interface remeasurement.
+ * @return Applied or revalidation-failed status; failure leaves live state unchanged.
  */
 static enum xpt_apply_status
 xpt_optimize_apply_selection(
   const struct gkyl_gyrokinetic_multib *mbinp, gkyl_gyrokinetic_multib_app *app,
-  const struct xpt_optimize_pair *pair, double coefficient
+  const struct xpt_optimize_pair *pair, const struct xpt_optimize_candidate *selected,
+  double zero_objective, struct gkyl_efit **efit
 )
 {
-  if (gkyl_gk_block_geom_is_verbose(app->gk_block_geom)) {
-    fprintf(stdout, "TOK_GEO_OPTIMIZER_SCOPE kind=revalidation event=begin\n");
-    fflush(stdout);
-  }
-  struct gkyl_gyrokinetic_app **candidate_apps =
-    gkyl_malloc(sizeof(*candidate_apps) * app->num_local_blocks);
-  bool *owned = gkyl_calloc(app->num_local_blocks, sizeof(bool));
-  struct gkyl_tok_geo_xptcut_trial_status status[2] = {
-    xpt_optimize_trial_status_init(), xpt_optimize_trial_status_init()
-  };
-  int64_t local_mapping_failed = 0, local_fixed_failed = 0;
-  int64_t local_ordering_failed = 0, local_jacobian_failed = 0;
-  double local_max_displacement = 0.0;
-
-  for (int b = 0; b < app->num_local_blocks; ++b) {
-    int bid = app->local_blocks[b];
-    int pair_side = bid == pair->bid[0] ? 0 : bid == pair->bid[1] ? 1 : -1;
-    if (pair_side < 0) {
-      continue;
-    }
-    const struct gkyl_gk_block_geom_info *base_bgi =
-      gkyl_gk_block_geom_get_block(app->gk_block_geom, bid);
-    struct gkyl_gk_block_geom_info production_bgi =
-      xpt_optimize_trial_input(base_bgi, coefficient, pair->bound, &status[pair_side]);
-    candidate_apps[b] =
-      gyrokinetic_multib_app_new_geom_from_block(mbinp, bid, app, &production_bgi, false, NULL);
-    owned[b] = true;
-
-    bool status_valid = candidate_apps[b] && xpt_optimize_status_valid(&status[pair_side]);
-    local_mapping_failed = local_mapping_failed || !status_valid;
-    local_max_displacement =
-      fmax(local_max_displacement, status[pair_side].max_realized_displacement);
-
-    // Never inspect the geometry of a rejected or incomplete disposable construction.
-    if (!status_valid) {
-      continue;
-    }
-    struct xpt_optimize_local_guard guard = xpt_optimize_check_local_block(
-      app->singleb_apps[b], candidate_apps[b], pair->edge[pair_side], coefficient
-    );
-    local_fixed_failed = local_fixed_failed || !guard.fixed_interfaces_valid;
-    local_ordering_failed = local_ordering_failed || !guard.radial_ordering_valid;
-    local_jacobian_failed =
-      local_jacobian_failed || !guard.jacobian_valid ||
-      (status_valid && status[pair_side].jacobian_sign != guard.baseline_jacobian_sign);
-  }
-
-  int64_t local_flags[4] = {
-    local_mapping_failed, local_fixed_failed, local_ordering_failed, local_jacobian_failed
-  };
-  int64_t global_flags[4] = {0};
-  gkyl_comm_allreduce_host(app->comm, GKYL_INT_64, GKYL_MAX, 4, local_flags, global_flags);
-  double max_realized_displacement = 0.0;
-  gkyl_comm_allreduce_host(
-    app->comm, GKYL_DOUBLE, GKYL_MAX, 1, &local_max_displacement, &max_realized_displacement
+  struct gkyl_gyrokinetic_app **prepared = NULL;
+  struct xpt_optimize_candidate measured = xpt_optimize_evaluate_candidate(
+    mbinp, app, pair, selected->coefficient, selected->candidate_index, selected->refinement_round,
+    efit, &prepared
   );
-  double displacement_tolerance = 64.0 * DBL_EPSILON * fmax(1.0, pair->bound);
-  bool bound_violated = max_realized_displacement > pair->bound + displacement_tolerance;
-  bool success = !global_flags[0] && !global_flags[1] && !global_flags[2] && !global_flags[3] &&
-                 !bound_violated;
 
-  for (int b = 0; b < app->num_local_blocks; ++b) {
-    if (!owned[b]) {
+  // Compare each measured term, not just a potentially compensating total.
+  double expected[] = {
+    selected->epsi_rz, selected->etheta_direction, selected->etheta_log_magnitude,
+    selected->jacobian_log_magnitude
+  };
+  double actual[] = {
+    measured.epsi_rz, measured.etheta_direction, measured.etheta_log_magnitude,
+    measured.jacobian_log_magnitude
+  };
+  int64_t failed = !measured.valid || (!prepared && app->num_local_blocks > 0) ||
+                   !(zero_objective > 0.0);
+  for (int k = 0; k < 4; ++k) {
+    failed |= !gkyl_is_dfinite(actual[k]) ||
+              fabs(actual[k] - expected[k]) > 128.0 * DBL_EPSILON * fmax(1.0, fabs(expected[k]));
+  }
+  if (zero_objective > 0.0) {
+    failed |= (zero_objective - measured.objective) / zero_objective <
+              XPT_APPLY_MIN_RELATIVE_IMPROVEMENT;
+  }
+  int64_t any_failed = 0;
+  gkyl_comm_allreduce_host(app->comm, GKYL_INT_64, GKYL_MAX, 1, &failed, &any_failed);
+
+  // No construction, callbacks or output occurs during this commit section.
+  for (int b = 0; prepared && b < app->num_local_blocks; ++b) {
+    int bid = app->local_blocks[b];
+    if (bid != pair->bid[0] && bid != pair->bid[1]) {
       continue;
     }
-    if (success) {
-      // All ranks accepted the disposable candidate. Rebuild it with ordinary
-      // production guards before publishing any fields or replacing the app.
-      int bid = app->local_blocks[b];
-      const struct gkyl_gk_block_geom_info *base_bgi =
-        gkyl_gk_block_geom_get_block(app->gk_block_geom, bid);
-      struct gkyl_gk_block_geom_info production_bgi = *base_bgi;
-      struct gkyl_tok_geo_grid_inp *ginp = &production_bgi.geometry.tok_grid_info;
-      ginp->relaxed_xptcut = true;
-      ginp->relaxed_xptcut_sweep = true;
-      ginp->relaxed_xptcut_delta_s_coeff = coefficient;
-      ginp->relaxed_xptcut_delta_s_bound = pair->bound;
-      ginp->relaxed_xptcut_optimize = false;
-      ginp->relaxed_xptcut_optimizer_trial = false;
-      ginp->relaxed_xptcut_trial_status = NULL;
-      gkyl_gyrokinetic_app_release_geom(candidate_apps[b]);
-      candidate_apps[b] =
-        gyrokinetic_multib_app_new_geom_from_block(mbinp, bid, app, &production_bgi, true, NULL);
-      gkyl_gyrokinetic_app_release_geom(app->singleb_apps[b]);
-      app->singleb_apps[b] = candidate_apps[b];
+    if (!any_failed) {
+      struct gkyl_gyrokinetic_app *original = app->singleb_apps[b];
+      app->singleb_apps[b] = prepared[b];
+      gkyl_gyrokinetic_app_release_geom(original);
     } else {
-      gkyl_gyrokinetic_app_release_geom(candidate_apps[b]);
+      gkyl_gyrokinetic_app_release_geom(prepared[b]);
     }
   }
-  gkyl_free(owned);
-  gkyl_free(candidate_apps);
+  gkyl_free(prepared);
+  if (any_failed) {
+    return XPT_APPLY_REVALIDATION_FAILED;
+  }
 
-  if (success) {
-    // gk_block_geom is replicated identically on every rank (it is queried
-    // for any block ID regardless of locality elsewhere in this file), so
-    // every rank -- not just the ones owning bid[0]/bid[1] -- must record
-    // the selection to keep that replica consistent; otherwise diagnostics
-    // and any future reconstruction of these blocks would keep reporting
-    // the pre-selection zero coefficient even though the live geometry has
-    // actually been displaced.
+  for (int side = 0; side < 2; ++side) {
     gkyl_gk_block_geom_apply_xptcut_selection(
-      app->gk_block_geom, pair->bid[0], coefficient, pair->bound
-    );
-    gkyl_gk_block_geom_apply_xptcut_selection(
-      app->gk_block_geom, pair->bid[1], coefficient, pair->bound
+      app->gk_block_geom, pair->bid[side], selected->coefficient, pair->bound
     );
   }
-  if (gkyl_gk_block_geom_is_verbose(app->gk_block_geom)) {
-    fprintf(
-      stdout, "TOK_GEO_OPTIMIZER_SCOPE kind=revalidation event=end accepted=%d\n", (int)success
-    );
-    fflush(stdout);
-  }
-  return success ? XPT_APPLY_APPLIED : XPT_APPLY_REVALIDATION_FAILED;
+  return XPT_APPLY_APPLIED;
 }
 
 // Keep the final application result with the candidate history, distinguishing
@@ -1635,8 +1582,8 @@ xpt_optimize_write_pair(
  * @param mbinp Borrowed multiblock input.
  * @param mbapp Parent multiblock app whose paired geometry may be replaced.
  */
-void
-gyrokinetic_xptcut_optimize(
+static void
+xpt_optimize_host_run(
   const struct gkyl_gyrokinetic_multib *mbinp, struct gkyl_gyrokinetic_multib_app *mbapp
 )
 {
@@ -1660,9 +1607,6 @@ gyrokinetic_xptcut_optimize(
   }
   if (!any_requests_optimize) {
     return;
-  }
-  if (mbapp->use_gpu) {
-    gkyl_exit("X-point cut optimization on GPU is not supported yet (component 6.5).");
   }
   if ((cdim != 2 && cdim != 3) || mbinp->poly_order != 1) {
     gkyl_exit("X-point cut optimization requires 2x or 3x, poly_order=1.");
@@ -1742,7 +1686,8 @@ gyrokinetic_xptcut_optimize(
     } else if (!useful) {
       apply_status = XPT_APPLY_NOT_USEFUL;
     } else {
-      apply_status = xpt_optimize_apply_selection(mbinp, mbapp, pair, best->coefficient);
+      apply_status =
+        xpt_optimize_apply_selection(mbinp, mbapp, pair, best, search.zero_objective, efit);
       applied = apply_status == XPT_APPLY_APPLIED;
     }
 
@@ -1784,6 +1729,79 @@ gyrokinetic_xptcut_optimize(
   for (int b = 0; b < mbapp->num_local_blocks; ++b) {
     if (efit[b]) {
       gkyl_efit_release(efit[b]);
+    }
+  }
+}
+
+bool
+gyrokinetic_xptcut_requested(const struct gkyl_gyrokinetic_multib_app *app)
+{
+  int count = gkyl_gk_block_geom_num_blocks(app->gk_block_geom);
+  for (int bid = 0; bid < count; ++bid) {
+    const struct gkyl_gk_block_geom_info *bgi =
+      gkyl_gk_block_geom_get_block(app->gk_block_geom, bid);
+    if (bgi->geometry.geometry_id == GKYL_GEOMETRY_TOKAMAK &&
+        bgi->geometry.tok_grid_info.relaxed_xptcut_optimize) {
+      return true;
+    }
+  }
+  return false;
+}
+
+void
+gyrokinetic_xptcut_optimize(
+  const struct gkyl_gyrokinetic_multib *input, struct gkyl_gyrokinetic_multib_app *app
+)
+{
+  if (!gyrokinetic_xptcut_requested(app)) {
+    return;
+  }
+
+  // A host-stage view borrows ownership and topology; it never changes the live
+  // communicator or requested backend. All search arrays are genuine CPU arrays.
+  struct gkyl_gyrokinetic_multib_app *host = gkyl_malloc(sizeof(*host));
+  *host = *app;
+  host->comm = gkyl_comm_acquire_host(app->comm);
+  xpt_optimize_host_run(input, host);
+  gkyl_comm_release(host->comm);
+  gkyl_free(host);
+
+  if (app->use_gpu) {
+    // Prepare all device apps before replacing any host app. Numerical mapping
+    // is already complete; this uses the ordinary device-copy initialization.
+    struct gkyl_gyrokinetic_app **device = gkyl_calloc(app->num_local_blocks, sizeof(*device));
+    int64_t failed = 0, any_failed = 0;
+    for (int b = 0; b < app->num_local_blocks; ++b) {
+      device[b] = gyrokinetic_multib_app_new_geom_from_host(
+        input, app->local_blocks[b], app, app->singleb_apps[b]
+      );
+      failed |= device[b] == NULL;
+    }
+    gkyl_comm_allreduce_host(app->comm, GKYL_INT_64, GKYL_MAX, 1, &failed, &any_failed);
+    if (any_failed) {
+      for (int b = 0; b < app->num_local_blocks; ++b) {
+        gkyl_gyrokinetic_app_release_geom(device[b]);
+      }
+      gkyl_free(device);
+      gkyl_exit("Could not initialize device geometry from the accepted host maps.");
+    }
+    for (int b = 0; b < app->num_local_blocks; ++b) {
+      gkyl_gyrokinetic_app_release_geom(app->singleb_apps[b]);
+      app->singleb_apps[b] = device[b];
+    }
+    gkyl_free(device);
+  }
+
+  // Publish callbacks only after every block has its final accepted geometry.
+  for (int b = 0; b < app->num_local_blocks; ++b) {
+    const struct gkyl_gk_block_geom_info *bgi =
+      gkyl_gk_block_geom_get_block(app->gk_block_geom, app->local_blocks[b]);
+    struct gkyl_gyrokinetic_app *block = app->singleb_apps[b];
+    if (bgi->geometry.set_gk_geometry) {
+      if (!block->gk_geom_ho) {
+        block->gk_geom_ho = gkyl_gk_geometry_acquire(block->gk_geom);
+      }
+      bgi->geometry.set_gk_geometry(block->gk_geom_ho, bgi->geometry.set_gk_geometry_ctx);
     }
   }
 }

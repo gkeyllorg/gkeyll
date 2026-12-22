@@ -128,12 +128,25 @@ calc_tot_and_max_cuts(const struct gkyl_gk_block_geom *gk_block_geom, int tot_ma
   tot_max[1] = max_cuts;
 }
 
-// Construct single-block App geometry for given block ID.
-struct gkyl_gyrokinetic_app *
-gyrokinetic_multib_app_new_geom_from_block(
+/**
+ * Build a block on its requested backend or in an explicit CPU preparation stage.
+ *
+ * @param mbinp Borrowed multiblock input.
+ * @param bid Global block ID.
+ * @param mbapp Parent ownership and communicator declarations.
+ * @param bgi Block geometry declaration.
+ * @param write_geometry Whether to publish geometry files.
+ * @param trial Optional disposable wall-trial status.
+ * @param host_stage Build CPU objects and suppress publication for optimization.
+ * @param prepared Optional validated host app to reuse instead of retracing.
+ * @return Owned geometry-only app, or NULL on recoverable refusal.
+ */
+static struct gkyl_gyrokinetic_app *
+singleb_app_new_geom_backend(
   const struct gkyl_gyrokinetic_multib *mbinp, int bid,
   const struct gkyl_gyrokinetic_multib_app *mbapp, const struct gkyl_gk_block_geom_info *bgi,
-  bool write_geometry, struct tok_wall_trial *trial
+  bool write_geometry, struct tok_wall_trial *trial, bool host_stage,
+  const struct gkyl_gyrokinetic_app *prepared
 )
 {
   // For kinetic simulations, block dimension defined configuration-space dimensionality.
@@ -161,19 +174,29 @@ gyrokinetic_multib_app_new_geom_from_block(
 
   // Store the arc interval on the geometry used to construct this block.
   app_inp->geometry = bgi->geometry;
+  if (host_stage || prepared || app_inp->geometry.tok_grid_info.relaxed_xptcut_optimizer_trial) {
+    app_inp->geometry.set_gk_geometry = NULL;
+  }
   // Built-in maps are finalized only during geometry construction.
   app_inp->geometry.tok_grid_info.check_opoints =
     bgi->geometry.position_map_info.id != GKYL_PMAP_USER_INPUT &&
     bgi->geometry.position_map_info.id != GKYL_PMAP_USER_INPUT_W_DERIVATIVE;
-  if (app_inp->geometry.geometry_id == GKYL_GEOMETRY_TOKAMAK ||
-      app_inp->geometry.geometry_id == GKYL_GEOMETRY_FROMFILE) {
+  if (prepared) {
+    for (int d = 0; d < cdim; ++d) {
+      app_inp->lower[d] = prepared->grid.lower[d];
+      app_inp->upper[d] = prepared->grid.upper[d];
+    }
+  } else if (app_inp->geometry.geometry_id == GKYL_GEOMETRY_TOKAMAK ||
+             app_inp->geometry.geometry_id == GKYL_GEOMETRY_FROMFILE) {
     gkyl_gk_geometry_tok_set_grid_extents(
       app_inp->geometry.efit_info, &app_inp->geometry.tok_grid_info, &app_inp->lower[cdim - 1],
       &app_inp->upper[cdim - 1]
     );
-    gkyl_gk_block_geom_reset_block_extents(
-      mbapp->gk_block_geom, bid, app_inp->lower, app_inp->upper
-    );
+    if (!app_inp->geometry.tok_grid_info.relaxed_xptcut_optimizer_trial) {
+      gkyl_gk_block_geom_reset_block_extents(
+        mbapp->gk_block_geom, bid, app_inp->lower, app_inp->upper
+      );
+    }
   }
 
   int num_species = app_inp->num_species = mbinp->num_species;
@@ -193,10 +216,11 @@ gyrokinetic_multib_app_new_geom_from_block(
   app_inp->cfl_frac_omegaH = mbinp->cfl_frac_omegaH;
   app_inp->diagnostics = mbinp->diagnostics;
 
-  struct gkyl_comm *comm = mbapp->block_comms[bid];
+  struct gkyl_comm *comm = host_stage ? gkyl_comm_acquire_host(mbapp->block_comms[bid]) :
+                                        gkyl_comm_acquire(mbapp->block_comms[bid]);
 
   struct gkyl_app_parallelism_inp parallel_inp = {};
-  parallel_inp.use_gpu = mbinp->use_gpu;
+  parallel_inp.use_gpu = !host_stage && mbinp->use_gpu;
   for (int d = 0; d < cdim; ++d) {
     parallel_inp.cuts[d] = bgi->cuts[d];
   }
@@ -212,9 +236,42 @@ gyrokinetic_multib_app_new_geom_from_block(
   app_inp->metadata.num_attributes = mbapp->io_meta_basic_len;
   app_inp->metadata.attributes = mbapp->io_meta_basic;
 
-  struct gkyl_gyrokinetic_app *app = gyrokinetic_app_new_geom(app_inp, true, write_geometry, trial);
+  struct gkyl_gyrokinetic_app *app =
+    gyrokinetic_app_new_geom_prepared(app_inp, true, write_geometry, trial, prepared);
+  gkyl_comm_release(comm);
   gkyl_free(app_inp);
   return app;
+}
+
+struct gkyl_gyrokinetic_app *
+gyrokinetic_multib_app_new_geom_from_block(
+  const struct gkyl_gyrokinetic_multib *mbinp, int bid,
+  const struct gkyl_gyrokinetic_multib_app *mbapp, const struct gkyl_gk_block_geom_info *bgi,
+  bool write_geometry, struct tok_wall_trial *trial
+)
+{
+  return singleb_app_new_geom_backend(mbinp, bid, mbapp, bgi, write_geometry, trial, false, NULL);
+}
+
+struct gkyl_gyrokinetic_app *
+gyrokinetic_multib_app_new_geom_host(
+  const struct gkyl_gyrokinetic_multib *mbinp, int bid,
+  const struct gkyl_gyrokinetic_multib_app *mbapp, const struct gkyl_gk_block_geom_info *bgi
+)
+{
+  return singleb_app_new_geom_backend(mbinp, bid, mbapp, bgi, false, NULL, true, NULL);
+}
+
+struct gkyl_gyrokinetic_app *
+gyrokinetic_multib_app_new_geom_from_host(
+  const struct gkyl_gyrokinetic_multib *mbinp, int bid,
+  const struct gkyl_gyrokinetic_multib_app *mbapp, const struct gkyl_gyrokinetic_app *prepared
+)
+{
+  return singleb_app_new_geom_backend(
+    mbinp, bid, mbapp, gkyl_gk_block_geom_get_block(mbapp->gk_block_geom, bid), false, NULL, false,
+    prepared
+  );
 }
 
 static struct gkyl_gyrokinetic_app *
@@ -225,6 +282,9 @@ singleb_app_new_geom(
 {
   const struct gkyl_gk_block_geom_info *bgi =
     gkyl_gk_block_geom_get_block(mbapp->gk_block_geom, bid);
+  if (gyrokinetic_xptcut_requested(mbapp)) {
+    return gyrokinetic_multib_app_new_geom_host(mbinp, bid, mbapp, bgi);
+  }
   return gyrokinetic_multib_app_new_geom_from_block(mbinp, bid, mbapp, bgi, false, NULL);
 }
 
@@ -1918,25 +1978,6 @@ and the maximum number of cuts in a block is %d\n\n",
     mbapp->singleb_apps[i] = singleb_app_new_geom(mbinp, mbapp->local_blocks[i], mbapp);
   }
 
-  // Set bmag_ref.
-  double bmag_min_local = DBL_MAX;
-  double bmag_min_global;
-  for (int i = 0; i < num_local_blocks; ++i) {
-    double bmag_min = gkyl_gk_geometry_reduce_bmag(mbapp->singleb_apps[i]->gk_geom, GKYL_MIN);
-    bmag_min_local = GKYL_MIN2(bmag_min_local, bmag_min);
-  }
-  gkyl_comm_allreduce_host(mbapp->comm, GKYL_DOUBLE, GKYL_MIN, 1, &bmag_min_local, &bmag_min_global);
-
-  double bmag_max_local = -DBL_MAX;
-  double bmag_max_global;
-  for (int i = 0; i < num_local_blocks; ++i) {
-    double bmag_max = gkyl_gk_geometry_reduce_bmag(mbapp->singleb_apps[i]->gk_geom, GKYL_MAX);
-    bmag_max_local = GKYL_MAX2(bmag_max_local, bmag_max);
-  }
-  gkyl_comm_allreduce_host(mbapp->comm, GKYL_DOUBLE, GKYL_MAX, 1, &bmag_max_local, &bmag_max_global);
-
-  mbapp->bmag_ref = (bmag_max_global + bmag_min_global) / 2.0;
-
   // Create connections needed for conf-space syncs.
   int ghost[] = {1, 1, 1};
   mbapp->mbcc_sync_conf = gkyl_malloc(sizeof(struct gkyl_mbcc_sr));
@@ -1992,6 +2033,25 @@ and the maximum number of cuts in a block is %d\n\n",
   }
 
   gyrokinetic_xptcut_optimize(mbinp, mbapp);
+
+  // Set bmag_ref.
+  double bmag_min_local = DBL_MAX;
+  double bmag_min_global;
+  for (int i = 0; i < mbapp->num_local_blocks; ++i) {
+    double bmag_min = gkyl_gk_geometry_reduce_bmag(mbapp->singleb_apps[i]->gk_geom, GKYL_MIN);
+    bmag_min_local = GKYL_MIN2(bmag_min_local, bmag_min);
+  }
+  gkyl_comm_allreduce_host(mbapp->comm, GKYL_DOUBLE, GKYL_MIN, 1, &bmag_min_local, &bmag_min_global);
+
+  double bmag_max_local = -DBL_MAX;
+  double bmag_max_global;
+  for (int i = 0; i < mbapp->num_local_blocks; ++i) {
+    double bmag_max = gkyl_gk_geometry_reduce_bmag(mbapp->singleb_apps[i]->gk_geom, GKYL_MAX);
+    bmag_max_local = GKYL_MAX2(bmag_max_local, bmag_max);
+  }
+  gkyl_comm_allreduce_host(mbapp->comm, GKYL_DOUBLE, GKYL_MAX, 1, &bmag_max_local, &bmag_max_global);
+
+  mbapp->bmag_ref = (bmag_max_global + bmag_min_global) / 2.0;
 
   // See the metric-continuity NOTE in gkyl_gyrokinetic_multib_app_new_geom's
   // identical sync sequence above (geometry-only path): the raw interior
