@@ -1201,6 +1201,33 @@ gyrokinetic_field_lw_new(lua_State *L)
     }
   }
 
+  // Electromagnetic (A_parallel) parameters, used when fieldID is Electromagnetic.
+  gk_field.mu0 = glua_tbl_get_number(L, "mu0", 0.0);
+  gk_field.calc_init_apar = glua_tbl_get_bool(L, "calcInitApar", false);
+  gk_field.remove_em_zonal = glua_tbl_get_bool(L, "removeEmZonal", false);
+  gk_field.is_apar_static = glua_tbl_get_bool(L, "isAparStatic", false);
+
+  with_lua_tbl_tbl(L, "ampereBcs")
+  {
+    // A list of tables, each with dir, edge, type and (optionally) value.
+    int num_bcs = GKYL_MIN2(glua_objlen(L), 2 * GKYL_MAX_CDIM);
+    for (int i = 0; i < num_bcs; i++) {
+      if (glua_tbl_iget_tbl(L, i + 1)) {
+        gk_field.ampere_bcs[i].dir = glua_tbl_get_integer(L, "dir", 0);
+        gk_field.ampere_bcs[i].edge = glua_tbl_get_integer(L, "edge", 0);
+        gk_field.ampere_bcs[i].type = glua_tbl_get_integer(L, "type", 0);
+        with_lua_tbl_tbl(L, "value")
+        {
+          int num_vals = GKYL_MIN2(glua_objlen(L), 3);
+          for (int k = 0; k < num_vals; k++) {
+            gk_field.ampere_bcs[i].value[k] = glua_tbl_iget_number(L, k + 1, 0.0);
+          }
+        }
+      }
+      lua_pop(L, 1); // Pop the i-th entry pushed by glua_tbl_iget_tbl.
+    }
+  }
+
   struct gyrokinetic_field_lw *gkf_lw = lua_newuserdata(L, sizeof(*gkf_lw));
 
   gkf_lw->magic = GYROKINETIC_FIELD_DEFAULT;
@@ -1732,6 +1759,7 @@ gk_app_new(lua_State *L)
   }
 
   gk.cfl_frac = glua_tbl_get_number(L, "cflFrac", 0.95);
+  gk.omegaH_es_only = glua_tbl_get_bool(L, "omegaHEsOnly", false);
 
   with_lua_tbl_tbl(L, "diagnostics")
   {
