@@ -89,8 +89,6 @@ gk_species_collisionless_rhs_em_complete_enabled(
     gkcls->slvr_em_complete, &species->local, fin, species->cflrate, rhs
   );
 
-  // AH Note: I'm not sure we need this here.
-  gkcls->fdot_scaling(app, species, gkcls, rhs, species->cflrate, &species->local);
 
   app->stat.species_collisionless_tm += gkyl_time_diff_now_sec(wst);
 }
@@ -379,6 +377,9 @@ gk_species_collisionless_init(
     gkcls->scale_fac = 1.0; // Not used if scale_factor in input file is not given.
     gkcls->fdot_scaling = gk_species_collisionless_fdot_scaling_disabled;
     if (1.0e-16 < fabs(gks->info.collisionless.scale_factor)) {
+      if (gkcls->collisionless_id == GKYL_GK_COLLISIONLESS_EM) {
+        gkyl_exit("collisionless.scale_factor is not supported with GKYL_GK_COLLISIONLESS_EM.");
+      }
       gkcls->scale_fac = gks->info.collisionless.scale_factor;
       gkcls->fdot_scaling = gk_species_collisionless_fdot_scaling_enabled;
     }
