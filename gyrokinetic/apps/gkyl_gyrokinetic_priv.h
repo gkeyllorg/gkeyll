@@ -1850,6 +1850,10 @@ struct gk_field {
   void (*calc_apar_energy_func)(
     struct gkyl_gyrokinetic_app *app, const struct gk_field *field, double tm
   );
+  // Pointer to function that calculates the dApar/dt integral (a debugging diagnostic).
+  void (*calc_apardot_energy_func)(
+    struct gkyl_gyrokinetic_app *app, const struct gk_field *field, double tm
+  );
   // Pointer to function that returns the A_parallel energy and its rate for the energy balance.
   void (*apar_energy_balance_func)(
     const struct gk_field *field, double tm, double *apar_energy, double *apar_energy_dot

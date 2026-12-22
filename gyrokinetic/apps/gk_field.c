@@ -219,6 +219,27 @@ gk_field_calc_energy_dt_none(
   // Do nothing.
 }
 
+static void
+gk_field_calc_apardot_energy_enabled(
+  struct gkyl_gyrokinetic_app *app, const struct gk_field *field, double tm
+)
+{
+  gkyl_array_integrate_advance(
+    field->calc_em_energy, field->apardot, 1.0, field->apar_energy_fac, &app->local, &app->local,
+    field->em_energy_red
+  );
+  double apardot_energy_global[1] = {gk_field_energy_reduce(app, field, field->em_energy_red)};
+  gkyl_dynvec_append(field->integ_apardot_energy, tm, apardot_energy_global);
+}
+
+static void
+gk_field_calc_apardot_energy_none(
+  struct gkyl_gyrokinetic_app *app, const struct gk_field *field, double tm
+)
+{
+  // Do nothing.
+}
+
 // A_parallel energy diagnostics.
 static void
 gk_field_calc_apar_energy_enabled(
@@ -233,13 +254,7 @@ gk_field_calc_apar_energy_enabled(
   double apar_energy_global[1] = {gk_field_apar_energy_reduce(app, field, field->em_energy_red)};
   gkyl_dynvec_append(field->integ_apar_energy, tm, apar_energy_global);
 
-  // Same integral applied to dApar/dt (without the 1x factor).
-  gkyl_array_integrate_advance(
-    field->calc_em_energy, field->apardot, 1.0, field->apar_energy_fac, &app->local, &app->local,
-    field->em_energy_red
-  );
-  double apardot_energy_global[1] = {gk_field_energy_reduce(app, field, field->em_energy_red)};
-  gkyl_dynvec_append(field->integ_apardot_energy, tm, apardot_energy_global);
+  field->calc_apardot_energy_func(app, field, tm);
 
   if (field->time_rate_diags) {
     double apar_energy_dot_global[1] = {
@@ -416,6 +431,9 @@ gk_field_energy_new(struct gkyl_gyrokinetic_app *app, struct gk_field *gkf)
 
   if (gkf->is_em) {
     gkf->calc_apar_energy_func = gk_field_calc_apar_energy_enabled;
+    gkf->calc_apardot_energy_func = gkf->info.em_debug_diagnostics ?
+                                      gk_field_calc_apardot_energy_enabled :
+                                      gk_field_calc_apardot_energy_none;
     gkf->apar_energy_balance_func = gk_field_apar_energy_balance_enabled;
     gkf->integ_apar_energy = gkyl_dynvec_new(GKYL_DOUBLE, 1);
     gkf->integ_apardot_energy = gkyl_dynvec_new(GKYL_DOUBLE, 1);

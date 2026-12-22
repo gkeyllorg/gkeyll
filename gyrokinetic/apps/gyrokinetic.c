@@ -2389,18 +2389,10 @@ gkyl_gyrokinetic_app_write_field(gkyl_gyrokinetic_app *app, double tm, int frame
     write_field_with_metadata(app, frame, "field", "Electrostatic potential.", app->field->phi_host);
 
     if (app->field->is_em) {
-      // Solve ampere to output it and compare with stepped apar.
-      struct gkyl_array *distf[app->num_species];
-      for (int i = 0; i < app->num_species; ++i) {
-        distf[i] = app->species[i].f;
-      }
-      gk_field_accumulate_current_dens(app, app->field, (const struct gkyl_array **)distf);
-      gk_field_calc_apar_ic(app, app->field, app->field->amperesol);
       // Copy data from device to host before writing it out.
       if (app->use_gpu) {
         gkyl_array_copy(app->field->apar_host, app->field->apar);
         gkyl_array_copy(app->field->apardot_host, app->field->apardot);
-        gkyl_array_copy(app->field->amperesol_host, app->field->amperesol);
       }
 
       write_field_with_metadata(
@@ -2414,9 +2406,20 @@ gkyl_gyrokinetic_app_write_field(gkyl_gyrokinetic_app *app, double tm, int frame
         app->field->apardot_host
       );
 
-      write_field_with_metadata(
-        app, frame, "amperesol", "Solution of the Ampere's law.", app->field->amperesol_host
-      );
+      if (app->field->info.em_debug_diagnostics) {
+        struct gkyl_array *distf[app->num_species];
+        for (int i = 0; i < app->num_species; ++i) {
+          distf[i] = app->species[i].f;
+        }
+        gk_field_accumulate_current_dens(app, app->field, (const struct gkyl_array **)distf);
+        gk_field_calc_apar_ic(app, app->field, app->field->amperesol);
+        if (app->use_gpu) {
+          gkyl_array_copy(app->field->amperesol_host, app->field->amperesol);
+        }
+        write_field_with_metadata(
+          app, frame, "amperesol", "Solution of the Ampere's law.", app->field->amperesol_host
+        );
+      }
     }
 
     app->stat.field_io_tm += gkyl_time_diff_now_sec(wtm);
@@ -2476,6 +2479,7 @@ gkyl_gyrokinetic_app_write_field_energy(gkyl_gyrokinetic_app *app)
     gkyl_comm_get_rank(app->comm, &rank);
 
     bool write_em = app->field->is_em;
+    bool write_em_debug = write_em && app->field->info.em_debug_diagnostics;
     if (rank == 0) {
       if (app->field->is_first_energy_write_call) {
         // Write to a new file (this ensure previous output is removed).
@@ -2500,7 +2504,8 @@ gkyl_gyrokinetic_app_write_field_energy(gkyl_gyrokinetic_app *app)
             field_apar_energy_metadata(app, "A_parallel field energy.");
           gkyl_dynvec_write_wmeta(app->field->integ_apar_energy, fileNm0_apar, mt_apar);
           gkyl_msgpack_data_release(mt_apar);
-
+        }
+        if (write_em_debug) {
           struct gkyl_msgpack_data *mt_apardot = field_apar_energy_metadata(
             app, "A_parallel field energy integral applied to dA_parallel/dt."
           );
@@ -2514,6 +2519,8 @@ gkyl_gyrokinetic_app_write_field_energy(gkyl_gyrokinetic_app *app)
         gkyl_dynvec_awrite(app->field->integ_energy, fileNm0);
         if (write_em) {
           gkyl_dynvec_awrite(app->field->integ_apar_energy, fileNm0_apar);
+        }
+        if (write_em_debug) {
           gkyl_dynvec_awrite(app->field->integ_apardot_energy, fileNm0_apardot);
         }
       }
@@ -2522,6 +2529,8 @@ gkyl_gyrokinetic_app_write_field_energy(gkyl_gyrokinetic_app *app)
     gkyl_dynvec_clear(app->field->integ_energy);
     if (write_em) {
       gkyl_dynvec_clear(app->field->integ_apar_energy);
+    }
+    if (write_em_debug) {
       gkyl_dynvec_clear(app->field->integ_apardot_energy);
     }
 
