@@ -642,9 +642,7 @@ gk_field_em_rhs(
 void
 gk_field_calc_apar_ic(gkyl_gyrokinetic_app *app, struct gk_field *field, struct gkyl_array *out)
 {
-  struct timespec wst = gkyl_wall_clock();
   field->ampere_solve(app, field, out);
-  app->stat.field_apar_solve_tm += gkyl_time_diff_now_sec(wst);
 }
 
 void
