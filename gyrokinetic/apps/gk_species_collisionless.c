@@ -406,7 +406,6 @@ gk_species_collisionless_rhs(
   const struct gkyl_array *fin, struct gkyl_array *rhs
 )
 {
-  // gkyl_array_clear(gkcls->flux_surf, 0.0);
   gkcls->rhs_func(app, species, gkcls, fin, rhs);
 }
 

@@ -15,8 +15,6 @@ gkyl_dg_updater_gyrokinetic_acquire_eqn(const gkyl_dg_updater_gyrokinetic *gyrok
   return gkyl_dg_eqn_acquire(gyrokinetic->eqn_gyrokinetic);
 }
 
-// TODO: remove add_em flag and replace by the collisionless enum type.
-
 struct gkyl_dg_updater_gyrokinetic *
 gkyl_dg_updater_gyrokinetic_new(
   const struct gkyl_rect_grid *grid, const struct gkyl_basis *cbasis,

@@ -184,8 +184,8 @@ create_ctx(void)
   double eps_n = 0.2;
   double kz_Ln = 1.0;
 
-  double beta_hat = 0.1; // gkylscan can parameter.
-  double kperp_rhos = 0.5; // gkylscan can parameter.
+  double beta_hat = 0.1; // Scan parameter.
+  double kperp_rhos = 0.5; // Scan parameter.
   double nperiod = 3.0;
 
   double beta_e = beta_hat * 2.0 * me / mi;

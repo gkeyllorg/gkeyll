@@ -1814,9 +1814,8 @@ struct gk_field {
   struct gkyl_array_integrate *calc_em_energy; // Operator computing EM energy.
   double *em_energy_red, *em_energy_red_global; // memory for use in GPU reduction of EM energy
   gkyl_dynvec integ_energy; // integrated energy components
-  gkyl_dynvec
-    integ_apar_energy; // integrated EM energy components (separate from electrostatic energy for debugging purposes)
-  gkyl_dynvec integ_apardot_energy; // time derivative of integrated EM energy components
+  gkyl_dynvec integ_apar_energy; // Integrated A_parallel energy (kept apart from integ_energy).
+  gkyl_dynvec integ_apardot_energy; // A_parallel energy integral applied to dApar/dt.
   bool is_first_energy_write_call; // flag for energy dynvec written first time
 
   // Energies/dt at the beginning (old) and end (new) of a time step, for the
@@ -1830,8 +1829,7 @@ struct gk_field {
   bool is_first_energy_dot_write_call; // flag for d(energy)/dt dynvec written first time
   double *apar_energy_red_old,
     *apar_energy_red_new; // memory for use in GPU reduction of old Apar energy.
-  gkyl_dynvec
-    integ_apar_energy_dot; // d/dt of integrated EM energy components (separate from electrostatic energy for debugging purposes)
+  gkyl_dynvec integ_apar_energy_dot; // d/dt of the integrated A_parallel energy.
   bool is_first_apar_energy_dot_write_call; // flag for d(energy)/dt dynvec written first time
 
   void (*remove_em_zonal_func)(

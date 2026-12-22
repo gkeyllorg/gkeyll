@@ -30,7 +30,6 @@ gk_field_ohm_solve_1x(
   struct timespec wst = gkyl_wall_clock();
 
   // Compute the LHS factor (= k_perp^2/mu_0 + sum_s q_s^2 n_s/m_s)
-  // gkyl_array_set(field->ohm_lhs_fac, 1.0, field->ohm_ksq);
   gkyl_array_clear(field->ohm_lhs_fac, 0.0);
   gkyl_array_accumulate_range(
     field->ohm_lhs_fac, -1.0, field->ohm_ksq, &app->local
@@ -209,7 +208,7 @@ gk_field_fem_new_1x(struct gkyl_gyrokinetic_app *app, struct gk_field *gkf)
                      gkyl_dg_bin_op_mem_cu_dev_new(app->local.volume, app->basis.num_basis) :
                      gkyl_dg_bin_op_mem_new(app->local.volume, app->basis.num_basis);
 
-    // Need to set weight to kperpsq*polarizationWeight for use in potential smoothing.
+    // Weight of the 1x Ampere's law is jacobgeo*kperp^2/mu0.
     gkyl_array_copy(gkf->ampere_weight, app->gk_geom->geo_int.jacobgeo);
     gkyl_array_scale(gkf->ampere_weight, gkf->info.kperpSq / gkf->mu0);
 

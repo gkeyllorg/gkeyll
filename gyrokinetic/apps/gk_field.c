@@ -789,7 +789,7 @@ gk_field_accumulate_ohms_kSq(
     gk_species_moment_calc(app, &s->m0, s->local, app->local, fin[i]);
     // Gyroaverage the density if needed.
     s->gyroaverage(app, s, s->m0.marr, s->m0_gyroavg);
-    // Use m0 to update also update the kSq matrix for the Ohm's law solver.
+    // Use m0 to also update the kSq matrix of the Ohm's law solver.
     double fac = -s->info.charge * s->info.charge / s->info.mass;
     gkyl_array_accumulate_range(field->ohm_ksq, fac, s->m0_gyroavg, &app->local);
   }
@@ -808,7 +808,7 @@ gk_field_fem_projection_par(
   // Gather the DG array into a global (in z) array.
   gkyl_comm_array_allgather(app->comm, &app->local, &app->global, arr_dg, field->rho_c_global_dg);
 
-  // Smooth the the DG array.
+  // Smooth the DG array.
   gkyl_fem_parproj_set_rhs(field->fem_parproj, field->rho_c_global_dg, field->rho_c_global_dg);
   gkyl_fem_parproj_solve(field->fem_parproj, field->phi_fem);
 

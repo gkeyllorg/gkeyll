@@ -186,11 +186,11 @@ create_ctx(void)
   double kz_Ln = 1.0;
 
   // EZ case:
-  // double beta_hat = 0.1; // gkylscan can parameter.
-  // double kperp_rhos = 0.5; // gkylscan can parameter.
+  // double beta_hat = 0.1; // Scan parameter.
+  // double kperp_rhos = 0.5; // Scan parameter.
   // Damping hard to catch case:
-  double beta_hat = 0.1; // gkylscan can parameter.
-  double kperp_rhos = 0.5; // gkylscan can parameter.
+  double beta_hat = 0.1; // Scan parameter.
+  double kperp_rhos = 0.5; // Scan parameter.
   double nperiod = 0.1;
 
   double beta_e = beta_hat * 2.0 * me / mi;
