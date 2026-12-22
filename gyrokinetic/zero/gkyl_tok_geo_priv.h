@@ -54,8 +54,19 @@ struct tok_dg_arc_piece {
   double length; // Poloidal arc over these limits [m].
 };
 
+// Last closed-contour q integral; the equilibrium is immutable during its owning pass.
+struct tok_closed_q_cache {
+  const struct gkyl_tok_geo *geo; // Borrowed equilibrium used by this integral.
+  double psi; // Flux label of the completed contour.
+  double zmin, zmax; // Turning-height bounds used to construct the contour [m].
+  double rright; // Radius selecting the initial branch [m].
+  double value; // Finite signed COCOS 3 safety factor.
+  bool valid; // Whether a successful integral has populated the cache.
+};
+
 // Function context to pass to root finder
 struct arc_length_ctx {
+  struct tok_closed_q_cache closed_q; // Pass-owned reuse; never shared across geometry objects.
   const struct gkyl_tok_geo *geo;
   struct tok_theta_map theta_map; // Shared by all flux rows in this geometry pass.
   double rplate; // Strike radius from plate_func_lower [m].

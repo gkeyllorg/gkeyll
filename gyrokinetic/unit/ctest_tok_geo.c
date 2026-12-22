@@ -720,6 +720,63 @@ test_tok_ordered_cocos_ho(void)
   }
 }
 
+// Repeated q requests reuse a completed contour; a changed flux must match a fresh integral.
+static void
+test_tok_qprofile_cache_ho(void)
+{
+  struct gkyl_efit_inp einp = {
+    .filepath = "gyrokinetic/data/eqdsk/asdex.geqdsk",
+    .rz_poly_order = 2,
+    .flux_poly_order = 1,
+  };
+  struct gkyl_tok_geo_grid_inp inp = {
+    .ftype = GKYL_GEOMETRY_TOKAMAK_CORE,
+    .rmin = 0,
+    .rmax = 5,
+    .rclose = 2.5,
+    .rright = 2.5,
+    .rleft = 0.7,
+    .zmin = -1.3,
+    .zmax = 1.0,
+  };
+  struct gkyl_tok_geo *geo = gkyl_tok_geo_new(&einp, &inp);
+  geo->rleft = inp.rleft;
+  geo->rright = inp.rright;
+  geo->rmin = inp.rmin;
+  geo->rmax = inp.rmax;
+  int nz = geo->rzgrid.cells[1];
+  double *memo = gkyl_malloc(3 * nz * sizeof(double));
+  struct arc_length_ctx ctx = {.geo = geo, .ftype = inp.ftype, .zmaxis = geo->zmaxis};
+  struct plate_ctx plate = {.geo = geo};
+
+  // Both fluxes are regular closed surfaces, away from the singular separatrix.
+  for (int row = 0; row < 2; ++row) {
+    tok_find_endpoints(
+      &inp, geo, &ctx, &plate, 0.04 + 0.01 * row, 0, memo, memo + nz, memo + 2 * nz
+    );
+    double value = tok_qprofile_func(&ctx);
+    TEST_CHECK(gkyl_is_dfinite(value) && ctx.closed_q.valid);
+    TEST_CHECK(tok_qprofile_func(&ctx) == value);
+    struct arc_length_ctx fresh = ctx;
+    fresh.closed_q.valid = false;
+    TEST_CHECK(tok_qprofile_func(&fresh) == value);
+  }
+
+  // A new branch reference is a different request even if it selects the same root.
+  ctx.rright += 0.01;
+  double changed = tok_qprofile_func(&ctx);
+  struct arc_length_ctx fresh = ctx;
+  fresh.closed_q.valid = false;
+  TEST_CHECK(gkyl_is_dfinite(changed) && tok_qprofile_func(&fresh) == changed);
+  TEST_CHECK(ctx.closed_q.rright == ctx.rright);
+
+  // Exact saddles retain their unavailable q diagnostic even after a valid cached row.
+  ctx.psi = geo->psisep;
+  TEST_CHECK(!gkyl_is_dfinite(tok_qprofile_func(&ctx)));
+  gkyl_free(memo);
+  gkyl_tok_geo_release(geo);
+}
+
 // Compare core q with EQDSK and check finite, identical full-connection SOL
 // profiles for the unsplit contour and each of its three block types.
 static void
@@ -2221,6 +2278,7 @@ test_tok_flux_nonfinite_ho(void)
 }
 
 TEST_LIST = {
+  {"test_tok_qprofile_cache_ho", test_tok_qprofile_cache_ho},
   {"test_tok_flux_nonfinite_ho", test_tok_flux_nonfinite_ho},
   {"test_tok_ordered_cocos_ho", test_tok_ordered_cocos_ho},
   {"test_tok_saddle_phase_ho", test_tok_saddle_phase_ho},

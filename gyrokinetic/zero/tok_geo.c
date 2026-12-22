@@ -473,9 +473,16 @@ phi_func(double alpha_curr, double Z, void *ctx)
  * @return Signed COCOS 3 safety factor, or NaN if tracing or phase integration fails.
  */
 static double
-tok_closed_qprofile(const struct arc_length_ctx *ctx)
+tok_closed_qprofile(struct arc_length_ctx *ctx)
 {
   const struct gkyl_tok_geo *geo = ctx->geo;
+  struct tok_closed_q_cache *cache = &ctx->closed_q;
+  if (cache->valid && cache->geo == geo && cache->psi == ctx->psi && cache->zmin == ctx->zmin &&
+      cache->zmax == ctx->zmax && cache->rright == ctx->rright) {
+    return cache->value;
+  }
+  cache->valid = false;
+
   double roots[16], slopes[16], gr[16], gz[16];
   int nr = gkyl_tok_geo_R_psiZ(geo, ctx->psi, geo->zmaxis, 16, roots, slopes, gr, gz);
   if (nr < 1) {
@@ -499,7 +506,17 @@ tok_closed_qprofile(const struct arc_length_ctx *ctx)
     }
     phase += increment;
   }
-  return geo->theta_orientation * phase / (2 * M_PI);
+  double value = geo->theta_orientation * phase / (2 * M_PI);
+  *cache = (struct tok_closed_q_cache){
+    .geo = geo,
+    .psi = ctx->psi,
+    .zmin = ctx->zmin,
+    .zmax = ctx->zmax,
+    .rright = ctx->rright,
+    .value = value,
+    .valid = gkyl_is_dfinite(value),
+  };
+  return value;
 }
 
 // Signed q on closed contours; full-connection toroidal winding on open contours.
