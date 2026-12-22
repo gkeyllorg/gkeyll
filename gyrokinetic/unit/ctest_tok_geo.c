@@ -597,7 +597,7 @@ test_tok_linear_flux_derivs_ho(void)
  *
  */
 static void
-test_tok_curl_quadratic(void)
+test_tok_curl_quadratic_ho(void)
 {
   tok_check_curl(false, 2);
 }
@@ -607,7 +607,7 @@ test_tok_curl_quadratic(void)
  *
  */
 static void
-test_tok_curl_cubic(void)
+test_tok_curl_cubic_ho(void)
 {
   tok_check_curl(true, 2);
 }
@@ -617,7 +617,7 @@ test_tok_curl_cubic(void)
  *
  */
 static void
-test_tok_cubic_quadratic_limit(void)
+test_tok_cubic_quadratic_limit_ho(void)
 {
   struct gkyl_basis basis;
   gkyl_cart_modal_tensor(&basis, 2, 3);
@@ -723,7 +723,7 @@ test_tok_ordered_cocos_ho(void)
 // Compare core q with EQDSK and check finite, identical full-connection SOL
 // profiles for the unsplit contour and each of its three block types.
 static void
-test_tok_qprofile_branches(void)
+test_tok_qprofile_branches_ho(void)
 {
   struct gkyl_efit_inp einp = {
     .filepath = "gyrokinetic/data/eqdsk/asdex.geqdsk",
@@ -2245,11 +2245,11 @@ TEST_LIST = {
   {"test_tok_separatrix_flux_ho", test_tok_separatrix_flux_ho},
   {"test_tok_extent_missing_xpts_ho", test_tok_extent_missing_xpts_ho},
   {"test_tok_inboard_sol_extent_ho", test_tok_inboard_sol_extent_ho},
-  {"tok_qprofile_branches", test_tok_qprofile_branches},
-  {"tok_cubic_quadratic_limit", test_tok_cubic_quadratic_limit},
+  {"tok_qprofile_branches_ho", test_tok_qprofile_branches_ho},
+  {"tok_cubic_quadratic_limit_ho", test_tok_cubic_quadratic_limit_ho},
   {"test_tok_curl_linear_ho", test_tok_curl_linear_ho},
   {"test_tok_linear_flux_derivs_ho", test_tok_linear_flux_derivs_ho},
-  {"tok_curl_quadratic", test_tok_curl_quadratic},
-  {"tok_curl_cubic", test_tok_curl_cubic},
+  {"tok_curl_quadratic_ho", test_tok_curl_quadratic_ho},
+  {"tok_curl_cubic_ho", test_tok_curl_cubic_ho},
   {NULL, NULL}
 };

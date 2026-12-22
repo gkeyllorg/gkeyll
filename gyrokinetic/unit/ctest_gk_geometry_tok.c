@@ -1338,12 +1338,12 @@ check_tokamak_partitions(bool analytic)
 }
 
 static void
-test_tok_partitions_numeric(void)
+test_tok_partitions_numeric_ho(void)
 {
   check_tokamak_partitions(false);
 }
 static void
-test_tok_partitions_analytic(void)
+test_tok_partitions_analytic_ho(void)
 {
   check_tokamak_partitions(true);
 }
@@ -1353,7 +1353,7 @@ test_tok_partitions_analytic(void)
  * tangent consistency after modal reconstruction, and axisymmetric angular derivatives.
  */
 static void
-test_tok_world_slice(void)
+test_tok_world_slice_ho(void)
 {
   for (int ndim = 1; ndim <= 2; ++ndim) {
     struct gkyl_gk_geometry_inp inp = {
@@ -4408,12 +4408,30 @@ tok_check_optional_inner_plate_grid(
     TEST_CHECK(fabs(rz[1] + 1.4) < 1e-10);
   }
   if (*reference) {
-    double error = 0;
-    compare_nodes(
-      geo->geo_corn.mc2p_nodal, *reference, &geo->nrange_corn, &geo->nrange_corn, 0, 0, &error,
-      "optional plate reference"
-    );
-    TEST_CHECK(error < 1e-10);
+    struct gkyl_range_iter iter;
+    gkyl_range_iter_init(&iter, &geo->nrange_corn);
+    while (gkyl_range_iter_next(&iter)) {
+      long loc = gkyl_range_idx(&geo->nrange_corn, iter.idx);
+      const double *actual = gkyl_array_cfetch(geo->geo_corn.mc2p_nodal, loc);
+      const double *expected = gkyl_array_cfetch(*reference, loc);
+      int xpt_index = tok->theta_orientation > 0 ? geo->nrange_corn.lower[2] :
+                                                   geo->nrange_corn.upper[2];
+      for (int comp = 0; comp < 3; ++comp) {
+        // The separatrix phase is singular at the X-point. Its contour
+        // integration stops at sqrt(DBL_EPSILON) relative accuracy.
+        bool xpt_phase = private_flux && comp == 2 && iter.idx[0] == geo->nrange_corn.lower[0] &&
+                         iter.idx[2] == xpt_index;
+        double tol = xpt_phase ? 4 * sqrt(DBL_EPSILON) : 1e-10;
+        TEST_CHECK(
+          gkyl_is_dfinite(actual[comp]) && gkyl_is_dfinite(expected[comp]) &&
+          fabs(actual[comp] - expected[comp]) < tol * fmax(1., fabs(expected[comp]))
+        );
+        TEST_MSG(
+          "optional plate reference at %d %d %d component %d: actual %.17g reference %.17g",
+          iter.idx[0], iter.idx[1], iter.idx[2], comp, actual[comp], expected[comp]
+        );
+      }
+    }
   } else {
     *reference = gkyl_array_clone(geo->geo_corn.mc2p_nodal);
   }
@@ -5934,58 +5952,58 @@ test_tok_signed_face_jacobian_dev(void)
 #endif
 
 TEST_LIST = {
-  {"test_tok_optional_workspace_ho", test_tok_optional_workspace_ho},
-  {"test_tok_optional_cache_lifetime_ho", test_tok_optional_cache_lifetime_ho},
-  {"test_tok_plate_coverage_ho", test_tok_plate_coverage_ho},
-  {"test_tok_optional_closed_core_ho", test_tok_optional_closed_core_ho},
-  {"test_tok_optional_relative_theta_ho", test_tok_optional_relative_theta_ho},
-  {"test_tok_trial_stencil_ho", test_tok_trial_stencil_ho},
-  {"test_tok_trial_jacobian_ho", test_tok_trial_jacobian_ho},
+  {"gk_geo_tok_optional_workspace_ho", test_tok_optional_workspace_ho},
+  {"gk_geo_tok_optional_cache_lifetime_ho", test_tok_optional_cache_lifetime_ho},
+  {"gk_geo_tok_plate_coverage_ho", test_tok_plate_coverage_ho},
+  {"gk_geo_tok_optional_closed_core_ho", test_tok_optional_closed_core_ho},
+  {"gk_geo_tok_optional_relative_theta_ho", test_tok_optional_relative_theta_ho},
+  {"gk_geo_tok_trial_stencil_ho", test_tok_trial_stencil_ho},
+  {"gk_geo_tok_trial_jacobian_ho", test_tok_trial_jacobian_ho},
 #ifdef GKYL_HAVE_CUDA
-  {"test_tok_signed_face_jacobian_dev", test_tok_signed_face_jacobian_dev},
+  {"gk_geo_tok_signed_face_jacobian_dev", test_tok_signed_face_jacobian_dev},
 #endif
-  {"test_tok_metric_duality_ho", test_tok_metric_duality_ho},
-  {"test_tok_radial_face_metric_ho", test_tok_radial_face_metric_ho},
-  {"test_tok_sheared_jacobian_ho", test_tok_sheared_jacobian_ho},
-  {"test_tok_separatrix_arc_ho", test_tok_separatrix_arc_ho},
-  {"test_tok_one_xpt_sizing_ho", test_tok_one_xpt_sizing_ho},
-  {"test_tok_half_sol_plates_ho", test_tok_half_sol_plates_ho},
-  {"test_tok_optional_plate_window_ho", test_tok_optional_plate_window_ho},
-  {"test_tok_optional_pf_multi_plate_ho", test_tok_optional_pf_multi_plate_ho},
-  {"test_tok_optional_reflected_multi_plate_ho", test_tok_optional_reflected_multi_plate_ho},
-  {"test_tok_optional_extent_chain_ho", test_tok_optional_extent_chain_ho},
-  {"test_tok_optional_target_maps_ho", test_tok_optional_target_maps_ho},
-  {"test_tok_optional_inactive_target_ho", test_tok_optional_inactive_target_ho},
-  {"test_tok_sol_strike_window_ho", test_tok_sol_strike_window_ho},
-  {"test_tok_sol_callback_window_ho", test_tok_sol_callback_window_ho},
-  {"test_tok_pf_callback_window_ho", test_tok_pf_callback_window_ho},
-  {"test_tok_lsn_callback_window_ho", test_tok_lsn_callback_window_ho},
-  {"test_tok_sol_callback_dg_jump_ho", test_tok_sol_callback_dg_jump_ho},
-  {"test_tok_strike_leg_ho", test_tok_strike_leg_ho},
-  {"test_tok_strike_separatrix_ho", test_tok_strike_separatrix_ho},
-  {"test_tok_strike_beside_xpt_ho", test_tok_strike_beside_xpt_ho},
-  {"test_tok_fixed_plate_bounds_ho", test_tok_fixed_plate_bounds_ho},
-  {"test_tok_core_pf_window_ho", test_tok_core_pf_window_ho},
-  {"test_tok_block_relative_theta_ho", test_tok_block_relative_theta_ho},
-  {"test_tok_lsn_sol_arc_ho", test_tok_lsn_sol_arc_ho},
-  {"test_tok_lsn_shared_separatrix_ho", test_tok_lsn_shared_separatrix_ho},
-  {"test_tok_half_dn_shared_separatrix_ho", test_tok_half_dn_shared_separatrix_ho},
-  {"test_tok_full_dn_shared_separatrix_ho", test_tok_full_dn_shared_separatrix_ho},
-  {"test_tok_lsn_core_xptcut_ho", test_tok_lsn_core_xptcut_ho},
-  {"test_tok_upper_pf_ray_placement_ho", test_tok_upper_pf_ray_placement_ho},
-  {"test_tok_pf_ray_placement_ho", test_tok_pf_ray_placement_ho},
-  {"test_tok_lsn_upper_trace_ho", test_tok_lsn_upper_trace_ho},
-  {"test_tok_full_dn_sol_rays_ho", test_tok_full_dn_sol_rays_ho},
-  {"test_tok_sol_ray_placement_ho", test_tok_sol_ray_placement_ho},
-  {"test_tok_step_midplane_phase_ho", test_tok_step_midplane_phase_ho},
-  {"test_tok_core_ray_placement_ho", test_tok_core_ray_placement_ho},
-  {"test_tok_half_domain_sep_trace_ho", test_tok_half_domain_sep_trace_ho},
-  {"test_tok_radial_map_slope_ho", test_tok_radial_map_slope_ho},
-  {"test_tok_compressed_xpts_ho", test_tok_compressed_xpts_ho},
-  {"test_tok_unsupported_xpt_compression_ho", test_tok_unsupported_xpt_compression_ho},
-  {"gk_geo_tok_world_slice", test_tok_world_slice},
-  {"gk_geo_tok_partitions_numeric", test_tok_partitions_numeric},
-  {"gk_geo_tok_partitions_analytic", test_tok_partitions_analytic},
+  {"gk_geo_tok_metric_duality_ho", test_tok_metric_duality_ho},
+  {"gk_geo_tok_radial_face_metric_ho", test_tok_radial_face_metric_ho},
+  {"gk_geo_tok_sheared_jacobian_ho", test_tok_sheared_jacobian_ho},
+  {"gk_geo_tok_separatrix_arc_ho", test_tok_separatrix_arc_ho},
+  {"gk_geo_tok_one_xpt_sizing_ho", test_tok_one_xpt_sizing_ho},
+  {"gk_geo_tok_half_sol_plates_ho", test_tok_half_sol_plates_ho},
+  {"gk_geo_tok_optional_plate_window_ho", test_tok_optional_plate_window_ho},
+  {"gk_geo_tok_optional_pf_multi_plate_ho", test_tok_optional_pf_multi_plate_ho},
+  {"gk_geo_tok_optional_reflected_multi_plate_ho", test_tok_optional_reflected_multi_plate_ho},
+  {"gk_geo_tok_optional_extent_chain_ho", test_tok_optional_extent_chain_ho},
+  {"gk_geo_tok_optional_target_maps_ho", test_tok_optional_target_maps_ho},
+  {"gk_geo_tok_optional_inactive_target_ho", test_tok_optional_inactive_target_ho},
+  {"gk_geo_tok_sol_strike_window_ho", test_tok_sol_strike_window_ho},
+  {"gk_geo_tok_sol_callback_window_ho", test_tok_sol_callback_window_ho},
+  {"gk_geo_tok_pf_callback_window_ho", test_tok_pf_callback_window_ho},
+  {"gk_geo_tok_lsn_callback_window_ho", test_tok_lsn_callback_window_ho},
+  {"gk_geo_tok_sol_callback_dg_jump_ho", test_tok_sol_callback_dg_jump_ho},
+  {"gk_geo_tok_strike_leg_ho", test_tok_strike_leg_ho},
+  {"gk_geo_tok_strike_separatrix_ho", test_tok_strike_separatrix_ho},
+  {"gk_geo_tok_strike_beside_xpt_ho", test_tok_strike_beside_xpt_ho},
+  {"gk_geo_tok_fixed_plate_bounds_ho", test_tok_fixed_plate_bounds_ho},
+  {"gk_geo_tok_core_pf_window_ho", test_tok_core_pf_window_ho},
+  {"gk_geo_tok_block_relative_theta_ho", test_tok_block_relative_theta_ho},
+  {"gk_geo_tok_lsn_sol_arc_ho", test_tok_lsn_sol_arc_ho},
+  {"gk_geo_tok_lsn_shared_separatrix_ho", test_tok_lsn_shared_separatrix_ho},
+  {"gk_geo_tok_half_dn_shared_separatrix_ho", test_tok_half_dn_shared_separatrix_ho},
+  {"gk_geo_tok_full_dn_shared_separatrix_ho", test_tok_full_dn_shared_separatrix_ho},
+  {"gk_geo_tok_lsn_core_xptcut_ho", test_tok_lsn_core_xptcut_ho},
+  {"gk_geo_tok_upper_pf_ray_placement_ho", test_tok_upper_pf_ray_placement_ho},
+  {"gk_geo_tok_pf_ray_placement_ho", test_tok_pf_ray_placement_ho},
+  {"gk_geo_tok_lsn_upper_trace_ho", test_tok_lsn_upper_trace_ho},
+  {"gk_geo_tok_full_dn_sol_rays_ho", test_tok_full_dn_sol_rays_ho},
+  {"gk_geo_tok_sol_ray_placement_ho", test_tok_sol_ray_placement_ho},
+  {"gk_geo_tok_step_midplane_phase_ho", test_tok_step_midplane_phase_ho},
+  {"gk_geo_tok_core_ray_placement_ho", test_tok_core_ray_placement_ho},
+  {"gk_geo_tok_half_domain_sep_trace_ho", test_tok_half_domain_sep_trace_ho},
+  {"gk_geo_tok_radial_map_slope_ho", test_tok_radial_map_slope_ho},
+  {"gk_geo_tok_compressed_xpts_ho", test_tok_compressed_xpts_ho},
+  {"gk_geo_tok_unsupported_xpt_compression_ho", test_tok_unsupported_xpt_compression_ho},
+  {"gk_geo_tok_world_slice_ho", test_tok_world_slice_ho},
+  {"gk_geo_tok_partitions_numeric_ho", test_tok_partitions_numeric_ho},
+  {"gk_geo_tok_partitions_analytic_ho", test_tok_partitions_analytic_ho},
   {"gk_geo_tok_elliptical_ho", test_tok_elliptical_ho},
   {"gk_geo_tok_3x_p1_straight_cylinder_ho", test_tok_3x_p1_straight_cylinder_ho},
   {"gk_geo_tok_asdex_qprofile_core_ho", test_tok_asdex_qprofile_core_ho},
