@@ -101,7 +101,7 @@ GKYL_CU_DH double dg_gyrokinetic_no_by_vol_3x2v_ser_p1(const double *w, const do
   alphavpar[0] = ((-(0.5*B3overB[1]*hamil[7])-0.5*B3overB[0]*hamil[3])*rdz2)/(vmap[1]*m_); 
   alphavpar[1] = ((-(0.5*B3overB[0]*hamil[7])-0.5*B3overB[1]*hamil[3])*rdz2)/(vmap[1]*m_); 
   alphavpar[2] = ((-(0.5*B3overB[1]*hamil[16])-0.5*B3overB[0]*hamil[8])*rdz2)/(vmap[1]*m_); 
-  alphavpar[3] = ((-(0.5*B3overB[5]*hamil[7])-0.5*hamil[3]*B3overB[3])*rdz2)/(vmap[1]*m_); 
+  alphavpar[3] = ((-(0.5*B3overB[5]*hamil[7])-0.5*B3overB[3]*hamil[3])*rdz2)/(vmap[1]*m_); 
   alphavpar[5] = ((-(0.5*B3overB[1]*hamil[21])-0.5*B3overB[0]*hamil[14])*rdz2)/(vmap[1]*m_); 
   alphavpar[6] = ((-(0.5*B3overB[0]*hamil[16])-0.5*B3overB[1]*hamil[8])*rdz2)/(vmap[1]*m_); 
   alphavpar[7] = ((-(0.5*B3overB[3]*hamil[7])-0.5*hamil[3]*B3overB[5])*rdz2)/(vmap[1]*m_); 

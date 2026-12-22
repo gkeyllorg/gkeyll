@@ -57,7 +57,7 @@ GKYL_CU_DH double dg_gyrokinetic_no_by_vol_2x2v_ser_p1(const double *w, const do
   alphaz[1] = (0.7071067811865475*B3overB[1]*hamil[3]*rdz2)/(vmap[1]*m_); 
   alphaz[2] = (0.7071067811865475*B3overB[2]*hamil[3]*rdz2)/(vmap[1]*m_); 
   alphaz[3] = (1.5811388300841895*B3overB[0]*hamil[16]*rdz2)/(vmap[1]*m_); 
-  alphaz[5] = (0.7071067811865475*hamil[3]*B3overB[3]*rdz2)/(vmap[1]*m_); 
+  alphaz[5] = (0.7071067811865475*B3overB[3]*hamil[3]*rdz2)/(vmap[1]*m_); 
   alphaz[6] = (1.5811388300841895*B3overB[1]*hamil[16]*rdz2)/(vmap[1]*m_); 
   alphaz[7] = (1.5811388300841895*B3overB[2]*hamil[16]*rdz2)/(vmap[1]*m_); 
   alphaz[11] = (1.5811388300841895*B3overB[3]*hamil[16]*rdz2)/(vmap[1]*m_); 
@@ -79,7 +79,7 @@ GKYL_CU_DH double dg_gyrokinetic_no_by_vol_2x2v_ser_p1(const double *w, const do
   double alphavpar[24] = {0.}; 
   alphavpar[0] = ((-(0.7071067811865475*B3overB[1]*hamil[5])-0.7071067811865475*B3overB[0]*hamil[2])*rdz2)/(vmap[1]*m_); 
   alphavpar[1] = ((-(0.7071067811865475*B3overB[0]*hamil[5])-0.7071067811865475*B3overB[1]*hamil[2])*rdz2)/(vmap[1]*m_); 
-  alphavpar[2] = ((-(0.7071067811865475*B3overB[3]*hamil[5])-0.7071067811865475*hamil[2]*B3overB[2])*rdz2)/(vmap[1]*m_); 
+  alphavpar[2] = ((-(0.7071067811865475*B3overB[3]*hamil[5])-0.7071067811865475*B3overB[2]*hamil[2])*rdz2)/(vmap[1]*m_); 
   alphavpar[4] = ((-(0.7071067811865475*B3overB[1]*hamil[12])-0.7071067811865475*B3overB[0]*hamil[9])*rdz2)/(vmap[1]*m_); 
   alphavpar[5] = ((-(0.7071067811865475*B3overB[2]*hamil[5])-0.7071067811865475*hamil[2]*B3overB[3])*rdz2)/(vmap[1]*m_); 
   alphavpar[8] = ((-(0.7071067811865475*B3overB[0]*hamil[12])-0.7071067811865475*B3overB[1]*hamil[9])*rdz2)/(vmap[1]*m_); 
