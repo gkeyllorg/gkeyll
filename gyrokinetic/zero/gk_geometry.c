@@ -245,6 +245,10 @@ gkyl_gk_geometry_populate_nodal(struct gk_geometry *gk_geom)
     n2m, &gk_geom->basis, &gk_geom->grid, &gk_geom->nrange_int, &gk_geom->local, 3,
     gk_geom->geo_int.dualcurlbhat_nodal, gk_geom->geo_int.dualcurlbhat, true
   );
+  gkyl_nodal_ops_m2n(
+    n2m, &gk_geom->basis, &gk_geom->grid, &gk_geom->nrange_int, &gk_geom->local, 3,
+    gk_geom->geo_int.bioverJB_nodal, gk_geom->geo_int.bioverJB, true
+  );
 
   // Populate nodal arrays for config space surface terms
   int lower[gk_geom->grid.ndim];
