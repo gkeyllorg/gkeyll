@@ -136,7 +136,7 @@ test_dg_gyrokinetic_ho()
 // The reduced 1D operator must ignore curvature while retaining electric and
 // mirror acceleration. Exercise both volume and velocity-surface kernels.
 static void
-test_dg_gyrokinetic_parallel_only_1x(void)
+test_dg_gyrokinetic_parallel_only_1x_ho(void)
 {
   // Cover both v_parallel alone and (v_parallel, mu) velocity spaces.
   for (int vdim = 1; vdim <= 2; ++vdim) {
@@ -222,7 +222,7 @@ test_dg_gyrokinetic_parallel_only_1x(void)
 #endif
 
 TEST_LIST = {
-  {"dg_gyrokinetic_parallel_only_1x", test_dg_gyrokinetic_parallel_only_1x},
+  {"dg_gyrokinetic_parallel_only_1x_ho", test_dg_gyrokinetic_parallel_only_1x_ho},
   {"dg_gyrokinetic_ho", test_dg_gyrokinetic_ho},
 #ifdef GKYL_HAVE_CUDA
 #endif

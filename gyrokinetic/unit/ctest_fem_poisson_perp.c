@@ -2459,7 +2459,7 @@ fem_poisson_perp_repeat_gpu(int ny)
 }
 
 static void
-test_fem_poisson_perp_repeat_gpu(void)
+test_fem_poisson_perp_repeat_dev(void)
 {
   // Exercise deterministic assembly on both even and odd periodic grids.
   fem_poisson_perp_repeat_gpu(10);
@@ -2566,7 +2566,7 @@ TEST_LIST = {
 //  { "test_fem_poisson_perp_3x_p2_dirichletx_neumannx_dirichlety_dev", test_fem_poisson_perp_3x_p2_dirichletx_neumannx_dirichlety_consteps_dev },
 //  { "test_fem_poisson_perp_3x_p2_neumannx_dirichletx_periodicy_dev", test_fem_poisson_perp_3x_p2_neumannx_dirichletx_periodicy_consteps_dev },
 #if defined(GKYL_HAVE_CUDSS) && defined(GKYL_DETERMINISTIC_REDUCTIONS_GPU)
-  {"test_fem_poisson_perp_repeat_gpu", test_fem_poisson_perp_repeat_gpu},
+  {"test_fem_poisson_perp_repeat_dev", test_fem_poisson_perp_repeat_dev},
 #endif
 #endif
   {NULL, NULL}

@@ -26,15 +26,15 @@
 //
 // What each test pins:
 //
-//   p1_corner_node_spacing   Positive control. p1 must keep working; it is the
+//   p1_corner_node_spacing_ho   Positive control. p1 must keep working; it is the
 //                            only order this campaign has ever exercised.
-//   p2_corner_node_spacing   Defect 3.1. `dx_fact` is written
+//   p2_corner_node_spacing_ho   Defect 3.1. `dx_fact` is written
 //                            `poly_order == 1.0/poly_order` -- a comparison,
 //                            not a division. At p1 it yields 1.0, which is the
 //                            correct factor, so p1 hides it. At p2 it yields
 //                            0.0, so dpsi and dalpha become zero and every
 //                            node collapses onto the block's lower bound.
-//   p2_fd_steps_nonzero      Defect 3.1, second consequence. The same zero
+//   p2_fd_steps_nonzero_ho      Defect 3.1, second consequence. The same zero
 //                            factor reaches dzc[], the finite-difference steps
 //                            the metric calculation divides by.
 //   p2_interior_quadrature   Defect 3.1b. Interior nodes are each cell's
@@ -285,7 +285,7 @@ check_corner_nodes(int poly_order)
 // Positive control: p1 is the only order the campaign has ever run, and the
 // defect is invisible there. If this fails, the fixture is wrong, not the code.
 static void
-test_p1_corner_node_spacing(void)
+test_p1_corner_node_spacing_ho(void)
 {
   check_corner_nodes(1);
 }
@@ -293,9 +293,9 @@ test_p1_corner_node_spacing(void)
 // Defect 3.1. Fails on the unfixed library: dpsi and dalpha are multiplied by
 // zero, so every corner node reports psi = psi_min and alpha = alpha_min.
 static void
-test_p2_corner_node_spacing(void)
+test_p2_corner_node_spacing_ho(void)
 {
-  if (skip_unless_supported(2, "p2_corner_node_spacing")) {
+  if (skip_unless_supported(2, "p2_corner_node_spacing_ho")) {
     return;
   }
   check_corner_nodes(2);
@@ -306,9 +306,9 @@ test_p2_corner_node_spacing(void)
 // At p2 the unfixed library sets all three to exactly zero, which the metric
 // code then divides by.
 static void
-test_p2_fd_steps_nonzero(void)
+test_p2_fd_steps_nonzero_ho(void)
 {
-  if (skip_unless_supported(2, "p2_fd_steps_nonzero")) {
+  if (skip_unless_supported(2, "p2_fd_steps_nonzero_ho")) {
     return;
   }
   struct gkyl_position_map *pmap = NULL;
@@ -342,9 +342,9 @@ test_p2_fd_steps_nonzero(void)
 // instead of 0.1127h, 0.5h, 0.8873h, and then steps onto the cell boundary.
 // Only the centre node is right.
 static void
-test_p2_interior_quadrature_nodes(void)
+test_p2_interior_quadrature_nodes_ho(void)
 {
-  if (skip_unless_supported(2, "p2_interior_quadrature_nodes")) {
+  if (skip_unless_supported(2, "p2_interior_quadrature_nodes_ho")) {
     return;
   }
   struct gkyl_position_map *pmap = NULL;
@@ -409,7 +409,7 @@ test_p2_interior_quadrature_nodes(void)
 // finish must be refused up front, by name, leaving nothing behind -- not
 // discovered as a NULL function pointer thousands of nodes into construction.
 static void
-test_p2_refused_when_no_inverse_kernel(void)
+test_p2_refused_when_no_inverse_kernel_ho(void)
 {
   if (geometry_order_supported(2)) {
     // The kernel now exists: the refusal must be gone, not merely unreachable.
@@ -474,7 +474,7 @@ test_p2_refused_when_no_inverse_kernel(void)
 // is on the DIAGNOSTIC, not merely on dying: an uninitialised shape can crash
 // on its own, and a crash without a message would let the unfixed library pass.
 static void
-test_unsupported_poly_order_rejected(void)
+test_unsupported_poly_order_rejected_ho(void)
 {
   const int unsupported[] = {3, 4};
   for (size_t k = 0; k < sizeof(unsupported) / sizeof(unsupported[0]); ++k) {
@@ -531,11 +531,11 @@ test_unsupported_poly_order_rejected(void)
 }
 
 TEST_LIST = {
-  {"p1_corner_node_spacing", test_p1_corner_node_spacing},
-  {"p2_corner_node_spacing", test_p2_corner_node_spacing},
-  {"p2_fd_steps_nonzero", test_p2_fd_steps_nonzero},
-  {"p2_interior_quadrature_nodes", test_p2_interior_quadrature_nodes},
-  {"p2_refused_when_no_inverse_kernel", test_p2_refused_when_no_inverse_kernel},
-  {"unsupported_poly_order_rejected", test_unsupported_poly_order_rejected},
+  {"p1_corner_node_spacing_ho", test_p1_corner_node_spacing_ho},
+  {"p2_corner_node_spacing_ho", test_p2_corner_node_spacing_ho},
+  {"p2_fd_steps_nonzero_ho", test_p2_fd_steps_nonzero_ho},
+  {"p2_interior_quadrature_nodes_ho", test_p2_interior_quadrature_nodes_ho},
+  {"p2_refused_when_no_inverse_kernel_ho", test_p2_refused_when_no_inverse_kernel_ho},
+  {"unsupported_poly_order_rejected_ho", test_unsupported_poly_order_rejected_ho},
   {NULL, NULL}
 };

@@ -1889,7 +1889,7 @@ test_boltz_pot_ambi_phi_calc_3x_parabola_ho()
 // Recover a known surface flux from the actual DG boundary lift, at both ends
 // and two cell widths. The former trace-based formula returns twice this flux.
 static void
-test_boltz_boundary_lift(void)
+test_boltz_boundary_lift_ho(void)
 {
   double w[2] = {0.0}, vmap[2] = {0.0, sqrt(2.0 / 3.0)}, prime[1] = {1.0};
   double one[2] = {sqrt(2.0), 0.0}, zero[2] = {0.0};
@@ -1913,7 +1913,7 @@ test_boltz_boundary_lift(void)
 
 // Check both orders and all dimensions against manufactured boundary and volume fields.
 static void
-test_boltz_manufactured_ambi(void)
+test_boltz_manufactured_ambi_ho(void)
 {
   for (int d = 1; d <= 3; ++d) {
     for (int p = 1; p <= 2; ++p) {
@@ -2024,7 +2024,7 @@ check_combined_reference(int cdim, bool gpu)
 
 // Exercise the combined closure in each configuration dimension on the CPU.
 static void
-test_boltz_combined_reference(void)
+test_boltz_combined_reference_ho(void)
 {
   for (int d = 1; d <= 3; ++d) {
     check_combined_reference(d, false);
@@ -2033,7 +2033,7 @@ test_boltz_combined_reference(void)
 
 // Check both orders and all dimensions against manufactured boundary and volume fields.
 static void
-test_boltz_manufactured_0curr(void)
+test_boltz_manufactured_0curr_ho(void)
 {
   for (int d = 1; d <= 3; ++d) {
     for (int p = 1; p <= 2; ++p) {
@@ -2155,7 +2155,7 @@ check_boltz_fallback(int cdim, int poly_order, bool gpu)
 
 // Verify equal-end model agreement and invalid-input fallbacks in every supported basis.
 static void
-test_boltz_equal_ends_and_fallback(void)
+test_boltz_equal_ends_and_fallback_ho(void)
 {
   for (int d = 1; d <= 3; ++d) {
     for (int p = 1; p <= 2; ++p) {
@@ -2213,8 +2213,8 @@ test_boltz_equal_ends_and_fallback_dev(void)
 #endif
 
 TEST_LIST = {
-  {"test_boltz_manufactured_ambi", test_boltz_manufactured_ambi},
-  {"test_boltz_boundary_lift", test_boltz_boundary_lift},
+  {"test_boltz_manufactured_ambi_ho", test_boltz_manufactured_ambi_ho},
+  {"test_boltz_boundary_lift_ho", test_boltz_boundary_lift_ho},
   {"test_boltz_pot_ambi_init_1x_ho", test_boltz_pot_ambi_init_1x_ho},
   {"test_boltz_pot_ambi_reference_1x_ho", test_boltz_pot_ambi_reference_1x_ho},
   {"test_boltz_pot_ambi_phi_calc_1x_ho", test_boltz_pot_ambi_phi_calc_1x_ho},
@@ -2231,9 +2231,9 @@ TEST_LIST = {
   {"test_boltz_pot_ambi_phi_calc_2x_parabola_ho", test_boltz_pot_ambi_phi_calc_2x_parabola_ho},
   {"test_boltz_pot_ambi_phi_calc_3x_one_ho", test_boltz_pot_ambi_phi_calc_3x_one_ho},
   {"test_boltz_pot_ambi_phi_calc_3x_parabola_ho", test_boltz_pot_ambi_phi_calc_3x_parabola_ho},
-  {"test_boltz_equal_ends_and_fallback", test_boltz_equal_ends_and_fallback},
-  {"test_boltz_manufactured_0curr", test_boltz_manufactured_0curr},
-  {"test_boltz_combined_reference", test_boltz_combined_reference},
+  {"test_boltz_equal_ends_and_fallback_ho", test_boltz_equal_ends_and_fallback_ho},
+  {"test_boltz_manufactured_0curr_ho", test_boltz_manufactured_0curr_ho},
+  {"test_boltz_combined_reference_ho", test_boltz_combined_reference_ho},
 #ifdef GKYL_HAVE_CUDA
   {"test_boltz_manufactured_ambi_dev", test_boltz_manufactured_ambi_dev},
   {"test_boltz_equal_ends_and_fallback_dev", test_boltz_equal_ends_and_fallback_dev},
