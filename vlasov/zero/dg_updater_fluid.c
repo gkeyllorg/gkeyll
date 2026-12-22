@@ -18,7 +18,6 @@
 #include <gkyl_dg_sr_ultra_rel_euler.h>
 #include <gkyl_dg_updater_fluid.h>
 #include <gkyl_dg_updater_fluid_priv.h>
-#include <gkyl_vlasov_position_map.h>
 #include <gkyl_hyper_dg.h>
 #include <gkyl_util.h>
 
@@ -43,13 +42,20 @@ gkyl_dg_updater_fluid_inew(const struct gkyl_dg_updater_fluid_inp *inp)
   gkyl_array_clear(up->rate_surf, 0.0);
 
   // The equation object: its face-flux terms give the fluxes stored on the faces, which its
-  // surface term reads. Only the Euler, isothermal Euler and general relativistic Euler and MHD
-  // equations have flux boundary conditions.
+  // surface term reads. Only the Euler, isothermal Euler, special and general relativistic Euler,
+  // Newtonian, special and general relativistic MHD and ten-moment equations have flux boundary
+  // conditions.
   bool is_euler = up->eqn_id == GKYL_EQN_EULER || up->eqn_id == GKYL_EQN_ISO_EULER;
+  bool is_sr_euler = up->eqn_id == GKYL_EQN_SR_EULER || up->eqn_id == GKYL_EQN_SR_ULTRA_REL_EULER;
   bool is_gr_euler = up->eqn_id == GKYL_EQN_GR_EULER || up->eqn_id == GKYL_EQN_GR_ULTRA_REL_EULER;
   bool is_gr_mhd = up->eqn_id == GKYL_EQN_GR_MHD;
+  bool is_mhd = up->eqn_id == GKYL_EQN_MHD || up->eqn_id == GKYL_EQN_SR_MHD;
+  bool is_ten_moment = up->eqn_id == GKYL_EQN_TEN_MOMENT;
   for (int e = 0; e < 2 * cdim; ++e) {
-    assert(is_euler || is_gr_euler || is_gr_mhd || inp->bc[e] == GKYL_DG_FLUID_FLUX_BC_NONE);
+    assert(
+      is_euler || is_sr_euler || is_gr_euler || is_gr_mhd || is_mhd || is_ten_moment ||
+      inp->bc[e] == GKYL_DG_FLUID_FLUX_BC_NONE
+    );
   }
   if (up->eqn_id == GKYL_EQN_ADVECTION) {
     up->eqn_fluid = gkyl_dg_advection_new(inp->cbasis, inp->conf_range, up->use_gpu);
@@ -72,60 +78,77 @@ gkyl_dg_updater_fluid_inew(const struct gkyl_dg_updater_fluid_inp *inp)
     up->eqn_fluid = gkyl_dg_euler_inew(&euler_inp);
   } else if (up->eqn_id == GKYL_EQN_SR_EULER) {
     struct gkyl_dg_sr_euler_auxfields *sr_euler_in = inp->aux_inp;
-    up->eqn_fluid = gkyl_dg_sr_euler_inew(&(struct gkyl_dg_sr_euler_inp){
+    struct gkyl_dg_sr_euler_inp sr_euler_inp = {
       .cbasis = inp->cbasis,
       .conf_range = inp->conf_range,
       .wv_eqn = inp->wv_eqn,
-      .geom = inp->geom,
-      .pos_map = inp->pos_map,
+      .records = sr_euler_in->records,
       .prim = sr_euler_in->prim,
       .conf_flux_surf = up->conf_flux_surf,
       .use_gpu = up->use_gpu,
-    });
+    };
+    for (int e = 0; e < 2 * GKYL_MAX_CDIM; ++e) {
+      sr_euler_inp.bc[e] = e < 2 * cdim ? inp->bc[e] : GKYL_DG_FLUID_FLUX_BC_NONE;
+    }
+    up->eqn_fluid = gkyl_dg_sr_euler_inew(&sr_euler_inp);
   } else if (up->eqn_id == GKYL_EQN_SR_ULTRA_REL_EULER) {
     struct gkyl_dg_sr_ultra_rel_euler_auxfields *sr_ultra_rel_euler_in = inp->aux_inp;
-    up->eqn_fluid = gkyl_dg_sr_ultra_rel_euler_inew(&(struct gkyl_dg_sr_ultra_rel_euler_inp){
+    struct gkyl_dg_sr_ultra_rel_euler_inp sr_ultra_rel_euler_inp = {
       .cbasis = inp->cbasis,
       .conf_range = inp->conf_range,
       .wv_eqn = inp->wv_eqn,
-      .geom = inp->geom,
-      .pos_map = inp->pos_map,
+      .records = sr_ultra_rel_euler_in->records,
       .prim = sr_ultra_rel_euler_in->prim,
       .conf_flux_surf = up->conf_flux_surf,
       .use_gpu = up->use_gpu,
-    });
+    };
+    for (int e = 0; e < 2 * GKYL_MAX_CDIM; ++e) {
+      sr_ultra_rel_euler_inp.bc[e] = e < 2 * cdim ? inp->bc[e] : GKYL_DG_FLUID_FLUX_BC_NONE;
+    }
+    up->eqn_fluid = gkyl_dg_sr_ultra_rel_euler_inew(&sr_ultra_rel_euler_inp);
   } else if (up->eqn_id == GKYL_EQN_MHD) {
-    up->eqn_fluid = gkyl_dg_mhd_inew(&(struct gkyl_dg_mhd_inp){
+    struct gkyl_dg_mhd_auxfields *mhd_in = inp->aux_inp;
+    struct gkyl_dg_mhd_inp mhd_inp = {
       .cbasis = inp->cbasis,
       .conf_range = inp->conf_range,
       .wv_eqn = inp->wv_eqn,
-      .geom = inp->geom,
-      .pos_map = inp->pos_map,
+      .records = mhd_in->records,
       .conf_flux_surf = up->conf_flux_surf,
       .use_gpu = up->use_gpu,
-    });
+    };
+    for (int e = 0; e < 2 * GKYL_MAX_CDIM; ++e) {
+      mhd_inp.bc[e] = e < 2 * cdim ? inp->bc[e] : GKYL_DG_FLUID_FLUX_BC_NONE;
+    }
+    up->eqn_fluid = gkyl_dg_mhd_inew(&mhd_inp);
   } else if (up->eqn_id == GKYL_EQN_SR_MHD) {
     struct gkyl_dg_sr_mhd_auxfields *sr_mhd_in = inp->aux_inp;
-    up->eqn_fluid = gkyl_dg_sr_mhd_inew(&(struct gkyl_dg_sr_mhd_inp){
+    struct gkyl_dg_sr_mhd_inp sr_mhd_inp = {
       .cbasis = inp->cbasis,
       .conf_range = inp->conf_range,
       .wv_eqn = inp->wv_eqn,
-      .geom = inp->geom,
-      .pos_map = inp->pos_map,
+      .records = sr_mhd_in->records,
       .prim = sr_mhd_in->prim,
       .conf_flux_surf = up->conf_flux_surf,
       .use_gpu = up->use_gpu,
-    });
-  } else if (up->eqn_id == GKYL_EQN_TEN_MOMENT) {
-    up->eqn_fluid = gkyl_dg_ten_moment_inew(&(struct gkyl_dg_ten_moment_inp){
+    };
+    for (int e = 0; e < 2 * GKYL_MAX_CDIM; ++e) {
+      sr_mhd_inp.bc[e] = e < 2 * cdim ? inp->bc[e] : GKYL_DG_FLUID_FLUX_BC_NONE;
+    }
+    up->eqn_fluid = gkyl_dg_sr_mhd_inew(&sr_mhd_inp);
+  } else if (is_ten_moment) {
+    struct gkyl_dg_ten_moment_auxfields *ten_moment_in = inp->aux_inp;
+    struct gkyl_dg_ten_moment_inp ten_moment_inp = {
       .cbasis = inp->cbasis,
       .conf_range = inp->conf_range,
       .wv_eqn = inp->wv_eqn,
-      .geom = inp->geom,
-      .pos_map = inp->pos_map,
+      .records = ten_moment_in->records,
       .conf_flux_surf = up->conf_flux_surf,
       .use_gpu = up->use_gpu,
-    });
+    };
+    for (int e = 0; e < 2 * GKYL_MAX_CDIM; ++e) {
+      ten_moment_inp.bc[e] = e < 2 * cdim ? inp->bc[e] : GKYL_DG_FLUID_FLUX_BC_NONE;
+    }
+    up->eqn_fluid = gkyl_dg_ten_moment_inew(&ten_moment_inp);
   } else if (is_gr_euler) {
     struct gkyl_dg_gr_euler_auxfields *gr_euler_in = inp->aux_inp;
     struct gkyl_dg_gr_euler_inp gr_euler_inp = {

@@ -20,7 +20,8 @@ gkyl_dg_calc_mhd_vars_advance_cu_kernel(
     gkyl_sub_range_inv_idx(&conf_range, linc, idx);
     long loc = gkyl_range_idx(&conf_range, idx);
     mhd_vars_advance_cell(
-      up, (const double *)gkyl_array_cfetch(fluid, loc), (double *)gkyl_array_fetch(prim, loc)
+      up, (const struct gkyl_dg_map_vol *)gkyl_array_cfetch(up->vol_map, up->map_stride * loc),
+      (const double *)gkyl_array_cfetch(fluid, loc), (double *)gkyl_array_fetch(prim, loc)
     );
   }
 }
@@ -48,7 +49,10 @@ gkyl_dg_calc_mhd_vars_max_speed_cu_kernel(
     gkyl_sub_range_inv_idx(&conf_range, linc, idx);
     long loc = gkyl_range_idx(&conf_range, idx);
     double *s = (double *)gkyl_array_fetch(speed, loc);
-    s[0] = mhd_vars_max_speed_cell(up, (const double *)gkyl_array_cfetch(fluid, loc));
+    s[0] = mhd_vars_max_speed_cell(
+      up, (const struct gkyl_dg_map_vol *)gkyl_array_cfetch(up->vol_map, up->map_stride * loc),
+      (const double *)gkyl_array_cfetch(fluid, loc)
+    );
   }
 }
 
@@ -75,7 +79,8 @@ gkyl_dg_calc_mhd_vars_eqn_source_cu_kernel(
     gkyl_sub_range_inv_idx(&conf_range, linc, idx);
     long loc = gkyl_range_idx(&conf_range, idx);
     mhd_vars_eqn_source_cell(
-      up, (const double *)gkyl_array_cfetch(fluid, loc), (double *)gkyl_array_fetch(rhs, loc)
+      up, (const struct gkyl_dg_map_vol *)gkyl_array_cfetch(up->vol_map, up->map_stride * loc),
+      (const double *)gkyl_array_cfetch(fluid, loc), (double *)gkyl_array_fetch(rhs, loc)
     );
   }
 }
@@ -137,12 +142,15 @@ gkyl_dg_calc_mhd_vars_cu_dev_inew(const struct gkyl_dg_calc_mhd_vars_inp *inp)
   up->to_modal = 0;
   up->speed_func = 0;
   up->prim_func = 0;
+  up->vol_map = gkyl_array_acquire(inp->records->vol_map);
+  up->map_stride = inp->records->map_stride;
   up->flags = 0;
   GKYL_SET_CU_ALLOC(up->flags);
 
   // The device copy reads the equation of state whose tables are in device memory (SR).
   struct gkyl_dg_calc_mhd_vars up_dev = *up;
   up_dev.wv_eqn = inp->wv_eqn->on_dev;
+  up_dev.vol_map = up->vol_map->on_dev;
   if (up->is_sr) {
     up_dev.eos = container_of(inp->wv_eqn, struct wv_sr_mhd, eqn)->eos_dev;
   }

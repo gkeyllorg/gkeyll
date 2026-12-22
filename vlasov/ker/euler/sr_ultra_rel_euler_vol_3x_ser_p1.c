@@ -1,19 +1,18 @@
 #include <gkyl_sr_ultra_rel_euler_kernels.h> 
-GKYL_CU_DH void sr_ultra_rel_euler_vol_3x_ser_p1(const double *w, const double *dxv, const double *jacob_pos, const double *prim, 
-  const double *fluid, double* GKYL_RESTRICT out) 
+GKYL_CU_DH void sr_ultra_rel_euler_vol_3x_ser_p1(const double *dxv, const struct gkyl_dg_map_vol *map, 
+  const double *prim, const double *fluid, double* GKYL_RESTRICT out) 
 { 
-  // w[NDIM]:   Cell-center coordinates.
   // dxv[NDIM]: Cell spacing (computational).
-  // jacob_pos: Position-map Jacobian per configuration direction (cdim blocks of 2 equal
-  //            entries): the physical size of the cell in direction d is J_d dxv[d].
-  // prim:      Primitive variables at the 8 interior Gauss-Legendre nodes (node order of
-  //            gkyl_dg_conf_nodal), in blocks [v_x, v_y, v_z, p, 1/W^2].
-  // fluid:     [E, S_x, S_y, S_z], Fluid input state vector.
+  // map:       Terms of the map of the grid at the 8 volume Gauss-Legendre nodes (node order
+  //            of gkyl_dg_conf_nodal): node q takes map[q] (J e^a_i and rjac).
+  // prim:      Primitive variables of the physical state at the same nodes, in blocks
+  //            [v_x, v_y, v_z, p, 1/W^2].
+  // fluid:     J [E, S_x, S_y, S_z], Fluid input state vector.
   // out:       Incremented output.
 
-  const double dx10 = 2.0/(dxv[0]*jacob_pos[0]); 
-  const double dx11 = 2.0/(dxv[1]*jacob_pos[2]); 
-  const double dx12 = 2.0/(dxv[2]*jacob_pos[4]); 
+  const double dx10 = 2.0/dxv[0]; 
+  const double dx11 = 2.0/dxv[1]; 
+  const double dx12 = 2.0/dxv[2]; 
 
   double qn[32]; 
   dg_conf_nodal_conf_to_nodal_3x_ser_p1(&fluid[0], &qn[0]); 
@@ -21,54 +20,38 @@ GKYL_CU_DH void sr_ultra_rel_euler_vol_3x_ser_p1(const double *w, const double *
   dg_conf_nodal_conf_to_nodal_3x_ser_p1(&fluid[16], &qn[16]); 
   dg_conf_nodal_conf_to_nodal_3x_ser_p1(&fluid[24], &qn[24]); 
   const double *vel[3] = {&prim[0], &prim[8], &prim[16]}; 
-  const double *p = &prim[24], *w2inv = &prim[32]; 
+  const double *p = &prim[24]; 
 
   double fluxx[32]; 
   double fluxy[32]; 
   double fluxz[32]; 
   for (int q = 0; q < 8; ++q) { 
-    // Direction x along the normal: vector components in the order (x, y, z). 
-    const double qx[4] = {qn[q], qn[8 + q], qn[16 + q], qn[24 + q]}; 
-    struct sr_ultra_rel_euler_prim primx; 
-    primx.p = p[q]; 
-    primx.v[0] = vel[0][q]; 
-    primx.v[1] = vel[1][q]; 
-    primx.v[2] = vel[2][q]; 
-    primx.w2inv = w2inv[q]; 
-    double fx[4]; 
-    sr_ultra_rel_euler_flux(qx, &primx, fx); 
-    fluxx[q] = fx[0]; 
-    fluxx[8 + q] = fx[1]; 
-    fluxx[16 + q] = fx[2]; 
-    fluxx[24 + q] = fx[3]; 
-    // Direction y along the normal: vector components in the order (y, z, x). 
-    const double qy[4] = {qn[q], qn[16 + q], qn[24 + q], qn[8 + q]}; 
-    struct sr_ultra_rel_euler_prim primy; 
-    primy.p = p[q]; 
-    primy.v[0] = vel[1][q]; 
-    primy.v[1] = vel[2][q]; 
-    primy.v[2] = vel[0][q]; 
-    primy.w2inv = w2inv[q]; 
-    double fy[4]; 
-    sr_ultra_rel_euler_flux(qy, &primy, fy); 
-    fluxy[q] = fy[0]; 
-    fluxy[16 + q] = fy[1]; 
-    fluxy[24 + q] = fy[2]; 
-    fluxy[8 + q] = fy[3]; 
-    // Direction z along the normal: vector components in the order (z, x, y). 
-    const double qz[4] = {qn[q], qn[24 + q], qn[8 + q], qn[16 + q]}; 
-    struct sr_ultra_rel_euler_prim primz; 
-    primz.p = p[q]; 
-    primz.v[0] = vel[2][q]; 
-    primz.v[1] = vel[0][q]; 
-    primz.v[2] = vel[1][q]; 
-    primz.w2inv = w2inv[q]; 
-    double fz[4]; 
-    sr_ultra_rel_euler_flux(qz, &primz, fz); 
-    fluxz[q] = fz[0]; 
-    fluxz[24 + q] = fz[1]; 
-    fluxz[8 + q] = fz[2]; 
-    fluxz[16 + q] = fz[3]; 
+    const double rjac = map[q].rjac; 
+    const double vx = vel[0][q], vy = vel[1][q], vz = vel[2][q]; 
+    // Direction x of the grid: J e^x_i F^i. 
+    const double *jex = map[q].jac_dual[0]; 
+    const double jvx = jex[0]*vx + jex[1]*vy + jex[2]*vz; 
+    const double wx = rjac*jvx; 
+    fluxx[q] = rjac*(jex[0]*qn[8 + q] + jex[1]*qn[16 + q] + jex[2]*qn[24 + q]); 
+    fluxx[8 + q] = qn[8 + q]*wx + p[q]*jex[0]; 
+    fluxx[16 + q] = qn[16 + q]*wx + p[q]*jex[1]; 
+    fluxx[24 + q] = qn[24 + q]*wx + p[q]*jex[2]; 
+    // Direction y of the grid: J e^y_i F^i. 
+    const double *jey = map[q].jac_dual[1]; 
+    const double jvy = jey[0]*vx + jey[1]*vy + jey[2]*vz; 
+    const double wy = rjac*jvy; 
+    fluxy[q] = rjac*(jey[0]*qn[8 + q] + jey[1]*qn[16 + q] + jey[2]*qn[24 + q]); 
+    fluxy[8 + q] = qn[8 + q]*wy + p[q]*jey[0]; 
+    fluxy[16 + q] = qn[16 + q]*wy + p[q]*jey[1]; 
+    fluxy[24 + q] = qn[24 + q]*wy + p[q]*jey[2]; 
+    // Direction z of the grid: J e^z_i F^i. 
+    const double *jez = map[q].jac_dual[2]; 
+    const double jvz = jez[0]*vx + jez[1]*vy + jez[2]*vz; 
+    const double wz = rjac*jvz; 
+    fluxz[q] = rjac*(jez[0]*qn[8 + q] + jez[1]*qn[16 + q] + jez[2]*qn[24 + q]); 
+    fluxz[8 + q] = qn[8 + q]*wz + p[q]*jez[0]; 
+    fluxz[16 + q] = qn[16 + q]*wz + p[q]*jez[1]; 
+    fluxz[24 + q] = qn[24 + q]*wz + p[q]*jez[2]; 
   } 
 
   double *outE = &out[0]; 

@@ -1,17 +1,16 @@
 #include <gkyl_mhd_kernels.h> 
-GKYL_CU_DH void mhd_vol_2x_ser_p1(const double *w, const double *dxv, const double *jacob_pos, 
-  const gkyl_mhd_inp *par, const double *fluid, double* GKYL_RESTRICT out) 
+GKYL_CU_DH void mhd_vol_2x_ser_p1(const gkyl_mhd_inp *par, const double *dxv, 
+  const struct gkyl_dg_map_vol *map, const double *fluid, double* GKYL_RESTRICT out) 
 { 
-  // w[NDIM]:   Cell-center coordinates.
+  // par:       Adiabatic index, permeability, divergence scheme and speed c_h of the GLM correction.
   // dxv[NDIM]: Cell spacing (computational).
-  // jacob_pos: Position-map Jacobian per configuration direction (cdim blocks of 2 equal
-  //            entries): the physical size of the cell in direction d is J_d dxv[d].
-  // par:       Equation of state, divergence scheme and speed c_h of the GLM correction.
-  // fluid:     [rho, rho u_x, rho u_y, rho u_z, E, B_x, B_y, B_z, psi], Fluid input state vector.
+  // map:       Terms of the map of the grid at the 4 volume Gauss-Legendre nodes (node order
+  //            of gkyl_dg_conf_nodal): node q takes map[q] (J e^a_i and rjac).
+  // fluid:     J [rho, rho u_x, rho u_y, rho u_z, E, B_x, B_y, B_z, psi], Fluid input state vector.
   // out:       Incremented output.
 
-  const double dx10 = 2.0/(dxv[0]*jacob_pos[0]); 
-  const double dx11 = 2.0/(dxv[1]*jacob_pos[2]); 
+  const double dx10 = 2.0/dxv[0]; 
+  const double dx11 = 2.0/dxv[1]; 
   const double ch = par->divb == GKYL_MHD_DIVB_GLM ? par->ch : 0.0; 
 
   double qn[36]; 
@@ -24,38 +23,30 @@ GKYL_CU_DH void mhd_vol_2x_ser_p1(const double *w, const double *dxv, const doub
   dg_conf_nodal_conf_to_nodal_2x_ser_p1(&fluid[24], &qn[24]); 
   dg_conf_nodal_conf_to_nodal_2x_ser_p1(&fluid[28], &qn[28]); 
   dg_conf_nodal_conf_to_nodal_2x_ser_p1(&fluid[32], &qn[32]); 
-  // The field and psi in the units of the frame header (over sqrt(mu_0)). 
-  for (int i = 20; i < 36; ++i) qn[i] *= par->rsqrt_mu0; 
 
   double fluxx[36]; 
   double fluxy[36]; 
   for (int q = 0; q < 4; ++q) { 
-    // Direction x along the normal: vector components in the order (x, y, z). 
-    const double qx[9] = {qn[q], qn[4 + q], qn[8 + q], qn[12 + q], qn[16 + q], qn[20 + q], qn[24 + q], qn[28 + q], qn[32 + q]}; 
-    double fx[9]; 
-    gkyl_mhd_frame_flux(par->gas_gamma, ch, qx, fx); 
-    fluxx[q] = fx[0]; 
-    fluxx[4 + q] = fx[1]; 
-    fluxx[8 + q] = fx[2]; 
-    fluxx[12 + q] = fx[3]; 
-    fluxx[16 + q] = fx[4]; 
-    fluxx[20 + q] = par->sqrt_mu0*fx[5]; 
-    fluxx[24 + q] = par->sqrt_mu0*fx[6]; 
-    fluxx[28 + q] = par->sqrt_mu0*fx[7]; 
-    fluxx[32 + q] = par->sqrt_mu0*fx[8]; 
-    // Direction y along the normal: vector components in the order (y, z, x). 
-    const double qy[9] = {qn[q], qn[8 + q], qn[12 + q], qn[4 + q], qn[16 + q], qn[24 + q], qn[28 + q], qn[20 + q], qn[32 + q]}; 
-    double fy[9]; 
-    gkyl_mhd_frame_flux(par->gas_gamma, ch, qy, fy); 
-    fluxy[q] = fy[0]; 
-    fluxy[8 + q] = fy[1]; 
-    fluxy[12 + q] = fy[2]; 
-    fluxy[4 + q] = fy[3]; 
-    fluxy[16 + q] = fy[4]; 
-    fluxy[24 + q] = par->sqrt_mu0*fy[5]; 
-    fluxy[28 + q] = par->sqrt_mu0*fy[6]; 
-    fluxy[20 + q] = par->sqrt_mu0*fy[7]; 
-    fluxy[32 + q] = par->sqrt_mu0*fy[8]; 
+    // The physical state at the node, with the field and psi in the units of the frame header (over sqrt(mu_0)). 
+    const double rjac = map[q].rjac; 
+    double qv[9]; 
+    for (int m = 0; m < 9; ++m) { 
+      qv[m] = rjac*qn[4*m + q]; 
+    } 
+    gkyl_mhd_frame_scale_field(par->rsqrt_mu0, qv, qv); 
+    double f[9]; 
+    // Direction x of the grid: J e^x_i F^i (the field and psi components back in SI units). 
+    gkyl_mhd_frame_dir_flux(par->gas_gamma, ch, map[q].jac_dual[0], qv, f); 
+    gkyl_mhd_frame_scale_field(par->sqrt_mu0, f, f); 
+    for (int m = 0; m < 9; ++m) { 
+      fluxx[4*m + q] = f[m]; 
+    } 
+    // Direction y of the grid: J e^y_i F^i (the field and psi components back in SI units). 
+    gkyl_mhd_frame_dir_flux(par->gas_gamma, ch, map[q].jac_dual[1], qv, f); 
+    gkyl_mhd_frame_scale_field(par->sqrt_mu0, f, f); 
+    for (int m = 0; m < 9; ++m) { 
+      fluxy[4*m + q] = f[m]; 
+    } 
   } 
 
   double *outrho = &out[0]; 

@@ -29,6 +29,8 @@ gkyl_dg_calc_sr_fluid_vars_inew(const struct gkyl_dg_calc_sr_fluid_vars_inp *inp
   up->to_modal = sr_fluid_vars_to_modal_kernels[cdim - 1];
   up->flags = 0;
   GKYL_CLEAR_CU_ALLOC(up->flags);
+  up->vol_map = gkyl_array_acquire(inp->records->vol_map);
+  up->map_stride = inp->records->map_stride;
   up->on_dev = up; // self-reference on host
   return up;
 }
@@ -48,7 +50,10 @@ gkyl_dg_calc_sr_fluid_vars_advance(
   gkyl_range_iter_init(&iter, conf_range);
   while (gkyl_range_iter_next(&iter)) {
     long loc = gkyl_range_idx(conf_range, iter.idx);
-    sr_fluid_vars_advance_cell(up, gkyl_array_cfetch(fluid, loc), gkyl_array_fetch(prim, loc));
+    sr_fluid_vars_advance_cell(
+      up, (const struct gkyl_dg_map_vol *)gkyl_array_cfetch(up->vol_map, up->map_stride * loc),
+      gkyl_array_cfetch(fluid, loc), gkyl_array_fetch(prim, loc)
+    );
   }
 }
 
@@ -186,6 +191,7 @@ void
 gkyl_dg_calc_sr_fluid_vars_release(struct gkyl_dg_calc_sr_fluid_vars *up)
 {
   gkyl_wv_eqn_release(up->wv_eqn);
+  gkyl_array_release(up->vol_map);
   if (GKYL_IS_CU_ALLOC(up->flags)) {
     gkyl_cu_free(up->on_dev);
   }

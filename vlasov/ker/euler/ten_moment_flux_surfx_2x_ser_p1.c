@@ -1,19 +1,20 @@
 #include <gkyl_ten_moment_kernels.h> 
 #include <gkyl_basis_ser_2x_p1_surfx1_eval_quad.h> 
 #include <gkyl_basis_ser_2x_p1_upwind_quad_to_modal.h> 
-GKYL_CU_DH double ten_moment_flux_surfx_2x_ser_p1(const gkyl_ten_moment_inp *par, const double *dx, const double *jacob_pos_l, 
-  const double *jacob_pos_r, const struct gkyl_wave_cell_geom *geom, 
+GKYL_CU_DH double ten_moment_flux_surfx_2x_ser_p1(const gkyl_ten_moment_inp *par, const double *dx, 
+  const struct gkyl_gr_face_frame *frame, const struct gkyl_dg_map_face *map, 
   const double *fluid_l, const double *fluid_r, double* GKYL_RESTRICT flux) 
 { 
   // par:        Riemann solver of the flux at the interface.
   // dx[NDIM]:   Cell spacing (computational).
-  // jacob_pos_l/r: Position-map Jacobian per configuration direction of the cells left/right
-  //             of the interface (cdim blocks of 2 equal entries).
-  // geom:       Geometry of the interface (the lower face of the right cell).
-  // fluid_l/r:  [rho, rho u_x, rho u_y, rho u_z, P_xx, P_xy, P_xz, P_yy, P_yz, P_zz],
+  // frame:      Frames of the face: node i (of 2 surface Gauss-Legendre nodes) takes frame[i]
+  //             (norm, tau1, tau2, and lenr, the area element of the face).
+  // map:        Terms of the map of the grid at the nodes of the face: node i takes map[i]
+  //             (rjac[0] of the left cell, rjac[1] of the right cell).
+  // fluid_l/r:  J [rho, rho u_x, rho u_y, rho u_z, P_xx, P_xy, P_xz, P_yy, P_yz, P_zz],
   //             Fluid state in the cells left/right of the interface.
-  // flux:       Output surface expansion of the numerical flux, along the coordinate
-  //             direction ([F_rho, F_rhoux, F_rhouy, F_rhouz, F_Pxx, F_Pxy, F_Pxz, F_Pyy, F_Pyz, F_Pzz],
+  // flux:       Output surface expansion of the numerical flux, along the direction of the
+  //             grid ([F_rho, F_rhoux, F_rhouy, F_rhouz, F_Pxx, F_Pxy, F_Pxz, F_Pyy, F_Pyz, F_Pzz],
   //             2 modes each).
   // Returns the CFL rate of the interface.
 
@@ -43,9 +44,10 @@ GKYL_CU_DH double ten_moment_flux_surfx_2x_ser_p1(const gkyl_ten_moment_inp *par
   double q_l_local[2][10] = {{0.0}}; 
   double q_r[2][10] = {{0.0}}; 
   double q_r_local[2][10] = {{0.0}}; 
+  double smax[2] = {0.0}; 
   double fhat_local[2][10] = {{0.0}}; 
   double fhat[2][10] = {{0.0}}; 
-  const double lenr = geom->lenr[0]; 
+  double conorm[3], cotau1[3], cotau2[3]; 
   double flux_rho_quad[2] = {0.0}; 
   double flux_rhoux_quad[2] = {0.0}; 
   double flux_rhouy_quad[2] = {0.0}; 
@@ -57,57 +59,59 @@ GKYL_CU_DH double ten_moment_flux_surfx_2x_ser_p1(const gkyl_ten_moment_inp *par
   double flux_Pyz_quad[2] = {0.0}; 
   double flux_Pzz_quad[2] = {0.0}; 
 
-  q_l[0][0] = ser_2x_p1_surfx1_eval_quad_node_0_r(rho_l); 
-  q_l[0][1] = ser_2x_p1_surfx1_eval_quad_node_0_r(rhoux_l); 
-  q_l[0][2] = ser_2x_p1_surfx1_eval_quad_node_0_r(rhouy_l); 
-  q_l[0][3] = ser_2x_p1_surfx1_eval_quad_node_0_r(rhouz_l); 
-  q_l[0][4] = ser_2x_p1_surfx1_eval_quad_node_0_r(Pxx_l); 
-  q_l[0][5] = ser_2x_p1_surfx1_eval_quad_node_0_r(Pxy_l); 
-  q_l[0][6] = ser_2x_p1_surfx1_eval_quad_node_0_r(Pxz_l); 
-  q_l[0][7] = ser_2x_p1_surfx1_eval_quad_node_0_r(Pyy_l); 
-  q_l[0][8] = ser_2x_p1_surfx1_eval_quad_node_0_r(Pyz_l); 
-  q_l[0][9] = ser_2x_p1_surfx1_eval_quad_node_0_r(Pzz_l); 
-  q_r[0][0] = ser_2x_p1_surfx1_eval_quad_node_0_l(rho_r); 
-  q_r[0][1] = ser_2x_p1_surfx1_eval_quad_node_0_l(rhoux_r); 
-  q_r[0][2] = ser_2x_p1_surfx1_eval_quad_node_0_l(rhouy_r); 
-  q_r[0][3] = ser_2x_p1_surfx1_eval_quad_node_0_l(rhouz_r); 
-  q_r[0][4] = ser_2x_p1_surfx1_eval_quad_node_0_l(Pxx_r); 
-  q_r[0][5] = ser_2x_p1_surfx1_eval_quad_node_0_l(Pxy_r); 
-  q_r[0][6] = ser_2x_p1_surfx1_eval_quad_node_0_l(Pxz_r); 
-  q_r[0][7] = ser_2x_p1_surfx1_eval_quad_node_0_l(Pyy_r); 
-  q_r[0][8] = ser_2x_p1_surfx1_eval_quad_node_0_l(Pyz_r); 
-  q_r[0][9] = ser_2x_p1_surfx1_eval_quad_node_0_l(Pzz_r); 
-  gkyl_ten_moment_frame_rot_to_local(geom->tau1[0], geom->tau2[0], geom->norm[0], q_l[0], q_l_local[0]); 
-  gkyl_ten_moment_frame_rot_to_local(geom->tau1[0], geom->tau2[0], geom->norm[0], q_r[0], q_r_local[0]); 
+  q_l[0][0] = map[0].rjac[0]*(ser_2x_p1_surfx1_eval_quad_node_0_r(rho_l)); 
+  q_l[0][1] = map[0].rjac[0]*(ser_2x_p1_surfx1_eval_quad_node_0_r(rhoux_l)); 
+  q_l[0][2] = map[0].rjac[0]*(ser_2x_p1_surfx1_eval_quad_node_0_r(rhouy_l)); 
+  q_l[0][3] = map[0].rjac[0]*(ser_2x_p1_surfx1_eval_quad_node_0_r(rhouz_l)); 
+  q_l[0][4] = map[0].rjac[0]*(ser_2x_p1_surfx1_eval_quad_node_0_r(Pxx_l)); 
+  q_l[0][5] = map[0].rjac[0]*(ser_2x_p1_surfx1_eval_quad_node_0_r(Pxy_l)); 
+  q_l[0][6] = map[0].rjac[0]*(ser_2x_p1_surfx1_eval_quad_node_0_r(Pxz_l)); 
+  q_l[0][7] = map[0].rjac[0]*(ser_2x_p1_surfx1_eval_quad_node_0_r(Pyy_l)); 
+  q_l[0][8] = map[0].rjac[0]*(ser_2x_p1_surfx1_eval_quad_node_0_r(Pyz_l)); 
+  q_l[0][9] = map[0].rjac[0]*(ser_2x_p1_surfx1_eval_quad_node_0_r(Pzz_l)); 
+  q_r[0][0] = map[0].rjac[1]*(ser_2x_p1_surfx1_eval_quad_node_0_l(rho_r)); 
+  q_r[0][1] = map[0].rjac[1]*(ser_2x_p1_surfx1_eval_quad_node_0_l(rhoux_r)); 
+  q_r[0][2] = map[0].rjac[1]*(ser_2x_p1_surfx1_eval_quad_node_0_l(rhouy_r)); 
+  q_r[0][3] = map[0].rjac[1]*(ser_2x_p1_surfx1_eval_quad_node_0_l(rhouz_r)); 
+  q_r[0][4] = map[0].rjac[1]*(ser_2x_p1_surfx1_eval_quad_node_0_l(Pxx_r)); 
+  q_r[0][5] = map[0].rjac[1]*(ser_2x_p1_surfx1_eval_quad_node_0_l(Pxy_r)); 
+  q_r[0][6] = map[0].rjac[1]*(ser_2x_p1_surfx1_eval_quad_node_0_l(Pxz_r)); 
+  q_r[0][7] = map[0].rjac[1]*(ser_2x_p1_surfx1_eval_quad_node_0_l(Pyy_r)); 
+  q_r[0][8] = map[0].rjac[1]*(ser_2x_p1_surfx1_eval_quad_node_0_l(Pyz_r)); 
+  q_r[0][9] = map[0].rjac[1]*(ser_2x_p1_surfx1_eval_quad_node_0_l(Pzz_r)); 
+  gkyl_ten_moment_frame_rot_to_local(frame[0].tau1, frame[0].tau2, frame[0].norm, q_l[0], q_l_local[0]); 
+  gkyl_ten_moment_frame_rot_to_local(frame[0].tau1, frame[0].tau2, frame[0].norm, q_r[0], q_r_local[0]); 
 
-  q_l[1][0] = ser_2x_p1_surfx1_eval_quad_node_1_r(rho_l); 
-  q_l[1][1] = ser_2x_p1_surfx1_eval_quad_node_1_r(rhoux_l); 
-  q_l[1][2] = ser_2x_p1_surfx1_eval_quad_node_1_r(rhouy_l); 
-  q_l[1][3] = ser_2x_p1_surfx1_eval_quad_node_1_r(rhouz_l); 
-  q_l[1][4] = ser_2x_p1_surfx1_eval_quad_node_1_r(Pxx_l); 
-  q_l[1][5] = ser_2x_p1_surfx1_eval_quad_node_1_r(Pxy_l); 
-  q_l[1][6] = ser_2x_p1_surfx1_eval_quad_node_1_r(Pxz_l); 
-  q_l[1][7] = ser_2x_p1_surfx1_eval_quad_node_1_r(Pyy_l); 
-  q_l[1][8] = ser_2x_p1_surfx1_eval_quad_node_1_r(Pyz_l); 
-  q_l[1][9] = ser_2x_p1_surfx1_eval_quad_node_1_r(Pzz_l); 
-  q_r[1][0] = ser_2x_p1_surfx1_eval_quad_node_1_l(rho_r); 
-  q_r[1][1] = ser_2x_p1_surfx1_eval_quad_node_1_l(rhoux_r); 
-  q_r[1][2] = ser_2x_p1_surfx1_eval_quad_node_1_l(rhouy_r); 
-  q_r[1][3] = ser_2x_p1_surfx1_eval_quad_node_1_l(rhouz_r); 
-  q_r[1][4] = ser_2x_p1_surfx1_eval_quad_node_1_l(Pxx_r); 
-  q_r[1][5] = ser_2x_p1_surfx1_eval_quad_node_1_l(Pxy_r); 
-  q_r[1][6] = ser_2x_p1_surfx1_eval_quad_node_1_l(Pxz_r); 
-  q_r[1][7] = ser_2x_p1_surfx1_eval_quad_node_1_l(Pyy_r); 
-  q_r[1][8] = ser_2x_p1_surfx1_eval_quad_node_1_l(Pyz_r); 
-  q_r[1][9] = ser_2x_p1_surfx1_eval_quad_node_1_l(Pzz_r); 
-  gkyl_ten_moment_frame_rot_to_local(geom->tau1[0], geom->tau2[0], geom->norm[0], q_l[1], q_l_local[1]); 
-  gkyl_ten_moment_frame_rot_to_local(geom->tau1[0], geom->tau2[0], geom->norm[0], q_r[1], q_r_local[1]); 
+  q_l[1][0] = map[1].rjac[0]*(ser_2x_p1_surfx1_eval_quad_node_1_r(rho_l)); 
+  q_l[1][1] = map[1].rjac[0]*(ser_2x_p1_surfx1_eval_quad_node_1_r(rhoux_l)); 
+  q_l[1][2] = map[1].rjac[0]*(ser_2x_p1_surfx1_eval_quad_node_1_r(rhouy_l)); 
+  q_l[1][3] = map[1].rjac[0]*(ser_2x_p1_surfx1_eval_quad_node_1_r(rhouz_l)); 
+  q_l[1][4] = map[1].rjac[0]*(ser_2x_p1_surfx1_eval_quad_node_1_r(Pxx_l)); 
+  q_l[1][5] = map[1].rjac[0]*(ser_2x_p1_surfx1_eval_quad_node_1_r(Pxy_l)); 
+  q_l[1][6] = map[1].rjac[0]*(ser_2x_p1_surfx1_eval_quad_node_1_r(Pxz_l)); 
+  q_l[1][7] = map[1].rjac[0]*(ser_2x_p1_surfx1_eval_quad_node_1_r(Pyy_l)); 
+  q_l[1][8] = map[1].rjac[0]*(ser_2x_p1_surfx1_eval_quad_node_1_r(Pyz_l)); 
+  q_l[1][9] = map[1].rjac[0]*(ser_2x_p1_surfx1_eval_quad_node_1_r(Pzz_l)); 
+  q_r[1][0] = map[1].rjac[1]*(ser_2x_p1_surfx1_eval_quad_node_1_l(rho_r)); 
+  q_r[1][1] = map[1].rjac[1]*(ser_2x_p1_surfx1_eval_quad_node_1_l(rhoux_r)); 
+  q_r[1][2] = map[1].rjac[1]*(ser_2x_p1_surfx1_eval_quad_node_1_l(rhouy_r)); 
+  q_r[1][3] = map[1].rjac[1]*(ser_2x_p1_surfx1_eval_quad_node_1_l(rhouz_r)); 
+  q_r[1][4] = map[1].rjac[1]*(ser_2x_p1_surfx1_eval_quad_node_1_l(Pxx_r)); 
+  q_r[1][5] = map[1].rjac[1]*(ser_2x_p1_surfx1_eval_quad_node_1_l(Pxy_r)); 
+  q_r[1][6] = map[1].rjac[1]*(ser_2x_p1_surfx1_eval_quad_node_1_l(Pxz_r)); 
+  q_r[1][7] = map[1].rjac[1]*(ser_2x_p1_surfx1_eval_quad_node_1_l(Pyy_r)); 
+  q_r[1][8] = map[1].rjac[1]*(ser_2x_p1_surfx1_eval_quad_node_1_l(Pyz_r)); 
+  q_r[1][9] = map[1].rjac[1]*(ser_2x_p1_surfx1_eval_quad_node_1_l(Pzz_r)); 
+  gkyl_ten_moment_frame_rot_to_local(frame[1].tau1, frame[1].tau2, frame[1].norm, q_l[1], q_l_local[1]); 
+  gkyl_ten_moment_frame_rot_to_local(frame[1].tau1, frame[1].tau2, frame[1].norm, q_r[1], q_r_local[1]); 
 
-  double amax = 0.0; 
-  amax = fmax(amax, gkyl_ten_moment_frame_numerical_flux(par->waves, par->num_waves, lenr, q_l_local[0], q_r_local[0], fhat_local[0])); 
-  amax = fmax(amax, gkyl_ten_moment_frame_numerical_flux(par->waves, par->num_waves, lenr, q_l_local[1], q_r_local[1], fhat_local[1])); 
+  smax[0] = gkyl_ten_moment_frame_numerical_flux(par->waves, par->num_waves, frame[0].lenr, q_l_local[0], q_r_local[0], fhat_local[0]); 
+  smax[1] = gkyl_ten_moment_frame_numerical_flux(par->waves, par->num_waves, frame[1].lenr, q_l_local[1], q_r_local[1], fhat_local[1]); 
 
-  gkyl_ten_moment_frame_rot_to_global(geom->tau1[0], geom->tau2[0], geom->norm[0], fhat_local[0], fhat[0]); 
+  double rate = 0.0; 
+  gkyl_gr_metric_point_recip_triple(frame[0].norm, frame[0].tau1, frame[0].tau2, conorm, cotau1, cotau2); 
+  gkyl_ten_moment_frame_rot_to_global(cotau1, cotau2, conorm, fhat_local[0], fhat[0]); 
+  rate = fmax(rate, fmax(map[0].rjac[0], map[0].rjac[1])*smax[0]); 
   flux_rho_quad[0] = fhat[0][0]; 
   flux_rhoux_quad[0] = fhat[0][1]; 
   flux_rhouy_quad[0] = fhat[0][2]; 
@@ -119,7 +123,9 @@ GKYL_CU_DH double ten_moment_flux_surfx_2x_ser_p1(const gkyl_ten_moment_inp *par
   flux_Pyz_quad[0] = fhat[0][8]; 
   flux_Pzz_quad[0] = fhat[0][9]; 
 
-  gkyl_ten_moment_frame_rot_to_global(geom->tau1[0], geom->tau2[0], geom->norm[0], fhat_local[1], fhat[1]); 
+  gkyl_gr_metric_point_recip_triple(frame[1].norm, frame[1].tau1, frame[1].tau2, conorm, cotau1, cotau2); 
+  gkyl_ten_moment_frame_rot_to_global(cotau1, cotau2, conorm, fhat_local[1], fhat[1]); 
+  rate = fmax(rate, fmax(map[1].rjac[0], map[1].rjac[1])*smax[1]); 
   flux_rho_quad[1] = fhat[1][0]; 
   flux_rhoux_quad[1] = fhat[1][1]; 
   flux_rhouy_quad[1] = fhat[1][2]; 
@@ -142,6 +148,5 @@ GKYL_CU_DH double ten_moment_flux_surfx_2x_ser_p1(const gkyl_ten_moment_inp *par
   ser_2x_p1_upwind_quad_to_modal(flux_Pyz_quad, &flux[16]); 
   ser_2x_p1_upwind_quad_to_modal(flux_Pzz_quad, &flux[18]); 
 
-  const double jacob_pos_min = fmin(jacob_pos_l[0], jacob_pos_r[0]); 
-  return 3.0*amax/(dx[0]*jacob_pos_min); 
+  return 3.0*rate/dx[0]; 
 } 

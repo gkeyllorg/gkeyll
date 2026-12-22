@@ -42,6 +42,7 @@
 #include <gkyl_dg_gr_mhd.h>
 #include <gkyl_dg_mhd.h>
 #include <gkyl_dg_sr_mhd.h>
+#include <gkyl_dg_ten_moment.h>
 #include <gkyl_wv_mhd.h>
 #include <gkyl_wv_ten_moment.h>
 #include <gkyl_dg_sr_euler.h>
@@ -1547,23 +1548,11 @@ struct vm_fluid_species {
   double wall_loss_rate; // particle loss rate through the absorbing walls (stage), all ranks
 
   // Position map: the state carries the position-map Jacobian J (constant in a cell) on a
-  // non-identity map. The solvers of the Euler, isothermal Euler and general relativistic fluids
-  // take the evolved state, with the records of the map (map_records). For a special relativistic
-  // fluid the physical state (fluid_no_J, over the extended range) gives the primitive variables,
-  // the DG operator and the forces; the right-hand side is the physical rate times J. On the
+  // non-identity map, and the solvers take it with the records of the map (map_records). On the
   // identity map the state is the physical one (fluid_no_J is NULL).
   bool weight_by_pos_jacob; // the state carries the position-map Jacobian
   struct gkyl_array *fluid_no_J; // physical state (NULL on the identity map)
   struct gkyl_array *em_no_J; // physical field of the explicit Lorentz force on a position map
-  // The state the solver takes from a state: the state itself, or for a special relativistic fluid
-  // on a position map its division by J into fluid_no_J (over the extended range).
-  const struct gkyl_array *(*physical_func)(
-    gkyl_vlasov_app *app, struct vm_fluid_species *f, const struct gkyl_array *fluid
-  );
-  // Multiply the rate of that state by J in place over a range (no-op where it is the state).
-  void (*rate_weight_func)(
-    gkyl_vlasov_app *app, struct gkyl_array *arr, const struct gkyl_range *range
-  );
   // Multiply a physical state by J in place over a range (no-op on the identity map).
   void (*weight_func)(gkyl_vlasov_app *app, struct gkyl_array *arr, const struct gkyl_range *range);
 

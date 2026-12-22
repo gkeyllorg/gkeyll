@@ -132,6 +132,44 @@ gkyl_mhd_frame_flux(double gas_gamma, double ch, const double *q, double *flux)
 }
 
 /**
+ * Flux of a state along a direction n of space (not necessarily a unit vector), n_j F^j with F^j
+ * the flux along the axis j (that of gkyl_mhd_frame_flux in a frame whose normal is the axis). The
+ * induction flux is n_j (u^j B_k - B^j u_k), whose term j = k vanishes, plus c_h psi n_k with GLM.
+ *
+ * @param gas_gamma Adiabatic index.
+ * @param ch Speed of the divergence correction (0 without GLM).
+ * @param n Direction.
+ * @param q State.
+ * @param flux On output, the flux.
+ */
+GKYL_CU_DH static inline void
+gkyl_mhd_frame_dir_flux(double gas_gamma, double ch, const double *n, const double *q, double *flux)
+{
+  double rho = q[0], u[3] = {q[1] / rho, q[2] / rho, q[3] / rho};
+  const double *B = &q[5];
+  double pt =
+    gkyl_mhd_frame_pressure(gas_gamma, q) + 0.5 * (B[0] * B[0] + B[1] * B[1] + B[2] * B[2]);
+  double ub = u[0] * B[0] + u[1] * B[1] + u[2] * B[2];
+  double un = n[0] * u[0] + n[1] * u[1] + n[2] * u[2];
+  double bn = n[0] * B[0] + n[1] * B[1] + n[2] * B[2];
+  // u^j B_k - B^j u_k for j < k.
+  double e01 = u[0] * B[1] - B[0] * u[1];
+  double e02 = u[0] * B[2] - B[0] * u[2];
+  double e12 = u[1] * B[2] - B[1] * u[2];
+  double cpsi = ch * q[8];
+
+  flux[0] = n[0] * q[1] + n[1] * q[2] + n[2] * q[3];
+  for (int i = 0; i < 3; ++i) {
+    flux[1 + i] = q[1 + i] * un + pt * n[i] - B[i] * bn;
+  }
+  flux[4] = (q[4] - 0.5 * q[8] * q[8] + pt) * un - bn * ub + cpsi * bn;
+  flux[5] = (n[1] * (-e01) + n[2] * (-e02)) + cpsi * n[0];
+  flux[6] = (n[0] * e01 + n[2] * (-e12)) + cpsi * n[1];
+  flux[7] = (n[0] * e02 + n[1] * e12) + cpsi * n[2];
+  flux[8] = ch * bn;
+}
+
+/**
  * Damping of the correction potential of GLM at a point (the mixed correction of Dedner et al.
  * 2002): the rates of change of psi, -rate psi, and of the energy, which holds psi^2/2,
  * -rate psi^2, so that the pressure is unchanged.
@@ -1241,4 +1279,40 @@ gkyl_mhd_frame_numerical_flux(
     flux[i] = lenr * (flux[i] + amdq[i]);
   }
   return lenr * smax;
+}
+
+/**
+ * Numerical flux through a face on an edge of a domain, from the state next to the edge: through a
+ * copy edge the flux of the Riemann solver between the state and an exterior state, at a perfectly
+ * conducting reflecting wall that between the state and its mirror image (the normal momentum and
+ * the normal field reversed, as the reflecting wall of the finite-volume solver).
+ *
+ * @param waves_func Waves function of the Riemann solver.
+ * @param num_waves Number of waves of the Riemann solver.
+ * @param divb Divergence scheme (GLM or none).
+ * @param gas_gamma Adiabatic index.
+ * @param ch Speed of the GLM correction.
+ * @param lenr Scale of the flux and of the speeds.
+ * @param edge_sign -1: the state is right of the face (the exterior left of it); +1: the state is
+ *   left of the face.
+ * @param is_wall 1: reflecting wall (q_ext is not used); 0: copy edge.
+ * @param q State in the frame.
+ * @param q_ext Exterior state of a copy edge in the frame.
+ * @param flux On output, the flux in the frame.
+ * @return Largest absolute speed times lenr.
+ */
+GKYL_CU_DH static inline double
+gkyl_mhd_frame_edge_numerical_flux(
+  gkyl_mhd_frame_waves_t waves_func, int num_waves, enum gkyl_wv_mhd_div_constraint divb,
+  double gas_gamma, double ch, double lenr, int edge_sign, int is_wall, const double *q,
+  const double *q_ext, double *flux
+)
+{
+  const double q_mirror[9] = {q[0], -q[1], q[2], q[3], q[4], -q[5], q[6], q[7], q[8]};
+  const double *q_out = is_wall ? q_mirror : q_ext;
+  const double *ql = edge_sign < 0 ? q_out : q;
+  const double *qr = edge_sign < 0 ? q : q_out;
+  return gkyl_mhd_frame_numerical_flux(
+    waves_func, num_waves, divb, gas_gamma, ch, lenr, ql, qr, flux
+  );
 }

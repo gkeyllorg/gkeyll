@@ -2,6 +2,7 @@
 
 #include <gkyl_array.h>
 #include <gkyl_basis.h>
+#include <gkyl_dg_metric_records.h>
 #include <gkyl_range.h>
 #include <gkyl_wv_eqn.h>
 
@@ -13,6 +14,9 @@ struct gkyl_dg_calc_sr_ultra_rel_fluid_vars_inp {
   // Ultra-relativistic SR Euler wave equation object (its adiabatic index).
   const struct gkyl_wv_eqn *wv_eqn;
   const struct gkyl_basis *cbasis; // Configuration-space basis functions (polynomial order 1).
+  // Records of the geometry of the grid (those of the equation object): the terms of the map at
+  // the 2^cdim interior Gauss-Legendre nodes of each cell (vol_map).
+  const struct gkyl_dg_metric_records *records;
   bool use_gpu; // bool to determine if on GPU.
 };
 
@@ -37,7 +41,9 @@ struct gkyl_dg_calc_sr_ultra_rel_fluid_vars *gkyl_dg_calc_sr_ultra_rel_fluid_var
  *
  * @param up Updater.
  * @param conf_range Configuration-space range.
- * @param fluid Input state [E, S_x, S_y, S_z] (admissible at the nodes).
+ * @param fluid Input state J [E, S_x, S_y, S_z], J the Jacobian of the map of the grid (admissible
+ *   at the nodes): the physical state of a node is its node value times the rjac of the records
+ *   there.
  * @param prim Output node primitive variables (5*2^cdim components).
  */
 void gkyl_dg_calc_sr_ultra_rel_fluid_vars_advance(

@@ -22,7 +22,8 @@ gkyl_dg_calc_sr_fluid_vars_advance_cu_kernel(
     gkyl_sub_range_inv_idx(&conf_range, linc, idx);
     long loc = gkyl_range_idx(&conf_range, idx);
     sr_fluid_vars_advance_cell(
-      up, (const double *)gkyl_array_cfetch(fluid, loc), (double *)gkyl_array_fetch(prim, loc)
+      up, (const struct gkyl_dg_map_vol *)gkyl_array_cfetch(up->vol_map, up->map_stride * loc),
+      (const double *)gkyl_array_cfetch(fluid, loc), (double *)gkyl_array_fetch(prim, loc)
     );
   }
 }
@@ -220,12 +221,15 @@ gkyl_dg_calc_sr_fluid_vars_cu_dev_inew(const struct gkyl_dg_calc_sr_fluid_vars_i
   up->to_modal = 0;
   up->flags = 0;
   GKYL_SET_CU_ALLOC(up->flags);
+  up->vol_map = gkyl_array_acquire(inp->records->vol_map);
+  up->map_stride = inp->records->map_stride;
 
   // The device copy reads the equation of state whose tables are in device memory, and the
   // device copy of the equation object.
   struct gkyl_dg_calc_sr_fluid_vars up_dev = *up;
   up_dev.eos = container_of(inp->wv_eqn, struct wv_sr_euler, eqn)->eos_dev;
   up_dev.wv_eqn = inp->wv_eqn->on_dev;
+  up_dev.vol_map = up->vol_map->on_dev;
   struct gkyl_dg_calc_sr_fluid_vars *up_cu =
     (struct gkyl_dg_calc_sr_fluid_vars *)gkyl_cu_malloc(sizeof(*up_cu));
   gkyl_cu_memcpy(up_cu, &up_dev, sizeof(up_dev), GKYL_CU_MEMCPY_H2D);

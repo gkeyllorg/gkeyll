@@ -1,16 +1,14 @@
 #include <gkyl_sr_euler_kernels.h> 
-GKYL_CU_DH double sr_euler_surfx_2x_ser_p1(const double *w, const double *dxv, const double *jacob_pos, 
+GKYL_CU_DH double sr_euler_surfx_2x_ser_p1(const double *w, const double *dxv, 
   const double *flux_l, const double *flux_r, double* GKYL_RESTRICT out) 
 { 
   // w[NDIM]:      Cell-center coordinates.
   // dxv[NDIM]:    Cell spacing (computational).
-  // jacob_pos:    Position-map Jacobian per configuration direction of the cell (cdim blocks of
-  //               2 equal entries): its physical size in direction d is J_d dxv[d].
   // flux_l/r:     Surface expansions of the numerical flux through the lower/upper face of the
-  //               cell ([F_D, F_Sx, F_Sy, F_Sz, F_tau], 2 modes each).
+  //               cell, with the area element of the face ([F_D, F_Sx, F_Sy, F_Sz, F_tau], 2 modes each).
   // out:          Incremented output.
 
-  const double dx1 = 2.0/(dxv[0]*jacob_pos[0]); 
+  const double dx1 = 2.0/dxv[0]; 
 
   const double *flux_D_l = &flux_l[0]; 
   const double *flux_Sx_l = &flux_l[2]; 

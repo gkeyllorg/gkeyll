@@ -1,17 +1,15 @@
 #include <gkyl_ten_moment_kernels.h> 
-GKYL_CU_DH void ten_moment_vol_1x_ser_p1(const double *w, const double *dxv, const double *jacob_pos, 
-  const gkyl_ten_moment_inp *par, const double *fluid, double* GKYL_RESTRICT out) 
+GKYL_CU_DH void ten_moment_vol_1x_ser_p1(const double *dxv, const struct gkyl_dg_map_vol *map, 
+  const double *fluid, double* GKYL_RESTRICT out) 
 { 
-  // w[NDIM]:   Cell-center coordinates.
   // dxv[NDIM]: Cell spacing (computational).
-  // jacob_pos: Position-map Jacobian per configuration direction (cdim blocks of 2 equal
-  //            entries): the physical size of the cell in direction d is J_d dxv[d].
-  // par:       Riemann solver (not used by the volume term).
-  // fluid:     [rho, rho u_x, rho u_y, rho u_z, P_xx, P_xy, P_xz, P_yy, P_yz, P_zz],
+  // map:       Terms of the map of the grid at the 2 volume Gauss-Legendre nodes (node order
+  //            of gkyl_dg_conf_nodal): node q takes map[q] (J e^a_i and rjac).
+  // fluid:     J [rho, rho u_x, rho u_y, rho u_z, P_xx, P_xy, P_xz, P_yy, P_yz, P_zz],
   //            Fluid input state vector.
   // out:       Incremented output.
 
-  const double dx10 = 2.0/(dxv[0]*jacob_pos[0]); 
+  const double dx10 = 2.0/dxv[0]; 
 
   double qn[20]; 
   dg_conf_nodal_conf_to_nodal_1x_ser_p1(&fluid[0], &qn[0]); 
@@ -27,20 +25,18 @@ GKYL_CU_DH void ten_moment_vol_1x_ser_p1(const double *w, const double *dxv, con
 
   double fluxx[20]; 
   for (int q = 0; q < 2; ++q) { 
-    // Direction x along the normal: axes in the order (x, y, z). 
-    const double qx[10] = {qn[q], qn[2 + q], qn[4 + q], qn[6 + q], qn[8 + q], qn[10 + q], qn[12 + q], qn[14 + q], qn[16 + q], qn[18 + q]}; 
-    double fx[10]; 
-    gkyl_ten_moment_frame_flux(qx, fx); 
-    fluxx[q] = fx[0]; 
-    fluxx[2 + q] = fx[1]; 
-    fluxx[4 + q] = fx[2]; 
-    fluxx[6 + q] = fx[3]; 
-    fluxx[8 + q] = fx[4]; 
-    fluxx[10 + q] = fx[5]; 
-    fluxx[12 + q] = fx[6]; 
-    fluxx[14 + q] = fx[7]; 
-    fluxx[16 + q] = fx[8]; 
-    fluxx[18 + q] = fx[9]; 
+    // The physical state at the node. 
+    const double rjac = map[q].rjac; 
+    double qv[10]; 
+    for (int m = 0; m < 10; ++m) { 
+      qv[m] = rjac*qn[2*m + q]; 
+    } 
+    double f[10]; 
+    // Direction x of the grid: J e^x_i F^i. 
+    gkyl_ten_moment_frame_dir_flux(map[q].jac_dual[0], qv, f); 
+    for (int m = 0; m < 10; ++m) { 
+      fluxx[2*m + q] = f[m]; 
+    } 
   } 
 
   double *outrho = &out[0]; 

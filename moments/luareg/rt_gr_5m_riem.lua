@@ -1,19 +1,21 @@
--- Relativistic Brio-Wu shock tube of two charged fluids, electrons and protons (m_i / m_e = 1836.2,
--- q = 1, ideal gas with adiabatic index 2) in flat space with the general relativistic Euler and
--- Maxwell equations as separate species (c = 1) coupled in the orthonormal frame of the Eulerian
--- observer (gkyl_gr_fluid_em_source). It is the problem of rt_sr_5m_brio_wu.c, and that of
--- rt_gr_multifluid_brio_wu.c in units with epsilon_0 = mu_0 = 1 instead of the Gaussian ones of
--- that input (4 pi J in Ampere's law): with the charge times sqrt(4 pi) and the field over sqrt(4
--- pi) both give the same solution (L1 differences at 2048 cells: 3.5e-4 of the electron density,
--- 2.5e-3 of E, 1.2e-3 of B). The step is the symmetric sequence of the finite-volume solver with
--- one implicit fluid-Maxwell source step in the middle of the transport (sourceSplit =
--- G0.SourceSplit.Middle).
+-- Two-fluid shock tube of electrons and protons in flat space with the general relativistic Euler
+-- and Maxwell equations as separate species (c = 1), coupled in the orthonormal frame of the
+-- Eulerian observer (gkyl_gr_fluid_em_source): the relativistic counterpart of the two-fluid shock
+-- of entry JE4 of Ammar's Simulation Journal
+-- (https://ammar-hakim.org/sj/je/je4/je4-twofluid-shock.html; rt_5m_riem.c), with the species and
+-- units of JE4 and the amplitudes of the relativistic Brio-Wu shock tube (Balsara 2001, test 1). It
+-- is the problem of rt_sr_5m_riem.c, and that of rt_gr_multifluid_riem.c in units with epsilon_0 =
+-- mu_0 = 1 instead of the Gaussian ones of that input (4 pi J in Ampere's law): with the charge
+-- times sqrt(4 pi) and the field over sqrt(4 pi) both give the same solution (L1 differences at
+-- 2048 cells: 3.5e-4 of the electron density, 2.5e-3 of E, 1.2e-3 of B). The step is the symmetric
+-- sequence of the finite-volume solver with one implicit fluid-Maxwell source step in the middle of
+-- the transport (sourceSplit = G0.SourceSplit.Middle).
 --
 -- Figures of merit at t = 0.4 (1024 cells, 216 steps): the L1 differences from the special
--- relativistic solution of rt_sr_5m_brio_wu.c are 9.1e-4 (electron density), 1.7e-3 (electron
+-- relativistic solution of rt_sr_5m_riem.c are 9.1e-4 (electron density), 1.7e-3 (electron
 -- momentum), 3.3e-4 (proton density), 5.1e-5 (E) and 1.1e-5 (B) of the L1 norms, and fall with more
 -- cells (3.9e-4, 7.0e-4, 8.4e-5, 2.5e-5 and 5.2e-6 with 4096). This Lua run matches the C twin
--- (moments/creg/rt_gr_5m_brio_wu.c) bit for bit.
+-- (moments/creg/rt_gr_5m_riem.c) bit for bit.
 
 local Moments = G0.Moments
 local SrEuler = G0.Moments.Eq.SrEuler

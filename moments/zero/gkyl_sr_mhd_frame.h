@@ -355,7 +355,7 @@ gkyl_sr_mhd_frame_flux(double ch, const double *q, const struct gkyl_sr_mhd_prim
 /**
  * Primitive variables of a state for solvers that work at nodes: the velocity, the pressure of the
  * gas and 1/W^2. With the state they give its flux without another recovery
- * (gkyl_sr_mhd_frame_node_flux).
+ * (gkyl_sr_mhd_frame_dir_flux).
  *
  * @param eos Equation of state.
  * @param q State.
@@ -375,34 +375,44 @@ gkyl_sr_mhd_frame_node_prim(const struct sr_euler_eos *eos, const double *q, dou
 }
 
 /**
- * Flux of a state along a direction of space, in flat space, from its node primitive variables:
- * D v_d, S_i v_d + p* delta_id - b_i B_d/W, (tau + p*) v_d - (v.B) B_d, v_d B_i - v_i B_d +
- * c_h psi delta_id, c_h B_d, with p* = p + b^2/2, b^2 = B^2/W^2 + (v.B)^2 and
- * b_i/W = B_i/W^2 + (v.B) v_i.
+ * Flux of a state along a direction n of space (not necessarily a unit vector), in flat space, from
+ * its node primitive variables: n_j F^j with F^j the flux along the axis j,
+ * D v_n, S_i v_n + p* n_i - b_i B_n/W, (tau + p*) v_n - (v.B) B_n, n_j (v^j B_i - v_i B^j) +
+ * c_h psi n_i, c_h B_n, with v_n = n_j v^j, B_n = n_j B^j, p* = p + b^2/2, b^2 = B^2/W^2 + (v.B)^2
+ * and b_i/W = B_i/W^2 + (v.B) v_i. The term j = i of the induction flux vanishes.
  *
  * @param ch Speed of the GLM correction (0 without GLM).
- * @param dir Direction (0, 1 or 2).
+ * @param n Direction.
  * @param q State.
  * @param prim Primitive variables (gkyl_sr_mhd_frame_node_prim).
  * @param flux On output, the flux.
  */
 GKYL_CU_DH static inline void
-gkyl_sr_mhd_frame_node_flux(double ch, int dir, const double *q, const double *prim, double *flux)
+gkyl_sr_mhd_frame_dir_flux(
+  double ch, const double *n, const double *q, const double *prim, double *flux
+)
 {
   const double *v = prim, *B = &q[5];
   double winv2 = prim[4];
   double vb = v[0] * B[0] + v[1] * B[1] + v[2] * B[2];
   double bb = B[0] * B[0] + B[1] * B[1] + B[2] * B[2];
   double pstar = prim[3] + 0.5 * (bb * winv2 + vb * vb);
-  double vn = v[dir], bn = B[dir];
+  double vn = n[0] * v[0] + n[1] * v[1] + n[2] * v[2];
+  double bn = n[0] * B[0] + n[1] * B[1] + n[2] * B[2];
+  // v^j B_k - v_k B^j for j < k.
+  double e01 = v[0] * B[1] - v[1] * B[0];
+  double e02 = v[0] * B[2] - v[2] * B[0];
+  double e12 = v[1] * B[2] - v[2] * B[1];
+  double cpsi = ch * q[8];
+
   flux[0] = q[0] * vn;
   flux[4] = (q[4] + pstar) * vn - vb * bn;
   for (int i = 0; i < 3; ++i) {
-    flux[1 + i] = q[1 + i] * vn - (B[i] * winv2 + vb * v[i]) * bn;
-    flux[5 + i] = vn * B[i] - v[i] * bn;
+    flux[1 + i] = q[1 + i] * vn - (B[i] * winv2 + vb * v[i]) * bn + pstar * n[i];
   }
-  flux[1 + dir] += pstar;
-  flux[5 + dir] = ch * q[8];
+  flux[5] = (n[1] * (-e01) + n[2] * (-e02)) + cpsi * n[0];
+  flux[6] = (n[0] * e01 + n[2] * (-e12)) + cpsi * n[1];
+  flux[7] = (n[0] * e02 + n[1] * e12) + cpsi * n[2];
   flux[8] = ch * bn;
 }
 
@@ -2305,4 +2315,37 @@ gkyl_sr_mhd_frame_numerical_flux_func(enum gkyl_wv_sr_mhd_rp rp_type)
     default:
       return gkyl_sr_mhd_frame_numerical_flux_lax;
   }
+}
+
+/**
+ * Numerical flux through a face on an edge of a domain, from the state next to the edge: through a
+ * copy edge the flux of the Riemann solver between the state and an exterior state, at a perfectly
+ * conducting reflecting wall that between the state and its mirror image (the normal momentum and
+ * the normal field reversed, as the reflecting wall of the finite-volume solver).
+ *
+ * @param numerical_flux Numerical flux function of the Riemann solver.
+ * @param divb Divergence scheme (GLM or none).
+ * @param eos Equation of state.
+ * @param ch Speed of the GLM correction.
+ * @param face Geometry of the face.
+ * @param edge_sign -1: the state is right of the face (the exterior left of it); +1: the state is
+ *   left of the face.
+ * @param is_wall 1: reflecting wall (q_ext is not used); 0: copy edge.
+ * @param q State in the frame.
+ * @param q_ext Exterior state of a copy edge in the frame.
+ * @param flux On output, the flux in the frame.
+ * @return Largest absolute speed through the face (with the GLM speeds).
+ */
+GKYL_CU_DH static inline double
+gkyl_sr_mhd_frame_edge_numerical_flux(
+  gkyl_sr_mhd_frame_numerical_flux_t numerical_flux, enum gkyl_wv_mhd_div_constraint divb,
+  const struct sr_euler_eos *eos, double ch, const struct gkyl_sr_mhd_face *face, int edge_sign,
+  int is_wall, const double *q, const double *q_ext, double *flux
+)
+{
+  const double q_mirror[9] = {q[0], -q[1], q[2], q[3], q[4], -q[5], q[6], q[7], q[8]};
+  const double *q_out = is_wall ? q_mirror : q_ext;
+  const double *ql = edge_sign < 0 ? q_out : q;
+  const double *qr = edge_sign < 0 ? q : q_out;
+  return numerical_flux(divb, eos, ch, face, ql, qr, flux);
 }

@@ -1,17 +1,16 @@
 #include <gkyl_sr_euler_kernels.h> 
-GKYL_CU_DH void sr_euler_vol_1x_ser_p1(const double *w, const double *dxv, const double *jacob_pos, const double *prim, 
-  const double *fluid, double* GKYL_RESTRICT out) 
+GKYL_CU_DH void sr_euler_vol_1x_ser_p1(const double *dxv, const struct gkyl_dg_map_vol *map, 
+  const double *prim, const double *fluid, double* GKYL_RESTRICT out) 
 { 
-  // w[NDIM]:   Cell-center coordinates.
   // dxv[NDIM]: Cell spacing (computational).
-  // jacob_pos: Position-map Jacobian per configuration direction (cdim blocks of 2 equal
-  //            entries): the physical size of the cell in direction d is J_d dxv[d].
-  // prim:      Primitive variables at the 2 interior Gauss-Legendre nodes (node order of
-  //            gkyl_dg_conf_nodal), in blocks [v_x, v_y, v_z, p, cs^2].
-  // fluid:     [D, S_x, S_y, S_z, tau], Fluid input state vector.
+  // map:       Terms of the map of the grid at the 2 volume Gauss-Legendre nodes (node order
+  //            of gkyl_dg_conf_nodal): node q takes map[q] (J e^a_i and rjac).
+  // prim:      Primitive variables of the physical state at the same nodes, in blocks
+  //            [v_x, v_y, v_z, p, cs^2].
+  // fluid:     J [D, S_x, S_y, S_z, tau], Fluid input state vector.
   // out:       Incremented output.
 
-  const double dx10 = 2.0/(dxv[0]*jacob_pos[0]); 
+  const double dx10 = 2.0/dxv[0]; 
 
   double qn[10]; 
   dg_conf_nodal_conf_to_nodal_1x_ser_p1(&fluid[0], &qn[0]); 
@@ -24,12 +23,17 @@ GKYL_CU_DH void sr_euler_vol_1x_ser_p1(const double *w, const double *dxv, const
 
   double fluxx[10]; 
   for (int q = 0; q < 2; ++q) { 
-    const double vx = vel[0][q]; 
-    fluxx[q] = qn[q]*vx; 
-    fluxx[2 + q] = qn[2 + q]*vx + p[q]; 
-    fluxx[4 + q] = qn[4 + q]*vx; 
-    fluxx[6 + q] = qn[6 + q]*vx; 
-    fluxx[8 + q] = (qn[8 + q] + p[q])*vx; 
+    const double rjac = map[q].rjac; 
+    const double vx = vel[0][q], vy = vel[1][q], vz = vel[2][q]; 
+    // Direction x of the grid: J e^x_i F^i. 
+    const double *jex = map[q].jac_dual[0]; 
+    const double jvx = jex[0]*vx + jex[1]*vy + jex[2]*vz; 
+    const double wx = rjac*jvx; 
+    fluxx[q] = qn[q]*wx; 
+    fluxx[2 + q] = qn[2 + q]*wx + p[q]*jex[0]; 
+    fluxx[4 + q] = qn[4 + q]*wx + p[q]*jex[1]; 
+    fluxx[6 + q] = qn[6 + q]*wx + p[q]*jex[2]; 
+    fluxx[8 + q] = (rjac*qn[8 + q] + p[q])*jvx; 
   } 
 
   double *outD = &out[0]; 

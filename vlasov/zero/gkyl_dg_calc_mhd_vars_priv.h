@@ -7,6 +7,7 @@
 #include <gkyl_array.h>
 #include <gkyl_dg_calc_mhd_vars.h>
 #include <gkyl_dg_conf_nodal_kernels.h>
+#include <gkyl_dg_map.h>
 #include <gkyl_mhd_frame.h>
 #include <gkyl_range.h>
 #include <gkyl_sr_mhd_frame.h>
@@ -47,17 +48,22 @@ struct gkyl_dg_calc_mhd_vars {
   mhd_vars_nodal_t to_modal; // Node values to expansion.
   mhd_vars_speed_t speed_func; // Bound of the largest speed of a state.
   mhd_vars_prim_t prim_func; // Primitive variables of a state.
+  // Terms of the map at the interior nodes of each cell (vol_map of the records; acquired on the
+  // host struct, the device pointer on the device copy), with their cell stride.
+  const struct gkyl_array *vol_map;
+  int map_stride;
 
   uint32_t flags;
   struct gkyl_dg_calc_mhd_vars *on_dev; // pointer to itself or device data
 };
 
-// State of a cell at its node n from the node values of its 9 components (blocks of num_nodes).
+// State of a cell at its node n from the node values of its 9 components (blocks of num_nodes),
+// times rjac (the rjac of the node for the evolved state, 1 for the physical state).
 GKYL_CU_DH static inline void
-mhd_vars_node_state(int num_nodes, const double *qnodal, int n, double *q)
+mhd_vars_node_state(int num_nodes, double rjac, const double *qnodal, int n, double *q)
 {
   for (int m = 0; m < 9; ++m) {
-    q[m] = qnodal[m * num_nodes + n];
+    q[m] = rjac * qnodal[m * num_nodes + n];
   }
 }
 
@@ -107,10 +113,11 @@ mhd_vars_prim_sr(const struct gkyl_dg_calc_mhd_vars *up, const double *q, double
 }
 
 // SR MHD: the primitive variables [v_x, v_y, v_z, p, 1/W^2] at the nodes of a cell (blocks of
-// num_nodes).
+// num_nodes) from its evolved state and the terms of the map at its nodes.
 GKYL_CU_DH static inline void
 mhd_vars_advance_cell(
-  const struct gkyl_dg_calc_mhd_vars *up, const double *fluid, double *GKYL_RESTRICT prim
+  const struct gkyl_dg_calc_mhd_vars *up, const struct gkyl_dg_map_vol *map, const double *fluid,
+  double *GKYL_RESTRICT prim
 )
 {
   int nn = up->num_nodes;
@@ -120,7 +127,7 @@ mhd_vars_advance_cell(
   }
   for (int n = 0; n < nn; ++n) {
     double q[9], pn[5];
-    mhd_vars_node_state(nn, qnodal, n, q);
+    mhd_vars_node_state(nn, map[n].rjac, qnodal, n, q);
     gkyl_sr_mhd_frame_node_prim(&up->eos, q, pn);
     for (int m = 0; m < 5; ++m) {
       prim[m * nn + n] = pn[m];
@@ -128,9 +135,12 @@ mhd_vars_advance_cell(
   }
 }
 
-// Bound of the largest MHD speed in any direction of a cell, over its nodes.
+// Bound of the largest MHD speed in any direction of a cell, over its nodes, from its evolved state
+// and the terms of the map at its nodes.
 GKYL_CU_DH static inline double
-mhd_vars_max_speed_cell(const struct gkyl_dg_calc_mhd_vars *up, const double *fluid)
+mhd_vars_max_speed_cell(
+  const struct gkyl_dg_calc_mhd_vars *up, const struct gkyl_dg_map_vol *map, const double *fluid
+)
 {
   int nn = up->num_nodes;
   double qnodal[9 * DG_CALC_MHD_VARS_MAX_NODES];
@@ -140,17 +150,18 @@ mhd_vars_max_speed_cell(const struct gkyl_dg_calc_mhd_vars *up, const double *fl
   double smax = 0.0;
   for (int n = 0; n < nn; ++n) {
     double q[9];
-    mhd_vars_node_state(nn, qnodal, n, q);
+    mhd_vars_node_state(nn, map[n].rjac, qnodal, n, q);
     smax = fmax(smax, up->speed_func(up, q));
   }
   return smax;
 }
 
-// Source of the equation object of a cell (see gkyl_dg_calc_mhd_vars_eqn_source): the source of
-// the state at each node.
+// Source of the equation object of a cell (see gkyl_dg_calc_mhd_vars_eqn_source): at each node the
+// source of the physical state, times J = 1/rjac.
 GKYL_CU_DH static inline void
 mhd_vars_eqn_source_cell(
-  const struct gkyl_dg_calc_mhd_vars *up, const double *fluid, double *GKYL_RESTRICT rhs
+  const struct gkyl_dg_calc_mhd_vars *up, const struct gkyl_dg_map_vol *map, const double *fluid,
+  double *GKYL_RESTRICT rhs
 )
 {
   int nn = up->num_nodes;
@@ -160,10 +171,10 @@ mhd_vars_eqn_source_cell(
   }
   for (int n = 0; n < nn; ++n) {
     double q[9], sn[9];
-    mhd_vars_node_state(nn, qnodal, n, q);
+    mhd_vars_node_state(nn, map[n].rjac, qnodal, n, q);
     gkyl_wv_eqn_source(up->wv_eqn, q, sn);
     for (int m = 0; m < 9; ++m) {
-      snodal[m * nn + n] = sn[m];
+      snodal[m * nn + n] = sn[m] / map[n].rjac;
     }
   }
   for (int m = 0; m < 9; ++m) {
@@ -175,7 +186,7 @@ mhd_vars_eqn_source_cell(
   }
 }
 
-// Primitive variables [rho, u_x, u_y, u_z, p] of a cell for output.
+// Primitive variables [rho, u_x, u_y, u_z, p] of a cell for output, from its physical state.
 GKYL_CU_DH static inline void
 mhd_vars_prim_out_cell(
   const struct gkyl_dg_calc_mhd_vars *up, const double *fluid, double *GKYL_RESTRICT prim_out
@@ -188,7 +199,7 @@ mhd_vars_prim_out_cell(
   }
   for (int n = 0; n < nn; ++n) {
     double q[9], v[5];
-    mhd_vars_node_state(nn, qnodal, n, q);
+    mhd_vars_node_state(nn, 1.0, qnodal, n, q);
     up->prim_func(up, q, v);
     for (int m = 0; m < 5; ++m) {
       vnodal[m * nn + n] = v[m];

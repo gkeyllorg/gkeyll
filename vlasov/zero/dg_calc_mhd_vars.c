@@ -22,6 +22,8 @@ gkyl_dg_calc_mhd_vars_inew(const struct gkyl_dg_calc_mhd_vars_inp *inp)
   up->to_nodal = mhd_vars_to_nodal_kernels[cdim - 1];
   up->to_modal = mhd_vars_to_modal_kernels[cdim - 1];
   dg_calc_mhd_vars_set_funcs(up);
+  up->vol_map = gkyl_array_acquire(inp->records->vol_map);
+  up->map_stride = inp->records->map_stride;
   up->flags = 0;
   GKYL_CLEAR_CU_ALLOC(up->flags);
   up->on_dev = up; // self-reference on host
@@ -44,7 +46,10 @@ gkyl_dg_calc_mhd_vars_advance(
   gkyl_range_iter_init(&iter, conf_range);
   while (gkyl_range_iter_next(&iter)) {
     long loc = gkyl_range_idx(conf_range, iter.idx);
-    mhd_vars_advance_cell(up, gkyl_array_cfetch(fluid, loc), gkyl_array_fetch(prim, loc));
+    mhd_vars_advance_cell(
+      up, (const struct gkyl_dg_map_vol *)gkyl_array_cfetch(up->vol_map, up->map_stride * loc),
+      gkyl_array_cfetch(fluid, loc), gkyl_array_fetch(prim, loc)
+    );
   }
 }
 
@@ -64,7 +69,10 @@ gkyl_dg_calc_mhd_vars_max_speed(
   while (gkyl_range_iter_next(&iter)) {
     long loc = gkyl_range_idx(conf_range, iter.idx);
     double *s = gkyl_array_fetch(speed, loc);
-    s[0] = mhd_vars_max_speed_cell(up, gkyl_array_cfetch(fluid, loc));
+    s[0] = mhd_vars_max_speed_cell(
+      up, (const struct gkyl_dg_map_vol *)gkyl_array_cfetch(up->vol_map, up->map_stride * loc),
+      gkyl_array_cfetch(fluid, loc)
+    );
   }
 }
 
@@ -83,7 +91,10 @@ gkyl_dg_calc_mhd_vars_eqn_source(
   gkyl_range_iter_init(&iter, conf_range);
   while (gkyl_range_iter_next(&iter)) {
     long loc = gkyl_range_idx(conf_range, iter.idx);
-    mhd_vars_eqn_source_cell(up, gkyl_array_cfetch(fluid, loc), gkyl_array_fetch(rhs, loc));
+    mhd_vars_eqn_source_cell(
+      up, (const struct gkyl_dg_map_vol *)gkyl_array_cfetch(up->vol_map, up->map_stride * loc),
+      gkyl_array_cfetch(fluid, loc), gkyl_array_fetch(rhs, loc)
+    );
   }
 }
 
@@ -113,6 +124,7 @@ gkyl_dg_calc_mhd_vars_release(struct gkyl_dg_calc_mhd_vars *up)
     gkyl_cu_free(up->on_dev);
   }
   gkyl_wv_eqn_release(up->wv_eqn);
+  gkyl_array_release(up->vol_map);
   gkyl_free(up);
 }
 

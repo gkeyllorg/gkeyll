@@ -43,8 +43,8 @@ typedef double (*gr_ultra_rel_euler_edge_flux_surf_t)(
   const double *fluid_skin, double *GKYL_RESTRICT flux
 );
 typedef double (*gr_euler_surf_t)(
-  const double *w, const double *dxv, const double *jacob_pos, const double *flux_l,
-  const double *flux_r, double *GKYL_RESTRICT out
+  const double *w, const double *dxv, const double *flux_l, const double *flux_r,
+  double *GKYL_RESTRICT out
 );
 
 // For use in kernel tables: polynomial order 1 only (the serendipity and tensor bases coincide).
@@ -157,12 +157,6 @@ GKYL_CU_D static const gkyl_dg_gr_ultra_rel_euler_edge_flux_surf_kern_list
     {NULL, NULL, gr_ultra_rel_euler_edge_flux_surfz_3x_ser_p1}
 };
 
-// Position-map Jacobian of the kernels of the surface increments (2 entries per direction): the
-// stored fluxes carry the area element of their faces, so the increments take the cell spacing of
-// the grid.
-GKYL_CU_D static const double dg_gr_euler_unit_jacob[2 * GKYL_MAX_CDIM] = {1.0, 1.0, 1.0,
-                                                                           1.0, 1.0, 1.0};
-
 /**
  * Free the equation object.
  *
@@ -216,9 +210,7 @@ dg_gr_euler_surf(
   int flux_off = dir * gr_euler->eqn.num_equations * gr_euler->num_surf;
   const double *flux_l = (const double *)gkyl_array_cfetch(gr_euler->conf_flux_surf, cidxC);
   const double *flux_r = (const double *)gkyl_array_cfetch(gr_euler->conf_flux_surf, cidxR);
-  return gr_euler->surf[dir](
-    xcC, dxC, dg_gr_euler_unit_jacob, &flux_l[flux_off], &flux_r[flux_off], qRhsOut
-  );
+  return gr_euler->surf[dir](xcC, dxC, &flux_l[flux_off], &flux_r[flux_off], qRhsOut);
 }
 
 // Frames of the surface nodes of the face of the cell at the linear index loc_r and its lower

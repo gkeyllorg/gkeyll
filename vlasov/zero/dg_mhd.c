@@ -15,8 +15,7 @@ gkyl_dg_mhd_free(const struct gkyl_ref_count *ref)
   struct gkyl_dg_eqn *base = container_of(ref, struct gkyl_dg_eqn, ref_count);
   struct dg_mhd *mhd = container_of(base, struct dg_mhd, eqn);
   gkyl_array_release(mhd->conf_flux_surf);
-  gkyl_vlasov_position_map_release(mhd->pos_map);
-  gkyl_wave_geom_release(mhd->geom);
+  gkyl_dg_metric_records_release(mhd->records);
   if (gkyl_dg_eqn_is_cu_dev(base)) {
     // free inner on_dev object
     gkyl_cu_free(container_of(base->on_dev, struct dg_mhd, eqn));
@@ -34,19 +33,17 @@ dg_mhd_setup(struct dg_mhd *mhd, const struct gkyl_dg_mhd_inp *inp)
     inp->cbasis->b_type == GKYL_BASIS_MODAL_SERENDIPITY ||
     inp->cbasis->b_type == GKYL_BASIS_MODAL_TENSOR
   );
-  assert(inp->pos_map && inp->conf_flux_surf && inp->geom);
+  assert(inp->conf_flux_surf && inp->records);
   enum gkyl_wv_mhd_div_constraint divb = gkyl_wv_mhd_divergence_constraint(wv);
   // The eight-wave scheme is a finite-volume scheme (its source is that of the jumps of B_n).
   assert(divb == GKYL_MHD_DIVB_NONE || divb == GKYL_MHD_DIVB_GLM);
   int cdim = inp->cbasis->ndim;
+  mhd->cdim = cdim;
 
   mhd->eqn.num_equations = wv->num_equations;
   mhd->conf_range = *inp->conf_range;
   mhd->conf_flux_surf = gkyl_array_acquire(inp->conf_flux_surf);
   mhd->num_surf = cdim == 1 ? 1 : inp->cbasis->num_basis / 2;
-  mhd->pos_map = gkyl_vlasov_position_map_acquire(inp->pos_map);
-  mhd->jacob_pos = inp->pos_map->jacob_pos; // Borrowed; kept alive by the acquired pos_map.
-  mhd->eqn.boundary_surf_term = 0;
   mhd->eqn.num_face_flux = mhd->eqn.num_equations * mhd->num_surf;
   double sqrt_mu0 = sqrt(gkyl_wv_mhd_mu0(wv));
   mhd->par = (gkyl_mhd_inp){
@@ -57,7 +54,36 @@ dg_mhd_setup(struct dg_mhd *mhd, const struct gkyl_dg_mhd_inp *inp)
     .sqrt_mu0 = sqrt_mu0,
     .rsqrt_mu0 = 1.0 / sqrt_mu0,
   };
-  mhd->geom = gkyl_wave_geom_acquire(inp->geom);
+
+  // The records of the geometry at the nodes of the kernels, 2 per direction, with the Cartesian
+  // components of the momentum and of the field (no chart).
+  const struct gkyl_dg_metric_records *records = inp->records;
+  assert(records->cdim == cdim && records->num_quad == inp->cbasis->poly_order + 1);
+  assert(records->chart_src == 0);
+  mhd->records = gkyl_dg_metric_records_acquire(records);
+  mhd->face_frame = records->face;
+  mhd->face_map = records->face_map;
+  mhd->vol_map = records->vol_map;
+  mhd->stride = records->stride;
+  mhd->map_stride = records->map_stride;
+  mhd->num_surf_nodes = records->num_surf_nodes;
+
+  // Flux boundary conditions of the edges: copy and reflecting edges.
+  for (int e = 0; e < 2 * GKYL_MAX_CDIM; ++e) {
+    mhd->bc[e] = GKYL_DG_FLUID_FLUX_BC_NONE;
+    mhd->ext_side[e] = 1;
+  }
+  for (int e = 0; e < 2 * cdim; ++e) {
+    enum gkyl_dg_fluid_flux_bc bc = inp->bc[e];
+    assert(
+      bc == GKYL_DG_FLUID_FLUX_BC_NONE || bc == GKYL_DG_FLUID_FLUX_BC_COPY ||
+      bc == GKYL_DG_FLUID_FLUX_BC_REFLECT
+    );
+    mhd->bc[e] = bc;
+    // The exterior state of a copy is the trace on the face of the cell opposite to the edge.
+    int edge = e < cdim ? -1 : 1;
+    mhd->ext_side[e] = bc == GKYL_DG_FLUID_FLUX_BC_REFLECT ? edge : -edge;
+  }
   mhd->eqn.ref_count = gkyl_ref_count_init(gkyl_dg_mhd_free);
 }
 
@@ -69,11 +95,12 @@ gkyl_dg_mhd_inew(const struct gkyl_dg_mhd_inp *inp)
     return gkyl_dg_mhd_cu_dev_inew(inp);
   }
 #endif
-
   struct dg_mhd *mhd = gkyl_malloc(sizeof(struct dg_mhd));
   dg_mhd_setup(mhd, inp);
-  dg_mhd_set_kernels(mhd, inp->cbasis->ndim);
-  assert(mhd->vol);
+  dg_mhd_set_kernels(mhd);
+  for (int d = 0; d < mhd->cdim; ++d) {
+    assert(mhd->surf[d]);
+  }
 
   mhd->eqn.flags = 0;
   GKYL_CLEAR_CU_ALLOC(mhd->eqn.flags);

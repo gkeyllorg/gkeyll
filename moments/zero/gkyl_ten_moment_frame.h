@@ -87,6 +87,42 @@ gkyl_ten_moment_frame_flux(const double *q, double *flux)
 }
 
 /**
+ * Flux of a state along a direction n of space (not necessarily a unit vector), n_i F^i with F^i
+ * the flux along the axis i (that of gkyl_ten_moment_frame_flux in a frame whose normal is the
+ * axis): n_i rho u_i, n_i P_ij and n_i Q_ijk, with Q_ijk = rho u_i u_j u_k + u_i p_jk + u_j p_ik +
+ * u_k p_ij the third moment of the closure (no heat flux).
+ *
+ * @param n Direction.
+ * @param q State.
+ * @param flux On output, the flux.
+ */
+GKYL_CU_DH static inline void
+gkyl_ten_moment_frame_dir_flux(const double *n, const double *q, double *flux)
+{
+  double v[10];
+  gkyl_ten_moment_frame_prim(q, v);
+  const double *u = &v[1];
+  // Components (0-based) of the symmetric tensors in the state of the axes i, j (0-based).
+  const int tidx[3][3] = {{4, 5, 6}, {5, 7, 8}, {6, 8, 9}};
+  double un = n[0] * u[0] + n[1] * u[1] + n[2] * u[2];
+  // n_i p_ij.
+  double pn[3];
+  for (int j = 0; j < 3; ++j) {
+    pn[j] = n[0] * v[tidx[0][j]] + n[1] * v[tidx[1][j]] + n[2] * v[tidx[2][j]];
+  }
+
+  flux[0] = n[0] * q[1] + n[1] * q[2] + n[2] * q[3];
+  for (int j = 0; j < 3; ++j) {
+    flux[1 + j] = n[0] * q[tidx[0][j]] + n[1] * q[tidx[1][j]] + n[2] * q[tidx[2][j]];
+  }
+  for (int j = 0; j < 3; ++j) {
+    for (int k = j; k < 3; ++k) {
+      flux[tidx[j][k]] = q[0] * un * u[j] * u[k] + un * v[tidx[j][k]] + u[j] * pn[k] + u[k] * pn[j];
+    }
+  }
+}
+
+/**
  * Largest absolute characteristic speed along the normal of the frame, |u_n| + sqrt(3 p_nn/rho).
  *
  * @param q State in the frame.
@@ -675,6 +711,37 @@ gkyl_ten_moment_frame_numerical_flux(
     smax, fmax(gkyl_ten_moment_frame_max_abs_speed(ql), gkyl_ten_moment_frame_max_abs_speed(qr))
   );
   return lenr * smax;
+}
+
+/**
+ * Numerical flux through a face on an edge of a domain, from the state next to the edge: through a
+ * copy edge the flux of the Riemann solver between the state and an exterior state, at a
+ * reflecting wall that between the state and its mirror image (the normal momentum and the normal
+ * off-diagonal components of the second moment, P_n1 and P_n2, reversed, as the reflecting wall of
+ * the finite-volume solver).
+ *
+ * @param waves_func Waves function of the Riemann solver.
+ * @param num_waves Number of waves of the Riemann solver.
+ * @param lenr Scale of the flux and of the speeds.
+ * @param edge_sign -1: the state is right of the face (the exterior left of it); +1: the state is
+ *   left of the face.
+ * @param is_wall 1: reflecting wall (q_ext is not used); 0: copy edge.
+ * @param q State in the frame.
+ * @param q_ext Exterior state of a copy edge in the frame.
+ * @param flux On output, the flux in the frame.
+ * @return Largest absolute speed times lenr.
+ */
+GKYL_CU_DH static inline double
+gkyl_ten_moment_frame_edge_numerical_flux(
+  gkyl_ten_moment_frame_waves_t waves_func, int num_waves, double lenr, int edge_sign, int is_wall,
+  const double *q, const double *q_ext, double *flux
+)
+{
+  const double q_mirror[10] = {q[0], -q[1], q[2], q[3], q[4], -q[5], -q[6], q[7], q[8], q[9]};
+  const double *q_out = is_wall ? q_mirror : q_ext;
+  const double *ql = edge_sign < 0 ? q_out : q;
+  const double *qr = edge_sign < 0 ? q : q_out;
+  return gkyl_ten_moment_frame_numerical_flux(waves_func, num_waves, lenr, ql, qr, flux);
 }
 
 /**

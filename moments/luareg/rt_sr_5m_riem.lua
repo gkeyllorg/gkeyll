@@ -1,18 +1,22 @@
--- Relativistic Brio-Wu shock tube of two charged fluids, electrons and protons (m_i / m_e = 1836.2,
--- q = 1, ideal gas with adiabatic index 2) with special relativistic Euler fluids and Maxwell's
--- equations (c = 1): the separate-species counterpart, in flat space, of the two-fluid problem of
--- rt_gr_multifluid_brio_wu.c, whose units of the charge and the field are Gaussian (4 pi J in
--- Ampere's law) while those here have epsilon_0 = mu_0 = 1. Both species are at rest, with density
--- 1 and 0.125 (protons) and pressure 1 and 0.1 on the left and the right; B = (0.5, 1, 0) and (0.5,
--- -1, 0). The step is the symmetric sequence of the finite-volume solver with one implicit
--- fluid-Maxwell source step in the middle of the transport (sourceSplit = G0.SourceSplit.Middle).
+-- Two-fluid shock tube of electrons and protons with special relativistic Euler fluids and
+-- Maxwell's equations (c = 1): the relativistic counterpart of the two-fluid shock of entry JE4 of
+-- Ammar's Simulation Journal (https://ammar-hakim.org/sj/je/je4/je4-twofluid-shock.html;
+-- rt_5m_riem.c). The species and units are those of JE4 (m_i / m_e = 1836.2, q = 1, epsilon_0 =
+-- mu_0 = 1, equal number densities, proton mass density 1 and 0.125 on the left and the right); the
+-- amplitudes are those of the relativistic Brio-Wu shock tube (Balsara 2001, test 1;
+-- rt_sr_mhd_brio_wu.c): ideal gas with adiabatic index 2, pressure 1 and 0.1 for each species, B =
+-- (0.5, 1, 0) and (0.5, -1, 0), both species at rest. It is the separate-species counterpart, in
+-- flat space, of the two-fluid problem of rt_gr_multifluid_riem.c, whose units of the charge and
+-- the field are Gaussian (4 pi J in Ampere's law). The step is the symmetric sequence of the
+-- finite-volume solver with one implicit fluid-Maxwell source step in the middle of the transport
+-- (sourceSplit = G0.SourceSplit.Middle).
 --
 -- Figures of merit at t = 0.4 (1024 cells, 216 steps): against 4096 cells the L1 differences
 -- relative to the L1 norm are 5.6e-3 (electron density), 6.0e-3 (proton density), 2.0e-3 (E) and
--- 2.0e-3 (B); 2.3e-3, 2.4e-3, 7.0e-4 and 7.2e-4 with 2048 cells. rt_gr_5m_brio_wu.c, the same
+-- 2.0e-3 (B); 2.3e-3, 2.4e-3, 7.0e-4 and 7.2e-4 with 2048 cells. rt_gr_5m_riem.c, the same
 -- problem with the general relativistic solvers, differs by 9.1e-4 (electron density) and 1.1e-5
 -- (B) with these cells, and by less with more. This Lua run matches the C twin
--- (moments/creg/rt_sr_5m_brio_wu.c) bit for bit.
+-- (moments/creg/rt_sr_5m_riem.c) bit for bit.
 
 local Moments = G0.Moments
 local SrEuler = G0.Moments.Eq.SrEuler

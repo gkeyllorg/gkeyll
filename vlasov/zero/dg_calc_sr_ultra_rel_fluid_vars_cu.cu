@@ -22,7 +22,8 @@ gkyl_dg_calc_sr_ultra_rel_fluid_vars_advance_cu_kernel(
     gkyl_sub_range_inv_idx(&conf_range, linc, idx);
     long loc = gkyl_range_idx(&conf_range, idx);
     sr_ultra_rel_fluid_vars_advance_cell(
-      up, (const double *)gkyl_array_cfetch(fluid, loc), (double *)gkyl_array_fetch(prim, loc)
+      up, (const struct gkyl_dg_map_vol *)gkyl_array_cfetch(up->vol_map, up->map_stride * loc),
+      (const double *)gkyl_array_cfetch(fluid, loc), (double *)gkyl_array_fetch(prim, loc)
     );
   }
 }
@@ -94,10 +95,15 @@ gkyl_dg_calc_sr_ultra_rel_fluid_vars_cu_dev_inew(
   up->to_modal = 0;
   up->flags = 0;
   GKYL_SET_CU_ALLOC(up->flags);
+  up->vol_map = gkyl_array_acquire(inp->records->vol_map);
+  up->map_stride = inp->records->map_stride;
 
+  // The device copy holds the device pointer of the terms of the map.
+  struct gkyl_dg_calc_sr_ultra_rel_fluid_vars up_dev = *up;
+  up_dev.vol_map = up->vol_map->on_dev;
   struct gkyl_dg_calc_sr_ultra_rel_fluid_vars *up_cu =
     (struct gkyl_dg_calc_sr_ultra_rel_fluid_vars *)gkyl_cu_malloc(sizeof(*up_cu));
-  gkyl_cu_memcpy(up_cu, up, sizeof(*up), GKYL_CU_MEMCPY_H2D);
+  gkyl_cu_memcpy(up_cu, &up_dev, sizeof(up_dev), GKYL_CU_MEMCPY_H2D);
   dg_calc_sr_ultra_rel_fluid_vars_set_cu_dev_ptrs<<<1, 1>>>(up_cu, cdim);
 
   up->on_dev = up_cu;

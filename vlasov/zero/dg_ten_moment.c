@@ -15,8 +15,7 @@ gkyl_dg_ten_moment_free(const struct gkyl_ref_count *ref)
   struct gkyl_dg_eqn *base = container_of(ref, struct gkyl_dg_eqn, ref_count);
   struct dg_ten_moment *tm = container_of(base, struct dg_ten_moment, eqn);
   gkyl_array_release(tm->conf_flux_surf);
-  gkyl_vlasov_position_map_release(tm->pos_map);
-  gkyl_wave_geom_release(tm->geom);
+  gkyl_dg_metric_records_release(tm->records);
   if (gkyl_dg_eqn_is_cu_dev(base)) {
     // free inner on_dev object
     gkyl_cu_free(container_of(base->on_dev, struct dg_ten_moment, eqn));
@@ -34,19 +33,46 @@ dg_ten_moment_setup(struct dg_ten_moment *tm, const struct gkyl_dg_ten_moment_in
     inp->cbasis->b_type == GKYL_BASIS_MODAL_SERENDIPITY ||
     inp->cbasis->b_type == GKYL_BASIS_MODAL_TENSOR
   );
-  assert(inp->pos_map && inp->conf_flux_surf && inp->geom);
+  assert(inp->conf_flux_surf && inp->records);
   int cdim = inp->cbasis->ndim;
+  tm->cdim = cdim;
 
   tm->eqn.num_equations = wv->num_equations;
   tm->conf_range = *inp->conf_range;
   tm->conf_flux_surf = gkyl_array_acquire(inp->conf_flux_surf);
   tm->num_surf = cdim == 1 ? 1 : inp->cbasis->num_basis / 2;
-  tm->pos_map = gkyl_vlasov_position_map_acquire(inp->pos_map);
-  tm->jacob_pos = inp->pos_map->jacob_pos; // Borrowed; kept alive by the acquired pos_map.
-  tm->eqn.boundary_surf_term = 0;
   tm->eqn.num_face_flux = tm->eqn.num_equations * tm->num_surf;
   tm->par = (gkyl_ten_moment_inp){.rp_type = gkyl_wv_ten_moment_rp_type(wv)};
-  tm->geom = gkyl_wave_geom_acquire(inp->geom);
+
+  // The records of the geometry at the nodes of the kernels, 2 per direction, with the Cartesian
+  // components of the momentum and of the second moment (no chart).
+  const struct gkyl_dg_metric_records *records = inp->records;
+  assert(records->cdim == cdim && records->num_quad == inp->cbasis->poly_order + 1);
+  assert(records->chart_src == 0);
+  tm->records = gkyl_dg_metric_records_acquire(records);
+  tm->face_frame = records->face;
+  tm->face_map = records->face_map;
+  tm->vol_map = records->vol_map;
+  tm->stride = records->stride;
+  tm->map_stride = records->map_stride;
+  tm->num_surf_nodes = records->num_surf_nodes;
+
+  // Flux boundary conditions of the edges: copy and reflecting edges.
+  for (int e = 0; e < 2 * GKYL_MAX_CDIM; ++e) {
+    tm->bc[e] = GKYL_DG_FLUID_FLUX_BC_NONE;
+    tm->ext_side[e] = 1;
+  }
+  for (int e = 0; e < 2 * cdim; ++e) {
+    enum gkyl_dg_fluid_flux_bc bc = inp->bc[e];
+    assert(
+      bc == GKYL_DG_FLUID_FLUX_BC_NONE || bc == GKYL_DG_FLUID_FLUX_BC_COPY ||
+      bc == GKYL_DG_FLUID_FLUX_BC_REFLECT
+    );
+    tm->bc[e] = bc;
+    // The exterior state of a copy is the trace on the face of the cell opposite to the edge.
+    int edge = e < cdim ? -1 : 1;
+    tm->ext_side[e] = bc == GKYL_DG_FLUID_FLUX_BC_REFLECT ? edge : -edge;
+  }
   tm->eqn.ref_count = gkyl_ref_count_init(gkyl_dg_ten_moment_free);
 }
 
@@ -61,8 +87,10 @@ gkyl_dg_ten_moment_inew(const struct gkyl_dg_ten_moment_inp *inp)
 
   struct dg_ten_moment *tm = gkyl_malloc(sizeof(struct dg_ten_moment));
   dg_ten_moment_setup(tm, inp);
-  dg_ten_moment_set_kernels(tm, inp->cbasis->ndim);
-  assert(tm->vol);
+  dg_ten_moment_set_kernels(tm);
+  for (int d = 0; d < tm->cdim; ++d) {
+    assert(tm->surf[d]);
+  }
 
   tm->eqn.flags = 0;
   GKYL_CLEAR_CU_ALLOC(tm->eqn.flags);

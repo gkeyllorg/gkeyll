@@ -1,16 +1,15 @@
 #include <gkyl_mhd_kernels.h> 
-GKYL_CU_DH void mhd_vol_1x_ser_p1(const double *w, const double *dxv, const double *jacob_pos, 
-  const gkyl_mhd_inp *par, const double *fluid, double* GKYL_RESTRICT out) 
+GKYL_CU_DH void mhd_vol_1x_ser_p1(const gkyl_mhd_inp *par, const double *dxv, 
+  const struct gkyl_dg_map_vol *map, const double *fluid, double* GKYL_RESTRICT out) 
 { 
-  // w[NDIM]:   Cell-center coordinates.
+  // par:       Adiabatic index, permeability, divergence scheme and speed c_h of the GLM correction.
   // dxv[NDIM]: Cell spacing (computational).
-  // jacob_pos: Position-map Jacobian per configuration direction (cdim blocks of 2 equal
-  //            entries): the physical size of the cell in direction d is J_d dxv[d].
-  // par:       Equation of state, divergence scheme and speed c_h of the GLM correction.
-  // fluid:     [rho, rho u_x, rho u_y, rho u_z, E, B_x, B_y, B_z, psi], Fluid input state vector.
+  // map:       Terms of the map of the grid at the 2 volume Gauss-Legendre nodes (node order
+  //            of gkyl_dg_conf_nodal): node q takes map[q] (J e^a_i and rjac).
+  // fluid:     J [rho, rho u_x, rho u_y, rho u_z, E, B_x, B_y, B_z, psi], Fluid input state vector.
   // out:       Incremented output.
 
-  const double dx10 = 2.0/(dxv[0]*jacob_pos[0]); 
+  const double dx10 = 2.0/dxv[0]; 
   const double ch = par->divb == GKYL_MHD_DIVB_GLM ? par->ch : 0.0; 
 
   double qn[18]; 
@@ -23,24 +22,23 @@ GKYL_CU_DH void mhd_vol_1x_ser_p1(const double *w, const double *dxv, const doub
   dg_conf_nodal_conf_to_nodal_1x_ser_p1(&fluid[12], &qn[12]); 
   dg_conf_nodal_conf_to_nodal_1x_ser_p1(&fluid[14], &qn[14]); 
   dg_conf_nodal_conf_to_nodal_1x_ser_p1(&fluid[16], &qn[16]); 
-  // The field and psi in the units of the frame header (over sqrt(mu_0)). 
-  for (int i = 10; i < 18; ++i) qn[i] *= par->rsqrt_mu0; 
 
   double fluxx[18]; 
   for (int q = 0; q < 2; ++q) { 
-    // Direction x along the normal: vector components in the order (x, y, z). 
-    const double qx[9] = {qn[q], qn[2 + q], qn[4 + q], qn[6 + q], qn[8 + q], qn[10 + q], qn[12 + q], qn[14 + q], qn[16 + q]}; 
-    double fx[9]; 
-    gkyl_mhd_frame_flux(par->gas_gamma, ch, qx, fx); 
-    fluxx[q] = fx[0]; 
-    fluxx[2 + q] = fx[1]; 
-    fluxx[4 + q] = fx[2]; 
-    fluxx[6 + q] = fx[3]; 
-    fluxx[8 + q] = fx[4]; 
-    fluxx[10 + q] = par->sqrt_mu0*fx[5]; 
-    fluxx[12 + q] = par->sqrt_mu0*fx[6]; 
-    fluxx[14 + q] = par->sqrt_mu0*fx[7]; 
-    fluxx[16 + q] = par->sqrt_mu0*fx[8]; 
+    // The physical state at the node, with the field and psi in the units of the frame header (over sqrt(mu_0)). 
+    const double rjac = map[q].rjac; 
+    double qv[9]; 
+    for (int m = 0; m < 9; ++m) { 
+      qv[m] = rjac*qn[2*m + q]; 
+    } 
+    gkyl_mhd_frame_scale_field(par->rsqrt_mu0, qv, qv); 
+    double f[9]; 
+    // Direction x of the grid: J e^x_i F^i (the field and psi components back in SI units). 
+    gkyl_mhd_frame_dir_flux(par->gas_gamma, ch, map[q].jac_dual[0], qv, f); 
+    gkyl_mhd_frame_scale_field(par->sqrt_mu0, f, f); 
+    for (int m = 0; m < 9; ++m) { 
+      fluxx[2*m + q] = f[m]; 
+    } 
   } 
 
   double *outrho = &out[0]; 

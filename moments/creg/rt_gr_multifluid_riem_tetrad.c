@@ -1,3 +1,10 @@
+// Two-fluid shock tube of electrons and protons in flat space with the general relativistic
+// two-fluid equations (gkyl_wv_gr_twofluid_tetrad) and Gaussian units of the charge and the field
+// (4 pi J in Ampere's law): the relativistic counterpart of the two-fluid shock of entry JE4 of
+// Ammar's Simulation Journal (https://ammar-hakim.org/sj/je/je4/je4-twofluid-shock.html;
+// rt_5m_riem.c), with the species of JE4 and the amplitudes of the relativistic Brio-Wu shock tube
+// (Balsara 2001, test 1), as in rt_sr_5m_riem.c and rt_gr_5m_riem.c.
+
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -8,7 +15,7 @@
 #include <gkyl_moment_comms.h>
 #include <gkyl_moment_run.h>
 #include <gkyl_util.h>
-#include <gkyl_wv_gr_twofluid.h>
+#include <gkyl_wv_gr_twofluid_tetrad.h>
 #include <gkyl_gr_minkowski.h>
 
 #include <gkyl_null_comm.h>
@@ -20,7 +27,7 @@
 
 #include <rt_arg_parse.h>
 
-struct multifluid_brio_wu_ctx {
+struct multifluid_riem_ctx {
   // Physical constants (using normalized code units).
   double gas_gamma_elc; // Adiabatic index (electrons).
   double gas_gamma_ion; // Adiabatic index (ions).
@@ -70,7 +77,7 @@ struct multifluid_brio_wu_ctx {
   int num_failures_max; // Maximum allowable number of consecutive small time-steps.
 };
 
-struct multifluid_brio_wu_ctx
+struct multifluid_riem_ctx
 create_ctx(void)
 {
   // Physical constants (using normalized code units).
@@ -121,7 +128,7 @@ create_ctx(void)
   double dt_failure_tol = 1.0e-4; // Minimum allowable fraction of initial time-step.
   int num_failures_max = 20; // Maximum allowable number of consecutive small time-steps.
 
-  struct multifluid_brio_wu_ctx ctx = {
+  struct multifluid_riem_ctx ctx = {
     .gas_gamma_elc = gas_gamma_elc,
     .gas_gamma_ion = gas_gamma_ion,
     .epsilon0 = epsilon0,
@@ -162,10 +169,12 @@ create_ctx(void)
 }
 
 void
-evalGRTwoFluidInit(double t, const double *GKYL_RESTRICT xn, double *GKYL_RESTRICT fout, void *ctx)
+evalGRTwoFluidTetradInit(
+  double t, const double *GKYL_RESTRICT xn, double *GKYL_RESTRICT fout, void *ctx
+)
 {
   double x = xn[0];
-  struct multifluid_brio_wu_ctx *app = ctx;
+  struct multifluid_riem_ctx *app = ctx;
 
   double gas_gamma_elc = app->gas_gamma_elc;
   double gas_gamma_ion = app->gas_gamma_ion;
@@ -450,22 +459,22 @@ main(int argc, char **argv)
   // communicator selects this rank's device).
   struct gkyl_comm *comm = gkyl_moment_comms_new(app_args.use_mpi, app_args.use_gpu, false, stderr);
 
-  struct multifluid_brio_wu_ctx ctx = create_ctx(); // Context for initialization functions.
+  struct multifluid_riem_ctx ctx = create_ctx(); // Context for initialization functions.
 
   int NX = APP_ARGS_CHOOSE(app_args.xcells[0], ctx.Nx);
 
   // Fluid equations.
-  struct gkyl_wv_eqn *gr_twofluid = gkyl_wv_gr_twofluid_new(
+  struct gkyl_wv_eqn *gr_twofluid_tetrad = gkyl_wv_gr_twofluid_tetrad_new(
     ctx.mass_elc, ctx.mass_ion, ctx.charge_elc, ctx.charge_ion, ctx.gas_gamma_elc,
     ctx.gas_gamma_ion, ctx.light_speed, ctx.e_fact, ctx.b_fact, ctx.spacetime_gauge,
     ctx.reinit_freq, ctx.spacetime, app_args.use_gpu
   );
 
-  struct gkyl_moment_species twofluid = {
-    .name = "gr_twofluid",
-    .equation = gr_twofluid,
+  struct gkyl_moment_species twofluid_tetrad = {
+    .name = "gr_twofluid_tetrad",
+    .equation = gr_twofluid_tetrad,
 
-    .init = evalGRTwoFluidInit,
+    .init = evalGRTwoFluidTetradInit,
     .force_low_order_flux = false, // Use HLL fluxes.
     .limiter = GKYL_MIN_MOD,
     .ctx = &ctx,
@@ -495,7 +504,7 @@ main(int argc, char **argv)
     .cfl_frac = ctx.cfl_frac,
 
     .num_species = 1,
-    .species = {twofluid},
+    .species = {twofluid_tetrad},
 
     .parallelism = {.use_gpu = app_args.use_gpu, .cuts = {app_args.cuts[0]}, .comm = comm},
   };
@@ -520,7 +529,7 @@ main(int argc, char **argv)
   int status = gkyl_moment_run_simulation(&run_inp);
 
   gkyl_moment_comms_release(comm);
-  gkyl_wv_eqn_release(gr_twofluid);
+  gkyl_wv_eqn_release(gr_twofluid_tetrad);
   gkyl_gr_spacetime_release(ctx.spacetime);
 
 #ifdef GKYL_HAVE_MPI

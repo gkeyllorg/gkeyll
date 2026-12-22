@@ -1,19 +1,21 @@
-// Relativistic Brio-Wu shock tube of two charged fluids, electrons and protons (m_i / m_e =
-// 1836.2, q = 1, ideal gas with adiabatic index 2) in flat space with the general relativistic
-// Euler and Maxwell equations as separate species (c = 1) coupled in the orthonormal frame of the
-// Eulerian observer (gkyl_gr_fluid_em_source). It is the problem of rt_sr_5m_brio_wu.c, and that
-// of rt_gr_multifluid_brio_wu.c in units with epsilon_0 = mu_0 = 1 instead of the Gaussian ones
-// of that input (4 pi J in Ampere's law): with the charge times sqrt(4 pi) and the field over
-// sqrt(4 pi) both give the same solution (L1 differences at 2048 cells: 3.5e-4 of the electron
-// density, 2.5e-3 of E, 1.2e-3 of B). The step is the symmetric sequence of the finite-volume
-// solver with one implicit fluid-Maxwell source step in the middle of the transport (source_split
-// = GKYL_MOMENT_SOURCE_MIDDLE).
+// Two-fluid shock tube of electrons and protons in flat space with the general relativistic Euler
+// and Maxwell equations as separate species (c = 1), coupled in the orthonormal frame of the
+// Eulerian observer (gkyl_gr_fluid_em_source): the relativistic counterpart of the two-fluid shock
+// of entry JE4 of Ammar's Simulation Journal
+// (https://ammar-hakim.org/sj/je/je4/je4-twofluid-shock.html; rt_5m_riem.c), with the species and
+// units of JE4 and the amplitudes of the relativistic Brio-Wu shock tube (Balsara 2001, test 1). It
+// is the problem of rt_sr_5m_riem.c, and that of rt_gr_multifluid_riem.c in units with epsilon_0 =
+// mu_0 = 1 instead of the Gaussian ones of that input (4 pi J in Ampere's law): with the charge
+// times sqrt(4 pi) and the field over sqrt(4 pi) both give the same solution (L1 differences at
+// 2048 cells: 3.5e-4 of the electron density, 2.5e-3 of E, 1.2e-3 of B). The step is the symmetric
+// sequence of the finite-volume solver with one implicit fluid-Maxwell source step in the middle of
+// the transport (source_split = GKYL_MOMENT_SOURCE_MIDDLE).
 //
 // Figures of merit at t = 0.4 (1024 cells, 216 steps): the L1 differences from the special
-// relativistic solution of rt_sr_5m_brio_wu.c are 9.1e-4 (electron density), 1.7e-3 (electron
+// relativistic solution of rt_sr_5m_riem.c are 9.1e-4 (electron density), 1.7e-3 (electron
 // momentum), 3.3e-4 (proton density), 5.1e-5 (E) and 1.1e-5 (B) of the L1 norms, and fall with
 // more cells (3.9e-4, 7.0e-4, 8.4e-5, 2.5e-5 and 5.2e-6 with 4096).
-// Lua twin: moments/luareg/rt_gr_5m_brio_wu.lua.
+// Lua twin: moments/luareg/rt_gr_5m_riem.lua.
 
 #include <math.h>
 #include <stdio.h>
@@ -39,7 +41,7 @@
 
 #include <rt_arg_parse.h>
 
-struct brio_wu_ctx {
+struct riem_ctx {
   // Physical constants (using normalized code units).
   double gas_gamma; // Adiabatic index.
   double mass_ion; // Proton mass.
@@ -75,7 +77,7 @@ struct brio_wu_ctx {
   struct gkyl_wv_eqn *equation; // Equation object (for the conserved state of the primitives).
 };
 
-struct brio_wu_ctx
+struct riem_ctx
 create_ctx(void)
 {
   // Physical constants (using normalized code units).
@@ -110,7 +112,7 @@ create_ctx(void)
   double dt_failure_tol = 1.0e-4; // Minimum allowable fraction of initial time-step.
   int num_failures_max = 20; // Maximum allowable number of consecutive small time-steps.
 
-  struct brio_wu_ctx ctx = {
+  struct riem_ctx ctx = {
     .gas_gamma = gas_gamma,
     .mass_ion = mass_ion,
     .charge_ion = charge_ion,
@@ -142,7 +144,7 @@ create_ctx(void)
 // State of a species at rest with the mass density rhol and the pressure pl left of the middle of the
 // domain, and rhor and pr right of it.
 static void
-species_init(const struct brio_wu_ctx *app, double rhol, double rhor, double x, double *fout)
+species_init(const struct riem_ctx *app, double rhol, double rhor, double x, double *fout)
 {
   bool is_left = x < 0.5 * app->Lx;
   double rho = is_left ? rhol : rhor, p = is_left ? app->pl : app->pr;
@@ -152,21 +154,21 @@ species_init(const struct brio_wu_ctx *app, double rhol, double rhor, double x, 
 void
 evalElcInit(double t, const double *GKYL_RESTRICT xn, double *GKYL_RESTRICT fout, void *ctx)
 {
-  const struct brio_wu_ctx *app = ctx;
+  const struct riem_ctx *app = ctx;
   species_init(app, app->rhol_elc, app->rhor_elc, xn[0], fout);
 }
 
 void
 evalIonInit(double t, const double *GKYL_RESTRICT xn, double *GKYL_RESTRICT fout, void *ctx)
 {
-  const struct brio_wu_ctx *app = ctx;
+  const struct riem_ctx *app = ctx;
   species_init(app, app->rhol_ion, app->rhor_ion, xn[0], fout);
 }
 
 void
 evalFieldInit(double t, const double *GKYL_RESTRICT xn, double *GKYL_RESTRICT fout, void *ctx)
 {
-  const struct brio_wu_ctx *app = ctx;
+  const struct riem_ctx *app = ctx;
   // Set electric field.
   fout[0] = 0.0;
   fout[1] = 0.0;
@@ -200,7 +202,7 @@ main(int argc, char **argv)
   // communicator selects this rank's device).
   struct gkyl_comm *comm = gkyl_moment_comms_new(app_args.use_mpi, app_args.use_gpu, false, stderr);
 
-  struct brio_wu_ctx ctx = create_ctx(); // Context for initialization functions.
+  struct riem_ctx ctx = create_ctx(); // Context for initialization functions.
 
   int NX = APP_ARGS_CHOOSE(app_args.xcells[0], ctx.Nx);
 

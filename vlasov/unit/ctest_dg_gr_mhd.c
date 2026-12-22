@@ -43,7 +43,6 @@
 #include <gkyl_rect_decomp.h>
 #include <gkyl_rect_grid.h>
 #include <gkyl_vlasov_position_map.h>
-#include <gkyl_wave_geom.h>
 #include <gkyl_wv_gr_mhd.h>
 #include <gkyl_wv_gr_mhd_priv.h>
 #include <gkyl_wv_sr_mhd.h>
@@ -67,7 +66,6 @@ struct gr_mhd_test {
   struct gkyl_basis basis;
   struct gkyl_rect_grid grid;
   struct gkyl_range local, local_ext;
-  struct gkyl_wave_geom *geom;
   struct gkyl_vlasov_position_map *pos_map;
   struct gkyl_gr_spacetime *spacetime;
   struct gkyl_dg_metric_records *records, *records_flat;
@@ -92,7 +90,6 @@ gr_mhd_test_new(int cdim, int rp, bool is_curved)
   gkyl_rect_grid_init(&et.grid, cdim, lower, upper, cells);
   int ghost[3] = {1, 1, 1};
   gkyl_create_grid_ranges(&et.grid, ghost, &et.local_ext, &et.local);
-  et.geom = gkyl_wave_geom_new(&et.grid, &et.local_ext, NULL, NULL, false);
   struct gkyl_vlasov_position_map_inp inp_pmap[GKYL_MAX_CDIM] = {0};
   et.pos_map =
     gkyl_vlasov_position_map_new(&et.grid, &et.local, &et.local_ext, &et.basis, inp_pmap, false);
@@ -145,6 +142,7 @@ gr_mhd_test_new(int cdim, int rp, bool is_curved)
   et.vars_flat = gkyl_dg_calc_mhd_vars_inew(&(struct gkyl_dg_calc_mhd_vars_inp){
     .wv_eqn = et.wv_flat,
     .cbasis = &et.basis,
+    .records = et.records_flat,
   });
   et.eqn = gkyl_dg_gr_mhd_inew(&(struct gkyl_dg_gr_mhd_inp){
     .cbasis = &et.basis,
@@ -158,8 +156,7 @@ gr_mhd_test_new(int cdim, int rp, bool is_curved)
     .cbasis = &et.basis,
     .conf_range = &et.local_ext,
     .wv_eqn = et.wv_flat,
-    .geom = et.geom,
-    .pos_map = et.pos_map,
+    .records = et.records_flat,
     .prim = et.prim_flat,
     .conf_flux_surf = et.conf_flux_surf_flat,
   });
@@ -197,7 +194,6 @@ gr_mhd_test_release(struct gr_mhd_test *et)
   gkyl_wv_eqn_release(et->wv_flat);
   gkyl_gr_spacetime_release(et->spacetime);
   gkyl_vlasov_position_map_release(et->pos_map);
-  gkyl_wave_geom_release(et->geom);
 }
 
 // Equation of state of a GR MHD equation object.
@@ -683,8 +679,8 @@ test_curved_flux(int cdim)
         gkyl_rect_grid_cell_center(&et.grid, idxl, xl);
         gkyl_rect_grid_cell_center(&et.grid, idxc, xcc);
         et.eqn->face_flux_term(et.eqn, dir, et.grid.dx, idxc, locl, locc, fl, fc, flux);
-        gr_mhd->surf[dir](xl, et.grid.dx, dg_gr_mhd_unit_jacob, zero, flux, out_l);
-        gr_mhd->surf[dir](xcc, et.grid.dx, dg_gr_mhd_unit_jacob, flux, zero, out_c);
+        gr_mhd->surf[dir](xl, et.grid.dx, zero, flux, out_l);
+        gr_mhd->surf[dir](xcc, et.grid.dx, flux, zero, out_c);
         for (int m = 0; m < NUM_EQ; ++m) {
           double scale = fabs(out_l[m * nb]) + fabs(out_c[m * nb]) + DBL_MIN;
           worst_cons = fmax(worst_cons, fabs(out_l[m * nb] + out_c[m * nb]) / scale);
@@ -757,7 +753,7 @@ test_curved_balance(int cdim)
     et.eqn->face_flux_term(
       et.eqn, dir, et.grid.dx, idxu, locc, locu, fc, gkyl_array_cfetch(fluid, locu), flux_up
     );
-    gr_mhd->surf[dir](xc, et.grid.dx, dg_gr_mhd_unit_jacob, flux_lo, flux_up, rhs);
+    gr_mhd->surf[dir](xc, et.grid.dx, flux_lo, flux_up, rhs);
   }
 
   const struct gkyl_gr_node_geom *geom = gkyl_array_cfetch(et.records->node_geom, locc);

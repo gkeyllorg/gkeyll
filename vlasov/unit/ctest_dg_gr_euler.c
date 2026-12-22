@@ -42,7 +42,6 @@
 #include <gkyl_rect_decomp.h>
 #include <gkyl_rect_grid.h>
 #include <gkyl_vlasov_position_map.h>
-#include <gkyl_wave_geom.h>
 #include <gkyl_wv_gr_euler.h>
 #include <gkyl_wv_gr_ultra_rel_euler.h>
 #include <gkyl_wv_sr_euler.h>
@@ -68,7 +67,6 @@ struct gr_eqn_test {
   struct gkyl_basis basis;
   struct gkyl_rect_grid grid;
   struct gkyl_range local, local_ext;
-  struct gkyl_wave_geom *geom;
   struct gkyl_vlasov_position_map *pos_map;
   struct gkyl_gr_spacetime *spacetime;
   // Records of the spacetime with the frames of the cell centers, and their arrays.
@@ -98,7 +96,6 @@ gr_eqn_test_new(int cdim, bool is_ultra_rel, int rp, bool is_curved)
   gkyl_rect_grid_init(&et.grid, cdim, lower, upper, cells);
   int ghost[3] = {1, 1, 1};
   gkyl_create_grid_ranges(&et.grid, ghost, &et.local_ext, &et.local);
-  et.geom = gkyl_wave_geom_new(&et.grid, &et.local_ext, NULL, NULL, false);
   struct gkyl_vlasov_position_map_inp inp_pmap[GKYL_MAX_CDIM] = {0};
   et.pos_map =
     gkyl_vlasov_position_map_new(&et.grid, &et.local, &et.local_ext, &et.basis, inp_pmap, false);
@@ -174,40 +171,42 @@ gr_eqn_test_new(int cdim, bool is_ultra_rel, int rp, bool is_curved)
     .cbasis = &et.basis,
     .records = et.records,
   });
-  if (is_ultra_rel) {
-    et.eqn_flat = gkyl_dg_sr_ultra_rel_euler_inew(&(struct gkyl_dg_sr_ultra_rel_euler_inp){
-      .cbasis = &et.basis,
-      .conf_range = &et.local_ext,
-      .wv_eqn = et.wv_flat,
-      .geom = et.geom,
-      .pos_map = et.pos_map,
-      .prim = et.prim_flat,
-      .conf_flux_surf = et.conf_flux_surf_flat,
-    });
-    et.calc_flat_ultra_rel = gkyl_dg_calc_sr_ultra_rel_fluid_vars_inew(
-      &(struct gkyl_dg_calc_sr_ultra_rel_fluid_vars_inp){.wv_eqn = et.wv_flat, .cbasis = &et.basis}
-    );
-  } else {
-    et.eqn_flat = gkyl_dg_sr_euler_inew(&(struct gkyl_dg_sr_euler_inp){
-      .cbasis = &et.basis,
-      .conf_range = &et.local_ext,
-      .wv_eqn = et.wv_flat,
-      .geom = et.geom,
-      .pos_map = et.pos_map,
-      .prim = et.prim_flat,
-      .conf_flux_surf = et.conf_flux_surf_flat,
-    });
-    et.calc_flat = gkyl_dg_calc_sr_fluid_vars_inew(&(struct gkyl_dg_calc_sr_fluid_vars_inp){
-      .wv_eqn = et.wv_flat,
-      .cbasis = &et.basis,
-    });
-  }
   et.records_flat = gkyl_dg_metric_records_new(&(struct gkyl_dg_metric_records_inp){
     .grid = &et.grid,
     .conf_basis = &et.basis,
     .range = &et.local_ext,
     .with_center = true,
   });
+  if (is_ultra_rel) {
+    et.eqn_flat = gkyl_dg_sr_ultra_rel_euler_inew(&(struct gkyl_dg_sr_ultra_rel_euler_inp){
+      .cbasis = &et.basis,
+      .conf_range = &et.local_ext,
+      .wv_eqn = et.wv_flat,
+      .records = et.records_flat,
+      .prim = et.prim_flat,
+      .conf_flux_surf = et.conf_flux_surf_flat,
+    });
+    et.calc_flat_ultra_rel =
+      gkyl_dg_calc_sr_ultra_rel_fluid_vars_inew(&(struct gkyl_dg_calc_sr_ultra_rel_fluid_vars_inp){
+        .wv_eqn = et.wv_flat,
+        .cbasis = &et.basis,
+        .records = et.records_flat,
+      });
+  } else {
+    et.eqn_flat = gkyl_dg_sr_euler_inew(&(struct gkyl_dg_sr_euler_inp){
+      .cbasis = &et.basis,
+      .conf_range = &et.local_ext,
+      .wv_eqn = et.wv_flat,
+      .records = et.records_flat,
+      .prim = et.prim_flat,
+      .conf_flux_surf = et.conf_flux_surf_flat,
+    });
+    et.calc_flat = gkyl_dg_calc_sr_fluid_vars_inew(&(struct gkyl_dg_calc_sr_fluid_vars_inp){
+      .wv_eqn = et.wv_flat,
+      .cbasis = &et.basis,
+      .records = et.records_flat,
+    });
+  }
   et.limiter = gkyl_dg_fluid_limiter_inew(&(struct gkyl_dg_fluid_limiter_inp){
     .wv_eqn = et.wv,
     .cbasis = &et.basis,
@@ -246,7 +245,6 @@ gr_eqn_test_release(struct gr_eqn_test *et)
   gkyl_wv_eqn_release(et->wv_flat);
   gkyl_gr_spacetime_release(et->spacetime);
   gkyl_vlasov_position_map_release(et->pos_map);
-  gkyl_wave_geom_release(et->geom);
 }
 
 // Metric of the spacetime of the test at the point z of the reference cell idx, with the gradient
@@ -626,14 +624,14 @@ test_curved_flux(int cdim, bool is_ultra_rel)
 
         // Two random cells: the increments of their averages from the flux of their face.
         double fl[40], fc[40], zero[40] = {0.0}, out_l[40] = {0.0}, out_c[40] = {0.0};
-        double xl[3], xcc[3], jacob_pos[6] = {1.0, 1.0, 1.0, 1.0, 1.0, 1.0};
+        double xl[3], xcc[3];
         random_cell(&et, idxl, 0.05, &st, fl);
         random_cell(&et, idxc, 0.05, &st, fc);
         gkyl_rect_grid_cell_center(&et.grid, idxl, xl);
         gkyl_rect_grid_cell_center(&et.grid, idxc, xcc);
         et.eqn->face_flux_term(et.eqn, dir, et.grid.dx, idxc, locl, locc, fl, fc, flux);
-        gr_euler->surf[dir](xl, et.grid.dx, jacob_pos, zero, flux, out_l);
-        gr_euler->surf[dir](xcc, et.grid.dx, jacob_pos, flux, zero, out_c);
+        gr_euler->surf[dir](xl, et.grid.dx, zero, flux, out_l);
+        gr_euler->surf[dir](xcc, et.grid.dx, flux, zero, out_c);
         for (int m = 0; m < ne; ++m) {
           double scale = fabs(out_l[m * nb]) + fabs(out_c[m * nb]) + DBL_MIN;
           worst_cons = fmax(worst_cons, fabs(out_l[m * nb] + out_c[m * nb]) / scale);
@@ -693,7 +691,7 @@ test_curved_balance(int cdim, bool is_ultra_rel)
   // Right side of the cell: the volume term and the fluxes of its faces.
   long locc = gkyl_range_idx(&et.local_ext, idxc);
   const double *fc = gkyl_array_cfetch(fluid, locc);
-  double rhs[40] = {0.0}, xc[3], jacob_pos[6] = {1.0, 1.0, 1.0, 1.0, 1.0, 1.0};
+  double rhs[40] = {0.0}, xc[3];
   gkyl_rect_grid_cell_center(&et.grid, idxc, xc);
   et.eqn->vol_term(et.eqn, xc, et.grid.dx, idxc, fc, rhs);
   for (int dir = 0; dir < cdim; ++dir) {
@@ -708,7 +706,7 @@ test_curved_balance(int cdim, bool is_ultra_rel)
     et.eqn->face_flux_term(
       et.eqn, dir, et.grid.dx, idxu, locc, locu, fc, gkyl_array_cfetch(fluid, locu), flux_up
     );
-    gr_euler->surf[dir](xc, et.grid.dx, jacob_pos, flux_lo, flux_up, rhs);
+    gr_euler->surf[dir](xc, et.grid.dx, flux_lo, flux_up, rhs);
   }
   TEST_CHECK(nsurf * ne <= 40);
 

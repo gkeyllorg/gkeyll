@@ -1,3 +1,10 @@
+-- Two-fluid shock tube of electrons and protons in flat space with the general relativistic
+-- two-fluid equations (gkyl_wv_gr_twofluid) and Gaussian units of the charge and the field (4 pi J
+-- in Ampere's law): the relativistic counterpart of the two-fluid shock of entry JE4 of Ammar's
+-- Simulation Journal (https://ammar-hakim.org/sj/je/je4/je4-twofluid-shock.html; rt_5m_riem.c),
+-- with the species of JE4 and the amplitudes of the relativistic Brio-Wu shock tube (Balsara 2001,
+-- test 1), as in rt_sr_5m_riem.c and rt_gr_5m_riem.c.
+
 local Moments = G0.Moments
 local GRTwoFluid = G0.Moments.Eq.GRTwoFluid
 

@@ -7,8 +7,6 @@
 #include <gkyl_eqn_type.h>
 #include <gkyl_range.h>
 #include <gkyl_rect_grid.h>
-#include <gkyl_vlasov_position_map.h>
-#include <gkyl_wave_geom.h>
 #include <gkyl_wv_eqn.h>
 
 // Object type
@@ -25,23 +23,20 @@ struct gkyl_dg_updater_fluid_inp {
   const struct gkyl_basis *cbasis; // Configuration-space basis functions.
   const struct gkyl_range *conf_range; // Configuration-space range.
   const struct gkyl_wv_eqn *wv_eqn; // Wave equation object: selects the fluid equation.
-  // Wave geometry of the faces, on the range of the arrays, and position map (both REQUIRED for SR
-  // Euler, ultra-relativistic SR Euler, Newtonian and SR MHD and ten-moment; the records of the
-  // other Euler equations hold the geometry of the grid).
-  const struct gkyl_wave_geom *geom;
-  const struct gkyl_vlasov_position_map *pos_map;
   // Auxiliary arrays: struct gkyl_dg_advection_auxfields, gkyl_dg_euler_auxfields,
   // gkyl_dg_sr_euler_auxfields, gkyl_dg_sr_ultra_rel_euler_auxfields, gkyl_dg_gr_euler_auxfields,
-  // gkyl_dg_sr_mhd_auxfields, gkyl_dg_gr_mhd_auxfields or gkyl_dg_canonical_pb_fluid_auxfields, by
-  // the equation (the updater sets their conf_flux_surf); none for Newtonian MHD and ten-moment.
+  // gkyl_dg_mhd_auxfields, gkyl_dg_sr_mhd_auxfields, gkyl_dg_gr_mhd_auxfields,
+  // gkyl_dg_ten_moment_auxfields or gkyl_dg_canonical_pb_fluid_auxfields, by the equation (the
+  // updater sets the conf_flux_surf of those that hold one).
   void *aux_inp;
   // Numerical fluxes on the lower faces of each cell (REQUIRED; gkyl_dg_conf_flux_surf_num_comp
   // components on the extended range): the updater fills it in every advance, before the surface
   // terms read it.
   struct gkyl_array *conf_flux_surf;
-  // Flux boundary condition of each edge (the Euler, isothermal Euler and general relativistic
-  // Euler and MHD equations; none for the others): [d] the lower edge of direction d, [d + cdim]
-  // the upper one. Set only on the ranks whose range holds that edge of the global domain.
+  // Flux boundary condition of each edge (the Euler, isothermal Euler, special and general
+  // relativistic Euler, Newtonian, special and general relativistic MHD and ten-moment equations;
+  // none for the others): [d] the lower edge of direction d, [d + cdim] the upper one. Set only on
+  // the ranks whose range holds that edge of the global domain.
   enum gkyl_dg_fluid_flux_bc bc[2 * GKYL_MAX_CDIM];
   // Mask of the live cells (true: live, false: excised), or 0: every cell is live. An excised
   // cell is not updated, and a face between a live cell and an excised one takes the flux of

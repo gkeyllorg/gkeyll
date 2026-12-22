@@ -15,8 +15,7 @@ gkyl_dg_sr_ultra_rel_euler_free(const struct gkyl_ref_count *ref)
     container_of(base, struct dg_sr_ultra_rel_euler, eqn);
   gkyl_array_release(sr_ultra_rel_euler->prim);
   gkyl_array_release(sr_ultra_rel_euler->conf_flux_surf);
-  gkyl_vlasov_position_map_release(sr_ultra_rel_euler->pos_map);
-  gkyl_wave_geom_release(sr_ultra_rel_euler->geom);
+  gkyl_dg_metric_records_release(sr_ultra_rel_euler->records);
   if (gkyl_dg_eqn_is_cu_dev(base)) {
     // free inner on_dev object
     gkyl_cu_free(container_of(base->on_dev, struct dg_sr_ultra_rel_euler, eqn));
@@ -35,27 +34,52 @@ dg_sr_ultra_rel_euler_setup(
     inp->cbasis->b_type == GKYL_BASIS_MODAL_SERENDIPITY ||
     inp->cbasis->b_type == GKYL_BASIS_MODAL_TENSOR
   );
-  assert(inp->pos_map && inp->prim && inp->conf_flux_surf && inp->geom);
+  assert(inp->prim && inp->conf_flux_surf);
   int cdim = inp->cbasis->ndim;
+  sr_ultra_rel_euler->cdim = cdim;
 
   sr_ultra_rel_euler->eqn.num_equations = inp->wv_eqn->num_equations;
   sr_ultra_rel_euler->conf_range = *inp->conf_range;
   sr_ultra_rel_euler->prim = gkyl_array_acquire(inp->prim);
   sr_ultra_rel_euler->conf_flux_surf = gkyl_array_acquire(inp->conf_flux_surf);
   sr_ultra_rel_euler->num_surf = cdim == 1 ? 1 : inp->cbasis->num_basis / 2;
-  sr_ultra_rel_euler->pos_map = gkyl_vlasov_position_map_acquire(inp->pos_map);
-  // Borrowed; kept alive by the acquired pos_map.
-  sr_ultra_rel_euler->jacob_pos = inp->pos_map->jacob_pos;
-  sr_ultra_rel_euler->eqn.boundary_surf_term = 0;
-  // The interface fluxes: the Riemann solver of the wave equation object in the wave geometry of
-  // the faces.
   sr_ultra_rel_euler->eqn.num_face_flux =
     sr_ultra_rel_euler->eqn.num_equations * sr_ultra_rel_euler->num_surf;
   sr_ultra_rel_euler->par = (gkyl_sr_ultra_rel_euler_inp){
     .rp_type = gkyl_wv_sr_ultra_rel_euler_rp_type(inp->wv_eqn),
     .gas_gamma = gkyl_wv_sr_ultra_rel_euler_gas_gamma(inp->wv_eqn),
   };
-  sr_ultra_rel_euler->geom = gkyl_wave_geom_acquire(inp->geom);
+
+  // The records of the geometry at the nodes of the kernels, 2 per direction, with the Cartesian
+  // components of the momentum (no chart).
+  const struct gkyl_dg_metric_records *records = inp->records;
+  assert(records->cdim == cdim && records->num_quad == inp->cbasis->poly_order + 1);
+  assert(records->chart_src == 0);
+  sr_ultra_rel_euler->records = gkyl_dg_metric_records_acquire(records);
+  sr_ultra_rel_euler->face_frame = records->face;
+  sr_ultra_rel_euler->face_map = records->face_map;
+  sr_ultra_rel_euler->vol_map = records->vol_map;
+  sr_ultra_rel_euler->stride = records->stride;
+  sr_ultra_rel_euler->map_stride = records->map_stride;
+  sr_ultra_rel_euler->num_surf_nodes = records->num_surf_nodes;
+  assert(sr_ultra_rel_euler->num_surf_nodes <= DG_SR_ULTRA_REL_EULER_MAX_SURF_NODES);
+
+  // Flux boundary conditions of the edges: copy and reflecting edges.
+  for (int e = 0; e < 2 * GKYL_MAX_CDIM; ++e) {
+    sr_ultra_rel_euler->bc[e] = GKYL_DG_FLUID_FLUX_BC_NONE;
+    sr_ultra_rel_euler->ext_side[e] = 1;
+  }
+  for (int e = 0; e < 2 * cdim; ++e) {
+    enum gkyl_dg_fluid_flux_bc bc = inp->bc[e];
+    assert(
+      bc == GKYL_DG_FLUID_FLUX_BC_NONE || bc == GKYL_DG_FLUID_FLUX_BC_COPY ||
+      bc == GKYL_DG_FLUID_FLUX_BC_REFLECT
+    );
+    sr_ultra_rel_euler->bc[e] = bc;
+    // The exterior state of a copy is the trace on the face of the cell opposite to the edge.
+    int edge = e < cdim ? -1 : 1;
+    sr_ultra_rel_euler->ext_side[e] = bc == GKYL_DG_FLUID_FLUX_BC_REFLECT ? edge : -edge;
+  }
   sr_ultra_rel_euler->eqn.ref_count = gkyl_ref_count_init(gkyl_dg_sr_ultra_rel_euler_free);
 }
 
@@ -67,21 +91,13 @@ gkyl_dg_sr_ultra_rel_euler_inew(const struct gkyl_dg_sr_ultra_rel_euler_inp *inp
     return gkyl_dg_sr_ultra_rel_euler_cu_dev_inew(inp);
   }
 #endif
-
   struct dg_sr_ultra_rel_euler *sr_ultra_rel_euler =
     gkyl_malloc(sizeof(struct dg_sr_ultra_rel_euler));
   dg_sr_ultra_rel_euler_setup(sr_ultra_rel_euler, inp);
-  int cdim = inp->cbasis->ndim;
-
-  sr_ultra_rel_euler->vol = dg_sr_ultra_rel_euler_vol_kernels.kernels[cdim - 1];
-  for (int d = 0; d < cdim; ++d) {
-    sr_ultra_rel_euler->surf[d] = dg_sr_ultra_rel_euler_surf_kernels[d].kernels[cdim - 1];
+  dg_sr_ultra_rel_euler_set_kernels(sr_ultra_rel_euler);
+  for (int d = 0; d < sr_ultra_rel_euler->cdim; ++d) {
     assert(sr_ultra_rel_euler->surf[d]);
   }
-  dg_sr_ultra_rel_euler_set_face_flux(sr_ultra_rel_euler, cdim);
-
-  sr_ultra_rel_euler->eqn.vol_term = dg_sr_ultra_rel_euler_vol;
-  sr_ultra_rel_euler->eqn.surf_term = dg_sr_ultra_rel_euler_surf;
 
   sr_ultra_rel_euler->eqn.flags = 0;
   GKYL_CLEAR_CU_ALLOC(sr_ultra_rel_euler->eqn.flags);

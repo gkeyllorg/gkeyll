@@ -1,19 +1,18 @@
 #include <gkyl_mhd_kernels.h> 
-GKYL_CU_DH void sr_mhd_vol_2x_ser_p1(const double *w, const double *dxv, const double *jacob_pos, 
-  const gkyl_sr_mhd_inp *par, const double *prim, const double *fluid, double* GKYL_RESTRICT out) 
+GKYL_CU_DH void sr_mhd_vol_2x_ser_p1(const gkyl_sr_mhd_inp *par, const double *dxv, 
+  const struct gkyl_dg_map_vol *map, const double *prim, const double *fluid, double* GKYL_RESTRICT out) 
 { 
-  // w[NDIM]:   Cell-center coordinates.
-  // dxv[NDIM]: Cell spacing (computational).
-  // jacob_pos: Position-map Jacobian per configuration direction (cdim blocks of 2 equal
-  //            entries): the physical size of the cell in direction d is J_d dxv[d].
   // par:       Divergence scheme and speed c_h of the GLM correction.
-  // prim:      Primitive variables at the 4 interior Gauss-Legendre nodes (node order of
-  //            gkyl_dg_conf_nodal), in blocks [v_x, v_y, v_z, p, 1/W^2].
-  // fluid:     [D, S_x, S_y, S_z, tau, B_x, B_y, B_z, psi], Fluid input state vector.
+  // dxv[NDIM]: Cell spacing (computational).
+  // map:       Terms of the map of the grid at the 4 volume Gauss-Legendre nodes (node order
+  //            of gkyl_dg_conf_nodal): node q takes map[q] (J e^a_i and rjac).
+  // prim:      Primitive variables of the physical state at the same nodes, in blocks
+  //            [v_x, v_y, v_z, p, 1/W^2].
+  // fluid:     J [D, S_x, S_y, S_z, tau, B_x, B_y, B_z, psi], Fluid input state vector.
   // out:       Incremented output.
 
-  const double dx10 = 2.0/(dxv[0]*jacob_pos[0]); 
-  const double dx11 = 2.0/(dxv[1]*jacob_pos[2]); 
+  const double dx10 = 2.0/dxv[0]; 
+  const double dx11 = 2.0/dxv[1]; 
   const double ch = par->divb == GKYL_MHD_DIVB_GLM ? par->ch : 0.0; 
 
   double qn[36]; 
@@ -30,13 +29,24 @@ GKYL_CU_DH void sr_mhd_vol_2x_ser_p1(const double *w, const double *dxv, const d
   double fluxx[36]; 
   double fluxy[36]; 
   for (int q = 0; q < 4; ++q) { 
-    const double qv[9] = {qn[q], qn[4 + q], qn[8 + q], qn[12 + q], qn[16 + q], qn[20 + q], qn[24 + q], qn[28 + q], qn[32 + q]}; 
+    // The physical state at the node. 
+    const double rjac = map[q].rjac; 
+    double qv[9]; 
+    for (int m = 0; m < 9; ++m) { 
+      qv[m] = rjac*qn[4*m + q]; 
+    } 
     const double pv[5] = {prim[q], prim[4 + q], prim[8 + q], prim[12 + q], prim[16 + q]}; 
     double f[9]; 
-    gkyl_sr_mhd_frame_node_flux(ch, 0, qv, pv, f); 
-    for (int m = 0; m < 9; ++m) fluxx[4*m + q] = f[m]; 
-    gkyl_sr_mhd_frame_node_flux(ch, 1, qv, pv, f); 
-    for (int m = 0; m < 9; ++m) fluxy[4*m + q] = f[m]; 
+    // Direction x of the grid: J e^x_i F^i. 
+    gkyl_sr_mhd_frame_dir_flux(ch, map[q].jac_dual[0], qv, pv, f); 
+    for (int m = 0; m < 9; ++m) { 
+      fluxx[4*m + q] = f[m]; 
+    } 
+    // Direction y of the grid: J e^y_i F^i. 
+    gkyl_sr_mhd_frame_dir_flux(ch, map[q].jac_dual[1], qv, pv, f); 
+    for (int m = 0; m < 9; ++m) { 
+      fluxy[4*m + q] = f[m]; 
+    } 
   } 
 
   double *outD = &out[0]; 

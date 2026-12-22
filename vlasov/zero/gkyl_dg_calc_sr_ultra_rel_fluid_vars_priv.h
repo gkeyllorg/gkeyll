@@ -4,6 +4,7 @@
 #include <gkyl_array.h>
 #include <gkyl_dg_calc_sr_ultra_rel_fluid_vars.h>
 #include <gkyl_dg_conf_nodal_kernels.h>
+#include <gkyl_dg_map.h>
 #include <gkyl_range.h>
 #include <gkyl_sr_ultra_rel_euler_kernels.h>
 #include <gkyl_util.h>
@@ -25,6 +26,10 @@ struct gkyl_dg_calc_sr_ultra_rel_fluid_vars {
   int num_nodes; // Interior Gauss-Legendre nodes of a cell (2^cdim).
   sr_ultra_rel_fluid_vars_nodal_t to_nodal; // Expansion to node values.
   sr_ultra_rel_fluid_vars_nodal_t to_modal; // Node values to expansion.
+  // Terms of the map at the interior nodes of each cell (vol_map of the records; acquired on the
+  // host struct, the device pointer on the device copy), with their cell stride.
+  const struct gkyl_array *vol_map;
+  int map_stride;
 
   uint32_t flags;
   struct gkyl_dg_calc_sr_ultra_rel_fluid_vars *on_dev; // pointer to itself or device data
@@ -54,17 +59,28 @@ sr_ultra_rel_fluid_vars_cell_prim(
   }
 }
 
-// Primitive variables [v_x, v_y, v_z, p, 1/W^2] at the interior nodes of a cell from its state.
+// Primitive variables [v_x, v_y, v_z, p, 1/W^2] at the interior nodes of a cell from its state, J
+// times the physical state: the physical state of a node is its node value times the rjac of the
+// node.
 GKYL_CU_DH static inline void
 sr_ultra_rel_fluid_vars_advance_cell(
-  const struct gkyl_dg_calc_sr_ultra_rel_fluid_vars *up, const double *fluid,
-  double *GKYL_RESTRICT prim
+  const struct gkyl_dg_calc_sr_ultra_rel_fluid_vars *up, const struct gkyl_dg_map_vol *map,
+  const double *fluid, double *GKYL_RESTRICT prim
 )
 {
   int nn = up->num_nodes;
   double qnodal[4 * DG_CALC_SR_ULTRA_REL_FLUID_VARS_MAX_NODES];
   struct sr_ultra_rel_euler_prim pn[DG_CALC_SR_ULTRA_REL_FLUID_VARS_MAX_NODES];
-  sr_ultra_rel_fluid_vars_cell_prim(up, fluid, qnodal, pn);
+  for (int m = 0; m < 4; ++m) {
+    up->to_nodal(&fluid[m * nn], &qnodal[m * nn]);
+  }
+  for (int n = 0; n < nn; ++n) {
+    double q[4] = {
+      map[n].rjac * qnodal[n], map[n].rjac * qnodal[nn + n], map[n].rjac * qnodal[2 * nn + n],
+      map[n].rjac * qnodal[3 * nn + n]
+    };
+    sr_ultra_rel_euler_prim_vars(up->gas_gamma, q, &pn[n]);
+  }
   for (int n = 0; n < nn; ++n) {
     prim[n] = pn[n].v[0];
     prim[nn + n] = pn[n].v[1];

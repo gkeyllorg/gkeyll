@@ -13,14 +13,14 @@
 #include <gkyl_basis.h>
 #include <gkyl_dg_calc_sr_ultra_rel_fluid_vars.h>
 #include <gkyl_dg_conf_flux_surf.h>
+#include <gkyl_dg_metric_records.h>
 #include <gkyl_dg_sr_ultra_rel_euler.h>
 #include <gkyl_dg_sr_ultra_rel_euler_priv.h>
 #include <gkyl_dg_updater_fluid.h>
+#include <gkyl_gr_metric_point.h>
 #include <gkyl_range.h>
 #include <gkyl_rect_decomp.h>
 #include <gkyl_rect_grid.h>
-#include <gkyl_vlasov_position_map.h>
-#include <gkyl_wave_geom.h>
 #include <gkyl_wv_sr_ultra_rel_euler.h>
 #include <gkyl_wv_sr_ultra_rel_euler_priv.h>
 
@@ -35,14 +35,13 @@ rnd(uint64_t *s)
   return (*s >> 11) * 0x1.0p-53;
 }
 
-// An equation object on a grid with the identity position map and its own node primitive array,
-// with the updater that fills that array.
+// An equation object on a grid with the records of the identity map and its own node primitive
+// array, with the updater that fills that array.
 struct ur_eqn_test {
   struct gkyl_basis basis;
   struct gkyl_rect_grid grid;
   struct gkyl_range local, local_ext;
-  struct gkyl_wave_geom *geom;
-  struct gkyl_vlasov_position_map *pos_map;
+  struct gkyl_dg_metric_records *records; // records of the identity map
   struct gkyl_wv_eqn *wv;
   struct gkyl_array *prim;
   struct gkyl_array *conf_flux_surf; // numerical fluxes on the lower faces of each cell
@@ -59,10 +58,11 @@ ur_eqn_test_new(int cdim, const int *cells, enum gkyl_wv_sr_ultra_rel_euler_rp r
   gkyl_rect_grid_init(&et.grid, cdim, lower, upper, cells);
   int ghost[3] = {1, 1, 1};
   gkyl_create_grid_ranges(&et.grid, ghost, &et.local_ext, &et.local);
-  et.geom = gkyl_wave_geom_new(&et.grid, &et.local_ext, NULL, NULL, false);
-  struct gkyl_vlasov_position_map_inp inp_pmap[GKYL_MAX_CDIM] = {0};
-  et.pos_map =
-    gkyl_vlasov_position_map_new(&et.grid, &et.local, &et.local_ext, &et.basis, inp_pmap, false);
+  et.records = gkyl_dg_metric_records_new(&(struct gkyl_dg_metric_records_inp){
+    .grid = &et.grid,
+    .conf_basis = &et.basis,
+    .range = &et.local_ext,
+  });
   et.wv = gkyl_wv_sr_ultra_rel_euler_inew(&(struct gkyl_wv_sr_ultra_rel_euler_inp){
     .gas_gamma = gas_gamma,
     .rp_type = rp_type,
@@ -74,14 +74,16 @@ ur_eqn_test_new(int cdim, const int *cells, enum gkyl_wv_sr_ultra_rel_euler_rp r
     .cbasis = &et.basis,
     .conf_range = &et.local_ext,
     .wv_eqn = et.wv,
-    .geom = et.geom,
-    .pos_map = et.pos_map,
+    .records = et.records,
     .prim = et.prim,
     .conf_flux_surf = et.conf_flux_surf,
   });
-  et.calc = gkyl_dg_calc_sr_ultra_rel_fluid_vars_inew(
-    &(struct gkyl_dg_calc_sr_ultra_rel_fluid_vars_inp){.wv_eqn = et.wv, .cbasis = &et.basis}
-  );
+  et.calc =
+    gkyl_dg_calc_sr_ultra_rel_fluid_vars_inew(&(struct gkyl_dg_calc_sr_ultra_rel_fluid_vars_inp){
+      .wv_eqn = et.wv,
+      .cbasis = &et.basis,
+      .records = et.records,
+    });
   return et;
 }
 
@@ -93,8 +95,7 @@ ur_eqn_test_release(struct ur_eqn_test *et)
   gkyl_array_release(et->prim);
   gkyl_array_release(et->conf_flux_surf);
   gkyl_wv_eqn_release(et->wv);
-  gkyl_vlasov_position_map_release(et->pos_map);
-  gkyl_wave_geom_release(et->geom);
+  gkyl_dg_metric_records_release(et->records);
 }
 
 // Random cell: an admissible average (e in [0.5, 1.5], |v| below 0.9) plus slopes of size amp
@@ -146,11 +147,9 @@ test_ctor(int cdim)
   TEST_CHECK(et.eqn->vol_term != 0);
   TEST_CHECK(et.eqn->surf_term != 0);
   TEST_CHECK(et.eqn->boundary_surf_term == 0);
-  TEST_CHECK(sr_ultra_rel_euler->vol == dg_sr_ultra_rel_euler_vol_kernels.kernels[cdim - 1]);
+  TEST_CHECK(sr_ultra_rel_euler->vol == dg_sr_ultra_rel_euler_vol_kernels[cdim - 1]);
   for (int d = 0; d < cdim; ++d) {
-    TEST_CHECK(
-      sr_ultra_rel_euler->surf[d] == dg_sr_ultra_rel_euler_surf_kernels[d].kernels[cdim - 1]
-    );
+    TEST_CHECK(sr_ultra_rel_euler->surf[d] == dg_sr_ultra_rel_euler_surf_kernels[d][cdim - 1]);
   }
   TEST_CHECK(sr_ultra_rel_euler->prim == et.prim);
   TEST_CHECK(sr_ultra_rel_euler->conf_flux_surf == et.conf_flux_surf);
@@ -166,32 +165,35 @@ eval_state(const struct gkyl_basis *basis, const double *z, const double *f, dou
   }
 }
 
-// Numerical flux along direction dir of the face with geometry g between the states ql and qr,
-// and the largest speed of the solver.
+// Numerical flux of the solver of par between the states ql and qr through a face with the frame
+// fr: in the frame, times the area element lenr, back to the Cartesian basis with the reciprocal
+// vectors of the frame. Returns the largest speed of the solver.
 static double
 face_flux(
-  const gkyl_sr_ultra_rel_euler_inp *par, const struct gkyl_wave_cell_geom *g, int dir,
-  const double *ql, const double *qr, double *flux
+  const gkyl_sr_ultra_rel_euler_inp *par, const struct gkyl_gr_face_frame *fr, const double *ql,
+  const double *qr, double *flux
 )
 {
-  double ql_loc[4], qr_loc[4], flux_loc[4];
-  sr_ultra_rel_euler_frame_rot_to_local(g->tau1[dir], g->tau2[dir], g->norm[dir], ql, ql_loc);
-  sr_ultra_rel_euler_frame_rot_to_local(g->tau1[dir], g->tau2[dir], g->norm[dir], qr, qr_loc);
+  double ql_loc[4], qr_loc[4], flux_loc[4], conorm[3], cotau1[3], cotau2[3];
+  sr_ultra_rel_euler_frame_rot_to_local(fr->tau1, fr->tau2, fr->norm, ql, ql_loc);
+  sr_ultra_rel_euler_frame_rot_to_local(fr->tau1, fr->tau2, fr->norm, qr, qr_loc);
   double amax =
     sr_ultra_rel_euler_numerical_flux_func(par->rp_type)(par->gas_gamma, ql_loc, qr_loc, flux_loc);
   for (int m = 0; m < 4; ++m) {
-    flux_loc[m] *= g->lenr[dir];
+    flux_loc[m] *= fr->lenr;
   }
-  sr_ultra_rel_euler_frame_rot_to_global(g->tau1[dir], g->tau2[dir], g->norm[dir], flux_loc, flux);
+  gkyl_gr_metric_point_recip_triple(fr->norm, fr->tau1, fr->tau2, conorm, cotau1, cotau2);
+  sr_ultra_rel_euler_frame_rot_to_global(cotau1, cotau2, conorm, flux_loc, flux);
   return amax;
 }
 
 // The surface term of every direction against the numerical fluxes at the surface
 // Gauss-Legendre nodes, integrated with the basis functions: with the orthonormal basis on
 // [-1, 1]^cdim, out_k = 2/dx_d sum_n [psi_k(-1, z_n) F(lower face) - psi_k(+1, z_n) F(upper face)].
-// The CFL rate of a face is 3 max(1/J) lenr max_n s_n / dx_d, with s_n the largest speed of the
-// solver at node n and J the position-map Jacobians of the two cells (different in each direction
-// here).
+// The state of each side of a face is its trace times the reciprocal rjac of J of that side, and
+// the CFL rate of a face is 3 max(rjac_l, rjac_r) lenr max_n s_n / dx_d, with s_n the largest speed
+// of the solver at node n. The terms of the map of the two faces differ on the two sides of each
+// face and in each direction, with an area element other than 1.
 static void
 test_surf(int cdim, enum gkyl_wv_sr_ultra_rel_euler_rp rp_type)
 {
@@ -206,9 +208,9 @@ test_surf(int cdim, enum gkyl_wv_sr_ultra_rel_euler_rp rp_type)
   int nsurf = 1 << (cdim - 1);
   uint64_t st = 5;
   double worst = 0.0, worst_rate = 0.0;
-  const double jac_l[6] = {1.25, 1.25, 0.5, 0.5, 2.0, 2.0};
-  const double jac_c[6] = {1.5, 1.5, 0.75, 0.75, 1.0, 1.0};
-  const double jac_r[6] = {0.75, 0.75, 1.25, 1.25, 1.5, 1.5};
+  const double rjac_l[3] = {0.8, 2.0, 0.5}, rjac_c[3] = {1.0 / 1.5, 1.0 / 0.75, 1.0};
+  const double rjac_r[3] = {1.0 / 0.75, 0.8, 1.0 / 1.5}, lenr_lo[3] = {1.3, 0.7, 1.1};
+  const double lenr_up[3] = {0.9, 1.2, 0.6};
   for (int trial = 0; trial < 50; ++trial) {
     for (int dir = 0; dir < cdim; ++dir) {
       double fl[32], fc[32], fr[32], out[32] = {0.0}, ref[32] = {0.0};
@@ -224,15 +226,29 @@ test_surf(int cdim, enum gkyl_wv_sr_ultra_rel_euler_rp rp_type)
       gkyl_rect_grid_cell_center(&et.grid, idxr, xr);
       // The fluxes of the two faces of the cell, stored on its lower face and on that of its
       // upper neighbor as the face-flux updater does, then the surface term that reads them.
-      const struct gkyl_wave_cell_geom *g_lo = gkyl_wave_geom_get(et.geom, idxc);
-      const struct gkyl_wave_cell_geom *g_up = gkyl_wave_geom_get(et.geom, idxr);
-      double *flux_lo = gkyl_array_fetch(et.conf_flux_surf, gkyl_range_idx(&et.local_ext, idxc));
-      double *flux_up = gkyl_array_fetch(et.conf_flux_surf, gkyl_range_idx(&et.local_ext, idxr));
-      double rate_lo = dg_sr_ultra_rel_euler_flux_surf_kernels[dir].kernels[cdim - 1](
-        &par, et.grid.dx, jac_l, jac_c, g_lo, fl, fc, &flux_lo[dir * 4 * nsurf]
+      long loc_c = gkyl_range_idx(&et.local_ext, idxc), loc_r = gkyl_range_idx(&et.local_ext, idxr);
+      const struct gkyl_dg_metric_records *rec = et.records;
+      const struct gkyl_gr_face_frame *fr_c =
+        gkyl_dg_metric_records_face_frames(rec->face, rec->stride, nsurf, dir, loc_c);
+      const struct gkyl_gr_face_frame *fr_r =
+        gkyl_dg_metric_records_face_frames(rec->face, rec->stride, nsurf, dir, loc_r);
+      struct gkyl_gr_face_frame g_lo[4], g_up[4];
+      struct gkyl_dg_map_face map_lo[4], map_up[4];
+      for (int n = 0; n < nsurf; ++n) {
+        g_lo[n] = fr_c[n];
+        g_up[n] = fr_r[n];
+        g_lo[n].lenr = lenr_lo[dir];
+        g_up[n].lenr = lenr_up[dir];
+        map_lo[n] = (struct gkyl_dg_map_face){.rjac = {rjac_l[dir], rjac_c[dir]}, .area = 1.0};
+        map_up[n] = (struct gkyl_dg_map_face){.rjac = {rjac_c[dir], rjac_r[dir]}, .area = 1.0};
+      }
+      double *flux_lo = gkyl_array_fetch(et.conf_flux_surf, loc_c);
+      double *flux_up = gkyl_array_fetch(et.conf_flux_surf, loc_r);
+      double rate_lo = dg_sr_ultra_rel_euler_flux_surf_kernels[dir][cdim - 1](
+        &par, et.grid.dx, g_lo, map_lo, fl, fc, &flux_lo[dir * 4 * nsurf]
       );
-      double rate_up = dg_sr_ultra_rel_euler_flux_surf_kernels[dir].kernels[cdim - 1](
-        &par, et.grid.dx, jac_c, jac_r, g_up, fc, fr, &flux_up[dir * 4 * nsurf]
+      double rate_up = dg_sr_ultra_rel_euler_flux_surf_kernels[dir][cdim - 1](
+        &par, et.grid.dx, g_up, map_up, fc, fr, &flux_up[dir * 4 * nsurf]
       );
       et.eqn->surf_term(
         et.eqn, dir, xl, xc, xr, et.grid.dx, et.grid.dx, et.grid.dx, idxl, idxc, idxr, fl, fc, fr,
@@ -259,8 +275,14 @@ test_surf(int cdim, enum gkyl_wv_sr_ultra_rel_euler_rp rp_type)
         eval_state(&et.basis, zm, fc, q_cl);
         eval_state(&et.basis, zp, fc, q_cr);
         eval_state(&et.basis, zm, fr, q_rl);
-        amax_lo = fmax(amax_lo, face_flux(&par, g_lo, dir, q_lr, q_cl, flux_lo));
-        amax_up = fmax(amax_up, face_flux(&par, g_up, dir, q_cr, q_rl, flux_up));
+        for (int m = 0; m < 4; ++m) {
+          q_lr[m] *= rjac_l[dir];
+          q_cl[m] *= rjac_c[dir];
+          q_cr[m] *= rjac_c[dir];
+          q_rl[m] *= rjac_r[dir];
+        }
+        amax_lo = fmax(amax_lo, face_flux(&par, &g_lo[n], q_lr, q_cl, flux_lo));
+        amax_up = fmax(amax_up, face_flux(&par, &g_up[n], q_cr, q_rl, flux_up));
         for (int k = 0; k < nb; ++k) {
           double ek[8] = {0.0};
           ek[k] = 1.0;
@@ -277,11 +299,10 @@ test_surf(int cdim, enum gkyl_wv_sr_ultra_rel_euler_rp rp_type)
       for (int i = 0; i < 4 * nb; ++i) {
         worst = fmax(worst, fabs(out[i] - ref[i]) / scale);
       }
-      double rjac_c = 1.0 / jac_c[2 * dir];
       double rate_lo_ref =
-        3.0 * fmax(1.0 / jac_l[2 * dir], rjac_c) * g_lo->lenr[dir] * amax_lo / et.grid.dx[dir];
+        3.0 * fmax(rjac_l[dir], rjac_c[dir]) * lenr_lo[dir] * amax_lo / et.grid.dx[dir];
       double rate_up_ref =
-        3.0 * fmax(rjac_c, 1.0 / jac_r[2 * dir]) * g_up->lenr[dir] * amax_up / et.grid.dx[dir];
+        3.0 * fmax(rjac_c[dir], rjac_r[dir]) * lenr_up[dir] * amax_up / et.grid.dx[dir];
       worst_rate = fmax(worst_rate, fabs(rate_lo - rate_lo_ref) / rate_lo_ref);
       worst_rate = fmax(worst_rate, fabs(rate_up - rate_up_ref) / rate_up_ref);
     }
@@ -391,14 +412,12 @@ test_updater(int cdim, enum gkyl_wv_sr_ultra_rel_euler_rp rp_type)
   int cells[3] = {6, 5, 4};
   struct ur_eqn_test et = ur_eqn_test_new(cdim, cells, rp_type);
   int nb = et.basis.num_basis;
-  struct gkyl_dg_sr_ultra_rel_euler_auxfields aux = {.prim = et.prim};
+  struct gkyl_dg_sr_ultra_rel_euler_auxfields aux = {.records = et.records, .prim = et.prim};
   struct gkyl_dg_updater_fluid *up = gkyl_dg_updater_fluid_inew(&(struct gkyl_dg_updater_fluid_inp){
     .grid = &et.grid,
     .cbasis = &et.basis,
     .conf_range = &et.local,
     .wv_eqn = et.wv,
-    .geom = et.geom,
-    .pos_map = et.pos_map,
     .aux_inp = &aux,
     .conf_flux_surf = et.conf_flux_surf,
   });

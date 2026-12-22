@@ -1143,6 +1143,41 @@ sr_euler_numerical_flux_func(enum gkyl_wv_sr_euler_rp rp_type)
   }
 }
 
+/**
+ * Numerical flux through a face of a copy or reflecting edge of the domain, in the frame of the
+ * face (x along its normal, which points from the lower to the upper side), times the area element
+ * of the face: the numerical flux between the state of the boundary cell and, on a copy edge, the
+ * exterior state or, at a reflecting wall, the state with its normal momentum reversed (the image
+ * of the ghost cell of a reflecting wall, sr_euler_wall).
+ *
+ * @param numerical_flux Numerical flux function of the Riemann solver.
+ * @param eos Equation of state.
+ * @param lenr Area element of the face.
+ * @param edge_sign -1: the boundary cell is the upper side of the face (a lower edge); +1: the
+ *   lower side (an upper edge).
+ * @param is_wall 1: reflecting wall; 0: copy edge.
+ * @param q State of the boundary cell.
+ * @param q_ext Exterior state (copy edge; not read at a wall).
+ * @param flux On output, the numerical flux times lenr.
+ * @return lenr times the largest absolute wave speed.
+ */
+GKYL_CU_DH static inline double
+sr_euler_edge_numerical_flux(
+  sr_euler_numerical_flux_t numerical_flux, const struct sr_euler_eos *eos, double lenr,
+  int edge_sign, int is_wall, const double *q, const double *q_ext, double *flux
+)
+{
+  const double q_mirror[5] = {q[0], -q[1], q[2], q[3], q[4]};
+  const double *q_out = is_wall ? q_mirror : q_ext;
+  const double *ql = edge_sign < 0 ? q_out : q;
+  const double *qr = edge_sign < 0 ? q : q_out;
+  double s = numerical_flux(eos, ql, qr, flux);
+  for (int i = 0; i < 5; ++i) {
+    flux[i] *= lenr;
+  }
+  return lenr * s;
+}
+
 // Waves of each solver with the low-order fluxes of wave propagation (Lax), and their fluctuations.
 
 GKYL_CU_DH static double
