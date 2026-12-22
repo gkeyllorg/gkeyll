@@ -107,6 +107,28 @@ gkyl_dg_calc_sr_fluid_vars_mass_flux(
 }
 
 void
+gkyl_dg_calc_sr_fluid_vars_mass_flux_physical(
+  const struct gkyl_dg_calc_sr_fluid_vars *up, const struct gkyl_range *conf_range,
+  const struct gkyl_array *fluid, const struct gkyl_array *prim, struct gkyl_array *mass_flux
+)
+{
+#ifdef GKYL_HAVE_CUDA
+  if (gkyl_array_is_cu_dev(mass_flux)) {
+    return gkyl_dg_calc_sr_fluid_vars_mass_flux_physical_cu(up, conf_range, fluid, prim, mass_flux);
+  }
+#endif
+  struct gkyl_range_iter iter;
+  gkyl_range_iter_init(&iter, conf_range);
+  while (gkyl_range_iter_next(&iter)) {
+    long loc = gkyl_range_idx(conf_range, iter.idx);
+    sr_fluid_vars_mass_flux_physical_cell(
+      up, (const struct gkyl_dg_map_vol *)gkyl_array_cfetch(up->vol_map, up->map_stride * loc),
+      gkyl_array_cfetch(fluid, loc), gkyl_array_cfetch(prim, loc), gkyl_array_fetch(mass_flux, loc)
+    );
+  }
+}
+
+void
 gkyl_dg_calc_sr_fluid_vars_bc_inflow(
   const struct gkyl_dg_calc_sr_fluid_vars *up, int dir, enum gkyl_edge_loc edge,
   const struct gkyl_range *ghost_range, const struct gkyl_array *fixed, struct gkyl_array *fluid
@@ -238,6 +260,15 @@ gkyl_dg_calc_sr_fluid_vars_em_source_cu(
 
 void
 gkyl_dg_calc_sr_fluid_vars_mass_flux_cu(
+  const struct gkyl_dg_calc_sr_fluid_vars *up, const struct gkyl_range *conf_range,
+  const struct gkyl_array *fluid, const struct gkyl_array *prim, struct gkyl_array *mass_flux
+)
+{
+  assert(false);
+}
+
+void
+gkyl_dg_calc_sr_fluid_vars_mass_flux_physical_cu(
   const struct gkyl_dg_calc_sr_fluid_vars *up, const struct gkyl_range *conf_range,
   const struct gkyl_array *fluid, const struct gkyl_array *prim, struct gkyl_array *mass_flux
 )

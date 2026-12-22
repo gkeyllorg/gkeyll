@@ -3000,8 +3000,8 @@ vm_fluid_species_check_edges(const struct gkyl_vlasov_app *app, const struct vm_
 // angle of the chart is a periodic direction), no absorbing walls, no collisions and no field, and
 // a periodic direction over whose extent the metric of the chart repeats. A special relativistic
 // Euler fluid (with a rest-mass density or ultra-relativistic) on the mapping mapc2p takes the
-// edges of the Euler fluid without absorbing walls or wedge edges, no collisions, and no field if
-// it carries a charge; in a chart of flat space it is the general relativistic fluid in Minkowski
+// field and the collisions it takes on a uniform grid, and the edges of the Euler fluid without
+// absorbing walls; in a chart of flat space it is the general relativistic fluid in Minkowski
 // space. A general relativistic fluid on the mapping mapc2p takes the edges of the Euler fluid
 // without absorbing walls or wedge edges, with the axis edges of its chart
 // (vm_fluid_species_gr_euler_init checks its field).
@@ -3025,17 +3025,6 @@ vm_fluid_species_check_mapped(const struct gkyl_vlasov_app *app, const struct vm
     gkyl_exit("vm_fluid_species: a special relativistic Euler fluid species in a chart of flat "
               "space (geometry.chart) is the general relativistic one in Minkowski space "
               "(spacetime.metric).");
-  }
-  // Deferred, not fundamental: the current of a special relativistic fluid in the Maxwell field
-  // on the mapping is the physical mass flux at the nodes weighted by the Jacobian of the field,
-  // as that of Euler, and no run tests its collisions or its wedge edges on the mapping.
-  if (is_sr_fluid && app->has_field && f->charge != 0.0) {
-    gkyl_exit("vm_fluid_species: on the mapping mapc2p a special relativistic Euler fluid species "
-              "carries no charge in a field.");
-  }
-  if (is_sr_fluid && f->info.collisions.num_cross_collisions > 0) {
-    gkyl_exit("vm_fluid_species: on the mapping mapc2p a special relativistic Euler fluid species "
-              "takes no collisions.");
   }
   // Deferred, not fundamental: the Poisson field has no solve on the mapping, and in a chart the
   // forces of the field on the covariant momentum need the metric.
@@ -3074,19 +3063,20 @@ vm_fluid_species_check_mapped(const struct gkyl_vlasov_app *app, const struct vm
                         bc[e] == GKYL_SPECIES_FIXED_FUNC;
       // Deferred, not fundamental: the flux of an absorbing wall has no test in a chart. A special
       // or general relativistic fluid has no absorbing wall (its flux is that of the Newtonian
-      // Maxwellian) and no wedge edge (no run of a special relativistic fluid tests one; the
-      // rotation of the components of a general relativistic wedge needs the chart of the
-      // spacetime).
-      is_allowed = is_allowed || (f->is_chart || is_gr_chart ? bc[e] == GKYL_SPECIES_AXIS :
-                                                               !is_gr_fluid && !is_sr_fluid &&
-                                                                 (bc[e] == GKYL_SPECIES_ABSORB ||
-                                                                  bc[e] == GKYL_SPECIES_WEDGE));
+      // Maxwellian), and a general relativistic fluid no wedge edge (the rotation of the
+      // components of a general relativistic wedge needs the chart of the spacetime).
+      is_allowed = is_allowed ||
+                   (f->is_chart || is_gr_chart ?
+                      bc[e] == GKYL_SPECIES_AXIS :
+                      (!is_gr_fluid && bc[e] == GKYL_SPECIES_WEDGE) ||
+                        (!is_gr_fluid && !is_sr_fluid && bc[e] == GKYL_SPECIES_ABSORB));
       if (!is_periodic && !is_allowed) {
         gkyl_exit("vm_fluid_species: with the mapping mapc2p the physical edges take "
                   "GKYL_SPECIES_COPY, GKYL_SPECIES_REFLECT, GKYL_SPECIES_ABSORB or "
                   "GKYL_SPECIES_FIXED_FUNC, and the other edges are periodic or wedge edges "
-                  "(GKYL_TOPOLOGY_WEDGE), without absorbing walls or wedge edges for a special or "
-                  "general relativistic fluid; in a chart of flat space the physical edges take "
+                  "(GKYL_TOPOLOGY_WEDGE), without absorbing walls for a special or general "
+                  "relativistic fluid and without wedge edges for a general relativistic fluid; "
+                  "in a chart of flat space the physical edges take "
                   "GKYL_SPECIES_COPY, GKYL_SPECIES_REFLECT or GKYL_SPECIES_FIXED_FUNC, and the "
                   "other edges are periodic or on an axis (GKYL_TOPOLOGY_AXIS, "
                   "GKYL_TOPOLOGY_ORIGIN).");
@@ -3944,9 +3934,18 @@ vm_fluid_species_accumulate_current(
   // block over the mass is the number flux, which carries the Jacobian of the position map as the
   // field does. On the mapping mapc2p the field takes the physical momentum (the quotient of the
   // state by the Jacobian of the fluid at the nodes of the solve) weighted by its own Jacobian.
-  // A special relativistic Euler fluid: D v from the node velocities of the stage.
+  // A special relativistic Euler fluid: D v from the node velocities of the stage, on the mapping
+  // mapc2p that of the physical state weighted by the Jacobian of the field.
   double qbymeps = fluid_species->charge / (fluid_species->mass * app->field->info.epsilon0);
-  if (fluid_species->eqn_type == GKYL_EQN_SR_EULER) {
+  if (fluid_species->eqn_type == GKYL_EQN_SR_EULER && fluid_species->is_mapped) {
+    gkyl_dg_calc_sr_fluid_vars_mass_flux_physical(
+      fluid_species->calc_sr_fluid_vars, &app->local, fluid, fluid_species->sr_prim,
+      fluid_species->fluid_no_J
+    );
+    vm_field_weight_by_jacob(
+      app, app->field, &app->local, 3, fluid_species->fluid_no_J, 0, fluid_species->mom
+    );
+  } else if (fluid_species->eqn_type == GKYL_EQN_SR_EULER) {
     gkyl_dg_calc_sr_fluid_vars_mass_flux(
       fluid_species->calc_sr_fluid_vars, &app->local, fluid, fluid_species->sr_prim,
       fluid_species->mom

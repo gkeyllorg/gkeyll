@@ -18,6 +18,10 @@
 //              position map. The ghost cells of the edges hold NaN.
 //   uniform  : on a periodic wavy map the right side of a uniform flow (the projection of the state
 //              times J) vanishes to round-off.
+//   mass_flux: on a periodic wavy map, for a state that is J times random primitive variables at
+//              every node, the mass flux of the physical state takes the value D v of the
+//              primitive variables at the nodes, and the mass flux of the state J times that, to
+//              round-off; J differs between the nodes.
 #include <acutest.h>
 
 #include <math.h>
@@ -30,6 +34,7 @@
 #include <gkyl_dg_calc_sr_fluid_vars.h>
 #include <gkyl_dg_calc_sr_ultra_rel_fluid_vars.h>
 #include <gkyl_dg_conf_flux_surf.h>
+#include <gkyl_dg_conf_nodal_kernels.h>
 #include <gkyl_dg_geom.h>
 #include <gkyl_dg_gr_euler.h>
 #include <gkyl_dg_metric_records.h>
@@ -628,4 +633,122 @@ test_uniform(void)
   }
 }
 
-TEST_LIST = {{"minkowski", test_minkowski}, {"uniform", test_uniform}, {NULL, NULL}};
+typedef void (*nodal_t)(const double *in, double *out);
+
+// The mass flux of the physical state and that of the state, at the nodes, on the periodic wavy
+// map of a grid of the unit cube.
+static void
+test_mass_flux_case(int cdim)
+{
+  const nodal_t to_modal[3] = {
+    dg_conf_nodal_conf_to_modal_1x_ser_p1, dg_conf_nodal_conf_to_modal_2x_ser_p1,
+    dg_conf_nodal_conf_to_modal_3x_ser_p1
+  };
+  const nodal_t to_nodal[3] = {
+    dg_conf_nodal_conf_to_nodal_1x_ser_p1, dg_conf_nodal_conf_to_nodal_2x_ser_p1,
+    dg_conf_nodal_conf_to_nodal_3x_ser_p1
+  };
+  struct box_map_ctx bm = {.lower = {1.3, 0.4, -0.5}, .upper = {3.3, 1.3, 0.3}, .amp = 0.04};
+  int cells[3] = {5, 4, 3};
+  struct sr_solve s;
+  sr_solve_init(&s, cdim, false, false, 0, cells, box_map_func(cdim), &bm, 0, 0);
+  int nb = s.num_basis;
+  long vol = s.local_ext.volume;
+  struct gkyl_array *fluid = gkyl_array_new(GKYL_DOUBLE, 5 * nb, vol);
+  struct gkyl_array *flux_phys = gkyl_array_new(GKYL_DOUBLE, 3 * nb, vol);
+  struct gkyl_array *flux = gkyl_array_new(GKYL_DOUBLE, 3 * nb, vol);
+  struct gkyl_array *ref = gkyl_array_new(GKYL_DOUBLE, 4 * nb, vol);
+
+  // At every node the state J times that of random primitive variables (density in [0.5, 1.5],
+  // temperature in [0.1, 1.1], |v|^2 below 0.6), and the reference D v and J.
+  uint64_t st = 57 + cdim;
+  double jac_min = INFINITY, jac_max = 0.0;
+  struct gkyl_range_iter iter;
+  gkyl_range_iter_init(&iter, &s.local);
+  while (gkyl_range_iter_next(&iter)) {
+    long loc = gkyl_range_idx(&s.local_ext, iter.idx);
+    const struct gkyl_dg_map_vol *map =
+      gkyl_array_cfetch(s.records->vol_map, s.records->map_stride * loc);
+    double *ref_d = gkyl_array_fetch(ref, loc);
+    double qn[5 * 8];
+    for (int n = 0; n < nb; ++n) {
+      double vel[3], vel_sq = 0.0;
+      for (int i = 0; i < 3; ++i) {
+        vel[i] = 2.0 * rnd(&st) - 1.0;
+        vel_sq += vel[i] * vel[i];
+      }
+      double fac = sqrt(0.6 * rnd(&st) / vel_sq);
+      vel_sq = 0.0;
+      for (int i = 0; i < 3; ++i) {
+        vel[i] *= fac;
+        vel_sq += vel[i] * vel[i];
+      }
+      double dens = 0.5 + rnd(&st), q[5];
+      cons_state(s.wv, false, dens, 0.1 + rnd(&st), vel, q);
+      double jac = 1.0 / map[n].rjac;
+      for (int m = 0; m < 5; ++m) {
+        qn[m * nb + n] = jac * q[m];
+      }
+      double w = 1.0 / sqrt(1.0 - vel_sq);
+      for (int c = 0; c < 3; ++c) {
+        ref_d[c * nb + n] = dens * w * vel[c];
+      }
+      ref_d[3 * nb + n] = jac;
+      jac_min = fmin(jac_min, jac);
+      jac_max = fmax(jac_max, jac);
+    }
+    double *f = gkyl_array_fetch(fluid, loc);
+    for (int m = 0; m < 5; ++m) {
+      to_modal[cdim - 1](&qn[m * nb], &f[m * nb]);
+    }
+  }
+
+  gkyl_dg_calc_sr_fluid_vars_advance(s.calc_sr, &s.local, fluid, s.prim);
+  gkyl_dg_calc_sr_fluid_vars_mass_flux_physical(s.calc_sr, &s.local, fluid, s.prim, flux_phys);
+  gkyl_dg_calc_sr_fluid_vars_mass_flux(s.calc_sr, &s.local, fluid, s.prim, flux);
+
+  double err_phys = 0.0, err = 0.0;
+  gkyl_range_iter_init(&iter, &s.local);
+  while (gkyl_range_iter_next(&iter)) {
+    long loc = gkyl_range_idx(&s.local_ext, iter.idx);
+    const double *ref_d = gkyl_array_cfetch(ref, loc);
+    const double *flux_phys_d = gkyl_array_cfetch(flux_phys, loc);
+    const double *flux_d = gkyl_array_cfetch(flux, loc);
+    for (int c = 0; c < 3; ++c) {
+      double node_phys[8], node[8];
+      to_nodal[cdim - 1](&flux_phys_d[c * nb], node_phys);
+      to_nodal[cdim - 1](&flux_d[c * nb], node);
+      for (int n = 0; n < nb; ++n) {
+        double jac = ref_d[3 * nb + n];
+        err_phys = fmax(err_phys, fabs(node_phys[n] - ref_d[c * nb + n]));
+        err = fmax(err, fabs(node[n] - jac * ref_d[c * nb + n]) / jac);
+      }
+    }
+  }
+  TEST_CHECK(err_phys < 1.0e-12 && err < 1.0e-12 && jac_max > 1.05 * jac_min);
+  TEST_MSG(
+    "%dx: mass flux of the physical state %.3e, of the state over J %.3e, J in [%.4f, %.4f]", cdim,
+    err_phys, err, jac_min, jac_max
+  );
+
+  gkyl_array_release(fluid);
+  gkyl_array_release(flux_phys);
+  gkyl_array_release(flux);
+  gkyl_array_release(ref);
+  sr_solve_release(&s);
+}
+
+static void
+test_mass_flux(void)
+{
+  for (int cdim = 1; cdim <= 3; ++cdim) {
+    test_mass_flux_case(cdim);
+  }
+}
+
+TEST_LIST = {
+  {"minkowski", test_minkowski},
+  {"uniform", test_uniform},
+  {"mass_flux", test_mass_flux},
+  {NULL, NULL}
+};

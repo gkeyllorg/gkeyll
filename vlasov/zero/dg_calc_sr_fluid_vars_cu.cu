@@ -132,6 +132,37 @@ gkyl_dg_calc_sr_fluid_vars_mass_flux_cu(
   );
 }
 
+__global__ static void
+gkyl_dg_calc_sr_fluid_vars_mass_flux_physical_cu_kernel(
+  const struct gkyl_dg_calc_sr_fluid_vars *up, struct gkyl_range conf_range,
+  const struct gkyl_array *fluid, const struct gkyl_array *prim, struct gkyl_array *mass_flux
+)
+{
+  int idx[GKYL_MAX_DIM];
+  for (unsigned long linc = threadIdx.x + blockIdx.x * blockDim.x; linc < conf_range.volume;
+       linc += gridDim.x * blockDim.x) {
+    gkyl_sub_range_inv_idx(&conf_range, linc, idx);
+    long loc = gkyl_range_idx(&conf_range, idx);
+    sr_fluid_vars_mass_flux_physical_cell(
+      up, (const struct gkyl_dg_map_vol *)gkyl_array_cfetch(up->vol_map, up->map_stride * loc),
+      (const double *)gkyl_array_cfetch(fluid, loc), (const double *)gkyl_array_cfetch(prim, loc),
+      (double *)gkyl_array_fetch(mass_flux, loc)
+    );
+  }
+}
+
+void
+gkyl_dg_calc_sr_fluid_vars_mass_flux_physical_cu(
+  const struct gkyl_dg_calc_sr_fluid_vars *up, const struct gkyl_range *conf_range,
+  const struct gkyl_array *fluid, const struct gkyl_array *prim, struct gkyl_array *mass_flux
+)
+{
+  gkyl_dg_calc_sr_fluid_vars_mass_flux_physical_cu_kernel<<<
+    conf_range->nblocks, conf_range->nthreads>>>(
+    up->on_dev, *conf_range, fluid->on_dev, prim->on_dev, mass_flux->on_dev
+  );
+}
+
 // One thread per ghost cell.
 __global__ static void
 gkyl_dg_calc_sr_fluid_vars_bc_inflow_cu_kernel(

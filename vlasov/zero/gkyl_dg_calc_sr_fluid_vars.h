@@ -89,6 +89,22 @@ void gkyl_dg_calc_sr_fluid_vars_mass_flux(
 );
 
 /**
+ * Mass flux D v of the physical state, from its node values: the node value of D of the state
+ * times the rjac of the node (the records of the updater), times v. On a grid mapped by mapc2p the
+ * state is J times the physical state.
+ *
+ * @param up Updater.
+ * @param conf_range Configuration-space range.
+ * @param fluid State J [D, S_x, S_y, S_z, tau].
+ * @param prim Node primitive variables of the state (gkyl_dg_calc_sr_fluid_vars_advance).
+ * @param mass_flux Output expansions of D v of the physical state (3 blocks).
+ */
+void gkyl_dg_calc_sr_fluid_vars_mass_flux_physical(
+  const struct gkyl_dg_calc_sr_fluid_vars *up, const struct gkyl_range *conf_range,
+  const struct gkyl_array *fluid, const struct gkyl_array *prim, struct gkyl_array *mass_flux
+);
+
+/**
  * Primitive variables for output: the expansions [rho, v_x, v_y, v_z, p] that take the recovered
  * values at the interior Gauss-Legendre nodes, with rho the rest-frame mass density.
  *

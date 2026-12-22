@@ -279,6 +279,35 @@ sr_fluid_vars_mass_flux_cell(
 }
 
 /**
+ * Mass flux D v of the physical state of a cell (gkyl_dg_calc_sr_fluid_vars_mass_flux_physical).
+ *
+ * @param up Updater.
+ * @param map Terms of the map at the interior nodes of the cell.
+ * @param fluid_d State of the cell J [D, S_x, S_y, S_z, tau].
+ * @param prim_d Node values [v_x, v_y, v_z, p, cs^2] of the cell.
+ * @param flux_d On output, the expansions of D v of the physical state (3 components).
+ */
+GKYL_CU_DH static inline void
+sr_fluid_vars_mass_flux_physical_cell(
+  const struct gkyl_dg_calc_sr_fluid_vars *up, const struct gkyl_dg_map_vol *map,
+  const double *fluid_d, const double *prim_d, double *flux_d
+)
+{
+  int nn = up->num_nodes;
+  double dens[DG_CALC_SR_FLUID_VARS_MAX_NODES], flux[DG_CALC_SR_FLUID_VARS_MAX_NODES];
+  up->to_nodal(fluid_d, dens);
+  for (int n = 0; n < nn; ++n) {
+    dens[n] *= map[n].rjac;
+  }
+  for (int c = 0; c < 3; ++c) {
+    for (int n = 0; n < nn; ++n) {
+      flux[n] = dens[n] * prim_d[c * nn + n];
+    }
+    up->to_modal(flux, &flux_d[c * nn]);
+  }
+}
+
+/**
  * Create the updater with its kernels on the device.
  *
  * @param inp Input parameters defined in gkyl_dg_calc_sr_fluid_vars_inp struct.
@@ -343,6 +372,20 @@ void gkyl_dg_calc_sr_fluid_vars_em_source_cu(
  * @param mass_flux Output expansions of D v (3 components).
  */
 void gkyl_dg_calc_sr_fluid_vars_mass_flux_cu(
+  const struct gkyl_dg_calc_sr_fluid_vars *up, const struct gkyl_range *conf_range,
+  const struct gkyl_array *fluid, const struct gkyl_array *prim, struct gkyl_array *mass_flux
+);
+
+/**
+ * Device version of gkyl_dg_calc_sr_fluid_vars_mass_flux_physical: the arrays are on the device.
+ *
+ * @param up Updater.
+ * @param conf_range Configuration-space range.
+ * @param fluid State J [D, S_x, S_y, S_z, tau].
+ * @param prim Node values [v_x, v_y, v_z, p, cs^2].
+ * @param mass_flux Output expansions of D v of the physical state (3 components).
+ */
+void gkyl_dg_calc_sr_fluid_vars_mass_flux_physical_cu(
   const struct gkyl_dg_calc_sr_fluid_vars *up, const struct gkyl_range *conf_range,
   const struct gkyl_array *fluid, const struct gkyl_array *prim, struct gkyl_array *mass_flux
 );

@@ -850,20 +850,22 @@ struct gkyl_vm {
   // relativistic fluid species, the Euler and isothermal Euler fluid species in a chart other
   // than the Cartesian one and the field (D, B) (GKYL_FIELD_GR_D_B); the other solvers take the
   // order of the chart.
-  // With mapc2p, the standard field (GKYL_FIELD_E_B) without species is solved on the mapped
-  // grid: its init function takes the physical coordinates, and its init function and output
-  // give the fields in the Cartesian components of the physical space.
-  // An Euler or isothermal Euler fluid species in a run without a field is solved on the mapped
-  // grid, at polynomial order 1: its init function takes the physical coordinates, and its init
-  // function and output give the state with the momentum in the Cartesian components of the
+  // With mapc2p, the standard field (GKYL_FIELD_E_B), alone or with the fluid species below, is
+  // solved on the mapped grid: its init function takes the physical coordinates, and its init
+  // function and output give the fields in the Cartesian components of the physical space.
+  // An Euler, isothermal Euler or special relativistic Euler fluid species (with a rest-mass
+  // density or ultra-relativistic) is solved on the mapped grid, at polynomial order 1, without a
+  // field or with the standard field: its init function takes the physical coordinates, and its
+  // init function and output give the state with the momentum in the Cartesian components of the
   // physical space. The evolved state is the state times the Jacobian of the map; every frame is
   // written with it in <name>-<species>_restart_<frame>.gkyl, which a restart reads. The physical
-  // edges take copy, reflecting or absorbing boundary conditions, each a boundary flux: at a copy
-  // edge that of the Riemann solver between the state of the boundary cell at the edge and its
-  // state at the opposite face (a ghost cell that repeats the boundary cell), at a reflecting wall
-  // that of the Riemann solver between the state at the edge and the same state with the momentum
-  // along the normal of the face reversed.
-  // Such a species takes no position map, diffusion, sources, collisions or forces.
+  // edges take copy, reflecting, fixed-function or (Euler and isothermal Euler) absorbing boundary
+  // conditions, each a boundary flux: at a copy edge that of the Riemann solver between the state
+  // of the boundary cell at the edge and its state at the opposite face (a ghost cell that repeats
+  // the boundary cell), at a reflecting wall that of the Riemann solver between the state at the
+  // edge and the same state with the momentum along the normal of the face reversed.
+  // Such a species collides with fluid species only, and takes no position map, diffusion or held
+  // background; its temperature source is implicit (is_implicit).
   // The per-direction mappings (mapc2p_pos) are C^0 piecewise linear; each is a stretch of its
   // direction, independent of mapc2p.
   // The edges of a direction (topology) are physical edges, where each species and the field

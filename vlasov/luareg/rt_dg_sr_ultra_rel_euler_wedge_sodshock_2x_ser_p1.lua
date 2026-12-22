@@ -1,0 +1,109 @@
+-- Shock tube in axial symmetry on a thin wedge with the DG special relativistic Euler solver of an
+-- ultra-relativistic gas, p = (gas_gamma - 1) e with gas_gamma = 4/3 (2x), and the HLLC flux:
+-- rt_dg_sr_euler_wedge_sodshock_2x.c for the ultra-relativistic gas. The computational coordinates
+-- (r, theta) on [0.25, 1.25] x [-0.005, 0.005] are mapped to x = r cos(theta), y = r sin(theta),
+-- with copy boundaries in r and wedge boundaries in theta: the map repeats up to the rotation by
+-- 0.01 over the extent of theta, so the cells beyond an edge are those of the opposite edge
+-- rotated, and the ghost cells take their state with the momentum rotated. The evolved state is
+-- J [E, S_x, S_y, S_z], with J the Jacobian of the map and the momentum in the Cartesian
+-- components. (e, v) = (3, 0) inside r < 0.75 and (1, 0) outside, with e the rest-frame energy
+-- density, t_end = 0.2. Figures of merit (serendipity p1, 64 x 2 cells, 329 steps): the expansions
+-- of E of the two cells at one radius differ by less than 2e-14 of their largest value, and the
+-- momentum of a cell along the angle is below 7e-13 of the largest momentum; the shock (e = 1.3) is
+-- at r = 0.8847; E changes by less than 4e-14 of its initial value. The cell averages of e lie in
+-- [0.947, 3.049].
+
+local Vlasov = G0.Vlasov
+local SrUltraRelEuler = G0.Vlasov.Eq.SrUltraRelEuler
+
+-- Physical constants (using normalized code units).
+gas_gamma = 4.0 / 3.0 -- Adiabatic index.
+el = 3.0 -- Inner rest-frame energy density.
+er = 1.0 -- Outer rest-frame energy density.
+theta = 0.01 -- Wedge angle.
+
+-- Simulation parameters.
+Nr = 64 -- Cell count (radial direction).
+Ntheta = 2 -- Cell count (angular direction).
+rmin = 0.25 -- Inner radius of the domain.
+Lr = 1.0 -- Domain size (radial direction).
+Ltheta = theta -- Domain size (angular direction).
+rloc = 0.75 -- Fluid boundary (radial coordinate).
+poly_order = 1 -- Polynomial order.
+basis_type = "serendipity" -- Basis function set.
+time_stepper = "rk3" -- Time integrator.
+cfl_frac = 0.9 -- CFL coefficient.
+t_end = 0.2 -- Final simulation time.
+num_frames = 1 -- Number of output frames.
+
+field_energy_calcs = GKYL_MAX_INT -- Number of times to calculate field energy.
+integrated_mom_calcs = GKYL_MAX_INT -- Number of times to calculate integrated moments.
+integrated_L2_f_calcs = GKYL_MAX_INT -- Number of times to calculate L2 norm of distribution function.
+dt_failure_tol = 1.0e-4 -- Minimum allowable fraction of initial time-step.
+num_failures_max = 20 -- Maximum allowable number of consecutive small time-steps.
+
+-- Fluid equations (HLLC fluxes).
+sr_ultra_rel_euler = SrUltraRelEuler.new { gasGamma = gas_gamma, rpType = G0.SrUltraRelEulerRP.HLLC }
+
+vlasovApp = Vlasov.App.new {
+
+  tEnd = t_end,
+  nFrame = num_frames,
+  fieldEnergyCalcs = field_energy_calcs,
+  integratedL2fCalcs = integrated_L2_f_calcs,
+  integratedMomentCalcs = integrated_mom_calcs,
+  dtFailureTol = dt_failure_tol,
+  numFailuresMax = num_failures_max,
+  lower = { rmin, -0.5 * Ltheta },
+  upper = { rmin + Lr, 0.5 * Ltheta },
+  cells = { Nr, Ntheta },
+  cflFrac = cfl_frac,
+
+  basis = basis_type,
+  polyOrder = poly_order,
+  timeStepper = time_stepper,
+
+  -- Decomposition for configuration space.
+  decompCuts = { 1, 1 }, -- Cuts in each coodinate direction.
+
+  -- Boundary conditions for configuration space.
+  geometry = Vlasov.Geometry.new {
+    -- Polar map: physical coordinates (x, y) from computational coordinates (r, theta).
+    mapc2p = function (t, zc)
+      local r, theta = zc[1], zc[2]
+
+      return r * math.cos(theta), r * math.sin(theta)
+    end,
+
+    topology = { -- Kind of the edges of each direction.
+      { lower = G0.Topology.Physical, upper = G0.Topology.Physical }, -- x-direction.
+      { lower = G0.Topology.Wedge, upper = G0.Topology.Wedge }, -- y-direction.
+    },
+  },
+
+  -- Fluid.
+  fluid = Vlasov.FluidSpecies.new {
+    equation = sr_ultra_rel_euler,
+
+    -- Initial conditions function.
+    init = function (t, xn)
+      local x, y = xn[1], xn[2]
+
+      local r = math.sqrt(x * x + y * y)
+
+      -- Rest-frame energy density (inner and outer) of the fluid at rest.
+      local e = er
+      if r < rloc then
+        e = el
+      end
+
+      return SrUltraRelEuler.consVars(sr_ultra_rel_euler, e, 0.0, 0.0, 0.0)
+    end,
+
+    bcx = { lower = { type = G0.SpeciesBc.bcCopy }, upper = { type = G0.SpeciesBc.bcCopy } },
+  },
+
+  skipField = true,
+}
+
+vlasovApp:run()
