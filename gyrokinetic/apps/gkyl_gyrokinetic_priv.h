@@ -1463,6 +1463,11 @@ struct gk_species {
     gkyl_gyrokinetic_app *app, struct gk_species *species, const struct gkyl_array *fin,
     struct gkyl_array *rhs, struct gkyl_array **bflux_moms
   );
+  // Pointer to function that computes the omega_H frequency of this species (ES or EM
+  // estimate) from the density in gks->m0.
+  double (*omegaH_func)(
+    gkyl_gyrokinetic_app *app, struct gk_species *gks, double time_dilation_scale_const
+  );
   double (*rhs_implicit_func)(
     gkyl_gyrokinetic_app *app, struct gk_species *species, const struct gkyl_array *fin,
     struct gkyl_array *rhs, struct gkyl_array **bflux_moms, double dt
@@ -1840,6 +1845,14 @@ struct gk_field {
   );
   void (*calc_apar_energy_dt_func)(
     gkyl_gyrokinetic_app *app, const struct gk_field *field, double dt, bool is_old
+  );
+  // Pointer to function that calculates the A_parallel energy diagnostics.
+  void (*calc_apar_energy_func)(
+    struct gkyl_gyrokinetic_app *app, const struct gk_field *field, double tm
+  );
+  // Pointer to function that returns the A_parallel energy and its rate for the energy balance.
+  void (*apar_energy_balance_func)(
+    const struct gk_field *field, double tm, double *apar_energy, double *apar_energy_dot
   );
 
   // Objects used in IWL simulations and TS BCs.

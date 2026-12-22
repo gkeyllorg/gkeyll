@@ -219,6 +219,69 @@ gk_field_calc_energy_dt_none(
   // Do nothing.
 }
 
+// A_parallel energy diagnostics.
+static void
+gk_field_calc_apar_energy_enabled(
+  struct gkyl_gyrokinetic_app *app, const struct gk_field *field, double tm
+)
+{
+  // A_parallel energy.
+  gkyl_array_integrate_advance(
+    field->calc_em_energy, field->apar, 1.0, field->apar_energy_fac, &app->local, &app->local,
+    field->em_energy_red
+  );
+  double apar_energy_global[1] = {gk_field_apar_energy_reduce(app, field, field->em_energy_red)};
+  gkyl_dynvec_append(field->integ_apar_energy, tm, apar_energy_global);
+
+  // Same integral applied to dApar/dt (without the 1x factor).
+  gkyl_array_integrate_advance(
+    field->calc_em_energy, field->apardot, 1.0, field->apar_energy_fac, &app->local, &app->local,
+    field->em_energy_red
+  );
+  double apardot_energy_global[1] = {gk_field_energy_reduce(app, field, field->em_energy_red)};
+  gkyl_dynvec_append(field->integ_apardot_energy, tm, apardot_energy_global);
+
+  if (field->time_rate_diags) {
+    double apar_energy_dot_global[1] = {
+      gk_field_apar_energy_reduce(app, field, field->apar_energy_red_new) -
+      gk_field_apar_energy_reduce(app, field, field->apar_energy_red_old)
+    };
+    gkyl_dynvec_append(field->integ_apar_energy_dot, tm, apar_energy_dot_global);
+  }
+}
+
+static void
+gk_field_calc_apar_energy_none(
+  struct gkyl_gyrokinetic_app *app, const struct gk_field *field, double tm
+)
+{
+  // Do nothing.
+}
+
+// A_parallel energy and its rate of change for the energy balance, from the field energy
+// diagnostics, which must be computed at tm first (zero for electrostatic fields).
+static void
+gk_field_apar_energy_balance_enabled(
+  const struct gk_field *field, double tm, double *apar_energy, double *apar_energy_dot
+)
+{
+  bool has_apar_energy = gkyl_dynvec_getlast(field->integ_apar_energy, apar_energy) &&
+                         gkyl_dynvec_getlast(field->integ_apar_energy_dot, apar_energy_dot);
+  assert(
+    has_apar_energy && gkyl_dynvec_getlast_tm(field->integ_apar_energy) == tm &&
+    gkyl_dynvec_getlast_tm(field->integ_apar_energy_dot) == tm
+  );
+}
+
+static void
+gk_field_apar_energy_balance_none(
+  const struct gk_field *field, double tm, double *apar_energy, double *apar_energy_dot
+)
+{
+  *apar_energy = 0.0;
+  *apar_energy_dot = 0.0;
+}
+
 static void
 gk_field_calc_energy_enabled(
   struct gkyl_gyrokinetic_app *app, const struct gk_field *field, double tm
@@ -236,31 +299,7 @@ gk_field_calc_energy_enabled(
     gkyl_dynvec_append(field->integ_energy_dot, tm, energy_dot_global);
   }
 
-  if (field->is_em) {
-    // A_parallel energy.
-    gkyl_array_integrate_advance(
-      field->calc_em_energy, field->apar, 1.0, field->apar_energy_fac, &app->local, &app->local,
-      field->em_energy_red
-    );
-    double apar_energy_global[1] = {gk_field_apar_energy_reduce(app, field, field->em_energy_red)};
-    gkyl_dynvec_append(field->integ_apar_energy, tm, apar_energy_global);
-
-    // Same integral applied to dApar/dt (without the 1x factor).
-    gkyl_array_integrate_advance(
-      field->calc_em_energy, field->apardot, 1.0, field->apar_energy_fac, &app->local, &app->local,
-      field->em_energy_red
-    );
-    double apardot_energy_global[1] = {gk_field_energy_reduce(app, field, field->em_energy_red)};
-    gkyl_dynvec_append(field->integ_apardot_energy, tm, apardot_energy_global);
-
-    if (field->time_rate_diags) {
-      double apar_energy_dot_global[1] = {
-        gk_field_apar_energy_reduce(app, field, field->apar_energy_red_new) -
-        gk_field_apar_energy_reduce(app, field, field->apar_energy_red_old)
-      };
-      gkyl_dynvec_append(field->integ_apar_energy_dot, tm, apar_energy_dot_global);
-    }
-  }
+  field->calc_apar_energy_func(app, field, tm);
 }
 
 static void
@@ -360,7 +399,9 @@ gk_field_energy_new(struct gkyl_gyrokinetic_app *app, struct gk_field *gkf)
 
   gkf->calc_energy_func = gk_field_calc_energy_enabled;
   gkf->calc_energy_dt_func = gk_field_calc_energy_dt_none;
+  gkf->calc_apar_energy_func = gk_field_calc_apar_energy_none;
   gkf->calc_apar_energy_dt_func = gk_field_calc_energy_dt_none;
+  gkf->apar_energy_balance_func = gk_field_apar_energy_balance_none;
   gkf->energy_bg_func = gk_field_energy_bg_none;
 
   gkf->time_rate_diags = gkf->info.time_rate_diagnostics || gkf->energy_balance;
@@ -374,6 +415,8 @@ gk_field_energy_new(struct gkyl_gyrokinetic_app *app, struct gk_field *gkf)
   gkf->es_energy_fac_1d = 0.0;
 
   if (gkf->is_em) {
+    gkf->calc_apar_energy_func = gk_field_calc_apar_energy_enabled;
+    gkf->apar_energy_balance_func = gk_field_apar_energy_balance_enabled;
     gkf->integ_apar_energy = gkyl_dynvec_new(GKYL_DOUBLE, 1);
     gkf->integ_apardot_energy = gkyl_dynvec_new(GKYL_DOUBLE, 1);
     gkf->apar_energy_fac =
@@ -640,16 +683,7 @@ gk_field_calc_energy_balance(
     gkyl_dynvec_getlast_tm(field->integ_energy_dot) == tm
   );
   // A_parallel energy and its rate of change, also from the field energy diagnostics.
-  *apar_energy = 0.0;
-  *apar_energy_dot = 0.0;
-  if (field->is_em) {
-    bool has_apar_energy = gkyl_dynvec_getlast(field->integ_apar_energy, apar_energy) &&
-                           gkyl_dynvec_getlast(field->integ_apar_energy_dot, apar_energy_dot);
-    assert(
-      has_apar_energy && gkyl_dynvec_getlast_tm(field->integ_apar_energy) == tm &&
-      gkyl_dynvec_getlast_tm(field->integ_apar_energy_dot) == tm
-    );
-  }
+  field->apar_energy_balance_func(field, tm, apar_energy, apar_energy_dot);
   // Background-charge energy now, and its rate of change from the energies/dt
   // stored by gk_field_calc_energy_dt at the beginning and end of the last time step.
   field->energy_bg_func(app, field, 1.0, field->bg_energy_red);

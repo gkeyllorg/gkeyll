@@ -1,5 +1,58 @@
 #include <gkyl_gk_species_priv.h>
 
+// omega_H of a species with electrostatic fields, from the density in gks->m0.
+static double
+gk_species_kinetic_omegaH_es(
+  gkyl_gyrokinetic_app *app, struct gk_species *gks, double time_dilation_scale_const
+)
+{
+  // Obtain the maximum density (using cell centers).
+  gkyl_array_reduce_range(gks->m0_max, gks->m0.marr, GKYL_MAX, &app->local);
+
+  double m0_max[1];
+  if (app->use_gpu) {
+    gkyl_cu_memcpy(m0_max, gks->m0_max, sizeof(double), GKYL_CU_MEMCPY_D2H);
+  } else {
+    m0_max[0] = gks->m0_max[0];
+  }
+  m0_max[0] *= 1.0 / pow(sqrt(2.0), app->cdim);
+
+  return fabs(gks->info.charge) * sqrt(GKYL_MAX2(0.0, m0_max[0]) / gks->info.mass) *
+         app->omegaH_gf * time_dilation_scale_const * gks->collisionless.scale_fac;
+}
+
+// omega_H of a species with electromagnetic fields, from the density in gks->m0.
+static double
+gk_species_kinetic_omegaH_em(
+  gkyl_gyrokinetic_app *app, struct gk_species *gks, double time_dilation_scale_const
+)
+{
+  // Finite beta: evaluate, cell by cell,
+  //   omega_H^2 = (q_s^2/m_s)*jacobgeo*n_s * omegaH_gf^2 * A/(A + kSq),
+  // with A = k.w.k (w = jacobgeo*g^ij/mu0) and kSq = sum_s q_s^2*jacobgeo*n_s/m_s
+  // from the latest Ohm's law solve (zero before the first one, which gives
+  // the electrostatic bound).
+  double avg_fac = 1.0 / pow(sqrt(2.0), app->cdim);
+  struct gkyl_array *num = app->omegaH_num, *den = app->omegaH_den;
+  gkyl_array_clear(num, 0.0);
+  gkyl_array_set_offset_range(num, avg_fac, gks->m0.marr, 0, &app->local);
+  gkyl_array_scale_by_cell(num, app->omegaH_GA);
+  // dApartdtSlvr_kSq is stored as -sum_s q_s^2*jacobgeo*n_s/m_s.
+  gkyl_array_set(den, 1.0, app->omegaH_A);
+  gkyl_array_accumulate_offset_range(den, -avg_fac, app->field->dApartdtSlvr_kSq, 0, &app->local);
+  gkyl_array_divide_by_cell(num, den);
+  gkyl_array_reduce_range(app->omegaH_red, num, GKYL_MAX, &app->local);
+
+  double omegaH_sq[1];
+  if (app->use_gpu) {
+    gkyl_cu_memcpy(omegaH_sq, app->omegaH_red, sizeof(double), GKYL_CU_MEMCPY_D2H);
+  } else {
+    omegaH_sq[0] = app->omegaH_red[0];
+  }
+  return fabs(gks->info.charge) * sqrt(GKYL_MAX2(0.0, omegaH_sq[0]) / gks->info.mass) *
+         time_dilation_scale_const;
+}
+
 static double
 gk_species_kinetic_omegaH_dt(
   gkyl_gyrokinetic_app *app, struct gk_species *gks, const struct gkyl_array *fin
@@ -23,49 +76,7 @@ gk_species_kinetic_omegaH_dt(
     double time_dilation_scale_const =
       gk_fdot_multiplier_get_time_dilation_scale_const(app, &gks->fdot_mult);
 
-    double omegaH;
-    if (app->omegaH_em) {
-      // Finite beta: evaluate, cell by cell,
-      //   omega_H^2 = (q_s^2/m_s)*jacobgeo*n_s * omegaH_gf^2 * A/(A + kSq),
-      // with A = k.w.k (w = jacobgeo*g^ij/mu0) and kSq = sum_s q_s^2*jacobgeo*n_s/m_s
-      // from the latest Ohm's law solve (zero before the first one, which gives
-      // the electrostatic bound).
-      double avg_fac = 1.0 / pow(sqrt(2.0), app->cdim);
-      struct gkyl_array *num = app->omegaH_num, *den = app->omegaH_den;
-      gkyl_array_clear(num, 0.0);
-      gkyl_array_set_offset_range(num, avg_fac, gks->m0.marr, 0, &app->local);
-      gkyl_array_scale_by_cell(num, app->omegaH_GA);
-      // dApartdtSlvr_kSq is stored as -sum_s q_s^2*jacobgeo*n_s/m_s.
-      gkyl_array_set(den, 1.0, app->omegaH_A);
-      gkyl_array_accumulate_offset_range(
-        den, -avg_fac, app->field->dApartdtSlvr_kSq, 0, &app->local
-      );
-      gkyl_array_divide_by_cell(num, den);
-      gkyl_array_reduce_range(app->omegaH_red, num, GKYL_MAX, &app->local);
-
-      double omegaH_sq[1];
-      if (app->use_gpu) {
-        gkyl_cu_memcpy(omegaH_sq, app->omegaH_red, sizeof(double), GKYL_CU_MEMCPY_D2H);
-      } else {
-        omegaH_sq[0] = app->omegaH_red[0];
-      }
-      omegaH = fabs(gks->info.charge) * sqrt(GKYL_MAX2(0.0, omegaH_sq[0]) / gks->info.mass) *
-               time_dilation_scale_const;
-    } else {
-      // Obtain the maximum density (using cell centers).
-      gkyl_array_reduce_range(gks->m0_max, gks->m0.marr, GKYL_MAX, &app->local);
-
-      double m0_max[1];
-      if (app->use_gpu) {
-        gkyl_cu_memcpy(m0_max, gks->m0_max, sizeof(double), GKYL_CU_MEMCPY_D2H);
-      } else {
-        m0_max[0] = gks->m0_max[0];
-      }
-      m0_max[0] *= 1.0 / pow(sqrt(2.0), app->cdim);
-
-      omegaH = fabs(gks->info.charge) * sqrt(GKYL_MAX2(0.0, m0_max[0]) / gks->info.mass) *
-               app->omegaH_gf * time_dilation_scale_const * gks->collisionless.scale_fac;
-    }
+    double omegaH = gks->omegaH_func(app, gks, time_dilation_scale_const);
 
     return omegaH > 1e-20 ? app->cfl_omegaH / omegaH : DBL_MAX;
   } else {
@@ -1317,6 +1328,11 @@ gk_species_kinetic_init(
     gks->gyro_apar = gkyl_array_acquire(app->field->apar);
   }
   gks->gyro_apardot = gkyl_array_acquire(app->field->apardot);
+
+  // The omega_H estimate accounts for the inductive term only with EM fields (and when the
+  // electrostatic bound was not requested); see gkyl_gyrokinetic_app_omegaH_init.
+  gks->omegaH_func = app->field->is_em && !app->omegaH_es_only ? gk_species_kinetic_omegaH_em :
+                                                                 gk_species_kinetic_omegaH_es;
 
   // Initialize the collisionless solver.
   gks->collisionless = (struct gk_collisionless){};
