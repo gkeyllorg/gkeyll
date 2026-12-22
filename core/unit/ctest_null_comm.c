@@ -6,6 +6,7 @@
 #include <gkyl_comm_io.h>
 #include <gkyl_elem_type_priv.h>
 #include <gkyl_null_comm.h>
+#include <gkyl_comm_host_test_priv.h>
 
 void
 test_null_comm_1d_ho()
@@ -549,8 +550,6 @@ test_null_comm_write_status_ho(void)
   gkyl_comm_release(comm);
   gkyl_rect_decomp_release(decomp);
 }
-
-#include "comm_host_test.h"
 
 /**
  * Exercise the host companion using the configured communicator backend.

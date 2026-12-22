@@ -17,6 +17,7 @@
 #include <gkyl_rect_decomp.h>
 #include <gkyl_rrobin_decomp.h>
 #include <gkyl_util.h>
+#include <gkyl_comm_host_test_priv.h>
 
 static void
 mpi_0_ho()
@@ -1700,8 +1701,6 @@ mpi_write_status_ho(void)
   gkyl_comm_release(comm);
   gkyl_rect_decomp_release(decomp);
 }
-
-#include "comm_host_test.h"
 
 /**
  * Exercise the host companion using the configured communicator backend.

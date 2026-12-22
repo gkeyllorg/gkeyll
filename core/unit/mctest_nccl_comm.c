@@ -11,6 +11,7 @@
 #include <gkyl_mpi_comm.h>
 #include <gkyl_nccl_comm.h>
 #include <gkyl_rrobin_decomp.h>
+#include <gkyl_comm_host_test_priv.h>
 
 void
 nccl_allreduce_dev()
@@ -1563,8 +1564,6 @@ nccl_bcast_2d_host_dev()
     nccl_bcast_2d_host_test(cuts22);
   }
 }
-
-#include "comm_host_test.h"
 
 /**
  * Exercise the host companion using the configured communicator backend.
