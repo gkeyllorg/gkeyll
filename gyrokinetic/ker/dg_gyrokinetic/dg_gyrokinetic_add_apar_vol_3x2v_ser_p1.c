@@ -1,7 +1,7 @@
 #include <gkyl_dg_gyrokinetic_kernels.h> 
 GKYL_CU_DH double dg_gyrokinetic_add_apar_vol_3x2v_ser_p1(const double *w, const double *dxv, const double *vmap, const double *vmapSq,
-    const double q_, const double m_, const double *bmag, const double *jacobtot_inv, const double *dualcurlbhatoverB, const double *bioverJB,
-    const double *b_i, const double *phi, const double *apar, const double *fin, double* GKYL_RESTRICT out) 
+    const double q_, const double m_, const double *bmag, const double *dualcurlbhatoverB, const double *bioverJB,
+    const double *phi, const double *apar, const double *fin, double* GKYL_RESTRICT out) 
 { 
   // w[NDIM]: cell-center.
   // dxv[NDIM]: cell length.
@@ -9,10 +9,8 @@ GKYL_CU_DH double dg_gyrokinetic_add_apar_vol_3x2v_ser_p1(const double *w, const
   // vmapSq: velocity space mapping squared.
   // q_,m_: species charge and mass.
   // bmag: magnetic field amplitude.
-  // jacobtot_inv: reciprocal of the conf-space jacobian time the guiding center coordinate Jacobian.
   // dualcurlbhatoverB: dual curl of bhat over B.
   // bioverJB: b_i over J times B.
-  // b_i: covariant components of the field aligned unit vector.
   // apar: parallel component of magnetic vector potential.
   // phi: electrostatic potential .
   // fin: Distribution function.
@@ -24,10 +22,6 @@ GKYL_CU_DH double dg_gyrokinetic_add_apar_vol_3x2v_ser_p1(const double *w, const
   double rdvpar2 = 2.0/dxv[3];
   double rdmu2 = 2.0/dxv[4];
 
-
-  const double *b_1 = &b_i[0];
-  const double *b_2 = &b_i[8];
-  const double *b_3 = &b_i[16];
 
   const double *bioverJB_1 = &bioverJB[0]; 
   const double *bioverJB_2 = &bioverJB[8]; 

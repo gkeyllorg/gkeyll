@@ -23,9 +23,8 @@ typedef double (*dg_gyrokinetic_vol_es_t)(
 
 typedef double (*dg_gyrokinetic_vol_add_apar_t)(
   const double *w, const double *dxv, const double *vmap, const double *vmapSq, const double q_,
-  const double m_, const double *bmag, const double *jacobtot_inv, const double *dualcurlbhatoverB,
-  const double *bioverJB, const double *b_i, const double *phi, const double *apar,
-  const double *fin, double *GKYL_RESTRICT out
+  const double m_, const double *bmag, const double *dualcurlbhatoverB, const double *bioverJB,
+  const double *phi, const double *apar, const double *fin, double *GKYL_RESTRICT out
 );
 
 typedef double (*dg_gyrokinetic_vol_add_apardot_t)(
@@ -147,9 +146,6 @@ kernel_dg_gyrokinetic_vol_em(
   const double *vm = (const double *)gkyl_array_cfetch(gyrokinetic->vel_map->vmap, vidx);
   const double *vm_sq = (const double *)gkyl_array_cfetch(gyrokinetic->vel_map->vmap_sq, vidx);
   const double *bmag = (const double *)gkyl_array_cfetch(gyrokinetic->gk_geom->geo_corn.bmag, cidx);
-  const double *jacobtot_inv =
-    (const double *)gkyl_array_cfetch(gyrokinetic->gk_geom->geo_int.jacobtot_inv, cidx);
-  const double *b_i = (const double *)gkyl_array_cfetch(gyrokinetic->gk_geom->geo_int.b_i, cidx);
   const double *dualcurlbhatoverB =
     (const double *)gkyl_array_cfetch(gyrokinetic->gk_geom->geo_int.dualcurlbhatoverB, cidx);
   const double *B3overB =
@@ -164,8 +160,8 @@ kernel_dg_gyrokinetic_vol_em(
   );
   // A_parallel contribution.
   cfl += gyrokinetic->vol_add_apar_kernel(
-    xc, dx, vm, vm_sq, gyrokinetic->charge, gyrokinetic->mass, bmag, jacobtot_inv,
-    dualcurlbhatoverB, bioverJB, b_i, phi, apar, qIn, qRhsOut
+    xc, dx, vm, vm_sq, gyrokinetic->charge, gyrokinetic->mass, bmag, dualcurlbhatoverB, bioverJB,
+    phi, apar, qIn, qRhsOut
   );
   return cfl;
 }
