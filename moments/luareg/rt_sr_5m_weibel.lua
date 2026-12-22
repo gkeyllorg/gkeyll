@@ -1,14 +1,14 @@
 -- Filamentation (Weibel) instability of cold relativistic electron beams with special
 -- relativistic Euler fluids and Maxwell's equations, the finite-volume counterpart of
--- vlasov/creg/rt_dg_sr_5m_weibel_1x.c (c = 1). Two electron beams (RC equation of state, Theta =
--- 1e-4) of velocities +/- 0.9 along z (Lorentz factor W = 2.294), each with half of the density
--- n0 = 1 in the laboratory frame. The ions are a neutralizing background that does not move and
--- is not a species of the run: the solver takes its charge from div(E) of the initial condition.
--- The transverse mode (E_z, B_y) with the wave vector k along x, across the beams, obeys omega^4
--- - omega^2 (k^2 + omega_p^2 / W^3) - omega_p^2 k^2 v^2 / W = 0 with omega_p = 1, and grows at
--- the rate 0.51230 for k = 1. The field B_y = 1e-6 cos(k x) seeds it. The step is the symmetric
--- sequence of the finite-volume solver, half of the implicit fluid-Maxwell source step on either
--- side of the transport.
+-- vlasov/creg/rt_dg_sr_5m_weibel_1x.c (c = 1). Two electron beams (Synge gas with three velocity
+-- dimensions, Theta = 1e-4) of velocities +/- 0.9 along z (Lorentz factor W = 2.294), each with
+-- half of the density n0 = 1 in the laboratory frame. The ions are a neutralizing background that
+-- does not move and is not a species of the run: the solver takes its charge from div(E) of the
+-- initial condition. The transverse mode (E_z, B_y) with the wave vector k along x, across the
+-- beams, obeys omega^4 - omega^2 (k^2 + omega_p^2 / W^3) - omega_p^2 k^2 v^2 / W = 0 with
+-- omega_p = 1, and grows at the rate 0.51230 for k = 1. The field B_y = 1e-6 cos(k x) seeds it. The
+-- step is the symmetric sequence of the finite-volume solver, half of the implicit fluid-Maxwell
+-- source step on either side of the transport.
 --
 -- Figures of merit (32 cells, to t = 25, 128 steps): the amplitude of B_y grows at the rate
 -- 0.51162, half of the slope of the logarithm of the B_y field energy over 15 <= t <= 25. The sum
@@ -47,10 +47,10 @@ integrated_mom_calcs = GKYL_MAX_INT -- Number of times to calculate integrated m
 dt_failure_tol = 1.0e-4 -- Minimum allowable fraction of initial time-step.
 num_failures_max = 20 -- Maximum allowable number of consecutive small time-steps.
 
--- Electron beam along +z (RC equation of state, HLLC fluxes).
-elc_u_euler = SrEuler.new { eos = G0.SrEulerEOS.RC, gasGamma = 5.0 / 3.0, vdim = 3, rpType = G0.SrEulerRP.HLLC }
--- Electron beam along -z (RC equation of state, HLLC fluxes).
-elc_d_euler = SrEuler.new { eos = G0.SrEulerEOS.RC, gasGamma = 5.0 / 3.0, vdim = 3, rpType = G0.SrEulerRP.HLLC }
+-- Electron beam along +z (Synge gas, HLLC fluxes).
+elc_u_euler = SrEuler.new { eos = G0.SrEulerEOS.Synge, vdim = 3, rpType = G0.SrEulerRP.HLLC }
+-- Electron beam along -z (Synge gas, HLLC fluxes).
+elc_d_euler = SrEuler.new { eos = G0.SrEulerEOS.Synge, vdim = 3, rpType = G0.SrEulerRP.HLLC }
 
 momentApp = Moments.App.new {
 

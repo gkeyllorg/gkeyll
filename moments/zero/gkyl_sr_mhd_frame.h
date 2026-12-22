@@ -1424,11 +1424,13 @@ gkyl_sr_mhd_hlld_central_state(
  * has poles near the solution, and roots of them: the solution is rejected (false: the caller takes
  * HLL) where the iteration does not converge, the velocity of the central states is not continuous
  * across the contact (to 1e-8), an intermediate state is not admissible (its recovery needs a
- * correction), or the conditions of positivity and ordering of the paper do not hold: w > p and
- * lambda_L < v_n,aL, lambda_aL < v_n,cL on the left (the mirror on the right), D > 0 in every state
- * and lambda_L <= lambda_aL <= lambda_c <= lambda_aR <= lambda_R. Equal states have no waves. Each
- * rejection switches the flux of a face from HLLD to HLL, which round-off can flip: the fewer, the
- * less round-off grows in a simulation.
+ * correction), a velocity of the jump conditions behind a fast wave or in a central state is not
+ * below the speed of light (the conserved state built on it can still be admissible, with other
+ * primitive variables), or the conditions of positivity and ordering of the paper do not hold:
+ * w > p and lambda_L < v_n,aL, lambda_aL < v_n,cL on the left (the mirror on the right), D > 0 in
+ * every state and lambda_L <= lambda_aL <= lambda_c <= lambda_aR <= lambda_R. Equal states have no
+ * waves. Each rejection switches the flux of a face from HLLD to HLL, which round-off can flip: the
+ * fewer, the less round-off grows in a simulation.
  *
  * @param ql Decoupled left state.
  * @param qr Decoupled right state.
@@ -1567,8 +1569,10 @@ gkyl_sr_mhd_hlld_waves(
   // States: those behind the fast waves are those of the last evaluation (at p).
   double dk = str.K[0] - stl.K[0];
   double qcl[9], qcr[9], lal = stl.K[0], lar = str.K[0], lac;
-  bool ok = stl.w > p && str.w > p && stl.v[0] > lam_l && str.v[0] < lam_r && stl.q[0] > 0.0 &&
-            str.q[0] > 0.0;
+  double v2l = stl.v[0] * stl.v[0] + stl.v[1] * stl.v[1] + stl.v[2] * stl.v[2];
+  double v2r = str.v[0] * str.v[0] + str.v[1] * str.v[1] + str.v[2] * str.v[2];
+  bool ok = v2l < 1.0 && v2r < 1.0 && stl.w > p && str.w > p && stl.v[0] > lam_l &&
+            str.v[0] < lam_r && stl.q[0] > 0.0 && str.q[0] > 0.0;
   if (bn == 0.0 || fabs(dk) <= 1.0e-7) {
     for (int i = 0; i < 9; ++i) {
       qcl[i] = stl.q[i];
@@ -1586,7 +1590,9 @@ gkyl_sr_mhd_hlld_waves(
     // The root makes v_n continuous across the contact; a root of the poles of Y (several lie near
     // the solution in cold magnetized states) leaves the transverse velocity discontinuous.
     double dv = fabs(vcr[0] - vcl[0]) + fabs(vcr[1] - vcl[1]) + fabs(vcr[2] - vcl[2]);
-    ok = ok && dv <= 1.0e-8 && vcl[0] > lal && vcr[0] < lar &&
+    double v2cl = vcl[0] * vcl[0] + vcl[1] * vcl[1] + vcl[2] * vcl[2];
+    double v2cr = vcr[0] * vcr[0] + vcr[1] * vcr[1] + vcr[2] * vcr[2];
+    ok = ok && dv <= 1.0e-8 && v2cl < 1.0 && v2cr < 1.0 && vcl[0] > lal && vcr[0] < lar &&
          gkyl_sr_mhd_hlld_central_state(&stl, p, vcl, bc, qcl) &&
          gkyl_sr_mhd_hlld_central_state(&str, p, vcr, bc, qcr);
     lac = 0.5 * (vcl[0] + vcr[0]);

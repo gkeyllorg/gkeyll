@@ -1,17 +1,18 @@
 // Gas at rest between curved reflecting walls with the DG special relativistic Euler solver on a
-// mapped grid (2x), an ideal gas and the HLLC flux: rt_dg_euler_wavy_rest_wall_2x.c for the special
-// relativistic Euler equations. The unit box is mapped by the non-orthogonal sinusoidal map
-// x = u + a sin(2 pi u) sin(2 pi v), y = v + b sin(2 pi u), a = b = 0.05, onto a channel whose
-// lower and upper walls are the sinusoids y = b sin(2 pi x) and y = 1 + b sin(2 pi x), periodic
-// along x; the evolved state is J [D, S_x, S_y, S_z, tau], with J the Jacobian of the map and the
-// momentum in the Cartesian components. A reflecting wall is a boundary flux: at each node of a
-// wall face, the flux of the Riemann solver between the trace of the boundary cell and the same
-// state with the momentum along the normal of the face reversed. A gas at rest with
-// (rho, p) = (1, 1), rho the rest-frame mass density, and gas_gamma = 1.4 is a steady state in
-// which the pressure on the walls balances the pressure fluxes of the cells; it is advanced to t =
-// 1. Figures of merit (serendipity p1, 16 x 16 cells, 77 steps): the momentum coefficients stay
-// below 3e-13, the coefficients of the state differ from their initial values by less than 6e-14 of
-// the largest one, and D and tau change by less than 1e-15 of their initial values.
+// mapped grid (2x), a Synge gas with three velocity dimensions and the HLLC flux:
+// rt_dg_euler_wavy_rest_wall_2x.c for the special relativistic Euler equations. The unit box is
+// mapped by the non-orthogonal sinusoidal map x = u + a sin(2 pi u) sin(2 pi v),
+// y = v + b sin(2 pi u), a = b = 0.05, onto a channel whose lower and upper walls are the sinusoids
+// y = b sin(2 pi x) and y = 1 + b sin(2 pi x), periodic along x; the evolved state is
+// J [D, S_x, S_y, S_z, tau], with J the Jacobian of the map and the momentum in the Cartesian
+// components. A reflecting wall is a boundary flux: at each node of a wall face, the flux of the
+// Riemann solver between the trace of the boundary cell and the same state with the momentum along
+// the normal of the face reversed. A gas at rest with (rho, p) = (1, 1), rho the rest-frame mass
+// density, is a steady state in which the pressure on the walls balances the pressure fluxes of the
+// cells; it is advanced to t = 1. Figures of merit (serendipity p1, 16 x 16 cells, 77 steps): the
+// momentum coefficients stay below 3e-13, the coefficients of the state differ from their initial
+// values by less than 7e-14 of the largest one, and D and tau change by less than 2e-15 of their
+// initial values.
 
 #include <math.h>
 #include <stdio.h>
@@ -39,7 +40,6 @@
 struct sr_euler_wavy_rest_wall_ctx {
   // Physical constants (using normalized code units).
   double pi; // Pi.
-  double gas_gamma; // Adiabatic index.
   double rho0; // Rest-frame mass density.
   double p0; // Fluid pressure.
 
@@ -68,7 +68,6 @@ create_ctx(void)
 {
   // Physical constants (using normalized code units).
   double pi = M_PI; // Pi.
-  double gas_gamma = 1.4; // Adiabatic index.
   double rho0 = 1.0; // Rest-frame mass density.
   double p0 = 1.0; // Fluid pressure.
 
@@ -92,7 +91,6 @@ create_ctx(void)
 
   struct sr_euler_wavy_rest_wall_ctx ctx = {
     .pi = pi,
-    .gas_gamma = gas_gamma,
     .rho0 = rho0,
     .p0 = p0,
     .Nx = Nx,
@@ -165,8 +163,7 @@ main(int argc, char **argv)
   // Created after the communicator: on GPUs under MPI the communicator selects this rank's
   // device, where the equation's device copy must live.
   struct gkyl_wv_eqn *sr_euler = gkyl_wv_sr_euler_inew(&(struct gkyl_wv_sr_euler_inp){
-    .eos = WV_SR_EULER_EOS_IDEAL,
-    .gas_gamma = ctx.gas_gamma,
+    .eos = WV_SR_EULER_EOS_SYNGE,
     .vdim = 3,
     .rp_type = WV_SR_EULER_RP_HLLC,
     .use_gpu = app_args.use_gpu,

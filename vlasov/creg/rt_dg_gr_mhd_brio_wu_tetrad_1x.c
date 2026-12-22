@@ -1,19 +1,20 @@
 // Relativistic Brio-Wu shock tube with the DG GR MHD solver on the Minkowski spacetime (1x,
 // polynomial order 1, characteristic slope limiter and positivity limiter): test 1 of Balsara
-// (2001), an ideal gas of gas_gamma = 2 with B_x = 0.5, rho = 1, p = 1, B_y = 1 (left) and rho =
-// 0.125, p = 0.1, B_y = -1 (right), at rest, discontinuity at x = 0.5, t = 0.4. HLLD in the locally
-// flat frame of each face (Mignone, Ugliano & Bodo 2009) and GLM cleaning with c_h set each step
-// (damping alpha = 0.4). The state is sqrt(gamma) [D, S_x, S_y, S_z, tau, B^x, B^y, B^z, psi]. GR
-// twin of rt_dg_sr_mhd_brio_wu_1x and DG twin of moments/creg/rt_gr_mhd_brio_wu_tetrad.c. Variant of
-// rt_dg_gr_mhd_brio_wu_1x with the other Riemann solver.
+// (2001), an ideal gas of gas_gamma = 2 with B_x = 0.5, rho = 1, p = 1, B_y = 1 (left) and
+// rho = 0.125, p = 0.1, B_y = -1 (right), at rest, discontinuity at x = 0.5, t = 0.4. HLL in the
+// locally flat frame of each face and GLM cleaning with c_h set each step (damping alpha = 0.4).
+// The state is sqrt(gamma) [D, S_x, S_y, S_z, tau, B^x, B^y, B^z, psi]. GR twin of
+// rt_dg_sr_mhd_brio_wu_1x (HLLD there) and DG twin of moments/creg/rt_gr_mhd_brio_wu_tetrad.c.
+// Variant of rt_dg_gr_mhd_brio_wu_1x with the other Riemann solver.
 // D. Balsara (2001), "Total variation diminishing scheme for relativistic magnetohydrodynamics",
 // Astrophys. J. Suppl. 132, 83.
-// A. Mignone, M. Ugliano & G. Bodo (2009), "A five-wave Harten-Lax-van Leer Riemann solver for
-// relativistic magnetohydrodynamics", Mon. Not. R. Astron. Soc. 393, 1141.
 //
-// Figures of merit (serendipity p1, 512 cells, 673 steps): every coefficient differs from that of
-// rt_dg_sr_mhd_brio_wu_1x (673 steps) by less than 1e-13, round-off of the largest magnitudes of
-// the components (1.5 for D, 3.7 for S_y); B_x stays 0.5 and psi 0. Lua twin:
+// Figures of merit (serendipity p1, 512 cells, 670 steps): L1 errors of rho, p, v_x and B^y
+// (rest-frame density and pressure, velocity and field, of the cell averages), over their mean
+// magnitudes, against moments/creg/rt_sr_mhd_brio_wu (HLLD) at 8192 cells, its conserved cell
+// averages averaged to 512 cells: 5.2e-3, 7.2e-3, 1.5e-2, 3.3e-3 (rt_dg_gr_mhd_brio_wu_1x with the
+// Lax flux: the same to two digits). The finite-volume twin on 1024 cells gives 2.9e-2, 3.7e-2,
+// 7.8e-2 and 2.9e-2. B_x stays 0.5 and psi 0 to round-off. Lua twin:
 // vlasov/luareg/rt_dg_gr_mhd_brio_wu_tetrad_1x_ser_p1.lua.
 
 #include <math.h>
@@ -182,7 +183,7 @@ main(int argc, char **argv)
   struct gkyl_wv_eqn *mhd = gkyl_wv_gr_mhd_inew(&(struct gkyl_wv_gr_mhd_inp){
     .eos = WV_SR_EULER_EOS_IDEAL,
     .gas_gamma = ctx.gas_gamma,
-    .rp_type = WV_GR_MHD_RP_HLLD,
+    .rp_type = WV_GR_MHD_RP_HLL,
     .divergence_constraint = GKYL_MHD_DIVB_GLM,
     .glm_alpha = ctx.glm_alpha,
     .use_gpu = app_args.use_gpu,

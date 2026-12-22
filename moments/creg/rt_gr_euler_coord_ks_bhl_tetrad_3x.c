@@ -1,18 +1,19 @@
-// Bondi-Hoyle-Lyttleton accretion in three dimensions: the wind of a cold gas (ideal gas, gas_gamma
-// = 5/3; rest-mass density 1, velocity 0.3 along x as the Eulerian observers see it, pressure 1/60)
-// past a Kerr black hole of mass M = 1 and spin a = 0.9, for the general relativistic Euler
-// equations, with the finite-volume solver (3x, 64^3 cells) and the HLLC flux in the locally flat
-// frame of each face. The wind fills the box at the start; the problem has no closed solution (that
-// of Petrich, Shapiro and Teukolsky (1988) is for the stiff gas). The hole is at the centre of the
-// box [-5, 5]^3 in Cartesian Kerr-Schild coordinates; the cells whose centre lies inside of its
-// outer horizon are excised (spacetime.use_excision): they stay empty, and their surface, the faces
-// between a live cell and an excised one, is a copy boundary (excision_bc of the equation object),
-// so that the gas leaves through it. The wind is held at the lower x edge (fixed function), and the
-// other edges copy; to t = 10. The state is sqrt(gamma) [D, S_x, S_y, S_z, tau], momentum index
-// down. Variant of rt_gr_euler_coord_ks_bhl_3x with the other Riemann solver; finite-volume twin of
-// vlasov/creg/rt_dg_gr_euler_coord_ks_bhl_excision_tetrad_3x.c. Figures of merit (29 steps): the
-// 4520 excised cells are zero at the end; over the run the sum of the cell averages of sqrt(gamma)
-// D over the live cells changes by the factor 1.919.
+// Bondi-Hoyle-Lyttleton accretion in three dimensions: the wind of a cold gas (Synge gas with three
+// velocity dimensions; rest-mass density 1, velocity 0.3 along x as the Eulerian observers see it,
+// pressure 1/60) past a Kerr black hole of mass M = 1 and spin a = 0.9, for the general
+// relativistic Euler equations, with the finite-volume solver (3x, 64^3 cells) and the HLLC flux in
+// the locally flat frame of each face. The wind fills the box at the start; the problem has no
+// closed solution (that of Petrich, Shapiro and Teukolsky (1988) is for the stiff gas). The hole is
+// at the centre of the box [-5, 5]^3 in Cartesian Kerr-Schild coordinates; the cells whose centre
+// lies inside of its outer horizon are excised (spacetime.use_excision): they stay empty, and their
+// surface, the faces between a live cell and an excised one, is a copy boundary (excision_bc of the
+// equation object), so that the gas leaves through it. The wind is held at the lower x edge
+// (fixed function), and the other edges copy; to t = 10. The state is sqrt(gamma)
+// [D, S_x, S_y, S_z, tau], momentum index down. Variant of rt_gr_euler_coord_ks_bhl_3x with the
+// other Riemann solver; finite-volume twin of
+// vlasov/creg/rt_dg_gr_euler_coord_ks_bhl_excision_tetrad_3x.c. Figures of merit
+// (64 x 64 x 64 cells, 29 steps): the 4520 excised cells are zero at the end; over the run the sum
+// of the cell averages of sqrt(gamma) D over the live cells changes by the factor 1.919.
 
 #include <math.h>
 #include <stdio.h>
@@ -41,7 +42,7 @@
 
 struct test_ctx {
   // Physical constants (using normalized code units, c = 1).
-  double gas_gamma; // Adiabatic index.
+  int vdim; // Velocity dimensions of the gas (Synge equation of state).
   double mass_bh; // Black-hole mass.
   double spin_bh; // Black-hole spin parameter a = J / M.
   double rho_wind; // Rest-mass density of the wind.
@@ -66,7 +67,7 @@ struct test_ctx
 create_ctx(void)
 {
   // Physical constants (using normalized code units, c = 1).
-  double gas_gamma = 5.0 / 3.0; // Adiabatic index.
+  int vdim = 3; // Velocity dimensions of the gas (Synge equation of state).
   double mass_bh = 1.0; // Black-hole mass.
   double spin_bh = 0.9; // Black-hole spin parameter a = J / M.
   double rho_wind = 1.0; // Rest-mass density of the wind.
@@ -87,7 +88,7 @@ create_ctx(void)
   int num_failures_max = 20; // Maximum allowable number of consecutive small time-steps.
 
   struct test_ctx ctx = {
-    .gas_gamma = gas_gamma,
+    .vdim = vdim,
     .mass_bh = mass_bh,
     .spin_bh = spin_bh,
     .rho_wind = rho_wind,
@@ -172,7 +173,8 @@ main(int argc, char **argv)
 
   // Fluid equations.
   struct gkyl_wv_eqn *eqn = gkyl_wv_gr_euler_inew(&(struct gkyl_wv_gr_euler_inp){
-    .gas_gamma = ctx.gas_gamma,
+    .eos = WV_SR_EULER_EOS_SYNGE,
+    .vdim = ctx.vdim,
     .rp_type = WV_GR_EULER_RP_HLLC,
     .excision_bc = GKYL_WV_EXCISION_COPY,
     .use_gpu = app_args.use_gpu,

@@ -1,22 +1,22 @@
 -- Static atmosphere outside the horizon for general relativistic ideal MHD of an ideal gas, p = K
 -- rho^gas_gamma along the flow, gas_gamma = 5/3, with the DG solver (1x, polynomial order 1,
--- positivity limiter, geometric source inside each stage), HLLD in the locally flat frame of each
--- face and GLM cleaning (c_h set each step, no damping), on the slab through the x axis of a
--- Schwarzschild hole of mass M = 1 in Cartesian Kerr-Schild coordinates (the metric of the axis,
--- independent of y and z: with H = M/x, alpha = (1 + 2H)^(-1/2), beta^x = 2H/(1 + 2H), gamma_xx = 1
--- + 2H, sqrt(-g) = 1). The gas is at rest with respect to the static observers (u^i = 0, v^x =
--- beta^x/alpha) with h sqrt(1 - 2M/x) uniform and p = K rho^gas_gamma; rho = 1, p = 0.1 at x = 10,
--- without field: the hydrodynamic limit of GR MHD. It is the hydrostatic state of
--- gkyl_gr_stationary (GKYL_GR_STATIONARY_HYDROSTATIC). Domain [3, 10], 64 cells, both edges held
--- (fixed function), to t = 20. The state is sqrt(gamma) [D, S_x, S_y, S_z, tau, B^x, B^y, B^z,
--- psi], momentum index down, field index up. Variant of rt_dg_gr_mhd_coord_ks_atmosphere_1x with
--- the other Riemann solver; DG twin of moments/creg/rt_gr_mhd_coord_ks_atmosphere_tetrad.c and GR
--- MHD twin of rt_dg_gr_euler_coord_ks_atmosphere_tetrad_1x. Figures of merit (64 cells, 571 steps,
--- to t = 20): the cell averages of D differ from those of the initial (exact) state by 7.53e-3 in
--- L1, relative to the L1 norm of the exact D; by the same measure S_x 1.41e-2 and tau 1.45e-2, the
--- same as rt_dg_gr_euler_coord_ks_atmosphere_tetrad_1x by this measure (without field, the HLLD
--- solution has the three waves of HLLC); the field and psi stay 0. The finite-volume twin on the
--- same 64 cells gives 8.0e-3 for D.
+-- positivity limiter, geometric source inside each stage), HLL in the locally flat frame of each
+-- face and GLM cleaning (c_h set each step, no damping), on the slab through the x axis of
+-- a Schwarzschild hole of mass M = 1 in Cartesian Kerr-Schild coordinates (the metric of the axis,
+-- independent of y and z: with H = M/x, alpha = (1 + 2H)^(-1/2), beta^x = 2H/(1 + 2H),
+-- gamma_xx = 1 + 2H, sqrt(-g) = 1). The gas is at rest with respect to the static observers
+-- (u^i = 0, v^x = beta^x/alpha) with h sqrt(1 - 2M/x) uniform and p = K rho^gas_gamma; rho = 1,
+-- p = 0.1 at x = 10, without field: the hydrodynamic limit of GR MHD. It is the hydrostatic state
+-- of gkyl_gr_stationary (GKYL_GR_STATIONARY_HYDROSTATIC). Domain [3, 10], 64 cells, both edges held
+-- (fixed function), to t = 20. The state is sqrt(gamma)
+-- [D, S_x, S_y, S_z, tau, B^x, B^y, B^z, psi], momentum index down, field index up. Variant of
+-- rt_dg_gr_mhd_coord_ks_atmosphere_1x with the other Riemann solver; DG twin of
+-- moments/creg/rt_gr_mhd_coord_ks_atmosphere_tetrad.c and GR MHD twin of
+-- rt_dg_gr_euler_coord_ks_atmosphere_tetrad_1x. Figures of merit (64 cells, 571 steps, to t = 20):
+-- the cell averages of D differ from those of the initial (exact) state by 7.44e-3 in L1, relative
+-- to the L1 norm of the exact D; by the same measure S_x 1.42e-2 and tau 8.36e-3
+-- (rt_dg_gr_euler_coord_ks_atmosphere_tetrad_1x, with HLLC: 7.53e-3, 1.42e-2 and 8.32e-3); the
+-- field and psi stay 0. The finite-volume twin on the same 64 cells gives 8.1e-3 for D.
 
 local Vlasov = G0.Vlasov
 local GRMHD = G0.Vlasov.Eq.GRMHD
@@ -48,7 +48,7 @@ num_failures_max = 20 -- Maximum allowable number of consecutive small time-step
 gr_mhd = GRMHD.new {
   eos = G0.SrEulerEOS.Ideal,
   gasGamma = gas_gamma,
-  rpType = "hlld",
+  rpType = "hll",
   divergenceConstraint = G0.DivB.GLM,
   glmAlpha = 0.0
 }

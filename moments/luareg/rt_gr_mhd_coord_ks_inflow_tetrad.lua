@@ -1,8 +1,8 @@
 -- Stationary magnetized supersonic inflow through the horizon for general relativistic ideal MHD of
 -- an ideal gas, p = K rho^gas_gamma along the flow, gas_gamma = 5/3, with the finite-volume solver
--- (1x, geometric source in two half steps around the hyperbolic update), HLLD in the locally flat
--- frame of each face and GLM cleaning (c_h set each step, no damping), on the slab through the x
--- axis of a Schwarzschild hole of mass M = 1 in Cartesian Kerr-Schild coordinates (the metric of
+-- (1x, geometric source in two half steps around the hyperbolic update), HLL in the locally flat
+-- frame of each face and GLM cleaning (c_h set each step, no damping), on the slab through the
+-- x axis of a Schwarzschild hole of mass M = 1 in Cartesian Kerr-Schild coordinates (the metric of
 -- the axis, independent of y and z: with H = M/x, alpha = (1 + 2H)^(-1/2), beta^x = 2H/(1 + 2H),
 -- gamma_xx = 1 + 2H, sqrt(-g) = 1). Stationary flow conserves rho u^x = -Mdot and h u_t = -B, with
 -- u_t^2 = 1 - 2M/x + (u^x)^2. Upstream state at x = 10: rho = 1, p = 0.05, u^x = -0.4. It is the
@@ -18,10 +18,10 @@
 -- sqrt(gamma) [D, S_x, S_y, S_z, tau, B^x, B^y, B^z, psi], momentum index down, field index up.
 -- Variant of rt_gr_mhd_coord_ks_inflow with the other Riemann solver; GR MHD twin of
 -- rt_gr_euler_coord_ks_inflow_tetrad. Figures of merit (64 cells, 141 steps, to t = 20): the cell
--- averages of D differ from the exact ones by 1.58e-3 in L1, relative to the L1 norm of the exact
--- D; by the same measure S_x 1.23e-3 and tau 4.3e-4 (rt_gr_euler_coord_ks_inflow_tetrad: 1.68e-3,
+-- averages of D differ from the exact ones by 1.61e-3 in L1, relative to the L1 norm of the exact
+-- D; by the same measure S_x 1.24e-3 and tau 4.2e-4 (rt_gr_euler_coord_ks_inflow_tetrad: 1.68e-3,
 -- 1.22e-3 and 2.10e-4 in 134 steps); sqrt(gamma) B^x differs from the exact one by 6.2e-3 relative
--- to its own L1 norm, |sqrt(gamma) psi| stays below 5.4e-3, and S_y, S_z, B^y and B^z stay 0. Lua
+-- to its own L1 norm, |sqrt(gamma) psi| stays below 5.5e-3, and S_y, S_z, B^y and B^z stay 0. Lua
 -- twin of creg/rt_gr_mhd_coord_ks_inflow_tetrad.c.
 
 local Moments = G0.Moments
@@ -53,7 +53,7 @@ num_failures_max = 20 -- Maximum allowable number of consecutive small time-step
 gr_mhd = GRMHD.new {
   eos = G0.SrEulerEOS.Ideal,
   gasGamma = gas_gamma,
-  rpType = "hlld",
+  rpType = "hll",
   divergenceConstraint = G0.DivB.GLM,
   glmAlpha = 0.0
 }

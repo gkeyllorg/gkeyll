@@ -11,9 +11,9 @@
 //
 // Figures of merit (serendipity p1, 512 cells, 671 steps): the cell averages of D lie in [0.1222,
 // 1.0356] and the smallest of S_y is -2.6346; their L1 differences from those of
-// rt_dg_gr_mhd_brio_wu_tetrad_1x, over the L1 norms of the latter, are 2.4e-3 (D), 6.2e-3 (S_x),
-// 5.4e-3 (S_y), 2.2e-3 (tau) and 2.2e-3 (B_y); B_x stays 0.5 and psi 0 to round-off. Lua twin:
-// vlasov/luareg/rt_dg_gr_mhd_brio_wu_1x_ser_p1.lua.
+// rt_dg_gr_mhd_brio_wu_tetrad_1x (HLL), over the L1 norms of the latter, are 4.5e-4 (D), 9.2e-4
+// (S_x), 1.1e-3 (S_y), 3.9e-4 (tau) and 2.8e-4 (B_y); B_x stays 0.5 and psi 0 to round-off. Lua
+// twin: vlasov/luareg/rt_dg_gr_mhd_brio_wu_1x_ser_p1.lua.
 
 #include <math.h>
 #include <stdio.h>

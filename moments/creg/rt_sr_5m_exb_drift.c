@@ -2,15 +2,16 @@
 // longer than the cyclotron period, the finite-volume counterpart of
 // vlasov/creg/rt_dg_sr_5m_exb_drift_1x.c (uniform; c = 1). The fields are external and static: B
 // = 800 along z and E = 400 along y, so that the drift velocity is v_E = E / B = 0.5 along x.
-// Electrons and positrons have the RC equation of state, rest-frame density 1 and temperature
-// Theta = 1 (specific enthalpy h = 4.4); the electrons start at the drift (Lorentz factor W =
-// 1.155) and the positrons at rest. The step is the symmetric sequence of the finite-volume
-// solver, half of the implicit fluid-Maxwell source step on either side of the transport.
+// Electrons and positrons are a Synge gas with three velocity dimensions, rest-frame density 1 and
+// temperature Theta = 1 (specific enthalpy h = 4.3704); the electrons start at the drift
+// (Lorentz factor W = 1.155) and the positrons at rest. The step is the symmetric sequence of the
+// finite-volume solver, half of the implicit fluid-Maxwell source step on either side of the
+// transport.
 //
-// Figures of merit (2 cells, to t = 20, 18 steps, Omega_c dt / (h W) near 175 for the electrons):
-// the electrons stay at the drift, S and tau changing by less than 2e-15 of their values. The
-// positrons gyrate about it and keep tau - v_E S_x, which the force q (E + v x B) does not
-// change, to 1.2e-12. D does not change. Lua twin: moments/luareg/rt_sr_5m_exb_drift.lua.
+// Figures of merit (2 cells, to t = 20, 18 steps): with Omega_c dt / (h W) from 167 to 192, the
+// electrons stay at the drift, S and tau changing by less than 2e-15 of their values. The positrons
+// gyrate about it and keep tau - v_E S_x, which the force q (E + v x B) does not change, to
+// 1.2e-12. D does not change. Lua twin: moments/luareg/rt_sr_5m_exb_drift.lua.
 
 #include <math.h>
 #include <stdio.h>
@@ -220,10 +221,9 @@ main(int argc, char **argv)
   // Construct communicator for use in app.
   struct gkyl_comm *comm = gkyl_moment_comms_new(app_args.use_mpi, app_args.use_gpu, false, stderr);
 
-  // Electrons (RC equation of state, HLLC fluxes), at the E x B drift.
+  // Electrons (Synge gas, HLLC fluxes), at the E x B drift.
   struct gkyl_wv_sr_euler_inp elc_euler_inp = {
-    .eos = WV_SR_EULER_EOS_RC,
-    .gas_gamma = 5.0 / 3.0,
+    .eos = WV_SR_EULER_EOS_SYNGE,
     .vdim = 3,
     .rp_type = WV_SR_EULER_RP_HLLC,
     .use_gpu = app_args.use_gpu,
@@ -239,10 +239,9 @@ main(int argc, char **argv)
     .ctx = &ctx,
   };
 
-  // Positrons (RC equation of state, HLLC fluxes), at rest.
+  // Positrons (Synge gas, HLLC fluxes), at rest.
   struct gkyl_wv_sr_euler_inp pos_euler_inp = {
-    .eos = WV_SR_EULER_EOS_RC,
-    .gas_gamma = 5.0 / 3.0,
+    .eos = WV_SR_EULER_EOS_SYNGE,
     .vdim = 3,
     .rp_type = WV_SR_EULER_RP_HLLC,
     .use_gpu = app_args.use_gpu,

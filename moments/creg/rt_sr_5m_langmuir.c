@@ -1,17 +1,17 @@
 // Langmuir oscillation of a relativistically hot electron-positron plasma with two special
 // relativistic Euler fluids and Maxwell's equations, the finite-volume counterpart of
-// vlasov/creg/rt_dg_sr_5m_langmuir_1x.c (c = 1). Both species have the RC equation of state,
-// rest-frame density 1 and temperature Theta = 1 (units of the rest-mass energy), and are at rest
-// but for the velocities -/+ 10^-4 cos(k x) of the electrons and the positrons, k = 2 pi / 20;
-// there is no field at t = 0. The current of the counter-streaming species drives a standing wave
-// of frequency omega^2 = 2 omega_p^2 / h + c_s^2 k^2, with omega_p = 1 for one species, the
-// specific enthalpy h = 4.4 of the gas in the inertia, and its sound speed c_s = 0.5564: omega =
-// 0.6965. The step is the symmetric sequence of the finite-volume solver, half of the implicit
-// fluid-Maxwell source step on either side of the transport.
+// vlasov/creg/rt_dg_sr_5m_langmuir_1x.c (c = 1). Both species are a Synge gas with three velocity
+// dimensions, rest-frame density 1 and temperature Theta = 1 (units of the rest-mass energy), and
+// are at rest but for the velocities -/+ 10^-4 cos(k x) of the electrons and the positrons, k = 2
+// pi / 20; there is no field at t = 0. The current of the counter-streaming species drives
+// a standing wave of frequency omega^2 = 2 omega_p^2 / h + c_s^2 k^2, with omega_p = 1 for one
+// species, the specific enthalpy h = K_3(1)/K_2(1) = 4.3704 of the gas in the inertia, and its
+// sound speed c_s = 0.5585: omega = 0.6989. The step is the symmetric sequence of the finite-volume
+// solver, half of the implicit fluid-Maxwell source step on either side of the transport.
 //
 // Figures of merit at t = 50 (32 cells, 80 steps, omega dt = 0.44): the frequency from the times
-// of the maxima of the E_x field energy is 0.69350; that of a time-centred source step of dt/2 is
-// (4 / dt) atan(omega dt / 4) = 0.6937. The sum of the field energy and of the fluid energies tau
+// of the maxima of the E_x field energy is 0.69611; that of a time-centred source step of dt/2 is
+// (4 / dt) atan(omega dt / 4) = 0.6961. The sum of the field energy and of the fluid energies tau
 // is kept to round-off (below 1e-15 of its value). Lua twin: moments/luareg/rt_sr_5m_langmuir.lua.
 
 #include <math.h>
@@ -187,10 +187,9 @@ main(int argc, char **argv)
   // Construct communicator for use in app.
   struct gkyl_comm *comm = gkyl_moment_comms_new(app_args.use_mpi, app_args.use_gpu, false, stderr);
 
-  // Electron/positron equations (RC equation of state, HLLC fluxes).
+  // Electron/positron equations (Synge gas, HLLC fluxes).
   struct gkyl_wv_sr_euler_inp sr_euler_inp = {
-    .eos = WV_SR_EULER_EOS_RC,
-    .gas_gamma = 5.0 / 3.0,
+    .eos = WV_SR_EULER_EOS_SYNGE,
     .vdim = 3,
     .rp_type = WV_SR_EULER_RP_HLLC,
     .use_gpu = app_args.use_gpu,

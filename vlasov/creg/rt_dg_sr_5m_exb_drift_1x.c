@@ -1,14 +1,15 @@
 // E x B drift of two DG special relativistic Euler fluids in external fields at time steps much
 // longer than the cyclotron period (1x, uniform; c = 1). The fields are external and static: B =
 // 800 along z and E = 400 along y, so that the drift velocity is v_E = E / B = 0.5 along x.
-// Electrons and positrons have the RC equation of state, rest-frame density 1 and temperature Theta
-// = 1 (units of the rest-mass energy, specific enthalpy h = 4.4); the electrons start at the drift
-// (Lorentz factor W = 1.155) and the positrons at rest. The fluid-field coupling is the implicit
-// source step of the staggered operator split, a time-centred node solve.
+// Electrons and positrons are a Synge gas with three velocity dimensions, rest-frame density 1 and
+// temperature Theta = 1 (units of the rest-mass energy, specific enthalpy h = 4.3704); the
+// electrons start at the drift (Lorentz factor W = 1.155) and the positrons at rest. The
+// fluid-field coupling is the implicit source step of the staggered operator split, a time-centred
+// node solve.
 //
 // Figures of merit (2 cells, to t = 20, 54 steps): the electrons stay at the drift at Omega_c dt /
-// (h W) = 55 to 64, S and tau changing by less than 2e-14 of their values. The positrons gyrate
-// about the drift (S_x between 0 and 10.9, tau between 4.8 and 10.2) and keep tau - v_E S_x, which
+// (h W) = 56 to 64, S and tau changing by less than 2e-14 of their values. The positrons gyrate
+// about the drift (S_x between 0 and 10.8, tau between 4.7 and 10.1) and keep tau - v_E S_x, which
 // the force q (E + v x B) does not change, to round-off (below 5e-12 of tau). D does not change
 // (below 5e-16).
 
@@ -229,10 +230,9 @@ main(int argc, char **argv)
   // Construct communicator for use in app.
   struct gkyl_comm *comm = gkyl_vlasov_comms_new(app_args.use_mpi, app_args.use_gpu, false, stderr);
 
-  // Electrons (RC equation of state, HLLC fluxes), at the E x B drift.
+  // Electrons (Synge gas, HLLC fluxes), at the E x B drift.
   struct gkyl_wv_sr_euler_inp elc_euler_inp = {
-    .eos = WV_SR_EULER_EOS_RC,
-    .gas_gamma = 5.0 / 3.0,
+    .eos = WV_SR_EULER_EOS_SYNGE,
     .vdim = 3,
     .rp_type = WV_SR_EULER_RP_HLLC,
     .use_gpu = app_args.use_gpu,
@@ -241,10 +241,9 @@ main(int argc, char **argv)
   ctx.elc_euler = elc_euler;
   struct gkyl_vlasov_fluid_species elc = {.equation = elc_euler, .init = evalElcInit, .ctx = &ctx};
 
-  // Positrons (RC equation of state, HLLC fluxes), at rest.
+  // Positrons (Synge gas, HLLC fluxes), at rest.
   struct gkyl_wv_sr_euler_inp pos_euler_inp = {
-    .eos = WV_SR_EULER_EOS_RC,
-    .gas_gamma = 5.0 / 3.0,
+    .eos = WV_SR_EULER_EOS_SYNGE,
     .vdim = 3,
     .rp_type = WV_SR_EULER_RP_HLLC,
     .use_gpu = app_args.use_gpu,

@@ -1,20 +1,20 @@
 -- Langmuir oscillation of a relativistically hot electron-positron plasma with two DG special
--- relativistic Euler fluids and the Maxwell field of the Vlasov app (1x). Both species have the RC
--- equation of state, rest-frame density 1 and temperature Theta = 1 (units of the rest-mass
--- energy), and are at rest but for the velocities -/+ 10^-4 c cos(k x) of the electrons and the
--- positrons, k = 2 pi / 20; there is no field at t = 0. The current of the counter-streaming
--- species drives a standing Langmuir wave of frequency omega^2 = 2 omega_p^2 / h + c_s^2 k^2, with
--- omega_p^2 = n q^2 / (epsilon_0 m) = 1 of one species, the specific enthalpy h = 4.4 of the gas in
--- the inertia, and its sound speed c_s = 0.5564: omega = 0.6965 (a cold plasma has omega = 1.414).
--- The fluid-field coupling is the staggered operator split with the implicit fluid-Maxwell source
--- step; its node solve keeps the entropy of each relativistic species and exchanges energy with the
--- field exactly.
+-- relativistic Euler fluids and the Maxwell field of the Vlasov app (1x). Both species are a Synge
+-- gas with three velocity dimensions, rest-frame density 1 and temperature Theta = 1
+-- (units of the rest-mass energy), and are at rest but for the velocities -/+ 10^-4 c cos(k x) of
+-- the electrons and the positrons, k = 2 pi / 20; there is no field at t = 0. The current of the
+-- counter-streaming species drives a standing Langmuir wave of frequency omega^2 = 2
+-- omega_p^2 / h + c_s^2 k^2, with omega_p^2 = n q^2 / (epsilon_0 m) = 1 of one species, the
+-- specific enthalpy h = K_3(1)/K_2(1) = 4.3704 of the gas in the inertia, and its sound speed
+-- c_s = 0.5585: omega = 0.6989 (a cold plasma has omega = 1.414). The fluid-field coupling is the
+-- staggered operator split with the implicit fluid-Maxwell source step; its node solve keeps the
+-- entropy of each relativistic species and exchanges energy with the field exactly.
 --
--- Figures of merit at t = 50 (32 cells, serendipity p1, 240 steps, omega dt = 0.145): the frequency
--- from the upward crossings of the mid level of the E_x field energy is 0.6954, against 0.6953 =
--- (2/dt) atan(omega dt/2) of the time-centred source step. The sum of the field energy and of the
--- fluid energies tau changes by less than 2e-13 of its value (round-off; the largest field energy
--- of the wave is 4.1e-7), and the totals of D by less than 5e-14.
+-- Figures of merit at t = 50 (32 cells, serendipity p1, 240 steps, omega dt = 0.146): the frequency
+-- from the upward crossings of the mid level of the E_x field energy is 0.6977, against
+-- 0.6976 = (2/dt) atan(omega dt/2) of the time-centred source step. The sum of the field energy and
+-- of the fluid energies tau changes by less than 2e-13 of its value (round-off; the largest field
+-- energy of the wave is 4.1e-7), and the totals of D by less than 5e-14.
 
 local Vlasov = G0.Vlasov
 local SrEuler = G0.Vlasov.Eq.SrEuler
@@ -49,8 +49,8 @@ integrated_L2_f_calcs = GKYL_MAX_INT -- Number of times to calculate L2 norm of 
 dt_failure_tol = 1.0e-4 -- Minimum allowable fraction of initial time-step.
 num_failures_max = 20 -- Maximum allowable number of consecutive small time-steps.
 
--- Electron/positron equations (RC equation of state, HLLC fluxes).
-sr_euler = SrEuler.new { eos = G0.SrEulerEOS.RC, gasGamma = 5.0 / 3.0, vdim = 3, rpType = G0.SrEulerRP.HLLC }
+-- Electron/positron equations (Synge gas, HLLC fluxes).
+sr_euler = SrEuler.new { eos = G0.SrEulerEOS.Synge, vdim = 3, rpType = G0.SrEulerRP.HLLC }
 
 -- Conserved state [D, S_x, S_y, S_z, tau] of a species: uniform rest-frame density and temperature,
 -- and the velocity sign eps_amp cos(2 pi x / Lx) c along x.

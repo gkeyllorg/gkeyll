@@ -3,23 +3,23 @@
 -- vlasov/creg/rt_dg_sr_5m_ff_gem_2x.c (c = 1), with as many unknowns: 128 x 64 cells against 64 x
 -- 32 of polynomial order 1. The sheet B = B0 (-tanh(y/w0), 0, sqrt(guide^2 + sech^2(y/w0))) has
 -- the uniform strength B0 sqrt(1 + guide^2), so the plasma is uniform: rest-frame density n0 and
--- temperature 0.01 for both species (RC equation of state), magnetization sigma = B0^2 / (mu0 n0
--- m) = 1, w0 = 2.5 skin depths of one species, guide = 0.01. Each species carries half of the
--- current curl B / mu0 with its four-velocity, and a flux perturbation of 0.1 B0 w0 of the form
--- of the GEM challenge starts the reconnection. Periodic in x (8 pi w0), with reflecting walls
--- for the fluids and perfectly conducting walls for the field in y (4 pi w0). The step is the
--- symmetric sequence of the finite-volume solver with one implicit fluid-Maxwell source step in
--- the middle of the transport (sourceSplit = G0.SourceSplit.Middle): the step is near the inverse
--- of the plasma frequency (omega_p dt = 0.98).
+-- temperature 0.01 for both species (Synge gas with three velocity dimensions), magnetization
+-- sigma = B0^2 / (mu0 n0 m) = 1, w0 = 2.5 skin depths of one species, guide = 0.01. Each species
+-- carries half of the current curl B / mu0 with its four-velocity, and a flux perturbation of 0.1
+-- B0 w0 of the form of the GEM challenge starts the reconnection. Periodic in x (8 pi w0), with
+-- reflecting walls for the fluids and perfectly conducting walls for the field in y (4 pi w0). The
+-- step is the symmetric sequence of the finite-volume solver with one implicit fluid-Maxwell source
+-- step in the middle of the transport (sourceSplit = G0.SourceSplit.Middle): the step is near the
+-- inverse of the plasma frequency (omega_p dt = 0.98).
 --
--- Figures of merit at t = 87 w0 (222 steps): the reconnected flux int |B_y(x, y = 0)| dx / 2
--- grows from 0.200 to 1.265 B0 w0. It converges with the resolution: 0.834 with 64 x 32 cells,
--- and 1.365 for the discontinuous Galerkin counterpart. (With the sources on the outside of the
--- step it is 1.047 with these cells, 0.740 with 64 x 32 and 1.228 with 256 x 128.) The field
--- energy falls from 986.9 to 965.3 and the fluid energy (the sum of tau of the two species) rises
--- from 73.37 to 93.90; their sum falls by 9.4e-4 of its value, by the dissipation of the
--- transport of the field. The final E has the symmetry of the problem under the half-turn about
--- the z axis to 1e-9 of its norm. The C input gives the same figures.
+-- Figures of merit at t = 87 w0 (128 x 64 cells, 222 steps): the reconnected flux int
+-- |B_y(x, y = 0)| dx / 2 grows from 0.200 to 1.263 B0 w0. It converges with the resolution: 0.834
+-- with 64 x 32 cells, and 1.349 for the discontinuous Galerkin counterpart. (With the sources on
+-- the outside of the step it is 1.047 with these cells, 0.739 with 64 x 32 and 1.216 with 256
+-- x 128.) The field energy falls from 986.9 to 965.5 and the fluid energy (the sum of tau of the
+-- two species) rises from 73.23 to 93.55; their sum falls by 9.4e-4 of its value, by the
+-- dissipation of the transport of the field. The final E has the symmetry of the problem under the
+-- half-turn about the z axis to 3e-9 of its norm. The C input gives the same figures.
 
 local Moments = G0.Moments
 local SrEuler = G0.Moments.Eq.SrEuler
@@ -58,8 +58,8 @@ integrated_mom_calcs = 100 -- Number of times to calculate integrated moments.
 dt_failure_tol = 1.0e-4 -- Minimum allowable fraction of initial time-step.
 num_failures_max = 20 -- Maximum allowable number of consecutive small time-steps.
 
--- Electron/positron equations (RC equation of state, HLLC fluxes).
-sr_euler = SrEuler.new { eos = G0.SrEulerEOS.RC, gasGamma = 5.0 / 3.0, vdim = 3, rpType = G0.SrEulerRP.HLLC }
+-- Electron/positron equations (Synge gas, HLLC fluxes).
+sr_euler = SrEuler.new { eos = G0.SrEulerEOS.Synge, vdim = 3, rpType = G0.SrEulerRP.HLLC }
 
 -- Conserved state [D, S_x, S_y, S_z, tau] of a species of the force-free sheet: uniform rest-frame
 -- density and temperature, and the spatial four-velocity that carries half of the current

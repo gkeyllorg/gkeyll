@@ -3,10 +3,11 @@
 -- vlasov/creg/rt_dg_sr_5m_em_wave_1x.c (c = 1). The transverse wave E_y = E_0 cos(k x - omega t),
 -- B_z = (k / omega) E_y, with the quiver velocities v_y = -(q / (m h)) (E_0 / omega) sin(k x -
 -- omega t) of the species, is an exact solution of the linearized equations with omega^2 = 2
--- omega_p^2 / h + k^2: omega_p = 1 for one species, and the specific enthalpy h = 4.4 of the gas
--- (RC equation of state, Theta = 1) in the inertia. With k = 1, omega = 1.206045 (a cold plasma
--- has 1.732); E_0 = 1e-3. The step is the symmetric sequence of the finite-volume solver, half of
--- the implicit fluid-Maxwell source step on either side of the transport.
+-- omega_p^2 / h + k^2: omega_p = 1 for one species, and the specific enthalpy
+-- h = K_3(1)/K_2(1) = 4.3704 of the gas (Synge gas with three velocity dimensions, Theta = 1) in
+-- the inertia. With k = 1, omega = 1.207319 (a cold plasma has 1.732); E_0 = 1e-3. The step is the
+-- symmetric sequence of the finite-volume solver, half of the implicit fluid-Maxwell source step on
+-- either side of the transport.
 --
 -- Figures of merit at t = 20, 3.84 wave periods (32 cells, 102 steps): the projection of E_y on
 -- cos(k x) and sin(k x) has the amplitude E_0 (1 - 1.6e-3) and the phase error 1.5e-2 rad. The
@@ -18,6 +19,12 @@ local SrEuler = G0.Moments.Eq.SrEuler
 
 -- Mathematical constants (dimensionless).
 pi = math.pi
+
+-- Modified Bessel functions of the second kind (scaled by exp(x)) from the Gkeyll math library.
+ffi = require "ffi"
+ffi.cdef [[
+  double gkyl_math_bessel_k_scaled(double order, double x);
+]]
 
 -- Physical constants (using normalized code units, c = 1).
 epsilon0 = 1.0 -- Permittivity of free space.
@@ -31,7 +38,7 @@ E0 = 1.0e-3 -- Amplitude of the electric field of the wave.
 k = 1.0 -- Wavenumber.
 
 -- Derived physical quantities (using normalized code units, c = 1).
-h_enth = 1.0 + T0 * (12.0 * T0 + 5.0) / (3.0 * T0 + 2.0) -- Specific enthalpy (RC equation of state, T0 in units of the rest-mass energy).
+h_enth = ffi.C.gkyl_math_bessel_k_scaled(3.0, mass / T0) / ffi.C.gkyl_math_bessel_k_scaled(2.0, mass / T0) -- Specific enthalpy K_3(m/T0)/K_2(m/T0) (Synge gas).
 omega = math.sqrt(2.0 * n0 * charge_elc * charge_elc / (epsilon0 * mass * h_enth) + k * k / (epsilon0 * mu0)) -- Wave frequency.
 
 -- Simulation parameters.
@@ -46,10 +53,10 @@ integrated_mom_calcs = 100 -- Number of times to calculate integrated moments.
 dt_failure_tol = 1.0e-4 -- Minimum allowable fraction of initial time-step.
 num_failures_max = 20 -- Maximum allowable number of consecutive small time-steps.
 
--- Electrons (RC equation of state, HLLC fluxes).
-elc_euler = SrEuler.new { eos = G0.SrEulerEOS.RC, gasGamma = 5.0 / 3.0, vdim = 3, rpType = G0.SrEulerRP.HLLC }
--- Positrons (RC equation of state, HLLC fluxes).
-pos_euler = SrEuler.new { eos = G0.SrEulerEOS.RC, gasGamma = 5.0 / 3.0, vdim = 3, rpType = G0.SrEulerRP.HLLC }
+-- Electrons (Synge gas, HLLC fluxes).
+elc_euler = SrEuler.new { eos = G0.SrEulerEOS.Synge, vdim = 3, rpType = G0.SrEulerRP.HLLC }
+-- Positrons (Synge gas, HLLC fluxes).
+pos_euler = SrEuler.new { eos = G0.SrEulerEOS.Synge, vdim = 3, rpType = G0.SrEulerRP.HLLC }
 
 momentApp = Moments.App.new {
 

@@ -12,16 +12,16 @@
 -- rt_dg_sr_5m_wavy_plasma_osc_cross_2x.c for the implicit source step).
 --
 -- Figures of merit at t = 50 (serendipity p1, 4 x 4 cells, 1102 steps): the maxima of the E_x field
--- energy decay at the rate 0.0570973 with the frequency 0.673231, against 0.0570973 and 0.673231
+-- energy decay at the rate 0.0574831 with the frequency 0.675497, against 0.0574831 and 0.675497
 -- from the eigenvalues of the step of the uniform state (SSP-RK3 of dE_x/dt = (S_e - S_p) / h and
--- dS/dt = q n E_x for the momenta S_e and S_p, h = 4.4, with the friction steps of the difference
--- of the momenta at the rate nu = 0.05716). The sum of the field energy and of the fluid energies
--- tau decreases by 5.4e-12 (1.8e-13 of its value), and a replay of the uniform state that carries
--- the fluid energies gives -3.6e-12: the difference, below 2e-12, is the size of the round-off
--- change of the sum in rt_dg_sr_5m_wavy_plasma_osc_cross_2x.c (the largest field energy is 2.4e-7).
--- The densities change by less than 2e-14. The state stays uniform: the field energies of E_y and
--- B_z stay below 2e-30, and at t = 50 the cell averages of the densities differ by less than 3e-14
--- of their values.
+-- dS/dt = q n E_x for the momenta S_e and S_p, h = 4.3704, with the friction steps of the
+-- difference of the momenta at the rate nu = 0.05755). The sum of the field energy and of the fluid
+-- energies tau decreases by 5.4e-12 (1.8e-13 of its value), and a replay of the uniform state that
+-- carries the fluid energies gives -3.6e-12: the difference, below 2e-12, is the size of the
+-- round-off change of the sum in rt_dg_sr_5m_wavy_plasma_osc_cross_2x.c (the largest field energy
+-- is 2.4e-7). The densities change by less than 2e-14. The state stays uniform: the field energies
+-- of E_y and B_z stay below 5e-30, and at t = 50 the cell averages of the densities differ by less
+-- than 3e-14 of their values.
 
 local Vlasov = G0.Vlasov
 local SrEuler = G0.Vlasov.Eq.SrEuler
@@ -59,8 +59,8 @@ integrated_L2_f_calcs = GKYL_MAX_INT -- Number of times to calculate L2 norm of 
 dt_failure_tol = 1.0e-4 -- Minimum allowable fraction of initial time-step.
 num_failures_max = 20 -- Maximum allowable number of consecutive small time-steps.
 
--- Electron/positron equations (RC equation of state, HLLC fluxes).
-sr_euler = SrEuler.new { eos = G0.SrEulerEOS.RC, gasGamma = 5.0 / 3.0, vdim = 3, rpType = G0.SrEulerRP.HLLC }
+-- Electron/positron equations (Synge gas, HLLC fluxes).
+sr_euler = SrEuler.new { eos = G0.SrEulerEOS.Synge, vdim = 3, rpType = G0.SrEulerRP.HLLC }
 
 -- Conserved state [D, S_x, S_y, S_z, tau] of a species: uniform rest-frame density and temperature,
 -- and the uniform velocity sign eps_amp c along x.

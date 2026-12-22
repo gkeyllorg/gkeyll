@@ -1,27 +1,29 @@
 -- Michel's transonic accretion onto a Schwarzschild black hole of mass M = 1, in three dimensions,
 -- for general relativistic ideal MHD of an ideal gas, gas_gamma = 5/3, with a monopole field along
 -- the flow, with the DG solver (3x, serendipity p1, 24^3 cells, positivity limiter, geometric
--- source inside each stage), the HLLD flux in the locally flat frame of each face and GLM cleaning
+-- source inside each stage), the HLL flux in the locally flat frame of each face and GLM cleaning
 -- (c_h set each step, no damping). The gas is that of
 -- rt_dg_gr_euler_coord_ks_michel_excision_tetrad_3x: the sonic point is at r = 20 with rest-mass
--- density 1, outside of the box. The field is that of flow_field k = -0.5, sqrt(gamma) B^i = k
--- sqrt(-g) rho u^i, a monopole that exerts no force, so that the state is an exact stationary
--- solution with psi = 0: the Michel state of gkyl_gr_stationary (GKYL_GR_STATIONARY_MICHEL). The
--- hole is at the centre of the box [-5, 5]^3 in Cartesian Kerr-Schild coordinates, and the edges of
--- the box hold the exact state (fixed function); to t = 5. The cells whose centre lies inside of r
--- = 1.2 (excision_radius), well inside of the horizon r = 2, are excised (spacetime.use_excision):
--- they stay empty, and their surface is a copy boundary (bc_excision). The surface is a staircase,
--- and through a face a wave at the speed of light (the GLM potential, the fast waves) can come back
--- from the copy unless 2 M n_r^2 > r, n_r the cosine between the normal of the face and the radius,
--- which no face at the horizon satisfies. The gas alone, supersonic, leaves there. The copy
--- boundary of MHD therefore belongs inside of the horizon, where its error stays. The state is
--- sqrt(gamma) [D, S_x, S_y, S_z, tau, B^x, B^y, B^z, psi], momentum index down and field index up.
--- Variant of rt_dg_gr_mhd_coord_ks_michel_excision_3x with the other Riemann solver. Figures of
--- merit (116 steps): the 88 excised cells are zero at the end; at t = 5 the L1 difference between
--- the cell averages and those of the start, the exact state, over the L1 norm of the latter, is
--- 1.1e-3 (sqrt(gamma) D), 8.0e-3 (the three components of sqrt(gamma) S), 2.0e-3 (sqrt(gamma) tau)
--- and 7.8e-4 (the three components of sqrt(gamma) B) over the cells with r > 2.5, and 3.9e-3,
--- 1.4e-1, 1.6e-2 and 4.4e-3 over all of the live cells, those inside of the horizon included.
+-- density 1, outside of the box. The field is that of flow_field k = -0.5, sqrt(gamma)
+-- B^i = k sqrt(-g) rho u^i, a monopole that exerts no force, so that the state is an exact
+-- stationary solution with psi = 0: the Michel state of gkyl_gr_stationary
+-- (GKYL_GR_STATIONARY_MICHEL). The hole is at the centre of the box [-5, 5]^3 in Cartesian
+-- Kerr-Schild coordinates, and the edges of the box hold the exact state (fixed function); to
+-- t = 5. The cells whose centre lies inside of r = 1.2 (excision_radius), well inside of the
+-- horizon r = 2, are excised (spacetime.use_excision): they stay empty, and their surface is a copy
+-- boundary (bc_excision). The surface is a staircase, and through a face a wave at the speed of
+-- light (the GLM potential, the fast waves) can come back from the copy unless 2 M n_r^2 > r, n_r
+-- the cosine between the normal of the face and the radius, which no face at the horizon satisfies.
+-- The gas alone, supersonic, leaves there. The copy boundary of MHD therefore belongs inside of the
+-- horizon, where its error stays. The state is sqrt(gamma)
+-- [D, S_x, S_y, S_z, tau, B^x, B^y, B^z, psi], momentum index down and field index up. Variant of
+-- rt_dg_gr_mhd_coord_ks_michel_excision_3x with the other Riemann solver. Figures of merit
+-- (24 x 24 x 24 cells, 116 steps): the 88 excised cells are zero at the end; at t = 5 the L1
+-- difference between the cell averages and those of the start, the exact state, over the L1 norm of
+-- the latter, is 1.1e-3 (sqrt(gamma) D), 6.9e-3 (the three components of sqrt(gamma) S), 1.8e-3
+-- (sqrt(gamma) tau) and 7.3e-4 (the three components of sqrt(gamma) B) over the cells with r > 2.5,
+-- and 3.7e-3, 1.5e-1, 1.7e-2 and 4.3e-3 over all of the live cells, those inside of the horizon
+-- included.
 
 local Vlasov = G0.Vlasov
 local GRMHD = G0.Vlasov.Eq.GRMHD
@@ -56,7 +58,7 @@ num_failures_max = 20 -- Maximum allowable number of consecutive small time-step
 gr_mhd = GRMHD.new {
   eos = G0.SrEulerEOS.Ideal,
   gasGamma = gas_gamma,
-  rpType = "hlld",
+  rpType = "hll",
   divergenceConstraint = G0.DivB.GLM,
   glmAlpha = 0.0
 }

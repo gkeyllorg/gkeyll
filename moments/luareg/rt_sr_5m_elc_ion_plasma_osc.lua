@@ -1,23 +1,30 @@
 -- Plasma oscillation of relativistically hot electrons and Newtonian ions, a special relativistic
 -- Euler fluid and a 5-moment (Euler) fluid in one fluid-Maxwell source step, the finite-volume
 -- counterpart of vlasov/creg/rt_dg_sr_5m_elc_ion_plasma_osc_1x.c (uniform; c = 1). The electrons
--- (RC equation of state, Theta = 1) and the ions (m_i = 4 m_e, T = 0.01, adiabatic index 5/3)
--- have density 1 and the uniform velocities 1e-4 and -1.1e-4 along x (no net momentum); there is
--- no field at t = 0. Their current drives an oscillation of E_x at omega_0^2 = omega_pe^2 / h +
--- omega_pi^2, with omega_pe = 1, the specific enthalpy h = 4.4 of the electrons in their inertia
--- and omega_pi^2 = 1/4: omega_0 = 0.69085 (the electrons alone: 0.47673). The step is the
--- symmetric sequence of the finite-volume solver, half of the implicit fluid-Maxwell source step
--- on either side of the transport.
+-- (Synge gas with three velocity dimensions, Theta = 1) and the ions (m_i = 4 m_e, T = 0.01,
+-- adiabatic index 5/3) have density 1 and the uniform velocities 1e-4 and -1.09e-4 along
+-- x (no net momentum); there is no field at t = 0. Their current drives an oscillation of E_x at
+-- omega_0^2 = omega_pe^2 / h + omega_pi^2, with omega_pe = 1, the specific enthalpy
+-- h = K_3(1)/K_2(1) = 4.3704 of the electrons in their inertia and omega_pi^2 = 1/4:
+-- omega_0 = 0.69196 (the electrons alone: 0.47834). The step is the symmetric sequence of the
+-- finite-volume solver, half of the implicit fluid-Maxwell source step on either side of the
+-- transport.
 --
--- Figures of merit at t = 50 (4 cells, 84 steps, omega_0 dt = 0.41): the frequency from the times
--- of the maxima of the E_x field energy is 0.68895; that of a time-centred source step of dt/2 is
--- (4 / dt) atan(omega_0 dt / 4) = 0.6884. The sum of the field energy and of the fluid energies is
--- kept to round-off (4e-15 of its value). This Lua run matches the C twin
+-- Figures of merit at t = 50 (4 cells, 84 steps, omega_0 dt = 0.42): the frequency from the times
+-- of the maxima of the E_x field energy is 0.68948; that of a time-centred source step of dt/2 is
+-- (4 / dt) atan(omega_0 dt / 4) = 0.6895. The sum of the field energy and of the fluid energies is
+-- kept to round-off (below 3e-15 of its value). This Lua run matches the C twin
 -- (moments/creg/rt_sr_5m_elc_ion_plasma_osc.c) bit for bit.
 
 local Moments = G0.Moments
 local Euler = G0.Moments.Eq.Euler
 local SrEuler = G0.Moments.Eq.SrEuler
+
+-- Modified Bessel functions of the second kind (scaled by exp(x)) from the Gkeyll math library.
+ffi = require "ffi"
+ffi.cdef [[
+  double gkyl_math_bessel_k_scaled(double order, double x);
+]]
 
 -- Physical constants (using normalized code units, c = 1).
 gas_gamma = 5.0 / 3.0 -- Adiabatic index of the ions.
@@ -33,7 +40,7 @@ T_ion = 0.01 -- Ion temperature.
 eps_amp = 1.0e-4 -- Electron velocity (units of c).
 
 -- Derived physical quantities (using normalized code units, c = 1).
-h_enth = 1.0 + (T_elc / mass_elc) * (12.0 * (T_elc / mass_elc) + 5.0) / (3.0 * (T_elc / mass_elc) + 2.0) -- Specific enthalpy of the electrons (RC equation of state).
+h_enth = ffi.C.gkyl_math_bessel_k_scaled(3.0, mass_elc / T_elc) / ffi.C.gkyl_math_bessel_k_scaled(2.0, mass_elc / T_elc) -- Specific enthalpy of the electrons (Synge gas).
 
 -- Simulation parameters.
 Nx = 4 -- Cell count (x-direction).
@@ -47,8 +54,8 @@ integrated_mom_calcs = GKYL_MAX_INT -- Number of times to calculate integrated m
 dt_failure_tol = 1.0e-4 -- Minimum allowable fraction of initial time-step.
 num_failures_max = 20 -- Maximum allowable number of consecutive small time-steps.
 
--- Electrons: special relativistic Euler fluid (RC equation of state, HLLC fluxes).
-elc_euler = SrEuler.new { eos = G0.SrEulerEOS.RC, gasGamma = 5.0 / 3.0, vdim = 3, rpType = G0.SrEulerRP.HLLC }
+-- Electrons: special relativistic Euler fluid (Synge gas, HLLC fluxes).
+elc_euler = SrEuler.new { eos = G0.SrEulerEOS.Synge, vdim = 3, rpType = G0.SrEulerRP.HLLC }
 
 momentApp = Moments.App.new {
 

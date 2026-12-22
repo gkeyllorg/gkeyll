@@ -1,29 +1,30 @@
--- Bondi-Hoyle-Lyttleton accretion in three dimensions: the magnetized wind of a cold gas (ideal
--- gas, gas_gamma = 5/3; rest-mass density 1, velocity 0.3 along x as the Eulerian observers see it,
--- pressure 1/60, and a field along x, sqrt(gamma) B^x = 0.2, without divergence: 2 p / 0.2^2 =
--- 0.83) past a Kerr black hole of mass M = 1 and spin a = 0.9, for general relativistic ideal MHD,
--- with the finite-volume solver (3x, 48^3 cells), HLLD in the locally flat frame of each face and
--- GLM cleaning (c_h set each step, no damping). The wind fills the box at the start. The hole is at
--- the centre of the box [-5, 5]^3 in Cartesian Kerr-Schild coordinates; the cells whose centre lies
--- inside of its outer horizon are excised (spacetime.use_excision): they stay empty, and their
--- surface, the faces between a live cell and an excised one, is a copy boundary (excision_bc of the
--- equation object), so that the gas leaves through it. The wind is held at the lower x edge (fixed
--- function), and the other edges copy; to t = 10. The state is sqrt(gamma) [D, S_x, S_y, S_z, tau,
--- B^x, B^y, B^z, psi], momentum index down, field index up. Variant of rt_gr_mhd_coord_ks_bhl_3x
--- with the other Riemann solver; GR MHD twin of rt_gr_euler_coord_ks_bhl_tetrad_3x, from which it
--- differs by the field, the mesh (48^3 cells for 64^3) and cfl_frac (0.7 for 0.9, see
--- gkyl_wv_mhd.h). Figures of merit (31 steps): the 1944 excised cells are zero at the end; over the
--- run the sum of the cell averages of sqrt(gamma) D over the live cells changes by the factor 1.931
--- (rt_gr_euler_coord_ks_bhl_tetrad_3x: 1.919 on 64^3 cells); at the end the largest |sqrt(gamma) B|
--- is 5.55 (0.2 at the start) and the largest |sqrt(gamma) psi| 0.482. The problem is mirror
--- symmetric in z: the state is so to within 4e-2 of the largest sqrt(gamma) D, a difference that
--- grows from round-off (rt_gr_euler_coord_ks_bhl_tetrad_3x: to round-off).
+-- Bondi-Hoyle-Lyttleton accretion in three dimensions: the magnetized wind of a cold gas (Synge gas
+-- with three velocity dimensions; rest-mass density 1, velocity 0.3 along x as the Eulerian
+-- observers see it, pressure 1/60, and a field along x, sqrt(gamma) B^x = 0.2, without divergence:
+-- 2 p / 0.2^2 = 0.83) past a Kerr black hole of mass M = 1 and spin a = 0.9, for general
+-- relativistic ideal MHD, with the finite-volume solver (3x, 48^3 cells), HLL in the locally flat
+-- frame of each face and GLM cleaning (c_h set each step, no damping). The wind fills the box at
+-- the start. The hole is at the centre of the box [-5, 5]^3 in Cartesian Kerr-Schild coordinates;
+-- the cells whose centre lies inside of its outer horizon are excised (spacetime.use_excision):
+-- they stay empty, and their surface, the faces between a live cell and an excised one, is a copy
+-- boundary (excision_bc of the equation object), so that the gas leaves through it. The wind is
+-- held at the lower x edge (fixed function), and the other edges copy; to t = 10. The state is
+-- sqrt(gamma) [D, S_x, S_y, S_z, tau, B^x, B^y, B^z, psi], momentum index down, field index up.
+-- Variant of rt_gr_mhd_coord_ks_bhl_3x with the other Riemann solver; GR MHD twin of
+-- rt_gr_euler_coord_ks_bhl_tetrad_3x, from which it differs by the field, the Riemann solver
+-- (HLL for HLLC), the mesh (48^3 cells for 64^3) and cfl_frac (0.7 for 0.9, see gkyl_wv_mhd.h).
+-- Figures of merit (48 x 48 x 48 cells, 30 steps): the 1944 excised cells are zero at the end; over
+-- the run the sum of the cell averages of sqrt(gamma) D over the live cells changes by the factor
+-- 1.930 (rt_gr_euler_coord_ks_bhl_tetrad_3x: 1.919 on 64^3 cells); at the end the largest
+-- |sqrt(gamma) B| is 5.46 (0.2 at the start) and the largest |sqrt(gamma) psi| 0.500. The problem
+-- is mirror symmetric in z, and so is the state, to round-off, as in
+-- rt_gr_euler_coord_ks_bhl_tetrad_3x.
 
 local Moments = G0.Moments
 local GRMHD = G0.Moments.Eq.GRMHD
 
 -- Physical constants (using normalized code units, c = 1).
-gas_gamma = 5.0 / 3.0 -- Adiabatic index.
+vdim = 3 -- Velocity dimensions of the gas (Synge equation of state).
 mass_bh = 1.0 -- Black-hole mass.
 spin_bh = 0.9 -- Black-hole spin parameter a = J / M.
 rho_wind = 1.0 -- Rest-mass density of the wind.
@@ -46,9 +47,9 @@ num_failures_max = 20 -- Maximum allowable number of consecutive small time-step
 
 -- Fluid equations: GLM cleaning (c_h set each step, no damping).
 eqn = GRMHD.new {
-  eos = G0.SrEulerEOS.Ideal,
-  gasGamma = gas_gamma,
-  rpType = "hlld",
+  eos = G0.SrEulerEOS.Synge,
+  vdim = vdim,
+  rpType = "hll",
   divergenceConstraint = G0.DivB.GLM,
   glmAlpha = 0.0,
   bcExcision = G0.SpeciesBc.bcCopy, -- Boundary condition of the surface of the excised cells.
@@ -102,39 +103,10 @@ momentApp = Moments.App.new {
       local spatial_metric = metric:spatialMetricTensor(0.0, x, y, z)
       local sqrt_det = math.sqrt(metric:spatialMetricDeterminant(0.0, x, y, z))
 
-      -- Velocity and field seen by the Eulerian observer (index up).
-      local vel = { u_wind, 0.0, 0.0 }
-      local mag = { mag_wind / sqrt_det, 0.0, 0.0 }
-      local cov_vel = { 0.0, 0.0, 0.0 } -- Velocity (index down).
-      local cov_mag = { 0.0, 0.0, 0.0 } -- Field (index down).
-      local v_sq, b_sq, v_dot_b = 0.0, 0.0, 0.0
-      for i = 1, 3 do
-        for j = 1, 3 do
-          cov_vel[i] = cov_vel[i] + spatial_metric[i][j] * vel[j]
-          cov_mag[i] = cov_mag[i] + spatial_metric[i][j] * mag[j]
-        end
-        v_sq = v_sq + cov_vel[i] * vel[i]
-        b_sq = b_sq + cov_mag[i] * mag[i]
-        v_dot_b = v_dot_b + cov_vel[i] * mag[i]
-      end
-
-      local W = 1.0 / math.sqrt(1.0 - v_sq) -- Lorentz factor.
-      local hm1 = (gas_gamma / (gas_gamma - 1.0)) * (p_wind / rho_wind) -- Specific enthalpy less one.
-      local rho_h_W_sq = rho_wind * (1.0 + hm1) * (W * W)
-
-      local rho_rel = sqrt_det * rho_wind * W -- Relativistic mass density.
-      -- Momentum density (index down), (rho h W^2 + B^2) v_i - (v.B) B_i.
-      local mom_x = sqrt_det * ((rho_h_W_sq + b_sq) * cov_vel[1] - v_dot_b * cov_mag[1])
-      local mom_y = sqrt_det * ((rho_h_W_sq + b_sq) * cov_vel[2] - v_dot_b * cov_mag[2])
-      local mom_z = sqrt_det * ((rho_h_W_sq + b_sq) * cov_vel[3] - v_dot_b * cov_mag[3])
-      -- Energy density less the relativistic mass density, rho h W^2 - p - rho W +
-      -- (B^2 (1 + v^2) - (v.B)^2) / 2, with the rest mass removed term by term:
-      -- rho W (W - 1) = rho W^3 v^2 / (W + 1).
-      local Etot = sqrt_det * ((rho_wind * W * (W * W) * v_sq / (W + 1.0)) +
-        (rho_wind * hm1 * (W * W)) - p_wind + 0.5 * (b_sq * (1.0 + v_sq) - v_dot_b * v_dot_b))
-
-      return rho_rel, mom_x, mom_y, mom_z, Etot, sqrt_det * mag[1], sqrt_det * mag[2],
-        sqrt_det * mag[3], 0.0
+      -- Conserved state of the wind (velocity and field seen by the Eulerian observer, index up)
+      -- with the equation of state of eqn.
+      return GRMHD.consVars(eqn, spatial_metric, rho_wind, p_wind, u_wind, 0.0, 0.0,
+        mag_wind / sqrt_det, 0.0, 0.0, 0.0)
     end,
     evolve = true, -- Evolve species?
     bcx = { lower = { type = G0.SpeciesBc.bcFixedFunc }, upper = { type = G0.SpeciesBc.bcCopy } }, -- The wind is held at the lower edge (x-direction).

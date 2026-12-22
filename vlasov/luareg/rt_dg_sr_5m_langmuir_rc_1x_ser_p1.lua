@@ -1,11 +1,12 @@
 -- Langmuir oscillation of a relativistically hot electron-positron plasma: the input of
--- rt_dg_sr_5m_langmuir_1x_ser_p1.lua with the Synge gas with three velocity dimensions instead of
--- the RC equation of state. The frequency of the standing wave is omega^2 = 2 omega_p^2 / h + c_s^2
--- k^2, with the specific enthalpy h = K_3(1 / Theta) / K_2(1 / Theta) = 4.3704 and the sound speed
--- c_s = sqrt(Theta h' / (h (h' - 1))) = 0.5585 of the gas at Theta = 1: omega = 0.6989.
+-- rt_dg_sr_5m_langmuir_1x_ser_p1.lua with the RC equation of state instead of the Synge gas with
+-- three velocity dimensions. The frequency of the standing wave is
+-- omega^2 = 2 omega_p^2 / h + c_s^2 k^2, with the specific enthalpy
+-- h = 2 (6 Theta^2 + 4 Theta + 1) / (3 Theta + 2) = 4.4 and the sound speed
+-- c_s = sqrt(Theta h' / (h (h' - 1))) = 0.5564 of the gas at Theta = 1: omega = 0.6965.
 --
--- Figures of merit at t = 50 (32 cells, serendipity p1, 240 steps, omega dt = 0.146): the frequency
--- from the times of the maxima of the E_x field energy is 0.6977, against 0.6976 = (2 / dt)
+-- Figures of merit at t = 50 (32 cells, serendipity p1, 240 steps, omega dt = 0.145): the frequency
+-- from the times of the maxima of the E_x field energy is 0.6954, against 0.6953 = (2 / dt)
 -- atan(omega dt / 2) of the time-centred source step. The sum of the field energy and of the fluid
 -- energies tau changes by less than 2e-13 of its value, and the totals of D by less than 5e-14
 -- (round-off).
@@ -43,7 +44,7 @@ dt_failure_tol = 1.0e-4 -- Minimum allowable fraction of initial time-step.
 num_failures_max = 20 -- Maximum allowable number of consecutive small time-steps.
 
 -- Electron/positron equations (Synge gas with three velocity dimensions, HLLC fluxes).
-sr_euler = SrEuler.new { eos = G0.SrEulerEOS.Synge, gasGamma = 5.0 / 3.0, vdim = 3, rpType = G0.SrEulerRP.HLLC }
+sr_euler = SrEuler.new { eos = G0.SrEulerEOS.RC, gasGamma = 5.0 / 3.0, vdim = 3, rpType = G0.SrEulerRP.HLLC }
 
 -- Conserved state [D, S_x, S_y, S_z, tau] of a species: uniform rest-frame density and temperature,
 -- and the velocity sign eps_amp cos(2 pi x / Lx) c along x.

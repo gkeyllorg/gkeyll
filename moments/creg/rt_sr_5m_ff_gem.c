@@ -3,23 +3,23 @@
 // vlasov/creg/rt_dg_sr_5m_ff_gem_2x.c (c = 1), with as many unknowns: 128 x 64 cells against 64 x
 // 32 of polynomial order 1. The sheet B = B0 (-tanh(y/w0), 0, sqrt(guide^2 + sech^2(y/w0))) has
 // the uniform strength B0 sqrt(1 + guide^2), so the plasma is uniform: rest-frame density n0 and
-// temperature 0.01 for both species (RC equation of state), magnetization sigma = B0^2 / (mu0 n0
-// m) = 1, w0 = 2.5 skin depths of one species, guide = 0.01. Each species carries half of the
-// current curl B / mu0 with its four-velocity, and a flux perturbation of 0.1 B0 w0 of the form
-// of the GEM challenge starts the reconnection. Periodic in x (8 pi w0), with reflecting walls
-// for the fluids and perfectly conducting walls for the field in y (4 pi w0). The step is the
-// symmetric sequence of the finite-volume solver with one implicit fluid-Maxwell source step in
-// the middle of the transport (source_split = GKYL_MOMENT_SOURCE_MIDDLE): the step is near the
-// inverse of the plasma frequency (omega_p dt = 0.98).
+// temperature 0.01 for both species (Synge gas with three velocity dimensions), magnetization
+// sigma = B0^2 / (mu0 n0 m) = 1, w0 = 2.5 skin depths of one species, guide = 0.01. Each species
+// carries half of the current curl B / mu0 with its four-velocity, and a flux perturbation of 0.1
+// B0 w0 of the form of the GEM challenge starts the reconnection. Periodic in x (8 pi w0), with
+// reflecting walls for the fluids and perfectly conducting walls for the field in y (4 pi w0). The
+// step is the symmetric sequence of the finite-volume solver with one implicit fluid-Maxwell source
+// step in the middle of the transport (source_split = GKYL_MOMENT_SOURCE_MIDDLE): the step is near
+// the inverse of the plasma frequency (omega_p dt = 0.98).
 //
-// Figures of merit at t = 87 w0 (222 steps): the reconnected flux int |B_y(x, y = 0)| dx / 2
-// grows from 0.200 to 1.265 B0 w0. It converges with the resolution: 0.834 with 64 x 32 cells,
-// and 1.365 for the discontinuous Galerkin counterpart. (With the sources on the outside of the
-// step it is 1.047 with these cells, 0.740 with 64 x 32 and 1.228 with 256 x 128.) The field
-// energy falls from 986.9 to 965.3 and the fluid energy (the sum of tau of the two species) rises
-// from 73.37 to 93.90; their sum falls by 9.4e-4 of its value, by the dissipation of the
-// transport of the field. The final E has the symmetry of the problem under the half-turn about
-// the z axis to 1e-9 of its norm.
+// Figures of merit at t = 87 w0 (128 x 64 cells, 222 steps): the reconnected flux int
+// |B_y(x, y = 0)| dx / 2 grows from 0.200 to 1.263 B0 w0. It converges with the resolution: 0.834
+// with 64 x 32 cells, and 1.349 for the discontinuous Galerkin counterpart. (With the sources on
+// the outside of the step it is 1.047 with these cells, 0.739 with 64 x 32 and 1.216 with 256
+// x 128.) The field energy falls from 986.9 to 965.5 and the fluid energy (the sum of tau of the
+// two species) rises from 73.23 to 93.55; their sum falls by 9.4e-4 of its value, by the
+// dissipation of the transport of the field. The final E has the symmetry of the problem under the
+// half-turn about the z axis to 3e-9 of its norm.
 
 #include <math.h>
 #include <stdio.h>
@@ -257,10 +257,9 @@ main(int argc, char **argv)
   // Construct communicator for use in app.
   struct gkyl_comm *comm = gkyl_moment_comms_new(app_args.use_mpi, app_args.use_gpu, false, stderr);
 
-  // Electron/positron equations (RC equation of state, HLLC fluxes).
+  // Electron/positron equations (Synge gas, HLLC fluxes).
   struct gkyl_wv_sr_euler_inp sr_euler_inp = {
-    .eos = WV_SR_EULER_EOS_RC,
-    .gas_gamma = 5.0 / 3.0,
+    .eos = WV_SR_EULER_EOS_SYNGE,
     .vdim = 3,
     .rp_type = WV_SR_EULER_RP_HLLC,
     .use_gpu = app_args.use_gpu,

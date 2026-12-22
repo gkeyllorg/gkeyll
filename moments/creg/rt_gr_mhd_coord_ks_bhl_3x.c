@@ -1,22 +1,23 @@
-// Bondi-Hoyle-Lyttleton accretion in three dimensions: the magnetized wind of a cold gas (ideal
-// gas, gas_gamma = 5/3; rest-mass density 1, velocity 0.3 along x as the Eulerian observers see it,
-// pressure 1/60, and a field along x, sqrt(gamma) B^x = 0.2, without divergence: 2 p / 0.2^2 =
-// 0.83) past a Kerr black hole of mass M = 1 and spin a = 0.9, for general relativistic ideal MHD,
-// with the finite-volume solver (3x, 48^3 cells), the Lax flux with the largest speed in the curved
-// coordinates and GLM cleaning (c_h set each step, no damping). The wind fills the box at the
-// start. The hole is at the centre of the box [-5, 5]^3 in Cartesian Kerr-Schild coordinates; the
-// cells whose centre lies inside of its outer horizon are excised (spacetime.use_excision): they
-// stay empty, and their surface, the faces between a live cell and an excised one, is a copy
-// boundary (excision_bc of the equation object), so that the gas leaves through it. The wind is
-// held at the lower x edge (fixed function), and the other edges copy; to t = 10. The state is
-// sqrt(gamma) [D, S_x, S_y, S_z, tau, B^x, B^y, B^z, psi], momentum index down, field index up.
-// Variant of rt_gr_mhd_coord_ks_bhl_tetrad_3x with the other Riemann solver; GR MHD twin of
-// rt_gr_euler_coord_ks_bhl_3x, from which it differs by the field, the mesh (48^3 cells for 64^3)
-// and cfl_frac (0.7 for 0.9, see gkyl_wv_mhd.h). Figures of merit (30 steps): the 1944 excised
-// cells are zero at the end; over the run the sum of the cell averages of sqrt(gamma) D over the
-// live cells changes by the factor 1.949 (rt_gr_euler_coord_ks_bhl_3x: 1.930 on 64^3 cells); at the
-// end the largest |sqrt(gamma) B| is 5.10 (0.2 at the start) and the largest |sqrt(gamma) psi|
-// 0.573. The problem is mirror symmetric in z: the state is so to round-off.
+// Bondi-Hoyle-Lyttleton accretion in three dimensions: the magnetized wind of a cold gas (Synge gas
+// with three velocity dimensions; rest-mass density 1, velocity 0.3 along x as the Eulerian
+// observers see it, pressure 1/60, and a field along x, sqrt(gamma) B^x = 0.2, without divergence:
+// 2 p / 0.2^2 = 0.83) past a Kerr black hole of mass M = 1 and spin a = 0.9, for general
+// relativistic ideal MHD, with the finite-volume solver (3x, 48^3 cells), the Lax flux with the
+// largest speed in the curved coordinates and GLM cleaning (c_h set each step, no damping). The
+// wind fills the box at the start. The hole is at the centre of the box [-5, 5]^3 in Cartesian
+// Kerr-Schild coordinates; the cells whose centre lies inside of its outer horizon are excised
+// (spacetime.use_excision): they stay empty, and their surface, the faces between a live cell and
+// an excised one, is a copy boundary (excision_bc of the equation object), so that the gas leaves
+// through it. The wind is held at the lower x edge (fixed function), and the other edges copy; to
+// t = 10. The state is sqrt(gamma) [D, S_x, S_y, S_z, tau, B^x, B^y, B^z, psi], momentum index
+// down, field index up. Variant of rt_gr_mhd_coord_ks_bhl_tetrad_3x with the other Riemann solver;
+// GR MHD twin of rt_gr_euler_coord_ks_bhl_3x, from which it differs by the field, the mesh
+// (48^3 cells for 64^3) and cfl_frac (0.7 for 0.9, see gkyl_wv_mhd.h). Figures of merit
+// (48 x 48 x 48 cells, 30 steps): the 1944 excised cells are zero at the end; over the run the sum
+// of the cell averages of sqrt(gamma) D over the live cells changes by the factor 1.947
+// (rt_gr_euler_coord_ks_bhl_3x: 1.929 on 64^3 cells); at the end the largest |sqrt(gamma) B| is
+// 5.14 (0.2 at the start) and the largest |sqrt(gamma) psi| 0.588. The problem is mirror symmetric
+// in z: the state is so to round-off.
 
 #include <math.h>
 #include <stdio.h>
@@ -45,7 +46,7 @@
 
 struct test_ctx {
   // Physical constants (using normalized code units, c = 1).
-  double gas_gamma; // Adiabatic index.
+  int vdim; // Velocity dimensions of the gas (Synge equation of state).
   double mass_bh; // Black-hole mass.
   double spin_bh; // Black-hole spin parameter a = J / M.
   double rho_wind; // Rest-mass density of the wind.
@@ -71,7 +72,7 @@ struct test_ctx
 create_ctx(void)
 {
   // Physical constants (using normalized code units, c = 1).
-  double gas_gamma = 5.0 / 3.0; // Adiabatic index.
+  int vdim = 3; // Velocity dimensions of the gas (Synge equation of state).
   double mass_bh = 1.0; // Black-hole mass.
   double spin_bh = 0.9; // Black-hole spin parameter a = J / M.
   double rho_wind = 1.0; // Rest-mass density of the wind.
@@ -93,7 +94,7 @@ create_ctx(void)
   int num_failures_max = 20; // Maximum allowable number of consecutive small time-steps.
 
   struct test_ctx ctx = {
-    .gas_gamma = gas_gamma,
+    .vdim = vdim,
     .mass_bh = mass_bh,
     .spin_bh = spin_bh,
     .rho_wind = rho_wind,
@@ -182,8 +183,8 @@ main(int argc, char **argv)
 
   // Fluid equations: GLM cleaning (c_h set each step, no damping).
   struct gkyl_wv_eqn *eqn = gkyl_wv_gr_mhd_inew(&(struct gkyl_wv_gr_mhd_inp){
-    .eos = WV_SR_EULER_EOS_IDEAL,
-    .gas_gamma = ctx.gas_gamma,
+    .eos = WV_SR_EULER_EOS_SYNGE,
+    .vdim = ctx.vdim,
     .rp_type = WV_GR_MHD_RP_LAX,
     .divergence_constraint = GKYL_MHD_DIVB_GLM,
     .glm_no_damping = true,

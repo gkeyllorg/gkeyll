@@ -1,22 +1,23 @@
 -- Michel's transonic accretion onto a Schwarzschild black hole of mass M = 1 for general
 -- relativistic ideal MHD of an ideal gas, gas_gamma = 5/3, with a monopole field along the flow,
 -- with the DG solver (2x, polynomial order 1, positivity limiter, geometric source inside each
--- stage), HLLD in the locally flat frame of each face and GLM cleaning (c_h set each step, no
--- damping), in the spherical chart (r, theta) of Kerr-Schild coordinates (alpha = (1 +
--- 2M/r)^(-1/2), beta^r = 2M/(r + 2M), gamma_rr = 1 + 2M/r, sqrt(gamma) = r^2 sin(theta)
--- sqrt(gamma_rr)). Stationary spherical flow conserves r^2 rho u^r = -Mdot and h u_t = -B, with
--- u_t^2 = 1 - 2M/r + (u^r)^2 and p = K rho^gas_gamma; the sonic point is at r = 20 with rest-mass
--- density 1. It is the Michel state of gkyl_gr_stationary (GKYL_GR_STATIONARY_MICHEL) with the
--- field along the flow of flow_field k = -0.5: sqrt(gamma) B^r = k sqrt(-g) rho u^r = k (-Mdot)
--- sin(theta), a monopole without current that exerts no force, so that the state is an exact
--- stationary solution of GR MHD with psi = 0 (plasma beta 1.4 at r = 10, 0.08 at the horizon). The
--- grid is logarithmic in r on [1, 10] and, in theta on [0, pi], finer at the equator than at the
--- poles, theta = pi (xi + sin(2 pi xi)/(4 pi)); the edges theta = 0 and pi are the axis; the inner
--- edge is inside the horizon (r = 2), where every characteristic leaves (copy), and the outer edge
--- holds the exact state (fixed function); to t = 20. The state is sqrt(gamma) [D, S_r, S_theta,
--- S_phi, tau, B^r, B^theta, B^phi, psi], momentum index down and field index up in the basis of the
--- chart. Variant of rt_dg_gr_mhd_coord_ks_sph_michel_2x with the other Riemann solver; GR MHD twin
--- of rt_dg_gr_euler_coord_ks_sph_michel_tetrad_2x. Figures of merit (32 x 16 cells, 1253 steps, to
+-- stage), HLL in the locally flat frame of each face and GLM cleaning
+-- (c_h set each step, no damping), in the spherical chart (r, theta) of Kerr-Schild coordinates
+-- (alpha = (1 + 2M/r)^(-1/2), beta^r = 2M/(r + 2M), gamma_rr = 1 + 2M/r, sqrt(gamma) = r^2
+-- sin(theta) sqrt(gamma_rr)). Stationary spherical flow conserves r^2 rho u^r = -Mdot and
+-- h u_t = -B, with u_t^2 = 1 - 2M/r + (u^r)^2 and p = K rho^gas_gamma; the sonic point is at r = 20
+-- with rest-mass density 1. It is the Michel state of gkyl_gr_stationary
+-- (GKYL_GR_STATIONARY_MICHEL) with the field along the flow of flow_field k = -0.5: sqrt(gamma)
+-- B^r = k sqrt(-g) rho u^r = k (-Mdot) sin(theta), a monopole without current that exerts no force,
+-- so that the state is an exact stationary solution of GR MHD with psi = 0 (plasma beta 1.4 at
+-- r = 10, 0.08 at the horizon). The grid is logarithmic in r on [1, 10] and, in theta on [0, pi],
+-- finer at the equator than at the poles, theta = pi (xi + sin(2 pi xi)/(4 pi)); the edges
+-- theta = 0 and pi are the axis; the inner edge is inside the horizon (r = 2), where every
+-- characteristic leaves (copy), and the outer edge holds the exact state (fixed function); to
+-- t = 20. The state is sqrt(gamma) [D, S_r, S_theta, S_phi, tau, B^r, B^theta, B^phi, psi],
+-- momentum index down and field index up in the basis of the chart. Variant of
+-- rt_dg_gr_mhd_coord_ks_sph_michel_2x with the other Riemann solver; GR MHD twin of
+-- rt_dg_gr_euler_coord_ks_sph_michel_tetrad_2x. Figures of merit (32 x 16 cells, 1253 steps, to
 -- t = 20): the L1 difference between the cell averages and those of the initial (exact) state, over
 -- the L1 norm of the latter (weights dr dtheta), is 9.9e-4 (sqrt(gamma) D), 5.7e-3 (sqrt(gamma)
 -- S_r), 1.0e-3 (sqrt(gamma) tau) and 3.9e-4 (sqrt(gamma) B^r), the same to two digits over the
@@ -59,7 +60,7 @@ num_failures_max = 20 -- Maximum allowable number of consecutive small time-step
 gr_mhd = GRMHD.new {
   eos = G0.SrEulerEOS.Ideal,
   gasGamma = gas_gamma,
-  rpType = "hlld",
+  rpType = "hll",
   divergenceConstraint = G0.DivB.GLM,
   glmAlpha = 0.0
 }

@@ -4,10 +4,10 @@
 // Newtonian rotor of Toth (2000).
 //
 // The HLLD solution of this test amplifies round-off: its initial states and those of its Lua twin,
-// which differ by 8e-15, end up to 2% apart in D (3e-3 in L1), where with HLL a perturbation
-// of 1e-14 grows to 1e-8 at most. HLLD switches between wave structures (its degenerate rotational
-// waves, and HLL where its solution is rejected), and with them the waves that the limiter of each
-// family compares.
+// which differ by 8e-15, end up to 4.5% apart in D in a cell (6e-5 in L1), where with HLL
+// a perturbation of 1e-14 grows to 1e-8 at most. HLLD switches between wave structures (its
+// degenerate rotational waves, and HLL where its solution is rejected), and with them the waves
+// that the limiter of each family compares.
 
 #include <math.h>
 #include <stdio.h>

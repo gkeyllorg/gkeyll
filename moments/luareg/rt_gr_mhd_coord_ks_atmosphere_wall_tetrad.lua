@@ -1,25 +1,24 @@
 -- Static atmosphere between two walls outside the horizon for general relativistic ideal MHD of an
 -- ideal gas, p = K rho^gas_gamma along the flow, gas_gamma = 5/3, with the finite-volume solver
--- (1x, geometric source in two half steps around the hyperbolic update), HLLD in the locally flat
--- frame of each face and GLM cleaning (c_h set each step, no damping), on the slab through the x
--- axis of a Schwarzschild hole of mass M = 1 in Cartesian Kerr-Schild coordinates (the metric of
+-- (1x, geometric source in two half steps around the hyperbolic update), HLL in the locally flat
+-- frame of each face and GLM cleaning (c_h set each step, no damping), on the slab through the
+-- x axis of a Schwarzschild hole of mass M = 1 in Cartesian Kerr-Schild coordinates (the metric of
 -- the axis, independent of y and z: with H = M/x, alpha = (1 + 2H)^(-1/2), beta^x = 2H/(1 + 2H),
 -- gamma_xx = 1 + 2H, sqrt(-g) = 1). The gas is at rest with respect to the static observers
 -- (u^i = 0, v^x = beta^x/alpha) with h sqrt(1 - 2M/x) uniform and p = K rho^gas_gamma; rho = 1,
--- p = 0.1 at x = 10, without field (the field along the flow of gkyl_gr_stationary vanishes for a
--- gas at rest): the hydrodynamic limit of GR MHD. It is the hydrostatic state of gkyl_gr_stationary
--- (GKYL_GR_STATIONARY_HYDROSTATIC). Domain [3, 10], 64 cells, both edges reflecting: perfectly
--- conducting walls at rest in the coordinates, which the Eulerian observers see moving at
--- v^x = beta^x/alpha (the image of gr_mhd_wall_image), to t = 20. The state is sqrt(gamma) [D, S_x,
--- S_y, S_z, tau, B^x, B^y, B^z, psi], momentum index down, field index up. Variant of
--- rt_gr_mhd_coord_ks_atmosphere_tetrad with walls in place of the held edges; GR MHD twin of
--- rt_gr_euler_coord_ks_atmosphere_wall_tetrad. Figures of merit (64 cells, 192 steps, to t = 20):
--- the cell averages of D differ from the exact ones by 1.15e-2 in L1, relative to the L1 norm of
--- the exact D; by the same measure S_x 1.71e-2 and tau 9.8e-3; the field and psi stay 0. The
--- integral of D changes by 3.1e-3 of its initial value, through the second-order correction of the
--- waves at the walls. The correction waves of GLM set the step
--- (rt_gr_euler_coord_ks_atmosphere_wall_tetrad takes 69): with cfl_frac 0.32, which gives it 192
--- steps, the GR Euler twin reproduces both numbers (1.16e-2 and 3.1e-3). Lua twin of
+-- p = 0.1 at x = 10, without field (the field along the flow of gkyl_gr_stationary vanishes for
+-- a gas at rest): the hydrodynamic limit of GR MHD. It is the hydrostatic state of
+-- gkyl_gr_stationary (GKYL_GR_STATIONARY_HYDROSTATIC). Domain [3, 10], 64 cells, both edges
+-- reflecting: perfectly conducting walls at rest in the coordinates, which the Eulerian observers
+-- see moving at v^x = beta^x/alpha (the image of gr_mhd_wall_image), to t = 20. The state is
+-- sqrt(gamma) [D, S_x, S_y, S_z, tau, B^x, B^y, B^z, psi], momentum index down, field index up.
+-- Variant of rt_gr_mhd_coord_ks_atmosphere_tetrad with walls in place of the held edges; GR MHD
+-- twin of rt_gr_euler_coord_ks_atmosphere_wall_tetrad. Figures of merit
+-- (64 cells, 192 steps, to t = 20): the cell averages of D differ from the exact ones by 1.32e-2 in
+-- L1, relative to the L1 norm of the exact D; by the same measure S_x 1.83e-2 and tau 9.6e-3; the
+-- field and psi stay 0. The integral of D changes by 1.4e-3 of its initial value, through the
+-- second-order correction of the waves at the walls. The correction waves of GLM set the step
+-- (rt_gr_euler_coord_ks_atmosphere_wall_tetrad, with HLLC, takes 69). Lua twin of
 -- creg/rt_gr_mhd_coord_ks_atmosphere_wall_tetrad.c.
 
 local Moments = G0.Moments
@@ -49,7 +48,7 @@ num_failures_max = 20 -- Maximum allowable number of consecutive small time-step
 gr_mhd = GRMHD.new {
   eos = G0.SrEulerEOS.Ideal,
   gasGamma = gas_gamma,
-  rpType = "hlld",
+  rpType = "hll",
   divergenceConstraint = G0.DivB.GLM,
   glmAlpha = 0.0
 }

@@ -1,22 +1,22 @@
 // Collisional Langmuir oscillation of a relativistically hot electron-positron plasma with two DG
 // special relativistic Euler fluids and the Maxwell field of the Vlasov app (1x): the test
 // rt_dg_sr_5m_langmuir_1x.c with Coulomb collisions between the species (gkyl_fluid_coll_cross,
-// one backward-Euler step in each SSP-RK3 stage). Both species have the RC equation of state,
-// rest-frame density 1 and temperature Theta = 1, and are at rest but for the velocities -/+
-// 10^-4 c cos(k x), k = 2 pi / 20; there is no field at t = 0. Without collisions the standing wave
-// has omega_0^2 = 2 omega_p^2/h + c_s^2 k^2, omega_0 = 0.69649. The friction between the
-// counter-streaming species damps the difference of their momenta at nu = 0.05716 (nu_frac = 2; see
-// rt_dg_sr_5m_plasma_osc_cross_1x.c, the same plasma with uniform velocities), and here the
-// densities and temperatures of the two species are perturbed with opposite signs, so the species
-// also exchange heat.
+// one backward-Euler step in each SSP-RK3 stage). Both species are a Synge gas with three velocity
+// dimensions, rest-frame density 1 and temperature Theta = 1, and are at rest but for the
+// velocities -/+ 10^-4 c cos(k x), k = 2 pi / 20; there is no field at t = 0. Without collisions
+// the standing wave has omega_0^2 = 2 omega_p^2/h + c_s^2 k^2, omega_0 = 0.69886. The friction
+// between the counter-streaming species damps the difference of their momenta at nu = 0.05755
+// (nu_frac = 2; see rt_dg_sr_5m_plasma_osc_cross_1x.c, the same plasma with uniform velocities),
+// and here the densities and temperatures of the two species are perturbed with opposite signs, so
+// the species also exchange heat.
 //
-// Figures of merit at t = 50 (32 cells, serendipity p1, 240 steps, nu dt = 0.0119): the maxima of
-// the E_x field energy decay at the rate 0.05799 (0.056878 in the uniform test, where only the
+// Figures of merit at t = 50 (32 cells, serendipity p1, 240 steps, nu dt = 0.0120): the maxima of
+// the E_x field energy decay at the rate 0.05838 (0.057261 in the uniform test, where only the
 // friction acts; 1.9e-5 without collisions in rt_dg_sr_5m_langmuir_1x.c), and the frequency from
-// the times of the maxima is 0.69464, against 0.69469 = (2/dt) atan(omega_d dt/2) with omega_d =
-// sqrt(omega_0^2 - nu^2/4) = 0.69590. The sum of the field energy and of the fluid energies tau
-// changes by less than 2e-13 of its value (round-off; the largest field energy is 3.6e-7), and the
-// totals of D by less than 5e-14.
+// the times of the maxima is 0.69699, against 0.69704 = (2/dt) atan(omega_d dt/2) with
+// omega_d = sqrt(omega_0^2 - nu^2/4) = 0.69827. The sum of the field energy and of the fluid
+// energies tau changes by less than 2e-13 of its value (round-off; the largest field energy is
+// 3.6e-7), and the totals of D by less than 5e-14.
 
 #include <math.h>
 #include <stdio.h>
@@ -203,10 +203,9 @@ main(int argc, char **argv)
   // Construct communicator for use in app.
   struct gkyl_comm *comm = gkyl_vlasov_comms_new(app_args.use_mpi, app_args.use_gpu, false, stderr);
 
-  // Electron/positron equations (RC equation of state, HLLC fluxes).
+  // Electron/positron equations (Synge gas, HLLC fluxes).
   struct gkyl_wv_sr_euler_inp sr_euler_inp = {
-    .eos = WV_SR_EULER_EOS_RC,
-    .gas_gamma = 5.0 / 3.0,
+    .eos = WV_SR_EULER_EOS_SYNGE,
     .vdim = 3,
     .rp_type = WV_SR_EULER_RP_HLLC,
     .use_gpu = app_args.use_gpu,

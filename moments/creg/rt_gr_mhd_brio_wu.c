@@ -4,11 +4,12 @@
 // speed in the curved coordinates, with GLM cleaning (c_h set each step, damping 0.4; B_x is
 // uniform in 1D); 1024 cells, copy boundaries, to t = 0.4. The state is sqrt(gamma) [D, S_x, S_y,
 // S_z, tau, B^x, B^y, B^z, psi]. Variant of rt_gr_mhd_brio_wu_tetrad with the other Riemann solver.
-// Figures of merit (435 steps): L1 errors of rho, p, v_x and B^y (rest-frame density and pressure,
-// velocity and field), over their mean magnitudes, against rt_gr_mhd_brio_wu_tetrad at 8192 cells
-// averaged to 1024: 3.4e-2, 4.1e-2, 9.0e-2, 3.5e-2 (rt_gr_mhd_brio_wu_tetrad at 1024 cells: 3.1e-3,
-// 3.1e-3, 7.0e-3, 2.3e-3). The smallest p is 0.0975 and the largest W 1.403; psi stays below 1e-15.
-// Lua twin: luareg/rt_gr_mhd_brio_wu.lua.
+// Figures of merit (1024 cells, 435 steps): L1 errors of rho, p, v_x and B^y (rest-frame density
+// and pressure, velocity and field, of the cell averages), over their mean magnitudes, against
+// rt_sr_mhd_brio_wu (HLLD) at 8192 cells, its conserved cell averages averaged to 1024 cells:
+// 3.4e-2, 4.5e-2, 9.2e-2, 3.5e-2 (rt_gr_mhd_brio_wu_tetrad, HLL: 2.9e-2, 3.7e-2, 7.8e-2, 2.9e-2).
+// The smallest p is 0.0973 and the largest W 1.462; psi stays below 1e-15. Lua twin:
+// luareg/rt_gr_mhd_brio_wu.lua.
 
 #include <math.h>
 #include <stdio.h>

@@ -1,17 +1,18 @@
 // Plasma oscillation of relativistically hot electrons and Newtonian ions, a DG special
 // relativistic Euler fluid and a DG 5-moment (Euler) fluid in one fluid-Maxwell source step, with
-// the Maxwell field of the Vlasov app (1x, uniform; c = 1). The electrons (RC equation of state,
-// Theta = 1) and the ions (m_i = 4 m_e, T = 0.01, adiabatic index 5/3) have density 1 and the
-// uniform velocities 1e-4 and -1.1e-4 along x (no net momentum); there is no field at t = 0. Their
-// current drives an oscillation of E_x at omega_0^2 = omega_pe^2 / h + omega_pi^2, with omega_pe =
-// 1, the specific enthalpy h = 4.4 of the electrons in their inertia and omega_pi^2 = 1/4: omega_0
-// = 0.69085 (the electrons alone: 0.47673). The fluid-field coupling is the staggered operator
-// split with the implicit fluid-Maxwell source step.
+// the Maxwell field of the Vlasov app (1x, uniform; c = 1). The electrons (Synge gas with three
+// velocity dimensions, Theta = 1) and the ions (m_i = 4 m_e, T = 0.01, adiabatic index 5/3) have
+// density 1 and the uniform velocities 1e-4 and -1.09e-4 along x (no net momentum); there is no
+// field at t = 0. Their current drives an oscillation of E_x at
+// omega_0^2 = omega_pe^2 / h + omega_pi^2, with omega_pe = 1, the specific enthalpy
+// h = K_3(1)/K_2(1) = 4.3704 of the electrons in their inertia and omega_pi^2 = 1/4:
+// omega_0 = 0.69196 (the electrons alone: 0.47834). The fluid-field coupling is the staggered
+// operator split with the implicit fluid-Maxwell source step.
 //
 // Figures of merit at t = 50 (4 cells, 250 steps, omega_0 dt = 0.138): the frequency from the times
-// of the maxima of the E_x field energy is 0.68975, the value (2 / dt) atan(omega_0 dt / 2) of the
-// time-centred source step. The sum of the field energy and of the fluid energies (tau of the
-// electrons, kinetic plus internal energy of the ions) changes by less than 2e-13 of its value
+// of the maxima of the E_x field energy is 0.69085, against 0.69086 = (2 / dt) atan(omega_0 dt / 2)
+// of the time-centred source step. The sum of the field energy and of the fluid energies (tau of
+// the electrons, kinetic plus internal energy of the ions) changes by less than 2e-13 of its value
 // (round-off; the largest field energy is 1.1e-7), and the densities do not change.
 
 #include <math.h>
@@ -20,6 +21,7 @@
 #include <time.h>
 
 #include <gkyl_alloc.h>
+#include <gkyl_math.h>
 #include <gkyl_vlasov.h>
 #include <gkyl_vlasov_run.h>
 #include <gkyl_util.h>
@@ -53,7 +55,7 @@ struct plasma_osc_ctx {
   double eps_amp; // Electron velocity (units of c).
 
   // Derived physical quantities (using normalized code units, c = 1).
-  double h_enth; // Specific enthalpy of the electrons (RC equation of state).
+  double h_enth; // Specific enthalpy of the electrons (Synge gas).
 
   // Simulation parameters.
   int Nx; // Cell count (x-direction).
@@ -90,9 +92,10 @@ create_ctx(void)
   double eps_amp = 1.0e-4; // Electron velocity (units of c).
 
   // Derived physical quantities (using normalized code units, c = 1).
-  double h_enth = 1.0 + (T_elc / mass_elc) * (12.0 * (T_elc / mass_elc) + 5.0) /
-                          (3.0 * (T_elc / mass_elc) + 2.0
-                          ); // Specific enthalpy of the electrons (RC equation of state).
+  double h_enth = gkyl_math_bessel_k_scaled(3.0, mass_elc / T_elc) /
+                  gkyl_math_bessel_k_scaled(
+                    2.0, mass_elc / T_elc
+                  ); // Specific enthalpy of the electrons (Synge gas).
 
   // Simulation parameters.
   int Nx = 4; // Cell count (x-direction).
@@ -222,10 +225,9 @@ main(int argc, char **argv)
   // Construct communicator for use in app.
   struct gkyl_comm *comm = gkyl_vlasov_comms_new(app_args.use_mpi, app_args.use_gpu, false, stderr);
 
-  // Electrons: special relativistic Euler fluid (RC equation of state, HLLC fluxes).
+  // Electrons: special relativistic Euler fluid (Synge gas, HLLC fluxes).
   struct gkyl_wv_sr_euler_inp elc_euler_inp = {
-    .eos = WV_SR_EULER_EOS_RC,
-    .gas_gamma = 5.0 / 3.0,
+    .eos = WV_SR_EULER_EOS_SYNGE,
     .vdim = 3,
     .rp_type = WV_SR_EULER_RP_HLLC,
     .use_gpu = app_args.use_gpu,

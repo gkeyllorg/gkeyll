@@ -1,25 +1,24 @@
 // Collisional plasma oscillation of a relativistically hot electron-positron plasma with two DG
 // special relativistic Euler fluids and the Maxwell field of the Vlasov app (1x, uniform). Both
-// species have the RC equation of state, rest-frame density 1 and temperature Theta = 1 (units of
-// the rest-mass energy), and the uniform velocities -/+ 10^-4 c along x; there is no field at
-// t = 0. The current of the counter-streaming species drives an oscillation of E_x at omega_0^2 =
-// 2 omega_p^2/h (omega_p = 1 of one species, h = 4.4), which the Coulomb collisions between the
-// species (gkyl_fluid_coll_cross, one backward-Euler step in each SSP-RK3 stage) damp through
-// the friction: the difference of the momenta decays at
-//   nu = 2 kappa n a0 / (h T) = 0.05716,
-//   kappa = nu_frac q^4 ln(Lambda)/(8 pi epsilon_0^2) = 0.13986
-// (nu_frac = 2; ln(Lambda) = 1.7576 at the reference parameters), with a0 = 0.89911 the friction
-// coefficient of a pair at Theta = 1 and zero drift (the closed form in
-// rt_dg_sr_euler_cross_friction_1x.c), so that the field energy decays at nu and the frequency is
-// omega_d = sqrt(omega_0^2 - nu^2/4) = 0.67359. The fluid-field coupling is the staggered operator
+// species are a Synge gas with three velocity dimensions, rest-frame density 1 and temperature
+// Theta = 1 (units of the rest-mass energy), and the uniform velocities -/+ 10^-4 c along x; there
+// is no field at t = 0. The current of the counter-streaming species drives an oscillation of E_x
+// at omega_0^2 = 2 omega_p^2/h (omega_p = 1 of one species, h = K_3(1)/K_2(1) = 4.3704), which the
+// Coulomb collisions between the species (gkyl_fluid_coll_cross, one backward-Euler step in each
+// SSP-RK3 stage) damp through the friction: the difference of the momenta decays at nu = 2 kappa
+// n a0 / (h T) = 0.05755, kappa = nu_frac q^4 ln(Lambda)/(8 pi epsilon_0^2) = 0.13986 (nu_frac = 2;
+// ln(Lambda) = 1.7576 at the reference parameters), with a0 = 0.89911 the friction coefficient of
+// a pair at Theta = 1 and zero drift (the closed form in rt_dg_sr_euler_cross_friction_1x.c), so
+// that the field energy decays at nu and the frequency is
+// omega_d = sqrt(omega_0^2 - nu^2/4) = 0.67586. The fluid-field coupling is the staggered operator
 // split with the implicit fluid-Maxwell source step.
 //
-// Figures of merit at t = 50 (4 cells, 240 steps, nu dt = 0.0119): the maxima of the E_x field
-// energy decay at the rate 0.056878, against nu (1 - 5 nu dt/12) = 0.056876 of the three
-// backward-Euler stage steps of a step; the frequency from the times of the maxima is 0.67250,
-// against 0.67249 = (2/dt) atan(omega_d dt/2) of the time-centred source step. The sum of the field
+// Figures of merit at t = 50 (4 cells, 240 steps, nu dt = 0.0120): the maxima of the E_x field
+// energy decay at the rate 0.057261, against nu (1 - 5 nu dt/12) = 0.057259 of the three
+// backward-Euler stage steps of a step; the frequency from the times of the maxima is 0.67476,
+// against 0.67475 = (2/dt) atan(omega_d dt/2) of the time-centred source step. The sum of the field
 // energy and of the fluid energies tau changes by less than 2e-13 of its value (round-off; the
-// largest field energy is 9.7e-8), and the densities do not change.
+// largest field energy is 9.6e-8), and the densities do not change.
 
 #include <math.h>
 #include <stdio.h>
@@ -204,10 +203,9 @@ main(int argc, char **argv)
   // Construct communicator for use in app.
   struct gkyl_comm *comm = gkyl_vlasov_comms_new(app_args.use_mpi, app_args.use_gpu, false, stderr);
 
-  // Electron/positron equations (RC equation of state, HLLC fluxes).
+  // Electron/positron equations (Synge gas, HLLC fluxes).
   struct gkyl_wv_sr_euler_inp sr_euler_inp = {
-    .eos = WV_SR_EULER_EOS_RC,
-    .gas_gamma = 5.0 / 3.0,
+    .eos = WV_SR_EULER_EOS_SYNGE,
     .vdim = 3,
     .rp_type = WV_SR_EULER_RP_HLLC,
     .use_gpu = app_args.use_gpu,

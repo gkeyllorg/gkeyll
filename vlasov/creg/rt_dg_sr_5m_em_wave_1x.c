@@ -2,17 +2,18 @@
 // relativistic Euler fluids and the Maxwell field of the Vlasov app (1x; c = 1), the counterpart of
 // rt_dg_5m_em_wave_1x.c. The transverse wave E_y = E_0 cos(k x - omega t), B_z = (k / omega) E_y,
 // with the quiver velocities v_y = -(q / (m h)) (E_0 / omega) sin(k x - omega t) of the species, is
-// an exact solution of the linearized equations with omega^2 = 2 omega_p^2 / h + c^2 k^2: omega_p^2
-// = n q^2 / (epsilon_0 m) = 1 of one species and the specific enthalpy h = 4.4 of the gas (RC
-// equation of state, Theta = 1) in the inertia; the pressure does not enter. With k = 1, omega =
-// 1.206045 (a cold plasma has 1.732); E_0 = 1e-3. The fluid-field coupling is the staggered
-// operator split with the implicit fluid-Maxwell source step.
+// an exact solution of the linearized equations with omega^2 = 2 omega_p^2 / h + c^2 k^2:
+// omega_p^2 = n q^2 / (epsilon_0 m) = 1 of one species and the specific enthalpy
+// h = K_3(1)/K_2(1) = 4.3704 of the gas (Synge gas with three velocity dimensions, Theta = 1) in
+// the inertia; the pressure does not enter. With k = 1, omega = 1.207319 (a cold plasma has 1.732);
+// E_0 = 1e-3. The fluid-field coupling is the staggered operator split with the implicit
+// fluid-Maxwell source step.
 //
 // Figures of merit at t = 20, 3.84 wave periods (32 cells, serendipity p1, 306 steps): the
-// projection of E_y on cos(k x) and sin(k x) has the amplitude E_0 (1 - 6.8e-4) and the phase error
-// 1.4e-2 rad. The relative L2 errors are 2.6e-2 (E_y), 3.2e-2 (B_z) and 1.9e-2 (electron S_y / (D
-// h)). The total energy (field plus the fluid energies tau) changes by 1.4e-6 of the initial field
-// energy.
+// projection of E_y on cos(k x) and sin(k x) has the amplitude E_0 (1 - 6.7e-4) and the phase error
+// 1.4e-2 rad. The relative L2 errors are 2.6e-2 (E_y), 3.2e-2 (B_z) and 1.8e-2 (electron
+// S_y / (D h)). The total energy (field plus the fluid energies tau) changes by 1.4e-6 of the
+// initial field energy.
 
 #include <math.h>
 #include <stdio.h>
@@ -20,6 +21,7 @@
 #include <time.h>
 
 #include <gkyl_alloc.h>
+#include <gkyl_math.h>
 #include <gkyl_vlasov.h>
 #include <gkyl_vlasov_run.h>
 #include <gkyl_util.h>
@@ -53,7 +55,7 @@ struct em_wave_ctx {
   double k; // Wavenumber.
 
   // Derived physical quantities (using normalized code units, c = 1).
-  double h_enth; // Specific enthalpy (RC equation of state, T0 in units of the rest-mass energy).
+  double h_enth; // Specific enthalpy (Synge gas).
   double omega; // Wave frequency.
 
   // Simulation parameters.
@@ -94,9 +96,8 @@ create_ctx(void)
 
   // Derived physical quantities (using normalized code units, c = 1).
   double h_enth =
-    1.0 + T0 * (12.0 * T0 + 5.0) /
-            (3.0 * T0 + 2.0
-            ); // Specific enthalpy (RC equation of state, T0 in units of the rest-mass energy).
+    gkyl_math_bessel_k_scaled(3.0, mass / T0) /
+    gkyl_math_bessel_k_scaled(2.0, mass / T0); // Specific enthalpy K_3(m/T0)/K_2(m/T0) (Synge gas).
   double omega = sqrt(
     2.0 * n0 * charge_elc * charge_elc / (epsilon0 * mass * h_enth) + k * k / (epsilon0 * mu0)
   ); // Wave frequency.
@@ -244,10 +245,9 @@ main(int argc, char **argv)
   // Construct communicator for use in app.
   struct gkyl_comm *comm = gkyl_vlasov_comms_new(app_args.use_mpi, app_args.use_gpu, false, stderr);
 
-  // Electrons (RC equation of state, HLLC fluxes).
+  // Electrons (Synge gas, HLLC fluxes).
   struct gkyl_wv_sr_euler_inp elc_euler_inp = {
-    .eos = WV_SR_EULER_EOS_RC,
-    .gas_gamma = 5.0 / 3.0,
+    .eos = WV_SR_EULER_EOS_SYNGE,
     .vdim = 3,
     .rp_type = WV_SR_EULER_RP_HLLC,
     .use_gpu = app_args.use_gpu,
@@ -256,10 +256,9 @@ main(int argc, char **argv)
   ctx.elc_euler = elc_euler;
   struct gkyl_vlasov_fluid_species elc = {.equation = elc_euler, .init = evalElcInit, .ctx = &ctx};
 
-  // Positrons (RC equation of state, HLLC fluxes).
+  // Positrons (Synge gas, HLLC fluxes).
   struct gkyl_wv_sr_euler_inp pos_euler_inp = {
-    .eos = WV_SR_EULER_EOS_RC,
-    .gas_gamma = 5.0 / 3.0,
+    .eos = WV_SR_EULER_EOS_SYNGE,
     .vdim = 3,
     .rp_type = WV_SR_EULER_RP_HLLC,
     .use_gpu = app_args.use_gpu,

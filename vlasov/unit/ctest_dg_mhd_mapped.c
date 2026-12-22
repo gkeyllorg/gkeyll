@@ -49,6 +49,15 @@
 #include <gkyl_wv_mhd.h>
 #include <gkyl_wv_sr_mhd.h>
 
+// The Riemann solvers of GR MHD and those of SR MHD, in the same order: an index rp names the same
+// solver in both.
+static const enum gkyl_wv_gr_mhd_rp gr_mhd_rps[3] = {
+  WV_GR_MHD_RP_HLLD, WV_GR_MHD_RP_HLL, WV_GR_MHD_RP_LAX
+};
+static const enum gkyl_wv_sr_mhd_rp sr_mhd_rps[3] = {
+  WV_SR_MHD_RP_HLLD, WV_SR_MHD_RP_HLL, WV_SR_MHD_RP_LAX
+};
+
 // Adiabatic index, and the speeds of the GLM correction of the Newtonian and relativistic objects.
 static const double gas_gamma = 5.0 / 3.0, glm_ch_newt = 1.5, glm_ch_rel = 0.8;
 
@@ -230,7 +239,7 @@ mhd_solve_init(
     s->wv = gkyl_wv_gr_mhd_inew(&(struct gkyl_wv_gr_mhd_inp){
       .eos = WV_SR_EULER_EOS_IDEAL,
       .gas_gamma = gas_gamma,
-      .rp_type = (enum gkyl_wv_gr_mhd_rp)rp,
+      .rp_type = gr_mhd_rps[rp],
       .divergence_constraint = divb,
       .glm_ch = is_glm ? glm_ch_rel : 0.0,
     });
@@ -255,7 +264,7 @@ mhd_solve_init(
     s->wv = gkyl_wv_sr_mhd_inew(&(struct gkyl_wv_sr_mhd_inp){
       .eos = WV_SR_EULER_EOS_IDEAL,
       .gas_gamma = gas_gamma,
-      .rp_type = (enum gkyl_wv_sr_mhd_rp)rp,
+      .rp_type = sr_mhd_rps[rp],
       .divergence_constraint = divb,
       .glm_ch = is_glm ? glm_ch_rel : 0.0,
     });

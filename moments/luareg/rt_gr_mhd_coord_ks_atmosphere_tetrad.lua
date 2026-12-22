@@ -1,26 +1,26 @@
 -- Static atmosphere outside the horizon for general relativistic ideal MHD of an ideal gas, p = K
 -- rho^gas_gamma along the flow, gas_gamma = 5/3, with the finite-volume solver (1x, geometric
--- source in two half steps around the hyperbolic update), HLLD in the locally flat frame of each
--- face and GLM cleaning (c_h set each step, no damping), on the slab through the x axis of a
--- Schwarzschild hole of mass M = 1 in Cartesian Kerr-Schild coordinates (the metric of the axis,
+-- source in two half steps around the hyperbolic update), HLL in the locally flat frame of each
+-- face and GLM cleaning (c_h set each step, no damping), on the slab through the x axis of
+-- a Schwarzschild hole of mass M = 1 in Cartesian Kerr-Schild coordinates (the metric of the axis,
 -- independent of y and z: with H = M/x, alpha = (1 + 2H)^(-1/2), beta^x = 2H/(1 + 2H),
 -- gamma_xx = 1 + 2H, sqrt(-g) = 1). The gas is at rest with respect to the static observers
 -- (u^i = 0, v^x = beta^x/alpha) with h sqrt(1 - 2M/x) uniform and p = K rho^gas_gamma; rho = 1,
--- p = 0.1 at x = 10, without field (the field along the flow of gkyl_gr_stationary vanishes for a
--- gas at rest): the hydrodynamic limit of GR MHD. It is the hydrostatic state of gkyl_gr_stationary
--- (GKYL_GR_STATIONARY_HYDROSTATIC). Domain [3, 10], 64 cells, both edges held (fixed function), to
--- t = 20. The state is sqrt(gamma) [D, S_x, S_y, S_z, tau, B^x, B^y, B^z, psi], momentum index
--- down, field index up. Variant of rt_gr_mhd_coord_ks_atmosphere with the other Riemann solver; GR
--- MHD twin of rt_gr_euler_coord_ks_atmosphere_tetrad (without field, the HLLD solution has the
--- three waves of HLLC). Figures of merit (64 cells, 194 steps, to t = 20): the cell averages of D
--- differ from the exact ones by 8.0e-3 in L1, relative to the L1 norm of the exact D; by the same
--- measure S_x 1.45e-2 and tau 8.7e-3; the field and psi stay 0
--- (rt_gr_euler_coord_ks_atmosphere_tetrad: 3.83e-2, 7.67e-2 and 4.46e-2 in 69 steps). The
--- correction waves of GLM move at -+c_h in the frames of the Eulerian observers, with c_h the
--- largest fast speed in those frames (0.9: the gas moves outward at up to 0.67 there), so inward at
--- up to lenr c_h + beta = 0.93 in the coordinates, three times the largest speed of the gas (0.33):
--- they set the step, and the smaller step also reduces the error of the split geometric source. Lua
--- twin of creg/rt_gr_mhd_coord_ks_atmosphere_tetrad.c.
+-- p = 0.1 at x = 10, without field (the field along the flow of gkyl_gr_stationary vanishes for
+-- a gas at rest): the hydrodynamic limit of GR MHD. It is the hydrostatic state of
+-- gkyl_gr_stationary (GKYL_GR_STATIONARY_HYDROSTATIC). Domain [3, 10], 64 cells, both edges held
+-- (fixed function), to t = 20. The state is sqrt(gamma)
+-- [D, S_x, S_y, S_z, tau, B^x, B^y, B^z, psi], momentum index down, field index up. Variant of
+-- rt_gr_mhd_coord_ks_atmosphere with the other Riemann solver; GR MHD twin of
+-- rt_gr_euler_coord_ks_atmosphere_tetrad (HLLC there). Figures of merit
+-- (64 cells, 194 steps, to t = 20): the cell averages of D differ from the exact ones by 8.1e-3 in
+-- L1, relative to the L1 norm of the exact D; by the same measure S_x 1.66e-2 and tau 9.3e-3; the
+-- field and psi stay 0 (rt_gr_euler_coord_ks_atmosphere_tetrad: 3.83e-2, 7.67e-2 and 4.46e-2 in 69
+-- steps). The correction waves of GLM move at -+c_h in the frames of the Eulerian observers, with
+-- c_h the largest fast speed in those frames (0.9: the gas moves outward at up to 0.67 there), so
+-- inward at up to lenr c_h + beta = 0.93 in the coordinates, three times the largest speed of the
+-- gas (0.33): they set the step, and the smaller step also reduces the error of the split geometric
+-- source. Lua twin of creg/rt_gr_mhd_coord_ks_atmosphere_tetrad.c.
 
 local Moments = G0.Moments
 local GRMHD = G0.Moments.Eq.GRMHD
@@ -49,7 +49,7 @@ num_failures_max = 20 -- Maximum allowable number of consecutive small time-step
 gr_mhd = GRMHD.new {
   eos = G0.SrEulerEOS.Ideal,
   gasGamma = gas_gamma,
-  rpType = "hlld",
+  rpType = "hll",
   divergenceConstraint = G0.DivB.GLM,
   glmAlpha = 0.0
 }

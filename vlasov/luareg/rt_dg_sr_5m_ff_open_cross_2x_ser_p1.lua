@@ -3,14 +3,15 @@
 -- Vlasov app (2x).
 --
 -- The sheet B = B0 (-tanh(y/w0), 0, sqrt(guide^2 + sech^2(y/w0))) has a uniform strength, so the
--- plasma is uniform (rest-frame density n0, temperature 0.01 m c^2, RC equation of state). Each
--- species carries half of the current with the four-velocity u_drift at the center of the sheet, so
--- the half-width is w0 = sqrt(sigma) / (2 u_drift) skin depths, with the magnetization sigma = B0^2
--- / (mu0 n0 m c^2); the box, the cells and the run time are set in units of w0. The species collide
--- (Coulomb collisions, kappa = 0.0699 nu_frac, see rt_dg_sr_5m_ff_gem_cross_2x), and the electric
--- field starts as the resistive field that balances the friction. A flux perturbation puts an
--- X-point at x = x_pert, off center: the initial condition is otherwise unchanged by the rotation
--- by pi about z, and the plasmoid that forms at the center of a symmetric run cannot leave.
+-- plasma is uniform (rest-frame density n0, temperature 0.01 m c^2, Synge gas with three velocity
+-- dimensions). Each species carries half of the current with the four-velocity u_drift at the
+-- center of the sheet, so the half-width is w0 = sqrt(sigma) / (2 u_drift) skin depths, with the
+-- magnetization sigma = B0^2 / (mu0 n0 m c^2); the box, the cells and the run time are set in units
+-- of w0. The species collide (Coulomb collisions, kappa = 0.0699 nu_frac, see
+-- rt_dg_sr_5m_ff_gem_cross_2x), and the electric field starts as the resistive field that balances
+-- the friction. A flux perturbation puts an X-point at x = x_pert, off center: the initial
+-- condition is otherwise unchanged by the rotation by pi about z, and the plasmoid that forms at
+-- the center of a symmetric run cannot leave.
 --
 -- Boundaries. Inflow (y) sides: GKYL_FIELD_OPEN for the field (waves and the correction potential
 -- of div(B) leave, and the incoming waves are those of the initial field) and GKYL_SPECIES_OPEN for
@@ -81,8 +82,8 @@ integrated_L2_f_calcs = GKYL_MAX_INT -- Number of times to calculate L2 norm of 
 dt_failure_tol = 1.0e-4 -- Minimum allowable fraction of initial time-step.
 num_failures_max = 20 -- Maximum allowable number of consecutive small time-steps.
 
--- Electron/positron equations (RC equation of state, HLLC fluxes).
-sr_euler = SrEuler.new { eos = G0.SrEulerEOS.RC, gasGamma = 5.0 / 3.0, vdim = 3, rpType = G0.SrEulerRP.HLLC }
+-- Electron/positron equations (Synge gas, HLLC fluxes).
+sr_euler = SrEuler.new { eos = G0.SrEulerEOS.Synge, vdim = 3, rpType = G0.SrEulerRP.HLLC }
 
 -- Conserved state [D, S_x, S_y, S_z, tau] of a species of the force-free sheet: uniform rest-frame
 -- density and temperature, and the spatial four-velocity that carries half of the current

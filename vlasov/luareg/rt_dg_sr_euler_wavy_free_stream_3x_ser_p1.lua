@@ -1,13 +1,13 @@
 -- Free stream of a uniform flow with the DG special relativistic Euler solver on a mapped grid
--- (3x), an ideal gas and the HLLC flux: rt_dg_euler_wavy_free_stream_3x.c for the special
--- relativistic Euler equations. The unit cube is mapped onto itself by the non-orthogonal
--- sinusoidal map x = u + a sin(2 pi u) sin(2 pi v) sin(2 pi w),
--- y = v + a sin(2 pi u) sin(4 pi v) sin(2 pi w), z = w + a sin(2 pi u) sin(2 pi v) sin(4 pi w),
--- a = 0.03, periodic in every direction; the evolved state is J [D, S_x, S_y, S_z, tau], with J the
--- Jacobian of the map and the momentum in the Cartesian components, and the metric terms are the
--- invariant curl form of the cubic expansion of the map. A uniform state,
--- (rho, v, p) = (1, (0.6, -0.4, 0.3), 1) with rho the rest-frame mass density (the Lorentz factor
--- 1.601) and gas_gamma = 1.4, is a steady state that the discrete metric identities of the map keep
+-- (3x), a Synge gas with three velocity dimensions and the HLLC flux:
+-- rt_dg_euler_wavy_free_stream_3x.c for the special relativistic Euler equations. The unit cube is
+-- mapped onto itself by the non-orthogonal sinusoidal map x = u + a sin(2 pi u) sin(2 pi v)
+-- sin(2 pi w), y = v + a sin(2 pi u) sin(4 pi v) sin(2 pi w), z = w + a sin(2 pi u) sin(2 pi v)
+-- sin(4 pi w), a = 0.03, periodic in every direction; the evolved state is
+-- J [D, S_x, S_y, S_z, tau], with J the Jacobian of the map and the momentum in the Cartesian
+-- components, and the metric terms are the invariant curl form of the cubic expansion of the map.
+-- A uniform state, (rho, v, p) = (1, (0.6, -0.4, 0.3), 1) with rho the rest-frame mass density
+-- (the Lorentz factor 1.601), is a steady state that the discrete metric identities of the map keep
 -- to round-off; it is advanced to t = 1. Figures of merit (serendipity p1, 6 x 6 x 6 cells, 61
 -- steps): the coefficients of the state differ from their initial values by less than 2e-14 of the
 -- largest one, and D and tau by less than 7e-15 of their initial values.
@@ -17,7 +17,6 @@ local SrEuler = G0.Vlasov.Eq.SrEuler
 
 -- Physical constants (using normalized code units).
 pi = math.pi -- Pi.
-gas_gamma = 1.4 -- Adiabatic index.
 rho0 = 1.0 -- Rest-frame mass density.
 vx0 = 0.6 -- Fluid velocity (x-direction).
 vy0 = -0.4 -- Fluid velocity (y-direction).
@@ -44,7 +43,7 @@ dt_failure_tol = 1.0e-4 -- Minimum allowable fraction of initial time-step.
 num_failures_max = 20 -- Maximum allowable number of consecutive small time-steps.
 
 -- Fluid equations (ideal gas, HLLC fluxes).
-sr_euler = SrEuler.new { eos = G0.SrEulerEOS.Ideal, gasGamma = gas_gamma, vdim = 3, rpType = G0.SrEulerRP.HLLC }
+sr_euler = SrEuler.new { eos = G0.SrEulerEOS.Synge, vdim = 3, rpType = G0.SrEulerRP.HLLC }
 
 vlasovApp = Vlasov.App.new {
 

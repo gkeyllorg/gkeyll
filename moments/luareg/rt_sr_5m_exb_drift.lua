@@ -2,16 +2,17 @@
 -- longer than the cyclotron period, the finite-volume counterpart of
 -- vlasov/creg/rt_dg_sr_5m_exb_drift_1x.c (uniform; c = 1). The fields are external and static: B
 -- = 800 along z and E = 400 along y, so that the drift velocity is v_E = E / B = 0.5 along x.
--- Electrons and positrons have the RC equation of state, rest-frame density 1 and temperature
--- Theta = 1 (specific enthalpy h = 4.4); the electrons start at the drift (Lorentz factor W =
--- 1.155) and the positrons at rest. The step is the symmetric sequence of the finite-volume
--- solver, half of the implicit fluid-Maxwell source step on either side of the transport.
+-- Electrons and positrons are a Synge gas with three velocity dimensions, rest-frame density 1 and
+-- temperature Theta = 1 (specific enthalpy h = 4.3704); the electrons start at the drift
+-- (Lorentz factor W = 1.155) and the positrons at rest. The step is the symmetric sequence of the
+-- finite-volume solver, half of the implicit fluid-Maxwell source step on either side of the
+-- transport.
 --
--- Figures of merit (2 cells, to t = 20, 18 steps, Omega_c dt / (h W) near 175 for the electrons):
--- the electrons stay at the drift, S and tau changing by less than 2e-15 of their values. The
--- positrons gyrate about it and keep tau - v_E S_x, which the force q (E + v x B) does not change,
--- to 1.2e-12. D does not change. This Lua run matches the C twin
--- (moments/creg/rt_sr_5m_exb_drift.c) bit for bit.
+-- Figures of merit (2 cells, to t = 20, 18 steps): with Omega_c dt / (h W) from 167 to 192, the
+-- electrons stay at the drift, S and tau changing by less than 2e-15 of their values. The positrons
+-- gyrate about it and keep tau - v_E S_x, which the force q (E + v x B) does not change, to
+-- 1.2e-12. D does not change. This Lua run matches the C twin (moments/creg/rt_sr_5m_exb_drift.c)
+-- bit for bit.
 
 local Moments = G0.Moments
 local SrEuler = G0.Moments.Eq.SrEuler
@@ -43,10 +44,10 @@ integrated_mom_calcs = GKYL_MAX_INT -- Number of times to calculate integrated m
 dt_failure_tol = 1.0e-4 -- Minimum allowable fraction of initial time-step.
 num_failures_max = 20 -- Maximum allowable number of consecutive small time-steps.
 
--- Electrons (RC equation of state, HLLC fluxes), at the E x B drift.
-elc_euler = SrEuler.new { eos = G0.SrEulerEOS.RC, gasGamma = 5.0 / 3.0, vdim = 3, rpType = G0.SrEulerRP.HLLC }
--- Positrons (RC equation of state, HLLC fluxes), at rest.
-pos_euler = SrEuler.new { eos = G0.SrEulerEOS.RC, gasGamma = 5.0 / 3.0, vdim = 3, rpType = G0.SrEulerRP.HLLC }
+-- Electrons (Synge gas, HLLC fluxes), at the E x B drift.
+elc_euler = SrEuler.new { eos = G0.SrEulerEOS.Synge, vdim = 3, rpType = G0.SrEulerRP.HLLC }
+-- Positrons (Synge gas, HLLC fluxes), at rest.
+pos_euler = SrEuler.new { eos = G0.SrEulerEOS.Synge, vdim = 3, rpType = G0.SrEulerRP.HLLC }
 
 momentApp = Moments.App.new {
 

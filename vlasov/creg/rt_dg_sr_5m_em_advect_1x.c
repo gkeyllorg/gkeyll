@@ -1,21 +1,22 @@
 // Advection in specified electromagnetic fields with a DG special relativistic Euler fluid of the
 // Vlasov app (1x, uniform; c = 1), the counterpart of rt_dg_5m_em_advect_1x.c and of
-// rt_vlasov_sr_em_advect_1x3v.c: an electron fluid (ideal gas with adiabatic index 5/3, rest-frame
-// density 1, Theta = 0.25) at rest in the external fields E_z = cos(omega t) and B_0 = 1 along x,
-// omega = 0.5 Omega_c with Omega_c = q B_0 / m the cyclotron frequency, the non-resonant case. The
-// fields are external (the field itself is static) and the fluid does not feed back on them. The
-// fluid-field coupling is the implicit source step of the staggered operator split, the external
-// field evaluated at the midpoint of each source interval.
+// rt_vlasov_sr_em_advect_1x3v.c: an electron fluid (Synge gas with three velocity dimensions,
+// rest-frame density 1, Theta = 0.25) at rest in the external fields E_z = cos(omega t) and B_0 = 1
+// along x, omega = 0.5 Omega_c with Omega_c = q B_0 / m the cyclotron frequency, the non-resonant
+// case. The fields are external (the field itself is static) and the fluid does not feed back on
+// them. The fluid-field coupling is the implicit source step of the staggered operator split, the
+// external field evaluated at the midpoint of each source interval.
 //
 // The uniform fluid follows d(h u)/dt = (q / m) (E + u x B / W), with u the four-velocity, W =
-// sqrt(1 + |u|^2) and h = 1 + 2.5 Theta W^(-2/3) the specific enthalpy on the isentrope of the
-// fluid (its rest-frame density is D / W). Integrated with the classical Runge-Kutta scheme (step
-// 2e-4), S / D = h u has the y and z components (-2.684029, 4.014681) at t = 10 and the largest
-// magnitude 4.8994 at t = 9.425: the drive accelerates the fluid to relativistic speed, which
-// detunes the cyclotron frequency Omega_c / (h W).
+// sqrt(1 + |u|^2) and h = K_3(1/Theta)/K_2(1/Theta) the specific enthalpy on the isentrope of the
+// fluid, on which ln(Theta K_2(1/Theta)) + h/Theta - ln(D/W) is constant (its rest-frame density is
+// D / W; K_n the modified Bessel functions). Integrated with the classical Runge-Kutta scheme
+// (step 2e-4), S / D = h u has the y and z components (-2.573952, 4.013299) at t = 10 and the
+// largest magnitude 4.8388 at t = 9.425: the drive accelerates the fluid to relativistic speed,
+// which detunes the cyclotron frequency Omega_c / (h W).
 //
-// Figures of merit (2 cells, 80 steps): at t = 10, S_y / D = -2.682902 and S_z / D = 4.014490,
-// errors 1.1e-3 and 1.9e-4; D does not change and the state stays uniform.
+// Figures of merit (2 cells, 80 steps): at t = 10, S_y / D = -2.573057 and S_z / D = 4.012926,
+// errors 8.9e-4 and 3.7e-4; D does not change and the state stays uniform.
 
 #include <math.h>
 #include <stdio.h>
@@ -212,10 +213,9 @@ main(int argc, char **argv)
   // Construct communicator for use in app.
   struct gkyl_comm *comm = gkyl_vlasov_comms_new(app_args.use_mpi, app_args.use_gpu, false, stderr);
 
-  // Electrons (ideal gas with adiabatic index 5/3, HLLC fluxes).
+  // Electrons (Synge gas, HLLC fluxes).
   struct gkyl_wv_sr_euler_inp elc_euler_inp = {
-    .eos = WV_SR_EULER_EOS_IDEAL,
-    .gas_gamma = 5.0 / 3.0,
+    .eos = WV_SR_EULER_EOS_SYNGE,
     .vdim = 3,
     .rp_type = WV_SR_EULER_RP_HLLC,
     .use_gpu = app_args.use_gpu,
