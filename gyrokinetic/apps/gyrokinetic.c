@@ -2396,25 +2396,6 @@ gkyl_gyrokinetic_app_write_field(gkyl_gyrokinetic_app *app, double tm, int frame
 
     write_field_with_metadata(app, frame, "field", "Electrostatic potential.", app->field->phi_host);
 
-    // Package metadata.
-    struct gkyl_msgpack_map_elem io_meta_phi[] = {
-      {.key = "Description", .elem_type = GKYL_MP_STRING, .cval = "Electrostatic potential."},
-    };
-    int io_meta_len[] = {app->io_meta_dg_len, app->gk_geom->io_meta_basic_len, 1};
-    const struct gkyl_msgpack_map_elem *io_meta[] = {
-      app->io_meta_dg, app->gk_geom->io_meta_basic, io_meta_phi
-    };
-    struct gkyl_msgpack_data *mt =
-      gkyl_msgpack_create_union(sizeof(io_meta_len) / sizeof(int), io_meta_len, io_meta);
-
-    const char *fmt = "%s-field_%d.gkyl";
-    int sz = gkyl_calc_strlen(fmt, app->name, frame);
-    char fileNm[sz + 1]; // ensures no buffer overflow
-    snprintf(fileNm, sizeof fileNm, fmt, app->name, frame);
-
-    gkyl_comm_array_write(app->comm, &app->grid, &app->local, mt, app->field->phi_host, fileNm);
-    gkyl_msgpack_data_release(mt);
-
     if (app->field->is_em) {
       // Solve ampere to output it and compare with stepped apar.
       struct gkyl_array *distf[app->num_species];
