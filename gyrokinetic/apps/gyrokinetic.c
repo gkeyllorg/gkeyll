@@ -4971,9 +4971,13 @@ gkyl_gyrokinetic_app_from_file_em(
   if (rstat.io_status == GKYL_ARRAY_RIO_SUCCESS) {
     rstat.io_status =
       gkyl_comm_array_read(app->comm, &app->grid, &app->local, app->field->apar_host, fname_apar);
-    if (app->use_gpu) {
-      gkyl_array_copy(app->field->apar, app->field->apar_host);
-    }
+  }
+  if (rstat.io_status != GKYL_ARRAY_RIO_SUCCESS) {
+    // Return now so the dApar/dt read below cannot hide a failed Apar read.
+    return rstat;
+  }
+  if (app->use_gpu) {
+    gkyl_array_copy(app->field->apar, app->field->apar_host);
   }
 
   rstat = header_from_file(app, fname_apardot);
@@ -5201,7 +5205,10 @@ gkyl_gyrokinetic_app_read_from_frame(gkyl_gyrokinetic_app *app, int frame)
           gk_field_calc_apar_ic(app, app->field, app->field->apar);
         } else {
           // Load Apar and Apardot from last frame.
-          gkyl_gyrokinetic_app_from_frame_em(app, frame);
+          struct gkyl_app_restart_status rstat_em = gkyl_gyrokinetic_app_from_frame_em(app, frame);
+          if (rstat_em.io_status != GKYL_ARRAY_RIO_SUCCESS) {
+            return rstat_em;
+          }
         }
       }
     } else {
