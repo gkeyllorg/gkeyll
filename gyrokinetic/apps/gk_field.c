@@ -166,6 +166,16 @@ gk_field_em_energy_reduce(
   return app->cdim == 1 ? energy * field->es_energy_fac_1d : energy;
 }
 
+// The 1x A_parallel energy uses a scalar factor.
+static double
+gk_field_apar_energy_reduce(
+  gkyl_gyrokinetic_app *app, const struct gk_field *field, const double *energy_local
+)
+{
+  double energy = gk_field_energy_reduce(app, field, energy_local);
+  return app->cdim == 1 ? energy * field->apar_energy_fac_1d : energy;
+}
+
 static void
 gk_field_energy_bg_none(
   gkyl_gyrokinetic_app *app, const struct gk_field *field, double factor, double *out
@@ -227,90 +237,28 @@ gk_field_calc_energy_enabled(
   }
 
   if (field->is_em) {
-    // Calculate Aparallel energy.
+    // A_parallel energy.
     gkyl_array_integrate_advance(
       field->calc_em_energy, field->apar, 1.0, field->apar_energy_fac, &app->local, &app->local,
       field->em_energy_red
     );
+    double apar_energy_global[1] = {gk_field_apar_energy_reduce(app, field, field->em_energy_red)};
+    gkyl_dynvec_append(field->integ_apar_energy, tm, apar_energy_global);
 
-    gkyl_comm_allreduce(
-      app->comm, GKYL_DOUBLE, GKYL_SUM, 1, field->em_energy_red, field->em_energy_red_global
-    );
-
-    double energy_global[1] = {0.0};
-    if (app->use_gpu) {
-      gkyl_cu_memcpy(
-        energy_global, field->em_energy_red_global, sizeof(double[1]), GKYL_CU_MEMCPY_D2H
-      );
-    } else {
-      energy_global[0] = field->em_energy_red_global[0];
-    }
-
-    if (app->cdim == 1) {
-      energy_global[0] *= field->apar_energy_fac_1d;
-    }
-
-    gkyl_dynvec_append(field->integ_apar_energy, tm, energy_global);
-
-    // Calculate d(Aparallel)/dt energy.
+    // Same integral applied to dApar/dt (without the 1x factor).
     gkyl_array_integrate_advance(
       field->calc_em_energy, field->apardot, 1.0, field->apar_energy_fac, &app->local, &app->local,
       field->em_energy_red
     );
-
-    gkyl_comm_allreduce(
-      app->comm, GKYL_DOUBLE, GKYL_SUM, 1, field->em_energy_red, field->em_energy_red_global
-    );
-
-    double energy_dot_global[1] = {0.0};
-    if (app->use_gpu) {
-      gkyl_cu_memcpy(
-        energy_dot_global, field->em_energy_red_global, sizeof(double[1]), GKYL_CU_MEMCPY_D2H
-      );
-    } else {
-      energy_dot_global[0] = field->em_energy_red_global[0];
-    }
-
-    // if (app->cdim == 1)
-    //   energy_dot_global[0] *= field->apar_energy_fac_1d;
-
-    gkyl_dynvec_append(field->integ_apardot_energy, tm, energy_dot_global);
+    double apardot_energy_global[1] = {gk_field_energy_reduce(app, field, field->em_energy_red)};
+    gkyl_dynvec_append(field->integ_apardot_energy, tm, apardot_energy_global);
 
     if (field->time_rate_diags) {
-      gkyl_comm_allreduce(
-        app->comm, GKYL_DOUBLE, GKYL_SUM, 1, field->apar_energy_red_old, field->em_energy_red_global
-      );
-      double energy_dot_global_old[1] = {0.0};
-      if (app->use_gpu) {
-        gkyl_cu_memcpy(
-          energy_dot_global_old, field->em_energy_red_global, sizeof(double[1]), GKYL_CU_MEMCPY_D2H
-        );
-      } else {
-        energy_dot_global_old[0] = field->em_energy_red_global[0];
-      }
-      if (app->cdim == 1) {
-        energy_dot_global_old[0] *= field->apar_energy_fac_1d;
-      }
-
-      gkyl_comm_allreduce(
-        app->comm, GKYL_DOUBLE, GKYL_SUM, 1, field->apar_energy_red_new, field->em_energy_red_global
-      );
-      double energy_dot_global_new[1] = {0.0};
-      if (app->use_gpu) {
-        gkyl_cu_memcpy(
-          energy_dot_global_new, field->em_energy_red_global, sizeof(double[1]), GKYL_CU_MEMCPY_D2H
-        );
-      } else {
-        energy_dot_global_new[0] = field->em_energy_red_global[0];
-      }
-      if (app->cdim == 1) {
-        energy_dot_global_new[0] *= field->apar_energy_fac_1d;
-      }
-
-      double energy_dot_global[1] = {0.0};
-      energy_dot_global[0] = energy_dot_global_new[0] - energy_dot_global_old[0];
-
-      gkyl_dynvec_append(field->integ_apar_energy_dot, tm, energy_dot_global);
+      double apar_energy_dot_global[1] = {
+        gk_field_apar_energy_reduce(app, field, field->apar_energy_red_new) -
+        gk_field_apar_energy_reduce(app, field, field->apar_energy_red_old)
+      };
+      gkyl_dynvec_append(field->integ_apar_energy_dot, tm, apar_energy_dot_global);
     }
   }
 }
@@ -393,17 +341,8 @@ gk_field_energy_dt_new(struct gkyl_gyrokinetic_app *app, struct gk_field *gkf)
   gkf->is_first_energy_dot_write_call = true;
   if (gkf->is_em) {
     gkf->calc_apar_energy_dt_func = gk_field_calc_apar_energy_dt_active;
-    if (app->use_gpu) {
-      gkf->apar_energy_red_new = gkyl_cu_malloc(sizeof(double[1]));
-      gkf->apar_energy_red_old = gkyl_cu_malloc(sizeof(double[1]));
-      gkyl_cu_memset(gkf->apar_energy_red_new, 0, sizeof(double[1]));
-      gkyl_cu_memset(gkf->apar_energy_red_old, 0, sizeof(double[1]));
-    } else {
-      gkf->apar_energy_red_new = gkyl_malloc(sizeof(double[1]));
-      gkf->apar_energy_red_old = gkyl_malloc(sizeof(double[1]));
-      memset(gkf->apar_energy_red_new, 0, sizeof(double[1]));
-      memset(gkf->apar_energy_red_old, 0, sizeof(double[1]));
-    }
+    gkf->apar_energy_red_new = gkyl_calloc_hodev(app->use_gpu, 1, sizeof(double));
+    gkf->apar_energy_red_old = gkyl_calloc_hodev(app->use_gpu, 1, sizeof(double));
     gkf->integ_apar_energy_dot = gkyl_dynvec_new(GKYL_DOUBLE, 1);
   }
   gkf->is_first_apar_energy_dot_write_call = true;
@@ -454,13 +393,8 @@ gk_field_energy_dt_release(const struct gkyl_gyrokinetic_app *app, struct gk_fie
   gkyl_free_hodev(app->use_gpu, gkf->bg_energy_red_new);
   gkyl_dynvec_release(gkf->integ_energy_dot);
   if (gkf->is_em) {
-    if (app->use_gpu) {
-      gkyl_cu_free(gkf->apar_energy_red_new);
-      gkyl_cu_free(gkf->apar_energy_red_old);
-    } else {
-      gkyl_free(gkf->apar_energy_red_new);
-      gkyl_free(gkf->apar_energy_red_old);
-    }
+    gkyl_free_hodev(app->use_gpu, gkf->apar_energy_red_new);
+    gkyl_free_hodev(app->use_gpu, gkf->apar_energy_red_old);
     gkyl_dynvec_release(gkf->integ_apar_energy_dot);
   }
 }
