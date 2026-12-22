@@ -107,7 +107,8 @@ gk_geometry_diag_numbers(FILE *stream, const char *names, const double *values, 
 int
 gk_geometry_diag_records(
   const char *path, const char *description, const char *components, const char *sampling,
-  const struct gkyl_array *records, const struct gkyl_msgpack_map_elem *extra, int extra_count
+  const struct gkyl_gyrokinetic_app *app, const struct gkyl_array *records,
+  const struct gkyl_msgpack_map_elem *extra, int extra_count
 )
 {
   if (!records->size) {
@@ -130,9 +131,9 @@ gk_geometry_diag_records(
     {.key = "sampling", .elem_type = GKYL_MP_STRING, .cval = (char *)sampling},
     {.key = "coordinate", .elem_type = GKYL_MP_STRING, .cval = "sample_index"},
   };
-  int lengths[] = {sizeof fields / sizeof fields[0], extra_count};
-  const struct gkyl_msgpack_map_elem *list[] = {fields, extra};
-  struct gkyl_msgpack_data *meta = gkyl_msgpack_create_union(extra_count ? 2 : 1, lengths, list);
+  int lengths[] = {app->io_meta_basic_len, sizeof fields / sizeof fields[0], extra_count};
+  const struct gkyl_msgpack_map_elem *list[] = {app->io_meta_basic, fields, extra};
+  struct gkyl_msgpack_data *meta = gkyl_msgpack_create_union(3, lengths, list);
 
   int status = gkyl_grid_sub_array_write(&grid, &range, meta, records, path);
   gkyl_msgpack_data_release(meta);
@@ -369,7 +370,7 @@ gyrokinetic_app_write_geometry_diagnostics(struct gkyl_gyrokinetic_app *app)
 
   // Equilibrium selection is shared within the block, so only rank zero writes it.
   if (geo->xpoint_diagnostic) {
-    cstr path = cstr_from_fmt("%s-geometry_xpoints.json", app->name);
+    cstr path = cstr_from_fmt("%sgeometry_xpoints.json", app->io_prefix);
     FILE *stream = gk_geometry_diag_open(app->comm, path.str, rank == 0);
     if (stream) {
       fputs("{\"Description\":\"Selected equilibrium X-points.\",\"app\":", stream);
@@ -398,7 +399,7 @@ gyrokinetic_app_write_geometry_diagnostics(struct gkyl_gyrokinetic_app *app)
   }
 
   // Each rank reports its own interior and surface metric statistics.
-  cstr path = cstr_from_fmt("%s-geometry_metrics_rank%d.json", app->name, rank);
+  cstr path = cstr_from_fmt("%sgeometry_metrics_rank%d.json", app->io_prefix, rank);
   FILE *stream = gk_geometry_diag_open(app->comm, path.str, true);
   if (stream) {
     fputs("{\"Description\":\"Nodal metric extrema and invalid counts.\",\"app\":", stream);
@@ -427,11 +428,11 @@ gyrokinetic_app_write_geometry_diagnostics(struct gkyl_gyrokinetic_app *app)
   // Optional tokamak maps retain cell-arc records for output at this stage.
   int64_t failed = 0, any_failed;
   if (geo->theta_arc_diagnostic) {
-    path = cstr_from_fmt("%s-geometry_theta_arc_rank%d.gkyl", app->name, rank);
+    path = cstr_from_fmt("%sgeometry_theta_arc_rank%d.gkyl", app->io_prefix, rank);
     failed = gk_geometry_diag_records(
       path.str, "Theta-cell poloidal arclength.",
       "radial_corner,theta_cell,psi,R0,Z0,R1,Z1,arc,valid",
-      "radial corners; theta cells; first alpha slice; rank-local indices",
+      "radial corners; theta cells; first alpha slice; rank-local indices", app,
       geo->theta_arc_diagnostic, NULL, 0
     );
     cstr_drop(&path);

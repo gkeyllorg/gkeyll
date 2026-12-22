@@ -170,29 +170,30 @@ gks_rad_write_drag_enabled(gkyl_gyrokinetic_app *app, struct gk_species *gks, do
   );
 
   // Construct the file handles for vparallel and mu drag
-  const char *fmt_nvnu_surf = "%s-%s_radiation_nvnu_surf_%d.gkyl";
-  int sz_nvnu_surf = gkyl_calc_strlen(fmt_nvnu_surf, app->name, gks->info.name, frame);
+  const char *fmt_nvnu_surf = "%s%s_radiation_nvnu_surf_%d.gkyl";
+  int sz_nvnu_surf = gkyl_calc_strlen(fmt_nvnu_surf, app->io_prefix, gks->info.name, frame);
   char fileNm_nvnu_surf[sz_nvnu_surf + 1]; // ensures no buffer overflow
   snprintf(
-    fileNm_nvnu_surf, sizeof fileNm_nvnu_surf, fmt_nvnu_surf, app->name, gks->info.name, frame
+    fileNm_nvnu_surf, sizeof fileNm_nvnu_surf, fmt_nvnu_surf, app->io_prefix, gks->info.name, frame
   );
 
-  const char *fmt_nvsqnu_surf = "%s-%s_radiation_nvsqnu_surf_%d.gkyl";
-  int sz_nvsqnu_surf = gkyl_calc_strlen(fmt_nvsqnu_surf, app->name, gks->info.name, frame);
+  const char *fmt_nvsqnu_surf = "%s%s_radiation_nvsqnu_surf_%d.gkyl";
+  int sz_nvsqnu_surf = gkyl_calc_strlen(fmt_nvsqnu_surf, app->io_prefix, gks->info.name, frame);
   char fileNm_nvsqnu_surf[sz_nvsqnu_surf + 1]; // ensures no buffer overflow
   snprintf(
-    fileNm_nvsqnu_surf, sizeof fileNm_nvsqnu_surf, fmt_nvsqnu_surf, app->name, gks->info.name, frame
+    fileNm_nvsqnu_surf, sizeof fileNm_nvsqnu_surf, fmt_nvsqnu_surf, app->io_prefix, gks->info.name,
+    frame
   );
 
-  const char *fmt_nvnu = "%s-%s_radiation_nvnu_%d.gkyl";
-  int sz_nvnu = gkyl_calc_strlen(fmt_nvnu, app->name, gks->info.name, frame);
+  const char *fmt_nvnu = "%s%s_radiation_nvnu_%d.gkyl";
+  int sz_nvnu = gkyl_calc_strlen(fmt_nvnu, app->io_prefix, gks->info.name, frame);
   char fileNm_nvnu[sz_nvnu + 1]; // ensures no buffer overflow
-  snprintf(fileNm_nvnu, sizeof fileNm_nvnu, fmt_nvnu, app->name, gks->info.name, frame);
+  snprintf(fileNm_nvnu, sizeof fileNm_nvnu, fmt_nvnu, app->io_prefix, gks->info.name, frame);
 
-  const char *fmt_nvsqnu = "%s-%s_radiation_nvsqnu_%d.gkyl";
-  int sz_nvsqnu = gkyl_calc_strlen(fmt_nvsqnu, app->name, gks->info.name, frame);
+  const char *fmt_nvsqnu = "%s%s_radiation_nvsqnu_%d.gkyl";
+  int sz_nvsqnu = gkyl_calc_strlen(fmt_nvsqnu, app->io_prefix, gks->info.name, frame);
   char fileNm_nvsqnu[sz_nvsqnu + 1]; // ensures no buffer overflow
-  snprintf(fileNm_nvsqnu, sizeof fileNm_nvsqnu, fmt_nvsqnu, app->name, gks->info.name, frame);
+  snprintf(fileNm_nvsqnu, sizeof fileNm_nvsqnu, fmt_nvsqnu, app->io_prefix, gks->info.name, frame);
 
   // copy data from device to host before writing it out
   if (app->use_gpu) {
@@ -338,15 +339,15 @@ gks_rad_write_emissivity_enabled(
     }
 
     // Construct the file handles for vparallel and mu drag
-    const char *fmt_emissivity = "%s-%s_radiation_emissivity_%s_%d.gkyl";
+    const char *fmt_emissivity = "%s%s_radiation_emissivity_%s_%d.gkyl";
     if (gks->rad.is_neut_species[i]) {
       int sz_emissivity = gkyl_calc_strlen(
-        fmt_emissivity, app->name, gks->info.name,
+        fmt_emissivity, app->io_prefix, gks->info.name,
         app->neut_species[gks->rad.collide_with_idx[i]].info.name, frame
       );
       char fileNm_emissivity[sz_emissivity + 1]; // ensures no buffer overflow
       snprintf(
-        fileNm_emissivity, sizeof fileNm_emissivity, fmt_emissivity, app->name, gks->info.name,
+        fileNm_emissivity, sizeof fileNm_emissivity, fmt_emissivity, app->io_prefix, gks->info.name,
         app->neut_species[gks->rad.collide_with_idx[i]].info.name, frame
       );
 
@@ -357,12 +358,12 @@ gks_rad_write_emissivity_enabled(
       num_neut_species++;
     } else {
       int sz_emissivity = gkyl_calc_strlen(
-        fmt_emissivity, app->name, gks->info.name,
+        fmt_emissivity, app->io_prefix, gks->info.name,
         app->species[gks->rad.collide_with_idx[i]].info.name, frame
       );
       char fileNm_emissivity[sz_emissivity + 1]; // ensures no buffer overflow
       snprintf(
-        fileNm_emissivity, sizeof fileNm_emissivity, fmt_emissivity, app->name, gks->info.name,
+        fileNm_emissivity, sizeof fileNm_emissivity, fmt_emissivity, app->io_prefix, gks->info.name,
         app->species[gks->rad.collide_with_idx[i]].info.name, frame
       );
 
@@ -456,13 +457,13 @@ gks_rad_write_integrated_mom_enabled(gkyl_gyrokinetic_app *app, struct gk_specie
   gkyl_comm_get_rank(app->comm, &rank);
   if (rank == 0) {
     // write out integrated diagnostic moments
-    const char *fmt = "%s-%s_radiation_integrated_%s.gkyl";
+    const char *fmt = "%s%s_radiation_integrated_%s.gkyl";
     int sz = gkyl_calc_strlen(
-      fmt, app->name, gks->info.name, gkyl_distribution_moments_strs[gks->rad.integ_moms.type]
+      fmt, app->io_prefix, gks->info.name, gkyl_distribution_moments_strs[gks->rad.integ_moms.type]
     );
     char fileNm[sz + 1]; // ensures no buffer overflow
     snprintf(
-      fileNm, sizeof fileNm, fmt, app->name, gks->info.name,
+      fileNm, sizeof fileNm, fmt, app->io_prefix, gks->info.name,
       gkyl_distribution_moments_strs[gks->rad.integ_moms.type]
     );
 

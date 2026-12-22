@@ -1299,7 +1299,6 @@ struct gk_species {
   // Basis on device (points to host basis if running w/o GPU).
   struct gkyl_basis *basis_on_dev;
 
-  struct gkyl_job_pool *job_pool; // Job pool
   struct gkyl_rect_grid grid;
   struct gkyl_range local, local_ext; // Local ranges in the species grid.
   struct gkyl_range global, global_ext; // Global ranges in the species grid.
@@ -1493,7 +1492,6 @@ struct gk_neut_species {
   struct gkyl_basis basis; // Species basis.
   struct gkyl_basis *basis_on_dev; // Species basis on device (or host if use_gpu=false).
 
-  struct gkyl_job_pool *job_pool; // Job pool.
   struct gkyl_rect_grid grid;
   struct gkyl_range local, local_ext; // Local, local-ext species ranges.
   struct gkyl_range global, global_ext; // Global, global-ext species ranges.
@@ -1832,8 +1830,11 @@ struct gk_eirene {
 // Gyrokinetic object: used as opaque pointer in user code.
 struct gkyl_gyrokinetic_app {
   struct gkyl_gyrokinetic_fdot_args fdot_args; // Solver-owned state pointer arrays.
-  char name[128]; // Name of app.
-  struct gkyl_job_pool *job_pool; // Job pool.
+  char name[128]; // Simulation name.
+  char io_prefix[160]; // Filename prefix including the quantity separator.
+
+  bool is_multib; // Is this a block in a multiblock sim?
+  int multib_bid; // Global block index, or -1 for a single-block app.
 
   int cdim; // Configuration space dimensions.
   int poly_order; // Polynomial order.
@@ -1941,8 +1942,6 @@ struct gkyl_gyrokinetic_app {
   bool is_first_dt_write_call; // Flag for integrated moments dynvec written first time.
 
   struct gk_app_balance gkbal; // App level balance diagnostics.
-
-  bool is_multib; // Is this a block in a multiblock sim?
 };
 
 /**
@@ -1960,19 +1959,6 @@ struct gkyl_msgpack_map_elem *gyrokinetic_app_input_metadata(
 );
 
 struct tok_wall_trial;
-
-/**
- * Construct geometry with an explicit internal multiblock status.
- *
- * @param gk Input, with already-merged metadata for a multiblock child.
- * @param is_multib True only for a child created by the multiblock app.
- * @param write_geometry Write geometry files after construction.
- * @param trial Borrowed disposable wall-trial context; NULL for ordinary construction.
- * @return App with initialized geometry, or NULL after a recoverable disposable refusal.
- */
-gkyl_gyrokinetic_app *gyrokinetic_app_new_geom(
-  struct gkyl_gk *gk, bool is_multib, bool write_geometry, struct tok_wall_trial *trial
-);
 
 /** gkyl_gyrokinetic_app private API */
 
@@ -1994,25 +1980,6 @@ gk_fetch_bc_with_dir_edge(
   }
   return out;
 }
-
-/**
- * Allocate a new gyrokinetic app and initialize its conf-space grid and
- * geometry. This method needs to be complemented by
- * gkyl_gyrokinetic_app_new_solver below.
- *
- * @param gk Gyrokinetic input struct.
- * @return A gyrokinetic app object.
- */
-gkyl_gyrokinetic_app *gkyl_gyrokinetic_app_new_geom(struct gkyl_gk *gk);
-
-/**
- * Allocate a geometry-only gyrokinetic app without writing geometry files.
- * The returned app must be released with gkyl_gyrokinetic_app_release_geom.
- *
- * @param gk Gyrokinetic input struct.
- * @return A gyrokinetic app object.
- */
-gkyl_gyrokinetic_app *gkyl_gyrokinetic_app_new_geom_no_write(struct gkyl_gk *gk);
 
 /**
  * Initialize the rest of the gyrokinetic app solver, after having called
@@ -5657,13 +5624,13 @@ void gyrokinetic_post_positivity_quasineut_release(gkyl_gyrokinetic_app *app);
  * Initialize an app using an optional already-validated host geometry and position map.
  *
  * @param gk Input for the target backend.
- * @param is_multib Whether this is a multiblock child.
+ * @param multib_bid Global block index, or -1 for an ordinary single-block app.
  * @param write_geometry Whether to publish files.
  * @param trial Optional recoverable construction context.
  * @param prepared Borrowed CPU geometry-only app, or NULL to construct normally.
  * @return Initialized app, or NULL on recoverable refusal.
  */
-struct gkyl_gyrokinetic_app *gyrokinetic_app_new_geom_prepared(
-  struct gkyl_gk *gk, bool is_multib, bool write_geometry, struct tok_wall_trial *trial,
+struct gkyl_gyrokinetic_app *gyrokinetic_app_new_geom_for_multib(
+  struct gkyl_gk *gk, int multib_bid, bool write_geometry, struct tok_wall_trial *trial,
   const struct gkyl_gyrokinetic_app *prepared
 );

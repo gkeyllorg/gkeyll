@@ -138,7 +138,7 @@ calc_tot_and_max_cuts(const struct gkyl_gk_block_geom *gk_block_geom, int tot_ma
  * @param write_geometry Whether to publish geometry files.
  * @param trial Optional disposable wall-trial status.
  * @param host_stage Build CPU objects and suppress publication for optimization.
- * @param prepared Optional validated host app to reuse instead of retracing.
+ * @param prepared Optional host app to reuse traced geo instead of retracing.
  * @return Owned geometry-only app, or NULL on recoverable refusal.
  */
 static struct gkyl_gyrokinetic_app *
@@ -151,18 +151,12 @@ singleb_app_new_geom_backend(
 {
   // For kinetic simulations, block dimension defined configuration-space dimensionality.
   int cdim = gkyl_gk_block_geom_ndim(mbapp->gk_block_geom);
-  int num_blocks = gkyl_gk_block_geom_num_blocks(mbapp->gk_block_geom);
 
   // Construct top-level single-block input on the heap; this struct is large
   // enough to overflow the default stack in geometry-only multiblock tests.
   struct gkyl_gk *app_inp = gkyl_calloc(1, sizeof(*app_inp));
 
   strcpy(app_inp->name, mbinp->name);
-  if (num_blocks > 1) {
-    cstr app_name = cstr_from_fmt("%s_b%d", mbinp->name, bid);
-    strcpy(app_inp->name, app_name.str);
-    cstr_drop(&app_name);
-  }
 
   // Set the configuration-space extents, cells, and geometry.
   app_inp->cdim = cdim;
@@ -233,12 +227,31 @@ singleb_app_new_geom_backend(
     app_inp->periodic_dirs[i] = mbinp->periodic_dirs[i];
   }
 
-  app_inp->metadata.num_attributes = mbapp->io_meta_basic_len;
-  app_inp->metadata.attributes = mbapp->io_meta_basic;
+  struct gkyl_msgpack_map_elem block_meta = {
+    .key = "block",
+    .elem_type = GKYL_MP_UNSIGNED_INT,
+    .uval = bid,
+  };
+  int lengths[] = {mbapp->io_meta_basic_len, 1};
+  const struct gkyl_msgpack_map_elem *lists[] = {mbapp->io_meta_basic, &block_meta};
+  app_inp->metadata.attributes =
+    gkyl_msgpack_map_elem_union(2, lengths, lists, &app_inp->metadata.num_attributes);
 
   struct gkyl_gyrokinetic_app *app =
-    gyrokinetic_app_new_geom_prepared(app_inp, true, write_geometry, trial, prepared);
+    gyrokinetic_app_new_geom_for_multib(app_inp, bid, write_geometry, trial, prepared);
+
+  // A one-block multiblock app still uses the periodic single-block shift.
+  if (app && gkyl_gk_block_geom_num_blocks(mbapp->gk_block_geom) == 1) {
+    if (app->delta_ts_x_lo && !app_inp->geometry.core_parallel_bcs.lower_shift_func) {
+      gyrokinetic_calc_periodic_ts_shift(app);
+    }
+    if (write_geometry && gyrokinetic_app_write_ts_shift(app)) {
+      gkyl_exit("Required multiblock twist-shift output failed.");
+    }
+  }
+
   gkyl_comm_release(comm);
+  gkyl_msgpack_map_elem_release(app_inp->metadata.num_attributes, app_inp->metadata.attributes);
   gkyl_free(app_inp);
   return app;
 }
@@ -323,6 +336,7 @@ singleb_app_new_solver(
   app_inp->cfl_frac_omegaH = mbinp->cfl_frac_omegaH;
   app_inp->diagnostics = mbinp->diagnostics;
   app_inp->eirene = mbinp->eirene;
+  strcpy(app_inp->name, mbinp->name);
 
   for (int i = 0; i < num_species; ++i) {
     const struct gkyl_gyrokinetic_multib_species *sp = &mbinp->species[i];
@@ -1446,6 +1460,7 @@ gyrokinetic_multib_calc_ts_shift(struct gkyl_gyrokinetic_multib_app *mbapp)
 
 static gkyl_gyrokinetic_multib_app *
 gyrokinetic_multib_app_new_geom_impl(const struct gkyl_gyrokinetic_multib *);
+
 static gkyl_gyrokinetic_multib_app *gyrokinetic_multib_app_new_impl(const struct gkyl_gyrokinetic_multib
                                                                       *);
 
@@ -2759,11 +2774,12 @@ multib_diag_modal_write(
     {.key = "direction", .elem_type = GKYL_MP_UNSIGNED_INT, .uval = dir},
     {.key = "edge", .elem_type = GKYL_MP_UNSIGNED_INT, .uval = edge},
   };
-  int length = sizeof fields / sizeof fields[0];
-  const struct gkyl_msgpack_map_elem *list[] = {fields};
-  struct gkyl_msgpack_data *meta = gkyl_msgpack_create_union(1, &length, list);
-  cstr path =
-    cstr_from_fmt("%s-geometry_modal_d%d_e%d_%s_rank%d.gkyl", app->name, dir, edge, quantity, rank);
+  int lengths[] = {app->io_meta_basic_len, sizeof fields / sizeof fields[0]};
+  const struct gkyl_msgpack_map_elem *list[] = {app->io_meta_basic, fields};
+  struct gkyl_msgpack_data *meta = gkyl_msgpack_create_union(2, lengths, list);
+  cstr path = cstr_from_fmt(
+    "%sgeometry_modal_d%d_e%d_%s_rank%d.gkyl", app->io_prefix, dir, edge, quantity, rank
+  );
   int status = gkyl_grid_sub_array_write(&grid, &range, meta, packed, path.str);
   cstr_drop(&path);
   gkyl_msgpack_data_release(meta);
@@ -3328,7 +3344,7 @@ gyrokinetic_multib_app_write_interface_pointwise_diag(gkyl_gyrokinetic_multib_ap
           }
         }
         cstr path =
-          cstr_from_fmt("%s-geometry_pointwise_d%d_e%d_rank%d.gkyl", sbapp->name, d, e, rank);
+          cstr_from_fmt("%sgeometry_pointwise_d%d_e%d_rank%d.gkyl", sbapp->io_prefix, d, e, rank);
         struct gkyl_msgpack_map_elem parameters[] = {
           {
             .key = "comparison_status",
@@ -3382,7 +3398,7 @@ gyrokinetic_multib_app_write_interface_pointwise_diag(gkyl_gyrokinetic_multib_ap
           path.str, "Interface geometry and X-point cut mismatch.",
           "block,direction,edge,partner_block,partner_direction,partner_edge,ftype,partner_ftype,orientation,canonical_valid,transfer_status,interface_cell,node_in_cell,interface_node,partner_interface_cell,partner_node_in_cell,partner_interface_node,cell_idx0,cell_idx1,cell_idx2,face_idx0,face_idx1,face_idx2,quad_idx0,quad_idx1,quad_idx2,objective_available,local_valid,local_R,local_Z,local_phi,local_psi_requested,local_psi_evaluated,local_psi_residual,local_epsi_R,local_epsi_phi,local_epsi_Z,local_etheta_R,local_etheta_phi,local_etheta_Z,local_jacobian_signed,local_jacobian_abs,partner_native_valid,partner_native_R,partner_native_Z,partner_native_phi,partner_native_psi_requested,partner_native_psi_evaluated,partner_native_psi_residual,partner_native_epsi_R,partner_native_epsi_phi,partner_native_epsi_Z,partner_native_etheta_R,partner_native_etheta_phi,partner_native_etheta_Z,partner_native_jacobian_signed,partner_native_jacobian_abs,partner_canonical_valid,partner_canonical_R,partner_canonical_Z,partner_canonical_phi,partner_canonical_psi_requested,partner_canonical_psi_evaluated,partner_canonical_psi_residual,partner_canonical_epsi_R,partner_canonical_epsi_phi,partner_canonical_epsi_Z,partner_canonical_etheta_R,partner_canonical_etheta_phi,partner_canonical_etheta_Z,partner_canonical_jacobian_signed,partner_canonical_jacobian_abs,topology_valid,transfer_valid,canonicalization_valid,parameters_valid,xptcut_local_valid,xptcut_partner_valid,position_difference,position_scale,local_flux_residual,partner_flux_residual,requested_flux_mismatch,local_signed_j,local_abs_j,partner_signed_j,partner_abs_j,local_j_consistent,partner_j_consistent,epsi_rz_sq,epsi_phi_sq,etheta_direction_sq,etheta_log_magnitude_sq,etheta_phi_sq,jacobian_log_magnitude_sq,smoothness_dq,smoothness_d2q,objective_sample_valid,pointwise_constraints_valid,sample_weight",
           "interface tangential Gauss nodes; normal face endpoints; physical positions R,Z,phi",
-          records, parameters, sizeof parameters / sizeof parameters[0]
+          sbapp, records, parameters, sizeof parameters / sizeof parameters[0]
         );
         cstr_drop(&path);
         gkyl_array_release(records);
@@ -3655,6 +3671,9 @@ gkyl_gyrokinetic_multib_app_write_geometry(gkyl_gyrokinetic_multib_app *app)
     struct gkyl_gk_geometry_inp geometry_inp =
       gyrokinetic_multib_geometry_inp_from_block(bgi, app->block_comms[bid]);
     failed |= gyrokinetic_app_write_geometry(app->singleb_apps[b], &geometry_inp);
+    if (gkyl_gk_block_geom_num_blocks(app->gk_block_geom) == 1) {
+      failed |= gyrokinetic_app_write_ts_shift(app->singleb_apps[b]);
+    }
   }
 
   gkyl_comm_allreduce_host(app->comm, GKYL_INT_64, GKYL_MAX, 1, &failed, &any_failed);

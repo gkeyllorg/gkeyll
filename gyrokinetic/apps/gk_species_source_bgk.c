@@ -251,10 +251,10 @@ gk_species_source_bgk_write_diags_heating_enabled(
   int rank;
   gkyl_comm_get_rank(app->comm, &rank);
   if (rank == 0) {
-    const char *fmt = "%s-%s_source_bgk_vtsq_amplitude.gkyl";
-    int sz = gkyl_calc_strlen(fmt, app->name, gks->info.name);
+    const char *fmt = "%s%s_source_bgk_vtsq_amplitude.gkyl";
+    int sz = gkyl_calc_strlen(fmt, app->io_prefix, gks->info.name);
     char fileNm[sz + 1]; // ensures no buffer overflow
-    snprintf(fileNm, sizeof fileNm, fmt, app->name, gks->info.name);
+    snprintf(fileNm, sizeof fileNm, fmt, app->io_prefix, gks->info.name);
 
     if (src->is_first_diag_dynvec_write_call) {
       struct gkyl_msgpack_map_elem io_meta_phi[] = {
@@ -312,13 +312,14 @@ gk_species_source_bgk_write_diags_external_enabled(
     gkyl_array_copy(src->M2dot_host, src->M2dot);
   }
 
-  cstr fileNm = cstr_from_fmt("%s-%s_source_bgk_M0dot_%d.gkyl", app->name, gks->info.name, frame);
+  cstr fileNm =
+    cstr_from_fmt("%s%s_source_bgk_M0dot_%d.gkyl", app->io_prefix, gks->info.name, frame);
   gkyl_comm_array_write(app->comm, &app->grid, &app->local, mt, src->M0dot_host, fileNm.str);
   cstr_drop(&fileNm);
-  fileNm = cstr_from_fmt("%s-%s_source_bgk_M1dot_%d.gkyl", app->name, gks->info.name, frame);
+  fileNm = cstr_from_fmt("%s%s_source_bgk_M1dot_%d.gkyl", app->io_prefix, gks->info.name, frame);
   gkyl_comm_array_write(app->comm, &app->grid, &app->local, mt, src->M1dot_host, fileNm.str);
   cstr_drop(&fileNm);
-  fileNm = cstr_from_fmt("%s-%s_source_bgk_M2dot_%d.gkyl", app->name, gks->info.name, frame);
+  fileNm = cstr_from_fmt("%s%s_source_bgk_M2dot_%d.gkyl", app->io_prefix, gks->info.name, frame);
   gkyl_comm_array_write(app->comm, &app->grid, &app->local, mt, src->M2dot_host, fileNm.str);
   cstr_drop(&fileNm);
 
@@ -413,10 +414,10 @@ gk_species_source_bgk_write_array(
     gkyl_msgpack_create_union(sizeof(io_meta_len) / sizeof(int), io_meta_len, io_meta);
 
   // Construct the file handles for collision frequency and primitive moments.
-  const char *fmt = "%s-%s_%s_%d.gkyl";
-  int sz = gkyl_calc_strlen(fmt, app->name, gks->info.name, file_suffix, frame);
+  const char *fmt = "%s%s_%s_%d.gkyl";
+  int sz = gkyl_calc_strlen(fmt, app->io_prefix, gks->info.name, file_suffix, frame);
   char fileNm[sz + 1]; // Ensures no buffer overflow.
-  snprintf(fileNm, sizeof fileNm, fmt, app->name, gks->info.name, file_suffix, frame);
+  snprintf(fileNm, sizeof fileNm, fmt, app->io_prefix, gks->info.name, file_suffix, frame);
 
   struct gkyl_array *arr_ho;
   if (app->use_gpu) {

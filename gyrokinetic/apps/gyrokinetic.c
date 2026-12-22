@@ -28,7 +28,8 @@ gyrokinetic_check_input_metadata(const struct gkyl_gyrokinetic_metadata_inp *inp
 {
   for (int i = 0; i < input->num_attributes; ++i) {
     const char *key = input->attributes[i].key;
-    if (strcmp(key, "is_multib") == 0 || strcmp(key, "input_metadata_keys") == 0) {
+    if (strcmp(key, "is_multib") == 0 || strcmp(key, "input_metadata_keys") == 0 ||
+        strcmp(key, "block") == 0) {
       int size = gkyl_calc_strlen("Input metadata key \"%s\" is reserved by Gkeyll.", key) + 1;
       char message[size];
       snprintf(message, size, "Input metadata key \"%s\" is reserved by Gkeyll.", key);
@@ -121,57 +122,6 @@ gyrokinetic_cuts_check(
     }
     assert(false);
   }
-}
-
-static bool
-gyrokinetic_str_ends_in_b0(char *name)
-{
-  // Check if the string `name` ends in "b0".
-  size_t len = strlen(name);
-  int i = len - 1;
-  int digit_count = 0;
-  while (i >= 0 && isdigit((unsigned char)name[i])) {
-    i--;
-    digit_count++;
-  }
-  if (digit_count > 0 && i >= 1 && name[i] == 'b' && name[i - 1] == '_') {
-    const char *num_str = &name[i + 1];
-    int num = atoi(num_str);
-    if (num == 0) {
-      return true;
-    } else {
-      return false;
-    }
-  } else {
-    return true;
-  }
-}
-
-// Check whether a string ends in _b#, where # is a number.
-static bool
-gyrokinetic_str_ends_in_bnum(const char *name)
-{
-  size_t len = strlen(name);
-
-  if (len < 3) {
-    return false;
-  }
-
-  int i = (int)len - 1;
-
-  // Move backward over trailing digits.
-  int digit_count = 0;
-  while (i >= 0 && isdigit((unsigned char)name[i])) {
-    i--;
-    digit_count++;
-  }
-
-  // Must have at least one digit and end with "_b".
-  if (digit_count > 0 && i >= 1 && name[i] == 'b' && name[i - 1] == '_') {
-    return true;
-  }
-
-  return false;
 }
 
 void
@@ -464,11 +414,12 @@ gyrokinetic_app_release_geom_setup(gkyl_gyrokinetic_app *app)
 }
 
 gkyl_gyrokinetic_app *
-gyrokinetic_app_new_geom_prepared(
-  struct gkyl_gk *gk, bool is_multib, bool write_geometry, struct tok_wall_trial *trial,
+gyrokinetic_app_new_geom_for_multib(
+  struct gkyl_gk *gk, int multib_bid, bool write_geometry, struct tok_wall_trial *trial,
   const struct gkyl_gyrokinetic_app *prepared
 )
 {
+  bool is_multib = multib_bid >= 0;
   if (!is_multib) {
     gyrokinetic_check_input_metadata(&gk->metadata);
   }
@@ -520,6 +471,12 @@ gyrokinetic_app_new_geom_prepared(
   }
 
   strcpy(app->name, gk->name);
+  app->multib_bid = multib_bid;
+  if (is_multib) {
+    snprintf(app->io_prefix, sizeof app->io_prefix, "%s-b%d_", app->name, app->multib_bid);
+  } else {
+    snprintf(app->io_prefix, sizeof app->io_prefix, "%s-", app->name);
+  }
   app->tcurr = 0.0; // reset on init
 
   if (app->use_gpu) {
@@ -1150,7 +1107,7 @@ gyrokinetic_app_new_geom_prepared(
         gkyl_eval_on_nodes_advance(ev, 0.0, &app->delta_ts_x_rng, delta_ts_x[e]);
         gkyl_eval_on_nodes_release(ev);
       }
-    } else if (!gyrokinetic_str_ends_in_bnum(app->name)) {
+    } else if (!app->is_multib) {
       gyrokinetic_calc_periodic_ts_shift(app);
     }
   }
@@ -1167,23 +1124,9 @@ gyrokinetic_app_new_geom_prepared(
 }
 
 gkyl_gyrokinetic_app *
-gyrokinetic_app_new_geom(
-  struct gkyl_gk *gk, bool is_multib, bool write_geometry, struct tok_wall_trial *trial
-)
-{
-  return gyrokinetic_app_new_geom_prepared(gk, is_multib, write_geometry, trial, NULL);
-}
-
-gkyl_gyrokinetic_app *
 gkyl_gyrokinetic_app_new_geom(struct gkyl_gk *gk)
 {
-  return gyrokinetic_app_new_geom(gk, false, true, NULL);
-}
-
-gkyl_gyrokinetic_app *
-gkyl_gyrokinetic_app_new_geom_no_write(struct gkyl_gk *gk)
-{
-  return gyrokinetic_app_new_geom(gk, false, false, NULL);
+  return gyrokinetic_app_new_geom_for_multib(gk, -1, true, NULL, NULL);
 }
 
 static void
@@ -1766,10 +1709,10 @@ gyrokinetic_app_geometry_copy_and_write(
 {
   gkyl_array_copy(arr_host, arr);
 
-  const char *fmt = "%s-%s.gkyl";
-  int sz = gkyl_calc_strlen(fmt, app->name, varNm);
+  const char *fmt = "%s%s.gkyl";
+  int sz = gkyl_calc_strlen(fmt, app->io_prefix, varNm);
   char fileNm[sz + 1]; // ensures no buffer overflow
-  snprintf(fileNm, sizeof fileNm, fmt, app->name, varNm);
+  snprintf(fileNm, sizeof fileNm, fmt, app->io_prefix, varNm);
 
   struct gkyl_msgpack_map_elem desc_elem[] = {
     {.key = "Description", .elem_type = GKYL_MP_STRING, .cval = (char *)description},
@@ -1858,7 +1801,7 @@ gyrokinetic_app_write_qsafety(gkyl_gyrokinetic_app *app, const struct gkyl_array
   const struct gkyl_msgpack_map_elem *lists[] = {profile_meta, app->gk_geom->io_meta_basic, extra};
   struct gkyl_msgpack_data *meta = gkyl_msgpack_create_union(3, lengths, lists);
   gkyl_msgpack_map_elem_release(app->io_meta_dg_len, profile_meta);
-  cstr name = cstr_from_fmt("%s-qsafety.gkyl", app->name);
+  cstr name = cstr_from_fmt("%sqsafety.gkyl", app->io_prefix);
   int status = app->cdim == 1 ?
                  gkyl_comm_array_write(app->comm, &grid, &range, meta, profile, name.str) :
                  gkyl_grid_sub_array_write(&grid, &range, meta, profile, name.str);
@@ -1896,10 +1839,10 @@ gyrokinetic_app_geometry_copy_and_write_surf(
   );
   gkyl_array_copy_range(arr_host_doubled, arr_host, &app->local);
 
-  const char *fmt = "%s-geo_surf%d_%s.gkyl";
-  int sz = gkyl_calc_strlen(fmt, app->name, dir, varNm);
+  const char *fmt = "%sgeo_surf%d_%s.gkyl";
+  int sz = gkyl_calc_strlen(fmt, app->io_prefix, dir, varNm);
   char fileNm[sz + 1]; // ensures no buffer overflow
-  snprintf(fileNm, sizeof fileNm, fmt, app->name, dir, varNm);
+  snprintf(fileNm, sizeof fileNm, fmt, app->io_prefix, dir, varNm);
 
   char value_form[32];
   snprintf(value_form, sizeof value_form, "modal_surf%d", dir);
@@ -2071,10 +2014,10 @@ gyrokinetic_app_geometry_write_surf_nodal(
   char *varNm, int dir, const char *description
 )
 {
-  const char *fmt = "%s-geo_surf%d_%s.gkyl";
-  int sz = gkyl_calc_strlen(fmt, app->name, dir, varNm);
+  const char *fmt = "%sgeo_surf%d_%s.gkyl";
+  int sz = gkyl_calc_strlen(fmt, app->io_prefix, dir, varNm);
   char fileNm[sz + 1];
-  snprintf(fileNm, sizeof fileNm, fmt, app->name, dir, varNm);
+  snprintf(fileNm, sizeof fileNm, fmt, app->io_prefix, dir, varNm);
 
   struct gkyl_msgpack_map_elem nodal_meta[app->io_meta_dg_len];
   for (int i = 0; i < app->io_meta_dg_len; ++i) {
@@ -2158,7 +2101,7 @@ gyrokinetic_app_write_ts_shift(gkyl_gyrokinetic_app *app)
 
     const char *vars[] = {"x", "y", "z"};
     const char *edge[] = {"lower", "upper"};
-    const char *fmt = "%s-bc_%s%s_twistshift.gkyl";
+    const char *fmt = "%sbc_%s%s_twistshift.gkyl";
 
     bool has_LCFS = app->gk_geom->has_LCFS;
     struct gkyl_rect_grid delta_ts_x_grid_core;
@@ -2183,18 +2126,18 @@ gyrokinetic_app_write_ts_shift(gkyl_gyrokinetic_app *app)
     }
 
     if (comm_rank == 0) {
-      int sz = gkyl_calc_strlen(fmt, app->name, vars[par_dir], edge[0]);
+      int sz = gkyl_calc_strlen(fmt, app->io_prefix, vars[par_dir], edge[0]);
       char fileNm[sz + 1]; // ensures no buffer overflow
-      sprintf(fileNm, fmt, app->name, vars[par_dir], edge[0]);
+      sprintf(fileNm, fmt, app->io_prefix, vars[par_dir], edge[0]);
       status |= gkyl_grid_sub_array_write(
         &delta_ts_x_grid_core, &app->delta_ts_x_rng, mt_x, app->delta_ts_x_lo, fileNm
       );
     }
 
     if (comm_rank == comm_size - 1) {
-      int sz = gkyl_calc_strlen(fmt, app->name, vars[par_dir], edge[1]);
+      int sz = gkyl_calc_strlen(fmt, app->io_prefix, vars[par_dir], edge[1]);
       char fileNm[sz + 1]; // ensures no buffer overflow
-      sprintf(fileNm, fmt, app->name, vars[par_dir], edge[1]);
+      sprintf(fileNm, fmt, app->io_prefix, vars[par_dir], edge[1]);
       status |= gkyl_grid_sub_array_write(
         &delta_ts_x_grid_core, &app->delta_ts_x_rng, mt_x, app->delta_ts_x_up, fileNm
       );
@@ -2213,19 +2156,18 @@ gyrokinetic_app_write_geometry(gkyl_gyrokinetic_app *app, struct gkyl_gk_geometr
   int rank;
   gkyl_comm_get_rank(app->comm, &rank);
   if (rank == 0 && geometry_inp->geometry_id == GKYL_GEOMETRY_TOKAMAK) {
-    if ((!app->is_multib) || (app->is_multib && gyrokinetic_str_ends_in_b0(app->name))) {
+    if (!app->is_multib || app->multib_bid == 0) {
       // All blocks share the simulation's discrete equilibrium file.
-      int name_len = strlen(app->name);
-      if (app->is_multib && gyrokinetic_str_ends_in_bnum(app->name)) {
-        name_len = strrchr(app->name, '_') - app->name;
+      cstr file_name = cstr_from_fmt("%s-psi.gkyl", app->name);
+      struct gkyl_msgpack_map_elem shared_meta[app->io_meta_basic_len];
+      int num_shared = 0;
+      for (int i = 0; i < app->io_meta_basic_len; ++i) {
+        if (strcmp(app->io_meta_basic[i].key, "block") != 0) {
+          shared_meta[num_shared++] = app->io_meta_basic[i];
+        }
       }
-      const char *fmt = "%.*s-psi.gkyl";
-      int sz = gkyl_calc_strlen(fmt, name_len, app->name);
-      char file_name[sz + 1];
-      snprintf(file_name, sizeof file_name, fmt, name_len, app->name);
-      status |= gkyl_gk_geometry_write_efit(
-        geometry_inp, app->io_meta_basic, app->io_meta_basic_len, file_name
-      );
+      status |= gkyl_gk_geometry_write_efit(geometry_inp, shared_meta, num_shared, file_name.str);
+      cstr_drop(&file_name);
     }
   }
 
@@ -2538,10 +2480,10 @@ gyrokinetic_app_write_geometry(gkyl_gyrokinetic_app *app, struct gkyl_gk_geometr
     struct gkyl_rect_grid ngrid;
     gkyl_gk_geometry_init_nodal_grid(&ngrid, &app->grid, &nrange);
 
-    const char *fmt = "%s-%s.gkyl";
-    int sz = gkyl_calc_strlen(fmt, app->name, "geo_corn_nodes");
+    const char *fmt = "%s%s.gkyl";
+    int sz = gkyl_calc_strlen(fmt, app->io_prefix, "geo_corn_nodes");
     char fileNm[sz + 1]; // ensures no buffer overflow
-    sprintf(fileNm, fmt, app->name, "geo_corn_nodes");
+    sprintf(fileNm, fmt, app->io_prefix, "geo_corn_nodes");
 
     // Package metadata for node file.
     struct gkyl_msgpack_map_elem desc_nodes[] = {
@@ -2587,10 +2529,10 @@ gyrokinetic_app_write_geometry(gkyl_gyrokinetic_app *app, struct gkyl_gk_geometr
     struct gkyl_rect_grid ngrid_quad;
     gkyl_gk_geometry_init_nodal_grid(&ngrid_quad, &app->grid, &nrange_int_global);
 
-    const char *fmt = "%s-%s.gkyl";
-    int sz = gkyl_calc_strlen(fmt, app->name, "geo_int_nodes");
+    const char *fmt = "%s%s.gkyl";
+    int sz = gkyl_calc_strlen(fmt, app->io_prefix, "geo_int_nodes");
     char fileNm[sz + 1]; // ensures no buffer overflow
-    sprintf(fileNm, fmt, app->name, "geo_int_nodes");
+    sprintf(fileNm, fmt, app->io_prefix, "geo_int_nodes");
 
     struct gkyl_msgpack_map_elem desc_nodesint[] = {
       {
@@ -2625,7 +2567,7 @@ gyrokinetic_app_write_geometry(gkyl_gyrokinetic_app *app, struct gkyl_gk_geometr
   }
 
   // Write twistshift shift.
-  if (!gyrokinetic_str_ends_in_bnum(app->name)) {
+  if (!app->is_multib) {
     status |= gyrokinetic_app_write_ts_shift(app);
   }
 
@@ -2689,10 +2631,10 @@ gkyl_gyrokinetic_app_write_field(gkyl_gyrokinetic_app *app, double tm, int frame
     struct gkyl_msgpack_data *mt =
       gkyl_msgpack_create_union(sizeof(io_meta_len) / sizeof(int), io_meta_len, io_meta);
 
-    const char *fmt = "%s-field_%d.gkyl";
-    int sz = gkyl_calc_strlen(fmt, app->name, frame);
+    const char *fmt = "%sfield_%d.gkyl";
+    int sz = gkyl_calc_strlen(fmt, app->io_prefix, frame);
     char fileNm[sz + 1]; // ensures no buffer overflow
-    snprintf(fileNm, sizeof fileNm, fmt, app->name, frame);
+    snprintf(fileNm, sizeof fileNm, fmt, app->io_prefix, frame);
 
     gkyl_comm_array_write(app->comm, &app->grid, &app->local, mt, app->field->phi_host, fileNm);
 
@@ -2722,10 +2664,10 @@ gkyl_gyrokinetic_app_write_field_energy(gkyl_gyrokinetic_app *app)
   if (app->field->update_field) {
     struct timespec wtm = gkyl_wall_clock();
     // Write out the field energy.
-    const char *fmt0 = "%s-field_energy.gkyl";
-    int sz0 = gkyl_calc_strlen(fmt0, app->name);
+    const char *fmt0 = "%sfield_energy.gkyl";
+    int sz0 = gkyl_calc_strlen(fmt0, app->io_prefix);
     char fileNm0[sz0 + 1]; // ensures no buffer overflow
-    snprintf(fileNm0, sizeof fileNm0, fmt0, app->name);
+    snprintf(fileNm0, sizeof fileNm0, fmt0, app->io_prefix);
 
     int rank;
     gkyl_comm_get_rank(app->comm, &rank);
@@ -2760,10 +2702,10 @@ gkyl_gyrokinetic_app_write_field_energy(gkyl_gyrokinetic_app *app)
 
     if (app->field->time_rate_diags) {
       // Write out the time rate of change of the field energy.
-      const char *fmt1 = "%s-field_energy_dot.gkyl";
-      int sz1 = gkyl_calc_strlen(fmt1, app->name);
+      const char *fmt1 = "%sfield_energy_dot.gkyl";
+      int sz1 = gkyl_calc_strlen(fmt1, app->io_prefix);
       char fileNm1[sz1 + 1]; // ensures no buffer overflow
-      snprintf(fileNm1, sizeof fileNm1, fmt1, app->name);
+      snprintf(fileNm1, sizeof fileNm1, fmt1, app->io_prefix);
 
       if (rank == 0) {
         if (app->field->is_first_energy_dot_write_call) {
@@ -4250,10 +4192,10 @@ comm_reduce_app_stat(
 void
 gkyl_gyrokinetic_app_stat_write(gkyl_gyrokinetic_app *app)
 {
-  const char *fmt = "%s-%s";
-  int sz = gkyl_calc_strlen(fmt, app->name, "stat.json");
+  const char *fmt = "%s%s";
+  int sz = gkyl_calc_strlen(fmt, app->io_prefix, "stat.json");
   char fileNm[sz + 1]; // ensures no buffer overflow
-  snprintf(fileNm, sizeof fileNm, fmt, app->name, "stat.json");
+  snprintf(fileNm, sizeof fileNm, fmt, app->io_prefix, "stat.json");
 
   int num_ranks;
   gkyl_comm_get_size(app->comm, &num_ranks);
@@ -4695,10 +4637,10 @@ gkyl_gyrokinetic_app_write_dt(gkyl_gyrokinetic_app *app)
 
   if (rank == 0) {
     // Write integrated diagnostic moments.
-    const char *fmt = "%s-%s.gkyl";
-    int sz = gkyl_calc_strlen(fmt, app->name, "dt");
+    const char *fmt = "%s%s.gkyl";
+    int sz = gkyl_calc_strlen(fmt, app->io_prefix, "dt");
     char fileNm[sz + 1]; // ensures no buffer overflow
-    snprintf(fileNm, sizeof fileNm, fmt, app->name, "dt");
+    snprintf(fileNm, sizeof fileNm, fmt, app->io_prefix, "dt");
 
     if (app->is_first_dt_write_call) {
       struct gkyl_msgpack_map_elem io_meta_phi[] = {
@@ -4774,7 +4716,7 @@ gyrokinetic_app_geometry_read_and_copy(
   char *varNm
 )
 {
-  cstr fileNm = cstr_from_fmt("%s%s-%s.gkyl", path, app->name, varNm);
+  cstr fileNm = cstr_from_fmt("%s%s%s.gkyl", path, app->io_prefix, varNm);
 
   struct gkyl_app_restart_status rstat = header_from_file(app, fileNm.str);
 
@@ -4809,7 +4751,7 @@ gyrokinetic_app_geometry_read_surf_nodal(
   const char *path, const char *name, int dir
 )
 {
-  cstr filename = cstr_from_fmt("%s%s-geo_surf%d_%s.gkyl", path, app->name, dir, name);
+  cstr filename = cstr_from_fmt("%s%sgeo_surf%d_%s.gkyl", path, app->io_prefix, dir, name);
   gkyl_array_clear(arr, gkyl_get_dnan());
   bool available = gkyl_check_file_exists(filename.str);
   if (available) {
@@ -4835,7 +4777,7 @@ gyrokinetic_app_geometry_read_and_copy_surf(
   struct gkyl_array *arr_host_doubled, char *path, char *varNm, int dir
 )
 {
-  cstr fileNm = cstr_from_fmt("%s%s-geo_surf%d_%s.gkyl", path, app->name, dir, varNm);
+  cstr fileNm = cstr_from_fmt("%s%sgeo_surf%d_%s.gkyl", path, app->io_prefix, dir, varNm);
 
   struct gkyl_app_restart_status rstat = header_from_file(app, fileNm.str);
 
@@ -4876,7 +4818,7 @@ gkyl_gyrokinetic_app_read_geometry(
   struct gkyl_array *arr_ho27 = mkarr(false, 27 * app->basis.num_basis, app->local_ext.volume);
 
   cstr fileNm =
-    cstr_from_fmt("%s%s-%s.gkyl", geometry_inp->geometry_path, app->name, "geo_int_jacobgeo");
+    cstr_from_fmt("%s%s%s.gkyl", geometry_inp->geometry_path, app->io_prefix, "geo_int_jacobgeo");
   struct gkyl_array_header_info hdr;
 
   FILE *fp;
@@ -5014,8 +4956,9 @@ gkyl_gyrokinetic_app_read_geometry(
     // Tangent gradients along the three field-aligned coordinates: written
     // only by runs with kinetic neutrals. Only kinetic neutrals need them, so
     // their absence is recorded rather than fatal.
-    cstr gradNm =
-      cstr_from_fmt("%s%s-%s.gkyl", geometry_inp->geometry_path, app->name, "geo_int_dxdz_grad");
+    cstr gradNm = cstr_from_fmt(
+      "%s%s%s.gkyl", geometry_inp->geometry_path, app->io_prefix, "geo_int_dxdz_grad"
+    );
     FILE *fp_grad = fopen(gradNm.str, "r");
     app->gk_geom->has_dxdz_grad = fp_grad != NULL;
     if (fp_grad) {
@@ -5134,7 +5077,7 @@ gkyl_gyrokinetic_app_read_geometry(
     // Older geometry files lack this optional diagnostic. Keep its unavailable
     // value instead of inferring orientation from the positive physical volume.
     cstr signed_name = cstr_from_fmt(
-      "%s%s-geo_surf%d_jacobgeo_signed.gkyl", geometry_inp->geometry_path, app->name, dir
+      "%s%sgeo_surf%d_jacobgeo_signed.gkyl", geometry_inp->geometry_path, app->io_prefix, dir
     );
     if (gkyl_check_file_exists(signed_name.str)) {
       gyrokinetic_app_geometry_read_and_copy_surf(
@@ -5290,7 +5233,7 @@ gkyl_gyrokinetic_app_from_file_neut_species(gkyl_gyrokinetic_app *app, int sidx,
 struct gkyl_app_restart_status
 gkyl_gyrokinetic_app_from_frame_field(gkyl_gyrokinetic_app *app, int frame)
 {
-  cstr fileNm = cstr_from_fmt("%s-%s_%d.gkyl", app->name, "field", frame);
+  cstr fileNm = cstr_from_fmt("%s%s_%d.gkyl", app->io_prefix, "field", frame);
   struct gkyl_app_restart_status rstat = gkyl_gyrokinetic_app_from_file_field(app, fileNm.str);
   app->field->is_first_energy_write_call = false; // Append to existing diagnostic.
   app->field->is_first_energy_dot_write_call = false; // Append to existing diagnostic.
@@ -5304,7 +5247,7 @@ gkyl_gyrokinetic_app_from_frame_species(gkyl_gyrokinetic_app *app, int sidx, int
 {
   struct gk_species *gk_s = &app->species[sidx];
 
-  cstr fileNm = cstr_from_fmt("%s-%s_%d.gkyl", app->name, gk_s->info.name, frame);
+  cstr fileNm = cstr_from_fmt("%s%s_%d.gkyl", app->io_prefix, gk_s->info.name, frame);
   struct gkyl_app_restart_status rstat =
     gkyl_gyrokinetic_app_from_file_species(app, sidx, fileNm.str);
   cstr_drop(&fileNm);
@@ -5345,7 +5288,7 @@ gkyl_gyrokinetic_app_from_frame_neut_species(gkyl_gyrokinetic_app *app, int sidx
 {
   struct gk_neut_species *gkns = &app->neut_species[sidx];
 
-  cstr fileNm = cstr_from_fmt("%s-%s_%d.gkyl", app->name, gkns->info.name, frame);
+  cstr fileNm = cstr_from_fmt("%s%s_%d.gkyl", app->io_prefix, gkns->info.name, frame);
   struct gkyl_app_restart_status rstat =
     gkyl_gyrokinetic_app_from_file_neut_species(app, sidx, fileNm.str);
   cstr_drop(&fileNm);

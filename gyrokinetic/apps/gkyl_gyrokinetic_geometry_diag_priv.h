@@ -46,6 +46,7 @@ void gk_geometry_diag_numbers(FILE *stream, const char *names, const double *val
  * @param description Short description.
  * @param components Comma-separated component names.
  * @param sampling Sampling convention; coordinates are carried in the records.
+ * @param app Owning application, whose basic metadata is included.
  * @param records Host array with one sample per row.
  * @param extra Additional metadata, or NULL when extra_count is zero.
  * @param extra_count Number of additional metadata entries.
@@ -53,7 +54,8 @@ void gk_geometry_diag_numbers(FILE *stream, const char *names, const double *val
  */
 int gk_geometry_diag_records(
   const char *path, const char *description, const char *components, const char *sampling,
-  const struct gkyl_array *records, const struct gkyl_msgpack_map_elem *extra, int extra_count
+  const struct gkyl_gyrokinetic_app *app, const struct gkyl_array *records,
+  const struct gkyl_msgpack_map_elem *extra, int extra_count
 );
 
 /**

@@ -333,11 +333,11 @@ gk_species_balance_write_diag(
   for (int d = 0; d < gksbal->num_diags; d++) {
     if (rank == 0) {
       // File named after the balance, e.g. <name>-<species>_balance_particle.gkyl.
-      const char *fmt = "%s-%s_balance_%s.gkyl";
+      const char *fmt = "%s%s_balance_%s.gkyl";
       const char *diag_name = gkyl_gyrokinetic_balance_diag_strs[gksbal->diag_types[d]];
-      int sz = gkyl_calc_strlen(fmt, app->name, name, diag_name);
+      int sz = gkyl_calc_strlen(fmt, app->io_prefix, name, diag_name);
       char fileNm[sz + 1]; // ensures no buffer overflow
-      snprintf(fileNm, sizeof fileNm, fmt, app->name, name, diag_name);
+      snprintf(fileNm, sizeof fileNm, fmt, app->io_prefix, name, diag_name);
 
       if (gksbal->is_first_write[d] || !gkyl_check_file_exists(fileNm)) {
         struct gkyl_msgpack_map_elem io_meta_bal[] = {
@@ -475,11 +475,11 @@ gk_app_balance_write(struct gkyl_gyrokinetic_app *app, struct gk_app_balance *gk
   for (int d = 0; d < gkbal->num_diags; d++) {
     if (rank == 0) {
       // File named after the balance, e.g. <name>-balance_particle.gkyl.
-      const char *fmt = "%s-balance_%s.gkyl";
+      const char *fmt = "%sbalance_%s.gkyl";
       const char *diag_name = gkyl_gyrokinetic_balance_diag_strs[gkbal->diag_types[d]];
-      int sz = gkyl_calc_strlen(fmt, app->name, diag_name);
+      int sz = gkyl_calc_strlen(fmt, app->io_prefix, diag_name);
       char fileNm[sz + 1]; // ensures no buffer overflow
-      snprintf(fileNm, sizeof fileNm, fmt, app->name, diag_name);
+      snprintf(fileNm, sizeof fileNm, fmt, app->io_prefix, diag_name);
 
       if (gkbal->is_first_write[d]) {
         bool is_energy = gkbal->diag_types[d] == GKYL_GK_BALANCE_ENERGY;
@@ -503,8 +503,10 @@ gk_app_balance_write(struct gkyl_gyrokinetic_app *app, struct gk_app_balance *gk
                       "mom_err, mom_err_norm, mom_dot, src_mom, src_bgk_mom, bflux_tot_mom",
           },
         };
-        int io_meta_len[] = {app->gk_geom->io_meta_basic_len, 2};
-        const struct gkyl_msgpack_map_elem *io_meta[] = {app->gk_geom->io_meta_basic, io_meta_bal};
+        int io_meta_len[] = {app->io_meta_basic_len, app->gk_geom->io_meta_basic_len, 2};
+        const struct gkyl_msgpack_map_elem *io_meta[] = {
+          app->io_meta_basic, app->gk_geom->io_meta_basic, io_meta_bal
+        };
         struct gkyl_msgpack_data *mt =
           gkyl_msgpack_create_union(sizeof(io_meta_len) / sizeof(int), io_meta_len, io_meta);
 
