@@ -4408,12 +4408,30 @@ tok_check_optional_inner_plate_grid(
     TEST_CHECK(fabs(rz[1] + 1.4) < 1e-10);
   }
   if (*reference) {
-    double error = 0;
-    compare_nodes(
-      geo->geo_corn.mc2p_nodal, *reference, &geo->nrange_corn, &geo->nrange_corn, 0, 0, &error,
-      "optional plate reference"
-    );
-    TEST_CHECK(error < 1e-10);
+    struct gkyl_range_iter iter;
+    gkyl_range_iter_init(&iter, &geo->nrange_corn);
+    while (gkyl_range_iter_next(&iter)) {
+      long loc = gkyl_range_idx(&geo->nrange_corn, iter.idx);
+      const double *actual = gkyl_array_cfetch(geo->geo_corn.mc2p_nodal, loc);
+      const double *expected = gkyl_array_cfetch(*reference, loc);
+      int xpt_index = tok->theta_orientation > 0 ? geo->nrange_corn.lower[2] :
+                                                   geo->nrange_corn.upper[2];
+      for (int comp = 0; comp < 3; ++comp) {
+        // The separatrix phase is singular at the X-point. Its contour
+        // integration stops at sqrt(DBL_EPSILON) relative accuracy.
+        bool xpt_phase = private_flux && comp == 2 && iter.idx[0] == geo->nrange_corn.lower[0] &&
+                         iter.idx[2] == xpt_index;
+        double tol = xpt_phase ? 4 * sqrt(DBL_EPSILON) : 1e-10;
+        TEST_CHECK(
+          gkyl_is_dfinite(actual[comp]) && gkyl_is_dfinite(expected[comp]) &&
+          fabs(actual[comp] - expected[comp]) < tol * fmax(1., fabs(expected[comp]))
+        );
+        TEST_MSG(
+          "optional plate reference at %d %d %d component %d: actual %.17g reference %.17g",
+          iter.idx[0], iter.idx[1], iter.idx[2], comp, actual[comp], expected[comp]
+        );
+      }
+    }
   } else {
     *reference = gkyl_array_clone(geo->geo_corn.mc2p_nodal);
   }
