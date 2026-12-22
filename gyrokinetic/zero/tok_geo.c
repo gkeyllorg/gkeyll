@@ -3351,6 +3351,26 @@ tok_eval_psi_grad_rz(const struct gkyl_tok_geo *geo, double R, double Z, double 
 }
 
 bool
+tok_plate_nearer_requested_crossing(
+  const struct gkyl_tok_geo *geo, double psi, const double rz[2], double ref, double opposite_ref
+)
+{
+  if (!(geo->rmin < rz[0] && rz[0] < geo->rmax)) {
+    return false;
+  }
+
+  // DG cell jumps can give nearby roots on the same branch. Compare with the opposite branch
+  // instead of requiring identical roots, and keep that comparison independent of the window.
+  struct gkyl_tok_geo equilibrium = *geo;
+  equilibrium.rmin = -DBL_MAX;
+  equilibrium.rmax = DBL_MAX;
+  double requested, opposite;
+  return tok_nearest_contour_crossing(&equilibrium, psi, false, rz[1], ref, &requested) &&
+         tok_nearest_contour_crossing(&equilibrium, psi, false, rz[1], opposite_ref, &opposite) &&
+         fabs(rz[0] - requested) <= fabs(rz[0] - opposite);
+}
+
+bool
 tok_plate_on_expected_leg(const struct gkyl_tok_geo *geo, const double rz[2], bool inboard)
 {
   if (!(geo->rmin < rz[0] && rz[0] < geo->rmax)) {

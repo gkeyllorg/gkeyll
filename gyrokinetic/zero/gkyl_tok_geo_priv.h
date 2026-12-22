@@ -1563,10 +1563,28 @@ bool tok_try_plate_point(
  *
  * @param geo Equilibrium, its X-points, magnetic axis and allowed radial bounds.
  * @param rz Actual callback strike position (R,Z) [m].
+ * Inner-wall-limited endpoints are not on divertor legs and use tok_plate_nearer_requested_crossing.
+ *
  * @param inboard True if the inboard divertor leg is expected, false for the outboard leg.
  * @return True if the strike is admissible.
  */
 bool tok_plate_on_expected_leg(const struct gkyl_tok_geo *geo, const double rz[2], bool inboard);
+
+/**
+ * Check that an inner-wall-limited endpoint is inside the radial window and on the requested branch
+ * of its flux surface: nearer the crossing found from the requested reference radius than the one
+ * found from the opposite reference radius, at the endpoint's height.
+ *
+ * @param geo Equilibrium and allowed radial bounds.
+ * @param psi Flux at the endpoint.
+ * @param rz Actual endpoint position (R,Z) [m].
+ * @param ref Reference radius selecting the requested branch [m].
+ * @param opposite_ref Reference radius selecting the opposite branch [m].
+ * @return True if the endpoint is admissible, allowing nearby DG roots on the same branch.
+ */
+bool tok_plate_nearer_requested_crossing(
+  const struct gkyl_tok_geo *geo, double psi, const double rz[2], double ref, double opposite_ref
+);
 
 /**
  * Find both private-flux or lower-single-null SOL strike heights and prescribed radii.
