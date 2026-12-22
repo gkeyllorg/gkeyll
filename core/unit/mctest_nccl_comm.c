@@ -11,7 +11,7 @@
 #include <gkyl_mpi_comm.h>
 #include <gkyl_nccl_comm.h>
 #include <gkyl_rrobin_decomp.h>
-#include <gkyl_comm_host_test_priv.h>
+#include "gkyl_comm_host_test_priv.h"
 
 void
 nccl_allreduce_dev()

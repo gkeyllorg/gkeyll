@@ -17,7 +17,7 @@
 #include <gkyl_rect_decomp.h>
 #include <gkyl_rrobin_decomp.h>
 #include <gkyl_util.h>
-#include <gkyl_comm_host_test_priv.h>
+#include "gkyl_comm_host_test_priv.h"
 
 static void
 mpi_0_ho()

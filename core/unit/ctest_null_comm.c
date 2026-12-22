@@ -6,7 +6,7 @@
 #include <gkyl_comm_io.h>
 #include <gkyl_elem_type_priv.h>
 #include <gkyl_null_comm.h>
-#include <gkyl_comm_host_test_priv.h>
+#include "gkyl_comm_host_test_priv.h"
 
 void
 test_null_comm_1d_ho()
