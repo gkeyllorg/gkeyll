@@ -26,16 +26,14 @@ gkyl_cart_modal_serendip(struct gkyl_basis *basis, int ndim, int poly_order)
   basis->flip_even_sign = fes_list[ndim].fs[poly_order];
   basis->node_list = nl_list[ndim].nl[poly_order];
   basis->nodal_to_modal = n2m_list[ndim].n2m[poly_order];
-  if (ndim > 1) {
-    basis->nodal_to_modal_quad_surf[0] = n2m_quad_surf_list_x[ndim].n2m[poly_order];
-    basis->nodal_to_modal_quad_surf[1] = n2m_quad_surf_list_y[ndim].n2m[poly_order];
-    basis->node_quad_surf_list[0] = nl_quad_surf_list_x[ndim].nl[poly_order];
-    basis->node_quad_surf_list[1] = nl_quad_surf_list_y[ndim].nl[poly_order];
-    if (ndim > 2) {
-      basis->nodal_to_modal_quad_surf[2] = n2m_quad_surf_list_z[ndim].n2m[poly_order];
-      basis->node_quad_surf_list[2] = nl_quad_surf_list_z[ndim].nl[poly_order];
-    }
-  }
+  // Surface quadrature kernels exist only through 3D. Row 0 contains NULL kernels.
+  int surf_dim = ndim <= 3 ? ndim : 0;
+  basis->nodal_to_modal_quad_surf[0] = n2m_quad_surf_list_x[surf_dim].n2m[poly_order];
+  basis->nodal_to_modal_quad_surf[1] = n2m_quad_surf_list_y[surf_dim].n2m[poly_order];
+  basis->nodal_to_modal_quad_surf[2] = n2m_quad_surf_list_z[surf_dim].n2m[poly_order];
+  basis->node_quad_surf_list[0] = nl_quad_surf_list_x[surf_dim].nl[poly_order];
+  basis->node_quad_surf_list[1] = nl_quad_surf_list_y[surf_dim].nl[poly_order];
+  basis->node_quad_surf_list[2] = nl_quad_surf_list_z[surf_dim].nl[poly_order];
   basis->quad_nodal_to_modal = qn2m_list[ndim].n2m[poly_order];
   basis->modal_to_quad_nodal = m2qn_list[ndim].n2m[poly_order];
 }
