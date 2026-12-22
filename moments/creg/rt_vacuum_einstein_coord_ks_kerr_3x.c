@@ -1,3 +1,18 @@
+// Kerr black hole in three dimensions for the first-order Bona-Masso vacuum Einstein equations:
+// mass M = 0.5 and dimensionless spin -0.3 at the centre of the box [-5, 5]^3, from the data of the
+// stationary Cartesian Kerr-Schild slice (extrinsic curvature in York's sign), with 1+log slicing
+// and the shift at its Kerr-Schild value (zero flux and zero source); HLL flux, 48^3 cells, copy
+// edges, to t = 10. The cells whose centre lies within the outer horizon are excised (zero state),
+// and a cell whose lapse is below 0.3 is frozen (excision_threshold): its faces carry no waves and
+// it takes no source. The state is [gamma_ij, alpha, K_ij, D_kij, A_k, V_i, beta^i, B_k^i].
+// Figures of merit (48^3 cells, 40 steps; 64^3 cells, 54 steps, in parentheses): 304 (856) cells
+// are excised, and 408 (1000) are frozen at t = 0 and 496 (1412) at t = 10. Over the cells farther
+// than 1 from every frozen cell and than 1.5 from the faces, at t = 10, the lapse lies in [0.573,
+// 0.702] ([0.582, 0.720]), and the largest |D_kij - d_k gamma_ij / 2| and |A_k - d_k ln(alpha)|, by
+// centred differences of the cell averages, are 6.9e-2 and 1.7e-2 (6.8e-2 and 1.5e-2). Over the
+// same cells the largest change of the shift, which the HLL flux diffuses, is 1.1e-1 (7.5e-2),
+// where |beta^i| reaches 0.33 (0.32). Lua twin: luareg/rt_vacuum_einstein_coord_ks_kerr_3x.lua.
+
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -41,8 +56,10 @@ struct einstein_kerr_ctx {
   // Simulation parameters.
   int Nx; // Cell count (x-direction).
   int Ny; // Cell count (y-direction).
+  int Nz; // Cell count (z-direction).
   double Lx; // Domain size (x-direction).
   double Ly; // Domain size (y-direction).
+  double Lz; // Domain size (z-direction).
   double cfl_frac; // CFL coefficient.
 
   double t_end; // Final simulation time.
@@ -60,8 +77,8 @@ create_ctx(void)
   double mass = 0.5; // Mass of the black hole.
   double spin = -0.3; // Spin of the black hole.
 
-  double pos_x = 5.0; // Position of the black hole (x-direction).
-  double pos_y = 5.0; // Position of the black hole (y-direction).
+  double pos_x = 0.0; // Position of the black hole (x-direction).
+  double pos_y = 0.0; // Position of the black hole (y-direction).
   double pos_z = 0.0; // Position of the black hole (z-direction).
 
   // Pointer to spacetime metric.
@@ -76,10 +93,12 @@ create_ctx(void)
     GKYL_EINSTEIN_EVOLUTION; // Spacetime evolution system.
 
   // Simulation parameters.
-  int Nx = 256; // Cell count (x-direction).
-  int Ny = 256; // Cell count (y-direction).
+  int Nx = 48; // Cell count (x-direction).
+  int Ny = 48; // Cell count (y-direction).
+  int Nz = 48; // Cell count (z-direction).
   double Lx = 10.0; // Domain size (x-direction).
   double Ly = 10.0; // Domain size (y-direction).
+  double Lz = 10.0; // Domain size (z-direction).
   double cfl_frac = 0.8; // CFL coefficient.
 
   double t_end = 10.0; // Final simulation time.
@@ -101,8 +120,10 @@ create_ctx(void)
     .spacetime_evolution = spacetime_evolution,
     .Nx = Nx,
     .Ny = Ny,
+    .Nz = Nz,
     .Lx = Lx,
     .Ly = Ly,
+    .Lz = Lz,
     .cfl_frac = cfl_frac,
     .t_end = t_end,
     .num_frames = num_frames,
@@ -120,7 +141,7 @@ evalVacuumEinsteinInit(
   double t, const double *GKYL_RESTRICT xn, double *GKYL_RESTRICT fout, void *ctx
 )
 {
-  double x = xn[0], y = xn[1];
+  double x = xn[0], y = xn[1], z = xn[2];
   struct einstein_kerr_ctx *app = ctx;
 
   struct gkyl_gr_spacetime *spacetime = app->spacetime;
@@ -159,27 +180,32 @@ evalVacuumEinsteinInit(
     }
   }
 
-  spacetime->spatial_metric_det_func(spacetime, 0.0, x, y, 0.0, &spatial_det);
-  spacetime->lapse_function_func(spacetime, 0.0, x, y, 0.0, &lapse);
-  spacetime->shift_vector_func(spacetime, 0.0, x, y, 0.0, &shift);
-  spacetime->excision_region_func(spacetime, 0.0, x, y, 0.0, &in_excision_region);
+  spacetime->spatial_metric_det_func(spacetime, 0.0, x, y, z, &spatial_det);
+  spacetime->lapse_function_func(spacetime, 0.0, x, y, z, &lapse);
+  spacetime->shift_vector_func(spacetime, 0.0, x, y, z, &shift);
+  spacetime->excision_region_func(spacetime, 0.0, x, y, z, &in_excision_region);
 
-  spacetime->spatial_metric_tensor_func(spacetime, 0.0, x, y, 0.0, &spatial_metric);
-  spacetime->spatial_inv_metric_tensor_func(spacetime, 0.0, x, y, 0.0, &inv_spatial_metric);
+  spacetime->spatial_metric_tensor_func(spacetime, 0.0, x, y, z, &spatial_metric);
+  spacetime->spatial_inv_metric_tensor_func(spacetime, 0.0, x, y, z, &inv_spatial_metric);
   spacetime->extrinsic_curvature_tensor_func(
-    spacetime, 0.0, x, y, 0.0, pow(10.0, -8.0), pow(10.0, -8.0), pow(10.0, -8.0),
-    &extrinsic_curvature
+    spacetime, 0.0, x, y, z, pow(10.0, -8.0), pow(10.0, -8.0), pow(10.0, -8.0), &extrinsic_curvature
   );
+  // The spacetime object gives minus the extrinsic curvature of York's convention,
+  // d_t gamma_ij = -2 alpha K_ij + (L_beta gamma)_ij, in which the Einstein equations are written.
+  for (int i = 0; i < 3; i++) {
+    for (int j = 0; j < 3; j++) {
+      extrinsic_curvature[i][j] = -extrinsic_curvature[i][j];
+    }
+  }
 
   spacetime->lapse_function_der_func(
-    spacetime, 0.0, x, y, 0.0, pow(10.0, -8.0), pow(10.0, -8.0), pow(10.0, -8.0), &lapse_der
+    spacetime, 0.0, x, y, z, pow(10.0, -8.0), pow(10.0, -8.0), pow(10.0, -8.0), &lapse_der
   );
   spacetime->shift_vector_der_func(
-    spacetime, 0.0, x, y, 0.0, pow(10.0, -8.0), pow(10.0, -8.0), pow(10.0, -8.0), &shift_der
+    spacetime, 0.0, x, y, z, pow(10.0, -8.0), pow(10.0, -8.0), pow(10.0, -8.0), &shift_der
   );
   spacetime->spatial_metric_tensor_der_func(
-    spacetime, 0.0, x, y, 0.0, pow(10.0, -8.0), pow(10.0, -8.0), pow(10.0, -8.0),
-    &spatial_metric_der
+    spacetime, 0.0, x, y, z, pow(10.0, -8.0), pow(10.0, -8.0), pow(10.0, -8.0), &spatial_metric_der
   );
 
   for (int i = 0; i < 3; i++) {
@@ -367,6 +393,7 @@ main(int argc, char **argv)
 
   int NX = APP_ARGS_CHOOSE(app_args.xcells[0], ctx.Nx);
   int NY = APP_ARGS_CHOOSE(app_args.xcells[1], ctx.Ny);
+  int NZ = APP_ARGS_CHOOSE(app_args.xcells[2], ctx.Nz);
 
   // Einstein equations.
   struct gkyl_wv_eqn *vacuum_einstein = gkyl_wv_vacuum_einstein_new(
@@ -388,21 +415,23 @@ main(int argc, char **argv)
 
     .bcx = {.lower = {.type = GKYL_SPECIES_COPY}, .upper = {.type = GKYL_SPECIES_COPY}},
     .bcy = {.lower = {.type = GKYL_SPECIES_COPY}, .upper = {.type = GKYL_SPECIES_COPY}},
+    .bcz = {.lower = {.type = GKYL_SPECIES_COPY}, .upper = {.type = GKYL_SPECIES_COPY}},
   };
 
   // Create global range.
   // Moment app.
   struct gkyl_moment app_inp = {
-    .name = "vacuum_einstein_kerr",
+    .name = "vacuum_einstein_kerr_3x",
 
-    .ndim = 2,
-    .lower = {0.0, 0.0},
-    .upper = {ctx.Lx, ctx.Ly},
-    .cells = {NX, NY},
+    .ndim = 3,
+    .lower = {-0.5 * ctx.Lx, -0.5 * ctx.Ly, -0.5 * ctx.Lz},
+    .upper = {0.5 * ctx.Lx, 0.5 * ctx.Ly, 0.5 * ctx.Lz},
+    .cells = {NX, NY, NZ},
     .geometry =
       {
         .topology =
           {
+            {.lower = GKYL_TOPOLOGY_PHYSICAL, .upper = GKYL_TOPOLOGY_PHYSICAL},
             {.lower = GKYL_TOPOLOGY_PHYSICAL, .upper = GKYL_TOPOLOGY_PHYSICAL},
             {.lower = GKYL_TOPOLOGY_PHYSICAL, .upper = GKYL_TOPOLOGY_PHYSICAL},
           },
@@ -417,7 +446,11 @@ main(int argc, char **argv)
     .species = {einstein},
 
     .parallelism =
-      {.use_gpu = app_args.use_gpu, .cuts = {app_args.cuts[0], app_args.cuts[1]}, .comm = comm},
+      {
+        .use_gpu = app_args.use_gpu,
+        .cuts = {app_args.cuts[0], app_args.cuts[1], app_args.cuts[2]},
+        .comm = comm,
+      },
   };
 
   struct gkyl_moment_run_inp run_inp = {

@@ -5,12 +5,6 @@ return {
    ignore = {
       tests = {
          -- Numerical update failures in black-hole/excision runs.
-         "rt_vacuum_einstein_brill_lindquist",
-         "rt_vacuum_einstein_coord_ks_kerr",
-         "rt_vacuum_einstein_coord_ks_schwarzschild",
-         "rt_vacuum_einstein_conformal_brill_lindquist",
-         "rt_vacuum_einstein_conformal_coord_ks_kerr",
-         "rt_vacuum_einstein_conformal_coord_ks_schwarzschild",
          "rt_gr_multifluid_coord_ks_bhl_spinning",
          "rt_gr_multifluid_coord_ks_bhl_spinning_tetrad",
          "rt_gr_multifluid_coord_ks_bhl_static_tetrad",

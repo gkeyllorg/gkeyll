@@ -1,3 +1,18 @@
+// Collapsing polarized Gowdy wave (the Gowdy test of M. Alcubierre et al. (2004), Class. Quantum
+// Grav. 21, 589) for the conformal first-order Bona-Masso vacuum Einstein equations with harmonic
+// slicing and zero shift: ds^2 = t^(-1/2) e^(lambda/2) (-dt^2 + dx^2) + t (e^P dy^2 + e^(-P) dz^2),
+// with P = J0(2 pi t) cos(2 pi x), from t0 = 9.8753205829098 (a zero of J0(2 pi t)) towards
+// decreasing t. In the harmonic time tau of the run t = t0 exp(-tau / t0) and alpha / sqrt(gamma) =
+// 1 / t0. HLL flux, 50 cells on the periodic [-0.5, 0.5], to tau = 10 (t = 3.587). The state is
+// [gamma-tilde_ij, alpha, K_ij, D-tilde_kij, A_k, V-tilde_i, beta^i, B_k^i, W, d_i W, d_i d_j W],
+// with gamma-tilde = psi^-4 gamma, psi = det(gamma)^(1/12) and W = psi^-2 of the initial data,
+// which the equations hold fixed. Variant of rt_vacuum_einstein_gowdywave for the conformal system.
+// Figures of merit (50 cells, 1218 steps): the largest over the cells at tau = 10 of |sqrt(g_yy
+// g_zz) / t - 1|, of |P - J0(2 pi t) cos(2 pi x)| with P = ln(g_yy / g_zz) / 2 (physical metric g =
+// psi^4 gamma-tilde), and of |t0 alpha / sqrt(gamma) - 1|: 1.5e-1, 4.4e-2, 4.9e-3 (100 cells:
+// 4.7e-2, 1.4e-2, 2.6e-3; 200 cells: 1.3e-2, 9.5e-3, 1.3e-3). The smallest lapse is 0.906. Lua
+// twin: luareg/rt_vacuum_einstein_conformal_gowdywave.lua.
+
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -160,6 +175,9 @@ evalVacuumEinsteinConformalInit(
   spacetime->excision_region_func(spacetime, 0.0, x, 0.0, 0.0, &in_excision_region);
 
   spacetime->spatial_metric_tensor_func(spacetime, 0.0, x, 0.0, 0.0, &conformal_spatial_metric);
+  spacetime->spatial_inv_metric_tensor_func(
+    spacetime, 0.0, x, 0.0, 0.0, &inv_conformal_spatial_metric
+  );
   spacetime->extrinsic_curvature_tensor_func(
     spacetime, 0.0, x, 0.0, 0.0, 1.0, 1.0, 1.0, &conformal_extrinsic_curvature
   );
@@ -210,6 +228,14 @@ evalVacuumEinsteinConformalInit(
   conformal_fact = pow(conformal_spatial_det, 1.0 / 12.0);
   bssn_conformal_fact = 1.0 / (conformal_fact * conformal_fact);
 
+  // Derivatives of ln(psi), psi = det(gamma)^(1/12) = exp(lambda/24) t^(1/8), and of W = psi^-2.
+  double lambda_dxx = 16.0 * (pi * pi * pi) * tau0 * jn(0, 2.0 * pi * tau0) *
+                      jn(1, 2.0 * pi * tau0) * cos(4.0 * pi * x);
+  conformal_fact_der[0] = lambda_dx / 24.0;
+  bssn_conformal_fact_der[0] = -(lambda_dx / 12.0) * bssn_conformal_fact;
+  bssn_conformal_fact_der2[0][0] =
+    (((lambda_dx * lambda_dx) / 144.0) - (lambda_dxx / 12.0)) * bssn_conformal_fact;
+
   double P = jn(0, 2.0 * pi * tau0) * cos(2.0 * pi * x);
   double P_dt = -2.0 * pi * jn(1, 2.0 * pi * tau0) * cos(2.0 * pi * x);
   double P_dx = -2.0 * pi * jn(0, 2.0 * pi * tau0) * sin(2.0 * pi * x);
@@ -225,14 +251,16 @@ evalVacuumEinsteinConformalInit(
   conformal_lapse = (1.0 / pow(tau0, 0.25)) * exp(0.25 * lambda);
   conformal_lapse_der[0] = (exp(0.25 * lambda) * lambda_dx) / (4.0 * pow(tau0, 0.25));
 
+  // Extrinsic curvature of the slice t = t0 in York's sign, for the normal towards decreasing t
+  // (the collapsing direction): K_ij = d_t gamma_ij / (2 alpha).
   conformal_extrinsic_curvature[0][0] =
-    0.25 * (1.0 / pow(tau0, 0.25)) * exp(0.25 * lambda) * ((1.0 / tau0) - lambda_dt);
+    -0.25 * (1.0 / pow(tau0, 0.25)) * exp(0.25 * lambda) * ((1.0 / tau0) - lambda_dt);
   conformal_extrinsic_curvature[1][1] =
-    -0.5 * pow(tau0, 0.25) * exp(-0.25 * lambda) * exp(P) * (1.0 + (tau0 * P_dt));
+    0.5 * pow(tau0, 0.25) * exp(-0.25 * lambda) * exp(P) * (1.0 + (tau0 * P_dt));
   conformal_extrinsic_curvature[2][2] =
-    -0.5 * pow(tau0, 0.25) * exp(-0.25 * lambda) * exp(-P) * (1.0 - (tau0 * P_dt));
+    0.5 * pow(tau0, 0.25) * exp(-0.25 * lambda) * exp(-P) * (1.0 - (tau0 * P_dt));
 
-  conformal_spatial_metric_der[0][0][0] = (exp(0.25 * lambda) * lambda_dx) / (2.0 * sqrt(tau0));
+  conformal_spatial_metric_der[0][0][0] = (exp(0.5 * lambda) * lambda_dx) / (2.0 * sqrt(tau0));
   conformal_spatial_metric_der[0][1][1] = exp(P) * tau0 * P_dx;
   conformal_spatial_metric_der[0][2][2] = -exp(-P) * tau0 * P_dx;
 
@@ -298,8 +326,6 @@ evalVacuumEinsteinConformalInit(
       conformal_aux_vect[i] += conformal_spatial_metric_der_raised3[i][s][s];
       conformal_aux_vect[i] -= conformal_spatial_metric_der_raised1[s][s][i];
     }
-
-    conformal_aux_vect[i] -= 4.0 * conformal_fact_der[i];
   }
 
   // Set conformal spatial metric tensor.
@@ -469,7 +495,7 @@ main(int argc, char **argv)
     .equation = vacuum_einstein_conformal,
 
     .init = evalVacuumEinsteinConformalInit,
-    .force_low_order_flux = true, // Use Lax fluxes.
+    .force_low_order_flux = false, // Use HLL fluxes.
     .ctx = &ctx,
 
     .has_vacuum_einstein_conformal = true,

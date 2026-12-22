@@ -43,15 +43,18 @@ GKYL_CU_D void gkyl_vacuum_einstein_inv_spatial_metric(
 );
 
 /**
-* Compute maximum absolute wave speed.
+* Compute the maximum absolute wave speed along the first num_dirs coordinate directions: 3 for
+* the cell, 1 for a face whose state is in the face frame (normal first).
 *
 * @param excision_threshold Excision threshold (lapse).
 * @param spacetime_slicing Spacetime slicing condition.
 * @param q Conserved variable vector.
+* @param num_dirs Number of coordinate directions, from the first.
 * @return Maximum absolute wave speed for a given q.
 */
 GKYL_CU_D static inline double gkyl_vacuum_einstein_max_abs_speed(
-  double excision_threshold, enum gkyl_spacetime_slicing spacetime_slicing, const double q[64]
+  double excision_threshold, enum gkyl_spacetime_slicing spacetime_slicing, const double q[64],
+  int num_dirs
 );
 
 /**

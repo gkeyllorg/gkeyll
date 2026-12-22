@@ -1,3 +1,18 @@
+// Linear gravitational wave (the linear wave test of M. Alcubierre et al. (2004), Class. Quantum
+// Grav. 21, 589) for the conformal first-order Bona-Masso vacuum Einstein equations with harmonic
+// slicing and zero shift: on Minkowski spacetime, g_yy = 1 + b and g_zz = 1 - b with b = A sin(2 pi
+// (x + t)), A = 1e-8, a wave that travels towards -x. HLL flux, 50 cells on the periodic [-0.5,
+// 0.5], to t = 1000 (1000 periods). The state is [gamma-tilde_ij, alpha, K_ij, D-tilde_kij, A_k,
+// V-tilde_i, beta^i, B_k^i, W, d_i W, d_i d_j W], with gamma-tilde = psi^-4 gamma, psi =
+// det(gamma)^(1/12) and W = psi^-2 of the initial data, which the equations hold fixed. Variant of
+// rt_vacuum_einstein_linearwave for the conformal system.
+// Figures of merit (50 cells, 52632 steps): the amplitude ratio and the phase lag (radians) at t =
+// 1000 of the sin(2 pi x) mode of b = g_yy - 1 (physical metric g = psi^4 gamma-tilde) against t =
+// 0, and the largest |b(t = 1000) - b(t = 0)| / A: 0.893, 0.545, 0.566 (100 cells: 0.983, 0.122,
+// 0.189; 200 cells: 0.997, 0.0237, 0.0874). The figures of 1 - g_zz are the same, and |alpha - 1|
+// at t = 1000 is below 3e-10 at the three resolutions. Lua twin:
+// luareg/rt_vacuum_einstein_conformal_linearwave.lua.
+
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -160,6 +175,9 @@ evalVacuumEinsteinConformalInit(
   spacetime->excision_region_func(spacetime, 0.0, x, 0.0, 0.0, &in_excision_region);
 
   spacetime->spatial_metric_tensor_func(spacetime, 0.0, x, 0.0, 0.0, &conformal_spatial_metric);
+  spacetime->spatial_inv_metric_tensor_func(
+    spacetime, 0.0, x, 0.0, 0.0, &inv_conformal_spatial_metric
+  );
   spacetime->extrinsic_curvature_tensor_func(
     spacetime, 0.0, x, 0.0, 0.0, 1.0, 1.0, 1.0, &conformal_extrinsic_curvature
   );
@@ -195,6 +213,18 @@ evalVacuumEinsteinConformalInit(
   conformal_fact = pow(conformal_spatial_det, 1.0 / 12.0);
   bssn_conformal_fact = 1.0 / (conformal_fact * conformal_fact);
 
+  // Derivatives of ln(psi), psi = det(gamma)^(1/12), and of W = psi^-2 = det(gamma)^(-1/6).
+  double b_dx = 2.0 * amp * pi * cos(2.0 * pi * x);
+  double b_dxx = -4.0 * (pi * pi) * b;
+  conformal_fact_der[0] = -(b * b_dx) / (6.0 * conformal_spatial_det);
+  bssn_conformal_fact_der[0] = (1.0 / 3.0) * b * b_dx * pow(conformal_spatial_det, -7.0 / 6.0);
+  bssn_conformal_fact_der2[0][0] =
+    (1.0 / 3.0) *
+    ((((b_dx * b_dx) + (b * b_dxx)) * pow(conformal_spatial_det, -7.0 / 6.0)) +
+     ((7.0 / 3.0) * (b * b) * (b_dx * b_dx) * pow(conformal_spatial_det, -13.0 / 6.0)));
+
+  conformal_spatial_metric[0][0] =
+    1.0 / (conformal_fact * conformal_fact * conformal_fact * conformal_fact);
   conformal_spatial_metric[1][1] =
     (1.0 + b) / (conformal_fact * conformal_fact * conformal_fact * conformal_fact);
   conformal_spatial_metric[2][2] =
@@ -206,12 +236,12 @@ evalVacuumEinsteinConformalInit(
   conformal_spatial_metric_der[0][1][1] = 2.0 * amp * pi * cos(2.0 * pi * x);
   conformal_spatial_metric_der[0][2][2] = -2.0 * amp * pi * cos(2.0 * pi * x);
 
+  inv_conformal_spatial_metric[0][0] =
+    conformal_fact * conformal_fact * conformal_fact * conformal_fact;
   inv_conformal_spatial_metric[1][1] =
     (1.0 / (1.0 + b)) * (conformal_fact * conformal_fact * conformal_fact * conformal_fact);
-  ;
   inv_conformal_spatial_metric[2][2] =
-    (1.0 / (1.0 + b)) * (conformal_fact * conformal_fact * conformal_fact * conformal_fact);
-  ;
+    (1.0 / (1.0 - b)) * (conformal_fact * conformal_fact * conformal_fact * conformal_fact);
 
   for (int i = 0; i < 3; i++) {
     for (int j = 0; j < 3; j++) {
@@ -267,8 +297,6 @@ evalVacuumEinsteinConformalInit(
       conformal_aux_vect[i] += conformal_spatial_metric_der_raised3[i][s][s];
       conformal_aux_vect[i] -= conformal_spatial_metric_der_raised1[s][s][i];
     }
-
-    conformal_aux_vect[i] -= 4.0 * conformal_fact_der[i];
   }
 
   // Set conformal spatial metric tensor.

@@ -1,3 +1,19 @@
+-- Schwarzschild black hole in three dimensions for the first-order Bona-Masso vacuum Einstein
+-- equations: mass M = 0.5 at the centre of the box [-5, 5]^3, from the data of the stationary
+-- Cartesian Kerr-Schild slice (extrinsic curvature in York's sign), with 1+log slicing and the
+-- shift at its Kerr-Schild value (zero flux and zero source); HLL flux, 48^3 cells, copy edges, to
+-- t = 10. The cells whose centre lies within the outer horizon are excised (zero state), and a cell
+-- whose lapse is below 0.3 is frozen (excision_threshold): its faces carry no waves and it takes no
+-- source. The state is [gamma_ij, alpha, K_ij, D_kij, A_k, V_i, beta^i, B_k^i].
+-- Figures of merit (48^3 cells, 40 steps; 64^3 cells, 54 steps, in parentheses): 352 (912) cells
+-- are excised, and 432 (1064) are frozen at t = 0 and 528 (1472) at t = 10. Over the cells farther
+-- than 1 from every frozen cell and than 1.5 from the faces, at t = 10, the lapse lies in [0.576,
+-- 0.698] ([0.586, 0.715]), and the largest |D_kij - d_k gamma_ij / 2| and |A_k - d_k ln(alpha)|, by
+-- centred differences of the cell averages, are 6.9e-2 and 1.7e-2 (6.8e-2 and 1.4e-2). Over the
+-- same cells the largest change of the shift, which the HLL flux diffuses, is 1.1e-1 (7.4e-2),
+-- where |beta^i| reaches 0.33 (0.32). Lua twin of
+-- creg/rt_vacuum_einstein_coord_ks_schwarzschild_3x.c.
+
 local Moments = G0.Moments
 local VacuumEinstein = G0.Moments.Eq.VacuumEinstein
 
@@ -5,8 +21,8 @@ local VacuumEinstein = G0.Moments.Eq.VacuumEinstein
 mass = 0.5 -- Mass of the black hole.
 spin = 0.0 -- Spin of the black hole.
 
-pos_x = 5.0 -- Position of the black hole (x-direction).
-pos_y = 5.0 -- Position of the black hole (y-direction).
+pos_x = 0.0 -- Position of the black hole (x-direction).
+pos_y = 0.0 -- Position of the black hole (y-direction).
 pos_z = 0.0 -- Position of the black hole (z-direction).
 
 -- Evolution parameters.
@@ -15,13 +31,15 @@ spacetime_slicing = G0.SpacetimeSlicing.OnePlusLog -- Spacetime slicing conditio
 spacetime_evolution = G0.SpacetimeEvolution.Einstein -- Spacetime evolution system.
 
 -- Simulation parameters.
-Nx = 64 -- Cell count (x-direction).
-Ny = 64 -- Cell count (y-direction).
+Nx = 48 -- Cell count (x-direction).
+Ny = 48 -- Cell count (y-direction).
+Nz = 48 -- Cell count (z-direction).
 Lx = 10.0 -- Domain size (x-direction).
 Ly = 10.0 -- Domain size (y-direction).
+Lz = 10.0 -- Domain size (z-direction).
 cfl_frac = 0.8 -- CFL coefficient.
 
-t_end = 6.0 -- Final simulation time.
+t_end = 10.0 -- Final simulation time.
 num_frames = 1 -- Number of output frames.
 field_energy_calcs = GKYL_MAX_INT -- Number of times to calculate field energy.
 integrated_mom_calcs = GKYL_MAX_INT -- Number of times to calculate integrated moments.
@@ -39,19 +57,20 @@ momentApp = Moments.App.new {
   integratedMomentCalcs = integrated_mom_calcs,
   dtFailureTol = dt_failure_tol,
   numFailuresMax = num_failures_max,
-  lower = { 0.0, 0.0 },
-  upper = { Lx, Ly },
-  cells = { Nx, Ny },
+  lower = { -0.5 * Lx, -0.5 * Ly, -0.5 * Lz },
+  upper = { 0.5 * Lx, 0.5 * Ly, 0.5 * Lz },
+  cells = { Nx, Ny, Nz },
   cflFrac = cfl_frac,
 
   -- Decomposition for configuration space.
-  decompCuts = { 1, 1 }, -- Cuts in each coodinate direction (x- and y-directions).
+  decompCuts = { 1, 1, 1 }, -- Cuts in each coodinate direction (x-, y- and z-directions).
   
   -- Boundary conditions for configuration space.
   geometry = Moments.Geometry.new {
     topology = { -- Kind of the edges of each direction.
       { lower = G0.Topology.Physical, upper = G0.Topology.Physical }, -- x-direction.
       { lower = G0.Topology.Physical, upper = G0.Topology.Physical }, -- y-direction.
+      { lower = G0.Topology.Physical, upper = G0.Topology.Physical }, -- z-direction.
     },
   },
 
@@ -70,22 +89,29 @@ momentApp = Moments.App.new {
   
     -- Initial conditions function.
     init = function (t, xn)
-      local x, y = xn[1], xn[2]
+      local x, y, z = xn[1], xn[2], xn[3]
 
-      local lapse = metric:lapseFunction(0.0, x, y, 0.0)
-      local shift = metric:shiftVector(0.0, x, y, 0.0)
-      local spatial_metric = metric:spatialMetricTensor(0.0, x, y, 0.0)
-      local inv_spatial_metric = metric:invSpatialMetricTensor(0.0, x, y, 0.0)
-      local spatial_det = metric:spatialMetricDeterminant(0.0, x, y, 0.0)
-      local extrinsic_curvature = metric:extrinsicCurvatureTensor(0.0, x, y, 0.0,
+      local lapse = metric:lapseFunction(0.0, x, y, z)
+      local shift = metric:shiftVector(0.0, x, y, z)
+      local spatial_metric = metric:spatialMetricTensor(0.0, x, y, z)
+      local inv_spatial_metric = metric:invSpatialMetricTensor(0.0, x, y, z)
+      local spatial_det = metric:spatialMetricDeterminant(0.0, x, y, z)
+      local extrinsic_curvature = metric:extrinsicCurvatureTensor(0.0, x, y, z,
         math.pow(10.0, -8.0), math.pow(10.0, -8.0), math.pow(10.0, -8.0))
-      local in_excision_region = metric:excisionRegion(0.0, x, y, 0.0)
+      -- The spacetime object gives minus the extrinsic curvature of York's convention,
+      -- d_t gamma_ij = -2 alpha K_ij + (L_beta gamma)_ij, in which the Einstein equations are written.
+      for i = 1, 3 do
+        for j = 1, 3 do
+          extrinsic_curvature[i][j] = -extrinsic_curvature[i][j]
+        end
+      end
+      local in_excision_region = metric:excisionRegion(0.0, x, y, z)
       
-      local lapse_der = metric:lapseFunctionDer(0.0, x, y, 0.0,
+      local lapse_der = metric:lapseFunctionDer(0.0, x, y, z,
         math.pow(10.0, -8.0), math.pow(10.0, -8.0), math.pow(10.0, -8.0))
-      local shift_der = metric:shiftVectorDer(0.0, x, y, 0.0,
+      local shift_der = metric:shiftVectorDer(0.0, x, y, z,
         math.pow(10.0, -8.0), math.pow(10.0, -8.0), math.pow(10.0, -8.0))
-      local spatial_metric_der = metric:spatialMetricTensorDer(0.0, x, y, 0.0,
+      local spatial_metric_der = metric:spatialMetricTensorDer(0.0, x, y, z,
         math.pow(10.0, -8.0), math.pow(10.0, -8.0), math.pow(10.0, -8.0))
 
       for i = 1, 3 do
@@ -199,7 +225,8 @@ momentApp = Moments.App.new {
     evolve = true, -- Evolve species?
     forceLowOrderFlux = false, -- Use HLL fluxes.
     bcx = { lower = { type = G0.SpeciesBc.bcCopy }, upper = { type = G0.SpeciesBc.bcCopy } }, -- Copy boundary conditions (x-direction).
-    bcy = { lower = { type = G0.SpeciesBc.bcCopy }, upper = { type = G0.SpeciesBc.bcCopy } } -- Copy boundary conditions (y-direction).
+    bcy = { lower = { type = G0.SpeciesBc.bcCopy }, upper = { type = G0.SpeciesBc.bcCopy } }, -- Copy boundary conditions (y-direction).
+    bcz = { lower = { type = G0.SpeciesBc.bcCopy }, upper = { type = G0.SpeciesBc.bcCopy } } -- Copy boundary conditions (z-direction).
   }
 }
 
