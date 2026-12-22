@@ -1613,24 +1613,26 @@ xpt_optimize_host_run(
   }
 
   struct gkyl_efit *efit[mbapp->num_local_blocks];
+  int64_t failed = 0, any_failed = 0;
   for (int b = 0; b < mbapp->num_local_blocks; ++b) {
     int bid = mbapp->local_blocks[b];
     const struct gkyl_gk_block_geom_info *bgi =
       gkyl_gk_block_geom_get_block(mbapp->gk_block_geom, bid);
-    efit[b] = 0;
-    if (bgi->geometry.geometry_id == GKYL_GEOMETRY_TOKAMAK) {
+    bool needed = false;
+    for (int p = 0; p < num_pairs; ++p) {
+      needed |= pairs[p].valid && (bid == pairs[p].bid[0] || bid == pairs[p].bid[1]);
+    }
+    // Spectators retain exchange buffers and collective participation, but no
+    // objective sample is evaluated on their equilibrium.
+    efit[b] = NULL;
+    if (needed && bgi->geometry.geometry_id == GKYL_GEOMETRY_TOKAMAK) {
       struct gkyl_efit_inp efit_inp = bgi->geometry.efit_info;
       efit_inp.use_gpu = false;
       efit[b] = gkyl_efit_new(&efit_inp);
     }
+    failed |= needed && !efit[b];
   }
 
-  int64_t failed = 0, any_failed = 0;
-  for (int b = 0; b < mbapp->num_local_blocks; ++b) {
-    const struct gkyl_gk_block_geom_info *bgi =
-      gkyl_gk_block_geom_get_block(mbapp->gk_block_geom, mbapp->local_blocks[b]);
-    failed |= bgi->geometry.geometry_id == GKYL_GEOMETRY_TOKAMAK && !efit[b];
-  }
   gkyl_comm_allreduce_host(mbapp->comm, GKYL_INT_64, GKYL_MAX, 1, &failed, &any_failed);
   if (any_failed) {
     for (int b = 0; b < mbapp->num_local_blocks; ++b) {

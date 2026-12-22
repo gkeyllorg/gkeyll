@@ -2770,3 +2770,5 @@ Authorized baseline: `45bcfeb3b`. Implement and independently review the followi
 **Item 7:** guard reduction batching implemented and reviewed. Spectator/split MPI tests pass with exact complete-history agreement against pre-batching controls.
 
 **Item 8:** modal-report buffer reuse implemented and reviewed. One/four-rank tests pass; 354/386 numerical output payloads match pre-change controls exactly.
+
+**Item 9:** participant-only optimizer EFIT construction implemented and reviewed. Spectator/split MPI tests pass with exact candidate-history preservation.
