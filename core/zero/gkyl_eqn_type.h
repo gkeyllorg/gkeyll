@@ -241,7 +241,7 @@ enum gkyl_gk_anomalous_diff_id {
 enum gkyl_gk_collisionless_type {
   GKYL_GK_COLLISIONLESS_NONE = 0, // Turns off collisionless terms.
   GKYL_GK_COLLISIONLESS_ES, // Electrostatic.
-  GKYL_GK_COLLISIONLESS_EM, // Electromagnetic with B_perp and B_par fluctuations.
+  GKYL_GK_COLLISIONLESS_EM, // Electromagnetic: A_parallel (delta B_perp) fluctuations only.
   GKYL_GK_COLLISIONLESS_NEUTRAL, // Neutral collisionless terms.
   GKYL_GK_COLLISIONLESS_PASSIVE // Passive advection (for dev/debug).
 };
