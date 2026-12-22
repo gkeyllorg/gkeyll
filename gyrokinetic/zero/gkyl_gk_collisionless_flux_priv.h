@@ -465,6 +465,74 @@ choose_gk_collisionless_flux_no_by_surf_vpar_kern(int cdim, int vdim, int poly_o
     .kernels[poly_order];
 }
 
+/**
+ * Choose the kernels that compute the surface phase-space fluxes. Called once at
+ * construction, by the host constructor and by the CUDA kernel that sets the device
+ * function pointers, so the selection logic exists in one place.
+ *
+ * @param up Updater whose kernel pointers are set.
+ * @param cdim Number of configuration-space dimensions.
+ * @param vdim Number of velocity-space dimensions.
+ * @param poly_order Polynomial order of the basis.
+ * @param type Type of collisionless terms.
+ * @param no_by Whether to neglect the toroidal field (b_y=0).
+ * @param complete_em For EM, true selects the second pass of the RHS (vpar flux only)
+ *   and false the first pass (configuration-space fluxes only).
+ * @param bctype_conf Species BC types at the lower (first GKYL_MAX_CDIM entries) and
+ *   upper configuration-space boundaries.
+ */
+GKYL_CU_D static void
+gk_collisionless_flux_choose_kernels(
+  struct gkyl_gk_collisionless_flux *up, int cdim, int vdim, int poly_order,
+  enum gkyl_gk_collisionless_type type, bool no_by, bool complete_em,
+  const enum gkyl_gyrokinetic_bc_type *bctype_conf
+)
+{
+  // Choose appropriate kernels.
+  if (no_by) {
+    for (int d = 0; d < cdim; ++d) {
+      up->flux_surf[d] = choose_gk_collisionless_flux_no_by_surf_conf_kern(
+        d, cdim, vdim, poly_order, GKYL_BC_GK_SPECIES_ABSORB
+      );
+      up->flux_surf_edge_lo[d] = choose_gk_collisionless_flux_no_by_surf_conf_kern(
+        d, cdim, vdim, poly_order, bctype_conf[d]
+      );
+      up->flux_surf_edge_up[d] = choose_gk_collisionless_flux_no_by_edge_surf_conf_kern(
+        d, cdim, vdim, poly_order, bctype_conf[GKYL_MAX_CDIM + d]
+      );
+    }
+    up->flux_surfvpar[0] =
+      choose_gk_collisionless_flux_no_by_surf_vpar_kern(cdim, vdim, poly_order);
+  } else {
+    for (int d = 0; d < cdim; ++d) {
+      up->flux_surf[d] = choose_gk_collisionless_flux_surf_conf_kern(
+        d, cdim, vdim, poly_order, GKYL_BC_GK_SPECIES_ABSORB
+      );
+      up->flux_surf_edge_lo[d] =
+        choose_gk_collisionless_flux_surf_conf_kern(d, cdim, vdim, poly_order, bctype_conf[d]);
+      up->flux_surf_edge_up[d] = choose_gk_collisionless_flux_edge_surf_conf_kern(
+        d, cdim, vdim, poly_order, bctype_conf[GKYL_MAX_CDIM + d]
+      );
+    }
+    up->flux_surfvpar[0] = choose_gk_collisionless_flux_surf_vpar_kern(cdim, vdim, poly_order);
+  }
+
+  // If EM, the fluxes are split between the two passes of the RHS.
+  if (type == GKYL_GK_COLLISIONLESS_EM) {
+    if (complete_em) {
+      // Second pass: only the vpar flux, which needs dApar/dt.
+      for (int d = 0; d < cdim; ++d) {
+        up->flux_surf[d] = gk_collisionless_flux_surfconf_none;
+        up->flux_surf_edge_lo[d] = gk_collisionless_flux_surfconf_none;
+        up->flux_surf_edge_up[d] = gk_collisionless_flux_surfconf_none;
+      }
+    } else {
+      // First pass: only the configuration-space fluxes.
+      up->flux_surfvpar[0] = gk_collisionless_flux_surfvpar_none;
+    }
+  }
+}
+
 #ifdef GKYL_HAVE_CUDA
 /**
  * Create new updater to compute gyrokinetic variables on

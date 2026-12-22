@@ -2,6 +2,8 @@
 
 // Private header, not for direct use in user code.
 
+#include <assert.h>
+
 #include <gkyl_array.h>
 #include <gkyl_dg_eqn.h>
 #include <gkyl_eqn_type.h>
@@ -337,6 +339,104 @@ GKYL_CU_D static const gkyl_dg_gyrokinetic_boundary_surf_kern_list
 
 // "Choose Kernel" based on cdim, vdim and polyorder
 #define CK(lst, cdim, vd, poly_order) lst[cv_index[cdim].vdim[vd]].kernels[poly_order]
+
+/**
+ * Choose the volume, surface and boundary-surface kernels of a gyrokinetic equation
+ * object. Called once at construction, by the host constructor and by the CUDA kernel
+ * that sets the device function pointers, so the selection logic exists in one place.
+ *
+ * @param gyrokinetic Equation object whose kernel pointers are set.
+ * @param b_type Type of the basis.
+ * @param cv_idx Row of the kernel tables, i.e. cv_index[cdim].vdim[vdim].
+ * @param cdim Number of configuration-space dimensions.
+ * @param poly_order Polynomial order of the basis.
+ * @param collless_type Type of collisionless terms.
+ * @param no_by Whether to neglect the toroidal field (b_y=0).
+ * @param complete_em For EM, true selects the second (dApar/dt) pass of the RHS and
+ *   false the first pass (ES and A_parallel terms).
+ */
+GKYL_CU_D static inline void
+dg_gyrokinetic_choose_kernels(
+  struct dg_gyrokinetic *gyrokinetic, enum gkyl_basis_type b_type, int cv_idx, int cdim,
+  int poly_order, enum gkyl_gk_collisionless_type collless_type, bool no_by, bool complete_em
+)
+{
+  const gkyl_dg_gyrokinetic_vol_es_kern_list *vol_kernels, *vol_no_by_kernels;
+  const gkyl_dg_gyrokinetic_vol_add_apar_kern_list *vol_add_apar_kernels;
+  const gkyl_dg_gyrokinetic_vol_add_apardot_kern_list *vol_add_apardot_kernels;
+  const gkyl_dg_gyrokinetic_surf_kern_list *surf_x_kernels;
+  const gkyl_dg_gyrokinetic_surf_kern_list *surf_y_kernels;
+  const gkyl_dg_gyrokinetic_surf_kern_list *surf_z_kernels;
+  const gkyl_dg_gyrokinetic_surf_kern_list *surf_vpar_kernels;
+  const gkyl_dg_gyrokinetic_boundary_surf_kern_list *boundary_surf_x_kernels;
+  const gkyl_dg_gyrokinetic_boundary_surf_kern_list *boundary_surf_y_kernels;
+  const gkyl_dg_gyrokinetic_boundary_surf_kern_list *boundary_surf_z_kernels;
+  const gkyl_dg_gyrokinetic_boundary_surf_kern_list *boundary_surf_vpar_kernels;
+
+  switch (b_type) {
+    case GKYL_BASIS_MODAL_SERENDIPITY:
+      vol_kernels = ser_vol_es_kernels;
+      vol_add_apar_kernels = ser_add_apar_vol_kernels;
+      vol_add_apardot_kernels = ser_add_apardot_vol_kernels;
+      surf_x_kernels = ser_surf_x_kernels;
+      surf_y_kernels = ser_surf_y_kernels;
+      surf_z_kernels = ser_surf_z_kernels;
+      surf_vpar_kernels = ser_surf_vpar_kernels;
+      boundary_surf_x_kernels = ser_boundary_surf_x_kernels;
+      boundary_surf_y_kernels = ser_boundary_surf_y_kernels;
+      boundary_surf_z_kernels = ser_boundary_surf_z_kernels;
+      boundary_surf_vpar_kernels = ser_boundary_surf_vpar_kernels;
+
+      vol_no_by_kernels = ser_no_by_vol_es_kernels;
+      break;
+
+    default:
+      assert(false);
+      break;
+  }
+
+  // Electrostatic volume term (the default).
+  gyrokinetic->eqn.vol_term = kernel_dg_gyrokinetic_vol_es;
+  if (no_by) {
+    gyrokinetic->vol_es_kernel = vol_no_by_kernels[cv_idx].kernels[poly_order];
+  } else {
+    gyrokinetic->vol_es_kernel = vol_kernels[cv_idx].kernels[poly_order];
+  }
+  gyrokinetic->vol_add_apar_kernel = NULL;
+  gyrokinetic->vol_add_apardot_kernel = NULL;
+
+  // Electromagnetic volume terms, split between the two passes of the RHS.
+  if (collless_type == GKYL_GK_COLLISIONLESS_EM) {
+    if (complete_em) {
+      // Second pass: only the dApar/dt term, which completes the RHS.
+      gyrokinetic->eqn.vol_term = kernel_dg_gyrokinetic_vol_em_complete;
+      gyrokinetic->vol_es_kernel = NULL;
+      gyrokinetic->vol_add_apardot_kernel = vol_add_apardot_kernels[cv_idx].kernels[poly_order];
+    } else {
+      // First pass: ES and A_parallel terms (the RHS Ohm's law needs).
+      gyrokinetic->eqn.vol_term = kernel_dg_gyrokinetic_vol_em;
+      gyrokinetic->vol_add_apar_kernel = vol_add_apar_kernels[cv_idx].kernels[poly_order];
+    }
+  }
+
+  gyrokinetic->surf[0] = surf_x_kernels[cv_idx].kernels[poly_order];
+  if (cdim > 1) {
+    gyrokinetic->surf[1] = surf_y_kernels[cv_idx].kernels[poly_order];
+  }
+  if (cdim > 2) {
+    gyrokinetic->surf[2] = surf_z_kernels[cv_idx].kernels[poly_order];
+  }
+  gyrokinetic->surf[cdim] = surf_vpar_kernels[cv_idx].kernels[poly_order];
+
+  gyrokinetic->boundary_surf[0] = boundary_surf_x_kernels[cv_idx].kernels[poly_order];
+  if (cdim > 1) {
+    gyrokinetic->boundary_surf[1] = boundary_surf_y_kernels[cv_idx].kernels[poly_order];
+  }
+  if (cdim > 2) {
+    gyrokinetic->boundary_surf[2] = boundary_surf_z_kernels[cv_idx].kernels[poly_order];
+  }
+  gyrokinetic->boundary_surf[cdim] = boundary_surf_vpar_kernels[cv_idx].kernels[poly_order];
+}
 
 /**
  * Free gyrokinetic eqn object.

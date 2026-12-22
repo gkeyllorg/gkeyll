@@ -230,62 +230,14 @@ gkyl_gk_collisionless_flux_surf_cu(
 // Doing function pointer stuff in here avoids troublesome cudaMemcpyFromSymbol
 __global__ static void
 gk_collisionless_flux_set_cu_dev_ptrs(
-  struct gkyl_gk_collisionless_flux *up, int em, int cdim, int vdim, int poly_order,
+  struct gkyl_gk_collisionless_flux *up, int cdim, int vdim, int poly_order,
   enum gkyl_gk_collisionless_type type, bool no_by, bool complete_em,
   const enum gkyl_gyrokinetic_bc_type *bctype_conf
 )
 {
-  // Set none kernels by default
-  for (int d = 0; d < cdim; ++d) {
-    up->flux_surf[d] = gk_collisionless_flux_surfconf_none;
-    up->flux_surf_edge_lo[d] = gk_collisionless_flux_surfconf_none;
-    up->flux_surf_edge_up[d] = gk_collisionless_flux_surfconf_none;
-  }
-  up->flux_surfvpar[0] = gk_collisionless_flux_surfvpar_none;
-
-  // Choose appropriate kernels.
-  if (no_by) {
-    for (int d = 0; d < cdim; ++d) {
-      up->flux_surf[d] = choose_gk_collisionless_flux_no_by_surf_conf_kern(
-        d, cdim, vdim, poly_order, GKYL_BC_GK_SPECIES_ABSORB
-      );
-      up->flux_surf_edge_lo[d] = choose_gk_collisionless_flux_no_by_surf_conf_kern(
-        d, cdim, vdim, poly_order, bctype_conf[d]
-      );
-      up->flux_surf_edge_up[d] = choose_gk_collisionless_flux_no_by_edge_surf_conf_kern(
-        d, cdim, vdim, poly_order, bctype_conf[GKYL_MAX_CDIM + d]
-      );
-    }
-    up->flux_surfvpar[0] =
-      choose_gk_collisionless_flux_no_by_surf_vpar_kern(cdim, vdim, poly_order);
-  } else {
-    for (int d = 0; d < cdim; ++d) {
-      up->flux_surf[d] = choose_gk_collisionless_flux_surf_conf_kern(
-        d, cdim, vdim, poly_order, GKYL_BC_GK_SPECIES_ABSORB
-      );
-      up->flux_surf_edge_lo[d] =
-        choose_gk_collisionless_flux_surf_conf_kern(d, cdim, vdim, poly_order, bctype_conf[d]);
-      up->flux_surf_edge_up[d] = choose_gk_collisionless_flux_edge_surf_conf_kern(
-        d, cdim, vdim, poly_order, bctype_conf[GKYL_MAX_CDIM + d]
-      );
-    }
-    up->flux_surfvpar[0] = choose_gk_collisionless_flux_surf_vpar_kern(cdim, vdim, poly_order);
-  }
-
-  // If EM, we split the flux contribution between two updaters.
-  if (em) {
-    if (complete_em) {
-      // To complete RHS star.
-      for (int d = 0; d < cdim; ++d) {
-        up->flux_surf[d] = gk_collisionless_flux_surfconf_none;
-        up->flux_surf_edge_lo[d] = gk_collisionless_flux_surfconf_none;
-        up->flux_surf_edge_up[d] = gk_collisionless_flux_surfconf_none;
-      }
-    } else {
-      // To compute RHS star.
-      up->flux_surfvpar[0] = gk_collisionless_flux_surfvpar_none;
-    }
-  }
+  gk_collisionless_flux_choose_kernels(
+    up, cdim, vdim, poly_order, type, no_by, complete_em, bctype_conf
+  );
 }
 
 gkyl_gk_collisionless_flux *
@@ -311,7 +263,6 @@ gkyl_gk_collisionless_flux_cu_dev_new(
 
   up->charge = charge;
   up->mass = mass;
-  int em = (type == GKYL_GK_COLLISIONLESS_EM) ? 1 : 0;
 
   // Acquire pointers to on_dev objects so memcpy below copies those too.
   struct gk_geometry *geom_ho = gkyl_gk_geometry_acquire(gk_geom);
@@ -341,7 +292,7 @@ gkyl_gk_collisionless_flux_cu_dev_new(
   gkyl_cu_memcpy(up_cu, up, sizeof(gkyl_gk_collisionless_flux), GKYL_CU_MEMCPY_H2D);
 
   gk_collisionless_flux_set_cu_dev_ptrs<<<1, 1>>>(
-    up_cu, em, cdim, vdim, poly_order, type, no_by, complete_em, bctype_conf_dev
+    up_cu, cdim, vdim, poly_order, type, no_by, complete_em, bctype_conf_dev
   );
 
   gkyl_cu_free(bctype_conf_dev);

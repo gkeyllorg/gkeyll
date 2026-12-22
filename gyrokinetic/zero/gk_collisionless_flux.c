@@ -47,57 +47,9 @@ gkyl_gk_collisionless_flux_new(
   up->gk_dg_geom = gkyl_gk_dg_geom_acquire(gk_dg_geom);
   up->vel_map = gkyl_velocity_map_acquire(vel_map);
 
-  // Set none kernels by default
-  for (int d = 0; d < cdim; ++d) {
-    up->flux_surf[d] = gk_collisionless_flux_surfconf_none;
-    up->flux_surf_edge_lo[d] = gk_collisionless_flux_surfconf_none;
-    up->flux_surf_edge_up[d] = gk_collisionless_flux_surfconf_none;
-  }
-  up->flux_surfvpar[0] = gk_collisionless_flux_surfvpar_none;
-
-  // Choose appropriate kernels.
-  if (no_by) {
-    for (int d = 0; d < cdim; ++d) {
-      up->flux_surf[d] = choose_gk_collisionless_flux_no_by_surf_conf_kern(
-        d, cdim, vdim, poly_order, GKYL_BC_GK_SPECIES_ABSORB
-      );
-      up->flux_surf_edge_lo[d] = choose_gk_collisionless_flux_no_by_surf_conf_kern(
-        d, cdim, vdim, poly_order, bctype_conf[d]
-      );
-      up->flux_surf_edge_up[d] = choose_gk_collisionless_flux_no_by_edge_surf_conf_kern(
-        d, cdim, vdim, poly_order, bctype_conf[GKYL_MAX_CDIM + d]
-      );
-    }
-    up->flux_surfvpar[0] =
-      choose_gk_collisionless_flux_no_by_surf_vpar_kern(cdim, vdim, poly_order);
-  } else {
-    for (int d = 0; d < cdim; ++d) {
-      up->flux_surf[d] = choose_gk_collisionless_flux_surf_conf_kern(
-        d, cdim, vdim, poly_order, GKYL_BC_GK_SPECIES_ABSORB
-      );
-      up->flux_surf_edge_lo[d] =
-        choose_gk_collisionless_flux_surf_conf_kern(d, cdim, vdim, poly_order, bctype_conf[d]);
-      up->flux_surf_edge_up[d] = choose_gk_collisionless_flux_edge_surf_conf_kern(
-        d, cdim, vdim, poly_order, bctype_conf[GKYL_MAX_CDIM + d]
-      );
-    }
-    up->flux_surfvpar[0] = choose_gk_collisionless_flux_surf_vpar_kern(cdim, vdim, poly_order);
-  }
-
-  // If EM, we split the flux contribution between two updaters.
-  if (type == GKYL_GK_COLLISIONLESS_EM) {
-    if (complete_em) {
-      // To complete RHS star.
-      for (int d = 0; d < cdim; ++d) {
-        up->flux_surf[d] = gk_collisionless_flux_surfconf_none;
-        up->flux_surf_edge_lo[d] = gk_collisionless_flux_surfconf_none;
-        up->flux_surf_edge_up[d] = gk_collisionless_flux_surfconf_none;
-      }
-    } else {
-      // To compute RHS star.
-      up->flux_surfvpar[0] = gk_collisionless_flux_surfvpar_none;
-    }
-  }
+  gk_collisionless_flux_choose_kernels(
+    up, cdim, vdim, poly_order, type, no_by, complete_em, bctype_conf
+  );
 
   up->flags = 0;
   GKYL_CLEAR_CU_ALLOC(up->flags);
