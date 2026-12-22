@@ -114,29 +114,27 @@ gkyl_dg_gyrokinetic_new(
       break;
   }
 
-  gyrokinetic->eqn.vol_term = kernel_dg_gyrokinetic_vol;
-
+  // Electrostatic volume term (the default).
+  gyrokinetic->eqn.vol_term = kernel_dg_gyrokinetic_vol_es;
   if (no_by) {
     gyrokinetic->vol_es_kernel = CK(vol_no_by_kernels, cdim, vdim, poly_order);
   } else {
     gyrokinetic->vol_es_kernel = CK(vol_kernels, cdim, vdim, poly_order);
   }
+  gyrokinetic->vol_add_apar_kernel = NULL;
+  gyrokinetic->vol_add_apardot_kernel = NULL;
 
-  // Setup electromagnetic terms if needed.
-  bool is_em = (collless_type == GKYL_GK_COLLISIONLESS_EM);
-  gyrokinetic->vol_add_apar_kernel = dg_gyrokinetic_add_apar_vol_none;
-  gyrokinetic->vol_add_apardot_kernel = dg_gyrokinetic_add_apardot_vol_none;
-  if (is_em) {
+  // Electromagnetic volume terms, split between the two passes of the RHS.
+  if (collless_type == GKYL_GK_COLLISIONLESS_EM) {
     if (complete_em) {
-      // We complete with Apardot contribution to get the full GK RHS.
-      gyrokinetic->vol_es_kernel = dg_gyrokinetic_vol_none;
-      gyrokinetic->vol_add_apar_kernel = dg_gyrokinetic_add_apar_vol_none;
+      // Second pass: only the dApar/dt term, which completes the RHS.
+      gyrokinetic->eqn.vol_term = kernel_dg_gyrokinetic_vol_em_complete;
+      gyrokinetic->vol_es_kernel = NULL;
       gyrokinetic->vol_add_apardot_kernel = CK(vol_add_apardot_kernels, cdim, vdim, poly_order);
     } else {
-      // We build for Ohm's law RHS (no Apardot contribution).
-      gyrokinetic->vol_es_kernel = gyrokinetic->vol_es_kernel; // no change to ES kernel
+      // First pass: ES and A_parallel terms (the RHS Ohm's law needs).
+      gyrokinetic->eqn.vol_term = kernel_dg_gyrokinetic_vol_em;
       gyrokinetic->vol_add_apar_kernel = CK(vol_add_apar_kernels, cdim, vdim, poly_order);
-      gyrokinetic->vol_add_apardot_kernel = dg_gyrokinetic_add_apardot_vol_none;
     }
   }
 

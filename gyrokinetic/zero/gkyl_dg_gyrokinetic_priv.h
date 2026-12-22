@@ -78,10 +78,10 @@ struct dg_gyrokinetic {
   struct gkyl_dg_eqn eqn; // Base object.
   int cdim; // Config-space dimensions.
   int pdim; // Phase-space dimensions.
+  // Volume kernels. Only those called by the eqn.vol_term chosen at init are set.
   dg_gyrokinetic_vol_es_t vol_es_kernel; // Electrostatic contribution to volume term.
-  dg_gyrokinetic_vol_add_apar_t vol_add_apar_kernel; // Additional volume term for Apar contribution.
-  dg_gyrokinetic_vol_add_apardot_t
-    vol_add_apardot_kernel; // Additional volume term for Apar contribution.
+  dg_gyrokinetic_vol_add_apar_t vol_add_apar_kernel; // A_parallel contribution to volume term.
+  dg_gyrokinetic_vol_add_apardot_t vol_add_apardot_kernel; // dApar/dt contribution to volume term.
   dg_gyrokinetic_surf_t surf[4]; // Surface terms.
   dg_gyrokinetic_boundary_surf_t boundary_surf[4]; // Surface terms for velocity boundary.
   struct gkyl_range conf_range; // Configuration space range.
@@ -93,12 +93,13 @@ struct dg_gyrokinetic {
 };
 
 //
-// Serendipity volume kernels general geometry
-// Need to be separated like this for GPU build
+// Volume terms. The dg_gyrokinetic constructors pick one of these three wrappers,
+// so an electrostatic species only fetches and calls what the ES kernel needs.
 //
 
+// Volume term of an electrostatic species.
 GKYL_CU_DH static double
-kernel_dg_gyrokinetic_vol(
+kernel_dg_gyrokinetic_vol_es(
   const struct gkyl_dg_eqn *eqn, const double *xc, const double *dx, const int *idx,
   const double *qIn, double *GKYL_RESTRICT qRhsOut
 )
@@ -112,16 +113,41 @@ kernel_dg_gyrokinetic_vol(
 
   long cidx = gkyl_range_idx(&gyrokinetic->conf_range, idx);
   long vidx = gkyl_range_idx(&gyrokinetic->vel_map->local_vel, vel_idx);
-  long pidx = gkyl_range_idx(&gyrokinetic->phase_range, idx);
-  double cfl = 0.0;
+
+  return gyrokinetic->vol_es_kernel(
+    xc, dx, (const double *)gkyl_array_cfetch(gyrokinetic->vel_map->vmap, vidx),
+    (const double *)gkyl_array_cfetch(gyrokinetic->vel_map->vmap_sq, vidx), gyrokinetic->charge,
+    gyrokinetic->mass, (const double *)gkyl_array_cfetch(gyrokinetic->gk_geom->geo_corn.bmag, cidx),
+    (const double *)gkyl_array_cfetch(gyrokinetic->auxfields.phi, cidx),
+    (const double *)gkyl_array_cfetch(gyrokinetic->gk_geom->geo_int.dualcurlbhatoverB, cidx),
+    (const double *)gkyl_array_cfetch(gyrokinetic->gk_geom->geo_int.B3overB, cidx),
+    (const double *)gkyl_array_cfetch(gyrokinetic->gk_geom->geo_int.bioverJB, cidx), qIn, qRhsOut
+  );
+}
+
+// First-pass volume term of an electromagnetic species: ES and A_parallel terms.
+// The dApar/dt term is added by kernel_dg_gyrokinetic_vol_em_complete once Ohm's law is solved.
+GKYL_CU_DH static double
+kernel_dg_gyrokinetic_vol_em(
+  const struct gkyl_dg_eqn *eqn, const double *xc, const double *dx, const int *idx,
+  const double *qIn, double *GKYL_RESTRICT qRhsOut
+)
+{
+  struct dg_gyrokinetic *gyrokinetic = container_of(eqn, struct dg_gyrokinetic, eqn);
+
+  int vel_idx[2];
+  for (int d = gyrokinetic->cdim; d < gyrokinetic->pdim; d++) {
+    vel_idx[d - gyrokinetic->cdim] = idx[d];
+  }
+
+  long cidx = gkyl_range_idx(&gyrokinetic->conf_range, idx);
+  long vidx = gkyl_range_idx(&gyrokinetic->vel_map->local_vel, vel_idx);
 
   const double *phi = (const double *)gkyl_array_cfetch(gyrokinetic->auxfields.phi, cidx);
   const double *apar = (const double *)gkyl_array_cfetch(gyrokinetic->auxfields.apar, cidx);
-  const double *apardot = (const double *)gkyl_array_cfetch(gyrokinetic->auxfields.apardot, cidx);
   const double *vm = (const double *)gkyl_array_cfetch(gyrokinetic->vel_map->vmap, vidx);
   const double *vm_sq = (const double *)gkyl_array_cfetch(gyrokinetic->vel_map->vmap_sq, vidx);
   const double *bmag = (const double *)gkyl_array_cfetch(gyrokinetic->gk_geom->geo_corn.bmag, cidx);
-  // The jacobtot_inv is not used anymore.
   const double *jacobtot_inv =
     (const double *)gkyl_array_cfetch(gyrokinetic->gk_geom->geo_int.jacobtot_inv, cidx);
   const double *b_i = (const double *)gkyl_array_cfetch(gyrokinetic->gk_geom->geo_int.b_i, cidx);
@@ -132,53 +158,41 @@ kernel_dg_gyrokinetic_vol(
   const double *bioverJB =
     (const double *)gkyl_array_cfetch(gyrokinetic->gk_geom->geo_int.bioverJB, cidx);
 
-  // Electrostatic contribution to volume term.
-  cfl += gyrokinetic->vol_es_kernel(
+  // Electrostatic contribution.
+  double cfl = gyrokinetic->vol_es_kernel(
     xc, dx, vm, vm_sq, gyrokinetic->charge, gyrokinetic->mass, bmag, phi, dualcurlbhatoverB,
     B3overB, bioverJB, qIn, qRhsOut
   );
-  // Add Apar contribution to volume term if needed.
+  // A_parallel contribution.
   cfl += gyrokinetic->vol_add_apar_kernel(
     xc, dx, vm, vm_sq, gyrokinetic->charge, gyrokinetic->mass, bmag, jacobtot_inv,
     dualcurlbhatoverB, bioverJB, b_i, phi, apar, qIn, qRhsOut
   );
-  // Add Apardot contribution to volume term if needed.
-  cfl += gyrokinetic->vol_add_apardot_kernel(
-    vm, gyrokinetic->charge, gyrokinetic->mass, apardot, qIn, qRhsOut
-  );
   return cfl;
 }
 
-// To turn off terms (used in EM).
-
+// Completion volume term of an electromagnetic species: the dApar/dt term only.
 GKYL_CU_DH static double
-dg_gyrokinetic_vol_none(
-  const double *w, const double *dxv, const double *vmap, const double *vmapSq, const double q_,
-  const double m_, const double *bmag, const double *phi, const double *dualcurlbhatoverB,
-  const double *B3overB, const double *bioverJB, const double *fin, double *GKYL_RESTRICT out
+kernel_dg_gyrokinetic_vol_em_complete(
+  const struct gkyl_dg_eqn *eqn, const double *xc, const double *dx, const int *idx,
+  const double *qIn, double *GKYL_RESTRICT qRhsOut
 )
 {
-  return 0.;
-}
+  struct dg_gyrokinetic *gyrokinetic = container_of(eqn, struct dg_gyrokinetic, eqn);
 
-GKYL_CU_DH static double
-dg_gyrokinetic_add_apar_vol_none(
-  const double *w, const double *dxv, const double *vmap, const double *vmapSq, const double q_,
-  const double m_, const double *bmag, const double *jacobtot_inv, const double *dualcurlbhatoverB,
-  const double *bioverJB, const double *b_i, const double *phi, const double *apar,
-  const double *fin, double *GKYL_RESTRICT out
-)
-{
-  return 0.;
-}
+  int vel_idx[2];
+  for (int d = gyrokinetic->cdim; d < gyrokinetic->pdim; d++) {
+    vel_idx[d - gyrokinetic->cdim] = idx[d];
+  }
 
-GKYL_CU_DH static double
-dg_gyrokinetic_add_apardot_vol_none(
-  const double *vmap, const double q_, const double m_, const double *apardot, const double *fin,
-  double *GKYL_RESTRICT out
-)
-{
-  return 0.;
+  long cidx = gkyl_range_idx(&gyrokinetic->conf_range, idx);
+  long vidx = gkyl_range_idx(&gyrokinetic->vel_map->local_vel, vel_idx);
+
+  return gyrokinetic->vol_add_apardot_kernel(
+    (const double *)gkyl_array_cfetch(gyrokinetic->vel_map->vmap, vidx), gyrokinetic->charge,
+    gyrokinetic->mass, (const double *)gkyl_array_cfetch(gyrokinetic->auxfields.apardot, cidx), qIn,
+    qRhsOut
+  );
 }
 
 // Volume electrostatic kernel list.
