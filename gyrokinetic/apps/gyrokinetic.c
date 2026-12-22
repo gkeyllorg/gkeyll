@@ -2437,6 +2437,20 @@ gkyl_gyrokinetic_app_calc_field_energy(gkyl_gyrokinetic_app *app, double tm)
   }
 }
 
+// Metadata for an integrated A_parallel diagnostic with the given description.
+static struct gkyl_msgpack_data *
+field_apar_energy_metadata(gkyl_gyrokinetic_app *app, const char *description)
+{
+  struct gkyl_msgpack_map_elem custom_meta[] = {
+    {.key = "Description", .elem_type = GKYL_MP_STRING, .cval = description},
+  };
+  int io_meta_len[] = {app->io_meta_basic_len, app->gk_geom->io_meta_basic_len, 1};
+  const struct gkyl_msgpack_map_elem *io_meta[] = {
+    app->io_meta_basic, app->gk_geom->io_meta_basic, custom_meta
+  };
+  return gkyl_msgpack_create_union(sizeof(io_meta_len) / sizeof(int), io_meta_len, io_meta);
+}
+
 void
 gkyl_gyrokinetic_app_write_field_energy(gkyl_gyrokinetic_app *app)
 {
@@ -2482,8 +2496,16 @@ gkyl_gyrokinetic_app_write_field_energy(gkyl_gyrokinetic_app *app)
         gkyl_dynvec_write_wmeta(app->field->integ_energy, fileNm0, mt);
 
         if (write_em) {
-          gkyl_dynvec_write(app->field->integ_apar_energy, fileNm0_apar);
-          gkyl_dynvec_write(app->field->integ_apardot_energy, fileNm0_apardot);
+          struct gkyl_msgpack_data *mt_apar =
+            field_apar_energy_metadata(app, "A_parallel field energy.");
+          gkyl_dynvec_write_wmeta(app->field->integ_apar_energy, fileNm0_apar, mt_apar);
+          gkyl_msgpack_data_release(mt_apar);
+
+          struct gkyl_msgpack_data *mt_apardot = field_apar_energy_metadata(
+            app, "A_parallel field energy integral applied to dA_parallel/dt."
+          );
+          gkyl_dynvec_write_wmeta(app->field->integ_apardot_energy, fileNm0_apardot, mt_apardot);
+          gkyl_msgpack_data_release(mt_apardot);
         }
         app->field->is_first_energy_write_call = false;
         gkyl_msgpack_data_release(mt);
@@ -2548,7 +2570,10 @@ gkyl_gyrokinetic_app_write_field_energy(gkyl_gyrokinetic_app *app)
         if (rank == 0) {
           if (app->field->is_first_apar_energy_dot_write_call) {
             // Write to a new file (this ensure previous output is removed).
-            gkyl_dynvec_write(app->field->integ_apar_energy_dot, fileNm2);
+            struct gkyl_msgpack_data *mt_apar_dot =
+              field_apar_energy_metadata(app, "A_parallel field energy rate of change.");
+            gkyl_dynvec_write_wmeta(app->field->integ_apar_energy_dot, fileNm2, mt_apar_dot);
+            gkyl_msgpack_data_release(mt_apar_dot);
             app->field->is_first_apar_energy_dot_write_call = false;
           } else {
             // Append to existing file.
@@ -5237,6 +5262,7 @@ gkyl_gyrokinetic_app_read_from_frame(gkyl_gyrokinetic_app *app, int frame)
   }
   app->field->is_first_energy_write_call = false; // Append to existing diagnostic.
   app->field->is_first_energy_dot_write_call = false; // Append to existing diagnostic.
+  app->field->is_first_apar_energy_dot_write_call = false; // Append to existing diagnostic.
   for (int d = 0; d < app->gkbal.num_diags; ++d) {
     app->gkbal.is_first_write[d] = false;
   }
