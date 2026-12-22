@@ -2877,7 +2877,12 @@ multib_diag_modal_collect(gkyl_gyrokinetic_multib_app *app, FILE *stream, bool *
     struct gkyl_gyrokinetic_app *sb = app->singleb_apps[b];
     int bid = app->local_blocks[b];
     for (int dir = 0; dir < cdim; ++dir) {
-      if (!multib_diag_enabled(app, bid, dir, 0) && !multib_diag_enabled(app, bid, dir, 1)) {
+      bool owns_report[2] = {
+        sb->local.lower[dir] == sb->global.lower[dir] && multib_diag_enabled(app, bid, dir, 0),
+        sb->local.upper[dir] == sb->global.upper[dir] && multib_diag_enabled(app, bid, dir, 1)
+      };
+      // Interior MPI boundaries have no block-edge report or host buffer to prepare.
+      if (!owns_report[0] && !owns_report[1]) {
         continue;
       }
       const struct gk_geom_surf *surf = &sb->gk_geom->geo_surf[dir];
@@ -2892,9 +2897,7 @@ multib_diag_modal_collect(gkyl_gyrokinetic_multib_app *app, FILE *stream, bool *
         gkyl_array_clear(raw, 0);
         gkyl_array_clear(product, 0);
         for (int edge = 0; edge < 2; ++edge) {
-          bool on_block_edge = edge == 0 ? sb->local.lower[dir] == sb->global.lower[dir] :
-                                           sb->local.upper[dir] == sb->global.upper[dir];
-          if (!on_block_edge || !multib_diag_enabled(app, bid, dir, edge)) {
+          if (!owns_report[edge]) {
             continue;
           }
           const struct gkyl_range *range = edge ? &sb->local_upper_ghost[dir] :
