@@ -244,6 +244,44 @@ tok_geometry_axis_index(
   return axis;
 }
 
+void
+tok_geometry_critical_points_release(struct tok_critical_points *points)
+{
+  gkyl_free(points->R);
+  gkyl_free(points->Z);
+  gkyl_free(points->psi);
+  gkyl_free(points->is_o);
+  *points = (struct tok_critical_points){0};
+}
+
+bool
+tok_geometry_critical_points(
+  struct gkyl_efit *efit, int initial_capacity, struct tok_critical_points *points
+)
+{
+  // Preserve integer headroom for both reflected copies and the scan's 25 seeds/cell.
+  if (efit->rzlocal_cubic.volume <= 0 || efit->rzlocal_cubic.volume > INT_MAX / 50) {
+    return false;
+  }
+  int limit = 25 * (int)efit->rzlocal_cubic.volume;
+  int capacity = GKYL_MIN2(limit, GKYL_MAX2(1, initial_capacity));
+  while (true) {
+    points->R = gkyl_realloc(points->R, capacity * sizeof(double));
+    points->Z = gkyl_realloc(points->Z, capacity * sizeof(double));
+    points->psi = gkyl_realloc(points->psi, capacity * sizeof(double));
+    points->is_o = gkyl_realloc(points->is_o, capacity * sizeof(int));
+    points->capacity = capacity;
+    points->count =
+      gkyl_efit_critical_points(efit, capacity, points->R, points->Z, points->psi, points->is_o);
+    if (points->count <= capacity) {
+      return true;
+    }
+    // A truncated catalogue can overcount duplicates. Its count is an upper bound,
+    // not a counting-pass oracle; rerun with storage for all returned candidates.
+    capacity = GKYL_MIN2(limit, GKYL_MAX2(2 * capacity, points->count));
+  }
+}
+
 bool
 tok_geometry_check_opoints(
   struct gkyl_tok_geo *geo, const struct gkyl_tok_geo_grid_inp *inp, struct gkyl_position_map *pmap,
@@ -251,22 +289,19 @@ tok_geometry_check_opoints(
 )
 {
   struct gkyl_efit *efit = geo->efit;
-  // Reserve integer headroom for both reflected copies of the candidate catalogue.
-  if (efit->rzlocal_cubic.volume > INT_MAX / 50) {
+  struct tok_critical_points points = {0};
+  if (!tok_geometry_critical_points(efit, 32, &points)) {
     return false;
   }
-  int capacity = 25 * (int)efit->rzlocal_cubic.volume;
-  double *R = gkyl_malloc(capacity * sizeof(double)), *Z = gkyl_malloc(capacity * sizeof(double)),
-         *psi = gkyl_malloc(capacity * sizeof(double));
-  int *is_o = gkyl_malloc(capacity * sizeof(int));
-  int count = gkyl_efit_critical_points(efit, capacity, R, Z, psi, is_o);
-  bool ok = count <= capacity;
-
-  int axis = tok_geometry_axis_index(efit, count < capacity ? count : capacity, R, Z, is_o);
+  int count = points.count;
+  double *R = points.R, *Z = points.Z, *psi = points.psi;
+  int *is_o = points.is_o;
+  bool ok = true;
+  int axis = tok_geometry_axis_index(efit, count, R, Z, is_o);
 
   int n = 0;
   // Compact candidates in place. Arbitrary user maps are never bounded by endpoint samples.
-  for (int k = 0; k < count && k < capacity; ++k) {
+  for (int k = 0; k < count; ++k) {
     if (!is_o[k] || k == axis) {
       continue;
     }
@@ -282,7 +317,6 @@ tok_geometry_check_opoints(
     psi[n] = psi[k];
     ++n;
   }
-  gkyl_free(is_o);
   if (n > 0 && ok) {
     int total = efit->reflect ? 2 * n : n;
     double *qr = gkyl_malloc(total * sizeof(double)), *qz = gkyl_malloc(total * sizeof(double));
@@ -330,8 +364,6 @@ tok_geometry_check_opoints(
       efit->name, n
     );
   }
-  gkyl_free(R);
-  gkyl_free(Z);
-  gkyl_free(psi);
+  tok_geometry_critical_points_release(&points);
   return ok;
 }

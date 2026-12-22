@@ -311,7 +311,43 @@ test_tok_opoint_reflected_axis_ho(void)
   unlink(path);
 }
 
+/**
+ * Compare forced catalogue growth with a fully stored scan, including deduplication.
+ */
+static void
+test_tok_opoint_catalogue_growth_ho(void)
+{
+  struct gkyl_efit_inp inp = {
+    .filepath = "gyrokinetic/data/eqdsk/asdex.geqdsk",
+    .rz_poly_order = 2,
+    .flux_poly_order = 1,
+  };
+  struct gkyl_efit *efit = gkyl_efit_new(&inp);
+  TEST_ASSERT(efit != NULL);
+
+  // One entry forces overflow; the generous reference stores every candidate.
+  double R[100], Z[100], psi[100];
+  int is_o[100];
+  int count = gkyl_efit_critical_points(efit, 100, R, Z, psi, is_o);
+  TEST_ASSERT(count > 1 && count <= 100);
+  struct tok_critical_points points = {0};
+  TEST_ASSERT(tok_geometry_critical_points(efit, 1, &points));
+  TEST_CHECK(points.count == count);
+  TEST_CHECK(points.capacity >= count);
+  for (int k = 0; k < count; ++k) {
+    TEST_CHECK(points.R[k] == R[k] && points.Z[k] == Z[k]);
+    TEST_CHECK(points.psi[k] == psi[k] && points.is_o[k] == is_o[k]);
+  }
+
+  // Clearing permits safe reuse and release of an already empty catalogue.
+  tok_geometry_critical_points_release(&points);
+  TEST_CHECK(points.count == 0 && points.R == NULL);
+  tok_geometry_critical_points_release(&points);
+  gkyl_efit_release(efit);
+}
+
 TEST_LIST = {
+  {"test_tok_opoint_catalogue_growth_ho", test_tok_opoint_catalogue_growth_ho},
   {"test_tok_opoint_mapped_region_ho", test_tok_opoint_mapped_region_ho},
   {"test_tok_opoint_core_hole_ho", test_tok_opoint_core_hole_ho},
   {"test_tok_opoint_reflected_axis_ho", test_tok_opoint_reflected_axis_ho},

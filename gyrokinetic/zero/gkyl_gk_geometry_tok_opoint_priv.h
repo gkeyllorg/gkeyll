@@ -8,6 +8,36 @@ enum tok_point_membership {
   TOK_POINT_INSIDE // Point lies inside the physical block or on its boundary.
 };
 
+// Operation-owned catalogue; never shared across changing equilibria.
+struct tok_critical_points {
+  int count; // Number of deduplicated critical points.
+  int capacity; // Allocated entries in each array.
+  double *R; // Owned critical-point radii [m].
+  double *Z; // Owned source-frame heights [m].
+  double *psi; // Owned poloidal flux values.
+  int *is_o; // Owned flags: nonzero for extrema, zero for saddles.
+};
+
+/**
+ * Collect critical points with bounded, growable storage. An overflow retries the
+ * scan so deduplication always sees the complete stored catalogue on success.
+ *
+ * @param efit Equilibrium to scan; borrowed and unchanged.
+ * @param initial_capacity Initial number of entries, at least one.
+ * @param points Empty output catalogue, owned by the caller on success.
+ * @return True on success; false for an unsupported catalogue bound.
+ */
+bool tok_geometry_critical_points(
+  struct gkyl_efit *efit, int initial_capacity, struct tok_critical_points *points
+);
+
+/**
+ * Release an operation-owned catalogue and clear its members.
+ *
+ * @param points Catalogue to clear; empty catalogues are accepted.
+ */
+void tok_geometry_critical_points_release(struct tok_critical_points *points);
+
 /**
  * Classify points against a block's mapped physical boundary using production corner mapping.
  * Closed-core holes and the actual cropped theta interval are retained. Boundary sampling
