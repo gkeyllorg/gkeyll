@@ -52,17 +52,19 @@ void gkyl_dg_calc_sr_fluid_vars_advance(
 
 /**
  * Lorentz force of the explicit coupling to the Maxwell field, node by node at the interior
- * Gauss-Legendre nodes: with a the acceleration q/m E and qB = q/m B at a node and v its velocity,
- * the momentum S gains D (a + v x qB) and tau gains D v . a. The rate of the source of a cell for
- * the time-step is the larger of omega_p + |qB|/(h W) and |a + v x qB|/(h W c_s) over its nodes,
- * with h W the inertia of the node, c_s its sound speed and omega_p from the cell value of
- * omega_p_sq (the sum over the coupled species with the rest-mass inertia, an upper bound).
+ * Gauss-Legendre nodes: with a the acceleration (q/m E and any applied acceleration) and qB = q/m B
+ * at a node and v its velocity, the momentum S gains D (a + v x qB) and tau gains D v . a. On a grid
+ * mapped by mapc2p the state is J times the physical state, and so is the source. The rate of the
+ * source of a cell for the time-step is the larger of omega_p + |qB|/(h W) and |a + v x qB|/(h W
+ * c_s) over its nodes, with h W the inertia of the node, c_s its sound speed and omega_p from the
+ * cell value of omega_p_sq (the sum over the coupled species with the rest-mass inertia, an upper
+ * bound).
  *
  * @param up Updater.
  * @param conf_range Configuration-space range.
  * @param qmem Expansions of [a_x, a_y, a_z, qB_x, qB_y, qB_z].
  * @param omega_p_sq Plasma frequency squared of each cell (one value; all the coupled species).
- * @param fluid State [D, S_x, S_y, S_z, tau].
+ * @param fluid State J [D, S_x, S_y, S_z, tau].
  * @param prim Node primitive variables of the state (gkyl_dg_calc_sr_fluid_vars_advance).
  * @param cflrate In/out CFL rate of each cell (takes the larger of its value and the rate).
  * @param rhs In/out right-hand side of the state.
@@ -72,6 +74,74 @@ void gkyl_dg_calc_sr_fluid_vars_em_source(
   const struct gkyl_array *qmem, const struct gkyl_array *omega_p_sq,
   const struct gkyl_array *fluid, const struct gkyl_array *prim, struct gkyl_array *cflrate,
   struct gkyl_array *rhs
+);
+
+/**
+ * Accumulate an applied acceleration a (a force per unit rest mass, the acceleration of
+ * gkyl_dg_calc_sr_fluid_vars_em_source without the field) onto the right-hand side at the
+ * interior Gauss-Legendre nodes: the momentum S gains D a and tau gains D v . a. The rate of the
+ * source of a cell for the time-step is the largest |a|/(h W c_s) over its nodes. On a grid mapped
+ * by mapc2p the state is J times the physical state, and so is the source.
+ *
+ * @param up Updater.
+ * @param conf_range Configuration-space range.
+ * @param accel Expansions of [a_x, a_y, a_z].
+ * @param fluid State J [D, S_x, S_y, S_z, tau].
+ * @param prim Node primitive variables of the state (gkyl_dg_calc_sr_fluid_vars_advance).
+ * @param cflrate In/out CFL rate of each cell (takes the larger of its value and the rate).
+ * @param rhs In/out right-hand side of the state.
+ */
+void gkyl_dg_calc_sr_fluid_vars_accel_source(
+  const struct gkyl_dg_calc_sr_fluid_vars *up, const struct gkyl_range *conf_range,
+  const struct gkyl_array *accel, const struct gkyl_array *fluid, const struct gkyl_array *prim,
+  struct gkyl_array *cflrate, struct gkyl_array *rhs
+);
+
+/**
+ * Accumulate the explicit temperature source onto the right-hand side at the interior
+ * Gauss-Legendre nodes: nu_Q (q_Q - q), with q_Q the state of the rest-frame density D/W and the
+ * spatial four-velocity u of the node at Theta_Q = T_Q/m. It is the moment of the kinetic source
+ * nu_Q (f_J(n, u, T_Q) - f), whose Maxwell-Juttner target keeps the density and the four-velocity,
+ * for f in local thermodynamic equilibrium: D has no source, and the ideal gas keeps its
+ * four-velocity while Theta relaxes to Theta_Q at the rate nu_Q (with an equation of state whose h
+ * is not linear in Theta the four-velocity changes too). The largest node rate of each cell is
+ * added to its CFL rate. The source is homogeneous in the state, so on a grid mapped by mapc2p (the
+ * state J times the physical state) it is J times the physical source.
+ *
+ * @param up Updater.
+ * @param conf_range Configuration-space range.
+ * @param rate nu_Q at the interior Gauss-Legendre nodes (2^cdim values per cell).
+ * @param theta_q Theta_Q = T_Q/m at the nodes.
+ * @param fluid State J [D, S_x, S_y, S_z, tau].
+ * @param prim Node primitive variables of the state (gkyl_dg_calc_sr_fluid_vars_advance).
+ * @param cflrate In/out CFL rate of each cell (incremented by the largest node rate).
+ * @param rhs In/out right-hand side of the state.
+ */
+void gkyl_dg_calc_sr_fluid_vars_temp_source(
+  const struct gkyl_dg_calc_sr_fluid_vars *up, const struct gkyl_range *conf_range,
+  const struct gkyl_array *rate, const struct gkyl_array *theta_q, const struct gkyl_array *fluid,
+  const struct gkyl_array *prim, struct gkyl_array *cflrate, struct gkyl_array *rhs
+);
+
+/**
+ * One backward-Euler step of the temperature source of gkyl_dg_calc_sr_fluid_vars_temp_source in
+ * place, q' = q + a (q_Q(q') - q') with a = nu_Q dt, at each interior Gauss-Legendre node: D is
+ * kept, the four-velocity is S/(D H) with the inertia H = (1 + a) h(Theta') - a h(Theta_Q), and
+ * Theta' is the root of the master function of the recovery with h replaced by H and Theta by
+ * (1 + a) Theta' - a Theta_Q, which lies between Theta and Theta_Q. The ideal gas keeps its
+ * four-velocity and rest-frame density, with Theta' = (Theta + a Theta_Q)/(1 + a). The step is
+ * homogeneous in the state (J times the physical state on a grid mapped by mapc2p).
+ *
+ * @param up Updater.
+ * @param conf_range Configuration-space range.
+ * @param dt Time step.
+ * @param rate nu_Q at the interior Gauss-Legendre nodes (2^cdim values per cell).
+ * @param theta_q Theta_Q = T_Q/m at the nodes.
+ * @param fluid In/out state J [D, S_x, S_y, S_z, tau], admissible at the nodes.
+ */
+void gkyl_dg_calc_sr_fluid_vars_temp_source_implicit(
+  const struct gkyl_dg_calc_sr_fluid_vars *up, const struct gkyl_range *conf_range, double dt,
+  const struct gkyl_array *rate, const struct gkyl_array *theta_q, struct gkyl_array *fluid
 );
 
 /**

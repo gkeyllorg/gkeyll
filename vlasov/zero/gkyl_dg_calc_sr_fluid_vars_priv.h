@@ -198,17 +198,19 @@ sr_fluid_vars_bc_open_cell(
  * of the source in the CFL rate of the cell (see gkyl_dg_calc_sr_fluid_vars_em_source).
  *
  * @param up Updater.
+ * @param map Terms of the map at the interior nodes of the cell.
  * @param qmem_d [q/m E, q/m B] of the cell (6 expansions).
  * @param omega_p_sq_d Plasma frequency squared of the cell.
- * @param fluid_d State of the cell [D, S_x, S_y, S_z, tau].
+ * @param fluid_d State of the cell J [D, S_x, S_y, S_z, tau].
  * @param prim_d Node values [v_x, v_y, v_z, p, cs^2] of the cell.
  * @param cflrate_d CFL rate of the cell, raised to the rate of the source.
  * @param rhs_d Right-hand side of the cell, incremented.
  */
 GKYL_CU_DH static inline void
 sr_fluid_vars_em_source_cell(
-  const struct gkyl_dg_calc_sr_fluid_vars *up, const double *qmem_d, const double *omega_p_sq_d,
-  const double *fluid_d, const double *prim_d, double *cflrate_d, double *rhs_d
+  const struct gkyl_dg_calc_sr_fluid_vars *up, const struct gkyl_dg_map_vol *map,
+  const double *qmem_d, const double *omega_p_sq_d, const double *fluid_d, const double *prim_d,
+  double *cflrate_d, double *rhs_d
 )
 {
   int nn = up->num_nodes;
@@ -232,10 +234,11 @@ sr_fluid_vars_em_source_cell(
       src[c][n] = dens[n] * g[c];
     }
     src[3][n] = dens[n] * (v[0] * acc[0] + v[1] * acc[1] + v[2] * acc[2]);
-    // the inertia h W of the node, from its pressure and rest-frame density D/W
+    // the inertia h W of the node, from its pressure and the rest-frame density D/W of the
+    // physical state (the node value of D times the rjac of the node)
     double w = 1.0 / sqrt(1.0 - (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]));
     double hm1, dh;
-    sr_euler_eos_hm1_dh(&up->eos, prim_d[3 * nn + n] * w / dens[n], &hm1, &dh);
+    sr_euler_eos_hm1_dh(&up->eos, prim_d[3 * nn + n] * w / (map[n].rjac * dens[n]), &hm1, &dh);
     double inertia = (1.0 + hm1) * w;
     double rate_freq =
       sqrt(omega_p_sq_d[0]) + sqrt(qB[0] * qB[0] + qB[1] * qB[1] + qB[2] * qB[2]) / inertia;
@@ -251,6 +254,206 @@ sr_fluid_vars_em_source_cell(
   }
   // The step resolves the faster of the hyperbolic terms and the source.
   cflrate_d[0] = fmax(cflrate_d[0], rate);
+}
+
+/**
+ * Applied acceleration a (a force per unit rest mass) and its work on the fluid of a cell, added to
+ * the right-hand side, and the rate of the source in the CFL rate of the cell (see
+ * gkyl_dg_calc_sr_fluid_vars_accel_source).
+ *
+ * @param up Updater.
+ * @param map Terms of the map at the interior nodes of the cell.
+ * @param accel_d [a_x, a_y, a_z] of the cell (3 expansions).
+ * @param fluid_d State of the cell J [D, S_x, S_y, S_z, tau].
+ * @param prim_d Node values [v_x, v_y, v_z, p, cs^2] of the cell.
+ * @param cflrate_d CFL rate of the cell, raised to the rate of the source.
+ * @param rhs_d Right-hand side of the cell, incremented.
+ */
+GKYL_CU_DH static inline void
+sr_fluid_vars_accel_source_cell(
+  const struct gkyl_dg_calc_sr_fluid_vars *up, const struct gkyl_dg_map_vol *map,
+  const double *accel_d, const double *fluid_d, const double *prim_d, double *cflrate_d,
+  double *rhs_d
+)
+{
+  int nn = up->num_nodes;
+  double dens[DG_CALC_SR_FLUID_VARS_MAX_NODES], acc[3][DG_CALC_SR_FLUID_VARS_MAX_NODES];
+  double src[4][DG_CALC_SR_FLUID_VARS_MAX_NODES], modal[DG_CALC_SR_FLUID_VARS_MAX_NODES];
+  up->to_nodal(fluid_d, dens);
+  for (int c = 0; c < 3; ++c) {
+    up->to_nodal(&accel_d[c * nn], acc[c]);
+  }
+  double rate = 0.0;
+  for (int n = 0; n < nn; ++n) {
+    double v[3] = {prim_d[n], prim_d[nn + n], prim_d[2 * nn + n]};
+    double a[3] = {acc[0][n], acc[1][n], acc[2][n]};
+    for (int c = 0; c < 3; ++c) {
+      src[c][n] = dens[n] * a[c];
+    }
+    src[3][n] = dens[n] * (v[0] * a[0] + v[1] * a[1] + v[2] * a[2]);
+    // the inertia h W of the node, from its pressure and the rest-frame density D/W of the
+    // physical state (the node value of D times the rjac of the node)
+    double w = 1.0 / sqrt(1.0 - (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]));
+    double hm1, dh;
+    sr_euler_eos_hm1_dh(&up->eos, prim_d[3 * nn + n] * w / (map[n].rjac * dens[n]), &hm1, &dh);
+    double inertia = (1.0 + hm1) * w;
+    rate =
+      fmax(rate, sqrt((a[0] * a[0] + a[1] * a[1] + a[2] * a[2]) / prim_d[4 * nn + n]) / inertia);
+  }
+  for (int c = 0; c < 4; ++c) {
+    up->to_modal(src[c], modal);
+    for (int k = 0; k < nn; ++k) {
+      rhs_d[(1 + c) * nn + k] += modal[k];
+    }
+  }
+  // The step resolves the faster of the hyperbolic terms and the source.
+  cflrate_d[0] = fmax(cflrate_d[0], rate);
+}
+
+/**
+ * Explicit temperature source of a cell (gkyl_dg_calc_sr_fluid_vars_temp_source): at each interior
+ * Gauss-Legendre node nu_Q (q_Q - q) added to the right-hand side of S and tau, with q_Q the state
+ * of the rest-frame density D/W and the four-velocity of the node at Theta_Q (D has no source), and
+ * the largest node rate added to the CFL rate of the cell.
+ *
+ * @param up Updater.
+ * @param rate_d nu_Q at the nodes of the cell.
+ * @param theta_q_d Theta_Q at the nodes of the cell.
+ * @param fluid_d State of the cell J [D, S_x, S_y, S_z, tau].
+ * @param prim_d Node values [v_x, v_y, v_z, p, cs^2] of the cell.
+ * @param cflrate_d CFL rate of the cell, incremented by the largest node rate.
+ * @param rhs_d Right-hand side of the cell, incremented.
+ */
+GKYL_CU_DH static inline void
+sr_fluid_vars_temp_source_cell(
+  const struct gkyl_dg_calc_sr_fluid_vars *up, const double *rate_d, const double *theta_q_d,
+  const double *fluid_d, const double *prim_d, double *cflrate_d, double *rhs_d
+)
+{
+  int nn = up->num_nodes;
+  double qnodal[5 * DG_CALC_SR_FLUID_VARS_MAX_NODES], src[4 * DG_CALC_SR_FLUID_VARS_MAX_NODES];
+  double modal[DG_CALC_SR_FLUID_VARS_MAX_NODES];
+  for (int m = 0; m < 5; ++m) {
+    up->to_nodal(&fluid_d[m * nn], &qnodal[m * nn]);
+  }
+  double rate = 0.0;
+  for (int n = 0; n < nn; ++n) {
+    double v[3] = {prim_d[n], prim_d[nn + n], prim_d[2 * nn + n]};
+    double w = 1.0 / sqrt(1.0 - (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]));
+    double u[3] = {w * v[0], w * v[1], w * v[2]};
+    double q_q[5];
+    sr_euler_cons_vars(&up->eos, qnodal[n] / w, theta_q_d[n], u, q_q);
+    for (int m = 1; m < 5; ++m) {
+      src[(m - 1) * nn + n] = rate_d[n] * (q_q[m] - qnodal[m * nn + n]);
+    }
+    rate = fmax(rate, rate_d[n]);
+  }
+  for (int m = 0; m < 4; ++m) {
+    up->to_modal(&src[m * nn], modal);
+    for (int k = 0; k < nn; ++k) {
+      rhs_d[(1 + m) * nn + k] += modal[k];
+    }
+  }
+  cflrate_d[0] += rate;
+}
+
+/**
+ * Theta' of the backward-Euler step of the temperature source at a node (see
+ * gkyl_dg_calc_sr_fluid_vars_temp_source_implicit): the root of the master function of the
+ * recovery, f = e_e W + Theta_e u^2/W + u^2/(1 + W) - tau/D, with the inertia
+ * H = (1 + a) h(Theta') - a h(Theta_Q), Theta_e = (1 + a) Theta' - a Theta_Q, e_e = H - 1 - Theta_e,
+ * u = |S|/(D H) and W = sqrt(1 + u^2), by safeguarded Newton. The root lies between Theta and
+ * Theta_Q, above a Theta_Q/(1 + a) where Theta_e >= 0, and f increases there (sampled for the ideal,
+ * RC and Synge gases); the start (Theta + a Theta_Q)/(1 + a) is the root of the ideal gas. Every
+ * iterate stays in the bracket, which shrinks with the sign of f at each iterate.
+ *
+ * @param eos Equation of state.
+ * @param a nu_Q dt.
+ * @param theta_q Theta_Q.
+ * @param theta Theta of the state before the step.
+ * @param s |S|/D.
+ * @param t tau/D.
+ * @param inertia On output, H at the root.
+ * @return Theta'.
+ */
+GKYL_CU_DH static inline double
+sr_fluid_vars_temp_relax_theta(
+  const struct sr_euler_eos *eos, double a, double theta_q, double theta, double s, double t,
+  double *inertia
+)
+{
+  double hm1_q, dh_q;
+  sr_euler_eos_hm1_dh(eos, theta_q, &hm1_q, &dh_q);
+  double lo = fmax(fmin(theta, theta_q), a * theta_q / (1.0 + a)), hi = fmax(theta, theta_q);
+  double th = fmin(fmax((theta + a * theta_q) / (1.0 + a), lo), hi);
+  for (int it = 1; it <= SR_EULER_PRIM_MAX_ITER; ++it) {
+    double hm1, dh;
+    sr_euler_eos_hm1_dh(eos, th, &hm1, &dh);
+    double hh = 1.0 + (1.0 + a) * hm1 - a * hm1_q, the = (1.0 + a) * th - a * theta_q;
+    double uh = s / hh, u2 = uh * uh, w = sqrt(1.0 + u2);
+    double t0 = (hh - 1.0 - the) * w, t1 = the * u2 / w, t2 = u2 / (1.0 + w);
+    double f = t0 + t1 + t2 - t;
+    lo = f < 0.0 ? th : lo;
+    hi = f > 0.0 ? th : hi;
+    double fp = (1.0 + a) * (dh * (1.0 - u2 / (w * w) * the / hh) - 1.0) / w;
+    double thn = th - f / fp;
+    int out = !(thn > lo && thn < hi);
+    thn = out ? (lo > 0.0 ? sqrt(lo * hi) : 0.5 * (lo + hi)) : thn;
+    int conv = fabs(f) <= 4.0 * DBL_EPSILON * (fabs(t0) + t1 + t2 + t) ||
+               fabs(thn - th) <= 2.0 * DBL_EPSILON * th || (hi - lo) <= 2.0 * DBL_EPSILON * hi;
+    th = (conv && out) ? th : thn;
+    if (conv) {
+      break;
+    }
+  }
+  double hm1, dh;
+  sr_euler_eos_hm1_dh(eos, th, &hm1, &dh);
+  *inertia = 1.0 + (1.0 + a) * hm1 - a * hm1_q;
+  return th;
+}
+
+/**
+ * One backward-Euler step of the temperature source of a cell in place
+ * (gkyl_dg_calc_sr_fluid_vars_temp_source_implicit): at each interior Gauss-Legendre node the
+ * four-velocity is S/(D H) and Theta the root of sr_fluid_vars_temp_relax_theta; the expansion of D
+ * is kept.
+ *
+ * @param up Updater.
+ * @param dt Time step.
+ * @param rate_d nu_Q at the nodes of the cell.
+ * @param theta_q_d Theta_Q at the nodes of the cell.
+ * @param fluid_d State of the cell J [D, S_x, S_y, S_z, tau], overwritten.
+ */
+GKYL_CU_DH static inline void
+sr_fluid_vars_temp_source_implicit_cell(
+  const struct gkyl_dg_calc_sr_fluid_vars *up, double dt, const double *rate_d,
+  const double *theta_q_d, double *fluid_d
+)
+{
+  int nn = up->num_nodes;
+  double qnodal[5 * DG_CALC_SR_FLUID_VARS_MAX_NODES];
+  struct sr_euler_prim prim[DG_CALC_SR_FLUID_VARS_MAX_NODES];
+  sr_fluid_vars_cell_prim(up, fluid_d, qnodal, prim);
+  for (int n = 0; n < nn; ++n) {
+    double dens = qnodal[n];
+    double mom[3] = {qnodal[nn + n], qnodal[2 * nn + n], qnodal[3 * nn + n]};
+    double s = sqrt(mom[0] * mom[0] + mom[1] * mom[1] + mom[2] * mom[2]) / dens;
+    double inertia;
+    double th = sr_fluid_vars_temp_relax_theta(
+      &up->eos, dt * rate_d[n], theta_q_d[n], prim[n].theta, s, qnodal[4 * nn + n] / dens, &inertia
+    );
+    double dh_inv = 1.0 / (dens * inertia);
+    double u[3] = {mom[0] * dh_inv, mom[1] * dh_inv, mom[2] * dh_inv};
+    double w = sqrt(1.0 + u[0] * u[0] + u[1] * u[1] + u[2] * u[2]);
+    double q[5];
+    sr_euler_cons_vars(&up->eos, dens / w, th, u, q);
+    for (int m = 1; m < 5; ++m) {
+      qnodal[m * nn + n] = q[m];
+    }
+  }
+  for (int m = 1; m < 5; ++m) {
+    up->to_modal(&qnodal[m * nn], &fluid_d[m * nn]);
+  }
 }
 
 /**
@@ -360,6 +563,56 @@ void gkyl_dg_calc_sr_fluid_vars_em_source_cu(
   const struct gkyl_array *qmem, const struct gkyl_array *omega_p_sq,
   const struct gkyl_array *fluid, const struct gkyl_array *prim, struct gkyl_array *cflrate,
   struct gkyl_array *rhs
+);
+
+/**
+ * Device version of gkyl_dg_calc_sr_fluid_vars_accel_source: the arrays are on the device.
+ *
+ * @param up Updater.
+ * @param conf_range Configuration-space range.
+ * @param accel Acceleration [a_x, a_y, a_z].
+ * @param fluid State J [D, S_x, S_y, S_z, tau].
+ * @param prim Node values [v_x, v_y, v_z, p, cs^2].
+ * @param cflrate CFL rate, raised to the rate of the source.
+ * @param rhs Right-hand side, incremented.
+ */
+void gkyl_dg_calc_sr_fluid_vars_accel_source_cu(
+  const struct gkyl_dg_calc_sr_fluid_vars *up, const struct gkyl_range *conf_range,
+  const struct gkyl_array *accel, const struct gkyl_array *fluid, const struct gkyl_array *prim,
+  struct gkyl_array *cflrate, struct gkyl_array *rhs
+);
+
+/**
+ * Device version of gkyl_dg_calc_sr_fluid_vars_temp_source: the arrays are on the device.
+ *
+ * @param up Updater.
+ * @param conf_range Configuration-space range.
+ * @param rate nu_Q at the nodes.
+ * @param theta_q Theta_Q at the nodes.
+ * @param fluid State J [D, S_x, S_y, S_z, tau].
+ * @param prim Node values [v_x, v_y, v_z, p, cs^2].
+ * @param cflrate CFL rate, incremented.
+ * @param rhs Right-hand side, incremented.
+ */
+void gkyl_dg_calc_sr_fluid_vars_temp_source_cu(
+  const struct gkyl_dg_calc_sr_fluid_vars *up, const struct gkyl_range *conf_range,
+  const struct gkyl_array *rate, const struct gkyl_array *theta_q, const struct gkyl_array *fluid,
+  const struct gkyl_array *prim, struct gkyl_array *cflrate, struct gkyl_array *rhs
+);
+
+/**
+ * Device version of gkyl_dg_calc_sr_fluid_vars_temp_source_implicit: the arrays are on the device.
+ *
+ * @param up Updater.
+ * @param conf_range Configuration-space range.
+ * @param dt Time step.
+ * @param rate nu_Q at the nodes.
+ * @param theta_q Theta_Q at the nodes.
+ * @param fluid In/out state J [D, S_x, S_y, S_z, tau].
+ */
+void gkyl_dg_calc_sr_fluid_vars_temp_source_implicit_cu(
+  const struct gkyl_dg_calc_sr_fluid_vars *up, const struct gkyl_range *conf_range, double dt,
+  const struct gkyl_array *rate, const struct gkyl_array *theta_q, struct gkyl_array *fluid
 );
 
 /**

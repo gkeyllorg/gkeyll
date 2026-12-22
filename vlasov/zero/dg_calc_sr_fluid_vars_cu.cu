@@ -81,7 +81,8 @@ gkyl_dg_calc_sr_fluid_vars_em_source_cu_kernel(
     gkyl_sub_range_inv_idx(&conf_range, linc, idx);
     long loc = gkyl_range_idx(&conf_range, idx);
     sr_fluid_vars_em_source_cell(
-      up, (const double *)gkyl_array_cfetch(qmem, loc),
+      up, (const struct gkyl_dg_map_vol *)gkyl_array_cfetch(up->vol_map, up->map_stride * loc),
+      (const double *)gkyl_array_cfetch(qmem, loc),
       (const double *)gkyl_array_cfetch(omega_p_sq, loc),
       (const double *)gkyl_array_cfetch(fluid, loc), (const double *)gkyl_array_cfetch(prim, loc),
       (double *)gkyl_array_fetch(cflrate, loc), (double *)gkyl_array_fetch(rhs, loc)
@@ -100,6 +101,105 @@ gkyl_dg_calc_sr_fluid_vars_em_source_cu(
   gkyl_dg_calc_sr_fluid_vars_em_source_cu_kernel<<<conf_range->nblocks, conf_range->nthreads>>>(
     up->on_dev, *conf_range, qmem->on_dev, omega_p_sq->on_dev, fluid->on_dev, prim->on_dev,
     cflrate->on_dev, rhs->on_dev
+  );
+}
+
+__global__ static void
+gkyl_dg_calc_sr_fluid_vars_accel_source_cu_kernel(
+  const struct gkyl_dg_calc_sr_fluid_vars *up, struct gkyl_range conf_range,
+  const struct gkyl_array *accel, const struct gkyl_array *fluid, const struct gkyl_array *prim,
+  struct gkyl_array *cflrate, struct gkyl_array *rhs
+)
+{
+  int idx[GKYL_MAX_DIM];
+  for (unsigned long linc = threadIdx.x + blockIdx.x * blockDim.x; linc < conf_range.volume;
+       linc += gridDim.x * blockDim.x) {
+    gkyl_sub_range_inv_idx(&conf_range, linc, idx);
+    long loc = gkyl_range_idx(&conf_range, idx);
+    sr_fluid_vars_accel_source_cell(
+      up, (const struct gkyl_dg_map_vol *)gkyl_array_cfetch(up->vol_map, up->map_stride * loc),
+      (const double *)gkyl_array_cfetch(accel, loc), (const double *)gkyl_array_cfetch(fluid, loc),
+      (const double *)gkyl_array_cfetch(prim, loc), (double *)gkyl_array_fetch(cflrate, loc),
+      (double *)gkyl_array_fetch(rhs, loc)
+    );
+  }
+}
+
+void
+gkyl_dg_calc_sr_fluid_vars_accel_source_cu(
+  const struct gkyl_dg_calc_sr_fluid_vars *up, const struct gkyl_range *conf_range,
+  const struct gkyl_array *accel, const struct gkyl_array *fluid, const struct gkyl_array *prim,
+  struct gkyl_array *cflrate, struct gkyl_array *rhs
+)
+{
+  gkyl_dg_calc_sr_fluid_vars_accel_source_cu_kernel<<<
+    conf_range->nblocks, conf_range->nthreads>>>(
+    up->on_dev, *conf_range, accel->on_dev, fluid->on_dev, prim->on_dev, cflrate->on_dev,
+    rhs->on_dev
+  );
+}
+
+__global__ static void
+gkyl_dg_calc_sr_fluid_vars_temp_source_cu_kernel(
+  const struct gkyl_dg_calc_sr_fluid_vars *up, struct gkyl_range conf_range,
+  const struct gkyl_array *rate, const struct gkyl_array *theta_q, const struct gkyl_array *fluid,
+  const struct gkyl_array *prim, struct gkyl_array *cflrate, struct gkyl_array *rhs
+)
+{
+  int idx[GKYL_MAX_DIM];
+  for (unsigned long linc = threadIdx.x + blockIdx.x * blockDim.x; linc < conf_range.volume;
+       linc += gridDim.x * blockDim.x) {
+    gkyl_sub_range_inv_idx(&conf_range, linc, idx);
+    long loc = gkyl_range_idx(&conf_range, idx);
+    sr_fluid_vars_temp_source_cell(
+      up, (const double *)gkyl_array_cfetch(rate, loc),
+      (const double *)gkyl_array_cfetch(theta_q, loc), (const double *)gkyl_array_cfetch(fluid, loc),
+      (const double *)gkyl_array_cfetch(prim, loc), (double *)gkyl_array_fetch(cflrate, loc),
+      (double *)gkyl_array_fetch(rhs, loc)
+    );
+  }
+}
+
+void
+gkyl_dg_calc_sr_fluid_vars_temp_source_cu(
+  const struct gkyl_dg_calc_sr_fluid_vars *up, const struct gkyl_range *conf_range,
+  const struct gkyl_array *rate, const struct gkyl_array *theta_q, const struct gkyl_array *fluid,
+  const struct gkyl_array *prim, struct gkyl_array *cflrate, struct gkyl_array *rhs
+)
+{
+  gkyl_dg_calc_sr_fluid_vars_temp_source_cu_kernel<<<conf_range->nblocks, conf_range->nthreads>>>(
+    up->on_dev, *conf_range, rate->on_dev, theta_q->on_dev, fluid->on_dev, prim->on_dev,
+    cflrate->on_dev, rhs->on_dev
+  );
+}
+
+__global__ static void
+gkyl_dg_calc_sr_fluid_vars_temp_source_implicit_cu_kernel(
+  const struct gkyl_dg_calc_sr_fluid_vars *up, struct gkyl_range conf_range, double dt,
+  const struct gkyl_array *rate, const struct gkyl_array *theta_q, struct gkyl_array *fluid
+)
+{
+  int idx[GKYL_MAX_DIM];
+  for (unsigned long linc = threadIdx.x + blockIdx.x * blockDim.x; linc < conf_range.volume;
+       linc += gridDim.x * blockDim.x) {
+    gkyl_sub_range_inv_idx(&conf_range, linc, idx);
+    long loc = gkyl_range_idx(&conf_range, idx);
+    sr_fluid_vars_temp_source_implicit_cell(
+      up, dt, (const double *)gkyl_array_cfetch(rate, loc),
+      (const double *)gkyl_array_cfetch(theta_q, loc), (double *)gkyl_array_fetch(fluid, loc)
+    );
+  }
+}
+
+void
+gkyl_dg_calc_sr_fluid_vars_temp_source_implicit_cu(
+  const struct gkyl_dg_calc_sr_fluid_vars *up, const struct gkyl_range *conf_range, double dt,
+  const struct gkyl_array *rate, const struct gkyl_array *theta_q, struct gkyl_array *fluid
+)
+{
+  gkyl_dg_calc_sr_fluid_vars_temp_source_implicit_cu_kernel<<<
+    conf_range->nblocks, conf_range->nthreads>>>(
+    up->on_dev, *conf_range, dt, rate->on_dev, theta_q->on_dev, fluid->on_dev
   );
 }
 

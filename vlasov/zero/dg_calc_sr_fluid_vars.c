@@ -77,9 +77,86 @@ gkyl_dg_calc_sr_fluid_vars_em_source(
   while (gkyl_range_iter_next(&iter)) {
     long loc = gkyl_range_idx(conf_range, iter.idx);
     sr_fluid_vars_em_source_cell(
-      up, gkyl_array_cfetch(qmem, loc), gkyl_array_cfetch(omega_p_sq, loc),
+      up, (const struct gkyl_dg_map_vol *)gkyl_array_cfetch(up->vol_map, up->map_stride * loc),
+      gkyl_array_cfetch(qmem, loc), gkyl_array_cfetch(omega_p_sq, loc),
       gkyl_array_cfetch(fluid, loc), gkyl_array_cfetch(prim, loc), gkyl_array_fetch(cflrate, loc),
       gkyl_array_fetch(rhs, loc)
+    );
+  }
+}
+
+void
+gkyl_dg_calc_sr_fluid_vars_accel_source(
+  const struct gkyl_dg_calc_sr_fluid_vars *up, const struct gkyl_range *conf_range,
+  const struct gkyl_array *accel, const struct gkyl_array *fluid, const struct gkyl_array *prim,
+  struct gkyl_array *cflrate, struct gkyl_array *rhs
+)
+{
+#ifdef GKYL_HAVE_CUDA
+  if (gkyl_array_is_cu_dev(rhs)) {
+    return gkyl_dg_calc_sr_fluid_vars_accel_source_cu(
+      up, conf_range, accel, fluid, prim, cflrate, rhs
+    );
+  }
+#endif
+  struct gkyl_range_iter iter;
+  gkyl_range_iter_init(&iter, conf_range);
+  while (gkyl_range_iter_next(&iter)) {
+    long loc = gkyl_range_idx(conf_range, iter.idx);
+    sr_fluid_vars_accel_source_cell(
+      up, (const struct gkyl_dg_map_vol *)gkyl_array_cfetch(up->vol_map, up->map_stride * loc),
+      gkyl_array_cfetch(accel, loc), gkyl_array_cfetch(fluid, loc), gkyl_array_cfetch(prim, loc),
+      gkyl_array_fetch(cflrate, loc), gkyl_array_fetch(rhs, loc)
+    );
+  }
+}
+
+void
+gkyl_dg_calc_sr_fluid_vars_temp_source(
+  const struct gkyl_dg_calc_sr_fluid_vars *up, const struct gkyl_range *conf_range,
+  const struct gkyl_array *rate, const struct gkyl_array *theta_q, const struct gkyl_array *fluid,
+  const struct gkyl_array *prim, struct gkyl_array *cflrate, struct gkyl_array *rhs
+)
+{
+#ifdef GKYL_HAVE_CUDA
+  if (gkyl_array_is_cu_dev(rhs)) {
+    return gkyl_dg_calc_sr_fluid_vars_temp_source_cu(
+      up, conf_range, rate, theta_q, fluid, prim, cflrate, rhs
+    );
+  }
+#endif
+  struct gkyl_range_iter iter;
+  gkyl_range_iter_init(&iter, conf_range);
+  while (gkyl_range_iter_next(&iter)) {
+    long loc = gkyl_range_idx(conf_range, iter.idx);
+    sr_fluid_vars_temp_source_cell(
+      up, gkyl_array_cfetch(rate, loc), gkyl_array_cfetch(theta_q, loc),
+      gkyl_array_cfetch(fluid, loc), gkyl_array_cfetch(prim, loc), gkyl_array_fetch(cflrate, loc),
+      gkyl_array_fetch(rhs, loc)
+    );
+  }
+}
+
+void
+gkyl_dg_calc_sr_fluid_vars_temp_source_implicit(
+  const struct gkyl_dg_calc_sr_fluid_vars *up, const struct gkyl_range *conf_range, double dt,
+  const struct gkyl_array *rate, const struct gkyl_array *theta_q, struct gkyl_array *fluid
+)
+{
+#ifdef GKYL_HAVE_CUDA
+  if (gkyl_array_is_cu_dev(fluid)) {
+    return gkyl_dg_calc_sr_fluid_vars_temp_source_implicit_cu(
+      up, conf_range, dt, rate, theta_q, fluid
+    );
+  }
+#endif
+  struct gkyl_range_iter iter;
+  gkyl_range_iter_init(&iter, conf_range);
+  while (gkyl_range_iter_next(&iter)) {
+    long loc = gkyl_range_idx(conf_range, iter.idx);
+    sr_fluid_vars_temp_source_implicit_cell(
+      up, dt, gkyl_array_cfetch(rate, loc), gkyl_array_cfetch(theta_q, loc),
+      gkyl_array_fetch(fluid, loc)
     );
   }
 }
@@ -253,6 +330,35 @@ gkyl_dg_calc_sr_fluid_vars_em_source_cu(
   const struct gkyl_array *qmem, const struct gkyl_array *omega_p_sq,
   const struct gkyl_array *fluid, const struct gkyl_array *prim, struct gkyl_array *cflrate,
   struct gkyl_array *rhs
+)
+{
+  assert(false);
+}
+
+void
+gkyl_dg_calc_sr_fluid_vars_accel_source_cu(
+  const struct gkyl_dg_calc_sr_fluid_vars *up, const struct gkyl_range *conf_range,
+  const struct gkyl_array *accel, const struct gkyl_array *fluid, const struct gkyl_array *prim,
+  struct gkyl_array *cflrate, struct gkyl_array *rhs
+)
+{
+  assert(false);
+}
+
+void
+gkyl_dg_calc_sr_fluid_vars_temp_source_cu(
+  const struct gkyl_dg_calc_sr_fluid_vars *up, const struct gkyl_range *conf_range,
+  const struct gkyl_array *rate, const struct gkyl_array *theta_q, const struct gkyl_array *fluid,
+  const struct gkyl_array *prim, struct gkyl_array *cflrate, struct gkyl_array *rhs
+)
+{
+  assert(false);
+}
+
+void
+gkyl_dg_calc_sr_fluid_vars_temp_source_implicit_cu(
+  const struct gkyl_dg_calc_sr_fluid_vars *up, const struct gkyl_range *conf_range, double dt,
+  const struct gkyl_array *rate, const struct gkyl_array *theta_q, struct gkyl_array *fluid
 )
 {
   assert(false);

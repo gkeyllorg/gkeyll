@@ -22,6 +22,17 @@
 //              every node, the mass flux of the physical state takes the value D v of the
 //              primitive variables at the nodes, and the mass flux of the state J times that, to
 //              round-off; J differs between the nodes.
+//   sources  : on the same map and state, for the ideal gas (gas_gamma = 5/3), the RC gas and the
+//              Synge gas with vdim 2 and 3, with a random acceleration a, source rate nu_Q and
+//              Theta_Q at every node: the acceleration source is J [0, D a, D v.a] at the nodes and
+//              that of the Lorentz force without the field (qB = 0, omega_p = 0), to round-off; for
+//              the ideal gas its rate is the largest |a|/(h W c_s) of the physical primitive
+//              variables. The explicit temperature source is J nu_Q (q(rho, Theta_Q, u) - q) at the
+//              nodes and adds the largest nu_Q to the rate. The backward-Euler step, for nu_Q dt
+//              from 1e-2 to 1e2, keeps D and leaves the residual (1 + a) q' - a q_Q(q') - q of the
+//              state q' it returns to round-off, with q' recovered by gkyl_wv_sr_euler_prim_vars
+//              and Theta' between Theta and Theta_Q; the ideal gas keeps rho and u, with Theta' =
+//              (Theta + a Theta_Q)/(1 + a).
 #include <acutest.h>
 
 #include <math.h>
@@ -746,9 +757,298 @@ test_mass_flux(void)
   }
 }
 
+// Equations of state of the source tests: the ideal gas, the RC gas and the Synge gas with vdim 3
+// and 2.
+static struct gkyl_wv_eqn *
+sources_wv(int kind)
+{
+  enum gkyl_wv_sr_euler_eos eos[4] = {
+    WV_SR_EULER_EOS_IDEAL, WV_SR_EULER_EOS_RC, WV_SR_EULER_EOS_SYNGE, WV_SR_EULER_EOS_SYNGE
+  };
+  return gkyl_wv_sr_euler_inew(&(struct gkyl_wv_sr_euler_inp){
+    .eos = eos[kind],
+    .gas_gamma = gas_gamma_euler,
+    .vdim = kind == 3 ? 2 : 3,
+    .rp_type = WV_SR_EULER_RP_HLLC,
+  });
+}
+
+// The acceleration source, the explicit temperature source and the backward-Euler step of the
+// temperature source of the state J times random primitive variables at every node, on the
+// periodic wavy map of a grid of the unit cube, with the equation of state of the kind.
+static void
+test_sources_case(int cdim, int kind)
+{
+  const nodal_t to_modal[3] = {
+    dg_conf_nodal_conf_to_modal_1x_ser_p1, dg_conf_nodal_conf_to_modal_2x_ser_p1,
+    dg_conf_nodal_conf_to_modal_3x_ser_p1
+  };
+  const nodal_t to_nodal[3] = {
+    dg_conf_nodal_conf_to_nodal_1x_ser_p1, dg_conf_nodal_conf_to_nodal_2x_ser_p1,
+    dg_conf_nodal_conf_to_nodal_3x_ser_p1
+  };
+  const char *names[4] = {"ideal", "RC", "Synge vdim 3", "Synge vdim 2"};
+  bool is_ideal = kind == 0;
+  struct box_map_ctx bm = {.lower = {1.3, 0.4, -0.5}, .upper = {3.3, 1.3, 0.3}, .amp = 0.04};
+  int cells[3] = {5, 4, 3};
+  struct sr_solve s;
+  sr_solve_init(&s, cdim, false, false, 0, cells, box_map_func(cdim), &bm, 0, 0);
+  struct gkyl_wv_eqn *wv = sources_wv(kind);
+  struct gkyl_dg_calc_sr_fluid_vars *calc = gkyl_dg_calc_sr_fluid_vars_inew(
+    &(struct gkyl_dg_calc_sr_fluid_vars_inp){.wv_eqn = wv, .cbasis = &s.basis, .records = s.records}
+  );
+  int nb = s.num_basis;
+  long vol = s.local_ext.volume;
+  struct gkyl_array *fluid = gkyl_array_new(GKYL_DOUBLE, 5 * nb, vol);
+  struct gkyl_array *fluid_im = gkyl_array_new(GKYL_DOUBLE, 5 * nb, vol);
+  struct gkyl_array *accel = gkyl_array_new(GKYL_DOUBLE, 3 * nb, vol);
+  struct gkyl_array *qmem = gkyl_array_new(GKYL_DOUBLE, 6 * nb, vol);
+  struct gkyl_array *omega_p_sq = gkyl_array_new(GKYL_DOUBLE, nb, vol);
+  struct gkyl_array *rate = gkyl_array_new(GKYL_DOUBLE, nb, vol);
+  struct gkyl_array *theta_q = gkyl_array_new(GKYL_DOUBLE, nb, vol);
+  struct gkyl_array *rhs = gkyl_array_new(GKYL_DOUBLE, 5 * nb, vol);
+  struct gkyl_array *rhs_em = gkyl_array_new(GKYL_DOUBLE, 5 * nb, vol);
+  struct gkyl_array *cfl = gkyl_array_new(GKYL_DOUBLE, 1, vol);
+  struct gkyl_array *cfl_em = gkyl_array_new(GKYL_DOUBLE, 1, vol);
+  // reference primitive variables [rho, Theta, u_x, u_y, u_z] and J at the nodes
+  struct gkyl_array *ref = gkyl_array_new(GKYL_DOUBLE, 6 * nb, vol);
+  gkyl_array_clear(qmem, 0.0);
+  gkyl_array_clear(omega_p_sq, 0.0);
+
+  // At every node the state J times that of random primitive variables (density in [0.5, 1.5],
+  // Theta in [0.01, 3], |v|^2 below 0.9), the acceleration in [-1, 1]^3, nu_Q in [0.5, 1.5] and
+  // Theta_Q in [0.01, 3].
+  uint64_t st = 91 + 7 * cdim + kind;
+  double jac_min = INFINITY, jac_max = 0.0;
+  struct gkyl_range_iter iter;
+  gkyl_range_iter_init(&iter, &s.local);
+  while (gkyl_range_iter_next(&iter)) {
+    long loc = gkyl_range_idx(&s.local_ext, iter.idx);
+    const struct gkyl_dg_map_vol *map =
+      gkyl_array_cfetch(s.records->vol_map, s.records->map_stride * loc);
+    double *ref_d = gkyl_array_fetch(ref, loc);
+    double *rate_d = gkyl_array_fetch(rate, loc), *theta_q_d = gkyl_array_fetch(theta_q, loc);
+    double qn[5 * 8], an[3 * 8];
+    for (int n = 0; n < nb; ++n) {
+      double vel[3], vel_sq = 0.0;
+      for (int i = 0; i < 3; ++i) {
+        vel[i] = 2.0 * rnd(&st) - 1.0;
+        vel_sq += vel[i] * vel[i];
+      }
+      double fac = sqrt(0.9 * rnd(&st) / vel_sq);
+      vel_sq = 0.0;
+      for (int i = 0; i < 3; ++i) {
+        vel[i] *= fac;
+        vel_sq += vel[i] * vel[i];
+      }
+      double w = 1.0 / sqrt(1.0 - vel_sq);
+      double dens = 0.5 + rnd(&st), theta = 0.01 + 2.99 * rnd(&st), q[5];
+      double u[3] = {w * vel[0], w * vel[1], w * vel[2]};
+      gkyl_wv_sr_euler_cons_vars(wv, dens, theta, u, q);
+      double jac = 1.0 / map[n].rjac;
+      for (int m = 0; m < 5; ++m) {
+        qn[m * nb + n] = jac * q[m];
+      }
+      for (int c = 0; c < 3; ++c) {
+        an[c * nb + n] = 2.0 * rnd(&st) - 1.0;
+      }
+      rate_d[n] = 0.5 + rnd(&st);
+      theta_q_d[n] = 0.01 + 2.99 * rnd(&st);
+      ref_d[n] = dens;
+      ref_d[nb + n] = theta;
+      for (int c = 0; c < 3; ++c) {
+        ref_d[(2 + c) * nb + n] = u[c];
+      }
+      ref_d[5 * nb + n] = jac;
+      jac_min = fmin(jac_min, jac);
+      jac_max = fmax(jac_max, jac);
+    }
+    double *f = gkyl_array_fetch(fluid, loc);
+    double *a = gkyl_array_fetch(accel, loc), *qm = gkyl_array_fetch(qmem, loc);
+    for (int m = 0; m < 5; ++m) {
+      to_modal[cdim - 1](&qn[m * nb], &f[m * nb]);
+    }
+    for (int c = 0; c < 3; ++c) {
+      to_modal[cdim - 1](&an[c * nb], &a[c * nb]);
+      to_modal[cdim - 1](&an[c * nb], &qm[c * nb]);
+    }
+  }
+  gkyl_dg_calc_sr_fluid_vars_advance(calc, &s.local, fluid, s.prim);
+
+  // The acceleration source, and that of the Lorentz force without the field.
+  gkyl_array_clear(rhs, 0.0);
+  gkyl_array_clear(cfl, 0.0);
+  gkyl_dg_calc_sr_fluid_vars_accel_source(calc, &s.local, accel, fluid, s.prim, cfl, rhs);
+  gkyl_array_clear(rhs_em, 0.0);
+  gkyl_array_clear(cfl_em, 0.0);
+  gkyl_dg_calc_sr_fluid_vars_em_source(
+    calc, &s.local, qmem, omega_p_sq, fluid, s.prim, cfl_em, rhs_em
+  );
+  double err_accel = 0.0, err_rate = 0.0;
+  gkyl_range_iter_init(&iter, &s.local);
+  while (gkyl_range_iter_next(&iter)) {
+    long loc = gkyl_range_idx(&s.local_ext, iter.idx);
+    const double *ref_d = gkyl_array_cfetch(ref, loc), *rhs_d = gkyl_array_cfetch(rhs, loc);
+    const double *a = gkyl_array_cfetch(accel, loc);
+    double src[5][8], an[3][8];
+    for (int m = 0; m < 5; ++m) {
+      to_nodal[cdim - 1](&rhs_d[m * nb], src[m]);
+    }
+    for (int c = 0; c < 3; ++c) {
+      to_nodal[cdim - 1](&a[c * nb], an[c]);
+    }
+    double rate_ref = 0.0;
+    for (int n = 0; n < nb; ++n) {
+      double dens = ref_d[n], theta = ref_d[nb + n], jac = ref_d[5 * nb + n];
+      double u[3] = {ref_d[2 * nb + n], ref_d[3 * nb + n], ref_d[4 * nb + n]};
+      double w = sqrt(1.0 + u[0] * u[0] + u[1] * u[1] + u[2] * u[2]);
+      double jd = jac * dens * w, work = 0.0, acc_sq = 0.0;
+      for (int c = 0; c < 3; ++c) {
+        err_accel = fmax(err_accel, fabs(src[1 + c][n] - jd * an[c][n]) / jd);
+        work += u[c] / w * an[c][n];
+        acc_sq += an[c][n] * an[c][n];
+      }
+      err_accel = fmax(err_accel, fmax(fabs(src[4][n] - jd * work), fabs(src[0][n])) / jd);
+      double h = 1.0 + gas_gamma_euler / (gas_gamma_euler - 1.0) * theta;
+      double cs = sqrt(gas_gamma_euler * theta / h);
+      rate_ref = fmax(rate_ref, sqrt(acc_sq) / (h * w * cs));
+    }
+    const double *cfl_d = gkyl_array_cfetch(cfl, loc);
+    err_rate = is_ideal ? fmax(err_rate, fabs(cfl_d[0] - rate_ref) / rate_ref) : 0.0;
+  }
+  double diff_em = fmax(max_diff(rhs, rhs_em, &s.local), max_diff(cfl, cfl_em, &s.local));
+  TEST_CHECK(err_accel < 1.0e-12 && err_rate < 1.0e-12 && diff_em < 1.0e-13);
+  TEST_MSG(
+    "%dx %s: acceleration source %.3e, rate %.3e, Lorentz force without the field %.3e", cdim,
+    names[kind], err_accel, err_rate, diff_em
+  );
+
+  // The explicit temperature source.
+  gkyl_array_clear(rhs, 0.0);
+  gkyl_array_clear(cfl, 0.0);
+  gkyl_dg_calc_sr_fluid_vars_temp_source(calc, &s.local, rate, theta_q, fluid, s.prim, cfl, rhs);
+  double err_temp = 0.0, err_temp_rate = 0.0;
+  gkyl_range_iter_init(&iter, &s.local);
+  while (gkyl_range_iter_next(&iter)) {
+    long loc = gkyl_range_idx(&s.local_ext, iter.idx);
+    const double *ref_d = gkyl_array_cfetch(ref, loc), *rhs_d = gkyl_array_cfetch(rhs, loc);
+    const double *rate_d = gkyl_array_cfetch(rate, loc);
+    const double *theta_q_d = gkyl_array_cfetch(theta_q, loc);
+    double src[5][8], rate_max = 0.0;
+    for (int m = 0; m < 5; ++m) {
+      to_nodal[cdim - 1](&rhs_d[m * nb], src[m]);
+    }
+    for (int n = 0; n < nb; ++n) {
+      double dens = ref_d[n], theta = ref_d[nb + n], jac = ref_d[5 * nb + n];
+      double u[3] = {ref_d[2 * nb + n], ref_d[3 * nb + n], ref_d[4 * nb + n]};
+      double q[5], q_q[5];
+      gkyl_wv_sr_euler_cons_vars(wv, dens, theta, u, q);
+      gkyl_wv_sr_euler_cons_vars(wv, dens, theta_q_d[n], u, q_q);
+      double scale = jac * rate_d[n] * fmax(q[4], q_q[4]);
+      err_temp = fmax(err_temp, fabs(src[0][n]) / scale);
+      for (int m = 1; m < 5; ++m) {
+        err_temp = fmax(err_temp, fabs(src[m][n] - jac * rate_d[n] * (q_q[m] - q[m])) / scale);
+      }
+      rate_max = fmax(rate_max, rate_d[n]);
+    }
+    const double *cfl_d = gkyl_array_cfetch(cfl, loc);
+    err_temp_rate = fmax(err_temp_rate, fabs(cfl_d[0] - rate_max));
+  }
+  TEST_CHECK(err_temp < 1.0e-12 && err_temp_rate == 0.0);
+  TEST_MSG(
+    "%dx %s: explicit temperature source %.3e, rate %.3e", cdim, names[kind], err_temp,
+    err_temp_rate
+  );
+
+  // The backward-Euler step for nu_Q dt from 1e-2 to 1e2.
+  const double dts[3] = {1.0e-2, 1.0, 1.0e2};
+  for (int idt = 0; idt < 3; ++idt) {
+    gkyl_array_copy(fluid_im, fluid);
+    gkyl_dg_calc_sr_fluid_vars_temp_source_implicit(
+      calc, &s.local, dts[idt], rate, theta_q, fluid_im
+    );
+    double err_d = 0.0, err_res = 0.0, err_ideal = 0.0;
+    bool between = true;
+    gkyl_range_iter_init(&iter, &s.local);
+    while (gkyl_range_iter_next(&iter)) {
+      long loc = gkyl_range_idx(&s.local_ext, iter.idx);
+      const double *ref_d = gkyl_array_cfetch(ref, loc);
+      const double *f0 = gkyl_array_cfetch(fluid, loc), *f1 = gkyl_array_cfetch(fluid_im, loc);
+      const double *rate_d = gkyl_array_cfetch(rate, loc);
+      const double *theta_q_d = gkyl_array_cfetch(theta_q, loc);
+      for (int k = 0; k < nb; ++k) {
+        err_d = fmax(err_d, fabs(f1[k] - f0[k]));
+      }
+      double q0n[5][8], q1n[5][8];
+      for (int m = 0; m < 5; ++m) {
+        to_nodal[cdim - 1](&f0[m * nb], q0n[m]);
+        to_nodal[cdim - 1](&f1[m * nb], q1n[m]);
+      }
+      for (int n = 0; n < nb; ++n) {
+        double jac = ref_d[5 * nb + n], a = dts[idt] * rate_d[n];
+        double q1[5], v1[5], q_q[5];
+        for (int m = 0; m < 5; ++m) {
+          q1[m] = q1n[m][n] / jac;
+        }
+        gkyl_wv_sr_euler_prim_vars(wv, q1, v1);
+        gkyl_wv_sr_euler_cons_vars(wv, v1[0], theta_q_d[n], &v1[2], q_q);
+        for (int m = 0; m < 5; ++m) {
+          double res = (1.0 + a) * q1[m] - a * q_q[m] - q0n[m][n] / jac;
+          err_res = fmax(err_res, fabs(res) / ((1.0 + a) * q1[4] + a * q_q[4]));
+        }
+        double theta = ref_d[nb + n], tq = theta_q_d[n];
+        double tol = 1.0e-12 * fmax(theta, tq);
+        between = between && v1[1] >= fmin(theta, tq) - tol && v1[1] <= fmax(theta, tq) + tol;
+        if (is_ideal) {
+          double th_ref = (theta + a * tq) / (1.0 + a);
+          err_ideal = fmax(err_ideal, fabs(v1[1] - th_ref) / th_ref);
+          err_ideal = fmax(err_ideal, fabs(v1[0] - ref_d[n]) / ref_d[n]);
+          for (int c = 0; c < 3; ++c) {
+            err_ideal = fmax(err_ideal, fabs(v1[2 + c] - ref_d[(2 + c) * nb + n]));
+          }
+        }
+      }
+    }
+    TEST_CHECK(err_d == 0.0 && err_res < 1.0e-12 && err_ideal < 1.0e-12 && between);
+    TEST_MSG(
+      "%dx %s, nu_Q dt up to %.1e: D change %.1e, residual %.3e, ideal closed form %.3e, Theta' "
+      "between Theta and Theta_Q %d",
+      cdim, names[kind], 1.5 * dts[idt], err_d, err_res, err_ideal, between
+    );
+  }
+  TEST_CHECK(jac_max > 1.05 * jac_min);
+
+  gkyl_array_release(fluid);
+  gkyl_array_release(fluid_im);
+  gkyl_array_release(accel);
+  gkyl_array_release(qmem);
+  gkyl_array_release(omega_p_sq);
+  gkyl_array_release(rate);
+  gkyl_array_release(theta_q);
+  gkyl_array_release(rhs);
+  gkyl_array_release(rhs_em);
+  gkyl_array_release(cfl);
+  gkyl_array_release(cfl_em);
+  gkyl_array_release(ref);
+  gkyl_dg_calc_sr_fluid_vars_release(calc);
+  gkyl_wv_eqn_release(wv);
+  sr_solve_release(&s);
+}
+
+static void
+test_sources(void)
+{
+  for (int cdim = 1; cdim <= 3; ++cdim) {
+    for (int kind = 0; kind < 4; ++kind) {
+      test_sources_case(cdim, kind);
+    }
+  }
+}
+
 TEST_LIST = {
   {"minkowski", test_minkowski},
   {"uniform", test_uniform},
   {"mass_flux", test_mass_flux},
+  {"sources", test_sources},
   {NULL, NULL}
 };

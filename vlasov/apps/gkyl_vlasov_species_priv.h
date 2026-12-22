@@ -1358,12 +1358,16 @@ struct vm_fluid_temp_source {
     gkyl_vlasov_app *app, struct vm_fluid_species *f, const struct gkyl_array *fluid,
     struct gkyl_array *rhs
   );
-  // explicit source
+  // backward-Euler step of the implicit source in place (Euler or SR Euler)
+  void (*implicit_func)(
+    gkyl_vlasov_app *app, struct vm_fluid_species *f, double dt, struct gkyl_array *fluid
+  );
+  // explicit source of an Euler fluid
   struct gkyl_array *nu_temp; // nu_Q T_Q / m
   struct gkyl_array *nu; // nu_Q
   struct gkyl_array *nu_cfl; // cell average of nu_Q (its rate in the time step)
   struct gkyl_array *buf; // buffer for the weak products
-  // implicit source
+  // implicit source of an Euler fluid, and both sources of an SR Euler fluid
   gkyl_pkpm_temp_source *up_temp; // backward-Euler step of the thermal energy at the nodes
   struct gkyl_array *rate; // nu_Q at the Gauss-Legendre nodes
   struct gkyl_array *vtsq; // T_Q / m at the Gauss-Legendre nodes

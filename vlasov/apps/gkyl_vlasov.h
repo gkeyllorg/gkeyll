@@ -245,13 +245,17 @@ struct gkyl_vlasov_field_bcs {
 
 // Source of a fluid species, added to the right-hand side of every stage.
 //   GKYL_FUNC_SOURCE: profile gives the rate of every component of the state (num_equations values).
-//   GKYL_PROJ_SOURCE (Euler and isothermal Euler): the fluid image of the LTE projections, with
-//     density n_s, temperature T_s and drift u_s (three components; V_drift may be NULL):
-//     [m n_s, m n_s u_s, m n_s |u_s|^2/2 + n_s T_s/(gas_gamma - 1)] (no energy row for an
-//     isothermal fluid), the moments of the Maxwellian source of a kinetic species.
-//   GKYL_BFLUX_SOURCE (Euler and isothermal Euler): that image times the particle loss rate of
-//     source_species through its absorbing walls over source_length. With an n_s that integrates
-//     to source_length over the domain, the source replaces the losses, as for a kinetic species.
+//   GKYL_PROJ_SOURCE (Euler, isothermal Euler and SR Euler): the fluid image of the LTE
+//     projections, with density n_s, temperature T_s and drift u_s (three components; V_drift may
+//     be NULL): [m n_s, m n_s u_s, m n_s |u_s|^2/2 + n_s T_s/(gas_gamma - 1)] (no energy row for an
+//     isothermal fluid), the moments of the Maxwellian source of a kinetic species. For an SR Euler
+//     fluid u_s is the spatial four-velocity and the image is the sum of the conserved states of
+//     the rest-frame densities m n_s at Theta = T_s/m with the four-velocities u_s, in the
+//     equation of state of the fluid (the moments of the Maxwell-Juttner source for the Synge gas).
+//   GKYL_BFLUX_SOURCE (Euler, isothermal Euler and SR Euler): that image times the particle loss
+//     rate of source_species through its absorbing walls over source_length. With an n_s that
+//     integrates to source_length over the domain, the source replaces the losses, as for a kinetic
+//     species.
 // The profiles are sampled at the physical coordinates of a position map.
 struct gkyl_vlasov_fluid_source {
   enum gkyl_source_id source_id; // type of source
@@ -536,15 +540,20 @@ struct gkyl_vlasov_fluid_species {
   // Temperature source of an Euler fluid (GKYL_SOURCE_BGK_HEATING): the moments of the BGK-form
   // source of a kinetic species (see gkyl_vlasov_source_bgk), which relaxes the pressure toward
   // n T_Q at the rate nu_Q, d_t p = nu_Q (n T_Q - p), with the density and the momentum unchanged.
-  // Explicit in every stage, with the time step limited by nu_Q, or with is_implicit one
-  // backward-Euler step in each SSP-RK3 stage, over the time weight of the stage (polynomial
-  // order 1).
+  // Of an SR Euler fluid: d_t q = nu_Q (q_Q - q), q_Q the conserved state of the rest-frame
+  // density and the four-velocity of the fluid at Theta_Q = T_Q/m (the moments of
+  // nu_Q (f_J(n, u, T_Q) - f)), with D unchanged; the ideal gas keeps its rest-frame density and
+  // four-velocity, and Theta relaxes toward Theta_Q at the rate nu_Q. Explicit in every stage,
+  // with the time step limited by nu_Q, or with is_implicit one backward-Euler step in each
+  // SSP-RK3 stage, over the time weight of the stage (polynomial order 1).
   struct gkyl_vlasov_source_bgk source_bgk;
 
   // Applied acceleration [ax, ay, az] (external force per unit mass) of an Euler or isothermal
   // Euler fluid and of the fluid block of a PKPM species: rho a in the momentum and rho u.a in the
   // energy, in the right-hand side of every SSP-RK3 stage (also with the implicit fluid-EM
-  // coupling, whose source step does not take it).
+  // coupling, whose source step does not take it). Of an SR Euler fluid (not the
+  // ultra-relativistic gas) a force per unit rest mass: D a in the momentum and D v.a in the
+  // energy.
   void *app_accel_ctx; // context for applied acceleration function
   // pointer to applied acceleration function
   void (*app_accel)(double t, const double *xn, double *aout, void *ctx);

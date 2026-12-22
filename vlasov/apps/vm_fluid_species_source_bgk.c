@@ -8,6 +8,9 @@
 // The explicit form is in the right-hand side of every stage; the implicit form is one
 // backward-Euler step in each stage, at the Gauss-Legendre nodes (the fluid part of the implicit
 // source of a PKPM species, with the thermal energy p/(gas_gamma - 1)).
+// Of an SR Euler fluid: the moments of S = nu_Q (f_J(n, u, T_Q) - f), the Maxwell-Juttner target
+// with the rest-frame density and the four-velocity of the fluid, d_t q = nu_Q (q_Q - q) at the
+// Gauss-Legendre nodes (gkyl_dg_calc_sr_fluid_vars_temp_source and its backward-Euler step).
 
 // Context of the nodal evaluation of the coefficients nu_Q T_Q/m and nu_Q.
 struct vm_fluid_temp_source_ctx {
@@ -44,6 +47,43 @@ fluid_temp_source_rhs_explicit(
   gkyl_array_accumulate_range(f->cflrate, 1.0, tsrc->nu_cfl, &app->local);
 }
 
+// Explicit source of an SR Euler fluid, with the node velocities of the stage.
+static void
+fluid_temp_source_rhs_explicit_sr(
+  gkyl_vlasov_app *app, struct vm_fluid_species *f, const struct gkyl_array *fluid,
+  struct gkyl_array *rhs
+)
+{
+  gkyl_dg_calc_sr_fluid_vars_temp_source(
+    f->calc_sr_fluid_vars, &app->local, f->tsrc.rate, f->tsrc.vtsq, fluid, f->sr_prim, f->cflrate,
+    rhs
+  );
+}
+
+// Backward-Euler steps of the implicit source: the thermal energy of an Euler fluid at the nodes
+// (the state may carry the position-map Jacobian: the step is homogeneous in it), and the state of
+// an SR Euler fluid at the nodes.
+static void
+fluid_temp_source_implicit_euler(
+  gkyl_vlasov_app *app, struct vm_fluid_species *f, double dt, struct gkyl_array *fluid
+)
+{
+  struct vm_fluid_temp_source *tsrc = &f->tsrc;
+  gkyl_pkpm_temp_source_implicit_advance(
+    tsrc->up_temp, &app->local, dt, tsrc->rate, tsrc->vtsq, fluid, tsrc->shape, tsrc->temp_ratio
+  );
+}
+
+static void
+fluid_temp_source_implicit_sr(
+  gkyl_vlasov_app *app, struct vm_fluid_species *f, double dt, struct gkyl_array *fluid
+)
+{
+  gkyl_dg_calc_sr_fluid_vars_temp_source_implicit(
+    f->calc_sr_fluid_vars, &app->local, dt, f->tsrc.rate, f->tsrc.vtsq, fluid
+  );
+}
+
 // No source, or the implicit one: nothing enters the right-hand side.
 static void
 fluid_temp_source_rhs_none(
@@ -62,6 +102,7 @@ fluid_temp_source_init_implicit(
 {
   const struct gkyl_vlasov_source_bgk *info = &f->info.source_bgk;
   int nb = app->basis.num_basis;
+  tsrc->implicit_func = fluid_temp_source_implicit_euler;
   tsrc->rate =
     vm_fluid_species_profile_new(app, f, info->rate_profile, info->rate_profile_ctx, 1.0);
   tsrc->vtsq =
@@ -85,22 +126,34 @@ vm_fluid_species_temp_source_init(
   if (info->source_bgk_id == GKYL_NO_SOURCE_BGK) {
     return;
   }
-  if (info->source_bgk_id != GKYL_SOURCE_BGK_HEATING || f->eqn_type != GKYL_EQN_EULER ||
+  bool is_sr = f->eqn_type == GKYL_EQN_SR_EULER;
+  if (info->source_bgk_id != GKYL_SOURCE_BGK_HEATING || (f->eqn_type != GKYL_EQN_EULER && !is_sr) ||
       !info->rate_profile || !info->temp_shape) {
     gkyl_exit(
-      "vm_fluid_species: a fluid temperature source (GKYL_SOURCE_BGK_HEATING, with rate_profile and temp_shape) needs an Euler fluid."
+      "vm_fluid_species: a fluid temperature source (GKYL_SOURCE_BGK_HEATING, with rate_profile and temp_shape) needs an Euler or SR Euler fluid."
     );
   }
   // Deferred, not fundamental: in a chart the thermal energy needs the metric (the kinetic energy
-  // of the covariant momentum). The explicit form samples its coefficients at the corners of the
-  // cells at the coordinates of a position map, not at those of the mapping mapc2p; both forms are
-  // homogeneous in the Jacobian the state carries.
-  if (f->is_chart || (f->is_mapped && !info->is_implicit)) {
-    gkyl_exit("vm_fluid_species: a fluid temperature source on the mapping mapc2p is implicit "
-              "(is_implicit), and a chart of flat space (geometry.chart) takes none.");
+  // of the covariant momentum). The explicit form of an Euler fluid samples its coefficients at the
+  // corners of the cells at the coordinates of a position map, not at those of the mapping mapc2p;
+  // every form is homogeneous in the Jacobian the state carries.
+  if (f->is_chart || (f->is_mapped && !info->is_implicit && !is_sr)) {
+    gkyl_exit("vm_fluid_species: a temperature source of an Euler fluid on the mapping mapc2p is "
+              "implicit (is_implicit), and a chart of flat space (geometry.chart) takes none.");
   }
   tsrc->is_on = true;
   tsrc->is_implicit = info->is_implicit;
+  if (is_sr) {
+    // nu_Q and Theta_Q at the Gauss-Legendre nodes, for both forms
+    tsrc->rate =
+      vm_fluid_species_profile_new(app, f, info->rate_profile, info->rate_profile_ctx, 1.0);
+    tsrc->vtsq =
+      vm_fluid_species_profile_new(app, f, info->temp_shape, info->temp_shape_ctx, 1.0 / f->mass);
+    tsrc->implicit_func = fluid_temp_source_implicit_sr;
+    tsrc->rhs_func = tsrc->is_implicit ? fluid_temp_source_rhs_none :
+                                         fluid_temp_source_rhs_explicit_sr;
+    return;
+  }
   tsrc->inv_gamma_m1 = 1.0 / (gkyl_wv_euler_gas_gamma(f->equation) - 1.0);
   if (tsrc->is_implicit) {
     // polynomial order 1: checked by the app, with the collisions of fluid species
@@ -155,11 +208,7 @@ vm_fluid_species_temp_source_implicit_advance(
   gkyl_vlasov_app *app, struct vm_fluid_species *f, double dt, struct gkyl_array *fluid
 )
 {
-  struct vm_fluid_temp_source *tsrc = &f->tsrc;
-  // the state may carry the position-map Jacobian: the step is homogeneous in it
-  gkyl_pkpm_temp_source_implicit_advance(
-    tsrc->up_temp, &app->local, dt, tsrc->rate, tsrc->vtsq, fluid, tsrc->shape, tsrc->temp_ratio
-  );
+  f->tsrc.implicit_func(app, f, dt, fluid);
   // The step keeps the thermal energy positive at the nodes, not at the vertices, so the vertex
   // limiter and the boundary conditions follow it.
   vm_fluid_species_apply_positivity(app, f, fluid);
@@ -174,13 +223,13 @@ vm_fluid_species_temp_source_release(
   if (!tsrc->is_on) {
     return;
   }
-  if (tsrc->is_implicit) {
-    gkyl_array_release(tsrc->rate);
-    gkyl_array_release(tsrc->vtsq);
-    gkyl_array_release(tsrc->shape);
-    gkyl_array_release(tsrc->temp_ratio);
+  // the arrays a form does not use are null
+  gkyl_array_release(tsrc->rate);
+  gkyl_array_release(tsrc->vtsq);
+  gkyl_array_release(tsrc->shape);
+  gkyl_array_release(tsrc->temp_ratio);
+  if (tsrc->up_temp) {
     gkyl_pkpm_temp_source_release(tsrc->up_temp);
-    return;
   }
   gkyl_array_release(tsrc->nu_temp);
   gkyl_array_release(tsrc->nu);

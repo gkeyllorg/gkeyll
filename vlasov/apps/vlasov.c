@@ -564,18 +564,21 @@ gkyl_vlasov_app_new(struct gkyl_vm *vm)
     }
   }
   // So do the operators of fluid species at the nodes: the exchange between colliding species
-  // with a fluid aspect and the implicit temperature source (their kernels are those of
-  // polynomial order 1).
+  // with a fluid aspect, the implicit temperature source and the temperature source of an SR Euler
+  // fluid (their kernels are those of polynomial order 1).
   bool has_fluid_nodal_ops = false;
   for (int i = 0; i < ntot; ++i) {
+    const struct gkyl_vlasov_fluid_species *fl = &vm->species[i].fluid;
+    bool is_sr_temp_source = fl->equation && fl->equation->type == GKYL_EQN_SR_EULER &&
+                             fl->source_bgk.source_bgk_id != GKYL_NO_SOURCE_BGK;
     has_fluid_nodal_ops = has_fluid_nodal_ops ||
                           (vm->species[i].type == GKYL_SPECIES_FLUID &&
-                           (vm->species[i].fluid.collisions.num_cross_collisions > 0 ||
-                            vm->species[i].fluid.source_bgk.is_implicit));
+                           (fl->collisions.num_cross_collisions > 0 || fl->source_bgk.is_implicit ||
+                            is_sr_temp_source));
   }
   if (has_fluid_nodal_ops && poly_order != 1) {
     gkyl_exit(
-      "gkyl_vlasov_app_new: collisions and implicit temperature sources of fluid species need polyOrder = 1."
+      "gkyl_vlasov_app_new: collisions and implicit temperature sources of fluid species, and temperature sources of SR Euler fluids, need polyOrder = 1."
     );
   }
 
@@ -747,7 +750,8 @@ gkyl_vlasov_app_new(struct gkyl_vm *vm)
   gkyl_vlasov_position_map_write(app->pos_map, app->comm, app->name, "position-map");
 
   // Conversions to the configuration-nodal, velocity-modal form of the node-based operators of
-  // PKPM species and of fluid species (collisions, implicit temperature sources).
+  // PKPM species and of fluid species (collisions, implicit temperature sources and the
+  // temperature sources of SR Euler fluids).
   app->conf_nodal = 0;
   if (app->has_pkpm || has_fluid_nodal_ops) {
     // the phase-space basis of the PKPM species (the same for all of them, one velocity dimension)

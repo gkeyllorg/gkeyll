@@ -2218,8 +2218,23 @@ vm_fluid_species_rhs_force_em(
   );
 }
 
-// Lorentz force of a special relativistic Euler fluid coupled explicitly to the Maxwell field:
-// qmem = [q/m (E + E_ext), q/m (B + B_ext)], with the node velocities of the stage.
+// Applied acceleration of a special relativistic Euler fluid without a field (a force per unit
+// rest mass, D a in the momentum and D v . a in tau), with the node velocities of the stage.
+static void
+vm_fluid_species_rhs_force_app_accel_sr(
+  gkyl_vlasov_app *app, struct vm_fluid_species *fluid_species, const struct gkyl_array *fluid,
+  const struct gkyl_array *em, struct gkyl_array *rhs
+)
+{
+  gkyl_dg_calc_sr_fluid_vars_accel_source(
+    fluid_species->calc_sr_fluid_vars, &app->local, fluid_species->app_accel, fluid,
+    fluid_species->sr_prim, fluid_species->cflrate, rhs
+  );
+}
+
+// Applied acceleration and Lorentz force of a special relativistic Euler fluid coupled explicitly
+// to the Maxwell field: qmem = [app_accel + q/m (E + E_ext), q/m (B + B_ext)], as for a kinetic
+// species, with the node velocities of the stage.
 static void
 vm_fluid_species_rhs_force_em_sr(
   gkyl_vlasov_app *app, struct vm_fluid_species *fluid_species, const struct gkyl_array *fluid,
@@ -2234,6 +2249,7 @@ vm_fluid_species_rhs_force_em_sr(
   }
   gkyl_array_set_offset(fluid_species->qmem, qbym, em, 0);
   gkyl_array_accumulate_range(fluid_species->qmem, qbym, app->field->ext_em, &app->local);
+  gkyl_array_accumulate_range(fluid_species->qmem, 1.0, fluid_species->app_accel, &app->local);
   gkyl_dg_calc_sr_fluid_vars_em_source(
     fluid_species->calc_sr_fluid_vars, &app->local, fluid_species->qmem, app->src_omega_p_sq, fluid,
     fluid_species->sr_prim, fluid_species->cflrate, rhs
@@ -3409,9 +3425,10 @@ vm_fluid_species_init(struct gkyl_vm *vm, struct gkyl_vlasov_app *app, struct vm
   }
   // A general relativistic fluid in a chart other than the Cartesian one: its axis edges are the
   // edges on which the volume element of the spacetime in the chart vanishes. Deferred, not
-  // fundamental: the origin of the spherical chart and an axis with three grid directions, where
-  // cells of the grid meet in a point or a line, have no run that tests them (with theta in the
-  // grid the origin of the spherical chart is unstable for the Euler fluid).
+  // fundamental: the origin of the spherical chart with more than one grid direction and an axis
+  // with three grid directions, where cells of the grid meet in a point or a line, have no run that
+  // tests them (with theta in the grid the origin of the spherical chart is unstable for the Euler
+  // fluid). The origin of the spherical chart with the grid in r alone is an edge of one cell.
   bool is_gr_chart = is_gr_fluid && app->vm_geom->chart != GKYL_CHART_CART;
   bool has_edge_flux = is_euler || is_sr_euler || is_sr_ultra_rel_euler || is_gr_fluid || is_mhd ||
                        is_ten_moment;
@@ -3420,9 +3437,10 @@ vm_fluid_species_init(struct gkyl_vm *vm, struct gkyl_vlasov_app *app, struct vm
                       app->topology[d].upper == GKYL_TOPOLOGY_ORIGIN;
     bool has_axis = app->topology[d].lower == GKYL_TOPOLOGY_AXIS ||
                     app->topology[d].upper == GKYL_TOPOLOGY_AXIS;
-    if (is_gr_chart && (has_origin || (has_axis && cdim == 3))) {
-      gkyl_exit("vm_fluid_species: general relativistic fluid species take no origin edge "
-                "(GKYL_TOPOLOGY_ORIGIN), and no axis edge with three grid directions.");
+    if (is_gr_chart && ((has_origin && cdim > 1) || (has_axis && cdim == 3))) {
+      gkyl_exit("vm_fluid_species: general relativistic fluid species take an origin edge "
+                "(GKYL_TOPOLOGY_ORIGIN) only with one grid direction, and no axis edge with three "
+                "grid directions.");
     }
   }
   for (int d = 0; d < cdim; ++d) {
@@ -3635,10 +3653,11 @@ vm_fluid_species_init(struct gkyl_vm *vm, struct gkyl_vlasov_app *app, struct vm
   f->app_accel_jac = 0;
   // setup applied acceleration
   if (f->info.app_accel) {
-    if (f->eqn_type != GKYL_EQN_EULER && f->eqn_type != GKYL_EQN_ISO_EULER) {
-      gkyl_exit(
-        "vm_fluid_species: an applied acceleration needs an Euler or isothermal Euler fluid."
-      );
+    // A force per unit rest mass: the ultra-relativistic gas has no rest mass.
+    if (f->eqn_type != GKYL_EQN_EULER && f->eqn_type != GKYL_EQN_ISO_EULER &&
+        f->eqn_type != GKYL_EQN_SR_EULER) {
+      gkyl_exit("vm_fluid_species: an applied acceleration needs an Euler, isothermal Euler or SR "
+                "Euler fluid.");
     }
     // Deferred, not fundamental: in a chart the acceleration is a covector, whose work on the
     // momentum needs the inverse metric in the source kernel.
@@ -3699,13 +3718,8 @@ vm_fluid_species_init(struct gkyl_vm *vm, struct gkyl_vlasov_app *app, struct vm
       f->em_no_J = mkarr(app->use_gpu, app->field->em->ncomp, app->local_ext.volume);
     }
   } else if (f->has_app_accel) {
-    f->rhs_force_func = vm_fluid_species_rhs_force_app_accel;
-  }
-  if (f->has_app_accel && f->eqn_type == GKYL_EQN_SR_EULER) {
-    // The force kernel of the applied acceleration is the Newtonian one.
-    gkyl_exit(
-      "vm_fluid_species: an applied acceleration or a held background is not supported for a special relativistic Euler fluid (deferred: the force kernel is the Newtonian one)."
-    );
+    f->rhs_force_func = f->eqn_type == GKYL_EQN_SR_EULER ? vm_fluid_species_rhs_force_app_accel_sr :
+                                                           vm_fluid_species_rhs_force_app_accel;
   }
   if (f->has_app_accel && (is_mhd || f->eqn_type == GKYL_EQN_GR_MHD || is_ten_moment)) {
     // Deferred, not fundamental: the force kernels are those of the Euler state.
