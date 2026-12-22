@@ -58,9 +58,6 @@ static struct {
 
 // for use in kernel tables
 typedef struct {
-  vol_termf_t kernels[3];
-} gkyl_dg_gyrokinetic_vol_kern_list;
-typedef struct {
   dg_gyrokinetic_vol_es_t kernels[3];
 } gkyl_dg_gyrokinetic_vol_es_kern_list;
 typedef struct {

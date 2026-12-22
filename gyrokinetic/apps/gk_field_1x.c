@@ -141,7 +141,6 @@ gk_field_fem_release_1x(const gkyl_gyrokinetic_app *app, struct gk_field *gkf)
     gkyl_array_release(gkf->amperesol);
     gkyl_array_release(gkf->currentDens);
     gkyl_array_release(gkf->currentDensdot);
-    gkyl_array_release(gkf->currentDens_global);
     gkyl_array_release(gkf->dApartdtSlvr_lhs_factor);
     gkyl_array_release(gkf->lapWeightAmpere);
     gkyl_array_release(gkf->dApartdtSlvr_kSq);
@@ -205,7 +204,6 @@ gk_field_fem_new_1x(struct gkyl_gyrokinetic_app *app, struct gk_field *gkf)
       mkarr(app->use_gpu, (2 * (app->cdim / 3) + 1) * app->basis.num_basis, app->local_ext.volume);
     gkf->dApartdtSlvr_kSq = mkarr(app->use_gpu, app->basis.num_basis, app->local_ext.volume);
 
-    gkf->currentDens_global = mkarr(app->use_gpu, app->basis.num_basis, app->global_ext.volume);
     gkf->dApartdtSlvr_lhs_factor = mkarr(app->use_gpu, app->basis.num_basis, app->local_ext.volume);
     gkf->div_mem = app->use_gpu ?
                      gkyl_dg_bin_op_mem_cu_dev_new(app->local.volume, app->basis.num_basis) :

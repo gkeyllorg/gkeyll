@@ -673,7 +673,6 @@ gk_field_fem_release_2x3x(const gkyl_gyrokinetic_app *app, struct gk_field *gkf)
     gkyl_array_release(gkf->apar_curr);
     gkyl_array_release(gkf->apar1);
     gkyl_array_release(gkf->aparnew);
-    gkyl_array_release(gkf->apar_smooth_aux);
     gkyl_array_release(gkf->currentDens);
     gkyl_array_release(gkf->currentDensdot);
     gkyl_array_release(gkf->lapWeightAmpere);
@@ -779,7 +778,6 @@ gk_field_fem_new_2x3x(struct gkyl_gyrokinetic_app *app, struct gk_field *gkf)
       gkf->amperesol_host = mkarr(false, app->basis.num_basis, app->local_ext.volume);
     }
 
-    gkf->apar_smooth_aux = mkarr(app->use_gpu, app->basis.num_basis, app->local_ext.volume);
     gkf->currentDens = mkarr(app->use_gpu, app->basis.num_basis, app->local_ext.volume);
     gkf->currentDensdot = mkarr(app->use_gpu, app->basis.num_basis, app->local_ext.volume);
     gkf->lapWeightAmpere =

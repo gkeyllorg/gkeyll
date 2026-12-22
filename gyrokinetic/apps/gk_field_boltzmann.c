@@ -435,7 +435,9 @@ gk_field_fem_new_boltzmann(struct gkyl_gyrokinetic_app *app, struct gk_field *gk
   gkf->phi_smooth = mkarr(app->use_gpu, app->basis.num_basis, app->local_ext.volume);
 
   // Dummy EM variables (they need to be passed to the collisionless kernels).
-  assert(!gkf->is_em);
+  if (gkf->is_em) {
+    gkyl_exit("The Boltzmann field models do not support an electromagnetic field.");
+  }
   gkf->apar = mkarr(app->use_gpu, app->basis.num_basis, app->local_ext.volume);
   gkf->apardot = mkarr(app->use_gpu, app->basis.num_basis, app->local_ext.volume);
   gkf->em_rhs_func = gk_field_em_rhs_none;

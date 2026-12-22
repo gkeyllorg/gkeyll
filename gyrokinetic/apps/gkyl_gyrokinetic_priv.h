@@ -1751,19 +1751,16 @@ struct gk_field {
   double mu0; // Magnetic permeability.
   struct gkyl_array *apar, *apar1, *aparnew; // Array for A_parallel and RK stages.
   struct gkyl_array *apar_curr; // A_parallel at current RK stage.
-  struct gkyl_array *apar_smooth_aux; // Auxiliary array for smoothing A_parallel in z.
   struct gkyl_array *apar_host; // Host copy for use IO.
   struct gkyl_array *apardot; // Array for d(A_parallel)/dt (solved through Ohm's law).
   struct gkyl_array *apardot_host; // Host copy for use IO.
   struct gkyl_array *amperesol; // Array for Ampere's law solution.
   struct gkyl_array *amperesol_host; // Host copy for use IO.
   struct gkyl_array *currentDens; // Current density.
-  struct gkyl_array *currentDens_global; // Current density.
   struct gkyl_array *currentDensdot; // Time derivative of current density.
   struct gkyl_array *dApartdtSlvr_kSq; // Contains sum_s q_s^2/m_s n_s.
   struct gkyl_array
     *dApartdtSlvr_lhs_factor; // Contains kperp^2/mu_0 + sum_s q_s^2/m_s n_s for 1D Ohm solve.
-  struct gkyl_array *dApartdtSlvr_rhs; // Contains sum_s q_s int dv vpar d/dt(F_s)*.
   gkyl_dg_bin_op_mem *div_mem; // Memory for div operation in 1x Ohm's law.
   struct gkyl_array
     *lapWeightAmpere; // Factor in front of the laplacian operator (1/mu0 or kperp^2/mu0 for 1D).
@@ -1889,24 +1886,9 @@ struct gk_field {
     gkyl_gyrokinetic_app *app, struct gk_field *field, struct gkyl_array *arr_dg,
     struct gkyl_array *arr_fem
   );
-  void (*twistshift_func)(
-    struct gkyl_bc_twistshift *up, struct gkyl_array *fdo, struct gkyl_array *ftar
-  );
 
   // Pointer to function for electromagnetic field solve.
-  void (*accumulate_current)(
-    struct gkyl_gyrokinetic_app *app, struct gk_field *field, const struct gkyl_array *fin[]
-  );
-  void (*accumulate_ohms_kSq)(
-    struct gkyl_gyrokinetic_app *app, struct gk_field *field, const struct gkyl_array *fin[]
-  );
-  void (*accumulate_current_dot)(
-    struct gkyl_gyrokinetic_app *app, struct gk_field *field, struct gkyl_array *rhs_in[]
-  );
   void (*ampere_solve)(
-    struct gkyl_gyrokinetic_app *app, struct gk_field *field, struct gkyl_array *out
-  );
-  void (*ohm_solve)(
     struct gkyl_gyrokinetic_app *app, struct gk_field *field, struct gkyl_array *out
   );
   void (*step_apar)(
