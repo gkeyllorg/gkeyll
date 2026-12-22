@@ -1569,7 +1569,7 @@ xpt_optimize_write_pair(
 // X-point cut pair and records the result (including every rejected candidate and
 // reason) to optional JSON.  A recommendation that clears
 // XPT_APPLY_MIN_RELATIVE_IMPROVEMENT is then re-validated against a fresh,
-// write-enabled production build and, only if that also passes every hard
+// production-equivalent, no-write preparation and, only if that passes every hard
 // guard, swapped into mbapp->singleb_apps for that pair's blocks; otherwise
 // (not useful, no valid candidate, or the production re-validation itself
 // fails) the straight map already in mbapp->singleb_apps is left completely

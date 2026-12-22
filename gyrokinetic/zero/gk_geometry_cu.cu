@@ -594,7 +594,8 @@ gkyl_gk_geometry_cu_dev_new(struct gk_geometry *geo_host, struct gkyl_gk_geometr
     geo_host->xpoint_diagnostic ? gkyl_array_acquire(geo_host->xpoint_diagnostic) : NULL;
   up->theta_arc_diagnostic =
     geo_host->theta_arc_diagnostic ? gkyl_array_acquire(geo_host->theta_arc_diagnostic) : NULL;
-  up->geometry_id = geometry_inp->geometry_id;
+  // Reload has resolved FROMFILE to the physical geometry type on the host.
+  up->geometry_id = geo_host->geometry_id;
   up->basis = geometry_inp->basis;
   up->local = geometry_inp->local;
   up->local_ext = geometry_inp->local_ext;
