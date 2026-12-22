@@ -634,12 +634,16 @@ gk_field_remove_em_zonal_enabled(
   gkyl_gyrokinetic_app *app, struct gk_field *field, struct gkyl_array *field_array
 )
 {
-  gkyl_array_average_advance(field->fs_avg_op, field_array, field->fs_avg);
-  // Hack the conf to phase space dg op to do the 1x substraction over the entire conf space.
-  gkyl_dg_mul_conf_phase_op_accumulate_range(
-    &field->fs_avg_basis, &app->basis, field_array, -1.0, field->fs_avg, field->fs_avg_conf_one,
-    &field->fs_avg_range, &app->local
+  gkyl_comm_array_allgather(
+    app->comm, &app->local, &app->global, field_array, field->rho_c_global_dg
   );
+  gkyl_array_average_advance(field->fs_avg_op, field->rho_c_global_dg, field->fs_avg_global);
+
+  // Subtract the average from the local field.
+  gkyl_array_copy_range_to_range(
+    field->fs_avg, field->fs_avg_global, &app->local, &field->global_sub_range
+  );
+  gkyl_array_accumulate_range(field_array, -1.0, field->fs_avg, &app->local);
 }
 
 static void
@@ -688,12 +692,7 @@ gk_field_fem_release_2x3x(const gkyl_gyrokinetic_app *app, struct gk_field *gkf)
     if (gkf->info.remove_em_zonal) {
       gkyl_array_average_release(gkf->fs_avg_op);
       gkyl_array_release(gkf->fs_avg);
-      gkyl_array_release(gkf->fs_avg_conf_one);
-      if (app->use_gpu) {
-        gkyl_cu_free(gkf->fs_avg_subdir);
-      } else {
-        gkyl_free(gkf->fs_avg_subdir);
-      }
+      gkyl_array_release(gkf->fs_avg_global);
     }
   }
 
@@ -971,44 +970,25 @@ gk_field_fem_new_2x3x(struct gkyl_gyrokinetic_app *app, struct gk_field *gkf)
 
     if (gkf->info.remove_em_zonal) {
       gkf->remove_em_zonal_func = gk_field_remove_em_zonal_enabled;
-      // define the reduced range and basis for averaging along x only
-      struct gkyl_rect_grid grid_x;
-      gkyl_rect_grid_init(&grid_x, 1, &app->grid.lower[0], &app->grid.upper[0], &app->grid.cells[0]);
-      int ghost_x[] = {1};
-      gkyl_create_grid_ranges(&grid_x, ghost_x, &gkf->fs_avg_range_ext, &gkf->fs_avg_range);
-      gkyl_cart_modal_serendip(&gkf->fs_avg_basis, 1, app->basis.poly_order);
-      // create and run the array average updater to average y and z
-      // Not that in 2x, it will only average over z.
-      int avg_dim_yz[] = {0, 1, 1};
-      struct gkyl_array_average_inp inp_avg_xyz_to_x = {
+      struct gkyl_array *jacobgeo_global =
+        mkarr(app->use_gpu, app->basis.num_basis, app->global_ext.volume);
+      gkyl_comm_array_allgather(
+        app->comm, &app->local, &app->global, app->gk_geom->geo_int.jacobgeo, jacobgeo_global
+      );
+      int avg_dim_yz[GKYL_MAX_CDIM] = {0, 1, 1};
+      gkf->fs_avg_op = gkyl_array_average_inew(&(struct gkyl_array_average_inp){
         .grid = &app->grid,
         .basis = app->basis,
-        .basis_avg = gkf->fs_avg_basis,
-        .local = &app->local,
-        .local_avg = &gkf->fs_avg_range,
-        .local_avg_ext = &gkf->fs_avg_range_ext,
-        .weight = app->gk_geom->geo_int.jacobgeo,
+        .full_dim_out = true,
+        .local = &app->global,
+        .local_avg_ext = &app->global_ext,
+        .weight = jacobgeo_global,
         .avg_dim = avg_dim_yz,
         .use_gpu = app->use_gpu,
-      };
-      int fs_avg_subdir[GKYL_MAX_CDIM];
-      fs_avg_subdir[0] = 0; // Average along x only, so subdir is just 0.
-      if (app->use_gpu) {
-        gkf->fs_avg_subdir = gkyl_cu_malloc(GKYL_MAX_CDIM * sizeof(int));
-        gkyl_cu_memcpy(
-          gkf->fs_avg_subdir, fs_avg_subdir, GKYL_MAX_CDIM * sizeof(int), GKYL_CU_MEMCPY_H2D
-        );
-      } else {
-        gkf->fs_avg_subdir = gkyl_malloc(GKYL_MAX_CDIM * sizeof(int));
-        for (int i = 0; i < GKYL_MAX_CDIM; i++) {
-          gkf->fs_avg_subdir[i] = fs_avg_subdir[i];
-        }
-      }
-      gkf->fs_avg_op = gkyl_array_average_inew(&inp_avg_xyz_to_x);
-      gkf->fs_avg = mkarr(app->use_gpu, gkf->fs_avg_basis.num_basis, gkf->fs_avg_range_ext.volume);
-      gkf->fs_avg_conf_one = mkarr(app->use_gpu, app->basis.num_basis, app->local_ext.volume);
-      double dg_norm = pow(sqrt(2.0), app->basis.ndim);
-      gkyl_array_shiftc_range(gkf->fs_avg_conf_one, dg_norm, 0, &app->local);
+      });
+      gkyl_array_release(jacobgeo_global); // The updater keeps its own reference.
+      gkf->fs_avg_global = mkarr(app->use_gpu, app->basis.num_basis, app->global_ext.volume);
+      gkf->fs_avg = mkarr(app->use_gpu, app->basis.num_basis, app->local_ext.volume);
     }
   }
 

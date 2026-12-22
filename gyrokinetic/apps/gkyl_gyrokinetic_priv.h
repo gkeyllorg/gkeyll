@@ -1831,13 +1831,8 @@ struct gk_field {
     gkyl_gyrokinetic_app *app, struct gk_field *field, struct gkyl_array *phi
   ); // Function to remove zonal component.
   struct gkyl_array_average *fs_avg_op; // Updater for flux surface averaging.
-  struct gkyl_array *fs_avg; // Array for storing flux-surface averaged quantities.
-  struct gkyl_array
-    *fs_avg_conf_one; // Array of ones in configuration space for flux-surface averaging.
-  struct gkyl_range fs_avg_range; // Range for flux-surface average arrays.
-  struct gkyl_basis fs_avg_basis; // Basis for flux-surface average arrays.
-  struct gkyl_range fs_avg_range_ext; // Range for flux-surface average arrays.
-  int *fs_avg_subdir; // Subscript for flux-surface average direction.
+  struct gkyl_array *fs_avg_global; // Flux-surface average on the global (in z) range.
+  struct gkyl_array *fs_avg; // Flux-surface average on the local range.
 
   // Pointer to function that stores the energies/dt at the beginning or end of a time step.
   void (*calc_energy_dt_func)(
