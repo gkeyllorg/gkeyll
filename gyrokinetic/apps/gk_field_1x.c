@@ -30,19 +30,19 @@ gk_field_ohm_solve_1x(
   struct timespec wst = gkyl_wall_clock();
 
   // Compute the LHS factor (= k_perp^2/mu_0 + sum_s q_s^2 n_s/m_s)
-  // gkyl_array_set(field->dApartdtSlvr_lhs_factor, 1.0, field->dApartdtSlvr_kSq);
-  gkyl_array_clear(field->dApartdtSlvr_lhs_factor, 0.0);
+  // gkyl_array_set(field->ohm_lhs_fac, 1.0, field->ohm_ksq);
+  gkyl_array_clear(field->ohm_lhs_fac, 0.0);
   gkyl_array_accumulate_range(
-    field->dApartdtSlvr_lhs_factor, -1.0, field->dApartdtSlvr_kSq, &app->local
+    field->ohm_lhs_fac, -1.0, field->ohm_ksq, &app->local
   );
   gkyl_array_accumulate_range(
-    field->dApartdtSlvr_lhs_factor, 1.0, field->lapWeightAmpere, &app->local
+    field->ohm_lhs_fac, 1.0, field->ampere_weight, &app->local
   );
 
   // Weak division method dApar/dt = sum_s q_s int dv vpar d/dt(F_s) / ( (k_perp^2/mu_0 + sum_s q_s^2/m_s int dv F_s) )
   gkyl_dg_div_op_range(
-    field->div_mem, &app->basis, 0, out, 0, field->currentDensdot, 0,
-    field->dApartdtSlvr_lhs_factor, &app->local
+    field->div_mem, &app->basis, 0, out, 0, field->current_dens_dot, 0,
+    field->ohm_lhs_fac, &app->local
   );
 
   app->stat.field_apar_solve_tm += gkyl_time_diff_now_sec(wst);
@@ -76,7 +76,7 @@ gk_field_ampere_solve_1x_enabled(
 
   // Weak division method Apar = sum_s q_s int dv vpar F_s / (k_perp^2/mu_0)
   gkyl_dg_div_op_range(
-    field->div_mem, &app->basis, 0, out, 0, field->currentDens, 0, field->lapWeightAmpere,
+    field->div_mem, &app->basis, 0, out, 0, field->current_dens, 0, field->ampere_weight,
     &app->local
   );
 
@@ -136,20 +136,20 @@ gk_field_fem_release_1x(const gkyl_gyrokinetic_app *app, struct gk_field *gkf)
 
   if (gkf->is_em) {
     gkyl_array_release(gkf->apar_curr);
-    gkyl_array_release(gkf->apar1);
-    gkyl_array_release(gkf->aparnew);
-    gkyl_array_release(gkf->amperesol);
-    gkyl_array_release(gkf->currentDens);
-    gkyl_array_release(gkf->currentDensdot);
-    gkyl_array_release(gkf->dApartdtSlvr_lhs_factor);
-    gkyl_array_release(gkf->lapWeightAmpere);
-    gkyl_array_release(gkf->dApartdtSlvr_kSq);
+    gkyl_array_release(gkf->apar_stage);
+    gkyl_array_release(gkf->apar_new);
+    gkyl_array_release(gkf->apar_ampere);
+    gkyl_array_release(gkf->current_dens);
+    gkyl_array_release(gkf->current_dens_dot);
+    gkyl_array_release(gkf->ohm_lhs_fac);
+    gkyl_array_release(gkf->ampere_weight);
+    gkyl_array_release(gkf->ohm_ksq);
     gkyl_dg_bin_op_mem_release(gkf->div_mem);
     gkyl_fem_parproj_release(gkf->fem_apar_parproj);
     if (app->use_gpu) {
       gkyl_array_release(gkf->apar_host);
       gkyl_array_release(gkf->apardot_host);
-      gkyl_array_release(gkf->amperesol_host);
+      gkyl_array_release(gkf->apar_ampere_host);
     }
   }
 
@@ -185,33 +185,33 @@ gk_field_fem_new_1x(struct gkyl_gyrokinetic_app *app, struct gk_field *gkf)
   if (gkf->is_em) {
     // Arrays for A_parallel RK stages and Ampere's law solution.
     gkf->apar_curr = mkarr(app->use_gpu, app->basis.num_basis, app->local_ext.volume);
-    gkf->apar1 = mkarr(app->use_gpu, app->basis.num_basis, app->local_ext.volume);
-    gkf->aparnew = mkarr(app->use_gpu, app->basis.num_basis, app->local_ext.volume);
-    gkf->amperesol = mkarr(app->use_gpu, app->basis.num_basis, app->local_ext.volume);
+    gkf->apar_stage = mkarr(app->use_gpu, app->basis.num_basis, app->local_ext.volume);
+    gkf->apar_new = mkarr(app->use_gpu, app->basis.num_basis, app->local_ext.volume);
+    gkf->apar_ampere = mkarr(app->use_gpu, app->basis.num_basis, app->local_ext.volume);
 
     gkf->apar_host = gkf->apar;
     gkf->apardot_host = gkf->apardot;
-    gkf->amperesol_host = gkf->amperesol;
+    gkf->apar_ampere_host = gkf->apar_ampere;
     if (app->use_gpu) {
       gkf->apar_host = mkarr(false, app->basis.num_basis, app->local_ext.volume);
       gkf->apardot_host = mkarr(false, app->basis.num_basis, app->local_ext.volume);
-      gkf->amperesol_host = mkarr(false, app->basis.num_basis, app->local_ext.volume);
+      gkf->apar_ampere_host = mkarr(false, app->basis.num_basis, app->local_ext.volume);
     }
 
-    gkf->currentDens = mkarr(app->use_gpu, app->basis.num_basis, app->local_ext.volume);
-    gkf->currentDensdot = mkarr(app->use_gpu, app->basis.num_basis, app->local_ext.volume);
-    gkf->lapWeightAmpere =
+    gkf->current_dens = mkarr(app->use_gpu, app->basis.num_basis, app->local_ext.volume);
+    gkf->current_dens_dot = mkarr(app->use_gpu, app->basis.num_basis, app->local_ext.volume);
+    gkf->ampere_weight =
       mkarr(app->use_gpu, (2 * (app->cdim / 3) + 1) * app->basis.num_basis, app->local_ext.volume);
-    gkf->dApartdtSlvr_kSq = mkarr(app->use_gpu, app->basis.num_basis, app->local_ext.volume);
+    gkf->ohm_ksq = mkarr(app->use_gpu, app->basis.num_basis, app->local_ext.volume);
 
-    gkf->dApartdtSlvr_lhs_factor = mkarr(app->use_gpu, app->basis.num_basis, app->local_ext.volume);
+    gkf->ohm_lhs_fac = mkarr(app->use_gpu, app->basis.num_basis, app->local_ext.volume);
     gkf->div_mem = app->use_gpu ?
                      gkyl_dg_bin_op_mem_cu_dev_new(app->local.volume, app->basis.num_basis) :
                      gkyl_dg_bin_op_mem_new(app->local.volume, app->basis.num_basis);
 
     // Need to set weight to kperpsq*polarizationWeight for use in potential smoothing.
-    gkyl_array_copy(gkf->lapWeightAmpere, app->gk_geom->geo_int.jacobgeo);
-    gkyl_array_scale(gkf->lapWeightAmpere, gkf->info.kperpSq / gkf->mu0);
+    gkyl_array_copy(gkf->ampere_weight, app->gk_geom->geo_int.jacobgeo);
+    gkyl_array_scale(gkf->ampere_weight, gkf->info.kperpSq / gkf->mu0);
 
     gkf->fem_parproj_ampere_bc = GKYL_FEM_PARPROJ_NONE;
     for (int d = 0; d < app->num_periodic_dir; ++d) {

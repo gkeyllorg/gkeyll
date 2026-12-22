@@ -1200,7 +1200,7 @@ gkyl_gyrokinetic_app_omegaH_init(gkyl_gyrokinetic_app *app)
     );
     if (app->omegaH_em) {
       gkyl_array_accumulate_offset_range(
-        ampfac, kx_sq, app->field->lapWeightAmpere, 0 * app->basis.num_basis, &app->local
+        ampfac, kx_sq, app->field->ampere_weight, 0 * app->basis.num_basis, &app->local
       );
     }
     if (app->cdim > 2) {
@@ -1213,11 +1213,11 @@ gkyl_gyrokinetic_app_omegaH_init(gkyl_gyrokinetic_app *app)
       );
       if (app->omegaH_em) {
         gkyl_array_accumulate_offset_range(
-          ampfac, kx_min * ky_min, app->field->lapWeightAmpere, 1 * app->basis.num_basis,
+          ampfac, kx_min * ky_min, app->field->ampere_weight, 1 * app->basis.num_basis,
           &app->local
         );
         gkyl_array_accumulate_offset_range(
-          ampfac, pow(ky_min, 2), app->field->lapWeightAmpere, 2 * app->basis.num_basis, &app->local
+          ampfac, pow(ky_min, 2), app->field->ampere_weight, 2 * app->basis.num_basis, &app->local
         );
       }
     }
@@ -2412,12 +2412,12 @@ gkyl_gyrokinetic_app_write_field(gkyl_gyrokinetic_app *app, double tm, int frame
           distf[i] = app->species[i].f;
         }
         gk_field_accumulate_current_dens(app, app->field, (const struct gkyl_array **)distf);
-        gk_field_calc_apar_ic(app, app->field, app->field->amperesol);
+        gk_field_calc_apar_ic(app, app->field, app->field->apar_ampere);
         if (app->use_gpu) {
-          gkyl_array_copy(app->field->amperesol_host, app->field->amperesol);
+          gkyl_array_copy(app->field->apar_ampere_host, app->field->apar_ampere);
         }
         write_field_with_metadata(
-          app, frame, "amperesol", "Solution of the Ampere's law.", app->field->amperesol_host
+          app, frame, "amperesol", "Solution of the Ampere's law.", app->field->apar_ampere_host
         );
       }
     }

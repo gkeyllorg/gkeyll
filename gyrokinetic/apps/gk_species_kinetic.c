@@ -37,9 +37,9 @@ gk_species_kinetic_omegaH_em(
   gkyl_array_clear(num, 0.0);
   gkyl_array_set_offset_range(num, avg_fac, gks->m0.marr, 0, &app->local);
   gkyl_array_scale_by_cell(num, app->omegaH_GA);
-  // dApartdtSlvr_kSq is stored as -sum_s q_s^2*jacobgeo*n_s/m_s.
+  // ohm_ksq is stored as -sum_s q_s^2*jacobgeo*n_s/m_s.
   gkyl_array_set(den, 1.0, app->omegaH_A);
-  gkyl_array_accumulate_offset_range(den, -avg_fac, app->field->dApartdtSlvr_kSq, 0, &app->local);
+  gkyl_array_accumulate_offset_range(den, -avg_fac, app->field->ohm_ksq, 0, &app->local);
   gkyl_array_divide_by_cell(num, den);
   gkyl_array_reduce_range(app->omegaH_red, num, GKYL_MAX, &app->local);
 

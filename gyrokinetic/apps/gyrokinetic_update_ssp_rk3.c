@@ -173,7 +173,7 @@ gyrokinetic_update_ssp_rk3(gkyl_gyrokinetic_app *app, double dt0)
           smom_out[i] = gks->step_moms.f1;
         }
         fdot_args->aparin = app->field->apar;
-        fdot_args->aparout = app->field->apar1;
+        fdot_args->aparout = app->field->apar_stage;
         gk_field_em_copy_range(
           app->field, app->field->apar_curr, app->field->apar, &app->local_ext
         ); // Update apar_curr to latest A_parallel.
@@ -215,10 +215,10 @@ gyrokinetic_update_ssp_rk3(gkyl_gyrokinetic_app *app, double dt0)
           smom_in_neut[i] = gkns->step_moms.f1;
           smom_out_neut[i] = gkns->step_moms.fnew;
         }
-        fdot_args->aparin = app->field->apar1;
-        fdot_args->aparout = app->field->aparnew;
+        fdot_args->aparin = app->field->apar_stage;
+        fdot_args->aparout = app->field->apar_new;
         gk_field_em_copy_range(
-          app->field, app->field->apar_curr, app->field->apar1, &app->local_ext
+          app->field, app->field->apar_curr, app->field->apar_stage, &app->local_ext
         ); // Update apar_curr to latest A_parallel.
 
         gyrokinetic_forward_euler(app, tcurr + dt, dt, fdot_args, &st);
@@ -264,8 +264,8 @@ gyrokinetic_update_ssp_rk3(gkyl_gyrokinetic_app *app, double dt0)
             );
           }
           gk_field_em_combine(
-            app->field, app->field->apar1, 3.0 / 4.0, app->field->apar, 1.0 / 4.0,
-            app->field->aparnew, &app->local_ext
+            app->field, app->field->apar_stage, 3.0 / 4.0, app->field->apar, 1.0 / 4.0,
+            app->field->apar_new, &app->local_ext
           );
           app->stat.time_stepper_arithmetic_tm += gkyl_time_diff_now_sec(wst);
 
@@ -301,10 +301,10 @@ gyrokinetic_update_ssp_rk3(gkyl_gyrokinetic_app *app, double dt0)
           smom_in_neut[i] = gkns->step_moms.f1;
           smom_out_neut[i] = gkns->step_moms.fnew;
         }
-        fdot_args->aparin = app->field->apar1;
-        fdot_args->aparout = app->field->aparnew;
+        fdot_args->aparin = app->field->apar_stage;
+        fdot_args->aparout = app->field->apar_new;
         gk_field_em_copy_range(
-          app->field, app->field->apar_curr, app->field->apar1, &app->local_ext
+          app->field, app->field->apar_curr, app->field->apar_stage, &app->local_ext
         ); // Update apar_curr to latest A_parallel.
 
         gyrokinetic_forward_euler(app, tcurr + dt / 2, dt, fdot_args, &st);
@@ -359,10 +359,10 @@ gyrokinetic_update_ssp_rk3(gkyl_gyrokinetic_app *app, double dt0)
           }
           // Step A_parallel.
           gk_field_em_combine(
-            app->field, app->field->apar1, 1.0 / 3.0, app->field->apar, 2.0 / 3.0,
-            app->field->aparnew, &app->local_ext
+            app->field, app->field->apar_stage, 1.0 / 3.0, app->field->apar, 2.0 / 3.0,
+            app->field->apar_new, &app->local_ext
           );
-          gk_field_em_copy_range(app->field, app->field->apar, app->field->apar1, &app->local_ext);
+          gk_field_em_copy_range(app->field, app->field->apar, app->field->apar_stage, &app->local_ext);
           app->stat.time_stepper_arithmetic_tm += gkyl_time_diff_now_sec(wst);
 
           // Apply positivity shift if requested.

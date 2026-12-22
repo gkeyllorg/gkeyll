@@ -751,12 +751,12 @@ gk_field_accumulate_current_dens(
 )
 {
   struct timespec wst = gkyl_wall_clock();
-  gkyl_array_clear(field->currentDens, 0.0);
+  gkyl_array_clear(field->current_dens, 0.0);
   for (int i = 0; i < app->num_species; ++i) {
     struct gk_species *s = &app->species[i];
     gk_species_moment_calc(app, &s->m1, s->local, app->local, fin[i]);
     s->gyroaverage(app, s, s->m1.marr, s->m1_gyroavg);
-    gkyl_array_accumulate_range(field->currentDens, s->info.charge, s->m1_gyroavg, &app->local);
+    gkyl_array_accumulate_range(field->current_dens, s->info.charge, s->m1_gyroavg, &app->local);
   }
   app->stat.field_apar_rhs_tm += gkyl_time_diff_now_sec(wst);
 }
@@ -767,12 +767,12 @@ gk_field_accumulate_current_dens_dot(
 )
 {
   struct timespec wst = gkyl_wall_clock();
-  gkyl_array_clear(field->currentDensdot, 0.0);
+  gkyl_array_clear(field->current_dens_dot, 0.0);
   for (int i = 0; i < app->num_species; ++i) {
     struct gk_species *s = &app->species[i];
     gk_species_moment_calc(app, &s->m1, s->local, app->local, rhs_in[i]);
     s->gyroaverage(app, s, s->m1.marr, s->m1_gyroavg);
-    gkyl_array_accumulate_range(field->currentDensdot, s->info.charge, s->m1_gyroavg, &app->local);
+    gkyl_array_accumulate_range(field->current_dens_dot, s->info.charge, s->m1_gyroavg, &app->local);
   }
   app->stat.field_apar_rhs_tm += gkyl_time_diff_now_sec(wst);
 }
@@ -783,7 +783,7 @@ gk_field_accumulate_ohms_kSq(
 )
 {
   struct timespec wst = gkyl_wall_clock();
-  gkyl_array_clear(field->dApartdtSlvr_kSq, 0.0);
+  gkyl_array_clear(field->ohm_ksq, 0.0);
   for (int i = 0; i < app->num_species; ++i) {
     struct gk_species *s = &app->species[i];
     gk_species_moment_calc(app, &s->m0, s->local, app->local, fin[i]);
@@ -791,7 +791,7 @@ gk_field_accumulate_ohms_kSq(
     s->gyroaverage(app, s, s->m0.marr, s->m0_gyroavg);
     // Use m0 to update also update the kSq matrix for the Ohm's law solver.
     double fac = -s->info.charge * s->info.charge / s->info.mass;
-    gkyl_array_accumulate_range(field->dApartdtSlvr_kSq, fac, s->m0_gyroavg, &app->local);
+    gkyl_array_accumulate_range(field->ohm_ksq, fac, s->m0_gyroavg, &app->local);
   }
   app->stat.field_apar_rhs_tm += gkyl_time_diff_now_sec(wst);
 }

@@ -1749,21 +1749,21 @@ struct gk_field {
   struct gk_field_boltzmann *boltzmann; // Boltzmann field solver resources.
   // EM GK model.
   double mu0; // Magnetic permeability.
-  struct gkyl_array *apar, *apar1, *aparnew; // Array for A_parallel and RK stages.
+  struct gkyl_array *apar, *apar_stage, *apar_new; // Array for A_parallel and RK stages.
   struct gkyl_array *apar_curr; // A_parallel at current RK stage.
   struct gkyl_array *apar_host; // Host copy for use IO.
   struct gkyl_array *apardot; // Array for d(A_parallel)/dt (solved through Ohm's law).
   struct gkyl_array *apardot_host; // Host copy for use IO.
-  struct gkyl_array *amperesol; // Array for Ampere's law solution.
-  struct gkyl_array *amperesol_host; // Host copy for use IO.
-  struct gkyl_array *currentDens; // Current density.
-  struct gkyl_array *currentDensdot; // Time derivative of current density.
-  struct gkyl_array *dApartdtSlvr_kSq; // Contains sum_s q_s^2/m_s n_s.
+  struct gkyl_array *apar_ampere; // Array for Ampere's law solution.
+  struct gkyl_array *apar_ampere_host; // Host copy for use IO.
+  struct gkyl_array *current_dens; // Current density.
+  struct gkyl_array *current_dens_dot; // Time derivative of current density.
+  struct gkyl_array *ohm_ksq; // Contains sum_s q_s^2/m_s n_s.
   struct gkyl_array
-    *dApartdtSlvr_lhs_factor; // Contains kperp^2/mu_0 + sum_s q_s^2/m_s n_s for 1D Ohm solve.
+    *ohm_lhs_fac; // Contains kperp^2/mu_0 + sum_s q_s^2/m_s n_s for 1D Ohm solve.
   gkyl_dg_bin_op_mem *div_mem; // Memory for div operation in 1x Ohm's law.
   struct gkyl_array
-    *lapWeightAmpere; // Factor in front of the laplacian operator (1/mu0 or kperp^2/mu0 for 1D).
+    *ampere_weight; // Factor in front of the laplacian operator (1/mu0 or kperp^2/mu0 for 1D).
   struct gkyl_fem_parproj *fem_apar_parproj; // FEM smoother for Apar.
   struct gkyl_fem_parproj *fem_apar_parproj_sol; // FEM smoother for Apar in the SOL.
   struct gkyl_fem_poisson_perp *fem_apar_solver; // Solver for IC Apar.

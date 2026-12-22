@@ -573,9 +573,9 @@ gk_field_ohm_solve(struct gkyl_gyrokinetic_app *app, struct gk_field *field, str
   struct timespec wst = gkyl_wall_clock();
 
   gkyl_fem_poisson_perp_update_lhs(
-    field->fem_apardot_solver, field->lapWeightAmpere, field->dApartdtSlvr_kSq
+    field->fem_apardot_solver, field->ampere_weight, field->ohm_ksq
   );
-  gkyl_fem_poisson_perp_set_rhs(field->fem_apardot_solver, field->currentDensdot);
+  gkyl_fem_poisson_perp_set_rhs(field->fem_apardot_solver, field->current_dens_dot);
   gkyl_fem_poisson_perp_solve(field->fem_apardot_solver, out);
 
   field->invert_flr(app, field, out);
@@ -592,7 +592,7 @@ gk_field_ampere_solve_enabled(
 {
   struct timespec wst = gkyl_wall_clock();
 
-  gkyl_fem_poisson_perp_set_rhs(field->fem_apar_solver, field->currentDens);
+  gkyl_fem_poisson_perp_set_rhs(field->fem_apar_solver, field->current_dens);
   gkyl_fem_poisson_perp_solve(field->fem_apar_solver, out);
 
   field->invert_flr(app, field, out);
@@ -669,14 +669,14 @@ gk_field_fem_release_2x3x(const gkyl_gyrokinetic_app *app, struct gk_field *gkf)
   gkyl_array_release(gkf->apardot);
 
   if (gkf->is_em) {
-    gkyl_array_release(gkf->amperesol);
+    gkyl_array_release(gkf->apar_ampere);
     gkyl_array_release(gkf->apar_curr);
-    gkyl_array_release(gkf->apar1);
-    gkyl_array_release(gkf->aparnew);
-    gkyl_array_release(gkf->currentDens);
-    gkyl_array_release(gkf->currentDensdot);
-    gkyl_array_release(gkf->lapWeightAmpere);
-    gkyl_array_release(gkf->dApartdtSlvr_kSq);
+    gkyl_array_release(gkf->apar_stage);
+    gkyl_array_release(gkf->apar_new);
+    gkyl_array_release(gkf->current_dens);
+    gkyl_array_release(gkf->current_dens_dot);
+    gkyl_array_release(gkf->ampere_weight);
+    gkyl_array_release(gkf->ohm_ksq);
     gkyl_fem_parproj_release(gkf->fem_apar_parproj);
     if (app->gk_geom->has_LCFS) {
       gkyl_fem_parproj_release(gkf->fem_apar_parproj_sol);
@@ -686,7 +686,7 @@ gk_field_fem_release_2x3x(const gkyl_gyrokinetic_app *app, struct gk_field *gkf)
     if (app->use_gpu) {
       gkyl_array_release(gkf->apar_host);
       gkyl_array_release(gkf->apardot_host);
-      gkyl_array_release(gkf->amperesol_host);
+      gkyl_array_release(gkf->apar_ampere_host);
     }
     if (gkf->info.remove_em_zonal) {
       gkyl_array_average_release(gkf->fs_avg_op);
@@ -766,23 +766,23 @@ gk_field_fem_new_2x3x(struct gkyl_gyrokinetic_app *app, struct gk_field *gkf)
   if (gkf->is_em) {
     // Arrays for A_parallel RK stages and Ampere's law solution.
     gkf->apar_curr = mkarr(app->use_gpu, app->basis.num_basis, app->local_ext.volume);
-    gkf->apar1 = mkarr(app->use_gpu, app->basis.num_basis, app->local_ext.volume);
-    gkf->aparnew = mkarr(app->use_gpu, app->basis.num_basis, app->local_ext.volume);
-    gkf->amperesol = mkarr(app->use_gpu, app->basis.num_basis, app->local_ext.volume);
+    gkf->apar_stage = mkarr(app->use_gpu, app->basis.num_basis, app->local_ext.volume);
+    gkf->apar_new = mkarr(app->use_gpu, app->basis.num_basis, app->local_ext.volume);
+    gkf->apar_ampere = mkarr(app->use_gpu, app->basis.num_basis, app->local_ext.volume);
     gkf->apar_host = gkf->apar;
     gkf->apardot_host = gkf->apardot;
-    gkf->amperesol_host = gkf->amperesol;
+    gkf->apar_ampere_host = gkf->apar_ampere;
     if (app->use_gpu) {
       gkf->apar_host = mkarr(false, app->basis.num_basis, app->local_ext.volume);
       gkf->apardot_host = mkarr(false, app->basis.num_basis, app->local_ext.volume);
-      gkf->amperesol_host = mkarr(false, app->basis.num_basis, app->local_ext.volume);
+      gkf->apar_ampere_host = mkarr(false, app->basis.num_basis, app->local_ext.volume);
     }
 
-    gkf->currentDens = mkarr(app->use_gpu, app->basis.num_basis, app->local_ext.volume);
-    gkf->currentDensdot = mkarr(app->use_gpu, app->basis.num_basis, app->local_ext.volume);
-    gkf->lapWeightAmpere =
+    gkf->current_dens = mkarr(app->use_gpu, app->basis.num_basis, app->local_ext.volume);
+    gkf->current_dens_dot = mkarr(app->use_gpu, app->basis.num_basis, app->local_ext.volume);
+    gkf->ampere_weight =
       mkarr(app->use_gpu, (2 * (app->cdim / 3) + 1) * app->basis.num_basis, app->local_ext.volume);
-    gkf->dApartdtSlvr_kSq = mkarr(app->use_gpu, app->basis.num_basis, app->local_ext.volume);
+    gkf->ohm_ksq = mkarr(app->use_gpu, app->basis.num_basis, app->local_ext.volume);
   }
 
   // Allocate phi_host for I/O.
@@ -817,9 +817,9 @@ gk_field_fem_new_2x3x(struct gkyl_gyrokinetic_app *app, struct gk_field *gkf)
   if (gkf->is_em) {
     // Compute the weights in front of the laplacian operator (metric x 1/mu0)
     for (int i = 0; i < app->cdim - 2 / app->cdim; i++) {
-      gkyl_array_set_offset(gkf->lapWeightAmpere, 1.0 / gkf->mu0, Jgij[i], i * app->basis.num_basis);
+      gkyl_array_set_offset(gkf->ampere_weight, 1.0 / gkf->mu0, Jgij[i], i * app->basis.num_basis);
     }
-    gkyl_array_set(gkf->apar_energy_fac, -0.5, gkf->lapWeightAmpere);
+    gkyl_array_set(gkf->apar_energy_fac, -0.5, gkf->ampere_weight);
   }
 
   bool bc_is_np[GKYL_MAX_CDIM]; // Is the BC in this direction non-periodic?
@@ -950,13 +950,13 @@ gk_field_fem_new_2x3x(struct gkyl_gyrokinetic_app *app, struct gk_field *gkf)
     }
     // FEM solver for Ampere equation (solved at IC only).
     gkf->fem_apar_solver = gkyl_fem_poisson_perp_new(
-      &app->local, &app->grid, app->basis, &gkf->ampere_bcs, 0, gkf->lapWeightAmpere, NULL,
+      &app->local, &app->grid, app->basis, &gkf->ampere_bcs, 0, gkf->ampere_weight, NULL,
       app->use_gpu
     );
     // FEM solver for Ohm's law (evolves d(Apart)/dt).
     gkf->fem_apardot_solver = gkyl_fem_poisson_perp_new(
-      &app->local, &app->grid, app->basis, &gkf->ampere_bcs, 0, gkf->lapWeightAmpere,
-      gkf->dApartdtSlvr_kSq, app->use_gpu
+      &app->local, &app->grid, app->basis, &gkf->ampere_bcs, 0, gkf->ampere_weight,
+      gkf->ohm_ksq, app->use_gpu
     );
 
     gkf->ampere_solve = gk_field_ampere_solve_enabled;
