@@ -42,7 +42,7 @@ gkyl_gyrokinetic_set_auxfields_cu(
 __global__ static void
 dg_gyrokinetic_set_cu_dev_ptrs(
   struct dg_gyrokinetic *gyrokinetic, enum gkyl_basis_type b_type, int cv_index, int cdim, int vdim,
-  int poly_order, enum gkyl_gk_collisionless_type collless_type
+  int poly_order, enum gkyl_gk_collisionless_type collless_type, bool no_by, bool complete_em
 )
 {
   gyrokinetic->auxfields.flux_surf = 0;
@@ -54,68 +54,17 @@ dg_gyrokinetic_set_cu_dev_ptrs(
   gyrokinetic->eqn.boundary_surf_term = boundary_surf;
   gyrokinetic->eqn.boundary_diag_term = boundary_diag;
 
-  const gkyl_dg_gyrokinetic_vol_kern_list *vol_kernels, *vol_no_by_kernels;
-  const gkyl_dg_gyrokinetic_surf_kern_list *surf_x_kernels;
-  const gkyl_dg_gyrokinetic_surf_kern_list *surf_y_kernels;
-  const gkyl_dg_gyrokinetic_surf_kern_list *surf_z_kernels;
-  const gkyl_dg_gyrokinetic_surf_kern_list *surf_vpar_kernels;
-  const gkyl_dg_gyrokinetic_boundary_surf_kern_list *boundary_surf_x_kernels;
-  const gkyl_dg_gyrokinetic_boundary_surf_kern_list *boundary_surf_y_kernels;
-  const gkyl_dg_gyrokinetic_boundary_surf_kern_list *boundary_surf_z_kernels;
-  const gkyl_dg_gyrokinetic_boundary_surf_kern_list *boundary_surf_vpar_kernels;
-
-  switch (b_type) {
-    case GKYL_BASIS_MODAL_SERENDIPITY:
-      vol_kernels = ser_vol_kernels;
-      surf_x_kernels = ser_surf_x_kernels;
-      surf_y_kernels = ser_surf_y_kernels;
-      surf_z_kernels = ser_surf_z_kernels;
-      surf_vpar_kernels = ser_surf_vpar_kernels;
-      boundary_surf_x_kernels = ser_boundary_surf_x_kernels;
-      boundary_surf_y_kernels = ser_boundary_surf_y_kernels;
-      boundary_surf_z_kernels = ser_boundary_surf_z_kernels;
-      boundary_surf_vpar_kernels = ser_boundary_surf_vpar_kernels;
-
-      vol_no_by_kernels = ser_no_by_vol_kernels;
-
-      break;
-
-    default:
-      assert(false);
-      break;
-  }
-
-  if (collless_type == GKYL_GK_COLLISIONLESS_ES) {
-    gyrokinetic->eqn.vol_term = vol_kernels[cv_index].kernels[poly_order];
-  } else if (collless_type == GKYL_GK_COLLISIONLESS_ES_NO_BY) {
-    gyrokinetic->eqn.vol_term = vol_no_by_kernels[cv_index].kernels[poly_order];
-  }
-
-  gyrokinetic->surf[0] = surf_x_kernels[cv_index].kernels[poly_order];
-  if (cdim > 1) {
-    gyrokinetic->surf[1] = surf_y_kernels[cv_index].kernels[poly_order];
-  }
-  if (cdim > 2) {
-    gyrokinetic->surf[2] = surf_z_kernels[cv_index].kernels[poly_order];
-  }
-  gyrokinetic->surf[cdim] = surf_vpar_kernels[cv_index].kernels[poly_order];
-
-  gyrokinetic->boundary_surf[0] = boundary_surf_x_kernels[cv_index].kernels[poly_order];
-  if (cdim > 1) {
-    gyrokinetic->boundary_surf[1] = boundary_surf_y_kernels[cv_index].kernels[poly_order];
-  }
-  if (cdim > 2) {
-    gyrokinetic->boundary_surf[2] = boundary_surf_z_kernels[cv_index].kernels[poly_order];
-  }
-  gyrokinetic->boundary_surf[cdim] = boundary_surf_vpar_kernels[cv_index].kernels[poly_order];
+  dg_gyrokinetic_choose_kernels(
+    gyrokinetic, b_type, cv_index, cdim, poly_order, collless_type, no_by, complete_em
+  );
 }
 
 struct gkyl_dg_eqn *
 gkyl_dg_gyrokinetic_cu_dev_new(
   const struct gkyl_basis *cbasis, const struct gkyl_basis *pbasis,
   const struct gkyl_range *conf_range, const struct gkyl_range *phase_range, const double charge,
-  const double mass, enum gkyl_gk_collisionless_type collless_type,
-  const struct gk_geometry *gk_geom, const struct gkyl_velocity_map *vel_map
+  const double mass, enum gkyl_gk_collisionless_type collless_type, const bool no_by,
+  const bool complete_em, const struct gk_geometry *gk_geom, const struct gkyl_velocity_map *vel_map
 )
 {
   struct dg_gyrokinetic *gyrokinetic = (struct dg_gyrokinetic *)gkyl_malloc(sizeof(*gyrokinetic));
@@ -151,7 +100,8 @@ gkyl_dg_gyrokinetic_cu_dev_new(
   gkyl_cu_memcpy(gyrokinetic_cu, gyrokinetic, sizeof(struct dg_gyrokinetic), GKYL_CU_MEMCPY_H2D);
 
   dg_gyrokinetic_set_cu_dev_ptrs<<<1, 1>>>(
-    gyrokinetic_cu, cbasis->b_type, cv_index[cdim].vdim[vdim], cdim, vdim, poly_order, collless_type
+    gyrokinetic_cu, cbasis->b_type, cv_index[cdim].vdim[vdim], cdim, vdim, poly_order,
+    collless_type, no_by, complete_em
   );
 
   // set parent on_dev pointer

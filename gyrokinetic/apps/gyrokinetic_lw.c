@@ -57,9 +57,6 @@ static const struct gkyl_str_int_pair position_map_type[] = {
 static const struct gkyl_str_int_pair gk_collisionless_type[] = {
   {"None", GKYL_GK_COLLISIONLESS_NONE},
   {"GKCollisionlessES", GKYL_GK_COLLISIONLESS_ES},
-  {"GKCollisionlessES_no_by", GKYL_GK_COLLISIONLESS_ES_NO_BY},
-  {"GKCollisionlessEM_Bperp", GKYL_GK_COLLISIONLESS_EM_BPERP},
-  {"GKCollisionlessEM_Bpar", GKYL_GK_COLLISIONLESS_EM_BPAR},
   {"GKCollisionlessEM", GKYL_GK_COLLISIONLESS_EM},
   {0, 0}
 };
@@ -270,6 +267,7 @@ struct gyrokinetic_species_lw {
   bool proj_correct_all_moms; // Are we correcting all moments in projection, or only density?
 
   enum gkyl_gk_collisionless_type collisionless_type; // Collisionless type.
+  bool collisionless_no_by; // Neglect the toroidal field (b_y=0) in the collisionless terms?
 
   enum gkyl_collision_id collision_id; // Collision type.
 
@@ -526,10 +524,21 @@ gyrokinetic_species_lw_new(lua_State *L)
   }
 
   enum gkyl_gk_collisionless_type collisionless_type = GKYL_GK_COLLISIONLESS_NONE;
+  bool collisionless_no_by = false;
+  bool collisionless_has_type = true;
 
   with_lua_tbl_tbl(L, "collisionless")
   {
+    // An unknown G0.GKCollisionless key evaluates to nil, which would turn the
+    // collisionless terms off without warning.
+    collisionless_has_type = glua_tbl_has_key(L, "type");
     collisionless_type = glua_tbl_get_integer(L, "type", 0);
+    collisionless_no_by = glua_tbl_get_bool(L, "noBy", false);
+  }
+  if (!collisionless_has_type) {
+    return luaL_error(
+      L, "Species collisionless table needs a 'type' (a valid G0.GKCollisionless value)."
+    );
   }
 
   with_lua_tbl_tbl(L, "scaling")
@@ -893,6 +902,7 @@ gyrokinetic_species_lw_new(lua_State *L)
   gks_lw->use_last_converged = use_last_converged;
 
   gks_lw->collisionless_type = collisionless_type;
+  gks_lw->collisionless_no_by = collisionless_no_by;
 
   gks_lw->collision_id = collision_id;
 
@@ -1191,6 +1201,33 @@ gyrokinetic_field_lw_new(lua_State *L)
     }
   }
 
+  // Electromagnetic (A_parallel) parameters, used when fieldID is Electromagnetic.
+  gk_field.mu0 = glua_tbl_get_number(L, "mu0", 0.0);
+  gk_field.calc_init_apar = glua_tbl_get_bool(L, "calcInitApar", false);
+  gk_field.remove_em_zonal = glua_tbl_get_bool(L, "removeEmZonal", false);
+  gk_field.is_apar_static = glua_tbl_get_bool(L, "isAparStatic", false);
+
+  with_lua_tbl_tbl(L, "ampereBcs")
+  {
+    // A list of tables, each with dir, edge, type and (optionally) value.
+    int num_bcs = GKYL_MIN2(glua_objlen(L), 2 * GKYL_MAX_CDIM);
+    for (int i = 0; i < num_bcs; i++) {
+      if (glua_tbl_iget_tbl(L, i + 1)) {
+        gk_field.ampere_bcs[i].dir = glua_tbl_get_integer(L, "dir", 0);
+        gk_field.ampere_bcs[i].edge = glua_tbl_get_integer(L, "edge", 0);
+        gk_field.ampere_bcs[i].type = glua_tbl_get_integer(L, "type", 0);
+        with_lua_tbl_tbl(L, "value")
+        {
+          int num_vals = GKYL_MIN2(glua_objlen(L), 3);
+          for (int k = 0; k < num_vals; k++) {
+            gk_field.ampere_bcs[i].value[k] = glua_tbl_iget_number(L, k + 1, 0.0);
+          }
+        }
+      }
+      lua_pop(L, 1); // Pop the i-th entry pushed by glua_tbl_iget_tbl.
+    }
+  }
+
   struct gyrokinetic_field_lw *gkf_lw = lua_newuserdata(L, sizeof(*gkf_lw));
 
   gkf_lw->magic = GYROKINETIC_FIELD_DEFAULT;
@@ -1259,6 +1296,7 @@ struct gyrokinetic_app_lw {
     [GKYL_MAX_SPECIES]; // Are we correcting all moments in projection, or only density?
 
   enum gkyl_gk_collisionless_type collisionless_type[GKYL_MAX_SPECIES]; // Collisionless type.
+  bool collisionless_no_by[GKYL_MAX_SPECIES]; // Neglect the toroidal field (b_y=0)?
 
   enum gkyl_collision_id collision_id[GKYL_MAX_SPECIES]; // Collision type.
 
@@ -1721,6 +1759,7 @@ gk_app_new(lua_State *L)
   }
 
   gk.cfl_frac = glua_tbl_get_number(L, "cflFrac", 0.95);
+  gk.omegaH_es_only = glua_tbl_get_bool(L, "omegaHEsOnly", false);
 
   with_lua_tbl_tbl(L, "diagnostics")
   {
@@ -1927,6 +1966,7 @@ gk_app_new(lua_State *L)
     gk.species[s].correct.use_last_converged = app_lw->use_last_converged[s];
 
     app_lw->collisionless_type[s] = species[s]->collisionless_type;
+    app_lw->collisionless_no_by[s] = species[s]->collisionless_no_by;
 
     app_lw->collision_id[s] = species[s]->collision_id;
 
@@ -1945,6 +1985,7 @@ gk_app_new(lua_State *L)
     app_lw->collision_eps0[s] = species[s]->collision_eps0;
 
     gk.species[s].collisionless.type = app_lw->collisionless_type[s];
+    gk.species[s].collisionless.no_by = app_lw->collisionless_no_by[s];
 
     gk.species[s].collisions.collision_id = app_lw->collision_id[s];
 

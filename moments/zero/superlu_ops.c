@@ -416,7 +416,7 @@ gkyl_superlu_amat_update_from_triples(struct gkyl_superlu_prob *prob, struct gky
     gkyl_mat_triples_iter_release(iter);
   }
 
-  prob->options.Fact = SamePattern;
+  prob->options.Fact = prob->has_factors ? SamePattern : DOFACT;
 }
 
 double

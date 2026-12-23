@@ -21,13 +21,13 @@ GKYL_CU_DH double dg_gyrokinetic_vol_1x2v_ser_p1(const double *w, const double *
   double rdvpar2Sq = rdvpar2*rdvpar2;
   double dvparSq = dxv[1]*dxv[1];
 
-  const double *bioverJB_x = &bioverJB[0]; 
-  const double *bioverJB_y = &bioverJB[2]; 
-  const double *bioverJB_z = &bioverJB[4]; 
+  const double *bioverJB_1 = &bioverJB[0]; 
+  const double *bioverJB_2 = &bioverJB[2]; 
+  const double *bioverJB_3 = &bioverJB[4]; 
 
-  const double *dualcurlbhatoverB_x = &dualcurlbhatoverB[0]; 
-  const double *dualcurlbhatoverB_y = &dualcurlbhatoverB[2]; 
-  const double *dualcurlbhatoverB_z = &dualcurlbhatoverB[4]; 
+  const double *dualcurlbhatoverB_1 = &dualcurlbhatoverB[0]; 
+  const double *dualcurlbhatoverB_2 = &dualcurlbhatoverB[2]; 
+  const double *dualcurlbhatoverB_3 = &dualcurlbhatoverB[4]; 
 
   double hamil[12] = {0.}; 
   hamil[0] = 2.0*phi[0]*q_+vmapSq[0]*m_+1.4142135623730951*bmag[0]*vmap[2]; 

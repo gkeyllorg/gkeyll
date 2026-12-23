@@ -23,6 +23,7 @@ struct gkyl_gk_dg_vol_geom {
   double bmag; // |B|
   double B3; // n^3 \cdot \vec{B}
   struct gkyl_vec3 dualcurlbhat; // duals dotted with curl(bhat)
+  struct gkyl_vec3 bioverJB; // b_i/J_c/B
 };
 
 // geometry information over a range of cells:

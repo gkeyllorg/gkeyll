@@ -225,7 +225,8 @@ gyrokineticApp = Gyrokinetic.App.new {
     },
 
     collisionless = {
-      type = G0.GKCollisionless.GKCollisionlessES_no_by,
+      type = G0.GKCollisionless.GKCollisionlessES,
+      noBy = true,
     },
 
     collisions = {
@@ -354,7 +355,8 @@ gyrokineticApp = Gyrokinetic.App.new {
     },
 
     collisionless = {
-      type = G0.GKCollisionless.GKCollisionlessES_no_by,
+      type = G0.GKCollisionless.GKCollisionlessES,
+      noBy = true,
     },
 
     collisions = {

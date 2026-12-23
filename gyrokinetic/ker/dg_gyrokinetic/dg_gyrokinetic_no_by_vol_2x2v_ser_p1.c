@@ -22,13 +22,13 @@ GKYL_CU_DH double dg_gyrokinetic_no_by_vol_2x2v_ser_p1(const double *w, const do
   double rdvpar2Sq = rdvpar2*rdvpar2;
   double dvparSq = dxv[2]*dxv[2];
 
-  const double *bioverJB_x = &bioverJB[0]; 
-  const double *bioverJB_y = &bioverJB[4]; 
-  const double *bioverJB_z = &bioverJB[8]; 
+  const double *bioverJB_1 = &bioverJB[0]; 
+  const double *bioverJB_2 = &bioverJB[4]; 
+  const double *bioverJB_3 = &bioverJB[8]; 
 
-  const double *dualcurlbhatoverB_x = &dualcurlbhatoverB[0]; 
-  const double *dualcurlbhatoverB_y = &dualcurlbhatoverB[4]; 
-  const double *dualcurlbhatoverB_z = &dualcurlbhatoverB[8]; 
+  const double *dualcurlbhatoverB_1 = &dualcurlbhatoverB[0]; 
+  const double *dualcurlbhatoverB_2 = &dualcurlbhatoverB[4]; 
+  const double *dualcurlbhatoverB_3 = &dualcurlbhatoverB[8]; 
 
   double hamil[24] = {0.}; 
   hamil[0] = 2.0*phi[0]*q_+1.4142135623730951*(vmapSq[0]*m_+bmag[0]*vmap[2]); 
@@ -57,7 +57,7 @@ GKYL_CU_DH double dg_gyrokinetic_no_by_vol_2x2v_ser_p1(const double *w, const do
   alphaz[1] = (0.7071067811865475*B3overB[1]*hamil[3]*rdz2)/(vmap[1]*m_); 
   alphaz[2] = (0.7071067811865475*B3overB[2]*hamil[3]*rdz2)/(vmap[1]*m_); 
   alphaz[3] = (1.5811388300841895*B3overB[0]*hamil[16]*rdz2)/(vmap[1]*m_); 
-  alphaz[5] = (0.7071067811865475*hamil[3]*B3overB[3]*rdz2)/(vmap[1]*m_); 
+  alphaz[5] = (0.7071067811865475*B3overB[3]*hamil[3]*rdz2)/(vmap[1]*m_); 
   alphaz[6] = (1.5811388300841895*B3overB[1]*hamil[16]*rdz2)/(vmap[1]*m_); 
   alphaz[7] = (1.5811388300841895*B3overB[2]*hamil[16]*rdz2)/(vmap[1]*m_); 
   alphaz[11] = (1.5811388300841895*B3overB[3]*hamil[16]*rdz2)/(vmap[1]*m_); 
@@ -79,7 +79,7 @@ GKYL_CU_DH double dg_gyrokinetic_no_by_vol_2x2v_ser_p1(const double *w, const do
   double alphavpar[24] = {0.}; 
   alphavpar[0] = ((-(0.7071067811865475*B3overB[1]*hamil[5])-0.7071067811865475*B3overB[0]*hamil[2])*rdz2)/(vmap[1]*m_); 
   alphavpar[1] = ((-(0.7071067811865475*B3overB[0]*hamil[5])-0.7071067811865475*B3overB[1]*hamil[2])*rdz2)/(vmap[1]*m_); 
-  alphavpar[2] = ((-(0.7071067811865475*B3overB[3]*hamil[5])-0.7071067811865475*hamil[2]*B3overB[2])*rdz2)/(vmap[1]*m_); 
+  alphavpar[2] = ((-(0.7071067811865475*B3overB[3]*hamil[5])-0.7071067811865475*B3overB[2]*hamil[2])*rdz2)/(vmap[1]*m_); 
   alphavpar[4] = ((-(0.7071067811865475*B3overB[1]*hamil[12])-0.7071067811865475*B3overB[0]*hamil[9])*rdz2)/(vmap[1]*m_); 
   alphavpar[5] = ((-(0.7071067811865475*B3overB[2]*hamil[5])-0.7071067811865475*hamil[2]*B3overB[3])*rdz2)/(vmap[1]*m_); 
   alphavpar[8] = ((-(0.7071067811865475*B3overB[0]*hamil[12])-0.7071067811865475*B3overB[1]*hamil[9])*rdz2)/(vmap[1]*m_); 

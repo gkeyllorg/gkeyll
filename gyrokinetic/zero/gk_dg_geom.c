@@ -166,6 +166,12 @@ gkyl_gk_dg_geom_populate_vol(
       gkdgv[qvloc].dualcurlbhat.x[0] = global_val[0];
       gkdgv[qvloc].dualcurlbhat.x[1] = global_val[1];
       gkdgv[qvloc].dualcurlbhat.x[2] = global_val[2];
+
+      // set b_i/J_c/B
+      global_val = gkyl_array_cfetch(gk_geom->geo_int.bioverJB_nodal, global_loc);
+      gkdgv[qvloc].bioverJB.x[0] = global_val[0];
+      gkdgv[qvloc].bioverJB.x[1] = global_val[1];
+      gkdgv[qvloc].bioverJB.x[2] = global_val[2];
     }
   }
 }

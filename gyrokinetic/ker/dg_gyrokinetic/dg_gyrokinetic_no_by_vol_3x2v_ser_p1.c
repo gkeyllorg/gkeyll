@@ -23,13 +23,13 @@ GKYL_CU_DH double dg_gyrokinetic_no_by_vol_3x2v_ser_p1(const double *w, const do
   double rdvpar2Sq = rdvpar2*rdvpar2;
   double dvparSq = dxv[3]*dxv[3];
 
-  const double *bioverJB_x = &bioverJB[0]; 
-  const double *bioverJB_y = &bioverJB[8]; 
-  const double *bioverJB_z = &bioverJB[16]; 
+  const double *bioverJB_1 = &bioverJB[0]; 
+  const double *bioverJB_2 = &bioverJB[8]; 
+  const double *bioverJB_3 = &bioverJB[16]; 
 
-  const double *dualcurlbhatoverB_x = &dualcurlbhatoverB[0]; 
-  const double *dualcurlbhatoverB_y = &dualcurlbhatoverB[8]; 
-  const double *dualcurlbhatoverB_z = &dualcurlbhatoverB[16]; 
+  const double *dualcurlbhatoverB_1 = &dualcurlbhatoverB[0]; 
+  const double *dualcurlbhatoverB_2 = &dualcurlbhatoverB[8]; 
+  const double *dualcurlbhatoverB_3 = &dualcurlbhatoverB[16]; 
 
   double hamil[48] = {0.}; 
   hamil[0] = 2.0*(phi[0]*q_+vmapSq[0]*m_)+1.4142135623730951*bmag[0]*vmap[2]; 
@@ -101,7 +101,7 @@ GKYL_CU_DH double dg_gyrokinetic_no_by_vol_3x2v_ser_p1(const double *w, const do
   alphavpar[0] = ((-(0.5*B3overB[1]*hamil[7])-0.5*B3overB[0]*hamil[3])*rdz2)/(vmap[1]*m_); 
   alphavpar[1] = ((-(0.5*B3overB[0]*hamil[7])-0.5*B3overB[1]*hamil[3])*rdz2)/(vmap[1]*m_); 
   alphavpar[2] = ((-(0.5*B3overB[1]*hamil[16])-0.5*B3overB[0]*hamil[8])*rdz2)/(vmap[1]*m_); 
-  alphavpar[3] = ((-(0.5*B3overB[5]*hamil[7])-0.5*hamil[3]*B3overB[3])*rdz2)/(vmap[1]*m_); 
+  alphavpar[3] = ((-(0.5*B3overB[5]*hamil[7])-0.5*B3overB[3]*hamil[3])*rdz2)/(vmap[1]*m_); 
   alphavpar[5] = ((-(0.5*B3overB[1]*hamil[21])-0.5*B3overB[0]*hamil[14])*rdz2)/(vmap[1]*m_); 
   alphavpar[6] = ((-(0.5*B3overB[0]*hamil[16])-0.5*B3overB[1]*hamil[8])*rdz2)/(vmap[1]*m_); 
   alphavpar[7] = ((-(0.5*B3overB[3]*hamil[7])-0.5*hamil[3]*B3overB[5])*rdz2)/(vmap[1]*m_); 
