@@ -2997,9 +2997,8 @@ tok_init_leg_ray(
   } else if (geo->plate_spec) {
     struct plate_ctx pctx = {.geo = geo, .psi_curr = ray->psi_far};
     double rz[2];
-    double opposite = tok_dn_sol_outboard(inp->ftype) ? inp->rleft : inp->rright;
     if (!tok_try_plate_point(&pctx, true, true, rz) ||
-        !tok_plate_on_expected_leg(geo, ray->psi_far, rz, ref, opposite) ||
+        !tok_plate_on_expected_leg(geo, rz, !tok_dn_sol_outboard(inp->ftype)) ||
         fabs(tok_eval_psi_rz(geo, rz[0], rz[1]) - ray->psi_far) >
           1e-9 * fmax(1., fabs(ray->psi_far))) {
       return false;
@@ -3319,8 +3318,40 @@ tok_branch_radius(const struct gkyl_tok_geo *geo, double psi, double z, double r
          *r < geo->rmax;
 }
 
+/**
+ * Evaluate the gradient of the active equilibrium flux at a point in the poloidal plane.
+ *
+ * @param geo Tokamak equilibrium and its active DG or cubic flux representation.
+ * @param R Major radius [m].
+ * @param Z Vertical coordinate [m].
+ * @param grad Output derivatives (dpsi/dR, dpsi/dZ).
+ */
+static void
+tok_eval_psi_grad_rz(const struct gkyl_tok_geo *geo, double R, double Z, double grad[2])
+{
+  double rz[] = {R, Z};
+  if (geo->use_cubics) {
+    double flux[3];
+    geo->efit->evf->eval_cubic_wgrad(0.0, rz, flux, geo->efit->evf->ctx);
+    grad[0] = flux[1];
+    grad[1] = flux[2];
+    return;
+  }
+  int idx[2];
+  double xc[2], eta[2];
+  for (int d = 0; d < 2; ++d) {
+    idx[d] = GKYL_MAX2(geo->rzlocal.lower[d], get_idx(d, rz[d], &geo->rzgrid, &geo->rzlocal));
+  }
+  gkyl_rect_grid_cell_center(&geo->rzgrid, idx, xc);
+  for (int d = 0; d < 2; ++d) {
+    eta[d] = (rz[d] - xc[d]) / (0.5 * geo->rzgrid.dx[d]);
+  }
+  const double *coeff = gkyl_array_cfetch(geo->psiRZ, gkyl_range_idx(&geo->rzlocal, idx));
+  tok_eval_dg_flux_derivs(geo->rzbasis.poly_order, coeff, eta, geo->rzgrid.dx, grad, NULL);
+}
+
 bool
-tok_plate_on_expected_leg(
+tok_plate_nearer_requested_crossing(
   const struct gkyl_tok_geo *geo, double psi, const double rz[2], double ref, double opposite_ref
 )
 {
@@ -3328,7 +3359,7 @@ tok_plate_on_expected_leg(
     return false;
   }
 
-  // DG cell jumps can give nearby roots on the same divertor leg. Compare with the opposite leg
+  // DG cell jumps can give nearby roots on the same branch. Compare with the opposite branch
   // instead of requiring identical roots, and keep that comparison independent of the window.
   struct gkyl_tok_geo equilibrium = *geo;
   equilibrium.rmin = -DBL_MAX;
@@ -3337,6 +3368,48 @@ tok_plate_on_expected_leg(
   return tok_nearest_contour_crossing(&equilibrium, psi, false, rz[1], ref, &requested) &&
          tok_nearest_contour_crossing(&equilibrium, psi, false, rz[1], opposite_ref, &opposite) &&
          fabs(rz[0] - requested) <= fabs(rz[0] - opposite);
+}
+
+bool
+tok_plate_on_expected_leg(const struct gkyl_tok_geo *geo, const double rz[2], bool inboard)
+{
+  if (!(geo->rmin < rz[0] && rz[0] < geo->rmax)) {
+    return false;
+  }
+
+  // A private-flux leg leads toward the X-point. An SOL leg leads past it and around the magnetic
+  // axis, and can meet a tall plate beside or above the X-point. A separatrix strike also faces the
+  // axis, so that roundoff in its flux cannot choose the reference or require an X-point. It is one
+  // within the flux residual Gkeyll accepts for a point on a surface.
+  bool upper = rz[1] > geo->zmaxis;
+  double to_sol = geo->psisep > geo->efit->simag ? 1 : -1;
+  double target[] = {geo->efit->rmaxis, geo->zmaxis};
+  double on_separatrix = 1e-9 * fmax(1., fabs(geo->psisep));
+  if (to_sol * (tok_eval_psi_rz(geo, rz[0], rz[1]) - geo->psisep) < -on_separatrix) {
+    const double *rx, *zx;
+    int nx = tok_geo_xpts(geo, &rx, &zx);
+    if (nx < 1) {
+      return false;
+    }
+    // Use the X-point on the strike's side of the midplane. If only the opposite one was kept,
+    // mirror it about the magnetic axis, as a missing plate callback is.
+    target[0] = rx[0];
+    target[1] = upper == (zx[0] > geo->zmaxis) ? zx[0] : 2 * geo->zmaxis - zx[0];
+    for (int i = 1; i < nx; ++i) {
+      if (upper == (zx[i] > geo->zmaxis)) {
+        target[0] = rx[i];
+        target[1] = zx[i];
+      }
+    }
+  }
+
+  // Seen from the strike, facing that way, the SOL lies to the left of a lower inboard leg and to the
+  // right of a lower outboard leg. An upper divertor is the mirror image. The flux also has crossings
+  // at this height behind the wall, so distances to other crossings cannot decide this.
+  double grad[2];
+  tok_eval_psi_grad_rz(geo, rz[0], rz[1], grad);
+  double sol_side = to_sol * ((target[0] - rz[0]) * grad[1] - (target[1] - rz[1]) * grad[0]);
+  return inboard == upper ? sol_side < 0 : sol_side > 0;
 }
 
 bool
@@ -3360,8 +3433,7 @@ tok_try_set_sol_strikes(
         return false;
       }
 
-      double opposite = tok_dn_sol_outboard(inp->ftype) ? inp->rleft : inp->rright;
-      if (!tok_plate_on_expected_leg(geo, ctx->psi, rz, ctx->rclose, opposite)) {
+      if (!tok_plate_on_expected_leg(geo, rz, !tok_dn_sol_outboard(inp->ftype))) {
         return false;
       }
       *r = rz[0];

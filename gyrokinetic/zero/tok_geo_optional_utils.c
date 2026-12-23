@@ -1181,6 +1181,14 @@ tok_optional_plate_on_leg(
   const double rz[2]
 )
 {
+  struct gkyl_tok_geo bounded = *geo;
+  bounded.rmin = inp->rmin;
+  bounded.rmax = inp->rmax;
+  if (inp->ftype == GKYL_GEOMETRY_TOKAMAK_IWL) {
+    // A limiter endpoint is not on a divertor leg, so the divertor-leg rule does not apply.
+    return tok_plate_nearer_requested_crossing(&bounded, psi, rz, inp->rleft, inp->rright);
+  }
+
   bool outboard;
   switch (inp->ftype) {
     case GKYL_GEOMETRY_TOKAMAK_DN_SOL_OUT:
@@ -1193,7 +1201,6 @@ tok_optional_plate_on_leg(
     case GKYL_GEOMETRY_TOKAMAK_DN_SOL_IN_LO:
     case GKYL_GEOMETRY_TOKAMAK_DN_SOL_IN_MID:
     case GKYL_GEOMETRY_TOKAMAK_DN_SOL_IN_UP:
-    case GKYL_GEOMETRY_TOKAMAK_IWL:
       outboard = false;
       break;
     case GKYL_GEOMETRY_TOKAMAK_PF_UP_L:
@@ -1204,12 +1211,7 @@ tok_optional_plate_on_leg(
       outboard = lower;
       break;
   }
-  struct gkyl_tok_geo bounded = *geo;
-  bounded.rmin = inp->rmin;
-  bounded.rmax = inp->rmax;
-  return tok_plate_on_expected_leg(
-    &bounded, psi, rz, outboard ? inp->rright : inp->rleft, outboard ? inp->rleft : inp->rright
-  );
+  return tok_plate_on_expected_leg(&bounded, rz, !outboard);
 }
 
 // Only material endpoints actually owned by this block are mandatory. In
