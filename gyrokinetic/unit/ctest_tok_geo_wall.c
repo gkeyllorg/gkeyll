@@ -287,18 +287,22 @@ test_tok_wall_vessel_outline_declaration_ho(void)
   enforced.enforce_wall = true;
 
   // Not requested: never enforced, never rejected.
-  TEST_CHECK(gkyl_tok_wall_policy_for(&silent, &usable) == GKYL_TOK_WALL_NOT_ENFORCED);
-  TEST_CHECK(gkyl_tok_wall_policy_for(&silent, &absent) == GKYL_TOK_WALL_NOT_ENFORCED);
-  TEST_CHECK(gkyl_tok_wall_policy_for(&silent, &degenerate) == GKYL_TOK_WALL_NOT_ENFORCED);
-  TEST_CHECK(gkyl_tok_wall_policy_for(&silent, &malformed) == GKYL_TOK_WALL_NOT_ENFORCED);
-  TEST_CHECK(gkyl_tok_wall_policy_for(NULL, &usable) == GKYL_TOK_WALL_NOT_ENFORCED);
+  TEST_CHECK(gkyl_tok_wall_policy_for(&silent, &usable) == GKYL_TOK_WALL_POLICY_NOT_ENFORCED);
+  TEST_CHECK(gkyl_tok_wall_policy_for(&silent, &absent) == GKYL_TOK_WALL_POLICY_NOT_ENFORCED);
+  TEST_CHECK(gkyl_tok_wall_policy_for(&silent, &degenerate) == GKYL_TOK_WALL_POLICY_NOT_ENFORCED);
+  TEST_CHECK(gkyl_tok_wall_policy_for(&silent, &malformed) == GKYL_TOK_WALL_POLICY_NOT_ENFORCED);
+  TEST_CHECK(gkyl_tok_wall_policy_for(NULL, &usable) == GKYL_TOK_WALL_POLICY_NOT_ENFORCED);
 
   // Requested: enforced against a usable outline, rejected against anything else.
-  TEST_CHECK(gkyl_tok_wall_policy_for(&enforced, &usable) == GKYL_TOK_WALL_ENFORCE);
-  TEST_CHECK(gkyl_tok_wall_policy_for(&enforced, &absent) == GKYL_TOK_WALL_REJECT_UNUSABLE);
-  TEST_CHECK(gkyl_tok_wall_policy_for(&enforced, &degenerate) == GKYL_TOK_WALL_REJECT_UNUSABLE);
-  TEST_CHECK(gkyl_tok_wall_policy_for(&enforced, &malformed) == GKYL_TOK_WALL_REJECT_MALFORMED);
-  TEST_CHECK(gkyl_tok_wall_policy_for(&enforced, NULL) == GKYL_TOK_WALL_REJECT_UNUSABLE);
+  TEST_CHECK(gkyl_tok_wall_policy_for(&enforced, &usable) == GKYL_TOK_WALL_POLICY_ENFORCE);
+  TEST_CHECK(gkyl_tok_wall_policy_for(&enforced, &absent) == GKYL_TOK_WALL_POLICY_REJECT_UNUSABLE);
+  TEST_CHECK(
+    gkyl_tok_wall_policy_for(&enforced, &degenerate) == GKYL_TOK_WALL_POLICY_REJECT_UNUSABLE
+  );
+  TEST_CHECK(
+    gkyl_tok_wall_policy_for(&enforced, &malformed) == GKYL_TOK_WALL_POLICY_REJECT_MALFORMED
+  );
+  TEST_CHECK(gkyl_tok_wall_policy_for(&enforced, NULL) == GKYL_TOK_WALL_POLICY_REJECT_UNUSABLE);
 
   // The usability predicate itself, which every site now shares.
   TEST_CHECK(gkyl_tok_wall_usable(&usable));

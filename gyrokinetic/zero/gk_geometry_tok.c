@@ -37,20 +37,20 @@ tok_xpt_trial_reject(
   struct gkyl_tok_geo_xptcut_trial_status *status, enum gkyl_tok_geo_xptcut_trial_failure reason
 )
 {
-  if (status->first_failure_reason == GKYL_XPTCUT_TRIAL_OK) {
+  if (status->first_failure_reason == GKYL_TOK_GEO_XPTCUT_TRIAL_FAILURE_OK) {
     status->first_failure_reason = reason;
   }
   switch (reason) {
-    case GKYL_XPTCUT_TRIAL_NONFINITE_MAP:
+    case GKYL_TOK_GEO_XPTCUT_TRIAL_FAILURE_NONFINITE_MAP:
       status->finite_map_valid = false;
       break;
-    case GKYL_XPTCUT_TRIAL_CELL_JACOBIAN:
+    case GKYL_TOK_GEO_XPTCUT_TRIAL_FAILURE_CELL_JACOBIAN:
       status->cell_jacobian_valid = false;
       break;
-    case GKYL_XPTCUT_TRIAL_METRIC_JACOBIAN:
+    case GKYL_TOK_GEO_XPTCUT_TRIAL_FAILURE_METRIC_JACOBIAN:
       status->jacobian_valid = false;
       break;
-    case GKYL_XPTCUT_TRIAL_REMOTE_FAILURE:
+    case GKYL_TOK_GEO_XPTCUT_TRIAL_FAILURE_REMOTE_FAILURE:
       break;
     default:
       break;
@@ -83,7 +83,8 @@ tok_geometry_equilibrium_ready(
   }
   if (optimizer) {
     tok_xpt_trial_reject(
-      input->tok_grid_info.relaxed_xptcut_trial_status, GKYL_XPTCUT_TRIAL_INVALID_PARAMETER
+      input->tok_grid_info.relaxed_xptcut_trial_status,
+      GKYL_TOK_GEO_XPTCUT_TRIAL_FAILURE_INVALID_PARAMETER
     );
   }
   tok_wall_trial_note_row_rule_refused(trial);
@@ -93,9 +94,9 @@ tok_geometry_equilibrium_ready(
 static bool
 tok_xpt_trial_mapping_valid(const struct gkyl_tok_geo_xptcut_trial_status *status)
 {
-  return status->first_failure_reason == GKYL_XPTCUT_TRIAL_OK && status->contour_valid &&
-         status->branch_valid && status->trace_ordering_valid && status->finite_map_valid &&
-         status->cell_jacobian_valid && status->jacobian_valid;
+  return status->first_failure_reason == GKYL_TOK_GEO_XPTCUT_TRIAL_FAILURE_OK &&
+         status->contour_valid && status->branch_valid && status->trace_ordering_valid &&
+         status->finite_map_valid && status->cell_jacobian_valid && status->jacobian_valid;
 }
 
 static void
@@ -113,8 +114,8 @@ tok_xpt_trial_sync_status(struct gkyl_comm *comm, struct gkyl_tok_geo_xptcut_tri
   status->finite_map_valid = !global_invalid[3];
   status->cell_jacobian_valid = !global_invalid[4];
   status->jacobian_valid = !global_invalid[5];
-  if (status->first_failure_reason == GKYL_XPTCUT_TRIAL_OK &&
-      global_invalid[6] != GKYL_XPTCUT_TRIAL_OK) {
+  if (status->first_failure_reason == GKYL_TOK_GEO_XPTCUT_TRIAL_FAILURE_OK &&
+      global_invalid[6] != GKYL_TOK_GEO_XPTCUT_TRIAL_FAILURE_OK) {
     status->first_failure_reason = global_invalid[6];
   }
 
@@ -124,7 +125,7 @@ tok_xpt_trial_sync_status(struct gkyl_comm *comm, struct gkyl_tok_geo_xptcut_tri
   gkyl_comm_allreduce_host(comm, GKYL_INT_64, GKYL_MAX, 1, &local_sign, &max_sign);
   if (tok_xpt_trial_mapping_valid(status)) {
     if (min_sign == 0 || min_sign != max_sign) {
-      tok_xpt_trial_reject(status, GKYL_XPTCUT_TRIAL_REMOTE_FAILURE);
+      tok_xpt_trial_reject(status, GKYL_TOK_GEO_XPTCUT_TRIAL_FAILURE_REMOTE_FAILURE);
     } else {
       status->jacobian_sign = min_sign;
     }
@@ -152,14 +153,14 @@ tok_xpt_trial_set_jacobian_sign(
   double relative = fabs(jacobian) / fmax(scale, DBL_MIN);
   if (!gkyl_is_dfinite(jacobian) || !(jacobian > 0.0) || !gkyl_is_dfinite(relative) ||
       relative <= 256.0 * DBL_EPSILON) {
-    tok_xpt_trial_reject(status, GKYL_XPTCUT_TRIAL_CELL_JACOBIAN);
+    tok_xpt_trial_reject(status, GKYL_TOK_GEO_XPTCUT_TRIAL_FAILURE_CELL_JACOBIAN);
     return false;
   }
   int sign = jacobian < 0.0 ? -1 : 1;
   if (*sign_state == 0) {
     *sign_state = sign;
   } else if (sign != *sign_state) {
-    tok_xpt_trial_reject(status, GKYL_XPTCUT_TRIAL_CELL_JACOBIAN);
+    tok_xpt_trial_reject(status, GKYL_TOK_GEO_XPTCUT_TRIAL_FAILURE_CELL_JACOBIAN);
     return false;
   }
   status->min_cell_jacobian_margin = fmin(status->min_cell_jacobian_margin, relative);
@@ -192,7 +193,7 @@ tok_xpt_trial_check_cell_jacobian_magnitude(
 {
   double relative = fabs(jacobian) / fmax(scale, DBL_MIN);
   if (!gkyl_is_dfinite(jacobian) || !gkyl_is_dfinite(relative) || relative <= 256.0 * DBL_EPSILON) {
-    tok_xpt_trial_reject(status, GKYL_XPTCUT_TRIAL_CELL_JACOBIAN);
+    tok_xpt_trial_reject(status, GKYL_TOK_GEO_XPTCUT_TRIAL_FAILURE_CELL_JACOBIAN);
     return false;
   }
   status->min_cell_jacobian_margin = fmin(status->min_cell_jacobian_margin, relative);
@@ -210,7 +211,7 @@ tok_xpt_trial_preflight_corner_map(
 )
 {
   if (up->basis.poly_order != 1 || up->grid.ndim != 3) {
-    tok_xpt_trial_reject(status, GKYL_XPTCUT_TRIAL_CELL_JACOBIAN);
+    tok_xpt_trial_reject(status, GKYL_TOK_GEO_XPTCUT_TRIAL_FAILURE_CELL_JACOBIAN);
     return false;
   }
 
@@ -221,7 +222,7 @@ tok_xpt_trial_preflight_corner_map(
       gkyl_array_cfetch(up->geo_corn.mc2p_nodal, gkyl_range_idx(&up->nrange_corn, iter.idx));
     if (!(p[0] > 0.0) || !gkyl_is_dfinite(p[0]) || !gkyl_is_dfinite(p[1]) ||
         !gkyl_is_dfinite(p[2])) {
-      tok_xpt_trial_reject(status, GKYL_XPTCUT_TRIAL_NONFINITE_MAP);
+      tok_xpt_trial_reject(status, GKYL_TOK_GEO_XPTCUT_TRIAL_FAILURE_NONFINITE_MAP);
       return false;
     }
   }
@@ -250,7 +251,7 @@ tok_xpt_trial_preflight_corner_map(
           gkyl_array_cfetch(up->geo_int.mc2p_nodal, gkyl_range_idx(&up->nrange_int, idx[n]));
         if (!(point[n][0] > 0.0) || !gkyl_is_dfinite(point[n][0]) ||
             !gkyl_is_dfinite(point[n][1]) || !gkyl_is_dfinite(point[n][2])) {
-          tok_xpt_trial_reject(status, GKYL_XPTCUT_TRIAL_NONFINITE_MAP);
+          tok_xpt_trial_reject(status, GKYL_TOK_GEO_XPTCUT_TRIAL_FAILURE_NONFINITE_MAP);
           return false;
         }
       }
@@ -309,7 +310,7 @@ tok_xpt_trial_preflight_interior_map(
         double R = map[0];
         finite = finite && R > 0.0;
         if (!finite) {
-          tok_xpt_trial_reject(status, GKYL_XPTCUT_TRIAL_NONFINITE_MAP);
+          tok_xpt_trial_reject(status, GKYL_TOK_GEO_XPTCUT_TRIAL_FAILURE_NONFINITE_MAP);
           return false;
         }
         double radial[3];
@@ -325,7 +326,7 @@ tok_xpt_trial_preflight_interior_map(
                           R / R;
         // Production clamps a finite negative pitch radicand to zero.
         if (!gkyl_is_dfinite(radicand)) {
-          tok_xpt_trial_reject(status, GKYL_XPTCUT_TRIAL_METRIC_JACOBIAN);
+          tok_xpt_trial_reject(status, GKYL_TOK_GEO_XPTCUT_TRIAL_FAILURE_METRIC_JACOBIAN);
           return false;
         }
       }
@@ -345,7 +346,7 @@ tok_xpt_trial_check_metric_jacobian(
   int sign = jacobian < 0.0 ? -1 : 1;
   if (!gkyl_is_dfinite(jacobian) || !(jacobian > 0.0) || !gkyl_is_dfinite(relative) ||
       relative <= 256.0 * DBL_EPSILON || (*sign_state != 0 && sign != *sign_state)) {
-    tok_xpt_trial_reject(status, GKYL_XPTCUT_TRIAL_METRIC_JACOBIAN);
+    tok_xpt_trial_reject(status, GKYL_TOK_GEO_XPTCUT_TRIAL_FAILURE_METRIC_JACOBIAN);
     return false;
   }
   if (*sign_state == 0) {
@@ -390,7 +391,7 @@ tok_xpt_trial_preflight_surface_maps(
           double R = map[0];
           finite = finite && R > 0.0;
           if (!finite) {
-            tok_xpt_trial_reject(status, GKYL_XPTCUT_TRIAL_NONFINITE_MAP);
+            tok_xpt_trial_reject(status, GKYL_TOK_GEO_XPTCUT_TRIAL_FAILURE_NONFINITE_MAP);
             return false;
           }
 
@@ -398,7 +399,7 @@ tok_xpt_trial_preflight_surface_maps(
           calc_metric_rz_radial_stencil(map, up->dzc[0], side, radial);
           bool psi_boundary = side != 0;
           if (psi_boundary && !calc_metric_rz_correct_radial(R, bmag[0], dpsi[0], dtheta, radial)) {
-            tok_xpt_trial_reject(status, GKYL_XPTCUT_TRIAL_METRIC_JACOBIAN);
+            tok_xpt_trial_reject(status, GKYL_TOK_GEO_XPTCUT_TRIAL_FAILURE_METRIC_JACOBIAN);
             return false;
           }
           double dR_dpsi = radial[0], dZ_dpsi = radial[1];
@@ -416,7 +417,7 @@ tok_xpt_trial_preflight_surface_maps(
                               R / R;
             // Match the finite-negative clamp in production metrics.
             if (!gkyl_is_dfinite(radicand)) {
-              tok_xpt_trial_reject(status, GKYL_XPTCUT_TRIAL_METRIC_JACOBIAN);
+              tok_xpt_trial_reject(status, GKYL_TOK_GEO_XPTCUT_TRIAL_FAILURE_METRIC_JACOBIAN);
               return false;
             }
           }
@@ -608,7 +609,7 @@ gk_geometry_tok_init(
     }
     if (any_failed) {
       if (optimizer_trial) {
-        tok_xpt_trial_reject(trial_status, GKYL_XPTCUT_TRIAL_OPOINT);
+        tok_xpt_trial_reject(trial_status, GKYL_TOK_GEO_XPTCUT_TRIAL_FAILURE_OPOINT);
       }
       tok_wall_trial_note_row_rule_refused(trial);
       if (up->xpoint_diagnostic) {
@@ -683,7 +684,7 @@ gk_geometry_tok_init(
       if (!gkyl_calc_metric_signed_jacobian_valid(mcalc) || metric_sign == 0 ||
           (trial_status->jacobian_sign != 0 && metric_sign != trial_status->jacobian_sign) ||
           !tok_xpt_trial_interior_metric_finite(up)) {
-        tok_xpt_trial_reject(trial_status, GKYL_XPTCUT_TRIAL_METRIC_JACOBIAN);
+        tok_xpt_trial_reject(trial_status, GKYL_TOK_GEO_XPTCUT_TRIAL_FAILURE_METRIC_JACOBIAN);
       } else {
         trial_status->jacobian_sign = metric_sign;
       }
@@ -711,7 +712,7 @@ gk_geometry_tok_init(
     if (candidate_pass) {
       if (!gkyl_calc_metric_signed_jacobian_valid(mcalc) ||
           !tok_xpt_trial_surface_metric_finite(up)) {
-        tok_xpt_trial_reject(trial_status, GKYL_XPTCUT_TRIAL_METRIC_JACOBIAN);
+        tok_xpt_trial_reject(trial_status, GKYL_TOK_GEO_XPTCUT_TRIAL_FAILURE_METRIC_JACOBIAN);
       }
       tok_xpt_trial_sync_status(geometry_inp->comm, trial_status);
     }
@@ -890,8 +891,8 @@ tok_geometry_new_trial(struct gkyl_gk_geometry_inp *geometry_inp, struct tok_wal
       if (optimizer_trial) {
         tok_xpt_trial_reject(
           geometry_inp->tok_grid_info.relaxed_xptcut_trial_status,
-          auxiliary_status.first_failure_reason == GKYL_XPTCUT_TRIAL_OK ?
-            GKYL_XPTCUT_TRIAL_INVALID_PARAMETER :
+          auxiliary_status.first_failure_reason == GKYL_TOK_GEO_XPTCUT_TRIAL_FAILURE_OK ?
+            GKYL_TOK_GEO_XPTCUT_TRIAL_FAILURE_INVALID_PARAMETER :
             auxiliary_status.first_failure_reason
         );
       }

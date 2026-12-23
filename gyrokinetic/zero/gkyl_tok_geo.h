@@ -188,16 +188,16 @@ struct gkyl_tok_geo {
 // Inputs to create a new GK geometry creation object
 
 enum gkyl_tok_geo_xptcut_trial_failure {
-  GKYL_XPTCUT_TRIAL_OK = 0, // No trial failure has been recorded.
-  GKYL_XPTCUT_TRIAL_INVALID_PARAMETER, // Invalid trial input or unavailable equilibrium.
-  GKYL_XPTCUT_TRIAL_CONTOUR, // Flux-contour tracking or displacement bounds failed.
-  GKYL_XPTCUT_TRIAL_BRANCH, // Displacement selected a different contour branch.
-  GKYL_XPTCUT_TRIAL_TRACE_ORDERING, // Trace points lost their required ordering.
-  GKYL_XPTCUT_TRIAL_NONFINITE_MAP, // A required map sample or metric input is nonfinite or invalid.
-  GKYL_XPTCUT_TRIAL_CELL_JACOBIAN, // Sampled cell determinant is degenerate or has invalid orientation.
-  GKYL_XPTCUT_TRIAL_METRIC_JACOBIAN, // Production metric determinant or derived metric is invalid.
-  GKYL_XPTCUT_TRIAL_REMOTE_FAILURE, // Block-rank agreement failed without a more specific local reason.
-  GKYL_XPTCUT_TRIAL_OPOINT // The requested physical region failed deferred O-point validation.
+  GKYL_TOK_GEO_XPTCUT_TRIAL_FAILURE_OK = 0, // No trial failure has been recorded.
+  GKYL_TOK_GEO_XPTCUT_TRIAL_FAILURE_INVALID_PARAMETER, // Invalid trial input or unavailable equilibrium.
+  GKYL_TOK_GEO_XPTCUT_TRIAL_FAILURE_CONTOUR, // Flux-contour tracking or displacement bounds failed.
+  GKYL_TOK_GEO_XPTCUT_TRIAL_FAILURE_BRANCH, // Displacement selected a different contour branch.
+  GKYL_TOK_GEO_XPTCUT_TRIAL_FAILURE_TRACE_ORDERING, // Trace points lost their required ordering.
+  GKYL_TOK_GEO_XPTCUT_TRIAL_FAILURE_NONFINITE_MAP, // A required map sample or metric input is nonfinite or invalid.
+  GKYL_TOK_GEO_XPTCUT_TRIAL_FAILURE_CELL_JACOBIAN, // Sampled cell determinant is degenerate or has invalid orientation.
+  GKYL_TOK_GEO_XPTCUT_TRIAL_FAILURE_METRIC_JACOBIAN, // Production metric determinant or derived metric is invalid.
+  GKYL_TOK_GEO_XPTCUT_TRIAL_FAILURE_REMOTE_FAILURE, // Block-rank agreement failed without a more specific local reason.
+  GKYL_TOK_GEO_XPTCUT_TRIAL_FAILURE_OPOINT // The requested physical region failed deferred O-point validation.
 };
 
 // Status shared by one diagnostic optimizer trial and the mapping/metric
@@ -319,10 +319,10 @@ gkyl_tok_wall_usable(const struct gkyl_efit *e)
 }
 
 enum gkyl_tok_wall_policy {
-  GKYL_TOK_WALL_ENFORCE = 0, // requested, usable outline: enforce containment
-  GKYL_TOK_WALL_NOT_ENFORCED, // not requested: build without containment tests
-  GKYL_TOK_WALL_REJECT_UNUSABLE, // requested, but the outline is absent or degenerate
-  GKYL_TOK_WALL_REJECT_MALFORMED // requested, but the outline record is unreadable
+  GKYL_TOK_WALL_POLICY_ENFORCE = 0, // requested, usable outline: enforce containment
+  GKYL_TOK_WALL_POLICY_NOT_ENFORCED, // not requested: build without containment tests
+  GKYL_TOK_WALL_POLICY_REJECT_UNUSABLE, // requested, but the outline is absent or degenerate
+  GKYL_TOK_WALL_POLICY_REJECT_MALFORMED // requested, but the outline record is unreadable
 };
 
 // Decide the vessel-outline policy for one block. Pure: the caller reports, with
@@ -332,13 +332,13 @@ static inline enum gkyl_tok_wall_policy
 gkyl_tok_wall_policy_for(const struct gkyl_tok_geo_grid_inp *inp, const struct gkyl_efit *e)
 {
   if (!(inp && inp->enforce_wall)) {
-    return GKYL_TOK_WALL_NOT_ENFORCED;
+    return GKYL_TOK_WALL_POLICY_NOT_ENFORCED;
   }
   if (gkyl_tok_wall_usable(e)) {
-    return GKYL_TOK_WALL_ENFORCE;
+    return GKYL_TOK_WALL_POLICY_ENFORCE;
   }
-  return e && e->limiter_status == -1 ? GKYL_TOK_WALL_REJECT_MALFORMED :
-                                        GKYL_TOK_WALL_REJECT_UNUSABLE;
+  return e && e->limiter_status == -1 ? GKYL_TOK_WALL_POLICY_REJECT_MALFORMED :
+                                        GKYL_TOK_WALL_POLICY_REJECT_UNUSABLE;
 }
 
 // Name for diagnostics, so every site reports the same reason string.
@@ -346,13 +346,13 @@ static inline const char *
 gkyl_tok_wall_policy_reason(enum gkyl_tok_wall_policy p)
 {
   switch (p) {
-    case GKYL_TOK_WALL_ENFORCE:
+    case GKYL_TOK_WALL_POLICY_ENFORCE:
       return "enforced";
-    case GKYL_TOK_WALL_NOT_ENFORCED:
+    case GKYL_TOK_WALL_POLICY_NOT_ENFORCED:
       return "not_requested";
-    case GKYL_TOK_WALL_REJECT_UNUSABLE:
+    case GKYL_TOK_WALL_POLICY_REJECT_UNUSABLE:
       return "requested_but_outline_unusable";
-    case GKYL_TOK_WALL_REJECT_MALFORMED:
+    case GKYL_TOK_WALL_POLICY_REJECT_MALFORMED:
       return "requested_but_outline_malformed";
   }
   return "unknown";

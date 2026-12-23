@@ -721,7 +721,7 @@ gyrokinetic_multib_material_preflight(const struct gkyl_gyrokinetic_multib *inp)
     const struct gkyl_tok_geo_grid_inp *ti = &bi->geometry.tok_grid_info;
     struct gkyl_tok_geo *geo = gkyl_tok_geo_new(&bi->geometry.efit_info, ti);
     enum gkyl_tok_wall_policy policy = gkyl_tok_wall_policy_for(ti, geo->efit);
-    bool ok = policy == GKYL_TOK_WALL_ENFORCE || policy == GKYL_TOK_WALL_NOT_ENFORCED;
+    bool ok = policy == GKYL_TOK_WALL_POLICY_ENFORCE || policy == GKYL_TOK_WALL_POLICY_NOT_ENFORCED;
     if (!ok) {
       fprintf(
         stderr, "TOK_GEO_WALL_UNAVAILABLE block=%d limiter_status=%d vertices=%d reason=%s\n", b,
@@ -729,7 +729,7 @@ gyrokinetic_multib_material_preflight(const struct gkyl_gyrokinetic_multib *inp)
       );
     }
     // A block that did not ask for containment builds without it.
-    if (verbose && policy == GKYL_TOK_WALL_NOT_ENFORCED) {
+    if (verbose && policy == GKYL_TOK_WALL_POLICY_NOT_ENFORCED) {
       fprintf(
         stdout, "TOK_GEO_WALL_NOT_ENFORCED block=%d limiter_status=%d vertices=%d reason=%s\n", b,
         geo->efit->limiter_status, geo->efit->limiter_n, gkyl_tok_wall_policy_reason(policy)
@@ -753,7 +753,8 @@ gyrokinetic_multib_material_preflight(const struct gkyl_gyrokinetic_multib *inp)
     // An advisory check cannot reject based on raw surfaces the resolved map
     // may never use. Actual mapped geometry still enforces plate/wall limits.
     const int last_sample = ndim == 1 ? 0 : 32;
-    for (int i = 0; i <= last_sample && ok && !unresolved && policy == GKYL_TOK_WALL_ENFORCE; ++i) {
+    for (int i = 0; i <= last_sample && ok && !unresolved && policy == GKYL_TOK_WALL_POLICY_ENFORCE;
+         ++i) {
       // As in production dimensional augmentation, coordinate 0 is theta in 1x.
       double psi = ndim == 1 ? bi->geometry.world[0] :
                                bi->lower[0] + (bi->upper[0] - bi->lower[0]) * i / 32.0;
@@ -3032,7 +3033,7 @@ gyrokinetic_multib_app_write_interface_pointwise_diag(gkyl_gyrokinetic_multib_ap
     int poly_order = active[cdim];
     int num_quad = poly_order + 1;
     int nodes_per_face = gk_geometry_interface_int_pow(num_quad, cdim - 1);
-    int packed_ncomp = 2 * nodes_per_face * POINTWISE_NUM_FIELDS;
+    int packed_ncomp = 2 * nodes_per_face * GKYL_GK_GEO_INTERFACE_POINTWISE_NUM_FIELDS;
     struct gkyl_array *side[capacity];
     struct gkyl_array *side_host[capacity];
 
@@ -3088,7 +3089,7 @@ gyrokinetic_multib_app_write_interface_pointwise_diag(gkyl_gyrokinetic_multib_ap
             gk_geometry_interface_fill_record(
               sbapp, efit[b], use_cubics[b], d, surf_idx, mc2p_nodal_fd, dxdz_nodal,
               jacobgeo_signed_nodal, jacobgeo_nodal,
-              &packed[(e * nodes_per_face + n) * POINTWISE_NUM_FIELDS]
+              &packed[(e * nodes_per_face + n) * GKYL_GK_GEO_INTERFACE_POINTWISE_NUM_FIELDS]
             );
           }
         }
@@ -3252,8 +3253,8 @@ gyrokinetic_multib_app_write_interface_pointwise_diag(gkyl_gyrokinetic_multib_ap
             }
 
             const double *local_record =
-              &local_packed[(e * nodes_per_face + n) * POINTWISE_NUM_FIELDS];
-            double missing_partner[POINTWISE_NUM_FIELDS] = {0.0};
+              &local_packed[(e * nodes_per_face + n) * GKYL_GK_GEO_INTERFACE_POINTWISE_NUM_FIELDS];
+            double missing_partner[GKYL_GK_GEO_INTERFACE_POINTWISE_NUM_FIELDS] = {0.0};
             int partner_node_ordinal = -1;
             long partner_interface_cell = -1, partner_interface_node = -1;
             if (can_canonicalize) {
@@ -3264,12 +3265,12 @@ gyrokinetic_multib_app_write_interface_pointwise_diag(gkyl_gyrokinetic_multib_ap
                                                          interface_node;
             }
             const double *partner_native =
-              can_canonicalize ?
-                &partner_packed
-                  [(partner_edge * nodes_per_face + partner_node_ordinal) * POINTWISE_NUM_FIELDS] :
-                missing_partner;
-            double partner_canonical[POINTWISE_NUM_FIELDS];
-            for (int f = 0; f < POINTWISE_NUM_FIELDS; ++f) {
+              can_canonicalize ? &partner_packed
+                                   [(partner_edge * nodes_per_face + partner_node_ordinal) *
+                                    GKYL_GK_GEO_INTERFACE_POINTWISE_NUM_FIELDS] :
+                                 missing_partner;
+            double partner_canonical[GKYL_GK_GEO_INTERFACE_POINTWISE_NUM_FIELDS];
+            for (int f = 0; f < GKYL_GK_GEO_INTERFACE_POINTWISE_NUM_FIELDS; ++f) {
               partner_canonical[f] = 0.0;
             }
             if (can_canonicalize) {
@@ -3306,22 +3307,24 @@ gyrokinetic_multib_app_write_interface_pointwise_diag(gkyl_gyrokinetic_multib_ap
               unique_xptcut
             };
             memcpy(record, identifiers, sizeof identifiers);
-            memcpy(record + 27, local_record, POINTWISE_NUM_FIELDS * sizeof(double));
             memcpy(
-              record + 27 + POINTWISE_NUM_FIELDS, partner_native,
-              POINTWISE_NUM_FIELDS * sizeof(double)
+              record + 27, local_record, GKYL_GK_GEO_INTERFACE_POINTWISE_NUM_FIELDS * sizeof(double)
             );
             memcpy(
-              record + 27 + 2 * POINTWISE_NUM_FIELDS, partner_canonical,
-              POINTWISE_NUM_FIELDS * sizeof(double)
+              record + 27 + GKYL_GK_GEO_INTERFACE_POINTWISE_NUM_FIELDS, partner_native,
+              GKYL_GK_GEO_INTERFACE_POINTWISE_NUM_FIELDS * sizeof(double)
+            );
+            memcpy(
+              record + 27 + 2 * GKYL_GK_GEO_INTERFACE_POINTWISE_NUM_FIELDS, partner_canonical,
+              GKYL_GK_GEO_INTERFACE_POINTWISE_NUM_FIELDS * sizeof(double)
             );
             // Structurally absent peers already have zero records. Preserve the
             // original values of computed invalid records so CI detects failures.
             if (unique_xptcut) {
               pointwise_fill_xpt_objective_node(
-                record + 27 + 3 * POINTWISE_NUM_FIELDS, app, bid, e, partner->bid, partner->dir,
-                partner->edge, transfer_status, can_canonicalize, interface_node_count, local_bgi,
-                partner_bgi, local_record, partner_canonical
+                record + 27 + 3 * GKYL_GK_GEO_INTERFACE_POINTWISE_NUM_FIELDS, app, bid, e,
+                partner->bid, partner->dir, partner->edge, transfer_status, can_canonicalize,
+                interface_node_count, local_bgi, partner_bgi, local_record, partner_canonical
               );
             }
           }
