@@ -374,6 +374,7 @@ struct gkyl_moment_app {
   char name[128]; // name of app
   int ndim; // space dimensions
   double tcurr; // current time
+  double dt_suggested; // step suggested by the last update (0: none since the initial condition)
   double cfl; // CFL number
 
   enum gkyl_moment_scheme scheme_type; // scheme to use
@@ -462,6 +463,10 @@ struct gkyl_moment_app {
 struct moment_output_meta {
   int frame; // frame number
   double stime; // output time
+  // Step the last update suggested, and the speed of the GLM correction of the next step of an MHD
+  // species with the adaptive speed, so a restart continues as the uninterrupted run. Each is
+  // written when nonzero.
+  double dt_suggested, glm_ch;
 };
 
 /** Some common functions to species and fields */

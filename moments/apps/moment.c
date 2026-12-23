@@ -30,6 +30,16 @@ moment_array_meta_new(struct moment_output_meta meta)
   mpack_write_cstr(&writer, "frame");
   mpack_write_i64(&writer, meta.frame);
 
+  // the suggested step and the GLM speed of the next step (for a restart)
+  if (meta.dt_suggested > 0.0) {
+    mpack_write_cstr(&writer, "dt_suggested");
+    mpack_write_double(&writer, meta.dt_suggested);
+  }
+  if (meta.glm_ch > 0.0) {
+    mpack_write_cstr(&writer, "glm_ch");
+    mpack_write_double(&writer, meta.glm_ch);
+  }
+
   mpack_complete_map(&writer);
 
   int status = mpack_writer_destroy(&writer);
@@ -56,7 +66,7 @@ moment_array_meta_release(struct gkyl_msgpack_data *mt)
 struct moment_output_meta
 moment_meta_from_mpack(struct gkyl_msgpack_data *mt)
 {
-  struct moment_output_meta meta = {.frame = 0, .stime = 0.0};
+  struct moment_output_meta meta = {.frame = 0, .stime = 0.0, .dt_suggested = 0.0, .glm_ch = 0.0};
 
   if (mt->meta_sz > 0) {
     mpack_tree_t tree;
@@ -67,6 +77,10 @@ moment_meta_from_mpack(struct gkyl_msgpack_data *mt)
     meta.stime = mpack_node_double(tm_node);
     mpack_node_t fr_node = mpack_node_map_cstr(root, "frame");
     meta.frame = mpack_node_i64(fr_node);
+    mpack_node_t dts_node = mpack_node_map_cstr_optional(root, "dt_suggested");
+    meta.dt_suggested = mpack_node_is_missing(dts_node) ? 0.0 : mpack_node_double(dts_node);
+    mpack_node_t ch_node = mpack_node_map_cstr_optional(root, "glm_ch");
+    meta.glm_ch = mpack_node_is_missing(ch_node) ? 0.0 : mpack_node_double(ch_node);
     mpack_tree_destroy(&tree);
   }
   return meta;
@@ -165,6 +179,7 @@ gkyl_moment_app_new(struct gkyl_moment *mom)
   int ndim = app->ndim = mom->ndim;
   strcpy(app->name, mom->name);
   app->tcurr = 0.0; // reset on init
+  app->dt_suggested = 0.0;
 
   app->scheme_type = mom->scheme_type;
 
@@ -474,10 +489,47 @@ gkyl_moment_app_max_dt(gkyl_moment_app *app)
   return max_dt_global;
 }
 
+// Project the initial condition at t0 into the ghost cells of the edges with a fixed boundary
+// condition, which those cells hold for the run.
+static void
+moment_project_fixed_bc_state(
+  const gkyl_moment_app *app, gkyl_fv_proj *proj, const enum gkyl_species_bc_type lower_bct[3],
+  const enum gkyl_species_bc_type upper_bct[3], double t0, struct gkyl_array *fixed_bc_state
+)
+{
+  for (int d = 0; d < app->ndim; ++d) {
+    if (lower_bct[d] == GKYL_SPECIES_FIXED_FUNC) {
+      gkyl_fv_proj_advance(proj, t0, &app->skin_ghost.lower_ghost[d], fixed_bc_state);
+    }
+    if (upper_bct[d] == GKYL_SPECIES_FIXED_FUNC) {
+      gkyl_fv_proj_advance(proj, t0, &app->skin_ghost.upper_ghost[d], fixed_bc_state);
+    }
+  }
+}
+
+// The ghost cells of the fixed edges of a restarted object: the initial condition at t = 0, as the
+// initial conditions of the run project it (no-op without a fixed edge).
+static void
+moment_restart_fixed_bc_state(
+  const gkyl_moment_app *app, int num_quad, int num_equations,
+  const struct moment_phys_func *init_func, const enum gkyl_species_bc_type lower_bct[3],
+  const enum gkyl_species_bc_type upper_bct[3], struct gkyl_array *fixed_bc_state
+)
+{
+  if (!fixed_bc_state) {
+    return;
+  }
+  gkyl_fv_proj *proj =
+    gkyl_fv_proj_new(&app->grid, num_quad, num_equations, init_func->eval, init_func->eval_ctx);
+  moment_project_fixed_bc_state(app, proj, lower_bct, upper_bct, 0.0, fixed_bc_state);
+  gkyl_fv_proj_release(proj);
+}
+
 void
 gkyl_moment_app_apply_ic(gkyl_moment_app *app, double t0)
 {
   app->tcurr = t0;
+  app->dt_suggested = 0.0; // a new run: no previous update
   gkyl_moment_app_apply_ic_field(app, t0);
   gkyl_moment_app_apply_ic_spacetime(app, t0);
   for (int i = 0; i < app->num_species; ++i) {
@@ -525,15 +577,7 @@ gkyl_moment_app_apply_ic_spacetime(gkyl_moment_app *app, double t0)
     gkyl_fv_proj_new(&app->grid, 2, st->num_equations, st->init_func.eval, st->init_func.eval_ctx);
 
   gkyl_fv_proj_advance(proj, t0, &app->local, st->fcurr);
-  // Edges with a fixed boundary condition keep the initial condition in their ghost cells.
-  for (int d = 0; d < app->ndim; ++d) {
-    if (st->lower_bct[d] == GKYL_SPECIES_FIXED_FUNC) {
-      gkyl_fv_proj_advance(proj, t0, &app->skin_ghost.lower_ghost[d], st->fixed_bc_state);
-    }
-    if (st->upper_bct[d] == GKYL_SPECIES_FIXED_FUNC) {
-      gkyl_fv_proj_advance(proj, t0, &app->skin_ghost.upper_ghost[d], st->fixed_bc_state);
-    }
-  }
+  moment_project_fixed_bc_state(app, proj, st->lower_bct, st->upper_bct, t0, st->fixed_bc_state);
   gkyl_fv_proj_release(proj);
 
   moment_spacetime_apply_bc(app, t0, st, st->fcurr);
@@ -552,19 +596,10 @@ gkyl_moment_app_apply_ic_species(gkyl_moment_app *app, int sidx, double t0)
   );
 
   gkyl_fv_proj_advance(proj, t0, &app->local, app->species[sidx].fcurr);
-  // Edges with a fixed boundary condition keep the initial condition in their ghost cells.
-  for (int d = 0; d < app->ndim; ++d) {
-    if (app->species[sidx].lower_bct[d] == GKYL_SPECIES_FIXED_FUNC) {
-      gkyl_fv_proj_advance(
-        proj, t0, &app->skin_ghost.lower_ghost[d], app->species[sidx].fixed_bc_state
-      );
-    }
-    if (app->species[sidx].upper_bct[d] == GKYL_SPECIES_FIXED_FUNC) {
-      gkyl_fv_proj_advance(
-        proj, t0, &app->skin_ghost.upper_ghost[d], app->species[sidx].fixed_bc_state
-      );
-    }
-  }
+  moment_project_fixed_bc_state(
+    app, proj, app->species[sidx].lower_bct, app->species[sidx].upper_bct, t0,
+    app->species[sidx].fixed_bc_state
+  );
   gkyl_fv_proj_release(proj);
 
   // Masked (excised) cells of an equation solved in the frame of each face hold no state: the
@@ -629,8 +664,11 @@ gkyl_moment_app_write_field(const gkyl_moment_app *app, double tm, int frame)
     return;
   }
 
-  struct gkyl_msgpack_data *mt =
-    moment_array_meta_new((struct moment_output_meta){.frame = frame, .stime = tm});
+  struct gkyl_msgpack_data *mt = moment_array_meta_new((struct moment_output_meta){
+    .frame = frame,
+    .stime = tm,
+    .dt_suggested = app->dt_suggested,
+  });
 
   cstr fileNm = cstr_from_fmt("%s-%s_%d.gkyl", app->name, "field", frame);
   gkyl_comm_array_write(app->comm, &app->grid, &app->local, mt, app->field.fcurr, fileNm.str);
@@ -666,8 +704,11 @@ gkyl_moment_app_write_spacetime(const gkyl_moment_app *app, double tm, int frame
     return;
   }
 
-  struct gkyl_msgpack_data *mt =
-    moment_array_meta_new((struct moment_output_meta){.frame = frame, .stime = tm});
+  struct gkyl_msgpack_data *mt = moment_array_meta_new((struct moment_output_meta){
+    .frame = frame,
+    .stime = tm,
+    .dt_suggested = app->dt_suggested,
+  });
 
   cstr fileNm = cstr_from_fmt("%s-%s_%d.gkyl", app->name, "spacetime", frame);
   gkyl_comm_array_write(app->comm, &app->grid, &app->local, mt, app->spacetime.fcurr, fileNm.str);
@@ -749,8 +790,12 @@ gkyl_moment_app_write_integrated_mom(gkyl_moment_app *app)
 void
 gkyl_moment_app_write_species(const gkyl_moment_app *app, int sidx, double tm, int frame)
 {
-  struct gkyl_msgpack_data *mt =
-    moment_array_meta_new((struct moment_output_meta){.frame = frame, .stime = tm});
+  struct gkyl_msgpack_data *mt = moment_array_meta_new((struct moment_output_meta){
+    .frame = frame,
+    .stime = tm,
+    .dt_suggested = app->dt_suggested,
+    .glm_ch = app->species[sidx].glm_ch_next,
+  });
 
   cstr fileNm = cstr_from_fmt("%s-%s_%d.gkyl", app->name, app->species[sidx].name, frame);
   gkyl_comm_array_write(
@@ -794,6 +839,10 @@ gkyl_moment_update(gkyl_moment_app *app, double dt)
   }
   struct gkyl_update_status status = app->update_func(app, dt);
   app->tcurr += status.dt_actual;
+  // the step the frames store, which a restart requests for its first update
+  if (status.success) {
+    app->dt_suggested = status.dt_suggested;
+  }
 
   app->stat.total_tm += gkyl_time_diff_now_sec(wst);
 
@@ -1158,9 +1207,10 @@ gkyl_moment_app_stat_write(const gkyl_moment_app *app)
 }
 
 static struct gkyl_app_restart_status
-header_from_file(gkyl_moment_app *app, const char *fname)
+header_from_file(gkyl_moment_app *app, const char *fname, struct moment_output_meta *meta_out)
 {
   struct gkyl_app_restart_status rstat = {.io_status = 0};
+  *meta_out = (struct moment_output_meta){.frame = 0, .stime = 0.0};
 
   FILE *fp = 0;
   with_file(fp, fname, "r")
@@ -1185,6 +1235,8 @@ header_from_file(gkyl_moment_app *app, const char *fname)
 
     rstat.frame = meta.frame;
     rstat.stime = meta.stime;
+    rstat.dt_suggested = meta.dt_suggested;
+    *meta_out = meta;
 
     gkyl_grid_sub_array_header_release(&hdr);
   }
@@ -1203,26 +1255,37 @@ gkyl_moment_app_from_file_field(gkyl_moment_app *app, const char *fname)
     };
   }
 
-  struct gkyl_app_restart_status rstat = header_from_file(app, fname);
+  struct moment_output_meta meta;
+  struct gkyl_app_restart_status rstat = header_from_file(app, fname, &meta);
 
   if (GKYL_ARRAY_RIO_SUCCESS == rstat.io_status) {
     rstat.io_status =
       gkyl_comm_array_read(app->comm, &app->grid, &app->local, app->field.fcurr, fname);
-    if (GKYL_ARRAY_RIO_SUCCESS == rstat.io_status) {
-      moment_field_apply_bc(app, rstat.stime, &app->field, app->field.fcurr);
-    }
   }
+  if (GKYL_ARRAY_RIO_SUCCESS != rstat.io_status) {
+    return rstat;
+  }
+
+  // The app clock resumes at the frame time: the updates evaluate the time-dependent inputs at
+  // times taken from it.
+  app->tcurr = rstat.stime;
+  moment_field_apply_bc(app, app->tcurr, &app->field, app->field.fcurr);
 
   // Compute external EM field and applied current if present
   // Computation necessary in case external EM field or applied current
   // are time-independent and not computed in the time-stepping loop
   // since they are not read-in as part of restarts.
+  // A time-independent one is that of the initial conditions (at t = 0).
   if (app->field.has_ext_em) {
-    gkyl_fv_proj_advance(app->field.ext_em_proj, rstat.stime, &app->local, app->field.ext_em);
+    gkyl_fv_proj_advance(
+      app->field.ext_em_proj, app->field.ext_em_evolve ? app->tcurr : 0.0, &app->local,
+      app->field.ext_em
+    );
   }
   if (app->field.has_app_current) {
     gkyl_fv_proj_advance(
-      app->field.app_current_proj, rstat.stime, &app->local, app->field.app_current
+      app->field.app_current_proj, app->field.app_current_evolve ? app->tcurr : 0.0, &app->local,
+      app->field.app_current
     );
   }
 
@@ -1240,15 +1303,23 @@ gkyl_moment_app_from_file_spacetime(gkyl_moment_app *app, const char *fname)
     };
   }
 
-  struct gkyl_app_restart_status rstat = header_from_file(app, fname);
+  struct moment_spacetime *st = &app->spacetime;
+  struct moment_output_meta meta;
+  struct gkyl_app_restart_status rstat = header_from_file(app, fname, &meta);
 
   if (GKYL_ARRAY_RIO_SUCCESS == rstat.io_status) {
-    rstat.io_status =
-      gkyl_comm_array_read(app->comm, &app->grid, &app->local, app->spacetime.fcurr, fname);
-    if (GKYL_ARRAY_RIO_SUCCESS == rstat.io_status) {
-      moment_spacetime_apply_bc(app, rstat.stime, &app->spacetime, app->spacetime.fcurr);
-    }
+    rstat.io_status = gkyl_comm_array_read(app->comm, &app->grid, &app->local, st->fcurr, fname);
   }
+  if (GKYL_ARRAY_RIO_SUCCESS != rstat.io_status) {
+    return rstat;
+  }
+
+  // The app clock resumes at the frame time.
+  app->tcurr = rstat.stime;
+  moment_restart_fixed_bc_state(
+    app, 2, st->num_equations, &st->init_func, st->lower_bct, st->upper_bct, st->fixed_bc_state
+  );
+  moment_spacetime_apply_bc(app, app->tcurr, st, st->fcurr);
 
   return rstat;
 }
@@ -1256,23 +1327,37 @@ gkyl_moment_app_from_file_spacetime(gkyl_moment_app *app, const char *fname)
 struct gkyl_app_restart_status
 gkyl_moment_app_from_file_species(gkyl_moment_app *app, int sidx, const char *fname)
 {
-  struct gkyl_app_restart_status rstat = header_from_file(app, fname);
+  struct moment_species *sp = &app->species[sidx];
+  struct moment_output_meta meta;
+  struct gkyl_app_restart_status rstat = header_from_file(app, fname, &meta);
 
   if (GKYL_ARRAY_RIO_SUCCESS == rstat.io_status) {
-    rstat.io_status =
-      gkyl_comm_array_read(app->comm, &app->grid, &app->local, app->species[sidx].fcurr, fname);
-    if (GKYL_ARRAY_RIO_SUCCESS == rstat.io_status) {
-      moment_species_apply_bc(app, rstat.stime, &app->species[sidx], app->species[sidx].fcurr);
-    }
+    rstat.io_status = gkyl_comm_array_read(app->comm, &app->grid, &app->local, sp->fcurr, fname);
   }
+  if (GKYL_ARRAY_RIO_SUCCESS != rstat.io_status) {
+    return rstat;
+  }
+
+  // The app clock resumes at the frame time.
+  app->tcurr = rstat.stime;
+  // The GLM speed of the next step of an MHD species with the adaptive speed (0 in a frame written
+  // before the first step).
+  sp->glm_ch_next = meta.glm_ch;
+  int num_quad = app->scheme_type == GKYL_MOMENT_MP ? 4 : 2;
+  moment_restart_fixed_bc_state(
+    app, num_quad, sp->num_equations, &sp->init_func, sp->lower_bct, sp->upper_bct,
+    sp->fixed_bc_state
+  );
+  moment_species_apply_bc(app, app->tcurr, sp, sp->fcurr);
 
   // Compute applied acceleration if present.
   // Computation necessary in case applied acceleration
   // is time-independent and not computed in the time-stepping loop
   // since it is not read-in as part of restarts.
-  if (app->species[sidx].has_app_accel) {
+  // A time-independent one is that of the initial conditions (at t = 0).
+  if (sp->has_app_accel) {
     gkyl_fv_proj_advance(
-      app->species[sidx].app_accel_proj, rstat.stime, &app->local, app->species[sidx].app_accel
+      sp->app_accel_proj, sp->app_accel_evolve ? app->tcurr : 0.0, &app->local, sp->app_accel
     );
   }
 
@@ -1322,16 +1407,28 @@ gkyl_moment_app_read_from_frame(gkyl_moment_app *app, int frame)
     gkyl_moment_app_apply_ic(app, 0.0);
   }
 
+  // The first failure is reported.
   rstat = gkyl_moment_app_from_frame_field(app, frame);
+  if (rstat.io_status != GKYL_ARRAY_RIO_SUCCESS) {
+    return rstat;
+  }
 
   if (app->spacetime.evolve) {
     rstat = gkyl_moment_app_from_frame_spacetime(app, frame);
+    if (rstat.io_status != GKYL_ARRAY_RIO_SUCCESS) {
+      return rstat;
+    }
   }
 
   for (int i = 0; i < app->num_species; i++) {
     rstat = gkyl_moment_app_from_frame_species(app, i, frame);
+    if (rstat.io_status != GKYL_ARRAY_RIO_SUCCESS) {
+      return rstat;
+    }
   }
 
+  // The step the frame stores, which the frames written before the next update store too.
+  app->dt_suggested = rstat.dt_suggested;
   return rstat;
 }
 

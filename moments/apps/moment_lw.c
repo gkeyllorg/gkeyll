@@ -2965,6 +2965,10 @@ push_restart_status_table(lua_State *L, struct gkyl_app_restart_status status)
   lua_pushstring(L, "stime");
   lua_pushnumber(L, status.stime);
   lua_rawset(L, -3);
+
+  lua_pushstring(L, "dt_suggested");
+  lua_pushnumber(L, status.dt_suggested);
+  lua_rawset(L, -3);
 }
 
 // Read field from file. (file-name) -> status table. See above.
@@ -3559,6 +3563,7 @@ mom_app_run(lua_State *L)
   int restart_frame = script_cli.restart_frame;
 
   int frame_curr = 0;
+  double dt_suggested = 0.0; // step suggested before the restart frame was written (0: none)
   if (is_restart) {
     struct gkyl_app_restart_status status = gkyl_moment_app_read_from_frame(app, restart_frame);
 
@@ -3571,6 +3576,7 @@ mom_app_run(lua_State *L)
 
     frame_curr = status.frame;
     t_curr = status.stime;
+    dt_suggested = status.dt_suggested;
 
     gkyl_moment_app_cout(app, stdout, "Restarting from frame %d", frame_curr);
     gkyl_moment_app_cout(app, stdout, " at time = %g\n", t_curr);
@@ -3617,9 +3623,10 @@ mom_app_run(lua_State *L)
   );
 
   // The requested time-step is shortened near the end of the simulation so that the final step
-  // lands exactly on t_end. The first update is asked for the time left.
+  // lands exactly on t_end. The first update of a new run is asked for the time left; a restart
+  // asks for what the uninterrupted run asked for, when the frame stores it.
   struct gkyl_tm_step tms = {.t_end = t_end};
-  gkyl_tm_step_request(&tms, t_curr, t_end - t_curr);
+  gkyl_tm_step_request(&tms, t_curr, dt_suggested > 0.0 ? dt_suggested : t_end - t_curr);
 
   // Initialize small time-step check.
   double dt_init = -1.0, dt_failure_tol = app_lw->dt_failure_tol;

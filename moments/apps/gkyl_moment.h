@@ -431,10 +431,12 @@ struct gkyl_app_restart_status gkyl_moment_app_from_frame_species(
 );
 
 /**
- * Initialize the Moment app from a specific frame.
+ * Initialize the Moment app from a specific frame, with the app clock at the time of the frame.
  *
  * @param app App object.
  * @param frame Frame to read.
+ * @return Status of the read: the first failure, or the frame, the time and the step suggested
+ *   before the frame was written (0 if none).
  */
 struct gkyl_app_restart_status gkyl_moment_app_read_from_frame(gkyl_moment_app *app, int frame);
 
