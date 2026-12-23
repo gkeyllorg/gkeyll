@@ -108,7 +108,7 @@ query_release(struct gk_geometry *geo)
  *
  */
 static void
-test_modal_queries(void)
+test_modal_queries_ho(void)
 {
   for (int ndim = 1; ndim <= 3; ++ndim) {
     for (int order = 1; order <= 2; ++order) {
@@ -173,7 +173,7 @@ query_constant(struct gk_geometry *geo, struct gkyl_array *array, const double *
  *
  */
 static void
-test_coordinate_queries(void)
+test_coordinate_queries_ho(void)
 {
   struct gk_geometry geo = query_geometry(2, 1);
   double xc[] = {0.3, 0.8}, out[3];
@@ -243,7 +243,7 @@ test_coordinate_queries(void)
  *
  */
 static void
-test_query_traces(void)
+test_query_traces_ho(void)
 {
   struct gk_geometry geo = query_geometry(1, 1);
   query_constant(&geo, geo.geo_int.bmag, (double[]){1});
@@ -263,7 +263,7 @@ test_query_traces(void)
  *
  */
 static void
-test_query_failures(void)
+test_query_failures_ho(void)
 {
   struct gk_geometry geo = query_geometry(1, 1);
   for (int scenario = 0; scenario < 9; ++scenario) {
@@ -361,7 +361,7 @@ world_field(double t, const double *xc, double *out, void *ctx)
  * independence from the auxiliary grid width, and consistency after modal reconstruction.
  */
 static void
-test_world_slice(void)
+test_world_slice_ho(void)
 {
   for (int ndim = 1; ndim <= 2; ++ndim) {
     for (int wide = 0; wide < 2; ++wide) {
@@ -486,7 +486,7 @@ test_world_slice(void)
  * adding tokamak entries, and that the resulting owned list can be released.
  */
 static void
-test_metadata_growth(void)
+test_metadata_growth_ho(void)
 {
   struct gkyl_gk_geometry_inp inp = {.geometry_id = GKYL_GEOMETRY_MAPC2P};
 
@@ -516,7 +516,7 @@ test_metadata_growth(void)
  * Check that equilibrium output preserves distinct radial and vertical metadata.
  */
 static void
-test_efit_metadata(void)
+test_efit_metadata_ho(void)
 {
   struct gkyl_gk_geometry_inp inp = {
     .geometry_id = GKYL_GEOMETRY_TOKAMAK,
@@ -551,13 +551,39 @@ test_efit_metadata(void)
   TEST_CHECK(unlink(path) == 0);
 }
 
+/**
+ * CPU allocations start empty and do not inherit a supplied host's diagnostics.
+ */
+static void
+test_gk_geometry_empty_diagnostics_ho(void)
+{
+  struct gkyl_gk_geometry_inp inp = {.geometry_id = GKYL_GEOMETRY_MAPC2P, .write_diagnostics = true};
+  gkyl_rect_grid_init(&inp.grid, 1, (double[]){0}, (double[]){1}, (int[]){1});
+  gkyl_cart_modal_serendip(&inp.basis, 1, 1);
+  gkyl_create_grid_ranges(&inp.grid, (int[]){1}, &inp.local_ext, &inp.local);
+  inp.global = inp.local;
+  inp.global_ext = inp.local_ext;
+
+  // Even a populated host argument is unused in the empty CPU constructor.
+  struct gkyl_array *record = gkyl_array_new(GKYL_DOUBLE, 1, 1);
+  struct gk_geometry host = {.xpoint_diagnostic = record, .theta_arc_diagnostic = record};
+  struct gk_geometry *geo = gkyl_gk_geometry_new(&host, &inp, false);
+  TEST_CHECK(geo->write_diagnostics);
+  TEST_CHECK(geo->xpoint_diagnostic == NULL);
+  TEST_CHECK(geo->theta_arc_diagnostic == NULL);
+
+  gkyl_gk_geometry_release(geo);
+  gkyl_array_release(record);
+}
+
 TEST_LIST = {
-  {"gk_geo_world_slice", test_world_slice},
-  {"gk_geo_metadata_growth", test_metadata_growth},
-  {"gk_geo_efit_metadata", test_efit_metadata},
-  {"gk_geo_modal_queries", test_modal_queries},
-  {"gk_geo_coordinate_queries", test_coordinate_queries},
-  {"gk_geo_query_traces", test_query_traces},
-  {"gk_geo_query_failures", test_query_failures},
+  {"test_gk_geometry_empty_diagnostics_ho", test_gk_geometry_empty_diagnostics_ho},
+  {"gk_geo_world_slice_ho", test_world_slice_ho},
+  {"gk_geo_metadata_growth_ho", test_metadata_growth_ho},
+  {"gk_geo_efit_metadata_ho", test_efit_metadata_ho},
+  {"gk_geo_modal_queries_ho", test_modal_queries_ho},
+  {"gk_geo_coordinate_queries_ho", test_coordinate_queries_ho},
+  {"gk_geo_query_traces_ho", test_query_traces_ho},
+  {"gk_geo_query_failures_ho", test_query_failures_ho},
   {NULL, NULL}
 };

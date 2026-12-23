@@ -74,14 +74,14 @@ gks_pos_write_diags_enabled(
     gkyl_array_copy(pos->moms.marr_host, pos->moms.marr);
   }
 
-  const char *fmt = "%s-%s_positivity_%s_%d.gkyl";
+  const char *fmt = "%s%s_positivity_%s_%d.gkyl";
   int sz = gkyl_calc_strlen(
-    fmt, app->name, gks->info.name, gkyl_distribution_moments_strs[GKYL_F_MOMENT_M0M1M2PARM2PERP],
-    frame
+    fmt, app->io_prefix, gks->info.name,
+    gkyl_distribution_moments_strs[GKYL_F_MOMENT_M0M1M2PARM2PERP], frame
   );
   char fileNm[sz + 1]; // ensures no buffer overflow
   snprintf(
-    fileNm, sizeof fileNm, fmt, app->name, gks->info.name,
+    fileNm, sizeof fileNm, fmt, app->io_prefix, gks->info.name,
     gkyl_distribution_moments_strs[GKYL_F_MOMENT_M0M1M2PARM2PERP], frame
   );
 
@@ -172,13 +172,13 @@ gks_pos_write_integrated_diags_enabled(
 
   if (rank == 0) {
     // Write integrated diagnostic moments.
-    const char *fmt = "%s-%s_positivity_integrated_%s.gkyl";
+    const char *fmt = "%s%s_positivity_integrated_%s.gkyl";
     int sz = gkyl_calc_strlen(
-      fmt, app->name, gks->info.name, gkyl_distribution_moments_strs[pos->integ_moms.type]
+      fmt, app->io_prefix, gks->info.name, gkyl_distribution_moments_strs[pos->integ_moms.type]
     );
     char fileNm[sz + 1]; // ensures no buffer overflow
     snprintf(
-      fileNm, sizeof fileNm, fmt, app->name, gks->info.name,
+      fileNm, sizeof fileNm, fmt, app->io_prefix, gks->info.name,
       gkyl_distribution_moments_strs[pos->integ_moms.type]
     );
 

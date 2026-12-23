@@ -1794,6 +1794,8 @@ gk_app_new(lua_State *L)
   with_lua_tbl_tbl(L, "geometry")
   {
     gk.geometry.geometry_id = glua_tbl_get_integer(L, "geometryID", 0);
+    gk.geometry.write_diagnostics = glua_tbl_get_bool(L, "write_diagnostics", false);
+    gk.geometry.is_verbose = glua_tbl_get_bool(L, "is_verbose", false);
 
     with_lua_tbl_tbl(L, "coreParallelBcs")
     {

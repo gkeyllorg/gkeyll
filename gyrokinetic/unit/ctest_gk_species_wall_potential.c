@@ -55,7 +55,7 @@ check_profile(
 }
 
 static void
-test_species_wall_profiles(void)
+test_species_wall_profiles_ho(void)
 {
   // A linear profile lies exactly in the P1 basis. Compare its DG expansion
   // at both cell endpoints and the center with the closed-form profile, first
@@ -101,7 +101,7 @@ test_species_wall_profiles(void)
 }
 
 static void
-test_grounded_and_non_sheath_walls(void)
+test_grounded_and_non_sheath_walls_ho(void)
 {
   // A sheath with no auxiliary profile represents a grounded wall, so every
   // DG coefficient is exactly zero. A non-sheath boundary needs no wall-
@@ -141,7 +141,7 @@ test_grounded_and_non_sheath_walls(void)
 }
 
 TEST_LIST = {
-  {"test_species_wall_profiles", test_species_wall_profiles},
-  {"test_grounded_and_non_sheath_walls", test_grounded_and_non_sheath_walls},
+  {"test_species_wall_profiles_ho", test_species_wall_profiles_ho},
+  {"test_grounded_and_non_sheath_walls_ho", test_grounded_and_non_sheath_walls_ho},
   {0}
 };

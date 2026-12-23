@@ -25,6 +25,7 @@
 #include <gkyl_rect_decomp.h>
 #include <gkyl_rect_grid.h>
 #include <gkyl_tok_geo_priv.h>
+#include <gkyl_tok_geo_optional_priv.h>
 #include <gkyl_util.h>
 
 void
@@ -131,14 +132,12 @@ test_tok_elliptical_ho()
   struct gkyl_position_map *pmap = gkyl_position_map_null_new();
 
   struct gkyl_tok_geo_grid_inp ginp = {
-    .rmin = 0.0,
-    .rmax = 5.0,
-    .ftype = GKYL_GEOMETRY_TOKAMAK_DN_SOL_OUT,
-    .rclose = 6.0,
-    .rright = 6.0,
-    .rleft = 0.0,
-    .zmin = -3.0,
-    .zmax = 3.0,
+    // elliptical.geqdsk and straight_cylinder.geqdsk are analytic equilibria
+    // with no vessel outline in the file, so the absence is declared here.
+    // Without this the block is rejected: silence never disables the wall.
+    .rmin = 0.0,   .rmax = 5.0,   .ftype = GKYL_GEOMETRY_TOKAMAK_DN_SOL_OUT,
+    .rclose = 6.0, .rright = 6.0, .rleft = 0.0,
+    .zmin = -3.0,  .zmax = 3.0,
   };
 
   struct gkyl_gk_geometry_inp geometry_inp = {
@@ -276,12 +275,10 @@ test_tok_3x_p1_straight_cylinder_ho()
     .reflect = true,
   };
   struct gkyl_tok_geo_grid_inp ginp = {
-    .rclose = 0.5,
-    .zmin = -1.,
-    .zmax = 1.,
-    .rleft = 0.001,
-    .rmax = 1.0,
-    .rright = 1.0,
+    // elliptical.geqdsk and straight_cylinder.geqdsk are analytic equilibria
+    // with no vessel outline in the file, so the absence is declared here.
+    // Without this the block is rejected: silence never disables the wall.
+    .rclose = 0.5, .zmin = -1., .zmax = 1., .rleft = 0.001, .rmax = 1.0, .rright = 1.0,
   };
   // Initialize geometry
   struct gkyl_gk_geometry_inp geometry_input = {
@@ -726,7 +723,7 @@ test_tok_3x_p1_straight_cylinder_ho()
   gkyl_gk_geometry_release(gk_geom);
 }
 
-// Compare signed closed-surface q against the unwrapped toroidal advance of the map.
+// Compare signed q against the unwrapped toroidal advance of the complete connection.
 static void
 tok_check_q_phase(const struct gk_geometry *geo)
 {
@@ -750,6 +747,7 @@ tok_check_q_phase(const struct gk_geometry *geo)
         gkyl_array_cfetch(geo->geo_surf[2].mc2p_nodal_fd, gkyl_range_idx(faces, idx));
       double eta[] = {(2 * node - 1) / sqrt(3.0), 0, 0};
       double q = geo->basis.eval_expand(eta, coeff);
+      TEST_CHECK(gkyl_is_dfinite(q));
       max_error = fmax(max_error, fabs(q - spsi * (upper[2] - lower[2]) / (2 * M_PI)));
     }
   }
@@ -833,6 +831,8 @@ test_tok_asdex_qprofile_core_ho()
   gkyl_position_map_release(pmap);
 }
 
+// Main preservation fixture; wall-enforced coverage is tested separately below.
+
 void
 test_tok_asdex_qprofile_sol_ho()
 {
@@ -898,6 +898,111 @@ test_tok_asdex_qprofile_sol_ho()
   write_geometry(gk_geom, cgrid, clocal, "asdex_sol");
   // q is the signed toroidal advance over the complete plate-to-plate path.
   tok_check_q_phase(gk_geom);
+  gkyl_gk_geometry_release(gk_geom);
+  gkyl_position_map_release(pmap);
+}
+
+// A wall-contained ASDEX LSN_SOL block, so ASDEX SOL coverage is a POSITIVE test
+// rather than only a rejection. Every number here was derived by sweeping the
+// declaration against the actual EQDSK outline, not chosen by hand:
+//
+//   * psi in [0.1500, 0.1520] (psisep ~ 0.14975). Contained up to 0.1535 and
+//     refused from 0.1540, so this leaves margin.
+//   * zmin_left = -1.0, zmin_right = -0.9. With the historical -1.2 / -1.0 even
+//     a 0.5 mPsi band is refused: BOTH the cuts and the width had to change.
+//   * ntheta = 16. Contained at 8, 16, 32, 64 and 128; refused at 4, where the
+//     straight chord between nodes 90 degrees apart cuts outside the concave
+//     inboard bend. Refinement fixes that, which is what distinguishes it from
+//     test_tok_asdex_qprofile_sol_ho below.
+//
+// See research/nstxu/pr_gates_20260909/gate2/asdex_sol_refusal_findings.json.
+void
+test_tok_asdex_qprofile_sol_contained_ho()
+{
+  double clower[] = {0.1500, -0.01, -M_PI + 1e-14};
+  double cupper[] = {0.1520, 0.01, M_PI - 1e-14};
+  int ccells[] = {4, 1, 16};
+
+  int cpoly_order = 1;
+  int cnghost[GKYL_MAX_CDIM] = {1, 1, 1};
+  struct gkyl_rect_grid cgrid;
+  struct gkyl_range clocal, clocal_ext;
+  struct gkyl_basis cbasis;
+  gkyl_rect_grid_init(&cgrid, 3, clower, cupper, ccells);
+  gkyl_create_grid_ranges(&cgrid, cnghost, &clocal_ext, &clocal);
+  gkyl_cart_modal_serendip(&cbasis, 3, cpoly_order);
+
+  struct gkyl_efit_inp efit_inp = {
+    // psiRZ and related inputs
+    .filepath = "gyrokinetic/data/eqdsk/asdex.geqdsk",
+    .rz_poly_order = 2,
+    .flux_poly_order = 1,
+  };
+
+  struct gkyl_tok_geo_grid_inp ginp = {
+    .ftype = GKYL_GEOMETRY_TOKAMAK_LSN_SOL,
+    .enforce_wall = true,
+    .rmin = 0.0,
+    .rmax = 5.0,
+    .rclose = 2.5,
+    .rright = 2.5,
+    .rleft = 0.7,
+    .zmin = -1.3,
+    .zmax = 1.0,
+    .zmin_left = -1.0,
+    .zmin_right = -0.9,
+  };
+
+  struct gkyl_position_map *pmap = gkyl_position_map_null_new();
+
+  struct gkyl_gk_geometry_inp geometry_inp = {
+    .geometry_id = GKYL_GEOMETRY_TOKAMAK,
+    .efit_info = efit_inp,
+    .tok_grid_info = ginp,
+    .position_map = pmap,
+    .grid = cgrid,
+    .local = clocal,
+    .local_ext = clocal_ext,
+    .global = clocal,
+    .global_ext = clocal_ext,
+    .basis = cbasis,
+    .geo_grid = cgrid,
+    .geo_local = clocal,
+    .geo_local_ext = clocal_ext,
+    .geo_global = clocal,
+    .geo_global_ext = clocal_ext,
+    .geo_basis = cbasis,
+  };
+
+  struct gk_geometry *gk_geom = gkyl_gk_geometry_tok_new(&geometry_inp);
+  tok_check_q_phase(gk_geom);
+  write_geometry(gk_geom, cgrid, clocal, "asdex_sol_contained");
+
+  // A -> B -> A in one process: changing the active equilibrium representation
+  // must not leave a cached trace that changes the subsequent construction.
+  struct gkyl_array *reference = gkyl_array_new(
+    GKYL_DOUBLE, gk_geom->geo_int.mc2p_nodal_fd->ncomp, gk_geom->geo_int.mc2p_nodal_fd->size
+  );
+  gkyl_array_copy(reference, gk_geom->geo_int.mc2p_nodal_fd);
+  gkyl_gk_geometry_release(gk_geom);
+
+  geometry_inp.tok_grid_info.use_cubics = true;
+  gk_geom = gkyl_gk_geometry_tok_new(&geometry_inp);
+  tok_check_q_phase(gk_geom);
+  gkyl_gk_geometry_release(gk_geom);
+
+  geometry_inp.tok_grid_info.use_cubics = false;
+  gk_geom = gkyl_gk_geometry_tok_new(&geometry_inp);
+  const struct gkyl_array *repeated = gk_geom->geo_int.mc2p_nodal_fd;
+  TEST_ASSERT(reference->size == repeated->size && reference->ncomp == repeated->ncomp);
+  for (size_t i = 0; i < reference->size; ++i) {
+    const double *a = gkyl_array_cfetch(reference, i);
+    const double *b = gkyl_array_cfetch(repeated, i);
+    for (size_t k = 0; k < reference->ncomp; ++k) {
+      TEST_CHECK(a[k] == b[k]);
+    }
+  }
+  gkyl_array_release(reference);
   gkyl_gk_geometry_release(gk_geom);
   gkyl_position_map_release(pmap);
 }
@@ -1004,11 +1109,12 @@ test_tok_radial_map_slope_ho(void)
   }
 }
 
+// Compare matching nodes, optionally allowing identical unavailable FD offsets.
 static void
-compare_nodes(
+compare_nodes_impl(
   const struct gkyl_array *actual, const struct gkyl_array *expected,
   const struct gkyl_range *nodes, const struct gkyl_range *full_nodes, int split_dim,
-  int node_offset, double *error, const char *name
+  int node_offset, double *error, const char *name, bool fd_storage
 )
 {
   struct gkyl_range_iter iter;
@@ -1019,6 +1125,17 @@ compare_nodes(
     const double *value = gkyl_array_cfetch(actual, gkyl_range_idx(nodes, iter.idx));
     const double *ref = gkyl_array_cfetch(expected, gkyl_range_idx(full_nodes, index));
     for (int comp = 0; comp < actual->ncomp; ++comp) {
+      // Unused FD slots are explicitly unavailable. Base positions and all
+      // ordinary geometry fields must still be finite; availability must match.
+      if (fd_storage && comp >= 3) {
+        uint64_t actual_bits, expected_bits;
+        memcpy(&actual_bits, &value[comp], sizeof actual_bits);
+        memcpy(&expected_bits, &ref[comp], sizeof expected_bits);
+        if (actual_bits == expected_bits &&
+            (actual_bits & UINT64_C(0x7fffffffffffffff)) > UINT64_C(0x7ff0000000000000)) {
+          continue;
+        }
+      }
       bool finite = gkyl_is_dfinite(value[comp]) && gkyl_is_dfinite(ref[comp]);
       TEST_CHECK(finite);
       TEST_MSG(
@@ -1031,6 +1148,19 @@ compare_nodes(
       *error = fmax(*error, fabs(value[comp] - ref[comp]) / fmax(1.0, fabs(ref[comp])));
     }
   }
+}
+
+// Compare ordinary geometry fields, all of which must be finite.
+static void
+compare_nodes(
+  const struct gkyl_array *actual, const struct gkyl_array *expected,
+  const struct gkyl_range *nodes, const struct gkyl_range *full_nodes, int split_dim,
+  int node_offset, double *error, const char *name
+)
+{
+  compare_nodes_impl(
+    actual, expected, nodes, full_nodes, split_dim, node_offset, error, name, false
+  );
 }
 
 struct node_field_comparison {
@@ -1208,12 +1338,12 @@ check_tokamak_partitions(bool analytic)
 }
 
 static void
-test_tok_partitions_numeric(void)
+test_tok_partitions_numeric_ho(void)
 {
   check_tokamak_partitions(false);
 }
 static void
-test_tok_partitions_analytic(void)
+test_tok_partitions_analytic_ho(void)
 {
   check_tokamak_partitions(true);
 }
@@ -1223,7 +1353,7 @@ test_tok_partitions_analytic(void)
  * tangent consistency after modal reconstruction, and axisymmetric angular derivatives.
  */
 static void
-test_tok_world_slice(void)
+test_tok_world_slice_ho(void)
 {
   for (int ndim = 1; ndim <= 2; ++ndim) {
     struct gkyl_gk_geometry_inp inp = {
@@ -1811,7 +1941,7 @@ tok_check_leg_ray_pair(enum gkyl_tok_geo_type first, enum gkyl_tok_geo_type seco
   double plate_z = upper_pf ? 1.4 : -1.4;
   for (int cocos = 1; cocos <= 3; cocos += 2) {
     enum { npsi = 2 };
-    double seam[npsi + 1][2], face_seam[2 * npsi][2], length[2][npsi + 1] = {0};
+    double xptcut[npsi + 1][2], face_xptcut[2 * npsi][2], length[2][npsi + 1] = {0};
     double width[2], shared_theta = 0;
     for (int leg = 0; leg <= 1; ++leg) {
       struct gkyl_gk_geometry_inp inp = {
@@ -1874,10 +2004,10 @@ tok_check_leg_ray_pair(enum gkyl_tok_geo_type first, enum gkyl_tok_geo_type seco
       gkyl_tok_geo_set_extent(&inp.tok_grid_info, tok, &lower[2], &upper[2]);
 
       // Both legs must report the same theta at the cut. The other end is a plate or the SOL midplane.
-      bool seam_first = (pf ? (upper_pf == (bool)leg) : (outer != leg)) ==
-                        (tok->theta_orientation > 0);
+      bool xptcut_first = (pf ? (upper_pf == (bool)leg) : (outer != leg)) ==
+                          (tok->theta_orientation > 0);
       width[leg] = upper[2] - lower[2];
-      double cut = seam_first ? lower[2] : upper[2], fixed = seam_first ? upper[2] : lower[2];
+      double cut = xptcut_first ? lower[2] : upper[2], fixed = xptcut_first ? upper[2] : lower[2];
       if (!leg) {
         shared_theta = cut;
       } else {
@@ -1886,7 +2016,7 @@ tok_check_leg_ray_pair(enum gkyl_tok_geo_type first, enum gkyl_tok_geo_type seco
       if (!pf && !leg) {
         TEST_CHECK(fixed == 0);
       } else {
-        TEST_CHECK(fabs(fixed - (seam_first ? M_PI : -M_PI)) < 2e-14);
+        TEST_CHECK(fabs(fixed - (xptcut_first ? M_PI : -M_PI)) < 2e-14);
       }
 
       gkyl_rect_grid_init(&inp.grid, 3, lower, upper, (int[]){npsi, 1, pf ? 32 : 8});
@@ -1929,14 +2059,14 @@ tok_check_leg_ray_pair(enum gkyl_tok_geo_type first, enum gkyl_tok_geo_type seco
             phi_start = rz[2];
           }
           prev = rz;
-          if (it == (seam_first ? range->lower[2] : range->upper[2])) {
+          if (it == (xptcut_first ? range->lower[2] : range->upper[2])) {
             if (!leg) {
-              memcpy(seam[row], rz, sizeof seam[row]);
+              memcpy(xptcut[row], rz, sizeof xptcut[row]);
             } else {
-              TEST_CHECK(hypot(seam[row][0] - rz[0], seam[row][1] - rz[1]) < 1e-12);
+              TEST_CHECK(hypot(xptcut[row][0] - rz[0], xptcut[row][1] - rz[1]) < 1e-12);
             }
           }
-          if (it == (seam_first ? range->upper[2] : range->lower[2])) {
+          if (it == (xptcut_first ? range->upper[2] : range->lower[2])) {
             double end_z = (pf || leg) ? plate_z : tok->zmaxis;
             if (upper_pf && !leg) {
               end_z = inp.tok_grid_info.zmax_left;
@@ -1964,17 +2094,17 @@ tok_check_leg_ray_pair(enum gkyl_tok_geo_type first, enum gkyl_tok_geo_type seco
       const double *rx = tok->use_cubics ? tok->efit->Rxpt_cubic : tok->efit->Rxpt;
       const double *zx = tok->use_cubics ? tok->efit->Zxpt_cubic : tok->efit->Zxpt;
       int null = upper_pf ? 1 : 0;
-      TEST_CHECK(hypot(seam[0][0] - rx[null], seam[0][1] - zx[null]) < 1e-12);
+      TEST_CHECK(hypot(xptcut[0][0] - rx[null], xptcut[0][1] - zx[null]) < 1e-12);
       if (pf) {
-        TEST_CHECK(upper_pf ? seam[2][1] > zx[null] : seam[2][1] < zx[null]);
+        TEST_CHECK(upper_pf ? xptcut[2][1] > zx[null] : xptcut[2][1] < zx[null]);
       } else {
-        TEST_CHECK(outer == (seam[2][0] > rx[null]));
+        TEST_CHECK(outer == (xptcut[2][0] > rx[null]));
       }
 
       // Theta-face quadrature uses intermediate flux levels distinct from all three corner rows.
       const struct gkyl_range *face = &geo->nrange_surf[2];
       for (int ip = face->lower[0]; ip <= face->upper[0]; ++ip) {
-        int idx[] = {ip, face->lower[1], seam_first ? face->lower[2] : face->upper[2]};
+        int idx[] = {ip, face->lower[1], xptcut_first ? face->lower[2] : face->upper[2]};
         const double *rz =
           gkyl_array_cfetch(geo->geo_surf[2].mc2p_nodal_fd, gkyl_range_idx(face, idx));
         double flux[4], psi = node_coordinate(sep, inp.grid.dx[0], ip - face->lower[0], true);
@@ -1983,9 +2113,9 @@ tok_check_leg_ray_pair(enum gkyl_tok_geo_type first, enum gkyl_tok_geo_type seco
         int k = ip - face->lower[0];
         TEST_ASSERT(k < 2 * npsi);
         if (!leg) {
-          memcpy(face_seam[k], rz, sizeof face_seam[k]);
+          memcpy(face_xptcut[k], rz, sizeof face_xptcut[k]);
         } else {
-          TEST_CHECK(hypot(rz[0] - face_seam[k][0], rz[1] - face_seam[k][1]) < 1e-11);
+          TEST_CHECK(hypot(rz[0] - face_xptcut[k][0], rz[1] - face_xptcut[k][1]) < 1e-11);
         }
       }
 
@@ -2030,7 +2160,7 @@ test_tok_full_dn_sol_rays_ho(void)
   };
   for (int outer = 0; outer <= 1; ++outer) {
     for (int cocos = 1; cocos <= 3; cocos += 2) {
-      double seam[2][3][2], face_seam[2][4][2], length[3][3] = {0};
+      double xptcut[2][3][2], face_xptcut[2][4][2], length[3][3] = {0};
       double width[3], middle_cut[2];
       for (int block = 0; block < 3; ++block) {
         struct gkyl_gk_geometry_inp inp = {
@@ -2130,9 +2260,9 @@ test_tok_full_dn_sol_rays_ho(void)
             // The middle block supplies the two reference cuts. Compare the legs at the same flux.
             bool high = (it == range->upper[2]) == upward;
             if (block == 0) {
-              memcpy(seam[high][row], rz, sizeof seam[high][row]);
+              memcpy(xptcut[high][row], rz, sizeof xptcut[high][row]);
             } else if (high == (block == 1)) {
-              const double *cut = seam[block - 1][row];
+              const double *cut = xptcut[block - 1][row];
               TEST_CHECK(hypot(rz[0] - cut[0], rz[1] - cut[1]) < 1e-12);
             } else {
               double plate_z = high ? inp.tok_grid_info.zmax : inp.tok_grid_info.zmin;
@@ -2157,7 +2287,7 @@ test_tok_full_dn_sol_rays_ho(void)
           if (block && side != block - 1) {
             continue;
           }
-          double *x = seam[side][0];
+          double *x = xptcut[side][0];
           const double *rx = tok->use_cubics ? tok->efit->Rxpt_cubic : tok->efit->Rxpt;
           const double *zx = tok->use_cubics ? tok->efit->Zxpt_cubic : tok->efit->Zxpt;
           TEST_CHECK(hypot(x[0] - rx[side], x[1] - zx[side]) < 1e-12);
@@ -2173,9 +2303,9 @@ test_tok_full_dn_sol_rays_ho(void)
             int k = ip - face->lower[0];
             TEST_ASSERT(k < 4);
             if (block == 0) {
-              memcpy(face_seam[side][k], rz, sizeof face_seam[side][k]);
+              memcpy(face_xptcut[side][k], rz, sizeof face_xptcut[side][k]);
             } else {
-              const double *cut = face_seam[side][k];
+              const double *cut = face_xptcut[side][k];
               TEST_CHECK(hypot(rz[0] - cut[0], rz[1] - cut[1]) < 1e-11);
             }
           }
@@ -2565,6 +2695,8 @@ tok_check_shared_separatrix(
                          blocks[side]->geo_corn.mc2p_nodal;
     }
     TEST_ASSERT(gkyl_range_shape(inside, 2) == gkyl_range_shape(sol, 2));
+    bool independent_trace = inputs[0].tok_grid_info.relaxed_xptcut ||
+                             inputs[1].tok_grid_info.relaxed_xptcut;
     double max_rz = 0, max_phi = 0;
     for (int it = 0; it < gkyl_range_shape(inside, 2); ++it) {
       int ic[] = {inside->upper[0], inside->lower[1], inside->lower[2] + it};
@@ -2575,7 +2707,14 @@ tok_check_shared_separatrix(
         TEST_ASSERT(gkyl_is_dfinite(a[k]) && gkyl_is_dfinite(b[k]));
       }
       max_rz = fmax(max_rz, hypot(a[0] - b[0], a[1] - b[1]));
-      max_phi = fmax(max_phi, fabs(a[2] - b[2]));
+      // Phase is singular at the exact saddle. Independent traces need only
+      // agree at regular nodes; positions at the saddle are still checked.
+      bool singular_endpoint = independent_trace &&
+                               inputs[0].tok_grid_info.ftype == GKYL_GEOMETRY_TOKAMAK_CORE &&
+                               !face && (it == 0 || it == gkyl_range_shape(inside, 2) - 1);
+      if (!singular_endpoint) {
+        max_phi = fmax(max_phi, fabs(a[2] - b[2]));
+      }
 
       // Each block has its own theta span. Compare the signed tangent per unit block fraction.
       if (face) {
@@ -2583,20 +2722,27 @@ tok_check_shared_separatrix(
         const double *ts = gkyl_array_cfetch(blocks[1]->geo_surf[0].ddtheta_nodal, ls);
         double inner_speed = hypot(tc[0], tc[1]), sol_speed = hypot(ts[0], ts[1]);
         TEST_ASSERT(inner_speed > 0 && sol_speed > 0);
-        // Speed uses the local chord of each independently refined trace.
+        // Position and tangent magnitude must use the same measured arc law.
         TEST_CHECK(fabs(inner_speed * width[0] / (sol_speed * width[1]) - 1) < 1e-7);
+        TEST_MSG("arc speed ratio error %.12g", inner_speed * width[0] / (sol_speed * width[1]) - 1);
+        // Small position differences between independent DG traces are
+        // amplified in the toroidal tangent near the saddle.
+        double tangent_tol = independent_trace && !inputs[0].tok_grid_info.use_cubics ? 1e-9 :
+                                                                                        1e-10;
         for (int k = 0; k < 3; ++k) {
           double component = tc[k] / inner_speed, other = ts[k] / sol_speed;
-          TEST_CHECK(fabs(component - other) < 1e-10 * fmax(1., fabs(component)));
+          TEST_CHECK(fabs(component - other) < tangent_tol * fmax(1., fabs(component)));
           TEST_MSG(
             "theta station %d, component %d per unit arc: %.12g and %.12g", it, k, component, other
           );
         }
       }
     }
-    TEST_CHECK(max_rz < 1e-12);
+    // Independent optional and ordinary traces agree within their contour
+    // quadrature accuracy; identical tracing paths retain the tighter check.
+    TEST_CHECK(max_rz < (independent_trace ? 1e-10 : 1e-12));
     TEST_MSG("face %d: largest R-Z gap %.12g m", face, max_rz);
-    TEST_CHECK(max_phi < 1e-10);
+    TEST_CHECK(max_phi < (independent_trace ? 1e-9 : 1e-10));
     TEST_MSG("face %d: largest unwrapped phase gap %.12g rad", face, max_phi);
   }
   for (int side = 0; side < 2; ++side) {
@@ -2641,6 +2787,14 @@ test_tok_lsn_shared_separatrix_ho(void)
       pair[0].tok_grid_info.zmax = 1.0;
       pair[1].tok_grid_info.zmax = 1.04;
       tok_check_shared_separatrix(pair, .015, 1, 24);
+
+      // Optional redistribution must also agree between its logical stations,
+      // including radial-face Gauss nodes at two parallel resolutions. Test
+      // both cubic flux and DG flux with cell-face derivative discontinuities.
+      pair[0].tok_grid_info.relaxed_xptcut = true;
+      for (int nt = 8; nt <= 16; nt *= 2) {
+        tok_check_shared_separatrix(pair, .015, 1, nt);
+      }
     }
   }
 }
@@ -2734,9 +2888,9 @@ test_tok_full_dn_shared_separatrix_ho(void)
   tok_check_dn_shared_separatrices(false);
 }
 
-// Follow a complete core circuit and compare its two copies of the straight-ray seam.
+// Follow a complete core circuit and compare its two copies of the straight-ray X-point cut.
 static void
-test_tok_lsn_core_seam_ho(void)
+test_tok_lsn_core_xptcut_ho(void)
 {
   for (int cubic = 0; cubic <= 1; ++cubic) {
     for (int cocos = 1; cocos <= 3; cocos += 2) {
@@ -2838,7 +2992,7 @@ test_tok_lsn_core_seam_ho(void)
         }
       }
 
-      // The seam winding at the face quadrature fluxes must reproduce the signed safety factor.
+      // The X-point cut winding at the face quadrature fluxes must reproduce the signed safety factor.
       tok_check_q_phase(geo);
       if (cubic && cocos == 1) {
         // Cropping theta must preserve the phase on the overlapping part of each full circuit.
@@ -2952,6 +3106,47 @@ test_tok_core_ray_placement_ho(void)
     gkyl_rect_grid_init(&peer.grid, 3, plo, phi, inp.grid.cells);
     peer.geo_grid = peer.grid;
     struct gk_geometry *neighbor = gkyl_gk_geometry_tok_new(&peer);
+
+    if (!half) {
+      // Independent polar-angle integration on the represented cubic field,
+      // split at all equilibrium cell faces (checkpoint 6.3). Rows correspond
+      // to this test's two radial cells and their two Gauss nodes.
+      const double reference_q[2][4] = {
+        {-2.184135287873901, -2.7642961433791347, -3.479344762299166, -5.510326948709451},
+        {6.99268461516957, 3.802084562444309, 2.8855869213383953, 2.2022261788738557}
+      };
+      const struct gk_geometry *blocks[] = {geo, neighbor};
+      for (int cell = 0; cell < 2; ++cell) {
+        for (int node = 0; node < 2; ++node) {
+          double phase = 0, qvalues[2];
+          for (int block = 0; block < 2; ++block) {
+            const struct gk_geometry *geometry = blocks[block];
+            const struct gkyl_range *faces = &geometry->nrange_surf[2];
+            int idx[] = {faces->lower[0] + 2 * cell + node, faces->lower[1], faces->lower[2]};
+            const double *low =
+              gkyl_array_cfetch(geometry->geo_surf[2].mc2p_nodal_fd, gkyl_range_idx(faces, idx));
+            idx[2] = faces->upper[2];
+            const double *high =
+              gkyl_array_cfetch(geometry->geo_surf[2].mc2p_nodal_fd, gkyl_range_idx(faces, idx));
+            phase += high[2] - low[2];
+
+            int cell_idx[] = {
+              geometry->local.lower[0] + cell, geometry->local.lower[1], geometry->local.lower[2]
+            };
+            const double *coeff = gkyl_array_cfetch(
+              geometry->geo_int.qprofile, gkyl_range_idx(&geometry->local, cell_idx)
+            );
+            double eta[] = {(2 * node - 1) / sqrt(3.0), 0, 0};
+            qvalues[block] = geometry->basis.eval_expand(eta, coeff);
+            TEST_CHECK(fabs(qvalues[block] - reference_q[c][2 * cell + node]) < 1e-8);
+          }
+          double winding_q = tok->theta_orientation * phase / (2 * M_PI);
+          TEST_CHECK(fabs(qvalues[0] - qvalues[1]) < 1e-12);
+          TEST_CHECK(fabs(qvalues[0] - winding_q) < 1e-8);
+          TEST_MSG("stored q %.12g, full-loop winding %.12g", qvalues[0], winding_q);
+        }
+      }
+    }
 
     // Both branches share one poloidal scale. The lower X-point stays at the periodic wrap.
     double width = upper[2] - lower[2], span_theta = width + (phi[2] - plo[2]);
@@ -3149,11 +3344,17 @@ test_tok_core_ray_placement_ho(void)
   }
 }
 
-// Relabel and crop split SOL and core blocks and compare its physical nodes and tangents at equal cell fractions.
+/**
+ * Compare physical nodes and tangents after theta relabeling and cropping.
+ *
+ * @param optional Exercise the optional legacy SOL map instead of main's block cases.
+ */
 static void
-test_tok_block_relative_theta_ho(void)
+tok_check_block_relative_theta(bool optional)
 {
-  for (int block = 0; block < 5; ++block) {
+  // Optional maps cover full and half SOL blocks, with and without straight rays.
+  // Ordered traces use cubic flux; the legacy path also retains DG coverage.
+  for (int block = 0; block < (optional ? 2 : 5); ++block) {
     for (int cocos = 1; cocos <= 3; cocos += 2) {
       for (int ray = 0; ray <= 1; ++ray) {
         TEST_CASE_("block %d, COCOS %d, straight ray %d", block, cocos, ray);
@@ -3169,11 +3370,12 @@ test_tok_block_relative_theta_ho(void)
             },
           .tok_grid_info =
             {
-              .ftype = block == 0 ?
+              .ftype = optional || block == 0 ?
                          GKYL_GEOMETRY_TOKAMAK_DN_SOL_OUT_MID :
                          (block % 2 ? GKYL_GEOMETRY_TOKAMAK_CORE_R : GKYL_GEOMETRY_TOKAMAK_CORE_L),
-              .half_domain = block > 2,
+              .half_domain = optional ? block == 1 : block > 2,
               .straight_xpt_ray = ray,
+              .extend_to_limiter = optional,
               .rmin = 0.1,
               .rmax = 2.,
               .rleft = 0.2,
@@ -3181,14 +3383,14 @@ test_tok_block_relative_theta_ho(void)
               .rclose = 1.5,
               .zmin = -1.4,
               .zmax = 1.4,
-              .use_cubics = cocos == 3,
+              .use_cubics = cocos == 3 || (optional && ray),
             },
         };
         struct gkyl_tok_geo *tok = gkyl_tok_geo_new(&inp.efit_info, &inp.tok_grid_info);
         double lo[] = {tok->psisep, -0.01, 0},
                hi[] = {tok->psisep + tok->theta_orientation * 0.002, 0.01, 0};
         // Keep core rows inside the separatrix so the phase is finite at every sampled node.
-        if (block) {
+        if (block && !optional) {
           lo[0] = tok->psisep - tok->theta_orientation * 0.004;
           hi[0] = tok->psisep - tok->theta_orientation * 0.002;
           inp.tok_grid_info.zmin = inp.tok_grid_info.zmax = 0;
@@ -3215,7 +3417,10 @@ test_tok_block_relative_theta_ho(void)
             lo[2] += inp.grid.dx[2];
             hi[2] -= inp.grid.dx[2];
           }
-          gkyl_rect_grid_init(&inp.grid, 3, lo, hi, (int[]){1, 1, i == 2 ? 4 : 6});
+          // Odd cell counts keep optional DG face samples off the reflected midplane,
+          // where the two one-sided DG gradients need not coincide.
+          int ntheta = (optional ? 7 : 6) - (i == 2 ? 2 : 0);
+          gkyl_rect_grid_init(&inp.grid, 3, lo, hi, (int[]){1, 1, ntheta});
           gkyl_create_grid_ranges(&inp.grid, (int[]){1, 1, 1}, &inp.local_ext, &inp.local);
           inp.global = inp.geo_local = inp.geo_global = inp.local;
           inp.global_ext = inp.geo_local_ext = inp.geo_global_ext = inp.local_ext;
@@ -3232,7 +3437,7 @@ test_tok_block_relative_theta_ho(void)
         // Near a DG turning point, the 1e-10 m arc inversion tolerance is amplified
         // in the toroidal phase and tangent. Allow that accuracy in the core comparison.
         bool legacy_half_core = block > 2 && cocos == 1 && !ray;
-        double tolerance = block && !inp.tok_grid_info.use_cubics ? 1e-6 : 1e-8;
+        double tolerance = !optional && block && !inp.tok_grid_info.use_cubics ? 1e-6 : 1e-8;
         double tangent_tol = legacy_half_core ? 4e-6 : tolerance;
         double phase_tol = legacy_half_core ? 1e-4 : tolerance;
         // Corners, volume nodes and all face directions must retain R, Z and unwrapped phase.
@@ -3265,12 +3470,22 @@ test_tok_block_relative_theta_ho(void)
                                                         geom[2]->geo_surf[dir].mc2p_nodal_fd;
           double crop_error = 0;
           // The surface FD array also contains radial stencil positions.
-          compare_nodes(
+          compare_nodes_impl(
             crop_pos, pos[1], cropped, relabeled, 2, dir == 2 ? 1 : 2, &crop_error,
-            "cropped quadrature positions"
+            "cropped quadrature positions", dir >= 0
           );
           TEST_CHECK(crop_error < 1e-8);
           TEST_MSG("direction %d crop error %.12g", dir, crop_error);
+          if (optional) {
+            const struct gkyl_array *crop_tan = dir < 0 ? geom[2]->geo_int.ddtheta_nodal :
+                                                          geom[2]->geo_surf[dir].ddtheta_nodal;
+            double tangent_error = 0;
+            compare_nodes(
+              crop_tan, tan[1], cropped, relabeled, 2, dir == 2 ? 1 : 2, &tangent_error,
+              "cropped theta derivatives"
+            );
+            TEST_CHECK(tangent_error < 1e-8);
+          }
 
           struct gkyl_range_iter iter;
           gkyl_range_iter_init(&iter, range);
@@ -3279,7 +3494,17 @@ test_tok_block_relative_theta_ho(void)
             const double *a = gkyl_array_cfetch(pos[0], loc), *b = gkyl_array_cfetch(pos[1], loc);
             const double *da = gkyl_array_cfetch(tan[0], loc), *db = gkyl_array_cfetch(tan[1], loc);
             for (int k = 0; k < 3; ++k) {
-              TEST_CHECK(fabs(a[k] - b[k]) < (k == 2 ? phase_tol : tolerance));
+              double position_tol = k == 2 ? phase_tol : tolerance;
+              if (optional && !ray && k == 2 && fabs(da[1]) > 0) {
+                // Two legacy Ridders solves can differ by their 1e-10 m height
+                // tolerance. Near a saddle, dphi/dZ amplifies that uncertainty.
+                position_tol = fmax(position_tol, 2e-10 * fabs(da[2] / da[1]));
+              }
+              TEST_CHECK(fabs(a[k] - b[k]) < position_tol);
+              TEST_MSG(
+                "direction %d, node %ld, component %d: positions %.17g and %.17g", dir, loc, k,
+                a[k], b[k]
+              );
               // Halving the theta width doubles each component of the physical tangent.
               TEST_CHECK(fabs(db[k] / 2 - da[k]) < tangent_tol * fmax(1., fabs(da[k])));
               TEST_MSG(
@@ -3295,6 +3520,122 @@ test_tok_block_relative_theta_ho(void)
       }
     }
   }
+}
+
+static void
+test_tok_block_relative_theta_ho(void)
+{
+  tok_check_block_relative_theta(false);
+}
+
+static void
+test_tok_optional_relative_theta_ho(void)
+{
+  tok_check_block_relative_theta(true);
+}
+
+// Build the optional closed core through its separatrix in both field orientations.
+static void
+test_tok_optional_closed_core_ho(void)
+{
+  struct gk_geometry *reference = NULL;
+  for (int cocos = 3; cocos >= 1; cocos -= 2) {
+    TEST_CASE_("ASDEX closed core, COCOS %d", cocos);
+    struct gkyl_gk_geometry_inp inp = {
+      .geometry_id = GKYL_GEOMETRY_TOKAMAK,
+      .efit_info =
+        {
+          .filepath = "gyrokinetic/data/eqdsk/asdex.geqdsk",
+          .rz_poly_order = 2,
+          .flux_poly_order = 1,
+          .eqdsk_cocos_index = cocos,
+        },
+      .tok_grid_info =
+        {
+          .ftype = GKYL_GEOMETRY_TOKAMAK_CORE,
+          .use_cubics = true,
+          .straight_xpt_ray = true,
+          .redistribute_theta = true,
+          .rclose = 2.,
+          .rleft = .8,
+          .rright = 2.5,
+          .rmin = .8,
+          .rmax = 2.5,
+          .zmin = -1.3,
+          .zmax = 1.,
+        },
+    };
+    struct gkyl_tok_geo *tok = gkyl_tok_geo_new(&inp.efit_info, &inp.tok_grid_info);
+    double lower[] = {tok->psisep - tok->theta_orientation * .02, -.01, 0};
+    double upper[] = {tok->psisep, .01, 0};
+    gkyl_tok_geo_set_extent(&inp.tok_grid_info, tok, &lower[2], &upper[2]);
+    gkyl_rect_grid_init(&inp.grid, 3, lower, upper, (int[]){2, 1, 8});
+    gkyl_cart_modal_serendip(&inp.basis, 3, 1);
+    gkyl_create_grid_ranges(&inp.grid, (int[]){1, 1, 1}, &inp.local_ext, &inp.local);
+    inp.global = inp.geo_local = inp.geo_global = inp.local;
+    inp.global_ext = inp.geo_local_ext = inp.geo_global_ext = inp.local_ext;
+    inp.geo_grid = inp.grid;
+    inp.geo_basis = inp.basis;
+    inp.position_map = gkyl_position_map_null_new();
+    struct gk_geometry *geo = gkyl_gk_geometry_tok_new(&inp);
+
+    // Both ends of the separatrix row must meet at the active cubic X-point.
+    const struct gkyl_range *corn = &geo->nrange_corn;
+    for (int end = 0; end < 2; ++end) {
+      int idx[] = {corn->upper[0], corn->lower[1], end ? corn->upper[2] : corn->lower[2]};
+      const double *rz = gkyl_array_cfetch(geo->geo_corn.mc2p_nodal, gkyl_range_idx(corn, idx));
+      TEST_CHECK(hypot(rz[0] - tok->efit->Rxpt_cubic[0], rz[1] - tok->efit->Zxpt_cubic[0]) < 1e-9);
+    }
+
+    // Reversing poloidal flux reverses traversal of the same poloidal rows.
+    if (reference) {
+      struct gkyl_range_iter it;
+      gkyl_range_iter_init(&it, corn);
+      while (gkyl_range_iter_next(&it)) {
+        int idx[] = {it.idx[0], it.idx[1], corn->lower[2] + corn->upper[2] - it.idx[2]};
+        const double *actual =
+          gkyl_array_cfetch(geo->geo_corn.mc2p_nodal, gkyl_range_idx(corn, it.idx));
+        const double *expected = gkyl_array_cfetch(
+          reference->geo_corn.mc2p_nodal, gkyl_range_idx(&reference->nrange_corn, idx)
+        );
+        TEST_CHECK(hypot(actual[0] - expected[0], actual[1] - expected[1]) < 1e-8);
+      }
+    }
+
+    // Interior tangents must follow B_p; accepted volume and face metrics remain positive.
+    for (int dir = -1; dir < 3; ++dir) {
+      const struct gkyl_range *range = dir < 0 ? &geo->nrange_int : &geo->nrange_surf[dir];
+      const struct gkyl_array *pos = dir < 0 ? geo->geo_int.mc2p_nodal :
+                                               geo->geo_surf[dir].mc2p_nodal_fd;
+      const struct gkyl_array *tan = dir < 0 ? geo->geo_int.ddtheta_nodal :
+                                               geo->geo_surf[dir].ddtheta_nodal;
+      const struct gkyl_array *jac = dir < 0 ? geo->geo_int.jacobgeo_nodal :
+                                               geo->geo_surf[dir].jacobgeo_nodal;
+      struct gkyl_range_iter it;
+      gkyl_range_iter_init(&it, range);
+      while (gkyl_range_iter_next(&it)) {
+        long loc = gkyl_range_idx(range, it.idx);
+        const double *rz = gkyl_array_cfetch(pos, loc), *tangent = gkyl_array_cfetch(tan, loc);
+        const double *j = gkyl_array_cfetch(jac, loc);
+        double flux[3];
+        tok_test_flux_gradient(tok, rz, flux);
+        TEST_CHECK(gkyl_is_dfinite(j[0]) && j[0] > 0);
+        TEST_CHECK(
+          -tangent[0] * flux[2] + tangent[1] * flux[1] >
+          .99999 * hypot(tangent[0], tangent[1]) * hypot(flux[1], flux[2])
+        );
+      }
+    }
+
+    gkyl_position_map_release(inp.position_map);
+    gkyl_tok_geo_release(tok);
+    if (reference) {
+      gkyl_gk_geometry_release(geo);
+    } else {
+      reference = geo;
+    }
+  }
+  gkyl_gk_geometry_release(reference);
 }
 
 // Short target wholly inside the NSTX-U separatrix at the magnetic-axis midplane.
@@ -3352,58 +3693,71 @@ test_tok_half_sol_plates_ho(void)
   inp.geo_basis = inp.basis;
   inp.position_map = gkyl_position_map_null_new();
 
-  for (int cubic = 0; cubic <= 1; ++cubic) {
-    block->use_cubics = cubic;
-    inp.efit_info.eqdsk_cocos_index = cubic ? 1 : 3;
-    for (int ray = 0; ray <= 1; ++ray) {
-      block->straight_xpt_ray = ray;
-      struct gk_geometry *reference = NULL;
-      double ref_arc, ref_lo, ref_hi;
-      for (int omit = 0; omit < 3; ++omit) {
-        TEST_CASE_(
-          "cubic=%d straight ray=%d omit lower=%d upper=%d", cubic, ray, omit == 1, omit == 2
-        );
-        block->plate_func_lower = omit == 1 ? NULL : tok_sloped_outer_plate;
-        block->plate_func_upper = omit == 2 ? NULL : tok_sloped_upper_plate;
-        struct gkyl_tok_geo *tok = gkyl_tok_geo_new(&inp.efit_info, block);
-        double lower[] = {tok->psisep, -0.01, 0},
-               upper[] = {tok->psisep + tok->theta_orientation * 0.001, 0.01, 0};
-        if (ray) {
-          double arc = gkyl_tok_geo_separatrix_arc(block, tok);
-          TEST_ASSERT(arc > 0);
+  for (int optional = 0; optional <= 1; ++optional) {
+    block->extend_to_limiter = optional;
+    for (int cubic = 0; cubic <= 1; ++cubic) {
+      block->use_cubics = cubic;
+      inp.efit_info.eqdsk_cocos_index = cubic ? 1 : 3;
+      for (int ray = 0; ray <= 1; ++ray) {
+        block->straight_xpt_ray = ray;
+        // Keep the sloped outboard plate for both construction paths. Near the
+        // X-point, the DG arc refinement must tolerate modal-sum roundoff.
+        block->ftype = GKYL_GEOMETRY_TOKAMAK_DN_SOL_OUT_LO;
+        block->rclose = 1.5;
+        struct gk_geometry *reference = NULL;
+        double ref_arc, ref_lo, ref_hi;
+        for (int omit = 0; omit < 3; ++omit) {
+          TEST_CASE_(
+            "optional=%d cubic=%d straight ray=%d omit lower=%d upper=%d", optional, cubic, ray,
+            omit == 1, omit == 2
+          );
+          block->plate_func_lower = omit == 1 ? NULL : tok_sloped_outer_plate;
+          block->plate_func_upper = omit == 2 ? NULL : tok_sloped_upper_plate;
+          struct gkyl_tok_geo *tok = gkyl_tok_geo_new(&inp.efit_info, block);
+          TEST_CHECK(gkyl_tok_geo_check_plate_coverage(tok, block, tok->psisep));
+          double lower[] = {tok->psisep, -0.01, 0},
+                 upper[] = {tok->psisep + tok->theta_orientation * 0.001, 0.01, 0};
+          if (ray) {
+            double arc = gkyl_tok_geo_separatrix_arc(block, tok);
+            TEST_ASSERT(arc > 0);
+            if (!omit) {
+              ref_arc = arc;
+            } else {
+              TEST_CHECK(fabs(arc - ref_arc) < 1e-12);
+            }
+          }
+          gkyl_tok_geo_set_extent(block, tok, &lower[2], &upper[2]);
+          gkyl_tok_geo_release(tok);
+
+          // Build the entire block, including the far ray and the height-based integrals.
+          gkyl_rect_grid_init(&inp.grid, 3, lower, upper, (int[]){1, 1, 8});
+          gkyl_create_grid_ranges(&inp.grid, (int[]){1, 1, 1}, &inp.local_ext, &inp.local);
+          inp.global = inp.geo_local = inp.geo_global = inp.local;
+          inp.global_ext = inp.geo_local_ext = inp.geo_global_ext = inp.local_ext;
+          inp.geo_grid = inp.grid;
+          struct gk_geometry *geo = gkyl_gk_geometry_tok_new(&inp);
           if (!omit) {
-            ref_arc = arc;
+            reference = geo;
+            ref_lo = lower[2];
+            ref_hi = upper[2];
           } else {
-            TEST_CHECK(fabs(arc - ref_arc) < 1e-12);
+            TEST_CHECK(fabs(lower[2] - ref_lo) < 1e-12 && fabs(upper[2] - ref_hi) < 1e-12);
+            double error = 0;
+            compare_nodes(
+              geo->geo_corn.mc2p_nodal, reference->geo_corn.mc2p_nodal, &geo->nrange_corn,
+              &reference->nrange_corn, 0, 0, &error, "half SOL plate corners"
+            );
+            TEST_CHECK(error < 1e-11);
+            error = 0;
+            compare_interior_geometry(geo, reference, 0, 0, &error);
+            // Derivatives amplify endpoint roundoff by the finite-difference step.
+            TEST_CHECK(error < 1e-9);
+            TEST_MSG("half SOL metric error %.17g", error);
+            gkyl_gk_geometry_release(geo);
           }
         }
-        gkyl_tok_geo_set_extent(block, tok, &lower[2], &upper[2]);
-        gkyl_tok_geo_release(tok);
-
-        // Build the entire block, including the far ray and the height-based integrals.
-        gkyl_rect_grid_init(&inp.grid, 3, lower, upper, (int[]){1, 1, 8});
-        gkyl_create_grid_ranges(&inp.grid, (int[]){1, 1, 1}, &inp.local_ext, &inp.local);
-        inp.global = inp.geo_local = inp.geo_global = inp.local;
-        inp.global_ext = inp.geo_local_ext = inp.geo_global_ext = inp.local_ext;
-        inp.geo_grid = inp.grid;
-        struct gk_geometry *geo = gkyl_gk_geometry_tok_new(&inp);
-        if (!omit) {
-          reference = geo;
-          ref_lo = lower[2];
-          ref_hi = upper[2];
-        } else {
-          TEST_CHECK(fabs(lower[2] - ref_lo) < 1e-12 && fabs(upper[2] - ref_hi) < 1e-12);
-          double error = 0;
-          compare_nodes(
-            geo->geo_corn.mc2p_nodal, reference->geo_corn.mc2p_nodal, &geo->nrange_corn,
-            &reference->nrange_corn, 0, 0, &error, "half SOL plate corners"
-          );
-          compare_interior_geometry(geo, reference, 0, 0, &error);
-          TEST_CHECK(error < 1e-11);
-          gkyl_gk_geometry_release(geo);
-        }
+        gkyl_gk_geometry_release(reference);
       }
-      gkyl_gk_geometry_release(reference);
     }
   }
   gkyl_position_map_release(inp.position_map);
@@ -3411,6 +3765,8 @@ test_tok_half_sol_plates_ho(void)
   // On the original asymmetric equilibrium, solve for the flux on each plate curve
   // separately. The reflected strike generally has a different plate parameter.
   inp.efit_info.reflect = false;
+  block->ftype = GKYL_GEOMETRY_TOKAMAK_DN_SOL_OUT_LO;
+  block->rclose = 1.5;
   block->plate_func_lower = NULL;
   block->plate_func_upper = tok_sloped_upper_plate;
   struct gkyl_tok_geo *tok = gkyl_tok_geo_new(&inp.efit_info, block);
@@ -3525,6 +3881,61 @@ tok_check_extent_rejected(struct gkyl_tok_geo_grid_inp *block, struct gkyl_tok_g
   int status;
   TEST_ASSERT(waitpid(child, &status, 0) == child);
   TEST_CHECK(WIFEXITED(status) && WEXITSTATUS(status) == EXIT_FAILURE);
+}
+
+// A required chain must not leave usable legacy extents after its X-point is unavailable.
+static void
+test_tok_optional_extent_chain_ho(void)
+{
+  struct gkyl_efit_inp eq = {
+    .filepath = "gyrokinetic/data/eqdsk/nstxu_DN.geqdsk",
+    .reflect = true,
+    .eqdsk_cocos_index = 3,
+    .rz_poly_order = 2,
+    .flux_poly_order = 1,
+  };
+  struct gkyl_tok_geo_grid_inp block = {
+    .ftype = GKYL_GEOMETRY_TOKAMAK_DN_SOL_OUT_LO,
+    .half_domain = true,
+    .straight_xpt_ray = true,
+    .extend_to_limiter = true,
+    .plate_spec = true,
+    .plate_func_lower = tok_sloped_outer_plate,
+    .plate_func_upper = tok_sloped_upper_plate,
+    .rmin = 0.1,
+    .rmax = 2.,
+    .rleft = 0.2,
+    .rright = 1.5,
+    .rclose = 1.5,
+    .zmin = -1.4,
+    .zmax = 1.4,
+  };
+  for (int cubic = 0; cubic <= 1; ++cubic) {
+    TEST_CASE_("cubic=%d", cubic);
+    block.use_cubics = cubic;
+    struct gkyl_tok_geo *tok = gkyl_tok_geo_new(&eq, &block);
+    double lo, hi;
+    double arc = gkyl_tok_geo_separatrix_arc(&block, tok);
+    TEST_ASSERT(arc > 0);
+    gkyl_tok_geo_set_extent(&block, tok, &lo, &hi);
+    TEST_CHECK(hi > lo);
+
+    // Preserve the legacy coordinates but remove the active reconstruction's
+    // detected saddle. Plate lookup succeeds; required chain measurement fails.
+    int *count = cubic ? &tok->efit->num_xpts_cubic : &tok->efit->num_xpts;
+    int saved = *count;
+    *count = 0;
+    TEST_CHECK(gkyl_tok_geo_check_plate_coverage(tok, &block, tok->psisep));
+    TEST_CHECK(gkyl_tok_geo_separatrix_arc(&block, tok) == -1);
+    tok_check_extent_rejected(&block, tok);
+
+    // A failed query must not poison a later valid construction.
+    *count = saved;
+    TEST_CHECK(gkyl_tok_geo_separatrix_arc(&block, tok) == arc);
+    gkyl_tok_geo_set_extent(&block, tok, &lo, &hi);
+    TEST_CHECK(hi > lo);
+    gkyl_tok_geo_release(tok);
+  }
 }
 
 // Check that block sizing and extent assignment agree on a one-X-point equilibrium.
@@ -3760,6 +4171,1031 @@ test_tok_sol_callback_window_ho(void)
   }
 }
 
+// Optional height maps must reject an opposite-leg plate or a clipped strike,
+// even when no wall enforcement is requested. Positive controls check the actual face.
+static void
+test_tok_optional_plate_window_ho(void)
+{
+  struct gkyl_efit_inp eq = {
+    .filepath = "gyrokinetic/data/eqdsk/nstxu_DN.geqdsk",
+    .reflect = true,
+    .rz_poly_order = 2,
+    .flux_poly_order = 1,
+  };
+  for (int cubic = 0; cubic <= 1; ++cubic) {
+    for (int cocos = 1; cocos <= 3; cocos += 2) {
+      eq.eqdsk_cocos_index = cocos;
+      for (int bad = 0; bad < 4; ++bad) {
+        TEST_CASE_("cubic=%d cocos=%d invalid=%d", cubic, cocos, bad);
+        struct gkyl_gk_geometry_inp inp = {
+          .geometry_id = GKYL_GEOMETRY_TOKAMAK,
+          .efit_info = eq,
+          .tok_grid_info =
+            {
+              .ftype = GKYL_GEOMETRY_TOKAMAK_DN_SOL_IN_LO,
+              .extend_to_limiter = true,
+              .use_cubics = cubic,
+              .plate_spec = true,
+              .rmin = bad == 2 ? 0.28 : 0.1,
+              .rmax = 2.,
+              .rleft = 0.2,
+              .rright = 1.5,
+              .rclose = 0.2,
+              .zmin = -1.4,
+              .zmax = 1.4,
+              .plate_func_lower = bad == 1 ? tok_outer_plate : tok_inner_plate,
+              .plate_func_upper = bad == 3 ? NULL : tok_inner_upper_plate,
+            },
+        };
+        struct gkyl_tok_geo_grid_inp *block = &inp.tok_grid_info;
+        struct gkyl_tok_geo *tok = gkyl_tok_geo_new(&eq, block);
+        if (bad) {
+          // The query fails without aborting; extent assignment must reject,
+          // not return bounds that later trace onto a different plate/leg.
+          block->straight_xpt_ray = true;
+          TEST_CHECK(gkyl_tok_geo_separatrix_arc(block, tok) == -1);
+          block->straight_xpt_ray = false;
+          fflush(NULL);
+          pid_t child = fork();
+          TEST_ASSERT(child >= 0);
+          if (!child) {
+            double lo, hi;
+            gkyl_tok_geo_set_extent(block, tok, &lo, &hi);
+            _exit(EXIT_SUCCESS);
+          }
+          int status;
+          TEST_ASSERT(waitpid(child, &status, 0) == child);
+          TEST_CHECK(
+            (WIFSIGNALED(status) && WTERMSIG(status) == SIGABRT) ||
+            (WIFEXITED(status) && WEXITSTATUS(status) == EXIT_FAILURE)
+          );
+        } else {
+          double lower[] = {tok->psisep, -0.01, 0};
+          double upper[] = {tok->psisep + tok->theta_orientation * 0.001, 0.01, 0};
+          gkyl_tok_geo_set_extent(block, tok, &lower[2], &upper[2]);
+          gkyl_rect_grid_init(&inp.grid, 3, lower, upper, (int[]){1, 1, 8});
+          gkyl_cart_modal_serendip(&inp.basis, 3, 1);
+          inp.geo_basis = inp.basis;
+          gkyl_create_grid_ranges(&inp.grid, (int[]){1, 1, 1}, &inp.local_ext, &inp.local);
+          inp.global = inp.geo_local = inp.geo_global = inp.local;
+          inp.global_ext = inp.geo_local_ext = inp.geo_global_ext = inp.local_ext;
+          inp.geo_grid = inp.grid;
+          inp.position_map = gkyl_position_map_null_new();
+          struct gk_geometry *geo = gkyl_gk_geometry_tok_new(&inp);
+
+          // Both radial face nodes must actually lie on the declared lower plate.
+          for (int ip = geo->nrange_corn.lower[0]; ip <= geo->nrange_corn.upper[0]; ++ip) {
+            int idx[] = {
+              ip, geo->nrange_corn.lower[1],
+              tok->theta_orientation > 0 ? geo->nrange_corn.upper[2] : geo->nrange_corn.lower[2]
+            };
+            const double *rz =
+              gkyl_array_cfetch(geo->geo_corn.mc2p_nodal, gkyl_range_idx(&geo->nrange_corn, idx));
+            TEST_CHECK(rz[0] >= 0.11 && rz[0] <= 0.4);
+            TEST_CHECK(fabs(rz[1] + 1.4) < 1e-8);
+          }
+          gkyl_gk_geometry_release(geo);
+          gkyl_position_map_release(inp.position_map);
+        }
+        gkyl_tok_geo_release(tok);
+      }
+    }
+  }
+}
+
+// Cross both lower legs while traversing the floor from outboard to inboard.
+static void
+tok_floor_plate(double s, double *rz)
+{
+  rz[0] = 0.9 - 0.8 * s;
+  rz[1] = -1.4;
+}
+
+// Reverse the same floor curve; physical strike selection must not depend on parameter direction.
+static void
+tok_floor_plate_reversed(double s, double *rz)
+{
+  tok_floor_plate(1 - s, rz);
+}
+
+// Coverage must reject wrong-leg and clipped strikes identically for supplied
+// callbacks and either reflected half-domain partner.
+static void
+test_tok_plate_coverage_ho(void)
+{
+  struct gkyl_efit_inp eq = {
+    .filepath = "gyrokinetic/data/eqdsk/nstxu_DN.geqdsk",
+    .reflect = true,
+    .rz_poly_order = 2,
+    .flux_poly_order = 1,
+  };
+  for (int cubic = 0; cubic <= 1; ++cubic) {
+    for (int cocos = 1; cocos <= 3; cocos += 2) {
+      eq.eqdsk_cocos_index = cocos;
+      for (int outer = 0; outer <= 1; ++outer) {
+        for (int bad = 0; bad < 3; ++bad) {
+          for (int omit = 0; omit < 3; ++omit) {
+            TEST_CASE_(
+              "cubic=%d cocos=%d outer=%d invalid=%d omit=%d", cubic, cocos, outer, bad, omit
+            );
+
+            // Keep the physical plate unchanged when omitting either callback.
+            bool plate_outer = bad == 1 ? !outer : outer;
+            struct gkyl_tok_geo_grid_inp block = {
+              .ftype = outer ? GKYL_GEOMETRY_TOKAMAK_DN_SOL_OUT_LO :
+                               GKYL_GEOMETRY_TOKAMAK_DN_SOL_IN_LO,
+              .half_domain = true,
+              .extend_to_limiter = true,
+              .use_cubics = cubic,
+              .plate_spec = true,
+              .rmin = 0.1,
+              .rmax = 2.,
+              .rleft = 0.2,
+              .rright = 1.5,
+              .rclose = outer ? 1.5 : 0.2,
+              .zmin = -1.4,
+              .zmax = 1.4,
+              .plate_func_lower = omit == 1 ? NULL :
+                                              (plate_outer ? tok_outer_plate : tok_inner_plate),
+              .plate_func_upper =
+                omit == 2 ? NULL : (plate_outer ? tok_outer_upper_plate : tok_inner_upper_plate),
+            };
+            struct gkyl_tok_geo *tok = gkyl_tok_geo_new(&eq, &block);
+
+            // Exclude a previously admissible strike, testing both radial bounds.
+            if (bad == 2) {
+              double rz[2];
+              TEST_ASSERT(tok_optional_plate_point(&block, tok, true, tok->psisep, rz));
+              if (outer) {
+                block.rmax = rz[0] - 1e-4;
+              } else {
+                block.rmin = rz[0] + 1e-4;
+              }
+            }
+
+            // Original callback failures retain status 2; only explicit-target
+            // failures are eligible for the radial-adjustment retry (status 1).
+            TEST_CHECK(tok_plate_coverage_status(tok, &block, tok->psisep) == (bad ? 2 : 0));
+            TEST_CHECK(gkyl_tok_geo_check_plate_coverage(tok, &block, tok->psisep) == !bad);
+            gkyl_tok_geo_release(tok);
+          }
+        }
+      }
+    }
+  }
+}
+
+// Traverse the inner plate twice, giving same-sign endpoint residuals and two interior roots.
+static void
+tok_retraced_inner_plate(double s, double *rz)
+{
+  tok_inner_plate(4 * s * (1 - s), rz);
+}
+
+// Supply the explicit reflected partner of the retraced inner plate.
+static void
+tok_retraced_inner_upper_plate(double s, double *rz)
+{
+  tok_retraced_inner_plate(s, rz);
+  rz[1] = -rz[1];
+}
+
+/**
+ * Check optional sizing and the actual inner material face, saving or comparing its map.
+ *
+ * @param eq Equilibrium used by the NSTX fixtures.
+ * @param block Block declaration, copied before setting its extent.
+ * @param private_flux Whether the radial interval runs toward the magnetic axis.
+ * @param reference Saved corner map; initially NULL to establish a reference.
+ * @return Measured separatrix arc (zero for height-based construction without an arc query).
+ */
+static double
+tok_check_optional_inner_plate_grid(
+  struct gkyl_efit_inp eq, struct gkyl_tok_geo_grid_inp block, bool private_flux,
+  struct gkyl_array **reference
+)
+{
+  struct gkyl_tok_geo *tok = gkyl_tok_geo_new(&eq, &block);
+  TEST_ASSERT(gkyl_tok_geo_check_plate_coverage(tok, &block, tok->psisep));
+  double arc = block.straight_xpt_ray ? gkyl_tok_geo_separatrix_arc(&block, tok) : 0;
+  TEST_ASSERT(!block.straight_xpt_ray || arc > 0);
+
+  // Size and construct the complete block, not just the callback intersection.
+  struct gkyl_gk_geometry_inp inp = {.geometry_id = GKYL_GEOMETRY_TOKAMAK, .efit_info = eq};
+  double lower[] = {tok->psisep, -0.01, 0};
+  double upper[] = {tok->psisep + (private_flux ? -1 : 1) * tok->theta_orientation * 0.001, 0.01, 0};
+  gkyl_tok_geo_set_extent(&block, tok, &lower[2], &upper[2]);
+  inp.tok_grid_info = block;
+  gkyl_rect_grid_init(&inp.grid, 3, lower, upper, (int[]){1, 1, 8});
+  gkyl_cart_modal_serendip(&inp.basis, 3, 1);
+  inp.geo_basis = inp.basis;
+  gkyl_create_grid_ranges(&inp.grid, (int[]){1, 1, 1}, &inp.local_ext, &inp.local);
+  inp.global = inp.geo_local = inp.geo_global = inp.local;
+  inp.global_ext = inp.geo_local_ext = inp.geo_global_ext = inp.local_ext;
+  inp.geo_grid = inp.grid;
+  inp.position_map = gkyl_position_map_null_new();
+  struct gk_geometry *geo = gkyl_gk_geometry_tok_new(&inp);
+
+  // The material face stays on the inner leg at both radial nodes.
+  for (int ip = geo->nrange_corn.lower[0]; ip <= geo->nrange_corn.upper[0]; ++ip) {
+    int idx[] = {
+      ip, geo->nrange_corn.lower[1],
+      tok->theta_orientation > 0 ? geo->nrange_corn.upper[2] : geo->nrange_corn.lower[2]
+    };
+    const double *rz =
+      gkyl_array_cfetch(geo->geo_corn.mc2p_nodal, gkyl_range_idx(&geo->nrange_corn, idx));
+    TEST_CHECK(rz[0] > block.rmin && rz[0] < 0.4);
+    TEST_CHECK(fabs(rz[1] + 1.4) < 1e-10);
+  }
+  if (*reference) {
+    struct gkyl_range_iter iter;
+    gkyl_range_iter_init(&iter, &geo->nrange_corn);
+    while (gkyl_range_iter_next(&iter)) {
+      long loc = gkyl_range_idx(&geo->nrange_corn, iter.idx);
+      const double *actual = gkyl_array_cfetch(geo->geo_corn.mc2p_nodal, loc);
+      const double *expected = gkyl_array_cfetch(*reference, loc);
+      int xpt_index = tok->theta_orientation > 0 ? geo->nrange_corn.lower[2] :
+                                                   geo->nrange_corn.upper[2];
+      for (int comp = 0; comp < 3; ++comp) {
+        // The separatrix phase is singular at the X-point. Its contour
+        // integration stops at sqrt(DBL_EPSILON) relative accuracy.
+        bool xpt_phase = private_flux && comp == 2 && iter.idx[0] == geo->nrange_corn.lower[0] &&
+                         iter.idx[2] == xpt_index;
+        double tol = xpt_phase ? 4 * sqrt(DBL_EPSILON) : 1e-10;
+        TEST_CHECK(
+          gkyl_is_dfinite(actual[comp]) && gkyl_is_dfinite(expected[comp]) &&
+          fabs(actual[comp] - expected[comp]) < tol * fmax(1., fabs(expected[comp]))
+        );
+        TEST_MSG(
+          "optional plate reference at %d %d %d component %d: actual %.17g reference %.17g",
+          iter.idx[0], iter.idx[1], iter.idx[2], comp, actual[comp], expected[comp]
+        );
+      }
+    }
+  } else {
+    *reference = gkyl_array_clone(geo->geo_corn.mc2p_nodal);
+  }
+
+  gkyl_gk_geometry_release(geo);
+  gkyl_position_map_release(inp.position_map);
+  gkyl_tok_geo_release(tok);
+  return arc;
+}
+
+// A horizontal limiter callback crossing both radial branches of an LTX flux surface.
+static void
+tok_iwl_wide_plate(double s, double *rz)
+{
+  rz[0] = 0.2 + 0.4 * s;
+  rz[1] = -0.05;
+}
+
+// Traverse the same limiter callback in the opposite direction.
+static void
+tok_iwl_wide_plate_reversed(double s, double *rz)
+{
+  tok_iwl_wide_plate(1 - s, rz);
+}
+
+// Retain only the inboard crossing as a reference for the wide callback.
+static void
+tok_iwl_short_plate(double s, double *rz)
+{
+  rz[0] = 0.2 + 0.15 * s;
+  rz[1] = -0.05;
+}
+
+// Multiple limiter crossings must preserve the requested IWL branch without requiring an X-point.
+static void
+test_tok_optional_iwl_multi_plate_ho(void)
+{
+  struct gkyl_efit_inp eq = {
+    .filepath = "gyrokinetic/data/eqdsk/LTX_103955_04.eqdsk",
+    .rz_poly_order = 2,
+    .flux_poly_order = 1,
+  };
+  for (int cubic = 0; cubic <= 1; ++cubic) {
+    for (int cocos = 1; cocos <= 3; cocos += 2) {
+      TEST_CASE_("cubic=%d cocos=%d", cubic, cocos);
+      eq.eqdsk_cocos_index = cocos;
+      struct gkyl_tok_geo_grid_inp block = {
+        .ftype = GKYL_GEOMETRY_TOKAMAK_IWL,
+        .use_cubics = cubic,
+        .plate_spec = true,
+        .plate_func_lower = tok_iwl_short_plate,
+        .rleft = 0.1,
+        .rright = 0.7,
+        .rmin = 0.09,
+        .rmax = 0.75,
+      };
+      struct gkyl_tok_geo *tok = gkyl_tok_geo_new(&eq, &block);
+      tok->rmin = block.rmin;
+      tok->rmax = block.rmax;
+      const double *rx, *zx;
+      TEST_CHECK(tok_geo_xpts(tok, &rx, &zx) == 0);
+      double psi = 0.5 * (tok->efit->simag + tok->psisep);
+
+      // Verify that the full callback crosses both branches and the reference only the inner one.
+      double radius[16], slope[16], dr[16], dz[16];
+      int nr = gkyl_tok_geo_R_psiZ(tok, psi, -0.05, 16, radius, slope, dr, dz);
+      TEST_ASSERT(nr >= 2);
+      TEST_CHECK(0.2 < radius[0] && radius[0] < 0.35);
+      TEST_CHECK(0.35 < radius[nr - 1] && radius[nr - 1] < 0.6);
+      double reference[2];
+      TEST_ASSERT(tok_optional_plate_point(&block, tok, true, psi, reference));
+
+      for (int reverse = 0; reverse <= 1; ++reverse) {
+        block.plate_func_lower = reverse ? tok_iwl_wide_plate_reversed : tok_iwl_wide_plate;
+        tok->plate_func_lower = block.plate_func_lower;
+        double actual[2];
+        bool found = tok_optional_plate_point(&block, tok, true, psi, actual);
+        TEST_CHECK(found);
+        if (found) {
+          TEST_CHECK(fabs(actual[0] - reference[0]) < 1e-8);
+          TEST_CHECK(fabs(actual[1] - reference[1]) < 1e-8);
+        }
+
+        // Clipping the inner crossing must not make the outer branch an acceptable replacement.
+        struct gkyl_tok_geo_grid_inp clipped = block;
+        clipped.rmin = 0.35;
+        TEST_CHECK(!tok_optional_plate_point(&clipped, tok, true, psi, actual));
+      }
+      gkyl_tok_geo_release(tok);
+    }
+  }
+}
+
+// A floor callback reaching both legs must select the PF leg in either parameter direction.
+static void
+test_tok_optional_pf_multi_plate_ho(void)
+{
+  struct gkyl_efit_inp eq = {
+    .filepath = "gyrokinetic/data/eqdsk/nstxu_DN.geqdsk",
+    .reflect = true,
+    .rz_poly_order = 2,
+    .flux_poly_order = 1,
+  };
+  for (int cubic = 0; cubic <= 1; ++cubic) {
+    for (int cocos = 1; cocos <= 3; cocos += 2) {
+      eq.eqdsk_cocos_index = cocos;
+      struct gkyl_tok_geo_grid_inp block = {
+        .ftype = GKYL_GEOMETRY_TOKAMAK_PF_LO_L,
+        .half_domain = true,
+        .extend_to_limiter = true,
+        .straight_xpt_ray = true,
+        .use_cubics = cubic,
+        .plate_spec = true,
+        .plate_func_lower = tok_outer_plate,
+        .plate_func_upper = tok_inner_plate,
+        .rmin = 0.1,
+        .rmax = 2.,
+        .rleft = 0.2,
+        .rright = 1.5,
+        .rclose = 0.2,
+        .zmin_left = -1.4,
+        .zmin_right = -1.4,
+      };
+      struct gkyl_array *reference = NULL;
+      double arc = tok_check_optional_inner_plate_grid(eq, block, true, &reference);
+      for (int reverse = 0; reverse <= 1; ++reverse) {
+        TEST_CASE_("cubic=%d cocos=%d reverse=%d", cubic, cocos, reverse);
+        block.plate_func_upper = reverse ? tok_floor_plate_reversed : tok_floor_plate;
+        double actual = tok_check_optional_inner_plate_grid(eq, block, true, &reference);
+        TEST_CHECK(fabs(actual - arc) < 1e-10);
+
+        // Removing the required inner strike must not select the still-available outer one.
+        struct gkyl_tok_geo_grid_inp clipped = block;
+        clipped.rmin = 0.28;
+        struct gkyl_tok_geo *tok = gkyl_tok_geo_new(&eq, &clipped);
+        TEST_CHECK(gkyl_tok_geo_separatrix_arc(&clipped, tok) == -1);
+        tok_check_extent_rejected(&clipped, tok);
+        gkyl_tok_geo_release(tok);
+      }
+      gkyl_array_release(reference);
+    }
+  }
+}
+
+// Missing half-domain partners use the same multi-root scan as explicit callbacks.
+// Retraced segments must also retain a consistent traversal when projecting
+// adjacent strikes; roundoff must not manufacture a fold between the copies.
+static void
+test_tok_optional_reflected_multi_plate_ho(void)
+{
+  struct gkyl_efit_inp eq = {
+    .filepath = "gyrokinetic/data/eqdsk/nstxu_DN.geqdsk",
+    .reflect = true,
+    .rz_poly_order = 2,
+    .flux_poly_order = 1,
+  };
+  for (int cubic = 0; cubic <= 1; ++cubic) {
+    for (int ray = 0; ray <= 1; ++ray) {
+      struct gkyl_tok_geo_grid_inp block = {
+        .ftype = GKYL_GEOMETRY_TOKAMAK_DN_SOL_IN_LO,
+        .half_domain = true,
+        .extend_to_limiter = true,
+        .straight_xpt_ray = ray,
+        .use_cubics = cubic,
+        .plate_spec = true,
+        .rmin = 0.1,
+        .rmax = 2.,
+        .rleft = 0.2,
+        .rright = 1.5,
+        .rclose = 0.2,
+        .zmin = -1.4,
+        .zmax = 1.4,
+      };
+      struct gkyl_array *reference = NULL;
+      double arc = 0;
+      for (int omit = 0; omit < 3; ++omit) {
+        TEST_CASE_("cubic=%d ray=%d omit=%d", cubic, ray, omit);
+        block.plate_func_lower = omit == 1 ? NULL : tok_retraced_inner_plate;
+        block.plate_func_upper = omit == 2 ? NULL : tok_retraced_inner_upper_plate;
+        double actual = tok_check_optional_inner_plate_grid(eq, block, false, &reference);
+        if (!omit) {
+          arc = actual;
+        } else {
+          TEST_CHECK(fabs(actual - arc) < 1e-12);
+        }
+      }
+      gkyl_array_release(reference);
+    }
+  }
+}
+
+// Callback data for a truncated portion of the NSTX lower inboard wall segment.
+static struct {
+  double a[2], b[2], stop;
+  bool reversed;
+} tok_target_plate;
+
+// Follow the selected wall segment up to stop, optionally reversing its parameter.
+static void
+tok_target_lower_plate(double s, double *rz)
+{
+  double t = tok_target_plate.stop * (tok_target_plate.reversed ? 1 - s : s);
+  for (int d = 0; d < 2; ++d) {
+    rz[d] = tok_target_plate.a[d] + t * (tok_target_plate.b[d] - tok_target_plate.a[d]);
+  }
+}
+
+// Provide the reflected partner of the lower wall callback.
+static void
+tok_target_upper_plate(double s, double *rz)
+{
+  tok_target_lower_plate(s, rz);
+  rz[1] = -rz[1];
+}
+
+/**
+ * Construct a complete NSTX SOL leg block for target-description comparisons.
+ *
+ * @param eq Equilibrium and flux reconstruction.
+ * @param block Physical block declaration; the helper sets a local copy's theta extent.
+ * @return Owned geometry, to be released by the caller.
+ */
+static struct gk_geometry *
+tok_build_target_grid(struct gkyl_efit_inp eq, struct gkyl_tok_geo_grid_inp block)
+{
+  struct gkyl_tok_geo *tok = gkyl_tok_geo_new(&eq, &block);
+  double lower[] = {tok->psisep, -0.01, 0};
+  double upper[] = {tok->psisep + tok->theta_orientation * 0.001, 0.01, 0};
+  TEST_ASSERT(gkyl_tok_geo_check_plate_coverage(tok, &block, lower[0]));
+  TEST_ASSERT(gkyl_tok_geo_check_plate_coverage(tok, &block, upper[0]));
+  TEST_ASSERT(gkyl_tok_geo_separatrix_arc(&block, tok) > 0);
+  gkyl_tok_geo_set_extent(&block, tok, &lower[2], &upper[2]);
+
+  // Build the full radial and parallel interval, including its material face.
+  struct gkyl_gk_geometry_inp inp = {
+    .geometry_id = GKYL_GEOMETRY_TOKAMAK,
+    .efit_info = eq,
+    .tok_grid_info = block,
+  };
+  gkyl_rect_grid_init(&inp.grid, 3, lower, upper, (int[]){1, 1, 8});
+  gkyl_cart_modal_serendip(&inp.basis, 3, 1);
+  inp.geo_basis = inp.basis;
+  gkyl_create_grid_ranges(&inp.grid, (int[]){1, 1, 1}, &inp.local_ext, &inp.local);
+  inp.global = inp.geo_local = inp.geo_global = inp.local;
+  inp.global_ext = inp.geo_local_ext = inp.geo_global_ext = inp.local_ext;
+  inp.geo_grid = inp.grid;
+  inp.position_map = gkyl_position_map_null_new();
+  struct gk_geometry *geo = gkyl_gk_geometry_tok_new(&inp);
+
+  // All production interior Jacobians must remain positive and finite.
+  struct gkyl_range_iter it;
+  gkyl_range_iter_init(&it, &geo->nrange_int);
+  while (gkyl_range_iter_next(&it)) {
+    const double *jac =
+      gkyl_array_cfetch(geo->geo_int.jacobgeo_nodal, gkyl_range_idx(&geo->nrange_int, it.idx));
+    TEST_CHECK(gkyl_is_dfinite(jac[0]) && jac[0] > 0);
+  }
+  gkyl_position_map_release(inp.position_map);
+  gkyl_tok_geo_release(tok);
+  return geo;
+}
+
+/**
+ * Shift the inboard plate vertically without retaining callback state.
+ *
+ * @param s Plate parameter in [0,1].
+ * @param height Vertical shift [m].
+ * @param rz Output physical R,Z coordinates [m].
+ */
+static void
+tok_shift_inner_plate(double s, double height, double *rz)
+{
+  tok_inner_plate(s, rz);
+  rz[1] += height;
+}
+
+// The plate callback API has no context argument; use a fixed shifted fixture.
+static void
+tok_cache_lower_plate(double s, double *rz)
+{
+  tok_shift_inner_plate(s, 0.03, rz);
+}
+
+// Reflect the same fixed shifted fixture for its upper partner.
+static void
+tok_cache_upper_plate(double s, double *rz)
+{
+  tok_cache_lower_plate(s, rz);
+  rz[1] = -rz[1];
+}
+
+/**
+ * Write a toroidal-field or poloidal-shape variant on the identical physical grid.
+ *
+ * @param source Original EQDSK filename.
+ * @param target Output filename, owned by the test.
+ * @param nr Number of radial EQDSK samples.
+ * @param nz Number of vertical EQDSK samples.
+ * @param poloidal Perturb poloidal flux instead of scaling the toroidal field.
+ */
+static void
+tok_write_field_variant(const char *source, const char *target, int nr, int nz, bool poloidal)
+{
+  FILE *input = fopen(source, "r"), *output = fopen(target, "w");
+  char header[256];
+  TEST_ASSERT(input && output && fgets(header, sizeof header, input));
+  fputs(header, output);
+
+  // Both variants retain the grid, vessel and declared axis/separatrix fluxes.
+  int psi_start = 20 + 4 * nr, q_start = psi_start + nr * nz;
+  double simag = 0, sibry = 0;
+  for (int k = 0; k < q_start + nr; ++k) {
+    double value;
+    TEST_ASSERT(fscanf(input, "%lf", &value) == 1);
+    if (k == 7) {
+      simag = value;
+    } else if (k == 8) {
+      sibry = value;
+    }
+    if (poloidal && k >= psi_start && k < q_start) {
+      // The bounded R factor changes contour shapes, not just their labels.
+      // Before interpolation it vanishes on the named axis and separatrix contours.
+      double radial = 2. * ((k - psi_start) % nr) / (nr - 1) - 1.;
+      value += 1e-3 * radial * (value - simag) * (value - sibry) / (sibry - simag);
+    } else if (!poloidal && (k == 9 || (k >= 20 && k < 20 + nr) || k >= q_start)) {
+      // Scale B_axis, F, q and FF' consistently without changing COCOS signs.
+      value *= 1.1;
+    } else if (!poloidal && k >= 20 + 2 * nr && k < 20 + 3 * nr) {
+      value *= 1.1 * 1.1;
+    }
+    fprintf(output, "%.17e\n", value);
+  }
+  int ch;
+  while ((ch = fgetc(input)) != EOF) {
+    fputc(ch, output);
+  }
+  TEST_CHECK(fclose(input) == 0);
+  TEST_CHECK(fclose(output) == 0);
+}
+
+// Compare independently built maps and metric arrays after another construction.
+static void
+tok_check_repeated_grid(const struct gk_geometry *actual, const struct gk_geometry *reference)
+{
+  double error = 0;
+  compare_nodes(
+    actual->geo_corn.mc2p_nodal, reference->geo_corn.mc2p_nodal, &actual->nrange_corn,
+    &reference->nrange_corn, 0, 0, &error, "repeated construction"
+  );
+  TEST_CHECK(error == 0);
+  error = 0;
+  compare_interior_geometry(actual, reference, 0, 0, &error);
+  TEST_CHECK(error == 0);
+}
+
+// Independently owned workspaces must survive interleaved use and release.
+static void
+test_tok_optional_workspace_ho(void)
+{
+  struct gkyl_efit_inp eq = {
+    .filepath = "gyrokinetic/data/eqdsk/nstxu_DN.geqdsk",
+    .reflect = true,
+    .eqdsk_cocos_index = 3,
+    .rz_poly_order = 2,
+    .flux_poly_order = 1,
+  };
+  struct gkyl_tok_geo_grid_inp block = {
+    .ftype = GKYL_GEOMETRY_TOKAMAK_DN_SOL_IN_LO,
+    .half_domain = true,
+    .straight_xpt_ray = true,
+    .extend_to_limiter = true,
+    .plate_spec = true,
+    .plate_func_lower = tok_inner_plate,
+    .plate_func_upper = tok_inner_upper_plate,
+    .rmin = 0.1,
+    .rmax = 2.0,
+    .rleft = 0.2,
+    .rright = 1.5,
+    .rclose = 0.2,
+    .zmin = -1.4,
+    .zmax = 1.4,
+  };
+
+  for (int cubic = 0; cubic <= 1; ++cubic) {
+    TEST_CASE_("cubic=%d", cubic);
+    block.use_cubics = cubic;
+    struct gkyl_tok_geo_grid_inp other = block;
+    other.plate_func_lower = tok_cache_lower_plate;
+    other.plate_func_upper = tok_cache_upper_plate;
+    struct gkyl_tok_geo *geo_a = gkyl_tok_geo_new(&eq, &block);
+    struct gkyl_tok_geo *geo_b = gkyl_tok_geo_new(&eq, &other);
+
+    // Public sizing obtains fresh workspaces and provides independent references.
+    double expected_a = gkyl_tok_geo_separatrix_arc(&block, geo_a);
+    double expected_b = gkyl_tok_geo_separatrix_arc(&other, geo_b);
+    TEST_ASSERT(expected_a > 0 && expected_b > 0);
+    TEST_CHECK(fabs(expected_a - expected_b) > 1e-6);
+    struct tok_optional_workspace *work_a = tok_optional_workspace_new(NULL);
+    struct tok_optional_workspace *work_b = tok_optional_workspace_new(NULL);
+    TEST_CHECK(tok_optional_separatrix_arc(&block, geo_a, work_a) == expected_a);
+    TEST_CHECK(tok_optional_separatrix_arc(&other, geo_b, work_b) == expected_b);
+
+    // Releasing B must not free A's retained trace buffers; A remains reusable.
+    tok_optional_workspace_release(work_b);
+    TEST_CHECK(tok_optional_separatrix_arc(&block, geo_a, work_a) == expected_a);
+    tok_optional_workspace_release(work_a);
+    gkyl_tok_geo_release(geo_b);
+    gkyl_tok_geo_release(geo_a);
+  }
+
+  // An operation that never populates its caches still has a valid release path.
+  tok_optional_workspace_release(tok_optional_workspace_new(NULL));
+}
+
+// Different equilibria, plate callbacks and wall targets must not reuse stale
+// construction caches. Compare both directions with independently constructed references.
+static void
+test_tok_optional_cache_lifetime_ho(void)
+{
+  struct gkyl_efit_inp eq = {
+    .filepath = "gyrokinetic/data/eqdsk/nstxu_DN.geqdsk",
+    .reflect = true,
+    .eqdsk_cocos_index = 3,
+    .rz_poly_order = 2,
+    .flux_poly_order = 1,
+  };
+  struct gkyl_tok_geo_grid_inp block = {
+    .ftype = GKYL_GEOMETRY_TOKAMAK_DN_SOL_IN_LO,
+    .half_domain = true,
+    .straight_xpt_ray = true,
+    .extend_to_limiter = true,
+    .plate_spec = true,
+    .plate_func_lower = tok_inner_plate,
+    .plate_func_upper = tok_inner_upper_plate,
+    .rmin = 0.1,
+    .rmax = 2.0,
+    .rleft = 0.2,
+    .rright = 1.5,
+    .rclose = 0.2,
+    .zmin = -1.4,
+    .zmax = 1.4,
+  };
+  struct gkyl_tok_geo *tok = gkyl_tok_geo_new(&eq, &block);
+  char path[] = "/tmp/gkyl-cache-field-XXXXXX";
+  int fd = mkstemp(path);
+  TEST_ASSERT(fd >= 0);
+  close(fd);
+  tok_write_field_variant(eq.filepath, path, tok->efit->nr, tok->efit->nz, false);
+  char poloidal_path[] = "/tmp/gkyl-cache-poloidal-XXXXXX";
+  fd = mkstemp(poloidal_path);
+  TEST_ASSERT(fd >= 0);
+  close(fd);
+  tok_write_field_variant(eq.filepath, poloidal_path, tok->efit->nr, tok->efit->nz, true);
+  struct gkyl_efit_inp field_eq = eq;
+  snprintf(field_eq.filepath, sizeof field_eq.filepath, "%s", path);
+  struct gkyl_tok_geo *field_tok = gkyl_tok_geo_new(&field_eq, &block);
+  TEST_CHECK(field_tok->efit->nr == tok->efit->nr && field_tok->efit->nz == tok->efit->nz);
+  TEST_CHECK(field_tok->psisep == tok->psisep && field_tok->efit->simag == tok->efit->simag);
+  gkyl_tok_geo_release(field_tok);
+
+  // Change source flux data without changing physical grid or declared flux bounds.
+  snprintf(field_eq.filepath, sizeof field_eq.filepath, "%s", poloidal_path);
+  field_tok = gkyl_tok_geo_new(&field_eq, &block);
+  TEST_CHECK(field_tok->efit->nr == tok->efit->nr && field_tok->efit->nz == tok->efit->nz);
+  TEST_CHECK(
+    field_tok->efit->simag == tok->efit->simag && field_tok->efit->sibry == tok->efit->sibry
+  );
+  for (int d = 0; d < 2; ++d) {
+    TEST_CHECK(field_tok->rzgrid.lower[d] == tok->rzgrid.lower[d]);
+    TEST_CHECK(field_tok->rzgrid.upper[d] == tok->rzgrid.upper[d]);
+  }
+  TEST_CHECK(
+    memcmp(
+      field_tok->efit->psizr_cubic->data, tok->efit->psizr_cubic->data,
+      tok->efit->psizr_cubic->size * tok->efit->psizr_cubic->esznc
+    ) != 0
+  );
+  gkyl_tok_geo_release(field_tok);
+  gkyl_tok_geo_release(tok);
+
+  for (int cubic = 0; cubic <= 1; ++cubic) {
+    block.use_cubics = cubic;
+    for (int variant = 0; variant < 5; ++variant) {
+      TEST_CASE_("cubic=%d variant=%d", cubic, variant);
+      struct gkyl_efit_inp other_eq = eq;
+      struct gkyl_tok_geo_grid_inp other = block;
+      int lower_segments[] = {30, 31}, upper_segments[] = {0, 1};
+      if (variant == 0) {
+        snprintf(other_eq.filepath, sizeof other_eq.filepath, "%s", path);
+      }
+      if (variant == 4) {
+        snprintf(other_eq.filepath, sizeof other_eq.filepath, "%s", poloidal_path);
+      }
+      if (variant == 1) {
+        other.plate_func_lower = tok_cache_lower_plate;
+        other.plate_func_upper = tok_cache_upper_plate;
+      }
+      if (variant == 2 || variant == 3) {
+        other.divertor_wall[0] =
+          (struct gkyl_tok_geo_wall_target){variant == 2 ? 1 : 2, lower_segments};
+        other.divertor_wall[1] = (struct gkyl_tok_geo_wall_target){1, upper_segments + 1};
+      }
+
+      // Fresh references; every public construction owns an independent workspace.
+      struct gk_geometry *reference = tok_build_target_grid(eq, block);
+      struct gk_geometry *other_reference = tok_build_target_grid(other_eq, other);
+      double difference = 0;
+      compare_nodes(
+        reference->geo_corn.mc2p_nodal, other_reference->geo_corn.mc2p_nodal,
+        &reference->nrange_corn, &other_reference->nrange_corn, 0, 0, &difference, "distinct inputs"
+      );
+      TEST_CHECK(difference > 1e-6);
+
+      // A -> B -> A, without a test-side cache reset between calls.
+      struct gk_geometry *actual = tok_build_target_grid(eq, block);
+      tok_check_repeated_grid(actual, reference);
+      gkyl_gk_geometry_release(actual);
+      actual = tok_build_target_grid(other_eq, other);
+      tok_check_repeated_grid(actual, other_reference);
+      gkyl_gk_geometry_release(actual);
+
+      // A failed query with a different explicit target must not poison A.
+      struct gkyl_tok_geo_grid_inp rejected = block;
+      int invalid_target = 0;
+      rejected.divertor_wall[0] = (struct gkyl_tok_geo_wall_target){1, &invalid_target};
+      tok = gkyl_tok_geo_new(&eq, &rejected);
+      TEST_CHECK(gkyl_tok_geo_separatrix_arc(&rejected, tok) == -1);
+      gkyl_tok_geo_release(tok);
+      actual = tok_build_target_grid(eq, block);
+      tok_check_repeated_grid(actual, reference);
+      gkyl_gk_geometry_release(actual);
+      gkyl_gk_geometry_release(other_reference);
+      gkyl_gk_geometry_release(reference);
+    }
+  }
+  TEST_CHECK(unlink(path) == 0);
+  TEST_CHECK(unlink(poloidal_path) == 0);
+}
+
+// Compare full maps from callback continuation and active explicit wall targets.
+static void
+test_tok_optional_target_maps_ho(void)
+{
+  struct gkyl_efit_inp eq = {
+    .filepath = "gyrokinetic/data/eqdsk/nstxu_DN.geqdsk",
+    .reflect = true,
+    .rz_poly_order = 2,
+    .flux_poly_order = 1,
+  };
+  struct gkyl_tok_geo_grid_inp block = {
+    .ftype = GKYL_GEOMETRY_TOKAMAK_DN_SOL_IN_LO,
+    .half_domain = true,
+    .straight_xpt_ray = true,
+    .extend_to_limiter = true,
+    .plate_spec = true,
+    .plate_func_lower = tok_target_lower_plate,
+    .plate_func_upper = tok_target_upper_plate,
+    .rmin = 0.1,
+    .rmax = 2.,
+    .rleft = 0.2,
+    .rright = 1.5,
+    .rclose = 0.2,
+    .zmin = -1.4,
+    .zmax = 1.4,
+  };
+  for (int cubic = 0; cubic <= 1; ++cubic) {
+    block.use_cubics = cubic;
+    for (int cocos = 1; cocos <= 3; cocos += 2) {
+      eq.eqdsk_cocos_index = cocos;
+      struct gkyl_tok_geo *tok = gkyl_tok_geo_new(&eq, &block);
+      int segment = 30;
+      TEST_ASSERT(tok->efit->limiter_n > segment + 1);
+      for (int d = 0; d < 2; ++d) {
+        const double *v = d ? tok->efit->limiter_Z : tok->efit->limiter_R;
+        tok_target_plate.a[d] = v[segment];
+        tok_target_plate.b[d] = v[segment + 1];
+      }
+      // End the callback halfway through the requested radial flux interval.
+      // The last radial nodes therefore require a connected wall continuation.
+      double midpoint = tok->psisep + tok->theta_orientation * 0.0005, rz[2];
+      struct gkyl_tok_geo target = *tok;
+      target.divertor_wall[0] = (struct gkyl_tok_geo_wall_target){1, &segment};
+      TEST_ASSERT(tok_divertor_wall_intersection(&target, 0, midpoint, &rz[0], &rz[1]));
+      double dr = tok_target_plate.b[0] - tok_target_plate.a[0];
+      double dz = tok_target_plate.b[1] - tok_target_plate.a[1];
+      tok_target_plate.stop =
+        ((rz[0] - tok_target_plate.a[0]) * dr + (rz[1] - tok_target_plate.a[1]) * dz) /
+        (dr * dr + dz * dz);
+      TEST_ASSERT(tok_target_plate.stop > 0 && tok_target_plate.stop < 1);
+      double outer = tok->psisep + tok->theta_orientation * 0.001;
+      gkyl_tok_geo_release(tok);
+
+      for (int side = 0; side < 2; ++side) {
+        block.half_domain = side == 0;
+        block.ftype = side ? GKYL_GEOMETRY_TOKAMAK_DN_SOL_IN_UP :
+                             GKYL_GEOMETRY_TOKAMAK_DN_SOL_IN_LO;
+        for (int enforce = 0; enforce <= 1; ++enforce) {
+          block.enforce_wall = enforce;
+          tok_target_plate.reversed = false;
+          struct gk_geometry *reference = tok_build_target_grid(eq, block);
+          for (int variant = 0; variant < (side ? 3 : 5); ++variant) {
+            TEST_CASE_(
+              "cubic=%d cocos=%d side=%d enforce=%d variant=%d", cubic, cocos, side, enforce,
+              variant
+            );
+            struct gkyl_tok_geo_grid_inp candidate = block;
+            tok_target_plate.reversed = variant == 0;
+            int lo[] = {30, 31}, up[] = {0, 1};
+            if (variant == 1 || variant == 2) {
+              // Adjacent segments may be listed in either traversal direction.
+              if (variant == 2) {
+                lo[0] = 31;
+                lo[1] = 30;
+                up[0] = 1;
+                up[1] = 0;
+              }
+              candidate.divertor_wall[0] = (struct gkyl_tok_geo_wall_target){2, lo};
+              candidate.divertor_wall[1] = (struct gkyl_tok_geo_wall_target){2, up};
+            } else if (variant == 3) {
+              candidate.plate_func_lower = NULL;
+            } else if (variant == 4) {
+              candidate.plate_func_upper = NULL;
+            }
+            if (variant == 1) {
+              // The equilibrium owns copies of both caller-provided segment arrays.
+              struct gkyl_tok_geo *owned = gkyl_tok_geo_new(&eq, &candidate);
+              lo[0] = -1;
+              up[1] = -1;
+              TEST_CHECK(owned->divertor_wall[0].segments[0] == 30);
+              TEST_CHECK(owned->divertor_wall[1].segments[1] == 1);
+              TEST_CHECK(tok_optional_plate_point(&candidate, owned, side == 0, outer, rz));
+              lo[0] = 30;
+              up[1] = 1;
+              gkyl_tok_geo_release(owned);
+            }
+            struct gk_geometry *actual = tok_build_target_grid(eq, candidate);
+            double error = 0;
+            compare_nodes(
+              actual->geo_corn.mc2p_nodal, reference->geo_corn.mc2p_nodal, &actual->nrange_corn,
+              &reference->nrange_corn, 0, 0, &error, "active wall target map"
+            );
+            TEST_CHECK(error < 1e-7);
+            TEST_MSG("corner-map error %.17g", error);
+            error = 0;
+            compare_interior_geometry(actual, reference, 0, 0, &error);
+            TEST_CHECK(error < 1e-5);
+            TEST_MSG("interior metric error %.17g", error);
+            gkyl_gk_geometry_release(actual);
+          }
+          gkyl_gk_geometry_release(reference);
+
+          // Wall enforcement alone must not enable continuation or explicit targets.
+          tok_target_plate.reversed = false;
+          struct gkyl_tok_geo_grid_inp disabled = block;
+          disabled.extend_to_limiter = false;
+          int upper_segment = 1;
+          disabled.divertor_wall[1] = (struct gkyl_tok_geo_wall_target){1, &upper_segment};
+          disabled.divertor_wall[0] = (struct gkyl_tok_geo_wall_target){1, &segment};
+          tok = gkyl_tok_geo_new(&eq, &disabled);
+          TEST_CHECK(!gkyl_tok_geo_check_plate_coverage(tok, &disabled, outer));
+          TEST_CHECK(!tok_optional_plate_point(&disabled, tok, side == 0, outer, rz));
+          gkyl_tok_geo_release(tok);
+        }
+      }
+    }
+  }
+}
+
+// An unusable inactive target may use its auxiliary callback; an active target may not.
+static void
+test_tok_optional_inactive_target_ho(void)
+{
+  struct gkyl_efit_inp eq = {
+    .filepath = "gyrokinetic/data/eqdsk/nstxu_DN.geqdsk",
+    .reflect = true,
+    .rz_poly_order = 2,
+    .flux_poly_order = 1,
+  };
+  for (int cubic = 0; cubic <= 1; ++cubic) {
+    TEST_CASE_("cubic=%d", cubic);
+    struct gkyl_tok_geo_grid_inp block = {
+      .ftype = GKYL_GEOMETRY_TOKAMAK_DN_SOL_IN_LO,
+      .half_domain = true,
+      .extend_to_limiter = true,
+      .straight_xpt_ray = true,
+      .use_cubics = cubic,
+      .plate_spec = true,
+      .plate_func_lower = tok_inner_plate,
+      .plate_func_upper = tok_inner_upper_plate,
+      .rmin = 0.1,
+      .rmax = 2.,
+      .rleft = 0.2,
+      .rright = 1.5,
+      .rclose = 0.2,
+      .zmin = -1.4,
+      .zmax = 1.4,
+    };
+    struct gkyl_array *reference = NULL;
+    double arc = tok_check_optional_inner_plate_grid(eq, block, false, &reference);
+
+    // The inactive upper target may be unreachable or intersect the opposite leg.
+    int segments[] = {0, 5};
+    for (int kind = 0; kind < 2; ++kind) {
+      TEST_CASE_("cubic=%d target=%s", cubic, kind ? "wrong leg" : "no root");
+      block.divertor_wall[1] = (struct gkyl_tok_geo_wall_target){1, &segments[kind]};
+      struct gkyl_tok_geo *tok = gkyl_tok_geo_new(&eq, &block);
+      double rz[2];
+      bool found = tok_divertor_wall_intersection(tok, 1, tok->psisep, &rz[0], &rz[1]);
+      TEST_ASSERT(found == (kind == 1));
+      TEST_CHECK(tok_plate_coverage_status(tok, &block, tok->psisep) == 0);
+      if (found) {
+        struct gkyl_tok_geo bounded = *tok;
+        bounded.rmin = block.rmin;
+        bounded.rmax = block.rmax;
+        TEST_ASSERT(!tok_plate_on_expected_leg(&bounded, rz, true));
+      }
+      gkyl_tok_geo_release(tok);
+      double actual = tok_check_optional_inner_plate_grid(eq, block, false, &reference);
+      TEST_CHECK(fabs(actual - arc) < 1e-12);
+
+      // The identical target must reject when the upper block owns that material face,
+      // even though the callback still supplies a valid strike.
+      block.ftype = GKYL_GEOMETRY_TOKAMAK_DN_SOL_IN_UP;
+      tok = gkyl_tok_geo_new(&eq, &block);
+      TEST_CHECK(!tok_optional_plate_point(&block, tok, false, tok->psisep, rz));
+      TEST_CHECK(tok_plate_coverage_status(tok, &block, tok->psisep) == 1);
+      TEST_CHECK(gkyl_tok_geo_separatrix_arc(&block, tok) == -1);
+      tok_check_extent_rejected(&block, tok);
+      gkyl_tok_geo_release(tok);
+      block.ftype = GKYL_GEOMETRY_TOKAMAK_DN_SOL_IN_LO;
+    }
+    gkyl_array_release(reference);
+
+    // Isolate window validation in the endpoint resolver: segment one intersects
+    // the correct leg at R~0.378, outside a window that still contains the callback
+    // strike at R~0.229. This narrow window is not a full X-point block grid.
+    TEST_CASE_("cubic=%d target=outside window", cubic);
+    int segment = 1;
+    block.divertor_wall[1] = (struct gkyl_tok_geo_wall_target){1, &segment};
+    struct gkyl_tok_geo *tok = gkyl_tok_geo_new(&eq, &block);
+    double rz[2];
+    TEST_ASSERT(tok_divertor_wall_intersection(tok, 1, tok->psisep, &rz[0], &rz[1]));
+    struct gkyl_tok_geo bounded = *tok;
+    bounded.rmin = block.rmin;
+    bounded.rmax = block.rmax;
+    TEST_ASSERT(tok_plate_on_expected_leg(&bounded, rz, true));
+    // A valid active target is retained before the window excludes it.
+    double target_r = rz[0], target_z = rz[1];
+    block.ftype = GKYL_GEOMETRY_TOKAMAK_DN_SOL_IN_UP;
+    TEST_CHECK(tok_optional_plate_point(&block, tok, false, tok->psisep, rz));
+    TEST_CHECK(tok_plate_coverage_status(tok, &block, tok->psisep) == 0);
+    TEST_CHECK(fabs(rz[0] - target_r) < 1e-12 && fabs(rz[1] - target_z) < 1e-12);
+    block.ftype = GKYL_GEOMETRY_TOKAMAK_DN_SOL_IN_LO;
+    block.rmax = 0.3;
+    TEST_ASSERT(rz[0] > block.rmax);
+    TEST_CHECK(tok_optional_plate_point(&block, tok, false, tok->psisep, rz));
+    TEST_CHECK(rz[0] > block.rmin && rz[0] < block.rmax && fabs(rz[1] - 1.4) < 1e-12);
+    block.ftype = GKYL_GEOMETRY_TOKAMAK_DN_SOL_IN_UP;
+    TEST_CHECK(!tok_optional_plate_point(&block, tok, false, tok->psisep, rz));
+    TEST_CHECK(tok_plate_coverage_status(tok, &block, tok->psisep) == 1);
+    gkyl_tok_geo_release(tok);
+  }
+}
+
 // Horizontal ASDEX targets bracket the two separatrix strikes below the lower X-point.
 static void
 tok_asdex_outer_plate(double s, double *rz)
@@ -3833,6 +5269,17 @@ tok_check_pair_callback_window(bool lsn)
       TEST_ASSERT(tok_try_set_pf_plates(&block, &row, &pctx, tok->psisep, upper));
       double inner = fmin(row.rplate, row.rplate_upper), outer = fmax(row.rplate, row.rplate_upper);
 
+      // Optional setup applies the same leg/window checks to both SOL and PF slots.
+      struct gkyl_tok_geo_grid_inp optional = block;
+      optional.extend_to_limiter = true;
+      double rz[2];
+      TEST_CHECK(tok_optional_plate_point(&optional, &bounded, true, tok->psisep, rz));
+      TEST_CHECK(tok_optional_plate_point(&optional, &bounded, false, tok->psisep, rz));
+      double theta_lo, theta_up;
+      optional.straight_xpt_ray = false;
+      gkyl_tok_geo_set_extent(&optional, &bounded, &theta_lo, &theta_up);
+      TEST_CHECK(gkyl_is_dfinite(theta_lo) && gkyl_is_dfinite(theta_up) && theta_up > theta_lo);
+
       // Reject clipped strikes, either duplicated plate, and reversed callback ordering.
       for (int bad = 0; bad < 5; ++bad) {
         TEST_CASE_("lsn=%d cubic=%d block=%d invalid=%d", lsn, cubic, b, bad);
@@ -3854,6 +5301,16 @@ tok_check_pair_callback_window(bool lsn)
         bounded.plate_func_lower = invalid.plate_func_lower;
         bounded.plate_func_upper = invalid.plate_func_upper;
         TEST_CHECK(!tok_try_set_pf_plates(&invalid, &row, &pctx, tok->psisep, upper));
+
+        optional = invalid;
+        optional.extend_to_limiter = true;
+        TEST_CHECK(
+          !tok_optional_plate_point(&optional, &bounded, true, tok->psisep, rz) ||
+          !tok_optional_plate_point(&optional, &bounded, false, tok->psisep, rz)
+        );
+        TEST_CHECK(gkyl_tok_geo_separatrix_arc(&optional, &bounded) == -1);
+        optional.straight_xpt_ray = false;
+        tok_check_extent_rejected(&optional, &bounded);
 
         // Full LSN extents are fixed labels; it validates the plates while preparing each row.
         if (!full) {
@@ -3943,6 +5400,196 @@ test_tok_sol_callback_dg_jump_ho(void)
   tok->rmax = 0.5 * (nearest + row.rplate);
   TEST_CHECK(tok_try_set_sol_strikes(&block, tok, &row));
   gkyl_tok_geo_release(tok);
+}
+
+// Follow both legs of a private-flux surface away from the X-point. Neither a crossing of the same
+// surface behind the inner wall nor the absence of a second crossing may change the leg.
+static void
+test_tok_strike_leg_ho(void)
+{
+  struct gkyl_efit_inp eq = {
+    .filepath = "gyrokinetic/data/eqdsk/nstxu_shot203877_ms655.geqdsk",
+    .reflect = true,
+    .rz_poly_order = 2,
+    .flux_poly_order = 1,
+  };
+  struct gkyl_tok_geo_grid_inp block = {
+    .ftype = GKYL_GEOMETRY_TOKAMAK_PF_LO_R,
+    .half_domain = true,
+    .rleft = 0.3,
+    .rright = 1.6,
+    .rmin = 0.1, // Includes the crossings behind the wall.
+    .rmax = 1.6,
+  };
+  for (int cubic = 0; cubic <= 1; ++cubic) {
+    block.use_cubics = cubic;
+    struct gkyl_tok_geo *tok = gkyl_tok_geo_new(&eq, &block);
+    tok->rmin = block.rmin;
+    tok->rmax = block.rmax;
+    const double *zx = cubic ? tok->efit->Zxpt_cubic : tok->efit->Zxpt;
+    double psi = tok->psisep - 0.01 * (tok->psisep - tok->efit->simag);
+    for (int upper = 0; upper <= 1; ++upper) {
+      TEST_CASE_("cubic=%d upper=%d", cubic, upper);
+      int behind_wall = 0, single = 0;
+      for (int inboard = 0; inboard <= 1; ++inboard) {
+        // Start 0.12 m beyond the X-point, where the legs are near R = 0.48 and 0.68 m. The inboard
+        // leg meets the wall soon after, the outboard leg continues to the floor.
+        double strike[] = {inboard ? 0.48 : 0.68, 0};
+        for (double drop = 0.12; drop < (inboard ? 0.16 : 0.45); drop += 0.005) {
+          double depth = fabs(zx[0] - tok->zmaxis) + drop;
+          strike[1] = tok->zmaxis + (upper ? depth : -depth);
+          double radius[16], slope[16], dr[16], dz[16];
+          int nr = gkyl_tok_geo_R_psiZ(tok, psi, strike[1], 16, radius, slope, dr, dz);
+          TEST_ASSERT(nr > 0);
+          double next = radius[0], innermost = radius[0];
+          for (int root = 1; root < nr; ++root) {
+            if (fabs(radius[root] - strike[0]) < fabs(next - strike[0])) {
+              next = radius[root];
+            }
+            innermost = fmin(innermost, radius[root]);
+          }
+          TEST_CHECK(fabs(next - strike[0]) < 0.02);
+          strike[0] = next;
+          TEST_CHECK(tok_plate_on_expected_leg(tok, strike, inboard));
+          TEST_CHECK(!tok_plate_on_expected_leg(tok, strike, !inboard));
+          TEST_MSG("strike (%g, %g) inboard=%d", strike[0], strike[1], inboard);
+          behind_wall += inboard && innermost < 0.2;
+          single += nr == 1;
+        }
+      }
+      // Both situations must occur for this test to mean anything.
+      TEST_CHECK(behind_wall > 0);
+      TEST_CHECK(single > 0);
+      TEST_MSG("crossings behind the wall %d, single crossings %d", behind_wall, single);
+    }
+    gkyl_tok_geo_release(tok);
+  }
+}
+
+// A separatrix strike faces the magnetic axis whichever side of the separatrix roundoff puts its flux,
+// so it needs no X-point. A strike beyond the accepted flux residual is in the private flux and still
+// faces the X-point.
+static void
+test_tok_strike_separatrix_ho(void)
+{
+  struct gkyl_efit_inp eq = {
+    .filepath = "gyrokinetic/data/eqdsk/nstxu_shot203877_ms655.geqdsk",
+    .reflect = true,
+    .rz_poly_order = 2,
+    .flux_poly_order = 1,
+  };
+  struct gkyl_tok_geo_grid_inp block = {
+    .ftype = GKYL_GEOMETRY_TOKAMAK_PF_LO_R,
+    .half_domain = true,
+    .rleft = 0.3,
+    .rright = 1.6,
+    .rmin = 0.1,
+    .rmax = 1.6,
+  };
+  for (int cubic = 0; cubic <= 1; ++cubic) {
+    block.use_cubics = cubic;
+    struct gkyl_tok_geo *tok = gkyl_tok_geo_new(&eq, &block);
+    tok->rmin = block.rmin;
+    tok->rmax = block.rmax;
+    const double *rx = cubic ? tok->efit->Rxpt_cubic : tok->efit->Rxpt;
+    const double *zx = cubic ? tok->efit->Zxpt_cubic : tok->efit->Zxpt;
+    int *num_xpts = cubic ? &tok->efit->num_xpts_cubic : &tok->efit->num_xpts;
+    int saved = *num_xpts;
+    double to_sol = tok->psisep > tok->efit->simag ? 1 : -1;
+    double accepted = 1e-9 * fmax(1., fabs(tok->psisep));
+    for (int upper = 0; upper <= 1; ++upper) {
+      for (int inboard = 0; inboard <= 1; ++inboard) {
+        TEST_CASE_("cubic=%d upper=%d inboard=%d", cubic, upper, inboard);
+        // The inboard leg meets the crossing behind the wall about 0.27 m beyond the X-point; stop
+        // short of that turning point, where the two legs cannot be told apart.
+        for (double drop = 0.04; drop < (inboard ? 0.24 : 0.48); drop += 0.02) {
+          double depth = fabs(zx[0] - tok->zmaxis) + drop;
+          double strike[] = {0, tok->zmaxis + (upper ? depth : -depth)};
+          double radius[16], slope[16], dr[16], dz[16];
+          int nr = gkyl_tok_geo_R_psiZ(tok, tok->psisep, strike[1], 16, radius, slope, dr, dz);
+          // Each leg is the separatrix crossing nearest the X-point on its side.
+          bool found = false;
+          for (int root = 0; root < nr; ++root) {
+            if ((inboard ? radius[root] < rx[0] : radius[root] > rx[0]) &&
+                (!found || fabs(radius[root] - rx[0]) < fabs(strike[0] - rx[0]))) {
+              strike[0] = radius[root];
+              found = true;
+            }
+          }
+          TEST_ASSERT(found);
+
+          // Move the strike into the private flux by half and by twice the accepted residual.
+          double flux[3];
+          tok_test_flux_gradient(tok, strike, flux);
+          double grad2 = flux[1] * flux[1] + flux[2] * flux[2];
+          for (int beyond = 0; beyond <= 1; ++beyond) {
+            double shift = (beyond ? 2 : 0.5) * accepted;
+            double moved[] = {
+              strike[0] - to_sol * shift * flux[1] / grad2,
+              strike[1] - to_sol * shift * flux[2] / grad2
+            };
+            double offset = to_sol * (tok_eval_psi_rz(tok, moved[0], moved[1]) - tok->psisep);
+            TEST_CHECK(fabs(offset + shift) < 0.1 * accepted);
+            TEST_CHECK(tok_plate_on_expected_leg(tok, moved, inboard));
+            TEST_CHECK(!tok_plate_on_expected_leg(tok, moved, !inboard));
+            *num_xpts = 0;
+            TEST_CHECK(tok_plate_on_expected_leg(tok, moved, inboard) == !beyond);
+            TEST_CHECK(!tok_plate_on_expected_leg(tok, moved, !inboard));
+            *num_xpts = saved;
+            TEST_MSG("strike (%g, %g) flux offset %g", moved[0], moved[1], offset);
+          }
+        }
+      }
+    }
+    gkyl_tok_geo_release(tok);
+  }
+}
+
+// Wide SOL rows can strike tall plates beside or above the X-point, where the leg no longer leads
+// toward it.
+static void
+test_tok_strike_beside_xpt_ho(void)
+{
+  struct gkyl_efit_inp eq = {
+    .filepath = "gyrokinetic/data/eqdsk/asdex.geqdsk",
+    .rz_poly_order = 2,
+    .flux_poly_order = 1,
+  };
+  struct gkyl_tok_geo_grid_inp block = {
+    .ftype = GKYL_GEOMETRY_TOKAMAK_LSN_SOL_LO,
+    .rleft = 0.8,
+    .rright = 2.5,
+    .rmin = 0.8,
+    .rmax = 2.5,
+  };
+  for (int cubic = 0; cubic <= 1; ++cubic) {
+    TEST_CASE_("cubic=%d", cubic);
+    block.use_cubics = cubic;
+    struct gkyl_tok_geo *tok = gkyl_tok_geo_new(&eq, &block);
+    tok->rmin = block.rmin;
+    tok->rmax = block.rmax;
+    double zx = cubic ? tok->efit->Zxpt_cubic[0] : tok->efit->Zxpt[0];
+    double psi = tok->psisep + 0.08 * (tok->psisep - tok->efit->simag);
+    for (double dz = -0.1; dz < 0.16; dz += 0.01) {
+      double radius[16], slope[16], dr[16], dz_root[16];
+      int nr = gkyl_tok_geo_R_psiZ(tok, psi, zx + dz, 16, radius, slope, dr, dz_root);
+      TEST_ASSERT(nr >= 2);
+      for (int inboard = 0; inboard <= 1; ++inboard) {
+        // The plates meet this row near R = 1.2 and 1.7 m.
+        double strike[] = {radius[0], zx + dz}, near = inboard ? 1.2 : 1.7;
+        for (int root = 1; root < nr; ++root) {
+          if (fabs(radius[root] - near) < fabs(strike[0] - near)) {
+            strike[0] = radius[root];
+          }
+        }
+        TEST_CHECK(fabs(strike[0] - near) < 0.1);
+        TEST_CHECK(tok_plate_on_expected_leg(tok, strike, inboard));
+        TEST_CHECK(!tok_plate_on_expected_leg(tok, strike, !inboard));
+        TEST_MSG("strike (%g, %g) inboard=%d", strike[0], strike[1], inboard);
+      }
+    }
+    gkyl_tok_geo_release(tok);
+  }
 }
 
 // Fixed plates outside the active EFIT grid must fail sizing without indexing an invalid cell.
@@ -4113,6 +5760,7 @@ test_tok_sheared_jacobian_ho(void)
         for (int i = 0; i < 5; ++i) {
           rzphi[3 * i] = 2 + sign * offset[i] * dr;
           rzphi[3 * i + 1] = sign * offset[i] * dr;
+          rzphi[3 * i + 2] = 0.; // This synthetic map is evaluated at phi=0.
         }
         t[0] = sign;
         t[1] = sign * (1 + gap);
@@ -4143,6 +5791,102 @@ test_tok_sheared_jacobian_ho(void)
     }
   }
   gkyl_calc_metric_release(metric);
+  gkyl_gk_geometry_release(geo);
+}
+
+// Disposable trials obey the production sign and finite-value checks without aborting.
+// Only production-consumed stencil samples must be finite; unavailable slots remain NaN.
+static void
+test_tok_trial_stencil_ho(void)
+{
+  for (int side = -1; side <= 1; ++side) {
+    TEST_CASE_("radial side %d", side);
+    double map[39];
+    for (int n = 0; n < 39; ++n) {
+      map[n] = gkyl_get_dnan();
+    }
+    int offsets[] = {0, side < 0 ? 6 : 3, side < 0 ? 12 : side > 0 ? 9 : 6};
+
+    // Populate exactly the central point and the two radial samples the stencil needs.
+    for (int k = 0; k < 3; ++k) {
+      for (int c = 0; c < 3; ++c) {
+        map[offsets[k] + c] = c == 0 ? 2.0 : 0.0;
+      }
+    }
+    TEST_CHECK(calc_metric_rz_map_finite(map, side));
+
+    // Every consumed coordinate, including toroidal phase, must reject NaN and infinity.
+    for (int k = 0; k < 3; ++k) {
+      for (int c = 0; c < 3; ++c) {
+        int slot = offsets[k] + c;
+        double saved = map[slot];
+        for (int inf = 0; inf < 2; ++inf) {
+          uint64_t bits = inf ? UINT64_C(0x7ff0000000000000) : UINT64_C(0x7ff8000000000001);
+          memcpy(&map[slot], &bits, sizeof bits);
+          TEST_CHECK(!calc_metric_rz_map_finite(map, side));
+        }
+        map[slot] = saved;
+      }
+    }
+  }
+}
+
+static void
+test_tok_trial_jacobian_ho(void)
+{
+  struct gkyl_gk_geometry_inp inp = {.geometry_id = GKYL_GEOMETRY_MAPC2P};
+  gkyl_rect_grid_init(&inp.grid, 3, (double[]){0, 0, 0}, (double[]){1, 1, 1}, (int[]){1, 1, 1});
+  gkyl_cart_modal_serendip(&inp.basis, 3, 1);
+  gkyl_create_grid_ranges(&inp.grid, (int[]){0, 0, 0}, &inp.global_ext, &inp.global);
+  inp.local = inp.global;
+  inp.local_ext = inp.global_ext;
+  struct gk_geometry *geo = gkyl_gk_geometry_new(NULL, &inp, false);
+  const double dr = 0x1p-10;
+  geo->dzc[0] = dr;
+
+  // Construct valid, reversed, NaN and infinite determinants in both metric paths.
+  for (int dir = -1; dir <= 1; dir += 2) {
+    const struct gkyl_range *range = dir < 0 ? &geo->nrange_int : &geo->nrange_surf[dir];
+    struct gkyl_array *map = dir < 0 ? geo->geo_int.mc2p_nodal_fd :
+                                       geo->geo_surf[dir].mc2p_nodal_fd;
+    struct gkyl_array *tangent = dir < 0 ? geo->geo_int.ddtheta_nodal :
+                                           geo->geo_surf[dir].ddtheta_nodal;
+    struct gkyl_array *bmag = dir < 0 ? geo->geo_int.bmag_nodal : geo->geo_surf[dir].bmag_nodal;
+    struct gkyl_array *dpsi = dir < 0 ? geo->geo_int.ddpsi_nodal : geo->geo_surf[dir].ddpsi_nodal;
+    gkyl_array_clear(bmag, 1);
+    gkyl_array_clear(dpsi, 1);
+    for (int kind = 0; kind < 4; ++kind) {
+      TEST_CASE_("direction %d, determinant case %d", dir, kind);
+      gkyl_array_clear(map, 0);
+      gkyl_array_clear(tangent, 0);
+      for (long loc = 0; loc < range->volume; ++loc) {
+        double *p = gkyl_array_fetch(map, loc), *t = gkyl_array_fetch(tangent, loc);
+        const int offset[] = {0, -1, 1, -2, 2};
+        for (int k = 0; k < 5; ++k) {
+          p[3 * k] = 2 + (kind == 1 ? -1 : 1) * offset[k] * dr;
+        }
+        t[1] = 1;
+        t[2] = 0.5;
+        if (kind >= 2) {
+          // Preserve the nonfinite payload even under the production fast-math flags.
+          uint64_t bits = kind == 2 ? UINT64_C(0x7ff8000000000001) : UINT64_C(0x7ff0000000000000);
+          memcpy(&t[1], &bits, sizeof bits);
+        }
+      }
+      gkyl_calc_metric *metric = gkyl_calc_metric_new(
+        &inp.basis, &inp.grid, &inp.global, &inp.global_ext, &inp.local, &inp.local_ext, false,
+        false
+      );
+      gkyl_calc_metric_set_signed_jacobian_guard_nonfatal(metric, true);
+      if (dir < 0) {
+        gkyl_calc_metric_advance_rz_interior(metric, geo);
+      } else {
+        gkyl_calc_metric_advance_rz_surface(metric, dir, geo);
+      }
+      TEST_CHECK(gkyl_calc_metric_signed_jacobian_valid(metric) == (kind == 0));
+      gkyl_calc_metric_release(metric);
+    }
+  }
   gkyl_gk_geometry_release(geo);
 }
 
@@ -4186,6 +5930,7 @@ test_tok_radial_face_metric_ho(void)
         for (int i = 0; i < 5; ++i) {
           pos[3 * i] = 2 + offset[i] * dr * sign * (3 + 4 * k);
           pos[3 * i + 1] = offset[i] * dr * sign * (4 - 3 * k);
+          pos[3 * i + 2] = 0.0; // Explicit toroidal angle for every synthetic stencil point.
         }
         double *t = gkyl_array_fetch(geo->geo_surf[0].ddtheta_nodal, loc);
         t[0] = 3 * sign;
@@ -4291,45 +6036,63 @@ test_tok_signed_face_jacobian_dev(void)
 #endif
 
 TEST_LIST = {
+  {"gk_geo_tok_optional_workspace_ho", test_tok_optional_workspace_ho},
+  {"gk_geo_tok_optional_cache_lifetime_ho", test_tok_optional_cache_lifetime_ho},
+  {"gk_geo_tok_plate_coverage_ho", test_tok_plate_coverage_ho},
+  {"gk_geo_tok_optional_closed_core_ho", test_tok_optional_closed_core_ho},
+  {"gk_geo_tok_optional_relative_theta_ho", test_tok_optional_relative_theta_ho},
+  {"gk_geo_tok_trial_stencil_ho", test_tok_trial_stencil_ho},
+  {"gk_geo_tok_trial_jacobian_ho", test_tok_trial_jacobian_ho},
 #ifdef GKYL_HAVE_CUDA
-  {"test_tok_signed_face_jacobian_dev", test_tok_signed_face_jacobian_dev},
+  {"gk_geo_tok_signed_face_jacobian_dev", test_tok_signed_face_jacobian_dev},
 #endif
-  {"test_tok_metric_duality_ho", test_tok_metric_duality_ho},
-  {"test_tok_radial_face_metric_ho", test_tok_radial_face_metric_ho},
-  {"test_tok_sheared_jacobian_ho", test_tok_sheared_jacobian_ho},
-  {"test_tok_separatrix_arc_ho", test_tok_separatrix_arc_ho},
-  {"test_tok_one_xpt_sizing_ho", test_tok_one_xpt_sizing_ho},
-  {"test_tok_half_sol_plates_ho", test_tok_half_sol_plates_ho},
-  {"test_tok_sol_strike_window_ho", test_tok_sol_strike_window_ho},
-  {"test_tok_sol_callback_window_ho", test_tok_sol_callback_window_ho},
-  {"test_tok_pf_callback_window_ho", test_tok_pf_callback_window_ho},
-  {"test_tok_lsn_callback_window_ho", test_tok_lsn_callback_window_ho},
-  {"test_tok_sol_callback_dg_jump_ho", test_tok_sol_callback_dg_jump_ho},
-  {"test_tok_fixed_plate_bounds_ho", test_tok_fixed_plate_bounds_ho},
-  {"test_tok_core_pf_window_ho", test_tok_core_pf_window_ho},
-  {"test_tok_block_relative_theta_ho", test_tok_block_relative_theta_ho},
-  {"test_tok_lsn_sol_arc_ho", test_tok_lsn_sol_arc_ho},
-  {"test_tok_lsn_shared_separatrix_ho", test_tok_lsn_shared_separatrix_ho},
-  {"test_tok_half_dn_shared_separatrix_ho", test_tok_half_dn_shared_separatrix_ho},
-  {"test_tok_full_dn_shared_separatrix_ho", test_tok_full_dn_shared_separatrix_ho},
-  {"test_tok_lsn_core_seam_ho", test_tok_lsn_core_seam_ho},
-  {"test_tok_upper_pf_ray_placement_ho", test_tok_upper_pf_ray_placement_ho},
-  {"test_tok_pf_ray_placement_ho", test_tok_pf_ray_placement_ho},
-  {"test_tok_lsn_upper_trace_ho", test_tok_lsn_upper_trace_ho},
-  {"test_tok_full_dn_sol_rays_ho", test_tok_full_dn_sol_rays_ho},
-  {"test_tok_sol_ray_placement_ho", test_tok_sol_ray_placement_ho},
-  {"test_tok_step_midplane_phase_ho", test_tok_step_midplane_phase_ho},
-  {"test_tok_core_ray_placement_ho", test_tok_core_ray_placement_ho},
-  {"test_tok_half_domain_sep_trace_ho", test_tok_half_domain_sep_trace_ho},
-  {"test_tok_radial_map_slope_ho", test_tok_radial_map_slope_ho},
-  {"test_tok_compressed_xpts_ho", test_tok_compressed_xpts_ho},
-  {"test_tok_unsupported_xpt_compression_ho", test_tok_unsupported_xpt_compression_ho},
-  {"gk_geo_tok_world_slice", test_tok_world_slice},
-  {"gk_geo_tok_partitions_numeric", test_tok_partitions_numeric},
-  {"gk_geo_tok_partitions_analytic", test_tok_partitions_analytic},
+  {"gk_geo_tok_metric_duality_ho", test_tok_metric_duality_ho},
+  {"gk_geo_tok_radial_face_metric_ho", test_tok_radial_face_metric_ho},
+  {"gk_geo_tok_sheared_jacobian_ho", test_tok_sheared_jacobian_ho},
+  {"gk_geo_tok_separatrix_arc_ho", test_tok_separatrix_arc_ho},
+  {"gk_geo_tok_one_xpt_sizing_ho", test_tok_one_xpt_sizing_ho},
+  {"gk_geo_tok_half_sol_plates_ho", test_tok_half_sol_plates_ho},
+  {"gk_geo_tok_optional_plate_window_ho", test_tok_optional_plate_window_ho},
+  {"gk_geo_tok_optional_iwl_multi_plate_ho", test_tok_optional_iwl_multi_plate_ho},
+  {"gk_geo_tok_optional_pf_multi_plate_ho", test_tok_optional_pf_multi_plate_ho},
+  {"gk_geo_tok_optional_reflected_multi_plate_ho", test_tok_optional_reflected_multi_plate_ho},
+  {"gk_geo_tok_optional_extent_chain_ho", test_tok_optional_extent_chain_ho},
+  {"gk_geo_tok_optional_target_maps_ho", test_tok_optional_target_maps_ho},
+  {"gk_geo_tok_optional_inactive_target_ho", test_tok_optional_inactive_target_ho},
+  {"gk_geo_tok_sol_strike_window_ho", test_tok_sol_strike_window_ho},
+  {"gk_geo_tok_sol_callback_window_ho", test_tok_sol_callback_window_ho},
+  {"gk_geo_tok_pf_callback_window_ho", test_tok_pf_callback_window_ho},
+  {"gk_geo_tok_lsn_callback_window_ho", test_tok_lsn_callback_window_ho},
+  {"gk_geo_tok_sol_callback_dg_jump_ho", test_tok_sol_callback_dg_jump_ho},
+  {"gk_geo_tok_strike_leg_ho", test_tok_strike_leg_ho},
+  {"gk_geo_tok_strike_separatrix_ho", test_tok_strike_separatrix_ho},
+  {"gk_geo_tok_strike_beside_xpt_ho", test_tok_strike_beside_xpt_ho},
+  {"gk_geo_tok_fixed_plate_bounds_ho", test_tok_fixed_plate_bounds_ho},
+  {"gk_geo_tok_core_pf_window_ho", test_tok_core_pf_window_ho},
+  {"gk_geo_tok_block_relative_theta_ho", test_tok_block_relative_theta_ho},
+  {"gk_geo_tok_lsn_sol_arc_ho", test_tok_lsn_sol_arc_ho},
+  {"gk_geo_tok_lsn_shared_separatrix_ho", test_tok_lsn_shared_separatrix_ho},
+  {"gk_geo_tok_half_dn_shared_separatrix_ho", test_tok_half_dn_shared_separatrix_ho},
+  {"gk_geo_tok_full_dn_shared_separatrix_ho", test_tok_full_dn_shared_separatrix_ho},
+  {"gk_geo_tok_lsn_core_xptcut_ho", test_tok_lsn_core_xptcut_ho},
+  {"gk_geo_tok_upper_pf_ray_placement_ho", test_tok_upper_pf_ray_placement_ho},
+  {"gk_geo_tok_pf_ray_placement_ho", test_tok_pf_ray_placement_ho},
+  {"gk_geo_tok_lsn_upper_trace_ho", test_tok_lsn_upper_trace_ho},
+  {"gk_geo_tok_full_dn_sol_rays_ho", test_tok_full_dn_sol_rays_ho},
+  {"gk_geo_tok_sol_ray_placement_ho", test_tok_sol_ray_placement_ho},
+  {"gk_geo_tok_step_midplane_phase_ho", test_tok_step_midplane_phase_ho},
+  {"gk_geo_tok_core_ray_placement_ho", test_tok_core_ray_placement_ho},
+  {"gk_geo_tok_half_domain_sep_trace_ho", test_tok_half_domain_sep_trace_ho},
+  {"gk_geo_tok_radial_map_slope_ho", test_tok_radial_map_slope_ho},
+  {"gk_geo_tok_compressed_xpts_ho", test_tok_compressed_xpts_ho},
+  {"gk_geo_tok_unsupported_xpt_compression_ho", test_tok_unsupported_xpt_compression_ho},
+  {"gk_geo_tok_world_slice_ho", test_tok_world_slice_ho},
+  {"gk_geo_tok_partitions_numeric_ho", test_tok_partitions_numeric_ho},
+  {"gk_geo_tok_partitions_analytic_ho", test_tok_partitions_analytic_ho},
   {"gk_geo_tok_elliptical_ho", test_tok_elliptical_ho},
   {"gk_geo_tok_3x_p1_straight_cylinder_ho", test_tok_3x_p1_straight_cylinder_ho},
   {"gk_geo_tok_asdex_qprofile_core_ho", test_tok_asdex_qprofile_core_ho},
+  {"gk_geo_tok_asdex_qprofile_sol_contained_ho", test_tok_asdex_qprofile_sol_contained_ho},
   {"gk_geo_tok_asdex_qprofile_sol_ho", test_tok_asdex_qprofile_sol_ho},
   {NULL, NULL}
 };

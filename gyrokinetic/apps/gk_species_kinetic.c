@@ -1184,7 +1184,10 @@ gk_species_kinetic_init(
   );
 
   // Write out the velocity space mapping and its Jacobian.
-  gkyl_velocity_map_write(gks->vel_map, gks->comm, app->name, gks->info.name);
+  gkyl_velocity_map_write_wmeta(
+    gks->vel_map, gks->comm, app->io_prefix, gks->info.name, app->io_meta_basic_len,
+    app->io_meta_basic
+  );
 
   // Keep a copy of num_periodic_dir and periodic_dirs in species so we can
   // add the parallel direction in case TS BCs are needed.

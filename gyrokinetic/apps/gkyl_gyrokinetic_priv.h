@@ -1312,7 +1312,6 @@ struct gk_species {
   // Basis on device (points to host basis if running w/o GPU).
   struct gkyl_basis *basis_on_dev;
 
-  struct gkyl_job_pool *job_pool; // Job pool
   struct gkyl_rect_grid grid;
   struct gkyl_range local, local_ext; // Local ranges in the species grid.
   struct gkyl_range global, global_ext; // Global ranges in the species grid.
@@ -1530,7 +1529,6 @@ struct gk_neut_species {
   struct gkyl_basis basis; // Species basis.
   struct gkyl_basis *basis_on_dev; // Species basis on device (or host if use_gpu=false).
 
-  struct gkyl_job_pool *job_pool; // Job pool.
   struct gkyl_rect_grid grid;
   struct gkyl_range local, local_ext; // Local, local-ext species ranges.
   struct gkyl_range global, global_ext; // Global, global-ext species ranges.
@@ -1944,8 +1942,10 @@ struct gk_eirene {
 // Gyrokinetic object: used as opaque pointer in user code.
 struct gkyl_gyrokinetic_app {
   struct gkyl_gyrokinetic_fdot_args fdot_args; // Solver-owned state pointer arrays.
-  char name[128]; // Name of app.
-  struct gkyl_job_pool *job_pool; // Job pool.
+  char name[128]; // Simulation name.
+  char io_prefix[160]; // Filename prefix including the quantity separator.
+
+  int multib_bid; // Global block index, or -1 for a single-block app.
 
   int cdim; // Configuration space dimensions.
   int poly_order; // Polynomial order.
@@ -2059,13 +2059,11 @@ struct gkyl_gyrokinetic_app {
   bool is_first_dt_write_call; // Flag for integrated moments dynvec written first time.
 
   struct gk_app_balance gkbal; // App level balance diagnostics.
-
-  bool is_multib; // Is this a block in a multiblock sim?
 };
 
 /**
  * Merge application defaults and input metadata, recording the original input keys.
- * 
+ *
  * @param num_defaults Number of application defaults.
  * @param defaults Application metadata entries.
  * @param input Metadata supplied by the input file, before application defaults are merged.
@@ -2077,14 +2075,7 @@ struct gkyl_msgpack_map_elem *gyrokinetic_app_input_metadata(
   const struct gkyl_gyrokinetic_metadata_inp *input, int *num_metadata
 );
 
-/**
- * Construct geometry with an explicit internal multiblock status.
- * 
- * @param gk Input, with already-merged metadata for a multiblock child.
- * @param is_multib True only for a child created by the multiblock app.
- * @return App with initialized geometry.
- */
-gkyl_gyrokinetic_app *gyrokinetic_app_new_geom(struct gkyl_gk *gk, bool is_multib);
+struct tok_wall_trial;
 
 /** gkyl_gyrokinetic_app private API */
 
@@ -2108,16 +2099,6 @@ gk_fetch_bc_with_dir_edge(
 }
 
 /**
- * Allocate a new gyrokinetic app and initialize its conf-space grid and
- * geometry. This method needs to be complemented by
- * gkyl_gyrokinetic_app_new_solver below.
- *
- * @param gk Gyrokinetic input struct.
- * @return A gyrokinetic app object.
- */
-gkyl_gyrokinetic_app *gkyl_gyrokinetic_app_new_geom(struct gkyl_gk *gk);
-
-/**
  * Initialize the rest of the gyrokinetic app solver, after having called
  * the gkyl_gyrokinetic_app_new_geom method.
  *
@@ -2131,15 +2112,39 @@ void gkyl_gyrokinetic_app_new_solver(struct gkyl_gk *gk, gkyl_gyrokinetic_app *a
  *
  * @param app Gyrokinetic app object.
  * @param delta_ts Shift in 3D array.
+ * @param lower Lower endpoint plane, restricted to the core when appropriate.
+ * @param upper Upper endpoint plane, restricted to the core when appropriate.
  */
-void gyrokinetic_deflate_delta_ts(struct gkyl_gyrokinetic_app *app, struct gkyl_array *delta_ts);
+void gyrokinetic_deflate_delta_ts(
+  struct gkyl_gyrokinetic_app *app, struct gkyl_array *delta_ts, const struct gkyl_range *lower,
+  const struct gkyl_range *upper
+);
+
+/**
+ * Compute periodic twist shifts from the raw phases at the physical ends.
+ *
+ * @param app Single-block app with raw geometry and 1D shift storage initialized.
+ */
+void gyrokinetic_calc_periodic_ts_shift(struct gkyl_gyrokinetic_app *app);
 
 /**
  * Write the twistshift shift.
  *
  * @param app Gyrokinetic app object.
+ * @return Zero on success, nonzero on every block rank if any output failed.
  */
-void gyrokinetic_app_write_ts_shift(gkyl_gyrokinetic_app *app);
+int gyrokinetic_app_write_ts_shift(gkyl_gyrokinetic_app *app);
+
+/**
+ * Write required geometry data without exiting before other blocks finish.
+ *
+ * @param app Single-block app.
+ * @param geometry_inp Geometry input for the equilibrium file.
+ * @return Zero on success, nonzero on every block rank if any output failed.
+ */
+int gyrokinetic_app_write_geometry(
+  gkyl_gyrokinetic_app *app, struct gkyl_gk_geometry_inp *geometry_inp
+);
 
 /**
  * Find species with given name.
@@ -2275,7 +2280,7 @@ void gk_species_moment_calc_weighted(
  * Divide the moment by the configuration-space Jacobian for diagnostic
  * purposes. Not all components of the diagnostic moment are divided, depending
  * on the type.
- * 
+ *
  * @param app Gyrokinetic app object.
  * @param sm Species moment object.
  * @param Jmom_in Moment(s) to be divided by J.
@@ -3856,7 +3861,7 @@ void gk_species_source_calc(
 
 /**
  * Adapt source to maintain input power and/or particle content constant.
- * 
+ *
  * @param app gyrokinetic app object.
  * @param gks Species object.
  * @param src Species source object.
@@ -4525,7 +4530,7 @@ void gk_neut_species_moment_init(
 
 /**
  * Calculate neutral species moment, given input neutral distribution function fin.
- * 
+ *
  * @param app Gyrokinetic application.
  * @param sm Neutral species moment object.
  * @param phase_rng Phase-space range.
@@ -4541,7 +4546,7 @@ void gk_neut_species_moment_calc(
  * Divide the moment by the configuration-space Jacobian for diagnostic
  * purposes. Not all components of the diagnostic moment are divided, depending
  * on the type.
- * 
+ *
  * @param app Gyrokinetic app object.
  * @param sm Species moment object.
  * @param Jmom_in Moment(s) to be divided by J.
@@ -5912,3 +5917,18 @@ void gyrokinetic_post_positivity_quasineut(gkyl_gyrokinetic_app *app, struct gky
  * @param app Gyrokinetic app object.
  */
 void gyrokinetic_post_positivity_quasineut_release(gkyl_gyrokinetic_app *app);
+
+/**
+ * Initialize an app using an optional already-validated host geometry and position map.
+ *
+ * @param gk Input for the target backend.
+ * @param multib_bid Global block index, or -1 for an ordinary single-block app.
+ * @param write_geometry Whether to publish files.
+ * @param trial Optional recoverable construction context.
+ * @param prepared Borrowed CPU geometry-only app, or NULL to construct normally.
+ * @return Initialized app, or NULL on recoverable refusal.
+ */
+struct gkyl_gyrokinetic_app *gyrokinetic_app_new_geom_for_multib(
+  struct gkyl_gk *gk, int multib_bid, bool write_geometry, struct tok_wall_trial *trial,
+  const struct gkyl_gyrokinetic_app *prepared
+);

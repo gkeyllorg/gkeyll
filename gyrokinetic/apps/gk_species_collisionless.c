@@ -178,10 +178,10 @@ gk_species_collisionless_write_diags_enabled(
     gkyl_msgpack_create_union(sizeof(io_meta_len) / sizeof(int), io_meta_len, io_meta);
 
   // Write gkcls->flux_surf
-  const char *fmt = "%s-%s_collisionless_surf_flux_%d.gkyl";
-  int sz = gkyl_calc_strlen(fmt, app->name, gks->info.name, frame);
+  const char *fmt = "%s%s_collisionless_surf_flux_%d.gkyl";
+  int sz = gkyl_calc_strlen(fmt, app->io_prefix, gks->info.name, frame);
   char fileNm[sz + 1]; // ensures no buffer overflow
-  snprintf(fileNm, sizeof fileNm, fmt, app->name, gks->info.name, frame);
+  snprintf(fileNm, sizeof fileNm, fmt, app->io_prefix, gks->info.name, frame);
   gkyl_array_copy(gkcls->flux_surf_ho, gkcls->flux_surf);
   gkyl_comm_array_write(gks->comm, &gks->grid, &gks->local, mt, gkcls->flux_surf_ho, fileNm);
 
@@ -258,10 +258,10 @@ gk_species_collisionless_init_passive(
     struct gkyl_msgpack_data *mt =
       gkyl_msgpack_create_union(sizeof(io_meta_len) / sizeof(int), io_meta_len, io_meta);
 
-    const char *fmt = "%s-%s_passive_speeds_%d.gkyl";
-    int sz = gkyl_calc_strlen(fmt, app->name, gks->info.name, 0);
+    const char *fmt = "%s%s_passive_speeds_%d.gkyl";
+    int sz = gkyl_calc_strlen(fmt, app->io_prefix, gks->info.name, 0);
     char fileNm[sz + 1];
-    snprintf(fileNm, sizeof fileNm, fmt, app->name, gks->info.name, 0);
+    snprintf(fileNm, sizeof fileNm, fmt, app->io_prefix, gks->info.name, 0);
     gkyl_comm_array_write(app->comm, &app->grid, &app->local, mt, gkcls->passive_speeds_ho, fileNm);
 
     gkyl_msgpack_data_release(mt);

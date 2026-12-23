@@ -19,6 +19,7 @@ static const char *array_rio_status_msg[] = {
   [GKYL_ARRAY_RIO_FREAD_FAILED] = "Data read failed",
   [GKYL_ARRAY_RIO_DATA_MISMATCH] = "Data mismatch",
   [GKYL_ARRAY_RIO_META_FAILED] = "Metadata output failed",
+  [GKYL_ARRAY_RIO_FWRITE_FAILED] = "Data write or close failed",
 };
 
 const char *
@@ -234,10 +235,8 @@ gkyl_grid_sub_array_write(
 )
 {
   enum gkyl_array_rio_status status = GKYL_ARRAY_RIO_FOPEN_FAILED;
-  FILE *fp = 0;
-  int err;
-  with_file(fp, fname, "w")
-  {
+  FILE *fp = fopen(fname, "w");
+  if (fp) {
     status = gkyl_grid_sub_array_header_write_fp(
       grid,
       &(struct gkyl_array_header_info){
@@ -253,6 +252,15 @@ gkyl_grid_sub_array_write(
 
     if (status == GKYL_ARRAY_RIO_SUCCESS) {
       sub_array_write_priv(range, arr, fp);
+    }
+  }
+  if (fp) {
+    bool failed = ferror(fp);
+    if (fclose(fp) != 0) {
+      failed = true;
+    }
+    if (failed) {
+      status = GKYL_ARRAY_RIO_FWRITE_FAILED;
     }
   }
   return status;

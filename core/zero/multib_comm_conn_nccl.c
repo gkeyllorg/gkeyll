@@ -6,14 +6,19 @@
 #include <gkyl_nccl_comm_priv.h>
 
 struct multib_nccl_transfer {
-  struct gkyl_array *array;
-  const struct gkyl_range *range;
-  size_t bytes;
-  int peer, source_block, destination_block, source_edge;
+  struct gkyl_array *array; // Source or destination array; borrowed.
+  const struct gkyl_range *range; // Source skin or destination range; borrowed.
+  const struct gkyl_comm_conn *connection; // Endpoint metadata used when packing; borrowed.
+  size_t bytes; // Number of payload bytes.
+  int peer; // Other rank in the communicator.
+  int source_block; // Global donor block ID.
+  int destination_block; // Global receiving block ID.
+  int source_dir; // Logical direction of the donor face.
+  int source_edge; // Lower/upper donor face, or zero for aggregate transfers.
 };
 
 /**
- * Compare transfers by peer, source block, destination block, and source edge.
+ * Compare transfers by peer, source block, destination block, source direction and edge.
  *
  * @param left First transfer to compare.
  * @param right Second transfer to compare.
@@ -32,6 +37,9 @@ multib_nccl_transfer_less(
   }
   if (left->destination_block != right->destination_block) {
     return left->destination_block < right->destination_block;
+  }
+  if (left->source_dir != right->source_dir) {
+    return left->source_dir < right->source_dir;
   }
   return left->source_edge < right->source_edge;
 }
@@ -75,14 +83,16 @@ multib_nccl_transfers(
       struct multib_nccl_transfer transfer = {
         .array = arrays[block],
         .range = &conn->range,
+        .connection = conn,
         .bytes = bytes,
         .peer = conn->rank,
         .source_block = sending ? local_blocks[block] : conn->block_id,
         .destination_block = sending ? conn->block_id : local_blocks[block],
+        .source_dir = sending ? conn->src_dir : conn->tar_dir,
         .source_edge = sending ? conn->src_edge : conn->tar_edge,
       };
       // NCCL has no message tags. Sort across ALL local blocks, so each peer's
-      // sends and receives have the same block/edge order. Per-block sorting
+      // sends and receives have the same block/direction/edge order. Per-block sorting
       // alone transposes this order when a rank owns multiple connected blocks.
       // Preserve ties under the existing connection identity convention.
       int position = count;
@@ -127,8 +137,8 @@ gkyl_multib_comm_conn_array_transfer_nccl(
     if (gkyl_mem_buff_size(nccl->send[index].buff) < sends[index].bytes) {
       gkyl_mem_buff_resize(nccl->send[index].buff, sends[index].bytes);
     }
-    gkyl_array_copy_to_buffer(
-      gkyl_mem_buff_data(nccl->send[index].buff), sends[index].array, sends[index].range
+    gkyl_multib_comm_conn_pack(
+      gkyl_mem_buff_data(nccl->send[index].buff), sends[index].array, sends[index].connection
     );
   }
 
@@ -180,15 +190,20 @@ gkyl_multib_comm_conn_array_transfer_nccl(
         struct gkyl_multib_comm_conn *mbcc_s = mbcc_send[bid_src_idx];
         int conn_src_idx = -1;
         for (int ns = 0; ns < mbcc_s->num_comm_conn; ++ns) {
-          if (mbcc_s->comm_conn[ns].block_id == bid && mbcc_s->comm_conn[ns].src_edge == e) {
+          // A wide halo can split one face across several receiving ranks.
+          // Select the slice addressed to this rank, not another slice of that face.
+          if (mbcc_s->comm_conn[ns].rank == my_rank && mbcc_s->comm_conn[ns].block_id == bid &&
+              mbcc_s->comm_conn[ns].src_edge == e &&
+              mbcc_s->comm_conn[ns].src_dir == mbcc_r->comm_conn[nr].tar_dir &&
+              mbcc_s->comm_conn[ns].tar_dir == mbcc_r->comm_conn[nr].src_dir) {
             conn_src_idx = ns;
             break;
           }
         }
 
-        struct gkyl_range *range_src = &mbcc_s->comm_conn[conn_src_idx].range;
-
-        gkyl_array_copy_range_to_range(arr_recv[bI], arr_send[bid_src_idx], range_dest, range_src);
+        gkyl_multib_comm_conn_copy(
+          arr_recv[bI], arr_send[bid_src_idx], range_dest, &mbcc_s->comm_conn[conn_src_idx]
+        );
       }
     }
   }

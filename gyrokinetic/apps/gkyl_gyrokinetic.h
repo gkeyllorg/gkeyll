@@ -321,6 +321,9 @@ struct gkyl_gyrokinetic_geometry {
   // so they can use it or store it in their context.
   void (*set_gk_geometry)(const struct gk_geometry *geo, void *ctx);
   void *set_gk_geometry_ctx;
+
+  bool write_diagnostics; // Write optional geometry diagnostic files (default false).
+  bool is_verbose; // Print optional geometry diagnostics to stdout (default false).
 };
 
 // Parameters for species radiation.
@@ -673,7 +676,7 @@ struct gkyl_gyrokinetic_eirene {
 // Additional metadata users can provide. Output files automatically include the
 // original key names in input_metadata_keys. Duplicate keys, including collisions
 // with Gkeyll metadata, are rejected when lists are combined or serialized.
-// input_metadata_keys and is_multib are reserved for internal application use.
+// input_metadata_keys, is_multib, and block are reserved for internal application use.
 struct gkyl_gyrokinetic_metadata_inp {
   struct gkyl_msgpack_map_elem *attributes; // List of metadata elements to add to output files.
   int num_attributes; // Number of attributes.
@@ -855,7 +858,9 @@ typedef struct gkyl_gyrokinetic_app gkyl_gyrokinetic_app;
 gkyl_gyrokinetic_app *gkyl_gyrokinetic_app_new(struct gkyl_gk *gk);
 
 /**
- * Construct a new gk app (geometry only).
+ * Construct a gyrokinetic app with its configuration grid and geometry initialized.
+ * Complete solver initialization with gkyl_gyrokinetic_app_new_solver, or release
+ * a geometry-only app with gkyl_gyrokinetic_app_release_geom.
  *
  * @param gk App inputs. See struct docs. All struct params MUST be
  *     initialized

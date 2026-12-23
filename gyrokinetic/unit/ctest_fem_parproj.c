@@ -2482,7 +2482,7 @@ test_fem_parproj_3x_p1_repeated_dev()
 }
 #if defined(GKYL_HAVE_CUDSS) && defined(GKYL_DETERMINISTIC_REDUCTIONS_GPU)
 static void
-test_fem_parproj_repeat_gpu()
+test_fem_parproj_repeat_dev()
 {
   // Check bitwise repeatability of GPU RHS assembly, solves, and fresh factorizations.
   double lower[] = {0, 0, 0}, upper[] = {1, 1, 1};
@@ -2639,7 +2639,7 @@ TEST_LIST = {
   {"test_fem_parproj_2x_p1_repeated_dev", test_fem_parproj_2x_p1_repeated_dev},
   {"test_fem_parproj_3x_p1_repeated_dev", test_fem_parproj_3x_p1_repeated_dev},
 #if defined(GKYL_HAVE_CUDSS) && defined(GKYL_DETERMINISTIC_REDUCTIONS_GPU)
-  {"test_fem_parproj_repeat_gpu", test_fem_parproj_repeat_gpu},
+  {"test_fem_parproj_repeat_dev", test_fem_parproj_repeat_dev},
 #endif
 #endif
   {NULL, NULL}
