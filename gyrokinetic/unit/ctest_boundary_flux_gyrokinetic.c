@@ -71,18 +71,18 @@ check_boundary_flux(int dir, enum gkyl_edge_loc edge)
 }
 
 void
-test_boundary_flux_lower()
+test_boundary_flux_lower_ho()
 {
   check_boundary_flux(0, GKYL_LOWER_EDGE);
 }
 void
-test_boundary_flux_upper()
+test_boundary_flux_upper_ho()
 {
   check_boundary_flux(0, GKYL_UPPER_EDGE);
 }
 
 TEST_LIST = {
-  {"boundary_flux_lower", test_boundary_flux_lower},
-  {"boundary_flux_upper", test_boundary_flux_upper},
+  {"boundary_flux_lower_ho", test_boundary_flux_lower_ho},
+  {"boundary_flux_upper_ho", test_boundary_flux_upper_ho},
   {NULL, NULL}
 };

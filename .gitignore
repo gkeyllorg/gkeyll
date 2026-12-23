@@ -14,6 +14,8 @@ build/*
 bld/*
 build-*/*
 *.gkyl
+# Bundled geometry fixtures for the EIRENE regression.
+!/gyrokinetic/data/eirene/*.gkyl
 .waf*
 .lock-waf*
 waf_tools/*.pyc

@@ -29,10 +29,10 @@ gk_species_source_write_enabled(
     gkyl_msgpack_create_union(sizeof(io_meta_len) / sizeof(int), io_meta_len, io_meta);
 
   // Write out the source distribution function
-  const char *fmt = "%s-%s_source_%d.gkyl";
-  int sz = gkyl_calc_strlen(fmt, app->name, gks->info.name, frame);
+  const char *fmt = "%s%s_source_%d.gkyl";
+  int sz = gkyl_calc_strlen(fmt, app->io_prefix, gks->info.name, frame);
   char fileNm[sz + 1]; // ensures no buffer overflow
-  snprintf(fileNm, sizeof fileNm, fmt, app->name, gks->info.name, frame);
+  snprintf(fileNm, sizeof fileNm, fmt, app->io_prefix, gks->info.name, frame);
 
   // Copy data from device to host before writing it out.
   if (app->use_gpu) {
@@ -105,14 +105,14 @@ gk_species_source_write_mom_enabled(
     struct gkyl_msgpack_data *mt =
       gkyl_msgpack_create_union(sizeof(io_meta_len) / sizeof(int), io_meta_len, io_meta);
 
-    const char *fmt = "%s-%s_source_%s_%d.gkyl";
+    const char *fmt = "%s%s_source_%s_%d.gkyl";
     int sz = gkyl_calc_strlen(
-      fmt, app->name, gks->info.name,
+      fmt, app->io_prefix, gks->info.name,
       gkyl_distribution_moments_strs[gks->info.source.diagnostics.diag_moments[m]], frame
     );
     char fileNm[sz + 1]; // Ensures no buffer overflow.
     snprintf(
-      fileNm, sizeof fileNm, fmt, app->name, gks->info.name,
+      fileNm, sizeof fileNm, fmt, app->io_prefix, gks->info.name,
       gkyl_distribution_moments_strs[gks->info.source.diagnostics.diag_moments[m]], frame
     );
 
@@ -192,11 +192,11 @@ gk_species_source_write_integrated_mom_enabled(gkyl_gyrokinetic_app *app, struct
   if (gks->src.num_adapt_sources > 0) {
     if (rank == 0) {
       // Write out particle diagnostics for adaptive sources.
-      const char *fmt = "%s-%s_adapt_sources_%s.gkyl";
+      const char *fmt = "%s%s_adapt_sources_%s.gkyl";
 
-      int sz = gkyl_calc_strlen(fmt, app->name, gks->info.name, "particle");
+      int sz = gkyl_calc_strlen(fmt, app->io_prefix, gks->info.name, "particle");
       char fileNm[sz + 1]; // Ensures no buffer overflow.
-      snprintf(fileNm, sizeof fileNm, fmt, app->name, gks->info.name, "particle");
+      snprintf(fileNm, sizeof fileNm, fmt, app->io_prefix, gks->info.name, "particle");
 
       if (gks->src.is_first_integ_write_call_adapt) {
         struct gkyl_msgpack_map_elem io_meta_phi[] = {
@@ -224,11 +224,11 @@ gk_species_source_write_integrated_mom_enabled(gkyl_gyrokinetic_app *app, struct
 
     if (rank == 0) {
       // Write out temperature diagnostics for adaptive sources.
-      const char *fmt = "%s-%s_adapt_sources_%s.gkyl";
+      const char *fmt = "%s%s_adapt_sources_%s.gkyl";
 
-      int sz = gkyl_calc_strlen(fmt, app->name, gks->info.name, "temperature");
+      int sz = gkyl_calc_strlen(fmt, app->io_prefix, gks->info.name, "temperature");
       char fileNm[sz + 1]; // Ensures no buffer overflow.
-      snprintf(fileNm, sizeof fileNm, fmt, app->name, gks->info.name, "temperature");
+      snprintf(fileNm, sizeof fileNm, fmt, app->io_prefix, gks->info.name, "temperature");
 
       if (gks->src.is_first_integ_write_call_adapt) {
         struct gkyl_msgpack_map_elem io_meta_phi[] = {

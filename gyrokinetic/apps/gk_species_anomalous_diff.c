@@ -66,10 +66,10 @@ gk_anomalous_diff_write_conf_array(
     gkyl_msgpack_create_union(sizeof(io_meta_len) / sizeof(int), io_meta_len, io_meta);
 
   // Construct the file handles for collision frequency and primitive moments.
-  const char *fmt = "%s-%s_%s_%d.gkyl";
-  int sz = gkyl_calc_strlen(fmt, app->name, gks->info.name, file_suffix, frame);
+  const char *fmt = "%s%s_%s_%d.gkyl";
+  int sz = gkyl_calc_strlen(fmt, app->io_prefix, gks->info.name, file_suffix, frame);
   char fileNm[sz + 1]; // Ensures no buffer overflow.
-  snprintf(fileNm, sizeof fileNm, fmt, app->name, gks->info.name, file_suffix, frame);
+  snprintf(fileNm, sizeof fileNm, fmt, app->io_prefix, gks->info.name, file_suffix, frame);
 
   struct gkyl_array *arr_ho;
   if (app->use_gpu) {

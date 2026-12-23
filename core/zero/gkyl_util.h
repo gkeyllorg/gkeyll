@@ -299,6 +299,21 @@ double gkyl_tm_trigger_anchor(double dt, double tstart);
 void gkyl_exit(const char *msg);
 
 /**
+ * Number of nodes along one direction of a nodal grid laid over `cells` cells
+ * of a modal DG basis of order `poly_order`. The nodal grid is finer than the
+ * cell grid by exactly the polynomial order, so this is poly_order*cells + 1.
+ *
+ * Polynomial orders outside the implemented contract (1 and 2) are refused
+ * explicitly rather than leaving a shape unset for a caller to size a range
+ * from. Fatal: it does not return.
+ *
+ * @param poly_order Polynomial order of the modal basis.
+ * @param cells Number of cells along the direction.
+ * @return Number of nodes along the direction.
+ */
+int gkyl_dg_nodes_per_dir(int poly_order, int cells);
+
+/**
  * Compares two float numbers 'a' and 'b' to check if they are
  * sufficiently close by, where 'eps' is the relative tolerance.
  */
@@ -311,14 +326,19 @@ int gkyl_compare_float(float a, float b, float eps);
 int gkyl_compare_double(double a, double b, double eps);
 
 /**
- * Construct a quiet double NaN from its IEEE binary64 representation.
- * This avoids floating-point arithmetic and string parsing, including in
- * fast-math builds. Use gkyl_is_dfinite for fast-math-safe validity checks;
- * constructing a NaN does not make ordinary floating-point comparisons safe.
+ * Construct a quiet double-precision NaN from its IEEE binary64 bits.
+ * Use gkyl_is_dfinite to check finiteness in fast-math builds.
  *
- * @return Quiet NaN used to signal an invalid evaluation.
+ * @return Quiet NaN.
  */
-double gkyl_gen_nan(void);
+GKYL_CU_DH static inline double
+gkyl_get_dnan(void)
+{
+  uint64_t bits = UINT64_C(0x7ff8000000000000);
+  double value;
+  memcpy(&value, &bits, sizeof value);
+  return value;
+}
 
 /**
  * Classify a double by its IEEE binary64 bits, including in fast-math builds.

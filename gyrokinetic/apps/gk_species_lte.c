@@ -130,10 +130,10 @@ gk_species_lte_write_max_corr_status(gkyl_gyrokinetic_app *app, struct gk_specie
     gkyl_comm_get_rank(app->comm, &rank);
     if (rank == 0) {
       // Write out correction status.
-      const char *fmt = "%s-%s_lte_%s.gkyl";
-      int sz = gkyl_calc_strlen(fmt, app->name, gks->info.name, "corr_max_stat");
+      const char *fmt = "%s%s_lte_%s.gkyl";
+      int sz = gkyl_calc_strlen(fmt, app->io_prefix, gks->info.name, "corr_max_stat");
       char fileNm[sz + 1]; // ensures no buffer overflow
-      snprintf(fileNm, sizeof fileNm, fmt, app->name, gks->info.name, "corr_max_stat");
+      snprintf(fileNm, sizeof fileNm, fmt, app->io_prefix, gks->info.name, "corr_max_stat");
 
       if (gks->lte.is_first_corr_status_write_call) {
         // Write to a new file (this ensure previous output is removed).

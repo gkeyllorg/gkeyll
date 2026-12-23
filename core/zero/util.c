@@ -64,6 +64,24 @@ gkyl_exit(const char *msg)
 }
 
 int
+gkyl_dg_nodes_per_dir(int poly_order, int cells)
+{
+  // Orders 1 and 2 are the implemented contract. Anything else used to fall
+  // through four separate copies of this calculation and leave the caller's
+  // shape array uninitialised, so stack garbage reached range construction.
+  if (poly_order < 1 || poly_order > 2) {
+    fprintf(
+      stderr,
+      "GKYL_GEOMETRY_UNSUPPORTED_POLY_ORDER poly_order=%d supported=1,2 "
+      "context=nodal_shape\n",
+      poly_order
+    );
+    gkyl_exit("unsupported basis polynomial order for a nodal grid");
+  }
+  return poly_order * cells + 1;
+}
+
+int
 gkyl_compare_float(float a, float b, float eps)
 {
   //if (isnanf(a) || isnanf(b)) return 0;
@@ -106,17 +124,6 @@ gkyl_compare_double(double a, double b, double eps)
     return diff < eps;
   }
   return diff / fmin(absa + absb, DBL_MAX) < eps;
-}
-
-double
-gkyl_gen_nan(void)
-{
-  // Keep fast-math from treating a compile-time NaN return as unreachable.
-  volatile uint64_t nan_bits = UINT64_C(0x7ff8000000000000);
-  uint64_t bits = nan_bits;
-  double value;
-  memcpy(&value, &bits, sizeof value);
-  return value;
 }
 
 double

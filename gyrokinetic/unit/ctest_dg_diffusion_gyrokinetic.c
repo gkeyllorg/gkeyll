@@ -61,49 +61,49 @@ check_diffusion(int cdim, int vdim, int poly_order, bool const_coeff, const bool
 }
 
 void
-test_diff_ctor_1x1v_p1_const()
+test_diff_ctor_1x1v_p1_const_ho()
 {
   bool dir[] = {true};
   check_diffusion(1, 1, 1, true, dir);
 }
 
 void
-test_diff_ctor_1x2v_p1_var()
+test_diff_ctor_1x2v_p1_var_ho()
 {
   bool dir[] = {true};
   check_diffusion(1, 2, 1, false, dir);
 }
 
 void
-test_diff_ctor_2x2v_p1_xy()
+test_diff_ctor_2x2v_p1_xy_ho()
 {
   bool dir[] = {true, true};
   check_diffusion(2, 2, 1, true, dir);
 }
 
 void
-test_diff_ctor_2x2v_p1_x_only()
+test_diff_ctor_2x2v_p1_x_only_ho()
 {
   bool dir[] = {true, false};
   check_diffusion(2, 2, 1, true, dir);
 }
 
 void
-test_diff_ctor_3x2v_p1()
+test_diff_ctor_3x2v_p1_ho()
 {
   bool dir[] = {true, true, true};
   check_diffusion(3, 2, 1, true, dir);
 }
 
 void
-test_diff_ctor_1x1v_p2_const()
+test_diff_ctor_1x1v_p2_const_ho()
 {
   bool dir[] = {true};
   check_diffusion(1, 1, 2, true, dir);
 }
 
 void
-test_diff_ctor_acquire()
+test_diff_ctor_acquire_ho()
 {
   struct gkyl_basis basis, cbasis;
   gkyl_cart_modal_serendip(&cbasis, 1, 1);
@@ -128,12 +128,12 @@ test_diff_ctor_acquire()
 }
 
 TEST_LIST = {
-  {"diff_ctor_1x1v_p1_const", test_diff_ctor_1x1v_p1_const},
-  {"diff_ctor_1x2v_p1_var", test_diff_ctor_1x2v_p1_var},
-  {"diff_ctor_2x2v_p1_xy", test_diff_ctor_2x2v_p1_xy},
-  {"diff_ctor_2x2v_p1_x_only", test_diff_ctor_2x2v_p1_x_only},
-  {"diff_ctor_3x2v_p1", test_diff_ctor_3x2v_p1},
-  {"diff_ctor_1x1v_p2_const", test_diff_ctor_1x1v_p2_const},
-  {"diff_ctor_acquire", test_diff_ctor_acquire},
+  {"diff_ctor_1x1v_p1_const_ho", test_diff_ctor_1x1v_p1_const_ho},
+  {"diff_ctor_1x2v_p1_var_ho", test_diff_ctor_1x2v_p1_var_ho},
+  {"diff_ctor_2x2v_p1_xy_ho", test_diff_ctor_2x2v_p1_xy_ho},
+  {"diff_ctor_2x2v_p1_x_only_ho", test_diff_ctor_2x2v_p1_x_only_ho},
+  {"diff_ctor_3x2v_p1_ho", test_diff_ctor_3x2v_p1_ho},
+  {"diff_ctor_1x1v_p2_const_ho", test_diff_ctor_1x1v_p2_const_ho},
+  {"diff_ctor_acquire_ho", test_diff_ctor_acquire_ho},
   {NULL, NULL}
 };
