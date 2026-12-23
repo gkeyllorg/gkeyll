@@ -140,7 +140,8 @@ tcv_q(double R_omp, void *ctx)
 static double
 invalid_q(double R_omp, void *ctx)
 {
-  return gkyl_gen_nan();
+  // Parse at runtime so -ffast-math cannot fold a constant NaN return.
+  return strtod("nan", NULL);
 }
 
 /**
@@ -148,7 +149,7 @@ invalid_q(double R_omp, void *ctx)
  *
  */
 static void
-test_circle(void)
+test_circle_ho(void)
 {
   struct gkyl_gen_miller_eqdsk_inp inp = {
     .Rmajor_axis = 2,
@@ -181,7 +182,7 @@ test_circle(void)
   double exact = 1.5 * rminor * rminor / (2 + sqrt(4 - rminor * rminor));
   TEST_CHECK(fabs(gkyl_gen_miller_eqdsk_psi_at_r(up, rminor) + exact) < 1e-10);
   gkyl_gen_miller_eqdsk_release(up);
-  double invalid_fields[] = {0, gkyl_gen_nan(), strtod("inf", NULL)};
+  double invalid_fields[] = {0, gkyl_get_dnan(), strtod("inf", NULL)};
   for (int j = 0; j < 3; ++j) {
     inp.bmag_axis = invalid_fields[j];
     TEST_CHECK(gkyl_gen_miller_eqdsk_inew(&inp) == NULL);
@@ -430,7 +431,7 @@ reference_arc(const struct gkyl_gen_miller_eqdsk_inp *inp, double rminor, double
  *
  */
 static void
-test_coordinates(void)
+test_coordinates_ho(void)
 {
   // Callback contexts must outlive each generator, including the shifted case.
   double kappa = 1, delta = 0, a_shift = 0;
@@ -498,7 +499,7 @@ test_coordinates(void)
  *
  */
 static void
-test_devices(void)
+test_devices_ho(void)
 {
   const char *names[] = {"ltx", "d3d", "tcv"};
   struct gkyl_gen_miller_eqdsk_inp inputs[] = {
@@ -602,7 +603,7 @@ miller_is_nan(double value)
  *
  */
 static void
-test_forward_angle(void)
+test_forward_angle_ho(void)
 {
   struct gkyl_gen_miller_eqdsk_inp inp = {.Rmajor_axis = 2, .bmag_axis = 1.5, .qsafety = constant_q};
   double rminor = 0.3;
@@ -676,13 +677,13 @@ test_forward_angle(void)
     }
   }
   TEST_CHECK(miller_is_nan(gkyl_gen_miller_eqdsk_theta_tok_at_theta(NULL, rminor, 0)));
-  double invalid_angles[] = {-4, 4, gkyl_gen_nan(), strtod("inf", NULL)};
+  double invalid_angles[] = {-4, 4, gkyl_get_dnan(), strtod("inf", NULL)};
   for (int j = 0; j < 4; ++j) {
     TEST_CHECK(
       miller_is_nan(gkyl_gen_miller_eqdsk_theta_tok_at_theta(&inp, rminor, invalid_angles[j]))
     );
   }
-  double invalid_kappa[] = {-1, gkyl_gen_nan(), strtod("inf", NULL)};
+  double invalid_kappa[] = {-1, gkyl_get_dnan(), strtod("inf", NULL)};
   for (int j = 0; j < 3; ++j) {
     inp.kappa = miller_shape_constant;
     inp.kappa_ctx = &(double){invalid_kappa[j]};
@@ -690,7 +691,7 @@ test_forward_angle(void)
   }
   inp.kappa = miller_shape_constant;
   inp.kappa_ctx = &(double){1};
-  double invalid_delta[] = {-1, 1, gkyl_gen_nan(), strtod("inf", NULL)};
+  double invalid_delta[] = {-1, 1, gkyl_get_dnan(), strtod("inf", NULL)};
   for (int j = 0; j < 4; ++j) {
     inp.delta = miller_shape_constant;
     inp.delta_ctx = &(double){invalid_delta[j]};
@@ -703,7 +704,7 @@ test_forward_angle(void)
  *
  */
 static void
-test_outboard_maps(void)
+test_outboard_maps_ho(void)
 {
   // These helpers need neither a field nor a safety-factor callback.
   struct gkyl_gen_miller_eqdsk_inp inp = {.Rmajor_axis = 2};
@@ -723,7 +724,7 @@ test_outboard_maps(void)
   }
   // Inputs may define elongation and triangularity from these maps, which must not evaluate them.
   inp.kappa = inp.delta = miller_shape_constant;
-  inp.kappa_ctx = inp.delta_ctx = &(double){gkyl_gen_nan()};
+  inp.kappa_ctx = inp.delta_ctx = &(double){gkyl_get_dnan()};
   TEST_CHECK(fabs(gkyl_gen_miller_eqdsk_R_omp_at_rminor(&inp, 0.5) - 2.475) < 1e-14);
   TEST_CHECK(fabs(gkyl_gen_miller_eqdsk_rminor_at_R_omp(&inp, 2.475) - 0.5) < 1e-14);
 
@@ -778,7 +779,7 @@ test_outboard_maps(void)
   TEST_CHECK(gen_miller_rtheta_at_RZ(&inp, DBL_MAX, 4.4, 0, rtheta));
   TEST_CHECK(!gen_miller_rtheta_at_RZ(&inp, DBL_MAX, 4.6, 0, rtheta));
   TEST_CHECK(!gen_miller_rtheta_at_RZ(&inp, DBL_MAX, strtod("inf", NULL), 0, rtheta));
-  TEST_CHECK(!gen_miller_rtheta_at_RZ(&inp, DBL_MAX, 2.2, gkyl_gen_nan(), rtheta));
+  TEST_CHECK(!gen_miller_rtheta_at_RZ(&inp, DBL_MAX, 2.2, gkyl_get_dnan(), rtheta));
 
   for (int k = 0; k <= 10; ++k) {
     double rminor = 0.05 * k, rz[2];
@@ -789,8 +790,8 @@ test_outboard_maps(void)
 
   TEST_CHECK(miller_is_nan(gkyl_gen_miller_eqdsk_R_omp_at_rminor(NULL, 0.5)));
   TEST_CHECK(miller_is_nan(gkyl_gen_miller_eqdsk_rminor_at_R_omp(NULL, 2.5)));
-  double bad_rminor[] = {-0.1, 5, 6, gkyl_gen_nan(), strtod("inf", NULL)};
-  double bad_R_omp[] = {1.9, 4.5, 5, gkyl_gen_nan(), strtod("inf", NULL)};
+  double bad_rminor[] = {-0.1, 5, 6, gkyl_get_dnan(), strtod("inf", NULL)};
+  double bad_R_omp[] = {1.9, 4.5, 5, gkyl_get_dnan(), strtod("inf", NULL)};
   for (int j = 0; j < 5; ++j) {
     TEST_CHECK(miller_is_nan(gkyl_gen_miller_eqdsk_R_omp_at_rminor(&inp, bad_rminor[j])));
     TEST_CHECK(miller_is_nan(gkyl_gen_miller_eqdsk_rminor_at_R_omp(&inp, bad_R_omp[j])));
@@ -801,7 +802,7 @@ test_outboard_maps(void)
   double Rnear = gkyl_gen_miller_eqdsk_R_omp_at_rminor(&inp, rnear);
   TEST_CHECK(fabs(gkyl_gen_miller_eqdsk_rminor_at_R_omp(&inp, Rnear) - rnear) < 1e-10);
 
-  double bad_axis[] = {0, -1, gkyl_gen_nan(), strtod("inf", NULL)};
+  double bad_axis[] = {0, -1, gkyl_get_dnan(), strtod("inf", NULL)};
   for (int j = 0; j < 4; ++j) {
     inp.Rmajor_axis = bad_axis[j];
     TEST_CHECK(miller_is_nan(gkyl_gen_miller_eqdsk_R_omp_at_rminor(&inp, 0.5)));
@@ -809,7 +810,7 @@ test_outboard_maps(void)
   }
 
   inp.Rmajor_axis = 2;
-  double bad_shift[] = {gkyl_gen_nan(), strtod("inf", NULL)};
+  double bad_shift[] = {gkyl_get_dnan(), strtod("inf", NULL)};
   for (int j = 0; j < 2; ++j) {
     inp.a_shift = miller_shape_constant;
     inp.a_shift_ctx = &(double){bad_shift[j]};
@@ -828,7 +829,7 @@ test_outboard_maps(void)
  *
  */
 static void
-test_flux_extent_conversion(void)
+test_flux_extent_conversion_ho(void)
 {
   double rho[2] = {0.5, 1.2}, psi[2];
   TEST_CHECK(gen_miller_flux_bounds(GKYL_GK_GEOMETRY_COORD_RADIAL_RHO_POL, rho, 3, 7, psi));
@@ -844,9 +845,13 @@ test_flux_extent_conversion(void)
   TEST_CHECK(!gen_miller_flux_bounds(GKYL_GK_GEOMETRY_COORD_RADIAL_RHO_POL, rho, 3, 3, psi));
   flux[1] = 3.1; // Wrong side of the axis for decreasing-outward flux.
   TEST_CHECK(!gen_miller_flux_bounds(GKYL_GK_GEOMETRY_COORD_RADIAL_PSI_POL, flux, 3, -1, psi));
-  double invalid[][2] = {
-    {0, 1}, {-1, 1}, {1, 1}, {2, 1}, {0.1, 1e308}, {0.1, strtod("inf", NULL)}, {gkyl_gen_nan(), 1}
-  };
+  double invalid[][2] = {{0, 1},
+                         {-1, 1},
+                         {1, 1},
+                         {2, 1},
+                         {0.1, 1e308},
+                         {0.1, strtod("inf", NULL)},
+                         {gkyl_get_dnan(), 1}};
   for (int j = 0; j < sizeof invalid / sizeof invalid[0]; ++j) {
     TEST_CHECK(!gen_miller_flux_bounds(GKYL_GK_GEOMETRY_COORD_RADIAL_RHO_POL, invalid[j], 3, 7, psi)
     );
@@ -858,7 +863,7 @@ test_flux_extent_conversion(void)
  *
  */
 static void
-test_domain_extents(void)
+test_domain_extents_ho(void)
 {
   for (int orientation = 0; orientation < 4; ++orientation) {
     double q_value = orientation & 2 ? -2 : 2;
@@ -945,7 +950,7 @@ test_domain_extents(void)
  *
  */
 static void
-test_domain_invalid(void)
+test_domain_invalid_ho(void)
 {
   struct gkyl_gen_miller_eqdsk_inp inp = {
     .Rmajor_axis = 2,
@@ -982,9 +987,10 @@ test_domain_invalid(void)
   bounds[1] = 0.5;
   TEST_CHECK(gkyl_gen_miller_eqdsk_inew_for_domain(&inp, bounds, resolved) == NULL);
   inp.has_Rmajor_omp_bounds = false;
-  double invalid[][2] = {{0, 1},      {-0.1, 1},           {1, 1},
-                         {2, 1},      {gkyl_gen_nan(), 1}, {0.5, strtod("inf", NULL)},
-                         {0.5, 1e308}};
+  double invalid[][2] = {
+    {0, 1},      {-0.1, 1}, {1, 1}, {2, 1}, {gkyl_get_dnan(), 1}, {0.5, strtod("inf", NULL)},
+    {0.5, 1e308}
+  };
   for (int j = 0; j < sizeof invalid / sizeof invalid[0]; ++j) {
     TEST_CHECK(gkyl_gen_miller_eqdsk_inew_for_domain(&inp, invalid[j], resolved) == NULL);
   }
@@ -1008,7 +1014,7 @@ test_domain_invalid(void)
 }
 
 static void
-test_binormal_extent(void)
+test_binormal_extent_ho(void)
 {
   struct gkyl_gen_miller_eqdsk_inp inp = {
     .Rmajor_axis = 2,
@@ -1049,7 +1055,7 @@ test_binormal_extent(void)
  * Exercise circular flux, asymmetric angles and positive binormal scales for all signs.
  */
 static void
-test_signed_coordinates(void)
+test_signed_coordinates_ho(void)
 {
   for (int tor_sign = -1; tor_sign <= 1; tor_sign += 2) {
     for (int q_sign = -1; q_sign <= 1; q_sign += 2) {
@@ -1091,7 +1097,7 @@ test_signed_coordinates(void)
       TEST_CHECK(extent.n_tor == 9);
       TEST_CHECK(fabs(gkyl_gen_miller_eqdsk_bmag_at_RZ(up, 2, 0) - 1.5) < 1e-12);
       gkyl_gen_miller_eqdsk_release(up);
-      double bad[] = {0, gkyl_gen_nan(), strtod("inf", NULL)};
+      double bad[] = {0, gkyl_get_dnan(), strtod("inf", NULL)};
       for (int j = 0; j < 3; ++j) {
         safety_factor = bad[j];
         TEST_CHECK(gkyl_gen_miller_eqdsk_inew(&inp) == NULL);
@@ -1107,7 +1113,7 @@ changing_q(double R_omp, void *ctx)
 }
 
 static void
-test_q_sign_change(void)
+test_q_sign_change_ho(void)
 {
   struct gkyl_gen_miller_eqdsk_inp inp = {
     .Rmajor_axis = 2,
@@ -1132,7 +1138,7 @@ test_q_sign_change(void)
  *
  */
 static void
-test_profile_derivatives(void)
+test_profile_derivatives_ho(void)
 {
   struct miller_tanh_ctx tanh_ctx = {.value = 1.5, .amplitude = 0.2, .center = 0.5, .width = 0.1};
   double delta_coef[3] = {0.1, -0.6, 0.3}, shift_coef[3] = {0.4, 0.5, -0.2};
@@ -1175,7 +1181,7 @@ test_profile_derivatives(void)
  *
  */
 static void
-test_radial_elongation_flux(void)
+test_radial_elongation_flux_ho(void)
 {
   double coef[3] = {1.2, 0, 0.8};
   struct gkyl_gen_miller_eqdsk_inp inp = {
@@ -1208,7 +1214,7 @@ test_radial_elongation_flux(void)
  *
  */
 static void
-test_radial_shaping_tcv(void)
+test_radial_shaping_tcv_ho(void)
 {
   double kappa_coef[3] = {1.2, 0, 0}, delta_coef[3] = {0}, shift_coef[3] = {0.5, 0, 0};
   struct gkyl_gen_miller_eqdsk_inp inp = {
@@ -1315,7 +1321,7 @@ test_radial_shaping_tcv(void)
  *
  */
 static void
-test_radial_shaping_invalid(void)
+test_radial_shaping_invalid_ho(void)
 {
   struct gkyl_gen_miller_eqdsk_inp base = {
     .Rmajor_axis = 2,
@@ -1357,20 +1363,20 @@ test_radial_shaping_invalid(void)
 }
 
 TEST_LIST = {
-  {"miller_signed_coordinates", test_signed_coordinates},
-  {"miller_q_sign_change", test_q_sign_change},
-  {"miller_binormal_extent", test_binormal_extent},
-  {"miller_flux_extent_conversion", test_flux_extent_conversion},
-  {"miller_domain_extents", test_domain_extents},
-  {"miller_domain_invalid", test_domain_invalid},
-  {"miller_circle_and_invalid_inputs", test_circle},
-  {"miller_devices_and_reader", test_devices},
-  {"miller_coordinate_conversions", test_coordinates},
-  {"miller_forward_angle", test_forward_angle},
-  {"miller_outboard_maps", test_outboard_maps},
-  {"miller_profile_derivatives", test_profile_derivatives},
-  {"miller_radial_elongation_flux", test_radial_elongation_flux},
-  {"miller_radial_shaping_tcv", test_radial_shaping_tcv},
-  {"miller_radial_shaping_invalid", test_radial_shaping_invalid},
+  {"miller_signed_coordinates_ho", test_signed_coordinates_ho},
+  {"miller_q_sign_change_ho", test_q_sign_change_ho},
+  {"miller_binormal_extent_ho", test_binormal_extent_ho},
+  {"miller_flux_extent_conversion_ho", test_flux_extent_conversion_ho},
+  {"miller_domain_extents_ho", test_domain_extents_ho},
+  {"miller_domain_invalid_ho", test_domain_invalid_ho},
+  {"miller_circle_and_invalid_inputs_ho", test_circle_ho},
+  {"miller_devices_and_reader_ho", test_devices_ho},
+  {"miller_coordinate_conversions_ho", test_coordinates_ho},
+  {"miller_forward_angle_ho", test_forward_angle_ho},
+  {"miller_outboard_maps_ho", test_outboard_maps_ho},
+  {"miller_profile_derivatives_ho", test_profile_derivatives_ho},
+  {"miller_radial_elongation_flux_ho", test_radial_elongation_flux_ho},
+  {"miller_radial_shaping_tcv_ho", test_radial_shaping_tcv_ho},
+  {"miller_radial_shaping_invalid_ho", test_radial_shaping_invalid_ho},
   {NULL, NULL}
 };

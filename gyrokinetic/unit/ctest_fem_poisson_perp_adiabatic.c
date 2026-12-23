@@ -351,35 +351,35 @@ test_adiabatic(int cdim, bool use_gpu)
 }
 
 void
-test_2x_p1()
+test_2x_p1_ho()
 {
   test_adiabatic(2, false);
 }
 void
-test_3x_p1()
+test_3x_p1_ho()
 {
   test_adiabatic(3, false);
 }
 
 #ifdef GKYL_HAVE_CUDA
 void
-gpu_test_2x_p1()
+test_2x_p1_dev()
 {
   test_adiabatic(2, true);
 }
 void
-gpu_test_3x_p1()
+test_3x_p1_dev()
 {
   test_adiabatic(3, true);
 }
 #endif
 
 TEST_LIST = {
-  {"test_2x_p1", test_2x_p1},
-  {"test_3x_p1", test_3x_p1},
+  {"test_2x_p1_ho", test_2x_p1_ho},
+  {"test_3x_p1_ho", test_3x_p1_ho},
 #ifdef GKYL_HAVE_CUDA
-  {"gpu_test_2x_p1", gpu_test_2x_p1},
-  {"gpu_test_3x_p1", gpu_test_3x_p1},
+  {"test_2x_p1_dev", test_2x_p1_dev},
+  {"test_3x_p1_dev", test_3x_p1_dev},
 #endif
   {NULL, NULL}
 };

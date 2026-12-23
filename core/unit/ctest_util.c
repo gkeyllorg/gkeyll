@@ -32,21 +32,6 @@ test_round_to_e16_9()
   TEST_CHECK(gkyl_round_to_e16_9(0.0) == 0.0);
 }
 
-/**
- * Verify a quiet NaN is returned even with the configured fast-math flags.
- */
-void
-test_gen_nan(void)
-{
-  double value = gkyl_gen_nan();
-  uint64_t bits;
-  memcpy(&bits, &value, sizeof bits);
-  // Inspect exponent and quiet bit; ordinary isnan may be optimized away.
-  TEST_CHECK((bits & UINT64_C(0x7ff0000000000000)) == UINT64_C(0x7ff0000000000000));
-  TEST_CHECK((bits & UINT64_C(0x0008000000000000)) != 0);
-  TEST_CHECK(!gkyl_is_dfinite(value));
-}
-
 void
 test_is_dfinite()
 {
@@ -59,6 +44,22 @@ test_is_dfinite()
     memcpy(&value, &patterns[i], sizeof value);
     TEST_CHECK(gkyl_is_dfinite(value) == (i < 4));
   }
+}
+
+/**
+ * Check that the shared NaN constructor produces a quiet NaN under fast-math.
+ */
+static void
+test_get_dnan_ho(void)
+{
+  double value = gkyl_get_dnan();
+  uint64_t bits;
+  memcpy(&bits, &value, sizeof bits);
+
+  // Check the exponent and quiet bit without floating-point NaN comparisons.
+  TEST_CHECK((bits & UINT64_C(0x7ff0000000000000)) == UINT64_C(0x7ff0000000000000));
+  TEST_CHECK((bits & UINT64_C(0x0008000000000000)) != 0);
+  TEST_CHECK(!gkyl_is_dfinite(value));
 }
 
 void
@@ -466,8 +467,8 @@ TEST_LIST = {
   {"util_msgpack_scalar_copy", test_msgpack_scalar_copy},
   {"util_compare_double", test_compare_double},
   {"util_round_to_e16_9", test_round_to_e16_9},
-  {"util_gen_nan", test_gen_nan},
   {"util_is_dfinite", test_is_dfinite},
+  {"util_get_dnan_ho", test_get_dnan_ho},
   {"util_compare_float", test_compare_float},
   {"util_copy_int_arr", test_copy_int_arr},
   {"util_copy_long_arr", test_copy_long_arr},

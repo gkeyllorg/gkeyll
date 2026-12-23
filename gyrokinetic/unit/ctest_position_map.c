@@ -611,7 +611,7 @@ test_position_map_numeric_calculate_1x_ho()
 }
 
 void
-test_null_map_is_identity()
+test_null_map_is_identity_ho()
 {
   struct gkyl_position_map *pmap = gkyl_position_map_null_new();
 
@@ -643,7 +643,7 @@ nonuniform_map_1d(double t, const double *xn, double *fout, void *ctx)
 }
 
 void
-test_inew_constructor()
+test_inew_constructor_ho()
 {
   int cells[] = {16};
   int poly_order = 1;
@@ -689,7 +689,7 @@ test_inew_constructor()
 }
 
 void
-test_acquire_refcount()
+test_acquire_refcount_ho()
 {
   struct gkyl_position_map *pmap = gkyl_position_map_null_new();
 
@@ -707,7 +707,7 @@ test_acquire_refcount()
 }
 
 void
-test_set_compression()
+test_set_compression_ho()
 {
   struct gkyl_position_map *pmap = gkyl_position_map_null_new();
 
@@ -758,7 +758,7 @@ bounded_map_derivative(double t, const double *xn, double *out, void *ctx)
 }
 
 static void
-test_slope_global_bounds(void)
+test_slope_global_bounds_ho(void)
 {
   // The map index remains three-dimensional on 1D and 2D simulation grids.
   for (int cdim = 1; cdim <= 3; ++cdim) {
@@ -816,7 +816,7 @@ test_slope_global_bounds(void)
 }
 
 static void
-test_compression_parameters(void)
+test_compression_parameters_ho(void)
 {
   struct gkyl_position_map *pmap = gkyl_position_map_null_new();
   pmap->xpt_ctx->compression_factor = 0.6;
@@ -862,7 +862,7 @@ asymmetric_bmag(double t, const double *xn, double *out, void *ctx)
 }
 
 static void
-test_numeric_degenerate_and_strength(void)
+test_numeric_degenerate_and_strength_ho(void)
 {
   for (int profile = 0; profile < 4; ++profile) {
     // Exercise a linear field on the smallest grid.
@@ -963,9 +963,9 @@ test_numeric_degenerate_and_strength(void)
 }
 
 TEST_LIST = {
-  {"numeric_degenerate_and_strength", test_numeric_degenerate_and_strength},
-  {"slope_global_bounds", test_slope_global_bounds},
-  {"compression_parameters", test_compression_parameters},
+  {"numeric_degenerate_and_strength_ho", test_numeric_degenerate_and_strength_ho},
+  {"slope_global_bounds_ho", test_slope_global_bounds_ho},
+  {"compression_parameters_ho", test_compression_parameters_ho},
   {"test_position_map_init_1x_ho", test_position_map_init_1x_ho},
   {"test_position_map_init_1x_null_ho", test_position_map_init_1x_null_ho},
   {"test_position_map_init_2x_ho", test_position_map_init_2x_ho},
@@ -976,9 +976,9 @@ TEST_LIST = {
   {"test_position_polynomial_map_optimize_1x_ho", test_position_polynomial_map_optimize_1x_ho},
   {"test_position_map_numeric_optimize_1x_ho", test_position_map_numeric_optimize_1x_ho},
   {"test_position_map_numeric_calculate_1x_ho", test_position_map_numeric_calculate_1x_ho},
-  {"test_position_map_null_map_is_identity", test_null_map_is_identity},
-  {"test_position_map_inew_constructor", test_inew_constructor},
-  {"test_position_map_acquire_refcount", test_acquire_refcount},
-  {"test_position_map_set_compression", test_set_compression},
+  {"test_position_map_null_map_is_identity_ho", test_null_map_is_identity_ho},
+  {"test_position_map_inew_constructor_ho", test_inew_constructor_ho},
+  {"test_position_map_acquire_refcount_ho", test_acquire_refcount_ho},
+  {"test_position_map_set_compression_ho", test_set_compression_ho},
   {NULL, NULL}
 };

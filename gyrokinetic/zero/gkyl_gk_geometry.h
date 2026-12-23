@@ -17,6 +17,8 @@ typedef struct gk_geometry gk_geometry;
 struct gk_geom_surf {
   struct gkyl_array *dxdz; // 9 components. Cartesian tangents e_1, e_2, e_3 in the surface basis.
   struct gkyl_array *jacobgeo; // 1 component. Configuration space jacobian J.
+  struct gkyl_array
+    *jacobgeo_signed; // 1 component. Signed J_RZ; diagnostic only, NaN if unavailable.
   struct gkyl_array *
     jacobgeo_ratio; // 1 component. Ratio of jacobgeo from neigboring blocks (valid only at the boundary, stored in ghost cell).
   struct gkyl_array *bmag; // 1 component. B Magnitude of magnetic field.
@@ -41,7 +43,7 @@ struct gk_geom_surf {
   struct gkyl_array *normcurlbhat_nodal; // 1 component, n^m \dot curl(bhat).
   struct gkyl_array *jacobgeo_nodal; // 1 component. Physical volume factor |J|.
   struct gkyl_array *
-    jacobgeo_signed_nodal; // Signed R-Z determinant from tokamak metric construction (zero if unavailable).
+    jacobgeo_signed_nodal; // Signed R-Z determinant from tokamak metric construction (NaN if unavailable).
   struct gkyl_array
     *b_i_nodal; // 3 components. Covariant components of magnetic field unit vector b_1, b_2, b_3.
   struct gkyl_array *b_i_nodal_fd; // 3 components. b_i at surf quad nodes and nodes epsilon away.
@@ -202,6 +204,11 @@ struct gk_geometry {
   struct gk_geom_int geo_int; // Volume geometry from interior nodes.
   struct gk_geom_surf geo_surf[3]; // Surface geometry.
 
+  bool write_diagnostics; // Retain optional diagnostic data for application output.
+  struct gkyl_array *xpoint_diagnostic; // Host selection record, or NULL when unavailable.
+  struct gkyl_array
+    *theta_arc_diagnostic; // Host radial-corner/theta-cell records on the first alpha slice.
+
   int geqdsk_sign_convention; // Radial flux direction only, not COCOS: 0 if psi increases away from the axis.
   // 1 if psi increases toward magnetic axis.
 
@@ -238,6 +245,7 @@ struct gkyl_mirror_geo_grid_inp {
 
 // Input struct for geometry creation
 struct gkyl_gk_geometry_inp {
+  bool write_diagnostics; // Collect optional geometry diagnostics (default false).
   enum gkyl_geometry_id geometry_id;
   char geometry_path[128]; // Path to geometry files
 
@@ -408,8 +416,9 @@ void gkyl_gk_geometry_populate_nodal(struct gk_geometry *gk_geom);
  * @param io_meta_basic_basic Basic metadata.
  * @param io_meta_basic_basic_len Length of basic metadata.
  * @param file_name Output filename.
+ * @return Array I/O status (zero on success).
  */
-void gkyl_gk_geometry_write_efit(
+int gkyl_gk_geometry_write_efit(
   struct gkyl_gk_geometry_inp *geometry_inp, struct gkyl_msgpack_map_elem *io_meta_basic_basic,
   int io_meta_basic_basic_len, const char *file_name
 );

@@ -17,6 +17,9 @@ gk_geometry_mirror_init(struct gkyl_gk_geometry_inp *geometry_inp, bool optimize
   struct gk_geometry *up = gkyl_malloc(sizeof(struct gk_geometry));
   up->has_dxdz_grad = false;
   up->world_dim = geometry_inp->grid.ndim;
+  up->write_diagnostics = geometry_inp->write_diagnostics;
+  up->xpoint_diagnostic = NULL;
+  up->theta_arc_diagnostic = NULL;
   up->geometry_id = geometry_inp->geometry_id;
   up->basis = geometry_inp->geo_basis;
   up->local = geometry_inp->geo_local;

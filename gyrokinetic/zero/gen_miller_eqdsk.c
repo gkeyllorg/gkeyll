@@ -122,7 +122,7 @@ double
 gkyl_gen_miller_eqdsk_R_omp_at_rminor(const struct gkyl_gen_miller_eqdsk_inp *inp, double rminor)
 {
   if (!inp || !gkyl_is_dfinite(inp->Rmajor_axis) || inp->Rmajor_axis <= 0) {
-    return gkyl_gen_nan();
+    return gkyl_get_dnan();
   }
   // Inputs may define the kappa and delta profiles from this map, so do not evaluate them.
   struct gkyl_gen_miller_eqdsk_inp shift = {
@@ -131,13 +131,13 @@ gkyl_gen_miller_eqdsk_R_omp_at_rminor(const struct gkyl_gen_miller_eqdsk_inp *in
   };
   struct gen_miller_shape shape;
   if (!gen_miller_resolve_shape(&shift, rminor, rminor, &shape)) {
-    return gkyl_gen_nan();
+    return gkyl_get_dnan();
   }
   double derivative = 1 - (shape.a_shift + 0.5 * shape.rda_shift) * rminor / inp->Rmajor_axis;
   double R_omp =
     inp->Rmajor_axis - shape.a_shift * rminor * rminor / (2 * inp->Rmajor_axis) + rminor;
   if (!gkyl_is_dfinite(derivative) || derivative <= 0 || !gkyl_is_dfinite(R_omp) || R_omp <= 0) {
-    return gkyl_gen_nan();
+    return gkyl_get_dnan();
   }
   return R_omp;
 }
@@ -147,7 +147,7 @@ gkyl_gen_miller_eqdsk_rminor_at_R_omp(const struct gkyl_gen_miller_eqdsk_inp *in
 {
   if (!inp || !gkyl_is_dfinite(R_omp) || !gkyl_is_dfinite(inp->Rmajor_axis) ||
       inp->Rmajor_axis <= 0 || R_omp < inp->Rmajor_axis) {
-    return gkyl_gen_nan();
+    return gkyl_get_dnan();
   }
   struct gkyl_gen_miller_eqdsk_inp shift = {
     .a_shift = inp->a_shift,
@@ -158,21 +158,21 @@ gkyl_gen_miller_eqdsk_rminor_at_R_omp(const struct gkyl_gen_miller_eqdsk_inp *in
   // Iterate on the shift at the root of the constant-shift map; a constant shift converges at once.
   for (int iter = 0; iter < 1000; ++iter) {
     if (!gen_miller_resolve_shape(&shift, rminor, rminor, &shape)) {
-      return gkyl_gen_nan();
+      return gkyl_get_dnan();
     }
     double disc = 1 - 2 * shape.a_shift * offset / inp->Rmajor_axis;
     if (!gkyl_is_dfinite(disc) || disc <= 0) {
-      return gkyl_gen_nan();
+      return gkyl_get_dnan();
     }
     // Rationalized root avoids cancellation for small shift or radius.
     double previous = rminor;
     rminor = 2 * offset / (1 + sqrt(disc));
     if (fabs(rminor - previous) <= 4 * DBL_EPSILON * rminor) {
       double derivative = 1 - (shape.a_shift + 0.5 * shape.rda_shift) * rminor / inp->Rmajor_axis;
-      return gkyl_is_dfinite(derivative) && derivative > 0 ? rminor : gkyl_gen_nan();
+      return gkyl_is_dfinite(derivative) && derivative > 0 ? rminor : gkyl_get_dnan();
     }
   }
-  return gkyl_gen_nan();
+  return gkyl_get_dnan();
 }
 
 /**
@@ -210,7 +210,7 @@ gkyl_gen_miller_eqdsk_RZ_at_rtheta(
 {
   struct gen_miller_shape shape;
   if (!gen_miller_resolve_shape(&up->inp, radius, up->info.rminor_guard, &shape)) {
-    rz[0] = rz[1] = gkyl_gen_nan();
+    rz[0] = rz[1] = gkyl_get_dnan();
     return;
   }
   gen_miller_RZdet_over_r(&up->inp, &shape, radius, theta, rz);
@@ -227,13 +227,13 @@ static double
 gen_miller_q_at_r(const gkyl_gen_miller_eqdsk *up, double radius)
 {
   double R_omp = gkyl_gen_miller_eqdsk_R_omp_at_rminor(&up->inp, radius);
-  double q = gkyl_is_dfinite(R_omp) ? up->inp.qsafety(R_omp, up->inp.qsafety_ctx) : gkyl_gen_nan();
+  double q = gkyl_is_dfinite(R_omp) ? up->inp.qsafety(R_omp, up->inp.qsafety_ctx) : gkyl_get_dnan();
   if (!gkyl_is_dfinite(q) || q == 0 || (q > 0 ? 1 : -1) != up->q_sign) {
     fprintf(
       stderr, "Miller GEQDSK: q must be finite, nonzero and have axis sign %d at R_omp=%g: %g\n",
       up->q_sign, R_omp, q
     );
-    return gkyl_gen_nan();
+    return gkyl_get_dnan();
   }
   return q;
 }
@@ -254,7 +254,7 @@ gen_miller_dpsids_at_s(const gkyl_gen_miller_eqdsk *up, double s)
   struct gen_miller_shape shape;
   if (!gkyl_is_dfinite(q) || q == 0 ||
       !gen_miller_resolve_shape(&up->inp, radius, up->info.rminor_guard, &shape)) {
-    return gkyl_gen_nan();
+    return gkyl_get_dnan();
   }
 
   for (int count = 32; count <= 16384; count *= 2) {
@@ -263,7 +263,7 @@ gen_miller_dpsids_at_s(const gkyl_gen_miller_eqdsk *up, double s)
       double theta = 2 * M_PI * j / count, rz[2];
       double det = gen_miller_RZdet_over_r(&up->inp, &shape, radius, theta, rz);
       if (rz[0] <= 0 || det <= 0) {
-        return gkyl_gen_nan();
+        return gkyl_get_dnan();
       }
       sum += up->inp.Rmajor_axis * det / rz[0];
     }
@@ -274,7 +274,7 @@ gen_miller_dpsids_at_s(const gkyl_gen_miller_eqdsk *up, double s)
     previous = integral;
   }
 
-  return gkyl_gen_nan();
+  return gkyl_get_dnan();
 }
 
 /**
@@ -465,7 +465,7 @@ gkyl_gen_miller_eqdsk_psi_at_r(const gkyl_gen_miller_eqdsk *up, double radius)
 {
   if (!gkyl_is_dfinite(radius) || radius < 0 ||
       radius > up->info.rminor_guard * (1 + 4 * DBL_EPSILON)) {
-    return gkyl_gen_nan();
+    return gkyl_get_dnan();
   }
   return up->psi_sign * gen_miller_flux_magnitude_at_s(up, radius * radius);
 }
@@ -481,7 +481,7 @@ gkyl_gen_miller_eqdsk_r_at_psi(const gkyl_gen_miller_eqdsk *up, double psi)
 {
   psi *= up->psi_sign;
   if (!gkyl_is_dfinite(psi) || psi < 0 || psi > up->psi_sign * up->info.psi_guard) {
-    return gkyl_gen_nan();
+    return gkyl_get_dnan();
   }
 
   if (psi == 0) {
@@ -601,12 +601,12 @@ gkyl_gen_miller_eqdsk_theta_tok_at_theta(
 {
   int q_sign, psi_sign;
   if (!gen_miller_orientation(inp, &q_sign, &psi_sign)) {
-    return gkyl_gen_nan();
+    return gkyl_get_dnan();
   }
   struct gen_miller_shape shape;
   if (!gkyl_is_dfinite(thetaMiller) || fabs(thetaMiller) > M_PI ||
       !gen_miller_resolve_shape(inp, rminor, rminor, &shape)) {
-    return gkyl_gen_nan();
+    return gkyl_get_dnan();
   }
   if (thetaMiller == 0 || fabs(thetaMiller) == M_PI || (shape.kappa == 1 && shape.delta == 0)) {
     return psi_sign * thetaMiller;
@@ -628,7 +628,7 @@ gkyl_gen_miller_eqdsk_theta_tok_at_theta(
     theta_tok = M_PI - theta_tok;
   }
   if (!gkyl_is_dfinite(theta_tok) || theta_tok < 0 || theta_tok > M_PI) {
-    return gkyl_gen_nan();
+    return gkyl_get_dnan();
   }
   return psi_sign * copysign(theta_tok, thetaMiller);
 }
@@ -643,7 +643,7 @@ gkyl_gen_miller_eqdsk_theta_at_theta_tok(
   if (!gkyl_is_dfinite(theta_tok) || fabs(theta_tok) > M_PI ||
       rminor > up->info.rminor_guard * (1 + 4 * DBL_EPSILON) ||
       !gen_miller_resolve_shape(&up->inp, rminor, up->info.rminor_guard, &shape)) {
-    return gkyl_gen_nan();
+    return gkyl_get_dnan();
   }
   if (theta_tok == 0 || fabs(theta_tok) == M_PI || (shape.kappa == 1 && shape.delta == 0)) {
     return theta_tok;

@@ -660,7 +660,7 @@ compare_nodes(
 }
 
 static void
-test_mapc2p_partitions(void)
+test_mapc2p_partitions_ho(void)
 {
   struct gkyl_rect_grid grid;
   double pi = M_PI;
@@ -871,7 +871,7 @@ test_mapc2p_numeric_map_at_slope_change_ho(void)
 
 TEST_LIST = {
   {"mapc2p_numeric_map_at_slope_change_ho", test_mapc2p_numeric_map_at_slope_change_ho},
-  {"mapc2p_partitions", test_mapc2p_partitions},
+  {"mapc2p_partitions_ho", test_mapc2p_partitions_ho},
   {"test_mapc2p_3x_p1_ho", test_mapc2p_3x_p1_ho},
   {"test_mapc2p_3x_p1_pmap_ho", test_mapc2p_3x_p1_pmap_ho},
   {NULL, NULL}

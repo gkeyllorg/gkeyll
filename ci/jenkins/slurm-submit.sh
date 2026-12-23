@@ -100,6 +100,7 @@ trap 'exit 143' TERM
 trap 'exit 129' HUP
 
 # Read the frozen configuration; never source a profile from candidate code.
+. "$CI_TRUSTED_DIR/ci/jenkins/slurm-python.sh" "$CI_TRUSTED_DIR" "$SLURM_CI_ENV_SCRIPT"
 resource_lines="$(python3 "$CI_TRUSTED_DIR/ci/jenkins/slurm_config.py" allocation "$CI_SLURM_CONFIG" "$CI_SLURM_LANE")"
 # Each submission gets a unique scheduler identity, persisted before sbatch can
 # accept work. The Pipeline finalizer can recover it even after SIGKILL.

@@ -5,6 +5,7 @@
 #include <gkyl_proj_on_basis.h>
 #include <gkyl_gauss_quad_data.h>
 #include <gkyl_gk_collisionless_flux_priv.h>
+#include <string.h>
 
 // Affine nonidentity map with a zero crossing inside a velocity cell.
 static void
@@ -34,7 +35,7 @@ trace_profile(double t, const double *x, double *out, void *ctx)
 // Check constant skin distributions with nonzero drift geometry, unequal end
 // areas, both field orientations, and poisoned distribution ghost cells.
 static void
-check_flux(int cdim, int vdim, bool gpu, bool mapped)
+check_flux(int cdim, int vdim, bool gpu, bool mapped, bool check_repeatability)
 {
   struct gkyl_basis cb, pb;
   gkyl_cart_modal_serendip(&cb, cdim, 1);
@@ -50,6 +51,10 @@ check_flux(int cdim, int vdim, bool gpu, bool mapped)
   }
   if (mapped) {
     cells[cdim] = 3;
+  }
+  if (check_repeatability) {
+    // 3 v_parallel x 43 mu cells leave a single cell for the second 128-thread stride.
+    cells[cdim + 1] = 43;
   }
   struct gkyl_rect_grid grid, cgrid, vgrid;
   gkyl_rect_grid_init(&grid, cdim + vdim, lo, hi, cells);
@@ -167,6 +172,16 @@ check_flux(int cdim, int vdim, bool gpu, bool mapped)
       struct gkyl_array *oh = gkyl_array_new(GKYL_DOUBLE, nq, cs.volume);
       gkyl_gk_particle_flux_parallel_advance(up, fin, out);
       gkyl_array_copy(oh, out);
+      if (check_repeatability) {
+        struct gkyl_array *repeat_ho = gkyl_array_new(GKYL_DOUBLE, nq, cs.volume);
+        for (int run = 2; run <= 4; ++run) {
+          gkyl_gk_particle_flux_parallel_advance(up, fin, out);
+          gkyl_array_copy(repeat_ho, out);
+          TEST_CHECK(memcmp(oh->data, repeat_ho->data, oh->size * oh->esznc) == 0);
+          TEST_MSG("Flux changed on run %d, edge=%d orientation=%d", run, edge, orientation);
+        }
+        gkyl_array_release(repeat_ho);
+      }
       if (!gpu && cdim > 1) {
         // Compare the reused general kernel with the existing parallel no_by
         // kernel using the original, unmasked drift geometry.
@@ -280,13 +295,13 @@ check_flux(int cdim, int vdim, bool gpu, bool mapped)
 
 // Exercise each supported phase-space dimensionality on the CPU.
 static void
-test_particle_flux_parallel(void)
+test_particle_flux_parallel_ho(void)
 {
   for (int mapped = 0; mapped < 2; ++mapped) {
-    check_flux(1, 1, false, mapped);
-    check_flux(1, 2, false, mapped);
-    check_flux(2, 2, false, mapped);
-    check_flux(3, 2, false, mapped);
+    check_flux(1, 1, false, mapped, false);
+    check_flux(1, 2, false, mapped, false);
+    check_flux(2, 2, false, mapped, false);
+    check_flux(3, 2, false, mapped, false);
   }
 }
 #ifdef GKYL_HAVE_CUDA
@@ -295,17 +310,28 @@ static void
 test_particle_flux_parallel_dev(void)
 {
   for (int mapped = 0; mapped < 2; ++mapped) {
-    check_flux(1, 1, true, mapped);
-    check_flux(1, 2, true, mapped);
-    check_flux(2, 2, true, mapped);
-    check_flux(3, 2, true, mapped);
+    check_flux(1, 1, true, mapped, false);
+    check_flux(1, 2, true, mapped, false);
+    check_flux(2, 2, true, mapped, false);
+    check_flux(3, 2, true, mapped, false);
   }
 }
+#ifdef GKYL_DETERMINISTIC_REDUCTIONS_GPU
+// Check the mapped flux against quadrature and across repeated device launches.
+static void
+test_particle_flux_parallel_repeatability_dev(void)
+{
+  check_flux(2, 2, true, true, true);
+}
+#endif
 #endif
 TEST_LIST = {
-  {"particle_flux_parallel", test_particle_flux_parallel},
+  {"particle_flux_parallel_ho", test_particle_flux_parallel_ho},
 #ifdef GKYL_HAVE_CUDA
   {"particle_flux_parallel_dev", test_particle_flux_parallel_dev},
+#ifdef GKYL_DETERMINISTIC_REDUCTIONS_GPU
+  {"particle_flux_parallel_repeatability_dev", test_particle_flux_parallel_repeatability_dev},
+#endif
 #endif
   {NULL, NULL}
 };

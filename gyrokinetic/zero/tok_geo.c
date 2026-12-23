@@ -11,7 +11,8 @@
 #include <gkyl_position_map.h>
 #include <gkyl_gk_geometry.h>
 #include <gkyl_gk_geometry_priv.h>
-#include <gkyl_tok_geo_priv.h>
+#include <gkyl_tok_geo_optional_priv.h>
+#include <gkyl_tok_geo_wall_target_priv.h>
 #include <gkyl_dg_bin_ops.h>
 
 #include <float.h>
@@ -26,11 +27,16 @@
  * @param geo Tokamak equilibrium and its active DG or cubic flux representation.
  * @param R Major radius [m].
  * @param Z Vertical coordinate [m].
- * @return Poloidal flux at (R, Z).
+ * @return Poloidal flux at (R, Z), or NaN for nonfinite coordinates.
  */
-static double
+double
 tok_eval_psi_rz(const struct gkyl_tok_geo *geo, double R, double Z)
 {
+  // Plate callbacks can fail before the root scan has a bracket. Reject their
+  // nonfinite coordinates before either interpolator converts them to cell indices.
+  if (!tok_geo_finite(R) || !tok_geo_finite(Z)) {
+    return gkyl_get_dnan();
+  }
   double rz[] = {R, Z};
   if (geo->use_cubics) {
     double psi;
@@ -60,8 +66,8 @@ tok_plate_psi_func(double s, void *ctx)
 }
 
 // Function to pass to root-finder to find Z location for given arc-length
-static inline double
-arc_length_func(double Z, void *ctx)
+double
+tok_arc_length_func(double Z, void *ctx)
 {
   struct arc_length_ctx *actx = ctx;
   double rclose = actx->rclose, zmin = actx->zmin, arcL = actx->arcL;
@@ -183,7 +189,7 @@ tok_arc_root(struct arc_length_ctx *ctx, double flo, double fhi)
     }
   }
   struct gkyl_qr_res root = gkyl_ridders(
-    arc_length_func, ctx, ctx->zmin, ctx->zmax, flo, fhi, ctx->geo->root_param.max_iter, 1e-10
+    tok_arc_length_func, ctx, ctx->zmin, ctx->zmax, flo, fhi, ctx->geo->root_param.max_iter, 1e-10
   );
   bool in_range = gkyl_is_dfinite(root.res) && root.res >= ctx->zmin && root.res <= ctx->zmax;
   if (in_range && root.status == 1) {
@@ -191,7 +197,7 @@ tok_arc_root(struct arc_length_ctx *ctx, double flo, double fhi)
     double arc_tol = ctx->geo->quad_param.eps * fabs(ctx->arcL_tot) + tol;
     double lo = ctx->zmin, hi = ctx->zmax, z = root.res;
     for (int i = 0; i <= ctx->geo->root_param.max_iter; ++i) {
-      double residual = arc_length_func(z, ctx);
+      double residual = tok_arc_length_func(z, ctx);
       ++root.nevals;
       if (!gkyl_is_dfinite(residual)) {
         break;
@@ -224,13 +230,20 @@ tok_arc_root(struct arc_length_ctx *ctx, double flo, double fhi)
   return root;
 }
 
+static void tok_prepare_face_heights(struct arc_length_ctx *row);
+
 // Once contour's end points and branch (i.e. left or right branch of psi) are
 // chosen, this function verifies traversal against the local flux gradient on a regular branch.
 // This includes private-flux contours: a global outward-flux flag alone is not a
 // sufficient check of their selected branch. The probe does not alter the map context.
-static void
+void
 tok_verify_contour_orientation(struct gkyl_tok_geo_grid_inp *inp, struct arc_length_ctx *ctx)
 {
+  // The probe borrows these buffers. Prepare them on their owning context so
+  // a first DG integration cannot allocate buffers that are lost with the copy.
+  if (!ctx->geo->use_cubics) {
+    tok_prepare_face_heights(ctx);
+  }
   struct arc_length_ctx probe = *ctx;
   double close, flo, fhi;
   tok_set_ridders(inp, &probe, probe.psi, 0.371 * probe.arcL_tot, &close, &flo, &fhi);
@@ -262,7 +275,7 @@ tok_verify_contour_orientation(struct gkyl_tok_geo_grid_inp *inp, struct arc_len
  * @param fpolprime Output dF/dpsi, or NULL to evaluate only F.
  * @return Signed F = R B_phi [T m].
  */
-static double
+double
 tok_fpol_at_psi(const struct gkyl_tok_geo *geo, double psi, double *fpolprime)
 {
   bool outside = psi < geo->fgrid.lower[0] || psi > geo->fgrid.upper[0];
@@ -453,15 +466,51 @@ phi_func(double alpha_curr, double Z, void *ctx)
   return alpha_curr + actx->geo->theta_orientation * ival + phi_ref;
 }
 
+/**
+ * Integrate closed-contour winding through both vertical turning points.
+ *
+ * @param ctx Flux, turning heights and branch reference radii of the closed row.
+ * @return Signed COCOS 3 safety factor, or NaN if tracing or phase integration fails.
+ */
+static double
+tok_closed_qprofile(const struct arc_length_ctx *ctx)
+{
+  const struct gkyl_tok_geo *geo = ctx->geo;
+  double roots[16], slopes[16], gr[16], gz[16];
+  int nr = gkyl_tok_geo_R_psiZ(geo, ctx->psi, geo->zmaxis, 16, roots, slopes, gr, gz);
+  if (nr < 1) {
+    return gkyl_get_dnan();
+  }
+  double anchor = choose_closest(ctx->rright, roots, roots, nr);
+  double r[TOK_SEP_TRACE_N], z[TOK_SEP_TRACE_N];
+  if (!tok_ext_build_closed_core_trace(
+        geo, ctx->psi, ctx->zmin, ctx->zmax, TOK_SEP_TRACE_N, anchor, geo->zmaxis, r, z
+      )) {
+    return gkyl_get_dnan();
+  }
+
+  double phase = 0, fpol = tok_fpol_at_psi(geo, ctx->psi, NULL);
+  for (int i = 1; i < TOK_SEP_TRACE_N; ++i) {
+    double increment;
+    if (!tok_phi_integral(
+          geo, ctx->psi, fpol, (double[]){r[i - 1], z[i - 1]}, (double[]){r[i], z[i]}, &increment
+        )) {
+      return gkyl_get_dnan();
+    }
+    phase += increment;
+  }
+  return geo->theta_orientation * phase / (2 * M_PI);
+}
+
 // Signed q on closed contours; full-connection toroidal winding on open contours.
 double
-qprofile_func(void *ctx)
+tok_qprofile_func(void *ctx)
 {
   struct arc_length_ctx *actx = ctx;
   const struct gkyl_tok_geo *geo = actx->geo;
   int num_xpts = geo->use_cubics ? geo->efit->num_xpts_cubic : geo->efit->num_xpts;
   if (num_xpts > 0 && actx->psi == geo->psisep) {
-    return NAN;
+    return gkyl_get_dnan();
   }
 
   // The endpoint context spans the complete branch, even for split blocks.
@@ -471,13 +520,7 @@ qprofile_func(void *ctx)
     case GKYL_GEOMETRY_TOKAMAK_CORE:
     case GKYL_GEOMETRY_TOKAMAK_CORE_L:
     case GKYL_GEOMETRY_TOKAMAK_CORE_R:
-      integral = integrate_phi_along_psi_contour_memo(
-                   geo, actx->psi, actx->zmin, actx->zmax, actx->rright, false, false, NULL
-                 ) +
-                 integrate_phi_along_psi_contour_memo(
-                   geo, actx->psi, actx->zmin, actx->zmax, actx->rleft, false, false, NULL
-                 );
-      break;
+      return tok_closed_qprofile(actx);
     case GKYL_GEOMETRY_TOKAMAK_IWL:
       integral = integrate_phi_along_psi_contour_memo(
         geo, actx->psi, actx->zmin, actx->zmax, actx->rright, false, false, NULL
@@ -531,7 +574,7 @@ qprofile_func(void *ctx)
       );
       break;
     default:
-      return gkyl_gen_nan();
+      return gkyl_get_dnan();
   }
   double fpol = tok_fpol_at_psi(geo, actx->psi, NULL);
   return geo->theta_orientation * fpol * integral / (2 * M_PI);
@@ -577,7 +620,7 @@ gkyl_tok_geo_calc_qprofile(
         &ginp, geo, &actx, &pctx, psi, 0.0, actx.arc_memo, actx.arc_memo_left, actx.arc_memo_right
       );
 
-      double qval = qprofile_func(&actx), values[basis->num_basis];
+      double qval = tok_qprofile_func(&actx), values[basis->num_basis];
       basis->eval(&eta, values);
 
       for (int k = 0; k < basis->num_basis; ++k) {
@@ -623,8 +666,8 @@ gkyl_tok_geo_calc_Cy(
 }
 
 // Toroidal advance per unit mapped theta on a legacy arc-length contour.
-static double
-dphidtheta_func(double Z, void *ctx)
+double
+tok_dphidtheta_func(double Z, void *ctx)
 {
   struct arc_length_ctx *actx = ctx;
   struct contour_ctx cctx = {.geo = actx->geo, .psi = actx->psi, .last_R = actx->rclose};
@@ -633,7 +676,7 @@ dphidtheta_func(double Z, void *ctx)
 }
 
 // Supply derivatives of the field-aligned contour map, including the position-map chain rule.
-static void
+void
 tok_contour_derivatives(
   double Zvert, double tangent_R, double tangent_Z, double dTheta_dtheta,
   struct arc_length_ctx *ctx, double deriv[3]
@@ -644,11 +687,11 @@ tok_contour_derivatives(
   double scale = ctx->arcL_tot / (2 * M_PI) * dTheta_dtheta;
   deriv[0] = tangent_R / norm * scale;
   deriv[1] = tangent_Z / norm * scale;
-  deriv[2] = dphidtheta_func(Zvert, ctx) * dTheta_dtheta;
+  deriv[2] = tok_dphidtheta_func(Zvert, ctx) * dTheta_dtheta;
 }
 
-static double
-bmag_func(double r_curr, double Z, void *ctx)
+double
+tok_bmag_func(double r_curr, double Z, void *ctx)
 {
   struct arc_length_ctx *actx = ctx;
   double Bphi = tok_fpol_at_psi(actx->geo, actx->psi, NULL) / r_curr;
@@ -696,8 +739,8 @@ bmag_func(double r_curr, double Z, void *ctx)
   return bmag;
 }
 
-static void
-curlbhat_func(double psi, double r_curr, double Z, double phi, double *curlbhat, void *ctx)
+void
+tok_curlbhat_func(double psi, double r_curr, double Z, double phi, double *curlbhat, void *ctx)
 {
   struct arc_length_ctx *actx = ctx;
   double fpolprime;
@@ -978,6 +1021,10 @@ gkyl_tok_geo_new(const struct gkyl_efit_inp *inp, const struct gkyl_tok_geo_grid
   *geo = (struct gkyl_tok_geo){};
 
   geo->efit = gkyl_efit_new(inp);
+  if (!geo->efit) {
+    gkyl_free(geo);
+    return NULL;
+  }
   const struct gkyl_cocos *cocos = &gkyl_cocos_tokamak;
   geo->cocos_psi_factor =
     cocos->sigma_RvarphiZ_cocos * cocos->sigma_Bp_cocos / pow(2 * M_PI, cocos->e_Bp_cocos);
@@ -986,6 +1033,32 @@ gkyl_tok_geo_new(const struct gkyl_efit_inp *inp, const struct gkyl_tok_geo_grid
   geo->plate_spec = ginp->plate_spec;
   geo->plate_func_lower = ginp->plate_func_lower;
   geo->plate_func_upper = ginp->plate_func_upper;
+
+  geo->extend_to_limiter = ginp->extend_to_limiter;
+  for (int slot = 0; slot < 2; ++slot) {
+    const struct gkyl_tok_geo_wall_target *target = &ginp->divertor_wall[slot];
+    if (!target->num_segments && !target->segments) {
+      continue;
+    }
+    if (!ginp->plate_spec || !(slot ? ginp->plate_func_upper : ginp->plate_func_lower) ||
+        ginp->plate_func_lower == ginp->plate_func_upper ||
+        !tok_wall_target_valid(geo->efit, target->num_segments, target->segments)) {
+      fprintf(
+        stderr, "TOK_GEO_DIVERTOR_TARGET_INVALID slot=%d count=%d\n", slot, target->num_segments
+      );
+      abort();
+    }
+    int *segments = gkyl_malloc(target->num_segments * sizeof(int));
+    memcpy(segments, target->segments, target->num_segments * sizeof(int));
+    geo->divertor_wall[slot] = (struct gkyl_tok_geo_wall_target){target->num_segments, segments};
+    if (geo->extend_to_limiter && ginp->is_verbose) {
+      fprintf(stdout, "TOK_GEO_DIVERTOR_TARGET slot=%d segments=", slot);
+      for (int k = 0; k < target->num_segments; ++k) {
+        fprintf(stdout, "%s%d", k ? "," : "", segments[k]);
+      }
+      fprintf(stdout, "\n");
+    }
+  }
 
   geo->rzbasis = geo->efit->rzbasis;
   geo->rzbasis_cubic = geo->efit->rzbasis_cubic;
@@ -1010,6 +1083,7 @@ gkyl_tok_geo_new(const struct gkyl_efit_inp *inp, const struct gkyl_tok_geo_grid
   geo->psisep = ginp->use_cubics ? geo->efit->psisep_cubic : geo->efit->psisep;
   geo->zmaxis = geo->efit->zmaxis;
 
+  geo->is_verbose = ginp->is_verbose;
   geo->use_cubics = ginp->use_cubics;
   geo->use_hyperbolic_numbers = ginp->use_hyperbolic_numbers;
   geo->root_param.eps = ginp->root_param.eps > 0 ? ginp->root_param.eps : 1e-10;
@@ -1222,7 +1296,7 @@ tok_dg_column_roots(
  * @param Z Output vertical coordinates [m], in ascending order, with capacity nmax.
  * @return Number of intersections written, or zero if none were found.
  */
-static int
+int
 tok_geo_Z_psiR(const struct gkyl_tok_geo *geo, double psi, double R, int nmax, double *Z)
 {
   if (geo->use_cubics) {
@@ -1463,7 +1537,7 @@ tok_nearest_contour_crossing(
 }
 
 // Use the nulls of the same reconstruction that supplies the contour roots.
-static int
+int
 tok_geo_xpts(const struct gkyl_tok_geo *geo, const double **r, const double **z)
 {
   *r = geo->use_cubics ? geo->efit->Rxpt_cubic : geo->efit->Rxpt;
@@ -1817,7 +1891,7 @@ tok_closed_core_base(
  * @return True if the endpoint belongs to this loop.
  */
 static bool
-tok_core_cut_arc(
+tok_core_xptcut_arc(
   const struct gkyl_tok_geo *geo, double psi, int n, const double *br, const double *bz,
   const double *bs, const double end[2], double *arc
 )
@@ -1866,14 +1940,14 @@ tok_core_cut_arc(
  * @param zlo Lower turning height [m].
  * @param zup Upper turning height [m].
  * @param n Number of output stations including both endpoints.
- * @param first Starting cut (R,Z) [m] for outward-increasing flux.
- * @param last Ending cut (R,Z) [m] for outward-increasing flux, or NULL for a complete revolution.
+ * @param first Starting X-point cut (R,Z) [m] for outward-increasing flux.
+ * @param last Ending X-point cut (R,Z) [m] for outward-increasing flux, or NULL for a complete revolution.
  * @param r Output major radii [m].
  * @param z Output heights [m].
  * @return True when the cuts belong to the same loop and the directed arc can be sampled.
  */
 static bool
-tok_core_trace_between_cuts(
+tok_core_trace_between_xptcuts(
   const struct gkyl_tok_geo *geo, double psi, double zlo, double zup, int n, const double first[2],
   const double *last, double *r, double *z
 )
@@ -1885,9 +1959,9 @@ tok_core_trace_between_cuts(
   double *br = gkyl_malloc(3 * (size_t)nb * sizeof *br), *bz = br + nb, *bs = bz + nb;
   double start = 0, end = 0;
   bool ok = tok_closed_core_base(geo, psi, zlo, zup, n, br, bz, bs) &&
-            tok_core_cut_arc(geo, psi, n, br, bz, bs, first, &start);
+            tok_core_xptcut_arc(geo, psi, n, br, bz, bs, first, &start);
   if (ok && last) {
-    ok = tok_core_cut_arc(geo, psi, n, br, bz, bs, last, &end);
+    ok = tok_core_xptcut_arc(geo, psi, n, br, bz, bs, last, &end);
   }
   if (ok) {
     double total = bs[nb - 1], arc = total;
@@ -1916,11 +1990,13 @@ tok_core_trace_between_cuts(
 
 bool
 tok_ext_build_closed_core_trace(
-  const struct gkyl_tok_geo *geo, double psi, double zlo, double zup, int n, double rseam,
-  double zseam, double *r, double *z
+  const struct gkyl_tok_geo *geo, double psi, double zlo, double zup, int n, double rxptcut,
+  double zxptcut, double *r, double *z
 )
 {
-  return tok_core_trace_between_cuts(geo, psi, zlo, zup, n, (double[]){rseam, zseam}, NULL, r, z);
+  return tok_core_trace_between_xptcuts(
+    geo, psi, zlo, zup, n, (double[]){rxptcut, zxptcut}, NULL, r, z
+  );
 }
 
 bool
@@ -2204,7 +2280,7 @@ tok_build_core_block_trace(
   } else if (!upper || !tok_core_ray_endpoint(geo, upper, psi, other)) {
     return false;
   }
-  return tok_core_trace_between_cuts(
+  return tok_core_trace_between_xptcuts(
     geo, psi, zlo, zup, n, right ? low : other, right ? other : low, r, z
   );
 }
@@ -2254,7 +2330,7 @@ tok_contour_flux_tol(const struct gkyl_tok_geo *geo, double psi, double r, doubl
  * @param z Output height [m].
  * @return True if the local normal intersects the contour within half a chord.
  */
-static bool
+bool
 tok_chord_normal_solve(
   const struct gkyl_tok_geo *geo, double psi, double r0, double z0, double dr, double dz, double *r,
   double *z
@@ -2350,7 +2426,7 @@ tok_chord_normal_solve(
  * @param z Endpoint height [m].
  * @param length Arc measured from the preceding endpoint [m].
  */
-static void
+void
 tok_append_arc(struct tok_flux_trace *row, double r, double z, double length)
 {
   double arc = length;
@@ -2440,12 +2516,12 @@ tok_poloidal_tangent(const struct gkyl_tok_geo *geo, double r, double z, double 
 }
 
 /**
- * Project an angle quadrature point onto the flux surface along the local chord normal.
+ * Project a contour point along the local chord normal, allowing evaluation roundoff.
  *
  * @param geo Equilibrium supplying the flux and gradient.
  * @param psi Requested flux.
- * @param r0 Radius of the quadrature point on the chord [m].
- * @param z0 Height of the quadrature point on the chord [m].
+ * @param r0 Radius of the point on the chord [m].
+ * @param z0 Height of the point on the chord [m].
  * @param dr Radial chord component [m].
  * @param dz Vertical chord component [m].
  * @param r Output radius [m].
@@ -2453,7 +2529,7 @@ tok_poloidal_tangent(const struct gkyl_tok_geo *geo, double r, double z, double 
  * @return True if the flux at the projected point agrees within floating-point resolution.
  */
 static bool
-tok_phi_project(
+tok_contour_project(
   const struct gkyl_tok_geo *geo, double psi, double r0, double z0, double dr, double dz, double *r,
   double *z
 )
@@ -2505,7 +2581,7 @@ tok_phi_piece_eval(
 )
 {
   double dr = b[0] - a[0], dz = b[1] - a[1], chord = hypot(dr, dz);
-  if (!tok_phi_project(
+  if (!tok_contour_project(
         geo, psi, a[0] + 0.5 * dr, a[1] + 0.5 * dz, dr, dz, &piece->mid[0], &piece->mid[1]
       )) {
     return false;
@@ -2525,7 +2601,7 @@ tok_phi_piece_eval(
   double sum = 0;
   for (int k = 0; k < 2; ++k) {
     double t = 0.5 * (1 + gkyl_gauss_ordinates[2][k]), r, z, field[2];
-    if (!tok_phi_project(geo, psi, a[0] + t * dr, a[1] + t * dz, dr, dz, &r, &z)) {
+    if (!tok_contour_project(geo, psi, a[0] + t * dr, a[1] + t * dz, dr, dz, &r, &z)) {
       return false;
     }
     tok_poloidal_tangent(geo, r, z, field);
@@ -2619,7 +2695,7 @@ tok_phi_integral(
  * @param row Receives the refined stations in traversal order.
  * @return True if the midpoint projections succeeded.
  */
-static bool
+bool
 tok_contour_leaves(
   const struct gkyl_tok_geo *geo, double psi, double r0, double z0, double r1, double z1, int depth,
   struct tok_flux_trace *row
@@ -2634,7 +2710,7 @@ tok_contour_leaves(
            tok_contour_leaves(geo, psi, split[0], split[1], r1, z1, depth + 1, row);
   }
   double mr, mz;
-  if (!tok_chord_normal_solve(geo, psi, r0 + 0.5 * dr, z0 + 0.5 * dz, dr, dz, &mr, &mz)) {
+  if (!tok_contour_project(geo, psi, r0 + 0.5 * dr, z0 + 0.5 * dz, dr, dz, &mr, &mz)) {
     return false;
   }
   double first = hypot(mr - r0, mz - z0), second = hypot(r1 - mr, z1 - mz), halves = first + second;
@@ -2652,10 +2728,10 @@ tok_contour_leaves(
   const struct gkyl_rect_grid *grid = geo->use_cubics ? &geo->rzgrid_cubic : &geo->rzgrid;
   if (chord <= fmin(grid->dx[0], grid->dx[1]) && halves - chord <= sqrt(DBL_EPSILON) * halves) {
     double ar, az, br, bz;
-    if (tok_chord_normal_solve(
+    if (tok_contour_project(
           geo, psi, 0.5 * (r0 + mr), 0.5 * (z0 + mz), mr - r0, mz - z0, &ar, &az
         ) &&
-        tok_chord_normal_solve(
+        tok_contour_project(
           geo, psi, 0.5 * (mr + r1), 0.5 * (mz + z1), r1 - mr, z1 - mz, &br, &bz
         )) {
       double c1 = hypot(ar - r0, az - z0), c2 = hypot(mr - ar, mz - az);
@@ -2921,9 +2997,8 @@ tok_init_leg_ray(
   } else if (geo->plate_spec) {
     struct plate_ctx pctx = {.geo = geo, .psi_curr = ray->psi_far};
     double rz[2];
-    double opposite = tok_dn_sol_outboard(inp->ftype) ? inp->rleft : inp->rright;
     if (!tok_try_plate_point(&pctx, true, true, rz) ||
-        !tok_plate_on_expected_leg(geo, ray->psi_far, rz, ref, opposite) ||
+        !tok_plate_on_expected_leg(geo, rz, !tok_dn_sol_outboard(inp->ftype)) ||
         fabs(tok_eval_psi_rz(geo, rz[0], rz[1]) - ray->psi_far) >
           1e-9 * fmax(1., fabs(ray->psi_far))) {
       return false;
@@ -3243,8 +3318,40 @@ tok_branch_radius(const struct gkyl_tok_geo *geo, double psi, double z, double r
          *r < geo->rmax;
 }
 
+/**
+ * Evaluate the gradient of the active equilibrium flux at a point in the poloidal plane.
+ *
+ * @param geo Tokamak equilibrium and its active DG or cubic flux representation.
+ * @param R Major radius [m].
+ * @param Z Vertical coordinate [m].
+ * @param grad Output derivatives (dpsi/dR, dpsi/dZ).
+ */
+static void
+tok_eval_psi_grad_rz(const struct gkyl_tok_geo *geo, double R, double Z, double grad[2])
+{
+  double rz[] = {R, Z};
+  if (geo->use_cubics) {
+    double flux[3];
+    geo->efit->evf->eval_cubic_wgrad(0.0, rz, flux, geo->efit->evf->ctx);
+    grad[0] = flux[1];
+    grad[1] = flux[2];
+    return;
+  }
+  int idx[2];
+  double xc[2], eta[2];
+  for (int d = 0; d < 2; ++d) {
+    idx[d] = GKYL_MAX2(geo->rzlocal.lower[d], get_idx(d, rz[d], &geo->rzgrid, &geo->rzlocal));
+  }
+  gkyl_rect_grid_cell_center(&geo->rzgrid, idx, xc);
+  for (int d = 0; d < 2; ++d) {
+    eta[d] = (rz[d] - xc[d]) / (0.5 * geo->rzgrid.dx[d]);
+  }
+  const double *coeff = gkyl_array_cfetch(geo->psiRZ, gkyl_range_idx(&geo->rzlocal, idx));
+  tok_eval_dg_flux_derivs(geo->rzbasis.poly_order, coeff, eta, geo->rzgrid.dx, grad, NULL);
+}
+
 bool
-tok_plate_on_expected_leg(
+tok_plate_nearer_requested_crossing(
   const struct gkyl_tok_geo *geo, double psi, const double rz[2], double ref, double opposite_ref
 )
 {
@@ -3252,7 +3359,7 @@ tok_plate_on_expected_leg(
     return false;
   }
 
-  // DG cell jumps can give nearby roots on the same divertor leg. Compare with the opposite leg
+  // DG cell jumps can give nearby roots on the same branch. Compare with the opposite branch
   // instead of requiring identical roots, and keep that comparison independent of the window.
   struct gkyl_tok_geo equilibrium = *geo;
   equilibrium.rmin = -DBL_MAX;
@@ -3261,6 +3368,48 @@ tok_plate_on_expected_leg(
   return tok_nearest_contour_crossing(&equilibrium, psi, false, rz[1], ref, &requested) &&
          tok_nearest_contour_crossing(&equilibrium, psi, false, rz[1], opposite_ref, &opposite) &&
          fabs(rz[0] - requested) <= fabs(rz[0] - opposite);
+}
+
+bool
+tok_plate_on_expected_leg(const struct gkyl_tok_geo *geo, const double rz[2], bool inboard)
+{
+  if (!(geo->rmin < rz[0] && rz[0] < geo->rmax)) {
+    return false;
+  }
+
+  // A private-flux leg leads toward the X-point. An SOL leg leads past it and around the magnetic
+  // axis, and can meet a tall plate beside or above the X-point. A separatrix strike also faces the
+  // axis, so that roundoff in its flux cannot choose the reference or require an X-point. It is one
+  // within the flux residual Gkeyll accepts for a point on a surface.
+  bool upper = rz[1] > geo->zmaxis;
+  double to_sol = geo->psisep > geo->efit->simag ? 1 : -1;
+  double target[] = {geo->efit->rmaxis, geo->zmaxis};
+  double on_separatrix = 1e-9 * fmax(1., fabs(geo->psisep));
+  if (to_sol * (tok_eval_psi_rz(geo, rz[0], rz[1]) - geo->psisep) < -on_separatrix) {
+    const double *rx, *zx;
+    int nx = tok_geo_xpts(geo, &rx, &zx);
+    if (nx < 1) {
+      return false;
+    }
+    // Use the X-point on the strike's side of the midplane. If only the opposite one was kept,
+    // mirror it about the magnetic axis, as a missing plate callback is.
+    target[0] = rx[0];
+    target[1] = upper == (zx[0] > geo->zmaxis) ? zx[0] : 2 * geo->zmaxis - zx[0];
+    for (int i = 1; i < nx; ++i) {
+      if (upper == (zx[i] > geo->zmaxis)) {
+        target[0] = rx[i];
+        target[1] = zx[i];
+      }
+    }
+  }
+
+  // Seen from the strike, facing that way, the SOL lies to the left of a lower inboard leg and to the
+  // right of a lower outboard leg. An upper divertor is the mirror image. The flux also has crossings
+  // at this height behind the wall, so distances to other crossings cannot decide this.
+  double grad[2];
+  tok_eval_psi_grad_rz(geo, rz[0], rz[1], grad);
+  double sol_side = to_sol * ((target[0] - rz[0]) * grad[1] - (target[1] - rz[1]) * grad[0]);
+  return inboard == upper ? sol_side < 0 : sol_side > 0;
 }
 
 bool
@@ -3284,8 +3433,7 @@ tok_try_set_sol_strikes(
         return false;
       }
 
-      double opposite = tok_dn_sol_outboard(inp->ftype) ? inp->rleft : inp->rright;
-      if (!tok_plate_on_expected_leg(geo, ctx->psi, rz, ctx->rclose, opposite)) {
+      if (!tok_plate_on_expected_leg(geo, rz, !tok_dn_sol_outboard(inp->ftype))) {
         return false;
       }
       *r = rz[0];
@@ -3528,13 +3676,13 @@ tok_pf_extent(
   if (ix < 0) {
     return -1;
   }
-  double cut = row->s[ix] / row->s[row->n - 1];
-  if (!(0 < cut && cut < 1)) {
+  double xptcut = row->s[ix] / row->s[row->n - 1];
+  if (!(0 < xptcut && xptcut < 1)) {
     return -1;
   }
   bool first = tok_pf_segment(inp->ftype) == 0;
   if (!tok_set_open_chain_theta(
-        first ? 0 : cut, first ? cut : 1, false, geo->theta_orientation > 0, row, extent
+        first ? 0 : xptcut, first ? xptcut : 1, false, geo->theta_orientation > 0, row, extent
       )) {
     return -1;
   }
@@ -3632,7 +3780,7 @@ tok_midplane_phase(
     return true;
   }
   double cross[2], chord = hypot(hi->rz[0] - lo->rz[0], hi->rz[1] - lo->rz[1]);
-  return tok_phi_project(ctx->geo, ctx->psi, seed, zmid, 0, chord, &cross[0], &cross[1]) &&
+  return tok_contour_project(ctx->geo, ctx->psi, seed, zmid, 0, chord, &cross[0], &cross[1]) &&
          tok_phase_in_bracket(ctx, row, lo, hi, cross, reference);
 }
 
@@ -3682,7 +3830,7 @@ tok_prepare_row_phase(struct arc_length_ctx *ctx, const struct tok_flux_trace *r
       if (!tok_phi_integral(ctx->geo, ctx->psi, ctx->phase_fpol, (s - 1)->rz, s->rz, &angle)) {
         if (ctx->geo->efit->is_verbose) {
           fprintf(
-            stderr,
+            stdout,
             "Cannot integrate tokamak block %d, psi %.16g, phase interval %zu. Using the Z integral.\n",
             ctx->ftype, ctx->psi, i
           );
@@ -3707,7 +3855,7 @@ tok_prepare_row_phase(struct arc_length_ctx *ctx, const struct tok_flux_trace *r
                   )) {
     if (ctx->geo->efit->is_verbose) {
       fprintf(
-        stderr,
+        stdout,
         "Cannot locate midplane phase on tokamak block %d, psi %.16g. Using the Z integral.\n",
         ctx->ftype, ctx->psi
       );
@@ -3806,15 +3954,15 @@ tok_contour_theta(const struct tok_theta_map *map, double theta)
 }
 
 /**
- * Identify the lower-turn seam of a split core in reference theta coordinates.
+ * Identify the lower-turn X-point cut of a split core in reference theta coordinates.
  *
  * @param type Block topology.
  * @param orientation Sign of the outward flux change.
  * @param theta Position-mapped reference theta [rad].
- * @return True at the lower-turn seam, including endpoint roundoff.
+ * @return True at the lower-turn X-point cut, including endpoint roundoff.
  */
 static bool
-tok_at_core_seam(enum gkyl_tok_geo_type type, int orientation, double theta)
+tok_at_core_xptcut(enum gkyl_tok_geo_type type, int orientation, double theta)
 {
   double reference = orientation * theta;
   double tolerance = 64 * DBL_EPSILON * M_PI;
@@ -4029,7 +4177,7 @@ tok_prepare_core_phase(struct arc_length_ctx *ctx, const struct tok_flux_trace *
   double width = row->theta_up - row->theta_lo;
   ctx->ray_map->upper_theta = row->fixed_first ? row->theta_lo + fraction * width :
                                                  row->theta_up - fraction * width;
-  ctx->ray_map->phase_period = ctx->psi == ctx->geo->psisep ? 0 : 2 * M_PI * qprofile_func(ctx);
+  ctx->ray_map->phase_period = ctx->psi == ctx->geo->psisep ? 0 : 2 * M_PI * tok_qprofile_func(ctx);
 }
 
 /**
@@ -4094,7 +4242,7 @@ tok_split_core_sep_arc(
     return -1;
   }
 
-  // Anchor the lower X-point at the wrap. A full core shares the upper cut;
+  // Anchor the lower X-point at the wrap. A full core shares the upper X-point cut;
   // a half core has two separate ends at the inboard and outboard midplanes.
   const double edge = M_PI - 1e-14;
   double span = inp->half_domain ? M_PI : 2 * edge;
@@ -4162,7 +4310,7 @@ tok_measure_core_chain(
     } else {
       const struct tok_core_ray *ray = e == 1 && !inp->half_domain ? &map->upper : &map->first;
       if (!tok_core_ray_endpoint(ctx->geo, ray, ctx->psi, ends[e]) ||
-          !tok_core_cut_arc(ctx->geo, ctx->psi, TOK_SEP_TRACE_N, br, bz, bs, ends[e], &arc[e])) {
+          !tok_core_xptcut_arc(ctx->geo, ctx->psi, TOK_SEP_TRACE_N, br, bz, bs, ends[e], &arc[e])) {
         gkyl_exit("Cannot locate the ray crossing on the split-core reference loop.");
       }
     }
@@ -4208,7 +4356,7 @@ tok_prepare_split_core(const struct gkyl_tok_geo_grid_inp *inp, struct arc_lengt
 {
   struct tok_ray_map *map = ctx->ray_map;
   struct tok_flux_trace *row = &map->row;
-  // The half chain runs from the inboard to the outboard midplane through the lower cut.
+  // The half chain runs from the inboard to the outboard midplane through the lower X-point cut.
   // The full loop starts at the lower ray and traverses the outboard branch first.
   bool first_right = !inp->half_domain;
   int crossing = tok_measure_core_chain(inp, ctx, row);
@@ -4216,9 +4364,9 @@ tok_prepare_split_core(const struct gkyl_tok_geo_grid_inp *inp, struct arc_lengt
   // On the closed loop, slide the two ray crossings by equal and opposite distances.
   // On the open half chain both midplane crossings stay fixed.
   double start = inp->half_domain ? 0 : 0.5 * (row->s[crossing] - share);
-  double cut = start + share;
+  double xptcut = start + share;
   bool first = (inp->ftype == GKYL_GEOMETRY_TOKAMAK_CORE_R) == first_right;
-  double lo = first ? start : cut, hi = first ? cut : total + start;
+  double lo = first ? start : xptcut, hi = first ? xptcut : total + start;
 
   bool forward = ctx->geo->theta_orientation > 0;
   // Sample in field order before reusing the refined arc buffer for this block's phase and metrics.
@@ -4411,7 +4559,7 @@ tok_sample_node_trace(
 }
 
 /**
- * Evaluate the unwrapped phase on a closed core row with its seam on the lower X-point ray.
+ * Evaluate the unwrapped phase on a closed core row with its X-point cut on the lower X-point ray.
  *
  * @param alpha Toroidal angle at the outboard magnetic-axis midplane [rad].
  * @param r Node major radius [m].
@@ -4435,7 +4583,7 @@ tok_closed_core_phi(double alpha, double r, double z, double theta, struct arc_l
   }
   ctx->rclose = ctx->right ? ctx->rright : ctx->rleft;
   double phi = phi_func(alpha, z, ctx);
-  // phi_func wraps at the lower turn. Continue its phase to the actual seam on this branch.
+  // phi_func wraps at the lower turn. Continue its phase to the actual X-point cut on this branch.
   if (z <= geo->zmaxis && ctx->right == past_top) {
     phi += past_top ? ctx->ray_map->phase_period : -ctx->ray_map->phase_period;
   }
@@ -4480,7 +4628,7 @@ tok_row_phase(const struct arc_length_ctx *ctx, double r, double z, double theta
   }
   if (ctx->geo->efit->is_verbose) {
     fprintf(
-      stderr, "Interpolating phase in tokamak block %d, psi %.16g, interval %zu.\n", ctx->ftype,
+      stdout, "Interpolating phase in tokamak block %d, psi %.16g, interval %zu.\n", ctx->ftype,
       ctx->psi, hi
     );
   }
@@ -4543,11 +4691,13 @@ tok_node_phi(double alpha, double r, double z, double theta, struct arc_length_c
  * @param z Vertical coordinate of the node [m].
  * @param dcoord Derivative of the sweep coordinate with respect to computational theta [m/rad],
  *    including the position-map slope.
+ * @param dTheta_dtheta Positive slope of the position map in theta.
  * @param deriv Output derivatives of (R, Z, phi) with respect to computational theta at fixed psi and alpha.
  */
 static void
 tok_trace_derivatives(
-  const struct arc_length_ctx *ctx, double r, double z, double dcoord, double deriv[3]
+  const struct arc_length_ctx *ctx, double r, double z, double dcoord, double dTheta_dtheta,
+  double deriv[3]
 )
 {
   const struct gkyl_tok_geo *geo = ctx->geo;
@@ -4558,6 +4708,11 @@ tok_trace_derivatives(
   if (!gkyl_is_dfinite(scale) || !(scale > 0)) {
     gkyl_exit("Ordered contour tangent disagrees with the COCOS 3 field.");
   }
+  // Node placement is uniform in measured arc, not in the local chord's
+  // sweep coordinate. Use that same arc law for the tangent magnitude.
+  const struct tok_flux_trace *row = ctx->ray_map && ctx->ray_map->use_row ? &ctx->ray_map->row :
+                                                                             ctx->node_trace;
+  scale = row->s[row->n - 1] / (row->theta_up - row->theta_lo) * dTheta_dtheta / hypot(tr, tz);
   deriv[0] = tr * scale;
   deriv[1] = tz * scale;
   deriv[2] = scale * tok_fpol_at_psi(geo, ctx->psi, NULL) / r;
@@ -4668,6 +4823,12 @@ gkyl_tok_geo_calc(
   struct gkyl_tok_geo_grid_inp *inp, struct gkyl_position_map *position_map
 )
 {
+  if (tok_optional_requested(inp)) {
+    struct tok_optional_workspace *work = tok_optional_workspace_new(geo->wall_trial);
+    tok_optional_calc(up, nrange, geo, inp, position_map, work);
+    tok_optional_workspace_release(work);
+    return;
+  }
   const double *rxpt, *zxpt;
   const int num_xpts = tok_geo_xpts(geo, &rxpt, &zxpt);
   geo->rleft = inp->rleft;
@@ -4840,9 +5001,9 @@ gkyl_tok_geo_calc(
           }
         }
 
-        // Pin only the physical seam, including when the grid is cropped or the flux is reversed.
+        // Pin only the physical X-point cut, including when the grid is cropped or the flux is reversed.
         if (!on_trace && psi_curr != geo->psisep &&
-            tok_at_core_seam(inp->ftype, geo->theta_orientation, theta_curr)) {
+            tok_at_core_xptcut(inp->ftype, geo->theta_orientation, theta_curr)) {
           z_curr = arc_ctx.zmin;
         }
 
@@ -4866,7 +5027,7 @@ gkyl_tok_geo_calc(
         mc2nu_n[X_IDX] = psi_curr;
         mc2nu_n[Y_IDX] = alpha_curr;
         mc2nu_n[Z_IDX] = Theta_curr;
-        bmag_n[0] = bmag_func(r_curr, z_curr, &arc_ctx);
+        bmag_n[0] = tok_bmag_func(r_curr, z_curr, &arc_ctx);
       }
     }
   }
@@ -4950,7 +5111,7 @@ gkyl_tok_geo_calc(
  * @param bound_b Opposite computational grid endpoint, which may be smaller than bound_a.
  * @return Signed derivative of the mapped coordinate with respect to x.
  */
-static double
+double
 tok_position_map_slope(
   const struct gkyl_position_map *gpm, int ix_map, double x, double delta, double bound_a,
   double bound_b
@@ -4967,6 +5128,12 @@ gkyl_tok_geo_calc_interior(
   struct gkyl_tok_geo_grid_inp *inp, struct gkyl_position_map *position_map
 )
 {
+  if (tok_optional_requested(inp)) {
+    struct tok_optional_workspace *work = tok_optional_workspace_new(geo->wall_trial);
+    tok_optional_calc_interior(up, nrange, dzc, geo, inp, position_map, work);
+    tok_optional_workspace_release(work);
+    return;
+  }
   geo->rleft = inp->rleft;
   geo->rright = inp->rright;
 
@@ -5061,7 +5228,7 @@ gkyl_tok_geo_calc_interior(
         bool on_trace = tok_prepare_node_trace(inp, geo, &arc_ctx);
 
         // Diagnostic signed safety factor; independent of the theta subdomain.
-        double qprofile = ip_delta == 0 ? qprofile_func(&arc_ctx) : 0.0;
+        double qprofile = ip_delta == 0 ? tok_qprofile_func(&arc_ctx) : 0.0;
 
         // at the beginning of each theta loop we need to reset things
         cidx[PSI_IDX] = ip;
@@ -5124,7 +5291,7 @@ gkyl_tok_geo_calc_interior(
           if (ip_delta == 0) {
             if (on_trace) {
               tok_trace_derivatives(
-                &arc_ctx, r_curr, z_curr, trace_dcoord * dTheta_dtheta, ddtheta_n
+                &arc_ctx, r_curr, z_curr, trace_dcoord * dTheta_dtheta, dTheta_dtheta, ddtheta_n
               );
             } else {
               tok_contour_derivatives(z_curr, dr_curr, dz_curr, dTheta_dtheta, &arc_ctx, ddtheta_n);
@@ -5133,9 +5300,9 @@ gkyl_tok_geo_calc_interior(
             mc2p_n[lidx + X_IDX] = r_curr;
             mc2p_n[lidx + Y_IDX] = z_curr;
             mc2p_n[lidx + Z_IDX] = phi_curr;
-            bmag_n[0] = bmag_func(r_curr, z_curr, &arc_ctx);
+            bmag_n[0] = tok_bmag_func(r_curr, z_curr, &arc_ctx);
             qprofile_n[0] = qprofile;
-            curlbhat_func(psi_curr, r_curr, z_curr, phi_curr, curlbhat_n, &arc_ctx);
+            tok_curlbhat_func(psi_curr, r_curr, z_curr, phi_curr, curlbhat_n, &arc_ctx);
           }
         }
       }
@@ -5216,7 +5383,7 @@ gkyl_tok_geo_calc_interior(
             const double *donor_qprofile_n =
               gkyl_array_cfetch(qprofile_nodal, gkyl_range_idx(nrange, donor_cidx));
             qprofile_n[0] = donor_qprofile_n[0];
-            curlbhat_func(
+            tok_curlbhat_func(
               psi_curr, mc2p_n[lidx + X_IDX], mc2p_n[lidx + Y_IDX], mc2p_n[lidx + Z_IDX],
               curlbhat_n, &arc_ctx
             );
@@ -5255,6 +5422,12 @@ gkyl_tok_geo_calc_surface(
   struct gkyl_position_map *position_map
 )
 {
+  if (tok_optional_requested(inp)) {
+    struct tok_optional_workspace *work = tok_optional_workspace_new(geo->wall_trial);
+    tok_optional_calc_surface(up, dir, nrange, dzc, geo, inp, position_map, work);
+    tok_optional_workspace_release(work);
+    return;
+  }
   geo->rleft = inp->rleft;
   geo->rright = inp->rright;
 
@@ -5388,9 +5561,9 @@ gkyl_tok_geo_calc_surface(
             inp, geo, &arc_ctx, on_trace, theta_curr, arcL_curr, &rclose, &r_curr, &trace_dcoord
           );
 
-          // Face Gauss nodes and cropped endpoints can share the seam's index without its location.
+          // Face Gauss nodes and cropped endpoints can share the X-point cut's index without its location.
           if (!on_trace && psi_curr != geo->psisep &&
-              tok_at_core_seam(inp->ftype, geo->theta_orientation, theta_curr)) {
+              tok_at_core_xptcut(inp->ftype, geo->theta_orientation, theta_curr)) {
             z_curr = arc_ctx.zmin;
           }
 
@@ -5428,14 +5601,14 @@ gkyl_tok_geo_calc_surface(
           if (ip_delta == 0) {
             if (on_trace) {
               tok_trace_derivatives(
-                &arc_ctx, r_curr, z_curr, trace_dcoord * dTheta_dtheta, ddtheta_n
+                &arc_ctx, r_curr, z_curr, trace_dcoord * dTheta_dtheta, dTheta_dtheta, ddtheta_n
               );
             } else {
               tok_contour_derivatives(z_curr, dr_curr, dz_curr, dTheta_dtheta, &arc_ctx, ddtheta_n);
             }
             ddpsi_n[0] = dPsi_dpsi;
-            bmag_n[0] = bmag_func(r_curr, z_curr, &arc_ctx);
-            curlbhat_func(psi_curr, r_curr, z_curr, phi_curr, curlbhat_n, &arc_ctx);
+            bmag_n[0] = tok_bmag_func(r_curr, z_curr, &arc_ctx);
+            tok_curlbhat_func(psi_curr, r_curr, z_curr, phi_curr, curlbhat_n, &arc_ctx);
             deltats_n[0] = phi_curr - alpha_curr;
           }
         }
@@ -5526,7 +5699,7 @@ gkyl_tok_geo_calc_surface(
             ddtheta_n[2] = donor_ddtheta_n[2];
             ddpsi_n[0] = donor_ddpsi_n[0];
             bmag_n[0] = donor_bmag_n[0];
-            curlbhat_func(
+            tok_curlbhat_func(
               psi_curr, mc2p_fd_n[X_IDX], mc2p_fd_n[Y_IDX], mc2p_fd_n[Z_IDX], curlbhat_n, &arc_ctx
             );
             deltats_n[0] = mc2p_fd_n[Z_IDX] - alpha_curr;
@@ -5606,6 +5779,12 @@ tok_lsn_sep_arc(
 double
 gkyl_tok_geo_separatrix_arc(const struct gkyl_tok_geo_grid_inp *inp, struct gkyl_tok_geo *geo)
 {
+  if (tok_optional_requested(inp)) {
+    struct tok_optional_workspace *work = tok_optional_workspace_new(geo->wall_trial);
+    double length = tok_optional_separatrix_arc(inp, geo, work);
+    tok_optional_workspace_release(work);
+    return length;
+  }
   bool split_core = inp->ftype == GKYL_GEOMETRY_TOKAMAK_CORE_R ||
                     inp->ftype == GKYL_GEOMETRY_TOKAMAK_CORE_L;
   if (!inp->straight_xpt_ray && !(split_core && inp->straight_core_xpt_ray)) {
@@ -5649,6 +5828,15 @@ gkyl_tok_geo_set_extent(
   struct gkyl_tok_geo_grid_inp *inp, struct gkyl_tok_geo *geo, double *theta_lo, double *theta_up
 )
 {
+  if (tok_optional_requested(inp)) {
+    struct tok_optional_workspace *work = tok_optional_workspace_new(geo->wall_trial);
+    tok_optional_set_extent(inp, geo, theta_lo, theta_up, work);
+    // Shared consumers, including compression, need the measured block labels.
+    inp->block_theta_lo = *theta_lo;
+    inp->block_theta_up = *theta_up;
+    tok_optional_workspace_release(work);
+    return;
+  }
   tok_geo_set_extent(inp, geo, theta_lo, theta_up);
   // Reversing B_p exchanges the computational endpoints of the same physical segment.
   inp->block_theta_lo = *theta_lo;
@@ -5685,6 +5873,9 @@ gkyl_tok_geo_release(struct gkyl_tok_geo *geo)
   gkyl_array_release(geo->fpoldg);
   gkyl_array_release(geo->fpolprimedg);
   gkyl_array_release(geo->qdg);
+  for (int slot = 0; slot < 2; ++slot) {
+    gkyl_free((void *)geo->divertor_wall[slot].segments);
+  }
   gkyl_efit_release(geo->efit);
   gkyl_free(geo);
 }

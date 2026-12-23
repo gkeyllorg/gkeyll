@@ -117,12 +117,22 @@ comm_free(const struct gkyl_ref_count *ref)
   checkCuda(cudaDeviceSynchronize());
   ncclCommDestroy(nccl->ncomm);
 
-  if (nccl->is_mcomm_allocated) {
-    MPI_Comm_free(&nccl->mcomm);
-  }
-
+  // The MPI companion owns allocated handles, including after NCCL is released.
   gkyl_comm_release(nccl->mpi_comm);
   gkyl_free(nccl);
+}
+
+/**
+ * Acquire the CPU communicator for host-only initialization work.
+ *
+ * @param comm Borrowed communicator.
+ * @return Owned host communicator with matching ranks and decomposition.
+ */
+static struct gkyl_comm *
+acquire_host(const struct gkyl_comm *comm)
+{
+  const struct nccl_comm *owner = container_of(comm, struct nccl_comm, priv_comm.pub_comm);
+  return gkyl_comm_acquire(owner->mpi_comm);
 }
 
 static int
@@ -723,6 +733,7 @@ nccl_comm_new(const struct gkyl_nccl_comm_inp *inp, const struct extra_nccl_comm
 
   nccl->mpi_comm = gkyl_mpi_comm_new(&(struct gkyl_mpi_comm_inp){
     .mpi_comm = nccl->mcomm,
+    .take_ownership = nccl->is_mcomm_allocated,
     .decomp = inp->decomp,
     .sync_corners = inp->sync_corners,
   });
@@ -805,6 +816,7 @@ nccl_comm_new(const struct gkyl_nccl_comm_inp *inp, const struct extra_nccl_comm
   nccl->priv_comm.gkyl_array_write = array_write;
   nccl->priv_comm.gkyl_array_read = array_read;
 
+  nccl->priv_comm.acquire_host = acquire_host;
   nccl->priv_comm.get_rank = get_rank;
   nccl->priv_comm.get_size = get_size;
   nccl->priv_comm.barrier = barrier;
