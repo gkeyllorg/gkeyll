@@ -362,7 +362,9 @@ gyrokinetic_update_ssp_rk3(gkyl_gyrokinetic_app *app, double dt0)
             app->field, app->field->apar_stage, 1.0 / 3.0, app->field->apar, 2.0 / 3.0,
             app->field->apar_new, &app->local_ext
           );
-          gk_field_em_copy_range(app->field, app->field->apar, app->field->apar_stage, &app->local_ext);
+          gk_field_em_copy_range(
+            app->field, app->field->apar, app->field->apar_stage, &app->local_ext
+          );
           app->stat.time_stepper_arithmetic_tm += gkyl_time_diff_now_sec(wst);
 
           // Apply positivity shift if requested.

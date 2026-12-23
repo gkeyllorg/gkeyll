@@ -31,17 +31,13 @@ gk_field_ohm_solve_1x(
 
   // Compute the LHS factor (= k_perp^2/mu_0 + sum_s q_s^2 n_s/m_s)
   gkyl_array_clear(field->ohm_lhs_fac, 0.0);
-  gkyl_array_accumulate_range(
-    field->ohm_lhs_fac, -1.0, field->ohm_ksq, &app->local
-  );
-  gkyl_array_accumulate_range(
-    field->ohm_lhs_fac, 1.0, field->ampere_weight, &app->local
-  );
+  gkyl_array_accumulate_range(field->ohm_lhs_fac, -1.0, field->ohm_ksq, &app->local);
+  gkyl_array_accumulate_range(field->ohm_lhs_fac, 1.0, field->ampere_weight, &app->local);
 
   // Weak division method dApar/dt = sum_s q_s int dv vpar d/dt(F_s) / ( (k_perp^2/mu_0 + sum_s q_s^2/m_s int dv F_s) )
   gkyl_dg_div_op_range(
-    field->div_mem, &app->basis, 0, out, 0, field->current_dens_dot, 0,
-    field->ohm_lhs_fac, &app->local
+    field->div_mem, &app->basis, 0, out, 0, field->current_dens_dot, 0, field->ohm_lhs_fac,
+    &app->local
   );
 
   app->stat.field_apar_solve_tm += gkyl_time_diff_now_sec(wst);

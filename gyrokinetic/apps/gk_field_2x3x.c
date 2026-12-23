@@ -572,9 +572,7 @@ gk_field_ohm_solve(struct gkyl_gyrokinetic_app *app, struct gk_field *field, str
 {
   struct timespec wst = gkyl_wall_clock();
 
-  gkyl_fem_poisson_perp_update_lhs(
-    field->fem_apardot_solver, field->ampere_weight, field->ohm_ksq
-  );
+  gkyl_fem_poisson_perp_update_lhs(field->fem_apardot_solver, field->ampere_weight, field->ohm_ksq);
   gkyl_fem_poisson_perp_set_rhs(field->fem_apardot_solver, field->current_dens_dot);
   gkyl_fem_poisson_perp_solve(field->fem_apardot_solver, out);
 
@@ -955,8 +953,8 @@ gk_field_fem_new_2x3x(struct gkyl_gyrokinetic_app *app, struct gk_field *gkf)
     );
     // FEM solver for Ohm's law (evolves d(Apart)/dt).
     gkf->fem_apardot_solver = gkyl_fem_poisson_perp_new(
-      &app->local, &app->grid, app->basis, &gkf->ampere_bcs, 0, gkf->ampere_weight,
-      gkf->ohm_ksq, app->use_gpu
+      &app->local, &app->grid, app->basis, &gkf->ampere_bcs, 0, gkf->ampere_weight, gkf->ohm_ksq,
+      app->use_gpu
     );
 
     gkf->ampere_solve = gk_field_ampere_solve_enabled;

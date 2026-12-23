@@ -1213,8 +1213,7 @@ gkyl_gyrokinetic_app_omegaH_init(gkyl_gyrokinetic_app *app)
       );
       if (app->omegaH_em) {
         gkyl_array_accumulate_offset_range(
-          ampfac, kx_min * ky_min, app->field->ampere_weight, 1 * app->basis.num_basis,
-          &app->local
+          ampfac, kx_min * ky_min, app->field->ampere_weight, 1 * app->basis.num_basis, &app->local
         );
         gkyl_array_accumulate_offset_range(
           ampfac, pow(ky_min, 2), app->field->ampere_weight, 2 * app->basis.num_basis, &app->local

@@ -1764,8 +1764,7 @@ struct gk_field {
   struct gkyl_array *current_dens; // Current density.
   struct gkyl_array *current_dens_dot; // Time derivative of current density.
   struct gkyl_array *ohm_ksq; // Contains sum_s q_s^2/m_s n_s.
-  struct gkyl_array
-    *ohm_lhs_fac; // Contains kperp^2/mu_0 + sum_s q_s^2/m_s n_s for 1D Ohm solve.
+  struct gkyl_array *ohm_lhs_fac; // Contains kperp^2/mu_0 + sum_s q_s^2/m_s n_s for 1D Ohm solve.
   gkyl_dg_bin_op_mem *div_mem; // Memory for div operation in 1x Ohm's law.
   struct gkyl_array
     *ampere_weight; // Factor in front of the laplacian operator (1/mu0 or kperp^2/mu0 for 1D).

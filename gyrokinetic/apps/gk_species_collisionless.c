@@ -89,7 +89,6 @@ gk_species_collisionless_rhs_em_complete_enabled(
     gkcls->slvr_em_complete, &species->local, fin, species->cflrate, rhs
   );
 
-
   app->stat.species_collisionless_tm += gkyl_time_diff_now_sec(wst);
 }
 

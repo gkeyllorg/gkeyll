@@ -640,7 +640,8 @@ struct gkyl_gyrokinetic_field {
   double mu0; // Magnetic permeability of free space.
   bool remove_em_zonal; // Whether to remove zonal component.
   bool is_apar_static; // =true Apar at initial time is used for all time steps.
-  bool em_debug_diagnostics; // =true also writes ampere solution and dA_parallel/dt energy diagnostics.
+  bool
+    em_debug_diagnostics; // =true also writes ampere solution and dA_parallel/dt energy diagnostics.
 
   bool time_rate_diagnostics; // Writes the time rate of change of field energy.
 
