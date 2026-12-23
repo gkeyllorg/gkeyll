@@ -2889,6 +2889,22 @@ mom_app_apply_ic_field(lua_State *L)
   return 1;
 }
 
+// Apply initial conditions to the evolved spacetime. (time) -> bool.
+static int
+mom_app_apply_ic_spacetime(lua_State *L)
+{
+  bool status = true;
+
+  struct moment_app_lw **l_app_lw = GKYL_CHECK_UDATA(L, MOMENT_APP_METATABLE_NM);
+  struct moment_app_lw *app_lw = *l_app_lw;
+
+  double t0 = luaL_optnumber(L, 2, app_lw->t_start);
+  gkyl_moment_app_apply_ic_spacetime(app_lw->app, t0);
+
+  lua_pushboolean(L, status);
+  return 1;
+}
+
 // Apply initial conditions to species. (name, time) -> bool.
 static int
 mom_app_apply_ic_species(lua_State *L)
@@ -2966,6 +2982,21 @@ mom_app_from_file_field(lua_State *L)
   return 1;
 }
 
+// Read the evolved spacetime from file. (file-name) -> status table. See above.
+static int
+mom_app_from_file_spacetime(lua_State *L)
+{
+  struct moment_app_lw **l_app_lw = GKYL_CHECK_UDATA(L, MOMENT_APP_METATABLE_NM);
+  struct moment_app_lw *app_lw = *l_app_lw;
+
+  const char *fname = luaL_checkstring(L, 2);
+  struct gkyl_app_restart_status status = gkyl_moment_app_from_file_spacetime(app_lw->app, fname);
+
+  push_restart_status_table(L, status);
+
+  return 1;
+}
+
 // Read field from file. (file-name, species-name) -> status table. See above.
 static int
 mom_app_from_file_species(lua_State *L)
@@ -2998,6 +3029,21 @@ mom_app_from_frame_field(lua_State *L)
 
   int frame = luaL_checkinteger(L, 2);
   struct gkyl_app_restart_status status = gkyl_moment_app_from_frame_field(app_lw->app, frame);
+
+  push_restart_status_table(L, status);
+
+  return 1;
+}
+
+// Read the evolved spacetime from file. (frame) -> status table. See above.
+static int
+mom_app_from_frame_spacetime(lua_State *L)
+{
+  struct moment_app_lw **l_app_lw = GKYL_CHECK_UDATA(L, MOMENT_APP_METATABLE_NM);
+  struct moment_app_lw *app_lw = *l_app_lw;
+
+  int frame = luaL_checkinteger(L, 2);
+  struct gkyl_app_restart_status status = gkyl_moment_app_from_frame_spacetime(app_lw->app, frame);
 
   push_restart_status_table(L, status);
 
@@ -3076,6 +3122,42 @@ mom_app_get_field_energy(lua_State *L)
   return 1;
 }
 
+// get number of integrated diagnostics of the evolved spacetime stored () -> int.
+static int
+mom_app_integrated_spacetime_ndiag(lua_State *L)
+{
+  struct moment_app_lw **l_app_lw = GKYL_CHECK_UDATA(L, MOMENT_APP_METATABLE_NM);
+  struct moment_app_lw *app_lw = *l_app_lw;
+
+  lua_pushinteger(L, gkyl_moment_app_integrated_spacetime_ndiag(app_lw->app));
+  return 1;
+}
+
+// Return the integrated diagnostics of the evolved spacetime as a table (empty for a fixed
+// spacetime) () -> table.
+static int
+mom_app_get_integrated_spacetime(lua_State *L)
+{
+  struct moment_app_lw **l_app_lw = GKYL_CHECK_UDATA(L, MOMENT_APP_METATABLE_NM);
+  struct moment_app_lw *app_lw = *l_app_lw;
+
+  int nvals = gkyl_moment_app_integrated_spacetime_ndiag(app_lw->app);
+  lua_createtable(L, nvals, 0);
+  if (nvals == 0) {
+    return 1;
+  }
+
+  double vals[nvals];
+  gkyl_moment_app_get_integrated_spacetime(app_lw->app, vals);
+  for (int i = 0; i < nvals; i++) {
+    lua_pushinteger(L, i + 1);
+    lua_pushnumber(L, vals[i]);
+    lua_rawset(L, -3);
+  }
+
+  return 1;
+}
+
 // Compute integrated field energy (L2 norm of each field
 // component). (tm) -> bool.
 static int
@@ -3088,6 +3170,22 @@ mom_app_calc_field_energy(lua_State *L)
 
   double tm = luaL_checknumber(L, 2);
   gkyl_moment_app_calc_field_energy(app_lw->app, tm);
+
+  lua_pushboolean(L, status);
+  return 1;
+}
+
+// Compute the integrated diagnostics of the evolved spacetime. (tm) -> bool.
+static int
+mom_app_calc_integrated_spacetime(lua_State *L)
+{
+  bool status = true;
+
+  struct moment_app_lw **l_app_lw = GKYL_CHECK_UDATA(L, MOMENT_APP_METATABLE_NM);
+  struct moment_app_lw *app_lw = *l_app_lw;
+
+  double tm = luaL_checknumber(L, 2);
+  gkyl_moment_app_calc_integrated_spacetime(app_lw->app, tm);
 
   lua_pushboolean(L, status);
   return 1;
@@ -3122,6 +3220,23 @@ mom_app_write_field(lua_State *L)
   double tm = luaL_checknumber(L, 2);
   int frame = luaL_checkinteger(L, 3);
   gkyl_moment_app_write_field(app_lw->app, tm, frame);
+
+  lua_pushboolean(L, status);
+  return 1;
+}
+
+// Write the evolved spacetime to file (time, frame) -> bool.
+static int
+mom_app_write_spacetime(lua_State *L)
+{
+  bool status = true;
+
+  struct moment_app_lw **l_app_lw = GKYL_CHECK_UDATA(L, MOMENT_APP_METATABLE_NM);
+  struct moment_app_lw *app_lw = *l_app_lw;
+
+  double tm = luaL_checknumber(L, 2);
+  int frame = luaL_checkinteger(L, 3);
+  gkyl_moment_app_write_spacetime(app_lw->app, tm, frame);
 
   lua_pushboolean(L, status);
   return 1;
@@ -3180,6 +3295,21 @@ mom_app_write_field_energy(lua_State *L)
   return 1;
 }
 
+// Write the integrated diagnostics of the evolved spacetime to file () -> bool.
+static int
+mom_app_write_integrated_spacetime(lua_State *L)
+{
+  bool status = true;
+
+  struct moment_app_lw **l_app_lw = GKYL_CHECK_UDATA(L, MOMENT_APP_METATABLE_NM);
+  struct moment_app_lw *app_lw = *l_app_lw;
+
+  gkyl_moment_app_write_integrated_spacetime(app_lw->app);
+
+  lua_pushboolean(L, status);
+  return 1;
+}
+
 // Write simulation statistics to JSON. () -> bool.
 static int
 mom_app_stat_write(lua_State *L)
@@ -3207,6 +3337,7 @@ write_data(struct gkyl_tm_trigger *iot, gkyl_moment_app *app, double t_curr, boo
 
     gkyl_moment_app_write(app, t_curr, frame);
     gkyl_moment_app_write_field_energy(app);
+    gkyl_moment_app_write_integrated_spacetime(app);
     gkyl_moment_app_write_integrated_mom(app);
   }
 }
@@ -3222,13 +3353,15 @@ calc_field_energy(
   }
 }
 
-// Calculate and append integrated moments to dynvector.
+// Calculate and append integrated moments and the integrated diagnostics of the spacetime to
+// dynvectors.
 static void
 calc_integrated_mom(
   struct gkyl_tm_trigger *imt, gkyl_moment_app *app, double t_curr, bool force_calc
 )
 {
   if (gkyl_tm_trigger_check_and_bump(imt, t_curr) || force_calc) {
+    gkyl_moment_app_calc_integrated_spacetime(app, t_curr);
     gkyl_moment_app_calc_integrated_mom(app, t_curr);
   }
 }
@@ -3634,22 +3767,28 @@ static struct luaL_Reg mom_app_funcs[] = {
 
   {"apply_ic", mom_app_apply_ic},
   {"apply_ic_field", mom_app_apply_ic_field},
+  {"apply_ic_spacetime", mom_app_apply_ic_spacetime},
   {"apply_ic_species", mom_app_apply_ic_species},
 
   {"from_file_field", mom_app_from_file_field},
+  {"from_file_spacetime", mom_app_from_file_spacetime},
   {"from_file_species", mom_app_from_file_species},
 
   {"from_frame_field", mom_app_from_frame_field},
+  {"from_frame_spacetime", mom_app_from_frame_spacetime},
   {"from_frame_species", mom_app_from_frame_species},
 
   {"write", mom_app_write},
   {"write_field", mom_app_write_field},
+  {"write_spacetime", mom_app_write_spacetime},
   {"write_species", mom_app_write_species},
   {"write_field_energy", mom_app_write_field_energy},
+  {"write_integrated_spacetime", mom_app_write_integrated_spacetime},
   {"write_integrated_mom", mom_app_write_integrated_mom},
   {"stat_write", mom_app_stat_write},
 
   {"calc_field_energy", mom_app_calc_field_energy},
+  {"calc_integrated_spacetime", mom_app_calc_integrated_spacetime},
   {"calc_integrated_mom", mom_app_calc_integrated_mom},
 
   {"update", mom_app_update},
@@ -3659,6 +3798,8 @@ static struct luaL_Reg mom_app_funcs[] = {
   {"nghost", mom_app_nghost},
   {"field_energy_ndiag", mom_app_field_energy_ndiag},
   {"get_field_energy", mom_app_get_field_energy},
+  {"integrated_spacetime_ndiag", mom_app_integrated_spacetime_ndiag},
+  {"get_integrated_spacetime", mom_app_get_integrated_spacetime},
 
   {0, 0}
 };

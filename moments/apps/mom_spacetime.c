@@ -231,6 +231,8 @@ moment_spacetime_apply_bc(
   gkyl_moment_app *app, double tcurr, const struct moment_spacetime *st, struct gkyl_array *f
 )
 {
+  struct timespec wst = gkyl_wall_clock();
+
   int num_periodic_dir = app->num_periodic_dir, ndim = app->ndim, is_non_periodic[3] = {1, 1, 1};
 
   for (int d = 0; d < num_periodic_dir; ++d) {
@@ -269,6 +271,8 @@ moment_spacetime_apply_bc(
   gkyl_comm_array_per_sync(
     app->comm, &app->local, &app->local_ext, num_periodic_dir, app->periodic_dirs, f
   );
+
+  app->stat.spacetime_bc_tm += gkyl_time_diff_now_sec(wst);
 }
 
 double

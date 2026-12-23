@@ -301,6 +301,8 @@ struct gkyl_moment_stat {
 
   double field_rhs_tm; // time to compute field RHS
   double field_bc_tm; // time to apply BCs
+
+  double spacetime_bc_tm; // time to apply BCs of the evolved spacetime
 };
 
 // Object representing moments app
@@ -340,6 +342,14 @@ void gkyl_moment_app_apply_ic(gkyl_moment_app *app, double t0);
 void gkyl_moment_app_apply_ic_field(gkyl_moment_app *app, double t0);
 
 /**
+ * Initialize the evolved spacetime (nothing for a fixed one).
+ *
+ * @param app App object.
+ * @param t0 Time for initial conditions
+ */
+void gkyl_moment_app_apply_ic_spacetime(gkyl_moment_app *app, double t0);
+
+/**
  * Initialize species.
  *
  * @param app App object.
@@ -368,6 +378,17 @@ struct gkyl_app_restart_status gkyl_moment_app_from_file_field(
 );
 
 /**
+ * Read the evolved spacetime from .gkyl file (nothing for a fixed one).
+ *
+ * @param app App object.
+ * @param fname File to read from.
+ * @return Status of read
+ */
+struct gkyl_app_restart_status gkyl_moment_app_from_file_spacetime(
+  gkyl_moment_app *app, const char *fname
+);
+
+/**
  * Read species data from .gkyl file.
  *
  * @param app App object.
@@ -387,6 +408,15 @@ struct gkyl_app_restart_status gkyl_moment_app_from_file_species(
  * @return Status of read
  */
 struct gkyl_app_restart_status gkyl_moment_app_from_frame_field(gkyl_moment_app *app, int frame);
+
+/**
+ * Read the evolved spacetime from specified frame of previous simulation (nothing for a fixed one).
+ *
+ * @param app App object.
+ * @param frame Frame number to read from
+ * @return Status of read
+ */
+struct gkyl_app_restart_status gkyl_moment_app_from_frame_spacetime(gkyl_moment_app *app, int frame);
 
 /**
  * Read species data from specified frame of previous simulation.
@@ -439,6 +469,15 @@ void gkyl_moment_app_write(const gkyl_moment_app *app, double tm, int frame);
 void gkyl_moment_app_write_field(const gkyl_moment_app *app, double tm, int frame);
 
 /**
+ * Write the evolved spacetime to file (nothing for a fixed one).
+ *
+ * @param app App object.
+ * @param tm Time-stamp
+ * @param frame Frame number
+ */
+void gkyl_moment_app_write_spacetime(const gkyl_moment_app *app, double tm, int frame);
+
+/**
  * Write species data to file.
  * 
  * @param app App object.
@@ -454,6 +493,13 @@ void gkyl_moment_app_write_species(const gkyl_moment_app *app, int sidx, double 
  * @param app App object.
  */
 void gkyl_moment_app_write_field_energy(gkyl_moment_app *app);
+
+/**
+ * Write the integrated diagnostics of the evolved spacetime to file.
+ *
+ * @param app App object.
+ */
+void gkyl_moment_app_write_integrated_spacetime(gkyl_moment_app *app);
 
 /**
  * Write integrated moments to file.
@@ -507,6 +553,25 @@ void gkyl_moment_app_calc_field_energy(gkyl_moment_app *app, double tm);
 void gkyl_moment_app_get_field_energy(gkyl_moment_app *app, double *vals);
 
 /**
+ * Get number of values stored for the integrated diagnostics of the evolved spacetime (0 for a
+ * fixed one).
+ *
+ * @param app App object.
+ */
+int gkyl_moment_app_integrated_spacetime_ndiag(gkyl_moment_app *app);
+
+/**
+ * Calculate the integrated diagnostics of the evolved spacetime, those of its equation object
+ * (cons_to_diag: the lapse). The "calc" method computes them and stores them. The "get" method
+ * returns the values in the vals array, without storing them.
+ *
+ * @param tm Time at which integrated diagnostic are to be computed
+ * @param app App object.
+ */
+void gkyl_moment_app_calc_integrated_spacetime(gkyl_moment_app *app, double tm);
+void gkyl_moment_app_get_integrated_spacetime(gkyl_moment_app *app, double *vals);
+
+/**
  * Calculate integrated moments.
  *
  * @param app App object.
@@ -545,6 +610,16 @@ struct gkyl_array *gkyl_moment_app_get_write_array_species(const gkyl_moment_app
  * @return pointer to the field array for output
  */
 struct gkyl_array *gkyl_moment_app_get_write_array_field(const gkyl_moment_app *app);
+
+/**
+ * Get a pointer to the array of the evolved spacetime that needs to be written out (0 for a fixed
+ * spacetime). If you want to store the pointer, you must gkyl_array_acquire a pointer to it. In
+ * general, this is not a method most users should every mess around with!
+ *
+ * @param app App object.
+ * @return pointer to the spacetime array for output
+ */
+struct gkyl_array *gkyl_moment_app_get_write_array_spacetime(const gkyl_moment_app *app);
 
 /**
  * Return simulation statistics.

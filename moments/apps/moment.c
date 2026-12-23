@@ -474,43 +474,15 @@ gkyl_moment_app_max_dt(gkyl_moment_app *app)
   return max_dt_global;
 }
 
-// Initial condition of an evolved spacetime at the time t0.
-static void
-moment_apply_ic_spacetime(gkyl_moment_app *app, double t0)
-{
-  struct moment_spacetime *st = &app->spacetime;
-  if (!st->evolve) {
-    return;
-  }
-
-  app->tcurr = t0;
-  gkyl_fv_proj *proj =
-    gkyl_fv_proj_new(&app->grid, 2, st->num_equations, st->init_func.eval, st->init_func.eval_ctx);
-
-  gkyl_fv_proj_advance(proj, t0, &app->local, st->fcurr);
-  // Edges with a fixed boundary condition keep the initial condition in their ghost cells.
-  for (int d = 0; d < app->ndim; ++d) {
-    if (st->lower_bct[d] == GKYL_SPECIES_FIXED_FUNC) {
-      gkyl_fv_proj_advance(proj, t0, &app->skin_ghost.lower_ghost[d], st->fixed_bc_state);
-    }
-    if (st->upper_bct[d] == GKYL_SPECIES_FIXED_FUNC) {
-      gkyl_fv_proj_advance(proj, t0, &app->skin_ghost.upper_ghost[d], st->fixed_bc_state);
-    }
-  }
-  gkyl_fv_proj_release(proj);
-
-  moment_spacetime_apply_bc(app, t0, st, st->fcurr);
-}
-
 void
 gkyl_moment_app_apply_ic(gkyl_moment_app *app, double t0)
 {
   app->tcurr = t0;
   gkyl_moment_app_apply_ic_field(app, t0);
+  gkyl_moment_app_apply_ic_spacetime(app, t0);
   for (int i = 0; i < app->num_species; ++i) {
     gkyl_moment_app_apply_ic_species(app, i, t0);
   }
-  moment_apply_ic_spacetime(app, t0);
   moment_convect_set_background(app);
 }
 
@@ -538,6 +510,33 @@ gkyl_moment_app_apply_ic_field(gkyl_moment_app *app, double t0)
   }
 
   moment_field_apply_bc(app, t0, &app->field, app->field.fcurr);
+}
+
+void
+gkyl_moment_app_apply_ic_spacetime(gkyl_moment_app *app, double t0)
+{
+  struct moment_spacetime *st = &app->spacetime;
+  if (!st->evolve) {
+    return;
+  }
+
+  app->tcurr = t0;
+  gkyl_fv_proj *proj =
+    gkyl_fv_proj_new(&app->grid, 2, st->num_equations, st->init_func.eval, st->init_func.eval_ctx);
+
+  gkyl_fv_proj_advance(proj, t0, &app->local, st->fcurr);
+  // Edges with a fixed boundary condition keep the initial condition in their ghost cells.
+  for (int d = 0; d < app->ndim; ++d) {
+    if (st->lower_bct[d] == GKYL_SPECIES_FIXED_FUNC) {
+      gkyl_fv_proj_advance(proj, t0, &app->skin_ghost.lower_ghost[d], st->fixed_bc_state);
+    }
+    if (st->upper_bct[d] == GKYL_SPECIES_FIXED_FUNC) {
+      gkyl_fv_proj_advance(proj, t0, &app->skin_ghost.upper_ghost[d], st->fixed_bc_state);
+    }
+  }
+  gkyl_fv_proj_release(proj);
+
+  moment_spacetime_apply_bc(app, t0, st, st->fcurr);
 }
 
 void
@@ -613,32 +612,14 @@ gkyl_moment_app_apply_ic_species(gkyl_moment_app *app, int sidx, double t0)
   moment_species_glm_ch_start(app, &app->species[sidx]);
 }
 
-// Write a frame of an evolved spacetime.
-static void
-moment_write_spacetime(const gkyl_moment_app *app, double tm, int frame)
-{
-  if (!app->spacetime.evolve) {
-    return;
-  }
-
-  struct gkyl_msgpack_data *mt =
-    moment_array_meta_new((struct moment_output_meta){.frame = frame, .stime = tm});
-
-  cstr fileNm = cstr_from_fmt("%s-%s_%d.gkyl", app->name, "spacetime", frame);
-  gkyl_comm_array_write(app->comm, &app->grid, &app->local, mt, app->spacetime.fcurr, fileNm.str);
-  cstr_drop(&fileNm);
-
-  moment_array_meta_release(mt);
-}
-
 void
 gkyl_moment_app_write(const gkyl_moment_app *app, double tm, int frame)
 {
   gkyl_moment_app_write_field(app, tm, frame);
+  gkyl_moment_app_write_spacetime(app, tm, frame);
   for (int i = 0; i < app->num_species; ++i) {
     gkyl_moment_app_write_species(app, i, tm, frame);
   }
-  moment_write_spacetime(app, tm, frame);
 }
 
 void
@@ -679,6 +660,23 @@ gkyl_moment_app_write_field(const gkyl_moment_app *app, double tm, int frame)
 }
 
 void
+gkyl_moment_app_write_spacetime(const gkyl_moment_app *app, double tm, int frame)
+{
+  if (!app->spacetime.evolve) {
+    return;
+  }
+
+  struct gkyl_msgpack_data *mt =
+    moment_array_meta_new((struct moment_output_meta){.frame = frame, .stime = tm});
+
+  cstr fileNm = cstr_from_fmt("%s-%s_%d.gkyl", app->name, "spacetime", frame);
+  gkyl_comm_array_write(app->comm, &app->grid, &app->local, mt, app->spacetime.fcurr, fileNm.str);
+  cstr_drop(&fileNm);
+
+  moment_array_meta_release(mt);
+}
+
+void
 gkyl_moment_app_write_field_energy(gkyl_moment_app *app)
 {
   if (app->has_field) {
@@ -703,6 +701,30 @@ gkyl_moment_app_write_field_energy(gkyl_moment_app *app)
 }
 
 void
+gkyl_moment_app_write_integrated_spacetime(gkyl_moment_app *app)
+{
+  if (app->spacetime.evolve) {
+    int rank;
+    gkyl_comm_get_rank(app->comm, &rank);
+    if (rank == 0) {
+      // write out the integrated diagnostics of the spacetime
+      cstr fileNm = cstr_from_fmt("%s-spacetime-imom.gkyl", app->name);
+
+      if (app->spacetime.is_first_q_write_call) {
+        // write to a new file (this ensure previous output is removed)
+        gkyl_dynvec_write(app->spacetime.integ_q, fileNm.str);
+        app->spacetime.is_first_q_write_call = false;
+      } else {
+        // append to existing file
+        gkyl_dynvec_awrite(app->spacetime.integ_q, fileNm.str);
+      }
+      cstr_drop(&fileNm);
+    }
+    gkyl_dynvec_clear(app->spacetime.integ_q);
+  }
+}
+
+void
 gkyl_moment_app_write_integrated_mom(gkyl_moment_app *app)
 {
   for (int i = 0; i < app->num_species; ++i) {
@@ -721,24 +743,6 @@ gkyl_moment_app_write_integrated_mom(gkyl_moment_app *app)
       cstr_drop(&fileNm);
     }
     gkyl_dynvec_clear(app->species[i].integ_q);
-  }
-
-  if (app->spacetime.evolve) {
-    int rank;
-    gkyl_comm_get_rank(app->comm, &rank);
-    if (rank == 0) {
-      // write out the integrated diagnostics of the equation object of the spacetime
-      cstr fileNm = cstr_from_fmt("%s-%s-%s.gkyl", app->name, "spacetime", "imom");
-
-      if (app->spacetime.is_first_q_write_call) {
-        gkyl_dynvec_write(app->spacetime.integ_q, fileNm.str);
-        app->spacetime.is_first_q_write_call = false;
-      } else {
-        gkyl_dynvec_awrite(app->spacetime.integ_q, fileNm.str);
-      }
-      cstr_drop(&fileNm);
-    }
-    gkyl_dynvec_clear(app->spacetime.integ_q);
   }
 }
 
@@ -835,6 +839,37 @@ gkyl_moment_app_calc_field_energy(gkyl_moment_app *app, double tm)
   }
 }
 
+int
+gkyl_moment_app_integrated_spacetime_ndiag(gkyl_moment_app *app)
+{
+  return app->spacetime.evolve ? app->spacetime.equation->num_diag : 0;
+}
+
+void
+gkyl_moment_app_get_integrated_spacetime(gkyl_moment_app *app, double *vals)
+{
+  if (app->spacetime.evolve) {
+    int num_diag = app->spacetime.equation->num_diag;
+    double q_integ[num_diag];
+    calc_integ_quant(
+      app->spacetime.equation, app->grid.cellVolume, app->spacetime.fcurr, app->geom, app->local,
+      q_integ
+    );
+    gkyl_comm_allreduce(app->comm, GKYL_DOUBLE, GKYL_SUM, num_diag, q_integ, vals);
+  }
+}
+
+void
+gkyl_moment_app_calc_integrated_spacetime(gkyl_moment_app *app, double tm)
+{
+  if (app->spacetime.evolve) {
+    int num_diag = app->spacetime.equation->num_diag;
+    double q_integ[num_diag];
+    gkyl_moment_app_get_integrated_spacetime(app, q_integ);
+    gkyl_dynvec_append(app->spacetime.integ_q, tm, q_integ);
+  }
+}
+
 void
 gkyl_moment_app_calc_integrated_mom(gkyl_moment_app *app, double tm)
 {
@@ -850,20 +885,6 @@ gkyl_moment_app_calc_integrated_mom(gkyl_moment_app *app, double tm)
     double q_integ_global[num_diag];
     gkyl_comm_allreduce(app->comm, GKYL_DOUBLE, GKYL_SUM, num_diag, q_integ, q_integ_global);
     gkyl_dynvec_append(app->species[sidx].integ_q, tm, q_integ_global);
-  }
-
-  if (app->spacetime.evolve) {
-    int num_diag = app->spacetime.equation->num_diag;
-    double q_integ[num_diag];
-
-    calc_integ_quant(
-      app->spacetime.equation, app->grid.cellVolume, app->spacetime.fcurr, app->geom, app->local,
-      q_integ
-    );
-
-    double q_integ_global[num_diag];
-    gkyl_comm_allreduce(app->comm, GKYL_DOUBLE, GKYL_SUM, num_diag, q_integ, q_integ_global);
-    gkyl_dynvec_append(app->spacetime.integ_q, tm, q_integ_global);
   }
 }
 
@@ -890,6 +911,16 @@ gkyl_moment_app_get_write_array_field(const gkyl_moment_app *app)
   }
   // this needs to be consistent with the write_field method
   return app->field.fcurr;
+}
+
+struct gkyl_array *
+gkyl_moment_app_get_write_array_spacetime(const gkyl_moment_app *app)
+{
+  if (!app->spacetime.evolve) {
+    return 0;
+  }
+  // this needs to be consistent with the write_spacetime method
+  return app->spacetime.fcurr;
 }
 
 struct gkyl_moment_stat
@@ -941,6 +972,7 @@ comm_reduce_app_stat(
     FIELD_RHS_TM,
     SPECIES_BC_TM,
     FIELD_BC_TM,
+    SPACETIME_BC_TM,
     D_END
   };
 
@@ -950,7 +982,7 @@ comm_reduce_app_stat(
     [SOURCES_TM] = local->sources_tm,       [INIT_SPECIES_TM] = local->init_species_tm,
     [INIT_FIELD_TM] = local->init_field_tm, [SPECIES_RHS_TM] = local->species_rhs_tm,
     [FIELD_RHS_TM] = local->field_rhs_tm,   [SPECIES_BC_TM] = local->species_bc_tm,
-    [FIELD_BC_TM] = local->field_bc_tm,
+    [FIELD_BC_TM] = local->field_bc_tm,     [SPACETIME_BC_TM] = local->spacetime_bc_tm,
   };
 
   double_t d_red_global[D_END];
@@ -967,6 +999,7 @@ comm_reduce_app_stat(
   global->field_rhs_tm = d_red_global[FIELD_RHS_TM];
   global->species_bc_tm = d_red_global[SPECIES_BC_TM];
   global->field_bc_tm = d_red_global[FIELD_BC_TM];
+  global->spacetime_bc_tm = d_red_global[SPACETIME_BC_TM];
 }
 
 static void
@@ -1106,6 +1139,7 @@ gkyl_moment_app_stat_write(const gkyl_moment_app *app)
 
   gkyl_moment_app_cout(app, fp, " species_bc_tm : %lg,\n", stat.species_bc_tm);
   gkyl_moment_app_cout(app, fp, " field_bc_tm : %lg,\n", stat.field_bc_tm);
+  gkyl_moment_app_cout(app, fp, " spacetime_bc_tm : %lg,\n", stat.spacetime_bc_tm);
 
   for (int i = 0; i < app->num_species; ++i) {
     moment_stat_write_bad_cells(app, fp, app->species[i].name, app->species[i].slvr, tot_cells_up);
@@ -1196,6 +1230,30 @@ gkyl_moment_app_from_file_field(gkyl_moment_app *app, const char *fname)
 }
 
 struct gkyl_app_restart_status
+gkyl_moment_app_from_file_spacetime(gkyl_moment_app *app, const char *fname)
+{
+  if (!app->spacetime.evolve) {
+    return (struct gkyl_app_restart_status){
+      .io_status = GKYL_ARRAY_RIO_SUCCESS,
+      .frame = 0,
+      .stime = 0.0,
+    };
+  }
+
+  struct gkyl_app_restart_status rstat = header_from_file(app, fname);
+
+  if (GKYL_ARRAY_RIO_SUCCESS == rstat.io_status) {
+    rstat.io_status =
+      gkyl_comm_array_read(app->comm, &app->grid, &app->local, app->spacetime.fcurr, fname);
+    if (GKYL_ARRAY_RIO_SUCCESS == rstat.io_status) {
+      moment_spacetime_apply_bc(app, rstat.stime, &app->spacetime, app->spacetime.fcurr);
+    }
+  }
+
+  return rstat;
+}
+
+struct gkyl_app_restart_status
 gkyl_moment_app_from_file_species(gkyl_moment_app *app, int sidx, const char *fname)
 {
   struct gkyl_app_restart_status rstat = header_from_file(app, fname);
@@ -1233,6 +1291,17 @@ gkyl_moment_app_from_frame_field(gkyl_moment_app *app, int frame)
 }
 
 struct gkyl_app_restart_status
+gkyl_moment_app_from_frame_spacetime(gkyl_moment_app *app, int frame)
+{
+  cstr fileNm = cstr_from_fmt("%s-%s_%d.gkyl", app->name, "spacetime", frame);
+  struct gkyl_app_restart_status rstat = gkyl_moment_app_from_file_spacetime(app, fileNm.str);
+  app->spacetime.is_first_q_write_call = false; // append to existing diagnostic
+  cstr_drop(&fileNm);
+
+  return rstat;
+}
+
+struct gkyl_app_restart_status
 gkyl_moment_app_from_frame_species(gkyl_moment_app *app, int sidx, int frame)
 {
   cstr fileNm = cstr_from_fmt("%s-%s_%d.gkyl", app->name, app->species[sidx].name, frame);
@@ -1255,22 +1324,12 @@ gkyl_moment_app_read_from_frame(gkyl_moment_app *app, int frame)
 
   rstat = gkyl_moment_app_from_frame_field(app, frame);
 
-  for (int i = 0; i < app->num_species; i++) {
-    rstat = gkyl_moment_app_from_frame_species(app, i, frame);
+  if (app->spacetime.evolve) {
+    rstat = gkyl_moment_app_from_frame_spacetime(app, frame);
   }
 
-  if (app->spacetime.evolve) {
-    cstr fileNm = cstr_from_fmt("%s-%s_%d.gkyl", app->name, "spacetime", frame);
-    rstat = header_from_file(app, fileNm.str);
-    if (GKYL_ARRAY_RIO_SUCCESS == rstat.io_status) {
-      rstat.io_status =
-        gkyl_comm_array_read(app->comm, &app->grid, &app->local, app->spacetime.fcurr, fileNm.str);
-      if (GKYL_ARRAY_RIO_SUCCESS == rstat.io_status) {
-        moment_spacetime_apply_bc(app, rstat.stime, &app->spacetime, app->spacetime.fcurr);
-      }
-    }
-    app->spacetime.is_first_q_write_call = false; // append to existing diagnostic
-    cstr_drop(&fileNm);
+  for (int i = 0; i < app->num_species; i++) {
+    rstat = gkyl_moment_app_from_frame_species(app, i, frame);
   }
 
   return rstat;
