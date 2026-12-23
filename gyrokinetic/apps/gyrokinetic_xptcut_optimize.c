@@ -1151,7 +1151,7 @@ xpt_optimize_evaluate_candidate(
     gkyl_free(trial_apps);
   }
   if (gkyl_gk_block_geom_is_verbose(app->gk_block_geom)) {
-    fprintf(stdout, "TOK_GEO_OPTIMIZER_SCOPE kind=candidate event=end accepted=0\n");
+    fprintf(stdout, "TOK_GEO_OPTIMIZER_SCOPE kind=candidate event=end valid=%d\n", result.valid);
     fflush(stdout);
   }
   return result;
