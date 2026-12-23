@@ -222,7 +222,7 @@ cleanup_curl_config() {
 
 prepare_auth() {
     [[ -f "$JENKINS_CLI_AUTH_FILE" ]] || die "Jenkins API credential file is missing: $JENKINS_CLI_AUTH_FILE"
-    [[ -O "$JENKINS_CLI_AUTH_FILE" ]] || die "Jenkins API credential file is not owned by $USER: $JENKINS_CLI_AUTH_FILE"
+    [[ -O "$JENKINS_CLI_AUTH_FILE" ]] || die "Jenkins API credential file is not owned by the current user: $JENKINS_CLI_AUTH_FILE"
 
     local mode credential
     mode="$(stat -c '%a' "$JENKINS_CLI_AUTH_FILE")"

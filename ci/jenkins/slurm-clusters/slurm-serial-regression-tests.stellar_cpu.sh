@@ -16,6 +16,12 @@ set -euo pipefail
 # Load the cluster environment before running either regression mode.
 cd "$CI_WORKSPACE"
 . machines/module_load.stellar-intel.sh
+. "$CI_TRUSTED_DIR/ci/jenkins/slurm-runtime-env.sh"
+if [[ "$CI_REGRESSION_MODE" == baseline-create ]]; then
+  ci_runtime_activate "${CI_BASELINE_DIR%/gkeyll}"
+else
+  ci_runtime_activate "${CI_CANDIDATE_DIR%/gkeyll}"
+fi
 # Add site-specific module unloads or runtime exports here, before launching tests.
 
 baseline_gkeyll="$CI_BASELINE_PREFIX/gkeyll/bin/gkeyll"
@@ -67,6 +73,7 @@ echo "Candidate serial C-regression check runtime: $elapsed seconds"
 
 # Write the comparison summary; the trusted checker determines CI pass/fail.
 cd "$CI_BASELINE_DIR"
+ci_runtime_activate "${CI_BASELINE_DIR%/gkeyll}"
 "$baseline_gkeyll" -S "$CI_TRUSTED_CHECKER" \
   "$CI_CANDIDATE_PREFIX/gkeyll-results" \
   "$CI_WORKSPACE/ci-ok2fail-effective.txt" \

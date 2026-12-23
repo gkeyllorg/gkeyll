@@ -237,6 +237,11 @@ def unit_section(label, results_file, log_file):
 
 def status_description(result, stage, unit_fail, unit_failing, regression_files):
     """One line for the GitHub status: name what failed, or what passed."""
+    adas = [read_kv('ci-' + label + '-adas-cache.txt') for label in ('candidate', 'baseline')]
+    if any(first(item, 'status') == 'unavailable' and first(item, 'used_cache') != 'true' for item in adas):
+        return 'OpenADAS unavailable; ADAS download failed.'
+    if result == 'success' and any(first(item, 'status') == 'unavailable' for item in adas):
+        return 'Passed using cached ADAS data; OpenADAS unavailable.'
     if result == "success":
         count = sum(int(first(read_kv(path), 'c_regression_acknowledged', '0')) for path in regression_files)
         return ("Passed with {} acknowledged difference(s).".format(count) if count
@@ -360,6 +365,11 @@ def build_report(args):
     selection = read_kv("ci-selection.txt")
     preflight = read_kv("ci-baseline-preflight.txt")
     cache = read_kv("ci-baseline-cache.txt")
+    dependency_cache = read_kv("ci-candidate-dependency-cache.txt")
+    adas_cache = (next((item for item in
+                       (read_kv("ci-candidate-adas-cache.txt"), read_kv("ci-baseline-adas-cache.txt"))
+                       if first(item, "status") == "unavailable"), None)
+                  or read_kv("ci-candidate-adas-cache.txt") or read_kv("ci-baseline-adas-cache.txt"))
     candidate = read_text("ci-candidate-commit.txt").strip() or first(preflight, "candidate_commit")
     baseline = read_text("ci-baseline-commit.txt").strip() or first(preflight, "baseline_commit")
     failure = read_kv("ci-failure-summary.txt")
@@ -391,6 +401,13 @@ def build_report(args):
     if cache:
         meta.append("**Baseline cache:** {} ({})".format(
             first(cache, "status", "unknown"), code(short(first(cache, "baseline_commit", baseline)))))
+    if dependency_cache:
+        meta.append("**Dependencies:** {}".format(first(dependency_cache, "status", "unknown")))
+    if adas_cache:
+        state = first(adas_cache, "status", "unknown")
+        meta.append("**OpenADAS:** {}".format(
+            ("unavailable; using cached data" if first(adas_cache, "used_cache") == "true"
+             else "unavailable; download failed") if state == "unavailable" else "data cache " + state))
     parts.append("  \n".join(meta))
 
     stage = first(failure, "stage", "unknown")

@@ -10,6 +10,33 @@ and follow the [personal installation steps](README.setup.md#personal-installati
 For an existing managed installation, use [update a managed installation](README.setup.md#update-a-managed-installation).
 Neither requires an App key; you can [enable GitHub reporting later](README.setup.md#enable-github-reporting-later).
 
+## Run Jenkins only when needed on macOS
+
+Homebrew's `brew services start jenkins-lts` keeps the Jenkins controller running
+and registers it to start again at login, even when no CI build is active. For
+occasional personal CI, stop that service once with
+`brew services stop jenkins-lts`. This also removes its login registration.
+
+Before submitting a build, start Jenkins for the current session without login
+registration:
+
+```sh
+brew services run jenkins-lts
+./ci/jenkins/gkeyll-ci.sh personal active
+```
+
+Wait until `personal active` can connect before submitting a build. After all
+queued and running builds finish and you have inspected the results, stop the
+controller:
+
+```sh
+./ci/jenkins/gkeyll-ci.sh personal active
+brew services stop jenkins-lts
+```
+
+Do not stop Jenkins while a build is queued or running. Start it again with
+`brew services run jenkins-lts` whenever you need CI or retained results.
+
 ## Run a comparison
 
 Run commands from the repository root. To test a PR against its target branch:

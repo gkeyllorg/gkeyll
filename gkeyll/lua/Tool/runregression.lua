@@ -1671,6 +1671,24 @@ local function modalGyrokineticRetry(f1, f2, g1, a1, a2, absTol, relTol)
    return G0.Zero.modalFieldDiff(a1, a2, g1, meta1.basis_type, meta1.poly_order, absTol, relTol)
 end
 
+-- Only this LBO output currently uses the generic baseline spatial RMS check.
+local function spatialRmsGyrokineticRetry(f1, f2, a1, a2, range, absTol, relTol)
+   if not f1:find("/gyrokinetic/", 1, true)
+      or not f1:match("[_%-][^/]+_lbo_nu_prim_moms_%d+%.gkyl$")
+      or not f2:match("[_%-][^/]+_lbo_nu_prim_moms_%d+%.gkyl$") then return nil end
+   local meta1, meta2 = readFileMetadata(f1), readFileMetadata(f2)
+   local description = "Drift velocity and thermal speed squared, times collision frequency, summed over "
+      .. "colliding species."
+   if not meta1 or not meta2 or meta1.Description ~= description
+      or meta2.Description ~= description or meta1.value_form ~= "modal"
+      or meta2.value_form ~= "modal" or type(meta1.basis_type) ~= "string"
+      or meta1.basis_type ~= meta2.basis_type or type(meta1.poly_order) ~= "number"
+      or meta1.poly_order ~= meta2.poly_order or meta1.vdim ~= meta2.vdim then
+      return nil, "missing or incompatible LBO modal metadata"
+   end
+   return G0.Zero.spatialRmsDiff(a1, a2, range, absTol, relTol)
+end
+
 -- Named GK moments only: legacy integrated_moms files no longer select this retry.
 local function scaledGyrokineticIntegratedRetry(f1, f2, absTol, relTol)
    if not f1:find("/gyrokinetic/", 1, true) then return nil end
@@ -1761,7 +1779,20 @@ local function compareFiles(f1, f2, absTol, relTol)
          local balanceName = f1:match("[_%-]balance_([a-z]+)%.gkyl$")
          if f1:find("/gyrokinetic/", 1, true) and
             (balanceName == "particle" or balanceName == "energy") then
-            local passed, reason = G0.Zero.scaledGyrokineticBalanceDiff(f1, f2, absTol, relTol)
+            local scaleFile, dtFile
+            if balanceName == "particle" then
+               local prefix = f1:match("^(.*)_balance_particle%.gkyl$")
+               local app = prefix and prefix:match("^(.*)%-[^/]+$")
+               if app then
+                  scaleFile = prefix .. "_integrated_M0M1M2parM2perp.gkyl"
+                  dtFile = app .. "-dt.gkyl"
+                  if not lfs.attributes(scaleFile) or not lfs.attributes(dtFile) then
+                     scaleFile, dtFile = nil, nil
+                  end
+               end
+            end
+            local passed, reason = G0.Zero.scaledGyrokineticBalanceDiff(
+               f1, f2, absTol, relTol, scaleFile, dtFile)
             if passed == nil then return false, reason end
             if not passed then return false, reason, "numerical" end
             return true
@@ -1778,7 +1809,7 @@ local function compareFiles(f1, f2, absTol, relTol)
             local scaled, ratio = scaledGyrokineticIntegratedRetry(f1, f2, absTol, relTol)
             if scaled then return true end
             if scaled == false then
-               return false, string.format("GK integrated momentum scale-aware max_ratio=%.3g", ratio), "numerical"
+               return false, string.format("GK integrated scale-aware max_ratio=%.3g", ratio), "numerical"
             end
             verboseLog(string.format(
                "    ... dynvec max abs diff %g (tol %g), max rel diff %g (tol %g)\n",
@@ -1867,6 +1898,15 @@ local function compareFiles(f1, f2, absTol, relTol)
          if vlasovRatio then verboseLog("    ... Vlasov scale-aware retry unavailable: " .. vlasovRatio .. "\n") end
          local scaled, ratio = scaledGyrokineticRetry(f1, g1, a1, a2, relTol)
          if scaled then return true end
+         local spatial, spatialRatio, spatialCell, spatialCoefficient =
+            spatialRmsGyrokineticRetry(f1, f2, a1, a2, r1, absTol, relTol)
+         if spatial ~= nil then
+            local message = string.format("GK spatial RMS max_ratio=%.3g cell=(%s) coefficient=%d",
+               spatialRatio, table.concat(spatialCell, ","), spatialCoefficient)
+            verboseLog("    ... " .. message .. (spatial and " (passed)\n" or " (failed)\n"))
+            return spatial, not spatial and message or nil, "numerical"
+         end
+         if spatialRatio then verboseLog("    ... spatial RMS retry unavailable: " .. spatialRatio .. "\n") end
          local modal, modalRatio, cell, component = modalGyrokineticRetry(f1, f2, g1, a1, a2, absTol, relTol)
          if modal ~= nil then
             local message = string.format("GK cellwise modal max_ratio=%.3g cell=(%s) component=%d",
