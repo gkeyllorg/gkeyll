@@ -1352,8 +1352,9 @@ tok_callback_intersection(
 
     // For a plate crossing the same surface more than once, keep the first
     // divertor strike beyond the X-point, not a crossing in the main SOL.
+    // IWL endpoints use the branch check above; limiter geometry need not have an X-point.
     double height = fabs(point[1] - geo->zmaxis);
-    if (nroot > 1) {
+    if (nroot > 1 && (!inp || inp->ftype != GKYL_GEOMETRY_TOKAMAK_IWL)) {
       const double *rx, *zx;
       int nx = tok_geo_xpts(geo, &rx, &zx);
       if (nx < 1) {

@@ -4442,6 +4442,89 @@ tok_check_optional_inner_plate_grid(
   return arc;
 }
 
+// A horizontal limiter callback crossing both radial branches of an LTX flux surface.
+static void
+tok_iwl_wide_plate(double s, double *rz)
+{
+  rz[0] = 0.2 + 0.4 * s;
+  rz[1] = -0.05;
+}
+
+// Traverse the same limiter callback in the opposite direction.
+static void
+tok_iwl_wide_plate_reversed(double s, double *rz)
+{
+  tok_iwl_wide_plate(1 - s, rz);
+}
+
+// Retain only the inboard crossing as a reference for the wide callback.
+static void
+tok_iwl_short_plate(double s, double *rz)
+{
+  rz[0] = 0.2 + 0.15 * s;
+  rz[1] = -0.05;
+}
+
+// Multiple limiter crossings must preserve the requested IWL branch without requiring an X-point.
+static void
+test_tok_optional_iwl_multi_plate_ho(void)
+{
+  struct gkyl_efit_inp eq = {
+    .filepath = "gyrokinetic/data/eqdsk/LTX_103955_04.eqdsk",
+    .rz_poly_order = 2,
+    .flux_poly_order = 1,
+  };
+  for (int cubic = 0; cubic <= 1; ++cubic) {
+    for (int cocos = 1; cocos <= 3; cocos += 2) {
+      TEST_CASE_("cubic=%d cocos=%d", cubic, cocos);
+      eq.eqdsk_cocos_index = cocos;
+      struct gkyl_tok_geo_grid_inp block = {
+        .ftype = GKYL_GEOMETRY_TOKAMAK_IWL,
+        .use_cubics = cubic,
+        .plate_spec = true,
+        .plate_func_lower = tok_iwl_short_plate,
+        .rleft = 0.1,
+        .rright = 0.7,
+        .rmin = 0.09,
+        .rmax = 0.75,
+      };
+      struct gkyl_tok_geo *tok = gkyl_tok_geo_new(&eq, &block);
+      tok->rmin = block.rmin;
+      tok->rmax = block.rmax;
+      const double *rx, *zx;
+      TEST_CHECK(tok_geo_xpts(tok, &rx, &zx) == 0);
+      double psi = 0.5 * (tok->efit->simag + tok->psisep);
+
+      // Verify that the full callback crosses both branches and the reference only the inner one.
+      double radius[16], slope[16], dr[16], dz[16];
+      int nr = gkyl_tok_geo_R_psiZ(tok, psi, -0.05, 16, radius, slope, dr, dz);
+      TEST_ASSERT(nr >= 2);
+      TEST_CHECK(0.2 < radius[0] && radius[0] < 0.35);
+      TEST_CHECK(0.35 < radius[nr - 1] && radius[nr - 1] < 0.6);
+      double reference[2];
+      TEST_ASSERT(tok_optional_plate_point(&block, tok, true, psi, reference));
+
+      for (int reverse = 0; reverse <= 1; ++reverse) {
+        block.plate_func_lower = reverse ? tok_iwl_wide_plate_reversed : tok_iwl_wide_plate;
+        tok->plate_func_lower = block.plate_func_lower;
+        double actual[2];
+        bool found = tok_optional_plate_point(&block, tok, true, psi, actual);
+        TEST_CHECK(found);
+        if (found) {
+          TEST_CHECK(fabs(actual[0] - reference[0]) < 1e-8);
+          TEST_CHECK(fabs(actual[1] - reference[1]) < 1e-8);
+        }
+
+        // Clipping the inner crossing must not make the outer branch an acceptable replacement.
+        struct gkyl_tok_geo_grid_inp clipped = block;
+        clipped.rmin = 0.35;
+        TEST_CHECK(!tok_optional_plate_point(&clipped, tok, true, psi, actual));
+      }
+      gkyl_tok_geo_release(tok);
+    }
+  }
+}
+
 // A floor callback reaching both legs must select the PF leg in either parameter direction.
 static void
 test_tok_optional_pf_multi_plate_ho(void)
@@ -5442,7 +5525,8 @@ test_tok_strike_separatrix_ho(void)
           for (int beyond = 0; beyond <= 1; ++beyond) {
             double shift = (beyond ? 2 : 0.5) * accepted;
             double moved[] = {
-              strike[0] - to_sol * shift * flux[1] / grad2, strike[1] - to_sol * shift * flux[2] / grad2
+              strike[0] - to_sol * shift * flux[1] / grad2,
+              strike[1] - to_sol * shift * flux[2] / grad2
             };
             double offset = to_sol * (tok_eval_psi_rz(tok, moved[0], moved[1]) - tok->psisep);
             TEST_CHECK(fabs(offset + shift) < 0.1 * accepted);
@@ -5969,6 +6053,7 @@ TEST_LIST = {
   {"gk_geo_tok_one_xpt_sizing_ho", test_tok_one_xpt_sizing_ho},
   {"gk_geo_tok_half_sol_plates_ho", test_tok_half_sol_plates_ho},
   {"gk_geo_tok_optional_plate_window_ho", test_tok_optional_plate_window_ho},
+  {"gk_geo_tok_optional_iwl_multi_plate_ho", test_tok_optional_iwl_multi_plate_ho},
   {"gk_geo_tok_optional_pf_multi_plate_ho", test_tok_optional_pf_multi_plate_ho},
   {"gk_geo_tok_optional_reflected_multi_plate_ho", test_tok_optional_reflected_multi_plate_ho},
   {"gk_geo_tok_optional_extent_chain_ho", test_tok_optional_extent_chain_ho},
