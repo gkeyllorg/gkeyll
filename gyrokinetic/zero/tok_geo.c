@@ -662,7 +662,7 @@ gkyl_tok_geo_calc_Cy(
       Romp = roots[i];
     }
   }
-  return (Romp - Raxis) / qref;
+  return (Romp - Raxis) / fabs(qref);
 }
 
 // Toroidal advance per unit mapped theta on a legacy arc-length contour.
