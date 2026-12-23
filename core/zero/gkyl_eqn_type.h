@@ -131,7 +131,10 @@ enum gkyl_projection_id {
   // (Maxwellian for non-relativistic, Maxwell-Juttner for relativistic)
   GKYL_PROJ_MAXWELLIAN_GAUSSIAN, // Maxwellian in velocity space + Gaussian in configuration space
   // Stationary state of matter or fields in a stationary spacetime (gkyl_gr_stationary).
-  GKYL_PROJ_GR_STATIONARY
+  GKYL_PROJ_GR_STATIONARY,
+  // State of the Einstein equations of a spacetime (gkyl_gr_spacetime): the initial data of an
+  // evolved spacetime.
+  GKYL_PROJ_GR_SPACETIME
 };
 
 // Identifiers for specific radiation object types for gyrokinetic equation

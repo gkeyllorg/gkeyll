@@ -383,20 +383,6 @@ main(int argc, char **argv)
     ctx.excision_threshold, ctx.spacetime_slicing, ctx.spacetime_evolution, app_args.use_gpu
   );
 
-  struct gkyl_moment_species einstein = {
-    .name = "vacuum_einstein",
-    .equation = vacuum_einstein,
-
-    .init = evalVacuumEinsteinInit,
-    .force_low_order_flux = false, // Use HLL fluxes.
-    .ctx = &ctx,
-
-    .has_vacuum_einstein = true,
-    .vacuum_einstein_excision_threshold = ctx.excision_threshold,
-    .vacuum_einstein_spacetime_slicing = ctx.spacetime_slicing,
-    .vacuum_einstein_spacetime_evolution = ctx.spacetime_evolution,
-  };
-
   // Create global range.
   // Moment app.
   struct gkyl_moment app_inp = {
@@ -412,10 +398,10 @@ main(int argc, char **argv)
 
     .cfl_frac = ctx.cfl_frac,
 
-    .num_species = 1,
-    .species = {einstein},
-
     .geometry = {.topology = {{.lower = GKYL_TOPOLOGY_PERIODIC, .upper = GKYL_TOPOLOGY_PERIODIC}}},
+
+    .spacetime =
+      {.evolve = true, .equation = vacuum_einstein, .init = evalVacuumEinsteinInit, .ctx = &ctx},
 
     .parallelism = {.use_gpu = app_args.use_gpu, .cuts = {app_args.cuts[0]}, .comm = comm},
   };

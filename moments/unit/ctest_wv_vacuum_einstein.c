@@ -1,5 +1,8 @@
 #include <acutest.h>
 
+#include <float.h>
+#include <math.h>
+
 #include <gkyl_util.h>
 #include <gkyl_wv_vacuum_einstein.h>
 #include <gkyl_wv_vacuum_einstein_priv.h>
@@ -2223,6 +2226,137 @@ test_vacuum_einstein_face_speed()
   gkyl_wv_eqn_release(eqn);
 }
 
+void
+test_vacuum_einstein_state_from_spacetime()
+{
+  // Kerr hole (mass 0.5, spin 0.6): the state the equation object builds equals the one assembled
+  // in vacuum_einstein_state from the same differences of the spacetime object (steps 1e-8) outside
+  // the outer horizon (r+ = 0.9), and is zero inside it.
+  struct gkyl_gr_spacetime *spacetime = gkyl_gr_blackhole_new(false, 0.5, 0.6, 0.0, 0.0, 0.0);
+
+  double xp[3] = {1.3, 0.9, 0.7};
+  double q[64], q_ref[64];
+  gkyl_wv_vacuum_einstein_state_from_spacetime(spacetime, 0.0, xp, q);
+  vacuum_einstein_state(spacetime, xp[0], xp[1], xp[2], 1.0e-8, q_ref);
+  for (int i = 0; i < 64; i++) {
+    TEST_CHECK(fabs(q[i] - q_ref[i]) <= 1.0e-12 * fmax(1.0, fabs(q_ref[i])));
+    TEST_MSG("component %d: %.17g, expected %.17g", i, q[i], q_ref[i]);
+  }
+
+  double xp_in[3] = {0.3, 0.3, 0.3};
+  gkyl_wv_vacuum_einstein_state_from_spacetime(spacetime, 0.0, xp_in, q);
+  for (int i = 0; i < 64; i++) {
+    TEST_CHECK(q[i] == 0.0);
+  }
+
+  gkyl_gr_spacetime_release(spacetime);
+}
+
+// Euler stage of the source over dt from qin to qout, as the source step of the equation object
+// takes it: a state whose lapse is below the threshold is copied; otherwise the source is added,
+// and a state whose new lapse is below the threshold is zeroed. Returns 1 if it zeroed the state.
+static int
+vacuum_einstein_source_stage(
+  const struct gkyl_wv_eqn *eqn, double threshold, double dt, const double qin[64], double qout[64]
+)
+{
+  if (qin[9] < threshold) {
+    for (int i = 0; i < 64; i++) {
+      qout[i] = qin[i];
+    }
+    return 0;
+  }
+
+  double src[64];
+  eqn->source_func(eqn, qin, src);
+  for (int i = 0; i < 64; i++) {
+    qout[i] = qin[i] + (dt * src[i]);
+  }
+  if (qout[9] < threshold) {
+    for (int i = 0; i < 64; i++) {
+      qout[i] = 0.0;
+    }
+    return 1;
+  }
+  return 0;
+}
+
+// Strong-stability preserving Runge-Kutta step of third order of the source from q0 to q, of the
+// stages of vacuum_einstein_source_stage. Returns the number of stages that zeroed the state.
+static int
+vacuum_einstein_source_ssp_rk3(
+  const struct gkyl_wv_eqn *eqn, double threshold, double dt, const double q0[64], double q[64]
+)
+{
+  double q1[64], q2[64], qn[64];
+  int num_zeroed = vacuum_einstein_source_stage(eqn, threshold, dt, q0, q1);
+  num_zeroed += vacuum_einstein_source_stage(eqn, threshold, dt, q1, qn);
+  for (int i = 0; i < 64; i++) {
+    q2[i] = (0.75 * q0[i]) + (0.25 * qn[i]);
+  }
+  num_zeroed += vacuum_einstein_source_stage(eqn, threshold, dt, q2, qn);
+  for (int i = 0; i < 64; i++) {
+    q[i] = ((1.0 / 3.0) * q0[i]) + ((2.0 / 3.0) * qn[i]);
+  }
+  return num_zeroed;
+}
+
+void
+test_vacuum_einstein_source_step()
+{
+  // The source step of the equation object (1+log slicing, threshold 0.3) against
+  // vacuum_einstein_source_ssp_rk3 on three states: a Kerr-Schild state (mass 0.5, spin 0.6)
+  // perturbed by 1%, whose lapse stays above the threshold; the same state with lapse 0.25, which
+  // every stage copies; and gamma = identity, lapse 0.5, K_ij = 2 delta_ij, whose first stage takes
+  // the lapse to 0.5 - 2 (0.5) (6) (0.1) < 0 (d_t alpha = -2 alpha K) and zeroes the state, whose
+  // second stage copies the zero state, and whose third stage, from 0.75 of the state, zeroes it.
+  double threshold = 0.3;
+  struct gkyl_wv_eqn *eqn =
+    gkyl_wv_vacuum_einstein_new(threshold, GKYL_1PLUSLOG_SLICING, GKYL_EINSTEIN_EVOLUTION, false);
+  struct gkyl_gr_spacetime *spacetime = gkyl_gr_blackhole_new(false, 0.5, 0.6, 0.0, 0.0, 0.0);
+
+  double q0[3][64] = {{0.0}};
+  double xp[3] = {1.3, 0.9, 0.7};
+  gkyl_wv_vacuum_einstein_state_from_spacetime(spacetime, 0.0, xp, q0[0]);
+  for (int i = 0; i < 64; i++) {
+    q0[0][i] *= 1.0 + (1.0e-2 * sin(i + 1.0));
+    q0[1][i] = q0[0][i];
+  }
+  q0[1][9] = 0.25;
+  for (int i = 0; i < 3; i++) {
+    q0[2][(3 * i) + i] = 1.0;
+    q0[2][10 + (3 * i) + i] = 2.0;
+  }
+  q0[2][9] = 0.5;
+
+  double dt = 0.1;
+  int num_zeroed_expected[3] = {0, 0, 2};
+  for (int n = 0; n < 3; n++) {
+    double q[64], q_ref[64];
+    for (int i = 0; i < 64; i++) {
+      q[i] = q0[n][i];
+    }
+    gkyl_wv_eqn_source_step(eqn, dt, q);
+    int num_zeroed = vacuum_einstein_source_ssp_rk3(eqn, threshold, dt, q0[n], q_ref);
+    TEST_CHECK(num_zeroed == num_zeroed_expected[n]);
+    TEST_MSG(
+      "state %d: %d stages zeroed the state, expected %d", n, num_zeroed, num_zeroed_expected[n]
+    );
+    for (int i = 0; i < 64; i++) {
+      TEST_CHECK(fabs(q[i] - q_ref[i]) <= 1.0e-13 * fmax(1.0, fabs(q_ref[i])));
+      TEST_MSG("state %d, component %d: %.17g, expected %.17g", n, i, q[i], q_ref[i]);
+    }
+    if (n == 1) {
+      for (int i = 0; i < 64; i++) {
+        TEST_CHECK(fabs(q[i] - q0[n][i]) <= 4.0 * DBL_EPSILON * fabs(q0[n][i]));
+      }
+    }
+  }
+
+  gkyl_wv_eqn_release(eqn);
+  gkyl_gr_spacetime_release(spacetime);
+}
+
 TEST_LIST = {
   {"vacuum_einstein_basic_minkowski_ho", test_vacuum_einstein_basic_minkowski_ho},
   {"vacuum_einstein_basic_schwarzschild_ho", test_vacuum_einstein_basic_schwarzschild_ho},
@@ -2230,5 +2364,7 @@ TEST_LIST = {
   {"vacuum_einstein_waves_kerr_ho", test_vacuum_einstein_waves_kerr_ho},
   {"vacuum_einstein_stationary_kerr", test_vacuum_einstein_stationary_kerr},
   {"vacuum_einstein_face_speed", test_vacuum_einstein_face_speed},
+  {"vacuum_einstein_state_from_spacetime", test_vacuum_einstein_state_from_spacetime},
+  {"vacuum_einstein_source_step", test_vacuum_einstein_source_step},
   {NULL, NULL}
 };

@@ -261,7 +261,8 @@ gkyl_register_embed_geo_types(lua_State *L)
 enum moment_magic_ids {
   MOMENT_SPECIES_DEFAULT = 100, // Fluid species.
   MOMENT_FIELD_DEFAULT, // Maxwell equations.
-  MOMENT_EQN_DEFAULT // Equation object.
+  MOMENT_EQN_DEFAULT, // Equation object.
+  MOMENT_SPACETIME_EVOLVED // Evolved spacetime.
 };
 
 // Edge-splitting -> enum map.
@@ -1992,12 +1993,120 @@ eqn_openlibs(lua_State *L)
   luaL_register(L, "G0.Moments.Eq.Burgers", eqn_burgers_ctor);
 }
 
+// Metatable name of the evolved spacetime input.
+#define MOMENT_SPACETIME_METATABLE_NM "GkeyllZero.App.Moments.Spacetime"
+
+// Lua userdata object of the evolved spacetime input.
+struct moment_spacetime_lw {
+  int magic; // This must be first element in the struct.
+
+  struct gkyl_moment_spacetime mom_spacetime; // Input struct of the evolved spacetime.
+  struct lua_func_ctx init_ctx; // Lua registry reference to initialization function.
+};
+
+// Spacetime.new { evolve = false, ... }: with evolve false, the fixed spacetime of
+// gkyl_lw_spacetime_new. With evolve true, the evolved spacetime: { evolve = true, equation =
+// <VacuumEinstein or VacuumEinsteinConformal object>, init = <function> or metric = <metric>,
+// limiter = G0.WaveLimiter.MonotonizedCentered, forceLowOrderFlux = false, excision = false, bcx,
+// bcy, bcz }. A metric sets the initial data to the state of the equation object of that spacetime
+// (GKYL_PROJ_GR_SPACETIME); init (t, xn) gives the state.
+static int
+moment_spacetime_lw_new(lua_State *L)
+{
+  if (!glua_tbl_get_bool(L, "evolve", false)) {
+    if (glua_tbl_has_key(L, "equation") || glua_tbl_has_key(L, "init")) {
+      return luaL_error(
+        L, "Spacetime: the \"equation\" and the \"init\" function are those of an evolved "
+           "spacetime (evolve = true)!"
+      );
+    }
+    return gkyl_lw_spacetime_new(L);
+  }
+
+  struct gkyl_moment_spacetime mom_spacetime = {.evolve = true};
+
+  bool has_eqn = false;
+  with_lua_tbl_key(L, "equation")
+  {
+    mom_spacetime.equation = wv_eqn_get(L);
+    has_eqn = true;
+  }
+  if (!has_eqn) {
+    return luaL_error(L, "Spacetime: an evolved spacetime needs an \"equation\"!");
+  }
+
+  mom_spacetime.limiter = glua_tbl_get_integer(L, "limiter", GKYL_MONOTONIZED_CENTERED);
+  mom_spacetime.force_low_order_flux = glua_tbl_get_bool(L, "forceLowOrderFlux", false);
+  mom_spacetime.use_excision = glua_tbl_get_bool(L, "excision", false);
+
+  int init_ref = LUA_NOREF;
+  mom_spacetime.metric = gkyl_lw_get_metric(L);
+  if (mom_spacetime.metric && glua_tbl_has_key(L, "init")) {
+    return luaL_error(
+      L, "Spacetime: the initial data of an evolved spacetime are those of an \"init\" function "
+         "or of a \"metric\", not both!"
+    );
+  }
+  if (mom_spacetime.metric) {
+    mom_spacetime.proj_id = GKYL_PROJ_GR_SPACETIME;
+  } else if (glua_tbl_get_func(L, "init")) {
+    init_ref = luaL_ref(L, LUA_REGISTRYINDEX);
+  } else {
+    return luaL_error(
+      L, "Spacetime: an evolved spacetime needs an \"init\" function or a \"metric\" for its "
+         "initial data!"
+    );
+  }
+
+  const char *bc_keys[3] = {"bcx", "bcy", "bcz"};
+  struct gkyl_moment_species_bcs *bcs[3] = {
+    &mom_spacetime.bcx, &mom_spacetime.bcy, &mom_spacetime.bcz
+  };
+  for (int d = 0; d < 3; ++d) {
+    int bc_lower = 0, bc_upper = 0;
+    gkyl_lw_get_bc_types(L, "Spacetime", bc_keys[d], &bc_lower, &bc_upper);
+    bcs[d]->lower.type = bc_lower;
+    bcs[d]->upper.type = bc_upper;
+  }
+
+  struct moment_spacetime_lw *spacetime_lw = lua_newuserdata(L, sizeof(*spacetime_lw));
+  spacetime_lw->magic = MOMENT_SPACETIME_EVOLVED;
+  spacetime_lw->mom_spacetime = mom_spacetime;
+  spacetime_lw->init_ctx = (struct lua_func_ctx){
+    .func_ref = init_ref,
+    .ndim = 0, // This will be set later.
+    .nret = mom_spacetime.equation->num_equations,
+    .L = L,
+  };
+
+  // Set metatable.
+  luaL_getmetatable(L, MOMENT_SPACETIME_METATABLE_NM);
+  lua_setmetatable(L, -2);
+
+  // Anchor the constructor's input table as this userdata's environment: the equation and the
+  // metric objects live as long as this object.
+  if (lua_istable(L, 1)) {
+    lua_pushvalue(L, 1);
+    lua_setfenv(L, -2);
+  }
+
+  return 1;
+}
+
+// Spacetime constructor (replaces the one of gkyl_lw_register_spacetime).
+static struct luaL_Reg mom_spacetime_ctor[] = {{"new", moment_spacetime_lw_new}, {0, 0}};
+
 // Register the geometry and spacetime inputs of the app and the metrics of the spacetimes.
 static void
 spacetime_openlibs(lua_State *L)
 {
   gkyl_lw_register_geometry(L, "Moments");
   gkyl_lw_register_spacetime(L, "Moments");
+
+  luaL_newmetatable(L, MOMENT_SPACETIME_METATABLE_NM);
+  lua_pop(L, 1);
+  luaL_register(L, "G0.Moments.Spacetime", mom_spacetime_ctor);
+  lua_pop(L, 1);
 }
 
 /* *************** */
@@ -2147,27 +2256,6 @@ moment_species_lw_new(lua_State *L)
   if (mom_species.has_einstein_medium) {
     mom_species.medium_gas_gamma = glua_tbl_get_number(L, "mediumGasGamma", 4.0 / 3.0);
     mom_species.medium_kappa = glua_tbl_get_number(L, "mediumKappa", 8.0 * M_PI);
-  }
-
-  mom_species.has_vacuum_einstein = glua_tbl_get_bool(L, "hasVacuumEinstein", false);
-  if (mom_species.has_vacuum_einstein) {
-    mom_species.vacuum_einstein_excision_threshold =
-      glua_tbl_get_number(L, "vacuumEinsteinExcisionThreshold", 0.3);
-    mom_species.vacuum_einstein_spacetime_slicing =
-      glua_tbl_get_integer(L, "vacuumEinsteinSpacetimeSlicing", GKYL_GEODESIC_SLICING);
-    mom_species.vacuum_einstein_spacetime_evolution =
-      glua_tbl_get_integer(L, "vacuumEinsteinSpacetimeEvolution", GKYL_EINSTEIN_EVOLUTION);
-  }
-
-  mom_species.has_vacuum_einstein_conformal =
-    glua_tbl_get_bool(L, "hasVacuumEinsteinConformal", false);
-  if (mom_species.has_vacuum_einstein_conformal) {
-    mom_species.vacuum_einstein_conformal_excision_threshold =
-      glua_tbl_get_number(L, "vacuumEinsteinConformalExcisionThreshold", 0.3);
-    mom_species.vacuum_einstein_conformal_spacetime_slicing =
-      glua_tbl_get_integer(L, "vacuumEinsteinConformalSpacetimeSlicing", GKYL_GEODESIC_SLICING);
-    mom_species.vacuum_einstein_conformal_spacetime_evolution =
-      glua_tbl_get_integer(L, "vacuumEinsteinConformalSpacetimeEvolution", GKYL_EINSTEIN_EVOLUTION);
   }
 
   mom_species.has_gr_twofluid = glua_tbl_get_bool(L, "hasGRTwoFluid", false);
@@ -2395,6 +2483,9 @@ struct moment_app_lw {
   struct lua_func_ctx external_field_func_ctx; // Function context for external field.
   struct lua_func_ctx applied_current_func_ctx; // Function context for applied current.
 
+  struct lua_func_ctx
+    spacetime_init_ctx; // Function context for the evolved spacetime's initial data.
+
   double t_start, t_end; // Start and end times of simulation.
   int num_frames; // Number of data frames to write.
   int field_energy_calcs; // Number of times to calculate field energy.
@@ -2551,10 +2642,28 @@ mom_app_new(lua_State *L)
     return luaL_error(L, "Geometry: the grid of the Moments app is Cartesian (\"chart\")!");
   }
 
-  // Spacetime of the app.
-  gkyl_lw_get_spacetime(L, &mom.spacetime);
-  if (mom.spacetime.frame_rotation != 0.0) {
+  // Spacetime of the app: fixed (gkyl_lw_spacetime_new) or evolved (moment_spacetime_lw_new).
+  struct gkyl_app_spacetime fixed_spacetime = {};
+  gkyl_lw_get_spacetime(L, &fixed_spacetime);
+  if (fixed_spacetime.frame_rotation != 0.0) {
     return luaL_error(L, "Spacetime: the Moments app takes no frame rotation (\"frameRotation\")!");
+  }
+  mom.spacetime.metric = fixed_spacetime.metric;
+  mom.spacetime.use_excision = fixed_spacetime.use_excision;
+  with_lua_tbl_key(L, "spacetime")
+  {
+    if (lua_type(L, -1) == LUA_TUSERDATA) {
+      struct moment_spacetime_lw *spacetime_lw = lua_touserdata(L, -1);
+      if (spacetime_lw->magic == MOMENT_SPACETIME_EVOLVED) {
+        mom.spacetime = spacetime_lw->mom_spacetime;
+        if (mom.spacetime.proj_id != GKYL_PROJ_GR_SPACETIME) {
+          app_lw->spacetime_init_ctx = spacetime_lw->init_ctx;
+          app_lw->spacetime_init_ctx.ndim = cdim;
+          mom.spacetime.init = gkyl_lw_eval_cb;
+          mom.spacetime.ctx = &app_lw->spacetime_init_ctx;
+        }
+      }
+    }
   }
   if (mom.spacetime.metric) {
     // The app holds the metric: the Lua objects of the input may be collected while it runs.
@@ -3459,6 +3568,7 @@ mom_app_run(lua_State *L)
   gkyl_moment_app_cout(app, stdout, "Number of failed time-steps %ld\n", stat.nfail);
   gkyl_moment_app_cout(app, stdout, "Species updates took %g secs\n", stat.species_tm);
   gkyl_moment_app_cout(app, stdout, "Field updates took %g secs\n", stat.field_tm);
+  gkyl_moment_app_cout(app, stdout, "Spacetime updates took %g secs\n", stat.spacetime_tm);
   gkyl_moment_app_cout(app, stdout, "Source updates took %g secs\n", stat.sources_tm);
   gkyl_moment_app_cout(app, stdout, "Total updates took %g secs\n", stat.total_tm);
   gkyl_moment_app_cout(app, stdout, "See log file for full statistics\n");

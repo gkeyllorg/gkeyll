@@ -147,239 +147,6 @@ create_ctx(void)
   return ctx;
 }
 
-void
-evalVacuumEinsteinInit(
-  double t, const double *GKYL_RESTRICT xn, double *GKYL_RESTRICT fout, void *ctx
-)
-{
-  double x = xn[0], y = xn[1], z = xn[2];
-  struct einstein_brill_lindquist_ctx *app = ctx;
-
-  struct gkyl_gr_spacetime *spacetime = app->spacetime;
-
-  double spatial_det, lapse;
-  double *shift = gkyl_malloc(sizeof(double[3]));
-  bool in_excision_region;
-
-  double **spatial_metric = gkyl_malloc(sizeof(double *[3]));
-  for (int i = 0; i < 3; i++) {
-    spatial_metric[i] = gkyl_malloc(sizeof(double[3]));
-  }
-
-  double **inv_spatial_metric = gkyl_malloc(sizeof(double *[3]));
-  for (int i = 0; i < 3; i++) {
-    inv_spatial_metric[i] = gkyl_malloc(sizeof(double[3]));
-  }
-
-  double **extrinsic_curvature = gkyl_malloc(sizeof(double *[3]));
-  for (int i = 0; i < 3; i++) {
-    extrinsic_curvature[i] = gkyl_malloc(sizeof(double[3]));
-  }
-
-  double *lapse_der = gkyl_malloc(sizeof(double[3]));
-  double **shift_der = gkyl_malloc(sizeof(double *[3]));
-  for (int i = 0; i < 3; i++) {
-    shift_der[i] = gkyl_malloc(sizeof(double[3]));
-  }
-
-  double ***spatial_metric_der = gkyl_malloc(sizeof(double **[3]));
-  for (int i = 0; i < 3; i++) {
-    spatial_metric_der[i] = gkyl_malloc(sizeof(double *[3]));
-
-    for (int j = 0; j < 3; j++) {
-      spatial_metric_der[i][j] = gkyl_malloc(sizeof(double[3]));
-    }
-  }
-
-  spacetime->spatial_metric_det_func(spacetime, 0.0, x, y, z, &spatial_det);
-  spacetime->lapse_function_func(spacetime, 0.0, x, y, z, &lapse);
-  spacetime->shift_vector_func(spacetime, 0.0, x, y, z, &shift);
-  spacetime->excision_region_func(spacetime, 0.0, x, y, z, &in_excision_region);
-
-  spacetime->spatial_metric_tensor_func(spacetime, 0.0, x, y, z, &spatial_metric);
-  spacetime->spatial_inv_metric_tensor_func(spacetime, 0.0, x, y, z, &inv_spatial_metric);
-  spacetime->extrinsic_curvature_tensor_func(
-    spacetime, 0.0, x, y, z, pow(10.0, -8.0), pow(10.0, -8.0), pow(10.0, -8.0), &extrinsic_curvature
-  );
-  // The spacetime object gives minus the extrinsic curvature of York's convention,
-  // d_t gamma_ij = -2 alpha K_ij + (L_beta gamma)_ij, in which the Einstein equations are written.
-  for (int i = 0; i < 3; i++) {
-    for (int j = 0; j < 3; j++) {
-      extrinsic_curvature[i][j] = -extrinsic_curvature[i][j];
-    }
-  }
-
-  spacetime->lapse_function_der_func(
-    spacetime, 0.0, x, y, z, pow(10.0, -8.0), pow(10.0, -8.0), pow(10.0, -8.0), &lapse_der
-  );
-  spacetime->shift_vector_der_func(
-    spacetime, 0.0, x, y, z, pow(10.0, -8.0), pow(10.0, -8.0), pow(10.0, -8.0), &shift_der
-  );
-  spacetime->spatial_metric_tensor_der_func(
-    spacetime, 0.0, x, y, z, pow(10.0, -8.0), pow(10.0, -8.0), pow(10.0, -8.0), &spatial_metric_der
-  );
-
-  for (int i = 0; i < 3; i++) {
-    for (int j = 0; j < 3; j++) {
-      for (int k = 0; k < 3; k++) {
-        spatial_metric_der[i][j][k] = 0.5 * spatial_metric_der[i][j][k];
-      }
-
-      shift_der[i][j] = 0.5 * shift_der[i][j];
-    }
-  }
-
-  for (int i = 0; i < 3; i++) {
-    lapse_der[i] = lapse_der[i] / lapse;
-  }
-
-  double spatial_metric_der_raised1[3][3][3];
-  for (int i = 0; i < 3; i++) {
-    for (int j = 0; j < 3; j++) {
-      for (int k = 0; k < 3; k++) {
-        spatial_metric_der_raised1[k][i][j] = 0.0;
-
-        for (int l = 0; l < 3; l++) {
-          spatial_metric_der_raised1[k][i][j] +=
-            inv_spatial_metric[k][l] * spatial_metric_der[l][i][j];
-        }
-      }
-    }
-  }
-
-  double spatial_metric_der_raised3[3][3][3];
-  for (int i = 0; i < 3; i++) {
-    for (int j = 0; j < 3; j++) {
-      for (int k = 0; k < 3; k++) {
-        spatial_metric_der_raised3[i][j][k] = 0.0;
-
-        for (int l = 0; l < 3; l++) {
-          spatial_metric_der_raised3[i][j][k] +=
-            inv_spatial_metric[l][k] * spatial_metric_der[i][j][l];
-        }
-      }
-    }
-  }
-
-  double aux_vect[3];
-  for (int i = 0; i < 3; i++) {
-    aux_vect[i] = 0.0;
-
-    for (int s = 0; s < 3; s++) {
-      aux_vect[i] += spatial_metric_der_raised3[i][s][s];
-      aux_vect[i] -= spatial_metric_der_raised1[s][s][i];
-    }
-  }
-
-  // Set spatial metric tensor.
-  fout[0] = spatial_metric[0][0];
-  fout[1] = spatial_metric[0][1];
-  fout[2] = spatial_metric[0][2];
-  fout[3] = spatial_metric[1][0];
-  fout[4] = spatial_metric[1][1];
-  fout[5] = spatial_metric[1][2];
-  fout[6] = spatial_metric[2][0];
-  fout[7] = spatial_metric[2][1];
-  fout[8] = spatial_metric[2][2];
-
-  // Set lapse gauge variable.
-  fout[9] = lapse;
-
-  // Set extrinsic curvature tensor.
-  fout[10] = extrinsic_curvature[0][0];
-  fout[11] = extrinsic_curvature[0][1];
-  fout[12] = extrinsic_curvature[0][2];
-  fout[13] = extrinsic_curvature[1][0];
-  fout[14] = extrinsic_curvature[1][1];
-  fout[15] = extrinsic_curvature[1][2];
-  fout[16] = extrinsic_curvature[2][0];
-  fout[17] = extrinsic_curvature[2][1];
-  fout[18] = extrinsic_curvature[2][2];
-
-  // Set spatial metric tensor derivatives.
-  fout[19] = spatial_metric_der[0][0][0];
-  fout[20] = spatial_metric_der[0][0][1];
-  fout[21] = spatial_metric_der[0][0][2];
-  fout[22] = spatial_metric_der[0][1][0];
-  fout[23] = spatial_metric_der[0][1][1];
-  fout[24] = spatial_metric_der[0][1][2];
-  fout[25] = spatial_metric_der[0][2][0];
-  fout[26] = spatial_metric_der[0][2][1];
-  fout[27] = spatial_metric_der[0][2][2];
-
-  fout[28] = spatial_metric_der[1][0][0];
-  fout[29] = spatial_metric_der[1][0][1];
-  fout[30] = spatial_metric_der[1][0][2];
-  fout[31] = spatial_metric_der[1][1][0];
-  fout[32] = spatial_metric_der[1][1][1];
-  fout[33] = spatial_metric_der[1][1][2];
-  fout[34] = spatial_metric_der[1][2][0];
-  fout[35] = spatial_metric_der[1][2][1];
-  fout[36] = spatial_metric_der[1][2][2];
-
-  fout[37] = spatial_metric_der[2][0][0];
-  fout[38] = spatial_metric_der[2][0][1];
-  fout[39] = spatial_metric_der[2][0][2];
-  fout[40] = spatial_metric_der[2][1][0];
-  fout[41] = spatial_metric_der[2][1][1];
-  fout[42] = spatial_metric_der[2][1][2];
-  fout[43] = spatial_metric_der[2][2][0];
-  fout[44] = spatial_metric_der[2][2][1];
-  fout[45] = spatial_metric_der[2][2][2];
-
-  // Set lapse function derivatives.
-  fout[46] = lapse_der[0];
-  fout[47] = lapse_der[1];
-  fout[48] = lapse_der[2];
-
-  // Set auxiliary vector.
-  fout[49] = aux_vect[0];
-  fout[50] = aux_vect[1];
-  fout[51] = aux_vect[2];
-
-  // Set shift gauge variables.
-  fout[52] = shift[0];
-  fout[53] = shift[1];
-  fout[54] = shift[2];
-
-  // Set shift vector derivatives.
-  fout[55] = shift_der[0][0];
-  fout[56] = shift_der[0][1];
-  fout[57] = shift_der[0][2];
-  fout[58] = shift_der[1][0];
-  fout[59] = shift_der[1][1];
-  fout[60] = shift_der[1][2];
-  fout[61] = shift_der[2][0];
-  fout[62] = shift_der[2][1];
-  fout[63] = shift_der[2][2];
-
-  if (in_excision_region) {
-    for (int i = 0; i < 64; i++) {
-      fout[i] = 0.0;
-    }
-  }
-
-  // Free all tensorial quantities.
-  for (int i = 0; i < 3; i++) {
-    gkyl_free(spatial_metric[i]);
-    gkyl_free(inv_spatial_metric[i]);
-    gkyl_free(extrinsic_curvature[i]);
-    gkyl_free(shift_der[i]);
-
-    for (int j = 0; j < 3; j++) {
-      gkyl_free(spatial_metric_der[i][j]);
-    }
-    gkyl_free(spatial_metric_der[i]);
-  }
-  gkyl_free(spatial_metric);
-  gkyl_free(inv_spatial_metric);
-  gkyl_free(extrinsic_curvature);
-  gkyl_free(shift);
-  gkyl_free(lapse_der);
-  gkyl_free(shift_der);
-  gkyl_free(spatial_metric_der);
-}
-
 int
 main(int argc, char **argv)
 {
@@ -411,24 +178,6 @@ main(int argc, char **argv)
     ctx.excision_threshold, ctx.spacetime_slicing, ctx.spacetime_evolution, app_args.use_gpu
   );
 
-  struct gkyl_moment_species einstein = {
-    .name = "vacuum_einstein",
-    .equation = vacuum_einstein,
-
-    .init = evalVacuumEinsteinInit,
-    .force_low_order_flux = false, // Use HLL fluxes.
-    .ctx = &ctx,
-
-    .has_vacuum_einstein = true,
-    .vacuum_einstein_excision_threshold = ctx.excision_threshold,
-    .vacuum_einstein_spacetime_slicing = ctx.spacetime_slicing,
-    .vacuum_einstein_spacetime_evolution = ctx.spacetime_evolution,
-
-    .bcx = {.lower = {.type = GKYL_SPECIES_COPY}, .upper = {.type = GKYL_SPECIES_COPY}},
-    .bcy = {.lower = {.type = GKYL_SPECIES_COPY}, .upper = {.type = GKYL_SPECIES_COPY}},
-    .bcz = {.lower = {.type = GKYL_SPECIES_COPY}, .upper = {.type = GKYL_SPECIES_COPY}},
-  };
-
   // Create global range.
   // Moment app.
   struct gkyl_moment app_inp = {
@@ -448,13 +197,21 @@ main(int argc, char **argv)
           },
       },
 
+    .spacetime =
+      {
+        .evolve = true,
+        .equation = vacuum_einstein,
+        .proj_id = GKYL_PROJ_GR_SPACETIME,
+        .metric = ctx.spacetime,
+        .bcx = {.lower = {.type = GKYL_SPECIES_COPY}, .upper = {.type = GKYL_SPECIES_COPY}},
+        .bcy = {.lower = {.type = GKYL_SPECIES_COPY}, .upper = {.type = GKYL_SPECIES_COPY}},
+        .bcz = {.lower = {.type = GKYL_SPECIES_COPY}, .upper = {.type = GKYL_SPECIES_COPY}},
+      },
+
     .scheme_type = GKYL_MOMENT_WAVE_PROP,
     .mp_recon = app_args.mp_recon,
 
     .cfl_frac = ctx.cfl_frac,
-
-    .num_species = 1,
-    .species = {einstein},
 
     .parallelism =
       {

@@ -70,3 +70,21 @@ enum gkyl_spacetime_slicing gkyl_wv_vacuum_einstein_conformal_spacetime_slicing(
 enum gkyl_spacetime_evolution gkyl_wv_vacuum_einstein_conformal_spacetime_evolution(
   const struct gkyl_wv_eqn *eqn
 );
+
+/**
+* State of the vacuum Einstein equations using the conformal Bona-Masso formalism at a point of a
+* spacetime: the conformal spatial metric psi^-4 gamma, with psi = det(gamma)^(1/12), half its
+* derivatives and the auxiliary vector of these; the lapse, the extrinsic curvature in York's sign
+* convention, the derivatives of the logarithm of the lapse, the shift and half the derivatives of
+* the shift; the factor W = psi^-2 of the BSSN formalism with its first and second derivatives.
+* The derivatives are the differences of the spacetime object (steps 1e-8, and 1e-4 for the second
+* derivatives of W). The state is zero inside the excision region of the spacetime.
+*
+* @param spacetime Spacetime.
+* @param t Time.
+* @param xp Coordinates of the point (x, y, z).
+* @param q On output, the state (77 components).
+*/
+void gkyl_wv_vacuum_einstein_conformal_state_from_spacetime(
+  const struct gkyl_gr_spacetime *spacetime, double t, const double xp[3], double *q
+);

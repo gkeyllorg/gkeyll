@@ -309,8 +309,6 @@ enum source_part {
   SOURCE_PART_REACTIVE,
   SOURCE_PART_MEDIUM,
   SOURCE_PART_GR_TWOFLUID,
-  SOURCE_PART_VACUUM_EINSTEIN,
-  SOURCE_PART_VACUUM_EINSTEIN_CONFORMAL,
   SOURCE_NUM_PARTS
 };
 
@@ -387,18 +385,6 @@ implicit_source_coupling_update(
       case SOURCE_PART_GR_TWOFLUID:
         if (mom_em->has_gr_twofluid_sources) {
           explicit_gr_twofluid_source_update(mom_em, t_curr, dt, fluid_s);
-        }
-        break;
-
-      case SOURCE_PART_VACUUM_EINSTEIN:
-        if (mom_em->has_vacuum_einstein_sources) {
-          explicit_vacuum_einstein_source_update(mom_em, t_curr, dt, fluid_s);
-        }
-        break;
-
-      case SOURCE_PART_VACUUM_EINSTEIN_CONFORMAL:
-        if (mom_em->has_vacuum_einstein_conformal_sources) {
-          explicit_vacuum_einstein_conformal_source_update(mom_em, t_curr, dt, fluid_s);
         }
         break;
 

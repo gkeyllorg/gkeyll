@@ -74,156 +74,17 @@ momentApp = Moments.App.new {
     },
   },
 
-  -- Fluid.
-  fluid = Moments.Species.new {
+  -- Evolved spacetime.
+  spacetime = Moments.Spacetime.new {
+    evolve = true,
     equation = VacuumEinstein.new {
       excisionThreshold = excision_threshold,
       spacetimeSlicing = spacetime_slicing,
       spacetimeEvolution = spacetime_evolution
     },
 
-    hasVacuumEinstein = true,
-    vacuumEinsteinExcisionThreshold = excision_threshold,
-    vacuumEinsteinSpacetimeSlicing = spacetime_slicing,
-    vacuumEinsteinSpacetimeEvolution = spacetime_evolution,
-  
-    -- Initial conditions function.
-    init = function (t, xn)
-      local x, y, z = xn[1], xn[2], xn[3]
+    metric = metric, -- Initial data: the state of the equation object of the metric.
 
-      local lapse = metric:lapseFunction(0.0, x, y, z)
-      local shift = metric:shiftVector(0.0, x, y, z)
-      local spatial_metric = metric:spatialMetricTensor(0.0, x, y, z)
-      local inv_spatial_metric = metric:invSpatialMetricTensor(0.0, x, y, z)
-      local spatial_det = metric:spatialMetricDeterminant(0.0, x, y, z)
-      local extrinsic_curvature = metric:extrinsicCurvatureTensor(0.0, x, y, z,
-        math.pow(10.0, -8.0), math.pow(10.0, -8.0), math.pow(10.0, -8.0))
-      -- The spacetime object gives minus the extrinsic curvature of York's convention,
-      -- d_t gamma_ij = -2 alpha K_ij + (L_beta gamma)_ij, in which the Einstein equations are written.
-      for i = 1, 3 do
-        for j = 1, 3 do
-          extrinsic_curvature[i][j] = -extrinsic_curvature[i][j]
-        end
-      end
-      local in_excision_region = metric:excisionRegion(0.0, x, y, z)
-      
-      local lapse_der = metric:lapseFunctionDer(0.0, x, y, z,
-        math.pow(10.0, -8.0), math.pow(10.0, -8.0), math.pow(10.0, -8.0))
-      local shift_der = metric:shiftVectorDer(0.0, x, y, z,
-        math.pow(10.0, -8.0), math.pow(10.0, -8.0), math.pow(10.0, -8.0))
-      local spatial_metric_der = metric:spatialMetricTensorDer(0.0, x, y, z,
-        math.pow(10.0, -8.0), math.pow(10.0, -8.0), math.pow(10.0, -8.0))
-
-      for i = 1, 3 do
-        for j = 1, 3 do
-          for k = 1, 3 do
-            spatial_metric_der[i][j][k] = 0.5 * spatial_metric_der[i][j][k]
-          end
-
-        shift_der[i][j] = 0.5 * shift_der[i][j]
-        end
-      end
-
-      for i = 1, 3 do
-        lapse_der[i] = lapse_der[i] / lapse
-      end
-
-      local spatial_metric_der_raised1 = { }
-      for i = 1, 3 do
-        spatial_metric_der_raised1[i] = { }
-        for j = 1, 3 do
-          spatial_metric_der_raised1[i][j] = { }
-        end
-      end
-      for i = 1, 3 do
-        for j = 1, 3 do
-          for k = 1, 3 do
-            spatial_metric_der_raised1[k][i][j] = 0.0
-        
-            for l = 1, 3 do
-              spatial_metric_der_raised1[k][i][j] = spatial_metric_der_raised1[k][i][j] + inv_spatial_metric[k][l] * spatial_metric_der[l][i][j]
-            end
-          end
-        end
-      end
-  
-      local spatial_metric_der_raised3 = { }
-      for i = 1, 3 do
-        spatial_metric_der_raised3[i] = { }
-        for j = 1, 3 do
-          spatial_metric_der_raised3[i][j] = { }
-        end
-      end
-      for i = 1, 3 do
-        for j = 1, 3 do
-          for k = 1, 3 do
-            spatial_metric_der_raised3[i][j][k] = 0.0
-
-            for l = 1, 3 do
-              spatial_metric_der_raised3[i][j][k] = spatial_metric_der_raised3[i][j][k] + inv_spatial_metric[l][k] * spatial_metric_der[i][j][l]
-            end
-          end
-        end
-      end
-
-      local aux_vect = { }
-      for i = 1, 3 do
-        aux_vect[i] = 0.0
-
-        for s = 1, 3 do
-          aux_vect[i] = aux_vect[i] + spatial_metric_der_raised3[i][s][s]
-          aux_vect[i] = aux_vect[i] - spatial_metric_der_raised1[s][s][i]
-        end
-      end
-
-      local excision = 0.0
-      if in_excision_region then
-        lapse = 0.0
-        for i = 1, 3 do
-          shift[i] = 0.0
-          lapse_der[i] = 0.0
-          aux_vect[i] = 0.0
-          for j = 1, 3 do
-            spatial_metric[i][j] = 0.0
-            extrinsic_curvature[i][j] = 0.0
-            shift_der[i][j] = 0.0
-            for k = 1, 3 do
-              spatial_metric_der[i][j][k] = 0.0
-            end
-          end  
-        end
-        
-        excision = -1.0
-      else
-        excision = 1.0
-      end
-    
-      return spatial_metric[1][1], spatial_metric[1][2], spatial_metric[1][3],
-        spatial_metric[2][1], spatial_metric[2][2], spatial_metric[2][3],
-        spatial_metric[3][1], spatial_metric[3][2], spatial_metric[3][3],
-        lapse,
-        extrinsic_curvature[1][1], extrinsic_curvature[1][2], extrinsic_curvature[1][3],
-        extrinsic_curvature[2][1], extrinsic_curvature[2][2], extrinsic_curvature[2][3],
-        extrinsic_curvature[3][1], extrinsic_curvature[3][2], extrinsic_curvature[3][3],
-        spatial_metric_der[1][1][1], spatial_metric_der[1][1][2], spatial_metric_der[1][1][3],
-        spatial_metric_der[1][2][1], spatial_metric_der[1][2][2], spatial_metric_der[1][2][3],
-        spatial_metric_der[1][3][1], spatial_metric_der[1][3][2], spatial_metric_der[1][3][3],
-        spatial_metric_der[2][1][1], spatial_metric_der[2][1][2], spatial_metric_der[2][1][3],
-        spatial_metric_der[2][2][1], spatial_metric_der[2][2][2], spatial_metric_der[2][2][3],
-        spatial_metric_der[2][3][1], spatial_metric_der[2][3][2], spatial_metric_der[2][3][3],
-        spatial_metric_der[3][1][1], spatial_metric_der[3][1][2], spatial_metric_der[3][1][3],
-        spatial_metric_der[3][2][1], spatial_metric_der[3][2][2], spatial_metric_der[3][2][3],
-        spatial_metric_der[3][3][1], spatial_metric_der[3][3][2], spatial_metric_der[3][3][3],
-        lapse_der[1], lapse_der[2], lapse_der[3],
-        aux_vect[1], aux_vect[2], aux_vect[3],
-        shift[1], shift[2], shift[3],
-        shift_der[1][1], shift_der[1][2], shift_der[1][3],
-        shift_der[2][1], shift_der[2][2], shift_der[2][3],
-        shift_der[3][1], shift_der[3][2], shift_der[3][3]
-    end,
-
-    evolve = true, -- Evolve species?
-    forceLowOrderFlux = false, -- Use HLL fluxes.
     bcx = { lower = { type = G0.SpeciesBc.bcCopy }, upper = { type = G0.SpeciesBc.bcCopy } }, -- Copy boundary conditions (x-direction).
     bcy = { lower = { type = G0.SpeciesBc.bcCopy }, upper = { type = G0.SpeciesBc.bcCopy } }, -- Copy boundary conditions (y-direction).
     bcz = { lower = { type = G0.SpeciesBc.bcCopy }, upper = { type = G0.SpeciesBc.bcCopy } } -- Copy boundary conditions (z-direction).

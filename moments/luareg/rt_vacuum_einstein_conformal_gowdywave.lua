@@ -71,19 +71,15 @@ momentApp = Moments.App.new {
     },
   },
 
-  -- Fluid.
-  fluid = Moments.Species.new {
+  -- Evolved spacetime.
+  spacetime = Moments.Spacetime.new {
+    evolve = true,
     equation = VacuumEinsteinConformal.new {
       excisionThreshold = excision_threshold,
       spacetimeSlicing = spacetime_slicing,
       spacetimeEvolution = spacetime_evolution
     },
 
-    hasVacuumEinsteinConformal = true,
-    vacuumEinsteinConformalExcisionThreshold = excision_threshold,
-    vacuumEinsteinConformalSpacetimeSlicing = spacetime_slicing,
-    vacuumEinsteinConformalSpacetimeEvolution = spacetime_evolution,
-  
     -- Initial conditions function.
     init = function (t, xn)
       local x, y = xn[1], xn[2]
@@ -269,10 +265,7 @@ momentApp = Moments.App.new {
         bssn_conformal_fact_der2[1][1], bssn_conformal_fact_der2[1][2], bssn_conformal_fact_der2[1][3],
         bssn_conformal_fact_der2[2][1], bssn_conformal_fact_der2[2][2], bssn_conformal_fact_der2[2][3],
         bssn_conformal_fact_der2[3][1], bssn_conformal_fact_der2[3][2], bssn_conformal_fact_der2[3][3]
-    end,
-
-    evolve = true, -- Evolve species?
-    forceLowOrderFlux = false -- Use HLL fluxes.
+    end
   }
 }
 

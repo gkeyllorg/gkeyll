@@ -52,6 +52,7 @@ moment_run_print_stat(gkyl_moment_app *app)
   gkyl_moment_app_cout(app, stdout, "Number of failed time-steps %ld\n", stat.nfail);
   gkyl_moment_app_cout(app, stdout, "Species updates took %g secs\n", stat.species_tm);
   gkyl_moment_app_cout(app, stdout, "Field updates took %g secs\n", stat.field_tm);
+  gkyl_moment_app_cout(app, stdout, "Spacetime updates took %g secs\n", stat.spacetime_tm);
   gkyl_moment_app_cout(app, stdout, "Source updates took %g secs\n", stat.sources_tm);
   gkyl_moment_app_cout(app, stdout, "Total updates took %g secs\n", stat.total_tm);
 }

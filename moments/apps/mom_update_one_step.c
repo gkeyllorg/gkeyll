@@ -23,7 +23,8 @@ struct gkyl_wave_prop_status
 moment_wave_prop_sweeps(
   gkyl_moment_app *app, enum gkyl_moment_step_part part, double tcurr, double dt,
   gkyl_wave_prop *const slvr[], const struct gkyl_array *mask, struct gkyl_array *const f[],
-  const struct moment_species *species, const struct moment_field *field
+  const struct moment_species *species, const struct moment_field *field,
+  const struct moment_spacetime *spacetime
 )
 {
   struct gkyl_wave_prop_status stat = {.success = 1, .dt_suggested = DBL_MAX, .max_speed = 0.0};
@@ -47,8 +48,10 @@ moment_wave_prop_sweeps(
     double tbc = tcurr + sweep->bc_time_frac * dt;
     if (species) {
       moment_species_apply_bc(app, tbc, species, fout);
-    } else {
+    } else if (field) {
       moment_field_apply_bc(app, tbc, field, fout);
+    } else {
+      moment_spacetime_apply_bc(app, tbc, spacetime, fout);
     }
   }
 
@@ -132,6 +135,9 @@ moment_source_update(gkyl_moment_app *app, enum gkyl_moment_step_part part, doub
     if (app->update_mhd_source) {
       mhd_src_update(app, &app->mhd_source, tout, dt_half);
     }
+    if (app->spacetime.evolve) {
+      moment_spacetime_source_update(app, &app->spacetime, tout, dt_half);
+    }
   }
   if (part == GKYL_MOMENT_STEP_SECOND_HALF) {
     moment_gr_fluid_em_update(app, part, tout, dt);
@@ -141,6 +147,9 @@ moment_source_update(gkyl_moment_app *app, enum gkyl_moment_step_part part, doub
   }
   if (part != GKYL_MOMENT_STEP_SECOND_HALF && status.success) {
     moment_gr_fluid_em_update(app, part, tout, dt);
+    if (app->spacetime.evolve) {
+      moment_spacetime_source_update(app, &app->spacetime, tout, dt_half);
+    }
     if (app->update_mhd_source) {
       mhd_src_update(app, &app->mhd_source, tout, dt_half);
     }
@@ -151,7 +160,8 @@ moment_source_update(gkyl_moment_app *app, enum gkyl_moment_step_part part, doub
   return status;
 }
 
-// Hyperbolic update of the field and of the species over a part of a step dt that starts at tcurr.
+// Hyperbolic update of the field, of the species and of the evolved spacetime over a part of a step
+// dt that starts at tcurr.
 static struct gkyl_update_status
 moment_hyperbolic_update(
   gkyl_moment_app *app, enum gkyl_moment_step_part part, double tcurr, double dt
@@ -179,6 +189,16 @@ moment_hyperbolic_update(
   if (!s.success) {
     return s;
   }
+
+  if (app->spacetime.evolve) {
+    struct timespec st_tm = gkyl_wall_clock();
+    s = moment_spacetime_update(app, part, &app->spacetime, tcurr, dt);
+    app->stat.spacetime_tm += gkyl_time_diff_now_sec(st_tm);
+    if (!s.success) {
+      return s;
+    }
+    dt_suggested = fmin(dt_suggested, s.dt_suggested);
+  }
   return (struct gkyl_update_status){.success = true, .dt_suggested = dt_suggested};
 }
 
@@ -192,6 +212,9 @@ moment_save_solution(gkyl_moment_app *app)
   if (app->has_field) {
     gkyl_array_copy(app->field.fdup, app->field.f[0]);
   }
+  if (app->spacetime.evolve) {
+    gkyl_array_copy(app->spacetime.fdup, app->spacetime.f[0]);
+  }
 }
 
 static void
@@ -204,6 +227,10 @@ moment_restore_solution(gkyl_moment_app *app)
   if (app->has_field) {
     app->field.fcurr = app->field.f[0];
     gkyl_array_copy(app->field.fcurr, app->field.fdup);
+  }
+  if (app->spacetime.evolve) {
+    app->spacetime.fcurr = app->spacetime.f[0];
+    gkyl_array_copy(app->spacetime.fcurr, app->spacetime.fdup);
   }
 }
 
@@ -258,6 +285,9 @@ moment_update_one_step(gkyl_moment_app *app, double dt0)
   double has_nans = 0.0, has_nans_global = 0.0;
   for (int i = 0; i < app->num_species; ++i) {
     has_nans = check_for_nans(app->species[i].f[0], app->local) ? 1.0 : has_nans;
+  }
+  if (app->spacetime.evolve) {
+    has_nans = check_for_nans(app->spacetime.f[0], app->local) ? 1.0 : has_nans;
   }
   gkyl_comm_allreduce(app->comm, GKYL_DOUBLE, GKYL_MAX, 1, &has_nans, &has_nans_global);
   if (has_nans_global > 0.0) {

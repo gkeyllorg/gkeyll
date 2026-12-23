@@ -112,6 +112,15 @@ moment_species_init(
   struct gkyl_moment_app *app, struct moment_species *sp
 )
 {
+  // The state of the Einstein equations is that of the spacetime, whose object holds the source of
+  // its equation object.
+  enum gkyl_eqn_type eqn_type = mom_sp->equation->type;
+  if (eqn_type == GKYL_EQN_VACUUM_EINSTEIN || eqn_type == GKYL_EQN_VACUUM_EINSTEIN_CONFORMAL ||
+      mom_sp->proj_id == GKYL_PROJ_GR_SPACETIME) {
+    gkyl_exit("moment_species: the state of the Einstein equations is that of an evolved "
+              "spacetime (spacetime.evolve), not of a species.");
+  }
+
   sp->ndim = mom->ndim;
   strcpy(sp->name, mom_sp->name);
   sp->charge = mom_sp->charge;
@@ -121,10 +130,9 @@ moment_species_init(
   sp->init = mom_sp->init;
   sp->stationary = 0;
   if (mom_sp->proj_id == GKYL_PROJ_GR_STATIONARY) {
-    enum gkyl_eqn_type eqn_type = mom_sp->equation->type;
     bool is_gr_eqn = eqn_type == GKYL_EQN_GR_EULER || eqn_type == GKYL_EQN_GR_ULTRA_REL_EULER ||
                      eqn_type == GKYL_EQN_GR_MHD || eqn_type == GKYL_EQN_GR_MAXWELL;
-    if (!is_gr_eqn || !mom->spacetime.metric) {
+    if (!is_gr_eqn || !app->spacetime.metric) {
       gkyl_exit("moment_species: a stationary state (GKYL_PROJ_GR_STATIONARY) is the initial "
                 "condition of a species of the general relativistic Euler, MHD or Maxwell "
                 "equations on a spacetime.");
@@ -134,11 +142,11 @@ moment_species_init(
     inp.chart_ctx = (struct gkyl_chart_metric_ctx){
       .chart = GKYL_CHART_CART,
       .ndim = mom->ndim,
-      .spacetime = mom->spacetime.metric,
+      .spacetime = app->spacetime.metric,
     };
     sp->stationary = gkyl_gr_stationary_cons_new(&inp, mom_sp->equation);
     // Excised cells may lie where the state does not exist.
-    sp->init = mom->spacetime.use_excision ? gkyl_gr_stationary_cons_eval_excised :
+    sp->init = app->spacetime.use_excision ? gkyl_gr_stationary_cons_eval_excised :
                                              gkyl_gr_stationary_cons_eval;
     sp->ctx = sp->stationary;
   }
@@ -230,29 +238,6 @@ moment_species_init(
     sp->gr_twofluid_gas_gamma_elc = mom_sp->gr_twofluid_gas_gamma_elc;
     sp->gr_twofluid_gas_gamma_ion = mom_sp->gr_twofluid_gas_gamma_ion;
     sp->gr_twofluid_e_fact = mom_sp->gr_twofluid_e_fact;
-  }
-
-  sp->has_vacuum_einstein = false;
-  if (mom_sp->has_vacuum_einstein) {
-    sp->update_sources = true;
-    sp->has_vacuum_einstein = true;
-
-    sp->vacuum_einstein_excision_threshold = mom_sp->vacuum_einstein_excision_threshold;
-    sp->vacuum_einstein_spacetime_slicing = mom_sp->vacuum_einstein_spacetime_slicing;
-    sp->vacuum_einstein_spacetime_evolution = mom_sp->vacuum_einstein_spacetime_evolution;
-  }
-
-  sp->has_vacuum_einstein_conformal = false;
-  if (mom_sp->has_vacuum_einstein_conformal) {
-    sp->update_sources = true;
-    sp->has_vacuum_einstein_conformal = true;
-
-    sp->vacuum_einstein_conformal_excision_threshold =
-      mom_sp->vacuum_einstein_conformal_excision_threshold;
-    sp->vacuum_einstein_conformal_spacetime_slicing =
-      mom_sp->vacuum_einstein_conformal_spacetime_slicing;
-    sp->vacuum_einstein_conformal_spacetime_evolution =
-      mom_sp->vacuum_einstein_conformal_spacetime_evolution;
   }
 
   sp->scheme_type = mom->scheme_type;
@@ -489,7 +474,7 @@ moment_species_init(
   }
 
   // Cells whose centre lies in the excision region of the spacetime are masked.
-  if (mom->spacetime.metric && mom->spacetime.use_excision) {
+  if (app->spacetime.metric && app->spacetime.use_excision) {
     struct gkyl_range_iter iter;
     gkyl_range_iter_init(&iter, &app->local_ext);
     while (gkyl_range_iter_next(&iter)) {
@@ -505,8 +490,8 @@ moment_species_init(
         xp[i] = 0.0;
       }
       bool in_excision_region;
-      mom->spacetime.metric->excision_region_func(
-        mom->spacetime.metric, 0.0, xp[0], xp[1], xp[2], &in_excision_region
+      app->spacetime.metric->excision_region_func(
+        app->spacetime.metric, 0.0, xp[0], xp[1], xp[2], &in_excision_region
       );
       if (in_excision_region) {
         double *mask = gkyl_array_fetch(sp->embed_mask, gkyl_range_idx(&app->local_ext, iter.idx));
@@ -537,14 +522,14 @@ moment_species_init(
 
   // A general relativistic Euler species takes its geometric source from the spacetime of the app.
   sp->gr_euler_source = 0;
-  if (mom->spacetime.metric && (mom_sp->equation->type == GKYL_EQN_GR_EULER ||
+  if (app->spacetime.metric && (mom_sp->equation->type == GKYL_EQN_GR_EULER ||
                                 mom_sp->equation->type == GKYL_EQN_GR_ULTRA_REL_EULER)) {
     sp->gr_euler_source = gkyl_gr_euler_source_inew(&(struct gkyl_gr_euler_source_inp){
       .grid = &app->grid,
       .range = &app->local,
       .range_ext = &app->local_ext,
       .equation = mom_sp->equation,
-      .spacetime = mom->spacetime.metric,
+      .spacetime = app->spacetime.metric,
       .mapc2p = app->mapc2p,
       .c2p_ctx = app->c2p_ctx,
       .mask = sp->embed_mask,
@@ -554,13 +539,13 @@ moment_species_init(
   // A general relativistic MHD species takes its geometric source from the spacetime of the app.
   sp->glm_ch_next = 0.0;
   sp->gr_mhd_source = 0;
-  if (mom->spacetime.metric && mom_sp->equation->type == GKYL_EQN_GR_MHD) {
+  if (app->spacetime.metric && mom_sp->equation->type == GKYL_EQN_GR_MHD) {
     sp->gr_mhd_source = gkyl_gr_mhd_source_inew(&(struct gkyl_gr_mhd_source_inp){
       .grid = &app->grid,
       .range = &app->local,
       .range_ext = &app->local_ext,
       .equation = mom_sp->equation,
-      .spacetime = mom->spacetime.metric,
+      .spacetime = app->spacetime.metric,
       .mask = sp->embed_mask,
     });
   }
@@ -707,7 +692,7 @@ moment_species_update(
 )
 {
   struct gkyl_wave_prop_status stat =
-    moment_wave_prop_sweeps(app, part, tcurr, dt, sp->slvr, sp->embed_mask, sp->f, sp, 0);
+    moment_wave_prop_sweeps(app, part, tcurr, dt, sp->slvr, sp->embed_mask, sp->f, sp, 0, 0);
   sp->fcurr = sp->f[part == GKYL_MOMENT_STEP_FIRST_HALF ? app->num_sweeps / 2 : 0];
 
   struct gkyl_wv_eqn *eqn = sp->equation;

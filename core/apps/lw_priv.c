@@ -786,23 +786,30 @@ static struct luaL_Reg lw_metric_funcs[] = {
   {0, 0}
 };
 
-// Spacetime.new { ... } (gkyl_lw_register_spacetime).
-static int
-lw_spacetime_new(lua_State *L)
+struct gkyl_gr_spacetime *
+gkyl_lw_get_metric(lua_State *L)
 {
-  if (glua_tbl_get_bool(L, "evolve", false)) {
-    return luaL_error(L, "Spacetime: \"evolve\" must be false; the metric is fixed!");
-  }
-  struct gkyl_app_spacetime spacetime = {};
+  struct gkyl_gr_spacetime *metric = 0;
   with_lua_tbl_key(L, "metric")
   {
     if (lua_type(L, -1) == LUA_TUSERDATA) {
       struct lw_spacetime_metric *metric_lw = lua_touserdata(L, -1);
       if (metric_lw->magic == LW_SPACETIME_METRIC_MAGIC) {
-        spacetime.metric = metric_lw->spacetime;
+        metric = metric_lw->spacetime;
       }
     }
   }
+  return metric;
+}
+
+int
+gkyl_lw_spacetime_new(lua_State *L)
+{
+  if (glua_tbl_get_bool(L, "evolve", false)) {
+    return luaL_error(L, "Spacetime: \"evolve\" must be false; the metric is fixed!");
+  }
+  struct gkyl_app_spacetime spacetime = {};
+  spacetime.metric = gkyl_lw_get_metric(L);
   spacetime.use_excision = glua_tbl_get_bool(L, "excision", false);
   spacetime.frame_rotation = glua_tbl_get_number(L, "frameRotation", 0.0);
   if (!spacetime.metric && spacetime.frame_rotation == 0.0) {
@@ -831,7 +838,7 @@ lw_spacetime_new(lua_State *L)
 }
 
 // Spacetime constructors.
-static struct luaL_Reg lw_spacetime_ctor[] = {{"new", lw_spacetime_new}, {0, 0}};
+static struct luaL_Reg lw_spacetime_ctor[] = {{"new", gkyl_lw_spacetime_new}, {0, 0}};
 static struct luaL_Reg lw_spacetime_minkowski_ctor[] = {{"new", lw_spacetime_minkowski_new}, {0, 0}};
 static struct luaL_Reg lw_spacetime_blackhole_ctor[] = {{"new", lw_spacetime_blackhole_new}, {0, 0}};
 static struct luaL_Reg lw_spacetime_neutronstar_ctor[] = {

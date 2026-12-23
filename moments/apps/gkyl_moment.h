@@ -87,23 +87,6 @@ struct gkyl_moment_species {
   double
     gr_twofluid_e_fact; // Electric field divergence error propagation speed for general relativistic two-fluid equations.
 
-  bool has_vacuum_einstein; // Run with vacuum Einstein sources using the Bona-Masso formalism.
-  double
-    vacuum_einstein_excision_threshold; // Excision threshold (lapse) for vacuum Einstein equations using the Bona-Masso formalism.
-  enum gkyl_spacetime_slicing
-    vacuum_einstein_spacetime_slicing; // Spacetime slicing condition for vacuum Einstein equations using the Bona-Masso formalism.
-  enum gkyl_spacetime_evolution
-    vacuum_einstein_spacetime_evolution; // Spacetime evolution system for vacuum Einstein equations using the Bona-Masso formalism.
-
-  bool
-    has_vacuum_einstein_conformal; // Run with vacuum Einstein sources using the conformal Bona-Masso formalism.
-  double
-    vacuum_einstein_conformal_excision_threshold; // Excision threshold (lapse) for vacuum Einstein equations using the conformal Bona-Masso formalism.
-  enum gkyl_spacetime_slicing
-    vacuum_einstein_conformal_spacetime_slicing; // Spacetime slicing condition for vacuum Einstein equations using the conformal Bona-Masso formalism.
-  enum gkyl_spacetime_evolution
-    vacuum_einstein_conformal_spacetime_evolution; // Spacetime evolution system for vacuum Einstein equations using the conformal Bona-Masso formalism.
-
   bool force_low_order_flux; // should  we force low-order flux?
 
   void *ctx; // context for initial condition init function (and potentially other functions)
@@ -171,6 +154,48 @@ struct gkyl_moment_field {
   struct gkyl_moment_field_bcs bcx, bcy, bcz;
 };
 
+// Spacetime of the app: fixed, or evolved by the Einstein equations.
+struct gkyl_moment_spacetime {
+  // Fixed spacetime (NULL: flat space), held as it is given. Its metric sets the frames of the
+  // faces of the grid (see gkyl_wave_geom_inp), for equations that are solved in the frame of each
+  // face, and the geometric sources of the general relativistic species. With evolve, the
+  // spacetime of the initial data of GKYL_PROJ_GR_SPACETIME, which sets no frames.
+  const struct gkyl_gr_spacetime *metric;
+  // Whether the cells whose centre lies in the excision region of the fixed spacetime are excised:
+  // they are masked and left as they are. A face between an excised and a live cell is a face of
+  // a boundary, whose condition is an input of the equation object of the species (excision_bc):
+  // the masked side is a copy of the live cell (an outflow boundary, the default), its image in a
+  // wall at rest in the coordinates (the general relativistic fluids; the wall must lie outside of
+  // the horizons), empty (Maxwell's equations: waves leave, none enter), or the state the masked
+  // cell holds: the masked cells across those faces then keep the initial condition.
+  bool use_excision;
+
+  // Whether the spacetime is evolved: its state is that of an equation object of the Einstein
+  // equations, updated by the wave-propagation scheme with the boundary conditions of a species
+  // and the source of the equation object (source_step_func) split from the sweeps as the
+  // sources of the species (source_split). An app with an evolved spacetime has no species, no
+  // field, no mapping and no excision by the metric (the equation object excises the cells whose
+  // lapse falls below its threshold). The members below are those of an evolved spacetime: a
+  // fixed one takes no equation object and no initial condition.
+  bool evolve;
+  // Equation object of the evolved spacetime (gkyl_wv_vacuum_einstein.h,
+  // gkyl_wv_vacuum_einstein_conformal.h).
+  struct gkyl_wv_eqn *equation;
+  enum gkyl_wave_limiter limiter; // Limiter of the evolved spacetime (default: monotonized centered).
+  bool force_low_order_flux; // Whether the evolved spacetime takes the first-order fluxes only.
+  // Initial condition of the evolved spacetime: GKYL_PROJ_FUNC (the default: init) or
+  // GKYL_PROJ_GR_SPACETIME, the state of the equation object of the spacetime metric
+  // (gkyl_wv_vacuum_einstein_state_from_spacetime and its conformal counterpart).
+  enum gkyl_projection_id proj_id;
+  void *ctx; // Context of init.
+  // Initial condition of the evolved spacetime (GKYL_PROJ_FUNC), a function of the coordinates
+  // that gives the state of the equation object.
+  void (*init)(double t, const double *xn, double *fout, void *ctx);
+  // Boundary conditions of the physical edges of the evolved spacetime, as those of a species (but
+  // the no-slip wall).
+  struct gkyl_moment_species_bcs bcx, bcy, bcz;
+};
+
 // Choices of schemes to use in the fluid solver
 enum gkyl_moment_scheme {
   GKYL_MOMENT_WAVE_PROP = 0, // default, 2nd-order FV
@@ -211,16 +236,8 @@ struct gkyl_moment {
   // closes on itself), or those of a wedge direction (a part of the full turn about an axis: a
   // mapping that repeats up to a rotation over the extent of the direction).
   struct gkyl_app_geometry geometry;
-  // Spacetime (none: flat space). Its metric sets the frames of the faces of the grid (see
-  // gkyl_wave_geom_inp), for equations that are solved in the frame of each face. A face between
-  // an excised and a live cell (use_excision) is a face of a boundary, whose condition is an
-  // input of the equation object of the species (excision_bc): the masked side is a copy of the
-  // live cell (an outflow boundary, the default), its image in a wall at rest in the coordinates
-  // (the general relativistic fluids; the wall must lie outside of the horizons), empty
-  // (Maxwell's equations: waves leave, none enter), or the state the masked cell holds: the
-  // masked cells across those faces then keep the initial condition. The app exits on a frame
-  // rotation.
-  struct gkyl_app_spacetime spacetime;
+  // Spacetime: fixed (none: flat space) or evolved (see gkyl_moment_spacetime).
+  struct gkyl_moment_spacetime spacetime;
 
   void (*embed_geo)(double t, const double *xn, double *phi, void *ctx);
   void *embed_ctx;
@@ -264,6 +281,7 @@ struct gkyl_moment_stat {
   //// wave_prop stuff
   double species_tm; // time to compute species updates
   double field_tm; // time to compute field updates
+  double spacetime_tm; // time to compute updates of the evolved spacetime
   double sources_tm; // time to compute source terms
 
   //// stuff for MP-XX/SSP-RK schemes

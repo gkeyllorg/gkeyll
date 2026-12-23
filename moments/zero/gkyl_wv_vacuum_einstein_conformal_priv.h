@@ -39,7 +39,7 @@ GKYL_CU_D void gkyl_vacuum_einstein_conformal_flux(
 * @param inv_spatial_metric Inverse spatial metric tensor (output).
 */
 GKYL_CU_D void gkyl_vacuum_einstein_conformal_inv_spatial_metric(
-  const double q[77], double ***inv_conformal_spatial_metric
+  const double q[77], double inv_conformal_spatial_metric[3][3]
 );
 
 /**
@@ -319,6 +319,20 @@ GKYL_CU_D static inline void vacuum_einstein_conformal_cons_to_diag(
 */
 GKYL_CU_DH static inline void vacuum_einstein_conformal_source(
   const struct gkyl_wv_eqn *eqn, const double *qin, double *sout
+);
+
+/**
+* Advance a state over a time step by the source alone: the three stages of the strong-stability
+* preserving Runge-Kutta method of third order, each an Euler step of the source. A stage leaves a
+* cell whose lapse is below the excision threshold as it is, and empties (sets to zero) a cell
+* whose lapse it takes below the threshold.
+*
+* @param eqn Base equation object.
+* @param dt Time step.
+* @param q Conserved variable vector; updated in place.
+*/
+static void vacuum_einstein_conformal_source_step(
+  const struct gkyl_wv_eqn *eqn, double dt, double *q
 );
 
 /**
