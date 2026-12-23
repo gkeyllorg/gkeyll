@@ -55,6 +55,23 @@ calc_skip_iter(const struct gkyl_range *rng, int *remDir)
   return del;
 }
 
+// Launch specifiers of the range-based CUDA kernels. A range of fewer than
+// RANGE_MIN_NUM_BLOCKS * GKYL_DEFAULT_NUM_THREADS cells gets smaller blocks (halved down to a
+// warp) so its threads spread over more multiprocessors: with one thread per cell a small
+// range otherwise occupies only a few of them, which makes register-heavy kernels latency
+// bound. Larger ranges, and CPU builds (one thread), keep GKYL_DEFAULT_NUM_THREADS.
+#define RANGE_MIN_NUM_BLOCKS 128
+static void
+range_set_launch(struct gkyl_range *rng)
+{
+  int nthreads = GKYL_DEFAULT_NUM_THREADS;
+  while (nthreads > 32 && rng->volume < RANGE_MIN_NUM_BLOCKS * nthreads) {
+    nthreads /= 2;
+  }
+  rng->nthreads = nthreads;
+  rng->nblocks = rng->volume / rng->nthreads + 1;
+}
+
 // compute volume, safely (for malformed ranges)
 static long
 calc_volume_safely(int ndim, const int *lower, const int *upper)
@@ -107,8 +124,7 @@ gkyl_range_init(struct gkyl_range *rng, int ndim, const int *lower, const int *u
   rng->flags = 0;
 
   // for CUDA ops
-  rng->nthreads = GKYL_DEFAULT_NUM_THREADS;
-  rng->nblocks = rng->volume / rng->nthreads + 1;
+  range_set_launch(rng);
 }
 
 struct gkyl_range *
@@ -219,8 +235,7 @@ gkyl_sub_range_init(
   gkyl_copy_long_arr(GKYL_MAX_DIM + 1, sub_range.ac, rng->iac);
 
   // for CUDA ops
-  rng->nthreads = GKYL_DEFAULT_NUM_THREADS;
-  rng->nblocks = rng->volume / rng->nthreads + 1;
+  range_set_launch(rng);
 }
 
 struct gkyl_range
@@ -301,8 +316,7 @@ gkyl_range_deflate(
   struct gkyl_range sub_range;
   gkyl_range_init(&sub_range, srng->ndim, srng->lower, srng->upper);
   gkyl_copy_long_arr(GKYL_MAX_DIM + 1, sub_range.ac, srng->iac);
-  srng->nthreads = GKYL_DEFAULT_NUM_THREADS;
-  srng->nblocks = srng->volume / srng->nthreads + 1;
+  range_set_launch(srng);
 }
 
 void

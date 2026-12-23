@@ -113,7 +113,7 @@ job_path() { local p='/job' n; IFS=/ read -ra n <<< "$JENKINS_JOB"; for x in "${
 ci_build_url() { printf '%s%s/%s' "$JENKINS_URL" "$(job_path)" "$1"; }
 prepare_auth() {
     [[ -f "$JENKINS_CLI_AUTH_FILE" ]] || die "credential file is missing: $JENKINS_CLI_AUTH_FILE"
-    [[ -O "$JENKINS_CLI_AUTH_FILE" ]] || die "credential file is not owned by $USER"
+    [[ -O "$JENKINS_CLI_AUTH_FILE" ]] || die 'credential file is not owned by the current user'
     [[ "$(stat -f '%Lp' "$JENKINS_CLI_AUTH_FILE" 2>/dev/null || stat -c '%a' "$JENKINS_CLI_AUTH_FILE")" == 600 ]] || die 'credential file must have mode 600'
     local credential; credential="$(<"$JENKINS_CLI_AUTH_FILE")"
     [[ "$credential" =~ ^[^[:space:]:]+:[^[:space:]:]+$ ]] || die 'credential file must contain user:api-token'
