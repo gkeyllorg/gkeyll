@@ -6,6 +6,7 @@
 #include <gkyl_positivity_shift_gyrokinetic_kernels.h>
 #include <gkyl_mom_gyrokinetic_kernels.h>
 #include <gkyl_dg_bin_ops_priv.h>
+#include <gkyl_segmented_reduce.h>
 #include <gkyl_util.h>
 #include <assert.h>
 
@@ -83,9 +84,8 @@ struct gkyl_positivity_shift_gyrokinetic {
   bool use_gpu;
   struct gkyl_positivity_shift_gyrokinetic_kernels *kernels;
   struct gkyl_array *shiftedf; // Marks if a shift occured at a given conf-cell.
-#ifdef GKYL_DETERMINISTIC_REDUCTIONS_GPU
-  double *max_buffer_dev; // Per-configuration-cell maxima for the deterministic GPU path.
-#endif
+  double *max_dev; // GPU only: max of f's 0th coefficient, from which the next ffloor is set.
+  struct gkyl_segmented_reduce *red; // GPU only: fixed-order sums of the densities.
 };
 
 #ifdef GKYL_HAVE_CUDA

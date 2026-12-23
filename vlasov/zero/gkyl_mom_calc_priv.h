@@ -2,6 +2,7 @@
 
 #include <gkyl_mom_type.h>
 #include <gkyl_rect_grid.h>
+#include <gkyl_segmented_reduce.h>
 
 struct gkyl_mom_calc {
   struct gkyl_rect_grid grid;
@@ -10,14 +11,5 @@ struct gkyl_mom_calc {
   uint32_t flags;
   struct gkyl_mom_calc *on_dev; // pointer to itself or device data
   bool use_gpu; // Whether to run on the gpu.
-#ifdef GKYL_DETERMINISTIC_REDUCTIONS_GPU
-  struct gkyl_mom_calc_buffer *buffer; // Reusable host-owned GPU buffers.
-#endif
+  struct gkyl_segmented_reduce *red; // Fixed-order sum over velocity space (GPU only).
 };
-
-#ifdef GKYL_DETERMINISTIC_REDUCTIONS_GPU
-struct gkyl_mom_calc_buffer {
-  double *partial_dev;
-  size_t partial_bytes;
-};
-#endif

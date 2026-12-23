@@ -10,51 +10,46 @@ extern "C" {
 #include <gkyl_util.h>
 }
 
-#ifndef GKYL_DETERMINISTIC_REDUCTIONS_GPU
-__global__ static void
-gkyl_mom_calc_advance_cu_ker(
-  const gkyl_mom_calc *mcalc, const struct gkyl_range phase_range,
-  const struct gkyl_range conf_range, const struct gkyl_array *GKYL_RESTRICT fin,
-  struct gkyl_array *GKYL_RESTRICT mout
-)
-{
-  double xc[GKYL_MAX_DIM];
-  int pidx[GKYL_MAX_DIM], cidx[GKYL_MAX_CDIM];
+#include <gkyl_segmented_reduce_cu_priv.h>
 
-  for (unsigned long tid = threadIdx.x + blockIdx.x * blockDim.x; tid < phase_range.volume;
-       tid += blockDim.x * gridDim.x) {
-    gkyl_sub_range_inv_idx(&phase_range, tid, pidx);
-    gkyl_rect_grid_cell_center(&mcalc->grid, pidx, xc);
+// Largest number of moment coefficients (3 x the conf-space basis of 3x p=3 serendipity).
+enum { MOM_CALC_MAX_NACC = 96 };
 
-    long lincP = gkyl_range_idx(&phase_range, pidx);
-    const double *fptr = (const double *)gkyl_array_cfetch(fin, lincP);
-    double momLocal[96]; // hard-coded to 3 * max confBasis.num_basis (3x p=3 Ser) for now.
-    for (unsigned int k = 0; k < 96; ++k) {
-      momLocal[k] = 0.0;
-    }
+// A moment of f in each conf-space cell (segment), summed over its velocity-space cells.
+struct mom_calc_op {
+  const struct gkyl_mom_calc *mcalc; // Device copy of the updater.
+  struct gkyl_range phase_range, conf_range;
+  const struct gkyl_array *fin;
+  struct gkyl_array *mout;
 
-    // reduce local f to local mom
-    mcalc->momt->kernel(
-      mcalc->momt, xc, mcalc->grid.dx, pidx, fptr, &momLocal[0], GKYL_VEL_EDGE_NONE
-    );
+  struct seg_ctx {
+    int cidx[GKYL_MAX_CDIM]; // Conf-space index.
+    long clin; // Conf-space linear index.
+  };
 
-    // get conf-space linear index.
-    for (unsigned int k = 0; k < conf_range.ndim; k++) {
-      cidx[k] = pidx[k];
-    }
-    long lincC = gkyl_range_idx(&conf_range, cidx);
-
-    double *mptr = (double *)gkyl_array_fetch(mout, lincC);
-    for (unsigned int k = 0; k < mout->ncomp; ++k) {
-      atomicAdd(&mptr[k], momLocal[k]);
-    }
+  __device__ seg_ctx segment(long seg) const
+  {
+    seg_ctx ctx;
+    gkyl_sub_range_inv_idx(&conf_range, seg, ctx.cidx);
+    ctx.clin = gkyl_range_idx(&conf_range, ctx.cidx);
+    return ctx;
   }
-}
-#endif
 
-#ifdef GKYL_DETERMINISTIC_REDUCTIONS_GPU
-#include <gkyl_mom_calc_deterministic_priv.h>
-#endif
+  __device__ void accumulate(const seg_ctx &ctx, long vel, double *acc) const
+  {
+    int pidx[GKYL_MAX_DIM];
+    double xc[GKYL_MAX_DIM];
+    seg_reduce_phase_idx(&phase_range, conf_range.ndim, ctx.cidx, vel, pidx);
+    gkyl_rect_grid_cell_center(&mcalc->grid, pidx, xc);
+    const double *fptr = (const double *)gkyl_array_cfetch(fin, gkyl_range_idx(&phase_range, pidx));
+    mcalc->momt->kernel(mcalc->momt, xc, mcalc->grid.dx, pidx, fptr, acc, GKYL_VEL_EDGE_NONE);
+  }
+
+  __device__ void write(const seg_ctx &ctx, int comp, double value) const
+  {
+    ((double *)gkyl_array_fetch(mout, ctx.clin))[comp] = value;
+  }
+};
 
 void
 gkyl_mom_calc_advance_cu(
@@ -63,47 +58,11 @@ gkyl_mom_calc_advance_cu(
   struct gkyl_array *GKYL_RESTRICT mout
 )
 {
-#ifdef GKYL_DETERMINISTIC_REDUCTIONS_GPU
-  long num_vel = 1;
-  for (int d = conf_range->ndim; d < phase_range->ndim; ++d) {
-    num_vel *= phase_range->upper[d] - phase_range->lower[d] + 1;
-  }
-  long num_tiles = (num_vel + MOM_CALC_TILE_SIZE - 1) / MOM_CALC_TILE_SIZE;
-  unsigned int ncomp = mout->ncomp;
-  if (conf_range->volume == 0 || num_vel == 0) {
-    return;
-  }
-  const long max_partial_values = (64L * 1024 * 1024) / sizeof(double);
-  long batch_conf = max_partial_values / (num_tiles * ncomp);
-  if (batch_conf < 1) {
-    batch_conf = 1;
-  }
-  if (batch_conf > conf_range->volume) {
-    batch_conf = conf_range->volume;
-  }
-  gkyl_mom_calc_buffer *buffer = mcalc->buffer;
-  mom_calc_reserve(
-    &buffer->partial_dev, &buffer->partial_bytes, batch_conf * num_tiles * ncomp * sizeof(double)
+  struct mom_calc_op op = {mcalc->on_dev, *phase_range, *conf_range, fin->on_dev, mout->on_dev};
+  seg_reduce_sum<MOM_CALC_MAX_NACC>(
+    mcalc->red, op, conf_range->volume, seg_reduce_num_vel(phase_range, conf_range->ndim),
+    mout->ncomp
   );
-  gkyl_array_clear_range(mout, 0.0, conf_range);
-  for (long start = 0; start < conf_range->volume; start += batch_conf) {
-    long count = conf_range->volume - start < batch_conf ? conf_range->volume - start : batch_conf;
-    long segments = count * ncomp;
-    mom_calc_partial_cu_ker<<<count * num_tiles, MOM_CALC_TILE_SIZE>>>(
-      mcalc->on_dev, *phase_range, *conf_range, fin->on_dev, buffer->partial_dev, start, num_tiles,
-      num_vel, ncomp
-    );
-    mom_calc_finish_cu_ker<<<segments, MOM_CALC_TILE_SIZE>>>(
-      *conf_range, mout->on_dev, buffer->partial_dev, start, num_tiles, ncomp
-    );
-  }
-#else
-  int nblocks = phase_range->nblocks, nthreads = phase_range->nthreads;
-  gkyl_array_clear_range(mout, 0.0, conf_range);
-  gkyl_mom_calc_advance_cu_ker<<<nblocks, nthreads>>>(
-    mcalc->on_dev, *phase_range, *conf_range, fin->on_dev, mout->on_dev
-  );
-#endif
 }
 
 gkyl_mom_calc *
@@ -117,10 +76,9 @@ gkyl_mom_calc_cu_dev_new(const struct gkyl_rect_grid *grid, const struct gkyl_mo
 
   up->flags = 0;
   GKYL_SET_CU_ALLOC(up->flags);
-#ifdef GKYL_DETERMINISTIC_REDUCTIONS_GPU
-  up->buffer = (gkyl_mom_calc_buffer *)gkyl_malloc(sizeof(gkyl_mom_calc_buffer));
-  *up->buffer = {};
-#endif
+  int max_nacc = momt->num_mom * momt->num_config;
+  assert(max_nacc <= MOM_CALC_MAX_NACC);
+  up->red = gkyl_segmented_reduce_new(max_nacc);
 
   gkyl_mom_calc *up_cu = (gkyl_mom_calc *)gkyl_cu_malloc(sizeof(gkyl_mom_calc));
   gkyl_cu_memcpy(up_cu, up, sizeof(gkyl_mom_calc), GKYL_CU_MEMCPY_H2D);

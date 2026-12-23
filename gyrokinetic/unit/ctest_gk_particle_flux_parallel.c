@@ -316,22 +316,19 @@ test_particle_flux_parallel_dev(void)
     check_flux(3, 2, true, mapped, false);
   }
 }
-#ifdef GKYL_DETERMINISTIC_REDUCTIONS_GPU
-// Check the mapped flux against quadrature and across repeated device launches.
+// Check the mapped flux against quadrature and across repeated device launches. The device
+// sum is fixed-order (segmented reduce) in every CUDA build.
 static void
 test_particle_flux_parallel_repeatability_dev(void)
 {
   check_flux(2, 2, true, true, true);
 }
 #endif
-#endif
 TEST_LIST = {
   {"particle_flux_parallel_ho", test_particle_flux_parallel_ho},
 #ifdef GKYL_HAVE_CUDA
   {"particle_flux_parallel_dev", test_particle_flux_parallel_dev},
-#ifdef GKYL_DETERMINISTIC_REDUCTIONS_GPU
   {"particle_flux_parallel_repeatability_dev", test_particle_flux_parallel_repeatability_dev},
-#endif
 #endif
   {NULL, NULL}
 };

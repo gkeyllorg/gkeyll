@@ -1,14 +1,16 @@
 /* -*- c++ -*- */
 
-// CUB for reductions.
-#include <cub/cub.cuh>
-
 extern "C" {
 #include <gkyl_alloc.h>
 #include <gkyl_util.h>
 #include <gkyl_array_integrate.h>
 #include <gkyl_array_integrate_priv.h>
 }
+
+#include <gkyl_segmented_reduce_cu_priv.h>
+
+// Largest number of components the integral of one array has (e.g. the heat flux tensor).
+enum { ARRAY_INTEGRATE_MAX_COMP = 10 };
 
 __global__ static void
 gkyl_array_integrate_set_ker_cu(
@@ -71,6 +73,9 @@ gkyl_array_integrate_cu_dev_new(
     up->vol *= grid->dx[d] / 2.0;
   }
 
+  assert(num_comp <= ARRAY_INTEGRATE_MAX_COMP);
+  up->red = gkyl_segmented_reduce_new(num_comp);
+
   // Copy struct to device.
   struct gkyl_array_integrate *up_cu =
     (struct gkyl_array_integrate *)gkyl_cu_malloc(sizeof(struct gkyl_array_integrate));
@@ -84,63 +89,44 @@ gkyl_array_integrate_cu_dev_new(
   return up;
 }
 
-template <unsigned int BLOCKSIZE>
-__global__ void
-array_integrate_blockRedAtomic_cub(
-  struct gkyl_array_integrate *up, const struct gkyl_array *inp, double factor,
-  const struct gkyl_array *weight, const struct gkyl_range range, struct gkyl_range weight_range,
-  double *out
-)
-{
-  unsigned long linc = blockIdx.x * blockDim.x + threadIdx.x;
+// Integral over a range as a segmented sum with a single segment whose elements are the cells.
+struct array_integrate_op {
+  struct gkyl_array_integrate *up; // Device copy (non-const: the kernels take a mutable dxSq).
+  const struct gkyl_array *fin; // Integrand.
+  const struct gkyl_array *weight; // Weight, or NULL.
+  struct gkyl_range range; // Range integrated over.
+  struct gkyl_range weight_range; // Range of the weight.
+  double factor; // Factor multiplying the integral.
+  double *out; // Integral of each component.
 
-  // Specialize BlockReduce for type double.
-  typedef cub::BlockReduce<double, BLOCKSIZE> BlockReduceT;
+  struct seg_ctx {};
 
-  // Allocate temporary storage in shared memory.
-  __shared__ typename BlockReduceT::TempStorage temp;
-
-  int idx[GKYL_MAX_DIM];
-  gkyl_sub_range_inv_idx(&range, linc, idx);
-  long start = gkyl_range_idx(&range, idx);
-
-  double outLocal[10]; // Set to max of 10 (e.g. heat flux tensor).
-  for (unsigned int k = 0; k < up->num_comp; ++k) {
-    outLocal[k] = 0.0;
+  __device__ seg_ctx segment(long seg) const
+  {
+    return seg_ctx{};
   }
 
-  // Integrate in this cell
-  if (linc < range.volume) {
-    const double *fptr = (const double *)gkyl_array_cfetch(inp, start);
-
+  __device__ void accumulate(const seg_ctx &ctx, long linc, double *acc) const
+  {
+    int idx[GKYL_MAX_DIM];
+    gkyl_sub_range_inv_idx(&range, linc, idx);
+    const double *fptr = (const double *)gkyl_array_cfetch(fin, gkyl_range_idx(&range, idx));
     const double *wptr = 0;
     if (weight) {
       int widx[GKYL_MAX_DIM];
       for (int d = 0; d < weight_range.ndim; d++) {
         widx[d] = idx[d];
       }
-      long linidx_w = gkyl_range_idx(&weight_range, widx);
-      wptr = (const double *)gkyl_array_cfetch(weight, linidx_w);
+      wptr = (const double *)gkyl_array_cfetch(weight, gkyl_range_idx(&weight_range, widx));
     }
-
-    up->kernel(up->dxSq, up->vol * factor, up->num_comp, up->num_basis, wptr, fptr, outLocal);
+    up->kernel(up->dxSq, up->vol * factor, up->num_comp, up->num_basis, wptr, fptr, acc);
   }
 
-  for (size_t k = 0; k < up->num_comp; ++k) {
-    double bResult = 0;
-    bResult = BlockReduceT(temp).Reduce(
-      outLocal[k],
-#if CUDART_VERSION > 12090
-      ::cuda::std::plus()
-#else
-      cub::Sum()
-#endif
-    );
-    if (threadIdx.x == 0) {
-      atomicAdd(&out[k], bResult);
-    }
+  __device__ void write(const seg_ctx &ctx, int comp, double value) const
+  {
+    out[comp] = value;
   }
-}
+};
 
 void
 gkyl_array_integrate_advance_cu(
@@ -149,19 +135,14 @@ gkyl_array_integrate_advance_cu(
   const struct gkyl_range *weight_range, double *out
 )
 {
-  gkyl_cu_memset(out, 0, up->num_comp * sizeof(double));
-
-  const int nthreads = GKYL_DEFAULT_NUM_THREADS;
-  int nblocks = gkyl_int_div_up(range->volume, nthreads);
-  struct gkyl_array *weight_on_dev = NULL;
-  struct gkyl_range weight_range_copy;
-  if (weight) {
-    weight_on_dev = weight->on_dev;
-    weight_range_copy = *weight_range;
-  }
-  array_integrate_blockRedAtomic_cub<nthreads><<<nblocks, nthreads>>>(
-    up->on_dev, fin->on_dev, factor, weight_on_dev, *range, weight_range_copy, out
-  );
+  struct array_integrate_op op = {up->on_dev,
+                                  fin->on_dev,
+                                  weight ? weight->on_dev : NULL,
+                                  *range,
+                                  weight ? *weight_range : *range,
+                                  factor,
+                                  out};
+  seg_reduce_sum<ARRAY_INTEGRATE_MAX_COMP>(up->red, op, 1, range->volume, up->num_comp);
   // device synchronize required because out may be host pinned memory
   cudaDeviceSynchronize();
 }

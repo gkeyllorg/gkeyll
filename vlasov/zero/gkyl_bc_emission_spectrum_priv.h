@@ -7,11 +7,7 @@
 #include <math.h>
 #include <assert.h>
 #include <gkyl_alloc.h>
-
-typedef struct {
-  double *partial_dev;
-  size_t partial_bytes;
-} gkyl_bc_emission_spectrum_buffer;
+#include <gkyl_segmented_reduce.h>
 
 // Primary struct for the updater
 struct gkyl_bc_emission_spectrum {
@@ -25,7 +21,7 @@ struct gkyl_bc_emission_spectrum {
   proj_on_basis_c2p_t c2p_impact; // computational-to-physical map of the impacting phase space
   void *c2p_impact_ctx;
   bool use_gpu;
-  gkyl_bc_emission_spectrum_buffer *buffer; // Host-owned GPU reduction buffer.
+  struct gkyl_segmented_reduce *red; // Fixed-order sum of the yield weights (GPU only).
 };
 
 // Function to calculate the weighted mean of the SE yield

@@ -45,6 +45,7 @@ gkyl_gk_particle_flux_parallel_inew(const struct gkyl_gk_particle_flux_parallel_
       GKYL_USER, up->nq * sizeof(struct gkyl_gk_dg_surf_geom), up->compact.volume
     );
     up->area = gkyl_array_cu_dev_new(GKYL_DOUBLE, up->nq, up->compact.volume);
+    up->red = gkyl_segmented_reduce_new(up->nq);
     particle_flux_parallel_cu_init(up);
 #else
     gkyl_exit("CUDA parallel flux requested in a CPU build.");
@@ -109,6 +110,7 @@ gkyl_gk_particle_flux_parallel_release(struct gkyl_gk_particle_flux_parallel *up
   gkyl_velocity_map_release(up->vel_map);
 #ifdef GKYL_HAVE_CUDA
   if (up->use_gpu) {
+    gkyl_segmented_reduce_release(up->red);
     gkyl_cu_free(up->on_dev);
   }
 #endif

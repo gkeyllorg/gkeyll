@@ -38,91 +38,53 @@ particle_flux_parallel_cu_init(struct gkyl_gk_particle_flux_parallel *up)
   particle_flux_parallel_init_cu_ker<<<up->compact.nblocks, up->compact.nthreads>>>(up->on_dev);
 }
 
-#ifdef GKYL_DETERMINISTIC_REDUCTIONS_GPU
-#include <cub/block/block_reduce.cuh>
+#include <gkyl_segmented_reduce_cu_priv.h>
 
-enum { PARTICLE_FLUX_BLOCK_SIZE = 128 };
+// Largest number of conf-space quadrature nodes per face (3x).
+enum { PARTICLE_FLUX_PARALLEL_MAX_NQ = 4 };
 
-/**
- * Integrate the velocity cells of one configuration skin cell per block. Each
- * thread sums a fixed stride of velocity cells, then a fixed tree combines
- * those sums independently at each configuration-face node.
- *
- * @param up Device updater.
- * @param fin Skin distribution on the device.
- * @param flux Output particle flux at the configuration-face nodes.
- * @param num_vel Number of velocity cells in each configuration skin cell.
- */
-__global__ static void
-particle_flux_parallel_advance_deterministic_cu_ker(
-  const struct gkyl_gk_particle_flux_parallel *up, const struct gkyl_array *fin,
-  struct gkyl_array *flux, long num_vel
-)
-{
-  typedef cub::BlockReduce<double, PARTICLE_FLUX_BLOCK_SIZE, cub::BLOCK_REDUCE_RAKING> BlockReduce;
-  __shared__ BlockReduce::TempStorage buffer;
-  long first = blockIdx.x * num_vel;
-  int pidx[GKYL_MAX_DIM];
-  double local[4] = {0.0};
-  for (long v = threadIdx.x; v < num_vel; v += PARTICLE_FLUX_BLOCK_SIZE) {
-    gkyl_sub_range_inv_idx(&up->phase_skin, first + v, pidx);
-    double val[4];
+// Flux through the boundary face of each skin cell (segment), summed over its velocity cells.
+struct particle_flux_parallel_op {
+  const struct gkyl_gk_particle_flux_parallel *up; // Device copy.
+  const struct gkyl_array *fin;
+  struct gkyl_array *flux;
+
+  struct seg_ctx {
+    int cidx[GKYL_MAX_CDIM]; // Conf-space index.
+    long cell; // Linear index in the compact range.
+  };
+
+  __device__ seg_ctx segment(long seg) const
+  {
+    seg_ctx ctx;
+    gkyl_range_inv_idx(&up->compact, seg, ctx.cidx);
+    ctx.cell = gkyl_range_idx(&up->compact, ctx.cidx);
+    return ctx;
+  }
+
+  __device__ void accumulate(const seg_ctx &ctx, long vel, double *acc) const
+  {
+    int pidx[GKYL_MAX_DIM];
+    seg_reduce_phase_idx(&up->phase_skin, up->cdim, ctx.cidx, vel, pidx);
+    double val[PARTICLE_FLUX_PARALLEL_MAX_NQ];
     particle_flux_parallel_cell(up, pidx, fin, val);
     for (int q = 0; q < up->nq; ++q) {
-      local[q] += val[q];
+      acc[q] += val[q];
     }
   }
 
-  for (int q = 0; q < up->nq; ++q) {
-    double sum = BlockReduce(buffer).Sum(local[q]);
-    if (threadIdx.x == 0) {
-      double *out = (double *)gkyl_array_fetch(flux, gkyl_range_idx(&up->compact, pidx));
-      out[q] = sum;
-    }
-    __syncthreads(); // All threads must finish before reusing the reduction storage.
+  __device__ void write(const seg_ctx &ctx, int comp, double value) const
+  {
+    ((double *)gkyl_array_fetch(flux, ctx.cell))[comp] = value;
   }
-}
-#else
-__global__ static void
-particle_flux_parallel_advance_cu_ker(
-  const struct gkyl_gk_particle_flux_parallel *up, const struct gkyl_array *fin,
-  struct gkyl_array *flux
-)
-{
-  int pidx[GKYL_MAX_DIM];
-  for (long i = threadIdx.x + blockIdx.x * blockDim.x; i < up->phase_skin.volume;
-       i += blockDim.x * gridDim.x) {
-    gkyl_sub_range_inv_idx(&up->phase_skin, i, pidx);
-    double val[4];
-    particle_flux_parallel_cell(up, pidx, fin, val);
-    double *out = (double *)gkyl_array_fetch(flux, gkyl_range_idx(&up->compact, pidx));
-    for (int q = 0; q < up->nq; ++q) {
-      atomicAdd(out + q, val[q]);
-    }
-  }
-}
-#endif
+};
 
 void
 particle_flux_parallel_advance_cu(
   struct gkyl_gk_particle_flux_parallel *up, const struct gkyl_array *fin, struct gkyl_array *flux
 )
 {
-#ifdef GKYL_DETERMINISTIC_REDUCTIONS_GPU
-  if (up->phase_skin.volume == 0) {
-    return;
-  }
-  long num_vel = 1;
-  for (int d = up->cdim; d < up->phase_skin.ndim; ++d) {
-    num_vel *= gkyl_range_shape(&up->phase_skin, d);
-  }
-  particle_flux_parallel_advance_deterministic_cu_ker<<<
-    up->phase_skin.volume / num_vel, PARTICLE_FLUX_BLOCK_SIZE>>>(
-    up->on_dev, fin->on_dev, flux->on_dev, num_vel
-  );
-#else
-  particle_flux_parallel_advance_cu_ker<<<up->phase_skin.nblocks, up->phase_skin.nthreads>>>(
-    up->on_dev, fin->on_dev, flux->on_dev
-  );
-#endif
+  struct particle_flux_parallel_op op = {up->on_dev, fin->on_dev, flux->on_dev};
+  long num_vel = seg_reduce_num_vel(&up->phase_skin, up->cdim);
+  seg_reduce_sum<PARTICLE_FLUX_PARALLEL_MAX_NQ>(up->red, op, up->compact.volume, num_vel, up->nq);
 }

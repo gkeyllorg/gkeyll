@@ -32,6 +32,7 @@ gkyl_dg_calc_pkpm_dist_vars_new(
     up->pkpm_dist_div_ppar[d] = choose_pkpm_dist_div_ppar_kern(d, b_type, cdim, poly_order);
   }
 
+  up->red = 0;
   up->flags = 0;
   GKYL_CLEAR_CU_ALLOC(up->flags);
   up->on_dev = up; // self-reference on host
@@ -148,6 +149,7 @@ void
 gkyl_dg_calc_pkpm_dist_vars_release(gkyl_dg_calc_pkpm_dist_vars *up)
 {
   if (GKYL_IS_CU_ALLOC(up->flags)) {
+    gkyl_segmented_reduce_release(up->red);
     gkyl_cu_free(up->on_dev);
   }
   gkyl_free(up);

@@ -67,70 +67,60 @@ mom_weighted_gk_choose_kernel_cu(
   gkyl_cu_free(num_mom_dev);
 }
 
-#ifndef GKYL_DETERMINISTIC_REDUCTIONS_GPU
-__global__ static void
-gkyl_mom_weighted_gk_advance_cu_ker(
-  double mass, double charge, struct gkyl_mom_weighted_gyrokinetic_kernels *kernels,
-  struct gkyl_rect_grid phase_grid, struct gkyl_range conf_rng, struct gkyl_range vel_rng,
-  struct gkyl_range phase_rng, struct gkyl_range wgt_rng, enum gkyl_mom_weight_type wgt_type,
-  const struct gkyl_array *GKYL_RESTRICT bmag, const struct gkyl_array *GKYL_RESTRICT vmap,
-  const struct gkyl_array *GKYL_RESTRICT wgt, const struct gkyl_array *GKYL_RESTRICT phi,
-  const struct gkyl_array *GKYL_RESTRICT fin, struct gkyl_array *GKYL_RESTRICT mout
-)
-{
-  int pidx[GKYL_MAX_DIM], vidx[GKYL_MAX_VDIM];
-  int cdim = conf_rng.ndim;
+#include <gkyl_segmented_reduce_cu_priv.h>
 
-  for (unsigned long tid = threadIdx.x + blockIdx.x * blockDim.x; tid < phase_rng.volume;
-       tid += blockDim.x * gridDim.x) {
-    gkyl_sub_range_inv_idx(&phase_rng, tid, pidx);
-    if (!gkyl_range_contains_idx(&conf_rng, pidx)) {
-      continue;
-    }
+// Largest number of moment coefficients (6 moments x 8 conf-space coefficients).
+enum { MOM_WEIGHTED_GK_MAX_NACC = 48 };
 
-    for (int d = cdim; d < phase_rng.ndim; d++) {
-      vidx[d - cdim] = pidx[d];
-    }
+// A weighted moment of f in each conf-space cell (segment), summed over its velocity cells.
+struct mom_weighted_gk_op {
+  double mass, charge;
+  struct gkyl_mom_weighted_gyrokinetic_kernels *kernels;
+  struct gkyl_rect_grid phase_grid;
+  struct gkyl_range conf_rng, vel_rng, phase_rng, wgt_rng;
+  enum gkyl_mom_weight_type wgt_type;
+  const struct gkyl_array *bmag, *vmap, *wgt, *phi, *fin;
+  struct gkyl_array *mout;
 
-    long linidx_conf = gkyl_range_idx(&conf_rng, pidx);
-    long linidx_vel = gkyl_range_idx(&vel_rng, vidx);
-    long linidx_phase = gkyl_range_idx(&phase_rng, pidx);
+  struct seg_ctx {
+    int cidx[GKYL_MAX_CDIM]; // Conf-space index.
+    long clin; // Conf-space linear index.
+    const double *bmag_c, *phi_c; // Conf-space data of the cell.
+  };
 
-    const double *wgt_c = 0;
-    if (wgt) {
-      wgt_c = (const double *)gkyl_array_cfetch(
-        wgt, gkyl_range_idx(&wgt_rng, wgt_type == GKYL_F_MOMENT_WEIGHT_CONF ? pidx : vidx)
-      );
-    }
-    const double *phi_c = 0;
-    if (phi) {
-      phi_c = (const double *)gkyl_array_cfetch(phi, linidx_conf);
-    }
-    const double *bmag_c = (const double *)gkyl_array_cfetch(bmag, linidx_conf);
-    const double *vmap_c = (const double *)gkyl_array_cfetch(vmap, linidx_vel);
-    const double *f_c = (const double *)gkyl_array_cfetch(fin, linidx_phase);
-
-    double mom_local[48]; // hard-coded to 6 moments * 8 configuration coefficients for now.
-    for (unsigned int k = 0; k < 48; ++k) {
-      mom_local[k] = 0.0;
-    }
-
-    // Reduce local f to local mom.
-    mom_weighted_gk_call(
-      kernels->wmom, phase_grid.dx, vmap_c, mass, charge, bmag_c, phi_c, f_c, wgt_c, mom_local
-    );
-
-    double *mout_c = (double *)gkyl_array_fetch(mout, linidx_conf);
-    for (unsigned int k = 0; k < mout->ncomp; ++k) {
-      atomicAdd(&mout_c[k], mom_local[k]);
-    }
+  __device__ seg_ctx segment(long seg) const
+  {
+    seg_ctx ctx;
+    gkyl_sub_range_inv_idx(&conf_rng, seg, ctx.cidx);
+    ctx.clin = gkyl_range_idx(&conf_rng, ctx.cidx);
+    ctx.bmag_c = (const double *)gkyl_array_cfetch(bmag, ctx.clin);
+    ctx.phi_c = phi ? (const double *)gkyl_array_cfetch(phi, ctx.clin) : NULL;
+    return ctx;
   }
-}
-#endif
 
-#ifdef GKYL_DETERMINISTIC_REDUCTIONS_GPU
-#include <gkyl_mom_weighted_gyrokinetic_deterministic_priv.h>
-#endif
+  __device__ void accumulate(const seg_ctx &ctx, long vel, double *acc) const
+  {
+    int cdim = conf_rng.ndim, pidx[GKYL_MAX_DIM];
+    seg_reduce_phase_idx(&phase_rng, cdim, ctx.cidx, vel, pidx);
+    const double *vmap_c =
+      (const double *)gkyl_array_cfetch(vmap, gkyl_range_idx(&vel_rng, pidx + cdim));
+    const double *f_c = (const double *)gkyl_array_cfetch(fin, gkyl_range_idx(&phase_rng, pidx));
+    const double *wgt_c =
+      wgt ?
+        (const double *)gkyl_array_cfetch(
+          wgt, gkyl_range_idx(&wgt_rng, wgt_type == GKYL_F_MOMENT_WEIGHT_CONF ? pidx : pidx + cdim)
+        ) :
+        NULL;
+    mom_weighted_gk_call(
+      kernels->wmom, phase_grid.dx, vmap_c, mass, charge, ctx.bmag_c, ctx.phi_c, f_c, wgt_c, acc
+    );
+  }
+
+  __device__ void write(const seg_ctx &ctx, int comp, double value) const
+  {
+    ((double *)gkyl_array_fetch(mout, ctx.clin))[comp] = value;
+  }
+};
 
 void
 gkyl_mom_weighted_gyrokinetic_advance_cu(
@@ -140,39 +130,23 @@ gkyl_mom_weighted_gyrokinetic_advance_cu(
   const struct gkyl_array *GKYL_RESTRICT fin, struct gkyl_array *GKYL_RESTRICT mout
 )
 {
-  gkyl_array_clear_range(mout, 0.0, conf_rng);
-
-  struct gkyl_array *wgt_on_dev = NULL;
-  struct gkyl_range wgt_rng_copy = *wgt_rng;
-  if (wgt) {
-    wgt_on_dev = wgt->on_dev;
-    wgt_rng_copy = *wgt_rng;
-  }
-
-  if (phase_rng->volume == 0 || conf_rng->volume == 0) {
-    return;
-  }
-
-  struct gkyl_array *phi_on_dev = NULL;
-  if (phi) {
-    phi_on_dev = phi->on_dev;
-  }
-
-#ifdef GKYL_DETERMINISTIC_REDUCTIONS_GPU
-  long num_vel = 1;
-  for (int d = conf_rng->ndim; d < phase_rng->ndim; ++d) {
-    num_vel *= phase_rng->upper[d] - phase_rng->lower[d] + 1;
-  }
-  mom_weighted_gk_advance_deterministic_cu_ker<<<conf_rng->volume, MOM_WEIGHTED_GK_BLOCK_SIZE>>>(
-    up->mass, up->charge, up->kernels, up->phase_grid, *conf_rng, up->vel_map->local_vel,
-    *phase_rng, wgt_rng_copy, up->wgt_type, up->gk_geom->geo_corn.bmag->on_dev,
-    up->vel_map->vmap->on_dev, wgt_on_dev, phi_on_dev, fin->on_dev, mout->on_dev, num_vel
-  );
-#else
-  gkyl_mom_weighted_gk_advance_cu_ker<<<phase_rng->nblocks, phase_rng->nthreads>>>(
-    up->mass, up->charge, up->kernels, up->phase_grid, *conf_rng, up->vel_map->local_vel,
-    *phase_rng, wgt_rng_copy, up->wgt_type, up->gk_geom->geo_corn.bmag->on_dev,
-    up->vel_map->vmap->on_dev, wgt_on_dev, phi_on_dev, fin->on_dev, mout->on_dev
-  );
-#endif
+  struct mom_weighted_gk_op op = {
+    up->mass,
+    up->charge,
+    up->kernels,
+    up->phase_grid,
+    *conf_rng,
+    up->vel_map->local_vel,
+    *phase_rng,
+    *wgt_rng,
+    up->wgt_type,
+    up->gk_geom->geo_corn.bmag->on_dev,
+    up->vel_map->vmap->on_dev,
+    wgt ? wgt->on_dev : NULL,
+    phi ? phi->on_dev : NULL,
+    fin->on_dev,
+    mout->on_dev
+  };
+  long num_vel = seg_reduce_num_vel(phase_rng, conf_rng->ndim);
+  seg_reduce_sum<MOM_WEIGHTED_GK_MAX_NACC>(up->red, op, conf_rng->volume, num_vel, mout->ncomp);
 }

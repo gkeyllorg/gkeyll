@@ -2,6 +2,7 @@
 
 // Private header for mom_gyrokinetic updater, not for direct use in user code.
 
+#include <gkyl_segmented_reduce.h>
 #include <gkyl_mom_gyrokinetic.h>
 #include <gkyl_mom_gyrokinetic_kernels.h>
 #include <gkyl_util.h>
@@ -46,6 +47,7 @@ struct gkyl_mom_gyrokinetic {
   bool use_gpu; // Whether to run on the GPU.
   struct gkyl_mom_gyrokinetic_kernels *kernels;
   int num_mom; // Number of moments to compute.
+  struct gkyl_segmented_reduce *red; // Fixed-order sum over velocity space (GPU only).
 };
 
 #ifdef GKYL_HAVE_CUDA

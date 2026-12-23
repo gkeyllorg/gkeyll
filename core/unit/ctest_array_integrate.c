@@ -693,6 +693,80 @@ test_array_integrate_2x_gradsq_dev()
   test_2x_op_gradsq(1, true);
   test_2x_op_gradsq(2, true);
 }
+
+/**
+ * Integrate a 2x array with enough cells for a multi-tile GPU reduction: repeated GPU integrals
+ * must agree bitwise and match the CPU integral to rounding.
+ */
+void
+test_array_integrate_deterministic_dev()
+{
+  double lower[] = {-1.0, -2.0}, upper[] = {1.0, 2.0};
+  int cells[] = {300, 260};
+  struct gkyl_rect_grid grid;
+  gkyl_rect_grid_init(&grid, 2, lower, upper, cells);
+  struct gkyl_basis basis;
+  gkyl_cart_modal_serendip(&basis, 2, 1);
+  int ghost[] = {1, 1};
+  struct gkyl_range local, local_ext;
+  gkyl_create_grid_ranges(&grid, ghost, &local_ext, &local);
+
+  enum gkyl_array_integrate_op ops[] = {
+    GKYL_ARRAY_INTEGRATE_OP_NONE, GKYL_ARRAY_INTEGRATE_OP_ABS, GKYL_ARRAY_INTEGRATE_OP_SQ,
+    GKYL_ARRAY_INTEGRATE_OP_SQ_WEIGHTED
+  };
+  for (int op_idx = 0; op_idx < 4; ++op_idx) {
+    int nc = ops[op_idx] == GKYL_ARRAY_INTEGRATE_OP_SQ_WEIGHTED ? 1 : 3;
+
+    // Coefficients of both signs, so that the ABS integral differs from the plain one.
+    struct gkyl_array *f_ho = mkarr(nc * basis.num_basis, local_ext.volume, false);
+    struct gkyl_array *w_ho = mkarr(basis.num_basis, local_ext.volume, false);
+    for (long i = 0; i < local_ext.volume; ++i) {
+      double *f = gkyl_array_fetch(f_ho, i), *w = gkyl_array_fetch(w_ho, i);
+      for (int k = 0; k < f_ho->ncomp; ++k) {
+        f[k] = sin(0.37 * i + 1.3 * k) / (k + 1);
+      }
+      for (int k = 0; k < w_ho->ncomp; ++k) {
+        w[k] = (k == 0 ? 2.0 : 0.1) * (1.0 + 0.5 * cos(0.11 * i + k));
+      }
+    }
+    struct gkyl_array *f_dev = mkarr(f_ho->ncomp, f_ho->size, true);
+    struct gkyl_array *w_dev = mkarr(w_ho->ncomp, w_ho->size, true);
+    gkyl_array_copy(f_dev, f_ho);
+    gkyl_array_copy(w_dev, w_ho);
+
+    struct gkyl_array_integrate *integ_ho =
+      gkyl_array_integrate_new(&grid, &basis, nc, ops[op_idx], false);
+    struct gkyl_array_integrate *integ_dev =
+      gkyl_array_integrate_new(&grid, &basis, nc, ops[op_idx], true);
+
+    double expected[3], first[3], result[3];
+    gkyl_array_integrate_advance(integ_ho, f_ho, 1.5, w_ho, &local, &local, expected);
+    double *result_dev = gkyl_cu_malloc(nc * sizeof(double));
+    for (int rep = 0; rep < 5; ++rep) {
+      gkyl_array_integrate_advance(integ_dev, f_dev, 1.5, w_dev, &local, &local, result_dev);
+      gkyl_cu_memcpy(result, result_dev, nc * sizeof(double), GKYL_CU_MEMCPY_D2H);
+      for (int k = 0; k < nc; ++k) {
+        TEST_CHECK(fabs(result[k] - expected[k]) <= 1e-12 * fmax(1.0, fabs(expected[k])));
+        TEST_MSG("op=%d comp=%d: %.17g vs CPU %.17g", ops[op_idx], k, result[k], expected[k]);
+        if (rep == 0) {
+          first[k] = result[k];
+        } else {
+          TEST_CHECK(memcmp(&result[k], &first[k], sizeof(double)) == 0);
+          TEST_MSG("op=%d comp=%d changed on repeat %d", ops[op_idx], k, rep);
+        }
+      }
+    }
+
+    gkyl_cu_free(result_dev);
+    gkyl_array_integrate_release(integ_dev);
+    gkyl_array_integrate_release(integ_ho);
+    gkyl_array_release(w_dev);
+    gkyl_array_release(f_dev);
+    gkyl_array_release(w_ho);
+    gkyl_array_release(f_ho);
+  }
+}
 #endif
 
 TEST_LIST = {
@@ -705,6 +779,7 @@ TEST_LIST = {
   {"test_array_integrate_2x_dev", test_array_integrate_2x_dev},
   {"test_array_integrate_1x_gradsq_dev", test_array_integrate_1x_gradsq_dev},
   {"test_array_integrate_2x_gradsq_dev", test_array_integrate_2x_gradsq_dev},
+  {"test_array_integrate_deterministic_dev", test_array_integrate_deterministic_dev},
 #endif
   {NULL, NULL}
 };
