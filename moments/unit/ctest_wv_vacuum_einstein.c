@@ -2357,6 +2357,91 @@ test_vacuum_einstein_source_step()
   gkyl_gr_spacetime_release(spacetime);
 }
 
+void
+test_vacuum_einstein_excised_states()
+{
+  // Two excised states: the zero state, which the initial data and the source step leave in the
+  // cells they excise, under excision threshold 0 (so that only its zero lapse marks it), and a
+  // state whose lapse (0.2) is below the threshold (0.3) and whose metric is singular. Each has zero
+  // flux and zero source, zero waves and fluctuations across a face with itself or with a live
+  // (Minkowski) state, the speed 0.1 of an excised cell, and a source step that leaves it as it is.
+  struct gkyl_gr_spacetime *spacetime = gkyl_gr_minkowski_new(false);
+  double xp[3] = {0.3, 0.2, 0.1};
+  double q_live[64];
+  gkyl_wv_vacuum_einstein_state_from_spacetime(spacetime, 0.0, xp, q_live);
+
+  double thresholds[2] = {0.0, 0.3};
+  double q_exc[2][64] = {{0.0}};
+  q_exc[1][9] = 0.2;
+  q_exc[1][10] = 1.0;
+
+  for (int n = 0; n < 2; n++) {
+    struct gkyl_wv_eqn *eqn = gkyl_wv_vacuum_einstein_new(
+      thresholds[n], GKYL_1PLUSLOG_SLICING, GKYL_EINSTEIN_EVOLUTION, false
+    );
+    TEST_CHECK(gkyl_vacuum_einstein_is_excised(thresholds[n], q_exc[n]));
+    TEST_CHECK(!gkyl_vacuum_einstein_is_excised(thresholds[n], q_live));
+
+    double flux[64], sout[64];
+    gkyl_vacuum_einstein_flux(
+      thresholds[n], GKYL_1PLUSLOG_SLICING, GKYL_EINSTEIN_EVOLUTION, q_exc[n], flux
+    );
+    gkyl_wv_eqn_source(eqn, q_exc[n], sout);
+    for (int i = 0; i < 64; i++) {
+      TEST_CHECK(flux[i] == 0.0);
+      TEST_CHECK(sout[i] == 0.0);
+      TEST_MSG("state %d, component %d: flux %g, source %g", n, i, flux[i], sout[i]);
+    }
+    TEST_CHECK(gkyl_wv_eqn_max_speed(eqn, q_exc[n]) == 0.1);
+
+    // Faces: excised | excised, excised | live, live | excised.
+    const double *face_l[3] = {q_exc[n], q_exc[n], q_live};
+    const double *face_r[3] = {q_exc[n], q_live, q_exc[n]};
+    enum gkyl_wv_flux_type types[2] = {GKYL_WV_LOW_ORDER_FLUX, GKYL_WV_HIGH_ORDER_FLUX};
+    for (int f = 0; f < 3; f++) {
+      for (int t = 0; t < 2; t++) {
+        double delta[64], waves[2 * 64], speeds[2], amdq[64], apdq[64];
+        for (int i = 0; i < 64; i++) {
+          delta[i] = face_r[f][i] - face_l[f][i];
+        }
+        double speed =
+          gkyl_wv_eqn_waves(eqn, types[t], delta, face_l[f], face_r[f], 1.0, 1.0, waves, speeds);
+        gkyl_wv_eqn_qfluct(eqn, types[t], face_l[f], face_r[f], 1.0, 1.0, waves, speeds, amdq, apdq);
+        TEST_CHECK(isfinite(speed) && isfinite(speeds[0]) && isfinite(speeds[1]));
+        TEST_MSG("state %d, face %d, flux type %d: speed %g", n, f, t, speed);
+        for (int i = 0; i < 2 * 64; i++) {
+          TEST_CHECK(waves[i] == 0.0);
+        }
+        for (int i = 0; i < 64; i++) {
+          TEST_CHECK((amdq[i] == 0.0) && (apdq[i] == 0.0));
+        }
+      }
+      double flux_jump[64];
+      double speed = gkyl_wv_eqn_flux_jump(eqn, face_l[f], face_r[f], flux_jump);
+      TEST_CHECK(isfinite(speed));
+      for (int i = 0; i < 64; i++) {
+        TEST_CHECK(flux_jump[i] == 0.0);
+      }
+    }
+
+    double q[64];
+    for (int i = 0; i < 64; i++) {
+      q[i] = q_exc[n][i];
+    }
+    gkyl_wv_eqn_source_step(eqn, 0.1, q);
+    for (int i = 0; i < 64; i++) {
+      TEST_CHECK(q[i] == q_exc[n][i]);
+      TEST_MSG(
+        "state %d, component %d: %g after the source step, %g before", n, i, q[i], q_exc[n][i]
+      );
+    }
+
+    gkyl_wv_eqn_release(eqn);
+  }
+
+  gkyl_gr_spacetime_release(spacetime);
+}
+
 TEST_LIST = {
   {"vacuum_einstein_basic_minkowski_ho", test_vacuum_einstein_basic_minkowski_ho},
   {"vacuum_einstein_basic_schwarzschild_ho", test_vacuum_einstein_basic_schwarzschild_ho},
@@ -2366,5 +2451,6 @@ TEST_LIST = {
   {"vacuum_einstein_face_speed", test_vacuum_einstein_face_speed},
   {"vacuum_einstein_state_from_spacetime", test_vacuum_einstein_state_from_spacetime},
   {"vacuum_einstein_source_step", test_vacuum_einstein_source_step},
+  {"vacuum_einstein_excised_states", test_vacuum_einstein_excised_states},
   {NULL, NULL}
 };

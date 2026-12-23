@@ -19,6 +19,21 @@ struct wv_vacuum_einstein {
 };
 
 /**
+* Is the state excised? A cell is excised where its lapse is below the excision threshold, and,
+* whatever the threshold, where it holds the zero state (lapse zero) that the initial data and the
+* source step leave in the cells they excise.
+*
+* @param excision_threshold Excision threshold (lapse).
+* @param q Conserved variable vector.
+* @return Whether the state is excised.
+*/
+GKYL_CU_DH static inline bool
+gkyl_vacuum_einstein_is_excised(double excision_threshold, const double q[64])
+{
+  return (q[9] < excision_threshold) || (q[9] == 0.0);
+}
+
+/**
 * Compute flux vector. Assumes rotation to local coordinate system.
 *
 * @param excision_threshold Excision threshold (lapse).
