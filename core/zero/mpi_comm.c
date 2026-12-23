@@ -778,6 +778,12 @@ mpi_comm_new(const struct gkyl_mpi_comm_inp *inp, const struct extra_mpi_comm_in
   mpi->mcomm = inp->mpi_comm;
   mpi->sync_corners = inp->sync_corners;
 
+  // Predefined attributes need not be present on split communicators.
+  int *tag_ub = 0, has_tag_ub = 0;
+  MPI_Comm_get_attr(MPI_COMM_WORLD, MPI_TAG_UB, &tag_ub, &has_tag_ub);
+  assert(has_tag_ub && tag_ub);
+  mpi->tag_ub = *tag_ub;
+
   int comm_size;
   MPI_Comm_size(inp->mpi_comm, &comm_size);
 

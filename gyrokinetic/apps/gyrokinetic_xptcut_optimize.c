@@ -1393,7 +1393,6 @@ static const double XPT_APPLY_MIN_RELATIVE_IMPROVEMENT = 0.05;
 
 enum xpt_apply_status {
   XPT_APPLY_NOT_USEFUL = 0, // Recommended improvement is below the usefulness threshold.
-  XPT_APPLY_NO_VALID_CANDIDATE, // No improving candidate was recommended by the search.
   XPT_APPLY_APPLIED, // The selected coefficient was installed in the paired block geometry.
   XPT_APPLY_INVALID_BASELINE, // Zero-displacement trial failed validation.
   XPT_APPLY_REVALIDATION_FAILED // Fresh validation refused the recommended coefficient.
@@ -1411,8 +1410,6 @@ xpt_apply_status_name(enum xpt_apply_status status)
   switch (status) {
     case XPT_APPLY_NOT_USEFUL:
       return "not_useful";
-    case XPT_APPLY_NO_VALID_CANDIDATE:
-      return "no_valid_candidate";
     case XPT_APPLY_APPLIED:
       return "applied";
     case XPT_APPLY_INVALID_BASELINE:
