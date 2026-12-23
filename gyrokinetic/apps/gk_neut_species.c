@@ -305,10 +305,10 @@ gk_neut_species_write_dynamic(
   struct gkyl_msgpack_data *mt =
     gkyl_msgpack_create_union(sizeof(io_meta_len) / sizeof(int), io_meta_len, io_meta);
 
-  const char *fmt = "%s-%s_%d.gkyl";
-  int sz = gkyl_calc_strlen(fmt, app->name, gkns->info.name, frame);
+  const char *fmt = "%s%s_%d.gkyl";
+  int sz = gkyl_calc_strlen(fmt, app->io_prefix, gkns->info.name, frame);
   char fileNm[sz + 1]; // Ensures no buffer overflow.
-  snprintf(fileNm, sizeof fileNm, fmt, app->name, gkns->info.name, frame);
+  snprintf(fileNm, sizeof fileNm, fmt, app->io_prefix, gkns->info.name, frame);
 
   // Copy data from device to host before writing it out.
   if (app->use_gpu) {
@@ -361,14 +361,14 @@ gk_neut_species_write_mom_dynamic(
     struct gkyl_msgpack_data *mt =
       gkyl_msgpack_create_union(sizeof(io_meta_len) / sizeof(int), io_meta_len, io_meta);
 
-    const char *fmt = "%s-%s_%s_%d.gkyl";
+    const char *fmt = "%s%s_%s_%d.gkyl";
     int sz = gkyl_calc_strlen(
-      fmt, app->name, gkns->info.name, gkyl_distribution_moments_strs[gkns->info.diag_moments[m]],
-      frame
+      fmt, app->io_prefix, gkns->info.name,
+      gkyl_distribution_moments_strs[gkns->info.diag_moments[m]], frame
     );
     char fileNm[sz + 1]; // ensures no buffer overflow
     snprintf(
-      fileNm, sizeof fileNm, fmt, app->name, gkns->info.name,
+      fileNm, sizeof fileNm, fmt, app->io_prefix, gkns->info.name,
       gkyl_distribution_moments_strs[gkns->info.diag_moments[m]], frame
     );
 

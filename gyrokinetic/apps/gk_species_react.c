@@ -393,14 +393,14 @@ gks_react_write_enabled(
     }
 
     if (gkr->react_id[ridx] == GKYL_REACT_IZ) {
-      const char *fmt = "%s-%s_%s_react_iz_%s_%d.gkyl";
+      const char *fmt = "%s%s_%s_react_iz_%s_%d.gkyl";
       int sz = gkyl_calc_strlen(
-        fmt, app->name, gkr->react_type[ridx].ion_nm, gkr->react_type[ridx].elc_nm,
+        fmt, app->io_prefix, gkr->react_type[ridx].ion_nm, gkr->react_type[ridx].elc_nm,
         gkr->react_type[ridx].donor_nm, frame
       );
       char fileNm[sz + 1]; // ensures no buffer overflow
       snprintf(
-        fileNm, sizeof fileNm, fmt, app->name, gkr->react_type[ridx].ion_nm,
+        fileNm, sizeof fileNm, fmt, app->io_prefix, gkr->react_type[ridx].ion_nm,
         gkr->react_type[ridx].elc_nm, gkr->react_type[ridx].donor_nm, frame
       );
 
@@ -417,14 +417,14 @@ gks_react_write_enabled(
       );
     }
     if (gkr->react_id[ridx] == GKYL_REACT_RECOMB) {
-      const char *fmt = "%s-%s_%s_react_recomb_%s_%d.gkyl";
+      const char *fmt = "%s%s_%s_react_recomb_%s_%d.gkyl";
       int sz = gkyl_calc_strlen(
-        fmt, app->name, gks->info.name, gkr->react_type[ridx].elc_nm,
+        fmt, app->io_prefix, gks->info.name, gkr->react_type[ridx].elc_nm,
         gkr->react_type[ridx].recvr_nm, frame
       );
       char fileNm[sz + 1]; // ensures no buffer overflow
       snprintf(
-        fileNm, sizeof fileNm, fmt, app->name, gks->info.name, gkr->react_type[ridx].elc_nm,
+        fileNm, sizeof fileNm, fmt, app->io_prefix, gks->info.name, gkr->react_type[ridx].elc_nm,
         gkr->react_type[ridx].recvr_nm, frame
       );
 
@@ -441,13 +441,14 @@ gks_react_write_enabled(
       );
     }
     if (gkr->react_id[ridx] == GKYL_REACT_CX) {
-      const char *fmt = "%s-%s_react_cx_%s_%d.gkyl";
-      int sz =
-        gkyl_calc_strlen(fmt, app->name, gks->info.name, gkr->react_type[ridx].partner_nm, frame);
+      const char *fmt = "%s%s_react_cx_%s_%d.gkyl";
+      int sz = gkyl_calc_strlen(
+        fmt, app->io_prefix, gks->info.name, gkr->react_type[ridx].partner_nm, frame
+      );
       char fileNm[sz + 1]; // ensures no buffer overflow
       snprintf(
-        fileNm, sizeof fileNm, fmt, app->name, gks->info.name, gkr->react_type[ridx].partner_nm,
-        frame
+        fileNm, sizeof fileNm, fmt, app->io_prefix, gks->info.name,
+        gkr->react_type[ridx].partner_nm, frame
       );
 
       struct gkyl_msgpack_map_elem desc[] = {

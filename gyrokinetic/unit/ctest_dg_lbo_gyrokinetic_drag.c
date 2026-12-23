@@ -118,7 +118,7 @@ lbo_env_release(struct lbo_env *e)
 }
 
 void
-test_lbo_drag_ctor()
+test_lbo_drag_ctor_ho()
 {
   struct lbo_env e;
   lbo_env_init(&e);
@@ -151,7 +151,7 @@ test_lbo_drag_ctor()
 }
 
 void
-test_lbo_drag_acquire()
+test_lbo_drag_acquire_ho()
 {
   struct lbo_env e;
   lbo_env_init(&e);
@@ -170,7 +170,7 @@ test_lbo_drag_acquire()
 }
 
 TEST_LIST = {
-  {"lbo_drag_ctor", test_lbo_drag_ctor},
-  {"lbo_drag_acquire", test_lbo_drag_acquire},
+  {"lbo_drag_ctor_ho", test_lbo_drag_ctor_ho},
+  {"lbo_drag_acquire_ho", test_lbo_drag_acquire_ho},
   {NULL, NULL}
 };

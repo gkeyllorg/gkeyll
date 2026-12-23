@@ -43,7 +43,7 @@ proj_func3d(double t, const double *xn, double *fout, void *ctx)
 }
 
 void
-test_p1_deflated()
+check_p1_deflated()
 {
   // create  grid, ranges, basis
   double lower[] = {0.0, -1.5}, upper[] = {1.5, 1.5};
@@ -193,7 +193,7 @@ test_p1_deflated()
 }
 
 void
-test_p1_deflated_3d()
+check_p1_deflated_3d()
 {
   // create  grid, ranges, basis
   double lower[] = {0.0, -1.5, -2}, upper[] = {1.5, 1.5, 2};
@@ -343,8 +343,39 @@ test_p1_deflated_3d()
   gkyl_deflate_zsurf_release(deflator_up);
 }
 
+#ifdef GKYL_HAVE_CUDA
+static void
+test_p1_deflated_dev(void)
+{
+  check_p1_deflated();
+}
+
+static void
+test_p1_deflated_3d_dev(void)
+{
+  check_p1_deflated_3d();
+}
+#else
+static void
+test_p1_deflated_ho(void)
+{
+  check_p1_deflated();
+}
+
+static void
+test_p1_deflated_3d_ho(void)
+{
+  check_p1_deflated_3d();
+}
+#endif
+
 TEST_LIST = {
-  {"test_p1_deflated", test_p1_deflated},
-  {"test_p1_deflated_3d", test_p1_deflated_3d},
+#ifdef GKYL_HAVE_CUDA
+  {"test_p1_deflated_dev", test_p1_deflated_dev},
+  {"test_p1_deflated_3d_dev", test_p1_deflated_3d_dev},
+#else
+  {"test_p1_deflated_ho", test_p1_deflated_ho},
+  {"test_p1_deflated_3d_ho", test_p1_deflated_3d_ho},
+#endif
   {NULL, NULL}
 };

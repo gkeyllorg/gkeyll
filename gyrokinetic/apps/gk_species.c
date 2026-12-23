@@ -279,10 +279,10 @@ gk_species_write_vcutsq(
   struct gkyl_msgpack_data *mt =
     gkyl_msgpack_create_union(sizeof(io_meta_len) / sizeof(int), io_meta_len, io_meta);
 
-  const char *fmt = "%s-%s_bc_%s%s_vcutsq_%d.gkyl";
-  int sz = gkyl_calc_strlen(fmt, app->name, gks->info.name, dir_str, edge_str, frame);
+  const char *fmt = "%s%s_bc_%s%s_vcutsq_%d.gkyl";
+  int sz = gkyl_calc_strlen(fmt, app->io_prefix, gks->info.name, dir_str, edge_str, frame);
   char fileNm[sz + 1]; // ensures no buffer overflow
-  snprintf(fileNm, sizeof fileNm, fmt, app->name, gks->info.name, dir_str, edge_str, frame);
+  snprintf(fileNm, sizeof fileNm, fmt, app->io_prefix, gks->info.name, dir_str, edge_str, frame);
 
   gkyl_bc_sheath_gyrokinetic_write_vcutsq(bc_sheath, mt, fileNm);
 
@@ -320,10 +320,10 @@ gk_species_write_dynamic(gkyl_gyrokinetic_app *app, struct gk_species *gks, doub
   struct gkyl_msgpack_data *mt =
     gkyl_msgpack_create_union(sizeof(io_meta_len) / sizeof(int), io_meta_len, io_meta);
 
-  const char *fmt = "%s-%s_%d.gkyl";
-  int sz = gkyl_calc_strlen(fmt, app->name, gks->info.name, frame);
+  const char *fmt = "%s%s_%d.gkyl";
+  int sz = gkyl_calc_strlen(fmt, app->io_prefix, gks->info.name, frame);
   char fileNm[sz + 1]; // ensures no buffer overflow
-  snprintf(fileNm, sizeof fileNm, fmt, app->name, gks->info.name, frame);
+  snprintf(fileNm, sizeof fileNm, fmt, app->io_prefix, gks->info.name, frame);
 
   // copy data from device to host before writing it out
   if (app->use_gpu) {
@@ -382,10 +382,10 @@ gk_species_write_cfl_enabled(gkyl_gyrokinetic_app *app, struct gk_species *gks, 
   struct gkyl_msgpack_data *mt =
     gkyl_msgpack_create_union(sizeof(io_meta_len) / sizeof(int), io_meta_len, io_meta);
 
-  const char *fmt = "%s-%s_cflrate_%d.gkyl";
-  int sz = gkyl_calc_strlen(fmt, app->name, gks->info.name, frame);
+  const char *fmt = "%s%s_cflrate_%d.gkyl";
+  int sz = gkyl_calc_strlen(fmt, app->io_prefix, gks->info.name, frame);
   char fileNm[sz + 1]; // ensures no buffer overflow
-  snprintf(fileNm, sizeof fileNm, fmt, app->name, gks->info.name, frame);
+  snprintf(fileNm, sizeof fileNm, fmt, app->io_prefix, gks->info.name, frame);
   gkyl_array_copy(gks->cflrate_ho, gks->cflrate);
   gkyl_comm_array_write(gks->comm, &gks->grid, &gks->local, mt, gks->cflrate_ho, fileNm);
 
@@ -438,14 +438,14 @@ gk_species_write_mom_dynamic(gkyl_gyrokinetic_app *app, struct gk_species *gks, 
     struct gkyl_msgpack_data *mt =
       gkyl_msgpack_create_union(sizeof(io_meta_len) / sizeof(int), io_meta_len, io_meta);
 
-    const char *fmt = "%s-%s_%s_%d.gkyl";
+    const char *fmt = "%s%s_%s_%d.gkyl";
     int sz = gkyl_calc_strlen(
-      fmt, app->name, gks->info.name, gkyl_distribution_moments_strs[gks->info.diag_moments[m]],
-      frame
+      fmt, app->io_prefix, gks->info.name,
+      gkyl_distribution_moments_strs[gks->info.diag_moments[m]], frame
     );
     char fileNm[sz + 1]; // ensures no buffer overflow
     snprintf(
-      fileNm, sizeof fileNm, fmt, app->name, gks->info.name,
+      fileNm, sizeof fileNm, fmt, app->io_prefix, gks->info.name,
       gkyl_distribution_moments_strs[gks->info.diag_moments[m]], frame
     );
 
@@ -574,10 +574,10 @@ gk_species_write_L2norm_dynamic(gkyl_gyrokinetic_app *app, struct gk_species *gk
   gkyl_comm_get_rank(app->comm, &rank);
   if (rank == 0) {
     // Write the L2 norm.
-    const char *fmt = "%s-%s_%s.gkyl";
-    int sz = gkyl_calc_strlen(fmt, app->name, gks->info.name, "L2norm");
+    const char *fmt = "%s%s_%s.gkyl";
+    int sz = gkyl_calc_strlen(fmt, app->io_prefix, gks->info.name, "L2norm");
     char fileNm[sz + 1]; // ensures no buffer overflow
-    snprintf(fileNm, sizeof fileNm, fmt, app->name, gks->info.name, "L2norm");
+    snprintf(fileNm, sizeof fileNm, fmt, app->io_prefix, gks->info.name, "L2norm");
 
     if (gks->is_first_L2norm_write_call) {
       struct gkyl_msgpack_map_elem io_meta_phi[] = {

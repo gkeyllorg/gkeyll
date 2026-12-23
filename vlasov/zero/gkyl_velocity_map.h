@@ -73,6 +73,21 @@ void gkyl_velocity_map_write(
 );
 
 /**
+ * Write the velocity map and its Jacobian with application metadata.
+ *
+ * @param gvm Velocity map object.
+ * @param species_comm Species communicator.
+ * @param prefix Filename prefix, including the separator before the species name.
+ * @param species_name Name of the species.
+ * @param num_meta Number of application metadata entries.
+ * @param extra Application metadata, or NULL when num_meta is zero; must not contain value_form.
+ */
+void gkyl_velocity_map_write_wmeta(
+  const struct gkyl_velocity_map *gvm, struct gkyl_comm *species_comm, const char *prefix,
+  const char *species_name, int num_meta, const struct gkyl_msgpack_map_elem *extra
+);
+
+/**
  * Evaluate the velocity mappings at the v-space boundary to get the
  * boundary velocity values. NOTE: done on the host.
  *

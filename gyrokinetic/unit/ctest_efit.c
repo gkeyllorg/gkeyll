@@ -3,6 +3,7 @@
 #include <math.h>
 #include <string.h>
 #include <stdlib.h>
+#include <stdint.h>
 #include <unistd.h>
 #include <acutest.h>
 #include <gkyl_array.h>
@@ -865,7 +866,312 @@ test_efit_ltx_ho()
   gkyl_efit_release(efit);
 }
 
+// A translated file must place its limiter and flux in the same reflected frame.
+static void
+test_efit_limiter_coordinates_ho(void)
+{
+  const double shift = 0.75, zr[] = {-0.45, -0.45, 0.35, 0.35};
+  const double rr[] = {1.05, 1.95, 1.95, 1.05};
+  for (int upper = 0; upper < 2; ++upper) {
+    for (int reflect = 0; reflect < 2; ++reflect) {
+      double (*flux)(double, double) = upper ? flux_upper_null : flux_lower_null;
+      double boundary = flux_lower_null(1.427, -0.29);
+      char source[] = "gkyl_efit_wall_source_XXXXXX", target[] = "gkyl_efit_wall_shift_XXXXXX";
+      write_analytic_eqdsk(source, flux, boundary, 17, 0);
+      int fd = mkstemp(target);
+      TEST_ASSERT(fd >= 0);
+      FILE *input = fopen(source, "r"), *output = fdopen(fd, "w");
+      char header[256];
+      TEST_ASSERT(input && output && fgets(header, sizeof header, input));
+      fputs(header, output);
+
+      // Translate the box and give the file axis a distinct height. Reflection
+      // follows main's box-center convention, not the input magnetic-axis height.
+      double value;
+      int index = 0;
+      while (fscanf(input, "%lf", &value) == 1) {
+        if (index == 4 || index == 6 || index == 15) {
+          value += shift;
+        }
+        if (index == 6 || index == 15) {
+          value += 0.125;
+        }
+        fprintf(output, "%.17g\n", value);
+        ++index;
+      }
+      fputs("0 4\n", output);
+      for (int k = 0; k < 4; ++k) {
+        fprintf(output, "%.17g %.17g\n", rr[k], zr[k] + shift);
+      }
+      fclose(input);
+      TEST_ASSERT(fclose(output) == 0);
+
+      struct gkyl_efit_inp inp = {.rz_poly_order = 2, .flux_poly_order = 1, .reflect = reflect};
+      snprintf(inp.filepath, sizeof inp.filepath, "%s", target);
+      gkyl_efit *actual = gkyl_efit_new(&inp);
+      gkyl_efit *reference = read_analytic_efit(flux, boundary, 2, 17, reflect, 0);
+      TEST_ASSERT(actual && actual->limiter_status == 1 && actual->limiter_n == 4);
+      TEST_CHECK(actual->limiter_xpt_filter);
+      TEST_CHECK(actual->num_xpts_cubic == (reflect ? 2 : 1));
+      double expected_null = reflect ? -0.29 : (upper ? 0.29 : -0.29) + shift;
+      TEST_CHECK(fabs(actual->Zxpt_cubic[0] - expected_null) < 0.01);
+      check_same_array(reference->psizr_cubic, actual->psizr_cubic, &actual->rzlocal_cubic);
+      for (int k = 0; k < 4; ++k) {
+        double expected = reflect ? (upper ? -zr[k] : zr[k]) : zr[k] + shift;
+        TEST_CHECK(fabs(actual->limiter_Z[k] - expected) < 1e-14);
+        TEST_CHECK(actual->limiter_R[k] == rr[k]);
+      }
+      gkyl_efit_release(reference);
+      gkyl_efit_release(actual);
+      unlink(source);
+      unlink(target);
+    }
+  }
+}
+
+// The plasma well is at Z=0 with a saddle below it; a detached well lies above.
+static int detached_flip;
+static double detached_external, detached_scale;
+static double
+flux_detached_vessel(double R, double Z)
+{
+  const double knots[] = {-0.5, -0.25, 0, 0.125, 0.25, 0.375, 0.5};
+  const double values[] = {-0.10, 0.09, 0, 0.30, -0.05, detached_external, -0.07};
+  if (detached_flip) {
+    Z = -Z;
+  }
+  int i = 0;
+  while (i < 5 && Z > knots[i + 1]) {
+    ++i;
+  }
+  double t = (Z - knots[i]) / (knots[i + 1] - knots[i]);
+  return detached_scale *
+         ((R - 1.5) * (R - 1.5) + values[i] + (values[i + 1] - values[i]) * t * t * (3 - 2 * t));
+}
+
+static void
+test_efit_vessel_saddles_ho(void)
+{
+  for (detached_flip = 0; detached_flip < 2; ++detached_flip) {
+    for (int sign = -1; sign <= 1; sign += 2) {
+      for (int scaled = 0; scaled < 2; ++scaled) {
+        for (int reflect = 0; reflect < 2; ++reflect) {
+          char label[96];
+          snprintf(
+            label, sizeof label, "upper=%d external_sign=%d scaled=%d reflect=%d", detached_flip,
+            sign, scaled, reflect
+          );
+          TEST_CASE(label);
+          detached_external = sign * 0.01;
+          detached_scale = scaled ? -2.0 : 1.0;
+          double offset = scaled ? 8.0 : 0.0;
+          char path[] = "gkyl_efit_vessel_XXXXXX";
+          write_analytic_eqdsk(path, flux_detached_vessel, detached_scale * 0.09, 65, offset);
+
+          // The asymmetric vessel contains the axis and plasma saddle only.
+          FILE *file = fopen(path, "a");
+          TEST_ASSERT(file != NULL);
+          double r[] = {1.1, 1.9, 1.9, 1.1}, z[] = {-0.35, -0.35, 0.05, 0.05};
+          fputs("0 4\n", file);
+          for (int k = 0; k < 4; ++k) {
+            int vertex = scaled ? 3 - k : k;
+            fprintf(file, "%.17g %.17g\n", r[vertex], detached_flip ? -z[vertex] : z[vertex]);
+          }
+          TEST_ASSERT(fclose(file) == 0);
+          struct gkyl_efit_inp inp = {
+            .rz_poly_order = 2,
+            .flux_poly_order = 1,
+            .reflect = reflect,
+            .eqdsk_cocos_index = 3,
+          };
+          snprintf(inp.filepath, sizeof inp.filepath, "%s", path);
+          gkyl_efit *efit = gkyl_efit_new(&inp);
+          TEST_ASSERT(efit != NULL);
+
+          // Both representations must use the enclosed well, even when the
+          // external saddle is closer to the axis in flux on the other half.
+          TEST_CHECK(efit->limiter_xpt_filter);
+          TEST_CHECK(efit->num_xpts_cubic == (reflect ? 2 : 1));
+          TEST_CHECK(efit->num_xpts == (reflect ? 2 : 1));
+          TEST_CHECK(fabs((efit->psisep_cubic - offset) / detached_scale - 0.09) < 1e-3);
+          TEST_CHECK(fabs((efit->psisep - offset) / detached_scale - 0.09) < 1e-3);
+          double expected_z = !reflect && detached_flip ? 0.25 : -0.25;
+          TEST_CHECK(fabs(efit->Zxpt_cubic[0] - expected_z) < 0.01);
+          TEST_CHECK(fabs(efit->Zxpt[0] - expected_z) < 0.01);
+          gkyl_efit_release(efit);
+          unlink(path);
+        }
+      }
+    }
+  }
+}
+
+static void
+test_efit_vessel_outline_ho(void)
+{
+  // Repeated consecutive and closing vertices do not change a simple outline.
+  double r[] = {1, 2, 2, 2, 1, 1}, z[] = {-1, -1, -1, 1, 1, -1};
+  struct gkyl_efit e = {.limiter_status = 1, .limiter_n = 6, .limiter_R = r, .limiter_Z = z};
+  TEST_CHECK(efit_limiter_filter_reason(&e) == NULL);
+  const double points[][2] = {{1, -1}, {2, -1},   {2, 1},   {1, 1},  {1, 0},
+                              {2, 0},  {1.5, -1}, {1.5, 1}, {1.5, 0}};
+  for (int k = 0; k < sizeof points / sizeof points[0]; ++k) {
+    TEST_CHECK(
+      efit_outline_contains(6, r, z, points[k][0], points[k][1], 8 * DBL_EPSILON, 8 * DBL_EPSILON)
+    );
+  }
+  TEST_CHECK(!efit_outline_contains(6, r, z, 2 + 1e-10, 0, 8 * DBL_EPSILON, 8 * DBL_EPSILON));
+  TEST_CHECK(!efit_outline_contains(6, r, z, 1 - 1e-10, 0, 8 * DBL_EPSILON, 8 * DBL_EPSILON));
+
+  // A concave vessel includes both arms and their boundary, but excludes the notch.
+  const double concave_r[] = {1, 3, 3, 2, 2, 1}, concave_z[] = {0, 0, 1, 1, 2, 2};
+  for (int reverse = 0; reverse < 2; ++reverse) {
+    double ordered_r[6], ordered_z[6];
+    for (int k = 0; k < 6; ++k) {
+      int vertex = reverse ? 5 - k : k;
+      ordered_r[k] = concave_r[vertex];
+      ordered_z[k] = concave_z[vertex];
+    }
+    e.limiter_R = ordered_r;
+    e.limiter_Z = ordered_z;
+    TEST_CHECK(efit_limiter_filter_reason(&e) == NULL);
+    const double included[][2] = {{1.5, 1.5}, {2.5, 0.5}, {2, 1}, {2, 1.5}, {2.5, 1}};
+    for (int k = 0; k < sizeof included / sizeof included[0]; ++k) {
+      TEST_CHECK(efit_outline_contains(
+        6, ordered_r, ordered_z, included[k][0], included[k][1], 8 * DBL_EPSILON, 8 * DBL_EPSILON
+      ));
+    }
+    TEST_CHECK(
+      !efit_outline_contains(6, ordered_r, ordered_z, 2.5, 1.5, 8 * DBL_EPSILON, 8 * DBL_EPSILON)
+    );
+  }
+
+  // Crossings, nonadjacent touches, collinear retracing and zero area are unavailable.
+  double bad_r[][6] = {{1, 2, 1, 2}, {1, 2, 2, 1.5, 1, 1.5}, {1, 2, 1.5, 2, 1}, {1, 1.5, 2}};
+  double bad_z[][6] = {{-1, 1, 1, -1}, {-1, -1, 1, 0, 1, 0}, {-1, -1, -1, 1, 1}, {0, 0, 0}};
+  int counts[] = {4, 6, 5, 3};
+  for (int k = 0; k < 4; ++k) {
+    e.limiter_n = counts[k];
+    e.limiter_R = bad_r[k];
+    e.limiter_Z = bad_z[k];
+    TEST_CHECK(efit_limiter_filter_reason(&e) != NULL);
+  }
+  e.limiter_n = 6;
+  e.limiter_R = r;
+  e.limiter_Z = z;
+  uint64_t nan_bits = UINT64_C(0x7ff8000000000000);
+  memcpy(&z[1], &nan_bits, sizeof z[1]);
+  TEST_CHECK(efit_limiter_filter_reason(&e) != NULL);
+}
+
+static void
+test_efit_vessel_fallback_ho(void)
+{
+  detached_flip = 0;
+  detached_external = 0.01;
+  detached_scale = 1.0;
+  gkyl_efit *reference = read_analytic_efit(flux_detached_vessel, 0.09, 2, 65, true, 0);
+  const char *tails[] = {
+    "0 0\n", "0 2\n1 0\n2 0\n", "0 3\n1 0\n1.5 0\n2 0\n", "0 4\n1 -0.4\n2 0.4\n1 0.4\n2 -0.4\n",
+    "0 3\n1 0\n"
+  };
+  for (int k = 0; k < sizeof tails / sizeof tails[0]; ++k) {
+    char label[64];
+    snprintf(label, sizeof label, "unavailable outline %d", k);
+    TEST_CASE(label);
+    char path[] = "gkyl_efit_vessel_bad_XXXXXX";
+    write_analytic_eqdsk(path, flux_detached_vessel, 0.09, 65, 0);
+    FILE *file = fopen(path, "a");
+    TEST_ASSERT(file != NULL);
+    fputs(tails[k], file);
+    TEST_ASSERT(fclose(file) == 0);
+    struct gkyl_efit_inp inp = {.rz_poly_order = 2, .flux_poly_order = 1, .reflect = true};
+    snprintf(inp.filepath, sizeof inp.filepath, "%s", path);
+    gkyl_efit *actual = gkyl_efit_new(&inp);
+    TEST_ASSERT(actual != NULL);
+
+    TEST_CHECK(!actual->limiter_xpt_filter);
+    TEST_CHECK(actual->num_xpts_cubic == reference->num_xpts_cubic);
+    TEST_CHECK(actual->num_xpts == reference->num_xpts);
+    TEST_CHECK(actual->psisep_cubic == reference->psisep_cubic);
+    TEST_CHECK(actual->psisep == reference->psisep);
+    check_same_array(reference->psizr_cubic, actual->psizr_cubic, &actual->rzlocal_cubic);
+    gkyl_efit_release(actual);
+    unlink(path);
+  }
+  gkyl_efit_release(reference);
+
+  // A valid vessel and an explicit search polygon are intersected, never alternatives.
+  for (int polygon = 0; polygon < 2; ++polygon) {
+    char path[] = "gkyl_efit_vessel_empty_XXXXXX";
+    write_analytic_eqdsk(path, flux_detached_vessel, 0.09, 65, 0);
+    FILE *file = fopen(path, "a");
+    TEST_ASSERT(file != NULL);
+    double bottom = polygon ? -0.35 : -0.04;
+    fprintf(file, "0 4\n1.1 %.17g\n1.9 %.17g\n1.9 0.04\n1.1 0.04\n", bottom, bottom);
+    TEST_ASSERT(fclose(file) == 0);
+    double r[] = {1.1, 1.9, 1.9, 1.1}, z[] = {-0.45, -0.45, -0.32, -0.32};
+    struct gkyl_efit_inp inp = {
+      .rz_poly_order = 2,
+      .flux_poly_order = 1,
+      .reflect = true,
+      .xpt_bound_n = polygon ? 4 : 0,
+      .xpt_bound_R = r,
+      .xpt_bound_Z = z,
+    };
+    snprintf(inp.filepath, sizeof inp.filepath, "%s", path);
+    gkyl_efit *actual = gkyl_efit_new(&inp);
+    TEST_ASSERT(actual != NULL);
+    TEST_CHECK(actual->limiter_xpt_filter);
+    TEST_CHECK(actual->num_xpts == 0);
+    TEST_CHECK(actual->num_xpts_cubic == 0);
+    gkyl_efit_release(actual);
+    unlink(path);
+  }
+}
+
+// A missing DG saddle may fall back only to an admissible cubic location.
+static void
+test_efit_vessel_quad_fallback_ho(void)
+{
+  char path[] = "gkyl_efit_vessel_quad_XXXXXX";
+  detached_flip = 0;
+  detached_external = 0.01;
+  detached_scale = 1.0;
+  write_analytic_eqdsk(path, flux_detached_vessel, 0.09, 65, 0);
+  FILE *file = fopen(path, "a");
+  TEST_ASSERT(file != NULL);
+  fputs("0 4\n1.1 -0.35\n1.9 -0.35\n1.9 0.05\n1.1 0.05\n", file);
+  TEST_ASSERT(fclose(file) == 0);
+  struct gkyl_efit_inp inp = {.rz_poly_order = 2, .flux_poly_order = 1};
+  snprintf(inp.filepath, sizeof inp.filepath, "%s", path);
+  gkyl_efit *efit = gkyl_efit_new(&inp);
+  TEST_ASSERT(efit != NULL);
+  TEST_ASSERT(efit->num_xpts_cubic == 1);
+
+  // Force the no-quadratic-saddle path without changing the cubic representation.
+  gkyl_array_clear(efit->psizr, 0.0);
+  double r[2], z[2];
+  int count = find_xpts(efit, NULL, 1, efit->Rxpt_cubic, efit->Zxpt_cubic, r, z);
+  TEST_CHECK(count == 1);
+  TEST_CHECK(efit->xpt_diag_fallback_to_cubic);
+  TEST_CHECK(r[0] == efit->Rxpt_cubic[0] && z[0] == efit->Zxpt_cubic[0]);
+
+  // Even an explicitly supplied fallback target cannot bypass the vessel gate.
+  double outside_r = 1.5, outside_z = 0.375;
+  count = find_xpts(efit, NULL, 1, &outside_r, &outside_z, r, z);
+  TEST_CHECK(count == 0);
+  TEST_CHECK(!efit->xpt_diag_fallback_to_cubic);
+  gkyl_efit_release(efit);
+  unlink(path);
+}
+
 TEST_LIST = {
+  {"test_efit_vessel_quad_fallback_ho", test_efit_vessel_quad_fallback_ho},
+  {"test_efit_vessel_saddles_ho", test_efit_vessel_saddles_ho},
+  {"test_efit_vessel_outline_ho", test_efit_vessel_outline_ho},
+  {"test_efit_vessel_fallback_ho", test_efit_vessel_fallback_ho},
+  {"test_efit_limiter_coordinates_ho", test_efit_limiter_coordinates_ho},
   {"test_efit_reflected_flux_offset_ho", test_efit_reflected_flux_offset_ho},
   {"test_efit_reflected_null_pair_ho", test_efit_reflected_null_pair_ho},
   {"test_efit_reflected_prefer_cubic_ho", test_efit_reflected_prefer_cubic_ho},
