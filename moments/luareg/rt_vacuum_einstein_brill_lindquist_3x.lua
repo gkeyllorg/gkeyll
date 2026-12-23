@@ -13,7 +13,6 @@
 -- 1.5e-2). Lua twin of creg/rt_vacuum_einstein_brill_lindquist_3x.c.
 
 local Moments = G0.Moments
-local VacuumEinstein = G0.Moments.Eq.VacuumEinstein
 
 -- Spacetime parameters (using geometric units).
 mass1 = 0.5 -- Mass of the first black hole.
@@ -79,11 +78,9 @@ momentApp = Moments.App.new {
   -- Evolved spacetime.
   spacetime = Moments.Spacetime.new {
     evolve = true,
-    equation = VacuumEinstein.new {
-      excisionThreshold = excision_threshold,
-      spacetimeSlicing = spacetime_slicing,
-      spacetimeEvolution = spacetime_evolution
-    },
+    excisionThreshold = excision_threshold,
+    spacetimeSlicing = spacetime_slicing,
+    spacetimeEvolution = spacetime_evolution,
 
     metric = metric, -- Initial data: the state of the equation object of the metric.
 

@@ -14,6 +14,7 @@
 #include <gkyl_gr_spacetime.h>
 #include <gkyl_gr_stationary.h>
 #include <gkyl_wv_embed_geo.h>
+#include <gkyl_wv_vacuum_einstein.h>
 
 #include <time.h>
 
@@ -175,12 +176,19 @@ struct gkyl_moment_spacetime {
   // and the source of the equation object (source_step_func) split from the sweeps as the
   // sources of the species (source_split). An app with an evolved spacetime has no species, no
   // field, no mapping and no excision by the metric (the equation object excises the cells whose
-  // lapse falls below its threshold). The members below are those of an evolved spacetime: a
-  // fixed one takes no equation object and no initial condition.
+  // lapse falls below excision_threshold). The members below are those of an evolved spacetime: a
+  // fixed one takes none of them.
   bool evolve;
-  // Equation object of the evolved spacetime (gkyl_wv_vacuum_einstein.h,
-  // gkyl_wv_vacuum_einstein_conformal.h).
-  struct gkyl_wv_eqn *equation;
+  // Equation object of the evolved spacetime, which the app builds from the members below: the
+  // first-order Bona-Masso system (gkyl_wv_vacuum_einstein.h) or, with use_conformal, its
+  // conformal counterpart (gkyl_wv_vacuum_einstein_conformal.h).
+  // Lapse below which a cell is excised (default: 0, so that only cells with a zero or negative
+  // lapse are).
+  double excision_threshold;
+  enum gkyl_spacetime_slicing spacetime_slicing; // Slicing condition (default: geodesic).
+  enum gkyl_spacetime_evolution spacetime_evolution; // Evolution system (default: Ricci).
+  bool use_conformal; // Whether the equation object is that of the conformal system.
+  enum gkyl_wv_vacuum_einstein_rp rp_type; // Riemann solver of either system (default: HLL).
   enum gkyl_wave_limiter limiter; // Limiter of the evolved spacetime (default: monotonized centered).
   bool force_low_order_flux; // Whether the evolved spacetime takes the first-order fluxes only.
   // Initial condition of the evolved spacetime: GKYL_PROJ_FUNC (the default: init) or

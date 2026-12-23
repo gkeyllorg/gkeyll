@@ -9,7 +9,6 @@
 -- 0.234, 0.237). Lua twin of creg/rt_vacuum_einstein_gaugewave.c.
 
 local Moments = G0.Moments
-local VacuumEinstein = G0.Moments.Eq.VacuumEinstein
 
 -- Mathematical constants (dimensionless).
 pi = math.pi
@@ -63,11 +62,9 @@ momentApp = Moments.App.new {
   -- Evolved spacetime.
   spacetime = Moments.Spacetime.new {
     evolve = true,
-    equation = VacuumEinstein.new {
-      excisionThreshold = excision_threshold,
-      spacetimeSlicing = spacetime_slicing,
-      spacetimeEvolution = spacetime_evolution
-    },
+    excisionThreshold = excision_threshold,
+    spacetimeSlicing = spacetime_slicing,
+    spacetimeEvolution = spacetime_evolution,
 
     -- Initial conditions function.
     init = function (t, xn)

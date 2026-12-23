@@ -15,6 +15,29 @@ moment_spacetime_init_from_metric(double t, const double *xn, double *fout, void
   init_ctx->state_func(init_ctx->metric, t, xp, fout);
 }
 
+struct gkyl_wv_eqn *
+moment_spacetime_equation_new(const struct gkyl_moment_spacetime *mom_st)
+{
+  if (mom_st->use_conformal) {
+    return gkyl_wv_vacuum_einstein_conformal_inew(&(struct gkyl_wv_vacuum_einstein_conformal_inp){
+      .excision_threshold = mom_st->excision_threshold,
+      .spacetime_slicing = mom_st->spacetime_slicing,
+      .spacetime_evolution = mom_st->spacetime_evolution,
+      .rp_type = mom_st->rp_type == WV_VACUUM_EINSTEIN_RP_LAX ?
+                   WV_VACUUM_EINSTEIN_CONFORMAL_RP_LAX :
+                   WV_VACUUM_EINSTEIN_CONFORMAL_RP_HLL,
+      .use_gpu = false,
+    });
+  }
+  return gkyl_wv_vacuum_einstein_inew(&(struct gkyl_wv_vacuum_einstein_inp){
+    .excision_threshold = mom_st->excision_threshold,
+    .spacetime_slicing = mom_st->spacetime_slicing,
+    .spacetime_evolution = mom_st->spacetime_evolution,
+    .rp_type = mom_st->rp_type,
+    .use_gpu = false,
+  });
+}
+
 // Check the input of an evolved spacetime against the rest of the app.
 static void
 moment_spacetime_check_evolved(
@@ -22,12 +45,6 @@ moment_spacetime_check_evolved(
   const struct gkyl_moment_app *app
 )
 {
-  if (!mom_st->equation || (mom_st->equation->type != GKYL_EQN_VACUUM_EINSTEIN &&
-                            mom_st->equation->type != GKYL_EQN_VACUUM_EINSTEIN_CONFORMAL)) {
-    gkyl_exit("moment_spacetime: an evolved spacetime (spacetime.evolve) takes an equation object "
-              "of the Einstein equations (gkyl_wv_vacuum_einstein.h, "
-              "gkyl_wv_vacuum_einstein_conformal.h).");
-  }
   // Deferred, not fundamental: the coupling of matter and fields to the Einstein equations.
   if (mom->num_species > 0 || mom->field.init) {
     gkyl_exit("moment_spacetime: an app with an evolved spacetime has no species and no field "
@@ -109,9 +126,12 @@ moment_spacetime_init(
   st->use_excision = mom_st->use_excision;
 
   if (!st->evolve) {
-    if (mom_st->equation || mom_st->init || mom_st->proj_id != GKYL_PROJ_FUNC) {
-      gkyl_exit("moment_spacetime: the equation object and the initial condition of a spacetime "
-                "are those of an evolved spacetime (spacetime.evolve).");
+    bool has_equation = mom_st->excision_threshold != 0.0 || mom_st->spacetime_slicing ||
+                        mom_st->spacetime_evolution || mom_st->use_conformal || mom_st->rp_type;
+    if (has_equation || mom_st->init || mom_st->proj_id != GKYL_PROJ_FUNC) {
+      gkyl_exit("moment_spacetime: the equation object (excision_threshold, spacetime_slicing, "
+                "spacetime_evolution, use_conformal, rp_type) and the initial condition of a "
+                "spacetime are those of an evolved spacetime (spacetime.evolve).");
     }
     st->metric = mom_st->metric ? gkyl_gr_spacetime_acquire(mom_st->metric) : 0;
     return;
@@ -121,8 +141,8 @@ moment_spacetime_init(
 
   // The metric of an evolved spacetime is that of its initial data only.
   st->metric = 0;
-  st->equation = gkyl_wv_eqn_acquire(mom_st->equation);
-  int meqn = st->num_equations = mom_st->equation->num_equations;
+  st->equation = moment_spacetime_equation_new(mom_st);
+  int meqn = st->num_equations = st->equation->num_equations;
 
   st->ctx = mom_st->ctx;
   st->init = mom_st->init;
@@ -131,16 +151,15 @@ moment_spacetime_init(
     st->init_ctx = (struct moment_spacetime_init_ctx){
       .metric = gkyl_gr_spacetime_acquire(mom_st->metric),
       .ndim = app->ndim,
-      .state_func = mom_st->equation->type == GKYL_EQN_VACUUM_EINSTEIN ?
-                      gkyl_wv_vacuum_einstein_state_from_spacetime :
-                      gkyl_wv_vacuum_einstein_conformal_state_from_spacetime,
+      .state_func = mom_st->use_conformal ? gkyl_wv_vacuum_einstein_conformal_state_from_spacetime :
+                                            gkyl_wv_vacuum_einstein_state_from_spacetime,
     };
     st->init = moment_spacetime_init_from_metric;
     st->ctx = &st->init_ctx;
   }
   moment_phys_func_init(app, st->init, st->ctx, &st->init_func);
 
-  st->src = gkyl_wv_eqn_src_inew(&(struct gkyl_wv_eqn_src_inp){.equation = mom_st->equation});
+  st->src = gkyl_wv_eqn_src_inew(&(struct gkyl_wv_eqn_src_inp){.equation = st->equation});
 
   // choose default limiter
   enum gkyl_wave_limiter limiter = mom_st->limiter == 0 ? GKYL_MONOTONIZED_CENTERED :
@@ -158,7 +177,7 @@ moment_spacetime_init(
       .update_range_ext = &app->local_ext,
       .num_periodic_dir = is_periodic ? 1 : 0,
       .periodic_dirs = {d},
-      .equation = mom_st->equation,
+      .equation = st->equation,
       .split_type = GKYL_WAVE_QWAVE,
       .limiter = limiter,
       .num_up_dirs = app->is_dir_skipped[d] ? 0 : 1,
@@ -198,12 +217,10 @@ moment_spacetime_init(
     st->upper_bct[dir] =
       gkyl_app_topology_species_bc("spacetime", app->topology, dir, 1, bcs[dir]->upper.type);
     st->lower_bc[dir] = moment_spacetime_bc_new(
-      app, mom_st->equation, dir, GKYL_LOWER_EDGE, st->lower_bct[dir], bcs[dir]->lower.func,
-      mom_st->ctx
+      app, st->equation, dir, GKYL_LOWER_EDGE, st->lower_bct[dir], bcs[dir]->lower.func, mom_st->ctx
     );
     st->upper_bc[dir] = moment_spacetime_bc_new(
-      app, mom_st->equation, dir, GKYL_UPPER_EDGE, st->upper_bct[dir], bcs[dir]->upper.func,
-      mom_st->ctx
+      app, st->equation, dir, GKYL_UPPER_EDGE, st->upper_bct[dir], bcs[dir]->upper.func, mom_st->ctx
     );
     if ((st->lower_bct[dir] == GKYL_SPECIES_FIXED_FUNC ||
          st->upper_bct[dir] == GKYL_SPECIES_FIXED_FUNC) &&
@@ -221,7 +238,7 @@ moment_spacetime_init(
   }
   st->bc_buffer = mkarr(false, meqn, buff_sz);
 
-  st->integ_q = gkyl_dynvec_new(GKYL_DOUBLE, mom_st->equation->num_diag);
+  st->integ_q = gkyl_dynvec_new(GKYL_DOUBLE, st->equation->num_diag);
   st->is_first_q_write_call = true;
 }
 

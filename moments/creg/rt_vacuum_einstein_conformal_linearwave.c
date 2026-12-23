@@ -23,7 +23,6 @@
 #include <gkyl_moment_comms.h>
 #include <gkyl_moment_run.h>
 #include <gkyl_util.h>
-#include <gkyl_wv_vacuum_einstein_conformal.h>
 #include <gkyl_gr_minkowski.h>
 
 #include <gkyl_null_comm.h>
@@ -456,11 +455,6 @@ main(int argc, char **argv)
 
   int NX = APP_ARGS_CHOOSE(app_args.xcells[0], ctx.Nx);
 
-  // Conformal Einstein equations.
-  struct gkyl_wv_eqn *vacuum_einstein_conformal = gkyl_wv_vacuum_einstein_conformal_new(
-    ctx.excision_threshold, ctx.spacetime_slicing, ctx.spacetime_evolution, app_args.use_gpu
-  );
-
   // Create global range.
   // Moment app.
   struct gkyl_moment app_inp = {
@@ -481,7 +475,10 @@ main(int argc, char **argv)
     .spacetime =
       {
         .evolve = true,
-        .equation = vacuum_einstein_conformal,
+        .excision_threshold = ctx.excision_threshold,
+        .spacetime_slicing = ctx.spacetime_slicing,
+        .spacetime_evolution = ctx.spacetime_evolution,
+        .use_conformal = true,
         .init = evalVacuumEinsteinConformalInit,
         .ctx = &ctx,
       },
@@ -507,7 +504,6 @@ main(int argc, char **argv)
   int status = gkyl_moment_run_simulation(&run_inp);
 
   gkyl_moment_comms_release(comm);
-  gkyl_wv_eqn_release(vacuum_einstein_conformal);
   gkyl_gr_spacetime_release(ctx.spacetime);
 
 #ifdef GKYL_HAVE_MPI

@@ -18,7 +18,6 @@
 -- lapse. Lua twin of creg/rt_vacuum_einstein_conformal_brill_lindquist_3x.c.
 
 local Moments = G0.Moments
-local VacuumEinsteinConformal = G0.Moments.Eq.VacuumEinsteinConformal
 
 -- Spacetime parameters (using geometric units).
 mass1 = 0.5 -- Mass of the first black hole.
@@ -84,11 +83,10 @@ momentApp = Moments.App.new {
   -- Evolved spacetime.
   spacetime = Moments.Spacetime.new {
     evolve = true,
-    equation = VacuumEinsteinConformal.new {
-      excisionThreshold = excision_threshold,
-      spacetimeSlicing = spacetime_slicing,
-      spacetimeEvolution = spacetime_evolution
-    },
+    excisionThreshold = excision_threshold,
+    spacetimeSlicing = spacetime_slicing,
+    spacetimeEvolution = spacetime_evolution,
+    useConformal = true,
 
     metric = metric, -- Initial data: the state of the equation object of the metric.
 

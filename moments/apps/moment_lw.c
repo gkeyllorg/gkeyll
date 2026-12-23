@@ -30,7 +30,6 @@
 #include <gkyl_wv_gr_euler.h>
 #include <gkyl_wv_gr_medium.h>
 #include <gkyl_wv_vacuum_einstein.h>
-#include <gkyl_wv_vacuum_einstein_conformal.h>
 #include <gkyl_wv_gr_twofluid.h>
 #include <gkyl_wv_gr_twofluid_tetrad.h>
 #include <gkyl_wv_gr_mhd.h>
@@ -307,16 +306,9 @@ static const struct gkyl_str_int_pair gr_mhd_rp_type[] =
 // Coupled fluid-Einstein Riemann problem (plane-polarized Gowdy spacetimes) -> enum map.
 static const struct gkyl_str_int_pair gr_medium_rp_type[] = {{"lax", WV_GR_MEDIUM_RP_LAX}, {0, 0}};
 
-// Vacuum Einstein Riemann problem (Bona-Masso formalism) -> enum map.
+// Riemann problem of the Einstein equations of an evolved spacetime (both systems) -> enum map.
 static const struct gkyl_str_int_pair vacuum_einstein_rp_type[] =
   {{"hll", WV_VACUUM_EINSTEIN_RP_HLL}, {"lax", WV_VACUUM_EINSTEIN_RP_LAX}, {0, 0}};
-
-// Vacuum Einstein Riemann problem (Conformal Bona-Masso formalism) -> enum map.
-static const struct gkyl_str_int_pair vacuum_einstein_conformal_rp_type[] = {
-  {"hll", WV_VACUUM_EINSTEIN_CONFORMAL_RP_HLL},
-  {"lax", WV_VACUUM_EINSTEIN_CONFORMAL_RP_LAX},
-  {0, 0}
-};
 
 // General relativistic two-fluid Riemann problem -> enum map.
 static const struct gkyl_str_int_pair gr_twofluid_rp_type[] =
@@ -1488,107 +1480,6 @@ eqn_gr_medium_lw_new(lua_State *L)
 // Equation constructor.
 static struct luaL_Reg eqn_gr_medium_ctor[] = {{"new", eqn_gr_medium_lw_new}, {0, 0}};
 
-/* ************************************************ */
-/* Vacuum Einstein Equations (Bona-Masso Formalism) */
-/* ************************************************ */
-
-// VacuumEinstein.new { excisionThreshold = 0.3, rpType = "hll" }.
-static int
-eqn_vacuum_einstein_lw_new(lua_State *L)
-{
-  struct wv_eqn_lw *vacuum_einstein_lw = gkyl_malloc(sizeof(*vacuum_einstein_lw));
-
-  double excision_threshold = glua_tbl_get_number(L, "excisionThreshold", 0.3);
-
-  const char *rp_str = glua_tbl_get_string(L, "rpType", "hll");
-  enum gkyl_wv_vacuum_einstein_rp rp_type =
-    gkyl_search_str_int_pair_by_str(vacuum_einstein_rp_type, rp_str, WV_VACUUM_EINSTEIN_RP_HLL);
-  enum gkyl_spacetime_slicing spacetime_slicing =
-    glua_tbl_get_integer(L, "spacetimeSlicing", GKYL_GEODESIC_SLICING);
-  enum gkyl_spacetime_evolution spacetime_evolution =
-    glua_tbl_get_integer(L, "spacetimeEvolution", GKYL_RICCI_EVOLUTION);
-
-  vacuum_einstein_lw->magic = MOMENT_EQN_DEFAULT;
-  vacuum_einstein_lw->eqn = gkyl_wv_vacuum_einstein_inew(&(struct gkyl_wv_vacuum_einstein_inp){
-    .excision_threshold = excision_threshold,
-    .spacetime_slicing = spacetime_slicing,
-    .spacetime_evolution = spacetime_evolution,
-    .rp_type = rp_type,
-    .use_gpu = false,
-  });
-  vacuum_einstein_lw->has_nn = false;
-  vacuum_einstein_lw->ann = 0;
-  vacuum_einstein_lw->has_spacetime = false;
-  vacuum_einstein_lw->spacetime = 0;
-
-  // Create Lua userdata.
-  struct wv_eqn_lw **l_vacuum_einstein_lw = lua_newuserdata(L, sizeof(struct wv_eqn_lw *));
-  *l_vacuum_einstein_lw = vacuum_einstein_lw;
-
-  // Set metatable.
-  luaL_getmetatable(L, MOMENT_WAVE_EQN_METATABLE_NM);
-  lua_setmetatable(L, -2);
-
-  return 1;
-}
-
-// Equation constructor.
-static struct luaL_Reg eqn_vacuum_einstein_ctor[] = {{"new", eqn_vacuum_einstein_lw_new}, {0, 0}};
-
-/* ********************************************************** */
-/* Vacuum Einstein Equations (Conformal Bona-Masso Formalism) */
-/* ********************************************************** */
-
-// VacuumEinsteinConformal.new { excisionThreshold = 0.3, rpType = "hll" }.
-static int
-eqn_vacuum_einstein_conformal_lw_new(lua_State *L)
-{
-  struct wv_eqn_lw *vacuum_einstein_conformal_lw =
-    gkyl_malloc(sizeof(*vacuum_einstein_conformal_lw));
-
-  double excision_threshold = glua_tbl_get_number(L, "excisionThreshold", 0.3);
-
-  const char *rp_str = glua_tbl_get_string(L, "rpType", "hll");
-  enum gkyl_wv_vacuum_einstein_conformal_rp rp_type = gkyl_search_str_int_pair_by_str(
-    vacuum_einstein_conformal_rp_type, rp_str, WV_VACUUM_EINSTEIN_CONFORMAL_RP_HLL
-  );
-  enum gkyl_spacetime_slicing spacetime_slicing =
-    glua_tbl_get_integer(L, "spacetimeSlicing", GKYL_GEODESIC_SLICING);
-  enum gkyl_spacetime_evolution spacetime_evolution =
-    glua_tbl_get_integer(L, "spacetimeEvolution", GKYL_RICCI_EVOLUTION);
-
-  vacuum_einstein_conformal_lw->magic = MOMENT_EQN_DEFAULT;
-  vacuum_einstein_conformal_lw->eqn =
-    gkyl_wv_vacuum_einstein_conformal_inew(&(struct gkyl_wv_vacuum_einstein_conformal_inp){
-      .excision_threshold = excision_threshold,
-      .spacetime_slicing = spacetime_slicing,
-      .spacetime_evolution = spacetime_evolution,
-      .rp_type = rp_type,
-      .use_gpu = false,
-    });
-  vacuum_einstein_conformal_lw->has_nn = false;
-  vacuum_einstein_conformal_lw->ann = 0;
-  vacuum_einstein_conformal_lw->has_spacetime = false;
-  vacuum_einstein_conformal_lw->spacetime = 0;
-
-  // Create Lua userdata.
-  struct wv_eqn_lw **l_vacuum_einstein_conformal_lw =
-    lua_newuserdata(L, sizeof(struct wv_eqn_lw *));
-  *l_vacuum_einstein_conformal_lw = vacuum_einstein_conformal_lw;
-
-  // Set metatable.
-  luaL_getmetatable(L, MOMENT_WAVE_EQN_METATABLE_NM);
-  lua_setmetatable(L, -2);
-
-  return 1;
-}
-
-// Equation constructor.
-static struct luaL_Reg eqn_vacuum_einstein_conformal_ctor[] = {
-  {"new", eqn_vacuum_einstein_conformal_lw_new},
-  {0, 0}
-};
-
 /* ******************************************************************** */
 /* General Relativistic Two-Fluid Equations (General Equation of State) */
 /* ******************************************************************** */
@@ -1984,8 +1875,6 @@ eqn_openlibs(lua_State *L)
   luaL_register(L, "G0.Moments.Eq.GRUltraRelEuler", eqn_gr_ultra_rel_euler_ctor);
   luaL_register(L, "G0.Moments.Eq.GREuler", eqn_gr_euler_ctor);
   luaL_register(L, "G0.Moments.Eq.GRMedium", eqn_gr_medium_ctor);
-  luaL_register(L, "G0.Moments.Eq.VacuumEinstein", eqn_vacuum_einstein_ctor);
-  luaL_register(L, "G0.Moments.Eq.VacuumEinsteinConformal", eqn_vacuum_einstein_conformal_ctor);
   luaL_register(L, "G0.Moments.Eq.GRTwoFluid", eqn_gr_twofluid_ctor);
   luaL_register(L, "G0.Moments.Eq.GRTwoFluidTetrad", eqn_gr_twofluid_tetrad_ctor);
   luaL_register(L, "G0.Moments.Eq.GRMHD", eqn_gr_mhd_ctor);
@@ -2004,20 +1893,40 @@ struct moment_spacetime_lw {
   struct lua_func_ctx init_ctx; // Lua registry reference to initialization function.
 };
 
+// Keys of the Einstein equations of an evolved spacetime.
+static const char *const moment_spacetime_einstein_keys[] = {
+  "excisionThreshold", "spacetimeSlicing", "spacetimeEvolution", "useConformal", "rpType", 0
+};
+
 // Spacetime.new { evolve = false, ... }: with evolve false, the fixed spacetime of
-// gkyl_lw_spacetime_new. With evolve true, the evolved spacetime: { evolve = true, equation =
-// <VacuumEinstein or VacuumEinsteinConformal object>, init = <function> or metric = <metric>,
-// limiter = G0.WaveLimiter.MonotonizedCentered, forceLowOrderFlux = false, excision = false, bcx,
-// bcy, bcz }. A metric sets the initial data to the state of the equation object of that spacetime
-// (GKYL_PROJ_GR_SPACETIME); init (t, xn) gives the state.
+// gkyl_lw_spacetime_new. With evolve true, the evolved spacetime: { evolve = true,
+// excisionThreshold = 0.0, spacetimeSlicing = G0.SpacetimeSlicing.Geodesic, spacetimeEvolution =
+// G0.SpacetimeEvolution.Ricci, useConformal = false, rpType = "hll", init = <function> or metric =
+// <metric>, limiter = G0.WaveLimiter.MonotonizedCentered, forceLowOrderFlux = false, excision =
+// false, bcx, bcy, bcz }, where rpType is one of "hll" or "lax". The app builds the equation
+// object of the Einstein equations (conformal with useConformal) from these. A metric sets the
+// initial data to the state of the equation object of that spacetime (GKYL_PROJ_GR_SPACETIME);
+// init (t, xn) gives the state.
 static int
 moment_spacetime_lw_new(lua_State *L)
 {
+  if (glua_tbl_has_key(L, "equation")) {
+    return luaL_error(
+      L, "Spacetime: the app builds the equation object of an evolved spacetime from "
+         "\"excisionThreshold\", \"spacetimeSlicing\", \"spacetimeEvolution\", \"useConformal\" "
+         "and \"rpType\"; it takes no \"equation\"!"
+    );
+  }
   if (!glua_tbl_get_bool(L, "evolve", false)) {
-    if (glua_tbl_has_key(L, "equation") || glua_tbl_has_key(L, "init")) {
+    bool has_einstein_key = glua_tbl_has_key(L, "init");
+    for (int k = 0; moment_spacetime_einstein_keys[k]; ++k) {
+      has_einstein_key = has_einstein_key || glua_tbl_has_key(L, moment_spacetime_einstein_keys[k]);
+    }
+    if (has_einstein_key) {
       return luaL_error(
-        L, "Spacetime: the \"equation\" and the \"init\" function are those of an evolved "
-           "spacetime (evolve = true)!"
+        L, "Spacetime: the Einstein equations (\"excisionThreshold\", \"spacetimeSlicing\", "
+           "\"spacetimeEvolution\", \"useConformal\", \"rpType\") and the \"init\" function are "
+           "those of an evolved spacetime (evolve = true)!"
       );
     }
     return gkyl_lw_spacetime_new(L);
@@ -2025,15 +1934,15 @@ moment_spacetime_lw_new(lua_State *L)
 
   struct gkyl_moment_spacetime mom_spacetime = {.evolve = true};
 
-  bool has_eqn = false;
-  with_lua_tbl_key(L, "equation")
-  {
-    mom_spacetime.equation = wv_eqn_get(L);
-    has_eqn = true;
-  }
-  if (!has_eqn) {
-    return luaL_error(L, "Spacetime: an evolved spacetime needs an \"equation\"!");
-  }
+  mom_spacetime.excision_threshold = glua_tbl_get_number(L, "excisionThreshold", 0.0);
+  mom_spacetime.spacetime_slicing =
+    glua_tbl_get_integer(L, "spacetimeSlicing", GKYL_GEODESIC_SLICING);
+  mom_spacetime.spacetime_evolution =
+    glua_tbl_get_integer(L, "spacetimeEvolution", GKYL_RICCI_EVOLUTION);
+  mom_spacetime.use_conformal = glua_tbl_get_bool(L, "useConformal", false);
+  const char *rp_str = glua_tbl_get_string(L, "rpType", "hll");
+  mom_spacetime.rp_type =
+    gkyl_search_str_int_pair_by_str(vacuum_einstein_rp_type, rp_str, WV_VACUUM_EINSTEIN_RP_HLL);
 
   mom_spacetime.limiter = glua_tbl_get_integer(L, "limiter", GKYL_MONOTONIZED_CENTERED);
   mom_spacetime.force_low_order_flux = glua_tbl_get_bool(L, "forceLowOrderFlux", false);
@@ -2069,13 +1978,18 @@ moment_spacetime_lw_new(lua_State *L)
     bcs[d]->upper.type = bc_upper;
   }
 
+  // The init function returns the state of the equation object.
+  struct gkyl_wv_eqn *equation = moment_spacetime_equation_new(&mom_spacetime);
+  int num_equations = equation->num_equations;
+  gkyl_wv_eqn_release(equation);
+
   struct moment_spacetime_lw *spacetime_lw = lua_newuserdata(L, sizeof(*spacetime_lw));
   spacetime_lw->magic = MOMENT_SPACETIME_EVOLVED;
   spacetime_lw->mom_spacetime = mom_spacetime;
   spacetime_lw->init_ctx = (struct lua_func_ctx){
     .func_ref = init_ref,
     .ndim = 0, // This will be set later.
-    .nret = mom_spacetime.equation->num_equations,
+    .nret = num_equations,
     .L = L,
   };
 
@@ -2083,8 +1997,8 @@ moment_spacetime_lw_new(lua_State *L)
   luaL_getmetatable(L, MOMENT_SPACETIME_METATABLE_NM);
   lua_setmetatable(L, -2);
 
-  // Anchor the constructor's input table as this userdata's environment: the equation and the
-  // metric objects live as long as this object.
+  // Anchor the constructor's input table as this userdata's environment: the metric object lives
+  // as long as this object.
   if (lua_istable(L, 1)) {
     lua_pushvalue(L, 1);
     lua_setfenv(L, -2);

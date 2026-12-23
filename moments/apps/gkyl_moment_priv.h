@@ -660,6 +660,10 @@ void moment_field_release(const struct moment_field *fld);
 
 /** moment_spacetime API */
 
+// Equation object of an evolved spacetime, from its input (excision threshold, slicing, evolution
+// system, conformal or not, Riemann solver)
+struct gkyl_wv_eqn *moment_spacetime_equation_new(const struct gkyl_moment_spacetime *mom_st);
+
 // Initialize the spacetime of the app (that of a flat space if the input gives none)
 void moment_spacetime_init(
   const struct gkyl_moment *mom, const struct gkyl_moment_spacetime *mom_st,

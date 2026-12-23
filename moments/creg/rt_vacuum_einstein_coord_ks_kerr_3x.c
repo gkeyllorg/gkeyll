@@ -23,7 +23,6 @@
 #include <gkyl_moment_comms.h>
 #include <gkyl_moment_run.h>
 #include <gkyl_util.h>
-#include <gkyl_wv_vacuum_einstein.h>
 #include <gkyl_gr_minkowski.h>
 #include <gkyl_gr_blackhole.h>
 
@@ -162,11 +161,6 @@ main(int argc, char **argv)
   int NY = APP_ARGS_CHOOSE(app_args.xcells[1], ctx.Ny);
   int NZ = APP_ARGS_CHOOSE(app_args.xcells[2], ctx.Nz);
 
-  // Einstein equations.
-  struct gkyl_wv_eqn *vacuum_einstein = gkyl_wv_vacuum_einstein_new(
-    ctx.excision_threshold, ctx.spacetime_slicing, ctx.spacetime_evolution, app_args.use_gpu
-  );
-
   // Create global range.
   // Moment app.
   struct gkyl_moment app_inp = {
@@ -189,7 +183,9 @@ main(int argc, char **argv)
     .spacetime =
       {
         .evolve = true,
-        .equation = vacuum_einstein,
+        .excision_threshold = ctx.excision_threshold,
+        .spacetime_slicing = ctx.spacetime_slicing,
+        .spacetime_evolution = ctx.spacetime_evolution,
         .proj_id = GKYL_PROJ_GR_SPACETIME,
         .metric = ctx.spacetime,
         .bcx = {.lower = {.type = GKYL_SPECIES_COPY}, .upper = {.type = GKYL_SPECIES_COPY}},
@@ -228,7 +224,6 @@ main(int argc, char **argv)
   int status = gkyl_moment_run_simulation(&run_inp);
 
   gkyl_moment_comms_release(comm);
-  gkyl_wv_eqn_release(vacuum_einstein);
   gkyl_gr_spacetime_release(ctx.spacetime);
 
 #ifdef GKYL_HAVE_MPI

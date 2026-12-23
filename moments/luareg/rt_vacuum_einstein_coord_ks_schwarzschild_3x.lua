@@ -15,7 +15,6 @@
 -- creg/rt_vacuum_einstein_coord_ks_schwarzschild_3x.c.
 
 local Moments = G0.Moments
-local VacuumEinstein = G0.Moments.Eq.VacuumEinstein
 
 -- Spacetime parameters (using geometric units).
 mass = 0.5 -- Mass of the black hole.
@@ -77,11 +76,9 @@ momentApp = Moments.App.new {
   -- Evolved spacetime.
   spacetime = Moments.Spacetime.new {
     evolve = true,
-    equation = VacuumEinstein.new {
-      excisionThreshold = excision_threshold,
-      spacetimeSlicing = spacetime_slicing,
-      spacetimeEvolution = spacetime_evolution
-    },
+    excisionThreshold = excision_threshold,
+    spacetimeSlicing = spacetime_slicing,
+    spacetimeEvolution = spacetime_evolution,
 
     metric = metric, -- Initial data: the state of the equation object of the metric.
 

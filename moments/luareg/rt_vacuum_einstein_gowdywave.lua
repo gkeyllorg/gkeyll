@@ -11,7 +11,6 @@
 -- 9.9e-3, 1.3e-3). The smallest lapse is 0.918. Lua twin of creg/rt_vacuum_einstein_gowdywave.c.
 
 local Moments = G0.Moments
-local VacuumEinstein = G0.Moments.Eq.VacuumEinstein
 local FFI = require("ffi")
 
 -- Define Bessel functions.
@@ -71,11 +70,9 @@ momentApp = Moments.App.new {
   -- Evolved spacetime.
   spacetime = Moments.Spacetime.new {
     evolve = true,
-    equation = VacuumEinstein.new {
-      excisionThreshold = excision_threshold,
-      spacetimeSlicing = spacetime_slicing,
-      spacetimeEvolution = spacetime_evolution
-    },
+    excisionThreshold = excision_threshold,
+    spacetimeSlicing = spacetime_slicing,
+    spacetimeEvolution = spacetime_evolution,
 
     -- Initial conditions function.
     init = function (t, xn)

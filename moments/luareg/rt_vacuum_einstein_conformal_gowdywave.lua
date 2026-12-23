@@ -14,7 +14,6 @@
 -- of creg/rt_vacuum_einstein_conformal_gowdywave.c.
 
 local Moments = G0.Moments
-local VacuumEinsteinConformal = G0.Moments.Eq.VacuumEinsteinConformal
 local FFI = require("ffi")
 
 -- Define Bessel functions.
@@ -74,11 +73,10 @@ momentApp = Moments.App.new {
   -- Evolved spacetime.
   spacetime = Moments.Spacetime.new {
     evolve = true,
-    equation = VacuumEinsteinConformal.new {
-      excisionThreshold = excision_threshold,
-      spacetimeSlicing = spacetime_slicing,
-      spacetimeEvolution = spacetime_evolution
-    },
+    excisionThreshold = excision_threshold,
+    spacetimeSlicing = spacetime_slicing,
+    spacetimeEvolution = spacetime_evolution,
+    useConformal = true,
 
     -- Initial conditions function.
     init = function (t, xn)
