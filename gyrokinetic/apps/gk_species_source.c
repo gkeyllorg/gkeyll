@@ -192,7 +192,7 @@ gk_species_source_write_integrated_mom_enabled(gkyl_gyrokinetic_app *app, struct
   if (gks->src.num_adapt_sources > 0) {
     if (rank == 0) {
       // Write out particle diagnostics for adaptive sources.
-      const char *fmt = "%s%s_adapt_source_%s.gkyl";
+      const char *fmt = "%s%s_source_adapt_%s.gkyl";
 
       int sz = gkyl_calc_strlen(fmt, app->io_prefix, gks->info.name, "particle");
       char fileNm[sz + 1]; // Ensures no buffer overflow.
