@@ -532,10 +532,10 @@ tok_qprofile_func(void *ctx)
       } else {
         integral +=
           integrate_phi_along_psi_contour_memo(
-            geo, actx->psi, actx->zmin_iwl_plate, actx->zmax, actx->rleft, false, false, NULL
+            geo, actx->psi, actx->zmax_iwl_plate, actx->zmax, actx->rleft, false, false, NULL
           ) +
           integrate_phi_along_psi_contour_memo(
-            geo, actx->psi, actx->zmin, actx->zmax_iwl_plate, actx->rleft, false, false, NULL
+            geo, actx->psi, actx->zmin, actx->zmin_iwl_plate, actx->rleft, false, false, NULL
           );
       }
       break;

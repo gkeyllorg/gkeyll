@@ -101,6 +101,22 @@ rMrlo_at_psi(const struct gk_app_ctx *app, double psi)
   return gkyl_gen_miller_eqdsk_r_at_psi(app->equilibrium, psi) - app->rminor_LCFS + app->x_inner;
 }
 
+void
+limiter_shape_lower(double s, double *RZ)
+{
+  // Must return (R(s=0),Z(s=0)) = (0.6609822678209822, 0.1414361745000000).
+  RZ[0] = 0.6609822678209822;
+  RZ[1] = -0.7 * s + 0.1414361745000000;
+}
+
+void
+limiter_shape_upper(double s, double *RZ)
+{
+  // Must return (R(s=0),Z(s=0)) = (0.6609822678209822, 0.1414361745000000).
+  RZ[0] = 0.6609822678209822;
+  RZ[1] = 0.7 * s + 0.1414361745000000;
+}
+
 struct source_profile_ctx {
   const struct gk_app_ctx *app;
   double center[3], sigma[3], floor;
@@ -272,6 +288,9 @@ create_ctx(struct gk_app_ctx *out)
     .has_Rmajor_omp_bounds = true,
   };
   double rminor_LCFS = gkyl_gen_miller_eqdsk_rminor_at_R_omp(&out->miller, R_LCFSmid);
+  printf("Rmajor_axis = %.16e\n", Rmajor_axis);
+  printf("R_LCFSmid = %.16e\n", R_LCFSmid);
+  printf("rminor_LCFS = %.16e\n", rminor_LCFS);
   double outer_R = gkyl_gen_miller_eqdsk_R_omp_at_rminor(&out->miller, rminor_LCFS + x_outer);
   out->miller.Rmajor_omp_bounds[0] = Rmajor_axis;
   out->miller.Rmajor_omp_bounds[1] = outer_R;
@@ -281,6 +300,8 @@ create_ctx(struct gk_app_ctx *out)
   }
 
   rminor_LCFS = gkyl_gen_miller_eqdsk_get_info(out->equilibrium)->rminor_LCFS;
+  printf("rminor_LCFS = %.16e\n", rminor_LCFS);
+  printf("Rmajor_axis-rminor_LCFS = %.16e\n", Rmajor_axis - rminor_LCFS);
   double B0 = gkyl_gen_miller_eqdsk_bmag_at_RZ(out->equilibrium, R0, Zvert_axis);
   if (!isfinite(B0) || B0 <= 0) {
     gkyl_gen_miller_eqdsk_release(out->equilibrium);
@@ -372,7 +393,7 @@ create_ctx(struct gk_app_ctx *out)
   // Grid parameters (reduced resolution for the regression test, minimal recommended values in comments)
   int Nx = 40 / 4; // The LCFS is at 2/5 of the domain, so Nx must be divisible by 5.
   int Ny = 16 / 4;
-  int Nz = 12 / 3;
+  int Nz = 12;
   int Nvpar = 12 / 3;
   int Nmu = 8 / 4;
   int poly_order = 1;
@@ -809,6 +830,12 @@ main(int argc, char **argv)
   struct gkyl_gyrokinetic_geometry geometry = {
     .geometry_id = GKYL_GEOMETRY_MILLER,
     .miller_grid_info = ctx.miller,
+    .tok_grid_info =
+      {
+        .plate_spec = true,
+        .plate_func_lower = limiter_shape_lower,
+        .plate_func_upper = limiter_shape_upper,
+      },
   };
 
   // Parallelism
