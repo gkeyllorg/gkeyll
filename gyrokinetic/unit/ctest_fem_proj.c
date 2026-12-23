@@ -864,7 +864,7 @@ test_fem_proj_bias_2x_dev(void)
 #endif
 
 static void
-test_fem_proj_invalid_input(void)
+test_fem_proj_invalid_input_ho(void)
 {
   for (int scenario = 0; scenario < 7; scenario++) {
     pid_t child = fork();
@@ -922,7 +922,7 @@ test_fem_proj_invalid_input(void)
 // Check installed kernels and dispatch against independently enumerated cell owners.
 // The reference traverses cells with the last coordinate fastest, as in fem_poisson.
 static void
-test_fem_proj_node_indexing(void)
+test_fem_proj_node_indexing_ho(void)
 {
   for (int ndim = 1; ndim <= 2; ndim++) {
     for (int order = 1; order <= 2; order++) {
@@ -1060,7 +1060,7 @@ fproj_repeat_dev(int order, int ny, bool biased)
   gkyl_array_copy(weight_dev, weight_ho);
   gkyl_array_copy(boundary_dev, boundary_ho);
 
-  // Exercise periodic seams and varying Dirichlet data with an internal bias.
+  // Exercise periodic interfaces and varying Dirichlet data with an internal bias.
   struct gkyl_fem_proj_bias_plane plane = {.dir = 0, .loc = 17 * grid.dx[0], .val = 0.25};
   struct gkyl_fem_proj_bias_plane_list biases = {.num_bias_plane = 1, .bp = &plane};
 
@@ -1149,7 +1149,7 @@ test_fem_proj_repeat_dev()
 #endif
 
 TEST_LIST = {
-  {"fem_proj_node_indexing", test_fem_proj_node_indexing},
+  {"fem_proj_node_indexing_ho", test_fem_proj_node_indexing_ho},
   {"fem_proj_solver_1x_p1_ho", test_fem_proj_solver_1x_p1_ho},
   {"fem_proj_solver_1x_p2_ho", test_fem_proj_solver_1x_p2_ho},
   {"fem_proj_solver_2x_p1_ho", test_fem_proj_solver_2x_p1_ho},
@@ -1161,7 +1161,7 @@ TEST_LIST = {
   {"fem_proj_poisson_comparison_ho", test_fem_proj_poisson_ho},
   {"fem_proj_bias_1x_ho", test_fem_proj_bias_1x_ho},
   {"fem_proj_bias_2x_ho", test_fem_proj_bias_2x_ho},
-  {"fem_proj_invalid_input", test_fem_proj_invalid_input},
+  {"fem_proj_invalid_input_ho", test_fem_proj_invalid_input_ho},
 #ifdef GKYL_HAVE_CUDA
   {"fem_proj_solver_1x_p1_dev", test_fem_proj_solver_1x_p1_dev},
   {"fem_proj_solver_1x_p2_dev", test_fem_proj_solver_1x_p2_dev},

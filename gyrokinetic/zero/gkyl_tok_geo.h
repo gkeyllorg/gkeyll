@@ -23,6 +23,14 @@ struct gkyl_tok_geo_stat {
 
 typedef void (*plate_func)(double s, double *RZ);
 
+// Explicit material target on the unchanged EQDSK limiter. Segment i joins
+// vertex i to (i+1)%limiter_n. Supply a connected, nonclosed sequence in either
+// file order or its reverse; no device-dependent divertor labels are inferred.
+struct gkyl_tok_geo_wall_target {
+  int num_segments;
+  const int *segments;
+};
+
 // Type of flux surface
 enum gkyl_tok_geo_type {
   // Full blocks to be used as stand alone simulations
@@ -52,11 +60,13 @@ enum gkyl_tok_geo_type {
   GKYL_GEOMETRY_TOKAMAK_PF_LO_R, // Right half of Private flux region at bottom (outboard lower plate to lower xpt)
 
   // Core Block types that can be used with SN or DN configurations in multi-block simulations
-  GKYL_GEOMETRY_TOKAMAK_CORE_L, // Left half of core (lower to upper xpt)
-  GKYL_GEOMETRY_TOKAMAK_CORE_R, // Right half of core (upper to lower xpt)
+  GKYL_GEOMETRY_TOKAMAK_CORE_L, // Left half of core (upper to lower xpt)
+  GKYL_GEOMETRY_TOKAMAK_CORE_R, // Right half of core (lower to upper xpt)
 
   GKYL_GEOMETRY_TOKAMAK_IWL // Inner Wall Limited
 };
+
+struct tok_wall_trial;
 
 struct gkyl_tok_geo {
   struct gkyl_efit *efit;
@@ -108,12 +118,30 @@ struct gkyl_tok_geo {
 
   // Flag and functions to specify the plate location/shape in RZ coordinates
   // The functions should specify R(s) and Z(s) on the plate where s is a parameter \in [0,1]
+  //
+  // RESOLUTION FLOOR. The strike point is found by sampling the plate at 512
+  // uniform values of s and bracketing sign changes of psi(plate(s)) - psi0.
+  // Two consequences a plate author needs to know, both measured (gate 4):
+  //
+  //   * Two crossings of the same flux surface separated by less than the
+  //     sample spacing, 1/512 of the plate parameter, are not resolved.
+  //   * A crossing that is TANGENT -- the plate grazes the surface without
+  //     passing through it -- is not found at all, because there is no sign
+  //     change to bracket.
+  //
+  // In both cases the library REFUSES the domain (TOK_GEO_ACTIVE_PLATE_FAILED)
+  // rather than guessing a strike point, so the failure is conservative. Shape
+  // a plate with features coarser than 1/512 of its length, and avoid grazing
+  // incidence, or expect a rejection you have to diagnose.
   // For single null, the "lower" plate is the outboard plate and the "upper plate" is the inboard plate
   // For IWL, when s=0, the plate function must return the coordinates of the corner of the limiter plate
   // at the inboard midplane which lies on the LCFS.
   bool plate_spec;
+  // Continue an insufficient plate on the actual EQDSK limiter. Default off.
+  bool extend_to_limiter;
   plate_func plate_func_lower;
   plate_func plate_func_upper;
+  struct gkyl_tok_geo_wall_target divertor_wall[2]; // owned copies; callback lower/upper slots
 
   struct {
     int max_iter;
@@ -127,6 +155,7 @@ struct gkyl_tok_geo {
   bool inexact_roots; // If true we will allow approximate roots when no root is found
   bool use_cubics; // If true will use the cubic rep of psi rather than the quadratic representation
   bool use_hyperbolic_numbers; // Select the hyperbolic radial solver instead of bracketed Newton.
+  bool is_verbose; // Print construction diagnostics (gkyl_tok_geo_grid_inp.is_verbose).
 
   // pointer to root finder (depends on polyorder)
   struct RdRdZ_sol (*calc_roots)(
@@ -153,9 +182,39 @@ struct gkyl_tok_geo {
   // permutation was found, and the Z solve then keeps its sampling scan.
   int cubic_transpose[16];
   bool cubic_transpose_ok;
+  struct tok_wall_trial *wall_trial; // Borrowed construction-only trial context; NULL normally.
 };
 
 // Inputs to create a new GK geometry creation object
+
+enum gkyl_tok_geo_xptcut_trial_failure {
+  GKYL_TOK_GEO_XPTCUT_TRIAL_FAILURE_OK = 0, // No trial failure has been recorded.
+  GKYL_TOK_GEO_XPTCUT_TRIAL_FAILURE_INVALID_PARAMETER, // Invalid trial input or unavailable equilibrium.
+  GKYL_TOK_GEO_XPTCUT_TRIAL_FAILURE_CONTOUR, // Flux-contour tracking or displacement bounds failed.
+  GKYL_TOK_GEO_XPTCUT_TRIAL_FAILURE_BRANCH, // Displacement selected a different contour branch.
+  GKYL_TOK_GEO_XPTCUT_TRIAL_FAILURE_TRACE_ORDERING, // Trace points lost their required ordering.
+  GKYL_TOK_GEO_XPTCUT_TRIAL_FAILURE_NONFINITE_MAP, // A required map sample or metric input is nonfinite or invalid.
+  GKYL_TOK_GEO_XPTCUT_TRIAL_FAILURE_CELL_JACOBIAN, // Sampled cell determinant is degenerate or has invalid orientation.
+  GKYL_TOK_GEO_XPTCUT_TRIAL_FAILURE_METRIC_JACOBIAN, // Production metric determinant or derived metric is invalid.
+  GKYL_TOK_GEO_XPTCUT_TRIAL_FAILURE_REMOTE_FAILURE, // Block-rank agreement failed without a more specific local reason.
+  GKYL_TOK_GEO_XPTCUT_TRIAL_FAILURE_OPOINT // The requested physical region failed deferred O-point validation.
+};
+
+// Status shared by one diagnostic optimizer trial and the mapping/metric
+// builders. Applications should leave the corresponding trial pointer unset.
+struct gkyl_tok_geo_xptcut_trial_status {
+  bool contour_valid; // Contour tracking and displacement-bound checks passed.
+  bool branch_valid; // Displaced points remain on the intended contour branch.
+  bool trace_ordering_valid; // Traced points preserve their required order.
+  bool finite_map_valid; // Required map samples and metric prerequisites are finite and valid.
+  bool cell_jacobian_valid; // Sampled cell determinants pass magnitude and orientation guards.
+  bool jacobian_valid; // Production metric determinants and derived quantities are valid.
+  int jacobian_sign; // Accepted determinant orientation; zero until established.
+  int first_failure_reason; // First local failure enum value, or a failure propagated from another rank.
+  double max_realized_displacement; // Largest measured displacement along a flux contour [m].
+  double
+    min_cell_jacobian_margin; // Smallest determinant magnitude divided by its tangent-norm scale.
+};
 
 // Inputs to create geometry for a specific computational grid
 struct gkyl_tok_geo_grid_inp {
@@ -177,6 +236,22 @@ struct gkyl_tok_geo_grid_inp {
   // For a half-domain double-null SOL, supply either or both plate curves when plate_spec is true.
   // A missing curve is the reflection of its partner about Z=zmaxis.
   bool plate_spec; // whether a shape function is provided for divertor plates
+  // Continue an insufficient plate on the actual EQDSK limiter. Default off.
+  bool extend_to_limiter; // whether a shape function is provided for divertor plates
+  // With extension enabled, explicit wall arcs replace the corresponding
+  // material plate target. Slot 0 is plate_func_lower, slot 1 plate_func_upper
+  // (LSN: outboard/inboard, not geometric lower/upper). Zero entries preserve
+  // the original plate policy. Inputs are copied. Native material-face maps
+  // follow the wall bends; strike-point chords only visualize that curved face.
+  struct gkyl_tok_geo_wall_target divertor_wall[2];
+
+  // Reject a grid that leaves the equilibrium's vessel outline. Default off:
+  // the outline is then not consulted for containment (reported as
+  // TOK_GEO_WALL_NOT_ENFORCED when is_verbose is set). When on, the outline must be usable (gkyl_tok_wall_usable); an absent,
+  // degenerate or malformed outline is rejected, since containment cannot be
+  // judged against it. Every tokamak block of a multiblock app must declare
+  // the same value.
+  bool enforce_wall;
   plate_func plate_func_lower; // lower plate specification. Gives R,Z in terms of s \in [0,1]
   plate_func plate_func_upper; // upper plate specification. Gives R,Z in terms of s \in [0,1]
   // In a lower single null "lower" is the outer divertor and
@@ -185,6 +260,31 @@ struct gkyl_tok_geo_grid_inp {
   bool inexact_roots; // If true we will allow approximate roots when no root is found
   bool use_cubics; // If true will use the cubic rep of psi rather than the quadratic representation
   bool use_hyperbolic_numbers; // Select the hyperbolic radial solver instead of bracketed Newton.
+  // Print construction diagnostics to stderr. Default off: only errors and
+  // warnings are printed. The gyrokinetic app sets it from
+  // gkyl_gyrokinetic_geometry.is_verbose.
+  bool is_verbose;
+  bool check_opoints; // Internal: finish multiblock O-point validation after resolving built-in maps.
+  bool
+    redistribute_theta; // Opt in to retained radial-row redistribution for straight_xpt_ray (components 4--6).
+  bool relaxed_xptcut; // Route supported half-domain X-point cuts through
+    // the delta-s parameterization. The initial mode
+    // enforces delta_s=0 and is exactly the straight ray.
+  bool relaxed_xptcut_sweep; // Master enable for a nonzero delta-s: with
+    // this false, relaxed_xptcut_delta_s_coeff
+    // is ignored and the X-point cut stays exactly the
+    // straight ray regardless of its value. Used
+    // both for diagnostic-only sweeps/trials and,
+    // once a coefficient has been selected and
+    // guard-checked, for the applied production
+    // choice -- it does not by itself imply
+    // either.
+  double relaxed_xptcut_delta_s_coeff; // Peak B1 coefficient [m].
+  double relaxed_xptcut_delta_s_bound; // Hard displacement bound [m].
+  bool relaxed_xptcut_optimize; // Run the diagnostic bounded optimizer.
+  bool relaxed_xptcut_optimizer_trial; // Internal trial marker.
+  struct gkyl_tok_geo_xptcut_trial_status
+    *relaxed_xptcut_trial_status; // Internal trial status; otherwise NULL.
 
   // Parameters for root finder: leave unset to use defaults
   struct {
@@ -198,7 +298,7 @@ struct gkyl_tok_geo_grid_inp {
   } quad_param;
   bool straight_core_xpt_ray; // Use the X-point ray mapping on CORE_L and CORE_R.
   bool
-    straight_xpt_ray; // Use straight X-point rays for the LSN core seam and split core, PF and DN SOL blocks.
+    straight_xpt_ray; // Use straight X-point rays for the LSN core X-point cut and split core, PF and DN SOL blocks.
   // Split core, DN SOL and PF blocks use the rays to trace each row and place their cuts at the separatrix arc fractions.
 
   // Normalized separatrix interval assigned by the extent query, ordered as for outward-increasing psi.
@@ -208,6 +308,55 @@ struct gkyl_tok_geo_grid_inp {
   // To relabel the block, change these bounds and retain the assigned arc fractions.
   double block_theta_lo, block_theta_up;
 };
+
+// A usable vessel outline: enough finite vertices to bound a region. This is the
+// single predicate behind every wall decision; the enforcement sites must not
+// re-derive it, or they will disagree the way the reader and its consumers did.
+static inline bool
+gkyl_tok_wall_usable(const struct gkyl_efit *e)
+{
+  return e && e->limiter_status == 1 && e->limiter_n >= 3 && e->limiter_R && e->limiter_Z;
+}
+
+enum gkyl_tok_wall_policy {
+  GKYL_TOK_WALL_POLICY_ENFORCE = 0, // requested, usable outline: enforce containment
+  GKYL_TOK_WALL_POLICY_NOT_ENFORCED, // not requested: build without containment tests
+  GKYL_TOK_WALL_POLICY_REJECT_UNUSABLE, // requested, but the outline is absent or degenerate
+  GKYL_TOK_WALL_POLICY_REJECT_MALFORMED // requested, but the outline record is unreadable
+};
+
+// Decide the vessel-outline policy for one block. Pure: the caller reports, with
+// its own context. Absence of a wall is deliberately NOT treated as being
+// outside one -- that conflation is what made wall-less equilibria unbuildable.
+static inline enum gkyl_tok_wall_policy
+gkyl_tok_wall_policy_for(const struct gkyl_tok_geo_grid_inp *inp, const struct gkyl_efit *e)
+{
+  if (!(inp && inp->enforce_wall)) {
+    return GKYL_TOK_WALL_POLICY_NOT_ENFORCED;
+  }
+  if (gkyl_tok_wall_usable(e)) {
+    return GKYL_TOK_WALL_POLICY_ENFORCE;
+  }
+  return e && e->limiter_status == -1 ? GKYL_TOK_WALL_POLICY_REJECT_MALFORMED :
+                                        GKYL_TOK_WALL_POLICY_REJECT_UNUSABLE;
+}
+
+// Name for diagnostics, so every site reports the same reason string.
+static inline const char *
+gkyl_tok_wall_policy_reason(enum gkyl_tok_wall_policy p)
+{
+  switch (p) {
+    case GKYL_TOK_WALL_POLICY_ENFORCE:
+      return "enforced";
+    case GKYL_TOK_WALL_POLICY_NOT_ENFORCED:
+      return "not_requested";
+    case GKYL_TOK_WALL_POLICY_REJECT_UNUSABLE:
+      return "requested_but_outline_unusable";
+    case GKYL_TOK_WALL_POLICY_REJECT_MALFORMED:
+      return "requested_but_outline_malformed";
+  }
+  return "unknown";
+}
 
 /**
  * Create new updater to compute the geometry needed in GK
@@ -385,8 +534,40 @@ double gkyl_tok_geo_separatrix_arc(
 struct gkyl_tok_geo_stat gkyl_tok_geo_get_stat(const struct gkyl_tok_geo *geo);
 
 /**
+ * Does this block take the extended, topology-aware construction?
+ *
+ * Exposed because it is a property of a block that its NEIGHBOURS need to
+ * agree with.  The extended path reparameterizes a block's separatrix row (the
+ * theta ladder, and the |grad psi| poloidal measure) while the legacy path does
+ * not, so two blocks that share that row and disagree about taking it will
+ * place different nodes along it -- an X-point cut error that is invisible per block
+ * and grows with resolution.  A multiblock consistency check needs to ask this
+ * question of both sides of an interface, so the predicate lives here rather
+ * than being restated where it is checked.
+ *
+ * @param inp Grid input for one block
+ * @return true if this block uses the extended construction
+ */
+bool gkyl_tok_geo_uses_extended_construction(const struct gkyl_tok_geo_grid_inp *inp);
+
+/**
  * Delete updater.
  *
  * @param geo Geometry object to delete
  */
 void gkyl_tok_geo_release(struct gkyl_tok_geo *geo);
+
+/**
+ * Check active material endpoints at a requested flux, without writing a grid.
+ * Uses mapping's leg/window checks, target ownership and connected limiter
+ * continuation for both supplied and reflected callbacks.
+ *
+ * @param geo Equilibrium, callbacks and optional wall targets.
+ * @param inp Block topology, half-domain flag and radial bounds.
+ * @param psi Requested physical flux in the equilibrium's native convention.
+ * @return True if all active endpoints have admissible strikes; this does not
+ *   certify that the complete contour or grid can be constructed.
+ */
+bool gkyl_tok_geo_check_plate_coverage(
+  const struct gkyl_tok_geo *geo, const struct gkyl_tok_geo_grid_inp *inp, double psi
+);

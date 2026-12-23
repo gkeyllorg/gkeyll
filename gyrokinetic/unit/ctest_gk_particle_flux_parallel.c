@@ -295,7 +295,7 @@ check_flux(int cdim, int vdim, bool gpu, bool mapped, bool check_repeatability)
 
 // Exercise each supported phase-space dimensionality on the CPU.
 static void
-test_particle_flux_parallel(void)
+test_particle_flux_parallel_ho(void)
 {
   for (int mapped = 0; mapped < 2; ++mapped) {
     check_flux(1, 1, false, mapped, false);
@@ -326,7 +326,7 @@ test_particle_flux_parallel_repeatability_dev(void)
 #endif
 #endif
 TEST_LIST = {
-  {"particle_flux_parallel", test_particle_flux_parallel},
+  {"particle_flux_parallel_ho", test_particle_flux_parallel_ho},
 #ifdef GKYL_HAVE_CUDA
   {"particle_flux_parallel_dev", test_particle_flux_parallel_dev},
 #ifdef GKYL_DETERMINISTIC_REDUCTIONS_GPU

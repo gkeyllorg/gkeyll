@@ -1049,7 +1049,7 @@ check_mirror_mapping(
 }
 
 static void
-test_mirror_identity(void)
+test_mirror_identity_ho(void)
 {
   check_mirror_mapping(
     false, GKYL_GEOMETRY_MIRROR_GRID_GEN_PSI_CART_Z, (struct quadratic_map_ctx){0.0, 1.0, 0.0},
@@ -1057,7 +1057,7 @@ test_mirror_identity(void)
   );
 }
 static void
-test_mirror_affine(void)
+test_mirror_affine_ho(void)
 {
   check_mirror_mapping(
     true, GKYL_GEOMETRY_MIRROR_GRID_GEN_PSI_CART_Z, (struct quadratic_map_ctx){0.05, 0.75, 0.0},
@@ -1065,7 +1065,7 @@ test_mirror_affine(void)
   );
 }
 static void
-test_mirror_nonlinear_numeric(void)
+test_mirror_nonlinear_numeric_ho(void)
 {
   check_mirror_mapping(
     false, GKYL_GEOMETRY_MIRROR_GRID_GEN_PSI_CART_Z, (struct quadratic_map_ctx){0.05, 0.75, 0.12},
@@ -1073,7 +1073,7 @@ test_mirror_nonlinear_numeric(void)
   );
 }
 static void
-test_mirror_nonlinear_analytic(void)
+test_mirror_nonlinear_analytic_ho(void)
 {
   check_mirror_mapping(
     true, GKYL_GEOMETRY_MIRROR_GRID_GEN_PSI_CART_Z, (struct quadratic_map_ctx){0.05, 0.75, 0.12},
@@ -1081,7 +1081,7 @@ test_mirror_nonlinear_analytic(void)
   );
 }
 static void
-test_mirror_sqrt_psi(void)
+test_mirror_sqrt_psi_ho(void)
 {
   check_mirror_mapping(
     false, GKYL_GEOMETRY_MIRROR_GRID_GEN_SQRT_PSI_CART_Z,
@@ -1090,7 +1090,7 @@ test_mirror_sqrt_psi(void)
 }
 
 static void
-test_mirror_all_maps(void)
+test_mirror_all_maps_ho(void)
 {
   check_mirror_mapping(
     false, GKYL_GEOMETRY_MIRROR_GRID_GEN_PSI_CART_Z, (struct quadratic_map_ctx){0.05, 0.75, 0.12},
@@ -1098,7 +1098,7 @@ test_mirror_all_maps(void)
   );
 }
 static void
-test_mirror_nonuniform_axis(void)
+test_mirror_nonuniform_axis_ho(void)
 {
   check_mirror_mapping(
     false, GKYL_GEOMETRY_MIRROR_GRID_GEN_SQRT_PSI_CART_Z,
@@ -1107,7 +1107,7 @@ test_mirror_nonuniform_axis(void)
 }
 
 static void
-test_mirror_world_slice(void)
+test_mirror_world_slice_ho(void)
 {
   for (int ndim = 1; ndim <= 2; ++ndim) {
     test_quad_geom(false, GKYL_GEOMETRY_MIRROR_GRID_GEN_PSI_CART_Z, ndim);
@@ -1116,14 +1116,14 @@ test_mirror_world_slice(void)
 }
 
 TEST_LIST = {
-  {"mirror_world_slice", test_mirror_world_slice},
-  {"mirror_all_maps", test_mirror_all_maps},
-  {"mirror_nonuniform_axis", test_mirror_nonuniform_axis},
-  {"mirror_identity", test_mirror_identity},
-  {"mirror_affine", test_mirror_affine},
-  {"mirror_nonlinear_numeric", test_mirror_nonlinear_numeric},
-  {"mirror_nonlinear_analytic", test_mirror_nonlinear_analytic},
-  {"mirror_sqrt_psi", test_mirror_sqrt_psi},
+  {"mirror_world_slice_ho", test_mirror_world_slice_ho},
+  {"mirror_all_maps_ho", test_mirror_all_maps_ho},
+  {"mirror_nonuniform_axis_ho", test_mirror_nonuniform_axis_ho},
+  {"mirror_identity_ho", test_mirror_identity_ho},
+  {"mirror_affine_ho", test_mirror_affine_ho},
+  {"mirror_nonlinear_numeric_ho", test_mirror_nonlinear_numeric_ho},
+  {"mirror_nonlinear_analytic_ho", test_mirror_nonlinear_analytic_ho},
+  {"mirror_sqrt_psi_ho", test_mirror_sqrt_psi_ho},
   {"mirror_exact_psi_p1_ho", test_mirror_exact_psi_p1_ho},
   {"mirror_exact_sqrt_psi_p1_ho", test_mirror_exact_sqrt_psi_p1_ho},
   {"mirror_exact_psi_p2_ho", test_mirror_exact_psi_p2_ho},

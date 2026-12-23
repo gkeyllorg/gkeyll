@@ -503,13 +503,13 @@ test_density_scaling(bool use_gpu)
 }
 
 static void
-test_density_scaling_cpu(void)
+test_density_scaling_ho(void)
 {
   test_density_scaling(false);
 }
 
 static void
-test_spatial_cpu(void)
+test_spatial_ho(void)
 {
   for (int iso = 0; iso <= 1; ++iso) {
     test_spatial_products(false, iso);
@@ -610,26 +610,26 @@ test_isothermal_scaling(bool use_gpu)
 }
 
 static void
-test_isothermal_scaling_cpu(void)
+test_isothermal_scaling_ho(void)
 {
   test_isothermal_scaling(false);
 }
 
 static void
-test_cpu(void)
+test_ho(void)
 {
   test_moments(false);
 }
 
 #ifdef GKYL_HAVE_CUDA
 static void
-test_density_scaling_gpu(void)
+test_density_scaling_dev(void)
 {
   test_density_scaling(true);
 }
 
 static void
-test_gpu(void)
+test_dev(void)
 {
   test_moments(true);
   for (int iso = 0; iso <= 1; ++iso) {
@@ -638,21 +638,21 @@ test_gpu(void)
 }
 
 static void
-test_isothermal_scaling_gpu(void)
+test_isothermal_scaling_dev(void)
 {
   test_isothermal_scaling(true);
 }
 #endif
 
 TEST_LIST = {
-  {"fluid_moments_cpu", test_cpu},
-  {"fluid_moments_spatial_products", test_spatial_cpu},
-  {"fluid_moments_density_scaling_cpu", test_density_scaling_cpu},
-  {"fluid_moments_isothermal_scaling_cpu", test_isothermal_scaling_cpu},
+  {"fluid_moments_ho", test_ho},
+  {"fluid_moments_spatial_products_ho", test_spatial_ho},
+  {"fluid_moments_density_scaling_ho", test_density_scaling_ho},
+  {"fluid_moments_isothermal_scaling_ho", test_isothermal_scaling_ho},
 #ifdef GKYL_HAVE_CUDA
-  {"fluid_moments_gpu", test_gpu},
-  {"fluid_moments_density_scaling_gpu", test_density_scaling_gpu},
-  {"fluid_moments_isothermal_scaling_gpu", test_isothermal_scaling_gpu},
+  {"fluid_moments_dev", test_dev},
+  {"fluid_moments_density_scaling_dev", test_density_scaling_dev},
+  {"fluid_moments_isothermal_scaling_dev", test_isothermal_scaling_dev},
 #endif
   {NULL, NULL}
 };

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <gkyl_util.h>
 #include <gkyl_gauss_quad_data.h>
 #include <gkyl_gk_geometry.h>
 #include <gkyl_nodal_ops.h>
@@ -60,8 +61,18 @@ gk_geometry_node_coord_world(
  */
 void gk_geometry_set_position_map_bmag(struct gkyl_gk_geometry_inp *inp, struct gk_geometry *geo_3d);
 
-// Set optimize_map=false to sample tangents without changing the established position map.
-struct gk_geometry *gk_geometry_tok_init(struct gkyl_gk_geometry_inp *inp, bool optimize_map);
+struct tok_wall_trial;
+/**
+ * Initialize augmented tokamak geometry, optionally collecting wall-trial failures.
+ *
+ * @param inp Geometry and equilibrium inputs.
+ * @param optimize_map Optimize the position map; false preserves an established map.
+ * @param trial Borrowed active trial context; NULL keeps ordinary hard guards.
+ * @return Owned augmented geometry, or NULL after a recoverable disposable refusal.
+ */
+struct gk_geometry *gk_geometry_tok_init(
+  struct gkyl_gk_geometry_inp *inp, bool optimize_map, struct tok_wall_trial *trial
+);
 struct gk_geometry *gk_geometry_mapc2p_init(struct gkyl_gk_geometry_inp *inp, bool optimize_map);
 struct gk_geometry *gk_geometry_mirror_init(struct gkyl_gk_geometry_inp *inp, bool optimize_map);
 
@@ -86,15 +97,8 @@ gk_geometry_set_nodal_ranges(struct gk_geometry *up)
 
   // nodes tensor
   int num_nodes_corners[GKYL_MAX_CDIM];
-  if (poly_order == 1) {
-    for (int d = 0; d < up->grid.ndim; ++d) {
-      num_nodes_corners[d] = gkyl_range_shape(&up->local, d) + 1;
-    }
-  }
-  if (poly_order == 2) {
-    for (int d = 0; d < up->grid.ndim; ++d) {
-      num_nodes_corners[d] = 2 * gkyl_range_shape(&up->local, d) + 1;
-    }
+  for (int d = 0; d < up->grid.ndim; ++d) {
+    num_nodes_corners[d] = gkyl_dg_nodes_per_dir(poly_order, gkyl_range_shape(&up->local, d));
   }
 
   int num_quad_points = poly_order + 1;
@@ -131,6 +135,9 @@ gk_geometry_surf_alloc_nodal(struct gk_geometry *gk_geom, int dir)
     gkyl_array_new(GKYL_DOUBLE, 3 * num_fd_nodes, gk_geom->nrange_surf[dir].volume);
   gk_geom->geo_surf[dir].mc2p_nodal =
     gkyl_array_new(GKYL_DOUBLE, 3, gk_geom->nrange_surf[dir].volume);
+  // Leave unused stencil entries and unavailable positions explicitly marked.
+  gkyl_array_clear(gk_geom->geo_surf[dir].mc2p_nodal_fd, gkyl_get_dnan());
+  gkyl_array_clear(gk_geom->geo_surf[dir].mc2p_nodal, gkyl_get_dnan());
   // bmag,metrics and derived geo quantities
   gk_geom->geo_surf[dir].bmag_nodal =
     gkyl_array_new(GKYL_DOUBLE, 1, gk_geom->nrange_surf[dir].volume);
@@ -146,6 +153,8 @@ gk_geometry_surf_alloc_nodal(struct gk_geometry *gk_geom, int dir)
     gkyl_array_new(GKYL_DOUBLE, 1, gk_geom->nrange_surf[dir].volume);
   gk_geom->geo_surf[dir].jacobgeo_signed_nodal =
     gkyl_array_new(GKYL_DOUBLE, 1, gk_geom->nrange_surf[dir].volume);
+  // Unavailable on generic maps or old geometry files; never report zero as a measured determinant.
+  gkyl_array_clear(gk_geom->geo_surf[dir].jacobgeo_signed_nodal, gkyl_get_dnan());
   gk_geom->geo_surf[dir].b_i_nodal =
     gkyl_array_new(GKYL_DOUBLE, 3, gk_geom->nrange_surf[dir].volume);
   gk_geom->geo_surf[dir].b_i_nodal_fd =
@@ -183,6 +192,9 @@ gk_geometry_surf_alloc_expansions(struct gk_geometry *up, int dir)
     gkyl_array_new(GKYL_DOUBLE, 1 * up->num_surf_basis, up->local_ext.volume);
   up->geo_surf[dir].jacobgeo =
     gkyl_array_new(GKYL_DOUBLE, 1 * up->num_surf_basis, up->local_ext.volume);
+  up->geo_surf[dir].jacobgeo_signed =
+    gkyl_array_new(GKYL_DOUBLE, 1 * up->num_surf_basis, up->local_ext.volume);
+  gkyl_array_clear(up->geo_surf[dir].jacobgeo_signed, gkyl_get_dnan());
   up->geo_surf[dir].jacobgeo_ratio =
     gkyl_array_new(GKYL_DOUBLE, 1 * up->num_surf_basis, up->local_ext.volume);
   up->geo_surf[dir].b_i = gkyl_array_new(GKYL_DOUBLE, 3 * up->num_surf_basis, up->local_ext.volume);
@@ -394,6 +406,10 @@ gk_geometry_surf_calc_expansions(
     up_surf.jacobgeo_nodal, up_surf.jacobgeo, dir
   );
   gkyl_nodal_ops_n2m_surface(
+    n2m, &gk_geom->surf_basis, &gk_geom->grid, &nrange_quad_surf, &local_ext_in_dir, 1,
+    up_surf.jacobgeo_signed_nodal, up_surf.jacobgeo_signed, dir
+  );
+  gkyl_nodal_ops_n2m_surface(
     n2m, &gk_geom->surf_basis, &gk_geom->grid, &nrange_quad_surf, &local_ext_in_dir, 3,
     up_surf.b_i_nodal, up_surf.b_i, dir
   );
@@ -441,3 +457,16 @@ gk_geometry_surf_calc_expansions(
 
   gkyl_nodal_ops_release(n2m);
 }
+
+/**
+ * Deflate geometry while retaining a trial context for derivative sampling.
+ *
+ * @param up_3d Borrowed augmented geometry.
+ * @param geometry_inp Inputs describing the physical simulation dimensions.
+ * @param trial Borrowed active context; NULL retains ordinary hard guards.
+ * @return Owned geometry with the simulation dimensionality.
+ */
+struct gk_geometry *gk_geometry_deflate_trial(
+  const struct gk_geometry *up_3d, struct gkyl_gk_geometry_inp *geometry_inp,
+  struct tok_wall_trial *trial
+);

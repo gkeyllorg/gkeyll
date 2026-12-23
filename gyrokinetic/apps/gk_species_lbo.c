@@ -286,15 +286,17 @@ gklbo_write_mom_enabled(gkyl_gyrokinetic_app *app, struct gk_species *gks, doubl
   );
 
   // Write out nu_sum and nu_prim_moms.
-  const char *fmt = "%s-%s_lbo_nu_sum_%d.gkyl";
-  int sz = gkyl_calc_strlen(fmt, app->name, gks->info.name, frame);
+  const char *fmt = "%s%s_lbo_nu_sum_%d.gkyl";
+  int sz = gkyl_calc_strlen(fmt, app->io_prefix, gks->info.name, frame);
   char fileNm[sz + 1]; // ensures no buffer overflow
-  snprintf(fileNm, sizeof fileNm, fmt, app->name, gks->info.name, frame);
+  snprintf(fileNm, sizeof fileNm, fmt, app->io_prefix, gks->info.name, frame);
 
-  const char *fmt_nu_prim = "%s-%s_lbo_nu_prim_moms_%d.gkyl";
-  int sz_nu_prim = gkyl_calc_strlen(fmt_nu_prim, app->name, gks->info.name, frame);
+  const char *fmt_nu_prim = "%s%s_lbo_nu_prim_moms_%d.gkyl";
+  int sz_nu_prim = gkyl_calc_strlen(fmt_nu_prim, app->io_prefix, gks->info.name, frame);
   char fileNm_nu_prim[sz_nu_prim + 1]; // ensures no buffer overflow
-  snprintf(fileNm_nu_prim, sizeof fileNm_nu_prim, fmt_nu_prim, app->name, gks->info.name, frame);
+  snprintf(
+    fileNm_nu_prim, sizeof fileNm_nu_prim, fmt_nu_prim, app->io_prefix, gks->info.name, frame
+  );
 
   // Copy data from device to host before writing it out.
   if (app->use_gpu) {
