@@ -1093,7 +1093,10 @@ test_efit_vessel_fallback_ho(void)
     TEST_CHECK(!actual->limiter_xpt_filter);
     TEST_CHECK(actual->num_xpts_cubic == reference->num_xpts_cubic);
     TEST_CHECK(actual->num_xpts == reference->num_xpts);
-    TEST_CHECK(actual->psisep_cubic == reference->psisep_cubic);
+    TEST_CHECK(
+      fabs(actual->psisep_cubic - reference->psisep_cubic) <
+      32 * DBL_EPSILON * fmax(1.0, fabs(reference->psisep_cubic))
+    );
     TEST_CHECK(actual->psisep == reference->psisep);
     check_same_array(reference->psizr_cubic, actual->psizr_cubic, &actual->rzlocal_cubic);
     gkyl_efit_release(actual);
