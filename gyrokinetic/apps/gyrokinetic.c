@@ -2329,12 +2329,6 @@ gyrokinetic_app_write_geometry(gkyl_gyrokinetic_app *app, struct gkyl_gk_geometr
                                         app->gk_geom->geometry_id == GKYL_GEOMETRY_MIRROR ?
                                       "(R, Z, phi)" :
                                       "(X, Y, Z)";
-  cstr fd_description = cstr_from_fmt(
-    "Physical coordinates %s at surface quadrature nodes and FD stencil points. "
-    "Components 0:3 are the base surface position; remaining triplets are positions at FD "
-    "stencil points; unavailable entries are NaN.",
-    position_components
-  );
   cstr nodes_description = cstr_from_fmt(
     "Physical positions %s at normal cell endpoints and tangential Gauss nodes.",
     position_components
@@ -2365,14 +2359,13 @@ gyrokinetic_app_write_geometry(gkyl_gyrokinetic_app *app, struct gkyl_gk_geometr
       app, app->gk_geom->geo_surf[dir].jacobgeo, arr_surf_ho1, arr_surf_ho2, "jacobgeo", dir,
       "Conf-space Jacobian."
     );
-    status |= gyrokinetic_app_geometry_copy_and_write_surf(
-      app, app->gk_geom->geo_surf[dir].jacobgeo_signed, arr_surf_ho1, arr_surf_ho2,
-      "jacobgeo_signed", dir, "Signed tokamak R-Z determinant; NaN when unavailable."
-    );
-    // Full FD storage is diagnostic: unused stencil entries are NaN.
-    status |= gyrokinetic_app_geometry_write_surf_nodal(
-      app, &io, app->gk_geom->geo_surf[dir].mc2p_nodal_fd, "mc2p_nodal_fd", dir, fd_description.str
-    );
+    if (app->gk_geom->geometry_id == GKYL_GEOMETRY_TOKAMAK) {
+      status |= gyrokinetic_app_geometry_copy_and_write_surf(
+        app, app->gk_geom->geo_surf[dir].jacobgeo_signed, arr_surf_ho1, arr_surf_ho2,
+        "jacobgeo_signed", dir, "Signed tokamak R-Z determinant."
+      );
+    }
+    // FD stencils remain internal; ordinary nodes contain all output positions.
     // Tokamak stores its base position in FD storage; other maps also
     // populate the ordinary position array, which MIRROR uses exclusively.
     {
@@ -2448,7 +2441,6 @@ gyrokinetic_app_write_geometry(gkyl_gyrokinetic_app *app, struct gkyl_gk_geometr
     );
     gkyl_comm_release(io.comm);
   }
-  cstr_drop(&fd_description);
   cstr_drop(&nodes_description);
 
   // Write out nodes. This has to be done from rank 0 so we need to gather mc2p.

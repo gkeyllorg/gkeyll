@@ -1557,14 +1557,32 @@ bool tok_try_plate_point(
 /**
  * Check that a callback strike is inside the radial window and on its expected divertor leg.
  *
- * @param geo Equilibrium and allowed radial bounds.
- * @param psi Flux at the strike.
+ * The leg follows from the side of the strike the SOL lies on, seen facing the X-point from a
+ * private-flux row and the magnetic axis from an SOL row or the separatrix. This assumes that the leg
+ * leaves the strike less than 90 degrees from that direction.
+ *
+ * @param geo Equilibrium, its X-points, magnetic axis and allowed radial bounds.
  * @param rz Actual callback strike position (R,Z) [m].
- * @param ref Reference radius selecting the expected divertor leg [m].
- * @param opposite_ref Reference radius selecting the opposite divertor leg [m].
- * @return True if the strike is admissible, allowing nearby DG roots on the same leg.
+ * Inner-wall-limited endpoints are not on divertor legs and use tok_plate_nearer_requested_crossing.
+ *
+ * @param inboard True if the inboard divertor leg is expected, false for the outboard leg.
+ * @return True if the strike is admissible.
  */
-bool tok_plate_on_expected_leg(
+bool tok_plate_on_expected_leg(const struct gkyl_tok_geo *geo, const double rz[2], bool inboard);
+
+/**
+ * Check that an inner-wall-limited endpoint is inside the radial window and on the requested branch
+ * of its flux surface: nearer the crossing found from the requested reference radius than the one
+ * found from the opposite reference radius, at the endpoint's height.
+ *
+ * @param geo Equilibrium and allowed radial bounds.
+ * @param psi Flux at the endpoint.
+ * @param rz Actual endpoint position (R,Z) [m].
+ * @param ref Reference radius selecting the requested branch [m].
+ * @param opposite_ref Reference radius selecting the opposite branch [m].
+ * @return True if the endpoint is admissible, allowing nearby DG roots on the same branch.
+ */
+bool tok_plate_nearer_requested_crossing(
   const struct gkyl_tok_geo *geo, double psi, const double rz[2], double ref, double opposite_ref
 );
 

@@ -199,32 +199,32 @@ tok_xptcut_trial_reject(
     return;
   }
   struct gkyl_tok_geo_xptcut_trial_status *status = inp->relaxed_xptcut_trial_status;
-  if (status->first_failure_reason == GKYL_XPTCUT_TRIAL_OK) {
+  if (status->first_failure_reason == GKYL_TOK_GEO_XPTCUT_TRIAL_FAILURE_OK) {
     status->first_failure_reason = reason;
   }
   switch (reason) {
-    case GKYL_XPTCUT_TRIAL_CONTOUR:
+    case GKYL_TOK_GEO_XPTCUT_TRIAL_FAILURE_CONTOUR:
       status->contour_valid = false;
       break;
-    case GKYL_XPTCUT_TRIAL_BRANCH:
+    case GKYL_TOK_GEO_XPTCUT_TRIAL_FAILURE_BRANCH:
       status->branch_valid = false;
       break;
-    case GKYL_XPTCUT_TRIAL_TRACE_ORDERING:
+    case GKYL_TOK_GEO_XPTCUT_TRIAL_FAILURE_TRACE_ORDERING:
       status->trace_ordering_valid = false;
       break;
-    case GKYL_XPTCUT_TRIAL_NONFINITE_MAP:
+    case GKYL_TOK_GEO_XPTCUT_TRIAL_FAILURE_NONFINITE_MAP:
       status->finite_map_valid = false;
       break;
-    case GKYL_XPTCUT_TRIAL_CELL_JACOBIAN:
+    case GKYL_TOK_GEO_XPTCUT_TRIAL_FAILURE_CELL_JACOBIAN:
       status->cell_jacobian_valid = false;
       break;
-    case GKYL_XPTCUT_TRIAL_METRIC_JACOBIAN:
+    case GKYL_TOK_GEO_XPTCUT_TRIAL_FAILURE_METRIC_JACOBIAN:
       status->jacobian_valid = false;
       break;
-    case GKYL_XPTCUT_TRIAL_INVALID_PARAMETER:
-    case GKYL_XPTCUT_TRIAL_REMOTE_FAILURE:
-    case GKYL_XPTCUT_TRIAL_OPOINT:
-    case GKYL_XPTCUT_TRIAL_OK:
+    case GKYL_TOK_GEO_XPTCUT_TRIAL_FAILURE_INVALID_PARAMETER:
+    case GKYL_TOK_GEO_XPTCUT_TRIAL_FAILURE_REMOTE_FAILURE:
+    case GKYL_TOK_GEO_XPTCUT_TRIAL_FAILURE_OPOINT:
+    case GKYL_TOK_GEO_XPTCUT_TRIAL_FAILURE_OK:
       break;
   }
 }
@@ -6044,7 +6044,7 @@ tok_relax_xptcut_point(
       );
     }
     if (tok_xptcut_optimizer_trial(inp)) {
-      tok_xptcut_trial_reject(inp, GKYL_XPTCUT_TRIAL_INVALID_PARAMETER);
+      tok_xptcut_trial_reject(inp, GKYL_TOK_GEO_XPTCUT_TRIAL_FAILURE_INVALID_PARAMETER);
       return true;
     }
     return !inp->relaxed_xptcut_sweep;
@@ -6098,7 +6098,7 @@ tok_relax_xptcut_point(
       inp->ftype, psi, q, u, delta_s, point_delta_s
     );
     if (tok_xptcut_optimizer_trial(inp)) {
-      tok_xptcut_trial_reject(inp, GKYL_XPTCUT_TRIAL_CONTOUR);
+      tok_xptcut_trial_reject(inp, GKYL_TOK_GEO_XPTCUT_TRIAL_FAILURE_CONTOUR);
       return true;
     }
     return false;
@@ -6108,7 +6108,7 @@ tok_relax_xptcut_point(
     status->max_realized_displacement = fmax(status->max_realized_displacement, realized);
     double bound_tolerance = 64.0 * DBL_EPSILON * fmax(1.0, inp->relaxed_xptcut_delta_s_bound);
     if (realized > inp->relaxed_xptcut_delta_s_bound + bound_tolerance) {
-      tok_xptcut_trial_reject(inp, GKYL_XPTCUT_TRIAL_CONTOUR);
+      tok_xptcut_trial_reject(inp, GKYL_TOK_GEO_XPTCUT_TRIAL_FAILURE_CONTOUR);
       return true;
     }
   }
@@ -6119,7 +6119,7 @@ tok_relax_xptcut_point(
         ) ||
         !resolved || on_right != arc_ctx->xpt_ray_on_right) {
       if (tok_xptcut_optimizer_trial(inp)) {
-        tok_xptcut_trial_reject(inp, GKYL_XPTCUT_TRIAL_BRANCH);
+        tok_xptcut_trial_reject(inp, GKYL_TOK_GEO_XPTCUT_TRIAL_FAILURE_BRANCH);
         return true;
       }
       fprintf(
@@ -7410,7 +7410,7 @@ tok_ordered_map_lookup(
   struct gkyl_tok_geo_grid_inp straight_inp;
   if (!tok_build_current_ordered_trace(effective_inp, arc_ctx, work)) {
     if (tok_xptcut_optimizer_trial(inp)) {
-      tok_xptcut_trial_reject(inp, GKYL_XPTCUT_TRIAL_TRACE_ORDERING);
+      tok_xptcut_trial_reject(inp, GKYL_TOK_GEO_XPTCUT_TRIAL_FAILURE_TRACE_ORDERING);
       straight_inp = *inp;
       straight_inp.relaxed_xptcut_delta_s_coeff = 0.0;
       straight_inp.relaxed_xptcut_sweep = false;
@@ -7658,10 +7658,10 @@ static bool
 tok_wall_enforced(const struct gkyl_tok_geo *geo, const struct gkyl_tok_geo_grid_inp *inp)
 {
   enum gkyl_tok_wall_policy policy = gkyl_tok_wall_policy_for(inp, geo->efit);
-  if (policy == GKYL_TOK_WALL_ENFORCE) {
+  if (policy == GKYL_TOK_WALL_POLICY_ENFORCE) {
     return true;
   }
-  if (policy == GKYL_TOK_WALL_NOT_ENFORCED) {
+  if (policy == GKYL_TOK_WALL_POLICY_NOT_ENFORCED) {
     if (geo->is_verbose) {
       fprintf(
         stdout, "TOK_GEO_WALL_NOT_ENFORCED ftype=%d limiter_status=%d vertices=%d reason=%s\n",

@@ -16,13 +16,6 @@ gkyl_multib_comm_conn_array_transfer_mpi(
 {
   struct mpi_comm *mpi = container_of(comm, struct mpi_comm, priv_comm.pub_comm);
 
-  // MPI already matches the source rank. Encode block, direction and side
-  // without overlapping numeric fields or a rank-dependent tag limit.
-  int *tag_ub = 0, has_tag_ub = 0;
-  // Predefined attributes need not be present on split communicators.
-  MPI_Comm_get_attr(MPI_COMM_WORLD, MPI_TAG_UB, &tag_ub, &has_tag_ub);
-  assert(has_tag_ub && tag_ub);
-
   // post nonblocking recv to get data into ghost-cells
   int nridx = 0;
   for (int bI = 0; bI < num_blocks_local; ++bI) {
@@ -41,9 +34,10 @@ gkyl_multib_comm_conn_array_transfer_mpi(
           gkyl_mem_buff_resize(mpi->recv[nridx].buff, recv_vol);
         }
 
+        // MPI matches the source rank; the tag identifies the donor block and face.
         long face = (long)GKYL_MAX_CDIM * bid + mbcc_r->comm_conn[n].tar_dir;
         long rtag = MPI_BASE_TAG + (GKYL_PHYSICAL + 1) * face + e;
-        assert(rtag <= *tag_ub && recv_vol <= INT_MAX);
+        assert(rtag <= mpi->tag_ub && recv_vol <= INT_MAX);
 
         MPI_Irecv(
           gkyl_mem_buff_data(mpi->recv[nridx].buff), recv_vol, MPI_CHAR, nid, rtag, mpi->mcomm,
@@ -78,7 +72,7 @@ gkyl_multib_comm_conn_array_transfer_mpi(
 
         long face = (long)GKYL_MAX_CDIM * local_blocks[bI] + mbcc_s->comm_conn[n].src_dir;
         long stag = MPI_BASE_TAG + (GKYL_PHYSICAL + 1) * face + e;
-        assert(stag <= *tag_ub && send_vol <= INT_MAX);
+        assert(stag <= mpi->tag_ub && send_vol <= INT_MAX);
 
         MPI_Isend(
           gkyl_mem_buff_data(mpi->send[nsidx].buff), send_vol, MPI_CHAR, nid, stag, mpi->mcomm,

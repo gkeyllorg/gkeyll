@@ -72,17 +72,20 @@ gk_geometry_interface_canonicalize(
   int interface_dir, int orient_sign, const double *native, double *canonical
 )
 {
-  memcpy(canonical, native, sizeof(double[POINTWISE_NUM_FIELDS]));
+  memcpy(canonical, native, sizeof(double[GKYL_GK_GEO_INTERFACE_POINTWISE_NUM_FIELDS]));
   if (orient_sign >= 0) {
     return;
   }
 
-  int first = interface_dir == 0 ? POINTWISE_ETHETA_R : POINTWISE_EPSI_R;
-  int last = interface_dir == 0 ? POINTWISE_ETHETA_Z : POINTWISE_EPSI_Z;
+  int first = interface_dir == 0 ? GKYL_GK_GEO_INTERFACE_POINTWISE_ETHETA_R :
+                                   GKYL_GK_GEO_INTERFACE_POINTWISE_EPSI_R;
+  int last = interface_dir == 0 ? GKYL_GK_GEO_INTERFACE_POINTWISE_ETHETA_Z :
+                                  GKYL_GK_GEO_INTERFACE_POINTWISE_EPSI_Z;
   for (int f = first; f <= last; ++f) {
     canonical[f] = -canonical[f];
   }
-  canonical[POINTWISE_JACOBIAN_SIGNED] = -canonical[POINTWISE_JACOBIAN_SIGNED];
+  canonical[GKYL_GK_GEO_INTERFACE_POINTWISE_JACOBIAN_SIGNED] =
+    -canonical[GKYL_GK_GEO_INTERFACE_POINTWISE_JACOBIAN_SIGNED];
 }
 
 int
@@ -184,30 +187,32 @@ gk_geometry_interface_fill_record(
   double requested_psi = pointwise_requested_psi(sbapp, dir, surf_idx);
   double evaluated_psi = pointwise_eval_psi(efit, use_cubics, R, Z);
 
-  record[POINTWISE_R] = R;
-  record[POINTWISE_Z] = Z;
-  record[POINTWISE_PHI] = phi;
-  record[POINTWISE_PSI_REQUESTED] = requested_psi;
-  record[POINTWISE_PSI_EVALUATED] = evaluated_psi;
-  record[POINTWISE_PSI_RESIDUAL] = evaluated_psi - requested_psi;
+  record[GKYL_GK_GEO_INTERFACE_POINTWISE_R] = R;
+  record[GKYL_GK_GEO_INTERFACE_POINTWISE_Z] = Z;
+  record[GKYL_GK_GEO_INTERFACE_POINTWISE_PHI] = phi;
+  record[GKYL_GK_GEO_INTERFACE_POINTWISE_PSI_REQUESTED] = requested_psi;
+  record[GKYL_GK_GEO_INTERFACE_POINTWISE_PSI_EVALUATED] = evaluated_psi;
+  record[GKYL_GK_GEO_INTERFACE_POINTWISE_PSI_RESIDUAL] = evaluated_psi - requested_psi;
 
   // dxdz_nodal stores Cartesian e_psi in components 0:2 and Cartesian
   // e_theta in components 6:8.  Rotate those physical vectors to the
   // cylindrical basis at the stored phi before writing them.
-  record[POINTWISE_EPSI_R] = cos_phi * tangents[0] + sin_phi * tangents[1];
-  record[POINTWISE_EPSI_PHI] = -sin_phi * tangents[0] + cos_phi * tangents[1];
-  record[POINTWISE_EPSI_Z] = tangents[2];
-  record[POINTWISE_ETHETA_R] = cos_phi * tangents[6] + sin_phi * tangents[7];
-  record[POINTWISE_ETHETA_PHI] = -sin_phi * tangents[6] + cos_phi * tangents[7];
-  record[POINTWISE_ETHETA_Z] = tangents[8];
-  record[POINTWISE_JACOBIAN_SIGNED] = jacobian_signed[0];
-  record[POINTWISE_JACOBIAN_ABS] = jacobian_abs[0];
+  record[GKYL_GK_GEO_INTERFACE_POINTWISE_EPSI_R] = cos_phi * tangents[0] + sin_phi * tangents[1];
+  record[GKYL_GK_GEO_INTERFACE_POINTWISE_EPSI_PHI] = -sin_phi * tangents[0] + cos_phi * tangents[1];
+  record[GKYL_GK_GEO_INTERFACE_POINTWISE_EPSI_Z] = tangents[2];
+  record[GKYL_GK_GEO_INTERFACE_POINTWISE_ETHETA_R] = cos_phi * tangents[6] + sin_phi * tangents[7];
+  record[GKYL_GK_GEO_INTERFACE_POINTWISE_ETHETA_PHI] =
+    -sin_phi * tangents[6] + cos_phi * tangents[7];
+  record[GKYL_GK_GEO_INTERFACE_POINTWISE_ETHETA_Z] = tangents[8];
+  record[GKYL_GK_GEO_INTERFACE_POINTWISE_JACOBIAN_SIGNED] = jacobian_signed[0];
+  record[GKYL_GK_GEO_INTERFACE_POINTWISE_JACOBIAN_ABS] = jacobian_abs[0];
 
   bool valid = sbapp->basis.poly_order == 1;
-  for (int f = POINTWISE_R; f < POINTWISE_NUM_FIELDS; ++f) {
+  for (int f = GKYL_GK_GEO_INTERFACE_POINTWISE_R; f < GKYL_GK_GEO_INTERFACE_POINTWISE_NUM_FIELDS;
+       ++f) {
     valid = valid && gk_geometry_interface_value_is_set(record[f]);
   }
-  record[POINTWISE_VALID] = valid ? 1.0 : 0.0;
+  record[GKYL_GK_GEO_INTERFACE_POINTWISE_VALID] = valid ? 1.0 : 0.0;
 }
 
 bool
@@ -301,30 +306,33 @@ struct gk_geometry_interface_mismatch
 gk_geometry_interface_measure(const double *local, const double *partner)
 {
   struct gk_geometry_interface_mismatch mismatch = {0};
-  mismatch.local_valid = local[POINTWISE_VALID] == 1.0;
-  mismatch.partner_valid = partner[POINTWISE_VALID] == 1.0;
+  mismatch.local_valid = local[GKYL_GK_GEO_INTERFACE_POINTWISE_VALID] == 1.0;
+  mismatch.partner_valid = partner[GKYL_GK_GEO_INTERFACE_POINTWISE_VALID] == 1.0;
   if (!mismatch.local_valid || !mismatch.partner_valid) {
     return mismatch;
   }
 
-  double dr = local[POINTWISE_R] - partner[POINTWISE_R];
-  double dz = local[POINTWISE_Z] - partner[POINTWISE_Z];
+  double dr = local[GKYL_GK_GEO_INTERFACE_POINTWISE_R] - partner[GKYL_GK_GEO_INTERFACE_POINTWISE_R];
+  double dz = local[GKYL_GK_GEO_INTERFACE_POINTWISE_Z] - partner[GKYL_GK_GEO_INTERFACE_POINTWISE_Z];
   mismatch.position = hypot(dr, dz);
   mismatch.position_scale = fmax(
-    1.0, fmax(
-           hypot(local[POINTWISE_R], local[POINTWISE_Z]),
-           hypot(partner[POINTWISE_R], partner[POINTWISE_Z])
-         )
+    1.0,
+    fmax(
+      hypot(local[GKYL_GK_GEO_INTERFACE_POINTWISE_R], local[GKYL_GK_GEO_INTERFACE_POINTWISE_Z]),
+      hypot(partner[GKYL_GK_GEO_INTERFACE_POINTWISE_R], partner[GKYL_GK_GEO_INTERFACE_POINTWISE_Z])
+    )
   );
-  mismatch.local_flux_residual = local[POINTWISE_PSI_RESIDUAL];
-  mismatch.partner_flux_residual = partner[POINTWISE_PSI_RESIDUAL];
-  mismatch.requested_flux_mismatch =
-    fabs(local[POINTWISE_PSI_REQUESTED] - partner[POINTWISE_PSI_REQUESTED]);
+  mismatch.local_flux_residual = local[GKYL_GK_GEO_INTERFACE_POINTWISE_PSI_RESIDUAL];
+  mismatch.partner_flux_residual = partner[GKYL_GK_GEO_INTERFACE_POINTWISE_PSI_RESIDUAL];
+  mismatch.requested_flux_mismatch = fabs(
+    local[GKYL_GK_GEO_INTERFACE_POINTWISE_PSI_REQUESTED] -
+    partner[GKYL_GK_GEO_INTERFACE_POINTWISE_PSI_REQUESTED]
+  );
 
-  mismatch.local_signed_j = local[POINTWISE_JACOBIAN_SIGNED];
-  mismatch.local_abs_j = local[POINTWISE_JACOBIAN_ABS];
-  mismatch.partner_signed_j = partner[POINTWISE_JACOBIAN_SIGNED];
-  mismatch.partner_abs_j = partner[POINTWISE_JACOBIAN_ABS];
+  mismatch.local_signed_j = local[GKYL_GK_GEO_INTERFACE_POINTWISE_JACOBIAN_SIGNED];
+  mismatch.local_abs_j = local[GKYL_GK_GEO_INTERFACE_POINTWISE_JACOBIAN_ABS];
+  mismatch.partner_signed_j = partner[GKYL_GK_GEO_INTERFACE_POINTWISE_JACOBIAN_SIGNED];
+  mismatch.partner_abs_j = partner[GKYL_GK_GEO_INTERFACE_POINTWISE_JACOBIAN_ABS];
   mismatch.local_abs_signed_consistent =
     mismatch.local_abs_j > 0.0 && mismatch.local_signed_j != 0.0 &&
     fabs(mismatch.local_abs_j - fabs(mismatch.local_signed_j)) <=
@@ -334,11 +342,20 @@ gk_geometry_interface_measure(const double *local, const double *partner)
     fabs(mismatch.partner_abs_j - fabs(mismatch.partner_signed_j)) <=
       1e-12 * fmax(1.0, mismatch.partner_abs_j);
 
-  double local_epsi = hypot(local[POINTWISE_EPSI_R], local[POINTWISE_EPSI_Z]);
-  double partner_epsi = hypot(partner[POINTWISE_EPSI_R], partner[POINTWISE_EPSI_Z]);
+  double local_epsi = hypot(
+    local[GKYL_GK_GEO_INTERFACE_POINTWISE_EPSI_R], local[GKYL_GK_GEO_INTERFACE_POINTWISE_EPSI_Z]
+  );
+  double partner_epsi = hypot(
+    partner[GKYL_GK_GEO_INTERFACE_POINTWISE_EPSI_R], partner[GKYL_GK_GEO_INTERFACE_POINTWISE_EPSI_Z]
+  );
   double epsi_scale = hypot(local_epsi, partner_epsi) / sqrt(2.0);
-  double local_etheta = hypot(local[POINTWISE_ETHETA_R], local[POINTWISE_ETHETA_Z]);
-  double partner_etheta = hypot(partner[POINTWISE_ETHETA_R], partner[POINTWISE_ETHETA_Z]);
+  double local_etheta = hypot(
+    local[GKYL_GK_GEO_INTERFACE_POINTWISE_ETHETA_R], local[GKYL_GK_GEO_INTERFACE_POINTWISE_ETHETA_Z]
+  );
+  double partner_etheta = hypot(
+    partner[GKYL_GK_GEO_INTERFACE_POINTWISE_ETHETA_R],
+    partner[GKYL_GK_GEO_INTERFACE_POINTWISE_ETHETA_Z]
+  );
   double etheta_scale = hypot(local_etheta, partner_etheta) / sqrt(2.0);
   mismatch.objective_sample_valid =
     gkyl_is_dfinite(epsi_scale) && epsi_scale > 0.0 && gkyl_is_dfinite(etheta_scale) &&
@@ -347,9 +364,12 @@ gk_geometry_interface_measure(const double *local, const double *partner)
     gkyl_is_dfinite(mismatch.local_abs_j) && mismatch.local_abs_j > 0.0 &&
     gkyl_is_dfinite(mismatch.partner_abs_j) && mismatch.partner_abs_j > 0.0;
   if (mismatch.objective_sample_valid) {
-    double depsi_r = local[POINTWISE_EPSI_R] - partner[POINTWISE_EPSI_R];
-    double depsi_z = local[POINTWISE_EPSI_Z] - partner[POINTWISE_EPSI_Z];
-    double depsi_phi = local[POINTWISE_EPSI_PHI] - partner[POINTWISE_EPSI_PHI];
+    double depsi_r = local[GKYL_GK_GEO_INTERFACE_POINTWISE_EPSI_R] -
+                     partner[GKYL_GK_GEO_INTERFACE_POINTWISE_EPSI_R];
+    double depsi_z = local[GKYL_GK_GEO_INTERFACE_POINTWISE_EPSI_Z] -
+                     partner[GKYL_GK_GEO_INTERFACE_POINTWISE_EPSI_Z];
+    double depsi_phi = local[GKYL_GK_GEO_INTERFACE_POINTWISE_EPSI_PHI] -
+                       partner[GKYL_GK_GEO_INTERFACE_POINTWISE_EPSI_PHI];
     double depsi_r_normalized = depsi_r / epsi_scale;
     double depsi_z_normalized = depsi_z / epsi_scale;
     double depsi_phi_normalized = depsi_phi / epsi_scale;
@@ -357,14 +377,16 @@ gk_geometry_interface_measure(const double *local, const double *partner)
       depsi_r_normalized * depsi_r_normalized + depsi_z_normalized * depsi_z_normalized;
     mismatch.epsi_phi_raw = depsi_phi_normalized * depsi_phi_normalized;
 
-    double cos_angle =
-      (local[POINTWISE_ETHETA_R] / local_etheta) * (partner[POINTWISE_ETHETA_R] / partner_etheta) +
-      (local[POINTWISE_ETHETA_Z] / local_etheta) * (partner[POINTWISE_ETHETA_Z] / partner_etheta);
+    double cos_angle = (local[GKYL_GK_GEO_INTERFACE_POINTWISE_ETHETA_R] / local_etheta) *
+                         (partner[GKYL_GK_GEO_INTERFACE_POINTWISE_ETHETA_R] / partner_etheta) +
+                       (local[GKYL_GK_GEO_INTERFACE_POINTWISE_ETHETA_Z] / local_etheta) *
+                         (partner[GKYL_GK_GEO_INTERFACE_POINTWISE_ETHETA_Z] / partner_etheta);
     cos_angle = fmax(-1.0, fmin(1.0, cos_angle));
     mismatch.etheta_direction = 2.0 * (1.0 - cos_angle);
     double log_etheta_ratio = log(local_etheta) - log(partner_etheta);
     mismatch.etheta_magnitude = log_etheta_ratio * log_etheta_ratio;
-    double detheta_phi = local[POINTWISE_ETHETA_PHI] - partner[POINTWISE_ETHETA_PHI];
+    double detheta_phi = local[GKYL_GK_GEO_INTERFACE_POINTWISE_ETHETA_PHI] -
+                         partner[GKYL_GK_GEO_INTERFACE_POINTWISE_ETHETA_PHI];
     double detheta_phi_normalized = detheta_phi / etheta_scale;
     mismatch.etheta_phi_raw = detheta_phi_normalized * detheta_phi_normalized;
     double log_j_ratio = log(mismatch.local_abs_j) - log(mismatch.partner_abs_j);
@@ -375,8 +397,12 @@ gk_geometry_interface_measure(const double *local, const double *partner)
       gkyl_is_dfinite(mismatch.etheta_phi_raw) && gkyl_is_dfinite(mismatch.jacobian_magnitude);
   }
 
-  double flux_scale =
-    fmax(1.0, fmax(fabs(local[POINTWISE_PSI_REQUESTED]), fabs(partner[POINTWISE_PSI_REQUESTED])));
+  double flux_scale = fmax(
+    1.0, fmax(
+           fabs(local[GKYL_GK_GEO_INTERFACE_POINTWISE_PSI_REQUESTED]),
+           fabs(partner[GKYL_GK_GEO_INTERFACE_POINTWISE_PSI_REQUESTED])
+         )
+  );
   mismatch.geometry_constraints_valid =
     mismatch.position <= 1e-10 * mismatch.position_scale &&
     fabs(mismatch.local_flux_residual) <= 1e-10 * flux_scale &&

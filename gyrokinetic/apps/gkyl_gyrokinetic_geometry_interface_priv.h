@@ -7,22 +7,22 @@ struct gkyl_gyrokinetic_app;
 
 // Field order in an interface sample; vector components use (R, phi, Z).
 enum gk_geometry_interface_field {
-  POINTWISE_VALID, // One for a usable p1 sample, zero otherwise.
-  POINTWISE_R, // Major radius of the sampled position, in metres.
-  POINTWISE_Z, // Vertical coordinate of the sampled position, in metres.
-  POINTWISE_PHI, // Toroidal angle of the sampled position, in radians.
-  POINTWISE_PSI_REQUESTED, // Flux requested by the radial position map, in Wb/radian.
-  POINTWISE_PSI_EVALUATED, // Equilibrium flux evaluated at the sampled R-Z position.
-  POINTWISE_PSI_RESIDUAL, // Evaluated minus requested flux, in Wb/radian.
-  POINTWISE_EPSI_R, // Cylindrical R component of the radial coordinate tangent.
-  POINTWISE_EPSI_PHI, // Cylindrical phi component of the radial coordinate tangent.
-  POINTWISE_EPSI_Z, // Cylindrical Z component of the radial coordinate tangent.
-  POINTWISE_ETHETA_R, // Cylindrical R component of the poloidal coordinate tangent.
-  POINTWISE_ETHETA_PHI, // Cylindrical phi component of the poloidal coordinate tangent.
-  POINTWISE_ETHETA_Z, // Cylindrical Z component of the poloidal coordinate tangent.
-  POINTWISE_JACOBIAN_SIGNED, // Signed coordinate Jacobian at the sample.
-  POINTWISE_JACOBIAN_ABS, // Production Jacobian magnitude at the sample.
-  POINTWISE_NUM_FIELDS // Number of doubles in one interface record; not a sampled quantity.
+  GKYL_GK_GEO_INTERFACE_POINTWISE_VALID, // One for a usable p1 sample, zero otherwise.
+  GKYL_GK_GEO_INTERFACE_POINTWISE_R, // Major radius of the sampled position, in metres.
+  GKYL_GK_GEO_INTERFACE_POINTWISE_Z, // Vertical coordinate of the sampled position, in metres.
+  GKYL_GK_GEO_INTERFACE_POINTWISE_PHI, // Toroidal angle of the sampled position, in radians.
+  GKYL_GK_GEO_INTERFACE_POINTWISE_PSI_REQUESTED, // Flux requested by the radial position map, in Wb/radian.
+  GKYL_GK_GEO_INTERFACE_POINTWISE_PSI_EVALUATED, // Equilibrium flux evaluated at the sampled R-Z position.
+  GKYL_GK_GEO_INTERFACE_POINTWISE_PSI_RESIDUAL, // Evaluated minus requested flux, in Wb/radian.
+  GKYL_GK_GEO_INTERFACE_POINTWISE_EPSI_R, // Cylindrical R component of the radial coordinate tangent.
+  GKYL_GK_GEO_INTERFACE_POINTWISE_EPSI_PHI, // Cylindrical phi component of the radial coordinate tangent.
+  GKYL_GK_GEO_INTERFACE_POINTWISE_EPSI_Z, // Cylindrical Z component of the radial coordinate tangent.
+  GKYL_GK_GEO_INTERFACE_POINTWISE_ETHETA_R, // Cylindrical R component of the poloidal coordinate tangent.
+  GKYL_GK_GEO_INTERFACE_POINTWISE_ETHETA_PHI, // Cylindrical phi component of the poloidal coordinate tangent.
+  GKYL_GK_GEO_INTERFACE_POINTWISE_ETHETA_Z, // Cylindrical Z component of the poloidal coordinate tangent.
+  GKYL_GK_GEO_INTERFACE_POINTWISE_JACOBIAN_SIGNED, // Signed coordinate Jacobian at the sample.
+  GKYL_GK_GEO_INTERFACE_POINTWISE_JACOBIAN_ABS, // Production Jacobian magnitude at the sample.
+  GKYL_GK_GEO_INTERFACE_POINTWISE_NUM_FIELDS // Number of doubles in one interface record; not a sampled quantity.
 };
 
 // Measurements on one pair of interface samples.
@@ -79,7 +79,7 @@ int gk_geometry_interface_orientation(enum gkyl_oriented_edge edge);
  *
  * @param interface_dir Face-normal configuration direction.
  * @param orient_sign Tangential orientation, +1 or -1.
- * @param native Input partner record, POINTWISE_NUM_FIELDS entries.
+ * @param native Input partner record, GKYL_GK_GEO_INTERFACE_POINTWISE_NUM_FIELDS entries.
  * @param canonical Output transformed record of the same length.
  */
 void gk_geometry_interface_canonicalize(
@@ -107,7 +107,7 @@ int gk_geometry_interface_int_pow(int base, int exponent);
  * @param dxdz_nodal Host Cartesian tangent array.
  * @param jacobgeo_signed_nodal Host signed Jacobian array.
  * @param jacobgeo_nodal Host production Jacobian array.
- * @param record Output record of POINTWISE_NUM_FIELDS doubles.
+ * @param record Output record of GKYL_GK_GEO_INTERFACE_POINTWISE_NUM_FIELDS doubles.
  */
 void gk_geometry_interface_fill_record(
   const struct gkyl_gyrokinetic_app *sbapp, const struct gkyl_efit *efit, bool use_cubics, int dir,

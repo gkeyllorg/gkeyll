@@ -1,6 +1,5 @@
 #include <gkyl_multib_comm_conn_priv.h>
 #include <gkyl_comm_priv.h>
-#include <gkyl_null_comm_priv.h>
 #include <assert.h>
 
 int
@@ -10,10 +9,7 @@ gkyl_multib_comm_conn_array_transfer_null(
   struct gkyl_array **arr_send, struct gkyl_array **arr_recv
 )
 {
-  struct null_comm *null = container_of(comm, struct null_comm, priv_comm.pub_comm);
-
   // post nonblocking recv to get data into ghost-cells
-  int nridx = 0;
   for (int bI = 0; bI < num_blocks_local; ++bI) {
     int bid = local_blocks[bI];
     struct gkyl_multib_comm_conn *mbcc_r = mbcc_recv[bI];

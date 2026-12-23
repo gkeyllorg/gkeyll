@@ -420,7 +420,7 @@ xpt_optimize_trial_status_init(void)
     .cell_jacobian_valid = true,
     .jacobian_valid = true,
     .jacobian_sign = 0,
-    .first_failure_reason = GKYL_XPTCUT_TRIAL_OK,
+    .first_failure_reason = GKYL_TOK_GEO_XPTCUT_TRIAL_FAILURE_OK,
     .max_realized_displacement = 0.0,
     .min_cell_jacobian_margin = DBL_MAX,
   };
@@ -794,7 +794,7 @@ xpt_optimize_measure_pair(
   enum { NUM_QUAD = 2 };
   int cdim = gkyl_gk_block_geom_ndim(app->gk_block_geom), theta = cdim - 1;
   int nodes_per_face = 1 << theta;
-  int packed_ncomp = 2 * nodes_per_face * POINTWISE_NUM_FIELDS;
+  int packed_ncomp = 2 * nodes_per_face * GKYL_GK_GEO_INTERFACE_POINTWISE_NUM_FIELDS;
   struct gkyl_array *side[app->num_local_blocks];
   for (int b = 0; b < app->num_local_blocks; ++b) {
     struct gkyl_gyrokinetic_app *sbapp = trial_apps[b];
@@ -831,7 +831,8 @@ xpt_optimize_measure_pair(
           gk_geometry_interface_fill_record(
             sbapp, efit[b], bgi->geometry.tok_grid_info.use_cubics, theta, surf_idx,
             surf->mc2p_nodal_fd, surf->dxdz_nodal, surf->jacobgeo_signed_nodal,
-            surf->jacobgeo_nodal, &packed[(edge * nodes_per_face + n) * POINTWISE_NUM_FIELDS]
+            surf->jacobgeo_nodal,
+            &packed[(edge * nodes_per_face + n) * GKYL_GK_GEO_INTERFACE_POINTWISE_NUM_FIELDS]
           );
         }
       }
@@ -875,9 +876,10 @@ xpt_optimize_measure_pair(
         gkyl_array_cfetch(side[owner_local], gkyl_range_idx(&sbapp->local_ext, iter.idx));
       for (int n = 0; n < nodes_per_face; ++n) {
         const double *local_record =
-          &local_packed[(edge * nodes_per_face + n) * POINTWISE_NUM_FIELDS];
+          &local_packed[(edge * nodes_per_face + n) * GKYL_GK_GEO_INTERFACE_POINTWISE_NUM_FIELDS];
         const double *partner_record =
-          &partner_packed[(partner_edge * nodes_per_face + n) * POINTWISE_NUM_FIELDS];
+          &partner_packed
+            [(partner_edge * nodes_per_face + n) * GKYL_GK_GEO_INTERFACE_POINTWISE_NUM_FIELDS];
         struct gk_geometry_interface_mismatch mismatch =
           gk_geometry_interface_measure(local_record, partner_record);
         local_count += 1;
@@ -937,10 +939,10 @@ xpt_optimize_measure_pair(
 static bool
 xpt_optimize_status_valid(const struct gkyl_tok_geo_xptcut_trial_status *status)
 {
-  return status->first_failure_reason == GKYL_XPTCUT_TRIAL_OK && status->contour_valid &&
-         status->branch_valid && status->trace_ordering_valid && status->finite_map_valid &&
-         status->cell_jacobian_valid && status->jacobian_valid && status->jacobian_sign != 0 &&
-         gkyl_is_dfinite(status->min_cell_jacobian_margin) &&
+  return status->first_failure_reason == GKYL_TOK_GEO_XPTCUT_TRIAL_FAILURE_OK &&
+         status->contour_valid && status->branch_valid && status->trace_ordering_valid &&
+         status->finite_map_valid && status->cell_jacobian_valid && status->jacobian_valid &&
+         status->jacobian_sign != 0 && gkyl_is_dfinite(status->min_cell_jacobian_margin) &&
          status->min_cell_jacobian_margin > 256.0 * DBL_EPSILON &&
          gkyl_is_dfinite(status->max_realized_displacement);
 }
@@ -1151,7 +1153,7 @@ xpt_optimize_evaluate_candidate(
     gkyl_free(trial_apps);
   }
   if (gkyl_gk_block_geom_is_verbose(app->gk_block_geom)) {
-    fprintf(stdout, "TOK_GEO_OPTIMIZER_SCOPE kind=candidate event=end accepted=0\n");
+    fprintf(stdout, "TOK_GEO_OPTIMIZER_SCOPE kind=candidate event=end valid=%d\n", result.valid);
     fflush(stdout);
   }
   return result;
@@ -1393,7 +1395,6 @@ static const double XPT_APPLY_MIN_RELATIVE_IMPROVEMENT = 0.05;
 
 enum xpt_apply_status {
   XPT_APPLY_NOT_USEFUL = 0, // Recommended improvement is below the usefulness threshold.
-  XPT_APPLY_NO_VALID_CANDIDATE, // No improving candidate was recommended by the search.
   XPT_APPLY_APPLIED, // The selected coefficient was installed in the paired block geometry.
   XPT_APPLY_INVALID_BASELINE, // Zero-displacement trial failed validation.
   XPT_APPLY_REVALIDATION_FAILED // Fresh validation refused the recommended coefficient.
@@ -1411,8 +1412,6 @@ xpt_apply_status_name(enum xpt_apply_status status)
   switch (status) {
     case XPT_APPLY_NOT_USEFUL:
       return "not_useful";
-    case XPT_APPLY_NO_VALID_CANDIDATE:
-      return "no_valid_candidate";
     case XPT_APPLY_APPLIED:
       return "applied";
     case XPT_APPLY_INVALID_BASELINE:

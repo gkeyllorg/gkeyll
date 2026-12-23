@@ -735,7 +735,7 @@ gyrokinetic_multib_material_preflight(const struct gkyl_gyrokinetic_multib *inp)
     const struct gkyl_tok_geo_grid_inp *ti = &bi->geometry.tok_grid_info;
     struct gkyl_tok_geo *geo = gkyl_tok_geo_new(&bi->geometry.efit_info, ti);
     enum gkyl_tok_wall_policy policy = gkyl_tok_wall_policy_for(ti, geo->efit);
-    bool ok = policy == GKYL_TOK_WALL_ENFORCE || policy == GKYL_TOK_WALL_NOT_ENFORCED;
+    bool ok = policy == GKYL_TOK_WALL_POLICY_ENFORCE || policy == GKYL_TOK_WALL_POLICY_NOT_ENFORCED;
     if (!ok) {
       fprintf(
         stderr, "TOK_GEO_WALL_UNAVAILABLE block=%d limiter_status=%d vertices=%d reason=%s\n", b,
@@ -743,7 +743,7 @@ gyrokinetic_multib_material_preflight(const struct gkyl_gyrokinetic_multib *inp)
       );
     }
     // A block that did not ask for containment builds without it.
-    if (verbose && policy == GKYL_TOK_WALL_NOT_ENFORCED) {
+    if (verbose && policy == GKYL_TOK_WALL_POLICY_NOT_ENFORCED) {
       fprintf(
         stdout, "TOK_GEO_WALL_NOT_ENFORCED block=%d limiter_status=%d vertices=%d reason=%s\n", b,
         geo->efit->limiter_status, geo->efit->limiter_n, gkyl_tok_wall_policy_reason(policy)
@@ -767,7 +767,8 @@ gyrokinetic_multib_material_preflight(const struct gkyl_gyrokinetic_multib *inp)
     // An advisory check cannot reject based on raw surfaces the resolved map
     // may never use. Actual mapped geometry still enforces plate/wall limits.
     const int last_sample = ndim == 1 ? 0 : 32;
-    for (int i = 0; i <= last_sample && ok && !unresolved && policy == GKYL_TOK_WALL_ENFORCE; ++i) {
+    for (int i = 0; i <= last_sample && ok && !unresolved && policy == GKYL_TOK_WALL_POLICY_ENFORCE;
+         ++i) {
       // As in production dimensional augmentation, coordinate 0 is theta in 1x.
       double psi = ndim == 1 ? bi->geometry.world[0] :
                                bi->lower[0] + (bi->upper[0] - bi->lower[0]) * i / 32.0;
@@ -2826,6 +2827,10 @@ multib_diag_modal_collect(gkyl_gyrokinetic_multib_app *app, FILE *stream, bool *
           if (!on_block_edge || !multib_diag_enabled(app, bid, dir, edge)) {
             continue;
           }
+          // Rescaling is defined only between connected blocks, never at a wall.
+          if (app->block_topo->conn[bid].connections[dir][edge].edge == GKYL_PHYSICAL) {
+            continue;
+          }
           const struct gkyl_range *range = edge ? &sb->local_upper_ghost[dir] :
                                                   &sb->local_lower_ghost[dir];
           struct multib_diag_stats rs = {0}, raw_rs = {0}, us = {0}, qrs = {0}, ps = {0};
@@ -3044,7 +3049,7 @@ gyrokinetic_multib_app_write_interface_pointwise_diag(gkyl_gyrokinetic_multib_ap
     int poly_order = active[cdim];
     int num_quad = poly_order + 1;
     int nodes_per_face = gk_geometry_interface_int_pow(num_quad, cdim - 1);
-    int packed_ncomp = 2 * nodes_per_face * POINTWISE_NUM_FIELDS;
+    int packed_ncomp = 2 * nodes_per_face * GKYL_GK_GEO_INTERFACE_POINTWISE_NUM_FIELDS;
     struct gkyl_array *side[capacity];
     struct gkyl_array *side_host[capacity];
 
@@ -3100,7 +3105,7 @@ gyrokinetic_multib_app_write_interface_pointwise_diag(gkyl_gyrokinetic_multib_ap
             gk_geometry_interface_fill_record(
               sbapp, efit[b], use_cubics[b], d, surf_idx, mc2p_nodal_fd, dxdz_nodal,
               jacobgeo_signed_nodal, jacobgeo_nodal,
-              &packed[(e * nodes_per_face + n) * POINTWISE_NUM_FIELDS]
+              &packed[(e * nodes_per_face + n) * GKYL_GK_GEO_INTERFACE_POINTWISE_NUM_FIELDS]
             );
           }
         }
@@ -3211,7 +3216,8 @@ gyrokinetic_multib_app_write_interface_pointwise_diag(gkyl_gyrokinetic_multib_ap
         }
         struct gkyl_array *records =
           gkyl_array_new(GKYL_DOUBLE, 100, ghost_range->volume * nodes_per_face);
-        gkyl_array_clear(records, gkyl_get_dnan());
+        // Unused objective columns are zero; objective_available identifies them.
+        gkyl_array_clear(records, 0.0);
         long row = 0;
         struct gkyl_range_iter iter;
         gkyl_range_iter_init(&iter, ghost_range);
@@ -3263,8 +3269,8 @@ gyrokinetic_multib_app_write_interface_pointwise_diag(gkyl_gyrokinetic_multib_ap
             }
 
             const double *local_record =
-              &local_packed[(e * nodes_per_face + n) * POINTWISE_NUM_FIELDS];
-            double missing_partner[POINTWISE_NUM_FIELDS] = {0.0};
+              &local_packed[(e * nodes_per_face + n) * GKYL_GK_GEO_INTERFACE_POINTWISE_NUM_FIELDS];
+            double missing_partner[GKYL_GK_GEO_INTERFACE_POINTWISE_NUM_FIELDS] = {0.0};
             int partner_node_ordinal = -1;
             long partner_interface_cell = -1, partner_interface_node = -1;
             if (can_canonicalize) {
@@ -3275,12 +3281,12 @@ gyrokinetic_multib_app_write_interface_pointwise_diag(gkyl_gyrokinetic_multib_ap
                                                          interface_node;
             }
             const double *partner_native =
-              can_canonicalize ?
-                &partner_packed
-                  [(partner_edge * nodes_per_face + partner_node_ordinal) * POINTWISE_NUM_FIELDS] :
-                missing_partner;
-            double partner_canonical[POINTWISE_NUM_FIELDS];
-            for (int f = 0; f < POINTWISE_NUM_FIELDS; ++f) {
+              can_canonicalize ? &partner_packed
+                                   [(partner_edge * nodes_per_face + partner_node_ordinal) *
+                                    GKYL_GK_GEO_INTERFACE_POINTWISE_NUM_FIELDS] :
+                                 missing_partner;
+            double partner_canonical[GKYL_GK_GEO_INTERFACE_POINTWISE_NUM_FIELDS];
+            for (int f = 0; f < GKYL_GK_GEO_INTERFACE_POINTWISE_NUM_FIELDS; ++f) {
               partner_canonical[f] = 0.0;
             }
             if (can_canonicalize) {
@@ -3317,28 +3323,24 @@ gyrokinetic_multib_app_write_interface_pointwise_diag(gkyl_gyrokinetic_multib_ap
               unique_xptcut
             };
             memcpy(record, identifiers, sizeof identifiers);
-            memcpy(record + 27, local_record, POINTWISE_NUM_FIELDS * sizeof(double));
             memcpy(
-              record + 27 + POINTWISE_NUM_FIELDS, partner_native,
-              POINTWISE_NUM_FIELDS * sizeof(double)
+              record + 27, local_record, GKYL_GK_GEO_INTERFACE_POINTWISE_NUM_FIELDS * sizeof(double)
             );
             memcpy(
-              record + 27 + 2 * POINTWISE_NUM_FIELDS, partner_canonical,
-              POINTWISE_NUM_FIELDS * sizeof(double)
+              record + 27 + GKYL_GK_GEO_INTERFACE_POINTWISE_NUM_FIELDS, partner_native,
+              GKYL_GK_GEO_INTERFACE_POINTWISE_NUM_FIELDS * sizeof(double)
             );
-            for (int side_index = 0; side_index < 3; ++side_index) {
-              double *values = record + 27 + side_index * POINTWISE_NUM_FIELDS;
-              if (values[POINTWISE_VALID] != 1.) {
-                for (int k = 1; k < POINTWISE_NUM_FIELDS; ++k) {
-                  values[k] = gkyl_get_dnan();
-                }
-              }
-            }
+            memcpy(
+              record + 27 + 2 * GKYL_GK_GEO_INTERFACE_POINTWISE_NUM_FIELDS, partner_canonical,
+              GKYL_GK_GEO_INTERFACE_POINTWISE_NUM_FIELDS * sizeof(double)
+            );
+            // Structurally absent peers already have zero records. Preserve the
+            // original values of computed invalid records so CI detects failures.
             if (unique_xptcut) {
               pointwise_fill_xpt_objective_node(
-                record + 27 + 3 * POINTWISE_NUM_FIELDS, app, bid, e, partner->bid, partner->dir,
-                partner->edge, transfer_status, can_canonicalize, interface_node_count, local_bgi,
-                partner_bgi, local_record, partner_canonical
+                record + 27 + 3 * GKYL_GK_GEO_INTERFACE_POINTWISE_NUM_FIELDS, app, bid, e,
+                partner->bid, partner->dir, partner->edge, transfer_status, can_canonicalize,
+                interface_node_count, local_bgi, partner_bgi, local_record, partner_canonical
               );
             }
           }
@@ -3395,7 +3397,8 @@ gyrokinetic_multib_app_write_interface_pointwise_diag(gkyl_gyrokinetic_multib_ap
           },
         };
         failed |= gk_geometry_diag_records(
-          path.str, "Interface geometry and X-point cut mismatch.",
+          path.str,
+          "Interface geometry and X-point cut mismatch; unavailable records/columns are zero with validity flags.",
           "block,direction,edge,partner_block,partner_direction,partner_edge,ftype,partner_ftype,orientation,canonical_valid,transfer_status,interface_cell,node_in_cell,interface_node,partner_interface_cell,partner_node_in_cell,partner_interface_node,cell_idx0,cell_idx1,cell_idx2,face_idx0,face_idx1,face_idx2,quad_idx0,quad_idx1,quad_idx2,objective_available,local_valid,local_R,local_Z,local_phi,local_psi_requested,local_psi_evaluated,local_psi_residual,local_epsi_R,local_epsi_phi,local_epsi_Z,local_etheta_R,local_etheta_phi,local_etheta_Z,local_jacobian_signed,local_jacobian_abs,partner_native_valid,partner_native_R,partner_native_Z,partner_native_phi,partner_native_psi_requested,partner_native_psi_evaluated,partner_native_psi_residual,partner_native_epsi_R,partner_native_epsi_phi,partner_native_epsi_Z,partner_native_etheta_R,partner_native_etheta_phi,partner_native_etheta_Z,partner_native_jacobian_signed,partner_native_jacobian_abs,partner_canonical_valid,partner_canonical_R,partner_canonical_Z,partner_canonical_phi,partner_canonical_psi_requested,partner_canonical_psi_evaluated,partner_canonical_psi_residual,partner_canonical_epsi_R,partner_canonical_epsi_phi,partner_canonical_epsi_Z,partner_canonical_etheta_R,partner_canonical_etheta_phi,partner_canonical_etheta_Z,partner_canonical_jacobian_signed,partner_canonical_jacobian_abs,topology_valid,transfer_valid,canonicalization_valid,parameters_valid,xptcut_local_valid,xptcut_partner_valid,position_difference,position_scale,local_flux_residual,partner_flux_residual,requested_flux_mismatch,local_signed_j,local_abs_j,partner_signed_j,partner_abs_j,local_j_consistent,partner_j_consistent,epsi_rz_sq,epsi_phi_sq,etheta_direction_sq,etheta_log_magnitude_sq,etheta_phi_sq,jacobian_log_magnitude_sq,smoothness_dq,smoothness_d2q,objective_sample_valid,pointwise_constraints_valid,sample_weight",
           "interface tangential Gauss nodes; normal face endpoints; physical positions R,Z,phi",
           sbapp, records, parameters, sizeof parameters / sizeof parameters[0]

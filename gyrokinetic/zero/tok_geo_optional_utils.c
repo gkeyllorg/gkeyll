@@ -1181,6 +1181,14 @@ tok_optional_plate_on_leg(
   const double rz[2]
 )
 {
+  struct gkyl_tok_geo bounded = *geo;
+  bounded.rmin = inp->rmin;
+  bounded.rmax = inp->rmax;
+  if (inp->ftype == GKYL_GEOMETRY_TOKAMAK_IWL) {
+    // A limiter endpoint is not on a divertor leg, so the divertor-leg rule does not apply.
+    return tok_plate_nearer_requested_crossing(&bounded, psi, rz, inp->rleft, inp->rright);
+  }
+
   bool outboard;
   switch (inp->ftype) {
     case GKYL_GEOMETRY_TOKAMAK_DN_SOL_OUT:
@@ -1193,7 +1201,6 @@ tok_optional_plate_on_leg(
     case GKYL_GEOMETRY_TOKAMAK_DN_SOL_IN_LO:
     case GKYL_GEOMETRY_TOKAMAK_DN_SOL_IN_MID:
     case GKYL_GEOMETRY_TOKAMAK_DN_SOL_IN_UP:
-    case GKYL_GEOMETRY_TOKAMAK_IWL:
       outboard = false;
       break;
     case GKYL_GEOMETRY_TOKAMAK_PF_UP_L:
@@ -1204,12 +1211,7 @@ tok_optional_plate_on_leg(
       outboard = lower;
       break;
   }
-  struct gkyl_tok_geo bounded = *geo;
-  bounded.rmin = inp->rmin;
-  bounded.rmax = inp->rmax;
-  return tok_plate_on_expected_leg(
-    &bounded, psi, rz, outboard ? inp->rright : inp->rleft, outboard ? inp->rleft : inp->rright
-  );
+  return tok_plate_on_expected_leg(&bounded, rz, !outboard);
 }
 
 // Only material endpoints actually owned by this block are mandatory. In
@@ -1350,8 +1352,9 @@ tok_callback_intersection(
 
     // For a plate crossing the same surface more than once, keep the first
     // divertor strike beyond the X-point, not a crossing in the main SOL.
+    // IWL endpoints use the branch check above; limiter geometry need not have an X-point.
     double height = fabs(point[1] - geo->zmaxis);
-    if (nroot > 1) {
+    if (nroot > 1 && (!inp || inp->ftype != GKYL_GEOMETRY_TOKAMAK_IWL)) {
       const double *rx, *zx;
       int nx = tok_geo_xpts(geo, &rx, &zx);
       if (nx < 1) {
