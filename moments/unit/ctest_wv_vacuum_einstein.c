@@ -295,11 +295,7 @@ test_vacuum_einstein_basic_minkowski_ho()
         for (int i = 0; i < 3; i++) {
           for (int j = 0; j < 3; j++) {
             for (int k = 0; k < 3; k++) {
-              spatial_metric_der_flux[d][k][i][j] = 0.0;
-            }
-
-            for (int r = 0; r < 3; r++) {
-              spatial_metric_der_flux[d][d][i][j] -= shift[r] * spatial_metric_der[r][i][j];
+              spatial_metric_der_flux[d][k][i][j] = -shift[d] * spatial_metric_der[k][i][j];
             }
 
             spatial_metric_der_flux[d][d][i][j] +=
@@ -311,13 +307,7 @@ test_vacuum_einstein_basic_minkowski_ho()
       double lapse_der_flux[3][3];
       for (int d = 0; d < 3; d++) {
         for (int i = 0; i < 3; i++) {
-          lapse_der_flux[d][i] = 0.0;
-        }
-      }
-
-      for (int d = 0; d < 3; d++) {
-        for (int r = 0; r < 3; r++) {
-          lapse_der_flux[d][d] -= shift[r] * lapse_der[r];
+          lapse_der_flux[d][i] = -shift[d] * lapse_der[i];
         }
         lapse_der_flux[d][d] += lapse * slicing_func;
       }
@@ -813,11 +803,7 @@ test_vacuum_einstein_basic_schwarzschild_ho()
           for (int i = 0; i < 3; i++) {
             for (int j = 0; j < 3; j++) {
               for (int k = 0; k < 3; k++) {
-                spatial_metric_der_flux[d][k][i][j] = 0.0;
-              }
-
-              for (int r = 0; r < 3; r++) {
-                spatial_metric_der_flux[d][d][i][j] -= shift[r] * spatial_metric_der[r][i][j];
+                spatial_metric_der_flux[d][k][i][j] = -shift[d] * spatial_metric_der[k][i][j];
               }
 
               spatial_metric_der_flux[d][d][i][j] +=
@@ -829,13 +815,7 @@ test_vacuum_einstein_basic_schwarzschild_ho()
         double lapse_der_flux[3][3];
         for (int d = 0; d < 3; d++) {
           for (int i = 0; i < 3; i++) {
-            lapse_der_flux[d][i] = 0.0;
-          }
-        }
-
-        for (int d = 0; d < 3; d++) {
-          for (int r = 0; r < 3; r++) {
-            lapse_der_flux[d][d] -= shift[r] * lapse_der[r];
+            lapse_der_flux[d][i] = -shift[d] * lapse_der[i];
           }
           lapse_der_flux[d][d] += lapse * slicing_func;
         }
@@ -2136,8 +2116,8 @@ test_vacuum_einstein_stationary_kerr()
 {
   // Kerr hole in Kerr-Schild coordinates (mass 0.5, spin 0.6) at r = 3.46 M: a stationary solution,
   // so the metric, extrinsic curvature, D_kij and V_i blocks of the right-hand side vanish as h^2
-  // (the metric and D_kij blocks to the round-off of the differenced data). The lapse and A_k
-  // blocks do not vanish: 1+log slicing is not the slicing of Kerr-Schild coordinates.
+  // (the metric block, which has no flux, to the round-off of the differenced data). The lapse and
+  // A_k blocks do not vanish: 1+log slicing is not the slicing of Kerr-Schild coordinates.
   enum gkyl_spacetime_slicing spacetime_slicing = GKYL_1PLUSLOG_SLICING;
   enum gkyl_spacetime_evolution spacetime_evolution = GKYL_EINSTEIN_EVOLUTION;
   struct gkyl_gr_spacetime *spacetime = gkyl_gr_blackhole_new(false, 0.5, 0.6, 0.0, 0.0, 0.0);
@@ -2163,17 +2143,18 @@ test_vacuum_einstein_stationary_kerr()
   for (int n = 0; n < 3; n++) {
     TEST_CHECK(res_metric[n] < 1.0e-8);
     TEST_MSG("metric block %g at h = %g", res_metric[n], h[n]);
-    TEST_CHECK(res_der[n] < 1.0e-8);
-    TEST_MSG("D block %g at h = %g", res_der[n], h[n]);
   }
   // h falls by 4 between levels: second order divides the residual by 16.
   for (int n = 0; n < 2; n++) {
     TEST_CHECK((res_curv[n] / res_curv[n + 1] > 14.0) && (res_curv[n] / res_curv[n + 1] < 18.0));
     TEST_MSG("K block %g at h = %g, %g at h = %g", res_curv[n], h[n], res_curv[n + 1], h[n + 1]);
+    TEST_CHECK((res_der[n] / res_der[n + 1] > 14.0) && (res_der[n] / res_der[n + 1] < 18.0));
+    TEST_MSG("D block %g at h = %g, %g at h = %g", res_der[n], h[n], res_der[n + 1], h[n + 1]);
     TEST_CHECK((res_aux[n] / res_aux[n + 1] > 14.0) && (res_aux[n] / res_aux[n + 1] < 18.0));
     TEST_MSG("V block %g at h = %g, %g at h = %g", res_aux[n], h[n], res_aux[n + 1], h[n + 1]);
   }
   TEST_CHECK(res_curv[2] < 1.0e-5);
+  TEST_CHECK(res_der[2] < 1.0e-5);
   TEST_CHECK(res_aux[2] < 1.0e-5);
 
   gkyl_wv_eqn_release(vacuum_einstein);

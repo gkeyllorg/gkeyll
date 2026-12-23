@@ -217,17 +217,19 @@ gkyl_vacuum_einstein_flux(
       }
     }
 
+    // Fluxes of D_kij and A_k: the shift advection in the transport form, -beta^x X_k for every k,
+    // plus, for k = x, minus half the right-hand side of the metric without its advection (for A_x,
+    // minus that of the logarithm of the lapse).
     double spatial_metric_der_flux[3][3][3];
+    for (int k = 0; k < 3; k++) {
+      for (int i = 0; i < 3; i++) {
+        for (int j = 0; j < 3; j++) {
+          spatial_metric_der_flux[k][i][j] = -shift_vect[0] * spatial_metric_der[k][i][j];
+        }
+      }
+    }
     for (int i = 0; i < 3; i++) {
       for (int j = 0; j < 3; j++) {
-        for (int k = 0; k < 3; k++) {
-          spatial_metric_der_flux[k][i][j] = 0.0;
-        }
-
-        for (int r = 0; r < 3; r++) {
-          spatial_metric_der_flux[0][i][j] -= shift_vect[r] * spatial_metric_der[r][i][j];
-        }
-
         spatial_metric_der_flux[0][i][j] +=
           lapse * (extrinsic_curvature[i][j] - symmetrized_shift[i][j]);
       }
@@ -235,10 +237,7 @@ gkyl_vacuum_einstein_flux(
 
     double lapse_der_flux[3];
     for (int i = 0; i < 3; i++) {
-      lapse_der_flux[i] = 0.0;
-    }
-    for (int r = 0; r < 3; r++) {
-      lapse_der_flux[0] -= shift_vect[r] * lapse_der[r];
+      lapse_der_flux[i] = -shift_vect[0] * lapse_der[i];
     }
     lapse_der_flux[0] += lapse * slicing_func;
 
@@ -1604,6 +1603,34 @@ vacuum_einstein_source(const struct gkyl_wv_eqn *eqn, const double *qin, double 
       lapse_source += lapse * shift_vect[r] * lapse_der[r];
     }
 
+    // Sources of D_kij and A_k from the shift advection in the transport form:
+    // X_r d_k beta^r - X_k d_r beta^r = 2 B_k^r X_r - 2 B_r^r X_k.
+    double spatial_metric_der_source[3][3][3];
+    for (int k = 0; k < 3; k++) {
+      for (int i = 0; i < 3; i++) {
+        for (int j = 0; j < 3; j++) {
+          spatial_metric_der_source[k][i][j] = 0.0;
+
+          for (int r = 0; r < 3; r++) {
+            spatial_metric_der_source[k][i][j] +=
+              2.0 * shift_vect_der[k][r] * spatial_metric_der[r][i][j];
+            spatial_metric_der_source[k][i][j] -=
+              2.0 * shift_vect_der[r][r] * spatial_metric_der[k][i][j];
+          }
+        }
+      }
+    }
+
+    double lapse_der_source[3];
+    for (int k = 0; k < 3; k++) {
+      lapse_der_source[k] = 0.0;
+
+      for (int r = 0; r < 3; r++) {
+        lapse_der_source[k] += 2.0 * shift_vect_der[k][r] * lapse_der[r];
+        lapse_der_source[k] -= 2.0 * shift_vect_der[r][r] * lapse_der[k];
+      }
+    }
+
     double extrinsic_curvature_source[3][3];
     for (int i = 0; i < 3; i++) {
       for (int j = 0; j < 3; j++) {
@@ -1751,9 +1778,17 @@ vacuum_einstein_source(const struct gkyl_wv_eqn *eqn, const double *qin, double 
     sout[17] = extrinsic_curvature_source[2][1];
     sout[18] = extrinsic_curvature_source[2][2];
 
-    for (int i = 19; i < 49; i++) {
-      sout[i] = 0.0;
+    for (int k = 0; k < 3; k++) {
+      for (int i = 0; i < 3; i++) {
+        for (int j = 0; j < 3; j++) {
+          sout[19 + (9 * k) + (3 * i) + j] = spatial_metric_der_source[k][i][j];
+        }
+      }
     }
+
+    sout[46] = lapse_der_source[0];
+    sout[47] = lapse_der_source[1];
+    sout[48] = lapse_der_source[2];
 
     sout[49] = aux_vect_source[0];
     sout[50] = aux_vect_source[1];

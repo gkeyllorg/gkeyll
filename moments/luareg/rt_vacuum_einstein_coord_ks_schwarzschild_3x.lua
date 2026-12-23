@@ -5,12 +5,12 @@
 -- t = 10. The cells whose centre lies within the outer horizon are excised (zero state), and a cell
 -- whose lapse is below 0.3 is frozen (excision_threshold): its faces carry no waves and it takes no
 -- source. The state is [gamma_ij, alpha, K_ij, D_kij, A_k, V_i, beta^i, B_k^i].
--- Figures of merit (48^3 cells, 40 steps; 64^3 cells, 54 steps, in parentheses): 352 (912) cells
--- are excised, and 432 (1064) are frozen at t = 0 and 528 (1472) at t = 10. Over the cells farther
--- than 1 from every frozen cell and than 1.5 from the faces, at t = 10, the lapse lies in [0.576,
--- 0.698] ([0.586, 0.715]), and the largest |D_kij - d_k gamma_ij / 2| and |A_k - d_k ln(alpha)|, by
--- centred differences of the cell averages, are 6.9e-2 and 1.7e-2 (6.8e-2 and 1.4e-2). Over the
--- same cells the largest change of the shift, which the HLL flux diffuses, is 1.1e-1 (7.4e-2),
+-- Figures of merit (48^3 cells, 40 steps; 64^3 cells, 55 steps, in parentheses): 352 (912) cells
+-- are excised, and 432 (1064) are frozen at t = 0 and 528 (1560) at t = 10. Over the cells farther
+-- than 1 from every frozen cell and than 1.5 from the faces, at t = 10, the lapse lies in [0.533,
+-- 0.681] ([0.549, 0.703]), and the largest |D_kij - d_k gamma_ij / 2| and |A_k - d_k ln(alpha)|, by
+-- centred differences of the cell averages, are 1.7e-1 and 1.7e-2 (1.4e-1 and 1.5e-2). Over the
+-- same cells the largest change of the shift, which the HLL flux diffuses, is 1.1e-1 (7.3e-2),
 -- where |beta^i| reaches 0.33 (0.32). Lua twin of
 -- creg/rt_vacuum_einstein_coord_ks_schwarzschild_3x.c.
 
