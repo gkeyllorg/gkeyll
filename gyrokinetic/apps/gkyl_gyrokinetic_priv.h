@@ -1939,6 +1939,8 @@ struct gkyl_gyrokinetic_app {
 
   gkyl_dynvec dts; // Record time step over time.
   bool is_first_dt_write_call; // Flag for integrated moments dynvec written first time.
+  double
+    dt_suggested_last; // Most recent CFL-suggested dt, stamped into species restart file metadata.
 
   struct gk_app_balance gkbal; // App level balance diagnostics.
 };
