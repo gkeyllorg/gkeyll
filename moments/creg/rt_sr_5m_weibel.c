@@ -1,14 +1,14 @@
 // Filamentation (Weibel) instability of cold relativistic electron beams with special
 // relativistic Euler fluids and Maxwell's equations, the finite-volume counterpart of
-// vlasov/creg/rt_dg_sr_5m_weibel_1x.c (c = 1). Two electron beams (RC equation of state, Theta =
-// 1e-4) of velocities +/- 0.9 along z (Lorentz factor W = 2.294), each with half of the density
-// n0 = 1 in the laboratory frame. The ions are a neutralizing background that does not move and
-// is not a species of the run: the solver takes its charge from div(E) of the initial condition.
-// The transverse mode (E_z, B_y) with the wave vector k along x, across the beams, obeys omega^4
-// - omega^2 (k^2 + omega_p^2 / W^3) - omega_p^2 k^2 v^2 / W = 0 with omega_p = 1, and grows at
-// the rate 0.51230 for k = 1. The field B_y = 1e-6 cos(k x) seeds it. The step is the symmetric
-// sequence of the finite-volume solver, half of the implicit fluid-Maxwell source step on either
-// side of the transport.
+// vlasov/creg/rt_dg_sr_5m_weibel_1x.c (c = 1). Two electron beams (Synge gas with three velocity
+// dimensions, Theta = 1e-4) of velocities +/- 0.9 along z (Lorentz factor W = 2.294), each with
+// half of the density n0 = 1 in the laboratory frame. The ions are a neutralizing background that
+// does not move and is not a species of the run: the solver takes its charge from div(E) of the
+// initial condition. The transverse mode (E_z, B_y) with the wave vector k along x, across the
+// beams, obeys omega^4 - omega^2 (k^2 + omega_p^2 / W^3) - omega_p^2 k^2 v^2 / W = 0 with
+// omega_p = 1, and grows at the rate 0.51230 for k = 1. The field B_y = 1e-6 cos(k x) seeds it. The
+// step is the symmetric sequence of the finite-volume solver, half of the implicit fluid-Maxwell
+// source step on either side of the transport.
 //
 // Figures of merit (32 cells, to t = 25, 128 steps): the amplitude of B_y grows at the rate
 // 0.51162, half of the slope of the logarithm of the B_y field energy over 15 <= t <= 25. The sum
@@ -215,10 +215,9 @@ main(int argc, char **argv)
   // Construct communicator for use in app.
   struct gkyl_comm *comm = gkyl_moment_comms_new(app_args.use_mpi, app_args.use_gpu, false, stderr);
 
-  // Electron beam along +z (RC equation of state, HLLC fluxes).
+  // Electron beam along +z (Synge gas, HLLC fluxes).
   struct gkyl_wv_sr_euler_inp elc_u_euler_inp = {
-    .eos = WV_SR_EULER_EOS_RC,
-    .gas_gamma = 5.0 / 3.0,
+    .eos = WV_SR_EULER_EOS_SYNGE,
     .vdim = 3,
     .rp_type = WV_SR_EULER_RP_HLLC,
     .use_gpu = app_args.use_gpu,
@@ -234,10 +233,9 @@ main(int argc, char **argv)
     .ctx = &ctx,
   };
 
-  // Electron beam along -z (RC equation of state, HLLC fluxes).
+  // Electron beam along -z (Synge gas, HLLC fluxes).
   struct gkyl_wv_sr_euler_inp elc_d_euler_inp = {
-    .eos = WV_SR_EULER_EOS_RC,
-    .gas_gamma = 5.0 / 3.0,
+    .eos = WV_SR_EULER_EOS_SYNGE,
     .vdim = 3,
     .rp_type = WV_SR_EULER_RP_HLLC,
     .use_gpu = app_args.use_gpu,

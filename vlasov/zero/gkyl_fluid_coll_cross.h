@@ -194,6 +194,37 @@ void gkyl_fluid_coll_cross_transfer_avg(
 );
 
 /**
+ * The exchange of every species with its partners at given states: the closure of the step of
+ * gkyl_fluid_coll_cross_advance evaluated at those states, with the coefficients in the arrays of
+ * the species as the step reads them. Species s gains the energy R^0_s and the momentum R_s per
+ * unit time,
+ *
+ *   [R^0, R]_s = -sum_r L_sr (beta_s - beta_r),
+ *
+ * with the pair matrices and beta of the states (for Newtonian pairs R_s = sum_r K_sr (u_r - u_s)
+ * and R^0_s = u_s . R_s + sum_r K_sr [3 (T_r - T_s) + m_r |u_r - u_s|^2]/(m_s + m_r)). It writes
+ * [R (3), R^0, Q], Q = R^0 - v . R the heating of the species in the frame of its flow, v = u/W
+ * its three-velocity (W Q = -u_mu R^mu is the heating per unit volume and time in its rest frame,
+ * a scalar). The gains of a pair are opposite: sum_s R_s = 0 and sum_s R^0_s = 0 at every node,
+ * and sum_s W_s Q_s/T_s >= 0 is the production of the entropy (for Newtonian pairs
+ * sum_s Q_s = sum over the pairs of K_sr |u_r - u_s|^2). A pair whose two species do not both have
+ * a positive density and temperature at a node exchanges nothing there. Host only.
+ *
+ * @param up Updater.
+ * @param conf_range Configuration-space range.
+ * @param jacob Jacobian of the grid at the configuration-space nodes of each cell.
+ * @param fluid Fluid state times the Jacobian of each species, in the order of the creation of the
+ *   updater (p=1 expansions).
+ * @param exch Output for each species (a NULL entry is not written): the p=1 expansions of
+ *   [R (3), R^0, Q], without the Jacobian.
+ */
+void gkyl_fluid_coll_cross_exchange(
+  const struct gkyl_fluid_coll_cross *up, const struct gkyl_range *conf_range,
+  const struct gkyl_array *jacob, const struct gkyl_array *const fluid[],
+  struct gkyl_array *const exch[]
+);
+
+/**
  * Delete updater.
  *
  * @param up Updater to delete.

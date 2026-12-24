@@ -1,21 +1,31 @@
 -- Plasma oscillation of relativistically hot electrons and Newtonian ions, a DG special
 -- relativistic Euler fluid and a DG 5-moment (Euler) fluid in one fluid-Maxwell source step, with
--- the Maxwell field of the Vlasov app (1x, uniform; c = 1). The electrons (RC equation of state,
--- Theta = 1) and the ions (m_i = 4 m_e, T = 0.01, adiabatic index 5/3) have density 1 and the
--- uniform velocities 1e-4 and -1.1e-4 along x (no net momentum); there is no field at t = 0. Their
--- current drives an oscillation of E_x at omega_0^2 = omega_pe^2 / h + omega_pi^2, with omega_pe =
--- 1, the specific enthalpy h = 4.4 of the electrons in their inertia and omega_pi^2 = 1/4: omega_0
--- = 0.69085 (the electrons alone: 0.47673). The fluid-field coupling is the staggered operator
--- split with the implicit fluid-Maxwell source step.
+-- the Maxwell field of the Vlasov app (1x, uniform; c = 1). The electrons (Synge gas with three
+-- velocity dimensions, Theta = 1) and the ions (m_i = 4 m_e, T = 0.01, adiabatic index 5/3) have
+-- density 1 and the uniform velocities 1e-4 and -1.09e-4 along x (no net momentum); there is no
+-- field at t = 0. Their current drives an oscillation of E_x at
+-- omega_0^2 = omega_pe^2 / h + omega_pi^2, with omega_pe = 1, the specific enthalpy
+-- h = K_3(1)/K_2(1) = 4.3704 of the electrons in their inertia and omega_pi^2 = 1/4:
+-- omega_0 = 0.69196 (the electrons alone: 0.47834). The fluid-field coupling is the staggered
+-- operator split with the implicit fluid-Maxwell source step.
 --
 -- Figures of merit at t = 50 (4 cells, 250 steps, omega_0 dt = 0.138): the frequency from the times
--- of the maxima of the E_x field energy is 0.68975, the value (2 / dt) atan(omega_0 dt / 2) of the
--- time-centred source step. The sum of the field energy and of the fluid energies (tau of the
--- electrons, kinetic plus internal energy of the ions) changes by less than 2e-13 of its value
--- (round-off; the largest field energy is 1.1e-7), and the densities do not change.
+-- of the maxima of the E_x field energy is 0.69085, against 0.69086 = (2 / dt) atan(omega_0 dt / 2)
+-- of the time-centred source step. The energy of the staggered state, the field energy and the
+-- fluid energies (tau of the electrons, kinetic plus internal energy of the ions;
+-- x-op_split_energy.gkyl, column 0), changes by less than 7e-14 of its value (round-off; the step
+-- does not change); the written field and fluid energies, those of the time-centred state, are
+-- lower by the oscillation energy of column 1, at most 9.2e-11 of the total (the largest field
+-- energy is 1.1e-7). The densities do not change.
 local Vlasov = G0.Vlasov
 local Euler = G0.Vlasov.Eq.Euler
 local SrEuler = G0.Vlasov.Eq.SrEuler
+
+-- Modified Bessel functions of the second kind (scaled by exp(x)) from the Gkeyll math library.
+ffi = require "ffi"
+ffi.cdef [[
+  double gkyl_math_bessel_k_scaled(double order, double x);
+]]
 
 -- Physical constants (using normalized code units, c = 1).
 gas_gamma = 5.0 / 3.0 -- Adiabatic index of the ions.
@@ -31,7 +41,7 @@ T_ion = 0.01 -- Ion temperature.
 eps_amp = 1.0e-4 -- Electron velocity (units of c).
 
 -- Derived physical quantities (using normalized code units, c = 1).
-h_enth = 1.0 + (T_elc / mass_elc) * (12.0 * (T_elc / mass_elc) + 5.0) / (3.0 * (T_elc / mass_elc) + 2.0) -- Specific enthalpy of the electrons (RC equation of state).
+h_enth = ffi.C.gkyl_math_bessel_k_scaled(3.0, mass_elc / T_elc) / ffi.C.gkyl_math_bessel_k_scaled(2.0, mass_elc / T_elc) -- Specific enthalpy of the electrons (Synge gas).
 
 -- Simulation parameters.
 Nx = 4 -- Cell count (x-direction).
@@ -49,8 +59,8 @@ integrated_L2_f_calcs = GKYL_MAX_INT -- Number of times to calculate integrated 
 dt_failure_tol = 1.0e-4 -- Minimum allowable fraction of initial time-step.
 num_failures_max = 20 -- Maximum allowable number of consecutive small time-steps.
 
--- Electrons: special relativistic Euler fluid (RC equation of state, HLLC fluxes).
-elc_euler = SrEuler.new { eos = G0.SrEulerEOS.RC, gasGamma = 5.0 / 3.0, vdim = 3, rpType = G0.SrEulerRP.HLLC }
+-- Electrons: special relativistic Euler fluid (Synge gas, HLLC fluxes).
+elc_euler = SrEuler.new { eos = G0.SrEulerEOS.Synge, vdim = 3, rpType = G0.SrEulerRP.HLLC }
 
 -- Ions: Euler fluid (HLLC fluxes), with the opposite momentum (to order eps_amp^2).
 ion_euler = Euler.new { gasGamma = gas_gamma, rpType = G0.EulerRP.HLLC }

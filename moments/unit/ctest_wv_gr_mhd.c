@@ -159,12 +159,12 @@ test_ctor(void)
     TEST_CHECK(gkyl_wv_mhd_glm_ch(eqn) == 0.6);
     gkyl_wv_eqn_release(eqn);
   }
-  // The default solver is HLLD.
+  // The default solver is HLL.
   struct gkyl_wv_eqn *eqn = gkyl_wv_gr_mhd_inew(&(struct gkyl_wv_gr_mhd_inp){
     .eos = WV_SR_EULER_EOS_IDEAL,
     .gas_gamma = gas_gamma,
   });
-  TEST_CHECK(gkyl_wv_gr_mhd_rp_type(eqn) == WV_GR_MHD_RP_HLLD);
+  TEST_CHECK(gkyl_wv_gr_mhd_rp_type(eqn) == WV_GR_MHD_RP_HLL);
   gkyl_wv_eqn_release(eqn);
 }
 

@@ -1,17 +1,18 @@
 // Relativistic Brio-Wu shock tube (D. S. Balsara (2001), Astrophys. J. Suppl. Ser. 132, 83, test 1)
 // for general relativistic ideal MHD on Minkowski spacetime, gas_gamma = 2: a fast rarefaction, a
-// slow compound wave, a contact, a slow shock and a fast rarefaction. HLLD in the locally flat
-// frame of each face, with GLM cleaning (c_h set each step, damping 0.4; B_x is uniform in 1D);
-// 1024 cells, copy boundaries, to t = 0.4. The state is sqrt(gamma) [D, S_x, S_y, S_z, tau, B^x,
-// B^y, B^z, psi]. Variant of rt_gr_mhd_brio_wu with the other Riemann solver. Twin of
-// rt_sr_mhd_brio_wu: on the flat spacetime the GR solver takes the steps of the SR one, but for the
-// speed of the GLM correction of the first step (the speed of light here, the largest speed of the
-// initial state there). Figures of merit (435 steps): L1 errors of rho, p, v_x and B^y (rest-frame
-// density and pressure, velocity and field), over their mean magnitudes, against this test at 8192
-// cells averaged to 1024: 3.1e-3, 3.1e-3, 7.0e-3, 2.3e-3 (rt_gr_mhd_brio_wu with the Lax flux:
-// 3.4e-2, 4.1e-2, 9.0e-2, 3.5e-2). The largest W is 1.402 and psi stays 0. The cell averages of D,
-// S_x, S_y, tau and B^y differ from those of rt_sr_mhd_brio_wu by 1e-5 to 3e-5 in L1, over their
-// mean magnitudes. Lua twin: luareg/rt_gr_mhd_brio_wu_tetrad.lua.
+// slow compound wave, a contact, a slow shock and a fast rarefaction. HLL in the locally flat frame
+// of each face, with GLM cleaning (c_h set each step, damping 0.4; B_x is uniform in 1D); 1024
+// cells, copy boundaries, to t = 0.4. The state is sqrt(gamma)
+// [D, S_x, S_y, S_z, tau, B^x, B^y, B^z, psi]. Variant of rt_gr_mhd_brio_wu with the other Riemann
+// solver. Twin of rt_sr_mhd_brio_wu_hll: on the flat spacetime the GR solver takes the steps of the
+// SR one, but for the speed of the GLM correction of the first step (the speed of light here, the
+// largest speed of the initial state there). Figures of merit (1024 cells, 435 steps): L1 errors of
+// rho, p, v_x and B^y (rest-frame density and pressure, velocity and field, of the cell averages),
+// over their mean magnitudes, against rt_sr_mhd_brio_wu (HLLD) at 8192 cells, its conserved cell
+// averages averaged to 1024 cells: 2.9e-2, 3.7e-2, 7.8e-2, 2.9e-2 (rt_gr_mhd_brio_wu with the Lax
+// flux: 3.4e-2, 4.5e-2, 9.2e-2, 3.5e-2). The largest W is 1.461; B^x stays 0.5 and psi below 1e-15.
+// The cell averages of D, S_x, S_y, tau and B^y differ from those of rt_sr_mhd_brio_wu_hll by 1e-5
+// to 4e-5 in L1, over their mean magnitudes. Lua twin: luareg/rt_gr_mhd_brio_wu_tetrad.lua.
 
 #include <math.h>
 #include <stdio.h>
@@ -191,7 +192,7 @@ main(int argc, char **argv)
   struct gkyl_wv_eqn *gr_mhd = gkyl_wv_gr_mhd_inew(&(struct gkyl_wv_gr_mhd_inp){
     .eos = WV_SR_EULER_EOS_IDEAL,
     .gas_gamma = ctx.gas_gamma,
-    .rp_type = WV_GR_MHD_RP_HLLD,
+    .rp_type = WV_GR_MHD_RP_HLL,
     .divergence_constraint = GKYL_MHD_DIVB_GLM,
     .glm_alpha = 0.4,
     .use_gpu = app_args.use_gpu,

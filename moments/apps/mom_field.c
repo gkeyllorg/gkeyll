@@ -361,7 +361,7 @@ moment_field_update(
     return (struct gkyl_update_status){.success = true, .dt_suggested = DBL_MAX};
   }
   struct gkyl_wave_prop_status stat =
-    moment_wave_prop_sweeps(app, part, tcurr, dt, fld->slvr, fld->embed_mask, fld->f, 0, fld);
+    moment_wave_prop_sweeps(app, part, tcurr, dt, fld->slvr, fld->embed_mask, fld->f, 0, fld, 0);
   fld->fcurr = fld->f[part == GKYL_MOMENT_STEP_FIRST_HALF ? app->num_sweeps / 2 : 0];
   return (struct gkyl_update_status){.success = stat.success, .dt_suggested = stat.dt_suggested};
 }

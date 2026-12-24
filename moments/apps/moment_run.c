@@ -14,6 +14,7 @@ moment_run_write_data(
 
     gkyl_moment_app_write(app, t_curr, frame);
     gkyl_moment_app_write_field_energy(app);
+    gkyl_moment_app_write_integrated_spacetime(app);
     gkyl_moment_app_write_integrated_mom(app);
   }
 }
@@ -21,7 +22,7 @@ moment_run_write_data(
 // Triggers of the integrated diagnostics and of the IO.
 struct moment_run_triggers {
   struct gkyl_tm_trigger fe; // field energy
-  struct gkyl_tm_trigger im; // integrated moments
+  struct gkyl_tm_trigger im; // integrated moments and integrated diagnostics of the spacetime
   struct gkyl_tm_trigger io; // frames
 };
 
@@ -36,6 +37,7 @@ moment_run_diagnostics(
     gkyl_moment_app_calc_field_energy(app, t_curr);
   }
   if (gkyl_tm_trigger_check_and_bump(&trig->im, t_curr) || force) {
+    gkyl_moment_app_calc_integrated_spacetime(app, t_curr);
     gkyl_moment_app_calc_integrated_mom(app, t_curr);
   }
   moment_run_write_data(&trig->io, app, t_curr, force);
@@ -52,6 +54,7 @@ moment_run_print_stat(gkyl_moment_app *app)
   gkyl_moment_app_cout(app, stdout, "Number of failed time-steps %ld\n", stat.nfail);
   gkyl_moment_app_cout(app, stdout, "Species updates took %g secs\n", stat.species_tm);
   gkyl_moment_app_cout(app, stdout, "Field updates took %g secs\n", stat.field_tm);
+  gkyl_moment_app_cout(app, stdout, "Spacetime updates took %g secs\n", stat.spacetime_tm);
   gkyl_moment_app_cout(app, stdout, "Source updates took %g secs\n", stat.sources_tm);
   gkyl_moment_app_cout(app, stdout, "Total updates took %g secs\n", stat.total_tm);
 }

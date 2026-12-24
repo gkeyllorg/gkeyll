@@ -1,15 +1,15 @@
 // Two-stream instability of cold relativistic electron beams with DG special relativistic Euler
-// fluids and the Maxwell field of the Vlasov app (1x; c = 1). Two electron beams (RC equation of
-// state, Theta = 1e-4) of velocities +/- 0.9 c along x (Lorentz factor W = 2.294), each with half
-// of the density n0 = 1 in the laboratory frame. The ions are a neutralizing background that does
-// not move: they are not a species of the run, as in rt_vlasov_sr_twostream_1x1v, and the Maxwell
-// field advances E from the current of the beams. The electrostatic modes of cold beams obey 1 =
-// omega_b^2 [1 / (omega - k v)^2 + 1 / (omega + k v)^2], with omega_b^2 = n0 q^2 / (2 epsilon_0 m
-// W^3) the plasma frequency of a beam with its longitudinal mass W^3 m: they grow for k v < sqrt(2)
-// omega_b, fastest at k v = (sqrt(3) / 2) omega_b, the mode of the domain, at the rate omega_b / 2
-// = 0.10175. The velocities of both beams are perturbed by 1e-6 c cos(k x), and there is no field
-// at t = 0. The fluid-field coupling is the staggered operator split with the implicit
-// fluid-Maxwell source step.
+// fluids and the Maxwell field of the Vlasov app (1x; c = 1). Two electron beams (Synge gas with
+// three velocity dimensions, Theta = 1e-4) of velocities +/- 0.9 c along
+// x (Lorentz factor W = 2.294), each with half of the density n0 = 1 in the laboratory frame. The
+// ions are a neutralizing background that does not move: they are not a species of the run, as in
+// rt_vlasov_sr_twostream_1x1v, and the Maxwell field advances E from the current of the beams. The
+// electrostatic modes of cold beams obey 1 = omega_b^2 [1 / (omega - k v)^2 + 1 / (omega + k v)^2],
+// with omega_b^2 = n0 q^2 / (2 epsilon_0 m W^3) the plasma frequency of a beam with its
+// longitudinal mass W^3 m: they grow for k v < sqrt(2) omega_b, fastest at k v = (sqrt(3) / 2)
+// omega_b, the mode of the domain, at the rate omega_b / 2 = 0.10175. The velocities of both beams
+// are perturbed by 1e-6 c cos(k x), and there is no field at t = 0. The fluid-field coupling is the
+// staggered operator split with the implicit fluid-Maxwell source step.
 //
 // Figures of merit (64 cells, to t = 90, 539 steps): the amplitude of E_x grows at the rate
 // 0.10167, half of the slope of the logarithm of the E_x field energy (epsilon_0 / 2) int E_x^2 dx
@@ -240,10 +240,9 @@ main(int argc, char **argv)
   // Construct communicator for use in app.
   struct gkyl_comm *comm = gkyl_vlasov_comms_new(app_args.use_mpi, app_args.use_gpu, false, stderr);
 
-  // Electron beam along +x (RC equation of state, HLLC fluxes).
+  // Electron beam along +x (Synge gas, HLLC fluxes).
   struct gkyl_wv_sr_euler_inp elc_r_euler_inp = {
-    .eos = WV_SR_EULER_EOS_RC,
-    .gas_gamma = 5.0 / 3.0,
+    .eos = WV_SR_EULER_EOS_SYNGE,
     .vdim = 3,
     .rp_type = WV_SR_EULER_RP_HLLC,
     .use_gpu = app_args.use_gpu,
@@ -256,10 +255,9 @@ main(int argc, char **argv)
     .ctx = &ctx,
   };
 
-  // Electron beam along -x (RC equation of state, HLLC fluxes).
+  // Electron beam along -x (Synge gas, HLLC fluxes).
   struct gkyl_wv_sr_euler_inp elc_l_euler_inp = {
-    .eos = WV_SR_EULER_EOS_RC,
-    .gas_gamma = 5.0 / 3.0,
+    .eos = WV_SR_EULER_EOS_SYNGE,
     .vdim = 3,
     .rp_type = WV_SR_EULER_RP_HLLC,
     .use_gpu = app_args.use_gpu,

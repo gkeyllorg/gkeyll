@@ -2,28 +2,28 @@
 // special relativistic Euler fluids and the Maxwell field of the Vlasov app (1x): the test
 // rt_dg_sr_5m_langmuir_1x.c with Coulomb collisions between the species, taken by the source step
 // with the field (fluid_em_coupling_sr_coll_node_solve, time centred where the step resolves them).
-// Both species have the RC equation of state, rest-frame density 1 and temperature Theta = 1, and
-// are at rest but for the velocities -/+ 10^-4 c cos(k x), k = 2 pi / 20; there is no field at
-// t = 0. Without collisions the standing wave has omega_0^2 = 2 omega_p^2/h + c_s^2 k^2,
-// omega_0 = 0.69649. The friction between the counter-streaming species damps the difference of
-// their momenta at nu = 0.05716 (nu_frac = 2; see rt_dg_sr_5m_plasma_osc_cross_1x.c, the same
+// Both species are a Synge gas with three velocity dimensions, rest-frame density 1 and temperature
+// Theta = 1, and are at rest but for the velocities -/+ 10^-4 c cos(k x), k = 2 pi / 20; there is
+// no field at t = 0. Without collisions the standing wave has omega_0^2 = 2 omega_p^2/h + c_s^2
+// k^2, omega_0 = 0.69886. The friction between the counter-streaming species damps the difference
+// of their momenta at nu = 0.05755 (nu_frac = 2; see rt_dg_sr_5m_plasma_osc_cross_1x.c, the same
 // plasma with uniform velocities), and here the densities and temperatures of the two species are
 // perturbed with opposite signs, so the species also exchange heat.
 //
-// Figures of merit at t = 50 (32 cells, serendipity p1, 240 steps, nu dt = 0.0119): the maxima of
-// the E_x field energy decay at the rate 0.05802 (0.056880 in the uniform test, where only the
+// Figures of merit at t = 50 (32 cells, serendipity p1, 240 steps, nu dt = 0.0120): the maxima of
+// the E_x field energy decay at the rate 0.05841 (0.057263 in the uniform test, where only the
 // friction acts; 1.9e-5 without collisions in rt_dg_sr_5m_langmuir_1x.c), and the frequency from
-// the times of the maxima is 0.69478 (omega_d = sqrt(omega_0^2 - nu^2/4) = 0.69590 is that of the
-// friction alone). Both converge at second order in the step, to 0.058294 and 0.69588 (steps of
-// 1/2, 1/4 and 1/8 of this one: rates 0.058226, 0.058277, 0.058290); the collisions in the stages
-// (one backward-Euler step of gkyl_fluid_coll_cross in each SSP-RK3 stage) give 0.05799 and 0.69464
-// here, the rate converging at first order in the step. The energy of the staggered state, the
-// field energy and the fluid energies tau (x-op_split_energy.gkyl, column 0), less the work of the
-// kicks (column 3, which the isentropic kicks take to 2.5e-13 of the total; the step does not
-// change), changes by less than 3e-14 of its value (round-off); the written field and fluid
-// energies, those of the time-centred state, are lower by the oscillation energy of column 1, at
-// most 2.3e-11 of the total (the largest field energy is 3.6e-7). The totals of D change by less
-// than 5e-14.
+// the times of the maxima is 0.69713 (omega_d = sqrt(omega_0^2 - nu^2/4) = 0.69827 is that of the
+// friction alone). Both converge at second order in the step, to 0.058688 and 0.69824 (steps of
+// 1/2, 1/4 and 1/8 of this one: rates 0.058618, 0.058671, 0.058684); use_explicit_sources (the
+// collisions, the Lorentz force and the currents of Ampere's law in the SSP-RK3 stages) gives
+// 0.05852 and 0.69648 here, converging at first order in the step (rates 0.05855 and 0.05861 at 1/2
+// and 1/4 of it). The energy of the staggered state, the field energy and the fluid energies tau
+// (x-op_split_energy.gkyl, column 0), less the work of the kicks (column 3, which the isentropic
+// kicks take to 2.6e-13 of the total; the step does not change), changes by less than 6e-14 of its
+// value (round-off); the written field and fluid energies, those of the time-centred state, are
+// lower by the oscillation energy of column 1, at most 2.3e-11 of the total (the largest field
+// energy is 3.6e-7). The totals of D change by less than 5e-14.
 
 #include <math.h>
 #include <stdio.h>
@@ -210,10 +210,9 @@ main(int argc, char **argv)
   // Construct communicator for use in app.
   struct gkyl_comm *comm = gkyl_vlasov_comms_new(app_args.use_mpi, app_args.use_gpu, false, stderr);
 
-  // Electron/positron equations (RC equation of state, HLLC fluxes).
+  // Electron/positron equations (Synge gas, HLLC fluxes).
   struct gkyl_wv_sr_euler_inp sr_euler_inp = {
-    .eos = WV_SR_EULER_EOS_RC,
-    .gas_gamma = 5.0 / 3.0,
+    .eos = WV_SR_EULER_EOS_SYNGE,
     .vdim = 3,
     .rp_type = WV_SR_EULER_RP_HLLC,
     .use_gpu = app_args.use_gpu,

@@ -1,6 +1,6 @@
 // Static atmosphere held up by a perfectly conducting reflecting surface around a Schwarzschild
 // black hole of mass M = 1, in three dimensions, for general relativistic ideal MHD of an ideal
-// gas, gas_gamma = 5/3, with the finite-volume solver (3x, 48^3 cells), HLLD in the locally flat
+// gas, gas_gamma = 5/3, with the finite-volume solver (3x, 48^3 cells), HLL in the locally flat
 // frame of each face and GLM cleaning (c_h set each step, no damping). The gas is at rest with
 // respect to the static observers with uniform specific entropy, without field: h sqrt(-g_tt) is
 // uniform, h the specific enthalpy, with rho = 1 and p = 0.1 at r = 6 on the x axis, the
@@ -11,13 +11,14 @@
 // Kerr-Schild radius r = 3, the surface, are excised (spacetime.use_excision): they stay empty, and
 // their surface, the faces between a live cell and an excised one, is a reflecting wall at rest in
 // the coordinates (excision_bc of the equation object). The edges of the box hold the exact state
-// (fixed function); to t = 10. The state is sqrt(gamma) [D, S_x, S_y, S_z, tau, B^x, B^y, B^z,
-// psi], momentum index down, field index up. Variant of rt_gr_mhd_coord_ks_atmosphere_surface_3x
-// with the other Riemann solver; GR MHD twin of rt_gr_euler_coord_ks_atmosphere_surface_tetrad_3x,
-// from which it differs by the mesh (48^3 cells for 64^3) and cfl_frac (0.7 for 0.9, see
-// gkyl_wv_mhd.h). Figures of merit (27 steps): the 7208 excised cells are zero at the end; at t =
-// 10 the L1 difference between the cell averages and those of the start, the exact state, over the
-// L1 norm of the latter, is 1.7e-2, 5.7e-2, 4.3e-2 (sqrt(gamma) D, the three components of
+// (fixed function); to t = 10. The state is sqrt(gamma)
+// [D, S_x, S_y, S_z, tau, B^x, B^y, B^z, psi], momentum index down, field index up. Variant of
+// rt_gr_mhd_coord_ks_atmosphere_surface_3x with the other Riemann solver; GR MHD twin of
+// rt_gr_euler_coord_ks_atmosphere_surface_tetrad_3x, from which it differs by the Riemann solver
+// (HLL for HLLC), the mesh (48^3 cells for 64^3) and cfl_frac (0.7 for 0.9, see gkyl_wv_mhd.h).
+// Figures of merit (48 x 48 x 48 cells, 27 steps): the 7208 excised cells are zero at the end; at
+// t = 10 the L1 difference between the cell averages and those of the start, the exact state, over
+// the L1 norm of the latter, is 3.3e-2, 9.2e-2, 6.9e-2 (sqrt(gamma) D, the three components of
 // sqrt(gamma) S over the norm of sqrt(gamma) D, and sqrt(gamma) tau); the field and psi stay 0
 // (rt_gr_euler_coord_ks_atmosphere_surface_tetrad_3x: 2.2e-2, 7.2e-2, 5.8e-2 on 64^3 cells in 13
 // steps).
@@ -153,7 +154,7 @@ main(int argc, char **argv)
   struct gkyl_wv_eqn *eqn = gkyl_wv_gr_mhd_inew(&(struct gkyl_wv_gr_mhd_inp){
     .eos = WV_SR_EULER_EOS_IDEAL,
     .gas_gamma = ctx.gas_gamma,
-    .rp_type = WV_GR_MHD_RP_HLLD,
+    .rp_type = WV_GR_MHD_RP_HLL,
     .divergence_constraint = GKYL_MHD_DIVB_GLM,
     .glm_no_damping = true,
     .excision_bc = GKYL_WV_EXCISION_REFLECT,

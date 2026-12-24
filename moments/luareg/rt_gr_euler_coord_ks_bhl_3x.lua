@@ -1,24 +1,25 @@
--- Bondi-Hoyle-Lyttleton accretion in three dimensions: the wind of a cold gas (ideal gas, gas_gamma
--- = 5/3; rest-mass density 1, velocity 0.3 along x as the Eulerian observers see it, pressure 1/60)
--- past a Kerr black hole of mass M = 1 and spin a = 0.9, for the general relativistic Euler
--- equations, with the finite-volume solver (3x, 64^3 cells) and the Lax flux with the largest speed
--- in the curved coordinates. The wind fills the box at the start; the problem has no closed
--- solution (that of Petrich, Shapiro and Teukolsky (1988) is for the stiff gas). The hole is at the
--- centre of the box [-5, 5]^3 in Cartesian Kerr-Schild coordinates; the cells whose centre lies
--- inside of its outer horizon are excised (spacetime.use_excision): they stay empty, and their
--- surface, the faces between a live cell and an excised one, is a copy boundary (excision_bc of the
--- equation object), so that the gas leaves through it. The wind is held at the lower x edge (fixed
--- function), and the other edges copy; to t = 10. The state is sqrt(gamma) [D, S_x, S_y, S_z, tau],
--- momentum index down. Variant of rt_gr_euler_coord_ks_bhl_tetrad_3x with the other Riemann solver;
--- finite-volume twin of vlasov/creg/rt_dg_gr_euler_coord_ks_bhl_excision_3x.c. Figures of merit (29
--- steps): the 4520 excised cells are zero at the end; over the run the sum of the cell averages of
--- sqrt(gamma) D over the live cells changes by the factor 1.930.
+-- Bondi-Hoyle-Lyttleton accretion in three dimensions: the wind of a cold gas (Synge gas with three
+-- velocity dimensions; rest-mass density 1, velocity 0.3 along x as the Eulerian observers see it,
+-- pressure 1/60) past a Kerr black hole of mass M = 1 and spin a = 0.9, for the general
+-- relativistic Euler equations, with the finite-volume solver (3x, 64^3 cells) and the Lax flux
+-- with the largest speed in the curved coordinates. The wind fills the box at the start; the
+-- problem has no closed solution (that of Petrich, Shapiro and Teukolsky (1988) is for the stiff
+-- gas). The hole is at the centre of the box [-5, 5]^3 in Cartesian Kerr-Schild coordinates; the
+-- cells whose centre lies inside of its outer horizon are excised (spacetime.use_excision): they
+-- stay empty, and their surface, the faces between a live cell and an excised one, is a copy
+-- boundary (excision_bc of the equation object), so that the gas leaves through it. The wind is
+-- held at the lower x edge (fixed function), and the other edges copy; to t = 10. The state is
+-- sqrt(gamma) [D, S_x, S_y, S_z, tau], momentum index down. Variant of
+-- rt_gr_euler_coord_ks_bhl_tetrad_3x with the other Riemann solver; finite-volume twin of
+-- vlasov/creg/rt_dg_gr_euler_coord_ks_bhl_excision_3x.c. Figures of merit
+-- (64 x 64 x 64 cells, 29 steps): the 4520 excised cells are zero at the end; over the run the sum
+-- of the cell averages of sqrt(gamma) D over the live cells changes by the factor 1.929.
 
 local Moments = G0.Moments
 local GREuler = G0.Moments.Eq.GREuler
 
 -- Physical constants (using normalized code units, c = 1).
-gas_gamma = 5.0 / 3.0 -- Adiabatic index.
+vdim = 3 -- Velocity dimensions of the gas (Synge equation of state).
 mass_bh = 1.0 -- Black-hole mass.
 spin_bh = 0.9 -- Black-hole spin parameter a = J / M.
 rho_wind = 1.0 -- Rest-mass density of the wind.
@@ -40,7 +41,8 @@ num_failures_max = 20 -- Maximum allowable number of consecutive small time-step
 
 -- Fluid equations.
 eqn = GREuler.new {
-  gasGamma = gas_gamma,
+  eos = G0.SrEulerEOS.Synge,
+  vdim = vdim,
   rpType = "lax",
   bcExcision = G0.SpeciesBc.bcCopy, -- Boundary condition of the surface of the excised cells.
 }
@@ -90,30 +92,8 @@ momentApp = Moments.App.new {
       end
 
       local spatial_metric = metric:spatialMetricTensor(0.0, x, y, z)
-      local sqrt_det = math.sqrt(metric:spatialMetricDeterminant(0.0, x, y, z))
-
-      local vel = { u_wind, 0.0, 0.0 } -- Velocity seen by the Eulerian observer (index up).
-      local cov_vel = { 0.0, 0.0, 0.0 } -- Velocity (index down).
-      local v_sq = 0.0
-      for i = 1, 3 do
-        for j = 1, 3 do
-          cov_vel[i] = cov_vel[i] + spatial_metric[i][j] * vel[j]
-        end
-        v_sq = v_sq + cov_vel[i] * vel[i]
-      end
-
-      local W = 1.0 / math.sqrt(1.0 - v_sq) -- Lorentz factor.
-      local hm1 = (gas_gamma / (gas_gamma - 1.0)) * (p_wind / rho_wind) -- Specific enthalpy less one.
-
-      local rho_rel = sqrt_det * rho_wind * W -- Relativistic mass density.
-      local mom_x = sqrt_det * rho_wind * (1.0 + hm1) * (W * W) * cov_vel[1] -- Momentum density (x-direction, index down).
-      local mom_y = sqrt_det * rho_wind * (1.0 + hm1) * (W * W) * cov_vel[2] -- Momentum density (y-direction, index down).
-      local mom_z = sqrt_det * rho_wind * (1.0 + hm1) * (W * W) * cov_vel[3] -- Momentum density (z-direction, index down).
-      -- Energy density less the relativistic mass density, rho h W^2 - p - rho W, with the rest
-      -- mass removed term by term: rho W (W - 1) = rho W^3 v^2 / (W + 1).
-      local Etot = sqrt_det * ((rho_wind * W * (W * W) * v_sq / (W + 1.0)) + (rho_wind * hm1 * (W * W)) - p_wind)
-
-      return rho_rel, mom_x, mom_y, mom_z, Etot
+      -- Conserved state of the wind with the equation of state of eqn.
+      return GREuler.consVars(eqn, spatial_metric, rho_wind, p_wind, u_wind, 0.0, 0.0)
     end,
     evolve = true, -- Evolve species?
     bcx = { lower = { type = G0.SpeciesBc.bcFixedFunc }, upper = { type = G0.SpeciesBc.bcCopy } }, -- The wind is held at the lower edge (x-direction).

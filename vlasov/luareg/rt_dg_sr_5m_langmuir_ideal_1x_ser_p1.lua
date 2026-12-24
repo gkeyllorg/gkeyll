@@ -1,8 +1,8 @@
 -- Langmuir oscillation of a relativistically hot electron-positron plasma: the input of
--- rt_dg_sr_5m_langmuir_1x_ser_p1.lua with the ideal gas with adiabatic index 5/3 instead of the RC
--- equation of state. The frequency of the standing wave is omega^2 = 2 omega_p^2 / h + c_s^2 k^2,
--- with the specific enthalpy h = 1 + 2.5 Theta = 3.5 and the sound speed c_s = sqrt(Theta h' / (h
--- (h' - 1))) = 0.6901 of the gas at Theta = 1: omega = 0.7864.
+-- rt_dg_sr_5m_langmuir_1x_ser_p1.lua with the ideal gas with adiabatic index 5/3 instead of the
+-- Synge gas with three velocity dimensions. The frequency of the standing wave is omega^2 = 2
+-- omega_p^2 / h + c_s^2 k^2, with the specific enthalpy h = 1 + 2.5 Theta = 3.5 and the sound speed
+-- c_s = sqrt(Theta h' / (h (h' - 1))) = 0.6901 of the gas at Theta = 1: omega = 0.7864.
 --
 -- Figures of merit at t = 50 (32 cells, serendipity p1, 240 steps, omega dt = 0.164): the frequency
 -- from the times of the maxima of the E_x field energy is 0.7848, against 0.7846 = (2 / dt)

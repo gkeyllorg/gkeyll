@@ -47,6 +47,15 @@
 #include <gkyl_wv_gr_mhd_priv.h>
 #include <gkyl_wv_sr_mhd.h>
 
+// The Riemann solvers of GR MHD and those of SR MHD, in the same order: an index rp names the same
+// solver in both.
+static const enum gkyl_wv_gr_mhd_rp gr_mhd_rps[3] = {
+  WV_GR_MHD_RP_HLLD, WV_GR_MHD_RP_HLL, WV_GR_MHD_RP_LAX
+};
+static const enum gkyl_wv_sr_mhd_rp sr_mhd_rps[3] = {
+  WV_SR_MHD_RP_HLLD, WV_SR_MHD_RP_HLL, WV_SR_MHD_RP_LAX
+};
+
 // Adiabatic index and speed of the GLM correction of the tests.
 static const double gas_gamma = 5.0 / 3.0, glm_ch = 0.8;
 #define NUM_EQ 9
@@ -117,14 +126,14 @@ gr_mhd_test_new(int cdim, int rp, bool is_curved)
   et.wv = gkyl_wv_gr_mhd_inew(&(struct gkyl_wv_gr_mhd_inp){
     .eos = WV_SR_EULER_EOS_IDEAL,
     .gas_gamma = gas_gamma,
-    .rp_type = (enum gkyl_wv_gr_mhd_rp)rp,
+    .rp_type = gr_mhd_rps[rp],
     .divergence_constraint = GKYL_MHD_DIVB_GLM,
     .glm_ch = glm_ch,
   });
   et.wv_flat = gkyl_wv_sr_mhd_inew(&(struct gkyl_wv_sr_mhd_inp){
     .eos = WV_SR_EULER_EOS_IDEAL,
     .gas_gamma = gas_gamma,
-    .rp_type = (enum gkyl_wv_sr_mhd_rp)rp,
+    .rp_type = sr_mhd_rps[rp],
     .divergence_constraint = GKYL_MHD_DIVB_GLM,
     .glm_ch = glm_ch,
   });
@@ -811,11 +820,11 @@ static gkyl_gr_mhd_inp
 kernel_par(const struct gkyl_wv_eqn *wv, int rp, enum gkyl_wv_mhd_div_constraint divb)
 {
   return (gkyl_gr_mhd_inp){
-    .rp_type = (enum gkyl_wv_gr_mhd_rp)rp,
+    .rp_type = gr_mhd_rps[rp],
     .divb = divb,
     .eos = *gr_mhd_eos(wv),
     .ch = glm_ch,
-    .numerical_flux = gr_mhd_numerical_flux_func((enum gkyl_wv_gr_mhd_rp)rp),
+    .numerical_flux = gr_mhd_numerical_flux_func(gr_mhd_rps[rp]),
   };
 }
 
@@ -831,7 +840,7 @@ test_horizon_flux(void)
     et.wv = gkyl_wv_gr_mhd_inew(&(struct gkyl_wv_gr_mhd_inp){
       .eos = WV_SR_EULER_EOS_IDEAL,
       .gas_gamma = gas_gamma,
-      .rp_type = (enum gkyl_wv_gr_mhd_rp)rp,
+      .rp_type = gr_mhd_rps[rp],
       .divergence_constraint = GKYL_MHD_DIVB_GLM,
       .glm_ch = glm_ch,
     });
@@ -892,7 +901,7 @@ test_wall_flux(void)
       et.wv = gkyl_wv_gr_mhd_inew(&(struct gkyl_wv_gr_mhd_inp){
         .eos = WV_SR_EULER_EOS_IDEAL,
         .gas_gamma = gas_gamma,
-        .rp_type = (enum gkyl_wv_gr_mhd_rp)rp,
+        .rp_type = gr_mhd_rps[rp],
         .divergence_constraint = divb,
         .glm_ch = glm_ch,
       });

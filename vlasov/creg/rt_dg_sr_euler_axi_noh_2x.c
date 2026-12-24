@@ -1,9 +1,9 @@
 // Relativistic Noh implosion on a thin polar wedge with the DG special relativistic Euler solver
 // (2x), an ideal gas, the HLLC flux and the characteristic slope limiter: rt_dg_euler_axi_noh_2x.c
 // for the special relativistic Euler equations. The computational coordinates (r, theta) on
-// [0.01, 1.01] x [-0.05, 0.05] are mapped to x = r cos(theta), y = r sin(theta); the inner edge
+// [0.01, 1.01] x [-0.1, 0.1] are mapped to x = r cos(theta), y = r sin(theta); the inner edge
 // reflects, the outer edge copies and the edges in theta are wedge boundaries, whose ghost cells
-// take the state of the opposite edge with the momentum rotated by 0.1. The evolved state is
+// take the state of the opposite edge with the momentum rotated by 0.2. The evolved state is
 // J [D, S_x, S_y, S_z, tau], with J the Jacobian of the map and the momentum in the Cartesian
 // components. A gas with rho = 1, p = 1e-6, rho the rest-frame mass density, and gas_gamma = 5/3
 // moves toward the axis at the speed v = 0.9 (W = 2.294), to t_end = 0.5. The limiter acts on the
@@ -16,16 +16,16 @@
 // rho_2 = rho_1 (gas_gamma W + 1) / (gas_gamma - 1) = 22.82 and the pressure
 // (gas_gamma - 1) rho_2 (W - 1) = 19.69. The wall at r = 0.01 makes it approximate behind the
 // shock; ahead of the shock rho_0 (1 + v t / r) stays exact in r < 0.55, which the copy edge has
-// not reached. The projection of the momentum of the radial inflow on the cells, which span 0.05 in
+// not reached. The projection of the momentum of the radial inflow on the cells, which span 0.1 in
 // angle, lowers its kinetic energy in favor of its internal energy: the initial cell averages have
-// p = 2.97e-4 and v = 0.89986. Figures of merit (serendipity p1, 128 x 2 cells, 2154 steps), with
+// p = 1.19e-3 and v = 0.89942. Figures of merit (serendipity p1, 128 x 2 cells, 1154 steps), with
 // ring values the area-weighted means of the cell averages of the primitive variables over the
 // cells of a radius: the ring density rises through 12.99, the mean of the two sides of the shock,
-// at r = 0.2139; in 0.05 < r < 0.15 the ring densities average 22.14 and lie in [21.83, 22.28], and
-// the pressure averages 19.30; the ring at the wall has the density 17.07; the L1 error of the ring
-// densities in r < 0.35 against the exact solution is 6.2%, and in 0.25 < r < 0.35 they differ from
-// rho_0 (1 + v t / r) by at most 0.0136; the expansions of D and tau of the two cells at one radius
-// differ by less than 2e-8 of their largest value.
+// at r = 0.2144; in 0.05 < r < 0.15 the ring densities average 21.96 and lie in [21.67, 22.11], and
+// the pressure averages 19.19; the ring at the wall has the density 16.96; the L1 error of the ring
+// densities in r < 0.35 against the exact solution is 7.5%, and in 0.25 < r < 0.35 they differ from
+// rho_0 (1 + v t / r) by at most 0.0551; the expansions of D and tau of the two cells at one radius
+// differ by less than 3e-11 of their largest value.
 
 #include <math.h>
 #include <stdio.h>
@@ -86,7 +86,7 @@ create_ctx(void)
   double rho0 = 1.0; // Rest-frame mass density.
   double v0 = 0.9; // Inward radial fluid speed.
   double p0 = 1.0e-6; // Fluid pressure.
-  double theta = 0.1; // Wedge angle.
+  double theta = 0.2; // Wedge angle.
 
   // Simulation parameters.
   int Nr = 128; // Cell count (radial direction).

@@ -1,13 +1,13 @@
 // Free stream of a uniform flow with the DG special relativistic Euler solver on a mapped grid
-// (3x), an ideal gas and the HLLC flux: rt_dg_euler_wavy_free_stream_3x.c for the special
-// relativistic Euler equations. The unit cube is mapped onto itself by the non-orthogonal
-// sinusoidal map x = u + a sin(2 pi u) sin(2 pi v) sin(2 pi w),
-// y = v + a sin(2 pi u) sin(4 pi v) sin(2 pi w), z = w + a sin(2 pi u) sin(2 pi v) sin(4 pi w),
-// a = 0.03, periodic in every direction; the evolved state is J [D, S_x, S_y, S_z, tau], with J the
-// Jacobian of the map and the momentum in the Cartesian components, and the metric terms are the
-// invariant curl form of the cubic expansion of the map. A uniform state,
-// (rho, v, p) = (1, (0.6, -0.4, 0.3), 1) with rho the rest-frame mass density (the Lorentz factor
-// 1.601) and gas_gamma = 1.4, is a steady state that the discrete metric identities of the map keep
+// (3x), a Synge gas with three velocity dimensions and the HLLC flux:
+// rt_dg_euler_wavy_free_stream_3x.c for the special relativistic Euler equations. The unit cube is
+// mapped onto itself by the non-orthogonal sinusoidal map x = u + a sin(2 pi u) sin(2 pi v)
+// sin(2 pi w), y = v + a sin(2 pi u) sin(4 pi v) sin(2 pi w), z = w + a sin(2 pi u) sin(2 pi v)
+// sin(4 pi w), a = 0.03, periodic in every direction; the evolved state is
+// J [D, S_x, S_y, S_z, tau], with J the Jacobian of the map and the momentum in the Cartesian
+// components, and the metric terms are the invariant curl form of the cubic expansion of the map.
+// A uniform state, (rho, v, p) = (1, (0.6, -0.4, 0.3), 1) with rho the rest-frame mass density
+// (the Lorentz factor 1.601), is a steady state that the discrete metric identities of the map keep
 // to round-off; it is advanced to t = 1. Figures of merit (serendipity p1, 6 x 6 x 6 cells, 61
 // steps): the coefficients of the state differ from their initial values by less than 2e-14 of the
 // largest one, and D and tau by less than 7e-15 of their initial values.
@@ -38,7 +38,6 @@
 struct sr_euler_wavy_free_stream_ctx {
   // Physical constants (using normalized code units).
   double pi; // Pi.
-  double gas_gamma; // Adiabatic index.
   double rho0; // Rest-frame mass density.
   double vx0; // Fluid velocity (x-direction).
   double vy0; // Fluid velocity (y-direction).
@@ -70,7 +69,6 @@ create_ctx(void)
 {
   // Physical constants (using normalized code units).
   double pi = M_PI; // Pi.
-  double gas_gamma = 1.4; // Adiabatic index.
   double rho0 = 1.0; // Rest-frame mass density.
   double vx0 = 0.6; // Fluid velocity (x-direction).
   double vy0 = -0.4; // Fluid velocity (y-direction).
@@ -97,7 +95,6 @@ create_ctx(void)
 
   struct sr_euler_wavy_free_stream_ctx ctx = {
     .pi = pi,
-    .gas_gamma = gas_gamma,
     .rho0 = rho0,
     .vx0 = vx0,
     .vy0 = vy0,
@@ -176,8 +173,7 @@ main(int argc, char **argv)
   // Created after the communicator: on GPUs under MPI the communicator selects this rank's
   // device, where the equation's device copy must live.
   struct gkyl_wv_eqn *sr_euler = gkyl_wv_sr_euler_inew(&(struct gkyl_wv_sr_euler_inp){
-    .eos = WV_SR_EULER_EOS_IDEAL,
-    .gas_gamma = ctx.gas_gamma,
+    .eos = WV_SR_EULER_EOS_SYNGE,
     .vdim = 3,
     .rp_type = WV_SR_EULER_RP_HLLC,
     .use_gpu = app_args.use_gpu,

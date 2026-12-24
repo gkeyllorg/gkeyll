@@ -15,7 +15,7 @@
 // determinant of the spatial metric.
 //
 // Riemann problems are solved by the SR MHD solvers in the orthonormal frame of each face
-// (gkyl_sr_mhd_frame.h; HLLD by default, as HLLC for GR Euler), with the state divided by
+// (gkyl_sr_mhd_frame.h; HLL by default), with the state divided by
 // sqrt(gamma) of the face (that of its triple):
 // the flux of a state through a face is lenr F - shift q of its frame components, F the flux of SR
 // MHD, and a wave of speed s in the frame crosses the face at lenr s - shift (lenr = alpha times
@@ -44,8 +44,8 @@
 
 // Riemann solver.
 enum gkyl_wv_gr_mhd_rp {
-  WV_GR_MHD_RP_HLLD = 0, // HLLD in the locally flat frame of the face (default).
-  WV_GR_MHD_RP_HLL, // HLL in the locally flat frame of the face.
+  WV_GR_MHD_RP_HLL = 0, // HLL in the locally flat frame of the face (default).
+  WV_GR_MHD_RP_HLLD, // HLLD in the locally flat frame of the face.
   WV_GR_MHD_RP_LAX // Local Lax-Friedrichs with the largest speed in the curved coordinates.
 };
 

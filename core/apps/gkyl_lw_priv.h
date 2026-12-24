@@ -181,6 +181,25 @@ void gkyl_lw_get_geometry(
 void gkyl_lw_register_spacetime(lua_State *L, const char *app);
 
 /**
+ * G0.<app>.Spacetime.new (gkyl_lw_register_spacetime): pushes the object of the spacetime input
+ * of the table on top of the stack.
+ *
+ * @param L Lua state to use.
+ * @return Number of values pushed (1).
+ */
+int gkyl_lw_spacetime_new(lua_State *L);
+
+/**
+ * Metric of the table on top of the stack (its "metric" key, an object of
+ * G0.<app>.Spacetime.Minkowski.new, BlackHole.new, NeutronStar.new or BrillLindquist.new).
+ *
+ * @param L Lua state to use.
+ * @return Metric (0 when the key is missing or is not such an object). It belongs to the Lua
+ *   object of the metric: a caller that outlives that object acquires it.
+ */
+struct gkyl_gr_spacetime *gkyl_lw_get_metric(lua_State *L);
+
+/**
  * Spacetime of the app table on top of the stack (its "spacetime" key, an object of
  * G0.<app>.Spacetime.new). Without the key the output is left as it is.
  *

@@ -802,6 +802,141 @@ vm_coll_exchange_write_integrated(gkyl_vlasov_app *app)
   exch->is_first_diag_write_call = false;
 }
 
+// Position of a species in the exchange (-1: not in it).
+static int
+vm_coll_exchange_pos(const struct vm_coll_exchange *exch, const struct vlasov_species *s)
+{
+  int pos = -1;
+  for (int e = 0; e < exch->num_species; ++e) {
+    pos = exch->species[e] == s ? e : pos;
+  }
+  return pos;
+}
+
+// The fields of the exchange (write_coll_exchange): a second updater of the closure of the
+// exchange, with the species of the exchange (species: those of the updater of the step), whose
+// Newtonian species read node values, and whose Newtonian pairs read coefficients, from arrays of
+// its own, so that forming them at an output changes nothing the evolution reads.
+static void
+vm_coll_exchange_fields_init(
+  gkyl_vlasov_app *app, const struct gkyl_fluid_coll_cross_species species[GKYL_MAX_SPECIES]
+)
+{
+  struct vm_coll_exchange *exch = &app->coll_exchange;
+  exch->has_fields = false;
+  for (int e = 0; e < exch->num_species; ++e) {
+    exch->field_write[e] = vm_coll_cross_inp(exch->species[e])->write_coll_exchange;
+    exch->has_fields = exch->has_fields || exch->field_write[e];
+  }
+  if (!exch->has_fields) {
+    return;
+  }
+  if (app->use_gpu) {
+    gkyl_exit(
+      "vm_coll_exchange: the fields of the exchange (write_coll_exchange) are formed on the host "
+      "only."
+    );
+  }
+  int num_nodes = app->basis.num_basis;
+  long volume = app->local_ext.volume;
+  for (int p = 0; p < exch->num_pairs; ++p) {
+    exch->field_coef[p] = mkarr(false, num_nodes, volume);
+    gkyl_array_clear(exch->field_coef[p], 0.0);
+  }
+  for (int k = 0; k < 2; ++k) {
+    exch->field_nu[k] = mkarr(false, num_nodes, volume);
+  }
+  struct gkyl_fluid_coll_cross_species fields[GKYL_MAX_SPECIES];
+  for (int e = 0; e < exch->num_species; ++e) {
+    const struct vlasov_species *s = exch->species[e];
+    fields[e] = species[e];
+    exch->field_prim[e] = species[e].prim ? mkarr(false, 5 * num_nodes, volume) : 0;
+    fields[e].prim = exch->field_prim[e];
+    exch->field[e] = mkarr(false, 5 * num_nodes, volume);
+    // the coefficient of a Newtonian pair: that of the pair in the arrays of the fields
+    for (int j = 0; j < fields[e].num_partners; ++j) {
+      if (fields[e].model[j] != GKYL_FLUID_COLL_CROSS_GREENE) {
+        continue;
+      }
+      const struct vlasov_species *other = exch->species[fields[e].partner[j]];
+      for (int p = 0; p < exch->num_pairs; ++p) {
+        const struct vlasov_species *first = exch->pair_species[p];
+        const struct vlasov_species *second = first->coll_cross->collide_with[exch->pair_idx[p]];
+        if ((first == s && second == other) || (first == other && second == s)) {
+          fields[e].coef[j] = exch->field_coef[p];
+        }
+      }
+    }
+  }
+  exch->up_fields = gkyl_fluid_coll_cross_inew(&(struct gkyl_fluid_coll_cross_inp){
+    .conf_basis = &app->basis,
+    .num_species = exch->num_species,
+    .species = fields,
+    .use_gpu = false,
+  });
+}
+
+void
+vm_coll_exchange_write_fields(
+  gkyl_vlasov_app *app, const struct vlasov_species *s, double tm, int frame
+)
+{
+  struct vm_coll_exchange *exch = &app->coll_exchange;
+  int es = exch->has_fields ? vm_coll_exchange_pos(exch, s) : -1;
+  if (es < 0 || !exch->field_write[es]) {
+    return;
+  }
+  // the node values of the Newtonian species at their states, and the frequencies and the
+  // exchange coefficients of their pairs (as vm_coll_exchange_pair_coefs forms them)
+  const struct gkyl_array *fluid[GKYL_MAX_SPECIES];
+  for (int e = 0; e < exch->num_species; ++e) {
+    const struct vlasov_species *t = exch->species[e];
+    fluid[e] = t->fluid->fluid;
+    if (exch->field_prim[e]) {
+      gkyl_pkpm_coll_cross_prim(
+        t->coll_cross->up, &app->local, t->mass, app->jacob_nodes, fluid[e], exch->field_prim[e]
+      );
+    }
+  }
+  for (int p = 0; p < exch->num_pairs; ++p) {
+    const struct vlasov_species *first = exch->pair_species[p];
+    const struct vm_coll_cross *cross = first->coll_cross;
+    int i = exch->pair_idx[p];
+    const struct vlasov_species *other = cross->collide_with[i];
+    const struct vm_coll_cross *other_cross = other->coll_cross;
+    const struct gkyl_array *prim_first = exch->field_prim[vm_coll_exchange_pos(exch, first)];
+    const struct gkyl_array *prim_other = exch->field_prim[vm_coll_exchange_pos(exch, other)];
+    gkyl_pkpm_coll_nu_advance(
+      cross->up_cross_nu[i], &app->local, cross->nu_ref[i], prim_first, prim_other,
+      exch->field_nu[0]
+    );
+    int back = cross->other_idx[i];
+    gkyl_pkpm_coll_nu_advance(
+      other_cross->up_cross_nu[back], &app->local, other_cross->nu_ref[back], prim_other,
+      prim_first, exch->field_nu[1]
+    );
+    gkyl_pkpm_coll_cross_coef(
+      cross->up, &app->local, first->mass, other->mass, exch->field_nu[0], exch->field_nu[1],
+      prim_first, prim_other, exch->field_coef[p]
+    );
+  }
+  struct gkyl_array *field[GKYL_MAX_SPECIES] = {0};
+  field[es] = exch->field[es];
+  gkyl_fluid_coll_cross_exchange(exch->up_fields, &app->local, app->jacob_nodes, fluid, field);
+
+  struct gkyl_msgpack_data *mt = vlasov_array_meta_new((struct vlasov_output_meta){
+    .frame = frame,
+    .stime = tm,
+    .poly_order = app->poly_order,
+    .basis_type = app->basis.id,
+    .is_staggered = app->op_split_sync_failed,
+  });
+  cstr fileNm = cstr_from_fmt("%s-%s_coll_exchange_%d.gkyl", app->name, s->name, frame);
+  gkyl_comm_array_write(app->comm, &app->grid, &app->local, mt, exch->field[es], fileNm.str);
+  cstr_drop(&fileNm);
+  vlasov_array_meta_release(mt);
+}
+
 void
 vm_coll_exchange_restart(gkyl_vlasov_app *app)
 {
@@ -1112,6 +1247,19 @@ vm_coll_exchange_init(gkyl_vlasov_app *app)
   }
   exch->source_iters = exch->iters_inp > 0 ? exch->iters_inp : (has_state_rates ? 2 : 1);
   vm_coll_exchange_diag_init(app);
+  // the fields of the exchange are those of its species
+  exch->has_fields = false;
+  for (int i = 0; i < app->num_species; ++i) {
+    const struct vlasov_species *s = &app->species[i];
+    const struct gkyl_vlasov_collisions *coll =
+      s->kinetic ? &s->kinetic->info.collisions : (s->fluid ? &s->fluid->info.collisions : 0);
+    if (coll && coll->write_coll_exchange && pos[i] < 0) {
+      gkyl_exit(
+        "vm_coll_exchange: write_coll_exchange is for a PKPM species or a fluid in the exchange "
+        "(with partners that are not static)."
+      );
+    }
+  }
   if (exch->num_species == 0) {
     return;
   }
@@ -1151,6 +1299,7 @@ vm_coll_exchange_init(gkyl_vlasov_app *app)
     .species = species,
     .use_gpu = app->use_gpu,
   });
+  vm_coll_exchange_fields_init(app, species);
   exch->exchange = exch->is_in_source ? vm_coll_exchange_none : vm_coll_exchange_nodal;
   if (exch->num_iters > 1 && !exch->is_in_source) {
     for (int e = 0; e < exch->num_species; ++e) {
@@ -1187,6 +1336,21 @@ void
 vm_coll_exchange_release(const gkyl_vlasov_app *app)
 {
   const struct vm_coll_exchange *exch = &app->coll_exchange;
+  if (exch->num_species > 0 && exch->has_fields) {
+    gkyl_fluid_coll_cross_release(exch->up_fields);
+    for (int e = 0; e < exch->num_species; ++e) {
+      gkyl_array_release(exch->field[e]);
+      if (exch->field_prim[e]) {
+        gkyl_array_release(exch->field_prim[e]);
+      }
+    }
+    for (int p = 0; p < exch->num_pairs; ++p) {
+      gkyl_array_release(exch->field_coef[p]);
+    }
+    for (int k = 0; k < 2; ++k) {
+      gkyl_array_release(exch->field_nu[k]);
+    }
+  }
   if (exch->num_species > 0) {
     gkyl_fluid_coll_cross_release(exch->up);
     for (int e = 0; e < (exch->num_iters > 1 && !exch->is_in_source ? exch->num_species : 0); ++e) {

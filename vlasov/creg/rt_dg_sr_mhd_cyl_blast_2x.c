@@ -7,7 +7,7 @@
 // Figures of merit (serendipity p1, 100 x 100 cells, 220 steps): D lies in [8.5e-5, 1.03e-3], the
 // largest |B| is 0.364 and B_x is at least 0.0100 (it is positive everywhere in the exact
 // solution); the mean |div B| dx/|B|, with central differences of the cell averages, is 6.4e-3 and
-// |psi| stays below 5.1e-3; D and tau change by less than 4e-12 of their initial values. Against
+// |psi| stays below 5.1e-3; D and tau change by less than 1e-10 of their initial values. Against
 // the twin at 400 x 400 cells, averaged to this grid, the L1 differences of D, S, tau and B are
 // 0.10, 0.070, 0.063 and 0.059 (the twin at 200 x 200 cells: 0.095, 0.055, 0.047 and 0.050).
 // Lua twin: vlasov/luareg/rt_dg_sr_mhd_cyl_blast_2x_ser_p1.lua.

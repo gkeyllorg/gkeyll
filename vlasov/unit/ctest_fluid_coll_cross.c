@@ -19,6 +19,11 @@
 //     every cell, times the Jacobian, and the temperature ratios; a further iteration of the step
 //     with the pair matrices at the states before the step (the step itself) and at the states
 //     the step gave (the node solve with these matrices);
+//   * the exchange at given states (gkyl_fluid_coll_cross_exchange; two and three species,
+//     Newtonian and special relativistic, 1x and 2x, on states times a Jacobian that differs from
+//     node to node): the closure of the pair matrices at every node (and the Greene exchange), the
+//     opposite gains of a pair, Q = R^0 - v . R, the production of the entropy, and the step over
+//     a small dt, whose change per unit time it is;
 //   * the updater with special relativistic species on the device against the host (three
 //     species, the Synge gas and RC, 1x, 2x and 3x): the step, the temperature ratios and a
 //     further iteration;
@@ -834,6 +839,220 @@ test_updater_sr_2x(void)
   test_updater(2);
 }
 
+// The exchange at given states (gkyl_fluid_coll_cross_exchange) of num_species species that all
+// collide, Newtonian or special relativistic, on random states times a Jacobian that differs from
+// node to node: at every node the closure of the pair matrices of the states (and the Greene
+// exchange of Newtonian pairs), the opposite gains of the pairs (the total momentum and energy),
+// Q = R^0 - v . R, the production of the entropy, and the steps of gkyl_fluid_coll_cross_advance
+// over dt and 2 dt, whose changes per unit time extrapolate to the exchange: the states span six
+// decades of the temperature, and with them the rates, so dt is small against the fastest rate
+// (1e5 here) and the extrapolation is checked to its error (dt rate)^2 and to the round-off of
+// the difference of the states over dt.
+static void
+test_exchange_fields(int cdim, int num_species, bool is_sr)
+{
+  int cells[3] = {3, 2, 2};
+  double mass[GKYL_MAX_SPECIES] = {1.0, 4.0, 1.5};
+  double coef_all[GKYL_MAX_SPECIES][GKYL_MAX_SPECIES] = {
+    {0.0, 2.5, 0.8}, {2.5, 0.0, 1.7}, {0.8, 1.7, 0.0}
+  };
+  double lower[3] = {0.0, 0.0, 0.0}, upper[3] = {1.0, 1.0, 1.0};
+  struct gkyl_rect_grid grid;
+  gkyl_rect_grid_init(&grid, cdim, lower, upper, cells);
+  struct gkyl_range local, local_ext;
+  int ghost[3] = {1, 1, 1};
+  gkyl_create_grid_ranges(&grid, ghost, &local_ext, &local);
+
+  struct test_setup set =
+    test_setup_new(cdim, num_species, is_sr, mass, coef_all, local_ext.volume, false);
+  const struct gkyl_fluid_coll_cross *up = set.up;
+  int nn = up->num_nodes;
+  unsigned seed = 91u + 7u * cdim + 3u * num_species + (is_sr ? 1u : 0u);
+  struct gkyl_array *jacob = gkyl_array_new(GKYL_DOUBLE, nn, local_ext.volume);
+  gkyl_array_clear(jacob, 1.0);
+  struct gkyl_range_iter iter;
+  gkyl_range_iter_init(&iter, &local);
+  while (gkyl_range_iter_next(&iter)) {
+    double *jacob_d = gkyl_array_fetch(jacob, gkyl_range_idx(&local, iter.idx));
+    for (int q = 0; q < nn; ++q) {
+      jacob_d[q] = 0.5 + 2.0 * test_rand(&seed);
+    }
+  }
+  struct gkyl_array *fluid[GKYL_MAX_SPECIES], *fluid_step[2][GKYL_MAX_SPECIES];
+  struct gkyl_array *exch[GKYL_MAX_SPECIES];
+  for (int s = 0; s < num_species; ++s) {
+    fluid[s] = gkyl_array_new(GKYL_DOUBLE, 5 * nn, local_ext.volume);
+    fluid_step[0][s] = gkyl_array_new(GKYL_DOUBLE, 5 * nn, local_ext.volume);
+    fluid_step[1][s] = gkyl_array_new(GKYL_DOUBLE, 5 * nn, local_ext.volume);
+    exch[s] = gkyl_array_new(GKYL_DOUBLE, 5 * nn, local_ext.volume);
+    gkyl_array_clear(fluid[s], 0.0);
+    gkyl_range_iter_init(&iter, &local);
+    while (gkyl_range_iter_next(&iter)) {
+      long loc = gkyl_range_idx(&local, iter.idx);
+      double *fluid_d = gkyl_array_fetch(fluid[s], loc);
+      const double *jacob_d = gkyl_array_cfetch(jacob, loc);
+      double nodal[5][FLUID_COLL_CROSS_MAX_NODES];
+      for (int q = 0; q < nn; ++q) {
+        double state[5];
+        test_random_state(up, s, &seed, is_sr ? 1.0 : 0.3, state);
+        for (int c = 0; c < 5; ++c) {
+          nodal[c][q] = jacob_d[q] * state[c];
+        }
+      }
+      for (int c = 0; c < 5; ++c) {
+        up->conf_to_modal(nodal[c], &fluid_d[c * nn]);
+      }
+    }
+    gkyl_array_copy(fluid_step[0][s], fluid[s]);
+    gkyl_array_copy(fluid_step[1][s], fluid[s]);
+  }
+  gkyl_fluid_coll_cross_exchange(
+    up, &local, jacob, (const struct gkyl_array *const *)fluid, (struct gkyl_array *const *)exch
+  );
+  // the steps over dt and 2 dt, small against every rate of the states
+  double dt = 1.0e-9;
+  gkyl_fluid_coll_cross_advance(up, &local, dt, jacob, fluid_step[0]);
+  gkyl_fluid_coll_cross_advance(up, &local, 2.0 * dt, jacob, fluid_step[1]);
+
+  double err_closure = 0.0, err_cons = 0.0, err_heat = 0.0, err_step = 0.0, min_prod = 0.0;
+  gkyl_range_iter_init(&iter, &local);
+  while (gkyl_range_iter_next(&iter)) {
+    long loc = gkyl_range_idx(&local, iter.idx);
+    const double *jacob_d = gkyl_array_cfetch(jacob, loc);
+    double nodal[GKYL_MAX_SPECIES][5][FLUID_COLL_CROSS_MAX_NODES];
+    double nodal_step[2][GKYL_MAX_SPECIES][5][FLUID_COLL_CROSS_MAX_NODES];
+    double nodal_exch[GKYL_MAX_SPECIES][5][FLUID_COLL_CROSS_MAX_NODES];
+    for (int s = 0; s < num_species; ++s) {
+      const double *fluid_d = gkyl_array_cfetch(fluid[s], loc);
+      const double *exch_d = gkyl_array_cfetch(exch[s], loc);
+      for (int c = 0; c < 5; ++c) {
+        up->conf_to_nodal(&fluid_d[c * nn], nodal[s][c]);
+        up->conf_to_nodal(&exch_d[c * nn], nodal_exch[s][c]);
+        for (int k = 0; k < 2; ++k) {
+          const double *step_d = gkyl_array_cfetch(fluid_step[k][s], loc);
+          up->conf_to_nodal(&step_d[c * nn], nodal_step[k][s][c]);
+        }
+      }
+    }
+    // The exchange of the closure at every node of the cell, the largest gain of a pair and the
+    // largest state (physical) in the cell: the round-off of the modal coefficients is of their
+    // order at every node.
+    struct fluid_coll_cross_node_species sp_all[FLUID_COLL_CROSS_MAX_NODES][GKYL_MAX_SPECIES];
+    double ref_all[FLUID_COLL_CROSS_MAX_NODES][GKYL_MAX_SPECIES][4], scale = 0.0;
+    double state_mag = 0.0;
+    for (int q = 0; q < nn; ++q) {
+      struct fluid_coll_cross_node_species *sp = sp_all[q];
+      double(*ref)[4] = ref_all[q];
+      for (int s = 0; s < num_species; ++s) {
+        double state[5];
+        for (int c = 0; c < 5; ++c) {
+          state[c] = nodal[s][c][q] / jacob_d[q];
+          state_mag = fmax(state_mag, fabs(nodal[s][c][q]));
+        }
+        sp[s] = test_species_at(up, s, state);
+        for (int i = 0; i < 4; ++i) {
+          ref[s][i] = 0.0;
+        }
+      }
+      for (int a = 0; a < num_species; ++a) {
+        for (int b = a + 1; b < num_species; ++b) {
+          double lmat[4][4], gain[4];
+          if (is_sr) {
+            fluid_coll_cross_matrix_coulomb(coef_all[a][b], &sp[a], &sp[b], lmat);
+            test_exchange(&sp[a], &sp[b], lmat, gain);
+          } else {
+            test_greene(coef_all[a][b], &sp[a], &sp[b], gain);
+          }
+          for (int i = 0; i < 4; ++i) {
+            ref[a][i] += gain[i];
+            ref[b][i] -= gain[i];
+            scale = fmax(scale, fabs(gain[i]));
+          }
+        }
+      }
+    }
+    for (int q = 0; q < nn; ++q) {
+      const struct fluid_coll_cross_node_species *sp = sp_all[q];
+      double(*ref)[4] = ref_all[q];
+      double sum[4] = {0.0}, prod = 0.0, prod_scale = 0.0;
+      for (int s = 0; s < num_species; ++s) {
+        const double R[3] = {nodal_exch[s][0][q], nodal_exch[s][1][q], nodal_exch[s][2][q]};
+        const double R0 = nodal_exch[s][3][q], Q = nodal_exch[s][4][q];
+        err_closure = fmax(err_closure, fabs(R0 - ref[s][0]) / scale);
+        double heat = R0;
+        for (int i = 0; i < 3; ++i) {
+          err_closure = fmax(err_closure, fabs(R[i] - ref[s][i + 1]) / scale);
+          heat -= sp[s].four_vel[i + 1] / sp[s].four_vel[0] * R[i];
+          sum[i + 1] += R[i];
+        }
+        sum[0] += R0;
+        err_heat = fmax(err_heat, fabs(Q - heat) / scale);
+        // the entropy production sum_s W_s Q_s/T_s
+        prod += sp[s].four_vel[0] * Q / (sp[s].mass * sp[s].theta0);
+        prod_scale += fabs(sp[s].four_vel[0] * Q / (sp[s].mass * sp[s].theta0));
+        // the changes of the steps per unit time, extrapolated: [E or tau, M or S (3)], to the
+        // error of the extrapolation and the round-off of the differences
+        double allowed = 1.0e-6 * scale + 64.0 * DBL_EPSILON * state_mag / (jacob_d[q] * dt);
+        for (int i = 0; i < 4; ++i) {
+          int c = i == 0 ? 4 : i;
+          double rate_dt = (nodal_step[0][s][c][q] - nodal[s][c][q]) / (jacob_d[q] * dt);
+          double rate_2dt = (nodal_step[1][s][c][q] - nodal[s][c][q]) / (jacob_d[q] * 2.0 * dt);
+          double rate = 2.0 * rate_dt - rate_2dt;
+          double exch_i = i == 0 ? R0 : R[i - 1];
+          err_step = fmax(err_step, fabs(rate - exch_i) / allowed);
+        }
+      }
+      for (int i = 0; i < 4; ++i) {
+        err_cons = fmax(err_cons, fabs(sum[i]) / scale);
+      }
+      min_prod = fmin(min_prod, prod / fmax(prod_scale, DBL_MIN));
+    }
+  }
+  TEST_CHECK(err_closure < 1.0e-12);
+  TEST_MSG("closure: largest error %.3e of the largest gain of a pair", err_closure);
+  TEST_CHECK(err_cons < 1.0e-13);
+  TEST_MSG("conservation: largest sum %.3e of the largest gain of a pair", err_cons);
+  TEST_CHECK(err_heat < 1.0e-13);
+  TEST_MSG("heat: largest error of Q %.3e", err_heat);
+  TEST_CHECK(min_prod > -1.0e-12);
+  TEST_MSG("entropy production: smallest %.3e of its magnitude", min_prod);
+  TEST_CHECK(err_step < 1.0);
+  TEST_MSG("steps over dt = %.1e and 2 dt: largest error %.3e of the allowed", dt, err_step);
+
+  for (int s = 0; s < num_species; ++s) {
+    gkyl_array_release(fluid[s]);
+    gkyl_array_release(fluid_step[0][s]);
+    gkyl_array_release(fluid_step[1][s]);
+    gkyl_array_release(exch[s]);
+  }
+  gkyl_array_release(jacob);
+  test_setup_release(&set);
+}
+
+static void
+test_exchange_fields_newtonian_pair_1x(void)
+{
+  test_exchange_fields(1, 2, false);
+}
+
+static void
+test_exchange_fields_newtonian_three_2x(void)
+{
+  test_exchange_fields(2, 3, false);
+}
+
+static void
+test_exchange_fields_sr_pair_1x(void)
+{
+  test_exchange_fields(1, 2, true);
+}
+
+static void
+test_exchange_fields_sr_three_2x(void)
+{
+  test_exchange_fields(2, 3, true);
+}
+
 // The solves of the linear step on systems with a known solution. The flows after the step are
 // x_a = X + m_a 2^-s with integers X and m_a, the diagonal d_a and the couplings k_ab 2^(s_ab),
 // s_ab <= s, have odd integers d_a and k_ab below 64: every term of the right-hand side
@@ -1420,6 +1639,10 @@ TEST_LIST = {
   {"node_solve_sr_three", test_node_solve_sr_three},
   {"updater_sr_1x", test_updater_sr_1x},
   {"updater_sr_2x", test_updater_sr_2x},
+  {"exchange_fields_newtonian_pair_1x", test_exchange_fields_newtonian_pair_1x},
+  {"exchange_fields_newtonian_three_2x", test_exchange_fields_newtonian_three_2x},
+  {"exchange_fields_sr_pair_1x", test_exchange_fields_sr_pair_1x},
+  {"exchange_fields_sr_three_2x", test_exchange_fields_sr_three_2x},
   {"greene_solve", test_greene_solve},
   {"updater_greene_two_1x", test_updater_greene_two_1x},
   {"updater_greene_three_2x", test_updater_greene_three_2x},

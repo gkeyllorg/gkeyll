@@ -882,22 +882,31 @@ vm_gr_rp_type(
   return rp_type;
 }
 
-// GREuler.new { gasGamma = 5/3, rpType = "hllc" }
-// where rpType is one of "hllc", "hll" (in the locally flat frame of each face node) or "lax"
-// (in the curved coordinates): the DG GR Euler fluid of an ideal gas, state
+// GREuler.new { eos = G0.SrEulerEOS.Ideal, gasGamma = 5/3, vdim = 3, rpType = "hllc" }
+// where eos is one of G0.SrEulerEOS.Ideal (with gasGamma), G0.SrEulerEOS.RC or
+// G0.SrEulerEOS.Synge (with vdim), and rpType one of "hllc", "hll" (in the locally flat frame of
+// each face node) or "lax" (in the curved coordinates): the DG GR Euler fluid, state
 // sqrt(gamma) [D, S_x, S_y, S_z, tau], on the spacetime of the app (Spacetime.new).
 static int
 eqn_gr_euler_lw_new(lua_State *L)
 {
-  struct wv_eqn_lw *gr_euler_lw = gkyl_malloc(sizeof(*gr_euler_lw));
-
+  enum gkyl_wv_sr_euler_eos eos = glua_tbl_get_integer(L, "eos", WV_SR_EULER_EOS_IDEAL);
   double gas_gamma = glua_tbl_get_number(L, "gasGamma", 5.0 / 3.0);
+  int vdim = glua_tbl_get_integer(L, "vdim", 3);
+  if (eos != WV_SR_EULER_EOS_IDEAL && eos != WV_SR_EULER_EOS_RC && eos != WV_SR_EULER_EOS_SYNGE) {
+    return luaL_error(
+      L, "GREuler: \"eos\" must be G0.SrEulerEOS.Ideal, G0.SrEulerEOS.RC or G0.SrEulerEOS.Synge!"
+    );
+  }
   enum gkyl_wv_gr_euler_rp rp_type = vm_gr_rp_type(L, vm_gr_euler_rp_type, "hllc", "GREuler");
+
+  struct wv_eqn_lw *gr_euler_lw = gkyl_malloc(sizeof(*gr_euler_lw));
 
   gr_euler_lw->magic = VLASOV_EQN_DEFAULT;
   gr_euler_lw->eqn = gkyl_wv_gr_euler_inew(&(struct gkyl_wv_gr_euler_inp){
-    .eos = WV_SR_EULER_EOS_IDEAL,
+    .eos = eos,
     .gas_gamma = gas_gamma,
+    .vdim = vdim,
     .rp_type = rp_type,
     .use_gpu = vm_lw_use_gpu(L),
   });
@@ -913,8 +922,59 @@ eqn_gr_euler_lw_new(lua_State *L)
   return 1;
 }
 
-// Equation constructor.
-static struct luaL_Reg eqn_gr_euler_ctor[] = {{"new", eqn_gr_euler_lw_new}, {0, 0}};
+// Metric point with the spatial metric gamma_ij of the 3 x 3 table at Lua stack index idx (as
+// spatialMetricTensor of a spacetime gives it); its other members are zero.
+static void
+vm_lw_metric_point(lua_State *L, int idx, struct gkyl_gr_metric_point *mp)
+{
+  *mp = (struct gkyl_gr_metric_point){0};
+  luaL_checktype(L, idx, LUA_TTABLE);
+  for (int i = 0; i < 3; ++i) {
+    lua_rawgeti(L, idx, i + 1);
+    luaL_checktype(L, -1, LUA_TTABLE);
+    for (int j = 0; j < 3; ++j) {
+      lua_rawgeti(L, -1, j + 1);
+      mp->metric[i][j] = luaL_checknumber(L, -1);
+      lua_pop(L, 1);
+    }
+    lua_pop(L, 1);
+  }
+}
+
+// The GR Euler equation object at Lua stack index 1.
+static const struct gkyl_wv_eqn *
+eqn_gr_euler_lw_get(lua_State *L)
+{
+  struct wv_eqn_lw **l_wv_lw = luaL_checkudata(L, 1, VLASOV_WAVE_EQN_METATABLE_NM);
+  const struct gkyl_wv_eqn *eqn = (*l_wv_lw)->eqn;
+  if (eqn->type != GKYL_EQN_GR_EULER) {
+    luaL_error(L, "GREuler: the equation object is not a GR Euler object!");
+  }
+  return eqn;
+}
+
+// GREuler.consVars(eqn, metric, rho, p, vx, vy, vz) returns sqrt(gamma) [D, S_x, S_y, S_z, tau]:
+// the conserved state of rest-frame density rho, pressure p and velocity v^i seen by the Eulerian
+// observer (index up) with the equation of state of eqn, where metric is the spatial metric
+// gamma_ij as a 3 x 3 table.
+static int
+eqn_gr_euler_lw_cons_vars(lua_State *L)
+{
+  const struct gkyl_wv_eqn *eqn = eqn_gr_euler_lw_get(L);
+  struct gkyl_gr_metric_point mp;
+  vm_lw_metric_point(L, 2, &mp);
+  double vel[3] = {luaL_checknumber(L, 5), luaL_checknumber(L, 6), luaL_checknumber(L, 7)};
+  double q[5];
+  gkyl_wv_gr_euler_cons_vars(eqn, &mp, luaL_checknumber(L, 3), luaL_checknumber(L, 4), vel, q);
+  for (int i = 0; i < 5; ++i) {
+    lua_pushnumber(L, q[i]);
+  }
+  return 5;
+}
+
+// Equation constructor and state map.
+static struct luaL_Reg eqn_gr_euler_ctor[] =
+  {{"new", eqn_gr_euler_lw_new}, {"consVars", eqn_gr_euler_lw_cons_vars}, {0, 0}};
 
 // GRUltraRelEuler.new { gasGamma = 4/3, rpType = "hllc" }
 // where rpType is one of "hllc", "hll" (in the locally flat frame of each face node) or
@@ -962,9 +1022,9 @@ static struct luaL_Reg eqn_gr_ultra_rel_euler_ctor[] = {
 static const struct gkyl_str_int_pair vm_gr_mhd_rp_type[] =
   {{"hlld", WV_GR_MHD_RP_HLLD}, {"hll", WV_GR_MHD_RP_HLL}, {"lax", WV_GR_MHD_RP_LAX}, {0, 0}};
 
-// GRMHD.new { eos = G0.SrEulerEOS.Ideal, gasGamma = 4/3, vdim = 3, rpType = "hlld",
+// GRMHD.new { eos = G0.SrEulerEOS.Ideal, gasGamma = 4/3, vdim = 3, rpType = "hll",
 //             divergenceConstraint = G0.DivB.GLM, glmCh = 0.0, glmAlpha = 0.4 }
-// where rpType is one of "hlld" (default, as "hllc" for GREuler) or "hll", each in the
+// where rpType is one of "hll" (default) or "hlld", each in the
 // locally flat frame of each face node, or "lax" with the largest speed through the face in the
 // curved coordinates: the DG GR MHD fluid (polynomial order 1), state
 // sqrt(gamma) [D, S_x, S_y, S_z, tau, B^x, B^y, B^z, psi] (the momentum with its index down and the
@@ -978,7 +1038,7 @@ eqn_gr_mhd_lw_new(lua_State *L)
   enum gkyl_wv_sr_euler_eos eos = glua_tbl_get_integer(L, "eos", WV_SR_EULER_EOS_IDEAL);
   double gas_gamma = glua_tbl_get_number(L, "gasGamma", 4.0 / 3.0);
   int vdim = glua_tbl_get_integer(L, "vdim", 3);
-  enum gkyl_wv_gr_mhd_rp rp_type = vm_gr_rp_type(L, vm_gr_mhd_rp_type, "hlld", "GRMHD");
+  enum gkyl_wv_gr_mhd_rp rp_type = vm_gr_rp_type(L, vm_gr_mhd_rp_type, "hll", "GRMHD");
   enum gkyl_wv_mhd_div_constraint divb =
     glua_tbl_get_integer(L, "divergenceConstraint", GKYL_MHD_DIVB_GLM);
   double glm_ch = glua_tbl_get_number(L, "glmCh", 0.0);
@@ -1018,8 +1078,45 @@ eqn_gr_mhd_lw_new(lua_State *L)
   return 1;
 }
 
-// Equation constructor.
-static struct luaL_Reg eqn_gr_mhd_ctor[] = {{"new", eqn_gr_mhd_lw_new}, {0, 0}};
+// The GR MHD equation object at Lua stack index 1.
+static const struct gkyl_wv_eqn *
+eqn_gr_mhd_lw_get(lua_State *L)
+{
+  struct wv_eqn_lw **l_wv_lw = luaL_checkudata(L, 1, VLASOV_WAVE_EQN_METATABLE_NM);
+  const struct gkyl_wv_eqn *eqn = (*l_wv_lw)->eqn;
+  if (eqn->type != GKYL_EQN_GR_MHD) {
+    luaL_error(L, "GRMHD: the equation object is not a GR MHD object!");
+  }
+  return eqn;
+}
+
+// GRMHD.consVars(eqn, metric, rho, p, vx, vy, vz, Bx, By, Bz, psi) returns sqrt(gamma) [D, S_x,
+// S_y, S_z, tau, B^x, B^y, B^z, psi]: the conserved state of rest-frame density rho, pressure p,
+// velocity v^i and field B^i seen by the Eulerian observer (indices up) and correction potential
+// psi (not densitized, default 0), with the equation of state of eqn, where metric is the spatial
+// metric gamma_ij as a 3 x 3 table.
+static int
+eqn_gr_mhd_lw_cons_vars(lua_State *L)
+{
+  const struct gkyl_wv_eqn *eqn = eqn_gr_mhd_lw_get(L);
+  struct gkyl_gr_metric_point mp;
+  vm_lw_metric_point(L, 2, &mp);
+  double vel[3] = {luaL_checknumber(L, 5), luaL_checknumber(L, 6), luaL_checknumber(L, 7)};
+  double mag[3] = {luaL_checknumber(L, 8), luaL_checknumber(L, 9), luaL_checknumber(L, 10)};
+  double psi = luaL_optnumber(L, 11, 0.0);
+  double q[9];
+  gkyl_wv_gr_mhd_cons_vars(
+    eqn, &mp, luaL_checknumber(L, 3), luaL_checknumber(L, 4), vel, mag, psi, q
+  );
+  for (int i = 0; i < 9; ++i) {
+    lua_pushnumber(L, q[i]);
+  }
+  return 9;
+}
+
+// Equation constructor and state map.
+static struct luaL_Reg eqn_gr_mhd_ctor[] =
+  {{"new", eqn_gr_mhd_lw_new}, {"consVars", eqn_gr_mhd_lw_cons_vars}, {0, 0}};
 
 /* ****************************** */
 /* Advection Equation */
@@ -2201,6 +2298,7 @@ vlasov_fluid_species_lw_new(lua_State *L)
     struct gkyl_vlasov_collisions *coll = &vm_fluid_species.collisions;
     coll->nu_frac = glua_tbl_get_number(L, "nuFrac", 1.0);
     coll->write_coll_diagnostics = glua_tbl_get_bool(L, "writeDiagnostics", false);
+    coll->write_coll_exchange = glua_tbl_get_bool(L, "writeExchange", false);
     // Parameters used to compute Coulomb logarithm.
     coll->den_ref = glua_tbl_get_number(L, "n0", 1.0);
     coll->temp_ref = glua_tbl_get_number(L, "T0", 1.0);
@@ -2440,6 +2538,7 @@ struct vlasov_pkpm_species_lw {
     [GKYL_MAX_SPECIES]; // Lua registry references to cross-collision frequency functions.
   bool is_implicit; // BGK: backward Euler instead of the explicit update?
   bool write_coll_diagnostics; // Write the gains from the partners of the exchange?
+  bool write_coll_exchange; // Write the local exchange with the partners at the frames?
 
   bool has_source_bgk; // Is there a temperature source?
   bool source_bgk_is_implicit; // Temperature source: backward Euler instead of the explicit update?
@@ -2496,6 +2595,7 @@ vlasov_pkpm_species_lw_new(lua_State *L)
 
   bool is_implicit = false;
   bool write_coll_diagnostics = false;
+  bool write_coll_exchange = false;
 
   // Temperature source nu_Q (f_M(n, u, T_Q) - f): the rate nu_Q and the temperature T_Q.
   bool has_source_bgk = false, source_bgk_is_implicit = false;
@@ -2626,6 +2726,7 @@ vlasov_pkpm_species_lw_new(lua_State *L)
       collision_id = glua_tbl_get_integer(L, "collisionID", 0);
       is_implicit = glua_tbl_get_bool(L, "useImplicitCollisionScheme", false);
       write_coll_diagnostics = glua_tbl_get_bool(L, "writeDiagnostics", false);
+      write_coll_exchange = glua_tbl_get_bool(L, "writeExchange", false);
       nu_frac = glua_tbl_get_number(L, "nuFrac", 1.0);
       // Parameters used to compute Coulomb logarithm.
       den_ref = glua_tbl_get_number(L, "n0", 1.0);
@@ -2803,6 +2904,7 @@ vlasov_pkpm_species_lw_new(lua_State *L)
 
   pkpm_s_lw->collision_id = collision_id;
   pkpm_s_lw->write_coll_diagnostics = write_coll_diagnostics;
+  pkpm_s_lw->write_coll_exchange = write_coll_exchange;
 
   pkpm_s_lw->has_self_nu_func = has_self_nu_func;
   pkpm_s_lw->self_nu_func_ref =
@@ -4517,6 +4619,7 @@ vm_app_new(lua_State *L)
     }
     sp->kinetic.collisions.is_implicit = ps->is_implicit;
     sp->kinetic.collisions.write_coll_diagnostics = ps->write_coll_diagnostics;
+    sp->kinetic.collisions.write_coll_exchange = ps->write_coll_exchange;
     sp->kinetic.collisions.nu_frac = ps->nu_frac;
     sp->kinetic.collisions.den_ref = ps->den_ref;
     sp->kinetic.collisions.temp_ref = ps->temp_ref;

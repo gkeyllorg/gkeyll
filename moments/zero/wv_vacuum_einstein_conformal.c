@@ -13,17 +13,11 @@ gkyl_vacuum_einstein_conformal_flux(
 )
 {
   double bssn_conformal_fact = q[64];
-  double conformal_fact = 1.0 / sqrt(bssn_conformal_fact);
 
   double bssn_conformal_fact_der[3];
   bssn_conformal_fact_der[0] = q[65];
   bssn_conformal_fact_der[1] = q[66];
   bssn_conformal_fact_der[2] = q[67];
-  double conformal_fact_der[3];
-  for (int i = 0; i < 3; i++) {
-    conformal_fact_der[i] =
-      -(0.5 * bssn_conformal_fact_der[i]) / (pow(bssn_conformal_fact, 1.5) * conformal_fact);
-  }
 
   double conformal_spatial_metric[3][3];
   conformal_spatial_metric[0][0] = q[0];
@@ -106,18 +100,17 @@ gkyl_vacuum_einstein_conformal_flux(
   conformal_shift_vect_der[2][1] = q[62];
   conformal_shift_vect_der[2][2] = q[63];
 
-  bool in_excision_region = false;
-  if (conformal_lapse < excision_threshold) {
-    in_excision_region = true;
-  }
+  if (!gkyl_vacuum_einstein_conformal_is_excised(excision_threshold, q)) {
+    double inv_conformal_spatial_metric[3][3];
 
-  if (!in_excision_region) {
-    double **inv_conformal_spatial_metric = gkyl_malloc(sizeof(double *[3]));
+    gkyl_vacuum_einstein_conformal_inv_spatial_metric(q, inv_conformal_spatial_metric);
+
+    double conformal_fact = 1.0 / sqrt(bssn_conformal_fact);
+    double conformal_fact_der[3];
     for (int i = 0; i < 3; i++) {
-      inv_conformal_spatial_metric[i] = gkyl_malloc(sizeof(double[3]));
+      conformal_fact_der[i] =
+        -(0.5 * bssn_conformal_fact_der[i]) / (pow(bssn_conformal_fact, 1.5) * conformal_fact);
     }
-
-    gkyl_vacuum_einstein_conformal_inv_spatial_metric(q, &inv_conformal_spatial_metric);
 
     double evolution_func = 0.0;
     if (spacetime_evolution == GKYL_RICCI_EVOLUTION) {
@@ -347,10 +340,6 @@ gkyl_vacuum_einstein_conformal_flux(
       flux[i] = 0.0;
     }
 
-    for (int i = 0; i < 3; i++) {
-      gkyl_free(inv_conformal_spatial_metric[i]);
-    }
-    gkyl_free(inv_conformal_spatial_metric);
   } else {
     for (int i = 0; i < 77; i++) {
       flux[i] = 0.0;
@@ -360,7 +349,7 @@ gkyl_vacuum_einstein_conformal_flux(
 
 void
 gkyl_vacuum_einstein_conformal_inv_spatial_metric(
-  const double q[77], double ***inv_conformal_spatial_metric
+  const double q[77], double inv_conformal_spatial_metric[3][3]
 )
 {
   double conformal_spatial_metric[3][3];
@@ -424,7 +413,7 @@ gkyl_vacuum_einstein_conformal_inv_spatial_metric(
 
   for (int i = 0; i < 3; i++) {
     for (int j = 0; j < 3; j++) {
-      (*inv_conformal_spatial_metric)[i][j] =
+      inv_conformal_spatial_metric[i][j] =
         (1.0 / conformal_spatial_det) *
         ((0.5 * ((trace * trace) - sq_trace) * euclidean_metric[i][j]) -
          (trace * conformal_spatial_metric[i][j]) + conformal_spatial_metric_sq[i][j]);
@@ -434,9 +423,14 @@ gkyl_vacuum_einstein_conformal_inv_spatial_metric(
 
 static inline double
 gkyl_vacuum_einstein_conformal_max_abs_speed(
-  double excision_threshold, enum gkyl_spacetime_slicing spacetime_slicing, const double q[77]
+  double excision_threshold, enum gkyl_spacetime_slicing spacetime_slicing, const double q[77],
+  int num_dirs
 )
 {
+  if (gkyl_vacuum_einstein_conformal_is_excised(excision_threshold, q)) {
+    return pow(10.0, -1.0);
+  }
+
   double bssn_conformal_fact = q[64];
   double conformal_fact = 1.0 / sqrt(bssn_conformal_fact);
 
@@ -447,12 +441,9 @@ gkyl_vacuum_einstein_conformal_max_abs_speed(
   conformal_shift_vect[1] = q[53];
   conformal_shift_vect[2] = q[54];
 
-  double **inv_conformal_spatial_metric = gkyl_malloc(sizeof(double *[3]));
-  for (int i = 0; i < 3; i++) {
-    inv_conformal_spatial_metric[i] = gkyl_malloc(sizeof(double[3]));
-  }
+  double inv_conformal_spatial_metric[3][3];
 
-  gkyl_vacuum_einstein_conformal_inv_spatial_metric(q, &inv_conformal_spatial_metric);
+  gkyl_vacuum_einstein_conformal_inv_spatial_metric(q, inv_conformal_spatial_metric);
 
   double slicing_func = 0.0;
   if (spacetime_slicing == GKYL_GEODESIC_SLICING) {
@@ -464,52 +455,19 @@ gkyl_vacuum_einstein_conformal_max_abs_speed(
       2.0 / (conformal_lapse * (conformal_fact * conformal_fact * conformal_fact * conformal_fact));
   }
 
-  bool in_excision_region = false;
-  if (conformal_lapse < excision_threshold) {
-    in_excision_region = true;
+  double max_eig = 0.0;
+
+  // Characteristic speeds along direction i: 0, -beta^i, -beta^i +- alpha sqrt(gamma^ii) (light
+  // cone) and -beta^i +- alpha sqrt(f gamma^ii) (gauge), f the slicing function and
+  // gamma^ii = psi^-4 tilde-gamma^ii.
+  double psi4 = conformal_fact * conformal_fact * conformal_fact * conformal_fact;
+  for (int i = 0; i < num_dirs; i++) {
+    double c =
+      conformal_lapse * sqrt(fmax(1.0 / psi4, slicing_func) * inv_conformal_spatial_metric[i][i]);
+    max_eig = fmax(max_eig, fabs(conformal_shift_vect[i]) + c);
   }
 
-  if (!in_excision_region) {
-    double max_eig = 0.0;
-
-    for (int i = 0; i < 3; i++) {
-      if (fabs(conformal_shift_vect[i]) > max_eig) {
-        max_eig = fabs(conformal_shift_vect[i]);
-      }
-      if (fabs(
-            -conformal_shift_vect[i] +
-            (conformal_lapse * sqrt(slicing_func * inv_conformal_spatial_metric[i][i]))
-          ) > max_eig) {
-        max_eig = fabs(
-          -conformal_shift_vect[i] +
-          (conformal_lapse * sqrt(slicing_func * inv_conformal_spatial_metric[i][i]))
-        );
-      }
-      if (fabs(
-            -conformal_shift_vect[i] -
-            (conformal_lapse * sqrt(slicing_func * inv_conformal_spatial_metric[i][i]))
-          ) > max_eig) {
-        max_eig = fabs(
-          -conformal_shift_vect[i] -
-          (conformal_lapse * sqrt(slicing_func * inv_conformal_spatial_metric[i][i]))
-        );
-      }
-    }
-
-    for (int i = 0; i < 3; i++) {
-      gkyl_free(inv_conformal_spatial_metric[i]);
-    }
-    gkyl_free(inv_conformal_spatial_metric);
-
-    return max_eig;
-  } else {
-    for (int i = 0; i < 3; i++) {
-      gkyl_free(inv_conformal_spatial_metric[i]);
-    }
-    gkyl_free(inv_conformal_spatial_metric);
-
-    return pow(10.0, -1.0);
-  }
+  return max_eig;
 }
 
 static inline void
@@ -881,13 +839,13 @@ rot_to_local(
 
   // Rotate shift vector derivative to local coordinate frame.
   qlocal[55] = shiftder_v1[0];
-  qlocal[56] = shiftder_v1[1];
-  qlocal[57] = shiftder_v1[2];
-  qlocal[58] = shiftder_v2[0];
+  qlocal[56] = shiftder_v2[0];
+  qlocal[57] = shiftder_v3[0];
+  qlocal[58] = shiftder_v1[1];
   qlocal[59] = shiftder_v2[1];
-  qlocal[60] = shiftder_v2[2];
-  qlocal[61] = shiftder_v3[0];
-  qlocal[62] = shiftder_v3[1];
+  qlocal[60] = shiftder_v3[1];
+  qlocal[61] = shiftder_v1[2];
+  qlocal[62] = shiftder_v2[2];
   qlocal[63] = shiftder_v3[2];
 
   qlocal[64] = qglobal[64];
@@ -1166,13 +1124,13 @@ rot_to_global(
 
   // Rotate shift vector derivative back to global coordinate frame.
   qglobal[55] = shiftder_v1[0];
-  qglobal[56] = shiftder_v1[1];
-  qglobal[57] = shiftder_v1[2];
-  qglobal[58] = shiftder_v2[0];
+  qglobal[56] = shiftder_v2[0];
+  qglobal[57] = shiftder_v3[0];
+  qglobal[58] = shiftder_v1[1];
   qglobal[59] = shiftder_v2[1];
-  qglobal[60] = shiftder_v2[2];
-  qglobal[61] = shiftder_v3[0];
-  qglobal[62] = shiftder_v3[1];
+  qglobal[60] = shiftder_v3[1];
+  qglobal[61] = shiftder_v1[2];
+  qglobal[62] = shiftder_v2[2];
   qglobal[63] = shiftder_v3[2];
 
   qglobal[64] = qlocal[64];
@@ -1209,31 +1167,24 @@ wave_lax(
     vacuum_einstein_conformal->spacetime_evolution;
 
   double sl =
-    gkyl_vacuum_einstein_conformal_max_abs_speed(excision_threshold, spacetime_slicing, ql);
+    gkyl_vacuum_einstein_conformal_max_abs_speed(excision_threshold, spacetime_slicing, ql, 1);
   double sr =
-    gkyl_vacuum_einstein_conformal_max_abs_speed(excision_threshold, spacetime_slicing, qr);
+    gkyl_vacuum_einstein_conformal_max_abs_speed(excision_threshold, spacetime_slicing, qr, 1);
   double amax = fmax(sl, sr);
 
-  double fl[77], fr[77];
-  gkyl_vacuum_einstein_conformal_flux(
-    excision_threshold, spacetime_slicing, spacetime_evolution, ql, fl
-  );
-  gkyl_vacuum_einstein_conformal_flux(
-    excision_threshold, spacetime_slicing, spacetime_evolution, qr, fr
-  );
-
-  bool in_excision_region_l = false;
-  if (ql[9] < excision_threshold) {
-    in_excision_region_l = true;
-  }
-
-  bool in_excision_region_r = false;
-  if (qr[9] < excision_threshold) {
-    in_excision_region_r = true;
-  }
+  bool in_excision_region_l = gkyl_vacuum_einstein_conformal_is_excised(excision_threshold, ql);
+  bool in_excision_region_r = gkyl_vacuum_einstein_conformal_is_excised(excision_threshold, qr);
 
   double *w0 = &waves[0], *w1 = &waves[77];
   if (!in_excision_region_l && !in_excision_region_r) {
+    double fl[77], fr[77];
+    gkyl_vacuum_einstein_conformal_flux(
+      excision_threshold, spacetime_slicing, spacetime_evolution, ql, fl
+    );
+    gkyl_vacuum_einstein_conformal_flux(
+      excision_threshold, spacetime_slicing, spacetime_evolution, qr, fr
+    );
+
     for (int i = 0; i < 77; i++) {
       w0[i] = 0.5 * ((qr[i] - ql[i]) - (fr[i] - fl[i]) / amax);
       w1[i] = 0.5 * ((qr[i] - ql[i]) + (fr[i] - fl[i]) / amax);
@@ -1299,112 +1250,92 @@ wave_hll(
   enum gkyl_spacetime_evolution spacetime_evolution =
     vacuum_einstein_conformal->spacetime_evolution;
 
-  double conformal_lapse_l = ql[9];
-  double conformal_shiftx_l = ql[52];
-
-  double bssn_conformal_fact_l = ql[64];
-  double conformal_fact_l = 1.0 / sqrt(bssn_conformal_fact_l);
-
-  double slicing_func_l = 0.0;
-  if (spacetime_slicing == GKYL_GEODESIC_SLICING) {
-    slicing_func_l = 0.0;
-  } else if (spacetime_slicing == GKYL_HARMONIC_SLICING) {
-    slicing_func_l =
-      1.0 / (conformal_fact_l * conformal_fact_l * conformal_fact_l * conformal_fact_l);
-  } else if (spacetime_slicing == GKYL_1PLUSLOG_SLICING) {
-    slicing_func_l = 2.0 / (conformal_lapse_l * (conformal_fact_l * conformal_fact_l *
-                                                 conformal_fact_l * conformal_fact_l));
-  }
-
-  double **inv_conformal_spatial_metric_l = gkyl_malloc(sizeof(double *[3]));
-  for (int i = 0; i < 3; i++) {
-    inv_conformal_spatial_metric_l[i] = gkyl_malloc(sizeof(double[3]));
-  }
-
-  gkyl_vacuum_einstein_conformal_inv_spatial_metric(ql, &inv_conformal_spatial_metric_l);
-
-  bool in_excision_region_l = false;
-  if (conformal_lapse_l < excision_threshold) {
-    in_excision_region_l = true;
-  }
-
-  double conformal_lapse_r = qr[9];
-  double conformal_shiftx_r = qr[52];
-
-  double bssn_conformal_fact_r = qr[64];
-  double conformal_fact_r = 1.0 / sqrt(bssn_conformal_fact_r);
-
-  double slicing_func_r = 0.0;
-  if (spacetime_slicing == GKYL_GEODESIC_SLICING) {
-    slicing_func_r = 0.0;
-  } else if (spacetime_slicing == GKYL_HARMONIC_SLICING) {
-    slicing_func_r =
-      1.0 / (conformal_fact_r * conformal_fact_r * conformal_fact_r * conformal_fact_r);
-  } else if (spacetime_slicing == GKYL_1PLUSLOG_SLICING) {
-    slicing_func_r = 2.0 / (conformal_lapse_l / (conformal_fact_r * conformal_fact_r *
-                                                 conformal_fact_r * conformal_fact_r));
-  }
-
-  double **inv_conformal_spatial_metric_r = gkyl_malloc(sizeof(double *[3]));
-  for (int i = 0; i < 3; i++) {
-    inv_conformal_spatial_metric_r[i] = gkyl_malloc(sizeof(double[3]));
-  }
-
-  gkyl_vacuum_einstein_conformal_inv_spatial_metric(qr, &inv_conformal_spatial_metric_r);
-
-  bool in_excision_region_r = false;
-  if (conformal_lapse_r < excision_threshold) {
-    in_excision_region_r = true;
-  }
-
-  double vx_l = -conformal_shiftx_l;
-  double vx_r = -conformal_shiftx_r;
-  double c_sl = conformal_lapse_l * sqrt(slicing_func_l * inv_conformal_spatial_metric_l[0][0]);
-  double c_sr = conformal_lapse_r * sqrt(slicing_func_r * inv_conformal_spatial_metric_r[0][0]);
-
-  double vx_avg = 0.5 * (vx_l + vx_r);
-  double cs_avg = 0.5 * (c_sl + c_sr);
-
-  double sl = (vx_avg - cs_avg) / (1.0 - (vx_avg * cs_avg));
-  double sr = (vx_avg + cs_avg) / (1.0 + (vx_avg * cs_avg));
-
-  double fl[77], fr[77];
-  gkyl_vacuum_einstein_conformal_flux(
-    excision_threshold, spacetime_slicing, spacetime_evolution, ql, fl
-  );
-  gkyl_vacuum_einstein_conformal_flux(
-    excision_threshold, spacetime_slicing, spacetime_evolution, qr, fr
-  );
-
-  double qm[77];
-  for (int i = 0; i < 77; i++) {
-    qm[i] = ((sr * qr[i]) - (sl * ql[i]) + (fl[i] - fr[i])) / (sr - sl);
-  }
+  bool in_excision_region_l = gkyl_vacuum_einstein_conformal_is_excised(excision_threshold, ql);
+  bool in_excision_region_r = gkyl_vacuum_einstein_conformal_is_excised(excision_threshold, qr);
 
   double *w0 = &waves[0], *w1 = &waves[77];
   if (!in_excision_region_l && !in_excision_region_r) {
-    for (int i = 0; i < 77; i++) {
-      w0[i] = qm[i] - ql[i];
-      w1[i] = qr[i] - qm[i];
+    double conformal_lapse_l = ql[9];
+    double conformal_shiftx_l = ql[52];
+
+    double bssn_conformal_fact_l = ql[64];
+    double conformal_fact_l = 1.0 / sqrt(bssn_conformal_fact_l);
+
+    double slicing_func_l = 0.0;
+    if (spacetime_slicing == GKYL_GEODESIC_SLICING) {
+      slicing_func_l = 0.0;
+    } else if (spacetime_slicing == GKYL_HARMONIC_SLICING) {
+      slicing_func_l =
+        1.0 / (conformal_fact_l * conformal_fact_l * conformal_fact_l * conformal_fact_l);
+    } else if (spacetime_slicing == GKYL_1PLUSLOG_SLICING) {
+      slicing_func_l = 2.0 / (conformal_lapse_l * (conformal_fact_l * conformal_fact_l *
+                                                   conformal_fact_l * conformal_fact_l));
     }
+
+    double inv_conformal_spatial_metric_l[3][3];
+
+    gkyl_vacuum_einstein_conformal_inv_spatial_metric(ql, inv_conformal_spatial_metric_l);
+
+    double conformal_lapse_r = qr[9];
+    double conformal_shiftx_r = qr[52];
+
+    double bssn_conformal_fact_r = qr[64];
+    double conformal_fact_r = 1.0 / sqrt(bssn_conformal_fact_r);
+
+    double slicing_func_r = 0.0;
+    if (spacetime_slicing == GKYL_GEODESIC_SLICING) {
+      slicing_func_r = 0.0;
+    } else if (spacetime_slicing == GKYL_HARMONIC_SLICING) {
+      slicing_func_r =
+        1.0 / (conformal_fact_r * conformal_fact_r * conformal_fact_r * conformal_fact_r);
+    } else if (spacetime_slicing == GKYL_1PLUSLOG_SLICING) {
+      slicing_func_r = 2.0 / (conformal_lapse_r * (conformal_fact_r * conformal_fact_r *
+                                                   conformal_fact_r * conformal_fact_r));
+    }
+
+    double inv_conformal_spatial_metric_r[3][3];
+
+    gkyl_vacuum_einstein_conformal_inv_spatial_metric(qr, inv_conformal_spatial_metric_r);
+
+    double fl[77], fr[77];
+    gkyl_vacuum_einstein_conformal_flux(
+      excision_threshold, spacetime_slicing, spacetime_evolution, ql, fl
+    );
+    gkyl_vacuum_einstein_conformal_flux(
+      excision_threshold, spacetime_slicing, spacetime_evolution, qr, fr
+    );
+
+    // Bounds on the characteristic speeds of both states along the normal: 0, -beta^x,
+    // -beta^x +- alpha sqrt(gamma^xx) (light cone) and -beta^x +- alpha sqrt(f gamma^xx) (gauge),
+    // gamma^xx = psi^-4 tilde-gamma^xx.
+    double psi4_l = conformal_fact_l * conformal_fact_l * conformal_fact_l * conformal_fact_l;
+    double psi4_r = conformal_fact_r * conformal_fact_r * conformal_fact_r * conformal_fact_r;
+    double c_l = conformal_lapse_l *
+                 sqrt(fmax(1.0 / psi4_l, slicing_func_l) * inv_conformal_spatial_metric_l[0][0]);
+    double c_r = conformal_lapse_r *
+                 sqrt(fmax(1.0 / psi4_r, slicing_func_r) * inv_conformal_spatial_metric_r[0][0]);
+    double sl = fmin(0.0, fmin(-conformal_shiftx_l - c_l, -conformal_shiftx_r - c_r));
+    double sr = fmax(0.0, fmax(-conformal_shiftx_l + c_l, -conformal_shiftx_r + c_r));
+
+    for (int i = 0; i < 77; i++) {
+      double qm = ((sr * qr[i]) - (sl * ql[i]) + (fl[i] - fr[i])) / (sr - sl);
+      w0[i] = qm - ql[i];
+      w1[i] = qr[i] - qm;
+    }
+
+    s[0] = sl;
+    s[1] = sr;
   } else {
     for (int i = 0; i < 77; i++) {
       w0[i] = 0.0;
       w1[i] = 0.0;
     }
+
+    s[0] = 0.0;
+    s[1] = 0.0;
   }
 
-  s[0] = sl;
-  s[1] = sr;
-
-  for (int i = 0; i < 3; i++) {
-    gkyl_free(inv_conformal_spatial_metric_l[i]);
-    gkyl_free(inv_conformal_spatial_metric_r[i]);
-  }
-  gkyl_free(inv_conformal_spatial_metric_l);
-  gkyl_free(inv_conformal_spatial_metric_r);
-
-  return fmax(fabs(sl), fabs(sr));
+  return fmax(fabs(s[0]), fabs(s[1]));
 }
 
 static void
@@ -1462,25 +1393,18 @@ flux_jump(const struct gkyl_wv_eqn *eqn, const double *ql, const double *qr, dou
   enum gkyl_spacetime_evolution spacetime_evolution =
     vacuum_einstein_conformal->spacetime_evolution;
 
-  double fr[77], fl[77];
-  gkyl_vacuum_einstein_conformal_flux(
-    excision_threshold, spacetime_slicing, spacetime_evolution, ql, fl
-  );
-  gkyl_vacuum_einstein_conformal_flux(
-    excision_threshold, spacetime_slicing, spacetime_evolution, qr, fr
-  );
-
-  bool in_excision_region_l = false;
-  if (ql[9] < excision_threshold) {
-    in_excision_region_l = true;
-  }
-
-  bool in_excision_region_r = false;
-  if (qr[9] < excision_threshold) {
-    in_excision_region_r = true;
-  }
+  bool in_excision_region_l = gkyl_vacuum_einstein_conformal_is_excised(excision_threshold, ql);
+  bool in_excision_region_r = gkyl_vacuum_einstein_conformal_is_excised(excision_threshold, qr);
 
   if (!in_excision_region_l && !in_excision_region_r) {
+    double fr[77], fl[77];
+    gkyl_vacuum_einstein_conformal_flux(
+      excision_threshold, spacetime_slicing, spacetime_evolution, ql, fl
+    );
+    gkyl_vacuum_einstein_conformal_flux(
+      excision_threshold, spacetime_slicing, spacetime_evolution, qr, fr
+    );
+
     for (int m = 0; m < 77; m++) {
       flux_jump[m] = fr[m] - fl[m];
     }
@@ -1491,9 +1415,9 @@ flux_jump(const struct gkyl_wv_eqn *eqn, const double *ql, const double *qr, dou
   }
 
   double amaxl =
-    gkyl_vacuum_einstein_conformal_max_abs_speed(excision_threshold, spacetime_slicing, ql);
+    gkyl_vacuum_einstein_conformal_max_abs_speed(excision_threshold, spacetime_slicing, ql, 1);
   double amaxr =
-    gkyl_vacuum_einstein_conformal_max_abs_speed(excision_threshold, spacetime_slicing, qr);
+    gkyl_vacuum_einstein_conformal_max_abs_speed(excision_threshold, spacetime_slicing, qr, 1);
 
   return fmax(amaxl, amaxr);
 }
@@ -1517,7 +1441,7 @@ max_speed(const struct gkyl_wv_eqn *eqn, const double *q)
   double excision_threshold = vacuum_einstein_conformal->excision_threshold;
   enum gkyl_spacetime_slicing spacetime_slicing = vacuum_einstein_conformal->spacetime_slicing;
 
-  return gkyl_vacuum_einstein_conformal_max_abs_speed(excision_threshold, spacetime_slicing, q);
+  return gkyl_vacuum_einstein_conformal_max_abs_speed(excision_threshold, spacetime_slicing, q, 3);
 }
 
 static inline void
@@ -1539,17 +1463,11 @@ vacuum_einstein_conformal_source(const struct gkyl_wv_eqn *eqn, const double *qi
     vacuum_einstein_conformal->spacetime_evolution;
 
   double bssn_conformal_fact = qin[64];
-  double conformal_fact = 1.0 / sqrt(bssn_conformal_fact);
 
   double bssn_conformal_fact_der[3];
   bssn_conformal_fact_der[0] = qin[65];
   bssn_conformal_fact_der[1] = qin[66];
   bssn_conformal_fact_der[2] = qin[67];
-  double conformal_fact_der[3];
-  for (int i = 0; i < 3; i++) {
-    conformal_fact_der[i] =
-      -(0.5 * bssn_conformal_fact_der[i]) / (pow(bssn_conformal_fact, 1.5) * conformal_fact);
-  }
 
   double bssn_conformal_fact_der2[3][3];
   bssn_conformal_fact_der2[0][0] = qin[68];
@@ -1561,16 +1479,6 @@ vacuum_einstein_conformal_source(const struct gkyl_wv_eqn *eqn, const double *qi
   bssn_conformal_fact_der2[2][0] = qin[74];
   bssn_conformal_fact_der2[2][1] = qin[75];
   bssn_conformal_fact_der2[2][2] = qin[76];
-  double conformal_fact_der2[3][3];
-  for (int i = 0; i < 3; i++) {
-    for (int j = 0; j < 3; j++) {
-      conformal_fact_der2[i][j] =
-        -(0.5 * bssn_conformal_fact_der2[i][j]) / (pow(bssn_conformal_fact, 1.5) * conformal_fact);
-      conformal_fact_der2[i][j] +=
-        (0.75 * bssn_conformal_fact_der[i] * bssn_conformal_fact_der[j]) /
-        (pow(bssn_conformal_fact, 2.5) * conformal_fact);
-    }
-  }
 
   double conformal_spatial_metric[3][3];
   conformal_spatial_metric[0][0] = qin[0];
@@ -1653,18 +1561,27 @@ vacuum_einstein_conformal_source(const struct gkyl_wv_eqn *eqn, const double *qi
   conformal_shift_vect_der[2][1] = qin[62];
   conformal_shift_vect_der[2][2] = qin[63];
 
-  bool in_excision_region = false;
-  if (conformal_lapse < excision_threshold) {
-    in_excision_region = true;
-  }
+  if (!gkyl_vacuum_einstein_conformal_is_excised(excision_threshold, qin)) {
+    double inv_conformal_spatial_metric[3][3];
 
-  if (!in_excision_region) {
-    double **inv_conformal_spatial_metric = gkyl_malloc(sizeof(double *[3]));
+    gkyl_vacuum_einstein_conformal_inv_spatial_metric(qin, inv_conformal_spatial_metric);
+
+    double conformal_fact = 1.0 / sqrt(bssn_conformal_fact);
+    double conformal_fact_der[3];
     for (int i = 0; i < 3; i++) {
-      inv_conformal_spatial_metric[i] = gkyl_malloc(sizeof(double[3]));
+      conformal_fact_der[i] =
+        -(0.5 * bssn_conformal_fact_der[i]) / (pow(bssn_conformal_fact, 1.5) * conformal_fact);
     }
-
-    gkyl_vacuum_einstein_conformal_inv_spatial_metric(qin, &inv_conformal_spatial_metric);
+    double conformal_fact_der2[3][3];
+    for (int i = 0; i < 3; i++) {
+      for (int j = 0; j < 3; j++) {
+        conformal_fact_der2[i][j] = -(0.5 * bssn_conformal_fact_der2[i][j]) /
+                                    (pow(bssn_conformal_fact, 1.5) * conformal_fact);
+        conformal_fact_der2[i][j] +=
+          (0.75 * bssn_conformal_fact_der[i] * bssn_conformal_fact_der[j]) /
+          (pow(bssn_conformal_fact, 2.5) * conformal_fact);
+      }
+    }
 
     double evolution_func = 0.0;
     if (spacetime_evolution == GKYL_RICCI_EVOLUTION) {
@@ -1940,11 +1857,6 @@ vacuum_einstein_conformal_source(const struct gkyl_wv_eqn *eqn, const double *qi
             (2.0 * conformal_lapse * conformal_extrinsic_curvature_mixed[i][k] *
              conformal_extrinsic_curvature[k][j]) /
             (conformal_fact * conformal_fact * conformal_fact * conformal_fact);
-          conformal_extrinsic_curvature_source[i][j] +=
-            (conformal_lapse * conformal_extrinsic_curvature_trace *
-             conformal_extrinsic_curvature[i][j]) /
-            (conformal_fact * conformal_fact * conformal_fact * conformal_fact);
-
           for (int r = 0; r < 3; r++) {
             conformal_extrinsic_curvature_source[i][j] -= conformal_lapse *
                                                           conformal_spatial_christoffel[k][r][i] *
@@ -1961,22 +1873,35 @@ vacuum_einstein_conformal_source(const struct gkyl_wv_eqn *eqn, const double *qi
                                                           conformal_spatial_christoffel[r][i][j];
 
             conformal_extrinsic_curvature_source[i][j] -=
-              conformal_lapse *
-              (2.0 * conformal_spatial_metric_der_raised3[k][r][k] - conformal_lapse_der[r]) *
+              conformal_lapse * (2.0 * conformal_spatial_metric_der_raised3[k][r][k]) *
               (conformal_spatial_metric_der_raised3[i][j][r] +
                conformal_spatial_metric_der_raised3[j][i][r]);
           }
 
-          conformal_extrinsic_curvature_source[i][j] +=
-            conformal_lapse * conformal_lapse_der[i] *
-            (conformal_aux_vect[j] - (0.5 * conformal_spatial_metric_der_raised3[j][k][k]));
-          conformal_extrinsic_curvature_source[i][j] +=
-            conformal_lapse * conformal_lapse_der[j] *
-            (conformal_aux_vect[i] - (0.5 * conformal_spatial_metric_der_raised3[i][k][k]));
+          conformal_extrinsic_curvature_source[i][j] -=
+            0.5 * conformal_lapse * conformal_lapse_der[i] *
+            conformal_spatial_metric_der_raised3[j][k][k];
+          conformal_extrinsic_curvature_source[i][j] -=
+            0.5 * conformal_lapse * conformal_lapse_der[j] *
+            conformal_spatial_metric_der_raised3[i][k][k];
 
           conformal_extrinsic_curvature_source[i][j] -= conformal_lapse * evolution_func *
                                                         conformal_aux_vect_raised[k] *
                                                         conformal_spatial_metric_der[k][i][j];
+        }
+
+        conformal_extrinsic_curvature_source[i][j] +=
+          (conformal_lapse * conformal_extrinsic_curvature_trace *
+           conformal_extrinsic_curvature[i][j]) /
+          (conformal_fact * conformal_fact * conformal_fact * conformal_fact);
+        conformal_extrinsic_curvature_source[i][j] +=
+          conformal_lapse * (conformal_lapse_der[i] * conformal_aux_vect[j] +
+                             conformal_lapse_der[j] * conformal_aux_vect[i]);
+        for (int r = 0; r < 3; r++) {
+          conformal_extrinsic_curvature_source[i][j] +=
+            conformal_lapse * conformal_lapse_der[r] *
+            (conformal_spatial_metric_der_raised3[i][j][r] +
+             conformal_spatial_metric_der_raised3[j][i][r]);
         }
 
         for (int k = 0; k < 3; k++) {
@@ -2012,18 +1937,19 @@ vacuum_einstein_conformal_source(const struct gkyl_wv_eqn *eqn, const double *qi
            (conformal_extrinsic_curvature_trace * conformal_extrinsic_curvature_trace)) /
           (conformal_fact * conformal_fact * conformal_fact * conformal_fact);
 
-        conformal_extrinsic_curvature_source[i][j] -= Y_tensor[i][j];
+        conformal_extrinsic_curvature_source[i][j] -= conformal_lapse * Y_tensor[i][j];
         conformal_extrinsic_curvature_source[i][j] +=
-          2.0 * conformal_lapse_der[i] * conformal_fact_der[j];
+          2.0 * conformal_lapse * conformal_lapse_der[i] * conformal_fact_der[j];
         conformal_extrinsic_curvature_source[i][j] +=
-          2.0 * conformal_lapse_der[j] * conformal_fact_der[i];
+          2.0 * conformal_lapse * conformal_lapse_der[j] * conformal_fact_der[i];
 
         for (int k = 0; k < 3; k++) {
           conformal_extrinsic_curvature_source[i][j] +=
-            conformal_spatial_metric[i][j] * (evolution_func - 1.0) * Y_tensor_mixed[k][k];
-          conformal_extrinsic_curvature_source[i][j] -= 2.0 * conformal_spatial_metric[i][j] *
-                                                        conformal_lapse_der_raised[k] *
-                                                        conformal_fact_der[k];
+            conformal_lapse * conformal_spatial_metric[i][j] * (evolution_func - 1.0) *
+            Y_tensor_mixed[k][k];
+          conformal_extrinsic_curvature_source[i][j] -=
+            2.0 * conformal_lapse * conformal_spatial_metric[i][j] * conformal_lapse_der_raised[k] *
+            conformal_fact_der[k];
         }
       }
     }
@@ -2061,18 +1987,17 @@ vacuum_einstein_conformal_source(const struct gkyl_wv_eqn *eqn, const double *qi
             (2.0 * conformal_lapse * conformal_extrinsic_curvature_mixed[i][r] *
              conformal_spatial_metric_der_raised3[s][r][s]) /
             (conformal_fact * conformal_fact * conformal_fact * conformal_fact);
+        }
 
-          conformal_aux_vect_source[i] -=
-            (6.0 * conformal_lapse * conformal_fact_der[r] *
-             conformal_extrinsic_curvature_mixed[s][r]) /
+        conformal_aux_vect_source[i] -=
+          (6.0 * conformal_lapse * conformal_fact_der[r] * conformal_extrinsic_curvature_mixed[i][r]
+          ) /
+          (conformal_fact * conformal_fact * conformal_fact * conformal_fact);
+
+        if (i == r) {
+          conformal_aux_vect_source[i] +=
+            (2.0 * conformal_lapse * conformal_fact_der[r] * conformal_extrinsic_curvature_trace) /
             (conformal_fact * conformal_fact * conformal_fact * conformal_fact);
-
-          if (s == r) {
-            conformal_aux_vect_source[i] +=
-              (2.0 * conformal_lapse * conformal_fact_der[r] * conformal_extrinsic_curvature_trace
-              ) /
-              (conformal_fact * conformal_fact * conformal_fact * conformal_fact);
-          }
         }
 
         conformal_aux_vect_source[i] +=
@@ -2096,9 +2021,12 @@ vacuum_einstein_conformal_source(const struct gkyl_wv_eqn *eqn, const double *qi
         }
 
         conformal_aux_vect_source[i] +=
-          4.0 * conformal_shift_vect_der[i][r] * conformal_fact_der[r];
-        conformal_aux_vect_source[i] -=
-          4.0 * conformal_shift_vect_der_trace * conformal_fact_der[i];
+          8.0 * conformal_shift_vect_der[i][r] * conformal_fact_der[r];
+
+        if (i == r) {
+          conformal_aux_vect_source[i] -=
+            8.0 * conformal_shift_vect_der_trace * conformal_fact_der[r];
+        }
       }
     }
 
@@ -2140,15 +2068,61 @@ vacuum_einstein_conformal_source(const struct gkyl_wv_eqn *eqn, const double *qi
     for (int i = 52; i < 77; i++) {
       sout[i] = 0.0;
     }
-
-    for (int i = 0; i < 3; i++) {
-      gkyl_free(inv_conformal_spatial_metric[i]);
-    }
-    gkyl_free(inv_conformal_spatial_metric);
   } else {
     for (int i = 0; i < 77; i++) {
       sout[i] = 0.0;
     }
+  }
+}
+
+// Euler step of the source over dt from qin to qout: an excised cell is left as it is, and a cell
+// that the step excises is emptied (the zero state).
+static inline void
+vacuum_einstein_conformal_source_euler(
+  const struct gkyl_wv_eqn *eqn, double dt, const double *qin, double *qout
+)
+{
+  const struct wv_vacuum_einstein_conformal *vacuum_einstein_conformal =
+    container_of(eqn, struct wv_vacuum_einstein_conformal, eqn);
+  double excision_threshold = vacuum_einstein_conformal->excision_threshold;
+
+  if (gkyl_vacuum_einstein_conformal_is_excised(excision_threshold, qin)) {
+    for (int i = 0; i < 77; i++) {
+      qout[i] = qin[i];
+    }
+    return;
+  }
+
+  double sout[77];
+  vacuum_einstein_conformal_source(eqn, qin, sout);
+  for (int i = 0; i < 77; i++) {
+    qout[i] = qin[i] + (dt * sout[i]);
+  }
+  if (gkyl_vacuum_einstein_conformal_is_excised(excision_threshold, qout)) {
+    for (int i = 0; i < 77; i++) {
+      qout[i] = 0.0;
+    }
+  }
+}
+
+static void
+vacuum_einstein_conformal_source_step(const struct gkyl_wv_eqn *eqn, double dt, double *q)
+{
+  double q_old[77], q_stage1[77], q_stage2[77], q_new[77];
+  for (int i = 0; i < 77; i++) {
+    q_old[i] = q[i];
+  }
+
+  vacuum_einstein_conformal_source_euler(eqn, dt, q_old, q_stage1);
+
+  vacuum_einstein_conformal_source_euler(eqn, dt, q_stage1, q_new);
+  for (int i = 0; i < 77; i++) {
+    q_stage2[i] = (0.75 * q_old[i]) + (0.25 * q_new[i]);
+  }
+
+  vacuum_einstein_conformal_source_euler(eqn, dt, q_stage2, q_new);
+  for (int i = 0; i < 77; i++) {
+    q[i] = ((1.0 / 3.0) * q_old[i]) + ((2.0 / 3.0) * q_new[i]);
   }
 }
 
@@ -2222,7 +2196,7 @@ gkyl_wv_vacuum_einstein_conformal_inew(const struct gkyl_wv_vacuum_einstein_conf
   vacuum_einstein_conformal->eqn.cons_to_diag = vacuum_einstein_conformal_cons_to_diag;
 
   vacuum_einstein_conformal->eqn.source_func = vacuum_einstein_conformal_source;
-  vacuum_einstein_conformal->eqn.source_step_func = 0;
+  vacuum_einstein_conformal->eqn.source_step_func = vacuum_einstein_conformal_source_step;
 
   vacuum_einstein_conformal->eqn.embed_geo = NULL;
 
@@ -2269,4 +2243,277 @@ gkyl_wv_vacuum_einstein_conformal_spacetime_evolution(const struct gkyl_wv_eqn *
     vacuum_einstein_conformal->spacetime_evolution;
 
   return spacetime_evolution;
+}
+
+void
+gkyl_wv_vacuum_einstein_conformal_state_from_spacetime(
+  const struct gkyl_gr_spacetime *spacetime, double t, const double xp[3], double *q
+)
+{
+  double x = xp[0], y = xp[1], z = xp[2];
+
+  double conformal_spatial_det, conformal_lapse;
+  bool in_excision_region;
+  double conformal_fact, bssn_conformal_fact;
+
+  double conformal_shift[3], conformal_lapse_der[3], conformal_fact_der[3],
+    bssn_conformal_fact_der[3];
+  double conformal_spatial_metric[3][3], inv_conformal_spatial_metric[3][3],
+    conformal_extrinsic_curvature[3][3], conformal_shift_der[3][3], bssn_conformal_fact_der2[3][3];
+  double conformal_spatial_metric_der[3][3][3];
+
+  // Pointers to the tensors, as the spacetime object takes them.
+  double *conformal_shift_ptr = conformal_shift;
+  double *conformal_lapse_der_ptr = conformal_lapse_der;
+  double *conformal_fact_der_ptr = conformal_fact_der;
+  double *bssn_conformal_fact_der_ptr = bssn_conformal_fact_der;
+  double *conformal_spatial_metric_rows[3], *inv_conformal_spatial_metric_rows[3],
+    *conformal_extrinsic_curvature_rows[3], *conformal_shift_der_rows[3],
+    *bssn_conformal_fact_der2_rows[3];
+  double *conformal_spatial_metric_der_rows[3][3], **conformal_spatial_metric_der_planes[3];
+  for (int i = 0; i < 3; i++) {
+    conformal_spatial_metric_rows[i] = conformal_spatial_metric[i];
+    inv_conformal_spatial_metric_rows[i] = inv_conformal_spatial_metric[i];
+    conformal_extrinsic_curvature_rows[i] = conformal_extrinsic_curvature[i];
+    conformal_shift_der_rows[i] = conformal_shift_der[i];
+    bssn_conformal_fact_der2_rows[i] = bssn_conformal_fact_der2[i];
+    conformal_spatial_metric_der_planes[i] = conformal_spatial_metric_der_rows[i];
+    for (int j = 0; j < 3; j++) {
+      conformal_spatial_metric_der_rows[i][j] = conformal_spatial_metric_der[i][j];
+    }
+  }
+  double **conformal_spatial_metric_ptr = conformal_spatial_metric_rows;
+  double **inv_conformal_spatial_metric_ptr = inv_conformal_spatial_metric_rows;
+  double **conformal_extrinsic_curvature_ptr = conformal_extrinsic_curvature_rows;
+  double **conformal_shift_der_ptr = conformal_shift_der_rows;
+  double **bssn_conformal_fact_der2_ptr = bssn_conformal_fact_der2_rows;
+  double ***conformal_spatial_metric_der_ptr = conformal_spatial_metric_der_planes;
+
+  // An excised point holds the zero state.
+  spacetime->excision_region_func(spacetime, t, x, y, z, &in_excision_region);
+  if (in_excision_region) {
+    for (int i = 0; i < 77; i++) {
+      q[i] = 0.0;
+    }
+    return;
+  }
+
+  spacetime->spatial_metric_det_func(spacetime, t, x, y, z, &conformal_spatial_det);
+  spacetime->lapse_function_func(spacetime, t, x, y, z, &conformal_lapse);
+  spacetime->shift_vector_func(spacetime, t, x, y, z, &conformal_shift_ptr);
+
+  spacetime->spatial_metric_tensor_func(spacetime, t, x, y, z, &conformal_spatial_metric_ptr);
+  spacetime->spatial_inv_metric_tensor_func(
+    spacetime, t, x, y, z, &inv_conformal_spatial_metric_ptr
+  );
+  spacetime->extrinsic_curvature_tensor_func(
+    spacetime, t, x, y, z, pow(10.0, -8.0), pow(10.0, -8.0), pow(10.0, -8.0),
+    &conformal_extrinsic_curvature_ptr
+  );
+  // The spacetime object gives minus the extrinsic curvature of York's convention,
+  // d_t gamma_ij = -2 alpha K_ij + (L_beta gamma)_ij, in which the Einstein equations are written.
+  for (int i = 0; i < 3; i++) {
+    for (int j = 0; j < 3; j++) {
+      conformal_extrinsic_curvature[i][j] = -conformal_extrinsic_curvature[i][j];
+    }
+  }
+
+  spacetime->conformal_factor_func(spacetime, t, x, y, z, &conformal_fact);
+  spacetime->bssn_conformal_factor_func(spacetime, t, x, y, z, &bssn_conformal_fact);
+
+  spacetime->conformal_factor_der_func(
+    spacetime, t, x, y, z, pow(10.0, -8.0), pow(10.0, -8.0), pow(10.0, -8.0),
+    &conformal_fact_der_ptr
+  );
+  spacetime->bssn_conformal_factor_der_func(
+    spacetime, t, x, y, z, pow(10.0, -8.0), pow(10.0, -8.0), pow(10.0, -8.0),
+    &bssn_conformal_fact_der_ptr
+  );
+  spacetime->bssn_conformal_factor_der2_func(
+    spacetime, t, x, y, z, pow(10.0, -4.0), pow(10.0, -4.0), pow(10.0, -4.0),
+    &bssn_conformal_fact_der2_ptr
+  );
+
+  spacetime->lapse_function_der_func(
+    spacetime, t, x, y, z, pow(10.0, -8.0), pow(10.0, -8.0), pow(10.0, -8.0),
+    &conformal_lapse_der_ptr
+  );
+  spacetime->shift_vector_der_func(
+    spacetime, t, x, y, z, pow(10.0, -8.0), pow(10.0, -8.0), pow(10.0, -8.0),
+    &conformal_shift_der_ptr
+  );
+  spacetime->spatial_metric_tensor_der_func(
+    spacetime, t, x, y, z, pow(10.0, -8.0), pow(10.0, -8.0), pow(10.0, -8.0),
+    &conformal_spatial_metric_der_ptr
+  );
+
+  for (int i = 0; i < 3; i++) {
+    conformal_fact_der[i] /= conformal_fact;
+  }
+
+  for (int i = 0; i < 3; i++) {
+    for (int j = 0; j < 3; j++) {
+      conformal_spatial_metric[i][j] /=
+        (conformal_fact * conformal_fact * conformal_fact * conformal_fact);
+      inv_conformal_spatial_metric[i][j] *=
+        (conformal_fact * conformal_fact * conformal_fact * conformal_fact);
+    }
+  }
+
+  for (int i = 0; i < 3; i++) {
+    for (int j = 0; j < 3; j++) {
+      for (int k = 0; k < 3; k++) {
+        conformal_spatial_metric_der[i][j][k] = 0.5 * conformal_spatial_metric_der[i][j][k];
+        conformal_spatial_metric_der[i][j][k] /=
+          (conformal_fact * conformal_fact * conformal_fact * conformal_fact);
+        conformal_spatial_metric_der[i][j][k] -=
+          2.0 * conformal_fact_der[i] * conformal_spatial_metric[j][k];
+      }
+
+      conformal_shift_der[i][j] = 0.5 * conformal_shift_der[i][j];
+    }
+  }
+
+  for (int i = 0; i < 3; i++) {
+    conformal_lapse_der[i] = conformal_lapse_der[i] / conformal_lapse;
+  }
+
+  double conformal_spatial_metric_der_raised1[3][3][3];
+  for (int i = 0; i < 3; i++) {
+    for (int j = 0; j < 3; j++) {
+      for (int k = 0; k < 3; k++) {
+        conformal_spatial_metric_der_raised1[k][i][j] = 0.0;
+
+        for (int l = 0; l < 3; l++) {
+          conformal_spatial_metric_der_raised1[k][i][j] +=
+            inv_conformal_spatial_metric[k][l] * conformal_spatial_metric_der[l][i][j];
+        }
+      }
+    }
+  }
+
+  double conformal_spatial_metric_der_raised3[3][3][3];
+  for (int i = 0; i < 3; i++) {
+    for (int j = 0; j < 3; j++) {
+      for (int k = 0; k < 3; k++) {
+        conformal_spatial_metric_der_raised3[i][j][k] = 0.0;
+
+        for (int l = 0; l < 3; l++) {
+          conformal_spatial_metric_der_raised3[i][j][k] +=
+            inv_conformal_spatial_metric[l][k] * conformal_spatial_metric_der[i][j][l];
+        }
+      }
+    }
+  }
+
+  double conformal_aux_vect[3];
+  for (int i = 0; i < 3; i++) {
+    conformal_aux_vect[i] = 0.0;
+
+    for (int s = 0; s < 3; s++) {
+      conformal_aux_vect[i] += conformal_spatial_metric_der_raised3[i][s][s];
+      conformal_aux_vect[i] -= conformal_spatial_metric_der_raised1[s][s][i];
+    }
+  }
+
+  // Set conformal spatial metric tensor.
+  q[0] = conformal_spatial_metric[0][0];
+  q[1] = conformal_spatial_metric[0][1];
+  q[2] = conformal_spatial_metric[0][2];
+  q[3] = conformal_spatial_metric[1][0];
+  q[4] = conformal_spatial_metric[1][1];
+  q[5] = conformal_spatial_metric[1][2];
+  q[6] = conformal_spatial_metric[2][0];
+  q[7] = conformal_spatial_metric[2][1];
+  q[8] = conformal_spatial_metric[2][2];
+
+  // Set conformal lapse gauge variable.
+  q[9] = conformal_lapse;
+
+  // Set conformal extrinsic curvature tensor.
+  q[10] = conformal_extrinsic_curvature[0][0];
+  q[11] = conformal_extrinsic_curvature[0][1];
+  q[12] = conformal_extrinsic_curvature[0][2];
+  q[13] = conformal_extrinsic_curvature[1][0];
+  q[14] = conformal_extrinsic_curvature[1][1];
+  q[15] = conformal_extrinsic_curvature[1][2];
+  q[16] = conformal_extrinsic_curvature[2][0];
+  q[17] = conformal_extrinsic_curvature[2][1];
+  q[18] = conformal_extrinsic_curvature[2][2];
+
+  // Set conformal spatial metric tensor derivatives.
+  q[19] = conformal_spatial_metric_der[0][0][0];
+  q[20] = conformal_spatial_metric_der[0][0][1];
+  q[21] = conformal_spatial_metric_der[0][0][2];
+  q[22] = conformal_spatial_metric_der[0][1][0];
+  q[23] = conformal_spatial_metric_der[0][1][1];
+  q[24] = conformal_spatial_metric_der[0][1][2];
+  q[25] = conformal_spatial_metric_der[0][2][0];
+  q[26] = conformal_spatial_metric_der[0][2][1];
+  q[27] = conformal_spatial_metric_der[0][2][2];
+
+  q[28] = conformal_spatial_metric_der[1][0][0];
+  q[29] = conformal_spatial_metric_der[1][0][1];
+  q[30] = conformal_spatial_metric_der[1][0][2];
+  q[31] = conformal_spatial_metric_der[1][1][0];
+  q[32] = conformal_spatial_metric_der[1][1][1];
+  q[33] = conformal_spatial_metric_der[1][1][2];
+  q[34] = conformal_spatial_metric_der[1][2][0];
+  q[35] = conformal_spatial_metric_der[1][2][1];
+  q[36] = conformal_spatial_metric_der[1][2][2];
+
+  q[37] = conformal_spatial_metric_der[2][0][0];
+  q[38] = conformal_spatial_metric_der[2][0][1];
+  q[39] = conformal_spatial_metric_der[2][0][2];
+  q[40] = conformal_spatial_metric_der[2][1][0];
+  q[41] = conformal_spatial_metric_der[2][1][1];
+  q[42] = conformal_spatial_metric_der[2][1][2];
+  q[43] = conformal_spatial_metric_der[2][2][0];
+  q[44] = conformal_spatial_metric_der[2][2][1];
+  q[45] = conformal_spatial_metric_der[2][2][2];
+
+  // Set conformal lapse function derivatives.
+  q[46] = conformal_lapse_der[0];
+  q[47] = conformal_lapse_der[1];
+  q[48] = conformal_lapse_der[2];
+
+  // Set conformal auxiliary vector.
+  q[49] = conformal_aux_vect[0];
+  q[50] = conformal_aux_vect[1];
+  q[51] = conformal_aux_vect[2];
+
+  // Set conformal shift gauge variables.
+  q[52] = conformal_shift[0];
+  q[53] = conformal_shift[1];
+  q[54] = conformal_shift[2];
+
+  // Set conformal shift vector derivatives.
+  q[55] = conformal_shift_der[0][0];
+  q[56] = conformal_shift_der[0][1];
+  q[57] = conformal_shift_der[0][2];
+  q[58] = conformal_shift_der[1][0];
+  q[59] = conformal_shift_der[1][1];
+  q[60] = conformal_shift_der[1][2];
+  q[61] = conformal_shift_der[2][0];
+  q[62] = conformal_shift_der[2][1];
+  q[63] = conformal_shift_der[2][2];
+
+  // Set BSSN conformal factor.
+  q[64] = bssn_conformal_fact;
+
+  // Set BSSN conformal factor first derivatives.
+  q[65] = bssn_conformal_fact_der[0];
+  q[66] = bssn_conformal_fact_der[1];
+  q[67] = bssn_conformal_fact_der[2];
+
+  // Set BSSN conformal factor second derivatives.
+  q[68] = bssn_conformal_fact_der2[0][0];
+  q[69] = bssn_conformal_fact_der2[0][1];
+  q[70] = bssn_conformal_fact_der2[0][2];
+  q[71] = bssn_conformal_fact_der2[1][0];
+  q[72] = bssn_conformal_fact_der2[1][1];
+  q[73] = bssn_conformal_fact_der2[1][2];
+  q[74] = bssn_conformal_fact_der2[2][0];
+  q[75] = bssn_conformal_fact_der2[2][1];
+  q[76] = bssn_conformal_fact_der2[2][2];
 }

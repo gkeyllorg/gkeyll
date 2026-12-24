@@ -135,6 +135,19 @@ struct gkyl_vlasov_collisions {
   // the momentum by this much, which does not add up over the run. The energies agree to
   // round-off.)
   bool write_coll_diagnostics;
+  // Whether to write the local exchange with the partners. A PKPM species or a fluid in the
+  // exchange (with partners that are not static; Newtonian or special relativistic) writes with
+  // each frame <app>-<species>_coll_exchange_<frame>.gkyl, the expansions of [R (3), R^0, Q]: the
+  // momentum R and the energy R^0 it gains from all its partners per unit volume and time, and
+  // Q = R^0 - v . R its heating in the frame of its flow (v its three-velocity; W Q is the heating
+  // in its rest frame), the closure of the exchange evaluated at the written state
+  // (gkyl_fluid_coll_cross_exchange) with the collision frequencies of that state. The exchanges
+  // of a pair are opposite, so the momentum and the energy of all the species of the exchange
+  // are conserved at every point. The collisions with static species are not in it. With the
+  // staggered split the written state is time centred, and so is the exchange: for a resolved
+  // relaxation (nu dt < 1) both are second order in the step. Host only; the evolution does not
+  // depend on it.
+  bool write_coll_exchange;
 
   // Function for computing self-collision frequency.
   void (*self_nu)(double t, const double *xn, double *fout, void *ctx);

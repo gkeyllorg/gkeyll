@@ -1600,6 +1600,7 @@ gkyl_vlasov_app_write_species(gkyl_vlasov_app *app, int sidx, double tm, int fra
   vlasov_op_split_sync(app); // the staggered split's source-updated state at tcurr
   vlasov_species_write(app, &app->species[sidx], tm, frame);
   vlasov_op_split_write_species(app, &app->species[sidx], tm, frame);
+  vm_coll_exchange_write_fields(app, &app->species[sidx], tm, frame);
 }
 
 void

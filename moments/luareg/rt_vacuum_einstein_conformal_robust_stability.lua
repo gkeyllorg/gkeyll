@@ -1,31 +1,36 @@
+-- Robust stability (the robust stability test of M. Alcubierre et al. (2004), Class. Quantum Grav.
+-- 21, 589) for the conformal first-order Bona-Masso vacuum Einstein equations with harmonic slicing
+-- and zero shift: Minkowski spacetime with every component perturbed by a smooth random field, the
+-- sum of 25 Fourier modes sin(2 pi m x + 2 pi s), m = 1 to 25, with amplitudes uniform in [0, A), A
+-- = 1e-10, and phases s uniform in [0, 1), drawn per component from math.random with seed 0. HLL
+-- flux, 50 cells on the periodic [-0.5, 0.5], to t = 1000. The state is [gamma-tilde_ij, alpha,
+-- K_ij, D-tilde_kij, A_k, V-tilde_i, beta^i, B_k^i, W, d_i W, d_i d_j W], with W = 1 before the
+-- perturbation. Variant of rt_vacuum_einstein_robust_stability for the conformal system.
+-- Figures of merit (50 cells, 52632 steps): the largest departure of any component from flat space
+-- (gamma_ij = delta_ij, alpha = 1, W = 1, the rest 0), 6.4e-10 at t = 0 and 1.6e-10 at t = 1000.
+-- Every block of the state decays. Lua twin of creg/rt_vacuum_einstein_conformal_robust_stability.c
+-- (other random numbers, other figures).
+
 local Moments = G0.Moments
-local VacuumEinsteinConformal = G0.Moments.Eq.VacuumEinsteinConformal
 
--- Spacetime parameters (using geometric units).
-mass1 = 0.5 -- Mass of the first black hole.
-mass2 = 0.5 -- Mass of the second black hole.
+-- Mathematical constants (dimensionless).
+pi = math.pi
 
-pos_x1 = 2.5 -- Position of the first black hole (x-direction).
-pos_y1 = 5.0 -- Position of the first black hole (y-direction).
-pos_z1 = 0.0 -- Position of the first black hole (z-direction).
-
-pos_x2 = 7.5 -- Position of the second black hole (x-direction).
-pos_y2 = 5.0 -- Position of the second black hole (y-direction).
-pos_z2 = 0.0 -- Position of the second black hole (z-direction).
+-- Physical constants (using normalized code units).
+amp = math.pow(10.0, -10.0) -- Perturbation amplitude.
+num_modes = 25 -- Number of random Fourier modes of the perturbation.
 
 -- Evolution parameters.
 excision_threshold = 0.3 -- Excision threshold (lapse).
-spacetime_slicing = G0.SpacetimeSlicing.OnePlusLog -- Spacetime slicing condition.
+spacetime_slicing = G0.SpacetimeSlicing.Harmonic -- Spacetime slicing condition.
 spacetime_evolution = G0.SpacetimeEvolution.Einstein -- Spacetime evolution system.
 
 -- Simulation parameters.
-Nx = 256 -- Cell count (x-direction).
-Ny = 256 -- Cell count (y-direction).
-Lx = 10.0 -- Domain size (x-direction).
-Ly = 10.0 -- Domain size (y-direction).
-cfl_frac = 0.8 -- CFL coefficient.
+Nx = 50 -- Cell count (x-direction).
+Lx = 1.0 -- Domain size (x-direction).
+cfl_frac = 0.95 -- CFL coefficient.
 
-t_end = 9.0 -- Final simulation time.
+t_end = 1000.0 -- Final simulation time.
 num_frames = 1 -- Number of output frames.
 field_energy_calcs = GKYL_MAX_INT -- Number of times to calculate field energy.
 integrated_mom_calcs = GKYL_MAX_INT -- Number of times to calculate integrated moments.
@@ -33,7 +38,7 @@ dt_failure_tol = 1.0e-4 -- Minimum allowable fraction of initial time-step.
 num_failures_max = 20 -- Maximum allowable number of consecutive small time-steps.
 
 -- Metric of the spacetime.
-local metric = Moments.Spacetime.BrillLindquist.new { mass1 = mass1, mass2 = mass2, posX1 = pos_x1, posY1 = pos_y1, posZ1 = pos_z1, posX2 = pos_x2, posY2 = pos_y2, posZ2 = pos_z2 }
+local metric = Moments.Spacetime.Minkowski.new { }
 
 momentApp = Moments.App.new {
   
@@ -43,85 +48,52 @@ momentApp = Moments.App.new {
   integratedMomentCalcs = integrated_mom_calcs,
   dtFailureTol = dt_failure_tol,
   numFailuresMax = num_failures_max,
-  lower = { 0.0, 0.0 },
-  upper = { Lx, Ly },
-  cells = { Nx, Ny },
+  lower = { -0.5 * Lx },
+  upper = { 0.5 * Lx },
+  cells = { Nx },
   cflFrac = cfl_frac,
 
   -- Decomposition for configuration space.
-  decompCuts = { 1, 1 }, -- Cuts in each coodinate direction (x- and y-directions).
+  decompCuts = { 1 }, -- Cuts in each coodinate direction (x- and y-directions).
   
   -- Boundary conditions for configuration space.
   geometry = Moments.Geometry.new {
     topology = { -- Kind of the edges of each direction.
-      { lower = G0.Topology.Physical, upper = G0.Topology.Physical }, -- x-direction.
-      { lower = G0.Topology.Physical, upper = G0.Topology.Physical }, -- y-direction.
+      { lower = G0.Topology.Periodic, upper = G0.Topology.Periodic }, -- x-direction.
     },
   },
 
-  -- Fluid.
-  fluid = Moments.Species.new {
-    equation = VacuumEinsteinConformal.new {
-      excisionThreshold = excision_threshold,
-      spacetimeSlicing = spacetime_slicing,
-      spacetimeEvolution = spacetime_evolution
-    },
+  -- Evolved spacetime.
+  spacetime = Moments.Spacetime.new {
+    evolve = true,
+    excisionThreshold = excision_threshold,
+    spacetimeSlicing = spacetime_slicing,
+    spacetimeEvolution = spacetime_evolution,
+    useConformal = true,
 
-    hasVacuumEinsteinConformal = true,
-    vacuumEinsteinConformalExcisionThreshold = excision_threshold,
-    vacuumEinsteinConformalSpacetimeSlicing = spacetime_slicing,
-    vacuumEinsteinConformalSpacetimeEvolution = spacetime_evolution,
-  
     -- Initial conditions function.
     init = function (t, xn)
       local x, y = xn[1], xn[2]
 
-      local conformal_lapse = metric:lapseFunction(0.0, x, y, 0.0)
-      local conformal_shift = metric:shiftVector(0.0, x, y, 0.0)
-      local conformal_spatial_metric = metric:spatialMetricTensor(0.0, x, y, 0.0)
-      local inv_conformal_spatial_metric = metric:invSpatialMetricTensor(0.0, x, y, 0.0)
-      local conformal_spatial_det = metric:spatialMetricDeterminant(0.0, x, y, 0.0)
-      local conformal_extrinsic_curvature = metric:extrinsicCurvatureTensor(0.0, x, y, 0.0,
-        math.pow(10.0, -8.0), math.pow(10.0, -8.0), math.pow(10.0, -8.0))
-      local in_excision_region = metric:excisionRegion(0.0, x, y, 0.0)
-      
-      local conformal_lapse_der = metric:lapseFunctionDer(0.0, x, y, 0.0,
-        math.pow(10.0, -8.0), math.pow(10.0, -8.0), math.pow(10.0, -8.0))
-      local conformal_shift_der = metric:shiftVectorDer(0.0, x, y, 0.0,
-        math.pow(10.0, -8.0), math.pow(10.0, -8.0), math.pow(10.0, -8.0))
-      local conformal_spatial_metric_der = metric:spatialMetricTensorDer(0.0, x, y, 0.0,
-        math.pow(10.0, -8.0), math.pow(10.0, -8.0), math.pow(10.0, -8.0))
-      
-      local conformal_fact = metric:conformalFactor(0.0, x, y, 0.0)
-      local bssn_conformal_fact = metric:bssnConformalFactor(0.0, x, y, 0.0)
+      local conformal_lapse = metric:lapseFunction(0.0, x, 0.0, 0.0)
+      local conformal_shift = metric:shiftVector(0.0, x, 0.0, 0.0)
+      local conformal_spatial_metric = metric:spatialMetricTensor(0.0, x, 0.0, 0.0)
+      local inv_conformal_spatial_metric = metric:invSpatialMetricTensor(0.0, x, 0.0, 0.0)
+      local conformal_spatial_det = metric:spatialMetricDeterminant(0.0, x, 0.0, 0.0)
+      local conformal_extrinsic_curvature = metric:extrinsicCurvatureTensor(0.0, x, 0.0, 0.0, 1.0, 1.0, 1.0)
+      local in_excision_region = metric:excisionRegion(0.0, x, 0.0, 0.0)
 
-      local conformal_fact_der = metric:conformalFactorDer(0.0, x, y, 0.0,
-        math.pow(10.0, -8.0), math.pow(10.0, -8.0), math.pow(10.0, -8.0))
-      local bssn_conformal_fact_der = metric:bssnConformalFactorDer(0.0, x, y, 0.0,
-        math.pow(10.0, -8.0), math.pow(10.0, -8.0), math.pow(10.0, -8.0))
-      local bssn_conformal_fact_der2 = metric:bssnConformalFactorDer2(0.0, x, y, 0.0,
-        math.pow(10.0, -8.0), math.pow(10.0, -8.0), math.pow(10.0, -8.0))
-    
-      for i = 1, 3 do
-        conformal_fact_der[i] = conformal_fact_der[i] / conformal_fact
-      end
+      local conformal_lapse_der = metric:lapseFunctionDer(0.0, x, 0.0, 0.0, 1.0, 1.0, 1.0)
+      local conformal_shift_der = metric:shiftVectorDer(0.0, x, 0.0, 0.0, 1.0, 1.0, 1.0)
+      local conformal_spatial_metric_der = metric:spatialMetricTensorDer(0.0, x, 0.0, 0.0, 1.0, 1.0, 1.0)
 
-      -- Set first and second conformal derivatives to zero, to improve stability.
-      for i = 1, 3 do
-        conformal_fact_der[i] = 0.0
-        bssn_conformal_fact_der[i] = 0.0
+      local conformal_fact = metric:conformalFactor(0.0, x, 0.0, 0.0)
+      local bssn_conformal_fact = metric:bssnConformalFactor(0.0, x, 0.0, 0.0)
 
-        for j = 1, 3 do
-          bssn_conformal_fact_der2[i][j] = 0.0
-        end
-      end
+      local conformal_fact_der = metric:conformalFactorDer( 0.0, x, 0.0, 0.0, 1.0, 1.0, 1.0)
+      local bssn_conformal_fact_der = metric:bssnConformalFactorDer(0.0, x, 0.0, 0.0, 1.0, 1.0, 1.0)
+      local bssn_conformal_fact_der2 = metric:bssnConformalFactorDer2(0.0, x, 0.0, 0.0, 1.0, 1.0, 1.0)
 
-      for i = 1, 3 do
-        for j = 1, 3 do
-          conformal_spatial_metric[i][j] = conformal_spatial_metric[i][j] / (conformal_fact * conformal_fact * conformal_fact * conformal_fact)
-          inv_conformal_spatial_metric[i][j] = inv_conformal_spatial_metric[i][j] * (conformal_fact * conformal_fact * conformal_fact * conformal_fact)
-        end
-      end
 
       for i = 1, 3 do
         for j = 1, 3 do
@@ -186,8 +158,6 @@ momentApp = Moments.App.new {
           conformal_aux_vect[i] = conformal_aux_vect[i] + conformal_spatial_metric_der_raised3[i][s][s]
           conformal_aux_vect[i] = conformal_aux_vect[i] - conformal_spatial_metric_der_raised1[s][s][i]
         end
-
-        conformal_aux_vect[i] = conformal_aux_vect[i] - 4.0 * conformal_fact_der[i]
       end
 
       local excision = 0.0
@@ -217,7 +187,7 @@ momentApp = Moments.App.new {
         excision = 1.0
       end
     
-      return conformal_spatial_metric[1][1], conformal_spatial_metric[1][2], conformal_spatial_metric[1][3],
+      local q = { conformal_spatial_metric[1][1], conformal_spatial_metric[1][2], conformal_spatial_metric[1][3],
         conformal_spatial_metric[2][1], conformal_spatial_metric[2][2], conformal_spatial_metric[2][3],
         conformal_spatial_metric[3][1], conformal_spatial_metric[3][2], conformal_spatial_metric[3][3],
         conformal_lapse,
@@ -243,13 +213,22 @@ momentApp = Moments.App.new {
         bssn_conformal_fact_der[1], bssn_conformal_fact_der[2], bssn_conformal_fact_der[3],
         bssn_conformal_fact_der2[1][1], bssn_conformal_fact_der2[1][2], bssn_conformal_fact_der2[1][3],
         bssn_conformal_fact_der2[2][1], bssn_conformal_fact_der2[2][2], bssn_conformal_fact_der2[2][3],
-        bssn_conformal_fact_der2[3][1], bssn_conformal_fact_der2[3][2], bssn_conformal_fact_der2[3][3]
-    end,
+        bssn_conformal_fact_der2[3][1], bssn_conformal_fact_der2[3][2], bssn_conformal_fact_der2[3][3] }
 
-    evolve = true, -- Evolve species?
-    forceLowOrderFlux = false, -- Use HLL fluxes.
-    bcx = { lower = { type = G0.SpeciesBc.bcCopy }, upper = { type = G0.SpeciesBc.bcCopy } }, -- Copy boundary conditions (x-direction).
-    bcy = { lower = { type = G0.SpeciesBc.bcCopy }, upper = { type = G0.SpeciesBc.bcCopy } } -- Copy boundary conditions (y-direction).
+      -- Random Fourier modes on every component: for each, the sum over m = 1, ..., num_modes of
+      -- amp r_m sin(2 pi m x + 2 pi s_m), with r_m and s_m uniform on [0, 1). The generator
+      -- restarts at every call, so that every call draws the same modes.
+      math.randomseed(0)
+      for i = 1, #q do
+        for m = 1, num_modes do
+          local r = math.random()
+          local s = math.random()
+          q[i] = q[i] + amp * r * math.sin((2.0 * pi * m * x) + (2.0 * pi * s))
+        end
+      end
+
+      return unpack(q)
+    end
   }
 }
 

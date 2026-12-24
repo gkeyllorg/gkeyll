@@ -1,24 +1,25 @@
 -- Two-stream instability of cold relativistic electron beams with DG special relativistic Euler
--- fluids and the Maxwell field of the Vlasov app (1x; c = 1). Two electron beams (RC equation of
--- state, Theta = 1e-4) of velocities +/- 0.9 c along x (Lorentz factor W = 2.294), each with half
--- of the density n0 = 1 in the laboratory frame. The ions are a neutralizing background that does
--- not move: they are not a species of the run, as in rt_vlasov_sr_twostream_1x1v, and the Maxwell
--- field advances E from the current of the beams. The electrostatic modes of cold beams obey 1 =
--- omega_b^2 [1 / (omega - k v)^2 + 1 / (omega + k v)^2], with omega_b^2 = n0 q^2 / (2 epsilon_0 m
--- W^3) the plasma frequency of a beam with its longitudinal mass W^3 m: they grow for k v < sqrt(2)
--- omega_b, fastest at k v = (sqrt(3) / 2) omega_b, the mode of the domain, at the rate omega_b / 2
--- = 0.10175. The velocities of both beams are perturbed by 1e-6 c cos(k x), and there is no field
--- at t = 0. The fluid-field coupling is the staggered operator split with the implicit
--- fluid-Maxwell source step.
+-- fluids and the Maxwell field of the Vlasov app (1x; c = 1). Two electron beams (Synge gas with
+-- three velocity dimensions, Theta = 1e-4) of velocities +/- 0.9 c along x (Lorentz factor W =
+-- 2.294), each with half of the density n0 = 1 in the laboratory frame. The ions are a neutralizing
+-- background that does not move: they are not a species of the run, as in
+-- rt_vlasov_sr_twostream_1x1v, and the Maxwell field advances E from the current of the beams. The
+-- electrostatic modes of cold beams obey 1 = omega_b^2 [1 / (omega - k v)^2 + 1 / (omega + k v)^2],
+-- with omega_b^2 = n0 q^2 / (2 epsilon_0 m W^3) the plasma frequency of a beam with its
+-- longitudinal mass W^3 m: they grow for k v < sqrt(2) omega_b, fastest at k v = (sqrt(3) / 2)
+-- omega_b, the mode of the domain, at the rate omega_b / 2 = 0.10175. The velocities of both beams
+-- are perturbed by 1e-6 c cos(k x), and there is no field at t = 0. The fluid-field coupling is the
+-- staggered operator split with the implicit fluid-Maxwell source step.
 --
 -- Figures of merit (64 cells, to t = 90, 539 steps): the amplitude of E_x grows at the rate
 -- 0.10167, half of the slope of the logarithm of the E_x field energy (epsilon_0 / 2) int E_x^2 dx
--- over 60 <= t <= 90, where that energy rises from 6.2e-7 to 2.7e-4 (the energy tau of the beams is
+-- over 60 <= t <= 90, where that energy rises from 6.4e-7 to 2.7e-4 (the energy tau of the beams is
 -- 41.5). The energy of the staggered state, the field energy and the fluid energies tau
--- (x-op_split_energy.gkyl, column 0), less the change at the step changes (column 3, 8.2e-9 of the
--- total, at the shortened last step), changes by less than 2e-13 of its value (round-off); the
--- written field and fluid energies, those of the time-centred state, are lower by the oscillation
--- energy of column 1, at most 1.9e-8 of the total. The totals of D change by less than 1e-13.
+-- (x-op_split_energy.gkyl, column 0), less the work of the kicks (column 3: 1.3e-13 of the total
+-- over the steps of one length, and 1.1e-9 at the shortened last step), changes by less than 2e-13
+-- of its value (round-off); the written field and fluid energies, those of the time-centred state,
+-- are lower by the oscillation energy of column 1, at most 4.0e-9 of the total. The totals of D
+-- change by less than 1e-13.
 local Vlasov = G0.Vlasov
 local SrEuler = G0.Vlasov.Eq.SrEuler
 
@@ -56,11 +57,11 @@ integrated_L2_f_calcs = GKYL_MAX_INT -- Number of times to calculate integrated 
 dt_failure_tol = 1.0e-4 -- Minimum allowable fraction of initial time-step.
 num_failures_max = 20 -- Maximum allowable number of consecutive small time-steps.
 
--- Electron beam along +x (RC equation of state, HLLC fluxes).
-elc_r_euler = SrEuler.new { eos = G0.SrEulerEOS.RC, gasGamma = 5.0 / 3.0, vdim = 3, rpType = G0.SrEulerRP.HLLC }
+-- Electron beam along +x (Synge gas, HLLC fluxes).
+elc_r_euler = SrEuler.new { eos = G0.SrEulerEOS.Synge, vdim = 3, rpType = G0.SrEulerRP.HLLC }
 
--- Electron beam along -x (RC equation of state, HLLC fluxes).
-elc_l_euler = SrEuler.new { eos = G0.SrEulerEOS.RC, gasGamma = 5.0 / 3.0, vdim = 3, rpType = G0.SrEulerRP.HLLC }
+-- Electron beam along -x (Synge gas, HLLC fluxes).
+elc_l_euler = SrEuler.new { eos = G0.SrEulerEOS.Synge, vdim = 3, rpType = G0.SrEulerRP.HLLC }
 
 vlasovApp = Vlasov.App.new {
 

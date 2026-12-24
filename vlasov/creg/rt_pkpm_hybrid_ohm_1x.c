@@ -24,7 +24,12 @@
 // the drive in the rate), R(z) = [1/3 + (2/3) (3/4 + (1/4)/(1 + z))/(1 + z/4)]/(1 + 2 z/3) the
 // factor of the three backward-Euler stage steps of a step with z = nu dt. The constraints
 // [M0(F), M1(F), (M2(F) + 2 M0(G))/3, int M0_perp dw] of both PKPM species hold to 5e-15 of
-// [1, 0, 1, 0], and the first harmonic stays zero.
+// [1, 0, 1, 0], and the first harmonic stays zero. The pair writes the fields of the exchange
+// (write_coll_exchange: x-elc_coll_exchange_N and x-ion_coll_exchange_N, [R (3), R^0, Q], the
+// closure at the written state): the friction R_e,x = K (u_i - u_e) = -7.5e-6 closes Ohm's law,
+// rho_e a_e + q_e n E_x + R_e,x = 0 to 1.1e-14 of e n E0, the gains of the pair are opposite
+// (exactly), and their heating Q_e + Q_i is the heat of the drive, K (u_e - u_i)^2 = 2.25e-9, to
+// round-off; the states are those of the run without the fields, bit for bit.
 
 #include <math.h>
 #include <stdio.h>
@@ -423,6 +428,7 @@ main(int argc, char **argv)
         .cross_nu = {evalNuElcIon},
         .cross_nu_ctx = {&ctx},
         .is_implicit = true,
+        .write_coll_exchange = true,
       },
   };
   struct gkyl_vlasov_fluid_species elc_fluid = {
@@ -453,6 +459,7 @@ main(int argc, char **argv)
         .collide_with = {"elc"},
         .cross_nu = {evalNuIonElc},
         .cross_nu_ctx = {&ctx},
+        .write_coll_exchange = true,
       },
   };
 

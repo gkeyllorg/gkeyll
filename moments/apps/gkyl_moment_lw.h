@@ -111,4 +111,11 @@ void gkyl_register_spacetime_slicing_types(lua_State *L);
  */
 void gkyl_register_spacetime_evolution_types(lua_State *L);
 
+/**
+* Add spacetime shift condition type flags for Einstein equations into Lua interpreter.
+*
+* @param L Lua state to use.
+ */
+void gkyl_register_spacetime_shift_condition_types(lua_State *L);
+
 #endif

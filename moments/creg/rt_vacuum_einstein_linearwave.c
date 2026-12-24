@@ -1,3 +1,14 @@
+// Linear gravitational wave (the linear wave test of M. Alcubierre et al. (2004), Class. Quantum
+// Grav. 21, 589) for the first-order Bona-Masso vacuum Einstein equations with harmonic slicing and
+// zero shift: on Minkowski spacetime, g_yy = 1 + b and g_zz = 1 - b with b = A sin(2 pi (x + t)), A
+// = 1e-8, a wave that travels towards -x. HLL flux, 50 cells on the periodic [-0.5, 0.5], to t =
+// 1000 (1000 periods). The state is [gamma_ij, alpha, K_ij, D_kij, A_k, V_i, beta^i, B_k^i].
+// Figures of merit (50 cells, 52632 steps): the amplitude ratio and the phase lag (radians) at t =
+// 1000 of the sin(2 pi x) mode of b = g_yy - 1 against t = 0, and the largest |b(t = 1000) - b(t =
+// 0)| / A: 0.893, 0.545, 0.566 (100 cells: 0.983, 0.122, 0.189; 200 cells: 0.997, 0.0237, 0.0874).
+// The figures of 1 - g_zz are the same, and |alpha - 1| at t = 1000 is below 3e-10 at the three
+// resolutions. Lua twin: luareg/rt_vacuum_einstein_linearwave.lua.
+
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -8,7 +19,6 @@
 #include <gkyl_moment_comms.h>
 #include <gkyl_moment_run.h>
 #include <gkyl_util.h>
-#include <gkyl_wv_vacuum_einstein.h>
 #include <gkyl_gr_minkowski.h>
 
 #include <gkyl_null_comm.h>
@@ -152,6 +162,7 @@ evalVacuumEinsteinInit(
   spacetime->excision_region_func(spacetime, 0.0, x, 0.0, 0.0, &in_excision_region);
 
   spacetime->spatial_metric_tensor_func(spacetime, 0.0, x, 0.0, 0.0, &spatial_metric);
+  spacetime->spatial_inv_metric_tensor_func(spacetime, 0.0, x, 0.0, 0.0, &inv_spatial_metric);
   spacetime->extrinsic_curvature_tensor_func(
     spacetime, 0.0, x, 0.0, 0.0, 1.0, 1.0, 1.0, &extrinsic_curvature
   );
@@ -179,7 +190,7 @@ evalVacuumEinsteinInit(
 
   spatial_det = 1.0 - (b * b);
   inv_spatial_metric[1][1] = 1.0 / (1.0 + b);
-  inv_spatial_metric[2][2] = 1.0 / (1.0 + b);
+  inv_spatial_metric[2][2] = 1.0 / (1.0 - b);
 
   for (int i = 0; i < 3; i++) {
     for (int j = 0; j < 3; j++) {
@@ -366,25 +377,6 @@ main(int argc, char **argv)
 
   int NX = APP_ARGS_CHOOSE(app_args.xcells[0], ctx.Nx);
 
-  // Einstein equations.
-  struct gkyl_wv_eqn *vacuum_einstein = gkyl_wv_vacuum_einstein_new(
-    ctx.excision_threshold, ctx.spacetime_slicing, ctx.spacetime_evolution, app_args.use_gpu
-  );
-
-  struct gkyl_moment_species einstein = {
-    .name = "vacuum_einstein",
-    .equation = vacuum_einstein,
-
-    .init = evalVacuumEinsteinInit,
-    .force_low_order_flux = false, // Use HLL fluxes.
-    .ctx = &ctx,
-
-    .has_vacuum_einstein = true,
-    .vacuum_einstein_excision_threshold = ctx.excision_threshold,
-    .vacuum_einstein_spacetime_slicing = ctx.spacetime_slicing,
-    .vacuum_einstein_spacetime_evolution = ctx.spacetime_evolution,
-  };
-
   // Create global range.
   // Moment app.
   struct gkyl_moment app_inp = {
@@ -400,10 +392,17 @@ main(int argc, char **argv)
 
     .cfl_frac = ctx.cfl_frac,
 
-    .num_species = 1,
-    .species = {einstein},
-
     .geometry = {.topology = {{.lower = GKYL_TOPOLOGY_PERIODIC, .upper = GKYL_TOPOLOGY_PERIODIC}}},
+
+    .spacetime =
+      {
+        .evolve = true,
+        .excision_threshold = ctx.excision_threshold,
+        .spacetime_slicing = ctx.spacetime_slicing,
+        .spacetime_evolution = ctx.spacetime_evolution,
+        .init = evalVacuumEinsteinInit,
+        .ctx = &ctx,
+      },
 
     .parallelism = {.use_gpu = app_args.use_gpu, .cuts = {app_args.cuts[0]}, .comm = comm},
   };
@@ -426,7 +425,6 @@ main(int argc, char **argv)
   int status = gkyl_moment_run_simulation(&run_inp);
 
   gkyl_moment_comms_release(comm);
-  gkyl_wv_eqn_release(vacuum_einstein);
   gkyl_gr_spacetime_release(ctx.spacetime);
 
 #ifdef GKYL_HAVE_MPI

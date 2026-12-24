@@ -1,31 +1,40 @@
+-- Linear gravitational wave (the linear wave test of M. Alcubierre et al. (2004), Class. Quantum
+-- Grav. 21, 589) for the first-order Bona-Masso vacuum Einstein equations with harmonic slicing and
+-- the integrated Gamma-driver (c = 0.375, the square of the ratio of the shift speed to the gauge
+-- speed, so mu = 0.375 alpha^2, and eta = 1): on Minkowski spacetime, g_yy = 1 + b and g_zz = 1 - b
+-- with b = A sin(2 pi (x + t)), A = 1e-8, a wave that travels towards -x, with zero initial shift.
+-- HLL flux, 50 cells on the periodic [-0.5, 0.5], to t = 1000 (1000 periods). The state is
+-- [gamma_ij, alpha, K_ij, D_kij, A_k, V_i, beta^i, B_k^i].
+-- Figures of merit (50 cells, 52632 steps): the amplitude ratio and the phase lag (radians) at t =
+-- 1000 of the sin(2 pi x) mode of b = g_yy - 1 against t = 0, and the largest |b(t = 1000) - b(t =
+-- 0)| / A: 0.893, 0.545, 0.566 (100 cells: 0.983, 0.122, 0.189; 200 cells: 0.997, 0.0237, 0.0878).
+-- The figures of 1 - g_zz are the same, |alpha - 1| at t = 1000 is below 3e-10, and the largest
+-- |beta^x| at t = 1000 is 6.6e-13 (100 cells: 7.4e-13; 200 cells: 7.6e-13), of order A^2; beta^y
+-- and beta^z stay zero. Variant of rt_vacuum_einstein_linearwave with the Gamma-driver. Lua twin of
+-- creg/rt_vacuum_einstein_gamma_driver_linearwave.c.
+
 local Moments = G0.Moments
-local VacuumEinstein = G0.Moments.Eq.VacuumEinstein
 
--- Spacetime parameters (using geometric units).
-mass1 = 0.5 -- Mass of the first black hole.
-mass2 = 0.5 -- Mass of the second black hole.
+-- Mathematical constants (dimensionless).
+pi = math.pi
 
-pos_x1 = 2.5 -- Position of the first black hole (x-direction).
-pos_y1 = 5.0 -- Position of the first black hole (y-direction).
-pos_z1 = 0.0 -- Position of the first black hole (z-direction).
-
-pos_x2 = 7.5 -- Position of the second black hole (x-direction).
-pos_y2 = 5.0 -- Position of the second black hole (y-direction).
-pos_z2 = 0.0 -- Position of the second black hole (z-direction).
+-- Physical constants (using normalized code units).
+amp = math.pow(10.0, -8.0) -- Wave amplitude.
 
 -- Evolution parameters.
 excision_threshold = 0.3 -- Excision threshold (lapse).
-spacetime_slicing = G0.SpacetimeSlicing.OnePlusLog -- Spacetime slicing condition.
+spacetime_slicing = G0.SpacetimeSlicing.Harmonic -- Spacetime slicing condition.
 spacetime_evolution = G0.SpacetimeEvolution.Einstein -- Spacetime evolution system.
+shift_condition = G0.SpacetimeShiftCondition.GammaDriver -- Spacetime shift condition.
+shift_driver_c = 0.375 -- Square of the ratio of the shift speed to the gauge speed.
+shift_driver_eta = 1.0 -- Damping rate of the Gamma-driver.
 
 -- Simulation parameters.
-Nx = 256 -- Cell count (x-direction).
-Ny = 256 -- Cell count (y-direction).
-Lx = 10.0 -- Domain size (x-direction).
-Ly = 10.0 -- Domain size (y-direction).
-cfl_frac = 0.8 -- CFL coefficient.
+Nx = 50 -- Cell count (x-direction).
+Lx = 1.0 -- Domain size (x-direction).
+cfl_frac = 0.95 -- CFL coefficient.
 
-t_end = 10.0 -- Final simulation time.
+t_end = 1000.0 -- Final simulation time.
 num_frames = 1 -- Number of output frames.
 field_energy_calcs = GKYL_MAX_INT -- Number of times to calculate field energy.
 integrated_mom_calcs = GKYL_MAX_INT -- Number of times to calculate integrated moments.
@@ -33,7 +42,7 @@ dt_failure_tol = 1.0e-4 -- Minimum allowable fraction of initial time-step.
 num_failures_max = 20 -- Maximum allowable number of consecutive small time-steps.
 
 -- Metric of the spacetime.
-local metric = Moments.Spacetime.BrillLindquist.new { mass1 = mass1, mass2 = mass2, posX1 = pos_x1, posY1 = pos_y1, posZ1 = pos_z1, posX2 = pos_x2, posY2 = pos_y2, posZ2 = pos_z2 }
+local metric = Moments.Spacetime.Minkowski.new { }
 
 momentApp = Moments.App.new {
   
@@ -43,54 +52,60 @@ momentApp = Moments.App.new {
   integratedMomentCalcs = integrated_mom_calcs,
   dtFailureTol = dt_failure_tol,
   numFailuresMax = num_failures_max,
-  lower = { 0.0, 0.0 },
-  upper = { Lx, Ly },
-  cells = { Nx, Ny },
+  lower = { -0.5 * Lx },
+  upper = { 0.5 * Lx },
+  cells = { Nx },
   cflFrac = cfl_frac,
 
   -- Decomposition for configuration space.
-  decompCuts = { 1, 1 }, -- Cuts in each coodinate direction (x- and y-directions).
+  decompCuts = { 1 }, -- Cuts in each coodinate direction (x- and y-directions).
   
   -- Boundary conditions for configuration space.
   geometry = Moments.Geometry.new {
     topology = { -- Kind of the edges of each direction.
-      { lower = G0.Topology.Physical, upper = G0.Topology.Physical }, -- x-direction.
-      { lower = G0.Topology.Physical, upper = G0.Topology.Physical }, -- y-direction.
+      { lower = G0.Topology.Periodic, upper = G0.Topology.Periodic }, -- x-direction.
     },
   },
 
-  -- Fluid.
-  fluid = Moments.Species.new {
-    equation = VacuumEinstein.new {
-      excisionThreshold = excision_threshold,
-      spacetimeSlicing = spacetime_slicing,
-      spacetimeEvolution = spacetime_evolution
-    },
+  -- Evolved spacetime.
+  spacetime = Moments.Spacetime.new {
+    evolve = true,
+    excisionThreshold = excision_threshold,
+    spacetimeSlicing = spacetime_slicing,
+    spacetimeEvolution = spacetime_evolution,
+    shiftCondition = shift_condition,
+    shiftDriverC = shift_driver_c,
+    shiftDriverEta = shift_driver_eta,
 
-    hasVacuumEinstein = true,
-    vacuumEinsteinExcisionThreshold = excision_threshold,
-    vacuumEinsteinSpacetimeSlicing = spacetime_slicing,
-    vacuumEinsteinSpacetimeEvolution = spacetime_evolution,
-  
     -- Initial conditions function.
     init = function (t, xn)
       local x, y = xn[1], xn[2]
 
-      local lapse = metric:lapseFunction(0.0, x, y, 0.0)
-      local shift = metric:shiftVector(0.0, x, y, 0.0)
-      local spatial_metric = metric:spatialMetricTensor(0.0, x, y, 0.0)
-      local inv_spatial_metric = metric:invSpatialMetricTensor(0.0, x, y, 0.0)
-      local spatial_det = metric:spatialMetricDeterminant(0.0, x, y, 0.0)
-      local extrinsic_curvature = metric:extrinsicCurvatureTensor(0.0, x, y, 0.0,
-        math.pow(10.0, -8.0), math.pow(10.0, -8.0), math.pow(10.0, -8.0))
-      local in_excision_region = metric:excisionRegion(0.0, x, y, 0.0)
-      
-      local lapse_der = metric:lapseFunctionDer(0.0, x, y, 0.0,
-        math.pow(10.0, -8.0), math.pow(10.0, -8.0), math.pow(10.0, -8.0))
-      local shift_der = metric:shiftVectorDer(0.0, x, y, 0.0,
-        math.pow(10.0, -8.0), math.pow(10.0, -8.0), math.pow(10.0, -8.0))
-      local spatial_metric_der = metric:spatialMetricTensorDer(0.0, x, y, 0.0,
-        math.pow(10.0, -8.0), math.pow(10.0, -8.0), math.pow(10.0, -8.0))
+      local lapse = metric:lapseFunction(0.0, x, 0.0, 0.0)
+      local shift = metric:shiftVector(0.0, x, 0.0, 0.0)
+      local spatial_metric = metric:spatialMetricTensor(0.0, x, 0.0, 0.0)
+      local inv_spatial_metric = metric:invSpatialMetricTensor(0.0, x, 0.0, 0.0)
+      local spatial_det = metric:spatialMetricDeterminant(0.0, x, 0.0, 0.0)
+      local extrinsic_curvature = metric:extrinsicCurvatureTensor(0.0, x, 0.0, 0.0, 1.0, 1.0, 1.0)
+      local in_excision_region = metric:excisionRegion(0.0, x, 0.0, 0.0)
+
+      local lapse_der = metric:lapseFunctionDer(0.0, x, 0.0, 0.0, 1.0, 1.0, 1.0)
+      local shift_der = metric:shiftVectorDer(0.0, x, 0.0, 0.0, 1.0, 1.0, 1.0)
+      local spatial_metric_der = metric:spatialMetricTensorDer(0.0, x, 0.0, 0.0, 1.0, 1.0, 1.0)
+
+      b = amp * math.sin(2.0 * pi * x)
+      spatial_metric[2][2] = 1.0 + b
+      spatial_metric[3][3] = 1.0 - b
+
+      extrinsic_curvature[2][2] = -amp * pi * math.cos(2.0 * pi * x)
+      extrinsic_curvature[3][3] = amp * pi * math.cos(2.0 * pi * x)
+
+      spatial_metric_der[1][2][2] = 2.0 * amp * pi * math.cos(2.0 * pi * x)
+      spatial_metric_der[1][3][3] = -2.0 * amp * pi * math.cos(2.0 * pi * x)
+
+      spatial_det = 1.0 - (b * b)
+      inv_spatial_metric[2][2] = 1.0 / (1.0 + b)
+      inv_spatial_metric[3][3] = 1.0 / (1.0 - b)
 
       for i = 1, 3 do
         for j = 1, 3 do
@@ -198,12 +213,7 @@ momentApp = Moments.App.new {
         shift_der[1][1], shift_der[1][2], shift_der[1][3],
         shift_der[2][1], shift_der[2][2], shift_der[2][3],
         shift_der[3][1], shift_der[3][2], shift_der[3][3]
-    end,
-
-    evolve = true, -- Evolve species?
-    forceLowOrderFlux = false, -- Use HLL fluxes.
-    bcx = { lower = { type = G0.SpeciesBc.bcCopy }, upper = { type = G0.SpeciesBc.bcCopy } }, -- Copy boundary conditions (x-direction).
-    bcy = { lower = { type = G0.SpeciesBc.bcCopy }, upper = { type = G0.SpeciesBc.bcCopy } } -- Copy boundary conditions (y-direction).
+    end
   }
 }
 

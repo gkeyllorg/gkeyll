@@ -19,6 +19,21 @@ struct wv_vacuum_einstein_conformal {
 };
 
 /**
+* Is the state excised? A cell is excised where its lapse is below the excision threshold, and,
+* whatever the threshold, where it holds the zero state (lapse zero) that the initial data and the
+* source step leave in the cells they excise.
+*
+* @param excision_threshold Excision threshold (lapse).
+* @param q Conserved variable vector.
+* @return Whether the state is excised.
+*/
+GKYL_CU_DH static inline bool
+gkyl_vacuum_einstein_conformal_is_excised(double excision_threshold, const double q[77])
+{
+  return (q[9] < excision_threshold) || (q[9] == 0.0);
+}
+
+/**
 * Compute flux vector. Assumes rotation to local coordinate system.
 *
 * @param excision_threshold Excision threshold (lapse).
@@ -39,19 +54,22 @@ GKYL_CU_D void gkyl_vacuum_einstein_conformal_flux(
 * @param inv_spatial_metric Inverse spatial metric tensor (output).
 */
 GKYL_CU_D void gkyl_vacuum_einstein_conformal_inv_spatial_metric(
-  const double q[77], double ***inv_conformal_spatial_metric
+  const double q[77], double inv_conformal_spatial_metric[3][3]
 );
 
 /**
-* Compute maximum absolute wave speed.
+* Compute the maximum absolute wave speed along the first num_dirs coordinate directions: 3 for
+* the cell, 1 for a face whose state is in the face frame (normal first).
 *
 * @param excision_threshold Excision threshold (lapse).
 * @param spacetime_slicing Spacetime slicing condition.
 * @param q Conserved variable vector.
+* @param num_dirs Number of coordinate directions, from the first.
 * @return Maximum absolute wave speed for a given q.
 */
 GKYL_CU_D static inline double gkyl_vacuum_einstein_conformal_max_abs_speed(
-  double excision_threshold, enum gkyl_spacetime_slicing spacetime_slicing, const double q[77]
+  double excision_threshold, enum gkyl_spacetime_slicing spacetime_slicing, const double q[77],
+  int num_dirs
 );
 
 /**
@@ -316,6 +334,20 @@ GKYL_CU_D static inline void vacuum_einstein_conformal_cons_to_diag(
 */
 GKYL_CU_DH static inline void vacuum_einstein_conformal_source(
   const struct gkyl_wv_eqn *eqn, const double *qin, double *sout
+);
+
+/**
+* Advance a state over a time step by the source alone: the three stages of the strong-stability
+* preserving Runge-Kutta method of third order, each an Euler step of the source. A stage leaves a
+* cell whose lapse is below the excision threshold as it is, and empties (sets to zero) a cell
+* whose lapse it takes below the threshold.
+*
+* @param eqn Base equation object.
+* @param dt Time step.
+* @param q Conserved variable vector; updated in place.
+*/
+static void vacuum_einstein_conformal_source_step(
+  const struct gkyl_wv_eqn *eqn, double dt, double *q
 );
 
 /**

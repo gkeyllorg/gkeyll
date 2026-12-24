@@ -1,3 +1,13 @@
+// Gauge wave (the gauge wave test of M. Alcubierre et al. (2004), Class. Quantum Grav. 21, 589) for
+// the first-order Bona-Masso vacuum Einstein equations with harmonic slicing and zero shift: flat
+// spacetime in the coordinates of g_xx = H and alpha = sqrt(H), H = 1 + A sin(2 pi (x + t)), A =
+// 0.01, a gauge wave that travels towards -x. HLL flux, 50 cells on the periodic [-0.5, 0.5], to t
+// = 1000 (1000 periods). The state is [gamma_ij, alpha, K_ij, D_kij, A_k, V_i, beta^i, B_k^i].
+// Figures of merit (50 cells, 52518 steps) at t = 1000: the amplitude ratio of the sin(2 pi x) mode
+// of b = g_xx - 1 against t = 0, the mean of b / A and the largest |alpha^2 - g_xx| / A (both zero
+// for the exact solution): 0.902, 0.846, 0.851 (100 cells: 0.988, 0.462, 0.467; 200 cells: 1.000,
+// 0.234, 0.237). Lua twin: luareg/rt_vacuum_einstein_gaugewave.lua.
+
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -8,9 +18,7 @@
 #include <gkyl_moment_comms.h>
 #include <gkyl_moment_run.h>
 #include <gkyl_util.h>
-#include <gkyl_wv_vacuum_einstein.h>
 #include <gkyl_gr_minkowski.h>
-#include <gkyl_gr_blackhole.h>
 
 #include <gkyl_null_comm.h>
 
@@ -21,14 +29,12 @@
 
 #include <rt_arg_parse.h>
 
-struct einstein_kerr_ctx {
-  // Spacetime parameters (using geometric units).
-  double mass; // Mass of the black hole.
-  double spin; // Spin of the black hole.
+struct einstein_gaugewave_ctx {
+  // Mathematical constants (dimensionless).
+  double pi;
 
-  double pos_x; // Position of the black hole (x-direction).
-  double pos_y; // Position of the black hole (y-direction).
-  double pos_z; // Position of the black hole (z-direction).
+  // Physical constants (using normalized code units).
+  double amp; // Wave amplitude.
 
   // Pointer to spacetime metric.
   struct gkyl_gr_spacetime *spacetime;
@@ -40,9 +46,7 @@ struct einstein_kerr_ctx {
 
   // Simulation parameters.
   int Nx; // Cell count (x-direction).
-  int Ny; // Cell count (y-direction).
   double Lx; // Domain size (x-direction).
-  double Ly; // Domain size (y-direction).
   double cfl_frac; // CFL coefficient.
 
   double t_end; // Final simulation time.
@@ -53,56 +57,46 @@ struct einstein_kerr_ctx {
   int num_failures_max; // Maximum allowable number of consecutive small time-steps.
 };
 
-struct einstein_kerr_ctx
+struct einstein_gaugewave_ctx
 create_ctx(void)
 {
-  // Spacetime parameters (using geometric units).
-  double mass = 0.5; // Mass of the black hole.
-  double spin = -0.3; // Spin of the black hole.
+  // Mathematical constants (dimensionless).
+  double pi = M_PI;
 
-  double pos_x = 5.0; // Position of the black hole (x-direction).
-  double pos_y = 5.0; // Position of the black hole (y-direction).
-  double pos_z = 0.0; // Position of the black hole (z-direction).
+  // Physical constants (using normalized code units).
+  double amp = pow(10.0, -2.0); // Wave amplitude.
 
   // Pointer to spacetime metric.
-  struct gkyl_gr_spacetime *spacetime =
-    gkyl_gr_blackhole_new(false, mass, spin, pos_x, pos_y, pos_z);
+  struct gkyl_gr_spacetime *spacetime = gkyl_gr_minkowski_new(false);
 
   // Evolution parameters.
   double excision_threshold = 0.3; // Excision threshold (lapse).
   enum gkyl_spacetime_slicing spacetime_slicing =
-    GKYL_1PLUSLOG_SLICING; // Spacetime slicing condition.
+    GKYL_HARMONIC_SLICING; // Spacetime slicing condition.
   enum gkyl_spacetime_evolution spacetime_evolution =
     GKYL_EINSTEIN_EVOLUTION; // Spacetime evolution system.
 
   // Simulation parameters.
-  int Nx = 256; // Cell count (x-direction).
-  int Ny = 256; // Cell count (y-direction).
-  double Lx = 10.0; // Domain size (x-direction).
-  double Ly = 10.0; // Domain size (y-direction).
-  double cfl_frac = 0.8; // CFL coefficient.
+  int Nx = 50; // Cell count (x-direction).
+  double Lx = 1.0; // Domain size (x-direction).
+  double cfl_frac = 0.95; // CFL coefficient.
 
-  double t_end = 10.0; // Final simulation time.
+  double t_end = 1000.0; // Final simulation time.
   int num_frames = 1; // Number of output frames.
   int field_energy_calcs = INT_MAX; // Number of times to calculate field energy.
   int integrated_mom_calcs = INT_MAX; // Number of times to calculate integrated moments.
   double dt_failure_tol = 1.0e-4; // Minimum allowable fraction of initial time-step.
   int num_failures_max = 20; // Maximum allowable number of consecutive small time-steps.
 
-  struct einstein_kerr_ctx ctx = {
-    .mass = mass,
-    .spin = spin,
-    .pos_x = pos_x,
-    .pos_y = pos_y,
-    .pos_z = pos_z,
+  struct einstein_gaugewave_ctx ctx = {
+    .pi = pi,
+    .amp = amp,
     .spacetime = spacetime,
     .excision_threshold = excision_threshold,
     .spacetime_slicing = spacetime_slicing,
     .spacetime_evolution = spacetime_evolution,
     .Nx = Nx,
-    .Ny = Ny,
     .Lx = Lx,
-    .Ly = Ly,
     .cfl_frac = cfl_frac,
     .t_end = t_end,
     .num_frames = num_frames,
@@ -120,9 +114,11 @@ evalVacuumEinsteinInit(
   double t, const double *GKYL_RESTRICT xn, double *GKYL_RESTRICT fout, void *ctx
 )
 {
-  double x = xn[0], y = xn[1];
-  struct einstein_kerr_ctx *app = ctx;
+  double x = xn[0];
+  struct einstein_gaugewave_ctx *app = ctx;
 
+  double pi = app->pi;
+  double amp = app->amp;
   struct gkyl_gr_spacetime *spacetime = app->spacetime;
 
   double spatial_det, lapse;
@@ -159,28 +155,41 @@ evalVacuumEinsteinInit(
     }
   }
 
-  spacetime->spatial_metric_det_func(spacetime, 0.0, x, y, 0.0, &spatial_det);
-  spacetime->lapse_function_func(spacetime, 0.0, x, y, 0.0, &lapse);
-  spacetime->shift_vector_func(spacetime, 0.0, x, y, 0.0, &shift);
-  spacetime->excision_region_func(spacetime, 0.0, x, y, 0.0, &in_excision_region);
+  spacetime->spatial_metric_det_func(spacetime, 0.0, x, 0.0, 0.0, &spatial_det);
+  spacetime->lapse_function_func(spacetime, 0.0, x, 0.0, 0.0, &lapse);
+  spacetime->shift_vector_func(spacetime, 0.0, x, 0.0, 0.0, &shift);
+  spacetime->excision_region_func(spacetime, 0.0, x, 0.0, 0.0, &in_excision_region);
 
-  spacetime->spatial_metric_tensor_func(spacetime, 0.0, x, y, 0.0, &spatial_metric);
-  spacetime->spatial_inv_metric_tensor_func(spacetime, 0.0, x, y, 0.0, &inv_spatial_metric);
+  spacetime->spatial_metric_tensor_func(spacetime, 0.0, x, 0.0, 0.0, &spatial_metric);
+  spacetime->spatial_inv_metric_tensor_func(spacetime, 0.0, x, 0.0, 0.0, &inv_spatial_metric);
   spacetime->extrinsic_curvature_tensor_func(
-    spacetime, 0.0, x, y, 0.0, pow(10.0, -8.0), pow(10.0, -8.0), pow(10.0, -8.0),
-    &extrinsic_curvature
+    spacetime, 0.0, x, 0.0, 0.0, 1.0, 1.0, 1.0, &extrinsic_curvature
   );
 
   spacetime->lapse_function_der_func(
-    spacetime, 0.0, x, y, 0.0, pow(10.0, -8.0), pow(10.0, -8.0), pow(10.0, -8.0), &lapse_der
+    spacetime, 0.0, x, 0.0, 0.0, pow(10.0, -8.0), pow(10.0, -8.0), pow(10.0, -8.0), &lapse_der
   );
   spacetime->shift_vector_der_func(
-    spacetime, 0.0, x, y, 0.0, pow(10.0, -8.0), pow(10.0, -8.0), pow(10.0, -8.0), &shift_der
+    spacetime, 0.0, x, 0.0, 0.0, pow(10.0, -8.0), pow(10.0, -8.0), pow(10.0, -8.0), &shift_der
   );
   spacetime->spatial_metric_tensor_der_func(
-    spacetime, 0.0, x, y, 0.0, pow(10.0, -8.0), pow(10.0, -8.0), pow(10.0, -8.0),
+    spacetime, 0.0, x, 0.0, 0.0, pow(10.0, -8.0), pow(10.0, -8.0), pow(10.0, -8.0),
     &spatial_metric_der
   );
+
+  double H = 1.0 + (amp * sin(2.0 * pi * x));
+  double H_dx = 2.0 * amp * pi * cos(2.0 * pi * x);
+  spatial_metric[0][0] = H;
+
+  lapse = sqrt(H);
+  lapse_der[0] = H_dx / (2.0 * sqrt(H));
+
+  extrinsic_curvature[0][0] = -H_dx / (2.0 * sqrt(H));
+
+  spatial_metric_der[0][0][0] = H_dx;
+
+  spatial_det = H;
+  inv_spatial_metric[0][0] = 1.0 / H;
 
   for (int i = 0; i < 3; i++) {
     for (int j = 0; j < 3; j++) {
@@ -363,61 +372,38 @@ main(int argc, char **argv)
   // communicator selects this rank's device).
   struct gkyl_comm *comm = gkyl_moment_comms_new(app_args.use_mpi, app_args.use_gpu, false, stderr);
 
-  struct einstein_kerr_ctx ctx = create_ctx(); // Context for initialization functions.
+  struct einstein_gaugewave_ctx ctx = create_ctx(); // Context for initialization functions.
 
   int NX = APP_ARGS_CHOOSE(app_args.xcells[0], ctx.Nx);
-  int NY = APP_ARGS_CHOOSE(app_args.xcells[1], ctx.Ny);
-
-  // Einstein equations.
-  struct gkyl_wv_eqn *vacuum_einstein = gkyl_wv_vacuum_einstein_new(
-    ctx.excision_threshold, ctx.spacetime_slicing, ctx.spacetime_evolution, app_args.use_gpu
-  );
-
-  struct gkyl_moment_species einstein = {
-    .name = "vacuum_einstein",
-    .equation = vacuum_einstein,
-
-    .init = evalVacuumEinsteinInit,
-    .force_low_order_flux = false, // Use HLL fluxes.
-    .ctx = &ctx,
-
-    .has_vacuum_einstein = true,
-    .vacuum_einstein_excision_threshold = ctx.excision_threshold,
-    .vacuum_einstein_spacetime_slicing = ctx.spacetime_slicing,
-    .vacuum_einstein_spacetime_evolution = ctx.spacetime_evolution,
-
-    .bcx = {.lower = {.type = GKYL_SPECIES_COPY}, .upper = {.type = GKYL_SPECIES_COPY}},
-    .bcy = {.lower = {.type = GKYL_SPECIES_COPY}, .upper = {.type = GKYL_SPECIES_COPY}},
-  };
 
   // Create global range.
   // Moment app.
   struct gkyl_moment app_inp = {
-    .name = "vacuum_einstein_kerr",
+    .name = "vacuum_einstein_gaugewave",
 
-    .ndim = 2,
-    .lower = {0.0, 0.0},
-    .upper = {ctx.Lx, ctx.Ly},
-    .cells = {NX, NY},
-    .geometry =
-      {
-        .topology =
-          {
-            {.lower = GKYL_TOPOLOGY_PHYSICAL, .upper = GKYL_TOPOLOGY_PHYSICAL},
-            {.lower = GKYL_TOPOLOGY_PHYSICAL, .upper = GKYL_TOPOLOGY_PHYSICAL},
-          },
-      },
+    .ndim = 1,
+    .lower = {-0.5 * ctx.Lx},
+    .upper = {0.5 * ctx.Lx},
+    .cells = {NX},
 
     .scheme_type = GKYL_MOMENT_WAVE_PROP,
     .mp_recon = app_args.mp_recon,
 
     .cfl_frac = ctx.cfl_frac,
 
-    .num_species = 1,
-    .species = {einstein},
+    .geometry = {.topology = {{.lower = GKYL_TOPOLOGY_PERIODIC, .upper = GKYL_TOPOLOGY_PERIODIC}}},
 
-    .parallelism =
-      {.use_gpu = app_args.use_gpu, .cuts = {app_args.cuts[0], app_args.cuts[1]}, .comm = comm},
+    .spacetime =
+      {
+        .evolve = true,
+        .excision_threshold = ctx.excision_threshold,
+        .spacetime_slicing = ctx.spacetime_slicing,
+        .spacetime_evolution = ctx.spacetime_evolution,
+        .init = evalVacuumEinsteinInit,
+        .ctx = &ctx,
+      },
+
+    .parallelism = {.use_gpu = app_args.use_gpu, .cuts = {app_args.cuts[0]}, .comm = comm},
   };
 
   struct gkyl_moment_run_inp run_inp = {
@@ -438,7 +424,6 @@ main(int argc, char **argv)
   int status = gkyl_moment_run_simulation(&run_inp);
 
   gkyl_moment_comms_release(comm);
-  gkyl_wv_eqn_release(vacuum_einstein);
   gkyl_gr_spacetime_release(ctx.spacetime);
 
 #ifdef GKYL_HAVE_MPI

@@ -127,23 +127,6 @@ struct moment_species {
   double
     gr_twofluid_e_fact; // Electric field divergence error propagation speed for general relativistic two-fluid equations.
 
-  bool has_vacuum_einstein; // Run with vacuum Einstein sources using the Bona-Masso formalism.
-  double
-    vacuum_einstein_excision_threshold; // Excision threshold (lapse) for vacuum Einstein equations using the Bona-Masso formalism.
-  enum gkyl_spacetime_slicing
-    vacuum_einstein_spacetime_slicing; // Spacetime slicing condition for vacuum Einstein equations using the Bona-Masso formalism.
-  enum gkyl_spacetime_evolution
-    vacuum_einstein_spacetime_evolution; // Spacetime evolution system for vacuum Einstein equations using the Bona-Masso formalism.
-
-  bool
-    has_vacuum_einstein_conformal; // Run with vacuum Einstein sources using the conformal Bona-Masso formalism.
-  double
-    vacuum_einstein_conformal_excision_threshold; // Excision threshold (lapse) for vacuum Einstein equations using the conformal Bona-Masso formalism.
-  enum gkyl_spacetime_slicing
-    vacuum_einstein_conformal_spacetime_slicing; // Spacetime slicing condition for vacuum Einstein equations using the conformal Bona-Masso formalism.
-  enum gkyl_spacetime_evolution
-    vacuum_einstein_conformal_spacetime_evolution; // Spacetime evolution system for vacuum Einstein equations using the conformal Bona-Masso formalism.
-
   void *ctx; // context for initial condition init function
   // pointer to initialization function
   void (*init)(double t, const double *xn, double *fout, void *ctx);
@@ -278,6 +261,58 @@ struct moment_field {
   bool is_first_energy_write_call; // flag for dynvec written first time
 };
 
+// Initial data of an evolved spacetime from a spacetime object (GKYL_PROJ_GR_SPACETIME).
+struct moment_spacetime_init_ctx {
+  const struct gkyl_gr_spacetime *metric; // Spacetime of the initial data.
+  int ndim; // Number of coordinates of the grid (the others are 0).
+  // State of the equation object of the evolved spacetime at a point of the spacetime.
+  void (*state_func)(
+    const struct gkyl_gr_spacetime *spacetime, double t, const double xp[3], double *q
+  );
+};
+
+// Spacetime of the app: a fixed metric (or flat space), held as it is given, or the state of an
+// equation object of the Einstein equations, evolved by the wave-propagation scheme with the
+// source of the equation object.
+struct moment_spacetime {
+  int ndim;
+  bool evolve; // is the spacetime evolved?
+
+  // Fixed spacetime (0: flat space, or an evolved spacetime), on which the species take their
+  // geometric sources, and whether the cells in its excision region are excised.
+  struct gkyl_gr_spacetime *metric;
+  bool use_excision;
+
+  // The rest is that of an evolved spacetime.
+  struct gkyl_wv_eqn *equation; // equation object of the Einstein equations
+  int num_equations; // number of components of the state
+
+  void *ctx; // context of the initial condition
+  // initial condition
+  void (*init)(double t, const double *xn, double *fout, void *ctx);
+  struct moment_phys_func init_func; // the initial condition as the projection evaluates it
+  // context of the initial data from a spacetime object (GKYL_PROJ_GR_SPACETIME)
+  struct moment_spacetime_init_ctx init_ctx;
+
+  gkyl_wv_eqn_src *src; // source of the equation object
+
+  struct gkyl_array *bc_buffer; // buffer for periodic BCs
+
+  gkyl_wave_prop *slvr[3]; // wave-prop solver in each direction
+  struct gkyl_array *fdup, *f[4]; // arrays for updates
+  struct gkyl_array *fcurr; // points to current solution
+
+  // boundary condition type
+  enum gkyl_species_bc_type lower_bct[3], upper_bct[3];
+  // boundary conditions on lower/upper edges in each direction
+  gkyl_wv_apply_bc *lower_bc[3], *upper_bc[3];
+  // state held in the ghost cells of the edges with a fixed boundary condition (0 if none)
+  struct gkyl_array *fixed_bc_state;
+
+  gkyl_dynvec integ_q; // integrated diagnostics of the equation object
+  bool is_first_q_write_call; // flag for dynvec written first time
+};
+
 // Convection of an electric field with the bulk flow of its fluids.
 struct moment_convect {
   struct gkyl_bulk_convect_field *slvr; // updater (0 for none)
@@ -356,6 +391,7 @@ struct gkyl_moment_app {
   char name[128]; // name of app
   int ndim; // space dimensions
   double tcurr; // current time
+  double dt_suggested; // step suggested by the last update (0: none since the initial condition)
   double cfl; // CFL number
 
   enum gkyl_moment_scheme scheme_type; // scheme to use
@@ -407,6 +443,8 @@ struct gkyl_moment_app {
   int num_species;
   struct moment_species *species; // species data
 
+  struct moment_spacetime spacetime; // spacetime data
+
   // work arrays for use in the KEP and MP scheme: these are stored
   // here so they can be reused
   struct {
@@ -451,6 +489,10 @@ struct moment_output_meta {
   // for a run that has none yet (the next step starts it), MOMENT_COLL_SHARE_LAYOUT for the balance
   // and the force of the share that the next steps give back (2: the impulse of an earlier layout)
   int coll_share;
+  // Step the last update suggested, and the speed of the GLM correction of the next step of an MHD
+  // species with the adaptive speed, so a restart continues as the uninterrupted run. Each is
+  // written when nonzero.
+  double dt_suggested, glm_ch;
 };
 
 /** Some common functions to species and fields */
@@ -577,14 +619,15 @@ double moment_species_max_speed(
 double moment_species_max_dt(const gkyl_moment_app *app, const struct moment_species *sp);
 
 // Update by the sweeps (app->sweeps) of a part of a step dt that starts at tcurr, with the solvers
-// slvr of each direction, for a species (species, with field 0) or the field (field, with species
-// 0). The solution is in f[0] before and after a step, and between its halves in the output of the
-// last sweep of the first one. The status gives the time step suggested for a step, and the largest
-// speed.
+// slvr of each direction, for a species, the field or the spacetime (the one of species, field and
+// spacetime that is not 0). The solution is in f[0] before and after a step, and between its halves
+// in the output of the last sweep of the first one. The status gives the time step suggested for a
+// step, and the largest speed.
 struct gkyl_wave_prop_status moment_wave_prop_sweeps(
   gkyl_moment_app *app, enum gkyl_moment_step_part part, double tcurr, double dt,
   gkyl_wave_prop *const slvr[], const struct gkyl_array *mask, struct gkyl_array *const f[],
-  const struct moment_species *species, const struct moment_field *field
+  const struct moment_species *species, const struct moment_field *field,
+  const struct moment_spacetime *spacetime
 );
 
 // Set the adaptive speed of the GLM correction of an MHD species for the step about to start
@@ -640,6 +683,42 @@ double moment_field_rhs(
 
 // Release the EM field object
 void moment_field_release(const struct moment_field *fld);
+
+/** moment_spacetime API */
+
+// Equation object of an evolved spacetime, from its input (excision threshold, slicing, evolution
+// system, conformal or not, Riemann solver)
+struct gkyl_wv_eqn *moment_spacetime_equation_new(const struct gkyl_moment_spacetime *mom_st);
+
+// Initialize the spacetime of the app (that of a flat space if the input gives none)
+void moment_spacetime_init(
+  const struct gkyl_moment *mom, const struct gkyl_moment_spacetime *mom_st,
+  struct gkyl_moment_app *app, struct moment_spacetime *st
+);
+
+// Apply BCs to the state of an evolved spacetime
+void moment_spacetime_apply_bc(
+  gkyl_moment_app *app, double tcurr, const struct moment_spacetime *st, struct gkyl_array *f
+);
+
+// Maximum stable time-step of an evolved spacetime (DBL_MAX for a fixed one)
+double moment_spacetime_max_dt(const gkyl_moment_app *app, const struct moment_spacetime *st);
+
+// Hyperbolic update of an evolved spacetime over a part of a step dt that starts at tcurr; fcurr
+// points to the result
+struct gkyl_update_status moment_spacetime_update(
+  gkyl_moment_app *app, enum gkyl_moment_step_part part, struct moment_spacetime *st, double tcurr,
+  double dt
+);
+
+// Update of an evolved spacetime by the source of its equation object over a time dt, giving a
+// state at the time tout
+void moment_spacetime_source_update(
+  gkyl_moment_app *app, struct moment_spacetime *st, double tout, double dt
+);
+
+// Release the spacetime object
+void moment_spacetime_release(const struct moment_spacetime *st);
 
 /** moment_coupling API */
 

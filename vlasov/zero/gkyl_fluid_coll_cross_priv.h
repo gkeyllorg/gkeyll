@@ -1272,6 +1272,83 @@ fluid_coll_cross_transfer_avg_cell(
   }
 }
 
+// The exchange of the species of one cell with their partners at their states fluid (expansions
+// times the Jacobian jacob): at each node the gains per unit time [R^0, R]_s =
+// -sum_r L_sr (beta_s - beta_r) with the pair matrices and beta of the node states, written as the
+// expansions (without the Jacobian) of [R (3), R^0, Q], Q = R^0 - v . R with v = u/W the
+// three-velocity of the species. A pair whose two species do not both have a positive density and
+// temperature at a node exchanges nothing there. exch[s] NULL: not written.
+GKYL_CU_DH static inline void
+fluid_coll_cross_exchange_cell(
+  const struct gkyl_fluid_coll_cross *up, const double *jacob, const double *const fluid[],
+  double *const exch[], long loc
+)
+{
+  int nn = up->num_nodes;
+  double nodal[GKYL_MAX_SPECIES][5][FLUID_COLL_CROSS_MAX_NODES];
+  for (int s = 0; s < up->num_species; ++s) {
+    for (int c = 0; c < 5; ++c) {
+      up->conf_to_nodal(&fluid[s][c * nn], nodal[s][c]);
+      for (int q = 0; q < nn; ++q) {
+        nodal[s][c][q] *= 1.0 / jacob[q];
+      }
+    }
+  }
+  double out[GKYL_MAX_SPECIES][5][FLUID_COLL_CROSS_MAX_NODES];
+  for (int q = 0; q < nn; ++q) {
+    double state[GKYL_MAX_SPECIES][5], gain[GKYL_MAX_SPECIES][4];
+    struct fluid_coll_cross_node_species species[GKYL_MAX_SPECIES];
+    for (int s = 0; s < up->num_species; ++s) {
+      for (int c = 0; c < 5; ++c) {
+        state[s][c] = nodal[s][c][q];
+      }
+      for (int c = 0; c < 4; ++c) {
+        gain[s][c] = 0.0;
+      }
+    }
+    fluid_coll_cross_node_species_init(up, state, species);
+    for (int p = 0; p < up->num_pairs; ++p) {
+      const struct fluid_coll_cross_node_species *sa = &species[up->pair[p][0]];
+      const struct fluid_coll_cross_node_species *sb = &species[up->pair[p][1]];
+      if (!(sa->dens > 0.0 && sb->dens > 0.0 && sa->theta0 > 0.0 && sb->theta0 > 0.0)) {
+        continue;
+      }
+      const double *coef_d = (const double *)gkyl_array_cfetch(up->coef[p], loc);
+      double lmat[4][4];
+      up->matrix[p](coef_d[q], sa, sb, lmat);
+      // beta_a - beta_b, beta = [-W, u]/(m Theta)
+      const double rtemp_a = 1.0 / (sa->mass * sa->theta0), rtemp_b = 1.0 / (sb->mass * sb->theta0);
+      double dbeta[4];
+      dbeta[0] = -sa->four_vel[0] * rtemp_a + sb->four_vel[0] * rtemp_b;
+      for (int i = 1; i < 4; ++i) {
+        dbeta[i] = sa->four_vel[i] * rtemp_a - sb->four_vel[i] * rtemp_b;
+      }
+      for (int i = 0; i < 4; ++i) {
+        double f = 0.0;
+        for (int j = 0; j < 4; ++j) {
+          f -= lmat[i][j] * dbeta[j];
+        }
+        gain[up->pair[p][0]][i] += f;
+        gain[up->pair[p][1]][i] -= f;
+      }
+    }
+    for (int s = 0; s < up->num_species; ++s) {
+      double heat = gain[s][0];
+      for (int i = 0; i < 3; ++i) {
+        out[s][i][q] = gain[s][i + 1];
+        heat -= species[s].four_vel[i + 1] / species[s].four_vel[0] * gain[s][i + 1];
+      }
+      out[s][3][q] = gain[s][0];
+      out[s][4][q] = heat;
+    }
+  }
+  for (int s = 0; s < up->num_species; ++s) {
+    for (int c = 0; exch[s] && c < 5; ++c) {
+      up->conf_to_modal(out[s][c], &exch[s][c * nn]);
+    }
+  }
+}
+
 // The linear step in a further iteration of the step: it has no pair matrices, and reads its
 // exchange coefficients and node values from the arrays of the species as they are.
 GKYL_CU_DH static inline void

@@ -1,6 +1,6 @@
 -- Stationary magnetized supersonic inflow through the horizon for general relativistic ideal MHD of
 -- an ideal gas, p = K rho^gas_gamma along the flow, gas_gamma = 5/3, with the DG solver (1x,
--- polynomial order 1, positivity limiter, geometric source inside each stage), HLLD in the locally
+-- polynomial order 1, positivity limiter, geometric source inside each stage), HLL in the locally
 -- flat frame of each face and GLM cleaning (c_h set each step, no damping), on the slab through the
 -- x axis of a Schwarzschild hole of mass M = 1 in Cartesian Kerr-Schild coordinates (the metric of
 -- the axis, independent of y and z: with H = M/x, alpha = (1 + 2H)^(-1/2), beta^x = 2H/(1 + 2H),
@@ -17,11 +17,11 @@
 -- moments/creg/rt_gr_mhd_coord_ks_inflow_tetrad.c and GR MHD twin of
 -- rt_dg_gr_euler_coord_ks_inflow_tetrad_1x. Figures of merit (64 cells, 419 steps, to t = 20): the
 -- cell averages of D differ from those of the initial (exact) state by 2.96e-5 in L1, relative to
--- the L1 norm of the exact D; by the same measure S_x 2.13e-5, tau 1.81e-5 and sqrt(gamma) B^x
--- 7.4e-6; |sqrt(gamma) psi| stays below 2.2e-5, and S_y, S_z, B^y and B^z stay 0
--- (rt_dg_gr_euler_coord_ks_inflow_tetrad_1x: 2.97e-5 for D). The error of D falls by 4.2, 4.1 and
--- 4.0 from 32 to 256 cells. The finite-volume twin on the same 64 cells gives 1.58e-3 for D and
--- 6.2e-3 for B^x (141 steps), and 3.7e-4 for D on 256 cells.
+-- the L1 norm of the exact D; by the same measure S_x 8.99e-6 and tau 2.63e-6; sqrt(gamma) B^x
+-- differs from the exact one by 7.4e-6 relative to its own L1 norm; |sqrt(gamma) psi| stays below
+-- 2.2e-5, and S_y, S_z, B^y and B^z stay 0 (rt_dg_gr_euler_coord_ks_inflow_tetrad_1x: 2.97e-5 for
+-- D). The error of D falls by 4.1, 4.1 and 4.0 from 32 to 256 cells. The finite-volume twin on the
+-- same 64 cells gives 1.61e-3 for D and 6.2e-3 for B^x (141 steps), and 3.9e-4 for D on 256 cells.
 
 local Vlasov = G0.Vlasov
 local GRMHD = G0.Vlasov.Eq.GRMHD
@@ -55,7 +55,7 @@ num_failures_max = 20 -- Maximum allowable number of consecutive small time-step
 gr_mhd = GRMHD.new {
   eos = G0.SrEulerEOS.Ideal,
   gasGamma = gas_gamma,
-  rpType = "hlld",
+  rpType = "hll",
   divergenceConstraint = G0.DivB.GLM,
   glmAlpha = 0.0
 }

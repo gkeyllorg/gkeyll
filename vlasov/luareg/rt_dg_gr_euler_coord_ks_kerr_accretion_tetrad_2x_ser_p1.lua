@@ -1,32 +1,32 @@
 -- Accretion onto a Kerr black hole of mass M = 1 and spin a = 0.9 for the general relativistic
--- Euler equations of an ideal gas, gas_gamma = 5/3, with the DG solver (2x, polynomial order 1,
--- positivity limiter, geometric source inside each stage) and HLLC in the locally flat frame of
--- each face, in the spheroidal chart (r, theta) with parameter a: Kerr-Schild coordinates in which
--- the horizon is the surface r = r+ = M + sqrt(M^2 - a^2) = 1.4359, with phi the coordinate of the
--- symmetry. The grid is logarithmic in r on [1.15, 10] (the inner edge is inside the horizon, where
--- every characteristic leaves: copy) and, in theta on [0, pi], finer at the equator than at the
--- poles, theta = pi (xi + sin(2 pi xi)/(4 pi)); the edges theta = 0 and pi are the axis. The
--- initial state, held at the outer edge (fixed function), is the Michel state of gkyl_gr_stationary
--- with michel_relax_spin (GKYL_GR_STATIONARY_MICHEL): the gas of Michel's transonic accretion flow
--- onto the hole without spin of the same mass (sonic radius 20, rest-mass density 1 there), with
--- its density, pressure and energy h u_t = -B at the Boyer-Lindquist radius r, falling in with
--- u_phi = u_theta = 0. It is not a solution of the Kerr spacetime, and the flow relaxes to a steady
--- one by t = 100. The inflow is supersonic at the outer edge, so the steady rest-mass flux is that
--- of the held state through that edge: rho int sqrt(R) sin(theta) dtheta = 126.52 per unit phi at r
--- = 10, with R = (r^2 + a^2)^2 E^2 - Delta (Sigma + a^2 sin^2(theta) E^2) and E = B/h. The state is
--- sqrt(gamma) [D, S_r, S_theta, S_phi, tau], momentum index down in the basis of the chart. Variant
--- of rt_dg_gr_euler_coord_ks_kerr_accretion_2x with the other Riemann solver. At t = 100 the
--- rest-mass flux through the cells of each radius, the sum over theta of (alpha v^r - beta^r)
--- sqrt(gamma) D dtheta of the cell averages, is -126.57 on average, with (max - min)/|mean| over
--- the radii 6.8e-4; sqrt(gamma) S_phi, zero to round-off at t = 0 (below 2e-13) and conserved, is
--- below 2e-14 at t = 100.
+-- Euler equations of a Synge gas with three velocity dimensions, with the DG solver (2x, polynomial
+-- order 1, positivity limiter, geometric source inside each stage) and HLLC in the locally flat
+-- frame of each face, in the spheroidal chart (r, theta) with parameter a: Kerr-Schild coordinates
+-- in which the horizon is the surface r = r+ = M + sqrt(M^2 - a^2) = 1.4359, with phi the
+-- coordinate of the symmetry. The grid is logarithmic in r on [1.15, 10] (the inner edge is inside
+-- the horizon, where every characteristic leaves: copy) and, in theta on [0, pi], finer at the
+-- equator than at the poles, theta = pi (xi + sin(2 pi xi)/(4 pi)); the edges theta = 0 and pi are
+-- the axis. The initial state, held at the outer edge (fixed function), is the Michel state of
+-- gkyl_gr_stationary with michel_relax_spin (GKYL_GR_STATIONARY_MICHEL): the gas of Michel's
+-- transonic accretion flow onto the hole without spin of the same mass (sonic radius 20, rest-mass
+-- density 1 there), with its density, pressure and energy h u_t = -B at the Boyer-Lindquist radius
+-- r, falling in with u_phi = u_theta = 0. It is not a solution of the Kerr spacetime, and the flow
+-- relaxes to a steady one by t = 100. The inflow is supersonic at the outer edge, so the steady
+-- rest-mass flux is that of the held state through that edge: rho int sqrt(R) sin(theta)
+-- dtheta = 126.55 per unit phi at r = 10, with R = (r^2 + a^2)^2 E^2 - Delta (Sigma + a^2
+-- sin^2(theta) E^2) and E = B/h. The state is sqrt(gamma) [D, S_r, S_theta, S_phi, tau], momentum
+-- index down in the basis of the chart. Variant of rt_dg_gr_euler_coord_ks_kerr_accretion_2x with
+-- the other Riemann solver. At t = 100 the rest-mass flux through the cells of each radius, the sum
+-- over theta of (alpha v^r - beta^r) sqrt(gamma) D dtheta of the cell averages, is -126.60 on
+-- average, with (max - min)/|mean| over the radii 7.1e-4; sqrt(gamma) S_phi, zero to round-off at
+-- t = 0 (below 2e-13) and conserved, is below 2e-14 at t = 100.
 
 local Vlasov = G0.Vlasov
 local GREuler = G0.Vlasov.Eq.GREuler
 
 -- Physical constants (using normalized code units, c = 1).
 pi = math.pi -- Pi.
-gas_gamma = 5.0 / 3.0 -- Adiabatic index.
+vdim = 3 -- Velocity dimensions of the gas (Synge equation of state).
 mass_bh = 1.0 -- Black-hole mass.
 spin_bh = 0.9 -- Black-hole spin parameter a = J / M.
 r_lo = 1.15 -- Lower edge (inside the horizon).
@@ -51,7 +51,7 @@ dt_failure_tol = 1.0e-4 -- Minimum allowable fraction of initial time-step.
 num_failures_max = 20 -- Maximum allowable number of consecutive small time-steps.
 
 -- Fluid equations.
-gr_euler = GREuler.new { gasGamma = gas_gamma, rpType = "hllc" }
+gr_euler = GREuler.new { eos = G0.SrEulerEOS.Synge, vdim = vdim, rpType = "hllc" }
 
 vlasovApp = Vlasov.App.new {
 

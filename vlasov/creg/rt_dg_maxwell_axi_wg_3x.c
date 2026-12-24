@@ -1,18 +1,18 @@
 // Standing mode in a wedge of a coaxial waveguide with the Maxwell solver on a mapped grid (3x).
-// The grid (r, theta, z) on [2, 5] x [-0.05, 0.05] x [0, 10] is mapped by mapc2p to a wedge of the
+// The grid (r, theta, z) on [2, 5] x [-0.1, 0.1] x [0, 10] is mapped by mapc2p to a wedge of the
 // space between two cylinders, with perfectly conducting walls at r = 2 and r = 5, wedge edges in
 // theta (the field beyond an edge is that of the opposite edge with E and B rotated by the angle of
-// the wedge) and z periodic. It carries the axisymmetric TM mode E_z = R(r) cos(kz z), E_r = -(kz /
-// kc^2) R'(r) sin(kz z), with kz = 2 pi / 10, R a combination of Bessel functions of order 0 of kc
-// r vanishing at both walls and kc^2 = w^2 - kz^2, at frequency w = 1.21217; the fields are the
-// Cartesian components (E_x, E_y, E_z, B_x, B_y, B_z). It is advanced for two periods, after which
-// the field must coincide with its initial state. Discontinuous Galerkin counterpart of
-// rt_maxwell_axi_wg (finite volume, same mode). After two periods the field returns to its initial
-// state to 8.5e-6 in the relative L2 norm (each cell weighted by its volume), with the energy
-// conserved to 1.8e-6; the fields odd under the reflection of the angle (the azimuthal E, the
-// radial and axial B) stay below 1e-12 of the largest field. The initial energy is that of the
-// mode, (0.1 * 10 / 4) (w / kc)^2 int_2^5 R^2 r dr, to 4.6e-9. On twice the cells in r and z the
-// finite-volume counterpart returns to its initial state to 3.8e-2.
+// the wedge) and z periodic. It carries the axisymmetric TM mode E_z = R(r) cos(kz z),
+// E_r = -(kz / kc^2) R'(r) sin(kz z), with kz = 2 pi / 10, R a combination of Bessel functions of
+// order 0 of kc r vanishing at both walls and kc^2 = w^2 - kz^2, at frequency w = 1.21217; the
+// fields are the Cartesian components (E_x, E_y, E_z, B_x, B_y, B_z). It is advanced for two
+// periods, after which the field must coincide with its initial state. Discontinuous Galerkin
+// counterpart of rt_maxwell_axi_wg (finite volume, same mode). After two periods the field returns
+// to its initial state to 2.5e-5 in the relative L2 norm (each cell weighted by its volume), with
+// the energy conserved to 4.3e-6; the fields odd under the reflection of the angle (the azimuthal
+// E, the radial and axial B) stay below 1e-12 of the largest field. The initial energy is that of
+// the mode, (0.2 * 10 / 4) (w / kc)^2 int_2^5 R^2 r dr, to 7.5e-8. On twice the cells in r and z
+// the finite-volume counterpart returns to its initial state to 4.6e-2.
 
 #include <math.h>
 #include <stdio.h>
@@ -75,7 +75,7 @@ create_ctx(void)
   double mu0 = 1.0; // Permeability of free space.
 
   double Lr = 3.0; // Domain size (radial direction).
-  double Ltheta = 0.1; // Domain size (angular direction).
+  double Ltheta = 0.2; // Domain size (angular direction).
   double Lz = 10.0; // Domain size (axial direction).
 
   double w_mode = 1.212168982106865; // Frequency of wave mode.

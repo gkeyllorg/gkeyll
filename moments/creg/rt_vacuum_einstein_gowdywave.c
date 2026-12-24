@@ -1,3 +1,15 @@
+// Collapsing polarized Gowdy wave (the Gowdy test of M. Alcubierre et al. (2004), Class. Quantum
+// Grav. 21, 589) for the first-order Bona-Masso vacuum Einstein equations with harmonic slicing and
+// zero shift: ds^2 = t^(-1/2) e^(lambda/2) (-dt^2 + dx^2) + t (e^P dy^2 + e^(-P) dz^2), with P =
+// J0(2 pi t) cos(2 pi x), from t0 = 9.8753205829098 (a zero of J0(2 pi t)) towards decreasing t. In
+// the harmonic time tau of the run t = t0 exp(-tau / t0) and alpha / sqrt(gamma) = 1 / t0. HLL
+// flux, 50 cells on the periodic [-0.5, 0.5], to tau = 10 (t = 3.587). The state is [gamma_ij,
+// alpha, K_ij, D_kij, A_k, V_i, beta^i, B_k^i].
+// Figures of merit (50 cells, 1219 steps): the largest over the cells at tau = 10 of |sqrt(g_yy
+// g_zz) / t - 1|, of |P - J0(2 pi t) cos(2 pi x)| with P = ln(g_yy / g_zz) / 2, and of |t0 alpha /
+// sqrt(gamma) - 1|: 1.3e-1, 4.2e-2, 5.6e-3 (100 cells: 4.1e-2, 9.9e-3, 2.7e-3; 200 cells: 1.1e-2,
+// 9.9e-3, 1.3e-3). The smallest lapse is 0.918. Lua twin: luareg/rt_vacuum_einstein_gowdywave.lua.
+
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -8,7 +20,6 @@
 #include <gkyl_moment_comms.h>
 #include <gkyl_moment_run.h>
 #include <gkyl_util.h>
-#include <gkyl_wv_vacuum_einstein.h>
 #include <gkyl_gr_minkowski.h>
 
 #include <gkyl_null_comm.h>
@@ -72,7 +83,7 @@ create_ctx(void)
   double Lx = 1.0; // Domain size (x-direction).
   double cfl_frac = 0.25; // CFL coefficient.
 
-  double t_end = 2.0; // Final simulation time.
+  double t_end = 10.0; // Final simulation time.
   int num_frames = 1; // Number of output frames.
   int field_energy_calcs = INT_MAX; // Number of times to calculate field energy.
   int integrated_mom_calcs = INT_MAX; // Number of times to calculate integrated moments.
@@ -152,6 +163,7 @@ evalVacuumEinsteinInit(
   spacetime->excision_region_func(spacetime, 0.0, x, 0.0, 0.0, &in_excision_region);
 
   spacetime->spatial_metric_tensor_func(spacetime, 0.0, x, 0.0, 0.0, &spatial_metric);
+  spacetime->spatial_inv_metric_tensor_func(spacetime, 0.0, x, 0.0, 0.0, &inv_spatial_metric);
   spacetime->extrinsic_curvature_tensor_func(
     spacetime, 0.0, x, 0.0, 0.0, 1.0, 1.0, 1.0, &extrinsic_curvature
   );
@@ -194,14 +206,16 @@ evalVacuumEinsteinInit(
   lapse = (1.0 / pow(tau0, 0.25)) * exp(0.25 * lambda);
   lapse_der[0] = (exp(0.25 * lambda) * lambda_dx) / (4.0 * pow(tau0, 0.25));
 
+  // Extrinsic curvature of the slice t = t0 in York's sign, for the normal towards decreasing t
+  // (the collapsing direction): K_ij = d_t gamma_ij / (2 alpha).
   extrinsic_curvature[0][0] =
-    0.25 * (1.0 / pow(tau0, 0.25)) * exp(0.25 * lambda) * ((1.0 / tau0) - lambda_dt);
+    -0.25 * (1.0 / pow(tau0, 0.25)) * exp(0.25 * lambda) * ((1.0 / tau0) - lambda_dt);
   extrinsic_curvature[1][1] =
-    -0.5 * pow(tau0, 0.25) * exp(-0.25 * lambda) * exp(P) * (1.0 + (tau0 * P_dt));
+    0.5 * pow(tau0, 0.25) * exp(-0.25 * lambda) * exp(P) * (1.0 + (tau0 * P_dt));
   extrinsic_curvature[2][2] =
-    -0.5 * pow(tau0, 0.25) * exp(-0.25 * lambda) * exp(-P) * (1.0 - (tau0 * P_dt));
+    0.5 * pow(tau0, 0.25) * exp(-0.25 * lambda) * exp(-P) * (1.0 - (tau0 * P_dt));
 
-  spatial_metric_der[0][0][0] = (exp(0.25 * lambda) * lambda_dx) / (2.0 * sqrt(tau0));
+  spatial_metric_der[0][0][0] = (exp(0.5 * lambda) * lambda_dx) / (2.0 * sqrt(tau0));
   spatial_metric_der[0][1][1] = exp(P) * tau0 * P_dx;
   spatial_metric_der[0][2][2] = -exp(-P) * tau0 * P_dx;
 
@@ -395,25 +409,6 @@ main(int argc, char **argv)
 
   int NX = APP_ARGS_CHOOSE(app_args.xcells[0], ctx.Nx);
 
-  // Einstein equations.
-  struct gkyl_wv_eqn *vacuum_einstein = gkyl_wv_vacuum_einstein_new(
-    ctx.excision_threshold, ctx.spacetime_slicing, ctx.spacetime_evolution, app_args.use_gpu
-  );
-
-  struct gkyl_moment_species einstein = {
-    .name = "vacuum_einstein",
-    .equation = vacuum_einstein,
-
-    .init = evalVacuumEinsteinInit,
-    .force_low_order_flux = false, // Use HLL fluxes.
-    .ctx = &ctx,
-
-    .has_vacuum_einstein = true,
-    .vacuum_einstein_excision_threshold = ctx.excision_threshold,
-    .vacuum_einstein_spacetime_slicing = ctx.spacetime_slicing,
-    .vacuum_einstein_spacetime_evolution = ctx.spacetime_evolution,
-  };
-
   // Create global range.
   // Moment app.
   struct gkyl_moment app_inp = {
@@ -429,10 +424,17 @@ main(int argc, char **argv)
 
     .cfl_frac = ctx.cfl_frac,
 
-    .num_species = 1,
-    .species = {einstein},
-
     .geometry = {.topology = {{.lower = GKYL_TOPOLOGY_PERIODIC, .upper = GKYL_TOPOLOGY_PERIODIC}}},
+
+    .spacetime =
+      {
+        .evolve = true,
+        .excision_threshold = ctx.excision_threshold,
+        .spacetime_slicing = ctx.spacetime_slicing,
+        .spacetime_evolution = ctx.spacetime_evolution,
+        .init = evalVacuumEinsteinInit,
+        .ctx = &ctx,
+      },
 
     .parallelism = {.use_gpu = app_args.use_gpu, .cuts = {app_args.cuts[0]}, .comm = comm},
   };
@@ -455,7 +457,6 @@ main(int argc, char **argv)
   int status = gkyl_moment_run_simulation(&run_inp);
 
   gkyl_moment_comms_release(comm);
-  gkyl_wv_eqn_release(vacuum_einstein);
   gkyl_gr_spacetime_release(ctx.spacetime);
 
 #ifdef GKYL_HAVE_MPI

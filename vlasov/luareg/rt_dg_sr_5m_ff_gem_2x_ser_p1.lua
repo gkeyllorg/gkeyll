@@ -1,27 +1,27 @@
 -- Magnetic reconnection in a force-free current sheet of an electron-positron plasma with two DG
 -- special relativistic Euler fluids and the Maxwell field of the Vlasov app (2x). The sheet B = B0
 -- (-tanh(y/w0), 0, sqrt(guide^2 + sech^2(y/w0))) has the uniform strength B0 sqrt(1 + guide^2), so
--- the plasma is uniform: rest-frame density n0 and temperature 0.01 m c^2 for both species (RC
--- equation of state), magnetization sigma = B0^2 / (mu0 n0 m c^2) = 1, w0 = 2.5 skin depths c /
--- omega_p of one species, guide = 0.01. Each species carries half of the current curl B / mu0 with
--- its four-velocity (0.2 c out of the plane at the center of the sheet, 0.1 c in the plane at its
--- flanks), and a flux perturbation of 0.1 B0 w0 of the form of the GEM challenge starts the
--- reconnection. Periodic in x (8 pi w0), with reflecting walls for the fluids and perfectly
--- conducting walls for the field in y (4 pi w0). The fluid-field coupling is the staggered operator
--- split with the implicit fluid-Maxwell source step (the isentropic node solve of the relativistic
--- species). The fluids use the HLLC flux and the vertex positivity limiter, the field the central
--- flux (upwind_tau = 0, no slope limiter) and divergence cleaning of the magnetic field
--- (mgnErrorSpeedFactor = 1).
+-- the plasma is uniform: rest-frame density n0 and temperature 0.01 m c^2 for both species (Synge
+-- gas with three velocity dimensions), magnetization sigma = B0^2 / (mu0 n0 m c^2) = 1, w0 = 2.5
+-- skin depths c / omega_p of one species, guide = 0.01. Each species carries half of the current
+-- curl B / mu0 with its four-velocity (0.2 c out of the plane at the center of the sheet, 0.1 c in
+-- the plane at its flanks), and a flux perturbation of 0.1 B0 w0 of the form of the GEM challenge
+-- starts the reconnection. Periodic in x (8 pi w0), with reflecting walls for the fluids and
+-- perfectly conducting walls for the field in y (4 pi w0). The fluid-field coupling is the
+-- staggered operator split with the implicit fluid-Maxwell source step (the isentropic node solve
+-- of the relativistic species). The fluids use the HLLC flux and the vertex positivity limiter, the
+-- field the central flux (upwind_tau = 0, no slope limiter) and divergence cleaning of the magnetic
+-- field (mgnErrorSpeedFactor = 1).
 --
 -- Figures of merit at t = 87 w0/c (64 x 32 cells, serendipity p1, 1330 steps): the reconnected flux
--- int |B_y(x, y = 0)| dx / 2 grows from 0.200 to 1.365 B0 w0 (1.395 with the explicit coupling,
--- rt_dg_sr_5m_ff_gem_explicit_2x). The field energy falls from 987.4 to 949.7 and the fluid energy
--- (the sum of tau of the two species) rises from 73.37 to 111.0; their sum falls by 1.7e-6 of its
--- value by the end and changes by at most 2.0e-6 during the run, and the totals of D are kept to
--- round-off (below 2e-13). The final state keeps the symmetry of the problem under the
--- half-turn about the z axis ((x, y) -> (-x, -y), which reverses the x and y components of E, B and
--- the momenta): E and its image differ by less than 5e-4 of the L2 norm of E. The C input gives the
--- same figures.
+-- int |B_y(x, y = 0)| dx / 2 grows from 0.200 to 1.349 B0 w0 (1.341 with the explicit coupling,
+-- rt_dg_sr_5m_ff_gem_explicit_2x). The field energy falls from 987.4 to 950.1 and the fluid energy
+-- (the sum of tau of the two species) rises from 73.23 to 110.5; their sum (that of the written
+-- state, the time-centred state) falls by 4.9e-6 of its value by the end and changes by at most
+-- 5.1e-6 during the run, and the totals of D are kept to round-off (below 2e-13). The final state
+-- keeps the symmetry of the problem under the half-turn about the z axis ((x, y) -> (-x, -y), which
+-- reverses the x and y components of E, B and the momenta): E and its image differ by less than
+-- 2e-5 of the L2 norm of E. The C input gives the same figures.
 
 local Vlasov = G0.Vlasov
 local SrEuler = G0.Vlasov.Eq.SrEuler
@@ -64,8 +64,8 @@ integrated_L2_f_calcs = GKYL_MAX_INT -- Number of times to calculate L2 norm of 
 dt_failure_tol = 1.0e-4 -- Minimum allowable fraction of initial time-step.
 num_failures_max = 20 -- Maximum allowable number of consecutive small time-steps.
 
--- Electron/positron equations (RC equation of state, HLLC fluxes).
-sr_euler = SrEuler.new { eos = G0.SrEulerEOS.RC, gasGamma = 5.0 / 3.0, vdim = 3, rpType = G0.SrEulerRP.HLLC }
+-- Electron/positron equations (Synge gas, HLLC fluxes).
+sr_euler = SrEuler.new { eos = G0.SrEulerEOS.Synge, vdim = 3, rpType = G0.SrEulerRP.HLLC }
 
 -- Conserved state [D, S_x, S_y, S_z, tau] of a species of the force-free sheet: uniform rest-frame
 -- density and temperature, and the spatial four-velocity that carries half of the current

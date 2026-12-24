@@ -70,7 +70,7 @@ create_ctx(void)
   double ur = 0.0; // Right/outer fluid velocity.
   double pr = 1.0; // Right/outer fluid pressure.
 
-  double theta = 0.01; // Wedge angle.
+  double theta = 0.2; // Wedge angle.
 
   // Simulation parameters.
   int Nr = 64; // Cell count (radial direction).

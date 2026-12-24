@@ -1,6 +1,6 @@
--- Blast next to a black hole for the general relativistic Euler equations of an ideal gas with
--- gas_gamma = 5/3, with the DG solver (3x), the HLLC flux, the characteristic slope limiter and the
--- geometric source inside each stage. The hole has the mass M = 1 and no spin, in Cartesian
+-- Blast next to a black hole for the general relativistic Euler equations of a Synge gas with three
+-- velocity dimensions, with the DG solver (3x), the HLLC flux, the characteristic slope limiter and
+-- the geometric source inside each stage. The hole has the mass M = 1 and no spin, in Cartesian
 -- Kerr-Schild coordinates with the hole at the origin; the box [1.2, 5.2] x [-2, 2] x [-2, 2] cuts
 -- into the horizon, the sphere of radius 2, and every edge copies. A gas of rest-frame density 1 at
 -- rest for the Eulerian observers has the pressure 1000 in a sphere (of the coordinates) of radius
@@ -9,18 +9,18 @@
 -- momentum index down; the slope limiter limits it divided by sqrt(gamma) at the nodes, with the
 -- momentum in the orthonormal frames of the nodes. The problem has no closed solution.
 --
--- Figures of merit (serendipity p1, 32 x 32 x 32 cells, 128 steps): the cell averages of D and tau,
--- the written ones over sqrt(gamma) at the centre of the cell, lie in [6.98e-6, 6.62] and [3.64e-5,
--- 76.2], and tau reaches 44.3 in the cells inside the horizon, where it was 0.015 at t = 0; the
--- cell averages of the state are symmetric under the reflections of y and of z to round-off (below
--- 1e-10 of the largest), and those of D change by 0.68% of their mean (L1) under the exchange of y
--- and z. This Lua input gives the same figures; the coefficients of its final state differ from
--- those of the C run by less than 1e-8.
+-- Figures of merit (serendipity p1, 32 x 32 x 32 cells, 113 steps): the cell averages of D and tau,
+-- the written ones over sqrt(gamma) at the centre of the cell, lie in [1.94e-3, 7.02] and
+-- [1.84e-2, 124], and tau reaches 52.2 in the cells inside the horizon, where it was 0.015 at
+-- t = 0; the cell averages of the state are symmetric under the reflections of y and of z to
+-- round-off (below 1e-13 of the largest), and those of D change by 0.33% of their mean (L1) under
+-- the exchange of y and z. This Lua input gives the same figures; the coefficients of its final
+-- state differ from those of the C run by less than 1e-8.
 local Vlasov = G0.Vlasov
 local GREuler = G0.Vlasov.Eq.GREuler
 
 -- Physical constants (using normalized code units, c = 1).
-gas_gamma = 5.0 / 3.0 -- Adiabatic index.
+vdim = 3 -- Velocity dimensions of the gas (Synge equation of state).
 mass_bh = 1.0 -- Black-hole mass.
 spin_bh = 0.0 -- Black-hole spin.
 rho0 = 1.0 -- Rest-frame mass density.
@@ -54,7 +54,7 @@ num_failures_max = 20 -- Maximum allowable number of consecutive small time-step
 blackHole = Vlasov.Spacetime.BlackHole.new { mass = mass_bh, spin = spin_bh }
 
 -- Fluid equations.
-gr_euler = GREuler.new { gasGamma = gas_gamma, rpType = "hllc" }
+gr_euler = GREuler.new { eos = G0.SrEulerEOS.Synge, vdim = vdim, rpType = "hllc" }
 
 vlasovApp = Vlasov.App.new {
 
@@ -96,16 +96,14 @@ vlasovApp = Vlasov.App.new {
     init = function (t, xn)
       local x, y, z = xn[1], xn[2], xn[3]
 
-      -- Square root of the determinant of the spatial metric.
-      local r = math.sqrt(x * x + y * y + z * z)
-      local sqrt_det = math.sqrt(1.0 + 2.0 * mass_bh / r)
-
       -- Gas at rest for the Eulerian observers with a sphere of high pressure on the x axis.
       local dist = math.sqrt((x - x_blast) * (x - x_blast) + y * y + z * z)
       local p = dist < r_blast and p_in or p_out
 
-      -- Conserved state sqrt(gamma) [D, S_x, S_y, S_z, tau], momentum index down.
-      return sqrt_det * rho0, 0.0, 0.0, 0.0, sqrt_det * p / (gas_gamma - 1.0)
+      -- Conserved state sqrt(gamma) [D, S_x, S_y, S_z, tau], momentum index down, with the equation
+      -- of state of gr_euler.
+      return GREuler.consVars(gr_euler, blackHole:spatialMetricTensor(0.0, x, y, z), rho0, p, 0.0, 0.0,
+        0.0)
     end,
 
     limitFluid = true, -- Characteristic slope limiter.

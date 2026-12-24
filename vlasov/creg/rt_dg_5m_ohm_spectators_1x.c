@@ -18,7 +18,12 @@
 // u_i = -1.1538e-5, to 2e-14 of them; the spectators stay at rest (|u| below 1e-18). The pair gains
 // the heat of the drive, K (u_e - u_i)^2 t = 4.5e-6 per unit length, to 1.4e-11 of it. The same run
 // with the pair alone gives the same pair and field to 1e-13 (the spectators do not change its
-// step).
+// step). The pair writes the fields of the exchange (write_coll_exchange: x-elc_coll_exchange_N
+// and x-ion_coll_exchange_N, [R (3), R^0, Q], the closure at the written state): the friction
+// R_e,x = K (u_i - u_e) = -7.5e-6 closes Ohm's law, rho_e a_e + q_e n E_x + R_e,x = 0 to 7e-14 of
+// e n E0, the gains of the pair are opposite (R_e + R_i = 0, R^0_e + R^0_i = 0 exactly), and
+// their heating Q_e + Q_i is the heat of the drive, K (u_e - u_i)^2 = 2.25e-9, to round-off; the
+// states are those of the run without the fields, bit for bit.
 
 #include <math.h>
 #include <stdio.h>
@@ -378,6 +383,7 @@ main(int argc, char **argv)
         .collide_with = {"ion"},
         .cross_nu = {evalNuElcIon},
         .cross_nu_ctx = {&ctx},
+        .write_coll_exchange = true,
       },
   };
 
@@ -395,6 +401,7 @@ main(int argc, char **argv)
         .collide_with = {"elc"},
         .cross_nu = {evalNuIonElc},
         .cross_nu_ctx = {&ctx},
+        .write_coll_exchange = true,
       },
   };
 

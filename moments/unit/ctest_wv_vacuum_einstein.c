@@ -1,5 +1,8 @@
 #include <acutest.h>
 
+#include <float.h>
+#include <math.h>
+
 #include <gkyl_util.h>
 #include <gkyl_wv_vacuum_einstein.h>
 #include <gkyl_wv_vacuum_einstein_priv.h>
@@ -292,11 +295,7 @@ test_vacuum_einstein_basic_minkowski_ho()
         for (int i = 0; i < 3; i++) {
           for (int j = 0; j < 3; j++) {
             for (int k = 0; k < 3; k++) {
-              spatial_metric_der_flux[d][k][i][j] = 0.0;
-            }
-
-            for (int r = 0; r < 3; r++) {
-              spatial_metric_der_flux[d][d][i][j] -= shift[r] * spatial_metric_der[r][i][j];
+              spatial_metric_der_flux[d][k][i][j] = -shift[d] * spatial_metric_der[k][i][j];
             }
 
             spatial_metric_der_flux[d][d][i][j] +=
@@ -308,13 +307,7 @@ test_vacuum_einstein_basic_minkowski_ho()
       double lapse_der_flux[3][3];
       for (int d = 0; d < 3; d++) {
         for (int i = 0; i < 3; i++) {
-          lapse_der_flux[d][i] = 0.0;
-        }
-      }
-
-      for (int d = 0; d < 3; d++) {
-        for (int r = 0; r < 3; r++) {
-          lapse_der_flux[d][d] -= shift[r] * lapse_der[r];
+          lapse_der_flux[d][i] = -shift[d] * lapse_der[i];
         }
         lapse_der_flux[d][d] += lapse * slicing_func;
       }
@@ -469,7 +462,8 @@ test_vacuum_einstein_basic_minkowski_ho()
           vacuum_einstein, tau1[d], tau2[d], norm[d], q, q_local
         );
         gkyl_vacuum_einstein_flux(
-          excision_threshold, spacetime_slicing, spacetime_evolution, q_local, flux_local
+          excision_threshold, spacetime_slicing, spacetime_evolution, GKYL_HELD_SHIFT, 0.0, 0.0,
+          q_local, flux_local
         );
         vacuum_einstein->rotate_to_global_func(
           vacuum_einstein, tau1[d], tau2[d], norm[d], flux_local, flux
@@ -810,11 +804,7 @@ test_vacuum_einstein_basic_schwarzschild_ho()
           for (int i = 0; i < 3; i++) {
             for (int j = 0; j < 3; j++) {
               for (int k = 0; k < 3; k++) {
-                spatial_metric_der_flux[d][k][i][j] = 0.0;
-              }
-
-              for (int r = 0; r < 3; r++) {
-                spatial_metric_der_flux[d][d][i][j] -= shift[r] * spatial_metric_der[r][i][j];
+                spatial_metric_der_flux[d][k][i][j] = -shift[d] * spatial_metric_der[k][i][j];
               }
 
               spatial_metric_der_flux[d][d][i][j] +=
@@ -826,13 +816,7 @@ test_vacuum_einstein_basic_schwarzschild_ho()
         double lapse_der_flux[3][3];
         for (int d = 0; d < 3; d++) {
           for (int i = 0; i < 3; i++) {
-            lapse_der_flux[d][i] = 0.0;
-          }
-        }
-
-        for (int d = 0; d < 3; d++) {
-          for (int r = 0; r < 3; r++) {
-            lapse_der_flux[d][d] -= shift[r] * lapse_der[r];
+            lapse_der_flux[d][i] = -shift[d] * lapse_der[i];
           }
           lapse_der_flux[d][d] += lapse * slicing_func;
         }
@@ -987,7 +971,8 @@ test_vacuum_einstein_basic_schwarzschild_ho()
             vacuum_einstein, tau1[d], tau2[d], norm[d], q, q_local
           );
           gkyl_vacuum_einstein_flux(
-            excision_threshold, spacetime_slicing, spacetime_evolution, q_local, flux_local
+            excision_threshold, spacetime_slicing, spacetime_evolution, GKYL_HELD_SHIFT, 0.0, 0.0,
+            q_local, flux_local
           );
           vacuum_einstein->rotate_to_global_func(
             vacuum_einstein, tau1[d], tau2[d], norm[d], flux_local, flux
@@ -1464,10 +1449,12 @@ test_vacuum_einstein_waves_schwarzschild_ho()
 
           double fl_local[64], fr_local[64];
           gkyl_vacuum_einstein_flux(
-            excision_threshold, spacetime_slicing, spacetime_evolution, ql_local, fl_local
+            excision_threshold, spacetime_slicing, spacetime_evolution, GKYL_HELD_SHIFT, 0.0, 0.0,
+            ql_local, fl_local
           );
           gkyl_vacuum_einstein_flux(
-            excision_threshold, spacetime_slicing, spacetime_evolution, qr_local, fr_local
+            excision_threshold, spacetime_slicing, spacetime_evolution, GKYL_HELD_SHIFT, 0.0, 0.0,
+            qr_local, fr_local
           );
 
           double fl[64], fr[64];
@@ -1940,10 +1927,12 @@ test_vacuum_einstein_waves_kerr_ho()
 
           double fl_local[64], fr_local[64];
           gkyl_vacuum_einstein_flux(
-            excision_threshold, spacetime_slicing, spacetime_evolution, ql_local, fl_local
+            excision_threshold, spacetime_slicing, spacetime_evolution, GKYL_HELD_SHIFT, 0.0, 0.0,
+            ql_local, fl_local
           );
           gkyl_vacuum_einstein_flux(
-            excision_threshold, spacetime_slicing, spacetime_evolution, qr_local, fr_local
+            excision_threshold, spacetime_slicing, spacetime_evolution, GKYL_HELD_SHIFT, 0.0, 0.0,
+            qr_local, fr_local
           );
 
           double fl[64], fr[64];
@@ -1994,10 +1983,613 @@ test_vacuum_einstein_waves_kerr_ho()
   gkyl_gr_spacetime_release(spacetime);
 }
 
+// The 64-component state of a spacetime at (x, y, z): metric, lapse and shift from the spacetime
+// object, their derivatives by central differences of step fd, and York's extrinsic curvature
+// (minus the one the spacetime object returns).
+static void
+vacuum_einstein_state(
+  const struct gkyl_gr_spacetime *spacetime, double x, double y, double z, double fd, double q[64]
+)
+{
+  double lapse;
+  double *shift = gkyl_malloc(sizeof(double[3]));
+  double *lapse_der = gkyl_malloc(sizeof(double[3]));
+  double **spatial_metric = gkyl_malloc(sizeof(double *[3]));
+  double **inv_spatial_metric = gkyl_malloc(sizeof(double *[3]));
+  double **extrinsic_curvature = gkyl_malloc(sizeof(double *[3]));
+  double **shift_der = gkyl_malloc(sizeof(double *[3]));
+  double ***spatial_metric_der = gkyl_malloc(sizeof(double **[3]));
+  for (int i = 0; i < 3; i++) {
+    spatial_metric[i] = gkyl_malloc(sizeof(double[3]));
+    inv_spatial_metric[i] = gkyl_malloc(sizeof(double[3]));
+    extrinsic_curvature[i] = gkyl_malloc(sizeof(double[3]));
+    shift_der[i] = gkyl_malloc(sizeof(double[3]));
+    spatial_metric_der[i] = gkyl_malloc(sizeof(double *[3]));
+    for (int j = 0; j < 3; j++) {
+      spatial_metric_der[i][j] = gkyl_malloc(sizeof(double[3]));
+    }
+  }
+
+  spacetime->lapse_function_func(spacetime, 0.0, x, y, z, &lapse);
+  spacetime->shift_vector_func(spacetime, 0.0, x, y, z, &shift);
+  spacetime->spatial_metric_tensor_func(spacetime, 0.0, x, y, z, &spatial_metric);
+  spacetime->spatial_inv_metric_tensor_func(spacetime, 0.0, x, y, z, &inv_spatial_metric);
+  spacetime->extrinsic_curvature_tensor_func(
+    spacetime, 0.0, x, y, z, fd, fd, fd, &extrinsic_curvature
+  );
+  spacetime->lapse_function_der_func(spacetime, 0.0, x, y, z, fd, fd, fd, &lapse_der);
+  spacetime->shift_vector_der_func(spacetime, 0.0, x, y, z, fd, fd, fd, &shift_der);
+  spacetime->spatial_metric_tensor_der_func(
+    spacetime, 0.0, x, y, z, fd, fd, fd, &spatial_metric_der
+  );
+
+  // D_kij = (1/2) d_k gamma_ij and V_i = D_ik^k - D^k_ki.
+  double aux_vect[3] = {0.0, 0.0, 0.0};
+  for (int i = 0; i < 3; i++) {
+    for (int s = 0; s < 3; s++) {
+      for (int l = 0; l < 3; l++) {
+        aux_vect[i] += 0.5 * inv_spatial_metric[l][s] * spatial_metric_der[i][s][l];
+        aux_vect[i] -= 0.5 * inv_spatial_metric[s][l] * spatial_metric_der[l][s][i];
+      }
+    }
+  }
+
+  for (int i = 0; i < 3; i++) {
+    for (int j = 0; j < 3; j++) {
+      q[(3 * i) + j] = spatial_metric[i][j];
+      q[10 + (3 * i) + j] = -extrinsic_curvature[i][j];
+      q[55 + (3 * i) + j] = 0.5 * shift_der[i][j];
+      for (int k = 0; k < 3; k++) {
+        q[19 + (9 * i) + (3 * j) + k] = 0.5 * spatial_metric_der[i][j][k];
+      }
+    }
+    q[46 + i] = lapse_der[i] / lapse;
+    q[49 + i] = aux_vect[i];
+    q[52 + i] = shift[i];
+  }
+  q[9] = lapse;
+
+  for (int i = 0; i < 3; i++) {
+    for (int j = 0; j < 3; j++) {
+      gkyl_free(spatial_metric_der[i][j]);
+    }
+    gkyl_free(spatial_metric[i]);
+    gkyl_free(inv_spatial_metric[i]);
+    gkyl_free(extrinsic_curvature[i]);
+    gkyl_free(shift_der[i]);
+    gkyl_free(spatial_metric_der[i]);
+  }
+  gkyl_free(spatial_metric);
+  gkyl_free(inv_spatial_metric);
+  gkyl_free(extrinsic_curvature);
+  gkyl_free(shift_der);
+  gkyl_free(spatial_metric_der);
+  gkyl_free(shift);
+  gkyl_free(lapse_der);
+}
+
+// Right-hand side the equation object gives the state of a spacetime at x: its source, minus the
+// central difference (spacing h) of the flux of each direction, taken in the frame of that direction
+// and rotated back.
+static void
+vacuum_einstein_rhs(
+  const struct gkyl_wv_eqn *eqn, enum gkyl_spacetime_slicing spacetime_slicing,
+  enum gkyl_spacetime_evolution spacetime_evolution,
+  enum gkyl_spacetime_shift_condition shift_condition, double shift_driver_c,
+  double shift_driver_eta, const struct gkyl_gr_spacetime *spacetime, double fd, const double x[3],
+  double h, double rhs[64]
+)
+{
+  // Right-handed frames (normal, tangent 1, tangent 2) of the three directions.
+  double frames[3][3][3] = {
+    {{1.0, 0.0, 0.0}, {0.0, 1.0, 0.0}, {0.0, 0.0, 1.0}},
+    {{0.0, 1.0, 0.0}, {0.0, 0.0, 1.0}, {1.0, 0.0, 0.0}},
+    {{0.0, 0.0, 1.0}, {1.0, 0.0, 0.0}, {0.0, 1.0, 0.0}}
+  };
+
+  double q[64];
+  vacuum_einstein_state(spacetime, x[0], x[1], x[2], fd, q);
+  eqn->source_func(eqn, q, rhs);
+
+  for (int d = 0; d < 3; d++) {
+    for (int side = 0; side < 2; side++) {
+      double xs[3] = {x[0], x[1], x[2]};
+      xs[d] += (side == 0) ? h : -h;
+
+      double qs[64], qs_local[64], flux_local[64], flux[64];
+      vacuum_einstein_state(spacetime, xs[0], xs[1], xs[2], fd, qs);
+      gkyl_wv_eqn_rotate_to_local(eqn, frames[d][1], frames[d][2], frames[d][0], qs, qs_local);
+      gkyl_vacuum_einstein_flux(
+        0.0, spacetime_slicing, spacetime_evolution, shift_condition, shift_driver_c,
+        shift_driver_eta, qs_local, flux_local
+      );
+      gkyl_wv_eqn_rotate_to_global(eqn, frames[d][1], frames[d][2], frames[d][0], flux_local, flux);
+
+      for (int i = 0; i < 64; i++) {
+        rhs[i] -= ((side == 0) ? flux[i] : -flux[i]) / (2.0 * h);
+      }
+    }
+  }
+}
+
+static double
+vacuum_einstein_block_max(const double *v, int lower, int upper)
+{
+  double block_max = 0.0;
+  for (int i = lower; i < upper; i++) {
+    block_max = fmax(block_max, fabs(v[i]));
+  }
+  return block_max;
+}
+
+void
+test_vacuum_einstein_stationary_kerr()
+{
+  // Kerr hole in Kerr-Schild coordinates (mass 0.5, spin 0.6) at r = 3.46 M: a stationary solution,
+  // so the metric, extrinsic curvature, D_kij and V_i blocks of the right-hand side vanish as h^2
+  // (the metric block, which has no flux, to the round-off of the differenced data). The lapse and
+  // A_k blocks do not vanish: 1+log slicing is not the slicing of Kerr-Schild coordinates.
+  enum gkyl_spacetime_slicing spacetime_slicing = GKYL_1PLUSLOG_SLICING;
+  enum gkyl_spacetime_evolution spacetime_evolution = GKYL_EINSTEIN_EVOLUTION;
+  struct gkyl_gr_spacetime *spacetime = gkyl_gr_blackhole_new(false, 0.5, 0.6, 0.0, 0.0, 0.0);
+  struct gkyl_wv_eqn *vacuum_einstein =
+    gkyl_wv_vacuum_einstein_new(0.0, spacetime_slicing, spacetime_evolution, false);
+
+  double x[3] = {1.3, 0.9, 0.7};
+  double fd = 1.0e-4;
+  double h[3] = {0.08, 0.02, 0.005};
+
+  double res_metric[3], res_curv[3], res_der[3], res_aux[3];
+  for (int n = 0; n < 3; n++) {
+    double rhs[64];
+    vacuum_einstein_rhs(
+      vacuum_einstein, spacetime_slicing, spacetime_evolution, GKYL_HELD_SHIFT, 0.0, 0.0, spacetime,
+      fd, x, h[n], rhs
+    );
+    res_metric[n] = vacuum_einstein_block_max(rhs, 0, 9);
+    res_curv[n] = vacuum_einstein_block_max(rhs, 10, 19);
+    res_der[n] = vacuum_einstein_block_max(rhs, 19, 46);
+    res_aux[n] = vacuum_einstein_block_max(rhs, 49, 52);
+  }
+
+  for (int n = 0; n < 3; n++) {
+    TEST_CHECK(res_metric[n] < 1.0e-8);
+    TEST_MSG("metric block %g at h = %g", res_metric[n], h[n]);
+  }
+  // h falls by 4 between levels: second order divides the residual by 16.
+  for (int n = 0; n < 2; n++) {
+    TEST_CHECK((res_curv[n] / res_curv[n + 1] > 14.0) && (res_curv[n] / res_curv[n + 1] < 18.0));
+    TEST_MSG("K block %g at h = %g, %g at h = %g", res_curv[n], h[n], res_curv[n + 1], h[n + 1]);
+    TEST_CHECK((res_der[n] / res_der[n + 1] > 14.0) && (res_der[n] / res_der[n + 1] < 18.0));
+    TEST_MSG("D block %g at h = %g, %g at h = %g", res_der[n], h[n], res_der[n + 1], h[n + 1]);
+    TEST_CHECK((res_aux[n] / res_aux[n + 1] > 14.0) && (res_aux[n] / res_aux[n + 1] < 18.0));
+    TEST_MSG("V block %g at h = %g, %g at h = %g", res_aux[n], h[n], res_aux[n + 1], h[n + 1]);
+  }
+  TEST_CHECK(res_curv[2] < 1.0e-5);
+  TEST_CHECK(res_der[2] < 1.0e-5);
+  TEST_CHECK(res_aux[2] < 1.0e-5);
+
+  gkyl_wv_eqn_release(vacuum_einstein);
+  gkyl_gr_spacetime_release(spacetime);
+}
+
+void
+test_vacuum_einstein_face_speed()
+{
+  // gamma = diag(4, 1, 1), unit lapse, zero shift, harmonic slicing: the largest characteristic
+  // speed is 0.5 along x and 1 along y and z.
+  struct gkyl_wv_eqn *eqn =
+    gkyl_wv_vacuum_einstein_new(0.0, GKYL_HARMONIC_SLICING, GKYL_EINSTEIN_EVOLUTION, false);
+
+  double q[64] = {0.0};
+  q[0] = 4.0;
+  q[4] = 1.0;
+  q[8] = 1.0;
+  q[9] = 1.0;
+
+  // Right-handed frames (normal, tangent 1, tangent 2) of the three directions.
+  double frames[3][3][3] = {
+    {{1.0, 0.0, 0.0}, {0.0, 1.0, 0.0}, {0.0, 0.0, 1.0}},
+    {{0.0, 1.0, 0.0}, {0.0, 0.0, 1.0}, {1.0, 0.0, 0.0}},
+    {{0.0, 0.0, 1.0}, {1.0, 0.0, 0.0}, {0.0, 1.0, 0.0}}
+  };
+  double face_speed[3] = {0.5, 1.0, 1.0};
+
+  for (int d = 0; d < 3; d++) {
+    double q_local[64], delta[64] = {0.0}, waves[2 * 64], speeds[2];
+    gkyl_wv_eqn_rotate_to_local(eqn, frames[d][1], frames[d][2], frames[d][0], q, q_local);
+
+    // Lax and HLL waves of a face carry the speeds along its normal.
+    double lax_speed = gkyl_wv_eqn_waves(
+      eqn, GKYL_WV_LOW_ORDER_FLUX, delta, q_local, q_local, 1.0, 1.0, waves, speeds
+    );
+    TEST_CHECK(gkyl_compare(lax_speed, face_speed[d], 1.0e-15));
+    TEST_CHECK(gkyl_compare(speeds[1], face_speed[d], 1.0e-15));
+    TEST_MSG("Lax speed %g along direction %d, expected %g", speeds[1], d, face_speed[d]);
+
+    double hll_speed = gkyl_wv_eqn_waves(
+      eqn, GKYL_WV_HIGH_ORDER_FLUX, delta, q_local, q_local, 1.0, 1.0, waves, speeds
+    );
+    TEST_CHECK(gkyl_compare(hll_speed, face_speed[d], 1.0e-15));
+  }
+
+  // The cell speed is the largest over the directions.
+  TEST_CHECK(gkyl_compare(gkyl_wv_eqn_max_speed(eqn, q), 1.0, 1.0e-15));
+
+  gkyl_wv_eqn_release(eqn);
+}
+
+void
+test_vacuum_einstein_gamma_driver_reduction()
+{
+  // Kerr hole in Kerr-Schild coordinates (mass 0.5, spin 0.6) at r = 3.46 M under 1+log slicing
+  // and the Gamma-driver (c = 0.375, so mu = 0.75 alpha, and eta = 1.3): on data that satisfy the
+  // ordering constraints, the right-hand side of B_k^i is half the derivative along k of that of
+  // beta^i, the derivative of mu included, to h^2 (both by central differences of spacing h). The
+  // right-hand sides of the other components are those of the held shift.
+  enum gkyl_spacetime_slicing spacetime_slicing = GKYL_1PLUSLOG_SLICING;
+  enum gkyl_spacetime_evolution spacetime_evolution = GKYL_EINSTEIN_EVOLUTION;
+  double c = 0.375, eta = 1.3;
+  struct gkyl_gr_spacetime *spacetime = gkyl_gr_blackhole_new(false, 0.5, 0.6, 0.0, 0.0, 0.0);
+  struct gkyl_wv_eqn *held =
+    gkyl_wv_vacuum_einstein_new(0.0, spacetime_slicing, spacetime_evolution, false);
+  struct gkyl_wv_eqn *driver = gkyl_wv_vacuum_einstein_inew(&(struct gkyl_wv_vacuum_einstein_inp){
+    .excision_threshold = 0.0,
+    .spacetime_slicing = spacetime_slicing,
+    .spacetime_evolution = spacetime_evolution,
+    .shift_condition = GKYL_GAMMA_DRIVER_SHIFT,
+    .shift_driver_c = c,
+    .shift_driver_eta = eta,
+    .rp_type = WV_VACUUM_EINSTEIN_RP_HLL,
+    .use_gpu = false,
+  });
+
+  double x[3] = {1.3, 0.9, 0.7};
+  double fd = 1.0e-4;
+  double h[3] = {0.08, 0.02, 0.005};
+
+  double res_shift_der[3], rhs_shift_der_max = 0.0;
+  for (int n = 0; n < 3; n++) {
+    double rhs[64], rhs_held[64];
+    vacuum_einstein_rhs(
+      driver, spacetime_slicing, spacetime_evolution, GKYL_GAMMA_DRIVER_SHIFT, c, eta, spacetime,
+      fd, x, h[n], rhs
+    );
+    vacuum_einstein_rhs(
+      held, spacetime_slicing, spacetime_evolution, GKYL_HELD_SHIFT, 0.0, 0.0, spacetime, fd, x,
+      h[n], rhs_held
+    );
+    for (int i = 0; i < 52; i++) {
+      TEST_CHECK(rhs[i] == rhs_held[i]);
+      TEST_MSG("component %d: %.17g under the Gamma-driver, %.17g held", i, rhs[i], rhs_held[i]);
+    }
+
+    // The right-hand side of beta^i is its source (the shift has no flux).
+    res_shift_der[n] = 0.0;
+    for (int k = 0; k < 3; k++) {
+      double xp[3] = {x[0], x[1], x[2]}, xm[3] = {x[0], x[1], x[2]};
+      xp[k] += h[n];
+      xm[k] -= h[n];
+
+      double qp[64], qm[64], sp[64], sm[64];
+      vacuum_einstein_state(spacetime, xp[0], xp[1], xp[2], fd, qp);
+      vacuum_einstein_state(spacetime, xm[0], xm[1], xm[2], fd, qm);
+      gkyl_wv_eqn_source(driver, qp, sp);
+      gkyl_wv_eqn_source(driver, qm, sm);
+
+      for (int i = 0; i < 3; i++) {
+        double half_der = 0.5 * (sp[52 + i] - sm[52 + i]) / (2.0 * h[n]);
+        res_shift_der[n] = fmax(res_shift_der[n], fabs(rhs[55 + (3 * k) + i] - half_der));
+        rhs_shift_der_max = fmax(rhs_shift_der_max, fabs(rhs[55 + (3 * k) + i]));
+      }
+    }
+  }
+
+  // h falls by 4 between levels: second order divides the residual by 16.
+  for (int n = 0; n < 2; n++) {
+    double ratio = res_shift_der[n] / res_shift_der[n + 1];
+    TEST_CHECK((ratio > 14.0) && (ratio < 18.0));
+    TEST_MSG(
+      "B block %g at h = %g, %g at h = %g", res_shift_der[n], h[n], res_shift_der[n + 1], h[n + 1]
+    );
+  }
+  TEST_CHECK(res_shift_der[2] < 1.0e-5);
+  TEST_MSG(
+    "B block %g at h = %g; largest right-hand side of B %g", res_shift_der[2], h[2],
+    rhs_shift_der_max
+  );
+
+  gkyl_wv_eqn_release(driver);
+  gkyl_wv_eqn_release(held);
+  gkyl_gr_spacetime_release(spacetime);
+}
+
+void
+test_vacuum_einstein_gamma_driver_face_speed()
+{
+  // gamma = diag(4, 1, 1), lapse 0.2, zero shift, harmonic slicing, Gamma-driver with c = 4, so
+  // mu = c alpha^2 = 0.16: the shift speeds sqrt(mu gamma^ii), 0.2 along x and 0.4 along y and z,
+  // exceed the light and gauge speeds alpha sqrt(gamma^ii), 0.1 and 0.2.
+  struct gkyl_wv_eqn *eqn = gkyl_wv_vacuum_einstein_inew(&(struct gkyl_wv_vacuum_einstein_inp){
+    .excision_threshold = 0.0,
+    .spacetime_slicing = GKYL_HARMONIC_SLICING,
+    .spacetime_evolution = GKYL_EINSTEIN_EVOLUTION,
+    .shift_condition = GKYL_GAMMA_DRIVER_SHIFT,
+    .shift_driver_c = 4.0,
+    .shift_driver_eta = 1.0,
+    .rp_type = WV_VACUUM_EINSTEIN_RP_HLL,
+    .use_gpu = false,
+  });
+
+  double q[64] = {0.0};
+  q[0] = 4.0;
+  q[4] = 1.0;
+  q[8] = 1.0;
+  q[9] = 0.2;
+
+  // Right-handed frames (normal, tangent 1, tangent 2) of the three directions.
+  double frames[3][3][3] = {
+    {{1.0, 0.0, 0.0}, {0.0, 1.0, 0.0}, {0.0, 0.0, 1.0}},
+    {{0.0, 1.0, 0.0}, {0.0, 0.0, 1.0}, {1.0, 0.0, 0.0}},
+    {{0.0, 0.0, 1.0}, {1.0, 0.0, 0.0}, {0.0, 1.0, 0.0}}
+  };
+  double face_speed[3] = {0.2, 0.4, 0.4};
+
+  for (int d = 0; d < 3; d++) {
+    double q_local[64], delta[64] = {0.0}, waves[2 * 64], speeds[2];
+    gkyl_wv_eqn_rotate_to_local(eqn, frames[d][1], frames[d][2], frames[d][0], q, q_local);
+
+    double lax_speed = gkyl_wv_eqn_waves(
+      eqn, GKYL_WV_LOW_ORDER_FLUX, delta, q_local, q_local, 1.0, 1.0, waves, speeds
+    );
+    TEST_CHECK(gkyl_compare(lax_speed, face_speed[d], 1.0e-15));
+    TEST_CHECK(gkyl_compare(speeds[1], face_speed[d], 1.0e-15));
+    TEST_MSG("Lax speed %g along direction %d, expected %g", speeds[1], d, face_speed[d]);
+
+    double hll_speed = gkyl_wv_eqn_waves(
+      eqn, GKYL_WV_HIGH_ORDER_FLUX, delta, q_local, q_local, 1.0, 1.0, waves, speeds
+    );
+    TEST_CHECK(gkyl_compare(hll_speed, face_speed[d], 1.0e-15));
+    TEST_CHECK(gkyl_compare(speeds[0], -face_speed[d], 1.0e-15));
+    TEST_MSG(
+      "HLL speeds %g, %g along direction %d, expected -+%g", speeds[0], speeds[1], d, face_speed[d]
+    );
+  }
+
+  // The cell speed is the largest over the directions.
+  TEST_CHECK(gkyl_compare(gkyl_wv_eqn_max_speed(eqn, q), 0.4, 1.0e-15));
+
+  gkyl_wv_eqn_release(eqn);
+}
+
+void
+test_vacuum_einstein_state_from_spacetime()
+{
+  // Kerr hole (mass 0.5, spin 0.6): the state the equation object builds equals the one assembled
+  // in vacuum_einstein_state from the same differences of the spacetime object (steps 1e-8) outside
+  // the outer horizon (r+ = 0.9), and is zero inside it.
+  struct gkyl_gr_spacetime *spacetime = gkyl_gr_blackhole_new(false, 0.5, 0.6, 0.0, 0.0, 0.0);
+
+  double xp[3] = {1.3, 0.9, 0.7};
+  double q[64], q_ref[64];
+  gkyl_wv_vacuum_einstein_state_from_spacetime(spacetime, 0.0, xp, q);
+  vacuum_einstein_state(spacetime, xp[0], xp[1], xp[2], 1.0e-8, q_ref);
+  for (int i = 0; i < 64; i++) {
+    TEST_CHECK(fabs(q[i] - q_ref[i]) <= 1.0e-12 * fmax(1.0, fabs(q_ref[i])));
+    TEST_MSG("component %d: %.17g, expected %.17g", i, q[i], q_ref[i]);
+  }
+
+  double xp_in[3] = {0.3, 0.3, 0.3};
+  gkyl_wv_vacuum_einstein_state_from_spacetime(spacetime, 0.0, xp_in, q);
+  for (int i = 0; i < 64; i++) {
+    TEST_CHECK(q[i] == 0.0);
+  }
+
+  gkyl_gr_spacetime_release(spacetime);
+}
+
+// Euler stage of the source over dt from qin to qout, as the source step of the equation object
+// takes it: a state whose lapse is below the threshold is copied; otherwise the source is added,
+// and a state whose new lapse is below the threshold is zeroed. Returns 1 if it zeroed the state.
+static int
+vacuum_einstein_source_stage(
+  const struct gkyl_wv_eqn *eqn, double threshold, double dt, const double qin[64], double qout[64]
+)
+{
+  if (qin[9] < threshold) {
+    for (int i = 0; i < 64; i++) {
+      qout[i] = qin[i];
+    }
+    return 0;
+  }
+
+  double src[64];
+  eqn->source_func(eqn, qin, src);
+  for (int i = 0; i < 64; i++) {
+    qout[i] = qin[i] + (dt * src[i]);
+  }
+  if (qout[9] < threshold) {
+    for (int i = 0; i < 64; i++) {
+      qout[i] = 0.0;
+    }
+    return 1;
+  }
+  return 0;
+}
+
+// Strong-stability preserving Runge-Kutta step of third order of the source from q0 to q, of the
+// stages of vacuum_einstein_source_stage. Returns the number of stages that zeroed the state.
+static int
+vacuum_einstein_source_ssp_rk3(
+  const struct gkyl_wv_eqn *eqn, double threshold, double dt, const double q0[64], double q[64]
+)
+{
+  double q1[64], q2[64], qn[64];
+  int num_zeroed = vacuum_einstein_source_stage(eqn, threshold, dt, q0, q1);
+  num_zeroed += vacuum_einstein_source_stage(eqn, threshold, dt, q1, qn);
+  for (int i = 0; i < 64; i++) {
+    q2[i] = (0.75 * q0[i]) + (0.25 * qn[i]);
+  }
+  num_zeroed += vacuum_einstein_source_stage(eqn, threshold, dt, q2, qn);
+  for (int i = 0; i < 64; i++) {
+    q[i] = ((1.0 / 3.0) * q0[i]) + ((2.0 / 3.0) * qn[i]);
+  }
+  return num_zeroed;
+}
+
+void
+test_vacuum_einstein_source_step()
+{
+  // The source step of the equation object (1+log slicing, threshold 0.3) against
+  // vacuum_einstein_source_ssp_rk3 on three states: a Kerr-Schild state (mass 0.5, spin 0.6)
+  // perturbed by 1%, whose lapse stays above the threshold; the same state with lapse 0.25, which
+  // every stage copies; and gamma = identity, lapse 0.5, K_ij = 2 delta_ij, whose first stage takes
+  // the lapse to 0.5 - 2 (0.5) (6) (0.1) < 0 (d_t alpha = -2 alpha K) and zeroes the state, whose
+  // second stage copies the zero state, and whose third stage, from 0.75 of the state, zeroes it.
+  double threshold = 0.3;
+  struct gkyl_wv_eqn *eqn =
+    gkyl_wv_vacuum_einstein_new(threshold, GKYL_1PLUSLOG_SLICING, GKYL_EINSTEIN_EVOLUTION, false);
+  struct gkyl_gr_spacetime *spacetime = gkyl_gr_blackhole_new(false, 0.5, 0.6, 0.0, 0.0, 0.0);
+
+  double q0[3][64] = {{0.0}};
+  double xp[3] = {1.3, 0.9, 0.7};
+  gkyl_wv_vacuum_einstein_state_from_spacetime(spacetime, 0.0, xp, q0[0]);
+  for (int i = 0; i < 64; i++) {
+    q0[0][i] *= 1.0 + (1.0e-2 * sin(i + 1.0));
+    q0[1][i] = q0[0][i];
+  }
+  q0[1][9] = 0.25;
+  for (int i = 0; i < 3; i++) {
+    q0[2][(3 * i) + i] = 1.0;
+    q0[2][10 + (3 * i) + i] = 2.0;
+  }
+  q0[2][9] = 0.5;
+
+  double dt = 0.1;
+  int num_zeroed_expected[3] = {0, 0, 2};
+  for (int n = 0; n < 3; n++) {
+    double q[64], q_ref[64];
+    for (int i = 0; i < 64; i++) {
+      q[i] = q0[n][i];
+    }
+    gkyl_wv_eqn_source_step(eqn, dt, q);
+    int num_zeroed = vacuum_einstein_source_ssp_rk3(eqn, threshold, dt, q0[n], q_ref);
+    TEST_CHECK(num_zeroed == num_zeroed_expected[n]);
+    TEST_MSG(
+      "state %d: %d stages zeroed the state, expected %d", n, num_zeroed, num_zeroed_expected[n]
+    );
+    for (int i = 0; i < 64; i++) {
+      TEST_CHECK(fabs(q[i] - q_ref[i]) <= 1.0e-13 * fmax(1.0, fabs(q_ref[i])));
+      TEST_MSG("state %d, component %d: %.17g, expected %.17g", n, i, q[i], q_ref[i]);
+    }
+    if (n == 1) {
+      for (int i = 0; i < 64; i++) {
+        TEST_CHECK(fabs(q[i] - q0[n][i]) <= 4.0 * DBL_EPSILON * fabs(q0[n][i]));
+      }
+    }
+  }
+
+  gkyl_wv_eqn_release(eqn);
+  gkyl_gr_spacetime_release(spacetime);
+}
+
+void
+test_vacuum_einstein_excised_states()
+{
+  // Two excised states: the zero state, which the initial data and the source step leave in the
+  // cells they excise, under excision threshold 0 (so that only its zero lapse marks it), and a
+  // state whose lapse (0.2) is below the threshold (0.3) and whose metric is singular. Each has zero
+  // flux and zero source, zero waves and fluctuations across a face with itself or with a live
+  // (Minkowski) state, the speed 0.1 of an excised cell, and a source step that leaves it as it is.
+  struct gkyl_gr_spacetime *spacetime = gkyl_gr_minkowski_new(false);
+  double xp[3] = {0.3, 0.2, 0.1};
+  double q_live[64];
+  gkyl_wv_vacuum_einstein_state_from_spacetime(spacetime, 0.0, xp, q_live);
+
+  double thresholds[2] = {0.0, 0.3};
+  double q_exc[2][64] = {{0.0}};
+  q_exc[1][9] = 0.2;
+  q_exc[1][10] = 1.0;
+
+  for (int n = 0; n < 2; n++) {
+    struct gkyl_wv_eqn *eqn = gkyl_wv_vacuum_einstein_new(
+      thresholds[n], GKYL_1PLUSLOG_SLICING, GKYL_EINSTEIN_EVOLUTION, false
+    );
+    TEST_CHECK(gkyl_vacuum_einstein_is_excised(thresholds[n], q_exc[n]));
+    TEST_CHECK(!gkyl_vacuum_einstein_is_excised(thresholds[n], q_live));
+
+    double flux[64], sout[64];
+    gkyl_vacuum_einstein_flux(
+      thresholds[n], GKYL_1PLUSLOG_SLICING, GKYL_EINSTEIN_EVOLUTION, GKYL_HELD_SHIFT, 0.0, 0.0,
+      q_exc[n], flux
+    );
+    gkyl_wv_eqn_source(eqn, q_exc[n], sout);
+    for (int i = 0; i < 64; i++) {
+      TEST_CHECK(flux[i] == 0.0);
+      TEST_CHECK(sout[i] == 0.0);
+      TEST_MSG("state %d, component %d: flux %g, source %g", n, i, flux[i], sout[i]);
+    }
+    TEST_CHECK(gkyl_wv_eqn_max_speed(eqn, q_exc[n]) == 0.1);
+
+    // Faces: excised | excised, excised | live, live | excised.
+    const double *face_l[3] = {q_exc[n], q_exc[n], q_live};
+    const double *face_r[3] = {q_exc[n], q_live, q_exc[n]};
+    enum gkyl_wv_flux_type types[2] = {GKYL_WV_LOW_ORDER_FLUX, GKYL_WV_HIGH_ORDER_FLUX};
+    for (int f = 0; f < 3; f++) {
+      for (int t = 0; t < 2; t++) {
+        double delta[64], waves[2 * 64], speeds[2], amdq[64], apdq[64];
+        for (int i = 0; i < 64; i++) {
+          delta[i] = face_r[f][i] - face_l[f][i];
+        }
+        double speed =
+          gkyl_wv_eqn_waves(eqn, types[t], delta, face_l[f], face_r[f], 1.0, 1.0, waves, speeds);
+        gkyl_wv_eqn_qfluct(eqn, types[t], face_l[f], face_r[f], 1.0, 1.0, waves, speeds, amdq, apdq);
+        TEST_CHECK(isfinite(speed) && isfinite(speeds[0]) && isfinite(speeds[1]));
+        TEST_MSG("state %d, face %d, flux type %d: speed %g", n, f, t, speed);
+        for (int i = 0; i < 2 * 64; i++) {
+          TEST_CHECK(waves[i] == 0.0);
+        }
+        for (int i = 0; i < 64; i++) {
+          TEST_CHECK((amdq[i] == 0.0) && (apdq[i] == 0.0));
+        }
+      }
+      double flux_jump[64];
+      double speed = gkyl_wv_eqn_flux_jump(eqn, face_l[f], face_r[f], flux_jump);
+      TEST_CHECK(isfinite(speed));
+      for (int i = 0; i < 64; i++) {
+        TEST_CHECK(flux_jump[i] == 0.0);
+      }
+    }
+
+    double q[64];
+    for (int i = 0; i < 64; i++) {
+      q[i] = q_exc[n][i];
+    }
+    gkyl_wv_eqn_source_step(eqn, 0.1, q);
+    for (int i = 0; i < 64; i++) {
+      TEST_CHECK(q[i] == q_exc[n][i]);
+      TEST_MSG(
+        "state %d, component %d: %g after the source step, %g before", n, i, q[i], q_exc[n][i]
+      );
+    }
+
+    gkyl_wv_eqn_release(eqn);
+  }
+
+  gkyl_gr_spacetime_release(spacetime);
+}
+
 TEST_LIST = {
   {"vacuum_einstein_basic_minkowski_ho", test_vacuum_einstein_basic_minkowski_ho},
   {"vacuum_einstein_basic_schwarzschild_ho", test_vacuum_einstein_basic_schwarzschild_ho},
   {"vacuum_einstein_waves_schwarzschild_ho", test_vacuum_einstein_waves_schwarzschild_ho},
   {"vacuum_einstein_waves_kerr_ho", test_vacuum_einstein_waves_kerr_ho},
+  {"vacuum_einstein_stationary_kerr", test_vacuum_einstein_stationary_kerr},
+  {"vacuum_einstein_face_speed", test_vacuum_einstein_face_speed},
+  {"vacuum_einstein_gamma_driver_reduction", test_vacuum_einstein_gamma_driver_reduction},
+  {"vacuum_einstein_gamma_driver_face_speed", test_vacuum_einstein_gamma_driver_face_speed},
+  {"vacuum_einstein_state_from_spacetime", test_vacuum_einstein_state_from_spacetime},
+  {"vacuum_einstein_source_step", test_vacuum_einstein_source_step},
+  {"vacuum_einstein_excised_states", test_vacuum_einstein_excised_states},
   {NULL, NULL}
 };

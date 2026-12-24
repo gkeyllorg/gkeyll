@@ -2,22 +2,22 @@
 // with two DG special relativistic Euler fluids and the Maxwell field of the Vlasov app (2x): the
 // setup of rt_dg_sr_5m_ff_gem_2x with Coulomb collisions between the species, taken by the source
 // step with the field (fluid_em_coupling_sr_coll_node_solve), whose friction is the resistivity of
-// the plasma, and with the resistive electric field at t = 0. The sheet
-// B = B0 (-tanh(y/w0), 0, sqrt(guide^2 + sech^2(y/w0))) has the uniform strength
-// B0 sqrt(1 + guide^2), so the plasma is uniform: rest-frame density n0 and temperature 0.01 m c^2
-// for both species (RC equation of state), magnetization sigma = B0^2 / (mu0 n0 m c^2) = 1,
-// w0 = 2.5 skin depths c / omega_p of one species, guide = 0.01. Each species carries half of the
-// current curl B / mu0 with its four-velocity (0.2 c out of the plane at the center of the sheet),
-// and a flux perturbation of 0.1 B0 w0 of the form of the GEM challenge starts the reconnection.
-// Periodic in x (8 pi w0), with reflecting walls for the fluids and perfectly conducting walls for
-// the field in y (4 pi w0). The fluid-field coupling is the staggered operator split with the
-// implicit fluid-Maxwell source step.
+// the plasma, and with the resistive electric field at t = 0. The sheet B = B0 (-tanh(y/w0), 0,
+// sqrt(guide^2 + sech^2(y/w0))) has the uniform strength B0 sqrt(1 + guide^2), so the plasma is
+// uniform: rest-frame density n0 and temperature 0.01 m c^2 for both species (Synge gas with three
+// velocity dimensions), magnetization sigma = B0^2 / (mu0 n0 m c^2) = 1, w0 = 2.5 skin depths c /
+// omega_p of one species, guide = 0.01. Each species carries half of the current curl B / mu0 with
+// its four-velocity (0.2 c out of the plane at the center of the sheet), and a flux perturbation of
+// 0.1 B0 w0 of the form of the GEM challenge starts the reconnection. Periodic in x (8 pi w0), with
+// reflecting walls for the fluids and perfectly conducting walls for the field in y (4 pi w0). The
+// fluid-field coupling is the staggered operator split with the implicit fluid-Maxwell source step.
 //
 // Collisions: kappa = nu_frac q^4 ln(Lambda)/(8 pi epsilon_0^2) = 4.196e-4 (nu_frac = 0.006;
 // ln(Lambda) = 1.7576 at the reference density n0 and temperature m c^2). The difference of the
 // momenta of the species decays at 739 kappa = 0.31 omega_p in the cold plasma at rest and at 125
 // kappa = 0.052 omega_p at the drift of the center of the sheet (the friction falls where the drift
-// exceeds the thermal speed); it falls further as the sheet heats (16 kappa at Theta = 0.1).
+// exceeds the thermal speed); it falls further as the sheet heats (at Theta = 0.1, 20.5 kappa at
+// rest and 16.5 kappa at that drift).
 //
 // Initial electric field: E = (kappa n0 / (q m)) f(|u|) u, with u the four-velocity of the species
 // of charge q, the field whose force on each species balances the friction (resistive_coef: f from
@@ -27,15 +27,17 @@
 // not zero: the sheet diffuses).
 //
 // Figures of merit at t = 87 w0/c (64 x 32 cells, serendipity p1, 1330 steps): the reconnected flux
-// int |B_y(x, y = 0)| dx / 2 grows from 0.200 to 0.728 B0 w0. The field energy falls from 987.5 to
-// 838.0 and the fluid energy (the sum of tau of the two species) rises from 73.37 to 222.8; their
-// sum changes by at most 6e-6 of its value, and the totals of D are kept to round-off (below
-// 2e-13). With the collisions in the stages (one backward-Euler step of gkyl_fluid_coll_cross in
-// each SSP-RK3 stage) the field energy falls to 838.3 and the fluid energy rises to 222.5, with the
-// same reconnected flux. The final state keeps the symmetry of the problem under the half-turn
-// about the z axis ((x, y) -> (-x, -y), which reverses the x and y components of E, B and the
-// momenta): E and its image differ by less than 5e-10 of the L2 norm of E. The Lua input gives the
-// same figures.
+// int |B_y(x, y = 0)| dx / 2 grows from 0.200 to 0.726 B0 w0 (B_y at y = 0 the mean of the traces
+// of the two cells that meet there). The field energy falls from 987.5 to 838.9 and the fluid
+// energy (the sum of tau of the two species) rises from 73.23 to 221.8; their sum (that of the
+// written state, the time-centred state) changes by at most 5.8e-6 of its value, and the totals of
+// D are kept to round-off (below 2e-13). With use_explicit_sources (the collisions, one
+// backward-Euler step of gkyl_fluid_coll_cross in each SSP-RK3 stage, and the Lorentz force and the
+// currents of Ampere's law in the stages too) the field energy falls to 839.2 and the fluid energy
+// rises to 221.5, and the flux grows to 0.724. The final state keeps the symmetry of the problem
+// under the half-turn about the z axis ((x, y) -> (-x, -y), which reverses the x and y components
+// of E, B and the momenta): E and its image differ by less than 1e-10 of the L2 norm of E. The Lua
+// input gives the same figures.
 
 #include <math.h>
 #include <stdio.h>
@@ -333,10 +335,9 @@ main(int argc, char **argv)
   // Construct communicator for use in app.
   struct gkyl_comm *comm = gkyl_vlasov_comms_new(app_args.use_mpi, app_args.use_gpu, false, stderr);
 
-  // Electron/positron equations (RC equation of state, HLLC fluxes).
+  // Electron/positron equations (Synge gas, HLLC fluxes).
   struct gkyl_wv_sr_euler_inp sr_euler_inp = {
-    .eos = WV_SR_EULER_EOS_RC,
-    .gas_gamma = 5.0 / 3.0,
+    .eos = WV_SR_EULER_EOS_SYNGE,
     .vdim = 3,
     .rp_type = WV_SR_EULER_RP_HLLC,
     .use_gpu = app_args.use_gpu,

@@ -899,6 +899,19 @@ struct vm_coll_exchange {
   bool is_first_diag_write_call; // whether the gains were written before
   // record the gains of the step of a stage from the states it gave (nothing without diagnostics)
   void (*record)(gkyl_vlasov_app *app, double dt, struct gkyl_array *fluid_exch[]);
+
+  // Fields of the exchange (write_coll_exchange of a species of the exchange): the closure of the
+  // exchange at the written states (gkyl_fluid_coll_cross_exchange), with node values and
+  // coefficients of its own, which the evolution does not read.
+  bool has_fields; // some species writes them
+  gkyl_fluid_coll_cross *up_fields; // the closure, with the arrays below
+  // node values [n, u (3), vtsq] of each species of the exchange (Newtonian ones)
+  struct gkyl_array *field_prim[GKYL_MAX_SPECIES];
+  // exchange coefficient K of each pair of Newtonian species (in the order of pair_species)
+  struct gkyl_array *field_coef[GKYL_MAX_SPECIES * GKYL_MAX_SPECIES];
+  struct gkyl_array *field_nu[2]; // the two frequencies of a pair (a buffer)
+  struct gkyl_array *field[GKYL_MAX_SPECIES]; // [R (3), R^0, Q] of each species of the exchange
+  bool field_write[GKYL_MAX_SPECIES]; // whether each species of the exchange writes them
 };
 
 // Accumulate the kinetic BGK term of a species onto rhs.
@@ -4586,6 +4599,21 @@ void vm_coll_exchange_scale_source(gkyl_vlasov_app *app, double fac);
  * @param app Vlasov app object.
  */
 void vm_coll_exchange_write_integrated(gkyl_vlasov_app *app);
+
+/**
+ * Write the exchange of a species with its partners at the present states of the species
+ * (write_coll_exchange), the p=1 expansions of [R (3), R^0, Q] (gkyl_fluid_coll_cross_exchange),
+ * to <app>-<species>_coll_exchange_<frame>.gkyl. Its node values and collision frequencies are
+ * formed from those states in arrays of its own. No-op for a species that does not write it.
+ *
+ * @param app Vlasov app object.
+ * @param s Species.
+ * @param tm Time of the frame.
+ * @param frame Frame number.
+ */
+void vm_coll_exchange_write_fields(
+  gkyl_vlasov_app *app, const struct vlasov_species *s, double tm, int frame
+);
 
 /**
  * Mark the records of the gains as written before (a restart: the files are appended to; the

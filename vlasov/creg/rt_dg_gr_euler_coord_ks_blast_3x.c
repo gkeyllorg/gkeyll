@@ -1,6 +1,6 @@
-// Blast next to a black hole for the general relativistic Euler equations of an ideal gas with
-// gas_gamma = 5/3, with the DG solver (3x), the HLLC flux, the characteristic slope limiter and the
-// geometric source inside each stage. The hole has the mass M = 1 and no spin, in Cartesian
+// Blast next to a black hole for the general relativistic Euler equations of a Synge gas with three
+// velocity dimensions, with the DG solver (3x), the HLLC flux, the characteristic slope limiter and
+// the geometric source inside each stage. The hole has the mass M = 1 and no spin, in Cartesian
 // Kerr-Schild coordinates with the hole at the origin; the box [1.2, 5.2] x [-2, 2] x [-2, 2] cuts
 // into the horizon, the sphere of radius 2, and every edge copies. A gas of rest-frame density 1 at
 // rest for the Eulerian observers has the pressure 1000 in a sphere (of the coordinates) of radius
@@ -9,12 +9,12 @@
 // momentum index down; the slope limiter limits it divided by sqrt(gamma) at the nodes, with the
 // momentum in the orthonormal frames of the nodes. The problem has no closed solution.
 //
-// Figures of merit (serendipity p1, 32 x 32 x 32 cells, 128 steps): the cell averages of D and tau,
-// the written ones over sqrt(gamma) at the centre of the cell, lie in [6.98e-6, 6.62] and [3.64e-5,
-// 76.2], and tau reaches 44.3 in the cells inside the horizon, where it was 0.015 at t = 0; the
-// cell averages of the state are symmetric under the reflections of y and of z to round-off (below
-// 1e-10 of the largest), and those of D change by 0.68% of their mean (L1) under the exchange of y
-// and z.
+// Figures of merit (serendipity p1, 32 x 32 x 32 cells, 113 steps): the cell averages of D and tau,
+// the written ones over sqrt(gamma) at the centre of the cell, lie in [1.94e-3, 7.02] and
+// [1.84e-2, 124], and tau reaches 52.2 in the cells inside the horizon, where it was 0.015 at
+// t = 0; the cell averages of the state are symmetric under the reflections of y and of z to
+// round-off (below 1e-13 of the largest), and those of D change by 0.33% of their mean (L1) under
+// the exchange of y and z.
 
 #include <math.h>
 #include <stdio.h>
@@ -42,7 +42,7 @@
 
 struct gr_euler_ks_blast_ctx {
   // Physical constants (using normalized code units, c = 1).
-  double gas_gamma; // Adiabatic index.
+  int vdim; // Velocity dimensions of the gas (Synge equation of state).
   double mass_bh; // Black-hole mass.
   double spin_bh; // Black-hole spin.
   double rho0; // Rest-frame mass density.
@@ -78,7 +78,7 @@ struct gr_euler_ks_blast_ctx
 create_ctx(void)
 {
   // Physical constants (using normalized code units, c = 1).
-  double gas_gamma = 5.0 / 3.0; // Adiabatic index.
+  int vdim = 3; // Velocity dimensions of the gas (Synge equation of state).
   double mass_bh = 1.0; // Black-hole mass.
   double spin_bh = 0.0; // Black-hole spin.
   double rho0 = 1.0; // Rest-frame mass density.
@@ -108,7 +108,7 @@ create_ctx(void)
   int num_failures_max = 20; // Maximum allowable number of consecutive small time-steps.
 
   struct gr_euler_ks_blast_ctx ctx = {
-    .gas_gamma = gas_gamma,
+    .vdim = vdim,
     .mass_bh = mass_bh,
     .spin_bh = spin_bh,
     .rho0 = rho0,
@@ -143,20 +143,16 @@ evalInit(double t, const double *GKYL_RESTRICT xn, double *GKYL_RESTRICT fout, v
   struct gr_euler_ks_blast_ctx *app = ctx;
   double x = xn[0], y = xn[1], z = xn[2];
 
-  // Square root of the determinant of the spatial metric.
-  double r = sqrt(x * x + y * y + z * z);
-  double sqrt_det = sqrt(1.0 + 2.0 * app->mass_bh / r);
-
   // Gas at rest for the Eulerian observers with a sphere of high pressure on the x axis.
   double dist = sqrt((x - app->x_blast) * (x - app->x_blast) + y * y + z * z);
   double p = dist < app->r_blast ? app->p_in : app->p_out;
 
-  // Set the conserved state sqrt(gamma) [D, S_x, S_y, S_z, tau], momentum index down.
-  fout[0] = sqrt_det * app->rho0;
-  fout[1] = 0.0;
-  fout[2] = 0.0;
-  fout[3] = 0.0;
-  fout[4] = sqrt_det * p / (app->gas_gamma - 1.0);
+  // Set the conserved state sqrt(gamma) [D, S_x, S_y, S_z, tau], momentum index down, with the
+  // equation of state of the equation object.
+  struct gkyl_gr_metric_point mp;
+  app->spacetime->metric_point_func(app->spacetime, 0.0, x, y, z, &mp);
+  double vel[3] = {0.0, 0.0, 0.0};
+  gkyl_wv_gr_euler_cons_vars(app->equation, &mp, app->rho0, p, vel, fout);
 }
 
 int
@@ -193,8 +189,8 @@ main(int argc, char **argv)
   // Created after the communicator: on GPUs under MPI the communicator selects this rank's
   // device, where the equation's device copy must live.
   struct gkyl_wv_eqn *gr_euler = gkyl_wv_gr_euler_inew(&(struct gkyl_wv_gr_euler_inp){
-    .eos = WV_SR_EULER_EOS_IDEAL,
-    .gas_gamma = ctx.gas_gamma,
+    .eos = WV_SR_EULER_EOS_SYNGE,
+    .vdim = ctx.vdim,
     .rp_type = WV_GR_EULER_RP_HLLC,
     .use_gpu = app_args.use_gpu,
   });

@@ -14,6 +14,7 @@
 #include <gkyl_gr_spacetime.h>
 #include <gkyl_gr_stationary.h>
 #include <gkyl_wv_embed_geo.h>
+#include <gkyl_wv_vacuum_einstein.h>
 
 #include <time.h>
 
@@ -80,23 +81,6 @@ struct gkyl_moment_species {
     gr_twofluid_gas_gamma_ion; // Adiabatic index for ions in general relativistic two-fluid equations.
   double
     gr_twofluid_e_fact; // Electric field divergence error propagation speed for general relativistic two-fluid equations.
-
-  bool has_vacuum_einstein; // Run with vacuum Einstein sources using the Bona-Masso formalism.
-  double
-    vacuum_einstein_excision_threshold; // Excision threshold (lapse) for vacuum Einstein equations using the Bona-Masso formalism.
-  enum gkyl_spacetime_slicing
-    vacuum_einstein_spacetime_slicing; // Spacetime slicing condition for vacuum Einstein equations using the Bona-Masso formalism.
-  enum gkyl_spacetime_evolution
-    vacuum_einstein_spacetime_evolution; // Spacetime evolution system for vacuum Einstein equations using the Bona-Masso formalism.
-
-  bool
-    has_vacuum_einstein_conformal; // Run with vacuum Einstein sources using the conformal Bona-Masso formalism.
-  double
-    vacuum_einstein_conformal_excision_threshold; // Excision threshold (lapse) for vacuum Einstein equations using the conformal Bona-Masso formalism.
-  enum gkyl_spacetime_slicing
-    vacuum_einstein_conformal_spacetime_slicing; // Spacetime slicing condition for vacuum Einstein equations using the conformal Bona-Masso formalism.
-  enum gkyl_spacetime_evolution
-    vacuum_einstein_conformal_spacetime_evolution; // Spacetime evolution system for vacuum Einstein equations using the conformal Bona-Masso formalism.
 
   bool force_low_order_flux; // should  we force low-order flux?
 
@@ -165,6 +149,63 @@ struct gkyl_moment_field {
   struct gkyl_moment_field_bcs bcx, bcy, bcz;
 };
 
+// Spacetime of the app: fixed, or evolved by the Einstein equations.
+struct gkyl_moment_spacetime {
+  // Fixed spacetime (NULL: flat space), held as it is given. Its metric sets the frames of the
+  // faces of the grid (see gkyl_wave_geom_inp), for equations that are solved in the frame of each
+  // face, and the geometric sources of the general relativistic species. With evolve, the
+  // spacetime of the initial data of GKYL_PROJ_GR_SPACETIME, which sets no frames.
+  const struct gkyl_gr_spacetime *metric;
+  // Whether the cells whose centre lies in the excision region of the fixed spacetime are excised:
+  // they are masked and left as they are. A face between an excised and a live cell is a face of
+  // a boundary, whose condition is an input of the equation object of the species (excision_bc):
+  // the masked side is a copy of the live cell (an outflow boundary, the default), its image in a
+  // wall at rest in the coordinates (the general relativistic fluids; the wall must lie outside of
+  // the horizons), empty (Maxwell's equations: waves leave, none enter), or the state the masked
+  // cell holds: the masked cells across those faces then keep the initial condition.
+  bool use_excision;
+
+  // Whether the spacetime is evolved: its state is that of an equation object of the Einstein
+  // equations, updated by the wave-propagation scheme with the boundary conditions of a species
+  // and the source of the equation object (source_step_func) split from the sweeps as the
+  // sources of the species (source_split). An app with an evolved spacetime has no species, no
+  // field, no mapping and no excision by the metric (the equation object excises the cells whose
+  // lapse falls below excision_threshold). The members below are those of an evolved spacetime: a
+  // fixed one takes none of them.
+  bool evolve;
+  // Equation object of the evolved spacetime, which the app builds from the members below: the
+  // first-order Bona-Masso system (gkyl_wv_vacuum_einstein.h) or, with use_conformal, its
+  // conformal counterpart (gkyl_wv_vacuum_einstein_conformal.h).
+  // Lapse below which a cell is excised (default: 0, so that only cells with a zero or negative
+  // lapse are).
+  double excision_threshold;
+  enum gkyl_spacetime_slicing spacetime_slicing; // Slicing condition (default: geodesic).
+  enum gkyl_spacetime_evolution spacetime_evolution; // Evolution system (default: Ricci).
+  enum gkyl_spacetime_shift_condition shift_condition; // Shift condition (default: held).
+  // Square c of the ratio of the shift speed to the gauge speed (default: 0.375; the coefficient of
+  // the Gamma-driver is mu = c f(alpha) alpha^2, f the slicing function) and damping rate eta
+  // (default: 0) of the Gamma-driver.
+  double shift_driver_c;
+  double shift_driver_eta;
+  bool use_conformal; // Whether the equation object is that of the conformal system.
+  enum gkyl_wv_vacuum_einstein_rp rp_type; // Riemann solver of either system (default: HLL).
+  enum gkyl_wave_limiter limiter; // Limiter of the evolved spacetime (default: monotonized centered).
+  bool force_low_order_flux; // Whether the evolved spacetime takes the first-order fluxes only.
+  // Initial condition of the evolved spacetime: GKYL_PROJ_FUNC (the default: init) or
+  // GKYL_PROJ_GR_SPACETIME, the state of the equation object of the spacetime metric
+  // (gkyl_wv_vacuum_einstein_state_from_spacetime and its conformal counterpart).
+  enum gkyl_projection_id proj_id;
+  void *ctx; // Context of init.
+  // Initial condition of the evolved spacetime (GKYL_PROJ_FUNC), a function of the coordinates
+  // that gives the state of the equation object.
+  void (*init)(double t, const double *xn, double *fout, void *ctx);
+  // Boundary conditions of the physical edges of the evolved spacetime: copy, reflect, function,
+  // fixed-function, skip and wedge, as those of a species, and, for the plain system in three
+  // dimensions, radiative (GKYL_SPECIES_RADIATIVE: the departure from flat space falls off as that
+  // of an isolated source at the origin).
+  struct gkyl_moment_species_bcs bcx, bcy, bcz;
+};
+
 // Choices of schemes to use in the fluid solver
 enum gkyl_moment_scheme {
   GKYL_MOMENT_WAVE_PROP = 0, // default, 2nd-order FV
@@ -213,16 +254,8 @@ struct gkyl_moment {
   // closes on itself), or those of a wedge direction (a part of the full turn about an axis: a
   // mapping that repeats up to a rotation over the extent of the direction).
   struct gkyl_app_geometry geometry;
-  // Spacetime (none: flat space). Its metric sets the frames of the faces of the grid (see
-  // gkyl_wave_geom_inp), for equations that are solved in the frame of each face. A face between
-  // an excised and a live cell (use_excision) is a face of a boundary, whose condition is an
-  // input of the equation object of the species (excision_bc): the masked side is a copy of the
-  // live cell (an outflow boundary, the default), its image in a wall at rest in the coordinates
-  // (the general relativistic fluids; the wall must lie outside of the horizons), empty
-  // (Maxwell's equations: waves leave, none enter), or the state the masked cell holds: the
-  // masked cells across those faces then keep the initial condition. The app exits on a frame
-  // rotation.
-  struct gkyl_app_spacetime spacetime;
+  // Spacetime: fixed (none: flat space) or evolved (see gkyl_moment_spacetime).
+  struct gkyl_moment_spacetime spacetime;
 
   void (*embed_geo)(double t, const double *xn, double *phi, void *ctx);
   void *embed_ctx;
@@ -266,6 +299,7 @@ struct gkyl_moment_stat {
   //// wave_prop stuff
   double species_tm; // time to compute species updates
   double field_tm; // time to compute field updates
+  double spacetime_tm; // time to compute updates of the evolved spacetime
   double sources_tm; // time to compute source terms
 
   //// stuff for MP-XX/SSP-RK schemes
@@ -285,6 +319,8 @@ struct gkyl_moment_stat {
 
   double field_rhs_tm; // time to compute field RHS
   double field_bc_tm; // time to apply BCs
+
+  double spacetime_bc_tm; // time to apply BCs of the evolved spacetime
 };
 
 // Object representing moments app
@@ -324,6 +360,14 @@ void gkyl_moment_app_apply_ic(gkyl_moment_app *app, double t0);
 void gkyl_moment_app_apply_ic_field(gkyl_moment_app *app, double t0);
 
 /**
+ * Initialize the evolved spacetime (nothing for a fixed one).
+ *
+ * @param app App object.
+ * @param t0 Time for initial conditions
+ */
+void gkyl_moment_app_apply_ic_spacetime(gkyl_moment_app *app, double t0);
+
+/**
  * Initialize species.
  *
  * @param app App object.
@@ -352,6 +396,17 @@ struct gkyl_app_restart_status gkyl_moment_app_from_file_field(
 );
 
 /**
+ * Read the evolved spacetime from .gkyl file (nothing for a fixed one).
+ *
+ * @param app App object.
+ * @param fname File to read from.
+ * @return Status of read
+ */
+struct gkyl_app_restart_status gkyl_moment_app_from_file_spacetime(
+  gkyl_moment_app *app, const char *fname
+);
+
+/**
  * Read species data from .gkyl file.
  *
  * @param app App object.
@@ -373,6 +428,15 @@ struct gkyl_app_restart_status gkyl_moment_app_from_file_species(
 struct gkyl_app_restart_status gkyl_moment_app_from_frame_field(gkyl_moment_app *app, int frame);
 
 /**
+ * Read the evolved spacetime from specified frame of previous simulation (nothing for a fixed one).
+ *
+ * @param app App object.
+ * @param frame Frame number to read from
+ * @return Status of read
+ */
+struct gkyl_app_restart_status gkyl_moment_app_from_frame_spacetime(gkyl_moment_app *app, int frame);
+
+/**
  * Read species data from specified frame of previous simulation.
  *
  * @param app App object.
@@ -385,10 +449,12 @@ struct gkyl_app_restart_status gkyl_moment_app_from_frame_species(
 );
 
 /**
- * Initialize the Moment app from a specific frame.
+ * Initialize the Moment app from a specific frame, with the app clock at the time of the frame.
  *
  * @param app App object.
  * @param frame Frame to read.
+ * @return Status of the read: the first failure, or the frame, the time and the step suggested
+ *   before the frame was written (0 if none).
  */
 struct gkyl_app_restart_status gkyl_moment_app_read_from_frame(gkyl_moment_app *app, int frame);
 
@@ -423,6 +489,15 @@ void gkyl_moment_app_write(const gkyl_moment_app *app, double tm, int frame);
 void gkyl_moment_app_write_field(const gkyl_moment_app *app, double tm, int frame);
 
 /**
+ * Write the evolved spacetime to file (nothing for a fixed one).
+ *
+ * @param app App object.
+ * @param tm Time-stamp
+ * @param frame Frame number
+ */
+void gkyl_moment_app_write_spacetime(const gkyl_moment_app *app, double tm, int frame);
+
+/**
  * Write species data to file.
  * 
  * @param app App object.
@@ -438,6 +513,13 @@ void gkyl_moment_app_write_species(const gkyl_moment_app *app, int sidx, double 
  * @param app App object.
  */
 void gkyl_moment_app_write_field_energy(gkyl_moment_app *app);
+
+/**
+ * Write the integrated diagnostics of the evolved spacetime to file.
+ *
+ * @param app App object.
+ */
+void gkyl_moment_app_write_integrated_spacetime(gkyl_moment_app *app);
 
 /**
  * Write integrated moments to file.
@@ -491,6 +573,25 @@ void gkyl_moment_app_calc_field_energy(gkyl_moment_app *app, double tm);
 void gkyl_moment_app_get_field_energy(gkyl_moment_app *app, double *vals);
 
 /**
+ * Get number of values stored for the integrated diagnostics of the evolved spacetime (0 for a
+ * fixed one).
+ *
+ * @param app App object.
+ */
+int gkyl_moment_app_integrated_spacetime_ndiag(gkyl_moment_app *app);
+
+/**
+ * Calculate the integrated diagnostics of the evolved spacetime, those of its equation object
+ * (cons_to_diag: the lapse). The "calc" method computes them and stores them. The "get" method
+ * returns the values in the vals array, without storing them.
+ *
+ * @param tm Time at which integrated diagnostic are to be computed
+ * @param app App object.
+ */
+void gkyl_moment_app_calc_integrated_spacetime(gkyl_moment_app *app, double tm);
+void gkyl_moment_app_get_integrated_spacetime(gkyl_moment_app *app, double *vals);
+
+/**
  * Calculate integrated moments.
  *
  * @param app App object.
@@ -529,6 +630,16 @@ struct gkyl_array *gkyl_moment_app_get_write_array_species(const gkyl_moment_app
  * @return pointer to the field array for output
  */
 struct gkyl_array *gkyl_moment_app_get_write_array_field(const gkyl_moment_app *app);
+
+/**
+ * Get a pointer to the array of the evolved spacetime that needs to be written out (0 for a fixed
+ * spacetime). If you want to store the pointer, you must gkyl_array_acquire a pointer to it. In
+ * general, this is not a method most users should every mess around with!
+ *
+ * @param app App object.
+ * @return pointer to the spacetime array for output
+ */
+struct gkyl_array *gkyl_moment_app_get_write_array_spacetime(const gkyl_moment_app *app);
 
 /**
  * Return simulation statistics.
