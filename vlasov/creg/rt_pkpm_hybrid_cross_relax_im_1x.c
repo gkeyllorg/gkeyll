@@ -6,16 +6,21 @@
 // speed, T_perp / T_par = 1.3, BGK collisions) and ions (mass 100, T = 0.5, at rest, an Euler fluid
 // with gamma = 5/3) with constant collision frequencies nu_ee = nu_ei = 50 and nu_ie = (m_e / m_i)
 // nu_ei. Run for 50 electron collision times in 18 steps, with (nu_ei + nu_ie) dt between 2.6 and
-// 2.9.
-// The exchange of the pair and the relaxation of the electron distributions take one backward-Euler
-// step in each SSP-RK3 stage, over the time weight of the stage.
+// 3.0.
+// The exchange of the pair is in the source step of the staggered operator split, as in
+// rt_pkpm_bgk_cross_relax_im_1x.c, which gives the factors of a step: each relative motion is time
+// centred where the step resolves it and backward Euler where it does not (here, z = nu dt
+// between 2.6 and 3.0, a source step multiplies the drift difference by 1/(1 + 2 z)). The
+// relaxation of the electron distributions takes one backward-Euler step in each SSP-RK3 stage,
+// over the time weight of the stage, at a rate that includes the heating of the exchange.
 // Figures of merit (2 cells, 48 in w, to t = 1): particle number is conserved exactly and the total
-// momentum and total energy to round-off (below 2e-14). Each step multiplies the drift difference
-// by R((nu_ei + nu_ie) dt) to the round-off of that difference and the temperature difference by
-// R(2 (nu_ei m_e + nu_ie m_i) / (m_e + m_i) dt) to 8e-4 (the frictional heating), with R(z) = [1/3
-// + (2/3) (3/4 + (1/4)/(1 + z))/(1 + z/4)]/(1 + 2 z/3), the factor of the three backward-Euler
-// stage steps of a step with z = nu dt. The temperatures end at 0.78782 (electrons) and 0.71260
-// (ions), the values of the test with both species PKPM.
+// momentum to round-off (below 5e-15). The energy of the staggered state
+// (<app>-op_split_energy.gkyl) is conserved to round-off (3e-15); the written total energy differs
+// from it by the energy of the offsets the books record (3.0e-6). Each step multiplies the drift
+// difference by the factor of the step to the round-off of that difference, and the temperature
+// difference by its factor to 8e-4 in the first step (the frictional heating) and to round-off
+// once the drift has relaxed. The temperatures end at 0.78473 (electrons) and 0.71569 (ions), the
+// values of the test with both species PKPM.
 
 #include <math.h>
 #include <stdio.h>

@@ -9,21 +9,22 @@
 -- which ln(k) is linear in ln(T). The collisions with the static species are sources of the
 -- electrons and of the ions, a friction and a relaxation of the internal energy, in the source
 -- steps of the staggered operator split (which a run without a field takes for them alone), with
--- the rates of the state before each step and time centred (nu dt < 1), and the electrons and the
--- ions write their collision diagnostics.
+-- the rates of the time-centred state of each step (two iterations of the solve, the default where
+-- the frequencies change with the temperatures) and time centred (nu dt < 1), and the electrons and
+-- the ions write their collision diagnostics.
 --
 -- Figures of merit (2 cells, to t = 5 ms, 34 steps). The collision frequencies at the start are,
 -- with N2, O2 and O, 726.1, 37.96 and 89.66 1/s for the electrons (853.7 in all, at most 0.132 per
--- step) and 21.39, 1.832 and 13.41 1/s for the ions (36.63 in all). The electrons end at 1.3598e-2
--- of their velocity (1.3678e-2 with the friction of each step integrated exactly, which follows the
--- collision frequencies of Schunk and Nagy to 7e-7, the error of the table) and 0.100755 eV, the
--- ions at 0.83290 of theirs and 0.096174 eV. The change of the momentum of each species equals the
--- sum of its recorded gains from the three neutral species to round-off (below 6e-15): the
--- electrons lost 0.83893, 0.04385 and 0.10363 of their momentum to N2, O2 and O, the ions 0.09775,
--- 0.00837 and 0.06098. The energies differ from the sums by the kinetic energy of the offsets of
--- the momentum that the staggered split writes, that of the start (2.7e-5 of the initial electron
--- energy) less that of the written step, which falls with the flow: by 2.8e-5 and 5.0e-8 of the
--- initial energies at the end.
+-- step) and 21.39, 1.832 and 13.41 1/s for the ions (36.63 in all). The electrons end at 1.3604e-2
+-- of their velocity (1.3672e-2 with an eighth of the step, second order in it; 1.3678e-2 with the
+-- friction of each step integrated exactly, which follows the collision frequencies of Schunk and
+-- Nagy to 7e-7, the error of the table) and 0.100755 eV, the ions at 0.83291 of theirs and 0.096174
+-- eV. The change of the momentum of each species equals the sum of its recorded gains from the
+-- three neutral species to round-off (below 6e-15): the electrons lost 0.83892, 0.04385 and 0.10363
+-- of their momentum to N2, O2 and O, the ions 0.09775, 0.00837 and 0.06097. The energies differ
+-- from the sums by the kinetic energy of the offsets of the momentum that the staggered split
+-- writes, which falls with the flow: by 2.1e-5 and 1.4e-7 of the initial energies after the first
+-- step, 2.1e-9 and 4.1e-8 at the end.
 local Vlasov = G0.Vlasov
 local Euler = G0.Vlasov.Eq.Euler
 

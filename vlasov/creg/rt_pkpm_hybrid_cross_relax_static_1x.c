@@ -1,21 +1,25 @@
 // Relaxation of PKPM electrons on a static DG Euler fluid for the ions (1x), the counterpart of
-// rt_pkpm_hybrid_cross_relax_1x.c (in which the ions evolve and the pair exchanges in the stages)
+// rt_pkpm_hybrid_cross_relax_1x.c (in which the ions evolve and exchange with the electrons)
 // and of rt_dg_euler_cross_relax_static_1x.c (Euler electrons).
 // Homogeneous neutral electrons (T = 1, drifting along the magnetic field at half the ion thermal
 // speed, T_perp / T_par = 1.3, BGK collisions) and ions (mass 100, T = 0.5, at rest, an Euler fluid
 // with gamma = 5/3) with constant collision frequencies nu_ee = nu_ei = 1 and nu_ie = (m_e / m_i)
 // nu_ei, so that m_e n_e nu_ei = m_i n_i nu_ie. Run for 5 electron collision times. The ions are a
 // static fluid: they keep their initial state and are written in frame 0 only. Their collisions are
-// sources of the fluid state of the electrons, a friction and a relaxation of the internal energy,
-// integrated exactly in the source steps of the staggered operator split (the field of the run is
-// static); the kinetic operator of the electrons takes the rate the ions add to it.
+// a friction and a relaxation of the internal energy of the electrons, in the source step of the
+// staggered operator split (the field of the run is static), time centred where the step resolves
+// them as for the collisions of two species that evolve; the kinetic operator of the electrons
+// takes the rate the ions add to it, with the heating of the exchange.
 // Figures of merit (2 cells, 48 in w, 105 steps with nu_ei dt between 0.036 and 0.048, to t = 5):
-// the electron particle number is conserved exactly. The electron drift follows exp(-nu_ei t) of
-// its initial value to 4.1e-6 of it and ends at 6.7380e-3 of it: the start of the staggered split,
-// X - (dt/2) f(X), inverts the exactly integrated source step to third order in nu_ei dt. The
-// temperature of the electrons, from (p_par + 2 p_perp) / 2, follows the solution of the friction
-// and relaxation equations to 2.2e-7 and ends at 0.95324. The collisions bring T_perp / T_par from
-// 1.3 to 1.000012.
+// the electron particle number is conserved exactly. A source step over dt_c = (dt_old + dt)/2
+// multiplies the electron drift by F(z) = (1 - z/2)/(1 + z/2), z = nu_ei dt_c, and the frames hold
+// the mean of the states before and after a source step over dt: each step multiplies the written
+// drift by F(z_c) (1 + F(z))/(1 + F(z_old)) to round-off (1.3e-15). The drift follows
+// exp(-nu_ei t) of its initial value to 7.9e-4 of it (the second order error of the time-centred
+// step, (nu_ei dt)^2 nu_ei t/12) and ends at 6.7327e-3 of it (exactly 6.7379e-3). The temperature
+// of the electrons, from (p_par + 2 p_perp) / 2, follows the solution of the friction and
+// relaxation equations to 3.6e-7 and ends at 0.95324. The collisions bring T_perp / T_par from 1.3
+// to 1.000012.
 
 #include <math.h>
 #include <stdio.h>

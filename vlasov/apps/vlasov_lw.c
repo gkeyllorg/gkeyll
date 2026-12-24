@@ -4561,8 +4561,9 @@ vm_app_new(lua_State *L)
   }
   vm.num_species += num_pkpm_species;
 
-  // Iterations of the collisional exchange of the fluid states (see struct gkyl_vm).
-  vm.coll_exchange_iters = glua_tbl_get_integer(L, "collExchangeIters", 1);
+  // Iterations of the collisional exchange of the fluid states (see struct gkyl_vm; 0: the
+  // default).
+  vm.coll_exchange_iters = glua_tbl_get_integer(L, "collExchangeIters", 0);
 
   // Collision rates of pairs of species (see struct gkyl_vlasov_coll_rate): a list of entries
   //   { between = { side, side }, rate = function (T, pair) ... end, tempRange = { T1, T2 },

@@ -32,17 +32,14 @@ struct gkyl_moment_em_coupling {
   // Matrix of scaling factors for collision frequencies, symmetric (nu_base_sr = nu_base_rs), such
   // that nu_sr = nu_base_sr rho_r, and nu_rs = nu_base_rs rho_s.
   double nu_base[GKYL_MAX_SPECIES][GKYL_MAX_SPECIES];
+  // Heat capacity per particle c of each colliding species, e = c n T: 1/(gas_gamma - 1) (the solve
+  // takes the temperatures of the equations of state).
+  double coll_cv[GKYL_MAX_SPECIES];
 
   bool
     use_explicit_em_coupling; // Use the explicit source-solver for handling moment-EM coupling (not operational yet).
 
   bool has_nT_sources; // Run with number density and temperature sources.
-
-  bool has_frictional_sources; // Run with frictional sources.
-  bool use_explicit_friction; // Use an explicit (SSP-RK3) solver for integrating frictional sources.
-  double friction_Z; // Ionization number for frictional sources.
-  double friction_T_elc; // Electron temperature for frictional sources.
-  double friction_Lambda_ee; // Electron-electron collisional terms for frictional sources.
 
   bool has_volume_sources; // Run with volume-based geometrical sources.
   double volume_gas_gamma; // Adiabatic index for volume-based geometrical sources.

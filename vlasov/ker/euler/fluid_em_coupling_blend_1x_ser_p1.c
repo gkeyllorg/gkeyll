@@ -1,4 +1,4 @@
-#include <gkyl_fluid_em_coupling_start_kernels.h> 
+#include <gkyl_fluid_em_coupling_step_kernels.h> 
 GKYL_CU_DH void fluid_em_coupling_blend_1x_ser_p1(int num_species, const int ncomp[GKYL_MAX_SPECIES],
   const bool has_energy[GKYL_MAX_SPECIES], const bool is_sr[GKYL_MAX_SPECIES],
   const struct sr_euler_eos sr_eos[GKYL_MAX_SPECIES], const double *jacob, double w,
@@ -10,17 +10,22 @@ GKYL_CU_DH void fluid_em_coupling_blend_1x_ser_p1(int num_species, const int nco
   // has_energy:        whether the state of each species carries an energy. 
   // is_sr, sr_eos:     whether each species is special relativistic, and its equation of state. 
   // jacob:             Jacobian of the grid at the 2 nodes, carried by the fluid states (NULL: 1). 
-  // w:                 weight of the state after the step. 
+  // w:                 weight of the state after the step (0 <= w <= 1). 
   // fluid_old:         the states before the step. 
   // fluid:             the states after the step in, the blended states out (with (1 - w) e_old + w e 
   //                    of the internal energies e: E - |M|^2/(2 rho), or the pressure tensor of a 
-  //                    ten-moment species). 
+  //                    ten-moment species; a relativistic species blends the energies tau of the two 
+  //                    states taken to the blended momentum on their isentropes). 
   // em_old, em:        the same for the field (E only; NULL: no field). 
   // X_w = (1 - w) X_old + w X with (1 - w) e_old + w e of the internal energies e: the total 
-  // energy (or second moment) less w (1 - w) dM dM/(2 rho) (dM_i dM_j/rho) 
+  // energy (or second moment) less w (1 - w) dM dM/(2 rho) (dM_i dM_j/rho). Of a relativistic 
+  // species (D the same in both states), the energy is (1 - w) tau_a + w tau_b of the two states 
+  // kicked to the blended momentum at fixed D and entropy (fluid_em_coupling_sr_kick): that of a 
+  // species without collisions, whose states share an isentrope, keeps it, and any blend has a 
+  // positive pressure (tau above its least value at the blended D and momentum in both). 
   const double ww = w * (1.0 - w); 
   for (int s = 0; s < num_species; ++s) { 
-    double rhoq[2], dMq[3][2], Mo[3][2], Mn[3][2], eno[2], enn[2]; 
+    double rhoq[2], dMq[3][2], Mo[3][2], Mn[3][2], eo[2], en[2]; 
     fluid_em_coupling_1x_ser_p1_nodal(&fluid_old[s][0], rhoq); 
     for (int c = 0; c < 3; ++c) { 
       fluid_em_coupling_1x_ser_p1_nodal(&fluid_old[s][(1 + c) * 2], Mo[c]); 
@@ -29,10 +34,9 @@ GKYL_CU_DH void fluid_em_coupling_blend_1x_ser_p1(int num_species, const int nco
         dMq[c][n] = Mn[c][n] - Mo[c][n]; 
       } 
     } 
-    const bool is_euler = ncomp[s] != 10 && has_energy[s] && !is_sr[s]; 
-    if (is_euler && w > 1.0) { 
-      fluid_em_coupling_1x_ser_p1_nodal(&fluid_old[s][4 * 2], eno); 
-      fluid_em_coupling_1x_ser_p1_nodal(&fluid[s][4 * 2], enn); 
+    if (is_sr[s]) { 
+      fluid_em_coupling_1x_ser_p1_nodal(&fluid_old[s][4 * 2], eo); 
+      fluid_em_coupling_1x_ser_p1_nodal(&fluid[s][4 * 2], en); 
     } 
     for (int k = 0; k < ncomp[s] * 2; ++k) { 
       fluid[s][k] = fluid_old[s][k] + w * (fluid[s][k] - fluid_old[s][k]); 
@@ -50,44 +54,28 @@ GKYL_CU_DH void fluid_em_coupling_blend_1x_ser_p1(int num_species, const int nco
         } 
       } 
     } else if (has_energy[s]) { 
-      double corr[2], corr_m[2], enq[2], Mq[3][2]; 
-      if (is_sr[s]) { 
-        fluid_em_coupling_1x_ser_p1_nodal(&fluid[s][4 * 2], enq); 
-        for (int c = 0; c < 3; ++c) { 
-          fluid_em_coupling_1x_ser_p1_nodal(&fluid[s][(1 + c) * 2], Mq[c]); 
-        } 
-      } 
+      double corr[2], corr_m[2]; 
       for (int n = 0; n < 2; ++n) { 
-        const double dm2 = dMq[0][n] * dMq[0][n] + dMq[1][n] * dMq[1][n] + dMq[2][n] * dMq[2][n]; 
         if (is_sr[s]) { 
-          // the inertia D h W of the blended state, which carries the Jacobian as the states do 
+          // the physical values (the states carry the Jacobian) 
           const double jac = jacob ? jacob[n] : 1.0, rjac = 1.0 / jac; 
-          const double q5[5] = { 
-            rjac * rhoq[n], rjac * Mq[0][n], rjac * Mq[1][n], rjac * Mq[2][n], rjac * enq[n] 
-          }; 
-          struct sr_euler_prim prim; 
-          sr_euler_prim_vars(&sr_eos[s], q5, &prim); 
-          double hm1, dh; 
-          sr_euler_eos_hm1_dh(&sr_eos[s], prim.theta, &hm1, &dh); 
-          const double inertia = rhoq[n] * (1.0 + hm1) * prim.w; 
-          const double s2 = Mq[0][n] * Mq[0][n] + Mq[1][n] * Mq[1][n] + Mq[2][n] * Mq[2][n]; 
-          const double tau_min = s2 / (sqrt(rhoq[n] * rhoq[n] + s2) + rhoq[n]); 
-          corr[n] = fmin(0.5 * ww * dm2 / inertia, 0.5 * (enq[n] - tau_min)); 
-        } else { 
-          corr[n] = 0.5 * ww * dm2 / rhoq[n]; 
-          if (w > 1.0) { 
-            // an extrapolation keeps at least half of the internal energy after the step 
-            double ko = 0.0, kn = 0.0; 
-            for (int c = 0; c < 3; ++c) { 
-              ko += Mo[c][n] * Mo[c][n]; 
-              kn += Mn[c][n] * Mn[c][n]; 
-            } 
-            const double eo = eno[n] - 0.5 * ko / rhoq[n], en = enn[n] - 0.5 * kn / rhoq[n]; 
-            const double ew = eo + w * (en - eo); 
-            if (ew < 0.5 * en) { 
-              corr[n] -= 0.5 * en - ew; 
-            } 
+          double Ma[3], Mb[3], dMa[3], dMb[3], tau_a = rjac * eo[n], tau_b = rjac * en[n]; 
+          for (int c = 0; c < 3; ++c) { 
+            Ma[c] = rjac * Mo[c][n]; 
+            Mb[c] = rjac * Mn[c][n]; 
+            dMa[c] = w * rjac * dMq[c][n]; 
+            dMb[c] = -(1.0 - w) * rjac * dMq[c][n]; 
           } 
+          if (w > 0.0) { 
+            fluid_em_coupling_sr_kick(&sr_eos[s], true, rjac * rhoq[n], &tau_a, Ma, dMa); 
+          } 
+          if (w < 1.0) { 
+            fluid_em_coupling_sr_kick(&sr_eos[s], true, rjac * rhoq[n], &tau_b, Mb, dMb); 
+          } 
+          corr[n] = (1.0 - w) * eo[n] + w * en[n] - jac * ((1.0 - w) * tau_a + w * tau_b); 
+        } else { 
+          const double dm2 = dMq[0][n] * dMq[0][n] + dMq[1][n] * dMq[1][n] + dMq[2][n] * dMq[2][n]; 
+          corr[n] = 0.5 * ww * dm2 / rhoq[n]; 
         } 
       } 
       fluid_em_coupling_1x_ser_p1_modal(corr, corr_m); 

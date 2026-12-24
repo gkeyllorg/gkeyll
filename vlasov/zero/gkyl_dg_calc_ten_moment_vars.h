@@ -74,41 +74,13 @@ void gkyl_dg_calc_ten_moment_vars_pressure_source(
  * @param conf_range Configuration-space range.
  * @param k0 Closure parameter: the relaxation rate per thermal speed.
  * @param dt Time step of the sources.
- * @param w Weight of the state after the step (> 0).
+ * @param w Weight of the state after the step (0 < w <= 1).
  * @param fluid_old State before the step (rho > 0 at the nodes).
  * @param fluid State after the step: its second moment to blend out.
  */
 void gkyl_dg_calc_ten_moment_vars_pressure_blend(
   const struct gkyl_dg_calc_ten_moment_vars *up, const struct gkyl_range *conf_range, double k0,
   double dt, double w, const struct gkyl_array *fluid_old, struct gkyl_array *fluid
-);
-
-/**
- * Start of the sources of the pressure tensor over a step (host only), for a staggered operator
- * split that writes the blend of weight 1/2 of the states before and after its source step
- * (gkyl_dg_calc_ten_moment_vars_pressure_blend): at the nodes the pressure tensor p = P - rho u u
- * of fluid_old (the time-centered state) becomes that of the start of the step, whose blend with p
- * after gkyl_dg_calc_ten_moment_vars_pressure_source over dt is p
- * (gkyl_ten_moment_frame_pressure_turn_relax_start), and the second moment takes the momentum of
- * fluid (that of the start of the step). The trace of p is kept.
- *
- * @param up Updater.
- * @param conf_range Configuration-space range.
- * @param qbym Charge to mass ratio of the species.
- * @param k0 Closure parameter: the relaxation rate per thermal speed (0: none).
- * @param dt Time step.
- * @param em Electromagnetic field [E, B, ...] (expansions; NULL: none).
- * @param jacob_em Jacobian em carries, at the nodes (NULL: 1).
- * @param ext_em External fields [E, B] at the nodes (6 values per node, node n at 6 n; NULL:
- *   none).
- * @param fluid_old The time-centered state (rho > 0 at the nodes).
- * @param fluid State with the momentum of the start of the step (the density and the second
- *   moment of the time-centered state): its second moment at the start of the step out.
- */
-void gkyl_dg_calc_ten_moment_vars_pressure_start(
-  const struct gkyl_dg_calc_ten_moment_vars *up, const struct gkyl_range *conf_range, double qbym,
-  double k0, double dt, const struct gkyl_array *em, const struct gkyl_array *jacob_em,
-  const struct gkyl_array *ext_em, const struct gkyl_array *fluid_old, struct gkyl_array *fluid
 );
 
 /**

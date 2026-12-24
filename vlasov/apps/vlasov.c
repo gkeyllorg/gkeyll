@@ -17,6 +17,13 @@
 
 #include <mpack.h>
 
+// Keys of the energy books of the staggered split in the metadata (vm_fluid_em_coupling
+// energy_books).
+static const char *const vlasov_split_energy_keys[VLASOV_OP_SPLIT_NUM_BOOKS] = {
+  "split_energy_source", "split_energy_steps", "split_energy_limiter",
+  "split_energy_transport_share", "split_energy_source_share"
+};
+
 // returned gkyl_array_meta must be freed using vlasov_array_meta_release
 struct gkyl_msgpack_data *
 vlasov_array_meta_new(struct vlasov_output_meta meta)
@@ -51,26 +58,21 @@ vlasov_array_meta_new(struct vlasov_output_meta meta)
     mpack_write_cstr(&writer, "dt_suggested");
     mpack_write_double(&writer, meta.dt_suggested);
   }
-  if (meta.dt_source > 0.0) {
-    mpack_write_cstr(&writer, "dt_source");
-    mpack_write_double(&writer, meta.dt_source);
-  }
-  if (meta.share_dt > 0.0) {
-    mpack_write_cstr(&writer, "share_dt");
-    mpack_write_double(&writer, meta.share_dt);
-  }
-  if (meta.split_start) {
-    mpack_write_cstr(&writer, "split_start");
-    mpack_write_bool(&writer, true);
-  }
   // the energy books of the staggered operator split (for a restart)
   if (meta.has_split_energy) {
-    mpack_write_cstr(&writer, "split_energy_source");
-    mpack_write_double(&writer, meta.split_energy[0]);
-    mpack_write_cstr(&writer, "split_energy_steps");
-    mpack_write_double(&writer, meta.split_energy[1]);
-    mpack_write_cstr(&writer, "split_energy_limiter");
-    mpack_write_double(&writer, meta.split_energy[2]);
+    for (int k = 0; k < VLASOV_OP_SPLIT_NUM_BOOKS; ++k) {
+      mpack_write_cstr(&writer, vlasov_split_energy_keys[k]);
+      mpack_write_double(&writer, meta.split_energy[k]);
+    }
+  }
+  if (meta.split_layout > 0) {
+    mpack_write_cstr(&writer, "op_split_layout");
+    mpack_write_i64(&writer, meta.split_layout);
+  }
+  // a frame whose output holds the staggered fluids and field
+  if (meta.is_staggered) {
+    mpack_write_cstr(&writer, "op_split_staggered");
+    mpack_write_bool(&writer, true);
   }
 
   // the phase-space split of a hybrid basis
@@ -133,20 +135,15 @@ vlasov_meta_from_mpack(struct gkyl_msgpack_data *mt)
     meta.dt_prev = mpack_node_is_missing(dtp_node) ? 0.0 : mpack_node_double(dtp_node);
     mpack_node_t dts_node = mpack_node_map_cstr_optional(root, "dt_suggested");
     meta.dt_suggested = mpack_node_is_missing(dts_node) ? 0.0 : mpack_node_double(dts_node);
-    mpack_node_t dtc_node = mpack_node_map_cstr_optional(root, "dt_source");
-    meta.dt_source = mpack_node_is_missing(dtc_node) ? 0.0 : mpack_node_double(dtc_node);
-    mpack_node_t sh_node = mpack_node_map_cstr_optional(root, "share_dt");
-    meta.share_dt = mpack_node_is_missing(sh_node) ? 0.0 : mpack_node_double(sh_node);
-    mpack_node_t ss_node = mpack_node_map_cstr_optional(root, "split_start");
-    meta.split_start = !mpack_node_is_missing(ss_node) && mpack_node_bool(ss_node);
-    const char *split_energy_keys[3] = {
-      "split_energy_source", "split_energy_steps", "split_energy_limiter"
-    };
-    for (int k = 0; k < 3; ++k) {
-      mpack_node_t se_node = mpack_node_map_cstr_optional(root, split_energy_keys[k]);
+    for (int k = 0; k < VLASOV_OP_SPLIT_NUM_BOOKS; ++k) {
+      mpack_node_t se_node = mpack_node_map_cstr_optional(root, vlasov_split_energy_keys[k]);
       meta.has_split_energy = meta.has_split_energy || !mpack_node_is_missing(se_node);
       meta.split_energy[k] = mpack_node_is_missing(se_node) ? 0.0 : mpack_node_double(se_node);
     }
+    mpack_node_t sl_node = mpack_node_map_cstr_optional(root, "op_split_layout");
+    meta.split_layout = mpack_node_is_missing(sl_node) ? 0 : (int)mpack_node_i64(sl_node);
+    mpack_node_t st_node = mpack_node_map_cstr_optional(root, "op_split_staggered");
+    meta.is_staggered = !mpack_node_is_missing(st_node) && mpack_node_bool(st_node);
 
     mpack_tree_destroy(&tree);
   }
@@ -1007,6 +1004,7 @@ gkyl_vlasov_app_new(struct gkyl_vm *vm)
     gkyl_exit("gkyl_vlasov_app_new: coll_exchange_iters must not be negative.");
   }
   app->coll_exchange.num_iters = vm->coll_exchange_iters > 0 ? vm->coll_exchange_iters : 1;
+  app->coll_exchange.iters_inp = vm->coll_exchange_iters;
   vlasov_jacob_nodes_init(app);
   vm_coll_exchange_init(app);
   app->coll_exchange.num_rates_inp = 0;
@@ -1062,37 +1060,48 @@ gkyl_vlasov_app_new(struct gkyl_vm *vm)
   app->src_omega_p_sq = 0;
   app->op_split_dt_prev = 0.0;
   app->op_split_synced = false;
-  app->op_split_start_state = false;
+  app->op_split_sync_failed = false;
   app->dt_suggested = 0.0;
-  if (num_coupled_fluids > 0 && app->has_field && app->field->field_id == GKYL_FIELD_PHI) {
+  bool is_phi_split = num_coupled_fluids > 0 && app->has_field &&
+                      app->field->field_id == GKYL_FIELD_PHI;
+  bool is_em_split = false;
+  if (is_phi_split) {
     if (app->use_explicit_sources) {
       gkyl_exit(
         "gkyl_vlasov_app_new: the coupling of fluid aspects to the Poisson field is the kick-drift-kick split; use_explicit_sources is not supported with it."
       );
     }
     app->has_fluid_em_coupling = true;
-    vp_field_set_source_split(app, app->field);
-    app->fl_em = vm_fluid_em_coupling_new(app);
   } else if (num_coupled_fluids > 0 && app->has_field) {
     if (app->field->field_id != GKYL_FIELD_E_B) {
       gkyl_exit(
         "gkyl_vlasov_app_new: fluid-EM coupling is only supported with the standard Maxwell field (E_B) and the Poisson field (PHI)."
       );
     }
-    if (!app->use_explicit_sources) {
-      // Kinetic species join the split: the source step takes their current as known and the
-      // transport step moves them with its E (see vlasov_update_op_split).
-      app->has_fluid_em_coupling = true;
-      app->fl_em = vm_fluid_em_coupling_new(app);
-      vm_field_set_source_split(app, app->field);
-    }
+    // Kinetic species join the split: the source step takes their current as known and the
+    // transport step moves them with its E (see vlasov_update_op_split).
+    is_em_split = !app->use_explicit_sources;
+    app->has_fluid_em_coupling = is_em_split;
   } else if (!app->has_field && !app->use_explicit_sources &&
              (app->coll_exchange.num_fric > 0 || num_relaxed_ten_moment > 0)) {
     // Without a field, the collisions with static species and the relaxation of the pressure
     // tensor of ten-moment species are the sources of the split (with use_explicit_sources the
     // collisions are in the right-hand sides of the stages; a ten-moment species takes none).
     app->has_fluid_em_coupling = true;
-    app->fl_em = vm_fluid_em_coupling_new(app);
+  }
+  if (app->has_fluid_em_coupling && app->use_gpu) {
+    // The source step of the split, its start and the blend of the output (and those of the
+    // pressure tensor of ten-moment species) have host loops only.
+    gkyl_exit(
+      "gkyl_vlasov_app_new: the staggered split of the fluid-field coupling and of the collisions with static species (implicit sources) runs on the CPU only; with use_gpu, set use_explicit_sources (Maxwell field, or collisions with static species without a field) for the coupling in the right-hand sides of the stages."
+    );
+  }
+  if (is_phi_split) {
+    vp_field_set_source_split(app, app->field);
+  }
+  app->fl_em = app->has_fluid_em_coupling ? vm_fluid_em_coupling_new(app) : 0;
+  if (is_em_split) {
+    vm_field_set_source_split(app, app->field);
   }
   // The plasma frequency the force kernels of the stages read: zero unless the Maxwell field is
   // explicit (below). Under the Poisson field the forces of the potentials on the fluids act in
@@ -1485,10 +1494,10 @@ void
 gkyl_vlasov_app_apply_ic(gkyl_vlasov_app *app, double t0)
 {
   app->tcurr = t0;
-  // a new run: no previous update
+  // a new run: no previous update (the first update of the staggered split starts it)
   app->op_split_dt_prev = 0.0;
   app->op_split_synced = false;
-  app->op_split_start_state = false;
+  app->op_split_sync_failed = false;
   app->dt_suggested = 0.0;
   for (int i = 0; i < app->num_species; ++i) {
     vlasov_species_apply_ic(app, &app->species[i], t0);
@@ -1506,10 +1515,6 @@ gkyl_vlasov_app_apply_ic(gkyl_vlasov_app *app, double t0)
   // The force and the remainder of the held backgrounds, with the other species at their initial
   // conditions (no-op without a held species).
   vlasov_capture_backgrounds(app, t0);
-
-  // The staggered state of the operator split, from the initial state (no-op without implicit
-  // fluid-EM coupling).
-  vlasov_op_split_start(app);
 }
 
 void
@@ -1698,13 +1703,24 @@ comm_reduce_app_stat(
 
   global->use_gpu = local->use_gpu;
 
-  enum { NUP, NFEULER, NSTAGE_2_FAIL, NSTAGE_3_FAIL, NFL_EM_RETAKE, L_END };
+  enum {
+    NUP,
+    NFEULER,
+    NSTAGE_2_FAIL,
+    NSTAGE_3_FAIL,
+    NFL_EM_RETAKE,
+    NFL_EM_SOLVE_FAIL,
+    NFL_EM_SYNC_FAIL,
+    L_END
+  };
   int64_t l_red[] = {
     [NUP] = local->nup,
     [NFEULER] = local->nfeuler,
     [NSTAGE_2_FAIL] = local->nstage_2_fail,
     [NSTAGE_3_FAIL] = local->nstage_3_fail,
     [NFL_EM_RETAKE] = local->nfl_em_retake,
+    [NFL_EM_SOLVE_FAIL] = local->nfl_em_solve_fail,
+    [NFL_EM_SYNC_FAIL] = local->nfl_em_sync_fail,
   };
 
   int64_t l_red_global[L_END];
@@ -1715,6 +1731,8 @@ comm_reduce_app_stat(
   global->nstage_2_fail = l_red_global[NSTAGE_2_FAIL];
   global->nstage_3_fail = l_red_global[NSTAGE_3_FAIL];
   global->nfl_em_retake = l_red_global[NFL_EM_RETAKE];
+  global->nfl_em_solve_fail = l_red_global[NFL_EM_SOLVE_FAIL];
+  global->nfl_em_sync_fail = l_red_global[NFL_EM_SYNC_FAIL];
 
   int64_t l_red_n_iter_corr[app->num_species];
   int64_t l_red_num_corr[app->num_species];
@@ -1911,6 +1929,8 @@ gkyl_vlasov_app_stat_write(gkyl_vlasov_app *app)
   gkyl_vlasov_app_cout(app, fp, " nstage_2_fail : %ld,\n", stat.nstage_2_fail);
   gkyl_vlasov_app_cout(app, fp, " nstage_3_fail : %ld,\n", stat.nstage_3_fail);
   gkyl_vlasov_app_cout(app, fp, " nfluid_em_coupling_retake : %ld,\n", stat.nfl_em_retake);
+  gkyl_vlasov_app_cout(app, fp, " nfluid_em_coupling_solve_fail : %ld,\n", stat.nfl_em_solve_fail);
+  gkyl_vlasov_app_cout(app, fp, " nfluid_em_coupling_sync_fail : %ld,\n", stat.nfl_em_sync_fail);
 
   gkyl_vlasov_app_cout(
     app, fp, " stage_2_dt_diff : [ %lg, %lg ],\n", stat.stage_2_dt_diff[0], stat.stage_2_dt_diff[1]

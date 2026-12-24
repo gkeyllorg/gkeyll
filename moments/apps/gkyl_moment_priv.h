@@ -85,7 +85,7 @@ struct moment_species {
   // Does this fluid require source terms?
   // Set to true if any term which requires source terms is detected
   // including app->has_field (because the fluids couple to EM fields via sources)
-  // and various moment_species inputs such as has_friction, has_volume_sources,
+  // and various moment_species inputs such as has_volume_sources,
   // has_reactivity, has_app_accel, etc.
   bool update_sources;
 
@@ -95,12 +95,6 @@ struct moment_species {
   struct gkyl_kann_net *ann; // Neural network architecture.
   int poly_order; // Polynomial order of learned DG coefficients.
   enum gkyl_braginskii_type type_brag; // which Braginskii equations
-
-  bool has_friction; // Run with frictional sources.
-  bool use_explicit_friction; // Use an explicit (SSP-RK3) solver for integrating frictional sources.
-  double friction_Z; // Ionization number for frictional sources.
-  double friction_T_elc; // Electron temperature for frictional sources.
-  double friction_Lambda_ee; // Electron-electron collisional term for frictional sources.
 
   bool has_volume_sources; // Run with volume-based geometrical sources.
   double volume_gas_gamma; // Adiabatic index for volume-based geometrical sources.
@@ -320,18 +314,29 @@ struct moment_coupling {
   struct gkyl_array *nT_sources[GKYL_MAX_SPECIES];
 
   gkyl_moment_em_coupling *slvr; // source solver function
-  // Collisions between the fluids: the force of the sweeps on each species, the change of its
-  // momentum in them over their time, which the friction in the source solve has to balance. The
-  // solve takes the force of all of the sweeps between two solves: that of a part of them turns the
-  // waves at the grid scale into growing ones.
-  //  - With the sources outside it is that of the sweeps of the step, for the solve after them and
-  //    the one that starts the next step (the first step of a run takes it from a trial step).
-  //  - With the sources in the middle it is the mean of those of the sweeps at the end of the step
-  //    before, kept in coll_force_prev, and at the start of the step (these alone in the first step).
-  struct gkyl_array *coll_force[GKYL_MAX_SPECIES];
-  struct gkyl_array *coll_force_prev[GKYL_MAX_SPECIES];
-  struct gkyl_array *coll_mom[GKYL_MAX_SPECIES]; // momentum of each species before the sweeps
-  bool has_coll_force; // is the force that the next step takes from the one before it known?
+  // Collisions between the fluids: the share of the force of the sweeps that the friction in the
+  // source solve has to balance. Each sweep takes the share of its force off the fluids after it
+  // (gkyl_moment_em_coupling_take_share), and each solve gives back the share of the force of the
+  // last sweep with its own projector at the step of the split, over half that step, with the
+  // balance of what the sweeps took and the solves gave, so that a force is given back at the rate
+  // the sweeps of the same step take it for any sequence of steps, and the impulses match but for
+  // the balance (gkyl_moment_em_coupling_implicit_advance):
+  //  - With the sources in the middle the solve of a step gives back the balance, the impulse of
+  //    the sweep before it (with the change of the share over the step before), and the share of
+  //    that sweep over half the step, the share of the sweep after it, which takes it back.
+  //  - With the sources outside the solve after the sweeps of a step gives back their share over
+  //    half the step, the solve that starts the next step the share of the same force at the next
+  //    step over its half and the balance (the change of the share over the step).
+  //  The first step of a run with the sources outside, which has no sweeps before it, takes the
+  //  force of a trial step.
+  // coll_share holds the balance and the force per unit volume of each species, [balance (3), force
+  // (3)], coll_share_dup and has_coll_share_dup those at the start of the step, for a step taken
+  // again.
+  struct gkyl_array *coll_share[GKYL_MAX_SPECIES];
+  struct gkyl_array *coll_share_dup[GKYL_MAX_SPECIES];
+  struct gkyl_array
+    *coll_mom[GKYL_MAX_SPECIES]; // density and momentum of each species before the sweeps
+  bool has_coll_share, has_coll_share_dup; // has a sweep taken a share since the start of the run?
   struct moment_convect convect; // convection of the field, with a charged relativistic species
 };
 
@@ -433,10 +438,19 @@ struct gkyl_moment_app {
   double nu_base[GKYL_MAX_SPECIES][GKYL_MAX_SPECIES];
 };
 
+// Layout of the files of the share of the sweeps with collisions (moment_output_meta.coll_share):
+// 3, the balance of the share and the force of the last sweep of each species, [balance (3), force
+// (3)].
+#define MOMENT_COLL_SHARE_LAYOUT 3
+
 // Meta-data for IO
 struct moment_output_meta {
   int frame; // frame number
   double stime; // output time
+  // file of the share of the sweeps with collisions (0 for other files, written when positive): 1
+  // for a run that has none yet (the next step starts it), MOMENT_COLL_SHARE_LAYOUT for the balance
+  // and the force of the share that the next steps give back (2: the impulse of an earlier layout)
+  int coll_share;
 };
 
 /** Some common functions to species and fields */
@@ -659,21 +673,25 @@ void moment_convect_update(
 // Release the convection of a field
 void moment_convect_release(const struct moment_convect *cv);
 
-// Collisions between the fluids (nothing without): start the measurement of the force of the sweeps
-// of a part of a step dt on each species before them, and end it after them
-void moment_coll_force_start(const gkyl_moment_app *app, struct moment_coupling *src);
-void moment_coll_force_end(
-  const gkyl_moment_app *app, struct moment_coupling *src, enum gkyl_moment_step_part part,
-  double dt
+// Collisions between the fluids (nothing without): before the sweeps of a part of a step dt, keep
+// the densities and momenta of the species, and after them, take the share of their force off the
+// fluids (gkyl_moment_em_coupling_take_share)
+void moment_coll_share_start(const gkyl_moment_app *app, struct moment_coupling *src);
+// (a trial step, is_trial, leaves the fluids as they are and starts the share of a run; otherwise
+// the boundary conditions of the species are applied again at the end of the sweeps of the part of
+// the step that starts at tcurr)
+void moment_coll_share_end(
+  gkyl_moment_app *app, struct moment_coupling *src, enum gkyl_moment_step_part part, double tcurr,
+  double dt, bool is_trial
 );
 
-// Write the force of the sweeps on a species that the step after a frame takes, for a restart, and
-// read that of the frame of a restart (after one without it the run goes on as in its first step)
-void moment_coll_force_write(
-  const gkyl_moment_app *app, const struct moment_coupling *src, int sidx,
-  struct gkyl_msgpack_data *mt, int frame
+// Write the share of the sweeps of a species that the steps after a frame give back, for a restart,
+// and read that of the frame of a restart (after a frame of a run that has none yet, or one written
+// without it, the run goes on as from its start)
+void moment_coll_share_write(
+  const gkyl_moment_app *app, const struct moment_coupling *src, int sidx, double tm, int frame
 );
-struct gkyl_app_restart_status moment_coll_force_read(
+struct gkyl_app_restart_status moment_coll_share_read(
   gkyl_moment_app *app, struct moment_coupling *src, int frame
 );
 

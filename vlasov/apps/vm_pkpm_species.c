@@ -2117,6 +2117,7 @@ vm_pkpm_species_write(gkyl_vlasov_app *app, struct vlasov_species *s, double tm,
     .dt_suggested = app->dt_suggested,
     .poly_order = app->poly_order,
     .basis_type = app->basis.id,
+    .is_staggered = app->op_split_sync_failed,
   });
 
   const char *fmt_fluid = "%s-%s_fluid_%d.gkyl";

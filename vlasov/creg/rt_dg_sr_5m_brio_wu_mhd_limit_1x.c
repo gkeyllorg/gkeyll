@@ -18,7 +18,7 @@
 // Figures of merit (1366 steps): L1 differences of the cell averages of the one-fluid state (D,
 // S_x, S_y, tau and B_y; D and tau the sums of the species, S with the momentum E x B and tau with
 // the energy of the field) from those of moments/creg/rt_sr_mhd_brio_wu.c, over the mean magnitudes
-// of the latter: 1.5e-2, 4.6e-2, 1.2e-1, 3.6e-2, 2.2e-2. The electron and ion number densities
+// of the latter: 1.5e-2, 4.5e-2, 1.2e-1, 3.5e-2, 2.2e-2. The electron and ion number densities
 // differ by at most 0.55 of the ion density, and by 1.4e-2 on average. Lua twin:
 // vlasov/luareg/rt_dg_sr_5m_brio_wu_mhd_limit_1x_ser_p1.lua.
 

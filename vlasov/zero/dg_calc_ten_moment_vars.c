@@ -44,27 +44,7 @@ gkyl_dg_calc_ten_moment_vars_pressure_source(
   while (gkyl_range_iter_next(&iter)) {
     long loc = gkyl_range_idx(conf_range, iter.idx);
     ten_moment_vars_pressure_source_cell(
-      up, false, qbym, k0, dt, em ? gkyl_array_cfetch(em, loc) : 0,
-      jacob_em ? gkyl_array_cfetch(jacob_em, loc) : 0, ext_em ? gkyl_array_cfetch(ext_em, loc) : 0,
-      gkyl_array_cfetch(fluid_old, loc), gkyl_array_fetch(fluid, loc)
-    );
-  }
-}
-
-void
-gkyl_dg_calc_ten_moment_vars_pressure_start(
-  const struct gkyl_dg_calc_ten_moment_vars *up, const struct gkyl_range *conf_range, double qbym,
-  double k0, double dt, const struct gkyl_array *em, const struct gkyl_array *jacob_em,
-  const struct gkyl_array *ext_em, const struct gkyl_array *fluid_old, struct gkyl_array *fluid
-)
-{
-  assert(!gkyl_array_is_cu_dev(fluid)); // host only
-  struct gkyl_range_iter iter;
-  gkyl_range_iter_init(&iter, conf_range);
-  while (gkyl_range_iter_next(&iter)) {
-    long loc = gkyl_range_idx(conf_range, iter.idx);
-    ten_moment_vars_pressure_source_cell(
-      up, true, qbym, k0, dt, em ? gkyl_array_cfetch(em, loc) : 0,
+      up, qbym, k0, dt, em ? gkyl_array_cfetch(em, loc) : 0,
       jacob_em ? gkyl_array_cfetch(jacob_em, loc) : 0, ext_em ? gkyl_array_cfetch(ext_em, loc) : 0,
       gkyl_array_cfetch(fluid_old, loc), gkyl_array_fetch(fluid, loc)
     );
@@ -78,6 +58,7 @@ gkyl_dg_calc_ten_moment_vars_pressure_blend(
 )
 {
   assert(!gkyl_array_is_cu_dev(fluid)); // host only
+  assert(w > 0.0 && w <= 1.0); // an interpolation
   if (!(k0 > 0.0)) {
     return;
   }

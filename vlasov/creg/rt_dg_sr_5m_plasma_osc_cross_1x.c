@@ -4,8 +4,10 @@
 // the rest-mass energy), and the uniform velocities -/+ 10^-4 c along x; there is no field at
 // t = 0. The current of the counter-streaming species drives an oscillation of E_x at omega_0^2 =
 // 2 omega_p^2/h (omega_p = 1 of one species, h = 4.4), which the Coulomb collisions between the
-// species (gkyl_fluid_coll_cross, one backward-Euler step in each SSP-RK3 stage) damp through
-// the friction: the difference of the momenta decays at
+// species damp through the friction. The source step takes the collisions with the field
+// (fluid_em_coupling_sr_coll_node_solve): the friction and the exchange of heat are time centred
+// with the Lorentz force and Ampere's law where the step resolves them. The difference of the
+// momenta decays at
 //   nu = 2 kappa n a0 / (h T) = 0.05716,
 //   kappa = nu_frac q^4 ln(Lambda)/(8 pi epsilon_0^2) = 0.13986
 // (nu_frac = 2; ln(Lambda) = 1.7576 at the reference parameters), with a0 = 0.89911 the friction
@@ -15,14 +17,16 @@
 // split with the implicit fluid-Maxwell source step.
 //
 // Figures of merit at t = 50 (4 cells, 240 steps, nu dt = 0.0119): the maxima of the E_x field
-// energy decay at the rate 0.056878, against nu (1 - 5 nu dt/12) = 0.056876 of the three
-// backward-Euler stage steps of a step; the frequency from the times of the maxima is 0.67250,
-// against 0.67249 = (2/dt) atan(omega_d dt/2) of the time-centred source step. The energy of the
-// staggered state, the field energy and the fluid energies tau (x-op_split_energy.gkyl, column 0),
-// changes by less than 6e-14 of its value (round-off; the step does not change); the written field
-// and fluid energies, those of the time-centred state, are lower by the oscillation energy of
-// column 1, at most 4.5e-11 of the total (the largest field energy is 9.7e-8). The densities do not
-// change.
+// energy decay at the rate 0.056880 with the frequency 0.67250 from the times of the maxima,
+// against 0.056880 and 0.67249 of the time-centred step, the trapezoidal rule on the damped
+// oscillation (it maps the eigenvalues lambda = -nu/2 +- i omega_d to
+// (1 + lambda dt/2)/(1 - lambda dt/2)). With the collisions in the stages instead (one
+// backward-Euler step of gkyl_fluid_coll_cross in each SSP-RK3 stage: use_explicit_sources, or a
+// run without a field) the rate is 0.056878. The energy of the staggered state, the field energy
+// and the fluid energies tau (x-op_split_energy.gkyl, column 0), changes by less than 6e-14 of its
+// value (round-off; the step does not change); the written field and fluid energies, those of the
+// time-centred state, are lower by the oscillation energy of column 1, at most 4.6e-11 of the total
+// (the largest field energy is 9.7e-8). The densities do not change.
 
 #include <math.h>
 #include <stdio.h>

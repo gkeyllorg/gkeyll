@@ -1,6 +1,6 @@
 #include <gkyl_fluid_em_coupling_coll_kernels.h> 
 GKYL_CU_DH void fluid_em_coupling_coll_3x_ser_p1(int num_species, const double mass[GKYL_MAX_SPECIES],
-  const double qbym[GKYL_MAX_SPECIES], double epsilon0, bool is_field_static, double dt, double dt_share,
+  const double *cv, const double qbym[GKYL_MAX_SPECIES], double epsilon0, bool is_field_static, double dt, double dt_share,
   const double *app_accel[GKYL_MAX_SPECIES], const double *ext_em, const double *app_current,
   const double *curl_current, const double *sigma, const double *jacob, const double *jacob_em,
   int num_pairs, const int (*pair)[2], const double *const *coef, const double *const *fric,
@@ -9,6 +9,7 @@ GKYL_CU_DH void fluid_em_coupling_coll_3x_ser_p1(int num_species, const double m
 { 
   // num_species:       number of species (momentum equations). 
   // mass:              mass of each species. 
+  // cv:                heat capacity per particle c of each species, e = c n T (NULL: 3/2). 
   // qbym:              charge/mass ratio of each species. 
   // epsilon0:          permittivity of free space. 
   // is_field_static:   true if the self-consistent electric field takes no fluid current. 
@@ -99,7 +100,7 @@ GKYL_CU_DH void fluid_em_coupling_coll_3x_ser_p1(int num_species, const double m
     } 
  
     fluid_em_coupling_coll_node_solve( 
-      num_species, mass, qbym, epsilon0, is_field_static, dt, dt_share, g2, phi, phi2, rho_n, a_n, 
+      num_species, mass, cv, qbym, epsilon0, is_field_static, dt, dt_share, g2, phi, phi2, rho_n, a_n, 
       fric_n, 
       (const double (*)[GKYL_MAX_SPECIES])K_n, F_n, extE_n, B_n, J_n, M_n, eint_n, E_n, avg_n, 
       share_n 

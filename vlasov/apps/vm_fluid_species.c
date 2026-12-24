@@ -179,6 +179,7 @@ vm_fluid_species_euler_write(gkyl_vlasov_app *app, struct vm_fluid_species *f, d
     .dt_suggested = app->dt_suggested,
     .poly_order = app->poly_order,
     .basis_type = app->basis.id,
+    .is_staggered = app->op_split_sync_failed,
   });
 
   const char *fmt = "%s-%s_%d.gkyl";
@@ -408,6 +409,7 @@ vm_fluid_species_sr_euler_write(
     .dt_suggested = app->dt_suggested,
     .poly_order = app->poly_order,
     .basis_type = app->basis.id,
+    .is_staggered = app->op_split_sync_failed,
   });
 
   // The state of the file (without the Jacobian of the position map or of the mapping mapc2p),
@@ -746,6 +748,7 @@ vm_fluid_species_ten_moment_write(
     .dt_suggested = app->dt_suggested,
     .poly_order = app->poly_order,
     .basis_type = app->basis.id,
+    .is_staggered = app->op_split_sync_failed,
   });
 
   // The physical state (without the Jacobian of the map), copied to the host.
@@ -2388,11 +2391,6 @@ vm_fluid_species_rhs_enabled(
     }
   }
 
-  // the share of the transport force the source step took (vm_fluid_em_coupling_coll_transport)
-  if (fluid_species->coll_share_rhs) {
-    gkyl_array_accumulate_range(rhs, 1.0, fluid_species->coll_share_rhs, &app->local);
-  }
-
   gkyl_array_reduce_range(
     fluid_species->omegaCfl_ptr, fluid_species->cflrate, GKYL_MAX, &app->local
   );
@@ -3345,7 +3343,6 @@ vm_fluid_species_init(struct gkyl_vm *vm, struct gkyl_vlasov_app *app, struct vm
     );
   }
   f->fluid_no_J = 0;
-  f->coll_share_rhs = 0;
   f->weight_func = vm_fluid_species_weight_identity;
   f->physical_out_func = vm_fluid_species_physical_identity;
   if (f->weight_by_pos_jacob) {

@@ -1,9 +1,12 @@
+#include <assert.h>
+
 #include <gkyl_alloc.h>
 #include <gkyl_array_ops.h>
 #include <gkyl_fv_proj.h>
 #include <gkyl_moment_em_coupling.h>
 #include <gkyl_moment_em_coupling_priv.h>
 #include <gkyl_mat.h>
+#include <gkyl_wv_euler.h>
 
 gkyl_moment_em_coupling *
 gkyl_moment_em_coupling_new(struct gkyl_moment_em_coupling_inp inp)
@@ -58,6 +61,8 @@ gkyl_moment_em_coupling_new(struct gkyl_moment_em_coupling_inp inp)
       if (!(inp.param[i].mass > 0.0)) {
         gkyl_exit("gkyl_moment_em_coupling_new: a species with collisions needs its mass.");
       }
+      const struct gkyl_wv_eqn *eqn = inp.param[i].equation;
+      mom_em->coll_cv[i] = eqn ? 1.0 / (gkyl_wv_euler_gas_gamma(eqn) - 1.0) : 1.5;
       for (int j = 0; j < mom_em->nfluids; j++) {
         if (inp.nu_base[i][j] != inp.nu_base[j][i] || inp.nu_base[i][j] < 0.0) {
           gkyl_exit("gkyl_moment_em_coupling_new: nu_base must be symmetric and not negative.");
@@ -76,14 +81,6 @@ gkyl_moment_em_coupling_new(struct gkyl_moment_em_coupling_inp inp)
   mom_em->use_explicit_em_coupling = inp.use_explicit_em_coupling;
 
   mom_em->has_nT_sources = inp.has_nT_sources;
-
-  mom_em->has_frictional_sources = inp.has_frictional_sources;
-  if (mom_em->has_frictional_sources) {
-    mom_em->use_explicit_friction = inp.use_explicit_friction;
-    mom_em->friction_Z = inp.friction_Z;
-    mom_em->friction_T_elc = inp.friction_T_elc;
-    mom_em->friction_Lambda_ee = inp.friction_Lambda_ee;
-  }
 
   mom_em->has_volume_sources = inp.has_volume_sources;
   if (mom_em->has_volume_sources) {
@@ -164,11 +161,11 @@ gkyl_moment_em_coupling_implicit_advance(
   const struct gkyl_array *p_rhs[GKYL_MAX_SPECIES], struct gkyl_array *em,
   const struct gkyl_array *app_current, const struct gkyl_array *ext_em,
   const struct gkyl_array *nT_sources[GKYL_MAX_SPECIES], const struct gkyl_array *background,
-  const struct gkyl_array *const *coll_force, enum gkyl_moment_step_part part
+  struct gkyl_array *const *coll_share, enum gkyl_moment_step_part part
 )
 {
   int nfluids = mom_em->nfluids;
-  const double *coll_force_s[GKYL_MAX_SPECIES];
+  double *coll_share_s[GKYL_MAX_SPECIES];
   double *fluid_s[GKYL_MAX_SPECIES];
   const double *app_accel_s[GKYL_MAX_SPECIES];
   const double *p_rhs_s[GKYL_MAX_SPECIES];
@@ -185,7 +182,7 @@ gkyl_moment_em_coupling_implicit_advance(
       app_accel_s[i] = gkyl_array_cfetch(app_accel[i], cell_idx);
       p_rhs_s[i] = gkyl_array_cfetch(p_rhs[i], cell_idx);
       nT_sources_s[i] = gkyl_array_cfetch(nT_sources[i], cell_idx);
-      coll_force_s[i] = coll_force ? gkyl_array_cfetch(coll_force[i], cell_idx) : 0;
+      coll_share_s[i] = coll_share ? gkyl_array_fetch(coll_share[i], cell_idx) : 0;
     }
 
     double *em_arr = em ? gkyl_array_fetch(em, cell_idx) : 0;
@@ -195,7 +192,34 @@ gkyl_moment_em_coupling_implicit_advance(
     implicit_source_coupling_update(
       mom_em, t_curr, dt, fluid_s, app_accel_s, p_rhs_s, em_arr, app_current_arr, ext_em_arr,
       nT_sources_s, background ? gkyl_array_cfetch(background, cell_idx) : 0,
-      coll_force ? coll_force_s : 0, part
+      coll_share ? coll_share_s : 0, part
+    );
+  }
+}
+
+void
+gkyl_moment_em_coupling_take_share(
+  const gkyl_moment_em_coupling *mom_em, const struct gkyl_range *update_range, double dt_share,
+  double dt_sweep, bool is_trial, struct gkyl_array *fluid[GKYL_MAX_SPECIES],
+  const struct gkyl_array *fluid_old[GKYL_MAX_SPECIES],
+  struct gkyl_array *coll_share[GKYL_MAX_SPECIES]
+)
+{
+  assert(mom_em->has_collision);
+  int nfluids = mom_em->nfluids;
+  double *fluid_s[GKYL_MAX_SPECIES], *share_s[GKYL_MAX_SPECIES];
+  const double *fluid_old_s[GKYL_MAX_SPECIES];
+  struct gkyl_range_iter iter;
+  gkyl_range_iter_init(&iter, update_range);
+  while (gkyl_range_iter_next(&iter)) {
+    long loc = gkyl_range_idx(update_range, iter.idx);
+    for (int i = 0; i < nfluids; ++i) {
+      fluid_s[i] = gkyl_array_fetch(fluid[i], loc);
+      fluid_old_s[i] = gkyl_array_cfetch(fluid_old[i], loc);
+      share_s[i] = gkyl_array_fetch(coll_share[i], loc);
+    }
+    implicit_fluid_em_coll_take_share(
+      mom_em, dt_share, dt_sweep, is_trial, fluid_s, fluid_old_s, share_s
     );
   }
 }

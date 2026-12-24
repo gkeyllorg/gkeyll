@@ -16,20 +16,23 @@
 -- the first, 256 for the second), in which ln(k) is linear in ln(T), so that both power laws are
 -- exact. The collisions of the electrons with the ions and of both with the static neutrals are in
 -- one implicit solve, the source step of the staggered operator split (which a run without a field
--- takes for them alone), with the rates of the state before the step. Every species writes its
--- collision diagnostics: the momentum and the energy it gained from each partner.
+-- takes for them alone), with the rates of the time-centred state of the step (two iterations of
+-- the solve, the default where the frequencies change with the temperatures). Every species writes
+-- its collision diagnostics: the momentum and the energy it gained from each partner.
 --
 -- Figures of merit (2 cells, to t = 6, 32 steps; K_ei rises from 0.44 to 3.31 and K_en falls from
 -- 20.6 to 10.5 as the electrons cool, K_in = 221.5; nu_en dt reaches 4.6 and nu_in dt 3.1): the
 -- electrons and the ions end at the flow of the neutrals (u_e = u_i = -0.100000) and at T_e =
--- 0.250908 and T_i = 0.250040. The two recorded gains of every pair are opposite to round-off, and
+-- 0.250939 and T_i = 0.250041. The two recorded gains of every pair are opposite to round-off, and
 -- the change of the momentum of the electrons and of the ions from the initial state to every step
--- equals the sum of their gains from their two partners to below 5e-15 of the initial electron
--- momentum. Their energies differ from the sums by 2.0e-4 and 3.5e-4 (of 2.2950 in all): the
--- kinetic energy of the changes of the source step that the staggered split rescales as the step
--- grows in the first steps, which stays once the step settles. The neutrals took the momentum
--- 2.0000 and the energy 1.4591; the electrons gave 0.1194 of energy to the ions and 1.0444 to the
--- neutrals, the ions 0.4147 to the neutrals.
+-- equals the sum of their gains from their two partners to below 6e-14 of the initial electron
+-- momentum. Their energies differ from the sums by the kinetic energy of the offsets of the momenta
+-- that the staggered split writes: by at most 1.3e-3 and 2.4e-3 (of 2.2950 in all) in the first
+-- steps, as the flows relax, and by 4.4e-5 at the end. The neutrals took the momentum 2.0000 and
+-- the energy 1.4585; the electrons gave 0.1276 of energy to the ions and 1.0360 to the neutrals,
+-- the ions 0.4226 to the neutrals. These are converged in the step: with an eighth of it the
+-- electrons give 0.12766 to the ions, where the rates of the state before each step
+-- (collExchangeIters = 1) give 0.1199, first order in the step (0.1266 with an eighth of it).
 local Vlasov = G0.Vlasov
 local Euler = G0.Vlasov.Eq.Euler
 

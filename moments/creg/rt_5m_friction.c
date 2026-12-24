@@ -1,3 +1,17 @@
+// Friction between electron and ion Euler fluids (1x, uniform, periodic) with a static field
+// (E = B = 0): the collisions of the source solve (has_collision, nu_base), which also equilibrate
+// the temperatures. The electrons (m_i/m_e = 200) and the ions have the density 1 and p/rho = 1
+// (T_e = 1/200, T_i = 1), and the velocities +/- 0.1 along x. The momentum exchange
+// -K (u_e - u_i), K = nu_base rho_e rho_i = nu_ei rho_e (nu_ei = 0.15, the rate of the electrons
+// on the ions), damps the relative velocity at nu_ei (1 + rho_e/rho_i) = 0.15075.
+//
+// Figures of merit at t = 5 (128 cells, 1057 steps, nu_ei dt = 7e-4): the relative velocity falls
+// from 0.2 to 0.0941197, within 1e-8 of exp(-0.15075 t), the total momentum and energy (the
+// integrated moments) are kept to round-off (below 1e-13), and the densities do not change. The
+// temperatures relax from T_e = 0.005 and T_i = 1 to 0.012421 and 0.992630: T_i - T_e decays at
+// 0.002995, against 4 K/(n (m_e + m_i)) = 0.002985 of the equilibration alone (the rest is the
+// frictional heating of the electrons).
+
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -35,9 +49,7 @@ struct friction_ctx {
   double u_elc; // Electron velocity (x-direction).
   double u_ion; // Ion velocity (x-direction).
 
-  double friction_Z; // Ionization number for frictional sources.
-  double friction_T_elc; // Electron temperature for frictional sources.
-  double friction_Lambda_ee; // Electron-electron collisional term for frictional sources.
+  double nu_ei; // Electron-ion collision frequency (that of the momentum of the electrons).
 
   // Derived physical quantities (using normalized code units).
   double rho_elc; // Electron mass density.
@@ -80,10 +92,7 @@ create_ctx(void)
   double u_elc = 0.1; // Electron velocity (x-direction).
   double u_ion = -0.1; // Ion velocity (x-direction).
 
-  double friction_Z = 1.0; // Ionization number for frictional sources.
-  double friction_T_elc = 1.0; // Electron temperature for frictional sources.
-  double friction_Lambda_ee =
-    exp(1.0); // Electron-electron collisional term for frictional sources.
+  double nu_ei = 0.15; // Electron-ion collision frequency (that of the momentum of the electrons).
 
   // Derived physical quantities (using normalized code units).
   double rho_elc = n_elc * mass_elc; // Electron mass density.
@@ -121,9 +130,7 @@ create_ctx(void)
     .n_ion = n_ion,
     .u_elc = u_elc,
     .u_ion = u_ion,
-    .friction_Z = friction_Z,
-    .friction_T_elc = friction_T_elc,
-    .friction_Lambda_ee = friction_Lambda_ee,
+    .nu_ei = nu_ei,
     .rho_elc = rho_elc,
     .rho_ion = rho_ion,
     .mom_elc = mom_elc,
@@ -234,12 +241,6 @@ main(int argc, char **argv)
 
     .init = evalElcInit,
     .ctx = &ctx,
-
-    .has_friction = true,
-    .use_explicit_friction = true,
-    .friction_Z = ctx.friction_Z,
-    .friction_T_elc = ctx.friction_T_elc,
-    .friction_Lambda_ee = ctx.friction_Lambda_ee,
   };
 
   struct gkyl_moment_species ion = {
@@ -250,12 +251,6 @@ main(int argc, char **argv)
 
     .init = evalIonInit,
     .ctx = &ctx,
-
-    .has_friction = true,
-    .use_explicit_friction = true,
-    .friction_Z = ctx.friction_Z,
-    .friction_T_elc = ctx.friction_T_elc,
-    .friction_Lambda_ee = ctx.friction_Lambda_ee,
   };
 
   // Field.
@@ -284,6 +279,10 @@ main(int argc, char **argv)
     .species = {elc, ion},
 
     .field = field,
+
+    // K = nu_base rho_e rho_i = nu_ei rho_e.
+    .has_collision = true,
+    .nu_base = {{0.0, ctx.nu_ei / ctx.rho_ion}, {ctx.nu_ei / ctx.rho_ion, 0.0}},
 
     .parallelism = {.use_gpu = app_args.use_gpu, .cuts = {app_args.cuts[0]}, .comm = comm},
   };

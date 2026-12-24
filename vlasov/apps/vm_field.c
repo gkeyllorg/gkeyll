@@ -1528,6 +1528,7 @@ vm_field_write(gkyl_vlasov_app *app, double tm, int frame, const struct gkyl_arr
     .basis_type = app->basis.id,
     .dt_prev = app->op_split_dt_prev,
     .dt_suggested = app->dt_suggested,
+    .is_staggered = app->op_split_sync_failed,
   });
 
   const char *fmt = "%s-field_%d.gkyl";
@@ -1633,22 +1634,28 @@ vm_field_write(gkyl_vlasov_app *app, double tm, int frame, const struct gkyl_arr
 void
 vm_field_energy_local(gkyl_vlasov_app *app, struct vm_field *field, double energy[6])
 {
+  vm_field_energy_local_of(app, field, field->em, energy);
+}
+
+void
+vm_field_energy_local_of(
+  gkyl_vlasov_app *app, struct vm_field *field, const struct gkyl_array *em, double energy[6]
+)
+{
   if (field->is_mapped) {
     // On the grid mapped by mapc2p the integrals of E_i^2 and B_i^2 over the physical volume are
     // those of the evolved fields (times the Jacobian of the map) times the fields without the
     // Jacobian, over the computational volume: the quadratic form that the central flux
     // conserves.
-    gkyl_dg_maxwell_divide_map_jac(
-      &app->basis, &app->local, field->records, field->em, field->em_no_J
-    );
+    gkyl_dg_maxwell_divide_map_jac(&app->basis, &app->local, field->records, em, field->em_no_J);
     for (int i = 0; i < 6; ++i) {
       gkyl_dg_calc_prod_op_range(
-        app->basis, i, field->em_energy, i, field->em_no_J, i, field->em, app->local
+        app->basis, i, field->em_energy, i, field->em_no_J, i, em, app->local
       );
     }
   } else {
     for (int i = 0; i < 6; ++i) {
-      gkyl_dg_calc_l2_range(&app->basis, i, field->em_energy, i, field->em, app->local);
+      gkyl_dg_calc_l2_range(&app->basis, i, field->em_energy, i, em, app->local);
     }
   }
   gkyl_array_scale_range(field->em_energy, app->grid.cellVolume, &app->local);

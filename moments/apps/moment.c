@@ -30,6 +30,11 @@ moment_array_meta_new(struct moment_output_meta meta)
   mpack_write_cstr(&writer, "frame");
   mpack_write_i64(&writer, meta.frame);
 
+  if (meta.coll_share > 0) {
+    mpack_write_cstr(&writer, "coll_share");
+    mpack_write_i64(&writer, meta.coll_share);
+  }
+
   mpack_complete_map(&writer);
 
   int status = mpack_writer_destroy(&writer);
@@ -56,7 +61,7 @@ moment_array_meta_release(struct gkyl_msgpack_data *mt)
 struct moment_output_meta
 moment_meta_from_mpack(struct gkyl_msgpack_data *mt)
 {
-  struct moment_output_meta meta = {.frame = 0, .stime = 0.0};
+  struct moment_output_meta meta = {.frame = 0, .stime = 0.0, .coll_share = 0};
 
   if (mt->meta_sz > 0) {
     mpack_tree_t tree;
@@ -67,6 +72,8 @@ moment_meta_from_mpack(struct gkyl_msgpack_data *mt)
     meta.stime = mpack_node_double(tm_node);
     mpack_node_t fr_node = mpack_node_map_cstr(root, "frame");
     meta.frame = mpack_node_i64(fr_node);
+    mpack_node_t cs_node = mpack_node_map_cstr_optional(root, "coll_share");
+    meta.coll_share = mpack_node_is_missing(cs_node) ? 0 : (int)mpack_node_i64(cs_node);
     mpack_tree_destroy(&tree);
   }
   return meta;
@@ -414,6 +421,13 @@ gkyl_moment_app_new(struct gkyl_moment *mom)
     gkyl_exit("gkyl_moment_app_new: source_split = GKYL_MOMENT_SOURCE_MIDDLE is for the "
               "wave-propagation scheme with the implicit coupling of the field.");
   }
+  // The collisions are part of the implicit source solve of the wave-propagation scheme: the
+  // explicit sources and the MP and KEP schemes do not take them.
+  if (app->has_collision &&
+      (app->scheme_type != GKYL_MOMENT_WAVE_PROP || app->field.use_explicit_em_coupling)) {
+    gkyl_exit("gkyl_moment_app_new: has_collision is for the wave-propagation scheme with the "
+              "implicit coupling of the field.");
+  }
 
   moment_gr_fluid_em_init(mom, app);
 
@@ -480,7 +494,11 @@ gkyl_moment_app_apply_ic(gkyl_moment_app *app, double t0)
     gkyl_moment_app_apply_ic_species(app, i, t0);
   }
   moment_convect_set_background(app);
-  app->sources.has_coll_force = false;
+  // the share of the sweeps starts with the run
+  app->sources.has_coll_share = false;
+  for (int i = 0; i < (app->has_collision ? app->num_species : 0); ++i) {
+    gkyl_array_clear(app->sources.coll_share[i], 0.0);
+  }
 }
 
 void
@@ -685,7 +703,7 @@ gkyl_moment_app_write_species(const gkyl_moment_app *app, int sidx, double tm, i
     app->comm, &app->grid, &app->local, mt, app->species[sidx].fcurr, fileNm.str
   );
   cstr_drop(&fileNm);
-  moment_coll_force_write(app, &app->sources, sidx, mt, frame);
+  moment_coll_share_write(app, &app->sources, sidx, tm, frame);
 
   if (app->scheme_type == GKYL_MOMENT_KEP) {
     cstr fileNm = cstr_from_fmt("%s-%s-alpha_%d.gkyl", app->name, app->species[sidx].name, frame);
@@ -1169,7 +1187,7 @@ gkyl_moment_app_read_from_frame(gkyl_moment_app *app, int frame)
   for (int i = 0; i < app->num_species; i++) {
     rstat = gkyl_moment_app_from_frame_species(app, i, frame);
   }
-  struct gkyl_app_restart_status fstat = moment_coll_force_read(app, &app->sources, frame);
+  struct gkyl_app_restart_status fstat = moment_coll_share_read(app, &app->sources, frame);
   if (fstat.io_status != GKYL_ARRAY_RIO_SUCCESS) {
     rstat.io_status = fstat.io_status;
   }

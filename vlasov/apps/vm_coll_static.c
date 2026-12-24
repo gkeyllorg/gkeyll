@@ -16,8 +16,9 @@
 //   other (gkyl_fluid_em_coupling_coll_node.h), and that of PKPM species integrates them exactly
 //   with the other forces at their time-centred values (gkyl_dg_calc_fluid_em_coupling). The
 //   friction damps for any nu dt, and its balance with the Lorentz force is a steady state of the
-//   step. A run without a field takes the source step for
-//   them alone. The coefficients are those of the fluid states at the start of the source step.
+//   step. A run without a field takes the source step for them alone. The coefficients are those
+//   of the fluid states at the start of the source step, and in its further iterations those of
+//   the time-centred state of the iteration before (vm_coll_exchange_source_centre).
 // - With explicit sources (use_explicit_sources), in the right-hand side of the fluid state in
 //   every stage, with their rate in the rate of the step bound of the species.
 // The kinetic operator of a PKPM species takes the frequency of its static partners as that of
@@ -128,6 +129,15 @@ vm_coll_static_source_coefs(gkyl_vlasov_app *app)
 }
 
 void
+vm_coll_static_source_coefs_nodal(gkyl_vlasov_app *app)
+{
+  struct vm_coll_exchange *exch = &app->coll_exchange;
+  for (int f = 0; f < exch->num_fric; ++f) {
+    vm_coll_static_coefs(app, exch->fric_species[f]);
+  }
+}
+
+void
 vm_coll_static_source_record(gkyl_vlasov_app *app, double dt)
 {
   struct vm_coll_exchange *exch = &app->coll_exchange;
@@ -143,11 +153,9 @@ vm_coll_static_source_commit(gkyl_vlasov_app *app)
   struct vm_coll_exchange *exch = &app->coll_exchange;
   for (int d = 0; d < (exch->has_diag ? exch->num_diag : 0); ++d) {
     for (int c = 0; c < 4 * exch->diag_num_partners[d]; ++c) {
-      exch->diag_total[d][c] +=
-        exch->diag_src[d][c] + (exch->has_start ? exch->diag_start[d][c] : 0.0);
+      exch->diag_total[d][c] += exch->diag_src[d][c];
     }
   }
-  exch->has_start = false;
 }
 
 void

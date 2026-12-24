@@ -20,7 +20,7 @@
 // pairs. Its node solve holds a dense Jacobian of the unknowns of all species, whose size sets the
 // stack of its kernels, and the driver reserves the largest stack of a launched kernel for every
 // resident thread.
-#define FLUID_COLL_CROSS_NEWTON_MAX_SPECIES 4
+#define FLUID_COLL_CROSS_NEWTON_MAX_SPECIES GKYL_FLUID_COLL_CROSS_NEWTON_MAX_SPECIES
 #define FLUID_COLL_CROSS_NEWTON_MAX_PAIRS \
   (FLUID_COLL_CROSS_NEWTON_MAX_SPECIES * (FLUID_COLL_CROSS_NEWTON_MAX_SPECIES - 1) / 2)
 // Number of unknowns of a species in the node solve, [u (3), ln(Theta)], and of all species.

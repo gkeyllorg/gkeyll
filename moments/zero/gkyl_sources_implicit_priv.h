@@ -40,9 +40,10 @@ void implicit_fluid_em_source_update(
  * The same with the collisions between the species, which are Euler fluids: the exchange of momentum,
  * the frictional heating and the exchange of heat, in one solve with the Lorentz force and Ampere's
  * law (fluid_em_coupling_coll_node_solve, the solve of the DG fluids). The friction balances the
- * electric field in it, and the force of the sweeps through a share of that force, which the solve
- * takes and the sweeps on each side of it take back. The step keeps the total momentum and energy of
- * the fluids and the field, and damps the relative flows at any collision frequency.
+ * electric field in it, and the force of the sweeps through the share of that force that the sweeps
+ * took (implicit_fluid_em_coll_take_share), which the solve gives back. The step keeps the total
+ * momentum and energy of the fluids and the field, and damps the relative flows at any collision
+ * frequency.
  *
  * @param mom_em Moment-EM coupling object.
  * @param t_curr Time at the start of the step.
@@ -54,7 +55,9 @@ void implicit_fluid_em_source_update(
  * @param app_current Applied current, at the middle of the step (not read without a field).
  * @param ext_em External electromagnetic field, at the middle of the step (not read without a
  *   field).
- * @param coll_force_s Force of the sweeps on each species, per unit volume (0: no share).
+ * @param coll_share_s Share of the sweeps of each species, [balance (3), force (3)] per unit volume,
+ *   updated: the impulse the solve gives back is taken off the balance (see
+ *   gkyl_moment_em_coupling_implicit_advance; 0: no share).
  * @param part Part of the step: the sweeps are after the first half of a step, before the second,
  *   and on both sides of a whole one.
  */
@@ -62,20 +65,26 @@ void implicit_fluid_em_coll_source_update(
   const gkyl_moment_em_coupling *mom_em, double t_curr, double dt,
   double *fluid_s[GKYL_MAX_SPECIES], const double *app_accel_s[GKYL_MAX_SPECIES],
   const double *p_rhs_s[GKYL_MAX_SPECIES], double *em, const double *app_current,
-  const double *ext_em, const double *const *coll_force_s, enum gkyl_moment_step_part part
+  const double *ext_em, double *const *coll_share_s, enum gkyl_moment_step_part part
 );
 
 /**
- * Friction between the electrons (species 0) and the ions (species 1) of a cell over a time step:
- * the exact solution at the densities of the cell, for any time step. It keeps the total momentum
- * and energy, and the heat goes to the electrons.
+ * The share of the force of a sweep taken off the fluids of a cell after it (see
+ * gkyl_moment_em_coupling_take_share).
  *
- * @param mom_em Moment-EM coupling object.
- * @param dt Time step.
- * @param fluid_s Fluid variables of each species, updated in place.
+ * @param mom_em Moment-EM coupling object (with collisions).
+ * @param dt_share Step of the weights of the share.
+ * @param dt_sweep Time of the sweep.
+ * @param is_trial A trial sweep, which sets the force of the share and takes nothing.
+ * @param fluid_s Fluid variables of each species after the sweep, updated in place.
+ * @param fluid_old_s Density and momentum of each species before the sweep.
+ * @param share_s Share of each species, [balance (3), force (3)]: the impulse taken is added to the
+ *   balance, and the force is that of the sweep.
  */
-void implicit_frictional_source_update(
-  const gkyl_moment_em_coupling *mom_em, double dt, double *fluid_s[GKYL_MAX_SPECIES]
+void implicit_fluid_em_coll_take_share(
+  const gkyl_moment_em_coupling *mom_em, double dt_share, double dt_sweep, bool is_trial,
+  double *fluid_s[GKYL_MAX_SPECIES], const double *fluid_old_s[GKYL_MAX_SPECIES],
+  double *share_s[GKYL_MAX_SPECIES]
 );
 
 /**
@@ -107,7 +116,7 @@ void fluid_bulk_velocity(
  * @param nT_sources_s Sources of the number density and the temperature of each species.
  * @param background Charge density of a background at rest, if the current is to be relative to the
  *   bulk flow (see gkyl_moment_em_coupling_implicit_advance; 0 for the whole current).
- * @param coll_force_s Force of the sweeps on each species (see
+ * @param coll_share_s Share the sweeps took from each species, updated (see
  *   gkyl_moment_em_coupling_implicit_advance; 0 for none).
  * @param part Part of the step.
  */
@@ -116,5 +125,5 @@ void implicit_source_coupling_update(
   double *fluid_s[GKYL_MAX_SPECIES], const double *app_accel_s[GKYL_MAX_SPECIES],
   const double *p_rhs_s[GKYL_MAX_SPECIES], double *em, const double *app_current,
   const double *ext_em, const double *nT_sources_s[GKYL_MAX_SPECIES], const double *background,
-  const double *const *coll_force_s, enum gkyl_moment_step_part part
+  double *const *coll_share_s, enum gkyl_moment_step_part part
 );

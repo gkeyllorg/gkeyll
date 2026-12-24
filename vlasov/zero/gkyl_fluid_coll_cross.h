@@ -9,6 +9,10 @@
 // Object type
 typedef struct gkyl_fluid_coll_cross gkyl_fluid_coll_cross;
 
+// Largest number of species of an exchange with a pair not of the Greene closure (the Newton
+// step), and of a source solve with collisions among special relativistic species.
+#define GKYL_FLUID_COLL_CROSS_NEWTON_MAX_SPECIES 4
+
 // Collision model of a pair of species.
 enum gkyl_fluid_coll_cross_model {
   // The exchange of the BGK and LBO collision operators (Greene closure), for a pair of Newtonian

@@ -45,11 +45,10 @@ ten_moment_vars_nodal(
   }
 }
 
-// Sources of the pressure tensor of a cell (see gkyl_dg_calc_ten_moment_vars_pressure_source), or
-// with is_start their start (gkyl_dg_calc_ten_moment_vars_pressure_start).
+// Sources of the pressure tensor of a cell (see gkyl_dg_calc_ten_moment_vars_pressure_source).
 GKYL_CU_DH static inline void
 ten_moment_vars_pressure_source_cell(
-  const struct gkyl_dg_calc_ten_moment_vars *up, bool is_start, double qbym, double k0, double dt,
+  const struct gkyl_dg_calc_ten_moment_vars *up, double qbym, double k0, double dt,
   const double *em, const double *jacob_em, const double *ext_em, const double *fluid_old,
   double *GKYL_RESTRICT fluid
 )
@@ -76,11 +75,7 @@ ten_moment_vars_pressure_source_cell(
     for (int k = 0; k < 6; ++k) {
       P[k] = qold[(4 + k) * nn + n];
     }
-    if (is_start) {
-      gkyl_ten_moment_frame_pressure_start(qbym, B, k0, dt, qold[n], m_old, m_new, P);
-    } else {
-      gkyl_ten_moment_frame_pressure_source(qbym, B, k0, dt, qold[n], m_old, m_new, P);
-    }
+    gkyl_ten_moment_frame_pressure_source(qbym, B, k0, dt, qold[n], m_old, m_new, P);
     for (int k = 0; k < 6; ++k) {
       pnew[k * nn + n] = P[k];
     }

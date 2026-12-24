@@ -100,9 +100,11 @@ vm_pkpm_species_bgk_shape_self(
   gkyl_pkpm_bgk_collisions_shape(bgk->up_bgk, &app->local, dt, bgk->rate_self, 0, 0, 0, bgk->shape);
 }
 
-// Backward Euler with partners: S_q = min(1, (T_q / T_q') / (1 + (nu_q + sum_r nu_sr_q) dt)) with
-// the temperatures before and after the exchange of the stage (vm_coll_exchange_advance), so that
-// every pressure component takes the backward-Euler step at the total frequency.
+// Backward Euler with partners: S_q = min(1, (T_q / T_q') / (1 + nu_kin_q dt)) with the
+// temperatures before and after the exchange of the stage (vm_coll_exchange_advance), so that
+// every pressure component takes the backward-Euler step at the total frequency. With the
+// exchange in the source step of the split the ratio is 1 and nu_kin carries its heating
+// (vm_coll_exchange_pair_coefs).
 static void
 vm_pkpm_species_bgk_shape_cross(
   gkyl_vlasov_app *app, struct vlasov_species *s, struct vm_pkpm_bgk_collisions *bgk, double dt

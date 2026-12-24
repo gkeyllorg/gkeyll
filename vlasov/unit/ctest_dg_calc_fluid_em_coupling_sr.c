@@ -14,6 +14,15 @@
 //     momentum of the exact cycloid;
 //   * the kernels (1x, 2x, 3x) return at every node the result of the node solve, keep D and B,
 //     and conserve the energy node by node; the updater returns what the kernel does.
+//   * the source step of the split (fluid_em_coupling_sr_node_split_step): forced equilibria (the
+//     force of the transport step and the applied current in balance with the Lorentz forces and
+//     the plasma current, each species at its own velocity, omega_p dt and Omega dt to 30) go from
+//     X* offset by the step before to X* offset by the step after (isentropic kicks) for any
+//     steps, E unchanged, with rep the change of the energy of the offsets; the kernels of the step
+//     (1x, 2x, 3x) return at every node the node step times the Jacobian, and a projector of 0.
+//   * the blend of the output (1x, 2x, 3x) on a mapped grid: D and the momentum blend linearly,
+//     the blend of two states of a species without collisions is on their isentrope, and that of
+//     any two states of the same D has a positive pressure.
 #include <math.h>
 #include <string.h>
 
@@ -23,6 +32,7 @@
 #include <gkyl_basis.h>
 #include <gkyl_dg_calc_fluid_em_coupling.h>
 #include <gkyl_fluid_em_coupling_sr_kernels.h>
+#include <gkyl_fluid_em_coupling_step_kernels.h>
 #include <gkyl_range.h>
 #include <gkyl_rect_decomp.h>
 #include <gkyl_rect_grid.h>
@@ -675,6 +685,559 @@ test_sr_updater_synge_device(void)
 }
 #endif
 
+// Forced equilibria of the source step of the split with relativistic species
+// (fluid_em_coupling_sr_node_split_step; one to three species, relativistic or mixed with
+// Newtonian ones, each at its own velocity): the force of the transport step and the applied
+// current in balance with the Lorentz forces and the plasma current, at Omega dt to 1e3. The state
+// offset by the transport step before, X* + (dt_old/2) F (at fixed D and entropy), goes to
+// X* - (dt_new/2) F for any steps (dt_old = 0, the start), E unchanged, with rep the change of the
+// energy of the offsets, to round-off times the largest W^2/Theta of the offset states (the
+// precision with which [D, S, tau] holds them; the kicks move along the isentrope, which cools a
+// cold gas further). The offset of a species is Omega dt/2 times its velocity: the velocities of
+// the stiffest cases are 1e-2, for offsets of W up to 50 (offsets of W = 1e3 keep the
+// equilibrium to 1e-8 and worse).
+static void
+test_sr_split_eq(void)
+{
+  unsigned seed = 5u;
+  // the differences relative to 1e-12 + 1e-15 W^2/Theta
+  double max_eq = 0.0, max_E = 0.0, max_rep = 0.0, max_amp = 0.0;
+  for (int ie = 0; ie < 3; ++ie) {
+    struct sr_euler_eos eos = sr_test_eos(ie);
+    for (int ns = 1; ns <= 3; ++ns) {
+      for (int mixed = 0; mixed < (ns > 1 ? 2 : 1); ++mixed) {
+        for (int ir = 0; ir < 3; ++ir) {
+          for (int k = 0; k < 6; ++k) {
+            bool is_sr[3];
+            struct sr_euler_eos sr_eos[3] = {eos, eos, eos};
+            double qbym[3], rho[3], energy[3], M[9], v[3][3], eps0 = 1.0;
+            double dt_new = 0.3 * (1.5 + node_rand(&seed));
+            double dt_old = k == 0 ? 0.0 : (k == 1 ? dt_new : dt_new * pow(10.0, node_rand(&seed)));
+            double dt = 0.5 * (dt_old + dt_new);
+            // omega_p dt and Omega dt of 0.3 to 30
+            double scale = (ir == 0 ? 0.3 : (ir == 1 ? 3.0 : 30.0)) / dt;
+            for (int s = 0; s < ns; ++s) {
+              is_sr[s] = !(mixed && s == ns - 1);
+              qbym[s] = (s % 2 == 0 ? -1.0 : 0.7) * scale;
+              const double us = ir == 2 ? 1.0e-2 : 1.0;
+              double u[3] = {us * node_rand(&seed), us * node_rand(&seed), us * node_rand(&seed)};
+              if (is_sr[s]) {
+                double q[5], W = sqrt(1.0 + u[0] * u[0] + u[1] * u[1] + u[2] * u[2]);
+                double T = pow(10.0, -2.0 + 1.5 * (1.0 + node_rand(&seed)));
+                sr_euler_cons_vars(&eos, (1.0 + 0.5 * node_rand(&seed)) / scale, T, u, q);
+                rho[s] = q[0];
+                energy[s] = q[4];
+                for (int c = 0; c < 3; ++c) {
+                  M[3 * s + c] = q[1 + c];
+                  v[s][c] = u[c] / W;
+                }
+              } else {
+                rho[s] = (1.0 + 0.5 * node_rand(&seed)) / scale;
+                energy[s] = rho[s] * (0.3 + 0.5 * (u[0] * u[0] + u[1] * u[1] + u[2] * u[2]));
+                for (int c = 0; c < 3; ++c) {
+                  M[3 * s + c] = rho[s] * u[c];
+                  v[s][c] = u[c];
+                }
+              }
+            }
+            double E[3], B[3], ext_E[3], J[3] = {0.0, 0.0, 0.0}, F[9], accel[9] = {0.0};
+            for (int c = 0; c < 3; ++c) {
+              E[c] = 0.3 * node_rand(&seed);
+              B[c] = scale * node_rand(&seed);
+              ext_E[c] = 0.2 * node_rand(&seed);
+            }
+            for (int s = 0; s < ns; ++s) {
+              for (int c = 0; c < 3; ++c) {
+                const int d = (c + 1) % 3, f = (c + 2) % 3;
+                const double qn = qbym[s] * rho[s];
+                F[3 * s + c] = -qn * (E[c] + ext_E[c] + v[s][d] * B[f] - v[s][f] * B[d]);
+                J[c] -= qn * v[s][c];
+              }
+            }
+            // the offset state, at fixed D and entropy
+            double M_in[9], en_in[3], e_in[3], e_eq[3];
+            memcpy(M_in, M, sizeof(M));
+            for (int s = 0; s < ns; ++s) {
+              double dM[3];
+              for (int c = 0; c < 3; ++c) {
+                dM[c] = 0.5 * dt_old * F[3 * s + c];
+              }
+              en_in[s] = energy[s];
+              double de =
+                fluid_em_coupling_sr_kick(&eos, is_sr[s], rho[s], &en_in[s], &M_in[3 * s], dM);
+              e_eq[s] = energy[s];
+              e_in[s] = energy[s] + de;
+              if (!is_sr[s]) {
+                en_in[s] = e_in[s];
+              }
+            }
+            double M_out[9], E_out[3], den[3], rep;
+            memcpy(M_out, M_in, sizeof(M_in));
+            memcpy(E_out, E, sizeof(E));
+            fluid_em_coupling_sr_node_split_step(
+              ns, qbym, is_sr, sr_eos, eps0, false, dt_old, dt_new, 0.0, rho, en_in, accel, F,
+              ext_E, B, J, M_out, E_out, den, &rep
+            );
+            double rep_want = 0.0, rep_scale = 0.0, amp = 0.0;
+            for (int s = 0; s < ns; ++s) {
+              // X* kicked by -(dt_new/2) F
+              double want_M[3] = {M[3 * s], M[3 * s + 1], M[3 * s + 2]}, want_e = energy[s], dM[3];
+              for (int c = 0; c < 3; ++c) {
+                dM[c] = -0.5 * dt_new * F[3 * s + c];
+                rep_want += (0.5 * dt_old * F[3 * s + c] - dM[c]) * v[s][c];
+              }
+              double de = fluid_em_coupling_sr_kick(&eos, is_sr[s], rho[s], &want_e, want_M, dM);
+              rep_want += de + e_eq[s] - e_in[s];
+              rep_scale += energy[s];
+              // W^2/Theta of the offset states
+              double amp_s = 0.0;
+              for (int io = 0; is_sr[s] && io < 2; ++io) {
+                const double *Mo = io == 0 ? &M_in[3 * s] : want_M;
+                double q[5] = {rho[s], Mo[0], Mo[1], Mo[2], io == 0 ? en_in[s] : want_e}, u2 = 0.0;
+                struct sr_euler_prim prim;
+                sr_euler_prim_vars(&eos, q, &prim);
+                for (int c = 0; c < 3; ++c) {
+                  u2 += prim.u[c] * prim.u[c];
+                }
+                amp_s = fmax(amp_s, (1.0 + u2) / prim.theta);
+              }
+              amp = fmax(amp, amp_s);
+              const double tol = 1.0e-12 + 1.0e-15 * amp_s;
+              // the scales of the larger of X* and the offset state
+              double mscale = rho[s] * (1.0 + fabs(v[s][0]) + fabs(v[s][1]) + fabs(v[s][2])) +
+                              fabs(want_M[0]) + fabs(want_M[1]) + fabs(want_M[2]);
+              double escale = fmax(energy[s], e_eq[s] + de);
+              for (int c = 0; c < 3; ++c) {
+                max_eq = fmax(max_eq, fabs(M_out[3 * s + c] - want_M[c]) / mscale / tol);
+              }
+              max_eq = fmax(max_eq, fabs(e_in[s] + den[s] - (e_eq[s] + de)) / escale / tol);
+            }
+            const double tol = 1.0e-12 + 1.0e-15 * amp;
+            for (int c = 0; c < 3; ++c) {
+              max_E = fmax(max_E, fabs(E_out[c] - E[c]) / (fabs(E[c]) + 0.3) / tol);
+            }
+            max_rep = fmax(max_rep, fabs(rep - rep_want) / rep_scale / tol);
+            max_amp = fmax(max_amp, amp);
+          }
+        }
+      }
+    }
+  }
+  TEST_CHECK(max_amp > 1.0e6);
+  TEST_MSG("largest W^2/Theta of the offset states %.3e", max_amp);
+  TEST_CHECK(max_eq < 1.0);
+  TEST_MSG("forced equilibria off by %.3e of 1e-12 + 1e-15 W^2/Theta", max_eq);
+  TEST_CHECK(max_E < 1.0);
+  TEST_MSG("change of E %.3e of 1e-12 + 1e-15 W^2/Theta", max_E);
+  TEST_CHECK(max_rep < 1.0);
+  TEST_MSG(
+    "work of the kicks off the change of the energy of the offsets by %.3e of 1e-12 + 1e-15 "
+    "W^2/Theta",
+    max_rep
+  );
+}
+
+// The source step of the split of the kernels with relativistic species
+// (fluid_em_coupling_step_{1,2,3}x_ser_p1; two relativistic species and a Newtonian one) from a
+// step before of 0, of the same and of another length, on a uniform and on a mapped grid (the
+// Jacobians of the fluids and of the field different): every node returns the node step
+// (fluid_em_coupling_sr_node_split_step) of the physical states times the Jacobian with the work
+// of its kicks, D and B are unchanged, and the projector of the share written is 0.
+static void
+test_sr_step_kernel(int cdim)
+{
+  typedef void (*step_t)(
+    int num_species, const double *mass, const double *cv, const double qbym[GKYL_MAX_SPECIES],
+    const bool has_energy[GKYL_MAX_SPECIES], const bool is_sr[GKYL_MAX_SPECIES],
+    const struct sr_euler_eos sr_eos[GKYL_MAX_SPECIES], double epsilon0, bool is_field_static,
+    double dt_old, double dt_new, bool is_sync, const double *app_accel[GKYL_MAX_SPECIES],
+    const double *ext_em, const double *app_current, const double *curl_current,
+    const double *sigma, const double *jacob, const double *jacob_em, int num_pairs,
+    const int(*pair)[2], const double *const *coef, const double *const *fric,
+    const double *const *force, const double *const *share_old, double *const *avg,
+    double *const *proj, double *rep, double *wshare, double *GKYL_RESTRICT fluid[GKYL_MAX_SPECIES],
+    double *GKYL_RESTRICT em
+  );
+  typedef void (*transform_t)(const double *in, double *out);
+  step_t steps[3] = {
+    fluid_em_coupling_step_1x_ser_p1, fluid_em_coupling_step_2x_ser_p1,
+    fluid_em_coupling_step_3x_ser_p1
+  };
+  transform_t to_nodal[3] = {
+    fluid_em_coupling_1x_ser_p1_nodal, fluid_em_coupling_2x_ser_p1_nodal,
+    fluid_em_coupling_3x_ser_p1_nodal
+  };
+  transform_t to_modal[3] = {
+    fluid_em_coupling_1x_ser_p1_modal, fluid_em_coupling_2x_ser_p1_modal,
+    fluid_em_coupling_3x_ser_p1_modal
+  };
+  int nn = 1 << cdim, ns = 3;
+  struct sr_euler_eos eos = sr_test_eos(1);
+  double qbym[GKYL_MAX_SPECIES] = {-1.0, 1.0, 0.05}, eps0 = 1.3, h = 0.4;
+  bool has_energy[GKYL_MAX_SPECIES] = {true, true, true}, is_sr[GKYL_MAX_SPECIES] = {true, true};
+  struct sr_euler_eos sr_eos[GKYL_MAX_SPECIES] = {eos, eos, eos};
+  unsigned seed = 101u + cdim;
+  double fq[3][5][8], emq[6][8], Fq[3][3][8], accq[3][3][8], curlq[3][8];
+  double ext_em[48], app[24], sigma[8], jac[8], jac_em[8];
+  for (int n = 0; n < nn; ++n) {
+    for (int c = 0; c < 6; ++c) {
+      emq[c][n] = (c < 3 ? 0.5 : 3.0) * node_rand(&seed);
+      ext_em[6 * n + c] = 0.3 * node_rand(&seed);
+    }
+    for (int s = 0; s < ns; ++s) {
+      double u[3] = {2.0 * node_rand(&seed), 2.0 * node_rand(&seed), 2.0 * node_rand(&seed)};
+      double q[5];
+      if (s < 2) {
+        sr_euler_cons_vars(
+          &eos, 1.0 + 0.5 * node_rand(&seed), 0.02 * (1.5 + node_rand(&seed)), u, q
+        );
+      } else {
+        q[0] = 20.0 * (1.5 + node_rand(&seed));
+        q[4] = 0.3;
+        for (int c = 0; c < 3; ++c) {
+          q[1 + c] = q[0] * 0.01 * u[c];
+          q[4] += 0.5 * q[1 + c] * q[1 + c] / q[0];
+        }
+      }
+      for (int c = 0; c < 5; ++c) {
+        fq[s][c][n] = q[c];
+      }
+      for (int c = 0; c < 3; ++c) {
+        Fq[s][c][n] = 0.5 * q[0] * node_rand(&seed);
+        accq[s][c][n] = 0.2 * node_rand(&seed);
+      }
+    }
+    for (int c = 0; c < 3; ++c) {
+      app[3 * n + c] = 0.2 * node_rand(&seed);
+      curlq[c][n] = 0.3 * node_rand(&seed);
+    }
+    sigma[n] = 0.5 + 0.3 * node_rand(&seed);
+    jac[n] = 1.0 + 0.4 * node_rand(&seed);
+    jac_em[n] = 1.0 + 0.4 * node_rand(&seed);
+  }
+  double acc[3][24];
+  for (int s = 0; s < ns; ++s) {
+    for (int c = 0; c < 3; ++c) {
+      to_modal[cdim - 1](accq[s][c], &acc[s][c * nn]);
+    }
+  }
+  const double *accels[GKYL_MAX_SPECIES] = {acc[0], acc[1], acc[2]};
+  double max_node = 0.0, max_share = 0.0;
+  bool fixed = true;
+  const double dt_olds[3] = {0.0, h, 0.6 * h};
+  for (int kind = 0; kind < 3; ++kind) {
+    double dt_old = dt_olds[kind];
+    for (int is_mapped = 0; is_mapped < 2; ++is_mapped) {
+      const double *jk = is_mapped ? jac : NULL, *jek = is_mapped ? jac_em : NULL;
+      double fl[3][40], em[48], curl[24], frc[3][24], q[8];
+      for (int s = 0; s < ns; ++s) {
+        for (int c = 0; c < 5; ++c) {
+          for (int n = 0; n < nn; ++n) {
+            q[n] = (jk ? jk[n] : 1.0) * fq[s][c][n];
+          }
+          to_modal[cdim - 1](q, &fl[s][c * nn]);
+        }
+        for (int c = 0; c < 3; ++c) {
+          for (int n = 0; n < nn; ++n) {
+            q[n] = (jk ? jk[n] : 1.0) * Fq[s][c][n];
+          }
+          to_modal[cdim - 1](q, &frc[s][c * nn]);
+        }
+      }
+      for (int c = 0; c < 6; ++c) {
+        for (int n = 0; n < nn; ++n) {
+          q[n] = (jek ? jek[n] : 1.0) * emq[c][n];
+        }
+        to_modal[cdim - 1](q, &em[c * nn]);
+      }
+      for (int c = 0; c < 3; ++c) {
+        for (int n = 0; n < nn; ++n) {
+          q[n] = (jek ? jek[n] : 1.0) * curlq[c][n];
+        }
+        to_modal[cdim - 1](q, &curl[c * nn]);
+      }
+      double fl_in[3][40], em_in[48], prk[3][3 * 8], repk[8];
+      memcpy(fl_in, fl, sizeof(fl));
+      memcpy(em_in, em, sizeof(em));
+      for (int s = 0; s < ns; ++s) {
+        for (int i = 0; i < ns * nn; ++i) {
+          prk[s][i] = 9.0;
+        }
+      }
+      double *fluid[GKYL_MAX_SPECIES] = {fl[0], fl[1], fl[2]};
+      double *projs[GKYL_MAX_SPECIES] = {prk[0], prk[1], prk[2]};
+      const double *forces[GKYL_MAX_SPECIES] = {frc[0], frc[1], frc[2]};
+      steps[cdim - 1](
+        ns, NULL, NULL, qbym, has_energy, is_sr, sr_eos, eps0, false, dt_old, h, false, accels,
+        ext_em, app, curl, sigma, jk, jek, 0, NULL, NULL, NULL, forces, NULL, NULL, projs, repk,
+        NULL, fluid, em
+      );
+      for (int s = 0; s < ns; ++s) {
+        for (int i = 0; i < nn; ++i) {
+          fixed = fixed && fl[s][i] == fl_in[s][i];
+        }
+        for (int i = 0; i < ns * nn; ++i) {
+          max_share = fmax(max_share, fabs(prk[s][i]));
+        }
+      }
+      for (int i = 3 * nn; i < 6 * nn; ++i) {
+        fixed = fixed && em[i] == em_in[i];
+      }
+      double newq[3][5][8], newE[3][8], newrep[8];
+      for (int s = 0; s < ns; ++s) {
+        for (int c = 0; c < 5; ++c) {
+          to_nodal[cdim - 1](&fl[s][c * nn], newq[s][c]);
+        }
+      }
+      for (int c = 0; c < 3; ++c) {
+        to_nodal[cdim - 1](&em[c * nn], newE[c]);
+      }
+      to_nodal[cdim - 1](repk, newrep);
+      for (int n = 0; n < nn; ++n) {
+        const double j = jk ? jk[n] : 1.0, je = jek ? jek[n] : 1.0;
+        double rho[3], energy[3], M[9], F[9], a[9], den[3], rep_n, etot = 0.0;
+        double E[3], extE[3], B[3], J[3];
+        for (int s = 0; s < ns; ++s) {
+          rho[s] = fq[s][0][n];
+          energy[s] = fq[s][4][n];
+          etot += energy[s];
+          for (int c = 0; c < 3; ++c) {
+            M[3 * s + c] = fq[s][1 + c][n];
+            F[3 * s + c] = Fq[s][c][n];
+            a[3 * s + c] = accq[s][c][n];
+          }
+        }
+        for (int c = 0; c < 3; ++c) {
+          E[c] = emq[c][n];
+          extE[c] = ext_em[6 * n + c];
+          B[c] = emq[3 + c][n] + ext_em[6 * n + 3 + c];
+          J[c] = curlq[c][n] + app[3 * n + c];
+        }
+        fluid_em_coupling_sr_node_split_step(
+          ns, qbym, is_sr, sr_eos, eps0, false, dt_old, h, sigma[n] * 0.5 * (dt_old + h), rho,
+          energy, a, F, extE, B, J, M, E, den, &rep_n
+        );
+        for (int c = 0; c < 3; ++c) {
+          max_node = fmax(max_node, fabs(newE[c][n] / je - E[c]));
+        }
+        for (int s = 0; s < ns; ++s) {
+          for (int c = 0; c < 3; ++c) {
+            max_node = fmax(
+              max_node, fabs(newq[s][1 + c][n] / j - M[3 * s + c]) / (fabs(M[3 * s + c]) + rho[s])
+            );
+          }
+          max_node = fmax(max_node, fabs(newq[s][4][n] / j - (energy[s] + den[s])) / etot);
+        }
+        max_node = fmax(max_node, fabs(newrep[n] / j - rep_n) / etot);
+      }
+    }
+  }
+  TEST_CHECK(max_node < 1.0e-12);
+  TEST_MSG("%dx: kernel against the node step %.3e", cdim, max_node);
+  TEST_CHECK(fixed);
+  TEST_MSG("%dx: D or B changed", cdim);
+  TEST_CHECK(max_share == 0.0);
+  TEST_MSG("%dx: projector written %.3e", cdim, max_share);
+}
+
+static void
+test_sr_step_kernel_1x(void)
+{
+  test_sr_step_kernel(1);
+}
+
+static void
+test_sr_step_kernel_2x(void)
+{
+  test_sr_step_kernel(2);
+}
+
+static void
+test_sr_step_kernel_3x(void)
+{
+  test_sr_step_kernel(3);
+}
+
+// Conserved state (D, S (3), tau) of a relativistic fluid at rest density rho, spatial
+// four-velocity u and Theta.
+static void
+sr_blend_test_state(
+  const struct sr_euler_eos *eos, double rho, const double *u, double theta, double *q
+)
+{
+  double w = sqrt(1.0 + u[0] * u[0] + u[1] * u[1] + u[2] * u[2]), hm1, dh;
+  sr_euler_eos_hm1_dh(eos, theta, &hm1, &dh);
+  q[0] = rho * w;
+  for (int c = 0; c < 3; ++c) {
+    q[1 + c] = rho * (1.0 + hm1) * w * u[c];
+  }
+  q[4] = rho * (1.0 + hm1) * w * w - rho * theta - rho * w;
+}
+
+// The blend of the output (fluid_em_coupling_blend_{1,2,3}x_ser_p1) of a relativistic species on
+// a mapped grid, every equation of state, Lorentz factors up to 10 and Theta from 1e-3 to 10, at
+// w = 1/2 and random weights in [0, 1]: D and the momentum blend linearly; between two states of
+// a species without collisions (the second the first kicked at fixed D and entropy by up to ten
+// times D) the blend is on their isentrope to round-off times W^2/Theta (the precision with which
+// the conserved state holds Theta): that of the ideal gas keeps Theta/rho^(gamma - 1), and for
+// every equation of state the energy is that of the first state kicked to the blended momentum;
+// between any two states of the same D the blend has a positive pressure.
+static void
+test_sr_blend(void)
+{
+  typedef void (*blend_t)(
+    int num_species, const int ncomp[GKYL_MAX_SPECIES], const bool has_energy[GKYL_MAX_SPECIES],
+    const bool is_sr[GKYL_MAX_SPECIES], const struct sr_euler_eos sr_eos[GKYL_MAX_SPECIES],
+    const double *jacob, double w, const double *const *fluid_old, double *const *fluid,
+    const double *em_old, double *em
+  );
+  typedef void (*transform_t)(const double *in, double *out);
+  const blend_t blends[3] = {
+    fluid_em_coupling_blend_1x_ser_p1, fluid_em_coupling_blend_2x_ser_p1,
+    fluid_em_coupling_blend_3x_ser_p1
+  };
+  const transform_t to_nodal[3] = {
+    fluid_em_coupling_1x_ser_p1_nodal, fluid_em_coupling_2x_ser_p1_nodal,
+    fluid_em_coupling_3x_ser_p1_nodal
+  };
+  const transform_t to_modal[3] = {
+    fluid_em_coupling_1x_ser_p1_modal, fluid_em_coupling_2x_ser_p1_modal,
+    fluid_em_coupling_3x_ser_p1_modal
+  };
+  int ncomp[GKYL_MAX_SPECIES] = {5};
+  bool has_energy[GKYL_MAX_SPECIES] = {true}, is_sr[GKYL_MAX_SPECIES] = {true};
+  unsigned seed = 4243u;
+  double err_lin = 0.0, err_adiabat = 0.0, err_isen[SR_TEST_NUM_EOS] = {0.0};
+  int num_bad = 0, num_isen = 0;
+  for (int it = 0; it < 3000; ++it) {
+    const int cdim = 1 + it % 3, nn = 1 << cdim, e = (it / 3) % SR_TEST_NUM_EOS;
+    const bool isentropic = (it / 15) % 2 == 0;
+    const double w = it % 2 == 0 ? 0.5 : 0.5 + 0.5 * node_rand(&seed);
+    struct sr_euler_eos sr_eos[GKYL_MAX_SPECIES];
+    sr_eos[0] = sr_test_eos(e);
+    double jac[8], qo[5][8], qn[5][8], dS[3][8];
+    for (int n = 0; n < nn; ++n) {
+      jac[n] = 1.0 + 0.4 * node_rand(&seed);
+      double rho = 1.0 + 0.5 * node_rand(&seed), u[3], a[5], b[5];
+      double umag = pow(10.0, -2.0 + 3.0 * fabs(node_rand(&seed)));
+      double theta = pow(10.0, -3.0 + 4.0 * fabs(node_rand(&seed)));
+      for (int c = 0; c < 3; ++c) {
+        u[c] = umag * node_rand(&seed) / sqrt(3.0);
+      }
+      sr_blend_test_state(&sr_eos[0], rho, u, theta, a);
+      if (isentropic) {
+        double S[3], tau = a[4];
+        for (int c = 0; c < 3; ++c) {
+          S[c] = a[1 + c];
+          dS[c][n] = 10.0 * a[0] * node_rand(&seed) / sqrt(3.0);
+        }
+        fluid_em_coupling_sr_kick(
+          &sr_eos[0], true, a[0], &tau, S, (double[3]){dS[0][n], dS[1][n], dS[2][n]}
+        );
+        b[0] = a[0];
+        for (int c = 0; c < 3; ++c) {
+          b[1 + c] = S[c];
+        }
+        b[4] = tau;
+      } else {
+        // another state of the same D
+        double v[3], vmag = pow(10.0, -2.0 + 3.0 * fabs(node_rand(&seed))), v2 = 0.0;
+        for (int c = 0; c < 3; ++c) {
+          v[c] = vmag * node_rand(&seed) / sqrt(3.0);
+          v2 += v[c] * v[c];
+        }
+        sr_blend_test_state(
+          &sr_eos[0], a[0] / sqrt(1.0 + v2), v, pow(10.0, -3.0 + 4.0 * fabs(node_rand(&seed))), b
+        );
+      }
+      for (int c = 0; c < 5; ++c) {
+        qo[c][n] = a[c];
+        qn[c][n] = b[c];
+      }
+    }
+    double fo[5 * 8], fb[5 * 8];
+    for (int c = 0; c < 5; ++c) {
+      double xo[8], xn[8];
+      for (int n = 0; n < nn; ++n) {
+        xo[n] = jac[n] * qo[c][n];
+        xn[n] = jac[n] * qn[c][n];
+      }
+      to_modal[cdim - 1](xo, &fo[c * nn]);
+      to_modal[cdim - 1](xn, &fb[c * nn]);
+    }
+    const double *fo_p[GKYL_MAX_SPECIES] = {fo};
+    double *fb_p[GKYL_MAX_SPECIES] = {fb};
+    blends[cdim - 1](1, ncomp, has_energy, is_sr, sr_eos, jac, w, fo_p, fb_p, NULL, NULL);
+    double qb[5][8];
+    for (int c = 0; c < 5; ++c) {
+      to_nodal[cdim - 1](&fb[c * nn], qb[c]);
+      for (int n = 0; n < nn; ++n) {
+        qb[c][n] /= jac[n];
+      }
+    }
+    for (int n = 0; n < nn; ++n) {
+      double smax = 0.0;
+      for (int c = 0; c < 4; ++c) {
+        smax = fmax(smax, fmax(fabs(qo[c][n]), fabs(qn[c][n])));
+      }
+      for (int c = 0; c < 4; ++c) {
+        err_lin = fmax(err_lin, fabs(qb[c][n] - ((1.0 - w) * qo[c][n] + w * qn[c][n])) / smax);
+      }
+      const double q5[5] = {qb[0][n], qb[1][n], qb[2][n], qb[3][n], qb[4][n]};
+      double s2 = q5[1] * q5[1] + q5[2] * q5[2] + q5[3] * q5[3];
+      double tau_min = s2 / (sqrt(q5[0] * q5[0] + s2) + q5[0]);
+      struct sr_euler_prim prim;
+      sr_euler_prim_vars(&sr_eos[0], q5, &prim);
+      bool good = q5[4] > tau_min && prim.theta > 0.0 && isfinite(prim.theta);
+      num_bad += !good;
+      if (isentropic && good) {
+        // the energy of the first state kicked to the blended momentum
+        double S[3] = {qo[1][n], qo[2][n], qo[3][n]}, tau = qo[4][n];
+        double dSw[3] = {w * dS[0][n], w * dS[1][n], w * dS[2][n]};
+        fluid_em_coupling_sr_kick(&sr_eos[0], true, qo[0][n], &tau, S, dSw);
+        // the conserved state holds Theta to round-off times W^2/Theta (inputs that differ by
+        // round-off, as these do through the transforms, move it by that much), the largest of
+        // the two states and the blend
+        double amp = 1.0 + prim.w * prim.w / prim.theta;
+        for (int k = 0; k < 2; ++k) {
+          const double(*q)[8] = k == 0 ? qo : qn;
+          const double qk[5] = {q[0][n], q[1][n], q[2][n], q[3][n], q[4][n]};
+          struct sr_euler_prim pk;
+          sr_euler_prim_vars(&sr_eos[0], qk, &pk);
+          amp = fmax(amp, 1.0 + pk.w * pk.w / pk.theta);
+        }
+        err_isen[e] = fmax(err_isen[e], fabs(q5[4] - tau) / (tau - tau_min) / amp);
+        num_isen += 1;
+        if (e == 0) {
+          const double qa[5] = {qo[0][n], qo[1][n], qo[2][n], qo[3][n], qo[4][n]};
+          struct sr_euler_prim pa;
+          sr_euler_prim_vars(&sr_eos[0], qa, &pa);
+          double gm1 = 5.0 / 3.0 - 1.0;
+          double ratio = (prim.theta / pow(prim.rho, gm1)) / (pa.theta / pow(pa.rho, gm1));
+          err_adiabat = fmax(err_adiabat, fabs(ratio - 1.0) / amp);
+        }
+      }
+    }
+  }
+  TEST_CHECK(err_lin < 1.0e-13);
+  TEST_MSG("D or the momentum off the linear blend by %.3e", err_lin);
+  TEST_CHECK(num_bad == 0);
+  TEST_MSG("%d blended states without a positive pressure", num_bad);
+  TEST_CHECK(num_isen > 1000);
+  // round-off times W^2/Theta: 2e-14 to 4e-14 for the ideal gas, RC and the Synge gas in two
+  // velocity dimensions, 1.5e-13 for the Synge gas in one and three (its Bessel functions)
+  for (int e = 0; e < SR_TEST_NUM_EOS; ++e) {
+    TEST_CHECK(err_isen[e] < (e < 2 ? 1.0e-13 : 1.0e-12));
+    TEST_MSG(
+      "equation of state %d: energy off the isentrope by %.3e of the thermal energy times "
+      "W^2/Theta",
+      e, err_isen[e]
+    );
+  }
+  TEST_CHECK(err_adiabat < 1.0e-14);
+  TEST_MSG("ideal gas: Theta/rho^(gamma - 1) off by %.3e times W^2/Theta", err_adiabat);
+}
+
 TEST_LIST = {
   {"sr_node_solve", test_sr_node_solve},
   {"sr_newtonian_limit", test_sr_newtonian_limit},
@@ -682,6 +1245,11 @@ TEST_LIST = {
   {"sr_kernel_1x", test_sr_kernel_1x},
   {"sr_kernel_2x", test_sr_kernel_2x},
   {"sr_kernel_3x", test_sr_kernel_3x},
+  {"sr_split_eq", test_sr_split_eq},
+  {"sr_step_kernel_1x", test_sr_step_kernel_1x},
+  {"sr_step_kernel_2x", test_sr_step_kernel_2x},
+  {"sr_step_kernel_3x", test_sr_step_kernel_3x},
+  {"sr_blend", test_sr_blend},
   {"sr_updater", test_sr_updater_host},
   {"sr_updater_synge", test_sr_updater_synge_host},
 #ifdef GKYL_HAVE_CUDA

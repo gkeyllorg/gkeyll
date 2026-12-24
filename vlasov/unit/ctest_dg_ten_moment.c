@@ -1000,135 +1000,6 @@ test_pressure_blend(int cdim)
 // (c) near it, with a strongly anisotropic p, the start keeps p positive definite with at least
 //     half of its smallest eigenvalue, and its trace.
 static void
-test_pressure_start(int cdim)
-{
-  int cells[3] = {3, 3, 2};
-  struct tm_eqn_test et = tm_eqn_test_new(cdim, cells, WV_TEN_MOMENT_RP_ROE);
-  int nb = et.basis.num_basis, nn = nb;
-  long nc = et.local_ext.volume;
-  struct gkyl_array *favg = gkyl_array_new(GKYL_DOUBLE, 10 * nb, nc);
-  struct gkyl_array *fstart = gkyl_array_new(GKYL_DOUBLE, 10 * nb, nc);
-  struct gkyl_array *em = gkyl_array_new(GKYL_DOUBLE, 8 * nb, nc);
-  struct gkyl_array *jac = gkyl_array_new(GKYL_DOUBLE, nn, nc);
-  struct gkyl_array *ext = gkyl_array_new(GKYL_DOUBLE, 6 * nn, nc);
-  uint64_t st = 37;
-  random_fill(&et, 0.05, &st, &et.local_ext, favg);
-  // (a slow relaxation: the start inverts it by fac^(-1/2), which with the rotation keeps p_s
-  // positive definite at every node, so the start is the exact inverse)
-  double qbym = -2.5, k0 = 0.5, dt = 0.37;
-
-  // (a) random momentum change, field, Jacobian and external field.
-  gkyl_array_copy(fstart, favg);
-  struct gkyl_range_iter iter;
-  gkyl_range_iter_init(&iter, &et.local_ext);
-  while (gkyl_range_iter_next(&iter)) {
-    long loc = gkyl_range_idx(&et.local_ext, iter.idx);
-    double *f = gkyl_array_fetch(fstart, loc), *e = gkyl_array_fetch(em, loc);
-    double *j = gkyl_array_fetch(jac, loc), *x = gkyl_array_fetch(ext, loc);
-    for (int c = 1; c < 4; ++c) {
-      for (int k = 0; k < nb; ++k) {
-        f[c * nb + k] += 0.1 * (rnd(&st) - 0.5);
-      }
-    }
-    for (int k = 0; k < 8 * nb; ++k) {
-      e[k] = rnd(&st) - 0.5;
-    }
-    for (int n = 0; n < nn; ++n) {
-      j[n] = 0.5 + rnd(&st);
-      for (int c = 0; c < 6; ++c) {
-        x[6 * n + c] = rnd(&st) - 0.5;
-      }
-    }
-  }
-  struct gkyl_array *fmom = gkyl_array_new(GKYL_DOUBLE, 10 * nb, nc);
-  gkyl_array_copy(fmom, fstart);
-  gkyl_dg_calc_ten_moment_vars_pressure_start(
-    et.calc, &et.local, qbym, k0, dt, em, jac, ext, favg, fstart
-  );
-  double worst_avg = 0.0, worst_tr = 0.0, worst_keep = 0.0;
-  gkyl_range_iter_init(&iter, &et.local);
-  while (gkyl_range_iter_next(&iter)) {
-    long loc = gkyl_range_idx(&et.local, iter.idx);
-    const double *fa = gkyl_array_cfetch(favg, loc), *fm = gkyl_array_cfetch(fmom, loc);
-    const double *fs = gkyl_array_cfetch(fstart, loc), *e = gkyl_array_cfetch(em, loc);
-    const double *j = gkyl_array_cfetch(jac, loc), *x = gkyl_array_cfetch(ext, loc);
-    for (int k = 0; k < 4 * nb; ++k) {
-      worst_keep = fmax(worst_keep, fabs(fs[k] - fm[k]));
-    }
-    for (int n = 0; n < nn; ++n) {
-      double z[3], qa[10], qs[10], B[3], va[10], vs[10];
-      node_point(cdim, n, z);
-      eval_state(&et.basis, z, fa, qa);
-      eval_state(&et.basis, z, fs, qs);
-      for (int c = 0; c < 3; ++c) {
-        B[c] = et.basis.eval_expand(z, &e[(3 + c) * nb]) / j[n] + x[6 * n + 3 + c];
-      }
-      gkyl_ten_moment_frame_prim(qa, va);
-      gkyl_ten_moment_frame_prim(qs, vs);
-      double ps[6], pt[6];
-      for (int k = 0; k < 6; ++k) {
-        ps[k] = pt[k] = vs[4 + k];
-      }
-      gkyl_ten_moment_frame_pressure_turn_relax(qbym, B, k0, dt, qs[0], pt);
-      gkyl_ten_moment_frame_pressure_blend_relax(k0, dt, 0.5, qs[0], ps, pt);
-      for (int k = 0; k < 6; ++k) {
-        worst_avg = fmax(worst_avg, fabs(0.5 * (ps[k] + pt[k]) - va[4 + k]) / fabs(va[4]));
-      }
-      worst_tr =
-        fmax(worst_tr, fabs(ps[0] + ps[3] + ps[5] - (va[4] + va[7] + va[9])) / fabs(va[4]));
-    }
-  }
-  TEST_CHECK(worst_avg < 1.0e-13);
-  TEST_MSG("%dx: largest difference of the blend of the start from p %.3e", cdim, worst_avg);
-  TEST_CHECK(worst_tr < 1.0e-13);
-  TEST_MSG("%dx: largest change of the trace %.3e", cdim, worst_tr);
-  TEST_CHECK(worst_keep == 0.0);
-  TEST_MSG("%dx: change of the density and the momentum %.3e", cdim, worst_keep);
-
-  // (b) the singular step: p is kept.
-  double Bz[3] = {0.0, 0.0, 1.6}, qb = 1.25, dts = 2.0 / (qb * Bz[2]);
-  double p0[6] = {1.3, 0.2, -0.1, 0.8, 0.05, 0.9}, pk[6];
-  for (int k = 0; k < 6; ++k) {
-    pk[k] = p0[k];
-  }
-  gkyl_ten_moment_frame_pressure_turn_relax_start(qb, Bz, 0.0, dts, 1.0, pk);
-  bool kept = true;
-  for (int k = 0; k < 6; ++k) {
-    kept = kept && pk[k] == p0[k];
-  }
-  TEST_CHECK(kept);
-  TEST_MSG("singular step: p not kept");
-
-  // (c) near the singular step, a strongly anisotropic p.
-  double pa[6] = {2.0, 0.0, 0.0, 0.02, 0.0, 1.0}, pg[6];
-  for (int k = 0; k < 6; ++k) {
-    pg[k] = pa[k];
-  }
-  gkyl_ten_moment_frame_pressure_turn_relax_start(qb, Bz, 0.0, 0.95 * dts, 1.0, pg);
-  double lam_a = gkyl_ten_moment_frame_sym_min_eig(pa);
-  double lam_g = gkyl_ten_moment_frame_sym_min_eig(pg);
-  TEST_CHECK(lam_g >= 0.5 * lam_a * (1.0 - 1.0e-12));
-  TEST_MSG("near the singular step: smallest eigenvalue %.6e of %.6e", lam_g, lam_a);
-  TEST_CHECK(fabs(pg[0] + pg[3] + pg[5] - (pa[0] + pa[3] + pa[5])) < 1.0e-14);
-  TEST_MSG("near the singular step: trace %.17g of %.17g", pg[0] + pg[3] + pg[5], 3.02);
-  bool moved = false;
-  for (int k = 0; k < 6; ++k) {
-    moved = moved || pg[k] != pa[k];
-  }
-  TEST_CHECK(moved);
-  TEST_MSG("near the singular step: p did not move toward the start");
-
-  gkyl_array_release(favg);
-  gkyl_array_release(fstart);
-  gkyl_array_release(fmom);
-  gkyl_array_release(em);
-  gkyl_array_release(jac);
-  gkyl_array_release(ext);
-  tm_eqn_test_release(&et);
-}
-
-// The primitive output takes the node primitives.
-static void
 test_prim_out(int cdim)
 {
   int cells[3] = {3, 2, 2};
@@ -1523,14 +1394,6 @@ test_pressure_blend_all(void)
 }
 
 static void
-test_pressure_start_all(void)
-{
-  for (int cdim = 1; cdim <= 3; ++cdim) {
-    test_pressure_start(cdim);
-  }
-}
-
-static void
 test_prim_out_all(void)
 {
   for (int cdim = 1; cdim <= 3; ++cdim) {
@@ -1562,7 +1425,6 @@ TEST_LIST = {
   {"updater", test_updater_all},
   {"pressure_source", test_pressure_source_all},
   {"pressure_blend", test_pressure_blend_all},
-  {"pressure_start", test_pressure_start_all},
   {"prim_out", test_prim_out_all},
   {"reflect", test_reflect_all},
   {"positivity", test_positivity_all},

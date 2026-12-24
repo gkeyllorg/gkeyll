@@ -4,8 +4,9 @@
 -- rt_dg_5m_wavy_plasma_osc_cross_2x.c, x = u + a sin(k u) sin(k v), y = v - a sin(k u) sin(2 k v),
 -- k = 2 pi / L, a = 0.05 L, L = 2.5, periodic in both directions. Both species have the RC equation
 -- of state, rest-frame density 1 and temperature Theta = 1 (units of the rest-mass energy), and the
--- uniform velocities -/+ 10^-4 c along x; there is no field at t = 0. The Coulomb collisions damp
--- the oscillation of E_x: its energy decays at nu = 0.05716 with the frequency omega_d = 0.67359
+-- uniform velocities -/+ 10^-4 c along x; there is no field at t = 0. The Coulomb collisions, which
+-- the source step takes with the field (fluid_em_coupling_sr_coll_node_solve), damp the oscillation
+-- of E_x: its energy decays at nu = 0.05716 with the frequency omega_d = 0.67359
 -- (rt_dg_sr_5m_plasma_osc_cross_1x.c). The fluids evolve J [D, S_x, S_y, S_z, tau] and the field
 -- J [E, B], each with the projection of the Jacobian J of the map by its own quadrature (p + 1 and
 -- p + 2 Gauss-Legendre nodes per direction). The implicit fluid-Maxwell source step divides each
@@ -13,16 +14,16 @@
 -- uniform state of both solvers.
 --
 -- Figures of merit at t = 50 (serendipity p1, 4 x 4 cells, 1102 steps, nu dt = 0.0026): the maxima
--- of the E_x field energy decay at the rate 0.0570979, against nu (1 - 5 nu dt / 12) = 0.0570978 of
--- the three backward-Euler stage steps of a step; the frequency from the times of the maxima is
--- 0.673543, against 0.673541 = (2 / dt) atan(omega_d dt / 2) of the time-centred source step. The
--- energy of the staggered state, the field energy and the fluid energies tau
+-- of the E_x field energy decay at the rate 0.057146 with the frequency 0.673542 from the times of
+-- the maxima, against 0.0571467 and 0.673538 of the time-centred step (the trapezoidal rule on the
+-- damped oscillation, rt_dg_sr_5m_plasma_osc_cross_1x.c; the collisions in the stages give the rate
+-- 0.0570979). The energy of the staggered state, the field energy and the fluid energies tau
 -- (x-op_split_energy.gkyl, column 0) less the change at the step changes (column 3), changes by
 -- less than 6e-14 of its value (round-off); the written field and fluid energies, those of the
--- time-centred state, are lower by the oscillation energy of column 1, at most 2.1e-12 of the total
+-- time-centred state, are lower by the oscillation energy of column 1, at most 2.2e-12 of the total
 -- (the largest field energy is 2.4e-7). The densities change by less than 2e-14. The state stays
--- uniform: the field energies of E_y and B_z stay below 3e-30, and at t = 50 the cell averages of
--- the densities differ by less than 3e-14 of their values.
+-- uniform: the field energies of E_y and B_z stay below 1e-29, and at t = 50 the cell averages of
+-- the densities differ by less than 4e-14 of their values.
 
 local Vlasov = G0.Vlasov
 local SrEuler = G0.Vlasov.Eq.SrEuler

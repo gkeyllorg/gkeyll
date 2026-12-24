@@ -18,7 +18,7 @@
 // 0.087303 and 1.01690 for the time-centred source step, exp(s dt) = (1 + z dt / 2) / (1 - z dt /
 // 2) with z = -nu / 2 + i omega_d. The energy of the staggered state, the field energy and the
 // fluid energies (x-op_split_energy.gkyl, column 0) less the change at the step changes (column 3),
-// changes by less than 6e-14 of its value (round-off). The written field and fluid energies, those
+// changes by less than 7e-14 of its value (round-off). The written field and fluid energies, those
 // of the time-centred state, are lower by the energy of the oscillation the source step does not
 // resolve (column 1), at most 1.0e-9 of the total (the largest field energy is 8.2e-9). The
 // densities do not change.

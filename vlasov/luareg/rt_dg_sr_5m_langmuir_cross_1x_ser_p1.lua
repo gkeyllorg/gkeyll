@@ -1,24 +1,27 @@
 -- Collisional Langmuir oscillation of a relativistically hot electron-positron plasma with two DG
 -- special relativistic Euler fluids and the Maxwell field of the Vlasov app (1x): the test
--- rt_dg_sr_5m_langmuir_1x.c with Coulomb collisions between the species (gkyl_fluid_coll_cross,
--- one backward-Euler step in each SSP-RK3 stage). Both species have the RC equation of state,
--- rest-frame density 1 and temperature Theta = 1, and are at rest but for the velocities -/+
--- 10^-4 c cos(k x), k = 2 pi / 20; there is no field at t = 0. Without collisions the standing wave
--- has omega_0^2 = 2 omega_p^2/h + c_s^2 k^2, omega_0 = 0.69649. The friction between the
--- counter-streaming species damps the difference of their momenta at nu = 0.05716 (nu_frac = 2; see
--- rt_dg_sr_5m_plasma_osc_cross_1x.c, the same plasma with uniform velocities), and here the
--- densities and temperatures of the two species are perturbed with opposite signs, so the species
--- also exchange heat.
+-- rt_dg_sr_5m_langmuir_1x.c with Coulomb collisions between the species, taken by the source step
+-- with the field (fluid_em_coupling_sr_coll_node_solve, time centred where the step resolves them).
+-- Both species have the RC equation of state, rest-frame density 1 and temperature Theta = 1, and
+-- are at rest but for the velocities -/+ 10^-4 c cos(k x), k = 2 pi / 20; there is no field at
+-- t = 0. Without collisions the standing wave has omega_0^2 = 2 omega_p^2/h + c_s^2 k^2,
+-- omega_0 = 0.69649. The friction between the counter-streaming species damps the difference of
+-- their momenta at nu = 0.05716 (nu_frac = 2; see rt_dg_sr_5m_plasma_osc_cross_1x.c, the same
+-- plasma with uniform velocities), and here the densities and temperatures of the two species are
+-- perturbed with opposite signs, so the species also exchange heat.
 --
 -- Figures of merit at t = 50 (32 cells, serendipity p1, 240 steps, nu dt = 0.0119): the maxima of
--- the E_x field energy decay at the rate 0.05799 (0.056878 in the uniform test, where only the
+-- the E_x field energy decay at the rate 0.05802 (0.056880 in the uniform test, where only the
 -- friction acts; 1.9e-5 without collisions in rt_dg_sr_5m_langmuir_1x.c), and the frequency from
--- the times of the maxima is 0.69464, against 0.69469 = (2/dt) atan(omega_d dt/2) with omega_d =
--- sqrt(omega_0^2 - nu^2/4) = 0.69590. The energy of the staggered state, the field energy and the
--- fluid energies tau (x-op_split_energy.gkyl, column 0), changes by less than 6e-14 of its value
--- (round-off; the step does not change); the written field and fluid energies, those of the
--- time-centred state, are lower by the oscillation energy of column 1, at most 2.3e-11 of the total
--- (the largest field energy is 3.6e-7). The totals of D change by less than 5e-14.
+-- the times of the maxima is 0.69478 (omega_d = sqrt(omega_0^2 - nu^2/4) = 0.69590 is that of the
+-- friction alone). Both converge at second order in the step, to 0.058294 and 0.69588 (steps of
+-- 1/2, 1/4 and 1/8 of this one: rates 0.058226, 0.058277, 0.058290); the collisions in the stages
+-- (one backward-Euler step of gkyl_fluid_coll_cross in each SSP-RK3 stage) give 0.05799 and 0.69464
+-- here, the rate converging at first order in the step. The energy of the staggered state, the
+-- field energy and the fluid energies tau (x-op_split_energy.gkyl, column 0), changes by less than
+-- 6e-14 of its value (round-off; the step does not change); the written field and fluid energies,
+-- those of the time-centred state, are lower by the oscillation energy of column 1, at most 2.3e-11
+-- of the total (the largest field energy is 3.6e-7). The totals of D change by less than 5e-14.
 
 local Vlasov = G0.Vlasov
 local SrEuler = G0.Vlasov.Eq.SrEuler
