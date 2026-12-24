@@ -395,9 +395,9 @@ gkyl_moment_app_new(struct gkyl_moment *mom)
   // app->has_field (because the field couples to the fluid via sources) to whether an applied accerleation
   // pointer is set to various closure-related input parameters.
   // We also check if there are sources in EM-only simulations, such as volume expansion or applied current
-  // simulations.
+  // simulations, and collisions, which need no field.
   app->update_sources = false;
-  if (app->field.has_volume_sources || app->field.has_app_current) {
+  if (app->field.has_volume_sources || app->field.has_app_current || app->has_collision) {
     app->update_sources = true;
   }
   for (int s = 0; s < app->num_species; ++s) {
@@ -480,6 +480,7 @@ gkyl_moment_app_apply_ic(gkyl_moment_app *app, double t0)
     gkyl_moment_app_apply_ic_species(app, i, t0);
   }
   moment_convect_set_background(app);
+  app->sources.has_coll_force = false;
 }
 
 void
@@ -684,6 +685,7 @@ gkyl_moment_app_write_species(const gkyl_moment_app *app, int sidx, double tm, i
     app->comm, &app->grid, &app->local, mt, app->species[sidx].fcurr, fileNm.str
   );
   cstr_drop(&fileNm);
+  moment_coll_force_write(app, &app->sources, sidx, mt, frame);
 
   if (app->scheme_type == GKYL_MOMENT_KEP) {
     cstr fileNm = cstr_from_fmt("%s-%s-alpha_%d.gkyl", app->name, app->species[sidx].name, frame);
@@ -1166,6 +1168,10 @@ gkyl_moment_app_read_from_frame(gkyl_moment_app *app, int frame)
 
   for (int i = 0; i < app->num_species; i++) {
     rstat = gkyl_moment_app_from_frame_species(app, i, frame);
+  }
+  struct gkyl_app_restart_status fstat = moment_coll_force_read(app, &app->sources, frame);
+  if (fstat.io_status != GKYL_ARRAY_RIO_SUCCESS) {
+    rstat.io_status = fstat.io_status;
   }
 
   return rstat;

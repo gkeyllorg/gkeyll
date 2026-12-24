@@ -6,8 +6,10 @@
 #include <gkyl_array.h>
 #include <gkyl_basis.h>
 #include <gkyl_eqn_type.h>
+#include <gkyl_fluid_em_coupling_coll_kernels.h>
 #include <gkyl_fluid_em_coupling_kernels.h>
 #include <gkyl_fluid_em_coupling_sr_kernels.h>
+#include <gkyl_fluid_em_coupling_start_kernels.h>
 #include <gkyl_range.h>
 #include <gkyl_util.h>
 #include <assert.h>
@@ -38,6 +40,34 @@ typedef void (*fluid_em_coupling_fric_t)(
   double *GKYL_RESTRICT em
 );
 
+typedef void (*fluid_em_coupling_coll_t)(
+  int num_species, const double mass[GKYL_MAX_SPECIES], const double qbym[GKYL_MAX_SPECIES],
+  double epsilon0, bool is_field_static, double dt, double dt_share,
+  const double *app_accel[GKYL_MAX_SPECIES], const double *ext_em, const double *app_current,
+  const double *curl_current, const double *sigma, const double *jacob, const double *jacob_em,
+  int num_pairs, const int (*pair)[2], const double *const *coef, const double *const *fric,
+  const double *const *force, double *const *avg, double *const *share,
+  double *GKYL_RESTRICT fluid[GKYL_MAX_SPECIES], double *GKYL_RESTRICT em
+);
+
+typedef void (*fluid_em_coupling_start_t)(
+  int num_species, const double *mass, const double qbym[GKYL_MAX_SPECIES],
+  const bool has_energy[GKYL_MAX_SPECIES], const bool is_sr[GKYL_MAX_SPECIES],
+  const struct sr_euler_eos sr_eos[GKYL_MAX_SPECIES], double epsilon0, bool is_field_static,
+  double dt, double dt_share, const double *app_accel[GKYL_MAX_SPECIES], const double *ext_em,
+  const double *app_current, const double *curl_current, const double *sigma, const double *jacob,
+  const double *jacob_em, int num_pairs, const int (*pair)[2], const double *const *coef,
+  const double *const *fric, const double *const *force, double *const *avg,
+  double *GKYL_RESTRICT fluid[GKYL_MAX_SPECIES], double *GKYL_RESTRICT em
+);
+
+typedef void (*fluid_em_coupling_blend_t)(
+  int num_species, const int ncomp[GKYL_MAX_SPECIES], const bool has_energy[GKYL_MAX_SPECIES],
+  const bool is_sr[GKYL_MAX_SPECIES], const struct sr_euler_eos sr_eos[GKYL_MAX_SPECIES],
+  const double *jacob, double w, const double *const *fluid_old, double *const *fluid,
+  const double *em_old, double *em
+);
+
 struct gkyl_dg_calc_fluid_em_coupling {
   struct gkyl_range conf_range; // Configuration space range of the update
 
@@ -46,6 +76,11 @@ struct gkyl_dg_calc_fluid_em_coupling {
   fluid_em_coupling_sr_t fluid_em_coupling_sr;
   // The same with collisions with static species; used when has_fric.
   fluid_em_coupling_fric_t fluid_em_coupling_fric;
+  // The same with collisions among the species (and with static ones); used when has_coll.
+  fluid_em_coupling_coll_t fluid_em_coupling_coll;
+  // The start of a run of a staggered split and the time-centred state for output.
+  fluid_em_coupling_start_t fluid_em_coupling_start;
+  fluid_em_coupling_blend_t fluid_em_coupling_blend;
 
   bool is_field_static; // true if the EM fields are static: the species currents do not advance E
 
@@ -72,6 +107,19 @@ struct gkyl_dg_calc_fluid_em_coupling {
   const struct gkyl_array *fric[GKYL_MAX_SPECIES];
   struct gkyl_array *fric_avg[GKYL_MAX_SPECIES];
 
+  // Collisions among the species: the pairs, the node values of the exchange coefficient of each,
+  // the force of the transport step on each species (expansions), and, output, the part of it the
+  // solve took and its work over the step (expansions [P (3), W]). fric may then be NULL
+  // for a species without static partners.
+  bool has_coll;
+  double dt_share; // step of the weights of the shared force (0: that of the solve)
+  double mass[GKYL_MAX_SPECIES]; // mass of each species
+  int num_pairs; // number of pairs
+  int pair[GKYL_MAX_SPECIES * GKYL_MAX_SPECIES][2]; // the two species of each
+  const struct gkyl_array *coef[GKYL_MAX_SPECIES * GKYL_MAX_SPECIES];
+  const struct gkyl_array *force[GKYL_MAX_SPECIES];
+  struct gkyl_array *share[GKYL_MAX_SPECIES];
+
   uint32_t flags;
   struct gkyl_dg_calc_fluid_em_coupling *on_dev; // pointer to itself or device data
 };
@@ -90,6 +138,22 @@ GKYL_CU_D static const fluid_em_coupling_sr_t ser_fluid_em_coupling_sr_kernels[]
 GKYL_CU_D static const fluid_em_coupling_fric_t ser_fluid_em_coupling_fric_kernels[] = {
   fluid_em_coupling_fric_1x_ser_p1, fluid_em_coupling_fric_2x_ser_p1,
   fluid_em_coupling_fric_3x_ser_p1
+};
+
+// The same with collisions among the species.
+GKYL_CU_D static const fluid_em_coupling_coll_t ser_fluid_em_coupling_coll_kernels[] = {
+  fluid_em_coupling_coll_1x_ser_p1, fluid_em_coupling_coll_2x_ser_p1,
+  fluid_em_coupling_coll_3x_ser_p1
+};
+
+// The start of a run and the time-centred state for output.
+GKYL_CU_D static const fluid_em_coupling_start_t ser_fluid_em_coupling_start_kernels[] = {
+  fluid_em_coupling_start_1x_ser_p1, fluid_em_coupling_start_2x_ser_p1,
+  fluid_em_coupling_start_3x_ser_p1
+};
+GKYL_CU_D static const fluid_em_coupling_blend_t ser_fluid_em_coupling_blend_kernels[] = {
+  fluid_em_coupling_blend_1x_ser_p1, fluid_em_coupling_blend_2x_ser_p1,
+  fluid_em_coupling_blend_3x_ser_p1
 };
 
 GKYL_CU_D static fluid_em_coupling_t
@@ -142,7 +206,25 @@ dg_calc_fluid_em_coupling_cell(
   const double *jacob = up->jacob ? (const double *)gkyl_array_cfetch(up->jacob, loc) : 0;
   const double *jacob_em = up->jacob_em ? (const double *)gkyl_array_cfetch(up->jacob_em, loc) : 0;
   double *em_d = (double *)gkyl_array_fetch(em, loc);
-  if (up->num_sr > 0) {
+  if (up->has_coll) {
+    const double *coefs[GKYL_MAX_SPECIES * GKYL_MAX_SPECIES];
+    const double *frics[GKYL_MAX_SPECIES], *forces[GKYL_MAX_SPECIES];
+    double *avgs[GKYL_MAX_SPECIES], *shares[GKYL_MAX_SPECIES];
+    for (int p = 0; p < up->num_pairs; ++p) {
+      coefs[p] = (const double *)gkyl_array_cfetch(up->coef[p], loc);
+    }
+    for (int n = 0; n < up->num_species; ++n) {
+      frics[n] = up->fric[n] ? (const double *)gkyl_array_cfetch(up->fric[n], loc) : 0;
+      avgs[n] = up->fric_avg[n] ? (double *)gkyl_array_fetch(up->fric_avg[n], loc) : 0;
+      forces[n] = (const double *)gkyl_array_cfetch(up->force[n], loc);
+      shares[n] = (double *)gkyl_array_fetch(up->share[n], loc);
+    }
+    up->fluid_em_coupling_coll(
+      up->num_species, up->mass, up->qbym, up->epsilon0, up->is_field_static, dt,
+      up->dt_share > 0.0 ? up->dt_share : dt, app_accels, ext_em, app_current, curl_current, sigma,
+      jacob, jacob_em, up->num_pairs, up->pair, coefs, frics, forces, avgs, shares, fluids, em_d
+    );
+  } else if (up->num_sr > 0) {
     up->fluid_em_coupling_sr(
       up->num_species, up->qbym, up->has_energy, up->is_sr, up->sr_eos, up->epsilon0,
       up->is_field_static, dt, app_accels, ext_em, app_current, curl_current, sigma, jacob,

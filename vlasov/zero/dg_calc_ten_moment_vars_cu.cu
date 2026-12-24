@@ -21,7 +21,7 @@ gkyl_dg_calc_ten_moment_vars_pressure_source_cu_kernel(
     gkyl_sub_range_inv_idx(&conf_range, linc, idx);
     long loc = gkyl_range_idx(&conf_range, idx);
     ten_moment_vars_pressure_source_cell(
-      up, qbym, k0, dt, em ? (const double *)gkyl_array_cfetch(em, loc) : 0,
+      up, false, qbym, k0, dt, em ? (const double *)gkyl_array_cfetch(em, loc) : 0,
       jacob_em ? (const double *)gkyl_array_cfetch(jacob_em, loc) : 0,
       ext_em ? (const double *)gkyl_array_cfetch(ext_em, loc) : 0,
       (const double *)gkyl_array_cfetch(fluid_old, loc), (double *)gkyl_array_fetch(fluid, loc)

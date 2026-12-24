@@ -790,6 +790,36 @@ gkyl_ten_moment_frame_pressure_min_eig(const double *q)
 }
 
 /**
+ * The rotation R of the velocities over one step of the time-centered gyration about w = qbym B,
+ * R = [(1 - h^2) I - dt [w x] + (dt^2/2) w w^T]/(1 + h^2), h = |w| dt/2, without division by |w|
+ * (the identity at w = 0); see gkyl_ten_moment_frame_pressure_turn_relax.
+ *
+ * @param qbym Charge to mass ratio.
+ * @param B Magnetic field.
+ * @param dt Time step.
+ * @param R Rotation (out).
+ */
+GKYL_CU_DH static inline void
+gkyl_ten_moment_frame_gyration_rotation(double qbym, const double *B, double dt, double R[3][3])
+{
+  double w[3] = {qbym * B[0], qbym * B[1], qbym * B[2]};
+  double h2 = 0.25 * dt * dt * (w[0] * w[0] + w[1] * w[1] + w[2] * w[2]);
+  double c0 = (1.0 - h2) / (1.0 + h2), c1 = dt / (1.0 + h2), c2 = 0.5 * dt * dt / (1.0 + h2);
+  for (int i = 0; i < 3; ++i) {
+    for (int j = 0; j < 3; ++j) {
+      R[i][j] = (i == j ? c0 : 0.0) + c2 * w[i] * w[j];
+    }
+  }
+  // - dt [w x]/(1 + h^2), with [w x] v = w x v.
+  R[0][1] += c1 * w[2];
+  R[0][2] -= c1 * w[1];
+  R[1][0] -= c1 * w[2];
+  R[1][2] += c1 * w[0];
+  R[2][0] += c1 * w[1];
+  R[2][1] -= c1 * w[0];
+}
+
+/**
  * Pressure-tensor source of one step at a point, in place on the pressure tensor p: p turns with
  * the thermal velocities in the magnetic field and relaxes to its isotropic part.
  *
@@ -822,23 +852,9 @@ gkyl_ten_moment_frame_pressure_turn_relax(
 {
   double pm[3][3] = {{p[0], p[1], p[2]}, {p[1], p[3], p[4]}, {p[2], p[4], p[5]}};
 
-  // R of the time-centered gyration, without division by |w| (the identity at w = 0).
-  double w[3] = {qbym * B[0], qbym * B[1], qbym * B[2]};
-  double h2 = 0.25 * dt * dt * (w[0] * w[0] + w[1] * w[1] + w[2] * w[2]);
-  double c0 = (1.0 - h2) / (1.0 + h2), c1 = dt / (1.0 + h2), c2 = 0.5 * dt * dt / (1.0 + h2);
+  // R of the time-centered gyration.
   double R[3][3];
-  for (int i = 0; i < 3; ++i) {
-    for (int j = 0; j < 3; ++j) {
-      R[i][j] = (i == j ? c0 : 0.0) + c2 * w[i] * w[j];
-    }
-  }
-  // - dt [w x]/(1 + h^2), with [w x] v = w x v.
-  R[0][1] += c1 * w[2];
-  R[0][2] -= c1 * w[1];
-  R[1][0] -= c1 * w[2];
-  R[1][2] += c1 * w[0];
-  R[2][0] += c1 * w[1];
-  R[2][1] -= c1 * w[0];
+  gkyl_ten_moment_frame_gyration_rotation(qbym, B, dt, R);
 
   // R p R^T.
   double rp[3][3], pr[3][3];
@@ -864,6 +880,150 @@ gkyl_ten_moment_frame_pressure_turn_relax(
   p[3] = pbar_rot + fac * (pr[1][1] - pbar_rot);
   p[4] = fac * pr[1][2];
   p[5] = pbar_rot + fac * (pr[2][2] - pbar_rot);
+}
+
+/**
+ * Relaxation of a blend of the pressure tensors before and after a step T of
+ * gkyl_ten_moment_frame_pressure_turn_relax: the blend (1 - w) p_old + w p_new of weight w
+ * interpolates the rotation of the step, and it integrates the relaxation exactly over w dt when
+ * the traceless part D_new of p_new is replaced by fac^(w - 1) D_new - (1 - w)(1 - fac^w) D_old / w
+ * (in place on p_new; fac = exp(-k0 sqrt(pbar/rho) dt) the relaxation factor of T, pbar = tr(p_old)/3
+ * its rate at the start of the step). The traceless part of the blend is then fac^w ((1 - w) D_old
+ * + w R D_old R^T), which a linear blend of fac R D_old R^T misses by w (1 - w) (nu dt)^2/2 for a
+ * slow relaxation, and of which it keeps (1 - w) D_old for a stiff one; its trace is that of the
+ * linear blend. Without relaxation (k0 = 0) p_new is unchanged. Where fac underflows to 0 the blend
+ * has no traceless part.
+ *
+ * @param k0 Closure parameter: the rate of relaxation per thermal speed (0: none).
+ * @param dt Time step of T.
+ * @param w Weight of the state after the step (> 0).
+ * @param rho Density (> 0).
+ * @param p_old Pressure tensor (11, 12, 13, 22, 23, 33) before the step.
+ * @param p_new Pressure tensor after the step in, the one to blend out.
+ */
+GKYL_CU_DH static inline void
+gkyl_ten_moment_frame_pressure_blend_relax(
+  double k0, double dt, double w, double rho, const double *p_old, double *p_new
+)
+{
+  if (!(k0 > 0.0)) {
+    return;
+  }
+  const bool is_diag[6] = {true, false, false, true, false, true};
+  double pbar_old = (p_old[0] + p_old[3] + p_old[5]) / 3.0;
+  double pbar_new = (p_new[0] + p_new[3] + p_new[5]) / 3.0;
+  double fac = exp(-k0 * sqrt(fmax(pbar_old, 0.0) / rho) * dt);
+  double fac_w = pow(fac, w), fac_wm1 = fac > 0.0 ? fac_w / fac : 0.0;
+  for (int k = 0; k < 6; ++k) {
+    double d_old = p_old[k] - (is_diag[k] ? pbar_old : 0.0);
+    double d_new = p_new[k] - (is_diag[k] ? pbar_new : 0.0);
+    p_new[k] =
+      (is_diag[k] ? pbar_new : 0.0) + fac_wm1 * d_new - (1.0 - w) * (1.0 - fac_w) * d_old / w;
+  }
+}
+
+/**
+ * Inverse of the time-centered blend of a pressure-tensor step: the pressure tensor p_s at the
+ * start of a step T of gkyl_ten_moment_frame_pressure_turn_relax whose blend of weight 1/2 with the
+ * pressure tensor after the step (gkyl_ten_moment_frame_pressure_blend_relax: the average of the
+ * rotation, with the relaxation over dt/2) is p (in place on p). This is the start of a staggered
+ * operator split that writes that blend as its time-centered state, so that the first one is p.
+ *
+ * T keeps the trace, so p_s has the trace of p. On the traceless part D the blend is linear,
+ * fac^(1/2) (D_s + R D_s R^T)/2 at the relaxation factor fac of p, and the 6 x 6 system
+ * fac^(1/2) (D_s + R D_s R^T)/2 = D is solved by Gaussian elimination with partial pivoting. It is
+ * singular for a rotation of the pressure tensor by pi (|w| dt = 2), and near it, or for a stiff
+ * relaxation (which p_s inverts by fac^(-1/2)), a large anisotropy of p_s can lose positive
+ * definiteness. Where p is positive definite and p_s is not, p moves only to p + theta (p_s - p),
+ * theta = lam/(2 (lam - lam_s)) with lam and lam_s the smallest eigenvalues of p and p_s (concave,
+ * so the smallest eigenvalue there is at least lam/2); where the system is singular p is kept.
+ *
+ * @param qbym Charge to mass ratio (0 for a neutral fluid: no rotation).
+ * @param B Magnetic field.
+ * @param k0 Closure parameter: the rate of relaxation per thermal speed (0: none).
+ * @param dt Time step.
+ * @param rho Density (> 0).
+ * @param p Pressure tensor (11, 12, 13, 22, 23, 33): the average in, the start of the step out.
+ */
+GKYL_CU_DH static inline void
+gkyl_ten_moment_frame_pressure_turn_relax_start(
+  double qbym, const double *B, double k0, double dt, double rho, double *p
+)
+{
+  const int ij[6][2] = {{0, 0}, {0, 1}, {0, 2}, {1, 1}, {1, 2}, {2, 2}};
+  const bool is_diag[6] = {true, false, false, true, false, true};
+  double R[3][3];
+  gkyl_ten_moment_frame_gyration_rotation(qbym, B, dt, R);
+  double pbar = (p[0] + p[3] + p[5]) / 3.0;
+  double fac = k0 > 0.0 ? exp(-k0 * sqrt(fmax(pbar, 0.0) / rho) * dt) : 1.0;
+
+  // The system [L | D]: column k of L fac^(1/2) times the average of the unit symmetric tensor E_k
+  // and of R E_k R^T, (R E_k R^T)_ab = R_ai R_bj + R_aj R_bi (i != j), (i, j) = ij[k].
+  double sfac = sqrt(fac);
+  double sys[6][7];
+  for (int k = 0; k < 6; ++k) {
+    int i = ij[k][0], j = ij[k][1];
+    for (int l = 0; l < 6; ++l) {
+      int a = ij[l][0], b = ij[l][1];
+      double rer = R[a][i] * R[b][j] + (i != j ? R[a][j] * R[b][i] : 0.0);
+      sys[l][k] = 0.5 * sfac * ((l == k ? 1.0 : 0.0) + rer);
+    }
+    sys[k][6] = p[k] - (is_diag[k] ? pbar : 0.0);
+  }
+  for (int c = 0; c < 6; ++c) {
+    int piv = c;
+    for (int r = c + 1; r < 6; ++r) {
+      if (fabs(sys[r][c]) > fabs(sys[piv][c])) {
+        piv = r;
+      }
+    }
+    for (int m = c; m < 7; ++m) {
+      double tmp = sys[c][m];
+      sys[c][m] = sys[piv][m];
+      sys[piv][m] = tmp;
+    }
+    for (int r = c + 1; r < 6; ++r) {
+      double f = sys[r][c] / sys[c][c];
+      for (int m = c; m < 7; ++m) {
+        sys[r][m] -= f * sys[c][m];
+      }
+    }
+  }
+  double dstart[6];
+  for (int c = 5; c >= 0; --c) {
+    double s = sys[c][6];
+    for (int m = c + 1; m < 6; ++m) {
+      s -= sys[c][m] * dstart[m];
+    }
+    dstart[c] = s / sys[c][c];
+  }
+
+  // The change of p, traceless to round-off: its trace is removed.
+  double dp[6];
+  for (int k = 0; k < 6; ++k) {
+    dp[k] = dstart[k] - (p[k] - (is_diag[k] ? pbar : 0.0));
+  }
+  double dtr = (dp[0] + dp[3] + dp[5]) / 3.0;
+  dp[0] -= dtr;
+  dp[3] -= dtr;
+  dp[5] -= dtr;
+
+  double ps[6];
+  for (int k = 0; k < 6; ++k) {
+    ps[k] = p[k] + dp[k];
+  }
+  double lam = gkyl_ten_moment_frame_sym_min_eig(p), lam_s = gkyl_ten_moment_frame_sym_min_eig(ps);
+  double theta = 1.0;
+  if (!isfinite(lam_s)) {
+    theta = 0.0;
+  } else if (lam > 0.0 && !(lam_s > 0.0)) {
+    theta = 0.5 * lam / (lam - lam_s);
+  }
+  if (theta > 0.0) {
+    for (int k = 0; k < 6; ++k) {
+      p[k] += theta * dp[k];
+    }
+  }
 }
 
 /**
@@ -896,5 +1056,70 @@ gkyl_ten_moment_frame_pressure_source(
   gkyl_ten_moment_frame_pressure_turn_relax(qbym, B, k0, dt, rho, p);
   for (int k = 0; k < 6; ++k) {
     P[k] = p[k] + m_new[ij[k][0]] * m_new[ij[k][1]] / rho;
+  }
+}
+
+/**
+ * Start of a pressure-tensor step at a point on the second moment P = p + m m^T/rho: the momentum
+ * goes from m_old (that of the time-centered state) to m_new (that of the start of the step), and
+ * p is the start of the step whose time-centered blend is p
+ * (gkyl_ten_moment_frame_pressure_turn_relax_start).
+ *
+ * @param qbym Charge to mass ratio.
+ * @param B Magnetic field.
+ * @param k0 Closure parameter.
+ * @param dt Time step.
+ * @param rho Density (> 0).
+ * @param m_old Momentum of the time-centered state.
+ * @param m_new Momentum of the start of the step.
+ * @param P Second moment (11, 12, 13, 22, 23, 33): of the time-centered state in, of the start of
+ *   the step out.
+ */
+GKYL_CU_DH static inline void
+gkyl_ten_moment_frame_pressure_start(
+  double qbym, const double *B, double k0, double dt, double rho, const double *m_old,
+  const double *m_new, double *P
+)
+{
+  int ij[6][2] = {{0, 0}, {0, 1}, {0, 2}, {1, 1}, {1, 2}, {2, 2}};
+  double p[6];
+  for (int k = 0; k < 6; ++k) {
+    p[k] = P[k] - m_old[ij[k][0]] * m_old[ij[k][1]] / rho;
+  }
+  gkyl_ten_moment_frame_pressure_turn_relax_start(qbym, B, k0, dt, rho, p);
+  for (int k = 0; k < 6; ++k) {
+    P[k] = p[k] + m_new[ij[k][0]] * m_new[ij[k][1]] / rho;
+  }
+}
+
+/**
+ * Relaxation of a blend of the states before and after a pressure-tensor step on the second
+ * moments P = p + m m^T/rho (gkyl_ten_moment_frame_pressure_blend_relax on the pressure tensors):
+ * P_new takes the pressure tensor to blend with weight w, at its momentum.
+ *
+ * @param k0 Closure parameter.
+ * @param dt Time step of the step.
+ * @param w Weight of the state after the step (> 0).
+ * @param rho Density (> 0).
+ * @param m_old Momentum before the step.
+ * @param P_old Second moment (11, 12, 13, 22, 23, 33) before the step.
+ * @param m_new Momentum after the step.
+ * @param P_new Second moment after the step in, the one to blend out.
+ */
+GKYL_CU_DH static inline void
+gkyl_ten_moment_frame_pressure_blend(
+  double k0, double dt, double w, double rho, const double *m_old, const double *P_old,
+  const double *m_new, double *P_new
+)
+{
+  int ij[6][2] = {{0, 0}, {0, 1}, {0, 2}, {1, 1}, {1, 2}, {2, 2}};
+  double p_old[6], p_new[6];
+  for (int k = 0; k < 6; ++k) {
+    p_old[k] = P_old[k] - m_old[ij[k][0]] * m_old[ij[k][1]] / rho;
+    p_new[k] = P_new[k] - m_new[ij[k][0]] * m_new[ij[k][1]] / rho;
+  }
+  gkyl_ten_moment_frame_pressure_blend_relax(k0, dt, w, rho, p_old, p_new);
+  for (int k = 0; k < 6; ++k) {
+    P_new[k] = p_new[k] + m_new[ij[k][0]] * m_new[ij[k][1]] / rho;
   }
 }

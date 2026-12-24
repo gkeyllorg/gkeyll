@@ -51,6 +51,27 @@ vlasov_array_meta_new(struct vlasov_output_meta meta)
     mpack_write_cstr(&writer, "dt_suggested");
     mpack_write_double(&writer, meta.dt_suggested);
   }
+  if (meta.dt_source > 0.0) {
+    mpack_write_cstr(&writer, "dt_source");
+    mpack_write_double(&writer, meta.dt_source);
+  }
+  if (meta.share_dt > 0.0) {
+    mpack_write_cstr(&writer, "share_dt");
+    mpack_write_double(&writer, meta.share_dt);
+  }
+  if (meta.split_start) {
+    mpack_write_cstr(&writer, "split_start");
+    mpack_write_bool(&writer, true);
+  }
+  // the energy books of the staggered operator split (for a restart)
+  if (meta.has_split_energy) {
+    mpack_write_cstr(&writer, "split_energy_source");
+    mpack_write_double(&writer, meta.split_energy[0]);
+    mpack_write_cstr(&writer, "split_energy_steps");
+    mpack_write_double(&writer, meta.split_energy[1]);
+    mpack_write_cstr(&writer, "split_energy_limiter");
+    mpack_write_double(&writer, meta.split_energy[2]);
+  }
 
   // the phase-space split of a hybrid basis
   if (meta.num_vdim > 0) {
@@ -112,6 +133,20 @@ vlasov_meta_from_mpack(struct gkyl_msgpack_data *mt)
     meta.dt_prev = mpack_node_is_missing(dtp_node) ? 0.0 : mpack_node_double(dtp_node);
     mpack_node_t dts_node = mpack_node_map_cstr_optional(root, "dt_suggested");
     meta.dt_suggested = mpack_node_is_missing(dts_node) ? 0.0 : mpack_node_double(dts_node);
+    mpack_node_t dtc_node = mpack_node_map_cstr_optional(root, "dt_source");
+    meta.dt_source = mpack_node_is_missing(dtc_node) ? 0.0 : mpack_node_double(dtc_node);
+    mpack_node_t sh_node = mpack_node_map_cstr_optional(root, "share_dt");
+    meta.share_dt = mpack_node_is_missing(sh_node) ? 0.0 : mpack_node_double(sh_node);
+    mpack_node_t ss_node = mpack_node_map_cstr_optional(root, "split_start");
+    meta.split_start = !mpack_node_is_missing(ss_node) && mpack_node_bool(ss_node);
+    const char *split_energy_keys[3] = {
+      "split_energy_source", "split_energy_steps", "split_energy_limiter"
+    };
+    for (int k = 0; k < 3; ++k) {
+      mpack_node_t se_node = mpack_node_map_cstr_optional(root, split_energy_keys[k]);
+      meta.has_split_energy = meta.has_split_energy || !mpack_node_is_missing(se_node);
+      meta.split_energy[k] = mpack_node_is_missing(se_node) ? 0.0 : mpack_node_double(se_node);
+    }
 
     mpack_tree_destroy(&tree);
   }
@@ -976,8 +1011,10 @@ gkyl_vlasov_app_new(struct gkyl_vm *vm)
   vm_coll_exchange_init(app);
   app->coll_exchange.num_rates_inp = 0;
   app->coll_exchange.rates_inp = 0;
-  app->has_coll_stage = app->has_pkpm || app->coll_exchange.num_species > 0 ||
-                        app->coll_exchange.num_fric > 0 || app->num_fluid_temp_source_implicit > 0;
+  bool has_stage_exchange = !app->coll_exchange.is_in_source &&
+                            (app->coll_exchange.num_species > 0 || app->coll_exchange.num_fric > 0);
+  app->has_coll_stage = app->has_pkpm || has_stage_exchange ||
+                        app->num_fluid_temp_source_implicit > 0;
 
   // Fluid-EM coupling: supported for the fluid aspects that carry a momentum (PKPM species;
   // fluid species with the Euler, isothermal Euler or special relativistic Euler equations)
@@ -1025,6 +1062,7 @@ gkyl_vlasov_app_new(struct gkyl_vm *vm)
   app->src_omega_p_sq = 0;
   app->op_split_dt_prev = 0.0;
   app->op_split_synced = false;
+  app->op_split_start_state = false;
   app->dt_suggested = 0.0;
   if (num_coupled_fluids > 0 && app->has_field && app->field->field_id == GKYL_FIELD_PHI) {
     if (app->use_explicit_sources) {
@@ -1450,6 +1488,7 @@ gkyl_vlasov_app_apply_ic(gkyl_vlasov_app *app, double t0)
   // a new run: no previous update
   app->op_split_dt_prev = 0.0;
   app->op_split_synced = false;
+  app->op_split_start_state = false;
   app->dt_suggested = 0.0;
   for (int i = 0; i < app->num_species; ++i) {
     vlasov_species_apply_ic(app, &app->species[i], t0);
@@ -1467,6 +1506,10 @@ gkyl_vlasov_app_apply_ic(gkyl_vlasov_app *app, double t0)
   // The force and the remainder of the held backgrounds, with the other species at their initial
   // conditions (no-op without a held species).
   vlasov_capture_backgrounds(app, t0);
+
+  // The staggered state of the operator split, from the initial state (no-op without implicit
+  // fluid-EM coupling).
+  vlasov_op_split_start(app);
 }
 
 void
@@ -1522,6 +1565,7 @@ gkyl_vlasov_app_calc_field_energy(gkyl_vlasov_app *app, double tm)
   const struct gkyl_array *fin[app->num_species];
   vlasov_species_gather_dist(app, fin);
   vlasov_field_calc_energy(app, tm, fin); // no-op for the null field
+  vlasov_op_split_calc_energy(app, tm); // energy books of the staggered split
 }
 
 void
@@ -1583,6 +1627,7 @@ void
 gkyl_vlasov_app_write_field_energy(gkyl_vlasov_app *app)
 {
   vlasov_field_write_energy(app); // no-op for the null field
+  vlasov_op_split_write_energy(app); // energy books of the staggered split
 }
 
 void

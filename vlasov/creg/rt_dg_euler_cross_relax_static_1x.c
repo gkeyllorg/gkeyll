@@ -7,18 +7,16 @@
 // state and are written in frame 0 only. Their collisions are sources of the electrons, a friction
 // and a relaxation of the internal energy (see rt_dg_euler_cross_relax_1x.c, in which both species
 // evolve and exchange in the stages). They are taken in the source steps of the staggered operator
-// split, which a run without a field takes for them alone; each source step integrates them
-// exactly, with the rates of the state before it. What the electrons exchange with the neutrals
-// leaves the run: the electron momentum and energy are not conserved.
+// split, which a run without a field takes for them alone, with the rates of the state before each
+// of them and time centred (nu_en dt < 1). What the electrons exchange with the neutrals leaves the
+// run: the electron momentum and energy are not conserved.
 // Figures of merit (2 cells, to t = 2, 22 steps with nu_en dt between 0.37 and 0.49): the electron
-// mass is conserved exactly. The drift difference u_e - u_n is exp(-nu_en t) of its initial value
-// at every step to round-off (below 5e-15), and ends at 4.5400e-5 of it. The electron temperature
-// equals that of the source steps of the uniform state, each over the time tau,
-//   e' = exp(-lam tau) e + [(1 - exp(-lam tau)) / lam] (C + P),   e = (3/2) n_e T_e,
-//   lam = 2 nu_en m_e / (m_e + m_n),   C = 3 n_e nu_en m_e T_n / (m_e + m_n),
-// with P = n_e nu_en m_e m_n / (m_e + m_n) times the average of |u_e - u_n|^2 over the step, to
-// round-off (below 1e-14). It follows the solution of the equations to 1.9e-5 (the frictional
-// heating enters at its average over each step) and ends at 0.95395.
+// mass is conserved exactly. The drift difference u_e - u_n follows exp(-nu_en t) of its initial
+// value to 4.7e-3 of it and ends at 3.789e-5 of it (4.540e-5: the time-centred step is second
+// order), and the electron temperature follows the solution of the equations to 1.9e-3 and ends at
+// 0.95558 (0.95393). The temperature keeps the error of the start of the split, which takes the
+// initial state half a step back at its own rates (1.2e-3 after the first step, of second order in
+// the step), as it relaxes slowly; started from the exact state half a step back, it ends 4e-5 off.
 
 #include <math.h>
 #include <stdio.h>

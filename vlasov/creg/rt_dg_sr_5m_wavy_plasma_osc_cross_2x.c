@@ -16,10 +16,13 @@
 // of the E_x field energy decay at the rate 0.0570979, against nu (1 - 5 nu dt / 12) = 0.0570978 of
 // the three backward-Euler stage steps of a step; the frequency from the times of the maxima is
 // 0.673543, against 0.673541 = (2 / dt) atan(omega_d dt / 2) of the time-centred source step. The
-// sum of the field energy and of the fluid energies tau changes by less than 6e-14 of its value
-// (round-off; the largest field energy is 2.4e-7), and the densities by less than 2e-14. The state
-// stays uniform: the field energies of E_y and B_z stay below 2e-30, and at t = 50 the cell
-// averages of the densities differ by less than 3e-14 of their values.
+// energy of the staggered state, the field energy and the fluid energies tau
+// (x-op_split_energy.gkyl, column 0) less the change at the step changes (column 3), changes by
+// less than 6e-14 of its value (round-off); the written field and fluid energies, those of the
+// time-centred state, are lower by the oscillation energy of column 1, at most 2.1e-12 of the total
+// (the largest field energy is 2.4e-7). The densities change by less than 2e-14. The state stays
+// uniform: the field energies of E_y and B_z stay below 3e-30, and at t = 50 the cell averages of
+// the densities differ by less than 3e-14 of their values.
 
 #include <math.h>
 #include <stdio.h>

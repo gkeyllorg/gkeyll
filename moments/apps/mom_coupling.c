@@ -117,6 +117,88 @@ moment_convect_release(const struct moment_convect *cv)
   }
 }
 
+void
+moment_coll_force_start(const gkyl_moment_app *app, struct moment_coupling *src)
+{
+  if (app->update_sources && app->has_collision) {
+    for (int i = 0; i < app->num_species; ++i) {
+      gkyl_array_set_offset(src->coll_mom[i], 1.0, app->species[i].fcurr, 1);
+    }
+  }
+}
+
+void
+moment_coll_force_end(
+  const gkyl_moment_app *app, struct moment_coupling *src, enum gkyl_moment_step_part part,
+  double dt
+)
+{
+  if (!app->update_sources || !app->has_collision) {
+    return;
+  }
+  double dt_part = part == GKYL_MOMENT_STEP_WHOLE ? dt : 0.5 * dt;
+  bool is_end = part == GKYL_MOMENT_STEP_SECOND_HALF; // the sweeps after the sources of the step
+  for (int i = 0; i < app->num_species; ++i) {
+    struct gkyl_array *force = is_end ? src->coll_force_prev[i] : src->coll_force[i];
+    gkyl_array_set_offset(force, 1.0 / dt_part, app->species[i].fcurr, 1);
+    gkyl_array_accumulate(force, -1.0 / dt_part, src->coll_mom[i]);
+    if (part == GKYL_MOMENT_STEP_FIRST_HALF && src->has_coll_force) {
+      gkyl_array_accumulate(gkyl_array_scale(force, 0.5), 0.5, src->coll_force_prev[i]);
+    }
+  }
+  src->has_coll_force = src->has_coll_force || part != GKYL_MOMENT_STEP_FIRST_HALF;
+}
+
+// The force that a step takes from the one before it.
+static struct gkyl_array *
+moment_coll_force_stored(const gkyl_moment_app *app, const struct moment_coupling *src, int sidx)
+{
+  return app->source_split == GKYL_MOMENT_SOURCE_OUTER ? src->coll_force[sidx] :
+                                                         src->coll_force_prev[sidx];
+}
+
+static cstr
+moment_coll_force_file(const gkyl_moment_app *app, int sidx, int frame)
+{
+  return cstr_from_fmt("%s-%s-coll_force_%d.gkyl", app->name, app->species[sidx].name, frame);
+}
+
+void
+moment_coll_force_write(
+  const gkyl_moment_app *app, const struct moment_coupling *src, int sidx,
+  struct gkyl_msgpack_data *mt, int frame
+)
+{
+  if (app->update_sources && app->has_collision && src->has_coll_force) {
+    cstr fileNm = moment_coll_force_file(app, sidx, frame);
+    gkyl_comm_array_write(
+      app->comm, &app->grid, &app->local, mt, moment_coll_force_stored(app, src, sidx), fileNm.str
+    );
+    cstr_drop(&fileNm);
+  }
+}
+
+struct gkyl_app_restart_status
+moment_coll_force_read(gkyl_moment_app *app, struct moment_coupling *src, int frame)
+{
+  struct gkyl_app_restart_status rstat = {.io_status = GKYL_ARRAY_RIO_SUCCESS};
+  if (!app->update_sources || !app->has_collision) {
+    return rstat;
+  }
+  src->has_coll_force = true;
+  for (int i = 0; i < app->num_species; ++i) {
+    cstr fileNm = moment_coll_force_file(app, i, frame);
+    if (!gkyl_check_file_exists(fileNm.str)) {
+      src->has_coll_force = false;
+    } else if (rstat.io_status == GKYL_ARRAY_RIO_SUCCESS) {
+      struct gkyl_array *force = moment_coll_force_stored(app, src, i);
+      rstat.io_status = gkyl_comm_array_read(app->comm, &app->grid, &app->local, force, fileNm.str);
+    }
+    cstr_drop(&fileNm);
+  }
+  return rstat;
+}
+
 // initialize source solver: this should be called after all species
 // and fields are initialized
 void
@@ -327,6 +409,13 @@ moment_coupling_init(const struct gkyl_moment_app *app, struct moment_coupling *
     src->non_ideal_cflrate[n] = mkarr(false, 1, app->local_ext.volume);
   }
 
+  src->has_coll_force = false;
+  for (int n = 0; n < (app->has_collision ? app->num_species : 0); ++n) {
+    src->coll_force[n] = mkarr(false, 3, app->local_ext.volume);
+    src->coll_force_prev[n] = mkarr(false, 3, app->local_ext.volume);
+    src->coll_mom[n] = mkarr(false, 3, app->local_ext.volume);
+  }
+
   int ghost[3] = {1, 1, 1};
   // create non-ideal local extended range from local range
   // has one additional cell in each direction because non-ideal
@@ -415,6 +504,7 @@ moment_coupling_update(
   struct gkyl_array *fluids[GKYL_MAX_SPECIES];
   const struct gkyl_array *app_accels[GKYL_MAX_SPECIES];
   const struct gkyl_array *pr_rhs_const[GKYL_MAX_SPECIES];
+  const struct gkyl_array *coll_force[GKYL_MAX_SPECIES];
   const struct gkyl_array *nT_sources[GKYL_MAX_SPECIES];
 
   double dt_suggested = DBL_MAX;
@@ -422,6 +512,7 @@ moment_coupling_update(
 
   for (int i = 0; i < app->num_species; ++i) {
     fluids[i] = app->species[i].fcurr;
+    coll_force[i] = src->coll_force[i];
   }
 
   // The convection of the field stands between the sweeps and the sources: on one side of the
@@ -523,7 +614,7 @@ moment_coupling_update(
     gkyl_moment_em_coupling_implicit_advance(
       src->slvr, tstart, dt_part, &app->local, fluids, app_accels, pr_rhs_const, em,
       app->field.app_current, app->field.ext_em, nT_sources,
-      src->convect.slvr ? src->convect.background : 0, part
+      src->convect.slvr ? src->convect.background : 0, app->has_collision ? coll_force : 0, part
     );
   }
 
@@ -555,6 +646,11 @@ moment_coupling_release(const struct gkyl_moment_app *app, const struct moment_c
     if (app->species[i].eqn_type == GKYL_EQN_TEN_MOMENT && app->species[i].has_nn_closure) {
       gkyl_ten_moment_nn_closure_release(src->nn_closure_slvr[i]);
     }
+  }
+  for (int i = 0; i < (app->has_collision ? app->num_species : 0); ++i) {
+    gkyl_array_release(src->coll_force[i]);
+    gkyl_array_release(src->coll_force_prev[i]);
+    gkyl_array_release(src->coll_mom[i]);
   }
   if (app->has_braginskii) {
     gkyl_moment_braginskii_release(src->brag_slvr);

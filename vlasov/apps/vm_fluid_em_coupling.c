@@ -168,12 +168,43 @@ fluid_em_coupling_nodal_init(
 // (vm_coll_static.c). A special relativistic Euler fluid keeps D and its entropy at the nodes: its
 // tau gains the work of the field along the isentrope of the old state.
 static void
+fluid_em_coupling_solve(
+  struct vm_fluid_em_coupling *fl_em, double dt, struct gkyl_array *fluids[GKYL_MAX_SPECIES],
+  struct gkyl_array *em
+)
+{
+  if (fl_em->is_start) {
+    gkyl_dg_calc_fluid_em_coupling_start(fl_em->slvr, dt, fluids, em);
+  } else {
+    gkyl_dg_calc_fluid_em_coupling_advance(fl_em->slvr, dt, fluids, em);
+  }
+}
+
+// The gains of the collisions in the source step over dt from the averages it returned, for the
+// update that completes to add to the totals. The start of a run records those of its averages over
+// -dt/2, the exchange it takes from the initial state, which the first update adds.
+static void
+fluid_em_coupling_record_gains(
+  struct gkyl_vlasov_app *app, const struct vm_fluid_em_coupling *fl_em, double dt
+)
+{
+  if (fl_em->is_start) {
+    vm_coll_static_source_record(app, -0.5 * dt);
+    vm_coll_exchange_source_record(app, -0.5 * dt);
+    vm_coll_exchange_hold_start(app);
+  } else {
+    vm_coll_static_source_record(app, dt);
+    vm_coll_exchange_source_record(app, dt);
+  }
+}
+
+static void
 fluid_em_coupling_advance(
   struct gkyl_vlasov_app *app, struct vm_fluid_em_coupling *fl_em, double dt,
   struct gkyl_array *fluids[GKYL_MAX_SPECIES]
 )
 {
-  gkyl_dg_calc_fluid_em_coupling_advance(fl_em->slvr, dt, fluids, fl_em->em_solve);
+  fluid_em_coupling_solve(fl_em, dt, fluids, fl_em->em_solve);
 }
 
 // Domain mean of E_x of the field of the solve, which carries the Jacobian of the grid: its cell
@@ -275,7 +306,9 @@ fluid_em_coupling_ten_moment_save(struct gkyl_vlasov_app *app, struct vm_fluid_e
 // Ten-moment species: after the solve, which advanced their momenta only, the sources of the
 // pressure tensor at the nodes over the step (its rotation in the magnetic field of the solve, em
 // over its Jacobian jacob_em with the external field, and its relaxation to isotropy), and the
-// second moment of the new momentum.
+// second moment of the new momentum. The start of a run (fl_em->is_start) inverts the average of
+// the pressure tensors before and after the step instead, as the start of the momentum inverts
+// that of the momenta, so that the first time-centred state the split writes is the initial one.
 static void
 fluid_em_coupling_ten_moment_sources(
   struct gkyl_vlasov_app *app, struct vm_fluid_em_coupling *fl_em, double dt,
@@ -285,10 +318,17 @@ fluid_em_coupling_ten_moment_sources(
   for (int i = 0; i < fl_em->num_fluid; ++i) {
     if (fl_em->ten_moment_old[i]) {
       struct vm_fluid_species *fs = fl_em->species[i]->fluid;
-      gkyl_dg_calc_ten_moment_vars_pressure_source(
-        fs->calc_ten_moment_vars, &app->local, fl_em->qbym[i], fs->ten_moment_k0, dt, em, jacob_em,
-        fl_em->ext_em_nodal, fl_em->ten_moment_old[i], fs->fluid
-      );
+      if (fl_em->is_start) {
+        gkyl_dg_calc_ten_moment_vars_pressure_start(
+          fs->calc_ten_moment_vars, &app->local, fl_em->qbym[i], fs->ten_moment_k0, dt, em,
+          jacob_em, fl_em->ext_em_nodal, fl_em->ten_moment_old[i], fs->fluid
+        );
+      } else {
+        gkyl_dg_calc_ten_moment_vars_pressure_source(
+          fs->calc_ten_moment_vars, &app->local, fl_em->qbym[i], fs->ten_moment_k0, dt, em,
+          jacob_em, fl_em->ext_em_nodal, fl_em->ten_moment_old[i], fs->fluid
+        );
+      }
     }
   }
 }
@@ -350,12 +390,13 @@ fluid_em_coupling_update_maxwell(
   }
 
   // Collisions with static species: their coefficients from the fluid states at the start of the
-  // step, and the gains of the species over the step.
+  // step, and the gains of the species over the step. Collisions among the species: theirs.
   vm_coll_static_source_coefs(app);
+  vm_coll_exchange_source_coefs(app);
   fluid_em_coupling_ten_moment_save(app, fl_em);
   fl_em->advance_func(app, fl_em, dt, fluids);
   fluid_em_coupling_ten_moment_sources(app, fl_em, dt, app->field->em, app->field->jacob_nodes);
-  vm_coll_static_source_record(app, dt);
+  fluid_em_coupling_record_gains(app, fl_em, dt);
 
   // BCs of the updated fluids and field.
   fluid_em_coupling_apply_bc_fluids(app, fl_em);
@@ -388,10 +429,11 @@ fluid_em_coupling_update_poisson(
   vp_field_calc_kick(app, app->field);
 
   vm_coll_static_source_coefs(app);
+  vm_coll_exchange_source_coefs(app);
   fluid_em_coupling_ten_moment_save(app, fl_em);
-  gkyl_dg_calc_fluid_em_coupling_advance(fl_em->slvr, dt, fluids, app->field->em_pot);
+  fluid_em_coupling_solve(fl_em, dt, fluids, app->field->em_pot);
   fluid_em_coupling_ten_moment_sources(app, fl_em, dt, app->field->em_pot, 0);
-  vm_coll_static_source_record(app, dt);
+  fluid_em_coupling_record_gains(app, fl_em, dt);
 
   fluid_em_coupling_apply_bc_fluids(app, fl_em);
 }
@@ -407,10 +449,11 @@ fluid_em_coupling_update_null(
   fluid_em_coupling_fluids(app, fl_em, fluids);
 
   vm_coll_static_source_coefs(app);
+  vm_coll_exchange_source_coefs(app);
   fluid_em_coupling_ten_moment_save(app, fl_em);
-  gkyl_dg_calc_fluid_em_coupling_advance(fl_em->slvr, dt, fluids, fl_em->em_null);
+  fluid_em_coupling_solve(fl_em, dt, fluids, fl_em->em_null);
   fluid_em_coupling_ten_moment_sources(app, fl_em, dt, fl_em->em_null, 0);
-  vm_coll_static_source_record(app, dt);
+  fluid_em_coupling_record_gains(app, fl_em, dt);
 
   fluid_em_coupling_apply_bc_fluids(app, fl_em);
 }
@@ -442,9 +485,128 @@ fluid_em_coupling_fric_arrays(
   for (int i = 0; i < fl_em->num_fluid; ++i) {
     const struct vm_coll_cross *cross = fl_em->species[i]->coll_cross;
     fric[i] = cross->num_static > 0 ? cross->fric : fl_em->fric_zero;
-    fric_avg[i] = cross->num_static > 0 ? cross->fric_avg : fl_em->fric_avg_scratch;
+    // (the diagnostics of the collisions in the source step read the averages of every species)
+    bool has_avg = cross->num_static > 0 || (app->coll_exchange.is_in_source && cross->fric_avg);
+    fric_avg[i] = has_avg ? cross->fric_avg : fl_em->fric_avg_scratch;
   }
   return has_fric;
+}
+
+// The collisions among the gathered species for the solver.
+struct fluid_em_coupling_coll_inp {
+  double mass[GKYL_MAX_SPECIES]; // mass of each species (1 for one that gives none)
+  int num_pairs;
+  int pair[GKYL_MAX_SPECIES * GKYL_MAX_SPECIES][2]; // positions among the gathered species
+  const struct gkyl_array *coef[GKYL_MAX_SPECIES * GKYL_MAX_SPECIES]; // exchange coefficients
+};
+
+// The pairs of the gathered species that collide with their exchange coefficients, and the arrays
+// of the force of the transport step and of the share of it the solve takes, if the source step
+// takes the collisions.
+static void
+fluid_em_coupling_coll_arrays(
+  struct gkyl_vlasov_app *app, struct vm_fluid_em_coupling *fl_em,
+  struct fluid_em_coupling_coll_inp *coll
+)
+{
+  const struct vm_coll_exchange *exch = &app->coll_exchange;
+  fl_em->has_coll = exch->is_in_source;
+  fl_em->has_coll_force = false;
+  fl_em->coll_dt = 0.0;
+  coll->num_pairs = 0;
+  if (!fl_em->has_coll) {
+    return;
+  }
+  int num_basis = app->basis.num_basis;
+  int pos[GKYL_MAX_SPECIES]; // position of each species of the app among the gathered ones
+  for (int i = 0; i < app->num_species; ++i) {
+    pos[i] = -1;
+  }
+  for (int i = 0; i < fl_em->num_fluid; ++i) {
+    struct vlasov_species *sp = fl_em->species[i];
+    const struct gkyl_array *fluid = sp->fluid->fluid;
+    pos[sp - app->species] = i;
+    coll->mass[i] = sp->mass > 0.0 ? sp->mass : 1.0;
+    fl_em->coll_force[i] = mkarr(app->use_gpu, 3 * num_basis, fluid->size);
+    gkyl_array_clear(fl_em->coll_force[i], 0.0);
+    fl_em->coll_share[i] = mkarr(app->use_gpu, 4 * num_basis, fluid->size);
+    gkyl_array_clear(fl_em->coll_share[i], 0.0);
+    fl_em->coll_fluid_old[i] = mkarr(app->use_gpu, fluid->ncomp, fluid->size);
+    fl_em->coll_share_rhs[i] = mkarr(app->use_gpu, fluid->ncomp, fluid->size);
+    gkyl_array_clear(fl_em->coll_share_rhs[i], 0.0);
+  }
+  for (int p = 0; p < exch->num_pairs; ++p) {
+    const struct vlasov_species *s = exch->pair_species[p];
+    const struct vm_coll_cross *cross = s->coll_cross;
+    int k = coll->num_pairs++;
+    coll->pair[k][0] = pos[s - app->species];
+    coll->pair[k][1] = pos[cross->collide_with[exch->pair_idx[p]] - app->species];
+    coll->coef[k] = cross->coef[exch->pair_idx[p]];
+    assert(coll->pair[k][0] >= 0 && coll->pair[k][1] >= 0);
+  }
+}
+
+void
+vm_fluid_em_coupling_coll_set_force(
+  struct gkyl_vlasov_app *app, struct vm_fluid_em_coupling *fl_em, double dt,
+  struct gkyl_array *const fluid_old[], struct gkyl_array *const fluid_new[], bool has_share
+)
+{
+  int num_basis = app->basis.num_basis;
+  for (int i = 0; i < (fl_em->has_coll ? fl_em->num_fluid : 0); ++i) {
+    // the momentum of the fluid state [rho, M (3), E]
+    gkyl_array_set_offset(fl_em->coll_force[i], 1.0 / dt, fluid_new[i], num_basis);
+    gkyl_array_accumulate_offset(fl_em->coll_force[i], -1.0 / dt, fluid_old[i], num_basis);
+    if (has_share) {
+      gkyl_array_accumulate_offset(fl_em->coll_force[i], 1.0, fl_em->coll_share[i], 0);
+    }
+  }
+  fl_em->has_coll_force = fl_em->has_coll;
+}
+
+void
+vm_fluid_em_coupling_coll_return_work(
+  struct gkyl_vlasov_app *app, struct vm_fluid_em_coupling *fl_em
+)
+{
+  int num_basis = app->basis.num_basis;
+  for (int i = 0; i < (fl_em->has_coll ? fl_em->num_fluid : 0); ++i) {
+    struct gkyl_range_iter iter;
+    gkyl_range_iter_init(&iter, &app->local);
+    while (gkyl_range_iter_next(&iter)) {
+      long loc = gkyl_range_idx(&app->local, iter.idx);
+      const double *share = gkyl_array_cfetch(fl_em->coll_share[i], loc);
+      double *fluid = gkyl_array_fetch(fl_em->species[i]->fluid->fluid, loc);
+      for (int k = 0; k < num_basis; ++k) {
+        fluid[4 * num_basis + k] -= share[3 * num_basis + k];
+      }
+    }
+  }
+}
+
+void
+vm_fluid_em_coupling_coll_transport(
+  struct gkyl_vlasov_app *app, struct vm_fluid_em_coupling *fl_em, double dt, bool is_on
+)
+{
+  for (int i = 0; i < (fl_em->has_coll ? fl_em->num_fluid : 0); ++i) {
+    struct vm_fluid_species *fs = fl_em->species[i]->fluid;
+    fs->coll_share_rhs = is_on ? fl_em->coll_share_rhs[i] : 0;
+    if (is_on) {
+      int num_basis = app->basis.num_basis;
+      gkyl_array_copy(fl_em->coll_fluid_old[i], fs->fluid);
+      struct gkyl_range_iter iter;
+      gkyl_range_iter_init(&iter, &app->local);
+      while (gkyl_range_iter_next(&iter)) {
+        long loc = gkyl_range_idx(&app->local, iter.idx);
+        const double *share = gkyl_array_cfetch(fl_em->coll_share[i], loc);
+        double *src = gkyl_array_fetch(fl_em->coll_share_rhs[i], loc);
+        for (int k = 0; k < 4 * num_basis; ++k) {
+          src[num_basis + k] = -share[k] * (k < 3 * num_basis ? 1.0 : 1.0 / dt);
+        }
+      }
+    }
+  }
 }
 
 // Gather the species whose fluid aspect carries a momentum the coupling advances (evolving fluid
@@ -466,6 +628,8 @@ fluid_em_coupling_gather(
     bool is_ten_moment = sp->type == GKYL_SPECIES_FLUID &&
                          sp->fluid->eqn_type == GKYL_EQN_TEN_MOMENT;
     bool is_solved = app->has_field || (sp->coll_cross && sp->coll_cross->num_static > 0) ||
+                     (app->coll_exchange.is_in_source && sp->coll_cross &&
+                      sp->coll_cross->num_cross_collisions > 0) ||
                      (is_ten_moment && sp->fluid->ten_moment_k0 > 0.0);
     if (vm_fluid_em_coupling_advanced(sp) && is_solved) {
       fl_em->species[fl_em->num_fluid] = sp;
@@ -520,6 +684,8 @@ fluid_em_coupling_init_poisson(
   const struct gkyl_array *fric[GKYL_MAX_SPECIES];
   struct gkyl_array *fric_avg[GKYL_MAX_SPECIES];
   bool has_fric = fluid_em_coupling_fric_arrays(app, fl_em, fric, fric_avg);
+  struct fluid_em_coupling_coll_inp coll;
+  fluid_em_coupling_coll_arrays(app, fl_em, &coll);
   fl_em->slvr = gkyl_dg_calc_fluid_em_coupling_inew(&(struct gkyl_dg_calc_fluid_em_coupling_inp){
     .conf_basis = &app->basis,
     .conf_range = &app->local,
@@ -533,7 +699,13 @@ fluid_em_coupling_init_poisson(
     .sigma = 0,
     .jacob = app->jacob_nodes,
     .fric = has_fric ? fric : 0,
-    .fric_avg = has_fric ? fric_avg : 0,
+    .fric_avg = has_fric || fl_em->has_coll ? fric_avg : 0,
+    .mass = fl_em->has_coll ? coll.mass : 0,
+    .num_pairs = coll.num_pairs,
+    .pair = coll.pair,
+    .coef = coll.coef,
+    .force = (const struct gkyl_array *const *)fl_em->coll_force,
+    .share = fl_em->coll_share,
     .epsilon0 = epsilon0,
     .is_field_static = true,
     .use_gpu = app->use_gpu,
@@ -615,6 +787,8 @@ fluid_em_coupling_init_null(
   // Without a field the solve may have no collisions with static species: the relaxation of the
   // pressure tensor of ten-moment species alone.
   bool has_fric = fluid_em_coupling_fric_arrays(app, fl_em, fric, fric_avg);
+  struct fluid_em_coupling_coll_inp coll;
+  fluid_em_coupling_coll_arrays(app, fl_em, &coll);
   fl_em->slvr = gkyl_dg_calc_fluid_em_coupling_inew(&(struct gkyl_dg_calc_fluid_em_coupling_inp){
     .conf_basis = &app->basis,
     .conf_range = &app->local,
@@ -628,7 +802,13 @@ fluid_em_coupling_init_null(
     .sigma = 0,
     .jacob = app->jacob_nodes,
     .fric = has_fric ? fric : 0,
-    .fric_avg = has_fric ? fric_avg : 0,
+    .fric_avg = has_fric || fl_em->has_coll ? fric_avg : 0,
+    .mass = fl_em->has_coll ? coll.mass : 0,
+    .num_pairs = coll.num_pairs,
+    .pair = coll.pair,
+    .coef = coll.coef,
+    .force = (const struct gkyl_array *const *)fl_em->coll_force,
+    .share = fl_em->coll_share,
     .epsilon0 = 1.0,
     .is_field_static = true,
     .use_gpu = app->use_gpu,
@@ -648,11 +828,25 @@ struct vm_fluid_em_coupling *
 vm_fluid_em_coupling_new(struct gkyl_vlasov_app *app)
 {
   struct vm_fluid_em_coupling *fl_em = gkyl_malloc(sizeof(struct vm_fluid_em_coupling));
+  fl_em->is_start = false;
+  fl_em->share_dt = 0.0;
 
   bool has_energy[GKYL_MAX_SPECIES]; // the fluid state carries an energy (not isothermal Euler)
   // equation of each special relativistic Euler fluid (NULL for the other species)
   const struct gkyl_wv_eqn *sr_eqn[GKYL_MAX_SPECIES];
   fluid_em_coupling_gather(app, fl_em, has_energy, sr_eqn);
+  // The energy books of the split, when every species of the solve has an energy.
+  fl_em->has_energy = fl_em->num_fluid > 0;
+  for (int i = 0; i < fl_em->num_fluid; ++i) {
+    fl_em->has_energy = fl_em->has_energy && fl_em->species[i]->fluid->energy_local_func;
+  }
+  for (int k = 0; k < 3; ++k) {
+    fl_em->energy_books[k] = 0.0;
+  }
+  fl_em->energy_stag = 0.0;
+  fl_em->energy_osc = 0.0;
+  fl_em->energy_diag = fl_em->has_energy ? gkyl_dynvec_new(GKYL_DOUBLE, 5) : 0;
+  fl_em->is_first_energy_write_call = true;
   fl_em->em_null = 0;
   // The states of the ten-moment species at the start of a solve (their momenta are those of the
   // solve, their second moments complete the step after it).
@@ -725,6 +919,8 @@ vm_fluid_em_coupling_new(struct gkyl_vlasov_app *app)
   const struct gkyl_array *fric[GKYL_MAX_SPECIES];
   struct gkyl_array *fric_avg[GKYL_MAX_SPECIES];
   bool has_fric = fluid_em_coupling_fric_arrays(app, fl_em, fric, fric_avg);
+  struct fluid_em_coupling_coll_inp coll;
+  fluid_em_coupling_coll_arrays(app, fl_em, &coll);
   fl_em->slvr = gkyl_dg_calc_fluid_em_coupling_inew(&(struct gkyl_dg_calc_fluid_em_coupling_inp){
     .conf_basis = &app->basis,
     .conf_range = &app->local,
@@ -740,7 +936,13 @@ vm_fluid_em_coupling_new(struct gkyl_vlasov_app *app)
     .jacob = app->jacob_nodes,
     .jacob_em = app->field->jacob_nodes,
     .fric = has_fric ? fric : 0,
-    .fric_avg = has_fric ? fric_avg : 0,
+    .fric_avg = has_fric || fl_em->has_coll ? fric_avg : 0,
+    .mass = fl_em->has_coll ? coll.mass : 0,
+    .num_pairs = coll.num_pairs,
+    .pair = coll.pair,
+    .coef = coll.coef,
+    .force = (const struct gkyl_array *const *)fl_em->coll_force,
+    .share = fl_em->coll_share,
     .epsilon0 = app->field->info.epsilon0,
     .is_field_static = app->field->info.is_static,
     .use_gpu = app->use_gpu,
@@ -791,6 +993,72 @@ vm_fluid_em_coupling_update(
 )
 {
   fl_em->update_func(app, fl_em, tcurr, dt);
+}
+
+void
+vm_fluid_em_coupling_start(
+  struct gkyl_vlasov_app *app, struct vm_fluid_em_coupling *fl_em, double tcurr, double dt
+)
+{
+  fl_em->is_start = true;
+  fl_em->update_func(app, fl_em, tcurr, dt);
+  fl_em->is_start = false;
+}
+
+void
+vm_fluid_em_coupling_blend(
+  struct gkyl_vlasov_app *app, struct vm_fluid_em_coupling *fl_em, double dt, double w
+)
+{
+  struct gkyl_array *fluids[GKYL_MAX_SPECIES];
+  fluid_em_coupling_fluids(app, fl_em, fluids);
+  // Ten-moment species whose pressure tensor relaxes: the blend integrates the relaxation over w dt
+  // (the step blended took dt) and interpolates the rest
+  for (int i = 0; i < fl_em->num_fluid; ++i) {
+    struct vm_fluid_species *fs = fl_em->species[i]->fluid;
+    if (fl_em->ten_moment_old[i] && fs->ten_moment_k0 > 0.0) {
+      gkyl_dg_calc_ten_moment_vars_pressure_blend(
+        fs->calc_ten_moment_vars, &app->local, fs->ten_moment_k0, dt, w, fl_em->fluid_stag[i],
+        fluids[i]
+      );
+    }
+  }
+  gkyl_dg_calc_fluid_em_coupling_blend(
+    fl_em->slvr, w, fl_em->fluid_stag, fluids, fl_em->em_stag, fl_em->em_stag ? app->field->em : 0
+  );
+  fluid_em_coupling_apply_bc_fluids(app, fl_em);
+  if (fl_em->em_stag) {
+    vlasov_field_apply_bc(app, app->field->em);
+  }
+}
+
+void
+vm_fluid_em_coupling_set_share_dt(
+  struct gkyl_vlasov_app *app, struct vm_fluid_em_coupling *fl_em, double dt_share
+)
+{
+  if (fl_em->slvr) {
+    gkyl_dg_calc_fluid_em_coupling_set_share_dt(fl_em->slvr, dt_share);
+  }
+}
+
+double
+vm_fluid_em_coupling_energy_local(struct gkyl_vlasov_app *app, struct vm_fluid_em_coupling *fl_em)
+{
+  double energy = 0.0;
+  for (int i = 0; i < fl_em->num_fluid; ++i) {
+    struct vm_fluid_species *fs = fl_em->species[i]->fluid;
+    energy += fs->energy_local_func(app, fs);
+  }
+  if (fl_em->em_stag) {
+    // the evolved Maxwell field: (epsilon0/2) int E^2 + (1/(2 mu0)) int B^2
+    double em[6] = {0.0};
+    vm_field_energy_local(app, app->field, em);
+    for (int d = 0; d < 3; ++d) {
+      energy += 0.5 * app->field->info.epsilon0 * em[d] + 0.5 / app->field->info.mu0 * em[3 + d];
+    }
+  }
+  return energy;
 }
 
 void
@@ -875,6 +1143,15 @@ vm_fluid_em_coupling_release(struct gkyl_vlasov_app *app, struct vm_fluid_em_cou
     } else {
       gkyl_free(fl_em->omega_sq_max);
     }
+  }
+  for (int i = 0; i < (fl_em->has_coll ? fl_em->num_fluid : 0); ++i) {
+    gkyl_array_release(fl_em->coll_force[i]);
+    gkyl_array_release(fl_em->coll_share[i]);
+    gkyl_array_release(fl_em->coll_share_rhs[i]);
+    gkyl_array_release(fl_em->coll_fluid_old[i]);
+  }
+  if (fl_em->energy_diag) {
+    gkyl_dynvec_release(fl_em->energy_diag);
   }
   gkyl_free(fl_em);
 }

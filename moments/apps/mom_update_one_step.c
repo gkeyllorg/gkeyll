@@ -227,10 +227,16 @@ moment_attempt_step(gkyl_moment_app *app, double tcurr, double dt)
       part = k == 0 ? GKYL_MOMENT_STEP_FIRST_HALF : GKYL_MOMENT_STEP_SECOND_HALF;
     }
     bool is_source = is_source_outer == (k != 1);
+    if (!is_source) {
+      moment_coll_force_start(app, &app->sources);
+    }
     struct gkyl_update_status s = is_source ? moment_source_update(app, part, tcurr, dt) :
                                               moment_hyperbolic_update(app, part, tcurr, dt);
     if (!s.success) {
       return s;
+    }
+    if (!is_source) {
+      moment_coll_force_end(app, &app->sources, part, dt);
     }
     dt_suggested = fmin(dt_suggested, s.dt_suggested);
   }
@@ -238,11 +244,33 @@ moment_attempt_step(gkyl_moment_app *app, double tcurr, double dt)
   return (struct gkyl_update_status){.success = true, .dt_suggested = dt_suggested};
 }
 
+// The force of the sweeps for the first step of a run with collisions and the sources outside, from
+// sweeps over the step they allow, at most dt, of the solution at the start of the step.
+static void
+moment_trial_coll_force(gkyl_moment_app *app, double dt)
+{
+  struct gkyl_update_status s = {.success = false};
+  while (!s.success) {
+    moment_coll_force_start(app, &app->sources);
+    s = moment_hyperbolic_update(app, GKYL_MOMENT_STEP_WHOLE, app->tcurr, dt);
+    if (s.success) {
+      moment_coll_force_end(app, &app->sources, GKYL_MOMENT_STEP_WHOLE, dt);
+    }
+    dt = s.dt_suggested;
+    moment_restore_solution(app);
+  }
+}
+
 struct gkyl_update_status
 moment_update_one_step(gkyl_moment_app *app, double dt0)
 {
   // in case the step has to be taken again
   moment_save_solution(app);
+
+  if (app->has_collision && app->update_sources && !app->sources.has_coll_force &&
+      app->source_split == GKYL_MOMENT_SOURCE_OUTER) {
+    moment_trial_coll_force(app, dt0);
+  }
 
   double dt = dt0;
   struct gkyl_update_status s = moment_attempt_step(app, app->tcurr, dt);

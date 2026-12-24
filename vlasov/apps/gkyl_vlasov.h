@@ -128,7 +128,12 @@ struct gkyl_vlasov_collisions {
   // the momentum (3) and the energy it gained from each of the partners it collides with through
   // the fluid states since the start of the run, integrated over the domain, to
   // <app>-<species>-coll_exch_<partner>.gkyl; a static species writes what its partners lost to
-  // it. The gains start again at a restart.
+  // it. The gains start again at a restart. (With the collisions in the source step of the
+  // fluid-field coupling the gains contain the momentum of the forces of the transport step that
+  // the source step has balanced and the transport step has yet to take back, at most half a step
+  // of them: where these forces do not vanish the gains of the momentum differ from the change of
+  // the momentum by this much, which does not add up over the run. The energies agree to
+  // round-off.)
   bool write_coll_diagnostics;
 
   // Function for computing self-collision frequency.
@@ -500,10 +505,10 @@ struct gkyl_vlasov_fluid_species {
   // the other species and the field read its state (a collision partner that gives and takes
   // momentum and energy without changing, the charge density and the current of a charged fluid).
   // The collisions with it are sources of the fluid states of its partners, a friction and a
-  // relaxation of their internal energy, integrated exactly in the source step of the implicit
-  // fluid-field coupling (which a run without a field takes for them), or taken in the SSP-RK3
-  // stages with use_explicit_sources. It is written in frame 0 only. It cannot have a source, a
-  // temperature source, a held background or absorbing walls, and it cannot collide with a
+  // relaxation of their internal energy, in the source step of the implicit fluid-field coupling
+  // (which a run without a field takes for them), or taken in the SSP-RK3 stages with
+  // use_explicit_sources. It is written in frame 0 only. It cannot have a source, a temperature
+  // source, a held background or absorbing walls, and it cannot collide with a
   // special relativistic Euler fluid.
   bool is_static; // Set to true if species does not change in time.
   double limiter_fac; // Factor of the cell-average differences (0 => default 1/sqrt(3)).

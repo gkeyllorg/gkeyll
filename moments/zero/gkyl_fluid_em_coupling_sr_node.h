@@ -138,6 +138,17 @@ fluid_em_coupling_sr_invert(
       if (sig > 0.0) {
         yn = has_lo ? 0.5 * (lo + hi) : yn - 1.0e-3;
       }
+    } else if (sig <= 0.0) {
+      // the rest state from a moving one: Newton's method on l(y) = 0 (ln sig has no root)
+      if (p->l <= 4.0 * DBL_EPSILON) {
+        break;
+      }
+      lo = y;
+      has_lo = true;
+      yn = y + p->l / (p->dh - 1.0);
+      if (has_hi && yn >= hi) {
+        yn = 0.5 * (lo + hi);
+      }
     } else {
       const double f = p->sig - sig;
       if (fabs(f) <= 4.0 * DBL_EPSILON * sig) {
@@ -160,6 +171,70 @@ fluid_em_coupling_sr_invert(
       }
     }
     y = yn;
+  }
+}
+
+// Start of a run of the staggered split with relativistic species, as
+// fluid_em_coupling_coll_node_start (without collisions): S^- = S - (dt/2) f(S) with the Lorentz
+// force at the velocity v = S/(tau + D + p) of the state and the applied acceleration on the
+// inertia D h W, and the energy of S^- on the isentrope of the state (a relativistic species keeps
+// D and its entropy). A Newtonian species keeps its internal energy.
+//   rho, energy, accel, M, E, denergy: as in fluid_em_coupling_sr_node_solve; M and E: X in, X^-
+//   out.
+GKYL_CU_DH static inline void
+fluid_em_coupling_sr_node_start(
+  int num_species, const double *qbym, const bool *is_sr, const struct sr_euler_eos *sr_eos,
+  double epsilon0, bool is_field_static, double dt, double sigma_dt, const double *rho,
+  const double *energy, const double *accel, const double *ext_E, const double *B,
+  const double *app_current, double *M, double *E, double *denergy
+)
+{
+  double v[GKYL_MAX_SPECIES][3], inertia[GKYL_MAX_SPECIES], J[3];
+  struct fluid_em_coupling_sr_isen is[GKYL_MAX_SPECIES];
+  for (int c = 0; c < 3; ++c) {
+    J[c] = app_current[c];
+  }
+  for (int s = 0; s < num_species; ++s) {
+    inertia[s] = rho[s];
+    if (is_sr[s]) {
+      const double q5[5] = {rho[s], M[3 * s], M[3 * s + 1], M[3 * s + 2], energy[s]};
+      struct sr_euler_prim prim;
+      sr_euler_prim_vars(&sr_eos[s], q5, &prim);
+      double hm1, dh;
+      sr_euler_eos_hm1_dh(&sr_eos[s], prim.theta, &hm1, &dh);
+      inertia[s] = rho[s] * (1.0 + hm1) * prim.w;
+      const double s2 =
+        (M[3 * s] * M[3 * s] + M[3 * s + 1] * M[3 * s + 1] + M[3 * s + 2] * M[3 * s + 2]) /
+        (rho[s] * rho[s]);
+      fluid_em_coupling_sr_isen_init(&sr_eos[s], s2, prim.theta, &is[s]);
+    }
+    for (int c = 0; c < 3; ++c) {
+      v[s][c] = M[3 * s + c] / inertia[s];
+      J[c] += qbym[s] * rho[s] * v[s][c];
+    }
+  }
+  for (int s = 0; s < num_species; ++s) {
+    double sd = 0.0;
+    for (int c = 0; c < 3; ++c) {
+      const int d = (c + 1) % 3, f = (c + 2) % 3;
+      const double force_c =
+        qbym[s] * rho[s] * (E[c] + ext_E[c] + v[s][d] * B[f] - v[s][f] * B[d]) +
+        inertia[s] * accel[3 * s + c];
+      const double dM = -0.5 * dt * force_c;
+      sd += (M[3 * s + c] + 0.5 * dM) * dM; // the change of |M|^2/2
+      M[3 * s + c] += dM;
+    }
+    if (is_sr[s]) {
+      const double sig = is[s].sig0 + sd / (rho[s] * rho[s]);
+      struct fluid_em_coupling_sr_pt p;
+      fluid_em_coupling_sr_invert(&sr_eos[s], &is[s], fmax(sig, 0.0), 0.0, &p);
+      denergy[s] = rho[s] * (fluid_em_coupling_sr_energy(&p) - is[s].en0);
+    } else {
+      denergy[s] = sd / rho[s];
+    }
+  }
+  if (!is_field_static) {
+    fluid_em_coupling_start_field(epsilon0, dt, sigma_dt, J, E);
   }
 }
 

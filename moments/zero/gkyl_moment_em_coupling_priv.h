@@ -29,8 +29,8 @@ struct gkyl_moment_em_coupling {
   bool has_collision; // Run with collisions switched on.
   bool use_rel; // Assume special relativistic fluid species.
 
-  // Matrix of scaling factors for collision frequencies. Should be symmetric (i.e. nu_base_sr = nu_base_rs).
-  // These are defined such that nu_sr = nu_base_sr / rho_s, and nu_rs = nu_base_rs / rho_r.
+  // Matrix of scaling factors for collision frequencies, symmetric (nu_base_sr = nu_base_rs), such
+  // that nu_sr = nu_base_sr rho_r, and nu_rs = nu_base_rs rho_s.
   double nu_base[GKYL_MAX_SPECIES][GKYL_MAX_SPECIES];
 
   bool

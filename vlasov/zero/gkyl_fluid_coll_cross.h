@@ -166,6 +166,30 @@ void gkyl_fluid_coll_cross_transfer(
 );
 
 /**
+ * The same for a step of the pairs in the source solve of the fluid-EM coupling
+ * (gkyl_fluid_em_coupling_coll_node.h), from the averages of the solve [ubar (3), var, ebar]: the
+ * species s gained from its partner r the momentum dt K_sr (ubar_r - ubar_s) and the energy
+ *
+ *   dt K_sr {(ubar_r - ubar_s) . ubar_s - var_s
+ *            + [3 (Tbar_r - Tbar_s) + m_r (|ubar_r - ubar_s|^2 + var_s + var_r)] / (m_s + m_r)},
+ *
+ * with Tbar = ebar/(1.5 n). Not on the device, where the source step does not take the collisions.
+ *
+ * @param up Updater.
+ * @param conf_range Configuration-space range.
+ * @param dt Time step of the solve.
+ * @param jacob Jacobian of the grid at the configuration-space nodes of each cell.
+ * @param prim Node values [n, u (3), vtsq] of each species (the density is read).
+ * @param avg Averages of the solve for each species, 5 values per node, node after node.
+ * @param transfer Output, as in gkyl_fluid_coll_cross_transfer.
+ */
+void gkyl_fluid_coll_cross_transfer_avg(
+  const struct gkyl_fluid_coll_cross *up, const struct gkyl_range *conf_range, double dt,
+  const struct gkyl_array *jacob, const struct gkyl_array *const prim[],
+  const struct gkyl_array *const avg[], struct gkyl_array *const transfer[]
+);
+
+/**
  * Delete updater.
  *
  * @param up Updater to delete.

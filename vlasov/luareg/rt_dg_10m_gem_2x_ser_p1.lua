@@ -17,7 +17,7 @@
 -- Figures of merit at t = 25 / Omega_ci (64 x 32 cells, serendipity p1, 4167 steps): the
 -- reconnected flux int |B_y(x, y = 0)| dx / 2 grows from 0.0200 to 0.0936 and the field energy
 -- falls from 1.511 to 1.380, while the total energy (field plus fluid energy tr(P) / 2) changes by
--- 5e-6 of its value; the Lua input gives the same figures. At this resolution the current sheet
+-- 7e-6 of its value; the Lua input gives the same figures. At this resolution the current sheet
 -- (2.5 cells across its half-width) dissipates early: the field energy falls by 0.046 by t = 10 /
 -- Omega_ci, against 0.013 when resolved. At 256 x 128 cells (-x 256 -y 128) the history of the
 -- field energy matches that of the finite-volume counterpart at 512 x 256 cells (as many values) to

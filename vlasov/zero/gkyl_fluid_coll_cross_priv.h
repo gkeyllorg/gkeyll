@@ -1234,6 +1234,44 @@ fluid_coll_cross_transfer_cell(
   }
 }
 
+// The same from the averages of the source solve of the fluid-EM coupling, 5 values per node, node
+// after node (see gkyl_fluid_coll_cross_transfer_avg).
+GKYL_CU_DH static inline void
+fluid_coll_cross_transfer_avg_cell(
+  const struct gkyl_fluid_coll_cross *up, double dt, const double *jacob,
+  const double *const prim[], const double *const avg[], double *const transfer[], long loc
+)
+{
+  int num_nodes = up->num_nodes;
+  for (int s = 0; s < up->num_species; ++s) {
+    for (int c = 0; c < 4 * up->num_partners[s]; ++c) {
+      transfer[s][c] = 0.0;
+    }
+    for (int i = 0; i < up->num_partners[s]; ++i) {
+      int r = up->partner[s][i];
+      const double *coef_d =
+        (const double *)gkyl_array_cfetch(up->coef[up->partner_pair[s][i]], loc);
+      double rmass_sum = 1.0 / (up->mass[s] + up->mass[r]);
+      for (int q = 0; q < num_nodes; ++q) {
+        const double *avg_s = &avg[s][5 * q], *avg_r = &avg[r][5 * q];
+        double rate = dt * coef_d[q] * jacob[q] / num_nodes;
+        double work = 0.0, du_sq = 0.0;
+        for (int k = 0; k < 3; ++k) {
+          double du = avg_r[k] - avg_s[k];
+          work += du * avg_s[k];
+          du_sq += du * du;
+          transfer[s][4 * i + k] += rate * du;
+        }
+        // 3 (Tbar_r - Tbar_s)
+        double dtemp = 2.0 * (avg_r[4] / prim[r][q] - avg_s[4] / prim[s][q]);
+        transfer[s][4 * i + 3] +=
+          rate *
+          (work - avg_s[3] + (dtemp + up->mass[r] * (du_sq + avg_s[3] + avg_r[3])) * rmass_sum);
+      }
+    }
+  }
+}
+
 // The linear step in a further iteration of the step: it has no pair matrices, and reads its
 // exchange coefficients and node values from the arrays of the species as they are.
 GKYL_CU_DH static inline void

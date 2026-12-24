@@ -11,10 +11,13 @@
 -- phase, and relaxes exactly.
 --
 -- Figures of merit at t = 4 (2 cells, serendipity p1, 48 steps): the amplitude sqrt(a^2 + p_xy^2)
--- equals a0 exp(-nu t) = 0.18394 to 1e-14 and the trace is constant to 1e-14, with p_xz = p_yz =
+-- equals a0 exp(-nu t) = 0.18394 to 1.3e-6 and the trace is constant to 2e-14, with p_xz = p_yz =
 -- p_zz - p = 0; p_xy = 0.18211 (exact 0.18198) and a = -0.02587 (exact -0.02676), a phase lag of
--- 4.89e-3 of 2 Omega t = 8, which is the Cayley lag of the steps of the run (sum of 2 Omega tau - 4
--- atan(Omega tau / 2) over the source intervals tau).
+-- 4.92e-3 of 2 Omega t = 8. At steps of the same size the amplitude is exact to round-off and the
+-- lag grows by the Cayley lag of the step, 2 Omega h - 4 atan(Omega h / 2) (4.94e-3 summed over the
+-- steps of the run); the changes of the step, at which the time-centred pressure tensor
+-- interpolates its rotation over the step, move the amplitude by at most 1.3e-5 and the lag by
+-- -1.3e-5 in all.
 
 local Vlasov = G0.Vlasov
 local TenMoment = G0.Vlasov.Eq.TenMoment

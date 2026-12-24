@@ -17,9 +17,12 @@
 // Figures of merit at t = 50 (4 cells, 240 steps, nu dt = 0.0119): the maxima of the E_x field
 // energy decay at the rate 0.056878, against nu (1 - 5 nu dt/12) = 0.056876 of the three
 // backward-Euler stage steps of a step; the frequency from the times of the maxima is 0.67250,
-// against 0.67249 = (2/dt) atan(omega_d dt/2) of the time-centred source step. The sum of the field
-// energy and of the fluid energies tau changes by less than 2e-13 of its value (round-off; the
-// largest field energy is 9.7e-8), and the densities do not change.
+// against 0.67249 = (2/dt) atan(omega_d dt/2) of the time-centred source step. The energy of the
+// staggered state, the field energy and the fluid energies tau (x-op_split_energy.gkyl, column 0),
+// changes by less than 6e-14 of its value (round-off; the step does not change); the written field
+// and fluid energies, those of the time-centred state, are lower by the oscillation energy of
+// column 1, at most 4.5e-11 of the total (the largest field energy is 9.7e-8). The densities do not
+// change.
 
 #include <math.h>
 #include <stdio.h>

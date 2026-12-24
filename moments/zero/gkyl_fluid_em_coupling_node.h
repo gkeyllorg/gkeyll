@@ -49,6 +49,24 @@ fluid_em_coupling_layer_coeffs(double x, double *g2, double *phi, double *phi2)
   }
 }
 
+// E of the state whose source step over dt has the time-centred field E0, for the start of a run
+// of the staggered split, with the resistive layer: the field of the layer relaxes as
+// exp(-sigma t) toward the field of the current J (the fluids' and the known one), and the start
+// inverts the mean of the field before and after a step of that relaxation,
+// E^- = 2/(1 + g2) (E0 + (dt/2) phi J/epsilon0), g2 and phi the layer coefficients at sigma dt
+// (E0 + (dt/2) J/epsilon0 without a layer).
+GKYL_CU_DH static inline void
+fluid_em_coupling_start_field(
+  double epsilon0, double dt, double sigma_dt, const double *J, double *E
+)
+{
+  const double g2 = exp(-sigma_dt);
+  const double phi = sigma_dt > 0.0 ? -expm1(-sigma_dt) / sigma_dt : 1.0;
+  for (int c = 0; c < 3; ++c) {
+    E[c] = 2.0 / (1.0 + g2) * (E[c] + 0.5 * dt * phi * J[c] / epsilon0);
+  }
+}
+
 // Gyration operator of a species at a node on a vector across B: the solution A = T v of
 // A = v + A x (h B) is T v = w (v - h B x v), w = 1/(1 + h^2 |B|^2). Along B, T is the identity.
 GKYL_CU_DH static inline void

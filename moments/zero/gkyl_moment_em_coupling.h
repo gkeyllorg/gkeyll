@@ -46,8 +46,8 @@ struct gkyl_moment_em_coupling_inp {
   bool has_collision; // Run with collisions switched on.
   bool use_rel; // Assume special relativistic fluid species.
 
-  // Matrix of scaling factors for collision frequencies. Should be symmetric (i.e. nu_base_sr = nu_base_rs).
-  // These are defined such that nu_sr = nu_base_sr / rho_s, and nu_rs = nu_base_rs / rho_r.
+  // Matrix of scaling factors for collision frequencies, symmetric (nu_base_sr = nu_base_rs), such
+  // that nu_sr = nu_base_sr rho_r, and nu_rs = nu_base_rs rho_s.
   double nu_base[GKYL_MAX_SPECIES][GKYL_MAX_SPECIES];
 
   bool
@@ -128,7 +128,8 @@ gkyl_moment_em_coupling *gkyl_moment_em_coupling_new(struct gkyl_moment_em_coupl
  * forces, the applied accelerations and the sources of the transport terms are solved together with
  * the electric field, centred in time (Wang et al., JCP 415, 2020; the solve of the DG fluids), for
  * Newtonian and special relativistic species: the step is stable for any plasma and cyclotron
- * frequency. The other sources are split from this one: the two halves of a step take them in
+ * frequency. The collisions between Euler fluids are part of this solve
+ * (gkyl_fluid_em_coupling_coll_node.h, for any collision frequency). The other sources are split from this one: the two halves of a step take them in
  * opposite orders, and a whole step takes them in halves around the solve of the fluids with the
  * field.
  *
@@ -152,6 +153,11 @@ gkyl_moment_em_coupling *gkyl_moment_em_coupling_new(struct gkyl_moment_em_coupl
  *   the caller takes as the convection of the field (gkyl_bulk_convect_field, with the velocity w of
  *   gkyl_moment_em_coupling_bulk_velocity): for relativistic flows. 0: the solve has the whole
  *   current.
+ * @param coll_force Force of the sweeps on each species, three components per unit volume: the change
+ *   of its momentum in the sweeps next to this part of the step over their time. With collisions the
+ *   friction has to balance it, so a share of it enters the solve, and the solve takes it off the
+ *   momenta the sweeps start from, or gave. 0: no share, as for fluids that no sweep moves; the
+ *   diffusion of the species through each other is then too fast at large collision frequencies.
  * @param part Part of the step.
  */
 void gkyl_moment_em_coupling_implicit_advance(
@@ -161,7 +167,7 @@ void gkyl_moment_em_coupling_implicit_advance(
   const struct gkyl_array *p_rhs[GKYL_MAX_SPECIES], struct gkyl_array *em,
   const struct gkyl_array *app_current, const struct gkyl_array *ext_em,
   const struct gkyl_array *nT_sources[GKYL_MAX_SPECIES], const struct gkyl_array *background,
-  enum gkyl_moment_step_part part
+  const struct gkyl_array *const *coll_force, enum gkyl_moment_step_part part
 );
 
 /**

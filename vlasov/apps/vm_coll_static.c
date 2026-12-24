@@ -11,10 +11,12 @@
 //
 // (gkyl_fluid_coll_static). They are sources of the fluid state, taken where the Lorentz force
 // is:
-// - In the source step of the staggered split (vlasov_update_op_split), where the solve of the
-//   fluid-EM coupling integrates them exactly with the other forces at their time-centred values
-//   (gkyl_dg_calc_fluid_em_coupling): the friction damps for any nu dt, and its balance with the
-//   Lorentz force is a steady state of the step. A run without a field takes the source step for
+// - In the source step of the staggered split (vlasov_update_op_split), in the solve of the
+//   fluid-EM coupling: that of Euler fluids takes them with the collisions of the fluids with each
+//   other (gkyl_fluid_em_coupling_coll_node.h), and that of PKPM species integrates them exactly
+//   with the other forces at their time-centred values (gkyl_dg_calc_fluid_em_coupling). The
+//   friction damps for any nu dt, and its balance with the Lorentz force is a steady state of the
+//   step. A run without a field takes the source step for
 //   them alone. The coefficients are those of the fluid states at the start of the source step.
 // - With explicit sources (use_explicit_sources), in the right-hand side of the fluid state in
 //   every stage, with their rate in the rate of the step bound of the species.
@@ -141,9 +143,11 @@ vm_coll_static_source_commit(gkyl_vlasov_app *app)
   struct vm_coll_exchange *exch = &app->coll_exchange;
   for (int d = 0; d < (exch->has_diag ? exch->num_diag : 0); ++d) {
     for (int c = 0; c < 4 * exch->diag_num_partners[d]; ++c) {
-      exch->diag_total[d][c] += exch->diag_src[d][c];
+      exch->diag_total[d][c] +=
+        exch->diag_src[d][c] + (exch->has_start ? exch->diag_start[d][c] : 0.0);
     }
   }
+  exch->has_start = false;
 }
 
 void

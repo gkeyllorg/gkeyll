@@ -1631,12 +1631,8 @@ vm_field_write(gkyl_vlasov_app *app, double tm, int frame, const struct gkyl_arr
 }
 
 void
-vm_field_calc_energy(
-  gkyl_vlasov_app *app, double tm, struct vm_field *field, const struct gkyl_array *fin[]
-)
+vm_field_energy_local(gkyl_vlasov_app *app, struct vm_field *field, double energy[6])
 {
-  struct timespec wst = gkyl_wall_clock();
-
   if (field->is_mapped) {
     // On the grid mapped by mapc2p the integrals of E_i^2 and B_i^2 over the physical volume are
     // those of the evolved fields (times the Jacobian of the map) times the fields without the
@@ -1672,13 +1668,23 @@ vm_field_calc_energy(
     );
   }
 
-  double energy[6] = {0.0};
   if (app->use_gpu) {
     gkyl_array_reduce_range(field->em_energy_red, field->em_energy, GKYL_SUM, &app->local);
     gkyl_cu_memcpy(energy, field->em_energy_red, sizeof(double[6]), GKYL_CU_MEMCPY_D2H);
   } else {
     gkyl_array_reduce_range(energy, field->em_energy, GKYL_SUM, &app->local);
   }
+}
+
+void
+vm_field_calc_energy(
+  gkyl_vlasov_app *app, double tm, struct vm_field *field, const struct gkyl_array *fin[]
+)
+{
+  struct timespec wst = gkyl_wall_clock();
+
+  double energy[6] = {0.0};
+  vm_field_energy_local(app, field, energy);
 
   double energy_global[6] = {0.0};
   gkyl_comm_allreduce_host(app->comm, GKYL_DOUBLE, GKYL_SUM, 6, energy, energy_global);

@@ -14,9 +14,11 @@
 -- the E_x field energy decay at the rate 0.05799 (0.056878 in the uniform test, where only the
 -- friction acts; 1.9e-5 without collisions in rt_dg_sr_5m_langmuir_1x.c), and the frequency from
 -- the times of the maxima is 0.69464, against 0.69469 = (2/dt) atan(omega_d dt/2) with omega_d =
--- sqrt(omega_0^2 - nu^2/4) = 0.69590. The sum of the field energy and of the fluid energies tau
--- changes by less than 2e-13 of its value (round-off; the largest field energy is 3.6e-7), and the
--- totals of D by less than 5e-14.
+-- sqrt(omega_0^2 - nu^2/4) = 0.69590. The energy of the staggered state, the field energy and the
+-- fluid energies tau (x-op_split_energy.gkyl, column 0), changes by less than 6e-14 of its value
+-- (round-off; the step does not change); the written field and fluid energies, those of the
+-- time-centred state, are lower by the oscillation energy of column 1, at most 2.3e-11 of the total
+-- (the largest field energy is 3.6e-7). The totals of D change by less than 5e-14.
 
 local Vlasov = G0.Vlasov
 local SrEuler = G0.Vlasov.Eq.SrEuler

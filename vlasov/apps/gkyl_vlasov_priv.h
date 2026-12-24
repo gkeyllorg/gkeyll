@@ -55,6 +55,15 @@ struct vlasov_output_meta {
   // Step of the last update of the staggered operator split, and the step the last update
   // suggested, so a restart continues as the uninterrupted run. Each is written when nonzero.
   double dt_prev, dt_suggested;
+  double dt_source; // step of its last source solve, for collisions in the source step
+  double share_dt; // step of the weights of the shared force of the last source solve (0: none)
+  // Energy books of the split (written when has_split_energy): what the source steps, the step
+  // changes and the limiters added to the energy of the staggered state since t = 0.
+  bool has_split_energy;
+  double split_energy[3];
+  // Written before the first update of a run (written when true): the frame files hold the initial
+  // state, the synchronized state of the staggered state of the restart files.
+  bool split_start;
   // Phase-space split of a hybrid basis (written when num_vdim > 0): the distribution file of a
   // PKPM species holds PKPM_DIST_NUM_BLOCKS blocks, whose component count alone does not determine it.
   int num_cdim, num_vdim;
@@ -138,6 +147,24 @@ struct vlasov_rate_list {
 // Implicit fluid-EM coupling data: the fluid-bearing species, gathered in
 // declaration order at construction.
 struct vm_fluid_em_coupling {
+  // The source step replaces its time-centred state by the state of the start of a run instead of
+  // solving (vm_fluid_em_coupling_start).
+  bool is_start;
+  // Step of the last source step of the updates (that of the transport step before it), whose
+  // weights of the shared force the transport step after it took back (0: none yet).
+  double share_dt;
+  // Energy books of the split (vlasov_op_split_calc_energy), kept when every species of the solve
+  // has an energy (energy_local_func). The energy E_s of the solve is that of the fluids of the
+  // solve and of the evolved Maxwell field, as their integrated diagnostics compute it.
+  // energy_books: what the updates since t = 0 added to E_s of the staggered state, [source steps,
+  // step changes (blend), limiters after the source steps]. energy_stag and energy_osc: E_s of the
+  // staggered state and its excess over that of the synchronized state, at the last
+  // synchronization.
+  bool has_energy;
+  double energy_books[3];
+  double energy_stag, energy_osc;
+  gkyl_dynvec energy_diag; // [E_s staggered, E_s oscillation, energy_books (3)]
+  bool is_first_energy_write_call;
   int num_fluid; // number of gathered fluid-bearing species
   struct vlasov_species *species[GKYL_MAX_SPECIES]; // gathered species, in declaration order
   double qbym[GKYL_MAX_SPECIES]; // charge/mass ratio for each gathered species
@@ -182,6 +209,22 @@ struct vm_fluid_em_coupling {
   // synchronized ones.
   struct gkyl_array *fluid_stag[GKYL_MAX_SPECIES];
   struct gkyl_array *em_stag;
+
+  // Collisions among the species in the solve (vm_coll_exchange.is_in_source): the friction then
+  // meets the pressure gradient, which is in the transport step, through a share of the force of
+  // the transport step that the solve takes and the transport step gives back
+  // (gkyl_fluid_em_coupling_coll_node.h).
+  bool has_coll;
+  double coll_dt; // step of the last solve of an update (of the weights of the share)
+  bool has_coll_force; // whether coll_force is set (not before the first transport step)
+  // mean force of the last transport step on each species (expansions [Fx, Fy, Fz]), without what
+  // it gave back
+  struct gkyl_array *coll_force[GKYL_MAX_SPECIES];
+  // the part of it the last solve took and its work over the solve (expansions [Px, Py, Pz, W])
+  struct gkyl_array *coll_share[GKYL_MAX_SPECIES];
+  struct gkyl_array *coll_fluid_old[GKYL_MAX_SPECIES]; // fluids at the start of a transport step
+  // what the right-hand sides of the transport step take back, expansions [0, -P (3), -W/dt]
+  struct gkyl_array *coll_share_rhs[GKYL_MAX_SPECIES];
 
   // Ten-moment species: the state at the start of the solve of a source step, from which the
   // sources of the pressure tensor at the nodes complete the step of the second moment after the
@@ -305,6 +348,9 @@ struct gkyl_vlasov_app {
   // update restores the staggered state.
   double op_split_dt_prev; // step taken by the previous operator-split update (0: none yet)
   bool op_split_synced; // the fluids and the field hold the synchronized state
+  // The staggered state is the one the start made from the initial state, which the app holds as
+  // the synchronized state (from vlasov_op_split_start to the first update).
+  bool op_split_start_state;
 
   // Step suggested by the previous update (0: none yet). Every frame stores it and a restart
   // reads it back, and gkyl_vlasov_update takes no larger step, so that a restart continues as
@@ -437,6 +483,22 @@ void vlasov_op_split_write_species(
 // Staggered split: after the frames of a restart are read, replace the synchronized fluids and
 // field by the staggered ones of the frame and restore the steps of the split.
 struct gkyl_app_restart_status vlasov_op_split_restart(gkyl_vlasov_app *app, int frame);
+
+// Staggered split: start a new run after the initial conditions are applied. The staggered state
+// is made from the initial state, as its time-centred state, for the step the CFL condition allows
+// from it, which the first update then takes (no larger one). A no-op without implicit fluid-EM
+// coupling.
+void vlasov_op_split_start(gkyl_vlasov_app *app);
+
+// Staggered split: append the energy books of the split at time tm (after a synchronization):
+// E_s of the staggered state, its excess over that of the synchronized state (the energy of the
+// oscillation the source step does not resolve), and what the source steps, the step changes and
+// the limiters added to it since t = 0. A no-op without implicit fluid-EM coupling or without an
+// energy of the solve.
+void vlasov_op_split_calc_energy(gkyl_vlasov_app *app, double tm);
+
+// Staggered split: write the energy books (<app>-op_split_energy.gkyl).
+void vlasov_op_split_write_energy(gkyl_vlasov_app *app);
 
 // Take a single time-step using a SSP-RK3 stepper
 struct gkyl_update_status vlasov_update_ssp_rk3(gkyl_vlasov_app *app, double dt0);
@@ -612,6 +674,50 @@ bool vlasov_mapc2p_wedge_rotation(const struct gkyl_vlasov_app *app, int dir, do
 struct vm_fluid_em_coupling *vm_fluid_em_coupling_new(struct gkyl_vlasov_app *app);
 
 /**
+ * Set the force of the transport step on the species of a solve with collisions among them (nothing
+ * without): the change of their momenta from fluid_old over dt, and what the step gave back.
+ *
+ * @param app Vlasov app object.
+ * @param fl_em Fluid-EM coupling object.
+ * @param dt Time of the change.
+ * @param fluid_old Fluids at its start, in the order of the species of the solve.
+ * @param fluid_new Fluids at its end.
+ * @param has_share Whether the step gave the share of the last solve back.
+ */
+void vm_fluid_em_coupling_coll_set_force(
+  struct gkyl_vlasov_app *app, struct vm_fluid_em_coupling *fl_em, double dt,
+  struct gkyl_array *const fluid_old[], struct gkyl_array *const fluid_new[], bool has_share
+);
+
+/**
+ * Take the work of the share of the last solve back from the energies of the fluids (nothing without
+ * collisions in the source step): for the solve that brings the staggered state to one time, which
+ * no transport step follows.
+ *
+ * @param app Vlasov app object.
+ * @param fl_em Fluid-EM coupling object.
+ */
+void vm_fluid_em_coupling_coll_return_work(
+  struct gkyl_vlasov_app *app, struct vm_fluid_em_coupling *fl_em
+);
+
+/**
+ * Start (is_on) or end a transport step of a run with collisions in the source step (nothing
+ * without): in it the right-hand sides of the fluids give the share of the last solve back, the
+ * force as it is (the step of the solve is not that of the transport step while the steps change,
+ * and a stiff friction needs the forces of the two to cancel) and all of its work over the step dt,
+ * so that the total energy is kept.
+ *
+ * @param app Vlasov app object.
+ * @param fl_em Fluid-EM coupling object.
+ * @param dt Transport step.
+ * @param is_on Whether the step starts.
+ */
+void vm_fluid_em_coupling_coll_transport(
+  struct gkyl_vlasov_app *app, struct vm_fluid_em_coupling *fl_em, double dt, bool is_on
+);
+
+/**
  * Whether the fluid aspect of a species takes part in the fluid-EM coupling: only
  * those that carry a momentum do (a PKPM species; a fluid species with the Euler
  * or isothermal Euler equations). May be called before the aspects are initialized.
@@ -655,6 +761,38 @@ void vm_fluid_em_coupling_update(
 );
 
 /**
+ * Start of a run of the staggered split: the fluids and the field at tcurr are the time-centred
+ * state of the first source step; replace them by the state from which that step (over dt) has
+ * them as its time-centred state (gkyl_dg_calc_fluid_em_coupling_start), with the currents and
+ * fields that step takes. The species record nothing of it.
+ *
+ * @param app Vlasov app object
+ * @param fl_em fluid-EM coupling updater
+ * @param tcurr Time of the time-centred state
+ * @param dt Step of the first source step
+ */
+void vm_fluid_em_coupling_start(
+  struct gkyl_vlasov_app *app, struct vm_fluid_em_coupling *fl_em, double tcurr, double dt
+);
+
+/**
+ * A blend of the states before and after a source step: the fluids and the field hold the state
+ * after the step and the staggered state (fluid_stag, em_stag) the state before it; the fluids and
+ * the field take (1 - w) X_stag + w X, with that of the internal energies
+ * (gkyl_dg_calc_fluid_em_coupling_blend), and the relaxation of the pressure tensor of ten-moment
+ * species over w dt (gkyl_dg_calc_ten_moment_vars_pressure_blend): w = 1/2 is the time-centred
+ * state of the step (output), w = tau/dt scales a step dt to the interval tau of the split.
+ *
+ * @param app Vlasov app object
+ * @param fl_em fluid-EM coupling updater
+ * @param dt Step of the source step blended.
+ * @param w Weight of the state after the step.
+ */
+void vm_fluid_em_coupling_blend(
+  struct gkyl_vlasov_app *app, struct vm_fluid_em_coupling *fl_em, double dt, double w
+);
+
+/**
  * Largest step the leapfrog of the kinetic currents allows: cfl_frac / omega_p, with omega_p^2
  * the largest sum over the kinetic species of the plasma frequency squared of the cell-average
  * density (the leapfrog is stable for omega_p dt < 2 at a fixed step). DBL_MAX when the run has
@@ -666,6 +804,31 @@ void vm_fluid_em_coupling_update(
  * @return Largest step of the source update
  */
 double vm_fluid_em_coupling_dt(struct gkyl_vlasov_app *app, struct vm_fluid_em_coupling *fl_em);
+
+/**
+ * Step of the weights of the force shared with the transport step (collisions among the species):
+ * 0 for that of each solve.
+ *
+ * @param app Vlasov app object
+ * @param fl_em fluid-EM coupling updater
+ * @param dt_share Step of the weights
+ */
+void vm_fluid_em_coupling_set_share_dt(
+  struct gkyl_vlasov_app *app, struct vm_fluid_em_coupling *fl_em, double dt_share
+);
+
+/**
+ * Energy of the solve over the cells of this rank (no reduction across ranks): that of its fluid
+ * species and of the evolved Maxwell field (E and B), as their integrated diagnostics compute it.
+ * Needs fl_em->has_energy.
+ *
+ * @param app Vlasov app object
+ * @param fl_em fluid-EM coupling updater
+ * @return Energy over the local range
+ */
+double vm_fluid_em_coupling_energy_local(
+  struct gkyl_vlasov_app *app, struct vm_fluid_em_coupling *fl_em
+);
 
 /**
  * Keep the field part of the staggered state of the split (the Maxwell field; nothing for the

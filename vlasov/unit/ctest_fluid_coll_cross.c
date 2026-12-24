@@ -1140,6 +1140,54 @@ test_updater_greene(int cdim, int num_species)
         }
       }
     }
+    // The gains from the averages of the source solve of the fluid-EM coupling are the same for the
+    // flows and temperatures after the step as averages and no variance.
+    struct gkyl_array *avg[GKYL_MAX_SPECIES], *transfer_avg[GKYL_MAX_SPECIES];
+    for (int s = 0; s < num_species; ++s) {
+      avg[s] = gkyl_array_new(GKYL_DOUBLE, 5 * nn, local_ext.volume);
+      transfer_avg[s] = gkyl_array_new(GKYL_DOUBLE, 4 * (num_species - 1), local_ext.volume);
+      gkyl_array_clear(avg[s], 0.0);
+      gkyl_range_iter_init(&iter, &local);
+      while (gkyl_range_iter_next(&iter)) {
+        long loc = gkyl_range_idx(&local, iter.idx);
+        const double *prim_d = gkyl_array_cfetch(prim_new[s], loc);
+        double *avg_d = gkyl_array_fetch(avg[s], loc);
+        for (int q = 0; q < nn; ++q) {
+          for (int k = 0; k < 3; ++k) {
+            avg_d[5 * q + k] = prim_d[(1 + k) * nn + q];
+          }
+          avg_d[5 * q + 4] = 1.5 * prim_d[q] * mass[s] * prim_d[4 * nn + q];
+        }
+      }
+    }
+    gkyl_fluid_coll_cross_transfer_avg(
+      up, &local, dt[trial], jacob, (const struct gkyl_array *const *)prim_new,
+      (const struct gkyl_array *const *)avg, transfer_avg
+    );
+    double err_avg = 0.0;
+    gkyl_range_iter_init(&iter, &local);
+    while (gkyl_range_iter_next(&iter)) {
+      long loc = gkyl_range_idx(&local, iter.idx);
+      for (int s = 0; s < num_species; ++s) {
+        const double *transfer_d = gkyl_array_cfetch(transfer[s], loc);
+        const double *transfer_avg_d = gkyl_array_cfetch(transfer_avg[s], loc);
+        for (int i = 0; i < num_species - 1; ++i) {
+          double mag = 0.0, diff = 0.0;
+          for (int c = 0; c < 4; ++c) {
+            mag = fmax(mag, fabs(transfer_d[4 * i + c]));
+            diff = fmax(diff, fabs(transfer_avg_d[4 * i + c] - transfer_d[4 * i + c]));
+          }
+          err_avg = fmax(err_avg, diff / mag);
+        }
+      }
+    }
+    TEST_CHECK(trial == 1 || err_avg < 1.0e-12);
+    TEST_MSG("dt = %g: largest difference of the gains from the averages %g", dt[trial], err_avg);
+    for (int s = 0; s < num_species; ++s) {
+      gkyl_array_release(avg[s]);
+      gkyl_array_release(transfer_avg[s]);
+    }
+
     // The gains are formed from the differences of the flows and of the temperatures after the
     // step, whose relative round-off grows with dt times the exchange rates: checked at the
     // first dt.

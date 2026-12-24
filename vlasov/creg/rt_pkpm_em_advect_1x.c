@@ -10,8 +10,8 @@
 // The bulk velocity follows the exact single-particle solution u_y = A (cos(omega t) - cos(Omega_c
 // t)), u_z = A (sin(Omega_c t) - (omega / Omega_c) sin(omega t)) with A = Omega_c (q / m) E_0 /
 // (Omega_c^2 - omega^2): at t = 10, u_y = 1.49698 and u_z = 0.08608.
-// Figures of merit (2 x 8 cells, Omega_c dt = 0.088): at t = 10, u_y = 1.50211 and u_z = 0.07885,
-// off by the second-order error of the split source (+5.1e-3 and -7.2e-3); the temperature stays 1
+// Figures of merit (2 x 8 cells, Omega_c dt = 0.088): at t = 10, u_y = 1.50177 and u_z = 0.07880,
+// off by the second-order error of the split source (+4.8e-3 and -7.3e-3); the temperature stays 1
 // to round-off. The Vlasov test with the same collisions is exact to 1.0e-6.
 
 #include <math.h>

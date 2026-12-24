@@ -188,6 +188,9 @@ enum gkyl_moment_source_split {
   // field once per step: for steps longer than the plasma period, where the two solves of
   // GKYL_MOMENT_SOURCE_OUTER that follow each other between the sweeps leave a spurious electric
   // field that grows with the step. Not for the explicit coupling of the field.
+  // With collisions (has_collision) the friction balances the forces of the sweeps for any nu dt.
+  // In GKYL_MOMENT_SOURCE_OUTER the balance has an error of a few percent for nu dt between about
+  // 0.3 and 1, where only a part of these forces can be in the solves.
   GKYL_MOMENT_SOURCE_MIDDLE
 };
 
@@ -242,8 +245,8 @@ struct gkyl_moment {
   struct gkyl_moment_field field; // field object
 
   bool has_collision; // has collisions
-  // scaling factors for collision frequencies so that nu_sr=nu_base_sr/rho_s
-  // nu_rs=nu_base_rs/rho_r, and nu_base_sr=nu_base_rs
+  // scaling factors for collision frequencies so that nu_sr=nu_base_sr*rho_r and
+  // nu_rs=nu_base_rs*rho_s, with nu_base_sr=nu_base_rs (exits if they are not equal)
   double nu_base[GKYL_MAX_SPECIES][GKYL_MAX_SPECIES];
 
   bool has_nT_sources;

@@ -53,6 +53,21 @@ struct gkyl_dg_calc_fluid_em_coupling_inp {
   // (gkyl_fluid_coll_static_transfer).
   const struct gkyl_array *const *fric;
   struct gkyl_array *const *fric_avg;
+  // Collisions among the species (mass != NULL): friction, frictional heating and temperature
+  // equilibration in the solve (gkyl_fluid_em_coupling_coll_node.h; Newtonian species whose state
+  // carries an energy, three degrees of freedom). fric[n] may then be NULL, and so may
+  // fric_avg[n], which is given for a species whose averages are read (of its partners too:
+  // gkyl_fluid_coll_cross_transfer_avg). coef: the exchange
+  // coefficient K of each pair at the nodes. force: expansions [Fx, Fy, Fz] of the force of the
+  // transport step on each species, times jacob. share: output of every step, the part of that
+  // force the solve took and its work over the step, expansions [P (3), W] times jacob, which the
+  // transport step has to take back.
+  const double *mass;
+  int num_pairs;
+  const int (*pair)[2];
+  const struct gkyl_array *const *coef;
+  const struct gkyl_array *const *force;
+  struct gkyl_array *const *share;
   double epsilon0; // Permittivity of free space.
   // True if the EM fields are static: the species currents do not enter the E rows (E then
   // changes only by the applied current and the other known currents).
@@ -121,6 +136,59 @@ struct gkyl_dg_calc_fluid_em_coupling *gkyl_dg_calc_fluid_em_coupling_inew(
 void gkyl_dg_calc_fluid_em_coupling_advance(
   const struct gkyl_dg_calc_fluid_em_coupling *up, double dt, struct gkyl_array *const fluid[],
   struct gkyl_array *em
+);
+
+/**
+ * Start of a run of a staggered split: replace the time-centred state (fluids and field, as
+ * gkyl_dg_calc_fluid_em_coupling_advance takes them) by the state whose source step over dt has it
+ * as its time-centred state (the mean of the states before and after the step), in the
+ * time-centred part of the step: X - (dt/2) f(X) with the forces of the step at X, and with
+ * collisions (among the species or with static ones) the same start of the internal energies with
+ * the heat and the equilibration of the step. The motions of the species that their friction
+ * relaxes within the step keep their velocities, and the species whose equilibration is stiff
+ * move with their stiff partners. With collisions the time averages of the collisions (fric_avg)
+ * are those whose gains over -dt/2 are the exchange of the start: the friction, the heat and the
+ * equilibration at the flows and temperatures at which they give the start's change of the
+ * momenta and of the internal energies (see fluid_em_coupling_coll_node_start). Host only.
+ *
+ * @param up Updater for computing fluid-EM coupling.
+ * @param dt Step of the first source step.
+ * @param fluid Fluid states, updated in place (the density does not change; a Newtonian species
+ *   keeps its internal energy without collisions, a relativistic one its entropy).
+ * @param em Field, updated in place (E; not if the field is static).
+ */
+void gkyl_dg_calc_fluid_em_coupling_start(
+  const struct gkyl_dg_calc_fluid_em_coupling *up, double dt, struct gkyl_array *const fluid[],
+  struct gkyl_array *em
+);
+
+/**
+ * A blend of the states before and after a source step, (1 - w) X_old + w X, with that of the
+ * internal energies (fluid_em_coupling_blend_{1,2,3}x_ser_p1): w = 1/2 is the time-centred state of
+ * the step, w = tau/dt scales a step dt to an interval tau. Host only.
+ *
+ * @param up Updater for computing fluid-EM coupling.
+ * @param w Weight of the states after the step.
+ * @param fluid_old Fluid states before the step.
+ * @param fluid Fluid states after the step in, the blended states out.
+ * @param em_old Field before the step (NULL: no field).
+ * @param em Field after the step in, the blended field out (E).
+ */
+void gkyl_dg_calc_fluid_em_coupling_blend(
+  const struct gkyl_dg_calc_fluid_em_coupling *up, double w, struct gkyl_array *const fluid_old[],
+  struct gkyl_array *const fluid[], const struct gkyl_array *em_old, struct gkyl_array *em
+);
+
+/**
+ * Set the step of the weights of the force shared with the transport step (collisions among the
+ * species): 0 for that of the solve, as at creation. The half step of a staggered split that brings
+ * the state to one time takes the weights of the full step.
+ *
+ * @param up Updater for computing fluid-EM coupling.
+ * @param dt_share The step, or 0.
+ */
+void gkyl_dg_calc_fluid_em_coupling_set_share_dt(
+  struct gkyl_dg_calc_fluid_em_coupling *up, double dt_share
 );
 
 /**

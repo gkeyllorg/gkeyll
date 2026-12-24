@@ -55,7 +55,13 @@ gkyl_moment_em_coupling_new(struct gkyl_moment_em_coupling_inp inp)
       if (inp.param[i].type != GKYL_EQN_EULER) {
         gkyl_exit("gkyl_moment_em_coupling_new: the collisions are those of Euler fluids.");
       }
+      if (!(inp.param[i].mass > 0.0)) {
+        gkyl_exit("gkyl_moment_em_coupling_new: a species with collisions needs its mass.");
+      }
       for (int j = 0; j < mom_em->nfluids; j++) {
+        if (inp.nu_base[i][j] != inp.nu_base[j][i] || inp.nu_base[i][j] < 0.0) {
+          gkyl_exit("gkyl_moment_em_coupling_new: nu_base must be symmetric and not negative.");
+        }
         mom_em->nu_base[i][j] = inp.nu_base[i][j];
       }
     }
@@ -158,10 +164,11 @@ gkyl_moment_em_coupling_implicit_advance(
   const struct gkyl_array *p_rhs[GKYL_MAX_SPECIES], struct gkyl_array *em,
   const struct gkyl_array *app_current, const struct gkyl_array *ext_em,
   const struct gkyl_array *nT_sources[GKYL_MAX_SPECIES], const struct gkyl_array *background,
-  enum gkyl_moment_step_part part
+  const struct gkyl_array *const *coll_force, enum gkyl_moment_step_part part
 )
 {
   int nfluids = mom_em->nfluids;
+  const double *coll_force_s[GKYL_MAX_SPECIES];
   double *fluid_s[GKYL_MAX_SPECIES];
   const double *app_accel_s[GKYL_MAX_SPECIES];
   const double *p_rhs_s[GKYL_MAX_SPECIES];
@@ -178,6 +185,7 @@ gkyl_moment_em_coupling_implicit_advance(
       app_accel_s[i] = gkyl_array_cfetch(app_accel[i], cell_idx);
       p_rhs_s[i] = gkyl_array_cfetch(p_rhs[i], cell_idx);
       nT_sources_s[i] = gkyl_array_cfetch(nT_sources[i], cell_idx);
+      coll_force_s[i] = coll_force ? gkyl_array_cfetch(coll_force[i], cell_idx) : 0;
     }
 
     double *em_arr = em ? gkyl_array_fetch(em, cell_idx) : 0;
@@ -186,7 +194,8 @@ gkyl_moment_em_coupling_implicit_advance(
 
     implicit_source_coupling_update(
       mom_em, t_curr, dt, fluid_s, app_accel_s, p_rhs_s, em_arr, app_current_arr, ext_em_arr,
-      nT_sources_s, background ? gkyl_array_cfetch(background, cell_idx) : 0, part
+      nT_sources_s, background ? gkyl_array_cfetch(background, cell_idx) : 0,
+      coll_force ? coll_force_s : 0, part
     );
   }
 }

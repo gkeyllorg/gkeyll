@@ -2,6 +2,7 @@
 #include <math.h>
 #include <stdlib.h>
 
+#include <gkyl_fluid_em_coupling_coll_node.h>
 #include <gkyl_fluid_em_coupling_node.h>
 #include <gkyl_fluid_em_coupling_sr_node.h>
 #include <gkyl_moment_em_coupling_priv.h>
@@ -51,6 +52,41 @@ fluid_bulk_velocity(
   }
 }
 
+// The field of a cell at the start of a step of the solve of the fluids with it, and the known
+// fields and currents of that step.
+struct source_field {
+  bool has_field; // is there one? (an app without a field gives an array and no permittivity)
+  bool is_static; // do the currents leave the electric field as it is?
+  double epsilon0; // permittivity of free space (1 for fluids without a field)
+  double E[3], ext_E[3], B[3]; // electric field, external electric field and total magnetic field
+  double current[3]; // applied current
+};
+
+// The field em of a cell (0 for fluids without one), with the ramps of the applied fields at the
+// middle of the step.
+static struct source_field
+source_field_new(
+  const gkyl_moment_em_coupling *mom_em, double t_curr, double dt, const double *em,
+  const double *app_current, const double *ext_em
+)
+{
+  struct source_field fl = {.has_field = em && mom_em->epsilon0 > 0.0};
+  fl.is_static = !fl.has_field || mom_em->static_field;
+  fl.epsilon0 = fl.has_field ? mom_em->epsilon0 : 1.0;
+  if (fl.has_field) {
+    double t_mid = t_curr + 0.5 * dt;
+    double ramp_E = mom_em->ramp_app_E ? fmin(1.0, t_mid / mom_em->t_ramp_E) : 1.0;
+    double ramp_curr = mom_em->ramp_app_curr ? fmin(1.0, t_mid / mom_em->t_ramp_curr) : 1.0;
+    for (int d = 0; d < 3; ++d) {
+      fl.E[d] = em[d];
+      fl.B[d] = em[3 + d] + ext_em[3 + d];
+      fl.ext_E[d] = ramp_E * ext_em[d];
+      fl.current[d] = fl.is_static ? 0.0 : ramp_curr * app_current[d];
+    }
+  }
+  return fl;
+}
+
 void
 implicit_fluid_em_source_update(
   const gkyl_moment_em_coupling *mom_em, double t_curr, double dt,
@@ -61,31 +97,18 @@ implicit_fluid_em_source_update(
 {
   int nfluids = mom_em->nfluids;
 
-  // The field at the start of the step (none for fluids without one), with the ramps of the applied
-  // fields at the middle of the step.
-  bool is_field_static = !em || mom_em->static_field;
-  double epsilon0 = em ? mom_em->epsilon0 : 1.0;
-  double E[3] = {0.0, 0.0, 0.0}, ext_E[3] = {0.0, 0.0, 0.0}, B[3] = {0.0, 0.0, 0.0};
-  double current[3] = {0.0, 0.0, 0.0};
-  if (em) {
-    double t_mid = t_curr + 0.5 * dt;
-    double ramp_E = mom_em->ramp_app_E ? fmin(1.0, t_mid / mom_em->t_ramp_E) : 1.0;
-    double ramp_curr = mom_em->ramp_app_curr ? fmin(1.0, t_mid / mom_em->t_ramp_curr) : 1.0;
-    for (int d = 0; d < 3; ++d) {
-      E[d] = em[d];
-      B[d] = em[3 + d] + ext_em[3 + d];
-      ext_E[d] = ramp_E * ext_em[d];
-      current[d] = is_field_static ? 0.0 : ramp_curr * app_current[d];
+  struct source_field fl = source_field_new(mom_em, t_curr, dt, em, app_current, ext_em);
+  bool is_field_static = fl.is_static;
+  double epsilon0 = fl.epsilon0;
+  double *E = fl.E, *ext_E = fl.ext_E, *B = fl.B, *current = fl.current;
+  if (background && !is_field_static) {
+    double rho_q = background[0], vel[3];
+    for (int i = 0; i < nfluids; ++i) {
+      rho_q += mom_em->qbym[i] * fluid_s[i][0];
     }
-    if (background && !is_field_static) {
-      double rho_q = background[0], vel[3];
-      for (int i = 0; i < nfluids; ++i) {
-        rho_q += mom_em->qbym[i] * fluid_s[i][0];
-      }
-      fluid_bulk_velocity(mom_em, fluid_s, vel);
-      for (int d = 0; d < 3; ++d) {
-        current[d] -= rho_q * vel[d];
-      }
+    fluid_bulk_velocity(mom_em, fluid_s, vel);
+    for (int d = 0; d < 3; ++d) {
+      current[d] -= rho_q * vel[d];
     }
   }
 
@@ -106,10 +129,10 @@ implicit_fluid_em_source_update(
       mom_old[i][d] = f[1 + d];
     }
     bool is_sr_fluid = mom_em->is_sr[i];
-    if ((em && mom_em->qbym[i] != 0.0) || is_sr_fluid) {
+    if ((fl.has_field && mom_em->qbym[i] != 0.0) || is_sr_fluid) {
       int k = num_solve;
       idx[k] = i;
-      qbym[k] = em ? mom_em->qbym[i] : 0.0;
+      qbym[k] = fl.has_field ? mom_em->qbym[i] : 0.0;
       rho[k] = f[0];
       is_sr[k] = is_sr_fluid;
       if (is_sr_fluid) {
@@ -179,92 +202,135 @@ implicit_fluid_em_source_update(
   }
 }
 
-// Solve the n x n system A x = b for num_rhs right-hand sides by Gaussian elimination, for a
-// diagonally dominant matrix, which needs no pivoting. b holds the solution on output.
-static void
-diag_dominant_solve(
-  int n, int num_rhs, double A[GKYL_MAX_SPECIES][GKYL_MAX_SPECIES], double b[GKYL_MAX_SPECIES][3]
-)
-{
-  for (int k = 0; k < n; ++k) {
-    for (int i = k + 1; i < n; ++i) {
-      double fac = A[i][k] / A[k][k];
-      for (int j = k + 1; j < n; ++j) {
-        A[i][j] -= fac * A[k][j];
-      }
-      for (int r = 0; r < num_rhs; ++r) {
-        b[i][r] -= fac * b[k][r];
-      }
-    }
-  }
-  for (int i = n - 1; i >= 0; --i) {
-    for (int r = 0; r < num_rhs; ++r) {
-      for (int j = i + 1; j < n; ++j) {
-        b[i][r] -= A[i][j] * b[j][r];
-      }
-      b[i][r] /= A[i][i];
-    }
-  }
-}
+// Fluids of a cell in the solve with collisions.
+struct coll_source_state {
+  double rho[GKYL_MAX_SPECIES], qbym[GKYL_MAX_SPECIES], mass[GKYL_MAX_SPECIES];
+  double accel[3 * GKYL_MAX_SPECIES]; // applied acceleration and that of the transport terms
+  const double *fric[GKYL_MAX_SPECIES]; // collisions with static species (none)
+  double K[GKYL_MAX_SPECIES][GKYL_MAX_SPECIES]; // exchange coefficients
+};
 
-void
-implicit_collision_source_update(
-  const gkyl_moment_em_coupling *mom_em, double dt, double *fluid_s[GKYL_MAX_SPECIES]
+// The solve of the fluids with the field and the collisions, with a share of the force force_s of
+// the sweeps in it, which it takes back over the times dt_before and dt_after next to it; dt_share is
+// the step of the weights of the share. Returns whether the internal energies left are positive; only
+// then, or without a share, are fluid_s and E updated.
+static bool
+coll_source_solve(
+  const gkyl_moment_em_coupling *mom_em, double dt, double dt_share, double dt_before,
+  double dt_after, const struct coll_source_state *st, const struct source_field *fl,
+  const double *force, const double *p_rhs_s[GKYL_MAX_SPECIES], double *fluid_s[GKYL_MAX_SPECIES],
+  double E[3]
 )
 {
   int nfluids = mom_em->nfluids;
+  const double(*K)[GKYL_MAX_SPECIES] = (const double(*)[GKYL_MAX_SPECIES])st->K;
+  struct fluid_em_coupling_coll_motions mot;
+  double shared[3 * GKYL_MAX_SPECIES];
+  fluid_em_coupling_coll_motions_new(nfluids, st->rho, st->fric, K, &mot);
+  fluid_em_coupling_coll_share(nfluids, dt_share, st->rho, &mot, force, shared);
 
-  // Velocities at the middle of the step. A species does not exchange momentum with itself.
-  double lhs[GKYL_MAX_SPECIES][GKYL_MAX_SPECIES], nu[GKYL_MAX_SPECIES][GKYL_MAX_SPECIES];
-  double vel[GKYL_MAX_SPECIES][3];
+  double mom[3 * GKYL_MAX_SPECIES], mom_in[3 * GKYL_MAX_SPECIES], eint[GKYL_MAX_SPECIES];
+  double eint_old[GKYL_MAX_SPECIES];
   for (int i = 0; i < nfluids; ++i) {
     const double *f = fluid_s[i];
-    lhs[i][i] = 1.0;
-    for (int j = 0; j < nfluids; ++j) {
-      nu[i][j] = mom_em->nu_base[i][j] * fluid_s[j][0];
-      if (i != j) {
-        lhs[i][i] += 0.5 * dt * nu[i][j];
-        lhs[i][j] = -0.5 * dt * nu[i][j];
-      }
-    }
     for (int d = 0; d < 3; ++d) {
-      vel[i][d] = f[1 + d] / f[0];
+      mom_in[3 * i + d] = f[1 + d] - dt_before * shared[3 * i + d];
+      mom[3 * i + d] = mom_in[3 * i + d];
+    }
+    eint_old[i] = f[4] - 0.5 * (f[1] * f[1] + f[2] * f[2] + f[3] * f[3]) / f[0];
+    eint[i] = eint_old[i];
+  }
+
+  double avg[GKYL_MAX_SPECIES][FLUID_EM_COUPLING_COLL_NUM_AVG];
+  double share[GKYL_MAX_SPECIES][FLUID_EM_COUPLING_COLL_NUM_SHARE];
+  for (int d = 0; d < 3; ++d) {
+    E[d] = fl->E[d];
+  }
+  // (1, 1, 1/2): the coefficients of a point outside of any resistive layer
+  fluid_em_coupling_coll_node_solve(
+    nfluids, st->mass, st->qbym, fl->epsilon0, fl->is_static, dt, dt_share, 1.0, 1.0, 0.5, st->rho,
+    st->accel, st->fric, K, force, fl->ext_E, fl->B, fl->current, mom, eint, E, avg, share
+  );
+
+  double energy[GKYL_MAX_SPECIES];
+  bool is_positive = true;
+  for (int i = 0; i < nfluids; ++i) {
+    // The energy takes the work of the forces of the solve and the heat of the collisions, without
+    // the work of the shared force, and the source of the transport terms in place of the work of
+    // their force, which it contains.
+    double work = -share[i][3], heat = p_rhs_s[i][4], ke = 0.0;
+    for (int d = 0; d < 3; ++d) {
+      double m_in = mom_in[3 * i + d], m_out = mom[3 * i + d];
+      work += 0.5 * (m_out + m_in) * (m_out - m_in) / st->rho[i];
+      heat -= p_rhs_s[i][1 + d] * avg[i][d];
+      mom[3 * i + d] -= dt_after * shared[3 * i + d];
+      ke += 0.5 * mom[3 * i + d] * mom[3 * i + d] / st->rho[i];
+    }
+    energy[i] = fluid_s[i][4] + work + (eint[i] - eint_old[i]) + dt * heat;
+    // the share must leave a good part of what the solve without it would
+    is_positive = is_positive && energy[i] - ke > 0.25 * fmin(eint_old[i], eint[i]);
+  }
+  if (is_positive || dt_before + dt_after == 0.0) {
+    for (int i = 0; i < nfluids; ++i) {
+      for (int d = 0; d < 3; ++d) {
+        fluid_s[i][1 + d] = mom[3 * i + d];
+      }
+      fluid_s[i][4] = energy[i];
     }
   }
-  diag_dominant_solve(nfluids, 3, lhs, vel);
+  return is_positive;
+}
 
-  // Temperatures (times 1/(gas_gamma - 1)) at the middle of the step, with the frictional heating
-  // at the velocities found above.
-  double temp_old[GKYL_MAX_SPECIES], temp[GKYL_MAX_SPECIES][3];
+void
+implicit_fluid_em_coll_source_update(
+  const gkyl_moment_em_coupling *mom_em, double t_curr, double dt,
+  double *fluid_s[GKYL_MAX_SPECIES], const double *app_accel_s[GKYL_MAX_SPECIES],
+  const double *p_rhs_s[GKYL_MAX_SPECIES], double *em, const double *app_current,
+  const double *ext_em, const double *const *coll_force_s, enum gkyl_moment_step_part part
+)
+{
+  int nfluids = mom_em->nfluids;
+  struct source_field fl = source_field_new(mom_em, t_curr, dt, em, app_current, ext_em);
+
+  struct coll_source_state st;
+  double force[3 * GKYL_MAX_SPECIES];
   for (int i = 0; i < nfluids; ++i) {
-    const double *f = fluid_s[i];
-    double mass_i = mom_em->param[i].mass;
-    temp_old[i] = (f[4] - 0.5 * (f[1] * f[1] + f[2] * f[2] + f[3] * f[3]) / f[0]) * mass_i / f[0];
-    temp[i][0] = temp_old[i];
-    lhs[i][i] = 1.0;
+    st.rho[i] = fluid_s[i][0];
+    st.qbym[i] = fl.has_field ? mom_em->qbym[i] : 0.0;
+    st.mass[i] = mom_em->param[i].mass;
+    st.fric[i] = 0;
+    for (int d = 0; d < 3; ++d) {
+      st.accel[3 * i + d] = app_accel_s[i][d] + p_rhs_s[i][1 + d] / st.rho[i];
+      force[3 * i + d] = coll_force_s ? coll_force_s[i][d] : 0.0;
+    }
     for (int j = 0; j < nfluids; ++j) {
-      if (i != j) {
-        double mass_j = mom_em->param[j].mass;
-        double du_sq = 0.0;
-        for (int d = 0; d < 3; ++d) {
-          du_sq += (vel[i][d] - vel[j][d]) * (vel[i][d] - vel[j][d]);
-        }
-        double coeff = dt * nu[i][j] * mass_i / (mass_i + mass_j);
-        temp[i][0] += 0.5 * coeff * mass_j * du_sq;
-        lhs[i][i] += coeff;
-        lhs[i][j] = -coeff;
-      }
+      // a species does not exchange momentum with itself
+      st.K[i][j] = i == j ? 0.0 : mom_em->nu_base[i][j] * fluid_s[i][0] * fluid_s[j][0];
     }
   }
-  diag_dominant_solve(nfluids, 1, lhs, temp);
 
-  for (int i = 0; i < nfluids; ++i) {
-    double *f = fluid_s[i];
-    for (int d = 0; d < 3; ++d) {
-      f[1 + d] = 2.0 * f[0] * vel[i][d] - f[1 + d];
+  // The sweeps on each side of the solve take the share of their force back over half a step: the
+  // flow is then that of the solve in the middle of the sweeps between two solves.
+  // The two solves of half a step that follow each other stand for one of a whole step, and share as
+  // it does.
+  double dt_side = part == GKYL_MOMENT_STEP_WHOLE ? 0.5 * dt : dt;
+  double dt_before = part == GKYL_MOMENT_STEP_FIRST_HALF ? 0.0 : dt_side;
+  double dt_after = part == GKYL_MOMENT_STEP_SECOND_HALF ? 0.0 : dt_side;
+  double E[3];
+  bool is_done = coll_force_s && coll_source_solve(
+                                   mom_em, dt, 2.0 * dt_side, dt_before, dt_after, &st, &fl, force,
+                                   p_rhs_s, fluid_s, E
+                                 );
+  if (!is_done) {
+    // No share in a cell where the momentum it leaves to the sweeps would take most of the internal
+    // energy of a species (at a strong shock).
+    for (int k = 0; k < 3 * nfluids; ++k) {
+      force[k] = 0.0;
     }
-    f[4] = (2.0 * temp[i][0] - temp_old[i]) * f[0] / mom_em->param[i].mass +
-           0.5 * (f[1] * f[1] + f[2] * f[2] + f[3] * f[3]) / f[0];
+    coll_source_solve(mom_em, dt, 0.0, 0.0, 0.0, &st, &fl, force, p_rhs_s, fluid_s, E);
+  }
+  for (int d = 0; d < 3 && !fl.is_static; ++d) {
+    em[d] = E[d];
   }
 }
 
@@ -301,8 +367,7 @@ implicit_frictional_source_update(
 
 // The parts of the sources, which are split from each other.
 enum source_part {
-  SOURCE_PART_FLUID_EM = 0,
-  SOURCE_PART_COLLISION,
+  SOURCE_PART_FLUID_EM = 0, // with the collisions
   SOURCE_PART_NT,
   SOURCE_PART_FRICTION,
   SOURCE_PART_VOLUME,
@@ -320,7 +385,7 @@ implicit_source_coupling_update(
   double *fluid_s[GKYL_MAX_SPECIES], const double *app_accel_s[GKYL_MAX_SPECIES],
   const double *p_rhs_s[GKYL_MAX_SPECIES], double *em, const double *app_current,
   const double *ext_em, const double *nT_sources_s[GKYL_MAX_SPECIES], const double *background,
-  enum gkyl_moment_step_part part
+  const double *const *coll_force_s, enum gkyl_moment_step_part part
 )
 {
   // The first half of a step takes the sources from first to last, the second half from last to
@@ -339,14 +404,15 @@ implicit_source_coupling_update(
     }
     switch ((enum source_part)abs(k)) {
       case SOURCE_PART_FLUID_EM:
-        implicit_fluid_em_source_update(
-          mom_em, t_curr, dt, fluid_s, app_accel_s, p_rhs_s, em, app_current, ext_em, background
-        );
-        break;
-
-      case SOURCE_PART_COLLISION:
         if (mom_em->has_collision) {
-          implicit_collision_source_update(mom_em, dt, fluid_s);
+          implicit_fluid_em_coll_source_update(
+            mom_em, t_curr, dt, fluid_s, app_accel_s, p_rhs_s, em, app_current, ext_em,
+            coll_force_s, part
+          );
+        } else {
+          implicit_fluid_em_source_update(
+            mom_em, t_curr, dt, fluid_s, app_accel_s, p_rhs_s, em, app_current, ext_em, background
+          );
         }
         break;
 

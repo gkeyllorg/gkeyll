@@ -14,8 +14,11 @@
 // Figures of merit (64 cells, to t = 90, 539 steps): the amplitude of E_x grows at the rate
 // 0.10167, half of the slope of the logarithm of the E_x field energy (epsilon_0 / 2) int E_x^2 dx
 // over 60 <= t <= 90, where that energy rises from 6.2e-7 to 2.7e-4 (the energy tau of the beams is
-// 41.5). The sum of the field energy and of the fluid energies tau changes by less than 5e-13 of
-// its value and the totals of D by less than 1e-13 (round-off).
+// 41.5). The energy of the staggered state, the field energy and the fluid energies tau
+// (x-op_split_energy.gkyl, column 0), less the change at the step changes (column 3, 8.2e-9 of the
+// total, at the shortened last step), changes by less than 2e-13 of its value (round-off); the
+// written field and fluid energies, those of the time-centred state, are lower by the oscillation
+// energy of column 1, at most 1.9e-8 of the total. The totals of D change by less than 1e-13.
 
 #include <math.h>
 #include <stdio.h>

@@ -76,6 +76,60 @@ vm_fluid_species_iso_euler_integrated_energy(
   );
 }
 
+void
+vm_fluid_species_integ_mom_sum_local(gkyl_vlasov_app *app, struct vm_fluid_species *f, double *avals)
+{
+  int ncomp = f->integ_mom->ncomp;
+  if (app->use_gpu) {
+    gkyl_array_reduce_range(f->red_integ_diag, f->integ_mom, GKYL_SUM, &app->local);
+    gkyl_cu_memcpy(avals, f->red_integ_diag, sizeof(double[ncomp]), GKYL_CU_MEMCPY_D2H);
+  } else {
+    gkyl_array_reduce_range(avals, f->integ_mom, GKYL_SUM, &app->local);
+  }
+  for (int c = 0; c < ncomp; ++c) {
+    avals[c] *= app->grid.cellVolume;
+  }
+}
+
+// Euler and isothermal Euler: the energy of the species over the cells of this rank, the sum of
+// the last two integrated quantities of vm_fluid_species_euler_calc_integrated.
+static double
+vm_fluid_species_euler_energy_local(gkyl_vlasov_app *app, struct vm_fluid_species *f)
+{
+  double avals[7];
+  f->integrated_energy_func(app, f, f->fluid);
+  vm_fluid_species_integ_mom_sum_local(app, f, avals);
+  return avals[6];
+}
+
+// Special relativistic Euler: the integral of tau over the physical cells of this rank, as
+// vm_fluid_species_sr_euler_calc_integrated computes it (the evolved state carries the Jacobian
+// of the map of the grid).
+static double
+vm_fluid_species_sr_euler_energy_local(gkyl_vlasov_app *app, struct vm_fluid_species *f)
+{
+  double avals[5];
+  gkyl_dg_calc_average_range(&app->basis, 4, f->integ_mom, 4, f->fluid, app->local);
+  vm_fluid_species_integ_mom_sum_local(app, f, avals);
+  return avals[4];
+}
+
+// Ten-moment: half the trace of the integral of the second moment P_ij + rho u_i u_j over the
+// physical cells of this rank, from the integrated quantities of
+// vm_fluid_species_ten_moment_calc_integrated (the evolved state carries the Jacobian of the map
+// of the grid).
+static double
+vm_fluid_species_ten_moment_energy_local(gkyl_vlasov_app *app, struct vm_fluid_species *f)
+{
+  double avals[10];
+  const int diag[3] = {4, 7, 9};
+  for (int d = 0; d < 3; ++d) {
+    gkyl_dg_calc_average_range(&app->basis, diag[d], f->integ_mom, diag[d], f->fluid, app->local);
+  }
+  vm_fluid_species_integ_mom_sum_local(app, f, avals);
+  return 0.5 * (avals[4] + avals[7] + avals[9]);
+}
+
 // Euler and isothermal Euler integrated quantities of the physical state over the physical cells:
 // [rho, rho u_x, rho u_y, rho u_z, (1/2) rho u.u, e], with u.u the weak product of the flow and
 // its momentum, and e the energy minus (1/2) rho u.u: the internal energy E - (1/2) rho u.u of
@@ -292,6 +346,7 @@ vm_fluid_species_euler_init(
   f->integrated_energy_func = f->eqn_type == GKYL_EQN_ISO_EULER ?
                                 vm_fluid_species_iso_euler_integrated_energy :
                                 vm_fluid_species_euler_integrated_energy;
+  f->energy_local_func = vm_fluid_species_euler_energy_local;
   // allocate dynamic-vector to store all-reduced integrated moments
   f->integ_diag = gkyl_dynvec_new(GKYL_DOUBLE, 6);
   f->is_first_integ_write_call = true;
@@ -453,6 +508,7 @@ vm_fluid_species_sr_euler_init(
 
   f->prim_vars_func = vm_fluid_species_sr_euler_prim_vars;
   f->calc_integrated_mom_func = vm_fluid_species_sr_euler_calc_integrated;
+  f->energy_local_func = vm_fluid_species_sr_euler_energy_local;
   f->write_func = vm_fluid_species_sr_euler_write;
   f->release_func = vm_fluid_species_sr_euler_release;
 }
@@ -824,6 +880,7 @@ vm_fluid_species_ten_moment_init(
 
   f->prim_vars_func = vm_fluid_species_ten_moment_prim_vars;
   f->calc_integrated_mom_func = vm_fluid_species_ten_moment_calc_integrated;
+  f->energy_local_func = vm_fluid_species_ten_moment_energy_local;
   f->write_func = vm_fluid_species_ten_moment_write;
   f->release_func = vm_fluid_species_ten_moment_release;
 }
@@ -2331,6 +2388,11 @@ vm_fluid_species_rhs_enabled(
     }
   }
 
+  // the share of the transport force the source step took (vm_fluid_em_coupling_coll_transport)
+  if (fluid_species->coll_share_rhs) {
+    gkyl_array_accumulate_range(rhs, 1.0, fluid_species->coll_share_rhs, &app->local);
+  }
+
   gkyl_array_reduce_range(
     fluid_species->omegaCfl_ptr, fluid_species->cflrate, GKYL_MAX, &app->local
   );
@@ -3283,6 +3345,7 @@ vm_fluid_species_init(struct gkyl_vm *vm, struct gkyl_vlasov_app *app, struct vm
     );
   }
   f->fluid_no_J = 0;
+  f->coll_share_rhs = 0;
   f->weight_func = vm_fluid_species_weight_identity;
   f->physical_out_func = vm_fluid_species_physical_identity;
   if (f->weight_by_pos_jacob) {

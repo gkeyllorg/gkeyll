@@ -320,6 +320,18 @@ struct moment_coupling {
   struct gkyl_array *nT_sources[GKYL_MAX_SPECIES];
 
   gkyl_moment_em_coupling *slvr; // source solver function
+  // Collisions between the fluids: the force of the sweeps on each species, the change of its
+  // momentum in them over their time, which the friction in the source solve has to balance. The
+  // solve takes the force of all of the sweeps between two solves: that of a part of them turns the
+  // waves at the grid scale into growing ones.
+  //  - With the sources outside it is that of the sweeps of the step, for the solve after them and
+  //    the one that starts the next step (the first step of a run takes it from a trial step).
+  //  - With the sources in the middle it is the mean of those of the sweeps at the end of the step
+  //    before, kept in coll_force_prev, and at the start of the step (these alone in the first step).
+  struct gkyl_array *coll_force[GKYL_MAX_SPECIES];
+  struct gkyl_array *coll_force_prev[GKYL_MAX_SPECIES];
+  struct gkyl_array *coll_mom[GKYL_MAX_SPECIES]; // momentum of each species before the sweeps
+  bool has_coll_force; // is the force that the next step takes from the one before it known?
   struct moment_convect convect; // convection of the field, with a charged relativistic species
 };
 
@@ -416,8 +428,8 @@ struct gkyl_moment_app {
   struct gkyl_update_status (*update_func)(gkyl_moment_app *app, double dt0);
 
   bool has_collision; // has collisions
-  // scaling factors for collision frequencies so that nu_sr=nu_base_sr/rho_s
-  // nu_rs=nu_base_rs/rho_r, and nu_base_sr=nu_base_rs
+  // scaling factors for collision frequencies so that nu_sr=nu_base_sr*rho_r and
+  // nu_rs=nu_base_rs*rho_s, with nu_base_sr=nu_base_rs
   double nu_base[GKYL_MAX_SPECIES][GKYL_MAX_SPECIES];
 };
 
@@ -646,6 +658,24 @@ void moment_convect_update(
 
 // Release the convection of a field
 void moment_convect_release(const struct moment_convect *cv);
+
+// Collisions between the fluids (nothing without): start the measurement of the force of the sweeps
+// of a part of a step dt on each species before them, and end it after them
+void moment_coll_force_start(const gkyl_moment_app *app, struct moment_coupling *src);
+void moment_coll_force_end(
+  const gkyl_moment_app *app, struct moment_coupling *src, enum gkyl_moment_step_part part,
+  double dt
+);
+
+// Write the force of the sweeps on a species that the step after a frame takes, for a restart, and
+// read that of the frame of a restart (after one without it the run goes on as in its first step)
+void moment_coll_force_write(
+  const gkyl_moment_app *app, const struct moment_coupling *src, int sidx,
+  struct gkyl_msgpack_data *mt, int frame
+);
+struct gkyl_app_restart_status moment_coll_force_read(
+  gkyl_moment_app *app, struct moment_coupling *src, int frame
+);
 
 /** mhd_src functions */
 

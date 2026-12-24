@@ -148,6 +148,7 @@ static void vm_pkpm_species_write_mom(
   gkyl_vlasov_app *app, struct vlasov_species *s, double tm, int frame
 );
 static void vm_pkpm_species_write_integrated_mom(gkyl_vlasov_app *app, struct vlasov_species *s);
+static double vm_pkpm_fluid_species_energy_local(gkyl_vlasov_app *app, struct vm_fluid_species *fl);
 static double vm_pkpm_species_wall_loss_rate(gkyl_vlasov_app *app, const struct vlasov_species *s);
 static struct gkyl_app_restart_status vm_pkpm_species_read_from_frame(
   gkyl_vlasov_app *app, struct vlasov_species *s, int frame
@@ -359,6 +360,7 @@ vlasov_pkpm_species_init(
   sp->discard_step_func = vm_pkpm_species_discard_step;
   // diagnostics, output and restart of the species as a whole
   sp->calc_integrated_mom_func = vm_pkpm_species_calc_integrated_mom;
+  sp->fluid->energy_local_func = vm_pkpm_fluid_species_energy_local;
   sp->write_func = vm_pkpm_species_write;
   sp->write_mom_func = vm_pkpm_species_write_mom;
   sp->write_integrated_mom_func = vm_pkpm_species_write_integrated_mom;
@@ -2280,6 +2282,17 @@ vm_pkpm_species_write_mom(gkyl_vlasov_app *app, struct vlasov_species *s, double
 // are the parallel and perpendicular parts of the thermal energy from the kinetic moments, whose
 // sum equals column 5 (E carries 3 rho xi^2 / 2 and the blocks keep int (w^2 F + 2 G) dw = 3 at
 // the nodes).
+// Energy of a PKPM species over the cells of this rank: int E, the sum of columns 4 and 5 of
+// its integrated moments.
+static double
+vm_pkpm_fluid_species_energy_local(gkyl_vlasov_app *app, struct vm_fluid_species *fl)
+{
+  double avals[10];
+  gkyl_dg_calc_average_range(&app->basis, 9, fl->integ_mom, 4, fl->fluid, app->local);
+  vm_fluid_species_integ_mom_sum_local(app, fl, avals);
+  return avals[9];
+}
+
 static void
 vm_pkpm_species_calc_integrated_mom(gkyl_vlasov_app *app, struct vlasov_species *s, double tm)
 {
