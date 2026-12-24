@@ -1,16 +1,19 @@
 -- Two black holes in three dimensions for the first-order Bona-Masso vacuum Einstein equations:
 -- Brill-Lindquist data (time-symmetric and conformally flat, with the lapse of the
 -- gkyl_gr_brill_lindquist object and zero shift) for masses 0.5 at (-2.5, 0, 0) and (2.5, 0, 0) in
--- the box [-5, 5]^3, with 1+log slicing and the shift held at zero; HLL flux, 48^3 cells, copy
--- edges, to t = 10. The cells whose centre lies within r = 2 M of a hole are excised (zero state),
--- and a cell whose lapse is below 0.3 is frozen (excision_threshold): its faces carry no waves and
--- it takes no source. The state is [gamma_ij, alpha, K_ij, D_kij, A_k, V_i, beta^i, B_k^i].
--- Figures of merit (48^3 cells, 33 steps; 64^3 cells, 44 steps, in parentheses): 704 (1824) cells
--- are excised, and 1104 (2608) are frozen at t = 0 and 1104 (2608) at t = 10. Over the cells
+-- the box [-5, 5]^3, with 1+log slicing and the shift held at zero; HLL flux, 48 x 48 x 48 cells,
+-- copy edges, to t = 10. The data are the zero state at the quadrature points (eight Gauss points a
+-- cell) within the horizon of either hole, the object's default excision radius alpha_i / (1 +
+-- alpha_j / d) = 0.228 (alpha_i the coefficients of its conformal factor, d the separation), so the
+-- cells wholly within one hold the zero state (excised), and a cell whose lapse is below 0.3 is
+-- frozen (excision_threshold): its faces carry no waves and it takes no source. The state is
+-- [gamma_ij, alpha, K_ij, D_kij, A_k, V_i, beta^i, B_k^i].
+-- Figures of merit (48 x 48 x 48 cells, 36 steps; 64 x 64 x 64 cells, 48 steps, in parentheses): 0
+-- (16) cells are excised, and 64 (176) are frozen at t = 0 and 64 (176) at t = 10. Over the cells
 -- farther than 1 from every frozen cell and than 1.5 from the faces, at t = 10, the lapse lies in
--- [0.896, 1.014] ([0.892, 1.014]), and the largest |D_kij - d_k gamma_ij / 2| and |A_k - d_k
--- ln(alpha)|, by centred differences of the cell averages, are 4.3e-2 and 2.0e-2 (3.9e-2 and
--- 1.5e-2). Lua twin of creg/rt_vacuum_einstein_brill_lindquist_3x.c.
+-- [0.747, 0.886] ([0.740, 0.879]), and the largest |D_kij - d_k gamma_ij / 2| and |A_k - d_k
+-- ln(alpha)|, by centred differences of the cell averages, are 6.8e-2 and 1.7e-2 (7.1e-2 and
+-- 1.3e-2). Lua twin of creg/rt_vacuum_einstein_brill_lindquist_3x.c.
 
 local Moments = G0.Moments
 

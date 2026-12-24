@@ -509,6 +509,8 @@ lw_spacetime_brill_lindquist_new(lua_State *L)
     .pos_x2 = glua_tbl_get_number(L, "posX2", 0.0),
     .pos_y2 = glua_tbl_get_number(L, "posY2", 0.0),
     .pos_z2 = glua_tbl_get_number(L, "posZ2", 0.0),
+    .excision_radius1 = glua_tbl_get_number(L, "excisionRadius1", 0.0),
+    .excision_radius2 = glua_tbl_get_number(L, "excisionRadius2", 0.0),
     .use_gpu = false,
   };
   return lw_spacetime_metric_push(L, gkyl_gr_brill_lindquist_inew(&inp));

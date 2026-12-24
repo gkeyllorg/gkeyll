@@ -2,9 +2,10 @@
 -- equations: mass M = 0.5 and dimensionless spin -0.3 at the centre of the box [-5, 5]^3, from the
 -- data of the stationary Cartesian Kerr-Schild slice (extrinsic curvature in York's sign), with
 -- 1+log slicing and the shift at its Kerr-Schild value (zero flux and zero source); HLL flux, 48^3
--- cells, copy edges, to t = 10. The cells whose centre lies within the outer horizon are excised
--- (zero state), and a cell whose lapse is below 0.3 is frozen (excision_threshold): its faces carry
--- no waves and it takes no source. The state is [gamma-tilde_ij, alpha, K_ij, D-tilde_kij, A_k,
+-- cells, copy edges, to t = 10. The data are the zero state at the quadrature points (eight Gauss
+-- points a cell) within the outer horizon, so the cells wholly within it hold the zero state
+-- (excised), and a cell whose lapse is below 0.3 is frozen (excision_threshold): its faces carry no
+-- waves and it takes no source. The state is [gamma-tilde_ij, alpha, K_ij, D-tilde_kij, A_k,
 -- V-tilde_i, beta^i, B_k^i, W, d_i W, d_i d_j W], with gamma-tilde = psi^-4 gamma, psi =
 -- det(gamma)^(1/12) and W = psi^-2 of the initial data, which the equations hold fixed.
 -- Plain-system counterpart, with radiative edges and the Gamma-driver, neither of which the

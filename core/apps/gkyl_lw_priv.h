@@ -165,7 +165,9 @@ void gkyl_lw_get_geometry(
  * - G0.<app>.Spacetime.NeutronStar.new { mass = 1, spin = 0, massQuadrupole = 0,
  *   spinOctupole = 0, massHexadecapole = 0, posX = 0, posY = 0, posZ = 0 }.
  * - G0.<app>.Spacetime.BrillLindquist.new { mass1 = 1, mass2 = 1, posX1 = 0, posY1 = 0,
- *   posZ1 = 0, posX2 = 0, posY2 = 0, posZ2 = 0 }.
+ *   posZ1 = 0, posX2 = 0, posY2 = 0, posZ2 = 0, excisionRadius1 = 0, excisionRadius2 = 0 }:
+ *   excisionRadius1 and excisionRadius2 (default: the horizon of each hole) are the coordinate radii
+ *   of the excision regions about the two holes.
  * A metric object has the methods, each at a time and a point (t, x, y, z) of the Cartesian-like
  * coordinates of the spacetime: spatialMetricTensor, invSpatialMetricTensor,
  * spatialMetricDeterminant, lapseFunction, shiftVector, excisionRegion, conformalFactor,

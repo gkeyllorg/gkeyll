@@ -6,6 +6,18 @@
 #include <gkyl_gr_brill_lindquist.h>
 #include <gkyl_gr_spacetime_diff.h>
 
+// Coefficient alpha_a of hole a (mass mass_a) in the conformal factor 1 + sum_i alpha_i / r_i of the
+// spatial metric, with the other hole of mass mass_b at the distance radial_12.
+static double
+brill_lindquist_alpha(double mass_a, double mass_b, double radial_12)
+{
+  return -(0.25 * ((2.0 * radial_12) + mass_b - mass_a)) +
+         ((0.25 * radial_12) * sqrt(
+                                 4.0 + ((4.0 / radial_12) * (mass_a + mass_b)) +
+                                 (((mass_a - mass_b) / radial_12) * (mass_a - mass_b) / radial_12)
+                               ));
+}
+
 double
 brill_lindquist_phi(
   const struct gkyl_gr_spacetime *spacetime, const double x, const double y, const double z
@@ -36,18 +48,8 @@ brill_lindquist_phi(
     ((x - pos_x2) * (x - pos_x2)) + ((y - pos_y2) * (y - pos_y2)) + ((z - pos_z2) * (z - pos_z2))
   );
 
-  double alpha1 =
-    -(0.25 * ((2.0 * radial_12) + mass2 - mass1)) +
-    ((0.25 * radial_12) * sqrt(
-                            4.0 + ((4.0 / radial_12) * (mass1 + mass2)) +
-                            (((mass1 - mass2) / radial_12) * (mass1 - mass2) / radial_12)
-                          ));
-  double alpha2 =
-    -(0.25 * ((2.0 * radial_12) + mass1 - mass2)) +
-    ((0.25 * radial_12) * sqrt(
-                            4.0 + ((4.0 / radial_12) * (mass1 + mass2)) +
-                            (((mass1 - mass2) / radial_12) * (mass1 - mass2) / radial_12)
-                          ));
+  double alpha1 = brill_lindquist_alpha(mass1, mass2, radial_12);
+  double alpha2 = brill_lindquist_alpha(mass2, mass1, radial_12);
 
   return 8.0 * ((alpha1 / radial_1) + (alpha2 / radial_2));
 }
@@ -82,18 +84,8 @@ brill_lindquist_psi(
     ((x - pos_x2) * (x - pos_x2)) + ((y - pos_y2) * (y - pos_y2)) + ((z - pos_z2) * (z - pos_z2))
   );
 
-  double alpha1 =
-    -(0.25 * ((2.0 * radial_12) + mass2 - mass1)) +
-    ((0.25 * radial_12) * sqrt(
-                            4.0 + ((4.0 / radial_12) * (mass1 + mass2)) +
-                            (((mass1 - mass2) / radial_12) * (mass1 - mass2) / radial_12)
-                          ));
-  double alpha2 =
-    -(0.25 * ((2.0 * radial_12) + mass1 - mass2)) +
-    ((0.25 * radial_12) * sqrt(
-                            4.0 + ((4.0 / radial_12) * (mass1 + mass2)) +
-                            (((mass1 - mass2) / radial_12) * (mass1 - mass2) / radial_12)
-                          ));
+  double alpha1 = brill_lindquist_alpha(mass1, mass2, radial_12);
+  double alpha2 = brill_lindquist_alpha(mass2, mass1, radial_12);
 
   double beta1 = alpha1 * ((radial_12 + alpha1 - alpha2) / (radial_12 + alpha1 + alpha2));
   double beta2 = alpha2 * ((radial_12 + alpha2 - alpha1) / (radial_12 + alpha1 + alpha2));
@@ -134,8 +126,8 @@ brill_lindquist_spacetime_metric_tensor(
     for (int j = 0; j < 4; j++) {
       if (i == j) {
         if (i == 0) {
-          (*spacetime_metric_tensor)[i][j] = -((1.0 - (0.125 * psi)) / (1.0 + (0.5 * phi))) *
-                                             ((1.0 - (0.125 * psi)) / (1.0 + (0.5 * phi)));
+          (*spacetime_metric_tensor)[i][j] = -((1.0 - (0.125 * psi)) / (1.0 + (0.125 * phi))) *
+                                             ((1.0 - (0.125 * psi)) / (1.0 + (0.125 * phi)));
         } else {
           (*spacetime_metric_tensor)[i][j] = (1.0 + (0.125 * phi)) * (1.0 + (0.125 * phi)) *
                                              (1.0 + (0.125 * phi)) * (1.0 + (0.125 * phi));
@@ -156,7 +148,11 @@ brill_lindquist_lapse_function(
   double phi = brill_lindquist_phi(spacetime, x, y, z);
   double psi = brill_lindquist_psi(spacetime, x, y, z);
 
-  *lapse_function = (1.0 - (0.125 * psi)) / (1.0 + (0.5 * phi));
+  // With phi = 8 sum_i alpha_i / r_i and psi = 8 sum_i beta_i / r_i, the lapse is
+  // (1 - sum_i beta_i / r_i) / (1 + sum_i alpha_i / r_i), the denominator being the conformal
+  // factor of the spatial metric (1 + phi / 8)^4 delta_ij; for one hole of mass m (alpha_1 = beta_1
+  // = m / 2) it is the isotropic Schwarzschild lapse (1 - m / 2r) / (1 + m / 2r).
+  *lapse_function = (1.0 - (0.125 * psi)) / (1.0 + (0.125 * phi));
 }
 
 static void
@@ -186,11 +182,8 @@ brill_lindquist_excision_region(
     ((x - pos_x2) * (x - pos_x2)) + ((y - pos_y2) * (y - pos_y2)) + ((z - pos_z2) * (z - pos_z2))
   );
 
-  if (r1 <= 2.0 * mass1 || r2 <= 2.0 * mass2) {
-    *in_excision_region = true;
-  } else {
-    *in_excision_region = false;
-  }
+  *in_excision_region = (r1 <= brill_lindquist->excision_radius1) ||
+                        (r2 <= brill_lindquist->excision_radius2);
 }
 
 // Spacing of the differences of the metric-point derivatives.
@@ -256,6 +249,22 @@ gkyl_gr_brill_lindquist_inew(const struct gkyl_gr_brill_lindquist_inp *inp)
   gr_brill_lindquist->pos_x2 = inp->pos_x2;
   gr_brill_lindquist->pos_y2 = inp->pos_y2;
   gr_brill_lindquist->pos_z2 = inp->pos_z2;
+
+  // By default each hole's excision radius is alpha_i / (1 + alpha_j / d), d the separation: the
+  // throat of (1 + alpha_j / d) + alpha_i / r_i, the conformal factor near hole i. For one hole it
+  // is the horizon m / 2; for two it approximates the mean coordinate radius of the minimal surface
+  // (the horizon of this time-symmetric slice).
+  double radial_12 = sqrt(
+    ((inp->pos_x1 - inp->pos_x2) * (inp->pos_x1 - inp->pos_x2)) +
+    ((inp->pos_y1 - inp->pos_y2) * (inp->pos_y1 - inp->pos_y2)) +
+    ((inp->pos_z1 - inp->pos_z2) * (inp->pos_z1 - inp->pos_z2))
+  );
+  double alpha1 = brill_lindquist_alpha(inp->mass1, inp->mass2, radial_12);
+  double alpha2 = brill_lindquist_alpha(inp->mass2, inp->mass1, radial_12);
+  gr_brill_lindquist->excision_radius1 =
+    inp->excision_radius1 > 0.0 ? inp->excision_radius1 : alpha1 / (1.0 + (alpha2 / radial_12));
+  gr_brill_lindquist->excision_radius2 =
+    inp->excision_radius2 > 0.0 ? inp->excision_radius2 : alpha2 / (1.0 + (alpha1 / radial_12));
 
   gr_brill_lindquist->spacetime.spatial_metric_tensor_func = brill_lindquist_spatial_metric_tensor;
   gr_brill_lindquist->spacetime.spacetime_metric_tensor_func =

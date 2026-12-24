@@ -2076,15 +2076,80 @@ test_gr_spacetime_brill_lindquist_ho()
         gkyl_free(spacetime_christoffel);
         gkyl_free(spacetime_metric_cov_der);
       } else {
+        // The hole centres lie inside the horizons (coordinate radius about 0.23), the points
+        // at distance 1 outside.
         bool in_excision_region;
         spacetime->excision_region_func(spacetime, 0.0, x, y, 0.0, &in_excision_region);
 
-        TEST_CHECK((in_excision_region == true));
+        double r_min =
+          fmin(sqrt(((x - 3.0) * (x - 3.0)) + (y * y)), sqrt(((x + 3.0) * (x + 3.0)) + (y * y)));
+        TEST_CHECK((in_excision_region == (r_min < 0.5)));
       }
     }
   }
 
   gkyl_gr_spacetime_release(spacetime);
+}
+
+// Brill-Lindquist data with one massless hole: the isotropic Schwarzschild slice of the other,
+// against the isotropic black hole object without spin (lapse, spatial and spacetime metric,
+// excision region by default the interior of the horizon r = M / 2), inside and outside it.
+void
+test_gr_spacetime_brill_lindquist_one_hole_ho()
+{
+  double mass = 0.5;
+  double pos_x = 0.1, pos_y = -0.2, pos_z = 0.05;
+
+  struct gkyl_gr_spacetime *brill_lindquist =
+    gkyl_gr_brill_lindquist_new(false, mass, 0.0, pos_x, pos_y, pos_z, 6.0, 0.0, 0.0);
+  struct gkyl_gr_spacetime *isotropic =
+    gkyl_gr_blackhole_isotropic_new(false, mass, 0.0, pos_x, pos_y, pos_z);
+
+  for (int x_ind = -6; x_ind < 7; x_ind++) {
+    for (int y_ind = -6; y_ind < 7; y_ind++) {
+      for (int z_ind = -6; z_ind < 7; z_ind++) {
+        double x = 0.3 * x_ind, y = 0.3 * y_ind, z = 0.3 * z_ind;
+
+        double lapse_bl, lapse_iso;
+        brill_lindquist->lapse_function_func(brill_lindquist, 0.0, x, y, z, &lapse_bl);
+        isotropic->lapse_function_func(isotropic, 0.0, x, y, z, &lapse_iso);
+        TEST_CHECK(gkyl_compare(lapse_bl, lapse_iso, 1e-12));
+
+        bool excised_bl, excised_iso;
+        brill_lindquist->excision_region_func(brill_lindquist, 0.0, x, y, z, &excised_bl);
+        isotropic->excision_region_func(isotropic, 0.0, x, y, z, &excised_iso);
+        TEST_CHECK(excised_bl == excised_iso);
+
+        double gam_bl[3][3], gam_iso[3][3];
+        double *gam_bl_rows[3] = {gam_bl[0], gam_bl[1], gam_bl[2]};
+        double *gam_iso_rows[3] = {gam_iso[0], gam_iso[1], gam_iso[2]};
+        double **gam_bl_ptr = gam_bl_rows, **gam_iso_ptr = gam_iso_rows;
+        brill_lindquist->spatial_metric_tensor_func(brill_lindquist, 0.0, x, y, z, &gam_bl_ptr);
+        isotropic->spatial_metric_tensor_func(isotropic, 0.0, x, y, z, &gam_iso_ptr);
+
+        double g_bl[4][4], g_iso[4][4];
+        double *g_bl_rows[4] = {g_bl[0], g_bl[1], g_bl[2], g_bl[3]};
+        double *g_iso_rows[4] = {g_iso[0], g_iso[1], g_iso[2], g_iso[3]};
+        double **g_bl_ptr = g_bl_rows, **g_iso_ptr = g_iso_rows;
+        brill_lindquist->spacetime_metric_tensor_func(brill_lindquist, 0.0, x, y, z, &g_bl_ptr);
+        isotropic->spacetime_metric_tensor_func(isotropic, 0.0, x, y, z, &g_iso_ptr);
+
+        for (int i = 0; i < 3; i++) {
+          for (int j = 0; j < 3; j++) {
+            TEST_CHECK(gkyl_compare(gam_bl[i][j], gam_iso[i][j], 1e-12));
+          }
+        }
+        for (int i = 0; i < 4; i++) {
+          for (int j = 0; j < 4; j++) {
+            TEST_CHECK(gkyl_compare(g_bl[i][j], g_iso[i][j], 1e-12));
+          }
+        }
+      }
+    }
+  }
+
+  gkyl_gr_spacetime_release(brill_lindquist);
+  gkyl_gr_spacetime_release(isotropic);
 }
 
 // Excision region of a Kerr black hole: the interior of the outer horizon in the Kerr-Schild
@@ -2342,6 +2407,7 @@ TEST_LIST = {
   {"gr_spacetime_neutronstar_static_ho", test_gr_spacetime_neutronstar_static_ho},
   {"gr_spacetime_neutronstar_spinning_ho", test_gr_spacetime_neutronstar_spinning_ho},
   {"gr_spacetime_brill_lindquist_ho", test_gr_spacetime_brill_lindquist_ho},
+  {"gr_spacetime_brill_lindquist_one_hole_ho", test_gr_spacetime_brill_lindquist_one_hole_ho},
   {"gr_spacetime_generic_ho", test_gr_spacetime_generic_ho},
   {"gr_spacetime_hole_point_ho", test_gr_spacetime_hole_point_ho},
   {NULL, NULL}

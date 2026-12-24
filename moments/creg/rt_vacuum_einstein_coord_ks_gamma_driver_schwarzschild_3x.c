@@ -3,9 +3,10 @@
 // Cartesian Kerr-Schild slice (extrinsic curvature in York's sign), with 1+log slicing and the
 // integrated Gamma-driver (c = 0.375, the square of the ratio of the shift speed to the gauge
 // speed, so mu = 0.75 alpha, and eta = 1) from the Kerr-Schild shift; HLL flux, 48^3 cells,
-// radiative edges, to t = 50. The cells whose centre lies within the outer horizon are excised
-// (zero state), and a cell whose lapse is below 0.3 is frozen (excision_threshold): its faces carry
-// no waves and it takes no source. The state is [gamma_ij, alpha, K_ij, D_kij, A_k, V_i, beta^i,
+// radiative edges, to t = 50. The data are the zero state at the quadrature points (eight Gauss
+// points a cell) within the outer horizon, so the cells wholly within it hold the zero state
+// (excised), and a cell whose lapse is below 0.3 is frozen (excision_threshold): its faces carry no
+// waves and it takes no source. The state is [gamma_ij, alpha, K_ij, D_kij, A_k, V_i, beta^i,
 // B_k^i].
 // Figures of merit (48 x 48 x 48 cells, 204 steps; 64 x 64 x 64 cells, 271 steps, in parentheses):
 // 352 (912) cells are excised, and 432 (1064) are frozen at t = 0 and 1064 (3184) at t = 50. Over

@@ -19,6 +19,9 @@ struct gr_brill_lindquist {
   double pos_x2; // Position of the second black hole (x-direction).
   double pos_y2; // Position of the second black hole (y-direction).
   double pos_z2; // Position of the second black hole (z-direction).
+
+  double excision_radius1; // Radius of the excision region about the first black hole.
+  double excision_radius2; // Radius of the excision region about the second black hole.
 };
 
 // Input context, packaged as a struct.
@@ -35,6 +38,11 @@ struct gkyl_gr_brill_lindquist_inp {
   double pos_x2; // Position of the second black hole (x-direction).
   double pos_y2; // Position of the second black hole (y-direction).
   double pos_z2; // Position of the second black hole (z-direction).
+
+  // Coordinate radius of the excision region about the first black hole (0: its horizon).
+  double excision_radius1;
+  // Coordinate radius of the excision region about the second black hole (0: its horizon).
+  double excision_radius2;
 };
 
 /**
