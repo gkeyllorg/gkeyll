@@ -187,6 +187,12 @@ struct gkyl_moment_spacetime {
   double excision_threshold;
   enum gkyl_spacetime_slicing spacetime_slicing; // Slicing condition (default: geodesic).
   enum gkyl_spacetime_evolution spacetime_evolution; // Evolution system (default: Ricci).
+  enum gkyl_spacetime_shift_condition shift_condition; // Shift condition (default: held).
+  // Square c of the ratio of the shift speed to the gauge speed (default: 0.375; the coefficient of
+  // the Gamma-driver is mu = c f(alpha) alpha^2, f the slicing function) and damping rate eta
+  // (default: 0) of the Gamma-driver.
+  double shift_driver_c;
+  double shift_driver_eta;
   bool use_conformal; // Whether the equation object is that of the conformal system.
   enum gkyl_wv_vacuum_einstein_rp rp_type; // Riemann solver of either system (default: HLL).
   enum gkyl_wave_limiter limiter; // Limiter of the evolved spacetime (default: monotonized centered).
@@ -199,8 +205,10 @@ struct gkyl_moment_spacetime {
   // Initial condition of the evolved spacetime (GKYL_PROJ_FUNC), a function of the coordinates
   // that gives the state of the equation object.
   void (*init)(double t, const double *xn, double *fout, void *ctx);
-  // Boundary conditions of the physical edges of the evolved spacetime, as those of a species (but
-  // the no-slip wall).
+  // Boundary conditions of the physical edges of the evolved spacetime: copy, reflect, function,
+  // fixed-function, skip and wedge, as those of a species, and, for the plain system in three
+  // dimensions, radiative (GKYL_SPECIES_RADIATIVE: the departure from flat space falls off as that
+  // of an isolated source at the origin).
   struct gkyl_moment_species_bcs bcx, bcy, bcz;
 };
 

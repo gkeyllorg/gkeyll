@@ -1,18 +1,20 @@
-// Schwarzschild black hole in three dimensions for the first-order Bona-Masso vacuum Einstein
-// equations: mass M = 0.5 at the centre of the box [-5, 5]^3, from the data of the stationary
-// Cartesian Kerr-Schild slice (extrinsic curvature in York's sign), with 1+log slicing and the
-// shift at its Kerr-Schild value (zero flux and zero source); HLL flux, 48^3 cells, copy edges, to
-// t = 10. The cells whose centre lies within the outer horizon are excised (zero state), and a cell
-// whose lapse is below 0.3 is frozen (excision_threshold): its faces carry no waves and it takes no
-// source. The state is [gamma_ij, alpha, K_ij, D_kij, A_k, V_i, beta^i, B_k^i].
-// Figures of merit (48^3 cells, 40 steps; 64^3 cells, 55 steps, in parentheses): 352 (912) cells
-// are excised, and 432 (1064) are frozen at t = 0 and 528 (1560) at t = 10. Over the cells farther
-// than 1 from every frozen cell and than 1.5 from the faces, at t = 10, the lapse lies in [0.533,
-// 0.681] ([0.549, 0.703]), and the largest |D_kij - d_k gamma_ij / 2| and |A_k - d_k ln(alpha)|, by
-// centred differences of the cell averages, are 1.7e-1 and 1.7e-2 (1.4e-1 and 1.5e-2). Over the
-// same cells the largest change of the shift, which the HLL flux diffuses, is 1.1e-1 (7.3e-2),
-// where |beta^i| reaches 0.33 (0.32). Lua twin:
-// luareg/rt_vacuum_einstein_coord_ks_schwarzschild_3x.lua.
+// Kerr black hole in three dimensions for the first-order Bona-Masso vacuum Einstein equations:
+// mass M = 0.5 and dimensionless spin -0.3 at the centre of the box [-5, 5]^3, from the data of the
+// stationary Cartesian Kerr-Schild slice (extrinsic curvature in York's sign), with 1+log slicing
+// and the integrated Gamma-driver (c = 0.375, the square of the ratio of the shift speed to the
+// gauge speed, so mu = 0.75 alpha, and eta = 1) from the Kerr-Schild shift; HLL flux, 48^3 cells,
+// radiative edges, to t = 50. The cells whose centre lies within the outer horizon are excised
+// (zero state), and a cell whose lapse is below 0.3 is frozen (excision_threshold): its faces carry
+// no waves and it takes no source. The state is [gamma_ij, alpha, K_ij, D_kij, A_k, V_i, beta^i,
+// B_k^i].
+// Figures of merit (48 x 48 x 48 cells, 204 steps; 64 x 64 x 64 cells, 271 steps, in parentheses):
+// 304 (856) cells are excised, and 408 (1000) are frozen at t = 0 and 1064 (3176) at t = 50. Over
+// the cells farther than 1 from every frozen cell and than 1.5 from the faces, at t = 50, the lapse
+// lies in [0.879, 0.914] ([0.873, 0.933]), and the largest |D_kij - d_k gamma_ij / 2| and |A_k -
+// d_k ln(alpha)|, by centred differences of the cell averages, are 1.3e-2 and 1.1e-2 (2.3e-2 and
+// 2.6e-2). Over the same cells the shift has moved from its Kerr-Schild value by up to 3.0e-1
+// (2.5e-1), and |beta^i| is at most 9.2e-3 (4.5e-2). Lua twin:
+// luareg/rt_vacuum_einstein_coord_ks_gamma_driver_kerr_3x.lua.
 
 #include <math.h>
 #include <stdio.h>
@@ -36,7 +38,7 @@
 
 #include <rt_arg_parse.h>
 
-struct einstein_schwarzschild_ctx {
+struct einstein_kerr_ctx {
   // Spacetime parameters (using geometric units).
   double mass; // Mass of the black hole.
   double spin; // Spin of the black hole.
@@ -52,6 +54,9 @@ struct einstein_schwarzschild_ctx {
   double excision_threshold; // Excision threshold (lapse).
   enum gkyl_spacetime_slicing spacetime_slicing; // Spacetime slicing condition.
   enum gkyl_spacetime_evolution spacetime_evolution; // Spacetime evolution system.
+  enum gkyl_spacetime_shift_condition shift_condition; // Spacetime shift condition.
+  double shift_driver_c; // Square of the ratio of the shift speed to the gauge speed.
+  double shift_driver_eta; // Damping rate of the Gamma-driver.
 
   // Simulation parameters.
   int Nx; // Cell count (x-direction).
@@ -70,12 +75,12 @@ struct einstein_schwarzschild_ctx {
   int num_failures_max; // Maximum allowable number of consecutive small time-steps.
 };
 
-struct einstein_schwarzschild_ctx
+struct einstein_kerr_ctx
 create_ctx(void)
 {
   // Spacetime parameters (using geometric units).
   double mass = 0.5; // Mass of the black hole.
-  double spin = 0.0; // Spin of the black hole.
+  double spin = -0.3; // Spin of the black hole.
 
   double pos_x = 0.0; // Position of the black hole (x-direction).
   double pos_y = 0.0; // Position of the black hole (y-direction).
@@ -91,6 +96,10 @@ create_ctx(void)
     GKYL_1PLUSLOG_SLICING; // Spacetime slicing condition.
   enum gkyl_spacetime_evolution spacetime_evolution =
     GKYL_EINSTEIN_EVOLUTION; // Spacetime evolution system.
+  enum gkyl_spacetime_shift_condition shift_condition =
+    GKYL_GAMMA_DRIVER_SHIFT; // Spacetime shift condition.
+  double shift_driver_c = 0.375; // Square of the ratio of the shift speed to the gauge speed.
+  double shift_driver_eta = 1.0; // Damping rate of the Gamma-driver.
 
   // Simulation parameters.
   int Nx = 48; // Cell count (x-direction).
@@ -101,14 +110,14 @@ create_ctx(void)
   double Lz = 10.0; // Domain size (z-direction).
   double cfl_frac = 0.8; // CFL coefficient.
 
-  double t_end = 10.0; // Final simulation time.
+  double t_end = 50.0; // Final simulation time.
   int num_frames = 1; // Number of output frames.
   int field_energy_calcs = INT_MAX; // Number of times to calculate field energy.
   int integrated_mom_calcs = INT_MAX; // Number of times to calculate integrated moments.
   double dt_failure_tol = 1.0e-4; // Minimum allowable fraction of initial time-step.
   int num_failures_max = 20; // Maximum allowable number of consecutive small time-steps.
 
-  struct einstein_schwarzschild_ctx ctx = {
+  struct einstein_kerr_ctx ctx = {
     .mass = mass,
     .spin = spin,
     .pos_x = pos_x,
@@ -118,6 +127,9 @@ create_ctx(void)
     .excision_threshold = excision_threshold,
     .spacetime_slicing = spacetime_slicing,
     .spacetime_evolution = spacetime_evolution,
+    .shift_condition = shift_condition,
+    .shift_driver_c = shift_driver_c,
+    .shift_driver_eta = shift_driver_eta,
     .Nx = Nx,
     .Ny = Ny,
     .Nz = Nz,
@@ -156,7 +168,7 @@ main(int argc, char **argv)
   // communicator selects this rank's device).
   struct gkyl_comm *comm = gkyl_moment_comms_new(app_args.use_mpi, app_args.use_gpu, false, stderr);
 
-  struct einstein_schwarzschild_ctx ctx = create_ctx(); // Context for initialization functions.
+  struct einstein_kerr_ctx ctx = create_ctx(); // Context for initialization functions.
 
   int NX = APP_ARGS_CHOOSE(app_args.xcells[0], ctx.Nx);
   int NY = APP_ARGS_CHOOSE(app_args.xcells[1], ctx.Ny);
@@ -165,7 +177,7 @@ main(int argc, char **argv)
   // Create global range.
   // Moment app.
   struct gkyl_moment app_inp = {
-    .name = "vacuum_einstein_schwarzschild_3x",
+    .name = "vacuum_einstein_gamma_driver_kerr_3x",
 
     .ndim = 3,
     .lower = {-0.5 * ctx.Lx, -0.5 * ctx.Ly, -0.5 * ctx.Lz},
@@ -187,11 +199,17 @@ main(int argc, char **argv)
         .excision_threshold = ctx.excision_threshold,
         .spacetime_slicing = ctx.spacetime_slicing,
         .spacetime_evolution = ctx.spacetime_evolution,
+        .shift_condition = ctx.shift_condition,
+        .shift_driver_c = ctx.shift_driver_c,
+        .shift_driver_eta = ctx.shift_driver_eta,
         .proj_id = GKYL_PROJ_GR_SPACETIME,
         .metric = ctx.spacetime,
-        .bcx = {.lower = {.type = GKYL_SPECIES_COPY}, .upper = {.type = GKYL_SPECIES_COPY}},
-        .bcy = {.lower = {.type = GKYL_SPECIES_COPY}, .upper = {.type = GKYL_SPECIES_COPY}},
-        .bcz = {.lower = {.type = GKYL_SPECIES_COPY}, .upper = {.type = GKYL_SPECIES_COPY}},
+        .bcx =
+          {.lower = {.type = GKYL_SPECIES_RADIATIVE}, .upper = {.type = GKYL_SPECIES_RADIATIVE}},
+        .bcy =
+          {.lower = {.type = GKYL_SPECIES_RADIATIVE}, .upper = {.type = GKYL_SPECIES_RADIATIVE}},
+        .bcz =
+          {.lower = {.type = GKYL_SPECIES_RADIATIVE}, .upper = {.type = GKYL_SPECIES_RADIATIVE}},
       },
 
     .scheme_type = GKYL_MOMENT_WAVE_PROP,

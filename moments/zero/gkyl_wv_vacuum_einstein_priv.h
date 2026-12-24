@@ -16,7 +16,37 @@ struct wv_vacuum_einstein {
   double excision_threshold; // Excision threshold (lapse).
   enum gkyl_spacetime_slicing spacetime_slicing; // Spacetime slicing condition.
   enum gkyl_spacetime_evolution spacetime_evolution; // Spacetime evolution system.
+  enum gkyl_spacetime_shift_condition shift_condition; // Shift condition.
+  double shift_driver_c; // Square of the ratio of the shift speed to the gauge speed.
+  double shift_driver_eta; // Damping rate of the shift in the Gamma-driver.
 };
+
+/**
+* Coefficient mu = c f(alpha) alpha^2 of the contracted Christoffel symbol in the Gamma-driver, f
+* the slicing function (0 geodesic, 1 harmonic, 2 / alpha 1+log), so that the shift speed
+* sqrt(mu gamma^nn) is sqrt(c) times the gauge speed alpha sqrt(f gamma^nn).
+*
+* @param shift_driver_c Square of the ratio of the shift speed to the gauge speed.
+* @param spacetime_slicing Spacetime slicing condition.
+* @param lapse Lapse function.
+* @return Coefficient mu of the Gamma-driver.
+*/
+GKYL_CU_DH static inline double
+gkyl_vacuum_einstein_gamma_driver_mu(
+  double shift_driver_c, enum gkyl_spacetime_slicing spacetime_slicing, double lapse
+)
+{
+  double slicing_func_lapse_sq = 0.0;
+  if (spacetime_slicing == GKYL_GEODESIC_SLICING) {
+    slicing_func_lapse_sq = 0.0;
+  } else if (spacetime_slicing == GKYL_HARMONIC_SLICING) {
+    slicing_func_lapse_sq = lapse * lapse;
+  } else if (spacetime_slicing == GKYL_1PLUSLOG_SLICING) {
+    slicing_func_lapse_sq = 2.0 * lapse;
+  }
+
+  return shift_driver_c * slicing_func_lapse_sq;
+}
 
 /**
 * Is the state excised? A cell is excised where its lapse is below the excision threshold, and,
@@ -39,12 +69,35 @@ gkyl_vacuum_einstein_is_excised(double excision_threshold, const double q[64])
 * @param excision_threshold Excision threshold (lapse).
 * @param spacetime_slicing Spacetime slicing condition.
 * @param spacetime_evolution Spacetime evolution system.
+* @param shift_condition Shift condition.
+* @param shift_driver_c Square of the ratio of the shift speed to the gauge speed.
+* @param shift_driver_eta Damping rate of the shift in the Gamma-driver.
 * @param q Conserved variable vector.
 * @param flux Flux vector in direction 'dir' (output).
 */
 GKYL_CU_D void gkyl_vacuum_einstein_flux(
   double excision_threshold, enum gkyl_spacetime_slicing spacetime_slicing,
-  enum gkyl_spacetime_evolution spacetime_evolution, const double q[64], double flux[64]
+  enum gkyl_spacetime_evolution spacetime_evolution,
+  enum gkyl_spacetime_shift_condition shift_condition, double shift_driver_c,
+  double shift_driver_eta, const double q[64], double flux[64]
+);
+
+/**
+* Compute the rate of the shift under the integrated Gamma-driver without its advection:
+* mu G^i - eta beta^i, with G^i = gamma^il (gamma^jk D_ljk - 2 V_l) the contracted Christoffel
+* symbol of the spatial metric written with the auxiliary vector and mu = c f(alpha) alpha^2
+* (gkyl_vacuum_einstein_gamma_driver_mu).
+*
+* @param shift_driver_c Square of the ratio of the shift speed to the gauge speed.
+* @param shift_driver_eta Damping rate of the shift.
+* @param spacetime_slicing Spacetime slicing condition.
+* @param q Conserved variable vector.
+* @param inv_spatial_metric Inverse spatial metric tensor of q.
+* @param rate Rate of the shift without its advection (output).
+*/
+GKYL_CU_D void gkyl_vacuum_einstein_gamma_driver_rate(
+  double shift_driver_c, double shift_driver_eta, enum gkyl_spacetime_slicing spacetime_slicing,
+  const double q[64], const double inv_spatial_metric[3][3], double rate[3]
 );
 
 /**
@@ -63,12 +116,15 @@ GKYL_CU_D void gkyl_vacuum_einstein_inv_spatial_metric(
 *
 * @param excision_threshold Excision threshold (lapse).
 * @param spacetime_slicing Spacetime slicing condition.
+* @param shift_condition Shift condition.
+* @param shift_driver_c Square of the ratio of the shift speed to the gauge speed.
 * @param q Conserved variable vector.
 * @param num_dirs Number of coordinate directions, from the first.
 * @return Maximum absolute wave speed for a given q.
 */
 GKYL_CU_D static inline double gkyl_vacuum_einstein_max_abs_speed(
-  double excision_threshold, enum gkyl_spacetime_slicing spacetime_slicing, const double q[64],
+  double excision_threshold, enum gkyl_spacetime_slicing spacetime_slicing,
+  enum gkyl_spacetime_shift_condition shift_condition, double shift_driver_c, const double q[64],
   int num_dirs
 );
 

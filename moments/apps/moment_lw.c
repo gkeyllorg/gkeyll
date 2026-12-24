@@ -158,6 +158,10 @@ static const struct gkyl_str_int_pair spacetime_slicing_type[] = {
 static const struct gkyl_str_int_pair spacetime_evolution_type[] =
   {{"Ricci", GKYL_RICCI_EVOLUTION}, {"Einstein", GKYL_EINSTEIN_EVOLUTION}, {0, 0}};
 
+// Spacetime shift condition type -> enum map.
+static const struct gkyl_str_int_pair spacetime_shift_condition_type[] =
+  {{"Held", GKYL_HELD_SHIFT}, {"GammaDriver", GKYL_GAMMA_DRIVER_SHIFT}, {0, 0}};
+
 // Embedded boundary type -> enum map.
 static const struct gkyl_str_int_pair embed_geo_type[] = {
   {"Absorb", GKYL_EMBED_ABSORB}, {"Reflect", GKYL_EMBED_REFLECT}, {"CopyB", GKYL_EMBED_COPY_B},
@@ -248,6 +252,12 @@ void
 gkyl_register_spacetime_evolution_types(lua_State *L)
 {
   register_types(L, spacetime_evolution_type, "SpacetimeEvolution");
+}
+
+void
+gkyl_register_spacetime_shift_condition_types(lua_State *L)
+{
+  register_types(L, spacetime_shift_condition_type, "SpacetimeShiftCondition");
 }
 
 void
@@ -1895,16 +1905,23 @@ struct moment_spacetime_lw {
 
 // Keys of the Einstein equations of an evolved spacetime.
 static const char *const moment_spacetime_einstein_keys[] = {
-  "excisionThreshold", "spacetimeSlicing", "spacetimeEvolution", "useConformal", "rpType", 0
+  "excisionThreshold", "spacetimeSlicing", "spacetimeEvolution",
+  "shiftCondition",    "shiftDriverC",     "shiftDriverEta",
+  "useConformal",      "rpType",           0
 };
 
 // Spacetime.new { evolve = false, ... }: with evolve false, the fixed spacetime of
 // gkyl_lw_spacetime_new. With evolve true, the evolved spacetime: { evolve = true,
 // excisionThreshold = 0.0, spacetimeSlicing = G0.SpacetimeSlicing.Geodesic, spacetimeEvolution =
-// G0.SpacetimeEvolution.Ricci, useConformal = false, rpType = "hll", init = <function> or metric =
+// G0.SpacetimeEvolution.Ricci, shiftCondition = G0.SpacetimeShiftCondition.Held, shiftDriverC =
+// 0.375, shiftDriverEta = 0.0, useConformal = false, rpType = "hll", init = <function> or metric =
 // <metric>, limiter = G0.WaveLimiter.MonotonizedCentered, forceLowOrderFlux = false, excision =
-// false, bcx, bcy, bcz }, where rpType is one of "hll" or "lax". The app builds the equation
-// object of the Einstein equations (conformal with useConformal) from these. A metric sets the
+// false, bcx, bcy, bcz }, where rpType is one of "hll" or "lax", shiftDriverC is the square c of
+// the ratio of the shift speed to the gauge speed (the coefficient of the Gamma-driver is
+// c f(alpha) alpha^2, f the slicing function), and bcx, bcy, bcz take the species boundary
+// conditions but the no-slip wall and, for the plain system in three dimensions,
+// G0.SpeciesBc.bcRadiative. The app builds the equation object of the Einstein equations
+// (conformal with useConformal) from these. A metric sets the
 // initial data to the state of the equation object of that spacetime (GKYL_PROJ_GR_SPACETIME);
 // init (t, xn) gives the state.
 static int
@@ -1913,8 +1930,9 @@ moment_spacetime_lw_new(lua_State *L)
   if (glua_tbl_has_key(L, "equation")) {
     return luaL_error(
       L, "Spacetime: the app builds the equation object of an evolved spacetime from "
-         "\"excisionThreshold\", \"spacetimeSlicing\", \"spacetimeEvolution\", \"useConformal\" "
-         "and \"rpType\"; it takes no \"equation\"!"
+         "\"excisionThreshold\", \"spacetimeSlicing\", \"spacetimeEvolution\", "
+         "\"shiftCondition\", \"shiftDriverC\", \"shiftDriverEta\", \"useConformal\" and "
+         "\"rpType\"; it takes no \"equation\"!"
     );
   }
   if (!glua_tbl_get_bool(L, "evolve", false)) {
@@ -1925,8 +1943,9 @@ moment_spacetime_lw_new(lua_State *L)
     if (has_einstein_key) {
       return luaL_error(
         L, "Spacetime: the Einstein equations (\"excisionThreshold\", \"spacetimeSlicing\", "
-           "\"spacetimeEvolution\", \"useConformal\", \"rpType\") and the \"init\" function are "
-           "those of an evolved spacetime (evolve = true)!"
+           "\"spacetimeEvolution\", \"shiftCondition\", \"shiftDriverC\", \"shiftDriverEta\", "
+           "\"useConformal\", \"rpType\") and the \"init\" function are those of an evolved "
+           "spacetime (evolve = true)!"
       );
     }
     return gkyl_lw_spacetime_new(L);
@@ -1939,6 +1958,9 @@ moment_spacetime_lw_new(lua_State *L)
     glua_tbl_get_integer(L, "spacetimeSlicing", GKYL_GEODESIC_SLICING);
   mom_spacetime.spacetime_evolution =
     glua_tbl_get_integer(L, "spacetimeEvolution", GKYL_RICCI_EVOLUTION);
+  mom_spacetime.shift_condition = glua_tbl_get_integer(L, "shiftCondition", GKYL_HELD_SHIFT);
+  mom_spacetime.shift_driver_c = glua_tbl_get_number(L, "shiftDriverC", 0.375);
+  mom_spacetime.shift_driver_eta = glua_tbl_get_number(L, "shiftDriverEta", 0.0);
   mom_spacetime.use_conformal = glua_tbl_get_bool(L, "useConformal", false);
   const char *rp_str = glua_tbl_get_string(L, "rpType", "hll");
   mom_spacetime.rp_type =
@@ -3784,6 +3806,7 @@ gkyl_moment_lw_openlibs(lua_State *L)
   gkyl_register_spacetime_gauge_types(L);
   gkyl_register_spacetime_slicing_types(L);
   gkyl_register_spacetime_evolution_types(L);
+  gkyl_register_spacetime_shift_condition_types(L);
   gkyl_register_embed_geo_types(L);
 
   eqn_openlibs(L);

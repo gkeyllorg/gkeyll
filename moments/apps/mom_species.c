@@ -400,7 +400,8 @@ moment_species_init(
           break;
 
         default:
-          assert(false);
+          gkyl_exit("moment_species: the edges of a species take copy, reflect, no-slip, function, "
+                    "fixed-function, skip or wedge boundary conditions.");
           break;
       }
 
@@ -442,7 +443,8 @@ moment_species_init(
           break;
 
         default:
-          assert(false);
+          gkyl_exit("moment_species: the edges of a species take copy, reflect, no-slip, function, "
+                    "fixed-function, skip or wedge boundary conditions.");
           break;
       }
     }

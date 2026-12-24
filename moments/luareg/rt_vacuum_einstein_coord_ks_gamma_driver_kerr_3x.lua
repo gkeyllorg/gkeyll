@@ -1,24 +1,26 @@
--- Schwarzschild black hole in three dimensions for the first-order Bona-Masso vacuum Einstein
--- equations: mass M = 0.5 at the centre of the box [-5, 5]^3, from the data of the stationary
--- Cartesian Kerr-Schild slice (extrinsic curvature in York's sign), with 1+log slicing and the
--- shift at its Kerr-Schild value (zero flux and zero source); HLL flux, 48^3 cells, copy edges, to
--- t = 10. The cells whose centre lies within the outer horizon are excised (zero state), and a cell
--- whose lapse is below 0.3 is frozen (excision_threshold): its faces carry no waves and it takes no
--- source. The state is [gamma_ij, alpha, K_ij, D_kij, A_k, V_i, beta^i, B_k^i].
--- Figures of merit (48^3 cells, 40 steps; 64^3 cells, 55 steps, in parentheses): 352 (912) cells
--- are excised, and 432 (1064) are frozen at t = 0 and 528 (1560) at t = 10. Over the cells farther
--- than 1 from every frozen cell and than 1.5 from the faces, at t = 10, the lapse lies in [0.533,
--- 0.681] ([0.549, 0.703]), and the largest |D_kij - d_k gamma_ij / 2| and |A_k - d_k ln(alpha)|, by
--- centred differences of the cell averages, are 1.7e-1 and 1.7e-2 (1.4e-1 and 1.5e-2). Over the
--- same cells the largest change of the shift, which the HLL flux diffuses, is 1.1e-1 (7.3e-2),
--- where |beta^i| reaches 0.33 (0.32). Lua twin of
--- creg/rt_vacuum_einstein_coord_ks_schwarzschild_3x.c.
+-- Kerr black hole in three dimensions for the first-order Bona-Masso vacuum Einstein equations:
+-- mass M = 0.5 and dimensionless spin -0.3 at the centre of the box [-5, 5]^3, from the data of the
+-- stationary Cartesian Kerr-Schild slice (extrinsic curvature in York's sign), with 1+log slicing
+-- and the integrated Gamma-driver (c = 0.375, the square of the ratio of the shift speed to the
+-- gauge speed, so mu = 0.75 alpha, and eta = 1) from the Kerr-Schild shift; HLL flux, 48^3 cells,
+-- radiative edges, to t = 50. The cells whose centre lies within the outer horizon are excised
+-- (zero state), and a cell whose lapse is below 0.3 is frozen (excision_threshold): its faces carry
+-- no waves and it takes no source. The state is [gamma_ij, alpha, K_ij, D_kij, A_k, V_i, beta^i,
+-- B_k^i].
+-- Figures of merit (48 x 48 x 48 cells, 204 steps; 64 x 64 x 64 cells, 271 steps, in parentheses):
+-- 304 (856) cells are excised, and 408 (1000) are frozen at t = 0 and 1064 (3176) at t = 50. Over
+-- the cells farther than 1 from every frozen cell and than 1.5 from the faces, at t = 50, the lapse
+-- lies in [0.879, 0.914] ([0.873, 0.933]), and the largest |D_kij - d_k gamma_ij / 2| and |A_k -
+-- d_k ln(alpha)|, by centred differences of the cell averages, are 1.3e-2 and 1.1e-2 (2.3e-2 and
+-- 2.6e-2). Over the same cells the shift has moved from its Kerr-Schild value by up to 3.0e-1
+-- (2.5e-1), and |beta^i| is at most 9.2e-3 (4.5e-2). Lua twin of
+-- creg/rt_vacuum_einstein_coord_ks_gamma_driver_kerr_3x.c.
 
 local Moments = G0.Moments
 
 -- Spacetime parameters (using geometric units).
 mass = 0.5 -- Mass of the black hole.
-spin = 0.0 -- Spin of the black hole.
+spin = -0.3 -- Spin of the black hole.
 
 pos_x = 0.0 -- Position of the black hole (x-direction).
 pos_y = 0.0 -- Position of the black hole (y-direction).
@@ -28,6 +30,9 @@ pos_z = 0.0 -- Position of the black hole (z-direction).
 excision_threshold = 0.3 -- Excision threshold (lapse).
 spacetime_slicing = G0.SpacetimeSlicing.OnePlusLog -- Spacetime slicing condition.
 spacetime_evolution = G0.SpacetimeEvolution.Einstein -- Spacetime evolution system.
+shift_condition = G0.SpacetimeShiftCondition.GammaDriver -- Spacetime shift condition.
+shift_driver_c = 0.375 -- Square of the ratio of the shift speed to the gauge speed.
+shift_driver_eta = 1.0 -- Damping rate of the Gamma-driver.
 
 -- Simulation parameters.
 Nx = 48 -- Cell count (x-direction).
@@ -38,7 +43,7 @@ Ly = 10.0 -- Domain size (y-direction).
 Lz = 10.0 -- Domain size (z-direction).
 cfl_frac = 0.8 -- CFL coefficient.
 
-t_end = 10.0 -- Final simulation time.
+t_end = 50.0 -- Final simulation time.
 num_frames = 1 -- Number of output frames.
 field_energy_calcs = GKYL_MAX_INT -- Number of times to calculate field energy.
 integrated_mom_calcs = GKYL_MAX_INT -- Number of times to calculate integrated moments.
@@ -79,12 +84,15 @@ momentApp = Moments.App.new {
     excisionThreshold = excision_threshold,
     spacetimeSlicing = spacetime_slicing,
     spacetimeEvolution = spacetime_evolution,
+    shiftCondition = shift_condition,
+    shiftDriverC = shift_driver_c,
+    shiftDriverEta = shift_driver_eta,
 
     metric = metric, -- Initial data: the state of the equation object of the metric.
 
-    bcx = { lower = { type = G0.SpeciesBc.bcCopy }, upper = { type = G0.SpeciesBc.bcCopy } }, -- Copy boundary conditions (x-direction).
-    bcy = { lower = { type = G0.SpeciesBc.bcCopy }, upper = { type = G0.SpeciesBc.bcCopy } }, -- Copy boundary conditions (y-direction).
-    bcz = { lower = { type = G0.SpeciesBc.bcCopy }, upper = { type = G0.SpeciesBc.bcCopy } } -- Copy boundary conditions (z-direction).
+    bcx = { lower = { type = G0.SpeciesBc.bcRadiative }, upper = { type = G0.SpeciesBc.bcRadiative } }, -- Radiative boundary conditions (x-direction).
+    bcy = { lower = { type = G0.SpeciesBc.bcRadiative }, upper = { type = G0.SpeciesBc.bcRadiative } }, -- Radiative boundary conditions (y-direction).
+    bcz = { lower = { type = G0.SpeciesBc.bcRadiative }, upper = { type = G0.SpeciesBc.bcRadiative } } -- Radiative boundary conditions (z-direction).
   }
 }
 

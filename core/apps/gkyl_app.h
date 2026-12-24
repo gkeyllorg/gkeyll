@@ -88,7 +88,11 @@ enum gkyl_species_bc_type {
   // Axis of a chart of flat space (r = 0, or a pole of the spherical chart), where the faces have
   // no area: no flux. Set by the app from the topology (GKYL_TOPOLOGY_AXIS, GKYL_TOPOLOGY_ORIGIN);
   // not an input.
-  GKYL_SPECIES_AXIS
+  GKYL_SPECIES_AXIS,
+  // Radiative edge of an evolved spacetime: the ghost cells extrapolate the departure of the
+  // boundary cell from flat space with the fall-off in the distance to the origin of an isolated
+  // source.
+  GKYL_SPECIES_RADIATIVE
 };
 
 // Boundary conditions on fields. The field gives them on the edges the topology lists as physical

@@ -6,16 +6,16 @@
 // (zero state), and a cell whose lapse is below 0.3 is frozen (excision_threshold): its faces carry
 // no waves and it takes no source. The state is [gamma-tilde_ij, alpha, K_ij, D-tilde_kij, A_k,
 // V-tilde_i, beta^i, B_k^i, W, d_i W, d_i d_j W], with gamma-tilde = psi^-4 gamma, psi =
-// det(gamma)^(1/12) and W = psi^-2 of the initial data, which the equations hold fixed. Variant of
-// rt_vacuum_einstein_coord_ks_kerr_3x for the conformal system.
-// Figures of merit (48^3 cells, 40 steps; 64^3 cells, 54 steps, in parentheses): 304 (856) cells
-// are excised, and 408 (1000) are frozen at t = 0 and 496 (1372) at t = 10. Over the cells farther
-// than 1 from every frozen cell and than 1.5 from the faces, at t = 10, the lapse lies in [0.573,
-// 0.698] ([0.579, 0.717]), and the largest |D-tilde_kij - d_k gamma-tilde_ij / 2| and |A_k - d_k
-// ln(alpha)|, by centred differences of the cell averages, are 5.0e-2 and 1.6e-2 (5.2e-2 and
-// 1.3e-2). Over the same cells the largest changes of the shift and of W, which the HLL flux
-// diffuses, are 1.1e-1 and 5.9e-3 (7.6e-2 and 4.8e-3), where |beta^i| reaches 0.33 (0.32).
-// rt_vacuum_einstein_coord_ks_kerr_3x gives [0.573, 0.702] ([0.582, 0.720]) for the lapse. Lua
+// det(gamma)^(1/12) and W = psi^-2 of the initial data, which the equations hold fixed.
+// Plain-system counterpart, with radiative edges and the Gamma-driver, neither of which the
+// conformal system takes: rt_vacuum_einstein_coord_ks_gamma_driver_kerr_3x.
+// Figures of merit (48 x 48 x 48 cells, 40 steps; 64 x 64 x 64 cells, 54 steps, in parentheses):
+// 304 (856) cells are excised, and 408 (1000) are frozen at t = 0 and 496 (1372) at t = 10. Over
+// the cells farther than 1 from every frozen cell and than 1.5 from the faces, at t = 10, the lapse
+// lies in [0.573, 0.698] ([0.579, 0.717]), and the largest |D-tilde_kij - d_k gamma-tilde_ij / 2|
+// and |A_k - d_k ln(alpha)|, by centred differences of the cell averages, are 5.0e-2 and 1.6e-2
+// (5.2e-2 and 1.3e-2). Over the same cells the largest changes of the shift and of W, which the HLL
+// flux diffuses, are 1.1e-1 and 5.9e-3 (7.6e-2 and 4.8e-3), where |beta^i| reaches 0.33 (0.32). Lua
 // twin: luareg/rt_vacuum_einstein_conformal_coord_ks_kerr_3x.lua.
 
 #include <math.h>

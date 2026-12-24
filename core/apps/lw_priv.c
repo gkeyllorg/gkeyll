@@ -53,6 +53,7 @@ static const struct gkyl_str_int_pair species_bcs[] = {
   {"bcEmission", GKYL_SPECIES_EMISSION},
   {"bcInflow", GKYL_SPECIES_INFLOW},
   {"bcOpen", GKYL_SPECIES_OPEN},
+  {"bcRadiative", GKYL_SPECIES_RADIATIVE},
   {0, 0}
 };
 

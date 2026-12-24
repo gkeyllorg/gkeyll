@@ -24,6 +24,12 @@ enum gkyl_spacetime_evolution {
   GKYL_EINSTEIN_EVOLUTION
 };
 
+// Dynamic spacetime shift condition.
+enum gkyl_spacetime_shift_condition {
+  GKYL_HELD_SHIFT = 0, // Default: the shift and its derivatives have zero flux and source.
+  GKYL_GAMMA_DRIVER_SHIFT // Integrated Gamma-driver.
+};
+
 // Forward declare the spacetime struct, for use in future function pointers.
 struct gkyl_gr_spacetime;
 

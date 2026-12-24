@@ -14,6 +14,13 @@ struct gkyl_wv_vacuum_einstein_inp {
   double excision_threshold; // Excision threshold (lapse).
   enum gkyl_spacetime_slicing spacetime_slicing; // Spacetime slicing condition.
   enum gkyl_spacetime_evolution spacetime_evolution; // Spacetime evolution system.
+  // Shift condition: held (default), or the integrated Gamma-driver
+  // d_t beta^i = mu G^i - eta beta^i + beta^r d_r beta^i, G^i the contracted Christoffel symbol of
+  // the spatial metric and mu = c f(alpha) alpha^2, f the slicing function, so that the shift speed
+  // is sqrt(c) times the gauge speed.
+  enum gkyl_spacetime_shift_condition shift_condition;
+  double shift_driver_c; // Square c of the ratio of the shift speed to the gauge speed.
+  double shift_driver_eta; // Damping rate eta of the Gamma-driver.
 
   enum gkyl_wv_vacuum_einstein_rp rp_type; // Type of Riemann-solver to use.
   bool use_gpu; // Whether the wave equation object is on the host (false) or the device (true).

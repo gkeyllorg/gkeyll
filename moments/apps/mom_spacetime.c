@@ -33,6 +33,9 @@ moment_spacetime_equation_new(const struct gkyl_moment_spacetime *mom_st)
     .excision_threshold = mom_st->excision_threshold,
     .spacetime_slicing = mom_st->spacetime_slicing,
     .spacetime_evolution = mom_st->spacetime_evolution,
+    .shift_condition = mom_st->shift_condition,
+    .shift_driver_c = mom_st->shift_driver_c == 0.0 ? 0.375 : mom_st->shift_driver_c,
+    .shift_driver_eta = mom_st->shift_driver_eta,
     .rp_type = mom_st->rp_type,
     .use_gpu = false,
   });
@@ -53,6 +56,34 @@ moment_spacetime_check_evolved(
   // Deferred, not fundamental: the equation objects are written in Cartesian coordinates.
   if (app->has_mapc2p) {
     gkyl_exit("moment_spacetime: an evolved spacetime takes no mapping of the grid (deferred, not "
+              "fundamental).");
+  }
+  // Deferred, not fundamental: the Gamma-driver of the conformal system.
+  if (mom_st->use_conformal && mom_st->shift_condition != GKYL_HELD_SHIFT) {
+    gkyl_exit("moment_spacetime: the conformal system takes the held shift only (deferred, not "
+              "fundamental).");
+  }
+  // Fundamental: the shift speed of the Gamma-driver is a multiple of the gauge speed.
+  if (mom_st->shift_condition == GKYL_GAMMA_DRIVER_SHIFT &&
+      mom_st->spacetime_slicing == GKYL_GEODESIC_SLICING) {
+    gkyl_exit("moment_spacetime: the Gamma-driver takes harmonic or 1+log slicing (its shift speed "
+              "is a multiple of the gauge speed, zero under geodesic slicing).");
+  }
+  const struct gkyl_moment_species_bcs *bcs[3] = {&mom_st->bcx, &mom_st->bcy, &mom_st->bcz};
+  bool has_radiative = false;
+  for (int d = 0; d < 3; ++d) {
+    has_radiative = has_radiative || bcs[d]->lower.type == GKYL_SPECIES_RADIATIVE ||
+                    bcs[d]->upper.type == GKYL_SPECIES_RADIATIVE;
+  }
+  // Fundamental: the radiative edge extrapolates the fall-off of an isolated source in three
+  // dimensions.
+  if (has_radiative && mom->ndim != 3) {
+    gkyl_exit("moment_spacetime: a radiative edge takes a three-dimensional spacetime (the fall-off "
+              "of an isolated source).");
+  }
+  // Deferred, not fundamental: the flat state and the fall-off of the conformal variables.
+  if (has_radiative && mom_st->use_conformal) {
+    gkyl_exit("moment_spacetime: a radiative edge takes the plain system only (deferred, not "
               "fundamental).");
   }
   // The equation object excises the cells whose lapse falls below its threshold.
@@ -101,13 +132,13 @@ moment_spacetime_bc_new(
 
     case GKYL_SPECIES_COPY:
     case GKYL_SPECIES_FIXED_FUNC:
+    case GKYL_SPECIES_RADIATIVE:
     case GKYL_SPECIES_WEDGE:
       break;
 
     default:
-      // Fundamental: a no-slip wall stops a flow, which the state of a spacetime does not have.
-      gkyl_exit("moment_spacetime: the edges of an evolved spacetime take no no-slip boundary "
-                "condition.");
+      gkyl_exit("moment_spacetime: the edges of an evolved spacetime take copy, reflect, function, "
+                "fixed-function, skip, wedge or radiative boundary conditions.");
       break;
   }
   int nghost[3] = {2, 2, 2};
@@ -127,11 +158,14 @@ moment_spacetime_init(
 
   if (!st->evolve) {
     bool has_equation = mom_st->excision_threshold != 0.0 || mom_st->spacetime_slicing ||
-                        mom_st->spacetime_evolution || mom_st->use_conformal || mom_st->rp_type;
+                        mom_st->spacetime_evolution || mom_st->shift_condition ||
+                        mom_st->shift_driver_c != 0.0 || mom_st->shift_driver_eta != 0.0 ||
+                        mom_st->use_conformal || mom_st->rp_type;
     if (has_equation || mom_st->init || mom_st->proj_id != GKYL_PROJ_FUNC) {
       gkyl_exit("moment_spacetime: the equation object (excision_threshold, spacetime_slicing, "
-                "spacetime_evolution, use_conformal, rp_type) and the initial condition of a "
-                "spacetime are those of an evolved spacetime (spacetime.evolve).");
+                "spacetime_evolution, shift_condition, shift_driver_c, shift_driver_eta, "
+                "use_conformal, rp_type) and the initial condition of a spacetime are those of an "
+                "evolved spacetime (spacetime.evolve).");
     }
     st->metric = mom_st->metric ? gkyl_gr_spacetime_acquire(mom_st->metric) : 0;
     return;
@@ -242,6 +276,62 @@ moment_spacetime_init(
   st->is_first_q_write_call = true;
 }
 
+// Radiative edge of an evolved spacetime (plain system, three dimensions): in each ghost cell the
+// departure q - q_flat of every component from flat space (unit metric and lapse, all else zero) is
+// r_g^-n times the linear extrapolation, along the direction of the edge, of r^n (q - q_flat) from
+// the boundary cell and the cell inside it. r is the distance of a cell centre from the origin,
+// where the isolated source lies; n = 1 for the metric, the lapse and the shift, and n = 2 for the
+// extrinsic curvature and the derivative variables.
+static void
+moment_spacetime_apply_radiative_bc(
+  const gkyl_moment_app *app, const struct moment_spacetime *st, int dir, enum gkyl_edge_loc edge,
+  struct gkyl_array *f
+)
+{
+  bool at_edge = edge == GKYL_LOWER_EDGE ? app->local.lower[dir] == app->global.lower[dir] :
+                                           app->local.upper[dir] == app->global.upper[dir];
+  if (!at_edge) {
+    return;
+  }
+  const struct gkyl_range *ghost = edge == GKYL_LOWER_EDGE ? &app->skin_ghost.lower_ghost[dir] :
+                                                             &app->skin_ghost.upper_ghost[dir];
+  int inward = edge == GKYL_LOWER_EDGE ? 1 : -1;
+  struct gkyl_range_iter iter;
+  gkyl_range_iter_init(&iter, ghost);
+  while (gkyl_range_iter_next(&iter)) {
+    // Boundary cell of the ghost cell (its index clamped into the local range), and the cell
+    // inside it.
+    int skin[3] = {0, 0, 0}, next[3] = {0, 0, 0};
+    for (int d = 0; d < 3; ++d) {
+      skin[d] = iter.idx[d] < app->local.lower[d] ?
+                  app->local.lower[d] :
+                  (iter.idx[d] > app->local.upper[d] ? app->local.upper[d] : iter.idx[d]);
+      next[d] = skin[d];
+    }
+    next[dir] = skin[dir] + inward;
+    int layer = abs(iter.idx[dir] - skin[dir]);
+    double xg[3], xs[3], xn[3];
+    gkyl_rect_grid_cell_center(&app->grid, iter.idx, xg);
+    gkyl_rect_grid_cell_center(&app->grid, skin, xs);
+    gkyl_rect_grid_cell_center(&app->grid, next, xn);
+    double rg = sqrt(xg[0] * xg[0] + xg[1] * xg[1] + xg[2] * xg[2]);
+    double rs = sqrt(xs[0] * xs[0] + xs[1] * xs[1] + xs[2] * xs[2]);
+    double rn = sqrt(xn[0] * xn[0] + xn[1] * xn[1] + xn[2] * xn[2]);
+    // Fall-off weights r^n of the three cells, n = 1 and n = 2.
+    double wg[2] = {rg, rg * rg}, ws[2] = {rs, rs * rs}, wn[2] = {rn, rn * rn};
+    const double *qs = gkyl_array_cfetch(f, gkyl_range_idx(&app->local_ext, skin));
+    const double *qn = gkyl_array_cfetch(f, gkyl_range_idx(&app->local_ext, next));
+    double *qg = gkyl_array_fetch(f, gkyl_range_idx(&app->local_ext, iter.idx));
+    for (int c = 0; c < st->num_equations; ++c) {
+      double q_flat = (c == 0 || c == 4 || c == 8 || c == 9) ? 1.0 : 0.0;
+      int n = (c <= 9 || (c >= 52 && c <= 54)) ? 0 : 1; // Index of the weight: n - 1.
+      double fs = ws[n] * (qs[c] - q_flat);
+      double fn = wn[n] * (qn[c] - q_flat);
+      qg[c] = q_flat + ((fs + (layer * (fs - fn))) / wg[n]);
+    }
+  }
+}
+
 // apply BCs to the state of an evolved spacetime
 void
 moment_spacetime_apply_bc(
@@ -271,6 +361,12 @@ moment_spacetime_apply_bc(
       }
       if (st->upper_bct[d] == GKYL_SPECIES_FIXED_FUNC) {
         gkyl_array_copy_range(f, st->fixed_bc_state, &app->skin_ghost.upper_ghost[d]);
+      }
+      if (st->lower_bct[d] == GKYL_SPECIES_RADIATIVE) {
+        moment_spacetime_apply_radiative_bc(app, st, d, GKYL_LOWER_EDGE, f);
+      }
+      if (st->upper_bct[d] == GKYL_SPECIES_RADIATIVE) {
+        moment_spacetime_apply_radiative_bc(app, st, d, GKYL_UPPER_EDGE, f);
       }
 
       // wedge BCs for upper/lower must be handled in one shot
