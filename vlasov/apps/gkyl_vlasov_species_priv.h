@@ -753,6 +753,12 @@ struct vm_coll_cross {
   struct vlasov_species *collide_with[GKYL_MAX_SPECIES]; // pointers to cross-species we collide with
   int other_idx[GKYL_MAX_SPECIES]; // position of this species in each partner's collide_with
   struct gkyl_array *prim_fluid; // [n, u (3), vtsq] of the species at the nodes
+  // prim_fluid of the state at the start of a source step whose collisions take further iterations
+  // at the time-centred state (vm_coll_exchange_source_centre)
+  struct gkyl_array *prim_start;
+  // whether a frequency with a partner depends on the node values (computed or tabulated; one of
+  // the input, cross_nu, depends on the position only)
+  bool has_state_rates;
   struct gkyl_array *self_nu_ref; // constant of the computed self frequency
   struct gkyl_array *nu_ref[GKYL_MAX_SPECIES]; // reference cross frequencies at the nodes
   struct gkyl_array *nu_self; // frequency of this species on the current partner
@@ -777,6 +783,9 @@ struct vm_coll_cross {
   gkyl_pkpm_coll_cross *up; // kinetic rate and exchange coefficient with a partner
   vm_coll_cross_prim_t calc_prim; // node values and self frequency of the stage
   vm_coll_cross_prim_t calc_step_prim; // node values and self frequency of the implicit stage
+  // the self frequency of calc_step_prim from the present node values (nothing where calc_step_prim
+  // computes none)
+  vm_coll_cross_moms_t calc_step_nu;
   vm_coll_cross_moms_t calc_moms; // rate of the kinetic operator of the stage
   // Partners of a special relativistic Euler fluid (other such fluids), which collide through
   // Coulomb collisions; such a species has, of the data above, the temperature ratio only.
@@ -791,14 +800,18 @@ struct vm_coll_cross {
   int static_idx[GKYL_MAX_SPECIES]; // their positions in collide_with
   gkyl_fluid_coll_static *up_static; // coefficients, explicit source and gains
   struct gkyl_array *fric; // coefficients of the friction and of the relaxation at the nodes
-  struct gkyl_array *fric_avg; // time averages of the species over a source step at the nodes
+  // time averages of the species over a source step at the nodes (NULL without static partners and
+  // without diagnostics of the collisions in the source step)
+  struct gkyl_array *fric_avg;
   struct gkyl_array *static_transfer; // its gains from the static partners in each cell
 };
 
 // Momentum and energy exchange of the species with a fluid aspect that have partners (PKPM
-// species and Euler fluids, Newtonian or special relativistic): one backward-Euler step over all
-// of them in each SSP-RK3 stage (gkyl_fluid_coll_cross). Static species are not in it: their
-// partners take a friction and a relaxation of their internal energy (vm_coll_static.c).
+// species and Euler fluids, Newtonian or special relativistic), taken in one place for the whole
+// app (is_in_source): in the source step of the implicit fluid-EM coupling, in one solve with the
+// Lorentz force, or as one backward-Euler step over all of them in each SSP-RK3 stage
+// (gkyl_fluid_coll_cross). Static species are not in the exchange: their partners take a friction
+// and a relaxation of their internal energy (vm_coll_static.c).
 struct vm_coll_exchange {
   int num_active; // number of species with collision data (partners or a computed self frequency)
   struct vlasov_species *active[GKYL_MAX_SPECIES]; // those species
@@ -826,10 +839,24 @@ struct vm_coll_exchange {
   // Further iterations of the step (coll_exchange_iters > 1): the states before the step and the
   // states the previous iteration gave, at which the collision rates are evaluated.
   int num_iters; // number of iterations of the step
+  int iters_inp; // coll_exchange_iters of the input (0: the default)
+  // Iterations of the collisions in the source step (where it takes them): the first takes the
+  // coefficients of the state at its start, each further one those of the time-centred state of
+  // the one before (vm_coll_exchange_source_centre). coll_exchange_iters, or by default 2 where a
+  // frequency depends on the node values (second order in the step) and 1 where none does.
+  int source_iters;
   struct gkyl_array *fluid_save[GKYL_MAX_SPECIES]; // states before the step
   struct gkyl_array *fluid_rate[GKYL_MAX_SPECIES]; // states of the rates
+  // Whether the source step of the fluid-EM coupling takes the collisions, among the species and
+  // with static ones, in one solve with the Lorentz force (Euler fluids and PKPM species, with a
+  // field or with static species, implicit sources); the stages then have no exchange.
+  bool is_in_source;
   // the step on the given fluid states, or nothing without such species
   void (*exchange)(gkyl_vlasov_app *app, double dt, struct gkyl_array *fluid[]);
+  // Whether the stages form the rates of the kinetic operators without a step of the exchange
+  // (vm_coll_exchange_pair_coefs): a PKPM species with partners has an implicit operator that reads
+  // them, and no exchange in the stages forms them.
+  bool has_stage_rates;
 
   // Collisions with static species (vm_coll_static.c).
   int num_static; // number of static species with partners
@@ -846,7 +873,7 @@ struct vm_coll_exchange {
   // static species) enter the state a step ends at with the weights 1/6, 2/3 and 1 of the SSP-RK3
   // combinations that follow it; those of a step are kept apart until its last stage, so that a
   // step that is taken again leaves none. The gains of a source step (collisions with static
-  // species) are kept apart until its update completes, and those of the source step of a
+  // species, and all of them if is_in_source) are kept apart until its update completes, and those of the source step of a
   // synchronization are reported while the app holds the synchronized state, not added.
   bool has_diag; // some species writes its gains
   int stage; // SSP-RK3 stage of the present step of the exchange
@@ -872,6 +899,19 @@ struct vm_coll_exchange {
   bool is_first_diag_write_call; // whether the gains were written before
   // record the gains of the step of a stage from the states it gave (nothing without diagnostics)
   void (*record)(gkyl_vlasov_app *app, double dt, struct gkyl_array *fluid_exch[]);
+
+  // Fields of the exchange (write_coll_exchange of a species of the exchange): the closure of the
+  // exchange at the written states (gkyl_fluid_coll_cross_exchange), with node values and
+  // coefficients of its own, which the evolution does not read.
+  bool has_fields; // some species writes them
+  gkyl_fluid_coll_cross *up_fields; // the closure, with the arrays below
+  // node values [n, u (3), vtsq] of each species of the exchange (Newtonian ones)
+  struct gkyl_array *field_prim[GKYL_MAX_SPECIES];
+  // exchange coefficient K of each pair of Newtonian species (in the order of pair_species)
+  struct gkyl_array *field_coef[GKYL_MAX_SPECIES * GKYL_MAX_SPECIES];
+  struct gkyl_array *field_nu[2]; // the two frequencies of a pair (a buffer)
+  struct gkyl_array *field[GKYL_MAX_SPECIES]; // [R (3), R^0, Q] of each species of the exchange
+  bool field_write[GKYL_MAX_SPECIES]; // whether each species of the exchange writes them
 };
 
 // Accumulate the kinetic BGK term of a species onto rhs.
@@ -1703,6 +1743,10 @@ struct vm_fluid_species {
   void (*integrated_energy_func)(
     gkyl_vlasov_app *app, struct vm_fluid_species *f, const struct gkyl_array *fluid
   );
+  // Energy of the evolved state as the integrated diagnostics sum it, over the cells of this rank
+  // (no reduction across ranks), with integ_mom as scratch; NULL for a species without one. The
+  // staggered operator split books with it the energy its source steps move.
+  double (*energy_local_func)(gkyl_vlasov_app *app, struct vm_fluid_species *f);
   void (*write_func)(gkyl_vlasov_app *app, struct vm_fluid_species *f, double tm, int frame);
   // Write of the frames after frame 0 (write_func, or nothing for a static species).
   void (*write_frame_func)(gkyl_vlasov_app *app, struct vm_fluid_species *f, double tm, int frame);
@@ -3998,6 +4042,18 @@ void vm_fluid_species_apply_positivity(
 );
 
 /**
+ * Sums over the cells of this rank of the components of integ_mom of a fluid species, times the
+ * cell volume (no reduction across ranks).
+ *
+ * @param app Vlasov app object
+ * @param f Fluid species object
+ * @param avals On output, the integ_mom->ncomp sums
+ */
+void vm_fluid_species_integ_mom_sum_local(
+  gkyl_vlasov_app *app, struct vm_fluid_species *f, double *avals
+);
+
+/**
  * Accumulate the current of a fluid species coupled explicitly to the Maxwell
  * field onto the RHS of the electric field: -q/(m eps0) times its momentum.
  *
@@ -4475,6 +4531,48 @@ void vm_fluid_species_coll_cross_release(
 void vm_coll_exchange_init(gkyl_vlasov_app *app);
 
 /**
+ * The exchange coefficients of the pairs of species from their fluid states at the start of a
+ * source step (nothing if the source step does not take the exchange); call after
+ * vm_coll_static_source_coefs.
+ *
+ * @param app Vlasov app object.
+ */
+void vm_coll_exchange_source_coefs(gkyl_vlasov_app *app);
+
+/**
+ * Keep the node values of the species whose collisions the source step takes (those of the
+ * exchange and those with static partners) at the start of the step, for its further iterations
+ * (vm_coll_exchange_source_centre); call after vm_coll_exchange_source_coefs.
+ *
+ * @param app Vlasov app object.
+ */
+void vm_coll_exchange_source_save(gkyl_vlasov_app *app);
+
+/**
+ * The coefficients of the collisions of a further iteration of the source step at the time-centred
+ * state of the iteration before: the node values of the present fluid states (those the iteration
+ * before gave) averaged with those of the start of the step (vm_coll_exchange_source_save), the
+ * computed self frequencies of implicit kinetic operators, the exchange coefficients of the pairs
+ * and the coefficients of the collisions with static partners from them. The average of n, u and
+ * vtsq at each node takes the mean of the temperatures, with no part of the energy of the change
+ * of the flows. Rates that depend on the temperature then make the step second order in it where
+ * one iteration from the start state is first order.
+ *
+ * @param app Vlasov app object.
+ */
+void vm_coll_exchange_source_centre(gkyl_vlasov_app *app);
+
+/**
+ * Record what the species gained from their partners that are not static in a source step, from the
+ * averages of the step (nothing without diagnostics or if the source step does not take the
+ * exchange); the update that completes adds it to the totals (vm_coll_static_source_commit).
+ *
+ * @param app Vlasov app object.
+ * @param dt Source step.
+ */
+void vm_coll_exchange_source_record(gkyl_vlasov_app *app, double dt);
+
+/**
  * Append the momentum and the energy each species that writes collision diagnostics gained from
  * each of its partners in the exchange since the start of the run (integrated over the domain)
  * to its record in time.
@@ -4485,6 +4583,15 @@ void vm_coll_exchange_init(gkyl_vlasov_app *app);
 void vm_coll_exchange_calc_integrated(gkyl_vlasov_app *app, double tm);
 
 /**
+ * Scale the gains of the species in the collisions of the last source step (the time-centred
+ * state for output takes half of those of its step).
+ *
+ * @param app Vlasov app object
+ * @param fac Factor
+ */
+void vm_coll_exchange_scale_source(gkyl_vlasov_app *app, double fac);
+
+/**
  * Write the records of the gains (vm_coll_exchange_calc_integrated) to the files
  * <app>-<species>-coll_exch_<partner>.gkyl, with the columns [momentum (3), energy], and clear
  * them. After a restart they are appended.
@@ -4492,6 +4599,21 @@ void vm_coll_exchange_calc_integrated(gkyl_vlasov_app *app, double tm);
  * @param app Vlasov app object.
  */
 void vm_coll_exchange_write_integrated(gkyl_vlasov_app *app);
+
+/**
+ * Write the exchange of a species with its partners at the present states of the species
+ * (write_coll_exchange), the p=1 expansions of [R (3), R^0, Q] (gkyl_fluid_coll_cross_exchange),
+ * to <app>-<species>_coll_exchange_<frame>.gkyl. Its node values and collision frequencies are
+ * formed from those states in arrays of its own. No-op for a species that does not write it.
+ *
+ * @param app Vlasov app object.
+ * @param s Species.
+ * @param tm Time of the frame.
+ * @param frame Frame number.
+ */
+void vm_coll_exchange_write_fields(
+  gkyl_vlasov_app *app, const struct vlasov_species *s, double tm, int frame
+);
 
 /**
  * Mark the records of the gains as written before (a restart: the files are appended to; the
@@ -4537,6 +4659,15 @@ void vm_coll_static_init(gkyl_vlasov_app *app);
  * @param app Vlasov app object.
  */
 void vm_coll_static_source_coefs(gkyl_vlasov_app *app);
+
+/**
+ * The coefficients of the collisions of every species with static partners from the present node
+ * values of the species and of the static species (vm_coll_exchange_source_centre sets those of
+ * the species).
+ *
+ * @param app Vlasov app object.
+ */
+void vm_coll_static_source_coefs_nodal(gkyl_vlasov_app *app);
 
 /**
  * Record the momentum and energy every species gained from its static partners in the source

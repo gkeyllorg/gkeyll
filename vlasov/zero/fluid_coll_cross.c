@@ -192,6 +192,53 @@ gkyl_fluid_coll_cross_transfer(
 }
 
 void
+gkyl_fluid_coll_cross_transfer_avg(
+  const struct gkyl_fluid_coll_cross *up, const struct gkyl_range *conf_range, double dt,
+  const struct gkyl_array *jacob, const struct gkyl_array *const prim[],
+  const struct gkyl_array *const avg[], struct gkyl_array *const transfer[]
+)
+{
+  assert(up->all_greene && !GKYL_IS_CU_ALLOC(up->flags));
+  struct gkyl_range_iter iter;
+  gkyl_range_iter_init(&iter, conf_range);
+  while (gkyl_range_iter_next(&iter)) {
+    long loc = gkyl_range_idx(conf_range, iter.idx);
+    const double *jacob_d = gkyl_array_cfetch(jacob, loc);
+    const double *prim_d[GKYL_MAX_SPECIES], *avg_d[GKYL_MAX_SPECIES];
+    double *transfer_d[GKYL_MAX_SPECIES];
+    for (int s = 0; s < up->num_species; ++s) {
+      prim_d[s] = gkyl_array_cfetch(prim[s], loc);
+      avg_d[s] = gkyl_array_cfetch(avg[s], loc);
+      transfer_d[s] = gkyl_array_fetch(transfer[s], loc);
+    }
+    fluid_coll_cross_transfer_avg_cell(up, dt, jacob_d, prim_d, avg_d, transfer_d, loc);
+  }
+}
+
+void
+gkyl_fluid_coll_cross_exchange(
+  const struct gkyl_fluid_coll_cross *up, const struct gkyl_range *conf_range,
+  const struct gkyl_array *jacob, const struct gkyl_array *const fluid[],
+  struct gkyl_array *const exch[]
+)
+{
+  assert(!GKYL_IS_CU_ALLOC(up->flags)); // a diagnostic of written states, on the host
+  struct gkyl_range_iter iter;
+  gkyl_range_iter_init(&iter, conf_range);
+  while (gkyl_range_iter_next(&iter)) {
+    long loc = gkyl_range_idx(conf_range, iter.idx);
+    const double *jacob_d = gkyl_array_cfetch(jacob, loc);
+    const double *fluid_d[GKYL_MAX_SPECIES];
+    double *exch_d[GKYL_MAX_SPECIES];
+    for (int s = 0; s < up->num_species; ++s) {
+      fluid_d[s] = gkyl_array_cfetch(fluid[s], loc);
+      exch_d[s] = exch[s] ? gkyl_array_fetch(exch[s], loc) : 0;
+    }
+    fluid_coll_cross_exchange_cell(up, jacob_d, fluid_d, exch_d, loc);
+  }
+}
+
+void
 gkyl_fluid_coll_cross_release(struct gkyl_fluid_coll_cross *up)
 {
   for (int s = 0; s < up->num_species; ++s) {

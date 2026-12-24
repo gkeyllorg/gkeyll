@@ -39,10 +39,14 @@
 // the same ion fluid, 16 x 64 cells, which has no friction and no frictional heating: 0.1946). It
 // peaks at 3.6e-3 at t = 72.6 (both PKPM: 3.5e-3 at t = 72.6) and is 5.9e-4 at t = 80. At t = 80
 // the cell averages of F in the two end cells of the electron w grid are at most 3e-5 of the
-// largest cell average. Electron and ion number are conserved to round-off (below 5e-12). The total
-// energy (field and the fluid energies of both species from the histories) changes by less than
-// 5e-12 of itself up to t = 40 and by less than 2e-11 up to t = 80. The mean of E_x is at round-off
-// (below 5e-15) at t = 80, where the largest cell average of E_x is 0.074.
+// largest cell average. Electron and ion number are conserved to round-off (below 5e-12). The
+// energy of the staggered state less its books changes by less than 4e-13 of itself up to t = 40
+// and by less than 2e-12 up to t = 80 (the books: the work of the ghost current, below 1e-11, and
+// the change of the energy of the offsets as the step changes, 4e-7 as it shrinks ninefold after
+// t = 65). The total energy of the written time-centred states (field and the fluid energies of
+// both species from the histories) is that less the energy of the offsets to round-off, and changes
+// by less than 8e-11 of itself up to t = 40 and by 5e-7 up to t = 80. The mean of E_x is at
+// round-off (below 5e-15) at t = 80, where the largest cell average of E_x is 0.074.
 
 #include <math.h>
 #include <stdio.h>

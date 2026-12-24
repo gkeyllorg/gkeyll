@@ -1,7 +1,7 @@
 -- Geospace Environment Modeling (GEM) magnetic reconnection challenge with collisions between the
 -- species: the input of rt_dg_5m_gem_2x_ser_p1.lua (two DG 5-moment fluids and the Maxwell field of
 -- the Vlasov app, 2x) with the momentum and energy exchange between the electrons and the ions with
--- the Spitzer frequencies (one backward-Euler step in each SSP-RK3 stage), whose friction is the
+-- the Spitzer frequencies (in the implicit source step with the field), whose friction is the
 -- resistivity of the plasma, and with the resistive electric field at t = 0. With nu_frac = 0.005
 -- and the Coulomb logarithm at the reference density n0 and temperature m_e c^2, the resistivity
 -- eta = m_e nu_ei / (n e^2), with nu_ei = nu_frac alpha_E (m_e + m_i) / (2 m_e) n / (T_e / m_e +

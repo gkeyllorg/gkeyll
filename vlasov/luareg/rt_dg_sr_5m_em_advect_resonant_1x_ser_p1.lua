@@ -15,8 +15,9 @@
 -- largest magnitude 1.9291 at t = 4.712: the drive accelerates the fluid to relativistic speed,
 -- which detunes the cyclotron frequency Omega_c / (h W).
 --
--- Figures of merit (2 cells, 115 steps): at t = 10, S_y / D = 0.348319 and S_z / D = 0.035399,
--- errors 2.1e-4 and 3.3e-4; D does not change and the state stays uniform.
+-- Figures of merit (2 cells, 115 steps): at t = 10, S_y / D = 0.347981 and S_z / D = 0.035080,
+-- errors 5.5e-4 and 1.1e-5 (the written state, the mean of the states before and after the source
+-- step of the output); D does not change and the state stays uniform.
 local Vlasov = G0.Vlasov
 local SrEuler = G0.Vlasov.Eq.SrEuler
 

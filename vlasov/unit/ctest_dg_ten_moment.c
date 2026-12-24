@@ -883,7 +883,122 @@ test_pressure_source(int cdim)
   tm_eqn_test_release(&et);
 }
 
-// The primitive output takes the node primitives.
+// The blend of the states before and after a pressure-tensor step:
+// (a) with no field, the traceless part of the blend of weight w is exp(-nu w dt) of that before
+//     the step (the relaxation integrated over w dt) for weights below and above 1 and a slow and a
+//     stiff relaxation, and its trace is that of the linear blend;
+// (b) without relaxation (k0 = 0) the state after the step is unchanged;
+// (c) the updater gives the blend of the node function at every node, with a random rotation.
+static void
+test_pressure_blend(int cdim)
+{
+  // (a) and (b) at a node.
+  double rho = 1.3, p_old[6] = {1.4, 0.3, -0.2, 0.7, 0.1, 1.1}, Bz[3] = {0.0, 0.0, 0.0};
+  double pbar = (p_old[0] + p_old[3] + p_old[5]) / 3.0;
+  const bool is_diag[6] = {true, false, false, true, false, true};
+  double worst_a = 0.0, worst_tr = 0.0;
+  double ws[3] = {0.5, 0.8, 1.3}, k0s[2] = {0.7, 4.0e3}, dt = 0.25;
+  for (int a = 0; a < 3; ++a) {
+    for (int b = 0; b < 2; ++b) {
+      double w = ws[a], k0 = k0s[b], p_new[6];
+      for (int k = 0; k < 6; ++k) {
+        p_new[k] = p_old[k];
+      }
+      gkyl_ten_moment_frame_pressure_turn_relax(1.0, Bz, k0, dt, rho, p_new);
+      gkyl_ten_moment_frame_pressure_blend_relax(k0, dt, w, rho, p_old, p_new);
+      double fw = exp(-k0 * sqrt(pbar / rho) * w * dt), tr = 0.0;
+      for (int k = 0; k < 6; ++k) {
+        double iso = is_diag[k] ? pbar : 0.0;
+        double blend = (1.0 - w) * p_old[k] + w * p_new[k];
+        worst_a = fmax(worst_a, fabs(blend - (iso + fw * (p_old[k] - iso))) / pbar);
+        tr += is_diag[k] ? blend : 0.0;
+      }
+      worst_tr = fmax(worst_tr, fabs(tr / 3.0 - pbar) / pbar);
+    }
+  }
+  TEST_CHECK(worst_a < 1.0e-14);
+  TEST_MSG("largest difference from the exact relaxation over w dt %.3e", worst_a);
+  TEST_CHECK(worst_tr < 1.0e-15);
+  TEST_MSG("largest change of the trace %.3e", worst_tr);
+  double p_keep[6] = {0.9, 0.1, 0.2, 1.2, -0.3, 1.0}, p_ref[6];
+  for (int k = 0; k < 6; ++k) {
+    p_ref[k] = p_keep[k];
+  }
+  gkyl_ten_moment_frame_pressure_blend_relax(0.0, dt, 0.7, rho, p_old, p_keep);
+  bool kept = true;
+  for (int k = 0; k < 6; ++k) {
+    kept = kept && p_keep[k] == p_ref[k];
+  }
+  TEST_CHECK(kept);
+  TEST_MSG("without relaxation the state after the step changed");
+
+  // (c) the updater against the node function.
+  int cells[3] = {3, 3, 2};
+  struct tm_eqn_test et = tm_eqn_test_new(cdim, cells, WV_TEN_MOMENT_RP_ROE);
+  int nb = et.basis.num_basis, nn = nb;
+  long nc = et.local_ext.volume;
+  struct gkyl_array *fold = gkyl_array_new(GKYL_DOUBLE, 10 * nb, nc);
+  struct gkyl_array *fnew = gkyl_array_new(GKYL_DOUBLE, 10 * nb, nc);
+  struct gkyl_array *em = gkyl_array_new(GKYL_DOUBLE, 8 * nb, nc);
+  uint64_t st = 53;
+  random_fill(&et, 0.05, &st, &et.local_ext, fold);
+  struct gkyl_range_iter iter;
+  gkyl_range_iter_init(&iter, &et.local_ext);
+  while (gkyl_range_iter_next(&iter)) {
+    double *e = gkyl_array_fetch(em, gkyl_range_idx(&et.local_ext, iter.idx));
+    for (int k = 0; k < 8 * nb; ++k) {
+      e[k] = rnd(&st) - 0.5;
+    }
+  }
+  double qbym = -2.5, k0 = 3.0, w = 0.8;
+  gkyl_array_copy(fnew, fold);
+  gkyl_dg_calc_ten_moment_vars_pressure_source(
+    et.calc, &et.local, qbym, k0, dt, em, 0, 0, fold, fnew
+  );
+  struct gkyl_array *fbl = gkyl_array_new(GKYL_DOUBLE, 10 * nb, nc);
+  gkyl_array_copy(fbl, fnew);
+  gkyl_dg_calc_ten_moment_vars_pressure_blend(et.calc, &et.local, k0, dt, w, fold, fbl);
+  double worst_c = 0.0;
+  gkyl_range_iter_init(&iter, &et.local);
+  while (gkyl_range_iter_next(&iter)) {
+    long loc = gkyl_range_idx(&et.local, iter.idx);
+    const double *fo = gkyl_array_cfetch(fold, loc), *fn = gkyl_array_cfetch(fnew, loc);
+    const double *fb = gkyl_array_cfetch(fbl, loc);
+    for (int n = 0; n < nn; ++n) {
+      double qo[10], qn[10], qb[10];
+      node_state(&et, fo, n, qo);
+      node_state(&et, fn, n, qn);
+      node_state(&et, fb, n, qb);
+      double P[6] = {qn[4], qn[5], qn[6], qn[7], qn[8], qn[9]};
+      gkyl_ten_moment_frame_pressure_blend(k0, dt, w, qo[0], &qo[1], &qo[4], &qn[1], P);
+      for (int k = 0; k < 6; ++k) {
+        worst_c = fmax(worst_c, fabs(qb[4 + k] - P[k]) / fabs(qo[4]));
+      }
+      for (int k = 0; k < 4; ++k) {
+        worst_c = fmax(worst_c, fabs(qb[k] - qn[k]) / fabs(qo[4]));
+      }
+    }
+  }
+  TEST_CHECK(worst_c < 1.0e-14);
+  TEST_MSG("%dx: largest difference from the node blend %.3e", cdim, worst_c);
+
+  gkyl_array_release(fold);
+  gkyl_array_release(fnew);
+  gkyl_array_release(fbl);
+  gkyl_array_release(em);
+  tm_eqn_test_release(&et);
+}
+
+// The start of the pressure-tensor source (the inverse of the time-centered blend of a step):
+// (a) with a random field, Jacobian of the field, external field and momentum of the start, the
+//     pressure tensor p_s of the start at every node blends with its step,
+//     gkyl_ten_moment_frame_pressure_turn_relax, at weight 1/2
+//     (gkyl_ten_moment_frame_pressure_blend_relax) to the pressure tensor of the time-centered
+//     state, with the same trace; the density and the momentum are kept;
+// (b) at the singular step (no relaxation, |qbym B| dt = 2: the pressure tensor turns by pi) p is
+//     kept exactly;
+// (c) near it, with a strongly anisotropic p, the start keeps p positive definite with at least
+//     half of its smallest eigenvalue, and its trace.
 static void
 test_prim_out(int cdim)
 {
@@ -1271,6 +1386,14 @@ test_pressure_source_all(void)
 }
 
 static void
+test_pressure_blend_all(void)
+{
+  for (int cdim = 1; cdim <= 3; ++cdim) {
+    test_pressure_blend(cdim);
+  }
+}
+
+static void
 test_prim_out_all(void)
 {
   for (int cdim = 1; cdim <= 3; ++cdim) {
@@ -1301,6 +1424,7 @@ TEST_LIST = {
   {"vol", test_vol_all},
   {"updater", test_updater_all},
   {"pressure_source", test_pressure_source_all},
+  {"pressure_blend", test_pressure_blend_all},
   {"prim_out", test_prim_out_all},
   {"reflect", test_reflect_all},
   {"positivity", test_positivity_all},

@@ -5,6 +5,11 @@
 #include <gkyl_range.h>
 #include <gkyl_wv_eqn.h>
 
+// Number of components of the share of a species that a transport step of the staggered split takes
+// back, expansions [P (3), W, D (3)] (gkyl_dg_calc_fluid_em_coupling_stage_share; at a node,
+// FLUID_EM_COUPLING_COLL_NUM_SPLIT values).
+#define GKYL_DG_CALC_FLUID_EM_COUPLING_NUM_SHARE 7
+
 // Object type
 typedef struct gkyl_dg_calc_fluid_em_coupling gkyl_dg_calc_fluid_em_coupling;
 
@@ -53,6 +58,36 @@ struct gkyl_dg_calc_fluid_em_coupling_inp {
   // (gkyl_fluid_coll_static_transfer).
   const struct gkyl_array *const *fric;
   struct gkyl_array *const *fric_avg;
+  // Collisions among the species (mass != NULL): friction, frictional heating and temperature
+  // equilibration in the solve (gkyl_fluid_em_coupling_coll_node.h; Newtonian species whose state
+  // carries an energy, three degrees of freedom; a species without one, an isothermal Euler or
+  // ten-moment fluid, may be in the solve without a pair or a static partner, a spectator that
+  // takes the Lorentz force). fric[n] may then be NULL, and so may
+  // fric_avg[n], which is given for a species whose averages are read (of its partners too:
+  // gkyl_fluid_coll_cross_transfer_avg). coef: the exchange
+  // coefficient K of each pair at the nodes. share: output of advance with collisions among the
+  // species, the part of the force the solve took and its work per unit time, expansions [P (3),
+  // W] times jacob (NULL otherwise).
+  // proj: output of every source step of a split with a share (gkyl_dg_calc_fluid_em_coupling_step:
+  // collisions among the species, or collisions with static species, which then share the force
+  // too), the projector of the share of the transport step after it at the nodes (num_species
+  // values per node, node after node: proj[s] at node n, [proj_s0, ..., proj_s(num_species - 1)]),
+  // which the stages of that step apply (gkyl_dg_calc_fluid_em_coupling_stage_share). Either share
+  // or proj is needed with collisions; advance needs share, the step proj.
+  // force: expansions [Fx, Fy, Fz] of the force of the transport step on each species, times
+  // jacob, which the solve shares with collisions among the species and the source step of a split
+  // takes in full (NULL: no source step of a split, no such collisions).
+  // cv: the heat capacity per particle c of each species with collisions, e = c n T (1/(gamma - 1)
+  // of an ideal gas; NULL: 3/2), so that the temperatures of the collisions are those of the
+  // equations of state.
+  const double *mass;
+  const double *cv;
+  int num_pairs;
+  const int (*pair)[2];
+  const struct gkyl_array *const *coef;
+  const struct gkyl_array *const *force;
+  struct gkyl_array *const *share;
+  struct gkyl_array *const *proj;
   double epsilon0; // Permittivity of free space.
   // True if the EM fields are static: the species currents do not enter the E rows (E then
   // changes only by the applied current and the other known currents).
@@ -121,6 +156,138 @@ struct gkyl_dg_calc_fluid_em_coupling *gkyl_dg_calc_fluid_em_coupling_inew(
 void gkyl_dg_calc_fluid_em_coupling_advance(
   const struct gkyl_dg_calc_fluid_em_coupling *up, double dt, struct gkyl_array *const fluid[],
   struct gkyl_array *em
+);
+
+/**
+ * Source step of a staggered split (vlasov_update_op_split.c): from the midpoint of the transport
+ * step before, dt_old (0 at the start of a run), to that of the step after, dt_new. The momenta give
+ * back the offset (dt_old/2)(F - P_old) of the transport step before (F its force, force; P_old the
+ * share it took back, share_old), the solve over (dt_old + dt_new)/2 takes all of F and the change
+ * of the share of the step before to the middle of the solve (from the change D of the share over
+ * the stages of that step), and the momenta take the offset (dt_new/2)(F - P) of the step after, P
+ * the share of F with the weights of max(dt_new, (dt_old + dt_new)/2), so that a motion the solve
+ * takes with theta > 1/2 has all of F in it for any steps (its projector written to proj, which the
+ * stages of the step after apply: gkyl_dg_calc_fluid_em_coupling_stage_share), so that an equilibrium of the
+ * solve and the transport steps stays one for any sequence of steps, and the friction balances the
+ * force of the transport step at the time of the field of the solve
+ * (fluid_em_coupling_coll_node_split_step, fluid_em_coupling_sr_node_split_step,
+ * fluid_em_coupling_sr_coll_node_split_step). The time averages (fric_avg) are those of the solve.
+ * For dt_old = dt_new without collisions or relativistic species, the step is the solve over dt_new
+ * (advance), the kicks then being the change of variables of the time-centred solve, and rep and
+ * wshare are 0. Needs force, and proj with a share. Host only.
+ *
+ * @param up Updater for computing fluid-EM coupling.
+ * @param dt_old Transport step before (0: the start of a run).
+ * @param dt_new Transport step after.
+ * @param is_sync The step of the output: dt_old = dt_new, the share that of share_old (proj is
+ *   not written).
+ * @param share_old Share of each species the transport step before took back, expansions [P (3),
+ *   W, D (3)] times jacob (FLUID_EM_COUPLING_COLL_NUM_SPLIT components;
+ *   gkyl_dg_calc_fluid_em_coupling_stage_share; NULL, or NULL for a species: none).
+ * @param fluid Fluid states, updated in place (the density does not change).
+ * @param em Field, updated in place (E; not if the field is static).
+ * @param rep Output (NULL: none), the work of the kicks less that of the offsets at the
+ *   time-centred flows, summed over the species: an expansion of one component times jacob.
+ * @param wshare Output (NULL: none), the work of the impulse of the share in the solve at its
+ *   time-centred flows, summed over the species: an expansion of one component times jacob. It
+ *   differs from the work the transport steps take back with the share (W) by the change of the
+ *   flows over a step.
+ * @param em_mean Output (NULL: none), the time mean over the solve of the electric field at which
+ *   the known currents do work, [Ex, Ey, Ez] as em: a known current J does the work
+ *   -dt J . em_mean on the field. (E^n + E^{n+1})/2 of the time-centred solve, and the mean over
+ *   the parts of the solve with collisions among relativistic species
+ *   (fluid_em_coupling_sr_coll_node_solve_mode).
+ * @return Number of nodes whose solve did not take the whole step (collisions among relativistic
+ *   species, which then keep the states of the parts of the step found).
+ */
+int gkyl_dg_calc_fluid_em_coupling_step(
+  const struct gkyl_dg_calc_fluid_em_coupling *up, double dt_old, double dt_new, bool is_sync,
+  const struct gkyl_array *const share_old[], struct gkyl_array *const fluid[],
+  struct gkyl_array *em, struct gkyl_array *rep, struct gkyl_array *wshare,
+  struct gkyl_array *em_mean
+);
+
+/**
+ * A blend of the states before and after a source step, (1 - w) X_old + w X (0 <= w <= 1), with
+ * that of the internal energies, or of the pressure tensors of ten-moment species (positive for
+ * any such w), or, of a relativistic species, of its energies at the blended momentum on the
+ * isentropes of the two states (fluid_em_coupling_blend_{1,2,3}x_ser_p1): w = 1/2 is the
+ * time-centred state of the step. Host only.
+ *
+ * @param up Updater for computing fluid-EM coupling.
+ * @param w Weight of the states after the step.
+ * @param fluid_old Fluid states before the step.
+ * @param fluid Fluid states after the step in, the blended states out.
+ * @param em_old Field before the step (NULL: no field).
+ * @param em Field after the step in, the blended field out (E).
+ */
+void gkyl_dg_calc_fluid_em_coupling_blend(
+  const struct gkyl_dg_calc_fluid_em_coupling *up, double w, struct gkyl_array *const fluid_old[],
+  struct gkyl_array *const fluid[], const struct gkyl_array *em_old, struct gkyl_array *em
+);
+
+/**
+ * The share of the force of a stage of the transport step of a staggered split that the source step
+ * before it gave to its solve (vlasov_update_op_split.c): at the nodes, P_s = sum_r proj_sr fhat'_r
+ * with the projector of the source step (proj of the last gkyl_dg_calc_fluid_em_coupling_step) and
+ * the acceleration force fhat of the forward-Euler step of the stage, R_M - u R_rho (rho (u - u_0)
+ * over the step; S - S_iso(q, u_0) of a relativistic species, fluid_em_coupling_sr_isen_momentum,
+ * less its value at the state of the start of the stage, zero but for round-off), which leaves the
+ * momentum that the change of the density carries at the velocity of the stage to the transport.
+ * fhat' is fhat less the force I_s a_G of the common acceleration a_G = sum fhat/sum I of each group
+ * of species that collide with each other (the pairs with a coefficient at the node) and with no
+ * static species, with the inertias I of the stage (rho, D h W of a relativistic species): the
+ * projector annihilates the force of a common acceleration at the inertias of the source step, and
+ * fhat' is the same force at the inertias of the stage, so that a common acceleration has no share
+ * when the composition of the stage differs from that of the source step (exactly the projector
+ * at the inertias of the stage for a pair, and for a group whose relative motions are stiff; the
+ * share sums to zero over each group). The right-hand side of the momentum loses P, and that of the
+ * energy its work P . u at the velocity of the stage, so that the internal energy of the stage does
+ * not change (D and the entropy of a relativistic species, to first order). A stiff relative motion
+ * then does not move in the transport step: the solve balances its whole force. share accumulates
+ * what the step takes, the realized share of the next source step: the SSP-RK3 mean of the shares
+ * of the stages (weights 1/6, 1/6, 2/3) and its work, and D = P_2 - P_1, the share of the second
+ * stage less that of the first, from which the next source step moves the share to the middle of
+ * its solve by a linear extrapolation. The third stage scales D at each node by
+ * |D|^2/(|D|^2 + 4 |Q|^2), Q = P_1 + P_2 - 2 P_3: 1 for a share linear in time, 1/(1 + theta^2)
+ * for one that oscillates with a phase theta per step, whose extrapolation would grow it (the
+ * share at the middle of the solve stays second order in dt). The squares are summed over each set
+ * of species that the projector couples at the node, and the set takes one factor, so that its D
+ * still sums to zero and the limit adds no momentum to a group with no static partner. Host only.
+ *
+ * @param up Updater for computing fluid-EM coupling (with a share and its projector).
+ * @param dt Step of the stage (the forward-Euler step).
+ * @param stage Stage of the SSP-RK3 step, 1, 2 or 3 (the first sets share, the others add to it).
+ * @param fluid State of each species at the start of the stage (times jacob).
+ * @param rhs Right-hand side of each species for the stage (times jacob), less the share out.
+ * @param share Accumulated share of each species, expansions [P (3), W, D (3)] times jacob
+ *   (FLUID_EM_COUPLING_COLL_NUM_SPLIT components; W = P . u).
+ */
+void gkyl_dg_calc_fluid_em_coupling_stage_share(
+  const struct gkyl_dg_calc_fluid_em_coupling *up, double dt, int stage,
+  const struct gkyl_array *const fluid[], struct gkyl_array *const rhs[],
+  struct gkyl_array *const share[]
+);
+
+/**
+ * The force of a transport step of a staggered split, the input of the source step after it: the
+ * acceleration force at the nodes, (rho_1 (u_1 - u_0))/dt of a Newtonian species and
+ * (S_1 - S_iso(q_1, u_0))/dt of a relativistic one (gkyl_dg_calc_fluid_em_coupling_stage_share),
+ * plus the share that step took back (NULL: none). The momentum that the change of the density
+ * carries is not a force: a fluid moving at a constant velocity has none. Host only.
+ *
+ * @param up Updater for computing fluid-EM coupling.
+ * @param dt The transport step.
+ * @param fluid_old States before the step (times jacob).
+ * @param fluid_new States after the step (times jacob).
+ * @param share Share the step took back, expansions [P (3), W, D (3)] times jacob (NULL, or NULL
+ *   for a species: none; P is read).
+ * @param force Output, expansions [Fx, Fy, Fz] times jacob of the force on each species.
+ */
+void gkyl_dg_calc_fluid_em_coupling_transport_force(
+  const struct gkyl_dg_calc_fluid_em_coupling *up, double dt,
+  const struct gkyl_array *const fluid_old[], const struct gkyl_array *const fluid_new[],
+  const struct gkyl_array *const share[], struct gkyl_array *const force[]
 );
 
 /**

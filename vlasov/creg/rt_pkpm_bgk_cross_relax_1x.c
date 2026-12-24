@@ -5,19 +5,24 @@
 // speed) and ions (mass 100, T = 0.5, at rest) with constant collision frequencies nu_ee = nu_ei =
 // 1, nu_ii = 0.1 and nu_ie = (m_e / m_i) nu_ei, so that m_e n_e nu_ei = m_i n_i nu_ie. Both species
 // start with T_perp / T_par = 1.3. Run for 5 electron collision times.
-// The pair exchanges momentum and energy through the fluid states, in one backward-Euler step in
-// each SSP-RK3 stage, as in rt_pkpm_lbo_cross_relax_1x.c, and the distributions relax to the unit
-// Maxwellian: no target temperature is formed, so the relative drift is not limited by the ion
-// thermal speed as it is for the Vlasov target.
-// Figures of merit (2 x 48 cells, to t = 5): particle number is conserved exactly and the total
-// momentum and total energy to round-off (below 1e-13); the constraints hold to the correction
-// tolerance of the BGK target (1e-14). The exchange is first order in time: with (nu_ei + nu_ie) dt
-// up to 0.049 the fitted decay rate of the drift difference is 0.9903 against
-// nu_ei + nu_ie = 1.0100.
+// The pair exchanges momentum and energy through the fluid states in the source step of the
+// staggered operator split (the field of the run is static), as in rt_pkpm_lbo_cross_relax_1x.c.
+// The source step changes the temperatures at fixed normalized distributions, and the kinetic
+// operator of each species takes the heating of the exchange in its rate. The distributions relax
+// to the unit Maxwellian: no target temperature is formed, so the relative drift is not limited by
+// the ion thermal speed as it is for the Vlasov target.
+// Figures of merit (2 x 48 cells, 105 steps, to t = 5): particle number is conserved exactly and
+// the total momentum to round-off (below 3e-14). The energy of the staggered state
+// (<app>-op_split_energy.gkyl) is conserved to round-off (2e-14); the written total energy differs
+// from it by the energy of the offsets the books record (1.2e-7). The constraints hold to the
+// correction tolerance of the BGK target (below 1e-14). The source step is time centred: each step
+// multiplies the drift difference by the factor of the step to round-off, and the fitted decay
+// rate is 1.0102 against nu_ei + nu_ie = 1.0100, with (nu_ei + nu_ie) dt up to 0.049.
 // The temperature difference decays at 2 (nu_ei m_e + nu_ie m_i) / (m_e + m_i) = 0.0396 (measured
-// 0.0395). The pressure anisotropy decays at nu_ee + nu_ei = 2 for the electrons and at
-// nu_ii + nu_ie = 0.11 for the ions (measured 2.0001 and 0.1100), half the LBO rates. Vlasov 1x3v
-// measures 1.010, 0.0396, 2.01 and 0.111.
+// 0.0396). The pressure anisotropy decays at nu_ee + nu_ei = 2 for the electrons and at
+// nu_ii + nu_ie = 0.11 for the ions (measured 2.0001 and 0.1100), half the LBO rates. The
+// temperatures end at 0.95546 (electrons) and 0.54495 (ions). Vlasov 1x3v measures 1.010, 0.0396,
+// 2.01 and 0.111.
 
 #include <math.h>
 #include <stdio.h>

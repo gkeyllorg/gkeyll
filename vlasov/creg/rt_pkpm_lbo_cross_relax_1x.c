@@ -5,16 +5,20 @@
 // speed) and ions (mass 100, T = 0.5, at rest) with constant collision frequencies nu_ee = nu_ei = 1,
 // nu_ii = 0.1 and nu_ie = (m_e / m_i) nu_ei, so that m_e n_e nu_ei = m_i n_i nu_ie. Both species
 // start with T_perp / T_par = 1.3. Run for 5 electron collision times.
-// The pair exchanges momentum and energy through the fluid states, in one backward-Euler step in
-// each SSP-RK3 stage; the distributions take the self operator at a rate that includes the partner.
+// The pair exchanges momentum and energy through the fluid states in the source step of the
+// staggered operator split (the field of the run is static), which changes the temperatures at
+// fixed normalized distributions; the distributions take the self operator at a rate that includes
+// the partner and the heating of the exchange.
 // Figures of merit (2 x 48 cells, to t = 5): particle number is conserved exactly and the total
-// momentum and total energy to round-off (below 5e-12); the constraints hold to round-off (below
-// 1e-12). The drift difference decays at nu_ei + nu_ie = 1.0100 (measured 1.0095: the exchange is
-// first order in time, with (nu_ei + nu_ie) dt = 1.1e-3) and the temperature difference at 2 (nu_ei
-// m_e + nu_ie m_i) / (m_e + m_i) = 0.0396 (measured 0.0395). The pressure anisotropy decays at 2
-// (nu_ee + nu_ei) = 4 for the electrons and at 2 (nu_ii + nu_ie) = 0.22 for the ions (measured
-// 4.0000 and 0.2200). Vlasov 1x3v measures 1.01 and 0.0396 for the two differences and 0.220 for
-// the ion anisotropy.
+// momentum to round-off (below 4e-13). The energy of the staggered state
+// (<app>-op_split_energy.gkyl) is conserved to round-off (6e-13); the written total energy differs
+// from it by the energy of the offsets the books record (7e-11). The constraints hold to round-off
+// (below 3e-13). The drift difference decays at nu_ei + nu_ie = 1.0100 (measured 1.0100: the source
+// step is time centred, with (nu_ei + nu_ie) dt = 1.1e-3) and the temperature difference at
+// 2 (nu_ei m_e + nu_ie m_i) / (m_e + m_i) = 0.0396 (measured 0.0396). The pressure anisotropy
+// decays at 2 (nu_ee + nu_ei) = 4 for the electrons and at 2 (nu_ii + nu_ie) = 0.22 for the ions
+// (measured 4.0000 and 0.2200). The temperatures end at 0.95546 (electrons) and 0.54495 (ions).
+// Vlasov 1x3v measures 1.01 and 0.0396 for the two differences and 0.220 for the ion anisotropy.
 
 #include <math.h>
 #include <stdio.h>

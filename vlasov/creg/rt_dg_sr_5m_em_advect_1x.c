@@ -15,8 +15,10 @@
 // largest magnitude 4.8388 at t = 9.425: the drive accelerates the fluid to relativistic speed,
 // which detunes the cyclotron frequency Omega_c / (h W).
 //
-// Figures of merit (2 cells, 80 steps): at t = 10, S_y / D = -2.573057 and S_z / D = 4.012926,
-// errors 8.9e-4 and 3.7e-4; D does not change and the state stays uniform.
+// Figures of merit (2 cells, 80 steps): at t = 10, S_y / D = -2.572471 and S_z / D = 4.009875,
+// errors 1.5e-3 and 3.4e-3 (3.6e-4 and 6.9e-4 at half the step: the written state, the mean of the
+// states before and after the source step of the output, is second order in the step); D does not
+// change and the state stays uniform.
 
 #include <math.h>
 #include <stdio.h>

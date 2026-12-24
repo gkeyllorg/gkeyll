@@ -13,18 +13,15 @@
 -- onto the state in which the electrons carry the return current, u_e = u_i, in the field of Ohm's
 -- law, E_x = -(m_e nu_en / e) u_i. The fluid-field coupling is the staggered operator split with
 -- the implicit fluid-Maxwell source step, in which the current of the static ions is a known
--- current and the friction is integrated exactly with the electric force at its time-centred value
--- (see rt_dg_5m_plasma_osc_cross_static_explicit_1x_ser_p1.lua for explicit sources).
+-- current and the friction is time centred with the electric force (nu_en dt < 1) (see
+-- rt_dg_5m_plasma_osc_cross_static_explicit_1x_ser_p1.lua for explicit sources).
 --
--- Figures of merit at t = 60 (4 cells, 401 steps, nu_en dt = 0.06): u_e and E_x of every step equal
--- those of the split of the uniform state to round-off (below 1e-14 of u_i and below 2e-14 of (m_e
--- nu_en / e) u_i): the source step of (u_e, E_x) between the midpoints of consecutive steps, and
--- half a source step to the time of the output. Its oscillation decays at 0.19925 with the
--- frequency 0.97804 (the eigenvalues of the step), which the run gives to these digits (the
--- two-step recurrence of u_e). The state of Ohm's law is a steady state of the source step at any
--- dt; the run ends at u_e = 1.0000023 u_i and E_x = -1.0000162 (m_e nu_en / e) u_i, with what is
--- left of the oscillation. The electron density does not change, and the frictional heating raises
--- the electron temperature by 1.3e-5 of its value.
+-- Figures of merit at t = 60 (4 cells, 401 steps, nu_en dt = 0.06): the oscillation decays at
+-- 0.19894 with the frequency 0.97826 (the two-step recurrence of u_e), against 0.19895 and 0.97826
+-- of the time-centred step. The state of Ohm's law is a steady state of the source step at any dt;
+-- the run ends at u_e = 1.0000024 u_i and E_x = -1.0000165 (m_e nu_en / e) u_i, with what is left
+-- of the oscillation. The electron density does not change, and the frictional heating raises the
+-- electron temperature by 1.3e-5 of its value.
 local Vlasov = G0.Vlasov
 local Euler = G0.Vlasov.Eq.Euler
 

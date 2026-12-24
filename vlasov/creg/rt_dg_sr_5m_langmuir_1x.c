@@ -11,10 +11,14 @@
 // entropy of each relativistic species and exchanges energy with the field exactly.
 //
 // Figures of merit at t = 50 (32 cells, serendipity p1, 240 steps, omega dt = 0.146): the frequency
-// from the upward crossings of the mid level of the E_x field energy is 0.6977, against
-// 0.6976 = (2/dt) atan(omega dt/2) of the time-centred source step. The sum of the field energy and
-// of the fluid energies tau changes by less than 2e-13 of its value (round-off; the largest field
-// energy of the wave is 4.1e-7), and the totals of D by less than 5e-14.
+// from the upward crossings of the mid level of the E_x field energy is 0.6977, against 0.6976 =
+// (2/dt) atan(omega dt/2) of the time-centred source step. The energy of the staggered state, the
+// field energy and the fluid energies tau (x-op_split_energy.gkyl, column 0), less the work of the
+// kicks (column 3, which the isentropic kicks take to 1.5e-13 of the total; the step does not
+// change), changes by less than 6e-14 of its value (round-off); the written field and fluid
+// energies, those of the time-centred state, are lower by the oscillation energy of column 1, at
+// most 2.3e-11 of the total (the largest field energy of the wave is 4.1e-7). The totals of D
+// change by less than 5e-14.
 
 #include <math.h>
 #include <stdio.h>

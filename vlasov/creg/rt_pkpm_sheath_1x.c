@@ -6,13 +6,14 @@
 // (x < L_nu) to hold the pre-sheath plasma at that temperature. LBO self-collisions act upstream as
 // well (nu_ee = 0.2 omega_pe, nu_ii = 0.02 omega_pe for x < L_nu) and electron-ion collisions use
 // Spitzer frequencies computed from the local moments (nu_ei = 0.043 omega_pe at the reference
-// density and the source temperatures; their momentum and energy exchange takes one backward-Euler
-// step in each SSP-RK3 stage). The position map clusters the cells at the wall.
+// density and the source temperatures; their momentum and energy exchange is in the source step of
+// the staggered operator split, with the Lorentz force). The position map clusters the cells at
+// the wall.
 // Run to t = 1000/omega_pe.
-// Figures of merit at t = 1000 (16 x 16 cells): midplane-to-wall potential drop e*dphi/Te = 1.935,
-// ion wall flux / (n_mid c_s) = 0.508, ion speed at the wall / c_s = 1.679, with Te the source
+// Figures of merit at t = 1000 (16 x 16 cells): midplane-to-wall potential drop e*dphi/Te = 1.936,
+// ion wall flux / (n_mid c_s) = 0.508, ion speed at the wall / c_s = 1.680, with Te the source
 // temperature and c_s = sqrt((Te + Ti)/mi). At x = 0 the electron temperature is 0.988 and the ion
-// temperature 0.918 of the source temperature.
+// temperature 0.918 of the source temperature (from the internal energies of the fluid states).
 // The Vlasov test with the same sources and collisions, rt_vlasov_sheath_temp_source_1x1v.c, has
 // one velocity dimension, and PKPM three velocity degrees of freedom (collisions in one dimension
 // cannot exchange parallel and perpendicular energy), so its figures are not the values to

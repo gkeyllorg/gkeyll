@@ -16,12 +16,12 @@
 // Figures of merit at t = 87 w0/c (64 x 32 cells, serendipity p1, 1330 steps): the reconnected flux
 // int |B_y(x, y = 0)| dx / 2 grows from 0.200 to 1.349 B0 w0 (1.341 with the explicit coupling,
 // rt_dg_sr_5m_ff_gem_explicit_2x). The field energy falls from 987.4 to 950.1 and the fluid energy
-// (the sum of tau of the two species) rises from 73.23 to 110.5; their sum falls by 1.6e-6 of its
-// value by the end and changes by at most 2.0e-6 during the run, and the totals of D are kept to
-// round-off (below 2e-13). The final state keeps the symmetry of the problem under the
-// half-turn about the z axis ((x, y) -> (-x, -y), which reverses the x and y components of E, B and
-// the momenta): E and its image differ by less than 5e-4 of the L2 norm of E. The Lua input gives
-// the same figures.
+// (the sum of tau of the two species) rises from 73.23 to 110.5; their sum (that of the written
+// state, the time-centred state) falls by 4.9e-6 of its value by the end and changes by at most
+// 5.1e-6 during the run, and the totals of D are kept to round-off (below 2e-13). The final state
+// keeps the symmetry of the problem under the half-turn about the z axis ((x, y) -> (-x, -y), which
+// reverses the x and y components of E, B and the momenta): E and its image differ by less than
+// 2e-5 of the L2 norm of E. The Lua input gives the same figures.
 
 #include <math.h>
 #include <stdio.h>

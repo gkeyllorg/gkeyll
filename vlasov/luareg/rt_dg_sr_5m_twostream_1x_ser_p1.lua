@@ -1,8 +1,8 @@
 -- Two-stream instability of cold relativistic electron beams with DG special relativistic Euler
 -- fluids and the Maxwell field of the Vlasov app (1x; c = 1). Two electron beams (Synge gas with
--- three velocity dimensions, Theta = 1e-4) of velocities +/- 0.9 c along
--- x (Lorentz factor W = 2.294), each with half of the density n0 = 1 in the laboratory frame. The
--- ions are a neutralizing background that does not move: they are not a species of the run, as in
+-- three velocity dimensions, Theta = 1e-4) of velocities +/- 0.9 c along x (Lorentz factor W =
+-- 2.294), each with half of the density n0 = 1 in the laboratory frame. The ions are a neutralizing
+-- background that does not move: they are not a species of the run, as in
 -- rt_vlasov_sr_twostream_1x1v, and the Maxwell field advances E from the current of the beams. The
 -- electrostatic modes of cold beams obey 1 = omega_b^2 [1 / (omega - k v)^2 + 1 / (omega + k v)^2],
 -- with omega_b^2 = n0 q^2 / (2 epsilon_0 m W^3) the plasma frequency of a beam with its
@@ -14,8 +14,12 @@
 -- Figures of merit (64 cells, to t = 90, 539 steps): the amplitude of E_x grows at the rate
 -- 0.10167, half of the slope of the logarithm of the E_x field energy (epsilon_0 / 2) int E_x^2 dx
 -- over 60 <= t <= 90, where that energy rises from 6.4e-7 to 2.7e-4 (the energy tau of the beams is
--- 41.5). The sum of the field energy and of the fluid energies tau changes by less than 5e-13 of
--- its value and the totals of D by less than 1e-13 (round-off).
+-- 41.5). The energy of the staggered state, the field energy and the fluid energies tau
+-- (x-op_split_energy.gkyl, column 0), less the work of the kicks (column 3: 1.3e-13 of the total
+-- over the steps of one length, and 1.1e-9 at the shortened last step), changes by less than 2e-13
+-- of its value (round-off); the written field and fluid energies, those of the time-centred state,
+-- are lower by the oscillation energy of column 1, at most 4.0e-9 of the total. The totals of D
+-- change by less than 1e-13.
 local Vlasov = G0.Vlasov
 local SrEuler = G0.Vlasov.Eq.SrEuler
 

@@ -4,21 +4,36 @@
 // Theta = 1 (units of the rest-mass energy), and the uniform velocities -/+ 10^-4 c along x; there
 // is no field at t = 0. The current of the counter-streaming species drives an oscillation of E_x
 // at omega_0^2 = 2 omega_p^2/h (omega_p = 1 of one species, h = K_3(1)/K_2(1) = 4.3704), which the
-// Coulomb collisions between the species (gkyl_fluid_coll_cross, one backward-Euler step in each
-// SSP-RK3 stage) damp through the friction: the difference of the momenta decays at nu = 2 kappa
-// n a0 / (h T) = 0.05755, kappa = nu_frac q^4 ln(Lambda)/(8 pi epsilon_0^2) = 0.13986 (nu_frac = 2;
-// ln(Lambda) = 1.7576 at the reference parameters), with a0 = 0.89911 the friction coefficient of
-// a pair at Theta = 1 and zero drift (the closed form in rt_dg_sr_euler_cross_friction_1x.c), so
-// that the field energy decays at nu and the frequency is
+// Coulomb collisions between the species damp through the friction. The source step takes the
+// collisions with the field (fluid_em_coupling_sr_coll_node_solve): the friction and the exchange
+// of heat are time centred with the Lorentz force and Ampere's law where the step resolves them.
+// The difference of the momenta decays at
+//   nu = 2 kappa n a0 / (h T) = 0.05755,
+//   kappa = nu_frac q^4 ln(Lambda)/(8 pi epsilon_0^2) = 0.13986
+// (nu_frac = 2; ln(Lambda) = 1.7576 at the reference parameters), with a0 = 0.89911 the friction
+// coefficient of a pair at Theta = 1 and zero drift (the closed form in
+// rt_dg_sr_euler_cross_friction_1x.c), so that the field energy decays at nu and the frequency is
 // omega_d = sqrt(omega_0^2 - nu^2/4) = 0.67586. The fluid-field coupling is the staggered operator
 // split with the implicit fluid-Maxwell source step.
 //
 // Figures of merit at t = 50 (4 cells, 240 steps, nu dt = 0.0120): the maxima of the E_x field
-// energy decay at the rate 0.057261, against nu (1 - 5 nu dt/12) = 0.057259 of the three
-// backward-Euler stage steps of a step; the frequency from the times of the maxima is 0.67476,
-// against 0.67475 = (2/dt) atan(omega_d dt/2) of the time-centred source step. The sum of the field
-// energy and of the fluid energies tau changes by less than 2e-13 of its value (round-off; the
-// largest field energy is 9.6e-8), and the densities do not change.
+// energy decay at the rate 0.057263 with the frequency 0.67476 from the times of the maxima,
+// against 0.057262 and 0.67476 of the time-centred step, the trapezoidal rule on the damped
+// oscillation (it maps the eigenvalues lambda = -nu/2 +- i omega_d to (1 + lambda dt/2)/(1 - lambda
+// dt/2)). With use_explicit_sources (the collisions, one backward-Euler step of
+// gkyl_fluid_coll_cross in each SSP-RK3 stage, and the Lorentz force and the currents of Ampere's
+// law in the stages too) the rate is 0.057372 and the frequency 0.67419: the stage steps of the
+// collisions give nu (1 - 5 nu dt/12) = 0.057258, first order in the step, and SSP-RK3 damps the
+// oscillation at fourth order (0.057411 and 0.057474 at 1/2 and 1/4 of the step, against 0.057402
+// and 0.057474). The energy of the staggered state, the field energy and the fluid energies tau
+// (x-op_split_energy.gkyl, column 0), changes by less than 6e-14 of its value (round-off; the step
+// does not change); the written field and fluid energies, those of the time-centred state, are
+// lower by the oscillation energy of column 1, at most 4.6e-11 of the total (the largest field
+// energy is 9.6e-8). The densities do not change. The species write the fields of the exchange
+// (write_coll_exchange: x-elc_coll_exchange_N and x-pos_coll_exchange_N, [R (3), R^0, Q], the
+// closure at the written state): R_x of the electrons is -(nu/2) (S_x^elc - S_x^pos) with nu =
+// 0.057546 in both frames, the gains of the pair are opposite, and Q, the heat of the friction, is
+// the same positive value for both species.
 
 #include <math.h>
 #include <stdio.h>
@@ -229,6 +244,7 @@ main(int argc, char **argv)
         .temp_ref = ctx.T0,
         .hbar = 1.0,
         .eps0 = ctx.epsilon0,
+        .write_coll_exchange = true,
       },
   };
 
@@ -246,6 +262,7 @@ main(int argc, char **argv)
         .temp_ref = ctx.T0,
         .hbar = 1.0,
         .eps0 = ctx.epsilon0,
+        .write_coll_exchange = true,
       },
   };
 

@@ -167,6 +167,14 @@ vlasov_forward_euler(
   double dta = st->dt_actual = dt < dtmin ? dt : dtmin;
   st->dt_suggested = dtmin;
 
+  // The transport step of the staggered split takes back the share of its force the source step
+  // before it put in its solve (vm_fluid_em_coupling_stage_share; nothing outside that step).
+  if (app->has_fluid_em_coupling) {
+    vm_fluid_em_coupling_stage_share(
+      app, app->fl_em, stage, dta, (const struct gkyl_array *const *)fluidin, fluidout
+    );
+  }
+
   // Complete the update of the species (distribution and/or fluid).
   for (int i = 0; i < num_species; ++i) {
     vlasov_species_step_f(&app->species[i], dta, fin[i], fluidin[i], fout[i], fluidout[i]);

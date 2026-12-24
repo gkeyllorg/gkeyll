@@ -10,20 +10,20 @@
 // upstream (x < L_nu) to hold the pre-sheath plasma at that temperature. LBO self-collisions of the
 // ions act upstream as well (nu_ii = 0.02 omega_pe for x < L_nu), and the ions and the electron
 // fluid exchange momentum and energy with Spitzer frequencies computed from the local moments
-// (nu_ei = 0.043 omega_pe at the reference density and the source temperatures; one backward-Euler
-// step in each SSP-RK3 stage). The static guide field along x sets b of the ions. Run to t =
-// 1000/omega_pe.
+// (nu_ei = 0.043 omega_pe at the reference density and the source temperatures), in the source step
+// of the staggered operator split with the electric force. The static guide field along x sets b
+// of the ions. Run to t = 1000/omega_pe.
 // Both maps act on the ions. The position map clusters the cells at the wall. The quadratic
 // velocity map w = vx_lin_ion z + (vx_max_ion - vx_lin_ion) z |z| of the computational grid z in
 // [-1, 1] clusters the cells at w = 0: the 16 cells are 0.35 wide at the origin and 0.90 wide at
 // |w| = 5 (0.625 on the uniform grid). It is continuous and linear in each cell, the distributions
 // are stored with its Jacobian (and with that of the position map), the reflection at the symmetry
 // plane pairs the mirrored cells of the map, and the LBO recovers across cells of unequal width.
-// Figures of merit at t = 1000 (16 x 16 cells): midplane-to-wall potential drop e*dphi/Te = 2.100,
+// Figures of merit at t = 1000 (16 x 16 cells): midplane-to-wall potential drop e*dphi/Te = 2.107,
 // ion wall flux / (n_mid c_s) = 0.500, ion speed at the wall / c_s = 1.757, with c_s = sqrt((Te +
-// Ti)/mi); the ion temperature at x = 0 is 0.918 Ti0.
+// Ti)/mi); the ion temperature at x = 0, from the internal energy of the ion fluid, is 0.918 Ti0.
 // rt_pkpm_hybrid_poisson_sheath_1x, on the uniform velocity grid with the same cell counts, gives
-// 2.098, 0.500, 1.757 and 0.918.
+// 2.107, 0.500, 1.757 and 0.918.
 
 #include <math.h>
 #include <stdio.h>

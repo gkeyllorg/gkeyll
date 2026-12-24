@@ -354,3 +354,66 @@ fluid_em_coupling_fric_node_solve(
     }
   }
 }
+
+// One step of the solve with collisions with static species at a node (the kernels of a cell,
+// fluid_em_coupling_fric_<c>x_ser_p1, and the start of a run): fluid_em_coupling_fric_node_solve,
+// the new momenta M_s^{n+1} = (phi_s/phi2_s) Mbar_s - (phi_s^2/phi2_s - g_s) M_s^n, and the change
+// of the internal energy of each species by its relaxation to the static species (integrated
+// exactly at the rate lam_s) and its share of the frictional heating at the time averages of the
+// flows, with the variance psi |u^n - ubar|^2 of the flow about its average.
+//   rho, accel, M:  density, applied acceleration and momentum at the node, species after species
+//                   (M: old time in, new time out).
+//   fric:           collisions of each species with static species, FLUID_EM_COUPLING_NUM_FRIC
+//                   values [nu, V (3), lam, C, W_0, u_c (3), sum_n W_n |u_n - u_c|^2] (NULL or
+//                   zeros for a species without static partners).
+//   eint:           internal energy of each species at the old time.
+//   deint:          output, the change of the internal energy of each species.
+//   avg:            output, [ubar (3), psi |u^n - ubar|^2, ebar] of each species.
+// The other arguments are those of fluid_em_coupling_node_solve.
+GKYL_CU_DH static inline void
+fluid_em_coupling_fric_node_step(
+  int num_species, const double *qbym, double epsilon0, bool is_field_static, double dt, double g2,
+  double phi, double phi2, const double *rho, const double *accel, const double *const *fric,
+  const double *ext_E, const double *B, const double *app_current, double *M, double *E,
+  const double *eint, double *deint, double avg[][FLUID_EM_COUPLING_NUM_FRIC_AVG]
+)
+{
+  const double none[FLUID_EM_COUPLING_NUM_FRIC] = {0.0};
+  double gf[GKYL_MAX_SPECIES], pf[GKYL_MAX_SPECIES], p2f[GKYL_MAX_SPECIES];
+  double R0[3 * GKYL_MAX_SPECIES], Mbar[3 * GKYL_MAX_SPECIES];
+  for (int s = 0; s < num_species; ++s) {
+    const double *fr = fric[s] ? fric[s] : none;
+    fluid_em_coupling_layer_coeffs(fr[0] * dt, &gf[s], &pf[s], &p2f[s]);
+    const double kh = dt * p2f[s];
+    for (int c = 0; c < 3; ++c) {
+      R0[3 * s + c] = pf[s] * M[3 * s + c] + kh * (rho[s] * accel[3 * s + c] + fr[1 + c]);
+    }
+  }
+  fluid_em_coupling_fric_node_solve(
+    num_species, qbym, epsilon0, is_field_static, dt, g2, phi, phi2, p2f, rho, R0, ext_E, B,
+    app_current, Mbar, E
+  );
+  for (int s = 0; s < num_species; ++s) {
+    const double *fr = fric[s] ? fric[s] : none;
+    const double cbar = pf[s] / p2f[s], cold = pf[s] * pf[s] / p2f[s] - gf[s], rinv = 1.0 / rho[s];
+    // |u^n - ubar|^2 and |ubar - u_c|^2
+    double dev2 = 0.0, rel2 = 0.0;
+    for (int c = 0; c < 3; ++c) {
+      const double Mold = M[3 * s + c], Mb = Mbar[3 * s + c];
+      const double ubar = Mb * rinv, dev = (Mold - Mb) * rinv, rel = ubar - fr[7 + c];
+      dev2 += dev * dev;
+      rel2 += rel * rel;
+      avg[s][c] = ubar;
+      M[3 * s + c] = cbar * Mb - cold * Mold;
+    }
+    // the relaxation to the static species and the share of the frictional heating (rho > 0 at
+    // the nodes: the vertex positivity limiter acts on every state that enters the solve)
+    const double var = fluid_em_coupling_fric_psi(fr[0] * dt, gf[s], pf[s], p2f[s]) * dev2;
+    double gl, pl, p2l;
+    fluid_em_coupling_layer_coeffs(fr[4] * dt, &gl, &pl, &p2l);
+    const double src = dt * (fr[5] + fr[6] * (rel2 + var) + fr[10]);
+    avg[s][3] = var;
+    avg[s][4] = pl * eint[s] + p2l * src;
+    deint[s] = pl * (src - fr[4] * dt * eint[s]);
+  }
+}

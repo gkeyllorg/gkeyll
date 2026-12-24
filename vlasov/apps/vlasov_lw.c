@@ -2298,6 +2298,7 @@ vlasov_fluid_species_lw_new(lua_State *L)
     struct gkyl_vlasov_collisions *coll = &vm_fluid_species.collisions;
     coll->nu_frac = glua_tbl_get_number(L, "nuFrac", 1.0);
     coll->write_coll_diagnostics = glua_tbl_get_bool(L, "writeDiagnostics", false);
+    coll->write_coll_exchange = glua_tbl_get_bool(L, "writeExchange", false);
     // Parameters used to compute Coulomb logarithm.
     coll->den_ref = glua_tbl_get_number(L, "n0", 1.0);
     coll->temp_ref = glua_tbl_get_number(L, "T0", 1.0);
@@ -2537,6 +2538,7 @@ struct vlasov_pkpm_species_lw {
     [GKYL_MAX_SPECIES]; // Lua registry references to cross-collision frequency functions.
   bool is_implicit; // BGK: backward Euler instead of the explicit update?
   bool write_coll_diagnostics; // Write the gains from the partners of the exchange?
+  bool write_coll_exchange; // Write the local exchange with the partners at the frames?
 
   bool has_source_bgk; // Is there a temperature source?
   bool source_bgk_is_implicit; // Temperature source: backward Euler instead of the explicit update?
@@ -2593,6 +2595,7 @@ vlasov_pkpm_species_lw_new(lua_State *L)
 
   bool is_implicit = false;
   bool write_coll_diagnostics = false;
+  bool write_coll_exchange = false;
 
   // Temperature source nu_Q (f_M(n, u, T_Q) - f): the rate nu_Q and the temperature T_Q.
   bool has_source_bgk = false, source_bgk_is_implicit = false;
@@ -2723,6 +2726,7 @@ vlasov_pkpm_species_lw_new(lua_State *L)
       collision_id = glua_tbl_get_integer(L, "collisionID", 0);
       is_implicit = glua_tbl_get_bool(L, "useImplicitCollisionScheme", false);
       write_coll_diagnostics = glua_tbl_get_bool(L, "writeDiagnostics", false);
+      write_coll_exchange = glua_tbl_get_bool(L, "writeExchange", false);
       nu_frac = glua_tbl_get_number(L, "nuFrac", 1.0);
       // Parameters used to compute Coulomb logarithm.
       den_ref = glua_tbl_get_number(L, "n0", 1.0);
@@ -2900,6 +2904,7 @@ vlasov_pkpm_species_lw_new(lua_State *L)
 
   pkpm_s_lw->collision_id = collision_id;
   pkpm_s_lw->write_coll_diagnostics = write_coll_diagnostics;
+  pkpm_s_lw->write_coll_exchange = write_coll_exchange;
 
   pkpm_s_lw->has_self_nu_func = has_self_nu_func;
   pkpm_s_lw->self_nu_func_ref =
@@ -4614,6 +4619,7 @@ vm_app_new(lua_State *L)
     }
     sp->kinetic.collisions.is_implicit = ps->is_implicit;
     sp->kinetic.collisions.write_coll_diagnostics = ps->write_coll_diagnostics;
+    sp->kinetic.collisions.write_coll_exchange = ps->write_coll_exchange;
     sp->kinetic.collisions.nu_frac = ps->nu_frac;
     sp->kinetic.collisions.den_ref = ps->den_ref;
     sp->kinetic.collisions.temp_ref = ps->temp_ref;
@@ -4658,8 +4664,9 @@ vm_app_new(lua_State *L)
   }
   vm.num_species += num_pkpm_species;
 
-  // Iterations of the collisional exchange of the fluid states (see struct gkyl_vm).
-  vm.coll_exchange_iters = glua_tbl_get_integer(L, "collExchangeIters", 1);
+  // Iterations of the collisional exchange of the fluid states (see struct gkyl_vm; 0: the
+  // default).
+  vm.coll_exchange_iters = glua_tbl_get_integer(L, "collExchangeIters", 0);
 
   // Collision rates of pairs of species (see struct gkyl_vlasov_coll_rate): a list of entries
   //   { between = { side, side }, rate = function (T, pair) ... end, tempRange = { T1, T2 },

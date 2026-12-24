@@ -63,6 +63,27 @@ void gkyl_dg_calc_ten_moment_vars_pressure_source(
 );
 
 /**
+ * Relaxation of a blend of the states before and after the sources of the pressure tensor over a
+ * step dt (host only): at the nodes the second moment of fluid (the state after the step) takes the
+ * pressure tensor with which the blend (1 - w) fluid_old + w fluid of weight w integrates the
+ * relaxation of the step exactly over w dt, and interpolates its rotation
+ * (gkyl_ten_moment_frame_pressure_blend_relax); the traces are kept. Nothing changes without
+ * relaxation (k0 = 0).
+ *
+ * @param up Updater.
+ * @param conf_range Configuration-space range.
+ * @param k0 Closure parameter: the relaxation rate per thermal speed.
+ * @param dt Time step of the sources.
+ * @param w Weight of the state after the step (0 < w <= 1).
+ * @param fluid_old State before the step (rho > 0 at the nodes).
+ * @param fluid State after the step: its second moment to blend out.
+ */
+void gkyl_dg_calc_ten_moment_vars_pressure_blend(
+  const struct gkyl_dg_calc_ten_moment_vars *up, const struct gkyl_range *conf_range, double k0,
+  double dt, double w, const struct gkyl_array *fluid_old, struct gkyl_array *fluid
+);
+
+/**
  * Primitive variables for output: the expansions [rho, u_x, u_y, u_z, p_xx, p_xy, p_xz, p_yy,
  * p_yz, p_zz] that take the values at the interior Gauss-Legendre nodes.
  *

@@ -882,6 +882,30 @@ void vm_field_calc_energy(
 );
 
 /**
+ * Integrals int E_i^2 and int B_i^2 of the Maxwell field over the cells of this rank, as
+ * vm_field_calc_energy computes them before the reduction across ranks and the factors
+ * epsilon0/2 and 1/(2 mu0).
+ *
+ * @param app Vlasov app object
+ * @param field Pointer to field
+ * @param energy On output, the six integrals
+ */
+void vm_field_energy_local(gkyl_vlasov_app *app, struct vm_field *field, double energy[6]);
+
+/**
+ * The integrals of vm_field_energy_local of a given array shaped as the field (its quadratic
+ * form; for the bilinear form of two arrays, take that of their sum and of their difference).
+ *
+ * @param app Vlasov app object
+ * @param field Pointer to field (its scratch arrays are used)
+ * @param em Array shaped as the field
+ * @param energy On output, the six integrals
+ */
+void vm_field_energy_local_of(
+  gkyl_vlasov_app *app, struct vm_field *field, const struct gkyl_array *em, double energy[6]
+);
+
+/**
  * Write out electromagnetic field energy.
  *
  * @param app Vlasov app object

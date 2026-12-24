@@ -158,7 +158,7 @@ moment_species_init(
 
   // Do we need to update source terms for this fluid?
   // Sources can be electromagnetic fields, closure-related, applied accelerations
-  // volume expansion, friction, reactivity, etc.
+  // volume expansion, reactivity, etc.
   sp->update_sources = false;
   if (app->has_field) {
     sp->update_sources = true;
@@ -180,19 +180,6 @@ moment_species_init(
   if (app->has_braginskii) {
     sp->update_sources = true;
     sp->type_brag = mom_sp->type_brag;
-  }
-
-  if (mom_sp->has_friction) {
-    sp->update_sources = true;
-    sp->has_friction = true;
-    sp->use_explicit_friction = mom_sp->use_explicit_friction;
-
-    sp->friction_Z = mom_sp->friction_Z;
-    sp->friction_T_elc = mom_sp->friction_T_elc;
-    sp->friction_Lambda_ee = mom_sp->friction_Lambda_ee;
-  } else {
-    sp->has_friction = false;
-    sp->use_explicit_friction = false;
   }
 
   sp->has_volume_sources = false;

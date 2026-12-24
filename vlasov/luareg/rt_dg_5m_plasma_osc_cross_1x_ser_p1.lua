@@ -3,9 +3,8 @@
 -- rt_dg_sr_5m_plasma_osc_cross_1x_ser_p1.lua. Electrons and ions (m_i / m_e = 25) have density 1,
 -- temperature 0.01 and the uniform velocities 1e-4 and -4e-6 along x (no net momentum); there is no
 -- field at t = 0. Their current drives an oscillation of E_x at omega_0^2 = omega_pe^2 + omega_pi^2
--- = 1.04, which the collisions between the species damp through the friction (the exchange of the
--- fluid states with the Spitzer frequencies, one backward-Euler step in each SSP-RK3 stage): the
--- relative velocity decays at
+-- = 1.04, which the collisions between the species damp through the friction (with the Spitzer
+-- frequencies, in the implicit source step with the field): the relative velocity decays at
 --   nu = nu_ei (1 + m_e / m_i) = 0.08781,
 --   nu_ei = nu_frac alpha_E (m_e + m_i) / (2 m_e) n / (T / m_e + T / m_i)^(3/2) = 0.08444,
 --   alpha_E = q^4 ln(Lambda) / (6 pi sqrt(pi / 2) epsilon_0^2 m_e m_i) = 3.444e-3,
@@ -15,11 +14,14 @@
 -- source step.
 --
 -- Figures of merit at t = 50 (4 cells, 334 steps, nu dt = 0.0132): the maxima of the E_x field
--- energy decay at the rate 0.087335, against nu (1 - 5 nu dt / 12) = 0.087331 of the three
--- backward-Euler stage steps of a step; the frequency from the times of the maxima is 1.01689,
--- against 1.01688 = (2 / dt) atan(omega_d dt / 2) of the time-centred source step. The sum of the
--- field energy and of the fluid energies changes by less than 2e-13 of its value (round-off; the
--- largest field energy is 8.2e-9), and the densities do not change.
+-- energy decay at the rate 0.087303 and the frequency from the times of the maxima is 1.01689:
+-- 0.087303 and 1.01690 for the time-centred source step, exp(s dt) = (1 + z dt / 2) / (1 - z dt /
+-- 2) with z = -nu / 2 + i omega_d. The energy of the staggered state, the field energy and the
+-- fluid energies (x-op_split_energy.gkyl, column 0) less the change at the step changes (column 3),
+-- changes by less than 6e-14 of its value (round-off). The written field and fluid energies, those
+-- of the time-centred state, are lower by the energy of the oscillation the source step does not
+-- resolve (column 1), at most 1.0e-9 of the total (the largest field energy is 8.2e-9). The
+-- densities do not change.
 local Vlasov = G0.Vlasov
 local Euler = G0.Vlasov.Eq.Euler
 

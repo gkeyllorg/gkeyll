@@ -85,6 +85,38 @@ ten_moment_vars_pressure_source_cell(
   }
 }
 
+// Relaxation of the blend of a cell (see gkyl_dg_calc_ten_moment_vars_pressure_blend).
+GKYL_CU_DH static inline void
+ten_moment_vars_pressure_blend_cell(
+  const struct gkyl_dg_calc_ten_moment_vars *up, double k0, double dt, double w,
+  const double *fluid_old, double *GKYL_RESTRICT fluid
+)
+{
+  int nn = up->num_nodes;
+  double qold[10 * DG_CALC_TEN_MOMENT_VARS_MAX_NODES], qnew[10 * DG_CALC_TEN_MOMENT_VARS_MAX_NODES];
+  double pnew[6 * DG_CALC_TEN_MOMENT_VARS_MAX_NODES];
+  ten_moment_vars_nodal(up, 10, fluid_old, qold);
+  ten_moment_vars_nodal(up, 10, fluid, qnew);
+  for (int n = 0; n < nn; ++n) {
+    double m_old[3], m_new[3], P_old[6], P[6];
+    for (int c = 0; c < 3; ++c) {
+      m_old[c] = qold[(1 + c) * nn + n];
+      m_new[c] = qnew[(1 + c) * nn + n];
+    }
+    for (int k = 0; k < 6; ++k) {
+      P_old[k] = qold[(4 + k) * nn + n];
+      P[k] = qnew[(4 + k) * nn + n];
+    }
+    gkyl_ten_moment_frame_pressure_blend(k0, dt, w, qold[n], m_old, P_old, m_new, P);
+    for (int k = 0; k < 6; ++k) {
+      pnew[k * nn + n] = P[k];
+    }
+  }
+  for (int k = 0; k < 6; ++k) {
+    up->to_modal(&pnew[k * nn], &fluid[(4 + k) * nn]);
+  }
+}
+
 // Primitive variables of a cell for output.
 GKYL_CU_DH static inline void
 ten_moment_vars_prim_out_cell(

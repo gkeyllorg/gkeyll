@@ -8,13 +8,16 @@
 // (x < L_nu) to hold the pre-sheath plasma at that temperature. LBO self-collisions of the ions act
 // upstream as well (nu_ii = 0.02 omega_pe for x < L_nu), and the ions and the electron fluid
 // exchange momentum and energy with Spitzer frequencies computed from the local moments (nu_ei =
-// 0.043 omega_pe at the reference density and the source temperatures; one backward-Euler step in
-// each SSP-RK3 stage). The position map clusters the cells at the wall. The static guide field
-// along x sets b of the ions. Run to t = 1000/omega_pe.
-// Figures of merit at t = 1000 (16 x 16 cells): midplane-to-wall potential drop e*dphi/Te = 2.098,
+// 0.043 omega_pe at the reference density and the source temperatures), in the source step of the
+// staggered operator split with the electric force. The position map clusters the cells at the
+// wall. The static guide field along x sets b of the ions. Run to t = 1000/omega_pe.
+// Figures of merit at t = 1000 (16 x 16 cells): midplane-to-wall potential drop e*dphi/Te = 2.107,
 // ion wall flux / (n_mid c_s) = 0.500, ion speed at the wall / c_s = 1.757, with c_s =
-// sqrt((Te + Ti)/mi) (rt_pkpm_sheath_1x.c with PKPM electrons and the Maxwell field: 1.935, 0.508,
-// 1.679). The ion temperature at x = 0 is 0.918 Ti0 (rt_pkpm_sheath_1x.c: 0.918).
+// sqrt((Te + Ti)/mi) (rt_pkpm_sheath_1x.c with PKPM electrons and the Maxwell field: 1.936, 0.508,
+// 1.680). The ion temperature at x = 0, from the internal energy of the ion fluid, is 0.918 Ti0
+// (rt_pkpm_sheath_1x.c: 0.918). With the step halved and quartered the potential drop is 2.1068
+// and 2.1069 (2.1066 here); the exchange in the stages instead (one backward-Euler step in each
+// SSP-RK3 stage) gave 2.098.
 // The Vlasov test with kinetic ions, rt_vlasov_hybrid_poisson_sheath_1x1v.c, has one velocity
 // dimension and the self-collisions of the ions only (a kinetic species cannot collide with a fluid
 // species), so its figures are not the values to reproduce here: it gives 2.140, 0.491, 1.723 and

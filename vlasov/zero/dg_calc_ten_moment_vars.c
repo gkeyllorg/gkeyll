@@ -52,6 +52,27 @@ gkyl_dg_calc_ten_moment_vars_pressure_source(
 }
 
 void
+gkyl_dg_calc_ten_moment_vars_pressure_blend(
+  const struct gkyl_dg_calc_ten_moment_vars *up, const struct gkyl_range *conf_range, double k0,
+  double dt, double w, const struct gkyl_array *fluid_old, struct gkyl_array *fluid
+)
+{
+  assert(!gkyl_array_is_cu_dev(fluid)); // host only
+  assert(w > 0.0 && w <= 1.0); // an interpolation
+  if (!(k0 > 0.0)) {
+    return;
+  }
+  struct gkyl_range_iter iter;
+  gkyl_range_iter_init(&iter, conf_range);
+  while (gkyl_range_iter_next(&iter)) {
+    long loc = gkyl_range_idx(conf_range, iter.idx);
+    ten_moment_vars_pressure_blend_cell(
+      up, k0, dt, w, gkyl_array_cfetch(fluid_old, loc), gkyl_array_fetch(fluid, loc)
+    );
+  }
+}
+
+void
 gkyl_dg_calc_ten_moment_vars_prim_out(
   const struct gkyl_dg_calc_ten_moment_vars *up, const struct gkyl_range *conf_range,
   const struct gkyl_array *fluid, struct gkyl_array *prim_out

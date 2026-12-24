@@ -9,8 +9,13 @@
 --
 -- Figures of merit (2 cells, to t = 20, 54 steps): the electrons stay at the drift at Omega_c dt /
 -- (h W) = 56 to 64, S and tau changing by less than 2e-14 of their values. The positrons gyrate
--- about the drift (S_x between 0 and 10.8, tau between 4.7 and 10.1) and keep tau - v_E S_x, which
--- the force q (E + v x B) does not change, to round-off (below 5e-12 of tau). D does not change
+-- about the drift and keep tau - v_E S_x, which the force q (E + v x B) does not change, to
+-- round-off in the staggered state (the restart frames). A written frame and the integrated moments
+-- hold the mean of the states before and after the source step of the output, about half a gyration
+-- apart at these steps: the written positrons sit inside the gyration (S_x between 5.17 and 5.59
+-- and tau between 6.19 and 6.42 after the first step, where the staggered states reach 0 to 10.8
+-- and 4.7 to 10.1), with the kinetic energy of the oscillation between the two states left out of
+-- tau, so that the written tau - v_E S_x is 3.60 to 3.62 against 4.74 at t = 0. D does not change
 -- (below 5e-16).
 local Vlasov = G0.Vlasov
 local SrEuler = G0.Vlasov.Eq.SrEuler

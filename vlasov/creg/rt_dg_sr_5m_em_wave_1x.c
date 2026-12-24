@@ -10,10 +10,13 @@
 // fluid-Maxwell source step.
 //
 // Figures of merit at t = 20, 3.84 wave periods (32 cells, serendipity p1, 306 steps): the
-// projection of E_y on cos(k x) and sin(k x) has the amplitude E_0 (1 - 6.7e-4) and the phase error
-// 1.4e-2 rad. The relative L2 errors are 2.6e-2 (E_y), 3.2e-2 (B_z) and 1.8e-2 (electron
-// S_y / (D h)). The total energy (field plus the fluid energies tau) changes by 1.4e-6 of the
-// initial field energy.
+// projection of E_y on cos(k x) and sin(k x) has the amplitude E_0 (1 - 8.2e-4) and the phase error
+// 1.4e-2 rad. The relative L2 errors are 2.6e-2 (E_y), 3.2e-2 (B_z) and 1.8e-2 (electron S_y / (D
+// h)). The total energy of the written state (field plus the fluid energies tau) changes by at most
+// 5.9e-4 of the initial field energy: the written state, the mean of the states before and after
+// the source step of the output, leaves out the energy of the oscillation between them
+// (x-op_split_energy.gkyl, column 1: at most 1.3e-3 of the initial field energy, of the order of
+// (omega dt/2)^2 of the energy of the wave).
 
 #include <math.h>
 #include <stdio.h>

@@ -11,9 +11,12 @@
 //
 // Figures of merit at t = 50 (4 cells, 250 steps, omega_0 dt = 0.138): the frequency from the times
 // of the maxima of the E_x field energy is 0.69085, against 0.69086 = (2 / dt) atan(omega_0 dt / 2)
-// of the time-centred source step. The sum of the field energy and of the fluid energies (tau of
-// the electrons, kinetic plus internal energy of the ions) changes by less than 2e-13 of its value
-// (round-off; the largest field energy is 1.1e-7), and the densities do not change.
+// of the time-centred source step. The energy of the staggered state, the field energy and the
+// fluid energies (tau of the electrons, kinetic plus internal energy of the ions;
+// x-op_split_energy.gkyl, column 0), changes by less than 7e-14 of its value (round-off; the step
+// does not change); the written field and fluid energies, those of the time-centred state, are
+// lower by the oscillation energy of column 1, at most 9.2e-11 of the total (the largest field
+// energy is 1.1e-7). The densities do not change.
 
 #include <math.h>
 #include <stdio.h>

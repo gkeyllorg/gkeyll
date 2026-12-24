@@ -8,9 +8,12 @@
 //
 // Figures of merit (2 cells, to t = 20, 108 steps, Omega_c dt = 41 to 56 for the electrons and 1.6
 // to 2.2 for the ions): the electrons stay at the drift, with |u_perp - v_E| below 2e-14 v_E, and
-// the ions gyrate about it, with |u_perp - v_E| = v_E to round-off (below 5e-14 v_E). Both follow
-// u_z = (q / m) E_par t to round-off (below 2e-14), ending at -0.5 and 0.02. The densities do not
-// change and the pressures change by less than 2e-13 of their values.
+// the ions gyrate about it. The staggered state (the restart files) keeps their gyration radius,
+// |u_perp - v_E| = v_E to round-off (below 5e-14 v_E), through the changes of the step; a written
+// frame holds the mean of the states before and after the source step, on the chord of the turn
+// of the last step h, |u_perp - v_E| = v_E / sqrt(1 + (Omega_c h / 2)^2) (0.775 v_E at t = 20).
+// Both follow u_z = (q / m) E_par t to round-off (below 2e-14), ending at -0.5 and 0.02. The
+// densities do not change and the pressures change by less than 2e-13 of their values.
 
 #include <math.h>
 #include <stdio.h>

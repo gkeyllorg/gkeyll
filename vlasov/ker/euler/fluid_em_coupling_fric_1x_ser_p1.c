@@ -22,7 +22,7 @@ GKYL_CU_DH void fluid_em_coupling_fric_1x_ser_p1(int num_species, const double q
   // jacob_em:          Jacobian of the grid at the 2 nodes, carried by em and curl_current (NULL: 1). 
   // fric:              collisions of each species with static species at the 2 nodes (node n: 
   //                    fric[s][11*n + c]), [nu, V (3), lam, C, W_0, u_c (3), sum_n W_n |u_n - u_c|^2]; zeros 
-  //                    for a species without static partners (see fluid_em_coupling_fric_node_solve). 
+  //                    for a species without static partners (see fluid_em_coupling_fric_node_step). 
   // fric_avg:          output, the time averages of each species over the step at the 2 nodes (node n: 
   //                    fric_avg[s][5*n + c]), [ubar (3), psi |u^n - ubar|^2, ebar]. 
   // fluid:             fluid state [rho, rho ux, rho uy, rho uz, E] per species: old time in, new time out 
@@ -55,8 +55,9 @@ GKYL_CU_DH void fluid_em_coupling_fric_1x_ser_p1(int num_species, const double q
     // the states of the grid carry the Jacobian at the node; the solve takes the physical values 
     const double jac = jacob ? jacob[n] : 1.0, rjac = 1.0/jac; 
     const double jac_em = jacob_em ? jacob_em[n] : 1.0, rjac_em = 1.0/jac_em; 
-    double rho_n[GKYL_MAX_SPECIES], R0_n[3*GKYL_MAX_SPECIES], Mbar_n[3*GKYL_MAX_SPECIES]; 
-    double gf[GKYL_MAX_SPECIES], pf[GKYL_MAX_SPECIES], p2f[GKYL_MAX_SPECIES]; 
+    double rho_n[GKYL_MAX_SPECIES], M_n[3*GKYL_MAX_SPECIES], M_old[3*GKYL_MAX_SPECIES], a_n[3*GKYL_MAX_SPECIES]; 
+    double eint_n[GKYL_MAX_SPECIES], deint_n[GKYL_MAX_SPECIES], avg_n[GKYL_MAX_SPECIES][FLUID_EM_COUPLING_NUM_FRIC_AVG]; 
+    const double *fric_n[GKYL_MAX_SPECIES]; 
     double E_n[3] = {rjac_em*Eq[0][n], rjac_em*Eq[1][n], rjac_em*Eq[2][n]}; 
     // the functions given at the nodes enter as they are (no projection) 
     const double *ext_n = &ext_em[6*n], *app_n = &app_current[3*n]; 
@@ -64,44 +65,31 @@ GKYL_CU_DH void fluid_em_coupling_fric_1x_ser_p1(int num_species, const double q
     const double B_n[3] = {rjac_em*Bq[0][n] + ext_n[3], rjac_em*Bq[1][n] + ext_n[4], rjac_em*Bq[2][n] + ext_n[5]}; 
     const double J_n[3] = {rjac_em*Jq[0][n] + app_n[0], rjac_em*Jq[1][n] + app_n[1], rjac_em*Jq[2][n] + app_n[2]}; 
     for (int s = 0; s < num_species; ++s) { 
-      const double *fr = &fric[s][FLUID_EM_COUPLING_NUM_FRIC*n]; 
-      fluid_em_coupling_layer_coeffs(fr[0]*dt, &gf[s], &pf[s], &p2f[s]); 
+      // rho > 0 at the nodes: the vertex positivity limiter acts on every state that enters the solve 
       rho_n[s] = rjac*rhoq[s][n]; 
-      const double kh = dt*p2f[s]; 
-      for (int c = 0; c < 3; ++c) 
-        R0_n[3*s + c] = pf[s]*(rjac*Mq[s][c][n]) + kh*(rho_n[s]*aq[s][c][n] + fr[1 + c]); 
+      double m2 = 0.0; 
+      for (int c = 0; c < 3; ++c) { 
+        M_n[3*s + c] = rjac*Mq[s][c][n]; 
+        M_old[3*s + c] = M_n[3*s + c]; 
+        a_n[3*s + c] = aq[s][c][n]; 
+        m2 += M_n[3*s + c]*M_n[3*s + c]; 
+      } 
+      eint_n[s] = rjac*enq[s][n] - 0.5*m2*(1.0/rho_n[s]); 
+      fric_n[s] = &fric[s][FLUID_EM_COUPLING_NUM_FRIC*n]; 
     } 
-    fluid_em_coupling_fric_node_solve(num_species, qbym, epsilon0, is_field_static, dt, g2, phi, phi2, 
-      p2f, rho_n, R0_n, extE_n, B_n, J_n, Mbar_n, E_n); 
+    fluid_em_coupling_fric_node_step(num_species, qbym, epsilon0, is_field_static, dt, g2, phi, phi2, 
+      rho_n, a_n, fric_n, extE_n, B_n, J_n, M_n, E_n, eint_n, deint_n, avg_n); 
     for (int c = 0; c < 3; ++c) Eq[c][n] = jac_em*E_n[c]; 
     for (int s = 0; s < num_species; ++s) { 
-      const double *fr = &fric[s][FLUID_EM_COUPLING_NUM_FRIC*n]; 
       double *avg = &fric_avg[s][FLUID_EM_COUPLING_NUM_FRIC_AVG*n]; 
-      const double cbar = pf[s]/p2f[s], cold = pf[s]*pf[s]/p2f[s] - gf[s], rinv = 1.0/rho_n[s]; 
-      // change of |M|^2 (as a product: no difference of squares), |M^n|^2, |u^n - ubar|^2 and 
-      // |ubar - u_c|^2 
-      double dm2 = 0.0, m2 = 0.0, dev2 = 0.0, rel2 = 0.0; 
+      // change of |M|^2 (as a product: no difference of squares) 
+      double dm2 = 0.0; 
       for (int c = 0; c < 3; ++c) { 
-        const double Mold = rjac*Mq[s][c][n], Mbar = Mbar_n[3*s + c]; 
-        const double Mnew = cbar*Mbar - cold*Mold; 
-        const double ubar = Mbar*rinv, dev = (Mold - Mbar)*rinv, rel = ubar - fr[7 + c]; 
-        dm2 += (Mnew - Mold)*(Mnew + Mold); 
-        m2 += Mold*Mold; 
-        dev2 += dev*dev; 
-        rel2 += rel*rel; 
-        avg[c] = ubar; 
-        Mq[s][c][n] = jac*Mnew; 
+        dm2 += (M_n[3*s + c] - M_old[3*s + c])*(M_n[3*s + c] + M_old[3*s + c]); 
+        Mq[s][c][n] = jac*M_n[3*s + c]; 
       } 
-      // internal energy: relaxation to the static species and the share of the frictional heating 
-      // (rho > 0 at the nodes: the vertex positivity limiter acts on every state that enters the solve) 
-      const double var = fluid_em_coupling_fric_psi(fr[0]*dt, gf[s], pf[s], p2f[s])*dev2; 
-      double gl, pl, p2l; 
-      fluid_em_coupling_layer_coeffs(fr[4]*dt, &gl, &pl, &p2l); 
-      const double e_old = rjac*enq[s][n] - 0.5*m2*rinv; 
-      const double src = dt*(fr[5] + fr[6]*(rel2 + var) + fr[10]); 
-      avg[3] = var; 
-      avg[4] = pl*e_old + p2l*src; 
-      enq[s][n] += jac*(0.5*dm2*rinv + pl*(src - fr[4]*dt*e_old)); 
+      for (int c = 0; c < FLUID_EM_COUPLING_NUM_FRIC_AVG; ++c) avg[c] = avg_n[s][c]; 
+      enq[s][n] += jac*(0.5*dm2*(1.0/rho_n[s]) + deint_n[s]); 
     } 
   } 
   for (int c = 0; c < 3; ++c) fluid_em_coupling_1x_ser_p1_modal(Eq[c], &em[c*2]); 

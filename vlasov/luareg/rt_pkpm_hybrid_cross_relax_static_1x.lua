@@ -10,12 +10,12 @@
 -- integrated exactly in the source steps of the staggered operator split (the field of the run is
 -- static); the kinetic operator of the electrons takes the rate the ions add to it.
 -- Figures of merit (2 cells, 48 in w, 105 steps with nu_ei dt between 0.036 and 0.048, to t = 5):
--- the electron particle number is conserved exactly. The electron drift is exp(-nu_ei t) of its
--- initial value at every step to round-off (below 5e-15), and ends at 6.7379e-3 of it. The internal
--- energy of the electrons, (p_par + 2 p_perp) / 2, equals that of the source steps of the uniform
--- state (see rt_dg_euler_cross_relax_static_1x_ser_p1.lua) to round-off (below 1e-13) and follows
--- the solution of the friction and relaxation equations to 2.9e-9; the temperature ends at
--- 0.95324. The collisions bring T_perp / T_par from 1.3 to 1.000012.
+-- the electron particle number is conserved exactly. The electron drift follows exp(-nu_ei t) of
+-- its initial value to 4.1e-6 of it and ends at 6.7380e-3 of it: the start of the staggered split,
+-- X - (dt/2) f(X), inverts the exactly integrated source step to third order in nu_ei dt. The
+-- temperature of the electrons, from (p_par + 2 p_perp) / 2, follows the solution of the friction
+-- and relaxation equations to 2.2e-7 and ends at 0.95324. The collisions bring T_perp / T_par from
+-- 1.3 to 1.000012.
 local Vlasov = G0.Vlasov
 local Euler = G0.Vlasov.Eq.Euler
 

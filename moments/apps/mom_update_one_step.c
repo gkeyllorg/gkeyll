@@ -254,15 +254,59 @@ moment_attempt_step(gkyl_moment_app *app, double tcurr, double dt)
       part = k == 0 ? GKYL_MOMENT_STEP_FIRST_HALF : GKYL_MOMENT_STEP_SECOND_HALF;
     }
     bool is_source = is_source_outer == (k != 1);
+    if (!is_source) {
+      moment_coll_share_start(app, &app->sources);
+    }
     struct gkyl_update_status s = is_source ? moment_source_update(app, part, tcurr, dt) :
                                               moment_hyperbolic_update(app, part, tcurr, dt);
     if (!s.success) {
       return s;
     }
+    if (!is_source) {
+      moment_coll_share_end(app, &app->sources, part, tcurr, dt, false);
+    }
     dt_suggested = fmin(dt_suggested, s.dt_suggested);
   }
 
   return (struct gkyl_update_status){.success = true, .dt_suggested = dt_suggested};
+}
+
+// The share of the sweeps for the first step of a run with collisions and the sources outside, from
+// sweeps over the step they allow, at most dt, of the solution at the start of the step.
+static void
+moment_trial_coll_share(gkyl_moment_app *app, double dt)
+{
+  struct gkyl_update_status s = {.success = false};
+  while (!s.success) {
+    moment_coll_share_start(app, &app->sources);
+    s = moment_hyperbolic_update(app, GKYL_MOMENT_STEP_WHOLE, app->tcurr, dt);
+    if (s.success) {
+      moment_coll_share_end(app, &app->sources, GKYL_MOMENT_STEP_WHOLE, app->tcurr, dt, true);
+    }
+    dt = s.dt_suggested;
+    moment_restore_solution(app);
+  }
+}
+
+// Copies of the share of the sweeps with collisions at the start of a step, and back.
+static void
+moment_save_coll_share(gkyl_moment_app *app)
+{
+  struct moment_coupling *src = &app->sources;
+  for (int i = 0; i < (app->has_collision ? app->num_species : 0); ++i) {
+    gkyl_array_copy(src->coll_share_dup[i], src->coll_share[i]);
+  }
+  src->has_coll_share_dup = src->has_coll_share;
+}
+
+static void
+moment_restore_coll_share(gkyl_moment_app *app)
+{
+  struct moment_coupling *src = &app->sources;
+  for (int i = 0; i < (app->has_collision ? app->num_species : 0); ++i) {
+    gkyl_array_copy(src->coll_share[i], src->coll_share_dup[i]);
+  }
+  src->has_coll_share = src->has_coll_share_dup;
 }
 
 struct gkyl_update_status
@@ -271,12 +315,19 @@ moment_update_one_step(gkyl_moment_app *app, double dt0)
   // in case the step has to be taken again
   moment_save_solution(app);
 
+  if (app->has_collision && app->update_sources && !app->sources.has_coll_share &&
+      app->source_split == GKYL_MOMENT_SOURCE_OUTER) {
+    moment_trial_coll_share(app, dt0);
+  }
+  moment_save_coll_share(app);
+
   double dt = dt0;
   struct gkyl_update_status s = moment_attempt_step(app, app->tcurr, dt);
   while (!s.success) {
     app->stat.nfail += 1;
     dt = s.dt_suggested;
     moment_restore_solution(app);
+    moment_restore_coll_share(app);
     s = moment_attempt_step(app, app->tcurr, dt);
   }
 
@@ -292,6 +343,7 @@ moment_update_one_step(gkyl_moment_app *app, double dt0)
   gkyl_comm_allreduce(app->comm, GKYL_DOUBLE, GKYL_MAX, 1, &has_nans, &has_nans_global);
   if (has_nans_global > 0.0) {
     moment_restore_solution(app);
+    moment_restore_coll_share(app);
   }
 
   return (struct gkyl_update_status){

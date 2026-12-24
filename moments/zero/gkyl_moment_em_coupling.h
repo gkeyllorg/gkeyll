@@ -26,8 +26,9 @@ struct gkyl_moment_em_coupling_data {
 
   double k0; // Closure parameter (for 10-moment equations only; defaults to 0.0).
 
-  // Equation object of a special relativistic Euler species, for its equation of state (not read
-  // for the other species).
+  // Equation object of a special relativistic Euler species, for its equation of state, and of a
+  // colliding Euler species, for its heat capacity 1/(gas_gamma - 1) (NULL: 3/2, gas_gamma = 5/3);
+  // not read for the other species.
   const struct gkyl_wv_eqn *equation;
 };
 
@@ -46,20 +47,14 @@ struct gkyl_moment_em_coupling_inp {
   bool has_collision; // Run with collisions switched on.
   bool use_rel; // Assume special relativistic fluid species.
 
-  // Matrix of scaling factors for collision frequencies. Should be symmetric (i.e. nu_base_sr = nu_base_rs).
-  // These are defined such that nu_sr = nu_base_sr / rho_s, and nu_rs = nu_base_rs / rho_r.
+  // Matrix of scaling factors for collision frequencies, symmetric (nu_base_sr = nu_base_rs), such
+  // that nu_sr = nu_base_sr rho_r, and nu_rs = nu_base_rs rho_s.
   double nu_base[GKYL_MAX_SPECIES][GKYL_MAX_SPECIES];
 
   bool
     use_explicit_em_coupling; // Use the explicit source-solver for handling moment-EM coupling (not operational yet).
 
   bool has_nT_sources; // Run with number density and temperature sources.
-
-  bool has_frictional_sources; // Run with frictional sources.
-  bool use_explicit_friction; // Use an explicit (SSP-RK3) solver for integrating frictional sources.
-  double friction_Z; // Ionization number for frictional sources.
-  double friction_T_elc; // Electron temperature for frictional sources.
-  double friction_Lambda_ee; // Electron-electron collisional term for frictional sources.
 
   bool has_volume_sources; // Run with volume-based geometrical sources.
   double volume_gas_gamma; // Adiabatic index for volume-based geometrical sources.
@@ -110,7 +105,8 @@ gkyl_moment_em_coupling *gkyl_moment_em_coupling_new(struct gkyl_moment_em_coupl
  * forces, the applied accelerations and the sources of the transport terms are solved together with
  * the electric field, centred in time (Wang et al., JCP 415, 2020; the solve of the DG fluids), for
  * Newtonian and special relativistic species: the step is stable for any plasma and cyclotron
- * frequency. The other sources are split from this one: the two halves of a step take them in
+ * frequency. The collisions between Euler fluids are part of this solve
+ * (gkyl_fluid_em_coupling_coll_node.h, for any collision frequency). The other sources are split from this one: the two halves of a step take them in
  * opposite orders, and a whole step takes them in halves around the solve of the fluids with the
  * field.
  *
@@ -134,6 +130,22 @@ gkyl_moment_em_coupling *gkyl_moment_em_coupling_new(struct gkyl_moment_em_coupl
  *   the caller takes as the convection of the field (gkyl_bulk_convect_field, with the velocity w of
  *   gkyl_moment_em_coupling_bulk_velocity): for relativistic flows. 0: the solve has the whole
  *   current.
+ * @param coll_share Share of the sweeps on each species, updated in place: [balance (3), force (3)]
+ *   per unit volume, the impulse the sweeps gave up that the solves have not given back and the
+ *   force of the last sweep (gkyl_moment_em_coupling_take_share). With collisions the friction has
+ *   to balance the force of the sweeps, so the solve gives the share back as a force over its time,
+ *   with its energy at the velocity of the center of mass of the colliding species in place of the
+ *   work of that force at their flows (the share moves no energy between the species): the share
+ *   of the force of the last sweep, with the projector of the solve at the step of the split, over
+ *   half of that step (dt/2 in the middle of the sweeps, the dt of either half outside them), so
+ *   that it acts at the rate at which the sweeps of the same step take it for any sequence of steps,
+ *   and, but in the second half of a step outside the sweeps, the balance as well; the balance loses
+ *   what the solve gave. In the middle of the sweeps the solve so takes half of its impulse in
+ *   advance from the sweep after it, which gives it back to the balance, and outside them the first
+ *   half of a step gives back the change of the share over the step before. What the sweeps took
+ *   and the solves gave then differ by the balance alone. 0: no share, as for fluids that no sweep
+ *   moves; the diffusion of the species through each other is then too fast at large collision
+ *   frequencies.
  * @param part Part of the step.
  */
 void gkyl_moment_em_coupling_implicit_advance(
@@ -143,7 +155,39 @@ void gkyl_moment_em_coupling_implicit_advance(
   const struct gkyl_array *p_rhs[GKYL_MAX_SPECIES], struct gkyl_array *em,
   const struct gkyl_array *app_current, const struct gkyl_array *ext_em,
   const struct gkyl_array *nT_sources[GKYL_MAX_SPECIES], const struct gkyl_array *background,
-  enum gkyl_moment_step_part part
+  struct gkyl_array *const *coll_share, enum gkyl_moment_step_part part
+);
+
+/**
+ * Take the share of the force of a sweep off the fluids after it, for the next solves with
+ * collisions (gkyl_moment_em_coupling_implicit_advance). The force of the sweep on a species is the
+ * acceleration form of the change of its momentum, F = (M - rho u_old)/dt_sweep with u_old the
+ * velocity before the sweep, so that the momentum the mass it moves carries is no force. Its share
+ * is P = Pi F, Pi the projector of the friction among the species at the densities after the sweep
+ * with the weights of dt_share (fluid_em_coupling_coll_proj; P sums to zero over each set of
+ * colliding species). The fluids give up the impulse dt_sweep P, with its energy at the velocity of
+ * the center of mass of the colliding species (the energy of a cell is kept, and the internal energy
+ * of a species takes the energy of its motion relative to the center of mass, as in the friction),
+ * the balance of coll_share accumulates it, and coll_share keeps F: the solves give back the share
+ * of F with their own projector at their step, and the balance of what the sweeps took
+ * (gkyl_moment_em_coupling_implicit_advance). A cell where that would leave an internal energy
+ * below half of its value (at a strong shock) gives up no share, and keeps no force.
+ *
+ * @param mom_em Moment-EM coupling object (with collisions).
+ * @param update_range Range of the cells.
+ * @param dt_share Step of the weights of the share: the time step of the split.
+ * @param dt_sweep Time of the sweep.
+ * @param is_trial A trial sweep, which leaves the fluids and the balance as they are and sets the
+ *   force of the share for the first solve of a run with the sources outside the sweeps.
+ * @param fluid Fluids after the sweep, updated in place.
+ * @param fluid_old Density and momentum of each species before the sweep (four components).
+ * @param coll_share Share of each species, [balance (3), force (3)] per unit volume.
+ */
+void gkyl_moment_em_coupling_take_share(
+  const gkyl_moment_em_coupling *mom_em, const struct gkyl_range *update_range, double dt_share,
+  double dt_sweep, bool is_trial, struct gkyl_array *fluid[GKYL_MAX_SPECIES],
+  const struct gkyl_array *fluid_old[GKYL_MAX_SPECIES],
+  struct gkyl_array *coll_share[GKYL_MAX_SPECIES]
 );
 
 /**

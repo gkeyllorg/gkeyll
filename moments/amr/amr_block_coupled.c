@@ -1250,7 +1250,7 @@ five_moment_update_block_job_func_source(void *ctx)
 
   gkyl_moment_em_coupling_implicit_advance(
     bdata->src_slvr, t_curr, dt, &bdata->range, fluids, app_accel, rhs_source,
-    bdata->f_maxwell[nstrang], bdata->app_current, bdata->ext_em, nT_source, 0, nstrang
+    bdata->f_maxwell[nstrang], bdata->app_current, bdata->ext_em, nT_source, 0, 0, nstrang
   );
 
   five_moment_block_bc_updaters_apply(

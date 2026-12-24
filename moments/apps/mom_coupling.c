@@ -1,3 +1,4 @@
+#include <gkyl_array_rio_priv.h>
 #include <gkyl_moment_priv.h>
 
 void
@@ -117,6 +118,146 @@ moment_convect_release(const struct moment_convect *cv)
   }
 }
 
+void
+moment_coll_share_start(const gkyl_moment_app *app, struct moment_coupling *src)
+{
+  if (app->update_sources && app->has_collision) {
+    for (int i = 0; i < app->num_species; ++i) {
+      gkyl_array_set_offset(src->coll_mom[i], 1.0, app->species[i].fcurr, 0);
+    }
+  }
+}
+
+void
+moment_coll_share_end(
+  gkyl_moment_app *app, struct moment_coupling *src, enum gkyl_moment_step_part part, double tcurr,
+  double dt, bool is_trial
+)
+{
+  if (!app->update_sources || !app->has_collision) {
+    return;
+  }
+  struct gkyl_array *fluids[GKYL_MAX_SPECIES];
+  const struct gkyl_array *fluids_old[GKYL_MAX_SPECIES];
+  for (int i = 0; i < app->num_species; ++i) {
+    fluids[i] = app->species[i].fcurr;
+    fluids_old[i] = src->coll_mom[i];
+  }
+  double dt_sweep = part == GKYL_MOMENT_STEP_WHOLE ? dt : 0.5 * dt;
+  // A trial step of the sources outside leaves the fluids as they were and gives the first solve
+  // of the run its force, which the sweeps of a step before it would have left to it (the sources
+  // in the middle need none: the first sweep of a step gives the solve after it its force).
+  if (is_trial) {
+    for (int i = 0; i < app->num_species; ++i) {
+      gkyl_array_clear(src->coll_share[i], 0.0);
+    }
+  }
+  gkyl_moment_em_coupling_take_share(
+    src->slvr, &app->local, dt, dt_sweep, is_trial, fluids, fluids_old, src->coll_share
+  );
+  src->has_coll_share = true;
+  // the ghost cells of the fluids that the share changed, at the time of the end of the sweeps
+  double tout = tcurr + (part == GKYL_MOMENT_STEP_FIRST_HALF ? 0.5 : 1.0) * dt;
+  for (int i = 0; i < (is_trial ? 0 : app->num_species); ++i) {
+    moment_species_apply_bc(app, tout, &app->species[i], app->species[i].fcurr);
+  }
+}
+
+static cstr
+moment_coll_share_file(const gkyl_moment_app *app, int sidx, int frame)
+{
+  return cstr_from_fmt("%s-%s-coll_share_%d.gkyl", app->name, app->species[sidx].name, frame);
+}
+
+void
+moment_coll_share_write(
+  const gkyl_moment_app *app, const struct moment_coupling *src, int sidx, double tm, int frame
+)
+{
+  if (app->update_sources && app->has_collision) {
+    // written in every frame, with whether the run has a share yet (a file of a frame before the
+    // first step holds zeros)
+    struct gkyl_msgpack_data *mt = moment_array_meta_new((struct moment_output_meta){
+      .frame = frame,
+      .stime = tm,
+      .coll_share = src->has_coll_share ? MOMENT_COLL_SHARE_LAYOUT : 1,
+    });
+    cstr fileNm = moment_coll_share_file(app, sidx, frame);
+    gkyl_comm_array_write(app->comm, &app->grid, &app->local, mt, src->coll_share[sidx], fileNm.str);
+    cstr_drop(&fileNm);
+    moment_array_meta_release(mt);
+  }
+}
+
+// The state of the share of a file (moment_output_meta.coll_share; 0 without the file).
+static int
+moment_coll_share_file_state(const char *fname)
+{
+  int state = 0;
+  FILE *fp = 0;
+  with_file(fp, fname, "r")
+  {
+    struct gkyl_rect_grid grid;
+    struct gkyl_array_header_info hdr;
+    if (gkyl_grid_sub_array_header_read_fp(&grid, &hdr, fp) == GKYL_ARRAY_RIO_SUCCESS) {
+      struct moment_output_meta meta = moment_meta_from_mpack(&(struct gkyl_msgpack_data){
+        .meta = hdr.meta,
+        .meta_sz = hdr.meta_size,
+      });
+      state = meta.coll_share;
+      gkyl_grid_sub_array_header_release(&hdr);
+    }
+  }
+  return state;
+}
+
+struct gkyl_app_restart_status
+moment_coll_share_read(gkyl_moment_app *app, struct moment_coupling *src, int frame)
+{
+  struct gkyl_app_restart_status rstat = {.io_status = GKYL_ARRAY_RIO_SUCCESS};
+  if (!app->update_sources || !app->has_collision) {
+    return rstat;
+  }
+  cstr fileNm0 = moment_coll_share_file(app, 0, frame);
+  int state = moment_coll_share_file_state(fileNm0.str);
+  if (state > 1 && state != MOMENT_COLL_SHARE_LAYOUT) {
+    // the impulse of an earlier layout (2: what the next solves were to give back, with no rate),
+    // which the next solves cannot use
+    gkyl_moment_app_cout(
+      app, stderr,
+      "moment: frame %d holds the share of the sweeps with collisions in layout %d (%s); this "
+      "version reads layout %d only (the balance of the share and the force of the sweeps). "
+      "Restart from frame 0, or from a frame written by this version.\n",
+      frame, state, fileNm0.str, MOMENT_COLL_SHARE_LAYOUT
+    );
+    cstr_drop(&fileNm0);
+    rstat.io_status = GKYL_ARRAY_RIO_BAD_VERSION;
+    return rstat;
+  }
+  src->has_coll_share = state == MOMENT_COLL_SHARE_LAYOUT;
+  for (int i = 0; i < app->num_species; ++i) {
+    gkyl_array_clear(src->coll_share[i], 0.0);
+    cstr fileNm = moment_coll_share_file(app, i, frame);
+    if (src->has_coll_share && rstat.io_status == GKYL_ARRAY_RIO_SUCCESS) {
+      rstat.io_status =
+        gkyl_comm_array_read(app->comm, &app->grid, &app->local, src->coll_share[i], fileNm.str);
+    }
+    cstr_drop(&fileNm);
+  }
+  if (state == 0) {
+    // a frame written before the share was kept (whose files of the force of the sweeps,
+    // coll_force, the run does not read)
+    gkyl_moment_app_cout(
+      app, stderr,
+      "moment: frame %d has no share of the sweeps with collisions (%s): the collisions take it as "
+      "at the start of a run.\n",
+      frame, fileNm0.str
+    );
+  }
+  cstr_drop(&fileNm0);
+  return rstat;
+}
+
 // initialize source solver: this should be called after all species
 // and fields are initialized
 void
@@ -166,25 +307,6 @@ moment_coupling_init(const struct gkyl_moment_app *app, struct moment_coupling *
   for (int n = 0; n < app->num_species; ++n) {
     use_rel = use_rel || (app->species[n].eqn_type == GKYL_EQN_COLDFLUID_SR) ||
               app->field.use_explicit_em_coupling;
-  }
-
-  src_inp.has_frictional_sources = false;
-  src_inp.use_explicit_friction = false;
-  for (int i = 0; i < app->num_species; i++) {
-    if (app->species[i].has_friction) {
-      src_inp.has_frictional_sources = true;
-
-      if (app->species[i].friction_Z != 0.0 || app->species[i].friction_T_elc != 0.0 ||
-          app->species[i].friction_Lambda_ee != 0.0) {
-        src_inp.friction_Z = app->species[i].friction_Z;
-        src_inp.friction_T_elc = app->species[i].friction_T_elc;
-        src_inp.friction_Lambda_ee = app->species[i].friction_Lambda_ee;
-      }
-    }
-
-    if (app->species[i].use_explicit_friction) {
-      src_inp.use_explicit_friction = true;
-    }
   }
 
   src_inp.has_volume_sources = false;
@@ -298,6 +420,13 @@ moment_coupling_init(const struct gkyl_moment_app *app, struct moment_coupling *
     int meqn = app->species[n].num_equations;
     src->pr_rhs[n] = mkarr(false, meqn, app->local_ext.volume);
     src->non_ideal_cflrate[n] = mkarr(false, 1, app->local_ext.volume);
+  }
+
+  src->has_coll_share = src->has_coll_share_dup = false;
+  for (int n = 0; n < (app->has_collision ? app->num_species : 0); ++n) {
+    src->coll_share[n] = mkarr(false, 6, app->local_ext.volume);
+    src->coll_share_dup[n] = mkarr(false, 6, app->local_ext.volume);
+    src->coll_mom[n] = mkarr(false, 4, app->local_ext.volume);
   }
 
   int ghost[3] = {1, 1, 1};
@@ -496,7 +625,8 @@ moment_coupling_update(
     gkyl_moment_em_coupling_implicit_advance(
       src->slvr, tstart, dt_part, &app->local, fluids, app_accels, pr_rhs_const, em,
       app->field.app_current, app->field.ext_em, nT_sources,
-      src->convect.slvr ? src->convect.background : 0, part
+      src->convect.slvr ? src->convect.background : 0, app->has_collision ? src->coll_share : 0,
+      part
     );
   }
 
@@ -528,6 +658,11 @@ moment_coupling_release(const struct gkyl_moment_app *app, const struct moment_c
     if (app->species[i].eqn_type == GKYL_EQN_TEN_MOMENT && app->species[i].has_nn_closure) {
       gkyl_ten_moment_nn_closure_release(src->nn_closure_slvr[i]);
     }
+  }
+  for (int i = 0; i < (app->has_collision ? app->num_species : 0); ++i) {
+    gkyl_array_release(src->coll_share[i]);
+    gkyl_array_release(src->coll_share_dup[i]);
+    gkyl_array_release(src->coll_mom[i]);
   }
   if (app->has_braginskii) {
     gkyl_moment_braginskii_release(src->brag_slvr);

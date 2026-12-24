@@ -14,8 +14,9 @@
 // Figures of merit (32 cells, to t = 25, 382 steps): the amplitude of B_y grows at the rate
 // 0.51208, half of the slope of the logarithm of the B_y field energy int B_y^2 dx / (2 mu_0) over
 // 15 <= t <= 25, where that energy rises from 9.0e-8 to 2.4e-3 (the energy tau of the beams is
-// 8.13). The sum of the field energy and of the fluid energies tau changes by 8.3e-8 of its value,
-// and the totals of D by less than 5e-14 (round-off).
+// 8.13). The sum of the field energy and of the fluid energies tau of the written state, the
+// time-centred state, changes by 3.0e-7 of its value, and the totals of D by less than 5e-14
+// (round-off).
 
 #include <math.h>
 #include <stdio.h>

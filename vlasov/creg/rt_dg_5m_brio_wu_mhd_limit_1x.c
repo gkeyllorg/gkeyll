@@ -17,8 +17,8 @@
 // Figures of merit (33334 steps): L1 differences of the cell averages from those of
 // moments/creg/rt_mhd_brio_wu.c at 10000 cells (-x 10000) averaged onto these cells, over the L1
 // norms of the latter: total mass density 1.5e-2, total pressure 2.8e-2, B_y 3.0e-2, mass-weighted
-// u_x 1.3e-1 and u_y 1.8e-1. The electron and ion number densities differ by at most 0.097 of the
-// ion density, and by 4.6e-4 on average. The finite-volume counterpart
+// u_x 1.3e-1 and u_y 1.8e-1. The electron and ion number densities differ by at most 0.072 of the
+// ion density, and by 4.3e-4 on average. The finite-volume counterpart
 // moments/creg/rt_5m_brio_wu_mhd_limit.c (4000 cells) is at 1.6e-2, 3.3e-2, 3.5e-2, 1.6e-1 and
 // 2.2e-1 from the same reference. Lua twin: vlasov/luareg/rt_dg_5m_brio_wu_mhd_limit_1x_ser_p1.lua.
 

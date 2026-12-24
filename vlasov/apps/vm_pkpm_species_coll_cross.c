@@ -14,18 +14,25 @@
 // normalized variables, takes a rate that includes its partners; it is part of the LBO or BGK
 // update of the species and is formed here.
 
+// The self-collision frequency of the species from its present node values.
+static void
+vm_pkpm_species_coll_cross_self_nu(gkyl_vlasov_app *app, struct vlasov_species *s)
+{
+  struct vm_coll_cross *cross = &s->kinetic->pkpm.cross;
+  gkyl_pkpm_coll_nu_advance(
+    cross->up_self_nu, &app->local, cross->self_nu_ref, cross->prim_fluid, cross->prim_fluid,
+    cross->nu_kin_self
+  );
+}
+
 // Node values of a fluid state of the species and its self-collision frequency from them.
 static void
 vm_pkpm_species_coll_cross_prim_self_nu(
   gkyl_vlasov_app *app, struct vlasov_species *s, const struct gkyl_array *fluid
 )
 {
-  struct vm_coll_cross *cross = &s->kinetic->pkpm.cross;
   vm_coll_cross_prim_nodal(app, s, fluid);
-  gkyl_pkpm_coll_nu_advance(
-    cross->up_self_nu, &app->local, cross->self_nu_ref, cross->prim_fluid, cross->prim_fluid,
-    cross->nu_kin_self
-  );
+  vm_pkpm_species_coll_cross_self_nu(app, s);
 }
 
 // The rate of the kinetic operator of the stage, rebuilt from the self-collision frequency and
@@ -70,7 +77,9 @@ vm_pkpm_species_coll_cross_init(gkyl_vlasov_app *app, struct vlasov_species *s)
   cross->is_active = has_self_nu || num_partners > 0;
   cross->calc_prim = vm_coll_cross_prim_none;
   cross->calc_step_prim = vm_coll_cross_prim_none;
+  cross->calc_step_nu = vm_coll_cross_moms_none;
   cross->calc_moms = vm_coll_cross_moms_none;
+  cross->has_state_rates = false;
   if (!cross->is_active) {
     return;
   }
@@ -125,6 +134,8 @@ vm_pkpm_species_coll_cross_init(gkyl_vlasov_app *app, struct vlasov_species *s)
   bool has_exchange = cross->num_cross_collisions > 0;
   if (is_implicit) {
     cross->calc_step_prim = calc_prim;
+    cross->calc_step_nu = has_self_nu ? vm_pkpm_species_coll_cross_self_nu :
+                                        vm_coll_cross_moms_none;
   } else {
     cross->calc_prim = calc_prim;
     if (has_exchange) {

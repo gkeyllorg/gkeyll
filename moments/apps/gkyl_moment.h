@@ -51,12 +51,6 @@ struct gkyl_moment_species {
 
   enum gkyl_braginskii_type type_brag; // which Braginskii equations
 
-  bool has_friction; // Run with frictional sources.
-  bool use_explicit_friction; // Use an explicit (SSP-RK3) solver for integrating frictional sources.
-  double friction_Z; // Ionization number for frictional sources.
-  double friction_T_elc; // Electron temperature for frictional sources.
-  double friction_Lambda_ee; // Electron-electron collisional term for frictional sources.
-
   bool has_volume_sources; // Run with volume-based geometrical sources.
   double volume_gas_gamma; // Adiabatic index for volume-based geometrical sources.
   double volume_U0; // Initial comoving plasma velocity for volume-based geometrical sources.
@@ -230,6 +224,14 @@ enum gkyl_moment_source_split {
   // field once per step: for steps longer than the plasma period, where the two solves of
   // GKYL_MOMENT_SOURCE_OUTER that follow each other between the sweeps leave a spurious electric
   // field that grows with the step. Not for the explicit coupling of the field.
+  // With collisions (has_collision) the solves take from the sweeps the part of their forces that
+  // the friction balances within a step, and the friction balances the forces of the sweeps for
+  // any nu dt and any sequence of steps (each solve gives back the impulse the sweeps took, and
+  // projects the force of the last sweep at its own step). In GKYL_MOMENT_SOURCE_OUTER the
+  // impulses balance as well, but the state between steps departs from the balance by the
+  // splitting error of the part of the forces that stays in the sweeps (the modes with nu dt
+  // below 1): quadratic in nu dt (8e-4 at nu dt = 0.1), and of up to about 2 percent for nu dt
+  // near 0.5; at changing steps, within twice that.
   GKYL_MOMENT_SOURCE_MIDDLE
 };
 
@@ -276,8 +278,8 @@ struct gkyl_moment {
   struct gkyl_moment_field field; // field object
 
   bool has_collision; // has collisions
-  // scaling factors for collision frequencies so that nu_sr=nu_base_sr/rho_s
-  // nu_rs=nu_base_rs/rho_r, and nu_base_sr=nu_base_rs
+  // scaling factors for collision frequencies so that nu_sr=nu_base_sr*rho_r and
+  // nu_rs=nu_base_rs*rho_s, with nu_base_sr=nu_base_rs (exits if they are not equal)
   double nu_base[GKYL_MAX_SPECIES][GKYL_MAX_SPECIES];
 
   bool has_nT_sources;

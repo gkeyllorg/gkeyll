@@ -11,11 +11,14 @@
 //
 // (gkyl_fluid_coll_static). They are sources of the fluid state, taken where the Lorentz force
 // is:
-// - In the source step of the staggered split (vlasov_update_op_split), where the solve of the
-//   fluid-EM coupling integrates them exactly with the other forces at their time-centred values
-//   (gkyl_dg_calc_fluid_em_coupling): the friction damps for any nu dt, and its balance with the
-//   Lorentz force is a steady state of the step. A run without a field takes the source step for
-//   them alone. The coefficients are those of the fluid states at the start of the source step.
+// - In the source step of the staggered split (vlasov_update_op_split), in the solve of the
+//   fluid-EM coupling: that of Euler fluids takes them with the collisions of the fluids with each
+//   other (gkyl_fluid_em_coupling_coll_node.h), and that of PKPM species integrates them exactly
+//   with the other forces at their time-centred values (gkyl_dg_calc_fluid_em_coupling). The
+//   friction damps for any nu dt, and its balance with the Lorentz force is a steady state of the
+//   step. A run without a field takes the source step for them alone. The coefficients are those
+//   of the fluid states at the start of the source step, and in its further iterations those of
+//   the time-centred state of the iteration before (vm_coll_exchange_source_centre).
 // - With explicit sources (use_explicit_sources), in the right-hand side of the fluid state in
 //   every stage, with their rate in the rate of the step bound of the species.
 // The kinetic operator of a PKPM species takes the frequency of its static partners as that of
@@ -122,6 +125,15 @@ vm_coll_static_source_coefs(gkyl_vlasov_app *app)
     struct vlasov_species *s = exch->fric_species[f];
     vm_coll_cross_prim_nodal(app, s, s->fluid->fluid);
     vm_coll_static_coefs(app, s);
+  }
+}
+
+void
+vm_coll_static_source_coefs_nodal(gkyl_vlasov_app *app)
+{
+  struct vm_coll_exchange *exch = &app->coll_exchange;
+  for (int f = 0; f < exch->num_fric; ++f) {
+    vm_coll_static_coefs(app, exch->fric_species[f]);
   }
 }
 

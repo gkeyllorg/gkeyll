@@ -402,18 +402,22 @@ sr_euler_prim_guess(const struct sr_euler_eos *eos, const double *q)
  *
  * @param eos Equation of state.
  * @param q Conserved state [D, S_x, S_y, S_z, tau], D > 0.
+ * @param th_start Starting value of Theta (held to the bracket), such as sr_euler_prim_guess or
+ *   the Theta of a nearby state.
  * @param prim On output, the primitive variables.
  * @return Number of Newton steps taken.
  */
 GKYL_CU_DH static inline int
-sr_euler_prim_vars(const struct sr_euler_eos *eos, const double *q, struct sr_euler_prim *prim)
+sr_euler_prim_vars_from(
+  const struct sr_euler_eos *eos, const double *q, double th_start, struct sr_euler_prim *prim
+)
 {
   double D = q[0];
   double s2 = (q[1] * q[1] + q[2] * q[2] + q[3] * q[3]) / (D * D);
   double s = sqrt(s2), t = q[4] / D;
   double qd = t - s2 / (1.0 + sqrt(1.0 + s2)); // q/D
   double lo = 0.0, hi = fmax(t / eos->k, DBL_MIN);
-  double th = fmin(fmax(sr_euler_prim_guess(eos, q), 0.0), hi);
+  double th = fmin(fmax(th_start, 0.0), hi);
 
   int it = 0;
   // h and h' of the last Newton step; the final step is within the attainable accuracy. At
@@ -454,6 +458,21 @@ sr_euler_prim_vars(const struct sr_euler_eos *eos, const double *q, struct sr_eu
   prim->h = h;
   prim->cs2 = sr_euler_cs2(th, h, dh);
   return it;
+}
+
+/**
+ * Primitive variables from a conserved state (sr_euler_prim_vars_from) from the starting value
+ * sr_euler_prim_guess.
+ *
+ * @param eos Equation of state.
+ * @param q Conserved state [D, S_x, S_y, S_z, tau], D > 0.
+ * @param prim On output, the primitive variables.
+ * @return Number of Newton steps taken.
+ */
+GKYL_CU_DH static inline int
+sr_euler_prim_vars(const struct sr_euler_eos *eos, const double *q, struct sr_euler_prim *prim)
+{
+  return sr_euler_prim_vars_from(eos, q, sr_euler_prim_guess(eos, q), prim);
 }
 
 /**

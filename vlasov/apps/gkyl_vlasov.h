@@ -128,8 +128,26 @@ struct gkyl_vlasov_collisions {
   // the momentum (3) and the energy it gained from each of the partners it collides with through
   // the fluid states since the start of the run, integrated over the domain, to
   // <app>-<species>-coll_exch_<partner>.gkyl; a static species writes what its partners lost to
-  // it. The gains start again at a restart.
+  // it. The gains start again at a restart. (With the collisions in the source step of the
+  // fluid-field coupling the gains contain the momentum of the forces of the transport step that
+  // the source step has balanced and the transport step has yet to take back, at most half a step
+  // of them: where these forces do not vanish the gains of the momentum differ from the change of
+  // the momentum by this much, which does not add up over the run. The energies agree to
+  // round-off.)
   bool write_coll_diagnostics;
+  // Whether to write the local exchange with the partners. A PKPM species or a fluid in the
+  // exchange (with partners that are not static; Newtonian or special relativistic) writes with
+  // each frame <app>-<species>_coll_exchange_<frame>.gkyl, the expansions of [R (3), R^0, Q]: the
+  // momentum R and the energy R^0 it gains from all its partners per unit volume and time, and
+  // Q = R^0 - v . R its heating in the frame of its flow (v its three-velocity; W Q is the heating
+  // in its rest frame), the closure of the exchange evaluated at the written state
+  // (gkyl_fluid_coll_cross_exchange) with the collision frequencies of that state. The exchanges
+  // of a pair are opposite, so the momentum and the energy of all the species of the exchange
+  // are conserved at every point. The collisions with static species are not in it. With the
+  // staggered split the written state is time centred, and so is the exchange: for a resolved
+  // relaxation (nu dt < 1) both are second order in the step. Host only; the evolution does not
+  // depend on it.
+  bool write_coll_exchange;
 
   // Function for computing self-collision frequency.
   void (*self_nu)(double t, const double *xn, double *fout, void *ctx);
@@ -500,10 +518,10 @@ struct gkyl_vlasov_fluid_species {
   // the other species and the field read its state (a collision partner that gives and takes
   // momentum and energy without changing, the charge density and the current of a charged fluid).
   // The collisions with it are sources of the fluid states of its partners, a friction and a
-  // relaxation of their internal energy, integrated exactly in the source step of the implicit
-  // fluid-field coupling (which a run without a field takes for them), or taken in the SSP-RK3
-  // stages with use_explicit_sources. It is written in frame 0 only. It cannot have a source, a
-  // temperature source, a held background or absorbing walls, and it cannot collide with a
+  // relaxation of their internal energy, in the source step of the implicit fluid-field coupling
+  // (which a run without a field takes for them), or taken in the SSP-RK3 stages with
+  // use_explicit_sources. It is written in frame 0 only. It cannot have a source, a temperature
+  // source, a held background or absorbing walls, and it cannot collide with a
   // special relativistic Euler fluid.
   bool is_static; // Set to true if species does not change in time.
   double limiter_fac; // Factor of the cell-average differences (0 => default 1/sqrt(3)).
@@ -520,8 +538,10 @@ struct gkyl_vlasov_fluid_species {
   struct gkyl_vlasov_fluid_diffusion diffusion;
 
   // Collisions with other species: the momentum and energy exchange of the fluid states of an
-  // Euler fluid with gas_gamma = 5/3, with PKPM species and with other such fluids, one
-  // backward-Euler step in each SSP-RK3 stage (see the collisions of a PKPM species below). A
+  // Euler fluid with gas_gamma = 5/3, with PKPM species and with other such fluids, in the solve
+  // of the source step of the fluid-EM coupling with a field or static species (implicit
+  // sources), otherwise one backward-Euler step in each SSP-RK3 stage (see the collisions of a
+  // PKPM species below). A
   // fluid has no collision operator of its own: read are num_cross_collisions,
   // collide_with, cross_nu and cross_nu_ctx (without them the Spitzer frequencies), nu_frac and
   // the reference parameters. Every partner must list this species.
@@ -621,6 +641,11 @@ struct gkyl_vlasov_fluid_species {
 //   parameters (nu_ss = nu_frac alpha_E n_s / (2 vtsq_s)^(3/2) for the self frequency).
 //   is_implicit (BGK): one backward-Euler step in each SSP-RK3 stage, over the time weight of
 //   the stage, instead of the explicit update (with its CFL limit).
+//   Partners with a fluid aspect exchange momentum and energy with the fluid block (in the source
+//   step of the fluid-EM coupling with a field or static species, otherwise in the stages); the
+//   normalized distributions take the heating of the exchange as a rate of the operator
+//   (nu_sr (1 + heat_fac (vtsq_sr - vtsq_s)/vtsq_s), heat_fac 1 for LBO, 2 for BGK) or, for
+//   implicit BGK with the exchange in the stages, through the temperature ratio of its step.
 //   write_coll_diagnostics writes the gains from the partners of the exchange (see struct
 //   gkyl_vlasov_collisions); fixed_temp_relax is not available (source_bgk is the temperature
 //   source).
@@ -906,9 +931,15 @@ struct gkyl_vm {
   struct gkyl_vlasov_species species[GKYL_MAX_SPECIES]; // species objects
 
   // Number of iterations of the momentum and energy exchange between the species that collide
-  // through their fluid states (default 1). The exchange is a backward-Euler step with the
-  // collision rates of the state before it; each further iteration repeats the step from the same
-  // state with the rates of the state the previous iteration gives.
+  // through their fluid states (0: the default). In the stages (explicit sources) the exchange is
+  // a backward-Euler step with the collision rates of the state before it, and each further
+  // iteration repeats the step from the same state with the rates of the state the previous
+  // iteration gives (default 1). In the source step the first iteration takes the rates of the
+  // state at its start, and each further one those of the time-centred state, the mean of the
+  // node values at the start and of those the iteration before gave; the default is 2 where a
+  // collision frequency depends on the temperatures (Spitzer frequencies, the entries of
+  // coll_rates), so that the step stays second order as the rates change, and 1 where all
+  // frequencies are fixed profiles. The collisions with static species take the same rates.
   int coll_exchange_iters;
 
   // Collision rates of pairs of species that collide through their fluid states (see
@@ -926,7 +957,9 @@ struct gkyl_vm {
   // present (hybrid runs, polynomial order 1): the source step takes their current as known, the
   // transport step moves them with its E, and the step resolves their plasma frequency
   // (cfl_frac / omega_p). The applied accelerations (app_accel) of all species act in the
-  // transport step, with the pressure gradients they may balance, and not in the source step.
+  // transport step, with the pressure gradients they may balance, and not in the source step: the
+  // source step sees them only through the force of the transport step, of which the collisions
+  // of its solve take the part their friction balances within a step.
   // With use_explicit_sources the Lorentz force is in the fluid RHS and the fluid currents on the
   // RHS of Ampere's law in every SSP-RK3 stage, and in each cell the time-step resolves the larger
   // of the rate of the hyperbolic terms and the rate of the source of each coupled fluid (see
@@ -961,6 +994,11 @@ struct gkyl_vlasov_stat {
   long nstage_2_fail; // number of failed RK stage-2s
   long nstage_3_fail; // number of failed RK stage-3s
   long nfl_em_retake; // number of repeated implicit fluid-EM coupling steps
+  // updates retaken with a shorter step because a node of the source step found no solution, and
+  // nodes of the synchronizations of the output that found none (the output is then the staggered
+  // state)
+  long nfl_em_solve_fail;
+  long nfl_em_sync_fail;
 
   double stage_2_dt_diff[2]; // [min,max] rel-diff for stage-2 failure
   double stage_3_dt_diff[2]; // [min,max] rel-diff for stage-3 failure

@@ -4,15 +4,20 @@
 // speed, T_perp / T_par = 1.3, BGK collisions) and ions (mass 100, T = 0.5, at rest, an Euler fluid
 // with gamma = 5/3) with constant collision frequencies nu_ee = nu_ei = 1 and nu_ie = (m_e / m_i)
 // nu_ei, so that m_e n_e nu_ei = m_i n_i nu_ie. Run for 5 electron collision times.
-// The pair exchanges momentum and energy through the fluid states, in one backward-Euler step in
-// each SSP-RK3 stage. The fluid has no collision operator; the kinetic operator of the electrons
-// takes the rate the ions add to it.
+// The pair exchanges momentum and energy through the fluid states in the source step of the
+// staggered operator split (the field of the run is static). The fluid has no collision operator;
+// the kinetic operator of the electrons takes the rate the ions add to it, with the heating of the
+// exchange.
 // Figures of merit (2 cells, 48 in w, 105 steps, to t = 5): particle number is conserved exactly
-// and the total momentum and total energy to round-off (below 1e-13). Each step multiplies the
-// drift difference by R((nu_ei + nu_ie) dt) to round-off and the temperature difference by
-// R(2 (nu_ei m_e + nu_ie m_i) / (m_e + m_i) dt) to 7e-5 (the frictional heating), with R(z) = [1/3
-// + (2/3) (3/4 + (1/4)/(1 + z))/(1 + z/4)]/(1 + 2 z/3), the factor of the three backward-Euler
-// stage steps of a step with z = nu dt. The temperatures end at 0.95550 (electrons) and 0.54492
+// and the total momentum to round-off (below 3e-14). The energy of the staggered state
+// (<app>-op_split_energy.gkyl) is conserved to round-off (2e-14); the written total energy differs
+// from it by the energy of the offsets the books record (1.2e-7). The source step is time centred
+// (z = nu dt below 1): a source step over dt_c = (dt_old + dt)/2 multiplies a relaxing difference
+// by F(z) = (1 - z/2)/(1 + z/2), and the frames hold the mean of the states before and after a
+// source step over dt, so a step multiplies a written difference by F(z_c) (1 + F(z))/(1 +
+// F(z_old)). Each step multiplies the drift difference by that factor with nu = nu_ei + nu_ie to
+// round-off, and the temperature difference by that with nu = 2 (nu_ei m_e + nu_ie m_i) / (m_e +
+// m_i) to 7e-5 (the frictional heating). The temperatures end at 0.95546 (electrons) and 0.54495
 // (ions), the values of the test with both species PKPM.
 
 #include <math.h>
