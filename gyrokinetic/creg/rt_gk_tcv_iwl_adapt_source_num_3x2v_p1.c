@@ -393,7 +393,7 @@ create_ctx(struct gk_app_ctx *out)
   // Grid parameters (reduced resolution for the regression test, minimal recommended values in comments)
   int Nx = 40 / 4; // The LCFS is at 2/5 of the domain, so Nx must be divisible by 5.
   int Ny = 16 / 4;
-  int Nz = 12;
+  int Nz = 12 / 3;
   int Nvpar = 12 / 3;
   int Nmu = 8 / 4;
   int poly_order = 1;
