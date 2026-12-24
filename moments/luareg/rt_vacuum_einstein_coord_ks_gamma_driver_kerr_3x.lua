@@ -8,13 +8,13 @@
 -- (excised), and a cell whose lapse is below 0.3 is frozen (excision_threshold): its faces carry no
 -- waves and it takes no source. The state is [gamma_ij, alpha, K_ij, D_kij, A_k, V_i, beta^i,
 -- B_k^i].
--- Figures of merit (48 x 48 x 48 cells, 204 steps; 64 x 64 x 64 cells, 271 steps, in parentheses):
--- 304 (856) cells are excised, and 408 (1000) are frozen at t = 0 and 1064 (3176) at t = 50. Over
+-- Figures of merit (48 x 48 x 48 cells, 188 steps; 64 x 64 x 64 cells, 252 steps, in parentheses):
+-- 304 (856) cells are excised, and 408 (1000) are frozen at t = 0 and 1064 (3164) at t = 50. Over
 -- the cells farther than 1 from every frozen cell and than 1.5 from the faces, at t = 50, the lapse
--- lies in [0.879, 0.914] ([0.873, 0.933]), and the largest |D_kij - d_k gamma_ij / 2| and |A_k -
--- d_k ln(alpha)|, by centred differences of the cell averages, are 1.3e-2 and 1.1e-2 (2.3e-2 and
--- 2.6e-2). Over the same cells the shift has moved from its Kerr-Schild value by up to 3.0e-1
--- (2.5e-1), and |beta^i| is at most 9.2e-3 (4.5e-2). Lua twin of
+-- lies in [0.807, 0.814] ([0.784, 0.807]), and the largest |D_kij - d_k gamma_ij / 2| and |A_k -
+-- d_k ln(alpha)|, by centred differences of the cell averages, are 1.5e-2 and 1.4e-2 (2.4e-2 and
+-- 2.8e-2). Over the same cells the shift has moved from its Kerr-Schild value by up to 3.1e-1
+-- (2.7e-1), and |beta^i| is at most 8.2e-3 (3.0e-2). Lua twin of
 -- creg/rt_vacuum_einstein_coord_ks_gamma_driver_kerr_3x.c.
 
 local Moments = G0.Moments

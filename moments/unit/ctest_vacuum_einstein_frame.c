@@ -1,0 +1,542 @@
+#include <acutest.h>
+#include <math.h>
+#include <stdint.h>
+
+#include <gkyl_util.h>
+#include <gkyl_vacuum_einstein_frame.h>
+#include <gkyl_wv_eqn.h>
+#include <gkyl_wv_vacuum_einstein.h>
+
+// Uniform numbers in [-1, 1) from a fixed seed (xorshift64).
+static double
+rand_unit(uint64_t *seed)
+{
+  *seed ^= *seed << 13;
+  *seed ^= *seed >> 7;
+  *seed ^= *seed << 17;
+  return 2.0 * ((double)(*seed >> 11) / 9007199254740992.0) - 1.0;
+}
+
+static double
+max_abs(int n, const double *a)
+{
+  double m = 0.0;
+  for (int i = 0; i < n; ++i) {
+    m = fmax(m, fabs(a[i]));
+  }
+  return m;
+}
+
+// Parameter sets: both slicings, both evolution systems, the held shift and the Gamma-driver at
+// three values of c.
+static struct gkyl_vacuum_einstein_frame_par
+par_set(int n)
+{
+  static const double c_vals[] = {0.375, 0.1, 0.9};
+  return (struct gkyl_vacuum_einstein_frame_par){
+    .excision_threshold = 0.0,
+    .spacetime_slicing = (n % 2) ? GKYL_HARMONIC_SLICING : GKYL_1PLUSLOG_SLICING,
+    .spacetime_evolution = ((n / 2) % 2) ? GKYL_RICCI_EVOLUTION : GKYL_EINSTEIN_EVOLUTION,
+    .shift_condition = ((n / 4) % 4) ? GKYL_GAMMA_DRIVER_SHIFT : GKYL_HELD_SHIFT,
+    .shift_driver_c = c_vals[((n / 4) % 4 + 2) % 3],
+    .shift_driver_eta = 1.7,
+  };
+}
+#define NUM_PAR 16
+
+// Lapses: generic, shift speed = light speed (1+log, c = 3/8), gauge speed = light speed (1+log),
+// small and large.
+static const double lapses[] = {0.8, 0.75, 2.0, 0.05, 5.0};
+#define NUM_LAPSES ((int)(sizeof(lapses) / sizeof(lapses[0])))
+
+// A state with a random positive definite metric (I + 0.3 M M^T), the given lapse, a random shift
+// and random fields with flux (the stored K and D not symmetric when asymmetric is true).
+static void
+random_state(uint64_t *seed, double lapse, bool asymmetric, double *q)
+{
+  double mat[3][3];
+  for (int i = 0; i < 3; ++i) {
+    for (int j = 0; j < 3; ++j) {
+      mat[i][j] = rand_unit(seed);
+    }
+  }
+  for (int i = 0; i < 3; ++i) {
+    for (int j = 0; j < 3; ++j) {
+      double mm = 0.0;
+      for (int k = 0; k < 3; ++k) {
+        mm += mat[i][k] * mat[j][k];
+      }
+      q[3 * i + j] = (i == j ? 1.0 : 0.0) + 0.3 * mm;
+    }
+  }
+  q[9] = lapse;
+  for (int m = 10; m < 64; ++m) {
+    q[m] = rand_unit(seed);
+  }
+  if (!asymmetric) {
+    for (int i = 0; i < 3; ++i) {
+      for (int j = 0; j < i; ++j) {
+        q[10 + 3 * i + j] = q[10 + 3 * j + i];
+        for (int k = 0; k < 3; ++k) {
+          q[19 + 9 * k + 3 * i + j] = q[19 + 9 * k + 3 * j + i];
+        }
+      }
+    }
+  }
+}
+
+// The amplitudes of a vector give it back, and the vector of a set of amplitudes gives them back.
+static void
+test_eig_roundtrip(void)
+{
+  uint64_t seed = 12345;
+  for (int n = 0; n < NUM_PAR; ++n) {
+    struct gkyl_vacuum_einstein_frame_par par = par_set(n);
+    for (int l = 0; l < NUM_LAPSES; ++l) {
+      double q[64], dq[64], amp[64], back[64], amp_in[64], amp_back[64];
+      random_state(&seed, lapses[l], true, q);
+      random_state(&seed, 1.0, true, dq);
+      for (int m = 0; m < 64; ++m) {
+        amp_in[m] = rand_unit(&seed);
+      }
+      struct gkyl_vacuum_einstein_frame_eig eig;
+      gkyl_vacuum_einstein_frame_eig_state(&par, q, &eig);
+
+      gkyl_vacuum_einstein_frame_char_amp(&eig, dq, amp);
+      gkyl_vacuum_einstein_frame_char_recomp(&eig, amp, back);
+      double err = 0.0;
+      for (int m = 0; m < 64; ++m) {
+        err = fmax(err, fabs(back[m] - dq[m]));
+      }
+      // The amplitudes hold the B terms over alpha, so the recovery loses digits as 1 / alpha.
+      double tol = 1.0e-13 * fmax(1.0, 1.0 / lapses[l]) * max_abs(64, amp);
+      TEST_CHECK(err < tol);
+      TEST_MSG("par %d lapse %g: recomp(amp(dq)) - dq = %g", n, lapses[l], err);
+
+      gkyl_vacuum_einstein_frame_char_recomp(&eig, amp_in, back);
+      gkyl_vacuum_einstein_frame_char_amp(&eig, back, amp_back);
+      err = 0.0;
+      for (int m = 0; m < 64; ++m) {
+        err = fmax(err, fabs(amp_back[m] - amp_in[m]));
+      }
+      tol = 1.0e-13 * fmax(1.0, 1.0 / lapses[l]) * max_abs(64, back);
+      TEST_CHECK(err < tol);
+      TEST_MSG("par %d lapse %g: amp(recomp(a)) - a = %g", n, lapses[l], err);
+    }
+  }
+}
+
+// The vector of each amplitude of a field with flux is a right eigenvector of the Jacobian of the
+// flux at frozen metric, lapse and shift, with the speed of the amplitude: the flux is linear in
+// the fields with flux there, so F(q + r) - F(q) = s r.
+static void
+test_eig_eigenvectors(void)
+{
+  uint64_t seed = 777;
+  for (int n = 0; n < NUM_PAR; ++n) {
+    struct gkyl_vacuum_einstein_frame_par par = par_set(n);
+    bool driver = par.shift_condition == GKYL_GAMMA_DRIVER_SHIFT;
+    for (int l = 0; l < NUM_LAPSES; ++l) {
+      double q[64], fq[64], s[64];
+      random_state(&seed, lapses[l], false, q);
+      struct gkyl_vacuum_einstein_frame_eig eig;
+      gkyl_vacuum_einstein_frame_eig_state(&par, q, &eig);
+      gkyl_vacuum_einstein_frame_char_speeds(&eig, s);
+      gkyl_vacuum_einstein_frame_flux(&par, q, fq);
+
+      for (int m = 0; m < 64; ++m) {
+        if (gkyl_vacuum_einstein_frame_char_family(driver, m) == 0) {
+          continue;
+        }
+        double unit[64] = {0.0}, r[64], qr[64], fr[64];
+        unit[m] = 1.0;
+        gkyl_vacuum_einstein_frame_char_recomp(&eig, unit, r);
+        for (int i = 0; i < 64; ++i) {
+          qr[i] = q[i] + r[i];
+        }
+        gkyl_vacuum_einstein_frame_flux(&par, qr, fr);
+        double err = 0.0;
+        for (int i = 0; i < 64; ++i) {
+          err = fmax(err, fabs((fr[i] - fq[i]) - s[m] * r[i]));
+        }
+        double scale = fmax(max_abs(64, fq), max_abs(64, r) * fmax(1.0, fabs(s[m])));
+        TEST_CHECK(err < 1.0e-12 * scale);
+        TEST_MSG(
+          "par %d lapse %g amplitude %d: |A r - s r| = %g (scale %g)", n, lapses[l], m, err, scale
+        );
+      }
+    }
+  }
+}
+
+// Copy the upper triangle of the spatial metric of q into its lower triangle.
+static void
+symmetrize_metric(double *q)
+{
+  for (int i = 0; i < 3; ++i) {
+    for (int j = 0; j < i; ++j) {
+      q[3 * i + j] = q[3 * j + i];
+    }
+  }
+}
+
+// The ten waves of the Roe flux between two states with different metrics, lapses and shifts sum
+// to the jump; their speeds times them sum to the jump of the flux, and their squared speeds times
+// them to the frozen Jacobian times the jump of the flux (the flux at the average metric, lapse
+// and shift is linear in the fields with flux). No speed exceeds the largest one returned, and
+// the fluctuations sum to the jump of the flux.
+static void
+test_roe_moments(void)
+{
+  uint64_t seed = 4242;
+  for (int n = 0; n < NUM_PAR; ++n) {
+    struct gkyl_vacuum_einstein_frame_par par = par_set(n);
+    for (int l = 0; l < NUM_LAPSES; ++l) {
+      double ql[64], qr[64], fl[64], fr[64];
+      random_state(&seed, lapses[l], true, ql);
+      for (int m = 0; m < 64; ++m) {
+        qr[m] = ql[m] + 0.1 * rand_unit(&seed);
+      }
+      symmetrize_metric(qr);
+      qr[9] = 1.1 * ql[9];
+      gkyl_vacuum_einstein_frame_flux(&par, ql, fl);
+      gkyl_vacuum_einstein_frame_flux(&par, qr, fr);
+
+      double waves[640], s[10], amdq[64], apdq[64];
+      double smax = gkyl_vacuum_einstein_frame_roe_waves(&par, ql, qr, waves, s);
+      gkyl_vacuum_einstein_frame_roe_qfluct(waves, s, amdq, apdq);
+
+      // Frozen Jacobian times the jump of the flux, by the flux at the average.
+      double avg[64] = {0.0}, df[64], avg_df[64], f_avg[64], f_avg_df[64];
+      for (int m = 0; m < 64; ++m) {
+        df[m] = fr[m] - fl[m];
+      }
+      for (int m = 0; m < 64; ++m) {
+        bool is_base = m < 10 || (m >= 52 && m < 55) ||
+                       (m >= 55 && par.shift_condition == GKYL_HELD_SHIFT);
+        avg[m] = is_base ? 0.5 * (ql[m] + qr[m]) : 0.0;
+        avg_df[m] = avg[m] + (is_base ? 0.0 : df[m]);
+      }
+      gkyl_vacuum_einstein_frame_flux(&par, avg, f_avg);
+      gkyl_vacuum_einstein_frame_flux(&par, avg_df, f_avg_df);
+
+      double err0 = 0.0, err1 = 0.0, err2 = 0.0, errf = 0.0;
+      for (int m = 0; m < 64; ++m) {
+        double m0 = 0.0, m1 = 0.0, m2 = 0.0;
+        for (int p = 0; p < 10; ++p) {
+          m0 += waves[64 * p + m];
+          m1 += s[p] * waves[64 * p + m];
+          m2 += s[p] * s[p] * waves[64 * p + m];
+        }
+        err0 = fmax(err0, fabs(m0 - (qr[m] - ql[m])));
+        err1 = fmax(err1, fabs(m1 - df[m]));
+        err2 = fmax(err2, fabs(m2 - (f_avg_df[m] - f_avg[m])));
+        errf = fmax(errf, fabs(amdq[m] + apdq[m] - df[m]));
+      }
+      double wmax = max_abs(640, waves);
+      double tol = 1.0e-12 * fmax(1.0, 1.0 / lapses[l]);
+      TEST_CHECK(err0 < tol * fmax(1.0, wmax));
+      TEST_CHECK(err1 < tol * fmax(1.0, wmax * smax));
+      TEST_CHECK(err2 < tol * fmax(1.0, wmax * smax * smax));
+      TEST_CHECK(errf < tol * fmax(1.0, wmax * smax));
+      TEST_MSG(
+        "par %d lapse %g: moments 0, 1, 2 and fluctuations off by %g %g %g %g", n, lapses[l], err0,
+        err1, err2, errf
+      );
+      for (int p = 0; p < 10; ++p) {
+        TEST_CHECK(fabs(s[p]) <= smax);
+      }
+    }
+  }
+}
+
+// With a common metric, lapse and shift the jump is in the fields with flux only: the correction
+// waves vanish, and each of the eight waves times its speed is the jump of the flux it carries.
+static void
+test_roe_common_coefficients(void)
+{
+  uint64_t seed = 99;
+  for (int n = 0; n < NUM_PAR; ++n) {
+    struct gkyl_vacuum_einstein_frame_par par = par_set(n);
+    bool driver = par.shift_condition == GKYL_GAMMA_DRIVER_SHIFT;
+    for (int l = 0; l < NUM_LAPSES; ++l) {
+      double ql[64], qr[64];
+      random_state(&seed, lapses[l], false, ql);
+      for (int m = 0; m < 64; ++m) {
+        bool is_base = m < 10 || (m >= 52 && m < 55) || (m >= 55 && !driver);
+        qr[m] = ql[m] + (is_base ? 0.0 : rand_unit(&seed));
+      }
+      double waves[640], s[10];
+      double smax = gkyl_vacuum_einstein_frame_roe_waves(&par, ql, qr, waves, s);
+      double scale = max_abs(512, waves) * fmax(1.0, 1.0 / lapses[l]);
+      TEST_CHECK(max_abs(128, &waves[512]) < 1.0e-13 * scale);
+      TEST_CHECK(max_abs(64, waves) < 1.0e-13 * scale);
+      for (int p = 1; p < 8; ++p) {
+        double q0[64], q1[64], f0[64], f1[64];
+        for (int m = 0; m < 64; ++m) {
+          q0[m] = ql[m];
+          q1[m] = ql[m] + waves[64 * p + m];
+        }
+        gkyl_vacuum_einstein_frame_flux(&par, q0, f0);
+        gkyl_vacuum_einstein_frame_flux(&par, q1, f1);
+        double err = 0.0;
+        for (int m = 0; m < 64; ++m) {
+          err = fmax(err, fabs((f1[m] - f0[m]) - s[p] * waves[64 * p + m]));
+        }
+        TEST_CHECK(err < 1.0e-12 * fmax(max_abs(64, f0), scale * smax));
+        TEST_MSG("par %d lapse %g wave %d: %g", n, lapses[l], p, err);
+      }
+    }
+  }
+}
+
+// Two equal states give no waves; a face with an excised state carries no waves.
+static void
+test_roe_equal_and_excised(void)
+{
+  uint64_t seed = 31;
+  struct gkyl_vacuum_einstein_frame_par par = par_set(4);
+  par.excision_threshold = 0.3;
+  double q[64], qexc[64] = {0.0}, waves[640], s[10];
+  random_state(&seed, 0.9, true, q);
+
+  gkyl_vacuum_einstein_frame_roe_waves(&par, q, q, waves, s);
+  TEST_CHECK(max_abs(640, waves) == 0.0);
+
+  for (int side = 0; side < 2; ++side) {
+    double smax = side == 0 ? gkyl_vacuum_einstein_frame_roe_waves(&par, qexc, q, waves, s) :
+                              gkyl_vacuum_einstein_frame_roe_waves(&par, q, qexc, waves, s);
+    TEST_CHECK(smax == 0.0);
+    TEST_CHECK(max_abs(640, waves) == 0.0);
+    TEST_CHECK(max_abs(10, s) == 0.0);
+  }
+}
+
+// The object maps to the characteristic amplitudes and back, and the Roe solver through the object
+// conserves the flux (high order) and falls back to the Lax waves (low order).
+static void
+test_wv_vacuum_einstein_roe(void)
+{
+  uint64_t seed = 2026;
+  struct gkyl_wv_eqn *eqn = gkyl_wv_vacuum_einstein_inew(&(struct gkyl_wv_vacuum_einstein_inp){
+    .excision_threshold = 0.1,
+    .spacetime_slicing = GKYL_1PLUSLOG_SLICING,
+    .spacetime_evolution = GKYL_EINSTEIN_EVOLUTION,
+    .shift_condition = GKYL_GAMMA_DRIVER_SHIFT,
+    .shift_driver_c = 0.375,
+    .shift_driver_eta = 1.0,
+    .rp_type = WV_VACUUM_EINSTEIN_RP_ROE,
+  });
+  TEST_CHECK(eqn->num_waves == 10);
+
+  double ql[64], qr[64], w[64], back[64];
+  random_state(&seed, 0.7, true, ql);
+  for (int m = 0; m < 64; ++m) {
+    qr[m] = ql[m] + 0.05 * rand_unit(&seed);
+  }
+  symmetrize_metric(qr);
+  eqn->cons_to_riem(eqn, ql, qr, w);
+  eqn->riem_to_cons(eqn, ql, w, back);
+  double err = 0.0;
+  for (int m = 0; m < 64; ++m) {
+    err = fmax(err, fabs(back[m] - qr[m]));
+  }
+  TEST_CHECK(err < 1.0e-13 * max_abs(64, w));
+
+  double delta[64], waves[640], s[10], amdq[64], apdq[64], df[64];
+  for (int m = 0; m < 64; ++m) {
+    delta[m] = qr[m] - ql[m];
+  }
+  gkyl_wv_eqn_flux_jump(eqn, ql, qr, df);
+  enum gkyl_wv_flux_type types[2] = {GKYL_WV_HIGH_ORDER_FLUX, GKYL_WV_LOW_ORDER_FLUX};
+  for (int t = 0; t < 2; ++t) {
+    for (int i = 0; i < 640; ++i) {
+      waves[i] = 0.0;
+    }
+    for (int p = 0; p < 10; ++p) {
+      s[p] = 0.0;
+    }
+    gkyl_wv_eqn_waves(eqn, types[t], delta, ql, qr, 1.0, 1.0, waves, s);
+    gkyl_wv_eqn_qfluct(eqn, types[t], ql, qr, 1.0, 1.0, waves, s, amdq, apdq);
+    double errf = 0.0;
+    for (int m = 0; m < 64; ++m) {
+      errf = fmax(errf, fabs(amdq[m] + apdq[m] - df[m]));
+    }
+    TEST_CHECK(errf < 1.0e-12 * fmax(1.0, max_abs(64, df)));
+    TEST_MSG("flux type %d: fluctuations off the jump of the flux by %g", t, errf);
+  }
+  gkyl_wv_eqn_release(eqn);
+
+  // Geodesic slicing has no characteristic decomposition: the Riemann variables are the state.
+  eqn = gkyl_wv_vacuum_einstein_inew(&(struct gkyl_wv_vacuum_einstein_inp){
+    .spacetime_slicing = GKYL_GEODESIC_SLICING,
+    .rp_type = WV_VACUUM_EINSTEIN_RP_HLL,
+  });
+  eqn->cons_to_riem(eqn, ql, qr, w);
+  eqn->riem_to_cons(eqn, ql, qr, back);
+  for (int m = 0; m < 64; ++m) {
+    TEST_CHECK(w[m] == qr[m]);
+    TEST_CHECK(back[m] == qr[m]);
+  }
+  gkyl_wv_eqn_release(eqn);
+}
+
+// The ghost state of a characteristic edge holds, in the decomposition at the skin state, the
+// amplitudes of qout - qskin for the fields that leave through the face, those of qin - qskin for
+// the fields that enter and none for the fields of speed 0, at both edges; a wave that leaves
+// passes the edge unchanged; an excised skin state is copied.
+static void
+test_characteristic_ghost(void)
+{
+  uint64_t seed = 777;
+  for (int n = 0; n < NUM_PAR; ++n) {
+    struct gkyl_vacuum_einstein_frame_par par = par_set(n);
+    for (int l = 0; l < NUM_LAPSES; ++l) {
+      for (int e = 0; e < 2; ++e) {
+        double outward = e ? 1.0 : -1.0;
+        double qs[64], qout[64], qin[64], qg[64];
+        random_state(&seed, lapses[l], true, qs);
+        for (int m = 0; m < 64; ++m) {
+          qout[m] = qs[m] + 0.1 * rand_unit(&seed);
+          qin[m] = qs[m] + 0.1 * rand_unit(&seed);
+        }
+        symmetrize_metric(qout);
+        symmetrize_metric(qin);
+        gkyl_vacuum_einstein_frame_characteristic_ghost(&par, outward, qs, qout, qin, qg);
+
+        struct gkyl_vacuum_einstein_frame_eig eig;
+        gkyl_vacuum_einstein_frame_eig_state(&par, qs, &eig);
+        double dg[64], dout[64], din[64], ag[64], aout[64], ain[64], speeds[64];
+        for (int m = 0; m < 64; ++m) {
+          dg[m] = qg[m] - qs[m];
+          dout[m] = qout[m] - qs[m];
+          din[m] = qin[m] - qs[m];
+        }
+        gkyl_vacuum_einstein_frame_char_amp(&eig, dg, ag);
+        gkyl_vacuum_einstein_frame_char_amp(&eig, dout, aout);
+        gkyl_vacuum_einstein_frame_char_amp(&eig, din, ain);
+        gkyl_vacuum_einstein_frame_char_speeds(&eig, speeds);
+        double err = 0.0;
+        int fastest = 0;
+        for (int m = 0; m < 64; ++m) {
+          double out_speed = outward * speeds[m];
+          double expected = out_speed > 0.0 ? aout[m] : (out_speed < 0.0 ? ain[m] : 0.0);
+          err = fmax(err, fabs(ag[m] - expected));
+          fastest = out_speed > outward * speeds[fastest] ? m : fastest;
+        }
+        double tol =
+          1.0e-13 * fmax(1.0, 1.0 / lapses[l]) * fmax(max_abs(64, aout), max_abs(64, ain));
+        TEST_CHECK(err < tol);
+        TEST_MSG(
+          "par %d lapse %g outward %g: amplitudes off by %g (tol %g)", n, lapses[l], outward, err,
+          tol
+        );
+
+        // A unit amplitude of the fastest outgoing field, alone in qout, passes unchanged (where a
+        // field leaves: with a shift faster than every other speed, none leaves at one edge).
+        if (!(outward * speeds[fastest] > 0.0)) {
+          continue;
+        }
+        double unit[64] = {0.0}, wave[64];
+        unit[fastest] = 1.0;
+        gkyl_vacuum_einstein_frame_char_recomp(&eig, unit, wave);
+        for (int m = 0; m < 64; ++m) {
+          qout[m] = qs[m] + wave[m];
+        }
+        gkyl_vacuum_einstein_frame_characteristic_ghost(&par, outward, qs, qout, qs, qg);
+        err = 0.0;
+        for (int m = 0; m < 64; ++m) {
+          err = fmax(err, fabs(qg[m] - qout[m]));
+        }
+        TEST_CHECK(err < 1.0e-13 * fmax(1.0, 1.0 / lapses[l]) * fmax(1.0, max_abs(64, wave)));
+        TEST_MSG("par %d lapse %g outward %g: outgoing wave off by %g", n, lapses[l], outward, err);
+      }
+    }
+  }
+
+  struct gkyl_vacuum_einstein_frame_par par = par_set(0);
+  par.excision_threshold = 0.1;
+  double qs[64], qout[64], qin[64], qg[64];
+  random_state(&seed, 0.05, true, qs);
+  for (int m = 0; m < 64; ++m) {
+    qout[m] = qs[m] + rand_unit(&seed);
+    qin[m] = qs[m] + rand_unit(&seed);
+  }
+  gkyl_vacuum_einstein_frame_characteristic_ghost(&par, 1.0, qs, qout, qin, qg);
+  for (int m = 0; m < 64; ++m) {
+    TEST_CHECK(qg[m] == qs[m]);
+  }
+}
+
+// The object's characteristic edge is the frame's in the frame of the face; the object reports
+// the complete set of characteristic fields for 1+log slicing with the Gamma-driver at c = 3/8 and
+// not for geodesic slicing.
+static void
+test_wv_vacuum_einstein_characteristic_ghost(void)
+{
+  uint64_t seed = 31;
+  struct gkyl_vacuum_einstein_frame_par par = {
+    .excision_threshold = 0.1,
+    .spacetime_slicing = GKYL_1PLUSLOG_SLICING,
+    .spacetime_evolution = GKYL_EINSTEIN_EVOLUTION,
+    .shift_condition = GKYL_GAMMA_DRIVER_SHIFT,
+    .shift_driver_c = 0.375,
+    .shift_driver_eta = 1.0,
+  };
+  struct gkyl_wv_eqn *eqn = gkyl_wv_vacuum_einstein_inew(&(struct gkyl_wv_vacuum_einstein_inp){
+    .excision_threshold = par.excision_threshold,
+    .spacetime_slicing = par.spacetime_slicing,
+    .spacetime_evolution = par.spacetime_evolution,
+    .shift_condition = par.shift_condition,
+    .shift_driver_c = par.shift_driver_c,
+    .shift_driver_eta = par.shift_driver_eta,
+    .rp_type = WV_VACUUM_EINSTEIN_RP_HLL,
+  });
+  TEST_CHECK(gkyl_wv_vacuum_einstein_has_char_decomp(eqn));
+
+  // The y face: normal e_y, tangents e_z and e_x.
+  double norm[3] = {0.0, 1.0, 0.0}, tau1[3] = {0.0, 0.0, 1.0}, tau2[3] = {1.0, 0.0, 0.0};
+  double qs[64], qout[64], qin[64], qg[64];
+  random_state(&seed, 0.7, true, qs);
+  for (int m = 0; m < 64; ++m) {
+    qout[m] = qs[m] + 0.1 * rand_unit(&seed);
+    qin[m] = qs[m] + 0.1 * rand_unit(&seed);
+  }
+  symmetrize_metric(qout);
+  symmetrize_metric(qin);
+  gkyl_wv_vacuum_einstein_characteristic_ghost(eqn, tau1, tau2, norm, -1.0, qs, qout, qin, qg);
+
+  double qs_l[64], qout_l[64], qin_l[64], qg_l[64], qg_frame[64];
+  gkyl_vacuum_einstein_frame_rot_to_local(tau1, tau2, norm, qs, qs_l);
+  gkyl_vacuum_einstein_frame_rot_to_local(tau1, tau2, norm, qout, qout_l);
+  gkyl_vacuum_einstein_frame_rot_to_local(tau1, tau2, norm, qin, qin_l);
+  gkyl_vacuum_einstein_frame_characteristic_ghost(&par, -1.0, qs_l, qout_l, qin_l, qg_l);
+  gkyl_vacuum_einstein_frame_rot_to_global(tau1, tau2, norm, qg_l, qg_frame);
+  double err = 0.0;
+  for (int m = 0; m < 64; ++m) {
+    err = fmax(err, fabs(qg[m] - qg_frame[m]));
+  }
+  TEST_CHECK(err < 1.0e-14 * max_abs(64, qg));
+  gkyl_wv_eqn_release(eqn);
+
+  struct gkyl_wv_eqn *geodesic = gkyl_wv_vacuum_einstein_inew(&(struct gkyl_wv_vacuum_einstein_inp){
+    .excision_threshold = 0.1,
+    .spacetime_slicing = GKYL_GEODESIC_SLICING,
+    .spacetime_evolution = GKYL_EINSTEIN_EVOLUTION,
+    .rp_type = WV_VACUUM_EINSTEIN_RP_HLL,
+  });
+  TEST_CHECK(!gkyl_wv_vacuum_einstein_has_char_decomp(geodesic));
+  gkyl_wv_eqn_release(geodesic);
+}
+
+TEST_LIST = {
+  {"eig_roundtrip", test_eig_roundtrip},
+  {"eig_eigenvectors", test_eig_eigenvectors},
+  {"roe_moments", test_roe_moments},
+  {"roe_common_coefficients", test_roe_common_coefficients},
+  {"roe_equal_and_excised", test_roe_equal_and_excised},
+  {"wv_vacuum_einstein_roe", test_wv_vacuum_einstein_roe},
+  {"characteristic_ghost", test_characteristic_ghost},
+  {"wv_vacuum_einstein_characteristic_ghost", test_wv_vacuum_einstein_characteristic_ghost},
+  {NULL, NULL}
+};

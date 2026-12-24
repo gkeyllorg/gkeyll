@@ -316,9 +316,14 @@ static const struct gkyl_str_int_pair gr_mhd_rp_type[] =
 // Coupled fluid-Einstein Riemann problem (plane-polarized Gowdy spacetimes) -> enum map.
 static const struct gkyl_str_int_pair gr_medium_rp_type[] = {{"lax", WV_GR_MEDIUM_RP_LAX}, {0, 0}};
 
-// Riemann problem of the Einstein equations of an evolved spacetime (both systems) -> enum map.
-static const struct gkyl_str_int_pair vacuum_einstein_rp_type[] =
-  {{"hll", WV_VACUUM_EINSTEIN_RP_HLL}, {"lax", WV_VACUUM_EINSTEIN_RP_LAX}, {0, 0}};
+// Riemann problem of the Einstein equations of an evolved spacetime -> enum map (hll and lax for
+// both systems, roe for the plain one).
+static const struct gkyl_str_int_pair vacuum_einstein_rp_type[] = {
+  {"hll", WV_VACUUM_EINSTEIN_RP_HLL},
+  {"lax", WV_VACUUM_EINSTEIN_RP_LAX},
+  {"roe", WV_VACUUM_EINSTEIN_RP_ROE},
+  {0, 0}
+};
 
 // General relativistic two-fluid Riemann problem -> enum map.
 static const struct gkyl_str_int_pair gr_twofluid_rp_type[] =

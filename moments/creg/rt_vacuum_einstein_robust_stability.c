@@ -1,14 +1,15 @@
 // Robust stability (the robust stability test of M. Alcubierre et al. (2004), Class. Quantum Grav.
 // 21, 589) for the first-order Bona-Masso vacuum Einstein equations with harmonic slicing and zero
-// shift: Minkowski spacetime with every component perturbed by a smooth random field, the sum of 25
-// Fourier modes sin(2 pi m x + 2 pi s), m = 1 to 25, with amplitudes uniform in [0, A), A = 1e-10,
-// and phases s uniform in [0, 1), drawn per component from gkyl_pcg64 with seed 0. HLL flux, 50
-// cells on the periodic [-0.5, 0.5], to t = 1000. The state is [gamma_ij, alpha, K_ij, D_kij, A_k,
-// V_i, beta^i, B_k^i].
+// shift: Minkowski spacetime with every evolved component perturbed by a smooth random field (the
+// held shift beta^i and its derivative B_k^i stay zero), the sum of 25 Fourier modes sin(2 pi m x +
+// 2 pi s), m = 1 to 25, with amplitudes uniform in [0, A), A = 1e-10, and phases s uniform in [0,
+// 1), drawn per component from gkyl_pcg64 with seed 0. HLL flux, 50 cells on the periodic [-0.5,
+// 0.5], to t = 1000. The state is [gamma_ij, alpha, K_ij, D_kij, A_k, V_i, beta^i, B_k^i].
 // Figures of merit (50 cells, 52632 steps): the largest departure of any component from flat space
-// (gamma_ij = delta_ij, alpha = 1, the rest 0), 6.0e-10 at t = 0 and 2.0e-10 at t = 1000 (100
-// cells: 6.9e-10 and 2.7e-10; 200 cells: 7.5e-10 and 4.7e-10). Every block of the state decays. Lua
-// twin: luareg/rt_vacuum_einstein_robust_stability.lua (Lua's random numbers, other figures).
+// (gamma_ij = delta_ij, alpha = 1, the rest 0), 6.0e-10 at t = 0 and 1.5e-10 at t = 1000 (100
+// cells: 6.9e-10 and 2.1e-10; 200 cells: 7.5e-10 and 2.6e-10). Every perturbed block of the state
+// decays. Lua twin: luareg/rt_vacuum_einstein_robust_stability.lua (Lua's random numbers, other
+// figures).
 
 #include <math.h>
 #include <stdio.h>
@@ -323,15 +324,18 @@ evalVacuumEinsteinInit(
     }
   }
 
-  // Random Fourier modes on every component: for each, the sum over m = 1, ..., num_modes of
-  // amp r_m sin(2 pi m x + 2 pi s_m), with r_m and s_m uniform on [0, 1). The generator restarts at
-  // every call, so that every call draws the same modes.
+  // Random Fourier modes on every evolved component (not the held shift beta^i and B_k^i, the last
+  // 12): for each, the sum over m = 1, ..., num_modes of amp r_m sin(2 pi m x + 2 pi s_m), with r_m
+  // and s_m uniform on [0, 1). The generator restarts at every call, so that every call draws the
+  // same modes; the modes of the shift are drawn and not added.
   pcg64_random_t rng = gkyl_pcg64_init(0); // Random number generator.
   for (int i = 0; i < 64; i++) {
     for (int m = 1; m <= num_modes; m++) {
       double r = gkyl_pcg64_rand_double(&rng);
       double s = gkyl_pcg64_rand_double(&rng);
-      fout[i] += amp * r * sin((2.0 * pi * m * x) + (2.0 * pi * s));
+      if (i < 52) {
+        fout[i] += amp * r * sin((2.0 * pi * m * x) + (2.0 * pi * s));
+      }
     }
   }
 

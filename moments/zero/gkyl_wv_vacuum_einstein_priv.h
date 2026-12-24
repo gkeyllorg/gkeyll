@@ -9,127 +9,18 @@
 #include <gkyl_gr_minkowski.h>
 #include <gkyl_range.h>
 #include <gkyl_util.h>
+#include <gkyl_vacuum_einstein_frame.h>
 
 struct wv_vacuum_einstein {
   struct gkyl_wv_eqn eqn; // Base equation object.
 
-  double excision_threshold; // Excision threshold (lapse).
-  enum gkyl_spacetime_slicing spacetime_slicing; // Spacetime slicing condition.
-  enum gkyl_spacetime_evolution spacetime_evolution; // Spacetime evolution system.
-  enum gkyl_spacetime_shift_condition shift_condition; // Shift condition.
-  double shift_driver_c; // Square of the ratio of the shift speed to the gauge speed.
-  double shift_driver_eta; // Damping rate of the shift in the Gamma-driver.
+  struct gkyl_vacuum_einstein_frame_par par; // Parameters of the system.
 };
 
 /**
-* Coefficient mu = c f(alpha) alpha^2 of the contracted Christoffel symbol in the Gamma-driver, f
-* the slicing function (0 geodesic, 1 harmonic, 2 / alpha 1+log), so that the shift speed
-* sqrt(mu gamma^nn) is sqrt(c) times the gauge speed alpha sqrt(f gamma^nn).
-*
-* @param shift_driver_c Square of the ratio of the shift speed to the gauge speed.
-* @param spacetime_slicing Spacetime slicing condition.
-* @param lapse Lapse function.
-* @return Coefficient mu of the Gamma-driver.
-*/
-GKYL_CU_DH static inline double
-gkyl_vacuum_einstein_gamma_driver_mu(
-  double shift_driver_c, enum gkyl_spacetime_slicing spacetime_slicing, double lapse
-)
-{
-  double slicing_func_lapse_sq = 0.0;
-  if (spacetime_slicing == GKYL_GEODESIC_SLICING) {
-    slicing_func_lapse_sq = 0.0;
-  } else if (spacetime_slicing == GKYL_HARMONIC_SLICING) {
-    slicing_func_lapse_sq = lapse * lapse;
-  } else if (spacetime_slicing == GKYL_1PLUSLOG_SLICING) {
-    slicing_func_lapse_sq = 2.0 * lapse;
-  }
-
-  return shift_driver_c * slicing_func_lapse_sq;
-}
-
-/**
-* Is the state excised? A cell is excised where its lapse is below the excision threshold, and,
-* whatever the threshold, where it holds the zero state (lapse zero) that the initial data and the
-* source step leave in the cells they excise.
-*
-* @param excision_threshold Excision threshold (lapse).
-* @param q Conserved variable vector.
-* @return Whether the state is excised.
-*/
-GKYL_CU_DH static inline bool
-gkyl_vacuum_einstein_is_excised(double excision_threshold, const double q[64])
-{
-  return (q[9] < excision_threshold) || (q[9] == 0.0);
-}
-
-/**
-* Compute flux vector. Assumes rotation to local coordinate system.
-*
-* @param excision_threshold Excision threshold (lapse).
-* @param spacetime_slicing Spacetime slicing condition.
-* @param spacetime_evolution Spacetime evolution system.
-* @param shift_condition Shift condition.
-* @param shift_driver_c Square of the ratio of the shift speed to the gauge speed.
-* @param shift_driver_eta Damping rate of the shift in the Gamma-driver.
-* @param q Conserved variable vector.
-* @param flux Flux vector in direction 'dir' (output).
-*/
-GKYL_CU_D void gkyl_vacuum_einstein_flux(
-  double excision_threshold, enum gkyl_spacetime_slicing spacetime_slicing,
-  enum gkyl_spacetime_evolution spacetime_evolution,
-  enum gkyl_spacetime_shift_condition shift_condition, double shift_driver_c,
-  double shift_driver_eta, const double q[64], double flux[64]
-);
-
-/**
-* Compute the rate of the shift under the integrated Gamma-driver without its advection:
-* mu G^i - eta beta^i, with G^i = gamma^il (gamma^jk D_ljk - 2 V_l) the contracted Christoffel
-* symbol of the spatial metric written with the auxiliary vector and mu = c f(alpha) alpha^2
-* (gkyl_vacuum_einstein_gamma_driver_mu).
-*
-* @param shift_driver_c Square of the ratio of the shift speed to the gauge speed.
-* @param shift_driver_eta Damping rate of the shift.
-* @param spacetime_slicing Spacetime slicing condition.
-* @param q Conserved variable vector.
-* @param inv_spatial_metric Inverse spatial metric tensor of q.
-* @param rate Rate of the shift without its advection (output).
-*/
-GKYL_CU_D void gkyl_vacuum_einstein_gamma_driver_rate(
-  double shift_driver_c, double shift_driver_eta, enum gkyl_spacetime_slicing spacetime_slicing,
-  const double q[64], const double inv_spatial_metric[3][3], double rate[3]
-);
-
-/**
-* Compute inverse spatial metric tensor (in contravariant component form) given the conserved variables.
-*
-* @param q Conserved variable vector.
-* @param inv_spatial_metric Inverse spatial metric tensor (output).
-*/
-GKYL_CU_D void gkyl_vacuum_einstein_inv_spatial_metric(
-  const double q[64], double inv_spatial_metric[3][3]
-);
-
-/**
-* Compute the maximum absolute wave speed along the first num_dirs coordinate directions: 3 for
-* the cell, 1 for a face whose state is in the face frame (normal first).
-*
-* @param excision_threshold Excision threshold (lapse).
-* @param spacetime_slicing Spacetime slicing condition.
-* @param shift_condition Shift condition.
-* @param shift_driver_c Square of the ratio of the shift speed to the gauge speed.
-* @param q Conserved variable vector.
-* @param num_dirs Number of coordinate directions, from the first.
-* @return Maximum absolute wave speed for a given q.
-*/
-GKYL_CU_D static inline double gkyl_vacuum_einstein_max_abs_speed(
-  double excision_threshold, enum gkyl_spacetime_slicing spacetime_slicing,
-  enum gkyl_spacetime_shift_condition shift_condition, double shift_driver_c, const double q[64],
-  int num_dirs
-);
-
-/**
-* Compute Riemann variables given the conserved variables.
+* Compute Riemann variables given the conserved variables: the characteristic amplitudes of
+* gkyl_vacuum_einstein_frame_char_amp at the coefficients of qstate, both in the frame of a face; the
+* vector itself if qstate is excised.
 *
 * @param eqn Base equation object.
 * @param qstate Current state vector.
@@ -141,7 +32,7 @@ GKYL_CU_D static inline void cons_to_riem(
 );
 
 /**
-* Compute conserved variables given the Riemann variables.
+* Compute conserved variables given the Riemann variables (the inverse of cons_to_riem).
 *
 * @param eqn Base equation object.
 * @param qstate Current state vector.
@@ -150,6 +41,20 @@ GKYL_CU_D static inline void cons_to_riem(
 */
 GKYL_CU_D static inline void riem_to_cons(
   const struct gkyl_wv_eqn *eqn, const double *qstate, const double *win, double *qout
+);
+
+/**
+* Riemann variables equal to the conserved variables, for the systems without a characteristic
+* decomposition (geodesic slicing, or the Gamma-driver with shift_driver_c outside (0, 1)); the
+* inverse is the same map.
+*
+* @param eqn Base equation object.
+* @param qstate Current state vector.
+* @param qin Conserved variable vector (input).
+* @param wout Riemann variable vector (output).
+*/
+GKYL_CU_D static inline void cons_to_riem_identity(
+  const struct gkyl_wv_eqn *eqn, const double *qstate, const double *qin, double *wout
 );
 
 /**
@@ -334,6 +239,46 @@ GKYL_CU_D static double wave_hll_l(
 * @param apdq Right-moving fluctuations (output).
 */
 GKYL_CU_D static void qfluct_hll_l(
+  const struct gkyl_wv_eqn *eqn, enum gkyl_wv_flux_type type, const double *ql, const double *qr,
+  const double phil, const double phir, const double *waves, const double *s, double *amdq,
+  double *apdq
+);
+
+/**
+* Compute waves and speeds using the Roe flux (gkyl_vacuum_einstein_frame_roe_waves), or the Lax
+* flux for the low-order flux.
+*
+* @param eqn Base equation object.
+* @param type Type of Riemann-solver flux to use.
+* @param delta Jump across interface to split.
+* @param ql Conserved variables on the left of the interface.
+* @param qr Conserved variables on the right of the interface.
+* @param phil Embedded boundary function on the left of the interface.
+* @param phir Embedded boundary function on the right of the interface.
+* @param waves Waves (output).
+* @param s Wave speeds (output).
+* @return Maximum wave speed.
+*/
+GKYL_CU_D static double wave_roe_l(
+  const struct gkyl_wv_eqn *eqn, enum gkyl_wv_flux_type type, const double *delta, const double *ql,
+  const double *qr, const double phil, const double phir, double *waves, double *s
+);
+
+/**
+* Compute fluctuations using the Roe flux, or the Lax flux for the low-order flux.
+*
+* @param eqn Base equation object.
+* @param type Type of Riemann-solver flux to use.
+* @param ql Conserved variable vector on the left of the interface.
+* @param qr Conserved variable vector on the right of the interface.
+* @param phil Embedded boundary function on the left of the interface.
+* @param phir Embedded boundary function on the right of the interface.
+* @param waves Waves (input).
+* @param s Wave speeds (input).
+* @param amdq Left-moving fluctuations (output).
+* @param apdq Right-moving fluctuations (output).
+*/
+GKYL_CU_D static void qfluct_roe_l(
   const struct gkyl_wv_eqn *eqn, enum gkyl_wv_flux_type type, const double *ql, const double *qr,
   const double phil, const double phir, const double *waves, const double *s, double *amdq,
   double *apdq

@@ -1,14 +1,14 @@
 -- Robust stability (the robust stability test of M. Alcubierre et al. (2004), Class. Quantum Grav.
 -- 21, 589) for the first-order Bona-Masso vacuum Einstein equations with harmonic slicing and zero
--- shift: Minkowski spacetime with every component perturbed by a smooth random field, the sum of 25
--- Fourier modes sin(2 pi m x + 2 pi s), m = 1 to 25, with amplitudes uniform in [0, A), A = 1e-10,
--- and phases s uniform in [0, 1), drawn per component from math.random with seed 0. HLL flux, 50
--- cells on the periodic [-0.5, 0.5], to t = 1000. The state is [gamma_ij, alpha, K_ij, D_kij, A_k,
--- V_i, beta^i, B_k^i].
+-- shift: Minkowski spacetime with every evolved component perturbed by a smooth random field (the
+-- held shift beta^i and its derivative B_k^i stay zero), the sum of 25 Fourier modes sin(2 pi m x +
+-- 2 pi s), m = 1 to 25, with amplitudes uniform in [0, A), A = 1e-10, and phases s uniform in [0,
+-- 1), drawn per component from math.random with seed 0. HLL flux, 50 cells on the periodic [-0.5,
+-- 0.5], to t = 1000. The state is [gamma_ij, alpha, K_ij, D_kij, A_k, V_i, beta^i, B_k^i].
 -- Figures of merit (50 cells, 52632 steps): the largest departure of any component from flat space
--- (gamma_ij = delta_ij, alpha = 1, the rest 0), 5.7e-10 at t = 0 and 1.6e-10 at t = 1000. Every
--- block of the state decays. Lua twin of creg/rt_vacuum_einstein_robust_stability.c (other random
--- numbers, other figures).
+-- (gamma_ij = delta_ij, alpha = 1, the rest 0), 5.7e-10 at t = 0 and 8.6e-11 at t = 1000. Every
+-- perturbed block of the state decays. Lua twin of creg/rt_vacuum_einstein_robust_stability.c
+-- (other random numbers, other figures).
 
 local Moments = G0.Moments
 
@@ -193,15 +193,18 @@ momentApp = Moments.App.new {
         shift_der[2][1], shift_der[2][2], shift_der[2][3],
         shift_der[3][1], shift_der[3][2], shift_der[3][3] }
 
-      -- Random Fourier modes on every component: for each, the sum over m = 1, ..., num_modes of
-      -- amp r_m sin(2 pi m x + 2 pi s_m), with r_m and s_m uniform on [0, 1). The generator
-      -- restarts at every call, so that every call draws the same modes.
+      -- Random Fourier modes on every evolved component (not the held shift beta^i and B_k^i, the
+      -- last 12): for each, the sum over m = 1, ..., num_modes of amp r_m sin(2 pi m x + 2 pi s_m),
+      -- with r_m and s_m uniform on [0, 1). The generator restarts at every call, so that every
+      -- call draws the same modes; the modes of the shift are drawn and not added.
       math.randomseed(0)
       for i = 1, #q do
         for m = 1, num_modes do
           local r = math.random()
           local s = math.random()
-          q[i] = q[i] + amp * r * math.sin((2.0 * pi * m * x) + (2.0 * pi * s))
+          if i <= 52 then
+            q[i] = q[i] + amp * r * math.sin((2.0 * pi * m * x) + (2.0 * pi * s))
+          end
         end
       end
 

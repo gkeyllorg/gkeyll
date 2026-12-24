@@ -461,8 +461,15 @@ test_vacuum_einstein_basic_minkowski_ho()
         vacuum_einstein->rotate_to_local_func(
           vacuum_einstein, tau1[d], tau2[d], norm[d], q, q_local
         );
-        gkyl_vacuum_einstein_flux(
-          excision_threshold, spacetime_slicing, spacetime_evolution, GKYL_HELD_SHIFT, 0.0, 0.0,
+        gkyl_vacuum_einstein_frame_flux(
+          &(struct gkyl_vacuum_einstein_frame_par){
+            .excision_threshold = excision_threshold,
+            .spacetime_slicing = spacetime_slicing,
+            .spacetime_evolution = spacetime_evolution,
+            .shift_condition = GKYL_HELD_SHIFT,
+            .shift_driver_c = 0.0,
+            .shift_driver_eta = 0.0,
+          },
           q_local, flux_local
         );
         vacuum_einstein->rotate_to_global_func(
@@ -970,8 +977,15 @@ test_vacuum_einstein_basic_schwarzschild_ho()
           vacuum_einstein->rotate_to_local_func(
             vacuum_einstein, tau1[d], tau2[d], norm[d], q, q_local
           );
-          gkyl_vacuum_einstein_flux(
-            excision_threshold, spacetime_slicing, spacetime_evolution, GKYL_HELD_SHIFT, 0.0, 0.0,
+          gkyl_vacuum_einstein_frame_flux(
+            &(struct gkyl_vacuum_einstein_frame_par){
+              .excision_threshold = excision_threshold,
+              .spacetime_slicing = spacetime_slicing,
+              .spacetime_evolution = spacetime_evolution,
+              .shift_condition = GKYL_HELD_SHIFT,
+              .shift_driver_c = 0.0,
+              .shift_driver_eta = 0.0,
+            },
             q_local, flux_local
           );
           vacuum_einstein->rotate_to_global_func(
@@ -1448,12 +1462,26 @@ test_vacuum_einstein_waves_schwarzschild_ho()
           gkyl_wv_eqn_rotate_to_global(vacuum_einstein, tau1[d], tau2[d], norm[d], amdq_local, amdq);
 
           double fl_local[64], fr_local[64];
-          gkyl_vacuum_einstein_flux(
-            excision_threshold, spacetime_slicing, spacetime_evolution, GKYL_HELD_SHIFT, 0.0, 0.0,
+          gkyl_vacuum_einstein_frame_flux(
+            &(struct gkyl_vacuum_einstein_frame_par){
+              .excision_threshold = excision_threshold,
+              .spacetime_slicing = spacetime_slicing,
+              .spacetime_evolution = spacetime_evolution,
+              .shift_condition = GKYL_HELD_SHIFT,
+              .shift_driver_c = 0.0,
+              .shift_driver_eta = 0.0,
+            },
             ql_local, fl_local
           );
-          gkyl_vacuum_einstein_flux(
-            excision_threshold, spacetime_slicing, spacetime_evolution, GKYL_HELD_SHIFT, 0.0, 0.0,
+          gkyl_vacuum_einstein_frame_flux(
+            &(struct gkyl_vacuum_einstein_frame_par){
+              .excision_threshold = excision_threshold,
+              .spacetime_slicing = spacetime_slicing,
+              .spacetime_evolution = spacetime_evolution,
+              .shift_condition = GKYL_HELD_SHIFT,
+              .shift_driver_c = 0.0,
+              .shift_driver_eta = 0.0,
+            },
             qr_local, fr_local
           );
 
@@ -1926,12 +1954,26 @@ test_vacuum_einstein_waves_kerr_ho()
           gkyl_wv_eqn_rotate_to_global(vacuum_einstein, tau1[d], tau2[d], norm[d], amdq_local, amdq);
 
           double fl_local[64], fr_local[64];
-          gkyl_vacuum_einstein_flux(
-            excision_threshold, spacetime_slicing, spacetime_evolution, GKYL_HELD_SHIFT, 0.0, 0.0,
+          gkyl_vacuum_einstein_frame_flux(
+            &(struct gkyl_vacuum_einstein_frame_par){
+              .excision_threshold = excision_threshold,
+              .spacetime_slicing = spacetime_slicing,
+              .spacetime_evolution = spacetime_evolution,
+              .shift_condition = GKYL_HELD_SHIFT,
+              .shift_driver_c = 0.0,
+              .shift_driver_eta = 0.0,
+            },
             ql_local, fl_local
           );
-          gkyl_vacuum_einstein_flux(
-            excision_threshold, spacetime_slicing, spacetime_evolution, GKYL_HELD_SHIFT, 0.0, 0.0,
+          gkyl_vacuum_einstein_frame_flux(
+            &(struct gkyl_vacuum_einstein_frame_par){
+              .excision_threshold = excision_threshold,
+              .spacetime_slicing = spacetime_slicing,
+              .spacetime_evolution = spacetime_evolution,
+              .shift_condition = GKYL_HELD_SHIFT,
+              .shift_driver_c = 0.0,
+              .shift_driver_eta = 0.0,
+            },
             qr_local, fr_local
           );
 
@@ -2099,9 +2141,16 @@ vacuum_einstein_rhs(
       double qs[64], qs_local[64], flux_local[64], flux[64];
       vacuum_einstein_state(spacetime, xs[0], xs[1], xs[2], fd, qs);
       gkyl_wv_eqn_rotate_to_local(eqn, frames[d][1], frames[d][2], frames[d][0], qs, qs_local);
-      gkyl_vacuum_einstein_flux(
-        0.0, spacetime_slicing, spacetime_evolution, shift_condition, shift_driver_c,
-        shift_driver_eta, qs_local, flux_local
+      gkyl_vacuum_einstein_frame_flux(
+        &(struct gkyl_vacuum_einstein_frame_par){
+          .excision_threshold = 0.0,
+          .spacetime_slicing = spacetime_slicing,
+          .spacetime_evolution = spacetime_evolution,
+          .shift_condition = shift_condition,
+          .shift_driver_c = shift_driver_c,
+          .shift_driver_eta = shift_driver_eta,
+        },
+        qs_local, flux_local
       );
       gkyl_wv_eqn_rotate_to_global(eqn, frames[d][1], frames[d][2], frames[d][0], flux_local, flux);
 
@@ -2515,12 +2564,17 @@ test_vacuum_einstein_excised_states()
     struct gkyl_wv_eqn *eqn = gkyl_wv_vacuum_einstein_new(
       thresholds[n], GKYL_1PLUSLOG_SLICING, GKYL_EINSTEIN_EVOLUTION, false
     );
-    TEST_CHECK(gkyl_vacuum_einstein_is_excised(thresholds[n], q_exc[n]));
-    TEST_CHECK(!gkyl_vacuum_einstein_is_excised(thresholds[n], q_live));
+    TEST_CHECK(gkyl_vacuum_einstein_frame_is_excised(thresholds[n], q_exc[n]));
+    TEST_CHECK(!gkyl_vacuum_einstein_frame_is_excised(thresholds[n], q_live));
 
     double flux[64], sout[64];
-    gkyl_vacuum_einstein_flux(
-      thresholds[n], GKYL_1PLUSLOG_SLICING, GKYL_EINSTEIN_EVOLUTION, GKYL_HELD_SHIFT, 0.0, 0.0,
+    gkyl_vacuum_einstein_frame_flux(
+      &(struct gkyl_vacuum_einstein_frame_par){
+        .excision_threshold = thresholds[n],
+        .spacetime_slicing = GKYL_1PLUSLOG_SLICING,
+        .spacetime_evolution = GKYL_EINSTEIN_EVOLUTION,
+        .shift_condition = GKYL_HELD_SHIFT,
+      },
       q_exc[n], flux
     );
     gkyl_wv_eqn_source(eqn, q_exc[n], sout);

@@ -6,496 +6,47 @@
 #include <gkyl_wv_vacuum_einstein.h>
 #include <gkyl_wv_vacuum_einstein_priv.h>
 
-void
-gkyl_vacuum_einstein_flux(
-  double excision_threshold, enum gkyl_spacetime_slicing spacetime_slicing,
-  enum gkyl_spacetime_evolution spacetime_evolution,
-  enum gkyl_spacetime_shift_condition shift_condition, double shift_driver_c,
-  double shift_driver_eta, const double q[64], double flux[64]
-)
-{
-  double spatial_metric[3][3];
-  spatial_metric[0][0] = q[0];
-  spatial_metric[0][1] = q[1];
-  spatial_metric[0][2] = q[2];
-  spatial_metric[1][0] = q[3];
-  spatial_metric[1][1] = q[4];
-  spatial_metric[1][2] = q[5];
-  spatial_metric[2][0] = q[6];
-  spatial_metric[2][1] = q[7];
-  spatial_metric[2][2] = q[8];
-
-  double lapse = q[9];
-
-  double extrinsic_curvature[3][3];
-  extrinsic_curvature[0][0] = q[10];
-  extrinsic_curvature[0][1] = q[11];
-  extrinsic_curvature[0][2] = q[12];
-  extrinsic_curvature[1][0] = q[13];
-  extrinsic_curvature[1][1] = q[14];
-  extrinsic_curvature[1][2] = q[15];
-  extrinsic_curvature[2][0] = q[16];
-  extrinsic_curvature[2][1] = q[17];
-  extrinsic_curvature[2][2] = q[18];
-
-  double spatial_metric_der[3][3][3];
-  spatial_metric_der[0][0][0] = q[19];
-  spatial_metric_der[0][0][1] = q[20];
-  spatial_metric_der[0][0][2] = q[21];
-  spatial_metric_der[0][1][0] = q[22];
-  spatial_metric_der[0][1][1] = q[23];
-  spatial_metric_der[0][1][2] = q[24];
-  spatial_metric_der[0][2][0] = q[25];
-  spatial_metric_der[0][2][1] = q[26];
-  spatial_metric_der[0][2][2] = q[27];
-
-  spatial_metric_der[1][0][0] = q[28];
-  spatial_metric_der[1][0][1] = q[29];
-  spatial_metric_der[1][0][2] = q[30];
-  spatial_metric_der[1][1][0] = q[31];
-  spatial_metric_der[1][1][1] = q[32];
-  spatial_metric_der[1][1][2] = q[33];
-  spatial_metric_der[1][2][0] = q[34];
-  spatial_metric_der[1][2][1] = q[35];
-  spatial_metric_der[1][2][2] = q[36];
-
-  spatial_metric_der[2][0][0] = q[37];
-  spatial_metric_der[2][0][1] = q[38];
-  spatial_metric_der[2][0][2] = q[39];
-  spatial_metric_der[2][1][0] = q[40];
-  spatial_metric_der[2][1][1] = q[41];
-  spatial_metric_der[2][1][2] = q[42];
-  spatial_metric_der[2][2][0] = q[43];
-  spatial_metric_der[2][2][1] = q[44];
-  spatial_metric_der[2][2][2] = q[45];
-
-  double lapse_der[3];
-  lapse_der[0] = q[46];
-  lapse_der[1] = q[47];
-  lapse_der[2] = q[48];
-
-  double aux_vect[3];
-  aux_vect[0] = q[49];
-  aux_vect[1] = q[50];
-  aux_vect[2] = q[51];
-
-  double shift_vect[3];
-  shift_vect[0] = q[52];
-  shift_vect[1] = q[53];
-  shift_vect[2] = q[54];
-
-  double shift_vect_der[3][3];
-  shift_vect_der[0][0] = q[55];
-  shift_vect_der[0][1] = q[56];
-  shift_vect_der[0][2] = q[57];
-  shift_vect_der[1][0] = q[58];
-  shift_vect_der[1][1] = q[59];
-  shift_vect_der[1][2] = q[60];
-  shift_vect_der[2][0] = q[61];
-  shift_vect_der[2][1] = q[62];
-  shift_vect_der[2][2] = q[63];
-
-  if (!gkyl_vacuum_einstein_is_excised(excision_threshold, q)) {
-    double inv_spatial_metric[3][3];
-
-    gkyl_vacuum_einstein_inv_spatial_metric(q, inv_spatial_metric);
-
-    double evolution_func = 0.0;
-    if (spacetime_evolution == GKYL_RICCI_EVOLUTION) {
-      evolution_func = 0.0;
-    } else if (spacetime_evolution == GKYL_EINSTEIN_EVOLUTION) {
-      evolution_func = 1.0;
-    }
-
-    double extrinsic_curvature_trace = 0.0;
-    for (int i = 0; i < 3; i++) {
-      for (int j = 0; j < 3; j++) {
-        extrinsic_curvature_trace += inv_spatial_metric[i][j] * extrinsic_curvature[i][j];
-      }
-    }
-
-    double slicing_func = 0.0;
-    if (spacetime_slicing == GKYL_GEODESIC_SLICING) {
-      slicing_func = 0.0;
-    } else if (spacetime_slicing == GKYL_HARMONIC_SLICING) {
-      slicing_func = extrinsic_curvature_trace;
-    } else if (spacetime_slicing == GKYL_1PLUSLOG_SLICING) {
-      slicing_func = 2.0 * extrinsic_curvature_trace / lapse;
-    }
-
-    double spatial_metric_der_raised1[3][3][3];
-    for (int i = 0; i < 3; i++) {
-      for (int j = 0; j < 3; j++) {
-        for (int k = 0; k < 3; k++) {
-          spatial_metric_der_raised1[k][i][j] = 0.0;
-
-          for (int l = 0; l < 3; l++) {
-            spatial_metric_der_raised1[k][i][j] +=
-              inv_spatial_metric[k][l] * spatial_metric_der[l][i][j];
-          }
-        }
-      }
-    }
-
-    double spatial_metric_der_raised3[3][3][3];
-    for (int i = 0; i < 3; i++) {
-      for (int j = 0; j < 3; j++) {
-        for (int k = 0; k < 3; k++) {
-          spatial_metric_der_raised3[i][j][k] = 0.0;
-
-          for (int l = 0; l < 3; l++) {
-            spatial_metric_der_raised3[i][j][k] +=
-              inv_spatial_metric[l][k] * spatial_metric_der[i][j][l];
-          }
-        }
-      }
-    }
-
-    double aux_vect_raised[3];
-    for (int k = 0; k < 3; k++) {
-      aux_vect_raised[k] = 0.0;
-
-      for (int l = 0; l < 3; l++) {
-        aux_vect_raised[k] += inv_spatial_metric[k][l] * aux_vect[l];
-      }
-    }
-
-    double shift_vect_der_lowered[3][3];
-    for (int i = 0; i < 3; i++) {
-      for (int j = 0; j < 3; j++) {
-        shift_vect_der_lowered[i][j] = 0.0;
-
-        for (int k = 0; k < 3; k++) {
-          shift_vect_der_lowered[i][j] += spatial_metric[k][j] * shift_vect_der[i][k];
-        }
-      }
-    }
-
-    double shift_vect_der_switched[3][3];
-    for (int i = 0; i < 3; i++) {
-      for (int k = 0; k < 3; k++) {
-        shift_vect_der_switched[i][k] = 0.0;
-
-        for (int l = 0; l < 3; l++) {
-          for (int m = 0; m < 3; m++) {
-            shift_vect_der_switched[i][k] +=
-              inv_spatial_metric[i][l] * spatial_metric[m][k] * shift_vect_der[l][m];
-          }
-        }
-      }
-    }
-
-    double symmetrized_shift[3][3];
-    for (int i = 0; i < 3; i++) {
-      for (int j = 0; j < 3; j++) {
-        symmetrized_shift[i][j] =
-          (1.0 / lapse) * (shift_vect_der_lowered[i][j] + shift_vect_der_lowered[j][i]);
-      }
-    }
-
-    double extrinsic_curvature_flux[3][3];
-    for (int i = 0; i < 3; i++) {
-      for (int j = 0; j < 3; j++) {
-        extrinsic_curvature_flux[i][j] = -shift_vect[0] * extrinsic_curvature[i][j];
-        extrinsic_curvature_flux[i][j] += lapse * spatial_metric_der_raised1[0][i][j];
-        extrinsic_curvature_flux[i][j] -=
-          lapse * (0.5 * evolution_func) * aux_vect_raised[0] * spatial_metric[i][j];
-
-        if (i == 0) {
-          extrinsic_curvature_flux[i][j] += 0.5 * lapse * lapse_der[j];
-          extrinsic_curvature_flux[i][j] += lapse * aux_vect[j];
-          for (int r = 0; r < 3; r++) {
-            extrinsic_curvature_flux[i][j] -= 0.5 * lapse * spatial_metric_der_raised3[j][r][r];
-          }
-        }
-
-        if (j == 0) {
-          extrinsic_curvature_flux[i][j] += 0.5 * lapse * lapse_der[i];
-          extrinsic_curvature_flux[i][j] += lapse * aux_vect[i];
-          for (int r = 0; r < 3; r++) {
-            extrinsic_curvature_flux[i][j] -= 0.5 * lapse * spatial_metric_der_raised3[i][r][r];
-          }
-        }
-      }
-    }
-
-    // Fluxes of D_kij and A_k: the shift advection in the transport form, -beta^x X_k for every k,
-    // plus, for k = x, minus half the right-hand side of the metric without its advection (for A_x,
-    // minus that of the logarithm of the lapse).
-    double spatial_metric_der_flux[3][3][3];
-    for (int k = 0; k < 3; k++) {
-      for (int i = 0; i < 3; i++) {
-        for (int j = 0; j < 3; j++) {
-          spatial_metric_der_flux[k][i][j] = -shift_vect[0] * spatial_metric_der[k][i][j];
-        }
-      }
-    }
-    for (int i = 0; i < 3; i++) {
-      for (int j = 0; j < 3; j++) {
-        spatial_metric_der_flux[0][i][j] +=
-          lapse * (extrinsic_curvature[i][j] - symmetrized_shift[i][j]);
-      }
-    }
-
-    double lapse_der_flux[3];
-    for (int i = 0; i < 3; i++) {
-      lapse_der_flux[i] = -shift_vect[0] * lapse_der[i];
-    }
-    lapse_der_flux[0] += lapse * slicing_func;
-
-    double aux_vect_flux[3];
-    for (int i = 0; i < 3; i++) {
-      aux_vect_flux[i] = -shift_vect[0] * aux_vect[i];
-      aux_vect_flux[i] += shift_vect_der_switched[0][i];
-      aux_vect_flux[i] -= shift_vect_der[i][0];
-    }
-
-    for (int i = 0; i < 10; i++) {
-      flux[i] = 0.0;
-    }
-
-    flux[10] = extrinsic_curvature_flux[0][0];
-    flux[11] = extrinsic_curvature_flux[0][1];
-    flux[12] = extrinsic_curvature_flux[0][2];
-    flux[13] = extrinsic_curvature_flux[1][0];
-    flux[14] = extrinsic_curvature_flux[1][1];
-    flux[15] = extrinsic_curvature_flux[1][2];
-    flux[16] = extrinsic_curvature_flux[2][0];
-    flux[17] = extrinsic_curvature_flux[2][1];
-    flux[18] = extrinsic_curvature_flux[2][2];
-
-    flux[19] = spatial_metric_der_flux[0][0][0];
-    flux[20] = spatial_metric_der_flux[0][0][1];
-    flux[21] = spatial_metric_der_flux[0][0][2];
-    flux[22] = spatial_metric_der_flux[0][1][0];
-    flux[23] = spatial_metric_der_flux[0][1][1];
-    flux[24] = spatial_metric_der_flux[0][1][2];
-    flux[25] = spatial_metric_der_flux[0][2][0];
-    flux[26] = spatial_metric_der_flux[0][2][1];
-    flux[27] = spatial_metric_der_flux[0][2][2];
-
-    flux[28] = spatial_metric_der_flux[1][0][0];
-    flux[29] = spatial_metric_der_flux[1][0][1];
-    flux[30] = spatial_metric_der_flux[1][0][2];
-    flux[31] = spatial_metric_der_flux[1][1][0];
-    flux[32] = spatial_metric_der_flux[1][1][1];
-    flux[33] = spatial_metric_der_flux[1][1][2];
-    flux[34] = spatial_metric_der_flux[1][2][0];
-    flux[35] = spatial_metric_der_flux[1][2][1];
-    flux[36] = spatial_metric_der_flux[1][2][2];
-
-    flux[37] = spatial_metric_der_flux[2][0][0];
-    flux[38] = spatial_metric_der_flux[2][0][1];
-    flux[39] = spatial_metric_der_flux[2][0][2];
-    flux[40] = spatial_metric_der_flux[2][1][0];
-    flux[41] = spatial_metric_der_flux[2][1][1];
-    flux[42] = spatial_metric_der_flux[2][1][2];
-    flux[43] = spatial_metric_der_flux[2][2][0];
-    flux[44] = spatial_metric_der_flux[2][2][1];
-    flux[45] = spatial_metric_der_flux[2][2][2];
-
-    flux[46] = lapse_der_flux[0];
-    flux[47] = lapse_der_flux[1];
-    flux[48] = lapse_der_flux[2];
-
-    flux[49] = aux_vect_flux[0];
-    flux[50] = aux_vect_flux[1];
-    flux[51] = aux_vect_flux[2];
-
-    for (int i = 52; i < 64; i++) {
-      flux[i] = 0.0;
-    }
-
-    if (shift_condition == GKYL_GAMMA_DRIVER_SHIFT) {
-      // Fluxes of B_k^i under the Gamma-driver: the shift advection in the transport form,
-      // -beta^x B_k^i for every k, plus, for k = x, minus half the rate of the shift without its
-      // advection.
-      double rate[3];
-      gkyl_vacuum_einstein_gamma_driver_rate(
-        shift_driver_c, shift_driver_eta, spacetime_slicing, q, inv_spatial_metric, rate
-      );
-
-      for (int k = 0; k < 3; k++) {
-        for (int i = 0; i < 3; i++) {
-          flux[55 + (3 * k) + i] = -shift_vect[0] * shift_vect_der[k][i];
-        }
-      }
-      for (int i = 0; i < 3; i++) {
-        flux[55 + i] -= 0.5 * rate[i];
-      }
-    }
-
-  } else {
-    for (int i = 0; i < 64; i++) {
-      flux[i] = 0.0;
-    }
-  }
-}
-
-void
-gkyl_vacuum_einstein_gamma_driver_rate(
-  double shift_driver_c, double shift_driver_eta, enum gkyl_spacetime_slicing spacetime_slicing,
-  const double q[64], const double inv_spatial_metric[3][3], double rate[3]
-)
-{
-  double shift_driver_mu =
-    gkyl_vacuum_einstein_gamma_driver_mu(shift_driver_c, spacetime_slicing, q[9]);
-
-  // Contracted Christoffel symbol with a lowered index, G_l = gamma^jk D_ljk - 2 V_l.
-  double christoffel_contr_lowered[3];
-  for (int l = 0; l < 3; l++) {
-    christoffel_contr_lowered[l] = -2.0 * q[49 + l];
-
-    for (int j = 0; j < 3; j++) {
-      for (int k = 0; k < 3; k++) {
-        christoffel_contr_lowered[l] += inv_spatial_metric[j][k] * q[19 + (9 * l) + (3 * j) + k];
-      }
-    }
-  }
-
-  for (int i = 0; i < 3; i++) {
-    double christoffel_contr = 0.0;
-    for (int l = 0; l < 3; l++) {
-      christoffel_contr += inv_spatial_metric[i][l] * christoffel_contr_lowered[l];
-    }
-
-    rate[i] = (shift_driver_mu * christoffel_contr) - (shift_driver_eta * q[52 + i]);
-  }
-}
-
-void
-gkyl_vacuum_einstein_inv_spatial_metric(const double q[64], double inv_spatial_metric[3][3])
-{
-  double spatial_metric[3][3];
-  spatial_metric[0][0] = q[0];
-  spatial_metric[0][1] = q[1];
-  spatial_metric[0][2] = q[2];
-  spatial_metric[1][0] = q[3];
-  spatial_metric[1][1] = q[4];
-  spatial_metric[1][2] = q[5];
-  spatial_metric[2][0] = q[6];
-  spatial_metric[2][1] = q[7];
-  spatial_metric[2][2] = q[8];
-
-  double spatial_det = (spatial_metric[0][0] * ((spatial_metric[1][1] * spatial_metric[2][2]) -
-                                                (spatial_metric[2][1] * spatial_metric[1][2]))) -
-                       (spatial_metric[0][1] * ((spatial_metric[1][0] * spatial_metric[2][2]) -
-                                                (spatial_metric[1][2] * spatial_metric[2][0]))) +
-                       (spatial_metric[0][2] * ((spatial_metric[1][0] * spatial_metric[2][1]) -
-                                                (spatial_metric[1][1] * spatial_metric[2][0])));
-
-  double trace = 0.0;
-  for (int i = 0; i < 3; i++) {
-    trace += spatial_metric[i][i];
-  }
-
-  double spatial_metric_sq[3][3];
-  for (int i = 0; i < 3; i++) {
-    for (int j = 0; j < 3; j++) {
-      spatial_metric_sq[i][j] = 0.0;
-    }
-  }
-
-  for (int i = 0; i < 3; i++) {
-    for (int j = 0; j < 3; j++) {
-      for (int k = 0; k < 3; k++) {
-        spatial_metric_sq[i][j] += spatial_metric[i][k] * spatial_metric[k][j];
-      }
-    }
-  }
-
-  double sq_trace = 0.0;
-  for (int i = 0; i < 3; i++) {
-    sq_trace += spatial_metric_sq[i][i];
-  }
-
-  double euclidean_metric[3][3];
-  for (int i = 0; i < 3; i++) {
-    for (int j = 0; j < 3; j++) {
-      if (i == j) {
-        euclidean_metric[i][j] = 1.0;
-      } else {
-        euclidean_metric[i][j] = 0.0;
-      }
-    }
-  }
-
-  for (int i = 0; i < 3; i++) {
-    for (int j = 0; j < 3; j++) {
-      inv_spatial_metric[i][j] =
-        (1.0 / spatial_det) * ((0.5 * ((trace * trace) - sq_trace) * euclidean_metric[i][j]) -
-                               (trace * spatial_metric[i][j]) + spatial_metric_sq[i][j]);
-    }
-  }
-}
-
-static inline double
-gkyl_vacuum_einstein_max_abs_speed(
-  double excision_threshold, enum gkyl_spacetime_slicing spacetime_slicing,
-  enum gkyl_spacetime_shift_condition shift_condition, double shift_driver_c, const double q[64],
-  int num_dirs
-)
-{
-  if (gkyl_vacuum_einstein_is_excised(excision_threshold, q)) {
-    return pow(10.0, -1.0);
-  }
-
-  double lapse = q[9];
-
-  double shift_vect[3];
-  shift_vect[0] = q[52];
-  shift_vect[1] = q[53];
-  shift_vect[2] = q[54];
-
-  double inv_spatial_metric[3][3];
-
-  gkyl_vacuum_einstein_inv_spatial_metric(q, inv_spatial_metric);
-
-  double slicing_func = 0.0;
-  if (spacetime_slicing == GKYL_GEODESIC_SLICING) {
-    slicing_func = 0.0;
-  } else if (spacetime_slicing == GKYL_HARMONIC_SLICING) {
-    slicing_func = 1.0;
-  } else if (spacetime_slicing == GKYL_1PLUSLOG_SLICING) {
-    slicing_func = 2.0 / lapse;
-  }
-
-  double shift_mode_mu = 0.0;
-  if (shift_condition == GKYL_GAMMA_DRIVER_SHIFT) {
-    shift_mode_mu = gkyl_vacuum_einstein_gamma_driver_mu(shift_driver_c, spacetime_slicing, lapse);
-  }
-
-  double max_eig = 0.0;
-
-  // Characteristic speeds along direction i: 0, -beta^i, -beta^i +- alpha sqrt(gamma^ii) (light
-  // cone), -beta^i +- alpha sqrt(f gamma^ii) (gauge), f the slicing function, and, under the
-  // Gamma-driver, -beta^i +- sqrt(mu gamma^ii) (shift), mu = c f alpha^2.
-  for (int i = 0; i < num_dirs; i++) {
-    double c = fmax(
-      lapse * sqrt(fmax(1.0, slicing_func) * inv_spatial_metric[i][i]),
-      sqrt(shift_mode_mu * inv_spatial_metric[i][i])
-    );
-    max_eig = fmax(max_eig, fabs(shift_vect[i]) + c);
-  }
-
-  return max_eig;
-}
-
 static inline void
 cons_to_riem(const struct gkyl_wv_eqn *eqn, const double *qstate, const double *qin, double *wout)
 {
-  // TODO: This should use a proper L matrix.
-  for (int i = 0; i < 64; i++) {
-    wout[i] = qin[i];
+  const struct wv_vacuum_einstein *vacuum_einstein =
+    container_of(eqn, struct wv_vacuum_einstein, eqn);
+
+  if (gkyl_vacuum_einstein_frame_is_excised(vacuum_einstein->par.excision_threshold, qstate)) {
+    for (int i = 0; i < 64; i++) {
+      wout[i] = qin[i];
+    }
+  } else {
+    struct gkyl_vacuum_einstein_frame_eig eig;
+    gkyl_vacuum_einstein_frame_eig_state(&vacuum_einstein->par, qstate, &eig);
+    gkyl_vacuum_einstein_frame_char_amp(&eig, qin, wout);
   }
 }
 
 static inline void
 riem_to_cons(const struct gkyl_wv_eqn *eqn, const double *qstate, const double *win, double *qout)
 {
-  // TODO: This should use a proper L matrix.
+  const struct wv_vacuum_einstein *vacuum_einstein =
+    container_of(eqn, struct wv_vacuum_einstein, eqn);
+
+  if (gkyl_vacuum_einstein_frame_is_excised(vacuum_einstein->par.excision_threshold, qstate)) {
+    for (int i = 0; i < 64; i++) {
+      qout[i] = win[i];
+    }
+  } else {
+    struct gkyl_vacuum_einstein_frame_eig eig;
+    gkyl_vacuum_einstein_frame_eig_state(&vacuum_einstein->par, qstate, &eig);
+    gkyl_vacuum_einstein_frame_char_recomp(&eig, win, qout);
+  }
+}
+
+static inline void
+cons_to_riem_identity(
+  const struct gkyl_wv_eqn *eqn, const double *qstate, const double *qin, double *wout
+)
+{
   for (int i = 0; i < 64; i++) {
-    qout[i] = win[i];
+    wout[i] = qin[i];
   }
 }
 
@@ -594,264 +145,7 @@ rot_to_local(
   const double *GKYL_RESTRICT qglobal, double *GKYL_RESTRICT qlocal
 )
 {
-  // Temporary arrays to store rotated column vectors.
-  double r1[3], r2[3], r3[3];
-  r1[0] = (qglobal[0] * norm[0]) + (qglobal[1] * norm[1]) + (qglobal[2] * norm[2]);
-  r1[1] = (qglobal[0] * tau1[0]) + (qglobal[1] * tau1[1]) + (qglobal[2] * tau1[2]);
-  r1[2] = (qglobal[0] * tau2[0]) + (qglobal[1] * tau2[1]) + (qglobal[2] * tau2[2]);
-
-  r2[0] = (qglobal[3] * norm[0]) + (qglobal[4] * norm[1]) + (qglobal[5] * norm[2]);
-  r2[1] = (qglobal[3] * tau1[0]) + (qglobal[4] * tau1[1]) + (qglobal[5] * tau1[2]);
-  r2[2] = (qglobal[3] * tau2[0]) + (qglobal[4] * tau2[1]) + (qglobal[5] * tau2[2]);
-
-  r3[0] = (qglobal[6] * norm[0]) + (qglobal[7] * norm[1]) + (qglobal[8] * norm[2]);
-  r3[1] = (qglobal[6] * tau1[0]) + (qglobal[7] * tau1[1]) + (qglobal[8] * tau1[2]);
-  r3[2] = (qglobal[6] * tau2[0]) + (qglobal[7] * tau2[1]) + (qglobal[8] * tau2[2]);
-
-  // Temporary arrays to store rotated row vectors.
-  double v1[3], v2[3], v3[3];
-  v1[0] = (r1[0] * norm[0]) + (r2[0] * norm[1]) + (r3[0] * norm[2]);
-  v1[1] = (r1[0] * tau1[0]) + (r2[0] * tau1[1]) + (r3[0] * tau1[2]);
-  v1[2] = (r1[0] * tau2[0]) + (r2[0] * tau2[1]) + (r3[0] * tau2[2]);
-
-  v2[0] = (r1[1] * norm[0]) + (r2[1] * norm[1]) + (r3[1] * norm[2]);
-  v2[1] = (r1[1] * tau1[0]) + (r2[1] * tau1[1]) + (r3[1] * tau1[2]);
-  v2[2] = (r1[1] * tau2[0]) + (r2[1] * tau2[1]) + (r3[1] * tau2[2]);
-
-  v3[0] = (r1[2] * norm[0]) + (r2[2] * norm[1]) + (r3[2] * norm[2]);
-  v3[1] = (r1[2] * tau1[0]) + (r2[2] * tau1[1]) + (r3[2] * tau1[2]);
-  v3[2] = (r1[2] * tau2[0]) + (r2[2] * tau2[1]) + (r3[2] * tau2[2]);
-
-  // Rotate spatial metric tensor to local coordinate frame.
-  qlocal[0] = v1[0];
-  qlocal[1] = v1[1];
-  qlocal[2] = v1[2];
-  qlocal[3] = v2[0];
-  qlocal[4] = v2[1];
-  qlocal[5] = v2[2];
-  qlocal[6] = v3[0];
-  qlocal[7] = v3[1];
-  qlocal[8] = v3[2];
-
-  qlocal[9] = qglobal[9];
-
-  // Temporary arrays to store rotated extrinsic column vectors.
-  double extr_r1[3], extr_r2[3], extr_r3[3];
-  extr_r1[0] = (qglobal[10] * norm[0]) + (qglobal[11] * norm[1]) + (qglobal[12] * norm[2]);
-  extr_r1[1] = (qglobal[10] * tau1[0]) + (qglobal[11] * tau1[1]) + (qglobal[12] * tau1[2]);
-  extr_r1[2] = (qglobal[10] * tau2[0]) + (qglobal[11] * tau2[1]) + (qglobal[12] * tau2[2]);
-
-  extr_r2[0] = (qglobal[13] * norm[0]) + (qglobal[14] * norm[1]) + (qglobal[15] * norm[2]);
-  extr_r2[1] = (qglobal[13] * tau1[0]) + (qglobal[14] * tau1[1]) + (qglobal[15] * tau1[2]);
-  extr_r2[2] = (qglobal[13] * tau2[0]) + (qglobal[14] * tau2[1]) + (qglobal[15] * tau2[2]);
-
-  extr_r3[0] = (qglobal[16] * norm[0]) + (qglobal[17] * norm[1]) + (qglobal[18] * norm[2]);
-  extr_r3[1] = (qglobal[16] * tau1[0]) + (qglobal[17] * tau1[1]) + (qglobal[18] * tau1[2]);
-  extr_r3[2] = (qglobal[16] * tau2[0]) + (qglobal[17] * tau2[1]) + (qglobal[18] * tau2[2]);
-
-  // Temporary arrays to store rotated extrinsic row vectors.
-  double inv_v1[3], inv_v2[3], inv_v3[3];
-  inv_v1[0] = (extr_r1[0] * norm[0]) + (extr_r2[0] * norm[1]) + (extr_r3[0] * norm[2]);
-  inv_v1[1] = (extr_r1[0] * tau1[0]) + (extr_r2[0] * tau1[1]) + (extr_r3[0] * tau1[2]);
-  inv_v1[2] = (extr_r1[0] * tau2[0]) + (extr_r2[0] * tau2[1]) + (extr_r3[0] * tau2[2]);
-
-  inv_v2[0] = (extr_r1[1] * norm[0]) + (extr_r2[1] * norm[1]) + (extr_r3[1] * norm[2]);
-  inv_v2[1] = (extr_r1[1] * tau1[0]) + (extr_r2[1] * tau1[1]) + (extr_r3[1] * tau1[2]);
-  inv_v2[2] = (extr_r1[1] * tau2[0]) + (extr_r2[1] * tau2[1]) + (extr_r3[1] * tau2[2]);
-
-  inv_v3[0] = (extr_r1[2] * norm[0]) + (extr_r2[2] * norm[1]) + (extr_r3[2] * norm[2]);
-  inv_v3[1] = (extr_r1[2] * tau1[0]) + (extr_r2[2] * tau1[1]) + (extr_r3[2] * tau1[2]);
-  inv_v3[2] = (extr_r1[2] * tau2[0]) + (extr_r2[2] * tau2[1]) + (extr_r3[2] * tau2[2]);
-
-  // Rotate extrinsic curvature tensor to local coordinate frame.
-  qlocal[10] = inv_v1[0];
-  qlocal[11] = inv_v1[1];
-  qlocal[12] = inv_v1[2];
-  qlocal[13] = inv_v2[0];
-  qlocal[14] = inv_v2[1];
-  qlocal[15] = inv_v2[2];
-  qlocal[16] = inv_v3[0];
-  qlocal[17] = inv_v3[1];
-  qlocal[18] = inv_v3[2];
-
-  // Temporary arrays to store rotated column vectors.
-  double r11[3], r12[3], r13[3];
-  double r21[3], r22[3], r23[3];
-  double r31[3], r32[3], r33[3];
-
-  r11[0] = (qglobal[19] * norm[0]) + (qglobal[20] * norm[1]) + (qglobal[21] * norm[2]);
-  r11[1] = (qglobal[19] * tau1[0]) + (qglobal[20] * tau1[1]) + (qglobal[21] * tau1[2]);
-  r11[2] = (qglobal[19] * tau2[0]) + (qglobal[20] * tau2[1]) + (qglobal[21] * tau2[2]);
-
-  r12[0] = (qglobal[22] * norm[0]) + (qglobal[23] * norm[1]) + (qglobal[24] * norm[2]);
-  r12[1] = (qglobal[22] * tau1[0]) + (qglobal[23] * tau1[1]) + (qglobal[24] * tau1[2]);
-  r12[2] = (qglobal[22] * tau2[0]) + (qglobal[23] * tau2[1]) + (qglobal[24] * tau2[2]);
-
-  r13[0] = (qglobal[25] * norm[0]) + (qglobal[26] * norm[1]) + (qglobal[27] * norm[2]);
-  r13[1] = (qglobal[25] * tau1[0]) + (qglobal[26] * tau1[1]) + (qglobal[27] * tau1[2]);
-  r13[2] = (qglobal[25] * tau2[0]) + (qglobal[26] * tau2[1]) + (qglobal[27] * tau2[2]);
-
-  r21[0] = (qglobal[28] * norm[0]) + (qglobal[29] * norm[1]) + (qglobal[30] * norm[2]);
-  r21[1] = (qglobal[28] * tau1[0]) + (qglobal[29] * tau1[1]) + (qglobal[30] * tau1[2]);
-  r21[2] = (qglobal[28] * tau2[0]) + (qglobal[29] * tau2[1]) + (qglobal[30] * tau2[2]);
-
-  r22[0] = (qglobal[31] * norm[0]) + (qglobal[32] * norm[1]) + (qglobal[33] * norm[2]);
-  r22[1] = (qglobal[31] * tau1[0]) + (qglobal[32] * tau1[1]) + (qglobal[33] * tau1[2]);
-  r22[2] = (qglobal[31] * tau2[0]) + (qglobal[32] * tau2[1]) + (qglobal[33] * tau2[2]);
-
-  r23[0] = (qglobal[34] * norm[0]) + (qglobal[35] * norm[1]) + (qglobal[36] * norm[2]);
-  r23[1] = (qglobal[34] * tau1[0]) + (qglobal[35] * tau1[1]) + (qglobal[36] * tau1[2]);
-  r23[2] = (qglobal[34] * tau2[0]) + (qglobal[35] * tau2[1]) + (qglobal[36] * tau2[2]);
-
-  r31[0] = (qglobal[37] * norm[0]) + (qglobal[38] * norm[1]) + (qglobal[39] * norm[2]);
-  r31[1] = (qglobal[37] * tau1[0]) + (qglobal[38] * tau1[1]) + (qglobal[39] * tau1[2]);
-  r31[2] = (qglobal[37] * tau2[0]) + (qglobal[38] * tau2[1]) + (qglobal[39] * tau2[2]);
-
-  r32[0] = (qglobal[40] * norm[0]) + (qglobal[41] * norm[1]) + (qglobal[42] * norm[2]);
-  r32[1] = (qglobal[40] * tau1[0]) + (qglobal[41] * tau1[1]) + (qglobal[42] * tau1[2]);
-  r32[2] = (qglobal[40] * tau2[0]) + (qglobal[41] * tau2[1]) + (qglobal[42] * tau2[2]);
-
-  r33[0] = (qglobal[43] * norm[0]) + (qglobal[44] * norm[1]) + (qglobal[45] * norm[2]);
-  r33[1] = (qglobal[43] * tau1[0]) + (qglobal[44] * tau1[1]) + (qglobal[45] * tau1[2]);
-  r33[2] = (qglobal[43] * tau2[0]) + (qglobal[44] * tau2[1]) + (qglobal[45] * tau2[2]);
-
-  // Temporary arrays to store rotated row vectors.
-  double s11[3], s12[3], s13[3];
-  double s21[3], s22[3], s23[3];
-  double s31[3], s32[3], s33[3];
-
-  s11[0] = (r11[0] * norm[0]) + (r12[0] * norm[1]) + (r13[0] * norm[2]);
-  s11[1] = (r11[1] * norm[0]) + (r12[1] * norm[1]) + (r13[1] * norm[2]);
-  s11[2] = (r11[2] * norm[0]) + (r12[2] * norm[1]) + (r13[2] * norm[2]);
-
-  s12[0] = (r11[0] * tau1[0]) + (r12[0] * tau1[1]) + (r13[0] * tau1[2]);
-  s12[1] = (r11[1] * tau1[0]) + (r12[1] * tau1[1]) + (r13[1] * tau1[2]);
-  s12[2] = (r11[2] * tau1[0]) + (r12[2] * tau1[1]) + (r13[2] * tau1[2]);
-
-  s13[0] = (r11[0] * tau2[0]) + (r12[0] * tau2[1]) + (r13[0] * tau2[2]);
-  s13[1] = (r11[1] * tau2[0]) + (r12[1] * tau2[1]) + (r13[1] * tau2[2]);
-  s13[2] = (r11[2] * tau2[0]) + (r12[2] * tau2[1]) + (r13[2] * tau2[2]);
-
-  s21[0] = (r21[0] * norm[0]) + (r22[0] * norm[1]) + (r23[0] * norm[2]);
-  s21[1] = (r21[1] * norm[0]) + (r22[1] * norm[1]) + (r23[1] * norm[2]);
-  s21[2] = (r21[2] * norm[0]) + (r22[2] * norm[1]) + (r23[2] * norm[2]);
-
-  s22[0] = (r21[0] * tau1[0]) + (r22[0] * tau1[1]) + (r23[0] * tau1[2]);
-  s22[1] = (r21[1] * tau1[0]) + (r22[1] * tau1[1]) + (r23[1] * tau1[2]);
-  s22[2] = (r21[2] * tau1[0]) + (r22[2] * tau1[1]) + (r23[2] * tau1[2]);
-
-  s23[0] = (r21[0] * tau2[0]) + (r22[0] * tau2[1]) + (r23[0] * tau2[2]);
-  s23[1] = (r21[1] * tau2[0]) + (r22[1] * tau2[1]) + (r23[1] * tau2[2]);
-  s23[2] = (r21[2] * tau2[0]) + (r22[2] * tau2[1]) + (r23[2] * tau2[2]);
-
-  s31[0] = (r31[0] * norm[0]) + (r32[0] * norm[1]) + (r33[0] * norm[2]);
-  s31[1] = (r31[1] * norm[0]) + (r32[1] * norm[1]) + (r33[1] * norm[2]);
-  s31[2] = (r31[2] * norm[0]) + (r32[2] * norm[1]) + (r33[2] * norm[2]);
-
-  s32[0] = (r31[0] * tau1[0]) + (r32[0] * tau1[1]) + (r33[0] * tau1[2]);
-  s32[1] = (r31[1] * tau1[0]) + (r32[1] * tau1[1]) + (r33[1] * tau1[2]);
-  s32[2] = (r31[2] * tau1[0]) + (r32[2] * tau1[1]) + (r33[2] * tau1[2]);
-
-  s33[0] = (r31[0] * tau2[0]) + (r32[0] * tau2[1]) + (r33[0] * tau2[2]);
-  s33[1] = (r31[1] * tau2[0]) + (r32[1] * tau2[1]) + (r33[1] * tau2[2]);
-  s33[2] = (r31[2] * tau2[0]) + (r32[2] * tau2[1]) + (r33[2] * tau2[2]);
-
-  // Rotate spatial metric tensor derivative to local coordinate frame.
-  qlocal[19] = (s11[0] * norm[0]) + (s21[0] * norm[1]) + (s31[0] * norm[2]);
-  qlocal[20] = (s11[1] * norm[0]) + (s21[1] * norm[1]) + (s31[1] * norm[2]);
-  qlocal[21] = (s11[2] * norm[0]) + (s21[2] * norm[1]) + (s31[2] * norm[2]);
-
-  qlocal[22] = (s12[0] * norm[0]) + (s22[0] * norm[1]) + (s32[0] * norm[2]);
-  qlocal[23] = (s12[1] * norm[0]) + (s22[1] * norm[1]) + (s32[1] * norm[2]);
-  qlocal[24] = (s12[2] * norm[0]) + (s22[2] * norm[1]) + (s32[2] * norm[2]);
-
-  qlocal[25] = (s13[0] * norm[0]) + (s23[0] * norm[1]) + (s33[0] * norm[2]);
-  qlocal[26] = (s13[1] * norm[0]) + (s23[1] * norm[1]) + (s33[1] * norm[2]);
-  qlocal[27] = (s13[2] * norm[0]) + (s23[2] * norm[1]) + (s33[2] * norm[2]);
-
-  qlocal[28] = (s11[0] * tau1[0]) + (s21[0] * tau1[1]) + (s31[0] * tau1[2]);
-  qlocal[29] = (s11[1] * tau1[0]) + (s21[1] * tau1[1]) + (s31[1] * tau1[2]);
-  qlocal[30] = (s11[2] * tau1[0]) + (s21[2] * tau1[1]) + (s31[2] * tau1[2]);
-
-  qlocal[31] = (s12[0] * tau1[0]) + (s22[0] * tau1[1]) + (s32[0] * tau1[2]);
-  qlocal[32] = (s12[1] * tau1[0]) + (s22[1] * tau1[1]) + (s32[1] * tau1[2]);
-  qlocal[33] = (s12[2] * tau1[0]) + (s22[2] * tau1[1]) + (s32[2] * tau1[2]);
-
-  qlocal[34] = (s13[0] * tau1[0]) + (s23[0] * tau1[1]) + (s33[0] * tau1[2]);
-  qlocal[35] = (s13[1] * tau1[0]) + (s23[1] * tau1[1]) + (s33[1] * tau1[2]);
-  qlocal[36] = (s13[2] * tau1[0]) + (s23[2] * tau1[1]) + (s33[2] * tau1[2]);
-
-  qlocal[37] = (s11[0] * tau2[0]) + (s21[0] * tau2[1]) + (s31[0] * tau2[2]);
-  qlocal[38] = (s11[1] * tau2[0]) + (s21[1] * tau2[1]) + (s31[1] * tau2[2]);
-  qlocal[39] = (s11[2] * tau2[0]) + (s21[2] * tau2[1]) + (s31[2] * tau2[2]);
-
-  qlocal[40] = (s12[0] * tau2[0]) + (s22[0] * tau2[1]) + (s32[0] * tau2[2]);
-  qlocal[41] = (s12[1] * tau2[0]) + (s22[1] * tau2[1]) + (s32[1] * tau2[2]);
-  qlocal[42] = (s12[2] * tau2[0]) + (s22[2] * tau2[1]) + (s32[2] * tau2[2]);
-
-  qlocal[43] = (s13[0] * tau2[0]) + (s23[0] * tau2[1]) + (s33[0] * tau2[2]);
-  qlocal[44] = (s13[1] * tau2[0]) + (s23[1] * tau2[1]) + (s33[1] * tau2[2]);
-  qlocal[45] = (s13[2] * tau2[0]) + (s23[2] * tau2[1]) + (s33[2] * tau2[2]);
-
-  qlocal[46] = (qglobal[46] * norm[0]) + (qglobal[47] * norm[1]) + (qglobal[48] * norm[2]);
-  qlocal[47] = (qglobal[46] * tau1[0]) + (qglobal[47] * tau1[1]) + (qglobal[48] * tau1[2]);
-  qlocal[48] = (qglobal[46] * tau2[0]) + (qglobal[47] * tau2[1]) + (qglobal[48] * tau2[2]);
-
-  qlocal[49] = (qglobal[49] * norm[0]) + (qglobal[50] * norm[1]) + (qglobal[51] * norm[2]);
-  qlocal[50] = (qglobal[49] * tau1[0]) + (qglobal[50] * tau1[1]) + (qglobal[51] * tau1[2]);
-  qlocal[51] = (qglobal[49] * tau2[0]) + (qglobal[50] * tau2[1]) + (qglobal[51] * tau2[2]);
-
-  qlocal[52] = (qglobal[52] * norm[0]) + (qglobal[53] * norm[1]) + (qglobal[54] * norm[2]);
-  qlocal[53] = (qglobal[52] * tau1[0]) + (qglobal[53] * tau1[1]) + (qglobal[54] * tau1[2]);
-  qlocal[54] = (qglobal[52] * tau2[0]) + (qglobal[53] * tau2[1]) + (qglobal[54] * tau2[2]);
-
-  // Temporary arrays to store rotated shift derivative column vectors.
-  double shiftder_r1[3], shiftder_r2[3], shiftder_r3[3];
-  shiftder_r1[0] = (qglobal[55] * norm[0]) + (qglobal[56] * norm[1]) + (qglobal[57] * norm[2]);
-  shiftder_r1[1] = (qglobal[55] * tau1[0]) + (qglobal[56] * tau1[1]) + (qglobal[57] * tau1[2]);
-  shiftder_r1[2] = (qglobal[55] * tau2[0]) + (qglobal[56] * tau2[1]) + (qglobal[57] * tau2[2]);
-
-  shiftder_r2[0] = (qglobal[58] * norm[0]) + (qglobal[59] * norm[1]) + (qglobal[60] * norm[2]);
-  shiftder_r2[1] = (qglobal[58] * tau1[0]) + (qglobal[59] * tau1[1]) + (qglobal[60] * tau1[2]);
-  shiftder_r2[2] = (qglobal[58] * tau2[0]) + (qglobal[59] * tau2[1]) + (qglobal[60] * tau2[2]);
-
-  shiftder_r3[0] = (qglobal[61] * norm[0]) + (qglobal[62] * norm[1]) + (qglobal[63] * norm[2]);
-  shiftder_r3[1] = (qglobal[61] * tau1[0]) + (qglobal[62] * tau1[1]) + (qglobal[63] * tau1[2]);
-  shiftder_r3[2] = (qglobal[61] * tau2[0]) + (qglobal[62] * tau2[1]) + (qglobal[63] * tau2[2]);
-
-  // Temporary arrays to store rotated shift derivative row vectors.
-  double shiftder_v1[3], shiftder_v2[3], shiftder_v3[3];
-  shiftder_v1[0] =
-    (shiftder_r1[0] * norm[0]) + (shiftder_r2[0] * norm[1]) + (shiftder_r3[0] * norm[2]);
-  shiftder_v1[1] =
-    (shiftder_r1[0] * tau1[0]) + (shiftder_r2[0] * tau1[1]) + (shiftder_r3[0] * tau1[2]);
-  shiftder_v1[2] =
-    (shiftder_r1[0] * tau2[0]) + (shiftder_r2[0] * tau2[1]) + (shiftder_r3[0] * tau2[2]);
-
-  shiftder_v2[0] =
-    (shiftder_r1[1] * norm[0]) + (shiftder_r2[1] * norm[1]) + (shiftder_r3[1] * norm[2]);
-  shiftder_v2[1] =
-    (shiftder_r1[1] * tau1[0]) + (shiftder_r2[1] * tau1[1]) + (shiftder_r3[1] * tau1[2]);
-  shiftder_v2[2] =
-    (shiftder_r1[1] * tau2[0]) + (shiftder_r2[1] * tau2[1]) + (shiftder_r3[1] * tau2[2]);
-
-  shiftder_v3[0] =
-    (shiftder_r1[2] * norm[0]) + (shiftder_r2[2] * norm[1]) + (shiftder_r3[2] * norm[2]);
-  shiftder_v3[1] =
-    (shiftder_r1[2] * tau1[0]) + (shiftder_r2[2] * tau1[1]) + (shiftder_r3[2] * tau1[2]);
-  shiftder_v3[2] =
-    (shiftder_r1[2] * tau2[0]) + (shiftder_r2[2] * tau2[1]) + (shiftder_r3[2] * tau2[2]);
-
-  // Rotate shift vector derivative to local coordinate frame.
-  qlocal[55] = shiftder_v1[0];
-  qlocal[56] = shiftder_v2[0];
-  qlocal[57] = shiftder_v3[0];
-  qlocal[58] = shiftder_v1[1];
-  qlocal[59] = shiftder_v2[1];
-  qlocal[60] = shiftder_v3[1];
-  qlocal[61] = shiftder_v1[2];
-  qlocal[62] = shiftder_v2[2];
-  qlocal[63] = shiftder_v3[2];
+  gkyl_vacuum_einstein_frame_rot_to_local(tau1, tau2, norm, qglobal, qlocal);
 }
 
 static inline void
@@ -860,264 +154,7 @@ rot_to_global(
   const double *GKYL_RESTRICT qlocal, double *GKYL_RESTRICT qglobal
 )
 {
-  // Temporary arrays to store rotated column vectors.
-  double r1[3], r2[3], r3[3];
-  r1[0] = (qlocal[0] * norm[0]) + (qlocal[1] * tau1[0]) + (qlocal[2] * tau2[0]);
-  r1[1] = (qlocal[0] * norm[1]) + (qlocal[1] * tau1[1]) + (qlocal[2] * tau2[1]);
-  r1[2] = (qlocal[0] * norm[2]) + (qlocal[1] * tau1[2]) + (qlocal[2] * tau2[2]);
-
-  r2[0] = (qlocal[3] * norm[0]) + (qlocal[4] * tau1[0]) + (qlocal[5] * tau2[0]);
-  r2[1] = (qlocal[3] * norm[1]) + (qlocal[4] * tau1[1]) + (qlocal[5] * tau2[1]);
-  r2[2] = (qlocal[3] * norm[2]) + (qlocal[4] * tau1[2]) + (qlocal[5] * tau2[2]);
-
-  r3[0] = (qlocal[6] * norm[0]) + (qlocal[7] * tau1[0]) + (qlocal[8] * tau2[0]);
-  r3[1] = (qlocal[6] * norm[1]) + (qlocal[7] * tau1[1]) + (qlocal[8] * tau2[1]);
-  r3[2] = (qlocal[6] * norm[2]) + (qlocal[7] * tau1[2]) + (qlocal[8] * tau2[2]);
-
-  // Temporary arrays to store rotated row vectors.
-  double v1[3], v2[3], v3[3];
-  v1[0] = (r1[0] * norm[0]) + (r2[0] * tau1[0]) + (r3[0] * tau2[0]);
-  v1[1] = (r1[0] * norm[1]) + (r2[0] * tau1[1]) + (r3[0] * tau2[1]);
-  v1[2] = (r1[0] * norm[2]) + (r2[0] * tau1[2]) + (r3[0] * tau2[2]);
-
-  v2[0] = (r1[1] * norm[0]) + (r2[1] * tau1[0]) + (r3[1] * tau2[0]);
-  v2[1] = (r1[1] * norm[1]) + (r2[1] * tau1[1]) + (r3[1] * tau2[1]);
-  v2[2] = (r1[1] * norm[2]) + (r2[1] * tau1[2]) + (r3[1] * tau2[2]);
-
-  v3[0] = (r1[2] * norm[0]) + (r2[2] * tau1[0]) + (r3[2] * tau2[0]);
-  v3[1] = (r1[2] * norm[1]) + (r2[2] * tau1[1]) + (r3[2] * tau2[1]);
-  v3[2] = (r1[2] * norm[2]) + (r2[2] * tau1[2]) + (r3[2] * tau2[2]);
-
-  // Rotate spatial metric tensor back to global coordinate frame.
-  qglobal[0] = v1[0];
-  qglobal[1] = v1[1];
-  qglobal[2] = v1[2];
-  qglobal[3] = v2[0];
-  qglobal[4] = v2[1];
-  qglobal[5] = v2[2];
-  qglobal[6] = v3[0];
-  qglobal[7] = v3[1];
-  qglobal[8] = v3[2];
-
-  qglobal[9] = qlocal[9];
-
-  // Temporary arrays to store rotated extrinsic column vectors.
-  double extr_r1[3], extr_r2[3], extr_r3[3];
-  extr_r1[0] = (qlocal[10] * norm[0]) + (qlocal[11] * tau1[0]) + (qlocal[12] * tau2[0]);
-  extr_r1[1] = (qlocal[10] * norm[1]) + (qlocal[11] * tau1[1]) + (qlocal[12] * tau2[1]);
-  extr_r1[2] = (qlocal[10] * norm[2]) + (qlocal[11] * tau1[2]) + (qlocal[12] * tau2[2]);
-
-  extr_r2[0] = (qlocal[13] * norm[0]) + (qlocal[14] * tau1[0]) + (qlocal[15] * tau2[0]);
-  extr_r2[1] = (qlocal[13] * norm[1]) + (qlocal[14] * tau1[1]) + (qlocal[15] * tau2[1]);
-  extr_r2[2] = (qlocal[13] * norm[2]) + (qlocal[14] * tau1[2]) + (qlocal[15] * tau2[2]);
-
-  extr_r3[0] = (qlocal[16] * norm[0]) + (qlocal[17] * tau1[0]) + (qlocal[18] * tau2[0]);
-  extr_r3[1] = (qlocal[16] * norm[1]) + (qlocal[17] * tau1[1]) + (qlocal[18] * tau2[1]);
-  extr_r3[2] = (qlocal[16] * norm[2]) + (qlocal[17] * tau1[2]) + (qlocal[18] * tau2[2]);
-
-  // Temporary arrays to store rotated extrinsic row vectors.
-  double inv_v1[3], inv_v2[3], inv_v3[3];
-  inv_v1[0] = (extr_r1[0] * norm[0]) + (extr_r2[0] * tau1[0]) + (extr_r3[0] * tau2[0]);
-  inv_v1[1] = (extr_r1[0] * norm[1]) + (extr_r2[0] * tau1[1]) + (extr_r3[0] * tau2[1]);
-  inv_v1[2] = (extr_r1[0] * norm[2]) + (extr_r2[0] * tau1[2]) + (extr_r3[0] * tau2[2]);
-
-  inv_v2[0] = (extr_r1[1] * norm[0]) + (extr_r2[1] * tau1[0]) + (extr_r3[1] * tau2[0]);
-  inv_v2[1] = (extr_r1[1] * norm[1]) + (extr_r2[1] * tau1[1]) + (extr_r3[1] * tau2[1]);
-  inv_v2[2] = (extr_r1[1] * norm[2]) + (extr_r2[1] * tau1[2]) + (extr_r3[1] * tau2[2]);
-
-  inv_v3[0] = (extr_r1[2] * norm[0]) + (extr_r2[2] * tau1[0]) + (extr_r3[2] * tau2[0]);
-  inv_v3[1] = (extr_r1[2] * norm[1]) + (extr_r2[2] * tau1[1]) + (extr_r3[2] * tau2[1]);
-  inv_v3[2] = (extr_r1[2] * norm[2]) + (extr_r2[2] * tau1[2]) + (extr_r3[2] * tau2[2]);
-
-  // Rotate extrinsic curvature tensor back to global coordinate frame.
-  qglobal[10] = inv_v1[0];
-  qglobal[11] = inv_v1[1];
-  qglobal[12] = inv_v1[2];
-  qglobal[13] = inv_v2[0];
-  qglobal[14] = inv_v2[1];
-  qglobal[15] = inv_v2[2];
-  qglobal[16] = inv_v3[0];
-  qglobal[17] = inv_v3[1];
-  qglobal[18] = inv_v3[2];
-
-  // Temporary arrays to store rotated column vectors.
-  double r11[3], r12[3], r13[3];
-  double r21[3], r22[3], r23[3];
-  double r31[3], r32[3], r33[3];
-
-  r11[0] = (qlocal[19] * norm[0]) + (qlocal[20] * tau1[0]) + (qlocal[21] * tau2[0]);
-  r11[1] = (qlocal[19] * norm[1]) + (qlocal[20] * tau1[1]) + (qlocal[21] * tau2[1]);
-  r11[2] = (qlocal[19] * norm[2]) + (qlocal[20] * tau1[2]) + (qlocal[21] * tau2[2]);
-
-  r12[0] = (qlocal[22] * norm[0]) + (qlocal[23] * tau1[0]) + (qlocal[24] * tau2[0]);
-  r12[1] = (qlocal[22] * norm[1]) + (qlocal[23] * tau1[1]) + (qlocal[24] * tau2[1]);
-  r12[2] = (qlocal[22] * norm[2]) + (qlocal[23] * tau1[2]) + (qlocal[24] * tau2[2]);
-
-  r13[0] = (qlocal[25] * norm[0]) + (qlocal[26] * tau1[0]) + (qlocal[27] * tau2[0]);
-  r13[1] = (qlocal[25] * norm[1]) + (qlocal[26] * tau1[1]) + (qlocal[27] * tau2[1]);
-  r13[2] = (qlocal[25] * norm[2]) + (qlocal[26] * tau1[2]) + (qlocal[27] * tau2[2]);
-
-  r21[0] = (qlocal[28] * norm[0]) + (qlocal[29] * tau1[0]) + (qlocal[30] * tau2[0]);
-  r21[1] = (qlocal[28] * norm[1]) + (qlocal[29] * tau1[1]) + (qlocal[30] * tau2[1]);
-  r21[2] = (qlocal[28] * norm[2]) + (qlocal[29] * tau1[2]) + (qlocal[30] * tau2[2]);
-
-  r22[0] = (qlocal[31] * norm[0]) + (qlocal[32] * tau1[0]) + (qlocal[33] * tau2[0]);
-  r22[1] = (qlocal[31] * norm[1]) + (qlocal[32] * tau1[1]) + (qlocal[33] * tau2[1]);
-  r22[2] = (qlocal[31] * norm[2]) + (qlocal[32] * tau1[2]) + (qlocal[33] * tau2[2]);
-
-  r23[0] = (qlocal[34] * norm[0]) + (qlocal[35] * tau1[0]) + (qlocal[36] * tau2[0]);
-  r23[1] = (qlocal[34] * norm[1]) + (qlocal[35] * tau1[1]) + (qlocal[36] * tau2[1]);
-  r23[2] = (qlocal[34] * norm[2]) + (qlocal[35] * tau1[2]) + (qlocal[36] * tau2[2]);
-
-  r31[0] = (qlocal[37] * norm[0]) + (qlocal[38] * tau1[0]) + (qlocal[39] * tau2[0]);
-  r31[1] = (qlocal[37] * norm[1]) + (qlocal[38] * tau1[1]) + (qlocal[39] * tau2[1]);
-  r31[2] = (qlocal[37] * norm[2]) + (qlocal[38] * tau1[2]) + (qlocal[39] * tau2[2]);
-
-  r32[0] = (qlocal[40] * norm[0]) + (qlocal[41] * tau1[0]) + (qlocal[42] * tau2[0]);
-  r32[1] = (qlocal[40] * norm[1]) + (qlocal[41] * tau1[1]) + (qlocal[42] * tau2[1]);
-  r32[2] = (qlocal[40] * norm[2]) + (qlocal[41] * tau1[2]) + (qlocal[42] * tau2[2]);
-
-  r33[0] = (qlocal[43] * norm[0]) + (qlocal[44] * tau1[0]) + (qlocal[45] * tau2[0]);
-  r33[1] = (qlocal[43] * norm[1]) + (qlocal[44] * tau1[1]) + (qlocal[45] * tau2[1]);
-  r33[2] = (qlocal[43] * norm[2]) + (qlocal[44] * tau1[2]) + (qlocal[45] * tau2[2]);
-
-  // Temporary arrays to store rotated row vectors.
-  double s11[3], s12[3], s13[3];
-  double s21[3], s22[3], s23[3];
-  double s31[3], s32[3], s33[3];
-
-  s11[0] = (r11[0] * norm[0]) + (r12[0] * tau1[0]) + (r13[0] * tau2[0]);
-  s11[1] = (r11[1] * norm[0]) + (r12[1] * tau1[0]) + (r13[1] * tau2[0]);
-  s11[2] = (r11[2] * norm[0]) + (r12[2] * tau1[0]) + (r13[2] * tau2[0]);
-
-  s12[0] = (r11[0] * norm[1]) + (r12[0] * tau1[1]) + (r13[0] * tau2[1]);
-  s12[1] = (r11[1] * norm[1]) + (r12[1] * tau1[1]) + (r13[1] * tau2[1]);
-  s12[2] = (r11[2] * norm[1]) + (r12[2] * tau1[1]) + (r13[2] * tau2[1]);
-
-  s13[0] = (r11[0] * norm[2]) + (r12[0] * tau1[2]) + (r13[0] * tau2[2]);
-  s13[1] = (r11[1] * norm[2]) + (r12[1] * tau1[2]) + (r13[1] * tau2[2]);
-  s13[2] = (r11[2] * norm[2]) + (r12[2] * tau1[2]) + (r13[2] * tau2[2]);
-
-  s21[0] = (r21[0] * norm[0]) + (r22[0] * tau1[0]) + (r23[0] * tau2[0]);
-  s21[1] = (r21[1] * norm[0]) + (r22[1] * tau1[0]) + (r23[1] * tau2[0]);
-  s21[2] = (r21[2] * norm[0]) + (r22[2] * tau1[0]) + (r23[2] * tau2[0]);
-
-  s22[0] = (r21[0] * norm[1]) + (r22[0] * tau1[1]) + (r23[0] * tau2[1]);
-  s22[1] = (r21[1] * norm[1]) + (r22[1] * tau1[1]) + (r23[1] * tau2[1]);
-  s22[2] = (r21[2] * norm[1]) + (r22[2] * tau1[1]) + (r23[2] * tau2[1]);
-
-  s23[0] = (r21[0] * norm[2]) + (r22[0] * tau1[2]) + (r23[0] * tau2[2]);
-  s23[1] = (r21[1] * norm[2]) + (r22[1] * tau1[2]) + (r23[1] * tau2[2]);
-  s23[2] = (r21[2] * norm[2]) + (r22[2] * tau1[2]) + (r23[2] * tau2[2]);
-
-  s31[0] = (r31[0] * norm[0]) + (r32[0] * tau1[0]) + (r33[0] * tau2[0]);
-  s31[1] = (r31[1] * norm[0]) + (r32[1] * tau1[0]) + (r33[1] * tau2[0]);
-  s31[2] = (r31[2] * norm[0]) + (r32[2] * tau1[0]) + (r33[2] * tau2[0]);
-
-  s32[0] = (r31[0] * norm[1]) + (r32[0] * tau1[1]) + (r33[0] * tau2[1]);
-  s32[1] = (r31[1] * norm[1]) + (r32[1] * tau1[1]) + (r33[1] * tau2[1]);
-  s32[2] = (r31[2] * norm[1]) + (r32[2] * tau1[1]) + (r33[2] * tau2[1]);
-
-  s33[0] = (r31[0] * norm[2]) + (r32[0] * tau1[2]) + (r33[0] * tau2[2]);
-  s33[1] = (r31[1] * norm[2]) + (r32[1] * tau1[2]) + (r33[1] * tau2[2]);
-  s33[2] = (r31[2] * norm[2]) + (r32[2] * tau1[2]) + (r33[2] * tau2[2]);
-
-  // Rotate spatial metric tensor derivative back to global coordinate frame.
-  qglobal[19] = (s11[0] * norm[0]) + (s21[0] * tau1[0]) + (s31[0] * tau2[0]);
-  qglobal[20] = (s11[1] * norm[0]) + (s21[1] * tau1[0]) + (s31[1] * tau2[0]);
-  qglobal[21] = (s11[2] * norm[0]) + (s21[2] * tau1[0]) + (s31[2] * tau2[0]);
-
-  qglobal[22] = (s12[0] * norm[0]) + (s22[0] * tau1[0]) + (s32[0] * tau2[0]);
-  qglobal[23] = (s12[1] * norm[0]) + (s22[1] * tau1[0]) + (s32[1] * tau2[0]);
-  qglobal[24] = (s12[2] * norm[0]) + (s22[2] * tau1[0]) + (s32[2] * tau2[0]);
-
-  qglobal[25] = (s13[0] * norm[0]) + (s23[0] * tau1[0]) + (s33[0] * tau2[0]);
-  qglobal[26] = (s13[1] * norm[0]) + (s23[1] * tau1[0]) + (s33[1] * tau2[0]);
-  qglobal[27] = (s13[2] * norm[0]) + (s23[2] * tau1[0]) + (s33[2] * tau2[0]);
-
-  qglobal[28] = (s11[0] * norm[1]) + (s21[0] * tau1[1]) + (s31[0] * tau2[1]);
-  qglobal[29] = (s11[1] * norm[1]) + (s21[1] * tau1[1]) + (s31[1] * tau2[1]);
-  qglobal[30] = (s11[2] * norm[1]) + (s21[2] * tau1[1]) + (s31[2] * tau2[1]);
-
-  qglobal[31] = (s12[0] * norm[1]) + (s22[0] * tau1[1]) + (s32[0] * tau2[1]);
-  qglobal[32] = (s12[1] * norm[1]) + (s22[1] * tau1[1]) + (s32[1] * tau2[1]);
-  qglobal[33] = (s12[2] * norm[1]) + (s22[2] * tau1[1]) + (s32[2] * tau2[1]);
-
-  qglobal[34] = (s13[0] * norm[1]) + (s23[0] * tau1[1]) + (s33[0] * tau2[1]);
-  qglobal[35] = (s13[1] * norm[1]) + (s23[1] * tau1[1]) + (s33[1] * tau2[1]);
-  qglobal[36] = (s13[2] * norm[1]) + (s23[2] * tau1[1]) + (s33[2] * tau2[1]);
-
-  qglobal[37] = (s11[0] * norm[2]) + (s21[0] * tau1[2]) + (s31[0] * tau2[2]);
-  qglobal[38] = (s11[1] * norm[2]) + (s21[1] * tau1[2]) + (s31[1] * tau2[2]);
-  qglobal[39] = (s11[2] * norm[2]) + (s21[2] * tau1[2]) + (s31[2] * tau2[2]);
-
-  qglobal[40] = (s12[0] * norm[2]) + (s22[0] * tau1[2]) + (s32[0] * tau2[2]);
-  qglobal[41] = (s12[1] * norm[2]) + (s22[1] * tau1[2]) + (s32[1] * tau2[2]);
-  qglobal[42] = (s12[2] * norm[2]) + (s22[2] * tau1[2]) + (s32[2] * tau2[2]);
-
-  qglobal[43] = (s13[0] * norm[2]) + (s23[0] * tau1[2]) + (s33[0] * tau2[2]);
-  qglobal[44] = (s13[1] * norm[2]) + (s23[1] * tau1[2]) + (s33[1] * tau2[2]);
-  qglobal[45] = (s13[2] * norm[2]) + (s23[2] * tau1[2]) + (s33[2] * tau2[2]);
-
-  qglobal[46] = (qlocal[46] * norm[0]) + (qlocal[47] * tau1[0]) + (qlocal[48] * tau2[0]);
-  qglobal[47] = (qlocal[46] * norm[1]) + (qlocal[47] * tau1[1]) + (qlocal[48] * tau2[1]);
-  qglobal[48] = (qlocal[46] * norm[2]) + (qlocal[47] * tau1[2]) + (qlocal[48] * tau2[2]);
-
-  qglobal[49] = (qlocal[49] * norm[0]) + (qlocal[50] * tau1[0]) + (qlocal[51] * tau2[0]);
-  qglobal[50] = (qlocal[49] * norm[1]) + (qlocal[50] * tau1[1]) + (qlocal[51] * tau2[1]);
-  qglobal[51] = (qlocal[49] * norm[2]) + (qlocal[50] * tau1[2]) + (qlocal[51] * tau2[2]);
-
-  qglobal[52] = (qlocal[52] * norm[0]) + (qlocal[53] * tau1[0]) + (qlocal[54] * tau2[0]);
-  qglobal[53] = (qlocal[52] * norm[1]) + (qlocal[53] * tau1[1]) + (qlocal[54] * tau2[1]);
-  qglobal[54] = (qlocal[52] * norm[2]) + (qlocal[53] * tau1[2]) + (qlocal[54] * tau2[2]);
-
-  // Temporary arrays to store rotated shift derivative column vectors.
-  double shiftder_r1[3], shiftder_r2[3], shiftder_r3[3];
-  shiftder_r1[0] = (qlocal[55] * norm[0]) + (qlocal[56] * tau1[0]) + (qlocal[57] * tau2[0]);
-  shiftder_r1[1] = (qlocal[55] * norm[1]) + (qlocal[56] * tau1[1]) + (qlocal[57] * tau2[1]);
-  shiftder_r1[2] = (qlocal[55] * norm[2]) + (qlocal[56] * tau1[2]) + (qlocal[57] * tau2[2]);
-
-  shiftder_r2[0] = (qlocal[58] * norm[0]) + (qlocal[59] * tau1[0]) + (qlocal[60] * tau2[0]);
-  shiftder_r2[1] = (qlocal[58] * norm[1]) + (qlocal[59] * tau1[1]) + (qlocal[60] * tau2[1]);
-  shiftder_r2[2] = (qlocal[58] * norm[2]) + (qlocal[59] * tau1[2]) + (qlocal[60] * tau2[2]);
-
-  shiftder_r3[0] = (qlocal[61] * norm[0]) + (qlocal[62] * tau1[0]) + (qlocal[63] * tau2[0]);
-  shiftder_r3[1] = (qlocal[61] * norm[1]) + (qlocal[62] * tau1[1]) + (qlocal[63] * tau2[1]);
-  shiftder_r3[2] = (qlocal[61] * norm[2]) + (qlocal[62] * tau1[2]) + (qlocal[63] * tau2[2]);
-
-  // Temporary arrays to store rotated shift derivative row vectors.
-  double shiftder_v1[3], shiftder_v2[3], shiftder_v3[3];
-  shiftder_v1[0] =
-    (shiftder_r1[0] * norm[0]) + (shiftder_r2[0] * tau1[0]) + (shiftder_r3[0] * tau2[0]);
-  shiftder_v1[1] =
-    (shiftder_r1[0] * norm[1]) + (shiftder_r2[0] * tau1[1]) + (shiftder_r3[0] * tau2[1]);
-  shiftder_v1[2] =
-    (shiftder_r1[0] * norm[2]) + (shiftder_r2[0] * tau1[2]) + (shiftder_r3[0] * tau2[2]);
-
-  shiftder_v2[0] =
-    (shiftder_r1[1] * norm[0]) + (shiftder_r2[1] * tau1[0]) + (shiftder_r3[1] * tau2[0]);
-  shiftder_v2[1] =
-    (shiftder_r1[1] * norm[1]) + (shiftder_r2[1] * tau1[1]) + (shiftder_r3[1] * tau2[1]);
-  shiftder_v2[2] =
-    (shiftder_r1[1] * norm[2]) + (shiftder_r2[1] * tau1[2]) + (shiftder_r3[1] * tau2[2]);
-
-  shiftder_v3[0] =
-    (shiftder_r1[2] * norm[0]) + (shiftder_r2[2] * tau1[0]) + (shiftder_r3[2] * tau2[0]);
-  shiftder_v3[1] =
-    (shiftder_r1[2] * norm[1]) + (shiftder_r2[2] * tau1[1]) + (shiftder_r3[2] * tau2[1]);
-  shiftder_v3[2] =
-    (shiftder_r1[2] * norm[2]) + (shiftder_r2[2] * tau1[2]) + (shiftder_r3[2] * tau2[2]);
-
-  // Rotate shift vector derivative back to global coordinate frame.
-  qglobal[55] = shiftder_v1[0];
-  qglobal[56] = shiftder_v2[0];
-  qglobal[57] = shiftder_v3[0];
-  qglobal[58] = shiftder_v1[1];
-  qglobal[59] = shiftder_v2[1];
-  qglobal[60] = shiftder_v3[1];
-  qglobal[61] = shiftder_v1[2];
-  qglobal[62] = shiftder_v2[2];
-  qglobal[63] = shiftder_v3[2];
+  gkyl_vacuum_einstein_frame_rot_to_global(tau1, tau2, norm, qlocal, qglobal);
 }
 
 static double
@@ -1128,51 +165,8 @@ wave_lax(
 {
   const struct wv_vacuum_einstein *vacuum_einstein =
     container_of(eqn, struct wv_vacuum_einstein, eqn);
-  double excision_threshold = vacuum_einstein->excision_threshold;
-  enum gkyl_spacetime_slicing spacetime_slicing = vacuum_einstein->spacetime_slicing;
-  enum gkyl_spacetime_evolution spacetime_evolution = vacuum_einstein->spacetime_evolution;
-  enum gkyl_spacetime_shift_condition shift_condition = vacuum_einstein->shift_condition;
-  double shift_driver_c = vacuum_einstein->shift_driver_c;
-  double shift_driver_eta = vacuum_einstein->shift_driver_eta;
 
-  double sl = gkyl_vacuum_einstein_max_abs_speed(
-    excision_threshold, spacetime_slicing, shift_condition, shift_driver_c, ql, 1
-  );
-  double sr = gkyl_vacuum_einstein_max_abs_speed(
-    excision_threshold, spacetime_slicing, shift_condition, shift_driver_c, qr, 1
-  );
-  double amax = fmax(sl, sr);
-
-  bool in_excision_region_l = gkyl_vacuum_einstein_is_excised(excision_threshold, ql);
-  bool in_excision_region_r = gkyl_vacuum_einstein_is_excised(excision_threshold, qr);
-
-  double *w0 = &waves[0], *w1 = &waves[64];
-  if (!in_excision_region_l && !in_excision_region_r) {
-    double fl[64], fr[64];
-    gkyl_vacuum_einstein_flux(
-      excision_threshold, spacetime_slicing, spacetime_evolution, shift_condition, shift_driver_c,
-      shift_driver_eta, ql, fl
-    );
-    gkyl_vacuum_einstein_flux(
-      excision_threshold, spacetime_slicing, spacetime_evolution, shift_condition, shift_driver_c,
-      shift_driver_eta, qr, fr
-    );
-
-    for (int i = 0; i < 64; i++) {
-      w0[i] = 0.5 * ((qr[i] - ql[i]) - (fr[i] - fl[i]) / amax);
-      w1[i] = 0.5 * ((qr[i] - ql[i]) + (fr[i] - fl[i]) / amax);
-    }
-  } else {
-    for (int i = 0; i < 64; i++) {
-      w0[i] = 0.0;
-      w1[i] = 0.0;
-    }
-  }
-
-  s[0] = -amax;
-  s[1] = amax;
-
-  return s[1];
+  return gkyl_vacuum_einstein_frame_lax_waves(&vacuum_einstein->par, ql, qr, waves, s);
 }
 
 static void
@@ -1181,14 +175,7 @@ qfluct_lax(
   const double *s, double *amdq, double *apdq
 )
 {
-  const double *w0 = &waves[0], *w1 = &waves[64];
-  double s0m = fmin(0.0, s[0]), s1m = fmin(0.0, s[1]);
-  double s0p = fmax(0.0, s[0]), s1p = fmax(0.0, s[1]);
-
-  for (int i = 0; i < 64; i++) {
-    amdq[i] = (s0m * w0[i]) + (s1m * w1[i]);
-    apdq[i] = (s0p * w0[i]) + (s1p * w1[i]);
-  }
+  gkyl_vacuum_einstein_frame_qfluct(waves, s, amdq, apdq);
 }
 
 static double
@@ -1218,101 +205,8 @@ wave_hll(
 {
   const struct wv_vacuum_einstein *vacuum_einstein =
     container_of(eqn, struct wv_vacuum_einstein, eqn);
-  double excision_threshold = vacuum_einstein->excision_threshold;
-  enum gkyl_spacetime_slicing spacetime_slicing = vacuum_einstein->spacetime_slicing;
-  enum gkyl_spacetime_evolution spacetime_evolution = vacuum_einstein->spacetime_evolution;
-  enum gkyl_spacetime_shift_condition shift_condition = vacuum_einstein->shift_condition;
-  double shift_driver_c = vacuum_einstein->shift_driver_c;
-  double shift_driver_eta = vacuum_einstein->shift_driver_eta;
 
-  bool in_excision_region_l = gkyl_vacuum_einstein_is_excised(excision_threshold, ql);
-  bool in_excision_region_r = gkyl_vacuum_einstein_is_excised(excision_threshold, qr);
-
-  double *w0 = &waves[0], *w1 = &waves[64];
-  if (!in_excision_region_l && !in_excision_region_r) {
-    double lapse_l = ql[9];
-    double shiftx_l = ql[52];
-
-    double slicing_func_l = 0.0;
-    if (spacetime_slicing == GKYL_GEODESIC_SLICING) {
-      slicing_func_l = 0.0;
-    } else if (spacetime_slicing == GKYL_HARMONIC_SLICING) {
-      slicing_func_l = 1.0;
-    } else if (spacetime_slicing == GKYL_1PLUSLOG_SLICING) {
-      slicing_func_l = 2.0 / lapse_l;
-    }
-
-    double inv_spatial_metric_l[3][3];
-
-    gkyl_vacuum_einstein_inv_spatial_metric(ql, inv_spatial_metric_l);
-
-    double lapse_r = qr[9];
-    double shiftx_r = qr[52];
-
-    double slicing_func_r = 0.0;
-    if (spacetime_slicing == GKYL_GEODESIC_SLICING) {
-      slicing_func_r = 0.0;
-    } else if (spacetime_slicing == GKYL_HARMONIC_SLICING) {
-      slicing_func_r = 1.0;
-    } else if (spacetime_slicing == GKYL_1PLUSLOG_SLICING) {
-      slicing_func_r = 2.0 / lapse_r;
-    }
-
-    double inv_spatial_metric_r[3][3];
-
-    gkyl_vacuum_einstein_inv_spatial_metric(qr, inv_spatial_metric_r);
-
-    double fl[64], fr[64];
-    gkyl_vacuum_einstein_flux(
-      excision_threshold, spacetime_slicing, spacetime_evolution, shift_condition, shift_driver_c,
-      shift_driver_eta, ql, fl
-    );
-    gkyl_vacuum_einstein_flux(
-      excision_threshold, spacetime_slicing, spacetime_evolution, shift_condition, shift_driver_c,
-      shift_driver_eta, qr, fr
-    );
-
-    double shift_mode_mu_l = 0.0, shift_mode_mu_r = 0.0;
-    if (shift_condition == GKYL_GAMMA_DRIVER_SHIFT) {
-      shift_mode_mu_l =
-        gkyl_vacuum_einstein_gamma_driver_mu(shift_driver_c, spacetime_slicing, lapse_l);
-      shift_mode_mu_r =
-        gkyl_vacuum_einstein_gamma_driver_mu(shift_driver_c, spacetime_slicing, lapse_r);
-    }
-
-    // Bounds on the characteristic speeds of both states along the normal: 0, -beta^x,
-    // -beta^x +- alpha sqrt(gamma^xx) (light cone), -beta^x +- alpha sqrt(f gamma^xx) (gauge) and,
-    // under the Gamma-driver, -beta^x +- sqrt(mu gamma^xx) (shift), mu = c f alpha^2.
-    double c_l = fmax(
-      lapse_l * sqrt(fmax(1.0, slicing_func_l) * inv_spatial_metric_l[0][0]),
-      sqrt(shift_mode_mu_l * inv_spatial_metric_l[0][0])
-    );
-    double c_r = fmax(
-      lapse_r * sqrt(fmax(1.0, slicing_func_r) * inv_spatial_metric_r[0][0]),
-      sqrt(shift_mode_mu_r * inv_spatial_metric_r[0][0])
-    );
-    double sl = fmin(0.0, fmin(-shiftx_l - c_l, -shiftx_r - c_r));
-    double sr = fmax(0.0, fmax(-shiftx_l + c_l, -shiftx_r + c_r));
-
-    for (int i = 0; i < 64; i++) {
-      double qm = ((sr * qr[i]) - (sl * ql[i]) + (fl[i] - fr[i])) / (sr - sl);
-      w0[i] = qm - ql[i];
-      w1[i] = qr[i] - qm;
-    }
-
-    s[0] = sl;
-    s[1] = sr;
-  } else {
-    for (int i = 0; i < 64; i++) {
-      w0[i] = 0.0;
-      w1[i] = 0.0;
-    }
-
-    s[0] = 0.0;
-    s[1] = 0.0;
-  }
-
-  return fmax(fabs(s[0]), fabs(s[1]));
+  return gkyl_vacuum_einstein_frame_hll_waves(&vacuum_einstein->par, ql, qr, waves, s);
 }
 
 static void
@@ -1321,14 +215,7 @@ qfluct_hll(
   const double *s, double *amdq, double *apdq
 )
 {
-  const double *w0 = &waves[0], *w1 = &waves[64];
-  double s0m = fmin(0.0, s[0]), s1m = fmin(0.0, s[1]);
-  double s0p = fmax(0.0, s[0]), s1p = fmax(0.0, s[1]);
-
-  for (int i = 0; i < 64; i++) {
-    amdq[i] = (s0m * w0[i]) + (s1m * w1[i]);
-    apdq[i] = (s0p * w0[i]) + (s1p * w1[i]);
-  }
+  gkyl_vacuum_einstein_frame_qfluct(waves, s, amdq, apdq);
 }
 
 static double
@@ -1361,48 +248,42 @@ qfluct_hll_l(
 }
 
 static double
+wave_roe_l(
+  const struct gkyl_wv_eqn *eqn, enum gkyl_wv_flux_type type, const double *delta, const double *ql,
+  const double *qr, const double phil, const double phir, double *waves, double *s
+)
+{
+  const struct wv_vacuum_einstein *vacuum_einstein =
+    container_of(eqn, struct wv_vacuum_einstein, eqn);
+
+  if (type == GKYL_WV_HIGH_ORDER_FLUX) {
+    return gkyl_vacuum_einstein_frame_roe_waves(&vacuum_einstein->par, ql, qr, waves, s);
+  } else {
+    return gkyl_vacuum_einstein_frame_lax_waves(&vacuum_einstein->par, ql, qr, waves, s);
+  }
+}
+
+static void
+qfluct_roe_l(
+  const struct gkyl_wv_eqn *eqn, enum gkyl_wv_flux_type type, const double *ql, const double *qr,
+  const double phil, const double phir, const double *waves, const double *s, double *amdq,
+  double *apdq
+)
+{
+  if (type == GKYL_WV_HIGH_ORDER_FLUX) {
+    gkyl_vacuum_einstein_frame_roe_qfluct(waves, s, amdq, apdq);
+  } else {
+    gkyl_vacuum_einstein_frame_qfluct(waves, s, amdq, apdq);
+  }
+}
+
+static double
 flux_jump(const struct gkyl_wv_eqn *eqn, const double *ql, const double *qr, double *flux_jump)
 {
   const struct wv_vacuum_einstein *vacuum_einstein =
     container_of(eqn, struct wv_vacuum_einstein, eqn);
-  double excision_threshold = vacuum_einstein->excision_threshold;
-  enum gkyl_spacetime_slicing spacetime_slicing = vacuum_einstein->spacetime_slicing;
-  enum gkyl_spacetime_evolution spacetime_evolution = vacuum_einstein->spacetime_evolution;
-  enum gkyl_spacetime_shift_condition shift_condition = vacuum_einstein->shift_condition;
-  double shift_driver_c = vacuum_einstein->shift_driver_c;
-  double shift_driver_eta = vacuum_einstein->shift_driver_eta;
 
-  bool in_excision_region_l = gkyl_vacuum_einstein_is_excised(excision_threshold, ql);
-  bool in_excision_region_r = gkyl_vacuum_einstein_is_excised(excision_threshold, qr);
-
-  if (!in_excision_region_l && !in_excision_region_r) {
-    double fr[64], fl[64];
-    gkyl_vacuum_einstein_flux(
-      excision_threshold, spacetime_slicing, spacetime_evolution, shift_condition, shift_driver_c,
-      shift_driver_eta, ql, fl
-    );
-    gkyl_vacuum_einstein_flux(
-      excision_threshold, spacetime_slicing, spacetime_evolution, shift_condition, shift_driver_c,
-      shift_driver_eta, qr, fr
-    );
-
-    for (int m = 0; m < 64; m++) {
-      flux_jump[m] = fr[m] - fl[m];
-    }
-  } else {
-    for (int m = 0; m < 64; m++) {
-      flux_jump[m] = 0.0;
-    }
-  }
-
-  double amaxl = gkyl_vacuum_einstein_max_abs_speed(
-    excision_threshold, spacetime_slicing, shift_condition, shift_driver_c, ql, 1
-  );
-  double amaxr = gkyl_vacuum_einstein_max_abs_speed(
-    excision_threshold, spacetime_slicing, shift_condition, shift_driver_c, qr, 1
-  );
-
-  return fmax(amaxl, amaxr);
+  return gkyl_vacuum_einstein_frame_flux_jump(&vacuum_einstein->par, ql, qr, flux_jump);
 }
 
 static bool
@@ -1421,14 +302,8 @@ max_speed(const struct gkyl_wv_eqn *eqn, const double *q)
 {
   const struct wv_vacuum_einstein *vacuum_einstein =
     container_of(eqn, struct wv_vacuum_einstein, eqn);
-  double excision_threshold = vacuum_einstein->excision_threshold;
-  enum gkyl_spacetime_slicing spacetime_slicing = vacuum_einstein->spacetime_slicing;
-  enum gkyl_spacetime_shift_condition shift_condition = vacuum_einstein->shift_condition;
-  double shift_driver_c = vacuum_einstein->shift_driver_c;
 
-  return gkyl_vacuum_einstein_max_abs_speed(
-    excision_threshold, spacetime_slicing, shift_condition, shift_driver_c, q, 3
-  );
+  return gkyl_vacuum_einstein_frame_max_abs_speed(&vacuum_einstein->par, q, 3);
 }
 
 static inline void
@@ -1442,12 +317,12 @@ vacuum_einstein_source(const struct gkyl_wv_eqn *eqn, const double *qin, double 
 {
   const struct wv_vacuum_einstein *vacuum_einstein =
     container_of(eqn, struct wv_vacuum_einstein, eqn);
-  double excision_threshold = vacuum_einstein->excision_threshold;
-  enum gkyl_spacetime_slicing spacetime_slicing = vacuum_einstein->spacetime_slicing;
-  enum gkyl_spacetime_evolution spacetime_evolution = vacuum_einstein->spacetime_evolution;
-  enum gkyl_spacetime_shift_condition shift_condition = vacuum_einstein->shift_condition;
-  double shift_driver_c = vacuum_einstein->shift_driver_c;
-  double shift_driver_eta = vacuum_einstein->shift_driver_eta;
+  double excision_threshold = vacuum_einstein->par.excision_threshold;
+  enum gkyl_spacetime_slicing spacetime_slicing = vacuum_einstein->par.spacetime_slicing;
+  enum gkyl_spacetime_evolution spacetime_evolution = vacuum_einstein->par.spacetime_evolution;
+  enum gkyl_spacetime_shift_condition shift_condition = vacuum_einstein->par.shift_condition;
+  double shift_driver_c = vacuum_einstein->par.shift_driver_c;
+  double shift_driver_eta = vacuum_einstein->par.shift_driver_eta;
 
   double spatial_metric[3][3];
   spatial_metric[0][0] = qin[0];
@@ -1530,10 +405,10 @@ vacuum_einstein_source(const struct gkyl_wv_eqn *eqn, const double *qin, double 
   shift_vect_der[2][1] = qin[62];
   shift_vect_der[2][2] = qin[63];
 
-  if (!gkyl_vacuum_einstein_is_excised(excision_threshold, qin)) {
+  if (!gkyl_vacuum_einstein_frame_is_excised(excision_threshold, qin)) {
     double inv_spatial_metric[3][3];
 
-    gkyl_vacuum_einstein_inv_spatial_metric(qin, inv_spatial_metric);
+    gkyl_vacuum_einstein_frame_inv_spatial_metric(qin, inv_spatial_metric);
 
     double evolution_func = 0.0;
     if (spacetime_evolution == GKYL_RICCI_EVOLUTION) {
@@ -1922,7 +797,7 @@ vacuum_einstein_source(const struct gkyl_wv_eqn *eqn, const double *qin, double 
       // advection beta^r d_r beta^i = 2 beta^r B_r^i, and, from the shift advection of B in the
       // transport form, 2 B_k^r B_r^i - 2 B_r^r B_k^i.
       double rate[3];
-      gkyl_vacuum_einstein_gamma_driver_rate(
+      gkyl_vacuum_einstein_frame_gamma_driver_rate(
         shift_driver_c, shift_driver_eta, spacetime_slicing, qin, inv_spatial_metric, rate
       );
 
@@ -1962,9 +837,9 @@ vacuum_einstein_source_euler(
 {
   const struct wv_vacuum_einstein *vacuum_einstein =
     container_of(eqn, struct wv_vacuum_einstein, eqn);
-  double excision_threshold = vacuum_einstein->excision_threshold;
+  double excision_threshold = vacuum_einstein->par.excision_threshold;
 
-  if (gkyl_vacuum_einstein_is_excised(excision_threshold, qin)) {
+  if (gkyl_vacuum_einstein_frame_is_excised(excision_threshold, qin)) {
     for (int i = 0; i < 64; i++) {
       qout[i] = qin[i];
     }
@@ -1976,7 +851,7 @@ vacuum_einstein_source_euler(
   for (int i = 0; i < 64; i++) {
     qout[i] = qin[i] + (dt * sout[i]);
   }
-  if (gkyl_vacuum_einstein_is_excised(excision_threshold, qout)) {
+  if (gkyl_vacuum_einstein_frame_is_excised(excision_threshold, qout)) {
     for (int i = 0; i < 64; i++) {
       qout[i] = 0.0;
     }
@@ -2044,12 +919,12 @@ gkyl_wv_vacuum_einstein_inew(const struct gkyl_wv_vacuum_einstein_inp *inp)
   vacuum_einstein->eqn.num_equations = 64;
   vacuum_einstein->eqn.num_diag = 1;
 
-  vacuum_einstein->excision_threshold = inp->excision_threshold;
-  vacuum_einstein->spacetime_slicing = inp->spacetime_slicing;
-  vacuum_einstein->spacetime_evolution = inp->spacetime_evolution;
-  vacuum_einstein->shift_condition = inp->shift_condition;
-  vacuum_einstein->shift_driver_c = inp->shift_driver_c;
-  vacuum_einstein->shift_driver_eta = inp->shift_driver_eta;
+  vacuum_einstein->par.excision_threshold = inp->excision_threshold;
+  vacuum_einstein->par.spacetime_slicing = inp->spacetime_slicing;
+  vacuum_einstein->par.spacetime_evolution = inp->spacetime_evolution;
+  vacuum_einstein->par.shift_condition = inp->shift_condition;
+  vacuum_einstein->par.shift_driver_c = inp->shift_driver_c;
+  vacuum_einstein->par.shift_driver_eta = inp->shift_driver_eta;
 
   if (inp->rp_type == WV_VACUUM_EINSTEIN_RP_LAX) {
     vacuum_einstein->eqn.num_waves = 2;
@@ -2059,6 +934,16 @@ gkyl_wv_vacuum_einstein_inew(const struct gkyl_wv_vacuum_einstein_inp *inp)
     vacuum_einstein->eqn.num_waves = 2;
     vacuum_einstein->eqn.waves_func = wave_hll_l;
     vacuum_einstein->eqn.qfluct_func = qfluct_hll_l;
+  } else if (inp->rp_type == WV_VACUUM_EINSTEIN_RP_ROE) {
+    vacuum_einstein->eqn.num_waves = 10;
+    vacuum_einstein->eqn.waves_func = wave_roe_l;
+    vacuum_einstein->eqn.qfluct_func = qfluct_roe_l;
+  }
+
+  bool has_char_decomp = gkyl_vacuum_einstein_frame_has_char_decomp(&vacuum_einstein->par);
+  if (inp->rp_type == WV_VACUUM_EINSTEIN_RP_ROE && !has_char_decomp) {
+    gkyl_exit("gkyl_wv_vacuum_einstein_inew: the Roe solver takes harmonic or 1+log slicing and, "
+              "with the Gamma-driver, 0 < shift_driver_c < 1.");
   }
 
   vacuum_einstein->eqn.flux_jump = flux_jump;
@@ -2069,8 +954,8 @@ gkyl_wv_vacuum_einstein_inew(const struct gkyl_wv_vacuum_einstein_inp *inp)
 
   vacuum_einstein->eqn.wall_bc_func = vacuum_einstein_wall;
 
-  vacuum_einstein->eqn.cons_to_riem = cons_to_riem;
-  vacuum_einstein->eqn.riem_to_cons = riem_to_cons;
+  vacuum_einstein->eqn.cons_to_riem = has_char_decomp ? cons_to_riem : cons_to_riem_identity;
+  vacuum_einstein->eqn.riem_to_cons = has_char_decomp ? riem_to_cons : cons_to_riem_identity;
 
   vacuum_einstein->eqn.cons_to_diag = vacuum_einstein_cons_to_diag;
 
@@ -2097,7 +982,7 @@ gkyl_wv_vacuum_einstein_excision_threshold(const struct gkyl_wv_eqn *eqn)
 {
   const struct wv_vacuum_einstein *vacuum_einstein =
     container_of(eqn, struct wv_vacuum_einstein, eqn);
-  double excision_threshold = vacuum_einstein->excision_threshold;
+  double excision_threshold = vacuum_einstein->par.excision_threshold;
 
   return excision_threshold;
 }
@@ -2107,7 +992,7 @@ gkyl_wv_vacuum_einstein_spacetime_slicing(const struct gkyl_wv_eqn *eqn)
 {
   const struct wv_vacuum_einstein *vacuum_einstein =
     container_of(eqn, struct wv_vacuum_einstein, eqn);
-  enum gkyl_spacetime_slicing spacetime_slicing = vacuum_einstein->spacetime_slicing;
+  enum gkyl_spacetime_slicing spacetime_slicing = vacuum_einstein->par.spacetime_slicing;
 
   return spacetime_slicing;
 }
@@ -2117,9 +1002,37 @@ gkyl_wv_vacuum_einstein_spacetime_evolution(const struct gkyl_wv_eqn *eqn)
 {
   const struct wv_vacuum_einstein *vacuum_einstein =
     container_of(eqn, struct wv_vacuum_einstein, eqn);
-  enum gkyl_spacetime_evolution spacetime_evolution = vacuum_einstein->spacetime_evolution;
+  enum gkyl_spacetime_evolution spacetime_evolution = vacuum_einstein->par.spacetime_evolution;
 
   return spacetime_evolution;
+}
+
+bool
+gkyl_wv_vacuum_einstein_has_char_decomp(const struct gkyl_wv_eqn *eqn)
+{
+  const struct wv_vacuum_einstein *vacuum_einstein =
+    container_of(eqn, struct wv_vacuum_einstein, eqn);
+
+  return gkyl_vacuum_einstein_frame_has_char_decomp(&vacuum_einstein->par);
+}
+
+void
+gkyl_wv_vacuum_einstein_characteristic_ghost(
+  const struct gkyl_wv_eqn *eqn, const double *tau1, const double *tau2, const double *norm,
+  double outward, const double *qskin, const double *qout, const double *qin, double *qghost
+)
+{
+  const struct wv_vacuum_einstein *vacuum_einstein =
+    container_of(eqn, struct wv_vacuum_einstein, eqn);
+
+  double qskin_local[64], qout_local[64], qin_local[64], qghost_local[64];
+  gkyl_vacuum_einstein_frame_rot_to_local(tau1, tau2, norm, qskin, qskin_local);
+  gkyl_vacuum_einstein_frame_rot_to_local(tau1, tau2, norm, qout, qout_local);
+  gkyl_vacuum_einstein_frame_rot_to_local(tau1, tau2, norm, qin, qin_local);
+  gkyl_vacuum_einstein_frame_characteristic_ghost(
+    &vacuum_einstein->par, outward, qskin_local, qout_local, qin_local, qghost_local
+  );
+  gkyl_vacuum_einstein_frame_rot_to_global(tau1, tau2, norm, qghost_local, qghost);
 }
 
 void

@@ -6,7 +6,8 @@
 // Type of Riemann-solver to use:
 enum gkyl_wv_vacuum_einstein_rp {
   WV_VACUUM_EINSTEIN_RP_HLL = 0, // Default (HLL fluxes).
-  WV_VACUUM_EINSTEIN_RP_LAX
+  WV_VACUUM_EINSTEIN_RP_LAX,
+  WV_VACUUM_EINSTEIN_RP_ROE // Characteristic decomposition (gkyl_vacuum_einstein_frame_roe_waves).
 };
 
 // Input context, packaged as a struct.
@@ -73,6 +74,38 @@ enum gkyl_spacetime_slicing gkyl_wv_vacuum_einstein_spacetime_slicing(const stru
 */
 enum gkyl_spacetime_evolution gkyl_wv_vacuum_einstein_spacetime_evolution(
   const struct gkyl_wv_eqn *eqn
+);
+
+/**
+ * Whether the system of an Einstein equation object has a complete set of characteristic fields
+ * in closed form (harmonic or 1+log slicing and, under the Gamma-driver, 0 < shift_driver_c < 1).
+ *
+ * @param eqn Base equation object.
+ * @return True if the characteristic decomposition applies.
+ */
+bool gkyl_wv_vacuum_einstein_has_char_decomp(const struct gkyl_wv_eqn *eqn);
+
+/**
+ * Ghost state of a characteristic edge: the skin state plus, in the characteristic decomposition
+ * at the skin state in the frame of the face, the departure of qout from the skin state for the
+ * fields that leave the domain through the face and that of qin for the fields that enter it; the
+ * fields of speed 0 keep their skin values. The skin state if it is excised. The object must have
+ * a complete set of characteristic fields (gkyl_wv_vacuum_einstein_has_char_decomp).
+ *
+ * @param eqn Base equation object.
+ * @param tau1 First tangent vector of the face.
+ * @param tau2 Second tangent vector of the face.
+ * @param norm Normal vector of the face.
+ * @param outward Sign of the normal speeds that leave the domain: 1 at an upper edge, -1 at a lower
+ *   edge.
+ * @param qskin Skin state.
+ * @param qout State whose departure from the skin state the outgoing fields take.
+ * @param qin State whose departure from the skin state the incoming fields take.
+ * @param qghost On output, the ghost state.
+ */
+void gkyl_wv_vacuum_einstein_characteristic_ghost(
+  const struct gkyl_wv_eqn *eqn, const double *tau1, const double *tau2, const double *norm,
+  double outward, const double *qskin, const double *qout, const double *qin, double *qghost
 );
 
 /**

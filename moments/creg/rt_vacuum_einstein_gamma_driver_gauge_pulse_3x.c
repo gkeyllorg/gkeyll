@@ -2,14 +2,16 @@
 // slicing, the integrated Gamma-driver (c = 0.375, the square of the ratio of the shift speed to
 // the gauge speed, so mu = 0.75 alpha, and eta = 1) and radiative edges: alpha = 1 + A exp(-r^2 /
 // w^2), A = 1e-3, w = 1, A_k = d_k ln(alpha), gamma_ij = delta_ij and the rest zero, on [-4, 4]^3.
-// The radiative edges extrapolate the departure of every component from flat space with its
-// fall-off in the distance r from the origin (GKYL_SPECIES_RADIATIVE). HLL flux, 24 x 24 x 24
-// cells, to t = 10, by when the gauge waves (speed sqrt(2) in flat space) have left the box. The
-// state is [gamma_ij, alpha, K_ij, D_kij, A_k, V_i, beta^i, B_k^i].
+// The radiative edges set the ghost state by characteristic field in the frame of each face
+// (GKYL_SPECIES_RADIATIVE): the fields that leave the box extrapolate their departure from flat
+// space with its fall-off in the distance r from the origin, the fields that enter take the
+// fall-off of the boundary cell, and the fields of speed 0 keep the values of the boundary cell.
+// HLL flux, 24 x 24 x 24 cells, to t = 10, by when the gauge waves (speed sqrt(2) in flat space)
+// have left the box. The state is [gamma_ij, alpha, K_ij, D_kij, A_k, V_i, beta^i, B_k^i].
 // Figures of merit (24 x 24 x 24 cells, 27 steps): the largest |alpha - 1|, 9.0e-4 at t = 0 and
-// 4.0e-6 at t = 10, and the largest departure of any other component from flat space at t = 10,
-// 3.2e-6 (gamma_ij; K_ij 8.7e-7, beta^i 6.7e-7). Lua twin:
-// luareg/rt_vacuum_einstein_gamma_driver_gauge_pulse_3x.lua.
+// 9.8e-6 at t = 10, where alpha - 1 lies in [-9.8e-6, -3.8e-6] (mean -8.2e-6), and the largest
+// departure of any other component from flat space at t = 10, 7.6e-6 (gamma_ij; K_ij 7.7e-7, beta^i
+// 6.3e-7). Lua twin: luareg/rt_vacuum_einstein_gamma_driver_gauge_pulse_3x.lua.
 
 #include <math.h>
 #include <stdio.h>

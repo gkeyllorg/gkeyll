@@ -69,6 +69,17 @@ moment_spacetime_check_evolved(
     gkyl_exit("moment_spacetime: the Gamma-driver takes harmonic or 1+log slicing (its shift speed "
               "is a multiple of the gauge speed, zero under geodesic slicing).");
   }
+  // Deferred, not fundamental: the characteristic decomposition of the conformal system.
+  if (mom_st->use_conformal && mom_st->rp_type == WV_VACUUM_EINSTEIN_RP_ROE) {
+    gkyl_exit("moment_spacetime: the Roe solver takes the plain system only (deferred, not "
+              "fundamental).");
+  }
+  // Fundamental: geodesic slicing has no gauge speed, and the system is not strongly hyperbolic.
+  if (mom_st->rp_type == WV_VACUUM_EINSTEIN_RP_ROE &&
+      mom_st->spacetime_slicing == GKYL_GEODESIC_SLICING) {
+    gkyl_exit("moment_spacetime: the Roe solver takes harmonic or 1+log slicing (the system under "
+              "geodesic slicing has no complete set of characteristic fields).");
+  }
   const struct gkyl_moment_species_bcs *bcs[3] = {&mom_st->bcx, &mom_st->bcy, &mom_st->bcz};
   bool has_radiative = false;
   for (int d = 0; d < 3; ++d) {
@@ -130,9 +141,17 @@ moment_spacetime_bc_new(
       bc_func = bc_skip;
       break;
 
+    case GKYL_SPECIES_RADIATIVE:
+      // Fundamental: the radiative edge sets the ghost state field by characteristic field.
+      if (!gkyl_wv_vacuum_einstein_has_char_decomp(eqn)) {
+        gkyl_exit("moment_spacetime: a radiative edge takes harmonic or 1+log slicing and, with the "
+                  "Gamma-driver, 0 < shift_driver_c < 1 (it needs the complete set of "
+                  "characteristic fields).");
+      }
+      break;
+
     case GKYL_SPECIES_COPY:
     case GKYL_SPECIES_FIXED_FUNC:
-    case GKYL_SPECIES_RADIATIVE:
     case GKYL_SPECIES_WEDGE:
       break;
 
@@ -276,11 +295,14 @@ moment_spacetime_init(
   st->is_first_q_write_call = true;
 }
 
-// Radiative edge of an evolved spacetime (plain system, three dimensions): in each ghost cell the
-// departure q - q_flat of every component from flat space (unit metric and lapse, all else zero) is
-// r_g^-n times the linear extrapolation, along the direction of the edge, of r^n (q - q_flat) from
-// the boundary cell and the cell inside it. r is the distance of a cell centre from the origin,
-// where the isolated source lies; n = 1 for the metric, the lapse and the shift, and n = 2 for the
+// Radiative edge of an evolved spacetime (plain system, three dimensions), field by characteristic
+// field in the frame of the face at the boundary cell (gkyl_wv_vacuum_einstein_characteristic_ghost):
+// the fields that leave the domain take, in each ghost cell, the departure from flat space (unit
+// metric and lapse, all else zero) that is r_g^-n times the linear extrapolation, along the
+// direction of the edge, of r^n (q - q_flat) from the boundary cell and the cell inside it; the
+// fields that enter take r_g^-n times r^n (q - q_flat) of the boundary cell; the fields of speed 0
+// keep their values in the boundary cell. r is the distance of a cell centre from the origin, where
+// the isolated source lies; n = 1 for the metric, the lapse and the shift, and n = 2 for the
 // extrinsic curvature and the derivative variables.
 static void
 moment_spacetime_apply_radiative_bc(
@@ -322,13 +344,22 @@ moment_spacetime_apply_radiative_bc(
     const double *qs = gkyl_array_cfetch(f, gkyl_range_idx(&app->local_ext, skin));
     const double *qn = gkyl_array_cfetch(f, gkyl_range_idx(&app->local_ext, next));
     double *qg = gkyl_array_fetch(f, gkyl_range_idx(&app->local_ext, iter.idx));
-    for (int c = 0; c < st->num_equations; ++c) {
+    // Ghost states of the outgoing fields (linear extrapolation of the fall-off) and of the
+    // incoming fields (the fall-off of the boundary cell).
+    double q_out[64], q_in[64];
+    for (int c = 0; c < 64; ++c) {
       double q_flat = (c == 0 || c == 4 || c == 8 || c == 9) ? 1.0 : 0.0;
       int n = (c <= 9 || (c >= 52 && c <= 54)) ? 0 : 1; // Index of the weight: n - 1.
       double fs = ws[n] * (qs[c] - q_flat);
       double fn = wn[n] * (qn[c] - q_flat);
-      qg[c] = q_flat + ((fs + (layer * (fs - fn))) / wg[n]);
+      q_out[c] = q_flat + ((fs + (layer * (fs - fn))) / wg[n]);
+      q_in[c] = q_flat + (fs / wg[n]);
     }
+    const struct gkyl_wave_cell_geom *cg = gkyl_wave_geom_get(app->geom, skin);
+    gkyl_wv_vacuum_einstein_characteristic_ghost(
+      st->equation, cg->tau1[dir], cg->tau2[dir], cg->norm[dir], (double)-inward, qs, q_out, q_in,
+      qg
+    );
   }
 }
 
