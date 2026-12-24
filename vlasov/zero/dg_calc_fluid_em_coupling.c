@@ -341,7 +341,7 @@ fec_accel_force(
     fluid_em_coupling_sr_isen_momentum(&up->sr_eos[s], q1, u0, S_iso);
     // less S_0 - S_iso(q_0, u_0), zero but for the round-off of the inversion (of relative size
     // eps W^2/Theta), so that a step that does not change the state has no force
-    fluid_em_coupling_sr_isen_momentum(&up->sr_eos[s], q0, u0, S_iso0);
+    fluid_em_coupling_sr_isen_momentum_theta(&up->sr_eos[s], q0, prim.theta, u0, S_iso0);
     for (int c = 0; c < 3; ++c) {
       fhat[c] = jac * ((q1[1 + c] - S_iso[c]) - (q0[1 + c] - S_iso0[c])) / dt;
     }

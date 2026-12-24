@@ -327,8 +327,11 @@ struct fluid_em_coupling_sr_coll_species {
   double rate_T; // Rate of the equilibration, x_T/dt.
   double theta_T; // Weight of the state of the alpha of the solve.
   struct fluid_em_coupling_sr_isen is; // Isentrope of the state before the step (relativistic).
-  double y_isen; // Guess of the point of the new momentum on it.
+  double y_isen; // Guess of the point of the new momentum on it (that of the last evaluation).
   double SL[3], thL; // Momentum S_L of the state of L, and its Theta (guess of the next one).
+  // Guesses of the iterations of the next evaluation, the results of the last one: the Theta of the
+  // alpha at |S_T|, the Theta of the new state, and the point of the old momentum on its isentrope.
+  double thT, th1, y1;
   double M0sq[3][3]; // Root of the response of its velocity to its momentum before the step.
   // Last evaluation (proj: the row of the projector of the share, fluid_em_coupling_coll_proj):
   double S1[3], tau1, yth[3], shared[3];
@@ -680,7 +683,8 @@ fluid_em_coupling_sr_coll_eval(
       // it against theta_T of the way to the new energy (defined for any alpha, which a state of
       // those momenta and energies may not have)
       const double th =
-        fluid_em_coupling_sr_coll_theta_at(sp->eos, s2a * rD2, sp->mass * al[a], sp->th0);
+        fluid_em_coupling_sr_coll_theta_at(sp->eos, s2a * rD2, sp->mass * al[a], sp->thT);
+      sp->thT = th;
       const double tau_a0 = fluid_em_coupling_sr_coll_tau(sp->eos, sp->D, s02 * rD2, th);
       const double tau_a1 = fluid_em_coupling_sr_coll_tau(sp->eos, sp->D, s2 * rD2, th);
       res[sp->out_l] =
@@ -699,16 +703,19 @@ fluid_em_coupling_sr_coll_eval(
     // velocities of that state, cools a species that the field accelerates or decelerates)
     struct fluid_em_coupling_sr_pt pt;
     fluid_em_coupling_sr_invert(sp->eos, &sp->is, 0.5 * s2 * rD2, sp->y_isen, &pt);
+    sp->y_isen = pt.y;
     double dG, Gt = fluid_em_coupling_sr_secant(&sp->is, &pt, &dG);
     if (sp->is_coll) {
       const double q5[5] = {sp->D, sp->S1[0], sp->S1[1], sp->S1[2], sp->tau1};
       struct sr_euler_prim prim;
-      sr_euler_prim_vars(sp->eos, q5, &prim);
+      sr_euler_prim_vars_from(sp->eos, q5, sp->th1, &prim);
       if (prim.theta > 0.0) {
+        sp->th1 = prim.theta;
         struct fluid_em_coupling_sr_isen is1;
         fluid_em_coupling_sr_isen_init(sp->eos, s2 * rD2, prim.theta, &is1);
         struct fluid_em_coupling_sr_pt pt1;
-        fluid_em_coupling_sr_invert(sp->eos, &is1, sp->is.sig0, 0.0, &pt1);
+        fluid_em_coupling_sr_invert(sp->eos, &is1, sp->is.sig0, sp->y1, &pt1);
+        sp->y1 = pt1.y;
         Gt = 0.5 * (Gt + fluid_em_coupling_sr_secant(&is1, &pt1, &dG));
       } else {
         nd->is_valid = false;
@@ -914,6 +921,9 @@ fluid_em_coupling_sr_coll_node_init(
       }
     }
     sp->thL = sp->th0;
+    sp->thT = sp->th0;
+    sp->th1 = sp->th0;
+    sp->y1 = 0.0;
   }
   // the pairs that collide at this node, and their matrices before the step
   nd->np = 0;
@@ -1072,7 +1082,12 @@ fluid_em_coupling_sr_coll_node_step(
       w[i] = w_ok[i];
     }
     for (int s = 0; s < nd->ns; ++s) {
-      nd->sp[s].thL = nd->sp[s].th0;
+      struct fluid_em_coupling_sr_coll_species *sp = &nd->sp[s];
+      sp->thL = sp->th0;
+      sp->thT = sp->th0;
+      sp->th1 = sp->th0;
+      sp->y1 = 0.0;
+      sp->y_isen = 0.0;
     }
     const int it = fluid_em_coupling_sr_coll_solve(nd, w);
     if (it >= 0 && fluid_em_coupling_sr_coll_entropy_ok(nd)) {
