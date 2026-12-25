@@ -274,11 +274,21 @@ main(int argc, char **argv)
 
     .num_diag_moments = 3,
     .diag_moments = {GKYL_F_MOMENT_M0, GKYL_F_MOMENT_M1, GKYL_F_MOMENT_M2},
+
+    .num_integrated_diag_moments = 2,
+    .integrated_diag_moments = {GKYL_F_MOMENT_M0M1M2PARM2PERP, GKYL_F_MOMENT_HAMILTONIAN},
     .num_balance_diags = 2,
     .balance_diags = {GKYL_GK_BALANCE_PARTICLE, GKYL_GK_BALANCE_ENERGY},
 
     .boundary_flux_diagnostics =
-      {.num_diag_moments = 1, .diag_moments = {GKYL_F_MOMENT_HAMILTONIAN}},
+      {
+        .num_diag_moments = 1,
+        .diag_moments = {GKYL_F_MOMENT_HAMILTONIAN},
+        .num_integrated_diag_moments = 1,
+        .integrated_diag_moments = {GKYL_F_MOMENT_HAMILTONIAN},
+      },
+
+    .time_rate_diagnostics = true,
   };
 
   // Field.
@@ -286,6 +296,7 @@ main(int argc, char **argv)
     .gkfield_id = GKYL_GK_FIELD_BOLTZMANN_AMBIPOLAR,
     .zero_init_field = true,
     .is_static = true,
+    .time_rate_diagnostics = true,
   };
 
   // Gyrokinetic app.

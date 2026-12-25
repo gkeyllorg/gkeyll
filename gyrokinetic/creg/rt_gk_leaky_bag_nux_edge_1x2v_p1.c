@@ -346,6 +346,7 @@ main(int argc, char **argv)
   struct gkyl_gyrokinetic_field field = {
     .zero_init_field = true, // Don't compute the field at t = 0.
     .is_static = true, // Don't evolve the field in time.
+    .time_rate_diagnostics = true,
   };
 
   // Gyrokinetic app.

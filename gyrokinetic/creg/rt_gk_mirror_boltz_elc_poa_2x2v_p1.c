@@ -614,6 +614,7 @@ run_phase(
     .electron_temp = ctx->Te0,
     .polarization_bmag = ctx->B_p,
     .is_static = pparams->is_static_field,
+    .time_rate_diagnostics = true,
   };
   struct gkyl_gyrokinetic_positivity positivity_inp = {
     .type = pparams->is_positivity_enabled ? GKYL_GK_POSITIVITY_SHIFT : GKYL_GK_POSITIVITY_NONE,
@@ -801,9 +802,13 @@ main(int argc, char **argv)
 
     .boundary_flux_diagnostics =
       {
+        .num_diag_moments = 1,
+        .diag_moments = {GKYL_F_MOMENT_HAMILTONIAN},
         .num_integrated_diag_moments = 1,
         .integrated_diag_moments = {GKYL_F_MOMENT_M0M1M2PARM2PERP},
       },
+    .num_balance_diags = 2,
+    .balance_diags = {GKYL_GK_BALANCE_PARTICLE, GKYL_GK_BALANCE_ENERGY},
   };
   struct gkyl_gyrokinetic_field field = {
     .gkfield_id = GKYL_GK_FIELD_BOLTZMANN_AMBIPOLAR,
@@ -811,6 +816,7 @@ main(int argc, char **argv)
     .electron_charge = ctx.qe,
     .electron_temp = ctx.Te0,
     .is_static = false,
+    .time_rate_diagnostics = true,
   };
 
   struct gkyl_gk app_inp = {

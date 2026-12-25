@@ -869,6 +869,10 @@ main(int argc, char **argv)
 
     .num_diag_moments = 1,
     .diag_moments = {GKYL_F_MOMENT_LTE},
+
+    .time_rate_diagnostics = true,
+    .num_balance_diags = 2,
+    .balance_diags = {GKYL_GK_BALANCE_PARTICLE, GKYL_GK_BALANCE_ENERGY},
   };
 
   // Field.

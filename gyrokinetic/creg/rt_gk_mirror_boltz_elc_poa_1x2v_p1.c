@@ -612,6 +612,7 @@ run_phase(
     .electron_temp = ctx->Te0,
     .polarization_bmag = ctx->B_p,
     .is_static = pparams->is_static_field,
+    .time_rate_diagnostics = true,
   };
   struct gkyl_gyrokinetic_positivity positivity_inp = {
     .type = pparams->is_positivity_enabled ? GKYL_GK_POSITIVITY_SHIFT : GKYL_GK_POSITIVITY_NONE,
@@ -818,6 +819,7 @@ main(int argc, char **argv)
     .electron_charge = ctx.qe,
     .electron_temp = ctx.Te0,
     .is_static = false,
+    .time_rate_diagnostics = true,
   };
 
   struct gkyl_gk app_inp = {

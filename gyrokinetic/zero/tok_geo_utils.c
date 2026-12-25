@@ -894,6 +894,9 @@ tok_find_endpoints(
                                    choose_closest(arc_ctx->rleft, R_lcfs, R_lcfs, nr_lcfs);
     double rz_lcfs[2];
 
+    // Closed rows start and end at the magnetic-axis plane, independent of prior rows.
+    arc_ctx->zmin_iwl_plate = geo->zmaxis;
+    arc_ctx->zmax_iwl_plate = geo->zmaxis;
     double rmin_old = geo->rmin;
     if (geo->plate_spec) {
       geo->plate_func_upper(0.0, rz_lcfs);
@@ -917,14 +920,10 @@ tok_find_endpoints(
         assert(false);
       }
 
-      if ((arc_ctx->psi >= geo->efit->sibry && geo->efit->sibry >= geo->efit->simag) ||
-          (arc_ctx->psi <= geo->efit->sibry && geo->efit->sibry <= geo->efit->simag)) {
+      if (geo->theta_orientation * (arc_ctx->psi - geo->sibry) > 0) {
         set_upper_iwl_plate(geo, arc_ctx, pctx, arc_ctx->psi);
         set_lower_iwl_plate(geo, arc_ctx, pctx, arc_ctx->psi);
       }
-    } else {
-      arc_ctx->zmin_iwl_plate = geo->zmaxis;
-      arc_ctx->zmax_iwl_plate = geo->zmaxis;
     }
 
     arc_ctx->zmax = inp->zmax; // Initial guess.
@@ -945,11 +944,11 @@ tok_find_endpoints(
     );
     arc_ctx->right = false;
     arc_ctx->arcL_q2 = tok_integrate_psi_contour_memo(
-      arc_ctx, arc_ctx->zmin_iwl_plate, arc_ctx->zmax, arc_ctx->rleft, false, false, arc_memo
+      arc_ctx, arc_ctx->zmax_iwl_plate, arc_ctx->zmax, arc_ctx->rleft, false, false, arc_memo
     );
     arc_ctx->right = false;
     arc_ctx->arcL_q3 = tok_integrate_psi_contour_memo(
-      arc_ctx, arc_ctx->zmin, arc_ctx->zmax_iwl_plate, arc_ctx->rleft, false, false, arc_memo
+      arc_ctx, arc_ctx->zmin, arc_ctx->zmin_iwl_plate, arc_ctx->rleft, false, false, arc_memo
     );
     arc_ctx->right = true;
     arc_ctx->arcL_q4 = tok_integrate_psi_contour_memo(
@@ -1087,7 +1086,7 @@ tok_set_ridders(
       *ridders_min = arc_ctx->arcL_q3 - arcL_curr;
       *ridders_max = -arcL_curr;
       arc_ctx->zmin = arc_ctx->zmin_iwl;
-      arc_ctx->zmax = arc_ctx->zmax_iwl_plate;
+      arc_ctx->zmax = arc_ctx->zmin_iwl_plate;
     }
 
     else if (arcL_curr <= (arc_ctx->arcL_q3 + arc_ctx->arcL_q4)) {
@@ -1117,7 +1116,7 @@ tok_set_ridders(
       *ridders_min =
         arc_ctx->arcL_q3 + arc_ctx->arcL_q4 + arc_ctx->arcL_q1 + arc_ctx->arcL_q2 - arcL_curr;
       *ridders_max = arc_ctx->arcL_q3 + arc_ctx->arcL_q4 + arc_ctx->arcL_q1 - arcL_curr;
-      arc_ctx->zmin = arc_ctx->zmin_iwl_plate;
+      arc_ctx->zmin = arc_ctx->zmax_iwl_plate;
       arc_ctx->zmax = arc_ctx->zmax_iwl;
     }
   }
