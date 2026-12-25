@@ -260,12 +260,10 @@ tok_try_set_pf_plates(
   // The lower callback supplies the outboard strike below the axis and the inboard strike above it.
   double first[2], last[2];
   pctx->psi_curr = psi;
-  double first_ref = upper ? inp->rleft : inp->rright;
-  double last_ref = upper ? inp->rright : inp->rleft;
   if (!tok_try_plate_point(pctx, false, false, last) ||
       !tok_try_plate_point(pctx, true, false, first) ||
-      !tok_plate_on_expected_leg(pctx->geo, psi, first, first_ref, last_ref) ||
-      !tok_plate_on_expected_leg(pctx->geo, psi, last, last_ref, first_ref)) {
+      !tok_plate_on_expected_leg(pctx->geo, first, upper) ||
+      !tok_plate_on_expected_leg(pctx->geo, last, !upper)) {
     return false;
   }
   ctx->rplate = first[0];
@@ -724,7 +722,7 @@ tok_find_endpoints(
     );
     arc_ctx->arcL_tot = arc_ctx->arcL_left + arc_ctx->arcL_right;
 
-    // Use the complete block's reference span so relabeling and cropping preserve the seam.
+    // Use the complete block's reference span so relabeling and cropping preserve the X-point cut.
     double theta_span = inp->arc_frac_valid ? 2.0 * M_PI * (inp->arc_frac_hi - inp->arc_frac_lo) :
                                               inp->cgrid.upper[TH_IDX] - inp->cgrid.lower[TH_IDX];
     if (inp->half_domain) {

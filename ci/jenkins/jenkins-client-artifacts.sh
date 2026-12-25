@@ -206,6 +206,7 @@ ci_artifact_command() {
         ci_safe_artifact_path "$artifact_path" || die "Jenkins returned unsafe artifact path: $artifact_path"
         available+=("$artifact_path")
     done < <(ci_artifact_records "$build_number" "$payload")
+    ((${#available[@]})) || die "Build #$build_number has no archived artifacts"
     if [[ -n "$only" ]]; then
         IFS=, read -r -a requested <<< "$only"
         for requested_path in "${requested[@]}"; do

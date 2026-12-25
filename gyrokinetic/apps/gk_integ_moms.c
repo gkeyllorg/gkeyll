@@ -217,11 +217,11 @@ gk_integ_moms_write_meta(
   for (int m = 0; m < im->num; m++) {
     if (rank == 0) {
       // File named after the moment, e.g. <name>-<species>_integrated_M0.gkyl.
-      const char *fmt = "%s-%s_%sintegrated_%s.gkyl";
+      const char *fmt = "%s%s_%sintegrated_%s.gkyl";
       const char *mom_name = gkyl_distribution_moments_strs[im->ops[m].type];
-      int sz = gkyl_calc_strlen(fmt, app->name, name, tag, mom_name);
+      int sz = gkyl_calc_strlen(fmt, app->io_prefix, name, tag, mom_name);
       char fileNm[sz + 1]; // ensures no buffer overflow
-      snprintf(fileNm, sizeof fileNm, fmt, app->name, name, tag, mom_name);
+      snprintf(fileNm, sizeof fileNm, fmt, app->io_prefix, name, tag, mom_name);
 
       if (im->is_first_write || !gkyl_check_file_exists(fileNm)) {
         struct gkyl_msgpack_map_elem io_meta_desc[] = {

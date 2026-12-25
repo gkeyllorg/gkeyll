@@ -179,6 +179,7 @@ gyrokinetic_run_singleb_simulation(struct gkyl_gyrokinetic_run_inp *inp)
 
   double t_curr = 0.0, t_end = time_stepping.t_end; // Initial and final simulation times.
   int frame_curr = 0; // Initialize simulation.
+  double dt_suggested_restart = -1.0; // CFL-suggested dt recovered from the restart frame, if any.
 
   if (time_stepping.is_restart) {
     struct gkyl_app_restart_status status =
@@ -194,6 +195,10 @@ gyrokinetic_run_singleb_simulation(struct gkyl_gyrokinetic_run_inp *inp)
 
     frame_curr = status.frame;
     t_curr = status.stime;
+    dt_suggested_restart = status.dt_suggested;
+    // Re-stamp the restart frame's dt_suggested so a restart-of-a-restart
+    // doesn't lose it to the IC-rewrite below.
+    gkyl_gyrokinetic_app_set_dt_suggested(app, dt_suggested_restart);
 
     gkyl_gyrokinetic_app_cout(app, stdout, "Restarting from frame %d", frame_curr);
     gkyl_gyrokinetic_app_cout(app, stdout, " at time = %g\n", t_curr);
@@ -237,8 +242,9 @@ gyrokinetic_run_singleb_simulation(struct gkyl_gyrokinetic_run_inp *inp)
     );
   }
 
-  // Compute initial guess of maximum stable time-step.
-  double dt = t_end - t_curr;
+  // Compute initial guess of maximum stable time-step. On restart, reuse the
+  // CFL-suggested dt recovered from the restart frame, if available.
+  double dt = dt_suggested_restart > 0.0 ? dt_suggested_restart : t_end - t_curr;
 
   // Initialize small time-step check.
   double dt_init = -1.0, dt_failure_tol = time_stepping.dt_failure_tol;
@@ -282,6 +288,7 @@ gyrokinetic_run_singleb_simulation(struct gkyl_gyrokinetic_run_inp *inp)
 
     t_curr += status.dt_actual;
     dt = status.dt_suggested;
+    gkyl_gyrokinetic_app_set_dt_suggested(app, dt);
 
     write_message_post_update(app, step, t_curr, status.dt_actual, &m_trig);
 
@@ -498,6 +505,11 @@ gyrokinetic_run_multib_simulation(struct gkyl_gyrokinetic_run_inp *inp)
   struct timespec tm_init = gkyl_wall_clock();
 
   gkyl_gyrokinetic_multib_app *app = gkyl_gyrokinetic_multib_app_new(&inp->multib_app_inp);
+  if (!app) {
+    // The app refuses an input it cannot build (preflight, wall adjustment)
+    // and has said why on stderr.
+    gkyl_exit("gyrokinetic_run: the multiblock app could not be created.");
+  }
 
   if (verbose.enabled) {
     gkyl_gyrokinetic_multib_app_cout(app, stdout, "Gyrokinetic simulation initialized...\n");
@@ -505,6 +517,7 @@ gyrokinetic_run_multib_simulation(struct gkyl_gyrokinetic_run_inp *inp)
 
   double t_curr = 0.0, t_end = time_stepping.t_end; // Initial and final simulation times.
   int frame_curr = 0; // Initialize simulation.
+  double dt_suggested_restart = -1.0; // CFL-suggested dt recovered from the restart frame, if any.
 
   if (time_stepping.is_restart) {
     struct gkyl_app_restart_status status =
@@ -520,6 +533,10 @@ gyrokinetic_run_multib_simulation(struct gkyl_gyrokinetic_run_inp *inp)
 
     frame_curr = status.frame;
     t_curr = status.stime;
+    dt_suggested_restart = status.dt_suggested;
+    // Re-stamp the restart frame's dt_suggested so a restart-of-a-restart
+    // doesn't lose it to the IC-rewrite below.
+    gkyl_gyrokinetic_multib_app_set_dt_suggested(app, dt_suggested_restart);
 
     gkyl_gyrokinetic_multib_app_cout(app, stdout, "Restarting from frame %d", frame_curr);
     gkyl_gyrokinetic_multib_app_cout(app, stdout, " at time = %g\n", t_curr);
@@ -563,8 +580,9 @@ gyrokinetic_run_multib_simulation(struct gkyl_gyrokinetic_run_inp *inp)
     );
   }
 
-  // Compute initial guess of maximum stable time-step.
-  double dt = t_end - t_curr;
+  // Compute initial guess of maximum stable time-step. On restart, reuse the
+  // CFL-suggested dt recovered from the restart frame, if available.
+  double dt = dt_suggested_restart > 0.0 ? dt_suggested_restart : t_end - t_curr;
 
   // Initialize small time-step check.
   double dt_init = -1.0, dt_failure_tol = time_stepping.dt_failure_tol;
@@ -609,6 +627,7 @@ gyrokinetic_run_multib_simulation(struct gkyl_gyrokinetic_run_inp *inp)
     }
     t_curr += status.dt_actual;
     dt = status.dt_suggested;
+    gkyl_gyrokinetic_multib_app_set_dt_suggested(app, dt);
 
     write_message_post_update(app, step, t_curr, status.dt_actual, &m_trig);
 

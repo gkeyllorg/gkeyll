@@ -410,7 +410,7 @@ gk_species_kinetic_init_dynamic(
   bool is_ts_lcfs = gk_app_inp->geometry.has_LCFS && cdim == 3;
   bool is_ts_lower = gks->lower_bc[par_dir].type == GKYL_BC_GK_SPECIES_TWISTSHIFT;
   bool is_ts_upper = gks->upper_bc[par_dir].type == GKYL_BC_GK_SPECIES_TWISTSHIFT;
-  assert(is_ts_lower == is_ts_upper || app->is_multib);
+  assert(is_ts_lower == is_ts_upper || app->multib_bid >= 0);
 
   // Multiblock simulations are not supported yet, because the twist-shift boundary of
   // a block connects to another block. To support them:
@@ -421,7 +421,7 @@ gk_species_kinetic_init_dynamic(
   //      blocks (gkyl_multib_comm_conn_array_transfer, in place of the periodic sync
   //      in gk_species_kinetic_bc_ts_flux_enabled), then do (b) for all blocks.
   //   3. Allow a block to have this BC on only one of its parallel boundaries.
-  if (app->is_multib && (is_ts_lower || is_ts_upper)) {
+  if (app->multib_bid >= 0 && (is_ts_lower || is_ts_upper)) {
     gkyl_exit("Twist-shift BCs are not supported in multiblock simulations yet.");
   }
 
@@ -1097,7 +1097,10 @@ gk_species_kinetic_init(
   );
 
   // Write out the velocity space mapping and its Jacobian.
-  gkyl_velocity_map_write(gks->vel_map, gks->comm, app->name, gks->info.name);
+  gkyl_velocity_map_write_wmeta(
+    gks->vel_map, gks->comm, app->io_prefix, gks->info.name, app->io_meta_basic_len,
+    app->io_meta_basic
+  );
 
   // Keep a copy of num_periodic_dir and periodic_dirs in species so we can
   // add the parallel direction in case TS BCs are needed.

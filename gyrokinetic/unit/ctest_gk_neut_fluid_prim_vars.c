@@ -88,7 +88,7 @@ read_val(struct gkyl_array *out, struct gkyl_range *range, int c, double cell_vo
 }
 
 void
-test_prim_vars_udrift_pressure_temp()
+test_prim_vars_udrift_pressure_temp_ho()
 {
   struct setup s;
   make_setup(&s, 1);
@@ -170,7 +170,7 @@ test_prim_vars_udrift_pressure_temp()
 }
 
 void
-test_prim_vars_combined()
+test_prim_vars_combined_ho()
 {
   struct setup s;
   make_setup(&s, 1);
@@ -242,7 +242,7 @@ test_prim_vars_combined()
 }
 
 TEST_LIST = {
-  {"prim_vars_udrift_pressure_temp", test_prim_vars_udrift_pressure_temp},
-  {"prim_vars_combined", test_prim_vars_combined},
+  {"prim_vars_udrift_pressure_temp_ho", test_prim_vars_udrift_pressure_temp_ho},
+  {"prim_vars_combined_ho", test_prim_vars_combined_ho},
   {NULL, NULL}
 };

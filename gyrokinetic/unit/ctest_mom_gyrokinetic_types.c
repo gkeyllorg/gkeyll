@@ -139,7 +139,7 @@ mk_mom(struct fixture *fx, enum gkyl_distribution_moments mt)
 }
 
 void
-test_mom_types_1x2v()
+test_mom_types_1x2v_ho()
 {
   const int vdim = 2;
   struct fixture fx;
@@ -173,7 +173,7 @@ test_mom_types_1x2v()
 }
 
 void
-test_int_mom_types_1x2v()
+test_int_mom_types_1x2v_ho()
 {
   const int vdim = 2;
   struct fixture fx;
@@ -205,7 +205,7 @@ test_int_mom_types_1x2v()
 }
 
 void
-test_mom_types_1x1v()
+test_mom_types_1x1v_ho()
 {
   const int vdim = 1;
   struct fixture fx;
@@ -232,8 +232,8 @@ test_mom_types_1x1v()
 }
 
 TEST_LIST = {
-  {"mom_types_1x2v", test_mom_types_1x2v},
-  {"int_mom_types_1x2v", test_int_mom_types_1x2v},
-  {"mom_types_1x1v", test_mom_types_1x1v},
+  {"mom_types_1x2v_ho", test_mom_types_1x2v_ho},
+  {"int_mom_types_1x2v_ho", test_int_mom_types_1x2v_ho},
+  {"mom_types_1x1v_ho", test_mom_types_1x1v_ho},
   {NULL, NULL}
 };

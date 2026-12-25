@@ -176,6 +176,8 @@ test_scale_aware_comparison(void)
   write_balance("gk-rate-small.gkyl", 4, (double[]){-1e10, 1e19, -1e20, -1e20});
   write_balance("gk-rate-large.gkyl", 4, (double[]){-1e10, 1e21, -1e20, -1e20});
   write_balance("gk-rate-energy.gkyl", 4, (double[]){-1e10, 1e19, -2e20, -1e20});
+  write_balance("gk-rate-roundoff.gkyl", 4, (double[]){-1e10 + 1e7, 0, -1e20 + 1e17, -1e20});
+  write_balance("gk-rate-density-large.gkyl", 4, (double[]){-1e10 + 1e9, 0, -1e20, -1e20});
   write_balance("gk-rate-bad.gkyl", 4, (double[]){-1e10, nan_value, -1e20, -1e20});
   write_balance("gk-dt.gkyl", 1, (double[]){0.01});
   write_balance("gk-dt-zero.gkyl", 1, (double[]){0});
@@ -203,6 +205,11 @@ test_scale_aware_comparison(void)
   write_balance("balance-norm-drift.gkyl", 6, (double[]){1e9, 1e-8, -1e21, 0, 0, 1e21});
   write_balance("balance-rate-drift.gkyl", 6, (double[]){1e9, 1e-16, -1.001e21, 0, 0, 1e21});
   write_balance("balance-nonfinite.gkyl", 6, (double[]){1e9, nan_value, -1e21, 0, 0, 1e21});
+  write_balance("balance-nearzero.gkyl", 6, (double[]){1e5, 1e-17, -1e5, 0, 0, 0});
+  write_balance("balance-nearzero-roundoff.gkyl", 6, (double[]){2e5, 2e-17, -2e5, 0, 0, 0});
+  write_balance("balance-nearzero-large.gkyl", 6, (double[]){1e9, 1e-17, -1e9, 0, 0, 0});
+  write_balance("balance-nearzero-source.gkyl", 6, (double[]){2e5, 2e-17, -2e5, 1e5, 0, 0});
+  write_balance("balance-nearzero-bflux.gkyl", 6, (double[]){2e5, 2e-17, -2e5, 0, 0, 1e5});
   write_balance("balance-energy.gkyl", 8, (double[]){1e9, 0.1, -1e21, 0, 0, 1e21, 0, 0});
   write_balance(
     "balance-energy-close.gkyl", 8, (double[]){2e9, 0.100000001, -1e21, 0, 0, 1e21, 0, 0}
@@ -253,6 +260,11 @@ test_scale_aware_comparison(void)
     "assert(gk('gk-rate-small.gkyl','gk-dt.gkyl'))\n"
     "assert(not gk('gk-rate-large.gkyl','gk-dt.gkyl'))\n"
     "assert(not gk('gk-rate-energy.gkyl','gk-dt.gkyl'))\n"
+    "assert(gk('gk-rate-roundoff.gkyl','gk-dt.gkyl'))\n"
+    "assert(gk('gk-rate-roundoff.gkyl','gk-dt-zero.gkyl')==nil)\n"
+    "assert(gk('gk-rate-roundoff.gkyl','gk-dt-wrong-time.gkyl')==nil)\n"
+    "local pass,ratio=gk('gk-rate-density-large.gkyl','gk-dt.gkyl')\n"
+    "assert(pass==false and ratio>32*2.220446049250313e-16)\n"
     "assert(not gk('gk-rate-bad.gkyl','gk-dt.gkyl'))\n"
     "assert(gk('gk-rate-small.gkyl','gk-dt-zero.gkyl')==nil)\n"
     "assert(gk('gk-rate-small.gkyl','gk-dt-wrong-time.gkyl')==nil)\n"
@@ -296,6 +308,12 @@ test_scale_aware_comparison(void)
     "assert(yd.is_compatible and math.abs(yd.min_abs_diff)>1e-7 and yd.max_rel_diff==1 and yd.within_combined_tol)\n"
     "assert(not z.dynvecDiff('mixed-base-dyn.gkyl','mixed-far-dyn.gkyl',1e-7,1e-7).within_combined_tol)\n"
     "assert(z.scaledGyrokineticBalanceDiff('balance-base.gkyl','balance-roundoff.gkyl',1e-7,1e-7))\n"
+    "assert(z.scaledGyrokineticBalanceDiff('balance-nearzero.gkyl','balance-nearzero-roundoff.gkyl',1e-7,1e-7,'gk-scale.gkyl','gk-dt.gkyl'))\n"
+    "assert(not z.scaledGyrokineticBalanceDiff('balance-nearzero.gkyl','balance-nearzero-large.gkyl',1e-7,1e-7,'gk-scale.gkyl','gk-dt.gkyl'))\n"
+    "assert(not z.scaledGyrokineticBalanceDiff('balance-nearzero.gkyl','balance-nearzero-source.gkyl',1e-7,1e-7,'gk-scale.gkyl','gk-dt.gkyl'))\n"
+    "assert(not z.scaledGyrokineticBalanceDiff('balance-nearzero.gkyl','balance-nearzero-bflux.gkyl',1e-7,1e-7,'gk-scale.gkyl','gk-dt.gkyl'))\n"
+    "assert(z.scaledGyrokineticBalanceDiff('balance-nearzero.gkyl','balance-nearzero-roundoff.gkyl',1e-7,1e-7,'missing.gkyl','gk-dt.gkyl')==nil)\n"
+    "assert(z.scaledGyrokineticBalanceDiff('balance-nearzero.gkyl','balance-nearzero-roundoff.gkyl',1e-7,1e-7,'gk-scale.gkyl','gk-dt-wrong-time.gkyl')==nil)\n"
     "assert(not z.scaledGyrokineticBalanceDiff('balance-base.gkyl','balance-raw-drift.gkyl',1e-7,1e-7))\n"
     "assert(z.dynvecDiff('balance-base.gkyl','balance-norm-drift.gkyl',1e-7,1e-7).within_combined_tol)\n"
     "assert(not z.scaledGyrokineticBalanceDiff('balance-base.gkyl','balance-norm-drift.gkyl',1e-7,1e-7))\n"
@@ -356,11 +374,22 @@ test_scale_aware_comparison(void)
   remove("mixed-base-dyn.gkyl");
   remove("mixed-close-dyn.gkyl");
   remove("mixed-far-dyn.gkyl");
-  const char *balance_files[] = {"balance-base.gkyl",       "balance-roundoff.gkyl",
-                                 "balance-raw-drift.gkyl",  "balance-norm-drift.gkyl",
-                                 "balance-rate-drift.gkyl", "balance-nonfinite.gkyl",
-                                 "balance-energy.gkyl",     "balance-energy-close.gkyl",
-                                 "balance-energy-far.gkyl"};
+  const char *balance_files[] = {
+    "balance-base.gkyl",
+    "balance-roundoff.gkyl",
+    "balance-raw-drift.gkyl",
+    "balance-norm-drift.gkyl",
+    "balance-rate-drift.gkyl",
+    "balance-nonfinite.gkyl",
+    "balance-energy.gkyl",
+    "balance-energy-close.gkyl",
+    "balance-energy-far.gkyl",
+    "balance-nearzero.gkyl",
+    "balance-nearzero-roundoff.gkyl",
+    "balance-nearzero-large.gkyl",
+    "balance-nearzero-source.gkyl",
+    "balance-nearzero-bflux.gkyl"
+  };
   for (size_t i = 0; i < sizeof(balance_files) / sizeof(balance_files[0]); ++i) {
     remove(balance_files[i]);
   }
@@ -376,11 +405,15 @@ test_scale_aware_comparison(void)
   for (size_t i = 0; i < sizeof(vlasov_files) / sizeof(vlasov_files[0]); ++i) {
     remove(vlasov_files[i]);
   }
-  const char *gk_files[] = {"gk-scale.gkyl",         "gk-correction.gkyl", "gk-pos-small.gkyl",
-                            "gk-rate-small.gkyl",    "gk-rate-large.gkyl", "gk-rate-energy.gkyl",
-                            "gk-rate-bad.gkyl",      "gk-dt.gkyl",         "gk-dt-zero.gkyl",
-                            "gk-dt-wrong-time.gkyl", "gk-ham.gkyl",        "gk-ham-small.gkyl",
-                            "gk-ham-large.gkyl",     "gk-m1.gkyl",         "gk-m1-small.gkyl"};
+  const char *gk_files[] = {"gk-scale.gkyl",         "gk-correction.gkyl",
+                            "gk-pos-small.gkyl",     "gk-rate-small.gkyl",
+                            "gk-rate-large.gkyl",    "gk-rate-energy.gkyl",
+                            "gk-rate-roundoff.gkyl", "gk-rate-density-large.gkyl",
+                            "gk-rate-bad.gkyl",      "gk-dt.gkyl",
+                            "gk-dt-zero.gkyl",       "gk-dt-wrong-time.gkyl",
+                            "gk-ham.gkyl",           "gk-ham-small.gkyl",
+                            "gk-ham-large.gkyl",     "gk-m1.gkyl",
+                            "gk-m1-small.gkyl"};
   for (size_t i = 0; i < sizeof(gk_files) / sizeof(gk_files[0]); ++i) {
     remove(gk_files[i]);
   }
@@ -754,10 +787,94 @@ test_modal_dispatch_ho(void)
   rmdir(dir);
 }
 
+static void
+test_spatial_rms_dispatch_ho(void)
+{
+  char dir[] = "/tmp/gkeyll-spatial-rms-XXXXXX";
+  TEST_ASSERT(mkdtemp(dir) != NULL);
+  char root[4096], base_path[4096], cand_path[4096], old[4096];
+  TEST_ASSERT(getcwd(old, sizeof old) != NULL);
+  snprintf(root, sizeof root, "%s/gyrokinetic", dir);
+  TEST_ASSERT(mkdir(root, 0700) == 0);
+  snprintf(base_path, sizeof base_path, "%s/base-ion_lbo_nu_prim_moms_1.gkyl", root);
+  snprintf(cand_path, sizeof cand_path, "%s/cand-ion_lbo_nu_prim_moms_1.gkyl", root);
+  struct gkyl_basis basis;
+  gkyl_cart_modal_serendip(&basis, 1, 1);
+  struct gkyl_rect_grid grid;
+  gkyl_rect_grid_init(&grid, 1, (double[]){0}, (double[]){1}, (int[]){2});
+  struct gkyl_array *base = mkarr(2 * basis.num_basis, 2);
+  struct gkyl_array *cand = mkarr(2 * basis.num_basis, 2);
+  gkyl_array_clear(base, 0);
+  ((double *)gkyl_array_fetch(base, 1))[0] = 1000;
+  gkyl_array_copy(cand, base);
+  double *changed = gkyl_array_fetch(cand, 0);
+  changed[0] = 5e-5;
+  const char *description = "Drift velocity and thermal speed squared, times collision frequency, "
+                            "summed over colliding species.";
+  write_modal_field(base_path, &grid, &basis, base, description, "modal");
+  write_modal_field(cand_path, &grid, &basis, cand, description, "modal");
+  lua_State *L = luaL_newstate();
+  luaL_openlibs(L);
+  gkyl_zero_lw_openlibs(L);
+  lua_pushstring(L, old);
+  lua_setglobal(L, "repositoryRoot");
+  lua_pushstring(L, base_path);
+  lua_setglobal(L, "basePath");
+  lua_pushstring(L, cand_path);
+  lua_setglobal(L, "candPath");
+  check_lua(
+    L,
+    "package.path=repositoryRoot..'/gkeyll/lua/?.lua;'..package.path\n"
+    "local f=assert(io.open(repositoryRoot..'/gkeyll/lua/Tool/runregression.lua'))\n"
+    "local src=f:read('*a'); f:close()\n"
+    "local section=assert(src:match('(local function diffMagnitudes.-)%-%- %-%-%-%- Post%-run'))\n"
+    "local prelude=[[local function noop() end\n"
+    "local log,verboseLog=noop,noop\n"
+    "local function shortPath(p) return p end\n"
+    "local basename=shortPath\n"
+    "local lfs={attributes=function(p) local f=io.open(p); if f then f:close(); return true end end}\n]]\n"
+    "compare=assert(loadstring(prelude..section..'\\nreturn compareFiles'))()\n"
+    "function check(expected) local ok,why=compare(basePath,candPath,1e-7,1e-7); assert(ok==expected,why) end\n"
+    "function rms() local g,b=G0.Zero.arrayNewFromFile(basePath); local _,c=G0.Zero.arrayNewFromFile(candPath)\n"
+    " local r=G0.Zero.createGridRanges(g,{0,0,0}); return G0.Zero.spatialRmsDiff(b,c,r,1e-7,1e-7) end\n"
+    "assert(rms()) check(true)\n"
+  );
+  changed[1] = 5e-5; // Its baseline coefficient is zero everywhere.
+  write_modal_field(cand_path, &grid, &basis, cand, description, "modal");
+  check_lua(L, "assert(not rms()) check(false)");
+  changed[1] = 0;
+  changed[0] = 1e-3;
+  write_modal_field(cand_path, &grid, &basis, cand, description, "modal");
+  check_lua(L, "assert(not rms()) check(false)");
+  changed[0] = 5e-5;
+  write_modal_field(cand_path, &grid, &basis, cand, "Unrelated diagnostic.", "modal");
+  check_lua(L, "assert(rms()) check(false)");
+  write_modal_field(cand_path, &grid, &basis, cand, description, "nodal");
+  check_lua(L, "check(false)");
+  uint64_t nan_bits = UINT64_C(0x7ff8000000000000);
+  memcpy(changed, &nan_bits, sizeof nan_bits);
+  write_modal_field(cand_path, &grid, &basis, cand, description, "modal");
+  check_lua(L, "assert(rms()==nil) check(false)");
+  changed[0] = 5e-5;
+  struct gkyl_array *wrong = mkarr(3 * basis.num_basis, 2);
+  gkyl_array_clear(wrong, 0);
+  write_modal_field(cand_path, &grid, &basis, wrong, description, "modal");
+  check_lua(L, "assert(rms()==nil) check(false)");
+  gkyl_array_release(wrong);
+  remove(base_path);
+  remove(cand_path);
+  gkyl_array_release(base);
+  gkyl_array_release(cand);
+  lua_close(L);
+  rmdir(root);
+  rmdir(dir);
+}
+
 TEST_LIST = {
   {"scale_aware_comparison", test_scale_aware_comparison},
   {"modal_field_comparison_ho", test_modal_field_comparison_ho},
   {"modal_dispatch_ho", test_modal_dispatch_ho},
+  {"spatial_rms_dispatch_ho", test_spatial_rms_dispatch_ho},
   {NULL, NULL}
 };
 

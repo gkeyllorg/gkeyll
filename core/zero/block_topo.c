@@ -142,10 +142,8 @@ int
 gkyl_block_topo_write(const struct gkyl_block_topo *btopo, const char *fname)
 {
   enum gkyl_array_rio_status status = GKYL_ARRAY_RIO_FOPEN_FAILED;
-  FILE *fp = 0;
-  int err;
-  with_file(fp, fname, "w")
-  {
+  FILE *fp = fopen(fname, "w");
+  if (fp) {
     struct gkyl_msgpack_data *amet = btopo_create_mpack(btopo);
     if (amet) {
       status = gkyl_header_meta_write_fp(
@@ -159,6 +157,15 @@ gkyl_block_topo_write(const struct gkyl_block_topo *btopo, const char *fname)
       btopo_array_meta_release(amet);
     } else {
       status = GKYL_ARRAY_RIO_META_FAILED;
+    }
+  }
+  if (fp) {
+    bool failed = ferror(fp);
+    if (fclose(fp) != 0) {
+      failed = true;
+    }
+    if (failed) {
+      status = GKYL_ARRAY_RIO_FWRITE_FAILED;
     }
   }
   return status;

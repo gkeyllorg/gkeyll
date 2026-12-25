@@ -4,6 +4,8 @@
 #ifdef GKYL_HAVE_MPI
 
 #include <gkyl_mpi_comm_priv.h>
+#include <assert.h>
+#include <limits.h>
 
 int
 gkyl_multib_comm_conn_array_transfer_mpi(
@@ -13,11 +15,6 @@ gkyl_multib_comm_conn_array_transfer_mpi(
 )
 {
   struct mpi_comm *mpi = container_of(comm, struct mpi_comm, priv_comm.pub_comm);
-
-  int my_rank;
-  gkyl_comm_get_rank(comm, &my_rank);
-
-  int tag = MPI_BASE_TAG;
 
   // post nonblocking recv to get data into ghost-cells
   int nridx = 0;
@@ -32,11 +29,15 @@ gkyl_multib_comm_conn_array_transfer_mpi(
       size_t recv_vol = arr_recv[bI]->esznc * mbcc_r->comm_conn[n].range.volume;
 
       if (recv_vol > 0) {
+        assert(nridx < MAX_RECV_NEIGH);
         if (gkyl_mem_buff_size(mpi->recv[nridx].buff) < recv_vol) {
           gkyl_mem_buff_resize(mpi->recv[nridx].buff, recv_vol);
         }
 
-        int rtag = tag + 1000 * nid + 100 * e + bid;
+        // MPI matches the source rank; the tag identifies the donor block and face.
+        long face = (long)GKYL_MAX_CDIM * bid + mbcc_r->comm_conn[n].tar_dir;
+        long rtag = MPI_BASE_TAG + (GKYL_PHYSICAL + 1) * face + e;
+        assert(rtag <= mpi->tag_ub && recv_vol <= INT_MAX);
 
         MPI_Irecv(
           gkyl_mem_buff_data(mpi->recv[nridx].buff), recv_vol, MPI_CHAR, nid, rtag, mpi->mcomm,
@@ -60,15 +61,18 @@ gkyl_multib_comm_conn_array_transfer_mpi(
       size_t send_vol = arr_send[bI]->esznc * mbcc_s->comm_conn[n].range.volume;
 
       if (send_vol > 0) {
+        assert(nsidx < MAX_RECV_NEIGH);
         if (gkyl_mem_buff_size(mpi->send[nsidx].buff) < send_vol) {
           gkyl_mem_buff_resize(mpi->send[nsidx].buff, send_vol);
         }
 
-        gkyl_array_copy_to_buffer(
-          gkyl_mem_buff_data(mpi->send[nsidx].buff), arr_send[bI], &mbcc_s->comm_conn[n].range
+        gkyl_multib_comm_conn_pack(
+          gkyl_mem_buff_data(mpi->send[nsidx].buff), arr_send[bI], &mbcc_s->comm_conn[n]
         );
 
-        int stag = tag + 1000 * my_rank + 100 * e + local_blocks[bI];
+        long face = (long)GKYL_MAX_CDIM * local_blocks[bI] + mbcc_s->comm_conn[n].src_dir;
+        long stag = MPI_BASE_TAG + (GKYL_PHYSICAL + 1) * face + e;
+        assert(stag <= mpi->tag_ub && send_vol <= INT_MAX);
 
         MPI_Isend(
           gkyl_mem_buff_data(mpi->send[nsidx].buff), send_vol, MPI_CHAR, nid, stag, mpi->mcomm,

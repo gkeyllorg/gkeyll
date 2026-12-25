@@ -101,7 +101,7 @@ invalid_q(double R_omp, void *ctx)
  *
  */
 static void
-test_circle(void)
+test_circle_ho(void)
 {
   struct gkyl_gen_miller_eqdsk_inp inp = {
     .Rmajor_axis = 2,
@@ -369,7 +369,7 @@ reference_arc(struct gkyl_gen_miller_eqdsk_inp *inp, double theta)
  *
  */
 static void
-test_coordinates(void)
+test_coordinates_ho(void)
 {
   // Callback contexts must outlive each generator, including the shifted case.
   double kappa = 1, delta = 0, a_shift = 0;
@@ -437,7 +437,7 @@ test_coordinates(void)
  *
  */
 static void
-test_devices(void)
+test_devices_ho(void)
 {
   const char *names[] = {"ltx", "d3d", "tcv"};
   struct gkyl_gen_miller_eqdsk_inp inputs[] = {
@@ -538,7 +538,7 @@ miller_is_nan(double value)
  *
  */
 static void
-test_forward_angle(void)
+test_forward_angle_ho(void)
 {
   struct gkyl_gen_miller_eqdsk_inp inp = {0};
   for (int shift = -1; shift <= 1; ++shift) {
@@ -630,7 +630,7 @@ test_forward_angle(void)
  *
  */
 static void
-test_outboard_maps(void)
+test_outboard_maps_ho(void)
 {
   // These helpers need neither a field nor a safety-factor callback.
   struct gkyl_gen_miller_eqdsk_inp inp = {.Rmajor_axis = 2};
@@ -743,7 +743,7 @@ test_outboard_maps(void)
  *
  */
 static void
-test_flux_extent_conversion(void)
+test_flux_extent_conversion_ho(void)
 {
   double rho[2] = {0.5, 1.2}, psi[2];
   TEST_CHECK(gen_miller_flux_bounds(GKYL_GK_GEOMETRY_COORD_RADIAL_RHO_POL, rho, 3, 7, psi));
@@ -779,7 +779,7 @@ test_flux_extent_conversion(void)
  *
  */
 static void
-test_domain_extents(void)
+test_domain_extents_ho(void)
 {
   for (int shape = 0; shape < 2; ++shape) {
     for (int region = 0; region < 3; ++region) {
@@ -853,7 +853,7 @@ test_domain_extents(void)
  *
  */
 static void
-test_domain_invalid(void)
+test_domain_invalid_ho(void)
 {
   struct gkyl_gen_miller_eqdsk_inp inp = {
     .Rmajor_axis = 2,
@@ -917,7 +917,7 @@ test_domain_invalid(void)
 }
 
 static void
-test_binormal_extent(void)
+test_binormal_extent_ho(void)
 {
   struct gkyl_gen_miller_eqdsk_inp inp = {
     .Rmajor_axis = 2,
@@ -955,14 +955,14 @@ test_binormal_extent(void)
 }
 
 TEST_LIST = {
-  {"miller_binormal_extent", test_binormal_extent},
-  {"miller_flux_extent_conversion", test_flux_extent_conversion},
-  {"miller_domain_extents", test_domain_extents},
-  {"miller_domain_invalid", test_domain_invalid},
-  {"miller_circle_and_invalid_inputs", test_circle},
-  {"miller_devices_and_reader", test_devices},
-  {"miller_coordinate_conversions", test_coordinates},
-  {"miller_forward_angle", test_forward_angle},
-  {"miller_outboard_maps", test_outboard_maps},
+  {"miller_binormal_extent_ho", test_binormal_extent_ho},
+  {"miller_flux_extent_conversion_ho", test_flux_extent_conversion_ho},
+  {"miller_domain_extents_ho", test_domain_extents_ho},
+  {"miller_domain_invalid_ho", test_domain_invalid_ho},
+  {"miller_circle_and_invalid_inputs_ho", test_circle_ho},
+  {"miller_devices_and_reader_ho", test_devices_ho},
+  {"miller_coordinate_conversions_ho", test_coordinates_ho},
+  {"miller_forward_angle_ho", test_forward_angle_ho},
+  {"miller_outboard_maps_ho", test_outboard_maps_ho},
   {NULL, NULL}
 };
