@@ -1,5 +1,6 @@
-"""TCV surfaces of rt_gk_tcv_iwl_adapt_source_num_shaping_3x2v_p1.c: kappa and
-delta vary linearly with minor radius and match miller_inp_tcv.py at the LCFS."""
+"""TCV surfaces with kappa and delta varying linearly with minor radius; they match
+miller_inp_tcv.py at the LCFS. rt_gk_tcv_iwl_adapt_source_num_shaping_3x2v_p1.c uses
+Grad-Shafranov profiles instead."""
 import math
 
 Rmajor_axis, Rmajor_LCFS, a_shift = 0.8867856264, 1.0870056099999, 0.5

@@ -1,3 +1,4 @@
+#include <float.h>
 #include <math.h>
 
 #include <stdio.h>
@@ -14,8 +15,10 @@
 
 #include <rt_arg_parse.h>
 
-// Variant of rt_gk_tcv_iwl_adapt_source_num_3x2v_p1.c with radially varying shaping: elongation
-// and triangularity are linear in minor radius and match that test at the LCFS.
+// Variant of rt_gk_tcv_iwl_adapt_source_num_3x2v_p1.c with radially varying shaping: elongation,
+// triangularity, and Shafranov shift solve the large-aspect-ratio Grad-Shafranov equations of
+// Riva et al., Plasma Phys. Control. Fusion 59, 035001 (2017), for the safety factor of this test.
+// Elongation and triangularity match that test at the LCFS.
 // Computational coordinates are (psi, alpha, normalized poloidal arc length).
 // Keep the original outer surface and put the LCFS at 2/5 of the uniform psi grid;
 // this slightly changes the inner surface. Nx must therefore be divisible by 5.
@@ -24,13 +27,39 @@
 // domain width needs conversion by Cy. The meter-based y bounds are translated by a
 // Miller geometry function.
 
+// Number of Chebyshev coefficients of each shaping profile, and Runge-Kutta steps per e-folding
+// of the minor radius used to integrate the shaping equations.
+enum { SHAPING_NUM_COEFFS = 32, SHAPING_STEPS_PER_EFOLD = 512 };
+
+// Unknowns of the shaping equations (see shaping_rates).
+enum shaping_state {
+  SHAPING_S2, // Elongation harmonic S_2 with unit slope at the axis [m].
+  SHAPING_P2, // r^3*S_2'/q^2 [m^3].
+  SHAPING_S3, // Triangularity harmonic S_3 [m].
+  SHAPING_P3, // r^3*S_3'/q^2 [m^3].
+  SHAPING_INDUCT, // Integral of r^3/q^2 from the axis [m^4], which gives the internal inductance.
+  SHAPING_SHIFT, // Shafranov shift relative to the axis, Delta(r) - Delta(0) [m].
+  SHAPING_NUM_STATE
+};
+
+// Radial shaping profiles computed by shaping_solve.
+struct shaping_profiles {
+  double rminor_LCFS; // Minor radius of the LCFS [m].
+  double sat_width; // Width outside the LCFS over which the shaping saturates, over rminor_LCFS.
+  double s2_scale; // Slope of S_2 at the axis that gives the elongation of the LCFS.
+  double r_end; // Outer minor radius of the Chebyshev series [m].
+  // Chebyshev coefficients on [0, r_end] of S_2/r for unit axis slope, S_3/r^2 [1/m], and
+  // (Delta(r) - Delta(0))/r^2 [1/m]. These ratios are finite at the axis.
+  double coeffs[3][SHAPING_NUM_COEFFS];
+};
+
 // Define the context of the simulation. This stores global parameters.
 struct gk_app_ctx {
   int cdim, vdim;
   // Geometry and magnetic field parameters
-  double Zvert_axis, Rmajor_axis, a_shift, R0, rminor_LCFS, x_inner, r0, B0, kappa, delta, q0, Cy,
-    Bref, x_LCFS;
-  double kappa_prime, delta_prime; // Radial derivatives of elongation and triangularity [1/m].
+  double Zvert_axis, Rmajor_axis, R0, rminor_LCFS, x_inner, r0, B0, kappa, delta, q0, Cy, Bref,
+    x_LCFS;
+  struct shaping_profiles shaping; // Radial profiles of elongation, triangularity and shift.
   struct gkyl_gen_miller_eqdsk_inp miller;
   gkyl_gen_miller_eqdsk *equilibrium; // Flux table for profile callbacks; owned by main.
   // Plasma parameters
@@ -60,29 +89,6 @@ struct gk_app_ctx {
   double dt_failure_tol;
 };
 
-// The shaping functions receive the Miller minor radius r in xc[0]. The linear profiles below are
-// defined by their LCFS value and radial derivative.
-static void
-miller_kappa(double t, const double *xc, double *GKYL_RESTRICT out, void *ctx)
-{
-  struct gk_app_ctx *app = ctx;
-  out[0] = app->kappa + app->kappa_prime * (xc[0] - app->rminor_LCFS);
-}
-
-static void
-miller_delta(double t, const double *xc, double *GKYL_RESTRICT out, void *ctx)
-{
-  struct gk_app_ctx *app = ctx;
-  out[0] = app->delta + app->delta_prime * (xc[0] - app->rminor_LCFS);
-}
-
-static void
-miller_a_shift(double t, const double *xc, double *GKYL_RESTRICT out, void *ctx)
-{
-  struct gk_app_ctx *app = ctx;
-  out[0] = app->a_shift;
-}
-
 static double
 qsafety(double R, void *ctx)
 {
@@ -91,6 +97,310 @@ qsafety(double R, void *ctx)
   return -(
     ((497.3420166252413 * R - 1408.736172826569) * R + 1331.4134861681464) * R - 419.00692601227627
   );
+}
+
+// The shaping profiles solve the large-aspect-ratio, pressureless Grad-Shafranov equations of
+// Riva et al., Plasma Phys. Control. Fusion 59, 035001 (2017), eqs. (B7)-(B8), for qsafety above.
+// To leading order in the shaping, the Miller parameters are related to the harmonics S_2, S_3
+// and the Shafranov shift Delta of that reference by kappa = (r - S_2)/(r + S_2),
+// delta = 4*S_3/r, and the surface center R_axis + Delta(r) - Delta(0) + S_3(r). With
+// P_m = r^3*S_m'/q^2 and I the integral of r^3/q^2 from the axis, the equations are
+//   dS_m/dlog(r) = q^2*P_m/r^2,      dP_m/dlog(r) = (m^2 - 1)*r^2*S_m/q^2,
+//   dI/dlog(r) = r^4/q^2,            dDelta/dlog(r) = -q^2*I/(R_axis*r^2),
+// with q evaluated at the outboard midplane radius R_axis + r + Delta(r) - Delta(0) + S_3(r).
+// The harmonics grow rapidly outside the LCFS, which folds the surfaces in the wide SOL of this
+// test; the profiles are therefore evaluated at a radius that saturates outside the LCFS.
+
+/**
+ * Evaluate the right-hand side of the shaping equations.
+ *
+ * @param app Simulation context.
+ * @param log_r Logarithm of the minor radius [m].
+ * @param state Unknowns, indexed by enum shaping_state.
+ * @param rates Output derivatives of the unknowns with respect to log_r.
+ * @return True if the safety factor is finite and nonzero.
+ */
+static bool
+shaping_rates(const struct gk_app_ctx *app, double log_r, const double *state, double *rates)
+{
+  double rsq = exp(2 * log_r);
+  double q =
+    qsafety(app->Rmajor_axis + exp(log_r) + state[SHAPING_SHIFT] + state[SHAPING_S3], NULL);
+  double qsq = q * q;
+  rates[SHAPING_S2] = qsq * state[SHAPING_P2] / rsq;
+  rates[SHAPING_P2] = 3 * rsq * state[SHAPING_S2] / qsq;
+  rates[SHAPING_S3] = qsq * state[SHAPING_P3] / rsq;
+  rates[SHAPING_P3] = 8 * rsq * state[SHAPING_S3] / qsq;
+  rates[SHAPING_INDUCT] = rsq * rsq / qsq;
+  rates[SHAPING_SHIFT] = -qsq * state[SHAPING_INDUCT] / (app->Rmajor_axis * rsq);
+  return gkyl_is_dfinite(q) && q != 0;
+}
+
+/**
+ * Advance the shaping equations by one classical fourth-order Runge-Kutta step.
+ *
+ * @param app Simulation context.
+ * @param log_r Logarithm of the minor radius [m] at the start of the step.
+ * @param dlog_r Step in log_r.
+ * @param state Unknowns, updated in place.
+ * @return True if the safety factor is valid at every stage.
+ */
+static bool
+shaping_step(const struct gk_app_ctx *app, double log_r, double dlog_r, double *state)
+{
+  const double offsets[] = {0, 0.5, 0.5, 1};
+  double rates[4][SHAPING_NUM_STATE], stage[SHAPING_NUM_STATE];
+  bool valid = true;
+  for (int i = 0; i < 4; ++i) {
+    for (int j = 0; j < SHAPING_NUM_STATE; ++j) {
+      stage[j] = state[j] + (i > 0 ? offsets[i] * dlog_r * rates[i - 1][j] : 0);
+    }
+    valid = shaping_rates(app, log_r + offsets[i] * dlog_r, stage, rates[i]) && valid;
+  }
+  for (int j = 0; j < SHAPING_NUM_STATE; ++j) {
+    state[j] += dlog_r / 6 * (rates[0][j] + 2 * rates[1][j] + 2 * rates[2][j] + rates[3][j]);
+  }
+  return valid;
+}
+
+/**
+ * Initialize the shaping equations next to the magnetic axis, with the leading term of the
+ * regular solution: S_2 = r, S_3 = s3_axis*r^2, and an internal inductance of 1/2. The neglected
+ * terms excite the singular solutions, which decay as r^(-2m) relative to the regular ones.
+ *
+ * @param app Simulation context.
+ * @param s3_axis Coefficient S_3/r^2 at the axis [1/m].
+ * @param state Output unknowns.
+ * @return Logarithm of the starting minor radius [m].
+ */
+static double
+shaping_axis_state(const struct gk_app_ctx *app, double s3_axis, double *state)
+{
+  double r = 1e-6 * (app->miller.Rmajor_LCFS - app->Rmajor_axis);
+  double q = qsafety(app->Rmajor_axis + r, NULL), r4_over_qsq = pow(r, 4) / (q * q);
+  state[SHAPING_S2] = r;
+  state[SHAPING_P2] = r4_over_qsq / r;
+  state[SHAPING_S3] = s3_axis * r * r;
+  state[SHAPING_P3] = 2 * s3_axis * r4_over_qsq;
+  state[SHAPING_INDUCT] = 0.25 * r4_over_qsq;
+  state[SHAPING_SHIFT] = -r * r / (8 * app->Rmajor_axis);
+  return log(r);
+}
+
+/**
+ * Integrate the shaping equations from the axis to the LCFS, where the outboard midplane radius
+ * R_axis + r + Delta(r) - Delta(0) + S_3(r) equals that of the LCFS.
+ *
+ * @param app Simulation context.
+ * @param s3_axis Coefficient S_3/r^2 at the axis [1/m].
+ * @param rminor_LCFS Output minor radius of the LCFS [m].
+ * @param state Output unknowns at the LCFS.
+ * @return True on success, false if the surfaces fold before the LCFS or the safety factor is
+ * invalid.
+ */
+static bool
+shaping_state_at_lcfs(
+  const struct gk_app_ctx *app, double s3_axis, double *rminor_LCFS, double *state
+)
+{
+  double R_axis = app->Rmajor_axis, R_LCFS = app->miller.Rmajor_LCFS;
+  double log_r = shaping_axis_state(app, s3_axis, state), dlog_r = 1.0 / SHAPING_STEPS_PER_EFOLD;
+  double R_omp_prev = R_axis;
+  for (int i = 0; i < 20 * SHAPING_STEPS_PER_EFOLD; ++i) {
+    double prev[SHAPING_NUM_STATE], rates[SHAPING_NUM_STATE];
+    for (int j = 0; j < SHAPING_NUM_STATE; ++j) {
+      prev[j] = state[j];
+    }
+    if (!shaping_step(app, log_r, dlog_r, state)) {
+      return false;
+    }
+    double R_omp = R_axis + exp(log_r + dlog_r) + state[SHAPING_SHIFT] + state[SHAPING_S3];
+    if (R_omp <= R_omp_prev) {
+      return false; // The surfaces fold.
+    }
+    if (R_omp >= R_LCFS) {
+      // Newton iterations on the size of the last step.
+      double step = dlog_r * (R_LCFS - R_omp_prev) / (R_omp - R_omp_prev);
+      for (int iter = 0; iter < 20; ++iter) {
+        for (int j = 0; j < SHAPING_NUM_STATE; ++j) {
+          state[j] = prev[j];
+        }
+        if (!shaping_step(app, log_r, step, state) ||
+            !shaping_rates(app, log_r + step, state, rates)) {
+          return false;
+        }
+        double r = exp(log_r + step);
+        double residual = R_axis + r + state[SHAPING_SHIFT] + state[SHAPING_S3] - R_LCFS;
+        if (fabs(residual) <= 4 * DBL_EPSILON * R_LCFS) {
+          *rminor_LCFS = r;
+          return true;
+        }
+        step -= residual / (r + rates[SHAPING_SHIFT] + rates[SHAPING_S3]);
+      }
+      return false;
+    }
+    log_r += dlog_r;
+    R_omp_prev = R_omp;
+  }
+  return false;
+}
+
+/**
+ * Difference between the triangularity 4*S_3/r obtained at the LCFS and its target, for the
+ * root search on the axis coefficient of S_3.
+ *
+ * @param s3_axis Coefficient S_3/r^2 at the axis [1/m].
+ * @param ctx Simulation context.
+ * @return Triangularity difference. Surfaces that fold before the LCFS have too much
+ * triangularity, and return the difference of twice the target.
+ */
+static double
+shaping_delta_mismatch(double s3_axis, void *ctx)
+{
+  const struct gk_app_ctx *app = ctx;
+  double rminor_LCFS, state[SHAPING_NUM_STATE];
+  if (!shaping_state_at_lcfs(app, s3_axis, &rminor_LCFS, state)) {
+    return app->delta;
+  }
+  return 4 * state[SHAPING_S3] / rminor_LCFS - app->delta;
+}
+
+/**
+ * Solve the shaping equations for the elongation and triangularity of the LCFS, and fit the
+ * profiles with Chebyshev series so that the Miller generator differentiates smooth functions.
+ *
+ * @param app Simulation context with Rmajor_axis, kappa, delta, miller.Rmajor_LCFS, and
+ * shaping.sat_width set; shaping is filled in.
+ * @return True on success, false if no nested solution reaches the LCFS shape.
+ */
+static bool
+shaping_solve(struct gk_app_ctx *app)
+{
+  struct shaping_profiles *prof = &app->shaping;
+  double state[SHAPING_NUM_STATE], s3_axis = 0;
+  if (app->delta != 0) {
+    // S_3 changes the outboard radius at which q is evaluated, so its axis coefficient is found
+    // by a root search. Without magnetic shear S_3/r^2 is constant and equal to delta/(4*r) at
+    // the LCFS; positive shear lowers the axis value, so twice that estimate bounds it.
+    double bound = app->delta / (2 * (app->miller.Rmajor_LCFS - app->Rmajor_axis));
+    double mismatch = shaping_delta_mismatch(bound, app);
+    struct gkyl_qr_res root =
+      bound < 0 ?
+        gkyl_ridders(shaping_delta_mismatch, app, bound, 0, mismatch, -app->delta, 100, 1e-15) :
+        gkyl_ridders(shaping_delta_mismatch, app, 0, bound, -app->delta, mismatch, 100, 1e-15);
+    if (root.status != 0) {
+      return false;
+    }
+    s3_axis = root.res;
+  }
+  if (!shaping_state_at_lcfs(app, s3_axis, &prof->rminor_LCFS, state) ||
+      fabs(4 * state[SHAPING_S3] / prof->rminor_LCFS - app->delta) > 1e-10) {
+    return false;
+  }
+  prof->s2_scale = (1 - app->kappa) / (1 + app->kappa) * prof->rminor_LCFS / state[SHAPING_S2];
+  prof->r_end = prof->rminor_LCFS * (1 + 0.5 * prof->sat_width);
+
+  // Sample the profiles at the Chebyshev nodes of [0, r_end], marching outwards from the axis.
+  double samples[3][SHAPING_NUM_COEFFS];
+  double log_r = shaping_axis_state(app, s3_axis, state);
+  for (int k = SHAPING_NUM_COEFFS - 1; k >= 0; --k) {
+    double r = 0.5 * prof->r_end * (1 + cos(M_PI * (k + 0.5) / SHAPING_NUM_COEFFS));
+    int num_steps = (int)ceil((log(r) - log_r) * SHAPING_STEPS_PER_EFOLD);
+    double dlog_r = (log(r) - log_r) / num_steps;
+    for (int i = 0; i < num_steps; ++i) {
+      if (!shaping_step(app, log_r + i * dlog_r, dlog_r, state)) {
+        return false;
+      }
+    }
+    log_r = log(r);
+    samples[0][k] = state[SHAPING_S2] / r;
+    samples[1][k] = state[SHAPING_S3] / (r * r);
+    samples[2][k] = state[SHAPING_SHIFT] / (r * r);
+  }
+  for (int j = 0; j < 3; ++j) {
+    for (int i = 0; i < SHAPING_NUM_COEFFS; ++i) {
+      double sum = 0;
+      for (int k = 0; k < SHAPING_NUM_COEFFS; ++k) {
+        sum += samples[j][k] * cos(M_PI * i * (k + 0.5) / SHAPING_NUM_COEFFS);
+      }
+      prof->coeffs[j][i] = (i == 0 ? 1 : 2) * sum / SHAPING_NUM_COEFFS;
+    }
+  }
+  return true;
+}
+
+/**
+ * Saturate the minor radius at which the shaping profiles are evaluated: the identity up to the
+ * LCFS, and constant beyond rminor_LCFS*(1 + sat_width), with three continuous derivatives.
+ *
+ * @param prof Shaping profiles.
+ * @param r Nonnegative minor radius [m].
+ * @return Saturated minor radius [m], at most r_end.
+ */
+static double
+shaping_sat_radius(const struct shaping_profiles *prof, double r)
+{
+  double t = fmin((r / prof->rminor_LCFS - 1) / prof->sat_width, 1);
+  if (t <= 0) {
+    return r;
+  }
+  // The radial derivative is 1 - (6*t^5 - 15*t^4 + 10*t^3), which goes smoothly from 1 to 0.
+  return prof->rminor_LCFS * (1 + prof->sat_width * (t - pow(t, 4) * ((t - 3) * t + 2.5)));
+}
+
+/**
+ * Evaluate the Chebyshev series of the shaping profiles.
+ *
+ * @param prof Shaping profiles.
+ * @param r Minor radius in [0, r_end] [m].
+ * @param vals Output S_2/r for unit axis slope, S_3/r^2 [1/m], and (Delta(r)-Delta(0))/r^2 [1/m].
+ */
+static void
+shaping_eval(const struct shaping_profiles *prof, double r, double *vals)
+{
+  // Clenshaw recurrence.
+  double x = 2 * r / prof->r_end - 1;
+  for (int j = 0; j < 3; ++j) {
+    double next = 0, after = 0;
+    for (int i = SHAPING_NUM_COEFFS - 1; i > 0; --i) {
+      double current = 2 * x * next - after + prof->coeffs[j][i];
+      after = next;
+      next = current;
+    }
+    vals[j] = x * next - after + prof->coeffs[j][0];
+  }
+}
+
+// The shaping functions receive the Miller minor radius r in xc[0].
+static void
+miller_kappa(double t, const double *xc, double *GKYL_RESTRICT out, void *ctx)
+{
+  const struct shaping_profiles *prof = &((struct gk_app_ctx *)ctx)->shaping;
+  double vals[3];
+  shaping_eval(prof, shaping_sat_radius(prof, xc[0]), vals);
+  double s2_over_r = prof->s2_scale * vals[0];
+  out[0] = (1 - s2_over_r) / (1 + s2_over_r);
+}
+
+static void
+miller_delta(double t, const double *xc, double *GKYL_RESTRICT out, void *ctx)
+{
+  const struct shaping_profiles *prof = &((struct gk_app_ctx *)ctx)->shaping;
+  double vals[3], r_sat = shaping_sat_radius(prof, xc[0]);
+  shaping_eval(prof, r_sat, vals);
+  out[0] = 4 * vals[1] * r_sat;
+}
+
+static void
+miller_a_shift(double t, const double *xc, double *GKYL_RESTRICT out, void *ctx)
+{
+  // Surface centers are at R_axis - a_shift*r^2/(2*R_axis) = R_axis + Delta(r) - Delta(0) + S_3(r),
+  // with S_3 = delta*r/4: the triangularity displaces the center, in addition to the shift Delta.
+  const struct gk_app_ctx *app = ctx;
+  const struct shaping_profiles *prof = &app->shaping;
+  double vals[3], r_sat = shaping_sat_radius(prof, xc[0]);
+  shaping_eval(prof, r_sat, vals);
+  out[0] = -2 * app->Rmajor_axis * (vals[2] + vals[1] * (xc[0] > 0 ? r_sat / xc[0] : 1));
 }
 
 static double
@@ -248,20 +558,20 @@ create_ctx(struct gk_app_ctx *out)
   double x_inner = 0.04; // Radial extent inside LCFS
   double x_outer = 0.08; // Radial extent outside LCFS
   double R0 = R_LCFSmid + 0.5 * (x_outer - x_inner); // Physical outboard reference radius [m].
-  double a_shift = 0.5; // Parameter in Shafranov shift.
   double kappa = 1.4; // Elongation at the LCFS (=1 for no elongation).
-  double kappa_axis = 1.2; // Elongation at the magnetic axis.
   double delta = -0.38; // Triangularity at the LCFS (=0 for no triangularity).
-  double delta_axis = 0.0; // Triangularity at the magnetic axis.
+  // The shaping stops growing over this fraction of the minor radius outside the LCFS.
+  double sat_width = 0.2;
   double Ly_length_over_rho_s = 150.0; // Length of binormal domain divided by rho_s.
 
   // Miller shape functions need the final context address.
   *out = (struct gk_app_ctx){
     .cdim = cdim,
     .vdim = vdim,
-    .a_shift = a_shift,
+    .Rmajor_axis = Rmajor_axis,
     .kappa = kappa,
     .delta = delta,
+    .shaping.sat_width = sat_width,
   };
 
   out->miller = (struct gkyl_gen_miller_eqdsk_inp){
@@ -280,13 +590,12 @@ create_ctx(struct gk_app_ctx *out)
     .qsafety = qsafety,
     .has_Rmajor_omp_bounds = true,
   };
-  // The outboard midplane maps depend only on a_shift, so rminor_LCFS can define the other profiles.
-  double rminor_LCFS = gkyl_gen_miller_eqdsk_rminor_at_R_omp(&out->miller, R_LCFSmid);
-  double kappa_prime = (kappa - kappa_axis) / rminor_LCFS;
-  double delta_prime = (delta - delta_axis) / rminor_LCFS;
+  // The shaping profiles must be solved before the generator calls them.
+  if (!shaping_solve(out)) {
+    return false;
+  }
+  double rminor_LCFS = out->shaping.rminor_LCFS;
   out->rminor_LCFS = rminor_LCFS;
-  out->kappa_prime = kappa_prime;
-  out->delta_prime = delta_prime;
   double outer_R = gkyl_gen_miller_eqdsk_R_omp_at_rminor(&out->miller, rminor_LCFS + x_outer);
   out->miller.Rmajor_omp_bounds[0] = Rmajor_axis;
   out->miller.Rmajor_omp_bounds[1] = outer_R;
@@ -415,11 +724,9 @@ create_ctx(struct gk_app_ctx *out)
     .x_inner = x_inner,
     .r0 = r0,
     .B0 = B0,
-    .a_shift = a_shift,
     .kappa = kappa,
     .delta = delta,
-    .kappa_prime = kappa_prime,
-    .delta_prime = delta_prime,
+    .shaping = out->shaping,
     .q0 = q0,
     .Cy = Cy,
     .c_s = c_s,
