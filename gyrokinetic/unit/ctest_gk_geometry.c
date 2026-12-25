@@ -20,12 +20,13 @@ miller_shape_constant(double t, const double *xc, double *GKYL_RESTRICT out, voi
 {
   out[0] = *(const double *)ctx;
 }
-static struct gen_miller_shape
-gen_miller_test_shape(const struct gkyl_gen_miller_eqdsk_inp *inp)
+
+// Linear shaping profile c0 + c1*r, with ctx = {c0, c1}.
+static void
+miller_shape_linear(double t, const double *xc, double *GKYL_RESTRICT out, void *ctx)
 {
-  struct gen_miller_shape shape;
-  gen_miller_resolve_shape(inp, &shape);
-  return shape;
+  const double *coef = ctx;
+  out[0] = coef[0] + coef[1] * xc[0];
 }
 
 struct query_ctx {
@@ -183,18 +184,34 @@ test_coordinate_queries_ho(void)
     .kappa = miller_shape_constant,
     .kappa_ctx = &(double){1},
   };
-  for (int shape = 0; shape < 3; ++shape) {
+  double kappa[] = {1, 1.5, 1.5, 1.5}, delta[] = {0, 0.35, 0.35, 0.35};
+  double a_shift[] = {0, 0, 0.4, 0.4}; // Values at the tested surface.
+  for (int shape = 0; shape < 4; ++shape) {
     miller.kappa = shape ? miller_shape_constant : NULL;
     miller.kappa_ctx = &(double){1.5}; // NULL selects the generator default.
     miller.delta = miller_shape_constant;
     miller.delta_ctx = &(double){shape ? 0.35 : 0};
     miller.a_shift = miller_shape_constant;
-    miller.a_shift_ctx = &(double){shape == 2 ? 0.4 : 0};
+    miller.a_shift_ctx = &(double){a_shift[shape]};
+    double radius = 0.4;
+    double slopes[] = {0.8, 0.5, -0.6};
+    double coef[][2] = {
+      {kappa[shape] - slopes[0] * radius, slopes[0]},
+      {delta[shape] - slopes[1] * radius, slopes[1]},
+      {a_shift[shape] - slopes[2] * radius, slopes[2]}
+    };
+    if (shape == 3) {
+      // Radially varying shaping with the same values at the tested surface.
+      miller.kappa = miller.delta = miller.a_shift = miller_shape_linear;
+      miller.kappa_ctx = coef[0];
+      miller.delta_ctx = coef[1];
+      miller.a_shift_ctx = coef[2];
+    }
     for (int angle = -15; angle <= 15; ++angle) {
-      double radius = 0.4, theta = angle * 0.2, phi = -0.6;
-      double Rmajor = 2 - gen_miller_test_shape(&miller).a_shift * radius * radius / 4 +
-                      radius * cos(theta + asin(gen_miller_test_shape(&miller).delta) * sin(theta));
-      double Zvert = 0.2 + (shape ? 1.5 : 1) * radius * sin(theta);
+      double theta = angle * 0.2, phi = -0.6;
+      double Rmajor = 2 - a_shift[shape] * radius * radius / 4 +
+                      radius * cos(theta + asin(delta[shape]) * sin(theta));
+      double Zvert = 0.2 + kappa[shape] * radius * sin(theta);
       for (int cartesian = 0; cartesian < 2; ++cartesian) {
         geo.geometry_id = cartesian ? GKYL_GEOMETRY_MAPC2P : GKYL_GEOMETRY_TOKAMAK;
         double mapped[3] = {Rmajor, Zvert, phi};

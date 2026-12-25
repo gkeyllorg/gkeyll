@@ -275,8 +275,11 @@ gyrokinetic_prepare_miller(struct gkyl_gk *gk)
 
   double theta_bounds[2];
   if (inp.input_coord_limits_type[2] == GKYL_GK_GEOMETRY_COORD_PARALLEL_THETA_MILLER) {
-    theta_bounds[0] = gkyl_gen_miller_eqdsk_theta_tok_at_theta(&inp, gk->lower[2]);
-    theta_bounds[1] = gkyl_gen_miller_eqdsk_theta_tok_at_theta(&inp, gk->upper[2]);
+    // Use the middle minor radius as the reference surface of the binormal extent.
+    double rminor_mid = 0.5 * (gkyl_gen_miller_eqdsk_r_at_psi(generator, psi_bounds[0]) +
+                               gkyl_gen_miller_eqdsk_r_at_psi(generator, psi_bounds[1]));
+    theta_bounds[0] = gkyl_gen_miller_eqdsk_theta_tok_at_theta(&inp, rminor_mid, gk->lower[2]);
+    theta_bounds[1] = gkyl_gen_miller_eqdsk_theta_tok_at_theta(&inp, rminor_mid, gk->upper[2]);
     if (gk->lower[2] < gk->upper[2] && theta_bounds[0] > theta_bounds[1]) {
       double swap = theta_bounds[0];
       theta_bounds[0] = theta_bounds[1];
