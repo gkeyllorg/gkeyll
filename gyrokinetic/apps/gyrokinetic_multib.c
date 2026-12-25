@@ -4716,6 +4716,14 @@ gkyl_gyrokinetic_multib_app_save_dt(gkyl_gyrokinetic_multib_app *app, double tm,
 }
 
 void
+gkyl_gyrokinetic_multib_app_set_dt_suggested(gkyl_gyrokinetic_multib_app *app, double dt_suggested)
+{
+  for (int b = 0; b < app->num_local_blocks; ++b) {
+    gkyl_gyrokinetic_app_set_dt_suggested(app->singleb_apps[b], dt_suggested);
+  }
+}
+
+void
 gkyl_gyrokinetic_multib_app_release_geom(gkyl_gyrokinetic_multib_app *mbapp)
 {
   if (mbapp->singleb_apps) {

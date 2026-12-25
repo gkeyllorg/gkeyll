@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Generate a synthetic Miller GEQDSK from a Python equilibrium input file.
 
-See README.md and doc/notes/miller_eq/gkeyll_gen_miller_eqdsk.tex. All lengths are
-meters, bmag_axis is the signed toroidal field in tesla, and psi is poloidal flux / (2*pi).
+See README.md. All lengths are meters, bmag_axis is the signed toroidal field in tesla,
+and psi is poloidal flux / (2*pi).
 """
 
 import argparse
@@ -15,12 +15,16 @@ from pathlib import Path
 import runpy
 import sys
 import tempfile
+from typing import Callable, Union
 
 import numpy as np
 from scipy.integrate import quad
 from scipy.interpolate import PchipInterpolator
 from scipy.optimize import brentq
 from scipy.spatial import cKDTree
+
+# Constant value, or NumPy-vectorized profile of the Miller minor radius r [m].
+Profile = Union[float, Callable]
 
 
 @dataclass(frozen=True)
@@ -29,9 +33,10 @@ class MillerGeometry:
 
   Rmajor_axis and Zvert_axis locate the magnetic axis [m]; bmag_axis is the toroidal field
   there [T], signed in the cylindrical toroidal direction. Rmajor_LCFS specifies the LCFS by its outboard midplane major radius [m].
-  The dimensionless elongation kappa and triangularity delta are constant across
-  surfaces. The dimensionless a_shift sets the radial displacement of each
-  surface center: R_center(r) = Rmajor_axis - a_shift*r**2/(2*Rmajor_axis).
+  The dimensionless elongation kappa, triangularity delta, and a_shift are each
+  a constant or a smooth, NumPy-vectorized function of minor radius r. a_shift sets
+  the radial displacement of each surface center:
+  R_center(r) = Rmajor_axis - a_shift(r)*r**2/(2*Rmajor_axis).
 
   Surfaces are labeled by minor radius r [m] and poloidal angle theta
   [rad], with theta=0 at the outboard midplane. Methods evaluate R(r,theta),
@@ -45,19 +50,48 @@ class MillerGeometry:
   bmag_axis: float
   Rmajor_LCFS: float
   Zvert_axis: float = 0.0
-  kappa: float = 1.0
-  delta: float = 0.0
-  a_shift: float = 0.0
+  kappa: Profile = 1.0
+  delta: Profile = 0.0
+  a_shift: Profile = 0.0
 
   def __post_init__(self):
     """Validate geometry parameters and the increasing outboard LCFS branch."""
-    if not all(np.isfinite(v) for v in asdict(self).values()):
+    if not all(np.isfinite(v) for v in asdict(self).values() if not callable(v)):
       raise ValueError("all geometry parameters must be finite")
-    if self.Rmajor_axis <= 0 or self.bmag_axis == 0 or self.kappa <= 0:
-      raise ValueError("Rmajor_axis and kappa must be positive; bmag_axis must be nonzero")
-    if self.Rmajor_LCFS <= self.Rmajor_axis or abs(self.delta) >= 1:
-      raise ValueError("require Rmajor_LCFS > Rmajor_axis and abs(delta) < 1")
-    self.r_at_R_omp(self.Rmajor_LCFS)
+    if self.Rmajor_axis <= 0 or self.bmag_axis == 0:
+      raise ValueError("Rmajor_axis must be positive; bmag_axis must be nonzero")
+    if self.Rmajor_LCFS <= self.Rmajor_axis:
+      raise ValueError("require Rmajor_LCFS > Rmajor_axis")
+    # Profiles are checked through the guard surface by MillerEquilibrium.
+    self.shape_at_r([0.0, float(self.r_at_R_omp(self.Rmajor_LCFS))])
+
+  def shape_at_r(self, r, r_max=None):
+    """Return kappa, arcsin(delta), a_shift, and their derivatives r*d/dr at radii r.
+
+    Derivatives use second-order differences, central in the interior and
+    one-sided at the outer radius r_max of the radial coverage, or at all radii
+    if it is not given. Beyond r_max the shape is frozen, so profiles are never
+    extrapolated.
+    """
+    r = np.asarray(r, dtype=float)
+    r_max = r if r_max is None else r_max
+    frozen = r > r_max*(1 + 4*np.finfo(float).eps)
+    r = np.minimum(r, r_max)
+    eps = 1e-5  # Finite-difference offset relative to r.
+    one_sided = r*(1 + eps) > r_max
+    values, rderivs = np.zeros((3,) + r.shape), np.zeros((3,) + r.shape)
+    for j, profile in enumerate((self.kappa, self.delta, self.a_shift)):
+      values[j] = profile(r) if callable(profile) else profile
+      if callable(profile):
+        near = values[j] - profile(r*(1 - eps))
+        far = values[j] - profile(r*np.where(one_sided, 1 - 2*eps, 1 + eps))
+        rderivs[j] = np.where(frozen, 0, np.where(one_sided, 4*near - far, near - far)/(2*eps))
+    kappa, delta, a_shift = values
+    if not (np.all(np.isfinite(values)) and np.all(np.isfinite(rderivs))
+            and np.all(kappa > 0) and np.all(np.abs(delta) < 1)):
+      raise ValueError("shaping must be finite, with kappa > 0 and abs(delta) < 1")
+    return (kappa, np.arcsin(delta), a_shift,
+            rderivs[0], rderivs[1]/np.sqrt(1 - delta**2), rderivs[2])
 
   @property
   def F(self):
@@ -66,38 +100,51 @@ class MillerGeometry:
 
   def R_omp_at_r(self, r):
     """Map minor radius r to outboard midplane major radius [m]."""
-    r = np.asarray(r)
-    return self.Rmajor_axis - self.a_shift * r*r / (2*self.Rmajor_axis) + r
+    r = np.asarray(r, dtype=float)
+    a_shift = self.a_shift(r) if callable(self.a_shift) else self.a_shift
+    return self.Rmajor_axis - a_shift * r*r / (2*self.Rmajor_axis) + r
 
   def r_at_R_omp(self, R_omp):
     """Invert the increasing outboard branch, stably also at zero shift."""
-    offset = np.asarray(R_omp) - self.Rmajor_axis
-    disc = 1 - 2*self.a_shift*offset/self.Rmajor_axis
-    if np.any(~np.isfinite(offset)) or np.any(offset < 0) or np.any(disc <= 0):
-      raise ValueError("R_omp must lie on the increasing branch above Rmajor_axis")
-    return 2*offset / (1 + np.sqrt(disc))
+    offset = np.asarray(R_omp, dtype=float) - self.Rmajor_axis
+    r = offset
+    # Iterate on the shift at the root of the constant-shift map; a constant shift converges at once.
+    for _ in range(1000):
+      a_shift = self.a_shift(r) if callable(self.a_shift) else self.a_shift
+      disc = 1 - 2*a_shift*offset/self.Rmajor_axis
+      if np.any(~np.isfinite(offset)) or np.any(offset < 0) or np.any(~(disc > 0)):
+        break
+      previous, r = r, 2*offset / (1 + np.sqrt(disc))
+      if np.all(np.abs(r-previous) <= 1e-15*r):
+        return r
+    raise ValueError("R_omp must lie on the increasing branch above Rmajor_axis")
 
-  def RZ_at_rtheta(self, r, theta):
+  def RZ_at_rtheta(self, r, theta, r_max=None):
     """Return cylindrical R,Z [m] at minor radius r and poloidal angle theta."""
     r, theta = np.asarray(r), np.asarray(theta)
-    angle = theta + math.asin(self.delta)*np.sin(theta)
-    return (self.Rmajor_axis - self.a_shift*r*r/(2*self.Rmajor_axis) + r*np.cos(angle),
-            self.Zvert_axis + self.kappa*r*np.sin(theta))
+    kappa, eta, a_shift, *_ = self.shape_at_r(r, r_max)
+    angle = theta + eta*np.sin(theta)
+    return (self.Rmajor_axis - a_shift*r*r/(2*self.Rmajor_axis) + r*np.cos(angle),
+            self.Zvert_axis + kappa*r*np.sin(theta))
 
-  def RZ_derivatives_at_rtheta(self, r, theta):
+  def RZ_derivatives_at_rtheta(self, r, theta, r_max=None):
     """Return R_r, R_theta, Z_r, Z_theta; arrays broadcast normally."""
     r, theta = np.asarray(r), np.asarray(theta)
-    angle = theta + math.asin(self.delta)*np.sin(theta)
-    return (-self.a_shift*r/self.Rmajor_axis + np.cos(angle),
-            -r*(1 + math.asin(self.delta)*np.cos(theta))*np.sin(angle),
-            self.kappa*np.sin(theta), self.kappa*r*np.cos(theta))
+    kappa, eta, a_shift, rdkappa, rdeta, rda_shift = self.shape_at_r(r, r_max)
+    angle = theta + eta*np.sin(theta)
+    return (-(a_shift + 0.5*rda_shift)*r/self.Rmajor_axis + np.cos(angle)
+            - rdeta*np.sin(theta)*np.sin(angle),
+            -r*(1 + eta*np.cos(theta))*np.sin(angle),
+            (kappa + rdkappa)*np.sin(theta), kappa*r*np.cos(theta))
 
-  def RZdet_over_r(self, r, theta):
+  def RZdet_over_r(self, r, theta, r_max=None):
     """(R_r Z_theta - R_theta Z_r)/r, including its regular axis limit."""
-    angle = theta + math.asin(self.delta)*np.sin(theta)
-    return self.kappa*((np.cos(angle) - self.a_shift*r/self.Rmajor_axis)*np.cos(theta)
-                       + (1 + math.asin(self.delta)*np.cos(theta))
-                       * np.sin(angle)*np.sin(theta))
+    kappa, eta, a_shift, rdkappa, rdeta, rda_shift = self.shape_at_r(r, r_max)
+    angle = theta + eta*np.sin(theta)
+    R_r = (np.cos(angle) - (a_shift + 0.5*rda_shift)*r/self.Rmajor_axis
+           - rdeta*np.sin(theta)*np.sin(angle))
+    return (kappa*R_r*np.cos(theta)
+            + (kappa + rdkappa)*(1 + eta*np.cos(theta))*np.sin(angle)*np.sin(theta))
 
 
 def load_input(filename):
@@ -121,7 +168,8 @@ def load_input(filename):
 class MillerEquilibrium:
   """Physical flux table plus explicit exterior continuation.
 
-  q is a scalar callback q(R_omp). Rmajor_omp_bounds labels optional simulation
+  q is a signed COCOS 3 scalar callback q(R_omp), finite, nonzero, and of
+  constant sign from axis through guard. Rmajor_omp_bounds labels optional simulation
   surfaces; the physical construction always includes the axis and LCFS.
   """
 
@@ -147,19 +195,23 @@ class MillerEquilibrium:
       self.rminor_required = max(self.a, float(r_bounds[1]))
     self.rminor_guard = self.rminor_required*(1 + guard_fraction)
     self.s_guard = self.rminor_guard**2
+    self.q_sign = None
+    self.q_sign = math.copysign(1.0, self.q_at_r(0))
+    self.psi_sign = math.copysign(1.0, geometry.F)*self.q_sign
     self._validate_surfaces()
     self._build_flux_table()
     self.psi_boundary = float(self.psi_at_r(self.a))
 
   def q_at_r(self, r):
-    """Evaluate q at minor radius r and require a finite positive value."""
+    """Evaluate signed COCOS 3 q; require a finite, nonzero, consistent sign."""
     R_omp = float(self.geometry.R_omp_at_r(r))
     try:
       value = float(self.q(R_omp))
     except Exception as exc:
       raise ValueError(f"q failed at R_omp={R_omp:.16g}: {exc}") from exc
-    if not math.isfinite(value) or value <= 0:
-      raise ValueError(f"q must be finite and positive at R_omp={R_omp:.16g}; got {value}")
+    if (not math.isfinite(value) or value == 0 or
+        (self.q_sign is not None and math.copysign(1.0, value) != self.q_sign)):
+      raise ValueError(f"q must be finite, nonzero, and have its axis sign at R_omp={R_omp:.16g}; got {value}")
     return value
 
   def _validate_surfaces(self):
@@ -168,39 +220,40 @@ class MillerEquilibrium:
     theta = np.linspace(0, 2*np.pi, 1025)
     for radius in np.linspace(0, self.rminor_guard, 257):
       R, _ = g.RZ_at_rtheta(radius, theta)
-      det = g.RZdet_over_r(radius, theta)
+      det = g.RZdet_over_r(radius, theta, self.rminor_guard)
       if np.min(R) <= 0 or np.min(det) <= 0:
         raise ValueError(f"surfaces cross R=0 or fold at minor radius r={radius:.16g}")
-      if 1-g.a_shift*radius/g.Rmajor_axis <= 0:
-        raise ValueError("outboard midplane mapping turns before the guard surface")
       self.q_at_r(radius)
 
   def _flux_derivative(self, s):
-    """Direct quadrature for dpsi/ds; independent of the radial interpolant."""
+    """Quadrature for positive d(psi_hat)/ds; psi = psi_sign*psi_hat."""
     g, radius = self.geometry, math.sqrt(s)
-    triangularity = math.asin(g.delta)
+    kappa, eta, a_shift, rdkappa, rdeta, rda_shift = map(
+        float, g.shape_at_r(radius, self.rminor_guard))
+    center = g.Rmajor_axis - a_shift*s/(2*g.Rmajor_axis)
+    shift_rate = (a_shift + 0.5*rda_shift)*radius/g.Rmajor_axis
 
     def integrand(theta):
       """Return the dimensionless poloidal integrand for the flux derivative."""
       sint, cost = math.sin(theta), math.cos(theta)
-      angle = theta + triangularity*sint
+      angle = theta + eta*sint
       cosa, sina = math.cos(angle), math.sin(angle)
-      R = g.Rmajor_axis - g.a_shift*s/(2*g.Rmajor_axis) + radius*cosa
-      det = g.kappa*((cosa-g.a_shift*radius/g.Rmajor_axis)*cost
-                    + (1+triangularity*cost)*sina*sint)
+      R = center + radius*cosa
+      det = (kappa*(cosa - shift_rate - rdeta*sint*sina)*cost
+             + (kappa + rdkappa)*(1 + eta*cost)*sina*sint)
       return det*g.Rmajor_axis/R  # Dimensionless; finite at the axis.
 
     integral, error = quad(integrand, 0, 2*math.pi, epsabs=self.rtol*0.05,
                            epsrel=self.rtol*0.05, limit=200)
     if error > self.rtol*max(1, abs(integral)):
       raise ValueError(f"poloidal quadrature did not converge at r={radius:.16g}")
-    value = abs(g.F)*integral/(4*math.pi*g.Rmajor_axis*self.q_at_r(radius))
+    value = abs(g.F)*integral/(4*math.pi*g.Rmajor_axis*abs(self.q_at_r(radius)))
     if not math.isfinite(value) or value <= 0:
       raise ValueError("flux derivative must be finite and positive")
     return value
 
   def _build_flux_table(self):
-    """Adaptively tabulate dpsi/ds for s=r^2 and integrate its PCHIP interpolant."""
+    """Adaptively tabulate positive d(psi_hat)/ds for s=r^2 and integrate its PCHIP interpolant."""
     # Triangular surfaces can produce sqrt(s) terms at the axis. Cluster
     # initial samples there and cache unchanged midpoint quadratures.
     evaluate = lru_cache(maxsize=None)(self._flux_derivative)
@@ -218,7 +271,7 @@ class MillerEquilibrium:
         self._derivative = derivative
         self._integral = derivative.antiderivative()
         self.radial_error = float(np.max(errors))
-        self.psi_guard = float(self._integral(self.s_guard))
+        self.psi_guard = self.psi_sign*float(self._integral(self.s_guard))
         return
       if len(nodes)+np.count_nonzero(bad) > 262145:
         break
@@ -234,17 +287,18 @@ class MillerEquilibrium:
     if np.any(~np.isfinite(radius)) or np.any(radius < 0):
       raise ValueError("Minor radius must be finite and nonnegative")
     s = radius**2
-    return self._integral(np.minimum(s, self.s_guard)) + self.g_nodes[-1]*np.maximum(s-self.s_guard, 0)
+    return self.psi_sign*(self._integral(np.minimum(s, self.s_guard))
+                          + self.g_nodes[-1]*np.maximum(s-self.s_guard, 0))
 
   def dpsidr_at_r(self, r):
     """Return the radial flux derivative, including the exterior continuation."""
     radius = np.asarray(r)
-    return 2*radius*self._derivative(np.minimum(radius**2, self.s_guard))
+    return self.psi_sign*2*radius*self._derivative(np.minimum(radius**2, self.s_guard))
 
   def r_at_psi(self, psi):
     """Invert physical flux; do not silently return a background surface."""
-    value = float(psi)
-    if not math.isfinite(value) or not 0 <= value <= self.psi_guard:
+    value = self.psi_sign*float(psi)
+    if not math.isfinite(value) or not 0 <= value <= self.psi_sign*self.psi_guard:
       raise ValueError("psi is outside the physical axis-to-guard interval")
     s = brentq(lambda s: float(self._integral(s))-value, 0, self.s_guard,
                xtol=self.s_guard*1e-14, rtol=1e-14)
@@ -256,63 +310,51 @@ class MillerEquilibrium:
     if radius > self.rminor_guard:
       raise ValueError("R_omp exceeds the physical guard surface")
     flux = float(self.psi_at_r(radius))
+    kappa, eta, a_shift, *_ = self.geometry.shape_at_r(radius)
     return {"R_omp": float(R_omp), "r": radius, "psi": flux,
-            "rho_psi": math.sqrt(flux/self.psi_boundary), "q": self.q_at_r(radius)}
-
-  def _R_uv(self, u, v):
-    """Evaluate major radius using u=r*cos(theta) and v=r*sin(theta)."""
-    radius = np.hypot(u, v)
-    ratio = np.divide(v, radius, out=np.zeros_like(radius), where=radius > 0)
-    angle = math.asin(self.geometry.delta)*ratio
-    return (self.geometry.Rmajor_axis-self.geometry.a_shift*radius**2/(2*self.geometry.Rmajor_axis)
-            + u*np.cos(angle)-v*np.sin(angle))
-
-  def _dR_du(self, u, v):
-    """Evaluate the analytic derivative of R(u,v) with respect to u at fixed v."""
-    radius = np.hypot(u, v)
-    ratio = np.divide(v, radius, out=np.zeros_like(radius), where=radius > 0)
-    angle = math.asin(self.geometry.delta)*ratio
-    angle_deriv = np.divide(-math.asin(self.geometry.delta)*v*u, radius**3,
-                           out=np.zeros_like(radius), where=radius > 0)
-    return (np.cos(angle)-self.geometry.a_shift*u/self.geometry.Rmajor_axis
-            -(u*np.sin(angle)+v*np.cos(angle))*angle_deriv)
+            "rho_psi": math.sqrt(flux/self.psi_boundary), "q": self.q_at_r(radius),
+            "kappa": float(kappa), "delta": math.sin(eta), "a_shift": float(a_shift)}
 
   def rtheta_at_RZ(self, R, Z):
-    """Return r, theta by vectorized bracketed bisection of the analytic map."""
+    """Return r, theta by vectorized bracketed bisection in the surface label r."""
     R, Z = np.broadcast_arrays(np.asarray(R, dtype=float), np.asarray(Z, dtype=float))
     if np.any(~np.isfinite(R)) or np.any(~np.isfinite(Z)) or np.any(R <= 0):
       raise ValueError("R,Z must be finite and R positive")
-    v = (Z-self.geometry.Zvert_axis)/self.geometry.kappa
-    bound = np.full(R.shape, self.rminor_guard)
-    for _ in range(12):
-      needs = (self._R_uv(-bound, v) > R) | (self._R_uv(bound, v) < R)
-      if not np.any(needs):
+    g = self.geometry
+    u = v = np.zeros(R.shape)
+    lo, hi = np.zeros(R.shape), np.full(R.shape, np.inf)
+    # Bracket with the guard, then march outwards with its frozen shape; bisect once bracketed.
+    for _ in range(256):
+      radius = np.where(np.isinf(hi), np.maximum(self.rminor_guard, 1.05*lo), (lo+hi)/2)
+      if np.all((radius == lo) | (radius == hi)):
         break
-      bound = np.where(needs, 1.5*bound, bound)
-    else:
-      raise ValueError("cannot bracket R–Z inverse; reduce the rectangular bounds")
-    for fraction in np.linspace(-1, 1, 65):
-      if np.any(self._dR_du(fraction*bound, v) <= 0):
+      kappa, eta, a_shift, *_ = g.shape_at_r(radius, self.rminor_guard)
+      if np.any(np.abs(a_shift)*radius/g.Rmajor_axis >= 1):
         raise ValueError("R–Z rectangle reaches a folded inverse branch; reduce its bounds")
-    lo, hi = -bound, bound
-    for _ in range(50):
-      mid = (lo+hi)/2
-      left = self._R_uv(mid, v) < R
-      lo, hi = np.where(left, mid, lo), np.where(left, hi, mid)
-    u = (lo+hi)/2
-    radius, theta = np.hypot(u, v), np.arctan2(v, u)
-    forward_R, forward_Z = self.geometry.RZ_at_rtheta(radius, theta)
+      # Auxiliary coordinates u=r*cos(theta), v=r*sin(theta) of the points. They are inside their
+      # surface if hypot(u,v)<r; the surface does not reach the height of points with |v|>r.
+      v_new = (Z-g.Zvert_axis)/kappa
+      beta = eta*np.clip(v_new/radius, -1, 1)
+      center = g.Rmajor_axis - a_shift*radius**2/(2*g.Rmajor_axis)
+      u_new = (R-center+v_new*np.sin(beta))/np.cos(beta)
+      outside = np.hypot(u_new, v_new) > radius
+      lo, hi = np.where(outside, radius, lo), np.where(outside, hi, radius)
+      u, v = np.where(outside, u, u_new), np.where(outside, v, v_new)
+    if np.any(np.isinf(hi)):
+      raise ValueError("cannot bracket R–Z inverse; reduce the rectangular bounds")
+    radius, theta = np.where((R == g.Rmajor_axis) & (Z == g.Zvert_axis), 0, hi), np.arctan2(v, u)
+    forward_R, forward_Z = g.RZ_at_rtheta(radius, theta, self.rminor_guard)
     residual = np.hypot(forward_R-R, forward_Z-Z)
-    if np.any(residual > self.geometry.Rmajor_axis*1e-11):
+    if np.any(residual > g.Rmajor_axis*1e-11):
       index = np.unravel_index(np.argmax(residual), R.shape)
       raise ValueError(f"R–Z inverse failed at ({R[index]}, {Z[index]})")
     return radius, theta
 
   def Bfield_at_rtheta(self, r, theta):
-    """Return cylindrical (B_R, B_Z, B_phi), with B_p tangent to +theta."""
+    """Return cylindrical (B_R, B_Z, B_phi), with signed B_p tangent to psi_sign*theta."""
     R, _ = self.geometry.RZ_at_rtheta(r, theta)
-    _, Rt, _, Zt = self.geometry.RZ_derivatives_at_rtheta(r, theta)
-    det = np.asarray(r)*self.geometry.RZdet_over_r(r, theta)
+    _, Rt, _, Zt = self.geometry.RZ_derivatives_at_rtheta(r, theta, self.rminor_guard)
+    det = np.asarray(r)*self.geometry.RZdet_over_r(r, theta, self.rminor_guard)
     factor = np.divide(self.dpsidr_at_r(r), R*det, out=np.zeros_like(R), where=det != 0)
     return factor*Rt, factor*Zt, self.geometry.F/R
 
@@ -353,7 +395,7 @@ def sample_eqdsk(equilibrium, nr=257, nz=257, RmajorZvert_bounds=None):
   if not np.all(np.isfinite(psi)):
     raise ValueError("nonfinite flux on the R–Z mesh")
   flux_nodes = np.linspace(0, eq.psi_boundary, nr)
-  qpsi = np.sign(g.F)*np.array([eq.q_at_r(eq.r_at_psi(value)) for value in flux_nodes])
+  qpsi = np.array([eq.q_at_r(eq.r_at_psi(value)) for value in flux_nodes])
   boundary = np.column_stack(g.RZ_at_rtheta(eq.a, np.linspace(0, 2*np.pi, 257)))
   return {"R": Rgrid, "Z": Zgrid, "psi": psi, "qpsi": qpsi,
           "boundary": boundary, "exterior": radius > eq.rminor_guard,
@@ -412,7 +454,9 @@ def summary(equilibrium, sampled, source=None):
   """Build JSON metadata describing inputs, coverage, numerics, and radial conversions."""
   eq = equilibrium
   table = [eq.fs_coords_at_R_omp(eq.geometry.R_omp_at_r(radius)) for radius in np.linspace(0, eq.rminor_guard, 129)]
-  return {"generator": "gkeyll_gen_miller_eqdsk", "geometry": asdict(eq.geometry),
+  geometry = {key: "profile of r; see radial_table" if callable(value) else value
+              for key, value in asdict(eq.geometry).items()}
+  return {"generator": "gkeyll_gen_miller_eqdsk", "geometry": geometry,
           "source": source, "psi_axis": 0.0, "psi_boundary": eq.psi_boundary,
           "guard": {"r": eq.rminor_guard, "R_omp": float(eq.geometry.R_omp_at_r(eq.rminor_guard)),
                     "psi": eq.psi_guard},
@@ -424,9 +468,9 @@ def summary(equilibrium, sampled, source=None):
                        "clearance_cells": sampled["clearance_cells"]},
           "RmajorZvert_bounds": [float(sampled[k][i]) for k, i in (("R", 0), ("R", -1), ("Z", 0), ("Z", -1))],
           "exterior_nodes": int(np.count_nonzero(sampled["exterior"])),
-          "conventions": {"equilibrium_cocos": 3, "psi": "poloidal flux / (2*pi), increasing outwards; axis=0",
+          "conventions": {"equilibrium_cocos": 3, "psi": "poloidal flux / (2*pi); axis=0", "psi_sign": eq.psi_sign,
                           "q_argument": "outboard midplane major radius [m]",
-                          "q": "positive input magnitude; signed GEQDSK q follows bmag_axis",
+                          "q": "signed COCOS 3 safety factor, written directly to QPSI",
                           "bmag_axis": "signed toroidal field at the magnetic axis [T]",
                           "exterior": "linear in r^2 beyond guard; not physical coverage",
                           "pressure_and_current": "zero placeholders; not a Grad-Shafranov solution",

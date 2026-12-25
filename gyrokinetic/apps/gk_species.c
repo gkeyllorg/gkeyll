@@ -319,6 +319,7 @@ gk_species_write_dynamic(gkyl_gyrokinetic_app *app, struct gk_species *gks, doub
                               "Distribution function times Jacobians.",
     },
     {.key = "is_fluid", .elem_type = GKYL_MP_BOOL, .bval = gks->is_fluid},
+    {.key = "dt_suggested", .elem_type = GKYL_MP_DOUBLE, .dval = app->dt_suggested_last},
   };
   int io_meta_f_len = sizeof(io_meta_f) / sizeof(io_meta_f[0]);
   int io_meta_len[] = {gks->io_meta_phase_len, app->gk_geom->io_meta_basic_len, io_meta_f_len};

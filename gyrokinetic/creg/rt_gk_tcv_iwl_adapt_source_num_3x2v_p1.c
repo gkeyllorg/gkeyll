@@ -83,8 +83,10 @@ static double
 qsafety(double R, void *ctx)
 {
   // Evaluate the cubic fit to the TCV negative-triangularity q profile (discharge 65130).
-  return ((497.3420166252413 * R - 1408.736172826569) * R + 1331.4134861681464) * R -
-         419.00692601227627;
+  // Signed COCOS 3 q gives CW toroidal and CCW poloidal fields.
+  return -(
+    ((497.3420166252413 * R - 1408.736172826569) * R + 1331.4134861681464) * R - 419.00692601227627
+  );
 }
 
 static double
@@ -111,8 +113,9 @@ source_profile(double t, const double *xn, double *fout, void *ctx)
 {
   // A source Gaussian in the analytic input's radial coordinate and Miller angle.
   const struct source_profile_ctx *src = ctx;
-  double x = rMrlo_at_psi(src->app, xn[0]);
-  double theta = gkyl_gen_miller_eqdsk_theta_at_theta_tok(src->app->equilibrium, xn[2]);
+  double rminor = gkyl_gen_miller_eqdsk_r_at_psi(src->app->equilibrium, xn[0]);
+  double x = rminor - src->app->rminor_LCFS + src->app->x_inner;
+  double theta = gkyl_gen_miller_eqdsk_theta_at_theta_tok(src->app->equilibrium, rminor, xn[2]);
   double dx = (x - src->center[0]) / src->sigma[0];
   // The analytic input wraps parallel Gaussian distances in the IWL domain.
   double dtheta = remainder(theta - src->center[2], src->app->Lz) / src->sigma[2];
