@@ -692,6 +692,8 @@ main(int argc, char **argv)
       },
 
     .time_rate_diagnostics = true,
+    .num_balance_diags = 2,
+    .balance_diags = {GKYL_GK_BALANCE_PARTICLE, GKYL_GK_BALANCE_ENERGY},
   };
 
   // Ions
@@ -774,6 +776,8 @@ main(int argc, char **argv)
       },
 
     .time_rate_diagnostics = true,
+    .num_balance_diags = 2,
+    .balance_diags = {GKYL_GK_BALANCE_PARTICLE, GKYL_GK_BALANCE_ENERGY},
   };
 
   struct gkyl_poisson_bias_line target_corner_bcs[] = {
@@ -857,6 +861,8 @@ main(int argc, char **argv)
         .num_attributes = sizeof(additional_metadata) / sizeof(additional_metadata[0]),
         .attributes = additional_metadata,
       },
+    .diagnostics =
+      {.num_balance_diags = 2, .balance_diags = {GKYL_GK_BALANCE_PARTICLE, GKYL_GK_BALANCE_ENERGY}},
   };
 
   // Set app output name from the executable name (argv[0]).
