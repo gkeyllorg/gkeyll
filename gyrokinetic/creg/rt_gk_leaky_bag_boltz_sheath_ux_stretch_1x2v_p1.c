@@ -272,6 +272,7 @@ main(int argc, char **argv)
     .electron_mass = ctx.mass_ion,
     .electron_charge = -ctx.charge_ion,
     .electron_temp = ctx.Ti,
+    .time_rate_diagnostics = true,
   };
 
   // Gyrokinetic app.

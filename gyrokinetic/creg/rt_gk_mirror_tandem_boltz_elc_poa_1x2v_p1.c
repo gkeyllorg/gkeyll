@@ -655,6 +655,7 @@ run_phase(
     .electron_temp = ctx->Te0,
     .polarization_bmag = ctx->B_p,
     .is_static = pparams->is_static_field,
+    .time_rate_diagnostics = true,
   };
   struct gkyl_gyrokinetic_positivity positivity_inp = {
     .type = pparams->is_positivity_enabled ? GKYL_GK_POSITIVITY_SHIFT : GKYL_GK_POSITIVITY_NONE,
@@ -805,6 +806,11 @@ main(int argc, char **argv)
             .ctx_upar = &ctx,
             .ctx_temp = &ctx,
           },
+        .diagnostics =
+          {
+            .num_integrated_diag_moments = 1,
+            .integrated_diag_moments = {GKYL_F_MOMENT_HAMILTONIAN},
+          },
       },
 
     .time_rate_multiplier =
@@ -828,6 +834,16 @@ main(int argc, char **argv)
     .num_diag_moments = 4,
     .diag_moments =
       {GKYL_F_MOMENT_M1, GKYL_F_MOMENT_M2PAR, GKYL_F_MOMENT_M2PERP, GKYL_F_MOMENT_BIMAXWELLIAN},
+
+    .num_integrated_diag_moments = 2,
+    .integrated_diag_moments = {GKYL_F_MOMENT_M0M1M2PARM2PERP, GKYL_F_MOMENT_HAMILTONIAN},
+
+    .boundary_flux_diagnostics =
+      {.num_integrated_diag_moments = 1, .integrated_diag_moments = {GKYL_F_MOMENT_HAMILTONIAN}},
+
+    .time_rate_diagnostics = true,
+    .num_balance_diags = 2,
+    .balance_diags = {GKYL_GK_BALANCE_PARTICLE, GKYL_GK_BALANCE_ENERGY},
   };
 
   struct gkyl_gyrokinetic_field field = {
@@ -836,6 +852,7 @@ main(int argc, char **argv)
     .electron_charge = ctx.qe,
     .electron_temp = ctx.Te0,
     .is_static = false, // So solvers are allocated.
+    .time_rate_diagnostics = true,
   };
 
   // GK app

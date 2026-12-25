@@ -559,7 +559,12 @@ main(int argc, char **argv)
     .num_balance_diags = 2,
     .balance_diags = {GKYL_GK_BALANCE_PARTICLE, GKYL_GK_BALANCE_ENERGY},
     .boundary_flux_diagnostics =
-      {.num_integrated_diag_moments = 1, .integrated_diag_moments = {GKYL_F_MOMENT_HAMILTONIAN}},
+      {
+        .num_diag_moments = 1,
+        .diag_moments = {GKYL_F_MOMENT_HAMILTONIAN},
+        .num_integrated_diag_moments = 1,
+        .integrated_diag_moments = {GKYL_F_MOMENT_HAMILTONIAN},
+      },
 
     .num_diag_moments = 7,
     .diag_moments =
@@ -670,7 +675,12 @@ main(int argc, char **argv)
     .num_balance_diags = 2,
     .balance_diags = {GKYL_GK_BALANCE_PARTICLE, GKYL_GK_BALANCE_ENERGY},
     .boundary_flux_diagnostics =
-      {.num_integrated_diag_moments = 1, .integrated_diag_moments = {GKYL_F_MOMENT_HAMILTONIAN}},
+      {
+        .num_diag_moments = 1,
+        .diag_moments = {GKYL_F_MOMENT_HAMILTONIAN},
+        .num_integrated_diag_moments = 1,
+        .integrated_diag_moments = {GKYL_F_MOMENT_HAMILTONIAN},
+      },
 
     .duplicate_across_blocks = true,
     .blocks = ion_blocks,
@@ -680,7 +690,10 @@ main(int argc, char **argv)
 
   // Field object
   struct gkyl_gyrokinetic_multib_field_pb field_blocks[1];
-  field_blocks[0] = (struct gkyl_gyrokinetic_multib_field_pb){.polarization_bmag = 2.51};
+  field_blocks[0] = (struct gkyl_gyrokinetic_multib_field_pb){
+    .polarization_bmag = 2.51,
+    .time_rate_diagnostics = true,
+  };
 
   struct gkyl_gyrokinetic_bc field_phys_bcs[] = {
     // block 1 BCs

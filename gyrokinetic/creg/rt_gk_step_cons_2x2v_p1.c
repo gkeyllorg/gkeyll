@@ -459,6 +459,8 @@ main(int argc, char **argv)
 
     .boundary_flux_diagnostics =
       {
+        .num_diag_moments = 1,
+        .diag_moments = {GKYL_F_MOMENT_HAMILTONIAN},
         .num_integrated_diag_moments = 1,
         .integrated_diag_moments = {GKYL_F_MOMENT_M0M1M2PARM2PERP},
       },
@@ -591,7 +593,8 @@ main(int argc, char **argv)
 
     .boundary_flux_diagnostics =
       {
-        .num_diag_moments = 0,
+        .num_diag_moments = 1,
+        .diag_moments = {GKYL_F_MOMENT_HAMILTONIAN},
         .num_integrated_diag_moments = 1,
         .integrated_diag_moments = {GKYL_F_MOMENT_M0M1M2PARM2PERP},
       },
@@ -680,6 +683,13 @@ main(int argc, char **argv)
 
     .num_diag_moments = 4,
     .diag_moments = {GKYL_F_MOMENT_M0, GKYL_F_MOMENT_M1, GKYL_F_MOMENT_M2, GKYL_F_MOMENT_LTE},
+
+    .boundary_flux_diagnostics =
+      {.num_integrated_diag_moments = 1, .integrated_diag_moments = {GKYL_F_MOMENT_M0M1M2}},
+
+    .time_rate_diagnostics = true,
+    .num_balance_diags = 2,
+    .balance_diags = {GKYL_GK_BALANCE_PARTICLE, GKYL_GK_BALANCE_ENERGY},
   };
 
   // Field.

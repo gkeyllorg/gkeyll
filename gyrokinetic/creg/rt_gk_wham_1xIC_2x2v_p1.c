@@ -638,6 +638,11 @@ main(int argc, char **argv)
               .ctx_temp = &ctx,
               .temp = eval_temp_elc_source,
             },
+          .diagnostics =
+            {
+              .num_integrated_diag_moments = 1,
+              .integrated_diag_moments = {GKYL_F_MOMENT_HAMILTONIAN},
+            },
         },
 
       .bcs =
@@ -660,6 +665,14 @@ main(int argc, char **argv)
       .diag_moments =
         {GKYL_F_MOMENT_BIMAXWELLIAN, GKYL_F_MOMENT_M0, GKYL_F_MOMENT_M1, GKYL_F_MOMENT_M2,
          GKYL_F_MOMENT_M2PAR, GKYL_F_MOMENT_M2PERP, GKYL_F_MOMENT_M3PAR, GKYL_F_MOMENT_M3PERP},
+
+      .num_integrated_diag_moments = 2,
+      .integrated_diag_moments = {GKYL_F_MOMENT_M0M1M2PARM2PERP, GKYL_F_MOMENT_HAMILTONIAN},
+
+      .boundary_flux_diagnostics =
+        {.num_integrated_diag_moments = 1, .integrated_diag_moments = {GKYL_F_MOMENT_HAMILTONIAN}},
+
+      .time_rate_diagnostics = true,
 
       .num_balance_diags = 2,
       .balance_diags = {GKYL_GK_BALANCE_PARTICLE, GKYL_GK_BALANCE_ENERGY},
@@ -722,6 +735,11 @@ main(int argc, char **argv)
               .ctx_temp = &ctx,
               .temp = eval_temp_ion_source,
             },
+          .diagnostics =
+            {
+              .num_integrated_diag_moments = 1,
+              .integrated_diag_moments = {GKYL_F_MOMENT_HAMILTONIAN},
+            },
         },
 
       .bcs =
@@ -745,6 +763,14 @@ main(int argc, char **argv)
         {GKYL_F_MOMENT_BIMAXWELLIAN, GKYL_F_MOMENT_M0, GKYL_F_MOMENT_M1, GKYL_F_MOMENT_M2,
          GKYL_F_MOMENT_M2PAR, GKYL_F_MOMENT_M2PERP, GKYL_F_MOMENT_M3PAR, GKYL_F_MOMENT_M3PERP},
 
+      .num_integrated_diag_moments = 2,
+      .integrated_diag_moments = {GKYL_F_MOMENT_M0M1M2PARM2PERP, GKYL_F_MOMENT_HAMILTONIAN},
+
+      .boundary_flux_diagnostics =
+        {.num_integrated_diag_moments = 1, .integrated_diag_moments = {GKYL_F_MOMENT_HAMILTONIAN}},
+
+      .time_rate_diagnostics = true,
+
       .num_balance_diags = 2,
       .balance_diags = {GKYL_GK_BALANCE_PARTICLE, GKYL_GK_BALANCE_ENERGY},
     };
@@ -752,6 +778,7 @@ main(int argc, char **argv)
     struct gkyl_gyrokinetic_field field = {
       .polarization_bmag = ctx.B_p,
       .kperpSq = pow(ctx.kperp, 2.),
+      .time_rate_diagnostics = true,
     };
 
     struct gkyl_mirror_geo_grid_inp grid_inp = {
@@ -866,6 +893,11 @@ main(int argc, char **argv)
               .ctx_temp = &ctx,
               .temp = eval_temp_elc_source,
             },
+          .diagnostics =
+            {
+              .num_integrated_diag_moments = 1,
+              .integrated_diag_moments = {GKYL_F_MOMENT_HAMILTONIAN},
+            },
         },
 
       .bcs =
@@ -880,6 +912,19 @@ main(int argc, char **argv)
       .diag_moments =
         {GKYL_F_MOMENT_BIMAXWELLIAN, GKYL_F_MOMENT_M0, GKYL_F_MOMENT_M1, GKYL_F_MOMENT_M2,
          GKYL_F_MOMENT_M2PAR, GKYL_F_MOMENT_M2PERP, GKYL_F_MOMENT_M3PAR, GKYL_F_MOMENT_M3PERP},
+
+      .num_integrated_diag_moments = 2,
+      .integrated_diag_moments = {GKYL_F_MOMENT_M0M1M2PARM2PERP, GKYL_F_MOMENT_HAMILTONIAN},
+
+      .boundary_flux_diagnostics =
+        {
+          .num_diag_moments = 1,
+          .diag_moments = {GKYL_F_MOMENT_HAMILTONIAN},
+          .num_integrated_diag_moments = 1,
+          .integrated_diag_moments = {GKYL_F_MOMENT_HAMILTONIAN},
+        },
+
+      .time_rate_diagnostics = true,
 
       .num_balance_diags = 2,
       .balance_diags = {GKYL_GK_BALANCE_PARTICLE, GKYL_GK_BALANCE_ENERGY},
@@ -936,6 +981,11 @@ main(int argc, char **argv)
               .ctx_temp = &ctx,
               .temp = eval_temp_ion_source,
             },
+          .diagnostics =
+            {
+              .num_integrated_diag_moments = 1,
+              .integrated_diag_moments = {GKYL_F_MOMENT_HAMILTONIAN},
+            },
         },
 
       .bcs =
@@ -951,6 +1001,19 @@ main(int argc, char **argv)
         {GKYL_F_MOMENT_BIMAXWELLIAN, GKYL_F_MOMENT_M0, GKYL_F_MOMENT_M1, GKYL_F_MOMENT_M2,
          GKYL_F_MOMENT_M2PAR, GKYL_F_MOMENT_M2PERP, GKYL_F_MOMENT_M3PAR, GKYL_F_MOMENT_M3PERP},
 
+      .num_integrated_diag_moments = 2,
+      .integrated_diag_moments = {GKYL_F_MOMENT_M0M1M2PARM2PERP, GKYL_F_MOMENT_HAMILTONIAN},
+
+      .boundary_flux_diagnostics =
+        {
+          .num_diag_moments = 1,
+          .diag_moments = {GKYL_F_MOMENT_HAMILTONIAN},
+          .num_integrated_diag_moments = 1,
+          .integrated_diag_moments = {GKYL_F_MOMENT_HAMILTONIAN},
+        },
+
+      .time_rate_diagnostics = true,
+
       .num_balance_diags = 2,
       .balance_diags = {GKYL_GK_BALANCE_PARTICLE, GKYL_GK_BALANCE_ENERGY},
     };
@@ -962,6 +1025,7 @@ main(int argc, char **argv)
           {.dir = 0, .edge = GKYL_LOWER_EDGE, .type = GKYL_BC_GK_FIELD_NEUMANN, .value = {0.0}},
           {.dir = 0, .edge = GKYL_UPPER_EDGE, .type = GKYL_BC_GK_FIELD_DIRICHLET, .value = {0.0}},
         },
+      .time_rate_diagnostics = true,
     };
 
     struct gkyl_mirror_geo_grid_inp grid_inp = {
@@ -987,6 +1051,12 @@ main(int argc, char **argv)
 
       .num_periodic_dir = 0,
       .periodic_dirs = {},
+
+      .diagnostics =
+        {
+          .num_balance_diags = 2,
+          .balance_diags = {GKYL_GK_BALANCE_PARTICLE, GKYL_GK_BALANCE_ENERGY},
+        },
 
       .num_species = 2,
       .species = {elc, ion},
