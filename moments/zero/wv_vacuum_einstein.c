@@ -281,6 +281,22 @@ qfluct_roe_l(
   }
 }
 
+// Joint limiter of the waves of the Roe flux: each of gamma_ij, alpha, K_ij, D_kij, A_k, V_i,
+// beta^i, B_k^i and, under the Z4 evolution, Theta takes one factor for all ten waves (a tensor as
+// one variable, so that the factor does not depend on the frame).
+static void
+roe_limiter(
+  const struct gkyl_wv_eqn *eqn, wv_limiter_func_t limiter, int type, const double *wavesl,
+  const double *waves, const double *wavesr, double *waves_out
+)
+{
+  const int var_start[10] = {0, 9, 10, 19, 46, 49, 52, 55, 64, 65};
+  int num_vars = eqn->num_equations == 65 ? 9 : 8;
+  gkyl_wv_eqn_joint_limit_vars(
+    num_vars, var_start, eqn->num_waves, limiter, type, wavesl, waves, wavesr, waves_out
+  );
+}
+
 static double
 flux_jump(const struct gkyl_wv_eqn *eqn, const double *ql, const double *qr, double *flux_jump)
 {
@@ -1135,7 +1151,9 @@ gkyl_wv_vacuum_einstein_inew(const struct gkyl_wv_vacuum_einstein_inp *inp)
   GKYL_CLEAR_CU_ALLOC(vacuum_einstein->eqn.flags);
   vacuum_einstein->eqn.set_face_geom_func = 0;
   vacuum_einstein->eqn.flux_func = 0;
-  vacuum_einstein->eqn.lax_limiter_func = 0;
+  // The waves of the Roe flux are limited jointly; those of HLL and Lax one by one.
+  vacuum_einstein->eqn.joint_limiter_func =
+    inp->rp_type == WV_VACUUM_EINSTEIN_RP_ROE ? roe_limiter : 0;
   vacuum_einstein->eqn.limiter_weights_func = 0;
   vacuum_einstein->eqn.ref_count = gkyl_ref_count_init(gkyl_vacuum_einstein_free);
   vacuum_einstein->eqn.on_dev =

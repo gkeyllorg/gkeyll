@@ -309,27 +309,35 @@ wave_prop_limiter(double r, int type)
   return limiter_function(r, type);
 }
 
-// The waves are those of a Lax flux: the equation limits them jointly from the waves of the two
-// neighbouring faces before those are limited (wl holds the waves of the lower face as the solver
-// gave them, wc those of the face).
+// The equation limits all the waves of each face together, one factor per variable for every wave,
+// from the waves of the two neighbouring faces before those are limited (wl, wc and wr hold the
+// waves of the lower face, the face and the upper face as the solver gave them). It takes all
+// num_waves of its waves: those past the mwaves of the flux (two under the low-order flux) are
+// zero.
 static void
-limit_waves_lax(
+limit_waves_joint(
   const gkyl_wave_prop *wv, int mwaves, const struct gkyl_range *slice_range, int lower, int upper,
   struct gkyl_array *waves, const struct gkyl_array *speed
 )
 {
-  int meqn = wv->equation->num_equations;
-  double wbuf[2][meqn * mwaves];
-  double *wl = wbuf[0], *wc = wbuf[1];
+  int meqn = wv->equation->num_equations, num_waves = wv->equation->num_waves;
+  double wbuf[3][meqn * num_waves];
+  for (int b = 0; b < 3; ++b) {
+    for (int m = 0; m < meqn * num_waves; ++m) {
+      wbuf[b][m] = 0.0;
+    }
+  }
+  double *wl = wbuf[0], *wc = wbuf[1], *wr = wbuf[2];
   copy_wv_vec(meqn * mwaves, wl, gkyl_array_cfetch(waves, gkyl_ridx(*slice_range, lower - 1)));
+  copy_wv_vec(meqn * mwaves, wc, gkyl_array_cfetch(waves, gkyl_ridx(*slice_range, lower)));
   for (int i = lower; i <= upper; ++i) {
     double *GKYL_RESTRICT wi = gkyl_array_fetch(waves, gkyl_ridx(*slice_range, i));
-    const double *GKYL_RESTRICT wi1 = gkyl_array_cfetch(waves, gkyl_ridx(*slice_range, i + 1));
-    copy_wv_vec(meqn * mwaves, wc, wi);
-    wv->equation->lax_limiter_func(wv->equation, wave_prop_limiter, wv->limiter, wl, wc, wi1, wi);
+    copy_wv_vec(meqn * mwaves, wr, gkyl_array_cfetch(waves, gkyl_ridx(*slice_range, i + 1)));
+    wv->equation->joint_limiter_func(wv->equation, wave_prop_limiter, wv->limiter, wl, wc, wr, wi);
     double *wt = wl;
     wl = wc;
-    wc = wt;
+    wc = wr;
+    wr = wt;
   }
 }
 
@@ -482,8 +490,8 @@ gkyl_wave_prop_new(const struct gkyl_wave_prop_inp *winp)
     winp->equation->limiter_weights_func(winp->equation, up->limiter_weights);
     up->limit_waves = limit_waves_weighted;
   }
-  if (winp->equation->lax_limiter_func) {
-    up->limit_waves = limit_waves_lax;
+  if (winp->equation->joint_limiter_func) {
+    up->limit_waves = limit_waves_joint;
   }
 
   up->geom = gkyl_wave_geom_acquire(winp->geom);

@@ -74,7 +74,7 @@ gkyl_wv_sr_ultra_rel_euler_cu_dev_inew(const struct gkyl_wv_sr_ultra_rel_euler_i
   GKYL_SET_CU_ALLOC(sr_ultra_rel_euler->eqn.flags);
   sr_ultra_rel_euler->eqn.set_face_geom_func = 0;
   sr_ultra_rel_euler->eqn.flux_func = 0;
-  sr_ultra_rel_euler->eqn.lax_limiter_func = 0;
+  sr_ultra_rel_euler->eqn.joint_limiter_func = 0;
   sr_ultra_rel_euler->eqn.limiter_weights_func = 0;
   sr_ultra_rel_euler->eqn.ref_count = gkyl_ref_count_init(gkyl_wv_sr_ultra_rel_euler_free);
 

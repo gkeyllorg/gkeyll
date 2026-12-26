@@ -875,7 +875,7 @@ test_lax_limiter(void)
 {
   for (int r = 0; r < NUM_RP; ++r) {
     struct gkyl_wv_eqn *eqn = gr_mhd_new(gr_rps[r], GKYL_MHD_DIVB_GLM, 0.9);
-    TEST_CHECK((eqn->lax_limiter_func != 0) == (gr_rps[r] == WV_GR_MHD_RP_LAX));
+    TEST_CHECK((eqn->joint_limiter_func != 0) == (gr_rps[r] == WV_GR_MHD_RP_LAX));
     gkyl_wv_eqn_release(eqn);
   }
   struct gkyl_wv_eqn *lax = gr_mhd_new(WV_GR_MHD_RP_LAX, GKYL_MHD_DIVB_GLM, 0.9);
@@ -897,7 +897,7 @@ test_lax_limiter(void)
       wavesr[9 * w + i] = fac_r[i] * waves[9 * w + i];
     }
   }
-  lax->lax_limiter_func(lax, minmod_limiter, 0, wavesl, waves, wavesr, out);
+  lax->joint_limiter_func(lax, minmod_limiter, 0, wavesl, waves, wavesr, out);
   double fac[9] = {0.0, 0.5, 0.5, 0.5, 1.0, 0.25, 0.25, 0.25, 0.25};
   for (int w = 0; w < 4; ++w) {
     for (int i = 0; i < 9; ++i) {

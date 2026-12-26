@@ -320,8 +320,8 @@ test_lax_limiter(void)
   struct gkyl_wv_eqn *hllc = new_gr(WV_GR_EULER_RP_HLLC);
   struct gkyl_wv_eqn *hll = new_gr(WV_GR_EULER_RP_HLL);
   struct gkyl_wv_eqn *lax = new_gr(WV_GR_EULER_RP_LAX);
-  TEST_CHECK(hllc->lax_limiter_func == 0 && hll->lax_limiter_func == 0);
-  TEST_CHECK(lax->lax_limiter_func != 0);
+  TEST_CHECK(hllc->joint_limiter_func == 0 && hll->joint_limiter_func == 0);
+  TEST_CHECK(lax->joint_limiter_func != 0);
 
   // Waves of the face and of its two neighbours. D: the waves of the lower face are -0.5 times
   // those of the face (factor 0). Momentum: the waves of the lower face are 0.5 times those of
@@ -338,7 +338,7 @@ test_lax_limiter(void)
       wavesr[5 * w + i] = fac_r[i] * waves[5 * w + i];
     }
   }
-  lax->lax_limiter_func(lax, minmod_limiter, 0, wavesl, waves, wavesr, out);
+  lax->joint_limiter_func(lax, minmod_limiter, 0, wavesl, waves, wavesr, out);
   double fac[5] = {0.0, 0.5, 0.5, 0.5, 0.25};
   for (int w = 0; w < 2; ++w) {
     for (int i = 0; i < 5; ++i) {

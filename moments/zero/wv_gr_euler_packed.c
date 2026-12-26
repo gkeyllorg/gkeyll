@@ -397,7 +397,9 @@ gkyl_gr_euler_packed_inv_spatial_metric(const double q[71], double ***inv_spatia
 }
 
 void
-gkyl_gr_euler_packed_stress_energy_tensor(double gas_gamma, const double q[71], double ***stress_energy)
+gkyl_gr_euler_packed_stress_energy_tensor(
+  double gas_gamma, const double q[71], double ***stress_energy
+)
 {
   double v[71] = {0.0};
   gkyl_gr_euler_packed_prim_vars(gas_gamma, q, v);
@@ -2082,7 +2084,8 @@ gkyl_gr_euler_packed_free(const struct gkyl_ref_count *ref)
 
   if (gkyl_wv_eqn_is_cu_dev(base)) {
     // Free inner on_dev object.
-    struct wv_gr_euler_packed *gr_euler = container_of(base->on_dev, struct wv_gr_euler_packed, eqn);
+    struct wv_gr_euler_packed *gr_euler =
+      container_of(base->on_dev, struct wv_gr_euler_packed, eqn);
     gkyl_cu_free(gr_euler);
   }
 
@@ -2155,7 +2158,7 @@ gkyl_wv_gr_euler_packed_inew(const struct gkyl_wv_gr_euler_packed_inp *inp)
   GKYL_CLEAR_CU_ALLOC(gr_euler->eqn.flags);
   gr_euler->eqn.set_face_geom_func = 0;
   gr_euler->eqn.flux_func = 0;
-  gr_euler->eqn.lax_limiter_func = 0;
+  gr_euler->eqn.joint_limiter_func = 0;
   gr_euler->eqn.limiter_weights_func = 0;
   gr_euler->eqn.ref_count = gkyl_ref_count_init(gkyl_gr_euler_packed_free);
   gr_euler->eqn.on_dev = &gr_euler->eqn; // On the CPU, the equation object points to itself.

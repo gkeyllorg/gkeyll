@@ -392,6 +392,96 @@ test_wv_vacuum_einstein_roe(void)
   gkyl_wv_eqn_release(eqn);
 }
 
+static double
+minmod_limiter(double r, int type)
+{
+  return fmax(0.0, fmin(1.0, r));
+}
+
+// Joint limiter of the waves: present for the Roe solver only; each variable (gamma_ij, alpha,
+// K_ij, D_kij, A_k, V_i, beta^i, B_k^i and, under the Z4 evolution, Theta) takes its own factor,
+// on all ten waves, from the projections of its waves on those of the neighbouring faces, also
+// when its waves sum to zero.
+static void
+test_wv_vacuum_einstein_roe_limiter(void)
+{
+  enum gkyl_wv_vacuum_einstein_rp others[2] = {WV_VACUUM_EINSTEIN_RP_HLL, WV_VACUUM_EINSTEIN_RP_LAX};
+  for (int r = 0; r < 2; ++r) {
+    struct gkyl_wv_eqn *eqn = gkyl_wv_vacuum_einstein_inew(&(struct gkyl_wv_vacuum_einstein_inp){
+      .spacetime_slicing = GKYL_1PLUSLOG_SLICING,
+      .spacetime_evolution = GKYL_EINSTEIN_EVOLUTION,
+      .rp_type = others[r],
+    });
+    TEST_CHECK(eqn->joint_limiter_func == 0);
+    gkyl_wv_eqn_release(eqn);
+  }
+
+  // Factors of the waves of the lower and upper faces relative to those of the face, per variable,
+  // and the factor of the minmod limiter that results (zero, the smaller one, at most 1). The
+  // waves of the lower face of D_kij also have a part with no projection on those of the face; the
+  // waves of alpha sum to zero.
+  const int var_start[10] = {0, 9, 10, 19, 46, 49, 52, 55, 64, 65};
+  double fac_l[9] = {-0.5, 0.5, 3.0, 0.25, 2.0, 1.0, 0.6, 1.5, 0.3};
+  double fac_r[9] = {2.0, 2.0, 2.0, 1.0, 0.75, 0.1, 0.6, 0.4, -1.0};
+  double fac[9] = {0.0, 0.5, 1.0, 0.25, 0.75, 0.1, 0.6, 0.4, 0.0};
+  enum gkyl_spacetime_evolution evolutions[2] = {GKYL_EINSTEIN_EVOLUTION, GKYL_Z4_EVOLUTION};
+  uint64_t seed = 77;
+  for (int e = 0; e < 2; ++e) {
+    struct gkyl_wv_eqn *eqn = gkyl_wv_vacuum_einstein_inew(&(struct gkyl_wv_vacuum_einstein_inp){
+      .spacetime_slicing = GKYL_1PLUSLOG_SLICING,
+      .spacetime_evolution = evolutions[e],
+      .rp_type = WV_VACUUM_EINSTEIN_RP_ROE,
+    });
+    TEST_CHECK(eqn->joint_limiter_func != 0);
+    int meqn = eqn->num_equations, num_vars = meqn == 65 ? 9 : 8;
+
+    double waves[10 * MAXQ], orth[10 * MAXQ], wavesl[10 * MAXQ], wavesr[10 * MAXQ];
+    double out[10 * MAXQ];
+    for (int i = 0; i < 10 * meqn; ++i) {
+      waves[i] = rand_unit(&seed);
+      orth[i] = 0.0;
+    }
+    waves[9 * meqn + 9] = 0.0;
+    for (int w = 0; w < 9; ++w) {
+      waves[9 * meqn + 9] -= waves[w * meqn + 9];
+    }
+    // A part of the waves of D_kij orthogonal to them.
+    double dot = 0.0, norm2 = 0.0;
+    for (int w = 0; w < 10; ++w) {
+      for (int c = 19; c < 46; ++c) {
+        orth[w * meqn + c] = rand_unit(&seed);
+        dot += orth[w * meqn + c] * waves[w * meqn + c];
+        norm2 += waves[w * meqn + c] * waves[w * meqn + c];
+      }
+    }
+    for (int w = 0; w < 10; ++w) {
+      for (int c = 19; c < 46; ++c) {
+        orth[w * meqn + c] -= dot / norm2 * waves[w * meqn + c];
+      }
+    }
+    for (int b = 0; b < num_vars; ++b) {
+      for (int w = 0; w < 10; ++w) {
+        for (int c = var_start[b]; c < var_start[b + 1]; ++c) {
+          wavesl[w * meqn + c] = fac_l[b] * waves[w * meqn + c] + orth[w * meqn + c];
+          wavesr[w * meqn + c] = fac_r[b] * waves[w * meqn + c];
+        }
+      }
+    }
+    eqn->joint_limiter_func(eqn, minmod_limiter, 0, wavesl, waves, wavesr, out);
+    for (int b = 0; b < num_vars; ++b) {
+      double err = 0.0;
+      for (int w = 0; w < 10; ++w) {
+        for (int c = var_start[b]; c < var_start[b + 1]; ++c) {
+          err = fmax(err, fabs(out[w * meqn + c] - fac[b] * waves[w * meqn + c]));
+        }
+      }
+      TEST_CHECK(err < 1.0e-14);
+      TEST_MSG("evolution %d, variable %d: off the factor %g by %g", e, b, fac[b], err);
+    }
+    gkyl_wv_eqn_release(eqn);
+  }
+}
+
 // The ghost state of a characteristic edge holds, in the decomposition at the skin state, the
 // amplitudes of qout - qskin for the fields that leave through the face, those of qin - qskin for
 // the fields that enter and none for the fields of speed 0, at both edges; a wave that leaves
@@ -551,6 +641,7 @@ TEST_LIST = {
   {"roe_common_coefficients", test_roe_common_coefficients},
   {"roe_equal_and_excised", test_roe_equal_and_excised},
   {"wv_vacuum_einstein_roe", test_wv_vacuum_einstein_roe},
+  {"wv_vacuum_einstein_roe_limiter", test_wv_vacuum_einstein_roe_limiter},
   {"characteristic_ghost", test_characteristic_ghost},
   {"wv_vacuum_einstein_characteristic_ghost", test_wv_vacuum_einstein_characteristic_ghost},
   {NULL, NULL}

@@ -603,7 +603,7 @@ gr_mhd_lax_limiter(
 )
 {
   const int var_start[5] = {0, 1, 4, 5, 9};
-  gkyl_wv_eqn_lax_limit_vars(
+  gkyl_wv_eqn_joint_limit_vars(
     4, var_start, eqn->num_waves, limiter, type, wavesl, waves, wavesr, waves_out
   );
 }
@@ -671,7 +671,7 @@ wv_gr_mhd_set_funcs(struct wv_gr_mhd *gr)
   eqn->set_face_geom_func = gr_mhd_set_face_geom;
   eqn->flux_func = gr_mhd_flux;
   // The waves of the Lax flux are limited jointly; those of the other solvers one by one.
-  eqn->lax_limiter_func = gr->rp_type == WV_GR_MHD_RP_LAX ? gr_mhd_lax_limiter : 0;
+  eqn->joint_limiter_func = gr->rp_type == WV_GR_MHD_RP_LAX ? gr_mhd_lax_limiter : 0;
   eqn->limiter_weights_func = 0;
 }
 

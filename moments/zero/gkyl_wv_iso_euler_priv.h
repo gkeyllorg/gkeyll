@@ -395,7 +395,7 @@ iso_euler_set_funcs(struct gkyl_wv_eqn *eqn, enum gkyl_wv_iso_euler_rp rp_type)
 
   eqn->set_face_geom_func = 0;
   eqn->flux_func = 0;
-  eqn->lax_limiter_func = 0;
+  eqn->joint_limiter_func = 0;
   eqn->limiter_weights_func = 0;
 }
 

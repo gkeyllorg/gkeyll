@@ -726,7 +726,7 @@ gr_ultra_rel_euler_lax_limiter(
 )
 {
   const int var_start[3] = {0, 1, 4};
-  gkyl_wv_eqn_lax_limit_vars(
+  gkyl_wv_eqn_joint_limit_vars(
     2, var_start, eqn->num_waves, limiter, type, wavesl, waves, wavesr, waves_out
   );
 }
@@ -802,8 +802,8 @@ gr_ultra_rel_euler_set_funcs(
   eqn->set_face_geom_func = gr_ultra_rel_euler_set_face_geom;
   eqn->flux_func = gr_ultra_rel_euler_flux;
   // The waves of the Lax flux are limited jointly; those of HLLC and HLL one by one.
-  eqn->lax_limiter_func = rp_type == WV_GR_ULTRA_REL_EULER_RP_LAX ? gr_ultra_rel_euler_lax_limiter :
-                                                                    0;
+  eqn->joint_limiter_func =
+    rp_type == WV_GR_ULTRA_REL_EULER_RP_LAX ? gr_ultra_rel_euler_lax_limiter : 0;
   eqn->limiter_weights_func = 0;
 }
 

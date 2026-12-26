@@ -74,7 +74,7 @@ gkyl_wv_euler_cu_dev_inew(const struct gkyl_wv_euler_inp *inp)
   GKYL_SET_CU_ALLOC(euler->eqn.flags);
   euler->eqn.set_face_geom_func = 0;
   euler->eqn.flux_func = 0;
-  euler->eqn.lax_limiter_func = 0;
+  euler->eqn.joint_limiter_func = 0;
   euler->eqn.limiter_weights_func = 0;
   euler->eqn.ref_count = gkyl_ref_count_init(gkyl_euler_free);
 

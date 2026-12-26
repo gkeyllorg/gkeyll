@@ -440,6 +440,6 @@ wv_mhd_set_funcs(struct wv_mhd *mhd)
   mhd->eqn.source_step_func = mhd_source_step;
   mhd->eqn.set_face_geom_func = 0;
   mhd->eqn.flux_func = 0;
-  mhd->eqn.lax_limiter_func = 0;
+  mhd->eqn.joint_limiter_func = 0;
   mhd->eqn.limiter_weights_func = mhd_limiter_weights;
 }

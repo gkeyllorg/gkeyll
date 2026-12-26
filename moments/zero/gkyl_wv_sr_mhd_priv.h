@@ -297,6 +297,6 @@ wv_sr_mhd_set_funcs(struct wv_sr_mhd *sr)
   sr->eqn.source_step_func = sr_mhd_source_step;
   sr->eqn.set_face_geom_func = 0;
   sr->eqn.flux_func = 0;
-  sr->eqn.lax_limiter_func = 0;
+  sr->eqn.joint_limiter_func = 0;
   sr->eqn.limiter_weights_func = 0;
 }

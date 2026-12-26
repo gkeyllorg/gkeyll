@@ -99,14 +99,17 @@ typedef void (*wv_flux_t)(const struct gkyl_wv_eqn *eqn, const double *qlocal, d
 // Limiter function of a ratio r of consecutive jumps; type selects the limiter of the solver.
 typedef double (*wv_limiter_func_t)(double r, int type);
 
-// Function to limit the waves of a Lax flux through a face jointly (all num_waves of them: the
-// pair of the Lax flux, and the waves of a divergence scheme where the equation has one). The
-// waves of a pair move at opposite speeds and none has an upwind side, so the equation takes one
-// factor for all of them from both neighbouring faces, variable by variable (it knows which
-// components are scalars and which form a vector): the waves of a variable are scaled by the
-// smaller of the limiter function of their projections on the waves of the same variable of the
-// two neighbouring faces (wavesl, wavesr), at most 1. The limited waves go to waves_out.
-typedef void (*wv_lax_limiter_t)(
+// Function to limit all the waves of a face together (all num_waves of them), with one factor per
+// variable shared by every wave instead of one factor per wave. Limiting the waves independently
+// breaks the relations between them: as an example, we do not want to limit the Lax waves
+// independently as this can cause spurious numerical asymmetries (the two waves of the pair move at
+// opposite speeds and neither has an upwind side). The waves of a divergence scheme, and the
+// correction waves of a characteristic decomposition, likewise carry parts that cancel in their
+// sum. The equation takes the factor of each variable from both neighbouring faces (it knows which
+// components are scalars and which form a vector or a tensor): the waves of a variable are scaled
+// by the smaller of the limiter function of their projections on the waves of the same variable of
+// the two neighbouring faces (wavesl, wavesr), at most 1. The limited waves go to waves_out.
+typedef void (*wv_joint_limiter_t)(
   const struct gkyl_wv_eqn *eqn, wv_limiter_func_t limiter, int type, const double *wavesl,
   const double *waves, const double *wavesr, double *waves_out
 );
@@ -153,9 +156,9 @@ struct gkyl_wv_eqn {
   wv_set_face_geom_t set_face_geom_func; // function to set the geometry of the face
   wv_flux_t flux_func; // function to compute the flux of a state in the local frame
 
-  // Optional (0 if the waves of the equation's solver are not the pair of a Lax flux, or are to
-  // be limited one by one). Limits the pair of waves of a Lax flux jointly, variable by variable.
-  wv_lax_limiter_t lax_limiter_func;
+  // Optional (0 to limit the waves one by one). Limits all the waves of a face together, with one
+  // factor per variable for every wave (wv_joint_limiter_t).
+  wv_joint_limiter_t joint_limiter_func;
   // Optional (0 for unit weights). Weights of the components in the scalar product of two waves.
   wv_limiter_weights_t limiter_weights_func;
 
@@ -167,14 +170,14 @@ struct gkyl_wv_eqn {
 };
 
 /**
- * Joint limiting of the waves of a Lax flux for a state made of variables stored one after the
+ * Joint limiting of all the waves of a face for a state made of variables stored one after the
  * other: variable b holds components var_start[b] to var_start[b + 1] - 1 (one component for a
- * scalar, three for a vector), and var_start[num_vars] is the number of components. For each
- * variable, with r_l and r_r the scalar products of its part of all the waves of the face with the
- * same part of the waves of the two neighbouring faces, divided by its scalar product with itself,
- * every wave is scaled by min(1, limiter(r_l), limiter(r_r)). The ratios are those of the
- * quantities that are scaled: a variable whose waves are at round-off takes a factor that acts on
- * round-off, whatever the jump of the state (the sum of the waves).
+ * scalar, three for a vector, nine for a tensor), and var_start[num_vars] is the number of
+ * components. For each variable, with r_l and r_r the scalar products of its part of all the waves
+ * of the face with the same part of the waves of the two neighbouring faces, divided by its scalar
+ * product with itself, every wave is scaled by min(1, limiter(r_l), limiter(r_r)). The ratios are
+ * those of the quantities that are scaled: a variable whose waves are at round-off takes a factor
+ * that acts on round-off, whatever the jump of the state (the sum of the waves).
  *
  * @param num_vars Number of variables.
  * @param var_start First component of each variable, and the number of components.
@@ -187,7 +190,7 @@ struct gkyl_wv_eqn {
  * @param waves_out On output, the limited waves of the face (not an alias of the inputs).
  */
 GKYL_CU_DH static inline void
-gkyl_wv_eqn_lax_limit_vars(
+gkyl_wv_eqn_joint_limit_vars(
   int num_vars, const int *var_start, int num_waves, wv_limiter_func_t limiter, int type,
   const double *wavesl, const double *waves, const double *wavesr, double *GKYL_RESTRICT waves_out
 )

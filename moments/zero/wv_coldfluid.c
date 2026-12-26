@@ -267,7 +267,7 @@ gkyl_wv_coldfluid_new(void)
 
   coldfluid->eqn.flux_func = 0;
 
-  coldfluid->eqn.lax_limiter_func = 0;
+  coldfluid->eqn.joint_limiter_func = 0;
   coldfluid->eqn.limiter_weights_func = 0;
 
   coldfluid->eqn.ref_count = gkyl_ref_count_init(coldfluid_free);
