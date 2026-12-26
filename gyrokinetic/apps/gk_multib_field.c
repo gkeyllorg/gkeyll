@@ -409,8 +409,23 @@ gk_multib_field_new_perp_block_ranges(
   struct gk_multib_field *mbf, struct gkyl_gyrokinetic_multib_app *mbapp
 )
 {
-  int nconnected[mbapp->block_topo->num_blocks];
+  int num_blocks = mbapp->block_topo->num_blocks;
+  int nconnected[num_blocks];
   int **block_list = gk_multib_field_new_connected_list(mbapp, 0, nconnected);
+  // Geometry preparation can change the input bounds. Collect finalized grid
+  // widths from the owning ranks, including blocks absent on this rank. MAX
+  // retains the width when several ranks own partitions of the same block.
+  int num_widths = num_blocks * (mbf->cdim - 1);
+  double *local_widths = gkyl_calloc(num_widths, sizeof(double));
+  double *widths = gkyl_malloc(num_widths * sizeof(double));
+  for (int bI = 0; bI < mbf->num_local_blocks; ++bI) {
+    int bid = mbapp->local_blocks[bI];
+    for (int d = 0; d < mbf->cdim - 1; ++d) {
+      local_widths[bid * (mbf->cdim - 1) + d] = mbapp->singleb_apps[bI]->grid.dx[d];
+    }
+  }
+  gkyl_comm_allreduce_host(mbapp->comm, GKYL_DOUBLE, GKYL_MAX, num_widths, local_widths, widths);
+  gkyl_free(local_widths);
   mbf->num_perp_blocks = gkyl_malloc(mbf->num_local_blocks * sizeof(int));
   mbf->perp_block_ranges = gkyl_malloc(mbf->num_local_blocks * sizeof(struct gkyl_range *));
   mbf->perp_width_ratios = gkyl_malloc(mbf->num_local_blocks * sizeof(double *));
@@ -429,19 +444,18 @@ gk_multib_field_new_perp_block_ranges(
     }
     for (int i = 0; i < nconnected[bid]; ++i) {
       int src_bid = block_list[bid][i];
-      const struct gkyl_gk_block_geom_info *bgi =
-        gkyl_gk_block_geom_get_block(mbapp->gk_block_geom, src_bid);
       int nx = gkyl_range_shape(&mbapp->decomp[src_bid]->parent_range, 0);
       upper[0] = lower[0] + nx - 1;
       gkyl_sub_range_init(
         &mbf->perp_block_ranges[bI][i], mbf->multib_perp_ranges_ext[bI], lower, upper
       );
-      mbf->perp_width_ratios[bI][i] = (bgi->upper[0] - bgi->lower[0]) / bgi->cells[0] / ref_dx;
-      if (!(mbf->perp_width_ratios[bI][i] > 0.0) || !isfinite(mbf->perp_width_ratios[bI][i])) {
+      mbf->perp_width_ratios[bI][i] = widths[src_bid * (mbf->cdim - 1)] / ref_dx;
+      if (!(mbf->perp_width_ratios[bI][i] > 0.0) ||
+          !gkyl_is_dfinite(mbf->perp_width_ratios[bI][i])) {
         gkyl_exit("Invalid radial cell width in multiblock Poisson solve.");
       }
       if (mbf->cdim == 3) {
-        double dy = (bgi->upper[1] - bgi->lower[1]) / bgi->cells[1];
+        double dy = widths[src_bid * (mbf->cdim - 1) + 1];
         double ref_dy = mbapp->singleb_apps[bI]->grid.dx[1];
         if (fabs(dy - ref_dy) > 32.0 * DBL_EPSILON * fmax(fabs(dy), fabs(ref_dy))) {
           gkyl_exit("Connected blocks need equal y cell widths for multiblock Poisson.");
@@ -450,6 +464,7 @@ gk_multib_field_new_perp_block_ranges(
       lower[0] += nx;
     }
   }
+  gkyl_free(widths);
   gk_multib_field_release_connected_list(mbapp, block_list);
 }
 
