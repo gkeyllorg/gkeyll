@@ -1452,12 +1452,15 @@ vacuum_einstein_conformal_cons_to_diag(
   diag[0] = qin[9];
 }
 
+// Source of a state without the excision decision: zero for a state without a positive lapse (the
+// zero state), the source of the equations otherwise.
 static inline void
-vacuum_einstein_conformal_source(const struct gkyl_wv_eqn *eqn, const double *qin, double *sout)
+vacuum_einstein_conformal_source_unexcised(
+  const struct gkyl_wv_eqn *eqn, const double *qin, double *sout
+)
 {
   const struct wv_vacuum_einstein_conformal *vacuum_einstein_conformal =
     container_of(eqn, struct wv_vacuum_einstein_conformal, eqn);
-  double excision_threshold = vacuum_einstein_conformal->excision_threshold;
   enum gkyl_spacetime_slicing spacetime_slicing = vacuum_einstein_conformal->spacetime_slicing;
   enum gkyl_spacetime_evolution spacetime_evolution =
     vacuum_einstein_conformal->spacetime_evolution;
@@ -1561,7 +1564,7 @@ vacuum_einstein_conformal_source(const struct gkyl_wv_eqn *eqn, const double *qi
   conformal_shift_vect_der[2][1] = qin[62];
   conformal_shift_vect_der[2][2] = qin[63];
 
-  if (!gkyl_vacuum_einstein_conformal_is_excised(excision_threshold, qin)) {
+  if (qin[9] > 0.0) {
     double inv_conformal_spatial_metric[3][3];
 
     gkyl_vacuum_einstein_conformal_inv_spatial_metric(qin, inv_conformal_spatial_metric);
@@ -2075,55 +2078,112 @@ vacuum_einstein_conformal_source(const struct gkyl_wv_eqn *eqn, const double *qi
   }
 }
 
-// Euler step of the source over dt from qin to qout: an excised cell is left as it is, and a cell
-// that the step excises is emptied (the zero state).
+// Source of a state: zero for an excised state, the source of the equations otherwise.
 static inline void
-vacuum_einstein_conformal_source_euler(
-  const struct gkyl_wv_eqn *eqn, double dt, const double *qin, double *qout
-)
+vacuum_einstein_conformal_source(const struct gkyl_wv_eqn *eqn, const double *qin, double *sout)
+{
+  const struct wv_vacuum_einstein_conformal *vacuum_einstein_conformal =
+    container_of(eqn, struct wv_vacuum_einstein_conformal, eqn);
+
+  if (gkyl_vacuum_einstein_conformal_is_excised(
+        vacuum_einstein_conformal->excision_threshold, qin
+      )) {
+    for (int i = 0; i < 77; i++) {
+      sout[i] = 0.0;
+    }
+  } else {
+    vacuum_einstein_conformal_source_unexcised(eqn, qin, sout);
+  }
+}
+
+// Whether a state can be evolved: a positive lapse, a positive-definite conformal metric (its
+// symmetric part), a positive W and every component finite. The comparisons fail for a NaN.
+static inline bool
+vacuum_einstein_conformal_state_valid(const double *q)
+{
+  for (int i = 0; i < 77; i++) {
+    if (!(fabs(q[i]) < 1.0e300)) {
+      return false;
+    }
+  }
+  double g01 = 0.5 * (q[1] + q[3]), g02 = 0.5 * (q[2] + q[6]), g12 = 0.5 * (q[5] + q[7]);
+  double minor1 = q[0];
+  double minor2 = (q[0] * q[4]) - (g01 * g01);
+  double det = (q[0] * ((q[4] * q[8]) - (g12 * g12))) - (g01 * ((g01 * q[8]) - (g12 * g02))) +
+               (g02 * ((g01 * g12) - (q[4] * g02)));
+
+  return (q[9] > 0.0) && (q[64] > 0.0) && (minor1 > 0.0) && (minor2 > 0.0) && (det > 0.0);
+}
+
+// SSP-RK3 step of the source over dt (Shu-Osher form). An excised state is left as it is. A live
+// state takes the three stages with the source of the equations whatever its lapse (the excision
+// decision does not enter them), each evolved state checked
+// (vacuum_einstein_conformal_state_valid); the completed state is then excised (the zero state) if
+// its lapse is below the excision threshold. Returns false, with q unchanged, if an evolved state is
+// invalid.
+static bool
+vacuum_einstein_conformal_source_rk3(const struct gkyl_wv_eqn *eqn, double dt, double *q)
 {
   const struct wv_vacuum_einstein_conformal *vacuum_einstein_conformal =
     container_of(eqn, struct wv_vacuum_einstein_conformal, eqn);
   double excision_threshold = vacuum_einstein_conformal->excision_threshold;
 
-  if (gkyl_vacuum_einstein_conformal_is_excised(excision_threshold, qin)) {
-    for (int i = 0; i < 77; i++) {
-      qout[i] = qin[i];
-    }
-    return;
+  if (gkyl_vacuum_einstein_conformal_is_excised(excision_threshold, q)) {
+    return true;
   }
 
-  double sout[77];
-  vacuum_einstein_conformal_source(eqn, qin, sout);
+  double q_old[77], q_stage1[77], q_stage2[77], q_new[77], sout[77];
   for (int i = 0; i < 77; i++) {
-    qout[i] = qin[i] + (dt * sout[i]);
+    q_old[i] = q[i];
   }
-  if (gkyl_vacuum_einstein_conformal_is_excised(excision_threshold, qout)) {
-    for (int i = 0; i < 77; i++) {
-      qout[i] = 0.0;
-    }
+
+  vacuum_einstein_conformal_source_unexcised(eqn, q_old, sout);
+  for (int i = 0; i < 77; i++) {
+    q_stage1[i] = q_old[i] + (dt * sout[i]);
   }
+  if (!vacuum_einstein_conformal_state_valid(q_stage1)) {
+    return false;
+  }
+
+  vacuum_einstein_conformal_source_unexcised(eqn, q_stage1, sout);
+  for (int i = 0; i < 77; i++) {
+    q_new[i] = q_stage1[i] + (dt * sout[i]);
+    q_stage2[i] = (0.75 * q_old[i]) + (0.25 * q_new[i]);
+  }
+  if (!vacuum_einstein_conformal_state_valid(q_stage2)) {
+    return false;
+  }
+
+  vacuum_einstein_conformal_source_unexcised(eqn, q_stage2, sout);
+  for (int i = 0; i < 77; i++) {
+    q_new[i] = q_stage2[i] + (dt * sout[i]);
+    q_new[i] = ((1.0 / 3.0) * q_old[i]) + ((2.0 / 3.0) * q_new[i]);
+  }
+  if (!vacuum_einstein_conformal_state_valid(q_new)) {
+    return false;
+  }
+
+  // The excision decision on the completed state.
+  bool is_excised = gkyl_vacuum_einstein_conformal_is_excised(excision_threshold, q_new);
+  for (int i = 0; i < 77; i++) {
+    q[i] = is_excised ? 0.0 : q_new[i];
+  }
+
+  return true;
 }
 
 static void
 vacuum_einstein_conformal_source_step(const struct gkyl_wv_eqn *eqn, double dt, double *q)
 {
-  double q_old[77], q_stage1[77], q_stage2[77], q_new[77];
-  for (int i = 0; i < 77; i++) {
-    q_old[i] = q[i];
-  }
+  vacuum_einstein_conformal_source_rk3(eqn, dt, q);
+}
 
-  vacuum_einstein_conformal_source_euler(eqn, dt, q_old, q_stage1);
-
-  vacuum_einstein_conformal_source_euler(eqn, dt, q_stage1, q_new);
-  for (int i = 0; i < 77; i++) {
-    q_stage2[i] = (0.75 * q_old[i]) + (0.25 * q_new[i]);
-  }
-
-  vacuum_einstein_conformal_source_euler(eqn, dt, q_stage2, q_new);
-  for (int i = 0; i < 77; i++) {
-    q[i] = ((1.0 / 3.0) * q_old[i]) + ((2.0 / 3.0) * q_new[i]);
-  }
+bool
+gkyl_wv_vacuum_einstein_conformal_source_step_checked(
+  const struct gkyl_wv_eqn *eqn, double dt, double *q
+)
+{
+  return vacuum_einstein_conformal_source_rk3(eqn, dt, q);
 }
 
 void
@@ -2163,6 +2223,12 @@ gkyl_wv_vacuum_einstein_conformal_inew(const struct gkyl_wv_vacuum_einstein_conf
 {
   struct wv_vacuum_einstein_conformal *vacuum_einstein_conformal =
     gkyl_malloc(sizeof(struct wv_vacuum_einstein_conformal));
+
+  // Deferred, not fundamental: the Z4 evolution of the conformal system.
+  if (inp->spacetime_evolution == GKYL_Z4_EVOLUTION) {
+    gkyl_exit("gkyl_wv_vacuum_einstein_conformal_inew: the conformal system takes the Ricci or "
+              "Einstein evolution (deferred, not fundamental: Z4).");
+  }
 
   vacuum_einstein_conformal->eqn.type = GKYL_EQN_VACUUM_EINSTEIN_CONFORMAL;
   vacuum_einstein_conformal->eqn.num_equations = 77;
@@ -2246,14 +2312,13 @@ gkyl_wv_vacuum_einstein_conformal_spacetime_evolution(const struct gkyl_wv_eqn *
 }
 
 void
-gkyl_wv_vacuum_einstein_conformal_state_from_spacetime(
+gkyl_wv_vacuum_einstein_conformal_data_from_spacetime(
   const struct gkyl_gr_spacetime *spacetime, double t, const double xp[3], double *q
 )
 {
   double x = xp[0], y = xp[1], z = xp[2];
 
   double conformal_spatial_det, conformal_lapse;
-  bool in_excision_region;
   double conformal_fact, bssn_conformal_fact;
 
   double conformal_shift[3], conformal_lapse_der[3], conformal_fact_der[3],
@@ -2288,15 +2353,6 @@ gkyl_wv_vacuum_einstein_conformal_state_from_spacetime(
   double **conformal_shift_der_ptr = conformal_shift_der_rows;
   double **bssn_conformal_fact_der2_ptr = bssn_conformal_fact_der2_rows;
   double ***conformal_spatial_metric_der_ptr = conformal_spatial_metric_der_planes;
-
-  // An excised point holds the zero state.
-  spacetime->excision_region_func(spacetime, t, x, y, z, &in_excision_region);
-  if (in_excision_region) {
-    for (int i = 0; i < 77; i++) {
-      q[i] = 0.0;
-    }
-    return;
-  }
 
   spacetime->spatial_metric_det_func(spacetime, t, x, y, z, &conformal_spatial_det);
   spacetime->lapse_function_func(spacetime, t, x, y, z, &conformal_lapse);
@@ -2516,4 +2572,21 @@ gkyl_wv_vacuum_einstein_conformal_state_from_spacetime(
   q[74] = bssn_conformal_fact_der2[2][0];
   q[75] = bssn_conformal_fact_der2[2][1];
   q[76] = bssn_conformal_fact_der2[2][2];
+}
+
+void
+gkyl_wv_vacuum_einstein_conformal_state_from_spacetime(
+  const struct gkyl_gr_spacetime *spacetime, double t, const double xp[3], double *q
+)
+{
+  // An excised point holds the zero state.
+  bool in_excision_region = false;
+  spacetime->excision_region_func(spacetime, t, xp[0], xp[1], xp[2], &in_excision_region);
+  if (in_excision_region) {
+    for (int i = 0; i < 77; i++) {
+      q[i] = 0.0;
+    }
+  } else {
+    gkyl_wv_vacuum_einstein_conformal_data_from_spacetime(spacetime, t, xp, q);
+  }
 }

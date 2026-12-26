@@ -180,13 +180,18 @@ struct gkyl_moment_spacetime {
   // lapse are).
   double excision_threshold;
   enum gkyl_spacetime_slicing spacetime_slicing; // Slicing condition (default: geodesic).
-  enum gkyl_spacetime_evolution spacetime_evolution; // Evolution system (default: Ricci).
+  // Evolution system (default: Ricci; Z4 adds the component Theta, 65 in all).
+  enum gkyl_spacetime_evolution spacetime_evolution;
   enum gkyl_spacetime_shift_condition shift_condition; // Shift condition (default: held).
   // Square c of the ratio of the shift speed to the gauge speed (default: 0.375; the coefficient of
   // the Gamma-driver is mu = c f(alpha) alpha^2, f the slicing function) and damping rate eta
   // (default: 0) of the Gamma-driver.
   double shift_driver_c;
   double shift_driver_eta;
+  // Damping kappa_1 and kappa_2 of the Z4 constraints (default: 0, no damping;
+  // gkyl_wv_vacuum_einstein_inp).
+  double z4_kappa1;
+  double z4_kappa2;
   bool use_conformal; // Whether the equation object is that of the conformal system.
   // Riemann solver (default: HLL; HLL and Lax for either system, Roe for the plain one).
   enum gkyl_wv_vacuum_einstein_rp rp_type;

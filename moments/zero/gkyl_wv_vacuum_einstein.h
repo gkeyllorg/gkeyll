@@ -22,6 +22,11 @@ struct gkyl_wv_vacuum_einstein_inp {
   enum gkyl_spacetime_shift_condition shift_condition;
   double shift_driver_c; // Square c of the ratio of the shift speed to the gauge speed.
   double shift_driver_eta; // Damping rate eta of the Gamma-driver.
+  // Damping of the constraints under the Z4 evolution (Gundlach et al. 2005): -kappa_1 alpha Z_i in
+  // the equation of Z_i, -kappa_1 (2 + kappa_2) alpha Theta in that of Theta and
+  // -kappa_1 (1 + kappa_2) alpha Theta gamma_ij in that of K_ij (default 0: no damping).
+  double z4_kappa1;
+  double z4_kappa2;
 
   enum gkyl_wv_vacuum_einstein_rp rp_type; // Type of Riemann-solver to use.
   bool use_gpu; // Whether the wave equation object is on the host (false) or the device (true).
@@ -106,6 +111,36 @@ bool gkyl_wv_vacuum_einstein_has_char_decomp(const struct gkyl_wv_eqn *eqn);
 void gkyl_wv_vacuum_einstein_characteristic_ghost(
   const struct gkyl_wv_eqn *eqn, const double *tau1, const double *tau2, const double *norm,
   double outward, const double *qskin, const double *qout, const double *qin, double *qghost
+);
+
+/**
+ * SSP-RK3 step of the source of a state over dt. An excised state is left as it is; a live state
+ * takes the three stages whatever its lapse (the excision threshold does not enter them), each
+ * evolved state checked for a positive lapse, a positive-definite metric and finite components;
+ * the completed state is then excised (the zero state) if its lapse is below the excision
+ * threshold.
+ *
+ * @param eqn Base equation object.
+ * @param dt Time step.
+ * @param q State, updated in place.
+ * @return True on success; false, with q unchanged, if an evolved state is invalid.
+ */
+bool gkyl_wv_vacuum_einstein_source_step_checked(
+  const struct gkyl_wv_eqn *eqn, double dt, double *q
+);
+
+/**
+ * State of the equation object (64 components) from a spacetime object at a point, whether or not
+ * the point lies in the spacetime's excision region, where
+ * gkyl_wv_vacuum_einstein_state_from_spacetime gives the zero state.
+ *
+ * @param spacetime Spacetime object.
+ * @param t Time.
+ * @param xp Point (x, y, z).
+ * @param q On output, the state.
+ */
+void gkyl_wv_vacuum_einstein_data_from_spacetime(
+  const struct gkyl_gr_spacetime *spacetime, double t, const double xp[3], double *q
 );
 
 /**

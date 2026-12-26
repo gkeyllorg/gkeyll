@@ -21,7 +21,8 @@ enum gkyl_spacetime_slicing {
 // Dynamic spacetime evolution system.
 enum gkyl_spacetime_evolution {
   GKYL_RICCI_EVOLUTION = 0, // Default.
-  GKYL_EINSTEIN_EVOLUTION
+  GKYL_EINSTEIN_EVOLUTION,
+  GKYL_Z4_EVOLUTION // Z4: the Ricci evolution with the scalar Theta of the Z4 vector evolved.
 };
 
 // Dynamic spacetime shift condition.

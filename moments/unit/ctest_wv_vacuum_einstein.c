@@ -2437,70 +2437,47 @@ test_vacuum_einstein_state_from_spacetime()
   gkyl_gr_spacetime_release(spacetime);
 }
 
-// Euler stage of the source over dt from qin to qout, as the source step of the equation object
-// takes it: a state whose lapse is below the threshold is copied; otherwise the source is added,
-// and a state whose new lapse is below the threshold is zeroed. Returns 1 if it zeroed the state.
-static int
-vacuum_einstein_source_stage(
-  const struct gkyl_wv_eqn *eqn, double threshold, double dt, const double qin[64], double qout[64]
-)
-{
-  if (qin[9] < threshold) {
-    for (int i = 0; i < 64; i++) {
-      qout[i] = qin[i];
-    }
-    return 0;
-  }
-
-  double src[64];
-  eqn->source_func(eqn, qin, src);
-  for (int i = 0; i < 64; i++) {
-    qout[i] = qin[i] + (dt * src[i]);
-  }
-  if (qout[9] < threshold) {
-    for (int i = 0; i < 64; i++) {
-      qout[i] = 0.0;
-    }
-    return 1;
-  }
-  return 0;
-}
-
-// Strong-stability preserving Runge-Kutta step of third order of the source from q0 to q, of the
-// stages of vacuum_einstein_source_stage. Returns the number of stages that zeroed the state.
-static int
+// Strong-stability preserving Runge-Kutta step of third order of the source from q0 to q, with the
+// source of the equation object at every stage (for states whose stages stay above the threshold).
+static void
 vacuum_einstein_source_ssp_rk3(
-  const struct gkyl_wv_eqn *eqn, double threshold, double dt, const double q0[64], double q[64]
+  const struct gkyl_wv_eqn *eqn, double dt, const double q0[64], double q[64]
 )
 {
-  double q1[64], q2[64], qn[64];
-  int num_zeroed = vacuum_einstein_source_stage(eqn, threshold, dt, q0, q1);
-  num_zeroed += vacuum_einstein_source_stage(eqn, threshold, dt, q1, qn);
+  double q1[64], q2[64], qn[64], src[64];
+  eqn->source_func(eqn, q0, src);
   for (int i = 0; i < 64; i++) {
+    q1[i] = q0[i] + (dt * src[i]);
+  }
+  eqn->source_func(eqn, q1, src);
+  for (int i = 0; i < 64; i++) {
+    qn[i] = q1[i] + (dt * src[i]);
     q2[i] = (0.75 * q0[i]) + (0.25 * qn[i]);
   }
-  num_zeroed += vacuum_einstein_source_stage(eqn, threshold, dt, q2, qn);
+  eqn->source_func(eqn, q2, src);
   for (int i = 0; i < 64; i++) {
+    qn[i] = q2[i] + (dt * src[i]);
     q[i] = ((1.0 / 3.0) * q0[i]) + ((2.0 / 3.0) * qn[i]);
   }
-  return num_zeroed;
 }
 
 void
 test_vacuum_einstein_source_step()
 {
-  // The source step of the equation object (1+log slicing, threshold 0.3) against
-  // vacuum_einstein_source_ssp_rk3 on three states: a Kerr-Schild state (mass 0.5, spin 0.6)
-  // perturbed by 1%, whose lapse stays above the threshold; the same state with lapse 0.25, which
-  // every stage copies; and gamma = identity, lapse 0.5, K_ij = 2 delta_ij, whose first stage takes
-  // the lapse to 0.5 - 2 (0.5) (6) (0.1) < 0 (d_t alpha = -2 alpha K) and zeroes the state, whose
-  // second stage copies the zero state, and whose third stage, from 0.75 of the state, zeroes it.
+  // The checked source step of the equation object (1+log slicing, threshold 0.3) on four states:
+  // a Kerr-Schild state (mass 0.5, spin 0.6) perturbed by 1%, whose stages stay above the
+  // threshold (vacuum_einstein_source_ssp_rk3); the same state with lapse 0.25, excised and left as it
+  // is; metric = identity, lapse 0.5, K_ij = 2 delta_ij, whose first stage takes the lapse to
+  // 0.5 - 2 (0.5) (6) (0.1) < 0 (d_t alpha = -2 alpha tr K): rejected and left as it is; and metric
+  // = identity, lapse 0.34, K_ij = 0.3 delta_ij, whose first stage takes the lapse below the
+  // threshold (0.34 (1 - 0.18) = 0.279) without excising it, and whose completed lapse is below it:
+  // the zero state, with no stage averaged with the zero state.
   double threshold = 0.3;
   struct gkyl_wv_eqn *eqn =
     gkyl_wv_vacuum_einstein_new(threshold, GKYL_1PLUSLOG_SLICING, GKYL_EINSTEIN_EVOLUTION, false);
   struct gkyl_gr_spacetime *spacetime = gkyl_gr_blackhole_new(false, 0.5, 0.6, 0.0, 0.0, 0.0);
 
-  double q0[3][64] = {{0.0}};
+  double q0[4][64] = {{0.0}};
   double xp[3] = {1.3, 0.9, 0.7};
   gkyl_wv_vacuum_einstein_state_from_spacetime(spacetime, 0.0, xp, q0[0]);
   for (int i = 0; i < 64; i++) {
@@ -2511,31 +2488,47 @@ test_vacuum_einstein_source_step()
   for (int i = 0; i < 3; i++) {
     q0[2][(3 * i) + i] = 1.0;
     q0[2][10 + (3 * i) + i] = 2.0;
+    q0[3][(3 * i) + i] = 1.0;
+    q0[3][10 + (3 * i) + i] = 0.3;
   }
   q0[2][9] = 0.5;
+  q0[3][9] = 0.34;
 
   double dt = 0.1;
-  int num_zeroed_expected[3] = {0, 0, 2};
-  for (int n = 0; n < 3; n++) {
-    double q[64], q_ref[64];
+  bool success_expected[4] = {true, true, false, true};
+  for (int n = 0; n < 4; n++) {
+    double q[64];
     for (int i = 0; i < 64; i++) {
       q[i] = q0[n][i];
     }
-    gkyl_wv_eqn_source_step(eqn, dt, q);
-    int num_zeroed = vacuum_einstein_source_ssp_rk3(eqn, threshold, dt, q0[n], q_ref);
-    TEST_CHECK(num_zeroed == num_zeroed_expected[n]);
-    TEST_MSG(
-      "state %d: %d stages zeroed the state, expected %d", n, num_zeroed, num_zeroed_expected[n]
-    );
-    for (int i = 0; i < 64; i++) {
-      TEST_CHECK(fabs(q[i] - q_ref[i]) <= 1.0e-13 * fmax(1.0, fabs(q_ref[i])));
-      TEST_MSG("state %d, component %d: %.17g, expected %.17g", n, i, q[i], q_ref[i]);
-    }
-    if (n == 1) {
+    bool success = gkyl_wv_vacuum_einstein_source_step_checked(eqn, dt, q);
+    TEST_CHECK(success == success_expected[n]);
+    TEST_MSG("state %d: success %d, expected %d", n, success, success_expected[n]);
+    if (n == 0) {
+      double q_ref[64];
+      vacuum_einstein_source_ssp_rk3(eqn, dt, q0[n], q_ref);
       for (int i = 0; i < 64; i++) {
-        TEST_CHECK(fabs(q[i] - q0[n][i]) <= 4.0 * DBL_EPSILON * fabs(q0[n][i]));
+        TEST_CHECK(fabs(q[i] - q_ref[i]) <= 1.0e-13 * fmax(1.0, fabs(q_ref[i])));
+        TEST_MSG("state %d, component %d: %.17g, expected %.17g", n, i, q[i], q_ref[i]);
+      }
+    } else if (n == 3) {
+      for (int i = 0; i < 64; i++) {
+        TEST_CHECK(q[i] == 0.0);
+      }
+    } else {
+      for (int i = 0; i < 64; i++) {
+        TEST_CHECK(q[i] == q0[n][i]);
       }
     }
+  }
+  // The source step of the base object leaves a rejected state as it is.
+  double q[64];
+  for (int i = 0; i < 64; i++) {
+    q[i] = q0[2][i];
+  }
+  gkyl_wv_eqn_source_step(eqn, dt, q);
+  for (int i = 0; i < 64; i++) {
+    TEST_CHECK(q[i] == q0[2][i]);
   }
 
   gkyl_wv_eqn_release(eqn);

@@ -18,6 +18,12 @@
 // negative (amdq) or positive (apdq) parts of their speeds. A state whose lapse is below the
 // excision threshold, or zero, is excised: it has no flux, and a face with an excised state carries
 // no waves.
+//
+// Under the Z4 evolution (GKYL_Z4_EVOLUTION, Bona et al. (2003), Phys. Rev. D 67, 104005) the state
+// has a 65th component, Theta (64), the normal component of the Z4 vector, and V_i stands for
+// D_ir^r - D^r_ri - Z_i: the flux of K is that of the Ricci evolution, the slicing condition takes
+// tr K - 2 Theta, the flux of V_x gains alpha Theta, and Theta has the flux
+// alpha gamma^xk V_k - beta^x Theta.
 
 // Parameters of the system that enter the flux, the speeds and the Riemann solvers.
 struct gkyl_vacuum_einstein_frame_par {
@@ -27,7 +33,24 @@ struct gkyl_vacuum_einstein_frame_par {
   enum gkyl_spacetime_shift_condition shift_condition; // Shift condition.
   double shift_driver_c; // Square of the ratio of the shift speed to the gauge speed.
   double shift_driver_eta; // Damping rate of the shift in the Gamma-driver.
+  double z4_kappa1; // Damping rate kappa_1 of the Z4 constraints (source only).
+  double z4_kappa2; // Damping parameter kappa_2 of Theta (source only).
 };
+
+// Largest number of components of a state (65 under the Z4 evolution).
+#define GKYL_VACUUM_EINSTEIN_FRAME_MAX_EQN 65
+
+/**
+ * Number of components of a state: 65 under the Z4 evolution (Theta at 64), 64 otherwise.
+ *
+ * @param par Parameters of the system.
+ * @return Number of components.
+ */
+GKYL_CU_DH static inline int
+gkyl_vacuum_einstein_frame_num_equations(const struct gkyl_vacuum_einstein_frame_par *par)
+{
+  return par->spacetime_evolution == GKYL_Z4_EVOLUTION ? 65 : 64;
+}
 
 /**
  * Coefficient mu = c f(alpha) alpha^2 of the contracted Christoffel symbol in the Gamma-driver, f
@@ -196,7 +219,7 @@ gkyl_vacuum_einstein_frame_gamma_driver_rate(
  */
 GKYL_CU_DH static inline void
 gkyl_vacuum_einstein_frame_flux(
-  const struct gkyl_vacuum_einstein_frame_par *par, const double q[64], double flux[64]
+  const struct gkyl_vacuum_einstein_frame_par *par, const double *q, double *flux
 )
 {
   double excision_threshold = par->excision_threshold;
@@ -205,6 +228,8 @@ gkyl_vacuum_einstein_frame_flux(
   enum gkyl_spacetime_shift_condition shift_condition = par->shift_condition;
   double shift_driver_c = par->shift_driver_c;
   double shift_driver_eta = par->shift_driver_eta;
+  bool is_z4 = spacetime_evolution == GKYL_Z4_EVOLUTION;
+  int meqn = gkyl_vacuum_einstein_frame_num_equations(par);
 
   double spatial_metric[3][3];
   spatial_metric[0][0] = q[0];
@@ -306,13 +331,19 @@ gkyl_vacuum_einstein_frame_flux(
       }
     }
 
+    // The trace in the slicing condition: tr K, or tr K - 2 Theta under the Z4 evolution.
+    double slicing_trace = extrinsic_curvature_trace;
+    if (is_z4) {
+      slicing_trace = extrinsic_curvature_trace - 2.0 * q[64];
+    }
+
     double slicing_func = 0.0;
     if (spacetime_slicing == GKYL_GEODESIC_SLICING) {
       slicing_func = 0.0;
     } else if (spacetime_slicing == GKYL_HARMONIC_SLICING) {
-      slicing_func = extrinsic_curvature_trace;
+      slicing_func = slicing_trace;
     } else if (spacetime_slicing == GKYL_1PLUSLOG_SLICING) {
-      slicing_func = 2.0 * extrinsic_curvature_trace / lapse;
+      slicing_func = 2.0 * slicing_trace / lapse;
     }
 
     double spatial_metric_der_raised1[3][3][3];
@@ -441,6 +472,9 @@ gkyl_vacuum_einstein_frame_flux(
       aux_vect_flux[i] += shift_vect_der_switched[0][i];
       aux_vect_flux[i] -= shift_vect_der[i][0];
     }
+    if (is_z4) {
+      aux_vect_flux[0] += lapse * q[64];
+    }
 
     for (int i = 0; i < 10; i++) {
       flux[i] = 0.0;
@@ -517,8 +551,15 @@ gkyl_vacuum_einstein_frame_flux(
       }
     }
 
+    if (is_z4) {
+      // Flux of Theta: alpha gamma^xk V_k - beta^x Theta.
+      flux[64] = -shift_vect[0] * q[64];
+      for (int k = 0; k < 3; k++) {
+        flux[64] += lapse * inv_spatial_metric[0][k] * aux_vect[k];
+      }
+    }
   } else {
-    for (int i = 0; i < 64; i++) {
+    for (int i = 0; i < meqn; i++) {
       flux[i] = 0.0;
     }
   }
@@ -593,6 +634,7 @@ gkyl_vacuum_einstein_frame_max_abs_speed(
  * Rotate a state from the global to the local coordinate frame (normal first): the tensor
  * components contracted with the orthonormal triple (norm, tau1, tau2) on every index.
  *
+ * @param meqn Number of components (gkyl_vacuum_einstein_frame_num_equations).
  * @param tau1 First tangent vector of the coordinate frame.
  * @param tau2 Second tangent vector of the coordinate frame.
  * @param norm Normal vector of the coordinate frame.
@@ -601,8 +643,8 @@ gkyl_vacuum_einstein_frame_max_abs_speed(
  */
 GKYL_CU_DH static inline void
 gkyl_vacuum_einstein_frame_rot_to_local(
-  const double *tau1, const double *tau2, const double *norm, const double *GKYL_RESTRICT qglobal,
-  double *GKYL_RESTRICT qlocal
+  int meqn, const double *tau1, const double *tau2, const double *norm,
+  const double *GKYL_RESTRICT qglobal, double *GKYL_RESTRICT qlocal
 )
 {
   // Temporary arrays to store rotated column vectors.
@@ -863,12 +905,17 @@ gkyl_vacuum_einstein_frame_rot_to_local(
   qlocal[61] = shiftder_v1[2];
   qlocal[62] = shiftder_v2[2];
   qlocal[63] = shiftder_v3[2];
+
+  for (int m = 64; m < meqn; m++) {
+    qlocal[m] = qglobal[m];
+  }
 }
 
 /**
  * Rotate a state from the local coordinate frame (normal first) back to the global frame, the
  * inverse of gkyl_vacuum_einstein_frame_rot_to_local.
  *
+ * @param meqn Number of components (gkyl_vacuum_einstein_frame_num_equations).
  * @param tau1 First tangent vector of the coordinate frame.
  * @param tau2 Second tangent vector of the coordinate frame.
  * @param norm Normal vector of the coordinate frame.
@@ -877,8 +924,8 @@ gkyl_vacuum_einstein_frame_rot_to_local(
  */
 GKYL_CU_DH static inline void
 gkyl_vacuum_einstein_frame_rot_to_global(
-  const double *tau1, const double *tau2, const double *norm, const double *GKYL_RESTRICT qlocal,
-  double *GKYL_RESTRICT qglobal
+  int meqn, const double *tau1, const double *tau2, const double *norm,
+  const double *GKYL_RESTRICT qlocal, double *GKYL_RESTRICT qglobal
 )
 {
   // Temporary arrays to store rotated column vectors.
@@ -1139,6 +1186,10 @@ gkyl_vacuum_einstein_frame_rot_to_global(
   qglobal[61] = shiftder_v1[2];
   qglobal[62] = shiftder_v2[2];
   qglobal[63] = shiftder_v3[2];
+
+  for (int m = 64; m < meqn; m++) {
+    qglobal[m] = qlocal[m];
+  }
 }
 
 /**
@@ -1159,6 +1210,7 @@ gkyl_vacuum_einstein_frame_lax_waves(
 )
 {
   double excision_threshold = par->excision_threshold;
+  int meqn = gkyl_vacuum_einstein_frame_num_equations(par);
 
   double sl = gkyl_vacuum_einstein_frame_max_abs_speed(par, ql, 1);
   double sr = gkyl_vacuum_einstein_frame_max_abs_speed(par, qr, 1);
@@ -1167,18 +1219,18 @@ gkyl_vacuum_einstein_frame_lax_waves(
   bool in_excision_region_l = gkyl_vacuum_einstein_frame_is_excised(excision_threshold, ql);
   bool in_excision_region_r = gkyl_vacuum_einstein_frame_is_excised(excision_threshold, qr);
 
-  double *w0 = &waves[0], *w1 = &waves[64];
+  double *w0 = &waves[0], *w1 = &waves[meqn];
   if (!in_excision_region_l && !in_excision_region_r) {
-    double fl[64], fr[64];
+    double fl[GKYL_VACUUM_EINSTEIN_FRAME_MAX_EQN], fr[GKYL_VACUUM_EINSTEIN_FRAME_MAX_EQN];
     gkyl_vacuum_einstein_frame_flux(par, ql, fl);
     gkyl_vacuum_einstein_frame_flux(par, qr, fr);
 
-    for (int i = 0; i < 64; i++) {
+    for (int i = 0; i < meqn; i++) {
       w0[i] = 0.5 * ((qr[i] - ql[i]) - (fr[i] - fl[i]) / amax);
       w1[i] = 0.5 * ((qr[i] - ql[i]) + (fr[i] - fl[i]) / amax);
     }
   } else {
-    for (int i = 0; i < 64; i++) {
+    for (int i = 0; i < meqn; i++) {
       w0[i] = 0.0;
       w1[i] = 0.0;
     }
@@ -1209,6 +1261,7 @@ gkyl_vacuum_einstein_frame_hll_waves(
 )
 {
   double excision_threshold = par->excision_threshold;
+  int meqn = gkyl_vacuum_einstein_frame_num_equations(par);
   enum gkyl_spacetime_slicing spacetime_slicing = par->spacetime_slicing;
   enum gkyl_spacetime_shift_condition shift_condition = par->shift_condition;
   double shift_driver_c = par->shift_driver_c;
@@ -1216,7 +1269,7 @@ gkyl_vacuum_einstein_frame_hll_waves(
   bool in_excision_region_l = gkyl_vacuum_einstein_frame_is_excised(excision_threshold, ql);
   bool in_excision_region_r = gkyl_vacuum_einstein_frame_is_excised(excision_threshold, qr);
 
-  double *w0 = &waves[0], *w1 = &waves[64];
+  double *w0 = &waves[0], *w1 = &waves[meqn];
   if (!in_excision_region_l && !in_excision_region_r) {
     double lapse_l = ql[9];
     double shiftx_l = ql[52];
@@ -1250,7 +1303,7 @@ gkyl_vacuum_einstein_frame_hll_waves(
 
     gkyl_vacuum_einstein_frame_inv_spatial_metric(qr, inv_spatial_metric_r);
 
-    double fl[64], fr[64];
+    double fl[GKYL_VACUUM_EINSTEIN_FRAME_MAX_EQN], fr[GKYL_VACUUM_EINSTEIN_FRAME_MAX_EQN];
     gkyl_vacuum_einstein_frame_flux(par, ql, fl);
     gkyl_vacuum_einstein_frame_flux(par, qr, fr);
 
@@ -1276,7 +1329,7 @@ gkyl_vacuum_einstein_frame_hll_waves(
     double sl = fmin(0.0, fmin(-shiftx_l - c_l, -shiftx_r - c_r));
     double sr = fmax(0.0, fmax(-shiftx_l + c_l, -shiftx_r + c_r));
 
-    for (int i = 0; i < 64; i++) {
+    for (int i = 0; i < meqn; i++) {
       double qm = ((sr * qr[i]) - (sl * ql[i]) + (fl[i] - fr[i])) / (sr - sl);
       w0[i] = qm - ql[i];
       w1[i] = qr[i] - qm;
@@ -1285,7 +1338,7 @@ gkyl_vacuum_einstein_frame_hll_waves(
     s[0] = sl;
     s[1] = sr;
   } else {
-    for (int i = 0; i < 64; i++) {
+    for (int i = 0; i < meqn; i++) {
       w0[i] = 0.0;
       w1[i] = 0.0;
     }
@@ -1300,19 +1353,22 @@ gkyl_vacuum_einstein_frame_hll_waves(
 /**
  * Fluctuations of two waves.
  *
+ * @param meqn Number of components (gkyl_vacuum_einstein_frame_num_equations).
  * @param waves Waves (64 components each).
  * @param s Their speeds.
  * @param amdq On output, the left-going fluctuation.
  * @param apdq On output, the right-going fluctuation.
  */
 GKYL_CU_DH static inline void
-gkyl_vacuum_einstein_frame_qfluct(const double *waves, const double *s, double *amdq, double *apdq)
+gkyl_vacuum_einstein_frame_qfluct(
+  int meqn, const double *waves, const double *s, double *amdq, double *apdq
+)
 {
-  const double *w0 = &waves[0], *w1 = &waves[64];
+  const double *w0 = &waves[0], *w1 = &waves[meqn];
   double s0m = fmin(0.0, s[0]), s1m = fmin(0.0, s[1]);
   double s0p = fmax(0.0, s[0]), s1p = fmax(0.0, s[1]);
 
-  for (int i = 0; i < 64; i++) {
+  for (int i = 0; i < meqn; i++) {
     amdq[i] = (s0m * w0[i]) + (s1m * w1[i]);
     apdq[i] = (s0p * w0[i]) + (s1p * w1[i]);
   }
@@ -1334,20 +1390,21 @@ gkyl_vacuum_einstein_frame_flux_jump(
 )
 {
   double excision_threshold = par->excision_threshold;
+  int meqn = gkyl_vacuum_einstein_frame_num_equations(par);
 
   bool in_excision_region_l = gkyl_vacuum_einstein_frame_is_excised(excision_threshold, ql);
   bool in_excision_region_r = gkyl_vacuum_einstein_frame_is_excised(excision_threshold, qr);
 
   if (!in_excision_region_l && !in_excision_region_r) {
-    double fr[64], fl[64];
+    double fr[GKYL_VACUUM_EINSTEIN_FRAME_MAX_EQN], fl[GKYL_VACUUM_EINSTEIN_FRAME_MAX_EQN];
     gkyl_vacuum_einstein_frame_flux(par, ql, fl);
     gkyl_vacuum_einstein_frame_flux(par, qr, fr);
 
-    for (int m = 0; m < 64; m++) {
+    for (int m = 0; m < meqn; m++) {
       flux_jump[m] = fr[m] - fl[m];
     }
   } else {
-    for (int m = 0; m < 64; m++) {
+    for (int m = 0; m < meqn; m++) {
       flux_jump[m] = 0.0;
     }
   }
@@ -1412,6 +1469,7 @@ struct gkyl_vacuum_einstein_frame_eig {
   double zeta; // 1 for the Einstein evolution, 0 for Ricci.
   double kappa; // 2 - 3 zeta / 2.
   bool gamma_driver; // Whether the shift is the Gamma-driver.
+  bool z4; // Whether the evolution is Z4 (65 amplitudes).
   double sqrt_cf; // sqrt(c f) (Gamma-driver).
   double sqrt_mu; // sqrt(mu) = alpha sqrt(c f) (Gamma-driver).
   double driver_p; // alpha c / (2 (1 - c)) (Gamma-driver).
@@ -1467,6 +1525,7 @@ gkyl_vacuum_einstein_frame_eig_state(
   eig->zeta = par->spacetime_evolution == GKYL_EINSTEIN_EVOLUTION ? 1.0 : 0.0;
   eig->kappa = 2.0 - 1.5 * eig->zeta;
   eig->gamma_driver = par->shift_condition == GKYL_GAMMA_DRIVER_SHIFT;
+  eig->z4 = par->spacetime_evolution == GKYL_Z4_EVOLUTION;
   double c = eig->gamma_driver ? par->shift_driver_c : 0.0;
   eig->sqrt_cf = sqrt(c * eig->slicing_func);
   eig->sqrt_mu = q[9] * eig->sqrt_cf;
@@ -1488,7 +1547,7 @@ gkyl_vacuum_einstein_frame_eig_avg(
   struct gkyl_vacuum_einstein_frame_eig *eig
 )
 {
-  double avg[64] = {0.0};
+  double avg[GKYL_VACUUM_EINSTEIN_FRAME_MAX_EQN] = {0.0};
   for (int m = 0; m < 10; m++) {
     avg[m] = 0.5 * (ql[m] + qr[m]);
   }
@@ -1499,15 +1558,26 @@ gkyl_vacuum_einstein_frame_eig_avg(
 }
 
 /**
+ * Index of the amplitude of V_(0) among the advected fields (36 under the held shift, 39 under the
+ * Gamma-driver), which holds Theta - V_(0) under the Z4 evolution.
+ *
+ * @param gamma_driver Whether the shift is the Gamma-driver.
+ * @return Index of the amplitude.
+ */
+GKYL_CU_DH static inline int
+gkyl_vacuum_einstein_frame_z4_slot(bool gamma_driver)
+{
+  return (gamma_driver ? 25 : 22) + 14;
+}
+
+/**
  * Speeds of the characteristic amplitudes (in the order of gkyl_vacuum_einstein_frame_char_amp).
  *
  * @param eig Frozen coefficients.
- * @param s On output, the 64 speeds.
+ * @param s On output, the speeds (64, or 65 under the Z4 evolution).
  */
 GKYL_CU_DH static inline void
-gkyl_vacuum_einstein_frame_char_speeds(
-  const struct gkyl_vacuum_einstein_frame_eig *eig, double s[64]
-)
+gkyl_vacuum_einstein_frame_char_speeds(const struct gkyl_vacuum_einstein_frame_eig *eig, double *s)
 {
   double adv = -eig->shift_n, len = eig->norm_len;
   double light = len * eig->lapse, gauge = len * eig->lapse * eig->sqrt_slicing_func;
@@ -1545,6 +1615,11 @@ gkyl_vacuum_einstein_frame_char_speeds(
       s[m] = 0.0;
     }
   }
+  if (eig->z4) {
+    // The energy pair Theta -+ V_(0), in the slot of V_(0) and at 64.
+    s[gkyl_vacuum_einstein_frame_z4_slot(eig->gamma_driver)] = adv - light;
+    s[64] = adv + light;
+  }
 }
 
 /**
@@ -1553,12 +1628,18 @@ gkyl_vacuum_einstein_frame_char_speeds(
  * and the higher speed, 4 and 5 gauge, 6 and 7 shift (Gamma-driver).
  *
  * @param gamma_driver Whether the shift is the Gamma-driver.
+ * @param z4 Whether the evolution is Z4 (the energy pair Theta -+ V_(0) in the light families).
  * @param m Index of the amplitude.
  * @return Family of the amplitude.
  */
 GKYL_CU_DH static inline int
-gkyl_vacuum_einstein_frame_char_family(bool gamma_driver, int m)
+gkyl_vacuum_einstein_frame_char_family(bool gamma_driver, bool z4, int m)
 {
+  if (z4 && m == gkyl_vacuum_einstein_frame_z4_slot(gamma_driver)) {
+    return 2;
+  } else if (z4 && m == 64) {
+    return 3;
+  }
   if (m < 13) {
     return 0;
   } else if (m < 21) {
@@ -1636,12 +1717,12 @@ gkyl_vacuum_einstein_frame_tensor3(const double m[3][3], const double *in, doubl
  * Characteristic amplitudes of a vector (a jump of states, or a flux) at frozen coefficients.
  *
  * @param eig Frozen coefficients.
- * @param dq Vector in the frame (64 components).
- * @param amp On output, its 64 amplitudes.
+ * @param dq Vector in the frame (64 components, or 65 under the Z4 evolution).
+ * @param amp On output, its amplitudes (as many).
  */
 GKYL_CU_DH static inline void
 gkyl_vacuum_einstein_frame_char_amp(
-  const struct gkyl_vacuum_einstein_frame_eig *eig, const double *dq, double amp[64]
+  const struct gkyl_vacuum_einstein_frame_eig *eig, const double *dq, double *amp
 )
 {
   bool driver = eig->gamma_driver;
@@ -1658,6 +1739,16 @@ gkyl_vacuum_einstein_frame_char_amp(
   }
   if (driver) {
     gkyl_vacuum_einstein_frame_tensor2(eig->e, eig->theta, &dq[55], b_fr);
+  }
+  // Z4: the energy pair Theta -+ V_(0) apart, the other fields are those of the Ricci evolution in
+  // K_00 - 2 Theta, D_000 - 2 V_(0) and V_(0) = 0.
+  double z4_theta = 0.0, z4_v0 = 0.0;
+  if (eig->z4) {
+    z4_theta = dq[64];
+    z4_v0 = v_fr[0];
+    k_fr[0][0] -= 2.0 * z4_theta;
+    d_fr[0][0][0] -= 2.0 * z4_v0;
+    v_fr[0] = 0.0;
   }
 
   // Symmetric and antisymmetric parts of K and of D in its last two indices.
@@ -1732,7 +1823,7 @@ gkyl_vacuum_einstein_frame_char_amp(
   }
   adv[pos++] = a_fr[1];
   adv[pos++] = a_fr[2];
-  adv[pos++] = v_fr[0];
+  adv[pos++] = eig->z4 ? z4_theta - z4_v0 : v_fr[0];
   if (driver) {
     for (int a = 1; a < 3; a++) {
       for (int i = 0; i < 3; i++) {
@@ -1755,6 +1846,9 @@ gkyl_vacuum_einstein_frame_char_amp(
       amp[m] = dq[m];
     }
   }
+  if (eig->z4) {
+    amp[64] = z4_theta + z4_v0;
+  }
 }
 
 /**
@@ -1762,12 +1856,12 @@ gkyl_vacuum_einstein_frame_char_amp(
  * gkyl_vacuum_einstein_frame_char_amp).
  *
  * @param eig Frozen coefficients.
- * @param amp Amplitudes (64).
- * @param dq On output, the vector in the frame (64 components).
+ * @param amp Amplitudes (64, or 65 under the Z4 evolution).
+ * @param dq On output, the vector in the frame (as many components).
  */
 GKYL_CU_DH static inline void
 gkyl_vacuum_einstein_frame_char_recomp(
-  const struct gkyl_vacuum_einstein_frame_eig *eig, const double *amp, double dq[64]
+  const struct gkyl_vacuum_einstein_frame_eig *eig, const double *amp, double *dq
 )
 {
   bool driver = eig->gamma_driver;
@@ -1801,6 +1895,14 @@ gkyl_vacuum_einstein_frame_char_recomp(
   a_fr[1] = adv[pos++];
   a_fr[2] = adv[pos++];
   v_fr[0] = adv[pos++];
+  // Z4: the energy pair gives Theta and V_(0); the other fields recompose as in the Ricci evolution
+  // with V_(0) = 0, into K_00 - 2 Theta and D_000 - 2 V_(0).
+  double z4_theta = 0.0, z4_v0 = 0.0;
+  if (eig->z4) {
+    z4_theta = 0.5 * (amp[64] + v_fr[0]);
+    z4_v0 = 0.5 * (amp[64] - v_fr[0]);
+    v_fr[0] = 0.0;
+  }
   double lapse_combination = 0.0;
   if (driver) {
     for (int a = 1; a < 3; a++) {
@@ -1888,6 +1990,12 @@ gkyl_vacuum_einstein_frame_char_recomp(
     }
   }
 
+  if (eig->z4) {
+    k_sym[0][0] += 2.0 * z4_theta;
+    d_sym[0][0][0] += 2.0 * z4_v0;
+    v_fr[0] = z4_v0;
+  }
+
   // Back to the coordinate components: covariant indices contract with theta, the index of the
   // shift in B with e.
   double k_fr[9], d_fr[27], b_frame[9];
@@ -1944,6 +2052,9 @@ gkyl_vacuum_einstein_frame_char_recomp(
       dq[m] = amp[m];
     }
   }
+  if (eig->z4) {
+    dq[64] = z4_theta;
+  }
 }
 
 /**
@@ -1962,7 +2073,8 @@ gkyl_vacuum_einstein_frame_char_recomp(
  * @param par Parameters of the system.
  * @param ql Left state in the frame.
  * @param qr Right state in the frame.
- * @param waves On output, the ten waves (64 components each).
+ * @param waves On output, the ten waves (gkyl_vacuum_einstein_frame_num_equations components
+ *   each).
  * @param s On output, their speeds.
  * @return Largest absolute speed.
  */
@@ -1972,10 +2084,11 @@ gkyl_vacuum_einstein_frame_roe_waves(
   double *waves, double *s
 )
 {
+  int meqn = gkyl_vacuum_einstein_frame_num_equations(par);
   for (int p = 0; p < 10; p++) {
     s[p] = 0.0;
-    for (int m = 0; m < 64; m++) {
-      waves[64 * p + m] = 0.0;
+    for (int m = 0; m < meqn; m++) {
+      waves[meqn * p + m] = 0.0;
     }
   }
   if (gkyl_vacuum_einstein_frame_is_excised(par->excision_threshold, ql) ||
@@ -1986,8 +2099,9 @@ gkyl_vacuum_einstein_frame_roe_waves(
   struct gkyl_vacuum_einstein_frame_eig eig;
   gkyl_vacuum_einstein_frame_eig_avg(par, ql, qr, &eig);
 
-  double delta[64], amp[64], speeds[64];
-  for (int m = 0; m < 64; m++) {
+  double delta[GKYL_VACUUM_EINSTEIN_FRAME_MAX_EQN], amp[GKYL_VACUUM_EINSTEIN_FRAME_MAX_EQN],
+    speeds[GKYL_VACUUM_EINSTEIN_FRAME_MAX_EQN];
+  for (int m = 0; m < meqn; m++) {
     delta[m] = qr[m] - ql[m];
   }
   gkyl_vacuum_einstein_frame_char_amp(&eig, delta, amp);
@@ -1995,35 +2109,37 @@ gkyl_vacuum_einstein_frame_roe_waves(
 
   // One wave per family, and its speed.
   for (int p = 0; p < 8; p++) {
-    double amp_p[64];
-    for (int m = 0; m < 64; m++) {
-      bool in_family = gkyl_vacuum_einstein_frame_char_family(eig.gamma_driver, m) == p;
+    double amp_p[GKYL_VACUUM_EINSTEIN_FRAME_MAX_EQN];
+    for (int m = 0; m < meqn; m++) {
+      bool in_family = gkyl_vacuum_einstein_frame_char_family(eig.gamma_driver, eig.z4, m) == p;
       amp_p[m] = in_family ? amp[m] : 0.0;
       if (in_family) {
         s[p] = speeds[m];
       }
     }
-    gkyl_vacuum_einstein_frame_char_recomp(&eig, amp_p, &waves[64 * p]);
+    gkyl_vacuum_einstein_frame_char_recomp(&eig, amp_p, &waves[meqn * p]);
   }
 
   // Residual of the jump of the flux, and the frozen Jacobian times it.
-  double fl[64], fr[64], resid[64], amp_resid[64], jac_resid[64];
+  double fl[GKYL_VACUUM_EINSTEIN_FRAME_MAX_EQN], fr[GKYL_VACUUM_EINSTEIN_FRAME_MAX_EQN],
+    resid[GKYL_VACUUM_EINSTEIN_FRAME_MAX_EQN], amp_resid[GKYL_VACUUM_EINSTEIN_FRAME_MAX_EQN],
+    jac_resid[GKYL_VACUUM_EINSTEIN_FRAME_MAX_EQN];
   gkyl_vacuum_einstein_frame_flux(par, ql, fl);
   gkyl_vacuum_einstein_frame_flux(par, qr, fr);
-  for (int m = 0; m < 64; m++) {
+  for (int m = 0; m < meqn; m++) {
     resid[m] = fr[m] - fl[m];
     for (int p = 0; p < 8; p++) {
-      resid[m] -= s[p] * waves[64 * p + m];
+      resid[m] -= s[p] * waves[meqn * p + m];
     }
   }
   gkyl_vacuum_einstein_frame_char_amp(&eig, resid, amp_resid);
-  for (int m = 0; m < 64; m++) {
+  for (int m = 0; m < meqn; m++) {
     amp_resid[m] *= speeds[m];
   }
   gkyl_vacuum_einstein_frame_char_recomp(&eig, amp_resid, jac_resid);
 
   // Largest speed of the two states and of the average.
-  double avg[64] = {0.0};
+  double avg[GKYL_VACUUM_EINSTEIN_FRAME_MAX_EQN] = {0.0};
   for (int m = 0; m < 10; m++) {
     avg[m] = 0.5 * (ql[m] + qr[m]);
   }
@@ -2038,8 +2154,8 @@ gkyl_vacuum_einstein_frame_roe_waves(
     )
   );
 
-  double *w0 = &waves[0], *wm = &waves[64 * 8], *wp = &waves[64 * 9];
-  for (int m = 0; m < 64; m++) {
+  double *w0 = &waves[0], *wm = &waves[meqn * 8], *wp = &waves[meqn * 9];
+  for (int m = 0; m < meqn; m++) {
     double second = jac_resid[m] / (smax * smax), first = resid[m] / smax;
     w0[m] -= second;
     wm[m] = 0.5 * (second - first);
@@ -2054,25 +2170,26 @@ gkyl_vacuum_einstein_frame_roe_waves(
 /**
  * Fluctuations of the ten waves of the Roe flux.
  *
- * @param waves Waves (64 components each).
+ * @param meqn Number of components (gkyl_vacuum_einstein_frame_num_equations).
+ * @param waves Waves (meqn components each).
  * @param s Their speeds.
  * @param amdq On output, the left-going fluctuation.
  * @param apdq On output, the right-going fluctuation.
  */
 GKYL_CU_DH static inline void
 gkyl_vacuum_einstein_frame_roe_qfluct(
-  const double *waves, const double *s, double *amdq, double *apdq
+  int meqn, const double *waves, const double *s, double *amdq, double *apdq
 )
 {
-  for (int m = 0; m < 64; m++) {
+  for (int m = 0; m < meqn; m++) {
     amdq[m] = 0.0;
     apdq[m] = 0.0;
   }
   for (int p = 0; p < 10; p++) {
     double sm = fmin(0.0, s[p]), sp = fmax(0.0, s[p]);
-    for (int m = 0; m < 64; m++) {
-      amdq[m] += sm * waves[64 * p + m];
-      apdq[m] += sp * waves[64 * p + m];
+    for (int m = 0; m < meqn; m++) {
+      amdq[m] += sm * waves[meqn * p + m];
+      apdq[m] += sp * waves[meqn * p + m];
     }
   }
 }
@@ -2115,7 +2232,8 @@ gkyl_vacuum_einstein_frame_characteristic_ghost(
   const double *qout, const double *qin, double *qghost
 )
 {
-  for (int m = 0; m < 64; m++) {
+  int meqn = gkyl_vacuum_einstein_frame_num_equations(par);
+  for (int m = 0; m < meqn; m++) {
     qghost[m] = qskin[m];
   }
   if (gkyl_vacuum_einstein_frame_is_excised(par->excision_threshold, qskin)) {
@@ -2125,8 +2243,10 @@ gkyl_vacuum_einstein_frame_characteristic_ghost(
   struct gkyl_vacuum_einstein_frame_eig eig;
   gkyl_vacuum_einstein_frame_eig_state(par, qskin, &eig);
 
-  double dq_out[64], dq_in[64], amp_out[64], amp_in[64], speeds[64];
-  for (int m = 0; m < 64; m++) {
+  double dq_out[GKYL_VACUUM_EINSTEIN_FRAME_MAX_EQN], dq_in[GKYL_VACUUM_EINSTEIN_FRAME_MAX_EQN],
+    amp_out[GKYL_VACUUM_EINSTEIN_FRAME_MAX_EQN], amp_in[GKYL_VACUUM_EINSTEIN_FRAME_MAX_EQN],
+    speeds[GKYL_VACUUM_EINSTEIN_FRAME_MAX_EQN];
+  for (int m = 0; m < meqn; m++) {
     dq_out[m] = qout[m] - qskin[m];
     dq_in[m] = qin[m] - qskin[m];
   }
@@ -2134,14 +2254,14 @@ gkyl_vacuum_einstein_frame_characteristic_ghost(
   gkyl_vacuum_einstein_frame_char_amp(&eig, dq_in, amp_in);
   gkyl_vacuum_einstein_frame_char_speeds(&eig, speeds);
 
-  double amp[64], dq[64];
-  for (int m = 0; m < 64; m++) {
+  double amp[GKYL_VACUUM_EINSTEIN_FRAME_MAX_EQN], dq[GKYL_VACUUM_EINSTEIN_FRAME_MAX_EQN];
+  for (int m = 0; m < meqn; m++) {
     double out_speed = outward * speeds[m];
     amp[m] = out_speed > 0.0 ? amp_out[m] : (out_speed < 0.0 ? amp_in[m] : 0.0);
   }
   gkyl_vacuum_einstein_frame_char_recomp(&eig, amp, dq);
 
-  for (int m = 0; m < 64; m++) {
+  for (int m = 0; m < meqn; m++) {
     qghost[m] += dq[m];
   }
 }

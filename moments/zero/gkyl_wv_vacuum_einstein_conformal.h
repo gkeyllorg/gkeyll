@@ -72,6 +72,36 @@ enum gkyl_spacetime_evolution gkyl_wv_vacuum_einstein_conformal_spacetime_evolut
 );
 
 /**
+ * SSP-RK3 step of the source of a state over dt. An excised state is left as it is; a live state
+ * takes the three stages whatever its lapse (the excision threshold does not enter them), each
+ * evolved state checked for a positive lapse, a positive-definite metric (W positive too) and finite components;
+ * the completed state is then excised (the zero state) if its lapse is below the excision
+ * threshold.
+ *
+ * @param eqn Base equation object.
+ * @param dt Time step.
+ * @param q State, updated in place.
+ * @return True on success; false, with q unchanged, if an evolved state is invalid.
+ */
+bool gkyl_wv_vacuum_einstein_conformal_source_step_checked(
+  const struct gkyl_wv_eqn *eqn, double dt, double *q
+);
+
+/**
+ * State of the equation object (77 components) from a spacetime object at a point, whether or not
+ * the point lies in the spacetime's excision region, where
+ * gkyl_wv_vacuum_einstein_conformal_state_from_spacetime gives the zero state.
+ *
+ * @param spacetime Spacetime object.
+ * @param t Time.
+ * @param xp Point (x, y, z).
+ * @param q On output, the state.
+ */
+void gkyl_wv_vacuum_einstein_conformal_data_from_spacetime(
+  const struct gkyl_gr_spacetime *spacetime, double t, const double xp[3], double *q
+);
+
+/**
 * State of the vacuum Einstein equations using the conformal Bona-Masso formalism at a point of a
 * spacetime: the conformal spatial metric psi^-4 gamma, with psi = det(gamma)^(1/12), half its
 * derivatives and the auxiliary vector of these; the lapse, the extrinsic curvature in York's sign

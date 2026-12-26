@@ -265,8 +265,11 @@ struct moment_field {
 struct moment_spacetime_init_ctx {
   const struct gkyl_gr_spacetime *metric; // Spacetime of the initial data.
   int ndim; // Number of coordinates of the grid (the others are 0).
-  // State of the equation object of the evolved spacetime at a point of the spacetime.
-  void (*state_func)(
+  int num_equations; // Number of components of the state (those the data function leaves are 0).
+  double lower[3], dx[3]; // Lower edge and cell size of the grid in each coordinate.
+  // State of the equation object of the evolved spacetime at a point of the spacetime, whether or
+  // not the point is excised.
+  void (*data_func)(
     const struct gkyl_gr_spacetime *spacetime, double t, const double xp[3], double *q
   );
 };
@@ -712,8 +715,8 @@ struct gkyl_update_status moment_spacetime_update(
 );
 
 // Update of an evolved spacetime by the source of its equation object over a time dt, giving a
-// state at the time tout
-void moment_spacetime_source_update(
+// state at the time tout; false if the evolved state of a cell is invalid (the step is retried)
+bool moment_spacetime_source_update(
   gkyl_moment_app *app, struct moment_spacetime *st, double tout, double dt
 );
 

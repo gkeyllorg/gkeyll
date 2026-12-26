@@ -155,8 +155,12 @@ static const struct gkyl_str_int_pair spacetime_slicing_type[] = {
 };
 
 // Spacetime evolution type -> enum map.
-static const struct gkyl_str_int_pair spacetime_evolution_type[] =
-  {{"Ricci", GKYL_RICCI_EVOLUTION}, {"Einstein", GKYL_EINSTEIN_EVOLUTION}, {0, 0}};
+static const struct gkyl_str_int_pair spacetime_evolution_type[] = {
+  {"Ricci", GKYL_RICCI_EVOLUTION},
+  {"Einstein", GKYL_EINSTEIN_EVOLUTION},
+  {"Z4", GKYL_Z4_EVOLUTION},
+  {0, 0}
+};
 
 // Spacetime shift condition type -> enum map.
 static const struct gkyl_str_int_pair spacetime_shift_condition_type[] =
@@ -1910,18 +1914,29 @@ struct moment_spacetime_lw {
 
 // Keys of the Einstein equations of an evolved spacetime.
 static const char *const moment_spacetime_einstein_keys[] = {
-  "excisionThreshold", "spacetimeSlicing", "spacetimeEvolution",
-  "shiftCondition",    "shiftDriverC",     "shiftDriverEta",
-  "useConformal",      "rpType",           0
+  "excisionThreshold",
+  "spacetimeSlicing",
+  "spacetimeEvolution",
+  "shiftCondition",
+  "shiftDriverC",
+  "shiftDriverEta",
+  "z4Kappa1",
+  "z4Kappa2",
+  "useConformal",
+  "rpType",
+  0
 };
 
 // Spacetime.new { evolve = false, ... }: with evolve false, the fixed spacetime of
 // gkyl_lw_spacetime_new. With evolve true, the evolved spacetime: { evolve = true,
 // excisionThreshold = 0.0, spacetimeSlicing = G0.SpacetimeSlicing.Geodesic, spacetimeEvolution =
 // G0.SpacetimeEvolution.Ricci, shiftCondition = G0.SpacetimeShiftCondition.Held, shiftDriverC =
-// 0.375, shiftDriverEta = 0.0, useConformal = false, rpType = "hll", init = <function> or metric =
+// 0.375, shiftDriverEta = 0.0, z4Kappa1 = 0.0, z4Kappa2 = 0.0, useConformal = false, rpType =
+// "hll", init = <function> or metric =
 // <metric>, limiter = G0.WaveLimiter.MonotonizedCentered, forceLowOrderFlux = false, excision =
-// false, bcx, bcy, bcz }, where rpType is one of "hll" or "lax", shiftDriverC is the square c of
+// false, bcx, bcy, bcz }, where rpType is one of "hll", "lax" or "roe", spacetimeEvolution is one of
+// Ricci, Einstein or Z4 (65 components, Theta last; z4Kappa1 and z4Kappa2 damp its constraints),
+// shiftDriverC is the square c of
 // the ratio of the shift speed to the gauge speed (the coefficient of the Gamma-driver is
 // c f(alpha) alpha^2, f the slicing function), and bcx, bcy, bcz take the species boundary
 // conditions but the no-slip wall and, for the plain system in three dimensions,
@@ -1966,6 +1981,8 @@ moment_spacetime_lw_new(lua_State *L)
   mom_spacetime.shift_condition = glua_tbl_get_integer(L, "shiftCondition", GKYL_HELD_SHIFT);
   mom_spacetime.shift_driver_c = glua_tbl_get_number(L, "shiftDriverC", 0.375);
   mom_spacetime.shift_driver_eta = glua_tbl_get_number(L, "shiftDriverEta", 0.0);
+  mom_spacetime.z4_kappa1 = glua_tbl_get_number(L, "z4Kappa1", 0.0);
+  mom_spacetime.z4_kappa2 = glua_tbl_get_number(L, "z4Kappa2", 0.0);
   mom_spacetime.use_conformal = glua_tbl_get_bool(L, "useConformal", false);
   const char *rp_str = glua_tbl_get_string(L, "rpType", "hll");
   mom_spacetime.rp_type =

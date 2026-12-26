@@ -13,7 +13,7 @@ cons_to_riem(const struct gkyl_wv_eqn *eqn, const double *qstate, const double *
     container_of(eqn, struct wv_vacuum_einstein, eqn);
 
   if (gkyl_vacuum_einstein_frame_is_excised(vacuum_einstein->par.excision_threshold, qstate)) {
-    for (int i = 0; i < 64; i++) {
+    for (int i = 0; i < eqn->num_equations; i++) {
       wout[i] = qin[i];
     }
   } else {
@@ -30,7 +30,7 @@ riem_to_cons(const struct gkyl_wv_eqn *eqn, const double *qstate, const double *
     container_of(eqn, struct wv_vacuum_einstein, eqn);
 
   if (gkyl_vacuum_einstein_frame_is_excised(vacuum_einstein->par.excision_threshold, qstate)) {
-    for (int i = 0; i < 64; i++) {
+    for (int i = 0; i < eqn->num_equations; i++) {
       qout[i] = win[i];
     }
   } else {
@@ -45,7 +45,7 @@ cons_to_riem_identity(
   const struct gkyl_wv_eqn *eqn, const double *qstate, const double *qin, double *wout
 )
 {
-  for (int i = 0; i < 64; i++) {
+  for (int i = 0; i < eqn->num_equations; i++) {
     wout[i] = qin[i];
   }
 }
@@ -137,6 +137,10 @@ vacuum_einstein_wall(
   ghost[61] = 0.0;
   ghost[62] = 0.0;
   ghost[63] = 0.0;
+  // Set Theta (Z4).
+  for (int m = 64; m < nc; m++) {
+    ghost[m] = 0.0;
+  }
 }
 
 static inline void
@@ -145,7 +149,7 @@ rot_to_local(
   const double *GKYL_RESTRICT qglobal, double *GKYL_RESTRICT qlocal
 )
 {
-  gkyl_vacuum_einstein_frame_rot_to_local(tau1, tau2, norm, qglobal, qlocal);
+  gkyl_vacuum_einstein_frame_rot_to_local(eqn->num_equations, tau1, tau2, norm, qglobal, qlocal);
 }
 
 static inline void
@@ -154,7 +158,7 @@ rot_to_global(
   const double *GKYL_RESTRICT qlocal, double *GKYL_RESTRICT qglobal
 )
 {
-  gkyl_vacuum_einstein_frame_rot_to_global(tau1, tau2, norm, qlocal, qglobal);
+  gkyl_vacuum_einstein_frame_rot_to_global(eqn->num_equations, tau1, tau2, norm, qlocal, qglobal);
 }
 
 static double
@@ -175,7 +179,7 @@ qfluct_lax(
   const double *s, double *amdq, double *apdq
 )
 {
-  gkyl_vacuum_einstein_frame_qfluct(waves, s, amdq, apdq);
+  gkyl_vacuum_einstein_frame_qfluct(eqn->num_equations, waves, s, amdq, apdq);
 }
 
 static double
@@ -215,7 +219,7 @@ qfluct_hll(
   const double *s, double *amdq, double *apdq
 )
 {
-  gkyl_vacuum_einstein_frame_qfluct(waves, s, amdq, apdq);
+  gkyl_vacuum_einstein_frame_qfluct(eqn->num_equations, waves, s, amdq, apdq);
 }
 
 static double
@@ -271,9 +275,9 @@ qfluct_roe_l(
 )
 {
   if (type == GKYL_WV_HIGH_ORDER_FLUX) {
-    gkyl_vacuum_einstein_frame_roe_qfluct(waves, s, amdq, apdq);
+    gkyl_vacuum_einstein_frame_roe_qfluct(eqn->num_equations, waves, s, amdq, apdq);
   } else {
-    gkyl_vacuum_einstein_frame_qfluct(waves, s, amdq, apdq);
+    gkyl_vacuum_einstein_frame_qfluct(eqn->num_equations, waves, s, amdq, apdq);
   }
 }
 
@@ -312,12 +316,13 @@ vacuum_einstein_cons_to_diag(const struct gkyl_wv_eqn *eqn, const double *qin, d
   diag[0] = qin[9];
 }
 
+// Source of a state without the excision decision: zero for a state without a positive lapse (the
+// zero state), the source of the equations otherwise.
 static inline void
-vacuum_einstein_source(const struct gkyl_wv_eqn *eqn, const double *qin, double *sout)
+vacuum_einstein_source_unexcised(const struct gkyl_wv_eqn *eqn, const double *qin, double *sout)
 {
   const struct wv_vacuum_einstein *vacuum_einstein =
     container_of(eqn, struct wv_vacuum_einstein, eqn);
-  double excision_threshold = vacuum_einstein->par.excision_threshold;
   enum gkyl_spacetime_slicing spacetime_slicing = vacuum_einstein->par.spacetime_slicing;
   enum gkyl_spacetime_evolution spacetime_evolution = vacuum_einstein->par.spacetime_evolution;
   enum gkyl_spacetime_shift_condition shift_condition = vacuum_einstein->par.shift_condition;
@@ -405,7 +410,7 @@ vacuum_einstein_source(const struct gkyl_wv_eqn *eqn, const double *qin, double 
   shift_vect_der[2][1] = qin[62];
   shift_vect_der[2][2] = qin[63];
 
-  if (!gkyl_vacuum_einstein_frame_is_excised(excision_threshold, qin)) {
+  if (qin[9] > 0.0) {
     double inv_spatial_metric[3][3];
 
     gkyl_vacuum_einstein_frame_inv_spatial_metric(qin, inv_spatial_metric);
@@ -487,13 +492,19 @@ vacuum_einstein_source(const struct gkyl_wv_eqn *eqn, const double *qin, double 
       }
     }
 
+    // The trace in the slicing condition: tr K, or tr K - 2 Theta under the Z4 evolution.
+    double slicing_trace = extrinsic_curvature_trace;
+    if (spacetime_evolution == GKYL_Z4_EVOLUTION) {
+      slicing_trace = extrinsic_curvature_trace - 2.0 * qin[64];
+    }
+
     double slicing_func = 0.0;
     if (spacetime_slicing == GKYL_GEODESIC_SLICING) {
       slicing_func = 0.0;
     } else if (spacetime_slicing == GKYL_HARMONIC_SLICING) {
-      slicing_func = extrinsic_curvature_trace;
+      slicing_func = slicing_trace;
     } else if (spacetime_slicing == GKYL_1PLUSLOG_SLICING) {
-      slicing_func = 2.0 * extrinsic_curvature_trace / lapse;
+      slicing_func = 2.0 * slicing_trace / lapse;
     }
 
     double spatial_metric_der_raised1[3][3][3];
@@ -821,62 +832,215 @@ vacuum_einstein_source(const struct gkyl_wv_eqn *eqn, const double *qin, double 
         }
       }
     }
+
+    if (spacetime_evolution == GKYL_Z4_EVOLUTION) {
+      // Z4 (Bona et al. 2003, damping of Gundlach et al. 2005), with Z_i = D_ir^r - D^r_ri - V_i:
+      // in K_ij, -2 alpha Gamma^k_ij Z_k - 2 alpha Theta K_ij - kappa_1 (1 + kappa_2) alpha Theta
+      // gamma_ij; in V_i, 2 alpha Theta A_i + 2 alpha K_li Z^l + kappa_1 alpha Z_i; and the source
+      // of Theta, (alpha / 2) (R + 2 nabla_k Z^k + (tr K - 2 Theta) tr K - K_ij K^ij
+      // - 2 Z^k A_k) - kappa_1 (2 + kappa_2) alpha Theta + beta^k d_k Theta less the divergence of
+      // its flux, with R = -2 d_k V(D)^k + D_k^rt Gamma^k_rt - D_kr^r D^kt_t.
+      double theta = qin[64];
+      double kappa1 = vacuum_einstein->par.z4_kappa1, kappa2 = vacuum_einstein->par.z4_kappa2;
+
+      double z4_vect[3], z4_vect_raised[3];
+      for (int i = 0; i < 3; i++) {
+        z4_vect[i] = -aux_vect[i];
+        for (int r = 0; r < 3; r++) {
+          for (int s = 0; s < 3; s++) {
+            z4_vect[i] += inv_spatial_metric[r][s] *
+                          (spatial_metric_der[i][r][s] - spatial_metric_der[s][r][i]);
+          }
+        }
+      }
+      for (int k = 0; k < 3; k++) {
+        z4_vect_raised[k] = 0.0;
+        for (int l = 0; l < 3; l++) {
+          z4_vect_raised[k] += inv_spatial_metric[k][l] * z4_vect[l];
+        }
+      }
+
+      for (int i = 0; i < 3; i++) {
+        for (int j = 0; j < 3; j++) {
+          double z4_source = -2.0 * lapse * theta * extrinsic_curvature[i][j] -
+                             (kappa1 * (1.0 + kappa2) * lapse * theta * spatial_metric[i][j]);
+          for (int k = 0; k < 3; k++) {
+            z4_source -= 2.0 * lapse * spatial_christoffel[k][i][j] * z4_vect[k];
+          }
+          sout[10 + (3 * i) + j] += z4_source;
+        }
+      }
+
+      for (int i = 0; i < 3; i++) {
+        double z4_source = (2.0 * lapse * theta * lapse_der[i]) + (kappa1 * lapse * z4_vect[i]);
+        for (int l = 0; l < 3; l++) {
+          z4_source += 2.0 * lapse * extrinsic_curvature[l][i] * z4_vect_raised[l];
+        }
+        sout[49 + i] += z4_source;
+      }
+
+      double ricci_lower = 0.0;
+      for (int k = 0; k < 3; k++) {
+        for (int r = 0; r < 3; r++) {
+          for (int t = 0; t < 3; t++) {
+            double der_raised = 0.0;
+            for (int l = 0; l < 3; l++) {
+              for (int m = 0; m < 3; m++) {
+                der_raised +=
+                  inv_spatial_metric[r][l] * inv_spatial_metric[m][t] * spatial_metric_der[k][l][m];
+              }
+            }
+            ricci_lower += der_raised * spatial_christoffel[k][r][t];
+          }
+        }
+      }
+      for (int k = 0; k < 3; k++) {
+        double der_trace = 0.0, der_trace_raised = 0.0;
+        for (int r = 0; r < 3; r++) {
+          for (int l = 0; l < 3; l++) {
+            der_trace += inv_spatial_metric[l][r] * spatial_metric_der[k][r][l];
+            for (int m = 0; m < 3; m++) {
+              der_trace_raised +=
+                inv_spatial_metric[k][l] * inv_spatial_metric[m][r] * spatial_metric_der[l][m][r];
+            }
+          }
+        }
+        ricci_lower -= der_trace * der_trace_raised;
+      }
+
+      double extrinsic_curvature_sq = 0.0;
+      for (int i = 0; i < 3; i++) {
+        for (int j = 0; j < 3; j++) {
+          extrinsic_curvature_sq += extrinsic_curvature[i][j] * extrinsic_curvature_raised[i][j];
+        }
+      }
+
+      double theta_source =
+        (0.5 * lapse * ricci_lower) +
+        (0.5 * lapse *
+         (((extrinsic_curvature_trace - 2.0 * theta) * extrinsic_curvature_trace) -
+          extrinsic_curvature_sq)) -
+        (2.0 * shift_vect_der_trace * theta) - (kappa1 * (2.0 + kappa2) * lapse * theta);
+      for (int k = 0; k < 3; k++) {
+        theta_source += lapse * lapse_der[k] * aux_vect_raised[k];
+        theta_source -= lapse * z4_vect_raised[k] * lapse_der[k];
+        for (int l = 0; l < 3; l++) {
+          theta_source += lapse * spatial_christoffel[k][k][l] * z4_vect_raised[l];
+        }
+      }
+      sout[64] = theta_source;
+    }
   } else {
-    for (int i = 0; i < 64; i++) {
+    for (int i = 0; i < eqn->num_equations; i++) {
       sout[i] = 0.0;
     }
   }
 }
 
-// Euler step of the source over dt from qin to qout: an excised cell is left as it is, and a cell
-// that the step excises is emptied (the zero state).
+// Source of a state: zero for an excised state, the source of the equations otherwise.
 static inline void
-vacuum_einstein_source_euler(
-  const struct gkyl_wv_eqn *eqn, double dt, const double *qin, double *qout
-)
+vacuum_einstein_source(const struct gkyl_wv_eqn *eqn, const double *qin, double *sout)
+{
+  const struct wv_vacuum_einstein *vacuum_einstein =
+    container_of(eqn, struct wv_vacuum_einstein, eqn);
+
+  if (gkyl_vacuum_einstein_frame_is_excised(vacuum_einstein->par.excision_threshold, qin)) {
+    for (int i = 0; i < eqn->num_equations; i++) {
+      sout[i] = 0.0;
+    }
+  } else {
+    vacuum_einstein_source_unexcised(eqn, qin, sout);
+  }
+}
+
+// Whether a state can be evolved: a positive lapse, a positive-definite spatial metric (its
+// symmetric part) and every component finite. The comparisons fail for a NaN.
+static inline bool
+vacuum_einstein_state_valid(int meqn, const double *q)
+{
+  for (int i = 0; i < meqn; i++) {
+    if (!(fabs(q[i]) < 1.0e300)) {
+      return false;
+    }
+  }
+  double g01 = 0.5 * (q[1] + q[3]), g02 = 0.5 * (q[2] + q[6]), g12 = 0.5 * (q[5] + q[7]);
+  double minor1 = q[0];
+  double minor2 = (q[0] * q[4]) - (g01 * g01);
+  double det = (q[0] * ((q[4] * q[8]) - (g12 * g12))) - (g01 * ((g01 * q[8]) - (g12 * g02))) +
+               (g02 * ((g01 * g12) - (q[4] * g02)));
+
+  return (q[9] > 0.0) && (minor1 > 0.0) && (minor2 > 0.0) && (det > 0.0);
+}
+
+// SSP-RK3 step of the source over dt (Shu-Osher form). An excised state is left as it is. A live
+// state takes the three stages with the source of the equations whatever its lapse (the excision
+// decision does not enter them), each evolved state checked (vacuum_einstein_state_valid); the
+// completed state is then excised (the zero state) if its lapse is below the excision threshold.
+// Returns false, with q unchanged, if an evolved state is invalid.
+static bool
+vacuum_einstein_source_rk3(const struct gkyl_wv_eqn *eqn, double dt, double *q)
 {
   const struct wv_vacuum_einstein *vacuum_einstein =
     container_of(eqn, struct wv_vacuum_einstein, eqn);
   double excision_threshold = vacuum_einstein->par.excision_threshold;
+  int meqn = eqn->num_equations;
 
-  if (gkyl_vacuum_einstein_frame_is_excised(excision_threshold, qin)) {
-    for (int i = 0; i < 64; i++) {
-      qout[i] = qin[i];
-    }
-    return;
+  if (gkyl_vacuum_einstein_frame_is_excised(excision_threshold, q)) {
+    return true;
   }
 
-  double sout[64];
-  vacuum_einstein_source(eqn, qin, sout);
-  for (int i = 0; i < 64; i++) {
-    qout[i] = qin[i] + (dt * sout[i]);
+  double q_old[GKYL_VACUUM_EINSTEIN_FRAME_MAX_EQN], q_stage1[GKYL_VACUUM_EINSTEIN_FRAME_MAX_EQN],
+    q_stage2[GKYL_VACUUM_EINSTEIN_FRAME_MAX_EQN], q_new[GKYL_VACUUM_EINSTEIN_FRAME_MAX_EQN],
+    sout[GKYL_VACUUM_EINSTEIN_FRAME_MAX_EQN];
+  for (int i = 0; i < meqn; i++) {
+    q_old[i] = q[i];
   }
-  if (gkyl_vacuum_einstein_frame_is_excised(excision_threshold, qout)) {
-    for (int i = 0; i < 64; i++) {
-      qout[i] = 0.0;
-    }
+
+  vacuum_einstein_source_unexcised(eqn, q_old, sout);
+  for (int i = 0; i < meqn; i++) {
+    q_stage1[i] = q_old[i] + (dt * sout[i]);
   }
+  if (!vacuum_einstein_state_valid(meqn, q_stage1)) {
+    return false;
+  }
+
+  vacuum_einstein_source_unexcised(eqn, q_stage1, sout);
+  for (int i = 0; i < meqn; i++) {
+    q_new[i] = q_stage1[i] + (dt * sout[i]);
+    q_stage2[i] = (0.75 * q_old[i]) + (0.25 * q_new[i]);
+  }
+  if (!vacuum_einstein_state_valid(meqn, q_stage2)) {
+    return false;
+  }
+
+  vacuum_einstein_source_unexcised(eqn, q_stage2, sout);
+  for (int i = 0; i < meqn; i++) {
+    q_new[i] = q_stage2[i] + (dt * sout[i]);
+    q_new[i] = ((1.0 / 3.0) * q_old[i]) + ((2.0 / 3.0) * q_new[i]);
+  }
+  if (!vacuum_einstein_state_valid(meqn, q_new)) {
+    return false;
+  }
+
+  // The excision decision on the completed state.
+  bool is_excised = gkyl_vacuum_einstein_frame_is_excised(excision_threshold, q_new);
+  for (int i = 0; i < meqn; i++) {
+    q[i] = is_excised ? 0.0 : q_new[i];
+  }
+
+  return true;
 }
 
 static void
 vacuum_einstein_source_step(const struct gkyl_wv_eqn *eqn, double dt, double *q)
 {
-  double q_old[64], q_stage1[64], q_stage2[64], q_new[64];
-  for (int i = 0; i < 64; i++) {
-    q_old[i] = q[i];
-  }
+  vacuum_einstein_source_rk3(eqn, dt, q);
+}
 
-  vacuum_einstein_source_euler(eqn, dt, q_old, q_stage1);
-
-  vacuum_einstein_source_euler(eqn, dt, q_stage1, q_new);
-  for (int i = 0; i < 64; i++) {
-    q_stage2[i] = (0.75 * q_old[i]) + (0.25 * q_new[i]);
-  }
-
-  vacuum_einstein_source_euler(eqn, dt, q_stage2, q_new);
-  for (int i = 0; i < 64; i++) {
-    q[i] = ((1.0 / 3.0) * q_old[i]) + ((2.0 / 3.0) * q_new[i]);
-  }
+bool
+gkyl_wv_vacuum_einstein_source_step_checked(const struct gkyl_wv_eqn *eqn, double dt, double *q)
+{
+  return vacuum_einstein_source_rk3(eqn, dt, q);
 }
 
 void
@@ -916,7 +1080,6 @@ gkyl_wv_vacuum_einstein_inew(const struct gkyl_wv_vacuum_einstein_inp *inp)
   struct wv_vacuum_einstein *vacuum_einstein = gkyl_malloc(sizeof(struct wv_vacuum_einstein));
 
   vacuum_einstein->eqn.type = GKYL_EQN_VACUUM_EINSTEIN;
-  vacuum_einstein->eqn.num_equations = 64;
   vacuum_einstein->eqn.num_diag = 1;
 
   vacuum_einstein->par.excision_threshold = inp->excision_threshold;
@@ -925,6 +1088,10 @@ gkyl_wv_vacuum_einstein_inew(const struct gkyl_wv_vacuum_einstein_inp *inp)
   vacuum_einstein->par.shift_condition = inp->shift_condition;
   vacuum_einstein->par.shift_driver_c = inp->shift_driver_c;
   vacuum_einstein->par.shift_driver_eta = inp->shift_driver_eta;
+  vacuum_einstein->par.z4_kappa1 = inp->z4_kappa1;
+  vacuum_einstein->par.z4_kappa2 = inp->z4_kappa2;
+  vacuum_einstein->eqn.num_equations =
+    gkyl_vacuum_einstein_frame_num_equations(&vacuum_einstein->par);
 
   if (inp->rp_type == WV_VACUUM_EINSTEIN_RP_LAX) {
     vacuum_einstein->eqn.num_waves = 2;
@@ -1025,25 +1192,27 @@ gkyl_wv_vacuum_einstein_characteristic_ghost(
   const struct wv_vacuum_einstein *vacuum_einstein =
     container_of(eqn, struct wv_vacuum_einstein, eqn);
 
-  double qskin_local[64], qout_local[64], qin_local[64], qghost_local[64];
-  gkyl_vacuum_einstein_frame_rot_to_local(tau1, tau2, norm, qskin, qskin_local);
-  gkyl_vacuum_einstein_frame_rot_to_local(tau1, tau2, norm, qout, qout_local);
-  gkyl_vacuum_einstein_frame_rot_to_local(tau1, tau2, norm, qin, qin_local);
+  int meqn = eqn->num_equations;
+  double qskin_local[GKYL_VACUUM_EINSTEIN_FRAME_MAX_EQN],
+    qout_local[GKYL_VACUUM_EINSTEIN_FRAME_MAX_EQN], qin_local[GKYL_VACUUM_EINSTEIN_FRAME_MAX_EQN],
+    qghost_local[GKYL_VACUUM_EINSTEIN_FRAME_MAX_EQN];
+  gkyl_vacuum_einstein_frame_rot_to_local(meqn, tau1, tau2, norm, qskin, qskin_local);
+  gkyl_vacuum_einstein_frame_rot_to_local(meqn, tau1, tau2, norm, qout, qout_local);
+  gkyl_vacuum_einstein_frame_rot_to_local(meqn, tau1, tau2, norm, qin, qin_local);
   gkyl_vacuum_einstein_frame_characteristic_ghost(
     &vacuum_einstein->par, outward, qskin_local, qout_local, qin_local, qghost_local
   );
-  gkyl_vacuum_einstein_frame_rot_to_global(tau1, tau2, norm, qghost_local, qghost);
+  gkyl_vacuum_einstein_frame_rot_to_global(meqn, tau1, tau2, norm, qghost_local, qghost);
 }
 
 void
-gkyl_wv_vacuum_einstein_state_from_spacetime(
+gkyl_wv_vacuum_einstein_data_from_spacetime(
   const struct gkyl_gr_spacetime *spacetime, double t, const double xp[3], double *q
 )
 {
   double x = xp[0], y = xp[1], z = xp[2];
 
   double spatial_det, lapse;
-  bool in_excision_region;
 
   double shift[3], lapse_der[3];
   double spatial_metric[3][3], inv_spatial_metric[3][3], extrinsic_curvature[3][3], shift_der[3][3];
@@ -1070,15 +1239,6 @@ gkyl_wv_vacuum_einstein_state_from_spacetime(
   double **extrinsic_curvature_ptr = extrinsic_curvature_rows;
   double **shift_der_ptr = shift_der_rows;
   double ***spatial_metric_der_ptr = spatial_metric_der_planes;
-
-  // An excised point holds the zero state.
-  spacetime->excision_region_func(spacetime, t, x, y, z, &in_excision_region);
-  if (in_excision_region) {
-    for (int i = 0; i < 64; i++) {
-      q[i] = 0.0;
-    }
-    return;
-  }
 
   spacetime->spatial_metric_det_func(spacetime, t, x, y, z, &spatial_det);
   spacetime->lapse_function_func(spacetime, t, x, y, z, &lapse);
@@ -1242,4 +1402,21 @@ gkyl_wv_vacuum_einstein_state_from_spacetime(
   q[61] = shift_der[2][0];
   q[62] = shift_der[2][1];
   q[63] = shift_der[2][2];
+}
+
+void
+gkyl_wv_vacuum_einstein_state_from_spacetime(
+  const struct gkyl_gr_spacetime *spacetime, double t, const double xp[3], double *q
+)
+{
+  // An excised point holds the zero state.
+  bool in_excision_region = false;
+  spacetime->excision_region_func(spacetime, t, xp[0], xp[1], xp[2], &in_excision_region);
+  if (in_excision_region) {
+    for (int i = 0; i < 64; i++) {
+      q[i] = 0.0;
+    }
+  } else {
+    gkyl_wv_vacuum_einstein_data_from_spacetime(spacetime, t, xp, q);
+  }
 }

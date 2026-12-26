@@ -27,22 +27,26 @@ max_abs(int n, const double *a)
   return m;
 }
 
-// Parameter sets: both slicings, both evolution systems, the held shift and the Gamma-driver at
-// three values of c.
+// Parameter sets: both slicings, the Einstein and Ricci evolutions (0-15) and the Z4 evolution
+// (16-23), the held shift and the Gamma-driver at three values of c.
 static struct gkyl_vacuum_einstein_frame_par
 par_set(int n)
 {
   static const double c_vals[] = {0.375, 0.1, 0.9};
+  int shift = n < 16 ? (n / 4) % 4 : ((n - 16) / 2) % 4;
+  enum gkyl_spacetime_evolution evolution =
+    n >= 16 ? GKYL_Z4_EVOLUTION : (((n / 2) % 2) ? GKYL_RICCI_EVOLUTION : GKYL_EINSTEIN_EVOLUTION);
   return (struct gkyl_vacuum_einstein_frame_par){
     .excision_threshold = 0.0,
     .spacetime_slicing = (n % 2) ? GKYL_HARMONIC_SLICING : GKYL_1PLUSLOG_SLICING,
-    .spacetime_evolution = ((n / 2) % 2) ? GKYL_RICCI_EVOLUTION : GKYL_EINSTEIN_EVOLUTION,
-    .shift_condition = ((n / 4) % 4) ? GKYL_GAMMA_DRIVER_SHIFT : GKYL_HELD_SHIFT,
-    .shift_driver_c = c_vals[((n / 4) % 4 + 2) % 3],
+    .spacetime_evolution = evolution,
+    .shift_condition = shift ? GKYL_GAMMA_DRIVER_SHIFT : GKYL_HELD_SHIFT,
+    .shift_driver_c = c_vals[(shift + 2) % 3],
     .shift_driver_eta = 1.7,
   };
 }
-#define NUM_PAR 16
+#define NUM_PAR 24
+#define MAXQ GKYL_VACUUM_EINSTEIN_FRAME_MAX_EQN
 
 // Lapses: generic, shift speed = light speed (1+log, c = 3/8), gauge speed = light speed (1+log),
 // small and large.
@@ -50,9 +54,10 @@ static const double lapses[] = {0.8, 0.75, 2.0, 0.05, 5.0};
 #define NUM_LAPSES ((int)(sizeof(lapses) / sizeof(lapses[0])))
 
 // A state with a random positive definite metric (I + 0.3 M M^T), the given lapse, a random shift
-// and random fields with flux (the stored K and D not symmetric when asymmetric is true).
+// and random fields with flux (the stored K and D not symmetric when asymmetric is true), meqn
+// components (Theta random under the Z4 evolution).
 static void
-random_state(uint64_t *seed, double lapse, bool asymmetric, double *q)
+random_state(uint64_t *seed, double lapse, bool asymmetric, int meqn, double *q)
 {
   double mat[3][3];
   for (int i = 0; i < 3; ++i) {
@@ -70,7 +75,7 @@ random_state(uint64_t *seed, double lapse, bool asymmetric, double *q)
     }
   }
   q[9] = lapse;
-  for (int m = 10; m < 64; ++m) {
+  for (int m = 10; m < meqn; ++m) {
     q[m] = rand_unit(seed);
   }
   if (!asymmetric) {
@@ -92,11 +97,12 @@ test_eig_roundtrip(void)
   uint64_t seed = 12345;
   for (int n = 0; n < NUM_PAR; ++n) {
     struct gkyl_vacuum_einstein_frame_par par = par_set(n);
+    int meqn = gkyl_vacuum_einstein_frame_num_equations(&par);
     for (int l = 0; l < NUM_LAPSES; ++l) {
-      double q[64], dq[64], amp[64], back[64], amp_in[64], amp_back[64];
-      random_state(&seed, lapses[l], true, q);
-      random_state(&seed, 1.0, true, dq);
-      for (int m = 0; m < 64; ++m) {
+      double q[MAXQ], dq[MAXQ], amp[MAXQ], back[MAXQ], amp_in[MAXQ], amp_back[MAXQ];
+      random_state(&seed, lapses[l], true, meqn, q);
+      random_state(&seed, 1.0, true, meqn, dq);
+      for (int m = 0; m < meqn; ++m) {
         amp_in[m] = rand_unit(&seed);
       }
       struct gkyl_vacuum_einstein_frame_eig eig;
@@ -105,21 +111,21 @@ test_eig_roundtrip(void)
       gkyl_vacuum_einstein_frame_char_amp(&eig, dq, amp);
       gkyl_vacuum_einstein_frame_char_recomp(&eig, amp, back);
       double err = 0.0;
-      for (int m = 0; m < 64; ++m) {
+      for (int m = 0; m < meqn; ++m) {
         err = fmax(err, fabs(back[m] - dq[m]));
       }
       // The amplitudes hold the B terms over alpha, so the recovery loses digits as 1 / alpha.
-      double tol = 1.0e-13 * fmax(1.0, 1.0 / lapses[l]) * max_abs(64, amp);
+      double tol = 1.0e-13 * fmax(1.0, 1.0 / lapses[l]) * max_abs(meqn, amp);
       TEST_CHECK(err < tol);
       TEST_MSG("par %d lapse %g: recomp(amp(dq)) - dq = %g", n, lapses[l], err);
 
       gkyl_vacuum_einstein_frame_char_recomp(&eig, amp_in, back);
       gkyl_vacuum_einstein_frame_char_amp(&eig, back, amp_back);
       err = 0.0;
-      for (int m = 0; m < 64; ++m) {
+      for (int m = 0; m < meqn; ++m) {
         err = fmax(err, fabs(amp_back[m] - amp_in[m]));
       }
-      tol = 1.0e-13 * fmax(1.0, 1.0 / lapses[l]) * max_abs(64, back);
+      tol = 1.0e-13 * fmax(1.0, 1.0 / lapses[l]) * max_abs(meqn, back);
       TEST_CHECK(err < tol);
       TEST_MSG("par %d lapse %g: amp(recomp(a)) - a = %g", n, lapses[l], err);
     }
@@ -135,31 +141,32 @@ test_eig_eigenvectors(void)
   uint64_t seed = 777;
   for (int n = 0; n < NUM_PAR; ++n) {
     struct gkyl_vacuum_einstein_frame_par par = par_set(n);
+    int meqn = gkyl_vacuum_einstein_frame_num_equations(&par);
     bool driver = par.shift_condition == GKYL_GAMMA_DRIVER_SHIFT;
     for (int l = 0; l < NUM_LAPSES; ++l) {
-      double q[64], fq[64], s[64];
-      random_state(&seed, lapses[l], false, q);
+      double q[MAXQ], fq[MAXQ], s[MAXQ];
+      random_state(&seed, lapses[l], false, meqn, q);
       struct gkyl_vacuum_einstein_frame_eig eig;
       gkyl_vacuum_einstein_frame_eig_state(&par, q, &eig);
       gkyl_vacuum_einstein_frame_char_speeds(&eig, s);
       gkyl_vacuum_einstein_frame_flux(&par, q, fq);
 
-      for (int m = 0; m < 64; ++m) {
-        if (gkyl_vacuum_einstein_frame_char_family(driver, m) == 0) {
+      for (int m = 0; m < meqn; ++m) {
+        if (gkyl_vacuum_einstein_frame_char_family(driver, meqn > 64, m) == 0) {
           continue;
         }
-        double unit[64] = {0.0}, r[64], qr[64], fr[64];
+        double unit[MAXQ] = {0.0}, r[MAXQ], qr[MAXQ], fr[MAXQ];
         unit[m] = 1.0;
         gkyl_vacuum_einstein_frame_char_recomp(&eig, unit, r);
-        for (int i = 0; i < 64; ++i) {
+        for (int i = 0; i < meqn; ++i) {
           qr[i] = q[i] + r[i];
         }
         gkyl_vacuum_einstein_frame_flux(&par, qr, fr);
         double err = 0.0;
-        for (int i = 0; i < 64; ++i) {
+        for (int i = 0; i < meqn; ++i) {
           err = fmax(err, fabs((fr[i] - fq[i]) - s[m] * r[i]));
         }
-        double scale = fmax(max_abs(64, fq), max_abs(64, r) * fmax(1.0, fabs(s[m])));
+        double scale = fmax(max_abs(meqn, fq), max_abs(meqn, r) * fmax(1.0, fabs(s[m])));
         TEST_CHECK(err < 1.0e-12 * scale);
         TEST_MSG(
           "par %d lapse %g amplitude %d: |A r - s r| = %g (scale %g)", n, lapses[l], m, err, scale
@@ -191,10 +198,11 @@ test_roe_moments(void)
   uint64_t seed = 4242;
   for (int n = 0; n < NUM_PAR; ++n) {
     struct gkyl_vacuum_einstein_frame_par par = par_set(n);
+    int meqn = gkyl_vacuum_einstein_frame_num_equations(&par);
     for (int l = 0; l < NUM_LAPSES; ++l) {
-      double ql[64], qr[64], fl[64], fr[64];
-      random_state(&seed, lapses[l], true, ql);
-      for (int m = 0; m < 64; ++m) {
+      double ql[MAXQ], qr[MAXQ], fl[MAXQ], fr[MAXQ];
+      random_state(&seed, lapses[l], true, meqn, ql);
+      for (int m = 0; m < meqn; ++m) {
         qr[m] = ql[m] + 0.1 * rand_unit(&seed);
       }
       symmetrize_metric(qr);
@@ -202,18 +210,18 @@ test_roe_moments(void)
       gkyl_vacuum_einstein_frame_flux(&par, ql, fl);
       gkyl_vacuum_einstein_frame_flux(&par, qr, fr);
 
-      double waves[640], s[10], amdq[64], apdq[64];
+      double waves[10 * MAXQ], s[10], amdq[MAXQ], apdq[MAXQ];
       double smax = gkyl_vacuum_einstein_frame_roe_waves(&par, ql, qr, waves, s);
-      gkyl_vacuum_einstein_frame_roe_qfluct(waves, s, amdq, apdq);
+      gkyl_vacuum_einstein_frame_roe_qfluct(meqn, waves, s, amdq, apdq);
 
       // Frozen Jacobian times the jump of the flux, by the flux at the average.
-      double avg[64] = {0.0}, df[64], avg_df[64], f_avg[64], f_avg_df[64];
-      for (int m = 0; m < 64; ++m) {
+      double avg[MAXQ] = {0.0}, df[MAXQ], avg_df[MAXQ], f_avg[MAXQ], f_avg_df[MAXQ];
+      for (int m = 0; m < meqn; ++m) {
         df[m] = fr[m] - fl[m];
       }
-      for (int m = 0; m < 64; ++m) {
+      for (int m = 0; m < meqn; ++m) {
         bool is_base = m < 10 || (m >= 52 && m < 55) ||
-                       (m >= 55 && par.shift_condition == GKYL_HELD_SHIFT);
+                       (m >= 55 && m < 64 && par.shift_condition == GKYL_HELD_SHIFT);
         avg[m] = is_base ? 0.5 * (ql[m] + qr[m]) : 0.0;
         avg_df[m] = avg[m] + (is_base ? 0.0 : df[m]);
       }
@@ -221,19 +229,19 @@ test_roe_moments(void)
       gkyl_vacuum_einstein_frame_flux(&par, avg_df, f_avg_df);
 
       double err0 = 0.0, err1 = 0.0, err2 = 0.0, errf = 0.0;
-      for (int m = 0; m < 64; ++m) {
+      for (int m = 0; m < meqn; ++m) {
         double m0 = 0.0, m1 = 0.0, m2 = 0.0;
         for (int p = 0; p < 10; ++p) {
-          m0 += waves[64 * p + m];
-          m1 += s[p] * waves[64 * p + m];
-          m2 += s[p] * s[p] * waves[64 * p + m];
+          m0 += waves[meqn * p + m];
+          m1 += s[p] * waves[meqn * p + m];
+          m2 += s[p] * s[p] * waves[meqn * p + m];
         }
         err0 = fmax(err0, fabs(m0 - (qr[m] - ql[m])));
         err1 = fmax(err1, fabs(m1 - df[m]));
         err2 = fmax(err2, fabs(m2 - (f_avg_df[m] - f_avg[m])));
         errf = fmax(errf, fabs(amdq[m] + apdq[m] - df[m]));
       }
-      double wmax = max_abs(640, waves);
+      double wmax = max_abs(10 * meqn, waves);
       double tol = 1.0e-12 * fmax(1.0, 1.0 / lapses[l]);
       TEST_CHECK(err0 < tol * fmax(1.0, wmax));
       TEST_CHECK(err1 < tol * fmax(1.0, wmax * smax));
@@ -258,32 +266,33 @@ test_roe_common_coefficients(void)
   uint64_t seed = 99;
   for (int n = 0; n < NUM_PAR; ++n) {
     struct gkyl_vacuum_einstein_frame_par par = par_set(n);
+    int meqn = gkyl_vacuum_einstein_frame_num_equations(&par);
     bool driver = par.shift_condition == GKYL_GAMMA_DRIVER_SHIFT;
     for (int l = 0; l < NUM_LAPSES; ++l) {
-      double ql[64], qr[64];
-      random_state(&seed, lapses[l], false, ql);
-      for (int m = 0; m < 64; ++m) {
-        bool is_base = m < 10 || (m >= 52 && m < 55) || (m >= 55 && !driver);
+      double ql[MAXQ], qr[MAXQ];
+      random_state(&seed, lapses[l], false, meqn, ql);
+      for (int m = 0; m < meqn; ++m) {
+        bool is_base = m < 10 || (m >= 52 && m < 55) || (m >= 55 && m < 64 && !driver);
         qr[m] = ql[m] + (is_base ? 0.0 : rand_unit(&seed));
       }
-      double waves[640], s[10];
+      double waves[10 * MAXQ], s[10];
       double smax = gkyl_vacuum_einstein_frame_roe_waves(&par, ql, qr, waves, s);
-      double scale = max_abs(512, waves) * fmax(1.0, 1.0 / lapses[l]);
-      TEST_CHECK(max_abs(128, &waves[512]) < 1.0e-13 * scale);
-      TEST_CHECK(max_abs(64, waves) < 1.0e-13 * scale);
+      double scale = max_abs(8 * meqn, waves) * fmax(1.0, 1.0 / lapses[l]);
+      TEST_CHECK(max_abs(2 * meqn, &waves[8 * meqn]) < 1.0e-13 * scale);
+      TEST_CHECK(max_abs(meqn, waves) < 1.0e-13 * scale);
       for (int p = 1; p < 8; ++p) {
-        double q0[64], q1[64], f0[64], f1[64];
-        for (int m = 0; m < 64; ++m) {
+        double q0[MAXQ], q1[MAXQ], f0[MAXQ], f1[MAXQ];
+        for (int m = 0; m < meqn; ++m) {
           q0[m] = ql[m];
-          q1[m] = ql[m] + waves[64 * p + m];
+          q1[m] = ql[m] + waves[meqn * p + m];
         }
         gkyl_vacuum_einstein_frame_flux(&par, q0, f0);
         gkyl_vacuum_einstein_frame_flux(&par, q1, f1);
         double err = 0.0;
-        for (int m = 0; m < 64; ++m) {
-          err = fmax(err, fabs((f1[m] - f0[m]) - s[p] * waves[64 * p + m]));
+        for (int m = 0; m < meqn; ++m) {
+          err = fmax(err, fabs((f1[m] - f0[m]) - s[p] * waves[meqn * p + m]));
         }
-        TEST_CHECK(err < 1.0e-12 * fmax(max_abs(64, f0), scale * smax));
+        TEST_CHECK(err < 1.0e-12 * fmax(max_abs(meqn, f0), scale * smax));
         TEST_MSG("par %d lapse %g wave %d: %g", n, lapses[l], p, err);
       }
     }
@@ -296,18 +305,19 @@ test_roe_equal_and_excised(void)
 {
   uint64_t seed = 31;
   struct gkyl_vacuum_einstein_frame_par par = par_set(4);
+  int meqn = gkyl_vacuum_einstein_frame_num_equations(&par);
   par.excision_threshold = 0.3;
-  double q[64], qexc[64] = {0.0}, waves[640], s[10];
-  random_state(&seed, 0.9, true, q);
+  double q[MAXQ], qexc[MAXQ] = {0.0}, waves[10 * MAXQ], s[10];
+  random_state(&seed, 0.9, true, meqn, q);
 
   gkyl_vacuum_einstein_frame_roe_waves(&par, q, q, waves, s);
-  TEST_CHECK(max_abs(640, waves) == 0.0);
+  TEST_CHECK(max_abs(10 * meqn, waves) == 0.0);
 
   for (int side = 0; side < 2; ++side) {
     double smax = side == 0 ? gkyl_vacuum_einstein_frame_roe_waves(&par, qexc, q, waves, s) :
                               gkyl_vacuum_einstein_frame_roe_waves(&par, q, qexc, waves, s);
     TEST_CHECK(smax == 0.0);
-    TEST_CHECK(max_abs(640, waves) == 0.0);
+    TEST_CHECK(max_abs(10 * meqn, waves) == 0.0);
     TEST_CHECK(max_abs(10, s) == 0.0);
   }
 }
@@ -328,29 +338,30 @@ test_wv_vacuum_einstein_roe(void)
     .rp_type = WV_VACUUM_EINSTEIN_RP_ROE,
   });
   TEST_CHECK(eqn->num_waves == 10);
+  int meqn = eqn->num_equations;
 
-  double ql[64], qr[64], w[64], back[64];
-  random_state(&seed, 0.7, true, ql);
-  for (int m = 0; m < 64; ++m) {
+  double ql[MAXQ], qr[MAXQ], w[MAXQ], back[MAXQ];
+  random_state(&seed, 0.7, true, meqn, ql);
+  for (int m = 0; m < meqn; ++m) {
     qr[m] = ql[m] + 0.05 * rand_unit(&seed);
   }
   symmetrize_metric(qr);
   eqn->cons_to_riem(eqn, ql, qr, w);
   eqn->riem_to_cons(eqn, ql, w, back);
   double err = 0.0;
-  for (int m = 0; m < 64; ++m) {
+  for (int m = 0; m < meqn; ++m) {
     err = fmax(err, fabs(back[m] - qr[m]));
   }
-  TEST_CHECK(err < 1.0e-13 * max_abs(64, w));
+  TEST_CHECK(err < 1.0e-13 * max_abs(meqn, w));
 
-  double delta[64], waves[640], s[10], amdq[64], apdq[64], df[64];
-  for (int m = 0; m < 64; ++m) {
+  double delta[MAXQ], waves[10 * MAXQ], s[10], amdq[MAXQ], apdq[MAXQ], df[MAXQ];
+  for (int m = 0; m < meqn; ++m) {
     delta[m] = qr[m] - ql[m];
   }
   gkyl_wv_eqn_flux_jump(eqn, ql, qr, df);
   enum gkyl_wv_flux_type types[2] = {GKYL_WV_HIGH_ORDER_FLUX, GKYL_WV_LOW_ORDER_FLUX};
   for (int t = 0; t < 2; ++t) {
-    for (int i = 0; i < 640; ++i) {
+    for (int i = 0; i < 10 * meqn; ++i) {
       waves[i] = 0.0;
     }
     for (int p = 0; p < 10; ++p) {
@@ -359,10 +370,10 @@ test_wv_vacuum_einstein_roe(void)
     gkyl_wv_eqn_waves(eqn, types[t], delta, ql, qr, 1.0, 1.0, waves, s);
     gkyl_wv_eqn_qfluct(eqn, types[t], ql, qr, 1.0, 1.0, waves, s, amdq, apdq);
     double errf = 0.0;
-    for (int m = 0; m < 64; ++m) {
+    for (int m = 0; m < meqn; ++m) {
       errf = fmax(errf, fabs(amdq[m] + apdq[m] - df[m]));
     }
-    TEST_CHECK(errf < 1.0e-12 * fmax(1.0, max_abs(64, df)));
+    TEST_CHECK(errf < 1.0e-12 * fmax(1.0, max_abs(meqn, df)));
     TEST_MSG("flux type %d: fluctuations off the jump of the flux by %g", t, errf);
   }
   gkyl_wv_eqn_release(eqn);
@@ -374,7 +385,7 @@ test_wv_vacuum_einstein_roe(void)
   });
   eqn->cons_to_riem(eqn, ql, qr, w);
   eqn->riem_to_cons(eqn, ql, qr, back);
-  for (int m = 0; m < 64; ++m) {
+  for (int m = 0; m < meqn; ++m) {
     TEST_CHECK(w[m] == qr[m]);
     TEST_CHECK(back[m] == qr[m]);
   }
@@ -391,12 +402,13 @@ test_characteristic_ghost(void)
   uint64_t seed = 777;
   for (int n = 0; n < NUM_PAR; ++n) {
     struct gkyl_vacuum_einstein_frame_par par = par_set(n);
+    int meqn = gkyl_vacuum_einstein_frame_num_equations(&par);
     for (int l = 0; l < NUM_LAPSES; ++l) {
       for (int e = 0; e < 2; ++e) {
         double outward = e ? 1.0 : -1.0;
-        double qs[64], qout[64], qin[64], qg[64];
-        random_state(&seed, lapses[l], true, qs);
-        for (int m = 0; m < 64; ++m) {
+        double qs[MAXQ], qout[MAXQ], qin[MAXQ], qg[MAXQ];
+        random_state(&seed, lapses[l], true, meqn, qs);
+        for (int m = 0; m < meqn; ++m) {
           qout[m] = qs[m] + 0.1 * rand_unit(&seed);
           qin[m] = qs[m] + 0.1 * rand_unit(&seed);
         }
@@ -406,8 +418,8 @@ test_characteristic_ghost(void)
 
         struct gkyl_vacuum_einstein_frame_eig eig;
         gkyl_vacuum_einstein_frame_eig_state(&par, qs, &eig);
-        double dg[64], dout[64], din[64], ag[64], aout[64], ain[64], speeds[64];
-        for (int m = 0; m < 64; ++m) {
+        double dg[MAXQ], dout[MAXQ], din[MAXQ], ag[MAXQ], aout[MAXQ], ain[MAXQ], speeds[MAXQ];
+        for (int m = 0; m < meqn; ++m) {
           dg[m] = qg[m] - qs[m];
           dout[m] = qout[m] - qs[m];
           din[m] = qin[m] - qs[m];
@@ -418,14 +430,14 @@ test_characteristic_ghost(void)
         gkyl_vacuum_einstein_frame_char_speeds(&eig, speeds);
         double err = 0.0;
         int fastest = 0;
-        for (int m = 0; m < 64; ++m) {
+        for (int m = 0; m < meqn; ++m) {
           double out_speed = outward * speeds[m];
           double expected = out_speed > 0.0 ? aout[m] : (out_speed < 0.0 ? ain[m] : 0.0);
           err = fmax(err, fabs(ag[m] - expected));
           fastest = out_speed > outward * speeds[fastest] ? m : fastest;
         }
         double tol =
-          1.0e-13 * fmax(1.0, 1.0 / lapses[l]) * fmax(max_abs(64, aout), max_abs(64, ain));
+          1.0e-13 * fmax(1.0, 1.0 / lapses[l]) * fmax(max_abs(meqn, aout), max_abs(meqn, ain));
         TEST_CHECK(err < tol);
         TEST_MSG(
           "par %d lapse %g outward %g: amplitudes off by %g (tol %g)", n, lapses[l], outward, err,
@@ -437,33 +449,35 @@ test_characteristic_ghost(void)
         if (!(outward * speeds[fastest] > 0.0)) {
           continue;
         }
-        double unit[64] = {0.0}, wave[64];
+        double unit[MAXQ] = {0.0}, wave[MAXQ];
         unit[fastest] = 1.0;
         gkyl_vacuum_einstein_frame_char_recomp(&eig, unit, wave);
-        for (int m = 0; m < 64; ++m) {
+        for (int m = 0; m < meqn; ++m) {
           qout[m] = qs[m] + wave[m];
         }
         gkyl_vacuum_einstein_frame_characteristic_ghost(&par, outward, qs, qout, qs, qg);
         err = 0.0;
-        for (int m = 0; m < 64; ++m) {
+        for (int m = 0; m < meqn; ++m) {
           err = fmax(err, fabs(qg[m] - qout[m]));
         }
-        TEST_CHECK(err < 1.0e-13 * fmax(1.0, 1.0 / lapses[l]) * fmax(1.0, max_abs(64, wave)));
+        TEST_CHECK(err < 1.0e-13 * fmax(1.0, 1.0 / lapses[l]) * fmax(1.0, max_abs(meqn, wave)));
         TEST_MSG("par %d lapse %g outward %g: outgoing wave off by %g", n, lapses[l], outward, err);
       }
     }
   }
 
   struct gkyl_vacuum_einstein_frame_par par = par_set(0);
+
+  int meqn = gkyl_vacuum_einstein_frame_num_equations(&par);
   par.excision_threshold = 0.1;
-  double qs[64], qout[64], qin[64], qg[64];
-  random_state(&seed, 0.05, true, qs);
-  for (int m = 0; m < 64; ++m) {
+  double qs[MAXQ], qout[MAXQ], qin[MAXQ], qg[MAXQ];
+  random_state(&seed, 0.05, true, meqn, qs);
+  for (int m = 0; m < meqn; ++m) {
     qout[m] = qs[m] + rand_unit(&seed);
     qin[m] = qs[m] + rand_unit(&seed);
   }
   gkyl_vacuum_einstein_frame_characteristic_ghost(&par, 1.0, qs, qout, qin, qg);
-  for (int m = 0; m < 64; ++m) {
+  for (int m = 0; m < meqn; ++m) {
     TEST_CHECK(qg[m] == qs[m]);
   }
 }
@@ -493,12 +507,13 @@ test_wv_vacuum_einstein_characteristic_ghost(void)
     .rp_type = WV_VACUUM_EINSTEIN_RP_HLL,
   });
   TEST_CHECK(gkyl_wv_vacuum_einstein_has_char_decomp(eqn));
+  int meqn = eqn->num_equations;
 
   // The y face: normal e_y, tangents e_z and e_x.
   double norm[3] = {0.0, 1.0, 0.0}, tau1[3] = {0.0, 0.0, 1.0}, tau2[3] = {1.0, 0.0, 0.0};
-  double qs[64], qout[64], qin[64], qg[64];
-  random_state(&seed, 0.7, true, qs);
-  for (int m = 0; m < 64; ++m) {
+  double qs[MAXQ], qout[MAXQ], qin[MAXQ], qg[MAXQ];
+  random_state(&seed, 0.7, true, meqn, qs);
+  for (int m = 0; m < meqn; ++m) {
     qout[m] = qs[m] + 0.1 * rand_unit(&seed);
     qin[m] = qs[m] + 0.1 * rand_unit(&seed);
   }
@@ -506,17 +521,17 @@ test_wv_vacuum_einstein_characteristic_ghost(void)
   symmetrize_metric(qin);
   gkyl_wv_vacuum_einstein_characteristic_ghost(eqn, tau1, tau2, norm, -1.0, qs, qout, qin, qg);
 
-  double qs_l[64], qout_l[64], qin_l[64], qg_l[64], qg_frame[64];
-  gkyl_vacuum_einstein_frame_rot_to_local(tau1, tau2, norm, qs, qs_l);
-  gkyl_vacuum_einstein_frame_rot_to_local(tau1, tau2, norm, qout, qout_l);
-  gkyl_vacuum_einstein_frame_rot_to_local(tau1, tau2, norm, qin, qin_l);
+  double qs_l[MAXQ], qout_l[MAXQ], qin_l[MAXQ], qg_l[MAXQ], qg_frame[MAXQ];
+  gkyl_vacuum_einstein_frame_rot_to_local(meqn, tau1, tau2, norm, qs, qs_l);
+  gkyl_vacuum_einstein_frame_rot_to_local(meqn, tau1, tau2, norm, qout, qout_l);
+  gkyl_vacuum_einstein_frame_rot_to_local(meqn, tau1, tau2, norm, qin, qin_l);
   gkyl_vacuum_einstein_frame_characteristic_ghost(&par, -1.0, qs_l, qout_l, qin_l, qg_l);
-  gkyl_vacuum_einstein_frame_rot_to_global(tau1, tau2, norm, qg_l, qg_frame);
+  gkyl_vacuum_einstein_frame_rot_to_global(meqn, tau1, tau2, norm, qg_l, qg_frame);
   double err = 0.0;
-  for (int m = 0; m < 64; ++m) {
+  for (int m = 0; m < meqn; ++m) {
     err = fmax(err, fabs(qg[m] - qg_frame[m]));
   }
-  TEST_CHECK(err < 1.0e-14 * max_abs(64, qg));
+  TEST_CHECK(err < 1.0e-14 * max_abs(meqn, qg));
   gkyl_wv_eqn_release(eqn);
 
   struct gkyl_wv_eqn *geodesic = gkyl_wv_vacuum_einstein_inew(&(struct gkyl_wv_vacuum_einstein_inp){

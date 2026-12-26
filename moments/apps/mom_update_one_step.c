@@ -135,8 +135,10 @@ moment_source_update(gkyl_moment_app *app, enum gkyl_moment_step_part part, doub
     if (app->update_mhd_source) {
       mhd_src_update(app, &app->mhd_source, tout, dt_half);
     }
-    if (app->spacetime.evolve) {
-      moment_spacetime_source_update(app, &app->spacetime, tout, dt_half);
+    if (app->spacetime.evolve &&
+        !moment_spacetime_source_update(app, &app->spacetime, tout, dt_half)) {
+      // An invalid evolved state of the spacetime: the step is retried with half of it.
+      return (struct gkyl_update_status){.success = false, .dt_suggested = 0.5 * dt};
     }
   }
   if (part == GKYL_MOMENT_STEP_SECOND_HALF) {
@@ -147,8 +149,10 @@ moment_source_update(gkyl_moment_app *app, enum gkyl_moment_step_part part, doub
   }
   if (part != GKYL_MOMENT_STEP_SECOND_HALF && status.success) {
     moment_gr_fluid_em_update(app, part, tout, dt);
-    if (app->spacetime.evolve) {
-      moment_spacetime_source_update(app, &app->spacetime, tout, dt_half);
+    if (app->spacetime.evolve &&
+        !moment_spacetime_source_update(app, &app->spacetime, tout, dt_half)) {
+      // An invalid evolved state of the spacetime: the step is retried with half of it.
+      return (struct gkyl_update_status){.success = false, .dt_suggested = 0.5 * dt};
     }
     if (app->update_mhd_source) {
       mhd_src_update(app, &app->mhd_source, tout, dt_half);

@@ -1,18 +1,32 @@
 #include <gkyl_moment_priv.h>
+#include <gkyl_vacuum_einstein_frame.h>
 #include <gkyl_wv_vacuum_einstein.h>
 #include <gkyl_wv_vacuum_einstein_conformal.h>
 
 // Initial data of an evolved spacetime from a spacetime object (ctx: a struct
-// moment_spacetime_init_ctx): the state of the equation object at the point of the spacetime.
+// moment_spacetime_init_ctx), cell by cell: the zero state at every point of a cell whose centre
+// lies in the excision region of the spacetime, the state of the equation object at the point
+// otherwise (so that no cell mixes the data with the zero state).
 static void
 moment_spacetime_init_from_metric(double t, const double *xn, double *fout, void *ctx)
 {
   const struct moment_spacetime_init_ctx *init_ctx = ctx;
-  double xp[3] = {0.0, 0.0, 0.0};
+  double xp[3] = {0.0, 0.0, 0.0}, xc[3] = {0.0, 0.0, 0.0};
   for (int d = 0; d < init_ctx->ndim; ++d) {
     xp[d] = xn[d];
+    double cell = floor((xn[d] - init_ctx->lower[d]) / init_ctx->dx[d]);
+    xc[d] = init_ctx->lower[d] + ((cell + 0.5) * init_ctx->dx[d]);
   }
-  init_ctx->state_func(init_ctx->metric, t, xp, fout);
+  for (int m = 0; m < init_ctx->num_equations; ++m) {
+    fout[m] = 0.0;
+  }
+  bool in_excision_region = false;
+  init_ctx->metric->excision_region_func(
+    init_ctx->metric, t, xc[0], xc[1], xc[2], &in_excision_region
+  );
+  if (!in_excision_region) {
+    init_ctx->data_func(init_ctx->metric, t, xp, fout);
+  }
 }
 
 struct gkyl_wv_eqn *
@@ -36,6 +50,8 @@ moment_spacetime_equation_new(const struct gkyl_moment_spacetime *mom_st)
     .shift_condition = mom_st->shift_condition,
     .shift_driver_c = mom_st->shift_driver_c == 0.0 ? 0.375 : mom_st->shift_driver_c,
     .shift_driver_eta = mom_st->shift_driver_eta,
+    .z4_kappa1 = mom_st->z4_kappa1,
+    .z4_kappa2 = mom_st->z4_kappa2,
     .rp_type = mom_st->rp_type,
     .use_gpu = false,
   });
@@ -68,6 +84,11 @@ moment_spacetime_check_evolved(
       mom_st->spacetime_slicing == GKYL_GEODESIC_SLICING) {
     gkyl_exit("moment_spacetime: the Gamma-driver takes harmonic or 1+log slicing (its shift speed "
               "is a multiple of the gauge speed, zero under geodesic slicing).");
+  }
+  // Deferred, not fundamental: the Z4 evolution of the conformal system.
+  if (mom_st->use_conformal && mom_st->spacetime_evolution == GKYL_Z4_EVOLUTION) {
+    gkyl_exit("moment_spacetime: the conformal system takes the Ricci or Einstein evolution "
+              "(deferred, not fundamental: Z4).");
   }
   // Deferred, not fundamental: the characteristic decomposition of the conformal system.
   if (mom_st->use_conformal && mom_st->rp_type == WV_VACUUM_EINSTEIN_RP_ROE) {
@@ -179,10 +200,12 @@ moment_spacetime_init(
     bool has_equation = mom_st->excision_threshold != 0.0 || mom_st->spacetime_slicing ||
                         mom_st->spacetime_evolution || mom_st->shift_condition ||
                         mom_st->shift_driver_c != 0.0 || mom_st->shift_driver_eta != 0.0 ||
+                        mom_st->z4_kappa1 != 0.0 || mom_st->z4_kappa2 != 0.0 ||
                         mom_st->use_conformal || mom_st->rp_type;
     if (has_equation || mom_st->init || mom_st->proj_id != GKYL_PROJ_FUNC) {
       gkyl_exit("moment_spacetime: the equation object (excision_threshold, spacetime_slicing, "
                 "spacetime_evolution, shift_condition, shift_driver_c, shift_driver_eta, "
+                "z4_kappa1, z4_kappa2, "
                 "use_conformal, rp_type) and the initial condition of a spacetime are those of an "
                 "evolved spacetime (spacetime.evolve).");
     }
@@ -204,9 +227,14 @@ moment_spacetime_init(
     st->init_ctx = (struct moment_spacetime_init_ctx){
       .metric = gkyl_gr_spacetime_acquire(mom_st->metric),
       .ndim = app->ndim,
-      .state_func = mom_st->use_conformal ? gkyl_wv_vacuum_einstein_conformal_state_from_spacetime :
-                                            gkyl_wv_vacuum_einstein_state_from_spacetime,
+      .num_equations = meqn,
+      .data_func = mom_st->use_conformal ? gkyl_wv_vacuum_einstein_conformal_data_from_spacetime :
+                                           gkyl_wv_vacuum_einstein_data_from_spacetime,
     };
+    for (int d = 0; d < app->ndim; ++d) {
+      st->init_ctx.lower[d] = app->grid.lower[d];
+      st->init_ctx.dx[d] = app->grid.dx[d];
+    }
     st->init = moment_spacetime_init_from_metric;
     st->ctx = &st->init_ctx;
   }
@@ -346,8 +374,8 @@ moment_spacetime_apply_radiative_bc(
     double *qg = gkyl_array_fetch(f, gkyl_range_idx(&app->local_ext, iter.idx));
     // Ghost states of the outgoing fields (linear extrapolation of the fall-off) and of the
     // incoming fields (the fall-off of the boundary cell).
-    double q_out[64], q_in[64];
-    for (int c = 0; c < 64; ++c) {
+    double q_out[GKYL_VACUUM_EINSTEIN_FRAME_MAX_EQN], q_in[GKYL_VACUUM_EINSTEIN_FRAME_MAX_EQN];
+    for (int c = 0; c < st->num_equations; ++c) {
       double q_flat = (c == 0 || c == 4 || c == 8 || c == 9) ? 1.0 : 0.0;
       int n = (c <= 9 || (c >= 52 && c <= 54)) ? 0 : 1; // Index of the weight: n - 1.
       double fs = ws[n] * (qs[c] - q_flat);
@@ -447,13 +475,26 @@ moment_spacetime_update(
   return (struct gkyl_update_status){.success = stat.success, .dt_suggested = stat.dt_suggested};
 }
 
-void
+bool
 moment_spacetime_source_update(
   gkyl_moment_app *app, struct moment_spacetime *st, double tout, double dt
 )
 {
-  gkyl_wv_eqn_src_advance(st->src, dt, &app->local, st->fcurr);
+  // The checked source step of every cell: a cell whose evolved state is invalid fails the update.
+  bool (*step)(const struct gkyl_wv_eqn *, double, double *) =
+    st->equation->type == GKYL_EQN_VACUUM_EINSTEIN_CONFORMAL ?
+      gkyl_wv_vacuum_einstein_conformal_source_step_checked :
+      gkyl_wv_vacuum_einstein_source_step_checked;
+  bool success = true;
+  struct gkyl_range_iter iter;
+  gkyl_range_iter_init(&iter, &app->local);
+  while (gkyl_range_iter_next(&iter)) {
+    double *q = gkyl_array_fetch(st->fcurr, gkyl_range_idx(&app->local, iter.idx));
+    success = step(st->equation, dt, q) && success;
+  }
   moment_spacetime_apply_bc(app, tout, st, st->fcurr);
+
+  return success;
 }
 
 // free spacetime
