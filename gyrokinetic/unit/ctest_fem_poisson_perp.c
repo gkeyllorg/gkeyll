@@ -2470,7 +2470,65 @@ test_fem_poisson_perp_repeat_dev(void)
 #endif
 #endif
 
+static void
+test_fem_poisson_perp_2x_p1_unequal_radial_widths_ho(void)
+{
+  // Two physical cells of widths 1 and 2 represented on a unit-width solver grid.
+  double lower[] = {0.0, 0.0}, upper[] = {2.0, 1.0};
+  int cells[] = {2, 1}, ghost[] = {1, 1};
+  struct gkyl_rect_grid grid;
+  gkyl_rect_grid_init(&grid, 2, lower, upper, cells);
+  struct gkyl_basis basis;
+  gkyl_cart_modal_serendip(&basis, 2, 1);
+  struct gkyl_range ext, local;
+  gkyl_create_grid_ranges(&grid, ghost, &ext, &local);
+
+  struct gkyl_array *eps = mkarr(false, basis.num_basis, ext.volume);
+  struct gkyl_array *rho = mkarr(false, basis.num_basis, ext.volume);
+  struct gkyl_array *phi = mkarr(false, basis.num_basis, ext.volume);
+  int left[] = {1, 1}, right[] = {2, 1};
+  double *eps_left = gkyl_array_fetch(eps, gkyl_range_idx(&local, left));
+  double *eps_right = gkyl_array_fetch(eps, gkyl_range_idx(&local, right));
+  eps_left[0] = 2.0;
+  eps_right[0] = 1.0; // epsilon/s for s=2.
+
+  struct gkyl_poisson_bc bcs = {};
+  bcs.lo_type[0] = GKYL_POISSON_DIRICHLET;
+  bcs.up_type[0] = GKYL_POISSON_DIRICHLET;
+  bcs.up_value[0].v[0] = 1.0;
+  struct gkyl_fem_poisson_perp *solver =
+    gkyl_fem_poisson_perp_new(&local, &grid, basis, &bcs, NULL, eps, NULL, false);
+  gkyl_fem_poisson_perp_set_rhs(solver, rho);
+  gkyl_fem_poisson_perp_solve(solver, phi);
+
+  const double *phi_left = gkyl_array_cfetch(phi, gkyl_range_idx(&local, left));
+  const double *phi_right = gkyl_array_cfetch(phi, gkyl_range_idx(&local, right));
+  TEST_CHECK(gkyl_compare(phi_left[0], 1.0 / 3.0, 1e-12));
+  TEST_CHECK(gkyl_compare(phi_right[0], 4.0 / 3.0, 1e-12));
+  TEST_CHECK(gkyl_compare(phi_left[1], 1.0 / (3.0 * sqrt(3.0)), 1e-12));
+  TEST_CHECK(gkyl_compare(phi_right[1], 2.0 / (3.0 * sqrt(3.0)), 1e-12));
+
+  // A unit physical source has DG coefficients multiplied by the same width ratio.
+  double *rho_left = gkyl_array_fetch(rho, gkyl_range_idx(&local, left));
+  double *rho_right = gkyl_array_fetch(rho, gkyl_range_idx(&local, right));
+  rho_left[0] = 2.0;
+  rho_right[0] = 4.0;
+  gkyl_fem_poisson_perp_set_rhs(solver, rho);
+  gkyl_fem_poisson_perp_solve(solver, phi);
+  phi_left = gkyl_array_cfetch(phi, gkyl_range_idx(&local, left));
+  phi_right = gkyl_array_cfetch(phi, gkyl_range_idx(&local, right));
+  TEST_CHECK(gkyl_compare(phi_left[0], 4.0 / 3.0, 1e-12));
+  TEST_CHECK(gkyl_compare(phi_right[0], 7.0 / 3.0, 1e-12));
+
+  gkyl_fem_poisson_perp_release(solver);
+  gkyl_array_release(eps);
+  gkyl_array_release(rho);
+  gkyl_array_release(phi);
+}
+
 TEST_LIST = {
+  {"test_fem_poisson_perp_2x_p1_unequal_radial_widths_ho",
+   test_fem_poisson_perp_2x_p1_unequal_radial_widths_ho},
   {"test_fem_poisson_perp_2x_p1_periodicx_ho", test_fem_poisson_perp_2x_p1_periodic_consteps_ho},
   {"test_fem_poisson_perp_2x_p1_dirichletx_ho", test_fem_poisson_perp_2x_p1_dirichletx_consteps_ho},
   {"test_fem_poisson_perp_2x_p1_neumannx_dirichletx_ho",

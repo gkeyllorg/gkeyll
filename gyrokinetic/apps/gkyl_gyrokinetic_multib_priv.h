@@ -118,6 +118,9 @@ struct gk_multib_field {
   struct gkyl_range **multib_perp_ranges_ext; // Extended multib ranges.
   struct gkyl_range **block_subranges_perp; // Ranges for copying from multib to local range.
   struct gkyl_range **parent_subranges_perp; // Ranges for copying from multib to global range.
+  int *num_perp_blocks; // Number of radial blocks in each perpendicular solve.
+  struct gkyl_range **perp_block_ranges; // Gathered cell ranges, one per radial block.
+  double **perp_width_ratios; // Radial cell width relative to the solver grid.
   // Potential and charge density on perpendicular multib range.
   struct gkyl_array **phi_multib_perp;
   struct gkyl_array **rho_c_multib_perp;

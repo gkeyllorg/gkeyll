@@ -402,6 +402,80 @@ gk_multib_is_bid_connected_in_dir(
   return is_in_conn_dir;
 }
 
+// For each local Poisson solve, partition its gathered radial range by source
+// block and record each block's cell width relative to the solver grid.
+static void
+gk_multib_field_new_perp_block_ranges(
+  struct gk_multib_field *mbf, struct gkyl_gyrokinetic_multib_app *mbapp
+)
+{
+  int nconnected[mbapp->block_topo->num_blocks];
+  int **block_list = gk_multib_field_new_connected_list(mbapp, 0, nconnected);
+  mbf->num_perp_blocks = gkyl_malloc(mbf->num_local_blocks * sizeof(int));
+  mbf->perp_block_ranges = gkyl_malloc(mbf->num_local_blocks * sizeof(struct gkyl_range *));
+  mbf->perp_width_ratios = gkyl_malloc(mbf->num_local_blocks * sizeof(double *));
+
+  for (int bI = 0; bI < mbf->num_local_blocks; ++bI) {
+    int bid = mbapp->local_blocks[bI];
+    double ref_dx = mbapp->singleb_apps[bI]->grid.dx[0];
+    mbf->num_perp_blocks[bI] = nconnected[bid];
+    mbf->perp_block_ranges[bI] = gkyl_malloc(nconnected[bid] * sizeof(struct gkyl_range));
+    mbf->perp_width_ratios[bI] = gkyl_malloc(nconnected[bid] * sizeof(double));
+
+    int lower[GKYL_MAX_DIM], upper[GKYL_MAX_DIM];
+    for (int d = 0; d < mbf->cdim; ++d) {
+      lower[d] = mbf->multib_perp_ranges[bI]->lower[d];
+      upper[d] = mbf->multib_perp_ranges[bI]->upper[d];
+    }
+    for (int i = 0; i < nconnected[bid]; ++i) {
+      int src_bid = block_list[bid][i];
+      const struct gkyl_gk_block_geom_info *bgi =
+        gkyl_gk_block_geom_get_block(mbapp->gk_block_geom, src_bid);
+      int nx = gkyl_range_shape(&mbapp->decomp[src_bid]->parent_range, 0);
+      upper[0] = lower[0] + nx - 1;
+      gkyl_sub_range_init(
+        &mbf->perp_block_ranges[bI][i], mbf->multib_perp_ranges_ext[bI], lower, upper
+      );
+      mbf->perp_width_ratios[bI][i] = (bgi->upper[0] - bgi->lower[0]) / bgi->cells[0] / ref_dx;
+      if (!(mbf->perp_width_ratios[bI][i] > 0.0) || !isfinite(mbf->perp_width_ratios[bI][i])) {
+        gkyl_exit("Invalid radial cell width in multiblock Poisson solve.");
+      }
+      if (mbf->cdim == 3) {
+        double dy = (bgi->upper[1] - bgi->lower[1]) / bgi->cells[1];
+        double ref_dy = mbapp->singleb_apps[bI]->grid.dx[1];
+        if (fabs(dy - ref_dy) > 32.0 * DBL_EPSILON * fmax(fabs(dy), fabs(ref_dy))) {
+          gkyl_exit("Connected blocks need equal y cell widths for multiblock Poisson.");
+        }
+      }
+      lower[0] += nx;
+    }
+  }
+  gk_multib_field_release_connected_list(mbapp, block_list);
+}
+
+// Weight each gathered block's coefficients for its radial cell width: scale
+// the source by s, epsilon_xx by 1/s, and epsilon_yy by s. The mixed
+// epsilon_xy component is unchanged.
+static void
+gk_multib_field_scale_perp_coeffs(
+  struct gk_multib_field *mbf, int bI, struct gkyl_array *arr, bool source
+)
+{
+  int ncoeff = arr->ncomp / (mbf->cdim == 2 || source ? 1 : 3);
+  for (int i = 0; i < mbf->num_perp_blocks[bI]; ++i) {
+    double s = mbf->perp_width_ratios[bI][i];
+    const struct gkyl_range *range = &mbf->perp_block_ranges[bI][i];
+    if (source) {
+      gkyl_array_scale_range(arr, s, range);
+    } else {
+      gkyl_array_set_offset_ncoeff_range(arr, 1.0 / s, arr, ncoeff, 0, 0, range);
+      if (mbf->cdim == 3) {
+        gkyl_array_set_offset_ncoeff_range(arr, s, arr, ncoeff, 2 * ncoeff, 2 * ncoeff, range);
+      }
+    }
+  }
+}
+
 static void
 gk_multib_field_new_perp_solve(
   const struct gkyl_gyrokinetic_multib *mbinp, struct gkyl_gyrokinetic_multib_app *mbapp,
@@ -418,6 +492,7 @@ gk_multib_field_new_perp_solve(
   gk_multib_field_new_allgather_ranges(
     mbf, mbapp, dir, mbf->multib_perp_ranges, mbf->multib_perp_ranges_ext
   );
+  gk_multib_field_new_perp_block_ranges(mbf, mbapp);
 
   // Allocate global-in-x arrays for charge density and potential.
   int num_basis = mbapp->singleb_apps[0]->basis.num_basis;
@@ -461,6 +536,9 @@ gk_multib_field_new_perp_solve(
     mbapp->comm, mbf->num_local_blocks, mbapp->local_blocks, mbf->mbcc_allgather_perp_send,
     mbf->mbcc_allgather_perp_recv, epsilon_local, mbf->epsilon_multib_perp
   );
+  if (stat != 0) {
+    gkyl_exit("Multiblock Poisson epsilon gather failed.");
+  }
   for (int bI = 0; bI < mbf->num_local_blocks; bI++) {
     gkyl_array_release(epsilon_local[bI]);
   }
@@ -471,6 +549,13 @@ gk_multib_field_new_perp_solve(
   for (int bI = 0; bI < mbf->num_local_blocks; ++bI) {
     int bid = mbapp->local_blocks[bI];
     struct gkyl_gyrokinetic_app *sbapp = mbapp->singleb_apps[bI];
+    bool unequal_widths = false;
+    for (int i = 0; i < mbf->num_perp_blocks[bI]; ++i) {
+      unequal_widths |= fabs(mbf->perp_width_ratios[bI][i] - 1.0) > 32.0 * DBL_EPSILON;
+    }
+    if (unequal_widths && mbf->info.bias_line_list && mbf->info.bias_line_list->num_bias_line > 0) {
+      gkyl_exit("Radial bias lines with unequal cell widths are unsupported.");
+    }
 
     // Obtain the BCs for connected blocks.
     // Loop through input BCs and find those for the current connnected blocks.
@@ -491,6 +576,15 @@ gk_multib_field_new_perp_solve(
         }
       }
     }
+    if (unequal_widths &&
+        (bcs.lo_type[0] == GKYL_POISSON_PERIODIC || bcs.up_type[0] == GKYL_POISSON_PERIODIC ||
+         (bcs.lo_type[0] == GKYL_POISSON_NEUMANN && bcs.up_type[0] == GKYL_POISSON_NEUMANN) ||
+         (mbf->cdim == 3 &&
+          (bcs.lo_type[1] != GKYL_POISSON_PERIODIC || bcs.up_type[1] != GKYL_POISSON_PERIODIC)))) {
+      gkyl_exit("Unsupported boundary conditions for unequal radial cell widths.");
+    }
+
+    gk_multib_field_scale_perp_coeffs(mbf, bI, mbf->epsilon_multib_perp[bI], false);
 
     mbf->fem_poisson[bI] = gkyl_fem_poisson_perp_new(
       mbf->multib_perp_ranges[bI], &sbapp->grid, sbapp->basis, &bcs, mbf->info.bias_line_list,
@@ -600,8 +694,12 @@ gk_multib_field_2x_rhs(
     mbapp->comm, mbf->num_local_blocks, mbapp->local_blocks, mbf->mbcc_allgather_perp_send,
     mbf->mbcc_allgather_perp_recv, mbf->rho_c_local, mbf->rho_c_multib_perp
   );
+  if (stat_perp != 0) {
+    gkyl_exit("Multiblock Poisson charge gather failed.");
+  }
   for (int bI = 0; bI < mbf->num_local_blocks; ++bI) {
     struct gkyl_gyrokinetic_app *sbapp = mbapp->singleb_apps[bI];
+    gk_multib_field_scale_perp_coeffs(mbf, bI, mbf->rho_c_multib_perp[bI], true);
     // Solve the perp problem.
     gkyl_fem_poisson_perp_set_rhs(mbf->fem_poisson[bI], mbf->rho_c_multib_perp[bI]);
     gkyl_fem_poisson_perp_solve(mbf->fem_poisson[bI], mbf->phi_multib_perp[bI]);
@@ -737,8 +835,12 @@ gk_multib_field_3x_rhs(
     mbapp->comm, mbf->num_local_blocks, mbapp->local_blocks, mbf->mbcc_allgather_perp_send,
     mbf->mbcc_allgather_perp_recv, mbf->rho_c_local, mbf->rho_c_multib_perp
   );
+  if (stat_perp != 0) {
+    gkyl_exit("Multiblock Poisson charge gather failed.");
+  }
   for (int bI = 0; bI < mbf->num_local_blocks; ++bI) {
     struct gkyl_gyrokinetic_app *sbapp = mbapp->singleb_apps[bI];
+    gk_multib_field_scale_perp_coeffs(mbf, bI, mbf->rho_c_multib_perp[bI], true);
     // Solve the perp problem.
     gkyl_fem_poisson_perp_set_rhs(mbf->fem_poisson[bI], mbf->rho_c_multib_perp[bI]);
     gkyl_fem_poisson_perp_solve(mbf->fem_poisson[bI], mbf->phi_multib_perp[bI]);
@@ -899,6 +1001,8 @@ gk_multib_field_release(struct gk_multib_field *mbf)
       gkyl_array_release(mbf->rho_c_multib_perp[bI]);
       gkyl_array_release(mbf->epsilon_multib_perp[bI]);
       gkyl_fem_poisson_perp_release(mbf->fem_poisson[bI]);
+      gkyl_free(mbf->perp_block_ranges[bI]);
+      gkyl_free(mbf->perp_width_ratios[bI]);
     }
     gkyl_free(mbf->multib_perp_ranges);
     gkyl_free(mbf->multib_perp_ranges_ext);
@@ -910,6 +1014,9 @@ gk_multib_field_release(struct gk_multib_field *mbf)
     gkyl_free(mbf->rho_c_multib_perp);
     gkyl_free(mbf->epsilon_multib_perp);
     gkyl_free(mbf->fem_poisson);
+    gkyl_free(mbf->num_perp_blocks);
+    gkyl_free(mbf->perp_block_ranges);
+    gkyl_free(mbf->perp_width_ratios);
   }
 
   gkyl_free(mbf);
