@@ -170,7 +170,11 @@ fluid_em_coupling_node_solve(
       X_perp[c] = R0_perp[s][c] + u[s] * (G_perp[c] + F_ext_perp[c]);
     }
     for (int t = 0; t < num_species; ++t) {
-      // the term t = s vanishes
+      // the sum is over t != s: the term t = s is zero, but its two products do not cancel where
+      // the compiler contracts one of them into a fused multiply-add
+      if (t == s) {
+        continue;
+      }
       X_par += cpl * qbym[t] * (u[t] * R0_par[s] - u[s] * R0_par[t]);
       for (int c = 0; c < 3; ++c) {
         D[c] = u[t] * R0_perp[s][c] - u[s] * R0_perp[t][c];
@@ -336,7 +340,11 @@ fluid_em_coupling_fric_node_solve(
       X_perp[c] = R0_perp[s][c] + u[s] * (G_perp[c] + F_ext_perp[c]);
     }
     for (int t = 0; t < num_species; ++t) {
-      // the term t = s vanishes
+      // the sum is over t != s: the term t = s is zero, but its two products do not cancel where
+      // the compiler contracts one of them into a fused multiply-add
+      if (t == s) {
+        continue;
+      }
       X_par += cpl * qbym[t] * (u[t] * R0_par[s] - u[s] * R0_par[t]);
       for (int c = 0; c < 3; ++c) {
         D[c] = u[t] * R0_perp[s][c] - u[s] * R0_perp[t][c];

@@ -355,6 +355,8 @@ fluid_em_coupling_coll_share(
 //   eint:           internal energy c n T of each species (> 0).
 //   fric:           collisions of each species with static ones (NULL: none).
 //   K:              exchange coefficient of each pair of species (0: no collisions), symmetric.
+//   mot:            the motions of the friction of rho, fric and K
+//                   (fluid_em_coupling_coll_motions_new).
 //   force:          force of the transport step on each species per unit volume (force[3 s + c]).
 //   ext_E, B:       external electric field and total magnetic field at the node.
 //   g2, phi, phi2:  coefficients of the resistive layer at the node (1, 1, 1/2 without one).
@@ -362,19 +364,18 @@ fluid_em_coupling_coll_share(
 //   avg:            output, [u_th (3), var, e_th] of each species (e_th = (3/2) n T_th for any c).
 //   share:          output, the shared force on each species and its work per unit time at u_th.
 GKYL_CU_DH static inline void
-fluid_em_coupling_coll_node_solve(
+fluid_em_coupling_coll_node_solve_motions(
   int num_species, const double *mass, const double *cv, const double *qbym, double epsilon0,
   bool is_field_static, double dt, double dt_share, double g2, double phi, double phi2,
   const double *rho, const double *accel, const double *const *fric,
-  const double K[][GKYL_MAX_SPECIES], const double *force, const double *ext_E, const double *B,
-  const double *app_current, double *M, double *eint, double *E,
-  double avg[][FLUID_EM_COUPLING_COLL_NUM_AVG], double share[][FLUID_EM_COUPLING_COLL_NUM_SHARE]
+  const double K[][GKYL_MAX_SPECIES], const struct fluid_em_coupling_coll_motions *mot,
+  const double *force, const double *ext_E, const double *B, const double *app_current, double *M,
+  double *eint, double *E, double avg[][FLUID_EM_COUPLING_COLL_NUM_AVG],
+  double share[][FLUID_EM_COUPLING_COLL_NUM_SHARE]
 )
 {
-  struct fluid_em_coupling_coll_motions mot;
   double shared[3 * GKYL_MAX_SPECIES];
-  fluid_em_coupling_coll_motions_new(num_species, rho, fric, K, &mot);
-  fluid_em_coupling_coll_share(num_species, dt_share, rho, &mot, force, shared);
+  fluid_em_coupling_coll_share(num_species, dt_share, rho, mot, force, shared);
 
   // the inertia of the flows at u_th
   double theta[GKYL_MAX_SPECIES], H[GKYL_MAX_SPECIES][GKYL_MAX_SPECIES];
@@ -383,13 +384,13 @@ fluid_em_coupling_coll_node_solve(
       H[s][r] = s == r ? 2.0 * rho[s] : 0.0;
     }
   }
-  for (int k = 0; k < mot.num; ++k) {
-    theta[k] = fluid_em_coupling_coll_theta(dt * mot.rate[k]);
+  for (int k = 0; k < mot->num; ++k) {
+    theta[k] = fluid_em_coupling_coll_theta(dt * mot->rate[k]);
     if (theta[k] > 0.5) {
-      const double fac = (2.0 - 1.0 / theta[k]) / mot.mu[k];
+      const double fac = (2.0 - 1.0 / theta[k]) / mot->mu[k];
       for (int s = 0; s < num_species; ++s) {
         for (int r = 0; r < num_species; ++r) {
-          H[s][r] -= fac * rho[s] * mot.dir[k][s] * rho[r] * mot.dir[k][r];
+          H[s][r] -= fac * rho[s] * mot->dir[k][s] * rho[r] * mot->dir[k][r];
         }
       }
     }
@@ -518,19 +519,19 @@ fluid_em_coupling_coll_node_solve(
       avg[s][c] = uth;
     }
   }
-  for (int k = 0; k < mot.num; ++k) {
+  for (int k = 0; k < mot->num; ++k) {
     if (theta[k] > 0.5) {
       const double sq = sqrt(theta[k] - 0.5);
       for (int c = 0; c < 3; ++c) {
         // du still has twice the change to u_th in this motion, as the motions are orthogonal
         double dv = 0.0;
         for (int s = 0; s < num_species; ++s) {
-          dv += rho[s] * mot.dir[k][s] * du[s][c];
+          dv += rho[s] * mot->dir[k][s] * du[s][c];
         }
-        dv *= 0.5 / (mot.mu[k] * theta[k]);
+        dv *= 0.5 / (mot->mu[k] * theta[k]);
         for (int s = 0; s < num_species; ++s) {
-          du[s][c] -= (2.0 * theta[k] - 1.0) * mot.dir[k][s] * dv;
-          hv[s][c] += sq * sqrt(rho[s]) * mot.dir[k][s] * dv;
+          du[s][c] -= (2.0 * theta[k] - 1.0) * mot->dir[k][s] * dv;
+          hv[s][c] += sq * sqrt(rho[s]) * mot->dir[k][s] * dv;
         }
       }
     }
@@ -599,6 +600,26 @@ fluid_em_coupling_coll_node_solve(
     eint[s] += (cap * temp[s] - eint[s]) / theta_T[s];
     avg[s][4] = 1.5 * rho[s] / mass[s] * temp[s];
   }
+}
+
+// The solve at one node (fluid_em_coupling_coll_node_solve_motions) with the motions of its friction
+// computed here.
+GKYL_CU_DH static inline void
+fluid_em_coupling_coll_node_solve(
+  int num_species, const double *mass, const double *cv, const double *qbym, double epsilon0,
+  bool is_field_static, double dt, double dt_share, double g2, double phi, double phi2,
+  const double *rho, const double *accel, const double *const *fric,
+  const double K[][GKYL_MAX_SPECIES], const double *force, const double *ext_E, const double *B,
+  const double *app_current, double *M, double *eint, double *E,
+  double avg[][FLUID_EM_COUPLING_COLL_NUM_AVG], double share[][FLUID_EM_COUPLING_COLL_NUM_SHARE]
+)
+{
+  struct fluid_em_coupling_coll_motions mot;
+  fluid_em_coupling_coll_motions_new(num_species, rho, fric, K, &mot);
+  fluid_em_coupling_coll_node_solve_motions(
+    num_species, mass, cv, qbym, epsilon0, is_field_static, dt, dt_share, g2, phi, phi2, rho, accel,
+    fric, K, &mot, force, ext_E, B, app_current, M, eint, E, avg, share
+  );
 }
 
 // Kick of the momenta of the step of the staggered split (fluid_em_coupling_coll_node_split_step): M_s
@@ -762,8 +783,9 @@ fluid_em_coupling_coll_node_split_step(
       proj_new[s][r] = 0.0;
     }
   }
+  // the motions of the friction among the species, of the projector and of the solve
+  struct fluid_em_coupling_coll_motions mot;
   if (mass) {
-    struct fluid_em_coupling_coll_motions mot;
     fluid_em_coupling_coll_motions_new(num_species, rho, fric, K, &mot);
     fluid_em_coupling_coll_proj(num_species, dt_share, rho, &mot, proj_new);
   } else if (has_fric) {
@@ -812,9 +834,9 @@ fluid_em_coupling_coll_node_split_step(
   }
   if (mass) {
     double share_solve[GKYL_MAX_SPECIES][FLUID_EM_COUPLING_COLL_NUM_SHARE];
-    fluid_em_coupling_coll_node_solve(
+    fluid_em_coupling_coll_node_solve_motions(
       num_species, mass, cv, qbym, epsilon0, is_field_static, dt, dt_share, g2, phi, phi2, rho, acc,
-      fric, K, force, ext_E, B, app_current, M, eint, E, avg, share_solve
+      fric, K, &mot, force, ext_E, B, app_current, M, eint, E, avg, share_solve
     );
     for (int s = 0; s < num_species; ++s) {
       for (int c = 0; c < 3; ++c) {
