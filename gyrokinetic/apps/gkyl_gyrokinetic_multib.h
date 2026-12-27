@@ -16,6 +16,9 @@ struct gkyl_gyrokinetic_multib_species_pb {
 
   // Source to include.
   struct gkyl_gyrokinetic_source source;
+
+  // BGK source; profile callbacks receive position-mapped field-aligned coordinates.
+  struct gkyl_gyrokinetic_source_bgk source_bgk;
 };
 
 // Species input

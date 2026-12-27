@@ -194,13 +194,87 @@ efit_source_strip_new(gkyl_efit *up, const struct gkyl_range *nodes, const struc
   return strip;
 }
 
+// Read a standalone vessel outline before allocating the equilibrium's other resources.
+static bool
+efit_read_wall_file(const char *path, int *count, double **wall_R, double **wall_Z)
+{
+  FILE *file = fopen(path, "r");
+  if (!file) {
+    fprintf(stderr, "efit.c: Failed to open wall file: %s\n", path);
+    return false;
+  }
+  int capacity = 128, num = 0, line_number = 0;
+  double *radius = gkyl_malloc(capacity * sizeof(double));
+  double *height = gkyl_malloc(capacity * sizeof(double));
+  char line[1024];
+  bool valid = true;
+  while (fgets(line, sizeof line, file)) {
+    ++line_number;
+    if (!strchr(line, '\n') && !feof(file)) {
+      valid = false;
+      break;
+    }
+    char *cursor = line, *end;
+    while (isspace((unsigned char)*cursor)) {
+      ++cursor;
+    }
+    if (!*cursor || *cursor == '#') {
+      continue;
+    }
+    double R = strtod(cursor, &end);
+    if (end == cursor || !isspace((unsigned char)*end) || !gkyl_is_dfinite(R)) {
+      valid = false;
+      break;
+    }
+    cursor = end;
+    double Z = strtod(cursor, &end);
+    if (end == cursor || !gkyl_is_dfinite(Z)) {
+      valid = false;
+      break;
+    }
+    while (isspace((unsigned char)*end)) {
+      ++end;
+    }
+    if ((*end && *end != '#') || num == 1000000) {
+      valid = false;
+      break;
+    }
+    if (num == capacity) {
+      capacity *= 2;
+      radius = gkyl_realloc(radius, capacity * sizeof(double));
+      height = gkyl_realloc(height, capacity * sizeof(double));
+    }
+    radius[num] = R;
+    height[num++] = Z;
+  }
+  valid = valid && !ferror(file);
+  fclose(file);
+  if (num > 1 && radius[num - 1] == radius[0] && height[num - 1] == height[0]) {
+    --num;
+  }
+  if (!valid || num < 3) {
+    fprintf(
+      stderr,
+      "efit.c: Invalid wall file %s near line %d (expected at least three vertices, R Z in metres).\n",
+      path, line_number
+    );
+    gkyl_free(radius);
+    gkyl_free(height);
+    return false;
+  }
+  *count = num;
+  *wall_R = radius;
+  *wall_Z = height;
+  return true;
+}
+
 /**
  * Read one orientation of a GEQDSK file, reconstruct the equilibrium fields,
  * and find the cubic and DG X-points for that orientation.
  *
  * @param inp File path and equilibrium reconstruction settings.
  * @param flip_z Reverse the nodal rows in Z to try the file's upper half for reflection.
- * @return Newly allocated equilibrium, or NULL for an unsupported COCOS index.
+ * @return Newly allocated equilibrium, or NULL for an invalid wall override or unsupported COCOS index.
  */
 static gkyl_efit *
 efit_new_impl(const struct gkyl_efit_inp *inp, bool flip_z)
@@ -215,6 +289,13 @@ efit_new_impl(const struct gkyl_efit_inp *inp, bool flip_z)
     return NULL;
   }
   gkyl_efit *up = gkyl_calloc(1, sizeof(struct gkyl_efit));
+  if (inp->wall_filepath[0]) {
+    if (!efit_read_wall_file(inp->wall_filepath, &up->limiter_n, &up->limiter_R, &up->limiter_Z)) {
+      gkyl_free(up);
+      return NULL;
+    }
+    up->limiter_status = 1;
+  }
 
   up->eqdsk_cocos_index = cocos_index;
   up->reflect = inp->reflect;
@@ -573,7 +654,7 @@ efit_new_impl(const struct gkyl_efit_inp *inp, bool flip_z)
   // Older equilibrium files can omit the tail; only a requested extension
   // requires it. Never expose a partially read wall as usable geometry.
   int nboundary = 0, nlimiter = 0;
-  int counts = fscanf(ptr, "%d %d", &nboundary, &nlimiter);
+  int counts = inp->wall_filepath[0] ? EOF : fscanf(ptr, "%d %d", &nboundary, &nlimiter);
   if (counts != EOF) {
     up->limiter_status = -1;
     if (counts == 2 && nboundary >= 0 && nboundary <= 1000000 && nlimiter >= 0 &&
@@ -595,30 +676,11 @@ efit_new_impl(const struct gkyl_efit_inp *inp, bool flip_z)
           valid = fscanf(ptr, "%lf %lf", &wall_R[i], &wall_Z[i]) == 2 &&
                   gkyl_is_dfinite(wall_R[i]) && gkyl_is_dfinite(wall_Z[i]);
         }
-        // The wall belongs to the machine, so it is mirrored with the flux.
-        if (valid && up->reflect) {
-          // Flux reflection labels the file's box center Z=0. Transform the
-          // retained vessel outline into that same frame before selecting its half.
-          for (int i = 0; i < nlimiter; ++i) {
-            wall_Z[i] = (flip_z ? -1.0 : 1.0) * (wall_Z[i] - zmid_file);
-          }
-        }
         if (valid && nlimiter >= 3) {
           up->limiter_n = nlimiter;
           up->limiter_R = wall_R;
           up->limiter_Z = wall_Z;
           up->limiter_status = 1;
-          // Shape is diagnosed here and nowhere else. It does NOT feed
-          // limiter_status: this reports, it does not decide.
-          up->limiter_self_intersections = gkyl_efit_limiter_self_intersections(up);
-          if (up->limiter_self_intersections > 0) {
-            if (up->is_verbose) {
-              fprintf(
-                stdout, "TOK_GEO_WALL_MALFORMED_SHAPE name=%s vertices=%d self_intersections=%d\n",
-                up->name, up->limiter_n, up->limiter_self_intersections
-              );
-            }
-          }
         } else if (valid) {
           // Readable, but too few vertices to bound a region. Keep the count
           // for diagnostics; do not expose an unusable outline as geometry.
@@ -633,6 +695,22 @@ efit_new_impl(const struct gkyl_efit_inp *inp, bool flip_z)
       } else if (valid && nlimiter == 0) {
         up->limiter_status = 0;
       }
+    }
+  }
+
+  // Both wall sources use the same frame as the flux and the same shape checks.
+  if (up->limiter_status == 1) {
+    if (up->reflect) {
+      for (int i = 0; i < up->limiter_n; ++i) {
+        up->limiter_Z[i] = (flip_z ? -1.0 : 1.0) * (up->limiter_Z[i] - zmid_file);
+      }
+    }
+    up->limiter_self_intersections = gkyl_efit_limiter_self_intersections(up);
+    if (up->limiter_self_intersections > 0 && up->is_verbose) {
+      fprintf(
+        stdout, "TOK_GEO_WALL_MALFORMED_SHAPE name=%s vertices=%d self_intersections=%d\n",
+        up->name, up->limiter_n, up->limiter_self_intersections
+      );
     }
   }
 

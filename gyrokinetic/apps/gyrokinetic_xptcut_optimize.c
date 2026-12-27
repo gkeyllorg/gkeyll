@@ -157,9 +157,9 @@ xpt_optimize_same_equilibrium(const struct gkyl_efit_inp *a, const struct gkyl_e
 {
   int ac = a->eqdsk_cocos_index ? a->eqdsk_cocos_index : 3;
   int bc = b->eqdsk_cocos_index ? b->eqdsk_cocos_index : 3;
-  if (strcmp(a->filepath, b->filepath) || ac != bc || a->rz_poly_order != b->rz_poly_order ||
-      a->flux_poly_order != b->flux_poly_order || a->reflect != b->reflect ||
-      a->xpt_bound_n != b->xpt_bound_n) {
+  if (strcmp(a->filepath, b->filepath) || strcmp(a->wall_filepath, b->wall_filepath) || ac != bc ||
+      a->rz_poly_order != b->rz_poly_order || a->flux_poly_order != b->flux_poly_order ||
+      a->reflect != b->reflect || a->xpt_bound_n != b->xpt_bound_n) {
     return false;
   }
   for (int i = 0; i < a->xpt_bound_n; ++i) {

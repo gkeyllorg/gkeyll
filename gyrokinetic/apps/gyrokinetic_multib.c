@@ -392,6 +392,7 @@ singleb_app_new_solver(
     }
     species_inp.projection = sp_pb->projection;
     species_inp.source = sp_pb->source;
+    species_inp.source_bgk = sp_pb->source_bgk;
     species_inp.polarization_density = sp_pb->polarization_density;
 
     // By default, skip BCs altogether.
@@ -970,8 +971,8 @@ gyrokinetic_multib_adjust_wall(const struct gkyl_gyrokinetic_multib *inp)
             !rho_wall_same(bounds[b].other, bounds[j].other) ||
             !rho_wall_same(bounds[b].axis, bounds[j].axis) ||
             !rho_wall_same(bounds[b].sep, bounds[j].sep) || strcmp(a->filepath, c->filepath) ||
-            a->reflect != c->reflect || a->rz_poly_order != c->rz_poly_order ||
-            a->flux_poly_order != c->flux_poly_order ||
+            strcmp(a->wall_filepath, c->wall_filepath) || a->reflect != c->reflect ||
+            a->rz_poly_order != c->rz_poly_order || a->flux_poly_order != c->flux_poly_order ||
             bi->geometry.tok_grid_info.use_cubics != bj->geometry.tok_grid_info.use_cubics) {
           fprintf(
             stderr,

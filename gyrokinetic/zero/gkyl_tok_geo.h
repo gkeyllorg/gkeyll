@@ -23,7 +23,7 @@ struct gkyl_tok_geo_stat {
 
 typedef void (*plate_func)(double s, double *RZ);
 
-// Explicit material target on the unchanged EQDSK limiter. Segment i joins
+// Explicit material target on the selected vessel outline. Segment i joins
 // vertex i to (i+1)%limiter_n. Supply a connected, nonclosed sequence in either
 // file order or its reverse; no device-dependent divertor labels are inferred.
 struct gkyl_tok_geo_wall_target {
@@ -137,7 +137,7 @@ struct gkyl_tok_geo {
   // For IWL, when s=0, the plate function must return the coordinates of the corner of the limiter plate
   // at the inboard midplane which lies on the LCFS.
   bool plate_spec;
-  // Continue an insufficient plate on the actual EQDSK limiter. Default off.
+  // Continue an insufficient plate on the selected vessel outline. Default off.
   bool extend_to_limiter;
   plate_func plate_func_lower;
   plate_func plate_func_upper;
@@ -236,7 +236,7 @@ struct gkyl_tok_geo_grid_inp {
   // For a half-domain double-null SOL, supply either or both plate curves when plate_spec is true.
   // A missing curve is the reflection of its partner about Z=zmaxis.
   bool plate_spec; // whether a shape function is provided for divertor plates
-  // Continue an insufficient plate on the actual EQDSK limiter. Default off.
+  // Continue an insufficient plate on the selected vessel outline. Default off.
   bool extend_to_limiter; // whether a shape function is provided for divertor plates
   // With extension enabled, explicit wall arcs replace the corresponding
   // material plate target. Slot 0 is plate_func_lower, slot 1 plate_func_upper

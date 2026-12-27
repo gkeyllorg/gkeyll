@@ -14,6 +14,10 @@ struct gkyl_efit_inp {
   // GEQDSK has no standardized COCOS identifier, so the caller supplies it.
   // Inputs to get psiRZ and related inputs from efit
   char filepath[1024]; // filepath path to eqdsk file
+  // Optional vessel override: whitespace-separated R Z [m], in the EQDSK source
+  // frame. Blank lines and # comments are allowed; a repeated closing vertex
+  // is removed. Empty path uses the EQDSK limiter. Relative paths use the cwd.
+  char wall_filepath[128];
   int eqdsk_cocos_index;
   int rz_poly_order; // poly order for DG rep of psi, psi/R, and psi/R^2
   int flux_poly_order; // poly order to use for DG rep of F(psi)
@@ -41,7 +45,7 @@ struct gkyl_efit {
   double rmin, rmax, zmin, zmax;
   double zmaxis_source; // File axis height after source translation/reversal, before mirroring [m].
 
-  // Actual EQDSK limiter polyline, in file order (not xpt_bound_*).
+  // Vessel polyline from wall_filepath or the EQDSK limiter, in file order (not xpt_bound_*).
   // The outline closes last-to-first and follows the retained source-half transform.
   // Owned by this object.
   // 1: usable -- >=3 finite vertices, enough to bound a region.
@@ -127,7 +131,7 @@ struct gkyl_efit {
  * Also finds X-points of the EQDSK file.
  *
  * @param inp efit_inp input to create efit updayer
- * @return New updater pointer.
+ * @return New updater pointer, or NULL for an invalid wall override or unsupported COCOS index.
  */
 
 gkyl_efit *gkyl_efit_new(const struct gkyl_efit_inp *inp);

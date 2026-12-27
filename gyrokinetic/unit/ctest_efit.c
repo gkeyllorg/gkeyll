@@ -921,6 +921,32 @@ test_efit_limiter_coordinates_ho(void)
         TEST_CHECK(fabs(actual->limiter_Z[k] - expected) < 1e-14);
         TEST_CHECK(actual->limiter_R[k] == rr[k]);
       }
+      // A standalone wall overrides the embedded outline, in the same source frame.
+      char wall_path[] = "gkyl_efit_wall_override_XXXXXX";
+      int wall_fd = mkstemp(wall_path);
+      TEST_ASSERT(wall_fd >= 0);
+      FILE *wall_file = fdopen(wall_fd, "w");
+      TEST_ASSERT(wall_file != NULL);
+      fputs("# R [m] Z [m]\n\n", wall_file);
+      for (int k = 0; k < 5; ++k) {
+        int vertex = k % 4;
+        fprintf(wall_file, "%.17g %.17g # vertex\n", rr[vertex] + 0.01, zr[vertex] + shift);
+      }
+      TEST_ASSERT(fclose(wall_file) == 0);
+      snprintf(inp.wall_filepath, sizeof inp.wall_filepath, "%s", wall_path);
+      gkyl_efit *override = gkyl_efit_new(&inp);
+      TEST_ASSERT(override && override->limiter_status == 1 && override->limiter_n == 4);
+      TEST_CHECK(override->limiter_xpt_filter);
+      TEST_CHECK(override->limiter_self_intersections == actual->limiter_self_intersections);
+      TEST_CHECK(override->num_xpts_cubic == actual->num_xpts_cubic);
+      TEST_CHECK(fabs(override->psisep_cubic - actual->psisep_cubic) < 1e-14);
+      check_same_array(actual->psizr_cubic, override->psizr_cubic, &actual->rzlocal_cubic);
+      for (int k = 0; k < 4; ++k) {
+        TEST_CHECK(override->limiter_R[k] == rr[k] + 0.01);
+        TEST_CHECK(override->limiter_Z[k] == actual->limiter_Z[k]);
+      }
+      gkyl_efit_release(override);
+      unlink(wall_path);
       gkyl_efit_release(reference);
       gkyl_efit_release(actual);
       unlink(source);
@@ -1166,7 +1192,87 @@ test_efit_vessel_quad_fallback_ho(void)
   unlink(path);
 }
 
+static void
+test_efit_wall_file_errors_ho(void)
+{
+  char eq_path[] = "gkyl_efit_wall_eq_XXXXXX", wall_path[] = "gkyl_efit_wall_bad_XXXXXX";
+  write_analytic_eqdsk(eq_path, flux_lower_null, flux_lower_null(1.427, -0.29), 17, 0);
+  int fd = mkstemp(wall_path);
+  TEST_ASSERT(fd >= 0);
+  close(fd);
+  struct gkyl_efit_inp inp = {.rz_poly_order = 2, .flux_poly_order = 1};
+  snprintf(inp.filepath, sizeof inp.filepath, "%s", eq_path);
+  snprintf(inp.wall_filepath, sizeof inp.wall_filepath, "%s", wall_path);
+  const char *bad[] = {
+    "",
+    "# empty\n",
+    "1 0\n2 0\n1 0\n",
+    "1 0\n2 nope\n1 1\n",
+    "1 0\n2 nan\n1 1\n",
+    "1 0\ninf 0\n1 1\n",
+    "1 0 9\n2 0\n1 1\n",
+    "1,0\n2,0\n1,1\n",
+    "1 0\n2\n1 1\n"
+  };
+  for (size_t k = 0; k < sizeof bad / sizeof bad[0]; ++k) {
+    TEST_CASE(bad[k]);
+    FILE *file = fopen(wall_path, "w");
+    TEST_ASSERT(file != NULL);
+    fputs(bad[k], file);
+    TEST_ASSERT(fclose(file) == 0);
+    gkyl_efit *efit = gkyl_efit_new(&inp);
+    TEST_CHECK(efit == NULL);
+    if (efit) {
+      gkyl_efit_release(efit);
+    }
+  }
+  // A wall override also works when the EQDSK has no limiter record.
+  FILE *file = fopen(wall_path, "w");
+  TEST_ASSERT(file != NULL);
+  fputs("1.05 -0.45\n1.95 -0.45\n1.95 0.35\n1.05 0.35", file);
+  TEST_ASSERT(fclose(file) == 0);
+  gkyl_efit *efit = gkyl_efit_new(&inp);
+  TEST_ASSERT(efit != NULL);
+  TEST_CHECK(efit->limiter_n == 4 && efit->limiter_xpt_filter);
+  gkyl_efit_release(efit);
+  // Exercise growth of the reader's arrays with a finely sampled closed wall.
+  file = fopen(wall_path, "w");
+  TEST_ASSERT(file != NULL);
+  for (int k = 0; k < 513; ++k) {
+    double theta = 2 * M_PI * (k % 512) / 512;
+    fprintf(file, "%.17g %.17g\n", 1.5 + 0.49 * cos(theta), 0.49 * sin(theta));
+  }
+  TEST_ASSERT(fclose(file) == 0);
+  efit = gkyl_efit_new(&inp);
+  TEST_ASSERT(efit != NULL);
+  TEST_CHECK(efit->limiter_n == 512 && efit->limiter_xpt_filter);
+  for (int k = 0; k < 512; ++k) {
+    double theta = 2 * M_PI * k / 512;
+    TEST_CHECK(fabs(efit->limiter_R[k] - (1.5 + 0.49 * cos(theta))) < 1e-15);
+    TEST_CHECK(fabs(efit->limiter_Z[k] - 0.49 * sin(theta)) < 1e-15);
+  }
+  gkyl_efit_release(efit);
+  // An unusable EQDSK tail is ignored when an explicit wall is supplied.
+  file = fopen(eq_path, "a");
+  TEST_ASSERT(file != NULL);
+  fputs("malformed limiter record\n", file);
+  TEST_ASSERT(fclose(file) == 0);
+  efit = gkyl_efit_new(&inp);
+  TEST_ASSERT(efit != NULL);
+  TEST_CHECK(efit->limiter_n == 512 && efit->limiter_xpt_filter);
+  gkyl_efit_release(efit);
+  unlink(wall_path);
+  TEST_CASE("missing file");
+  efit = gkyl_efit_new(&inp);
+  TEST_CHECK(efit == NULL);
+  if (efit) {
+    gkyl_efit_release(efit);
+  }
+  unlink(eq_path);
+}
+
 TEST_LIST = {
+  {"test_efit_wall_file_errors_ho", test_efit_wall_file_errors_ho},
   {"test_efit_vessel_quad_fallback_ho", test_efit_vessel_quad_fallback_ho},
   {"test_efit_vessel_saddles_ho", test_efit_vessel_saddles_ho},
   {"test_efit_vessel_outline_ho", test_efit_vessel_outline_ho},

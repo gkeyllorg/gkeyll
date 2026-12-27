@@ -146,9 +146,9 @@ gkyl_gk_block_geom_shared_sep_row_status(
   // either block's critical-point search.
   const struct gkyl_efit_inp *a = &legacy->geometry.efit_info;
   const struct gkyl_efit_inp *b = &peer->geometry.efit_info;
-  if (strcmp(a->filepath, b->filepath) || a->reflect != b->reflect ||
-      a->rz_poly_order != b->rz_poly_order || a->flux_poly_order != b->flux_poly_order ||
-      a->xpt_bound_n != 0 || b->xpt_bound_n != 0 ||
+  if (strcmp(a->filepath, b->filepath) || strcmp(a->wall_filepath, b->wall_filepath) ||
+      a->reflect != b->reflect || a->rz_poly_order != b->rz_poly_order ||
+      a->flux_poly_order != b->flux_poly_order || a->xpt_bound_n != 0 || b->xpt_bound_n != 0 ||
       legacy->geometry.tok_grid_info.use_cubics != peer->geometry.tok_grid_info.use_cubics) {
     return GKYL_GK_SHARED_SEP_ROW_UNSUPPORTED;
   }

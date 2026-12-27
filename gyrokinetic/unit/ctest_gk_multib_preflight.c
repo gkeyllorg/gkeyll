@@ -161,8 +161,8 @@ test_mixed_shared_row_ho(void)
 
   // A row can only be reused when it is the SAME curve. Differing equilibrium
   // descriptors leave the interface unshared, and strict still fails.
-  const char *field[] = {"filepath",        "reflect",     "rz_poly_order",
-                         "flux_poly_order", "xpt_bound_n", "use_cubics"};
+  const char *field[] = {"filepath",    "reflect",    "rz_poly_order", "flux_poly_order",
+                         "xpt_bound_n", "use_cubics", "wall_filepath"};
   for (size_t i = 0; i < sizeof(field) / sizeof(field[0]); ++i) {
     bgeom = make_pair(true, false);
     struct gkyl_gk_block_geom_info b0 = *gkyl_gk_block_geom_get_block(bgeom, 0);
@@ -190,6 +190,9 @@ test_mixed_shared_row_ho(void)
         break;
       case 5:
         b1.geometry.tok_grid_info.use_cubics = true;
+        break;
+      case 6:
+        strcpy(b1.geometry.efit_info.wall_filepath, "other_wall.txt");
         break;
     }
     gkyl_gk_block_geom_set_block(bgeom, 0, &b0);
