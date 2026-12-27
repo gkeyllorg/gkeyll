@@ -1,6 +1,19 @@
 #include <assert.h>
 #include <gkyl_gyrokinetic_priv.h>
 
+/**
+ * Map computational coordinates to the field-aligned coordinates used by BGK profiles.
+ *
+ * @param xcomp Computational configuration-space coordinates.
+ * @param xphys Mapped configuration-space coordinates.
+ * @param ctx Borrowed position map.
+ */
+static void
+gk_species_source_bgk_map_position(const double *xcomp, double *xphys, void *ctx)
+{
+  gkyl_position_map_eval_mc2nu(ctx, xcomp, xphys);
+}
+
 static double
 gk_species_source_bgk_volume_integrate(
   gkyl_gyrokinetic_app *app, struct gk_source_bgk *src, const struct gkyl_array *arrin
@@ -497,10 +510,17 @@ gk_species_source_bgk_init(
       struct gkyl_array *rate_host = app->use_gpu ?
                                        mkarr(false, src->rate->ncomp, src->rate->size) :
                                        gkyl_array_acquire(src->rate);
-      gkyl_proj_on_basis *proj_rate = gkyl_proj_on_basis_new(
-        &app->grid, &app->basis, app->poly_order + 1, 1, gks->info.source_bgk.rate_profile,
-        gks->info.source_bgk.rate_profile_ctx
-      );
+      gkyl_proj_on_basis *proj_rate = gkyl_proj_on_basis_inew(&(struct gkyl_proj_on_basis_inp){
+        .grid = &app->grid,
+        .basis = &app->basis,
+        .qtype = GKYL_GAUSS_QUAD,
+        .num_quad = app->poly_order + 1,
+        .num_ret_vals = 1,
+        .eval = gks->info.source_bgk.rate_profile,
+        .ctx = gks->info.source_bgk.rate_profile_ctx,
+        .c2p_func = gk_species_source_bgk_map_position,
+        .c2p_func_ctx = app->position_map,
+      });
 
       gkyl_proj_on_basis_advance(proj_rate, 0.0, &app->local, rate_host);
       gkyl_array_copy(src->rate, rate_host);
@@ -553,10 +573,17 @@ gk_species_source_bgk_init(
       struct gkyl_array *rate_host = app->use_gpu ?
                                        mkarr(false, src->rate->ncomp, src->rate->size) :
                                        gkyl_array_acquire(src->rate);
-      gkyl_proj_on_basis *proj_rate = gkyl_proj_on_basis_new(
-        &app->grid, &app->basis, app->poly_order + 1, 1, gks->info.source_bgk.rate_profile,
-        gks->info.source_bgk.rate_profile_ctx
-      );
+      gkyl_proj_on_basis *proj_rate = gkyl_proj_on_basis_inew(&(struct gkyl_proj_on_basis_inp){
+        .grid = &app->grid,
+        .basis = &app->basis,
+        .qtype = GKYL_GAUSS_QUAD,
+        .num_quad = app->poly_order + 1,
+        .num_ret_vals = 1,
+        .eval = gks->info.source_bgk.rate_profile,
+        .ctx = gks->info.source_bgk.rate_profile_ctx,
+        .c2p_func = gk_species_source_bgk_map_position,
+        .c2p_func_ctx = app->position_map,
+      });
 
       gkyl_proj_on_basis_advance(proj_rate, 0.0, &app->local, rate_host);
       gkyl_array_copy(src->rate, rate_host);
@@ -567,15 +594,23 @@ gk_species_source_bgk_init(
         &app->basis, 0, src->Jrate, 0, app->gk_geom->geo_int.jacobgeo, 0, src->rate, &app->local
       );
 
-      // source_bgk rate.
+      // BGK heating temperature shape.
       src->vtsq_shape = mkarr(app->use_gpu, app->basis.num_basis, app->local_ext.volume);
       struct gkyl_array *vtsq_shape_host =
         app->use_gpu ? mkarr(false, src->vtsq_shape->ncomp, src->vtsq_shape->size) :
                        gkyl_array_acquire(src->vtsq_shape);
-      gkyl_proj_on_basis *proj_vtsq_shape = gkyl_proj_on_basis_new(
-        &app->grid, &app->basis, app->poly_order + 1, 1, gks->info.source_bgk.temp_shape,
-        gks->info.source_bgk.temp_shape_ctx
-      );
+      gkyl_proj_on_basis *proj_vtsq_shape =
+        gkyl_proj_on_basis_inew(&(struct gkyl_proj_on_basis_inp){
+          .grid = &app->grid,
+          .basis = &app->basis,
+          .qtype = GKYL_GAUSS_QUAD,
+          .num_quad = app->poly_order + 1,
+          .num_ret_vals = 1,
+          .eval = gks->info.source_bgk.temp_shape,
+          .ctx = gks->info.source_bgk.temp_shape_ctx,
+          .c2p_func = gk_species_source_bgk_map_position,
+          .c2p_func_ctx = app->position_map,
+        });
       gkyl_proj_on_basis_advance(proj_vtsq_shape, 0.0, &app->local, vtsq_shape_host);
       gkyl_array_copy(src->vtsq_shape, vtsq_shape_host);
       gkyl_proj_on_basis_release(proj_vtsq_shape);

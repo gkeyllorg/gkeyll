@@ -222,6 +222,7 @@ struct gkyl_gyrokinetic_anomalous_diffusion {
 //    is not given, that specified by projection.
 struct gkyl_gyrokinetic_source_bgk {
   enum gkyl_source_bgk_id source_bgk_id; // Type of BGK source  term.
+  // Profile callbacks receive position-mapped field-aligned coordinates, as in projection.
   void (*rate_profile)(double t, const double *xn, double *fout, void *ctx); // nu_Q(x,y,z).
   void *rate_profile_ctx;
   void (*feq_shape)(double t, const double *xn, double *fout, void *ctx); // F_eq(x,y,z,vpar,mu).
