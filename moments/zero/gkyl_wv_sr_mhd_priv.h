@@ -198,6 +198,60 @@ sr_mhd_riem_to_cons(
   gkyl_sr_mhd_frame_char_recomp(sr->glm.divb, &eig, win, qout);
 }
 
+// Product of the Jacobian of the flux in the frame of a face with a vector. The Riemann variables
+// are the characteristic fields of the flux at a fixed normal field: the waves of the normal field
+// carry the change of the state with B_n at fixed primitive variables, d(D, S, tau)/dB_n, at rest
+// or (GLM) at -+c_h with the potential, without the change of the flux of the other variables it
+// makes. The product is that of the characteristic fields plus dB_n dF/dB_n at fixed primitive
+// variables (without the row of the potential) and, with GLM, -c_h dpsi d(D, S, tau)/dB_n. With
+// b^mu of the state, b^0 = W v.B and b_i = B_i/W + b^0 v_i, the total pressure p + b^2/2 changes
+// by B_n/W^2 + (v.B) v_n.
+GKYL_CU_DH static inline void
+sr_mhd_flux_jac_vec(
+  const struct gkyl_wv_eqn *eqn, const double *qlocal, const double *vlocal, double *out
+)
+{
+  const struct wv_sr_mhd *sr = container_of(eqn, struct wv_sr_mhd, eqn);
+  struct gkyl_sr_mhd_prim pc;
+  gkyl_sr_mhd_frame_prim(&sr->eos, qlocal, &pc);
+  struct gkyl_sr_mhd_frame_eig eig;
+  gkyl_sr_mhd_frame_eig_init(&sr->eos, &pc, &qlocal[5], &eig);
+  double amp[9], speeds[9];
+  gkyl_sr_mhd_frame_char_amp(sr->glm.divb, &eig, vlocal, amp);
+  gkyl_sr_mhd_frame_char_speeds(sr->glm.divb, sr->glm.ch, &eig, speeds);
+  for (int p = 0; p < 9; ++p) {
+    amp[p] *= speeds[p];
+  }
+  gkyl_sr_mhd_frame_char_recomp(sr->glm.divb, &eig, amp, out);
+
+  double winv = 1.0 / pc.w, vn = pc.v[0], vel_mag = pc.b0 * winv, bn_w = qlocal[5] * winv;
+  double db0 = pc.w * vn;
+  double dbvec[3] = {winv + db0 * pc.v[0], db0 * pc.v[1], db0 * pc.v[2]};
+  double dptot = qlocal[5] * winv * winv + vel_mag * vn;
+  double dbn = vlocal[5], dpsi_ch = sr_mhd_flux_ch(sr) * vlocal[8];
+  out[0] += dbn * eig.dbn[0] * vn - dpsi_ch * eig.dbn[0];
+  out[1] +=
+    dbn * (eig.dbn[1] * vn + dptot - dbvec[0] * bn_w - pc.b[0] * winv) - dpsi_ch * eig.dbn[1];
+  out[2] += dbn * (eig.dbn[2] * vn - dbvec[1] * bn_w - pc.b[1] * winv) - dpsi_ch * eig.dbn[2];
+  out[3] += dbn * (eig.dbn[3] * vn - dbvec[2] * bn_w - pc.b[2] * winv) - dpsi_ch * eig.dbn[3];
+  out[4] += dbn * ((eig.dbn[4] + dptot) * vn - db0 * bn_w - pc.b0 * winv) - dpsi_ch * eig.dbn[4];
+  out[6] -= dbn * pc.v[1];
+  out[7] -= dbn * pc.v[2];
+}
+
+// Speeds of the characteristic fields of a state in the frame of a face, in the order of the
+// amplitudes of sr_mhd_cons_to_riem.
+GKYL_CU_DH static inline void
+sr_mhd_riem_speeds(const struct gkyl_wv_eqn *eqn, const double *qlocal, double *speeds)
+{
+  const struct wv_sr_mhd *sr = container_of(eqn, struct wv_sr_mhd, eqn);
+  struct gkyl_sr_mhd_prim pc;
+  gkyl_sr_mhd_frame_prim(&sr->eos, qlocal, &pc);
+  struct gkyl_sr_mhd_frame_eig eig;
+  gkyl_sr_mhd_frame_eig_init(&sr->eos, &pc, &qlocal[5], &eig);
+  gkyl_sr_mhd_frame_char_speeds(sr->glm.divb, sr->glm.ch, &eig, speeds);
+}
+
 // Perfectly conducting reflecting wall, in the frame of the wall: the normal momentum and the
 // normal field change sign.
 GKYL_CU_DH static void
@@ -299,4 +353,7 @@ wv_sr_mhd_set_funcs(struct wv_sr_mhd *sr)
   sr->eqn.flux_func = 0;
   sr->eqn.joint_limiter_func = 0;
   sr->eqn.limiter_weights_func = 0;
+  sr->eqn.char_speeds_func = sr_mhd_riem_speeds;
+  sr->eqn.flux_jac_vec_func = sr_mhd_flux_jac_vec;
+  sr->eqn.has_char_waves = false;
 }

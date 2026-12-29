@@ -52,6 +52,16 @@ riem_to_cons(const struct gkyl_wv_eqn *eqn, const double *qstate, const double *
   gkyl_ten_moment_frame_char_recomp(&eig, win, qout);
 }
 
+// Speeds of the characteristic fields of a state in the frame of a face, in the order of the
+// amplitudes of cons_to_riem.
+GKYL_CU_DH static inline void
+riem_speeds(const struct gkyl_wv_eqn *eqn, const double *qlocal, double *speeds)
+{
+  struct gkyl_ten_moment_frame_eig eig;
+  gkyl_ten_moment_frame_eig_state(qlocal, &eig);
+  gkyl_ten_moment_frame_char_speeds(&eig, speeds);
+}
+
 /**
  * Computes the primitive variables given the conserved variables.
  * 

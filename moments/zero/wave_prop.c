@@ -1,4 +1,5 @@
 #include <float.h>
+#include <limits.h>
 #include <math.h>
 #include <time.h>
 
@@ -15,11 +16,34 @@
 
 struct gkyl_wave_prop;
 
+// Function pointer type for the flux of the state of each cell lower to upper of a 1D slice along
+// dir through its own two faces, upper minus lower, stored in geom_flux.
+typedef void (*wave_prop_geom_flux_t)(
+  struct gkyl_wave_prop *wv, int dir, const int *idx, const struct gkyl_range *update_range,
+  const struct gkyl_range *cell_slice, int lower, int upper, const struct gkyl_array *phi,
+  const struct gkyl_array *qin
+);
+
 // Function pointer type for the correction of the update of a cell by the flux of its own state
-// through its two faces in direction dir.
+// through its two faces (geom_flux).
 typedef void (*wave_prop_geom_flux_update_t)(
-  const struct gkyl_wave_prop *wv, int dir, const struct gkyl_wave_cell_geom *cg_lo,
-  const struct gkyl_wave_cell_geom *cg_up, double dtdx, const double *qin, double *qout
+  int meqn, double dtdx, const double *geom_flux, double *qout
+);
+
+// Function pointer type for the terms of the second-order correction at the faces of a 1D slice
+// along dir that come from the variation of the geometry of the faces across the cells.
+typedef void (*wave_prop_geom_face_corr_t)(
+  struct gkyl_wave_prop *wv, int dir, double dtdx, const int *idx,
+  const struct gkyl_range *update_range, const struct gkyl_range *slice_range,
+  const struct gkyl_array *phi, const struct gkyl_array *qin
+);
+
+// Function pointer type for the terms of the second-order correction in the cells of a 1D slice
+// along dir that come from the variation of the geometry of the faces across the cells.
+typedef void (*wave_prop_geom_cell_corr_t)(
+  struct gkyl_wave_prop *wv, int dir, double dtdx, const int *idx,
+  const struct gkyl_range *update_range, const struct gkyl_range *slice_range,
+  const struct gkyl_array *phi, const struct gkyl_array *qin, struct gkyl_array *qout
 );
 
 // Function pointer type for the limiter of the waves of the faces lower to upper of a 1D slice.
@@ -54,12 +78,49 @@ struct gkyl_wave_prop {
 
   // Gives the equation the geometry of a face (does nothing for equations that do not take it).
   wv_set_face_geom_t set_face_geom;
-  // Corrects the update of a cell by the flux of its own state through its two faces (does
-  // nothing for equations without a flux function).
+  // Flux of the state of each cell through its own two faces, and the correction of the update of
+  // the cell by it (they do nothing for equations without a flux function).
+  wave_prop_geom_flux_t calc_geom_flux;
   wave_prop_geom_flux_update_t geom_flux_update;
+  // Layers of cells beyond those updated whose flux through their own faces is needed.
+  int num_geom_flux_ghost;
+  // Edges of the grid whose faces take no second-order correction, lower and upper: those whose
+  // ghost cells hold the mirror image of the cells (walls), for an equation with a flux function
+  // on a geometry that varies across the cells. The waves of such a face cancel in the flux
+  // through the wall only if they are limited alike and move alike, which the geometry of the
+  // ghost cells (not the image of that of the cells) and a wall that moves in the frame of the
+  // face (the shift of a spacetime) do not grant.
+  bool is_wall_edge[GKYL_MAX_DIM][2];
+
+  // Product of the Jacobian of the flux of the equation in the frame of a face with a vector: that
+  // of the equation, or the one of its characteristic fields.
+  wv_flux_jac_vec_t flux_jac_vec;
+
+  // Terms of the second-order correction from the variation of the geometry of the faces across
+  // the cells, for the waves of a characteristic solver (they do nothing where the geometry does
+  // not vary, and for the waves of the other solvers, whose second moment is not that of the
+  // Lax-Wendroff flux). In one sweep an equation without a flux
+  // function is advanced by its Jacobian at the geometry of each face, and one with a flux
+  // function by the flux through each face: the second-order term in the time step of either
+  // holds the derivative of the geometry along the sweep, which the waves of a face do not. The
+  // first takes a term in each cell, from the limited fluctuations of its two faces and the
+  // difference of the Jacobians of the two faces; the second a term in the correction flux of
+  // each face, from the flux of the states of its two cells through their own faces, limited by
+  // characteristic field for an equation whose Riemann variables are the characteristic fields of
+  // its whole flux and not limited for the others.
+  wave_prop_geom_face_corr_t geom_face_corr;
+  wave_prop_geom_cell_corr_t geom_cell_corr;
 
   // data for 1D slice update
   struct gkyl_array *waves, *apdq, *amdq, *speeds, *flux2;
+  // Of each cell of the slice: the flux of its state through its own faces, upper minus lower.
+  struct gkyl_array *geom_flux;
+  // Of each face of the slice, for the terms of the variation of the geometry. Without a flux
+  // function: the limited fluctuations times dt/(dx kappa) (fluct). With one: the mean of the
+  // states of the two cells in the frame of the face (qavg), the characteristic amplitudes there
+  // of the mean of geom_flux of the two cells (char_amp), and the speeds of the characteristic
+  // fields through the face (char_speeds).
+  struct gkyl_array *fluct, *qavg, *char_amp, *char_speeds;
 
   // Cells outside the invariant domain in the sweep along one direction: 0 for a cell inside it, or
   // the number of the pass that found it outside (from 1). The faces of a flagged cell take the
@@ -85,11 +146,89 @@ wave_prop_set_face_geom_none(
 }
 
 static void
-wave_prop_geom_flux_update_none(
-  const struct gkyl_wave_prop *wv, int dir, const struct gkyl_wave_cell_geom *cg_lo,
-  const struct gkyl_wave_cell_geom *cg_up, double dtdx, const double *qin, double *qout
+wave_prop_geom_flux_none(
+  struct gkyl_wave_prop *wv, int dir, const int *idx, const struct gkyl_range *update_range,
+  const struct gkyl_range *cell_slice, int lower, int upper, const struct gkyl_array *phi,
+  const struct gkyl_array *qin
 )
 {
+}
+
+static void
+wave_prop_geom_flux_update_none(int meqn, double dtdx, const double *geom_flux, double *qout)
+{
+}
+
+static void
+wave_prop_geom_face_corr_none(
+  struct gkyl_wave_prop *wv, int dir, double dtdx, const int *idx,
+  const struct gkyl_range *update_range, const struct gkyl_range *slice_range,
+  const struct gkyl_array *phi, const struct gkyl_array *qin
+)
+{
+}
+
+static void
+wave_prop_geom_cell_corr_none(
+  struct gkyl_wave_prop *wv, int dir, double dtdx, const int *idx,
+  const struct gkyl_range *update_range, const struct gkyl_range *slice_range,
+  const struct gkyl_array *phi, const struct gkyl_array *qin, struct gkyl_array *qout
+)
+{
+}
+
+// Flux of the state q through the face in direction dir of the geometry record cg, in the global
+// frame.
+static void
+wave_prop_face_flux(
+  const struct gkyl_wave_prop *wv, int dir, const struct gkyl_wave_cell_geom *cg, const double *q,
+  double *flux
+)
+{
+  const struct gkyl_wv_eqn *eqn = wv->equation;
+  int meqn = eqn->num_equations;
+  double qlocal[meqn], flocal[meqn];
+
+  eqn->set_face_geom_func(eqn, cg, dir);
+  gkyl_wv_eqn_rotate_to_local(eqn, cg->tau1[dir], cg->tau2[dir], cg->norm[dir], q, qlocal);
+  eqn->flux_func(eqn, qlocal, flocal);
+  gkyl_wv_eqn_rotate_to_global(eqn, cg->tau1[dir], cg->tau2[dir], cg->norm[dir], flocal, flux);
+}
+
+// Flux of the state of each cell lower to upper of the slice through its own two faces, upper
+// minus lower (zero in a masked cell, which holds no state).
+static void
+wave_prop_geom_flux(
+  struct gkyl_wave_prop *wv, int dir, const int *idx, const struct gkyl_range *update_range,
+  const struct gkyl_range *cell_slice, int lower, int upper, const struct gkyl_array *phi,
+  const struct gkyl_array *qin
+)
+{
+  int meqn = wv->equation->num_equations;
+  double flux_lo[meqn], flux_up[meqn];
+
+  int idxc[GKYL_MAX_DIM], idxu[GKYL_MAX_DIM];
+  gkyl_copy_int_arr(update_range->ndim, idx, idxc);
+  gkyl_copy_int_arr(update_range->ndim, idx, idxu);
+  for (int i = lower; i <= upper; ++i) {
+    idxc[dir] = i;
+    idxu[dir] = i + 1; // cell that owns the upper face
+    long cidx = gkyl_range_idx(update_range, idxc);
+    double *geom_flux = gkyl_array_fetch(wv->geom_flux, gkyl_ridx(*cell_slice, i));
+    const double *phic = gkyl_array_cfetch(phi, cidx);
+    if (phic[0] > 0.0) {
+      const double *q = gkyl_array_cfetch(qin, cidx);
+      wave_prop_face_flux(wv, dir, gkyl_wave_geom_get(wv->geom, idxc), q, flux_lo);
+      wave_prop_face_flux(wv, dir, gkyl_wave_geom_get(wv->geom, idxu), q, flux_up);
+      for (int m = 0; m < meqn; ++m) {
+        geom_flux[m] = flux_up[m] - flux_lo[m];
+      }
+    } else {
+      for (int m = 0; m < meqn; ++m) {
+        geom_flux[m] = 0.0;
+      }
+    }
+  }
 }
 
 // The fluctuations of a face are measured against the flux of each cell's state at the geometry
@@ -97,35 +236,10 @@ wave_prop_geom_flux_update_none(
 // when the geometry varies across the cell. This adds F_up(q) - F_lo(q) back: the update is then
 // the difference of the two face fluxes.
 static void
-wave_prop_geom_flux_update(
-  const struct gkyl_wave_prop *wv, int dir, const struct gkyl_wave_cell_geom *cg_lo,
-  const struct gkyl_wave_cell_geom *cg_up, double dtdx, const double *qin, double *qout
-)
+wave_prop_geom_flux_update(int meqn, double dtdx, const double *geom_flux, double *qout)
 {
-  const struct gkyl_wv_eqn *eqn = wv->equation;
-  int meqn = eqn->num_equations;
-  double qlocal[meqn], flocal[meqn], flux_lo[meqn], flux_up[meqn];
-
-  eqn->set_face_geom_func(eqn, cg_lo, dir);
-  gkyl_wv_eqn_rotate_to_local(
-    eqn, cg_lo->tau1[dir], cg_lo->tau2[dir], cg_lo->norm[dir], qin, qlocal
-  );
-  eqn->flux_func(eqn, qlocal, flocal);
-  gkyl_wv_eqn_rotate_to_global(
-    eqn, cg_lo->tau1[dir], cg_lo->tau2[dir], cg_lo->norm[dir], flocal, flux_lo
-  );
-
-  eqn->set_face_geom_func(eqn, cg_up, dir);
-  gkyl_wv_eqn_rotate_to_local(
-    eqn, cg_up->tau1[dir], cg_up->tau2[dir], cg_up->norm[dir], qin, qlocal
-  );
-  eqn->flux_func(eqn, qlocal, flocal);
-  gkyl_wv_eqn_rotate_to_global(
-    eqn, cg_up->tau1[dir], cg_up->tau2[dir], cg_up->norm[dir], flocal, flux_up
-  );
-
   for (int i = 0; i < meqn; ++i) {
-    qout[i] -= dtdx * (flux_up[i] - flux_lo[i]);
+    qout[i] -= dtdx * geom_flux[i];
   }
 }
 
@@ -411,6 +525,345 @@ limit_waves_weighted(
   }
 }
 
+// Terms of the variation of the geometry for an equation without a flux function, at the faces:
+// the limited fluctuations of each face between two unmasked cells, sum_k s_k W_k of the limited
+// waves (sum_k W_k for waves of the flux), times dt/(dx kappa) of the face.
+static void
+wave_prop_geom_face_corr_fluct(
+  struct gkyl_wave_prop *wv, int dir, double dtdx, const int *idx,
+  const struct gkyl_range *update_range, const struct gkyl_range *slice_range,
+  const struct gkyl_array *phi, const struct gkyl_array *qin
+)
+{
+  int meqn = wv->equation->num_equations, mwaves = wv->equation->num_waves;
+  bool is_qwave = wv->split_type == GKYL_WAVE_QWAVE;
+  int loidx_c = update_range->lower[dir], upidx_c = update_range->upper[dir];
+
+  int idxc[GKYL_MAX_DIM];
+  gkyl_copy_int_arr(update_range->ndim, idx, idxc);
+  idxc[dir] = loidx_c - 1;
+  double kappal = gkyl_wave_geom_get(wv->geom, idxc)->kappa;
+  bool is_livel = ((const double *)gkyl_array_cfetch(phi, gkyl_range_idx(update_range, idxc)))[0] >
+                  0.0;
+  for (int i = loidx_c; i <= upidx_c + 1; ++i) {
+    long sidx = gkyl_ridx(*slice_range, i);
+    const double *waves = gkyl_array_cfetch(wv->waves, sidx);
+    const double *s = gkyl_array_cfetch(wv->speeds, sidx);
+    double *fluct = gkyl_array_fetch(wv->fluct, sidx);
+
+    idxc[dir] = i;
+    double kappar = gkyl_wave_geom_get(wv->geom, idxc)->kappa;
+    bool is_liver =
+      ((const double *)gkyl_array_cfetch(phi, gkyl_range_idx(update_range, idxc)))[0] > 0.0;
+
+    for (int m = 0; m < meqn; ++m) {
+      fluct[m] = 0.0;
+    }
+    if (is_livel && is_liver) {
+      double dtdx_face = dtdx / (0.5 * (kappal + kappar));
+      for (int mw = 0; mw < mwaves; ++mw) {
+        double fact = dtdx_face * (is_qwave ? s[mw] : 1.0);
+        for (int m = 0; m < meqn; ++m) {
+          fluct[m] += fact * waves[mw * meqn + m];
+        }
+      }
+    }
+
+    kappal = kappar;
+    is_livel = is_liver;
+  }
+}
+
+// Product of the Jacobian of the flux through the face in direction dir of the geometry record
+// cg, at the state qlocal in the frame of the face (the face of the equation is set), with the
+// vector vec of the global frame; the product is in the global frame.
+static void
+wave_prop_face_jac_vec(
+  const struct gkyl_wave_prop *wv, int dir, const struct gkyl_wave_cell_geom *cg,
+  const double *qlocal, const double *vec, double *out
+)
+{
+  const struct gkyl_wv_eqn *eqn = wv->equation;
+  int meqn = eqn->num_equations;
+  double vlocal[meqn], outlocal[meqn];
+  const double *tau1 = cg->tau1[dir], *tau2 = cg->tau2[dir], *norm = cg->norm[dir];
+  double lenr = cg->lenr[dir], shift = cg->shift[dir][0];
+
+  gkyl_wv_eqn_rotate_to_local(eqn, tau1, tau2, norm, vec, vlocal);
+  wv->flux_jac_vec(eqn, qlocal, vlocal, outlocal);
+  for (int m = 0; m < meqn; ++m) {
+    outlocal[m] = lenr * outlocal[m] - shift * vlocal[m];
+  }
+  gkyl_wv_eqn_rotate_to_global(eqn, tau1, tau2, norm, outlocal, out);
+}
+
+// Mean of the states ql and qr of the two cells of a face in direction dir, in the frame of the
+// face of the geometry record cg, which becomes the face of the equation.
+static void
+wave_prop_face_mean_state(
+  const struct gkyl_wave_prop *wv, int dir, const struct gkyl_wave_cell_geom *cg, const double *ql,
+  const double *qr, double *qavg
+)
+{
+  const struct gkyl_wv_eqn *eqn = wv->equation;
+  int meqn = eqn->num_equations;
+  double ql_local[meqn], qr_local[meqn];
+  const double *tau1 = cg->tau1[dir], *tau2 = cg->tau2[dir], *norm = cg->norm[dir];
+
+  wv->set_face_geom(eqn, cg, dir);
+  gkyl_wv_eqn_rotate_to_local(eqn, tau1, tau2, norm, ql, ql_local);
+  gkyl_wv_eqn_rotate_to_local(eqn, tau1, tau2, norm, qr, qr_local);
+  for (int m = 0; m < meqn; ++m) {
+    qavg[m] = 0.5 * (ql_local[m] + qr_local[m]);
+  }
+}
+
+// Term of the variation of the geometry of an equation with a flux function and its own product
+// of the Jacobian (flux_jac_vec_func), at the faces: with G the mean of geom_flux of the two cells
+// of a face and J the Jacobian of the flux through the face at the mean state of the two cells,
+// the correction flux takes
+//
+//   -(1/2) dt/(dx kappa) J G,
+//
+// the term of wave_prop_geom_face_corr_flux without the limiter. The Riemann variables of such an
+// equation are not limited as waves of its flux. A face without second-order correction (of a
+// masked cell, or of a wall edge) takes none.
+static void
+wave_prop_geom_face_corr_flux_unlimited(
+  struct gkyl_wave_prop *wv, int dir, double dtdx, const int *idx,
+  const struct gkyl_range *update_range, const struct gkyl_range *slice_range,
+  const struct gkyl_array *phi, const struct gkyl_array *qin
+)
+{
+  int meqn = wv->equation->num_equations;
+  int loidx_c = update_range->lower[dir], upidx_c = update_range->upper[dir];
+  int num_ghost = wv->num_geom_flux_ghost;
+  struct gkyl_range cell_slice;
+  gkyl_range_init(&cell_slice, 1, (int[]){loidx_c - num_ghost}, (int[]){upidx_c + num_ghost});
+  int index_lo = wv->is_wall_edge[dir][0] ? 1 : INT_MIN;
+  int index_up = wv->is_wall_edge[dir][1] ? wv->grid.cells[dir] : INT_MAX;
+  double qavg[meqn], vec[meqn], jac[meqn];
+
+  int idxl[GKYL_MAX_DIM], idxr[GKYL_MAX_DIM];
+  gkyl_copy_int_arr(update_range->ndim, idx, idxl);
+  gkyl_copy_int_arr(update_range->ndim, idx, idxr);
+  for (int i = loidx_c; i <= upidx_c + 1; ++i) {
+    idxl[dir] = i - 1;
+    idxr[dir] = i;
+    long lidx = gkyl_range_idx(update_range, idxl), ridx = gkyl_range_idx(update_range, idxr);
+    bool is_livel = ((const double *)gkyl_array_cfetch(phi, lidx))[0] > 0.0 && i - 1 >= index_lo;
+    bool is_liver = ((const double *)gkyl_array_cfetch(phi, ridx))[0] > 0.0 && i <= index_up;
+    if (is_livel && is_liver) {
+      const double *gfl = gkyl_array_cfetch(wv->geom_flux, gkyl_ridx(cell_slice, i - 1));
+      const double *gfr = gkyl_array_cfetch(wv->geom_flux, gkyl_ridx(cell_slice, i));
+      for (int m = 0; m < meqn; ++m) {
+        vec[m] = 0.5 * (gfl[m] + gfr[m]);
+      }
+
+      const struct gkyl_wave_cell_geom *cg = gkyl_wave_geom_get(wv->geom, idxr);
+      wave_prop_face_mean_state(
+        wv, dir, cg, gkyl_array_cfetch(qin, lidx), gkyl_array_cfetch(qin, ridx), qavg
+      );
+      wave_prop_face_jac_vec(wv, dir, cg, qavg, vec, jac);
+
+      double kappal = gkyl_wave_geom_get(wv->geom, idxl)->kappa, kappar = cg->kappa;
+      double fact = 0.5 * dtdx / (0.5 * (kappal + kappar));
+      double *flux2 = gkyl_array_fetch(wv->flux2, gkyl_ridx(*slice_range, i));
+      for (int m = 0; m < meqn; ++m) {
+        flux2[m] -= fact * jac[m];
+      }
+    }
+  }
+}
+
+// Terms of the variation of the geometry for an equation without a flux function, in the cells.
+// With J_f the Jacobian of the flux through the face f (the geometry of the face applied to the
+// Jacobian of the equation), the sweep advances the cell by its fluctuations, kappa q_t + J q_x =
+// 0, whose second-order term in the time step is (J/kappa) d_x[(J/kappa) q_x]. The correction
+// fluxes of the faces give (1/kappa) d_x[J (J/kappa) q_x]: the difference is the cell term
+//
+//   -(1/4) dt/(dx kappa) [J_up(q) - J_lo(q)] (T_up + T_lo),
+//
+// with T the limited fluctuations of the two faces of the cell times dt/(dx kappa) of the face
+// (fluct): they are zero for a uniform state, and where the limiter takes the waves away.
+static void
+wave_prop_geom_cell_corr_fluct(
+  struct gkyl_wave_prop *wv, int dir, double dtdx, const int *idx,
+  const struct gkyl_range *update_range, const struct gkyl_range *slice_range,
+  const struct gkyl_array *phi, const struct gkyl_array *qin, struct gkyl_array *qout
+)
+{
+  const struct gkyl_wv_eqn *eqn = wv->equation;
+  int meqn = eqn->num_equations;
+  int loidx_c = update_range->lower[dir], upidx_c = update_range->upper[dir];
+  double fluct[meqn], qlocal[meqn], jac_lo[meqn], jac_up[meqn];
+
+  int idxc[GKYL_MAX_DIM], idxu[GKYL_MAX_DIM];
+  gkyl_copy_int_arr(update_range->ndim, idx, idxc);
+  gkyl_copy_int_arr(update_range->ndim, idx, idxu);
+  for (int i = loidx_c; i <= upidx_c; ++i) {
+    idxc[dir] = i;
+    idxu[dir] = i + 1; // cell that owns the upper face
+    long cidx = gkyl_range_idx(update_range, idxc);
+    const double *phic = gkyl_array_cfetch(phi, cidx);
+    if (phic[0] > 0.0) {
+      const double *fluct_lo = gkyl_array_cfetch(wv->fluct, gkyl_ridx(*slice_range, i));
+      const double *fluct_up = gkyl_array_cfetch(wv->fluct, gkyl_ridx(*slice_range, i + 1));
+      for (int m = 0; m < meqn; ++m) {
+        fluct[m] = fluct_lo[m] + fluct_up[m];
+      }
+      const struct gkyl_wave_cell_geom *cg_lo = gkyl_wave_geom_get(wv->geom, idxc);
+      const struct gkyl_wave_cell_geom *cg_up = gkyl_wave_geom_get(wv->geom, idxu);
+      const double *q = gkyl_array_cfetch(qin, cidx);
+      wv->set_face_geom(eqn, cg_lo, dir);
+      gkyl_wv_eqn_rotate_to_local(
+        eqn, cg_lo->tau1[dir], cg_lo->tau2[dir], cg_lo->norm[dir], q, qlocal
+      );
+      wave_prop_face_jac_vec(wv, dir, cg_lo, qlocal, fluct, jac_lo);
+      wv->set_face_geom(eqn, cg_up, dir);
+      gkyl_wv_eqn_rotate_to_local(
+        eqn, cg_up->tau1[dir], cg_up->tau2[dir], cg_up->norm[dir], q, qlocal
+      );
+      wave_prop_face_jac_vec(wv, dir, cg_up, qlocal, fluct, jac_up);
+
+      double *qnew = gkyl_array_fetch(qout, cidx);
+      double fact = 0.25 * dtdx / cg_lo->kappa;
+      for (int m = 0; m < meqn; ++m) {
+        qnew[m] -= fact * (jac_up[m] - jac_lo[m]);
+      }
+    }
+  }
+}
+
+// Terms of the variation of the geometry for an equation with a flux function, at the faces. The
+// sweep advances the cell by the difference of the fluxes of its two faces, kappa q_t + d_x F(q, x)
+// = 0, whose second-order term in the time step is d_x[(J/kappa) d_x F] with d_x F the whole
+// derivative, the one of the state and the one of the geometry. The waves of a face hold the
+// first, the jump of the flux between its two cells at the geometry of the face. The second is
+// the mean G of geom_flux of the two cells, and the correction flux takes
+//
+//   -(1/2) dt/(dx kappa) sum_p sigma_p G_p r_p,
+//
+// with sigma_p the speeds through the face of the characteristic fields of the mean state of the
+// two cells, r_p their eigenvectors and G_p the limited amplitudes of G in these fields: each is
+// limited as a wave, by its ratio to the amplitude of the upwind face. Unlimited, this is
+// -(1/2) dt/(dx kappa) J G. For a uniform geometry G is zero and so is the term. The waves and G
+// are limited alike, so that where both are smooth their sum, the whole difference of the fluxes
+// of the two cells, takes the same upwind average: at a steady state the term of the time step of
+// the waves and this one cancel as their unlimited parts do. A face of a masked cell, or of a
+// ghost cell of a wall, takes no term: the state beyond it does not continue the solution, and
+// the geometry of its cell is not the image of the geometry of the cell before it.
+static void
+wave_prop_geom_face_corr_flux(
+  struct gkyl_wave_prop *wv, int dir, double dtdx, const int *idx,
+  const struct gkyl_range *update_range, const struct gkyl_range *slice_range,
+  const struct gkyl_array *phi, const struct gkyl_array *qin
+)
+{
+  const struct gkyl_wv_eqn *eqn = wv->equation;
+  int meqn = eqn->num_equations;
+  int loidx_c = update_range->lower[dir], upidx_c = update_range->upper[dir];
+  int num_ghost = wv->num_geom_flux_ghost;
+  struct gkyl_range cell_slice;
+  gkyl_range_init(&cell_slice, 1, (int[]){loidx_c - num_ghost}, (int[]){upidx_c + num_ghost});
+
+  double ql_local[meqn], qr_local[meqn], vec[meqn], vec_local[meqn], corr[meqn], corr_local[meqn];
+
+  int idxl[GKYL_MAX_DIM], idxr[GKYL_MAX_DIM];
+  gkyl_copy_int_arr(update_range->ndim, idx, idxl);
+  gkyl_copy_int_arr(update_range->ndim, idx, idxr);
+
+  // Cells of the slice beyond a wall: below index_lo or above index_up.
+  int index_lo = wv->is_wall_edge[dir][0] ? 1 : INT_MIN;
+  int index_up = wv->is_wall_edge[dir][1] ? wv->grid.cells[dir] : INT_MAX;
+
+  // Characteristic amplitudes of G and speeds of every face of the slice (zero next to a masked
+  // cell and next to a ghost cell of a wall).
+  for (int i = loidx_c - 1; i <= upidx_c + 2; ++i) {
+    idxl[dir] = i - 1;
+    idxr[dir] = i;
+    long lidx = gkyl_range_idx(update_range, idxl), ridx = gkyl_range_idx(update_range, idxr);
+    long sidx = gkyl_ridx(*slice_range, i);
+    double *qavg = gkyl_array_fetch(wv->qavg, sidx);
+    double *amp = gkyl_array_fetch(wv->char_amp, sidx);
+    double *speeds = gkyl_array_fetch(wv->char_speeds, sidx);
+    for (int p = 0; p < meqn; ++p) {
+      amp[p] = 0.0;
+      speeds[p] = 0.0;
+    }
+
+    bool is_livel = ((const double *)gkyl_array_cfetch(phi, lidx))[0] > 0.0 && i - 1 >= index_lo;
+    bool is_liver = ((const double *)gkyl_array_cfetch(phi, ridx))[0] > 0.0 && i <= index_up;
+    if (is_livel && is_liver) {
+      const struct gkyl_wave_cell_geom *cg = gkyl_wave_geom_get(wv->geom, idxr);
+      const double *tau1 = cg->tau1[dir], *tau2 = cg->tau2[dir], *norm = cg->norm[dir];
+      eqn->set_face_geom_func(eqn, cg, dir);
+      gkyl_wv_eqn_rotate_to_local(eqn, tau1, tau2, norm, gkyl_array_cfetch(qin, lidx), ql_local);
+      gkyl_wv_eqn_rotate_to_local(eqn, tau1, tau2, norm, gkyl_array_cfetch(qin, ridx), qr_local);
+      for (int m = 0; m < meqn; ++m) {
+        qavg[m] = 0.5 * (ql_local[m] + qr_local[m]);
+      }
+
+      const double *gfl = gkyl_array_cfetch(wv->geom_flux, gkyl_ridx(cell_slice, i - 1));
+      const double *gfr = gkyl_array_cfetch(wv->geom_flux, gkyl_ridx(cell_slice, i));
+      for (int m = 0; m < meqn; ++m) {
+        vec[m] = 0.5 * (gfl[m] + gfr[m]);
+      }
+      gkyl_wv_eqn_rotate_to_local(eqn, tau1, tau2, norm, vec, vec_local);
+      eqn->cons_to_riem(eqn, qavg, vec_local, amp);
+
+      eqn->char_speeds_func(eqn, qavg, speeds);
+      double lenr = cg->lenr[dir], shift = cg->shift[dir][0];
+      for (int p = 0; p < meqn; ++p) {
+        speeds[p] = lenr * speeds[p] - shift;
+      }
+    }
+  }
+
+  // Limited amplitudes and the correction flux of the faces between two unmasked cells, none of
+  // them beyond a wall.
+  idxl[dir] = loidx_c - 1;
+  double kappal = gkyl_wave_geom_get(wv->geom, idxl)->kappa;
+  bool is_livel = ((const double *)gkyl_array_cfetch(phi, gkyl_range_idx(update_range, idxl)))[0] >
+                    0.0 &&
+                  loidx_c - 1 >= index_lo;
+  for (int i = loidx_c; i <= upidx_c + 1; ++i) {
+    idxr[dir] = i;
+    const struct gkyl_wave_cell_geom *cg = gkyl_wave_geom_get(wv->geom, idxr);
+    double kappar = cg->kappa;
+    bool is_liver =
+      ((const double *)gkyl_array_cfetch(phi, gkyl_range_idx(update_range, idxr)))[0] > 0.0 &&
+      i <= index_up;
+
+    if (is_livel && is_liver) {
+      long sidx = gkyl_ridx(*slice_range, i);
+      const double *speeds = gkyl_array_cfetch(wv->char_speeds, sidx);
+      const double *amp = gkyl_array_cfetch(wv->char_amp, sidx);
+      const double *ampl = gkyl_array_cfetch(wv->char_amp, gkyl_ridx(*slice_range, i - 1));
+      const double *ampr = gkyl_array_cfetch(wv->char_amp, gkyl_ridx(*slice_range, i + 1));
+      for (int p = 0; p < meqn; ++p) {
+        double amp_upwind = speeds[p] > 0.0 ? ampl[p] : ampr[p];
+        double theta = amp[p] != 0.0 ? limiter_function(amp_upwind / amp[p], wv->limiter) : 0.0;
+        corr[p] = speeds[p] * theta * amp[p];
+      }
+
+      const double *tau1 = cg->tau1[dir], *tau2 = cg->tau2[dir], *norm = cg->norm[dir];
+      eqn->set_face_geom_func(eqn, cg, dir);
+      eqn->riem_to_cons(eqn, gkyl_array_cfetch(wv->qavg, sidx), corr, corr_local);
+      gkyl_wv_eqn_rotate_to_global(eqn, tau1, tau2, norm, corr_local, corr);
+
+      double *flux2 = gkyl_array_fetch(wv->flux2, sidx);
+      double fact = 0.5 * dtdx / (0.5 * (kappal + kappar));
+      for (int m = 0; m < meqn; ++m) {
+        flux2[m] -= fact * corr[m];
+      }
+    }
+
+    kappal = kappar;
+    is_livel = is_liver;
+  }
+}
+
 gkyl_wave_prop *
 gkyl_wave_prop_new(const struct gkyl_wave_prop_inp *winp)
 {
@@ -431,8 +884,48 @@ gkyl_wave_prop_new(const struct gkyl_wave_prop_inp *winp)
   assert(!winp->equation->set_face_geom_func == !winp->equation->flux_func);
   up->set_face_geom = winp->equation->set_face_geom_func ? winp->equation->set_face_geom_func :
                                                            wave_prop_set_face_geom_none;
+  up->calc_geom_flux = winp->equation->flux_func ? wave_prop_geom_flux : wave_prop_geom_flux_none;
   up->geom_flux_update = winp->equation->flux_func ? wave_prop_geom_flux_update :
                                                      wave_prop_geom_flux_update_none;
+
+  up->flux_jac_vec = winp->equation->flux_jac_vec_func ? winp->equation->flux_jac_vec_func :
+                                                         gkyl_wv_eqn_char_jac_vec;
+  // Terms of the variation of the geometry, for the waves of a characteristic solver: in the
+  // cells without a flux function, at the faces with one, where the flux of the states of two
+  // layers of ghost cells through their own faces enters the limiter (one layer without the
+  // limiter). An equation with its own product of the Jacobian takes the term of its faces
+  // without the limiter.
+  up->num_geom_flux_ghost = 0;
+  for (int d = 0; d < GKYL_MAX_DIM; ++d) {
+    up->is_wall_edge[d][0] = false;
+    up->is_wall_edge[d][1] = false;
+  }
+  up->geom_face_corr = wave_prop_geom_face_corr_none;
+  up->geom_cell_corr = wave_prop_geom_cell_corr_none;
+  if (winp->is_geom_varying && winp->equation->has_char_waves && !winp->force_low_order_flux) {
+    assert(winp->equation->char_speeds_func);
+    if (winp->equation->flux_func) {
+      for (int i = 0; i < winp->num_up_dirs; ++i) {
+        int dir = winp->update_dirs[i];
+        const struct gkyl_range *range_ext = winp->update_range_ext;
+        assert(range_ext && winp->geom->range.upper[dir] > range_ext->upper[dir]);
+      }
+      if (!winp->equation->flux_jac_vec_func) {
+        up->num_geom_flux_ghost = 2;
+        up->geom_face_corr = wave_prop_geom_face_corr_flux;
+      } else {
+        up->num_geom_flux_ghost = 1;
+        up->geom_face_corr = wave_prop_geom_face_corr_flux_unlimited;
+      }
+      for (int d = 0; d < GKYL_MAX_DIM; ++d) {
+        up->is_wall_edge[d][0] = winp->is_wall_edge[d][0];
+        up->is_wall_edge[d][1] = winp->is_wall_edge[d][1];
+      }
+    } else {
+      up->geom_face_corr = wave_prop_geom_face_corr_fluct;
+      up->geom_cell_corr = wave_prop_geom_cell_corr_fluct;
+    }
+  }
 
   if (winp->comm) {
     up->comm = gkyl_comm_acquire(winp->comm);
@@ -467,6 +960,11 @@ gkyl_wave_prop_new(const struct gkyl_wave_prop_inp *winp)
   up->amdq = gkyl_array_new(GKYL_DOUBLE, meqn, max_1d);
   up->speeds = gkyl_array_new(GKYL_DOUBLE, mwaves, max_1d);
   up->flux2 = gkyl_array_new(GKYL_DOUBLE, meqn, max_1d);
+  up->geom_flux = gkyl_array_new(GKYL_DOUBLE, meqn, max_1d);
+  up->fluct = gkyl_array_new(GKYL_DOUBLE, meqn, max_1d);
+  up->qavg = gkyl_array_new(GKYL_DOUBLE, meqn, max_1d);
+  up->char_amp = gkyl_array_new(GKYL_DOUBLE, meqn, max_1d);
+  up->char_speeds = gkyl_array_new(GKYL_DOUBLE, meqn, max_1d);
 
   up->cell_flags = 0;
   if (up->check_inv_domain) {
@@ -638,6 +1136,12 @@ wave_prop_update_slice(
 
   struct gkyl_range slice_range;
   gkyl_range_init(&slice_range, 1, (int[]){loidx}, (int[]){upidx});
+  // cells whose flux through their own faces is needed
+  int num_geom_flux_ghost = wv->num_geom_flux_ghost;
+  struct gkyl_range cell_slice;
+  gkyl_range_init(
+    &cell_slice, 1, (int[]){loidx_c - num_geom_flux_ghost}, (int[]){upidx_c + num_geom_flux_ghost}
+  );
 
   int idxl[GKYL_MAX_DIM], idxr[GKYL_MAX_DIM];
   gkyl_copy_int_arr(ndim, idx, idxl);
@@ -671,11 +1175,16 @@ wave_prop_update_slice(
 
   // Compute second-order correction fluxes at each interface: note that there is one extra edge
   // than cell. A face of a masked cell has none: it would let conserved quantities through a wall.
+  // Neither has a face of a ghost cell of a wall (is_wall_edge): the cells beyond a wall are those
+  // below index_lo or above index_up.
+  int index_lo = wv->is_wall_edge[dir][0] ? 1 : INT_MIN;
+  int index_up = wv->is_wall_edge[dir][1] ? wv->grid.cells[dir] : INT_MAX;
   gkyl_array_clear(wv->flux2, 0.0);
   idxl[dir] = loidx_c - 1;
   kappal = gkyl_wave_geom_get(wv->geom, idxl)->kappa; // kappa in the first ghost cell on left
   bool is_livel = ((const double *)gkyl_array_cfetch(phi, gkyl_range_idx(update_range, idxl)))[0] >
-                  0.0;
+                    0.0 &&
+                  loidx_c - 1 >= index_lo;
   for (int i = loidx_c; i <= upidx_c + 1; ++i) {
     long sidx = gkyl_ridx(slice_range, i);
 
@@ -686,7 +1195,8 @@ wave_prop_update_slice(
     idxr[dir] = i;
     double kappar = gkyl_wave_geom_get(wv->geom, idxr)->kappa;
     bool is_liver =
-      ((const double *)gkyl_array_cfetch(phi, gkyl_range_idx(update_range, idxr)))[0] > 0.0;
+      ((const double *)gkyl_array_cfetch(phi, gkyl_range_idx(update_range, idxr)))[0] > 0.0 &&
+      i <= index_up;
 
     if (is_livel && is_liver) {
       for (int mw = 0; mw < mwaves; ++mw) {
@@ -705,6 +1215,14 @@ wave_prop_update_slice(
     kappal = kappar;
     is_livel = is_liver;
   }
+
+  // Flux of the state of each cell through its own faces, and the terms of the second-order
+  // correction that come from the variation of the geometry across the cells.
+  wv->calc_geom_flux(
+    wv, dir, idx, update_range, &cell_slice, loidx_c - num_geom_flux_ghost,
+    upidx_c + num_geom_flux_ghost, phi, qin
+  );
+  wv->geom_face_corr(wv, dir, dtdx, idx, update_range, &slice_range, phi, qin);
 
   if (pass > 0) {
     // The faces of the flagged cells take the low-order flux.
@@ -728,8 +1246,10 @@ wave_prop_update_slice(
           dtdx / gkyl_wave_geom_get(wv->geom, idxr)->kappa, s
         );
         double *flux2 = gkyl_array_fetch(wv->flux2, sidx);
+        double *fluct = gkyl_array_fetch(wv->fluct, sidx);
         for (int m = 0; m < meqn; ++m) {
           flux2[m] = 0.0;
+          fluct[m] = 0.0;
         }
       }
       flagl = flagr;
@@ -749,7 +1269,6 @@ wave_prop_update_slice(
   // left as it is.
   for (int i = loidx_c; i <= upidx_c; ++i) { // loop is over cells
     idxl[dir] = i; // cell index and left-edge index
-    idxr[dir] = i + 1; // cell that owns the upper face
     long lidx = gkyl_range_idx(update_range, idxl);
     long sidx = gkyl_ridx(slice_range, i), sidx_up = gkyl_ridx(slice_range, i + 1);
     const double *q = gkyl_array_cfetch(qin, lidx);
@@ -766,7 +1285,9 @@ wave_prop_update_slice(
       meqn, dtdx / cg->kappa, qnew, gkyl_array_cfetch(wv->amdq, sidx_up),
       gkyl_array_cfetch(wv->apdq, sidx)
     );
-    wv->geom_flux_update(wv, dir, cg, gkyl_wave_geom_get(wv->geom, idxr), dtdx / cg->kappa, q, qnew);
+    wv->geom_flux_update(
+      meqn, dtdx / cg->kappa, gkyl_array_cfetch(wv->geom_flux, gkyl_ridx(cell_slice, i)), qnew
+    );
   }
   for (int i = loidx_c; i <= upidx_c; ++i) {
     idxl[dir] = i;
@@ -780,6 +1301,7 @@ wave_prop_update_slice(
       );
     }
   }
+  wv->geom_cell_corr(wv, dir, dtdx, idx, update_range, &slice_range, phi, qin, qout);
 
   // Flag the cells that left the invariant domain (a masked cell holds no state).
   if (wv->check_inv_domain) {
@@ -957,6 +1479,11 @@ gkyl_wave_prop_release(gkyl_wave_prop *up)
   gkyl_array_release(up->amdq);
   gkyl_array_release(up->speeds);
   gkyl_array_release(up->flux2);
+  gkyl_array_release(up->geom_flux);
+  gkyl_array_release(up->fluct);
+  gkyl_array_release(up->qavg);
+  gkyl_array_release(up->char_amp);
+  gkyl_array_release(up->char_speeds);
   if (up->cell_flags) {
     gkyl_array_release(up->cell_flags);
   }

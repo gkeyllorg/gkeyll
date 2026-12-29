@@ -431,6 +431,8 @@ struct gkyl_moment_app {
   struct gkyl_comm *comm; // communicator object
 
   bool has_mapc2p; // flag to indicate if we have mapc2p
+  // Whether the geometry of the faces varies across the cells: a map, or a fixed spacetime.
+  bool is_geom_varying;
   void *c2p_ctx; // context for mapc2p function
   // pointer to mapc2p function
   void (*mapc2p)(double t, const double *xc, double *xp, void *ctx);

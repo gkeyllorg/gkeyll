@@ -168,8 +168,104 @@ test_joint_limiter_low_order(void)
   gkyl_wave_geom_release(geom);
 }
 
+// Map of the unit square with a stretch of y that varies with x.
+static void
+wavy_mapc2p(double t, const double *zc, double *xp, void *ctx)
+{
+  xp[0] = zc[0];
+  xp[1] = zc[1] * (1.0 + 0.2 * sin(2.0 * M_PI * zc[0]));
+}
+
+// The terms of the variation of the geometry go to the waves of a characteristic solver only: on
+// a mapped grid the update of the Euler equations with the Roe flux changes when the solver is
+// told that the geometry varies, and the updates with the HLL and Lax fluxes stay the same to the
+// bit.
+static void
+test_geom_terms_char_waves(void)
+{
+  int nx = 16, ny = 8;
+  double gas_gamma = 1.4;
+  struct gkyl_rect_grid grid;
+  gkyl_rect_grid_init(&grid, 2, (double[]){0.0, 0.0}, (double[]){1.0, 1.0}, (int[]){nx, ny});
+  struct gkyl_range range, range_ext;
+  gkyl_create_grid_ranges(&grid, (int[]){2, 2}, &range_ext, &range);
+  struct gkyl_wave_geom *geom = gkyl_wave_geom_new(&grid, &range_ext, wavy_mapc2p, 0, false);
+
+  struct gkyl_array *q = gkyl_array_new(GKYL_DOUBLE, 5, range_ext.volume);
+  struct gkyl_range_iter iter;
+  gkyl_range_iter_init(&iter, &range_ext);
+  while (gkyl_range_iter_next(&iter)) {
+    double xc[2];
+    gkyl_rect_grid_cell_center(&grid, iter.idx, xc);
+    double *qc = gkyl_array_fetch(q, gkyl_range_idx(&range_ext, iter.idx));
+    double rho = 1.0 + 0.2 * sin(2.0 * M_PI * xc[0]) * cos(2.0 * M_PI * xc[1]);
+    double pr = 1.0 + 0.1 * cos(2.0 * M_PI * xc[0]);
+    double vel[3] = {0.3 + 0.1 * sin(2.0 * M_PI * xc[1]), 0.2 * cos(2.0 * M_PI * xc[0]), 0.1};
+    qc[0] = rho;
+    for (int i = 0; i < 3; ++i) {
+      qc[1 + i] = rho * vel[i];
+    }
+    qc[4] =
+      pr / (gas_gamma - 1.0) + 0.5 * rho * (vel[0] * vel[0] + vel[1] * vel[1] + vel[2] * vel[2]);
+  }
+
+  enum gkyl_wv_euler_rp rp_types[3] = {WV_EULER_RP_ROE, WV_EULER_RP_HLL, WV_EULER_RP_LAX};
+  long num_diff[3] = {0, 0, 0};
+  for (int r = 0; r < 3; ++r) {
+    struct gkyl_wv_eqn *eqn = gkyl_wv_euler_inew(&(struct gkyl_wv_euler_inp){
+      .gas_gamma = gas_gamma,
+      .rp_type = rp_types[r],
+    });
+    TEST_CHECK(eqn->has_char_waves == (r == 0));
+    // Update with (0) and without (1) the flag of a geometry that varies.
+    struct gkyl_array *qnew[2];
+    for (int v = 0; v < 2; ++v) {
+      gkyl_wave_prop *slvr = gkyl_wave_prop_new(&(struct gkyl_wave_prop_inp){
+        .grid = &grid,
+        .equation = eqn,
+        .limiter = GKYL_MONOTONIZED_CENTERED,
+        .num_up_dirs = 1,
+        .update_dirs = {0},
+        .cfl = 0.9,
+        .update_range = &range,
+        .update_range_ext = &range_ext,
+        .is_geom_varying = v == 0,
+        .geom = geom,
+      });
+      qnew[v] = gkyl_array_new(GKYL_DOUBLE, 5, range_ext.volume);
+      gkyl_array_clear(qnew[v], 0.0);
+      struct gkyl_wave_prop_status status =
+        gkyl_wave_prop_advance(slvr, 0.0, 0.2 * grid.dx[0], &range, 0, q, qnew[v]);
+      TEST_CHECK(status.success);
+      gkyl_wave_prop_release(slvr);
+    }
+    gkyl_range_iter_init(&iter, &range);
+    while (gkyl_range_iter_next(&iter)) {
+      long loc = gkyl_range_idx(&range_ext, iter.idx);
+      const double *q0 = gkyl_array_cfetch(qnew[0], loc), *q1 = gkyl_array_cfetch(qnew[1], loc);
+      for (int m = 0; m < 5; ++m) {
+        num_diff[r] += q0[m] != q1[m];
+      }
+    }
+    for (int v = 0; v < 2; ++v) {
+      gkyl_array_release(qnew[v]);
+    }
+    gkyl_wv_eqn_release(eqn);
+  }
+  TEST_CHECK(num_diff[0] > 0);
+  TEST_MSG("components the Roe update changes: %ld", num_diff[0]);
+  TEST_CHECK(num_diff[1] == 0);
+  TEST_MSG("components the HLL update changes: %ld", num_diff[1]);
+  TEST_CHECK(num_diff[2] == 0);
+  TEST_MSG("components the Lax update changes: %ld", num_diff[2]);
+
+  gkyl_array_release(q);
+  gkyl_wave_geom_release(geom);
+}
+
 TEST_LIST = {
   {"periodic_conservation", test_periodic_conservation},
   {"joint_limiter_low_order", test_joint_limiter_low_order},
+  {"geom_terms_char_waves", test_geom_terms_char_waves},
   {NULL, NULL}
 };

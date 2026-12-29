@@ -75,6 +75,23 @@ iso_euler_riem_to_cons(
 }
 
 /**
+* Compute the speeds of the characteristic fields of a state in the frame of a face, in the order
+* of the Riemann variables.
+*
+* @param eqn Base equation object.
+* @param qlocal State in the frame of the face.
+* @param speeds On output, the speeds.
+*/
+GKYL_CU_DH static inline void
+iso_euler_riem_speeds(const struct gkyl_wv_eqn *eqn, const double *qlocal, double *speeds)
+{
+  const struct wv_iso_euler *iso_euler = container_of(eqn, struct wv_iso_euler, eqn);
+  struct gkyl_iso_euler_frame_eig eig;
+  gkyl_iso_euler_frame_eig_state(iso_euler->vt, qlocal, &eig);
+  gkyl_iso_euler_frame_char_speeds(&eig, speeds);
+}
+
+/**
 * Boundary condition function for applying wall boundary conditions for the isothermal Euler equations.
 *
 * @param eqn Base equation object.
@@ -397,6 +414,9 @@ iso_euler_set_funcs(struct gkyl_wv_eqn *eqn, enum gkyl_wv_iso_euler_rp rp_type)
   eqn->flux_func = 0;
   eqn->joint_limiter_func = 0;
   eqn->limiter_weights_func = 0;
+  eqn->char_speeds_func = iso_euler_riem_speeds;
+  eqn->flux_jac_vec_func = 0;
+  eqn->has_char_waves = rp_type == WV_ISO_EULER_RP_ROE;
 }
 
 /**

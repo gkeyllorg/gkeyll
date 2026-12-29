@@ -627,6 +627,9 @@ gkyl_wv_iso_euler_mixture_inew(const struct gkyl_wv_iso_euler_mixture_inp *inp)
   iso_euler_mixture->eqn.flux_func = 0;
   iso_euler_mixture->eqn.joint_limiter_func = 0;
   iso_euler_mixture->eqn.limiter_weights_func = 0;
+  iso_euler_mixture->eqn.char_speeds_func = 0;
+  iso_euler_mixture->eqn.flux_jac_vec_func = 0;
+  iso_euler_mixture->eqn.has_char_waves = false;
   iso_euler_mixture->eqn.ref_count = gkyl_ref_count_init(gkyl_iso_euler_mixture_free);
   iso_euler_mixture->eqn.on_dev =
     &iso_euler_mixture->eqn; // On the CPU, the equation object points ot itself.

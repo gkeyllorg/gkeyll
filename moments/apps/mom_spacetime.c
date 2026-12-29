@@ -247,6 +247,11 @@ moment_spacetime_init(
                                                           mom_st->limiter;
 
   int ndim = mom->ndim;
+  if (app->is_geom_varying && !st->equation->char_speeds_func) {
+    gkyl_exit("moment_spacetime: on a map (geometry.mapc2p) the wave-propagation scheme needs the "
+              "characteristic speeds of the equations of the spacetime (char_speeds_func), which "
+              "this equation object does not give.");
+  }
   // create updaters for each directional update
   for (int d = 0; d < ndim; ++d) {
     // The two edges of a direction are the same faces if it is periodic or a wedge.
@@ -266,6 +271,7 @@ moment_spacetime_init(
       .check_inv_domain = true,
       .update_dirs = {d},
       .cfl = app->cfl,
+      .is_geom_varying = app->is_geom_varying,
       .geom = app->geom,
       .comm = app->comm,
     });

@@ -6,6 +6,7 @@
 #include <gkyl_util.h>
 #include <gkyl_wv_sr_euler.h>
 #include <gkyl_wv_sr_euler_priv.h>
+#include "ctest_wv_char_speeds.h"
 
 // Equations of state tested: ideal 5/3, ideal 4/3, RC and Synge with vdim 1, 2, 3.
 static const struct gkyl_wv_sr_euler_inp eos_inp[] = {
@@ -723,6 +724,48 @@ test_riem(void)
   }
 }
 
+// The characteristic speeds with cons_to_riem and riem_to_cons are the eigen-decomposition of the
+// Jacobian of the flux in the frame of a face: the round trip of a vector, the eigenvector relation
+// of every field and the product of the Jacobian with a vector, against centred differences of the
+// flux, at random states.
+static void
+test_char_speeds(void)
+{
+  double gas_gamma = 5.0 / 3.0;
+  const struct gkyl_wv_sr_euler_inp inps[2] = {
+    {.eos = WV_SR_EULER_EOS_IDEAL, .gas_gamma = gas_gamma},
+    {.eos = WV_SR_EULER_EOS_SYNGE, .vdim = 3},
+  };
+  unsigned seed = 1;
+  for (int n = 0; n < 20; ++n) {
+    struct gkyl_wv_eqn *eqn = gkyl_wv_sr_euler_inew(&inps[n % 2]);
+    double rho = ctest_wv_rand_in(&seed, 0.5, 1.5), pr = ctest_wv_rand_in(&seed, 0.3, 1.3);
+    double vel[3], vel_sq = 0.0;
+    for (int i = 0; i < 3; ++i) {
+      vel[i] = ctest_wv_rand_in(&seed, -0.4, 0.4);
+      vel_sq += vel[i] * vel[i];
+    }
+    double lorentz = 1.0 / sqrt(1.0 - vel_sq),
+           enth = 1.0 + gas_gamma / (gas_gamma - 1.0) * pr / rho;
+    double q[5] = {
+      rho * lorentz, 0.0, 0.0, 0.0, rho * enth * lorentz * lorentz - pr - rho * lorentz
+    };
+    for (int i = 0; i < 3; ++i) {
+      q[1 + i] = rho * enth * lorentz * lorentz * vel[i];
+    }
+    double vec[5];
+    for (int i = 0; i < 5; ++i) {
+      vec[i] = ctest_wv_rand_in(&seed, -1.0, 1.0);
+    }
+    TEST_CHECK(ctest_wv_char_speeds_round_trip(eqn, q, vec) < 1.0e-12);
+    TEST_CHECK(ctest_wv_char_speeds_jac_diff(eqn, 0, 1.0, 0.0, q, vec) < 1.0e-6);
+    for (int p = 0; p < 5; ++p) {
+      TEST_CHECK(ctest_wv_char_speeds_eig_diff(eqn, 0, 1.0, 0.0, q, p) < 1.0e-6);
+    }
+    gkyl_wv_eqn_release(eqn);
+  }
+}
+
 TEST_LIST = {
   {"eos_values", test_eos_values},
   {"theta_of_eps", test_theta_of_eps},
@@ -738,5 +781,6 @@ TEST_LIST = {
   {"eig_eigenvectors", test_eig_eigenvectors},
   {"eig_mirror", test_eig_mirror},
   {"riem", test_riem},
+  {"char_speeds", test_char_speeds},
   {NULL, NULL}
 };

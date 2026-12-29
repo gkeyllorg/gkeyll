@@ -1,6 +1,8 @@
 #include <acutest.h>
 #include <gkyl_wv_ten_moment.h>
 #include <gkyl_wv_ten_moment_priv.h>
+#include "ctest_wv_char_speeds.h"
+#include <gkyl_ten_moment_frame.h>
 
 static const int dir_u_shuffle[][3] = {{1, 2, 3}, {2, 3, 1}, {3, 1, 2}};
 
@@ -207,9 +209,65 @@ test_wv_ten_moment_dev()
 
 #endif
 
+// Jump of the flux in the frame of a face (the object sets no flux_jump).
+static void
+ten_moment_flux_jump(const double *ql, const double *qr, double *flux_jump)
+{
+  double fl[10], fr[10];
+  gkyl_ten_moment_frame_flux(ql, fl);
+  gkyl_ten_moment_frame_flux(qr, fr);
+  for (int i = 0; i < 10; ++i) {
+    flux_jump[i] = fr[i] - fl[i];
+  }
+}
+
+// The characteristic speeds with cons_to_riem and riem_to_cons are the eigen-decomposition of the
+// Jacobian of the flux in the frame of a face: the round trip of a vector, the eigenvector relation
+// of every field and the product of the Jacobian with a vector, against centred differences of the
+// flux, at random states.
+static void
+test_ten_moment_char_speeds(void)
+{
+  struct gkyl_wv_eqn *eqn = gkyl_wv_ten_moment_new(0.0, false, false, 0, 0, false);
+  unsigned seed = 1;
+  for (int n = 0; n < 20; ++n) {
+    double rho = ctest_wv_rand_in(&seed, 0.5, 1.5), pr = ctest_wv_rand_in(&seed, 0.3, 1.3);
+    double vel[3], vel_sq = 0.0;
+    for (int i = 0; i < 3; ++i) {
+      vel[i] = ctest_wv_rand_in(&seed, -0.4, 0.4);
+      vel_sq += vel[i] * vel[i];
+    }
+    // Pressure tensor pr delta_ij plus a part off the diagonal.
+    double pt[6] = {
+      pr,
+      ctest_wv_rand_in(&seed, -0.1, 0.1),
+      ctest_wv_rand_in(&seed, -0.1, 0.1),
+      pr * ctest_wv_rand_in(&seed, 0.8, 1.2),
+      ctest_wv_rand_in(&seed, -0.1, 0.1),
+      pr * ctest_wv_rand_in(&seed, 0.8, 1.2)
+    };
+    const int ij[6][2] = {{0, 0}, {0, 1}, {0, 2}, {1, 1}, {1, 2}, {2, 2}};
+    double q[10] = {rho, rho * vel[0], rho * vel[1], rho * vel[2]};
+    for (int m = 0; m < 6; ++m) {
+      q[4 + m] = pt[m] + rho * vel[ij[m][0]] * vel[ij[m][1]];
+    }
+    double vec[10];
+    for (int i = 0; i < 10; ++i) {
+      vec[i] = ctest_wv_rand_in(&seed, -1.0, 1.0);
+    }
+    TEST_CHECK(ctest_wv_char_speeds_round_trip(eqn, q, vec) < 1.0e-12);
+    TEST_CHECK(ctest_wv_char_speeds_jac_diff(eqn, ten_moment_flux_jump, 1.0, 0.0, q, vec) < 1.0e-6);
+    for (int p = 0; p < 10; ++p) {
+      TEST_CHECK(ctest_wv_char_speeds_eig_diff(eqn, ten_moment_flux_jump, 1.0, 0.0, q, p) < 1.0e-6);
+    }
+  }
+  gkyl_wv_eqn_release(eqn);
+}
+
 TEST_LIST = {
   {"ten_moment_basic_ho", test_ten_moment_basic_ho},
   {"ten_moment_waves_ho", test_ten_moment_waves_ho},
+  {"ten_moment_char_speeds", test_ten_moment_char_speeds},
 #ifdef GKYL_HAVE_CUDA
   {"wv_ten_moment_dev", test_wv_ten_moment_dev},
 #endif

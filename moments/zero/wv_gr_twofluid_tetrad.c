@@ -2611,6 +2611,9 @@ gkyl_wv_gr_twofluid_tetrad_inew(const struct gkyl_wv_gr_twofluid_tetrad_inp *inp
   gr_twofluid_tetrad->eqn.flux_func = 0;
   gr_twofluid_tetrad->eqn.joint_limiter_func = 0;
   gr_twofluid_tetrad->eqn.limiter_weights_func = 0;
+  gr_twofluid_tetrad->eqn.char_speeds_func = 0;
+  gr_twofluid_tetrad->eqn.flux_jac_vec_func = 0;
+  gr_twofluid_tetrad->eqn.has_char_waves = false;
   gr_twofluid_tetrad->eqn.ref_count = gkyl_ref_count_init(gkyl_gr_twofluid_tetrad_free);
   gr_twofluid_tetrad->eqn.on_dev =
     &gr_twofluid_tetrad->eqn; // On the CPU, the equation object points to itself.

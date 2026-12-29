@@ -2,6 +2,8 @@
 #include <gkyl_wv_iso_euler.h>
 #include <gkyl_wv_iso_euler_priv.h>
 
+#include "ctest_wv_char_speeds.h"
+
 void
 calcq(const double pv[4], double q[4])
 {
@@ -267,10 +269,39 @@ test_iso_euler_dev()
 }
 #endif
 
+// The characteristic speeds with cons_to_riem and riem_to_cons are the eigen-decomposition of the
+// Jacobian of the flux in the frame of a face: the round trip of a vector, the eigenvector relation
+// of every field and the product of the Jacobian with a vector, against centred differences of the
+// flux, at random states.
+static void
+test_iso_euler_char_speeds(void)
+{
+  struct gkyl_wv_eqn *eqn = gkyl_wv_iso_euler_inew(&(struct gkyl_wv_iso_euler_inp){.vt = 1.3});
+  unsigned seed = 1;
+  for (int n = 0; n < 20; ++n) {
+    double rho = ctest_wv_rand_in(&seed, 0.5, 1.5);
+    double q[4] = {rho, 0.0, 0.0, 0.0};
+    for (int i = 0; i < 3; ++i) {
+      q[1 + i] = rho * ctest_wv_rand_in(&seed, -0.4, 0.4);
+    }
+    double vec[4];
+    for (int i = 0; i < 4; ++i) {
+      vec[i] = ctest_wv_rand_in(&seed, -1.0, 1.0);
+    }
+    TEST_CHECK(ctest_wv_char_speeds_round_trip(eqn, q, vec) < 1.0e-12);
+    TEST_CHECK(ctest_wv_char_speeds_jac_diff(eqn, 0, 1.0, 0.0, q, vec) < 1.0e-6);
+    for (int p = 0; p < 4; ++p) {
+      TEST_CHECK(ctest_wv_char_speeds_eig_diff(eqn, 0, 1.0, 0.0, q, p) < 1.0e-6);
+    }
+  }
+  gkyl_wv_eqn_release(eqn);
+}
+
 TEST_LIST = {
   {"iso_euler_basic_ho", test_iso_euler_basic_ho},
   {"iso_euler_waves_ho", test_iso_euler_waves_ho},
   {"iso_euler_waves_2_ho", test_iso_euler_waves_2_ho},
+  {"iso_euler_char_speeds", test_iso_euler_char_speeds},
 #ifdef GKYL_HAVE_CUDA
   {"iso_euler_dev", test_iso_euler_dev},
 #endif

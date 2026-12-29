@@ -306,10 +306,22 @@ gkyl_moment_app_new(struct gkyl_moment *mom)
     gkyl_eval_on_nodes_release(ev_c2p);
   }
 
+  app->is_geom_varying = app->has_mapc2p || (mom->spacetime.metric && !mom->spacetime.evolve);
+
+  // The geometry holds one more layer of cells than the extended range on the upper side of each
+  // direction: the wave-propagation scheme takes the flux of the state of a ghost cell through
+  // both of its faces where the geometry of the faces varies across the cells.
+  struct gkyl_range geom_range;
+  int geom_upper[GKYL_MAX_DIM];
+  for (int d = 0; d < ndim; ++d) {
+    geom_upper[d] = app->local_ext.upper[d] + 1;
+  }
+  gkyl_range_init(&geom_range, ndim, app->local_ext.lower, geom_upper);
+
   // create geometry object (no GPU support in fluids right now JJ: 11/26/23)
   app->geom = gkyl_wave_geom_inew(&(struct gkyl_wave_geom_inp){
     .grid = &app->grid,
-    .range = &app->local_ext,
+    .range = &geom_range,
     .mapc2p = app->mapc2p,
     .ctx = app->c2p_ctx,
     .spacetime = mom->spacetime.evolve ? 0 : mom->spacetime.metric,

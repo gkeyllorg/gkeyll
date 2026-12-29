@@ -805,6 +805,9 @@ gr_ultra_rel_euler_set_funcs(
   eqn->joint_limiter_func =
     rp_type == WV_GR_ULTRA_REL_EULER_RP_LAX ? gr_ultra_rel_euler_lax_limiter : 0;
   eqn->limiter_weights_func = 0;
+  eqn->char_speeds_func = sr_ultra_rel_euler_riem_speeds;
+  eqn->flux_jac_vec_func = 0;
+  eqn->has_char_waves = rp_type == WV_GR_ULTRA_REL_EULER_RP_HLLC;
 }
 
 /**

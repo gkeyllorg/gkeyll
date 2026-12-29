@@ -76,6 +76,9 @@ gkyl_wv_euler_cu_dev_inew(const struct gkyl_wv_euler_inp *inp)
   euler->eqn.flux_func = 0;
   euler->eqn.joint_limiter_func = 0;
   euler->eqn.limiter_weights_func = 0;
+  euler->eqn.char_speeds_func = euler_riem_speeds;
+  euler->eqn.flux_jac_vec_func = 0;
+  euler->eqn.has_char_waves = inp->rp_type == WV_EULER_RP_ROE || inp->rp_type == WV_EULER_RP_HLLC;
   euler->eqn.ref_count = gkyl_ref_count_init(gkyl_euler_free);
 
   // copy the host struct to device struct

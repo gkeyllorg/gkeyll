@@ -120,6 +120,26 @@ typedef void (*wv_joint_limiter_t)(
 // constant of the unit system.
 typedef void (*wv_limiter_weights_t)(const struct gkyl_wv_eqn *eqn, double *weights);
 
+// Function to give the speeds of the characteristic fields of a state in the local frame of a
+// face (the face of set_face_geom_func, for an equation that takes it): one speed per Riemann
+// variable of cons_to_riem, in the same order, as the speeds of the waves of the equation (a
+// solver maps them to the speeds through the face). With cons_to_riem and riem_to_cons at the same
+// state they give the part of a vector in each characteristic field, and the product of the
+// Jacobian of the flux with a vector (gkyl_wv_eqn_char_jac_vec). Only an equation whose
+// cons_to_riem and riem_to_cons are the projections on the eigenvectors of the Jacobian of its
+// flux in the frame sets it; one for which they are those of a part of the flux also gives the
+// product with the whole Jacobian, flux_jac_vec_func.
+typedef void (*wv_char_speeds_t)(
+  const struct gkyl_wv_eqn *eqn, const double *qlocal, double *speeds
+);
+
+// Function to give the product of the Jacobian of the flux in the local frame of a face with a
+// vector, as the characteristic speeds: a solver maps it to the product with the Jacobian of the
+// flux through the face, lenr times it minus the shift times the vector.
+typedef void (*wv_flux_jac_vec_t)(
+  const struct gkyl_wv_eqn *eqn, const double *qlocal, const double *vlocal, double *out
+);
+
 struct gkyl_wv_eqn {
   enum gkyl_eqn_type type; // Equation type
   int num_equations; // number of equations in system
@@ -161,6 +181,22 @@ struct gkyl_wv_eqn {
   wv_joint_limiter_t joint_limiter_func;
   // Optional (0 for unit weights). Weights of the components in the scalar product of two waves.
   wv_limiter_weights_t limiter_weights_func;
+  // Optional (0 for an equation whose Riemann variables are not its characteristic fields). Speeds
+  // of the characteristic fields of a state (wv_char_speeds_t).
+  wv_char_speeds_t char_speeds_func;
+  // Optional (0 for an equation whose Riemann variables are the characteristic fields of its whole
+  // flux, which gkyl_wv_eqn_char_jac_vec serves). Product of the Jacobian of the flux with a
+  // vector, for an equation whose Riemann variables are the characteristic fields of a part of
+  // its flux (the flux of MHD at a fixed normal field, the flux of Maxwell's equations in a
+  // spacetime without the shift along the face). A solver does not limit the Riemann variables of
+  // such an equation as waves of its flux.
+  wv_flux_jac_vec_t flux_jac_vec_func;
+  // Whether the waves of the Riemann solver are those of the characteristic fields (Roe, HLLC),
+  // whose second moment, the sum of s^2 W, is the Jacobian of the flux times their fluctuation to
+  // second order in the jump. A solver adds the terms of the variation of the geometry to the
+  // second-order correction of such waves only (it needs char_speeds_func for them); the waves of
+  // the other solvers (HLL, HLLD, Lax) take none.
+  bool has_char_waves;
 
   struct gkyl_wv_embed_geo *embed_geo;
 
@@ -435,6 +471,32 @@ GKYL_CU_DH static inline void
 gkyl_wv_eqn_source_step(const struct gkyl_wv_eqn *eqn, double dt, double *q)
 {
   eqn->source_step_func(eqn, dt, q);
+}
+
+/**
+ * Product of the Jacobian of the flux in the local frame of a face with a vector, from the
+ * characteristic fields of the state, R Lambda L v: the product of wv_flux_jac_vec_t for an
+ * equation whose Riemann variables are the characteristic fields of its whole flux (one with
+ * char_speeds_func and without flux_jac_vec_func).
+ *
+ * @param eqn Equation object.
+ * @param qlocal State in the local frame.
+ * @param vlocal Vector in the local frame.
+ * @param out On output, the product in the local frame (not an alias of the inputs).
+ */
+GKYL_CU_DH static inline void
+gkyl_wv_eqn_char_jac_vec(
+  const struct gkyl_wv_eqn *eqn, const double *qlocal, const double *vlocal, double *out
+)
+{
+  int meqn = eqn->num_equations;
+  double amp[meqn], speeds[meqn];
+  eqn->cons_to_riem(eqn, qlocal, vlocal, amp);
+  eqn->char_speeds_func(eqn, qlocal, speeds);
+  for (int p = 0; p < meqn; ++p) {
+    amp[p] *= speeds[p];
+  }
+  eqn->riem_to_cons(eqn, qlocal, amp, out);
 }
 
 /**

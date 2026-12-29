@@ -60,6 +60,21 @@ struct gkyl_wave_prop_inp {
 
   enum gkyl_wave_split_type split_type; // type of splitting to use
 
+  // Whether the geometry of the faces varies across the cells (a map, or the metric of a
+  // spacetime): the second-order correction of the waves of a characteristic solver
+  // (has_char_waves of the equation) then also takes the terms of that variation. They need the
+  // characteristic speeds of the equation (char_speeds_func) and, for an equation with a flux
+  // function, a geometry with one more layer of cells than update_range_ext on the upper side of
+  // the update directions. Without the second-order correction of the solver of the equation
+  // (force_low_order_flux) there are none.
+  bool is_geom_varying;
+  // Whether the ghost cells of the lower and of the upper edge of the grid in each direction hold
+  // the mirror image of the cells (a wall) instead of a continuation of the solution. Where the
+  // terms of is_geom_varying are taken for an equation with a flux function, the faces of such an
+  // edge take no second-order correction, as the faces of masked cells, so that the wall lets
+  // nothing through.
+  bool is_wall_edge[GKYL_MAX_DIM][2];
+
   const struct gkyl_wave_geom *geom; // geometry
   const struct gkyl_comm *comm; // communcator
 };

@@ -145,6 +145,29 @@ riem_to_cons(const struct gkyl_wv_eqn *eqn, const double *qstate, const double *
 }
 
 /**
+* Compute the speeds of the characteristic fields in the frame of a face, in the order of the
+* Riemann variables (the amplitudes of gkyl_maxwell_frame_char_amp).
+*
+* @param eqn Base equation object.
+* @param qlocal State in the frame of the face (the speeds do not depend on it).
+* @param speeds On output, the speeds.
+*/
+GKYL_CU_DH static inline void
+riem_speeds(const struct gkyl_wv_eqn *eqn, const double *qlocal, double *speeds)
+{
+  const struct wv_maxwell *maxwell = container_of(eqn, struct wv_maxwell, eqn);
+  double c = maxwell->c;
+  speeds[0] = -c * maxwell->b_fact;
+  speeds[1] = c * maxwell->b_fact;
+  speeds[2] = -c * maxwell->e_fact;
+  speeds[3] = c * maxwell->e_fact;
+  speeds[4] = -c;
+  speeds[5] = c;
+  speeds[6] = c;
+  speeds[7] = -c;
+}
+
+/**
 * Boundary condition function for applying wall boundary conditions for the Maxwell equations.
 *
 * @param eqn Base equation object.

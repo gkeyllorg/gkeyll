@@ -37,6 +37,11 @@ moment_field_init(
   int ndim = mom->ndim;
 
   if (fld->scheme_type == GKYL_MOMENT_WAVE_PROP) {
+    if (app->is_geom_varying && !maxwell->char_speeds_func) {
+      gkyl_exit("moment_field: on a map or a spacetime (geometry.mapc2p, spacetime.metric) the "
+                "wave-propagation scheme needs the characteristic speeds of the equations of the "
+                "field (char_speeds_func), which this equation object does not give.");
+    }
     // create updaters for each directional update
     for (int d = 0; d < ndim; ++d) {
       fld->slvr[d] = gkyl_wave_prop_new(&(struct gkyl_wave_prop_inp){
@@ -50,6 +55,7 @@ moment_field_init(
         .update_dirs = {d},
         .check_inv_domain = false,
         .cfl = app->cfl,
+        .is_geom_varying = app->is_geom_varying,
         .geom = app->geom,
         .comm = app->comm,
       });

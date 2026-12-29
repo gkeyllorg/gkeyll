@@ -5,6 +5,7 @@
 #include <gkyl_util.h>
 #include <gkyl_wv_mhd.h>
 #include <gkyl_wv_sr_mhd.h>
+#include "ctest_wv_char_speeds.h"
 
 // Constructor: sizes, function pointers and accessors for every solver and divergence scheme; the
 // MHD family accessors serve the SR object.
@@ -267,10 +268,68 @@ test_riem(void)
   }
 }
 
+// The characteristic speeds with cons_to_riem and riem_to_cons are the eigen-decomposition of the
+// Jacobian of the flux in the frame of a face: the round trip of a vector, the eigenvector relation
+// of every field and the product of the Jacobian with a vector, against centred differences of the
+// flux, at random states.
+// The characteristic fields of the object are those of the flux at a fixed normal field: the
+// eigenvector relation holds for the seven waves of MHD, and the product with a vector is that of
+// flux_jac_vec_func.
+static void
+test_char_speeds(void)
+{
+  double gas_gamma = 5.0 / 3.0;
+  unsigned seed = 1;
+  for (int n = 0; n < 20; ++n) {
+    // Without the correction of the divergence and with GLM.
+    bool is_glm = n % 2 == 1;
+    struct gkyl_wv_eqn *eqn = gkyl_wv_sr_mhd_inew(&(struct gkyl_wv_sr_mhd_inp){
+      .eos = WV_SR_EULER_EOS_IDEAL,
+      .gas_gamma = gas_gamma,
+      .divergence_constraint = is_glm ? GKYL_MHD_DIVB_GLM : GKYL_MHD_DIVB_NONE,
+      .glm_ch = 1.0,
+    });
+    double rho = ctest_wv_rand_in(&seed, 0.5, 1.5), pr = ctest_wv_rand_in(&seed, 0.3, 1.3);
+    double vel[3], vel_sq = 0.0;
+    for (int i = 0; i < 3; ++i) {
+      vel[i] = ctest_wv_rand_in(&seed, -0.4, 0.4);
+      vel_sq += vel[i] * vel[i];
+    }
+    double mag[3], mag_sq = 0.0, vel_mag = 0.0;
+    for (int i = 0; i < 3; ++i) {
+      mag[i] = ctest_wv_rand_in(&seed, -0.6, 0.6);
+      mag_sq += mag[i] * mag[i];
+      vel_mag += vel[i] * mag[i];
+    }
+    double lorentz = 1.0 / sqrt(1.0 - vel_sq),
+           enth = 1.0 + gas_gamma / (gas_gamma - 1.0) * pr / rho;
+    double q[9];
+    q[0] = rho * lorentz;
+    for (int i = 0; i < 3; ++i) {
+      q[1 + i] = (rho * enth * lorentz * lorentz + mag_sq) * vel[i] - vel_mag * mag[i];
+      q[5 + i] = mag[i];
+    }
+    q[4] = rho * enth * lorentz * lorentz - pr - rho * lorentz + 0.5 * mag_sq +
+           0.5 * (vel_sq * mag_sq - vel_mag * vel_mag);
+    q[8] = ctest_wv_rand_in(&seed, -0.1, 0.1);
+    double vec[9];
+    for (int i = 0; i < 9; ++i) {
+      vec[i] = ctest_wv_rand_in(&seed, -1.0, 1.0);
+    }
+    TEST_CHECK(ctest_wv_char_speeds_round_trip(eqn, q, vec) < 1.0e-12);
+    TEST_CHECK(ctest_wv_char_speeds_jac_diff(eqn, 0, 1.0, 0.0, q, vec) < 1.0e-6);
+    for (int p = 1; p < 8; ++p) {
+      TEST_CHECK(ctest_wv_char_speeds_eig_diff(eqn, 0, 1.0, 0.0, q, p) < 1.0e-6);
+    }
+    gkyl_wv_eqn_release(eqn);
+  }
+}
+
 TEST_LIST = {
   {"ctor", test_ctor},
   {"waves", test_waves},
   {"state_funcs", test_state_funcs},
   {"riem", test_riem},
+  {"char_speeds", test_char_speeds},
   {NULL, NULL}
 };

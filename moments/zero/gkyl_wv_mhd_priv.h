@@ -307,6 +307,58 @@ mhd_riem_to_cons(
   gkyl_mhd_frame_scale_field(mhd->sqrt_mu0, qout, qout);
 }
 
+// Product of the Jacobian of the flux in the frame of a face with a vector. The Riemann variables
+// are the characteristic fields of the flux at a fixed normal field: the wave of the normal field
+// (at rest, moving with the gas in the eight-wave scheme, or one of the pair of the GLM
+// correction) carries the change of B_n at fixed pressure without the change of the flux of the
+// other variables it makes. The product is that of the characteristic fields plus that change:
+// with dB_n the normal field of the vector, -dB_n [0, B_n, B_1, B_2, v B_1 + w B_2, 0, v, w, 0],
+// and for the eight-wave scheme, whose wave moves with the gas, -dB_n [0, B, u.B, u, 0] (the
+// source of Powell).
+GKYL_CU_DH static inline void
+mhd_flux_jac_vec(
+  const struct gkyl_wv_eqn *eqn, const double *qlocal, const double *vlocal, double *out
+)
+{
+  const struct wv_mhd *mhd = container_of(eqn, struct wv_mhd, eqn);
+  double qs[9], vs[9], amp[9], speeds[9];
+  mhd_frame_units(mhd, qlocal, qs);
+  mhd_frame_units(mhd, vlocal, vs);
+  struct gkyl_mhd_frame_eig eig;
+  gkyl_mhd_frame_eig_state(mhd->gas_gamma, qs, &eig);
+  gkyl_mhd_frame_char_amp(mhd->glm.divb, &eig, vs, amp);
+  gkyl_mhd_frame_char_speeds(mhd->glm.divb, mhd->glm.ch, &eig, speeds);
+  for (int p = 0; p < 9; ++p) {
+    amp[p] *= speeds[p];
+  }
+  gkyl_mhd_frame_char_recomp(mhd->glm.divb, &eig, amp, out);
+
+  double rho = qs[0], un = qs[1] / rho, u1 = qs[2] / rho, u2 = qs[3] / rho;
+  double bn = qs[5], b1 = qs[6], b2 = qs[7], dbn = vs[5];
+  double is_eight_waves = mhd->glm.divb == GKYL_MHD_DIVB_EIGHT_WAVES ? 1.0 : 0.0;
+  out[1] -= dbn * bn;
+  out[2] -= dbn * b1;
+  out[3] -= dbn * b2;
+  out[4] -= dbn * (u1 * b1 + u2 * b2 + is_eight_waves * un * bn);
+  out[5] -= dbn * is_eight_waves * un;
+  out[6] -= dbn * u1;
+  out[7] -= dbn * u2;
+  gkyl_mhd_frame_scale_field(mhd->sqrt_mu0, out, out);
+}
+
+// Speeds of the characteristic fields of a state in the frame of a face, in the order of the
+// amplitudes of mhd_cons_to_riem.
+GKYL_CU_DH static inline void
+mhd_riem_speeds(const struct gkyl_wv_eqn *eqn, const double *qlocal, double *speeds)
+{
+  const struct wv_mhd *mhd = container_of(eqn, struct wv_mhd, eqn);
+  double qs[9];
+  mhd_frame_units(mhd, qlocal, qs);
+  struct gkyl_mhd_frame_eig eig;
+  gkyl_mhd_frame_eig_state(mhd->gas_gamma, qs, &eig);
+  gkyl_mhd_frame_char_speeds(mhd->glm.divb, mhd->glm.ch, &eig, speeds);
+}
+
 // Perfectly conducting reflecting wall, in the frame of the wall: the normal momentum and the
 // normal field change sign (B_n = 0 and psi* = psi on the wall).
 GKYL_CU_DH static void
@@ -442,4 +494,7 @@ wv_mhd_set_funcs(struct wv_mhd *mhd)
   mhd->eqn.flux_func = 0;
   mhd->eqn.joint_limiter_func = 0;
   mhd->eqn.limiter_weights_func = mhd_limiter_weights;
+  mhd->eqn.char_speeds_func = mhd_riem_speeds;
+  mhd->eqn.flux_jac_vec_func = mhd_flux_jac_vec;
+  mhd->eqn.has_char_waves = mhd->rp_type == WV_MHD_RP_ROE;
 }

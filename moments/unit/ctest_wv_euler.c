@@ -3,6 +3,7 @@
 #include <gkyl_euler_frame.h>
 #include <gkyl_wv_euler.h>
 #include <gkyl_wv_euler_priv.h>
+#include "ctest_wv_char_speeds.h"
 
 void
 calcq(double gas_gamma, const double pv[5], double q[5])
@@ -420,6 +421,39 @@ test_euler_waves_2_lof_hll_ho(void)
   test_euler_waves_2(GKYL_WV_LOW_ORDER_FLUX, WV_EULER_RP_HLL);
 }
 
+// The characteristic speeds with cons_to_riem and riem_to_cons are the eigen-decomposition of the
+// Jacobian of the flux in the frame of a face: the round trip of a vector, the eigenvector relation
+// of every field and the product of the Jacobian with a vector, against centred differences of the
+// flux, at random states.
+static void
+test_euler_char_speeds(void)
+{
+  double gas_gamma = 1.4;
+  struct gkyl_wv_eqn *eqn = gkyl_wv_euler_inew(&(struct gkyl_wv_euler_inp){.gas_gamma = gas_gamma});
+  unsigned seed = 1;
+  for (int n = 0; n < 20; ++n) {
+    double rho = ctest_wv_rand_in(&seed, 0.5, 1.5), pr = ctest_wv_rand_in(&seed, 0.3, 1.3);
+    double vel[3], vel_sq = 0.0;
+    for (int i = 0; i < 3; ++i) {
+      vel[i] = ctest_wv_rand_in(&seed, -0.4, 0.4);
+      vel_sq += vel[i] * vel[i];
+    }
+    double q[5] = {
+      rho, rho * vel[0], rho * vel[1], rho * vel[2], pr / (gas_gamma - 1.0) + 0.5 * rho * vel_sq
+    };
+    double vec[5];
+    for (int i = 0; i < 5; ++i) {
+      vec[i] = ctest_wv_rand_in(&seed, -1.0, 1.0);
+    }
+    TEST_CHECK(ctest_wv_char_speeds_round_trip(eqn, q, vec) < 1.0e-12);
+    TEST_CHECK(ctest_wv_char_speeds_jac_diff(eqn, 0, 1.0, 0.0, q, vec) < 1.0e-6);
+    for (int p = 0; p < 5; ++p) {
+      TEST_CHECK(ctest_wv_char_speeds_eig_diff(eqn, 0, 1.0, 0.0, q, p) < 1.0e-6);
+    }
+  }
+  gkyl_wv_eqn_release(eqn);
+}
+
 TEST_LIST = {
   {"euler_basic_ho", test_euler_basic_ho},
   {"euler_waves_hof_ho", test_euler_waves_hof_ho},
@@ -434,6 +468,7 @@ TEST_LIST = {
   {"euler_hll_speeds_hllc", test_euler_hll_speeds_hllc},
   {"euler_waves_2_hof_hll_ho", test_euler_waves_2_hof_hll_ho},
   {"euler_waves_2_lof_hll_ho", test_euler_waves_2_lof_hll_ho},
+  {"euler_char_speeds", test_euler_char_speeds},
 #ifdef GKYL_HAVE_CUDA
   {"wv_euler_dev", test_wv_euler_dev},
 #endif

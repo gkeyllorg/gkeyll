@@ -1391,3 +1391,14 @@ sr_euler_riem_to_cons(
   sr_euler_eig_state(&sr_euler->eos, qstate, &eig);
   sr_euler_char_recomp(&eig, win, qout);
 }
+
+// Speeds of the characteristic fields of a state in the frame of a face, in the order of the
+// amplitudes of sr_euler_cons_to_riem.
+GKYL_CU_DH static inline void
+sr_euler_riem_speeds(const struct gkyl_wv_eqn *eqn, const double *qlocal, double *speeds)
+{
+  const struct wv_sr_euler *sr_euler = container_of(eqn, struct wv_sr_euler, eqn);
+  struct sr_euler_eig eig;
+  sr_euler_eig_state(&sr_euler->eos, qlocal, &eig);
+  sr_euler_char_speeds(&eig, speeds);
+}

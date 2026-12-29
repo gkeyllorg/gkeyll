@@ -2,6 +2,7 @@
 #include <gkyl_maxwell_frame.h>
 #include <gkyl_wv_maxwell.h>
 #include <gkyl_wv_maxwell_priv.h>
+#include "ctest_wv_char_speeds.h"
 
 // Make indexing cleaner with the dir_shuffle
 #define EX 0
@@ -234,10 +235,39 @@ test_wv_maxwell_dev()
 
 #endif
 
+// The characteristic speeds with cons_to_riem and riem_to_cons are the eigen-decomposition of the
+// Jacobian of the flux in the frame of a face: the round trip of a vector, the eigenvector relation
+// of every field and the product of the Jacobian with a vector, against centred differences of the
+// flux, at random states.
+static void
+test_maxwell_char_speeds(void)
+{
+  struct gkyl_wv_eqn *eqn =
+    gkyl_wv_maxwell_inew(&(struct gkyl_wv_maxwell_inp){.c = 2.0, .e_fact = 1.5, .b_fact = 0.7});
+  unsigned seed = 1;
+  for (int n = 0; n < 20; ++n) {
+    double q[8];
+    for (int i = 0; i < 8; ++i) {
+      q[i] = ctest_wv_rand_in(&seed, -1.0, 1.0);
+    }
+    double vec[8];
+    for (int i = 0; i < 8; ++i) {
+      vec[i] = ctest_wv_rand_in(&seed, -1.0, 1.0);
+    }
+    TEST_CHECK(ctest_wv_char_speeds_round_trip(eqn, q, vec) < 1.0e-12);
+    TEST_CHECK(ctest_wv_char_speeds_jac_diff(eqn, 0, 1.0, 0.0, q, vec) < 1.0e-6);
+    for (int p = 0; p < 8; ++p) {
+      TEST_CHECK(ctest_wv_char_speeds_eig_diff(eqn, 0, 1.0, 0.0, q, p) < 1.0e-6);
+    }
+  }
+  gkyl_wv_eqn_release(eqn);
+}
+
 TEST_LIST = {
   {"maxwell_basic_ho", test_maxwell_basic_ho},
   {"maxwell_waves_ho", test_maxwell_waves_ho},
   {"maxwell_absorb_bc_ho", test_maxwell_absorb_bc_ho},
+  {"maxwell_char_speeds", test_maxwell_char_speeds},
 #ifdef GKYL_HAVE_CUDA
   {"wv_maxwell_dev", test_wv_maxwell_dev},
 #endif

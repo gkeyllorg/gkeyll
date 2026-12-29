@@ -269,6 +269,9 @@ gkyl_wv_coldfluid_new(void)
 
   coldfluid->eqn.joint_limiter_func = 0;
   coldfluid->eqn.limiter_weights_func = 0;
+  coldfluid->eqn.char_speeds_func = 0;
+  coldfluid->eqn.flux_jac_vec_func = 0;
+  coldfluid->eqn.has_char_waves = false;
 
   coldfluid->eqn.ref_count = gkyl_ref_count_init(coldfluid_free);
 

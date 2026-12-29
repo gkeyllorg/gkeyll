@@ -493,6 +493,65 @@ gr_mhd_flux(const struct gkyl_wv_eqn *eqn, const double *qlocal, double *flux)
   }
 }
 
+// Characteristic amplitudes of a vector at a state, both in the frame of the current face. The
+// flux of a state is sqrt(gamma) times the flat flux of the state divided by sqrt(gamma)
+// (gr_mhd_flux), whose Jacobian is the flat one at that state: the amplitudes are those of the flat
+// object there.
+GKYL_CU_DH static inline void
+gr_mhd_cons_to_riem(
+  const struct gkyl_wv_eqn *eqn, const double *qstate, const double *qin, double *wout
+)
+{
+  const struct wv_gr_mhd *gr = container_of(eqn, struct wv_gr_mhd, sr.eqn);
+  double rsq = 1.0 / gr->frame.sqrt_det, qp[9];
+  for (int i = 0; i < 9; ++i) {
+    qp[i] = qstate[i] * rsq;
+  }
+  sr_mhd_cons_to_riem(eqn, qp, qin, wout);
+}
+
+// Vector from its characteristic amplitudes at a state (inverse of gr_mhd_cons_to_riem).
+GKYL_CU_DH static inline void
+gr_mhd_riem_to_cons(
+  const struct gkyl_wv_eqn *eqn, const double *qstate, const double *win, double *qout
+)
+{
+  const struct wv_gr_mhd *gr = container_of(eqn, struct wv_gr_mhd, sr.eqn);
+  double rsq = 1.0 / gr->frame.sqrt_det, qp[9];
+  for (int i = 0; i < 9; ++i) {
+    qp[i] = qstate[i] * rsq;
+  }
+  sr_mhd_riem_to_cons(eqn, qp, win, qout);
+}
+
+// Product of the Jacobian of the flux in the frame of the current face with a vector
+// (sr_mhd_flux_jac_vec), at the state without its factor sqrt(gamma).
+GKYL_CU_DH static inline void
+gr_mhd_flux_jac_vec(
+  const struct gkyl_wv_eqn *eqn, const double *qlocal, const double *vlocal, double *out
+)
+{
+  const struct wv_gr_mhd *gr = container_of(eqn, struct wv_gr_mhd, sr.eqn);
+  double rsq = 1.0 / gr->frame.sqrt_det, qp[9];
+  for (int i = 0; i < 9; ++i) {
+    qp[i] = qlocal[i] * rsq;
+  }
+  sr_mhd_flux_jac_vec(eqn, qp, vlocal, out);
+}
+
+// Speeds of the characteristic fields of a state in the frame of the current face, in the order of
+// the amplitudes of gr_mhd_cons_to_riem (the solver maps them with s -> lenr s - shift).
+GKYL_CU_DH static inline void
+gr_mhd_riem_speeds(const struct gkyl_wv_eqn *eqn, const double *qlocal, double *speeds)
+{
+  const struct wv_gr_mhd *gr = container_of(eqn, struct wv_gr_mhd, sr.eqn);
+  double rsq = 1.0 / gr->frame.sqrt_det, qp[9];
+  for (int i = 0; i < 9; ++i) {
+    qp[i] = qlocal[i] * rsq;
+  }
+  sr_mhd_riem_speeds(eqn, qp, speeds);
+}
+
 // Largest speed through the current face of a state in its frame (divided by sqrt(gamma)): the
 // fast speeds and, with GLM, those of the divergence waves, -+lenr c_h - shift.
 GKYL_CU_DH static inline double
@@ -663,8 +722,8 @@ wv_gr_mhd_set_funcs(struct wv_gr_mhd *gr)
   // A no-slip wall at rest with the Eulerian observers: that of a metric without a shift (the app
   // requires one at a no-slip edge).
   eqn->no_slip_bc_func = sr_mhd_no_slip;
-  eqn->cons_to_riem = sr_mhd_cons_to_riem;
-  eqn->riem_to_cons = sr_mhd_riem_to_cons;
+  eqn->cons_to_riem = gr_mhd_cons_to_riem;
+  eqn->riem_to_cons = gr_mhd_riem_to_cons;
   eqn->cons_to_diag = gkyl_default_cons_to_diag;
   eqn->source_func = sr_mhd_source;
   eqn->source_step_func = sr_mhd_source_step;
@@ -673,6 +732,9 @@ wv_gr_mhd_set_funcs(struct wv_gr_mhd *gr)
   // The waves of the Lax flux are limited jointly; those of the other solvers one by one.
   eqn->joint_limiter_func = gr->rp_type == WV_GR_MHD_RP_LAX ? gr_mhd_lax_limiter : 0;
   eqn->limiter_weights_func = 0;
+  eqn->char_speeds_func = gr_mhd_riem_speeds;
+  eqn->flux_jac_vec_func = gr_mhd_flux_jac_vec;
+  eqn->has_char_waves = false;
 }
 
 // Functions of the DG solver of GR MHD (vlasov/zero/gkyl_dg_gr_mhd.h) at the nodes of its cells and

@@ -85,6 +85,17 @@ euler_riem_to_cons(
   gkyl_euler_frame_char_recomp(&eig, win, qout);
 }
 
+// Speeds of the characteristic fields of a state in the frame of a face, in the order of the
+// amplitudes of euler_cons_to_riem.
+GKYL_CU_DH static inline void
+euler_riem_speeds(const struct gkyl_wv_eqn *eqn, const double *qlocal, double *speeds)
+{
+  const struct wv_euler *euler = container_of(eqn, struct wv_euler, eqn);
+  struct gkyl_euler_frame_eig eig;
+  gkyl_euler_frame_eig_state(euler->gas_gamma, qlocal, &eig);
+  gkyl_euler_frame_char_speeds(&eig, speeds);
+}
+
 // Euler perfectly reflecting wall
 GKYL_CU_DH static void
 euler_wall(

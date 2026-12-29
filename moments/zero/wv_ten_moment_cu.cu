@@ -61,6 +61,9 @@ gkyl_wv_ten_moment_cu_dev_inew(const struct gkyl_wv_ten_moment_inp *inp)
   ten_moment->eqn.flux_func = 0;
   ten_moment->eqn.joint_limiter_func = 0;
   ten_moment->eqn.limiter_weights_func = 0;
+  ten_moment->eqn.char_speeds_func = riem_speeds;
+  ten_moment->eqn.flux_jac_vec_func = 0;
+  ten_moment->eqn.has_char_waves = inp->rp_type != WV_TEN_MOMENT_RP_LAX;
   ten_moment->eqn.source_step_func = 0;
   ten_moment->eqn.ref_count = gkyl_ref_count_init(gkyl_ten_moment_free);
 

@@ -261,6 +261,44 @@ gr_maxwell_riem_to_cons(
   gkyl_maxwell_frame_char_recomp(1.0, win, qout);
 }
 
+// Speeds of the characteristic fields in the frame of the current face, in the order of the
+// amplitudes of gr_maxwell_cons_to_riem and as the speeds of the waves (the solver maps them with
+// s -> lenr s - shift): the normal pairs move at -+c_psi and -+c_phi through the face, the
+// tangential characteristics at -+lenr - b_n. These are the characteristics of the flux without
+// the transverse shift (gkyl_maxwell_frame.h); gr_maxwell_flux_jac_vec is the product with the
+// whole Jacobian.
+static inline void
+gr_maxwell_riem_speeds(const struct gkyl_wv_eqn *eqn, const double *qlocal, double *speeds)
+{
+  const struct gkyl_maxwell_frame_face *f = &container_of(eqn, struct wv_gr_maxwell, eqn)->face;
+  double lenr = f->lenr, shift_n = f->shift[0];
+  speeds[0] = (-f->c_psi + shift_n) / lenr;
+  speeds[1] = (f->c_psi + shift_n) / lenr;
+  speeds[2] = (-f->c_phi + shift_n) / lenr;
+  speeds[3] = (f->c_phi + shift_n) / lenr;
+  speeds[4] = -1.0;
+  speeds[5] = 1.0;
+  speeds[6] = 1.0;
+  speeds[7] = -1.0;
+}
+
+// Product of the Jacobian of the flux in the frame of the current face with a vector, in the
+// units of the speeds (the solver maps it with lenr and the shift): the flux is linear, so the
+// Jacobian of the flux through the face times the vector is the flux of the vector, with the
+// response of the tangential components to the normal ones through the shift along the face.
+static inline void
+gr_maxwell_flux_jac_vec(
+  const struct gkyl_wv_eqn *eqn, const double *qlocal, const double *vlocal, double *out
+)
+{
+  const struct gkyl_maxwell_frame_face *f = &container_of(eqn, struct wv_gr_maxwell, eqn)->face;
+  double flux[8], rlenr = 1.0 / f->lenr;
+  gkyl_maxwell_frame_flux(f->lenr, f->shift, f->c_phi, f->c_psi, vlocal, flux);
+  for (int i = 0; i < 8; ++i) {
+    out[i] = (flux[i] + f->shift[0] * vlocal[i]) * rlenr;
+  }
+}
+
 // Conducting walls need the tangential part of E = alpha D + beta x B, which takes the geometry
 // of the boundary face: not written.
 static void
@@ -340,6 +378,9 @@ gkyl_wv_gr_maxwell_inew(const struct gkyl_wv_gr_maxwell_inp *inp)
   gr_maxwell->eqn.flux_func = gr_maxwell_flux;
   gr_maxwell->eqn.joint_limiter_func = 0;
   gr_maxwell->eqn.limiter_weights_func = 0;
+  gr_maxwell->eqn.char_speeds_func = gr_maxwell_riem_speeds;
+  gr_maxwell->eqn.flux_jac_vec_func = gr_maxwell_flux_jac_vec;
+  gr_maxwell->eqn.has_char_waves = gr_maxwell->rp_type == GKYL_MAXWELL_FRAME_RP_ROE;
 
   gr_maxwell->eqn.embed_geo = 0;
 

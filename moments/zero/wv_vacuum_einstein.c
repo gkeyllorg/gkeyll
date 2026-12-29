@@ -40,6 +40,25 @@ riem_to_cons(const struct gkyl_wv_eqn *eqn, const double *qstate, const double *
   }
 }
 
+// Speeds of the characteristic fields of a state in the frame of a face, in the order of the
+// amplitudes of cons_to_riem (none in an excised state).
+static inline void
+riem_speeds(const struct gkyl_wv_eqn *eqn, const double *qlocal, double *speeds)
+{
+  const struct wv_vacuum_einstein *vacuum_einstein =
+    container_of(eqn, struct wv_vacuum_einstein, eqn);
+
+  if (gkyl_vacuum_einstein_frame_is_excised(vacuum_einstein->par.excision_threshold, qlocal)) {
+    for (int i = 0; i < eqn->num_equations; i++) {
+      speeds[i] = 0.0;
+    }
+  } else {
+    struct gkyl_vacuum_einstein_frame_eig eig;
+    gkyl_vacuum_einstein_frame_eig_state(&vacuum_einstein->par, qlocal, &eig);
+    gkyl_vacuum_einstein_frame_char_speeds(&eig, speeds);
+  }
+}
+
 static inline void
 cons_to_riem_identity(
   const struct gkyl_wv_eqn *eqn, const double *qstate, const double *qin, double *wout
@@ -1155,6 +1174,10 @@ gkyl_wv_vacuum_einstein_inew(const struct gkyl_wv_vacuum_einstein_inp *inp)
   vacuum_einstein->eqn.joint_limiter_func =
     inp->rp_type == WV_VACUUM_EINSTEIN_RP_ROE ? roe_limiter : 0;
   vacuum_einstein->eqn.limiter_weights_func = 0;
+  // An equation without a characteristic decomposition has no characteristic speeds.
+  vacuum_einstein->eqn.char_speeds_func = has_char_decomp ? riem_speeds : 0;
+  vacuum_einstein->eqn.flux_jac_vec_func = 0;
+  vacuum_einstein->eqn.has_char_waves = inp->rp_type == WV_VACUUM_EINSTEIN_RP_ROE;
   vacuum_einstein->eqn.ref_count = gkyl_ref_count_init(gkyl_vacuum_einstein_free);
   vacuum_einstein->eqn.on_dev =
     &vacuum_einstein->eqn; // On the CPU, the equation object points to itself.

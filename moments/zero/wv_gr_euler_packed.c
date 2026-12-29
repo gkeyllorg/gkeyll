@@ -2160,6 +2160,9 @@ gkyl_wv_gr_euler_packed_inew(const struct gkyl_wv_gr_euler_packed_inp *inp)
   gr_euler->eqn.flux_func = 0;
   gr_euler->eqn.joint_limiter_func = 0;
   gr_euler->eqn.limiter_weights_func = 0;
+  gr_euler->eqn.char_speeds_func = 0;
+  gr_euler->eqn.flux_jac_vec_func = 0;
+  gr_euler->eqn.has_char_waves = false;
   gr_euler->eqn.ref_count = gkyl_ref_count_init(gkyl_gr_euler_packed_free);
   gr_euler->eqn.on_dev = &gr_euler->eqn; // On the CPU, the equation object points to itself.
 

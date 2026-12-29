@@ -239,12 +239,22 @@ moment_species_init(
   int meqn = sp->num_equations;
 
   if (sp->scheme_type == GKYL_MOMENT_WAVE_PROP) {
+    if (app->is_geom_varying && !mom_sp->equation->char_speeds_func) {
+      gkyl_exit("moment_species: on a map or a spacetime (geometry.mapc2p, spacetime.metric) the "
+                "wave-propagation scheme needs the characteristic speeds of the equations of the "
+                "species (char_speeds_func), which this equation object does not give.");
+    }
     // create updaters for each directional update
+    const struct gkyl_moment_species_bcs *edge_bcs[3] = {&mom_sp->bcx, &mom_sp->bcy, &mom_sp->bcz};
     for (int d = 0; d < ndim; ++d) {
       // The two edges of a direction are the same faces if it is periodic or a wedge.
       bool is_periodic = app->topology[d].lower == GKYL_TOPOLOGY_PERIODIC ||
                          app->topology[d].lower == GKYL_TOPOLOGY_WEDGE;
-      sp->slvr[d] = gkyl_wave_prop_new(&(struct gkyl_wave_prop_inp){
+      // The ghost cells of a wall hold the mirror image of the cells.
+      enum gkyl_species_bc_type bc_lo = edge_bcs[d]->lower.type, bc_up = edge_bcs[d]->upper.type;
+      bool is_wall_lo = bc_lo == GKYL_SPECIES_REFLECT || bc_lo == GKYL_SPECIES_NO_SLIP;
+      bool is_wall_up = bc_up == GKYL_SPECIES_REFLECT || bc_up == GKYL_SPECIES_NO_SLIP;
+      struct gkyl_wave_prop_inp slvr_inp = {
         .grid = &app->grid,
         .update_range = &app->local,
         .update_range_ext = &app->local_ext,
@@ -258,9 +268,13 @@ moment_species_init(
         .check_inv_domain = true,
         .update_dirs = {d},
         .cfl = app->cfl,
+        .is_geom_varying = app->is_geom_varying,
         .geom = app->geom,
         .comm = app->comm,
-      });
+      };
+      slvr_inp.is_wall_edge[d][0] = is_wall_lo;
+      slvr_inp.is_wall_edge[d][1] = is_wall_up;
+      sp->slvr[d] = gkyl_wave_prop_new(&slvr_inp);
     }
 
     sp->fdup = mkarr(false, meqn, app->local_ext.volume);

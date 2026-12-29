@@ -930,3 +930,14 @@ sr_ultra_rel_euler_riem_to_cons(
   sr_ultra_rel_euler_eig_state(wv->gas_gamma, qstate, &eig);
   sr_ultra_rel_euler_char_recomp(&eig, win, qout);
 }
+
+// Speeds of the characteristic fields of a state in the frame of a face, in the order of the
+// amplitudes of sr_ultra_rel_euler_cons_to_riem.
+GKYL_CU_DH static inline void
+sr_ultra_rel_euler_riem_speeds(const struct gkyl_wv_eqn *eqn, const double *qlocal, double *speeds)
+{
+  const struct wv_sr_ultra_rel_euler *wv = container_of(eqn, struct wv_sr_ultra_rel_euler, eqn);
+  struct sr_ultra_rel_euler_eig eig;
+  sr_ultra_rel_euler_eig_state(wv->gas_gamma, qlocal, &eig);
+  sr_ultra_rel_euler_char_speeds(&eig, speeds);
+}

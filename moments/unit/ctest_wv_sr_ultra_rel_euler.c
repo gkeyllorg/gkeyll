@@ -7,6 +7,7 @@
 #include <gkyl_util.h>
 #include <gkyl_wv_sr_ultra_rel_euler.h>
 #include <gkyl_wv_sr_ultra_rel_euler_priv.h>
+#include "ctest_wv_char_speeds.h"
 
 // Adiabatic indices tested.
 static const double gas_gammas[] = {1.01, 4.0 / 3.0, 5.0 / 3.0, 2.0};
@@ -1043,6 +1044,44 @@ test_first_order_positivity(void)
   }
 }
 
+// The characteristic speeds with cons_to_riem and riem_to_cons are the eigen-decomposition of the
+// Jacobian of the flux in the frame of a face: the round trip of a vector, the eigenvector relation
+// of every field and the product of the Jacobian with a vector, against centred differences of the
+// flux, at random states.
+static void
+test_char_speeds(void)
+{
+  double gas_gamma = 4.0 / 3.0;
+  struct gkyl_wv_eqn *eqn =
+    gkyl_wv_sr_ultra_rel_euler_inew(&(struct gkyl_wv_sr_ultra_rel_euler_inp){
+      .gas_gamma = gas_gamma,
+    });
+  unsigned seed = 1;
+  for (int n = 0; n < 20; ++n) {
+    double pr = ctest_wv_rand_in(&seed, 0.3, 1.3);
+    double vel[3], vel_sq = 0.0;
+    for (int i = 0; i < 3; ++i) {
+      vel[i] = ctest_wv_rand_in(&seed, -0.4, 0.4);
+      vel_sq += vel[i] * vel[i];
+    }
+    double lorentz_sq = 1.0 / (1.0 - vel_sq), enth = pr / (gas_gamma - 1.0) + pr;
+    double q[4] = {enth * lorentz_sq - pr, 0.0, 0.0, 0.0};
+    for (int i = 0; i < 3; ++i) {
+      q[1 + i] = enth * lorentz_sq * vel[i];
+    }
+    double vec[4];
+    for (int i = 0; i < 4; ++i) {
+      vec[i] = ctest_wv_rand_in(&seed, -1.0, 1.0);
+    }
+    TEST_CHECK(ctest_wv_char_speeds_round_trip(eqn, q, vec) < 1.0e-12);
+    TEST_CHECK(ctest_wv_char_speeds_jac_diff(eqn, 0, 1.0, 0.0, q, vec) < 1.0e-6);
+    for (int p = 0; p < 4; ++p) {
+      TEST_CHECK(ctest_wv_char_speeds_eig_diff(eqn, 0, 1.0, 0.0, q, p) < 1.0e-6);
+    }
+  }
+  gkyl_wv_eqn_release(eqn);
+}
+
 TEST_LIST = {
   {"object", test_object},
   {"prim_round_trip", test_prim_round_trip},
@@ -1061,5 +1100,6 @@ TEST_LIST = {
   {"hllc_contact", test_hllc_contact},
   {"degenerate_bracket", test_degenerate_bracket},
   {"first_order_positivity", test_first_order_positivity},
+  {"char_speeds", test_char_speeds},
   {NULL, NULL}
 };
