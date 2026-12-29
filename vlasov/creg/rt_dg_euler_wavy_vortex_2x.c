@@ -10,7 +10,7 @@
 // and by at most 4.0e-3; mass and energy change by less than 1e-12 of their initial values. At
 // 128 x 128 cells (-x 128 -y 128) the average difference is 3.8e-5, an order of 2.9. On the same
 // cells, with one value per cell instead of four, the finite-volume counterpart (HLLC flux)
-// differs from its initial values by 3.3e-3 on average.
+// differs from its initial values by 2.3e-3 on average.
 
 #include <math.h>
 #include <stdio.h>

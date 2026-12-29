@@ -11,10 +11,10 @@
 -- 0.984041, and the density behind it is 6. The inner radius makes it approximate: the energy
 -- starts in the ring 0.05 < r < 0.061 instead of a point, and the gas of r < 0.05, 0.25% of the gas
 -- inside R, is absent. Figures of merit (100 x 16 cells, 544 steps): the mean density of a ring
--- falls through 3.5 at r = 1.0021; the largest density of a cell is 4.668; the L1 error of the
--- density of the cells against the similarity solution is 7.4% of the summed exact density; the
--- density of the cells at one radius differs over the angle by less than 5e-13; mass and energy
--- fall by 4.7e-4 and 2.5% of their initial values, in proportion to the time step (0.5% of the
+-- falls through 3.5 at r = 0.9982; the largest density of a cell is 4.559; the L1 error of the
+-- density of the cells against the similarity solution is 4.7% of the summed exact density; the
+-- density of the cells at one radius differs over the angle by less than 5e-11; mass and energy
+-- fall by 8.2e-4 and 3.8% of their initial values, in proportion to the time step (0.5% of the
 -- energy at a quarter of it): the sweeps along r and theta take the metric terms of the cell in
 -- turn, which cancel only when both start from the same state. This run matches the C run bit for
 -- bit.

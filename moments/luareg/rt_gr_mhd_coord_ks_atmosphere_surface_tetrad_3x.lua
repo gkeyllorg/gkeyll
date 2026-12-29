@@ -20,7 +20,7 @@
 -- t = 10 the L1 difference between the cell averages and those of the start, the exact state, over
 -- the L1 norm of the latter, is 3.3e-2, 9.2e-2, 6.9e-2 (sqrt(gamma) D, the three components of
 -- sqrt(gamma) S over the norm of sqrt(gamma) D, and sqrt(gamma) tau); the field and psi stay 0
--- (rt_gr_euler_coord_ks_atmosphere_surface_tetrad_3x: 2.2e-2, 7.2e-2, 5.8e-2 on 64^3 cells in 13
+-- (rt_gr_euler_coord_ks_atmosphere_surface_tetrad_3x: 1.1e-2, 4.5e-2, 3.3e-2 on 64^3 cells in 13
 -- steps).
 
 local Moments = G0.Moments

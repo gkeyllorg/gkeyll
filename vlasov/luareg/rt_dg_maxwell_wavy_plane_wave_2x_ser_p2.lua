@@ -6,7 +6,7 @@
 -- After five periods the field returns to its initial state to 1.6e-5 in the relative L2 norm (each
 -- cell weighted by the Jacobian of the map at its center), with the energy conserved to 7.0e-6. On
 -- the same cells, with one value per cell instead of eight, the finite-volume counterpart returns
--- to its initial state to 3e-1. This Lua run matches C to round-off.
+-- to its initial state to 2e-1. This Lua run matches C to round-off.
 local Vlasov = G0.Vlasov
 
 pi = math.pi -- Pi.

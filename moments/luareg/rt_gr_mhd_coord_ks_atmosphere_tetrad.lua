@@ -15,7 +15,7 @@
 -- rt_gr_euler_coord_ks_atmosphere_tetrad (HLLC there). Figures of merit
 -- (64 cells, 194 steps, to t = 20): the cell averages of D differ from the exact ones by 8.1e-3 in
 -- L1, relative to the L1 norm of the exact D; by the same measure S_x 1.66e-2 and tau 9.3e-3; the
--- field and psi stay 0 (rt_gr_euler_coord_ks_atmosphere_tetrad: 3.83e-2, 7.67e-2 and 4.46e-2 in 69
+-- field and psi stay 0 (rt_gr_euler_coord_ks_atmosphere_tetrad: 1.94e-2, 4.14e-2 and 2.49e-2 in 69
 -- steps). The correction waves of GLM move at -+c_h in the frames of the Eulerian observers, with
 -- c_h the largest fast speed in those frames (0.9: the gas moves outward at up to 0.67 there), so
 -- inward at up to lenr c_h + beta = 0.93 in the coordinates, three times the largest speed of the

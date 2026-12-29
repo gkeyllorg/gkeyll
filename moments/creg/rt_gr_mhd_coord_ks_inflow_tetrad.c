@@ -19,8 +19,8 @@
 // Variant of rt_gr_mhd_coord_ks_inflow with the other Riemann solver; GR MHD twin of
 // rt_gr_euler_coord_ks_inflow_tetrad. Figures of merit (64 cells, 141 steps, to t = 20): the cell
 // averages of D differ from the exact ones by 1.61e-3 in L1, relative to the L1 norm of the exact
-// D; by the same measure S_x 1.24e-3 and tau 4.2e-4 (rt_gr_euler_coord_ks_inflow_tetrad: 1.68e-3,
-// 1.22e-3 and 2.10e-4 in 134 steps); sqrt(gamma) B^x differs from the exact one by 6.2e-3 relative
+// D; by the same measure S_x 1.24e-3 and tau 4.2e-4 (rt_gr_euler_coord_ks_inflow_tetrad: 7.38e-4,
+// 4.41e-4 and 9.11e-5 in 134 steps); sqrt(gamma) B^x differs from the exact one by 6.2e-3 relative
 // to its own L1 norm, |sqrt(gamma) psi| stays below 5.5e-3, and S_y, S_z, B^y and B^z stay 0. Lua
 // twin: luareg/rt_gr_mhd_coord_ks_inflow_tetrad.lua.
 

@@ -14,7 +14,7 @@
 // GKYL_MOMENT_SOURCE_MIDDLE).
 //
 // Figures of merit (64 cells, 80 steps, to t = 20): |sqrt(gamma) D^i| stays below 3e-16, the
-// change of B^x below 5e-16, and the difference of the species below 7e-16. The cell averages of
+// change of B^x below 3e-15, and the difference of the species below 1e-15. The cell averages of
 // D, S_x and tau of each species differ from the initial, exact ones by 2.7e-3, 2.7e-3 and 2.0e-3
 // in L1, relative to the L1 norm of the exact ones.
 

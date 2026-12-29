@@ -12,7 +12,7 @@
 // the energy conserved to 4.3e-6; the fields odd under the reflection of the angle (the azimuthal
 // E, the radial and axial B) stay below 1e-12 of the largest field. The initial energy is that of
 // the mode, (0.2 * 10 / 4) (w / kc)^2 int_2^5 R^2 r dr, to 7.5e-8. On twice the cells in r and z
-// the finite-volume counterpart returns to its initial state to 4.6e-2.
+// the finite-volume counterpart returns to its initial state to 2.8e-3.
 
 #include <math.h>
 #include <stdio.h>

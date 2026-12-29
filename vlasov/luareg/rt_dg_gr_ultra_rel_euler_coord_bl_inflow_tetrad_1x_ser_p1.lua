@@ -17,7 +17,7 @@
 -- rt_dg_gr_ultra_rel_euler_coord_ks_inflow_tetrad_1x (Kerr-Schild coordinates, through the
 -- horizon). Figures of merit (64 cells, polynomial order 1, to t = 20): the L1 differences of the
 -- cell averages from the exact ones, over the L1 norm of the exact E, are 1.08e-5 for E, 1.10e-5
--- for S_x. The finite-volume twin on the same 64 cells gives 5.21e-3 for E.
+-- for S_x. The finite-volume twin on the same 64 cells gives 2.66e-3 for E.
 
 local Vlasov = G0.Vlasov
 local GRUltraRelEuler = G0.Vlasov.Eq.GRUltraRelEuler

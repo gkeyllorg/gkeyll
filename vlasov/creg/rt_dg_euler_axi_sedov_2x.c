@@ -19,9 +19,9 @@
 // of the summed exact density; the cell values of the density at one radius differ over the angle
 // by less than 1e-12; the energy is 0.2448159 at t = 0, and mass and energy change by less than
 // 1e-12 of their initial values. On the same cells, with one value per cell instead of four, the
-// finite-volume counterpart (HLLC flux) has the ring density 3.5 at r = 1.0021, the largest density
-// 4.668 and the L1 error 7.4%, and loses 4.7e-4 of its mass and 2.5% of its energy; the mean
-// densities of the rings of the two differ by 0.017 on average.
+// finite-volume counterpart (HLLC flux) has the ring density 3.5 at r = 0.9982, the largest density
+// 4.559 and the L1 error 4.7%, and loses 8.2e-4 of its mass and 3.8% of its energy; the mean
+// densities of the rings of the two differ by 0.045 on average.
 
 #include <math.h>
 #include <stdio.h>

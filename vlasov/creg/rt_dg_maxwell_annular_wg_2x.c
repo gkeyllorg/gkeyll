@@ -8,7 +8,7 @@
 // periods the field returns to its initial state to 5.2e-5 in the relative L2 norm (each cell
 // weighted by its area), with the energy conserved to 6.6e-6. The initial energy is that of the
 // mode, (pi/2) int_2^5 R^2 r dr, to 6.6e-11. On twice the cells in each direction the finite-volume
-// counterpart returns to its initial state to 2.4e-2.
+// counterpart returns to its initial state to 1.2e-2.
 
 #include <math.h>
 #include <stdio.h>

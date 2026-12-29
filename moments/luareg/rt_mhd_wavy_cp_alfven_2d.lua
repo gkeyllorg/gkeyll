@@ -9,9 +9,9 @@
 -- solved in a rotated frame and the wave speeds are scaled by the face areas.
 --
 -- Figures of merit (74 steps): after one period the exact solution is the initial condition.
--- The L2 difference of the field of the cell averages from the initial one is 8.8e-03 of the norm
+-- The L2 difference of the field of the cell averages from the initial one is 6.3e-03 of the norm
 -- of its wave part (the field less its mean over the cells), and the density stays uniform to
--- 5.6e-03. On the Cartesian mesh (rt_mhd_cp_alfven_2d) the same two figures are 4.6e-03 and
+-- 5.8e-03. On the Cartesian mesh (rt_mhd_cp_alfven_2d) the same two figures are 4.6e-03 and
 -- 7.6e-04. This Lua run matches the C twin (moments/creg/rt_mhd_wavy_cp_alfven_2d.c) to round-off.
 
 local Moments = G0.Moments

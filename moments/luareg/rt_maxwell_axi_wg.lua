@@ -8,8 +8,8 @@
 -- fields are the Cartesian components (E_x, E_y, E_z, B_x, B_y, B_z). It is advanced for two
 -- periods, after which the field must coincide with its initial state. Finite-volume counterpart of
 -- vlasov/creg/rt_dg_maxwell_axi_wg_3x.c. After two periods the cell averages return to their
--- initial state to 4.6e-2 in the relative L2 norm (each cell weighted by its volume), with the
--- energy lower by 8.7e-2.
+-- initial state to 2.8e-3 in the relative L2 norm (each cell weighted by its volume), with the
+-- energy lower by 5.3e-3.
 
 local Moments = G0.Moments
 

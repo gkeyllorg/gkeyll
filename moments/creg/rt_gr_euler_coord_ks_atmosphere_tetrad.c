@@ -10,8 +10,8 @@
 // (fixed function), to t = 20. The state is sqrt(gamma) [D, S_x, S_y, S_z, tau], momentum index
 // down. Variant of rt_gr_euler_coord_ks_atmosphere with the other Riemann solver; Finite-volume
 // twin of vlasov/creg/rt_dg_gr_euler_coord_ks_atmosphere_tetrad_1x.c. Figures of merit (64
-// cells, to t = 20): the cell averages of D differ from the exact ones by 3.83e-2 in L1, relative
-// to the L1 norm of the exact D; by the same measure S_x 7.67e-2 and tau 4.46e-2.
+// cells, to t = 20): the cell averages of D differ from the exact ones by 1.94e-2 in L1, relative
+// to the L1 norm of the exact D; by the same measure S_x 4.14e-2 and tau 2.49e-2.
 
 #include <math.h>
 #include <stdio.h>

@@ -16,7 +16,7 @@
 -- of the leading edge gives 1.845); between t = 9 and t = 10 the mass in the channel changes by
 -- less than 1e-6 of its value. On the same cells, with one value per cell instead of four, the
 -- finite-volume counterpart (HLLC flux) has its peak wall pressure 1.758 at x = -0.920; the two
--- densities differ by 1.2e-3 on average. This run gives the same figures; it differs from the C
+-- densities differ by 7.1e-4 on average. This run gives the same figures; it differs from the C
 -- run by less than 1e-5 in the cell values of the density and by less than 1e-2 in every
 -- coefficient of the state, the most at the foot of the leading shock.
 local Vlasov = G0.Vlasov

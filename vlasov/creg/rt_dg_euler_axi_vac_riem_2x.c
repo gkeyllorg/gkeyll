@@ -21,10 +21,10 @@
 // cell is 3.97 and the outermost ring whose density differs from 1e-6 by more than 1% ends at r =
 // 1.203, so nothing has reached the outer edge, and mass and energy change by less than 2e-14 of
 // their initial values. On the same cells, with one value per cell instead of four, the
-// finite-volume counterpart (HLLC flux) differs from 3 by at most 0.067 inside the head, has p /
-// rho^gamma within a factor 3.2 of its initial value in its rings with density above 1e-2 (r <
-// 1.078) and ring density 0.3 at r = 0.8804, and its gas leaves through the outer edge at the speed
-// 5.56; the two radial density profiles differ by 5.1e-3 of the mean density on average.
+// finite-volume counterpart (HLLC flux) differs from 3 by at most 0.065 inside the head, has p /
+// rho^gamma within a factor 3.1 of its initial value in its rings with density above 1e-2 (r <
+// 1.078) and ring density 0.3 at r = 0.8807, and its gas leaves through the outer edge at the speed
+// 5.60; the two radial density profiles differ by 5.2e-3 of the mean density on average.
 
 #include <math.h>
 #include <stdio.h>

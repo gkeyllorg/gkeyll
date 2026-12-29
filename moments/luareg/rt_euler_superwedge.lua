@@ -10,11 +10,11 @@
 -- Mn^2 + 2) with Mn = M sin(beta) and M = 8: the shock angle beta = 20.860 degrees, p2 = 9.3013 and
 -- rho2 = 3.7126. Figures of merit (200 x 100 cells, 1205 steps), read in 0.3 < x < 0.9: the line
 -- through the heights at which the pressure of the cells of a column crosses (1 + p2) / 2 has the
--- angle 20.825 degrees; between the ramp and the shock, leaving out the three cells next to each,
--- the pressure of the cells averages 9.3068 and lies in [9.2989, 9.3148], and the density averages
--- 3.7179 and lies in [3.7147, 3.7243]; the density of the cells on the ramp averages 3.570. This
--- run gives the same figures; it differs from the C run by 9.3e-8 on average in the density of the
--- cells, and by at most 3.2e-5, in a cell of the shock at the outflow edge.
+-- angle 20.838 degrees; between the ramp and the shock, leaving out the three cells next to each,
+-- the pressure of the cells averages 9.3070 and lies in [9.3006, 9.3151], and the density averages
+-- 3.7179 and lies in [3.7151, 3.7245]; the density of the cells on the ramp averages 3.570. This
+-- run gives the same figures; it differs from the C run by 1.1e-7 on average in the density of the
+-- cells, and by at most 3.7e-5, in a cell of the shock at the outflow edge.
 
 local Moments = G0.Moments
 local Euler = G0.Moments.Eq.Euler
