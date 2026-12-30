@@ -15,7 +15,7 @@
 // solver; finite-volume twin of vlasov/creg/rt_dg_gr_euler_coord_ks_atmosphere_surface_tetrad_3x.c.
 // Figures of merit (13 steps): the 17256 excised cells are zero at the end; at t = 10 the L1
 // difference between the cell averages and those of the start, the exact state, over the L1 norm of
-// the latter, is 1.1e-2, 4.5e-2, 3.3e-2 (sqrt(gamma) D, the three components of sqrt(gamma) S over
+// the latter, is 1.2e-2, 4.4e-2, 3.2e-2 (sqrt(gamma) D, the three components of sqrt(gamma) S over
 // the norm of sqrt(gamma) D, and sqrt(gamma) tau).
 
 #include <math.h>

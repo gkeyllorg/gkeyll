@@ -11,7 +11,7 @@
 -- index down. Variant of rt_gr_ultra_rel_coord_ks_atmosphere_tetrad with the other Riemann
 -- solver; Finite-volume twin of vlasov/creg/rt_dg_gr_ultra_rel_euler_coord_ks_atmosphere_1x.c.
 -- Figures of merit (64 cells, to t = 20): the cell averages of E differ from the exact ones by
--- 1.95e-1 in L1, relative to the L1 norm of the exact E; by the same measure S_x 1.80e-1.
+-- 1.85e-1 in L1, relative to the L1 norm of the exact E; by the same measure S_x 1.69e-1.
 
 local Moments = G0.Moments
 local GRUltraRelEuler = G0.Moments.Eq.GRUltraRelEuler

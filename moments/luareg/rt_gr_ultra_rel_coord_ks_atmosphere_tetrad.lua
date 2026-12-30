@@ -10,8 +10,8 @@
 -- (fixed function), to t = 20. The state is sqrt(gamma) [E, S_x, S_y, S_z], momentum index down.
 -- Variant of rt_gr_ultra_rel_coord_ks_atmosphere with the other Riemann solver; Finite-volume
 -- twin of vlasov/creg/rt_dg_gr_ultra_rel_euler_coord_ks_atmosphere_tetrad_1x.c. Figures of merit
--- (64 cells, to t = 20): the cell averages of E differ from the exact ones by 7.78e-3 in L1,
--- relative to the L1 norm of the exact E; by the same measure S_x 7.95e-3.
+-- (64 cells, to t = 20): the cell averages of E differ from the exact ones by 1.23e-2 in L1,
+-- relative to the L1 norm of the exact E; by the same measure S_x 1.22e-2.
 
 local Moments = G0.Moments
 local GRUltraRelEuler = G0.Moments.Eq.GRUltraRelEuler

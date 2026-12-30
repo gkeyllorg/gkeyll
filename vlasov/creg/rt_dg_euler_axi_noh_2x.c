@@ -19,8 +19,8 @@
 // against the exact solution is 4.1%, and in 0.25 < r < 0.35 they differ from 1 + t / r by at most
 // 0.0015; the cell values of the density of the two cells at one radius differ by less than 1e-6.
 // On the same cells, with one value per cell instead of four, the finite-volume counterpart (HLLC
-// flux) has the shock at r = 0.2048, the average 15.39 in [15.19, 15.49] at the pressure 5.199, the
-// wall ring at 11.14, the L1 error 5.3% and at most 0.0072 ahead of the shock.
+// flux) has the shock at r = 0.2051, the average 15.35 in [15.15, 15.45] at the pressure 5.189, the
+// wall ring at 12.40, the L1 error 5.6% and at most 0.0073 ahead of the shock.
 
 #include <math.h>
 #include <stdio.h>

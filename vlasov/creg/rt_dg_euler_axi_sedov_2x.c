@@ -1,11 +1,12 @@
 // Sedov blast wave on a polar grid with the DG Euler solver (2x), the HLLC flux and the
 // characteristic slope limiter: the problem of rt_dg_euler_sedov_2x on a mapped grid, and the
 // counterpart of moments/creg/rt_euler_axi_sedov.c. The computational coordinates (r, theta) on
-// [0.05, 1.15] x [0, pi / 2] are mapped to x = r cos(theta), y = r sin(theta); the inner edge and
-// the two edges in theta reflect and the outer edge copies, and the evolved state is J [rho, rho u,
-// E], with J the Jacobian of the map and the momentum in the Cartesian components. A gas at rest
-// with rho = 1, p = 1e-12 and gamma = 1.4 holds the energy 0.244816 as internal energy of the
-// innermost ring of cells: the quadrant of a blast of energy E = 4 x 0.244816 in the plane, as in
+// [0.05, 1.15] x [0, pi / 2] are mapped to x = r cos(theta), y = r sin(theta); the inner edge is a
+// reflecting wall, the two edges in theta are mirror edges of the topology, with reflecting
+// conditions, and the outer edge copies, and the evolved state is J [rho, rho u, E], with J the
+// Jacobian of the map and the momentum in the Cartesian components. A gas at rest with rho = 1, p =
+// 1e-12 and gamma = 1.4 holds the energy 0.244816 as internal energy of the innermost ring of
+// cells: the quadrant of a blast of energy E = 4 x 0.244816 in the plane, as in
 // rt_dg_euler_sedov_2x. The limiter acts on the state without the Jacobian, in the frames of the
 // centers of the cells; beyond a wall it reads extrapolated cell averages, with the mirror image
 // only for the momentum along the normal. Exact solution of the point blast (the similarity
@@ -19,9 +20,9 @@
 // of the summed exact density; the cell values of the density at one radius differ over the angle
 // by less than 1e-12; the energy is 0.2448159 at t = 0, and mass and energy change by less than
 // 1e-12 of their initial values. On the same cells, with one value per cell instead of four, the
-// finite-volume counterpart (HLLC flux) has the ring density 3.5 at r = 0.9982, the largest density
-// 4.559 and the L1 error 4.7%, and loses 8.2e-4 of its mass and 3.8% of its energy; the mean
-// densities of the rings of the two differ by 0.045 on average.
+// finite-volume counterpart (HLLC flux) has the ring density 3.5 at r = 1.0080, the largest density
+// 4.604 and the L1 error 14.9%, and conserves its mass and energy to round-off; the mean densities
+// of the rings of the two differ by 0.026 on average.
 
 #include <math.h>
 #include <stdio.h>

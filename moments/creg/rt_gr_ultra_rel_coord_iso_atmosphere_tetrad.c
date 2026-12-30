@@ -13,7 +13,7 @@
 // vlasov/creg/rt_dg_gr_ultra_rel_euler_coord_iso_atmosphere_tetrad_1x.c. Twin of
 // rt_gr_ultra_rel_coord_ks_atmosphere_tetrad (Kerr-Schild coordinates). Figures of merit (64
 // cells, to t = 20): the L1 differences of the cell averages from the exact ones, over the L1 norm
-// of the exact E, are 2.70e-2 for E, 1.31e-2 for S_x (zero in the exact state).
+// of the exact E, are 3.03e-2 for E, 1.47e-2 for S_x (zero in the exact state).
 
 #include <math.h>
 #include <stdio.h>

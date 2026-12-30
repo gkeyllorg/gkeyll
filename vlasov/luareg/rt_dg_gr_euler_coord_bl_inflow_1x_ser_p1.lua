@@ -17,7 +17,7 @@
 -- (Kerr-Schild coordinates, through the horizon). Figures of merit (64 cells, polynomial order 1,
 -- to t = 20): the L1 differences of the cell averages from the exact ones, over the L1 norm of the
 -- exact D, are 1.53e-5 for D, 1.22e-5 for S_x and 3.95e-6 for tau. The finite-volume twin on the
--- same 64 cells gives 2.99e-3 for D.
+-- same 64 cells gives 5.44e-3 for D.
 
 local Vlasov = G0.Vlasov
 local GREuler = G0.Vlasov.Eq.GREuler

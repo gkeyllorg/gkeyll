@@ -15,8 +15,8 @@
 // wall peaks at 1.803 at x = -0.947 (the oblique-shock relation for the deflection 11.54 degrees
 // of the leading edge gives 1.845); between t = 9 and t = 10 the mass in the channel changes by
 // less than 1e-6 of its value. On the same cells, with one value per cell instead of four, the
-// finite-volume counterpart (HLLC flux) has its peak wall pressure 1.758 at x = -0.920; the two
-// densities differ by 7.1e-4 on average.
+// finite-volume counterpart (HLLC flux) has its peak wall pressure 1.757 at x = -0.920; the two
+// densities differ by 7.2e-4 on average.
 
 #include <math.h>
 #include <stdio.h>

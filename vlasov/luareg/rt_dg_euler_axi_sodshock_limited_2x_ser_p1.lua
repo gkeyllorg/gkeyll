@@ -11,7 +11,7 @@
 -- [1.0000, 3.0004] ([0.951, 3.035] without the limiter); the shock (rho = 1.2) is at r = 0.9012;
 -- mass and energy change by less than 1e-12 of their initial values through the copy boundaries.
 -- On the same cells, with one value per cell instead of four, the finite-volume counterpart
--- (HLLC flux) has its shock at r = 0.8995; the two radial density profiles differ by 4.5e-3 on
+-- (HLLC flux) has its shock at r = 0.8996; the two radial density profiles differ by 4.6e-3 on
 -- average.
 local Vlasov = G0.Vlasov
 local Euler = G0.Vlasov.Eq.Euler

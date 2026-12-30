@@ -14,7 +14,7 @@
 -- rt_gr_mhd_coord_ks_bhl_tetrad_3x with a hole without spin (no GR Euler twin). Figures of merit
 -- (48 x 48 x 48 cells, 29 steps): the 3648 excised cells are zero at the end; over the run the sum
 -- of the cell averages of sqrt(gamma) D over the live cells changes by the factor 1.862; at the end
--- the largest |sqrt(gamma) B| is 3.44 (0.2 at the start) and the largest |sqrt(gamma) psi| 0.219.
+-- the largest |sqrt(gamma) B| is 3.38 (0.2 at the start) and the largest |sqrt(gamma) psi| 0.218.
 -- The problem is mirror symmetric in y and in z, and so is the state, to round-off.
 
 local Moments = G0.Moments

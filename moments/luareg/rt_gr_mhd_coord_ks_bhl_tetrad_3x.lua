@@ -16,7 +16,7 @@
 -- Figures of merit (48 x 48 x 48 cells, 30 steps): the 1944 excised cells are zero at the end; over
 -- the run the sum of the cell averages of sqrt(gamma) D over the live cells changes by the factor
 -- 1.930 (rt_gr_euler_coord_ks_bhl_tetrad_3x: 1.918 on 64^3 cells); at the end the largest
--- |sqrt(gamma) B| is 5.46 (0.2 at the start) and the largest |sqrt(gamma) psi| 0.500. The problem
+-- |sqrt(gamma) B| is 5.24 (0.2 at the start) and the largest |sqrt(gamma) psi| 0.499. The problem
 -- is mirror symmetric in z, and so is the state, to round-off, as in
 -- rt_gr_euler_coord_ks_bhl_tetrad_3x.
 

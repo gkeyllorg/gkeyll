@@ -17,11 +17,11 @@
 // correction potential of GLM is driven by the variation of the lapse along the field (the source
 // of gkyl_gr_mhd_source). The state is sqrt(gamma) [D, S_x, S_y, S_z, tau, B^x, B^y, B^z, psi],
 // momentum index down, field index up. Variant of rt_gr_mhd_coord_ks_inflow_tetrad with the other
-// Riemann solver; GR MHD twin of rt_gr_euler_coord_ks_inflow. Figures of merit (64 cells, 141
-// steps, to t = 20): the cell averages of D differ from the exact ones by 2.99e-3 in L1, relative
-// to the L1 norm of the exact D; by the same measure S_x 1.44e-3 and tau 4.5e-4
-// (rt_gr_euler_coord_ks_inflow: 2.96e-3, 1.32e-3 and 2.40e-4 in 134 steps); sqrt(gamma) B^x differs
-// from the exact one by 6.2e-3 relative to its own L1 norm, |sqrt(gamma) psi| stays below 5.4e-3,
+// Riemann solver; GR MHD twin of rt_gr_euler_coord_ks_inflow. Figures of merit (64 cells, 139
+// steps, to t = 20): the cell averages of D differ from the exact ones by 2.54e-3 in L1, relative
+// to the L1 norm of the exact D; by the same measure S_x 5.86e-4 and tau 2.0e-4
+// (rt_gr_euler_coord_ks_inflow: 2.57e-3, 5.57e-4 and 2.09e-4 in 132 steps); sqrt(gamma) B^x differs
+// from the exact one by 3.1e-4 relative to its own L1 norm, |sqrt(gamma) psi| stays below 3.0e-4,
 // and S_y, S_z, B^y and B^z stay 0. Lua twin: luareg/rt_gr_mhd_coord_ks_inflow.lua.
 
 #include <math.h>

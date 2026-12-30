@@ -14,12 +14,12 @@
 -- foot of the ramp at t = 0.01 and is at x = -0.1 + 10 t = 1 at t_end = 0.11 (exact). The
 -- reflection has no exact solution: a reflected shock from the foot of the ramp with a second
 -- triple point on it, and a Mach stem on the ramp ahead of the incident shock. Figures of merit
--- (384 x 360 cells, 248 steps): the density of the top row of cells falls through 4.7, the mean of
--- the two sides of the shock, at x = 1.0011; that of the row of cells on the ramp at x = 1.1333,
--- the foot of the Mach stem; the largest density of the cells with x > 0.5 is 17.92, at (0.906,
--- 0.525), near the ramp; the cells of the inflow column keep the state behind the shock to
--- round-off. This run gives the same figures; it differs from the C run by 4.1e-7 on average in the
--- density of the cells, and by at most 4.1e-3, in a cell of the incident shock near the upper wall.
+-- (384 x 360 cells, 243 steps): the density of the top row of cells falls through 4.7, the mean of
+-- the two sides of the shock, at x = 1.0014; that of the row of cells on the ramp at x = 1.1338,
+-- the foot of the Mach stem; the largest density of the cells with x > 0.5 is 17.85, at (0.906,
+-- 0.527), near the ramp; the cells of the inflow column keep the state behind the shock to
+-- round-off. This run gives the same figures; it differs from the C run by 2.6e-9 on average in the
+-- density of the cells, and by at most 8.2e-5, in a cell of the incident shock near the upper wall.
 
 local Moments = G0.Moments
 local Euler = G0.Moments.Eq.Euler

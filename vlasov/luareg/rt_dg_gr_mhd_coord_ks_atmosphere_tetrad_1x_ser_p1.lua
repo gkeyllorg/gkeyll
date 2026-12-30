@@ -16,7 +16,7 @@
 -- the cell averages of D differ from those of the initial (exact) state by 7.44e-3 in L1, relative
 -- to the L1 norm of the exact D; by the same measure S_x 1.42e-2 and tau 8.36e-3
 -- (rt_dg_gr_euler_coord_ks_atmosphere_tetrad_1x, with HLLC: 7.53e-3, 1.42e-2 and 8.32e-3); the
--- field and psi stay 0. The finite-volume twin on the same 64 cells gives 8.1e-3 for D.
+-- field and psi stay 0. The finite-volume twin on the same 64 cells gives 3.6e-3 for D.
 
 local Vlasov = G0.Vlasov
 local GRMHD = G0.Vlasov.Eq.GRMHD

@@ -14,12 +14,11 @@
 // sqrt(gamma) [D, S_x, S_y, S_z, tau, B^x, B^y, B^z, psi], momentum index down, field index up.
 // Variant of rt_gr_mhd_coord_ks_atmosphere_tetrad with walls in place of the held edges; GR MHD
 // twin of rt_gr_euler_coord_ks_atmosphere_wall_tetrad. Figures of merit
-// (64 cells, 192 steps, to t = 20): the cell averages of D differ from the exact ones by 1.32e-2 in
-// L1, relative to the L1 norm of the exact D; by the same measure S_x 1.83e-2 and tau 9.6e-3; the
-// field and psi stay 0. The integral of D changes by 1.4e-3 of its initial value, through the
-// second-order correction of the waves at the walls. The correction waves of GLM set the step
-// (rt_gr_euler_coord_ks_atmosphere_wall_tetrad, with HLLC, takes 69). Lua twin:
-// luareg/rt_gr_mhd_coord_ks_atmosphere_wall_tetrad.lua.
+// (64 cells, 192 steps, to t = 20): the cell averages of D differ from the exact ones by 8.47e-3 in
+// L1, relative to the L1 norm of the exact D; by the same measure S_x 1.29e-2 and tau 7.1e-3; the
+// field and psi stay 0. The integral of D changes by less than 1e-14 of its initial value. The
+// correction waves of GLM set the step (rt_gr_euler_coord_ks_atmosphere_wall_tetrad, with HLLC,
+// takes 69). Lua twin: luareg/rt_gr_mhd_coord_ks_atmosphere_wall_tetrad.lua.
 
 #include <math.h>
 #include <stdio.h>

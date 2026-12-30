@@ -14,8 +14,9 @@
 // less than 1e-12 of their initial values. The radial density profile differs from that of
 // rt_dg_euler_axi_sodshock_2x (the full annulus, with the same radial cells) by 7.9e-5 on average.
 // On the same cells, with one value per cell instead of four, the finite-volume counterpart
-// (HLLC flux) keeps its density cell averages within the initial range [1, 3] (here [0.952, 3.035])
-// and has its shock at r = 0.8977; the two radial density profiles differ by 1.0e-2 on average.
+// (HLLC flux) keeps its density cell averages within 1.1e-4 of the initial range [1, 3] (here
+// [0.952, 3.035]) and has its shock at r = 0.8988; the two radial density profiles differ by 1.0e-2
+// on average.
 
 #include <math.h>
 #include <stdio.h>

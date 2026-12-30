@@ -15,7 +15,7 @@
 // moments/creg/rt_gr_euler_coord_ks_inflow_tetrad.c. Figures of merit (64 cells, polynomial
 // order 1, to t = 20): the cell averages of D differ from the exact ones by 2.97e-5 in L1, relative
 // to the L1 norm of the exact D; by the same measure S_x 8.86e-6 and tau 2.45e-6. The finite-volume
-// twin on the same 64 cells gives 7.38e-4 for D.
+// twin on the same 64 cells gives 7.78e-4 for D.
 
 #include <math.h>
 #include <stdio.h>

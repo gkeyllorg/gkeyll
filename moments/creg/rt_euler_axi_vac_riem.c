@@ -12,12 +12,12 @@
 // head of the rarefaction, r = 0.75 - c0 t = 0.632, is undisturbed; the gas that started inside r =
 // 0.75 keeps its p / rho^gamma as long as no shock forms in it, and moves no faster than 2 c0 /
 // (gamma - 1) = 5.92. Figures of merit (64 cells in r and 384 in theta, 22 steps): the density of
-// the cells at one radius differs over the angle by less than 5e-14 and lies in [3.8e-5, 3.0000],
-// and the pressure is at least 3.6e-5; inside the head of the rarefaction the density differs from
-// 3 by at most 0.065; in the rings with density above 1e-2 (r < 1.078) p / rho^gamma is within a
+// the cells at one radius differs over the angle by less than 1e-13 and lies in [3.5e-5, 3.0000],
+// and the pressure is at least 3.5e-5; inside the head of the rarefaction the density differs from
+// 3 by at most 0.066; in the rings with density above 1e-2 (r < 1.078) p / rho^gamma is within a
 // factor 3.1 of its initial value; the mean density of a ring is 0.3 at r = 0.8807; the ring at the
-// outer edge has the density 3.8e-5 and the radial speed 5.60; mass and energy rise by 3.3e-5 and
-// 5.9e-5 of their initial values.
+// outer edge has the density 3.5e-5 and the radial speed 5.57; mass and energy fall by 3.0e-5 and
+// 4.8e-5 of their initial values.
 
 #include <math.h>
 #include <stdio.h>

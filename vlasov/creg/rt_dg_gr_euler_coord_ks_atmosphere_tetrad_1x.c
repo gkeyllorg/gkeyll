@@ -12,7 +12,7 @@
 // of moments/creg/rt_gr_euler_coord_ks_atmosphere_tetrad.c. Figures of merit (64 cells,
 // polynomial order 1, to t = 20): the cell averages of D differ from the exact ones by 7.53e-3 in
 // L1, relative to the L1 norm of the exact D; by the same measure S_x 1.42e-2 and tau 8.32e-3. The
-// finite-volume twin on the same 64 cells gives 1.94e-2 for D.
+// finite-volume twin on the same 64 cells gives 2.40e-2 for D.
 
 #include <math.h>
 #include <stdio.h>

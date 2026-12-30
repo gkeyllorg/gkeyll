@@ -1,22 +1,21 @@
 // Sedov blast wave on a polar grid for the Euler equations, with the HLLC flux: the finite-volume
 // counterpart of vlasov/creg/rt_dg_euler_axi_sedov_2x.c, and the problem of rt_euler_sedov_2d on a
 // mapped grid. The computational coordinates (r, theta) on [0.05, 1.15] x [0, pi / 2] are mapped to
-// x = r cos(theta), y = r sin(theta); the inner edge and the two edges in theta reflect and the
-// outer edge copies. A gas at rest with rho = 1, p = 1e-12 and gamma = 1.4 holds the energy
-// 0.244816 as internal energy of the innermost ring of cells, whose area is that of the
-// straight-sided cells: the quadrant of a blast of energy E = 4 x 0.244816 in the plane, as in
-// rt_euler_sedov_2d. Exact solution of the point blast (the similarity solution of L. I. Sedov; J.
-// R. Kamm and F. X. Timmes, "On efficient generation of numerically robust Sedov solutions",
-// LA-UR-07-2849): the shock is at R = (E t^2 / (alpha rho))^(1/4) = 0.9988 at t = 1, with alpha =
-// 0.984041, and the density behind it is 6. The inner radius makes it approximate: the energy
-// starts in the ring 0.05 < r < 0.061 instead of a point, and the gas of r < 0.05, 0.25% of the gas
-// inside R, is absent. Figures of merit (100 x 16 cells, 544 steps): the mean density of a ring
-// falls through 3.5 at r = 0.9982; the largest density of a cell is 4.559; the L1 error of the
-// density of the cells against the similarity solution is 4.7% of the summed exact density; the
-// density of the cells at one radius differs over the angle by less than 5e-11; mass and energy
-// fall by 8.2e-4 and 3.8% of their initial values, in proportion to the time step (0.5% of the
-// energy at a quarter of it): the sweeps along r and theta take the metric terms of the cell in
-// turn, which cancel only when both start from the same state.
+// x = r cos(theta), y = r sin(theta); the inner edge is a reflecting wall, the two edges in theta
+// are mirror edges of the topology, with reflecting conditions, and the outer edge copies. A gas at
+// rest with rho = 1, p = 1e-12 and gamma = 1.4 holds the energy 0.244816 as internal energy of the
+// innermost ring of cells, whose area is that of the straight-sided cells: the quadrant of a blast
+// of energy E = 4 x 0.244816 in the plane, as in rt_euler_sedov_2d. Exact solution of the point
+// blast (the similarity solution of L. I. Sedov; J. R. Kamm and F. X. Timmes, "On efficient
+// generation of numerically robust Sedov solutions", LA-UR-07-2849): the shock is at R = (E t^2 /
+// (alpha rho))^(1/4) = 0.9988 at t = 1, with alpha = 0.984041, and the density behind it is 6. The
+// inner radius makes it approximate: the energy starts in the ring 0.05 < r < 0.061 instead of a
+// point, and the gas of r < 0.05, 0.25% of the gas inside R, is absent. Figures of merit (100 x 16
+// cells, 538 steps): the mean density of a ring falls through 3.5 at r = 1.0080; the largest
+// density of a cell is 4.604; the L1 error of the density of the cells against the similarity
+// solution is 14.9% of the summed exact density; the density of the cells at one radius differs
+// over the angle by less than 1e-12; mass and energy change by less than 1e-14 of their initial
+// values.
 
 #include <math.h>
 #include <stdio.h>

@@ -12,8 +12,8 @@
 // down. Variant of rt_gr_euler_coord_ks_atmosphere_tetrad with walls in place of the held edges;
 // finite-volume twin, with HLLC, of vlasov/creg/rt_dg_gr_euler_coord_ks_atmosphere_wall_1x.c.
 // Figures of merit (64 cells, to t = 20): the cell averages of D differ from the exact ones by
-// 7.64e-3 in L1, relative to the L1 norm of the exact D; by the same measure S_x 1.19e-2 and tau
-// 1.28e-2. The integral of D changes by 3.1e-9 of its initial value.
+// 4.35e-3 in L1, relative to the L1 norm of the exact D; by the same measure S_x 6.07e-3 and tau
+// 6.88e-3. The integral of D changes by 2.9e-9 of its initial value.
 
 #include <math.h>
 #include <stdio.h>

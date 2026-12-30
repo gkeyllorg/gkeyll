@@ -16,8 +16,8 @@
 -- (64 cells, 571 steps, to t = 20): the cell averages of D differ from those of the initial (exact)
 -- state by 5.13e-4 in L1, relative to the L1 norm of the exact D; by the same measure S_x 5.34e-4
 -- and tau 1.73e-4; the field and psi stay 0, and the integral of D changes by less than 1e-13 of
--- its initial value. The finite-volume twin on the same 64 cells gives 1.32e-2 for D and a change
--- of 1.4e-3 of the integral.
+-- its initial value. The finite-volume twin on the same 64 cells gives 8.47e-3 for D and a change
+-- of less than 1e-14 of the integral.
 
 local Vlasov = G0.Vlasov
 local GRMHD = G0.Vlasov.Eq.GRMHD

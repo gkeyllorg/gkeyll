@@ -19,7 +19,7 @@
 -- 9.3081 and lies in [9.3015, 9.3133], and the density averages 3.7147 and lies in [3.6749,
 -- 3.7228]; the density of the cells on the ramp averages 3.648. With twice the cells per direction
 -- and one value per cell instead of four, the finite-volume counterpart (HLLC flux) has the angle
--- 20.838 degrees, the averages 9.3070 and 3.7179, and 3.570 on the ramp. This run gives the same
+-- 20.846 degrees, the averages 9.3069 and 3.7185, and 3.553 on the ramp. This run gives the same
 -- figures; the cell values of the density differ from those of the C run by less than 1e-6 on
 -- average and by less than 1e-3 in every cell, the most in a cell of the shock near the outflow
 -- edge.

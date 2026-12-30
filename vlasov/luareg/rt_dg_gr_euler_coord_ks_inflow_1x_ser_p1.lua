@@ -15,7 +15,7 @@
 -- moments/creg/rt_gr_euler_coord_ks_inflow.c. Figures of merit (64 cells, polynomial order 1, to
 -- t = 20): the cell averages of D differ from the exact ones by 1.06e-5 in L1, relative to the L1
 -- norm of the exact D; by the same measure S_x 6.87e-6 and tau 7.27e-7. The finite-volume twin on
--- the same 64 cells gives 2.96e-3 for D.
+-- the same 64 cells gives 2.57e-3 for D.
 
 local Vlasov = G0.Vlasov
 local GREuler = G0.Vlasov.Eq.GREuler

@@ -14,7 +14,7 @@
 // vlasov/creg/rt_dg_gr_euler_coord_iso_atmosphere_wall_1x.c. Twin of
 // rt_gr_euler_coord_ks_atmosphere_wall_tetrad (Kerr-Schild coordinates). Figures of merit (64
 // cells, to t = 20): the L1 differences of the cell averages from the exact ones, over the L1 norm
-// of the exact D, are 8.23e-3 for D, 6.34e-3 for S_x (zero in the exact state) and 3.07e-3 for tau.
+// of the exact D, are 7.15e-3 for D, 6.36e-3 for S_x (zero in the exact state) and 2.98e-3 for tau.
 // The sum of the cell averages of D changes by less than 1e-14 of itself.
 
 #include <math.h>

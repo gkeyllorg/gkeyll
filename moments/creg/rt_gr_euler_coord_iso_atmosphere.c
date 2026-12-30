@@ -12,8 +12,8 @@
 // with the other Riemann solver; Finite-volume twin of
 // vlasov/creg/rt_dg_gr_euler_coord_iso_atmosphere_1x.c. Twin of rt_gr_euler_coord_ks_atmosphere
 // (Kerr-Schild coordinates). Figures of merit (64 cells, to t = 20): the L1 differences of the cell
-// averages from the exact ones, over the L1 norm of the exact D, are 9.22e-2 for D, 3.24e-2 for S_x
-// (zero in the exact state) and 4.17e-2 for tau.
+// averages from the exact ones, over the L1 norm of the exact D, are 8.03e-2 for D, 2.79e-2 for S_x
+// (zero in the exact state) and 3.31e-2 for tau.
 
 #include <math.h>
 #include <stdio.h>

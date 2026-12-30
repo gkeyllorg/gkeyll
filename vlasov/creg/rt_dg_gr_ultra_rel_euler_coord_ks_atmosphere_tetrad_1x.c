@@ -12,7 +12,7 @@
 // twin of moments/creg/rt_gr_ultra_rel_coord_ks_atmosphere_tetrad.c. Figures of merit (64 cells,
 // polynomial order 1, to t = 20): the cell averages of E differ from the exact ones by 8.65e-3 in
 // L1, relative to the L1 norm of the exact E; by the same measure S_x 8.19e-3. The finite-volume
-// twin on the same 64 cells gives 7.78e-3 for E.
+// twin on the same 64 cells gives 1.23e-2 for E.
 
 #include <math.h>
 #include <stdio.h>

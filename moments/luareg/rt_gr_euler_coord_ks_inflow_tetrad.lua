@@ -13,8 +13,8 @@
 -- sqrt(gamma) [D, S_x, S_y, S_z, tau], momentum index down. Variant of
 -- rt_gr_euler_coord_ks_inflow with the other Riemann solver; Finite-volume twin of
 -- vlasov/creg/rt_dg_gr_euler_coord_ks_inflow_tetrad_1x.c. Figures of merit (64 cells, to t =
--- 20): the cell averages of D differ from the exact ones by 7.38e-4 in L1, relative to the L1 norm
--- of the exact D; by the same measure S_x 4.41e-4 and tau 9.11e-5.
+-- 20): the cell averages of D differ from the exact ones by 7.78e-4 in L1, relative to the L1 norm
+-- of the exact D; by the same measure S_x 4.58e-4 and tau 9.97e-5.
 
 local Moments = G0.Moments
 local GREuler = G0.Moments.Eq.GREuler

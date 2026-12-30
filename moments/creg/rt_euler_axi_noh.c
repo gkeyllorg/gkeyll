@@ -9,11 +9,11 @@
 // at r = t / 3 = 0.2, gas at rest with density 16 and pressure 16/3 behind it, and the density 1 +
 // t / r ahead of it. The wall at r = 0.01 makes it approximate behind the shock, which leaves the
 // wall with the density 4 behind it; ahead of the shock 1 + t / r stays exact in r < 0.40, which
-// the copy edge has not reached. Figures of merit (128 x 2 cells, 195 steps): the mean density of a
-// ring rises through 10 at r = 0.2048; in 0.05 < r < 0.15 the ring densities average 15.39 and lie
-// in [15.19, 15.49], and the pressure averages 5.199; the ring at the wall has the density 11.14;
-// the L1 error of the ring densities in r < 0.35 against the exact solution is 5.3%, and in 0.25 <
-// r < 0.35 they differ from 1 + t / r by at most 0.0072; the density of the two cells at one radius
+// the copy edge has not reached. Figures of merit (128 x 2 cells, 193 steps): the mean density of a
+// ring rises through 10 at r = 0.2051; in 0.05 < r < 0.15 the ring densities average 15.35 and lie
+// in [15.15, 15.45], and the pressure averages 5.189; the ring at the wall has the density 12.40;
+// the L1 error of the ring densities in r < 0.35 against the exact solution is 5.6%, and in 0.25 <
+// r < 0.35 they differ from 1 + t / r by at most 0.0073; the density of the two cells at one radius
 // differs by less than 5e-8.
 
 #include <math.h>

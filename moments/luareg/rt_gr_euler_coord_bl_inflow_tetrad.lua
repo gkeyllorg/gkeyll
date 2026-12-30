@@ -16,7 +16,7 @@
 -- vlasov/creg/rt_dg_gr_euler_coord_bl_inflow_tetrad_1x.c. Twin of
 -- rt_gr_euler_coord_ks_inflow_tetrad (Kerr-Schild coordinates, through the horizon). Figures of
 -- merit (64 cells, to t = 20): the L1 differences of the cell averages from the exact ones, over
--- the L1 norm of the exact D, are 2.22e-3 for D, 5.81e-3 for S_x and 2.01e-3 for tau.
+-- the L1 norm of the exact D, are 2.19e-3 for D, 5.82e-3 for S_x and 2.01e-3 for tau.
 
 local Moments = G0.Moments
 local GREuler = G0.Moments.Eq.GREuler

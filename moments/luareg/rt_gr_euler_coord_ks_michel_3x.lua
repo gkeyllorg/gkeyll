@@ -12,8 +12,8 @@
 -- down. Variant of rt_gr_euler_coord_ks_michel_tetrad_3x with the other Riemann solver;
 -- finite-volume twin of vlasov/creg/rt_dg_gr_euler_coord_ks_michel_excision_3x.c. Figures of merit
 -- (27 steps): the 8744 excised cells are zero at the end; at t = 10 the L1 difference between the
--- cell averages and those of the start, the exact state, over the L1 norm of the latter, is 7.9e-3,
--- 4.2e-2, 2.2e-2 (sqrt(gamma) D, the three components of sqrt(gamma) S and sqrt(gamma) tau).
+-- cell averages and those of the start, the exact state, over the L1 norm of the latter, is 8.8e-3,
+-- 4.5e-2, 2.2e-2 (sqrt(gamma) D, the three components of sqrt(gamma) S and sqrt(gamma) tau).
 
 local Moments = G0.Moments
 local GREuler = G0.Moments.Eq.GREuler

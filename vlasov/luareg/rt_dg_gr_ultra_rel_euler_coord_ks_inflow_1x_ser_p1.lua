@@ -15,7 +15,7 @@
 -- Riemann solver; DG twin of moments/creg/rt_gr_ultra_rel_coord_ks_inflow.c. Figures of merit
 -- (64 cells, polynomial order 1, to t = 20): the cell averages of E differ from the exact ones by
 -- 3.29e-6 in L1, relative to the L1 norm of the exact E; by the same measure S_x 4.12e-6. The
--- finite-volume twin on the same 64 cells gives 1.78e-3 for E.
+-- finite-volume twin on the same 64 cells gives 2.01e-3 for E.
 
 local Vlasov = G0.Vlasov
 local GRUltraRelEuler = G0.Vlasov.Eq.GRUltraRelEuler

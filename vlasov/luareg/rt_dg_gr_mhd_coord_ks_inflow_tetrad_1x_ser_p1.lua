@@ -21,7 +21,7 @@
 -- differs from the exact one by 7.4e-6 relative to its own L1 norm; |sqrt(gamma) psi| stays below
 -- 2.2e-5, and S_y, S_z, B^y and B^z stay 0 (rt_dg_gr_euler_coord_ks_inflow_tetrad_1x: 2.97e-5 for
 -- D). The error of D falls by 4.1, 4.1 and 4.0 from 32 to 256 cells. The finite-volume twin on the
--- same 64 cells gives 1.61e-3 for D and 6.2e-3 for B^x (141 steps), and 3.9e-4 for D on 256 cells.
+-- same 64 cells gives 7.02e-4 for D and 3.0e-4 for B^x (139 steps), and 1.6e-4 for D on 256 cells.
 
 local Vlasov = G0.Vlasov
 local GRMHD = G0.Vlasov.Eq.GRMHD

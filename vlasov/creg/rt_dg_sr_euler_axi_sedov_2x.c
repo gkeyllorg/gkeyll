@@ -2,27 +2,27 @@
 // HLLC flux and the characteristic slope limiter: rt_dg_euler_axi_sedov_2x.c for the special
 // relativistic Euler equations, with a hundredth of its energy and ten times its duration. The
 // computational coordinates (r, theta) on [0.05, 1.15] x [0, pi / 2] are mapped to
-// x = r cos(theta), y = r sin(theta); the inner edge and the two edges in theta reflect and the
-// outer edge copies, and the evolved state is J [D, S_x, S_y, S_z, tau], with J the Jacobian of the
-// map and the momentum in the Cartesian components. A gas at rest with rho = 1, p = 1e-12, rho the
-// rest-frame mass density, and gas_gamma = 1.4 holds the energy 2.44816e-3 as internal energy (tau)
-// of the innermost ring of cells, whose pressure is then 1.021 (Theta = p / rho = 1.021): the
-// quadrant of a blast of energy E = 4 x 2.44816e-3 in the plane. The limiter acts on the state
-// without the Jacobian, in the frames of the centers of the cells; beyond a wall it reads
-// extrapolated cell averages, with the mirror image only for the momentum along the normal. The
-// blast starts relativistic and slows into the Newtonian regime, where the similarity solution of
-// the point blast applies (L. I. Sedov; J. R. Kamm and F. X. Timmes, "On efficient generation of
-// numerically robust Sedov solutions", LA-UR-07-2849): the shock is at
-// R = (E t^2 / (alpha rho))^(1/4) = 0.9988 at t = 10, with alpha = 0.984041, and moves at R / (2 t)
-// = 0.0499; the density behind it is 6. The inner radius and the relativistic start make it
-// approximate. Figures of merit (serendipity p1, 100 x 16 cells, 3798 steps), from the cell
-// averages of the primitive variables: the mean density of a ring falls through 3.5 at r = 1.0056;
-// the largest density of a cell is 4.717; the L1 error of the density of the cells against the
-// similarity solution is 10.5% of the summed exact density; the largest speed is 0.0403; the cell
-// values of the density at one radius differ over the angle by less than 1e-12; the energy is
-// 2.44816e-3 at t = 0, and D and tau change by less than 3e-13 of their initial values.
-// rt_dg_euler_axi_sedov_2x.c, on the same cells, has the ring density 3.5 at r = 1.0057, the
-// largest density 4.715 and the L1 error 10.8%.
+// x = r cos(theta), y = r sin(theta); the inner edge is a reflecting wall, the two edges in theta
+// are mirror edges of the topology, with reflecting conditions, and the outer edge copies, and the
+// evolved state is J [D, S_x, S_y, S_z, tau], with J the Jacobian of the map and the momentum in
+// the Cartesian components. A gas at rest with rho = 1, p = 1e-12, rho the rest-frame mass density,
+// and gas_gamma = 1.4 holds the energy 2.44816e-3 as internal energy (tau) of the innermost ring of
+// cells, whose pressure is then 1.021 (Theta = p / rho = 1.021): the quadrant of a blast of energy
+// E = 4 x 2.44816e-3 in the plane. The limiter acts on the state without the Jacobian, in the
+// frames of the centers of the cells; beyond a wall it reads extrapolated cell averages, with the
+// mirror image only for the momentum along the normal. The blast starts relativistic and slows into
+// the Newtonian regime, where the similarity solution of the point blast applies (L. I. Sedov; J.
+// R. Kamm and F. X. Timmes, "On efficient generation of numerically robust Sedov solutions",
+// LA-UR-07-2849): the shock is at R = (E t^2 / (alpha rho))^(1/4) = 0.9988 at t = 10, with alpha =
+// 0.984041, and moves at R / (2 t) = 0.0499; the density behind it is 6. The inner radius and the
+// relativistic start make it approximate. Figures of merit (serendipity p1, 100 x 16 cells, 3798
+// steps), from the cell averages of the primitive variables: the mean density of a ring falls
+// through 3.5 at r = 1.0056; the largest density of a cell is 4.717; the L1 error of the density of
+// the cells against the similarity solution is 10.5% of the summed exact density; the largest speed
+// is 0.0403; the cell values of the density at one radius differ over the angle by less than 1e-12;
+// the energy is 2.44816e-3 at t = 0, and D and tau change by less than 3e-13 of their initial
+// values. rt_dg_euler_axi_sedov_2x.c, on the same cells, has the ring density 3.5 at r = 1.0057,
+// the largest density 4.715 and the L1 error 10.8%.
 
 #include <math.h>
 #include <stdio.h>

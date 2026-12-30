@@ -19,7 +19,7 @@
 -- the initial (exact) state by 1.05e-5 in L1, relative to the L1 norm of the exact D; by the same
 -- measure S_x 1.62e-5, tau 6.2e-6 and sqrt(gamma) B^x 7.4e-6; |sqrt(gamma) psi| stays below 2.2e-5,
 -- and S_y, S_z, B^y and B^z stay 0. The error of D falls by 4.2, 4.0 and 4.0 from 32 to 256 cells.
--- The finite-volume twin on the same 64 cells gives 3.0e-3 for D.
+-- The finite-volume twin on the same 64 cells gives 2.5e-3 for D.
 
 local Vlasov = G0.Vlasov
 local GRMHD = G0.Vlasov.Eq.GRMHD

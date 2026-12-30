@@ -12,7 +12,7 @@
 // Riemann solver; DG twin of moments/creg/rt_gr_euler_coord_ks_atmosphere.c. Figures of merit
 // (64 cells, polynomial order 1, to t = 20): the cell averages of D differ from the exact ones by
 // 4.45e-3 in L1, relative to the L1 norm of the exact D; by the same measure S_x 8.48e-3 and tau
-// 5.00e-3. The finite-volume twin on the same 64 cells gives 2.33e-1 for D.
+// 5.00e-3. The finite-volume twin on the same 64 cells gives 2.25e-1 for D.
 
 #include <math.h>
 #include <stdio.h>

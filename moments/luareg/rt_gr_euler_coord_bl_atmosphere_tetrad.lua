@@ -13,7 +13,7 @@
 -- vlasov/creg/rt_dg_gr_euler_coord_bl_atmosphere_tetrad_1x.c. Twin of
 -- rt_gr_euler_coord_ks_atmosphere_tetrad (Kerr-Schild coordinates). Figures of merit (64 cells,
 -- to t = 20): the L1 differences of the cell averages from the exact ones, over the L1 norm of the
--- exact D, are 3.23e-2 for D, 2.42e-2 for S_x (zero in the exact state) and 1.69e-2 for tau.
+-- exact D, are 3.51e-2 for D, 2.61e-2 for S_x (zero in the exact state) and 1.84e-2 for tau.
 
 local Moments = G0.Moments
 local GREuler = G0.Moments.Eq.GREuler

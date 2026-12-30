@@ -14,7 +14,7 @@
 -- rt_dg_gr_ultra_rel_euler_coord_ks_atmosphere_1x (Kerr-Schild coordinates). Figures of merit
 -- (64 cells, polynomial order 1, to t = 20): the L1 differences of the cell averages from the exact
 -- ones, over the L1 norm of the exact E, are 3.67e-3 for E, 2.17e-3 for S_x (zero in the exact
--- state). The finite-volume twin on the same 64 cells gives 4.10e-2 for E.
+-- state). The finite-volume twin on the same 64 cells gives 3.23e-2 for E.
 
 local Vlasov = G0.Vlasov
 local GRUltraRelEuler = G0.Vlasov.Eq.GRUltraRelEuler

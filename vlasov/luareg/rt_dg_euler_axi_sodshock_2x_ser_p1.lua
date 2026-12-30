@@ -10,9 +10,9 @@
 -- of the density at one radius differ over the angle by less than 1e-11; the shock (rho = 1.2)
 -- is at r = 0.8998; mass and energy change by less than 1e-12 of their initial values through
 -- the copy boundaries. On the same cells, with one value per cell instead of four, the
--- finite-volume counterpart (HLLC flux) keeps its density cell averages within the initial range
--- [1, 3] (here [0.951, 3.035]) and has its shock at r = 0.8995; the two radial density profiles
--- differ by 9.9e-3 on average.
+-- finite-volume counterpart (HLLC flux) keeps its density cell averages within 4e-5 of the initial
+-- range [1, 3] (here [0.951, 3.035]) and has its shock at r = 0.8996; the two radial density
+-- profiles differ by 1.0e-2 on average.
 local Vlasov = G0.Vlasov
 local Euler = G0.Vlasov.Eq.Euler
 

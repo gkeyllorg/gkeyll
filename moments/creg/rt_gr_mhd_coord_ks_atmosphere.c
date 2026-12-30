@@ -12,9 +12,9 @@
 // t = 20. The state is sqrt(gamma) [D, S_x, S_y, S_z, tau, B^x, B^y, B^z, psi], momentum index
 // down, field index up. Variant of rt_gr_mhd_coord_ks_atmosphere_tetrad with the other Riemann
 // solver; GR MHD twin of rt_gr_euler_coord_ks_atmosphere. Figures of merit (64 cells, 194 steps, to
-// t = 20): the cell averages of D differ from the exact ones by 1.25e-1 in L1, relative to the L1
-// norm of the exact D; by the same measure S_x 2.25e-1 and tau 1.34e-1; the field and psi stay 0
-// (rt_gr_euler_coord_ks_atmosphere: 2.33e-1, 4.14e-1 and 2.43e-1 in 67 steps). The correction waves
+// t = 20): the cell averages of D differ from the exact ones by 1.21e-1 in L1, relative to the L1
+// norm of the exact D; by the same measure S_x 2.16e-1 and tau 1.29e-1; the field and psi stay 0
+// (rt_gr_euler_coord_ks_atmosphere: 2.25e-1, 3.94e-1 and 2.33e-1 in 67 steps). The correction waves
 // of GLM move at -+c_h in the frames of the Eulerian observers, with c_h the largest fast speed in
 // those frames (0.9: the gas moves outward at up to 0.67 there), so inward at up to lenr
 // c_h + beta = 0.93 in the coordinates, three times the largest speed of the gas (0.33): they set

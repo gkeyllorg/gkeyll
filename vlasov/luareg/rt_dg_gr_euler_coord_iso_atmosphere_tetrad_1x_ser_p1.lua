@@ -13,7 +13,7 @@
 -- rt_dg_gr_euler_coord_ks_atmosphere_tetrad_1x (Kerr-Schild coordinates). Figures of merit (64
 -- cells, polynomial order 1, to t = 20): the L1 differences of the cell averages from the exact
 -- ones, over the L1 norm of the exact D, are 4.96e-3 for D, 2.71e-3 for S_x (zero in the exact
--- state) and 2.64e-3 for tau. The finite-volume twin on the same 64 cells gives 4.78e-2 for D.
+-- state) and 2.64e-3 for tau. The finite-volume twin on the same 64 cells gives 5.09e-2 for D.
 
 local Vlasov = G0.Vlasov
 local GREuler = G0.Vlasov.Eq.GREuler

@@ -16,7 +16,7 @@
 -- the L1 norm of the exact D; by the same measure S_x 8.44e-3 and tau 8.72e-3, the same as
 -- rt_dg_gr_euler_coord_ks_atmosphere_1x by this measure (203 steps: the correction waves of GLM, at
 -- c_h = 0.9 in the frames of the Eulerian observers, set the step); the field and psi stay 0. The
--- finite-volume twin on the same 64 cells gives 1.25e-1 for D.
+-- finite-volume twin on the same 64 cells gives 1.21e-1 for D.
 
 local Vlasov = G0.Vlasov
 local GRMHD = G0.Vlasov.Eq.GRMHD

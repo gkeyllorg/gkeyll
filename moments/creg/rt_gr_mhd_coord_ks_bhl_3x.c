@@ -15,8 +15,8 @@
 // (48^3 cells for 64^3) and cfl_frac (0.7 for 0.9, see gkyl_wv_mhd.h). Figures of merit
 // (48 x 48 x 48 cells, 30 steps): the 1944 excised cells are zero at the end; over the run the sum
 // of the cell averages of sqrt(gamma) D over the live cells changes by the factor 1.947
-// (rt_gr_euler_coord_ks_bhl_3x: 1.929 on 64^3 cells); at the end the largest |sqrt(gamma) B| is
-// 5.14 (0.2 at the start) and the largest |sqrt(gamma) psi| 0.588. The problem is mirror symmetric
+// (rt_gr_euler_coord_ks_bhl_3x: 1.928 on 64^3 cells); at the end the largest |sqrt(gamma) B| is
+// 5.00 (0.2 at the start) and the largest |sqrt(gamma) psi| 0.570. The problem is mirror symmetric
 // in z: the state is so to round-off.
 
 #include <math.h>

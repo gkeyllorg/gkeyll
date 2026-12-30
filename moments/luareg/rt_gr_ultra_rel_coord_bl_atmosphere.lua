@@ -13,7 +13,7 @@
 -- vlasov/creg/rt_dg_gr_ultra_rel_euler_coord_bl_atmosphere_1x.c. Twin of
 -- rt_gr_ultra_rel_coord_ks_atmosphere (Kerr-Schild coordinates). Figures of merit (64 cells, to
 -- t = 20): the L1 differences of the cell averages from the exact ones, over the L1 norm of the
--- exact E, are 4.10e-2 for E, 2.21e-2 for S_x (zero in the exact state).
+-- exact E, are 3.23e-2 for E, 1.95e-2 for S_x (zero in the exact state).
 
 local Moments = G0.Moments
 local GRUltraRelEuler = G0.Moments.Eq.GRUltraRelEuler

@@ -13,7 +13,7 @@
 // rt_gr_euler_coord_ks_bhl_tetrad_3x with the other Riemann solver; finite-volume twin of
 // vlasov/creg/rt_dg_gr_euler_coord_ks_bhl_excision_3x.c. Figures of merit
 // (64 x 64 x 64 cells, 29 steps): the 4520 excised cells are zero at the end; over the run the sum
-// of the cell averages of sqrt(gamma) D over the live cells changes by the factor 1.929.
+// of the cell averages of sqrt(gamma) D over the live cells changes by the factor 1.928.
 
 #include <math.h>
 #include <stdio.h>
