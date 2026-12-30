@@ -97,7 +97,11 @@ enum gkyl_species_bc_type {
   // Radiative edge of an evolved spacetime: the ghost cells extrapolate the departure of the
   // boundary cell from flat space with the fall-off in the distance to the origin of an isolated
   // source.
-  GKYL_SPECIES_RADIATIVE
+  GKYL_SPECIES_RADIATIVE,
+  // Outflow edge of an evolved spacetime: in the ghost cells, the characteristic fields that leave
+  // the domain take the linear extrapolation of the two cells at the edge, and those that enter
+  // take the state of the boundary cell (no wave enters).
+  GKYL_SPECIES_OUTFLOW
 };
 
 // Boundary conditions on fields. The field gives them on the edges the topology lists as physical

@@ -97,9 +97,10 @@ int gkyl_lw_get_topology(lua_State *L, const char *block, struct gkyl_topology_d
  * Black hole of the table on top of the stack, { mass = 1, spin = 0, posX = 0, posY = 0,
  * posZ = 0, coordinates = "kerr-schild", excisionRadius = 0 }: a black hole in the
  * Cartesian-like form of the coordinates named by "coordinates", "kerr-schild" (default),
- * "boyer-lindquist" or "isotropic". excisionRadius (default: the horizon) is the radius, in those
+ * "boyer-lindquist", "isotropic" or "trumpet" (the stationary 1+log slice of a hole without spin,
+ * in isotropic coordinates). excisionRadius (default: the horizon) is the radius, in those
  * coordinates, of the surface of the excision region. Raises a Lua error for any other
- * coordinates.
+ * coordinates, and for a spin with the "trumpet" coordinates.
  *
  * @param L Lua state to use.
  * @param block Name of the constructor, for the message.

@@ -3,6 +3,7 @@
 #include <gkyl_app.h>
 #include <gkyl_gr_blackhole.h>
 #include <gkyl_gr_blackhole_isotropic.h>
+#include <gkyl_gr_blackhole_trumpet.h>
 #include <gkyl_gr_boyer_lindquist.h>
 #include <gkyl_gr_brill_lindquist.h>
 #include <gkyl_gr_minkowski.h>
@@ -54,6 +55,7 @@ static const struct gkyl_str_int_pair species_bcs[] = {
   {"bcInflow", GKYL_SPECIES_INFLOW},
   {"bcOpen", GKYL_SPECIES_OPEN},
   {"bcRadiative", GKYL_SPECIES_RADIATIVE},
+  {"bcOutflow", GKYL_SPECIES_OUTFLOW},
   {0, 0}
 };
 
@@ -188,9 +190,24 @@ gkyl_lw_get_blackhole(lua_State *L, const char *block)
       .excision_radius = excision_radius,
     });
   }
+  if (strcmp(coordinates, "trumpet") == 0) {
+    if (spin != 0.0) {
+      luaL_error(L, "%s: the \"trumpet\" coordinates are those of a hole without spin!", block);
+    }
+    return gkyl_gr_blackhole_trumpet_inew(&(struct gkyl_gr_blackhole_trumpet_inp){
+      .mass = mass,
+      .pos_x = pos_x,
+      .pos_y = pos_y,
+      .pos_z = pos_z,
+      .excision_radius = excision_radius,
+    });
+  }
   if (strcmp(coordinates, "kerr-schild") != 0) {
     luaL_error(
-      L, "%s: \"coordinates\" is \"kerr-schild\", \"boyer-lindquist\" or \"isotropic\"!", block
+      L,
+      "%s: \"coordinates\" is \"kerr-schild\", \"boyer-lindquist\", \"isotropic\" or "
+      "\"trumpet\"!",
+      block
     );
   }
   return gkyl_gr_blackhole_inew(&(struct gkyl_gr_blackhole_inp){

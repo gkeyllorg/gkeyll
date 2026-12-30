@@ -5,6 +5,7 @@
 #include <gkyl_gr_blackhole.h>
 #include <gkyl_gr_neutronstar.h>
 #include <gkyl_gr_blackhole_isotropic.h>
+#include <gkyl_gr_blackhole_trumpet.h>
 #include <gkyl_gr_boyer_lindquist.h>
 #include <gkyl_gr_brill_lindquist.h>
 
@@ -2303,6 +2304,7 @@ test_gr_spacetime_generic_ho()
   check_gr_spacetime_generic(
     gkyl_gr_blackhole_isotropic_new(false, 1.0, 0.9, 0.1, -0.2, 0.05), false
   );
+  check_gr_spacetime_generic(gkyl_gr_blackhole_trumpet_new(false, 1.0, 0.1, -0.2, 0.05), false);
   check_gr_spacetime_generic(
     gkyl_gr_brill_lindquist_new(false, 0.5, 0.7, -1.0, 0.0, 0.0, 1.0, 0.2, 0.0), true
   );
@@ -2386,6 +2388,9 @@ test_gr_spacetime_hole_point_ho()
       gkyl_gr_blackhole_isotropic_new(false, mass, spins[s], 0.1, -0.2, 0.05), mass, mspin
     );
   }
+  check_gr_spacetime_hole_point(
+    gkyl_gr_blackhole_trumpet_new(false, mass, 0.1, -0.2, 0.05), mass, 0.0
+  );
 
   // Spacetimes other than one stationary hole have no hole point.
   struct gkyl_gr_spacetime *others[3] = {
