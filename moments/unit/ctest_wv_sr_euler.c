@@ -675,10 +675,11 @@ test_eig_mirror(void)
   }
 }
 
-// The Riemann variables of a jump at a state are the characteristic amplitudes of sr_euler_char_amp
-// at the eigensystem of the state, and riem_to_cons is the inverse, for each equation of state: to
-// round-off times the condition number of the eigenvectors, and for the amplitudes of two compiled
-// copies of the recovery also times that of the recovery, W^2 (1 + 1/Theta).
+// The parts of a jump in the characteristic fields of a state are the vectors of its
+// characteristic amplitudes at the eigensystem of the state, one amplitude each (sr_euler_char_amp
+// and sr_euler_char_recomp), and they add up to the jump, for each equation of state: to round-off
+// times the condition number of the eigenvectors, and for the parts of two compiled copies of the
+// recovery also times that of the recovery, W^2 (1 + 1/Theta).
 void
 test_riem(void)
 {
@@ -693,9 +694,9 @@ test_riem(void)
     });
     struct sr_euler_eos eos = sr_euler_eos_init(types[e], 5.0 / 3.0, 3);
     uint64_t st = 43;
-    double worst_amp = 0.0, worst_back = 0.0;
+    double worst_part = 0.0, worst_sum = 0.0;
     for (int n = 0; n < 200; ++n) {
-      double q[5], q_unit[5], amp_unit[5], dq[5], w[5], w_ref[5], back[5];
+      double q[5], q_unit[5], amp_unit[5], dq[5], w_ref[5], parts[25], speeds[5], sum[5] = {0.0};
       eig_state(&eos, &st, n, 10.0, q);
       struct sr_euler_eig eig;
       sr_euler_eig_state(&eos, q, &eig);
@@ -707,27 +708,35 @@ test_riem(void)
         dq[i] = (2.0 * rnd(&st) - 1.0) * q_unit[i];
       }
       sr_euler_char_amp(&eig, dq, w_ref);
-      eqn->cons_to_riem(eqn, q, dq, w);
-      eqn->riem_to_cons(eqn, q, w, back);
+      eqn->char_parts_func(eqn, q, dq, parts, speeds);
+      for (int p = 0; p < 5; ++p) {
+        double amp[5] = {0.0}, part_ref[5];
+        amp[p] = w_ref[p];
+        sr_euler_char_recomp(&eig, amp, part_ref);
+        for (int i = 0; i < 5; ++i) {
+          worst_part =
+            fmax(worst_part, fabs(parts[5 * p + i] - part_ref[i]) / (q_unit[i] * cond * cond_prim));
+          sum[i] += parts[5 * p + i];
+        }
+      }
       for (int i = 0; i < 5; ++i) {
-        worst_amp = fmax(worst_amp, fabs(w[i] - w_ref[i]) / (amp_unit[i] * cond * cond_prim));
-        worst_back = fmax(worst_back, fabs(back[i] - dq[i]) / (q_unit[i] * cond));
+        worst_sum = fmax(worst_sum, fabs(sum[i] - dq[i]) / (q_unit[i] * cond));
       }
     }
-    TEST_CHECK(worst_amp <= 1.0e-12 && worst_back <= 1.0e-12);
+    TEST_CHECK(worst_part <= 1.0e-12 && worst_sum <= 1.0e-12);
     TEST_MSG(
-      "equation of state %d: cons_to_riem - char_amp %.2e, riem_to_cons(cons_to_riem(dq)) - dq "
-      "%.2e in units of the conditioning",
-      e, worst_amp, worst_back
+      "equation of state %d: parts - char_recomp(char_amp) %.2e, sum of the parts - dq %.2e in "
+      "units of the conditioning",
+      e, worst_part, worst_sum
     );
     gkyl_wv_eqn_release(eqn);
   }
 }
 
-// The characteristic speeds with cons_to_riem and riem_to_cons are the eigen-decomposition of the
-// Jacobian of the flux in the frame of a face: the round trip of a vector, the eigenvector relation
-// of every field and the product of the Jacobian with a vector, against centred differences of the
-// flux, at random states.
+// The parts of a vector in the characteristic fields of a state with their speeds are the
+// eigen-decomposition of the Jacobian of the flux in the frame of a face: the parts add up to the
+// vector, and the eigenvector relation of every part and the product of the Jacobian with the
+// vector hold against centred differences of the flux, at random states.
 static void
 test_char_speeds(void)
 {
@@ -757,10 +766,11 @@ test_char_speeds(void)
     for (int i = 0; i < 5; ++i) {
       vec[i] = ctest_wv_rand_in(&seed, -1.0, 1.0);
     }
-    TEST_CHECK(ctest_wv_char_speeds_round_trip(eqn, q, vec) < 1.0e-12);
+    TEST_CHECK(ctest_wv_char_parts_sum_diff(eqn, q, vec) < 1.0e-12);
     TEST_CHECK(ctest_wv_char_speeds_jac_diff(eqn, 0, 1.0, 0.0, q, vec) < 1.0e-6);
+    TEST_CHECK(ctest_wv_face_flux_diff(eqn, 1.7, q, vec) < 1.0e-10);
     for (int p = 0; p < 5; ++p) {
-      TEST_CHECK(ctest_wv_char_speeds_eig_diff(eqn, 0, 1.0, 0.0, q, p) < 1.0e-6);
+      TEST_CHECK(ctest_wv_char_parts_eig_diff(eqn, 0, 1.0, 0.0, q, vec, p) < 1.0e-6);
     }
     gkyl_wv_eqn_release(eqn);
   }

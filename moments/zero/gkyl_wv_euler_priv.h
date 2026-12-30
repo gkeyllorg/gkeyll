@@ -60,39 +60,26 @@ gkyl_euler_max_abs_speed(double gas_gamma, const double q[5])
   return fabs(u2) + sqrt(gas_gamma * pr / q[0]);
 }
 
-// Characteristic amplitudes of a vector at a state, both in the frame of a face (x along the
-// normal): those of gkyl_euler_frame_char_amp at the eigensystem of qstate.
+// Parts of a vector in the characteristic fields of a state and the speeds of the fields
+// (wv_char_parts_t), from one evaluation of the eigensystem.
 GKYL_CU_DH static inline void
-euler_cons_to_riem(
-  const struct gkyl_wv_eqn *eqn, const double *qstate, const double *qin, double *wout
+euler_char_parts(
+  const struct gkyl_wv_eqn *eqn, const double *qstate, const double *vlocal, double *parts,
+  double *speeds
 )
 {
   const struct wv_euler *euler = container_of(eqn, struct wv_euler, eqn);
   struct gkyl_euler_frame_eig eig;
   gkyl_euler_frame_eig_state(euler->gas_gamma, qstate, &eig);
-  gkyl_euler_frame_char_amp(&eig, qin, wout);
-}
-
-// Vector from its characteristic amplitudes at a state (inverse of euler_cons_to_riem).
-GKYL_CU_DH static inline void
-euler_riem_to_cons(
-  const struct gkyl_wv_eqn *eqn, const double *qstate, const double *win, double *qout
-)
-{
-  const struct wv_euler *euler = container_of(eqn, struct wv_euler, eqn);
-  struct gkyl_euler_frame_eig eig;
-  gkyl_euler_frame_eig_state(euler->gas_gamma, qstate, &eig);
-  gkyl_euler_frame_char_recomp(&eig, win, qout);
-}
-
-// Speeds of the characteristic fields of a state in the frame of a face, in the order of the
-// amplitudes of euler_cons_to_riem.
-GKYL_CU_DH static inline void
-euler_riem_speeds(const struct gkyl_wv_eqn *eqn, const double *qlocal, double *speeds)
-{
-  const struct wv_euler *euler = container_of(eqn, struct wv_euler, eqn);
-  struct gkyl_euler_frame_eig eig;
-  gkyl_euler_frame_eig_state(euler->gas_gamma, qlocal, &eig);
+  double amp[5], unit[5];
+  gkyl_euler_frame_char_amp(&eig, vlocal, amp);
+  for (int p = 0; p < 5; ++p) {
+    for (int m = 0; m < 5; ++m) {
+      unit[m] = 0.0;
+    }
+    unit[p] = amp[p];
+    gkyl_euler_frame_char_recomp(&eig, unit, &parts[p * 5]);
+  }
   gkyl_euler_frame_char_speeds(&eig, speeds);
 }
 
@@ -128,6 +115,21 @@ euler_no_slip(
   ghost[1] = -skin[1];
   ghost[2] = -skin[2];
   ghost[3] = -skin[3];
+}
+
+// Flux of a state through a face of the grid (wv_flux_t): the flux in the frame of the face times
+// the area of the face per unit area in the computational coordinates.
+GKYL_CU_DH static inline void
+euler_face_flux(
+  const struct gkyl_wv_eqn *eqn, const struct gkyl_wave_cell_geom *geom, int dir,
+  const double *qlocal, double *flux
+)
+{
+  const struct wv_euler *euler = container_of(eqn, struct wv_euler, eqn);
+  gkyl_euler_frame_flux(euler->gas_gamma, qlocal, flux);
+  for (int i = 0; i < 5; ++i) {
+    flux[i] *= geom->lenr[dir];
+  }
 }
 
 GKYL_CU_DH static inline void

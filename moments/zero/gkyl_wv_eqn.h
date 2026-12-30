@@ -61,18 +61,6 @@ typedef void (*wv_rotate_to_global)(
   const double *qlocal, double *qglobal
 );
 
-// Function pointer to convert conserved variables to Riemann
-// variables, given an input state 'qstate'
-typedef void (*wv_cons_to_riem)(
-  const struct gkyl_wv_eqn *eqn, const double *qstate, const double *qin, double *wout
-);
-
-// Function pointer to convert Riemann variables back to conserved
-// variables, given an input state 'qstate'
-typedef void (*wv_riem_to_cons)(
-  const struct gkyl_wv_eqn *eqn, const double *qstate, const double *win, double *qout
-);
-
 // Function pointer to compute diagnostic variables from conserved
 // variables
 typedef void (*wv_cons_to_diag)(const struct gkyl_wv_eqn *eqn, const double *qin, double *diag);
@@ -93,8 +81,13 @@ typedef void (*wv_set_face_geom_t)(
   const struct gkyl_wv_eqn *eqn, const struct gkyl_wave_cell_geom *geom, int dir
 );
 
-// Function pointer to compute the flux of a state through the face, in the local frame.
-typedef void (*wv_flux_t)(const struct gkyl_wv_eqn *eqn, const double *qlocal, double *flux);
+// Function pointer to compute the flux of a state through the face in direction dir of a geometry
+// record, per unit area of the face in the computational coordinates, in the local frame of the
+// face (for an equation with set_face_geom_func, the face it was given last).
+typedef void (*wv_flux_t)(
+  const struct gkyl_wv_eqn *eqn, const struct gkyl_wave_cell_geom *geom, int dir,
+  const double *qlocal, double *flux
+);
 
 // Limiter function of a ratio r of consecutive jumps; type selects the limiter of the solver.
 typedef double (*wv_limiter_func_t)(double r, int type);
@@ -120,17 +113,18 @@ typedef void (*wv_joint_limiter_t)(
 // constant of the unit system.
 typedef void (*wv_limiter_weights_t)(const struct gkyl_wv_eqn *eqn, double *weights);
 
-// Function to give the speeds of the characteristic fields of a state in the local frame of a
-// face (the face of set_face_geom_func, for an equation that takes it): one speed per Riemann
-// variable of cons_to_riem, in the same order, as the speeds of the waves of the equation (a
-// solver maps them to the speeds through the face). With cons_to_riem and riem_to_cons at the same
-// state they give the part of a vector in each characteristic field, and the product of the
-// Jacobian of the flux with a vector (gkyl_wv_eqn_char_jac_vec). Only an equation whose
-// cons_to_riem and riem_to_cons are the projections on the eigenvectors of the Jacobian of its
-// flux in the frame sets it; one for which they are those of a part of the flux also gives the
-// product with the whole Jacobian, flux_jac_vec_func.
-typedef void (*wv_char_speeds_t)(
-  const struct gkyl_wv_eqn *eqn, const double *qlocal, double *speeds
+// Function to split a vector of the local frame of a face (the face of set_face_geom_func, for an
+// equation that takes it) into its parts in the characteristic fields of a state, and to give
+// the speeds of the fields in the frame, as the speeds of the waves of the equation (a solver
+// maps them to the speeds through the face). The parts are num_equations vectors of
+// num_equations components, part p at parts + p num_equations: each is an eigenvector of the
+// Jacobian of the flux in the frame at the state, with the speed p as its eigenvalue, and they
+// add up to the vector. Only an equation whose characteristic fields span the Jacobian of its
+// whole flux sets it; one whose fields are those of a part of the flux gives the product with
+// the whole Jacobian instead, flux_jac_vec_func.
+typedef void (*wv_char_parts_t)(
+  const struct gkyl_wv_eqn *eqn, const double *qstate, const double *vlocal, double *parts,
+  double *speeds
 );
 
 // Function to give the product of the Jacobian of the flux in the local frame of a face with a
@@ -157,9 +151,6 @@ struct gkyl_wv_eqn {
   wv_rotate_to_local rotate_to_local_func; // function to rotate to local frame
   wv_rotate_to_global rotate_to_global_func; // function to rotate to global frame
 
-  wv_cons_to_riem cons_to_riem; // function to convert cons to Riemann vars
-  wv_cons_to_riem riem_to_cons; // function to convert Riemann vars to cons
-
   wv_bc_func_t wall_bc_func; // function to apply wall BC
   wv_bc_func_t no_slip_bc_func; // function to apply no-slip BC
 
@@ -170,32 +161,36 @@ struct gkyl_wv_eqn {
   // state by the source of the equation over a time step.
   wv_source_step_t source_step_func;
 
-  // Optional (0 for equations of flat space). Equations whose Riemann problem depends on the
-  // geometry of the face set both: the solver hands them the face before each solve, and
-  // corrects the cell update with the flux of the cell's state through its two faces.
+  // Optional (0 for equations of flat space). An equation whose Riemann problem depends on the
+  // geometry of the face sets it: the solver hands it the face before each solve.
   wv_set_face_geom_t set_face_geom_func; // function to set the geometry of the face
-  wv_flux_t flux_func; // function to compute the flux of a state in the local frame
+  // Optional. With it a solver advances a cell by the difference of the fluxes of its two faces
+  // where the geometry varies: the fluctuations of a face are measured against the flux of each
+  // cell's state at the geometry of that face, and the flux of the cell's state through its own
+  // two faces makes up the difference.
+  wv_flux_t flux_func; // function to compute the flux of a state through a face
 
   // Optional (0 to limit the waves one by one). Limits all the waves of a face together, with one
   // factor per variable for every wave (wv_joint_limiter_t).
   wv_joint_limiter_t joint_limiter_func;
   // Optional (0 for unit weights). Weights of the components in the scalar product of two waves.
   wv_limiter_weights_t limiter_weights_func;
-  // Optional (0 for an equation whose Riemann variables are not its characteristic fields). Speeds
-  // of the characteristic fields of a state (wv_char_speeds_t).
-  wv_char_speeds_t char_speeds_func;
-  // Optional (0 for an equation whose Riemann variables are the characteristic fields of its whole
-  // flux, which gkyl_wv_eqn_char_jac_vec serves). Product of the Jacobian of the flux with a
-  // vector, for an equation whose Riemann variables are the characteristic fields of a part of
-  // its flux (the flux of MHD at a fixed normal field, the flux of Maxwell's equations in a
-  // spacetime without the shift along the face). A solver does not limit the Riemann variables of
+  // Parts of a vector in the characteristic fields of a state, and their speeds
+  // (wv_char_parts_t): of an equation whose characteristic fields span the Jacobian of its whole
+  // flux (0 otherwise). A solver needs it, or flux_jac_vec_func, where the geometry of the faces
+  // varies.
+  wv_char_parts_t char_parts_func;
+  // Product of the Jacobian of the flux with a vector, for an equation whose characteristic
+  // fields are those of a part of its flux (the flux of MHD at a fixed normal field, the flux of
+  // Maxwell's equations in a spacetime without the shift along the face); 0 for an equation with
+  // char_parts_func, which gkyl_wv_eqn_char_jac_vec serves. A solver does not limit the parts of
   // such an equation as waves of its flux.
   wv_flux_jac_vec_t flux_jac_vec_func;
   // Whether the waves of the Riemann solver are those of the characteristic fields (Roe, HLLC),
   // whose second moment, the sum of s^2 W, is the Jacobian of the flux times their fluctuation to
-  // second order in the jump. A solver adds the terms of the variation of the geometry to the
-  // second-order correction of such waves only (it needs char_speeds_func for them); the waves of
-  // the other solvers (HLL, HLLD, Lax) take none.
+  // second order in the jump. For an equation without a flux function, a solver adds the terms of
+  // the variation of the geometry to the second-order correction of such waves only (it needs
+  // char_parts_func for them).
   bool has_char_waves;
 
   struct gkyl_wv_embed_geo *embed_geo;
@@ -475,9 +470,8 @@ gkyl_wv_eqn_source_step(const struct gkyl_wv_eqn *eqn, double dt, double *q)
 
 /**
  * Product of the Jacobian of the flux in the local frame of a face with a vector, from the
- * characteristic fields of the state, R Lambda L v: the product of wv_flux_jac_vec_t for an
- * equation whose Riemann variables are the characteristic fields of its whole flux (one with
- * char_speeds_func and without flux_jac_vec_func).
+ * characteristic fields of the state, the sum of the parts of the vector times their speeds: the
+ * product of wv_flux_jac_vec_t for an equation with char_parts_func.
  *
  * @param eqn Equation object.
  * @param qlocal State in the local frame.
@@ -490,13 +484,16 @@ gkyl_wv_eqn_char_jac_vec(
 )
 {
   int meqn = eqn->num_equations;
-  double amp[meqn], speeds[meqn];
-  eqn->cons_to_riem(eqn, qlocal, vlocal, amp);
-  eqn->char_speeds_func(eqn, qlocal, speeds);
-  for (int p = 0; p < meqn; ++p) {
-    amp[p] *= speeds[p];
+  double parts[meqn * meqn], speeds[meqn];
+  eqn->char_parts_func(eqn, qlocal, vlocal, parts, speeds);
+  for (int m = 0; m < meqn; ++m) {
+    out[m] = 0.0;
   }
-  eqn->riem_to_cons(eqn, qlocal, amp, out);
+  for (int p = 0; p < meqn; ++p) {
+    for (int m = 0; m < meqn; ++m) {
+      out[m] += speeds[p] * parts[p * meqn + m];
+    }
+  }
 }
 
 /**

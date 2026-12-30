@@ -86,15 +86,12 @@ test_masked_side(void)
   }
 }
 
-// The characteristic speeds with cons_to_riem and riem_to_cons are the eigen-decomposition of the
-// Jacobian of the flux in the frame of a face: the round trip of a vector, the eigenvector relation
-// of every field and the product of the Jacobian with a vector, against centred differences of the
-// flux, at random states.
 // The characteristic fields of the object are those of the flux without the shift along the face
-// (gkyl_maxwell_frame.h): the eigenvector relation holds for the tangential fields, and the product
-// with a vector is that of flux_jac_vec_func.
+// (gkyl_maxwell_frame.h), and it gives the product of the Jacobian of the whole flux with a vector
+// (flux_jac_vec_func) in place of the parts of a vector (char_parts_func): the product against
+// centred differences of the flux through a face of a spacetime, lenr A - shift, at random states.
 static void
-test_char_speeds(void)
+test_flux_jac_vec(void)
 {
   struct gkyl_wv_eqn *eqn =
     gkyl_wv_gr_maxwell_inew(&(struct gkyl_wv_gr_maxwell_inp){.e_fact = 1.5, .b_fact = 0.7});
@@ -109,6 +106,7 @@ test_char_speeds(void)
   };
   double lenr = cg.lenr[0], shift = cg.shift[0][0];
   eqn->set_face_geom_func(eqn, &cg, 0);
+  TEST_CHECK(eqn->char_parts_func == 0 && eqn->flux_jac_vec_func != 0);
   unsigned seed = 1;
   for (int n = 0; n < 20; ++n) {
     double q[8];
@@ -119,13 +117,9 @@ test_char_speeds(void)
     for (int i = 0; i < 8; ++i) {
       vec[i] = ctest_wv_rand_in(&seed, -1.0, 1.0);
     }
-    TEST_CHECK(ctest_wv_char_speeds_round_trip(eqn, q, vec) < 1.0e-12);
     TEST_CHECK(ctest_wv_char_speeds_jac_diff(eqn, 0, lenr, shift, q, vec) < 1.0e-6);
-    for (int p = 4; p < 8; ++p) {
-      TEST_CHECK(ctest_wv_char_speeds_eig_diff(eqn, 0, lenr, shift, q, p) < 1.0e-6);
-    }
   }
   gkyl_wv_eqn_release(eqn);
 }
 
-TEST_LIST = {{"masked_side", test_masked_side}, {"char_speeds", test_char_speeds}, {NULL, NULL}};
+TEST_LIST = {{"masked_side", test_masked_side}, {"flux_jac_vec", test_flux_jac_vec}, {NULL, NULL}};

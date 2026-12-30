@@ -42,8 +42,8 @@ int gkyl_app_topology_dirs(
 );
 
 /**
- * Check a boundary condition of a species or of a field against the topology: a physical edge
- * needs one, and no other edge takes one. Exits with a message otherwise.
+ * Check a boundary condition of a species or of a field against the topology: a physical or
+ * mirror edge needs one, and no other edge takes one. Exits with a message otherwise.
  *
  * @param object Name of the species or field, for the message.
  * @param topology Kinds of the edges of each direction.
@@ -57,10 +57,11 @@ void gkyl_app_topology_check_bc(
 
 /**
  * Boundary condition of a species on an edge: checked against the topology
- * (gkyl_app_topology_check_bc), it is the one the species gives on a physical edge, and the one
- * the kind of the edge sets elsewhere (GKYL_SPECIES_COPY on a periodic edge, where it is not
- * used, GKYL_SPECIES_WEDGE on a wedge edge, GKYL_SPECIES_AXIS on an axis or origin edge). Exits
- * with a message when the species gives one of the conditions the topology sets.
+ * (gkyl_app_topology_check_bc), it is the one the species gives on a physical or mirror edge,
+ * and the one the kind of the edge sets elsewhere (GKYL_SPECIES_COPY on a periodic edge, where it
+ * is not used, GKYL_SPECIES_WEDGE on a wedge edge, GKYL_SPECIES_AXIS on an axis or origin edge).
+ * Exits with a message when the species gives one of the conditions the topology sets, or gives
+ * a mirror edge a condition other than GKYL_SPECIES_REFLECT and GKYL_SPECIES_NO_SLIP.
  *
  * @param object Name of the species, for the message.
  * @param topology Kinds of the edges of each direction.
@@ -76,10 +77,11 @@ enum gkyl_species_bc_type gkyl_app_topology_species_bc(
 
 /**
  * Boundary condition of a field on an edge: checked against the topology
- * (gkyl_app_topology_check_bc), it is the one the field gives on a physical edge, and the one the
- * kind of the edge sets elsewhere (GKYL_FIELD_COPY on a periodic edge, where it is not used,
- * GKYL_FIELD_WEDGE on a wedge edge, GKYL_FIELD_THETA_POLE on an axis edge). Exits with a message
- * when the field gives one of the conditions the topology sets, or on an origin edge.
+ * (gkyl_app_topology_check_bc), it is the one the field gives on a physical or mirror edge, and
+ * the one the kind of the edge sets elsewhere (GKYL_FIELD_COPY on a periodic edge, where it is not
+ * used, GKYL_FIELD_WEDGE on a wedge edge, GKYL_FIELD_THETA_POLE on an axis edge). Exits with a
+ * message when the field gives one of the conditions the topology sets, gives a mirror edge a
+ * condition other than GKYL_FIELD_PEC_WALL and GKYL_FIELD_SYM_WALL, or on an origin edge.
  *
  * @param object Name of the field, for the message.
  * @param topology Kinds of the edges of each direction.

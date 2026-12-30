@@ -4,6 +4,7 @@
 #include <gkyl_mhd_frame.h>
 #include <gkyl_util.h>
 #include <gkyl_wv_mhd.h>
+#include <gkyl_wv_mhd_priv.h>
 #include "ctest_wv_char_speeds.h"
 
 static void
@@ -45,7 +46,7 @@ test_ctor(void)
       TEST_CHECK(eqn->waves_func && eqn->qfluct_func && eqn->flux_jump && eqn->check_inv_func);
       TEST_CHECK(eqn->max_speed_func && eqn->rotate_to_local_func && eqn->rotate_to_global_func);
       TEST_CHECK(eqn->wall_bc_func && eqn->no_slip_bc_func && eqn->cons_to_diag);
-      TEST_CHECK(eqn->set_face_geom_func == 0 && eqn->flux_func == 0);
+      TEST_CHECK(eqn->set_face_geom_func == 0 && eqn->flux_func != 0);
       TEST_CHECK(!gkyl_wv_eqn_is_cu_dev(eqn));
       TEST_CHECK(gkyl_wv_mhd_gas_gamma(eqn) == 5.0 / 3.0);
       TEST_CHECK(gkyl_wv_mhd_rp_type(eqn) == rps[r]);
@@ -310,10 +311,10 @@ test_state_funcs(void)
   gkyl_wv_eqn_release(eqn);
 }
 
-// The Riemann variables of a jump at a state are the characteristic amplitudes of
-// gkyl_mhd_frame_char_amp at the eigensystem of the state, and riem_to_cons is the inverse, for
-// every divergence scheme. In the units of an object with mu_0 = 4 (the field and psi doubled) the
-// amplitudes are the same.
+// The characteristic amplitudes of a jump at a state (mhd_cons_to_riem) are those of
+// gkyl_mhd_frame_char_amp at the eigensystem of the state, and mhd_riem_to_cons is the inverse,
+// for every divergence scheme. In the units of an object with mu_0 = 4 (the field and psi doubled)
+// the amplitudes are the same.
 static void
 test_riem(void)
 {
@@ -346,10 +347,10 @@ test_riem(void)
     gkyl_mhd_frame_eig_state(gas_gamma, qs, &eig);
     double amp[9], w[9], w4[9], back[9], back4[9];
     gkyl_mhd_frame_char_amp(divbs[d], &eig, dq, amp);
-    eqns[0]->cons_to_riem(eqns[0], qs, dq, w);
-    eqns[0]->riem_to_cons(eqns[0], qs, w, back);
-    eqns[1]->cons_to_riem(eqns[1], qs4, dq4, w4);
-    eqns[1]->riem_to_cons(eqns[1], qs4, w4, back4);
+    mhd_cons_to_riem(eqns[0], qs, dq, w);
+    mhd_riem_to_cons(eqns[0], qs, w, back);
+    mhd_cons_to_riem(eqns[1], qs4, dq4, w4);
+    mhd_riem_to_cons(eqns[1], qs4, w4, back4);
     for (int i = 0; i < 9; ++i) {
       TEST_CHECK(fabs(w[i] - amp[i]) < 1e-14 && w4[i] == w[i]);
       TEST_MSG(
@@ -363,13 +364,13 @@ test_riem(void)
   }
 }
 
-// The characteristic speeds with cons_to_riem and riem_to_cons are the eigen-decomposition of the
-// Jacobian of the flux in the frame of a face: the round trip of a vector, the eigenvector relation
-// of every field and the product of the Jacobian with a vector, against centred differences of the
-// flux, at random states.
-// The characteristic fields of the object are those of the flux at a fixed normal field: the
-// eigenvector relation holds for the seven waves of MHD, and the product with a vector is that of
-// flux_jac_vec_func.
+// The characteristic fields of the object are those of the flux at a fixed normal field, and it
+// gives the product of the Jacobian of the whole flux with a vector (flux_jac_vec_func) in place
+// of the parts of a vector (char_parts_func). Its projections on the fields (mhd_cons_to_riem,
+// mhd_riem_to_cons) with their speeds (mhd_riem_speeds) are the eigen-decomposition of the
+// Jacobian at a fixed normal field: the round trip of a vector, and the eigenvector relation of
+// the seven waves of MHD against centred differences of the flux; the product of the Jacobian
+// with a vector against the same differences, at random states.
 static void
 test_char_speeds(void)
 {
@@ -412,11 +413,52 @@ test_char_speeds(void)
     for (int i = 0; i < 9; ++i) {
       vec[i] = ctest_wv_rand_in(&seed, -1.0, 1.0);
     }
-    TEST_CHECK(ctest_wv_char_speeds_round_trip(eqn, q, vec) < 1.0e-12);
+    TEST_CHECK(eqn->char_parts_func == 0 && eqn->flux_jac_vec_func != 0);
+    TEST_CHECK(ctest_wv_proj_round_trip(eqn, mhd_cons_to_riem, mhd_riem_to_cons, q, vec) < 1.0e-12);
     TEST_CHECK(ctest_wv_char_speeds_jac_diff(eqn, 0, 1.0, 0.0, q, vec) < 1.0e-6);
+    TEST_CHECK(ctest_wv_face_flux_diff(eqn, 1.7, q, vec) < 1.0e-10);
     for (int p = 1; p < 8; ++p) {
-      TEST_CHECK(ctest_wv_char_speeds_eig_diff(eqn, 0, 1.0, 0.0, q, p) < 1.0e-6);
+      TEST_CHECK(
+        ctest_wv_proj_eig_diff(eqn, mhd_riem_to_cons, mhd_riem_speeds, 0, 1.0, 0.0, q, p) < 1.0e-6
+      );
     }
+    gkyl_wv_eqn_release(eqn);
+  }
+}
+
+// The product of the Jacobian of the flux with a vector is the change of the flux with the state,
+// without the characteristic fields: at a state and for a vector without transverse velocity and
+// field its transverse components are exactly zero, and without a field and a potential so are
+// those of the field and of the potential, for every divergence scheme.
+static void
+test_flux_jac_vec_zeros(void)
+{
+  const enum gkyl_wv_mhd_div_constraint divb[3] = {
+    GKYL_MHD_DIVB_NONE, GKYL_MHD_DIVB_EIGHT_WAVES, GKYL_MHD_DIVB_GLM
+  };
+  for (int d = 0; d < 3; ++d) {
+    struct gkyl_wv_eqn *eqn = gkyl_wv_mhd_inew(&(struct gkyl_wv_mhd_inp){
+      .gas_gamma = 5.0 / 3.0,
+      .mu0 = 1.3,
+      .divergence_constraint = divb[d],
+      .glm_ch = 2.0,
+    });
+    double out[9];
+
+    double q_aligned[9] = {1.1, 0.33, 0.0, 0.0, 2.0, 0.4, 0.0, 0.0, 0.05};
+    double vec_aligned[9] = {0.3, -0.7, 0.0, 0.0, 0.9, 0.2, 0.0, 0.0, -0.4};
+    eqn->flux_jac_vec_func(eqn, q_aligned, vec_aligned, out);
+    TEST_CHECK(out[2] == 0.0 && out[3] == 0.0 && out[6] == 0.0 && out[7] == 0.0);
+    TEST_MSG("scheme %d: transverse components %g %g %g %g", d, out[2], out[3], out[6], out[7]);
+    TEST_CHECK(out[1] != 0.0 && out[4] != 0.0);
+
+    double q_gas[9] = {1.1, 0.33, -0.2, 0.1, 2.0, 0.0, 0.0, 0.0, 0.0};
+    double vec_gas[9] = {0.3, -0.7, 0.5, 0.2, 0.9, 0.0, 0.0, 0.0, 0.0};
+    eqn->flux_jac_vec_func(eqn, q_gas, vec_gas, out);
+    TEST_CHECK(out[5] == 0.0 && out[6] == 0.0 && out[7] == 0.0 && out[8] == 0.0);
+    TEST_MSG("scheme %d: field components %g %g %g %g", d, out[5], out[6], out[7], out[8]);
+    TEST_CHECK(out[2] != 0.0 && out[3] != 0.0);
+
     gkyl_wv_eqn_release(eqn);
   }
 }
@@ -428,5 +470,6 @@ TEST_LIST = {
   {"riem", test_riem},
   {"state_funcs", test_state_funcs},
   {"char_speeds", test_char_speeds},
+  {"flux_jac_vec_zeros", test_flux_jac_vec_zeros},
   {NULL, NULL}
 };

@@ -322,8 +322,9 @@ test_roe_equal_and_excised(void)
   }
 }
 
-// The object maps to the characteristic amplitudes and back, and the Roe solver through the object
-// conserves the flux (high order) and falls back to the Lax waves (low order).
+// The parts of a vector in the characteristic fields of a state of the object add up to the
+// vector, and the Roe solver through the object conserves the flux (high order) and falls back to
+// the Lax waves (low order).
 static void
 test_wv_vacuum_einstein_roe(void)
 {
@@ -340,19 +341,25 @@ test_wv_vacuum_einstein_roe(void)
   TEST_CHECK(eqn->num_waves == 10);
   int meqn = eqn->num_equations;
 
-  double ql[MAXQ], qr[MAXQ], w[MAXQ], back[MAXQ];
+  double ql[MAXQ], qr[MAXQ], back[MAXQ] = {0.0};
+  double parts[MAXQ * MAXQ], speeds[MAXQ];
   random_state(&seed, 0.7, true, meqn, ql);
   for (int m = 0; m < meqn; ++m) {
     qr[m] = ql[m] + 0.05 * rand_unit(&seed);
   }
   symmetrize_metric(qr);
-  eqn->cons_to_riem(eqn, ql, qr, w);
-  eqn->riem_to_cons(eqn, ql, w, back);
+  TEST_CHECK(eqn->char_parts_func != 0);
+  eqn->char_parts_func(eqn, ql, qr, parts, speeds);
+  for (int p = 0; p < meqn; ++p) {
+    for (int m = 0; m < meqn; ++m) {
+      back[m] += parts[p * meqn + m];
+    }
+  }
   double err = 0.0;
   for (int m = 0; m < meqn; ++m) {
     err = fmax(err, fabs(back[m] - qr[m]));
   }
-  TEST_CHECK(err < 1.0e-13 * max_abs(meqn, w));
+  TEST_CHECK(err < 1.0e-13 * max_abs(meqn * meqn, parts));
 
   double delta[MAXQ], waves[10 * MAXQ], s[10], amdq[MAXQ], apdq[MAXQ], df[MAXQ];
   for (int m = 0; m < meqn; ++m) {
@@ -378,17 +385,12 @@ test_wv_vacuum_einstein_roe(void)
   }
   gkyl_wv_eqn_release(eqn);
 
-  // Geodesic slicing has no characteristic decomposition: the Riemann variables are the state.
+  // Geodesic slicing has no characteristic decomposition: the object gives no parts of a vector.
   eqn = gkyl_wv_vacuum_einstein_inew(&(struct gkyl_wv_vacuum_einstein_inp){
     .spacetime_slicing = GKYL_GEODESIC_SLICING,
     .rp_type = WV_VACUUM_EINSTEIN_RP_HLL,
   });
-  eqn->cons_to_riem(eqn, ql, qr, w);
-  eqn->riem_to_cons(eqn, ql, qr, back);
-  for (int m = 0; m < meqn; ++m) {
-    TEST_CHECK(w[m] == qr[m]);
-    TEST_CHECK(back[m] == qr[m]);
-  }
+  TEST_CHECK(eqn->char_parts_func == 0 && eqn->flux_jac_vec_func == 0);
   gkyl_wv_eqn_release(eqn);
 }
 

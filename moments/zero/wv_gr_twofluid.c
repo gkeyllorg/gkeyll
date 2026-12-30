@@ -3,6 +3,7 @@
 
 #include <gkyl_alloc.h>
 #include <gkyl_alloc_flags_priv.h>
+#include <gkyl_wave_geom.h>
 #include <gkyl_wv_gr_twofluid.h>
 #include <gkyl_wv_gr_admissible_priv.h>
 #include <gkyl_wv_gr_twofluid_priv.h>
@@ -1015,24 +1016,6 @@ gkyl_gr_twofluid_max_abs_speed(
     gkyl_free(inv_spatial_metric);
 
     return pow(10.0, -8.0);
-  }
-}
-
-static inline void
-cons_to_riem(const struct gkyl_wv_eqn *eqn, const double *qstate, const double *qin, double *wout)
-{
-  // TODO: This should use a proper L matrix.
-  for (int i = 0; i < 84; i++) {
-    wout[i] = qin[i];
-  }
-}
-
-static inline void
-riem_to_cons(const struct gkyl_wv_eqn *eqn, const double *qstate, const double *win, double *qout)
-{
-  // TODO: This should use a proper L matrix.
-  for (int i = 0; i < 84; i++) {
-    qout[i] = win[i];
   }
 }
 
@@ -2327,6 +2310,28 @@ flux_jump(const struct gkyl_wv_eqn *eqn, const double *ql, const double *qr, dou
   return fmax(amaxl, amaxr);
 }
 
+// Flux of a state through a face of the grid (wv_flux_t): the flux in the frame of the face, with
+// the spacetime variables the state carries, times the area of the face per unit area in the
+// computational coordinates. A state in the excision region has no flux.
+static void
+gr_twofluid_face_flux(
+  const struct gkyl_wv_eqn *eqn, const struct gkyl_wave_cell_geom *geom, int dir,
+  const double *qlocal, double *flux
+)
+{
+  const struct wv_gr_twofluid *gr_twofluid = container_of(eqn, struct wv_gr_twofluid, eqn);
+  double gas_gamma_elc = gr_twofluid->gas_gamma_elc;
+  double gas_gamma_ion = gr_twofluid->gas_gamma_ion;
+  double light_speed = gr_twofluid->light_speed;
+  double e_fact = gr_twofluid->e_fact;
+  double b_fact = gr_twofluid->b_fact;
+
+  gkyl_gr_twofluid_flux(gas_gamma_elc, gas_gamma_ion, light_speed, e_fact, b_fact, qlocal, flux);
+  for (int m = 0; m < 84; m++) {
+    flux[m] *= geom->lenr[dir];
+  }
+}
+
 static bool
 check_inv(const struct gkyl_wv_eqn *eqn, const double *q)
 {
@@ -2449,9 +2454,6 @@ gkyl_wv_gr_twofluid_inew(const struct gkyl_wv_gr_twofluid_inp *inp)
   gr_twofluid->eqn.wall_bc_func = gr_twofluid_wall;
   gr_twofluid->eqn.no_slip_bc_func = gr_twofluid_no_slip;
 
-  gr_twofluid->eqn.cons_to_riem = cons_to_riem;
-  gr_twofluid->eqn.riem_to_cons = riem_to_cons;
-
   gr_twofluid->eqn.cons_to_diag = gr_twofluid_cons_to_diag;
 
   gr_twofluid->eqn.source_func = gr_twofluid_source;
@@ -2460,11 +2462,11 @@ gkyl_wv_gr_twofluid_inew(const struct gkyl_wv_gr_twofluid_inp *inp)
   gr_twofluid->eqn.flags = 0;
   GKYL_CLEAR_CU_ALLOC(gr_twofluid->eqn.flags);
   gr_twofluid->eqn.set_face_geom_func = 0;
-  gr_twofluid->eqn.flux_func = 0;
+  gr_twofluid->eqn.flux_func = gr_twofluid_face_flux;
   gr_twofluid->eqn.joint_limiter_func = 0;
   gr_twofluid->eqn.limiter_weights_func = 0;
-  gr_twofluid->eqn.char_speeds_func = 0;
   gr_twofluid->eqn.flux_jac_vec_func = 0;
+  gr_twofluid->eqn.char_parts_func = 0;
   gr_twofluid->eqn.has_char_waves = false;
   gr_twofluid->eqn.ref_count = gkyl_ref_count_init(gkyl_gr_twofluid_free);
   gr_twofluid->eqn.on_dev = &gr_twofluid->eqn; // On the CPU, the equation object points to itself.

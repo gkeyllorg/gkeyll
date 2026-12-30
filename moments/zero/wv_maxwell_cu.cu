@@ -23,9 +23,6 @@ wv_maxwell_set_cu_dev_ptrs(struct wv_maxwell *maxwell)
   maxwell->eqn.rotate_to_local_func = rot_to_local;
   maxwell->eqn.rotate_to_global_func = rot_to_global;
 
-  maxwell->eqn.cons_to_riem = cons_to_riem;
-  maxwell->eqn.riem_to_cons = riem_to_cons;
-
   maxwell->eqn.wall_bc_func = maxwell_wall;
 
   maxwell->eqn.cons_to_diag = maxwell_cons_to_diag;
@@ -48,11 +45,11 @@ gkyl_wv_maxwell_cu_dev_new(double c, double e_fact, double b_fact)
   maxwell->eqn.flags = 0;
   GKYL_SET_CU_ALLOC(maxwell->eqn.flags);
   maxwell->eqn.set_face_geom_func = 0;
-  maxwell->eqn.flux_func = 0;
+  maxwell->eqn.flux_func = maxwell_face_flux;
   maxwell->eqn.joint_limiter_func = 0;
   maxwell->eqn.limiter_weights_func = 0;
-  maxwell->eqn.char_speeds_func = riem_speeds;
   maxwell->eqn.flux_jac_vec_func = 0;
+  maxwell->eqn.char_parts_func = maxwell_char_parts;
   maxwell->eqn.has_char_waves = true;
   maxwell->eqn.source_step_func = 0;
   maxwell->eqn.ref_count = gkyl_ref_count_init(gkyl_wv_maxwell_free);

@@ -12,6 +12,7 @@
 
 #include <gkyl_alloc.h>
 #include <gkyl_alloc_flags_priv.h>
+#include <gkyl_wave_geom.h>
 #include <gkyl_wv_burgers.h>
 #include <gkyl_wv_burgers_priv.h>
 
@@ -31,20 +32,6 @@ void
 gkyl_burgers_flux_deriv(const double *q, double *flux_deriv)
 {
   flux_deriv[0] = q[0];
-}
-
-static inline void
-cons_to_riem(const struct gkyl_wv_eqn *eqn, const double *qstate, const double *qin, double *wout)
-{
-  // TODO: This should use a proper L matrix.
-  wout[0] = qin[0];
-}
-
-static inline void
-riem_to_cons(const struct gkyl_wv_eqn *eqn, const double *qstate, const double *win, double *qout)
-{
-  // TODO: This should use a proper L matrix.
-  qout[0] = win[0];
 }
 
 static void
@@ -235,6 +222,18 @@ flux_jump(const struct gkyl_wv_eqn *eqn, const double *ql, const double *qr, dou
   return fmax(amaxl, amaxr);
 }
 
+// Flux of a state through a face of the grid (wv_flux_t): the flux in the frame of the face times
+// the area of the face per unit area in the computational coordinates.
+static void
+burgers_face_flux(
+  const struct gkyl_wv_eqn *eqn, const struct gkyl_wave_cell_geom *geom, int dir,
+  const double *qlocal, double *flux
+)
+{
+  gkyl_burgers_flux(qlocal, flux);
+  flux[0] *= geom->lenr[dir];
+}
+
 static bool
 check_inv(const struct gkyl_wv_eqn *eqn, const double *q)
 {
@@ -311,9 +310,6 @@ gkyl_wv_burgers_inew(const struct gkyl_wv_burgers_inp *inp)
   burgers->eqn.wall_bc_func = burgers_wall;
   burgers->eqn.no_slip_bc_func = burgers_no_slip;
 
-  burgers->eqn.cons_to_riem = cons_to_riem;
-  burgers->eqn.riem_to_cons = riem_to_cons;
-
   burgers->eqn.cons_to_diag = burgers_cons_to_diag;
 
   burgers->eqn.source_func = burgers_source;
@@ -322,11 +318,11 @@ gkyl_wv_burgers_inew(const struct gkyl_wv_burgers_inp *inp)
   burgers->eqn.flags = 0;
   GKYL_CLEAR_CU_ALLOC(burgers->eqn.flags);
   burgers->eqn.set_face_geom_func = 0;
-  burgers->eqn.flux_func = 0;
+  burgers->eqn.flux_func = burgers_face_flux;
   burgers->eqn.joint_limiter_func = 0;
   burgers->eqn.limiter_weights_func = 0;
-  burgers->eqn.char_speeds_func = 0;
   burgers->eqn.flux_jac_vec_func = 0;
+  burgers->eqn.char_parts_func = 0;
   burgers->eqn.has_char_waves = false;
   burgers->eqn.ref_count = gkyl_ref_count_init(gkyl_burgers_free);
   burgers->eqn.on_dev = &burgers->eqn; // On the CPU, the equation object points to itself.

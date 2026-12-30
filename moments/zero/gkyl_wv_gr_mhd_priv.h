@@ -493,6 +493,16 @@ gr_mhd_flux(const struct gkyl_wv_eqn *eqn, const double *qlocal, double *flux)
   }
 }
 
+// Flux of a state through the face the equation was given last (wv_flux_t).
+GKYL_CU_DH static inline void
+gr_mhd_face_flux(
+  const struct gkyl_wv_eqn *eqn, const struct gkyl_wave_cell_geom *geom, int dir,
+  const double *qlocal, double *flux
+)
+{
+  gr_mhd_flux(eqn, qlocal, flux);
+}
+
 // Characteristic amplitudes of a vector at a state, both in the frame of the current face. The
 // flux of a state is sqrt(gamma) times the flat flux of the state divided by sqrt(gamma)
 // (gr_mhd_flux), whose Jacobian is the flat one at that state: the amplitudes are those of the flat
@@ -722,18 +732,16 @@ wv_gr_mhd_set_funcs(struct wv_gr_mhd *gr)
   // A no-slip wall at rest with the Eulerian observers: that of a metric without a shift (the app
   // requires one at a no-slip edge).
   eqn->no_slip_bc_func = sr_mhd_no_slip;
-  eqn->cons_to_riem = gr_mhd_cons_to_riem;
-  eqn->riem_to_cons = gr_mhd_riem_to_cons;
   eqn->cons_to_diag = gkyl_default_cons_to_diag;
   eqn->source_func = sr_mhd_source;
   eqn->source_step_func = sr_mhd_source_step;
   eqn->set_face_geom_func = gr_mhd_set_face_geom;
-  eqn->flux_func = gr_mhd_flux;
+  eqn->flux_func = gr_mhd_face_flux;
   // The waves of the Lax flux are limited jointly; those of the other solvers one by one.
   eqn->joint_limiter_func = gr->rp_type == WV_GR_MHD_RP_LAX ? gr_mhd_lax_limiter : 0;
   eqn->limiter_weights_func = 0;
-  eqn->char_speeds_func = gr_mhd_riem_speeds;
   eqn->flux_jac_vec_func = gr_mhd_flux_jac_vec;
+  eqn->char_parts_func = 0;
   eqn->has_char_waves = false;
 }
 

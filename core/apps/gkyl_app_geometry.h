@@ -56,8 +56,8 @@ struct gkyl_app_geometry {
   struct gkyl_app_mapc2p_pos mapc2p_pos[GKYL_MAX_CDIM];
 
   // Kind of the lower and of the upper edge of every grid direction (one entry per grid
-  // direction, all needed): physical edges, where each species and the field give a boundary
-  // condition, and edges that take none (see gkyl_topology_edge_type).
+  // direction, all needed): physical and mirror edges, where each species and the field give a
+  // boundary condition, and edges that take none (see gkyl_topology_edge_type).
   struct gkyl_topology_dir topology[GKYL_MAX_CDIM];
 };
 

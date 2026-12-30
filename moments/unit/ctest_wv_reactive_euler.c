@@ -3,6 +3,7 @@
 #include <gkyl_util.h>
 #include <gkyl_wv_reactive_euler.h>
 #include <gkyl_wv_reactive_euler_priv.h>
+#include "ctest_wv_char_speeds.h"
 
 void
 test_reactive_euler_basic_ho()
@@ -19,6 +20,9 @@ test_reactive_euler_basic_ho()
 
   TEST_CHECK(reactive_euler->num_equations == 6);
   TEST_CHECK(reactive_euler->num_waves == 2);
+  // The object gives neither the parts of a vector in characteristic fields nor the product of
+  // the Jacobian of its flux with a vector.
+  TEST_CHECK(reactive_euler->char_parts_func == 0 && reactive_euler->flux_jac_vec_func == 0);
 
   double rho = 1.0, u = 0.1, v = 0.2, w = 0.3, p = 1.5, reac = 0.5;
   double q[6] = {
@@ -77,15 +81,12 @@ test_reactive_euler_basic_ho()
     for (int i = 0; i < 6; i++) {
       TEST_CHECK(gkyl_compare(q[i], q_g[i], 1e-16));
     }
-
-    double w1[6], q1[6];
-    reactive_euler->cons_to_riem(reactive_euler, q_local, q_local, w1);
-    reactive_euler->riem_to_cons(reactive_euler, q_local, w1, q1);
-
-    for (int i = 0; i < 6; i++) {
-      TEST_CHECK(gkyl_compare(q_local[i], q1[i], 1e-16));
-    }
   }
+
+  // The flux through a face is the flux of flux_jump times lenr of the face.
+  double vec[6] = {0.3, -0.2, 0.5, 0.1, 0.7, 0.2};
+  TEST_CHECK(reactive_euler->flux_func != 0);
+  TEST_CHECK(ctest_wv_face_flux_diff(reactive_euler, 1.7, q, vec) < 1.0e-10);
 
   gkyl_wv_eqn_release(reactive_euler);
 }

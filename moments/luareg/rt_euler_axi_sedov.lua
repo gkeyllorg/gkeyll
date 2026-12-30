@@ -73,7 +73,7 @@ momentApp = Moments.App.new {
 
     topology = { -- Kind of the edges of each direction.
       { lower = G0.Topology.Physical, upper = G0.Topology.Physical }, -- x-direction.
-      { lower = G0.Topology.Physical, upper = G0.Topology.Physical }, -- y-direction.
+      { lower = G0.Topology.Mirror, upper = G0.Topology.Mirror }, -- y-direction.
     },
   },
 

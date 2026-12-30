@@ -3,6 +3,7 @@
 #include <gkyl_wv_eqn.h>
 #include <gkyl_eqn_type.h>
 #include <gkyl_wv_iso_euler.h>
+#include "ctest_wv_char_speeds.h"
 
 // Build conserved state {rho, rho*u, rho*v, rho*w}.
 static void
@@ -157,10 +158,9 @@ test_iso_euler_flux_jump()
   gkyl_wv_eqn_release(eqn);
 }
 
-// Riemann round-trip (the characteristic amplitudes at another state, and back) recovers the
-// conserved state.
+// The parts of a conserved state in the characteristic fields of another state add up to it.
 void
-test_iso_euler_riem_roundtrip()
+test_iso_euler_char_parts_sum()
 {
   struct gkyl_wv_eqn *eqn = gkyl_wv_iso_euler_new(1.0, false);
 
@@ -168,10 +168,9 @@ test_iso_euler_riem_roundtrip()
   calcq(1.0, 0.0, 0.0, 0.0, qstate);
   double qin[4];
   calcq(2.0, 1.0, -1.0, 0.5, qin);
-  double w[4], qout[4];
+  double qout[4];
 
-  eqn->cons_to_riem(eqn, qstate, qin, w);
-  eqn->riem_to_cons(eqn, qstate, w, qout);
+  ctest_wv_char_parts_sum(eqn, qstate, qin, qout);
 
   for (int i = 0; i < 4; ++i) {
     TEST_CHECK(gkyl_compare(qout[i], qin[i], 1e-15));
@@ -246,7 +245,7 @@ TEST_LIST = {
   {"iso_euler_cons_to_diag", test_iso_euler_cons_to_diag},
   {"iso_euler_source", test_iso_euler_source},
   {"iso_euler_flux_jump", test_iso_euler_flux_jump},
-  {"iso_euler_riem_roundtrip", test_iso_euler_riem_roundtrip},
+  {"iso_euler_char_parts_sum", test_iso_euler_char_parts_sum},
   {"iso_euler_waves_zero_jump", test_iso_euler_waves_zero_jump},
   {"iso_euler_lax_conservation", test_iso_euler_lax_conservation},
   {NULL, NULL}

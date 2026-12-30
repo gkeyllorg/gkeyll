@@ -59,14 +59,25 @@ riem_speeds(const struct gkyl_wv_eqn *eqn, const double *qlocal, double *speeds)
   }
 }
 
-static inline void
-cons_to_riem_identity(
-  const struct gkyl_wv_eqn *eqn, const double *qstate, const double *qin, double *wout
+// Parts of a vector in the characteristic fields of a state and the speeds of the fields
+// (wv_char_parts_t).
+static void
+char_parts(
+  const struct gkyl_wv_eqn *eqn, const double *qstate, const double *vlocal, double *parts,
+  double *speeds
 )
 {
-  for (int i = 0; i < eqn->num_equations; i++) {
-    wout[i] = qin[i];
+  int meqn = eqn->num_equations;
+  double amp[meqn], unit[meqn];
+  cons_to_riem(eqn, qstate, vlocal, amp);
+  for (int p = 0; p < meqn; ++p) {
+    for (int m = 0; m < meqn; ++m) {
+      unit[m] = 0.0;
+    }
+    unit[p] = amp[p];
+    riem_to_cons(eqn, qstate, unit, &parts[p * meqn]);
   }
+  riem_speeds(eqn, qstate, speeds);
 }
 
 static void
@@ -1156,9 +1167,6 @@ gkyl_wv_vacuum_einstein_inew(const struct gkyl_wv_vacuum_einstein_inp *inp)
 
   vacuum_einstein->eqn.wall_bc_func = vacuum_einstein_wall;
 
-  vacuum_einstein->eqn.cons_to_riem = has_char_decomp ? cons_to_riem : cons_to_riem_identity;
-  vacuum_einstein->eqn.riem_to_cons = has_char_decomp ? riem_to_cons : cons_to_riem_identity;
-
   vacuum_einstein->eqn.cons_to_diag = vacuum_einstein_cons_to_diag;
 
   vacuum_einstein->eqn.source_func = vacuum_einstein_source;
@@ -1174,9 +1182,8 @@ gkyl_wv_vacuum_einstein_inew(const struct gkyl_wv_vacuum_einstein_inp *inp)
   vacuum_einstein->eqn.joint_limiter_func =
     inp->rp_type == WV_VACUUM_EINSTEIN_RP_ROE ? roe_limiter : 0;
   vacuum_einstein->eqn.limiter_weights_func = 0;
-  // An equation without a characteristic decomposition has no characteristic speeds.
-  vacuum_einstein->eqn.char_speeds_func = has_char_decomp ? riem_speeds : 0;
   vacuum_einstein->eqn.flux_jac_vec_func = 0;
+  vacuum_einstein->eqn.char_parts_func = has_char_decomp ? char_parts : 0;
   vacuum_einstein->eqn.has_char_waves = inp->rp_type == WV_VACUUM_EINSTEIN_RP_ROE;
   vacuum_einstein->eqn.ref_count = gkyl_ref_count_init(gkyl_vacuum_einstein_free);
   vacuum_einstein->eqn.on_dev =

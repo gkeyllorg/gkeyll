@@ -61,12 +61,15 @@ struct gkyl_wave_prop_inp {
   enum gkyl_wave_split_type split_type; // type of splitting to use
 
   // Whether the geometry of the faces varies across the cells (a map, or the metric of a
-  // spacetime): the second-order correction of the waves of a characteristic solver
-  // (has_char_waves of the equation) then also takes the terms of that variation. They need the
-  // characteristic speeds of the equation (char_speeds_func) and, for an equation with a flux
-  // function, a geometry with one more layer of cells than update_range_ext on the upper side of
-  // the update directions. Without the second-order correction of the solver of the equation
-  // (force_low_order_flux) there are none.
+  // spacetime). The cells of an equation with a flux function are then advanced by the difference
+  // of the fluxes of their two faces (the fluctuations and the flux of the state of the cell
+  // through its own faces), and the second-order correction takes the terms of the variation of
+  // the geometry for every Riemann solver; an equation without a flux function takes these terms
+  // for the waves of a characteristic solver only (has_char_waves of the equation). The terms
+  // need the characteristic fields of the equation (char_parts_func, or flux_jac_vec_func) and,
+  // for an equation with a flux function, a geometry with one more layer of cells than
+  // update_range_ext on the upper side of the update directions. Without the second-order
+  // correction of the solver of the equation (force_low_order_flux) there are no such terms.
   bool is_geom_varying;
   // Whether the ghost cells of the lower and of the upper edge of the grid in each direction hold
   // the mirror image of the cells (a wall) instead of a continuation of the solution. Where the
@@ -74,6 +77,13 @@ struct gkyl_wave_prop_inp {
   // edge take no second-order correction, as the faces of masked cells, so that the wall lets
   // nothing through.
   bool is_wall_edge[GKYL_MAX_DIM][2];
+  // Whether the lower and the upper edge of the grid in each direction are physical boundaries:
+  // the ghost cells beyond them hold what the boundary condition sets and are not cells of the
+  // grid (as those beyond a periodic, a wedge or a mirror edge are). Where the terms of is_geom_varying are
+  // taken for an equation with a flux function, those of a face on such an edge take the flux of
+  // the edge cell through its own faces for both sides: the geometry of the grid ends at the
+  // face of the boundary.
+  bool is_physical_edge[GKYL_MAX_DIM][2];
 
   const struct gkyl_wave_geom *geom; // geometry
   const struct gkyl_comm *comm; // communcator

@@ -68,13 +68,22 @@ ker_cu_wv_maxwell_test(const struct gkyl_wv_eqn *eqn, int *nfail)
       GKYL_CU_CHECK(fabs(flux[m] - fluxes[d][m]) / flux[m] < 1e-14, nfail);
     }
 
-    // check Riemann transform
-    double w1[8], q1[8];
-    eqn->cons_to_riem(eqn, q_local, q_local, w1);
-    eqn->riem_to_cons(eqn, q_local, w1, q1);
+    // check that the characteristic parts of a vector add up to it
+    double parts[64], speeds[8], q1[8] = {0.0};
+    eqn->char_parts_func(eqn, q_local, q_local, parts, speeds);
+    for (int p = 0; p < 8; ++p) {
+      for (int m = 0; m < 8; ++m) {
+        q1[m] += parts[8 * p + m];
+      }
+    }
 
+    // Each part mixes the two members of one pair, (B_n, psi / c), (E_n, c phi), (E_t1, c B_t2)
+    // and (E_t2, c B_t1): the sum of the parts is the vector to round-off in the units of the pair.
+    const int pair[8] = {6, 5, 4, 7, 2, 1, 0, 3};
+    const double unit[8] = {1.0, 1.0, 1.0, 1.0, c, c, c, 1.0 / c};
     for (int m = 0; m < 8; ++m) {
-      GKYL_CU_CHECK(q_local[m] == q1[m], nfail);
+      double size = fmax(fabs(unit[m] * q_local[m]), fabs(unit[pair[m]] * q_local[pair[m]]));
+      GKYL_CU_CHECK(unit[m] * fabs(q_local[m] - q1[m]) <= 1e-15 * size, nfail);
     }
   }
   double q_l[8], q_g[8];

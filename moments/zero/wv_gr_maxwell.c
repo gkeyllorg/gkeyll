@@ -65,6 +65,16 @@ gr_maxwell_flux(const struct gkyl_wv_eqn *eqn, const double *qlocal, double *flu
   gkyl_maxwell_frame_flux(f->lenr, f->shift, f->c_phi, f->c_psi, qlocal, flux);
 }
 
+// Flux of a state through the face the equation was given last (wv_flux_t).
+static void
+gr_maxwell_face_flux(
+  const struct gkyl_wv_eqn *eqn, const struct gkyl_wave_cell_geom *geom, int dir,
+  const double *qlocal, double *flux
+)
+{
+  gr_maxwell_flux(eqn, qlocal, flux);
+}
+
 // Lax waves: two waves of coordinate speeds -+smax. The speeds returned are those the solver maps
 // with s -> lenr s - shift.
 static double
@@ -245,43 +255,6 @@ gr_maxwell_max_speed(const struct gkyl_wv_eqn *eqn, const double *q)
   return gkyl_maxwell_frame_max_speed(f->lenr, f->shift, f->c_phi, f->c_psi);
 }
 
-static inline void
-gr_maxwell_cons_to_riem(
-  const struct gkyl_wv_eqn *eqn, const double *qstate, const double *qin, double *wout
-)
-{
-  gkyl_maxwell_frame_char_amp(1.0, qin, wout);
-}
-
-static inline void
-gr_maxwell_riem_to_cons(
-  const struct gkyl_wv_eqn *eqn, const double *qstate, const double *win, double *qout
-)
-{
-  gkyl_maxwell_frame_char_recomp(1.0, win, qout);
-}
-
-// Speeds of the characteristic fields in the frame of the current face, in the order of the
-// amplitudes of gr_maxwell_cons_to_riem and as the speeds of the waves (the solver maps them with
-// s -> lenr s - shift): the normal pairs move at -+c_psi and -+c_phi through the face, the
-// tangential characteristics at -+lenr - b_n. These are the characteristics of the flux without
-// the transverse shift (gkyl_maxwell_frame.h); gr_maxwell_flux_jac_vec is the product with the
-// whole Jacobian.
-static inline void
-gr_maxwell_riem_speeds(const struct gkyl_wv_eqn *eqn, const double *qlocal, double *speeds)
-{
-  const struct gkyl_maxwell_frame_face *f = &container_of(eqn, struct wv_gr_maxwell, eqn)->face;
-  double lenr = f->lenr, shift_n = f->shift[0];
-  speeds[0] = (-f->c_psi + shift_n) / lenr;
-  speeds[1] = (f->c_psi + shift_n) / lenr;
-  speeds[2] = (-f->c_phi + shift_n) / lenr;
-  speeds[3] = (f->c_phi + shift_n) / lenr;
-  speeds[4] = -1.0;
-  speeds[5] = 1.0;
-  speeds[6] = 1.0;
-  speeds[7] = -1.0;
-}
-
 // Product of the Jacobian of the flux in the frame of the current face with a vector, in the
 // units of the speeds (the solver maps it with lenr and the shift): the flux is linear, so the
 // Jacobian of the flux through the face times the vector is the flux of the vector, with the
@@ -364,9 +337,6 @@ gkyl_wv_gr_maxwell_inew(const struct gkyl_wv_gr_maxwell_inp *inp)
   gr_maxwell->eqn.rotate_to_local_func = gr_maxwell_rot_to_local;
   gr_maxwell->eqn.rotate_to_global_func = gr_maxwell_rot_to_global;
 
-  gr_maxwell->eqn.cons_to_riem = gr_maxwell_cons_to_riem;
-  gr_maxwell->eqn.riem_to_cons = gr_maxwell_riem_to_cons;
-
   gr_maxwell->eqn.wall_bc_func = gr_maxwell_wall;
   gr_maxwell->eqn.no_slip_bc_func = gr_maxwell_wall;
 
@@ -375,11 +345,11 @@ gkyl_wv_gr_maxwell_inew(const struct gkyl_wv_gr_maxwell_inp *inp)
   gr_maxwell->eqn.source_step_func = 0;
 
   gr_maxwell->eqn.set_face_geom_func = gr_maxwell_set_face_geom;
-  gr_maxwell->eqn.flux_func = gr_maxwell_flux;
+  gr_maxwell->eqn.flux_func = gr_maxwell_face_flux;
   gr_maxwell->eqn.joint_limiter_func = 0;
   gr_maxwell->eqn.limiter_weights_func = 0;
-  gr_maxwell->eqn.char_speeds_func = gr_maxwell_riem_speeds;
   gr_maxwell->eqn.flux_jac_vec_func = gr_maxwell_flux_jac_vec;
+  gr_maxwell->eqn.char_parts_func = 0;
   gr_maxwell->eqn.has_char_waves = gr_maxwell->rp_type == GKYL_MAXWELL_FRAME_RP_ROE;
 
   gr_maxwell->eqn.embed_geo = 0;

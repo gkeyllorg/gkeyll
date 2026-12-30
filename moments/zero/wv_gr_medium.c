@@ -3,6 +3,7 @@
 
 #include <gkyl_alloc.h>
 #include <gkyl_alloc_flags_priv.h>
+#include <gkyl_wave_geom.h>
 #include <gkyl_wv_gr_medium.h>
 #include <gkyl_wv_gr_medium_priv.h>
 
@@ -113,24 +114,6 @@ gkyl_gr_medium_flux(double gas_gamma, double kappa, const double q[15], double f
 
   flux[13] = mom;
   flux[14] = (mom * vel) + p;
-}
-
-static inline void
-cons_to_riem(const struct gkyl_wv_eqn *eqn, const double *qstate, const double *qin, double *wout)
-{
-  // TODO: This should use a proper L matrix.
-  for (int i = 0; i < 15; i++) {
-    wout[i] = qin[i];
-  }
-}
-
-static inline void
-riem_to_cons(const struct gkyl_wv_eqn *eqn, const double *qstate, const double *win, double *qout)
-{
-  // TODO: This should use a proper L matrix.
-  for (int i = 0; i < 15; i++) {
-    qout[i] = win[i];
-  }
 }
 
 static void
@@ -252,6 +235,24 @@ flux_jump(const struct gkyl_wv_eqn *eqn, const double *ql, const double *qr, dou
   double amaxr = gkyl_gr_medium_max_abs_speed(gas_gamma, qr);
 
   return fmax(amaxl, amaxr);
+}
+
+// Flux of a state through a face of the grid (wv_flux_t): the flux in the frame of the face times
+// the area of the face per unit area in the computational coordinates.
+static void
+gr_medium_face_flux(
+  const struct gkyl_wv_eqn *eqn, const struct gkyl_wave_cell_geom *geom, int dir,
+  const double *qlocal, double *flux
+)
+{
+  const struct wv_gr_medium *gr_medium = container_of(eqn, struct wv_gr_medium, eqn);
+  double gas_gamma = gr_medium->gas_gamma;
+  double kappa = gr_medium->kappa;
+
+  gkyl_gr_medium_flux(gas_gamma, kappa, qlocal, flux);
+  for (int m = 0; m < 15; m++) {
+    flux[m] *= geom->lenr[dir];
+  }
 }
 
 static bool
@@ -396,9 +397,6 @@ gkyl_wv_gr_medium_inew(const struct gkyl_wv_gr_medium_inp *inp)
 
   gr_medium->eqn.wall_bc_func = gr_medium_wall;
 
-  gr_medium->eqn.cons_to_riem = cons_to_riem;
-  gr_medium->eqn.riem_to_cons = riem_to_cons;
-
   gr_medium->eqn.cons_to_diag = gr_medium_cons_to_diag;
 
   gr_medium->eqn.source_func = gr_medium_source;
@@ -407,11 +405,11 @@ gkyl_wv_gr_medium_inew(const struct gkyl_wv_gr_medium_inp *inp)
   gr_medium->eqn.flags = 0;
   GKYL_CLEAR_CU_ALLOC(gr_medium->eqn.flags);
   gr_medium->eqn.set_face_geom_func = 0;
-  gr_medium->eqn.flux_func = 0;
+  gr_medium->eqn.flux_func = gr_medium_face_flux;
   gr_medium->eqn.joint_limiter_func = 0;
   gr_medium->eqn.limiter_weights_func = 0;
-  gr_medium->eqn.char_speeds_func = 0;
   gr_medium->eqn.flux_jac_vec_func = 0;
+  gr_medium->eqn.char_parts_func = 0;
   gr_medium->eqn.has_char_waves = false;
   gr_medium->eqn.ref_count = gkyl_ref_count_init(gkyl_gr_medium_free);
   gr_medium->eqn.on_dev = &gr_medium->eqn; // On the CPU, the equation object points to itself.

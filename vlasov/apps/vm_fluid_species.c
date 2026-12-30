@@ -3004,7 +3004,7 @@ vm_fluid_species_chart_edge(
   }
 }
 
-// Check the physical edges this rank holds of a fluid with records of the map: the projection on the
+// Check the physical and mirror edges this rank holds of a fluid with records of the map: the projection on the
 // basis of the factor of the evolved state, the Jacobian of the map times the volume element of the
 // chart or of the spacetime (1/rjac at the nodes of the records), must be positive on them, or no
 // positive state has a positive trace there (that of r^2 of the spherical chart on a cell from
@@ -3025,7 +3025,8 @@ vm_fluid_species_check_edges(const struct gkyl_vlasov_app *app, const struct vm_
                                  app->local.lower[d] == app->global.lower[d];
     enum gkyl_topology_edge_type topology = is_upper ? app->topology[d].upper :
                                                        app->topology[d].lower;
-    if (!holds_edge || topology != GKYL_TOPOLOGY_PHYSICAL) {
+    bool takes_bc = topology == GKYL_TOPOLOGY_PHYSICAL || topology == GKYL_TOPOLOGY_MIRROR;
+    if (!holds_edge || !takes_bc) {
       continue;
     }
     struct gkyl_range_iter iter;

@@ -49,10 +49,9 @@ test_iso_euler_basic_ho()
       TEST_CHECK(gkyl_compare(flux[m], fluxes[d][m], 1e-15));
     }
 
-    // check Riemann transform
-    double w1[4], q1[4];
-    iso_euler->cons_to_riem(iso_euler, q_local, q_local, w1);
-    iso_euler->riem_to_cons(iso_euler, q_local, w1, q1);
+    // check that the characteristic parts of a vector add up to it
+    double q1[4];
+    ctest_wv_char_parts_sum(iso_euler, q_local, q_local, q1);
 
     for (int m = 0; m < 4; ++m) {
       TEST_CHECK(gkyl_compare_double(q_local[m], q1[m], 1e-14));
@@ -269,10 +268,10 @@ test_iso_euler_dev()
 }
 #endif
 
-// The characteristic speeds with cons_to_riem and riem_to_cons are the eigen-decomposition of the
-// Jacobian of the flux in the frame of a face: the round trip of a vector, the eigenvector relation
-// of every field and the product of the Jacobian with a vector, against centred differences of the
-// flux, at random states.
+// The parts of a vector in the characteristic fields of a state with their speeds are the
+// eigen-decomposition of the Jacobian of the flux in the frame of a face: the parts add up to the
+// vector, and the eigenvector relation of every part and the product of the Jacobian with the
+// vector hold against centred differences of the flux, at random states.
 static void
 test_iso_euler_char_speeds(void)
 {
@@ -288,10 +287,11 @@ test_iso_euler_char_speeds(void)
     for (int i = 0; i < 4; ++i) {
       vec[i] = ctest_wv_rand_in(&seed, -1.0, 1.0);
     }
-    TEST_CHECK(ctest_wv_char_speeds_round_trip(eqn, q, vec) < 1.0e-12);
+    TEST_CHECK(ctest_wv_char_parts_sum_diff(eqn, q, vec) < 1.0e-12);
     TEST_CHECK(ctest_wv_char_speeds_jac_diff(eqn, 0, 1.0, 0.0, q, vec) < 1.0e-6);
+    TEST_CHECK(ctest_wv_face_flux_diff(eqn, 1.7, q, vec) < 1.0e-10);
     for (int p = 0; p < 4; ++p) {
-      TEST_CHECK(ctest_wv_char_speeds_eig_diff(eqn, 0, 1.0, 0.0, q, p) < 1.0e-6);
+      TEST_CHECK(ctest_wv_char_parts_eig_diff(eqn, 0, 1.0, 0.0, q, vec, p) < 1.0e-6);
     }
   }
   gkyl_wv_eqn_release(eqn);

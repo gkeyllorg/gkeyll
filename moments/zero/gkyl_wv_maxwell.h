@@ -105,3 +105,20 @@ void gkyl_wv_maxwell_absorb_lower_bc(
 void gkyl_wv_maxwell_absorb_upper_bc(
   const struct gkyl_wv_eqn *eqn, double t, int nc, const double *skin, double *ghost, void *ctx
 );
+
+/**
+ * Boundary condition function for a symmetry wall of the Maxwell equations (zero normal E and
+ * zero tangential B on the wall), in the local coordinates of the boundary (normal along x). The
+ * ghost cell holds the mirror image of the skin cell, with E a vector and B a pseudovector: E_x,
+ * B_y, B_z and psi change sign, E_y, E_z, B_x and phi do not.
+ *
+ * @param eqn Maxwell equations object.
+ * @param t Time at which the boundary condition is applied (unused).
+ * @param nc Number of components (8).
+ * @param skin Skin-cell state in local coordinates.
+ * @param ghost Ghost-cell state in local coordinates (output).
+ * @param ctx Unused, may be NULL.
+ */
+void gkyl_wv_maxwell_sym_wall_bc(
+  const struct gkyl_wv_eqn *eqn, double t, int nc, const double *skin, double *ghost, void *ctx
+);

@@ -3,6 +3,7 @@
 #include <gkyl_wv_eqn.h>
 #include <gkyl_wv_advect.h>
 #include <gkyl_wv_advect_priv.h>
+#include "ctest_wv_char_speeds.h"
 
 // Basic structural properties of the linear advection equation object.
 void
@@ -15,6 +16,9 @@ test_advect_basic_roe()
   TEST_CHECK(eqn->num_waves == 1); // Roe is default
   TEST_CHECK(eqn->num_diag == 1);
   TEST_CHECK(eqn->type == GKYL_EQN_ADVECTION);
+  // The object gives neither the parts of a vector in characteristic fields nor the product of
+  // the Jacobian of its flux with a vector.
+  TEST_CHECK(eqn->char_parts_func == 0 && eqn->flux_jac_vec_func == 0);
 
   gkyl_wv_eqn_release(eqn);
 }
@@ -32,6 +36,9 @@ test_advect_basic_lax()
   TEST_CHECK(eqn->num_equations == 1);
   TEST_CHECK(eqn->num_waves == 2); // Lax has 2 waves
   TEST_CHECK(eqn->num_diag == 1);
+  // The object gives neither the parts of a vector in characteristic fields nor the product of
+  // the Jacobian of its flux with a vector.
+  TEST_CHECK(eqn->char_parts_func == 0 && eqn->flux_jac_vec_func == 0);
 
   gkyl_wv_eqn_release(eqn);
 }
@@ -88,20 +95,6 @@ test_advect_rotate()
   gkyl_wv_eqn_release(eqn);
 }
 
-// Riemann variable round-trip (identity here) recovers state.
-void
-test_advect_riem_roundtrip()
-{
-  struct gkyl_wv_eqn *eqn = gkyl_wv_advect_new(2.0, false);
-
-  double qstate[1] = {1.5}, qin[1] = {9.1}, w[1], qout[1];
-  eqn->cons_to_riem(eqn, qstate, qin, w);
-  eqn->riem_to_cons(eqn, qstate, w, qout);
-  TEST_CHECK(gkyl_compare(qout[0], qin[0], 1e-15));
-
-  gkyl_wv_eqn_release(eqn);
-}
-
 // Flux jump must equal F(qr) - F(ql) = a*(qr - ql).
 void
 test_advect_flux_jump()
@@ -114,6 +107,19 @@ test_advect_flux_jump()
 
   TEST_CHECK(gkyl_compare(fjump[0], a * (qr[0] - ql[0]), 1e-14));
   TEST_CHECK(gkyl_compare(maxs, fabs(a), 1e-15));
+
+  gkyl_wv_eqn_release(eqn);
+}
+
+// The flux through a face is the flux of flux_jump times lenr of the face.
+void
+test_advect_face_flux()
+{
+  struct gkyl_wv_eqn *eqn = gkyl_wv_advect_new(1.7, false);
+
+  double q[1] = {2.0}, vec[1] = {1.0};
+  TEST_CHECK(eqn->flux_func != 0);
+  TEST_CHECK(ctest_wv_face_flux_diff(eqn, 1.7, q, vec) < 1.0e-10);
 
   gkyl_wv_eqn_release(eqn);
 }
@@ -245,8 +251,8 @@ TEST_LIST = {
   {"advect_flux", test_advect_flux},
   {"advect_max_speed", test_advect_max_speed},
   {"advect_rotate", test_advect_rotate},
-  {"advect_riem_roundtrip", test_advect_riem_roundtrip},
   {"advect_flux_jump", test_advect_flux_jump},
+  {"advect_face_flux", test_advect_face_flux},
   {"advect_check_inv", test_advect_check_inv},
   {"advect_source", test_advect_source},
   {"advect_cons_to_diag", test_advect_cons_to_diag},

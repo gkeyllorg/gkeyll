@@ -142,20 +142,6 @@ calc_geom_2d(
   calc_geom_2d_from_nodes(dx, xll_p, xlr_p, xul_p, xur_p, mapc2p, ctx, geo);
 }
 
-// Computes 3D geometry
-static double
-vol_tetra(
-  const struct gkyl_vec3 p1, const struct gkyl_vec3 p2, const struct gkyl_vec3 p3,
-  const struct gkyl_vec3 p4
-)
-{
-  struct gkyl_vec3 a = gkyl_vec3_sub(p1, p4);
-  struct gkyl_vec3 b = gkyl_vec3_sub(p2, p4);
-  struct gkyl_vec3 c = gkyl_vec3_sub(p3, p4);
-  double vol = gkyl_vec3_dot(a, gkyl_vec3_cross(b, c)) / 6.;
-  return vol > 0 ? vol : -vol;
-}
-
 /* The order of vertices is assumed to be (l: lower, u: upper):
 [0], lll: (i,   j,   k  ) or (i-0.5, j-0.5, k-0.5)
 [1], ull: (i+1, j,   k  ) or (i+0.5, j-0.5, k-0.5)
@@ -182,16 +168,45 @@ vol_tetra(
 static double
 vol_hexa(const struct gkyl_vec3 *verts)
 {
-  // split the hexahedron into five tetrahedrons and add up their volumes
-  // FIXME does this handle bad hexahedrons?
-  double vol = 0;
-  vol += vol_tetra(verts[1], verts[5], verts[4], verts[6]);
-  vol += vol_tetra(verts[7], verts[4], verts[6], verts[3]);
-  vol += vol_tetra(verts[4], verts[0], verts[1], verts[3]);
-  vol += vol_tetra(verts[6], verts[1], verts[3], verts[4]);
-  vol += vol_tetra(verts[1], verts[2], verts[6], verts[3]);
-
-  return vol;
+  // Volume of the trilinear hexahedron, the solid bounded by the bilinear faces through the four
+  // vertices of each face: the Jacobian determinant of the trilinear map of the unit cube is of
+  // degree at most two in each coordinate, so two Gauss-Legendre nodes per coordinate integrate it
+  // exactly. The tangent along each coordinate is interpolated from the four edges along it, as
+  // the first edge plus differences of edges: for a parallelepiped it is that edge to the bit.
+  const int corner[2][2][2] = {{{0, 4}, {3, 7}}, {{1, 5}, {2, 6}}}; // corner[a][b][c]
+  const double node[2] = {0.5 - 0.5 / sqrt(3.0), 0.5 + 0.5 / sqrt(3.0)};
+  // edge[d][j][k]: the edge along the coordinate d at the corners (j, k) of the other two
+  // coordinates, in their cyclic order.
+  struct gkyl_vec3 edge[3][2][2];
+  for (int j = 0; j < 2; ++j) {
+    for (int k = 0; k < 2; ++k) {
+      edge[0][j][k] = gkyl_vec3_sub(verts[corner[1][j][k]], verts[corner[0][j][k]]);
+      edge[1][j][k] = gkyl_vec3_sub(verts[corner[k][1][j]], verts[corner[k][0][j]]);
+      edge[2][j][k] = gkyl_vec3_sub(verts[corner[j][k][1]], verts[corner[j][k][0]]);
+    }
+  }
+  double vol = 0.0;
+  for (int na = 0; na < 2; ++na) {
+    for (int nb = 0; nb < 2; ++nb) {
+      for (int nc = 0; nc < 2; ++nc) {
+        double s[3] = {node[na], node[nb], node[nc]}, jac[3][3];
+        for (int d = 0; d < 3; ++d) {
+          double sj = s[(d + 1) % 3], sk = s[(d + 2) % 3];
+          for (int m = 0; m < 3; ++m) {
+            double e00 = edge[d][0][0].x[m], e10 = edge[d][1][0].x[m];
+            double e01 = edge[d][0][1].x[m], e11 = edge[d][1][1].x[m];
+            jac[d][m] =
+              e00 + sj * (e10 - e00) + sk * (e01 - e00) + sj * sk * ((e11 - e10) - (e01 - e00));
+          }
+        }
+        double det = jac[0][0] * (jac[1][1] * jac[2][2] - jac[1][2] * jac[2][1]) -
+                     jac[0][1] * (jac[1][0] * jac[2][2] - jac[1][2] * jac[2][0]) +
+                     jac[0][2] * (jac[1][0] * jac[2][1] - jac[1][1] * jac[2][0]);
+        vol += 0.125 * det;
+      }
+    }
+  }
+  return fabs(vol);
 }
 
 static inline double

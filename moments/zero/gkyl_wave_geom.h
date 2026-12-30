@@ -29,6 +29,11 @@ struct gkyl_wave_geom_inp {
   struct gkyl_range *range; // Range on which geometry should be constructed.
   evalf_t mapc2p; // Mapping from computational to physical space (NULL for none).
   void *ctx; // Context for use in mapping.
+  // Mirror edges of the grid (lower and upper edge of each direction): the position of a point
+  // beyond such an edge is the mirror image, across the plane of the edge, of the position mapc2p
+  // gives its mirror image in the computational coordinate of the edge. mapc2p is not evaluated
+  // beyond a mirror edge, which it must map to a plane.
+  bool is_mirror_edge[GKYL_MAX_CDIM][2];
   // Spacetime whose metric at the centre of each face sets the frame of the face (NULL for flat
   // space): norm, tau1 and tau2 become orthonormal in the spatial metric, lenr gains the factor
   // lapse sqrt(gamma^ij n_i n_j), and shift is set. Its coordinates are the physical ones.

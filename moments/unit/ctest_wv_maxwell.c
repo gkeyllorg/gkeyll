@@ -66,21 +66,28 @@ test_maxwell_basic_ho()
       TEST_CHECK(gkyl_compare(flux[m], fluxes[d][m], 1e-15));
     }
 
-    // check Riemann transform
-    double w1[8], q1[8];
-    maxwell->cons_to_riem(maxwell, q_local, q_local, w1);
-    maxwell->riem_to_cons(maxwell, q_local, w1, q1);
+    // check the characteristic parts of a vector: each is the vector of one characteristic
+    // amplitude of gkyl_maxwell_frame_char_amp, and they add up to the vector
+    double parts[64], speeds[8], q1[8] = {0.0}, w_ref[8];
+    maxwell->char_parts_func(maxwell, q_local, q_local, parts, speeds);
+    gkyl_maxwell_frame_char_amp(c, q_local, w_ref);
+    for (int p = 0; p < 8; ++p) {
+      double amp[8] = {0.0}, part_ref[8];
+      amp[p] = w_ref[p];
+      gkyl_maxwell_frame_char_recomp(c, amp, part_ref);
+      for (int m = 0; m < 8; ++m) {
+        TEST_CHECK(gkyl_compare_double(part_ref[m], parts[8 * p + m], 1e-14));
+        q1[m] += parts[8 * p + m];
+      }
+    }
 
     // Each amplitude mixes the two members of one pair, (B_n, psi / c), (E_n, c phi), (E_t1, c B_t2)
-    // and (E_t2, c B_t1): the round trip is to round-off in the units of the pair.
-    double w_ref[8];
-    gkyl_maxwell_frame_char_amp(c, q_local, w_ref);
+    // and (E_t2, c B_t1): the sum of the parts is the vector to round-off in the units of the pair.
     const int pair[8] = {6, 5, 4, 7, 2, 1, 0, 3};
     const double unit[8] = {1.0, 1.0, 1.0, 1.0, c, c, c, 1.0 / c};
     for (int m = 0; m < 8; ++m) {
       double size = fmax(fabs(unit[m] * q_local[m]), fabs(unit[pair[m]] * q_local[pair[m]]));
       TEST_CHECK(unit[m] * fabs(q_local[m] - q1[m]) <= 1e-15 * size);
-      TEST_CHECK(gkyl_compare_double(w_ref[m], w1[m], 1e-14));
     }
   }
 
@@ -235,10 +242,10 @@ test_wv_maxwell_dev()
 
 #endif
 
-// The characteristic speeds with cons_to_riem and riem_to_cons are the eigen-decomposition of the
-// Jacobian of the flux in the frame of a face: the round trip of a vector, the eigenvector relation
-// of every field and the product of the Jacobian with a vector, against centred differences of the
-// flux, at random states.
+// The parts of a vector in the characteristic fields of a state with their speeds are the
+// eigen-decomposition of the Jacobian of the flux in the frame of a face: the parts add up to the
+// vector, and the eigenvector relation of every part and the product of the Jacobian with the
+// vector hold against centred differences of the flux, at random states.
 static void
 test_maxwell_char_speeds(void)
 {
@@ -254,10 +261,11 @@ test_maxwell_char_speeds(void)
     for (int i = 0; i < 8; ++i) {
       vec[i] = ctest_wv_rand_in(&seed, -1.0, 1.0);
     }
-    TEST_CHECK(ctest_wv_char_speeds_round_trip(eqn, q, vec) < 1.0e-12);
+    TEST_CHECK(ctest_wv_char_parts_sum_diff(eqn, q, vec) < 1.0e-12);
     TEST_CHECK(ctest_wv_char_speeds_jac_diff(eqn, 0, 1.0, 0.0, q, vec) < 1.0e-6);
+    TEST_CHECK(ctest_wv_face_flux_diff(eqn, 1.7, q, vec) < 1.0e-10);
     for (int p = 0; p < 8; ++p) {
-      TEST_CHECK(ctest_wv_char_speeds_eig_diff(eqn, 0, 1.0, 0.0, q, p) < 1.0e-6);
+      TEST_CHECK(ctest_wv_char_parts_eig_diff(eqn, 0, 1.0, 0.0, q, vec, p) < 1.0e-6);
     }
   }
   gkyl_wv_eqn_release(eqn);

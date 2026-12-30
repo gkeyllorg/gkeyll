@@ -3,6 +3,7 @@
 
 #include <gkyl_alloc.h>
 #include <gkyl_alloc_flags_priv.h>
+#include <gkyl_wave_geom.h>
 #include <gkyl_wv_euler_rgfm.h>
 #include <gkyl_wv_euler_rgfm_priv.h>
 
@@ -151,30 +152,6 @@ gkyl_euler_rgfm_flux(int num_species, double *gas_gamma_s, const double *q, doub
   gkyl_free(v);
   gkyl_free(level_set_s);
   gkyl_free(rho_s);
-}
-
-static inline void
-cons_to_riem(const struct gkyl_wv_eqn *eqn, const double *qstate, const double *qin, double *wout)
-{
-  const struct wv_euler_rgfm *euler_rgfm = container_of(eqn, struct wv_euler_rgfm, eqn);
-  int num_species = euler_rgfm->num_species;
-
-  // TODO: This should use a proper L matrix.
-  for (int i = 0; i < 5 + (2 * num_species); i++) {
-    wout[i] = qin[i];
-  }
-}
-
-static inline void
-riem_to_cons(const struct gkyl_wv_eqn *eqn, const double *qstate, const double *win, double *qout)
-{
-  const struct wv_euler_rgfm *euler_rgfm = container_of(eqn, struct wv_euler_rgfm, eqn);
-  int num_species = euler_rgfm->num_species;
-
-  // TODO: This should use a proper L matrix.
-  for (int i = 0; i < 5 + (2 * num_species); i++) {
-    qout[i] = win[i];
-  }
 }
 
 static void
@@ -346,6 +323,24 @@ flux_jump(const struct gkyl_wv_eqn *eqn, const double *ql, const double *qr, dou
   return fmax(amaxl, amaxr);
 }
 
+// Flux of a state through a face of the grid (wv_flux_t): the flux in the frame of the face times
+// the area of the face per unit area in the computational coordinates.
+static void
+euler_rgfm_face_flux(
+  const struct gkyl_wv_eqn *eqn, const struct gkyl_wave_cell_geom *geom, int dir,
+  const double *qlocal, double *flux
+)
+{
+  const struct wv_euler_rgfm *euler_rgfm = container_of(eqn, struct wv_euler_rgfm, eqn);
+  int num_species = euler_rgfm->num_species;
+  double *gas_gamma_s = euler_rgfm->gas_gamma_s;
+
+  gkyl_euler_rgfm_flux(num_species, gas_gamma_s, qlocal, flux);
+  for (int m = 0; m < 5 + (2 * num_species); m++) {
+    flux[m] *= geom->lenr[dir];
+  }
+}
+
 static bool
 check_inv(const struct gkyl_wv_eqn *eqn, const double *q)
 {
@@ -469,9 +464,6 @@ gkyl_wv_euler_rgfm_inew(const struct gkyl_wv_euler_rgfm_inp *inp)
   euler_rgfm->eqn.wall_bc_func = euler_rgfm_wall;
   euler_rgfm->eqn.no_slip_bc_func = euler_rgfm_no_slip;
 
-  euler_rgfm->eqn.cons_to_riem = cons_to_riem;
-  euler_rgfm->eqn.riem_to_cons = riem_to_cons;
-
   euler_rgfm->eqn.cons_to_diag = euler_rgfm_cons_to_diag;
 
   euler_rgfm->eqn.source_func = euler_rgfm_source;
@@ -480,11 +472,11 @@ gkyl_wv_euler_rgfm_inew(const struct gkyl_wv_euler_rgfm_inp *inp)
   euler_rgfm->eqn.flags = 0;
   GKYL_CLEAR_CU_ALLOC(euler_rgfm->eqn.flags);
   euler_rgfm->eqn.set_face_geom_func = 0;
-  euler_rgfm->eqn.flux_func = 0;
+  euler_rgfm->eqn.flux_func = euler_rgfm_face_flux;
   euler_rgfm->eqn.joint_limiter_func = 0;
   euler_rgfm->eqn.limiter_weights_func = 0;
-  euler_rgfm->eqn.char_speeds_func = 0;
   euler_rgfm->eqn.flux_jac_vec_func = 0;
+  euler_rgfm->eqn.char_parts_func = 0;
   euler_rgfm->eqn.has_char_waves = false;
   euler_rgfm->eqn.ref_count = gkyl_ref_count_init(gkyl_euler_rgfm_free);
   euler_rgfm->eqn.on_dev = &euler_rgfm->eqn; // On the CPU, the equation object points ot itself.

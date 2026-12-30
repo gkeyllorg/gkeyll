@@ -114,9 +114,6 @@ gkyl_wv_maxwell_inew(const struct gkyl_wv_maxwell_inp *inp)
   maxwell->eqn.wall_bc_func = maxwell_wall;
   maxwell->eqn.no_slip_bc_func = maxwell_no_slip;
 
-  maxwell->eqn.cons_to_riem = cons_to_riem;
-  maxwell->eqn.riem_to_cons = riem_to_cons;
-
   maxwell->eqn.cons_to_diag = maxwell_cons_to_diag;
 
   maxwell->eqn.source_func = maxwell_source;
@@ -125,11 +122,11 @@ gkyl_wv_maxwell_inew(const struct gkyl_wv_maxwell_inp *inp)
   maxwell->eqn.flags = 0;
   GKYL_CLEAR_CU_ALLOC(maxwell->eqn.flags);
   maxwell->eqn.set_face_geom_func = 0;
-  maxwell->eqn.flux_func = 0;
+  maxwell->eqn.flux_func = maxwell_face_flux;
   maxwell->eqn.joint_limiter_func = 0;
   maxwell->eqn.limiter_weights_func = 0;
-  maxwell->eqn.char_speeds_func = riem_speeds;
   maxwell->eqn.flux_jac_vec_func = 0;
+  maxwell->eqn.char_parts_func = maxwell_char_parts;
   maxwell->eqn.has_char_waves = rp_type == GKYL_MAXWELL_FRAME_RP_ROE;
   maxwell->eqn.ref_count = gkyl_ref_count_init(gkyl_wv_maxwell_free);
   maxwell->eqn.on_dev = &maxwell->eqn; // On the CPU, the equation object points to itself.
@@ -189,4 +186,24 @@ gkyl_wv_maxwell_absorb_upper_bc(
 {
   const struct wv_maxwell *maxwell = container_of(eqn, struct wv_maxwell, eqn);
   maxwell_absorb(maxwell->c, 1.0, skin, ghost);
+}
+
+void
+gkyl_wv_maxwell_sym_wall_bc(
+  const struct gkyl_wv_eqn *eqn, double t, int nc, const double *skin, double *ghost, void *ctx
+)
+{
+  // Zero normal for the electric field.
+  ghost[0] = -skin[0];
+  ghost[1] = skin[1];
+  ghost[2] = skin[2];
+
+  // Zero tangent for the magnetic field.
+  ghost[3] = skin[3];
+  ghost[4] = -skin[4];
+  ghost[5] = -skin[5];
+
+  // Correction potentials.
+  ghost[6] = skin[6];
+  ghost[7] = -skin[7];
 }

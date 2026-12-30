@@ -73,12 +73,15 @@ static const struct gkyl_str_int_pair field_bcs[] = {
 };
 
 // Kinds of the edges of the grid -> enum map.
-static const struct gkyl_str_int_pair topology_edges[] = {{"Physical", GKYL_TOPOLOGY_PHYSICAL},
-                                                          {"Periodic", GKYL_TOPOLOGY_PERIODIC},
-                                                          {"Wedge", GKYL_TOPOLOGY_WEDGE},
-                                                          {"Axis", GKYL_TOPOLOGY_AXIS},
-                                                          {"Origin", GKYL_TOPOLOGY_ORIGIN},
-                                                          {0, 0}};
+static const struct gkyl_str_int_pair topology_edges[] = {
+  {"Physical", GKYL_TOPOLOGY_PHYSICAL},
+  {"Periodic", GKYL_TOPOLOGY_PERIODIC},
+  {"Wedge", GKYL_TOPOLOGY_WEDGE},
+  {"Axis", GKYL_TOPOLOGY_AXIS},
+  {"Origin", GKYL_TOPOLOGY_ORIGIN},
+  {"Mirror", GKYL_TOPOLOGY_MIRROR},
+  {0, 0}
+};
 
 // Stationary states of a stationary spacetime -> enum map.
 static const struct gkyl_str_int_pair stationary_states[] = {
@@ -969,7 +972,8 @@ gkyl_lw_get_bc_types(lua_State *L, const char *block, const char *key, int *lowe
       luaL_error(
         L,
         "%s: \"%s\" must be { lower = { type = ... }, upper = { type = ... } }, with a side for "
-        "each physical edge of the direction (see the topology of the geometry) and no other!",
+        "each physical or mirror edge of the direction (see the topology of the geometry) and no "
+        "other!",
         block, key
       );
     }

@@ -18,46 +18,6 @@ struct wv_vacuum_einstein {
 };
 
 /**
-* Compute Riemann variables given the conserved variables: the characteristic amplitudes of
-* gkyl_vacuum_einstein_frame_char_amp at the coefficients of qstate, both in the frame of a face; the
-* vector itself if qstate is excised.
-*
-* @param eqn Base equation object.
-* @param qstate Current state vector.
-* @param qin Conserved variable vector (input).
-* @param wout Riemann variable vector (output).
-*/
-GKYL_CU_D static inline void cons_to_riem(
-  const struct gkyl_wv_eqn *eqn, const double *qstate, const double *qin, double *wout
-);
-
-/**
-* Compute conserved variables given the Riemann variables (the inverse of cons_to_riem).
-*
-* @param eqn Base equation object.
-* @param qstate Current state vector.
-* @param win Riemann variable vector (input).
-* @param qout Conserved variable vector (output).
-*/
-GKYL_CU_D static inline void riem_to_cons(
-  const struct gkyl_wv_eqn *eqn, const double *qstate, const double *win, double *qout
-);
-
-/**
-* Riemann variables equal to the conserved variables, for the systems without a characteristic
-* decomposition (geodesic slicing, or the Gamma-driver with shift_driver_c outside (0, 1)); the
-* inverse is the same map.
-*
-* @param eqn Base equation object.
-* @param qstate Current state vector.
-* @param qin Conserved variable vector (input).
-* @param wout Riemann variable vector (output).
-*/
-GKYL_CU_D static inline void cons_to_riem_identity(
-  const struct gkyl_wv_eqn *eqn, const double *qstate, const double *qin, double *wout
-);
-
-/**
 * Boundary condition function for applying wall boundary conditions for the vacuum Einstein equations using the Bona-Masso formalism.
 *
 * @param eqn Base equation object.

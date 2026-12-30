@@ -1,6 +1,7 @@
 #include <math.h>
 
 #include <gkyl_alloc.h>
+#include <gkyl_wave_geom.h>
 #include <gkyl_wv_coldfluid.h>
 
 #define RHOU 1
@@ -40,23 +41,6 @@ coldfluid_free(const struct gkyl_ref_count *ref)
   struct gkyl_wv_eqn *base = container_of(ref, struct gkyl_wv_eqn, ref_count);
   struct wv_coldfluid *coldfluid = container_of(base, struct wv_coldfluid, eqn);
   gkyl_free(coldfluid);
-}
-
-static inline void
-cons_to_riem(const struct gkyl_wv_eqn *eqn, const double *qstate, const double *qin, double *wout)
-{
-  // TODO: this should use proper L matrix
-  for (int i = 0; i < 4; ++i) {
-    wout[i] = qin[i];
-  }
-}
-static inline void
-riem_to_cons(const struct gkyl_wv_eqn *eqn, const double *qstate, const double *win, double *qout)
-{
-  // TODO: this should use proper L matrix
-  for (int i = 0; i < 4; ++i) {
-    qout[i] = win[i];
-  }
 }
 
 static inline void
@@ -214,6 +198,20 @@ flux_jump(const struct gkyl_wv_eqn *eqn, const double *ql, const double *qr, dou
   return fmax(amaxl, amaxr);
 }
 
+// Flux of a state through a face of the grid (wv_flux_t): the flux in the frame of the face times
+// the area of the face per unit area in the computational coordinates.
+static void
+coldfluid_face_flux(
+  const struct gkyl_wv_eqn *eqn, const struct gkyl_wave_cell_geom *geom, int dir,
+  const double *qlocal, double *flux
+)
+{
+  coldfluid_flux(qlocal, flux);
+  for (int m = 0; m < 4; m++) {
+    flux[m] *= geom->lenr[dir];
+  }
+}
+
 static bool
 check_inv(const struct gkyl_wv_eqn *eqn, const double *q)
 {
@@ -255,9 +253,6 @@ gkyl_wv_coldfluid_new(void)
   coldfluid->eqn.rotate_to_local_func = rot_to_local;
   coldfluid->eqn.rotate_to_global_func = rot_to_global;
 
-  coldfluid->eqn.cons_to_riem = cons_to_riem;
-  coldfluid->eqn.riem_to_cons = riem_to_cons;
-
   coldfluid->eqn.cons_to_diag = coldfluid_cons_to_diag;
 
   coldfluid->eqn.source_func = coldfluid_source;
@@ -265,12 +260,12 @@ gkyl_wv_coldfluid_new(void)
 
   coldfluid->eqn.set_face_geom_func = 0;
 
-  coldfluid->eqn.flux_func = 0;
+  coldfluid->eqn.flux_func = coldfluid_face_flux;
 
   coldfluid->eqn.joint_limiter_func = 0;
   coldfluid->eqn.limiter_weights_func = 0;
-  coldfluid->eqn.char_speeds_func = 0;
   coldfluid->eqn.flux_jac_vec_func = 0;
+  coldfluid->eqn.char_parts_func = 0;
   coldfluid->eqn.has_char_waves = false;
 
   coldfluid->eqn.ref_count = gkyl_ref_count_init(coldfluid_free);

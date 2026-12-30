@@ -3,6 +3,7 @@
 #include <gkyl_util.h>
 #include <gkyl_wv_iso_euler_mixture.h>
 #include <gkyl_wv_iso_euler_mixture_priv.h>
+#include "ctest_wv_char_speeds.h"
 
 void
 test_iso_euler_mixture_twocomponent_basic_ho()
@@ -18,6 +19,9 @@ test_iso_euler_mixture_twocomponent_basic_ho()
 
   TEST_CHECK(iso_euler_mixture->num_equations == 7);
   TEST_CHECK(iso_euler_mixture->num_waves == 2);
+  // The object gives neither the parts of a vector in characteristic fields nor the product of
+  // the Jacobian of its flux with a vector.
+  TEST_CHECK(iso_euler_mixture->char_parts_func == 0 && iso_euler_mixture->flux_jac_vec_func == 0);
 
   double alpha1 = 0.75, rho1 = 1.0, rho2 = 2.0, vx_total = 0.1, vy_total = 0.2, vz_total = 0.3;
   double rho_total = (alpha1 * rho1) + ((1.0 - alpha1) * rho2);
@@ -82,15 +86,12 @@ test_iso_euler_mixture_twocomponent_basic_ho()
     for (int i = 0; i < 7; i++) {
       TEST_CHECK(gkyl_compare(q[i], q_g[i], 1e-16));
     }
-
-    double w1[7], q1[7];
-    iso_euler_mixture->cons_to_riem(iso_euler_mixture, q_local, q_local, w1);
-    iso_euler_mixture->riem_to_cons(iso_euler_mixture, q_local, w1, q1);
-
-    for (int i = 0; i < 7; i++) {
-      TEST_CHECK(gkyl_compare(q_local[i], q1[i], 1e-16));
-    }
   }
+
+  // The flux through a face is the flux of flux_jump times lenr of the face.
+  double vec[7] = {0.3, -0.2, 0.5, 0.1, 0.2, 0.1, -0.1};
+  TEST_CHECK(iso_euler_mixture->flux_func != 0);
+  TEST_CHECK(ctest_wv_face_flux_diff(iso_euler_mixture, 1.7, q, vec) < 1.0e-10);
 
   gkyl_wv_eqn_release(iso_euler_mixture);
   gkyl_free(vt_s);
@@ -112,6 +113,9 @@ test_iso_euler_mixture_threecomponent_basic_ho()
 
   TEST_CHECK(iso_euler_mixture->num_equations == 9);
   TEST_CHECK(iso_euler_mixture->num_waves == 2);
+  // The object gives neither the parts of a vector in characteristic fields nor the product of
+  // the Jacobian of its flux with a vector.
+  TEST_CHECK(iso_euler_mixture->char_parts_func == 0 && iso_euler_mixture->flux_jac_vec_func == 0);
 
   double alpha1 = 0.5, alpha2 = 0.3, rho1 = 1.0, rho2 = 2.0, rho3 = 3.0, vx_total = 0.1,
          vy_total = 0.2, vz_total = 0.3;
@@ -188,14 +192,6 @@ test_iso_euler_mixture_threecomponent_basic_ho()
 
     for (int i = 0; i < 9; i++) {
       TEST_CHECK(gkyl_compare(q[i], q_g[i], 1e-16));
-    }
-
-    double w1[9], q1[9];
-    iso_euler_mixture->cons_to_riem(iso_euler_mixture, q_local, q_local, w1);
-    iso_euler_mixture->riem_to_cons(iso_euler_mixture, q_local, w1, q1);
-
-    for (int i = 0; i < 9; i++) {
-      TEST_CHECK(gkyl_compare(q_local[i], q1[i], 1e-16));
     }
   }
 

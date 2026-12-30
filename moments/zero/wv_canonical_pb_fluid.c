@@ -58,8 +58,8 @@ gkyl_wv_can_pb_hasegawa_mima_new()
   can_pb_hasegawa_mima->eqn.flux_func = 0;
   can_pb_hasegawa_mima->eqn.joint_limiter_func = 0;
   can_pb_hasegawa_mima->eqn.limiter_weights_func = 0;
-  can_pb_hasegawa_mima->eqn.char_speeds_func = 0;
   can_pb_hasegawa_mima->eqn.flux_jac_vec_func = 0;
+  can_pb_hasegawa_mima->eqn.char_parts_func = 0;
   can_pb_hasegawa_mima->eqn.has_char_waves = false;
   can_pb_hasegawa_mima->eqn.ref_count = gkyl_ref_count_init(gkyl_wv_can_pb_hasegawa_mima_free);
   can_pb_hasegawa_mima->eqn.on_dev = &can_pb_hasegawa_mima->eqn; // CPU eqn obj points to itself

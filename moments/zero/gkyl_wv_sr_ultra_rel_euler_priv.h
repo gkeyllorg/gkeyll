@@ -9,6 +9,7 @@
 #include <float.h>
 #include <math.h>
 
+#include <gkyl_wave_geom.h>
 #include <gkyl_wv_eqn.h>
 #include <gkyl_wv_sr_ultra_rel_euler.h>
 
@@ -819,6 +820,23 @@ sr_ultra_rel_euler_flux_jump(
   return fmax(fmax(fabs(lam[0]), fabs(lam[1])), fmax(fabs(lam[2]), fabs(lam[3])));
 }
 
+// Flux of a state through a face of the grid (wv_flux_t): the flux in the frame of the face times
+// the area of the face per unit area in the computational coordinates.
+GKYL_CU_DH static inline void
+sr_ultra_rel_euler_face_flux(
+  const struct gkyl_wv_eqn *eqn, const struct gkyl_wave_cell_geom *geom, int dir,
+  const double *qlocal, double *flux
+)
+{
+  const struct wv_sr_ultra_rel_euler *wv = container_of(eqn, struct wv_sr_ultra_rel_euler, eqn);
+  struct sr_ultra_rel_euler_prim prim;
+  sr_ultra_rel_euler_prim_vars(wv->gas_gamma, qlocal, &prim);
+  sr_ultra_rel_euler_flux(qlocal, &prim, flux);
+  for (int i = 0; i < 4; ++i) {
+    flux[i] *= geom->lenr[dir];
+  }
+}
+
 GKYL_CU_DH static bool
 sr_ultra_rel_euler_check_inv(const struct gkyl_wv_eqn *eqn, const double *q)
 {
@@ -904,40 +922,25 @@ sr_ultra_rel_euler_no_slip(
   ghost[3] = -skin[3];
 }
 
-// Characteristic amplitudes of a vector at a state, both in the frame of a face (x along the
-// normal): those of sr_ultra_rel_euler_char_amp at the eigensystem of the primitive variables of
-// qstate.
+// Parts of a vector in the characteristic fields of a state and the speeds of the fields
+// (wv_char_parts_t), from one evaluation of the eigensystem.
 GKYL_CU_DH static inline void
-sr_ultra_rel_euler_cons_to_riem(
-  const struct gkyl_wv_eqn *eqn, const double *qstate, const double *qin, double *wout
+sr_ultra_rel_euler_char_parts(
+  const struct gkyl_wv_eqn *eqn, const double *qstate, const double *vlocal, double *parts,
+  double *speeds
 )
 {
   const struct wv_sr_ultra_rel_euler *wv = container_of(eqn, struct wv_sr_ultra_rel_euler, eqn);
   struct sr_ultra_rel_euler_eig eig;
   sr_ultra_rel_euler_eig_state(wv->gas_gamma, qstate, &eig);
-  sr_ultra_rel_euler_char_amp(&eig, qin, wout);
-}
-
-// Vector from its characteristic amplitudes at a state (inverse of
-// sr_ultra_rel_euler_cons_to_riem).
-GKYL_CU_DH static inline void
-sr_ultra_rel_euler_riem_to_cons(
-  const struct gkyl_wv_eqn *eqn, const double *qstate, const double *win, double *qout
-)
-{
-  const struct wv_sr_ultra_rel_euler *wv = container_of(eqn, struct wv_sr_ultra_rel_euler, eqn);
-  struct sr_ultra_rel_euler_eig eig;
-  sr_ultra_rel_euler_eig_state(wv->gas_gamma, qstate, &eig);
-  sr_ultra_rel_euler_char_recomp(&eig, win, qout);
-}
-
-// Speeds of the characteristic fields of a state in the frame of a face, in the order of the
-// amplitudes of sr_ultra_rel_euler_cons_to_riem.
-GKYL_CU_DH static inline void
-sr_ultra_rel_euler_riem_speeds(const struct gkyl_wv_eqn *eqn, const double *qlocal, double *speeds)
-{
-  const struct wv_sr_ultra_rel_euler *wv = container_of(eqn, struct wv_sr_ultra_rel_euler, eqn);
-  struct sr_ultra_rel_euler_eig eig;
-  sr_ultra_rel_euler_eig_state(wv->gas_gamma, qlocal, &eig);
+  double amp[4], unit[4];
+  sr_ultra_rel_euler_char_amp(&eig, vlocal, amp);
+  for (int p = 0; p < 4; ++p) {
+    for (int m = 0; m < 4; ++m) {
+      unit[m] = 0.0;
+    }
+    unit[p] = amp[p];
+    sr_ultra_rel_euler_char_recomp(&eig, unit, &parts[p * 4]);
+  }
   sr_ultra_rel_euler_char_speeds(&eig, speeds);
 }

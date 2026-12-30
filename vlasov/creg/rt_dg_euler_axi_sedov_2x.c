@@ -233,7 +233,7 @@ main(int argc, char **argv)
         .topology =
           {
             {.lower = GKYL_TOPOLOGY_PHYSICAL, .upper = GKYL_TOPOLOGY_PHYSICAL},
-            {.lower = GKYL_TOPOLOGY_PHYSICAL, .upper = GKYL_TOPOLOGY_PHYSICAL},
+            {.lower = GKYL_TOPOLOGY_MIRROR, .upper = GKYL_TOPOLOGY_MIRROR},
           },
       },
 

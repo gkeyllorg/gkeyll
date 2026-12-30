@@ -7,6 +7,8 @@
 
 #include <gkyl_array_reduce.h>
 #include <gkyl_null_comm.h>
+#include <gkyl_wv_apply_bc.h>
+#include <gkyl_wv_maxwell.h>
 #include <gkyl_wv_vacuum_einstein.h>
 
 #include "ctest_wave_prop_blocks.h"
@@ -176,96 +178,453 @@ wavy_mapc2p(double t, const double *zc, double *xp, void *ctx)
   xp[1] = zc[1] * (1.0 + 0.2 * sin(2.0 * M_PI * zc[0]));
 }
 
-// The terms of the variation of the geometry go to the waves of a characteristic solver only: on
-// a mapped grid the update of the Euler equations with the Roe flux changes when the solver is
-// told that the geometry varies, and the updates with the HLL and Lax fluxes stay the same to the
-// bit.
+// The same map on the unit square, and another one beyond the edges of x.
 static void
-test_geom_terms_char_waves(void)
+wavy_mapc2p_beyond(double t, const double *zc, double *xp, void *ctx)
 {
-  int nx = 16, ny = 8;
-  double gas_gamma = 1.4;
-  struct gkyl_rect_grid grid;
-  gkyl_rect_grid_init(&grid, 2, (double[]){0.0, 0.0}, (double[]){1.0, 1.0}, (int[]){nx, ny});
-  struct gkyl_range range, range_ext;
-  gkyl_create_grid_ranges(&grid, (int[]){2, 2}, &range_ext, &range);
-  struct gkyl_wave_geom *geom = gkyl_wave_geom_new(&grid, &range_ext, wavy_mapc2p, 0, false);
+  double out = zc[0] < 0.0 ? zc[0] : (zc[0] > 1.0 ? zc[0] - 1.0 : 0.0);
+  xp[0] = zc[0] + 2.0 * out * fabs(out);
+  xp[1] = zc[1] * (1.0 + 0.2 * sin(2.0 * M_PI * zc[0]) + 3.0 * out * out);
+}
 
-  struct gkyl_array *q = gkyl_array_new(GKYL_DOUBLE, 5, range_ext.volume);
+// Smooth periodic state of the Euler equations on the unit square.
+static void
+smooth_euler_state(double gas_gamma, const double *xc, double *qc)
+{
+  double rho = 1.0 + 0.2 * sin(2.0 * M_PI * xc[0]) * cos(2.0 * M_PI * xc[1]);
+  double pr = 1.0 + 0.1 * cos(2.0 * M_PI * xc[0]);
+  double vel[3] = {
+    0.3 + 0.1 * cos(2.0 * M_PI * xc[0]) + 0.05 * sin(2.0 * M_PI * xc[1]),
+    0.2 * cos(2.0 * M_PI * xc[0]), 0.1
+  };
+  qc[0] = rho;
+  for (int i = 0; i < 3; ++i) {
+    qc[1 + i] = rho * vel[i];
+  }
+  qc[4] =
+    pr / (gas_gamma - 1.0) + 0.5 * rho * (vel[0] * vel[0] + vel[1] * vel[1] + vel[2] * vel[2]);
+}
+
+// One sweep along x of the Euler equations on a grid of the unit square, mapped by mapc2p (0 for
+// none), from the smooth state: the update with (index 0) and without (index 1) the flag of a
+// geometry that varies, for the Roe, HLL and Lax fluxes, with the edges of x as physical boundaries
+// if is_physical_edge. Returns the geometry, whose range has one more layer of cells on the upper
+// side of x than the extended range.
+static struct gkyl_wave_geom *
+euler_sweeps(
+  evalf_t mapc2p, bool is_physical_edge, const struct gkyl_rect_grid *grid,
+  const struct gkyl_range *range, const struct gkyl_range *range_ext, struct gkyl_array *q,
+  struct gkyl_array *qnew[3][2]
+)
+{
+  double gas_gamma = 1.4;
+  struct gkyl_range range_geom;
+  gkyl_range_init(
+    &range_geom, 2, range_ext->lower, (int[]){range_ext->upper[0] + 1, range_ext->upper[1]}
+  );
+  struct gkyl_wave_geom *geom = gkyl_wave_geom_new(grid, &range_geom, mapc2p, 0, false);
+
   struct gkyl_range_iter iter;
-  gkyl_range_iter_init(&iter, &range_ext);
+  gkyl_range_iter_init(&iter, range_ext);
   while (gkyl_range_iter_next(&iter)) {
     double xc[2];
-    gkyl_rect_grid_cell_center(&grid, iter.idx, xc);
-    double *qc = gkyl_array_fetch(q, gkyl_range_idx(&range_ext, iter.idx));
-    double rho = 1.0 + 0.2 * sin(2.0 * M_PI * xc[0]) * cos(2.0 * M_PI * xc[1]);
-    double pr = 1.0 + 0.1 * cos(2.0 * M_PI * xc[0]);
-    double vel[3] = {0.3 + 0.1 * sin(2.0 * M_PI * xc[1]), 0.2 * cos(2.0 * M_PI * xc[0]), 0.1};
-    qc[0] = rho;
-    for (int i = 0; i < 3; ++i) {
-      qc[1 + i] = rho * vel[i];
-    }
-    qc[4] =
-      pr / (gas_gamma - 1.0) + 0.5 * rho * (vel[0] * vel[0] + vel[1] * vel[1] + vel[2] * vel[2]);
+    gkyl_rect_grid_cell_center(grid, iter.idx, xc);
+    smooth_euler_state(gas_gamma, xc, gkyl_array_fetch(q, gkyl_range_idx(range_ext, iter.idx)));
   }
 
   enum gkyl_wv_euler_rp rp_types[3] = {WV_EULER_RP_ROE, WV_EULER_RP_HLL, WV_EULER_RP_LAX};
-  long num_diff[3] = {0, 0, 0};
   for (int r = 0; r < 3; ++r) {
     struct gkyl_wv_eqn *eqn = gkyl_wv_euler_inew(&(struct gkyl_wv_euler_inp){
       .gas_gamma = gas_gamma,
       .rp_type = rp_types[r],
     });
-    TEST_CHECK(eqn->has_char_waves == (r == 0));
-    // Update with (0) and without (1) the flag of a geometry that varies.
-    struct gkyl_array *qnew[2];
     for (int v = 0; v < 2; ++v) {
       gkyl_wave_prop *slvr = gkyl_wave_prop_new(&(struct gkyl_wave_prop_inp){
-        .grid = &grid,
+        .grid = grid,
         .equation = eqn,
         .limiter = GKYL_MONOTONIZED_CENTERED,
         .num_up_dirs = 1,
         .update_dirs = {0},
         .cfl = 0.9,
-        .update_range = &range,
-        .update_range_ext = &range_ext,
+        .update_range = range,
+        .update_range_ext = range_ext,
         .is_geom_varying = v == 0,
+        .is_physical_edge = {{is_physical_edge, is_physical_edge}},
         .geom = geom,
       });
-      qnew[v] = gkyl_array_new(GKYL_DOUBLE, 5, range_ext.volume);
-      gkyl_array_clear(qnew[v], 0.0);
+      qnew[r][v] = gkyl_array_new(GKYL_DOUBLE, 5, range_ext->volume);
+      gkyl_array_clear(qnew[r][v], 0.0);
       struct gkyl_wave_prop_status status =
-        gkyl_wave_prop_advance(slvr, 0.0, 0.2 * grid.dx[0], &range, 0, q, qnew[v]);
+        gkyl_wave_prop_advance(slvr, 0.0, 0.2 * grid->dx[0], range, 0, q, qnew[r][v]);
       TEST_CHECK(status.success);
       gkyl_wave_prop_release(slvr);
     }
+    gkyl_wv_eqn_release(eqn);
+  }
+  return geom;
+}
+
+// On a grid without a map the flux of the state of a cell through its two faces is the same, and
+// so are the terms of the variation of the geometry: the update with the flag of a geometry that
+// varies equals the one without it to the bit, for every Riemann solver.
+static void
+test_geom_terms_uniform_geometry(void)
+{
+  struct gkyl_rect_grid grid;
+  gkyl_rect_grid_init(&grid, 2, (double[]){0.0, 0.0}, (double[]){1.0, 1.0}, (int[]){16, 8});
+  struct gkyl_range range, range_ext;
+  gkyl_create_grid_ranges(&grid, (int[]){2, 2}, &range_ext, &range);
+  struct gkyl_array *q = gkyl_array_new(GKYL_DOUBLE, 5, range_ext.volume);
+  struct gkyl_array *qnew[3][2];
+  struct gkyl_wave_geom *geom = euler_sweeps(0, false, &grid, &range, &range_ext, q, qnew);
+
+  for (int r = 0; r < 3; ++r) {
+    long num_diff = 0;
+    struct gkyl_range_iter iter;
     gkyl_range_iter_init(&iter, &range);
     while (gkyl_range_iter_next(&iter)) {
       long loc = gkyl_range_idx(&range_ext, iter.idx);
-      const double *q0 = gkyl_array_cfetch(qnew[0], loc), *q1 = gkyl_array_cfetch(qnew[1], loc);
+      const double *q0 = gkyl_array_cfetch(qnew[r][0], loc),
+                   *q1 = gkyl_array_cfetch(qnew[r][1], loc);
       for (int m = 0; m < 5; ++m) {
-        num_diff[r] += q0[m] != q1[m];
+        num_diff += q0[m] != q1[m];
       }
     }
-    for (int v = 0; v < 2; ++v) {
-      gkyl_array_release(qnew[v]);
+    TEST_CHECK(num_diff == 0);
+    TEST_MSG("solver %d: components that differ: %ld", r, num_diff);
+    gkyl_array_release(qnew[r][0]);
+    gkyl_array_release(qnew[r][1]);
+  }
+  gkyl_array_release(q);
+  gkyl_wave_geom_release(geom);
+}
+
+// On a mapped grid, periodic along the sweep, a cell is advanced by the difference of the fluxes
+// of its two faces: the sums of the conserved variables times the volumes of the cells do not
+// change, for every Riemann solver, with the terms of the variation of the geometry in the
+// second-order correction. Without the flag of a geometry that varies the cells are advanced by
+// the fluctuations alone, and the sums change.
+static void
+test_geom_terms_conservation(void)
+{
+  struct gkyl_rect_grid grid;
+  gkyl_rect_grid_init(&grid, 2, (double[]){0.0, 0.0}, (double[]){1.0, 1.0}, (int[]){16, 8});
+  struct gkyl_range range, range_ext;
+  gkyl_create_grid_ranges(&grid, (int[]){2, 2}, &range_ext, &range);
+  struct gkyl_array *q = gkyl_array_new(GKYL_DOUBLE, 5, range_ext.volume);
+  struct gkyl_array *qnew[3][2];
+  struct gkyl_wave_geom *geom =
+    euler_sweeps(wavy_mapc2p, false, &grid, &range, &range_ext, q, qnew);
+
+  for (int r = 0; r < 3; ++r) {
+    double sum0[5] = {0.0}, sum1[2][5] = {{0.0}}, mag[5] = {0.0};
+    struct gkyl_range_iter iter;
+    gkyl_range_iter_init(&iter, &range);
+    while (gkyl_range_iter_next(&iter)) {
+      long loc = gkyl_range_idx(&range_ext, iter.idx);
+      double kappa = gkyl_wave_geom_get(geom, iter.idx)->kappa;
+      const double *qc = gkyl_array_cfetch(q, loc);
+      for (int m = 0; m < 5; ++m) {
+        sum0[m] += kappa * qc[m];
+        mag[m] += kappa * fabs(qc[m]);
+        for (int v = 0; v < 2; ++v) {
+          sum1[v][m] += kappa * ((const double *)gkyl_array_cfetch(qnew[r][v], loc))[m];
+        }
+      }
     }
+    // Density and energy (the momentum has the same scale as the density here).
+    for (int m = 0; m < 5; m += 4) {
+      TEST_CHECK(fabs(sum1[0][m] - sum0[m]) < 1.0e-13 * mag[m]);
+      TEST_MSG("solver %d component %d: change %g of %g", r, m, sum1[0][m] - sum0[m], mag[m]);
+      TEST_CHECK(fabs(sum1[1][m] - sum0[m]) > 1.0e-8 * mag[m]);
+      TEST_MSG("solver %d component %d, fluctuations alone: change %g", r, m, sum1[1][m] - sum0[m]);
+    }
+    gkyl_array_release(qnew[r][0]);
+    gkyl_array_release(qnew[r][1]);
+  }
+  gkyl_array_release(q);
+  gkyl_wave_geom_release(geom);
+}
+
+// The geometry of the grid ends at the faces of its physical boundaries: with the edges of the
+// sweep as physical boundaries, two maps that are the same up to these faces and differ beyond
+// them give the same update to the bit, for every Riemann solver. Without, the geometry of the
+// ghost cells enters the terms of the variation of the geometry and the updates differ.
+static void
+test_geom_terms_physical_edge(void)
+{
+  struct gkyl_rect_grid grid;
+  gkyl_rect_grid_init(&grid, 2, (double[]){0.0, 0.0}, (double[]){1.0, 1.0}, (int[]){16, 8});
+  struct gkyl_range range, range_ext;
+  gkyl_create_grid_ranges(&grid, (int[]){2, 2}, &range_ext, &range);
+  struct gkyl_array *q = gkyl_array_new(GKYL_DOUBLE, 5, range_ext.volume);
+
+  for (int e = 0; e < 2; ++e) {
+    bool is_physical_edge = e == 0;
+    struct gkyl_array *qnew[3][2], *qnew_beyond[3][2];
+    struct gkyl_wave_geom *geom =
+      euler_sweeps(wavy_mapc2p, is_physical_edge, &grid, &range, &range_ext, q, qnew);
+    struct gkyl_wave_geom *geom_beyond =
+      euler_sweeps(wavy_mapc2p_beyond, is_physical_edge, &grid, &range, &range_ext, q, qnew_beyond);
+
+    for (int r = 0; r < 3; ++r) {
+      long num_diff = 0;
+      struct gkyl_range_iter iter;
+      gkyl_range_iter_init(&iter, &range);
+      while (gkyl_range_iter_next(&iter)) {
+        long loc = gkyl_range_idx(&range_ext, iter.idx);
+        const double *q0 = gkyl_array_cfetch(qnew[r][0], loc),
+                     *q1 = gkyl_array_cfetch(qnew_beyond[r][0], loc);
+        for (int m = 0; m < 5; ++m) {
+          num_diff += q0[m] != q1[m];
+        }
+      }
+      TEST_CHECK(is_physical_edge ? num_diff == 0 : num_diff > 0);
+      TEST_MSG(
+        "solver %d, physical edges %d: components that differ: %ld", r, is_physical_edge, num_diff
+      );
+      for (int v = 0; v < 2; ++v) {
+        gkyl_array_release(qnew[r][v]);
+        gkyl_array_release(qnew_beyond[r][v]);
+      }
+    }
+    gkyl_wave_geom_release(geom);
+    gkyl_wave_geom_release(geom_beyond);
+  }
+  gkyl_array_release(q);
+}
+
+// Map of the unit square to a sector of an annulus: x is the angle and y the radius, so that the
+// edges of x are straight.
+static void
+fan_mapc2p(double t, const double *zc, double *xp, void *ctx)
+{
+  double r = 1.0 + zc[1], theta = 0.3 + 0.8 * zc[0];
+  xp[0] = r * cos(theta);
+  xp[1] = r * sin(theta);
+}
+
+// The same map on the unit square, and another one beyond the edges of x.
+static void
+fan_mapc2p_beyond(double t, const double *zc, double *xp, void *ctx)
+{
+  double out = zc[0] < 0.0 ? zc[0] : (zc[0] > 1.0 ? zc[0] - 1.0 : 0.0);
+  double r = 1.0 + zc[1] + 3.0 * out * out, theta = 0.3 + 0.8 * zc[0] + 2.0 * out * fabs(out);
+  xp[0] = r * cos(theta);
+  xp[1] = r * sin(theta);
+}
+
+// Beyond a mirror edge the geometry is the mirror image of the geometry inside, whatever the map
+// gives there: with the edges of x as mirror edges, a map of a sector of an annulus changed beyond
+// these edges has the geometry of the sector continued in the angle, which is its own mirror image
+// in a ray. With the mirror image of the state in the ghost cells (a reflecting wall), nothing
+// crosses the edges but momentum: a sweep along x keeps the sums of the density and of the energy
+// times the volumes of the cells, for every Riemann solver.
+static void
+test_geom_terms_mirror_edge(void)
+{
+  double gas_gamma = 1.4;
+  struct gkyl_rect_grid grid;
+  gkyl_rect_grid_init(&grid, 2, (double[]){0.0, 0.0}, (double[]){1.0, 1.0}, (int[]){16, 8});
+  struct gkyl_range range, range_ext, range_geom;
+  int nghost[2] = {2, 2};
+  gkyl_create_grid_ranges(&grid, nghost, &range_ext, &range);
+  gkyl_range_init(
+    &range_geom, 2, range_ext.lower, (int[]){range_ext.upper[0] + 1, range_ext.upper[1]}
+  );
+
+  struct gkyl_wave_geom *geom_sector = gkyl_wave_geom_new(&grid, &range_geom, fan_mapc2p, 0, false);
+  struct gkyl_wave_geom *geom = gkyl_wave_geom_inew(&(struct gkyl_wave_geom_inp){
+    .grid = &grid,
+    .range = &range_geom,
+    .mapc2p = fan_mapc2p_beyond,
+    .is_mirror_edge = {{true, true}},
+  });
+  double max_diff = 0.0;
+  struct gkyl_range_iter iter;
+  gkyl_range_iter_init(&iter, &range_geom);
+  while (gkyl_range_iter_next(&iter)) {
+    const struct gkyl_wave_cell_geom *cg = gkyl_wave_geom_get(geom, iter.idx),
+                                     *cg_sector = gkyl_wave_geom_get(geom_sector, iter.idx);
+    max_diff = fmax(max_diff, fabs(cg->kappa - cg_sector->kappa));
+    for (int d = 0; d < 2; ++d) {
+      max_diff = fmax(max_diff, fabs(cg->lenr[d] - cg_sector->lenr[d]));
+      for (int i = 0; i < 3; ++i) {
+        max_diff = fmax(max_diff, fabs(cg->norm[d][i] - cg_sector->norm[d][i]));
+        max_diff = fmax(max_diff, fabs(cg->tau1[d][i] - cg_sector->tau1[d][i]));
+        max_diff = fmax(max_diff, fabs(cg->tau2[d][i] - cg_sector->tau2[d][i]));
+      }
+    }
+  }
+  TEST_CHECK(max_diff < 1.0e-12);
+  TEST_MSG("largest difference of the geometry from that of the sector: %g", max_diff);
+
+  struct gkyl_array *q = gkyl_array_new(GKYL_DOUBLE, 5, range_ext.volume);
+  struct gkyl_array *qnew = gkyl_array_new(GKYL_DOUBLE, 5, range_ext.volume);
+  enum gkyl_wv_euler_rp rp_types[3] = {WV_EULER_RP_ROE, WV_EULER_RP_HLL, WV_EULER_RP_LAX};
+  for (int r = 0; r < 3; ++r) {
+    struct gkyl_wv_eqn *eqn = gkyl_wv_euler_inew(&(struct gkyl_wv_euler_inp){
+      .gas_gamma = gas_gamma,
+      .rp_type = rp_types[r],
+    });
+    gkyl_range_iter_init(&iter, &range_ext);
+    while (gkyl_range_iter_next(&iter)) {
+      double xc[2];
+      gkyl_rect_grid_cell_center(&grid, iter.idx, xc);
+      smooth_euler_state(gas_gamma, xc, gkyl_array_fetch(q, gkyl_range_idx(&range_ext, iter.idx)));
+    }
+    for (int e = 0; e < 2; ++e) {
+      gkyl_wv_apply_bc *bc = gkyl_wv_apply_bc_new(
+        &grid, eqn, geom, 0, e == 0 ? GKYL_LOWER_EDGE : GKYL_UPPER_EDGE, nghost, eqn->wall_bc_func,
+        0
+      );
+      gkyl_wv_apply_bc_advance(bc, 0.0, &range, q);
+      gkyl_wv_apply_bc_release(bc);
+    }
+
+    gkyl_wave_prop *slvr = gkyl_wave_prop_new(&(struct gkyl_wave_prop_inp){
+      .grid = &grid,
+      .equation = eqn,
+      .limiter = GKYL_MONOTONIZED_CENTERED,
+      .num_up_dirs = 1,
+      .update_dirs = {0},
+      .cfl = 0.9,
+      .update_range = &range,
+      .update_range_ext = &range_ext,
+      .is_geom_varying = true,
+      .geom = geom,
+    });
+    gkyl_array_clear(qnew, 0.0);
+    struct gkyl_wave_prop_status status =
+      gkyl_wave_prop_advance(slvr, 0.0, 0.2 * grid.dx[0], &range, 0, q, qnew);
+    TEST_CHECK(status.success);
+
+    double sum0[5] = {0.0}, sum1[5] = {0.0}, mag[5] = {0.0};
+    gkyl_range_iter_init(&iter, &range);
+    while (gkyl_range_iter_next(&iter)) {
+      long loc = gkyl_range_idx(&range_ext, iter.idx);
+      double kappa = gkyl_wave_geom_get(geom, iter.idx)->kappa;
+      const double *qc = gkyl_array_cfetch(q, loc), *qc_new = gkyl_array_cfetch(qnew, loc);
+      for (int m = 0; m < 5; ++m) {
+        sum0[m] += kappa * qc[m];
+        sum1[m] += kappa * qc_new[m];
+        mag[m] += kappa * fabs(qc[m]);
+      }
+    }
+    // Density and energy; the walls take momentum.
+    for (int m = 0; m < 5; m += 4) {
+      TEST_CHECK(fabs(sum1[m] - sum0[m]) < 1.0e-13 * mag[m]);
+      TEST_MSG("solver %d, component %d: relative change %g", r, m, (sum1[m] - sum0[m]) / mag[m]);
+    }
+    TEST_CHECK(fabs(sum1[1] - sum0[1]) > 1.0e-6 * mag[1]);
+
+    gkyl_wave_prop_release(slvr);
     gkyl_wv_eqn_release(eqn);
   }
-  TEST_CHECK(num_diff[0] > 0);
-  TEST_MSG("components the Roe update changes: %ld", num_diff[0]);
-  TEST_CHECK(num_diff[1] == 0);
-  TEST_MSG("components the HLL update changes: %ld", num_diff[1]);
-  TEST_CHECK(num_diff[2] == 0);
-  TEST_MSG("components the Lax update changes: %ld", num_diff[2]);
-
   gkyl_array_release(q);
+  gkyl_array_release(qnew);
+  gkyl_wave_geom_release(geom);
+  gkyl_wave_geom_release(geom_sector);
+}
+
+// The two walls of the Maxwell equations on mirror edges: with the image of the field in the ghost
+// cells, the normal B vanishes on a perfectly conducting wall and the normal E on a symmetry wall,
+// so that nothing crosses the edges of the correction potential whose flux they are (psi and phi):
+// a sweep along x keeps the sum of that potential times the volumes of the cells, and not that of
+// the other one.
+static void
+test_geom_terms_mirror_edge_field(void)
+{
+  struct gkyl_rect_grid grid;
+  gkyl_rect_grid_init(&grid, 2, (double[]){0.0, 0.0}, (double[]){1.0, 1.0}, (int[]){16, 8});
+  struct gkyl_range range, range_ext, range_geom;
+  int nghost[2] = {2, 2};
+  gkyl_create_grid_ranges(&grid, nghost, &range_ext, &range);
+  gkyl_range_init(
+    &range_geom, 2, range_ext.lower, (int[]){range_ext.upper[0] + 1, range_ext.upper[1]}
+  );
+  struct gkyl_wave_geom *geom = gkyl_wave_geom_inew(&(struct gkyl_wave_geom_inp){
+    .grid = &grid,
+    .range = &range_geom,
+    .mapc2p = fan_mapc2p,
+    .is_mirror_edge = {{true, true}},
+  });
+  struct gkyl_wv_eqn *eqn = gkyl_wv_maxwell_inew(&(struct gkyl_wv_maxwell_inp){
+    .c = 1.0,
+    .e_fact = 1.0,
+    .b_fact = 1.0,
+    .rp_type = GKYL_MAXWELL_FRAME_RP_ROE,
+  });
+  struct gkyl_array *q = gkyl_array_new(GKYL_DOUBLE, 8, range_ext.volume);
+  struct gkyl_array *qnew = gkyl_array_new(GKYL_DOUBLE, 8, range_ext.volume);
+
+  // Perfectly conducting wall: psi (component 7) is kept; symmetry wall: phi (component 6).
+  wv_bc_func_t wall_funcs[2] = {eqn->wall_bc_func, gkyl_wv_maxwell_sym_wall_bc};
+  int kept[2] = {7, 6}, not_kept[2] = {6, 7};
+  for (int w = 0; w < 2; ++w) {
+    struct gkyl_range_iter iter;
+    gkyl_range_iter_init(&iter, &range_ext);
+    while (gkyl_range_iter_next(&iter)) {
+      double xc[2];
+      gkyl_rect_grid_cell_center(&grid, iter.idx, xc);
+      double *qc = gkyl_array_fetch(q, gkyl_range_idx(&range_ext, iter.idx));
+      for (int m = 0; m < 8; ++m) {
+        qc[m] = 0.3 + 0.1 * m + 0.2 * sin(2.0 * M_PI * xc[0] + 0.7 * m) * cos(M_PI * xc[1] + m);
+      }
+    }
+    for (int e = 0; e < 2; ++e) {
+      gkyl_wv_apply_bc *bc = gkyl_wv_apply_bc_new(
+        &grid, eqn, geom, 0, e == 0 ? GKYL_LOWER_EDGE : GKYL_UPPER_EDGE, nghost, wall_funcs[w], 0
+      );
+      gkyl_wv_apply_bc_advance(bc, 0.0, &range, q);
+      gkyl_wv_apply_bc_release(bc);
+    }
+    gkyl_wave_prop *slvr = gkyl_wave_prop_new(&(struct gkyl_wave_prop_inp){
+      .grid = &grid,
+      .equation = eqn,
+      .limiter = GKYL_MONOTONIZED_CENTERED,
+      .num_up_dirs = 1,
+      .update_dirs = {0},
+      .cfl = 0.9,
+      .update_range = &range,
+      .update_range_ext = &range_ext,
+      .is_geom_varying = true,
+      .geom = geom,
+    });
+    gkyl_array_clear(qnew, 0.0);
+    struct gkyl_wave_prop_status status =
+      gkyl_wave_prop_advance(slvr, 0.0, 0.2 * grid.dx[0], &range, 0, q, qnew);
+    TEST_CHECK(status.success);
+
+    double change[8] = {0.0}, mag[8] = {0.0};
+    gkyl_range_iter_init(&iter, &range);
+    while (gkyl_range_iter_next(&iter)) {
+      long loc = gkyl_range_idx(&range_ext, iter.idx);
+      double kappa = gkyl_wave_geom_get(geom, iter.idx)->kappa;
+      const double *qc = gkyl_array_cfetch(q, loc), *qc_new = gkyl_array_cfetch(qnew, loc);
+      for (int m = 0; m < 8; ++m) {
+        change[m] += kappa * (qc_new[m] - qc[m]);
+        mag[m] += kappa * fabs(qc[m]);
+      }
+    }
+    TEST_CHECK(fabs(change[kept[w]]) < 1.0e-13 * mag[kept[w]]);
+    TEST_MSG("wall %d: relative change of the kept potential %g", w, change[kept[w]] / mag[kept[w]]);
+    TEST_CHECK(fabs(change[not_kept[w]]) > 1.0e-6 * mag[not_kept[w]]);
+    gkyl_wave_prop_release(slvr);
+  }
+  gkyl_array_release(q);
+  gkyl_array_release(qnew);
+  gkyl_wv_eqn_release(eqn);
   gkyl_wave_geom_release(geom);
 }
 
 TEST_LIST = {
   {"periodic_conservation", test_periodic_conservation},
   {"joint_limiter_low_order", test_joint_limiter_low_order},
-  {"geom_terms_char_waves", test_geom_terms_char_waves},
+  {"geom_terms_uniform_geometry", test_geom_terms_uniform_geometry},
+  {"geom_terms_conservation", test_geom_terms_conservation},
+  {"geom_terms_physical_edge", test_geom_terms_physical_edge},
+  {"geom_terms_mirror_edge", test_geom_terms_mirror_edge},
+  {"geom_terms_mirror_edge_field", test_geom_terms_mirror_edge_field},
   {NULL, NULL}
 };

@@ -3,6 +3,7 @@
 #include <gkyl_wv_eqn.h>
 #include <gkyl_wv_burgers.h>
 #include <gkyl_wv_burgers_priv.h>
+#include "ctest_wv_char_speeds.h"
 
 // Structural properties of the inviscid Burgers' equation object.
 void
@@ -14,6 +15,9 @@ test_burgers_basic_roe()
   TEST_CHECK(eqn->num_waves == 1); // Roe default
   TEST_CHECK(eqn->num_diag == 1);
   TEST_CHECK(eqn->type == GKYL_EQN_BURGERS);
+  // The object gives neither the parts of a vector in characteristic fields nor the product of
+  // the Jacobian of its flux with a vector.
+  TEST_CHECK(eqn->char_parts_func == 0 && eqn->flux_jac_vec_func == 0);
 
   gkyl_wv_eqn_release(eqn);
 }
@@ -28,6 +32,9 @@ test_burgers_basic_lax()
 
   TEST_CHECK(eqn->num_equations == 1);
   TEST_CHECK(eqn->num_waves == 2);
+  // The object gives neither the parts of a vector in characteristic fields nor the product of
+  // the Jacobian of its flux with a vector.
+  TEST_CHECK(eqn->char_parts_func == 0 && eqn->flux_jac_vec_func == 0);
 
   gkyl_wv_eqn_release(eqn);
 }
@@ -83,20 +90,6 @@ test_burgers_rotate()
   gkyl_wv_eqn_release(eqn);
 }
 
-// Riemann round-trip recovers state.
-void
-test_burgers_riem_roundtrip()
-{
-  struct gkyl_wv_eqn *eqn = gkyl_wv_burgers_new(false);
-
-  double qstate[1] = {2.0}, qin[1] = {8.5}, w[1], qout[1];
-  eqn->cons_to_riem(eqn, qstate, qin, w);
-  eqn->riem_to_cons(eqn, qstate, w, qout);
-  TEST_CHECK(gkyl_compare(qout[0], qin[0], 1e-15));
-
-  gkyl_wv_eqn_release(eqn);
-}
-
 // Flux jump = F(qr) - F(ql) = (qr^2 - ql^2)/2.
 void
 test_burgers_flux_jump()
@@ -108,6 +101,19 @@ test_burgers_flux_jump()
 
   TEST_CHECK(gkyl_compare(fjump[0], 0.5 * (qr[0] * qr[0] - ql[0] * ql[0]), 1e-14));
   TEST_CHECK(gkyl_compare(maxs, fmax(fabs(ql[0]), fabs(qr[0])), 1e-15));
+
+  gkyl_wv_eqn_release(eqn);
+}
+
+// The flux through a face is the flux of flux_jump times lenr of the face.
+void
+test_burgers_face_flux()
+{
+  struct gkyl_wv_eqn *eqn = gkyl_wv_burgers_new(false);
+
+  double q[1] = {1.0}, vec[1] = {1.0};
+  TEST_CHECK(eqn->flux_func != 0);
+  TEST_CHECK(ctest_wv_face_flux_diff(eqn, 1.7, q, vec) < 1.0e-10);
 
   gkyl_wv_eqn_release(eqn);
 }
@@ -227,8 +233,8 @@ TEST_LIST = {
   {"burgers_flux", test_burgers_flux},
   {"burgers_max_speed", test_burgers_max_speed},
   {"burgers_rotate", test_burgers_rotate},
-  {"burgers_riem_roundtrip", test_burgers_riem_roundtrip},
   {"burgers_flux_jump", test_burgers_flux_jump},
+  {"burgers_face_flux", test_burgers_face_flux},
   {"burgers_check_inv", test_burgers_check_inv},
   {"burgers_source", test_burgers_source},
   {"burgers_waves_roe", test_burgers_waves_roe},

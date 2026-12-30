@@ -3,6 +3,7 @@
 
 #include <gkyl_alloc.h>
 #include <gkyl_alloc_flags_priv.h>
+#include <gkyl_wave_geom.h>
 #include <gkyl_wv_gr_euler_packed.h>
 #include <gkyl_wv_gr_admissible_priv.h>
 #include <gkyl_wv_gr_euler_packed_priv.h>
@@ -644,24 +645,6 @@ gkyl_gr_euler_packed_max_abs_speed(double gas_gamma, const double q[71])
     gkyl_free(inv_spatial_metric);
 
     return pow(10.0, -8.0);
-  }
-}
-
-static inline void
-cons_to_riem(const struct gkyl_wv_eqn *eqn, const double *qstate, const double *qin, double *wout)
-{
-  // TODO: This should use a proper L matrix.
-  for (int i = 0; i < 71; i++) {
-    wout[i] = qin[i];
-  }
-}
-
-static inline void
-riem_to_cons(const struct gkyl_wv_eqn *eqn, const double *qstate, const double *win, double *qout)
-{
-  // TODO: This should use a proper L matrix.
-  for (int i = 0; i < 71; i++) {
-    qout[i] = win[i];
   }
 }
 
@@ -1876,6 +1859,23 @@ flux_jump(const struct gkyl_wv_eqn *eqn, const double *ql, const double *qr, dou
   return fmax(amaxl, amaxr);
 }
 
+// Flux of a state through a face of the grid (wv_flux_t): the flux in the frame of the face, with
+// the spacetime variables the state carries, times the area of the face per unit area in the
+// computational coordinates. A state in the excision region has no flux.
+static void
+gr_euler_packed_face_flux(
+  const struct gkyl_wv_eqn *eqn, const struct gkyl_wave_cell_geom *geom, int dir,
+  const double *qlocal, double *flux
+)
+{
+  const struct wv_gr_euler_packed *gr_euler = container_of(eqn, struct wv_gr_euler_packed, eqn);
+
+  gkyl_gr_euler_packed_flux(gr_euler->gas_gamma, qlocal, flux);
+  for (int m = 0; m < 71; m++) {
+    flux[m] *= geom->lenr[dir];
+  }
+}
+
 static bool
 check_inv(const struct gkyl_wv_eqn *eqn, const double *q)
 {
@@ -2146,9 +2146,6 @@ gkyl_wv_gr_euler_packed_inew(const struct gkyl_wv_gr_euler_packed_inp *inp)
   gr_euler->eqn.wall_bc_func = gr_euler_wall;
   gr_euler->eqn.no_slip_bc_func = gr_euler_no_slip;
 
-  gr_euler->eqn.cons_to_riem = cons_to_riem;
-  gr_euler->eqn.riem_to_cons = riem_to_cons;
-
   gr_euler->eqn.cons_to_diag = gr_euler_cons_to_diag;
 
   gr_euler->eqn.source_func = gr_euler_source;
@@ -2157,11 +2154,11 @@ gkyl_wv_gr_euler_packed_inew(const struct gkyl_wv_gr_euler_packed_inp *inp)
   gr_euler->eqn.flags = 0;
   GKYL_CLEAR_CU_ALLOC(gr_euler->eqn.flags);
   gr_euler->eqn.set_face_geom_func = 0;
-  gr_euler->eqn.flux_func = 0;
+  gr_euler->eqn.flux_func = gr_euler_packed_face_flux;
   gr_euler->eqn.joint_limiter_func = 0;
   gr_euler->eqn.limiter_weights_func = 0;
-  gr_euler->eqn.char_speeds_func = 0;
   gr_euler->eqn.flux_jac_vec_func = 0;
+  gr_euler->eqn.char_parts_func = 0;
   gr_euler->eqn.has_char_waves = false;
   gr_euler->eqn.ref_count = gkyl_ref_count_init(gkyl_gr_euler_packed_free);
   gr_euler->eqn.on_dev = &gr_euler->eqn; // On the CPU, the equation object points to itself.

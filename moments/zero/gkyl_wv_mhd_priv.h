@@ -8,6 +8,7 @@
 #include <math.h>
 
 #include <gkyl_mhd_frame.h>
+#include <gkyl_wave_geom.h>
 #include <gkyl_wv_eqn.h>
 #include <gkyl_wv_mhd.h>
 
@@ -229,6 +230,24 @@ mhd_flux_jump(const struct gkyl_wv_eqn *eqn, const double *ql, const double *qr,
   );
 }
 
+// Flux of a state through a face of the grid (wv_flux_t): the flux in the frame of the face times
+// the area of the face per unit area in the computational coordinates.
+GKYL_CU_DH static inline void
+mhd_face_flux(
+  const struct gkyl_wv_eqn *eqn, const struct gkyl_wave_cell_geom *geom, int dir,
+  const double *qlocal, double *flux
+)
+{
+  const struct wv_mhd *mhd = container_of(eqn, struct wv_mhd, eqn);
+  double q_frame[9];
+  mhd_frame_units(mhd, qlocal, q_frame);
+  gkyl_mhd_frame_flux(mhd->gas_gamma, mhd_flux_ch(mhd), q_frame, flux);
+  gkyl_mhd_frame_scale_field(mhd->sqrt_mu0, flux, flux);
+  for (int i = 0; i < 9; ++i) {
+    flux[i] *= geom->lenr[dir];
+  }
+}
+
 GKYL_CU_DH static bool
 mhd_check_inv(const struct gkyl_wv_eqn *eqn, const double *q)
 {
@@ -307,42 +326,19 @@ mhd_riem_to_cons(
   gkyl_mhd_frame_scale_field(mhd->sqrt_mu0, qout, qout);
 }
 
-// Product of the Jacobian of the flux in the frame of a face with a vector. The Riemann variables
-// are the characteristic fields of the flux at a fixed normal field: the wave of the normal field
-// (at rest, moving with the gas in the eight-wave scheme, or one of the pair of the GLM
-// correction) carries the change of B_n at fixed pressure without the change of the flux of the
-// other variables it makes. The product is that of the characteristic fields plus that change:
-// with dB_n the normal field of the vector, -dB_n [0, B_n, B_1, B_2, v B_1 + w B_2, 0, v, w, 0],
-// and for the eight-wave scheme, whose wave moves with the gas, -dB_n [0, B, u.B, u, 0] (the
-// source of Powell).
+// Product of the Jacobian of the flux in the frame of a face with a vector: the change of the
+// flux of the object (that of mhd_face_flux per unit area, for every divergence scheme) with the
+// change of the state, without the characteristic fields (gkyl_mhd_frame_flux_jac_vec).
 GKYL_CU_DH static inline void
 mhd_flux_jac_vec(
   const struct gkyl_wv_eqn *eqn, const double *qlocal, const double *vlocal, double *out
 )
 {
   const struct wv_mhd *mhd = container_of(eqn, struct wv_mhd, eqn);
-  double qs[9], vs[9], amp[9], speeds[9];
+  double qs[9], vs[9];
   mhd_frame_units(mhd, qlocal, qs);
   mhd_frame_units(mhd, vlocal, vs);
-  struct gkyl_mhd_frame_eig eig;
-  gkyl_mhd_frame_eig_state(mhd->gas_gamma, qs, &eig);
-  gkyl_mhd_frame_char_amp(mhd->glm.divb, &eig, vs, amp);
-  gkyl_mhd_frame_char_speeds(mhd->glm.divb, mhd->glm.ch, &eig, speeds);
-  for (int p = 0; p < 9; ++p) {
-    amp[p] *= speeds[p];
-  }
-  gkyl_mhd_frame_char_recomp(mhd->glm.divb, &eig, amp, out);
-
-  double rho = qs[0], un = qs[1] / rho, u1 = qs[2] / rho, u2 = qs[3] / rho;
-  double bn = qs[5], b1 = qs[6], b2 = qs[7], dbn = vs[5];
-  double is_eight_waves = mhd->glm.divb == GKYL_MHD_DIVB_EIGHT_WAVES ? 1.0 : 0.0;
-  out[1] -= dbn * bn;
-  out[2] -= dbn * b1;
-  out[3] -= dbn * b2;
-  out[4] -= dbn * (u1 * b1 + u2 * b2 + is_eight_waves * un * bn);
-  out[5] -= dbn * is_eight_waves * un;
-  out[6] -= dbn * u1;
-  out[7] -= dbn * u2;
+  gkyl_mhd_frame_flux_jac_vec(mhd->gas_gamma, mhd_flux_ch(mhd), qs, vs, out);
   gkyl_mhd_frame_scale_field(mhd->sqrt_mu0, out, out);
 }
 
@@ -483,18 +479,16 @@ wv_mhd_set_funcs(struct wv_mhd *mhd)
   mhd->eqn.max_speed_func = mhd_max_speed;
   mhd->eqn.rotate_to_local_func = mhd_rot_to_local;
   mhd->eqn.rotate_to_global_func = mhd_rot_to_global;
-  mhd->eqn.cons_to_riem = mhd_cons_to_riem;
-  mhd->eqn.riem_to_cons = mhd_riem_to_cons;
   mhd->eqn.wall_bc_func = mhd_wall;
   mhd->eqn.no_slip_bc_func = mhd_no_slip;
   mhd->eqn.cons_to_diag = mhd_cons_to_diag;
   mhd->eqn.source_func = mhd_source;
   mhd->eqn.source_step_func = mhd_source_step;
   mhd->eqn.set_face_geom_func = 0;
-  mhd->eqn.flux_func = 0;
+  mhd->eqn.flux_func = mhd_face_flux;
   mhd->eqn.joint_limiter_func = 0;
   mhd->eqn.limiter_weights_func = mhd_limiter_weights;
-  mhd->eqn.char_speeds_func = mhd_riem_speeds;
   mhd->eqn.flux_jac_vec_func = mhd_flux_jac_vec;
+  mhd->eqn.char_parts_func = 0;
   mhd->eqn.has_char_waves = mhd->rp_type == WV_MHD_RP_ROE;
 }

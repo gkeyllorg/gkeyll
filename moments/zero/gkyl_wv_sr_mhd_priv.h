@@ -6,6 +6,7 @@
 #include <math.h>
 
 #include <gkyl_sr_mhd_frame.h>
+#include <gkyl_wave_geom.h>
 #include <gkyl_wv_eqn.h>
 #include <gkyl_wv_mhd_priv.h>
 #include <gkyl_wv_sr_mhd.h>
@@ -127,6 +128,23 @@ sr_mhd_flux_jump(
   return fmax(gkyl_sr_mhd_frame_speed_bound(&pl), gkyl_sr_mhd_frame_speed_bound(&pr));
 }
 
+// Flux of a state through a face of the grid (wv_flux_t): the flux in the frame of the face times
+// the area of the face per unit area in the computational coordinates.
+GKYL_CU_DH static inline void
+sr_mhd_face_flux(
+  const struct gkyl_wv_eqn *eqn, const struct gkyl_wave_cell_geom *geom, int dir,
+  const double *qlocal, double *flux
+)
+{
+  const struct wv_sr_mhd *sr = container_of(eqn, struct wv_sr_mhd, eqn);
+  struct gkyl_sr_mhd_prim prim;
+  gkyl_sr_mhd_frame_prim(&sr->eos, qlocal, &prim);
+  gkyl_sr_mhd_frame_flux(sr_mhd_flux_ch(sr), qlocal, &prim, flux);
+  for (int i = 0; i < 9; ++i) {
+    flux[i] *= geom->lenr[dir];
+  }
+}
+
 // Admissible: D > 0 and a recovery without correction (a NaN fails).
 GKYL_CU_DH static bool
 sr_mhd_check_inv(const struct gkyl_wv_eqn *eqn, const double *q)
@@ -198,14 +216,9 @@ sr_mhd_riem_to_cons(
   gkyl_sr_mhd_frame_char_recomp(sr->glm.divb, &eig, win, qout);
 }
 
-// Product of the Jacobian of the flux in the frame of a face with a vector. The Riemann variables
-// are the characteristic fields of the flux at a fixed normal field: the waves of the normal field
-// carry the change of the state with B_n at fixed primitive variables, d(D, S, tau)/dB_n, at rest
-// or (GLM) at -+c_h with the potential, without the change of the flux of the other variables it
-// makes. The product is that of the characteristic fields plus dB_n dF/dB_n at fixed primitive
-// variables (without the row of the potential) and, with GLM, -c_h dpsi d(D, S, tau)/dB_n. With
-// b^mu of the state, b^0 = W v.B and b_i = B_i/W + b^0 v_i, the total pressure p + b^2/2 changes
-// by B_n/W^2 + (v.B) v_n.
+// Product of the Jacobian of the flux in the frame of a face with a vector: the change of the
+// flux of the object with the change of the state, from the change of the primitive variables and
+// without the characteristic fields (gkyl_sr_mhd_frame_flux_jac_vec).
 GKYL_CU_DH static inline void
 sr_mhd_flux_jac_vec(
   const struct gkyl_wv_eqn *eqn, const double *qlocal, const double *vlocal, double *out
@@ -214,29 +227,7 @@ sr_mhd_flux_jac_vec(
   const struct wv_sr_mhd *sr = container_of(eqn, struct wv_sr_mhd, eqn);
   struct gkyl_sr_mhd_prim pc;
   gkyl_sr_mhd_frame_prim(&sr->eos, qlocal, &pc);
-  struct gkyl_sr_mhd_frame_eig eig;
-  gkyl_sr_mhd_frame_eig_init(&sr->eos, &pc, &qlocal[5], &eig);
-  double amp[9], speeds[9];
-  gkyl_sr_mhd_frame_char_amp(sr->glm.divb, &eig, vlocal, amp);
-  gkyl_sr_mhd_frame_char_speeds(sr->glm.divb, sr->glm.ch, &eig, speeds);
-  for (int p = 0; p < 9; ++p) {
-    amp[p] *= speeds[p];
-  }
-  gkyl_sr_mhd_frame_char_recomp(sr->glm.divb, &eig, amp, out);
-
-  double winv = 1.0 / pc.w, vn = pc.v[0], vel_mag = pc.b0 * winv, bn_w = qlocal[5] * winv;
-  double db0 = pc.w * vn;
-  double dbvec[3] = {winv + db0 * pc.v[0], db0 * pc.v[1], db0 * pc.v[2]};
-  double dptot = qlocal[5] * winv * winv + vel_mag * vn;
-  double dbn = vlocal[5], dpsi_ch = sr_mhd_flux_ch(sr) * vlocal[8];
-  out[0] += dbn * eig.dbn[0] * vn - dpsi_ch * eig.dbn[0];
-  out[1] +=
-    dbn * (eig.dbn[1] * vn + dptot - dbvec[0] * bn_w - pc.b[0] * winv) - dpsi_ch * eig.dbn[1];
-  out[2] += dbn * (eig.dbn[2] * vn - dbvec[1] * bn_w - pc.b[1] * winv) - dpsi_ch * eig.dbn[2];
-  out[3] += dbn * (eig.dbn[3] * vn - dbvec[2] * bn_w - pc.b[2] * winv) - dpsi_ch * eig.dbn[3];
-  out[4] += dbn * ((eig.dbn[4] + dptot) * vn - db0 * bn_w - pc.b0 * winv) - dpsi_ch * eig.dbn[4];
-  out[6] -= dbn * pc.v[1];
-  out[7] -= dbn * pc.v[2];
+  gkyl_sr_mhd_frame_flux_jac_vec(&sr->eos, sr_mhd_flux_ch(sr), qlocal, &pc, vlocal, out);
 }
 
 // Speeds of the characteristic fields of a state in the frame of a face, in the order of the
@@ -342,18 +333,16 @@ wv_sr_mhd_set_funcs(struct wv_sr_mhd *sr)
   sr->eqn.max_speed_func = sr_mhd_max_speed;
   sr->eqn.rotate_to_local_func = sr_mhd_rot_to_local;
   sr->eqn.rotate_to_global_func = sr_mhd_rot_to_global;
-  sr->eqn.cons_to_riem = sr_mhd_cons_to_riem;
-  sr->eqn.riem_to_cons = sr_mhd_riem_to_cons;
   sr->eqn.wall_bc_func = sr_mhd_wall;
   sr->eqn.no_slip_bc_func = sr_mhd_no_slip;
   sr->eqn.cons_to_diag = sr_mhd_cons_to_diag;
   sr->eqn.source_func = sr_mhd_source;
   sr->eqn.source_step_func = sr_mhd_source_step;
   sr->eqn.set_face_geom_func = 0;
-  sr->eqn.flux_func = 0;
+  sr->eqn.flux_func = sr_mhd_face_flux;
   sr->eqn.joint_limiter_func = 0;
   sr->eqn.limiter_weights_func = 0;
-  sr->eqn.char_speeds_func = sr_mhd_riem_speeds;
   sr->eqn.flux_jac_vec_func = sr_mhd_flux_jac_vec;
+  sr->eqn.char_parts_func = 0;
   sr->eqn.has_char_waves = false;
 }

@@ -3,6 +3,7 @@
 #include <gkyl_wv_eqn.h>
 #include <gkyl_eqn_type.h>
 #include <gkyl_wv_ten_moment.h>
+#include "ctest_wv_char_speeds.h"
 
 // Build a 10-moment conserved state from primitives:
 //   density rho, velocity (u,v,w), pressure tensor (Pxx,Pxy,Pxz,Pyy,Pyz,Pzz).
@@ -152,10 +153,9 @@ test_ten_moment_rotate_roundtrip()
   gkyl_wv_eqn_release(eqn);
 }
 
-// Riemann round-trip (the characteristic amplitudes at another state, and back) recovers the
-// conserved state.
+// The parts of a conserved state in the characteristic fields of another state add up to it.
 void
-test_ten_moment_riem_roundtrip()
+test_ten_moment_char_parts_sum()
 {
   struct gkyl_wv_eqn *eqn = gkyl_wv_ten_moment_new(0.0, false, false, 1, 0, false);
 
@@ -163,10 +163,9 @@ test_ten_moment_riem_roundtrip()
   calcq(1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0, 1.0, qstate);
   double qin[10];
   calcq(2.0, 1.0, -1.0, 0.5, 2.0, 0.2, 0.1, 1.5, 0.05, 1.2, qin);
-  double w[10], qout[10];
+  double qout[10];
 
-  eqn->cons_to_riem(eqn, qstate, qin, w);
-  eqn->riem_to_cons(eqn, qstate, w, qout);
+  ctest_wv_char_parts_sum(eqn, qstate, qin, qout);
   for (int i = 0; i < 10; ++i) {
     TEST_CHECK(gkyl_compare(qout[i], qin[i], 1e-15));
   }
@@ -204,7 +203,7 @@ TEST_LIST = {
   {"ten_moment_check_inv", test_ten_moment_check_inv},
   {"ten_moment_cons_to_diag", test_ten_moment_cons_to_diag},
   {"ten_moment_rotate_roundtrip", test_ten_moment_rotate_roundtrip},
-  {"ten_moment_riem_roundtrip", test_ten_moment_riem_roundtrip},
+  {"ten_moment_char_parts_sum", test_ten_moment_char_parts_sum},
   {"ten_moment_waves_zero_jump", test_ten_moment_waves_zero_jump},
   {NULL, NULL}
 };

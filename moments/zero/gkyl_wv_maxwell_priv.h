@@ -37,6 +37,7 @@
 #include <math.h>
 #include <gkyl_array.h>
 #include <gkyl_maxwell_frame.h>
+#include <gkyl_wave_geom.h>
 #include <gkyl_wv_embed_geo.h>
 #include <gkyl_wv_eqn.h>
 #include <gkyl_eqn_type.h>
@@ -165,6 +166,27 @@ riem_speeds(const struct gkyl_wv_eqn *eqn, const double *qlocal, double *speeds)
   speeds[5] = c;
   speeds[6] = c;
   speeds[7] = -c;
+}
+
+// Parts of a vector in the characteristic fields of a state and the speeds of the fields
+// (wv_char_parts_t).
+GKYL_CU_DH static inline void
+maxwell_char_parts(
+  const struct gkyl_wv_eqn *eqn, const double *qstate, const double *vlocal, double *parts,
+  double *speeds
+)
+{
+  enum { meqn = 8 };
+  double amp[meqn], unit[meqn];
+  cons_to_riem(eqn, qstate, vlocal, amp);
+  for (int p = 0; p < meqn; ++p) {
+    for (int m = 0; m < meqn; ++m) {
+      unit[m] = 0.0;
+    }
+    unit[p] = amp[p];
+    riem_to_cons(eqn, qstate, unit, &parts[p * meqn]);
+  }
+  riem_speeds(eqn, qstate, speeds);
 }
 
 /**
@@ -593,6 +615,21 @@ flux_jump(const struct gkyl_wv_eqn *eqn, const double *ql, const double *qr, dou
   double amaxr = gkyl_maxwell_max_abs_speed(c, e_fact, b_fact, qr);
 
   return fmax(amaxl, amaxr);
+}
+
+// Flux of a state through a face of the grid (wv_flux_t): the flux in the frame of the face times
+// the area of the face per unit area in the computational coordinates.
+GKYL_CU_DH static inline void
+maxwell_face_flux(
+  const struct gkyl_wv_eqn *eqn, const struct gkyl_wave_cell_geom *geom, int dir,
+  const double *qlocal, double *flux
+)
+{
+  const struct wv_maxwell *maxwell = container_of(eqn, struct wv_maxwell, eqn);
+  gkyl_maxwell_flux(maxwell->c, maxwell->e_fact, maxwell->b_fact, qlocal, flux);
+  for (int i = 0; i < 8; ++i) {
+    flux[i] *= geom->lenr[dir];
+  }
 }
 
 /**

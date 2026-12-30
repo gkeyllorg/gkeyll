@@ -12,6 +12,7 @@
 
 #include <gkyl_alloc.h>
 #include <gkyl_alloc_flags_priv.h>
+#include <gkyl_wave_geom.h>
 #include <gkyl_wv_advect.h>
 #include <gkyl_wv_advect_priv.h>
 
@@ -31,20 +32,6 @@ void
 gkyl_advect_flux_deriv(double a, const double *q, double *flux_deriv)
 {
   flux_deriv[0] = a;
-}
-
-static inline void
-cons_to_riem(const struct gkyl_wv_eqn *eqn, const double *qstate, const double *qin, double *wout)
-{
-  // TODO: This should use a proper L matrix.
-  wout[0] = qin[0];
-}
-
-static inline void
-riem_to_cons(const struct gkyl_wv_eqn *eqn, const double *qstate, const double *win, double *qout)
-{
-  // TODO: This should use a proper L matrix.
-  qout[0] = win[0];
 }
 
 static void
@@ -242,6 +229,19 @@ flux_jump(const struct gkyl_wv_eqn *eqn, const double *ql, const double *qr, dou
   return fmax(amaxl, amaxr);
 }
 
+// Flux of a state through a face of the grid (wv_flux_t): the flux in the frame of the face times
+// the area of the face per unit area in the computational coordinates.
+static void
+advect_face_flux(
+  const struct gkyl_wv_eqn *eqn, const struct gkyl_wave_cell_geom *geom, int dir,
+  const double *qlocal, double *flux
+)
+{
+  const struct wv_advect *advect = container_of(eqn, struct wv_advect, eqn);
+  gkyl_advect_flux(advect->a, qlocal, flux);
+  flux[0] *= geom->lenr[dir];
+}
+
 static bool
 check_inv(const struct gkyl_wv_eqn *eqn, const double *q)
 {
@@ -324,9 +324,6 @@ gkyl_wv_advect_inew(const struct gkyl_wv_advect_inp *inp)
   advect->eqn.wall_bc_func = advect_wall;
   advect->eqn.no_slip_bc_func = advect_no_slip;
 
-  advect->eqn.cons_to_riem = cons_to_riem;
-  advect->eqn.riem_to_cons = riem_to_cons;
-
   advect->eqn.cons_to_diag = advect_cons_to_diag;
 
   advect->eqn.source_func = advect_source;
@@ -335,11 +332,11 @@ gkyl_wv_advect_inew(const struct gkyl_wv_advect_inp *inp)
   advect->eqn.flags = 0;
   GKYL_CLEAR_CU_ALLOC(advect->eqn.flags);
   advect->eqn.set_face_geom_func = 0;
-  advect->eqn.flux_func = 0;
+  advect->eqn.flux_func = advect_face_flux;
   advect->eqn.joint_limiter_func = 0;
   advect->eqn.limiter_weights_func = 0;
-  advect->eqn.char_speeds_func = 0;
   advect->eqn.flux_jac_vec_func = 0;
+  advect->eqn.char_parts_func = 0;
   advect->eqn.has_char_waves = false;
   advect->eqn.ref_count = gkyl_ref_count_init(gkyl_advect_free);
   advect->eqn.on_dev = &advect->eqn; // On the CPU, the equation object points to itself.

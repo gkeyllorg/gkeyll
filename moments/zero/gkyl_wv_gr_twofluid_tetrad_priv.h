@@ -121,30 +121,6 @@ GKYL_CU_D static inline double gkyl_gr_twofluid_tetrad_max_abs_speed(
 );
 
 /**
-* Compute Riemann variables given the conserved variables.
-*
-* @param eqn Base equation object.
-* @param qstate Current state vector.
-* @param qin Conserved variable vector (input).
-* @param wout Riemann variable vector (output).
-*/
-GKYL_CU_D static inline void cons_to_riem(
-  const struct gkyl_wv_eqn *eqn, const double *qstate, const double *qin, double *wout
-);
-
-/**
-* Compute conserved variables given the Riemann variables.
-*
-* @param eqn Base equation object.
-* @param qstate Current state vector.
-* @param win Riemann variable vector (input).
-* @param qout Conserved variable vector (output).
-*/
-GKYL_CU_D static inline void riem_to_cons(
-  const struct gkyl_wv_eqn *eqn, const double *qstate, const double *win, double *qout
-);
-
-/**
 * Boundary condition function for applying wall boundary conditions for the general relativistic two-fluid equations in the tetrad basis with ideal gas equation of state.
 *
 * @param eqn Base equation object.

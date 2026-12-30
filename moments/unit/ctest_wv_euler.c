@@ -66,19 +66,30 @@ test_euler_basic_ho()
       TEST_CHECK(q[m] == q_g[m]);
     }
 
-    // check Riemann transform at a state with a sound speed: the characteristic amplitudes of
-    // gkyl_euler_frame_char_amp, and back
-    double q_gas[5], q_gas_local[5], w1[5], w_ref[5], q1[5];
+    // check the characteristic parts of a vector at a state with a sound speed: each is the
+    // vector of one characteristic amplitude of gkyl_euler_frame_char_amp, with the speed of
+    // gkyl_euler_frame_char_speeds, and they add up to the vector
+    double q_gas[5], q_gas_local[5], w_ref[5], s_ref[5], parts[25], speeds[5];
     calcq(gas_gamma, (double[5]){rho, u, v, w, 1.5}, q_gas);
     gkyl_wv_eqn_rotate_to_local(euler, tau1[d], tau2[d], norm[d], q_gas, q_gas_local);
     struct gkyl_euler_frame_eig eig;
     gkyl_euler_frame_eig_state(gas_gamma, q_gas_local, &eig);
     gkyl_euler_frame_char_amp(&eig, q_local, w_ref);
-    euler->cons_to_riem(euler, q_gas_local, q_local, w1);
-    euler->riem_to_cons(euler, q_gas_local, w1, q1);
+    gkyl_euler_frame_char_speeds(&eig, s_ref);
+    euler->char_parts_func(euler, q_gas_local, q_local, parts, speeds);
 
+    double q1[5] = {0.0};
+    for (int p = 0; p < 5; ++p) {
+      double unit[5] = {0.0}, part_ref[5];
+      unit[p] = w_ref[p];
+      gkyl_euler_frame_char_recomp(&eig, unit, part_ref);
+      TEST_CHECK(gkyl_compare_double(s_ref[p], speeds[p], 1e-14));
+      for (int m = 0; m < 5; ++m) {
+        TEST_CHECK(fabs(part_ref[m] - parts[5 * p + m]) < 1e-14);
+        q1[m] += parts[5 * p + m];
+      }
+    }
     for (int m = 0; m < 5; ++m) {
-      TEST_CHECK(gkyl_compare_double(w_ref[m], w1[m], 1e-14));
       TEST_CHECK(fabs(q_local[m] - q1[m]) < 1e-14);
     }
   }
@@ -421,10 +432,10 @@ test_euler_waves_2_lof_hll_ho(void)
   test_euler_waves_2(GKYL_WV_LOW_ORDER_FLUX, WV_EULER_RP_HLL);
 }
 
-// The characteristic speeds with cons_to_riem and riem_to_cons are the eigen-decomposition of the
-// Jacobian of the flux in the frame of a face: the round trip of a vector, the eigenvector relation
-// of every field and the product of the Jacobian with a vector, against centred differences of the
-// flux, at random states.
+// The parts of a vector in the characteristic fields of a state with their speeds are the
+// eigen-decomposition of the Jacobian of the flux in the frame of a face: the parts add up to the
+// vector, and the eigenvector relation of every part and the product of the Jacobian with the
+// vector hold against centred differences of the flux, at random states.
 static void
 test_euler_char_speeds(void)
 {
@@ -445,10 +456,11 @@ test_euler_char_speeds(void)
     for (int i = 0; i < 5; ++i) {
       vec[i] = ctest_wv_rand_in(&seed, -1.0, 1.0);
     }
-    TEST_CHECK(ctest_wv_char_speeds_round_trip(eqn, q, vec) < 1.0e-12);
+    TEST_CHECK(ctest_wv_char_parts_sum_diff(eqn, q, vec) < 1.0e-12);
     TEST_CHECK(ctest_wv_char_speeds_jac_diff(eqn, 0, 1.0, 0.0, q, vec) < 1.0e-6);
+    TEST_CHECK(ctest_wv_face_flux_diff(eqn, 1.7, q, vec) < 1.0e-10);
     for (int p = 0; p < 5; ++p) {
-      TEST_CHECK(ctest_wv_char_speeds_eig_diff(eqn, 0, 1.0, 0.0, q, p) < 1.0e-6);
+      TEST_CHECK(ctest_wv_char_parts_eig_diff(eqn, 0, 1.0, 0.0, q, vec, p) < 1.0e-6);
     }
   }
   gkyl_wv_eqn_release(eqn);

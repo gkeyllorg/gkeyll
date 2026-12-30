@@ -72,9 +72,6 @@ gkyl_wv_sr_ultra_rel_euler_inew(const struct gkyl_wv_sr_ultra_rel_euler_inp *inp
   sr_ultra_rel_euler->eqn.wall_bc_func = sr_ultra_rel_euler_wall;
   sr_ultra_rel_euler->eqn.no_slip_bc_func = sr_ultra_rel_euler_no_slip;
 
-  sr_ultra_rel_euler->eqn.cons_to_riem = sr_ultra_rel_euler_cons_to_riem;
-  sr_ultra_rel_euler->eqn.riem_to_cons = sr_ultra_rel_euler_riem_to_cons;
-
   sr_ultra_rel_euler->eqn.cons_to_diag = gkyl_default_cons_to_diag;
   sr_ultra_rel_euler->eqn.source_func = gkyl_default_source_func;
   sr_ultra_rel_euler->eqn.source_step_func = 0;
@@ -84,11 +81,11 @@ gkyl_wv_sr_ultra_rel_euler_inew(const struct gkyl_wv_sr_ultra_rel_euler_inp *inp
   sr_ultra_rel_euler->eqn.flags = 0;
   GKYL_CLEAR_CU_ALLOC(sr_ultra_rel_euler->eqn.flags);
   sr_ultra_rel_euler->eqn.set_face_geom_func = 0;
-  sr_ultra_rel_euler->eqn.flux_func = 0;
+  sr_ultra_rel_euler->eqn.flux_func = sr_ultra_rel_euler_face_flux;
   sr_ultra_rel_euler->eqn.joint_limiter_func = 0;
   sr_ultra_rel_euler->eqn.limiter_weights_func = 0;
-  sr_ultra_rel_euler->eqn.char_speeds_func = sr_ultra_rel_euler_riem_speeds;
   sr_ultra_rel_euler->eqn.flux_jac_vec_func = 0;
+  sr_ultra_rel_euler->eqn.char_parts_func = sr_ultra_rel_euler_char_parts;
   sr_ultra_rel_euler->eqn.has_char_waves = inp->rp_type == WV_SR_ULTRA_REL_EULER_RP_HLLC;
   sr_ultra_rel_euler->eqn.ref_count = gkyl_ref_count_init(gkyl_wv_sr_ultra_rel_euler_free);
   sr_ultra_rel_euler->eqn.on_dev = &sr_ultra_rel_euler->eqn; // CPU object points to itself.

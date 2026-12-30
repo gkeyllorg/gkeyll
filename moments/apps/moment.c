@@ -319,7 +319,7 @@ gkyl_moment_app_new(struct gkyl_moment *mom)
   gkyl_range_init(&geom_range, ndim, app->local_ext.lower, geom_upper);
 
   // create geometry object (no GPU support in fluids right now JJ: 11/26/23)
-  app->geom = gkyl_wave_geom_inew(&(struct gkyl_wave_geom_inp){
+  struct gkyl_wave_geom_inp geom_inp = {
     .grid = &app->grid,
     .range = &geom_range,
     .mapc2p = app->mapc2p,
@@ -327,7 +327,23 @@ gkyl_moment_app_new(struct gkyl_moment *mom)
     .spacetime = mom->spacetime.evolve ? 0 : mom->spacetime.metric,
     .use_excision = mom->spacetime.use_excision,
     .use_gpu = false,
-  });
+  };
+  // The geometry beyond a mirror edge is the mirror image of the three layers of cells inside it.
+  for (int d = 0; d < ndim; ++d) {
+    geom_inp.is_mirror_edge[d][0] = mom->geometry.topology[d].lower == GKYL_TOPOLOGY_MIRROR;
+    geom_inp.is_mirror_edge[d][1] = mom->geometry.topology[d].upper == GKYL_TOPOLOGY_MIRROR;
+    bool is_mirror = geom_inp.is_mirror_edge[d][0] || geom_inp.is_mirror_edge[d][1];
+    if (is_mirror && app->grid.cells[d] < 3) {
+      gkyl_exit("gkyl_moment_app_new: a direction with a mirror edge (GKYL_TOPOLOGY_MIRROR) needs "
+                "at least three cells.");
+    }
+    // Deferred, not fundamental: the mirror edges of a spacetime have no test.
+    if (is_mirror && (mom->spacetime.metric || mom->spacetime.evolve)) {
+      gkyl_exit("gkyl_moment_app_new: a spacetime takes no mirror edge (GKYL_TOPOLOGY_MIRROR; "
+                "deferred, not fundamental).");
+    }
+  }
+  app->geom = gkyl_wave_geom_inew(&geom_inp);
 
   double cfl_frac = mom->cfl_frac == 0 ? 0.95 : mom->cfl_frac;
   app->cfl = 1.0 * cfl_frac;
@@ -642,7 +658,7 @@ gkyl_moment_app_apply_ic_species(gkyl_moment_app *app, int sidx, double t0)
   // projection leaves the average of the part of the cell outside the excision region. Where the
   // surface of the masked cells takes the state they hold (GKYL_WV_EXCISION_FIXED_FUNC), those
   // with an unmasked cell across a face keep the initial condition.
-  if (app->species[sidx].equation->flux_func) {
+  if (app->species[sidx].equation->set_face_geom_func) {
     struct gkyl_array *fcurr = app->species[sidx].fcurr;
     const struct gkyl_array *embed_mask = app->species[sidx].embed_mask;
     bool keep_rim = moment_species_excision_bc(app->species[sidx].equation) ==

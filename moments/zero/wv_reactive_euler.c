@@ -3,6 +3,7 @@
 
 #include <gkyl_alloc.h>
 #include <gkyl_alloc_flags_priv.h>
+#include <gkyl_wave_geom.h>
 #include <gkyl_wv_reactive_euler.h>
 #include <gkyl_wv_reactive_euler_priv.h>
 
@@ -70,24 +71,6 @@ gkyl_reactive_euler_flux(
   flux[3] = rho * (vx * vz);
   flux[4] = (Etot + p) * vx;
   flux[5] = rho * (vx * reaction_progress);
-}
-
-static inline void
-cons_to_riem(const struct gkyl_wv_eqn *eqn, const double *qstate, const double *qin, double *wout)
-{
-  // TODO: This should use a proper L matrix.
-  for (int i = 0; i < 6; i++) {
-    wout[i] = qin[i];
-  }
-}
-
-static inline void
-riem_to_cons(const struct gkyl_wv_eqn *eqn, const double *qstate, const double *win, double *qout)
-{
-  // TODO: This should use a proper L matrix.
-  for (int i = 0; i < 6; i++) {
-    qout[i] = win[i];
-  }
 }
 
 static void
@@ -355,6 +338,24 @@ flux_jump(const struct gkyl_wv_eqn *eqn, const double *ql, const double *qr, dou
   return fmax(amaxl, amaxr);
 }
 
+// Flux of a state through a face of the grid (wv_flux_t): the flux in the frame of the face times
+// the area of the face per unit area in the computational coordinates.
+static void
+reactive_euler_face_flux(
+  const struct gkyl_wv_eqn *eqn, const struct gkyl_wave_cell_geom *geom, int dir,
+  const double *qlocal, double *flux
+)
+{
+  const struct wv_reactive_euler *reactive_euler = container_of(eqn, struct wv_reactive_euler, eqn);
+  double gas_gamma = reactive_euler->gas_gamma;
+  double energy_of_formation = reactive_euler->energy_of_formation;
+
+  gkyl_reactive_euler_flux(gas_gamma, energy_of_formation, qlocal, flux);
+  for (int m = 0; m < 6; m++) {
+    flux[m] *= geom->lenr[dir];
+  }
+}
+
 static bool
 check_inv(const struct gkyl_wv_eqn *eqn, const double *q)
 {
@@ -492,9 +493,6 @@ gkyl_wv_reactive_euler_inew(const struct gkyl_wv_reactive_euler_inp *inp)
   reactive_euler->eqn.wall_bc_func = reactive_euler_wall;
   reactive_euler->eqn.no_slip_bc_func = reactive_euler_no_slip;
 
-  reactive_euler->eqn.cons_to_riem = cons_to_riem;
-  reactive_euler->eqn.riem_to_cons = riem_to_cons;
-
   reactive_euler->eqn.cons_to_diag = reactive_euler_cons_to_diag;
 
   reactive_euler->eqn.source_func = reactive_euler_source;
@@ -503,11 +501,11 @@ gkyl_wv_reactive_euler_inew(const struct gkyl_wv_reactive_euler_inp *inp)
   reactive_euler->eqn.flags = 0;
   GKYL_CLEAR_CU_ALLOC(reactive_euler->eqn.flags);
   reactive_euler->eqn.set_face_geom_func = 0;
-  reactive_euler->eqn.flux_func = 0;
+  reactive_euler->eqn.flux_func = reactive_euler_face_flux;
   reactive_euler->eqn.joint_limiter_func = 0;
   reactive_euler->eqn.limiter_weights_func = 0;
-  reactive_euler->eqn.char_speeds_func = 0;
   reactive_euler->eqn.flux_jac_vec_func = 0;
+  reactive_euler->eqn.char_parts_func = 0;
   reactive_euler->eqn.has_char_waves = false;
   reactive_euler->eqn.ref_count = gkyl_ref_count_init(gkyl_reactive_euler_free);
   reactive_euler->eqn.on_dev =

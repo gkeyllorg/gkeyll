@@ -3,6 +3,7 @@
 #include <gkyl_util.h>
 #include <gkyl_wv_gr_euler_packed.h>
 #include <gkyl_wv_gr_euler_packed_priv.h>
+#include "ctest_wv_char_speeds.h"
 #include <gkyl_gr_minkowski.h>
 #include <gkyl_gr_blackhole.h>
 
@@ -16,6 +17,9 @@ test_gr_euler_basic_minkowski_ho()
 
   TEST_CHECK(gr_euler->num_equations == 71);
   TEST_CHECK(gr_euler->num_waves == 2);
+  // The object gives neither the parts of a vector in characteristic fields nor the product of
+  // the Jacobian of its flux with a vector.
+  TEST_CHECK(gr_euler->char_parts_func == 0 && gr_euler->flux_jac_vec_func == 0);
 
   for (int x_ind = -10; x_ind < 11; x_ind++) {
     for (int y_ind = -10; y_ind < 11; y_ind++) {
@@ -236,15 +240,13 @@ test_gr_euler_basic_minkowski_ho()
         for (int i = 0; i < 71; i++) {
           TEST_CHECK(gkyl_compare(q[i], q_g[i], 1e-13));
         }
-
-        double w1[71], q1[71];
-        gr_euler->cons_to_riem(gr_euler, q_local, q_local, w1);
-        gr_euler->riem_to_cons(gr_euler, q_local, w1, q1);
-
-        for (int i = 0; i < 71; i++) {
-          TEST_CHECK(gkyl_compare(q_local[i], q1[i], 1e-13));
-        }
       }
+
+      // The flux through a face is the flux of flux_jump times lenr of the face (for a vector in
+      // the variables of the fluid, at fixed spacetime variables).
+      double vec[71] = {0.3, -0.2, 0.5, 0.1, 0.7};
+      TEST_CHECK(gr_euler->flux_func != 0);
+      TEST_CHECK(ctest_wv_face_flux_diff(gr_euler, 1.7, q, vec) < 1.0e-10);
 
       for (int i = 0; i < 3; i++) {
         gkyl_free(spatial_metric[i]);
@@ -280,6 +282,9 @@ test_gr_euler_basic_schwarzschild_ho()
 
   TEST_CHECK(gr_euler->num_equations == 71);
   TEST_CHECK(gr_euler->num_waves == 2);
+  // The object gives neither the parts of a vector in characteristic fields nor the product of
+  // the Jacobian of its flux with a vector.
+  TEST_CHECK(gr_euler->char_parts_func == 0 && gr_euler->flux_jac_vec_func == 0);
 
   for (int x_ind = -10; x_ind < 11; x_ind++) {
     for (int y_ind = -10; y_ind < 11; y_ind++) {
@@ -502,14 +507,6 @@ test_gr_euler_basic_schwarzschild_ho()
 
           for (int i = 0; i < 71; i++) {
             TEST_CHECK(gkyl_compare(q[i], q_g[i], 1e-13));
-          }
-
-          double w1[71], q1[71];
-          gr_euler->cons_to_riem(gr_euler, q_local, q_local, w1);
-          gr_euler->riem_to_cons(gr_euler, q_local, w1, q1);
-
-          for (int i = 0; i < 71; i++) {
-            TEST_CHECK(gkyl_compare(q_local[i], q1[i], 1e-13));
           }
         }
       }
@@ -548,6 +545,9 @@ test_gr_euler_basic_kerr_ho()
 
   TEST_CHECK(gr_euler->num_equations == 71);
   TEST_CHECK(gr_euler->num_waves == 2);
+  // The object gives neither the parts of a vector in characteristic fields nor the product of
+  // the Jacobian of its flux with a vector.
+  TEST_CHECK(gr_euler->char_parts_func == 0 && gr_euler->flux_jac_vec_func == 0);
 
   for (int x_ind = -10; x_ind < 11; x_ind++) {
     for (int y_ind = -10; y_ind < 11; y_ind++) {
@@ -770,14 +770,6 @@ test_gr_euler_basic_kerr_ho()
 
           for (int i = 0; i < 71; i++) {
             TEST_CHECK(gkyl_compare(q[i], q_g[i], 1e-13));
-          }
-
-          double w1[71], q1[71];
-          gr_euler->cons_to_riem(gr_euler, q_local, q_local, w1);
-          gr_euler->riem_to_cons(gr_euler, q_local, w1, q1);
-
-          for (int i = 0; i < 71; i++) {
-            TEST_CHECK(gkyl_compare(q_local[i], q1[i], 1e-13));
           }
         }
       }

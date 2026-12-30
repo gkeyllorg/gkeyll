@@ -4,8 +4,8 @@
 #include <gkyl_util.h>
 
 // Names of the edge kinds, in the order of enum gkyl_topology_edge_type.
-static const char *topology_edge_names[] = {"unset", "physical", "periodic",
-                                            "wedge", "axis",     "origin"};
+static const char *topology_edge_names[] = {"unset", "physical", "periodic", "wedge",
+                                            "axis",  "origin",   "mirror"};
 
 // Names of the directions and of the edges, for the messages.
 static const char *topology_dir_names[] = {"x", "y", "z"};
@@ -22,7 +22,7 @@ gkyl_app_topology_check(const char *app_name, int cdim, const struct gkyl_topolo
         snprintf(
           msg, sizeof(msg),
           "%s: the topology of the geometry does not give the kind of the %s %s edge (physical, "
-          "periodic, wedge, axis or origin).",
+          "periodic, wedge, axis, origin or mirror).",
           app_name, topology_side_names[e], topology_dir_names[d]
         );
         gkyl_exit(msg);
@@ -71,21 +71,22 @@ gkyl_app_topology_check_bc(
 )
 {
   enum gkyl_topology_edge_type kind = gkyl_app_topology_edge(topology, dir, edge);
+  bool takes_bc = kind == GKYL_TOPOLOGY_PHYSICAL || kind == GKYL_TOPOLOGY_MIRROR;
   char msg[512];
-  if (kind == GKYL_TOPOLOGY_PHYSICAL && !is_set) {
+  if (takes_bc && !is_set) {
     snprintf(
       msg, sizeof(msg),
       "%s: no boundary condition on the %s %s edge, which the topology of the geometry lists as "
-      "physical.",
-      object, topology_side_names[edge], topology_dir_names[dir]
+      "%s.",
+      object, topology_side_names[edge], topology_dir_names[dir], topology_edge_names[kind]
     );
     gkyl_exit(msg);
   }
-  if (kind != GKYL_TOPOLOGY_PHYSICAL && is_set) {
+  if (!takes_bc && is_set) {
     snprintf(
       msg, sizeof(msg),
       "%s: a boundary condition on the %s %s edge, which the topology of the geometry lists as "
-      "%s; boundary conditions go on physical edges only.",
+      "%s; boundary conditions go on physical and mirror edges only.",
       object, topology_side_names[edge], topology_dir_names[dir], topology_edge_names[kind]
     );
     gkyl_exit(msg);
@@ -106,6 +107,20 @@ topology_exit_not_an_input(const char *object, int dir, int edge, const char *bc
   gkyl_exit(msg);
 }
 
+// Exit: the object gives a mirror edge a boundary condition whose exterior state is not an image
+// of the interior one.
+static void
+topology_exit_not_an_image(const char *object, int dir, int edge, const char *bc_names)
+{
+  char msg[512];
+  snprintf(
+    msg, sizeof(msg),
+    "%s: the %s %s edge is a mirror edge of the topology of the geometry, which takes %s.", object,
+    topology_side_names[edge], topology_dir_names[dir], bc_names
+  );
+  gkyl_exit(msg);
+}
+
 enum gkyl_species_bc_type
 gkyl_app_topology_species_bc(
   const char *object, const struct gkyl_topology_dir *topology, int dir, int edge,
@@ -121,6 +136,15 @@ gkyl_app_topology_species_bc(
       }
       if (input == GKYL_SPECIES_AXIS) {
         topology_exit_not_an_input(object, dir, edge, "axis");
+      }
+      break;
+
+    case GKYL_TOPOLOGY_MIRROR:
+      if (input != GKYL_SPECIES_REFLECT && input != GKYL_SPECIES_NO_SLIP) {
+        topology_exit_not_an_image(
+          object, dir, edge,
+          "a reflecting or no-slip wall (GKYL_SPECIES_REFLECT, GKYL_SPECIES_NO_SLIP)"
+        );
       }
       break;
 
@@ -155,6 +179,15 @@ gkyl_app_topology_field_bc(
       }
       if (input == GKYL_FIELD_THETA_POLE) {
         topology_exit_not_an_input(object, dir, edge, "pole");
+      }
+      break;
+
+    case GKYL_TOPOLOGY_MIRROR:
+      if (input != GKYL_FIELD_PEC_WALL && input != GKYL_FIELD_SYM_WALL) {
+        topology_exit_not_an_image(
+          object, dir, edge,
+          "a perfectly conducting or symmetry wall (GKYL_FIELD_PEC_WALL, GKYL_FIELD_SYM_WALL)"
+        );
       }
       break;
 

@@ -3,6 +3,7 @@
 #include <gkyl_util.h>
 #include <gkyl_wv_gr_medium.h>
 #include <gkyl_wv_gr_medium_priv.h>
+#include "ctest_wv_char_speeds.h"
 
 void
 test_gr_medium_basic_ho()
@@ -13,6 +14,9 @@ test_gr_medium_basic_ho()
 
   TEST_CHECK(gr_medium->num_equations == 15);
   TEST_CHECK(gr_medium->num_waves == 2);
+  // The object gives neither the parts of a vector in characteristic fields nor the product of
+  // the Jacobian of its flux with a vector.
+  TEST_CHECK(gr_medium->char_parts_func == 0 && gr_medium->flux_jac_vec_func == 0);
 
   double exp_2a = 0.1;
   double a_dt = 0.2, a_dx = 0.3;
@@ -107,15 +111,12 @@ test_gr_medium_basic_ho()
     for (int i = 0; i < 15; i++) {
       TEST_CHECK(gkyl_compare(q[i], q_g[i], 1e-14));
     }
-
-    double w1[15], q1[15];
-    gr_medium->cons_to_riem(gr_medium, q_local, q_local, w1);
-    gr_medium->riem_to_cons(gr_medium, q_local, w1, q1);
-
-    for (int i = 0; i < 15; i++) {
-      TEST_CHECK(gkyl_compare(q_local[i], q1[i], 1e-14));
-    }
   }
+
+  // The flux through a face is the flux of flux_jump times lenr of the face.
+  double vec[15] = {0.3, -0.2, 0.5, 0.1, 0.7, 0.2, 0.1, -0.1, 0.4, 0.6, 0.2, -0.3, 0.5, -0.4, 0.3};
+  TEST_CHECK(gr_medium->flux_func != 0);
+  TEST_CHECK(ctest_wv_face_flux_diff(gr_medium, 1.7, q, vec) < 1.0e-10);
 
   gkyl_wv_eqn_release(gr_medium);
 }

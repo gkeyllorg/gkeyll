@@ -470,24 +470,6 @@ gkyl_vacuum_einstein_conformal_max_abs_speed(
   return max_eig;
 }
 
-static inline void
-cons_to_riem(const struct gkyl_wv_eqn *eqn, const double *qstate, const double *qin, double *wout)
-{
-  // TODO: This should use a proper L matrix.
-  for (int i = 0; i < 77; i++) {
-    wout[i] = qin[i];
-  }
-}
-
-static inline void
-riem_to_cons(const struct gkyl_wv_eqn *eqn, const double *qstate, const double *win, double *qout)
-{
-  // TODO: This should use a proper L matrix.
-  for (int i = 0; i < 77; i++) {
-    qout[i] = win[i];
-  }
-}
-
 static void
 vacuum_einstein_conformal_wall(
   const struct gkyl_wv_eqn *eqn, double t, int nc, const double *skin, double *GKYL_RESTRICT ghost,
@@ -2256,9 +2238,6 @@ gkyl_wv_vacuum_einstein_conformal_inew(const struct gkyl_wv_vacuum_einstein_conf
 
   vacuum_einstein_conformal->eqn.wall_bc_func = vacuum_einstein_conformal_wall;
 
-  vacuum_einstein_conformal->eqn.cons_to_riem = cons_to_riem;
-  vacuum_einstein_conformal->eqn.riem_to_cons = riem_to_cons;
-
   vacuum_einstein_conformal->eqn.cons_to_diag = vacuum_einstein_conformal_cons_to_diag;
 
   vacuum_einstein_conformal->eqn.source_func = vacuum_einstein_conformal_source;
@@ -2272,8 +2251,8 @@ gkyl_wv_vacuum_einstein_conformal_inew(const struct gkyl_wv_vacuum_einstein_conf
   vacuum_einstein_conformal->eqn.flux_func = 0;
   vacuum_einstein_conformal->eqn.joint_limiter_func = 0;
   vacuum_einstein_conformal->eqn.limiter_weights_func = 0;
-  vacuum_einstein_conformal->eqn.char_speeds_func = 0;
   vacuum_einstein_conformal->eqn.flux_jac_vec_func = 0;
+  vacuum_einstein_conformal->eqn.char_parts_func = 0;
   vacuum_einstein_conformal->eqn.has_char_waves = false;
   vacuum_einstein_conformal->eqn.ref_count =
     gkyl_ref_count_init(gkyl_vacuum_einstein_conformal_free);

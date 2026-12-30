@@ -44,9 +44,6 @@ wv_sr_euler_set_cu_dev_ptrs(enum gkyl_wv_sr_euler_rp rp_type, struct wv_sr_euler
   sr_euler->eqn.wall_bc_func = sr_euler_wall;
   sr_euler->eqn.no_slip_bc_func = sr_euler_no_slip;
 
-  sr_euler->eqn.cons_to_riem = sr_euler_cons_to_riem;
-  sr_euler->eqn.riem_to_cons = sr_euler_riem_to_cons;
-
   sr_euler->eqn.cons_to_diag = gkyl_default_cons_to_diag;
   sr_euler->eqn.source_func = gkyl_default_source_func;
   sr_euler->eqn.source_step_func = 0;
@@ -104,11 +101,11 @@ gkyl_wv_sr_euler_cu_dev_inew(const struct gkyl_wv_sr_euler_inp *inp)
   sr_euler->eqn.flags = 0;
   GKYL_SET_CU_ALLOC(sr_euler->eqn.flags);
   sr_euler->eqn.set_face_geom_func = 0;
-  sr_euler->eqn.flux_func = 0;
+  sr_euler->eqn.flux_func = sr_euler_face_flux;
   sr_euler->eqn.joint_limiter_func = 0;
   sr_euler->eqn.limiter_weights_func = 0;
-  sr_euler->eqn.char_speeds_func = sr_euler_riem_speeds;
   sr_euler->eqn.flux_jac_vec_func = 0;
+  sr_euler->eqn.char_parts_func = sr_euler_char_parts;
   sr_euler->eqn.has_char_waves = inp->rp_type == WV_SR_EULER_RP_HLLC;
   sr_euler->eqn.ref_count = gkyl_ref_count_init(gkyl_wv_sr_euler_free);
 

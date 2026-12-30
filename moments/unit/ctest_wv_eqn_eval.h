@@ -11,13 +11,14 @@
 #include <gkyl_wv_eqn.h>
 
 // Values per pair of states (at most 5 equations, 3 waves and 6 diagnostics).
-#define WV_EQN_EVAL_NOUT 128
+#define WV_EQN_EVAL_NOUT 160
 
 /**
  * Evaluate the wave functions of an object on a pair of states at a face: those of the face
  * geometry (if the object has it), the rotations to the frame of the face and back, the waves and
  * fluctuations of the high- and low-order fluxes, the flux jump, the flux (if the object has it),
- * the invariant domain, the largest speed, the wall and no-slip images, the Riemann variables, the
+ * the invariant domain, the largest speed, the wall and no-slip images, the parts of the jump in
+ * the characteristic fields of the left state with their speeds (if the object has them), the
  * diagnostics and the source. Unused values of the output are zero.
  *
  * @param eqn Wave equation object, where the caller runs.
@@ -66,7 +67,7 @@ wv_eqn_eval_pair(
   o[meqn] = gkyl_wv_eqn_flux_jump(eqn, qll, qrl, o);
   o += meqn + 1;
   if (eqn->flux_func) {
-    eqn->flux_func(eqn, qll, o);
+    eqn->flux_func(eqn, 0, 0, qll, o);
   }
   o += meqn;
   *o++ = gkyl_wv_eqn_check_inv(eqn, ql) ? 1.0 : 0.0;
@@ -75,10 +76,10 @@ wv_eqn_eval_pair(
   o += meqn;
   eqn->no_slip_bc_func(eqn, 0.0, meqn, qll, o, 0);
   o += meqn;
-  double riem[8];
-  eqn->cons_to_riem(eqn, qll, qll, riem);
-  eqn->riem_to_cons(eqn, qll, riem, o);
-  o += meqn;
+  if (eqn->char_parts_func) {
+    eqn->char_parts_func(eqn, qll, delta, o, o + meqn * meqn);
+  }
+  o += meqn * (meqn + 1);
   eqn->cons_to_diag(eqn, ql, o);
   o += eqn->num_diag;
   gkyl_wv_eqn_source(eqn, ql, o);

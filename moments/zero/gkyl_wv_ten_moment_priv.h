@@ -6,6 +6,7 @@
 #include <float.h>
 #include <math.h>
 #include <gkyl_array.h>
+#include <gkyl_wave_geom.h>
 #include <gkyl_wv_eqn.h>
 #include <gkyl_wv_embed_geo.h>
 #include <gkyl_eqn_type.h>
@@ -60,6 +61,57 @@ riem_speeds(const struct gkyl_wv_eqn *eqn, const double *qlocal, double *speeds)
   struct gkyl_ten_moment_frame_eig eig;
   gkyl_ten_moment_frame_eig_state(qlocal, &eig);
   gkyl_ten_moment_frame_char_speeds(&eig, speeds);
+}
+
+// Parts of a vector in the characteristic fields of a state and the speeds of the fields
+// (wv_char_parts_t).
+GKYL_CU_DH static inline void
+ten_moment_char_parts(
+  const struct gkyl_wv_eqn *eqn, const double *qstate, const double *vlocal, double *parts,
+  double *speeds
+)
+{
+  enum { meqn = 10 };
+  double amp[meqn], unit[meqn];
+  cons_to_riem(eqn, qstate, vlocal, amp);
+  for (int p = 0; p < meqn; ++p) {
+    for (int m = 0; m < meqn; ++m) {
+      unit[m] = 0.0;
+    }
+    unit[p] = amp[p];
+    riem_to_cons(eqn, qstate, unit, &parts[p * meqn]);
+  }
+  riem_speeds(eqn, qstate, speeds);
+}
+
+// Jump of the flux in the frame of a face between two states (wv_flux_jump_t). Returns the
+// largest absolute speed of the two states.
+GKYL_CU_DH static inline double
+ten_moment_flux_jump(
+  const struct gkyl_wv_eqn *eqn, const double *ql, const double *qr, double *flux_jump
+)
+{
+  double fl[10], fr[10];
+  gkyl_ten_moment_frame_flux(ql, fl);
+  gkyl_ten_moment_frame_flux(qr, fr);
+  for (int i = 0; i < 10; ++i) {
+    flux_jump[i] = fr[i] - fl[i];
+  }
+  return fmax(gkyl_ten_moment_frame_max_abs_speed(ql), gkyl_ten_moment_frame_max_abs_speed(qr));
+}
+
+// Flux of a state through a face of the grid (wv_flux_t): the flux in the frame of the face times
+// the area of the face per unit area in the computational coordinates.
+GKYL_CU_DH static inline void
+ten_moment_face_flux(
+  const struct gkyl_wv_eqn *eqn, const struct gkyl_wave_cell_geom *geom, int dir,
+  const double *qlocal, double *flux
+)
+{
+  gkyl_ten_moment_frame_flux(qlocal, flux);
+  for (int i = 0; i < 10; ++i) {
+    flux[i] *= geom->lenr[dir];
+  }
 }
 
 /**

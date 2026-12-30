@@ -22,6 +22,12 @@ test_vacuum_einstein_conformal_basic_minkowski_ho()
 
   TEST_CHECK(vacuum_einstein_conformal->num_equations == 77);
   TEST_CHECK(vacuum_einstein_conformal->num_waves == 2);
+  // The object gives neither the parts of a vector in characteristic fields nor the product of
+  // the Jacobian of its flux with a vector.
+  TEST_CHECK(
+    vacuum_einstein_conformal->char_parts_func == 0 &&
+    vacuum_einstein_conformal->flux_jac_vec_func == 0
+  );
 
   for (int x_ind = -10; x_ind < 11; x_ind++) {
     for (int y_ind = -10; y_ind < 11; y_ind++) {
@@ -586,14 +592,6 @@ test_vacuum_einstein_conformal_basic_minkowski_ho()
         for (int i = 0; i < 77; i++) {
           TEST_CHECK(gkyl_compare(q[i], q_g[i], 1e-16));
         }
-
-        double w1[77], q1[77];
-        vacuum_einstein_conformal->cons_to_riem(vacuum_einstein_conformal, q_local, q_local, w1);
-        vacuum_einstein_conformal->riem_to_cons(vacuum_einstein_conformal, q_local, w1, q1);
-
-        for (int i = 0; i < 77; i++) {
-          TEST_CHECK(gkyl_compare(q_local[i], q1[i], 1e-16));
-        }
       }
 
       for (int i = 0; i < 3; i++) {
@@ -638,6 +636,12 @@ test_vacuum_einstein_conformal_basic_schwarzschild_ho()
 
   TEST_CHECK(vacuum_einstein_conformal->num_equations == 77);
   TEST_CHECK(vacuum_einstein_conformal->num_waves == 2);
+  // The object gives neither the parts of a vector in characteristic fields nor the product of
+  // the Jacobian of its flux with a vector.
+  TEST_CHECK(
+    vacuum_einstein_conformal->char_parts_func == 0 &&
+    vacuum_einstein_conformal->flux_jac_vec_func == 0
+  );
 
   for (int x_ind = -10; x_ind < 11; x_ind++) {
     for (int y_ind = -10; y_ind < 11; y_ind++) {
@@ -1205,14 +1209,6 @@ test_vacuum_einstein_conformal_basic_schwarzschild_ho()
 
           for (int i = 0; i < 77; i++) {
             TEST_CHECK(gkyl_compare(q[i], q_g[i], 1e-16));
-          }
-
-          double w1[77], q1[77];
-          vacuum_einstein_conformal->cons_to_riem(vacuum_einstein_conformal, q_local, q_local, w1);
-          vacuum_einstein_conformal->riem_to_cons(vacuum_einstein_conformal, q_local, w1, q1);
-
-          for (int i = 0; i < 77; i++) {
-            TEST_CHECK(gkyl_compare(q_local[i], q1[i], 1e-16));
           }
         }
       }

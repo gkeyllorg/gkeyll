@@ -678,44 +678,45 @@ test_eig_shear(void)
 void
 test_riem(void)
 {
-  // The Riemann variables of the object at a state are the amplitudes of
-  // sr_ultra_rel_euler_char_amp at the eigensystem of the state, and riem_to_cons is their
-  // recomposition (to round-off: the object is another compiled copy of the same functions); the
-  // two are inverse to round-off times the condition number of the eigenvectors.
+  // The parts of a jump in the characteristic fields of a state, as the object gives them, are the
+  // recompositions of the amplitudes of sr_ultra_rel_euler_char_amp at the eigensystem of the
+  // state, one amplitude each (the object is another compiled copy of the same functions), and
+  // they add up to the jump: both to round-off times the condition number of the eigenvectors.
   for (int g = 0; g < num_gas_gamma; ++g) {
     double gas_gamma = gas_gammas[g];
     struct gkyl_wv_eqn *eqn = new_eqn(gas_gamma, WV_SR_ULTRA_REL_EULER_RP_HLLC);
     uint64_t st = 47;
-    double worst_amp = 0.0, worst_recomp = 0.0, worst_back = 0.0;
+    double worst_part = 0.0, worst_sum = 0.0;
     for (int n = 0; n < 500; ++n) {
       double q[4], q_unit[4], amp_unit[4];
       eig_state(gas_gamma, &st, n, q);
       struct sr_ultra_rel_euler_eig eig;
       sr_ultra_rel_euler_eig_state(gas_gamma, q, &eig);
       double cond = eig_units(gas_gamma, q, &eig, q_unit, amp_unit);
-      double amp[4], dq[4], riem[4], riem_ref[4], cons[4], cons_ref[4];
+      double amp[4], dq[4], riem_ref[4], parts[16], speeds[4], sum[4] = {0.0};
       for (int i = 0; i < 4; ++i) {
         amp[i] = (2.0 * rnd(&st) - 1.0) * amp_unit[i];
       }
       sr_ultra_rel_euler_char_recomp(&eig, amp, dq);
-      eqn->cons_to_riem(eqn, q, dq, riem);
+      eqn->char_parts_func(eqn, q, dq, parts, speeds);
       sr_ultra_rel_euler_char_amp(&eig, dq, riem_ref);
-      eqn->riem_to_cons(eqn, q, riem, cons);
-      sr_ultra_rel_euler_char_recomp(&eig, riem, cons_ref);
+      for (int p = 0; p < 4; ++p) {
+        double unit[4] = {0.0}, part_ref[4];
+        unit[p] = riem_ref[p];
+        sr_ultra_rel_euler_char_recomp(&eig, unit, part_ref);
+        for (int i = 0; i < 4; ++i) {
+          worst_part = fmax(worst_part, fabs(parts[4 * p + i] - part_ref[i]) / (q_unit[i] * cond));
+          sum[i] += parts[4 * p + i];
+        }
+      }
       for (int i = 0; i < 4; ++i) {
-        worst_amp = fmax(worst_amp, fabs(riem[i] - riem_ref[i]) / (amp_unit[i] * cond));
-        worst_recomp = fmax(worst_recomp, fabs(cons[i] - cons_ref[i]) / (q_unit[i] * cond));
-        worst_back = fmax(worst_back, fabs(cons[i] - dq[i]) / (q_unit[i] * cond));
+        worst_sum = fmax(worst_sum, fabs(sum[i] - dq[i]) / (q_unit[i] * cond));
       }
     }
-    TEST_CHECK(
-      worst_amp <= 8.0 * DBL_EPSILON && worst_recomp <= 8.0 * DBL_EPSILON &&
-      worst_back <= 8.0 * DBL_EPSILON
-    );
+    TEST_CHECK(worst_part <= 8.0 * DBL_EPSILON && worst_sum <= 8.0 * DBL_EPSILON);
     TEST_MSG(
-      "gas_gamma %g: cons_to_riem - char_amp %.2f, riem_to_cons - char_recomp %.2f, "
-      "riem_to_cons(cons_to_riem(dq)) - dq %.2f of eps cond",
-      gas_gamma, worst_amp / DBL_EPSILON, worst_recomp / DBL_EPSILON, worst_back / DBL_EPSILON
+      "gas_gamma %g: parts - char_recomp(char_amp) %.2f, sum of the parts - dq %.2f of eps cond",
+      gas_gamma, worst_part / DBL_EPSILON, worst_sum / DBL_EPSILON
     );
     gkyl_wv_eqn_release(eqn);
   }
@@ -1044,10 +1045,10 @@ test_first_order_positivity(void)
   }
 }
 
-// The characteristic speeds with cons_to_riem and riem_to_cons are the eigen-decomposition of the
-// Jacobian of the flux in the frame of a face: the round trip of a vector, the eigenvector relation
-// of every field and the product of the Jacobian with a vector, against centred differences of the
-// flux, at random states.
+// The parts of a vector in the characteristic fields of a state with their speeds are the
+// eigen-decomposition of the Jacobian of the flux in the frame of a face: the parts add up to the
+// vector, and the eigenvector relation of every part and the product of the Jacobian with the
+// vector hold against centred differences of the flux, at random states.
 static void
 test_char_speeds(void)
 {
@@ -1073,10 +1074,11 @@ test_char_speeds(void)
     for (int i = 0; i < 4; ++i) {
       vec[i] = ctest_wv_rand_in(&seed, -1.0, 1.0);
     }
-    TEST_CHECK(ctest_wv_char_speeds_round_trip(eqn, q, vec) < 1.0e-12);
+    TEST_CHECK(ctest_wv_char_parts_sum_diff(eqn, q, vec) < 1.0e-12);
     TEST_CHECK(ctest_wv_char_speeds_jac_diff(eqn, 0, 1.0, 0.0, q, vec) < 1.0e-6);
+    TEST_CHECK(ctest_wv_face_flux_diff(eqn, 1.7, q, vec) < 1.0e-10);
     for (int p = 0; p < 4; ++p) {
-      TEST_CHECK(ctest_wv_char_speeds_eig_diff(eqn, 0, 1.0, 0.0, q, p) < 1.0e-6);
+      TEST_CHECK(ctest_wv_char_parts_eig_diff(eqn, 0, 1.0, 0.0, q, vec, p) < 1.0e-6);
     }
   }
   gkyl_wv_eqn_release(eqn);

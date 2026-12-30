@@ -56,7 +56,12 @@ enum gkyl_topology_edge_type {
   // chart), where the faces have no area: no flux.
   GKYL_TOPOLOGY_AXIS,
   // The origin of the spherical chart (r = 0), where the faces have no area: no flux.
-  GKYL_TOPOLOGY_ORIGIN
+  GKYL_TOPOLOGY_ORIGIN,
+  // A plane of mirror symmetry of the domain: the edge is flat, and the geometry beyond it is the
+  // mirror image of the geometry inside. Every species and the field give it a boundary condition
+  // whose exterior state is an image of the interior one (GKYL_SPECIES_REFLECT or
+  // GKYL_SPECIES_NO_SLIP; GKYL_FIELD_PEC_WALL or GKYL_FIELD_SYM_WALL).
+  GKYL_TOPOLOGY_MIRROR
 };
 
 // Kinds of the two edges of a grid direction.
@@ -65,7 +70,7 @@ struct gkyl_topology_dir {
 };
 
 // Boundary conditions on particles. Species give them on the edges the topology lists as physical
-// (GKYL_TOPOLOGY_PHYSICAL) and on no other edge.
+// or mirror (GKYL_TOPOLOGY_PHYSICAL, GKYL_TOPOLOGY_MIRROR) and on no other edge.
 enum gkyl_species_bc_type {
   GKYL_SPECIES_BC_UNSET = 0, // Not given.
   GKYL_SPECIES_COPY, // copy BCs
@@ -96,7 +101,7 @@ enum gkyl_species_bc_type {
 };
 
 // Boundary conditions on fields. The field gives them on the edges the topology lists as physical
-// (GKYL_TOPOLOGY_PHYSICAL) and on no other edge.
+// or mirror (GKYL_TOPOLOGY_PHYSICAL, GKYL_TOPOLOGY_MIRROR) and on no other edge.
 enum gkyl_field_bc_type {
   GKYL_FIELD_BC_UNSET = 0, // Not given.
   GKYL_FIELD_COPY, // copy BCs

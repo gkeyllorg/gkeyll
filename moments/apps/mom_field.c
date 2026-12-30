@@ -37,14 +37,17 @@ moment_field_init(
   int ndim = mom->ndim;
 
   if (fld->scheme_type == GKYL_MOMENT_WAVE_PROP) {
-    if (app->is_geom_varying && !maxwell->char_speeds_func) {
-      gkyl_exit("moment_field: on a map or a spacetime (geometry.mapc2p, spacetime.metric) the "
-                "wave-propagation scheme needs the characteristic speeds of the equations of the "
-                "field (char_speeds_func), which this equation object does not give.");
+    if (app->is_geom_varying && !maxwell->char_parts_func && !maxwell->flux_jac_vec_func) {
+      gkyl_exit(
+        "moment_field: on a map or a spacetime (geometry.mapc2p, spacetime.metric) the "
+        "wave-propagation scheme needs the characteristic fields of the equations of the "
+        "field (char_parts_func or flux_jac_vec_func), which this equation object does not give."
+      );
     }
     // create updaters for each directional update
+    const struct gkyl_moment_field_bcs *edge_bcs[3] = {&mom_fld->bcx, &mom_fld->bcy, &mom_fld->bcz};
     for (int d = 0; d < ndim; ++d) {
-      fld->slvr[d] = gkyl_wave_prop_new(&(struct gkyl_wave_prop_inp){
+      struct gkyl_wave_prop_inp slvr_inp = {
         .grid = &app->grid,
         .update_range = &app->local,
         .update_range_ext = &app->local_ext,
@@ -58,7 +61,20 @@ moment_field_init(
         .is_geom_varying = app->is_geom_varying,
         .geom = app->geom,
         .comm = app->comm,
-      });
+      };
+      // The ghost cells of a perfectly conducting or symmetry wall hold the mirror image of the
+      // cells. A wall is on a physical edge; on a mirror edge the geometry beyond the edge is the
+      // mirror image too.
+      enum gkyl_field_bc_type bc_lo = edge_bcs[d]->lower.type, bc_up = edge_bcs[d]->upper.type;
+      bool is_physical_lo = app->topology[d].lower == GKYL_TOPOLOGY_PHYSICAL;
+      bool is_physical_up = app->topology[d].upper == GKYL_TOPOLOGY_PHYSICAL;
+      slvr_inp.is_wall_edge[d][0] = is_physical_lo &&
+                                    (bc_lo == GKYL_FIELD_PEC_WALL || bc_lo == GKYL_FIELD_SYM_WALL);
+      slvr_inp.is_wall_edge[d][1] = is_physical_up &&
+                                    (bc_up == GKYL_FIELD_PEC_WALL || bc_up == GKYL_FIELD_SYM_WALL);
+      slvr_inp.is_physical_edge[d][0] = is_physical_lo;
+      slvr_inp.is_physical_edge[d][1] = is_physical_up;
+      fld->slvr[d] = gkyl_wave_prop_new(&slvr_inp);
     }
 
     // allocate arrays
@@ -149,6 +165,13 @@ moment_field_init(
           );
           break;
 
+        case GKYL_FIELD_SYM_WALL:
+          fld->lower_bc[dir] = gkyl_wv_apply_bc_new(
+            &app->grid, maxwell, app->geom, dir, GKYL_LOWER_EDGE, nghost,
+            gkyl_wv_maxwell_sym_wall_bc, 0
+          );
+          break;
+
         case GKYL_FIELD_FUNC:
           fld->lower_bc[dir] = gkyl_wv_apply_bc_new(
             &app->grid, maxwell, app->geom, dir, GKYL_LOWER_EDGE, nghost, bc_lower_func,
@@ -185,6 +208,13 @@ moment_field_init(
         case GKYL_FIELD_PEC_WALL:
           fld->upper_bc[dir] = gkyl_wv_apply_bc_new(
             &app->grid, maxwell, app->geom, dir, GKYL_UPPER_EDGE, nghost, maxwell->wall_bc_func, 0
+          );
+          break;
+
+        case GKYL_FIELD_SYM_WALL:
+          fld->upper_bc[dir] = gkyl_wv_apply_bc_new(
+            &app->grid, maxwell, app->geom, dir, GKYL_UPPER_EDGE, nghost,
+            gkyl_wv_maxwell_sym_wall_bc, 0
           );
           break;
 

@@ -751,6 +751,153 @@ gkyl_sr_mhd_frame_dcons(
   du[7] = dB[2];
 }
 
+// Linearized change of the Lorentz factor and of the comoving field b^mu of primitive variables.
+struct gkyl_sr_mhd_dfield {
+  double dw; // Change of the Lorentz factor.
+  double db0; // Change of b^0.
+  double db[3]; // Change of the spatial components of b^mu.
+  double db2; // Change of b^mu b_mu.
+};
+
+/**
+ * Linearized change of the Lorentz factor and of the comoving field for a change of the velocity
+ * and of the lab-frame field (the changes gkyl_sr_mhd_frame_dcons takes).
+ *
+ * @param p Primitive variables.
+ * @param B Lab-frame magnetic field.
+ * @param dvel Change of the velocity.
+ * @param dB Change of the lab-frame field.
+ * @param df On output, the changes.
+ */
+GKYL_CU_DH static inline void
+gkyl_sr_mhd_frame_dfield(
+  const struct gkyl_sr_mhd_prim *p, const double *B, const double *dvel, const double *dB,
+  struct gkyl_sr_mhd_dfield *df
+)
+{
+  double w = p->w;
+  const double *v = p->v;
+  double vdv = v[0] * dvel[0] + v[1] * dvel[1] + v[2] * dvel[2];
+  double dw = w * w * w * vdv;
+  double bv = B[0] * v[0] + B[1] * v[1] + B[2] * v[2];
+  double dbv =
+    dB[0] * v[0] + dB[1] * v[1] + dB[2] * v[2] + B[0] * dvel[0] + B[1] * dvel[1] + B[2] * dvel[2];
+  double db0 = dw * bv + w * dbv;
+  double bb = B[0] * B[0] + B[1] * B[1] + B[2] * B[2];
+  double dbb = 2.0 * (B[0] * dB[0] + B[1] * dB[1] + B[2] * dB[2]);
+  df->dw = dw;
+  df->db0 = db0;
+  df->db2 = dbb / (w * w) - 2.0 * bb * dw / (w * w * w) + 2.0 * bv * dbv;
+  for (int i = 0; i < 3; ++i) {
+    df->db[i] = dB[i] / w - B[i] * dw / (w * w) + db0 * v[i] + p->b0 * dvel[i];
+  }
+}
+
+/**
+ * Linearized change of the primitive variables for a change of D, S, tau and B: the solution dV of
+ * gkyl_sr_mhd_frame_dcons(dV) = du, by Gaussian elimination with partial pivoting on the five
+ * unknowns (drho, dp, dv) at the given dB. An unknown that the others do not couple to and whose
+ * equation has a zero right-hand side is exactly zero.
+ *
+ * @param eos Equation of state.
+ * @param p Primitive variables.
+ * @param B Lab-frame magnetic field.
+ * @param du Change [dD, dS_n, dS_1, dS_2, dtau, dB_n, dB_1, dB_2].
+ * @param dv On output, the change of the primitive variables (8).
+ */
+GKYL_CU_DH static inline void
+gkyl_sr_mhd_frame_dprim(
+  const struct sr_euler_eos *eos, const struct gkyl_sr_mhd_prim *p, const double *B,
+  const double *du, double *dv
+)
+{
+  double mat[5][5], rhs[5], col[8];
+  double dv_field[8] = {0.0, 0.0, 0.0, 0.0, 0.0, du[5], du[6], du[7]};
+  gkyl_sr_mhd_frame_dcons(eos, p, B, dv_field, col);
+  for (int i = 0; i < 5; ++i) {
+    rhs[i] = du[i] - col[i];
+  }
+  for (int k = 0; k < 5; ++k) {
+    double dv_unit[8] = {0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0};
+    dv_unit[k] = 1.0;
+    gkyl_sr_mhd_frame_dcons(eos, p, B, dv_unit, col);
+    for (int i = 0; i < 5; ++i) {
+      mat[i][k] = col[i];
+    }
+  }
+  for (int j = 0; j < 5; ++j) {
+    int pv = j;
+    for (int i = j + 1; i < 5; ++i) {
+      pv = fabs(mat[i][j]) > fabs(mat[pv][j]) ? i : pv;
+    }
+    for (int k = 0; k < 5; ++k) {
+      double t = mat[j][k];
+      mat[j][k] = mat[pv][k];
+      mat[pv][k] = t;
+    }
+    double t = rhs[j];
+    rhs[j] = rhs[pv];
+    rhs[pv] = t;
+    double pinv = 1.0 / mat[j][j];
+    for (int i = j + 1; i < 5; ++i) {
+      double l = mat[i][j] * pinv;
+      for (int k = j + 1; k < 5; ++k) {
+        mat[i][k] -= l * mat[j][k];
+      }
+      rhs[i] -= l * rhs[j];
+    }
+  }
+  for (int i = 4; i >= 0; --i) {
+    double s = rhs[i];
+    for (int k = i + 1; k < 5; ++k) {
+      s -= mat[i][k] * dv[k];
+    }
+    dv[i] = s / mat[i][i];
+  }
+  dv[5] = du[5];
+  dv[6] = du[6];
+  dv[7] = du[7];
+}
+
+/**
+ * Product of the Jacobian of the flux in the x direction (gkyl_sr_mhd_frame_flux) with a vector:
+ * the change of the flux with the change dq of the state, to first order, from the change of the
+ * primitive variables (gkyl_sr_mhd_frame_dprim). A component of the product whose terms all hold
+ * a factor that is zero is exactly zero.
+ *
+ * @param eos Equation of state.
+ * @param ch Speed of the GLM correction (0 without GLM).
+ * @param q Conserved state.
+ * @param p Primitive variables of q.
+ * @param dq Vector (change of the state).
+ * @param out On output, the product.
+ */
+GKYL_CU_DH static inline void
+gkyl_sr_mhd_frame_flux_jac_vec(
+  const struct sr_euler_eos *eos, double ch, const double *q, const struct gkyl_sr_mhd_prim *p,
+  const double *dq, double *out
+)
+{
+  const double *B = &q[5];
+  double dv[8];
+  gkyl_sr_mhd_frame_dprim(eos, p, B, dq, dv);
+  struct gkyl_sr_mhd_dfield df;
+  gkyl_sr_mhd_frame_dfield(p, B, &dv[2], &dv[5], &df);
+
+  double vn = p->v[0], dvn = dv[2], winv = 1.0 / p->w;
+  double ptot = p->rho * p->theta + 0.5 * p->b2, dptot = dv[1] + 0.5 * df.db2;
+  double bn = q[5] * winv, dbn = (dq[5] - bn * df.dw) * winv;
+  out[0] = dq[0] * vn + q[0] * dvn;
+  out[1] = dq[1] * vn + q[1] * dvn + dptot - df.db[0] * bn - p->b[0] * dbn;
+  out[2] = dq[2] * vn + q[2] * dvn - df.db[1] * bn - p->b[1] * dbn;
+  out[3] = dq[3] * vn + q[3] * dvn - df.db[2] * bn - p->b[2] * dbn;
+  out[4] = (dq[4] + dptot) * vn + (q[4] + ptot) * dvn - df.db0 * bn - p->b0 * dbn;
+  out[5] = ch * dq[8];
+  out[6] = dvn * q[6] + vn * dq[6] - dv[3] * q[5] - p->v[1] * dq[5];
+  out[7] = dvn * q[7] + vn * dq[7] - dv[4] * q[5] - p->v[2] * dq[5];
+  out[8] = ch * dq[5];
+}
+
 // Characteristic structure of a state: the 7 MHD waves (B_n fixed) with their right eigenvectors in
 // the conserved variables [D, S_n, S_1, S_2, tau, B_1, B_2], and the LU factors of the matrix of
 // the eigenvectors (the left eigenvectors).

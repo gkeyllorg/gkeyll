@@ -3,6 +3,7 @@
 #include <gkyl_util.h>
 #include <gkyl_wv_gr_twofluid.h>
 #include <gkyl_wv_gr_twofluid_priv.h>
+#include "ctest_wv_char_speeds.h"
 #include <gkyl_gr_minkowski.h>
 #include <gkyl_gr_blackhole.h>
 
@@ -28,6 +29,9 @@ test_gr_twofluid_basic_minkowski_ho()
 
   TEST_CHECK(gr_twofluid->num_equations == 84);
   TEST_CHECK(gr_twofluid->num_waves == 6);
+  // The object gives neither the parts of a vector in characteristic fields nor the product of
+  // the Jacobian of its flux with a vector.
+  TEST_CHECK(gr_twofluid->char_parts_func == 0 && gr_twofluid->flux_jac_vec_func == 0);
 
   for (int x_ind = -10; x_ind < 11; x_ind++) {
     for (int y_ind = -10; y_ind < 11; y_ind++) {
@@ -327,15 +331,16 @@ test_gr_twofluid_basic_minkowski_ho()
         for (int i = 0; i < 84; i++) {
           TEST_CHECK(gkyl_compare(q[i], q_g[i], 1e-13));
         }
-
-        double w1[84], q1[84];
-        gr_twofluid->cons_to_riem(gr_twofluid, q_local, q_local, w1);
-        gr_twofluid->riem_to_cons(gr_twofluid, q_local, w1, q1);
-
-        for (int i = 0; i < 84; i++) {
-          TEST_CHECK(gkyl_compare(q_local[i], q1[i], 1e-13));
-        }
       }
+
+      // The flux through a face is the flux of flux_jump times lenr of the face (for a vector in
+      // the variables of the fluids and the field, at fixed spacetime variables).
+      double vec[84] = {0.0};
+      for (int i = 0; i < 18; i++) {
+        vec[i] = 0.1 + (0.01 * i);
+      }
+      TEST_CHECK(gr_twofluid->flux_func != 0);
+      TEST_CHECK(ctest_wv_face_flux_diff(gr_twofluid, 1.7, q, vec) < 1.0e-10);
 
       for (int i = 0; i < 3; i++) {
         gkyl_free(spatial_metric[i]);
@@ -383,6 +388,9 @@ test_gr_twofluid_basic_schwarzschild_ho()
 
   TEST_CHECK(gr_twofluid->num_equations == 84);
   TEST_CHECK(gr_twofluid->num_waves == 6);
+  // The object gives neither the parts of a vector in characteristic fields nor the product of
+  // the Jacobian of its flux with a vector.
+  TEST_CHECK(gr_twofluid->char_parts_func == 0 && gr_twofluid->flux_jac_vec_func == 0);
 
   for (int x_ind = -10; x_ind < 11; x_ind++) {
     for (int y_ind = -10; y_ind < 11; y_ind++) {
@@ -684,14 +692,6 @@ test_gr_twofluid_basic_schwarzschild_ho()
 
           for (int i = 0; i < 84; i++) {
             TEST_CHECK(gkyl_compare(q[i], q_g[i], 1e-13));
-          }
-
-          double w1[84], q1[84];
-          gr_twofluid->cons_to_riem(gr_twofluid, q_local, q_local, w1);
-          gr_twofluid->riem_to_cons(gr_twofluid, q_local, w1, q1);
-
-          for (int i = 0; i < 84; i++) {
-            TEST_CHECK(gkyl_compare(q_local[i], q1[i], 1e-13));
           }
         }
       }
@@ -742,6 +742,9 @@ test_gr_twofluid_basic_kerr_ho()
 
   TEST_CHECK(gr_twofluid->num_equations == 84);
   TEST_CHECK(gr_twofluid->num_waves == 6);
+  // The object gives neither the parts of a vector in characteristic fields nor the product of
+  // the Jacobian of its flux with a vector.
+  TEST_CHECK(gr_twofluid->char_parts_func == 0 && gr_twofluid->flux_jac_vec_func == 0);
 
   for (int x_ind = -10; x_ind < 11; x_ind++) {
     for (int y_ind = -10; y_ind < 11; y_ind++) {
@@ -1043,14 +1046,6 @@ test_gr_twofluid_basic_kerr_ho()
 
           for (int i = 0; i < 84; i++) {
             TEST_CHECK(gkyl_compare(q[i], q_g[i], 1e-13));
-          }
-
-          double w1[84], q1[84];
-          gr_twofluid->cons_to_riem(gr_twofluid, q_local, q_local, w1);
-          gr_twofluid->riem_to_cons(gr_twofluid, q_local, w1, q1);
-
-          for (int i = 0; i < 84; i++) {
-            TEST_CHECK(gkyl_compare(q_local[i], q1[i], 1e-13));
           }
         }
       }

@@ -645,6 +645,16 @@ gr_ultra_rel_euler_flux(const struct gkyl_wv_eqn *eqn, const double *qlocal, dou
   }
 }
 
+// Flux of a state through the face the equation was given last (wv_flux_t).
+GKYL_CU_DH static inline void
+gr_ultra_rel_euler_face_flux(
+  const struct gkyl_wv_eqn *eqn, const struct gkyl_wave_cell_geom *geom, int dir,
+  const double *qlocal, double *flux
+)
+{
+  gr_ultra_rel_euler_flux(eqn, qlocal, flux);
+}
+
 // Largest speed of a state in the frame of the current face through the face,
 // |lenr lambda - shift|. An empty state has none.
 GKYL_CU_DH static inline double
@@ -793,20 +803,18 @@ gr_ultra_rel_euler_set_funcs(
   // A no-slip wall at rest with the Eulerian observers: that of a metric without a shift.
   eqn->no_slip_bc_func = sr_ultra_rel_euler_no_slip;
 
-  eqn->cons_to_riem = sr_ultra_rel_euler_cons_to_riem;
-  eqn->riem_to_cons = sr_ultra_rel_euler_riem_to_cons;
   eqn->cons_to_diag = gkyl_default_cons_to_diag;
   eqn->source_func = gkyl_default_source_func;
   eqn->source_step_func = 0;
 
   eqn->set_face_geom_func = gr_ultra_rel_euler_set_face_geom;
-  eqn->flux_func = gr_ultra_rel_euler_flux;
+  eqn->flux_func = gr_ultra_rel_euler_face_flux;
   // The waves of the Lax flux are limited jointly; those of HLLC and HLL one by one.
   eqn->joint_limiter_func =
     rp_type == WV_GR_ULTRA_REL_EULER_RP_LAX ? gr_ultra_rel_euler_lax_limiter : 0;
   eqn->limiter_weights_func = 0;
-  eqn->char_speeds_func = sr_ultra_rel_euler_riem_speeds;
   eqn->flux_jac_vec_func = 0;
+  eqn->char_parts_func = sr_ultra_rel_euler_char_parts;
   eqn->has_char_waves = rp_type == WV_GR_ULTRA_REL_EULER_RP_HLLC;
 }
 

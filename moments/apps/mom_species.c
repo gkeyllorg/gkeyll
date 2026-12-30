@@ -239,10 +239,13 @@ moment_species_init(
   int meqn = sp->num_equations;
 
   if (sp->scheme_type == GKYL_MOMENT_WAVE_PROP) {
-    if (app->is_geom_varying && !mom_sp->equation->char_speeds_func) {
-      gkyl_exit("moment_species: on a map or a spacetime (geometry.mapc2p, spacetime.metric) the "
-                "wave-propagation scheme needs the characteristic speeds of the equations of the "
-                "species (char_speeds_func), which this equation object does not give.");
+    if (app->is_geom_varying && !mom_sp->equation->char_parts_func &&
+        !mom_sp->equation->flux_jac_vec_func) {
+      gkyl_exit(
+        "moment_species: on a map or a spacetime (geometry.mapc2p, spacetime.metric) the "
+        "wave-propagation scheme needs the characteristic fields of the equations of the "
+        "species (char_parts_func or flux_jac_vec_func), which this equation object does not give."
+      );
     }
     // create updaters for each directional update
     const struct gkyl_moment_species_bcs *edge_bcs[3] = {&mom_sp->bcx, &mom_sp->bcy, &mom_sp->bcz};
@@ -250,10 +253,15 @@ moment_species_init(
       // The two edges of a direction are the same faces if it is periodic or a wedge.
       bool is_periodic = app->topology[d].lower == GKYL_TOPOLOGY_PERIODIC ||
                          app->topology[d].lower == GKYL_TOPOLOGY_WEDGE;
-      // The ghost cells of a wall hold the mirror image of the cells.
+      // The ghost cells of a wall hold the mirror image of the cells. A wall is on a physical
+      // edge; on a mirror edge the geometry beyond the edge is the mirror image too.
       enum gkyl_species_bc_type bc_lo = edge_bcs[d]->lower.type, bc_up = edge_bcs[d]->upper.type;
-      bool is_wall_lo = bc_lo == GKYL_SPECIES_REFLECT || bc_lo == GKYL_SPECIES_NO_SLIP;
-      bool is_wall_up = bc_up == GKYL_SPECIES_REFLECT || bc_up == GKYL_SPECIES_NO_SLIP;
+      bool is_physical_lo = app->topology[d].lower == GKYL_TOPOLOGY_PHYSICAL;
+      bool is_physical_up = app->topology[d].upper == GKYL_TOPOLOGY_PHYSICAL;
+      bool is_wall_lo = is_physical_lo &&
+                        (bc_lo == GKYL_SPECIES_REFLECT || bc_lo == GKYL_SPECIES_NO_SLIP);
+      bool is_wall_up = is_physical_up &&
+                        (bc_up == GKYL_SPECIES_REFLECT || bc_up == GKYL_SPECIES_NO_SLIP);
       struct gkyl_wave_prop_inp slvr_inp = {
         .grid = &app->grid,
         .update_range = &app->local,
@@ -274,6 +282,8 @@ moment_species_init(
       };
       slvr_inp.is_wall_edge[d][0] = is_wall_lo;
       slvr_inp.is_wall_edge[d][1] = is_wall_up;
+      slvr_inp.is_physical_edge[d][0] = is_physical_lo;
+      slvr_inp.is_physical_edge[d][1] = is_physical_up;
       sp->slvr[d] = gkyl_wave_prop_new(&slvr_inp);
     }
 
@@ -342,8 +352,8 @@ moment_species_init(
     sp->upper_bc[i] = 0;
   }
 
-  // Boundary conditions of every edge: those the species gives on the physical edges, checked
-  // against the topology, and those the topology sets on the other edges.
+  // Boundary conditions of every edge: those the species gives on the physical and mirror edges,
+  // checked against the topology, and those the topology sets on the other edges.
   const struct gkyl_moment_species_bcs *bcs[3] = {&mom_sp->bcx, &mom_sp->bcy, &mom_sp->bcz};
   enum gkyl_species_bc_type edge_bc[3][2];
   for (int dir = 0; dir < app->ndim; ++dir) {
@@ -351,6 +361,17 @@ moment_species_init(
       gkyl_app_topology_species_bc(mom_sp->name, app->topology, dir, 0, bcs[dir]->lower.type);
     edge_bc[dir][1] =
       gkyl_app_topology_species_bc(mom_sp->name, app->topology, dir, 1, bcs[dir]->upper.type);
+    // Deferred, not fundamental: the image of a state in a no-slip wall is not its mirror image,
+    // and on a grid whose lines curve along the edge the second-order correction of the face of
+    // the edge then carries mass and energy, unless it is restricted to the momentum.
+    for (int e = 0; e < 2; ++e) {
+      if (gkyl_app_topology_edge(app->topology, dir, e) == GKYL_TOPOLOGY_MIRROR &&
+          edge_bc[dir][e] == GKYL_SPECIES_NO_SLIP) {
+        gkyl_exit("moment_species: a mirror edge (GKYL_TOPOLOGY_MIRROR) takes a reflecting wall "
+                  "(GKYL_SPECIES_REFLECT); a no-slip wall goes on a physical edge (deferred, not "
+                  "fundamental).");
+      }
+    }
   }
 
   int nghost[3] = {2, 2, 2};

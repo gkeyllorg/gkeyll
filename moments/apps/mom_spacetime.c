@@ -247,10 +247,12 @@ moment_spacetime_init(
                                                           mom_st->limiter;
 
   int ndim = mom->ndim;
-  if (app->is_geom_varying && !st->equation->char_speeds_func) {
-    gkyl_exit("moment_spacetime: on a map (geometry.mapc2p) the wave-propagation scheme needs the "
-              "characteristic speeds of the equations of the spacetime (char_speeds_func), which "
-              "this equation object does not give.");
+  if (app->is_geom_varying && !st->equation->char_parts_func && !st->equation->flux_jac_vec_func) {
+    gkyl_exit(
+      "moment_spacetime: on a map (geometry.mapc2p) the wave-propagation scheme needs the "
+      "characteristic fields of the equations of the spacetime (char_parts_func or flux_jac_vec_func), which "
+      "this equation object does not give."
+    );
   }
   // create updaters for each directional update
   for (int d = 0; d < ndim; ++d) {

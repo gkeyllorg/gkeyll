@@ -3,6 +3,7 @@
 
 #include <gkyl_alloc.h>
 #include <gkyl_alloc_flags_priv.h>
+#include <gkyl_wave_geom.h>
 #include <gkyl_wv_euler_mixture.h>
 #include <gkyl_wv_euler_mixture_priv.h>
 
@@ -146,30 +147,6 @@ gkyl_euler_mixture_flux(int num_species, double *gas_gamma_s, const double *q, d
   gkyl_free(v);
   gkyl_free(vol_frac_s);
   gkyl_free(rho_s);
-}
-
-static inline void
-cons_to_riem(const struct gkyl_wv_eqn *eqn, const double *qstate, const double *qin, double *wout)
-{
-  const struct wv_euler_mixture *euler_mixture = container_of(eqn, struct wv_euler_mixture, eqn);
-  int num_species = euler_mixture->num_species;
-
-  // TODO: This should use a proper L matrix.
-  for (int i = 0; i < 4 + (2 * num_species); i++) {
-    wout[i] = qin[i];
-  }
-}
-
-static inline void
-riem_to_cons(const struct gkyl_wv_eqn *eqn, const double *qstate, const double *win, double *qout)
-{
-  const struct wv_euler_mixture *euler_mixture = container_of(eqn, struct wv_euler_mixture, eqn);
-  int num_species = euler_mixture->num_species;
-
-  // TODO: This should use a proper L matrix.
-  for (int i = 0; i < 4 + (2 * num_species); i++) {
-    qout[i] = win[i];
-  }
 }
 
 static void
@@ -515,6 +492,24 @@ flux_jump(const struct gkyl_wv_eqn *eqn, const double *ql, const double *qr, dou
   return fmax(amaxl, amaxr);
 }
 
+// Flux of a state through a face of the grid (wv_flux_t): the flux in the frame of the face times
+// the area of the face per unit area in the computational coordinates.
+static void
+euler_mixture_face_flux(
+  const struct gkyl_wv_eqn *eqn, const struct gkyl_wave_cell_geom *geom, int dir,
+  const double *qlocal, double *flux
+)
+{
+  const struct wv_euler_mixture *euler_mixture = container_of(eqn, struct wv_euler_mixture, eqn);
+  int num_species = euler_mixture->num_species;
+  double *gas_gamma_s = euler_mixture->gas_gamma_s;
+
+  gkyl_euler_mixture_flux(num_species, gas_gamma_s, qlocal, flux);
+  for (int m = 0; m < 4 + (2 * num_species); m++) {
+    flux[m] *= geom->lenr[dir];
+  }
+}
+
 static bool
 check_inv(const struct gkyl_wv_eqn *eqn, const double *q)
 {
@@ -641,9 +636,6 @@ gkyl_wv_euler_mixture_inew(const struct gkyl_wv_euler_mixture_inp *inp)
   euler_mixture->eqn.wall_bc_func = euler_mixture_wall;
   euler_mixture->eqn.no_slip_bc_func = euler_mixture_no_slip;
 
-  euler_mixture->eqn.cons_to_riem = cons_to_riem;
-  euler_mixture->eqn.riem_to_cons = riem_to_cons;
-
   euler_mixture->eqn.cons_to_diag = euler_mixture_cons_to_diag;
 
   euler_mixture->eqn.source_func = euler_mixture_source;
@@ -652,11 +644,11 @@ gkyl_wv_euler_mixture_inew(const struct gkyl_wv_euler_mixture_inp *inp)
   euler_mixture->eqn.flags = 0;
   GKYL_CLEAR_CU_ALLOC(euler_mixture->eqn.flags);
   euler_mixture->eqn.set_face_geom_func = 0;
-  euler_mixture->eqn.flux_func = 0;
+  euler_mixture->eqn.flux_func = euler_mixture_face_flux;
   euler_mixture->eqn.joint_limiter_func = 0;
   euler_mixture->eqn.limiter_weights_func = 0;
-  euler_mixture->eqn.char_speeds_func = 0;
   euler_mixture->eqn.flux_jac_vec_func = 0;
+  euler_mixture->eqn.char_parts_func = 0;
   euler_mixture->eqn.has_char_waves = false;
   euler_mixture->eqn.ref_count = gkyl_ref_count_init(gkyl_euler_mixture_free);
   euler_mixture->eqn.on_dev =

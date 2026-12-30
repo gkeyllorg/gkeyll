@@ -78,8 +78,8 @@ face_geom(
   }
 }
 
-// With the identity metric the characteristic amplitudes, waves, speeds and fluctuations are those
-// of the special relativistic object.
+// With the identity metric the characteristic parts of a jump, waves, speeds and fluctuations are
+// those of the special relativistic object.
 void
 test_flat(void)
 {
@@ -105,14 +105,19 @@ test_flat(void)
       for (int i = 0; i < 5; ++i) {
         delta[i] = qr[i] - ql[i];
       }
-      // The characteristic amplitudes of the jump at the left state, and back (the acoustic waves of
-      // the coldest states nearly merge with the middle one).
-      double rg[5], rs[5], back[5];
-      gr->cons_to_riem(gr, ql, delta, rg);
-      sr->cons_to_riem(sr, ql, delta, rs);
-      gr->riem_to_cons(gr, ql, rg, back);
+      // The parts of the jump in the characteristic fields of the left state with their speeds,
+      // and their sum (the acoustic waves of the coldest states nearly merge with the middle one).
+      double rg[25], rs[25], cg[5], cs[5], back[5] = {0.0};
+      gr->char_parts_func(gr, ql, delta, rg, cg);
+      sr->char_parts_func(sr, ql, delta, rs, cs);
+      for (int p = 0; p < 5; ++p) {
+        TEST_CHECK(fabs(cg[p] - cs[p]) < 1.0e-14);
+        for (int i = 0; i < 5; ++i) {
+          TEST_CHECK(fabs(rg[5 * p + i] - rs[5 * p + i]) < 1.0e-10 * (1.0 + fabs(rs[5 * p + i])));
+          back[i] += rg[5 * p + i];
+        }
+      }
       for (int i = 0; i < 5; ++i) {
-        TEST_CHECK(fabs(rg[i] - rs[i]) < 1.0e-10 * (1.0 + fabs(rs[i])));
         TEST_CHECK(fabs(back[i] - delta[i]) < 1.0e-10 * (1.0 + fabs(delta[i])));
       }
       double wg[15], ws[15], sg[3], ss[3], amg[5], apg[5], ams[5], aps[5];
@@ -182,8 +187,8 @@ test_kerr_faces(void)
             s[k] = lenr * s[k] - shift;
           }
           gkyl_wv_eqn_qfluct(gr, GKYL_WV_HIGH_ORDER_FLUX, qll, qrl, 1.0, 1.0, waves, s, amdq, apdq);
-          gr->flux_func(gr, qll, fl);
-          gr->flux_func(gr, qrl, fr);
+          gr->flux_func(gr, 0, 0, qll, fl);
+          gr->flux_func(gr, 0, 0, qrl, fr);
           for (int i = 0; i < 5; ++i) {
             double wsum = 0.0, scale = 1.0 + fabs(qll[i]) + fabs(qrl[i]);
             for (int k = 0; k < gr->num_waves; ++k) {
@@ -440,7 +445,7 @@ test_numerical_flux(void)
             s[k] = lenr * s[k] - shift;
           }
           gkyl_wv_eqn_qfluct(gr, GKYL_WV_HIGH_ORDER_FLUX, qll, qrl, 1.0, 1.0, waves, s, amdq, apdq);
-          gr->flux_func(gr, qll, fl);
+          gr->flux_func(gr, 0, 0, qll, fl);
           gr_euler_numerical_flux_func(gr_rps[r])(gr_eos, qll, qrl, lenr, shift, flux);
           for (int i = 0; i < 5; ++i) {
             double scale = 1.0 + fabs(qll[i]) + fabs(qrl[i]);
@@ -790,10 +795,10 @@ test_dev(void)
 }
 #endif
 
-// The characteristic speeds with cons_to_riem and riem_to_cons are the eigen-decomposition of the
-// Jacobian of the flux in the frame of a face: the round trip of a vector, the eigenvector relation
-// of every field and the product of the Jacobian with a vector, against centred differences of the
-// flux, at random states.
+// The parts of a vector in the characteristic fields of a state with their speeds are the
+// eigen-decomposition of the Jacobian of the flux in the frame of a face: the parts add up to the
+// vector, and the eigenvector relation of every part and the product of the Jacobian with the
+// vector hold against centred differences of the flux, at random states.
 // The Jacobian is that of the flux through a face of a spacetime, lenr A - shift.
 static void
 test_char_speeds(void)
@@ -834,10 +839,10 @@ test_char_speeds(void)
     for (int i = 0; i < 5; ++i) {
       vec[i] = ctest_wv_rand_in(&seed, -1.0, 1.0);
     }
-    TEST_CHECK(ctest_wv_char_speeds_round_trip(eqn, q, vec) < 1.0e-12);
+    TEST_CHECK(ctest_wv_char_parts_sum_diff(eqn, q, vec) < 1.0e-12);
     TEST_CHECK(ctest_wv_char_speeds_jac_diff(eqn, 0, lenr, shift, q, vec) < 1.0e-6);
     for (int p = 0; p < 5; ++p) {
-      TEST_CHECK(ctest_wv_char_speeds_eig_diff(eqn, 0, lenr, shift, q, p) < 1.0e-6);
+      TEST_CHECK(ctest_wv_char_parts_eig_diff(eqn, 0, lenr, shift, q, vec, p) < 1.0e-6);
     }
   }
   gkyl_wv_eqn_release(eqn);

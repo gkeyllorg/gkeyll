@@ -2,6 +2,7 @@
 #include <math.h>
 #include <gkyl_wv_eqn.h>
 #include <gkyl_wv_coldfluid.h>
+#include "ctest_wv_char_speeds.h"
 
 // Build conserved state {rho, rho*u, rho*v, rho*w} from primitives.
 static void
@@ -23,6 +24,9 @@ test_coldfluid_basic()
   TEST_CHECK(eqn->num_waves == 2);
   TEST_CHECK(eqn->num_diag == 5); // KE is final diagnostic component
   TEST_CHECK(eqn->type == GKYL_EQN_COLDFLUID);
+  // The object gives neither the parts of a vector in characteristic fields nor the product of
+  // the Jacobian of its flux with a vector.
+  TEST_CHECK(eqn->char_parts_func == 0 && eqn->flux_jac_vec_func == 0);
 
   gkyl_wv_eqn_release(eqn);
 }
@@ -125,28 +129,6 @@ test_coldfluid_rotate_roundtrip()
   gkyl_wv_eqn_release(eqn);
 }
 
-// Riemann round-trip recovers conserved state (identity transform here).
-void
-test_coldfluid_riem_roundtrip()
-{
-  struct gkyl_wv_eqn *eqn = gkyl_wv_coldfluid_new();
-
-  double qstate[4];
-  calcq(1.0, 0.0, 0.0, 0.0, qstate);
-  double qin[4];
-  calcq(2.0, 1.0, -1.0, 0.5, qin);
-  double w[4], qout[4];
-
-  eqn->cons_to_riem(eqn, qstate, qin, w);
-  eqn->riem_to_cons(eqn, qstate, w, qout);
-
-  for (int i = 0; i < 4; ++i) {
-    TEST_CHECK(gkyl_compare(qout[i], qin[i], 1e-15));
-  }
-
-  gkyl_wv_eqn_release(eqn);
-}
-
 // Flux jump in x: F = {rho*u, rho*u*u, rho*v*u, rho*w*u}.
 void
 test_coldfluid_flux_jump()
@@ -168,6 +150,20 @@ test_coldfluid_flux_jump()
   for (int i = 0; i < 4; ++i) {
     TEST_CHECK(gkyl_compare(fjump[i], fr[i] - fl[i], 1e-13));
   }
+
+  gkyl_wv_eqn_release(eqn);
+}
+
+// The flux through a face is the flux of flux_jump times lenr of the face.
+void
+test_coldfluid_face_flux()
+{
+  struct gkyl_wv_eqn *eqn = gkyl_wv_coldfluid_new();
+
+  double q[4], vec[4] = {0.3, -0.2, 0.5, 0.1};
+  calcq(1.5, 2.0, 1.0, -1.0, q);
+  TEST_CHECK(eqn->flux_func != 0);
+  TEST_CHECK(ctest_wv_face_flux_diff(eqn, 1.7, q, vec) < 1.0e-10);
 
   gkyl_wv_eqn_release(eqn);
 }
@@ -270,8 +266,8 @@ TEST_LIST = {
   {"coldfluid_source", test_coldfluid_source},
   {"coldfluid_cons_to_diag", test_coldfluid_cons_to_diag},
   {"coldfluid_rotate_roundtrip", test_coldfluid_rotate_roundtrip},
-  {"coldfluid_riem_roundtrip", test_coldfluid_riem_roundtrip},
   {"coldfluid_flux_jump", test_coldfluid_flux_jump},
+  {"coldfluid_face_flux", test_coldfluid_face_flux},
   {"coldfluid_waves_zero_jump", test_coldfluid_waves_zero_jump},
   {"coldfluid_waves_conservation", test_coldfluid_waves_conservation},
   {"coldfluid_ffluct_conservation", test_coldfluid_ffluct_conservation},

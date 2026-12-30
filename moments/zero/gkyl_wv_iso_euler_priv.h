@@ -22,6 +22,7 @@
 
 #include <math.h>
 #include <gkyl_array.h>
+#include <gkyl_wave_geom.h>
 #include <gkyl_wv_eqn.h>
 #include <gkyl_eqn_type.h>
 #include <gkyl_iso_euler_frame.h>
@@ -89,6 +90,27 @@ iso_euler_riem_speeds(const struct gkyl_wv_eqn *eqn, const double *qlocal, doubl
   struct gkyl_iso_euler_frame_eig eig;
   gkyl_iso_euler_frame_eig_state(iso_euler->vt, qlocal, &eig);
   gkyl_iso_euler_frame_char_speeds(&eig, speeds);
+}
+
+// Parts of a vector in the characteristic fields of a state and the speeds of the fields
+// (wv_char_parts_t).
+GKYL_CU_DH static inline void
+iso_euler_char_parts(
+  const struct gkyl_wv_eqn *eqn, const double *qstate, const double *vlocal, double *parts,
+  double *speeds
+)
+{
+  enum { meqn = 4 };
+  double amp[meqn], unit[meqn];
+  iso_euler_cons_to_riem(eqn, qstate, vlocal, amp);
+  for (int p = 0; p < meqn; ++p) {
+    for (int m = 0; m < meqn; ++m) {
+      unit[m] = 0.0;
+    }
+    unit[p] = amp[p];
+    iso_euler_riem_to_cons(eqn, qstate, unit, &parts[p * meqn]);
+  }
+  iso_euler_riem_speeds(eqn, qstate, speeds);
 }
 
 /**
@@ -308,6 +330,21 @@ iso_euler_flux_jump(
   return fmax(amaxl, amaxr);
 }
 
+// Flux of a state through a face of the grid (wv_flux_t): the flux in the frame of the face times
+// the area of the face per unit area in the computational coordinates.
+GKYL_CU_DH static inline void
+iso_euler_face_flux(
+  const struct gkyl_wv_eqn *eqn, const struct gkyl_wave_cell_geom *geom, int dir,
+  const double *qlocal, double *flux
+)
+{
+  const struct wv_iso_euler *iso_euler = container_of(eqn, struct wv_iso_euler, eqn);
+  gkyl_iso_euler_frame_flux(iso_euler->vt, qlocal, flux);
+  for (int i = 0; i < 4; ++i) {
+    flux[i] *= geom->lenr[dir];
+  }
+}
+
 /**
 * Determine whether invariant domain of the isothermal Euler equations is satisfied.
 *
@@ -402,20 +439,17 @@ iso_euler_set_funcs(struct gkyl_wv_eqn *eqn, enum gkyl_wv_iso_euler_rp rp_type)
   eqn->wall_bc_func = iso_euler_wall;
   eqn->no_slip_bc_func = iso_euler_no_slip;
 
-  eqn->cons_to_riem = iso_euler_cons_to_riem;
-  eqn->riem_to_cons = iso_euler_riem_to_cons;
-
   eqn->cons_to_diag = iso_euler_cons_to_diag;
 
   eqn->source_func = iso_euler_source;
   eqn->source_step_func = 0;
 
   eqn->set_face_geom_func = 0;
-  eqn->flux_func = 0;
+  eqn->flux_func = iso_euler_face_flux;
   eqn->joint_limiter_func = 0;
   eqn->limiter_weights_func = 0;
-  eqn->char_speeds_func = iso_euler_riem_speeds;
   eqn->flux_jac_vec_func = 0;
+  eqn->char_parts_func = iso_euler_char_parts;
   eqn->has_char_waves = rp_type == WV_ISO_EULER_RP_ROE;
 }
 

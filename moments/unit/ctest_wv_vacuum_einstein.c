@@ -8,6 +8,7 @@
 #include <gkyl_wv_vacuum_einstein_priv.h>
 #include <gkyl_gr_minkowski.h>
 #include <gkyl_gr_blackhole.h>
+#include "ctest_wv_char_speeds.h"
 
 void
 test_vacuum_einstein_basic_minkowski_ho()
@@ -21,6 +22,8 @@ test_vacuum_einstein_basic_minkowski_ho()
 
   TEST_CHECK(vacuum_einstein->num_equations == 64);
   TEST_CHECK(vacuum_einstein->num_waves == 2);
+  // Harmonic slicing with a held shift has a characteristic decomposition.
+  TEST_CHECK(vacuum_einstein->char_parts_func != 0 && vacuum_einstein->flux_jac_vec_func == 0);
 
   for (int x_ind = -10; x_ind < 11; x_ind++) {
     for (int y_ind = -10; y_ind < 11; y_ind++) {
@@ -490,9 +493,9 @@ test_vacuum_einstein_basic_minkowski_ho()
           TEST_CHECK(gkyl_compare(q[i], q_g[i], 1e-14));
         }
 
-        double w1[64], q1[64];
-        vacuum_einstein->cons_to_riem(vacuum_einstein, q_local, q_local, w1);
-        vacuum_einstein->riem_to_cons(vacuum_einstein, q_local, w1, q1);
+        // The parts of a vector in the characteristic fields of a state add up to it.
+        double q1[64];
+        ctest_wv_char_parts_sum(vacuum_einstein, q_local, q_local, q1);
 
         for (int i = 0; i < 64; i++) {
           TEST_CHECK(gkyl_compare(q_local[i], q1[i], 1e-14));
@@ -536,6 +539,8 @@ test_vacuum_einstein_basic_schwarzschild_ho()
 
   TEST_CHECK(vacuum_einstein->num_equations == 64);
   TEST_CHECK(vacuum_einstein->num_waves == 2);
+  // Harmonic slicing with a held shift has a characteristic decomposition.
+  TEST_CHECK(vacuum_einstein->char_parts_func != 0 && vacuum_einstein->flux_jac_vec_func == 0);
 
   for (int x_ind = -10; x_ind < 11; x_ind++) {
     for (int y_ind = -10; y_ind < 11; y_ind++) {
@@ -1006,9 +1011,9 @@ test_vacuum_einstein_basic_schwarzschild_ho()
             TEST_CHECK(gkyl_compare(q[i], q_g[i], 1e-14));
           }
 
-          double w1[64], q1[64];
-          vacuum_einstein->cons_to_riem(vacuum_einstein, q_local, q_local, w1);
-          vacuum_einstein->riem_to_cons(vacuum_einstein, q_local, w1, q1);
+          // The parts of a vector in the characteristic fields of a state add up to it.
+          double q1[64];
+          ctest_wv_char_parts_sum(vacuum_einstein, q_local, q_local, q1);
 
           for (int i = 0; i < 64; i++) {
             TEST_CHECK(gkyl_compare(q_local[i], q1[i], 1e-14));

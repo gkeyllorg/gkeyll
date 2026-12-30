@@ -132,6 +132,50 @@ gkyl_mhd_frame_flux(double gas_gamma, double ch, const double *q, double *flux)
 }
 
 /**
+ * Product of the Jacobian of the flux along the normal of the frame (gkyl_mhd_frame_flux) with a
+ * vector: the change of the flux with the change dq of the state, to first order, from the changes
+ * of the velocity and of the pressure. A component of the product whose terms all hold a factor
+ * that is zero is exactly zero.
+ *
+ * @param gas_gamma Adiabatic index.
+ * @param ch Speed of the divergence correction (0 without GLM).
+ * @param q State in the frame.
+ * @param dq Vector (change of the state) in the frame.
+ * @param out On output, the product.
+ */
+GKYL_CU_DH static inline void
+gkyl_mhd_frame_flux_jac_vec(
+  double gas_gamma, double ch, const double *q, const double *dq, double *out
+)
+{
+  double rho = q[0], rrho = 1.0 / rho;
+  double u = q[1] * rrho, v = q[2] * rrho, w = q[3] * rrho;
+  double bn = q[5], b1 = q[6], b2 = q[7], psi = q[8];
+  double drho = dq[0], dbn = dq[5], db1 = dq[6], db2 = dq[7], dpsi = dq[8];
+  double du = (dq[1] - u * drho) * rrho;
+  double dv = (dq[2] - v * drho) * rrho;
+  double dw = (dq[3] - w * drho) * rrho;
+  double bdb = bn * dbn + b1 * db1 + b2 * db2;
+  double dpr = (gas_gamma - 1.0) * (dq[4] - (u * dq[1] + v * dq[2] + w * dq[3]) +
+                                    0.5 * (u * u + v * v + w * w) * drho - bdb - psi * dpsi);
+  double pt = gkyl_mhd_frame_pressure(gas_gamma, q) + 0.5 * (bn * bn + b1 * b1 + b2 * b2);
+  double dpt = dpr + bdb;
+  double ub = u * bn + v * b1 + w * b2;
+  double dub = du * bn + dv * b1 + dw * b2 + u * dbn + v * db1 + w * db2;
+
+  out[0] = dq[1];
+  out[1] = dq[1] * u + q[1] * du + dpt - 2.0 * bn * dbn;
+  out[2] = dq[2] * u + q[2] * du - dbn * b1 - bn * db1;
+  out[3] = dq[3] * u + q[3] * du - dbn * b2 - bn * db2;
+  out[4] = (dq[4] - psi * dpsi + dpt) * u + (q[4] - 0.5 * psi * psi + pt) * du - dbn * ub -
+           bn * dub + ch * (dpsi * bn + psi * dbn);
+  out[5] = ch * dpsi;
+  out[6] = db1 * u + b1 * du - dbn * v - bn * dv;
+  out[7] = db2 * u + b2 * du - dbn * w - bn * dw;
+  out[8] = ch * dbn;
+}
+
+/**
  * Flux of a state along a direction n of space (not necessarily a unit vector), n_j F^j with F^j
  * the flux along the axis j (that of gkyl_mhd_frame_flux in a frame whose normal is the axis). The
  * induction flux is n_j (u^j B_k - B^j u_k), whose term j = k vanishes, plus c_h psi n_k with GLM.
