@@ -9,12 +9,11 @@ gk_neut_species_source_init(
   src->source_id = gkns->info.source.source_id;
 
   if (src->source_id) {
-    int vdim = gkns->info.vdim;
-    // we need to ensure source has same shape as distribution function
-    src->source = mkarr(app->use_gpu, gkns->basis.num_basis, gkns->local_ext.volume);
+    // The source has the shape of the state (f, or the fluid moments times J).
+    src->source = mkarr(app->use_gpu, gkns->f->ncomp, gkns->f->size);
     src->source_host = src->source;
     if (app->use_gpu) {
-      src->source_host = mkarr(false, gkns->basis.num_basis, gkns->local_ext.volume);
+      src->source_host = mkarr(false, gkns->f->ncomp, gkns->f->size);
     }
 
     src->evolve = gkns->info.source.evolve; // Whether the source is time dependent.
@@ -23,6 +22,7 @@ gk_neut_species_source_init(
     if (src->source_id == GKYL_SOURCE_FROMFILE) {
       // A file-imported source shape is static: no time dependence.
       assert(!src->evolve);
+      assert(!gkns->is_fluid);
       struct gkyl_array *fdo = mkarr(app->use_gpu, gkns->basis.num_basis, gkns->local_ext.volume);
       gkyl_array_clear(src->source, 0.0);
       for (int k = 0; k < gkns->info.source.num_sources; k++) {
@@ -43,10 +43,19 @@ gk_neut_species_source_init(
     }
 
     // Allocate data and updaters for diagnostic moments.
-    src->num_diag_mom = gkns->info.num_diag_moments;
+    // Default to the species diagnostic moments, as for charged species.
+    src->num_diag_mom = gkns->info.source.diagnostics.num_diag_moments;
+    if (src->num_diag_mom == 0) {
+      src->num_diag_mom = gkns->info.num_diag_moments;
+      for (int m = 0; m < src->num_diag_mom; ++m) {
+        gkns->info.source.diagnostics.diag_moments[m] = gkns->info.diag_moments[m];
+      }
+    }
     gkns->src.moms = gkyl_malloc(sizeof(struct gk_species_moment[src->num_diag_mom]));
     for (int m = 0; m < src->num_diag_mom; ++m) {
-      gk_neut_species_moment_init(app, gkns, &gkns->src.moms[m], gkns->info.diag_moments[m], false);
+      gk_neut_species_moment_init(
+        app, gkns, &gkns->src.moms[m], gkns->info.source.diagnostics.diag_moments[m], false
+      );
     }
 
     // Allocate data and updaters for integrated moments.
@@ -63,10 +72,16 @@ gk_neut_species_source_calc(
 {
   // A file-imported source's shape was already read once in gk_neut_species_source_init.
   if (src->source_id && src->source_id != GKYL_SOURCE_FROMFILE) {
+    // Fluid species have no f_lte to use as a buffer.
+    struct gkyl_array *buf = gkns->is_fluid ?
+                               mkarr(app->use_gpu, src->source->ncomp, src->source->size) :
+                               gkyl_array_acquire(f_buffer);
+    gkyl_array_clear(src->source, 0.0);
     for (int k = 0; k < gkns->info.source.num_sources; k++) {
-      gk_neut_species_projection_calc(app, gkns, &src->proj_source[k], f_buffer, tm);
-      gkyl_array_accumulate(src->source, 1., f_buffer);
+      gk_neut_species_projection_calc(app, gkns, &src->proj_source[k], buf, tm);
+      gkyl_array_accumulate(src->source, 1., buf);
     }
+    gkyl_array_release(buf);
   }
 }
 
@@ -148,7 +163,7 @@ gk_neut_species_source_write_mom(
     struct gkyl_msgpack_data *mt =
       gkyl_msgpack_create_union(sizeof(io_meta_len) / sizeof(int), io_meta_len, io_meta);
 
-    for (int m = 0; m < gkns->info.num_diag_moments; ++m) {
+    for (int m = 0; m < gkns->src.num_diag_mom; ++m) {
       struct timespec wst = gkyl_wall_clock();
       gk_neut_species_moment_calc(
         app, &gkns->src.moms[m], gkns->local, app->local, gkns->src.source

@@ -69,15 +69,22 @@ gks_react_cross_moms_enabled(
           gkns_donor->lte.moms.mem_geo, &app->basis, 0, gkns_donor->lte.moms.marr, 0,
           gkns_donor->lte.moms.marr, 0, app->gk_geom->geo_int.jacobgeo, &app->local
         );
+        if (react->neut_moms[i] != gkns_donor->lte.moms.marr) {
+          // Map the fluid-neutral moments from the phi grid to the alpha grid.
+          gk_binormal_shift_comps(
+            app, react->bshift, gkns_donor->lte.moms.marr, react->neut_moms[i]
+          );
+          gk_binormal_shift_comps(app, react->bshift, react->Jm0_donor[i], react->Jm0_donor[i]);
+        }
 
         // Select the component parallel to b: the neutral LTE moments are
         // (n, u_e1, u_e2, u_bhat, T/m) in the triad frame for any cdim.
         gkyl_array_set_offset(
-          react->u_i_dot_b_i[i], 1.0, gkns_donor->lte.moms.marr, 3 * app->basis.num_basis
+          react->u_i_dot_b_i[i], 1.0, react->neut_moms[i], 3 * app->basis.num_basis
         );
 
         gkyl_array_set_offset(
-          react->vt_sq_donor[i], 1.0, gkns_donor->lte.moms.marr, 4 * app->basis.num_basis
+          react->vt_sq_donor[i], 1.0, react->neut_moms[i], 4 * app->basis.num_basis
         );
       }
 
@@ -155,21 +162,27 @@ gks_react_cross_moms_enabled(
         gkns_partner->lte.moms.mem_geo, &app->basis, 0, gkns_partner->lte.moms.marr, 0,
         gkns_partner->lte.moms.marr, 0, app->gk_geom->geo_int.jacobgeo, &app->local
       );
+      if (react->neut_moms[i] != gkns_partner->lte.moms.marr) {
+        // Map the fluid-neutral moments from the phi grid to the alpha grid.
+        gk_binormal_shift_comps(
+          app, react->bshift, gkns_partner->lte.moms.marr, react->neut_moms[i]
+        );
+      }
 
       // Select the component parallel to b: the neutral LTE moments are
       // (n, u_e1, u_e2, u_bhat, T/m) in the triad frame for any cdim.
       gkyl_array_set_offset(
-        react->u_i_dot_b_i[i], 1.0, gkns_partner->lte.moms.marr, 3 * app->basis.num_basis
+        react->u_i_dot_b_i[i], 1.0, react->neut_moms[i], 3 * app->basis.num_basis
       );
 
       // Copy vt^2 = T/m of the neutrals (partner of the ions).
       gkyl_array_set_offset(
-        react->vt_sq_partner[i], 1.0, gkns_partner->lte.moms.marr, 4 * app->basis.num_basis
+        react->vt_sq_partner[i], 1.0, react->neut_moms[i], 4 * app->basis.num_basis
       );
 
       // Calculate CX reaction rate.
       gkyl_dg_cx_coll(
-        react->cx[i], gks_ion->lte.moms.marr, gkns_partner->lte.moms.marr, react->upar_ion[i],
+        react->cx[i], gks_ion->lte.moms.marr, react->neut_moms[i], react->upar_ion[i],
         react->coeff_react[i], 0
       );
     }
@@ -245,10 +258,9 @@ gks_react_rhs_enabled(
             &app->local, &gks->local
           );
         } else {
-          struct gk_neut_species *gkns_donor = &app->neut_species[react->donor_idx[i]];
           gkyl_dg_mul_conf_phase_op_accumulate_range(
-            &app->basis, &gks->basis, react->f_react, -1.0, gkns_donor->lte.moms.marr, fin,
-            &app->local, &gks->local
+            &app->basis, &gks->basis, react->f_react, -1.0, react->neut_moms[i], fin, &app->local,
+            &gks->local
           );
         }
       } else if (react->type_self[i] == GKYL_SELF_ION) {
@@ -260,10 +272,9 @@ gks_react_rhs_enabled(
             react->react_lte_moms[i], 1.0, gks_donor->lte.moms.marr, 0 * app->basis.num_basis
           );
         } else {
-          struct gk_neut_species *gkns_donor = &app->neut_species[react->donor_idx[i]];
           // Copy components of donor neutrals into reaction moments
           gkyl_array_set_offset(
-            react->react_lte_moms[i], 1.0, gkns_donor->lte.moms.marr, 0 * app->basis.num_basis
+            react->react_lte_moms[i], 1.0, react->neut_moms[i], 0 * app->basis.num_basis
           );
           // Overwrite parallel velocity and vt^2 to be u_i . b_i and vt^2 of the neutrals
           gkyl_array_set_offset(
@@ -315,11 +326,9 @@ gks_react_rhs_enabled(
       }
     } else if (react->react_id[i] == GKYL_REACT_CX) {
       // ion update is coeff_react*(n_ion*fmax(n_partner, upar_partner, vt_partner^2) - n_partner*f_ion)
-      struct gk_neut_species *gkns_partner = &app->neut_species[react->partner_idx[i]];
-
       // Copy components of partner neutrals into reaction moments
       gkyl_array_set_offset(
-        react->react_lte_moms[i], 1.0, gkns_partner->lte.moms.marr, 0 * app->basis.num_basis
+        react->react_lte_moms[i], 1.0, react->neut_moms[i], 0 * app->basis.num_basis
       );
       // Overwrite parallel velocity and vt^2 to be u_i . b_i and vt^2 of the neutrals
       gkyl_array_set_offset(
@@ -610,6 +619,22 @@ gk_species_react_cross_init(
       react->upar_ion[i] = mkarr(app->use_gpu, 3 * app->basis.num_basis, app->local_ext.volume);
       react->vt_sq_partner[i] = mkarr(app->use_gpu, app->basis.num_basis, app->local_ext.volume);
 
+      // Neutral moments on the charged-species grid: fluid neutrals in 3x
+      // tokamaks use y = phi and are shifted, others are referenced directly.
+      react->bshift = app->bshift_to_plasma;
+      react->elc_moms[i] = react->ion_moms[i] = react->neut_moms[i] = 0;
+      struct gk_neut_species *neut = 0;
+      if (!react->all_gk) {
+        neut = gk_find_neut_species(app, react->react_type[i].donor_nm);
+        neut = neut ? neut : gk_find_neut_species(app, react->react_type[i].partner_nm);
+      }
+      if (neut && react->react_id[i] != GKYL_REACT_RECOMB) {
+        react->neut_moms[i] =
+          neut->is_fluid && react->bshift ?
+            mkarr(app->use_gpu, neut->lte.moms.marr->ncomp, neut->lte.moms.marr->size) :
+            gkyl_array_acquire(neut->lte.moms.marr);
+      }
+
       if (react->react_id[i] == GKYL_REACT_IZ) {
         struct gkyl_dg_iz_inp iz_inp = {
           .cbasis = &app->basis,
@@ -702,6 +727,7 @@ gk_species_react_release(const struct gkyl_gyrokinetic_app *app, const struct gk
       gkyl_array_release(react->vt_sq_donor[i]);
       gkyl_array_release(react->upar_ion[i]);
       gkyl_array_release(react->vt_sq_partner[i]);
+      gkyl_array_release(react->neut_moms[i]);
 
       if (react->react_id[i] == GKYL_REACT_IZ) {
         gkyl_dg_iz_release(react->iz[i]);

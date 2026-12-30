@@ -421,6 +421,142 @@ fail:
   return false;
 }
 
+// Context for the binormal offset nu(x,z) = phi - alpha of 3x tokamak geometries.
+struct gk_bshift_ctx {
+  const struct gk_geometry *geo; // Host geometry.
+  double y_ref; // Binormal coordinate where phi is evaluated.
+  double sign; // +1 maps alpha-grid fields to the phi grid, -1 maps back.
+  double z_edge; // Parallel coordinate for the ghost-plane shifts.
+};
+
+static void
+gk_bshift_func(double t, const double *xn, double *fout, void *ctx)
+{
+  struct gk_bshift_ctx *bctx = ctx;
+  double xc[3] = {xn[0], bctx->y_ref, xn[1]}, cyl[3];
+  gkyl_gk_geometry_geo_int_comp2cyl_coords(bctx->geo, xc, cyl);
+  fout[0] = bctx->sign * (cyl[1] - bctx->y_ref);
+}
+
+static void
+gk_bshift_edge_func(double t, const double *xn, double *fout, void *ctx)
+{
+  struct gk_bshift_ctx *bctx = ctx;
+  double xz[2] = {xn[0], bctx->z_edge};
+  gk_bshift_func(t, xz, fout, ctx);
+}
+
+// Create the shifts between the charged-species and fluid-neutral binormal grids.
+static void
+gk_bshift_init(struct gkyl_gyrokinetic_app *app, const struct gkyl_gk *gk)
+{
+  app->bshift_to_neut = app->bshift_to_plasma = 0;
+  app->bshift_buf = 0;
+  app->bshift_zghost[0] = app->bshift_zghost[1] = 0;
+  bool has_fluid_neut = false;
+  for (int i = 0; i < gk->num_neut_species; ++i) {
+    has_fluid_neut = has_fluid_neut || gk->neut_species[i].cells[0] == 0;
+  }
+  if (app->cdim != 3 || app->gk_geom->geometry_id != GKYL_GEOMETRY_TOKAMAK || !has_fluid_neut) {
+    return;
+  }
+
+  struct gk_bshift_ctx bctx = {
+    .geo = app->gk_geom,
+    .y_ref = app->grid.lower[1] + (app->local.lower[1] - 0.5) * app->grid.dx[1],
+  };
+  struct gkyl_binormal_shift_inp inp = {
+    .shift_dir = 1,
+    .shear_dir = 0,
+    .par_dir = 2,
+    .grid = &app->grid,
+    .basis = &app->basis,
+    .local = &app->local,
+    .local_ext = &app->local_ext,
+    .shift_func = gk_bshift_func,
+    .shift_func_ctx = &bctx,
+    .use_gpu = app->use_gpu,
+  };
+  bctx.sign = 1.0;
+  app->bshift_to_neut = gkyl_binormal_shift_inew(&inp);
+  bctx.sign = -1.0;
+  app->bshift_to_plasma = gkyl_binormal_shift_inew(&inp);
+  app->bshift_buf = mkarr(app->use_gpu, app->basis.num_basis, app->local_ext.volume);
+
+  // Ghost planes at the z ends owned by this rank (recycled ion flux, alpha -> phi).
+  bctx.sign = 1.0;
+  for (int k = 0; k < 2; ++k) {
+    bool owns_edge = k == 0 ? app->local.lower[2] == app->global.lower[2] :
+                              app->local.upper[2] == app->global.upper[2];
+    if (!owns_edge) {
+      continue;
+    }
+    bctx.z_edge = k == 0 ? app->grid.lower[2] : app->grid.upper[2];
+    int lo[3], hi[3];
+    for (int d = 0; d < 3; ++d) {
+      lo[d] = app->local.lower[d];
+      hi[d] = app->local.upper[d];
+    }
+    lo[2] = hi[2] = k == 0 ? app->local.lower[2] - 1 : app->local.upper[2] + 1;
+    struct gkyl_range plane_r;
+    gkyl_sub_range_init(&plane_r, &app->local_ext, lo, hi);
+    app->bshift_zghost[k] = gkyl_twistshift_dg_inew(&(struct gkyl_twistshift_dg_inp){
+      .bc_dir = 2,
+      .shift_dir = 1,
+      .shear_dir = 0,
+      .edge = GKYL_LOWER_EDGE,
+      .cdim = 3,
+      .bcdir_ext_update_r = &plane_r,
+      .num_ghost = (int[]){1, 1, 1},
+      .basis = &app->basis,
+      .grid = &app->grid,
+      .shift_func = gk_bshift_edge_func,
+      .shift_func_ctx = &bctx,
+      .use_gpu = app->use_gpu,
+    });
+  }
+}
+
+static void
+gk_bshift_release(struct gkyl_gyrokinetic_app *app)
+{
+  if (app->bshift_to_neut) {
+    gkyl_binormal_shift_release(app->bshift_to_neut);
+    gkyl_binormal_shift_release(app->bshift_to_plasma);
+    gkyl_array_release(app->bshift_buf);
+    for (int k = 0; k < 2; ++k) {
+      if (app->bshift_zghost[k]) {
+        gkyl_twistshift_dg_release(app->bshift_zghost[k]);
+      }
+    }
+    app->bshift_to_neut = app->bshift_to_plasma = 0;
+  }
+}
+
+struct gkyl_array *
+gk_react_other_moms_new(
+  struct gkyl_gyrokinetic_app *app, const struct gk_react *react, const struct gkyl_array *moms
+)
+{
+  return react->bshift ? mkarr(app->use_gpu, moms->ncomp, moms->size) : gkyl_array_acquire(moms);
+}
+
+void
+gk_binormal_shift_comps(
+  struct gkyl_gyrokinetic_app *app, struct gkyl_binormal_shift *bs, const struct gkyl_array *in,
+  struct gkyl_array *out
+)
+{
+  if (in != out) {
+    gkyl_binormal_shift_advance(bs, in, out);
+  } else {
+    // In place through the single-block work array.
+    assert(in->ncomp == app->bshift_buf->ncomp);
+    gkyl_binormal_shift_advance(bs, in, app->bshift_buf);
+    gkyl_array_copy_range(out, app->bshift_buf, &app->local);
+  }
+}
+
 gkyl_gyrokinetic_app *
 gyrokinetic_app_new_geom(struct gkyl_gk *gk, bool is_multib)
 {
@@ -786,6 +922,9 @@ gyrokinetic_app_new_geom(struct gkyl_gk *gk, bool is_multib)
 
   gkyl_gk_dg_geom_populate_vol(app->dg_geom, app->gk_dg_geom, app->gk_geom);
   gkyl_gk_dg_geom_populate_surf(app->dg_geom, app->gk_dg_geom, app->gk_geom);
+
+  // Binormal shifts for 3x fluid neutrals (needs the host geometry).
+  gk_bshift_init(app, gk);
 
   // Retain the host geometry before a possible device replacement.
   app->gk_geom_ho = gk->geometry.set_gk_geometry ? gkyl_gk_geometry_acquire(app->gk_geom) : NULL;
@@ -5029,6 +5168,7 @@ gkyl_gyrokinetic_app_cout(const gkyl_gyrokinetic_app *app, FILE *fp, const char 
 void
 gkyl_gyrokinetic_app_release_geom(gkyl_gyrokinetic_app *app)
 {
+  gk_bshift_release(app);
   if (app->gk_geom_ho) {
     gkyl_gk_geometry_release(app->gk_geom_ho);
   }
@@ -5049,6 +5189,7 @@ gkyl_gyrokinetic_app_release_geom(gkyl_gyrokinetic_app *app)
 void
 gkyl_gyrokinetic_app_release(gkyl_gyrokinetic_app *app)
 {
+  gk_bshift_release(app);
   gyrokinetic_fdot_args_release(&app->fdot_args);
 
   gkyl_array_release(app->jacobtot_inv_weak);

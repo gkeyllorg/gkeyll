@@ -1,6 +1,18 @@
 #include <assert.h>
 #include <gkyl_gyrokinetic_priv.h>
 
+// Map charged-species moments (J removed) onto the neutral binormal grid.
+static void
+gkns_react_to_neut_grid(
+  gkyl_gyrokinetic_app *app, struct gk_react *react, const struct gkyl_array *in,
+  struct gkyl_array *out
+)
+{
+  if (react->bshift) {
+    gk_binormal_shift_comps(app, react->bshift, in, out);
+  }
+}
+
 static void
 gkns_react_cross_moms_disabled(
   gkyl_gyrokinetic_app *app, const struct gk_neut_species *gkns, struct gk_react *react,
@@ -34,9 +46,11 @@ gkns_react_cross_moms_enabled(
         gks_elc->lte.moms.marr, 0, app->gk_geom->geo_int.jacobgeo, &app->local
       );
 
+      gkns_react_to_neut_grid(app, react, gks_elc->lte.moms.marr, react->elc_moms[i]);
+
       // compute ionization reaction rate from input electron primitive moments
       gkyl_dg_iz_coll(
-        react->iz[i], gks_elc->lte.moms.marr, react->vt_sq_iz1[i], react->vt_sq_iz2[i],
+        react->iz[i], react->elc_moms[i], react->vt_sq_iz1[i], react->vt_sq_iz2[i],
         react->coeff_react[i], 0
       );
     } else if (react->react_id[i] == GKYL_REACT_RECOMB) {
@@ -53,6 +67,8 @@ gkns_react_cross_moms_enabled(
         gks_elc->lte.moms.mem_geo, &app->basis, 0, gks_elc->lte.moms.marr, 0,
         gks_elc->lte.moms.marr, 0, app->gk_geom->geo_int.jacobgeo, &app->local
       );
+      gkns_react_to_neut_grid(app, react, gks_elc->lte.moms.marr, react->elc_moms[i]);
+      gkns_react_to_neut_grid(app, react, react->Jm0_elc[i], react->Jm0_elc[i]);
 
       // compute needed ion Maxwellian moments (J*n, u_par, T/m)
       gk_species_moment_calc(
@@ -64,12 +80,13 @@ gkns_react_cross_moms_enabled(
         gks_ion->lte.moms.mem_geo, &app->basis, 0, gks_ion->lte.moms.marr, 0,
         gks_ion->lte.moms.marr, 0, app->gk_geom->geo_int.jacobgeo, &app->local
       );
+      gkns_react_to_neut_grid(app, react, gks_ion->lte.moms.marr, react->ion_moms[i]);
 
       // Construct ion vector velocity upar b_i in the neutral triad frame
       // (e1, e2, bhat): upar is the bhat (third) component for any cdim.
       gkyl_array_clear(react->upar_ion[i], 0.0);
       gkyl_array_set_offset(
-        react->u_i_dot_b_i[i], 1.0, gks_ion->lte.moms.marr, 1 * app->basis.num_basis
+        react->u_i_dot_b_i[i], 1.0, react->ion_moms[i], 1 * app->basis.num_basis
       );
       gkyl_array_set_offset(
         react->upar_ion[i], 1.0, react->u_i_dot_b_i[i], 2 * app->basis.num_basis
@@ -77,12 +94,10 @@ gkns_react_cross_moms_enabled(
       gkyl_array_clear(react->u_i_dot_b_i[i], 0.0);
 
       // Copy vt^2 = T/m of the ions
-      gkyl_array_set_offset(
-        react->vt_sq_ion[i], 1.0, gks_ion->lte.moms.marr, 2 * app->basis.num_basis
-      );
+      gkyl_array_set_offset(react->vt_sq_ion[i], 1.0, react->ion_moms[i], 2 * app->basis.num_basis);
 
       // compute recombination reaction rate
-      gkyl_dg_recomb_coll(react->recomb[i], gks_elc->lte.moms.marr, react->coeff_react[i], 0);
+      gkyl_dg_recomb_coll(react->recomb[i], react->elc_moms[i], react->coeff_react[i], 0);
     } else if (react->react_id[i] == GKYL_REACT_CX) {
       // compute needed ion Maxwellian moments (J*n, u_par, T/m)
       gk_species_moment_calc(
@@ -94,12 +109,13 @@ gkns_react_cross_moms_enabled(
         gks_ion->lte.moms.mem_geo, &app->basis, 0, gks_ion->lte.moms.marr, 0,
         gks_ion->lte.moms.marr, 0, app->gk_geom->geo_int.jacobgeo, &app->local
       );
+      gkns_react_to_neut_grid(app, react, gks_ion->lte.moms.marr, react->ion_moms[i]);
 
       // Construct ion vector velocity upar b_i in the neutral triad frame
       // (e1, e2, bhat): upar is the bhat (third) component for any cdim.
       gkyl_array_clear(react->upar_ion[i], 0.0);
       gkyl_array_set_offset(
-        react->u_i_dot_b_i[i], 1.0, gks_ion->lte.moms.marr, 1 * app->basis.num_basis
+        react->u_i_dot_b_i[i], 1.0, react->ion_moms[i], 1 * app->basis.num_basis
       );
       gkyl_array_set_offset(
         react->upar_ion[i], 1.0, react->u_i_dot_b_i[i], 2 * app->basis.num_basis
@@ -107,9 +123,7 @@ gkns_react_cross_moms_enabled(
       gkyl_array_clear(react->u_i_dot_b_i[i], 0.0);
 
       // Copy vt^2 = T/m of the ions (partner of the neutrals)
-      gkyl_array_set_offset(
-        react->vt_sq_ion[i], 1.0, gks_ion->lte.moms.marr, 2 * app->basis.num_basis
-      );
+      gkyl_array_set_offset(react->vt_sq_ion[i], 1.0, react->ion_moms[i], 2 * app->basis.num_basis);
 
       // compute needed partner (neutral) Maxwellian moments (J*n, ux, uy, uz, T/m)
       struct gk_neut_species *gkns_partner = &app->neut_species[react->partner_idx[i]];
@@ -129,7 +143,7 @@ gkns_react_cross_moms_enabled(
 
       // prim_vars_neut_gk is returned to prim_vars[i] here.
       gkyl_dg_cx_coll(
-        react->cx[i], gks_ion->lte.moms.marr, gkns_partner->lte.moms.marr, react->upar_ion[i],
+        react->cx[i], react->ion_moms[i], gkns_partner->lte.moms.marr, react->upar_ion[i],
         react->coeff_react[i], 0
       );
     }
@@ -163,22 +177,19 @@ gkns_react_rhs_enabled(
     // used by the diffusion closure.
     for (int i = 0; i < react->num_react; ++i) {
       if (react->react_id[i] == GKYL_REACT_IZ) {
-        struct gk_species *electron = &app->species[react->elc_idx[i]];
         for (int m = 0; m < gkns->num_moments; ++m) {
           gkyl_dg_mul_op_range(
-            &app->basis, m, react->f_react, 0, electron->lte.moms.marr, m, fin, &app->local
+            &app->basis, m, react->f_react, 0, react->elc_moms[i], m, fin, &app->local
           );
           gkyl_dg_mul_op_range(
-            &app->basis, m, react->f_react, 0, react->coeff_react[i], m, react->f_react,
-            &app->local
+            &app->basis, m, react->f_react, 0, react->coeff_react[i], m, react->f_react, &app->local
           );
         }
         gkyl_array_accumulate_range(rhs, -1.0, react->f_react, &app->local);
       } else if (react->react_id[i] == GKYL_REACT_RECOMB) {
         // J*n_e*n_i*<sigma v>_rec; ion lte moments hold physical n_i here.
-        struct gk_species *ion = &app->species[react->ion_idx[i]];
         gkyl_dg_mul_op_range(
-          &app->basis, 0, react->f_react, 0, react->Jm0_elc[i], 0, ion->lte.moms.marr, &app->local
+          &app->basis, 0, react->f_react, 0, react->Jm0_elc[i], 0, react->ion_moms[i], &app->local
         );
         gkyl_dg_mul_op_range(
           &app->basis, 0, react->f_react, 0, react->coeff_react[i], 0, react->f_react, &app->local
@@ -214,13 +225,13 @@ gkns_react_rhs_enabled(
 
       // Accumulate -n_elc*(J*f_donor) (*note* Jacobian factor already included in fin)
       gkyl_dg_mul_conf_phase_op_accumulate_range(
-        &app->basis, &gkns->basis, react->f_react, -1.0, gks_elc->lte.moms.marr, fin, &app->local,
+        &app->basis, &gkns->basis, react->f_react, -1.0, react->elc_moms[i], fin, &app->local,
         &gkns->local
       );
     } else if (react->react_id[i] == GKYL_REACT_RECOMB) {
       // Copy components of partner ions into reaction moments
       gkyl_array_set_offset(
-        react->react_lte_moms[i], 1.0, gks_ion->lte.moms.marr, 0 * app->basis.num_basis
+        react->react_lte_moms[i], 1.0, react->ion_moms[i], 0 * app->basis.num_basis
       );
       // Overwrite flow velocity and vt^2 to be upar b_i (vector) and vt^2 of the ions
       gkyl_array_set_offset(
@@ -240,7 +251,7 @@ gkns_react_rhs_enabled(
       // neutral update is coeff_react*(n_partner*fmax(n_ion, upar bx, upar by, upar bz, vt_ion^2) - n_ion*f_partner)
       // Copy components of partner ions into reaction moments
       gkyl_array_set_offset(
-        react->react_lte_moms[i], 1.0, gks_ion->lte.moms.marr, 0 * app->basis.num_basis
+        react->react_lte_moms[i], 1.0, react->ion_moms[i], 0 * app->basis.num_basis
       );
       // Overwrite flow velocity and vt^2 to be upar b_i (vector) and vt^2 of the ions
       gkyl_array_set_offset(
@@ -259,7 +270,7 @@ gkns_react_rhs_enabled(
 
       // Accumulate -n_ion*(J*f_partner) (*note* Jacobian factor already included in fin)
       gkyl_dg_mul_conf_phase_op_accumulate_range(
-        &app->basis, &gkns->basis, react->f_react, -1.0, gks_ion->lte.moms.marr, fin, &app->local,
+        &app->basis, &gkns->basis, react->f_react, -1.0, react->ion_moms[i], fin, &app->local,
         &gkns->local
       );
     }
@@ -455,13 +466,14 @@ gk_neut_species_react_cross_init(
 {
   react->fluid_moment_ratio = 0;
   react->fluid_div_mem = 0;
+  // Fluid neutrals in 3x tokamaks use y = phi; kinetic neutrals share y = alpha.
+  react->bshift = gkns->is_fluid ? app->bshift_to_neut : 0;
   if (react->num_react) {
     // Distribution function which holds update for each reaction
     // form depend on react->type_self, e.g., for recombination and react->type_self == GKYL_SELF_RECVR
     // react->f_react = n_elc*coeff_react*fmax(n_ion, upar_ion b_i, vt_ion^2)
     react->f_react = mkarr(
-      app->use_gpu, gkns->is_fluid ? gkns->f->ncomp : gkns->basis.num_basis,
-      gkns->local_ext.volume
+      app->use_gpu, gkns->is_fluid ? gkns->f->ncomp : gkns->basis.num_basis, gkns->local_ext.volume
     );
 
     for (int i = 0; i < react->num_react; ++i) {
@@ -490,8 +502,8 @@ gk_neut_species_react_cross_init(
       } else if (gk_find_neut_species(app, react->react_type[i].partner_nm)) {
         react->partner_idx[i] = gk_find_neut_species_idx(app, react->react_type[i].partner_nm);
         struct gk_neut_species *partner = &app->neut_species[react->partner_idx[i]];
-        neut_vt_sq_min =
-          partner->is_fluid ? 0.0 : gk_neut_species_react_get_vt_sq_min(app, partner);
+        neut_vt_sq_min = partner->is_fluid ? 0.0 :
+                                             gk_neut_species_react_get_vt_sq_min(app, partner);
       }
 
       react->coeff_react[i] = mkarr(app->use_gpu, app->basis.num_basis, app->local_ext.volume);
@@ -512,6 +524,15 @@ gk_neut_species_react_cross_init(
       // Ion flow velocity (upar b_i), ion vt^2 for projecting LTE distribution functions
       react->upar_ion[i] = mkarr(app->use_gpu, 3 * app->basis.num_basis, app->local_ext.volume);
       react->vt_sq_ion[i] = mkarr(app->use_gpu, app->basis.num_basis, app->local_ext.volume);
+
+      // Charged-species moments on the neutral grid.
+      react->elc_moms[i] =
+        react->species_elc[i] ?
+          gk_react_other_moms_new(app, react, react->species_elc[i]->lte.moms.marr) :
+          0;
+      react->ion_moms[i] =
+        gk_react_other_moms_new(app, react, react->species_ion[i]->lte.moms.marr);
+      react->neut_moms[i] = 0;
 
       if (react->react_id[i] == GKYL_REACT_IZ) {
         struct gkyl_dg_iz_inp iz_inp = {
@@ -614,6 +635,8 @@ gk_neut_species_react_release(const struct gkyl_gyrokinetic_app *app, const stru
       gkyl_array_release(react->upar_ion[i]);
       gkyl_array_release(react->vt_sq_ion[i]);
       gkyl_array_release(react->u_i_dot_b_i[i]);
+      gkyl_array_release(react->elc_moms[i]);
+      gkyl_array_release(react->ion_moms[i]);
 
       if (react->react_id[i] == GKYL_REACT_IZ) {
         gkyl_dg_iz_release(react->iz[i]);

@@ -380,17 +380,17 @@ main(int argc, char **argv)
     .adapt_to_species = "elc",
     .adapt_particle = ctx.adapt_particle_srcCORE,
     .adapt_energy = ctx.adapt_energy_srcCORE,
-    .num_boundaries = 2, // Core and outer-wall losses (the wall does not recycle).
-    .dir = {0, 0},
-    .edge = {core_edge, wall_edge},
+    .num_boundaries = 1, // Core losses only; outer-wall losses are not replenished.
+    .dir = {0},
+    .edge = {core_edge},
   };
   struct gkyl_gyrokinetic_adapt_source adapt_srcCORE_i = {
     .adapt_to_species = "ion",
     .adapt_particle = ctx.adapt_particle_srcCORE,
     .adapt_energy = ctx.adapt_energy_srcCORE,
-    .num_boundaries = 2, // Core and outer-wall losses (the wall does not recycle).
-    .dir = {0, 0},
-    .edge = {core_edge, wall_edge},
+    .num_boundaries = 1, // Core losses only; outer-wall losses are not replenished.
+    .dir = {0},
+    .edge = {core_edge},
   };
 
   // Electron species.

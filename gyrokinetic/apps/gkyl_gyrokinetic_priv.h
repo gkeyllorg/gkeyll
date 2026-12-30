@@ -23,6 +23,7 @@
 #include <gkyl_bc_basic.h>
 #include <gkyl_bc_basic_gyrokinetic.h>
 #include <gkyl_bc_emission.h>
+#include <gkyl_binormal_shift.h>
 #include <gkyl_bc_emission_spectrum.h>
 #include <gkyl_bc_emission_elastic.h>
 #include <gkyl_bc_sheath_gyrokinetic.h>
@@ -784,6 +785,14 @@ struct gk_react {
   struct gkyl_array *upar_ion[GKYL_MAX_REACT]; // Ion vector parallel flow velocity upar b_i.
   struct gkyl_array *vt_sq_ion[GKYL_MAX_REACT]; // Ion thermal velocity.
   struct gkyl_array *vt_sq_partner[GKYL_MAX_REACT]; // Neutral (partner) thermal velocity.
+
+  // Moments of the other reacting species on this species' binormal grid (3x
+  // tokamak fluid neutrals use y = phi, charged species y = alpha). Without a
+  // shift these reference the other species' LTE moments.
+  struct gkyl_binormal_shift *bshift; // Shift from the other species' grid, or NULL.
+  struct gkyl_array *elc_moms[GKYL_MAX_REACT]; // Electron LTE moments (n, upar, T/m).
+  struct gkyl_array *ion_moms[GKYL_MAX_REACT]; // Ion LTE moments (n, upar, T/m).
+  struct gkyl_array *neut_moms[GKYL_MAX_REACT]; // Neutral LTE moments (n, ux, uy, uz, T/m).
 
   union {
     // Ionization.
@@ -1641,6 +1650,7 @@ struct gk_neut_species {
       struct gkyl_array *temp_ion_weight; // (1-w)*f.
       struct gkyl_array *temp_vt_sq; // Prescribed T_n/m_n.
       struct gkyl_array *temp_work; // Energy work array.
+      struct gkyl_array *temp_ion_vt_sq; // T_i/m_i on the neutral grid (binormal shift only).
       struct gkyl_gk_neut_fluid_prim_vars *temp_thermal_energy; // p/(gamma-1) updater.
       gkyl_dg_bin_op_mem *diffusion_div_mem; // Memory for weak moment/density division.
       struct gkyl_dg_updater_conf_diffusion *diffusion_slvr; // Conservative DG diffusion updater.
@@ -1938,6 +1948,11 @@ struct gkyl_gyrokinetic_app {
 
   struct gk_geometry *gk_geom;
   struct gk_geometry *gk_geom_ho; // Retained host geometry for input callbacks, or NULL.
+  // Binormal shifts between the charged-species (y = alpha) and fluid-neutral
+  // (y = phi) grids in 3x tokamaks: S = +nu to neutrals, -nu back, nu = phi - alpha.
+  struct gkyl_binormal_shift *bshift_to_neut, *bshift_to_plasma; // NULL if not needed.
+  struct gkyl_array *bshift_buf; // Single-block work array for in-place shifts.
+  struct gkyl_twistshift_dg *bshift_zghost[2]; // Shift of the lower/upper z ghost plane to y = phi.
   struct gkyl_dg_geom *dg_geom;
   struct gkyl_gk_dg_geom *gk_dg_geom;
   struct gkyl_array *jacobtot_inv_weak; // 1/(J.B) computed via weak mul and div.
@@ -3166,6 +3181,33 @@ void gk_species_bgk_release(
 void gk_species_react_init(
   struct gkyl_gyrokinetic_app *app, struct gk_species *gks, struct gkyl_gyrokinetic_react inp,
   struct gk_react *react, bool all_gk
+);
+
+/**
+ * Array holding another species' moments on this species' binormal grid for a
+ * reaction: a new array if react->bshift is set, otherwise a reference to moms.
+ *
+ * @param app gyrokinetic app object.
+ * @param react Reaction object (bshift already set).
+ * @param moms The other species' LTE moments.
+ * @return New or acquired array; release with gkyl_array_release.
+ */
+struct gkyl_array *gk_react_other_moms_new(
+  struct gkyl_gyrokinetic_app *app, const struct gk_react *react, const struct gkyl_array *moms
+);
+
+/**
+ * Shift every num_basis block of a conf-space array along the binormal direction.
+ * in and out may be the same array only if it has num_basis components.
+ *
+ * @param app gyrokinetic app object.
+ * @param bs Binormal shift updater.
+ * @param in Input array (ncomp a multiple of num_basis).
+ * @param out Output array, same ncomp as in.
+ */
+void gk_binormal_shift_comps(
+  struct gkyl_gyrokinetic_app *app, struct gkyl_binormal_shift *bs, const struct gkyl_array *in,
+  struct gkyl_array *out
 );
 
 /**

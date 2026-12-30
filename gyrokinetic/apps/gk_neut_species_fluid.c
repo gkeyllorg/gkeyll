@@ -142,6 +142,9 @@ gk_neut_species_fluid_recycling_flux(
   enum gkyl_edge_loc edge, const struct gkyl_range *ghost, bool step_averaged
 )
 {
+  if (!gk_neut_species_fluid_owns_edge(species, dir, edge)) {
+    return; // Only the rank at the physical boundary uses the recycled flux.
+  }
   const int k = 2 * dir + (edge == GKYL_LOWER_EDGE ? 0 : 1);
   const struct gkyl_gyrokinetic_bc *bc = edge == GKYL_LOWER_EDGE ? &species->lower_bc[dir] :
                                                                    &species->upper_bc[dir];
@@ -158,6 +161,16 @@ gk_neut_species_fluid_recycling_flux(
     gkyl_array_accumulate_range(
       species->diffusion_recycling_flux, species->info.mass * bc->emission.recycling_frac,
       species->diffusion_recycling_flux_tmp, ghost
+    );
+  }
+  if (app->bshift_to_neut) {
+    // Map the recycled flux from the ion (alpha) grid to the neutral (phi) grid.
+    if (dir != 2) {
+      gkyl_exit("3x fluid-neutral recycling is only supported at the z ends.");
+    }
+    gkyl_twistshift_dg_advance(
+      app->bshift_zghost[k % 2], species->diffusion_recycling_flux,
+      species->diffusion_recycling_flux
     );
   }
 }
@@ -333,6 +346,7 @@ fluid_temp_model_init(gkyl_gyrokinetic_app *app, struct gk_neut_species *ns)
   ns->temp_ion_weight = 0;
   ns->temp_vt_sq = 0;
   ns->temp_work = 0;
+  ns->temp_ion_vt_sq = 0;
   ns->temp_thermal_energy = 0;
   if (!ns->has_temp_model) {
     return;
@@ -387,6 +401,9 @@ fluid_temp_model_init(gkyl_gyrokinetic_app *app, struct gk_neut_species *ns)
 
   ns->temp_vt_sq = mkarr(app->use_gpu, app->basis.num_basis, app->local_ext.volume);
   ns->temp_work = mkarr(app->use_gpu, app->basis.num_basis, app->local_ext.volume);
+  ns->temp_ion_vt_sq = ns->temp_ion_weight && app->bshift_to_neut ?
+                         mkarr(app->use_gpu, app->basis.num_basis, app->local_ext.volume) :
+                         0;
   ns->temp_thermal_energy = gkyl_gk_neut_fluid_prim_vars_new(
     ns->info.gas_gamma, ns->info.mass, &app->basis, &app->grid, &app->local_ext,
     GKYL_GK_NEUT_FLUID_PRIM_VARS_THERMAL_ENERGY, false, app->use_gpu
@@ -405,6 +422,7 @@ fluid_temp_model_release(struct gk_neut_species *ns)
   }
   gkyl_array_release(ns->temp_vt_sq);
   gkyl_array_release(ns->temp_work);
+  gkyl_array_release(ns->temp_ion_vt_sq);
   gkyl_gk_neut_fluid_prim_vars_release(ns->temp_thermal_energy);
 }
 
@@ -429,8 +447,17 @@ gk_neut_species_fluid_apply_temp_model(
     // The ion LTE moments (J*n, upar, T/m) are a work array that the
     // reactions recompute before use, so refreshing them here is harmless.
     gk_species_moment_calc(app, &ion->lte.moms, ion->local, app->local, ion->f);
+    const struct gkyl_array *ion_vt_sq = ion->lte.moms.marr;
+    int ion_vt_sq_comp = 2;
+    if (ns->temp_ion_vt_sq) {
+      // Map T_i/m_i from the ion (alpha) grid to the neutral (phi) grid.
+      gkyl_array_set_offset(ns->temp_work, 1.0, ion->lte.moms.marr, 2 * nb);
+      gk_binormal_shift_comps(app, app->bshift_to_neut, ns->temp_work, ns->temp_ion_vt_sq);
+      ion_vt_sq = ns->temp_ion_vt_sq;
+      ion_vt_sq_comp = 0;
+    }
     gkyl_dg_mul_op_range(
-      &app->basis, 0, ns->temp_work, 0, ns->temp_ion_weight, 2, ion->lte.moms.marr, &ns->local
+      &app->basis, 0, ns->temp_work, 0, ns->temp_ion_weight, ion_vt_sq_comp, ion_vt_sq, &ns->local
     );
     gkyl_array_accumulate_range(
       ns->temp_vt_sq, ion->info.mass / ns->info.mass, ns->temp_work, &ns->local
@@ -469,17 +496,16 @@ fluid_diffusion_calc_coeff(gkyl_gyrokinetic_app *app, struct gk_neut_species *sp
   int iz_idx = species->ionization_react_idx;
   int cx_idx = species->diffusion_cx_react_idx;
   const struct gkyl_array *vt_sq_D = fluid_diffusion_vt_sq(app, species);
-  struct gk_species *elc = &app->species[react->elc_idx[iz_idx]];
 
   // Evaluate <sigma v>_cx for the diffusion closure independently of the
   // neutral-density guard used by the reaction source.
   gkyl_dg_cx_coll_rate(
-    react->cx[cx_idx], app->species[react->ion_idx[cx_idx]].lte.moms.marr, species->lte.moms.marr,
-    react->upar_ion[cx_idx], species->diffusion_coeff
+    react->cx[cx_idx], react->ion_moms[cx_idx], species->lte.moms.marr, react->upar_ion[cx_idx],
+    species->diffusion_coeff
   );
   // denominator = ne*<sigma v>_cx.
   gkyl_dg_mul_op_range(
-    &app->basis, 0, species->diffusion_moment_ratio, 0, elc->lte.moms.marr, 0,
+    &app->basis, 0, species->diffusion_moment_ratio, 0, react->elc_moms[iz_idx], 0,
     species->diffusion_coeff, &species->local
   );
 
@@ -681,9 +707,8 @@ gk_neut_species_fluid_rhs_dynamic(
       if (react->react_id[i] != GKYL_REACT_IZ) {
         continue;
       }
-      struct gk_species *elc = &app->species[react->elc_idx[i]];
       gkyl_dg_mul_op_range(
-        &app->basis, 0, species->ionization_rate, 0, elc->lte.moms.marr, 0, react->coeff_react[i],
+        &app->basis, 0, species->ionization_rate, 0, react->elc_moms[i], 0, react->coeff_react[i],
         &species->local
       );
       gkyl_dg_calc_average_range(
@@ -1144,6 +1169,7 @@ gk_neut_species_fluid_release(const gkyl_gyrokinetic_app *app, const struct gk_n
   gk_neut_species_bgk_release(app, &ns->bgk);
 
   gk_neut_species_react_release(app, &ns->react_neut);
+  gk_neut_species_source_release(app, &ns->src);
 
   // Free boundary flux memory.
   gk_neut_species_bflux_release(app, ns, &ns->bflux);
