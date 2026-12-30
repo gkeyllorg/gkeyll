@@ -103,6 +103,19 @@ void
 gkyl_gr_euler_stress_energy_tensor(double gas_gamma, const double q[71], double ***stress_energy);
 
 /**
+* Matter state of a cell: the state whose primitives give its matter terms (geometric fluid source, stress-energy
+* tensor, constraint diagnostics). With GKYL_PCP (the face limiter's switch) a cell outside the Valencia cone is
+* replaced by the same admissible projection the PCP face limiter uses for its face states
+* (gkyl_mp_scheme_gr_euler_pcp_safe_anchor in the cell metric: D and tau kept, momentum scaled onto the cone).
+* Otherwise, and for admissible or excised cells, qm = q. The stored state is never written.
+*
+* @param q Conserved variable vector.
+* @param qm Matter state (output).
+*/
+void
+gkyl_gr_euler_matter_state(const double q[71], double qm[71]);
+
+/**
 * Compute maximum absolute wave speed.
 *
 * @param gas_gamma Adiabatic index.

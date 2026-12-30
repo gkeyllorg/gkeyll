@@ -100,8 +100,10 @@ gkyl_moment_app_new(struct gkyl_moment *mom)
         || mom->species[i].scheme_type == GKYL_MOMENT_KEP;
     }
   }
-  if (needs_mol_ghosts)
-    for (int d=0; d<3; ++d) ghost[d] = 3; // 3 for MP scheme and KEP
+  // 3 for MP scheme and KEP, and for every mixed app: route 1's MP5 face stencil (i-2..i+3) reads ghost layer 3.
+  // The CFL below still follows needs_mol_ghosts only.
+  if (needs_mol_ghosts || mom->scheme_type == GKYL_MOMENT_MIXED)
+    for (int d=0; d<3; ++d) ghost[d] = 3;
 
   for (int d=0; d<3; ++d) app->nghost[d] = ghost[d];
   

@@ -1,37 +1,34 @@
-// Route 1: method-of-lines SSP-RK3 step for the conformal spacetime (diagnostic build only).
-// Included into a build-time copy of mom_update_mixed.c (see build.py); GKYL_ROUTE1 unset leaves the
-// production step untouched.
+// Route 1: method-of-lines SSP-RK3 step for the conformal spacetime in the mixed scheme.
+// Included by mom_update_mixed.c; GKYL_ROUTE1 unset leaves the production step untouched.
 //
 // One SSP-RK3 step of dq/dt = L(q) - L(e) replaces production's driver/source/transport/source/driver
 // composition. e is the spacetime well-balancing reference production already uses (equilibrium state,
 // equilibrium source S_eq), so e stays an exact fixed point exactly as in production.
-//   rows gt, alpha, K, D, A, V: central face flux 1/2 (F(q_i) + F(q_{i+1})) (single-valued, conservative)
+//   rows gt, alpha, K, D, A, V: face flux divergence (single-valued face fluxes, conservative)
 //                               + vacuum source + matter source (frozen midpoint fluid) - S_eq
+//   face flux: central 1/2 (F(q_i) + F(q_{i+1})) with KO (default), or the HLL flux of MP5 face states
+//              (GKYL_ROUTE1_RIEMANN=5, see route1_riem_divergence)
 //   alpha: evolved as ln alpha (keeps C_A = A - D0 ln alpha exact under RK)
-//   chi: pure source S_pure = S_64 + beta.P + 2 chi B_kk (route-1 design, identity_test.c)
+//   chi: pure source S_pure = S_64 + beta.P + 2 chi B_kk
 //   P_k: D0_k S_pure (P flux = -S_pure);  H = sym D0 L(P);  B = 1/2 D0 L(beta)
 //   beta: Gamma-driver rate mu (Gamma - Gamma_ref) - eta (beta - beta_ref) (production driver, gated)
-//   KO: matched conservative face flux sigma/(16h) delta^4 on q - e (ln alpha for alpha), all evolved
-//       rows; G = 0 on faces whose 4-cell stencil leaves the interior.
-// Env: GKYL_ROUTE1=1, GKYL_ROUTE1_KO (sigma, default 0.3), GKYL_ROUTE1_KO_GHOSTS (KO up to the boundary,
-// default 0), GKYL_ROUTE1_KO_SBP (boundary-modified MSN dissipation instead of the cut KO; see
-// route1_ko_sbp), GKYL_ROUTE1_CHECK (report reduction-identity drift every n steps, default 20),
-// GKYL_ROUTE1_NEWRAD (radiative ghost cells evolved with the stages, default 0; see route1_newrad.h),
-// GKYL_ROUTE1_BAND (upwind band width in cells, default 0 = off; GKYL_ROUTE1_BAND_S overrides its speed;
-// GKYL_ROUTE1_BAND_DERIVED=1 bands only the parent rows and gives D, A, V the increments their identities
-// imply), GKYL_ROUTE1_MONITOR (boundary monitor interval in time units, default 0 = off; with
-// GKYL_ROUTE1_IDB=1 it also reports C_D, C_A, C_V by cell depth), GKYL_ROUTE1_PEEL (the peeled boundary:
-// NewRad on the parents, derived rows on the ghosts, KO to the boundary, centred B; refuses band and buffer;
-// see route1_newrad.h), GKYL_ROUTE1_DRIVER_METRIC (the driver's Gammatilde from 1/2 D0 gt instead of D; see
-// route1_driver_metric), GKYL_ROUTE1_CHARBC (the characteristic boundary flux: B and P in flux form, F(e + Pi (q - e))
-// on the outer faces, no ghost reads; see route1_charbc.h). Every coupled step of this build also keeps the rest-mass ledger (route1_ledger_*); the
-// fluid switches GKYL_ROUTE1_BOOST and GKYL_ROUTE1_FLOOR_ONLY are described above route1_boost_enabled.
+//   KO (central flux only): matched conservative face flux sigma/(16h) delta^4 on q - e (ln alpha for alpha),
+//       all evolved rows; G = 0 on faces whose 4-cell stencil leaves the interior.
+// Env: GKYL_ROUTE1=1, GKYL_ROUTE1_RIEMANN (0 = central flux + KO, default; 5 = HLL of MP5 face states),
+// GKYL_ROUTE1_KO (sigma, default 0.3; central flux only), GKYL_ROUTE1_NEWRAD (radiative ghost cells evolved with
+// the stages, default 0; see route1_newrad.h), GKYL_ROUTE1_B_CENTRED (see route1_b_centred), GKYL_ROUTE1_BAND
+// (upwind band width in cells, default 0 = off; GKYL_ROUTE1_BAND_DERIVED=1 bands only the parent rows and gives
+// D, A, V the increments their identities imply; GKYL_ROUTE1_BAND_SPONGE adds a relaxation sponge),
+// GKYL_ROUTE1_NOWB_AT_TRIGGER (see route1_nowb), GKYL_ROUTE1_MONITOR (boundary monitor interval in time units,
+// default 0 = off; with GKYL_ROUTE1_IDB=1 it also reports C_D, C_A, C_V by cell depth). The reduction-identity
+// drift is reported every 20 steps. Every coupled step also keeps the rest-mass ledger (route1_ledger_*); the
+// fluid switches GKYL_FLUID_EXCISION and GKYL_ROUTE1_FOFC are described at their code.
 
 #include <gkyl_wv_vacuum_einstein_conformal_priv.h>
 
-// [FX] Fluid-only excision inside the apparent horizon (this build only; GKYL_FLUID_EXCISION=f with 0 < f < 1;
-// unset = off and the step is the frozen build's). Hydro excision as in Hawke, Loffler & Nerozzi, PRD 71, 104006
-// (2005): the spacetime keeps evolving everywhere, only the fluid is cut out.
+// Fluid-only excision inside the apparent horizon (GKYL_FLUID_EXCISION=f with 0 < f < 1; unset = off).
+// Hydro excision as in Hawke, Loffler & Nerozzi, PRD 71, 104006 (2005): the spacetime keeps evolving
+// everywhere, only the fluid is cut out.
 // - Mask: once the driver's spherical AH certificate has reported a valid root R_AH in 3 consecutive scans
 //   (route1_fx_ah), the cells with r < f R_AH. The mask only grows, and only when the legality check below holds on
 //   its new boundary.
@@ -46,35 +43,12 @@
 // - Legality: on every live cell next to the mask, the outgoing radial light speed
 //   -beta^i xi_i + alpha sqrt(gamma^ij xi_i xi_j) (xi = x/r) must be negative. It bounds every fluid
 //   characteristic, so nothing leaves the mask. A violation is logged as [FX-ILLEGAL].
-// GKYL_FX_DRIVER_REF_SAVE / _LOAD (restart support): write / read the Gamma-driver reference captured at activation.
 static double route1_fx_f = -2.0, route1_fx_r = 0.0, route1_fx_req = 0.0;
 static int route1_fx_nvalid = 0;
 static long route1_fx_n = 0, route1_fx_illegal = 0, route1_fx_nstep = 0;
 static struct gkyl_array *route1_fx_mask = NULL, *route1_fx_src = NULL, *route1_fx_scr = NULL;
 static double route1_fx_res = 0.0, route1_fx_stage[3], route1_fx_pend = 0.0, route1_fx_bh = 0.0;
 static double route1_fx_lam = -INFINITY, route1_fx_lam_r = 0.0;
-
-// [FXR] GKYL_FX_REMOVE=1 (with GKYL_FLUID_EXCISION): matter removal at masking, the published practice for collapse to
-// a black hole (matter deep inside the horizon reset to atmosphere, as in the ETK spherical-coordinates code; the hydro
-// variables excised in the 1D collapse of Bernuzzi et al.). Each cell that joins the mask has its rows D, S_i, tau
-// moved into the black-hole reservoir (D_BH, S_BH, tau_BH) and set to the static atmosphere of the primitive floor
-// (rho_atm, p_atm, v = 0: D = sqrt(gamma) rho_atm, S_i = 0, tau = sqrt(gamma) p_atm / (Gamma - 1)). This happens once,
-// right after the accepted step in which the cell joined the mask, after that step's ledger sums: the ledger books it
-// in "between", and sum D (grid) + D_BH does not change ([FX-REMOVE]). The cell then stays frozen (RHS dropped) as
-// before, and the D flux into the mask keeps going into D_BH. Unset: the frozen fx build.
-static int route1_fxr = -1;
-static struct gkyl_array *route1_fx_new = NULL;
-static double route1_fx_sbh[3] = { 0.0, 0.0, 0.0 }, route1_fx_tbh = 0.0;
-
-static bool
-route1_fx_remove_on(void)
-{
-  if (route1_fxr < 0) {
-    const char *v = getenv("GKYL_FX_REMOVE");
-    route1_fxr = v && atoi(v) != 0;
-  }
-  return route1_fxr;
-}
 
 static double
 route1_fx_frac(void)
@@ -87,80 +61,10 @@ route1_fx_frac(void)
   return route1_fx_f;
 }
 
-// [HKO] KO inside the apparent horizon (this build only; GKYL_ROUTE1_KO_AH=sigma_in, unset = off and the step is the
-// fx build's). As in Baiotti & Rezzolla, PRL 97, 141101 (2006), the KO coefficient may vary in space: sigma_in on
-// every face that touches a cell with r < f_ko R_AH (GKYL_ROUTE1_KO_AH_F, default 1), the global sigma elsewhere.
-// The radius comes from the driver's spherical AH certificate after 3 consecutive valid roots and only grows.
-// The coefficient is a face value (max of its two cells), so the KO term stays a face difference.
-static double route1_hko_sig = -1.0, route1_hko_f = 1.0, route1_hko_r = 0.0;
-static int route1_hko_nv = 0;
-
-// [RUS] GKYL_ROUTE1_RUS_AH=1 (this build only): on the same faces a Rusanov term 1/2 s (v_R - v_L) replaces the KO
-// term (v = the KO variables: q - e, ln alpha for alpha; the KO rows). s = the larger of the two cells' fastest speed:
-// the library's max |characteristic speed| (shift and 1+log included) or |beta^d| + sqrt(4 mu/3 gt^dd), the
-// longitudinal Gamma-driver speed (mu local: kappa alpha^2 chi^2 when weighted). One value per face: a face difference.
-static int route1_hko_rus = -1;
-
-static bool
-route1_rus(void)
-{
-  if (route1_hko_rus < 0) {
-    const char *v = getenv("GKYL_ROUTE1_RUS_AH");
-    route1_hko_rus = v && atoi(v) != 0;
-  }
-  return route1_hko_rus;
-}
-
-static double
-route1_hko_sigma(void)
-{
-  if (route1_hko_sig < 0.0) {
-    const char *v = getenv("GKYL_ROUTE1_KO_AH"), *f = getenv("GKYL_ROUTE1_KO_AH_F");
-    route1_hko_sig = v ? atof(v) : 0.0;
-    if (!(route1_hko_sig > 0.0)) route1_hko_sig = 0.0;
-    route1_hko_f = f ? atof(f) : 1.0;
-  }
-  return route1_hko_sig;
-}
-
-static void
-route1_hko_ah(double t, int valid, double R)
-{
-  if (!(route1_hko_sigma() > 0.0) && !route1_rus()) return;
-  route1_hko_nv = (valid && R > 0.0) ? route1_hko_nv + 1 : 0;
-  if (route1_hko_nv >= 3 && route1_hko_f*R > route1_hko_r) {
-    route1_hko_r = route1_hko_f*R;
-    if (route1_rus())
-      fprintf(stderr, "[RUS] t=%.6g Rusanov 1/2 s (v_R - v_L) instead of KO on faces touching r < %.4f (%g x R_AH)\n",
-        t, route1_hko_r, route1_hko_f);
-    else
-      fprintf(stderr, "[HKO] t=%.6g KO sigma %g on faces touching r < %.4f (%g x R_AH)\n", t, route1_hko_sig,
-        route1_hko_r, route1_hko_f);
-  }
-}
-
-// [RUS] fastest |speed| of a cell (any direction): library max speed, or |beta^d| + sqrt(4 mu/3 gt^dd).
-static double
-route1_rus_speed(const struct moment_species *esp, const double *q, double mu)
-{
-  double s = gkyl_wv_eqn_max_speed(esp->equation, q);
-  if (!isfinite(s)) s = 0.0;
-  const double *g = q; // conformal metric, slots 0..8 (row-major 3x3)
-  double c00 = g[4]*g[8] - g[5]*g[7], c11 = g[0]*g[8] - g[2]*g[6], c22 = g[0]*g[4] - g[1]*g[3];
-  double det = g[0]*c00 - g[1]*(g[3]*g[8] - g[5]*g[6]) + g[2]*(g[3]*g[7] - g[4]*g[6]);
-  double gii[3] = { c00/det, c11/det, c22/det };
-  for (int d = 0; d < 3; ++d) {
-    double v = fabs(q[52 + d]) + sqrt(fmax(0.0, 4.0*mu/3.0*gii[d]));
-    if (isfinite(v) && v > s) s = v;
-  }
-  return s;
-}
-
 // Called by the driver after each [AHCERT-ROOT] line.
 void
 route1_fx_ah(double t, int valid, double R)
 {
-  route1_hko_ah(t, valid, R);
   if (!(route1_fx_frac() > 0.0)) return;
   route1_fx_nvalid = (valid && R > 0.0) ? route1_fx_nvalid + 1 : 0;
   if (route1_fx_nvalid >= 3 && route1_fx_f*R > route1_fx_req) route1_fx_req = route1_fx_f*R;
@@ -244,10 +148,6 @@ route1_fx_update(gkyl_moment_app *app, struct moment_species *fsp, double t)
         route1_fx_scr = gkyl_array_new(GKYL_DOUBLE, fsp->num_equations, vol);
         gkyl_array_clear(route1_fx_mask, 0.0);
         gkyl_array_clear(route1_fx_src, -1.0);
-        if (route1_fx_remove_on()) {
-          route1_fx_new = gkyl_array_new(GKYL_DOUBLE, 1, vol);
-          gkyl_array_clear(route1_fx_new, 0.0);
-        }
       }
       route1_fx_r = route1_fx_req;
       double dxm = app->grid.dx[0];
@@ -260,7 +160,6 @@ route1_fx_update(gkyl_moment_app *app, struct moment_species *fsp, double t)
         if (r < route1_fx_r) {
           long lm = gkyl_range_idx(&app->local_ext, it.idx);
           double *mk = gkyl_array_fetch(route1_fx_mask, lm);
-          if (route1_fx_new && !(mk[0] > 0.0)) ((double *) gkyl_array_fetch(route1_fx_new, lm))[0] = 1.0; // [FXR]
           mk[0] = 1.0;
           n += 1;
         }
@@ -352,41 +251,6 @@ route1_fx_keep(const gkyl_moment_app *app, struct gkyl_array *f, const struct gk
   }
 }
 
-// [FXR] Move the newly masked cells' rows 0-4 into the reservoir and set them to the static atmosphere.
-static void
-route1_fx_remove(gkyl_moment_app *app, struct moment_species *fsp, double t)
-{
-  if (!route1_fx_new) return;
-  const struct wv_gr_euler *ge = container_of(fsp->equation, struct wv_gr_euler, eqn);
-  double dv = 1.0, rd = 0.0, rs[3] = { 0.0, 0.0, 0.0 }, rt = 0.0;
-  long n = 0;
-  for (int d = 0; d < app->ndim; ++d) dv *= app->grid.dx[d];
-  struct gkyl_range_iter it;
-  gkyl_range_iter_init(&it, &app->local);
-  while (gkyl_range_iter_next(&it)) {
-    long l = gkyl_range_idx(&app->local_ext, it.idx);
-    double *pn = gkyl_array_fetch(route1_fx_new, l);
-    if (!(pn[0] > 0.0)) continue;
-    pn[0] = 0.0;
-    double *q = gkyl_array_fetch(fsp->fcurr, l);
-    double g[3][3] = { { q[9], q[10], q[11] }, { q[12], q[13], q[14] }, { q[15], q[16], q[17] } }, gi[3][3];
-    double sq = sqrt(fmax(sym3_inverse(g, gi), 0.0));
-    double atm[5] = { sq*ge->rho_atm, 0.0, 0.0, 0.0, sq*ge->p_atm/(ge->gas_gamma - 1.0) };
-    rd += (q[0] - atm[0])*dv;
-    for (int i = 0; i < 3; ++i) rs[i] += q[1 + i]*dv;
-    rt += (q[4] - atm[4])*dv;
-    for (int c = 0; c < 5; ++c) q[c] = atm[c];
-    n += 1;
-  }
-  if (n == 0) return;
-  route1_fx_bh += rd;
-  for (int i = 0; i < 3; ++i) route1_fx_sbh[i] += rs[i];
-  route1_fx_tbh += rt;
-  gkyl_moment_app_cout(app, stderr, "[FX-REMOVE] t=%.6g cells=%ld removed D=%.14e S=%.6e,%.6e,%.6e tau=%.6e;"
-    " reservoir D_BH=%.14e S_BH=%.6e,%.6e,%.6e tau_BH=%.6e\n", t, n, rd, rs[0], rs[1], rs[2], rt, route1_fx_bh,
-    route1_fx_sbh[0], route1_fx_sbh[1], route1_fx_sbh[2], route1_fx_tbh);
-}
-
 static void
 route1_fx_report(const gkyl_moment_app *app, const struct gkyl_array *f, double t)
 {
@@ -418,12 +282,15 @@ route1_enabled(void)
   return v && atoi(v) != 0;
 }
 
+// KO sigma of the central flux (GKYL_ROUTE1_KO, default 0.3); not used with GKYL_ROUTE1_RIEMANN=5.
 static double
 route1_sigma(void)
 {
   const char *v = getenv("GKYL_ROUTE1_KO");
   return v ? atof(v) : 0.3;
 }
+
+static int route1_riem(void); // the face flux selector (GKYL_ROUTE1_RIEMANN), defined with the HLL flux
 
 static const double route1_frames[3][3][3] = { // tau1, tau2, norm (as identity_test.c / split.c)
   { {0,1,0}, {0,0,1}, {1,0,0} },
@@ -486,40 +353,6 @@ route1_in_local(const gkyl_moment_app *app, const int *idx, int d, int off)
   return v >= app->local.lower[d] && v <= app->local.upper[d];
 }
 
-// GKYL_ROUTE1_KO_GHOSTS=1: KO stencils may reach into the BC-filled ghost layers, so the face flux of
-// the dissipation also acts on the boundary cells (as ETK applies dissipation up to the boundary). The KO
-// flux through a boundary face is then one more boundary flux: interior sums still change only through
-// boundary fluxes. Default 0: G = 0 on any face whose stencil leaves the interior.
-static bool
-route1_ko_ghosts(void)
-{
-  const char *v = getenv("GKYL_ROUTE1_KO_GHOSTS");
-  return v && atoi(v) != 0;
-}
-
-// GKYL_ROUTE1_KO_SBP=1: boundary-modified dissipation of Mattsson, Svard & Nordstrom (J. Sci. Comput. 21,
-// 2004) in place of the cut KO. Per direction the rate is -sigma/(16h) D^T D w on the interior cells, where D
-// is the undivided second difference s_c = w_{c-1} - 2 w_c + w_{c+1}, with the boundary cell's row taken
-// one-sided (equal to its neighbour's). In face-flux form G_{k+1/2} = m_{k+1} s_{k+1} - m_k s_k, with m = 1
-// inside, m = 2 on the second cell from each boundary (it also carries the boundary cell's row) and m = 0 on
-// the boundary cells, so G = 0 on the boundary faces. This equals the cut KO away from the boundary, is
-// conservative, is negative semidefinite (the cut KO is not: zeroing faces leaves an indefinite boundary term
-// in its energy), reaches every cell including edges and corners, and reads no ghost cell.
-static bool
-route1_ko_sbp(void)
-{
-  const char *v = getenv("GKYL_ROUTE1_KO_SBP");
-  return v && atoi(v) != 0;
-}
-
-static double
-route1_ko_sbp_weight(const gkyl_moment_app *app, int d, int c)
-{
-  int lo = app->local.lower[d], up = app->local.upper[d];
-  if (c <= lo || c >= up) return 0.0;
-  return (c == lo + 1 || c == up - 1) ? 2.0 : 1.0;
-}
-
 static bool
 route1_in_ext(const gkyl_moment_app *app, const int *idx, int d, int off)
 {
@@ -570,38 +403,6 @@ route1_periodic_sync(const gkyl_moment_app *app, struct gkyl_array *a)
   }
 }
 
-// GKYL_ROUTE1_DRIVER_BUFFER=W (> 0): gauge buffer of width W before the outer faces (a slab along each
-// non-periodic global face, by distance to the nearest one). Across it the driver's mu goes smoothly (C2) to
-// GKYL_ROUTE1_DRIVER_BUFFER_MU times its value at the face (default 0), and eta to
-// GKYL_ROUTE1_DRIVER_BUFFER_ETA (default: unchanged). B = 1/2 D0 (beta rate) carries the gradient of the
-// profile, so the reduction identity is untouched. Default off: mu and eta are returned unchanged.
-static void
-route1_driver_buffer(const gkyl_moment_app *app, const int *idx, double *mu, double *eta)
-{
-  static int init = 0;
-  static double width = 0.0, mu_face = 0.0, eta_face = -1.0;
-  if (!init) {
-    const char *v = getenv("GKYL_ROUTE1_DRIVER_BUFFER");
-    width = v ? atof(v) : 0.0;
-    v = getenv("GKYL_ROUTE1_DRIVER_BUFFER_MU");
-    mu_face = v ? atof(v) : 0.0;
-    v = getenv("GKYL_ROUTE1_DRIVER_BUFFER_ETA");
-    eta_face = v ? atof(v) : -1.0;
-    init = 1;
-  }
-  if (width <= 0) return;
-  double x[3] = { 0.0, 0.0, 0.0 }, dist = 1e300;
-  gkyl_rect_grid_cell_center(&app->grid, idx, x);
-  for (int d = 0; d < app->ndim; ++d)
-    if (!route1_global_periodic(app, d))
-      dist = fmin(dist, fmin(x[d] - app->grid.lower[d], app->grid.upper[d] - x[d]));
-  double s = 1.0 - dist/width; // 0 at the inner edge of the buffer, 1 at the face
-  if (s <= 0) return;
-  double b = s >= 1 ? 1.0 : s*s*s*(10 - 15*s + 6*s*s);
-  if (eta_face >= 0) *eta += b*(eta_face - *eta);
-  *mu *= 1 - b*(1 - mu_face);
-}
-
 // Depth in cells below the nearest non-periodic global face: 0 on the outermost interior cell, negative on
 // ghosts, large when every direction is periodic.
 static int
@@ -625,6 +426,31 @@ route1_band_width(void)
   return v ? atoi(v) : 0;
 }
 
+// GKYL_ROUTE1_BAND_SPONGE=kappa (> 0): relaxation sponge d_t q -= kappa w (q - e) on every evolved row the band acts
+// on (0..54 and 64..67; ln alpha for alpha), w = route1_band_weight (the band's cos^2 ramp), e the held equilibrium
+// (flat values without one). Zeroth order, so the principal symbol is unchanged; B and chi2 follow beta and P through
+// their derivations. Zero on the hold. A standard sponge layer (our own addition); kappa = 0.75/dx, the band's own
+// value, not tuned. Unset = off.
+static double
+route1_band_sponge(void)
+{
+  static double k = -1.0;
+  if (k < 0.0) {
+    const char *v = getenv("GKYL_ROUTE1_BAND_SPONGE");
+    k = v ? atof(v) : 0.0;
+    if (!(k > 0.0)) k = 0.0;
+    if (k > 0.0) fprintf(stderr, "[SP] band sponge: d_t q -= %g w (q - e) on rows 0..54, 64..67 (ln alpha) inside the band\n", k);
+  }
+  return k;
+}
+
+// Flat-space value of row m (gt = delta, ln alpha = 0, chi = 1, everything else 0), the sponge's e without a held equilibrium.
+static double
+route1_flat_row(int m)
+{
+  return (m == 0 || m == 4 || m == 8 || m == 64) ? 1.0 : 0.0;
+}
+
 // Ramp of the band: 1 on the boundary face (outer cell depth -1), cos^2 down to 0 at depth W.
 static double
 route1_band_weight(int d, int W)
@@ -645,31 +471,27 @@ route1_band_derived(void)
   return v && atoi(v) != 0;
 }
 
-// The band's one global speed: GKYL_ROUTE1_BAND_S, or the largest characteristic speed over the box and the
-// three directions in the state of the first call. Fixed for the run, so the band stays linear.
+// The band's one global speed: the largest characteristic speed over the box and the three directions in the state
+// of the first call. Fixed for the run, so the band stays linear.
 static double
 route1_band_speed(gkyl_moment_app *app, const struct moment_species *esp, const struct gkyl_array *u)
 {
   static double s = -1.0;
   if (s >= 0) return s;
-  const char *v = getenv("GKYL_ROUTE1_BAND_S");
-  if (v) s = atof(v);
-  else {
-    s = 0.0;
-    struct gkyl_range_iter it;
-    gkyl_range_iter_init(&it, &app->local);
-    while (gkyl_range_iter_next(&it)) {
-      const double *q = gkyl_array_cfetch(u, gkyl_range_idx(&app->local_ext, it.idx));
-      for (int d = 0; d < app->ndim; ++d) {
-        double ql[77];
-        gkyl_wv_eqn_rotate_to_local(esp->equation, route1_frames[d][0], route1_frames[d][1], route1_frames[d][2], q, ql);
-        double c = gkyl_wv_eqn_max_speed(esp->equation, ql);
-        if (isfinite(c) && c > s) s = c;
-      }
+  s = 0.0;
+  struct gkyl_range_iter it;
+  gkyl_range_iter_init(&it, &app->local);
+  while (gkyl_range_iter_next(&it)) {
+    const double *q = gkyl_array_cfetch(u, gkyl_range_idx(&app->local_ext, it.idx));
+    for (int d = 0; d < app->ndim; ++d) {
+      double ql[77];
+      gkyl_wv_eqn_rotate_to_local(esp->equation, route1_frames[d][0], route1_frames[d][1], route1_frames[d][2], q, ql);
+      double c = gkyl_wv_eqn_max_speed(esp->equation, ql);
+      if (isfinite(c) && c > s) s = c;
     }
   }
-  gkyl_moment_app_cout(app, stderr, "[ROUTE1] upwind band: W=%d cells, s=%g (%s)\n", route1_band_width(), s,
-    v ? "GKYL_ROUTE1_BAND_S" : "largest characteristic speed at the first step");
+  gkyl_moment_app_cout(app, stderr, "[ROUTE1] upwind band: W=%d cells, s=%g (largest characteristic speed at the"
+    " first step)\n", route1_band_width(), s);
   if (route1_band_derived())
     gkyl_moment_app_cout(app, stderr, "[ROUTE1] band derived: face terms on gt, ln alpha, K, beta, chi; D, A, V"
       " follow (GKYL_ROUTE1_BAND_DERIVED)\n");
@@ -684,14 +506,13 @@ struct route1_work {
   struct gkyl_array *Fe[3], *spe; // F_d(e), S_pure(e): constant, computed once
   struct gkyl_array *id0;   // reduction residuals at route-1 start (C_D 27, C_A 3, C_P 3, C_B 9, C_H 9)
   struct gkyl_array *gh;    // GKYL_ROUTE1_NEWRAD: evolved ghost states, kept between steps
+  struct gkyl_array *RF, *ri; // face fluxes of one direction; flux-divergence rate summed over directions
   long steps;
   bool lalpha_checked;
 };
 static struct route1_work route1_w;
 
 #include "route1_newrad.h"
-#include "route1_charbc.h"
-#include "route1_symbol.h"
 
 // Band increments of D, A and V implied by the parent band rates R in band (gt rows 0..8, ln alpha row 9):
 //   D_kij: 1/2 D0_k R_ij        A_k: D0_k R_9
@@ -823,24 +644,18 @@ route1_report(gkyl_moment_app *app, const struct gkyl_array *u, double t)
     }
   }
   if (init) {
-    gkyl_moment_app_cout(app, stderr, "[ROUTE1] t=%.6g sigma=%g ko_ghosts=%d: reduction residuals captured\n", t,
-      route1_sigma(), route1_ko_ghosts() || route1_peel());
-    if (route1_peel())
-      gkyl_moment_app_cout(app, stderr, "[ROUTE1] peel: NewRad on gt, ln alpha, K, V, beta, chi; D, A, P, B, H derived"
-        " on the ghosts after every stage; KO to the boundary in every direction; B centred\n");
+    if (route1_riem())
+      gkyl_moment_app_cout(app, stderr, "[ROUTE1] t=%.6g face flux HLL of MP5 face states (mode 5): reduction residuals"
+        " captured\n", t);
+    else
+      gkyl_moment_app_cout(app, stderr, "[ROUTE1] t=%.6g face flux central + KO sigma=%g: reduction residuals captured\n",
+        t, route1_sigma());
     for (int s = 0; s < app->num_species && route1_newrad_enabled(); ++s)
       if (app->species[s].has_vacuum_einstein_conformal)
-        gkyl_moment_app_cout(app, stderr, "[ROUTE1] newrad ghosts: N=%g v_g=%g oldspeed=%d dpow=%g\n", route1_newrad_power(),
-          route1_newrad_vgauge(app->species[s].vacuum_einstein_conformal_spacetime_slicing), route1_newrad_oldspeed(),
-          route1_newrad_dpow());
-    if (route1_newrad_enabled() && (route1_b_centred() || route1_peel() || route1_newrad_beta_mu() > 0))
-      gkyl_moment_app_cout(app, stderr, "[ROUTE1] shift boundary: B centred on boundary cells=%d, beta split mu=%g\n",
-        route1_b_centred() || route1_peel(), route1_newrad_beta_mu());
-    if (getenv("GKYL_ROUTE1_DRIVER_BUFFER"))
-      gkyl_moment_app_cout(app, stderr, "[ROUTE1] driver buffer: width=%s mu_face=%s eta_face=%s\n",
-        getenv("GKYL_ROUTE1_DRIVER_BUFFER"),
-        getenv("GKYL_ROUTE1_DRIVER_BUFFER_MU") ? getenv("GKYL_ROUTE1_DRIVER_BUFFER_MU") : "0",
-        getenv("GKYL_ROUTE1_DRIVER_BUFFER_ETA") ? getenv("GKYL_ROUTE1_DRIVER_BUFFER_ETA") : "unchanged");
+        gkyl_moment_app_cout(app, stderr, "[ROUTE1] newrad ghosts: N=%g v_g=%g\n", route1_newrad_power(),
+          route1_newrad_vgauge(app->species[s].vacuum_einstein_conformal_spacetime_slicing));
+    if (route1_newrad_enabled() && route1_b_centred())
+      gkyl_moment_app_cout(app, stderr, "[ROUTE1] shift boundary: B centred on boundary cells\n");
     return;
   }
   gkyl_moment_app_cout(app, stderr, "[ROUTE1-ID] t=%.6g step=%ld max|C-C0| (interior, 3 cells in):", t, route1_w.steps);
@@ -948,104 +763,387 @@ route1_monitor(gkyl_moment_app *app, const struct gkyl_array *u, const struct gk
   if (route1_idb_enabled() && route1_w.idb0) route1_idb(app, u, t);
 }
 
-// GKYL_ROUTE1_DRIVER_METRIC=1: the driver's Gammatilde^i from the parent metric: D_kij replaced by 1/2 D_k gt_ij
-// with route1_dr's stencil (centred on every interior cell; the boundary cells read the ghosts), and the reference
-// captured the same way at activation. It equals production's Gammatilde when C_D = 0, so the continuum gauge is
-// unchanged; the reduction-constraint error no longer enters the shift. Default 0: from the evolved D (production).
-static bool
-route1_driver_metric(void)
+// MC limiter: limiter_function of moments/zero/wave_prop.c (static there) for GKYL_MONOTONIZED_CENTERED.
+static inline double
+route1_mc_limiter(double r)
 {
-  const char *v = getenv("GKYL_ROUTE1_DRIVER_METRIC");
-  return v && atoi(v) != 0;
+  return fmax(0.0, fmin(fmin((2.0 * r), ((1.0 + r) / 2.0)), 2.0));
 }
 
+// Slowest and fastest characteristic speed of state q along d: -beta^d -/+ alpha sqrt(F gt^dd), F = max(chi^2, slicing
+// term) (1+log: 2 chi^2/alpha), the physical speeds of the library HLL (wave_hll); no Gamma-driver term.
 static void
-route1_gamma_metric(const gkyl_moment_app *app, const struct gkyl_array *u, const int *idx, double Gam[3])
+route1_hll_speeds(const struct moment_species *esp, int d, const double *q, double *lo, double *hi)
 {
-  double q[46] = { 0.0 };   // route1_gamma reads gt (0-8) and D (19-45)
-  const double *q0 = gkyl_array_cfetch(u, gkyl_range_idx(&app->local_ext, idx));
-  for (int m = 0; m < 9; ++m) q[m] = q0[m];
-  for (int k = 0; k < app->ndim; ++k)
-    for (int ij = 0; ij < 9; ++ij) q[19 + 9*k + ij] = 0.5*route1_dr(app, u, ij, idx, k);
-  route1_gamma(q, Gam);
+  double gt[3][3], gti[3][3];
+  for (int i = 0; i < 3; ++i)
+    for (int j = 0; j < 3; ++j) gt[i][j] = q[3*i + j];
+  sym3_inverse(gt, gti);
+  double chi = q[64], al = q[9], F = chi*chi, b = q[52 + d];
+  if (esp->vacuum_einstein_conformal_spacetime_slicing == GKYL_1PLUSLOG_SLICING) F = fmax(F, 2.0*chi*chi/al);
+  double c = al*sqrt(fmax(0.0, F*gti[d][d]));
+  *lo = -b - c; *hi = -b + c;
+  if (!isfinite(*lo) || !isfinite(*hi)) { *lo = 0.0; *hi = 0.0; }
 }
 
-// Gammatilde part of the driver reference on the cells the driver acts on, with route1_gamma_metric (u with valid
-// ghosts); the beta part stays as captured.
-static void
-route1_driver_metric_reference(gkyl_moment_app *app, struct moment_species *esp, const struct gkyl_array *u)
+// GKYL_ROUTE1_RIEMANN: the face flux of route 1. 0 (default): the central flux with KO (step 5 of route1_rhs).
+// 5: the HLL flux of MP5 face states (route1_riem_divergence), no KO. Any other value is refused.
+static int
+route1_riem(void)
 {
-  double alpha_floor = gamma_driver_alpha_floor(esp);
+  static int m = -1;
+  if (m < 0) {
+    const char *v = getenv("GKYL_ROUTE1_RIEMANN");
+    m = v ? atoi(v) : 0;
+    if (m != 0 && m != 5) {
+      fprintf(stderr, "[ROUTE1] GKYL_ROUTE1_RIEMANN=%d: only 0 (central flux + KO) and 5 (HLL) exist\n", m);
+      exit(2);
+    }
+    if (m == 5) fprintf(stderr, "[HLL5] mode 5: HLL flux of MP5 face states (u5 + mp_limiter of mp_scheme.c) on the"
+      " deviation from the equilibrium, physical speeds only; band faces and a non-finite MP5 flux use the library's"
+      " wave_prop HLL with the MC limiter; every evolved row; KO off\n");
+  }
+  return m;
+}
+
+// MP5 face states for GKYL_ROUTE1_RIEMANN=5: Gkeyll's u5 recovery and mp_limiter, copied verbatim from
+// moments/zero/mp_scheme.c (Suresh & Huynh 1997; Peterson & Hammett 2013 Eqs 3.44-3.57, alpha 4, eps 0).
+static inline double
+route1_mp_minmod_2(double x, double y)
+{
+  if (x>0 && y>0)
+    return fmin(x,y);
+  if (x<0 && y<0)
+    return fmax(x,y);
+  return 0.0;
+}
+
+static inline double
+route1_mp_minmod_4(double x, double y, double z, double w)
+{
+  if (x>0 && y>0 && z>0 && w>0)
+    return fmin(fmin(x,y),fmin(z,w));
+  if (x<0 && y<0 && z<0 && w<0)
+    return fmax(fmax(x,y),fmax(z,w));
+  return 0.0;
+}
+
+static inline double
+route1_mp_median(double x, double y, double z)
+{
+  return x + route1_mp_minmod_2(y-x,z-x);
+}
+
+static inline double
+route1_mp_min_3(double x, double y, double z)
+{
+  return fmin(x,fmin(y,z));
+}
+
+static inline double
+route1_mp_max_3(double x, double y, double z)
+{
+  return fmax(x,fmax(y,z));
+}
+
+// mp_limiter of mp_scheme.c, verbatim apart from the helper names.
+static inline double
+route1_mp_limiter(double qe, double q2m, double q1m, double q0, double q1p, double q2p)
+{
+  double alpha = 4.0;
+  double eps = 0.0;
+  double qmp = q0 + route1_mp_minmod_2(q1p-q0, alpha*(q0-q1m));
+  if ((qe-q0)*(qe-qmp)<eps) return qe;
+  double d1m = q2m + q0 - 2*q1m;
+  double d0 = q1m + q1p - 2*q0;
+  double d1p = q0 + q2p - 2*q1p;
+  double dp_m4 = route1_mp_minmod_4(4*d0-d1p, 4*d1p-d0, d0, d1p);
+  double dm_m4 = route1_mp_minmod_4(4*d1m-d0, 4*d0-d1m, d1m, d0);
+  double qul = q0 + alpha*(q0-q1m);
+  double qavg = 0.5*(q0+q1p);
+  double qmd = qavg - 0.5*dp_m4;
+  double qlc = q0 + 0.5*(q0-q1m) + 4.0/3.0*dm_m4;
+  double qmin = fmax(route1_mp_min_3(q0,q1p,qmd), route1_mp_min_3(q0,qul,qlc));
+  double qmax = fmin(route1_mp_max_3(q0,q1p,qmd), route1_mp_max_3(q0,qul,qlc));
+  return route1_mp_median(qe, qmin, qmax);
+}
+
+// u5 recovery + MP limiter at the face between cells c[2] (left) and c[3] (right); c[0..5] = cells i-2..i+3.
+static inline void
+route1_mp5_face(const double c[6], double *wl, double *wr)
+{
+  double ol = 1.0/30.0*c[0] - 13.0/60.0*c[1] + 47.0/60.0*c[2] + 9.0/20.0*c[3] - 1.0/20.0*c[4];
+  double orr = -1.0/20.0*c[1] + 9.0/20.0*c[2] + 47.0/60.0*c[3] - 13.0/60.0*c[4] + 1.0/30.0*c[5];
+  *wr = route1_mp_limiter(orr, c[5], c[4], c[3], c[2], c[1]);
+  *wl = route1_mp_limiter(ol, c[0], c[1], c[2], c[3], c[4]);
+}
+
+// Fastest |speed| of state q along d: library max speed in the rotated frame; with the driver (mu > 0) also
+// |beta^d| + sqrt(4 mu/3 gt^dd).
+static double
+route1_riem_speed(const struct moment_species *esp, int d, const double *q, double mu)
+{
+  double ql[77];
+  gkyl_wv_eqn_rotate_to_local(esp->equation, route1_frames[d][0], route1_frames[d][1], route1_frames[d][2], q, ql);
+  double s = gkyl_wv_eqn_max_speed(esp->equation, ql);
+  if (!isfinite(s)) s = 0.0;
+  if (mu > 0.0) {
+    double gt[3][3], gti[3][3];
+    for (int i = 0; i < 3; ++i)
+      for (int j = 0; j < 3; ++j) gt[i][j] = q[3*i + j];
+    sym3_inverse(gt, gti);
+    double v = fabs(q[52 + d]) + sqrt(fmax(0.0, 4.0*mu/3.0*gti[d][d]));
+    if (isfinite(v) && v > s) s = v;
+  }
+  return s;
+}
+
+// Rows route 1 takes from the face fluxes and the face dissipation: 0..54 and 64..67.
+static bool route1_riem_row(int m) { return m < 55 || (m >= 64 && m < 68); }
+
+// Step limit of the HLL flux and the band (GKYL_ROUTE1_RIEMANN=5): their dissipation is explicit, so the step must
+// respect its own RK3 limit (real-axis extent 2.5127 of SSP-RK3's stability region). The bound is the one of the
+// SLIP form (Jameson 1995), whose sawtooth rate -2 (s_i+1/2 + s_i-1/2)/dx per direction is at least the HLL form's
+// (with theta in [0, 2] its dissipation coefficient is at most |sL|, sR); the band's face terms 1/2 s_b w_f/dx (q_n - q)
+// give -s_b (w_+ + w_-)/dx on the same rows; they add. Frozen-coefficient bound per cell, summed over the directions
+// (the 3D checkerboard), maximised over the box:
+//   dt <= 0.95 x 2.5127 / max_cells sum_d [2 (s_d,+ + s_d,-) + s_b (w_+ + w_-)]/dx_d,
+// s_d,+- = max of route1_riem_speed (library max speed, with the Gamma-driver term) of the cell and its neighbour, so
+// the limit is conservative (dt a little smaller than needed). The 0.95 margin covers the change of s within a step.
+// Returns DBL_MAX with the central flux (no code path changes). Single block.
+static double
+route1_riem_max_dt(gkyl_moment_app *app, const struct moment_species *esp, const struct gkyl_array *u)
+{
+  if (!route1_riem()) return DBL_MAX;
+  int ndim = app->ndim, band_w = route1_band_width();
+  double mu = 0.0;
+  // route1_rhs's driver condition without the reference test: the reference is captured inside the step that activates
+  // the driver, whose stages already use the driver speed, so the limit includes it from that step on.
+  if (ndim >= 2 && mixed_experimental_flag_enabled("GKYL_GAMMA_DRIVER") && !mixed_dyn_collapse_hold_phase(app)) {
+    mu = atof(getenv("GKYL_GAMMA_DRIVER"));
+    if (mu == 0.0) mu = 0.75;
+  }
+  double sb = band_w > 0 ? route1_band_speed(app, esp, u) : 0.0;
+  double lmax = 0.0;
   struct gkyl_range_iter it;
   gkyl_range_iter_init(&it, &app->local);
   while (gkyl_range_iter_next(&it)) {
-    long l = gkyl_range_idx(&app->local_ext, it.idx);
-    if (gamma_driver_cell_active(gkyl_array_cfetch(u, l), alpha_floor, true))
-      route1_gamma_metric(app, u, it.idx, gkyl_array_fetch(esp->gamma_driver_reference, l));
+    const double *q = gkyl_array_cfetch(u, gkyl_range_idx(&app->local_ext, it.idx));
+    int dc = route1_depth(app, it.idx);
+    double lam = 0.0;
+    for (int d = 0; d < ndim; ++d) {
+      double sc = route1_riem_speed(esp, d, q, mu), a = 0.0;
+      for (int side = -1; side <= 1; side += 2) {
+        const double *qn = gkyl_array_cfetch(u, route1_nb(app, it.idx, d, side));
+        double sn = route1_riem_speed(esp, d, qn, mu);
+        a += 2.0*fmax(sc, isfinite(sn) ? sn : 0.0);
+        if (band_w > 0 && dc <= band_w) {
+          int jn[GKYL_MAX_DIM];
+          for (int k = 0; k < ndim; ++k) jn[k] = it.idx[k];
+          jn[d] += side;
+          int dn = route1_depth(app, jn);
+          a += sb*route1_band_weight(dc < dn ? dc : dn, band_w);
+        }
+      }
+      lam += a/app->grid.dx[d];
+    }
+    if (isfinite(lam) && lam > lmax) lmax = lam;
   }
+  double dt = lmax > 0.0 ? 0.95*2.5127/lmax : DBL_MAX;
+  static int said = 0; // once, and once more when the driver term turns on
+  if (said == 0 || (said == 1 && mu > 0.0)) {
+    gkyl_moment_app_cout(app, stderr, "[RIEM] step limit (HLL + band, RK3): dt <= 0.95 x 2.5127 / max sum_d [2 (s+ + s-) +"
+      " s_b (w+ + w-)]/dx_d = %g (driver term %s)\n", dt, mu > 0.0 ? "on" : "off");
+    said = mu > 0.0 ? 2 : 1;
+  }
+  return dt;
 }
 
-// [ZD] Damping of Z_i = -C_V_i in the V rows (this build only; GKYL_ROUTE1_ZDAMP=kappa_1, unset = off).
-// d_t V_i gets -kappa_1 (C_V_i(u) - C_V_i(e)), with C_V_i = V_i - gt^kl (D_ikl - D_lki) (the route1_idb identity) and
-// e the equilibrium when the WB step is active (the term then vanishes on it). This is the Z_i damping of Z4
-// (Gundlach et al., gr-qc/0504114: d_t Z_i contains -kappa_1 alpha Z_i) with the black-hole prescription
-// kappa_1 -> kappa_1 / alpha of Alic, Kastaun & Rezzolla, PRD 88, 064049 (2013), Eq. (27): the product is kappa_1, so
-// the damping does not vanish where the lapse collapses. With Theta = 0 this is the only damping term.
-static double
-route1_zdamp(void)
-{
-  static double k = -1.0;
-  if (k < 0.0) {
-    const char *v = getenv("GKYL_ROUTE1_ZDAMP");
-    k = v ? atof(v) : 0.0;
-    if (!(k > 0.0)) k = 0.0;
-    if (k > 0.0) fprintf(stderr, "[ZD] d_t V_i -= %g (C_V_i(u) - C_V_i(e)) (kappa_1/alpha prescription)\n", k);
-  }
-  return k;
-}
-
+// GKYL_ROUTE1_RIEMANN=5: face fluxes along d, then ri -= (F_i+1/2 - F_i-1/2)/h on local (ri accumulates over
+// directions). RF: face i+1/2 at cell i. Fe: cached F_d(e) per cell (NULL without e). Gc: cell fluxes G = F(u) - F(e).
+// Interior faces: MP5 face states (route1_mp5_face) of w = q - e (ln alpha for alpha), q_L = e_i + w_L,
+// q_R = e_i+1 + w_R, and their HLL flux
+//   F = (sR G(q_L) - sL G(q_R) + sL sR (w_R - w_L))/(sR - sL),
+// sL = min(0, slowest), sR = max(0, fastest) of the physical speeds (route1_hll_speeds) of the two cells and the two
+// face states. Band faces (band weight > 0, the outer boundary face included) and a face whose MP5 flux is not finite
+// take the library's wave_prop HLL instead, advanced by SSP-RK3:
+//  - two waves exactly as wave_hll (wv_vacuum_einstein_conformal.c:1159-1171): the middle state
+//      w_m = (sR w_R - sL w_L + G_L - G_R)/(sR - sL),  W0 = w_m - w_L,  W1 = w_R - w_m;
+//  - the MC limiter, r from the same wave at the upwind neighbour face (by sign(s_p)): on band faces one theta per wave
+//    from the dot product over rows 0..67, as limit_waves (wave_prop.c:237-270; the library's mnorm = 68, chi's
+//    Hessian slots excluded); elsewhere one theta per row per wave, r = W_nb[m]/W[m] (the two HLL waves are jump
+//    splits of a 77-row system, not characteristic fields, so the dot-product ratio leaves 1 in smooth data);
+//  - the first-order HLL flux plus the limited correction, which collects to
+//      F = 1/2 (G_i + G_i+1) - 1/2 [ |sL| (1 - theta_0) W0 + sR (1 - theta_1) W1 ],
+//    without wave_prop's (1 - |s| dt/dx) factor (its single-step time accuracy; SSP-RK3 replaces it).
+// Every evolved row in every direction. One value per face: flux conservative. The jumps are of the deviation from
+// the equilibrium, which is the well-balancing; the cell flux is route 1's own (the library's chi and P rows are
+// written for frozen chi). gkyl_vacuum_einstein_conformal_flux writes only rows 0-51, 64 and 65, while rot_to_global
+// copies 0-67, so rows 9, 52-63 and 66-67 of a cell flux are rotations of uninitialised memory: only rows m < 52,
+// m != 9 are taken, the rest is zeroed explicitly.
 static void
-route1_cv(const double *q, double cv[3])
+route1_riem_divergence(gkyl_moment_app *app, const struct moment_species *esp, const struct gkyl_array *u,
+  const struct gkyl_array *e, const struct gkyl_array *Fe, int d, struct gkyl_array *RF, struct gkyl_array *ri,
+  const struct gkyl_array *Gc)
 {
-  double gt[3][3], gti[3][3];
-  for (int i = 0; i < 3; ++i) for (int j = 0; j < 3; ++j) gt[i][j] = q[3*i + j];
-  sym3_inverse(gt, gti);
-  for (int i = 0; i < 3; ++i) {
-    cv[i] = q[49 + i];
-    for (int k = 0; k < 3; ++k)
-      for (int m = 0; m < 3; ++m)
-        cv[i] -= gti[k][m]*(q[19 + 9*i + 3*k + m] - q[19 + 9*m + 3*k + i]);
+  int bw = route1_band_width();
+  struct gkyl_range_iter it;
+  gkyl_range_iter_init(&it, &app->local_ext);
+  while (gkyl_range_iter_next(&it)) {
+    bool ok = it.idx[d] >= app->local.lower[d] - 1 && it.idx[d] <= app->local.upper[d];
+    for (int k = 0; k < app->ndim && ok; ++k)
+      if (k != d && (it.idx[k] < app->local.lower[k] || it.idx[k] > app->local.upper[k])) ok = false;
+    if (!ok) continue;
+    const double *q[4], *qe[4] = { 0 };
+    for (int o = -1; o <= 2; ++o) {
+      long lo = route1_nb(app, it.idx, d, o);
+      q[o+1] = gkyl_array_cfetch(u, lo);
+      if (e) qe[o+1] = gkyl_array_cfetch(e, lo);
+    }
+    double w4[4][77], gl[4][77];
+    for (int o = 0; o < 4; ++o) {
+      const double *go = gkyl_array_cfetch(Gc, route1_nb(app, it.idx, d, o - 1));
+      for (int m = 0; m < 77; ++m) {
+        w4[o][m] = (m == 9 ? log(q[o][9]) : q[o][m]) - (e ? (m == 9 ? log(qe[o][9]) : qe[o][m]) : 0.0);
+        gl[o][m] = (m < 52 && m != 9) ? go[m] : 0.0;
+      }
+    }
+    double W[3][2][77], s3l[3], s3r[3];
+    for (int k = 0; k < 3; ++k) { // faces i-1/2, i+1/2, i+3/2: each its own speeds, as the library does per face
+      double loA, hiA, loB, hiB;
+      route1_hll_speeds(esp, d, q[k], &loA, &hiA);
+      route1_hll_speeds(esp, d, q[k+1], &loB, &hiB);
+      s3l[k] = fmin(0.0, fmin(loA, loB)); s3r[k] = fmax(0.0, fmax(hiA, hiB));
+      double dsk = s3r[k] - s3l[k];
+      for (int m = 0; m < 77; ++m) {
+        double wm = dsk > 0.0 ? (s3r[k]*w4[k+1][m] - s3l[k]*w4[k][m] + gl[k][m] - gl[k+1][m])/dsk
+                              : 0.5*(w4[k][m] + w4[k+1][m]);
+        W[k][0][m] = wm - w4[k][m];
+        W[k][1][m] = w4[k+1][m] - wm;
+      }
+    }
+    bool band = false; // band face: the library rule
+    if (bw > 0) {
+      int jn[GKYL_MAX_DIM];
+      for (int k = 0; k < app->ndim; ++k) jn[k] = it.idx[k];
+      jn[d] += 1;
+      int dc = route1_depth(app, it.idx), dn = route1_depth(app, jn);
+      band = route1_band_weight(dc < dn ? dc : dn, bw) > 0.0;
+    }
+    // MP5 off the band, with the stencil i-2..i+3 inside ghost layer 2 unless periodic (the outer boundary faces lie in the band).
+    if (!band && (route1_global_periodic(app, d)
+          || (it.idx[d] >= app->local.lower[d] && it.idx[d] <= app->local.upper[d] - 1))) {
+      static int said_mp5 = 0;
+      if (!said_mp5) {
+        gkyl_moment_app_cout(app, stderr, "[MP5] mode 5 face states: u5 + mp_limiter (mp_scheme.c) on w = q - e, HLL flux of"
+          " the face states; band faces keep the library rule\n");
+        said_mp5 = 1;
+      }
+      const double *q6[6], *e6[6] = { 0 };
+      for (int o = -2; o <= 3; ++o) {
+        long lo = route1_nb(app, it.idx, d, o);
+        q6[o+2] = gkyl_array_cfetch(u, lo);
+        if (e) e6[o+2] = gkyl_array_cfetch(e, lo);
+      }
+      double wl[77], wr[77], qL[77], qR[77];
+      for (int m = 0; m < 77; ++m) {
+        double c[6];
+        for (int o = 0; o < 6; ++o)
+          c[o] = (m == 9 ? log(q6[o][9]) : q6[o][m]) - (e ? (m == 9 ? log(e6[o][9]) : e6[o][m]) : 0.0);
+        route1_mp5_face(c, &wl[m], &wr[m]);
+        double bL = e ? (m == 9 ? log(e6[2][9]) : e6[2][m]) : 0.0, bR = e ? (m == 9 ? log(e6[3][9]) : e6[3][m]) : 0.0;
+        qL[m] = m == 9 ? exp(bL + wl[m]) : bL + wl[m];
+        qR[m] = m == 9 ? exp(bR + wr[m]) : bR + wr[m];
+      }
+      double fL[77], fR[77];
+      route1_flux(esp, d, qL, fL);
+      route1_flux(esp, d, qR, fR);
+      const double *feL = Fe ? gkyl_array_cfetch(Fe, route1_nb(app, it.idx, d, 0)) : NULL;
+      const double *feR = Fe ? gkyl_array_cfetch(Fe, route1_nb(app, it.idx, d, 1)) : NULL;
+      for (int m = 0; m < 77; ++m) {
+        bool fx = m < 52 && m != 9;
+        fL[m] = fx ? fL[m] - (feL ? feL[m] : 0.0) : 0.0;
+        fR[m] = fx ? fR[m] - (feR ? feR[m] : 0.0) : 0.0;
+      }
+      double loF, hiF, loG, hiG;
+      route1_hll_speeds(esp, d, qL, &loF, &hiF);
+      route1_hll_speeds(esp, d, qR, &loG, &hiG);
+      double sL = fmin(s3l[1], fmin(loF, loG)), sR = fmax(s3r[1], fmax(hiF, hiG)), ds = sR - sL;
+      double Fm[77];
+      bool okf = isfinite(sL) && isfinite(sR);
+      for (int m = 0; m < 77 && okf; ++m) {
+        if (ds > 0.0)
+          Fm[m] = (sR*fL[m] - sL*fR[m] + sL*sR*(wr[m] - wl[m]))/ds;
+        else
+          Fm[m] = 0.5*(fL[m] + fR[m]);
+        if (!isfinite(Fm[m])) okf = false;
+      }
+      if (okf) {
+        double *F5 = gkyl_array_fetch(RF, gkyl_range_idx(&app->local_ext, it.idx));
+        for (int m = 0; m < 77; ++m) F5[m] = Fm[m];
+        continue;
+      }
+      static long n_fb = 0; // fall back to the library flux below
+      if (n_fb++ < 5) gkyl_moment_app_cout(app, stderr, "[MP5] non-finite face flux, library HLL flux used (d=%d)\n", d);
+    }
+    double th[2], thr[2][77];
+    if (!band) {
+      for (int p = 0; p < 2; ++p) {
+        double sp = p == 0 ? s3l[1] : s3r[1];
+        for (int m = 0; m < 77; ++m) {
+          double wc = W[1][p][m], wn = sp > 0.0 ? W[0][p][m] : W[2][p][m];
+          thr[p][m] = wc != 0.0 ? route1_mc_limiter(wn/wc) : 1.0;
+        }
+      }
+    }
+    else for (int p = 0; p < 2; ++p) {
+      double n2 = 0.0, dl = 0.0, dr = 0.0;
+      for (int m = 0; m < 68; ++m) { // mnorm = 68
+        n2 += W[1][p][m]*W[1][p][m];
+        dl += W[0][p][m]*W[1][p][m];
+        dr += W[1][p][m]*W[2][p][m];
+      }
+      double sp = p == 0 ? s3l[1] : s3r[1];
+      th[p] = n2 > 0.0 ? route1_mc_limiter((sp > 0.0 ? dl : dr)/n2) : 1.0;
+    }
+    double *F = gkyl_array_fetch(RF, gkyl_range_idx(&app->local_ext, it.idx));
+    double aL = fabs(s3l[1]), aR = s3r[1];
+    for (int m = 0; m < 77; ++m) {
+      F[m] = 0.5*(gl[1][m] + gl[2][m]);
+      double cL = aL*(1.0 - (band ? th[0] : thr[0][m])), cR = aR*(1.0 - (band ? th[1] : thr[1][m]));
+      F[m] -= 0.5*(cL*W[1][0][m] + cR*W[1][1][m]);
+    }
   }
-}
-
-// [FC] Face-flux ordering-constraint term (this build only; GKYL_ROUTE1_FACECONS=c, unset = off), the finite-volume
-// analogue of the gamma_2 term of first-order reductions (Lindblom et al., CQG 23, S447 (2006); Owen, PRD 76, 044019
-// (2007)). For a primary p with derivative variable d_k = (1/f) d_k p, the compact face constraint at i+1/2 along k is
-//   C_{i+1/2} = (p_{i+1} - p_i)/dx - f (d_{k,i} + d_{k,i+1})/2,
-// which sees the two-cell modes of p that the centred identity d_k - D0_k p / f cannot (D0 is blind to them). One
-// flux per face, used by both cells: G_{i+1/2} = nu C_{i+1/2}, nu = c dx, rate(p) += (G_{i+1/2} - G_{i-1/2})/dx, on
-// w = u - e as KO, no alpha factor, G = 0 on a face with a cell outside local (non-periodic). Pairs (p, d, f):
-// ln alpha / A_k (1), gt_ij / D_kij (2), beta^j / B_kj (2). GKYL_ROUTE1_FACECONS_FIELDS=a: ln alpha only;
-// default agb (all three). Spectral bound of the term: 4c/dx per direction (12c/dx in 3D).
-static double
-route1_fc(int *fields)
-{
-  static double c = -1.0;
-  static int f = 0;
-  if (c < 0.0) {
-    const char *v = getenv("GKYL_ROUTE1_FACECONS");
-    c = v ? atof(v) : 0.0;
-    if (!(c > 0.0)) c = 0.0;
-    const char *fs = getenv("GKYL_ROUTE1_FACECONS_FIELDS");
-    f = fs && strcmp(fs, "a") == 0 ? 1 : 7; // 1 ln alpha, 2 gt, 4 beta
-    if (c > 0.0) fprintf(stderr, "[FC] face-flux constraint term nu = %g dx on%s%s%s\n", c,
-      f & 1 ? " ln alpha/A" : "", f & 2 ? " gt/D" : "", f & 4 ? " beta/B" : "");
+  double h = app->grid.dx[d];
+  gkyl_range_iter_init(&it, &app->local);
+  while (gkyl_range_iter_next(&it)) {
+    double *r = gkyl_array_fetch(ri, gkyl_range_idx(&app->local_ext, it.idx));
+    const double *Fp = gkyl_array_cfetch(RF, gkyl_range_idx(&app->local_ext, it.idx));
+    const double *Fm = gkyl_array_cfetch(RF, route1_nb(app, it.idx, d, -1));
+    for (int m = 0; m < 77; ++m) r[m] -= (Fp[m] - Fm[m])/h;
   }
-  if (fields) *fields = f;
-  return c;
 }
 
 // rate = L(u) - L(e). u must have valid ghosts. Slot 9 of rate is d(ln alpha)/dt.
+// GKYL_ROUTE1_NOWB_AT_TRIGGER=1 ends the spacetime well-balancing at the collapse trigger. From the first step after
+// the driver's committed WB release (mixed_dyn_collapse_hold_phase false, the same switch that ends the fluid's WB) the
+// interior update uses the ordinary jumps q_R - q_L (ln alpha for alpha) and the cell fluxes F(q): no F(e) in the flux,
+// no S_eq in the source, no S_pure(e) in the chi rate. Before the trigger nothing changes, so the hold stays
+// bit-static. Kept on e: the boundary (NewRad reference, band face terms, band sponge) and the KO term. Unset = off.
+// route1_ref_flux: F(e) and the q - e jumps of the face fluxes; route1_ref_src: S_eq and S_pure(e).
+static bool route1_ref_flux = true, route1_ref_src = true;
+
+static bool
+route1_nowb(void)
+{
+  static int m = -1;
+  if (m < 0) {
+    const char *v = getenv("GKYL_ROUTE1_NOWB_AT_TRIGGER");
+    m = v && atoi(v) != 0;
+  }
+  return m;
+}
+
 static void
 route1_rhs(gkyl_moment_app *app, struct moment_species *esp, const struct gkyl_array *u,
   const struct gkyl_array *e, const struct gkyl_array *seq, const struct gkyl_array *fluid_f,
@@ -1053,30 +1151,39 @@ route1_rhs(gkyl_moment_app *app, struct moment_species *esp, const struct gkyl_a
 {
   struct route1_work *w = &route1_w;
   int ndim = app->ndim, nc = esp->num_equations;
-  double sigma = route1_sigma();
   enum gkyl_spacetime_evolution evolution = esp->vacuum_einstein_conformal_spacetime_evolution;
+  const struct gkyl_array *ef = route1_ref_flux ? e : NULL;
   gkyl_array_clear(rate, 0.0);
   struct gkyl_range_iter it;
 
-  // 1. Central flux divergence of F(u) - F(e) on rows 0..51 (alpha carries no flux; checked once).
-  //    GKYL_ROUTE1_CHARBC: done after step 3 by route1_charbc_divergence, with B and P rows and the boundary flux.
-  bool cb = route1_charbc();
-  for (int d = 0; d < ndim && !cb; ++d) {
+  // 1. Flux divergence of F(u) - F(e) on rows 0..51 (alpha carries no flux; checked once): central, or with
+  //    GKYL_ROUTE1_RIEMANN=5 the HLL face fluxes (route1_riem_divergence, into w->ri, added in step 5).
+  int riem = route1_riem();
+  if (riem) {
+    if (!w->RF) { w->RF = gkyl_array_new(GKYL_DOUBLE, nc, app->local_ext.volume); w->ri = gkyl_array_new(GKYL_DOUBLE, nc, app->local_ext.volume); }
+    gkyl_array_clear(w->ri, 0.0);
+  }
+  for (int d = 0; d < ndim; ++d) {
+    bool fe_fresh = ef && !w->Fe[d]; // F_d(e) not cached yet
     gkyl_range_iter_init(&it, &app->local_ext);
     while (gkyl_range_iter_next(&it)) {
       long l = gkyl_range_idx(&app->local_ext, it.idx);
       double *g = gkyl_array_fetch(w->G, l);
       route1_flux(esp, d, gkyl_array_cfetch(u, l), g);
-      if (e) {
+      if (ef) {
         if (!w->Fe[d]) w->Fe[d] = gkyl_array_new(GKYL_DOUBLE, nc, app->local_ext.volume);
         double *fe = gkyl_array_fetch(w->Fe[d], l);
-        if (!w->spe) route1_flux(esp, d, gkyl_array_cfetch(e, l), fe);
+        if (!w->spe || fe_fresh) route1_flux(esp, d, gkyl_array_cfetch(e, l), fe);
         for (int m = 0; m < nc; ++m) g[m] -= fe[m];
       }
       if (!w->lalpha_checked && fabs(g[9]) > 0) {
         gkyl_moment_app_cout(app, stderr, "[ROUTE1] WARNING alpha row carries flux %.3e; ln-alpha pairing assumes none\n", g[9]);
         w->lalpha_checked = true;
       }
+    }
+    if (riem) {
+      route1_riem_divergence(app, esp, u, ef, ef ? w->Fe[d] : NULL, d, w->RF, w->ri, w->G);
+      continue;
     }
     double h = app->grid.dx[d];
     gkyl_range_iter_init(&it, &app->local);
@@ -1104,7 +1211,7 @@ route1_rhs(gkyl_moment_app *app, struct moment_species *esp, const struct gkyl_a
     }
     for (int m = 0; m < 52; ++m) if (m != 9) r[m] += s[m] + mrhs[m];
     r[9] = (s[9] + mrhs[9])/q[9];
-    if (e) {
+    if (e && route1_ref_src) {
       const double *qe = gkyl_array_cfetch(e, l), *se = gkyl_array_cfetch(seq, l);
       for (int m = 0; m < 52; ++m) if (m != 9) r[m] -= se[m];
       r[9] -= se[9]/qe[9];
@@ -1125,18 +1232,7 @@ route1_rhs(gkyl_moment_app *app, struct moment_species *esp, const struct gkyl_a
       if (fill) c[0] = route1_spure(esp, gkyl_array_cfetch(e, l));
       se = c[0];
     }
-    sp[0] = route1_spure(esp, gkyl_array_cfetch(u, l)) - se;
-  }
-  if (cb) {
-    struct route1_drv drv = { .on = ndim >= 2 && mixed_experimental_flag_enabled("GKYL_GAMMA_DRIVER")
-      && !mixed_dyn_collapse_hold_phase(app) && esp->gamma_driver_reference, .mu = 0.75, .eta = 1.0,
-      .alpha_floor = gamma_driver_alpha_floor(esp) };
-    if (drv.on) {
-      drv.mu = atof(getenv("GKYL_GAMMA_DRIVER")); if (drv.mu == 0.0) drv.mu = 0.75;
-      if (getenv("GKYL_GAMMA_DRIVER_ETA")) drv.eta = atof(getenv("GKYL_GAMMA_DRIVER_ETA"));
-    }
-    route1_charbc_setup(app, esp, &drv);
-    route1_charbc_divergence(app, esp, u, e, e ? w->spe : NULL, &drv, w->G, rate);
+    sp[0] = route1_spure(esp, gkyl_array_cfetch(u, l)) - (route1_ref_src ? se : 0.0);
   }
 
   // 3b. GKYL_ROUTE1_BAND=W: upwind band before the non-periodic outer faces. Each face flux gets the Rusanov
@@ -1194,25 +1290,12 @@ route1_rhs(gkyl_moment_app *app, struct moment_species *esp, const struct gkyl_a
     mu = atof(getenv("GKYL_GAMMA_DRIVER")); if (mu == 0.0) mu = 0.75;
     if (getenv("GKYL_GAMMA_DRIVER_ETA")) eta = atof(getenv("GKYL_GAMMA_DRIVER_ETA"));
   }
-  // GKYL_GAMMA_DRIVER_WEIGHT=kappa: mu = kappa alpha^2 chi^2 per cell (as stage1_review_patches/gauge_weight_2026_10_31);
-  // the shift speeds are then sqrt(kappa) and sqrt(4 kappa/3) of the light speed, below it and below the 1+log lapse
-  // speed for kappa < 3/4 and alpha < 3/(2 kappa). Default off: the constant mu above.
-  double kappa = getenv("GKYL_GAMMA_DRIVER_WEIGHT") ? atof(getenv("GKYL_GAMMA_DRIVER_WEIGHT")) : 0.0;
-  static bool kappa_said = false;
-  if (driver && kappa > 0.0 && !kappa_said) {
-    gkyl_moment_app_cout(app, stderr, "[ROUTE1] driver mu = %g alpha^2 chi^2 per cell (GKYL_GAMMA_DRIVER_WEIGHT)\n", kappa);
-    kappa_said = true;
-  }
   double alpha_floor = gamma_driver_alpha_floor(esp);
-  bool ko_ext = route1_ko_ghosts() || route1_peel();
-  bool ko_sbp = route1_ko_sbp();
-  if (ko_sbp && ko_ext) {
-    fprintf(stderr, "[ROUTE1] GKYL_ROUTE1_KO_SBP reads no ghost cell; it refuses KO_GHOSTS and PEEL\n"); exit(2);
-  }
+  double sigma = riem ? 0.0 : route1_sigma(); // KO with the central flux only
 
-  // 5. KO on w = u - e (ln alpha for alpha), rows 0..54 and 64..67; G = 0 if the stencil leaves local
-  //    (or local_ext with GKYL_ROUTE1_KO_GHOSTS). Along a periodic direction it reads the ghosts (no cut).
-  //    Then the grid-defined rows: P (local + one ghost layer), beta, B, H.
+  // 5. KO on w = u - e (ln alpha for alpha), rows 0..54 and 64..67; G = 0 if the stencil leaves local.
+  //    Along a periodic direction it reads the ghosts (no cut). With GKYL_ROUTE1_RIEMANN=5 the HLL face fluxes
+  //    instead. Then the grid-defined rows: P (local + one ghost layer), beta, B, H.
   gkyl_range_iter_init(&it, &app->local);
   while (gkyl_range_iter_next(&it)) {
     long l = gkyl_range_idx(&app->local_ext, it.idx);
@@ -1221,37 +1304,41 @@ route1_rhs(gkyl_moment_app *app, struct moment_species *esp, const struct gkyl_a
     r[64] = ((const double *)gkyl_array_cfetch(w->sp, l))[0];
     if (driver && gamma_driver_cell_active(q, alpha_floor, true)) {
       const double *ref = gkyl_array_cfetch(esp->gamma_driver_reference, l);
-      double Gam[3], mub = kappa > 0.0 ? kappa*q[9]*q[9]*q[64]*q[64] : mu, etab = eta;
-      route1_driver_buffer(app, it.idx, &mub, &etab);
-      if (route1_driver_metric()) route1_gamma_metric(app, u, it.idx, Gam);
-      else route1_gamma(q, Gam);
-      for (int i = 0; i < ndim; ++i) r[52+i] = mub*(Gam[i] - ref[i]) - etab*(q[52+i] - ref[3+i]);
-    }
-    if (route1_zdamp() > 0.0) { // [ZD]
-      double cv[3];
-      route1_cv(q, cv);
-      if (e) {
-        double ce[3];
-        route1_cv(gkyl_array_cfetch(e, l), ce);
-        for (int i = 0; i < 3; ++i) cv[i] -= ce[i];
-      }
-      for (int i = 0; i < 3; ++i) r[49 + i] -= route1_zdamp()*cv[i];
+      double Gam[3];
+      route1_gamma(q, Gam);
+      for (int i = 0; i < ndim; ++i) r[52+i] = mu*(Gam[i] - ref[i]) - eta*(q[52+i] - ref[3+i]);
     }
     if (band_w > 0) { // chi's part is already in S_pure
       const double *bd = gkyl_array_cfetch(w->band, l);
       for (int m = 0; m < 55; ++m) r[m] += bd[m];
     }
+    if (riem) { // flux divergence (rows 0..51) and face dissipation (rows 0..54, 64..67), after the overwrites of
+                // r[9], r[52..54], r[64] above, exactly where KO would act
+      const double *ri = gkyl_array_cfetch(w->ri, l);
+      for (int m = 0; m < 68; ++m) if (route1_riem_row(m)) r[m] += ri[m];
+    }
+    if (band_w > 0 && route1_band_sponge() > 0.0) { // after every other rate term of this cell
+      double wb = route1_band_weight(route1_depth(app, it.idx), band_w);
+      if (wb > 0.0) {
+        double ks = route1_band_sponge()*wb;
+        const double *qe = e ? gkyl_array_cfetch(e, l) : NULL;
+        for (int m = 0; m < 68; ++m) {
+          if (!route1_riem_row(m)) continue; // rows 0..54, 64..67
+          double ref = qe ? (m == 9 ? log(qe[9]) : qe[m]) : route1_flat_row(m);
+          double val = m == 9 ? log(q[9]) : q[m];
+          r[m] -= ks*(val - ref);
+        }
+      }
+    }
     if (sigma > 0) {
       for (int d = 0; d < ndim; ++d) {
         double c = sigma/(16*app->grid.dx[d]);
         // faces i-1/2 (stencil i-2..i+1) and i+1/2 (stencil i-1..i+2)
-        #define ROUTE1_KO_IN(o) (ko_ext || route1_global_periodic(app, d) ? route1_in_ext(app, it.idx, d, o) \
+        #define ROUTE1_KO_IN(o) (route1_global_periodic(app, d) ? route1_in_ext(app, it.idx, d, o) \
           : route1_in_local(app, it.idx, d, o))
         bool fm = ROUTE1_KO_IN(-2) && ROUTE1_KO_IN(1);
         bool fp = ROUTE1_KO_IN(-1) && ROUTE1_KO_IN(2);
-        if (!ko_sbp && !fm && !fp) continue;
-        double mw[5]; // GKYL_ROUTE1_KO_SBP weights of cells i-2..i+2
-        for (int o = -2; o <= 2; ++o) mw[o+2] = route1_ko_sbp_weight(app, d, it.idx[d] + o);
+        if (!fm && !fp) continue;
         const double *s[5];
         const double *se[5] = { 0 };
         for (int o = -2; o <= 2; ++o) {
@@ -1260,87 +1347,19 @@ route1_rhs(gkyl_moment_app *app, struct moment_species *esp, const struct gkyl_a
           s[o+2] = gkyl_array_cfetch(u, lo);
           if (e) se[o+2] = gkyl_array_cfetch(e, lo);
         }
-        double cp = c, cm = c; // [HKO] face coefficients at i+1/2 and i-1/2
-        double rs_p = 0.0, rs_m = 0.0; // [RUS] face speeds at i+1/2 and i-1/2 (0 = no Rusanov term)
-        if (route1_hko_r > 0.0) {
-          double rr[3];
-          for (int o = -1; o <= 1; ++o) {
-            int jdx[GKYL_MAX_DIM];
-            for (int dd = 0; dd < ndim; ++dd) jdx[dd] = it.idx[dd];
-            jdx[d] += o;
-            double xc[3] = { 0, 0, 0 };
-            gkyl_rect_grid_cell_center(&app->grid, jdx, xc);
-            rr[o+1] = sqrt(xc[0]*xc[0] + xc[1]*xc[1] + xc[2]*xc[2]);
-          }
-          double cin = route1_rus() ? 0.0 : fmax(c, route1_hko_sig/(16*app->grid.dx[d]));
-          bool mp = rr[1] < route1_hko_r || rr[2] < route1_hko_r, mm = rr[1] < route1_hko_r || rr[0] < route1_hko_r;
-          if (mp) cp = cin;
-          if (mm) cm = cin;
-          if (route1_rus()) { // [RUS] face speeds; the KO term is off on these faces (cin = 0)
-            double sc[3];
-            for (int o = -1; o <= 1; ++o) {
-              const double *qo = s[o+2];
-              double muc = kappa > 0.0 ? kappa*qo[9]*qo[9]*qo[64]*qo[64] : mu;
-              sc[o+1] = route1_rus_speed(esp, qo, muc);
-            }
-            rs_p = mp && ROUTE1_KO_IN(1) ? fmax(sc[1], sc[2]) : 0.0;
-            rs_m = mm && ROUTE1_KO_IN(-1) ? fmax(sc[1], sc[0]) : 0.0;
-          }
-        }
         for (int m = 0; m < 68; ++m) {
-          if (m >= 55 && m < 64 && !cb) continue; // B: KO of its own only when it is a flux variable
+          if (m >= 55 && m < 64) continue; // B: no KO of its own (it follows beta)
           double v[5];
           for (int o = 0; o < 5; ++o) {
             double a = m == 9 ? log(s[o][9]) : s[o][m];
             double b = e ? (m == 9 ? log(se[o][9]) : se[o][m]) : 0.0;
             v[o] = a - b;
           }
-          double gp, gm;
-          if (ko_sbp) { // G_{i+1/2} = m_{i+1} s_{i+1} - m_i s_i; s only where its weight is nonzero
-            double sm = mw[1] ? v[0] - 2*v[1] + v[2] : 0.0, s0 = mw[2] ? v[1] - 2*v[2] + v[3] : 0.0,
-                   sp = mw[3] ? v[2] - 2*v[3] + v[4] : 0.0;
-            gp = mw[3]*sp - mw[2]*s0;
-            gm = mw[2]*s0 - mw[1]*sm;
-          }
-          else {
-            gp = fp ? v[4] - 3*v[3] + 3*v[2] - v[1] : 0.0;
-            gm = fm ? v[3] - 3*v[2] + 3*v[1] - v[0] : 0.0;
-          }
-          r[m] -= cp == cm ? cp*(gp - gm) : cp*gp - cm*gm; // equal faces: the frozen expression, bit for bit
-          if (rs_p > 0.0 || rs_m > 0.0) // [RUS] -(F_{i+1/2} - F_{i-1/2})/dx of the face terms -1/2 s (v_R - v_L)
-            r[m] += 0.5*(rs_p*(v[3] - v[2]) - rs_m*(v[2] - v[1]))/app->grid.dx[d];
+          double gp = fp ? v[4] - 3*v[3] + 3*v[2] - v[1] : 0.0;
+          double gm = fm ? v[3] - 3*v[2] + 3*v[1] - v[0] : 0.0;
+          r[m] -= c*(gp - gm);
         }
         #undef ROUTE1_KO_IN
-      }
-    }
-    int fc_fields;
-    if (route1_fc(&fc_fields) > 0.0) { // [FC]
-      for (int d = 0; d < ndim; ++d) {
-        double h = app->grid.dx[d], nu = route1_fc(NULL)*h;
-        bool per = route1_global_periodic(app, d);
-        bool in[3];
-        const double *s[3], *se[3] = { 0 };
-        for (int o = -1; o <= 1; ++o) {
-          in[o+1] = o == 0 || (per ? route1_in_ext(app, it.idx, d, o) : route1_in_local(app, it.idx, d, o));
-          long lo = in[o+1] ? route1_nb(app, it.idx, d, o) : l;
-          s[o+1] = gkyl_array_cfetch(u, lo);
-          if (e) se[o+1] = gkyl_array_cfetch(e, lo);
-        }
-        for (int m = 0; m < 13; ++m) { // 0: ln alpha; 1..9: gt_ij; 10..12: beta^j
-          if (m == 0 && !(fc_fields & 1)) continue;
-          if (m >= 1 && m <= 9 && !(fc_fields & 2)) continue;
-          if (m >= 10 && !(fc_fields & 4)) continue;
-          int pr = m == 0 ? 9 : m <= 9 ? m - 1 : 52 + (m - 10);
-          int dr = m == 0 ? 46 + d : m <= 9 ? 19 + 9*d + (m - 1) : 55 + 3*d + (m - 10);
-          double f = m == 0 ? 1.0 : 2.0, pv[3], dv[3];
-          for (int o = 0; o < 3; ++o) {
-            pv[o] = (m == 0 ? log(s[o][9]) : s[o][pr]) - (e ? (m == 0 ? log(se[o][9]) : se[o][pr]) : 0.0);
-            dv[o] = s[o][dr] - (e ? se[o][dr] : 0.0);
-          }
-          double gp = in[2] ? nu*((pv[2] - pv[1])/h - 0.5*f*(dv[1] + dv[2])) : 0.0;
-          double gm = in[0] ? nu*((pv[1] - pv[0])/h - 0.5*f*(dv[0] + dv[1])) : 0.0;
-          r[pr] += (gp - gm)/h;
-        }
       }
     }
   }
@@ -1361,17 +1380,9 @@ route1_rhs(gkyl_moment_app *app, struct moment_species *esp, const struct gkyl_a
       }
     }
   }
-  // GKYL_ROUTE1_CHARBC: P's rate (flux divergence + KO) is complete on local; lp = it.
-  gkyl_range_iter_init(&it, &app->local);
-  while (cb && gkyl_range_iter_next(&it)) {
-    long l = gkyl_range_idx(&app->local_ext, it.idx);
-    const double *r = gkyl_array_cfetch(rate, l);
-    double *lp = gkyl_array_fetch(w->lp, l);
-    for (int k = 0; k < 3; ++k) lp[k] = r[65+k];
-  }
   // P on local plus the face-neighbour ghosts: D0_k S_pure (+ KO already added on local).
   gkyl_range_iter_init(&it, &app->local_ext);
-  while (!nr && !cb && gkyl_range_iter_next(&it)) {
+  while (!nr && gkyl_range_iter_next(&it)) {
     int out = 0;
     for (int d = 0; d < ndim; ++d)
       out += it.idx[d] < app->local.lower[d] || it.idx[d] > app->local.upper[d]
@@ -1396,19 +1407,9 @@ route1_rhs(gkyl_moment_app *app, struct moment_species *esp, const struct gkyl_a
   route1_periodic_sync(app, rate);
   // H = sym D0 L(P); B = 1/2 D0 L(beta), one-sided inward at a non-periodic global face (as production)
   // unless GKYL_ROUTE1_B_CENTRED with NewRad.
-  bool b_centred = nr && (route1_b_centred() || route1_peel());
-  // GKYL_ROUTE1_CHARBC: H = sym d L(P) with route1_charbc_d (one-sided on the boundary cells); B already has its rate.
+  bool b_centred = nr && route1_b_centred();
   gkyl_range_iter_init(&it, &app->local);
-  while (cb && gkyl_range_iter_next(&it)) {
-    double *r = gkyl_array_fetch(rate, gkyl_range_idx(&app->local_ext, it.idx));
-    double dlp[3][3] = { { 0 } };
-    for (int j = 0; j < ndim; ++j)
-      for (int k = 0; k < 3; ++k) dlp[j][k] = route1_charbc_d(app, w->lp, k, it.idx, j);
-    for (int k = 0; k < 3; ++k)
-      for (int j = 0; j < 3; ++j) r[68+3*k+j] = 0.5*(dlp[k][j] + dlp[j][k]);
-  }
-  gkyl_range_iter_init(&it, &app->local);
-  while (!cb && gkyl_range_iter_next(&it)) {
+  while (gkyl_range_iter_next(&it)) {
     long l = gkyl_range_idx(&app->local_ext, it.idx);
     double *r = gkyl_array_fetch(rate, l);
     double dlp[3][3] = { { 0 } };
@@ -1491,79 +1492,46 @@ route1_step(gkyl_moment_app *app, struct moment_species *esp, const struct gkyl_
     gkyl_array_clear(w->sp, 0.0); gkyl_array_clear(w->lp, 0.0);
     route1_report(app, esp->f[0], tcurr);
   }
-  // Driver reference: captured at activation exactly as production (dt = 0 call); with
-  // GKYL_ROUTE1_DRIVER_METRIC its Gammatilde part is captured again below, once the ghosts are valid.
-  bool ref_new = false;
+  // Driver reference: captured at activation exactly as production (dt = 0 call).
   if (mixed_experimental_flag_enabled("GKYL_GAMMA_DRIVER") && !mixed_dyn_collapse_hold_phase(app)
-      && !esp->gamma_driver_reference) {
-    const char *ld = getenv("GKYL_FX_DRIVER_REF_LOAD"), *sv = getenv("GKYL_FX_DRIVER_REF_SAVE");
-    if (ld) { // [FX] restart: the reference captured at activation in the original run
-      esp->gamma_driver_reference = gkyl_array_new(GKYL_DOUBLE, 6, app->local_ext.volume);
-      FILE *fp = fopen(ld, "rb");
-      size_t want = esp->gamma_driver_reference->size*6, got = fp ? fread(esp->gamma_driver_reference->data, sizeof(double), want, fp) : 0;
-      if (fp) fclose(fp);
-      if (got != want) { gkyl_moment_app_cout(app, stderr, "[FX] driver reference %s: read %zu of %zu doubles\n", ld, got, want); exit(3); }
-      gkyl_moment_app_cout(app, stderr, "[FX] t=%.17g driver reference loaded from %s\n", tcurr, ld);
-    }
-    else gamma_driver_shift_rk2(app, esp, tcurr, 0.0);
-    ref_new = esp->gamma_driver_reference != NULL;
-    if (sv && esp->gamma_driver_reference && !ld) {
-      FILE *fp = fopen(sv, "wb");
-      size_t n = fp ? fwrite(esp->gamma_driver_reference->data, sizeof(double), esp->gamma_driver_reference->size*6, fp) : 0;
-      if (fp) fclose(fp);
-      gkyl_moment_app_cout(app, stderr, "[FX] t=%.17g driver reference saved to %s (%zu doubles)\n", tcurr, sv, n);
-    }
-  }
+      && !esp->gamma_driver_reference)
+    gamma_driver_shift_rk2(app, esp, tcurr, 0.0);
 
   struct gkyl_array *u0 = esp->f[0], *u1 = w->u1, *u2 = w->u2, *L = w->L;
   if (seq == NULL) e = NULL;
-  if (route1_symbol()) { // diagnostic: [SYMBOL] lines (=1) or the [SYM2] variant scan (=2), then stop
-    if (atoi(getenv("GKYL_ROUTE1_SYMBOL")) == 2) route1_symbol_scan(app, esp, u0); else route1_symbol_lines(app, esp, u0);
-    exit(0);
-  }
   // NewRad: the ghosts are evolved with the stages (no BC fill inside the step).
   bool nr = route1_newrad_enabled();
   if (nr && app->num_periodic_dir >= app->ndim) {
     gkyl_moment_app_cout(app, stderr, "[ROUTE1] newrad needs at least one non-periodic direction; refusing the step\n");
     return false;
   }
-  bool peel = route1_peel();
-  if (route1_charbc()) {
-    bool same = true;
-    for (int d = 0; d < app->ndim; ++d)
-      same = same && app->local.lower[d] == app->global.lower[d] && app->local.upper[d] == app->global.upper[d];
-    if (nr || peel || route1_band_width() > 0 || route1_ko_ghosts() || route1_ko_sbp()
-        || getenv("GKYL_ROUTE1_DRIVER_BUFFER") || getenv("GKYL_GAMMA_DRIVER_WEIGHT") || !same) {
-      gkyl_moment_app_cout(app, stderr, "[ROUTE1] charbc refuses NEWRAD, PEEL, BAND, KO_GHOSTS, KO_SBP, DRIVER_BUFFER, GAMMA_DRIVER_WEIGHT and"
-        " domain decomposition; refusing the step\n");
-      return false;
-    }
-  }
-  if (peel && (route1_band_width() > 0 || getenv("GKYL_ROUTE1_DRIVER_BUFFER"))) {
-    gkyl_moment_app_cout(app, stderr, "[ROUTE1] peel runs with no band and no buffer; refusing the step\n");
-    return false;
-  }
   const struct gkyl_range *rng = nr ? &app->local_ext : &app->local;
   if (!nr || !w->gh) moment_species_apply_bc(app, tcurr, esp, u0);
   if (nr) { route1_newrad_ghosts(app, u0, false); route1_periodic_sync(app, u0); }
-  if (ref_new && route1_driver_metric()) route1_driver_metric_reference(app, esp, u0);
   if (route1_idb_enabled() && !w->idb0) route1_idb(app, u0, tcurr);
+  { // this step's reference flags (one value for all three stages)
+    bool off = route1_nowb() && !mixed_dyn_collapse_hold_phase(app);
+    route1_ref_flux = route1_ref_src = !off;
+    static bool said = false;
+    if (off && !said) {
+      gkyl_moment_app_cout(app, stderr, "[NOWB] t=%.17g spacetime well-balancing off from this step: ordinary jumps"
+        " q_R - q_L (ln alpha), cell fluxes F(q), no F(e), S_eq or S_pure(e); NewRad and the band keep e\n", tcurr);
+      said = true;
+    }
+  }
   route1_rhs(app, esp, u0, e, seq, fluid_f, gas_gamma, tcurr, L);
   gkyl_array_copy_range(u1, u0, &app->local_ext);
   route1_combine(app, rng, nc, 0.0, NULL, 1.0, u0, dt, L, u1);
   if (nr) route1_periodic_sync(app, u1);
-  if (peel) route1_peel_derive(app, u1);
-  if (!nr) moment_species_apply_bc(app, tcurr+dt, esp, u1);
+  else moment_species_apply_bc(app, tcurr+dt, esp, u1);
   route1_rhs(app, esp, u1, e, seq, fluid_f, gas_gamma, tcurr+dt, L);
   gkyl_array_copy_range(u2, u0, &app->local_ext);
   route1_combine(app, rng, nc, 0.75, u0, 0.25, u1, dt, L, u2);
   if (nr) route1_periodic_sync(app, u2);
-  if (peel) route1_peel_derive(app, u2);
-  if (!nr) moment_species_apply_bc(app, tcurr+0.5*dt, esp, u2);
+  else moment_species_apply_bc(app, tcurr+0.5*dt, esp, u2);
   route1_rhs(app, esp, u2, e, seq, fluid_f, gas_gamma, tcurr+0.5*dt, L);
   route1_combine(app, rng, nc, 1.0/3.0, u0, 2.0/3.0, u2, dt, L, u1);
   if (nr) route1_periodic_sync(app, u1);
-  if (peel) route1_peel_derive(app, u1);
   bool ok = true;
   struct gkyl_range_iter it;
   gkyl_range_iter_init(&it, rng);
@@ -1576,37 +1544,28 @@ route1_step(gkyl_moment_app *app, struct moment_species *esp, const struct gkyl_
   if (nr) route1_newrad_ghosts(app, u0, true);
   else moment_species_apply_bc(app, tcurr+dt, esp, u0);
   w->steps++;
-  const char *ck = getenv("GKYL_ROUTE1_CHECK");
-  long every = ck ? atol(ck) : 20;
-  if (every > 0 && w->steps % every == 0) route1_report(app, u0, tcurr+dt);
+  if (w->steps % 20 == 0) route1_report(app, u0, tcurr+dt);
   route1_monitor(app, u0, e, tcurr+dt);
   return true;
 }
 
-// Ledger of the fluid's stored conserved rows over every accepted coupled step (this build; reads only, this
-// rank). Rows D, S_x, S_y, S_z, tau (fluid rows 0-4), each summed times the cell volume over the local cells, are
-// taken at the step's start, after each fluid MP SSP-RK3 update, after each excision freeze and after each
-// atmosphere repair. Buckets: flux (the updates: flux difference, plus the geometric source for S_i and tau),
-// excis (mixed_restore_excised_fluid_cells: excised cells set back to their pre-update value), reset
-// (mixed_gr_euler_conserved_atmosphere_reset) and between (from one accepted step's end to the next one's start:
-// the collapse trigger, driver-level edits). Only flux and source may change the stored state; excis, reset and
-// between are direct writes. The repair is also counted cell by cell (route1_ledger_cell, hooked where it writes
-// rows 0-4), by mechanism: proj (in-band projection toward the atmosphere, every row), lift (out-of-band energy
-// lift, tau) and cap (out-of-band momentum cap, S_i), with cell counts, signed sums and the absolute sums |dS|
-// (over i) and |dtau|; check is the largest per-step difference between those per-cell sums and the reset bucket
-// (round-off); sites counts the repaired cells by call: after fluid update 1, after the spacetime step and the
-// metric copy, after fluid update 2 (which part of the step leaves cells inadmissible). With no D source a flux
-// update changes Sum D only through the outer faces: face integrates dt times sum over the outer faces of
-// max |D| (alpha + |beta|) dA of the boundary cell and its first ghost, a bound on that flux for |v| < 1, and
-// excess is the largest flux-update change of one step beyond its bound (> 0: the update changes Sum D inside the
-// box). Every 0.5 time units, cumulative since the first step: [LEDGER] for D (resid = dSumD - flux - reset -
-// between - excis, round-off) and [LEDGER-NF] for every direct write, per row.
-// floor n counts, per call site, the cells the GKYL_ROUTE1_FLOOR_ONLY validator accepted outside the cone (accepted
-// steps); short counts boosted fluid updates the CFL shortened (each redone at the shorter length). Under
-// GKYL_ROUTE1_FLOOR_ONLY the ledger asserts reset = excis = 0 exactly in every accepted step and stops the run
-// otherwise.
+// Ledger of the fluid's stored conserved rows over every accepted coupled step (reads only, this rank). Rows D,
+// S_x, S_y, S_z, tau (fluid rows 0-4), each summed times the cell volume over the local cells, are taken at the step's
+// start, after each fluid MP SSP-RK3 update and after each excision freeze. Buckets:
+// flux (the updates: flux difference, plus the geometric source for S_i and tau), excis
+// (mixed_restore_excised_fluid_cells: excised cells set back to their pre-update value), reset
+// (mixed_gr_euler_conserved_atmosphere_reset) and between (from one accepted step's end to the next one's start: the
+// collapse trigger, driver-level edits). Only flux and source may change the stored state; excis, reset and between
+// are direct writes. The atmosphere repair is gone (the floor acts only inside the primitive recovery), so reset and
+// the repair columns of [LEDGER-NF] (proj, lift, cap, sites, check: the per-mechanism counts the repair kept) are zero;
+// they stay in the lines as a check. With no D source a flux update changes Sum D only through the
+// outer faces: face integrates dt times sum over the outer faces of max |D| (alpha + |beta|) dA of the boundary cell
+// and its first ghost, a bound on that flux for |v| < 1, and excess is the largest flux-update change of one step
+// beyond its bound (> 0: the update changes Sum D inside the box). Every 0.5 time units, cumulative since the first
+// step: [LEDGER] for D (resid = dSumD - flux - reset - between - excis, round-off) and [LEDGER-NF] for every direct
+// write, per row.
 enum { R1LG_FLUX, R1LG_RESET, R1LG_EXCISION };   // buckets of route1_ledger_mark
-enum { R1LG_PROJ, R1LG_LIFT, R1LG_CAP };         // repair mechanisms of route1_ledger_cell
+enum { R1LG_PROJ, R1LG_LIFT, R1LG_CAP };         // repair mechanisms (columns of [LEDGER-NF], zero)
 
 static struct {
   bool init;
@@ -1616,48 +1575,8 @@ static struct {
   double tm[3][7], m[3][7];   // repair per mechanism: signed rows 0-4, |dS|, |dtau|
   long tn[3], n[3];           // repaired cells per mechanism
   long ts[3], s[3];           // repaired cells per call site
-  long ta[3], a[3];           // cells accepted outside the cone per call site (GKYL_ROUTE1_FLOOR_ONLY)
-  long nshort;                // boosted fluid updates shortened by the CFL
   int nflux, nreset;          // marks so far in this step
 } route1_lg;
-
-// Fluid source and atmosphere (this build). The source's lapse-gradient part, dtau/dt = -S^i d_i alpha and
-// dS_j/dt = -E d_j alpha (E = D + tau; rows densitized; sources_explicit.c), is a boost generator on (E, S_j): its
-// exact flow keeps D and E^2 - gamma^ij S_i S_j, hence the admissible cone E^2 - D^2 - S^2 > 0, for any step. A
-// forward-Euler stage lowers E^2 - S^2 by g^2 h^2 (E^2 - S_par^2) (g = |d alpha|), which takes cold matter
-// (eps < (g h)^2 / 2) out of the cone (AUDIT_FLUID_STATE_WRITES_2026_11_04.md).
-// GKYL_ROUTE1_BOOST=1 (while the fluid's well-balancing is off): each fluid MP SSP-RK3 update of length h becomes
-// exact boost h/2, RK3 with the rest of the source, exact boost h/2 (Strang, second order). The RK3 sees zero in the
-// fluid's d alpha rows 28-30, which enter only those two terms; they are restored after it. Frozen geometry, as in
-// the RK3. Default 0: the whole source inside the RK3 (production).
-// GKYL_ROUTE1_BOOST=2: the integrating-factor (Lawson) form of the same RK3 instead, with the exact boost as the
-// factor (route1_fluid_lawson): the boosts sit between the stages, so every flux sees a stage state rather than one
-// kicked by h/2 of gravity, and the update is third order like the RK3.
-// GKYL_ROUTE1_FLOOR_ONLY=1: the allowed atmosphere only. The conserved repair
-// (mixed_gr_euler_conserved_atmosphere_reset) is skipped, and the validator accepts a cell outside the cone, or with
-// D or E <= 0, whose density marker is at most GKYL_ATM_CONS_RESET_FACTOR (default 100) rho_atm, the band the repair
-// projected: the C2P floor (GKYL_ATM_RESET) evaluates its fluxes and sources at the static atmosphere, and its
-// stored state changes only by flux and source. Denser cells must stay in the cone (the step is rejected otherwise).
-static bool
-route1_boost_enabled(void)
-{
-  const char *v = getenv("GKYL_ROUTE1_BOOST");
-  return v && atoi(v) != 0;
-}
-
-static bool
-route1_boost_lawson(void)
-{
-  const char *v = getenv("GKYL_ROUTE1_BOOST");
-  return v && atoi(v) == 2;
-}
-
-static bool
-route1_floor_only(void)
-{
-  const char *v = getenv("GKYL_ROUTE1_FLOOR_ONLY");
-  return v && atoi(v) != 0;
-}
 
 static void
 route1_ledger_sums(const gkyl_moment_app *app, const struct gkyl_array *f, double s[5])
@@ -1697,7 +1616,7 @@ route1_ledger_face(const gkyl_moment_app *app, const struct gkyl_array *f)
 static void
 route1_ledger_begin(gkyl_moment_app *app, int fidx)
 {
-  route1_fx_pend = 0.0; // [FX] reservoir pending for this step attempt
+  route1_fx_pend = 0.0; // reservoir pending for this step attempt
   if (fidx < 0) return;
   double s[5];
   route1_ledger_sums(app, app->species[fidx].fcurr, s);
@@ -1715,7 +1634,6 @@ route1_ledger_begin(gkyl_moment_app *app, int fidx)
   memset(route1_lg.tm, 0, sizeof route1_lg.tm);
   memset(route1_lg.tn, 0, sizeof route1_lg.tn);
   memset(route1_lg.ts, 0, sizeof route1_lg.ts);
-  memset(route1_lg.ta, 0, sizeof route1_lg.ta);
   route1_lg.nflux = route1_lg.nreset = 0;
 }
 
@@ -1733,25 +1651,8 @@ route1_ledger_mark(gkyl_moment_app *app, int fidx, int bucket)
   route1_lg.nreset += bucket == R1LG_RESET;
 }
 
-// One cell written by the atmosphere repair: its rows 0-4 before and after.
-static void
-route1_ledger_cell(const gkyl_moment_app *app, bool out_of_band, const double qold[5], const double qnew[5])
-{
-  if (!route1_lg.init) return;
-  int k = !out_of_band ? R1LG_PROJ : (qnew[4] != qold[4] ? R1LG_LIFT : R1LG_CAP);
-  double v = app->grid.cellVolume, *a = route1_lg.tm[k];
-  for (int c = 0; c < 5; ++c) a[c] += (qnew[c] - qold[c])*v;
-  for (int c = 1; c < 4; ++c) a[5] += fabs(qnew[c] - qold[c])*v;
-  a[6] += fabs(qnew[4] - qold[4])*v;
-  route1_lg.tn[k] += 1;
-  route1_lg.ts[route1_lg.nflux >= 2 ? 2 : (route1_lg.nreset >= 1 ? 1 : 0)] += 1;
-}
-
-#ifdef ROUTE1_BARO
-// [BARO] barotropic fallback in the primitive recovery (private library scan_tmp/route1_baro_2026_11_06, env
-// GKYL_C2P_BARO_K; AUDIT_FLUID_STATE_WRITES, "BH formation and hold run", amendment). Built only with R1_BARO=1.
+// Barotropic fallback in the primitive recovery (wv_gr_euler.c, env GKYL_C2P_BARO_K).
 extern bool gkyl_gr_euler_c2p_baro_used(double gas_gamma, const double q[71]);
-extern bool gkyl_gr_euler_c2p_baro_handled(double gas_gamma, const double q[71]);
 
 // One [BARO] line per accepted step while any cell's recovery takes the fallback: count, cells that entered / left
 // it since the previous accepted step (flip-flop check), radius range, D / sqrt(gamma) range. Reads only.
@@ -1785,15 +1686,12 @@ route1_baro_log(gkyl_moment_app *app, int fidx, double t)
     gkyl_moment_app_cout(app, stderr, "[BARO] t=%.8g cells=%d entered=%d left=%d r=[%.3f,%.3f] D/sqrtg=[%.3e,%.3e]\n",
       t, n, in, out, n ? rmin : 0.0, rmax, n ? dmin : 0.0, dmax);
 }
-#endif
 
 static void
 route1_ledger_end(gkyl_moment_app *app, int fidx, double tcurr, double dt)
 {
-#ifdef ROUTE1_BARO
   route1_baro_log(app, fidx, tcurr + dt);
-#endif
-  route1_fx_bh += route1_fx_pend; // [FX] accepted step: commit the D that crossed into the mask
+  route1_fx_bh += route1_fx_pend; // accepted step: commit the D that crossed into the mask
   route1_fx_pend = 0.0;
   if (fidx >= 0) route1_fx_report(app, app->species[fidx].fcurr, tcurr + dt);
   if (fidx < 0 || !route1_lg.init) return;
@@ -1805,22 +1703,13 @@ route1_ledger_end(gkyl_moment_app *app, int fidx, double tcurr, double dt)
     for (int c = 0; c < 7; ++c) route1_lg.m[k][c] += route1_lg.tm[k][c];
     route1_lg.n[k] += route1_lg.tn[k];
     route1_lg.s[k] += route1_lg.ts[k];
-    route1_lg.a[k] += route1_lg.ta[k];
   }
-  for (int c = 0; c < 5 && route1_floor_only(); ++c)
-    if (route1_lg.tb[R1LG_RESET][c] != 0.0 || route1_lg.tb[R1LG_EXCISION][c] != 0.0) {
-      gkyl_moment_app_cout(app, stderr, "[LEDGER-ASSERT] t=%.6g row %d: reset %.6e excis %.6e; only flux and source"
-        " may change the stored state. Stopping.\n", tcurr + dt, c, route1_lg.tb[R1LG_RESET][c],
-        route1_lg.tb[R1LG_EXCISION][c]);
-      exit(3);
-    }
   for (int c = 0; c < 5; ++c)
     route1_lg.check = fmax(route1_lg.check, fabs(route1_lg.tm[R1LG_PROJ][c] + route1_lg.tm[R1LG_LIFT][c]
       + route1_lg.tm[R1LG_CAP][c] - route1_lg.tb[R1LG_RESET][c]));
   route1_lg.face += fb;
   route1_lg.excess = fmax(route1_lg.excess, fabs(route1_lg.tb[R1LG_FLUX][0]) - fb);
   memcpy(route1_lg.end, s, sizeof s);
-  route1_fx_remove(app, &app->species[fidx], tcurr + dt); // [FXR] after this step's sums: booked in "between"
   long slot = (long) floor((tcurr + dt)/0.5 + 1e-6);
   if (slot == route1_lg.last_slot) return;
   route1_lg.last_slot = slot;
@@ -1831,48 +1720,12 @@ route1_ledger_end(gkyl_moment_app *app, int fidx, double tcurr, double dt)
     route1_lg.face, route1_lg.excess, d - b[R1LG_FLUX][0] - b[R1LG_RESET][0] - w[0] - x[0], x[0]);
   gkyl_moment_app_cout(app, stderr, "[LEDGER-NF] t=%.6g proj n=%ld D=%.3e S=%.3e,%.3e,%.3e tau=%.3e |dS|=%.3e"
     " |dtau|=%.3e lift n=%ld tau=%.3e cap n=%ld |dS|=%.3e sites n=%ld,%ld,%ld excis D=%.3e S=%.3e,%.3e,%.3e"
-    " tau=%.3e between D=%.3e S=%.3e,%.3e,%.3e tau=%.3e check=%.1e floor n=%ld,%ld,%ld short=%ld\n", tcurr + dt,
+    " tau=%.3e between D=%.3e S=%.3e,%.3e,%.3e tau=%.3e check=%.1e\n", tcurr + dt,
     route1_lg.n[R1LG_PROJ],
     m[R1LG_PROJ][0], m[R1LG_PROJ][1], m[R1LG_PROJ][2], m[R1LG_PROJ][3], m[R1LG_PROJ][4], m[R1LG_PROJ][5], m[R1LG_PROJ][6],
     route1_lg.n[R1LG_LIFT], m[R1LG_LIFT][4], route1_lg.n[R1LG_CAP], m[R1LG_CAP][5], route1_lg.s[0],
     route1_lg.s[1], route1_lg.s[2], x[0], x[1], x[2], x[3], x[4],
-    w[0], w[1], w[2], w[3], w[4], route1_lg.check, route1_lg.a[0], route1_lg.a[1], route1_lg.a[2], route1_lg.nshort);
-}
-
-// Exact boost over time s on the local cells of f (excised cells skipped), d alpha from da (3 rows) when given,
-// else from f's rows 28-30: with g = |d alpha|, n_j = d_j alpha / g and S_par = n^j S_j,
-// E' = E cosh(gs) - S_par sinh(gs), S_par' = S_par cosh(gs) - E sinh(gs); S_j across n unchanged.
-// Written as increments with cosh - 1 = 2 sinh^2(gs/2), so tau = E - D keeps its digits in cold matter.
-static void
-route1_boost_array(gkyl_moment_app *app, struct gkyl_array *f, const struct gkyl_array *da, double s)
-{
-  struct gkyl_range_iter it;
-  gkyl_range_iter_init(&it, &app->local);
-  while (gkyl_range_iter_next(&it)) {
-    long l = gkyl_range_idx(&app->local_ext, it.idx);
-    double *q = gkyl_array_fetch(f, l);
-    if (q[27] < 1e-8) continue;
-    double g[3][3] = { { q[9], q[10], q[11] }, { q[12], q[13], q[14] }, { q[15], q[16], q[17] } }, gi[3][3];
-    if (!(sym3_inverse(g, gi) > 0.0)) continue;
-    const double *a = da ? gkyl_array_cfetch(da, l) : q + 28;
-    double au[3] = { 0.0, 0.0, 0.0 }, g2 = 0.0;
-    for (int i = 0; i < 3; ++i) {
-      for (int j = 0; j < 3; ++j) au[i] += gi[i][j]*a[j];
-      g2 += au[i]*a[i];
-    }
-    if (!(g2 > 0.0)) continue;
-    double gn = sqrt(g2), sp = (au[0]*q[1] + au[1]*q[2] + au[2]*q[3])/gn, E = q[0] + q[4];
-    double sh = sinh(gn*s), hh = sinh(0.5*gn*s), cm = 2.0*hh*hh;
-    double dsp = sp*cm - E*sh;
-    q[4] += E*cm - sp*sh;
-    for (int i = 0; i < 3; ++i) q[1 + i] += dsp*a[i]/gn;
-  }
-}
-
-static void
-route1_fluid_boost(gkyl_moment_app *app, struct moment_species *fsp, double s)
-{
-  route1_boost_array(app, fsp->fcurr, NULL, s);
+    w[0], w[1], w[2], w[3], w[4], route1_lg.check);
 }
 
 // One forward-Euler stage of the fluid alone, as production's forward_euler (mom_update_ssp_rk.c) takes it for the
@@ -1882,81 +1735,26 @@ route1_fluid_fe(gkyl_moment_app *app, struct moment_species *fsp, double t, doub
   const struct gkyl_array *fin, struct gkyl_array *fout, struct gkyl_update_status *st)
 {
   app->stat.nfeuler += 1;
-  double dtmin = moment_species_rhs(app, fsp, route1_fx_fill(app, fin), fout); // [FX] outflow fill (off: fin)
+  double dtmin = moment_species_rhs(app, fsp, route1_fx_fill(app, fin), fout); // excision outflow fill (off: fin)
   double rel = (dt - dtmin)/dt;
   if (rel > 0 && rel < 0.01) dtmin = dt;
   double dta = st->dt_actual = dt < dtmin ? dt : dtmin;
   st->dt_suggested = dtmin;
-  route1_fx_drop(app, fout, dta); // [FX] excised cells: RHS dropped, D flux into the mask recorded
+  route1_fx_drop(app, fout, dta); // excised cells: RHS dropped, D flux into the mask recorded
   gkyl_array_accumulate_range(gkyl_array_scale_range(fout, dta, &app->local), 1.0, fin, &app->local);
   moment_species_apply_bc(app, t + dta, fsp, fout);
 }
 
-// GKYL_ROUTE1_BOOST=2: production's SSP-RK3 in integrating-factor (Lawson) form, the factor being the exact boost
-// e^{sL}, and N the RHS without the lapse-gradient terms (the d alpha rows zero):
-//   u1 = e^{hL} (u + h N(u)),  u2 = 3/4 e^{hL/2} u + 1/4 e^{-hL/2} (u1 + h N(u1)),
-//   u' = 1/3 e^{hL} u + 2/3 e^{hL/2} (u2 + h N(u2)).
-// Each stage is production's flux stage followed by boosts (of either sign, all of which keep the cone), combined
-// with production's weights; the fluxes are evaluated at u, u1, u2. Production's CFL restarts. The boosts touch
-// the local cells, so the BCs are applied again after each combination. Only for a mixed step whose fluid is the
-// only species the RK3 updates (no field), as production's forward_euler then reduces to route1_fluid_fe.
-static struct gkyl_update_status
-route1_fluid_lawson(gkyl_moment_app *app, int fidx, double t, double h)
-{
-  struct moment_species *fsp = &app->species[fidx];
-  static struct gkyl_array *fb, *da;
-  long vol = app->local_ext.volume;
-  if (!fb) {
-    fb = gkyl_array_new(GKYL_DOUBLE, fsp->num_equations, vol);
-    da = gkyl_array_new(GKYL_DOUBLE, 3, vol);
-  }
-  struct gkyl_array *f0 = fsp->f0, *f1 = fsp->f1, *fn = fsp->fnew;
-  const struct gkyl_range *r = &app->local_ext;
-  for (long l = 0; l < vol; ++l) {
-    double *q = gkyl_array_fetch(f0, l), *z = gkyl_array_fetch(da, l);
-    for (int c = 0; c < 3; ++c) { z[c] = q[28 + c]; q[28 + c] = 0.0; }
-  }
-  struct gkyl_update_status st = { .success = true };
-  for (;;) {
-    route1_fluid_fe(app, fsp, t, h, f0, f1, &st);
-    h = st.dt_actual;
-    route1_boost_array(app, f1, da, h);
-    moment_species_apply_bc(app, t + h, fsp, f1);
-    route1_fluid_fe(app, fsp, t + h, h, f1, fn, &st);
-    if (st.dt_actual < h) { h = st.dt_actual; route1_lg.nshort += 1; continue; }
-    route1_boost_array(app, fn, da, -0.5*h);
-    gkyl_array_copy_range(fb, f0, r);
-    route1_boost_array(app, fb, da, 0.5*h);
-    gkyl_array_accumulate_range(gkyl_array_set_range(f1, 0.75, fb, r), 0.25, fn, r);
-    moment_species_apply_bc(app, t + 0.5*h, fsp, f1);
-    route1_fluid_fe(app, fsp, t + 0.5*h, h, f1, fn, &st);
-    if (st.dt_actual < h) { h = st.dt_actual; route1_lg.nshort += 1; continue; }
-    route1_boost_array(app, fn, da, 0.5*h);
-    route1_boost_array(app, fb, da, 0.5*h);
-    gkyl_array_accumulate_range(gkyl_array_set_range(f1, 1.0/3.0, fb, r), 2.0/3.0, fn, r);
-    gkyl_array_copy_range(f0, f1, r);
-    break;
-  }
-  for (long l = 0; l < vol; ++l) {
-    double *q = gkyl_array_fetch(f0, l);
-    const double *z = gkyl_array_cfetch(da, l);
-    for (int c = 0; c < 3; ++c) q[28 + c] = z[c];
-  }
-  moment_species_apply_bc(app, t + h, fsp, f0);
-  st.dt_actual = h;
-  return st;
-}
-
 // GKYL_ROUTE1_FOFC=1: first-order flux correction (Lemaster & Stone 2009; Athena++'s FOFC) inside production's fluid
 // SSP-RK3. After each forward-Euler stage the local cells are checked with the validator's per-cell test
-// (mixed_gr_euler_state_valid). The failing cells are marked and the stage is redone from its input, with every face
+// (mixed_gr_euler_state_valid; atmosphere from the live density, no barotropic waiver: route1_fofc_bad). The failing cells are marked and the stage is redone from its input, with every face
 // that touches a marked cell reconstructed piecewise constant. That face is shared by both cells, so the flux still
-// telescopes. The mask goes through gkyl_mp_scheme_set_lo_mask, which exists only in the private library copy
-// scan_tmp/route1_fofc_2026_11_05. Marks accumulate over at most 3 redos of a stage and are cleared before the next
-// stage. Each stage stays a forward-Euler step of production's RHS, combined with production's weights and CFL
-// restarts. When no cell fails, the update is production's. Also while well-balanced: the face then reconstructs the
-// deviation from equilibrium piecewise constant (mp_scheme.c, meqn 76), so a static equilibrium stays exact. Same
-// scope as route1_fluid_lawson: the fluid is the only species the RK3 updates, and there is no field.
+// telescopes. The mask goes through gkyl_mp_scheme_set_lo_mask (mp_scheme.c). Marks accumulate over at most 3 redos
+// of a stage and are cleared before the next stage. Each stage stays a forward-Euler step of production's RHS,
+// combined with production's weights and CFL restarts. When no cell fails, the update is production's. Also while
+// well-balanced: the face then reconstructs the deviation from equilibrium piecewise constant (mp_scheme.c, meqn 76),
+// so a static equilibrium stays exact. Used when the fluid is the only species the RK3 updates and there is no
+// field (route1_fluid_rk3).
 extern void gkyl_mp_scheme_set_lo_mask(gkyl_mp_scheme *mp, const struct gkyl_array *mask);
 
 static bool
@@ -1966,8 +1764,9 @@ route1_fofc(void)
   return v && atoi(v) != 0;
 }
 
-// True when cell q fails the validator's test (mixed_gr_euler_state_valid, same order of operations); marker = its
-// density marker (NAN when not reached).
+// True when cell q fails the FOFC test: the validator's test (mixed_gr_euler_state_valid, same order of operations) with
+// the atmosphere taken from the live density and without the validator's barotropic waiver; marker = the cell's
+// density marker for the [FOFC] log (NAN when not reached).
 static bool
 route1_fofc_bad(const struct moment_species *fsp, const double *q, double rho_atm, double *marker)
 {
@@ -1982,10 +1781,10 @@ route1_fofc_bad(const struct moment_species *fsp, const double *q, double rho_at
   for (int i = 0; i < 3; ++i) for (int j = 0; j < 3; ++j) s2 += gi[i][j]*S[i]*S[j];
   double cone = mixed_gr_euler_momentum_capacity(q) - s2;
   *marker = mixed_gr_euler_density_marker(fsp, q, sqrt(det));
-  bool in_band = *marker <= mixed_atm_band*rho_atm;
-#ifdef ROUTE1_BARO
-  if (!(cone > 0.0 || in_band)) in_band = gkyl_gr_euler_c2p_baro_handled(fsp->gr_euler_gas_gamma, q); // [BARO] the recovery's own test
-#endif
+  // Atmosphere from the live density D / sqrt(gamma), with the validator's band constant. The marker (slot 71 when
+  // well-balanced) is the t = 0 equilibrium density, which would exempt matter that moved into cells that started as
+  // atmosphere. No barotropic waiver: every other cell outside the cone is redone first order.
+  bool in_band = q[0]/sqrt(det) <= mixed_atm_band*rho_atm;
   return !(isfinite(de) && isfinite(s2) && isfinite(cone) && de > 0.0 && (cone > 0.0 || in_band));
 }
 
@@ -2003,7 +1802,7 @@ route1_fofc_mark(gkyl_moment_app *app, const struct moment_species *fsp, const s
   while (gkyl_range_iter_next(&it)) {
     long l = gkyl_range_idx(&app->local_ext, it.idx);
     double mk;
-    if (route1_fx_masked(l)) continue; // [FX] excised: not an evolved fluid cell
+    if (route1_fx_masked(l)) continue; // excised: not an evolved fluid cell
     if (!route1_fofc_bad(fsp, gkyl_array_cfetch(f, l), rho_atm, &mk)) continue;
     double *w = gkyl_array_fetch(mask, l), xc[3] = { 0, 0, 0 }, r = 0.0;
     nbad += 1;
@@ -2057,7 +1856,7 @@ route1_fluid_fofc(gkyl_moment_app *app, int fidx, double t, double h)
   struct gkyl_array *f0 = fsp->f0, *f1 = fsp->f1, *fn = fsp->fnew;
   const struct gkyl_range *r = &app->local_ext;
   struct gkyl_update_status st = { .success = true };
-  route1_fx_update(app, fsp, t); // [FX] mask growth (legal only) and boundary legality check
+  route1_fx_update(app, fsp, t); // excision mask growth (legal only) and boundary legality check
   for (;;) {
     route1_fofc_fe(app, fsp, t, h, f0, f1, &st, mask, 1);
     route1_fx_stage[0] = route1_fx_res;
@@ -2073,7 +1872,7 @@ route1_fluid_fofc(gkyl_moment_app *app, int fidx, double t, double h)
     gkyl_array_accumulate_range(gkyl_array_set_range(f1, 1.0/3.0, f0, r), 2.0/3.0, fn, r);
     route1_fx_keep(app, f1, f0);
     gkyl_array_copy_range(f0, f1, r);
-    // [FX] D into the mask over the RK3: u0 + h (L0/6 + L1/6 + 2 L2/3)
+    // D into the excision mask over the RK3: u0 + h (L0/6 + L1/6 + 2 L2/3)
     route1_fx_pend += route1_fx_stage[0]/6.0 + route1_fx_stage[1]/6.0 + 2.0*route1_fx_stage[2]/3.0;
     break;
   }
@@ -2081,86 +1880,17 @@ route1_fluid_fofc(gkyl_moment_app *app, int fidx, double t, double h)
   return st;
 }
 
-// One fluid MP SSP-RK3 update of length h at t (a half-step of the mixed step), Strang-split with the exact boost
-// under GKYL_ROUTE1_BOOST (see route1_boost_enabled); otherwise production's update. When the CFL shortens the
-// update (the RK3 restarts from its input at the shorter length), it is redone from the pre-boost state at the length
-// taken, so the two boost halves always match the RK3; a last shortening (after 3 redos) is closed by boosting the
-// remainder, so the total boost always equals the length taken.
+// One fluid MP SSP-RK3 update of length h at t (a half-step of the mixed step): with GKYL_ROUTE1_FOFC the first-order
+// flux correction (route1_fluid_fofc) when the fluid is the only species the RK3 updates and there is no field;
+// otherwise production's update.
 static struct gkyl_update_status
 route1_fluid_rk3(gkyl_moment_app *app, int fidx, double t, double h)
 {
   struct moment_species *fsp = &app->species[fidx];
-  bool wb = fsp->num_equations > 71 && !gkyl_gr_euler_wb_disabled(fsp->equation);
   if (route1_fofc() && fsp->has_gr_euler && fsp->scheme_type == GKYL_MOMENT_MP) { // WB too: U1 of the deviation
     int n = 0;
     for (int i = 0; i < app->num_species; ++i) n += app->species[i].scheme_type != GKYL_MOMENT_WAVE_PROP;
-    if (n == 1 && !app->has_field && !route1_boost_enabled()) return route1_fluid_fofc(app, fidx, t, h);
+    if (n == 1 && !app->has_field) return route1_fluid_fofc(app, fidx, t, h);
   }
-  if (!route1_boost_enabled() || !fsp->has_gr_euler || wb) return moment_update_ssp_rk3_at(app, t, h);
-  if (route1_boost_lawson()) {
-    int n = 0;
-    for (int i = 0; i < app->num_species; ++i) n += app->species[i].scheme_type != GKYL_MOMENT_WAVE_PROP;
-    if (n == 1 && !app->has_field) return route1_fluid_lawson(app, fidx, t, h);
-  }
-  static struct gkyl_array *f0, *da;
-  long vol = app->local_ext.volume;
-  if (!f0) {
-    f0 = gkyl_array_new(GKYL_DOUBLE, fsp->num_equations, vol);
-    da = gkyl_array_new(GKYL_DOUBLE, 3, vol);
-  }
-  gkyl_array_copy_range(f0, fsp->fcurr, &app->local_ext);
-  struct gkyl_update_status st;
-  for (int k = 0; ; ++k) {
-    if (k) gkyl_array_copy_range(fsp->fcurr, f0, &app->local_ext);
-    route1_fluid_boost(app, fsp, 0.5*h);
-    moment_species_apply_bc(app, t, fsp, fsp->fcurr);
-    for (long l = 0; l < vol; ++l) {
-      double *q = gkyl_array_fetch(fsp->fcurr, l), *z = gkyl_array_fetch(da, l);
-      for (int c = 0; c < 3; ++c) { z[c] = q[28 + c]; q[28 + c] = 0.0; }
-    }
-    st = moment_update_ssp_rk3_at(app, t, h);
-    for (long l = 0; l < vol; ++l) {
-      double *q = gkyl_array_fetch(fsp->fcurr, l);
-      const double *z = gkyl_array_cfetch(da, l);
-      for (int c = 0; c < 3; ++c) q[28 + c] = z[c];
-    }
-    if (!st.success || st.dt_actual == h || k == 3) break;
-    route1_lg.nshort += 1;
-    h = st.dt_actual;
-  }
-  if (st.success) route1_fluid_boost(app, fsp, st.dt_actual - 0.5*h);
-  return st;
-}
-
-// The validator under GKYL_ROUTE1_FLOOR_ONLY (see route1_boost_enabled); counts the cells it accepts outside the
-// cone by call site (after fluid update 1, after the metric copy, after fluid update 2).
-static bool
-route1_state_valid_floor(gkyl_moment_app *app, const struct moment_species *fsp)
-{
-  if (!fsp->has_gr_euler) return true;
-  const struct wv_gr_euler *gr = container_of(fsp->equation, struct wv_gr_euler, eqn);
-  const char *fe = getenv("GKYL_ATM_CONS_RESET_FACTOR");
-  double band = (fe && atof(fe) > 1.0 ? atof(fe) : 100.0)*gr->rho_atm;
-  int bad = 0;
-  long acc = 0;
-  struct gkyl_range_iter it;
-  gkyl_range_iter_init(&it, &app->local);
-  while (!bad && gkyl_range_iter_next(&it)) {
-    const double *q = gkyl_array_cfetch(fsp->fcurr, gkyl_range_idx(&app->local_ext, it.idx));
-    for (int m = 0; m < fsp->num_equations; ++m) bad = bad || !isfinite(q[m]);
-    if (bad || q[27] < 1e-8) continue;
-    double g[3][3] = { { q[9], q[10], q[11] }, { q[12], q[13], q[14] }, { q[15], q[16], q[17] } }, gi[3][3];
-    double det = sym3_inverse(g, gi);
-    if (!(isfinite(det) && det > 0.0)) { bad = 1; continue; }
-    double s2 = 0.0;
-    for (int i = 0; i < 3; ++i)
-      for (int j = 0; j < 3; ++j) s2 += gi[i][j]*q[1 + i]*q[1 + j];
-    if (q[0] > 0.0 && q[0] + q[4] > 0.0 && mixed_gr_euler_momentum_capacity(q) - s2 > 0.0) continue;
-    if (mixed_gr_euler_density_marker(fsp, q, sqrt(det)) <= band) acc += 1;
-    else bad = 1;
-  }
-  int gbad = bad;
-  gkyl_comm_allreduce(app->comm, GKYL_INT, GKYL_MAX, 1, &bad, &gbad);
-  if (route1_lg.init) route1_lg.ta[route1_lg.nflux >= 2 ? 2 : (route1_lg.nreset >= 2 ? 1 : 0)] += acc;
-  return gbad == 0;
+  return moment_update_ssp_rk3_at(app, t, h);
 }

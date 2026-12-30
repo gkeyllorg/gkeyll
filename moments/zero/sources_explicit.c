@@ -848,7 +848,9 @@ explicit_gr_euler_source_update_euler(const gkyl_moment_em_coupling* mom_em, con
 
   if (!in_excision_region) {
     double prim[71] = { 0.0 };
-    gkyl_gr_euler_prim_vars(gas_gamma, fluid_old, prim);
+    double qm[71];
+    gkyl_gr_euler_matter_state(fluid_old, qm); // matter terms from the cell's matter state (wv_gr_euler.c)
+    gkyl_gr_euler_prim_vars(gas_gamma, qm, prim);
     double rho = prim[0];
     double vx = prim[1], vy = prim[2], vz = prim[3];
     double p = prim[4];

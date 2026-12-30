@@ -1,8 +1,8 @@
 // Route-1 radiative outer boundary (GKYL_ROUTE1_NEWRAD=1). Included by route1_step.h.
 //
 // The ghost cells are the boundary points of ETK NewRad: they are evolved in the same SSP-RK3 stages as
-// the interior, with a radiative rate in place of the PDE. The interior update stays the central
-// face-flux difference, so the boundary enters only through the single-valued boundary-face flux and the
+// the interior, with a radiative rate in place of the PDE. The interior update stays a face-flux
+// difference, so the boundary enters only through the single-valued boundary-face flux and the
 // update stays conservative. Production NewRad instead overwrites the outermost interior layer after the
 // step by one forward-Euler update over dt.
 //
@@ -18,28 +18,13 @@
 //   gt, D, V, beta, chi: 1
 // Grid-defined rows follow their parents as in the interior: P = D (chi rate), H = sym D (P rate),
 // B = 1/2 D (beta rate), D centered where both neighbours exist, one-sided inward at the outer layer.
-// Env: GKYL_ROUTE1_NEWRAD (0/1), GKYL_ROUTE1_NEWRAD_N (N, default 3 as the paper; < 0: no correction),
-//   GKYL_ROUTE1_NEWRAD_VG (override v_g), GKYL_ROUTE1_NEWRAD_OLDSPEED (1: production speeds, every K_ij
-//   at 1 and alpha, A_k at sqrt(2/alpha); for the speed A/B test only), GKYL_ROUTE1_NEWRAD_DPOW (falloff
-//   power p of the derivative variables D, A, V in w = u(r - vt)/r^p, i.e. d_t w = -v n.grad w - p v w/r;
-//   default 1 = the paper's law for every field; 2 = one power faster than the fields they differentiate).
-// GKYL_ROUTE1_PEEL=1 (implies NewRad): radiate the parents, derive the derivatives. NewRad evolves only gt,
-//   ln alpha, K, V, beta and chi on the ghosts; after every stage D, A, P, B and H there are set from the ghost
-//   states with the interior's identities (route1_peel_derive). KO reaches into the ghosts in every direction
-//   and B is centred on the boundary cells (route1_step.h). No band, no buffer.
-
-static bool
-route1_peel(void)
-{
-  const char *v = getenv("GKYL_ROUTE1_PEEL");
-  return v && atoi(v) != 0;
-}
+// Env: GKYL_ROUTE1_NEWRAD (0/1), GKYL_ROUTE1_NEWRAD_N (N, default 3 as the paper; < 0: no correction).
 
 static bool
 route1_newrad_enabled(void)
 {
   const char *v = getenv("GKYL_ROUTE1_NEWRAD");
-  return (v && atoi(v) != 0) || route1_peel();
+  return v && atoi(v) != 0;
 }
 
 static double
@@ -49,38 +34,9 @@ route1_newrad_power(void)
   return v ? atof(v) : 3.0;
 }
 
-static bool
-route1_newrad_oldspeed(void)
-{
-  const char *v = getenv("GKYL_ROUTE1_NEWRAD_OLDSPEED");
-  return v && atoi(v) != 0;
-}
-
-static double
-route1_newrad_dpow(void)
-{
-  const char *v = getenv("GKYL_ROUTE1_NEWRAD_DPOW");
-  return v ? atof(v) : 1.0;
-}
-
-// GKYL_ROUTE1_NEWRAD_BETA_SPLIT=1: the shift leaves at the integrated driver's own speeds, sqrt(4 mu/3) along
-// n = x/r and sqrt(mu) across it (mu from GKYL_GAMMA_DRIVER, 0.75 if unset or 0). Returns mu, or 0 when off
-// (every beta component then leaves at 1).
-static double
-route1_newrad_beta_mu(void)
-{
-  const char *v = getenv("GKYL_ROUTE1_NEWRAD_BETA_SPLIT");
-  if (!(v && atoi(v) != 0)) return 0.0;
-  const char *m = getenv("GKYL_GAMMA_DRIVER");
-  double mu = m ? atof(m) : 0.0;
-  return mu > 0.0 ? mu : 0.75;
-}
-
 static double
 route1_newrad_vgauge(enum gkyl_spacetime_slicing slicing)
 {
-  const char *v = getenv("GKYL_ROUTE1_NEWRAD_VG");
-  if (v) return atof(v);
   return slicing == GKYL_1PLUSLOG_SLICING ? sqrt(2.0) : 1.0;
 }
 
@@ -203,56 +159,6 @@ route1_dr(const gkyl_moment_app *app, const struct gkyl_array *a, int c, const i
   return t*(3*f0[c] - 4*f1[c] + f2[c])/(2*h);
 }
 
-// Derivative of component m of a state along d with route1_dr's stencil; m = 9 differentiates ln alpha.
-static double
-route1_peel_dr(const gkyl_moment_app *app, const struct gkyl_array *u, int m, const int *idx, int d)
-{
-  #define ROUTE1_PV(o) (m == 9 ? log(((const double *) gkyl_array_cfetch(u, route1_nb(app, idx, d, o)))[9]) \
-    : ((const double *) gkyl_array_cfetch(u, route1_nb(app, idx, d, o)))[m])
-  double h = app->grid.dx[d];
-  bool lo = route1_in_ext(app, idx, d, -1), hi = route1_in_ext(app, idx, d, 1);
-  double out;
-  if (lo && hi) out = (ROUTE1_PV(1) - ROUTE1_PV(-1))/(2*h);
-  else {
-    int t = hi ? -1 : 1;
-    out = t*(3*ROUTE1_PV(0) - 4*ROUTE1_PV(-t) + ROUTE1_PV(-2*t))/(2*h);
-  }
-  #undef ROUTE1_PV
-  return out;
-}
-
-// GKYL_ROUTE1_PEEL: the grid-defined rows on every ghost cell (faces, edges, corners) from the ghost states, with
-// the identities the interior keeps (route1_residuals): D_kij = 1/2 D_k gt_ij, A_k = D_k ln alpha, P_k = D_k chi,
-// B_kj = 1/2 D_k beta^j, then H_kj = 1/2 (D_k P_j + D_j P_k), which reads P on the neighbouring ghosts.
-static void
-route1_peel_derive(const gkyl_moment_app *app, struct gkyl_array *u)
-{
-  int ndim = app->ndim;
-  struct gkyl_range_iter it;
-  for (int pass = 0; pass < 2; ++pass) {
-    gkyl_range_iter_init(&it, &app->local_ext);
-    while (gkyl_range_iter_next(&it)) {
-      int s[3];
-      if (route1_ghost_dir(app, it.idx, s) == 0) continue;
-      double *q = gkyl_array_fetch(u, gkyl_range_idx(&app->local_ext, it.idx));
-      for (int k = 0; k < 3; ++k) {
-        bool on = k < ndim;
-        if (pass == 0) {
-          for (int ij = 0; ij < 9; ++ij) q[19 + 9*k + ij] = on ? 0.5*route1_peel_dr(app, u, ij, it.idx, k) : 0.0;
-          q[46 + k] = on ? route1_peel_dr(app, u, 9, it.idx, k) : 0.0;
-          q[65 + k] = on ? route1_peel_dr(app, u, 64, it.idx, k) : 0.0;
-          for (int j = 0; j < 3; ++j) q[55 + 3*k + j] = on ? 0.5*route1_peel_dr(app, u, 52 + j, it.idx, k) : 0.0;
-        }
-        else {
-          for (int j = 0; j < 3; ++j)
-            q[68 + 3*k + j] = 0.5*((on ? route1_peel_dr(app, u, 65 + j, it.idx, k) : 0.0)
-              + (j < ndim ? route1_peel_dr(app, u, 65 + k, it.idx, j) : 0.0));
-        }
-      }
-    }
-  }
-}
-
 // Radiative rates on every ghost cell (rows 0..54 except B, and chi). Interior rates must be complete
 // for rows 0..54 and 64. Slot 9 of rate is d(ln alpha)/dt, as in the interior. Also sets sp on the ghosts
 // to their chi rate, so P = D (chi rate) holds across the boundary.
@@ -261,11 +167,9 @@ route1_newrad_rates(gkyl_moment_app *app, struct moment_species *esp, const stru
   const struct gkyl_array *e, struct gkyl_array *rate, struct gkyl_array *sp)
 {
   enum gkyl_spacetime_slicing slicing = esp->vacuum_einstein_conformal_spacetime_slicing;
-  double npow = route1_newrad_power(), vg = route1_newrad_vgauge(slicing), dpow = route1_newrad_dpow();
-  double bmu = route1_newrad_beta_mu();
-  bool old = route1_newrad_oldspeed(), peel = route1_peel();
+  double npow = route1_newrad_power(), vg = route1_newrad_vgauge(slicing);
   struct gkyl_range_iter it;
-  for (int layer = 1; layer <= 2; ++layer) {
+  for (int layer = 1; layer <= 3; ++layer) { // every ghost layer the stencils read (a mixed app has 3)
     gkyl_range_iter_init(&it, &app->local_ext);
     while (gkyl_range_iter_next(&it)) {
       int s[3], ip[GKYL_MAX_DIM];
@@ -279,35 +183,15 @@ route1_newrad_rates(gkyl_moment_app *app, struct moment_species *esp, const stru
       double *rt = gkyl_array_fetch(rate, l);
       for (int m = 0; m < 65; ++m) {
         if (m >= 55 && m < 64) continue;
-        if (peel && m >= 19 && m <= 48) continue; // D, A: derived after the stage (route1_peel_derive)
-        if (bmu > 0 && m >= 52 && m <= 54) continue; // split below
         bool gauge = m == 9 || (m >= 46 && m <= 48);
-        double v = gauge ? (old ? newrad_speed(m, q[9], slicing) : vg) : 1.0;
-        double pw = (m >= 19 && m <= 51) ? dpow : 1.0; // D, A, V
+        double v = gauge ? vg : 1.0;
         struct route1_nr_field f = { u, e, m };
         double act = m == 9 ? qp[9]*rtp[9] : rtp[m];
-        double aux = act + route1_nr_sommerfeld(app, &f, ip, s, v, pw);
-        double rr = -route1_nr_sommerfeld(app, &f, it.idx, s, v, pw) + aux*scale;
+        double aux = act + route1_nr_sommerfeld(app, &f, ip, s, v, 1.0);
+        double rr = -route1_nr_sommerfeld(app, &f, it.idx, s, v, 1.0) + aux*scale;
         rt[m] = m == 9 ? rr/q[9] : rr;
       }
-      if (bmu > 0) {
-        // beta: the radiative rate at the longitudinal and the transverse speed, projected along and across n.
-        double x[3] = { 0.0, 0.0, 0.0 }, n[3], rl[3], rtr[3], nl = 0.0, nt = 0.0;
-        double vl = sqrt(4.0*bmu/3.0), vt = sqrt(bmu);
-        gkyl_rect_grid_cell_center(&app->grid, it.idx, x);
-        for (int j = 0; j < 3; ++j) {
-          n[j] = x[j]/r;
-          struct route1_nr_field f = { u, e, 52 + j };
-          rl[j] = -route1_nr_sommerfeld(app, &f, it.idx, s, vl, 1.0)
-            + (rtp[52 + j] + route1_nr_sommerfeld(app, &f, ip, s, vl, 1.0))*scale;
-          rtr[j] = -route1_nr_sommerfeld(app, &f, it.idx, s, vt, 1.0)
-            + (rtp[52 + j] + route1_nr_sommerfeld(app, &f, ip, s, vt, 1.0))*scale;
-        }
-        for (int j = 0; j < 3; ++j) { nl += n[j]*rl[j]; nt += n[j]*rtr[j]; }
-        for (int j = 0; j < 3; ++j) rt[52 + j] = n[j]*nl + rtr[j] - n[j]*nt;
-      }
-      if (!old) {
-        // Replace the trace of the speed-1 K rates by the radiated trK rate.
+      { // Replace the trace of the speed-1 K rates by the radiated trK rate.
         struct route1_nr_field f = { u, e, -1 };
         double aux = route1_trk_rate(qp, rtp) + route1_nr_sommerfeld(app, &f, ip, s, vg, 1.0);
         double rk = -route1_nr_sommerfeld(app, &f, it.idx, s, vg, 1.0) + aux*scale;
@@ -355,7 +239,6 @@ route1_newrad_ghosts(gkyl_moment_app *app, struct gkyl_array *u, bool save)
 {
   struct route1_work *w = &route1_w;
   if (!w->gh) {
-    if (route1_peel()) route1_peel_derive(app, u);
     w->gh = gkyl_array_new(GKYL_DOUBLE, u->ncomp, app->local_ext.volume);
     gkyl_array_copy_range(w->gh, u, &app->local_ext);
     return;

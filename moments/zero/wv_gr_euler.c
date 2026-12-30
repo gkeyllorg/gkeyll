@@ -502,11 +502,36 @@ gkyl_gr_euler_inv_spatial_metric(const double q[71], double ***inv_spatial_metri
   }
 }
 
+// Matter state of a cell (AUDIT_FLUID_STATE_WRITES, [AXIS-TRAP], 2026-11-27). With the PCP face limiter on, the
+// faces of a cell outside the Valencia cone carry its safe anchor (momentum scaled onto the cone), while the
+// primitive recovery of the cell average (barotropic fallback) uses the full stored momentum. If the source used
+// the latter, gravity would add momentum the faces cannot carry away. One projection for all matter terms: the face
+// limiter's own, in the cell metric. No-op where the cell is admissible. Read-only on q.
+void
+gkyl_gr_euler_matter_state(const double q[71], double qm[71])
+{
+  for (int i = 0; i < 71; i++) {
+    qm[i] = q[i];
+  }
+  static int pcp_on = -1;
+  if (pcp_on < 0) pcp_on = (getenv("GKYL_PCP") != NULL) ? 1 : 0; // the same switch as the face limiter (mp_scheme.c)
+  if (!pcp_on || q[27] < pow(10.0, -8.0)) {
+    return; // limiter off, or excised cell
+  }
+  double q0[5];
+  gkyl_mp_scheme_gr_euler_pcp_safe_anchor(q, &q[9], q0);
+  for (int m = 0; m < 5; m++) {
+    qm[m] = q0[m];
+  }
+}
+
 void
 gkyl_gr_euler_stress_energy_tensor(double gas_gamma, const double q[71], double ***stress_energy)
 {
   double v[71] = { 0.0 };
-  gkyl_gr_euler_prim_vars(gas_gamma, q, v);
+  double qm[71];
+  gkyl_gr_euler_matter_state(q, qm); // matter terms from the cell's matter state
+  gkyl_gr_euler_prim_vars(gas_gamma, qm, v);
   double rho = v[0];
   double vx = v[1];
   double vy = v[2];

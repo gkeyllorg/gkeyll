@@ -1,5 +1,5 @@
-// Mixed-scheme coupled TOV star in Cartesian coordinates: GR Euler (gamma-law) fluid evolved with the MP flux-form scheme, vacuum Einstein (Bona-Masso) spacetime evolved with the
-//  wave-propagation scheme, coupled each step.
+// Mixed-scheme coupled TOV star in Cartesian coordinates: GR Euler (gamma-law) fluid evolved with the MP flux-form scheme, vacuum Einstein (Bona-Masso) spacetime evolved with
+//  route 1 (method-of-lines SSP-RK3, moments/apps/route1_step.h), coupled each step.
 //  Coupling once per step:
 //  - spacetime -> fluid: the live metric is synced into the fluid metric slots at the start of the step (eqns 52/53 from the Multifluids paper);
 //  - fluid -> spacetime: the fluid stress-energy adds the standard ADM matter sources
@@ -42,13 +42,7 @@
 #include <rt_arg_parse.h>
 #include "rt_kdrop.h"
 
-// Compile-time diagnostic comparison only; no runtime limiter override.
-#ifndef GKYL_COLLAPSE_ST_LIMITER
-#define GKYL_COLLAPSE_ST_LIMITER GKYL_MONOTONIZED_CENTERED
-#endif
-#ifndef GKYL_COLLAPSE_INITIAL_KS
-#define GKYL_COLLAPSE_INITIAL_KS 0
-#endif
+#include "tov_iso.h" // isotropic TOV initial data on the frozen areal TOV table
 
 // Run defaults for THIS collapse problem, not global solver defaults. Existing
 // environment overrides still win. Physical/grid parameters are in create_ctx.
@@ -58,21 +52,40 @@ collapse_run_defaults(void)
   const char *defaults[][2] = {
     { "GKYL_WB", "1" }, // Hold the fluid until the scheduled trigger.
     { "GKYL_DYN_COLLAPSE", "1" }, // Set to 0 for hold-only; default trigger time is 1.
+    { "GKYL_KDROP", "0.5" }, // Fractional depletion of the live effective K at the trigger.
     { "GKYL_KDROP_ETK_EULERIAN", "1" }, // Preserve Eulerian E and all S_i at the drop.
+    { "GKYL_LBOX", "30" }, // Box size.
+    { "GKYL_CFL", "0.3" }, // CFL coefficient.
+    { "GKYL_T_END", "100" }, // Final time.
+    { "GKYL_NUM_FRAMES", "50" }, // Output frames.
+    { "GKYL_EVOLUTION", "ricci" }, // Ricci form of the evolution equations.
     { "GKYL_EXPERIMENTAL", "1" }, // Enables the separately selectable Gamma driver.
-    { "GKYL_GAMMA_DRIVER", "0.75" }, // Integrated, nonadvective reference-Gamma coefficient.
-    { "GKYL_GAMMA_DRIVER_ETA", "0.05" }, // Shift damping rate.
+    { "GKYL_GAMMA_DRIVER", "2.5" }, // Integrated, nonadvective reference-Gamma coefficient.
+    { "GKYL_GAMMA_DRIVER_ETA", "3.3" }, // Shift damping rate.
     { "GKYL_GAMMA_DRIVER_ALPHA_FLOOR", "0" }, // No positive-lapse cutoff.
     { "GKYL_PCP", "1" }, // Admissible reconstructed fluid faces.
     { "GKYL_SPACETIME_CELL_SPD_REPAIR", "1" }, // Existing cell metric protection.
     { "GKYL_GR_EULER_SURFACE_U1_OFF", "1" }, // Do not replace surface reconstruction with U1.
+    { "GKYL_C2P_BARO_K", "50" }, // Barotropic fallback of the primitive recovery.
+    { "GKYL_NO_NEWRAD", "1" }, // Production NewRad off: route 1 evolves the radiative ghosts.
+    { "GKYL_ROUTE1", "1" }, // Spacetime by route 1 (moments/apps/route1_step.h).
+    { "GKYL_ROUTE1_RIEMANN", "5" }, // HLL flux of MP5 face states.
+    { "GKYL_ROUTE1_NEWRAD", "1" }, // Radiative ghost cells evolved with the stages.
+    { "GKYL_ROUTE1_NEWRAD_N", "-1" }, // No (r_p/r)^N correction.
+    { "GKYL_ROUTE1_B_CENTRED", "1" }, // B centred on the boundary cells.
+    { "GKYL_ROUTE1_BAND_DERIVED", "1" }, // Band face terms on the parent rows; D, A, V follow.
+    { "GKYL_ROUTE1_NOWB_AT_TRIGGER", "1" }, // Spacetime well-balancing ends at the trigger.
+    { "GKYL_ROUTE1_FOFC", "1" }, // First-order flux correction of the fluid.
+    { "GKYL_FLUID_EXCISION", "0.6" }, // Fluid excision inside 0.6 R_AH.
+    { "GKYL_ROUTE1_MONITOR", "0.5" }, // Boundary monitor every 0.5.
+    { "GKYL_ROUTE1_IDB", "1" }, // Reduction identities by depth with the monitor.
     { "GKYL_PHYS_DIAG", "1" }, // Density, pressure, velocity and enclosed rest mass.
     { "GKYL_DIAG_TRACK_EVERY", "4" }, // Physical diagnostics cadence in accepted steps.
     { "GKYL_CONSTRAINT_DIAG_EVERY", "4" }, // Constraint diagnostics cadence.
     { "GKYL_CONSTRAINT_DIAG_FINAL", "1" }, // Include the final constraint measurement.
     { "GKYL_CONSTRAINT_DELTA", "1" }, // Report change from initial discrete constraints.
     { "GKYL_AH_CERT", "1" }, // Diagnostic only; never sets an excision mask.
-    { "GKYL_AH_CERT_EVERY", "8" }, // Horizon scan cadence.
+    { "GKYL_AH_CERT_EVERY", "4" }, // Horizon scan cadence.
     { "GKYL_AH_CERT_RMIN", "0.5" }, // Smallest sampled coordinate radius.
     { "GKYL_AH_CERT_RMAX", "9.5" }, // Largest sampled coordinate radius.
     { "GKYL_AH_CERT_NR", "80" }, // Number of sampled spheres.
@@ -207,10 +220,6 @@ create_ctx(void)
     kdrop_delta, R_core, rcore_frac, (int) kdrop_smooth);
   printf("IC EOS: gamma_ini=%g K_ini=%g rho_c=%g \n", gas_gamma, K_poly, rho_c);
 
-  // The stationary reference is regular-centre areal TOV. Its metric/shift then
-  // evolve freely; this does not enforce areal coordinates during collapse.
-  bool use_kerr_schild = GKYL_COLLAPSE_INITIAL_KS; // Compile-time initial-slice control; not an evolution-gauge switch.
-
   // GKYL_SLICING = harmonic | 1pluslog | geodesic. Default: 1+log.
   enum gkyl_spacetime_slicing slicing = GKYL_1PLUSLOG_SLICING;
   const char *slc = getenv("GKYL_SLICING");
@@ -234,9 +243,14 @@ create_ctx(void)
   double excision_threshold = 0.0;
   { const char *e = getenv("GKYL_EXCISION_THRESHOLD"); if (e) { double v = atof(e); if (v >= 0.0) excision_threshold = v; } }
 
-  printf("Gauge: use_kerr_schild=%d, slicing=%d, evolution=%d, excision_threshold=%g\n",
-    (int) use_kerr_schild, (int) slicing, (int) evolution, excision_threshold);
-  struct gkyl_gr_spacetime *spacetime = gkyl_gr_tov_spacetime_new(false, tov, 0.0, 0.0, 0.0, use_kerr_schild);
+  printf("Gauge: slicing=%d, evolution=%d, excision_threshold=%g\n", (int) slicing, (int) evolution,
+    excision_threshold);
+  // Isotropic data on the TOV table (tov_iso.h); its metric and shift then evolve freely. Coordinate-radius
+  // diagnostics use the isotropic surface radius.
+  struct gkyl_gr_spacetime *spacetime = tov_iso_spacetime_new(tov, dr_tov);
+  R_star = container_of(spacetime, struct tov_iso, spacetime)->Rbar;
+  R_core = rcore_frac * R_star;
+  printf("[ISO] isotropic initial data: R_star (coordinate) = %.6f, R_core = %.6f\n", R_star, R_core);
 
   struct gr_tov_coupled_ctx ctx = {
     .gas_gamma = gas_gamma,
@@ -288,7 +302,7 @@ evalGREulerInit(double t, const double* GKYL_RESTRICT xn, double* GKYL_RESTRICT 
 
   double r = sqrt((x * x) + (y * y) + (z * z));
   struct tov_eval_bl bl = { 0 };
-  gkyl_tov_eval_bl(app->tov, r, &bl);
+  gkyl_tov_eval_bl(app->tov, tov_iso_areal(spacetime, r), &bl); // the table is in the areal radius
 
   double p = fmax(bl.P, app->p_atm);
   double rho = pow(p / app->K_poly, 1.0 / gas_gamma); // non-hybrid atmosphere remains exactly K rho^Gamma
@@ -969,8 +983,8 @@ diag_track(gkyl_moment_app *app, struct gr_tov_coupled_ctx *ctx, double t_curr)
       if (isfinite(rho) && rho > rho_max_local) rho_max_local = rho;
       if (isfinite(p) && p > p_max_local) p_max_local = p;
       // maxv2 only where the C2P recovered a real state: a cell at the pressure or density floor, or in the
-      // atmosphere band (rho <= 100 rho_atm, the validator's band), has no meaningful velocity (AUDIT_FLUID_STATE_WRITES,
-      // End-to-end result, Q4); such cells are counted (floored=) instead.
+      // atmosphere band (rho <= 100 rho_atm, the validator's band), has no meaningful velocity; such cells are counted
+      // (floored=) instead.
       if (!(rho > 100.0 * ctx->rho_atm) || !(p > ctx->p_atm)) n_floor_local += 1;
       else if (isfinite(v2) && v2 > v2_max_local) v2_max_local = v2;
       if (is_center_cell) { rho_c_local = rho; p_c_local = p; }
@@ -1398,7 +1412,9 @@ diag_matter_projections(double gas_gamma, const double *qf, const double g[3][3]
   double *E, double S_cov[3])
 {
   double prim[71] = { 0.0 };
-  gkyl_gr_euler_prim_vars(gas_gamma, qf, prim);
+  double qm[71];
+  gkyl_gr_euler_matter_state(qf, qm); // the evolution's matter terms (wv_gr_euler.c)
+  gkyl_gr_euler_prim_vars(gas_gamma, qm, prim);
   double rho = prim[0];
   double p = prim[4];
   double vel[3] = { prim[1], prim[2], prim[3] };
@@ -1482,11 +1498,15 @@ sync_initial_fluid_metric(gkyl_moment_app *app, int fluid_idx, int einstein_idx)
 }
 
 // [CONS] ADM + first-order reduction monitor for the mixed 3D TOV run.
-// This is diagnostic-only: it does not feed back into the update. It checks the
-// quantities that would have caught the old Cartesian TOV metric bug immediately:
+// This is diagnostic-only: it does not feed back into the update. It checks
 // C_kij = D_kij - 1/2 d_k gamma_ij, C_i = A_i - d_i log(alpha), and
 // C^V_i = V_i - (D_is{}^s - D^s{}_si). It also reports ADM Hamiltonian and
 // momentum residuals using the evolved first-order metric derivatives.
+// [CONS-OUTAH] H outside the apparent horizon (diagnostic only): cells with r >= R_AH of the most recent valid
+// [AHCERT-ROOT]. ah_spherical_cert_diag sets these; constraint_monitor runs first in the same step, so the radius
+// used is the previous certificate's (root t printed). Before the first valid root the whole grid is used
+// (root t = -1).
+static double outah_R = 0.0, outah_t = -1.0;
 static void
 constraint_monitor(gkyl_moment_app *app, struct gr_tov_coupled_ctx *ctx, double t_curr)
 {
@@ -1581,11 +1601,9 @@ constraint_monitor(gkyl_moment_app *app, struct gr_tov_coupled_ctx *ctx, double 
   // L2 norm is the standard measure for a self-convergence test.
   double H2_local = 0.0, vol_local = 0.0;
   double Hnorm_int_local = 0.0, H2_noctr_local = 0.0, vol_noctr_local = 0.0;
-  // [CAUSAL] L2|H| inside the shrinking radius r_causal = box_half - speed*t, i.e. the region the
-  // outer boundary cannot yet have influenced. If this stays clean and 2nd-order at ALL times, the
-  // interior scheme is perfect and ONLY the boundary is broken ⇒ a good outgoing BC (Sommerfeld) is
-  // guaranteed to help, without implementing it. speed = fastest signal (gauge speed up to alpha*sqrt(f),
-  // ~2-3 for 1+log); GKYL_CAUSAL_SPEED default 3.0 is conservative (over-estimates ⇒ smaller safe region).
+  // [CAUSAL] L2|H| inside the shrinking radius r_causal = box_half - speed*t, the region the outer boundary cannot
+  // yet have influenced. speed = fastest signal (gauge speed up to alpha*sqrt(f), ~2-3 for 1+log);
+  // GKYL_CAUSAL_SPEED, default 3.0 (an over-estimate only shrinks the region).
   double H2_causal_local = 0.0, vol_causal_local = 0.0, Hmax_causal_local = 0.0;
   double causal_speed = 3.0;
   const char *cs_env = getenv("GKYL_CAUSAL_SPEED");
@@ -1593,11 +1611,10 @@ constraint_monitor(gkyl_moment_app *app, struct gr_tov_coupled_ctx *ctx, double 
     causal_speed = atof(cs_env);
   }
   double r_causal = app->grid.upper[0] - causal_speed * t_curr;
-  // [REGION5] Finer radial/boundary split to separate a BC problem (bad at the outer-boundary
-  // shell) from a surface/metric-matching problem (bad just outside the star) from a genuine
-  // reduction drift (bad H co-located with bad Cgamma/CA/CV). Regions defined above (NSPLIT=5).
-  // The outer-boundary shell (cells within ~2.5 dx of the cubic domain face) takes priority over the
-  // radial near/far split, so it isolates ghost-fill/BC error from bulk-exterior error.
+  // [REGION5] Finer radial/boundary split (regions defined above, NSPLIT = 5), separating the outer-boundary shell
+  // from the region just outside the star and from bulk reduction drift (H co-located with Cgamma/CA/CV). The
+  // outer-boundary shell (cells within ~2.5 dx of the cubic domain face) takes priority over the radial near/far
+  // split, so it isolates ghost-fill/BC error from bulk-exterior error.
   double Hmax_split_local[NSPLIT] = { 0.0 };
   double H2_split_local[NSPLIT] = { 0.0 };
   double Hvol_split_local[NSPLIT] = { 0.0 };
@@ -1608,24 +1625,23 @@ constraint_monitor(gkyl_moment_app *app, struct gr_tov_coupled_ctx *ctx, double 
   bool hproj_diag = (getenv("GKYL_HPROJ") != NULL);
   double Hproj2_split_local[NSPLIT] = { 0.0 };
   double Hprojmax_split_local[NSPLIT] = { 0.0 };
-  // [FEC] Boundary shell sub-split by codimension: how many coords are in the boundary layer.
-  // 1 = face, 2 = edge, 3 = corner. The falloff BC mirrors across ONE face, so an edge/corner ghost
-  // reads a skin cell that is itself a ghost (ordering-dependent, inconsistently filled). If the
-  // boundary badness concentrates in edge/corner, that is the mechanism.
+  // [FEC] Boundary shell sub-split by codimension (how many coords are in the boundary layer):
+  // 1 = face, 2 = edge, 3 = corner.
   double Hfec2_local[3] = { 0.0 }, Hfecvol_local[3] = { 0.0 }, Hfecmax_local[3] = { 0.0 };
 
-  // [CONS-RAD] Radial profile of the constraint violation. This is the diagnostic that
-  // separates the candidate causes: an ORIGIN/Cartesian-n_i representation problem loads
-  // the innermost shell; a STAR-SURFACE problem loads the shell at R_star (~9.6); a
-  // frozen-WB-vs-evolving-geometry (matter) problem loads the matter interior (E != 0)
-  // and stops at the surface; a genuine formulation/ADM problem is spread everywhere
-  // INCLUDING the vacuum exterior. Also bin the matter density so "where E lives" is
-  // directly comparable to "where H lives".
+  // [CONS-RAD] Radial profile of the constraint violation, with the matter density binned the same way, so
+  // "where E lives" is directly comparable to "where H lives".
   #define NRAD 8
   double rad_hi[NRAD] = { 2.0, 4.0, 6.0, 8.0, 9.6, 11.0, 14.0, 1.0e30 };
   double radH2[NRAD] = { 0.0 }, radVol[NRAD] = { 0.0 }, radE[NRAD] = { 0.0 };
   double radDH2[NRAD] = { 0.0 }, radDHVol[NRAD] = { 0.0 }, radDHMax[NRAD] = { 0.0 };
   double radDTres2[NRAD] = { 0.0 }, radDTresVol[NRAD] = { 0.0 }, radDTresMax[NRAD] = { 0.0 };
+  // [CONS-OUTAH] accumulators: all cells with r >= R_AH, and those also outside the absorbing band
+  // (|x_d| <= upper_d - W dx_d, W = GKYL_ROUTE1_BAND cells, 0 if unset).
+  double oah_H2 = 0.0, oah_vol = 0.0, oah_max = 0.0, oah_rmax = 0.0;
+  double oahb_H2 = 0.0, oahb_vol = 0.0, oahb_max = 0.0, oahb_rmax = 0.0;
+  int oah_band = 0;
+  { const char *e = getenv("GKYL_ROUTE1_BAND"); if (e) oah_band = atoi(e); }
 
   struct gkyl_range_iter iter;
   double density_surface_frac = 0.0, density_surface_r = 0.0, density_surface_Dmax = 0.0;
@@ -1900,6 +1916,17 @@ constraint_monitor(gkyl_moment_app *app, struct gr_tov_coupled_ctx *ctx, double 
       split_region = 3;
     }
     double cellvol = app->grid.dx[0]*app->grid.dx[1]*app->grid.dx[2];
+    if (r >= outah_R) { // H outside the apparent horizon
+      oah_H2 += H*H*cellvol; oah_vol += cellvol;
+      if (fabs(H) > oah_max) { oah_max = fabs(H); oah_rmax = r; }
+      bool oah_inside = true;
+      for (int d = 0; d < 3; ++d)
+        if (fabs(xc[d]) > app->grid.upper[d] - oah_band*app->grid.dx[d]) oah_inside = false;
+      if (oah_inside) {
+        oahb_H2 += H*H*cellvol; oahb_vol += cellvol;
+        if (fabs(H) > oahb_max) { oahb_max = fabs(H); oahb_rmax = r; }
+      }
+    }
     int rad_bin = -1;
     for (int b = 0; b < NRAD; ++b) {
       if (r <= rad_hi[b]) {
@@ -1907,8 +1934,8 @@ constraint_monitor(gkyl_moment_app *app, struct gr_tov_coupled_ctx *ctx, double 
         break;
       }
     }
-    // [CAUSAL] region the boundary cannot have reached yet (exclude the star interior kink r<0.8R so
-    // this measures the exterior scheme, not the surface; it is the "is only the boundary broken" test).
+    // [CAUSAL] region the boundary cannot have reached yet (excluding the star interior r < 0.8 R, so this measures
+    // the exterior scheme, not the surface).
     if (r < r_causal && r > 0.8 * ctx->R_star) {
       H2_causal_local += H * H * cellvol;
       vol_causal_local += cellvol;
@@ -2514,6 +2541,10 @@ constraint_monitor(gkyl_moment_app *app, struct gr_tov_coupled_ctx *ctx, double 
       rlo = rhi;
     }
     printf("\n");
+    printf("[CONS-OUTAH] t=%.4f r>=R_AH=%.4f (root t=%.4f): L2|H|=%.6e max|H|=%.6e @r=%.3f"
+      " | outside band W=%d: L2|H|=%.6e max|H|=%.6e @r=%.3f\n",
+      t_curr, outah_R, outah_t, oah_vol > 0.0 ? sqrt(oah_H2/oah_vol) : 0.0, oah_max, oah_rmax,
+      oah_band, oahb_vol > 0.0 ? sqrt(oahb_H2/oahb_vol) : 0.0, oahb_max, oahb_rmax);
     fflush(stdout);
   }
   if (need_delta_seed) {
@@ -2941,7 +2972,8 @@ ah_spherical_cert_diag(gkyl_moment_app *app, struct gr_tov_coupled_ctx *ctx, dou
   printf("[AHCERT-ROOT] t=%.4f root_valid=%d R_AH=%.4f R_AH_areal=%.4f M_AH=%.4f (zero of sphere-averaged Theta_+)\n",
     t_curr, cert.root_valid, cert.root_R, cert.root_R_areal, 0.5 * cert.root_R_areal);
   fflush(stdout);
-  { extern void route1_fx_ah(double t, int valid, double R); route1_fx_ah(t_curr, cert.root_valid, cert.root_R); } // [FX]
+  if (cert.root_valid) { outah_R = cert.root_R; outah_t = t_curr; } // radius for the next [CONS-OUTAH] line
+  { extern void route1_fx_ah(double t, int valid, double R); route1_fx_ah(t_curr, cert.root_valid, cert.root_R); } // fluid excision: pass the certificate root to route 1
 }
 
 
@@ -2950,8 +2982,8 @@ ah_spherical_cert_diag(gkyl_moment_app *app, struct gr_tov_coupled_ctx *ctx, dou
 
 // [DYN] Mid-run dynamical-collapse trigger: at t >= GKYL_DYN_TRIGGER_TIME (default 2), apply a
 // Energy-preserving pressure depletion to the LIVE fluid state in r < R_core, once.
-// This turns a held/marginal star into an under-pressured one that then collapses -- the
-// "keep it in equilibrium, then trigger the collapse" story in a SINGLE run. Gated by GKYL_DYN_COLLAPSE.
+// This turns a held/marginal star into an under-pressured one that then collapses, in a single run.
+// Gated by GKYL_DYN_COLLAPSE.
 // Depletion fraction = GKYL_KDROP (default zero, a release-only control). WB is allowed during the hold phase and is
 // switched off at this same event before the released star evolves. Recovers primitives (C2P) at the live
 // metric, rescales rho to preserve either the fluid-frame ETK-91 energy density or, with
@@ -2975,7 +3007,7 @@ dyn_collapse_trigger_time(void)
   return t_trig;
 }
 
-static bool dyn_fired = false; // [FX] file scope so a restart can mark the trigger fired
+static bool dyn_fired = false; // file scope so a restart can mark the trigger fired
 
 static bool
 dyn_collapse_trigger(gkyl_moment_app *app, struct gr_tov_coupled_ctx *ctx, double t_curr)
@@ -3187,10 +3219,9 @@ main(int argc, char **argv)
 
   struct gr_tov_coupled_ctx ctx = create_ctx();
 
-  // A static KS TOV is not stationary under 1+log. Do not subtract its genuine
-  // gauge evolution as an equilibrium residual. Excision needs separate tests.
-  if (GKYL_COLLAPSE_INITIAL_KS || ctx.excision_threshold != 0.0) {
-    fprintf(stderr, "This equilibrium-corrected driver requires areal initial data and zero excision threshold.\n");
+  // Lapse excision is not part of this driver (route 1 refuses it; the fluid is excised inside the horizon).
+  if (ctx.excision_threshold != 0.0) {
+    fprintf(stderr, "This equilibrium-corrected driver requires a zero excision threshold.\n");
     gkyl_gr_spacetime_release(ctx.spacetime);
     gkyl_tov_solution_release(ctx.tov);
     return 1;
@@ -3199,6 +3230,13 @@ main(int argc, char **argv)
   int NX = APP_ARGS_CHOOSE(app_args.xcells[0], ctx.Nx);
   int NY = APP_ARGS_CHOOSE(app_args.xcells[1], ctx.Ny);
   int NZ = APP_ARGS_CHOOSE(app_args.xcells[2], ctx.Nz);
+  { // Band of the finals: NX/10 cells, sponge kappa = 0.75/dx (environment overrides win).
+    char v[64];
+    snprintf(v, sizeof v, "%d", NX/10);
+    if (setenv("GKYL_ROUTE1_BAND", v, 0) != 0) { perror("GKYL_ROUTE1_BAND"); return 1; }
+    snprintf(v, sizeof v, "%.17g", 0.75*NX/ctx.Lx);
+    if (setenv("GKYL_ROUTE1_BAND_SPONGE", v, 0) != 0) { perror("GKYL_ROUTE1_BAND_SPONGE"); return 1; }
+  }
 
   if (dyn_collapse_enabled() && !(isfinite(ctx.kdrop_delta) && ctx.kdrop_delta >= 0.0 && ctx.kdrop_delta < 1.0
       && isfinite(dyn_collapse_trigger_time()) && dyn_collapse_trigger_time() >= 0.0)) {
@@ -3225,8 +3263,7 @@ main(int argc, char **argv)
   ctx.fluid_eqn = gr_euler; // handle for the mid-run WB toggle (dyn_collapse_trigger)
 
   // Vacuum Einstein (Bona-Masso), evolved with wave propagation and coupled to the fluid.
-  // Spacetime-sector limiter is a driver choice. Keep runtime limiter sweeps in a diagnostic patch.
-  enum gkyl_wave_limiter st_limiter = GKYL_COLLAPSE_ST_LIMITER;
+  enum gkyl_wave_limiter st_limiter = GKYL_MONOTONIZED_CENTERED;
   printf("Spacetime limiter: %d (1=none,2=minmod,5=MC,8=EP)\n", (int) st_limiter);
 
   // This is the conformal collapse driver. Non-conformal comparisons should use a separate driver.
@@ -3376,7 +3413,7 @@ main(int argc, char **argv)
       gkyl_moment_app_release(app);
       gkyl_wv_eqn_release(gr_euler);
       gkyl_wv_eqn_release(vacuum_einstein);
-      gkyl_gr_tov_spacetime_free(&ctx.spacetime->ref_count);
+      gkyl_gr_spacetime_release(ctx.spacetime);
       gkyl_tov_solution_release(ctx.tov);
       gkyl_comm_release(comm);
       return 1;
@@ -3411,32 +3448,6 @@ main(int argc, char **argv)
     }
   }
 
-  // [FX-RESTART] GKYL_FX_RESTART_FRAME=N (this private build): after the t = 0 initial data and references above,
-  // read frame N of both species from the run directory (a copy of the original run's frame files), set the clock,
-  // mark the trigger fired (WB off, no remap). The Gamma-driver reference comes from GKYL_FX_DRIVER_REF_LOAD, the
-  // band speed from GKYL_ROUTE1_BAND_S; NewRad's evolved ghosts restart from the boundary fill.
-  if (getenv("GKYL_FX_RESTART_FRAME")) {
-    int rframe = atoi(getenv("GKYL_FX_RESTART_FRAME"));
-    struct gkyl_app_restart_status s0 = gkyl_moment_app_from_frame_species(app, 0, rframe);
-    // The library refuses a Gamma-driver spacetime restart because the activation reference is not in the frame;
-    // this build reloads it (GKYL_FX_DRIVER_REF_LOAD, required here), so the spacetime array is read directly.
-    if (!getenv("GKYL_FX_DRIVER_REF_LOAD")) { fprintf(stderr, "[FX-RESTART] needs GKYL_FX_DRIVER_REF_LOAD\n"); return 1; }
-    char sfn[256];
-    snprintf(sfn, sizeof sfn, "%s-%s_%d.gkyl", app->name, app->species[1].name, rframe);
-    struct gkyl_app_restart_status s1 = { .io_status = gkyl_comm_array_read(app->comm, &app->grid, &app->local,
-      app->species[1].fcurr, sfn), .frame = rframe, .stime = s0.stime };
-    if (s0.io_status != GKYL_ARRAY_RIO_SUCCESS || s1.io_status != GKYL_ARRAY_RIO_SUCCESS) {
-      fprintf(stderr, "[FX-RESTART] failed to read frame %d (status %d, %d)\n", rframe, s0.io_status, s1.io_status);
-      return 1;
-    }
-    t_curr = s0.stime; frame_curr = rframe; app->tcurr = t_curr;
-    for (int s = 0; s < 2; ++s) moment_species_apply_bc(app, t_curr, &app->species[s], app->species[s].fcurr);
-    dyn_fired = true;
-    if (ctx.fluid_eqn != NULL && !gkyl_gr_euler_wb_disabled(ctx.fluid_eqn)) gkyl_gr_euler_set_wb_disabled(ctx.fluid_eqn, true);
-    printf("[FX-RESTART] frame %d t=%.17g (fluid %.17g, spacetime %.17g): trigger marked fired, no remap, WB off\n",
-      rframe, t_curr, s0.stime, s1.stime);
-    fflush(stdout);
-  }
   if (!dyn_collapse_trigger(app,&ctx,t_curr)) {
     gkyl_moment_app_release(app);
     gkyl_wv_eqn_release(gr_euler);
@@ -3457,7 +3468,7 @@ main(int argc, char **argv)
     gkyl_moment_app_release(app);
     gkyl_wv_eqn_release(gr_euler);
     gkyl_wv_eqn_release(vacuum_einstein);
-    gkyl_gr_tov_spacetime_free(&ctx.spacetime->ref_count);
+    gkyl_gr_spacetime_release(ctx.spacetime);
     gkyl_tov_solution_release(ctx.tov);
     gkyl_comm_release(comm);
     return 0;
@@ -3565,7 +3576,7 @@ main(int argc, char **argv)
   gkyl_moment_app_release(app);
   gkyl_wv_eqn_release(gr_euler);
   gkyl_wv_eqn_release(vacuum_einstein);
-  gkyl_gr_tov_spacetime_free(&ctx.spacetime->ref_count);
+  gkyl_gr_spacetime_release(ctx.spacetime);
   gkyl_tov_solution_release(ctx.tov);
   gkyl_comm_release(comm);
 

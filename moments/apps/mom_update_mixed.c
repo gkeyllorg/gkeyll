@@ -393,7 +393,7 @@ spacetime_source_euler_stage(bool is_conformal, double excision_threshold,
 }
 
 // Integrate the spacetime source (gauge + optional frozen-fluid matter) over a half-step h, in place on the spacetime state array `f`, using SSP-RK3 with the per-cell forward-Euler stage above.
-// [SPACETIME WB] If wb_src != NULL, integrate (S(q) - S_eq) instead of S(q), where S_eq = wb_src is the
+// Spacetime well-balancing: if wb_src != NULL, integrate (S(q) - S_eq) instead of S(q), where S_eq = wb_src is the
 // frozen per-cell discrete source the gauge produces on the analytic KS-TOV equilibrium. The subtraction is
 // applied inside each SSP-RK3 Euler stage, so q_eq is an exact fixed point of the source update when S(q_eq)=S_eq.
 void
@@ -870,7 +870,7 @@ mixed_gr_euler_state_valid(gkyl_moment_app *app, const struct moment_species *fs
   while (gkyl_range_iter_next(&iter)) {
     long loc = gkyl_range_idx(&app->local_ext, iter.idx);
     const double *q = gkyl_array_cfetch(fsp->fcurr, loc);
-    if (route1_fx_masked(loc)) continue; // [FX] excised fluid cell
+    if (route1_fx_masked(loc)) continue; // excised fluid cell
 
     for (int m = 0; m < fsp->num_equations; ++m) {
       if (!isfinite(q[m])) {
@@ -904,7 +904,7 @@ mixed_gr_euler_state_valid(gkyl_moment_app *app, const struct moment_species *fs
           // fluxes and sources a static atmosphere there, and the stored state is not rewritten. Finiteness,
           // D > 0, det > 0 and E > 0 stay required in every cell.
           bool in_band = mixed_gr_euler_density_marker(fsp, q, sqrt(bad_det)) <= mixed_atm_band*rho_atm;
-          if (!(bad_cone > 0.0 || in_band)) { // [BARO] (route-1 build, R1_BARO): the recovery's own test (fallback or live atmosphere)
+          if (!(bad_cone > 0.0 || in_band)) { // barotropic C2P fallback: the recovery's own test (fallback or live atmosphere)
             extern bool gkyl_gr_euler_c2p_baro_handled(double gas_gamma, const double q[71]);
             in_band = gkyl_gr_euler_c2p_baro_handled(fsp->gr_euler_gas_gamma, q);
           }
@@ -1276,7 +1276,6 @@ mixed_restore_excised_fluid_cells(gkyl_moment_app *app, struct moment_species *f
 }
 
 
-#define ROUTE1_BARO // the route-1 build passed -DROUTE1_BARO (R1_BARO=1)
 #include "route1_step.h"
 
 // Take a single mixed-scheme time-step.
@@ -1344,6 +1343,15 @@ moment_update_mixed(gkyl_moment_app *app, double dt0)
   double st_max_dt = DBL_MAX;
   if (einstein_idx >= 0) {
     st_max_dt = moment_species_max_dt(app, &app->species[einstein_idx]);
+    if (route1_enabled()) { // step limit of the explicit Riemann + band dissipation (route1_step.h); off: DBL_MAX
+      double r = route1_riem_max_dt(app, &app->species[einstein_idx], app->species[einstein_idx].f[0]);
+      static int bound_said = 0;
+      if (r < st_max_dt && r < dt0 && !bound_said) {
+        gkyl_moment_app_cout(app, stderr, "[RIEM] t=%g step limit binds: dt %g -> %g (wave-speed step %g)\n", tcurr, dt0, r, st_max_dt);
+        bound_said = 1;
+      }
+      st_max_dt = fmin(st_max_dt, r);
+    }
   }
   double dt_use = fmin(dt0, st_max_dt);
 
@@ -1424,12 +1432,10 @@ moment_update_mixed(gkyl_moment_app *app, double dt0)
     const struct gkyl_array *fluid_f = coupled ? app->species[fluid_idx].fcurr : NULL;
     double gas_gamma = coupled ? app->species[fluid_idx].gr_euler_gas_gamma : 0.0;
 
-    // [SPACETIME WB] Well-balance the gauge/spacetime evolution against the frozen KS-TOV equilibrium: subtract
-    // the discrete source S_eq the gauge produces on the analytic equilibrium so the star's spacetime is held
-    // (the drift persists with the fluid frozen). S_eq is
-    // computed once before the fluid step from the pristine t=0 coupled equilibrium. Env
-    // GKYL_WB_SPACETIME; default off => NULL => bit-identical. Respects the collapse-stage WB-off switch
-    // (gkyl_gr_euler_wb_disabled).
+    // Spacetime well-balancing: well-balance the gauge/spacetime evolution against the frozen KS-TOV equilibrium by
+    // subtracting the discrete source S_eq the gauge produces on the analytic equilibrium, so the star's spacetime is
+    // held. S_eq is computed once before the fluid step from the pristine t=0 coupled equilibrium. Env
+    // GKYL_WB_SPACETIME; default off (NULL). Respects the collapse-stage WB-off switch (gkyl_gr_euler_wb_disabled).
     const struct gkyl_array *wb_src_pass = NULL;
     const struct gkyl_array *wb_eq_pass = NULL;
     struct gkyl_array *wb_trans_delta_pass = NULL;
@@ -1445,7 +1451,7 @@ moment_update_mixed(gkyl_moment_app *app, double dt0)
       wb_eq_pass = esp->spacetime_equilibrium;
     }
 
-    // [ROUTE1] method-of-lines SSP-RK3 spacetime step (route1_step.h); replaces the composition below.
+    // Route 1: method-of-lines SSP-RK3 spacetime step (route1_step.h); replaces the composition below.
     if (route1_enabled()) {
       if (!route1_step(app, esp, fluid_f, gas_gamma, tcurr, dt, wb_eq_pass, wb_src_pass)) {
         st.success = false;
