@@ -961,6 +961,76 @@ test_wv_geom_carry_frame(void)
   gkyl_wave_geom_release(wave_geom);
 }
 
+// Gnomonic pencil about the x axis: radius e^s along (1, u, v) / sqrt(1 + u^2 + v^2). The edges of
+// u and of v map to planes through the origin, which are not orthogonal to each other.
+static void
+gnomonic_mapc2p(double t, const double *xc, double *xp, void *ctx)
+{
+  double rad = exp(xc[0]) / sqrt(1.0 + (xc[1] * xc[1]) + (xc[2] * xc[2]));
+  xp[0] = rad;
+  xp[1] = rad * xc[1];
+  xp[2] = rad * xc[2];
+}
+
+// The geometry beyond the mirror edges of two directions whose planes are not orthogonal: the
+// records of the cells that are images of each other under u -> -u, or under v -> -v, hold the
+// same volume factor and the same area factors of the radial faces and of the faces of the other
+// angular direction, over the layers of cells beyond the edges of u and v too. With three cells
+// along u and v the nodes on the upper edges are not at the edge to the last bit: a node on an
+// edge is not beyond it, and takes no mirror image across the plane of that edge.
+static void
+test_wv_geom_mirror_planes(void)
+{
+  int num_cells[2] = {3, 4};
+  for (int n = 0; n < 2; ++n) {
+    int nu = num_cells[n];
+    double ds = 0.1, delta = 0.5 * nu * ds;
+    struct gkyl_rect_grid grid;
+    gkyl_rect_grid_init(
+      &grid, 3, (double[]){log(0.25), -delta, -delta},
+      (double[]){log(0.25) + (4 * ds), delta, delta}, (int[]){4, nu, nu}
+    );
+    struct gkyl_range range, range_ext, range_geom;
+    gkyl_create_grid_ranges(&grid, (int[]){2, 2, 2}, &range_ext, &range);
+    gkyl_range_init(
+      &range_geom, 3, range_ext.lower,
+      (int[]){range_ext.upper[0] + 1, range_ext.upper[1] + 1, range_ext.upper[2] + 1}
+    );
+    struct gkyl_wave_geom_inp inp = {
+      .grid = &grid,
+      .range = &range_geom,
+      .mapc2p = gnomonic_mapc2p,
+      .is_mirror_edge = {{false, false}, {true, true}, {true, true}},
+    };
+    struct gkyl_wave_geom *geom = gkyl_wave_geom_inew(&inp);
+
+    double asym = 0.0;
+    struct gkyl_range_iter iter;
+    gkyl_range_iter_init(&iter, &range_geom);
+    while (gkyl_range_iter_next(&iter)) {
+      if (iter.idx[0] < range.lower[0] || iter.idx[0] > range.upper[0]) {
+        continue;
+      }
+      const struct gkyl_wave_cell_geom *cg = gkyl_wave_geom_get(geom, iter.idx);
+      for (int d = 1; d < 3; ++d) {
+        int image[3] = {iter.idx[0], iter.idx[1], iter.idx[2]};
+        image[d] = nu + 1 - iter.idx[d];
+        if (image[d] < range_geom.lower[d]) {
+          continue;
+        }
+        const struct gkyl_wave_cell_geom *cg_image = gkyl_wave_geom_get(geom, image);
+        int other = 3 - d;
+        asym = fmax(asym, fabs(cg->kappa - cg_image->kappa) / cg->kappa);
+        asym = fmax(asym, fabs(cg->lenr[0] - cg_image->lenr[0]) / cg->lenr[0]);
+        asym = fmax(asym, fabs(cg->lenr[other] - cg_image->lenr[other]) / cg->lenr[other]);
+      }
+    }
+    TEST_CHECK(asym < 1.0e-13);
+    TEST_MSG("%d cells: records of image cells differ by %g", nu, asym);
+    gkyl_wave_geom_release(geom);
+  }
+}
+
 TEST_LIST = {
   {"wv_geom_1d_1_ho", test_wv_geom_1d_1_ho},
   {"wv_geom_1d_2_ho", test_wv_geom_1d_2_ho},
@@ -974,6 +1044,7 @@ TEST_LIST = {
   {"wv_geom_dg_geom_frames", test_wv_geom_dg_geom_frames},
   {"wv_geom_face_frame", test_wv_geom_face_frame},
   {"wv_geom_carry_frame", test_wv_geom_carry_frame},
+  {"wv_geom_mirror_planes", test_wv_geom_mirror_planes},
 #ifdef GKYL_HAVE_CUDA
   {"wv_geom_3d_dev", test_wv_geom_3d_dev},
 #endif

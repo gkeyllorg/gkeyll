@@ -34,6 +34,10 @@ struct wave_geom_mirror_map {
   void *ctx; // Context of the mapping.
   bool is_mirror_edge[GKYL_MAX_CDIM][2]; // Mirror edges (lower, upper) of each direction.
   double edge[GKYL_MAX_CDIM][2]; // Computational coordinate of the edges of each direction.
+  // Distance beyond an edge, in the computational coordinate, from which a point is beyond it: a
+  // quarter of a cell. The nodes of the grid on an edge are within round-off of it, and the nodes
+  // and the centres of the cells and faces beyond it are half a cell or more away.
+  double margin[GKYL_MAX_CDIM];
   struct gkyl_vec3 point[GKYL_MAX_CDIM][2]; // A point of the plane of each mirror edge.
   struct gkyl_vec3 normal[GKYL_MAX_CDIM][2]; // Unit normal of the plane of each mirror edge.
 };
@@ -47,13 +51,20 @@ wave_geom_mirror_mapc2p(double t, const double *xc, double *xp, void *ctx)
   double xin[GKYL_MAX_CDIM] = {0.0};
   bool is_beyond[GKYL_MAX_CDIM][2];
   for (int d = 0; d < ndim; ++d) {
-    is_beyond[d][0] = mm->is_mirror_edge[d][0] && xc[d] < mm->edge[d][0];
-    is_beyond[d][1] = mm->is_mirror_edge[d][1] && xc[d] > mm->edge[d][1];
+    is_beyond[d][0] = mm->is_mirror_edge[d][0] && xc[d] < mm->edge[d][0] - mm->margin[d];
+    is_beyond[d][1] = mm->is_mirror_edge[d][1] && xc[d] > mm->edge[d][1] + mm->margin[d];
     xin[d] = xc[d];
     for (int e = 0; e < 2; ++e) {
       if (is_beyond[d][e]) {
         xin[d] = 2.0 * mm->edge[d][e] - xc[d];
       }
+    }
+    // A point within round-off of a mirror edge is on it.
+    if (mm->is_mirror_edge[d][0]) {
+      xin[d] = fmax(xin[d], mm->edge[d][0]);
+    }
+    if (mm->is_mirror_edge[d][1]) {
+      xin[d] = fmin(xin[d], mm->edge[d][1]);
     }
   }
   mm->mapc2p(t, xin, xp, mm->ctx);
@@ -87,6 +98,7 @@ wave_geom_mirror_map_init(struct wave_geom_mirror_map *mm, const struct gkyl_wav
   for (int d = 0; d < ndim; ++d) {
     mm->edge[d][0] = grid->lower[d];
     mm->edge[d][1] = grid->upper[d];
+    mm->margin[d] = 0.25 * grid->dx[d];
     mm->is_mirror_edge[d][0] = inp->is_mirror_edge[d][0];
     mm->is_mirror_edge[d][1] = inp->is_mirror_edge[d][1];
   }
