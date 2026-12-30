@@ -85,6 +85,7 @@ gkyl_wv_sr_ultra_rel_euler_inew(const struct gkyl_wv_sr_ultra_rel_euler_inp *inp
   sr_ultra_rel_euler->eqn.joint_limiter_func = 0;
   sr_ultra_rel_euler->eqn.limiter_weights_func = 0;
   sr_ultra_rel_euler->eqn.flux_jac_vec_func = 0;
+  sr_ultra_rel_euler->eqn.sweep_corr_func = 0;
   sr_ultra_rel_euler->eqn.char_parts_func = sr_ultra_rel_euler_char_parts;
   sr_ultra_rel_euler->eqn.has_char_waves = inp->rp_type == WV_SR_ULTRA_REL_EULER_RP_HLLC;
   sr_ultra_rel_euler->eqn.ref_count = gkyl_ref_count_init(gkyl_wv_sr_ultra_rel_euler_free);

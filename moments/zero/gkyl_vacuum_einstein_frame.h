@@ -12,12 +12,14 @@
 // (46-48), V_i (49-51), beta^i (52-54), B_k^i (55 + 3 k + i)]: the spatial metric, the lapse, the
 // extrinsic curvature in York's sign, half the derivatives of the metric, the derivatives of the
 // logarithm of the lapse, the auxiliary vector, the shift and half the derivatives of the shift.
-// The metric, the lapse and the shift have no flux, nor has B_k^i under the held shift, and the
-// flux through the face is the flux along the first coordinate. The Riemann solvers split the jump
-// of two states into waves that move with their speeds; the fluctuations are the waves times the
-// negative (amdq) or positive (apdq) parts of their speeds. A state whose lapse is below the
-// excision threshold, or zero, is excised: it has no flux, and a face with an excised state carries
-// no waves.
+// The metric, the lapse and the shift have no flux, nor has B_k^i under the held shift: the metric,
+// the lapse and, under the Gamma-driver, the shift are advected along the shift, beta^k d_k, by
+// the waves (gkyl_vacuum_einstein_frame_face_fluxes), and the held shift and B_k^i under it do not
+// change. The flux through the face is the flux along the first coordinate. The Riemann solvers
+// split the jump of two states into waves that move with their speeds; the fluctuations are the
+// waves times the negative (amdq) or positive (apdq) parts of their speeds. A state whose lapse is
+// below the excision threshold, or zero, is excised: it has no flux, and a face with an excised
+// state carries no waves.
 //
 // Under the Z4 evolution (GKYL_Z4_EVOLUTION, Bona et al. (2003), Phys. Rev. D 67, 104005) the state
 // has a 65th component, Theta (64), the normal component of the Z4 vector, and V_i stands for
@@ -1193,8 +1195,39 @@ gkyl_vacuum_einstein_frame_rot_to_global(
 }
 
 /**
+ * Fluxes of the two states of a face, for the jump across it. The metric, the lapse and, under
+ * the Gamma-driver, the shift are advected along the shift without a flux, by beta^n d_n q: in
+ * their rows the jump is the advection speed at the average normal shift of the two states times
+ * the jump of the state, -beta^n (q_r - q_l), which the flux of the right state takes.
+ *
+ * @param par Parameters of the system.
+ * @param ql Left state in the frame.
+ * @param qr Right state in the frame.
+ * @param fl On output, the flux of the left state.
+ * @param fr On output, the flux of the right state with the jump of the advected rows.
+ */
+GKYL_CU_DH static inline void
+gkyl_vacuum_einstein_frame_face_fluxes(
+  const struct gkyl_vacuum_einstein_frame_par *par, const double *ql, const double *qr, double *fl,
+  double *fr
+)
+{
+  gkyl_vacuum_einstein_frame_flux(par, ql, fl);
+  gkyl_vacuum_einstein_frame_flux(par, qr, fr);
+  double shift_n = 0.5 * (ql[52] + qr[52]);
+  for (int m = 0; m < 10; m++) {
+    fr[m] = fl[m] - shift_n * (qr[m] - ql[m]);
+  }
+  int num_shift = par->shift_condition == GKYL_GAMMA_DRIVER_SHIFT ? 3 : 0;
+  for (int m = 52; m < 52 + num_shift; m++) {
+    fr[m] = fl[m] - shift_n * (qr[m] - ql[m]);
+  }
+}
+
+/**
  * Waves and speeds of the Lax flux: two waves that move with -+ the largest speed of the two
- * states along the normal; zero waves if a state is excised.
+ * states along the normal, from the jump of the fluxes of
+ * gkyl_vacuum_einstein_frame_face_fluxes; zero waves if a state is excised.
  *
  * @param par Parameters of the system.
  * @param ql Left state in the frame.
@@ -1222,8 +1255,7 @@ gkyl_vacuum_einstein_frame_lax_waves(
   double *w0 = &waves[0], *w1 = &waves[meqn];
   if (!in_excision_region_l && !in_excision_region_r) {
     double fl[GKYL_VACUUM_EINSTEIN_FRAME_MAX_EQN], fr[GKYL_VACUUM_EINSTEIN_FRAME_MAX_EQN];
-    gkyl_vacuum_einstein_frame_flux(par, ql, fl);
-    gkyl_vacuum_einstein_frame_flux(par, qr, fr);
+    gkyl_vacuum_einstein_frame_face_fluxes(par, ql, qr, fl, fr);
 
     for (int i = 0; i < meqn; i++) {
       w0[i] = 0.5 * ((qr[i] - ql[i]) - (fr[i] - fl[i]) / amax);
@@ -1245,7 +1277,8 @@ gkyl_vacuum_einstein_frame_lax_waves(
 /**
  * Waves and speeds of the HLL flux: two waves that move with the smallest and the largest
  * characteristic speed of the two states along the normal, bounded by zero, and the middle state
- * that conserves the flux; zero waves and speeds if a state is excised.
+ * from the jump of the fluxes of gkyl_vacuum_einstein_frame_face_fluxes; zero waves and speeds if
+ * a state is excised.
  *
  * @param par Parameters of the system.
  * @param ql Left state in the frame.
@@ -1304,8 +1337,7 @@ gkyl_vacuum_einstein_frame_hll_waves(
     gkyl_vacuum_einstein_frame_inv_spatial_metric(qr, inv_spatial_metric_r);
 
     double fl[GKYL_VACUUM_EINSTEIN_FRAME_MAX_EQN], fr[GKYL_VACUUM_EINSTEIN_FRAME_MAX_EQN];
-    gkyl_vacuum_einstein_frame_flux(par, ql, fl);
-    gkyl_vacuum_einstein_frame_flux(par, qr, fr);
+    gkyl_vacuum_einstein_frame_face_fluxes(par, ql, qr, fl, fr);
 
     double shift_mode_mu_l = 0.0, shift_mode_mu_r = 0.0;
     if (shift_condition == GKYL_GAMMA_DRIVER_SHIFT) {
@@ -1375,7 +1407,8 @@ gkyl_vacuum_einstein_frame_qfluct(
 }
 
 /**
- * Jump of the flux between two states in the frame, zero if a state is excised.
+ * Jump of the flux between two states in the frame (that of the fluxes of
+ * gkyl_vacuum_einstein_frame_face_fluxes), zero if a state is excised.
  *
  * @param par Parameters of the system.
  * @param ql Left state in the frame.
@@ -1397,8 +1430,7 @@ gkyl_vacuum_einstein_frame_flux_jump(
 
   if (!in_excision_region_l && !in_excision_region_r) {
     double fr[GKYL_VACUUM_EINSTEIN_FRAME_MAX_EQN], fl[GKYL_VACUUM_EINSTEIN_FRAME_MAX_EQN];
-    gkyl_vacuum_einstein_frame_flux(par, ql, fl);
-    gkyl_vacuum_einstein_frame_flux(par, qr, fr);
+    gkyl_vacuum_einstein_frame_face_fluxes(par, ql, qr, fl, fr);
 
     for (int m = 0; m < meqn; m++) {
       flux_jump[m] = fr[m] - fl[m];
@@ -1441,8 +1473,9 @@ gkyl_vacuum_einstein_frame_flux_jump(
 //     V_1, V_2 and A_0 - f (D_000 + D_011 + D_022) (held shift);
 //
 // f the slicing function (1 harmonic, 2 / alpha 1+log) and mu = c f alpha^2. The metric, the lapse
-// and the shift (and B under the held shift) are amplitudes of their own, of speed 0. The
-// amplitudes of a vector are, in order:
+// and the shift (and B under the held shift) are amplitudes of their own: the metric and the lapse
+// move at -beta^x, as does the shift under the Gamma-driver; the held shift and B under it do not
+// move. The amplitudes of a vector are, in order:
 //
 //   0-12: the metric (9 components), the lapse and the shift;
 //   13-20: light at the lower speed (the five symmetric fields, then ab = 01, 02, 12);
@@ -1582,8 +1615,13 @@ gkyl_vacuum_einstein_frame_char_speeds(const struct gkyl_vacuum_einstein_frame_e
   double adv = -eig->shift_n, len = eig->norm_len;
   double light = len * eig->lapse, gauge = len * eig->lapse * eig->sqrt_slicing_func;
   double shift = len * eig->sqrt_mu;
-  for (int m = 0; m < 13; m++) {
-    s[m] = 0.0;
+  // The metric and the lapse are advected along the shift, and so is the shift under the
+  // Gamma-driver; the held shift does not move.
+  for (int m = 0; m < 10; m++) {
+    s[m] = adv;
+  }
+  for (int m = 10; m < 13; m++) {
+    s[m] = eig->gamma_driver ? adv : 0.0;
   }
   for (int m = 13; m < 21; m++) {
     s[m] = adv - light;
@@ -1624,8 +1662,9 @@ gkyl_vacuum_einstein_frame_char_speeds(const struct gkyl_vacuum_einstein_frame_e
 
 /**
  * Family of a characteristic amplitude (in the order of gkyl_vacuum_einstein_frame_char_amp): 0
- * the metric, lapse and shift (and B under the held shift), 1 advected, 2 and 3 light at the lower
- * and the higher speed, 4 and 5 gauge, 6 and 7 shift (Gamma-driver).
+ * the shift and B under the held shift (speed 0), 1 the advected derivative fields, 2 and 3 light
+ * at the lower and the higher speed, 4 and 5 gauge, 6 and 7 shift (Gamma-driver), 8 the metric and
+ * the lapse and 9 the shift under the Gamma-driver (8 and 9 advected at the speed of family 1).
  *
  * @param gamma_driver Whether the shift is the Gamma-driver.
  * @param z4 Whether the evolution is Z4 (the energy pair Theta -+ V_(0) in the light families).
@@ -1640,8 +1679,10 @@ gkyl_vacuum_einstein_frame_char_family(bool gamma_driver, bool z4, int m)
   } else if (z4 && m == 64) {
     return 3;
   }
-  if (m < 13) {
-    return 0;
+  if (m < 10) {
+    return 8;
+  } else if (m < 13) {
+    return gamma_driver ? 9 : 0;
   } else if (m < 21) {
     return 2;
   } else if (m == 21) {
@@ -2060,20 +2101,25 @@ gkyl_vacuum_einstein_frame_char_recomp(
 /**
  * Waves and speeds of the Roe flux: the characteristic decomposition of the jump at the average
  * of the metric, the lapse and the shift of the two states (gkyl_vacuum_einstein_frame_eig_avg),
- * in eight waves, one per family (gkyl_vacuum_einstein_frame_char_family: the metric, lapse and
- * shift at speed 0, advected, light, gauge and shift, the last two zero under the held shift), and
- * two correction waves at -+ S, S the largest speed of the two states and of the average. With the
- * coefficients frozen the eight waves times their speeds give the jump of the flux less a
- * residual r, which comes from the change of the metric, the lapse and the shift across the face
- * at fixed K, D, A, V (and B). The correction waves are (t / S^2 -+ r / S) / 2, with t = A r and A
- * the frozen Jacobian, and t / S^2 is taken from the first wave: the ten waves sum to the jump,
- * their speeds times them to the jump of the flux, and their squared speeds times them to A times
- * the jump of the flux. Zero waves and speeds if a state is excised.
+ * in ten waves, one per family (gkyl_vacuum_einstein_frame_char_family), and two correction waves
+ * at -+ S, S the largest speed of the two states and of the average. The waves are, in order: the
+ * families 0 to 7 (speed 0, advected derivative fields, light, gauge and shift, the last two zero
+ * under the held shift), the two correction waves (8 and 9), the jump of the metric and of the
+ * lapse (10) and the jump of the shift under the Gamma-driver (11, zero under the held shift),
+ * both at the advection speed. With the coefficients frozen the waves of the families times their
+ * speeds give the jump of the flux (gkyl_vacuum_einstein_frame_face_fluxes) less a residual r,
+ * which comes from the change of the metric, the lapse and the shift across the face at fixed K,
+ * D, A, V (and B). The correction waves are (t / S^2 -+ r / S) / 2 and t / S^2 is taken from the
+ * first wave, with t = A r + a F_b (delta b): A the frozen Jacobian, b the advected variables, a
+ * their advection speed and F_b (delta b) the change of the flux of the other variables with b
+ * across the face. The twelve waves sum to the jump, their speeds times them to the jump of the
+ * flux, and their squared speeds times them to the rate of change of the jump of the flux. Zero
+ * waves and speeds if a state is excised.
  *
  * @param par Parameters of the system.
  * @param ql Left state in the frame.
  * @param qr Right state in the frame.
- * @param waves On output, the ten waves (gkyl_vacuum_einstein_frame_num_equations components
+ * @param waves On output, the twelve waves (gkyl_vacuum_einstein_frame_num_equations components
  *   each).
  * @param s On output, their speeds.
  * @return Largest absolute speed.
@@ -2085,7 +2131,7 @@ gkyl_vacuum_einstein_frame_roe_waves(
 )
 {
   int meqn = gkyl_vacuum_einstein_frame_num_equations(par);
-  for (int p = 0; p < 10; p++) {
+  for (int p = 0; p < 12; p++) {
     s[p] = 0.0;
     for (int m = 0; m < meqn; m++) {
       waves[meqn * p + m] = 0.0;
@@ -2108,10 +2154,12 @@ gkyl_vacuum_einstein_frame_roe_waves(
   gkyl_vacuum_einstein_frame_char_speeds(&eig, speeds);
 
   // One wave per family, and its speed.
-  for (int p = 0; p < 8; p++) {
+  const int family_wave[10] = {0, 1, 2, 3, 4, 5, 6, 7, 10, 11};
+  for (int f = 0; f < 10; f++) {
+    int p = family_wave[f];
     double amp_p[GKYL_VACUUM_EINSTEIN_FRAME_MAX_EQN];
     for (int m = 0; m < meqn; m++) {
-      bool in_family = gkyl_vacuum_einstein_frame_char_family(eig.gamma_driver, eig.z4, m) == p;
+      bool in_family = gkyl_vacuum_einstein_frame_char_family(eig.gamma_driver, eig.z4, m) == f;
       amp_p[m] = in_family ? amp[m] : 0.0;
       if (in_family) {
         s[p] = speeds[m];
@@ -2124,11 +2172,10 @@ gkyl_vacuum_einstein_frame_roe_waves(
   double fl[GKYL_VACUUM_EINSTEIN_FRAME_MAX_EQN], fr[GKYL_VACUUM_EINSTEIN_FRAME_MAX_EQN],
     resid[GKYL_VACUUM_EINSTEIN_FRAME_MAX_EQN], amp_resid[GKYL_VACUUM_EINSTEIN_FRAME_MAX_EQN],
     jac_resid[GKYL_VACUUM_EINSTEIN_FRAME_MAX_EQN];
-  gkyl_vacuum_einstein_frame_flux(par, ql, fl);
-  gkyl_vacuum_einstein_frame_flux(par, qr, fr);
+  gkyl_vacuum_einstein_frame_face_fluxes(par, ql, qr, fl, fr);
   for (int m = 0; m < meqn; m++) {
     resid[m] = fr[m] - fl[m];
-    for (int p = 0; p < 8; p++) {
+    for (int p = 0; p < 12; p++) {
       resid[m] -= s[p] * waves[meqn * p + m];
     }
   }
@@ -2137,6 +2184,30 @@ gkyl_vacuum_einstein_frame_roe_waves(
     amp_resid[m] *= speeds[m];
   }
   gkyl_vacuum_einstein_frame_char_recomp(&eig, amp_resid, jac_resid);
+
+  // The change of the flux of the other variables with the advected ones across the face, times
+  // their advection speed: the flux at the average of the two states with the advected variables
+  // of either side (the rows of the advected variables have no flux).
+  double qbl[GKYL_VACUUM_EINSTEIN_FRAME_MAX_EQN], qbr[GKYL_VACUUM_EINSTEIN_FRAME_MAX_EQN],
+    fbl[GKYL_VACUUM_EINSTEIN_FRAME_MAX_EQN], fbr[GKYL_VACUUM_EINSTEIN_FRAME_MAX_EQN];
+  for (int m = 0; m < meqn; m++) {
+    qbl[m] = 0.5 * (ql[m] + qr[m]);
+    qbr[m] = qbl[m];
+  }
+  for (int m = 0; m < 10; m++) {
+    qbl[m] = ql[m];
+    qbr[m] = qr[m];
+  }
+  int num_shift = eig.gamma_driver ? 3 : 0;
+  for (int m = 52; m < 52 + num_shift; m++) {
+    qbl[m] = ql[m];
+    qbr[m] = qr[m];
+  }
+  gkyl_vacuum_einstein_frame_flux(par, qbl, fbl);
+  gkyl_vacuum_einstein_frame_flux(par, qbr, fbr);
+  for (int m = 10; m < meqn; m++) {
+    jac_resid[m] -= eig.shift_n * (fbr[m] - fbl[m]);
+  }
 
   // Largest speed of the two states and of the average.
   double avg[GKYL_VACUUM_EINSTEIN_FRAME_MAX_EQN] = {0.0};
@@ -2168,7 +2239,7 @@ gkyl_vacuum_einstein_frame_roe_waves(
 }
 
 /**
- * Fluctuations of the ten waves of the Roe flux.
+ * Fluctuations of the twelve waves of the Roe flux.
  *
  * @param meqn Number of components (gkyl_vacuum_einstein_frame_num_equations).
  * @param waves Waves (meqn components each).
@@ -2185,7 +2256,7 @@ gkyl_vacuum_einstein_frame_roe_qfluct(
     amdq[m] = 0.0;
     apdq[m] = 0.0;
   }
-  for (int p = 0; p < 10; p++) {
+  for (int p = 0; p < 12; p++) {
     double sm = fmin(0.0, s[p]), sp = fmax(0.0, s[p]);
     for (int m = 0; m < meqn; m++) {
       amdq[m] += sm * waves[meqn * p + m];

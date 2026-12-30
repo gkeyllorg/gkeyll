@@ -1987,6 +1987,7 @@ moment_spacetime_lw_new(lua_State *L)
   const char *rp_str = glua_tbl_get_string(L, "rpType", "hll");
   mom_spacetime.rp_type =
     gkyl_search_str_int_pair_by_str(vacuum_einstein_rp_type, rp_str, WV_VACUUM_EINSTEIN_RP_HLL);
+  mom_spacetime.use_joint_limiter = glua_tbl_get_bool(L, "useJointLimiter", false);
 
   mom_spacetime.limiter = glua_tbl_get_integer(L, "limiter", GKYL_MONOTONIZED_CENTERED);
   mom_spacetime.force_low_order_flux = glua_tbl_get_bool(L, "forceLowOrderFlux", false);

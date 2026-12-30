@@ -29,6 +29,10 @@ struct gkyl_wv_vacuum_einstein_inp {
   double z4_kappa2;
 
   enum gkyl_wv_vacuum_einstein_rp rp_type; // Type of Riemann-solver to use.
+  // Whether a solver limits the waves of the Roe flux jointly, with one factor per variable
+  // (gamma_ij, alpha, K_ij, D_kij, A_k, V_i, beta^i, B_k^i, Theta) for every wave, instead of one
+  // by one (default).
+  bool use_joint_limiter;
   bool use_gpu; // Whether the wave equation object is on the host (false) or the device (true).
 };
 

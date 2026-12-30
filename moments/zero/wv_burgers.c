@@ -322,6 +322,7 @@ gkyl_wv_burgers_inew(const struct gkyl_wv_burgers_inp *inp)
   burgers->eqn.joint_limiter_func = 0;
   burgers->eqn.limiter_weights_func = 0;
   burgers->eqn.flux_jac_vec_func = 0;
+  burgers->eqn.sweep_corr_func = 0;
   burgers->eqn.char_parts_func = 0;
   burgers->eqn.has_char_waves = false;
   burgers->eqn.ref_count = gkyl_ref_count_init(gkyl_burgers_free);

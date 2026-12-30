@@ -99,9 +99,10 @@ test_joint_limiter_low_order(void)
       .spacetime_slicing = GKYL_1PLUSLOG_SLICING,
       .spacetime_evolution = GKYL_EINSTEIN_EVOLUTION,
       .rp_type = rp_types[r],
+      .use_joint_limiter = true,
     });
   }
-  TEST_CHECK(eqn[0]->num_waves == 10 && eqn[0]->joint_limiter_func != 0);
+  TEST_CHECK(eqn[0]->num_waves == 12 && eqn[0]->joint_limiter_func != 0);
   eqn[1]->joint_limiter_func = einstein_vars_limiter;
   for (int r = 0; r < 2; ++r) {
     slvr[r] = gkyl_wave_prop_new(&(struct gkyl_wave_prop_inp){

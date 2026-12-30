@@ -449,6 +449,7 @@ iso_euler_set_funcs(struct gkyl_wv_eqn *eqn, enum gkyl_wv_iso_euler_rp rp_type)
   eqn->joint_limiter_func = 0;
   eqn->limiter_weights_func = 0;
   eqn->flux_jac_vec_func = 0;
+  eqn->sweep_corr_func = 0;
   eqn->char_parts_func = iso_euler_char_parts;
   eqn->has_char_waves = rp_type == WV_ISO_EULER_RP_ROE;
 }

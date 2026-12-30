@@ -2466,6 +2466,7 @@ gkyl_wv_gr_twofluid_inew(const struct gkyl_wv_gr_twofluid_inp *inp)
   gr_twofluid->eqn.joint_limiter_func = 0;
   gr_twofluid->eqn.limiter_weights_func = 0;
   gr_twofluid->eqn.flux_jac_vec_func = 0;
+  gr_twofluid->eqn.sweep_corr_func = 0;
   gr_twofluid->eqn.char_parts_func = 0;
   gr_twofluid->eqn.has_char_waves = false;
   gr_twofluid->eqn.ref_count = gkyl_ref_count_init(gkyl_gr_twofluid_free);

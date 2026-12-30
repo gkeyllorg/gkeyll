@@ -476,6 +476,7 @@ gkyl_wv_euler_rgfm_inew(const struct gkyl_wv_euler_rgfm_inp *inp)
   euler_rgfm->eqn.joint_limiter_func = 0;
   euler_rgfm->eqn.limiter_weights_func = 0;
   euler_rgfm->eqn.flux_jac_vec_func = 0;
+  euler_rgfm->eqn.sweep_corr_func = 0;
   euler_rgfm->eqn.char_parts_func = 0;
   euler_rgfm->eqn.has_char_waves = false;
   euler_rgfm->eqn.ref_count = gkyl_ref_count_init(gkyl_euler_rgfm_free);

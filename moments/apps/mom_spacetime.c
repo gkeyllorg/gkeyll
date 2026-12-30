@@ -53,6 +53,7 @@ moment_spacetime_equation_new(const struct gkyl_moment_spacetime *mom_st)
     .z4_kappa1 = mom_st->z4_kappa1,
     .z4_kappa2 = mom_st->z4_kappa2,
     .rp_type = mom_st->rp_type,
+    .use_joint_limiter = mom_st->use_joint_limiter,
     .use_gpu = false,
   });
 }
@@ -201,12 +202,13 @@ moment_spacetime_init(
                         mom_st->spacetime_evolution || mom_st->shift_condition ||
                         mom_st->shift_driver_c != 0.0 || mom_st->shift_driver_eta != 0.0 ||
                         mom_st->z4_kappa1 != 0.0 || mom_st->z4_kappa2 != 0.0 ||
-                        mom_st->use_conformal || mom_st->rp_type;
+                        mom_st->use_conformal || mom_st->rp_type || mom_st->use_joint_limiter;
     if (has_equation || mom_st->init || mom_st->proj_id != GKYL_PROJ_FUNC) {
       gkyl_exit("moment_spacetime: the equation object (excision_threshold, spacetime_slicing, "
                 "spacetime_evolution, shift_condition, shift_driver_c, shift_driver_eta, "
                 "z4_kappa1, z4_kappa2, "
-                "use_conformal, rp_type) and the initial condition of a spacetime are those of an "
+                "use_conformal, rp_type, use_joint_limiter) and the initial condition of a "
+                "spacetime are those of an "
                 "evolved spacetime (spacetime.evolve).");
     }
     st->metric = mom_st->metric ? gkyl_gr_spacetime_acquire(mom_st->metric) : 0;

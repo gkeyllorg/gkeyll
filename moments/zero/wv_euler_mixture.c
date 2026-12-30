@@ -648,6 +648,7 @@ gkyl_wv_euler_mixture_inew(const struct gkyl_wv_euler_mixture_inp *inp)
   euler_mixture->eqn.joint_limiter_func = 0;
   euler_mixture->eqn.limiter_weights_func = 0;
   euler_mixture->eqn.flux_jac_vec_func = 0;
+  euler_mixture->eqn.sweep_corr_func = 0;
   euler_mixture->eqn.char_parts_func = 0;
   euler_mixture->eqn.has_char_waves = false;
   euler_mixture->eqn.ref_count = gkyl_ref_count_init(gkyl_euler_mixture_free);

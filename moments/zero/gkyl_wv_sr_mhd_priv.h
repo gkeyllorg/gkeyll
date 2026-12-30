@@ -343,6 +343,7 @@ wv_sr_mhd_set_funcs(struct wv_sr_mhd *sr)
   sr->eqn.joint_limiter_func = 0;
   sr->eqn.limiter_weights_func = 0;
   sr->eqn.flux_jac_vec_func = sr_mhd_flux_jac_vec;
+  sr->eqn.sweep_corr_func = 0;
   sr->eqn.char_parts_func = 0;
   sr->eqn.has_char_waves = false;
 }

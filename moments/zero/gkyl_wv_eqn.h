@@ -134,6 +134,13 @@ typedef void (*wv_flux_jac_vec_t)(
   const struct gkyl_wv_eqn *eqn, const double *qlocal, const double *vlocal, double *out
 );
 
+// Function to correct a cell after a sweep of a solver along a grid direction, over the step dt:
+// it adds to the state of the cell after the sweep, qout, the terms of second order in dt that the
+// waves of the sweep do not hold, from the state of the cell before the sweep, qin.
+typedef void (*wv_sweep_corr_t)(
+  const struct gkyl_wv_eqn *eqn, int dir, double dt, const double *qin, double *qout
+);
+
 struct gkyl_wv_eqn {
   enum gkyl_eqn_type type; // Equation type
   int num_equations; // number of equations in system
@@ -186,6 +193,8 @@ struct gkyl_wv_eqn {
   // char_parts_func, which gkyl_wv_eqn_char_jac_vec serves. A solver does not limit the parts of
   // such an equation as waves of its flux.
   wv_flux_jac_vec_t flux_jac_vec_func;
+  // Optional (0 for none). Correction of a cell after each sweep of a solver (wv_sweep_corr_t).
+  wv_sweep_corr_t sweep_corr_func;
   // Whether the waves of the Riemann solver are those of the characteristic fields (Roe, HLLC),
   // whose second moment, the sum of s^2 W, is the Jacobian of the flux times their fluctuation to
   // second order in the jump. For an equation without a flux function, a solver adds the terms of

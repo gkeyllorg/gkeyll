@@ -1349,6 +1349,21 @@ wave_prop_update_slice(
   }
   wv->geom_cell_corr(wv, dir, dtdx, idx, update_range, &slice_range, phi, qin, qout);
 
+  // Correction of the cells after the sweep, for an equation that has one (sweep_corr_func): no
+  // cells otherwise. A masked cell takes none.
+  int sweep_corr_up = wv->equation->sweep_corr_func ? upidx_c : loidx_c - 1;
+  for (int i = loidx_c; i <= sweep_corr_up; ++i) {
+    idxl[dir] = i;
+    long lidx = gkyl_range_idx(update_range, idxl);
+    const double *phic = gkyl_array_cfetch(phi, lidx);
+    if (phic[0] > 0.0) {
+      wv->equation->sweep_corr_func(
+        wv->equation, dir, dtdx * wv->grid.dx[dir], gkyl_array_cfetch(qin, lidx),
+        gkyl_array_fetch(qout, lidx)
+      );
+    }
+  }
+
   // Flag the cells that left the invariant domain (a masked cell holds no state).
   if (wv->check_inv_domain) {
     for (int i = loidx_c; i <= upidx_c; ++i) {

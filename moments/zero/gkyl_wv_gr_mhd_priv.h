@@ -741,6 +741,7 @@ wv_gr_mhd_set_funcs(struct wv_gr_mhd *gr)
   eqn->joint_limiter_func = gr->rp_type == WV_GR_MHD_RP_LAX ? gr_mhd_lax_limiter : 0;
   eqn->limiter_weights_func = 0;
   eqn->flux_jac_vec_func = gr_mhd_flux_jac_vec;
+  eqn->sweep_corr_func = 0;
   eqn->char_parts_func = 0;
   eqn->has_char_waves = false;
 }

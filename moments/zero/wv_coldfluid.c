@@ -265,6 +265,7 @@ gkyl_wv_coldfluid_new(void)
   coldfluid->eqn.joint_limiter_func = 0;
   coldfluid->eqn.limiter_weights_func = 0;
   coldfluid->eqn.flux_jac_vec_func = 0;
+  coldfluid->eqn.sweep_corr_func = 0;
   coldfluid->eqn.char_parts_func = 0;
   coldfluid->eqn.has_char_waves = false;
 

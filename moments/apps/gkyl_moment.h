@@ -195,6 +195,9 @@ struct gkyl_moment_spacetime {
   bool use_conformal; // Whether the equation object is that of the conformal system.
   // Riemann solver (default: HLL; HLL and Lax for either system, Roe for the plain one).
   enum gkyl_wv_vacuum_einstein_rp rp_type;
+  // Whether the waves of the Roe solver are limited jointly instead of one by one (see
+  // gkyl_wv_vacuum_einstein_inp).
+  bool use_joint_limiter;
   enum gkyl_wave_limiter limiter; // Limiter of the evolved spacetime (default: monotonized centered).
   bool force_low_order_flux; // Whether the evolved spacetime takes the first-order fluxes only.
   // Initial condition of the evolved spacetime: GKYL_PROJ_FUNC (the default: init) or

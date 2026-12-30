@@ -792,6 +792,7 @@ gr_euler_set_funcs(
   eqn->joint_limiter_func = rp_type == WV_GR_EULER_RP_LAX ? gr_euler_lax_limiter : 0;
   eqn->limiter_weights_func = 0;
   eqn->flux_jac_vec_func = 0;
+  eqn->sweep_corr_func = 0;
   eqn->char_parts_func = sr_euler_char_parts;
   eqn->has_char_waves = rp_type == WV_GR_EULER_RP_HLLC;
 }

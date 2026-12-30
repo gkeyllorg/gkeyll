@@ -814,6 +814,7 @@ gr_ultra_rel_euler_set_funcs(
     rp_type == WV_GR_ULTRA_REL_EULER_RP_LAX ? gr_ultra_rel_euler_lax_limiter : 0;
   eqn->limiter_weights_func = 0;
   eqn->flux_jac_vec_func = 0;
+  eqn->sweep_corr_func = 0;
   eqn->char_parts_func = sr_ultra_rel_euler_char_parts;
   eqn->has_char_waves = rp_type == WV_GR_ULTRA_REL_EULER_RP_HLLC;
 }

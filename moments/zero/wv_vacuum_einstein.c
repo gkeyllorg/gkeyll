@@ -312,7 +312,7 @@ qfluct_roe_l(
 }
 
 // Joint limiter of the waves of the Roe flux: each of gamma_ij, alpha, K_ij, D_kij, A_k, V_i,
-// beta^i, B_k^i and, under the Z4 evolution, Theta takes one factor for all ten waves (a tensor as
+// beta^i, B_k^i and, under the Z4 evolution, Theta takes one factor for all the waves (a tensor as
 // one variable, so that the factor does not depend on the frame).
 static void
 roe_limiter(
@@ -325,6 +325,31 @@ roe_limiter(
   gkyl_wv_eqn_joint_limit_vars(
     num_vars, var_start, eqn->num_waves, limiter, type, wavesl, waves, wavesr, waves_out
   );
+}
+
+// Correction of a cell after a sweep of step dt along the grid direction d under the held shift
+// (wv_sweep_corr_t). The metric and the lapse, b, are advected at the speed a = -beta^d, which
+// varies along d and not in time: b_tt = a (a b_d)_d, while the second moment of the waves of the
+// sweep gives (a^2 b_d)_d. The difference, -dt^2 / 2 a a_d b_d with a_d = -2 B_d^d and b_d = 2
+// D_dij for the metric and alpha A_d for the lapse, is taken from the state before the sweep:
+// gamma_ij loses 2 dt^2 beta^d B_d^d D_dij and alpha loses dt^2 beta^d B_d^d alpha A_d. An excised
+// cell takes none. Under the Gamma-driver the shift is advected along itself and the second moment
+// of the waves is the whole term.
+static void
+sweep_corr_held_shift(
+  const struct gkyl_wv_eqn *eqn, int dir, double dt, const double *qin, double *qout
+)
+{
+  const struct wv_vacuum_einstein *vacuum_einstein =
+    container_of(eqn, struct wv_vacuum_einstein, eqn);
+  if (gkyl_vacuum_einstein_frame_is_excised(vacuum_einstein->par.excision_threshold, qin)) {
+    return;
+  }
+  double shift_grad = qin[52 + dir] * qin[55 + 4 * dir];
+  for (int k = 0; k < 9; k++) {
+    qout[k] -= 2.0 * dt * dt * shift_grad * qin[19 + 9 * dir + k];
+  }
+  qout[9] -= dt * dt * shift_grad * qin[9] * qin[46 + dir];
 }
 
 static double
@@ -642,17 +667,12 @@ vacuum_einstein_source_unexcised(const struct gkyl_wv_eqn *eqn, const double *qi
       for (int j = 0; j < 3; j++) {
         spatial_metric_source[i][j] =
           -2.0 * lapse * (extrinsic_curvature[i][j] - symmetrized_shift[i][j]);
-
-        for (int r = 0; r < 3; r++) {
-          spatial_metric_source[i][j] += 2.0 * shift_vect[r] * spatial_metric_der[r][i][j];
-        }
       }
     }
 
+    // The advection of the metric and of the lapse along the shift, beta^r d_r, is in the waves
+    // (gkyl_vacuum_einstein_frame_face_fluxes), not in the sources.
     double lapse_source = -(lapse * lapse) * slicing_func;
-    for (int r = 0; r < 3; r++) {
-      lapse_source += lapse * shift_vect[r] * lapse_der[r];
-    }
 
     // Sources of D_kij and A_k from the shift advection in the transport form:
     // X_r d_k beta^r - X_k d_r beta^r = 2 B_k^r X_r - 2 B_r^r X_k.
@@ -850,9 +870,9 @@ vacuum_einstein_source_unexcised(const struct gkyl_wv_eqn *eqn, const double *qi
     }
 
     if (shift_condition == GKYL_GAMMA_DRIVER_SHIFT) {
-      // Sources of beta^i and B_k^i under the Gamma-driver: the rate of the shift with its
-      // advection beta^r d_r beta^i = 2 beta^r B_r^i, and, from the shift advection of B in the
-      // transport form, 2 B_k^r B_r^i - 2 B_r^r B_k^i.
+      // Sources of beta^i and B_k^i under the Gamma-driver: the rate of the shift without its
+      // advection beta^r d_r beta^i, which is in the waves, and, from the shift advection of B in
+      // the transport form, 2 B_k^r B_r^i - 2 B_r^r B_k^i.
       double rate[3];
       gkyl_vacuum_einstein_frame_gamma_driver_rate(
         shift_driver_c, shift_driver_eta, spacetime_slicing, qin, inv_spatial_metric, rate
@@ -860,10 +880,6 @@ vacuum_einstein_source_unexcised(const struct gkyl_wv_eqn *eqn, const double *qi
 
       for (int i = 0; i < 3; i++) {
         sout[52 + i] = rate[i];
-
-        for (int r = 0; r < 3; r++) {
-          sout[52 + i] += 2.0 * shift_vect[r] * shift_vect_der[r][i];
-        }
       }
 
       for (int k = 0; k < 3; k++) {
@@ -1148,7 +1164,7 @@ gkyl_wv_vacuum_einstein_inew(const struct gkyl_wv_vacuum_einstein_inp *inp)
     vacuum_einstein->eqn.waves_func = wave_hll_l;
     vacuum_einstein->eqn.qfluct_func = qfluct_hll_l;
   } else if (inp->rp_type == WV_VACUUM_EINSTEIN_RP_ROE) {
-    vacuum_einstein->eqn.num_waves = 10;
+    vacuum_einstein->eqn.num_waves = 12;
     vacuum_einstein->eqn.waves_func = wave_roe_l;
     vacuum_einstein->eqn.qfluct_func = qfluct_roe_l;
   }
@@ -1178,11 +1194,13 @@ gkyl_wv_vacuum_einstein_inew(const struct gkyl_wv_vacuum_einstein_inp *inp)
   GKYL_CLEAR_CU_ALLOC(vacuum_einstein->eqn.flags);
   vacuum_einstein->eqn.set_face_geom_func = 0;
   vacuum_einstein->eqn.flux_func = 0;
-  // The waves of the Roe flux are limited jointly; those of HLL and Lax one by one.
+  // The waves are limited one by one, or those of the Roe flux jointly (use_joint_limiter).
   vacuum_einstein->eqn.joint_limiter_func =
-    inp->rp_type == WV_VACUUM_EINSTEIN_RP_ROE ? roe_limiter : 0;
+    inp->rp_type == WV_VACUUM_EINSTEIN_RP_ROE && inp->use_joint_limiter ? roe_limiter : 0;
   vacuum_einstein->eqn.limiter_weights_func = 0;
   vacuum_einstein->eqn.flux_jac_vec_func = 0;
+  vacuum_einstein->eqn.sweep_corr_func =
+    inp->shift_condition == GKYL_HELD_SHIFT ? sweep_corr_held_shift : 0;
   vacuum_einstein->eqn.char_parts_func = has_char_decomp ? char_parts : 0;
   vacuum_einstein->eqn.has_char_waves = inp->rp_type == WV_VACUUM_EINSTEIN_RP_ROE;
   vacuum_einstein->eqn.ref_count = gkyl_ref_count_init(gkyl_vacuum_einstein_free);

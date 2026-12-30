@@ -336,6 +336,7 @@ gkyl_wv_advect_inew(const struct gkyl_wv_advect_inp *inp)
   advect->eqn.joint_limiter_func = 0;
   advect->eqn.limiter_weights_func = 0;
   advect->eqn.flux_jac_vec_func = 0;
+  advect->eqn.sweep_corr_func = 0;
   advect->eqn.char_parts_func = 0;
   advect->eqn.has_char_waves = false;
   advect->eqn.ref_count = gkyl_ref_count_init(gkyl_advect_free);

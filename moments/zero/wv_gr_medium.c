@@ -409,6 +409,7 @@ gkyl_wv_gr_medium_inew(const struct gkyl_wv_gr_medium_inp *inp)
   gr_medium->eqn.joint_limiter_func = 0;
   gr_medium->eqn.limiter_weights_func = 0;
   gr_medium->eqn.flux_jac_vec_func = 0;
+  gr_medium->eqn.sweep_corr_func = 0;
   gr_medium->eqn.char_parts_func = 0;
   gr_medium->eqn.has_char_waves = false;
   gr_medium->eqn.ref_count = gkyl_ref_count_init(gkyl_gr_medium_free);

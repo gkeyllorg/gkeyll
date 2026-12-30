@@ -134,7 +134,10 @@ test_eig_roundtrip(void)
 
 // The vector of each amplitude of a field with flux is a right eigenvector of the Jacobian of the
 // flux at frozen metric, lapse and shift, with the speed of the amplitude: the flux is linear in
-// the fields with flux there, so F(q + r) - F(q) = s r.
+// the fields with flux there, so F(q + r) - F(q) = s r. The vector of an amplitude of an advected
+// field (the metric and the lapse, and the shift under the Gamma-driver) holds advected fields
+// only, its speed is -beta^n, and the jump of the fluxes of a face between q and q + r is the
+// average of -beta^n of the two states times r in the rows of the advected fields.
 static void
 test_eig_eigenvectors(void)
 {
@@ -152,7 +155,8 @@ test_eig_eigenvectors(void)
       gkyl_vacuum_einstein_frame_flux(&par, q, fq);
 
       for (int m = 0; m < meqn; ++m) {
-        if (gkyl_vacuum_einstein_frame_char_family(driver, meqn > 64, m) == 0) {
+        int family = gkyl_vacuum_einstein_frame_char_family(driver, meqn > 64, m);
+        if (family == 0) {
           continue;
         }
         double unit[MAXQ] = {0.0}, r[MAXQ], qr[MAXQ], fr[MAXQ];
@@ -160,6 +164,18 @@ test_eig_eigenvectors(void)
         gkyl_vacuum_einstein_frame_char_recomp(&eig, unit, r);
         for (int i = 0; i < meqn; ++i) {
           qr[i] = q[i] + r[i];
+        }
+        if (family == 8 || family == 9) {
+          double fl[MAXQ], err = 0.0;
+          gkyl_vacuum_einstein_frame_face_fluxes(&par, q, qr, fl, fr);
+          for (int i = 0; i < meqn; ++i) {
+            bool is_advected = i < 10 || (driver && i >= 52 && i < 55);
+            double jump = -0.5 * (q[52] + qr[52]) * r[i];
+            err = fmax(err, is_advected ? fabs((fr[i] - fl[i]) - jump) : fabs(r[i]));
+          }
+          TEST_CHECK(err < 1.0e-13 * fmax(1.0, fabs(q[52])) && s[m] == -q[52]);
+          TEST_MSG("par %d lapse %g advected amplitude %d: %g", n, lapses[l], m, err);
+          continue;
         }
         gkyl_vacuum_einstein_frame_flux(&par, qr, fr);
         double err = 0.0;
@@ -187,11 +203,13 @@ symmetrize_metric(double *q)
   }
 }
 
-// The ten waves of the Roe flux between two states with different metrics, lapses and shifts sum
-// to the jump; their speeds times them sum to the jump of the flux, and their squared speeds times
-// them to the frozen Jacobian times the jump of the flux (the flux at the average metric, lapse
-// and shift is linear in the fields with flux). No speed exceeds the largest one returned, and
-// the fluctuations sum to the jump of the flux.
+// The twelve waves of the Roe flux between two states with different metrics, lapses and shifts
+// sum to the jump; their speeds times them sum to the jump of the fluxes of the face, and their
+// squared speeds times them to the rate of change of that jump: the frozen Jacobian times the
+// jump of the flux (the flux at the average metric, lapse and shift is linear in the fields with
+// flux), plus the advection speed times the change of the flux with the advected fields across
+// the face and, in the rows of the advected fields, times their own jump of the flux. No speed
+// exceeds the largest one returned, and the fluctuations sum to the jump of the flux.
 static void
 test_roe_moments(void)
 {
@@ -199,6 +217,7 @@ test_roe_moments(void)
   for (int n = 0; n < NUM_PAR; ++n) {
     struct gkyl_vacuum_einstein_frame_par par = par_set(n);
     int meqn = gkyl_vacuum_einstein_frame_num_equations(&par);
+    bool driver = par.shift_condition == GKYL_GAMMA_DRIVER_SHIFT;
     for (int l = 0; l < NUM_LAPSES; ++l) {
       double ql[MAXQ], qr[MAXQ], fl[MAXQ], fr[MAXQ];
       random_state(&seed, lapses[l], true, meqn, ql);
@@ -207,41 +226,51 @@ test_roe_moments(void)
       }
       symmetrize_metric(qr);
       qr[9] = 1.1 * ql[9];
-      gkyl_vacuum_einstein_frame_flux(&par, ql, fl);
-      gkyl_vacuum_einstein_frame_flux(&par, qr, fr);
+      gkyl_vacuum_einstein_frame_face_fluxes(&par, ql, qr, fl, fr);
 
-      double waves[10 * MAXQ], s[10], amdq[MAXQ], apdq[MAXQ];
+      double waves[12 * MAXQ], s[12], amdq[MAXQ], apdq[MAXQ];
       double smax = gkyl_vacuum_einstein_frame_roe_waves(&par, ql, qr, waves, s);
       gkyl_vacuum_einstein_frame_roe_qfluct(meqn, waves, s, amdq, apdq);
 
-      // Frozen Jacobian times the jump of the flux, by the flux at the average.
+      // Frozen Jacobian times the jump of the flux, by the flux at the average; the flux at the
+      // average of the two states with the advected fields of either side.
       double avg[MAXQ] = {0.0}, df[MAXQ], avg_df[MAXQ], f_avg[MAXQ], f_avg_df[MAXQ];
+      double qbl[MAXQ], qbr[MAXQ], fbl[MAXQ], fbr[MAXQ];
       for (int m = 0; m < meqn; ++m) {
         df[m] = fr[m] - fl[m];
       }
       for (int m = 0; m < meqn; ++m) {
         bool is_base = m < 10 || (m >= 52 && m < 55) ||
                        (m >= 55 && m < 64 && par.shift_condition == GKYL_HELD_SHIFT);
+        bool is_advected = m < 10 || (driver && m >= 52 && m < 55);
         avg[m] = is_base ? 0.5 * (ql[m] + qr[m]) : 0.0;
         avg_df[m] = avg[m] + (is_base ? 0.0 : df[m]);
+        qbl[m] = is_advected ? ql[m] : 0.5 * (ql[m] + qr[m]);
+        qbr[m] = is_advected ? qr[m] : 0.5 * (ql[m] + qr[m]);
       }
       gkyl_vacuum_einstein_frame_flux(&par, avg, f_avg);
       gkyl_vacuum_einstein_frame_flux(&par, avg_df, f_avg_df);
+      gkyl_vacuum_einstein_frame_flux(&par, qbl, fbl);
+      gkyl_vacuum_einstein_frame_flux(&par, qbr, fbr);
+      double adv = -0.5 * (ql[52] + qr[52]);
 
       double err0 = 0.0, err1 = 0.0, err2 = 0.0, errf = 0.0;
       for (int m = 0; m < meqn; ++m) {
         double m0 = 0.0, m1 = 0.0, m2 = 0.0;
-        for (int p = 0; p < 10; ++p) {
+        for (int p = 0; p < 12; ++p) {
           m0 += waves[meqn * p + m];
           m1 += s[p] * waves[meqn * p + m];
           m2 += s[p] * s[p] * waves[meqn * p + m];
         }
+        bool is_advected = m < 10 || (driver && m >= 52 && m < 55);
+        double rate = is_advected ? adv * df[m] :
+                                    (f_avg_df[m] - f_avg[m]) + adv * (fbr[m] - fbl[m]);
         err0 = fmax(err0, fabs(m0 - (qr[m] - ql[m])));
         err1 = fmax(err1, fabs(m1 - df[m]));
-        err2 = fmax(err2, fabs(m2 - (f_avg_df[m] - f_avg[m])));
+        err2 = fmax(err2, fabs(m2 - rate));
         errf = fmax(errf, fabs(amdq[m] + apdq[m] - df[m]));
       }
-      double wmax = max_abs(10 * meqn, waves);
+      double wmax = max_abs(12 * meqn, waves);
       double tol = 1.0e-12 * fmax(1.0, 1.0 / lapses[l]);
       TEST_CHECK(err0 < tol * fmax(1.0, wmax));
       TEST_CHECK(err1 < tol * fmax(1.0, wmax * smax));
@@ -251,7 +280,7 @@ test_roe_moments(void)
         "par %d lapse %g: moments 0, 1, 2 and fluctuations off by %g %g %g %g", n, lapses[l], err0,
         err1, err2, errf
       );
-      for (int p = 0; p < 10; ++p) {
+      for (int p = 0; p < 12; ++p) {
         TEST_CHECK(fabs(s[p]) <= smax);
       }
     }
@@ -259,7 +288,8 @@ test_roe_moments(void)
 }
 
 // With a common metric, lapse and shift the jump is in the fields with flux only: the correction
-// waves vanish, and each of the eight waves times its speed is the jump of the flux it carries.
+// waves and the waves of the advected fields vanish, and each wave of the fields with flux times
+// its speed is the jump of the flux it carries.
 static void
 test_roe_common_coefficients(void)
 {
@@ -275,10 +305,10 @@ test_roe_common_coefficients(void)
         bool is_base = m < 10 || (m >= 52 && m < 55) || (m >= 55 && m < 64 && !driver);
         qr[m] = ql[m] + (is_base ? 0.0 : rand_unit(&seed));
       }
-      double waves[10 * MAXQ], s[10];
+      double waves[12 * MAXQ], s[12];
       double smax = gkyl_vacuum_einstein_frame_roe_waves(&par, ql, qr, waves, s);
       double scale = max_abs(8 * meqn, waves) * fmax(1.0, 1.0 / lapses[l]);
-      TEST_CHECK(max_abs(2 * meqn, &waves[8 * meqn]) < 1.0e-13 * scale);
+      TEST_CHECK(max_abs(4 * meqn, &waves[8 * meqn]) < 1.0e-13 * scale);
       TEST_CHECK(max_abs(meqn, waves) < 1.0e-13 * scale);
       for (int p = 1; p < 8; ++p) {
         double q0[MAXQ], q1[MAXQ], f0[MAXQ], f1[MAXQ];
@@ -307,7 +337,7 @@ test_roe_equal_and_excised(void)
   struct gkyl_vacuum_einstein_frame_par par = par_set(4);
   int meqn = gkyl_vacuum_einstein_frame_num_equations(&par);
   par.excision_threshold = 0.3;
-  double q[MAXQ], qexc[MAXQ] = {0.0}, waves[10 * MAXQ], s[10];
+  double q[MAXQ], qexc[MAXQ] = {0.0}, waves[12 * MAXQ], s[12];
   random_state(&seed, 0.9, true, meqn, q);
 
   gkyl_vacuum_einstein_frame_roe_waves(&par, q, q, waves, s);
@@ -338,7 +368,7 @@ test_wv_vacuum_einstein_roe(void)
     .shift_driver_eta = 1.0,
     .rp_type = WV_VACUUM_EINSTEIN_RP_ROE,
   });
-  TEST_CHECK(eqn->num_waves == 10);
+  TEST_CHECK(eqn->num_waves == 12);
   int meqn = eqn->num_equations;
 
   double ql[MAXQ], qr[MAXQ], back[MAXQ] = {0.0};
@@ -361,7 +391,7 @@ test_wv_vacuum_einstein_roe(void)
   }
   TEST_CHECK(err < 1.0e-13 * max_abs(meqn * meqn, parts));
 
-  double delta[MAXQ], waves[10 * MAXQ], s[10], amdq[MAXQ], apdq[MAXQ], df[MAXQ];
+  double delta[MAXQ], waves[12 * MAXQ], s[12], amdq[MAXQ], apdq[MAXQ], df[MAXQ];
   for (int m = 0; m < meqn; ++m) {
     delta[m] = qr[m] - ql[m];
   }
@@ -371,7 +401,7 @@ test_wv_vacuum_einstein_roe(void)
     for (int i = 0; i < 10 * meqn; ++i) {
       waves[i] = 0.0;
     }
-    for (int p = 0; p < 10; ++p) {
+    for (int p = 0; p < 12; ++p) {
       s[p] = 0.0;
     }
     gkyl_wv_eqn_waves(eqn, types[t], delta, ql, qr, 1.0, 1.0, waves, s);
@@ -400,10 +430,10 @@ minmod_limiter(double r, int type)
   return fmax(0.0, fmin(1.0, r));
 }
 
-// Joint limiter of the waves: present for the Roe solver only; each variable (gamma_ij, alpha,
-// K_ij, D_kij, A_k, V_i, beta^i, B_k^i and, under the Z4 evolution, Theta) takes its own factor,
-// on all ten waves, from the projections of its waves on those of the neighbouring faces, also
-// when its waves sum to zero.
+// Joint limiter of the waves: present for the Roe solver with use_joint_limiter only; each
+// variable (gamma_ij, alpha, K_ij, D_kij, A_k, V_i, beta^i, B_k^i and, under the Z4 evolution,
+// Theta) takes its own factor, on all the waves, from the projections of its waves on those of
+// the neighbouring faces, also when its waves sum to zero.
 static void
 test_wv_vacuum_einstein_roe_limiter(void)
 {
@@ -417,6 +447,14 @@ test_wv_vacuum_einstein_roe_limiter(void)
     TEST_CHECK(eqn->joint_limiter_func == 0);
     gkyl_wv_eqn_release(eqn);
   }
+  struct gkyl_wv_eqn *roe_per_wave =
+    gkyl_wv_vacuum_einstein_inew(&(struct gkyl_wv_vacuum_einstein_inp){
+      .spacetime_slicing = GKYL_1PLUSLOG_SLICING,
+      .spacetime_evolution = GKYL_EINSTEIN_EVOLUTION,
+      .rp_type = WV_VACUUM_EINSTEIN_RP_ROE,
+    });
+  TEST_CHECK(roe_per_wave->joint_limiter_func == 0);
+  gkyl_wv_eqn_release(roe_per_wave);
 
   // Factors of the waves of the lower and upper faces relative to those of the face, per variable,
   // and the factor of the minmod limiter that results (zero, the smaller one, at most 1). The
@@ -433,36 +471,37 @@ test_wv_vacuum_einstein_roe_limiter(void)
       .spacetime_slicing = GKYL_1PLUSLOG_SLICING,
       .spacetime_evolution = evolutions[e],
       .rp_type = WV_VACUUM_EINSTEIN_RP_ROE,
+      .use_joint_limiter = true,
     });
     TEST_CHECK(eqn->joint_limiter_func != 0);
-    int meqn = eqn->num_equations, num_vars = meqn == 65 ? 9 : 8;
+    int meqn = eqn->num_equations, num_vars = meqn == 65 ? 9 : 8, nw = eqn->num_waves;
 
-    double waves[10 * MAXQ], orth[10 * MAXQ], wavesl[10 * MAXQ], wavesr[10 * MAXQ];
-    double out[10 * MAXQ];
-    for (int i = 0; i < 10 * meqn; ++i) {
+    double waves[12 * MAXQ], orth[12 * MAXQ], wavesl[12 * MAXQ], wavesr[12 * MAXQ];
+    double out[12 * MAXQ];
+    for (int i = 0; i < nw * meqn; ++i) {
       waves[i] = rand_unit(&seed);
       orth[i] = 0.0;
     }
-    waves[9 * meqn + 9] = 0.0;
-    for (int w = 0; w < 9; ++w) {
-      waves[9 * meqn + 9] -= waves[w * meqn + 9];
+    waves[(nw - 1) * meqn + 9] = 0.0;
+    for (int w = 0; w < nw - 1; ++w) {
+      waves[(nw - 1) * meqn + 9] -= waves[w * meqn + 9];
     }
     // A part of the waves of D_kij orthogonal to them.
     double dot = 0.0, norm2 = 0.0;
-    for (int w = 0; w < 10; ++w) {
+    for (int w = 0; w < nw; ++w) {
       for (int c = 19; c < 46; ++c) {
         orth[w * meqn + c] = rand_unit(&seed);
         dot += orth[w * meqn + c] * waves[w * meqn + c];
         norm2 += waves[w * meqn + c] * waves[w * meqn + c];
       }
     }
-    for (int w = 0; w < 10; ++w) {
+    for (int w = 0; w < nw; ++w) {
       for (int c = 19; c < 46; ++c) {
         orth[w * meqn + c] -= dot / norm2 * waves[w * meqn + c];
       }
     }
     for (int b = 0; b < num_vars; ++b) {
-      for (int w = 0; w < 10; ++w) {
+      for (int w = 0; w < nw; ++w) {
         for (int c = var_start[b]; c < var_start[b + 1]; ++c) {
           wavesl[w * meqn + c] = fac_l[b] * waves[w * meqn + c] + orth[w * meqn + c];
           wavesr[w * meqn + c] = fac_r[b] * waves[w * meqn + c];
@@ -472,7 +511,7 @@ test_wv_vacuum_einstein_roe_limiter(void)
     eqn->joint_limiter_func(eqn, minmod_limiter, 0, wavesl, waves, wavesr, out);
     for (int b = 0; b < num_vars; ++b) {
       double err = 0.0;
-      for (int w = 0; w < 10; ++w) {
+      for (int w = 0; w < nw; ++w) {
         for (int c = var_start[b]; c < var_start[b + 1]; ++c) {
           err = fmax(err, fabs(out[w * meqn + c] - fac[b] * waves[w * meqn + c]));
         }
