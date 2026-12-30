@@ -267,6 +267,10 @@ struct moment_spacetime_init_ctx {
   int ndim; // Number of coordinates of the grid (the others are 0).
   int num_equations; // Number of components of the state (those the data function leaves are 0).
   double lower[3], dx[3]; // Lower edge and cell size of the grid in each coordinate.
+  // Mapping of the grid, from its coordinates to those of the spacetime (0 without one), and its
+  // context.
+  evalf_t mapc2p;
+  void *c2p_ctx;
   // State of the equation object of the evolved spacetime at a point of the spacetime, whether or
   // not the point is excised.
   void (*data_func)(
@@ -311,6 +315,10 @@ struct moment_spacetime {
   gkyl_wv_apply_bc *lower_bc[3], *upper_bc[3];
   // state held in the ghost cells of the edges with a fixed boundary condition (0 if none)
   struct gkyl_array *fixed_bc_state;
+  // Mapping of the grid, from its coordinates to those of the spacetime (the identity without
+  // one), and its context: for the radiative edges.
+  evalf_t bc_mapc2p;
+  void *bc_c2p_ctx;
 
   gkyl_dynvec integ_q; // integrated diagnostics of the equation object
   bool is_first_q_write_call; // flag for dynvec written first time

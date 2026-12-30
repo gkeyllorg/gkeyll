@@ -507,7 +507,6 @@ gkyl_wv_reactive_euler_inew(const struct gkyl_wv_reactive_euler_inp *inp)
   reactive_euler->eqn.flux_jac_vec_func = 0;
   reactive_euler->eqn.sweep_corr_func = 0;
   reactive_euler->eqn.char_parts_func = 0;
-  reactive_euler->eqn.has_char_waves = false;
   reactive_euler->eqn.ref_count = gkyl_ref_count_init(gkyl_reactive_euler_free);
   reactive_euler->eqn.on_dev =
     &reactive_euler->eqn; // On the CPU, the equation object points to itself.

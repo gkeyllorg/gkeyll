@@ -352,9 +352,9 @@ test_roe_equal_and_excised(void)
   }
 }
 
-// The parts of a vector in the characteristic fields of a state of the object add up to the
-// vector, and the Roe solver through the object conserves the flux (high order) and falls back to
-// the Lax waves (low order).
+// The object gives the product of the Jacobian of the flux with a vector in place of the parts of
+// a vector, and the Roe solver through the object conserves the flux (high order) and falls back
+// to the Lax waves (low order).
 static void
 test_wv_vacuum_einstein_roe(void)
 {
@@ -371,25 +371,13 @@ test_wv_vacuum_einstein_roe(void)
   TEST_CHECK(eqn->num_waves == 12);
   int meqn = eqn->num_equations;
 
-  double ql[MAXQ], qr[MAXQ], back[MAXQ] = {0.0};
-  double parts[MAXQ * MAXQ], speeds[MAXQ];
+  double ql[MAXQ], qr[MAXQ];
   random_state(&seed, 0.7, true, meqn, ql);
   for (int m = 0; m < meqn; ++m) {
     qr[m] = ql[m] + 0.05 * rand_unit(&seed);
   }
   symmetrize_metric(qr);
-  TEST_CHECK(eqn->char_parts_func != 0);
-  eqn->char_parts_func(eqn, ql, qr, parts, speeds);
-  for (int p = 0; p < meqn; ++p) {
-    for (int m = 0; m < meqn; ++m) {
-      back[m] += parts[p * meqn + m];
-    }
-  }
-  double err = 0.0;
-  for (int m = 0; m < meqn; ++m) {
-    err = fmax(err, fabs(back[m] - qr[m]));
-  }
-  TEST_CHECK(err < 1.0e-13 * max_abs(meqn * meqn, parts));
+  TEST_CHECK(eqn->flux_jac_vec_func != 0 && eqn->char_parts_func == 0);
 
   double delta[MAXQ], waves[12 * MAXQ], s[12], amdq[MAXQ], apdq[MAXQ], df[MAXQ];
   for (int m = 0; m < meqn; ++m) {

@@ -2254,7 +2254,6 @@ gkyl_wv_vacuum_einstein_conformal_inew(const struct gkyl_wv_vacuum_einstein_conf
   vacuum_einstein_conformal->eqn.flux_jac_vec_func = 0;
   vacuum_einstein_conformal->eqn.sweep_corr_func = 0;
   vacuum_einstein_conformal->eqn.char_parts_func = 0;
-  vacuum_einstein_conformal->eqn.has_char_waves = false;
   vacuum_einstein_conformal->eqn.ref_count =
     gkyl_ref_count_init(gkyl_vacuum_einstein_conformal_free);
   vacuum_einstein_conformal->eqn.on_dev =

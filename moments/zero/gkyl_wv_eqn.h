@@ -134,11 +134,18 @@ typedef void (*wv_flux_jac_vec_t)(
   const struct gkyl_wv_eqn *eqn, const double *qlocal, const double *vlocal, double *out
 );
 
-// Function to correct a cell after a sweep of a solver along a grid direction, over the step dt:
-// it adds to the state of the cell after the sweep, qout, the terms of second order in dt that the
-// waves of the sweep do not hold, from the state of the cell before the sweep, qin.
+// Function to correct a cell after a sweep of a solver along the grid direction dir: it adds to the
+// state of the cell after the sweep, qout, the terms of second order in the time step that neither
+// the waves of the sweep nor the flux of the cell through its own faces hold (those of the
+// components advanced by fluctuations alone, without a flux), from the state of the cell before
+// the sweep, qin. geom_lo and geom_up are the geometry records that hold the lower and the upper
+// face of the cell along dir (those of the cell and of the next cell), extent is the vector from
+// the centre of the lower face to the centre of the upper one, and dtdx the time step over the
+// grid spacing along dir.
 typedef void (*wv_sweep_corr_t)(
-  const struct gkyl_wv_eqn *eqn, int dir, double dt, const double *qin, double *qout
+  const struct gkyl_wv_eqn *eqn, const struct gkyl_wave_cell_geom *geom_lo,
+  const struct gkyl_wave_cell_geom *geom_up, int dir, const double *extent, double dtdx,
+  const double *qin, double *qout
 );
 
 struct gkyl_wv_eqn {
@@ -189,18 +196,13 @@ struct gkyl_wv_eqn {
   wv_char_parts_t char_parts_func;
   // Product of the Jacobian of the flux with a vector, for an equation whose characteristic
   // fields are those of a part of its flux (the flux of MHD at a fixed normal field, the flux of
-  // Maxwell's equations in a spacetime without the shift along the face); 0 for an equation with
+  // Maxwell's equations in a spacetime without the shift along the face, the flux of the Einstein
+  // equations at a fixed metric, lapse and shift); 0 for an equation with
   // char_parts_func, which gkyl_wv_eqn_char_jac_vec serves. A solver does not limit the parts of
   // such an equation as waves of its flux.
   wv_flux_jac_vec_t flux_jac_vec_func;
   // Optional (0 for none). Correction of a cell after each sweep of a solver (wv_sweep_corr_t).
   wv_sweep_corr_t sweep_corr_func;
-  // Whether the waves of the Riemann solver are those of the characteristic fields (Roe, HLLC),
-  // whose second moment, the sum of s^2 W, is the Jacobian of the flux times their fluctuation to
-  // second order in the jump. For an equation without a flux function, a solver adds the terms of
-  // the variation of the geometry to the second-order correction of such waves only (it needs
-  // char_parts_func for them).
-  bool has_char_waves;
 
   struct gkyl_wv_embed_geo *embed_geo;
 

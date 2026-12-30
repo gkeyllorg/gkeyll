@@ -619,6 +619,133 @@ test_geom_terms_mirror_edge_field(void)
   gkyl_wave_geom_release(geom);
 }
 
+// Smooth map of the unit cube whose coordinate lines are oblique to the faces of the cells.
+static void
+oblique_mapc2p(double t, const double *zc, double *xp, void *ctx)
+{
+  int ndim = *(const int *)ctx;
+  double z = ndim > 2 ? zc[2] : 0.0;
+  xp[0] = zc[0] + 0.3 * zc[1] + 0.05 * sin(2.0 * M_PI * zc[0]) * cos(2.0 * M_PI * zc[1]) + 0.1 * z;
+  xp[1] = zc[1] + 0.1 * sin(2.0 * M_PI * zc[0]) + 0.2 * z * z;
+  if (ndim > 2) {
+    xp[2] = z * (1.0 + 0.2 * zc[0]) + 0.1 * zc[1];
+  }
+}
+
+// Correction of a cell after a sweep that leaves, in the momentum of the Euler equations, the
+// extent of the cell the solver hands it.
+static void
+record_extent(
+  const struct gkyl_wv_eqn *eqn, const struct gkyl_wave_cell_geom *geom_lo,
+  const struct gkyl_wave_cell_geom *geom_up, int dir, const double *extent, double dtdx,
+  const double *qin, double *qout
+)
+{
+  for (int k = 0; k < 3; ++k) {
+    qout[1 + k] = extent[k];
+  }
+}
+
+// Largest distance, over the cells of a grid of the unit cube with num_cells cells along each of
+// its ndim directions, mapped by oblique_mapc2p, between the extent of a cell along dir that the
+// solver hands to the correction after a sweep and the vector from the centre of the lower face
+// of the cell to the centre of its upper face, relative to the length of the vector.
+static double
+cell_extent_error(int ndim, int dir, int num_cells)
+{
+  struct gkyl_rect_grid grid;
+  gkyl_rect_grid_init(
+    &grid, ndim, (double[]){0.0, 0.0, 0.0}, (double[]){1.0, 1.0, 1.0},
+    (int[]){num_cells, num_cells, num_cells}
+  );
+  struct gkyl_range range, range_ext, range_geom;
+  gkyl_create_grid_ranges(&grid, (int[]){2, 2, 2}, &range_ext, &range);
+  int geom_upper[3];
+  for (int d = 0; d < ndim; ++d) {
+    geom_upper[d] = range_ext.upper[d] + 1;
+  }
+  gkyl_range_init(&range_geom, ndim, range_ext.lower, geom_upper);
+  struct gkyl_wave_geom *geom =
+    gkyl_wave_geom_new(&grid, &range_geom, oblique_mapc2p, &ndim, false);
+
+  struct gkyl_wv_eqn *eqn =
+    gkyl_wv_euler_inew(&(struct gkyl_wv_euler_inp){.gas_gamma = 1.4, .rp_type = WV_EULER_RP_ROE});
+  eqn->sweep_corr_func = record_extent;
+  gkyl_wave_prop *slvr = gkyl_wave_prop_new(&(struct gkyl_wave_prop_inp){
+    .grid = &grid,
+    .equation = eqn,
+    .limiter = GKYL_MONOTONIZED_CENTERED,
+    .num_up_dirs = 1,
+    .update_dirs = {dir},
+    .cfl = 0.9,
+    .update_range = &range,
+    .update_range_ext = &range_ext,
+    .is_geom_varying = true,
+    .geom = geom,
+  });
+  struct gkyl_array *q = gkyl_array_new(GKYL_DOUBLE, 5, range_ext.volume);
+  struct gkyl_array *qnew = gkyl_array_new(GKYL_DOUBLE, 5, range_ext.volume);
+  struct gkyl_range_iter iter;
+  gkyl_range_iter_init(&iter, &range_ext);
+  while (gkyl_range_iter_next(&iter)) {
+    double *qc = gkyl_array_fetch(q, gkyl_range_idx(&range_ext, iter.idx));
+    qc[0] = 1.0;
+    qc[1] = qc[2] = qc[3] = 0.0;
+    qc[4] = 2.5;
+  }
+  gkyl_array_clear(qnew, 0.0);
+  struct gkyl_wave_prop_status status =
+    gkyl_wave_prop_advance(slvr, 0.0, 0.1 * grid.dx[dir], &range, 0, q, qnew);
+  TEST_CHECK(status.success);
+
+  double err = 0.0;
+  gkyl_range_iter_init(&iter, &range);
+  while (gkyl_range_iter_next(&iter)) {
+    double zc[3] = {0.0, 0.0, 0.0}, x_lo[3] = {0.0, 0.0, 0.0}, x_up[3] = {0.0, 0.0, 0.0};
+    gkyl_rect_grid_cell_center(&grid, iter.idx, zc);
+    zc[dir] -= 0.5 * grid.dx[dir];
+    oblique_mapc2p(0.0, zc, x_lo, &ndim);
+    zc[dir] += grid.dx[dir];
+    oblique_mapc2p(0.0, zc, x_up, &ndim);
+    const double *qc = gkyl_array_cfetch(qnew, gkyl_range_idx(&range_ext, iter.idx));
+    double diff2 = 0.0, len2 = 0.0;
+    for (int k = 0; k < 3; ++k) {
+      double true_extent = x_up[k] - x_lo[k];
+      diff2 += (qc[1 + k] - true_extent) * (qc[1 + k] - true_extent);
+      len2 += true_extent * true_extent;
+    }
+    err = fmax(err, sqrt(diff2 / len2));
+  }
+
+  gkyl_array_release(q);
+  gkyl_array_release(qnew);
+  gkyl_wave_prop_release(slvr);
+  gkyl_wv_eqn_release(eqn);
+  gkyl_wave_geom_release(geom);
+  return err;
+}
+
+// The extent of a cell along the sweep that the solver hands to the correction after the sweep
+// (sweep_corr_func) is the vector from the centre of the lower face of the cell to the centre of
+// its upper face to second order in the size of the cell: on a map whose coordinate lines are
+// oblique to the faces, in two and in three dimensions and along every direction, its relative
+// error falls by more than three when the size of the cell halves (8 to 16 cells).
+static void
+test_sweep_corr_extent(void)
+{
+  for (int ndim = 2; ndim <= 3; ++ndim) {
+    for (int dir = 0; dir < ndim; ++dir) {
+      double err_coarse = cell_extent_error(ndim, dir, 8);
+      double err_fine = cell_extent_error(ndim, dir, 16);
+      TEST_CHECK(err_coarse < 0.03 && 3.0 * err_fine < err_coarse);
+      TEST_MSG(
+        "%dD, direction %d: relative error %g with 8 cells, %g with 16", ndim, dir, err_coarse,
+        err_fine
+      );
+    }
+  }
+}
+
 TEST_LIST = {
   {"periodic_conservation", test_periodic_conservation},
   {"joint_limiter_low_order", test_joint_limiter_low_order},
@@ -627,5 +754,6 @@ TEST_LIST = {
   {"geom_terms_physical_edge", test_geom_terms_physical_edge},
   {"geom_terms_mirror_edge", test_geom_terms_mirror_edge},
   {"geom_terms_mirror_edge_field", test_geom_terms_mirror_edge_field},
+  {"sweep_corr_extent", test_sweep_corr_extent},
   {NULL, NULL}
 };

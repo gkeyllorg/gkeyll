@@ -107,7 +107,6 @@ gkyl_wv_sr_euler_cu_dev_inew(const struct gkyl_wv_sr_euler_inp *inp)
   sr_euler->eqn.flux_jac_vec_func = 0;
   sr_euler->eqn.sweep_corr_func = 0;
   sr_euler->eqn.char_parts_func = sr_euler_char_parts;
-  sr_euler->eqn.has_char_waves = inp->rp_type == WV_SR_EULER_RP_HLLC;
   sr_euler->eqn.ref_count = gkyl_ref_count_init(gkyl_wv_sr_euler_free);
 
   // copy the host struct to the device struct, with the equation of state of the device

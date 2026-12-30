@@ -3,6 +3,7 @@
 
 #include <gkyl_alloc.h>
 #include <gkyl_alloc_flags_priv.h>
+#include <gkyl_wave_geom.h>
 #include <gkyl_wv_vacuum_einstein.h>
 #include <gkyl_wv_vacuum_einstein_priv.h>
 
@@ -59,117 +60,68 @@ riem_speeds(const struct gkyl_wv_eqn *eqn, const double *qlocal, double *speeds)
   }
 }
 
-// Parts of a vector in the characteristic fields of a state and the speeds of the fields
-// (wv_char_parts_t).
+// Product of the Jacobian of the flux in the frame of a face with a vector (wv_flux_jac_vec_t):
+// the sum over the characteristic fields of a state of the speed of each times the part of the
+// vector in it. The fields are those of the system at a fixed metric, lapse and shift: the product
+// holds the change of the flux with K, D, A, V (and B and Theta), and the advection of the metric,
+// the lapse and the shift.
 static void
-char_parts(
-  const struct gkyl_wv_eqn *eqn, const double *qstate, const double *vlocal, double *parts,
-  double *speeds
-)
+flux_jac_vec(const struct gkyl_wv_eqn *eqn, const double *qlocal, const double *vlocal, double *out)
 {
   int meqn = eqn->num_equations;
-  double amp[meqn], unit[meqn];
-  cons_to_riem(eqn, qstate, vlocal, amp);
-  for (int p = 0; p < meqn; ++p) {
-    for (int m = 0; m < meqn; ++m) {
-      unit[m] = 0.0;
-    }
-    unit[p] = amp[p];
-    riem_to_cons(eqn, qstate, unit, &parts[p * meqn]);
+  double amp[meqn], speeds[meqn];
+  cons_to_riem(eqn, qlocal, vlocal, amp);
+  riem_speeds(eqn, qlocal, speeds);
+  for (int m = 0; m < meqn; ++m) {
+    amp[m] *= speeds[m];
   }
-  riem_speeds(eqn, qstate, speeds);
+  riem_to_cons(eqn, qlocal, amp, out);
 }
 
+// Flux of a state through a face, per unit area of the face in the computational coordinates
+// (wv_flux_t). The metric, the lapse and, under the Gamma-driver, the shift are advected along the
+// shift by the fluctuations of the faces and have no flux.
+static void
+face_flux(
+  const struct gkyl_wv_eqn *eqn, const struct gkyl_wave_cell_geom *geom, int dir,
+  const double *qlocal, double *flux
+)
+{
+  const struct wv_vacuum_einstein *vacuum_einstein =
+    container_of(eqn, struct wv_vacuum_einstein, eqn);
+  gkyl_vacuum_einstein_frame_flux(&vacuum_einstein->par, qlocal, flux);
+  for (int m = 0; m < eqn->num_equations; ++m) {
+    flux[m] *= geom->lenr[dir];
+  }
+}
+
+// Ghost state of a wall (wv_bc_func_t): the mirror image of the skin state across the face, in the
+// frame of the face (the normal first). A component of a tensor changes sign with an odd number of
+// normal indices; the lapse and Theta are scalars.
 static void
 vacuum_einstein_wall(
   const struct gkyl_wv_eqn *eqn, double t, int nc, const double *skin, double *GKYL_RESTRICT ghost,
   void *ctx
 )
 {
-  // Set spatial metric tensor.
-  ghost[0] = 1.0;
-  ghost[1] = 0.0;
-  ghost[2] = 0.0;
-  ghost[3] = 0.0;
-  ghost[4] = 1.0;
-  ghost[5] = 0.0;
-  ghost[6] = 0.0;
-  ghost[7] = 0.0;
-  ghost[8] = 1.0;
-
-  // Set lapse gauge variable.
-  ghost[9] = 1.0;
-
-  // Set extrinsic curvature tensor.
-  ghost[10] = 0.0;
-  ghost[11] = 0.0;
-  ghost[12] = 0.0;
-  ghost[13] = 0.0;
-  ghost[14] = 0.0;
-  ghost[15] = 0.0;
-  ghost[16] = 0.0;
-  ghost[17] = 0.0;
-  ghost[18] = 0.0;
-
-  // Set spatial metric tensor derivatives.
-  ghost[19] = 0.0;
-  ghost[20] = 0.0;
-  ghost[21] = 0.0;
-  ghost[22] = 0.0;
-  ghost[23] = 0.0;
-  ghost[24] = 0.0;
-  ghost[25] = 0.0;
-  ghost[26] = 0.0;
-  ghost[27] = 0.0;
-
-  ghost[28] = 0.0;
-  ghost[29] = 0.0;
-  ghost[30] = 0.0;
-  ghost[31] = 0.0;
-  ghost[32] = 0.0;
-  ghost[33] = 0.0;
-  ghost[34] = 0.0;
-  ghost[35] = 0.0;
-  ghost[36] = 0.0;
-
-  ghost[37] = 0.0;
-  ghost[38] = 0.0;
-  ghost[39] = 0.0;
-  ghost[40] = 0.0;
-  ghost[41] = 0.0;
-  ghost[42] = 0.0;
-  ghost[43] = 0.0;
-  ghost[44] = 0.0;
-  ghost[45] = 0.0;
-
-  // Set lapse function derivatives.
-  ghost[46] = 0.0;
-  ghost[47] = 0.0;
-  ghost[48] = 0.0;
-
-  // Set auxiliary vector.
-  ghost[49] = 0.0;
-  ghost[50] = 0.0;
-  ghost[51] = 0.0;
-
-  // Set shift gauge variables.
-  ghost[52] = 0.0;
-  ghost[53] = 0.0;
-  ghost[54] = 0.0;
-
-  // Set shift vector derivatives.
-  ghost[55] = 0.0;
-  ghost[56] = 0.0;
-  ghost[57] = 0.0;
-  ghost[58] = 0.0;
-  ghost[59] = 0.0;
-  ghost[60] = 0.0;
-  ghost[61] = 0.0;
-  ghost[62] = 0.0;
-  ghost[63] = 0.0;
-  // Set Theta (Z4).
+  double sign[3] = {-1.0, 1.0, 1.0};
+  for (int i = 0; i < 3; i++) {
+    for (int j = 0; j < 3; j++) {
+      double sign_ij = sign[i] * sign[j];
+      ghost[(3 * i) + j] = sign_ij * skin[(3 * i) + j];
+      ghost[10 + (3 * i) + j] = sign_ij * skin[10 + (3 * i) + j];
+      ghost[55 + (3 * i) + j] = sign_ij * skin[55 + (3 * i) + j];
+      for (int k = 0; k < 3; k++) {
+        ghost[19 + (9 * k) + (3 * i) + j] = sign[k] * sign_ij * skin[19 + (9 * k) + (3 * i) + j];
+      }
+    }
+    ghost[46 + i] = sign[i] * skin[46 + i];
+    ghost[49 + i] = sign[i] * skin[49 + i];
+    ghost[52 + i] = sign[i] * skin[52 + i];
+  }
+  ghost[9] = skin[9];
   for (int m = 64; m < nc; m++) {
-    ghost[m] = 0.0;
+    ghost[m] = skin[m];
   }
 }
 
@@ -327,17 +279,26 @@ roe_limiter(
   );
 }
 
-// Correction of a cell after a sweep of step dt along the grid direction d under the held shift
-// (wv_sweep_corr_t). The metric and the lapse, b, are advected at the speed a = -beta^d, which
-// varies along d and not in time: b_tt = a (a b_d)_d, while the second moment of the waves of the
-// sweep gives (a^2 b_d)_d. The difference, -dt^2 / 2 a a_d b_d with a_d = -2 B_d^d and b_d = 2
-// D_dij for the metric and alpha A_d for the lapse, is taken from the state before the sweep:
-// gamma_ij loses 2 dt^2 beta^d B_d^d D_dij and alpha loses dt^2 beta^d B_d^d alpha A_d. An excised
-// cell takes none. Under the Gamma-driver the shift is advected along itself and the second moment
-// of the waves is the whole term.
-static void
-sweep_corr_held_shift(
-  const struct gkyl_wv_eqn *eqn, int dir, double dt, const double *qin, double *qout
+// Correction of a cell after a sweep along a grid direction (wv_sweep_corr_t), for the variables
+// b advected along the shift by the fluctuations of the faces: the metric and the lapse, and the
+// shift under the Gamma-driver. With x the computational coordinate of the sweep, kappa the volume
+// factor of the cell and sigma = beta . a the shift through a face of area vector a = lenr norm,
+// the sweep advances kappa b_t = sigma b_x, and the second moment of its waves gives the term (1 /
+// kappa) (sigma^2 / kappa b_x)_x of second order in the time step. Under the held shift, where
+// sigma does not change in time, b_tt = (sigma / kappa) (sigma / kappa b_x)_x: the difference is
+// -dt^2 / 2 (sigma / kappa^2) sigma_x b_x, with sigma_x from the area vectors of the two faces of
+// the cell and the shift at each, beta -+ B_k^i e^k (e the extent of the cell, half of it to each
+// face). Under the Gamma-driver the shift is advected along itself, the change of sigma in time
+// takes the part of sigma_x of the shift, and the difference holds the part of the area vectors
+// alone (zero on a grid of parallel faces): shift_var is 1 for the held shift and 0 for the
+// Gamma-driver, and num_shift the number of components of the shift that are advected. b_x dx is 2
+// D_kij e^k for the metric, alpha A_k e^k for the lapse and 2 B_k^i e^k for the shift, from the
+// state before the sweep. An excised cell takes none.
+static inline void
+sweep_corr_shift(
+  const struct gkyl_wv_eqn *eqn, const struct gkyl_wave_cell_geom *geom_lo,
+  const struct gkyl_wave_cell_geom *geom_up, int dir, const double *extent, double dtdx,
+  double shift_var, int num_shift, const double *qin, double *qout
 )
 {
   const struct wv_vacuum_einstein *vacuum_einstein =
@@ -345,11 +306,56 @@ sweep_corr_held_shift(
   if (gkyl_vacuum_einstein_frame_is_excised(vacuum_einstein->par.excision_threshold, qin)) {
     return;
   }
-  double shift_grad = qin[52 + dir] * qin[55 + 4 * dir];
-  for (int k = 0; k < 9; k++) {
-    qout[k] -= 2.0 * dt * dt * shift_grad * qin[19 + 9 * dir + k];
+  double sigma_lo = 0.0, sigma_up = 0.0;
+  for (int i = 0; i < 3; i++) {
+    double shift_half = 0.0;
+    for (int k = 0; k < 3; k++) {
+      shift_half += extent[k] * qin[55 + (3 * k) + i];
+    }
+    sigma_lo += geom_lo->lenr[dir] * geom_lo->norm[dir][i] * (qin[52 + i] - shift_var * shift_half);
+    sigma_up += geom_up->lenr[dir] * geom_up->norm[dir][i] * (qin[52 + i] + shift_var * shift_half);
   }
-  qout[9] -= dt * dt * shift_grad * qin[9] * qin[46 + dir];
+  double dtdx_cell = dtdx / geom_lo->kappa;
+  double fact = 0.25 * dtdx_cell * dtdx_cell * (sigma_lo + sigma_up) * (sigma_up - sigma_lo);
+  for (int c = 0; c < 9; c++) {
+    double slope = 0.0;
+    for (int k = 0; k < 3; k++) {
+      slope += 2.0 * extent[k] * qin[19 + (9 * k) + c];
+    }
+    qout[c] -= fact * slope;
+  }
+  double lapse_slope = 0.0;
+  for (int k = 0; k < 3; k++) {
+    lapse_slope += extent[k] * qin[9] * qin[46 + k];
+  }
+  qout[9] -= fact * lapse_slope;
+  for (int i = 0; i < num_shift; i++) {
+    double slope = 0.0;
+    for (int k = 0; k < 3; k++) {
+      slope += 2.0 * extent[k] * qin[55 + (3 * k) + i];
+    }
+    qout[52 + i] -= fact * slope;
+  }
+}
+
+static void
+sweep_corr_held_shift(
+  const struct gkyl_wv_eqn *eqn, const struct gkyl_wave_cell_geom *geom_lo,
+  const struct gkyl_wave_cell_geom *geom_up, int dir, const double *extent, double dtdx,
+  const double *qin, double *qout
+)
+{
+  sweep_corr_shift(eqn, geom_lo, geom_up, dir, extent, dtdx, 1.0, 0, qin, qout);
+}
+
+static void
+sweep_corr_gamma_driver(
+  const struct gkyl_wv_eqn *eqn, const struct gkyl_wave_cell_geom *geom_lo,
+  const struct gkyl_wave_cell_geom *geom_up, int dir, const double *extent, double dtdx,
+  const double *qin, double *qout
+)
+{
+  sweep_corr_shift(eqn, geom_lo, geom_up, dir, extent, dtdx, 0.0, 3, qin, qout);
 }
 
 static double
@@ -1193,16 +1199,15 @@ gkyl_wv_vacuum_einstein_inew(const struct gkyl_wv_vacuum_einstein_inp *inp)
   vacuum_einstein->eqn.flags = 0;
   GKYL_CLEAR_CU_ALLOC(vacuum_einstein->eqn.flags);
   vacuum_einstein->eqn.set_face_geom_func = 0;
-  vacuum_einstein->eqn.flux_func = 0;
+  vacuum_einstein->eqn.flux_func = face_flux;
   // The waves are limited one by one, or those of the Roe flux jointly (use_joint_limiter).
   vacuum_einstein->eqn.joint_limiter_func =
     inp->rp_type == WV_VACUUM_EINSTEIN_RP_ROE && inp->use_joint_limiter ? roe_limiter : 0;
   vacuum_einstein->eqn.limiter_weights_func = 0;
-  vacuum_einstein->eqn.flux_jac_vec_func = 0;
+  vacuum_einstein->eqn.flux_jac_vec_func = has_char_decomp ? flux_jac_vec : 0;
   vacuum_einstein->eqn.sweep_corr_func =
-    inp->shift_condition == GKYL_HELD_SHIFT ? sweep_corr_held_shift : 0;
-  vacuum_einstein->eqn.char_parts_func = has_char_decomp ? char_parts : 0;
-  vacuum_einstein->eqn.has_char_waves = inp->rp_type == WV_VACUUM_EINSTEIN_RP_ROE;
+    inp->shift_condition == GKYL_HELD_SHIFT ? sweep_corr_held_shift : sweep_corr_gamma_driver;
+  vacuum_einstein->eqn.char_parts_func = 0;
   vacuum_einstein->eqn.ref_count = gkyl_ref_count_init(gkyl_vacuum_einstein_free);
   vacuum_einstein->eqn.on_dev =
     &vacuum_einstein->eqn; // On the CPU, the equation object points to itself.

@@ -3,20 +3,33 @@
 #include <gkyl_wv_vacuum_einstein.h>
 #include <gkyl_wv_vacuum_einstein_conformal.h>
 
+// Mapping of a grid without one: the coordinates of the grid are those of the spacetime.
+static void
+moment_spacetime_mapc2p_identity(double t, const double *xc, double *xp, void *ctx)
+{
+  int ndim = *(const int *)ctx;
+  for (int d = 0; d < ndim; ++d) {
+    xp[d] = xc[d];
+  }
+}
+
 // Initial data of an evolved spacetime from a spacetime object (ctx: a struct
-// moment_spacetime_init_ctx), cell by cell: the zero state at every point of a cell whose centre
-// lies in the excision region of the spacetime, the state of the equation object at the point
-// otherwise (so that no cell mixes the data with the zero state).
+// moment_spacetime_init_ctx), cell by cell, at the point xn of the coordinates of the grid: the
+// zero state at every point of a cell whose centre lies in the excision region of the spacetime,
+// the state of the equation object at the point otherwise (so that no cell mixes the data with the
+// zero state). The point and the centre of its cell are mapped to the coordinates of the
+// spacetime.
 static void
 moment_spacetime_init_from_metric(double t, const double *xn, double *fout, void *ctx)
 {
   const struct moment_spacetime_init_ctx *init_ctx = ctx;
-  double xp[3] = {0.0, 0.0, 0.0}, xc[3] = {0.0, 0.0, 0.0};
+  double xp[3] = {0.0, 0.0, 0.0}, xc[3] = {0.0, 0.0, 0.0}, xn_cell[3] = {0.0, 0.0, 0.0};
   for (int d = 0; d < init_ctx->ndim; ++d) {
-    xp[d] = xn[d];
     double cell = floor((xn[d] - init_ctx->lower[d]) / init_ctx->dx[d]);
-    xc[d] = init_ctx->lower[d] + ((cell + 0.5) * init_ctx->dx[d]);
+    xn_cell[d] = init_ctx->lower[d] + ((cell + 0.5) * init_ctx->dx[d]);
   }
+  init_ctx->mapc2p(t, xn, xp, init_ctx->c2p_ctx);
+  init_ctx->mapc2p(t, xn_cell, xc, init_ctx->c2p_ctx);
   for (int m = 0; m < init_ctx->num_equations; ++m) {
     fout[m] = 0.0;
   }
@@ -70,9 +83,10 @@ moment_spacetime_check_evolved(
     gkyl_exit("moment_spacetime: an app with an evolved spacetime has no species and no field "
               "(deferred, not fundamental: their coupling to the Einstein equations).");
   }
-  // Deferred, not fundamental: the equation objects are written in Cartesian coordinates.
-  if (app->has_mapc2p) {
-    gkyl_exit("moment_spacetime: an evolved spacetime takes no mapping of the grid (deferred, not "
+  // Deferred, not fundamental: the flux function of the conformal system, which the terms of the
+  // variation of the geometry of the wave-propagation scheme take.
+  if (app->has_mapc2p && mom_st->use_conformal) {
+    gkyl_exit("moment_spacetime: the conformal system takes no mapping of the grid (deferred, not "
               "fundamental).");
   }
   // Deferred, not fundamental: the Gamma-driver of the conformal system.
@@ -117,6 +131,16 @@ moment_spacetime_check_evolved(
   // Deferred, not fundamental: the flat state and the fall-off of the conformal variables.
   if (has_radiative && mom_st->use_conformal) {
     gkyl_exit("moment_spacetime: a radiative edge takes the plain system only (deferred, not "
+              "fundamental).");
+  }
+  // Deferred, not fundamental: the characteristic fields of the conformal system.
+  bool has_outflow = false;
+  for (int d = 0; d < 3; ++d) {
+    has_outflow = has_outflow || bcs[d]->lower.type == GKYL_SPECIES_OUTFLOW ||
+                  bcs[d]->upper.type == GKYL_SPECIES_OUTFLOW;
+  }
+  if (has_outflow && mom_st->use_conformal) {
+    gkyl_exit("moment_spacetime: an outflow edge takes the plain system only (deferred, not "
               "fundamental).");
   }
   // The equation object excises the cells whose lapse falls below its threshold.
@@ -164,11 +188,12 @@ moment_spacetime_bc_new(
       break;
 
     case GKYL_SPECIES_RADIATIVE:
-      // Fundamental: the radiative edge sets the ghost state field by characteristic field.
+    case GKYL_SPECIES_OUTFLOW:
+      // Fundamental: these edges set the ghost state field by characteristic field.
       if (!gkyl_wv_vacuum_einstein_has_char_decomp(eqn)) {
-        gkyl_exit("moment_spacetime: a radiative edge takes harmonic or 1+log slicing and, with the "
-                  "Gamma-driver, 0 < shift_driver_c < 1 (it needs the complete set of "
-                  "characteristic fields).");
+        gkyl_exit("moment_spacetime: a radiative or outflow edge takes harmonic or 1+log slicing "
+                  "and, with the Gamma-driver, 0 < shift_driver_c < 1 (it needs the complete set "
+                  "of characteristic fields).");
       }
       break;
 
@@ -179,7 +204,7 @@ moment_spacetime_bc_new(
 
     default:
       gkyl_exit("moment_spacetime: the edges of an evolved spacetime take copy, reflect, function, "
-                "fixed-function, skip, wedge or radiative boundary conditions.");
+                "fixed-function, skip, wedge, radiative or outflow boundary conditions.");
       break;
   }
   int nghost[3] = {2, 2, 2};
@@ -219,6 +244,8 @@ moment_spacetime_init(
 
   // The metric of an evolved spacetime is that of its initial data only.
   st->metric = 0;
+  st->bc_mapc2p = app->has_mapc2p ? app->mapc2p : moment_spacetime_mapc2p_identity;
+  st->bc_c2p_ctx = app->has_mapc2p ? app->c2p_ctx : &st->ndim;
   st->equation = moment_spacetime_equation_new(mom_st);
   int meqn = st->num_equations = st->equation->num_equations;
 
@@ -237,10 +264,17 @@ moment_spacetime_init(
       st->init_ctx.lower[d] = app->grid.lower[d];
       st->init_ctx.dx[d] = app->grid.dx[d];
     }
+    st->init_ctx.mapc2p = app->has_mapc2p ? app->mapc2p : moment_spacetime_mapc2p_identity;
+    st->init_ctx.c2p_ctx = app->has_mapc2p ? app->c2p_ctx : &st->ndim;
     st->init = moment_spacetime_init_from_metric;
     st->ctx = &st->init_ctx;
   }
   moment_phys_func_init(app, st->init, st->ctx, &st->init_func);
+  // The data from a spacetime object take the coordinates of the grid, and map them.
+  if (mom_st->proj_id == GKYL_PROJ_GR_SPACETIME) {
+    st->init_func.eval = st->init;
+    st->init_func.eval_ctx = st->ctx;
+  }
 
   st->src = gkyl_wv_eqn_src_inew(&(struct gkyl_wv_eqn_src_inp){.equation = st->equation});
 
@@ -257,11 +291,16 @@ moment_spacetime_init(
     );
   }
   // create updaters for each directional update
+  const struct gkyl_moment_species_bcs *bcs[3] = {&mom_st->bcx, &mom_st->bcy, &mom_st->bcz};
   for (int d = 0; d < ndim; ++d) {
     // The two edges of a direction are the same faces if it is periodic or a wedge.
     bool is_periodic = app->topology[d].lower == GKYL_TOPOLOGY_PERIODIC ||
                        app->topology[d].lower == GKYL_TOPOLOGY_WEDGE;
-    st->slvr[d] = gkyl_wave_prop_new(&(struct gkyl_wave_prop_inp){
+    // The ghost cells of a wall hold the mirror image of the cells. A wall is on a physical
+    // edge; on a mirror edge the geometry beyond the edge is the mirror image too.
+    bool is_physical_lo = app->topology[d].lower == GKYL_TOPOLOGY_PHYSICAL;
+    bool is_physical_up = app->topology[d].upper == GKYL_TOPOLOGY_PHYSICAL;
+    struct gkyl_wave_prop_inp slvr_inp = {
       .grid = &app->grid,
       .update_range = &app->local,
       .update_range_ext = &app->local_ext,
@@ -278,7 +317,12 @@ moment_spacetime_init(
       .is_geom_varying = app->is_geom_varying,
       .geom = app->geom,
       .comm = app->comm,
-    });
+    };
+    slvr_inp.is_wall_edge[d][0] = is_physical_lo && bcs[d]->lower.type == GKYL_SPECIES_REFLECT;
+    slvr_inp.is_wall_edge[d][1] = is_physical_up && bcs[d]->upper.type == GKYL_SPECIES_REFLECT;
+    slvr_inp.is_physical_edge[d][0] = is_physical_lo;
+    slvr_inp.is_physical_edge[d][1] = is_physical_up;
+    st->slvr[d] = gkyl_wave_prop_new(&slvr_inp);
   }
 
   // allocate arrays
@@ -297,7 +341,6 @@ moment_spacetime_init(
 
   // Boundary conditions of every edge: those the spacetime gives on the physical edges, checked
   // against the topology, and those the topology sets on the other edges.
-  const struct gkyl_moment_species_bcs *bcs[3] = {&mom_st->bcx, &mom_st->bcy, &mom_st->bcz};
   st->fixed_bc_state = 0;
   for (int dir = 0; dir < app->ndim; ++dir) {
     if (!is_np[dir]) {
@@ -333,19 +376,22 @@ moment_spacetime_init(
   st->is_first_q_write_call = true;
 }
 
-// Radiative edge of an evolved spacetime (plain system, three dimensions), field by characteristic
-// field in the frame of the face at the boundary cell (gkyl_wv_vacuum_einstein_characteristic_ghost):
-// the fields that leave the domain take, in each ghost cell, the departure from flat space (unit
-// metric and lapse, all else zero) that is r_g^-n times the linear extrapolation, along the
-// direction of the edge, of r^n (q - q_flat) from the boundary cell and the cell inside it; the
-// fields that enter take r_g^-n times r^n (q - q_flat) of the boundary cell; the fields of speed 0
-// keep their values in the boundary cell. r is the distance of a cell centre from the origin, where
-// the isolated source lies; n = 1 for the metric, the lapse and the shift, and n = 2 for the
-// extrinsic curvature and the derivative variables.
+// Radiative or outflow edge of an evolved spacetime (plain system), field by characteristic field
+// in the frame of the face of the edge (gkyl_wv_vacuum_einstein_characteristic_ghost): the fields
+// that leave the domain take, in each ghost cell, the departure from flat space (unit metric and
+// lapse, all else zero) that is w_g^-1 times the linear extrapolation, along the direction of the
+// edge, of w (q - q_flat) from the boundary cell and the cell inside it; the fields that enter
+// take w_g^-1 times w (q - q_flat) of the boundary cell; the fields of speed 0 keep their values
+// in the boundary cell. The weight w of a cell is r^n at a radiative edge (has_falloff 1), with r
+// the distance of the centre of the cell from the origin of the coordinates of the spacetime,
+// where the isolated source lies, n = 1 for the metric, the lapse and the shift, and n = 2 for the
+// extrinsic curvature and the derivative variables; it is 1 at an outflow edge (has_falloff 0),
+// where the fields that leave take the linear extrapolation of the state and those that enter the
+// state of the boundary cell.
 static void
-moment_spacetime_apply_radiative_bc(
+moment_spacetime_apply_characteristic_bc(
   const gkyl_moment_app *app, const struct moment_spacetime *st, int dir, enum gkyl_edge_loc edge,
-  struct gkyl_array *f
+  int has_falloff, struct gkyl_array *f
 )
 {
   bool at_edge = edge == GKYL_LOWER_EDGE ? app->local.lower[dir] == app->global.lower[dir] :
@@ -370,15 +416,21 @@ moment_spacetime_apply_radiative_bc(
     }
     next[dir] = skin[dir] + inward;
     int layer = abs(iter.idx[dir] - skin[dir]);
-    double xg[3], xs[3], xn[3];
-    gkyl_rect_grid_cell_center(&app->grid, iter.idx, xg);
-    gkyl_rect_grid_cell_center(&app->grid, skin, xs);
-    gkyl_rect_grid_cell_center(&app->grid, next, xn);
+    double xcg[3] = {0.0, 0.0, 0.0}, xcs[3] = {0.0, 0.0, 0.0}, xcn[3] = {0.0, 0.0, 0.0};
+    double xg[3] = {0.0, 0.0, 0.0}, xs[3] = {0.0, 0.0, 0.0}, xn[3] = {0.0, 0.0, 0.0};
+    gkyl_rect_grid_cell_center(&app->grid, iter.idx, xcg);
+    gkyl_rect_grid_cell_center(&app->grid, skin, xcs);
+    gkyl_rect_grid_cell_center(&app->grid, next, xcn);
+    st->bc_mapc2p(0.0, xcg, xg, st->bc_c2p_ctx);
+    st->bc_mapc2p(0.0, xcs, xs, st->bc_c2p_ctx);
+    st->bc_mapc2p(0.0, xcn, xn, st->bc_c2p_ctx);
     double rg = sqrt(xg[0] * xg[0] + xg[1] * xg[1] + xg[2] * xg[2]);
     double rs = sqrt(xs[0] * xs[0] + xs[1] * xs[1] + xs[2] * xs[2]);
     double rn = sqrt(xn[0] * xn[0] + xn[1] * xn[1] + xn[2] * xn[2]);
-    // Fall-off weights r^n of the three cells, n = 1 and n = 2.
-    double wg[2] = {rg, rg * rg}, ws[2] = {rs, rs * rs}, wn[2] = {rn, rn * rn};
+    // Weights of the three cells: 1, or the fall-off r^n, n = 1 and n = 2.
+    double wg_all[2][2] = {{1.0, 1.0}, {rg, rg * rg}}, ws_all[2][2] = {{1.0, 1.0}, {rs, rs * rs}};
+    double wn_all[2][2] = {{1.0, 1.0}, {rn, rn * rn}};
+    const double *wg = wg_all[has_falloff], *ws = ws_all[has_falloff], *wn = wn_all[has_falloff];
     const double *qs = gkyl_array_cfetch(f, gkyl_range_idx(&app->local_ext, skin));
     const double *qn = gkyl_array_cfetch(f, gkyl_range_idx(&app->local_ext, next));
     double *qg = gkyl_array_fetch(f, gkyl_range_idx(&app->local_ext, iter.idx));
@@ -393,7 +445,10 @@ moment_spacetime_apply_radiative_bc(
       q_out[c] = q_flat + ((fs + (layer * (fs - fn))) / wg[n]);
       q_in[c] = q_flat + (fs / wg[n]);
     }
-    const struct gkyl_wave_cell_geom *cg = gkyl_wave_geom_get(app->geom, skin);
+    // The face of the edge is the lower face of the boundary cell, or of the first ghost cell.
+    int face[3] = {skin[0], skin[1], skin[2]};
+    face[dir] = skin[dir] + (edge == GKYL_LOWER_EDGE ? 0 : 1);
+    const struct gkyl_wave_cell_geom *cg = gkyl_wave_geom_get(app->geom, face);
     gkyl_wv_vacuum_einstein_characteristic_ghost(
       st->equation, cg->tau1[dir], cg->tau2[dir], cg->norm[dir], (double)-inward, qs, q_out, q_in,
       qg
@@ -432,10 +487,16 @@ moment_spacetime_apply_bc(
         gkyl_array_copy_range(f, st->fixed_bc_state, &app->skin_ghost.upper_ghost[d]);
       }
       if (st->lower_bct[d] == GKYL_SPECIES_RADIATIVE) {
-        moment_spacetime_apply_radiative_bc(app, st, d, GKYL_LOWER_EDGE, f);
+        moment_spacetime_apply_characteristic_bc(app, st, d, GKYL_LOWER_EDGE, 1, f);
       }
       if (st->upper_bct[d] == GKYL_SPECIES_RADIATIVE) {
-        moment_spacetime_apply_radiative_bc(app, st, d, GKYL_UPPER_EDGE, f);
+        moment_spacetime_apply_characteristic_bc(app, st, d, GKYL_UPPER_EDGE, 1, f);
+      }
+      if (st->lower_bct[d] == GKYL_SPECIES_OUTFLOW) {
+        moment_spacetime_apply_characteristic_bc(app, st, d, GKYL_LOWER_EDGE, 0, f);
+      }
+      if (st->upper_bct[d] == GKYL_SPECIES_OUTFLOW) {
+        moment_spacetime_apply_characteristic_bc(app, st, d, GKYL_UPPER_EDGE, 0, f);
       }
 
       // wedge BCs for upper/lower must be handled in one shot

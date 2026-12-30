@@ -4,6 +4,7 @@
 #include <math.h>
 
 #include <gkyl_util.h>
+#include <gkyl_wave_geom.h>
 #include <gkyl_wv_vacuum_einstein.h>
 #include <gkyl_wv_vacuum_einstein_priv.h>
 #include <gkyl_gr_minkowski.h>
@@ -23,7 +24,7 @@ test_vacuum_einstein_basic_minkowski_ho()
   TEST_CHECK(vacuum_einstein->num_equations == 64);
   TEST_CHECK(vacuum_einstein->num_waves == 2);
   // Harmonic slicing with a held shift has a characteristic decomposition.
-  TEST_CHECK(vacuum_einstein->char_parts_func != 0 && vacuum_einstein->flux_jac_vec_func == 0);
+  TEST_CHECK(vacuum_einstein->flux_jac_vec_func != 0 && vacuum_einstein->char_parts_func == 0);
 
   for (int x_ind = -10; x_ind < 11; x_ind++) {
     for (int y_ind = -10; y_ind < 11; y_ind++) {
@@ -493,9 +494,14 @@ test_vacuum_einstein_basic_minkowski_ho()
           TEST_CHECK(gkyl_compare(q[i], q_g[i], 1e-14));
         }
 
-        // The parts of a vector in the characteristic fields of a state add up to it.
-        double q1[64];
-        ctest_wv_char_parts_sum(vacuum_einstein, q_local, q_local, q1);
+        // The characteristic amplitudes of a vector at a state recompose to it.
+        double amp[64], q1[64];
+        struct gkyl_vacuum_einstein_frame_eig eig;
+        gkyl_vacuum_einstein_frame_eig_state(
+          &container_of(vacuum_einstein, struct wv_vacuum_einstein, eqn)->par, q_local, &eig
+        );
+        gkyl_vacuum_einstein_frame_char_amp(&eig, q_local, amp);
+        gkyl_vacuum_einstein_frame_char_recomp(&eig, amp, q1);
 
         for (int i = 0; i < 64; i++) {
           TEST_CHECK(gkyl_compare(q_local[i], q1[i], 1e-14));
@@ -540,7 +546,7 @@ test_vacuum_einstein_basic_schwarzschild_ho()
   TEST_CHECK(vacuum_einstein->num_equations == 64);
   TEST_CHECK(vacuum_einstein->num_waves == 2);
   // Harmonic slicing with a held shift has a characteristic decomposition.
-  TEST_CHECK(vacuum_einstein->char_parts_func != 0 && vacuum_einstein->flux_jac_vec_func == 0);
+  TEST_CHECK(vacuum_einstein->flux_jac_vec_func != 0 && vacuum_einstein->char_parts_func == 0);
 
   for (int x_ind = -10; x_ind < 11; x_ind++) {
     for (int y_ind = -10; y_ind < 11; y_ind++) {
@@ -1011,9 +1017,14 @@ test_vacuum_einstein_basic_schwarzschild_ho()
             TEST_CHECK(gkyl_compare(q[i], q_g[i], 1e-14));
           }
 
-          // The parts of a vector in the characteristic fields of a state add up to it.
-          double q1[64];
-          ctest_wv_char_parts_sum(vacuum_einstein, q_local, q_local, q1);
+          // The characteristic amplitudes of a vector at a state recompose to it.
+          double amp[64], q1[64];
+          struct gkyl_vacuum_einstein_frame_eig eig;
+          gkyl_vacuum_einstein_frame_eig_state(
+            &container_of(vacuum_einstein, struct wv_vacuum_einstein, eqn)->par, q_local, &eig
+          );
+          gkyl_vacuum_einstein_frame_char_amp(&eig, q_local, amp);
+          gkyl_vacuum_einstein_frame_char_recomp(&eig, amp, q1);
 
           for (int i = 0; i < 64; i++) {
             TEST_CHECK(gkyl_compare(q_local[i], q1[i], 1e-14));
@@ -2463,6 +2474,305 @@ vacuum_einstein_source_ssp_rk3(
   }
 }
 
+// State of the Kerr-Schild black hole (mass 0.5, spin 0.6) at a point, with every component
+// present.
+static void
+vacuum_einstein_kerr_state(double q[64])
+{
+  struct gkyl_gr_spacetime *spacetime = gkyl_gr_blackhole_new(false, 0.5, 0.6, 0.0, 0.0, 0.0);
+  double xp[3] = {1.3, 0.7, -0.9};
+  gkyl_wv_vacuum_einstein_state_from_spacetime(spacetime, 0.0, xp, q);
+  gkyl_gr_spacetime_release(spacetime);
+}
+
+void
+test_vacuum_einstein_face_flux()
+{
+  // The flux of a state through a face is the flux of the frame times the area factor of the
+  // face. The metric and the lapse have none, nor has the shift (advected under the Gamma-driver,
+  // held otherwise).
+  double q[64], q_local[64], flux[64], flux_frame[64];
+  vacuum_einstein_kerr_state(q);
+  double norm[3] = {2.0 / 3.0, 2.0 / 3.0, 1.0 / 3.0};
+  double tau1[3] = {1.0 / sqrt(2.0), -1.0 / sqrt(2.0), 0.0};
+  double tau2[3] = {1.0 / sqrt(18.0), 1.0 / sqrt(18.0), -4.0 / sqrt(18.0)};
+  struct gkyl_wave_cell_geom geom = {.kappa = 1.3};
+  geom.lenr[1] = 1.7;
+
+  enum gkyl_spacetime_shift_condition shifts[2] = {GKYL_HELD_SHIFT, GKYL_GAMMA_DRIVER_SHIFT};
+  for (int n = 0; n < 2; n++) {
+    struct gkyl_wv_vacuum_einstein_inp inp = {
+      .spacetime_slicing = GKYL_1PLUSLOG_SLICING,
+      .spacetime_evolution = GKYL_EINSTEIN_EVOLUTION,
+      .shift_condition = shifts[n],
+      .shift_driver_c = 0.375,
+      .shift_driver_eta = 0.5,
+      .rp_type = WV_VACUUM_EINSTEIN_RP_ROE,
+    };
+    struct gkyl_wv_eqn *eqn = gkyl_wv_vacuum_einstein_inew(&inp);
+    struct gkyl_vacuum_einstein_frame_par par = {
+      .spacetime_slicing = inp.spacetime_slicing,
+      .spacetime_evolution = inp.spacetime_evolution,
+      .shift_condition = inp.shift_condition,
+      .shift_driver_c = inp.shift_driver_c,
+      .shift_driver_eta = inp.shift_driver_eta,
+    };
+    gkyl_wv_eqn_rotate_to_local(eqn, tau1, tau2, norm, q, q_local);
+    TEST_CHECK(eqn->flux_func != 0);
+    eqn->flux_func(eqn, &geom, 1, q_local, flux);
+    gkyl_vacuum_einstein_frame_flux(&par, q_local, flux_frame);
+    double flux_max = 0.0;
+    for (int m = 0; m < 64; m++) {
+      TEST_CHECK(gkyl_compare(flux[m], 1.7 * flux_frame[m], 1.0e-14));
+      flux_max = fmax(flux_max, fabs(flux[m]));
+    }
+    TEST_CHECK(flux_max > 0.01);
+    for (int m = 0; m < 10; m++) {
+      TEST_CHECK(flux[m] == 0.0);
+    }
+    for (int m = 52; m < 55; m++) {
+      TEST_CHECK(flux[m] == 0.0);
+    }
+    gkyl_wv_eqn_release(eqn);
+  }
+}
+
+void
+test_vacuum_einstein_flux_jac_vec()
+{
+  // The product of the Jacobian of the flux with a vector (flux_jac_vec_func) is the change of the
+  // flux of the frame with K, D, A, V and, under the Gamma-driver, B: for a vector with components
+  // in one of these, it equals the centred difference of the flux, at a Kerr-Schild state in the
+  // frame of a face oblique to the axes. Geodesic slicing has no characteristic fields and no
+  // product.
+  double q[64], q_local[64];
+  vacuum_einstein_kerr_state(q);
+  double norm[3] = {2.0 / 3.0, 2.0 / 3.0, 1.0 / 3.0};
+  double tau1[3] = {1.0 / sqrt(2.0), -1.0 / sqrt(2.0), 0.0};
+  double tau2[3] = {1.0 / sqrt(18.0), 1.0 / sqrt(18.0), -4.0 / sqrt(18.0)};
+  // First components of K, D, A, V, the shift and B, and the number of components.
+  int group_start[7] = {10, 19, 46, 49, 52, 55, 64};
+  enum gkyl_spacetime_shift_condition shifts[2] = {GKYL_HELD_SHIFT, GKYL_GAMMA_DRIVER_SHIFT};
+  // Groups whose change the product holds: K, D, A, V, and B under the Gamma-driver.
+  int num_groups[2] = {4, 6};
+  for (int n = 0; n < 2; n++) {
+    struct gkyl_wv_vacuum_einstein_inp inp = {
+      .spacetime_slicing = GKYL_1PLUSLOG_SLICING,
+      .spacetime_evolution = GKYL_EINSTEIN_EVOLUTION,
+      .shift_condition = shifts[n],
+      .shift_driver_c = 0.375,
+      .shift_driver_eta = 0.25,
+      .rp_type = WV_VACUUM_EINSTEIN_RP_ROE,
+    };
+    struct gkyl_wv_eqn *eqn = gkyl_wv_vacuum_einstein_inew(&inp);
+    TEST_CHECK(eqn->flux_jac_vec_func != 0 && eqn->char_parts_func == 0);
+    const struct gkyl_vacuum_einstein_frame_par *par =
+      &container_of(eqn, struct wv_vacuum_einstein, eqn)->par;
+    gkyl_wv_eqn_rotate_to_local(eqn, tau1, tau2, norm, q, q_local);
+    for (int g = 0; g < num_groups[n]; g++) {
+      if (g == 4) {
+        continue; // the shift is advected: its change of the flux is not in the product
+      }
+      double vec[64] = {0.0}, jac[64], q_up[64], q_lo[64], flux_up[64], flux_lo[64];
+      for (int m = group_start[g]; m < group_start[g + 1]; m++) {
+        vec[m] = sin(1.0 + (0.7 * m));
+      }
+      eqn->flux_jac_vec_func(eqn, q_local, vec, jac);
+      double eps = 1.0e-6;
+      for (int m = 0; m < 64; m++) {
+        q_up[m] = q_local[m] + (eps * vec[m]);
+        q_lo[m] = q_local[m] - (eps * vec[m]);
+      }
+      gkyl_vacuum_einstein_frame_flux(par, q_up, flux_up);
+      gkyl_vacuum_einstein_frame_flux(par, q_lo, flux_lo);
+      double diff = 0.0, size = 0.0;
+      for (int m = 10; m < 64; m++) {
+        double flux_der = (flux_up[m] - flux_lo[m]) / (2.0 * eps);
+        diff = fmax(diff, fabs(flux_der - jac[m]));
+        size = fmax(size, fabs(flux_der));
+      }
+      TEST_CHECK(size > 0.01 && diff < 1.0e-9);
+      TEST_MSG("shift condition %d, group %d: product off the flux by %g of %g", n, g, diff, size);
+    }
+    gkyl_wv_eqn_release(eqn);
+  }
+
+  struct gkyl_wv_eqn *eqn = gkyl_wv_vacuum_einstein_inew(&(struct gkyl_wv_vacuum_einstein_inp){
+    .spacetime_slicing = GKYL_GEODESIC_SLICING,
+    .rp_type = WV_VACUUM_EINSTEIN_RP_HLL,
+  });
+  TEST_CHECK(eqn->flux_jac_vec_func == 0 && eqn->char_parts_func == 0);
+  gkyl_wv_eqn_release(eqn);
+}
+
+void
+test_vacuum_einstein_wall()
+{
+  // The ghost state of a wall is the mirror image of the state across the face: with R = I - 2 n
+  // n^T the reflection across a face of normal n, every tensor of the state takes one factor of R
+  // per index, and the lapse is unchanged. Checked in the global frame, for a face oblique to the
+  // axes.
+  struct gkyl_wv_eqn *eqn =
+    gkyl_wv_vacuum_einstein_new(0.0, GKYL_1PLUSLOG_SLICING, GKYL_EINSTEIN_EVOLUTION, false);
+  double q[64], q_local[64], ghost_local[64], ghost[64], image[64];
+  vacuum_einstein_kerr_state(q);
+  double norm[3] = {2.0 / 3.0, 2.0 / 3.0, 1.0 / 3.0};
+  double tau1[3] = {1.0 / sqrt(2.0), -1.0 / sqrt(2.0), 0.0};
+  double tau2[3] = {1.0 / sqrt(18.0), 1.0 / sqrt(18.0), -4.0 / sqrt(18.0)};
+  gkyl_wv_eqn_rotate_to_local(eqn, tau1, tau2, norm, q, q_local);
+  eqn->wall_bc_func(eqn, 0.0, 64, q_local, ghost_local, 0);
+  gkyl_wv_eqn_rotate_to_global(eqn, tau1, tau2, norm, ghost_local, ghost);
+
+  double refl[3][3];
+  for (int i = 0; i < 3; i++) {
+    for (int j = 0; j < 3; j++) {
+      refl[i][j] = (i == j ? 1.0 : 0.0) - (2.0 * norm[i] * norm[j]);
+    }
+  }
+  for (int m = 0; m < 64; m++) {
+    image[m] = 0.0;
+  }
+  image[9] = q[9];
+  // Tensors of two indices: the metric (0), the extrinsic curvature (10) and B_k^i (55).
+  int rank2[3] = {0, 10, 55};
+  for (int n = 0; n < 3; n++) {
+    for (int i = 0; i < 3; i++) {
+      for (int j = 0; j < 3; j++) {
+        for (int a = 0; a < 3; a++) {
+          for (int b = 0; b < 3; b++) {
+            image[rank2[n] + (3 * i) + j] += refl[i][a] * refl[j][b] * q[rank2[n] + (3 * a) + b];
+          }
+        }
+      }
+    }
+  }
+  // Vectors: A_k (46), V_k (49) and the shift (52).
+  int rank1[3] = {46, 49, 52};
+  for (int n = 0; n < 3; n++) {
+    for (int i = 0; i < 3; i++) {
+      for (int a = 0; a < 3; a++) {
+        image[rank1[n] + i] += refl[i][a] * q[rank1[n] + a];
+      }
+    }
+  }
+  // D_kij (19).
+  for (int k = 0; k < 3; k++) {
+    for (int i = 0; i < 3; i++) {
+      for (int j = 0; j < 3; j++) {
+        for (int c = 0; c < 3; c++) {
+          for (int a = 0; a < 3; a++) {
+            for (int b = 0; b < 3; b++) {
+              image[19 + (9 * k) + (3 * i) + j] +=
+                refl[k][c] * refl[i][a] * refl[j][b] * q[19 + (9 * c) + (3 * a) + b];
+            }
+          }
+        }
+      }
+    }
+  }
+  double diff = 0.0, change = 0.0;
+  for (int m = 0; m < 64; m++) {
+    diff = fmax(diff, fabs(ghost[m] - image[m]));
+    change = fmax(change, fabs(ghost[m] - q[m]));
+  }
+  TEST_CHECK(diff < 1.0e-14);
+  TEST_MSG("ghost state off the mirror image by %g", diff);
+  TEST_CHECK(change > 0.01);
+  gkyl_wv_eqn_release(eqn);
+}
+
+void
+test_vacuum_einstein_sweep_corr()
+{
+  // Correction of a cell after a sweep (sweep_corr_func) of the variables advected along the
+  // shift. On a cell of unit faces along the axis d, extent h and time step dt: under the held
+  // shift gamma_ij loses 2 dt^2 beta^d B_d^d D_dij and alpha loses dt^2 beta^d B_d^d alpha A_d,
+  // and the shift does not change; under the Gamma-driver nothing changes. On a cell whose two
+  // faces differ (areas 1.2 and 0.8, the second normal tilted), with sigma = beta . (lenr norm) at
+  // each face from the shift of the cell, every advected variable b loses, under the Gamma-driver,
+  // (dtdx / kappa)^2 (sigma_lo + sigma_up) (sigma_up - sigma_lo) / 4 times b_k e^k.
+  double q[64];
+  vacuum_einstein_kerr_state(q);
+  enum gkyl_spacetime_shift_condition shifts[2] = {GKYL_HELD_SHIFT, GKYL_GAMMA_DRIVER_SHIFT};
+  double h = 0.1, dt = 0.03;
+  for (int n = 0; n < 2; n++) {
+    struct gkyl_wv_eqn *eqn = gkyl_wv_vacuum_einstein_inew(&(struct gkyl_wv_vacuum_einstein_inp){
+      .spacetime_slicing = GKYL_1PLUSLOG_SLICING,
+      .spacetime_evolution = GKYL_EINSTEIN_EVOLUTION,
+      .shift_condition = shifts[n],
+      .shift_driver_c = 0.375,
+      .rp_type = WV_VACUUM_EINSTEIN_RP_ROE,
+    });
+    TEST_CHECK(eqn->sweep_corr_func != 0);
+    double held = shifts[n] == GKYL_HELD_SHIFT ? 1.0 : 0.0;
+    for (int d = 0; d < 3; d++) {
+      struct gkyl_wave_cell_geom geom = {.kappa = 1.0};
+      geom.lenr[d] = 1.0;
+      geom.norm[d][d] = 1.0;
+      double extent[3] = {0.0, 0.0, 0.0};
+      extent[d] = h;
+      double qout[64];
+      for (int m = 0; m < 64; m++) {
+        qout[m] = q[m];
+      }
+      eqn->sweep_corr_func(eqn, &geom, &geom, d, extent, dt / h, q, qout);
+      double shift_grad = q[52 + d] * q[55 + (4 * d)];
+      for (int m = 0; m < 64; m++) {
+        double loss = 0.0;
+        if (m < 9) {
+          loss = held * 2.0 * dt * dt * shift_grad * q[19 + (9 * d) + m];
+        } else if (m == 9) {
+          loss = held * dt * dt * shift_grad * q[9] * q[46 + d];
+        }
+        TEST_CHECK(fabs(q[m] - qout[m] - loss) < 1.0e-15);
+        TEST_MSG("direction %d component %d: loss %g, expected %g", d, m, q[m] - qout[m], loss);
+      }
+    }
+
+    // A cell whose two faces differ.
+    struct gkyl_wave_cell_geom geom_lo = {.kappa = 0.9}, geom_up = {.kappa = 1.1};
+    geom_lo.lenr[1] = 1.2;
+    geom_lo.norm[1][1] = 1.0;
+    geom_up.lenr[1] = 0.8;
+    geom_up.norm[1][0] = 0.6;
+    geom_up.norm[1][1] = 0.8;
+    double extent[3] = {0.02, 0.09, -0.01}, qout[64];
+    for (int m = 0; m < 64; m++) {
+      qout[m] = q[m];
+    }
+    eqn->sweep_corr_func(eqn, &geom_lo, &geom_up, 1, extent, dt / h, q, qout);
+    double shift_lo[3], shift_up[3];
+    for (int i = 0; i < 3; i++) {
+      double half = 0.0;
+      for (int k = 0; k < 3; k++) {
+        half += extent[k] * q[55 + (3 * k) + i];
+      }
+      shift_lo[i] = q[52 + i] - (held * half);
+      shift_up[i] = q[52 + i] + (held * half);
+    }
+    double sigma_lo = 1.2 * shift_lo[1];
+    double sigma_up = 0.8 * ((0.6 * shift_up[0]) + (0.8 * shift_up[1]));
+    double fact =
+      (dt / h / 0.9) * (dt / h / 0.9) * (sigma_lo + sigma_up) * (sigma_up - sigma_lo) / 4.0;
+    TEST_CHECK(fabs(fact) > 1.0e-5);
+    for (int m = 0; m < 64; m++) {
+      double slope = 0.0;
+      for (int k = 0; k < 3; k++) {
+        if (m < 9) {
+          slope += 2.0 * extent[k] * q[19 + (9 * k) + m];
+        } else if (m == 9) {
+          slope += extent[k] * q[9] * q[46 + k];
+        } else if (m >= 52 && m < 55) {
+          slope += (1.0 - held) * 2.0 * extent[k] * q[55 + (3 * k) + (m - 52)];
+        }
+      }
+      TEST_CHECK(fabs(q[m] - qout[m] - (fact * slope)) < 1.0e-15);
+      TEST_MSG("component %d: loss %g, expected %g", m, q[m] - qout[m], fact * slope);
+    }
+    gkyl_wv_eqn_release(eqn);
+  }
+}
+
 void
 test_vacuum_einstein_source_step()
 {
@@ -2638,6 +2948,10 @@ TEST_LIST = {
   {"vacuum_einstein_gamma_driver_reduction", test_vacuum_einstein_gamma_driver_reduction},
   {"vacuum_einstein_gamma_driver_face_speed", test_vacuum_einstein_gamma_driver_face_speed},
   {"vacuum_einstein_state_from_spacetime", test_vacuum_einstein_state_from_spacetime},
+  {"vacuum_einstein_face_flux", test_vacuum_einstein_face_flux},
+  {"vacuum_einstein_flux_jac_vec", test_vacuum_einstein_flux_jac_vec},
+  {"vacuum_einstein_wall", test_vacuum_einstein_wall},
+  {"vacuum_einstein_sweep_corr", test_vacuum_einstein_sweep_corr},
   {"vacuum_einstein_source_step", test_vacuum_einstein_source_step},
   {"vacuum_einstein_excised_states", test_vacuum_einstein_excised_states},
   {NULL, NULL}

@@ -84,7 +84,6 @@ gkyl_wv_ten_moment_inew(const struct gkyl_wv_ten_moment_inp *inp)
   ten_moment->eqn.flux_jac_vec_func = 0;
   ten_moment->eqn.sweep_corr_func = 0;
   ten_moment->eqn.char_parts_func = ten_moment_char_parts;
-  ten_moment->eqn.has_char_waves = inp->rp_type != WV_TEN_MOMENT_RP_LAX;
   ten_moment->eqn.ref_count = gkyl_ref_count_init(gkyl_ten_moment_free);
   ten_moment->eqn.on_dev = &ten_moment->eqn; // CPU eqn obj points to itself
 

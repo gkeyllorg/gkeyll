@@ -208,10 +208,11 @@ struct gkyl_moment_spacetime {
   // Initial condition of the evolved spacetime (GKYL_PROJ_FUNC), a function of the coordinates
   // that gives the state of the equation object.
   void (*init)(double t, const double *xn, double *fout, void *ctx);
-  // Boundary conditions of the physical edges of the evolved spacetime: copy, reflect, function,
-  // fixed-function, skip and wedge, as those of a species, and, for the plain system in three
-  // dimensions, radiative (GKYL_SPECIES_RADIATIVE: the departure from flat space falls off as that
-  // of an isolated source at the origin).
+  // Boundary conditions of the physical edges of the evolved spacetime: copy, reflect (the mirror
+  // image of the state), function, fixed-function, skip and wedge, as those of a species, and, for
+  // the plain system, radiative in three dimensions (GKYL_SPECIES_RADIATIVE: the departure from
+  // flat space falls off as that of an isolated source at the origin) and outflow
+  // (GKYL_SPECIES_OUTFLOW: the characteristic fields that leave are extrapolated and none enters).
   struct gkyl_moment_species_bcs bcx, bcy, bcz;
 };
 

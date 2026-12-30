@@ -51,7 +51,6 @@ gkyl_wv_maxwell_cu_dev_new(double c, double e_fact, double b_fact)
   maxwell->eqn.flux_jac_vec_func = 0;
   maxwell->eqn.sweep_corr_func = 0;
   maxwell->eqn.char_parts_func = maxwell_char_parts;
-  maxwell->eqn.has_char_waves = true;
   maxwell->eqn.source_step_func = 0;
   maxwell->eqn.ref_count = gkyl_ref_count_init(gkyl_wv_maxwell_free);
 

@@ -491,5 +491,4 @@ wv_mhd_set_funcs(struct wv_mhd *mhd)
   mhd->eqn.flux_jac_vec_func = mhd_flux_jac_vec;
   mhd->eqn.sweep_corr_func = 0;
   mhd->eqn.char_parts_func = 0;
-  mhd->eqn.has_char_waves = mhd->rp_type == WV_MHD_RP_ROE;
 }

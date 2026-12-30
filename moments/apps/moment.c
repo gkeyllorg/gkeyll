@@ -337,10 +337,10 @@ gkyl_moment_app_new(struct gkyl_moment *mom)
       gkyl_exit("gkyl_moment_app_new: a direction with a mirror edge (GKYL_TOPOLOGY_MIRROR) needs "
                 "at least three cells.");
     }
-    // Deferred, not fundamental: the mirror edges of a spacetime have no test.
-    if (is_mirror && (mom->spacetime.metric || mom->spacetime.evolve)) {
-      gkyl_exit("gkyl_moment_app_new: a spacetime takes no mirror edge (GKYL_TOPOLOGY_MIRROR; "
-                "deferred, not fundamental).");
+    // Deferred, not fundamental: the mirror edges of a fixed spacetime have no test.
+    if (is_mirror && mom->spacetime.metric && !mom->spacetime.evolve) {
+      gkyl_exit("gkyl_moment_app_new: a fixed spacetime takes no mirror edge "
+                "(GKYL_TOPOLOGY_MIRROR; deferred, not fundamental).");
     }
   }
   app->geom = gkyl_wave_geom_inew(&geom_inp);

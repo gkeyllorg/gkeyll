@@ -743,7 +743,6 @@ wv_gr_mhd_set_funcs(struct wv_gr_mhd *gr)
   eqn->flux_jac_vec_func = gr_mhd_flux_jac_vec;
   eqn->sweep_corr_func = 0;
   eqn->char_parts_func = 0;
-  eqn->has_char_waves = false;
 }
 
 // Functions of the DG solver of GR MHD (vlasov/zero/gkyl_dg_gr_mhd.h) at the nodes of its cells and

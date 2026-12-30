@@ -128,7 +128,6 @@ gkyl_wv_maxwell_inew(const struct gkyl_wv_maxwell_inp *inp)
   maxwell->eqn.flux_jac_vec_func = 0;
   maxwell->eqn.sweep_corr_func = 0;
   maxwell->eqn.char_parts_func = maxwell_char_parts;
-  maxwell->eqn.has_char_waves = rp_type == GKYL_MAXWELL_FRAME_RP_ROE;
   maxwell->eqn.ref_count = gkyl_ref_count_init(gkyl_wv_maxwell_free);
   maxwell->eqn.on_dev = &maxwell->eqn; // On the CPU, the equation object points to itself.
 

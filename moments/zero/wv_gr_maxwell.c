@@ -351,7 +351,6 @@ gkyl_wv_gr_maxwell_inew(const struct gkyl_wv_gr_maxwell_inp *inp)
   gr_maxwell->eqn.flux_jac_vec_func = gr_maxwell_flux_jac_vec;
   gr_maxwell->eqn.sweep_corr_func = 0;
   gr_maxwell->eqn.char_parts_func = 0;
-  gr_maxwell->eqn.has_char_waves = gr_maxwell->rp_type == GKYL_MAXWELL_FRAME_RP_ROE;
 
   gr_maxwell->eqn.embed_geo = 0;
 

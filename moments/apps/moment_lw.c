@@ -1939,8 +1939,8 @@ static const char *const moment_spacetime_einstein_keys[] = {
 // shiftDriverC is the square c of
 // the ratio of the shift speed to the gauge speed (the coefficient of the Gamma-driver is
 // c f(alpha) alpha^2, f the slicing function), and bcx, bcy, bcz take the species boundary
-// conditions but the no-slip wall and, for the plain system in three dimensions,
-// G0.SpeciesBc.bcRadiative. The app builds the equation object of the Einstein equations
+// conditions but the no-slip wall and, for the plain system, G0.SpeciesBc.bcRadiative (three
+// dimensions) and G0.SpeciesBc.bcOutflow. The app builds the equation object of the Einstein equations
 // (conformal with useConformal) from these. A metric sets the
 // initial data to the state of the equation object of that spacetime (GKYL_PROJ_GR_SPACETIME);
 // init (t, xn) gives the state.
