@@ -9,9 +9,9 @@
 -- HLL flux, 24 x 24 x 24 cells, to t = 10, by when the gauge waves (speed sqrt(2) in flat space)
 -- have left the box. The state is [gamma_ij, alpha, K_ij, D_kij, A_k, V_i, beta^i, B_k^i].
 -- Figures of merit (24 x 24 x 24 cells, 27 steps): the largest |alpha - 1|, 9.0e-4 at t = 0 and
--- 9.8e-6 at t = 10, where alpha - 1 lies in [-9.8e-6, -3.8e-6] (mean -8.2e-6), and the largest
--- departure of any other component from flat space at t = 10, 7.6e-6 (gamma_ij; K_ij 7.7e-7, beta^i
--- 6.3e-7). Lua twin of creg/rt_vacuum_einstein_gamma_driver_gauge_pulse_3x.c.
+-- 1.3e-5 at t = 10, where alpha - 1 lies in [-1.3e-5, -4.1e-6] (mean -1.0e-5), and the largest
+-- departure of any other component from flat space at t = 10, 3.5e-6 (gamma_ij; K_ij 1.1e-6, beta^i
+-- 1.1e-6). Lua twin of creg/rt_vacuum_einstein_gamma_driver_gauge_pulse_3x.c.
 
 local Moments = G0.Moments
 
