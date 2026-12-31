@@ -85,6 +85,7 @@ struct gkyl_comm_priv {
 
   // FOLLOWING DO NOT NEED A DECOMP
 
+  struct gkyl_comm *(*acquire_host)(const struct gkyl_comm *); // Acquire a host-array companion.
   get_rank_t get_rank; // get local rank function.
   get_size_t get_size; // get number of ranks.
   barrier_t barrier; // barrier.

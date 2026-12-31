@@ -328,14 +328,14 @@ gkns_react_write_enabled(
   }
 
   if (gkr->react_id[ridx] == GKYL_REACT_IZ) {
-    const char *fmt = "%s-%s_%s_%s_iz_react_%d.gkyl";
+    const char *fmt = "%s%s_%s_%s_iz_react_%d.gkyl";
     int sz = gkyl_calc_strlen(
-      fmt, app->name, gkns->info.name, gkr->react_type[ridx].elc_nm, gkr->react_type[ridx].ion_nm,
-      frame
+      fmt, app->io_prefix, gkns->info.name, gkr->react_type[ridx].elc_nm,
+      gkr->react_type[ridx].ion_nm, frame
     );
     char fileNm[sz + 1]; // ensures no buffer overflow
     snprintf(
-      fileNm, sizeof fileNm, fmt, app->name, gkns->info.name, gkr->react_type[ridx].elc_nm,
+      fileNm, sizeof fileNm, fmt, app->io_prefix, gkns->info.name, gkr->react_type[ridx].elc_nm,
       gkr->react_type[ridx].ion_nm, frame
     );
 
@@ -352,14 +352,14 @@ gkns_react_write_enabled(
     );
   }
   if (gkr->react_id[ridx] == GKYL_REACT_RECOMB) {
-    const char *fmt = "%s-%s_%s_%s_recomb_react_%d.gkyl";
+    const char *fmt = "%s%s_%s_%s_recomb_react_%d.gkyl";
     int sz = gkyl_calc_strlen(
-      fmt, app->name, gkns->info.name, gkr->react_type[ridx].elc_nm, gkr->react_type[ridx].ion_nm,
-      frame
+      fmt, app->io_prefix, gkns->info.name, gkr->react_type[ridx].elc_nm,
+      gkr->react_type[ridx].ion_nm, frame
     );
     char fileNm[sz + 1]; // ensures no buffer overflow
     snprintf(
-      fileNm, sizeof fileNm, fmt, app->name, gkns->info.name, gkr->react_type[ridx].elc_nm,
+      fileNm, sizeof fileNm, fmt, app->io_prefix, gkns->info.name, gkr->react_type[ridx].elc_nm,
       gkr->react_type[ridx].ion_nm, frame
     );
 
@@ -376,11 +376,13 @@ gkns_react_write_enabled(
     );
   }
   if (gkr->react_id[ridx] == GKYL_REACT_CX) {
-    const char *fmt = "%s-%s_%s_cx_react_%d.gkyl";
-    int sz = gkyl_calc_strlen(fmt, app->name, gkns->info.name, gkr->react_type[ridx].ion_nm, frame);
+    const char *fmt = "%s%s_%s_cx_react_%d.gkyl";
+    int sz =
+      gkyl_calc_strlen(fmt, app->io_prefix, gkns->info.name, gkr->react_type[ridx].ion_nm, frame);
     char fileNm[sz + 1]; // ensures no buffer overflow
     snprintf(
-      fileNm, sizeof fileNm, fmt, app->name, gkns->info.name, gkr->react_type[ridx].ion_nm, frame
+      fileNm, sizeof fileNm, fmt, app->io_prefix, gkns->info.name, gkr->react_type[ridx].ion_nm,
+      frame
     );
 
     struct gkyl_msgpack_map_elem desc[] = {
@@ -466,8 +468,8 @@ gk_neut_species_react_cross_init(
 {
   react->fluid_moment_ratio = 0;
   react->fluid_div_mem = 0;
-  // Fluid neutrals in 3x tokamaks use y = phi; kinetic neutrals share y = alpha.
-  react->bshift = gkns->is_fluid ? app->bshift_to_neut : 0;
+  // Unscaled fluid neutrals in 3x tokamaks use y = phi; other neutrals share y = alpha.
+  react->bshift = gk_neut_species_on_phi_grid(&gkns->info) ? app->bshift_to_neut : 0;
   if (react->num_react) {
     // Distribution function which holds update for each reaction
     // form depend on react->type_self, e.g., for recombination and react->type_self == GKYL_SELF_RECVR

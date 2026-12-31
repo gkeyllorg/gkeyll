@@ -10,7 +10,7 @@
 #include <gkyl_dg_calc_gk_rad_vars.h>
 
 void
-test_rad_drag_alloc()
+test_rad_drag_alloc_ho()
 {
   int num_collisions = 3;
   int num_densities[] = {1, 2, 4};
@@ -46,7 +46,7 @@ test_rad_drag_alloc()
 }
 
 void
-test_rad_drag_alloc_single()
+test_rad_drag_alloc_single_ho()
 {
   int num_collisions = 1;
   int num_densities[] = {5};
@@ -67,7 +67,7 @@ test_rad_drag_alloc_single()
 }
 
 TEST_LIST = {
-  {"rad_drag_alloc", test_rad_drag_alloc},
-  {"rad_drag_alloc_single", test_rad_drag_alloc_single},
+  {"rad_drag_alloc_ho", test_rad_drag_alloc_ho},
+  {"rad_drag_alloc_single_ho", test_rad_drag_alloc_single_ho},
   {NULL, NULL}
 };

@@ -2,7 +2,9 @@
 
 /**
  * Write out grid and array data to file in .gkyl format so postgkyl
- * can understand it.
+ * can understand it. This operation is collective over comm, but the
+ * returned status is rank-local. Callers must agree on failures before
+ * taking different control paths, typically after a batch of writes.
  *
  * @param comm Communicator
  * @param grid Grid object to write
@@ -10,7 +12,7 @@
  * @param meta Meta-data to write. Set to NULL or 0 if no metadata
  * @param arr Array object to write
  * @param fname Name of output file (include .gkyl extension)
- * @return Status flag: 0 if write succeeded, 'errno' otherwise
+ * @return Zero on local success, otherwise a backend-specific error code.
  */
 int gkyl_comm_array_write(
   struct gkyl_comm *comm, const struct gkyl_rect_grid *grid, const struct gkyl_range *range,

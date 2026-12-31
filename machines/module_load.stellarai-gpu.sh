@@ -10,4 +10,4 @@ module load nvhpc/26.5 # For NCCL.
 module load cudatoolkit/13.3
 module load openmpi/nvhpc-26.5/5.0.10
 module load openblas/0.3.x
-module load anaconda3/2026.7 # To download ADAS.
+module load anaconda3/2026.7 # To download ADAS. Don't load in SLURM job scripts.

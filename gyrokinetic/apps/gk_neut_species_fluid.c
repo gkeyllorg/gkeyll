@@ -133,8 +133,8 @@ gk_neut_species_fluid_diffusion_zero_flux_ghost(
 // ghost cell (its ghost-cell integral is the particle loss rate through the
 // face). Within an explicit RK stage g_s is the rate of the current stage
 // (bflux.current_moms). In the operator-split implicit stage it must be the
-// RK-weighted rate over the whole step (the species step_moms.f view), i.e. what the species lost
-// during the step; current_moms then points to an RK work array that the
+// RK-weighted rate over the whole step (the species step_moms.rate view), i.e. what the species
+// lost during the step; current_moms then points to an RK work array that the
 // stage combination has since rescaled.
 static void
 gk_neut_species_fluid_recycling_flux(
@@ -151,7 +151,8 @@ gk_neut_species_fluid_recycling_flux(
   gkyl_array_clear_range(species->diffusion_recycling_flux, 0.0, ghost);
   for (int i = 0; i < species->diffusion_recycling_num_species[k]; ++i) {
     struct gk_species *ion = &app->species[species->diffusion_recycling_ion_idx[k][i]];
-    struct gkyl_array **ion_flux_moms = step_averaged ? ion->step_moms.f : ion->bflux.current_moms;
+    struct gkyl_array **ion_flux_moms = step_averaged ? ion->step_moms.rate :
+                                                        ion->bflux.current_moms;
     assert(ion_flux_moms);
     gkyl_array_clear_range(species->diffusion_recycling_flux_tmp, 0.0, ghost);
     gk_species_bflux_get_flux_mom(
@@ -401,7 +402,8 @@ fluid_temp_model_init(gkyl_gyrokinetic_app *app, struct gk_neut_species *ns)
 
   ns->temp_vt_sq = mkarr(app->use_gpu, app->basis.num_basis, app->local_ext.volume);
   ns->temp_work = mkarr(app->use_gpu, app->basis.num_basis, app->local_ext.volume);
-  ns->temp_ion_vt_sq = ns->temp_ion_weight && app->bshift_to_neut ?
+  ns->temp_ion_vt_sq = ns->temp_ion_weight && app->bshift_to_neut &&
+                           gk_neut_species_on_phi_grid(&ns->info) ?
                          mkarr(app->use_gpu, app->basis.num_basis, app->local_ext.volume) :
                          0;
   ns->temp_thermal_energy = gkyl_gk_neut_fluid_prim_vars_new(
@@ -1134,14 +1136,7 @@ gk_neut_species_fluid_release_dynamic(
 
   gkyl_free_hodev(app->use_gpu, ns->omega_cfl);
 
-  // Release integrated mom data.
-  gk_neut_species_moment_release(app, &ns->integ_moms);
-
-  // Release integrated mom diag data.
-  gkyl_dynvec_release(ns->integ_diag);
-
-  gkyl_free_hodev(app->use_gpu, ns->red_integ_diag);
-  gkyl_free_hodev(app->use_gpu, ns->red_integ_diag_global);
+  gk_neut_species_release_integrated_mom(app, ns);
 }
 
 static void
@@ -1365,16 +1360,7 @@ gk_neut_species_fluid_init_dynamic(
     );
   }
 
-  // Allocate data for integrated moments.
-  gk_neut_species_moment_init(app, ns, &ns->integ_moms, GKYL_F_MOMENT_M0M1M2, true);
-
-  // Allocate data for integrated diagnostics.
-  ns->red_integ_diag = gkyl_calloc_hodev(app->use_gpu, ns->integ_moms.num_mom, sizeof(double));
-  ns->red_integ_diag_global =
-    gkyl_calloc_hodev(app->use_gpu, ns->integ_moms.num_mom, sizeof(double));
-  // Allocate dynamic-vector to store all-reduced integrated moments.
-  ns->integ_diag = gkyl_dynvec_new(GKYL_DOUBLE, ns->integ_moms.num_mom);
-  ns->is_first_integ_write_call = true;
+  gk_neut_species_init_integrated_mom(app, ns);
 
   // Set function pointers
   ns->rhs_func = gk_neut_species_fluid_rhs_dynamic;
@@ -1587,6 +1573,7 @@ gk_neut_species_fluid_init(
   struct gkyl_phase_diagnostics_inp add_bflux_moms_inp = (struct gkyl_phase_diagnostics_inp){};
   // Set the operation type for the bflux app.
   enum gkyl_species_bflux_type bflux_type = GK_SPECIES_BFLUX_NONE;
+  gk_neut_species_balance_pre_init(app, ns, &ns->gksbal, &bflux_type, &add_bflux_moms_inp);
   gk_neut_species_bflux_init(app, ns, &ns->bflux, bflux_type, add_bflux_moms_inp);
   ns->bflux.step_moms_idx = gk_stepped_moms_append_refs(&ns->step_moms, &ns->bflux.step_moms);
 

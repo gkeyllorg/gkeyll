@@ -38,7 +38,7 @@ setup_1x(
 }
 
 void
-test_bc_basic_ctor()
+test_bc_basic_ctor_ho()
 {
   struct gkyl_basis basis;
   struct gkyl_range local, local_ext, skin_r, ghost_r;
@@ -114,18 +114,18 @@ check_copy_advance(enum gkyl_edge_loc edge)
 }
 
 void
-test_bc_basic_copy_lower()
+test_bc_basic_copy_lower_ho()
 {
   check_copy_advance(GKYL_LOWER_EDGE);
 }
 void
-test_bc_basic_copy_upper()
+test_bc_basic_copy_upper_ho()
 {
   check_copy_advance(GKYL_UPPER_EDGE);
 }
 
 void
-test_bc_basic_ctor_upper_reflect()
+test_bc_basic_ctor_upper_reflect_ho()
 {
   struct gkyl_basis basis;
   struct gkyl_range local, local_ext, skin_r, ghost_r;
@@ -144,9 +144,9 @@ test_bc_basic_ctor_upper_reflect()
 }
 
 TEST_LIST = {
-  {"bc_basic_ctor", test_bc_basic_ctor},
-  {"bc_basic_copy_lower", test_bc_basic_copy_lower},
-  {"bc_basic_copy_upper", test_bc_basic_copy_upper},
-  {"bc_basic_ctor_upper_reflect", test_bc_basic_ctor_upper_reflect},
+  {"bc_basic_ctor_ho", test_bc_basic_ctor_ho},
+  {"bc_basic_copy_lower_ho", test_bc_basic_copy_lower_ho},
+  {"bc_basic_copy_upper_ho", test_bc_basic_copy_upper_ho},
+  {"bc_basic_ctor_upper_reflect_ho", test_bc_basic_ctor_upper_reflect_ho},
   {NULL, NULL}
 };

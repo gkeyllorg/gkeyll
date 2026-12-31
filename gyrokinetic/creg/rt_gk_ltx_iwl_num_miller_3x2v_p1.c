@@ -134,6 +134,16 @@ density_init(double t, const double *GKYL_RESTRICT xn, double *GKYL_RESTRICT fou
   struct gk_app_ctx *app = ctx;
   fout[0] = app->n0;
 }
+
+// Electron density initial condition, with a small perturbation along y to break symmetry and
+// test conservation.
+void
+density_init_elc(double t, const double *GKYL_RESTRICT xn, double *GKYL_RESTRICT fout, void *ctx)
+{
+  struct gk_app_ctx *app = ctx;
+  density_init(t, xn, fout, ctx);
+  fout[0] *= 1.0 + 1e-3 * sin(2.0 * M_PI * xn[1] / app->Ly);
+}
 void
 upar_ion(double t, const double *GKYL_RESTRICT xn, double *GKYL_RESTRICT fout, void *ctx)
 {
@@ -360,7 +370,7 @@ main(int argc, char **argv)
       {
         .proj_id = GKYL_PROJ_MAXWELLIAN_PRIM,
         .ctx_density = &ctx,
-        .density = density_init,
+        .density = density_init_elc,
         .ctx_upar = &ctx,
         .upar = upar_elc,
         .ctx_temp = &ctx,
@@ -508,6 +518,7 @@ main(int argc, char **argv)
 
   struct gkyl_tok_geo_grid_inp grid_inp = {
     .ftype = GKYL_GEOMETRY_TOKAMAK_IWL,
+    .use_cubics = true, // bicubic (C1) psi for tracing, every block (2026-10-05)
     .rleft = 0.1,
     .rright = 0.7,
     .rmin = 0.1,

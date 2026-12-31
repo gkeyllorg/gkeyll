@@ -12,62 +12,16 @@
 #include <assert.h>
 #include <time.h>
 
-// Function to check whether we are in blocks 6 or 7
-// which are core blocks for half domain
-static bool
-gk_eirene_gyrokinetic_str_ends_in_b67(char *name)
+// Use the same simulation/block prefix as the generated data files.
+static cstr
+gk_eirene_source_name(
+  const struct gkyl_gyrokinetic_app *app, const struct gk_eirene *eirene, const char *species,
+  int moment
+)
 {
-  size_t len = strlen(name);
-  int i = len - 1;
-  int digit_count = 0;
-  while (i >= 0 && isdigit((unsigned char)name[i])) {
-    i--;
-    digit_count++;
-  }
-  if (digit_count > 0 && i >= 1 && name[i] == 'b' && name[i - 1] == '_') {
-    const char *num_str = &name[i + 1];
-    int num = atoi(num_str);
-    if (num == 6) {
-      return true;
-    } else if (num == 7) {
-      return true;
-    } else {
-      return false;
-    }
-  } else {
-    return false;
-  }
-}
-
-// Function to check whether we are in blocks 10 or 11
-// which are core blocks for full domain
-static bool
-gk_eirene_gyrokinetic_str_ends_in_b1011(char *name)
-{
-  size_t len = strlen(name);
-  int i = len - 1;
-  int digit_count = 0;
-
-  while (i >= 0 && isdigit((unsigned char)name[i])) {
-    i--;
-    digit_count++;
-  }
-
-  if (digit_count > 0 && i >= 1 && name[i] == 'b' && name[i - 1] == '_') {
-    const char *num_str = &name[i + 1];
-    int num = atoi(num_str);
-
-    // Changed the checks to 10 and 11
-    if (num == 10) {
-      return true;
-    } else if (num == 11) {
-      return true;
-    } else {
-      return false;
-    }
-  } else {
-    return false;
-  }
+  return cstr_from_fmt(
+    "%s%s%s_M%dsource.txt", eirene->info.input_data_path, app->io_prefix, species, moment
+  );
 }
 
 void
@@ -125,19 +79,13 @@ gk_eirene_write(struct gkyl_gyrokinetic_app *app, double tm, int frame)
   for (int i = 0; i < eirene->info.num_coupling_species; ++i) {
     struct gk_species *gks = eirene->coupling_species[i];
     struct gk_source_bgk *bgk_src = &eirene->bgk_src[i];
-    cstr fileNm = cstr_from_fmt(
-      "%s%s-%s_M0source.txt", eirene->info.input_data_path, app->name, gks->info.name
-    );
+    cstr fileNm = gk_eirene_source_name(app, eirene, gks->info.name, 0);
     gk_eirene_read(app, bgk_src->M0dot_host, fileNm);
     cstr_drop(&fileNm);
-    fileNm = cstr_from_fmt(
-      "%s%s-%s_M1source.txt", eirene->info.input_data_path, app->name, gks->info.name
-    );
+    fileNm = gk_eirene_source_name(app, eirene, gks->info.name, 1);
     gk_eirene_read(app, bgk_src->M1dot_host, fileNm);
     cstr_drop(&fileNm);
-    fileNm = cstr_from_fmt(
-      "%s%s-%s_M2source.txt", eirene->info.input_data_path, app->name, gks->info.name
-    );
+    fileNm = gk_eirene_source_name(app, eirene, gks->info.name, 2);
     gk_eirene_read(app, bgk_src->M2dot_host, fileNm);
     cstr_drop(&fileNm);
     if (app->use_gpu) {
@@ -191,9 +139,9 @@ gk_eirene_init(struct gkyl_gyrokinetic_app *app, struct gkyl_gk *gk)
   for (int i = 0; i < eirene->info.num_coupling_species; ++i) {
     struct gk_species *gks = eirene->coupling_species[i];
     double coll_factor = 1.0;
-    if (gk_eirene_gyrokinetic_str_ends_in_b67(app->name) && app->gk_geom->half_domain) {
+    if ((app->multib_bid == 6 || app->multib_bid == 7) && app->gk_geom->half_domain) {
       coll_factor = eirene->info.core_coll_factor[i];
-    } else if (gk_eirene_gyrokinetic_str_ends_in_b1011(app->name)) {
+    } else if (app->multib_bid == 10 || app->multib_bid == 11) {
       coll_factor = eirene->info.core_coll_factor[i];
     }
     eirene->bgk_src[i].injection_time = eirene->info.injection_time[i] / coll_factor;
@@ -209,19 +157,13 @@ gk_eirene_init(struct gkyl_gyrokinetic_app *app, struct gkyl_gk *gk)
   for (int i = 0; i < eirene->info.num_coupling_species; ++i) {
     struct gk_species *gks = eirene->coupling_species[i];
     struct gk_source_bgk *bgk_src = &eirene->bgk_src[i];
-    cstr fileNm = cstr_from_fmt(
-      "%s%s-%s_M0source.txt", eirene->info.input_data_path, app->name, gks->info.name
-    );
+    cstr fileNm = gk_eirene_source_name(app, eirene, gks->info.name, 0);
     gk_eirene_read(app, bgk_src->M0dot_host, fileNm);
     cstr_drop(&fileNm);
-    fileNm = cstr_from_fmt(
-      "%s%s-%s_M1source.txt", eirene->info.input_data_path, app->name, gks->info.name
-    );
+    fileNm = gk_eirene_source_name(app, eirene, gks->info.name, 1);
     gk_eirene_read(app, bgk_src->M1dot_host, fileNm);
     cstr_drop(&fileNm);
-    fileNm = cstr_from_fmt(
-      "%s%s-%s_M2source.txt", eirene->info.input_data_path, app->name, gks->info.name
-    );
+    fileNm = gk_eirene_source_name(app, eirene, gks->info.name, 2);
     gk_eirene_read(app, bgk_src->M2dot_host, fileNm);
     cstr_drop(&fileNm);
     if (app->use_gpu) {

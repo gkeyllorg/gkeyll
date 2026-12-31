@@ -74,7 +74,7 @@ eval_dg_on_range(
 }
 
 static void
-test_loss_cone_mask_parallel_4dom(void)
+test_loss_cone_mask_parallel_4dom_ho(void)
 {
   // The four ranks each evaluate one z slab using globally gathered B and
   // phi. The independently evaluated single-domain result is the oracle; an
@@ -224,4 +224,7 @@ test_loss_cone_mask_parallel_4dom(void)
   gkyl_rect_decomp_release(conf_decomp);
 }
 
-TEST_LIST = {{"loss_cone_mask_parallel_4dom", test_loss_cone_mask_parallel_4dom}, {NULL, NULL}};
+TEST_LIST = {
+  {"loss_cone_mask_parallel_4dom_ho", test_loss_cone_mask_parallel_4dom_ho},
+  {NULL, NULL}
+};

@@ -1,3 +1,4 @@
+#include <gkyl_tok_geo_wall_trial_priv.h>
 #include <gkyl_calc_metric.h>
 #include <gkyl_calc_metric_priv.h>
 #include <gkyl_alloc.h>
@@ -5,8 +6,9 @@
 #include <gkyl_range.h>
 #include <gkyl_nodal_ops.h>
 #include <gkyl_array_ops_priv.h>
-
 #include <float.h>
+#include <stdio.h>
+#include <stdlib.h>
 
 gkyl_calc_metric *
 gkyl_calc_metric_new(
@@ -33,8 +35,37 @@ gkyl_calc_metric_new(
 
   up->local = *local;
   up->local_ext = *local_ext;
+  up->rz_expected_jacobian_sign = 0;
+  up->rz_jacobian_valid = true;
+  up->rz_jacobian_guard_nonfatal = false;
+  up->wall_trial = NULL;
+  up->is_verbose = false;
 
   return up;
+}
+
+void
+gkyl_calc_metric_set_signed_jacobian_guard_nonfatal(gkyl_calc_metric *up, bool nonfatal)
+{
+  up->rz_jacobian_guard_nonfatal = nonfatal;
+}
+
+void
+gkyl_calc_metric_set_verbose(gkyl_calc_metric *up, bool is_verbose)
+{
+  up->is_verbose = is_verbose;
+}
+
+bool
+gkyl_calc_metric_signed_jacobian_valid(const gkyl_calc_metric *up)
+{
+  return up->rz_jacobian_valid;
+}
+
+int
+gkyl_calc_metric_signed_jacobian_sign(const gkyl_calc_metric *up)
+{
+  return up->rz_expected_jacobian_sign;
 }
 
 static inline double
@@ -45,6 +76,45 @@ calc_metric(double dxdz[3][3], int i, int j)
     sum += dxdz[k][i - 1] * dxdz[k][j - 1];
   }
   return sum;
+}
+
+/**
+ * Evaluate the signed cylindrical volume factor before forming any squared products.
+ *
+ * @param R Major radius [m].
+ * @param dxdz Cylindrical map derivatives; rows R,Z and columns radial,theta enter the determinant.
+ * @return Signed R-Z Jacobian including the cylindrical radius factor.
+ */
+static inline double
+calc_metric_signed_jacobian_rz(double R, const double dxdz[3][3])
+{
+  return R * (dxdz[0][0] * dxdz[1][2] - dxdz[0][2] * dxdz[1][0]);
+}
+
+/**
+ * Check the positive orientation of the field-aligned tokamak map before using its volume factor.
+ *
+ * @param up Metric updater carrying disposable-trial status.
+ * @param jac Signed R-Z Jacobian at the node.
+ * @param dir Surface normal direction, or -1 for an interior quadrature node.
+ * @param idx Nodal indices in radial, alpha and theta order.
+ * @return True for a positive finite determinant; false for a rejected disposable trial.
+ */
+static inline bool
+calc_metric_check_tok_jacobian(gkyl_calc_metric *up, double jac, int dir, const int idx[3])
+{
+  if (!gkyl_is_dfinite(jac) || !(jac > 0.0)) {
+    up->rz_jacobian_valid = false;
+    if (tok_wall_trial_note_jacobian_invalid(up->wall_trial) || up->rz_jacobian_guard_nonfatal) {
+      return false;
+    }
+    fprintf(
+      stderr, "TOKAMAK: invalid R-Z Jacobian %.17g at %s node (%d,%d,%d), dir=%d.\n", jac,
+      dir < 0 ? "interior" : "surface", idx[0], idx[1], idx[2], dir
+    );
+    abort();
+  }
+  return true;
 }
 
 static inline double
@@ -95,32 +165,90 @@ cross(const double a[3], const double b[3], double c[3])
   c[2] = a[0] * b[1] - a[1] * b[0];
 }
 
-static inline void
-check_orthonormality(const double tan[9], const double dual[9], bool exit_at_check)
+double
+gkyl_calc_metric_duality_residual(
+  const double tan[9], const double dual[9], double jac, int pair[2], double *product
+)
 {
-  // Check that the coordinate system has tangent/dual vectors
-  // satisfying orthonormality.
-
-  // Calculate e_i \dot e^j.
-  double prod[3][3];
-  for (int i = 0; i < 3; i++) {
-    for (int j = 0; j < 3; j++) {
-      prod[i][j] = tan[3 * i + 0] * dual[3 * j + 0] + tan[3 * i + 1] * dual[3 * j + 1] +
-                   tan[3 * i + 2] * dual[3 * j + 2];
-    }
+  pair[0] = pair[1] = 0;
+  *product = dot(tan, dual);
+  if (!gkyl_is_dfinite(jac) || jac == 0.0) {
+    return -1.0;
+  }
+  double norm[3];
+  for (int i = 0; i < 3; ++i) {
+    norm[i] = sqrt(dot(&tan[3 * i], &tan[3 * i]));
   }
 
-  for (int i = 0; i < 3; i++) {
-    for (int j = 0; j < 3; j++) {
-      if (i == j && prod[i][j] < 0) {
-        fprintf(
-          stderr, "calc_metric.c: Orthonormality violated : e_%d . e^%d = %.6e\n", i + 1, j + 1,
-          prod[i][j]
-        );
-        assert(!exit_at_check);
+  double worst = 0.0;
+  for (int j = 0; j < 3; ++j) {
+    // e^j = (e_a x e_b)/J. Allow for rounding in the cross product, division and dot products.
+    double scale = 9.0 * DBL_EPSILON * norm[(j + 1) % 3] * norm[(j + 2) % 3] / fabs(jac);
+    for (int i = 0; i < 3; ++i) {
+      double prod = dot(&tan[3 * i], &dual[3 * j]);
+      double bound = scale * norm[i];
+      double error = fabs(prod - (i == j ? 1.0 : 0.0));
+      // A negative diagonal or invalid basis is a hard failure even on a highly sheared grid.
+      if (!gkyl_is_dfinite(prod) || !gkyl_is_dfinite(bound) || !(bound > 0.0) ||
+          (i == j && prod < 0.0)) {
+        pair[0] = i;
+        pair[1] = j;
+        *product = prod;
+        return -1.0;
+      }
+      double scaled = error / bound;
+      if (scaled > worst) {
+        worst = scaled;
+        pair[0] = i;
+        pair[1] = j;
+        *product = prod;
       }
     }
   }
+  return worst;
+}
+
+/**
+ * Report a new above-roundoff maximum for this sweep and enforce the existing basis sign check.
+ *
+ * @param tan Cartesian tangent vectors at the node.
+ * @param dual Cartesian dual vectors at the node.
+ * @param jac Volume factor used to form the dual basis.
+ * @param dir Surface direction, or -1 for interior quadrature.
+ * @param idx Nodal indices.
+ * @param max_residual Largest reported residual in roundoff units, initialized to one per sweep.
+ * @param exit_at_check Whether an invalid basis terminates geometry construction.
+ * @return True if the tangent and dual bases pass the local roundoff check.
+ */
+static inline bool
+check_orthonormality(
+  const double tan[9], const double dual[9], double jac, int dir, const int idx[3],
+  double *max_residual, bool exit_at_check
+)
+{
+  int pair[2];
+  double product;
+  double residual = gkyl_calc_metric_duality_residual(tan, dual, jac, pair, &product);
+  if (residual < 0.0) {
+    fprintf(
+      stderr,
+      "calc_metric.c: invalid tangent-dual basis at node (%d,%d,%d), dir=%d: "
+      "J = %.17g, e_%d . e^%d = %.17g.\n",
+      idx[0], idx[1], idx[2], dir, jac, pair[0] + 1, pair[1] + 1, product
+    );
+    if (exit_at_check) {
+      abort();
+    }
+  } else if (residual > *max_residual) {
+    fprintf(
+      stderr,
+      "calc_metric.c: tangent-dual identity at node (%d,%d,%d), dir=%d: "
+      "e_%d . e^%d = %.17g, residual = %.6g times the roundoff bounds.\n",
+      idx[0], idx[1], idx[2], dir, pair[0] + 1, pair[1] + 1, product, residual
+    );
+    *max_residual = residual;
+  }
+  return residual >= 0.0;
 }
 
 static inline void
@@ -348,12 +476,7 @@ gkyl_calc_metric_advance_rz(
         // J = R(dR/dpsi*dZ/dtheta - dR/dtheta*dZ/dpsi)
         double *jFld_n = gkyl_array_fetch(jFld_nodal, gkyl_range_idx(nrange, cidx));
         double R = mc2p_n[R_IDX];
-        jFld_n[0] = sqrt(
-          R * R *
-          (dxdz[0][0] * dxdz[0][0] * dxdz[1][2] * dxdz[1][2] +
-           dxdz[0][2] * dxdz[0][2] * dxdz[1][0] * dxdz[1][0] -
-           2 * dxdz[0][0] * dxdz[0][2] * dxdz[1][0] * dxdz[1][2])
-        );
+        jFld_n[0] = fabs(calc_metric_signed_jacobian_rz(R, dxdz));
 
         // Calculate dphi/dtheta based on the divergence free condition
         // on B: 1 = J*B/sqrt(g_33)
@@ -482,12 +605,74 @@ gkyl_calc_metric_advance_rz(
   gkyl_array_release(normFld_nodal);
 }
 
+// Validate only the stencil samples consumed by the R-Z metric construction.
+bool
+calc_metric_rz_map_finite(const double *map, int side)
+{
+  int offsets[3] = {0, side < 0 ? 6 : 3, side < 0 ? 12 : side > 0 ? 9 : 6};
+  for (int n = 0; n < 3; ++n) {
+    for (int c = 0; c < 3; ++c) {
+      if (!gkyl_is_dfinite(map[offsets[n] + c])) {
+        return false;
+      }
+    }
+  }
+  return map[0] > 0.0;
+}
+
+// Use the same radial differences and cyclic-phi convention for trials and production.
+void
+calc_metric_rz_radial_stencil(const double *map, double dz, int side, double radial[3])
+{
+  if (side < 0) {
+    radial[0] = (-3 * map[0] + 4 * map[6] - map[12]) / dz / 2;
+    radial[1] = (-3 * map[1] + 4 * map[7] - map[13]) / dz / 2;
+    radial[2] = -3 * map[2] + 4 * map[8] - map[14];
+  } else if (side > 0) {
+    radial[0] = (3 * map[0] - 4 * map[3] + map[9]) / dz / 2;
+    radial[1] = (3 * map[1] - 4 * map[4] + map[10]) / dz / 2;
+    radial[2] = 3 * map[2] - 4 * map[5] + map[11];
+  } else {
+    radial[0] = -(map[3] - map[6]) / 2 / dz;
+    radial[1] = -(map[4] - map[7]) / 2 / dz;
+    radial[2] = -(map[5] - map[8]);
+  }
+  if (radial[2] < -M_PI) {
+    radial[2] += 2 * M_PI;
+  } else if (radial[2] > M_PI) {
+    radial[2] -= 2 * M_PI;
+  }
+  radial[2] = radial[2] / 2.0 / dz;
+}
+
+// Preserve the along-contour displacement and recover the field-consistent normal component.
+bool
+calc_metric_rz_correct_radial(
+  double R, double bmag, double dpsi, const double theta[3], double radial[3]
+)
+{
+  double tr = theta[0], tz = theta[1], poloidal_sq = tr * tr + tz * tz;
+  if (!(poloidal_sq > 0 && R > 0 && bmag > 0) || !gkyl_is_dfinite(poloidal_sq) ||
+      !gkyl_is_dfinite(R) || !gkyl_is_dfinite(bmag) || !gkyl_is_dfinite(dpsi) || !(dpsi > 0) ||
+      !gkyl_is_dfinite(theta[2])) {
+    return false;
+  }
+  double length = hypot(sqrt(poloidal_sq), R * theta[2]);
+  double cross_exact = dpsi * length / (R * bmag);
+  double along = (radial[0] * tr + radial[1] * tz) / poloidal_sq;
+  double normal = cross_exact / poloidal_sq;
+  radial[0] = along * tr + normal * tz;
+  radial[1] = along * tz - normal * tr;
+  return true;
+}
+
 void
 gkyl_calc_metric_advance_rz_interior(gkyl_calc_metric *up, struct gk_geometry *gk_geom)
 {
   enum { PSI_IDX, AL_IDX, TH_IDX }; // arrangement of computational coordinates
   enum { R_IDX, Z_IDX, PHI_IDX }; // arrangement of cartesian coordinates
   int cidx[3];
+  double max_residual = 1.0;
   for (int ia = gk_geom->nrange_int.lower[AL_IDX]; ia <= gk_geom->nrange_int.upper[AL_IDX]; ++ia) {
     for (int ip = gk_geom->nrange_int.lower[PSI_IDX]; ip <= gk_geom->nrange_int.upper[PSI_IDX];
          ++ip) {
@@ -501,17 +686,11 @@ gkyl_calc_metric_advance_rz_interior(gkyl_calc_metric *up, struct gk_geometry *g
         );
         double dxdz[3][3];
 
-        dxdz[0][0] = -(mc2p_n[3 + R_IDX] - mc2p_n[6 + R_IDX]) / 2 / gk_geom->dzc[0];
-        dxdz[1][0] = -(mc2p_n[3 + Z_IDX] - mc2p_n[6 + Z_IDX]) / 2 / gk_geom->dzc[0];
-        dxdz[2][0] = -(mc2p_n[3 + PHI_IDX] - mc2p_n[6 + PHI_IDX]);
-
-        // Take into account wrapping of cyclic coordinate phi
-        if (dxdz[2][0] < -M_PI) {
-          dxdz[2][0] += 2 * M_PI;
-        } else if (dxdz[2][0] > M_PI) {
-          dxdz[2][0] -= 2 * M_PI;
+        double radial[3];
+        calc_metric_rz_radial_stencil(mc2p_n, gk_geom->dzc[0], 0, radial);
+        for (int c = 0; c < 3; ++c) {
+          dxdz[c][0] = radial[c];
         }
-        dxdz[2][0] = dxdz[2][0] / 2.0 / gk_geom->dzc[0];
 
         // Use exact expressions for dR/dtheta and dZ/dtheta
         double *ddtheta_n = gkyl_array_fetch(
@@ -531,19 +710,11 @@ gkyl_calc_metric_advance_rz_interior(gkyl_calc_metric *up, struct gk_geometry *g
           gk_geom->geo_int.jacobgeo_nodal, gkyl_range_idx(&gk_geom->nrange_int, cidx)
         );
         double R = mc2p_n[R_IDX];
-        // Field-aligned theta and increasing computational psi give a positive
-        // signed determinant. An absolute value must not hide a reversed map.
-        double signed_jacobian = R * (dxdz[0][0] * dxdz[1][2] - dxdz[0][2] * dxdz[1][0]);
-        if (!(signed_jacobian > 0)) {
-          fprintf(stderr, "TOKAMAK: nonpositive coordinate Jacobian.\n");
-          abort();
+        double J = calc_metric_signed_jacobian_rz(R, dxdz);
+        if (!calc_metric_check_tok_jacobian(up, J, -1, cidx)) {
+          return;
         }
-        jFld_n[0] = sqrt(
-          R * R *
-          (dxdz[0][0] * dxdz[0][0] * dxdz[1][2] * dxdz[1][2] +
-           dxdz[0][2] * dxdz[0][2] * dxdz[1][0] * dxdz[1][0] -
-           2 * dxdz[0][0] * dxdz[0][2] * dxdz[1][0] * dxdz[1][2])
-        );
+        jFld_n[0] = J;
 
         // Calculate dphi/dtheta based on the divergence free condition
         // on B: 1 = J*B/sqrt(g_33)
@@ -588,7 +759,6 @@ gkyl_calc_metric_advance_rz_interior(gkyl_calc_metric *up, struct gk_geometry *g
 
         // Set cartesian components of tangents and duals
         double Z = mc2p_n[Z_IDX];
-        double J = jFld_n[0];
         double *tanvecFld_n =
           gkyl_array_fetch(gk_geom->geo_int.dxdz_nodal, gkyl_range_idx(&gk_geom->nrange_int, cidx));
         tanvecFld_n[0] = dxdz[0][0] * cos(phi) - R * sin(phi) * dxdz[2][0];
@@ -625,7 +795,13 @@ gkyl_calc_metric_advance_rz_interior(gkyl_calc_metric *up, struct gk_geometry *g
 
         // Check that the coordinate system has tangent/dual vectors
         // satisfying orthonormality, and that it's right handed.
-        check_orthonormality(tanvecFld_n, dualFld_n, up->exit_at_checks);
+        if (!check_orthonormality(
+              tanvecFld_n, dualFld_n, J, -1, cidx, &max_residual, up->exit_at_checks
+            )) {
+          up->rz_jacobian_valid = false;
+          tok_wall_trial_note_jacobian_invalid(up->wall_trial);
+          return;
+        }
         check_right_handed(tanvecFld_n, dualFld_n, up->exit_at_checks);
 
         double norm1 = sqrt(
@@ -752,6 +928,7 @@ gkyl_calc_metric_advance_rz_interior(gkyl_calc_metric *up, struct gk_geometry *g
     up->n2m, up->cbasis, up->grid, &gk_geom->nrange_int, &gk_geom->local, 1,
     gk_geom->geo_int.B3_nodal, gk_geom->geo_int.B3, true
   );
+  up->rz_expected_jacobian_sign = 1;
 }
 
 void
@@ -760,6 +937,7 @@ gkyl_calc_metric_advance_rz_surface(gkyl_calc_metric *up, int dir, struct gk_geo
   enum { PSI_IDX, AL_IDX, TH_IDX }; // arrangement of computational coordinates
   enum { R_IDX, Z_IDX, PHI_IDX }; // arrangement of cartesian coordinates
   int cidx[3];
+  double max_residual = 1.0;
   for (int ia = gk_geom->nrange_surf[dir].lower[AL_IDX];
        ia <= gk_geom->nrange_surf[dir].upper[AL_IDX]; ++ia) {
     for (int ip = gk_geom->nrange_surf[dir].lower[PSI_IDX];
@@ -774,32 +952,21 @@ gkyl_calc_metric_advance_rz_surface(gkyl_calc_metric *up, int dir, struct gk_geo
         );
         double dxdz[3][3];
 
-        if ((ip == gk_geom->nrange_surf[dir].lower[PSI_IDX]) &&
-            (up->local.lower[PSI_IDX] == up->global.lower[PSI_IDX]) && dir == 0) {
-          dxdz[0][0] =
-            (-3 * mc2p_n[R_IDX] + 4 * mc2p_n[6 + R_IDX] - mc2p_n[12 + R_IDX]) / gk_geom->dzc[0] / 2;
-          dxdz[1][0] =
-            (-3 * mc2p_n[Z_IDX] + 4 * mc2p_n[6 + Z_IDX] - mc2p_n[12 + Z_IDX]) / gk_geom->dzc[0] / 2;
-          dxdz[2][0] = (-3 * mc2p_n[PHI_IDX] + 4 * mc2p_n[6 + PHI_IDX] - mc2p_n[12 + PHI_IDX]);
-        } else if ((ip == gk_geom->nrange_surf[dir].upper[PSI_IDX]) &&
-                   (up->local.upper[PSI_IDX] == up->global.upper[PSI_IDX]) && dir == 0) {
-          dxdz[0][0] =
-            (3 * mc2p_n[R_IDX] - 4 * mc2p_n[3 + R_IDX] + mc2p_n[9 + R_IDX]) / gk_geom->dzc[0] / 2;
-          dxdz[1][0] =
-            (3 * mc2p_n[Z_IDX] - 4 * mc2p_n[3 + Z_IDX] + mc2p_n[9 + Z_IDX]) / gk_geom->dzc[0] / 2;
-          dxdz[2][0] = (3 * mc2p_n[PHI_IDX] - 4 * mc2p_n[3 + PHI_IDX] + mc2p_n[9 + PHI_IDX]);
-        } else {
-          dxdz[0][0] = -(mc2p_n[3 + R_IDX] - mc2p_n[6 + R_IDX]) / 2 / gk_geom->dzc[0];
-          dxdz[1][0] = -(mc2p_n[3 + Z_IDX] - mc2p_n[6 + Z_IDX]) / 2 / gk_geom->dzc[0];
-          dxdz[2][0] = -(mc2p_n[3 + PHI_IDX] - mc2p_n[6 + PHI_IDX]);
+        bool lower_face = dir == PSI_IDX && ip == gk_geom->nrange_surf[dir].lower[PSI_IDX] &&
+                          up->local.lower[PSI_IDX] == up->global.lower[PSI_IDX];
+        bool upper_face = dir == PSI_IDX && ip == gk_geom->nrange_surf[dir].upper[PSI_IDX] &&
+                          up->local.upper[PSI_IDX] == up->global.upper[PSI_IDX];
+        double radial[3];
+        calc_metric_rz_radial_stencil(
+          mc2p_n, gk_geom->dzc[0],
+          lower_face ? -1 :
+          upper_face ? 1 :
+                       0,
+          radial
+        );
+        for (int c = 0; c < 3; ++c) {
+          dxdz[c][0] = radial[c];
         }
-        // Take into account wrapping of cyclic coordinate phi
-        if (dxdz[2][0] < -M_PI) {
-          dxdz[2][0] += 2 * M_PI;
-        } else if (dxdz[2][0] > M_PI) {
-          dxdz[2][0] -= 2 * M_PI;
-        }
-        dxdz[2][0] = dxdz[2][0] / 2.0 / gk_geom->dzc[0];
 
         // Use exact expressions for dR/dtheta and dZ/dtheta
         double *ddtheta_n = gkyl_array_fetch(
@@ -813,40 +980,55 @@ gkyl_calc_metric_advance_rz_surface(gkyl_calc_metric *up, int dir, struct gk_geo
           gk_geom->geo_surf[dir].ddpsi_nodal, gkyl_range_idx(&gk_geom->nrange_surf[dir], cidx)
         );
 
-        // dxdz is in cylindrical coords, calculate J as
-        // J = R(dR/dpsi*dZ/dtheta - dR/dtheta*dZ/dpsi)
-        double *jFld_n = gkyl_array_fetch(
-          gk_geom->geo_surf[dir].jacobgeo_nodal, gkyl_range_idx(&gk_geom->nrange_surf[dir], cidx)
-        );
-        double R = mc2p_n[R_IDX];
-        // Field-aligned theta and increasing computational psi give a positive
-        // signed determinant. An absolute value must not hide a reversed map.
-        double signed_jacobian = R * (dxdz[0][0] * dxdz[1][2] - dxdz[0][2] * dxdz[1][0]);
-        if (!(signed_jacobian > 0)) {
-          fprintf(stderr, "TOKAMAK: nonpositive coordinate Jacobian.\n");
-          abort();
-        }
-        jFld_n[0] = sqrt(
-          R * R *
-          (dxdz[0][0] * dxdz[0][0] * dxdz[1][2] * dxdz[1][2] +
-           dxdz[0][2] * dxdz[0][2] * dxdz[1][0] * dxdz[1][0] -
-           2 * dxdz[0][0] * dxdz[0][2] * dxdz[1][0] * dxdz[1][2])
-        );
-
-        // Calculate dphi/dtheta based on the divergence free condition
-        // on B: 1 = J*B/sqrt(g_33)
-        double *bmag_n = gkyl_array_fetch(
+        const double *bmag_n = gkyl_array_cfetch(
           gk_geom->geo_surf[dir].bmag_nodal, gkyl_range_idx(&gk_geom->nrange_surf[dir], cidx)
         );
-        double dphidtheta =
-          (jFld_n[0] * jFld_n[0] * bmag_n[0] * bmag_n[0] / ddpsi_n[0] / ddpsi_n[0] -
-           dxdz[0][2] * dxdz[0][2] - dxdz[1][2] * dxdz[1][2]) /
-          R / R;
-        // Argument is >= 0 analytically; clamp away roundoff so sqrt does not return NaN.
-        dphidtheta = sqrt(fmax(0.0, dphidtheta));
-        // Recover sign from exact dphidtheta = F(psi)/R/\grad(psi).
-        if (ddtheta_n[2] < 0) {
-          dphidtheta = -dphidtheta;
+        double R = mc2p_n[R_IDX], dphidtheta = ddtheta_n[2];
+        bool radial_boundary = lower_face || upper_face;
+        if (radial_boundary) {
+          // The one-sided stencil sets the along-contour displacement. Correct only its normal
+          // component so J |B| = |dPsi/dx| |dX/dtheta|, with the positive interior orientation.
+          // With theta along B_p and phi increasing with alpha, dPsi/dx must be positive even
+          // on equilibria whose physical flux decreases outward.
+          double tr = dxdz[0][2], tz = dxdz[1][2], poloidal_sq = tr * tr + tz * tz;
+          if (!calc_metric_rz_correct_radial(R, bmag_n[0], ddpsi_n[0], ddtheta_n, radial)) {
+            up->rz_jacobian_valid = false;
+            if (tok_wall_trial_note_jacobian_invalid(up->wall_trial) ||
+                up->rz_jacobian_guard_nonfatal) {
+              return;
+            }
+            fprintf(
+              stderr,
+              "TOKAMAK: invalid radial-face metric at node (%d,%d,%d): "
+              "R=%g, |B|=%g, dPsi/dx=%g, poloidal tangent squared=%g, dphi/dtheta=%g.\n",
+              ip, ia, it, R, bmag_n[0], ddpsi_n[0], poloidal_sq, dphidtheta
+            );
+            abort();
+          }
+          dxdz[0][0] = radial[0];
+          dxdz[1][0] = radial[1];
+        }
+
+        double J = calc_metric_signed_jacobian_rz(R, dxdz);
+        if (!calc_metric_check_tok_jacobian(up, J, dir, cidx)) {
+          return;
+        }
+        long surf_idx = gkyl_range_idx(&gk_geom->nrange_surf[dir], cidx);
+        double *jFld_n = gkyl_array_fetch(gk_geom->geo_surf[dir].jacobgeo_nodal, surf_idx);
+        double *jSignedFld_n =
+          gkyl_array_fetch(gk_geom->geo_surf[dir].jacobgeo_signed_nodal, surf_idx);
+        // Record the determinant of the final map, including the physical radial-face correction.
+        jSignedFld_n[0] = J;
+        jFld_n[0] = J;
+        if (!radial_boundary) {
+          // Reconstruct the pitch from the discrete volume factor and retain its field-line sign.
+          double pitch_sq = (J * J * bmag_n[0] * bmag_n[0] / ddpsi_n[0] / ddpsi_n[0] -
+                             dxdz[0][2] * dxdz[0][2] - dxdz[1][2] * dxdz[1][2]) /
+                            R / R;
+          dphidtheta = sqrt(fmax(0.0, pitch_sq));
+          if (ddtheta_n[2] < 0) {
+            dphidtheta = -dphidtheta;
+          }
         }
 
         double *gFld_n = gkyl_array_fetch(
@@ -892,7 +1074,6 @@ gkyl_calc_metric_advance_rz_surface(gkyl_calc_metric *up, int dir, struct gk_geo
 
         // Set cartesian components of tangents and duals
         double Z = mc2p_n[Z_IDX];
-        double J = jFld_n[0];
         double *tanvecFld_n = gkyl_array_fetch(
           gk_geom->geo_surf[dir].dxdz_nodal, gkyl_range_idx(&gk_geom->nrange_surf[dir], cidx)
         );
@@ -931,7 +1112,13 @@ gkyl_calc_metric_advance_rz_surface(gkyl_calc_metric *up, int dir, struct gk_geo
 
         // Check that the coordinate system has tangent/dual vectors
         // satisfying orthonormality, and that it's right handed.
-        check_orthonormality(tanvecFld_n, dualFld_n, up->exit_at_checks);
+        if (!check_orthonormality(
+              tanvecFld_n, dualFld_n, J, dir, cidx, &max_residual, up->exit_at_checks
+            )) {
+          up->rz_jacobian_valid = false;
+          tok_wall_trial_note_jacobian_invalid(up->wall_trial);
+          return;
+        }
         check_right_handed(tanvecFld_n, dualFld_n, up->exit_at_checks);
 
         double norm1 = sqrt(
@@ -1037,12 +1224,7 @@ gkyl_calc_metric_advance_rz_neut_interior(gkyl_calc_metric *up, struct gk_geomet
         // dxdz is in cylindrical coords, calculate J as
         // J = R(dR/dpsi*dZ/dtheta - dR/dtheta*dZ/dpsi)
         double R = mc2p_n[R_IDX];
-        double jac = sqrt(
-          R * R *
-          (dxdz[0][0] * dxdz[0][0] * dxdz[1][2] * dxdz[1][2] +
-           dxdz[0][2] * dxdz[0][2] * dxdz[1][0] * dxdz[1][0] -
-           2 * dxdz[0][0] * dxdz[0][2] * dxdz[1][0] * dxdz[1][2])
-        );
+        double jac = fabs(calc_metric_signed_jacobian_rz(R, dxdz));
 
         double *gFld_n = gkyl_array_fetch(
           gk_geom->geo_int.g_ij_neut_nodal, gkyl_range_idx(&gk_geom->nrange_int, cidx)
@@ -1752,6 +1934,7 @@ gkyl_calc_metric_advance_interior(gkyl_calc_metric *up, struct gk_geometry *gk_g
   enum { PSI_IDX, AL_IDX, TH_IDX }; // arrangement of computational coordinates
   enum { X_IDX, Y_IDX, Z_IDX }; // arrangement of cartesian coordinates
   int cidx[3];
+  double max_residual = 1.0;
 
   for (int ia = gk_geom->nrange_int.lower[AL_IDX]; ia <= gk_geom->nrange_int.upper[AL_IDX]; ++ia) {
     for (int ip = gk_geom->nrange_int.lower[PSI_IDX]; ip <= gk_geom->nrange_int.upper[PSI_IDX];
@@ -1849,7 +2032,7 @@ gkyl_calc_metric_advance_interior(gkyl_calc_metric *up, struct gk_geometry *gk_g
 
         // Check that the coordinate system has tangent/dual vectors
         // satisfying orthonormality, and that it's right handed.
-        check_orthonormality(tanvecFld_n, dualFld_n, up->exit_at_checks);
+        check_orthonormality(tanvecFld_n, dualFld_n, J, -1, cidx, &max_residual, up->exit_at_checks);
         check_right_handed(tanvecFld_n, dualFld_n, up->exit_at_checks);
 
         // Check if bhat and e_3 are parallel.
@@ -2009,6 +2192,7 @@ gkyl_calc_metric_advance_surface(gkyl_calc_metric *up, int dir, struct gk_geomet
   // One-sided stencils are used at domain boundaries except in periodic directions.
   // One-sided stencils are used at domain boundaries except in periodic directions.
   int cidx[3];
+  double max_residual = 1.0;
 
   for (int ia = gk_geom->nrange_surf[dir].lower[AL_IDX];
        ia <= gk_geom->nrange_surf[dir].upper[AL_IDX]; ++ia) {
@@ -2240,7 +2424,9 @@ gkyl_calc_metric_advance_surface(gkyl_calc_metric *up, int dir, struct gk_geomet
 
         // Check that the coordinate system has tangent/dual vectors
         // satisfying orthonormality, and that it's right handed.
-        check_orthonormality(tanvecFld_n, dualFld_n, up->exit_at_checks);
+        check_orthonormality(
+          tanvecFld_n, dualFld_n, J, dir, cidx, &max_residual, up->exit_at_checks
+        );
         check_right_handed(tanvecFld_n, dualFld_n, up->exit_at_checks);
 
         double norm1 = sqrt(

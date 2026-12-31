@@ -88,7 +88,7 @@ read_val(struct gkyl_array *out, struct gkyl_range *range, int c, double cell_vo
 }
 
 void
-test_prim_vars_udrift_pressure_temp()
+test_prim_vars_udrift_pressure_temp_ho()
 {
   struct setup s;
   make_setup(&s, 1);
@@ -170,7 +170,7 @@ test_prim_vars_udrift_pressure_temp()
 }
 
 void
-test_prim_vars_combined()
+test_prim_vars_combined_ho()
 {
   struct setup s;
   make_setup(&s, 1);
@@ -299,11 +299,13 @@ check_pressure_pointwise(bool use_gpu, enum gkyl_gk_neut_fluid_prim_vars_type ty
 }
 
 void
-test_prim_vars_pressure_pointwise()
+test_prim_vars_pressure_pointwise_ho()
 {
   double gas_gamma = 5.0 / 3.0, p = 4.0;
   check_pressure_pointwise(false, GKYL_GK_NEUT_FLUID_PRIM_VARS_PRESSURE, p);
-  check_pressure_pointwise(false, GKYL_GK_NEUT_FLUID_PRIM_VARS_THERMAL_ENERGY, p / (gas_gamma - 1.0));
+  check_pressure_pointwise(
+    false, GKYL_GK_NEUT_FLUID_PRIM_VARS_THERMAL_ENERGY, p / (gas_gamma - 1.0)
+  );
 #ifdef GKYL_HAVE_CUDA
   check_pressure_pointwise(true, GKYL_GK_NEUT_FLUID_PRIM_VARS_PRESSURE, p);
   check_pressure_pointwise(true, GKYL_GK_NEUT_FLUID_PRIM_VARS_THERMAL_ENERGY, p / (gas_gamma - 1.0));
@@ -311,8 +313,8 @@ test_prim_vars_pressure_pointwise()
 }
 
 TEST_LIST = {
-  {"prim_vars_pressure_pointwise", test_prim_vars_pressure_pointwise},
-  {"prim_vars_udrift_pressure_temp", test_prim_vars_udrift_pressure_temp},
-  {"prim_vars_combined", test_prim_vars_combined},
+  {"prim_vars_pressure_pointwise_ho", test_prim_vars_pressure_pointwise_ho},
+  {"prim_vars_udrift_pressure_temp_ho", test_prim_vars_udrift_pressure_temp_ho},
+  {"prim_vars_combined_ho", test_prim_vars_combined_ho},
   {NULL, NULL}
 };

@@ -588,7 +588,7 @@ test_3x_dd_dd_nxnynz(int nx, int ny, int nz)
 }
 
 void
-test_deflated_fem_poisson_zind_dd_ho()
+check_deflated_fem_poisson_zind_dd()
 {
   double l2s[6];
   int ny = 32;
@@ -603,7 +603,7 @@ test_deflated_fem_poisson_zind_dd_ho()
 }
 
 void
-test_deflated_fem_poisson_simplez_dd_ho()
+check_deflated_fem_poisson_simplez_dd()
 {
   double l2s[6];
   int ny = 32;
@@ -618,7 +618,7 @@ test_deflated_fem_poisson_simplez_dd_ho()
 }
 
 void
-test_deflated_fem_poisson_zdep_nd_ho()
+check_deflated_fem_poisson_zdep_nd()
 {
   // Expected results
   //double l2s[6] = { 1.4891748591339167, 0.4361776844752765, 0.1139546668200294, 0.0288104647768966, 0.0072320934639821, 0.0018431764053742};
@@ -635,7 +635,7 @@ test_deflated_fem_poisson_zdep_nd_ho()
 }
 
 void
-test_deflated_fem_poisson_3x_dd_dd_ho()
+check_deflated_fem_poisson_3x_dd_dd()
 {
   // Expected results
   //double l2s[6] = { 4.2333527815296019, 1.5169449008531153, 0.4618522366946782, 0.1324749882413162, 0.0438774243422054, 0.0212827374990034};
@@ -652,10 +652,69 @@ test_deflated_fem_poisson_3x_dd_dd_ho()
   }
 }
 
+#ifdef GKYL_HAVE_CUDA
+static void
+test_deflated_fem_poisson_zind_dd_dev(void)
+{
+  check_deflated_fem_poisson_zind_dd();
+}
+
+static void
+test_deflated_fem_poisson_simplez_dd_dev(void)
+{
+  check_deflated_fem_poisson_simplez_dd();
+}
+
+static void
+test_deflated_fem_poisson_zdep_nd_dev(void)
+{
+  check_deflated_fem_poisson_zdep_nd();
+}
+
+static void
+test_deflated_fem_poisson_3x_dd_dd_dev(void)
+{
+  check_deflated_fem_poisson_3x_dd_dd();
+}
+
+#else
+static void
+test_deflated_fem_poisson_zind_dd_ho(void)
+{
+  check_deflated_fem_poisson_zind_dd();
+}
+
+static void
+test_deflated_fem_poisson_simplez_dd_ho(void)
+{
+  check_deflated_fem_poisson_simplez_dd();
+}
+
+static void
+test_deflated_fem_poisson_zdep_nd_ho(void)
+{
+  check_deflated_fem_poisson_zdep_nd();
+}
+
+static void
+test_deflated_fem_poisson_3x_dd_dd_ho(void)
+{
+  check_deflated_fem_poisson_3x_dd_dd();
+}
+
+#endif
+
 TEST_LIST = {
+#ifdef GKYL_HAVE_CUDA
+  {"test_deflated_fem_poisson_zind_dd_dev", test_deflated_fem_poisson_zind_dd_dev},
+  {"test_deflated_fem_poisson_simplez_dd_dev", test_deflated_fem_poisson_simplez_dd_dev},
+  {"test_deflated_fem_poisson_zdep_nd_dev", test_deflated_fem_poisson_zdep_nd_dev},
+  {"test_deflated_fem_poisson_3x_dd_dd_dev", test_deflated_fem_poisson_3x_dd_dd_dev},
+#else
   {"test_deflated_fem_poisson_zind_dd_ho", test_deflated_fem_poisson_zind_dd_ho},
   {"test_deflated_fem_poisson_simplez_dd_ho", test_deflated_fem_poisson_simplez_dd_ho},
   {"test_deflated_fem_poisson_zdep_nd_ho", test_deflated_fem_poisson_zdep_nd_ho},
   {"test_deflated_fem_poisson_3x_dd_dd_ho", test_deflated_fem_poisson_3x_dd_dd_ho},
+#endif
   {NULL, NULL}
 };

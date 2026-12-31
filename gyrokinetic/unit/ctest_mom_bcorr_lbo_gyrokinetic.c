@@ -74,28 +74,28 @@ check_bcorr(int cdim, int vdim, int poly_order, double *plower, double *pupper, 
 }
 
 void
-test_bcorr_ctor_1x1v_p1()
+test_bcorr_ctor_1x1v_p1_ho()
 {
   double lo[] = {-1.0, -6.0}, up[] = {1.0, 6.0};
   int cells[] = {4, 8};
   check_bcorr(1, 1, 1, lo, up, cells);
 }
 void
-test_bcorr_ctor_1x2v_p1()
+test_bcorr_ctor_1x2v_p1_ho()
 {
   double lo[] = {-1.0, -6.0, 0.0}, up[] = {1.0, 6.0, 36.0};
   int cells[] = {4, 8, 4};
   check_bcorr(1, 2, 1, lo, up, cells);
 }
 void
-test_bcorr_ctor_2x2v_p1()
+test_bcorr_ctor_2x2v_p1_ho()
 {
   double lo[] = {-1.0, -1.0, -6.0, 0.0}, up[] = {1.0, 1.0, 6.0, 36.0};
   int cells[] = {4, 4, 8, 4};
   check_bcorr(2, 2, 1, lo, up, cells);
 }
 void
-test_bcorr_ctor_3x2v_p1()
+test_bcorr_ctor_3x2v_p1_ho()
 {
   double lo[] = {-1.0, -1.0, -1.0, -6.0, 0.0}, up[] = {1.0, 1.0, 1.0, 6.0, 36.0};
   int cells[] = {2, 2, 2, 8, 4};
@@ -103,7 +103,7 @@ test_bcorr_ctor_3x2v_p1()
 }
 
 void
-test_bcorr_ctor_acquire()
+test_bcorr_ctor_acquire_ho()
 {
   double lo[] = {-1.0, -6.0, 0.0}, up[] = {1.0, 6.0, 36.0};
   int cells[] = {4, 8, 4};
@@ -129,9 +129,11 @@ test_bcorr_ctor_acquire()
   gkyl_velocity_map_release(gvm);
 }
 
-TEST_LIST = {{"bcorr_ctor_1x1v_p1", test_bcorr_ctor_1x1v_p1},
-             {"bcorr_ctor_1x2v_p1", test_bcorr_ctor_1x2v_p1},
-             {"bcorr_ctor_2x2v_p1", test_bcorr_ctor_2x2v_p1},
-             {"bcorr_ctor_3x2v_p1", test_bcorr_ctor_3x2v_p1},
-             {"bcorr_ctor_acquire", test_bcorr_ctor_acquire},
-             {NULL, NULL}};
+TEST_LIST = {
+  {"bcorr_ctor_1x1v_p1_ho", test_bcorr_ctor_1x1v_p1_ho},
+  {"bcorr_ctor_1x2v_p1_ho", test_bcorr_ctor_1x2v_p1_ho},
+  {"bcorr_ctor_2x2v_p1_ho", test_bcorr_ctor_2x2v_p1_ho},
+  {"bcorr_ctor_3x2v_p1_ho", test_bcorr_ctor_3x2v_p1_ho},
+  {"bcorr_ctor_acquire_ho", test_bcorr_ctor_acquire_ho},
+  {NULL, NULL}
+};

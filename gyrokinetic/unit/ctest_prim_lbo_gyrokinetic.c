@@ -40,38 +40,38 @@ check_prim(int cdim, int vdim, int poly_order)
 }
 
 void
-test_prim_ctor_1x1v_p1()
+test_prim_ctor_1x1v_p1_ho()
 {
   check_prim(1, 1, 1);
 }
 void
-test_prim_ctor_1x2v_p1()
+test_prim_ctor_1x2v_p1_ho()
 {
   check_prim(1, 2, 1);
 }
 void
-test_prim_ctor_2x2v_p1()
+test_prim_ctor_2x2v_p1_ho()
 {
   check_prim(2, 2, 1);
 }
 void
-test_prim_ctor_3x2v_p1()
+test_prim_ctor_3x2v_p1_ho()
 {
   check_prim(3, 2, 1);
 }
 void
-test_prim_ctor_1x1v_p2()
+test_prim_ctor_1x1v_p2_ho()
 {
   check_prim(1, 1, 2);
 }
 void
-test_prim_ctor_2x2v_p2()
+test_prim_ctor_2x2v_p2_ho()
 {
   check_prim(2, 2, 2);
 }
 
 void
-test_prim_ctor_acquire()
+test_prim_ctor_acquire_ho()
 {
   struct gkyl_basis cbasis, pbasis;
   gkyl_cart_modal_serendip(&cbasis, 1, 1);
@@ -94,8 +94,12 @@ test_prim_ctor_acquire()
 }
 
 TEST_LIST = {
-  {"prim_ctor_1x1v_p1", test_prim_ctor_1x1v_p1}, {"prim_ctor_1x2v_p1", test_prim_ctor_1x2v_p1},
-  {"prim_ctor_2x2v_p1", test_prim_ctor_2x2v_p1}, {"prim_ctor_3x2v_p1", test_prim_ctor_3x2v_p1},
-  {"prim_ctor_1x1v_p2", test_prim_ctor_1x1v_p2}, {"prim_ctor_2x2v_p2", test_prim_ctor_2x2v_p2},
-  {"prim_ctor_acquire", test_prim_ctor_acquire}, {NULL, NULL}
+  {"prim_ctor_1x1v_p1_ho", test_prim_ctor_1x1v_p1_ho},
+  {"prim_ctor_1x2v_p1_ho", test_prim_ctor_1x2v_p1_ho},
+  {"prim_ctor_2x2v_p1_ho", test_prim_ctor_2x2v_p1_ho},
+  {"prim_ctor_3x2v_p1_ho", test_prim_ctor_3x2v_p1_ho},
+  {"prim_ctor_1x1v_p2_ho", test_prim_ctor_1x1v_p2_ho},
+  {"prim_ctor_2x2v_p2_ho", test_prim_ctor_2x2v_p2_ho},
+  {"prim_ctor_acquire_ho", test_prim_ctor_acquire_ho},
+  {NULL, NULL}
 };

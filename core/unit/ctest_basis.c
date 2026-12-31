@@ -54,6 +54,20 @@ test_basis_num_basis_serendip()
 }
 
 void
+test_basis_serendip_surface_kernels_ho(void)
+{
+  struct gkyl_basis basis;
+  for (int ndim = 6; ndim >= 1; --ndim) {
+    gkyl_cart_modal_serendip(&basis, ndim, 1);
+    for (int dir = 0; dir < 3; ++dir) {
+      bool has_kernel = (ndim == 2 || ndim == 3) && dir < ndim;
+      TEST_CHECK((basis.nodal_to_modal_quad_surf[dir] != NULL) == has_kernel);
+      TEST_CHECK((basis.node_quad_surf_list[dir] != NULL) == has_kernel);
+    }
+  }
+}
+
+void
 test_basis_num_basis_tensor()
 {
   struct gkyl_basis b;
@@ -1144,6 +1158,7 @@ TEST_LIST = {
   {"basis_hyb_ho", test_basis_hyb_ho},
   {"basis_gkhyb_ho", test_basis_gkhyb_ho},
   {"num_basis_serendip", test_basis_num_basis_serendip},
+  {"serendip_surface_kernels_ho", test_basis_serendip_surface_kernels_ho},
   {"num_basis_tensor", test_basis_num_basis_tensor},
   {"eval_expand_consistency", test_basis_eval_expand_consistency},
   {"const_mode", test_basis_const_mode},

@@ -42,7 +42,7 @@ make_ranges(
 }
 
 void
-test_anom_diff_ctor_local()
+test_anom_diff_ctor_local_ho()
 {
   int cdim = 2;
   struct gkyl_basis basis, cbasis;
@@ -70,7 +70,7 @@ test_anom_diff_ctor_local()
 }
 
 void
-test_anom_diff_ctor_zeroflux()
+test_anom_diff_ctor_zeroflux_ho()
 {
   int cdim = 2;
   struct gkyl_basis basis, cbasis;
@@ -95,7 +95,7 @@ test_anom_diff_ctor_zeroflux()
 }
 
 void
-test_anom_diff_acquire()
+test_anom_diff_acquire_ho()
 {
   int cdim = 2;
   struct gkyl_basis basis, cbasis;
@@ -114,8 +114,8 @@ test_anom_diff_acquire()
 }
 
 TEST_LIST = {
-  {"anom_diff_ctor_local", test_anom_diff_ctor_local},
-  {"anom_diff_ctor_zeroflux", test_anom_diff_ctor_zeroflux},
-  {"anom_diff_acquire", test_anom_diff_acquire},
+  {"anom_diff_ctor_local_ho", test_anom_diff_ctor_local_ho},
+  {"anom_diff_ctor_zeroflux_ho", test_anom_diff_ctor_zeroflux_ho},
+  {"anom_diff_acquire_ho", test_anom_diff_acquire_ho},
   {NULL, NULL}
 };

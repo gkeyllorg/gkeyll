@@ -169,10 +169,14 @@ gk_species_phi_wall_init(
 
 void
 gk_species_phi_wall_advance(
-  gkyl_gyrokinetic_app *app, const struct gk_species_wall_potential *wall, double tm
+  gkyl_gyrokinetic_app *app, struct gk_species_wall_potential *wall, double tm
 )
 {
-  wall->advance_func(app, wall, tm);
+  if (!wall->has_time || wall->last_time != tm) {
+    wall->advance_func(app, wall, tm);
+    wall->last_time = tm;
+    wall->has_time = true;
+  }
 }
 
 void
@@ -275,10 +279,10 @@ gk_species_write_vcutsq(
   struct gkyl_msgpack_data *mt =
     gkyl_msgpack_create_union(sizeof(io_meta_len) / sizeof(int), io_meta_len, io_meta);
 
-  const char *fmt = "%s-%s_bc_%s%s_vcutsq_%d.gkyl";
-  int sz = gkyl_calc_strlen(fmt, app->name, gks->info.name, dir_str, edge_str, frame);
+  const char *fmt = "%s%s_bc_%s%s_vcutsq_%d.gkyl";
+  int sz = gkyl_calc_strlen(fmt, app->io_prefix, gks->info.name, dir_str, edge_str, frame);
   char fileNm[sz + 1]; // ensures no buffer overflow
-  snprintf(fileNm, sizeof fileNm, fmt, app->name, gks->info.name, dir_str, edge_str, frame);
+  snprintf(fileNm, sizeof fileNm, fmt, app->io_prefix, gks->info.name, dir_str, edge_str, frame);
 
   gkyl_bc_sheath_gyrokinetic_write_vcutsq(bc_sheath, mt, fileNm);
 
@@ -306,6 +310,7 @@ gk_species_write_dynamic(gkyl_gyrokinetic_app *app, struct gk_species *gks, doub
                               "Distribution function times Jacobians.",
     },
     {.key = "is_fluid", .elem_type = GKYL_MP_BOOL, .bval = gks->is_fluid},
+    {.key = "dt_suggested", .elem_type = GKYL_MP_DOUBLE, .dval = app->dt_suggested_last},
   };
   int io_meta_f_len = sizeof(io_meta_f) / sizeof(io_meta_f[0]);
   int io_meta_len[] = {gks->io_meta_phase_len, app->gk_geom->io_meta_basic_len, io_meta_f_len};
@@ -315,10 +320,10 @@ gk_species_write_dynamic(gkyl_gyrokinetic_app *app, struct gk_species *gks, doub
   struct gkyl_msgpack_data *mt =
     gkyl_msgpack_create_union(sizeof(io_meta_len) / sizeof(int), io_meta_len, io_meta);
 
-  const char *fmt = "%s-%s_%d.gkyl";
-  int sz = gkyl_calc_strlen(fmt, app->name, gks->info.name, frame);
+  const char *fmt = "%s%s_%d.gkyl";
+  int sz = gkyl_calc_strlen(fmt, app->io_prefix, gks->info.name, frame);
   char fileNm[sz + 1]; // ensures no buffer overflow
-  snprintf(fileNm, sizeof fileNm, fmt, app->name, gks->info.name, frame);
+  snprintf(fileNm, sizeof fileNm, fmt, app->io_prefix, gks->info.name, frame);
 
   // copy data from device to host before writing it out
   if (app->use_gpu) {
@@ -377,10 +382,10 @@ gk_species_write_cfl_enabled(gkyl_gyrokinetic_app *app, struct gk_species *gks, 
   struct gkyl_msgpack_data *mt =
     gkyl_msgpack_create_union(sizeof(io_meta_len) / sizeof(int), io_meta_len, io_meta);
 
-  const char *fmt = "%s-%s_cflrate_%d.gkyl";
-  int sz = gkyl_calc_strlen(fmt, app->name, gks->info.name, frame);
+  const char *fmt = "%s%s_cflrate_%d.gkyl";
+  int sz = gkyl_calc_strlen(fmt, app->io_prefix, gks->info.name, frame);
   char fileNm[sz + 1]; // ensures no buffer overflow
-  snprintf(fileNm, sizeof fileNm, fmt, app->name, gks->info.name, frame);
+  snprintf(fileNm, sizeof fileNm, fmt, app->io_prefix, gks->info.name, frame);
   gkyl_array_copy(gks->cflrate_ho, gks->cflrate);
   gkyl_comm_array_write(gks->comm, &gks->grid, &gks->local, mt, gks->cflrate_ho, fileNm);
 
@@ -433,14 +438,14 @@ gk_species_write_mom_dynamic(gkyl_gyrokinetic_app *app, struct gk_species *gks, 
     struct gkyl_msgpack_data *mt =
       gkyl_msgpack_create_union(sizeof(io_meta_len) / sizeof(int), io_meta_len, io_meta);
 
-    const char *fmt = "%s-%s_%s_%d.gkyl";
+    const char *fmt = "%s%s_%s_%d.gkyl";
     int sz = gkyl_calc_strlen(
-      fmt, app->name, gks->info.name, gkyl_distribution_moments_strs[gks->info.diag_moments[m]],
-      frame
+      fmt, app->io_prefix, gks->info.name,
+      gkyl_distribution_moments_strs[gks->info.diag_moments[m]], frame
     );
     char fileNm[sz + 1]; // ensures no buffer overflow
     snprintf(
-      fileNm, sizeof fileNm, fmt, app->name, gks->info.name,
+      fileNm, sizeof fileNm, fmt, app->io_prefix, gks->info.name,
       gkyl_distribution_moments_strs[gks->info.diag_moments[m]], frame
     );
 
@@ -461,31 +466,32 @@ gk_species_write_mom_static(gkyl_gyrokinetic_app *app, struct gk_species *gks, d
 
 void
 gk_species_calc_integ_mom_dt_enabled(
-  gkyl_gyrokinetic_app *app, struct gk_species *gks, double dt, struct gkyl_array **fdot_integ_mom
+  gkyl_gyrokinetic_app *app, struct gk_species *gks, const struct gkyl_array *fin, double dt,
+  struct gkyl_array **fdot_integ_mom
 )
 {
   struct timespec wst = gkyl_wall_clock();
   // Integrated moments of f/dt, at the beginning or at the end of a time step.
-  gk_integ_moms_calc(app, gks, &gks->fdot_integ_moms, gks->f);
-  for (int m = 0; m < gks->fdot_integ_moms.num; m++) {
-    gkyl_array_set(fdot_integ_mom[m], 1.0 / dt, gks->fdot_integ_moms.ops[m].marr);
-  }
+  gk_integ_moms_charged_calc(app, gks, &gks->fdot_integ_moms, fin);
+  gk_integ_moms_save_dt(&gks->fdot_integ_moms, dt, fdot_integ_mom);
   app->stat.fdot_tm += gkyl_time_diff_now_sec(wst);
 }
 
 void
 gk_species_calc_integ_mom_dt_disabled(
-  gkyl_gyrokinetic_app *app, struct gk_species *gks, double dt, struct gkyl_array **fdot_integ_mom
+  gkyl_gyrokinetic_app *app, struct gk_species *gks, const struct gkyl_array *fin, double dt,
+  struct gkyl_array **fdot_integ_mom
 )
 {
 }
 
 void
 gk_species_calc_integ_mom_dt(
-  gkyl_gyrokinetic_app *app, struct gk_species *gks, double dt, struct gkyl_array **fdot_integ_mom
+  gkyl_gyrokinetic_app *app, struct gk_species *gks, const struct gkyl_array *fin, double dt,
+  struct gkyl_array **fdot_integ_mom
 )
 {
-  gks->calc_integ_mom_dt_func(app, gks, dt, fdot_integ_mom);
+  gks->calc_integ_mom_dt_func(app, gks, fin, dt, fdot_integ_mom);
 }
 
 void
@@ -493,14 +499,10 @@ gk_species_calc_integrated_mom_dynamic(gkyl_gyrokinetic_app *app, struct gk_spec
 {
   struct timespec wst = gkyl_wall_clock();
 
-  gk_integ_moms_calc_append(app, gks, &gks->integ_moms, gks->f, tm);
+  gk_integ_moms_charged_calc_append(app, gks, &gks->integ_moms, gks->f, tm);
 
   if (gks->time_rate_diags) {
-    // Integrated moments of (f_new - f_old)/dt over the last time step.
-    for (int m = 0; m < gks->fdot_integ_moms.num; m++) {
-      gkyl_array_accumulate(gks->fdot_mom_new[m], -1.0, gks->fdot_mom_old[m]);
-    }
-    gk_integ_moms_reduce_append(app, &gks->fdot_integ_moms, gks->fdot_mom_new, tm);
+    gk_integ_moms_calc_rate(app, &gks->fdot_integ_moms, gks->fdot_mom_old, gks->fdot_mom_new, tm);
   }
 
   app->stat.species_diag_calc_tm += gkyl_time_diff_now_sec(wst);
@@ -518,9 +520,9 @@ gk_species_write_integrated_mom_dynamic(gkyl_gyrokinetic_app *app, struct gk_spe
 {
   struct timespec wst = gkyl_wall_clock();
 
-  gk_integ_moms_write(app, gks, &gks->integ_moms, "", "Volume integrated moments.");
+  gk_integ_moms_charged_write(app, gks, &gks->integ_moms, "", "Volume integrated moments.");
   if (gks->time_rate_diags) {
-    gk_integ_moms_write(
+    gk_integ_moms_charged_write(
       app, gks, &gks->fdot_integ_moms, "fdot_", "Volume integrated moments of time rate of change."
     );
   }
@@ -572,10 +574,10 @@ gk_species_write_L2norm_dynamic(gkyl_gyrokinetic_app *app, struct gk_species *gk
   gkyl_comm_get_rank(app->comm, &rank);
   if (rank == 0) {
     // Write the L2 norm.
-    const char *fmt = "%s-%s_%s.gkyl";
-    int sz = gkyl_calc_strlen(fmt, app->name, gks->info.name, "L2norm");
+    const char *fmt = "%s%s_%s.gkyl";
+    int sz = gkyl_calc_strlen(fmt, app->io_prefix, gks->info.name, "L2norm");
     char fileNm[sz + 1]; // ensures no buffer overflow
-    snprintf(fileNm, sizeof fileNm, fmt, app->name, gks->info.name, "L2norm");
+    snprintf(fileNm, sizeof fileNm, fmt, app->io_prefix, gks->info.name, "L2norm");
 
     if (gks->is_first_L2norm_write_call) {
       struct gkyl_msgpack_map_elem io_meta_phi[] = {
@@ -642,6 +644,9 @@ gk_species_init_static(
 void
 gk_species_apply_ic(gkyl_gyrokinetic_app *app, struct gk_species *gks, double t0)
 {
+  if (gks->time_rate_diags) {
+    gk_integ_moms_clear_dt(&gks->fdot_integ_moms, gks->fdot_mom_old, gks->fdot_mom_new);
+  }
   if (gks->info.init_from_file.type == 0) {
     gk_species_projection_calc(app, gks, &gks->proj_init, gks->f, t0);
   }
@@ -897,13 +902,8 @@ gk_species_init_integrated_mom(struct gkyl_gyrokinetic_app *app, struct gk_speci
     gk_species_balance_add_fdot_moms(&gks->gksbal, &num_fdot_moms, fdot_mom_types);
     gk_integ_moms_init(app, gks, &gks->fdot_integ_moms, num_fdot_moms, fdot_mom_types);
 
-    gks->fdot_mom_old = gkyl_malloc(sizeof(struct gkyl_array *[num_fdot_moms]));
-    gks->fdot_mom_new = gkyl_malloc(sizeof(struct gkyl_array *[num_fdot_moms]));
-    for (int m = 0; m < num_fdot_moms; m++) {
-      struct gkyl_array *marr = gks->fdot_integ_moms.ops[m].marr;
-      gks->fdot_mom_old[m] = mkarr(app->use_gpu, marr->ncomp, marr->size);
-      gks->fdot_mom_new[m] = mkarr(app->use_gpu, marr->ncomp, marr->size);
-    }
+    gks->fdot_mom_old = gk_integ_moms_alloc_dt(app, &gks->fdot_integ_moms);
+    gks->fdot_mom_new = gk_integ_moms_alloc_dt(app, &gks->fdot_integ_moms);
   }
 }
 
@@ -915,13 +915,8 @@ gk_species_release_integrated_mom(
   gk_integ_moms_release(app, &gks->integ_moms);
 
   if (gks->time_rate_diags) {
-    // Free df/dt diagnostics memory.
-    for (int m = 0; m < gks->fdot_integ_moms.num; m++) {
-      gkyl_array_release(gks->fdot_mom_old[m]);
-      gkyl_array_release(gks->fdot_mom_new[m]);
-    }
-    gkyl_free(gks->fdot_mom_old);
-    gkyl_free(gks->fdot_mom_new);
+    gk_integ_moms_release_dt(&gks->fdot_integ_moms, gks->fdot_mom_old);
+    gk_integ_moms_release_dt(&gks->fdot_integ_moms, gks->fdot_mom_new);
     gk_integ_moms_release(app, &gks->fdot_integ_moms);
   }
 }
@@ -929,6 +924,8 @@ gk_species_release_integrated_mom(
 void
 gk_species_init(struct gkyl_gk *inp, struct gkyl_gyrokinetic_app *app, struct gk_species *gks)
 {
+  gks->time_rate_diags = false;
+  gks->fdot_mom_old = gks->fdot_mom_new = 0;
   struct gkyl_gyrokinetic_species info = gks->info;
   if (info.is_static && info.scaling.type) {
     fprintf(stderr, "Static species '%s' cannot use a scaling operation.\n", info.name);

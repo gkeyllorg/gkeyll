@@ -851,6 +851,28 @@ test_2x(int poly_order, const int *cells, struct gkyl_poisson_bc bcs, bool use_g
   // Solve the problem.
   gkyl_fem_poisson_solve(poisson, phi);
 
+#if defined(GKYL_HAVE_CUDA) && defined(GKYL_HAVE_CUDSS) && \
+  defined(GKYL_DETERMINISTIC_REDUCTIONS_GPU)
+  if (use_gpu) {
+    // Reassemble from identical data, including when set_rhs removes the mean.
+    struct gkyl_array *first = mkarr(false, phi->ncomp, phi->size);
+    gkyl_array_copy(first, phi);
+
+    for (int rep = 0; rep < 8; rep++) {
+      gkyl_array_copy(rho, rho_ho);
+      // Reset ghost values too: periodic gauge fixing shifts the whole array.
+      gkyl_array_clear(phi, 0.0);
+
+      gkyl_fem_poisson_set_rhs(poisson, rho, NULL);
+      gkyl_fem_poisson_solve(poisson, phi);
+
+      gkyl_array_copy(phi_ho, phi);
+      TEST_CHECK(memcmp(first->data, phi_ho->data, first->size * first->esznc) == 0);
+    }
+    gkyl_array_release(first);
+  }
+#endif
+
 #ifdef GKYL_HAVE_CUDA
   if (use_gpu) {
     cudaDeviceSynchronize();

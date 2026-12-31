@@ -24,6 +24,7 @@ struct mpi_comm {
   struct gkyl_comm_priv priv_comm; // base communicator
 
   MPI_Comm mcomm; // MPI communicator to use
+  int tag_ub; // Cached MPI tag upper bound for multiblock transfers.
   bool is_mcomm_allocated; // Is the mcomm allocated?
   struct gkyl_rect_decomp *decomp; // pre-computed decomposition
   long local_range_offset; // offset of the local region

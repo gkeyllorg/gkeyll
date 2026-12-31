@@ -61,13 +61,14 @@ gk_neut_species_recycle_write_flux_enabled(
     struct gkyl_msgpack_data *mt0 =
       gkyl_msgpack_create_union(sizeof(io_meta_len) / sizeof(int), io_meta_len, io_meta);
 
-    const char *fmt = "%s-%s_recycling_%s%s_%s_flux_%d.gkyl";
-    int sz =
-      gkyl_calc_strlen(fmt, app->name, gks->info.name, vars[dir], edge[edi], gks->info.name, frame);
+    const char *fmt = "%s%s_recycling_%s%s_%s_flux_%d.gkyl";
+    int sz = gkyl_calc_strlen(
+      fmt, app->io_prefix, gks->info.name, vars[dir], edge[edi], gks->info.name, frame
+    );
     char fileNm[sz + 1]; // ensures no buffer overflow
     snprintf(
-      fileNm, sizeof fileNm, fmt, app->name, gks->info.name, vars[dir], edge[edi], gks->info.name,
-      frame
+      fileNm, sizeof fileNm, fmt, app->io_prefix, gks->info.name, vars[dir], edge[edi],
+      gks->info.name, frame
     );
 
     gkyl_comm_array_write(app->comm, &app->grid, &app->local, mt0, recyc->diag_out_ho, fileNm);
@@ -117,13 +118,14 @@ gk_neut_species_recycle_write_flux_enabled(
   struct gkyl_msgpack_data *mt1 =
     gkyl_msgpack_create_union(sizeof(io_meta_len) / sizeof(int), io_meta_len, io_meta);
 
-  const char *fmt = "%s-%s_recycling_%s%s_%s_flux_%d.gkyl";
-  int sz =
-    gkyl_calc_strlen(fmt, app->name, gkns->info.name, vars[dir], edge[edi], gkns->info.name, frame);
+  const char *fmt = "%s%s_recycling_%s%s_%s_flux_%d.gkyl";
+  int sz = gkyl_calc_strlen(
+    fmt, app->io_prefix, gkns->info.name, vars[dir], edge[edi], gkns->info.name, frame
+  );
   char fileNm[sz + 1]; // ensures no buffer overflow
   snprintf(
-    fileNm, sizeof fileNm, fmt, app->name, gkns->info.name, vars[dir], edge[edi], gkns->info.name,
-    frame
+    fileNm, sizeof fileNm, fmt, app->io_prefix, gkns->info.name, vars[dir], edge[edi],
+    gkns->info.name, frame
   );
 
   gkyl_comm_array_write(app->comm, &app->grid, &app->local, mt1, recyc->diag_out_ho, fileNm);

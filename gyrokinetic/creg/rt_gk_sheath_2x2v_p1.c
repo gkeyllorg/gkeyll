@@ -98,7 +98,7 @@ create_ctx(void)
   double R0 = 0.85; // Major radius (simple toroidal coordinates).
   double a0 = 0.15; // Minor axis (simple toroidal coordinates).
 
-  double nu_frac = 0.1; // Collision frequency fraction.
+  double nu_frac = 0.2; // Collision frequency fraction.
 
   // Derived physical quantities (using non-normalized physical units).
   double R = R0 + a0; // Radial coordinate (simple toroidal coordinates).

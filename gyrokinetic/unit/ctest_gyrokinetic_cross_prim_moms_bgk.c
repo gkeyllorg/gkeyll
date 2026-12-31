@@ -669,17 +669,17 @@ run_equal_species(int cdim, int vdim, int poly_order, double n0, double upar0, d
 }
 
 void
-test_equal_1x1v_p1()
+test_equal_1x1v_p1_ho()
 {
   run_equal_species(1, 1, 1, 2.0e19, 1.0e4, 5.0e11);
 }
 void
-test_equal_1x2v_p1()
+test_equal_1x2v_p1_ho()
 {
   run_equal_species(1, 2, 1, 3.0e19, -2.0e4, 8.0e11);
 }
 void
-test_equal_1x1v_zeroflow_p1()
+test_equal_1x1v_zeroflow_p1_ho()
 {
   run_equal_species(1, 1, 1, 1.0e19, 0.0, 1.0e12);
 }
@@ -775,7 +775,7 @@ run_pair_conservation(int cdim, int vdim)
 }
 
 static void
-test_pair_conservation(void)
+test_pair_conservation_ho(void)
 {
   run_pair_conservation(1, 1);
   for (int cdim = 1; cdim <= 3; ++cdim) {
@@ -784,11 +784,11 @@ test_pair_conservation(void)
 }
 
 TEST_LIST = {
-  {"pair_conservation", test_pair_conservation},
+  {"pair_conservation_ho", test_pair_conservation_ho},
   {"test_cross_prim_moms_bgk_1x1v_p1_ho", test_cross_prim_moms_bgk_1x1v_p1_ho},
   {"test_cross_prim_moms_bgk_1x2v_p1_ho", test_cross_prim_moms_bgk_1x2v_p1_ho},
-  {"equal_1x1v_p1", test_equal_1x1v_p1},
-  {"equal_1x2v_p1", test_equal_1x2v_p1},
-  {"equal_1x1v_zeroflow_p1", test_equal_1x1v_zeroflow_p1},
+  {"equal_1x1v_p1_ho", test_equal_1x1v_p1_ho},
+  {"equal_1x2v_p1_ho", test_equal_1x2v_p1_ho},
+  {"equal_1x1v_zeroflow_p1_ho", test_equal_1x1v_zeroflow_p1_ho},
   {NULL, NULL}
 };

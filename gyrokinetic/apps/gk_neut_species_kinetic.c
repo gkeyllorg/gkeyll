@@ -148,14 +148,7 @@ gk_neut_species_kinetic_release_dynamic(
 
   gk_neut_species_source_release(app, &gkns->src);
 
-  // Release integrated mom data.
-  gk_neut_species_moment_release(app, &gkns->integ_moms);
-
-  // Release integrated mom diag data.
-  gkyl_dynvec_release(gkns->integ_diag);
-
-  gkyl_free_hodev(app->use_gpu, gkns->red_integ_diag);
-  gkyl_free_hodev(app->use_gpu, gkns->red_integ_diag_global);
+  gk_neut_species_release_integrated_mom(app, gkns);
 
   // Copy BCs are allocated by default. Need to free.
   for (int d = 0; d < app->cdim; ++d) {
@@ -254,16 +247,7 @@ gk_neut_species_kinetic_init_dynamic(
 
   gkns->omega_cfl = gkyl_calloc_hodev(app->use_gpu, 1, sizeof(double));
 
-  // Allocate data for integrated moments.
-  gk_neut_species_moment_init(app, gkns, &gkns->integ_moms, GKYL_F_MOMENT_M0M1M2, true);
-
-  // Allocate data for integrated diagnostics.
-  gkns->red_integ_diag = gkyl_calloc_hodev(app->use_gpu, gkns->integ_moms.num_mom, sizeof(double));
-  gkns->red_integ_diag_global =
-    gkyl_calloc_hodev(app->use_gpu, gkns->integ_moms.num_mom, sizeof(double));
-  // Allocate dynamic-vector to store all-reduced integrated moments.
-  gkns->integ_diag = gkyl_dynvec_new(GKYL_DOUBLE, gkns->integ_moms.num_mom);
-  gkns->is_first_integ_write_call = true;
+  gk_neut_species_init_integrated_mom(app, gkns);
 
   // Allocate buffer needed for BCs.
   long buff_sz = 0;
@@ -1018,6 +1002,7 @@ gk_neut_species_kinetic_init(
     //   - GK_SPECIES_BFLUX_CALC_FLUX_STEP_MOMS to calc bfluxes and step its moments.
     // The latter also requires that you place the moment you desire in add_bflux_moms_inp below.
   }
+  gk_neut_species_balance_pre_init(app, gkns, &gkns->gksbal, &bflux_type, &add_bflux_moms_inp);
   // Introduce new moments into moms_inp if needed.
   gk_neut_species_bflux_init(app, gkns, &gkns->bflux, bflux_type, add_bflux_moms_inp);
   gkns->bflux.step_moms_idx = gk_stepped_moms_append_refs(&gkns->step_moms, &gkns->bflux.step_moms);

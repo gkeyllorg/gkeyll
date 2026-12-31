@@ -11,6 +11,7 @@
 #include <gkyl_mpi_comm.h>
 #include <gkyl_nccl_comm.h>
 #include <gkyl_rrobin_decomp.h>
+#include "gkyl_comm_host_test_priv.h"
 
 void
 nccl_allreduce_dev()
@@ -1564,7 +1565,28 @@ nccl_bcast_2d_host_dev()
   }
 }
 
+/**
+ * Exercise the host companion using the configured communicator backend.
+ */
+static void
+test_nccl_comm_host_companion_dev(void)
+{
+  int size = 1;
+  MPI_Comm_size(MPI_COMM_WORLD, &size);
+  struct gkyl_range global;
+  gkyl_range_init(&global, 1, (int[]){1}, (int[]){2 * size});
+  struct gkyl_rect_decomp *decomp = gkyl_rect_decomp_new_from_cuts(1, &size, &global);
+  struct gkyl_comm *comm =
+    gkyl_nccl_comm_new(&(struct gkyl_nccl_comm_inp){.mpi_comm = MPI_COMM_WORLD, .decomp = decomp});
+  // A split NCCL communicator owns its MPI handle; the host reference must outlive it.
+  struct gkyl_comm *split = gkyl_comm_split_comm(comm, 0, decomp);
+  gkyl_comm_release(comm);
+  test_comm_host_companion(split, decomp);
+  gkyl_rect_decomp_release(decomp);
+}
+
 TEST_LIST = {
+  {"test_nccl_comm_host_companion_dev", test_nccl_comm_host_companion_dev},
   {"nccl_allreduce_dev", nccl_allreduce_dev},
   {"nccl_n2_allgather_1d_dev", nccl_n2_allgather_1d_dev},
   {"nccl_n4_allgather_2d_dev", nccl_n4_allgather_2d_dev},

@@ -4,6 +4,8 @@
 #ifdef GKYL_HAVE_MPI
 
 #include <math.h>
+#include <errno.h>
+#include <unistd.h>
 #include <mpi.h>
 #include <stc/cstr.h>
 
@@ -15,6 +17,7 @@
 #include <gkyl_rect_decomp.h>
 #include <gkyl_rrobin_decomp.h>
 #include <gkyl_util.h>
+#include "gkyl_comm_host_test_priv.h"
 
 static void
 mpi_0_ho()
@@ -1662,7 +1665,68 @@ mpi_bcast_2d_host_ho()
   }
 }
 
+/**
+ * Check local write status after a failed open and a stale errno.
+ */
+static void
+mpi_write_status_ho(void)
+{
+  int rank, size;
+  MPI_Comm_rank(MPI_COMM_WORLD, &rank);
+  MPI_Comm_size(MPI_COMM_WORLD, &size);
+  int cells[] = {2 * size}, cuts[] = {size};
+  struct gkyl_rect_grid grid;
+  gkyl_rect_grid_init(&grid, 1, (double[]){0}, (double[]){1}, cells);
+  struct gkyl_rect_decomp *decomp = gkyl_rect_decomp_new_from_cuts_and_cells(1, cuts, cells);
+  struct gkyl_comm *comm =
+    gkyl_mpi_comm_new(&(struct gkyl_mpi_comm_inp){.mpi_comm = MPI_COMM_WORLD, .decomp = decomp});
+  const struct gkyl_range *range = &decomp->ranges[rank];
+  struct gkyl_array *array = gkyl_array_new(GKYL_DOUBLE, 1, range->volume);
+  gkyl_array_clear(array, rank + 0.5);
+
+  // A directory cannot be opened as an output file. All ranks must report failure.
+  TEST_CHECK(gkyl_comm_array_write(comm, &grid, range, NULL, array, ".") != 0);
+  errno = ENOENT;
+  TEST_CHECK(gkyl_comm_array_write(comm, &grid, range, NULL, array, "mpi_write_status.gkyl") == 0);
+
+  struct gkyl_array *readback = gkyl_array_new(GKYL_DOUBLE, 1, range->volume);
+  TEST_CHECK(gkyl_comm_array_read(comm, &grid, range, readback, "mpi_write_status.gkyl") == 0);
+  TEST_CHECK(memcmp(array->data, readback->data, array->esznc * array->size) == 0);
+  gkyl_comm_barrier(comm);
+  if (rank == 0) {
+    unlink("mpi_write_status.gkyl");
+  }
+  gkyl_array_release(readback);
+  gkyl_array_release(array);
+  gkyl_comm_release(comm);
+  gkyl_rect_decomp_release(decomp);
+}
+
+/**
+ * Exercise the host companion using the configured communicator backend.
+ */
+static void
+test_mpi_comm_host_companion_ho(void)
+{
+  int size = 1;
+  MPI_Comm_size(MPI_COMM_WORLD, &size);
+  struct gkyl_range global;
+  gkyl_range_init(&global, 1, (int[]){1}, (int[]){2 * size});
+  struct gkyl_rect_decomp *decomp = gkyl_rect_decomp_new_from_cuts(1, &size, &global);
+  MPI_Comm owned;
+  MPI_Comm_dup(MPI_COMM_WORLD, &owned);
+  struct gkyl_comm *comm = gkyl_mpi_comm_new(&(struct gkyl_mpi_comm_inp){
+    .mpi_comm = owned,
+    .decomp = decomp,
+    .take_ownership = true,
+  });
+  test_comm_host_companion(comm, decomp);
+  gkyl_rect_decomp_release(decomp);
+}
+
 TEST_LIST = {
+  {"test_mpi_comm_host_companion_ho", test_mpi_comm_host_companion_ho},
+  {"mpi_write_status_ho", mpi_write_status_ho},
   {"mpi_0_ho", mpi_0_ho},
   {"mpi_1_ho", mpi_1_ho},
   {"mpi_n2_allreduce_ho", mpi_n2_allreduce_ho},

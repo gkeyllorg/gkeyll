@@ -231,3 +231,12 @@ struct gkyl_comm *gkyl_comm_acquire(const struct gkyl_comm *comm);
  * @param comm Communicator to release.
  */
 void gkyl_comm_release(const struct gkyl_comm *comm);
+
+/**
+ * Acquire a host-array communicator with the same ranks and decomposition.
+ * NCCL returns its MPI companion; a device null communicator creates a CPU companion.
+ *
+ * @param comm Borrowed communicator.
+ * @return Owned host communicator; release with gkyl_comm_release.
+ */
+struct gkyl_comm *gkyl_comm_acquire_host(const struct gkyl_comm *comm);

@@ -491,6 +491,9 @@ gkyl_gkgeom_calcgeom(
         arc_length_func, &arc_ctx, zmin, zmax, -arcL_curr, arcL - arcL_curr,
         geo->root_param.max_iter, 1e-10
       );
+      if (res.status || !gkyl_is_dfinite(res.res) || res.res < zmin || res.res > zmax) {
+        gkyl_exit("Cannot invert the poloidal arc inside the geometry height bracket.");
+      }
       double z_curr = res.res;
       ((gkyl_gkgeom *)geo)->stat.nroot_cont_calls += res.nevals;
 

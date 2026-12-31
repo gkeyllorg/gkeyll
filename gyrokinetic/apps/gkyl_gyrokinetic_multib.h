@@ -90,6 +90,10 @@ struct gkyl_gyrokinetic_multib_neut_species {
 
   bool is_static; // Set to true if neutral species does not change in time.
 
+  bool time_rate_diagnostics; // Write integrated moments of df/dt.
+  int num_balance_diags; // Number of particle/energy balance diagnostics.
+  enum gkyl_gyrokinetic_balance_diag balance_diags[GKYL_GK_BALANCE_COUNT];
+
   int num_diag_moments; // Number of diagnostic moments.
   enum gkyl_distribution_moments diag_moments[GKYL_F_MOMENT_COUNT]; // List of diagnostic moments.
 
@@ -179,14 +183,49 @@ struct gkyl_gyrokinetic_multib {
   struct gkyl_comm *comm;
 
   struct gkyl_gyrokinetic_metadata_inp metadata; // Optional metadata for output files.
+
+  // Step a SOL/PF radial bound that leaves the vessel outline inward until the
+  // domain fits (see gkyl_gyrokinetic_multib_app_new). Default off. Requires
+  // enforce_wall on every tokamak block.
+  bool adjust_if_exceeding_wall;
 };
+
+/**
+ * Check block declarations without constructing geometry or accessing the
+ * communicator. Checks topology and extended-construction participation: a
+ * mixed interface is an error unless its shared row comes from one trace
+ * builder, and every tokamak block must declare the same enforce_wall.
+ * Requires aligned logical directions and reciprocal target edges. Same-side
+ * radial connections are supported; reciprocal rotated axes remain unsupported.
+ *
+ * Writes a GKYL_GEOMETRY_PREFLIGHT summary to stderr including status, block
+ * count, strict mode, interfaces examined, and mixed interfaces. A PASS only
+ * validates these declarations; it does not validate the constructed grid.
+ * The caller owns any declaration-only exit and cleanup.
+ *
+ * @param mbinp App inputs; only cdim and gk_block_geom are inspected.
+ * @return 1 if declarations pass, 0 otherwise (including NULL inputs).
+ */
+int gkyl_gyrokinetic_multib_app_geometry_preflight(const struct gkyl_gyrokinetic_multib *mbinp);
 
 /**
  * Construct a new gk multi-block app.
  *
+ * With adjust_if_exceeding_wall set, wall-contained SOL/PF bounds are
+ * selected in GKYL_RHO_WALL_STEP normalized-rho steps, on an owned declaration
+ * copy. SOL rho decreases; PF rho increases toward 1. Core and fixed-boundary
+ * violations reject. Unset, the requested bounds are kept. Adjustment needs
+ * every tokamak block to declare enforce_wall, and its present scope is serial
+ * p1 in 2x/3x with identity or built-in X-point maps. A 1x input has
+ * fixed world flux and no radial grid boundary to adjust.
+ * Actual no-output trials are discarded, then hard-guarded geometry is built.
+ * Requested/effective bounds are reported as TOK_RHO_WALL_BOUND diagnostics.
+ * extend_to_limiter remains a separate plate-coverage policy.
+ *
  * @param mbinp App inputs. See struct docs. All struct params MUST be
  *     initialized
- * @return New multi-block gk app object.
+ * @return New multi-block gk app object, or NULL if declarations or process
+ *     counts are invalid. Rejected declarations allocate no app resources.
  */
 gkyl_gyrokinetic_multib_app *gkyl_gyrokinetic_multib_app_new(
   const struct gkyl_gyrokinetic_multib *mbinp
@@ -195,9 +234,13 @@ gkyl_gyrokinetic_multib_app *gkyl_gyrokinetic_multib_app_new(
 /**
  * Construct a new gk multi-block app (geom only).
  *
+ * adjust_if_exceeding_wall has the same scope and semantics as in
+ * gkyl_gyrokinetic_multib_app_new above.
+ *
  * @param mbinp App inputs. See struct docs. All struct params MUST be
  *     initialized
- * @return New multi-block gk app object.
+ * @return New multi-block gk app object, or NULL if declarations or process
+ *     counts are invalid. Rejected declarations allocate no app resources.
  */
 gkyl_gyrokinetic_multib_app *gkyl_gyrokinetic_multib_app_new_geom(
   const struct gkyl_gyrokinetic_multib *mbinp
@@ -327,14 +370,19 @@ void gkyl_gyrokinetic_multib_app_cout(
 );
 
 /**
- * Write block topology to file.
- * 
+ * Write block topology collectively on the app communicator.
+ * All ranks must call this function; rank zero writes the file, and a write
+ * failure terminates the run after agreement across ranks.
+ *
  * @param app App object.
  */
 void gkyl_gyrokinetic_multib_app_write_topo(const gkyl_gyrokinetic_multib_app *app);
 
 /**
- * Write geometry file.
+ * Write geometry files collectively on the app communicator.
+ * All ranks must call this function; required-output failure terminates the run
+ * after agreement across ranks, while optional diagnostic output failure only
+ * warns. Optional diagnostics use JSON and .gkyl files.
  *
  * @param app App object.
  */
@@ -447,6 +495,17 @@ void gkyl_gyrokinetic_multib_app_calc_species_boundary_flux_integrated_mom(
 );
 
 /**
+ * Calculate neutral boundary-flux integrated moments on each local block.
+ *
+ * @param app Multiblock app object.
+ * @param sidx Neutral species index.
+ * @param tm Current simulation time.
+ */
+void gkyl_gyrokinetic_multib_app_calc_neut_species_boundary_flux_integrated_mom(
+  gkyl_gyrokinetic_multib_app *app, int sidx, double tm
+);
+
+/**
  * Write integrated diagnostic moments for charged species to file. Integrated
  * moments are appended to the same file.
  * 
@@ -480,6 +539,16 @@ void gkyl_gyrokinetic_multib_app_write_species_boundary_flux_integrated_mom(
 );
 
 /**
+ * Write neutral boundary-flux integrated moments on each local block.
+ *
+ * @param app Multiblock app object.
+ * @param sidx Neutral species index.
+ */
+void gkyl_gyrokinetic_multib_app_write_neut_species_boundary_flux_integrated_mom(
+  gkyl_gyrokinetic_multib_app *app, int sidx
+);
+
+/**
  * Compute the moment balance of a charged species from its
  * integrated moment diagnostics (f, df/dt, source and boundary fluxes), which
  * must have been computed first.
@@ -501,6 +570,28 @@ void gkyl_gyrokinetic_multib_app_calc_species_balance(
  * @param sidx Index of species whose balance to write.
  */
 void gkyl_gyrokinetic_multib_app_write_species_balance(gkyl_gyrokinetic_multib_app *app, int sidx);
+
+/**
+ * Calculate neutral balances after its integrated moments, sources and boundary fluxes.
+ *
+ * @param app App object.
+ * @param sidx Neutral species index.
+ * @param tm Current simulation time.
+ * @param dt Last accepted step size (zero at initialization).
+ */
+void gkyl_gyrokinetic_multib_app_calc_neut_species_balance(
+  gkyl_gyrokinetic_multib_app *app, int sidx, double tm, double dt
+);
+
+/**
+ * Write and clear buffered neutral balance diagnostics.
+ *
+ * @param app App object.
+ * @param sidx Neutral species index.
+ */
+void gkyl_gyrokinetic_multib_app_write_neut_species_balance(
+  gkyl_gyrokinetic_multib_app *app, int sidx
+);
 
 /**
  * Compute the balance diagnostics summed over species. Must be called after
@@ -903,6 +994,18 @@ void gkyl_gyrokinetic_multib_app_save_dt(gkyl_gyrokinetic_multib_app *app, doubl
  * @param app App object.
  */
 void gkyl_gyrokinetic_multib_app_write_dt(gkyl_gyrokinetic_multib_app *app);
+
+/**
+ * Record the current CFL-suggested next time step on every local block's
+ * singleb app, so it gets stamped into the metadata of the next
+ * species/neutral-species restart files written.
+ *
+ * @param app App object.
+ * @param dt_suggested Suggested next time step (e.g. status.dt_suggested).
+ */
+void gkyl_gyrokinetic_multib_app_set_dt_suggested(
+  gkyl_gyrokinetic_multib_app *app, double dt_suggested
+);
 
 /**
  * Read geometry file.

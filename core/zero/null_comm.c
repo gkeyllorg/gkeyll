@@ -86,6 +86,26 @@ comm_free(const struct gkyl_ref_count *ref)
   gkyl_free(null_comm);
 }
 
+/**
+ * Acquire the CPU communicator for host-only initialization work.
+ *
+ * @param comm Borrowed communicator.
+ * @return Owned host communicator with matching ranks and decomposition.
+ */
+static struct gkyl_comm *
+acquire_host(const struct gkyl_comm *comm)
+{
+  const struct null_comm *owner = container_of(comm, struct null_comm, priv_comm.pub_comm);
+  if (!owner->use_gpu) {
+    return gkyl_comm_acquire(comm);
+  }
+  return gkyl_null_comm_inew(&(struct gkyl_null_comm_inp){
+    .decomp = owner->decomp,
+    .sync_corners = owner->sync_corners,
+    .use_gpu = false,
+  });
+}
+
 static int
 get_rank(struct gkyl_comm *comm, int *rank)
 {
@@ -369,6 +389,7 @@ gkyl_null_comm_inew(const struct gkyl_null_comm_inp *inp)
     comm->pbuff = gkyl_mem_buff_new(1024); // will be reallocated
   }
 
+  comm->priv_comm.acquire_host = acquire_host;
   comm->priv_comm.get_rank = get_rank;
   comm->priv_comm.get_size = get_size;
   comm->priv_comm.allreduce = allreduce;

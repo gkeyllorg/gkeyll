@@ -179,3 +179,10 @@ gkyl_comm_create_comm_from_ranks(
   struct gkyl_comm_priv *comm = container_of(pcomm, struct gkyl_comm_priv, pub_comm);
   return comm->create_comm_from_ranks(pcomm, nranks, ranks, new_decomp, is_valid);
 }
+
+struct gkyl_comm *
+gkyl_comm_acquire_host(const struct gkyl_comm *pcomm)
+{
+  const struct gkyl_comm_priv *comm = container_of(pcomm, struct gkyl_comm_priv, pub_comm);
+  return comm->acquire_host(pcomm);
+}

@@ -402,14 +402,14 @@ gks_react_write_enabled(
     }
 
     if (gkr->react_id[ridx] == GKYL_REACT_IZ) {
-      const char *fmt = "%s-%s_%s_react_iz_%s_%d.gkyl";
+      const char *fmt = "%s%s_%s_react_iz_%s_%d.gkyl";
       int sz = gkyl_calc_strlen(
-        fmt, app->name, gkr->react_type[ridx].ion_nm, gkr->react_type[ridx].elc_nm,
+        fmt, app->io_prefix, gkr->react_type[ridx].ion_nm, gkr->react_type[ridx].elc_nm,
         gkr->react_type[ridx].donor_nm, frame
       );
       char fileNm[sz + 1]; // ensures no buffer overflow
       snprintf(
-        fileNm, sizeof fileNm, fmt, app->name, gkr->react_type[ridx].ion_nm,
+        fileNm, sizeof fileNm, fmt, app->io_prefix, gkr->react_type[ridx].ion_nm,
         gkr->react_type[ridx].elc_nm, gkr->react_type[ridx].donor_nm, frame
       );
 
@@ -426,14 +426,14 @@ gks_react_write_enabled(
       );
     }
     if (gkr->react_id[ridx] == GKYL_REACT_RECOMB) {
-      const char *fmt = "%s-%s_%s_react_recomb_%s_%d.gkyl";
+      const char *fmt = "%s%s_%s_react_recomb_%s_%d.gkyl";
       int sz = gkyl_calc_strlen(
-        fmt, app->name, gks->info.name, gkr->react_type[ridx].elc_nm,
+        fmt, app->io_prefix, gks->info.name, gkr->react_type[ridx].elc_nm,
         gkr->react_type[ridx].recvr_nm, frame
       );
       char fileNm[sz + 1]; // ensures no buffer overflow
       snprintf(
-        fileNm, sizeof fileNm, fmt, app->name, gks->info.name, gkr->react_type[ridx].elc_nm,
+        fileNm, sizeof fileNm, fmt, app->io_prefix, gks->info.name, gkr->react_type[ridx].elc_nm,
         gkr->react_type[ridx].recvr_nm, frame
       );
 
@@ -450,13 +450,14 @@ gks_react_write_enabled(
       );
     }
     if (gkr->react_id[ridx] == GKYL_REACT_CX) {
-      const char *fmt = "%s-%s_react_cx_%s_%d.gkyl";
-      int sz =
-        gkyl_calc_strlen(fmt, app->name, gks->info.name, gkr->react_type[ridx].partner_nm, frame);
+      const char *fmt = "%s%s_react_cx_%s_%d.gkyl";
+      int sz = gkyl_calc_strlen(
+        fmt, app->io_prefix, gks->info.name, gkr->react_type[ridx].partner_nm, frame
+      );
       char fileNm[sz + 1]; // ensures no buffer overflow
       snprintf(
-        fileNm, sizeof fileNm, fmt, app->name, gks->info.name, gkr->react_type[ridx].partner_nm,
-        frame
+        fileNm, sizeof fileNm, fmt, app->io_prefix, gks->info.name,
+        gkr->react_type[ridx].partner_nm, frame
       );
 
       struct gkyl_msgpack_map_elem desc[] = {
@@ -619,7 +620,7 @@ gk_species_react_cross_init(
       react->upar_ion[i] = mkarr(app->use_gpu, 3 * app->basis.num_basis, app->local_ext.volume);
       react->vt_sq_partner[i] = mkarr(app->use_gpu, app->basis.num_basis, app->local_ext.volume);
 
-      // Neutral moments on the charged-species grid: fluid neutrals in 3x
+      // Neutral moments on the charged-species grid: unscaled fluid neutrals in 3x
       // tokamaks use y = phi and are shifted, others are referenced directly.
       react->bshift = app->bshift_to_plasma;
       react->elc_moms[i] = react->ion_moms[i] = react->neut_moms[i] = 0;
@@ -630,7 +631,7 @@ gk_species_react_cross_init(
       }
       if (neut && react->react_id[i] != GKYL_REACT_RECOMB) {
         react->neut_moms[i] =
-          neut->is_fluid && react->bshift ?
+          gk_neut_species_on_phi_grid(&neut->info) && react->bshift ?
             mkarr(app->use_gpu, neut->lte.moms.marr->ncomp, neut->lte.moms.marr->size) :
             gkyl_array_acquire(neut->lte.moms.marr);
       }

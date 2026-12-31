@@ -127,38 +127,35 @@ struct gk_multib_field {
   // Functions to advance MB field
   // Pointer to function to calculate the potential.
   void (*rhs_func)(
-    gkyl_gyrokinetic_multib_app *mbapp, struct gk_multib_field *mbf, const struct gkyl_array *fin[],
-    struct gkyl_array **bflux[]
+    gkyl_gyrokinetic_multib_app *mbapp, struct gk_multib_field *mbf, const struct gkyl_array *fin[]
   );
 };
 
 /** Time stepping API */
 
 /**
- * Compute the gyrokinetic fields.
+ * Compute app-owned fields via elliptic/field equations.
  *
  * @param app Multiblock gyrokinetic app.
  * @param tcurr Current simulation time.
  * @param fin Array of distribution functions (one for each species) .
- * @param bflux Moments of the boundary fluxes (for all blocks, all species, and all boundaries).
  */
 void gyrokinetic_multib_calc_field(
-  struct gkyl_gyrokinetic_multib_app *app, double tcurr, const struct gkyl_array *fin[],
-  struct gkyl_array **bflux[]
+  struct gkyl_gyrokinetic_multib_app *app, double tcurr, const struct gkyl_array *fin[]
 );
 
 /**
- * Compute the gyrokinetic fields and apply boundary conditions.
+ * Compute app-owned fields via elliptic/field equations and applied BCs to
+ * the supplied multiblock state (only ghost cells are changed).
  *
- * @param app Gyrokinetic app.
- * @param tcurr Current simulation time.
- * @param distf Array of distribution functions (for each charged species).
- * @param bflux Moments of the boundary fluxes (for all blocks, all species, and all boundaries).
- * @param distf_neut Array of distribution functions (for each neutral species).
+ * @param app Multiblock gyrokinetic app.
+ * @param tcurr Time at which boundary data will be used.
+ * @param distf Charged states indexed by local block and species, with writable ghosts.
+ * @param distf_neut Neutral states indexed by local block and species; NULL if there are none.
  */
 void gyrokinetic_multib_calc_field_and_apply_bc(
   struct gkyl_gyrokinetic_multib_app *app, double tcurr, struct gkyl_array *distf[],
-  struct gkyl_array **bflux[], struct gkyl_array *distf_neut[]
+  struct gkyl_array *distf_neut[]
 );
 
 /**
@@ -188,14 +185,88 @@ struct gk_multib_field *gk_multib_field_new(
  * @param mbapp Gyrokinetic multib app.
  * @param mbf Multib field object.
  * @param fin Distribution function (for all local blocks).
- * @param bflux Moments of the boundary fluxes (for all blocks, all species, and all boundaries).
 */
 void gk_multib_field_rhs(
-  gkyl_gyrokinetic_multib_app *mbapp, struct gk_multib_field *mbf, const struct gkyl_array *fin[],
-  struct gkyl_array **bflux[]
+  gkyl_gyrokinetic_multib_app *mbapp, struct gk_multib_field *mbf, const struct gkyl_array *fin[]
 );
 
 /** Releas the resources for the multib field object
  * @param mbf Multib field object.
 */
 void gk_multib_field_release(struct gk_multib_field *mbf);
+
+/**
+ * Compute inter-block twist shifts without modifying raw surface phase offsets.
+ *
+ * @param mbapp Multiblock app with geometry, connections and shift storage initialized.
+ */
+void gyrokinetic_multib_calc_ts_shift(struct gkyl_gyrokinetic_multib_app *mbapp);
+
+/**
+ * Convert a physical reference edge to its field-following computational edge.
+ * The conversion is its own inverse.
+ *
+ * @param app Borrowed multiblock app.
+ * @param bid Block ID.
+ * @param dir Configuration direction.
+ * @param edge Lower/upper reference edge.
+ * @return Edge in the other convention.
+ */
+enum gkyl_edge_loc gyrokinetic_multib_tok_edge(
+  const struct gkyl_gyrokinetic_multib_app *app, int bid, int dir, enum gkyl_edge_loc edge
+);
+
+/**
+ * Query replicated declarations for any enabled geometry diagnostics.
+ *
+ * @param app Borrowed multiblock app.
+ * @return True when any block requests files.
+ */
+bool gyrokinetic_multib_diag_any(const struct gkyl_gyrokinetic_multib_app *app);
+
+/**
+ * Construct a local block's geometry from an explicit block declaration.
+ * Uses the app's decomposition/communicator and records computed grid extents
+ * in its block geometry. The caller owns the returned geometry-only app.
+ *
+ * @param mbinp Borrowed multiblock input.
+ * @param bid Block ID.
+ * @param mbapp Borrowed parent app with initialized decomposition.
+ * @param bgi Borrowed block declaration, including any trial coefficient.
+ * @param write_geometry Whether to publish geometry during construction.
+ * @param trial Optional borrowed wall-trial context; NULL for ordinary construction.
+ * @return Owned single-block geometry app.
+ */
+struct gkyl_gyrokinetic_app *gyrokinetic_multib_app_new_geom_from_block(
+  const struct gkyl_gyrokinetic_multib *mbinp, int bid,
+  const struct gkyl_gyrokinetic_multib_app *mbapp, const struct gkyl_gk_block_geom_info *bgi,
+  bool write_geometry, struct tok_wall_trial *trial
+);
+
+/**
+ * Build an unpublished CPU geometry app using the block's host communicator.
+ *
+ * @param mbinp Borrowed requested simulation input (including target backend).
+ * @param bid Global block ID.
+ * @param mbapp Borrowed parent decomposition and topology.
+ * @param bgi Geometry declaration, possibly a disposable trial.
+ * @return Owned host app or NULL on recoverable refusal.
+ */
+struct gkyl_gyrokinetic_app *gyrokinetic_multib_app_new_geom_host(
+  const struct gkyl_gyrokinetic_multib *mbinp, int bid,
+  const struct gkyl_gyrokinetic_multib_app *mbapp, const struct gkyl_gk_block_geom_info *bgi
+);
+
+/**
+ * Populate the requested backend from an already validated host map, without retracing.
+ *
+ * @param mbinp Borrowed target simulation input.
+ * @param bid Global block ID.
+ * @param mbapp Borrowed parent decomposition and topology.
+ * @param prepared Borrowed host geometry-only app.
+ * @return Owned target-backend geometry app; no callbacks or output are published.
+ */
+struct gkyl_gyrokinetic_app *gyrokinetic_multib_app_new_geom_from_host(
+  const struct gkyl_gyrokinetic_multib *mbinp, int bid,
+  const struct gkyl_gyrokinetic_multib_app *mbapp, const struct gkyl_gyrokinetic_app *prepared
+);

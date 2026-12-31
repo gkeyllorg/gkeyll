@@ -1,4 +1,5 @@
 #include <gkyl_alloc.h>
+#include <gkyl_array_ops.h>
 #include <gkyl_multib_comm_conn.h>
 #include <gkyl_util.h>
 #include <gkyl_multib_comm_conn_priv.h>
@@ -62,7 +63,8 @@ multib_comm_conn_new_sr(
   }
 
   int comm_conn_idx = 0;
-  struct gkyl_comm_conn *comm_conn = gkyl_malloc(sizeof(struct gkyl_comm_conn[max_sr_ranks]));
+  struct gkyl_comm_conn *comm_conn =
+    max_sr_ranks > 0 ? gkyl_malloc(max_sr_ranks * sizeof *comm_conn) : 0;
 
   const struct gkyl_range *src_pr = &decomp[block_id]->parent_range;
   const struct gkyl_range *src_br = &decomp[block_id]->ranges[block_rank];
@@ -101,19 +103,34 @@ multib_comm_conn_new_sr(
           delta[d] = reset_tar_pr.lower[d] - tar_pr->lower[d];
         }
 
-        int minus_delta[GKYL_MAX_DIM] = {0};
-        for (int d = 0; d < ndim; ++d) {
-          minus_delta[d] = -delta[d];
-        }
-
-        struct gkyl_range_dir_edge dir_edge = gkyl_range_edge_match(&reset_tar_pr, src_br);
-        if (dir_edge.eloc != GKYL_NO_EDGE) {
-          // source block range touches the parent of the neigbor
-          // block: find the appropriate sub-blocks it intersects
+        int normal_ghost[GKYL_MAX_DIM] = {0};
+        normal_ghost[dir] = nghost[dir];
+        struct gkyl_range src_ext, overlap;
+        gkyl_range_extend(&src_ext, src_br, normal_ghost, normal_ghost);
+        if (gkyl_range_intersect(&overlap, &src_ext, &reset_tar_pr)) {
+          // A wide halo can reach past a whole partition. Include every rank
+          // whose extended range reaches the neighboring block, not only the
+          // rank whose interior touches its face.
 
           for (int nn = 0; nn < tar_decomp->ndecomp; ++nn) {
             struct gkyl_range sub_range;
-            gkyl_range_shift(&sub_range, &tar_decomp->ranges[nn], delta);
+            const struct gkyl_range *target = &tar_decomp->ranges[nn];
+            if (src_edge == tar_edge) {
+              // Place the declared target side next to the source side, including
+              // when that side belongs to the last rather than first target rank.
+              int lower[GKYL_MAX_DIM], upper[GKYL_MAX_DIM];
+              for (int d = 0; d < ndim; ++d) {
+                lower[d] = target->lower[d] + delta[d];
+                upper[d] = target->upper[d] + delta[d];
+              }
+              lower[dir] =
+                tar_pr->lower[dir] + tar_pr->upper[dir] - target->upper[dir] + delta[dir];
+              upper[dir] =
+                tar_pr->lower[dir] + tar_pr->upper[dir] - target->lower[dir] + delta[dir];
+              gkyl_range_init(&sub_range, ndim, lower, upper);
+            } else {
+              gkyl_range_shift(&sub_range, target, delta);
+            }
 
             int elo[GKYL_MAX_DIM] = {0}, eup[GKYL_MAX_DIM] = {0};
             elo[dir] = eup[dir] = nghost[dir]; // only extend in 1 direction
@@ -134,6 +151,8 @@ multib_comm_conn_new_sr(
             }
 
             if (is_inter) {
+              comm_conn[comm_conn_idx].src_dir = dir;
+              comm_conn[comm_conn_idx].tar_dir = tar_dir;
               comm_conn[comm_conn_idx].sr = sr;
               comm_conn[comm_conn_idx].rank = nn;
               comm_conn[comm_conn_idx].block_id = tar_bid;
@@ -196,7 +215,8 @@ gkyl_multib_comm_conn_new_send_from_connections(
   }
 
   int comm_conn_idx = 0;
-  struct gkyl_comm_conn *comm_conn = gkyl_malloc(sizeof(struct gkyl_comm_conn[max_sr_ranks]));
+  struct gkyl_comm_conn *comm_conn =
+    max_sr_ranks > 0 ? gkyl_malloc(max_sr_ranks * sizeof *comm_conn) : 0;
 
   const struct gkyl_range *src_parent_range = &decomp[block_id]->parent_range;
   const struct gkyl_range *src_block_range = &decomp[block_id]->ranges[block_rank];
@@ -249,6 +269,8 @@ gkyl_multib_comm_conn_new_send_from_connections(
       is_inter = gkyl_range_intersect(&irng, &cross_range, &sub_range);
       if (is_inter) {
         comm_conn[comm_conn_idx].sr = GKYL_COMM_CONN_SEND;
+        comm_conn[comm_conn_idx].src_dir = dir;
+        comm_conn[comm_conn_idx].tar_dir = dir;
         comm_conn[comm_conn_idx].src_edge = 0;
         comm_conn[comm_conn_idx].tar_edge = 0;
         comm_conn[comm_conn_idx].rank = ir;
@@ -281,7 +303,8 @@ gkyl_multib_comm_conn_new_recv_from_connections(
   }
 
   int comm_conn_idx = 0;
-  struct gkyl_comm_conn *comm_conn = gkyl_malloc(sizeof(struct gkyl_comm_conn[max_sr_ranks]));
+  struct gkyl_comm_conn *comm_conn =
+    max_sr_ranks > 0 ? gkyl_malloc(max_sr_ranks * sizeof *comm_conn) : 0;
 
   const struct gkyl_range *src_parent_range = &decomp[block_id]->parent_range;
   const struct gkyl_range *src_block_range = &decomp[block_id]->ranges[block_rank];
@@ -336,6 +359,8 @@ gkyl_multib_comm_conn_new_recv_from_connections(
       is_inter = gkyl_range_intersect(&irng, &cross_range, &sub_range);
       if (is_inter) {
         comm_conn[comm_conn_idx].sr = GKYL_COMM_CONN_RECV;
+        comm_conn[comm_conn_idx].src_dir = dir;
+        comm_conn[comm_conn_idx].tar_dir = dir;
         comm_conn[comm_conn_idx].src_edge = 0;
         comm_conn[comm_conn_idx].tar_edge = 0;
         comm_conn[comm_conn_idx].rank = ir;
@@ -372,6 +397,79 @@ gkyl_multib_comm_conn_new_recv(
   return multib_comm_conn_new_sr(
     GKYL_COMM_CONN_RECV, block_id, block_rank, nghost, block_conn, decomp
   );
+}
+
+void
+gkyl_multib_comm_conn_pack(
+  void *data, const struct gkyl_array *arr, const struct gkyl_comm_conn *conn
+)
+{
+  const struct gkyl_range *range = &conn->range;
+  if (!multib_comm_conn_needs_flip(conn)) {
+    gkyl_array_copy_to_buffer(data, arr, range);
+    return;
+  }
+#ifdef GKYL_HAVE_CUDA
+  if (gkyl_array_is_cu_dev(arr)) {
+    gkyl_multib_comm_conn_pack_flip_cu(data, arr, range, conn->src_dir);
+    return;
+  }
+#endif
+
+  // Traverse receiver order while reading the skin from the opposite end.
+  struct gkyl_range_iter iter;
+  gkyl_range_iter_init(&iter, range);
+  long count = 0;
+  while (gkyl_range_iter_next(&iter)) {
+    int idx[GKYL_MAX_DIM];
+    gkyl_copy_int_arr(range->ndim, iter.idx, idx);
+    idx[conn->src_dir] =
+      range->lower[conn->src_dir] + range->upper[conn->src_dir] - idx[conn->src_dir];
+    memcpy(
+      (char *)data + arr->esznc * count++, gkyl_array_cfetch(arr, gkyl_range_idx(range, idx)),
+      arr->esznc
+    );
+  }
+}
+
+void
+gkyl_multib_comm_conn_copy(
+  struct gkyl_array *out, const struct gkyl_array *inp, const struct gkyl_range *out_range,
+  const struct gkyl_comm_conn *conn
+)
+{
+  const struct gkyl_range *inp_range = &conn->range;
+  if (!multib_comm_conn_needs_flip(conn)) {
+    gkyl_array_copy_range_to_range(out, inp, out_range, inp_range);
+    return;
+  }
+  assert(out->esznc == inp->esznc && out_range->ndim == inp_range->ndim);
+  for (int d = 0; d < inp_range->ndim; ++d) {
+    assert(gkyl_range_shape(out_range, d) == gkyl_range_shape(inp_range, d));
+  }
+#ifdef GKYL_HAVE_CUDA
+  assert(gkyl_array_is_cu_dev(out) == gkyl_array_is_cu_dev(inp));
+  if (gkyl_array_is_cu_dev(inp)) {
+    gkyl_multib_comm_conn_copy_flip_cu(out, inp, out_range, inp_range, conn->src_dir);
+    return;
+  }
+#endif
+
+  // Keep tangential indices and all within-cell components unchanged.
+  struct gkyl_range_iter iter;
+  gkyl_range_iter_init(&iter, out_range);
+  while (gkyl_range_iter_next(&iter)) {
+    int idx[GKYL_MAX_DIM];
+    for (int d = 0; d < inp_range->ndim; ++d) {
+      idx[d] = inp_range->lower[d] + iter.idx[d] - out_range->lower[d];
+    }
+    idx[conn->src_dir] =
+      inp_range->upper[conn->src_dir] - (iter.idx[conn->src_dir] - out_range->lower[conn->src_dir]);
+    memcpy(
+      gkyl_array_fetch(out, gkyl_range_idx(out_range, iter.idx)),
+      gkyl_array_cfetch(inp, gkyl_range_idx(inp_range, idx)), inp->esznc
+    );
+  }
 }
 
 int
@@ -443,13 +541,16 @@ gkyl_multib_comm_conn_sort(struct gkyl_multib_comm_conn *mbcc)
     }
   }
 
-  // Now sort connections in ascending tar/src edge if receiver/sender
+  // Sort by logical direction and then target/source edge for receives/sends.
   for (int i = 0; i < num_conn - 1; i++) {
     bool swapped = false;
     for (int j = 0; j < num_conn - i - 1; j++) {
       struct gkyl_comm_conn *cj = &mbcc->comm_conn[j], *cjp1 = &mbcc->comm_conn[j + 1];
-      int edge = cj->sr == GKYL_COMM_CONN_SEND ? cj->src_edge : cj->tar_edge;
-      int edgep1 = cjp1->sr == GKYL_COMM_CONN_SEND ? cjp1->src_edge : cjp1->tar_edge;
+      int edge = (GKYL_PHYSICAL + 1) * (cj->sr == GKYL_COMM_CONN_SEND ? cj->src_dir : cj->tar_dir) +
+                 (cj->sr == GKYL_COMM_CONN_SEND ? cj->src_edge : cj->tar_edge);
+      int edgep1 =
+        (GKYL_PHYSICAL + 1) * (cjp1->sr == GKYL_COMM_CONN_SEND ? cjp1->src_dir : cjp1->tar_dir) +
+        (cjp1->sr == GKYL_COMM_CONN_SEND ? cjp1->src_edge : cjp1->tar_edge);
       if ((cj->rank == cjp1->rank) && (cj->block_id == cjp1->block_id) && (edge > edgep1)) {
         swap_comm_conns(cj, cjp1);
         swapped = true;

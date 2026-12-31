@@ -98,10 +98,10 @@ gk_neut_species_lte_kinetic_write_max_corr_status(
     gkyl_comm_get_rank(app->comm, &rank);
     if (rank == 0) {
       // Write out correction status.
-      const char *fmt = "%s-%s_lte_%s.gkyl";
-      int sz = gkyl_calc_strlen(fmt, app->name, gkns->info.name, "corr_max_stat");
+      const char *fmt = "%s%s_lte_%s.gkyl";
+      int sz = gkyl_calc_strlen(fmt, app->io_prefix, gkns->info.name, "corr_max_stat");
       char fileNm[sz + 1]; // Ensures no buffer overflow.
-      snprintf(fileNm, sizeof fileNm, fmt, app->name, gkns->info.name, "corr_max_stat");
+      snprintf(fileNm, sizeof fileNm, fmt, app->io_prefix, gkns->info.name, "corr_max_stat");
 
       if (gkns->lte.is_first_corr_status_write_call) {
         // Write to a new file (this ensure previous output is removed).

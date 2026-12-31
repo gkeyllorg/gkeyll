@@ -29,10 +29,10 @@ gk_species_source_write_enabled(
     gkyl_msgpack_create_union(sizeof(io_meta_len) / sizeof(int), io_meta_len, io_meta);
 
   // Write out the source distribution function
-  const char *fmt = "%s-%s_source_%d.gkyl";
-  int sz = gkyl_calc_strlen(fmt, app->name, gks->info.name, frame);
+  const char *fmt = "%s%s_source_%d.gkyl";
+  int sz = gkyl_calc_strlen(fmt, app->io_prefix, gks->info.name, frame);
   char fileNm[sz + 1]; // ensures no buffer overflow
-  snprintf(fileNm, sizeof fileNm, fmt, app->name, gks->info.name, frame);
+  snprintf(fileNm, sizeof fileNm, fmt, app->io_prefix, gks->info.name, frame);
 
   // Copy data from device to host before writing it out.
   if (app->use_gpu) {
@@ -105,14 +105,14 @@ gk_species_source_write_mom_enabled(
     struct gkyl_msgpack_data *mt =
       gkyl_msgpack_create_union(sizeof(io_meta_len) / sizeof(int), io_meta_len, io_meta);
 
-    const char *fmt = "%s-%s_source_%s_%d.gkyl";
+    const char *fmt = "%s%s_source_%s_%d.gkyl";
     int sz = gkyl_calc_strlen(
-      fmt, app->name, gks->info.name,
+      fmt, app->io_prefix, gks->info.name,
       gkyl_distribution_moments_strs[gks->info.source.diagnostics.diag_moments[m]], frame
     );
     char fileNm[sz + 1]; // Ensures no buffer overflow.
     snprintf(
-      fileNm, sizeof fileNm, fmt, app->name, gks->info.name,
+      fileNm, sizeof fileNm, fmt, app->io_prefix, gks->info.name,
       gkyl_distribution_moments_strs[gks->info.source.diagnostics.diag_moments[m]], frame
     );
 
@@ -153,7 +153,7 @@ gk_species_source_calc_integrated_mom_enabled(
 
   struct gk_source *src = &gks->src;
 
-  gk_integ_moms_calc_append(app, gks, &src->integ_moms, src->source, tm);
+  gk_integ_moms_charged_calc_append(app, gks, &src->integ_moms, src->source, tm);
 
   if (gks->src.num_adapt_sources > 0) {
     // Adaptive sources diagnostic.
@@ -182,7 +182,7 @@ gk_species_source_write_integrated_mom_enabled(gkyl_gyrokinetic_app *app, struct
 {
   struct timespec wst = gkyl_wall_clock();
 
-  gk_integ_moms_write(
+  gk_integ_moms_charged_write(
     app, gks, &gks->src.integ_moms, "source_", "Volume integrated moments of the source."
   );
 
@@ -192,11 +192,11 @@ gk_species_source_write_integrated_mom_enabled(gkyl_gyrokinetic_app *app, struct
   if (gks->src.num_adapt_sources > 0) {
     if (rank == 0) {
       // Write out particle diagnostics for adaptive sources.
-      const char *fmt = "%s-%s_adapt_sources_%s.gkyl";
+      const char *fmt = "%s%s_source_adapt_%s.gkyl";
 
-      int sz = gkyl_calc_strlen(fmt, app->name, gks->info.name, "particle");
+      int sz = gkyl_calc_strlen(fmt, app->io_prefix, gks->info.name, "particle");
       char fileNm[sz + 1]; // Ensures no buffer overflow.
-      snprintf(fileNm, sizeof fileNm, fmt, app->name, gks->info.name, "particle");
+      snprintf(fileNm, sizeof fileNm, fmt, app->io_prefix, gks->info.name, "particle");
 
       if (gks->src.is_first_integ_write_call_adapt) {
         struct gkyl_msgpack_map_elem io_meta_phi[] = {
@@ -224,11 +224,11 @@ gk_species_source_write_integrated_mom_enabled(gkyl_gyrokinetic_app *app, struct
 
     if (rank == 0) {
       // Write out temperature diagnostics for adaptive sources.
-      const char *fmt = "%s-%s_adapt_sources_%s.gkyl";
+      const char *fmt = "%s%s_source_adapt_%s.gkyl";
 
-      int sz = gkyl_calc_strlen(fmt, app->name, gks->info.name, "temperature");
+      int sz = gkyl_calc_strlen(fmt, app->io_prefix, gks->info.name, "temperature");
       char fileNm[sz + 1]; // Ensures no buffer overflow.
-      snprintf(fileNm, sizeof fileNm, fmt, app->name, gks->info.name, "temperature");
+      snprintf(fileNm, sizeof fileNm, fmt, app->io_prefix, gks->info.name, "temperature");
 
       if (gks->src.is_first_integ_write_call_adapt) {
         struct gkyl_msgpack_map_elem io_meta_phi[] = {
@@ -265,6 +265,11 @@ gk_species_source_calc(
   if (src->source_id && src->source_id != GKYL_SOURCE_FROMFILE) {
     gkyl_array_clear(src->source, 0.0);
     for (int k = 0; k < gks->info.source.num_sources; k++) {
+      // Skip zero-rate adaptive source, to avoid div by 0 when correcting moments.
+      if (k < src->num_adapt_sources && src->adapt[k].particle_src_curr == 0.0 &&
+          gks->info.source.projection[k].f_floor == 0.0) {
+        continue;
+      }
       gk_species_projection_calc(app, gks, &src->proj_source[k], f_buffer, tm);
       gkyl_array_accumulate(src->source, 1., f_buffer);
     }
@@ -362,23 +367,29 @@ gk_species_source_adapt_enabled(
     double energy_src_new = adapt_src->adapt_energy ? energy_input + energy_compensation :
                                                       energy_input;
 
-    // Avoid negative particle source.
-    // This is important to avoid division by zero in the temperature calculation.
+    // Keep the particle source at or above the prescribed input.
     particle_src_new = fmax(particle_input, particle_src_new);
 
     // Compute the target temperature of the source following the rule:
     // T = 2/3 * Q/G (T: src temperature, Q: src energy rate, G: total particle rate)
     const double vdim_phys = gks->info.vdim == 1 ? 1.0 : 3.0;
-    double temperature_new = (2. / vdim_phys) * energy_src_new / particle_src_new;
+    // With no injected particles, retain the previous source temperature.
+    double temperature_new = adapt_src->temperature_curr;
+    if (particle_src_new > 0.0) {
+      temperature_new = (2. / vdim_phys) * energy_src_new / particle_src_new;
+    }
 
     // Impose the temperature to be within the limits.
     temperature_new = fmin(temperature_new, gks->info.source.projection[k].temp_max);
     temperature_new = fmax(temperature_new, gks->info.source.projection[k].temp_min);
 
     // Update the density and temperature moments of the source
+    // At zero rate, use the same floor amplitude as the initial Gaussian projection.
+    const double density_scale = particle_src_new > 0.0 ? particle_src_new :
+                                                          gks->info.source.projection[k].f_floor;
     gkyl_array_clear(src->proj_source[k].prim_moms, 0.0);
     gkyl_array_set_offset(
-      src->proj_source[k].prim_moms, particle_src_new, src->proj_source[k].gaussian_profile,
+      src->proj_source[k].prim_moms, density_scale, src->proj_source[k].gaussian_profile,
       0 * app->basis.num_basis
     );
     // The parallel velocity is left to be 0
@@ -396,17 +407,6 @@ gk_species_source_adapt_enabled(
 
   // Reproject the source
   gk_species_source_calc(app, gks, &gks->src, f_buffer, tm);
-}
-
-static void
-gk_species_source_adapt_after_first_step(
-  gkyl_gyrokinetic_app *app, struct gk_species *gks, struct gk_source *src,
-  struct gkyl_array *f_buffer, struct gkyl_array **bflux_moms[], double tm
-)
-{
-  // Re-point to the function that adapts the source, so it doesn't happen the
-  // first time we call gk_species_source_adapt.
-  src->adapt_func = gk_species_source_adapt_enabled;
 }
 
 void
@@ -505,7 +505,7 @@ gk_species_source_init(
     ); // Adaptive source should be a subset of the sources.
     if (src->num_adapt_sources > 0) {
       assert(gks->info.vdim > 1); // MF 2025/10/24: hasn't been tested in 1v.
-      src->adapt_func = gk_species_source_adapt_after_first_step;
+      src->adapt_func = gk_species_source_adapt_enabled;
 
       // Allocate dynvecs to store the temperature and particle count diagnostics of the adaptive
       // sources. These are always computed for adaptive sources (src->evolve is true).
@@ -560,14 +560,15 @@ gk_species_source_init(
         adapt_src->integ_m0 = gkyl_calloc_hodev(app->use_gpu, 1, sizeof(double));
         adapt_src->integ_m2 = gkyl_calloc_hodev(app->use_gpu, 1, sizeof(double));
 
-        adapt_src->num_boundaries = gks->info.source.adapt[k].num_boundaries;
         bool is_dir_periodic[GKYL_MAX_CDIM] = {0};
         for (int j = 0; j < app->num_periodic_dir; ++j) {
           is_dir_periodic[app->periodic_dirs[j]] = true;
         }
-        for (int j = 0; j < adapt_src->num_boundaries; ++j) {
-          int dir = gks->info.source.adapt[k].dir[j];
-          int edge = gks->info.source.adapt[k].edge[j];
+        // Only consider the boundaries that are physical domain edges.
+        adapt_src->num_boundaries = 0;
+        for (int i = 0; i < gks->info.source.adapt[k].num_boundaries; ++i) {
+          int dir = gks->info.source.adapt[k].dir[i];
+          int edge = gks->info.source.adapt[k].edge[i];
 
           // Source adaptation on periodic, zero flux, or reflect boundary is not allowed.
           assert(is_dir_periodic[dir] == 0);
@@ -579,6 +580,14 @@ gk_species_source_init(
             assert(gks->upper_bc[dir].type != GKYL_BC_GK_SPECIES_REFLECT);
           }
 
+          bool is_domain_edge = edge == GKYL_LOWER_EDGE ?
+                                  app->local.lower[dir] == app->global.lower[dir] :
+                                  app->local.upper[dir] == app->global.upper[dir];
+          if (!is_domain_edge) {
+            continue;
+          }
+
+          int j = adapt_src->num_boundaries++;
           // Default scenario: we set the ranges to the full range of the ghost cells.
           adapt_src->boundaries_phase_ghost[j] =
             edge == GKYL_LOWER_EDGE ? gks->local_lower_ghost[dir] : gks->local_upper_ghost[dir];

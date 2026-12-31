@@ -1,9 +1,12 @@
 #include <acutest.h>
+#include <errno.h>
+#include <unistd.h>
 
 #include <gkyl_array_rio.h>
 #include <gkyl_comm_io.h>
 #include <gkyl_elem_type_priv.h>
 #include <gkyl_null_comm.h>
+#include "gkyl_comm_host_test_priv.h"
 
 void
 test_null_comm_1d_ho()
@@ -514,7 +517,78 @@ test_null_comm_io_p1_p4_ho(void)
   gkyl_array_release(p_arr);
 }
 
+/**
+ * Check serial output status and that a prior open failure does not poison a later write.
+ */
+static void
+test_null_comm_write_status_ho(void)
+{
+  struct gkyl_rect_grid grid;
+  int cells[] = {2};
+  gkyl_rect_grid_init(&grid, 1, (double[]){0}, (double[]){1}, cells);
+  struct gkyl_rect_decomp *decomp = gkyl_rect_decomp_new_from_cuts_and_cells(1, (int[]){1}, cells);
+  struct gkyl_comm *comm = gkyl_null_comm_inew(&(struct gkyl_null_comm_inp){.decomp = decomp});
+  struct gkyl_array *array = gkyl_array_new(GKYL_DOUBLE, 1, 2);
+  gkyl_array_clear(array, 0.5);
+
+  TEST_CHECK(gkyl_comm_array_write(comm, &grid, &decomp->ranges[0], NULL, array, ".") != 0);
+  errno = ENOENT;
+  TEST_CHECK(
+    gkyl_comm_array_write(comm, &grid, &decomp->ranges[0], NULL, array, "null_write_status.gkyl") ==
+    0
+  );
+  unlink("null_write_status.gkyl");
+
+#ifdef __linux__
+  // /dev/full accepts opens but rejects writes, including data buffered until close.
+  TEST_CHECK(
+    gkyl_comm_array_write(comm, &grid, &decomp->ranges[0], NULL, array, "/dev/full") ==
+    GKYL_ARRAY_RIO_FWRITE_FAILED
+  );
+#endif
+  gkyl_array_release(array);
+  gkyl_comm_release(comm);
+  gkyl_rect_decomp_release(decomp);
+}
+
+/**
+ * Exercise the host companion using the configured communicator backend.
+ */
+static void
+test_null_comm_host_companion_ho(void)
+{
+  int size = 1;
+  struct gkyl_range global;
+  gkyl_range_init(&global, 1, (int[]){1}, (int[]){2 * size});
+  struct gkyl_rect_decomp *decomp = gkyl_rect_decomp_new_from_cuts(1, &size, &global);
+  struct gkyl_comm *comm = gkyl_null_comm_inew(&(struct gkyl_null_comm_inp){.decomp = decomp});
+  test_comm_host_companion(comm, decomp);
+  gkyl_rect_decomp_release(decomp);
+}
+
+#ifdef GKYL_HAVE_CUDA
+/**
+ * Verify that a device null communicator supplies a CPU-array companion.
+ */
+static void
+test_null_comm_host_companion_dev(void)
+{
+  struct gkyl_range global;
+  gkyl_range_init(&global, 1, (int[]){1}, (int[]){2});
+  struct gkyl_rect_decomp *decomp = gkyl_rect_decomp_new_from_cuts(1, (int[]){1}, &global);
+  struct gkyl_comm *comm =
+    gkyl_null_comm_inew(&(struct gkyl_null_comm_inp){.decomp = decomp, .use_gpu = true});
+  test_comm_host_companion(comm, decomp);
+  gkyl_rect_decomp_release(decomp);
+}
+#endif
+
 TEST_LIST = {
+#ifdef GKYL_HAVE_CUDA
+  {"test_null_comm_host_companion_dev", test_null_comm_host_companion_dev},
+#endif
+  {"test_null_comm_host_companion_ho", test_null_comm_host_companion_ho},
+  {"test_null_comm_write_status_ho", test_null_comm_write_status_ho},
   {"test_null_comm_1d_ho", test_null_comm_1d_ho},
   {"test_null_comm_allgather_1d_ho", test_null_comm_allgather_1d_ho},
   {"test_null_comm_bcast_1d_ho", test_null_comm_bcast_1d_ho},

@@ -79,10 +79,17 @@ all: $(LLIB) $(SLLIB) ## Build all targets
 	cp ./data/adas/radiation_fit_parameters.txt ${INSTALL_PREFIX}/${PROJ_NAME}/share/adas
 .DEFAULT_GOAL := all
 
+# Wall validation must reject NaN and infinity, including in its inline helpers.
+# Preserve the other fast-math options and limit this override to these sources.
+WALL_CHECK_SRCS := zero/tok_geo.c zero/tok_geo_utils.c apps/gyrokinetic_multib.c \
+  apps/gyrokinetic_xptcut_optimize.c apps/gyrokinetic_geometry_interface.c \
+  unit/ctest_rho_wall_adjust.c unit/ctest_tok_geo_wall.c unit/ctest_tok_geo_wall_target.c
+WALL_CHECK_CFLAGS = $(if $(filter $<,$(WALL_CHECK_SRCS)),-fno-finite-math-only)
+
 # c -> o files
 ../$(BUILD_DIR)/gyrokinetic/%.c.o: %.c
 	$(MKDIR_P) $(dir $@)
-	$(CC) -c $(CFLAGS) $(ARCH_FLAGS) $(INCS) $< -o $@
+	$(CC) -c $(CFLAGS) $(ARCH_FLAGS) $(WALL_CHECK_CFLAGS) $(INCS) $< -o $@
 
 # Build commands for CUDA source                                                                                                                                                     
 ../$(BUILD_DIR)/gyrokinetic/%.cu.o: %.cu
@@ -92,7 +99,7 @@ all: $(LLIB) $(SLLIB) ## Build all targets
 # Unit tests
 $(UNITS): ../${BUILD_DIR}/gyrokinetic/unit/%: unit/%.c $(LLIB) $(SLLIB)
 	$(MKDIR_P) ../${BUILD_DIR}/gyrokinetic/unit
-	${CC} ${CFLAGS} ${LDFLAGS} -o $@ $< -I. $(INCS) ${EXEC_LIB_DIRS} ${EXEC_LIBS}
+	${CC} ${CFLAGS} $(WALL_CHECK_CFLAGS) ${LDFLAGS} -o $@ $< -I. $(INCS) ${EXEC_LIB_DIRS} ${EXEC_LIBS}
 
 # MPI unit tests
 $(MPI_UNITS): ../${BUILD_DIR}/gyrokinetic/unit/%: unit/%.c $(LLIB) $(SLLIB)
@@ -105,7 +112,7 @@ $(REGS): ../${BUILD_DIR}/gyrokinetic/creg/%: creg/%.c $(LLIB) $(SLLIB)
 	${CC} ${CFLAGS} ${LDFLAGS} -o $@ $< -I. $(INCS) ${EXEC_LIB_DIRS} ${EXEC_LIBS}
 
 ifdef USING_NVCC
-../$(BUILD_DIR)/gyrokinetic/$(KERNELS_DIR)/ambi_bolt_potential/%.c.o : $(KERNELS_DIR)/ambi_bolt_potential/%.c
+../$(BUILD_DIR)/gyrokinetic/$(KERNELS_DIR)/boltz_potential/%.c.o : $(KERNELS_DIR)/boltz_potential/%.c
 	$(MKDIR_P) $(dir $@)
 	$(CC) $(CFLAGS) $(NVCC_FLAGS) $(INCS) -c $< -o $@
 
@@ -175,6 +182,10 @@ ifdef USING_NVCC
 	$(MKDIR_P) $(dir $@)
 	$(CC) $(CFLAGS) $(NVCC_FLAGS) $(INCS) -c $< -o $@
 
+../$(BUILD_DIR)/gyrokinetic/$(KERNELS_DIR)/gk_particle_flux_parallel/%.c.o : $(KERNELS_DIR)/gk_particle_flux_parallel/%.c
+	$(MKDIR_P) $(dir $@)
+	$(CC) $(CFLAGS) $(NVCC_FLAGS) $(INCS) -c $< -o $@
+
 ../$(BUILD_DIR)/gyrokinetic/$(KERNELS_DIR)/dg_gyrokinetic_passive/%.c.o : $(KERNELS_DIR)/dg_gyrokinetic_passive/%.c
 	$(MKDIR_P) $(dir $@)
 	$(CC) $(CFLAGS) $(NVCC_FLAGS) $(INCS) -c $< -o $@
@@ -207,8 +218,7 @@ ifdef USING_NVCC
 	$(MKDIR_P) $(dir $@)
 	$(CC) $(CFLAGS) $(NVCC_FLAGS) $(INCS) -c $< -o $@
 
-# These address-taken functions match the weighted-moment call prototype in nvlink.
-# The more specific rule caps only density-weighted drag, not the rest of radiation.
+# Tune density-weighted drag independently of the moment callback families.
 ../$(BUILD_DIR)/gyrokinetic/$(KERNELS_DIR)/rad/rad_gyrokinetic_drag_nI_nu_%.c.o : $(KERNELS_DIR)/rad/rad_gyrokinetic_drag_nI_nu_%.c Makefile-gyrokinetic ../Makefile $(wildcard ../config.mak)
 	$(MKDIR_P) $(dir $@)
 	$(CC) $(CFLAGS) $(NVCC_FLAGS) $(NVCC_RAD_FLAGS) $(INCS) -c $< -o $@

@@ -228,8 +228,8 @@ test_asdex_shaped_plate_ho()
     .flux_poly_order = 1,
   };
 
-  double clower[] = {0.16, -0.01, -M_PI + 1e-14};
-  double cupper[] = {0.17501, 0.01, M_PI - 1e-14};
+  double clower[] = {0.1500, -0.01, -M_PI + 1e-14};
+  double cupper[] = {0.1540, 0.01, M_PI - 1e-14};
 
   int ccells[] = {2, 1, 2};
 
@@ -253,7 +253,7 @@ test_asdex_shaped_plate_ho()
     .rleft = 0.7,
     .zmin = -1.3,
     .zmax = 1.0,
-    .zmin_left = -1.2,
+    .zmin_left = -0.98,
     .zmin_right = -1.0,
   };
   struct gkyl_gk_geometry_inp geometry_inp = {
@@ -298,8 +298,8 @@ test_asdex_lower_ho()
     .flux_poly_order = 1,
   };
 
-  double clower[] = {0.16, -0.01, -M_PI + 1e-14};
-  double cupper[] = {0.17501, 0.01, M_PI - 1e-14};
+  double clower[] = {0.1500, -0.01, -M_PI + 1e-14};
+  double cupper[] = {0.1540, 0.01, M_PI - 1e-14};
   int ccells[] = {2, 1, 2};
 
   struct gkyl_tok_geo_grid_inp ginp = {
@@ -311,10 +311,10 @@ test_asdex_lower_ho()
     .rleft = 0.7,
     .zmin = -1.3,
     .zmax = 1.0,
-    .zmin_left = -1.2,
+    .zmin_left = -0.98,
     .zmin_right = -1.0,
   };
-  gkyl_gk_geometry_tok_set_grid_extents(efit_inp, ginp, &clower[2], &cupper[2]);
+  gkyl_gk_geometry_tok_set_grid_extents(efit_inp, &ginp, &clower[2], &cupper[2]);
 
   struct gkyl_rect_grid cgrid;
   gkyl_rect_grid_init(&cgrid, 3, clower, cupper, ccells);
@@ -369,8 +369,8 @@ test_asdex_middle_ho()
     .flux_poly_order = 1,
   };
 
-  double clower[] = {0.16, -0.01, -M_PI + 1e-14};
-  double cupper[] = {0.17501, 0.01, M_PI - 1e-14};
+  double clower[] = {0.1500, -0.01, -M_PI + 1e-14};
+  double cupper[] = {0.1540, 0.01, M_PI - 1e-14};
   int ccells[] = {2, 1, 2};
 
   struct gkyl_tok_geo_grid_inp ginp = {
@@ -382,10 +382,10 @@ test_asdex_middle_ho()
     .rleft = 0.7,
     .zmin = -1.3,
     .zmax = 1.0,
-    .zmin_left = -1.2,
+    .zmin_left = -0.98,
     .zmin_right = -1.0,
   };
-  gkyl_gk_geometry_tok_set_grid_extents(efit_inp, ginp, &clower[2], &cupper[2]);
+  gkyl_gk_geometry_tok_set_grid_extents(efit_inp, &ginp, &clower[2], &cupper[2]);
 
   struct gkyl_rect_grid cgrid;
   gkyl_rect_grid_init(&cgrid, 3, clower, cupper, ccells);
@@ -440,8 +440,8 @@ test_asdex_upper_ho()
     .flux_poly_order = 1,
   };
 
-  double clower[] = {0.16, -0.01, -M_PI + 1e-14};
-  double cupper[] = {0.17501, 0.01, M_PI - 1e-14};
+  double clower[] = {0.1500, -0.01, -M_PI + 1e-14};
+  double cupper[] = {0.1540, 0.01, M_PI - 1e-14};
   int ccells[] = {2, 1, 2};
 
   struct gkyl_tok_geo_grid_inp ginp = {
@@ -453,10 +453,10 @@ test_asdex_upper_ho()
     .rleft = 0.7,
     .zmin = -1.3,
     .zmax = 1.0,
-    .zmin_left = -1.2,
+    .zmin_left = -0.98,
     .zmin_right = -1.0,
   };
-  gkyl_gk_geometry_tok_set_grid_extents(efit_inp, ginp, &clower[2], &cupper[2]);
+  gkyl_gk_geometry_tok_set_grid_extents(efit_inp, &ginp, &clower[2], &cupper[2]);
 
   struct gkyl_rect_grid cgrid;
   gkyl_rect_grid_init(&cgrid, 3, clower, cupper, ccells);
@@ -497,7 +497,67 @@ test_asdex_upper_ho()
   cpu_time_used = ((double)(end - start)) / CLOCKS_PER_SEC;
 }
 
+// The three SOL blocks tile the plate-to-plate arc in the same physical order for either flux sign.
+static void
+test_asdex_extent_arc_fractions_ho(void)
+{
+  struct gkyl_efit_inp eq = {
+    .filepath = "gyrokinetic/data/eqdsk/asdex.geqdsk",
+    .rz_poly_order = 2,
+    .flux_poly_order = 1,
+  };
+  struct gkyl_tok_geo_grid_inp inp = {
+    .rmin = .75,
+    .rmax = 2.65,
+    .rleft = .8,
+    .rright = 2.5,
+    .rclose = 2.5,
+    .zmin_right = -1.,
+    .zmin_left = -1.2,
+    .zmax = 1.,
+  };
+  const enum gkyl_tok_geo_type blocks[] = {
+    GKYL_GEOMETRY_TOKAMAK_LSN_SOL_LO, GKYL_GEOMETRY_TOKAMAK_LSN_SOL_MID,
+    GKYL_GEOMETRY_TOKAMAK_LSN_SOL_UP, GKYL_GEOMETRY_TOKAMAK_LSN_SOL
+  };
+  double bounds[4][2], cuts[4][2];
+  for (int cocos = 1; cocos <= 3; cocos += 2) {
+    eq.eqdsk_cocos_index = cocos;
+    double last = 0.;
+    for (int block = 0; block < 4; ++block) {
+      TEST_CASE_("COCOS %d block %d", cocos, blocks[block]);
+      inp.ftype = blocks[block];
+      double lo, hi;
+      gkyl_gk_geometry_tok_set_grid_extents(eq, &inp, &lo, &hi);
+      TEST_ASSERT(inp.arc_frac_valid && hi > lo);
+      TEST_CHECK(fabs((hi - lo) / (2 * M_PI) - (inp.arc_frac_hi - inp.arc_frac_lo)) < 1e-13);
+
+      // Consecutive segments meet at the same cut. The full SOL query replaces the last segment.
+      if (block < 3) {
+        TEST_CHECK(fabs(inp.arc_frac_lo - last) < 1e-13);
+        last = inp.arc_frac_hi;
+      } else {
+        TEST_CHECK(fabs(inp.arc_frac_lo) < 1e-13);
+        TEST_CHECK(fabs(inp.arc_frac_hi - 1.) < 1e-13 && fabs(last - 1.) < 1e-13);
+      }
+
+      // Reversing the flux reflects the theta interval and preserves both physical cut fractions.
+      if (cocos == 1) {
+        bounds[block][0] = lo;
+        bounds[block][1] = hi;
+        cuts[block][0] = inp.arc_frac_lo;
+        cuts[block][1] = inp.arc_frac_hi;
+      } else {
+        TEST_CHECK(fabs(lo + bounds[block][1]) < 1e-12 && fabs(hi + bounds[block][0]) < 1e-12);
+        TEST_CHECK(fabs(inp.arc_frac_lo - cuts[block][0]) < 1e-13);
+        TEST_CHECK(fabs(inp.arc_frac_hi - cuts[block][1]) < 1e-13);
+      }
+    }
+  }
+}
+
 TEST_LIST = { //{ "test_asdex_fixed_z_ho", test_asdex_fixed_z_ho},
+  {"test_asdex_extent_arc_fractions_ho", test_asdex_extent_arc_fractions_ho},
   {"test_asdex_shaped_plate_ho", test_asdex_shaped_plate_ho},
   {"test_asdex_lower_ho", test_asdex_lower_ho},
   {"test_asdex_middle_ho", test_asdex_middle_ho},

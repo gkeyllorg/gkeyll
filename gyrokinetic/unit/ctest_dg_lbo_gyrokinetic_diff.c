@@ -118,7 +118,7 @@ lbo_env_release(struct lbo_env *e)
 }
 
 void
-test_lbo_diff_ctor()
+test_lbo_diff_ctor_ho()
 {
   struct lbo_env e;
   lbo_env_init(&e);
@@ -151,7 +151,7 @@ test_lbo_diff_ctor()
 }
 
 void
-test_lbo_diff_acquire()
+test_lbo_diff_acquire_ho()
 {
   struct lbo_env e;
   lbo_env_init(&e);
@@ -170,7 +170,7 @@ test_lbo_diff_acquire()
 }
 
 TEST_LIST = {
-  {"lbo_diff_ctor", test_lbo_diff_ctor},
-  {"lbo_diff_acquire", test_lbo_diff_acquire},
+  {"lbo_diff_ctor_ho", test_lbo_diff_ctor_ho},
+  {"lbo_diff_acquire_ho", test_lbo_diff_acquire_ho},
   {NULL, NULL}
 };
