@@ -74,7 +74,7 @@ double gkyl_wv_ten_moment_k0(const struct gkyl_wv_eqn *wv);
 
 /**
  * Get relaxation parameter.
- * 
+ *
  * @param wv 10-moment equation object.
  * @return Relaxation parameter.
  */

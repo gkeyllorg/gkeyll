@@ -171,9 +171,9 @@ gkyl_moment_app_new(struct gkyl_moment *mom)
   }
 
   // Create geometry object. It holds one more layer of cells than the extended range on the upper
-  // side of each direction: where the geometry of the faces varies across the cells (a mapped
-  // grid), the wave-propagation scheme takes the flux of the state of a ghost cell through both
-  // of its faces, and a cell holds the geometry of its lower faces.
+  // side of each direction. A cell holds the geometry of its lower faces, and on a mapped grid
+  // the wave-propagation scheme needs the flux of a ghost-cell state through both faces of the
+  // ghost cell.
   struct gkyl_range geom_range;
   int geom_upper[GKYL_MAX_DIM];
   for (int d = 0; d < ndim; ++d) {
@@ -201,7 +201,7 @@ gkyl_moment_app_new(struct gkyl_moment *mom)
     app->is_dir_skipped[mom->skip_dirs[i]] = 1;
   }
 
-  // Sweeps of the wave-propagation update.
+  // Set up the sweeps of the wave-propagation update.
   int num_up_dirs = 0, up_dirs[GKYL_MAX_CDIM] = {0};
   for (int d = 0; d < ndim; ++d) {
     if (!app->is_dir_skipped[d]) {
@@ -214,9 +214,10 @@ gkyl_moment_app_new(struct gkyl_moment *mom)
   app->num_sweeps = is_back_and_forth ? 2 * num_up_dirs : num_up_dirs;
   app->sweep_dt_frac = is_back_and_forth ? 0.5 : 1.0;
   for (int k = 0; k < app->num_sweeps; ++k) {
-    // The clock of a direction advances only in its own sweeps, so the boundary conditions of the
-    // output of a sweep, which the next one takes, are those at the time the next one starts from:
-    // that of the step in the forward sweeps, and its middle in the backward ones.
+    // A direction advances from t to t + dt/2 in its forward sweep and from t + dt/2 to t + dt in
+    // its backward sweep. The boundary conditions of the output of a sweep are set at the start
+    // time of the next sweep: t before a forward sweep and t + dt/2 before a backward sweep. The
+    // output of the last sweep takes them at t + dt.
     bool is_forward = k < num_up_dirs, is_last = k == app->num_sweeps - 1;
     app->sweeps[k] = (struct moment_sweep){
       .dir = up_dirs[is_forward ? k : app->num_sweeps - 1 - k],
@@ -265,7 +266,7 @@ gkyl_moment_app_new(struct gkyl_moment *mom)
   // simulations.
   app->update_sources = false;
   if (app->field.has_volume_sources || app->field.has_app_current ||
-      app->field.has_app_resistivity) {
+      app->field.has_resistive_layer) {
     app->update_sources = true;
   }
   for (int s = 0; s < app->num_species; ++s) {
@@ -323,7 +324,8 @@ gkyl_moment_app_max_dt(gkyl_moment_app *app)
     max_dt = fmin(max_dt, moment_field_max_dt(app, &app->field));
   }
 
-  // The bounds of the wave-propagation solvers are those of a sweep.
+  // The wave-propagation solvers return the largest time step of a sweep. Convert it to that of
+  // a step.
   if (app->scheme_type == GKYL_MOMENT_WAVE_PROP) {
     max_dt /= app->sweep_dt_frac;
   }
@@ -502,7 +504,7 @@ void
 gkyl_moment_app_write_integrated_mom(gkyl_moment_app *app)
 {
   if (app->use_gpu) {
-    return; // not computed on GPUs yet: see gkyl_moment_app_calc_integrated_mom
+    return; // GPU runs skip the integrated moments (see gkyl_moment_app_calc_integrated_mom)
   }
   for (int i = 0; i < app->num_species; ++i) {
     int rank;
@@ -627,8 +629,8 @@ void
 gkyl_moment_app_calc_integrated_mom(gkyl_moment_app *app, double tm)
 {
   if (app->use_gpu) {
-    // The integrated moments are computed with the host functions of the equation, which a
-    // device equation object does not have: they are not computed on GPUs yet.
+    // The integrated moments need the host functions of the equation, which a device equation
+    // object lacks. GPU runs skip them.
     static bool is_warned = false;
     if (!is_warned) {
       gkyl_moment_app_cout(

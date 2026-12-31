@@ -62,7 +62,7 @@
 static const struct gkyl_str_int_pair moment_scheme_type[] =
   {{"WaveProp", GKYL_MOMENT_WAVE_PROP}, {"MP", GKYL_MOMENT_MP}, {"KEP", GKYL_MOMENT_KEP}, {0, 0}};
 
-// Place of the sources in a step -> enum map.
+// Source split type -> enum map.
 static const struct gkyl_str_int_pair moment_source_split[] =
   {{"Outer", GKYL_MOMENT_SOURCE_OUTER}, {"Middle", GKYL_MOMENT_SOURCE_MIDDLE}, {0, 0}};
 

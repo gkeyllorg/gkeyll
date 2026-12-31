@@ -65,8 +65,8 @@ gkyl_wv_euler_cu_dev_inew(const struct gkyl_wv_euler_inp *inp)
   // Embedded geometry is not available on the device.
   assert(inp->embed_geo == 0);
 
-  // Zeroed, so that what is not set below (the embedded geometry, the function pointers) is null
-  // on the host and not undefined.
+  // Zero the object, so that the members not set below (the embedded geometry and the unused
+  // function pointers) are NULL on the host.
   struct wv_euler *euler = (struct wv_euler *)gkyl_calloc(1, sizeof(struct wv_euler));
 
   euler->eqn.type = GKYL_EQN_EULER;
@@ -75,8 +75,8 @@ gkyl_wv_euler_cu_dev_inew(const struct gkyl_wv_euler_inp *inp)
 
   euler->gas_gamma = inp->gas_gamma;
 
-  // Set the number of waves on host so we can allocate memory correctly, and the fused functions
-  // so that the host can tell whether the device has them.
+  // Set the number of waves on the host, which sizes the wave arrays, and the fused functions,
+  // which the host reads to check for the device functions.
   switch (inp->rp_type) {
     case WV_EULER_RP_ROE:
       euler->eqn.num_waves = 3;
@@ -98,7 +98,7 @@ gkyl_wv_euler_cu_dev_inew(const struct gkyl_wv_euler_inp *inp)
   }
 
   euler->eqn.fuse_check_inv_func = fuse_check_inv;
-  // host pointers, so that the host can tell what the device object has
+  // Set the host copies of the pointers, which the host reads to check for the device functions.
   euler->eqn.flux_func = euler_local_flux;
   euler->eqn.char_parts_func = euler_char_parts;
 

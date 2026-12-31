@@ -173,15 +173,15 @@ void explicit_reactive_source_update(
 );
 
 /**
-* Integrate the resistive source terms in the multi-fluid equation system.
+* Integrate the resistive layer source terms in the multi-fluid equation system.
 *
 * @param mom_em Moment-EM coupling object.
 * @param t_curr Current simulation time.
 * @param dt Current stable time-step.
 * @param em Array of field variables.
-* @param sigma Array of resistivity values.
+* @param sigma Conductivity of the resistive layer in the cell.
 */
-void explicit_resistivity_source_update(
+void explicit_resistive_layer_source_update(
   const gkyl_moment_em_coupling *mom_em, double t_curr, const double dt, double *em,
   const double *sigma
 );

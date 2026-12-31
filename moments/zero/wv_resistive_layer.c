@@ -4,12 +4,12 @@
 #include <gkyl_wv_resistive_layer.h>
 
 struct gkyl_wv_resistive_layer *
-gkyl_wv_resistive_layer_new(void *resistivity_func, void *ctx)
+gkyl_wv_resistive_layer_new(void *conductivity_func, void *ctx)
 {
   gkyl_wv_resistive_layer *res = gkyl_malloc(sizeof(gkyl_wv_resistive_layer));
 
   res->ctx = ctx;
-  res->resistivity_func = resistivity_func;
+  res->conductivity_func = conductivity_func;
 
   return res;
 }
@@ -20,7 +20,7 @@ gkyl_wv_resistive_layer_new_profile(
   struct gkyl_array *sigma
 )
 {
-  gkyl_fv_proj *proj = gkyl_fv_proj_new(grid, 1, 1, res->resistivity_func, res->ctx);
+  gkyl_fv_proj *proj = gkyl_fv_proj_new(grid, 1, 1, res->conductivity_func, res->ctx);
   gkyl_fv_proj_advance(proj, 0.0, rng, sigma);
   gkyl_fv_proj_release(proj);
 }

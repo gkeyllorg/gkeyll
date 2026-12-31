@@ -55,7 +55,7 @@ struct gkyl_moment_em_coupling_inp {
   double
     volume_R0; // Initial radial distance from expansion/contraction center for volume-based geometrical sources.
 
-  bool has_resistivity_sources; // Run with resistive layer sources.
+  bool has_resistive_layer_sources; // Run with resistive layer sources.
 
   bool has_reactive_sources; // Run with reactive sources.
   double reactivity_gas_gamma; // Adiabatic index for reactive sources.
@@ -141,7 +141,7 @@ gkyl_moment_em_coupling *gkyl_moment_em_coupling_new(struct gkyl_moment_em_coupl
 * @param app_accel Array of acceleration terms to be applied to the fluid equations (for external forces).
 * @param p_rhs Array of RHS/source terms to be applied to the fluid variables  
 *              (e.g., Braginskii transport for Euler/Isothermal Euler; gradient-based closure for ten-moment).
-* @param sigma Array containing the resistivity profile data.
+* @param sigma Array containing the conductivity of the resistive layer.
 * @param em Array of electromagnetic variables.
 * @param app_current Array of current terms to be applied to the fluid equations (for external current driving).
 * @param ext_em External electromagnetic variables (for EM fields coming from external sources, e.g. coils, capacitors, etc.).

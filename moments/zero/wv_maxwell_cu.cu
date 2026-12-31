@@ -37,7 +37,7 @@ wv_maxwell_set_cu_dev_ptrs(struct wv_maxwell *maxwell)
 struct gkyl_wv_eqn *
 gkyl_wv_maxwell_cu_dev_new(double c, double e_fact, double b_fact)
 {
-  // Zeroed, so that what is not set below is null on the host and not undefined.
+  // Zero the object, so that the members not set below are NULL on the host.
   struct wv_maxwell *maxwell = (struct wv_maxwell *)gkyl_calloc(1, sizeof(struct wv_maxwell));
 
   maxwell->eqn.type = GKYL_EQN_MAXWELL;
@@ -49,7 +49,7 @@ gkyl_wv_maxwell_cu_dev_new(double c, double e_fact, double b_fact)
   maxwell->e_fact = e_fact;
   maxwell->b_fact = b_fact;
 
-  // host pointers, so that the host can tell what the device object has
+  // Set the host copies of the pointers, which the host reads to check for the device functions.
   maxwell->eqn.flux_func = maxwell_local_flux;
   maxwell->eqn.char_parts_func = maxwell_char_parts;
 

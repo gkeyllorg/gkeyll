@@ -165,7 +165,7 @@ moment_species_init(
   int ndim = mom->ndim;
   int meqn = sp->num_equations;
 
-  // Boundary conditions are applied on the host only: on the device a species must be periodic in
+  // The boundary-condition updaters run on the host. A species on the device must be periodic in
   // every direction.
   for (int d = 0; app->use_gpu && d < ndim; ++d) {
     bool is_periodic = false;
@@ -191,9 +191,9 @@ moment_species_init(
       for (int i = 0; i < app->num_periodic_dir; ++i) {
         is_periodic = is_periodic || app->periodic_dirs[i] == d;
       }
-      // The two edges of a wedge are the same faces, as those of a periodic direction: the other
-      // edges are physical boundaries, where the grid and its geometry end. The ghost cells of a
-      // wall hold the mirror image of the cells.
+      // The two edges of a wedge are the same faces, like those of a periodic direction. The
+      // other edges are physical boundaries, where the grid and its geometry end. The ghost cells
+      // of a wall hold the mirror image of the cells.
       enum gkyl_species_bc_type bc_lo = edge_bcs[d][0], bc_up = edge_bcs[d][1];
       bool is_physical_lo = !is_periodic && bc_lo != GKYL_SPECIES_WEDGE;
       bool is_physical_up = !is_periodic && bc_up != GKYL_SPECIES_WEDGE;

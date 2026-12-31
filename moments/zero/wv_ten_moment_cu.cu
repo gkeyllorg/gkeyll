@@ -62,7 +62,7 @@ gkyl_wv_ten_moment_cu_dev_inew(const struct gkyl_wv_ten_moment_inp *inp)
   ten_moment->eqn.num_waves = 5;
   ten_moment->eqn.num_diag = 10;
 
-  // host pointers, so that the host can tell what the device object has
+  // Set the host copies of the pointers, which the host reads to check for the device functions.
   ten_moment->eqn.flux_func = ten_moment_local_flux;
   ten_moment->eqn.char_parts_func = ten_moment_char_parts;
 

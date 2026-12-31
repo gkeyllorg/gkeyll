@@ -244,8 +244,8 @@ struct moment_field {
 
   struct gkyl_array *embed_mask;
 
-  struct gkyl_array *resistivity;
-  bool has_app_resistivity; // flag to indicate there is an applied current
+  struct gkyl_array *conductivity; // conductivity of the resistive layer
+  bool has_resistive_layer; // flag to indicate there is a resistive layer
 
   // scheme to update equations solvers and data to update fluid
   // equations
@@ -317,8 +317,8 @@ enum gkyl_moment_step_part {
 // One directional sweep of the hyperbolic update of a step.
 struct moment_sweep {
   int dir; // direction
-  int in, out; // stage arrays f[in] and f[out] of its input and its output
-  double bc_time_frac; // time of the boundary conditions of its output, as a fraction of the step
+  int in, out; // the sweep reads the stage array f[in] and writes f[out]
+  double bc_time_frac; // time of the boundary conditions of f[out], as a fraction of the step
 };
 
 // Moment app object: used as opaque pointer in user code
@@ -332,7 +332,7 @@ struct gkyl_moment_app {
 
   enum gkyl_moment_scheme scheme_type; // scheme to use
   enum gkyl_wave_split_type split_type; // edge splitting to use
-  enum gkyl_moment_source_split source_split; // place of the sources in a step
+  enum gkyl_moment_source_split source_split; // position of the sources in a step
   //
   enum gkyl_mp_recon mp_recon; // reconstruction scheme to use
   // should shock-hybrid scheme be used when using KEP?
@@ -347,10 +347,10 @@ struct gkyl_moment_app {
 
   int is_dir_skipped[3]; // flags to tell if update in direction are skipped
 
-  // Sweeps of the wave-propagation update of a step, in order: two in each of the directions
-  // updated, forwards and then backwards, or a single one if there is only one direction and the
-  // sources are not in the middle (see moment_update_one_step). The first takes f[0]. The last gives
-  // the new solution, in f[1] if it is the only one and in f[0] otherwise.
+  // Sweeps of the wave-propagation update of a step, in order: a forward and a backward pass over
+  // the updated directions. A step with one updated direction and GKYL_MOMENT_SOURCE_OUTER has a
+  // single sweep (see mom_update_one_step.c). The first sweep reads f[0]. The last sweep writes
+  // the new solution to f[0], or to f[1] if it is the single sweep.
   int num_sweeps;
   struct moment_sweep sweeps[2 * GKYL_MAX_CDIM];
   double sweep_dt_frac; // time step of a sweep, as a fraction of the step
@@ -503,19 +503,38 @@ void moment_species_apply_bc(
 // Maximum stable time-step from species
 double moment_species_max_dt(const gkyl_moment_app *app, const struct moment_species *sp);
 
-// Update by the sweeps (app->sweeps) of a part of a step dt that starts at tcurr, with the solvers
-// slvr of each direction, for a species (species, with field 0) or the field (field, with species
-// 0). The solution is in f[0] before and after a step, and between its halves in the output of the
-// last sweep of the first one. The status gives the time step suggested for a step, and the largest
-// speed.
+/**
+ * Run the sweeps (app->sweeps) of a part of a step for one species or for the field. The
+ * solution is in f[0] before and after a step. Between the two halves of a step it is in the
+ * output array of the last sweep of the first half.
+ *
+ * @param app Moment app.
+ * @param part Part of the step to cover.
+ * @param tcurr Time at the start of the step.
+ * @param dt Size of the step.
+ * @param slvr Wave-propagation solver of each direction.
+ * @param mask Mask of the embedded geometry, passed to the solvers.
+ * @param f Stage arrays of the solution.
+ * @param species Species to update, or NULL to update the field.
+ * @param field Field to update if species is NULL.
+ * @return Status of the sweeps, with the time step suggested for a step and the largest speed.
+ */
 struct gkyl_wave_prop_status moment_wave_prop_sweeps(
   gkyl_moment_app *app, enum gkyl_moment_step_part part, double tcurr, double dt,
   gkyl_wave_prop *const slvr[], const struct gkyl_array *mask, struct gkyl_array *const f[],
   const struct moment_species *species, const struct moment_field *field
 );
 
-// Hyperbolic update of the solution of a species over a part of a step dt that starts at tcurr;
-// fcurr points to the result
+/**
+ * Update a species by the sweeps of a part of a step. On output, sp->fcurr points to the result.
+ *
+ * @param app Moment app.
+ * @param part Part of the step to cover.
+ * @param sp Species to update.
+ * @param tcurr Time at the start of the step.
+ * @param dt Size of the step.
+ * @return Status of the update, with the suggested time step.
+ */
 struct gkyl_update_status moment_species_update(
   gkyl_moment_app *app, enum gkyl_moment_step_part part, struct moment_species *sp, double tcurr,
   double dt
@@ -546,8 +565,17 @@ void moment_field_apply_bc(
 // Maximum stable time-step due to EM fields
 double moment_field_max_dt(const gkyl_moment_app *app, const struct moment_field *fld);
 
-// Hyperbolic update of the EM field over a part of a step dt that starts at tcurr; fcurr points to
-// the result
+/**
+ * Update the EM field by the sweeps of a part of a step. On output, fld->fcurr points to the
+ * result.
+ *
+ * @param app Moment app.
+ * @param part Part of the step to cover.
+ * @param fld Field to update.
+ * @param tcurr Time at the start of the step.
+ * @param dt Size of the step.
+ * @return Status of the update, with the suggested time step.
+ */
 struct gkyl_update_status moment_field_update(
   gkyl_moment_app *app, enum gkyl_moment_step_part part, struct moment_field *fld, double tcurr,
   double dt
@@ -574,13 +602,28 @@ void mhd_src_init(
   const struct gkyl_moment_app *app, const struct gkyl_moment_species *sp, struct mhd_src *src
 );
 
-// Update of the solution (fcurr) by the sources over a time dt
+/**
+ * Apply the MHD sources to the solution (fcurr) over a time dt.
+ *
+ * @param app Moment app.
+ * @param src MHD source object.
+ * @param tcurr Current time.
+ * @param dt Time over which to apply the sources.
+ */
 void mhd_src_update(gkyl_moment_app *app, struct mhd_src *src, double tcurr, double dt);
 
 void mhd_src_release(const struct mhd_src *src);
 
-// Update of the solution (fcurr) by the sources over a time dt: 'nstrang' is 0 for the first
-// source update of a step and 1 for the second one
+/**
+ * Apply the coupling sources to the solution (fcurr) over a time dt.
+ *
+ * @param app Moment app.
+ * @param src Coupling source object.
+ * @param nstrang 0 for the first source update of a step, 1 for the second.
+ * @param tcurr Current time.
+ * @param dt Time over which to apply the sources.
+ * @return Status of the update, with the suggested time step.
+ */
 struct gkyl_update_status moment_coupling_update(
   gkyl_moment_app *app, struct moment_coupling *src, int nstrang, double tcurr, double dt
 );
@@ -590,7 +633,13 @@ void moment_coupling_release(const struct gkyl_moment_app *app, const struct mom
 
 /** Top-level app API */
 
-// Take a single time-step of the wave-propagation scheme (Strang split sources and sweeps)
+/**
+ * Take a single time-step of the wave-propagation scheme (Strang split sources and sweeps).
+ *
+ * @param app Moment app.
+ * @param dt0 Suggested time-step.
+ * @return Status of the step, with the time-step taken and the next suggested time-step.
+ */
 struct gkyl_update_status moment_update_one_step(gkyl_moment_app *app, double dt0);
 
 // Take a single time-step using a SSP-RK3 stepper

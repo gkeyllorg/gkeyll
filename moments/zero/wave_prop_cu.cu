@@ -17,12 +17,32 @@ extern "C" {
 #include <gkyl_wave_prop_priv.h>
 }
 
-// The device update does for all the cells at once what the host update (wave_prop.c) does one 1D
-// slice at a time: the two give the same solution up to round-off. A face is stored in the cell
+// The device update applies the scheme of the host update (wave_prop.c) to all the cells at once.
+// The two give the same solution up to round-off. The arrays store a face at the index of the cell
 // above it.
 
-// Waves, speeds and fluctuations of the faces of face_range, and the CFL number of each face
-// (component 0 of cfla) with the largest speed of the equation at the face (component 1).
+/**
+ * Compute the waves, speeds and fluctuations of the faces of a range, with the CFL number of
+ * each face.
+ *
+ * @param eqn Equation object on the device.
+ * @param ndim Number of dimensions.
+ * @param dir Direction of the sweep.
+ * @param mwaves Number of waves of a face.
+ * @param dtdx Time step over the cell size along dir.
+ * @param ftype Flux type (high order or low order).
+ * @param update_range Range of the cells to update.
+ * @param face_range Range of the faces.
+ * @param wg Geometry on the device.
+ * @param phi Mask of the embedded geometry.
+ * @param qin Input state.
+ * @param waves On output, waves of the faces.
+ * @param speeds On output, wave speeds of the faces.
+ * @param amdq On output, left-going fluctuations of the faces.
+ * @param apdq On output, right-going fluctuations of the faces.
+ * @param cfla On output, CFL number (component 0) and largest speed of the equation
+ *   (component 1) of each face.
+ */
 __global__ static void
 gkyl_wave_prop_waves_qfluct_cu_ker(
   gkyl_wv_eqn *eqn, int ndim, int dir, int mwaves, double dtdx, enum gkyl_wv_flux_type ftype,
@@ -49,7 +69,7 @@ gkyl_wave_prop_waves_qfluct_cu_ker(
     const double *phil = (const double *)gkyl_array_cfetch(phi, lidx);
     const double *phir = (const double *)gkyl_array_cfetch(phi, ridx);
 
-    // The low-order flux has two waves only: the speeds of the others are zero.
+    // The low-order flux sets two of the waves. Zero the speeds of the others.
     if (ftype == GKYL_WV_LOW_ORDER_FLUX) {
       for (int mw = 2; mw < mwaves; ++mw) {
         speeds_d[mw] = 0.0;
@@ -68,8 +88,19 @@ gkyl_wave_prop_waves_qfluct_cu_ker(
   }
 }
 
-// Limited copies (ws) of the mwaves waves wc of a face: each is limited against the same wave of
-// the upwind face (wl of the face below, wr of the face above).
+/**
+ * Limit the waves of one face. Each wave is scaled by the limiter function of its ratio to the
+ * same wave of the upwind face.
+ *
+ * @param limiter Limiter to use.
+ * @param meqn Number of equations.
+ * @param mwaves Number of waves of a face.
+ * @param s Wave speeds of the face.
+ * @param wl Waves of the face below.
+ * @param wc Waves of the face.
+ * @param wr Waves of the face above.
+ * @param ws On output, limited waves of the face.
+ */
 __device__ static inline void
 limit_face_waves(
   enum gkyl_wave_limiter limiter, int meqn, int mwaves, const double *s, const double *wl,
@@ -80,8 +111,7 @@ limit_face_waves(
     double dotl = wave_dot_prod(meqn, &wl[mw * meqn], &wc[mw * meqn]);
     double wnorm2 = wave_dot_prod(meqn, &wc[mw * meqn], &wc[mw * meqn]);
     double dotr = wave_dot_prod(meqn, &wc[mw * meqn], &wr[mw * meqn]);
-    // A wave that is zero stays zero: the scaled wave must be set here too, or it would keep
-    // its value from an earlier call.
+    // A zero wave has theta = 0, which overwrites the value an earlier call left in ws.
     double theta = 0.0;
     if (wnorm2 > 0) {
       double r = s[mw] > 0 ? dotl / wnorm2 : dotr / wnorm2;
@@ -93,9 +123,25 @@ limit_face_waves(
   }
 }
 
-// Second-order correction flux of the faces of face_range, from the limited waves. The limited
-// waves go to another array (waves_scaled): the faces are done at once, and the limiter of a face
-// takes the waves of its neighbours as they were.
+/**
+ * Compute the second-order correction flux of the faces of a range from the limited waves. The
+ * limiter of a face reads the unlimited waves of its neighbours, so the limited waves go to a
+ * second array.
+ *
+ * @param limiter Limiter to use.
+ * @param dtdx Time step over the cell size along dir.
+ * @param ndim Number of dimensions.
+ * @param dir Direction of the sweep.
+ * @param meqn Number of equations.
+ * @param mwaves Number of waves of a face.
+ * @param update_range Range of the cells to update.
+ * @param face_range Range of the faces.
+ * @param wg Geometry on the device.
+ * @param waves Waves of the faces.
+ * @param waves_scaled On output, limited waves of the faces.
+ * @param speeds Wave speeds of the faces.
+ * @param flux2 On output, second-order correction flux of the faces.
+ */
 __global__ static void
 gkyl_wave_prop_second_order_flux_cu_ker(
   enum gkyl_wave_limiter limiter, double dtdx, int ndim, int dir, int meqn, int mwaves,
@@ -124,7 +170,7 @@ gkyl_wave_prop_second_order_flux_cu_ker(
       (const double *)gkyl_array_cfetch(waves, linr), ws
     );
 
-    // the volume factors of the two cells of the face
+    // volume factors of the two cells of the face
     double kappal = gkyl_wave_geom_get(wg, idxl)->kappa;
     double kappac = gkyl_wave_geom_get(wg, idxc)->kappa;
     double *flux2_d = (double *)gkyl_array_fetch(flux2, linc);
@@ -139,7 +185,18 @@ gkyl_wave_prop_second_order_flux_cu_ker(
   }
 }
 
-// Flux of the state of each cell of cell_range through its own two faces in direction dir.
+/**
+ * Compute the flux of each cell state through the two faces of the cell, upper minus lower.
+ *
+ * @param eqn Equation object on the device.
+ * @param ndim Number of dimensions.
+ * @param dir Direction of the sweep.
+ * @param update_range Range of the cells to update.
+ * @param cell_range Range of the cells to compute.
+ * @param wg Geometry on the device.
+ * @param qin Input state.
+ * @param geom_flux On output, flux difference of each cell.
+ */
 __global__ static void
 gkyl_wave_prop_geom_flux_cu_ker(
   gkyl_wv_eqn *eqn, int ndim, int dir, struct gkyl_range update_range, struct gkyl_range cell_range,
@@ -161,8 +218,21 @@ gkyl_wave_prop_geom_flux_cu_ker(
   }
 }
 
-// Parts of the mean of geom_flux of the two cells of each face of face_range in the
-// characteristic fields of the mean state of the two cells, and the speeds of the fields.
+/**
+ * Split the mean of geom_flux of the two cells of each face into its parts in the
+ * characteristic fields of the mean state of the two cells.
+ *
+ * @param eqn Equation object on the device.
+ * @param ndim Number of dimensions.
+ * @param dir Direction of the sweep.
+ * @param update_range Range of the cells to update.
+ * @param face_range Range of the faces.
+ * @param wg Geometry on the device.
+ * @param qin Input state.
+ * @param geom_flux Flux difference of each cell.
+ * @param geom_waves On output, characteristic parts of each face.
+ * @param geom_speeds On output, speeds of the characteristic fields through each face.
+ */
 __global__ static void
 gkyl_wave_prop_geom_parts_cu_ker(
   gkyl_wv_eqn *eqn, int ndim, int dir, struct gkyl_range update_range, struct gkyl_range face_range,
@@ -189,8 +259,24 @@ gkyl_wave_prop_geom_parts_cu_ker(
   }
 }
 
-// Terms of the variation of the geometry in the second-order correction flux of the faces of
-// face_range: see wave_prop_geom_face_corr in wave_prop.c.
+/**
+ * Add the geometry terms to the second-order correction flux of the faces of a range. See
+ * wave_prop_geom_face_corr in wave_prop.c for the terms.
+ *
+ * @param limiter Limiter to use.
+ * @param dtdx Time step over the cell size along dir.
+ * @param ndim Number of dimensions.
+ * @param dir Direction of the sweep.
+ * @param meqn Number of equations.
+ * @param update_range Range of the cells to update.
+ * @param face_range Range of the faces.
+ * @param wg Geometry on the device.
+ * @param geom_waves Characteristic parts of each face.
+ * @param geom_waves_scaled On output, limited characteristic parts of each face.
+ * @param geom_speeds Speeds of the characteristic fields through each face.
+ * @param flux2 Second-order correction flux of the faces. On output, it includes the geometry
+ *   terms.
+ */
 __global__ static void
 gkyl_wave_prop_geom_face_corr_cu_ker(
   enum gkyl_wave_limiter limiter, double dtdx, int ndim, int dir, int meqn,
@@ -231,8 +317,24 @@ gkyl_wave_prop_geom_face_corr_cu_ker(
   }
 }
 
-// Update of the cells of update_range, from the fluctuations and the second-order correction
-// fluxes of their faces and, if has_geom_flux, the flux of their state through their own faces.
+/**
+ * Update the cells of a range from the fluctuations and the second-order correction fluxes of
+ * their faces.
+ *
+ * @param dtdx Time step over the cell size along dir.
+ * @param ndim Number of dimensions.
+ * @param dir Direction of the sweep.
+ * @param meqn Number of equations.
+ * @param has_geom_flux If true, the update includes geom_flux.
+ * @param update_range Range of the cells to update.
+ * @param wg Geometry on the device.
+ * @param qin Input state.
+ * @param amdq Left-going fluctuations of the faces.
+ * @param apdq Right-going fluctuations of the faces.
+ * @param flux2 Second-order correction flux of the faces.
+ * @param geom_flux Flux difference of each cell.
+ * @param qout On output, updated state.
+ */
 __global__ static void
 gkyl_wave_prop_update_state_cu_ker(
   double dtdx, int ndim, int dir, int meqn, bool has_geom_flux, struct gkyl_range update_range,
@@ -250,8 +352,8 @@ gkyl_wave_prop_update_state_cu_ker(
 
     long linc = gkyl_range_idx(&update_range, idxc);
     long linr = gkyl_range_idx(&update_range, idxr);
-    // A cell holds the right-going fluctuations and the correction flux of its lower face; those
-    // of its upper face are in the cell above.
+    // The index of a cell holds the data of its lower face. The index of the cell above holds
+    // the data of its upper face.
     double dtdxk = dtdx / gkyl_wave_geom_get(wg, idxc)->kappa;
     const double *qin_c = (const double *)gkyl_array_cfetch(qin, linc);
     double *qout_c = (double *)gkyl_array_fetch(qout, linc);
@@ -275,8 +377,16 @@ gkyl_wave_prop_update_state_cu_ker(
   }
 }
 
-// Flags the cells of update_range that left the invariant domain in this pass (with pass + 1), and
-// marks them in new_flags.
+/**
+ * Flag the cells of a range that left the invariant domain in this pass.
+ *
+ * @param eqn Equation object on the device.
+ * @param pass Pass number, from 0.
+ * @param update_range Range of the cells to update.
+ * @param qout Updated state.
+ * @param cell_flags Flags of the cells. On output, the cells flagged in this pass hold pass + 1.
+ * @param new_flags On output, 1 in the cells flagged in this pass and 0 in the others.
+ */
 __global__ static void
 gkyl_wave_prop_flag_cells_cu_ker(
   gkyl_wv_eqn *eqn, int pass, struct gkyl_range update_range, const struct gkyl_array *qout,
@@ -299,8 +409,30 @@ gkyl_wave_prop_flag_cells_cu_ker(
   }
 }
 
-// The faces of face_range of the cells flagged in this pass take the low-order flux, without
-// second-order correction. Their CFL number is the largest of those of the two fluxes.
+/**
+ * Give the faces of the cells flagged in this pass the low-order flux without second-order
+ * correction. The CFL number of such a face is the larger of those of its two fluxes.
+ *
+ * @param eqn Equation object on the device.
+ * @param ndim Number of dimensions.
+ * @param dir Direction of the sweep.
+ * @param meqn Number of equations.
+ * @param mwaves Number of waves of a face.
+ * @param pass Pass number, from 0.
+ * @param dtdx Time step over the cell size along dir.
+ * @param update_range Range of the cells to update.
+ * @param face_range Range of the faces.
+ * @param wg Geometry on the device.
+ * @param phi Mask of the embedded geometry.
+ * @param qin Input state.
+ * @param cell_flags Flags of the cells.
+ * @param waves Waves of the faces, updated on the faces of the flagged cells.
+ * @param speeds Wave speeds of the faces, updated on the same faces.
+ * @param amdq Left-going fluctuations of the faces, updated on the same faces.
+ * @param apdq Right-going fluctuations of the faces, updated on the same faces.
+ * @param flux2 Second-order correction flux of the faces, zeroed on the same faces.
+ * @param cfla CFL number and largest speed of each face, updated on the same faces.
+ */
 __global__ static void
 gkyl_wave_prop_low_order_faces_cu_ker(
   gkyl_wv_eqn *eqn, int ndim, int dir, int meqn, int mwaves, int pass, double dtdx,
@@ -349,7 +481,13 @@ gkyl_wave_prop_low_order_faces_cu_ker(
   }
 }
 
-// Largest CFL number and largest speed of the faces of face_range, over all the ranks.
+/**
+ * Reduce the CFL number and the largest speed of the faces of a range over all the ranks.
+ *
+ * @param wv Updater object.
+ * @param face_range Range of the faces, a sub-range of the arrays.
+ * @param red On output, largest CFL number and largest speed.
+ */
 static void
 wave_prop_reduce_cfla(const gkyl_wave_prop *wv, const struct gkyl_range *face_range, double *red)
 {
@@ -376,32 +514,32 @@ gkyl_wave_prop_advance_cu(
 
   int ndim = update_range->ndim;
   int meqn = wv->equation->num_equations;
-  //  when forced to use Lax fluxes, there are two waves only
+  // The Lax flux has two waves.
   int mwaves = wv->force_low_order_flux ? 2 : wv->equation->num_waves;
   double cfl = wv->cfl, cflm = 1.1 * cfl;
 
-  // The device update is for one direction per updater.
+  // A device updater has one direction.
   int dir = wv->update_dirs[0];
   double dtdx = dt / wv->grid.dx[dir];
 
-  // Faces whose waves are computed: those of the cells and one more on each side, for the
-  // limiter. A face is stored in the cell above it.
+  // Faces that need waves: those of the cells to update and one more on each side for the
+  // limiter.
   struct gkyl_range wave_range;
   int extend_lo[GKYL_MAX_DIM] = {0}, extend_up[GKYL_MAX_DIM] = {0};
   extend_lo[dir] = 1;
   extend_up[dir] = 2;
   gkyl_range_extend(&wave_range, update_range, extend_lo, extend_up);
-  // Faces of the cells: those that take a second-order correction flux.
+  // Faces of the cells to update, which take a second-order correction flux.
   struct gkyl_range face_range;
   extend_lo[dir] = 0;
   extend_up[dir] = 1;
   gkyl_range_extend(&face_range, update_range, extend_lo, extend_up);
-  // Cells whose flux through their own faces is needed.
+  // Cells that hold geom_flux.
   struct gkyl_range geom_flux_range;
   extend_lo[dir] = wv->num_geom_flux_ghost;
   extend_up[dir] = wv->num_geom_flux_ghost;
   gkyl_range_extend(&geom_flux_range, update_range, extend_lo, extend_up);
-  // The same faces as wave_range, as a sub-range of the arrays, for the reductions.
+  // The reductions need wave_range as a sub-range of the arrays.
   struct gkyl_range wave_sub_range;
   gkyl_sub_range_init(&wave_sub_range, &wv->update_range_ext, wave_range.lower, wave_range.upper);
 
@@ -420,15 +558,15 @@ gkyl_wave_prop_advance_cu(
     wv->amdq->on_dev, wv->apdq->on_dev, wv->cfla->on_dev
   );
 
-  // The limiter of a face takes the waves of its neighbours: the second-order correction flux is
-  // computed by another kernel, after all the waves.
+  // The limiter of a face reads the waves of its neighbours, so a second kernel computes the
+  // second-order correction flux after the waves of all the faces.
   gkyl_wave_prop_second_order_flux_cu_ker<<<nblocks_face, nthreads>>>(
     wv->limiter, dtdx, ndim, dir, meqn, mwaves, *update_range, face_range, wv->geom->on_dev,
     wv->waves->on_dev, wv->waves_scaled->on_dev, wv->speeds->on_dev, wv->flux2->on_dev
   );
 
-  // Flux of the state of each cell through its own faces, and the terms of the second-order
-  // correction that come from the variation of the geometry across the cells.
+  // Compute the flux of each cell state through the two faces of the cell, then the geometry
+  // terms of the second-order correction.
   if (wv->has_geom_flux) {
     gkyl_wave_prop_geom_flux_cu_ker<<<nblocks_geom, nthreads>>>(
       wv->equation->on_dev, ndim, dir, *update_range, geom_flux_range, wv->geom->on_dev,
@@ -447,9 +585,8 @@ gkyl_wave_prop_advance_cu(
     );
   }
 
-  // Largest CFL number of all the faces whose waves were computed, as on the host: if it is above
-  // the largest one allowed, the step is taken again with a smaller time step, and no cell is
-  // updated.
+  // Reduce the CFL number over the faces of wave_range, as on the host. If it exceeds the limit,
+  // we skip the update and the caller repeats the step with a smaller time step.
   double red[2] = {0.0, 0.0}; // largest CFL number, largest speed
   wave_prop_reduce_cfla(wv, &wave_sub_range, red);
   bool is_cfl_violated = red[0] > cflm;
@@ -462,10 +599,10 @@ gkyl_wave_prop_advance_cu(
     );
   }
 
-  // While a pass finds cells outside of the invariant domain, on any rank, their faces take the
-  // low-order flux without second-order correction and the cells are updated again. The fluxes of
-  // the other faces do not change, so a neighbour of a flagged cell may only then leave the
-  // domain: the passes end when none does (every cell is flagged at most once).
+  // If a pass flags cells on any rank, their faces take the low-order flux without second-order
+  // correction and we update the cells again. The new fluxes can move a neighbour of a flagged
+  // cell out of the invariant domain, so the passes repeat until one flags no cell. A cell is
+  // flagged at most once, which bounds the number of passes.
   if (wv->check_inv_domain && !is_cfl_violated) {
     gkyl_array_clear(wv->cell_flags, 0.0);
     for (int pass = 0;; ++pass) {
@@ -484,7 +621,7 @@ gkyl_wave_prop_advance_cu(
         break;
       }
 
-      // the faces the flagged cells share with another rank or across a periodic edge
+      // Send the flags to the ranks and the periodic edges that share faces with the flagged cells.
       if (wv->is_flag_synced) {
         gkyl_comm_array_sync(wv->comm, &wv->update_range, &wv->update_range_ext, wv->cell_flags);
         if (wv->is_flag_periodic[dir]) {
@@ -519,9 +656,8 @@ gkyl_wave_prop_advance_cu(
 
   double dt_suggested = dt * cfl / fmax(red[0], DBL_MIN);
 
-  // On failure, return the smaller stable time step. On success, suggest only bigger time-step;
-  // (Only way dt can reduce is if the update fails. If the code comes here the update succeeded and
-  // so we should not allow dt to reduce).
+  // On failure, return the smaller stable time step. On success, the suggested time step is at
+  // least dt.
   return (struct gkyl_wave_prop_status){
     .success = !is_cfl_violated,
     .dt_suggested = is_cfl_violated ? dt_suggested : fmax(dt_suggested, dt),
@@ -543,7 +679,7 @@ gkyl_wave_prop_max_dt_cu_ker(
     const double *qc = (const double *)gkyl_array_cfetch(qin, linc);
     double *cfla_d = (double *)gkyl_array_fetch(cfla, linc);
     double my_max_speed = gkyl_wv_eqn_max_speed(eqn, qc);
-    // as on the host
+    // same formula as gkyl_wave_prop_max_dt on the host
     cfla_d[0] = cfl * dx / my_max_speed;
     cfla_d[1] = cfla_d[0];
   }

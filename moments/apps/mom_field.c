@@ -21,7 +21,8 @@ moment_field_init(
   enum gkyl_wave_limiter limiter = mom_fld->limiter == 0 ? GKYL_MONOTONIZED_CENTERED :
                                                            mom_fld->limiter;
 
-  // The field solver is on the host only. Without a field its (unused) updaters stay on the host.
+  // The field solver runs on the host. A GPU app has no field, and its unused field updaters
+  // stay on the host.
   if (app->use_gpu && app->has_field) {
     fprintf(stderr, "*** The field solver is not available on GPUs!\n");
     assert(false);
@@ -50,9 +51,9 @@ moment_field_init(
       for (int i = 0; i < app->num_periodic_dir; ++i) {
         is_periodic = is_periodic || app->periodic_dirs[i] == d;
       }
-      // The two edges of a wedge are the same faces, as those of a periodic direction: the other
-      // edges are physical boundaries, where the grid and its geometry end. The ghost cells of a
-      // perfectly conducting or symmetry wall hold the mirror image of the cells.
+      // The two edges of a wedge are the same faces, like those of a periodic direction. The
+      // other edges are physical boundaries, where the grid and its geometry end. The ghost cells
+      // of a perfectly conducting or symmetry wall hold the mirror image of the cells.
       enum gkyl_field_bc_type bc_lo = edge_bcs[d][0], bc_up = edge_bcs[d][1];
       bool is_physical_lo = !is_periodic && bc_lo != GKYL_FIELD_WEDGE;
       bool is_physical_up = !is_periodic && bc_up != GKYL_FIELD_WEDGE;
@@ -255,13 +256,13 @@ moment_field_init(
     gkyl_wv_embed_geo_new_mask(maxwell->embed_geo, &app->grid, &app->local_ext, fld->embed_mask);
   }
 
-  fld->resistivity = mkarr(false, 1, app->local_ext.volume);
-  gkyl_array_clear(fld->resistivity, 0.0);
+  fld->conductivity = mkarr(false, 1, app->local_ext.volume);
+  gkyl_array_clear(fld->conductivity, 0.0);
 
   if (maxwell->resistive_layer) {
-    fld->has_app_resistivity = true;
+    fld->has_resistive_layer = true;
     gkyl_wv_resistive_layer_new_profile(
-      maxwell->resistive_layer, &app->grid, &app->local, fld->resistivity
+      maxwell->resistive_layer, &app->grid, &app->local, fld->conductivity
     );
   }
 
@@ -496,7 +497,7 @@ moment_field_release(const gkyl_moment_app *app, const struct moment_field *fld)
   }
 
   gkyl_array_release(fld->embed_mask);
-  gkyl_array_release(fld->resistivity);
+  gkyl_array_release(fld->conductivity);
 
   gkyl_dynvec_release(fld->integ_energy);
   gkyl_array_release(fld->bc_buffer);

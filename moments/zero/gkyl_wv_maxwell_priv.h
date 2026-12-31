@@ -548,7 +548,13 @@ wave_roe(
   return c;
 }
 
-// Flux of a state in the local frame of a face (wv_flux_t).
+/**
+ * Compute the flux of a state in the local frame of a face (wv_flux_t).
+ *
+ * @param eqn Base equation object.
+ * @param qlocal State in the local frame.
+ * @param flux On output, flux in the local frame.
+ */
 GKYL_CU_DH static void
 maxwell_local_flux(const struct gkyl_wv_eqn *eqn, const double *qlocal, double *flux)
 {
@@ -556,9 +562,18 @@ maxwell_local_flux(const struct gkyl_wv_eqn *eqn, const double *qlocal, double *
   gkyl_maxwell_flux(maxwell->c, maxwell->e_fact, maxwell->b_fact, qlocal, flux);
 }
 
-// Parts of a vector in the characteristic fields of a state (wv_char_parts_t): the waves of the
-// Roe linearization at the state itself, which are the projections of the vector on the
-// eigenvectors of the flux Jacobian at the state (six parts, the two light waves of each direction lumped).
+/**
+ * Split a vector into its parts in the characteristic fields of a state (wv_char_parts_t). The
+ * parts are the waves of the Roe solver for the jump vlocal between two copies of the state,
+ * which projects the vector on the eigenvectors of the flux Jacobian at the state.
+ * There are six parts, with the two light waves of each direction merged.
+ *
+ * @param eqn Base equation object.
+ * @param qlocal State in the local frame.
+ * @param vlocal Vector to split, in the local frame.
+ * @param parts On output, parts of the vector.
+ * @param speeds On output, speeds of the fields.
+ */
 GKYL_CU_DH static void
 maxwell_char_parts(
   const struct gkyl_wv_eqn *eqn, const double *qlocal, const double *vlocal, double *parts,

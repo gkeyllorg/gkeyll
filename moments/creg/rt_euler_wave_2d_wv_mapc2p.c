@@ -1,8 +1,8 @@
-// Smooth traveling wave problem for the 5-moment (Euler) equations on a mapped grid: the problem of
-// rt_euler_wave_2d_wv.c on a periodic grid with waves. The wave travels across the periodic domain
-// and is back at its initial position at the final time, so that the difference of the last and
-// the first frame is the error of the scheme. The domain is periodic in both directions: the test
-// runs on GPUs.
+// Smooth traveling wave problem for the 5-moment (Euler) equations on a mapped grid. The problem
+// is that of rt_euler_wave_2d_wv.c on a periodic grid with wavy grid lines. The wave crosses the
+// periodic domain and returns to its initial position at the final time, so the difference of
+// the last and the first frame is the error of the scheme. The domain is periodic in both
+// directions, so the test runs on GPUs.
 #include <assert.h>
 #include <math.h>
 #include <stdio.h>
@@ -104,8 +104,8 @@ create_ctx(void)
   return ctx;
 }
 
-// Map from computational to physical coordinates: the grid lines are waves of the period of the
-// domain, so that the geometry of the cells is periodic.
+// Map from computational to physical coordinates. The grid lines are waves with the period of
+// the domain, which makes the geometry of the cells periodic.
 void
 mapc2p(double t, const double *GKYL_RESTRICT zc, double *GKYL_RESTRICT xp, void *ctx)
 {
@@ -370,7 +370,7 @@ main(int argc, char **argv)
   long step = 1;
   while ((t_curr < t_end) && (step <= app_args.num_steps)) {
     gkyl_moment_app_cout(app, stdout, "Taking time-step %ld at t = %g ...", step, t_curr);
-    // The last step ends at the final time: the wave is then back at its initial position.
+    // The last step ends at the final time, with the wave back at its initial position.
     struct gkyl_update_status status = gkyl_moment_update(app, fmin(dt, t_end - t_curr));
     gkyl_moment_app_cout(app, stdout, " dt = %g\n", status.dt_actual);
 

@@ -47,37 +47,38 @@ struct gkyl_wave_prop_inp {
   double cfl; // CFL number to use
 
   bool force_low_order_flux; // if true, only low-order flux is used
-  // Check the invariant domain of the updated state of every cell after each 1D sweep, and give
-  // the faces of the cells outside it the low-order flux without second-order correction (the
-  // other faces keep their flux), until no other cell leaves the domain.
+  // Check the invariant domain of each updated cell after a 1D sweep. The faces of a cell outside
+  // the domain take the low-order flux without second-order correction, and the check repeats
+  // until no further cell leaves the domain.
   bool check_inv_domain;
 
-  // Directions whose lower and upper edges are the same faces (periodic): both copies of such a
-  // face take the same flux where a cell next to it leaves the invariant domain.
+  // Periodic directions. The lower and the upper edge of a periodic direction are the same faces,
+  // and both copies of a face take the low-order flux if a cell next to one of them leaves the
+  // invariant domain.
   int num_periodic_dir;
   int periodic_dirs[GKYL_MAX_DIM];
 
   enum gkyl_wave_split_type split_type; // type of splitting to use
 
-  // Whether the geometry of the faces varies across the cells (a mapped grid). The cells of an
-  // equation with a flux function (flux_func) are then advanced by the difference of the fluxes
-  // of their two faces: the fluctuations of the faces, and the flux of the state of the cell
-  // through its own two faces. The second-order correction then takes the terms of the variation
-  // of the geometry too, which need the characteristic fields of the equation (char_parts_func)
-  // and a geometry with one more layer of cells than update_range_ext on the upper side of the
-  // update directions; there are no such terms with force_low_order_flux. An equation without
-  // these functions is advanced by the fluctuations alone.
+  // Set if the geometry of the faces varies across the cells (a mapped grid). For an equation
+  // with flux_func, the update of a cell then includes the flux of the cell state through its
+  // two faces, which makes the update equal to the difference of the fluxes of the two faces.
+  // The second-order correction includes the geometry terms, which need char_parts_func and a
+  // geometry with one more layer of cells than update_range_ext on the upper side of the update
+  // directions. force_low_order_flux removes these terms. The fluctuations alone update an
+  // equation without flux_func.
   bool is_geom_varying;
-  // Whether the ghost cells of the lower and of the upper edge of the grid in each direction hold
-  // the mirror image of the cells (a wall) instead of a continuation of the solution. Where the
-  // terms of is_geom_varying are taken, the faces of such an edge take no second-order
-  // correction, so that the wall lets nothing through.
+  // Set for the lower and the upper edge of the grid in each direction if the ghost cells hold
+  // the mirror image of the cells (a wall). The faces of a wall edge take no second-order
+  // correction, so that no flux crosses the wall. The updater uses these flags with the geometry
+  // terms of is_geom_varying.
   bool is_wall_edge[GKYL_MAX_DIM][2];
-  // Whether the lower and the upper edge of the grid in each direction are physical boundaries:
-  // the ghost cells beyond them hold what the boundary condition sets and are not cells of the
-  // grid (as those beyond a periodic edge are). Where the terms of is_geom_varying are taken,
-  // the geometry of the grid ends at the face of such an edge: the faces beyond it take its
-  // geometry, and the terms of a face on the edge take the edge cell for both sides.
+  // Set for the lower and the upper edge of the grid in each direction if the edge is a physical
+  // boundary. The ghost cells beyond a physical boundary hold the boundary condition and lie
+  // outside the grid, and the geometry of the grid ends at the boundary face. The faces beyond
+  // the boundary take the geometry of that face, and the geometry terms of the boundary face
+  // take the edge cell for both sides. The updater uses these flags with the geometry terms of
+  // is_geom_varying.
   bool is_physical_edge[GKYL_MAX_DIM][2];
 
   const struct gkyl_wave_geom *geom; // geometry
@@ -99,11 +100,12 @@ struct gkyl_wave_prop_stats {
  * algorithm.
  *
  * @param winp Input for creating updater. See gkyl_wave_prop_inp above.
+ * @return New updater object.
  */
 gkyl_wave_prop *gkyl_wave_prop_new(const struct gkyl_wave_prop_inp *winp);
 
 /**
- * Compute wave-propagation update. The update_rng MUST be a sub-range
+ * Compute wave-propagation update. The update_range MUST be a sub-range
  * of the range on which the array is defined. That is, it must be
  * either the same range as the array range, or one created using the
  * gkyl_sub_range_init method.
@@ -111,15 +113,16 @@ gkyl_wave_prop *gkyl_wave_prop_new(const struct gkyl_wave_prop_inp *winp);
  * @param wv Updater object
  * @param tm Current time
  * @param dt time-step
- * @param update_rng Range on which to compute.
- * @param phi Mask of the embedded geometry: negative in the masked cells. On the host it may be
- *   0, for no masked cell.
+ * @param update_range Range on which to compute.
+ * @param phi Mask of the embedded geometry, negative in the masked cells. The host update
+ *   accepts NULL for no masked cell.
  * @param qin Input to updater
  * @param qout Solution at tm+dt
+ * @return Status of the update, with the suggested time-step.
  */
 struct gkyl_wave_prop_status gkyl_wave_prop_advance(
   gkyl_wave_prop *wv, double tm, double dt, const struct gkyl_range *update_range,
-  struct gkyl_array *phi, const struct gkyl_array *qin, struct gkyl_array *qout
+  const struct gkyl_array *phi, const struct gkyl_array *qin, struct gkyl_array *qout
 );
 
 /**
@@ -127,6 +130,7 @@ struct gkyl_wave_prop_status gkyl_wave_prop_advance(
  * state 'qin'
  *
  * @param wv Updater object
+ * @param update_range Range on which to compute.
  * @param qin Input to compute dt for
  * @return maximum stable time-step
  */

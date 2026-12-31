@@ -77,7 +77,7 @@ gkyl_moment_em_coupling_new(struct gkyl_moment_em_coupling_inp inp)
     mom_em->volume_R0 = inp.volume_R0;
   }
 
-  mom_em->has_resistivity_sources = inp.has_resistivity_sources;
+  mom_em->has_resistive_layer_sources = inp.has_resistive_layer_sources;
 
   mom_em->has_reactive_sources = inp.has_reactive_sources;
   if (mom_em->has_reactive_sources) {

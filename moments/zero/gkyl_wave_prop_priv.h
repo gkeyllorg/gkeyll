@@ -10,8 +10,8 @@
 #include <gkyl_wave_prop.h>
 #include <gkyl_wv_eqn.h>
 
-// Largest number of equations of an equation object whose terms of the variation of the geometry
-// (is_geom_varying) are taken: the size of the work arrays of these terms.
+// Largest number of equations for which the updater computes the geometry terms
+// (is_geom_varying). It sets the size of their work arrays.
 #define GKYL_WAVE_PROP_MAX_GEOM_EQN 10
 
 struct gkyl_wave_prop {
@@ -29,43 +29,41 @@ struct gkyl_wave_prop {
   enum gkyl_wave_split_type split_type; // type of splitting to use
 
   struct gkyl_wave_geom *geom; // geometry object
-  struct gkyl_range update_range_ext; // cells with their ghost cells, on which arrays are defined
+  struct gkyl_range update_range_ext; // range of the arrays (cells and ghost cells)
   struct gkyl_comm *comm; // communcator
 
-  struct gkyl_range update_range; // cells this updater advances (those given, or the whole grid)
+  struct gkyl_range update_range; // range of the cells to update (default: the whole grid)
 
-  // Whether the cells are advanced also by the flux of their state through their own two faces
-  // (an equation with a flux function, where the geometry of the faces varies), and whether the
-  // second-order correction takes the terms of the variation of the geometry.
+  // has_geom_flux: the update includes the flux of each cell state through the two faces of the
+  // cell. has_geom_face_corr: the second-order correction includes the geometry terms.
   bool has_geom_flux, has_geom_face_corr;
-  // Layers of cells beyond those updated whose flux through their own faces is needed.
+  // number of ghost layers that hold geom_flux
   int num_geom_flux_ghost;
-  // Edges of the grid whose faces take no second-order correction (walls), and edges that are
-  // physical boundaries, lower and upper: set where the terms of the variation of the geometry
-  // are taken (see gkyl_wave_prop_inp).
+  // Wall edges and physical-boundary edges of the grid, lower and upper (see
+  // gkyl_wave_prop_inp). They are false unless has_geom_face_corr is set.
   bool is_wall_edge[GKYL_MAX_DIM][2];
   bool is_physical_edge[GKYL_MAX_DIM][2];
 
-  // Waves, speeds, fluctuations and second-order correction flux of the faces: of one 1D slice
-  // on the host, of all the cells on the device (a face is stored with the cell above it).
+  // Waves, speeds, fluctuations and second-order correction flux of the faces. The host arrays
+  // hold one 1D slice. The device arrays hold all the cells, with a face at the index of the cell
+  // above it.
   struct gkyl_array *waves, *waves_scaled, *apdq, *amdq, *speeds, *flux2;
-  // Of each cell: the flux of its state through its own two faces, upper minus lower.
+  // flux of each cell state through the two faces of the cell, upper minus lower
   struct gkyl_array *geom_flux;
-  // Of each face, for the terms of the variation of the geometry: the parts of the mean of
-  // geom_flux of the two cells in the characteristic fields of the mean state of the two cells,
-  // vectors of the global frame (geom_waves, and geom_waves_scaled once limited), and the speeds
-  // of the fields through the face (geom_speeds).
+  // Geometry terms of each face: the parts of the mean of geom_flux of the two cells in the
+  // characteristic fields of their mean state, in the global frame (geom_waves), the limited
+  // parts (geom_waves_scaled) and the speeds of the fields through the face (geom_speeds).
   struct gkyl_array *geom_waves, *geom_waves_scaled, *geom_speeds;
 
-  // Cells outside the invariant domain in the sweep along one direction: 0 for a cell inside it,
-  // or the number of the pass that found it outside (from 1). The faces of a flagged cell take
+  // Invariant-domain flags of the sweep along one direction: 0 for a cell inside the domain, or
+  // the number of the pass that found the cell outside (from 1). The faces of a flagged cell take
   // the low-order flux. The ghost layers hold the flags of the neighbouring ranks and of the other
-  // side of a periodic direction, so that the two copies of a shared face take the same flux.
+  // side of a periodic direction, so that both copies of a shared face take the same flux.
   struct gkyl_array *cell_flags;
   bool is_flag_synced; // whether the flags are synced by the communicator
   bool is_flag_periodic[GKYL_MAX_DIM]; // directions whose two edges are the same faces
 
-  // Device: CFL number of each face and number of new flags of each cell, and their reductions.
+  // Device arrays: CFL number of each face and new flag of each cell, with their reductions.
   struct gkyl_array *cfla, *new_flags;
   double *cfla_ptr, *new_flags_ptr;
 
@@ -167,8 +165,13 @@ calc_first_order_update(
   }
 }
 
-// Whether x is a finite number, from its bits: the library is built with -ffast-math by default,
-// under which the compiler may take every number to be finite and drop the usual tests.
+/**
+ * Check that a number is finite by reading its bits. The library is built with -ffast-math by
+ * default, which lets the compiler assume finite numbers and remove an isfinite test.
+ *
+ * @param x Number to check.
+ * @return True if x is finite.
+ */
 GKYL_CU_DH static inline bool
 wave_prop_is_finite(double x)
 {
@@ -177,11 +180,20 @@ wave_prop_is_finite(double x)
   return ((bits >> 52) & 0x7ff) != 0x7ff;
 }
 
-// Largest of cfla and the CFL numbers of the waves of a face: a wave going right moves into the
-// cell on the right of the face, one going left into the cell on its left, whose volumes differ on
-// a mapped grid (dtdxl and dtdxr are dt/(dx kappa) of the two cells). A speed that is not a number
-// (a Riemann solver can fail at a face, which the check of the invariant domain then catches) does
-// not enter: it must not replace the largest CFL number found so far.
+/**
+ * Compute the largest CFL number of the waves of a face. A right-going wave moves into the cell
+ * above the face and a left-going wave into the cell below, and the volumes of the two cells
+ * differ on a mapped grid. A Riemann solver can return a speed that is not finite. We skip such
+ * a speed, so that it cannot replace the largest CFL number found so far, and the
+ * invariant-domain check catches the cells of the face.
+ *
+ * @param mwaves Number of waves of the face.
+ * @param cfla Largest CFL number found so far.
+ * @param dtdxl dt/(dx kappa) of the cell below the face.
+ * @param dtdxr dt/(dx kappa) of the cell above the face.
+ * @param s Wave speeds of the face.
+ * @return Largest of cfla and the CFL numbers of the waves.
+ */
 GKYL_CU_DH static inline double
 calc_cfla(int mwaves, double cfla, double dtdxl, double dtdxr, const double *s)
 {
@@ -195,8 +207,16 @@ calc_cfla(int mwaves, double cfla, double dtdxl, double dtdxr, const double *s)
   return c;
 }
 
-// Flux of the state q through the face in direction dir of the geometry record cg (the lower
-// face of its cell), per unit area of the face in computational coordinates, in the global frame.
+/**
+ * Compute the flux of a state through a face, in the global frame, per unit area of the face in
+ * computational coordinates.
+ *
+ * @param eqn Equation object.
+ * @param dir Direction normal to the face.
+ * @param cg Geometry of the cell above the face, which holds the geometry of the face.
+ * @param q State, in the global frame.
+ * @param flux On output, flux through the face.
+ */
 GKYL_CU_DH static inline void
 wave_prop_face_flux(
   const struct gkyl_wv_eqn *eqn, int dir, const struct gkyl_wave_cell_geom *cg, const double *q,
@@ -214,12 +234,21 @@ wave_prop_face_flux(
   eqn->rotate_to_global_func(eqn, cg->tau1[dir], cg->tau2[dir], cg->norm[dir], flocal, flux);
 }
 
-// Flux of the state q of a cell through its own two faces in direction dir, upper minus lower:
-// cg_lo and cg_up are the geometry records that hold its lower and its upper face. The
-// fluctuations of a face are measured against the flux of each cell's state at the geometry of
-// that face, so that the update of a cell by the fluctuations alone lacks this difference, which
-// is not zero when the geometry varies across the cell: with it the update is the difference of
-// the fluxes of the two faces.
+/**
+ * Compute the flux of a cell state through the two faces of the cell, upper minus lower.
+ *
+ * The fluctuations of a face split the flux jump between its two cells at the geometry of that
+ * face. On a mapped grid the two faces of a cell differ in geometry, and the update by the
+ * fluctuations alone misses this flux difference. With it, the update of the cell equals the
+ * difference of the fluxes of its two faces.
+ *
+ * @param eqn Equation object.
+ * @param dir Direction of the sweep.
+ * @param cg_lo Geometry of the cell, which holds the geometry of its lower face.
+ * @param cg_up Geometry of the cell above, which holds the geometry of the upper face.
+ * @param q State of the cell.
+ * @param geom_flux On output, flux through the upper face minus flux through the lower face.
+ */
 GKYL_CU_DH static inline void
 wave_prop_cell_geom_flux(
   const struct gkyl_wv_eqn *eqn, int dir, const struct gkyl_wave_cell_geom *cg_lo,
@@ -236,10 +265,21 @@ wave_prop_cell_geom_flux(
   }
 }
 
-// Parts of the mean of the vectors gfl and gfr (the geom_flux of the two cells of a face) in the
-// characteristic fields of the mean of the states ql and qr of the two cells, for the face in
-// direction dir of the geometry record cg: num_equations vectors of the global frame (parts), and
-// the speeds of the fields through the face (speeds).
+/**
+ * Split the mean of geom_flux of the two cells of a face into its parts in the characteristic
+ * fields of the mean state of the two cells.
+ *
+ * @param eqn Equation object.
+ * @param dir Direction normal to the face.
+ * @param cg Geometry of the cell above the face, which holds the geometry of the face.
+ * @param ql State of the cell below the face.
+ * @param qr State of the cell above the face.
+ * @param gfl geom_flux of the cell below the face.
+ * @param gfr geom_flux of the cell above the face.
+ * @param parts On output, num_equations parts in the global frame, with part p at
+ *   parts + p*num_equations.
+ * @param speeds On output, speeds of the fields through the face.
+ */
 GKYL_CU_DH static inline void
 wave_prop_face_geom_parts(
   const struct gkyl_wv_eqn *eqn, int dir, const struct gkyl_wave_cell_geom *cg, const double *ql,
@@ -326,7 +366,7 @@ calc_second_order_update(
 #ifdef GKYL_HAVE_CUDA
 
 /**
- * Compute wave-propagation update on the device. The update_rng MUST be a sub-range
+ * Compute wave-propagation update on the device. The update_range MUST be a sub-range
  * of the range on which the array is defined. That is, it must be
  * either the same range as the array range, or one created using the
  * gkyl_sub_range_init method.
@@ -334,10 +374,11 @@ calc_second_order_update(
  * @param wv Updater object
  * @param tm Current time
  * @param dt time-step
- * @param update_rng Range on which to compute.
+ * @param update_range Range on which to compute.
  * @param phi Embedded mask
  * @param qin Input to updater
  * @param qout Solution at tm+dt
+ * @return Status of the update, with the suggested time-step.
  */
 struct gkyl_wave_prop_status gkyl_wave_prop_advance_cu(
   gkyl_wave_prop *wv, double tm, double dt, const struct gkyl_range *update_range,
@@ -346,9 +387,10 @@ struct gkyl_wave_prop_status gkyl_wave_prop_advance_cu(
 
 /**
  * Compute an estimate of maximum stable time-step for given input
- * state 'qin' on device. 
+ * state 'qin' on device.
  *
  * @param wv Updater object
+ * @param update_range Range on which to compute.
  * @param qin Input to compute dt for
  * @return maximum stable time-step
  */

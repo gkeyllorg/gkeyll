@@ -398,7 +398,7 @@ explicit_reactive_source_update_euler(
 }
 
 void
-explicit_resistivity_source_update(
+explicit_resistive_layer_source_update(
   const gkyl_moment_em_coupling *mom_em, double t_curr, const double dt, double *em,
   const double *sigma
 )

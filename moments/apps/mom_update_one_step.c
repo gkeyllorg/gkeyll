@@ -1,23 +1,23 @@
 #include <gkyl_moment_priv.h>
 
-// Time step of the wave-propagation scheme. With S the sources and H_d the sweep of direction d, a
-// step of size dt with more than one direction is
+// Time step of the wave-propagation scheme. With S the sources and H_d the sweep along direction
+// d, a step of size dt over n > 1 directions is
 //
-//   S(dt/2) H_1(dt/2) ... H_n(dt/2) H_n(dt/2) ... H_1(dt/2) S(dt/2)   (GKYL_MOMENT_SOURCE_OUTER),
-//   H_1(dt/2) ... H_n(dt/2) S(dt) H_n(dt/2) ... H_1(dt/2)             (GKYL_MOMENT_SOURCE_MIDDLE),
+//   S(dt/2) H_1(dt/2) ... H_n(dt/2) H_n(dt/2) ... H_1(dt/2) S(dt/2)   (GKYL_MOMENT_SOURCE_OUTER)
+//   H_1(dt/2) ... H_n(dt/2) S(dt) H_n(dt/2) ... H_1(dt/2)             (GKYL_MOMENT_SOURCE_MIDDLE)
 //
-// the same read forwards and backwards, and hence of second order in dt for operators that do not
-// commute if every one of them is. A sequence that always runs through the directions in the same
-// order, H_1(dt) ... H_n(dt), leaves an error of first order in the splitting. On a uniform grid it
-// is small for most solutions, but of one sign in every step. On a mapped grid the sweep of a
-// direction advances a cell by the difference of the fluxes of its two faces of that direction,
-// which does not vanish for a uniform state (only the sum over the directions does), and the error
-// is that of a scheme of first order. With a single direction the first of the two is
-// S(dt/2) H_1(dt) S(dt/2).
+// Both sequences are symmetric in time, which makes the splitting second order in dt for
+// second-order operators that do not commute. A step that sweeps the directions in one fixed
+// order, H_1(dt) ... H_n(dt), has a first-order splitting error. On a mapped grid, the flux
+// difference of the two faces of a cell for a uniform state vanishes in the sum over the
+// directions. A single sweep therefore changes a uniform state, and the fixed order reduces the
+// scheme to first order.
 //
-// The sweeps limit the step: with two in each direction each takes half of it, so a step may be
-// twice as long as the time step of a sweep and costs as many sweeps per unit time as with whole
-// sweeps.
+// With one direction, the first sequence is S(dt/2) H_1(dt) S(dt/2).
+//
+// Each sweep of a step over n > 1 directions advances dt/2, so the CFL limit of a sweep allows a
+// step of twice the time step of a sweep. The number of sweeps per unit time equals that of a
+// step with one sweep of dt per direction.
 
 struct gkyl_wave_prop_status
 moment_wave_prop_sweeps(
@@ -37,7 +37,7 @@ moment_wave_prop_sweeps(
       slvr[sweep->dir], tcurr, app->sweep_dt_frac * dt, &app->local, mask, f[sweep->in], fout
     );
 
-    // a sweep suggests its own time step
+    // Convert the time step the sweep suggests to that of a step.
     double dt_suggested = sweep_stat.dt_suggested / app->sweep_dt_frac;
     if (!sweep_stat.success) {
       return (struct gkyl_wave_prop_status){.success = 0, .dt_suggested = dt_suggested};
@@ -59,9 +59,17 @@ moment_wave_prop_sweeps(
   return stat;
 }
 
-// Sources over a part of a step dt that starts at tcurr. The second half takes them in the opposite
-// order of the first, and a whole step in the order of the second half and then that of the first,
-// with one update of the coupling of the fluids with the field in between.
+/**
+ * Apply the sources over a part of a step. The second half applies them in the reverse order of
+ * the first half. A whole step applies them in the order of the second half and then in that of
+ * the first half, with one update of the fluid-field coupling in between.
+ *
+ * @param app Moment app.
+ * @param part Part of the step to cover.
+ * @param tcurr Time at the start of the step.
+ * @param dt Size of the step.
+ * @return Status of the update, with the suggested time step.
+ */
 static struct gkyl_update_status
 moment_source_update(gkyl_moment_app *app, enum gkyl_moment_step_part part, double tcurr, double dt)
 {
@@ -86,7 +94,15 @@ moment_source_update(gkyl_moment_app *app, enum gkyl_moment_step_part part, doub
   return status;
 }
 
-// Hyperbolic update of the field and of the species over a part of a step dt that starts at tcurr.
+/**
+ * Update the field and the species by the sweeps of a part of a step.
+ *
+ * @param app Moment app.
+ * @param part Part of the step to cover.
+ * @param tcurr Time at the start of the step.
+ * @param dt Size of the step.
+ * @return Status of the update, with the suggested time step.
+ */
 static struct gkyl_update_status
 moment_hyperbolic_update(
   gkyl_moment_app *app, enum gkyl_moment_step_part part, double tcurr, double dt
@@ -117,7 +133,11 @@ moment_hyperbolic_update(
   return (struct gkyl_update_status){.success = true, .dt_suggested = dt_suggested};
 }
 
-// Copies of the solution at the start of a step, and back.
+/**
+ * Save the solution at the start of a step.
+ *
+ * @param app Moment app.
+ */
 static void
 moment_save_solution(gkyl_moment_app *app)
 {
@@ -129,6 +149,11 @@ moment_save_solution(gkyl_moment_app *app)
   }
 }
 
+/**
+ * Restore the solution saved by moment_save_solution.
+ *
+ * @param app Moment app.
+ */
 static void
 moment_restore_solution(gkyl_moment_app *app)
 {
@@ -142,12 +167,20 @@ moment_restore_solution(gkyl_moment_app *app)
   }
 }
 
-// Attempt a step of size dt on the solution in f[0]. If one of its parts allows only a smaller step,
-// the status is that of a failure, with that step suggested, and f[0] holds no solution.
+/**
+ * Attempt a step on the solution in f[0]. The attempt fails if one of its parts needs a smaller
+ * time step. The status then carries that time step, and f[0] holds no solution.
+ *
+ * @param app Moment app.
+ * @param tcurr Time at the start of the step.
+ * @param dt Size of the step.
+ * @return Status of the attempt, with the suggested time step.
+ */
 static struct gkyl_update_status
 moment_attempt_step(gkyl_moment_app *app, double tcurr, double dt)
 {
-  // The parts of the step, in order.
+  // A step has three parts: the outer operator over the first half, the middle operator over the
+  // whole step and the outer operator over the second half.
   enum { NUM_PARTS = 3 };
   bool is_source_outer = app->source_split == GKYL_MOMENT_SOURCE_OUTER;
   double dt_suggested = DBL_MAX;
@@ -171,7 +204,7 @@ moment_attempt_step(gkyl_moment_app *app, double tcurr, double dt)
 struct gkyl_update_status
 moment_update_one_step(gkyl_moment_app *app, double dt0)
 {
-  // in case the step has to be taken again
+  // Save the solution in case the step fails.
   moment_save_solution(app);
 
   double dt = dt0;
@@ -183,8 +216,8 @@ moment_update_one_step(gkyl_moment_app *app, double dt0)
     s = moment_attempt_step(app, app->tcurr, dt);
   }
 
-  // A solution with nans on any rank is a failure of the update: go back to the last solution, so
-  // that it can be written out. The check reads the arrays on the host.
+  // A solution with nans on any rank fails the step. We restore the last solution so that the
+  // app can write it out. The check reads the host arrays and does not run on GPUs.
   double has_nans = 0.0, has_nans_global = 0.0;
   for (int i = 0; i < app->num_species && !app->use_gpu; ++i) {
     has_nans = check_for_nans(app->species[i].f[0], app->local) ? 1.0 : has_nans;

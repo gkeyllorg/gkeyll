@@ -428,7 +428,13 @@ wave_roe(
   return proj_onto_euler_eigvect(eqn, delta, avg, waves, s);
 }
 
-// Flux of a state in the local frame of a face (wv_flux_t).
+/**
+ * Compute the flux of a state in the local frame of a face (wv_flux_t).
+ *
+ * @param eqn Base equation object.
+ * @param qlocal State in the local frame.
+ * @param flux On output, flux in the local frame.
+ */
 GKYL_CU_DH static void
 euler_local_flux(const struct gkyl_wv_eqn *eqn, const double *qlocal, double *flux)
 {
@@ -436,9 +442,18 @@ euler_local_flux(const struct gkyl_wv_eqn *eqn, const double *qlocal, double *fl
   gkyl_euler_flux(euler->gas_gamma, qlocal, flux);
 }
 
-// Parts of a vector in the characteristic fields of a state (wv_char_parts_t): the waves of the
-// Roe linearization at the state itself, which are the projections of the vector on the
-// eigenvectors of the flux Jacobian at the state (three parts: the two sound fields, and the entropy and shear fields lumped into one).
+/**
+ * Split a vector into its parts in the characteristic fields of a state (wv_char_parts_t). The
+ * parts are the waves of the Roe solver for the jump vlocal between two copies of the state,
+ * which projects the vector on the eigenvectors of the flux Jacobian at the state.
+ * There are three parts: the two sound fields, and the entropy and shear fields merged.
+ *
+ * @param eqn Base equation object.
+ * @param qlocal State in the local frame.
+ * @param vlocal Vector to split, in the local frame.
+ * @param parts On output, parts of the vector.
+ * @param speeds On output, speeds of the fields.
+ */
 GKYL_CU_DH static void
 euler_char_parts(
   const struct gkyl_wv_eqn *eqn, const double *qlocal, const double *vlocal, double *parts,

@@ -94,9 +94,9 @@ moment_coupling_init(const struct gkyl_moment_app *app, struct moment_coupling *
     }
   }
 
-  src_inp.has_resistivity_sources = false;
-  if (app->field.has_app_resistivity) {
-    src_inp.has_resistivity_sources = true;
+  src_inp.has_resistive_layer_sources = false;
+  if (app->field.has_resistive_layer) {
+    src_inp.has_resistive_layer_sources = true;
   }
 
   src_inp.has_reactive_sources = false;
@@ -404,7 +404,7 @@ moment_coupling_update(
     );
   } else {
     gkyl_moment_em_coupling_implicit_advance(
-      src->slvr, tcurr, dt, &app->local, fluids, app_accels, pr_rhs_const, app->field.resistivity,
+      src->slvr, tcurr, dt, &app->local, fluids, app_accels, pr_rhs_const, app->field.conductivity,
       em, app->field.app_current, app->field.ext_em, nT_sources
     );
   }

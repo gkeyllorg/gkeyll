@@ -1,5 +1,5 @@
 // Tests of the wave-propagation updater (gkyl_wave_prop) for the Euler equations on a periodic 2D
-// grid, on the host and, when built with CUDA, on the device against the host.
+// grid. A CUDA build adds tests that compare the device update with the host update.
 
 #include <acutest.h>
 
@@ -18,37 +18,44 @@
 #include <gkyl_wave_prop.h>
 #include <gkyl_wv_euler.h>
 
-// Grid of the unit square with a map (0 for none), periodic in both directions, with the state of
-// the Euler equations on it and the updaters of the two directions, on the host or on the device.
+// Test problem: the unit square with an optional map, the Euler state on it and one updater per
+// direction, on the host or on the device.
 struct wp_prob {
   bool use_gpu;
   struct gkyl_rect_grid grid;
-  struct gkyl_range range, range_ext; // Cells, and cells with ghost cells.
+  struct gkyl_range range, range_ext; // cells, and cells with ghost cells
   struct gkyl_rect_decomp *decomp;
   struct gkyl_comm *comm;
   struct gkyl_wv_eqn *euler;
   struct gkyl_wave_geom *geom, *geom_host;
   gkyl_wave_prop *slvr[2];
-  struct gkyl_array *q, *qnew, *phi; // State, updated state and mask (host or device).
-  struct gkyl_array *q_host; // State on the host.
+  struct gkyl_array *q, *qnew, *phi; // state, updated state and mask (host or device)
+  struct gkyl_array *q_host; // state on the host
 };
 
-// Inputs of a problem.
+// Inputs of a test problem.
 struct wp_prob_inp {
   bool use_gpu;
   int cells[2];
-  evalf_t mapc2p;
+  evalf_t mapc2p; // map (0 for a uniform grid)
   enum gkyl_wv_euler_rp rp_type;
-  bool is_geom_varying; // Value of the flag of the updaters.
-  bool is_physical_edge; // Whether the edges of x are physical boundaries (not periodic).
-  bool is_wall_edge; // Whether they are walls: the ghost cells hold the mirror image of the cells.
+  bool is_geom_varying; // flag passed to the updaters
+  bool is_physical_edge; // the x edges are physical boundaries (default: periodic)
+  bool is_wall_edge; // the x edges are walls, with the mirror image of the cells in the ghost cells
   bool check_inv_domain;
-  bool no_comm; // Give the updaters neither their ranges nor a communicator.
-  // State of the cell idx with center xc.
+  bool no_comm; // create the updaters without ranges and without a communicator
+  // function that sets the state of the cell idx with center xc
   void (*state)(double gas_gamma, const int *idx, const double *xc, double *q);
 };
 
-// Map with waves, periodic in both directions: the geometry of the cells is periodic.
+/**
+ * Map with wavy grid lines, periodic in both directions.
+ *
+ * @param t Time (unused).
+ * @param zc Computational coordinates.
+ * @param xp On output, physical coordinates.
+ * @param ctx Context (unused).
+ */
 static void
 wavy_mapc2p(double t, const double *zc, double *xp, void *ctx)
 {
@@ -57,8 +64,14 @@ wavy_mapc2p(double t, const double *zc, double *xp, void *ctx)
   xp[1] = zc[1] + 0.8 * w;
 }
 
-// Maps of the tests of the physical boundaries: the same on the unit square, and another one
-// beyond the edges of x.
+/**
+ * Map of the physical-boundary tests, with a shear along y that varies with x.
+ *
+ * @param t Time (unused).
+ * @param zc Computational coordinates.
+ * @param xp On output, physical coordinates.
+ * @param ctx Context (unused).
+ */
 static void
 sheared_mapc2p(double t, const double *zc, double *xp, void *ctx)
 {
@@ -66,6 +79,14 @@ sheared_mapc2p(double t, const double *zc, double *xp, void *ctx)
   xp[1] = zc[1] * (1.0 + 0.2 * sin(2.0 * M_PI * zc[0]));
 }
 
+/**
+ * Map that equals sheared_mapc2p on the unit square and differs from it beyond the x edges.
+ *
+ * @param t Time (unused).
+ * @param zc Computational coordinates.
+ * @param xp On output, physical coordinates.
+ * @param ctx Context (unused).
+ */
 static void
 sheared_mapc2p_beyond(double t, const double *zc, double *xp, void *ctx)
 {
@@ -74,7 +95,14 @@ sheared_mapc2p_beyond(double t, const double *zc, double *xp, void *ctx)
   xp[1] = zc[1] * (1.0 + 0.2 * sin(2.0 * M_PI * zc[0]) + 3.0 * out * out);
 }
 
-// Smooth periodic state.
+/**
+ * Set a smooth periodic state.
+ *
+ * @param gas_gamma Adiabatic index.
+ * @param idx Index of the cell.
+ * @param xc Center of the cell.
+ * @param q On output, conserved variables of the cell.
+ */
 static void
 smooth_state(double gas_gamma, const int *idx, const double *xc, double *q)
 {
@@ -91,13 +119,20 @@ smooth_state(double gas_gamma, const int *idx, const double *xc, double *q)
   q[4] = pr / (gas_gamma - 1.0) + 0.5 * rho * (vel[0] * vel[0] + vel[1] * vel[1] + vel[2] * vel[2]);
 }
 
-// Blocks of 4 x 4 cells of states with large jumps of density, pressure and velocity, some of them
-// across the periodic edges and the corners of the grid: the scheme of second order leaves the
-// states of positive density and pressure.
+/**
+ * Set a state that is constant on blocks of 4 x 4 cells, with large jumps of density, pressure
+ * and velocity between the blocks. Some jumps lie on the periodic edges and corners of the grid.
+ * The second-order update moves cells out of the invariant domain.
+ *
+ * @param gas_gamma Adiabatic index.
+ * @param idx Index of the cell.
+ * @param xc Center of the cell.
+ * @param q On output, conserved variables of the cell.
+ */
 static void
 blocks_state(double gas_gamma, const int *idx, const double *xc, double *q)
 {
-  // Pseudo-random numbers in (0, 1) that depend only on the block.
+  // pseudo-random numbers in (0, 1), one set per block
   double r[4];
   int seed = 1 + (idx[0] - 1) / 4 + 6 * ((idx[1] - 1) / 4);
   for (int i = 0; i < 4; ++i) {
@@ -113,6 +148,14 @@ blocks_state(double gas_gamma, const int *idx, const double *xc, double *q)
   q[4] = pr / (gas_gamma - 1.0) + 0.5 * rho * (u * u + v * v);
 }
 
+/**
+ * Allocate a zeroed array on the host or on the device.
+ *
+ * @param use_gpu Allocate on the device.
+ * @param ncomp Number of components.
+ * @param size Number of cells.
+ * @return New array.
+ */
 static struct gkyl_array *
 wp_mkarr(bool use_gpu, int ncomp, long size)
 {
@@ -122,13 +165,24 @@ wp_mkarr(bool use_gpu, int ncomp, long size)
   return arr;
 }
 
-// Fill the ghost cells of the periodic directions.
+/**
+ * Fill the ghost cells of the periodic directions.
+ *
+ * @param p Test problem.
+ * @param q Array to fill.
+ */
 static void
 wp_prob_sync(const struct wp_prob *p, struct gkyl_array *q)
 {
   gkyl_comm_array_per_sync(p->comm, &p->range, &p->range_ext, 2, (int[]){0, 1}, q);
 }
 
+/**
+ * Create a test problem.
+ *
+ * @param p On output, test problem.
+ * @param inp Inputs of the problem.
+ */
 static void
 wp_prob_init(struct wp_prob *p, const struct wp_prob_inp *inp)
 {
@@ -190,8 +244,8 @@ wp_prob_init(struct wp_prob *p, const struct wp_prob_inp *inp)
   }
 
   if (inp->is_wall_edge) {
-    // Mirror image of the cells in the ghost cells of x. The faces of constant x of the maps of
-    // these tests are normal to x: the image has the opposite momentum along x.
+    // Fill the x ghost cells with the mirror image of the cells. The faces of constant x of the
+    // maps of these tests are normal to x, so the image has the opposite x momentum.
     int nx = inp->cells[0];
     gkyl_range_iter_init(&iter, &p->range_ext);
     while (gkyl_range_iter_next(&iter)) {
@@ -219,8 +273,15 @@ wp_prob_init(struct wp_prob *p, const struct wp_prob_inp *inp)
   gkyl_array_copy(p->q_host, p->q);
 }
 
-// One sweep along direction d with time step dt. The state is replaced by the updated one, with
-// its periodic ghost cells, if the step succeeds.
+/**
+ * Run one sweep. On success, the updated state replaces the state, with its periodic ghost
+ * cells filled.
+ *
+ * @param p Test problem.
+ * @param d Direction of the sweep.
+ * @param dt Time step.
+ * @return Status of the updater.
+ */
 static struct gkyl_wave_prop_status
 wp_prob_sweep(struct wp_prob *p, int d, double dt)
 {
@@ -234,8 +295,15 @@ wp_prob_sweep(struct wp_prob *p, int d, double dt)
   return status;
 }
 
-// Sweeps in the order x, y, y, x with a fixed time step. Returns the number of cells whose update
-// was replaced by one of low order, over all sweeps, or -1 if the time step is too long.
+/**
+ * Run sweeps in the order x, y, y, x with a fixed time step.
+ *
+ * @param p Test problem.
+ * @param num_sweeps Number of sweeps.
+ * @param dt Time step of a sweep.
+ * @return Number of cells that took the low-order update, summed over the sweeps, or -1 if a
+ *   sweep rejects the time step.
+ */
 static long
 wp_prob_advance(struct wp_prob *p, int num_sweeps, double dt)
 {
@@ -249,6 +317,11 @@ wp_prob_advance(struct wp_prob *p, int num_sweeps, double dt)
          gkyl_wave_prop_stats(p->slvr[1]).n_bad_cells;
 }
 
+/**
+ * Release a test problem.
+ *
+ * @param p Test problem.
+ */
 static void
 wp_prob_release(struct wp_prob *p)
 {
@@ -266,8 +339,13 @@ wp_prob_release(struct wp_prob *p)
   gkyl_rect_decomp_release(p->decomp);
 }
 
-// Sums over the cells of the conserved variables times the volumes of the cells (sum), and of
-// their magnitudes (mag).
+/**
+ * Sum the conserved variables times the cell volumes over the cells.
+ *
+ * @param p Test problem.
+ * @param sum On output, sums of the five components.
+ * @param mag On output, sums of the magnitudes of the five components.
+ */
 static void
 wp_prob_sums(const struct wp_prob *p, double *sum, double *mag)
 {
@@ -286,7 +364,12 @@ wp_prob_sums(const struct wp_prob *p, double *sum, double *mag)
   }
 }
 
-// Number of cells whose state has no positive density or pressure.
+/**
+ * Count the cells whose density or pressure is not positive.
+ *
+ * @param p Test problem.
+ * @return Number of such cells.
+ */
 static long
 wp_prob_num_bad_states(const struct wp_prob *p)
 {
@@ -301,8 +384,14 @@ wp_prob_num_bad_states(const struct wp_prob *p)
   return num_bad;
 }
 
-// Largest difference of the states of the cells of two problems, over the largest magnitude of
-// the state of the first, and the number of components that differ (num_diff, if not 0).
+/**
+ * Compare the states of two problems.
+ *
+ * @param p0 First problem.
+ * @param p1 Second problem.
+ * @param num_diff On output, number of components that differ. May be NULL.
+ * @return Largest difference over the cells, divided by the largest magnitude of the state of p0.
+ */
 static double
 wp_prob_diff(const struct wp_prob *p0, const struct wp_prob *p1, long *num_diff)
 {
@@ -325,9 +414,15 @@ wp_prob_diff(const struct wp_prob *p0, const struct wp_prob *p1, long *num_diff)
   return diff / mag;
 }
 
-// The sums of the conserved variables do not change on a periodic grid when cells take the update
-// of low order, some of them next to the periodic edges: both cells of a face see the same flux,
-// and so do both copies of a face on an edge. The states end with positive density and pressure.
+/**
+ * Check conservation on a periodic grid with cells that take the low-order update, some of them
+ * next to the periodic edges. Both cells of a face see the same flux, and so do both copies of
+ * a face on a periodic edge, so the sums of the conserved variables stay the same. The final
+ * states have positive density and pressure.
+ *
+ * @param use_gpu Run on the device.
+ * @param mapc2p Map, or 0 for a uniform grid.
+ */
 static void
 periodic_conservation(bool use_gpu, evalf_t mapc2p)
 {
@@ -372,10 +467,10 @@ test_periodic_conservation_mapped(void)
   periodic_conservation(false, wavy_mapc2p);
 }
 
-// An updater that has neither its ranges nor a communicator cannot tell the cells beyond a
-// periodic edge which cells took the update of low order: the copy of a face on the other edge
-// keeps the flux of high order, and the sums change. (This is the update of the updaters before
-// they were given the periodic directions.)
+/**
+ * An updater without ranges and without a communicator cannot send its flags across a periodic
+ * edge. The copy of a face on the other edge keeps the high-order flux, and the sums change.
+ */
 static void
 test_periodic_conservation_no_comm(void)
 {
@@ -400,7 +495,9 @@ test_periodic_conservation_no_comm(void)
   wp_prob_release(&p);
 }
 
-// Without a mask array no cell is masked: the update is the one with a mask of ones, to the bit.
+/**
+ * A NULL mask gives the update of a mask of ones, bit for bit.
+ */
 static void
 test_no_mask(void)
 {
@@ -436,9 +533,10 @@ static const enum gkyl_wv_euler_rp rp_types[4] = {
   WV_EULER_RP_ROE, WV_EULER_RP_HLLC, WV_EULER_RP_HLL, WV_EULER_RP_LAX
 };
 
-// On a grid without a map the flux of the state of a cell through its two faces is the same, and
-// so are the terms of the variation of the geometry: the update with the flag of a geometry that
-// varies equals the one without it to the bit, for every Riemann solver.
+/**
+ * On a uniform grid the geometry terms are zero. The update with is_geom_varying equals the
+ * update without it, bit for bit, for each Riemann solver.
+ */
 static void
 test_geom_terms_uniform_geometry(void)
 {
@@ -465,11 +563,12 @@ test_geom_terms_uniform_geometry(void)
   }
 }
 
-// On a mapped grid a cell is advanced by the difference of the fluxes of its two faces: the sums
-// of the conserved variables times the volumes of the cells do not change, for every Riemann
-// solver, with the terms of the variation of the geometry in the second-order correction.
-// Without the flag of a geometry that varies the cells are advanced by the fluctuations alone,
-// and the sums change.
+/**
+ * On a mapped grid with is_geom_varying, the update of a cell is the difference of the fluxes of
+ * its two faces. The sums of the conserved variables times the cell volumes stay the same for
+ * each Riemann solver, with the geometry terms in the second-order correction. Without the flag,
+ * the fluctuations alone update the cells and the sums change.
+ */
 static void
 test_geom_terms_conservation(void)
 {
@@ -490,7 +589,7 @@ test_geom_terms_conservation(void)
       wp_prob_sums(&p, sum0, mag);
       TEST_CHECK(wp_prob_advance(&p, 4, 0.01) == 0);
       wp_prob_sums(&p, sum1, mag);
-      // Density and energy (the momentum has the same scale as the density here).
+      // density and energy (the momentum has the same scale as the density here)
       for (int m = 0; m < 5; m += 4) {
         if (v == 0) {
           TEST_CHECK(fabs(sum1[m] - sum0[m]) < 1.0e-13 * mag[m]);
@@ -507,10 +606,12 @@ test_geom_terms_conservation(void)
   }
 }
 
-// The geometry of the grid ends at the faces of its physical boundaries: with the edges of the
-// sweep as physical boundaries, two maps that are the same up to these faces and differ beyond
-// them give the same update to the bit, for every Riemann solver. Without, the geometry of the
-// ghost cells enters the terms of the variation of the geometry and the updates differ.
+/**
+ * The geometry of the grid ends at the faces of its physical boundaries. With physical
+ * boundaries at the x edges, two maps that agree up to these faces and differ beyond them give
+ * the same update, bit for bit, for each Riemann solver. With periodic x edges, the geometry of
+ * the ghost cells enters the geometry terms and the updates differ.
+ */
 static void
 test_geom_terms_physical_edge(void)
 {
@@ -548,10 +649,10 @@ test_geom_terms_physical_edge(void)
   }
 }
 
-// On a mapped grid between two walls no mass and no energy goes through the walls: their sums
-// times the volumes of the cells do not change in a sweep across the walls, for every Riemann
-// solver (the geometry of the grid ends at the walls, and their faces take no second-order
-// correction).
+/**
+ * On a mapped grid between two walls, no mass and no energy cross the walls. Their sums times
+ * the cell volumes stay the same in a sweep across the walls, for each Riemann solver.
+ */
 static void
 test_geom_terms_wall_conservation(void)
 {
@@ -584,8 +685,13 @@ test_geom_terms_wall_conservation(void)
   }
 }
 
-// A time step that is too long is refused, with a time step to take instead that has the largest
-// CFL number allowed, and no cell is updated.
+/**
+ * Check that the updater rejects a time step that is too long and suggests a smaller time step
+ * that succeeds.
+ *
+ * @param use_gpu Run on the device.
+ * @param dt_suggested On output, suggested time step of each direction.
+ */
 static void
 cfl_failure(bool use_gpu, double *dt_suggested)
 {
@@ -607,7 +713,7 @@ cfl_failure(bool use_gpu, double *dt_suggested)
     TEST_CHECK(!status.success);
     TEST_CHECK(status.dt_suggested < 0.2);
     dt_suggested[d] = status.dt_suggested;
-    // the time step suggested passes, and it is not far from the largest one that does
+    // the suggested time step succeeds
     TEST_CHECK(wp_prob_sweep(&p, d, status.dt_suggested).success);
   }
   wp_prob_release(&p);
@@ -622,8 +728,17 @@ test_cfl_failure(void)
 
 #ifdef GKYL_HAVE_CUDA
 
-// The device update gives the solution of the host update up to round-off, and the same count of
-// cells that took the update of low order.
+/**
+ * Check that the device update matches the host update up to round-off, with the same count of
+ * cells that took the low-order update, and that the device update conserves.
+ *
+ * @param mapc2p Map, or 0 for a uniform grid.
+ * @param rp_type Riemann solver.
+ * @param state Function that sets the state of a cell.
+ * @param num_sweeps Number of sweeps.
+ * @param dt Time step of a sweep.
+ * @param has_bad_cells Expect cells that take the low-order update.
+ */
 static void
 dev_matches_host(
   evalf_t mapc2p, enum gkyl_wv_euler_rp rp_type,
@@ -657,7 +772,7 @@ dev_matches_host(
   double diff = wp_prob_diff(&p[0], &p[1], 0);
   TEST_CHECK(diff < 1e-11);
   TEST_MSG("largest relative difference of host and device: %g", diff);
-  // the device update conserves (sums of the last problem, the one on the device)
+  // sum0 and sum1 hold the sums of the device problem
   for (int m = 0; m < 5; m += 4) {
     TEST_CHECK(fabs(sum1[m] - sum0[m]) < 1e-13 * mag[m]);
     TEST_MSG("device, component %d: change %g of %g", m, sum1[m] - sum0[m], mag[m]);
