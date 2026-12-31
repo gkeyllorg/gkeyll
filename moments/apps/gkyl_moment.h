@@ -192,6 +192,11 @@ struct gkyl_moment_spacetime {
   // gkyl_wv_vacuum_einstein_inp).
   double z4_kappa1;
   double z4_kappa2;
+  // Whether kappa_1 / alpha takes the place of kappa_1 (default: false).
+  bool z4_kappa1_over_lapse;
+  // Damping rate, in units of the lapse, of D_kij - d_k gamma_ij / 2 under the Z4 evolution, at the
+  // end of each step (default: 0, no damping; gkyl_vacuum_einstein_der_damp.h).
+  double z4_kappa_d;
   bool use_conformal; // Whether the equation object is that of the conformal system.
   // Riemann solver (default: HLL; HLL and Lax for either system, Roe for the plain one).
   enum gkyl_wv_vacuum_einstein_rp rp_type;

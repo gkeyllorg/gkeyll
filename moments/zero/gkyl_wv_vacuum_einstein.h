@@ -27,6 +27,9 @@ struct gkyl_wv_vacuum_einstein_inp {
   // -kappa_1 (1 + kappa_2) alpha Theta gamma_ij in that of K_ij (default 0: no damping).
   double z4_kappa1;
   double z4_kappa2;
+  // Whether kappa_1 / alpha takes the place of kappa_1 (Alic et al. 2013, Phys. Rev. D 88,
+  // 064049): the rates of the damping are then kappa_1 and do not fall with the lapse.
+  bool z4_kappa1_over_lapse;
 
   enum gkyl_wv_vacuum_einstein_rp rp_type; // Type of Riemann-solver to use.
   // Whether a solver limits the waves of the Roe flux jointly, with one factor per variable

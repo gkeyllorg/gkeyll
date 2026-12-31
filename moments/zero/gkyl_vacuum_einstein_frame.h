@@ -37,6 +37,7 @@ struct gkyl_vacuum_einstein_frame_par {
   double shift_driver_eta; // Damping rate of the shift in the Gamma-driver.
   double z4_kappa1; // Damping rate kappa_1 of the Z4 constraints (source only).
   double z4_kappa2; // Damping parameter kappa_2 of Theta (source only).
+  bool z4_kappa1_over_lapse; // Whether kappa_1 / alpha takes the place of kappa_1 (source only).
 };
 
 // Largest number of components of a state (65 under the Z4 evolution).

@@ -271,6 +271,7 @@ moment_attempt_step(gkyl_moment_app *app, double tcurr, double dt)
     }
     dt_suggested = fmin(dt_suggested, s.dt_suggested);
   }
+  app->spacetime.der_damp_update(app, &app->spacetime, tcurr + dt, dt);
 
   return (struct gkyl_update_status){.success = true, .dt_suggested = dt_suggested};
 }

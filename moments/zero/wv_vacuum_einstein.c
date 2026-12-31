@@ -920,9 +920,12 @@ vacuum_einstein_source_unexcised(const struct gkyl_wv_eqn *eqn, const double *qi
       // gamma_ij; in V_i, 2 alpha Theta A_i + 2 alpha K_li Z^l + kappa_1 alpha Z_i; and the source
       // of Theta, (alpha / 2) (R + 2 nabla_k Z^k + (tr K - 2 Theta) tr K - K_ij K^ij
       // - 2 Z^k A_k) - kappa_1 (2 + kappa_2) alpha Theta + beta^k d_k Theta less the divergence of
-      // its flux, with R = -2 d_k V(D)^k + D_k^rt Gamma^k_rt - D_kr^r D^kt_t.
+      // its flux, with R = -2 d_k V(D)^k + D_k^rt Gamma^k_rt - D_kr^r D^kt_t. With
+      // z4_kappa1_over_lapse, kappa_1 / alpha takes the place of kappa_1.
       double theta = qin[64];
-      double kappa1 = vacuum_einstein->par.z4_kappa1, kappa2 = vacuum_einstein->par.z4_kappa2;
+      double kappa2 = vacuum_einstein->par.z4_kappa2;
+      double damp_rate =
+        vacuum_einstein->par.z4_kappa1 * (vacuum_einstein->par.z4_kappa1_over_lapse ? 1.0 : lapse);
 
       double z4_vect[3], z4_vect_raised[3];
       for (int i = 0; i < 3; i++) {
@@ -944,7 +947,7 @@ vacuum_einstein_source_unexcised(const struct gkyl_wv_eqn *eqn, const double *qi
       for (int i = 0; i < 3; i++) {
         for (int j = 0; j < 3; j++) {
           double z4_source = -2.0 * lapse * theta * extrinsic_curvature[i][j] -
-                             (kappa1 * (1.0 + kappa2) * lapse * theta * spatial_metric[i][j]);
+                             (damp_rate * (1.0 + kappa2) * theta * spatial_metric[i][j]);
           for (int k = 0; k < 3; k++) {
             z4_source -= 2.0 * lapse * spatial_christoffel[k][i][j] * z4_vect[k];
           }
@@ -953,7 +956,7 @@ vacuum_einstein_source_unexcised(const struct gkyl_wv_eqn *eqn, const double *qi
       }
 
       for (int i = 0; i < 3; i++) {
-        double z4_source = (2.0 * lapse * theta * lapse_der[i]) + (kappa1 * lapse * z4_vect[i]);
+        double z4_source = (2.0 * lapse * theta * lapse_der[i]) + (damp_rate * z4_vect[i]);
         for (int l = 0; l < 3; l++) {
           z4_source += 2.0 * lapse * extrinsic_curvature[l][i] * z4_vect_raised[l];
         }
@@ -1001,7 +1004,7 @@ vacuum_einstein_source_unexcised(const struct gkyl_wv_eqn *eqn, const double *qi
         (0.5 * lapse *
          (((extrinsic_curvature_trace - 2.0 * theta) * extrinsic_curvature_trace) -
           extrinsic_curvature_sq)) -
-        (2.0 * shift_vect_der_trace * theta) - (kappa1 * (2.0 + kappa2) * lapse * theta);
+        (2.0 * shift_vect_der_trace * theta) - (damp_rate * (2.0 + kappa2) * theta);
       for (int k = 0; k < 3; k++) {
         theta_source += lapse * lapse_der[k] * aux_vect_raised[k];
         theta_source -= lapse * z4_vect_raised[k] * lapse_der[k];
@@ -1171,6 +1174,7 @@ gkyl_wv_vacuum_einstein_inew(const struct gkyl_wv_vacuum_einstein_inp *inp)
   vacuum_einstein->par.shift_driver_eta = inp->shift_driver_eta;
   vacuum_einstein->par.z4_kappa1 = inp->z4_kappa1;
   vacuum_einstein->par.z4_kappa2 = inp->z4_kappa2;
+  vacuum_einstein->par.z4_kappa1_over_lapse = inp->z4_kappa1_over_lapse;
   vacuum_einstein->eqn.num_equations =
     gkyl_vacuum_einstein_frame_num_equations(&vacuum_einstein->par);
 

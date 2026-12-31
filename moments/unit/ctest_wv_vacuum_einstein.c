@@ -2781,6 +2781,69 @@ test_vacuum_einstein_sweep_corr()
 }
 
 void
+test_vacuum_einstein_z4_damping()
+{
+  // The source of the Z4 evolution at a Kerr-Schild state (mass 0.5, spin 0.6) perturbed by 1%, so
+  // that Z_i is not zero, with Theta = 0.03. The damping, the source less that without damping, is
+  // -kappa_1 (1 + kappa_2) alpha Theta gamma_ij in K_ij, kappa_1 alpha Z_i in V_i and -kappa_1 (2 +
+  // kappa_2) alpha Theta in Theta; with z4_kappa1_over_lapse the factor alpha is absent.
+  double kappa1 = 0.7, kappa2 = -0.2, theta = 0.03;
+  struct gkyl_gr_spacetime *spacetime = gkyl_gr_blackhole_new(false, 0.5, 0.6, 0.0, 0.0, 0.0);
+  double q[65], xp[3] = {1.3, 0.9, 0.7};
+  gkyl_wv_vacuum_einstein_state_from_spacetime(spacetime, 0.0, xp, q);
+  for (int i = 0; i < 64; i++) {
+    q[i] *= 1.0 + (1.0e-2 * sin(i + 1.0));
+  }
+  q[64] = theta;
+
+  double inv_metric[3][3], z4_vect[3];
+  gkyl_vacuum_einstein_frame_inv_spatial_metric(q, inv_metric);
+  for (int i = 0; i < 3; i++) {
+    z4_vect[i] = -q[49 + i];
+    for (int r = 0; r < 3; r++) {
+      for (int s = 0; s < 3; s++) {
+        z4_vect[i] +=
+          inv_metric[r][s] * (q[19 + (9 * i) + (3 * r) + s] - q[19 + (9 * s) + (3 * r) + i]);
+      }
+    }
+  }
+
+  struct gkyl_wv_vacuum_einstein_inp inp = {
+    .spacetime_slicing = GKYL_1PLUSLOG_SLICING,
+    .spacetime_evolution = GKYL_Z4_EVOLUTION,
+  };
+  double sout0[65];
+  struct gkyl_wv_eqn *eqn0 = gkyl_wv_vacuum_einstein_inew(&inp);
+  eqn0->source_func(eqn0, q, sout0);
+  gkyl_wv_eqn_release(eqn0);
+
+  for (int n = 0; n < 2; n++) {
+    inp.z4_kappa1 = kappa1;
+    inp.z4_kappa2 = kappa2;
+    inp.z4_kappa1_over_lapse = n == 1;
+    double sout[65], rate = kappa1 * (n == 1 ? 1.0 : q[9]);
+    struct gkyl_wv_eqn *eqn = gkyl_wv_vacuum_einstein_inew(&inp);
+    eqn->source_func(eqn, q, sout);
+    gkyl_wv_eqn_release(eqn);
+    for (int i = 0; i < 65; i++) {
+      double expected = 0.0;
+      if (i >= 10 && i < 19) {
+        expected = -rate * (1.0 + kappa2) * theta * q[i - 10];
+      } else if (i >= 49 && i < 52) {
+        expected = rate * z4_vect[i - 49];
+      } else if (i == 64) {
+        expected = -rate * (2.0 + kappa2) * theta;
+      }
+      TEST_CHECK(fabs(sout[i] - sout0[i] - expected) < 1.0e-14 * fmax(1.0, fabs(sout0[i])));
+      TEST_MSG(
+        "over the lapse %d, component %d: %.17g, expected %.17g", n, i, sout[i] - sout0[i], expected
+      );
+    }
+  }
+  gkyl_gr_spacetime_release(spacetime);
+}
+
+void
 test_vacuum_einstein_source_step()
 {
   // The checked source step of the equation object (1+log slicing, threshold 0.3) on four states:
@@ -2965,6 +3028,7 @@ TEST_LIST = {
   {"vacuum_einstein_flux_jac_vec", test_vacuum_einstein_flux_jac_vec},
   {"vacuum_einstein_wall", test_vacuum_einstein_wall},
   {"vacuum_einstein_sweep_corr", test_vacuum_einstein_sweep_corr},
+  {"vacuum_einstein_z4_damping", test_vacuum_einstein_z4_damping},
   {"vacuum_einstein_source_step", test_vacuum_einstein_source_step},
   {"vacuum_einstein_excised_states", test_vacuum_einstein_excised_states},
   {NULL, NULL}

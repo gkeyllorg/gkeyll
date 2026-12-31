@@ -1922,6 +1922,8 @@ static const char *const moment_spacetime_einstein_keys[] = {
   "shiftDriverEta",
   "z4Kappa1",
   "z4Kappa2",
+  "z4Kappa1OverLapse",
+  "z4KappaD",
   "useConformal",
   "rpType",
   0
@@ -1931,12 +1933,13 @@ static const char *const moment_spacetime_einstein_keys[] = {
 // gkyl_lw_spacetime_new. With evolve true, the evolved spacetime: { evolve = true,
 // excisionThreshold = 0.0, spacetimeSlicing = G0.SpacetimeSlicing.Geodesic, spacetimeEvolution =
 // G0.SpacetimeEvolution.Ricci, shiftCondition = G0.SpacetimeShiftCondition.Held, shiftDriverC =
-// 0.375, shiftDriverEta = 0.0, z4Kappa1 = 0.0, z4Kappa2 = 0.0, useConformal = false, rpType =
-// "hll", init = <function> or metric =
-// <metric>, limiter = G0.WaveLimiter.MonotonizedCentered, forceLowOrderFlux = false, excision =
-// false, bcx, bcy, bcz }, where rpType is one of "hll", "lax" or "roe", spacetimeEvolution is one of
-// Ricci, Einstein or Z4 (65 components, Theta last; z4Kappa1 and z4Kappa2 damp its constraints),
-// shiftDriverC is the square c of
+// 0.375, shiftDriverEta = 0.0, z4Kappa1 = 0.0, z4Kappa2 = 0.0, z4Kappa1OverLapse = false, z4KappaD
+// = 0.0, useConformal = false, rpType = "hll", init = <function> or metric = <metric>, limiter =
+// G0.WaveLimiter.MonotonizedCentered, forceLowOrderFlux = false, excision = false, bcx, bcy, bcz },
+// where rpType is one of "hll", "lax" or "roe", spacetimeEvolution is one of Ricci, Einstein or Z4
+// (65 components, Theta last; z4Kappa1 and z4Kappa2 damp its constraints, with z4Kappa1 over the
+// lapse in place of z4Kappa1 if z4Kappa1OverLapse, and z4KappaD damps the constraint of the
+// derivatives of the metric), shiftDriverC is the square c of
 // the ratio of the shift speed to the gauge speed (the coefficient of the Gamma-driver is
 // c f(alpha) alpha^2, f the slicing function), and bcx, bcy, bcz take the species boundary
 // conditions but the no-slip wall and, for the plain system, G0.SpeciesBc.bcRadiative (three
@@ -1964,6 +1967,7 @@ moment_spacetime_lw_new(lua_State *L)
       return luaL_error(
         L, "Spacetime: the Einstein equations (\"excisionThreshold\", \"spacetimeSlicing\", "
            "\"spacetimeEvolution\", \"shiftCondition\", \"shiftDriverC\", \"shiftDriverEta\", "
+           "\"z4Kappa1\", \"z4Kappa2\", \"z4Kappa1OverLapse\", \"z4KappaD\", "
            "\"useConformal\", \"rpType\") and the \"init\" function are those of an evolved "
            "spacetime (evolve = true)!"
       );
@@ -1983,6 +1987,8 @@ moment_spacetime_lw_new(lua_State *L)
   mom_spacetime.shift_driver_eta = glua_tbl_get_number(L, "shiftDriverEta", 0.0);
   mom_spacetime.z4_kappa1 = glua_tbl_get_number(L, "z4Kappa1", 0.0);
   mom_spacetime.z4_kappa2 = glua_tbl_get_number(L, "z4Kappa2", 0.0);
+  mom_spacetime.z4_kappa1_over_lapse = glua_tbl_get_bool(L, "z4Kappa1OverLapse", false);
+  mom_spacetime.z4_kappa_d = glua_tbl_get_number(L, "z4KappaD", 0.0);
   mom_spacetime.use_conformal = glua_tbl_get_bool(L, "useConformal", false);
   const char *rp_str = glua_tbl_get_string(L, "rpType", "hll");
   mom_spacetime.rp_type =

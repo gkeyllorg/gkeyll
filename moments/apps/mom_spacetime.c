@@ -65,6 +65,7 @@ moment_spacetime_equation_new(const struct gkyl_moment_spacetime *mom_st)
     .shift_driver_eta = mom_st->shift_driver_eta,
     .z4_kappa1 = mom_st->z4_kappa1,
     .z4_kappa2 = mom_st->z4_kappa2,
+    .z4_kappa1_over_lapse = mom_st->z4_kappa1_over_lapse,
     .rp_type = mom_st->rp_type,
     .use_joint_limiter = mom_st->use_joint_limiter,
     .use_gpu = false,
@@ -104,6 +105,22 @@ moment_spacetime_check_evolved(
   if (mom_st->use_conformal && mom_st->spacetime_evolution == GKYL_Z4_EVOLUTION) {
     gkyl_exit("moment_spacetime: the conformal system takes the Ricci or Einstein evolution "
               "(deferred, not fundamental: Z4).");
+  }
+  // The damping of the constraints is that of the Z4 evolution.
+  bool has_damping = mom_st->z4_kappa1 != 0.0 || mom_st->z4_kappa2 != 0.0 ||
+                     mom_st->z4_kappa1_over_lapse || mom_st->z4_kappa_d != 0.0;
+  if (has_damping && mom_st->spacetime_evolution != GKYL_Z4_EVOLUTION) {
+    gkyl_exit("moment_spacetime: the damping of the constraints (z4_kappa1, z4_kappa2, "
+              "z4_kappa1_over_lapse, z4_kappa_d) takes the Z4 evolution.");
+  }
+  // Fundamental: the one-sided difference of the metric at a physical boundary takes three cells.
+  for (int d = 0; d < mom->ndim; ++d) {
+    bool has_physical_edge = app->topology[d].lower == GKYL_TOPOLOGY_PHYSICAL ||
+                             app->topology[d].upper == GKYL_TOPOLOGY_PHYSICAL;
+    if (mom_st->z4_kappa_d != 0.0 && has_physical_edge && mom->cells[d] < 3) {
+      gkyl_exit("moment_spacetime: the damping z4_kappa_d takes at least three cells in a "
+                "direction with a physical edge.");
+    }
   }
   // Deferred, not fundamental: the characteristic decomposition of the conformal system.
   if (mom_st->use_conformal && mom_st->rp_type == WV_VACUUM_EINSTEIN_RP_ROE) {
@@ -211,6 +228,25 @@ moment_spacetime_bc_new(
   return gkyl_wv_apply_bc_new(&app->grid, eqn, app->geom, dir, edge, nghost, bc_func, bc_ctx);
 }
 
+// Update of the state by the damping of the constraint of the derivatives of the metric.
+static void
+moment_spacetime_der_damp_update(
+  gkyl_moment_app *app, const struct moment_spacetime *st, double tout, double dt
+)
+{
+  struct timespec wst = gkyl_wall_clock();
+  gkyl_vacuum_einstein_der_damp_advance(st->der_damp, dt, st->fcurr);
+  app->stat.sources_tm += gkyl_time_diff_now_sec(wst);
+  moment_spacetime_apply_bc(app, tout, st, st->fcurr);
+}
+
+static void
+moment_spacetime_der_damp_update_none(
+  gkyl_moment_app *app, const struct moment_spacetime *st, double tout, double dt
+)
+{
+}
+
 // initialize spacetime
 void
 moment_spacetime_init(
@@ -221,17 +257,20 @@ moment_spacetime_init(
   st->ndim = mom->ndim;
   st->evolve = mom_st->evolve;
   st->use_excision = mom_st->use_excision;
+  st->der_damp = 0;
+  st->der_damp_update = moment_spacetime_der_damp_update_none;
 
   if (!st->evolve) {
     bool has_equation = mom_st->excision_threshold != 0.0 || mom_st->spacetime_slicing ||
                         mom_st->spacetime_evolution || mom_st->shift_condition ||
                         mom_st->shift_driver_c != 0.0 || mom_st->shift_driver_eta != 0.0 ||
                         mom_st->z4_kappa1 != 0.0 || mom_st->z4_kappa2 != 0.0 ||
+                        mom_st->z4_kappa1_over_lapse || mom_st->z4_kappa_d != 0.0 ||
                         mom_st->use_conformal || mom_st->rp_type || mom_st->use_joint_limiter;
     if (has_equation || mom_st->init || mom_st->proj_id != GKYL_PROJ_FUNC) {
       gkyl_exit("moment_spacetime: the equation object (excision_threshold, spacetime_slicing, "
                 "spacetime_evolution, shift_condition, shift_driver_c, shift_driver_eta, "
-                "z4_kappa1, z4_kappa2, "
+                "z4_kappa1, z4_kappa2, z4_kappa1_over_lapse, z4_kappa_d, "
                 "use_conformal, rp_type, use_joint_limiter) and the initial condition of a "
                 "spacetime are those of an "
                 "evolved spacetime (spacetime.evolve).");
@@ -323,6 +362,23 @@ moment_spacetime_init(
     slvr_inp.is_physical_edge[d][0] = is_physical_lo;
     slvr_inp.is_physical_edge[d][1] = is_physical_up;
     st->slvr[d] = gkyl_wave_prop_new(&slvr_inp);
+  }
+
+  if (mom_st->z4_kappa_d != 0.0) {
+    struct gkyl_vacuum_einstein_der_damp_inp damp_inp = {
+      .grid = &app->grid,
+      .range = &app->local,
+      .range_ext = &app->local_ext,
+      .geom = app->geom,
+      .excision_threshold = mom_st->excision_threshold,
+      .kappa = mom_st->z4_kappa_d,
+    };
+    for (int d = 0; d < ndim; ++d) {
+      damp_inp.is_physical_edge[d][0] = app->topology[d].lower == GKYL_TOPOLOGY_PHYSICAL;
+      damp_inp.is_physical_edge[d][1] = app->topology[d].upper == GKYL_TOPOLOGY_PHYSICAL;
+    }
+    st->der_damp = gkyl_vacuum_einstein_der_damp_inew(&damp_inp);
+    st->der_damp_update = moment_spacetime_der_damp_update;
   }
 
   // allocate arrays
@@ -588,6 +644,9 @@ moment_spacetime_release(const struct moment_spacetime *st)
     gkyl_gr_spacetime_release(st->init_ctx.metric);
   }
   gkyl_wv_eqn_src_release(st->src);
+  if (st->der_damp) {
+    gkyl_vacuum_einstein_der_damp_release(st->der_damp);
+  }
 
   for (int d = 0; d < st->ndim; ++d) {
     if (st->lower_bc[d]) {

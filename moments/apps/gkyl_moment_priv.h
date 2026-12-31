@@ -35,6 +35,7 @@
 #include <gkyl_ten_moment_grad_closure.h>
 #include <gkyl_ten_moment_nn_closure.h>
 #include <gkyl_util.h>
+#include <gkyl_vacuum_einstein_der_damp.h>
 #include <gkyl_wave_geom.h>
 #include <gkyl_wave_prop.h>
 #include <gkyl_wv_apply_bc.h>
@@ -302,6 +303,13 @@ struct moment_spacetime {
   struct moment_spacetime_init_ctx init_ctx;
 
   gkyl_wv_eqn_src *src; // source of the equation object
+  // damping of the constraint of the derivatives of the metric (0 for none), and its update of the
+  // state over a time dt, giving a state at the time tout (it does nothing without the damping, and
+  // for a fixed spacetime)
+  gkyl_vacuum_einstein_der_damp *der_damp;
+  void (*der_damp_update)(
+    gkyl_moment_app *app, const struct moment_spacetime *st, double tout, double dt
+  );
 
   struct gkyl_array *bc_buffer; // buffer for periodic BCs
 
