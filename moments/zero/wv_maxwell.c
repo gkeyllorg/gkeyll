@@ -82,7 +82,7 @@ gkyl_wv_maxwell_new(double c, double e_fact, double b_fact, bool use_gpu)
 struct gkyl_wv_eqn *
 gkyl_wv_maxwell_inew(const struct gkyl_wv_maxwell_inp *inp)
 {
-  struct wv_maxwell *maxwell = gkyl_malloc(sizeof(struct wv_maxwell));
+  struct wv_maxwell *maxwell = gkyl_calloc(1, sizeof(struct wv_maxwell));
 
   maxwell->eqn.type = GKYL_EQN_MAXWELL;
   maxwell->eqn.num_equations = 8;
@@ -117,6 +117,9 @@ gkyl_wv_maxwell_inew(const struct gkyl_wv_maxwell_inp *inp)
   maxwell->eqn.cons_to_diag = maxwell_cons_to_diag;
 
   maxwell->eqn.source_func = maxwell_source;
+
+  maxwell->eqn.flux_func = maxwell_local_flux;
+  maxwell->eqn.char_parts_func = maxwell_char_parts;
 
   maxwell->eqn.flags = 0;
   GKYL_CLEAR_CU_ALLOC(maxwell->eqn.flags);

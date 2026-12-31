@@ -48,7 +48,7 @@ gkyl_wv_ten_moment_inew(const struct gkyl_wv_ten_moment_inp *inp)
     return gkyl_wv_ten_moment_cu_dev_inew(inp);
   }
 #endif
-  struct wv_ten_moment *ten_moment = gkyl_malloc(sizeof(struct wv_ten_moment));
+  struct wv_ten_moment *ten_moment = gkyl_calloc(1, sizeof(struct wv_ten_moment));
 
   ten_moment->k0 = k0;
   ten_moment->nu0 = nu0;
@@ -78,6 +78,9 @@ gkyl_wv_ten_moment_inew(const struct gkyl_wv_ten_moment_inp *inp)
   ten_moment->eqn.cons_to_diag = gkyl_default_cons_to_diag;
 
   ten_moment->eqn.source_func = ten_moment_source;
+
+  ten_moment->eqn.flux_func = ten_moment_local_flux;
+  ten_moment->eqn.char_parts_func = ten_moment_char_parts;
 
   ten_moment->eqn.flags = 0;
   GKYL_CLEAR_CU_ALLOC(ten_moment->eqn.flags);

@@ -28,6 +28,9 @@ wv_ten_moment_set_cu_dev_ptrs(struct wv_ten_moment *ten_moment)
   ten_moment->eqn.wall_bc_func = ten_moment_wall;
 
   ten_moment->eqn.cons_to_diag = gkyl_default_cons_to_diag;
+
+  ten_moment->eqn.flux_func = ten_moment_local_flux;
+  ten_moment->eqn.char_parts_func = ten_moment_char_parts;
 }
 
 struct gkyl_wv_eqn *
@@ -58,6 +61,10 @@ gkyl_wv_ten_moment_cu_dev_inew(const struct gkyl_wv_ten_moment_inp *inp)
   ten_moment->eqn.num_equations = 10;
   ten_moment->eqn.num_waves = 5;
   ten_moment->eqn.num_diag = 10;
+
+  // host pointers, so that the host can tell what the device object has
+  ten_moment->eqn.flux_func = ten_moment_local_flux;
+  ten_moment->eqn.char_parts_func = ten_moment_char_parts;
 
   ten_moment->eqn.flags = 0;
   GKYL_SET_CU_ALLOC(ten_moment->eqn.flags);

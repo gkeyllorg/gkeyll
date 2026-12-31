@@ -61,7 +61,9 @@ create_ctx(void)
   int Ny = 128; // Cell count (y-direction).
   double Lx = 1.0; // Domain size (x-direction).
   double Ly = 1.0; // Domain size (y-direction).
-  double cfl_frac = 0.95; // CFL coefficient.
+  // CFL coefficient. A step of the wave-propagation scheme in 2D is twice the time step of a sweep,
+  // and the source of the eight-wave scheme, which is explicit, is stable only up to the latter.
+  double cfl_frac = 0.475;
 
   double t_end = 0.5; // Final simulation time.
   int num_frames = 1; // Number of output frames.

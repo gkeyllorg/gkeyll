@@ -304,14 +304,14 @@ moment_coupling_init(const struct gkyl_moment_app *app, struct moment_coupling *
   }
 }
 
-// update sources: 'nstrang' is 0 for the first Strang step and 1 for
-// the second step
+// update sources: 'nstrang' is 0 for the first source update of a step and 1 for the second one
 struct gkyl_update_status
 moment_coupling_update(
   gkyl_moment_app *app, struct moment_coupling *src, int nstrang, double tcurr, double dt
 )
 {
-  int sidx[] = {0, app->ndim};
+  // the solution at this point of the step
+  struct gkyl_array *em = app->field.fcurr;
   struct gkyl_array *fluids[GKYL_MAX_SPECIES];
   const struct gkyl_array *app_accels[GKYL_MAX_SPECIES];
   const struct gkyl_array *pr_rhs_const[GKYL_MAX_SPECIES];
@@ -321,7 +321,7 @@ moment_coupling_update(
   struct gkyl_ten_moment_grad_closure_status stat;
 
   for (int i = 0; i < app->num_species; ++i) {
-    fluids[i] = app->species[i].f[sidx[nstrang]];
+    fluids[i] = app->species[i].fcurr;
 
     if (app->species[i].app_accel_evolve) {
       gkyl_fv_proj_advance(
@@ -334,9 +334,8 @@ moment_coupling_update(
       // Non-ideal variables are defined on an extended range with one additional "cell" in each direction.
       // This additional cell accounts for the fact that non-ideal variables are stored at cell vertices.
       stat = gkyl_ten_moment_grad_closure_advance(
-        src->grad_closure_slvr[i], &src->non_ideal_local, &app->local,
-        app->species[i].f[sidx[nstrang]], app->field.f[sidx[nstrang]], src->non_ideal_cflrate[i],
-        dt, src->non_ideal_vars[i], src->pr_rhs[i]
+        src->grad_closure_slvr[i], &src->non_ideal_local, &app->local, fluids[i], em,
+        src->non_ideal_cflrate[i], dt, src->non_ideal_vars[i], src->pr_rhs[i]
       );
 
       if (!stat.success) {
@@ -350,17 +349,16 @@ moment_coupling_update(
       // Non-ideal variables are defined on an extended range with one additional "cell" in each direction.
       // This additional cell accounts for the fact that non-ideal variables are stored at cell vertices.
       gkyl_ten_moment_nn_closure_advance(
-        src->nn_closure_slvr[i], &src->non_ideal_local, &app->local,
-        app->species[i].f[sidx[nstrang]], app->field.f[sidx[nstrang]], src->non_ideal_vars[i],
-        src->pr_rhs[i]
+        src->nn_closure_slvr[i], &src->non_ideal_local, &app->local, fluids[i], em,
+        src->non_ideal_vars[i], src->pr_rhs[i]
       );
     }
   }
 
   if (app->has_braginskii) {
     gkyl_moment_braginskii_advance(
-      src->brag_slvr, src->non_ideal_local, app->local, fluids, app->field.f[sidx[nstrang]],
-      src->non_ideal_cflrate, src->non_ideal_vars, src->pr_rhs
+      src->brag_slvr, src->non_ideal_local, app->local, fluids, em, src->non_ideal_cflrate,
+      src->non_ideal_vars, src->pr_rhs
     );
   }
 
@@ -400,14 +398,14 @@ moment_coupling_update(
 
   if (app->field.use_explicit_em_coupling) {
     gkyl_moment_em_coupling_explicit_advance(
-      src->slvr, tcurr, dt, &app->local, fluids, app_accels, pr_rhs_const,
-      app->field.f[sidx[nstrang]], app->field.app_current, app->field.app_current1,
-      app->field.app_current2, app->field.ext_em, nT_sources, app->field.app_current_proj, nstrang
+      src->slvr, tcurr, dt, &app->local, fluids, app_accels, pr_rhs_const, em,
+      app->field.app_current, app->field.app_current1, app->field.app_current2, app->field.ext_em,
+      nT_sources, app->field.app_current_proj, nstrang
     );
   } else {
     gkyl_moment_em_coupling_implicit_advance(
       src->slvr, tcurr, dt, &app->local, fluids, app_accels, pr_rhs_const, app->field.resistivity,
-      app->field.f[sidx[nstrang]], app->field.app_current, app->field.ext_em, nT_sources
+      em, app->field.app_current, app->field.ext_em, nT_sources
     );
   }
 
@@ -415,7 +413,7 @@ moment_coupling_update(
     moment_species_apply_bc(app, tcurr, &app->species[i], fluids[i]);
   }
   if (app->has_field) {
-    moment_field_apply_bc(app, tcurr, &app->field, app->field.f[sidx[nstrang]]);
+    moment_field_apply_bc(app, tcurr, &app->field, em);
   }
   return (struct gkyl_update_status){.success = true, .dt_suggested = dt_suggested};
 }

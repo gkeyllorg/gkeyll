@@ -165,14 +165,45 @@ moment_species_init(
   int ndim = mom->ndim;
   int meqn = sp->num_equations;
 
+  // Boundary conditions are applied on the host only: on the device a species must be periodic in
+  // every direction.
+  for (int d = 0; app->use_gpu && d < ndim; ++d) {
+    bool is_periodic = false;
+    for (int i = 0; i < app->num_periodic_dir; ++i) {
+      is_periodic = is_periodic || app->periodic_dirs[i] == d;
+    }
+    if (!is_periodic) {
+      fprintf(
+        stderr,
+        "*** Species '%s' is not periodic in direction %d: only periodic boundary conditions "
+        "are available on GPUs!\n",
+        sp->name, d
+      );
+      assert(false);
+    }
+  }
+
   if (sp->scheme_type == GKYL_MOMENT_WAVE_PROP) {
     // create updaters for each directional update
+    const enum gkyl_species_bc_type *edge_bcs[3] = {mom_sp->bcx, mom_sp->bcy, mom_sp->bcz};
     for (int d = 0; d < ndim; ++d) {
-      sp->slvr[d] = gkyl_wave_prop_new(&(struct gkyl_wave_prop_inp){
+      bool is_periodic = false;
+      for (int i = 0; i < app->num_periodic_dir; ++i) {
+        is_periodic = is_periodic || app->periodic_dirs[i] == d;
+      }
+      // The two edges of a wedge are the same faces, as those of a periodic direction: the other
+      // edges are physical boundaries, where the grid and its geometry end. The ghost cells of a
+      // wall hold the mirror image of the cells.
+      enum gkyl_species_bc_type bc_lo = edge_bcs[d][0], bc_up = edge_bcs[d][1];
+      bool is_physical_lo = !is_periodic && bc_lo != GKYL_SPECIES_WEDGE;
+      bool is_physical_up = !is_periodic && bc_up != GKYL_SPECIES_WEDGE;
+      struct gkyl_wave_prop_inp slvr_inp = {
         .grid = &app->grid,
         .equation = mom_sp->equation,
         .update_range = &app->local,
         .update_range_ext = &app->local_ext,
+        .num_periodic_dir = is_periodic ? 1 : 0,
+        .periodic_dirs = {d},
         .split_type = split_type,
         .limiter = limiter,
         .num_up_dirs = app->is_dir_skipped[d] ? 0 : 1,
@@ -180,10 +211,18 @@ moment_species_init(
         .check_inv_domain = true,
         .update_dirs = {d},
         .cfl = app->cfl,
+        .is_geom_varying = app->has_mapc2p,
         .geom = app->geom,
         .comm = app->comm,
         .use_gpu = app->use_gpu,
-      });
+      };
+      slvr_inp.is_physical_edge[d][0] = is_physical_lo;
+      slvr_inp.is_physical_edge[d][1] = is_physical_up;
+      slvr_inp.is_wall_edge[d][0] =
+        is_physical_lo && (bc_lo == GKYL_SPECIES_REFLECT || bc_lo == GKYL_SPECIES_NO_SLIP);
+      slvr_inp.is_wall_edge[d][1] =
+        is_physical_up && (bc_up == GKYL_SPECIES_REFLECT || bc_up == GKYL_SPECIES_NO_SLIP);
+      sp->slvr[d] = gkyl_wave_prop_new(&slvr_inp);
     }
 
     sp->fdup = mkarr(app->use_gpu, meqn, app->local_ext.volume);
@@ -283,18 +322,6 @@ moment_species_init(
         bc_upper_func = mom_sp->bcy_func[1];
       } else {
         bc_upper_func = mom_sp->bcz_func[1];
-      }
-
-      // Boundary conditions are applied on the host only: on the device a species must be
-      // periodic in every direction.
-      if (app->use_gpu) {
-        fprintf(
-          stderr,
-          "*** Species '%s' is not periodic in direction %d: only periodic boundary conditions "
-          "are available on GPUs!\n",
-          sp->name, dir
-        );
-        assert(false);
       }
 
       sp->lower_bct[dir] = bc[0];
@@ -515,44 +542,29 @@ moment_species_max_dt(const gkyl_moment_app *app, const struct moment_species *s
   return max_dt;
 }
 
-// update solution: initial solution is in sp->f[0] and updated
-// solution in sp->f[ndim]
 struct gkyl_update_status
-moment_species_update(gkyl_moment_app *app, struct moment_species *sp, double tcurr, double dt)
+moment_species_update(
+  gkyl_moment_app *app, enum gkyl_moment_step_part part, struct moment_species *sp, double tcurr,
+  double dt
+)
 {
-  int ndim = sp->ndim;
-  double dt_suggested = DBL_MAX;
-  double max_speed = 0.0;
-  struct gkyl_wave_prop_status stat;
-
-  for (int d = 0; d < ndim; ++d) {
-    stat = gkyl_wave_prop_advance(
-      sp->slvr[d], tcurr, dt, &app->local, sp->embed_mask, sp->f[d], sp->f[d + 1]
-    );
-
-    double my_max_speed = stat.max_speed;
-    max_speed = max_speed > my_max_speed ? max_speed : my_max_speed;
-
-    if (!stat.success) {
-      return (struct gkyl_update_status){.success = false, .dt_suggested = stat.dt_suggested};
-    }
-
-    dt_suggested = fmin(dt_suggested, stat.dt_suggested);
-    moment_species_apply_bc(app, tcurr, sp, sp->f[d + 1]);
+  struct gkyl_wave_prop_status stat =
+    moment_wave_prop_sweeps(app, part, tcurr, dt, sp->slvr, sp->embed_mask, sp->f, sp, 0);
+  if (!stat.success) {
+    return (struct gkyl_update_status){.success = false, .dt_suggested = stat.dt_suggested};
   }
+  sp->fcurr = sp->f[part == GKYL_MOMENT_STEP_FIRST_HALF ? app->num_sweeps / 2 : 0];
 
-  for (int d = 0; d < ndim; ++d) {
-    struct gkyl_wv_eqn *eqn = sp->equation;
-    if (eqn->type == GKYL_EQN_MHD) {
-      gkyl_wv_mhd_set_glm_ch(eqn, max_speed);
-    }
+  struct gkyl_wv_eqn *eqn = sp->equation;
+  if (eqn->type == GKYL_EQN_MHD) {
+    gkyl_wv_mhd_set_glm_ch(eqn, stat.max_speed);
   }
   if (app->update_mhd_source) {
     // app->mhd_source.slvr->glm_ch = max_speed;
     // gkyl_mhd_src_set_glm_ch(app->mhd_source.slvr, max_speed);
   }
 
-  return (struct gkyl_update_status){.success = true, .dt_suggested = dt_suggested};
+  return (struct gkyl_update_status){.success = true, .dt_suggested = stat.dt_suggested};
 }
 
 // Compute RHS of moment equations
@@ -671,14 +683,11 @@ mhd_src_init(
   src->slvr = gkyl_mhd_src_new(src_inp, &app->local_ext);
 }
 
-// update sources: 'nstrang' is 0 for the first Strang step and 1 for
-// the second step
 void
-mhd_src_update(gkyl_moment_app *app, struct mhd_src *src, int nstrang, double tcurr, double dt)
+mhd_src_update(gkyl_moment_app *app, struct mhd_src *src, double tcurr, double dt)
 {
-  int sidx[] = {0, app->ndim};
   int i = 0; // mhd has only one 'species'
-  struct gkyl_array *fluid = app->species[i].f[sidx[nstrang]];
+  struct gkyl_array *fluid = app->species[i].fcurr;
 
   if (app->species[i].app_accel_proj) {
     gkyl_fv_proj_advance(

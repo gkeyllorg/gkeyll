@@ -170,9 +170,17 @@ gkyl_moment_app_new(struct gkyl_moment *mom)
     gkyl_eval_on_nodes_release(ev_c2p);
   }
 
-  // create geometry object
-  app->geom =
-    gkyl_wave_geom_new(&app->grid, &app->local_ext, app->mapc2p, app->c2p_ctx, app->use_gpu);
+  // Create geometry object. It holds one more layer of cells than the extended range on the upper
+  // side of each direction: where the geometry of the faces varies across the cells (a mapped
+  // grid), the wave-propagation scheme takes the flux of the state of a ghost cell through both
+  // of its faces, and a cell holds the geometry of its lower faces.
+  struct gkyl_range geom_range;
+  int geom_upper[GKYL_MAX_DIM];
+  for (int d = 0; d < ndim; ++d) {
+    geom_upper[d] = app->local_ext.upper[d] + 1;
+  }
+  gkyl_range_init(&geom_range, ndim, app->local_ext.lower, geom_upper);
+  app->geom = gkyl_wave_geom_new(&app->grid, &geom_range, app->mapc2p, app->c2p_ctx, app->use_gpu);
 
   double cfl_frac = mom->cfl_frac == 0 ? 0.95 : mom->cfl_frac;
   app->cfl = 1.0 * cfl_frac;
@@ -191,6 +199,31 @@ gkyl_moment_app_new(struct gkyl_moment *mom)
   }
   for (int i = 0; i < mom->num_skip_dirs; ++i) {
     app->is_dir_skipped[mom->skip_dirs[i]] = 1;
+  }
+
+  // Sweeps of the wave-propagation update.
+  int num_up_dirs = 0, up_dirs[GKYL_MAX_CDIM] = {0};
+  for (int d = 0; d < ndim; ++d) {
+    if (!app->is_dir_skipped[d]) {
+      up_dirs[num_up_dirs] = d;
+      num_up_dirs += 1;
+    }
+  }
+  app->source_split = mom->source_split;
+  bool is_back_and_forth = num_up_dirs > 1 || app->source_split == GKYL_MOMENT_SOURCE_MIDDLE;
+  app->num_sweeps = is_back_and_forth ? 2 * num_up_dirs : num_up_dirs;
+  app->sweep_dt_frac = is_back_and_forth ? 0.5 : 1.0;
+  for (int k = 0; k < app->num_sweeps; ++k) {
+    // The clock of a direction advances only in its own sweeps, so the boundary conditions of the
+    // output of a sweep, which the next one takes, are those at the time the next one starts from:
+    // that of the step in the forward sweeps, and its middle in the backward ones.
+    bool is_forward = k < num_up_dirs, is_last = k == app->num_sweeps - 1;
+    app->sweeps[k] = (struct moment_sweep){
+      .dir = up_dirs[is_forward ? k : app->num_sweeps - 1 - k],
+      .in = is_forward ? k : app->num_sweeps - k,
+      .out = is_forward ? k + 1 : app->num_sweeps - k - 1,
+      .bc_time_frac = is_last ? 1.0 : (k < num_up_dirs - 1 ? 0.0 : 0.5),
+    };
   }
 
   app->has_field = 0;
@@ -244,6 +277,12 @@ gkyl_moment_app_new(struct gkyl_moment *mom)
     moment_coupling_init(app, &app->sources);
   }
 
+  if (app->source_split == GKYL_MOMENT_SOURCE_MIDDLE &&
+      (app->scheme_type != GKYL_MOMENT_WAVE_PROP || app->field.use_explicit_em_coupling)) {
+    gkyl_exit("gkyl_moment_app_new: source_split = GKYL_MOMENT_SOURCE_MIDDLE is for the "
+              "wave-propagation scheme with the implicit coupling of the field.");
+  }
+
   app->update_mhd_source = false;
   if (ns == 1 && mom->species[0].equation->type == GKYL_EQN_MHD) {
     app->update_mhd_source = true;
@@ -282,6 +321,11 @@ gkyl_moment_app_max_dt(gkyl_moment_app *app)
 
   if (app->has_field) {
     max_dt = fmin(max_dt, moment_field_max_dt(app, &app->field));
+  }
+
+  // The bounds of the wave-propagation solvers are those of a sweep.
+  if (app->scheme_type == GKYL_MOMENT_WAVE_PROP) {
+    max_dt /= app->sweep_dt_frac;
   }
 
   double max_dt_global;

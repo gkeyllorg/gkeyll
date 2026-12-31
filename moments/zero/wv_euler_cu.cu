@@ -54,6 +54,9 @@ wv_euler_set_cu_dev_ptrs(enum gkyl_wv_euler_rp rp_type, struct wv_euler *euler)
   euler->eqn.cons_to_diag = euler_cons_to_diag;
 
   euler->eqn.source_func = euler_source;
+
+  euler->eqn.flux_func = euler_local_flux;
+  euler->eqn.char_parts_func = euler_char_parts;
 }
 
 struct gkyl_wv_eqn *
@@ -95,6 +98,9 @@ gkyl_wv_euler_cu_dev_inew(const struct gkyl_wv_euler_inp *inp)
   }
 
   euler->eqn.fuse_check_inv_func = fuse_check_inv;
+  // host pointers, so that the host can tell what the device object has
+  euler->eqn.flux_func = euler_local_flux;
+  euler->eqn.char_parts_func = euler_char_parts;
 
   euler->eqn.flags = 0;
   GKYL_SET_CU_ALLOC(euler->eqn.flags);

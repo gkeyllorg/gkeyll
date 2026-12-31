@@ -44,22 +44,43 @@ moment_field_init(
 
   if (fld->scheme_type == GKYL_MOMENT_WAVE_PROP) {
     // create updaters for each directional update
+    const enum gkyl_field_bc_type *edge_bcs[3] = {mom_fld->bcx, mom_fld->bcy, mom_fld->bcz};
     for (int d = 0; d < ndim; ++d) {
-      fld->slvr[d] = gkyl_wave_prop_new(&(struct gkyl_wave_prop_inp){
+      bool is_periodic = false;
+      for (int i = 0; i < app->num_periodic_dir; ++i) {
+        is_periodic = is_periodic || app->periodic_dirs[i] == d;
+      }
+      // The two edges of a wedge are the same faces, as those of a periodic direction: the other
+      // edges are physical boundaries, where the grid and its geometry end. The ghost cells of a
+      // perfectly conducting or symmetry wall hold the mirror image of the cells.
+      enum gkyl_field_bc_type bc_lo = edge_bcs[d][0], bc_up = edge_bcs[d][1];
+      bool is_physical_lo = !is_periodic && bc_lo != GKYL_FIELD_WEDGE;
+      bool is_physical_up = !is_periodic && bc_up != GKYL_FIELD_WEDGE;
+      struct gkyl_wave_prop_inp slvr_inp = {
         .grid = &app->grid,
         .equation = maxwell,
         .update_range = &app->local,
         .update_range_ext = &app->local_ext,
+        .num_periodic_dir = is_periodic ? 1 : 0,
+        .periodic_dirs = {d},
         .split_type = GKYL_WAVE_QWAVE, // q-waves is fine for linear systems
         .limiter = limiter,
         .num_up_dirs = app->is_dir_skipped[d] ? 0 : 1,
         .update_dirs = {d},
         .check_inv_domain = false,
         .cfl = app->cfl,
+        .is_geom_varying = app->has_mapc2p,
         .geom = app->geom,
         .comm = app->comm,
         .use_gpu = false,
-      });
+      };
+      slvr_inp.is_physical_edge[d][0] = is_physical_lo;
+      slvr_inp.is_physical_edge[d][1] = is_physical_up;
+      slvr_inp.is_wall_edge[d][0] = is_physical_lo &&
+                                    (bc_lo == GKYL_FIELD_PEC_WALL || bc_lo == GKYL_FIELD_SYM_WALL);
+      slvr_inp.is_wall_edge[d][1] = is_physical_up &&
+                                    (bc_up == GKYL_FIELD_PEC_WALL || bc_up == GKYL_FIELD_SYM_WALL);
+      fld->slvr[d] = gkyl_wave_prop_new(&slvr_inp);
     }
 
     // allocate arrays
@@ -370,32 +391,22 @@ moment_field_max_dt(const gkyl_moment_app *app, const struct moment_field *fld)
   return max_dt;
 }
 
-// update solution: initial solution is in fld->f[0] and updated
-// solution in fld->f[ndim]
 struct gkyl_update_status
-moment_field_update(gkyl_moment_app *app, const struct moment_field *fld, double tcurr, double dt)
+moment_field_update(
+  gkyl_moment_app *app, enum gkyl_moment_step_part part, struct moment_field *fld, double tcurr,
+  double dt
+)
 {
-  int ndim = fld->ndim;
-  struct gkyl_wave_prop_status stat = {true, DBL_MAX};
-
-  if (!fld->is_static) {
-    for (int d = 0; d < ndim; ++d) {
-      // update solution
-      stat = gkyl_wave_prop_advance(
-        fld->slvr[d], tcurr, dt, &app->local, fld->embed_mask, fld->f[d], fld->f[d + 1]
-      );
-
-      if (!stat.success) {
-        return (struct gkyl_update_status){.success = false, .dt_suggested = stat.dt_suggested};
-      }
-      // apply BC
-      moment_field_apply_bc(app, tcurr, fld, fld->f[d + 1]);
-    }
-  } else {
-    // The second source half-step and final copy use f[ndim] even for static fields.
-    gkyl_array_copy(fld->f[ndim], fld->f[0]);
+  // a static field stays in f[0]
+  if (fld->is_static) {
+    return (struct gkyl_update_status){.success = true, .dt_suggested = DBL_MAX};
   }
-
+  struct gkyl_wave_prop_status stat =
+    moment_wave_prop_sweeps(app, part, tcurr, dt, fld->slvr, fld->embed_mask, fld->f, 0, fld);
+  if (!stat.success) {
+    return (struct gkyl_update_status){.success = false, .dt_suggested = stat.dt_suggested};
+  }
+  fld->fcurr = fld->f[part == GKYL_MOMENT_STEP_FIRST_HALF ? app->num_sweeps / 2 : 0];
   return (struct gkyl_update_status){.success = true, .dt_suggested = stat.dt_suggested};
 }
 
@@ -478,6 +489,7 @@ moment_field_release(const gkyl_moment_app *app, const struct moment_field *fld)
   }
 
   gkyl_array_release(fld->embed_mask);
+  gkyl_array_release(fld->resistivity);
 
   gkyl_dynvec_release(fld->integ_energy);
   gkyl_array_release(fld->bc_buffer);

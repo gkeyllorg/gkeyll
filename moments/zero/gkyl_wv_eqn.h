@@ -78,6 +78,21 @@ typedef void (*wv_cons_to_diag)(const struct gkyl_wv_eqn *eqn, const double *qin
 // Function pointer to compute the forcing/source term vector.
 typedef void (*wv_source_func_t)(const struct gkyl_wv_eqn *eqn, const double *qin, double *sout);
 
+// Function pointer to compute the flux of a state, both in the local frame of a face (per unit
+// area of the face).
+typedef void (*wv_flux_t)(const struct gkyl_wv_eqn *eqn, const double *qlocal, double *flux);
+
+// Function pointer to split a vector into its parts in the characteristic fields of the flux
+// Jacobian at a state, all in the local frame of a face, and to give the speeds of the fields.
+// There are num_equations parts of num_equations components, part p at parts + p*num_equations,
+// and num_equations speeds: each part is an eigenvector of the Jacobian with its speed as the
+// eigenvalue, and the parts add up to the vector. Fields of equal speed may be lumped into one
+// part; the parts that are not used are zero, with zero speed.
+typedef void (*wv_char_parts_t)(
+  const struct gkyl_wv_eqn *eqn, const double *qlocal, const double *vlocal, double *parts,
+  double *speeds
+);
+
 struct gkyl_wv_eqn {
   enum gkyl_eqn_type type; // Equation type
   int num_equations; // number of equations in system
@@ -108,6 +123,12 @@ struct gkyl_wv_eqn {
   wv_cons_to_diag cons_to_diag; // function for diagnostic variables
 
   wv_source_func_t source_func; // function for computing the forcing/source term vector.
+
+  // Optional (0 if the equation has none): flux of a state, and parts of a vector in the
+  // characteristic fields of a state. With both, a solver takes into account that the frame of
+  // the faces varies across the cells of a mapped grid (see is_geom_varying in gkyl_wave_prop.h).
+  wv_flux_t flux_func;
+  wv_char_parts_t char_parts_func;
 
   struct gkyl_wv_embed_geo *embed_geo; // embedded geometry object
   struct gkyl_wv_resistive_layer *resistive_layer; // resistivity profile object

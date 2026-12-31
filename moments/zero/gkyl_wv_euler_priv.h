@@ -428,6 +428,32 @@ wave_roe(
   return proj_onto_euler_eigvect(eqn, delta, avg, waves, s);
 }
 
+// Flux of a state in the local frame of a face (wv_flux_t).
+GKYL_CU_DH static void
+euler_local_flux(const struct gkyl_wv_eqn *eqn, const double *qlocal, double *flux)
+{
+  const struct wv_euler *euler = container_of(eqn, struct wv_euler, eqn);
+  gkyl_euler_flux(euler->gas_gamma, qlocal, flux);
+}
+
+// Parts of a vector in the characteristic fields of a state (wv_char_parts_t): the waves of the
+// Roe linearization at the state itself, which are the projections of the vector on the
+// eigenvectors of the flux Jacobian at the state (three parts: the two sound fields, and the entropy and shear fields lumped into one).
+GKYL_CU_DH static void
+euler_char_parts(
+  const struct gkyl_wv_eqn *eqn, const double *qlocal, const double *vlocal, double *parts,
+  double *speeds
+)
+{
+  for (int i = 0; i < 5 * 5; ++i) {
+    parts[i] = 0.0;
+  }
+  for (int i = 0; i < 5; ++i) {
+    speeds[i] = 0.0;
+  }
+  wave_roe(eqn, vlocal, qlocal, qlocal, parts, speeds);
+}
+
 GKYL_CU_DH static void
 qfluct_roe(
   const struct gkyl_wv_eqn *eqn, const double *ql, const double *qr, const double *waves,

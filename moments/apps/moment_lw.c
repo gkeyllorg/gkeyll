@@ -62,6 +62,10 @@
 static const struct gkyl_str_int_pair moment_scheme_type[] =
   {{"WaveProp", GKYL_MOMENT_WAVE_PROP}, {"MP", GKYL_MOMENT_MP}, {"KEP", GKYL_MOMENT_KEP}, {0, 0}};
 
+// Place of the sources in a step -> enum map.
+static const struct gkyl_str_int_pair moment_source_split[] =
+  {{"Outer", GKYL_MOMENT_SOURCE_OUTER}, {"Middle", GKYL_MOMENT_SOURCE_MIDDLE}, {0, 0}};
+
 // Wave limiter -> enum map.
 static const struct gkyl_str_int_pair wave_limiter[] = {
   {"NoLimiter", GKYL_NO_LIMITER},
@@ -131,6 +135,7 @@ void
 gkyl_register_moment_scheme_types(lua_State *L)
 {
   register_types(L, moment_scheme_type, "SchemeType");
+  register_types(L, moment_source_split, "SourceSplit");
 }
 
 void
@@ -5176,6 +5181,7 @@ mom_app_new(lua_State *L)
   mom.cfl_frac = glua_tbl_get_number(L, "cflFrac", 0.95);
 
   mom.scheme_type = glua_tbl_get_integer(L, "schemeType", 0);
+  mom.source_split = glua_tbl_get_integer(L, "sourceSplit", GKYL_MOMENT_SOURCE_OUTER);
 
   mom.num_periodic_dir = 0;
   if (glua_tbl_has_key(L, "periodicDirs")) {

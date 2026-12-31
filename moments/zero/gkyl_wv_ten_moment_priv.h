@@ -442,6 +442,31 @@ wave_roe(
   return fabs(u1) + sqrt(3 * p11 / p0);
 }
 
+// Flux of a state in the local frame of a face (wv_flux_t).
+GKYL_CU_DH static void
+ten_moment_local_flux(const struct gkyl_wv_eqn *eqn, const double *qlocal, double *flux)
+{
+  gkyl_ten_moment_flux(qlocal, flux);
+}
+
+// Parts of a vector in the characteristic fields of a state (wv_char_parts_t): the waves of the
+// Roe linearization at the state itself, which are the projections of the vector on the
+// eigenvectors of the flux Jacobian at the state (five parts, fields of equal speed lumped).
+GKYL_CU_DH static void
+ten_moment_char_parts(
+  const struct gkyl_wv_eqn *eqn, const double *qlocal, const double *vlocal, double *parts,
+  double *speeds
+)
+{
+  for (int i = 0; i < 10 * 10; ++i) {
+    parts[i] = 0.0;
+  }
+  for (int i = 0; i < 10; ++i) {
+    speeds[i] = 0.0;
+  }
+  wave_roe(eqn, vlocal, qlocal, qlocal, parts, speeds);
+}
+
 GKYL_CU_DH static void
 qfluct_roe(
   const struct gkyl_wv_eqn *eqn, const double *ql, const double *qr, const double *waves,

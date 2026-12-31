@@ -29,7 +29,7 @@ gkyl_wv_euler_inew(const struct gkyl_wv_euler_inp *inp)
     return gkyl_wv_euler_cu_dev_inew(inp);
   }
 #endif
-  struct wv_euler *euler = gkyl_malloc(sizeof(struct wv_euler));
+  struct wv_euler *euler = gkyl_calloc(1, sizeof(struct wv_euler));
 
   euler->eqn.type = GKYL_EQN_EULER;
   euler->eqn.num_equations = 5;
@@ -81,6 +81,9 @@ gkyl_wv_euler_inew(const struct gkyl_wv_euler_inp *inp)
   euler->eqn.cons_to_diag = euler_cons_to_diag;
 
   euler->eqn.source_func = euler_source;
+
+  euler->eqn.flux_func = euler_local_flux;
+  euler->eqn.char_parts_func = euler_char_parts;
 
   euler->eqn.flags = 0;
   GKYL_CLEAR_CU_ALLOC(euler->eqn.flags);

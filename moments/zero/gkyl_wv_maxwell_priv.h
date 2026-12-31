@@ -548,6 +548,32 @@ wave_roe(
   return c;
 }
 
+// Flux of a state in the local frame of a face (wv_flux_t).
+GKYL_CU_DH static void
+maxwell_local_flux(const struct gkyl_wv_eqn *eqn, const double *qlocal, double *flux)
+{
+  const struct wv_maxwell *maxwell = container_of(eqn, struct wv_maxwell, eqn);
+  gkyl_maxwell_flux(maxwell->c, maxwell->e_fact, maxwell->b_fact, qlocal, flux);
+}
+
+// Parts of a vector in the characteristic fields of a state (wv_char_parts_t): the waves of the
+// Roe linearization at the state itself, which are the projections of the vector on the
+// eigenvectors of the flux Jacobian at the state (six parts, the two light waves of each direction lumped).
+GKYL_CU_DH static void
+maxwell_char_parts(
+  const struct gkyl_wv_eqn *eqn, const double *qlocal, const double *vlocal, double *parts,
+  double *speeds
+)
+{
+  for (int i = 0; i < 8 * 8; ++i) {
+    parts[i] = 0.0;
+  }
+  for (int i = 0; i < 8; ++i) {
+    speeds[i] = 0.0;
+  }
+  wave_roe(eqn, vlocal, qlocal, qlocal, parts, speeds);
+}
+
 /**
 * Compute fluctuations using Roe fluxes.
 *
