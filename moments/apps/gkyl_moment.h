@@ -169,9 +169,9 @@ struct gkyl_moment_spacetime {
   // equations, updated by the wave-propagation scheme with the boundary conditions of a species
   // and the source of the equation object (source_step_func) split from the sweeps as the
   // sources of the species (source_split). An app with an evolved spacetime has no species, no
-  // field, no mapping and no excision by the metric (the equation object excises the cells whose
-  // lapse falls below excision_threshold). The members below are those of an evolved spacetime: a
-  // fixed one takes none of them.
+  // field and no excision by the metric (the equation object excises the cells whose lapse falls
+  // below excision_threshold), and no mapping with use_conformal. The members below are those of
+  // an evolved spacetime: a fixed one takes none of them.
   bool evolve;
   // Equation object of the evolved spacetime, which the app builds from the members below: the
   // first-order Bona-Masso system (gkyl_wv_vacuum_einstein.h) or, with use_conformal, its
