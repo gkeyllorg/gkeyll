@@ -2,9 +2,9 @@
 
 #include <gkyl_array.h>
 #include <gkyl_basis.h>
+#include <gkyl_dg_metric_records.h>
 #include <gkyl_range.h>
 #include <gkyl_rect_grid.h>
-#include <gkyl_vlasov_position_map.h>
 #include <gkyl_vlasov_velocity_map.h>
 
 // Object type
@@ -16,8 +16,9 @@ struct gkyl_dg_pkpm_remap_flux_surf_inp {
   const struct gkyl_basis *conf_basis; // Configuration-space basis functions (p=1 serendipity).
   const struct gkyl_basis
     *phase_basis; // Phase-space basis functions (p=1 hybrid, one velocity dimension).
-  const struct gkyl_vlasov_position_map
-    *pos_map; // Configuration-space position map (per-direction Jacobians of the cells).
+  // Records of the geometry of the configuration-space grid, with 2 nodes per direction in the
+  // volume and num_face_nodes per direction of a face (the terms of the map on the faces).
+  const struct gkyl_dg_metric_records *records;
   const struct gkyl_range *vel_range; // Velocity-space range of the velocity map.
   const struct gkyl_vlasov_velocity_map
     *vel_map; // Velocity map of the normalized velocity (the identity map on a uniform grid).
@@ -48,6 +49,12 @@ struct gkyl_dg_pkpm_remap_flux_surf_inp {
  *
  * Each cell owns its lower face in each direction, and the upper ghost cell owns the upper
  * boundary face: the fluxes, the blend and the rates of a face are stored on its owner.
+ *
+ * The blocks carry the Jacobian of the grid. At a node of a face the blocks of each side are their
+ * trace times the reciprocal of the projection of the Jacobian of that side's cell, traced to the
+ * node (rjac of struct gkyl_dg_map_face), and the fluxes of the node carry the area element of
+ * the face. The rate of a face is the largest over its nodes of the speed times the area element
+ * and the larger of the two reciprocals.
  *
  * @param inp Input parameters defined in gkyl_dg_pkpm_remap_flux_surf_inp struct.
  * @return Pointer to the updater.

@@ -122,17 +122,28 @@ setup_cells_maps(
   gkyl_array_clear(s->cfl_fluid, 0.0);
 
   s->vel_map = make_vel_map(&s->pgrid, &s->vlocal, vmap);
+  // Records of the geometry of the position map, with the nodes of the face flux.
+  struct gkyl_dg_metric_records *face_records =
+    gkyl_dg_metric_records_new(&(struct gkyl_dg_metric_records_inp){
+      .grid = &s->cgrid,
+      .conf_basis = &s->cbasis,
+      .range = &s->clocal_ext,
+      .num_surf_quad = 5,
+      .jacob_pos = s->pos_map->is_identity ? 0 : s->pos_map->jacob_pos_host,
+      .use_gpu = false,
+    });
   struct gkyl_dg_pkpm_remap_flux_surf_inp inp = {
     .phase_grid = &s->pgrid,
     .conf_basis = &s->cbasis,
     .phase_basis = &s->pbasis,
-    .pos_map = s->pos_map,
+    .records = face_records,
     .vel_range = &s->vlocal,
     .vel_map = s->vel_map,
     .num_face_nodes = 5,
     .use_gpu = false,
   };
   s->up = gkyl_dg_pkpm_remap_flux_surf_inew(&inp);
+  gkyl_dg_metric_records_release(face_records);
   s->nk = gkyl_dg_pkpm_remap_flux_surf_num_surf_basis(s->up);
   s->na = gkyl_dg_pkpm_remap_flux_surf_num_surf_basis_fluid(s->up);
   TEST_CHECK(s->nk == s->np / 2);
@@ -1667,17 +1678,28 @@ test_device_cdim(int cdim)
   };
   struct gkyl_vlasov_velocity_map *vel_map_dev =
     gkyl_vlasov_velocity_map_new(&vgrid, &s.vlocal, &vbasis, inp_vmap, false, true);
+  // Records of the geometry of the position map, with the nodes of the face flux.
+  struct gkyl_dg_metric_records *face_records =
+    gkyl_dg_metric_records_new(&(struct gkyl_dg_metric_records_inp){
+      .grid = &s.cgrid,
+      .conf_basis = &s.cbasis,
+      .range = &s.clocal_ext,
+      .num_surf_quad = 5,
+      .jacob_pos = pos_map_dev->is_identity ? 0 : pos_map_dev->jacob_pos_host,
+      .use_gpu = true,
+    });
   struct gkyl_dg_pkpm_remap_flux_surf *up_dev =
     gkyl_dg_pkpm_remap_flux_surf_inew(&(struct gkyl_dg_pkpm_remap_flux_surf_inp){
       .phase_grid = &s.pgrid,
       .conf_basis = &s.cbasis,
       .phase_basis = &s.pbasis,
-      .pos_map = pos_map_dev,
+      .records = face_records,
       .vel_range = &s.vlocal,
       .vel_map = vel_map_dev,
       .num_face_nodes = 5,
       .use_gpu = true,
     });
+  gkyl_dg_metric_records_release(face_records);
 
   struct gkyl_array *bvar = mkarr_dev(s.bvar), *fluid = mkarr_dev(s.fluid), *flow = mkarr_dev(s.u);
   struct gkyl_array *xi = mkarr_dev(s.xi), *theta = mkarr_dev(s.theta), *f = mkarr_dev(s.f);

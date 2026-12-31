@@ -15,7 +15,6 @@ dg_pkpm_remap_flux_surf_setup(
   struct gkyl_dg_pkpm_remap_flux_surf *up, const struct gkyl_dg_pkpm_remap_flux_surf_inp *inp
 )
 {
-  assert(inp->pos_map);
   assert(inp->conf_basis->poly_order == 1);
   assert(
     (inp->conf_basis->b_type == GKYL_BASIS_MODAL_SERENDIPITY ||
@@ -35,8 +34,14 @@ dg_pkpm_remap_flux_surf_setup(
   for (int d = 1; d < cdim; ++d) {
     up->num_nodes *= n_face;
   }
-  up->pos_map = gkyl_vlasov_position_map_acquire(inp->pos_map);
-  up->jacob_pos = inp->pos_map->jacob_pos;
+  // The records hold the terms of the map at the nodes of the faces of this updater (a face of a
+  // 1x grid is one node).
+  assert(inp->records && inp->records->cdim == cdim && inp->records->num_quad == 2);
+  assert(inp->records->num_surf_nodes == up->num_nodes);
+  assert(cdim == 1 || inp->records->num_surf_quad == n_face);
+  up->records = gkyl_dg_metric_records_acquire(inp->records);
+  up->face_map = inp->records->face_map;
+  up->map_stride = inp->records->map_stride;
 
   int nv = up->num_vel_cells, nn = up->num_nodes, na = up->num_trans_modes;
   // The physical edges of the velocity cells from the (continuous, piecewise-linear) velocity
@@ -243,8 +248,8 @@ gkyl_dg_pkpm_remap_flux_surf_inew(const struct gkyl_dg_pkpm_remap_flux_surf_inp 
 }
 
 // The face between the configuration cells idx_l (lower) and idx_r (upper) in direction dir. The
-// fluxes, the blend and the rates of the face are stored on idx_r. The rates take the smaller of
-// the two cells' position-map Jacobians. Every face runs the same operations: the remap flux and
+// fluxes, the blend and the rates of the face are stored on idx_r, which holds its terms of the
+// map. Every face runs the same operations: the remap flux and
 // the label-paired flux of every node, combined with the blend weight of the face.
 static void
 remap_flux_face(
@@ -262,7 +267,6 @@ remap_flux_face(
   int num_fluid = PKPM_FLUID_NUM_COMP * na;
   const int *idx[2] = {idx_l, idx_r};
   long cloc[2];
-  double jdinv[2];
   const double *bvar_s[2], *fluid_s[2], *u_s[2], *xi_s[2], *theta_s[2];
   int rem_dir[GKYL_MAX_DIM] = {0};
   for (int d = 0; d < cdim; ++d) {
@@ -270,7 +274,6 @@ remap_flux_face(
   }
   for (int s = 0; s < 2; ++s) {
     cloc[s] = gkyl_range_idx(conf_range_ext, idx[s]);
-    jdinv[s] = 1.0 / ((const double *)gkyl_array_cfetch(up->jacob_pos, cloc[s]))[2 * dir];
     bvar_s[s] = gkyl_array_cfetch(bvar, cloc[s]);
     fluid_s[s] = gkyl_array_cfetch(fluid, cloc[s]);
     u_s[s] = gkyl_array_cfetch(u, cloc[s]);
@@ -289,14 +292,17 @@ remap_flux_face(
     }
   }
 
+  const struct gkyl_dg_map_face *face_map =
+    gkyl_dg_metric_records_face_map(up->face_map, up->map_stride, nn, dir, cloc[1]);
+
   // 1. The modal block traces of both velocity columns, once per face. The stored blocks carry
-  // the velocity-space Jacobian of their velocity cell, divided out here with the position one.
+  // the velocity-space Jacobian of their velocity cell, divided out here; the Jacobian of the grid
+  // is divided out at the nodes.
   for (int k = 0; k < nv; ++k) {
     double jvinv = 1.0 / up->vel_jacob[k];
     up->trace[dir](
-      jdinv[0] * jvinv, jdinv[1] * jvinv, gkyl_array_cfetch(fin, up->column[k]),
-      gkyl_array_cfetch(fin, up->column[nv + k]), &up->block_traces[k * nflux],
-      &up->block_traces[(nv + k) * nflux]
+      jvinv, gkyl_array_cfetch(fin, up->column[k]), gkyl_array_cfetch(fin, up->column[nv + k]),
+      &up->block_traces[k * nflux], &up->block_traces[(nv + k) * nflux]
     );
   }
 
@@ -332,17 +338,26 @@ remap_flux_face(
   }
   for (int i = 0; i < nn; ++i) {
     struct pkpm_remap_flux_node *nd = &up->nodes[i];
-    const double *wpsi = &up->wpsi[i * na];
+    // The transverse modes at the node times the reciprocal of the Jacobian of each side there,
+    // and the weight of the node times the area element of the face and the transverse modes.
+    double psi_side[2][PKPM_REMAP_FLUX_MAX_TRANS_MODES], wpsi[PKPM_REMAP_FLUX_MAX_TRANS_MODES];
+    const double *psi[2] = {psi_side[0], psi_side[1]};
+    for (int a = 0; a < na; ++a) {
+      psi_side[0][a] = face_map[i].rjac[0] * up->psi[i * na + a];
+      psi_side[1][a] = face_map[i].rjac[1] * up->psi[i * na + a];
+      wpsi[a] = face_map[i].area * up->wpsi[i * na + a];
+    }
+    double speed_fac = face_map[i].area * fmax(face_map[i].rjac[0], face_map[i].rjac[1]);
     double mom[PKPM_RF_NUM_MOMS], node_flux[PKPM_FLUID_NUM_COMP];
     pkpm_remap_flux_node_frame(nd, admissible);
-    pkpm_remap_flux_node_remap(up, dir, i, nd, nflux, mom, share);
+    pkpm_remap_flux_node_remap(up, dir, psi, wpsi, nd, nflux, mom, share);
     pkpm_harm_fluid_moment_map(mom, nd->rho_bar, nd->u_bar, nd->xi_bar, nd->b_bar, node_flux);
     for (int m = 0; m < PKPM_FLUID_NUM_COMP; ++m) {
       for (int a = 0; a < na; ++a) {
         fluid_remap[m * na + a] += wpsi[a] * node_flux[m];
       }
     }
-    pkpm_remap_flux_node_label(up, dir, i, nd, nflux, node_flux);
+    pkpm_remap_flux_node_label(up, dir, wpsi, speed_fac, nd, nflux, node_flux);
     for (int m = 0; m < PKPM_FLUID_NUM_COMP; ++m) {
       for (int a = 0; a < na; ++a) {
         fluid_label[m * na + a] += wpsi[a] * node_flux[m];
@@ -350,9 +365,9 @@ remap_flux_face(
     }
   }
 
-  // 4. The rates of the face, from the largest speeds of every velocity cell and the narrower of
-  // the two cells.
-  double rate = 1.5 * (2.0 / up->phase_grid.dx[dir]) * fmax(jdinv[0], jdinv[1]);
+  // 4. The rates of the face, from the largest speeds of every velocity cell (which carry the
+  // terms of the map of their nodes).
+  double rate = 1.5 * (2.0 / up->phase_grid.dx[dir]);
   double alpha_fluid = 0.0;
   for (int k = 0; k < nv; ++k) {
     ((double *)gkyl_array_fetch(rate_surf_f, up->column[nv + k]))[dir] =
@@ -476,7 +491,7 @@ gkyl_dg_pkpm_remap_flux_surf_num_surf_basis_fluid(const struct gkyl_dg_pkpm_rema
 void
 gkyl_dg_pkpm_remap_flux_surf_release(struct gkyl_dg_pkpm_remap_flux_surf *up)
 {
-  gkyl_vlasov_position_map_release(up->pos_map);
+  gkyl_dg_metric_records_release(up->records);
   gkyl_free(up->vel_edges);
   gkyl_free(up->vel_center);
   gkyl_free(up->vel_dw);

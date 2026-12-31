@@ -1392,6 +1392,8 @@ dg_fluid_limiter_set(struct gkyl_dg_fluid_limiter *up, const struct gkyl_dg_flui
   bool is_chart = records->chart_src || records->node_geom;
   up->positivity_eps = inp->positivity_eps == 0.0 ? 1.0e-2 : inp->positivity_eps;
   up->num_face_dirs = is_chart ? up->cdim : 0;
+  // The kernels of the face points read as many nodes per direction of a face as in the volume.
+  assert(!is_chart || records->num_surf_quad == records->num_quad);
   // The states of the face points carry the Jacobian (dg_fluid_limiter_point_states), which the
   // margin of MHD does not take as a factor.
   assert(!(is_chart && up->system == DG_FLUID_LIMITER_MHD));

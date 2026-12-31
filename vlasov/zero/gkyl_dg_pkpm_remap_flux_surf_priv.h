@@ -7,6 +7,8 @@
 #include <gkyl_array.h>
 #include <gkyl_basis.h>
 #include <gkyl_dg_conf_nodal_priv.h>
+#include <gkyl_dg_map.h>
+#include <gkyl_dg_metric_records.h>
 #include <gkyl_dg_pkpm_remap_flux_surf.h>
 #include <gkyl_pkpm_harm_coeffs.h>
 #include <gkyl_pkpm_layout.h>
@@ -16,10 +18,9 @@
 #include <gkyl_rect_grid.h>
 #include <gkyl_supermesh_1d.h>
 #include <gkyl_util.h>
-#include <gkyl_vlasov_position_map.h>
 
 typedef void (*pkpm_remap_flux_trace_t)(
-  double jdinv_l, double jdinv_r, const double *f_l, const double *f_r, double *GKYL_RESTRICT G_l,
+  double jvinv, const double *f_l, const double *f_r, double *GKYL_RESTRICT G_l,
   double *GKYL_RESTRICT G_r
 );
 typedef void (*pkpm_remap_flux_store_t)(
@@ -154,8 +155,11 @@ struct gkyl_dg_pkpm_remap_flux_surf {
   int num_trans_modes; // Transverse modes of a face, the surface modes of the fluid flux.
   int num_nodes; // Transverse nodes of a face.
   int num_cell_nodes; // Gauss-Legendre nodes of a cell.
-  const struct gkyl_vlasov_position_map *pos_map; // Position map (acquired).
-  const struct gkyl_array *jacob_pos; // Per-direction Jacobians (borrowed from pos_map).
+  const struct gkyl_dg_metric_records *records; // Records of the geometry (acquired).
+  // Terms of the map on the lower faces (struct gkyl_dg_map_face; borrowed from the records) and
+  // their cell stride.
+  const struct gkyl_array *face_map;
+  int map_stride;
   pkpm_remap_flux_trace_t trace[3]; // Block traces in each direction.
   pkpm_remap_flux_to_face_t to_face; // Blocks of a velocity cell at a node, in both frames.
   pkpm_remap_flux_interval_t interval[3]; // Supermesh interval in each direction.
@@ -417,23 +421,24 @@ pkpm_remap_flux_node_frame(struct pkpm_remap_flux_node *nd, int admissible)
 // The remap flux of one transverse node of a face: every velocity cell of both sides goes to the
 // face frame, the flux is integrated over each interval of the supermesh of the two mapped grids
 // and projected on the cells of both sides, and every projection goes back to its side and into
-// the remap flux of the face. Returns the face-frame moments of the flux in mom and adds to the
-// shares of the face.
+// the remap flux of the face. psi[s] holds the transverse modes at the node times the reciprocal
+// of the Jacobian of side s there (the blocks of the node are then those of the plasma), and wpsi
+// the weight of the node times the area element of the face and the transverse modes. Returns the
+// face-frame moments of the flux in mom and adds to the shares of the face.
 GKYL_CU_DH static inline void
 pkpm_remap_flux_node_remap(
-  const struct gkyl_dg_pkpm_remap_flux_surf *up, int dir, int node,
-  const struct pkpm_remap_flux_node *nd, int nflux, double *mom, double *share
+  const struct gkyl_dg_pkpm_remap_flux_surf *up, int dir, const double *const *psi,
+  const double *wpsi, const struct pkpm_remap_flux_node *nd, int nflux, double *mom, double *share
 )
 {
-  int nv = up->num_vel_cells, na = up->num_trans_modes, nslot = nv + 1;
+  int nv = up->num_vel_cells, nslot = nv + 1;
   int ncoef = PKPM_REMAP_FLUX_NUM_COEFF;
-  const double *psi = &up->psi[node * na], *wpsi = &up->wpsi[node * na];
   for (int s = 0; s < 2; ++s) {
     const struct pkpm_remap_flux_side *sd = &nd->side[s];
     for (int k = 0; k < nv; ++k) {
       long slot = s * nslot + k + 1;
       up->to_face(
-        psi, sd->fwd, &up->block_traces[(s * nv + k) * nflux], &up->node_X[(s * nv + k) * ncoef],
+        psi[s], sd->fwd, &up->block_traces[(s * nv + k) * nflux], &up->node_X[(s * nv + k) * ncoef],
         &up->node_Y[slot * ncoef]
       );
       // eta = 2 (r wbar + c - w_center)/dw at the face-frame label wbar
@@ -476,17 +481,18 @@ pkpm_remap_flux_node_remap(
 
 // The label-paired flux of one transverse node of a face, into the label-paired flux of the
 // face: the flux of the two sides paired at equal w, one velocity cell at a time (the blocks in
-// the frame of each side are those pkpm_remap_flux_node_remap left for the node). Returns its
+// the frame of each side are those pkpm_remap_flux_node_remap left for the node), with wpsi the
+// weight of the node times the area element of the face and the transverse modes. Returns its
 // fluid flux, the moment map of each one-sided contribution in the frame of that side, and raises
-// the speeds of the cells of the face to those of this node.
+// the speeds of the cells of the face to those of this node times speed_fac (the area element of
+// the face times the larger reciprocal of the Jacobians of its two sides at the node).
 GKYL_CU_DH static inline void
 pkpm_remap_flux_node_label(
-  const struct gkyl_dg_pkpm_remap_flux_surf *up, int dir, int node,
+  const struct gkyl_dg_pkpm_remap_flux_surf *up, int dir, const double *wpsi, double speed_fac,
   const struct pkpm_remap_flux_node *nd, int nflux, double *fluid_flux
 )
 {
-  int nv = up->num_vel_cells, na = up->num_trans_modes, ncoef = PKPM_REMAP_FLUX_NUM_COEFF;
-  const double *wpsi = &up->wpsi[node * na];
+  int nv = up->num_vel_cells, ncoef = PKPM_REMAP_FLUX_NUM_COEFF;
   double moms[2][PKPM_RF_NUM_MOMS];
   for (int s = 0; s < 2; ++s) {
     for (int m = 0; m < PKPM_RF_NUM_MOMS; ++m) {
@@ -494,11 +500,13 @@ pkpm_remap_flux_node_label(
     }
   }
   for (int k = 0; k < nv; ++k) {
-    double proj[PKPM_REMAP_FLUX_NUM_COEFF];
+    double proj[PKPM_REMAP_FLUX_NUM_COEFF], speed[2] = {0.0, 0.0};
     up->label[dir](
       nd->fc, up->vel_center[k], up->vel_dw[k], &up->node_X[k * ncoef],
-      &up->node_X[(nv + k) * ncoef], proj, moms[0], moms[1], &up->cell_speed[2 * k]
+      &up->node_X[(nv + k) * ncoef], proj, moms[0], moms[1], speed
     );
+    up->cell_speed[2 * k] = fmax(up->cell_speed[2 * k], speed_fac * speed[0]);
+    up->cell_speed[2 * k + 1] = fmax(up->cell_speed[2 * k + 1], speed_fac * speed[1]);
     up->store[dir](wpsi, proj, &up->label_flux[k * nflux]);
   }
   for (int m = 0; m < PKPM_FLUID_NUM_COMP; ++m) {

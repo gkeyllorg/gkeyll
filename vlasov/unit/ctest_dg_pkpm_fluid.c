@@ -563,17 +563,28 @@ test_kinetic_flux(int cdim)
 
   struct gkyl_range vlocal;
   struct gkyl_vlasov_velocity_map *vel_map = identity_vel_map(&pgrid, &vlocal);
+  // Records of the geometry of the position map, with the nodes of the face flux.
+  struct gkyl_dg_metric_records *face_records =
+    gkyl_dg_metric_records_new(&(struct gkyl_dg_metric_records_inp){
+      .grid = &cgrid,
+      .conf_basis = &cbasis,
+      .range = &clocal_ext,
+      .num_surf_quad = 3,
+      .jacob_pos = pm->is_identity ? 0 : pm->jacob_pos_host,
+      .use_gpu = false,
+    });
   struct gkyl_dg_pkpm_remap_flux_surf_inp inp = {
     .phase_grid = &pgrid,
     .conf_basis = &cbasis,
     .phase_basis = &pbasis,
-    .pos_map = pm,
+    .records = face_records,
     .vel_range = &vlocal,
     .vel_map = vel_map,
     .num_face_nodes = 3,
     .use_gpu = false,
   };
   struct gkyl_dg_pkpm_remap_flux_surf *up = gkyl_dg_pkpm_remap_flux_surf_inew(&inp);
+  gkyl_dg_metric_records_release(face_records);
   gkyl_vlasov_velocity_map_release(vel_map);
   int ns = gkyl_dg_pkpm_remap_flux_surf_num_surf_basis_fluid(up);
   TEST_CHECK(ns == nc / 2);

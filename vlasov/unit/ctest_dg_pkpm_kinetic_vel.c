@@ -1000,17 +1000,28 @@ test_m1_invariant_vmap(int cdim, evalf_t vmap)
 
   // Configuration-space pass.
   // Face fluxes of the eight blocks (the fluid flux and the blend weight are not used here).
+  // Records of the geometry of the position map, with the nodes of the face flux.
+  struct gkyl_dg_metric_records *face_records =
+    gkyl_dg_metric_records_new(&(struct gkyl_dg_metric_records_inp){
+      .grid = &s.cgrid,
+      .conf_basis = &s.cbasis,
+      .range = &s.clocal_ext,
+      .num_surf_quad = 3,
+      .jacob_pos = s.pos_map->is_identity ? 0 : s.pos_map->jacob_pos_host,
+      .use_gpu = false,
+    });
   struct gkyl_dg_pkpm_remap_flux_surf_inp cinp = {
     .vel_range = &s.vlocal,
     .vel_map = s.vel_map,
     .phase_grid = &s.pgrid,
     .conf_basis = &s.cbasis,
     .phase_basis = &s.pbasis,
-    .pos_map = s.pos_map,
+    .records = face_records,
     .num_face_nodes = 3,
     .use_gpu = false,
   };
   struct gkyl_dg_pkpm_remap_flux_surf *calc_cflux = gkyl_dg_pkpm_remap_flux_surf_inew(&cinp);
+  gkyl_dg_metric_records_release(face_records);
   int nkc = gkyl_dg_pkpm_remap_flux_surf_num_surf_basis(calc_cflux);
   int nkc_fluid = gkyl_dg_pkpm_remap_flux_surf_num_surf_basis_fluid(calc_cflux);
   struct gkyl_array *fluid = mkarr(5 * nc, s.clocal_ext.volume);

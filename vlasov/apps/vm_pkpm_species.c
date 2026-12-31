@@ -638,15 +638,18 @@ vm_pkpm_species_init(struct gkyl_vm *pkpm, struct gkyl_vlasov_app *app, struct v
   s->fluid->pkpm.calc_pkpm_vars = gkyl_dg_calc_pkpm_vars_inew(&calc_pkpm_vars_inp);
   s->kinetic->pkpm.calc_pkpm_vars = gkyl_dg_calc_pkpm_vars_inew(&calc_pkpm_vars_inp);
 
-  // Positivity limiter of the fluid state [rho, M, E], that of an Euler fluid whose thermal energy
-  // 3 rho xi^2 / 2 has the adiabatic index 5/3, with the records of the position map.
+  // Records of the geometry of the species, those of the position map: 2 nodes per direction in
+  // the volume and, on a face, the nodes of the face flux.
   s->fluid->map_records = gkyl_dg_metric_records_new(&(struct gkyl_dg_metric_records_inp){
     .grid = &app->grid,
     .conf_basis = &app->basis,
     .range = &app->local_ext,
+    .num_surf_quad = s->kinetic->pkpm.num_face_nodes,
     .jacob_pos = app->pos_map->is_identity ? 0 : app->pos_map->jacob_pos_host,
     .use_gpu = app->use_gpu,
   });
+  // Positivity limiter of the fluid state [rho, M, E], that of an Euler fluid whose thermal energy
+  // 3 rho xi^2 / 2 has the adiabatic index 5/3.
   struct gkyl_wv_eqn *euler = gkyl_wv_euler_new(5.0 / 3.0, app->use_gpu);
   s->fluid->limiter = gkyl_dg_fluid_limiter_inew(&(struct gkyl_dg_fluid_limiter_inp){
     .wv_eqn = euler,
@@ -693,7 +696,7 @@ vm_pkpm_species_init(struct gkyl_vm *pkpm, struct gkyl_vlasov_app *app, struct v
     .phase_grid = &s->kinetic->grid,
     .conf_basis = &app->basis,
     .phase_basis = &s->kinetic->basis,
-    .pos_map = app->pos_map,
+    .records = s->fluid->map_records,
     .num_face_nodes = s->kinetic->pkpm.num_face_nodes,
     .use_gpu = app->use_gpu,
   };

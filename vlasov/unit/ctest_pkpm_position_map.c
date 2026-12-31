@@ -403,17 +403,28 @@ advance(struct sim *s)
 
   // Face fluxes of the eight blocks and of the fluid, which take the physical fluid state and the
   // weighted distribution.
+  // Records of the geometry of the position map, with the nodes of the face flux.
+  struct gkyl_dg_metric_records *face_records =
+    gkyl_dg_metric_records_new(&(struct gkyl_dg_metric_records_inp){
+      .grid = &s->cgrid,
+      .conf_basis = &s->cbasis,
+      .range = &s->clocal_ext,
+      .num_surf_quad = 3,
+      .jacob_pos = s->pos_map->is_identity ? 0 : s->pos_map->jacob_pos_host,
+      .use_gpu = false,
+    });
   struct gkyl_dg_pkpm_remap_flux_surf_inp flux_inp = {
     .vel_range = &s->vlocal,
     .vel_map = s->vel_map,
     .phase_grid = &s->pgrid,
     .conf_basis = &s->cbasis,
     .phase_basis = &s->pbasis,
-    .pos_map = s->pos_map,
+    .records = face_records,
     .num_face_nodes = 3,
     .use_gpu = false,
   };
   s->flux_up = gkyl_dg_pkpm_remap_flux_surf_inew(&flux_inp);
+  gkyl_dg_metric_records_release(face_records);
   int nkc = gkyl_dg_pkpm_remap_flux_surf_num_surf_basis(s->flux_up);
   int nkf = gkyl_dg_pkpm_remap_flux_surf_num_surf_basis_fluid(s->flux_up);
   s->kin_flux = mkarr(2 * 8 * cdim * nkc, pvol);
