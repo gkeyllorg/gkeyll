@@ -40,6 +40,8 @@ test_ten_moment_struct()
   TEST_CHECK(eqn->num_diag == 10);
 
   TEST_CHECK(gkyl_compare(gkyl_wv_ten_moment_k0(eqn), k0, 1e-15));
+  // Without the gradient-based closure, k0 is the relaxation rate of the local closure.
+  TEST_CHECK(gkyl_compare(gkyl_wv_ten_moment_nu0(eqn), k0, 1e-15));
   TEST_CHECK(gkyl_wv_ten_moment_use_grad_closure(eqn) == false);
   TEST_CHECK(gkyl_wv_ten_moment_use_nn_closure(eqn) == false);
   TEST_CHECK(gkyl_wv_ten_moment_poly_order(eqn) == 1);
@@ -63,6 +65,8 @@ test_ten_moment_grad_closure()
   });
 
   TEST_CHECK(gkyl_compare(gkyl_wv_ten_moment_k0(eqn), 2.5, 1e-15));
+  // The gradient-based closure takes k0; the relaxation rate is its own parameter (zero here).
+  TEST_CHECK(gkyl_compare(gkyl_wv_ten_moment_nu0(eqn), 0.0, 1e-15));
   TEST_CHECK(gkyl_wv_ten_moment_use_grad_closure(eqn) == true);
   TEST_CHECK(gkyl_wv_ten_moment_use_nn_closure(eqn) == false);
   TEST_CHECK(gkyl_wv_ten_moment_poly_order(eqn) == 3);

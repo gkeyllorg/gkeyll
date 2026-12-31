@@ -32,23 +32,26 @@ ten_moment_source(const struct gkyl_wv_eqn *eqn, const double *qin, double *sout
 struct gkyl_wv_eqn *
 gkyl_wv_ten_moment_inew(const struct gkyl_wv_ten_moment_inp *inp)
 {
-  double k0 = inp->k0;
   bool use_grad_closure = inp->use_grad_closure;
   bool use_nn_closure = inp->use_nn_closure;
+  // The closure parameter is kept as given. The relaxation rate of the local closure in the source
+  // solve is k0, unless the gradient-based closure is in use: that one defines its heat flux
+  // through k0, and the relaxation then takes its own parameter (nu0, zero by default).
+  double k0 = inp->k0;
+  double nu0 = (use_grad_closure) ? inp->nu0 : inp->k0;
   int poly_order = inp->poly_order;
   struct gkyl_kann_net *ann = inp->ann;
   bool use_gpu = inp->use_gpu;
 
 #ifdef GKYL_HAVE_CUDA
   if (use_gpu) {
-    return gkyl_wv_ten_moment_cu_dev_new(
-      k0, use_grad_closure, use_nn_closure, poly_order, ann, use_gpu
-    );
+    return gkyl_wv_ten_moment_cu_dev_inew(inp);
   }
 #endif
-  struct wv_ten_moment *ten_moment = gkyl_malloc(sizeof(struct wv_ten_moment));
+  struct wv_ten_moment *ten_moment = gkyl_calloc(1, sizeof(struct wv_ten_moment));
 
   ten_moment->k0 = k0;
+  ten_moment->nu0 = nu0;
   ten_moment->use_grad_closure = use_grad_closure;
   ten_moment->use_nn_closure = use_nn_closure;
   ten_moment->poly_order = poly_order;
@@ -76,6 +79,9 @@ gkyl_wv_ten_moment_inew(const struct gkyl_wv_ten_moment_inp *inp)
 
   ten_moment->eqn.source_func = ten_moment_source;
 
+  ten_moment->eqn.flux_func = ten_moment_local_flux;
+  ten_moment->eqn.char_parts_func = ten_moment_char_parts;
+
   ten_moment->eqn.flags = 0;
   GKYL_CLEAR_CU_ALLOC(ten_moment->eqn.flags);
   ten_moment->eqn.ref_count = gkyl_ref_count_init(gkyl_ten_moment_free);
@@ -83,13 +89,25 @@ gkyl_wv_ten_moment_inew(const struct gkyl_wv_ten_moment_inp *inp)
 
   ten_moment->eqn.embed_geo = inp->embed_geo;
   if (ten_moment->eqn.embed_geo) {
-    switch (ten_moment->eqn.embed_geo->type) {
-      case GKYL_EMBED_ABSORB:
-        ten_moment->eqn.embed_geo->embed_func = wave_embed_absorb;
+    switch (ten_moment->eqn.embed_geo->bc_type) {
+      case GKYL_EMBED_BC_ABSORB:
+        ten_moment->eqn.embed_geo->embed_bc = wave_embed_absorb;
         break;
 
-      case GKYL_EMBED_REFLECT:
-        ten_moment->eqn.embed_geo->embed_func = wave_embed_reflect;
+      case GKYL_EMBED_BC_REFLECT:
+        ten_moment->eqn.embed_geo->embed_bc = wave_embed_reflect;
+        break;
+
+      case GKYL_EMBED_BC_FUNC:
+        break; // already set by gkyl_wv_embed_geo_new
+
+      default:
+        assert(false);
+        break;
+    }
+    switch (ten_moment->eqn.embed_geo->type) {
+      case GKYL_EMBED_EXCISE:
+        ten_moment->eqn.embed_geo->embed_func = calc_embed_excise;
         break;
 
       case GKYL_EMBED_FUNC:
@@ -125,6 +143,13 @@ gkyl_wv_ten_moment_k0(const struct gkyl_wv_eqn *eqn)
 {
   const struct wv_ten_moment *tm = container_of(eqn, struct wv_ten_moment, eqn);
   return tm->k0;
+}
+
+double
+gkyl_wv_ten_moment_nu0(const struct gkyl_wv_eqn *eqn)
+{
+  const struct wv_ten_moment *tm = container_of(eqn, struct wv_ten_moment, eqn);
+  return tm->nu0;
 }
 
 bool

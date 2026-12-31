@@ -78,6 +78,12 @@ gkyl_moment_app_new(struct gkyl_moment *mom)
 
   struct gkyl_moment_app *app = gkyl_calloc(1, sizeof(*app));
 
+#ifdef GKYL_HAVE_CUDA
+  app->use_gpu = mom->parallelism.use_gpu;
+#else
+  app->use_gpu = false; // can't use GPUs if we don't have them!
+#endif
+
   int ndim = app->ndim = mom->ndim;
   strcpy(app->name, mom->name);
   app->tcurr = 0.0; // reset on init
@@ -164,8 +170,17 @@ gkyl_moment_app_new(struct gkyl_moment *mom)
     gkyl_eval_on_nodes_release(ev_c2p);
   }
 
-  // create geometry object (no GPU support in fluids right now JJ: 11/26/23)
-  app->geom = gkyl_wave_geom_new(&app->grid, &app->local_ext, app->mapc2p, app->c2p_ctx, false);
+  // Create geometry object. It holds one more layer of cells than the extended range on the upper
+  // side of each direction. A cell holds the geometry of its lower faces, and on a mapped grid
+  // the wave-propagation scheme needs the flux of a ghost-cell state through both faces of the
+  // ghost cell.
+  struct gkyl_range geom_range;
+  int geom_upper[GKYL_MAX_DIM];
+  for (int d = 0; d < ndim; ++d) {
+    geom_upper[d] = app->local_ext.upper[d] + 1;
+  }
+  gkyl_range_init(&geom_range, ndim, app->local_ext.lower, geom_upper);
+  app->geom = gkyl_wave_geom_new(&app->grid, &geom_range, app->mapc2p, app->c2p_ctx, app->use_gpu);
 
   double cfl_frac = mom->cfl_frac == 0 ? 0.95 : mom->cfl_frac;
   app->cfl = 1.0 * cfl_frac;
@@ -184,6 +199,32 @@ gkyl_moment_app_new(struct gkyl_moment *mom)
   }
   for (int i = 0; i < mom->num_skip_dirs; ++i) {
     app->is_dir_skipped[mom->skip_dirs[i]] = 1;
+  }
+
+  // Set up the sweeps of the wave-propagation update.
+  int num_up_dirs = 0, up_dirs[GKYL_MAX_CDIM] = {0};
+  for (int d = 0; d < ndim; ++d) {
+    if (!app->is_dir_skipped[d]) {
+      up_dirs[num_up_dirs] = d;
+      num_up_dirs += 1;
+    }
+  }
+  app->source_split = mom->source_split;
+  bool is_back_and_forth = num_up_dirs > 1 || app->source_split == GKYL_MOMENT_SOURCE_MIDDLE;
+  app->num_sweeps = is_back_and_forth ? 2 * num_up_dirs : num_up_dirs;
+  app->sweep_dt_frac = is_back_and_forth ? 0.5 : 1.0;
+  for (int k = 0; k < app->num_sweeps; ++k) {
+    // A direction advances from t to t + dt/2 in its forward sweep and from t + dt/2 to t + dt in
+    // its backward sweep. The boundary conditions of the output of a sweep are set at the start
+    // time of the next sweep: t before a forward sweep and t + dt/2 before a backward sweep. The
+    // output of the last sweep takes them at t + dt.
+    bool is_forward = k < num_up_dirs, is_last = k == app->num_sweeps - 1;
+    app->sweeps[k] = (struct moment_sweep){
+      .dir = up_dirs[is_forward ? k : app->num_sweeps - 1 - k],
+      .in = is_forward ? k : app->num_sweeps - k,
+      .out = is_forward ? k + 1 : app->num_sweeps - k - 1,
+      .bc_time_frac = is_last ? 1.0 : (k < num_up_dirs - 1 ? 0.0 : 0.5),
+    };
   }
 
   app->has_field = 0;
@@ -224,7 +265,8 @@ gkyl_moment_app_new(struct gkyl_moment *mom)
   // We also check if there are sources in EM-only simulations, such as volume expansion or applied current
   // simulations.
   app->update_sources = false;
-  if (app->field.has_volume_sources || app->field.has_app_current) {
+  if (app->field.has_volume_sources || app->field.has_app_current ||
+      app->field.has_resistive_layer) {
     app->update_sources = true;
   }
   for (int s = 0; s < app->num_species; ++s) {
@@ -234,6 +276,12 @@ gkyl_moment_app_new(struct gkyl_moment *mom)
   }
   if (app->update_sources) {
     moment_coupling_init(app, &app->sources);
+  }
+
+  if (app->source_split == GKYL_MOMENT_SOURCE_MIDDLE &&
+      (app->scheme_type != GKYL_MOMENT_WAVE_PROP || app->field.use_explicit_em_coupling)) {
+    gkyl_exit("gkyl_moment_app_new: source_split = GKYL_MOMENT_SOURCE_MIDDLE is for the "
+              "wave-propagation scheme with the implicit coupling of the field.");
   }
 
   app->update_mhd_source = false;
@@ -251,11 +299,11 @@ gkyl_moment_app_new(struct gkyl_moment *mom)
     if (app->has_field) {
       max_eqn = int_max(max_eqn, 8); // maxwell equations have 8 components
     }
-    app->ql = mkarr(false, max_eqn, app->local_ext.volume);
-    app->qr = mkarr(false, max_eqn, app->local_ext.volume);
+    app->ql = mkarr(app->use_gpu, max_eqn, app->local_ext.volume);
+    app->qr = mkarr(app->use_gpu, max_eqn, app->local_ext.volume);
 
-    app->amdq = mkarr(false, max_eqn, app->local_ext.volume);
-    app->apdq = mkarr(false, max_eqn, app->local_ext.volume);
+    app->amdq = mkarr(app->use_gpu, max_eqn, app->local_ext.volume);
+    app->apdq = mkarr(app->use_gpu, max_eqn, app->local_ext.volume);
   }
 
   // initialize stat object to all zeros
@@ -276,8 +324,14 @@ gkyl_moment_app_max_dt(gkyl_moment_app *app)
     max_dt = fmin(max_dt, moment_field_max_dt(app, &app->field));
   }
 
+  // The wave-propagation solvers return the largest time step of a sweep. Convert it to that of
+  // a step.
+  if (app->scheme_type == GKYL_MOMENT_WAVE_PROP) {
+    max_dt /= app->sweep_dt_frac;
+  }
+
   double max_dt_global;
-  gkyl_comm_allreduce(app->comm, GKYL_DOUBLE, GKYL_MIN, 1, &max_dt, &max_dt_global);
+  gkyl_comm_allreduce_host(app->comm, GKYL_DOUBLE, GKYL_MIN, 1, &max_dt, &max_dt_global);
 
   return max_dt_global;
 }
@@ -303,14 +357,23 @@ gkyl_moment_app_apply_ic_field(gkyl_moment_app *app, double t0)
   int num_quad = app->scheme_type == GKYL_MOMENT_MP ? 4 : 2;
   gkyl_fv_proj *proj = gkyl_fv_proj_new(&app->grid, num_quad, 8, app->field.init, app->field.ctx);
 
-  gkyl_fv_proj_advance(proj, t0, &app->local, app->field.fcurr);
+  gkyl_fv_proj_advance(proj, t0, &app->local, app->field.f_host);
   gkyl_fv_proj_release(proj);
+  if (app->use_gpu) {
+    gkyl_array_copy(app->field.fcurr, app->field.f_host);
+  }
 
   if (app->field.has_ext_em) {
-    gkyl_fv_proj_advance(app->field.ext_em_proj, t0, &app->local, app->field.ext_em);
+    gkyl_fv_proj_advance(app->field.ext_em_proj, t0, &app->local, app->field.ext_em_host);
+    if (app->use_gpu) {
+      gkyl_array_copy(app->field.ext_em, app->field.ext_em_host);
+    }
   }
   if (app->field.has_app_current) {
-    gkyl_fv_proj_advance(app->field.app_current_proj, t0, &app->local, app->field.app_current);
+    gkyl_fv_proj_advance(app->field.app_current_proj, t0, &app->local, app->field.app_current_host);
+    if (app->use_gpu) {
+      gkyl_array_copy(app->field.app_current, app->field.app_current_host);
+    }
   }
 
   moment_field_apply_bc(app, t0, &app->field, app->field.fcurr);
@@ -328,13 +391,19 @@ gkyl_moment_app_apply_ic_species(gkyl_moment_app *app, int sidx, double t0)
     app->species[sidx].ctx
   );
 
-  gkyl_fv_proj_advance(proj, t0, &app->local, app->species[sidx].fcurr);
+  gkyl_fv_proj_advance(proj, t0, &app->local, app->species[sidx].f_host);
   gkyl_fv_proj_release(proj);
+  if (app->use_gpu) {
+    gkyl_array_copy(app->species[sidx].fcurr, app->species[sidx].f_host);
+  }
 
   if (app->species[sidx].has_app_accel) {
     gkyl_fv_proj_advance(
-      app->species[sidx].app_accel_proj, t0, &app->local, app->species[sidx].app_accel
+      app->species[sidx].app_accel_proj, t0, &app->local, app->species[sidx].app_accel_host
     );
+    if (app->use_gpu) {
+      gkyl_array_copy(app->species[sidx].app_accel, app->species[sidx].app_accel_host);
+    }
   }
 
   moment_species_apply_bc(app, t0, &app->species[sidx], app->species[sidx].fcurr);
@@ -360,14 +429,22 @@ gkyl_moment_app_write_field(const gkyl_moment_app *app, double tm, int frame)
     moment_array_meta_new((struct moment_output_meta){.frame = frame, .stime = tm});
 
   cstr fileNm = cstr_from_fmt("%s-%s_%d.gkyl", app->name, "field", frame);
-  gkyl_comm_array_write(app->comm, &app->grid, &app->local, mt, app->field.fcurr, fileNm.str);
+  if (app->use_gpu) {
+    gkyl_array_copy(app->field.f_host, app->field.fcurr);
+  }
+  gkyl_comm_array_write(app->comm, &app->grid, &app->local, mt, app->field.f_host, fileNm.str);
   cstr_drop(&fileNm);
 
   // write external EM field if it is present
   if (app->field.ext_em_proj) {
     if (app->field.ext_em_evolve || frame == 0) {
       cstr fileNm = cstr_from_fmt("%s-%s_%d.gkyl", app->name, "ext_em", frame);
-      gkyl_comm_array_write(app->comm, &app->grid, &app->local, mt, app->field.ext_em, fileNm.str);
+      if (app->use_gpu) {
+        gkyl_array_copy(app->field.ext_em_host, app->field.ext_em);
+      }
+      gkyl_comm_array_write(
+        app->comm, &app->grid, &app->local, mt, app->field.ext_em_host, fileNm.str
+      );
       cstr_drop(&fileNm);
     }
   }
@@ -376,8 +453,21 @@ gkyl_moment_app_write_field(const gkyl_moment_app *app, double tm, int frame)
   if (app->field.app_current_proj) {
     if (app->field.app_current_evolve || frame == 0) {
       cstr fileNm = cstr_from_fmt("%s-%s_%d.gkyl", app->name, "app_current", frame);
+      if (app->use_gpu) {
+        gkyl_array_copy(app->field.app_current_host, app->field.app_current);
+      }
       gkyl_comm_array_write(
-        app->comm, &app->grid, &app->local, mt, app->field.app_current, fileNm.str
+        app->comm, &app->grid, &app->local, mt, app->field.app_current_host, fileNm.str
+      );
+      cstr_drop(&fileNm);
+    }
+  }
+
+  if (app->field.maxwell->embed_geo) {
+    if (frame == 0) {
+      cstr fileNm = cstr_from_fmt("%s-%s-embed_mask_%d.gkyl", app->name, "field", frame);
+      gkyl_comm_array_write(
+        app->comm, &app->grid, &app->local, mt, app->field.embed_mask, fileNm.str
       );
       cstr_drop(&fileNm);
     }
@@ -413,6 +503,9 @@ gkyl_moment_app_write_field_energy(gkyl_moment_app *app)
 void
 gkyl_moment_app_write_integrated_mom(gkyl_moment_app *app)
 {
+  if (app->use_gpu) {
+    return; // GPU runs skip the integrated moments (see gkyl_moment_app_calc_integrated_mom)
+  }
   for (int i = 0; i < app->num_species; ++i) {
     int rank;
     gkyl_comm_get_rank(app->comm, &rank);
@@ -439,8 +532,11 @@ gkyl_moment_app_write_species(const gkyl_moment_app *app, int sidx, double tm, i
     moment_array_meta_new((struct moment_output_meta){.frame = frame, .stime = tm});
 
   cstr fileNm = cstr_from_fmt("%s-%s_%d.gkyl", app->name, app->species[sidx].name, frame);
+  if (app->use_gpu) {
+    gkyl_array_copy(app->species[sidx].f_host, app->species[sidx].fcurr);
+  }
   gkyl_comm_array_write(
-    app->comm, &app->grid, &app->local, mt, app->species[sidx].fcurr, fileNm.str
+    app->comm, &app->grid, &app->local, mt, app->species[sidx].f_host, fileNm.str
   );
   cstr_drop(&fileNm);
 
@@ -456,8 +552,22 @@ gkyl_moment_app_write_species(const gkyl_moment_app *app, int sidx, double tm, i
     if (app->species[sidx].app_accel_evolve || frame == 0) {
       cstr fileNm =
         cstr_from_fmt("%s-%s-app_accel_%d.gkyl", app->name, app->species[sidx].name, frame);
+      if (app->use_gpu) {
+        gkyl_array_copy(app->species[sidx].app_accel_host, app->species[sidx].app_accel);
+      }
       gkyl_comm_array_write(
-        app->comm, &app->grid, &app->local, mt, app->species[sidx].app_accel, fileNm.str
+        app->comm, &app->grid, &app->local, mt, app->species[sidx].app_accel_host, fileNm.str
+      );
+      cstr_drop(&fileNm);
+    }
+  }
+
+  if (app->species[sidx].equation->embed_geo) {
+    if (frame == 0) {
+      cstr fileNm =
+        cstr_from_fmt("%s-%s-embed_mask_%d.gkyl", app->name, app->species[sidx].name, frame);
+      gkyl_comm_array_write(
+        app->comm, &app->grid, &app->local, mt, app->species[sidx].embed_mask, fileNm.str
       );
       cstr_drop(&fileNm);
     }
@@ -518,6 +628,19 @@ gkyl_moment_app_calc_field_energy(gkyl_moment_app *app, double tm)
 void
 gkyl_moment_app_calc_integrated_mom(gkyl_moment_app *app, double tm)
 {
+  if (app->use_gpu) {
+    // The integrated moments need the host functions of the equation, which a device equation
+    // object lacks. GPU runs skip them.
+    static bool is_warned = false;
+    if (!is_warned) {
+      gkyl_moment_app_cout(
+        app, stderr, "*** Integrated moments are not computed on GPUs: none are written.\n"
+      );
+      is_warned = true;
+    }
+    return;
+  }
+
   for (int sidx = 0; sidx < app->num_species; ++sidx) {
     int num_diag = app->species[sidx].equation->num_diag;
     double q_integ[num_diag];
@@ -947,11 +1070,11 @@ gkyl_moment_app_release(gkyl_moment_app *app)
   gkyl_rect_decomp_release(app->decomp);
 
   for (int i = 0; i < app->num_species; ++i) {
-    moment_species_release(&app->species[i]);
+    moment_species_release(app, &app->species[i]);
   }
   gkyl_free(app->species);
 
-  moment_field_release(&app->field);
+  moment_field_release(app, &app->field);
 
   if (app->update_mhd_source) {
     mhd_src_release(&app->mhd_source);

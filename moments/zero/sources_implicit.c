@@ -410,14 +410,14 @@ implicit_neut_source_update(
     f[3] += dt * rho * app_accel[2];
 
     // Pressure-tensor source for neutral ten-moment fluids. The charged path
-    // folds both the heat-flux closure increment and the k0 integrating-factor
+    // folds both the heat-flux closure increment and the nu0 integrating-factor
     // relaxation into pressure_tensor_rotate, which vanishes at q/m = 0; here we
     // apply them explicitly: a forward-Euler increment by the closure rhs,
-    // followed by relaxation toward the scalar pressure at rate nu = v_th * k0.
-    // With no closure p_rhs is zero and (typically) k0 = 0, so this is a no-op.
+    // followed by relaxation toward the scalar pressure at rate nu = v_th * nu0.
+    // With no closure p_rhs is zero and (typically) nu0 = 0, so this is a no-op.
     if (mom_em->param[i].type == GKYL_EQN_TEN_MOMENT) {
       const double *p_rhs = p_rhs_s[i];
-      double k0 = mom_em->param[i].k0;
+      double nu0 = mom_em->param[i].nu0;
 
       double rho_f = f[0];
       double mom_x = f[1], mom_y = f[2], mom_z = f[3];
@@ -433,7 +433,7 @@ implicit_neut_source_update(
 
       double p_scalar = (1.0 / 3.0) * (p_tensor[0] + p_tensor[3] + p_tensor[5]);
       double v_th = sqrt(p_scalar / rho_f);
-      double exp_nu = exp(v_th * k0 * dt);
+      double exp_nu = exp(v_th * nu0 * dt);
 
       // Forward-Euler increment from the closure heat-flux divergence.
       for (int n = 0; n < 6; n++) {
@@ -805,7 +805,7 @@ implicit_source_coupling_update(
   const gkyl_moment_em_coupling *mom_em, double t_curr, double dt,
   double *fluid_s[GKYL_MAX_SPECIES], const double *app_accel_s[GKYL_MAX_SPECIES],
   const double *p_rhs_s[GKYL_MAX_SPECIES], double *em, const double *app_current,
-  const double *ext_em, const double *nT_sources_s[GKYL_MAX_SPECIES]
+  const double *ext_em, const double *sigma, const double *nT_sources_s[GKYL_MAX_SPECIES]
 )
 {
   int nfluids = mom_em->nfluids;
@@ -820,7 +820,7 @@ implicit_source_coupling_update(
 
     double q = mom_em->param[i].charge;
     double m = mom_em->param[i].mass;
-    double k0 = mom_em->param[i].k0;
+    double nu0 = mom_em->param[i].nu0;
 
     // Setup RHS of implicit solve with fluid variables at known time-step
     // includes potential contributions from transport terms/density & momentum sources
@@ -873,7 +873,7 @@ implicit_source_coupling_update(
 
       double p = (1.0 / 3.0) * (p_tensor_old[0] + p_tensor_old[3] + p_tensor_old[5]);
       double v_th = sqrt(p / rho);
-      double nu = v_th * k0;
+      double nu = v_th * nu0;
       double exp_nu = exp(nu * dt);
 
       if (mom_em->is_charged_species) {
@@ -947,6 +947,9 @@ implicit_source_coupling_update(
   }
   if (mom_em->has_volume_sources) {
     explicit_volume_source_update(mom_em, t_curr, dt, fluid_s, em, ext_em);
+  }
+  if (mom_em->has_resistive_layer_sources) {
+    explicit_resistive_layer_source_update(mom_em, t_curr, dt, em, sigma);
   }
   if (mom_em->has_reactive_sources) {
     explicit_reactive_source_update(mom_em, t_curr, dt, fluid_s);

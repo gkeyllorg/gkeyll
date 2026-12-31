@@ -1249,7 +1249,7 @@ five_moment_update_block_job_func_source(void *ctx)
   nT_source[1] = bdata->nT_source_ion;
 
   gkyl_moment_em_coupling_implicit_advance(
-    bdata->src_slvr, t_curr, dt, &bdata->range, fluids, app_accel, rhs_source,
+    bdata->src_slvr, t_curr, dt, &bdata->range, fluids, app_accel, rhs_source, NULL,
     bdata->f_maxwell[nstrang], bdata->app_current, bdata->ext_em, nT_source
   );
 

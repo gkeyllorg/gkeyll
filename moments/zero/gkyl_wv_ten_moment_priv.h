@@ -3,6 +3,7 @@
 // Private header, not for direct use in user code
 
 #include <math.h>
+#include <float.h>
 #include <gkyl_array.h>
 #include <gkyl_wv_eqn.h>
 #include <gkyl_wv_embed_geo.h>
@@ -16,6 +17,7 @@
 struct wv_ten_moment {
   struct gkyl_wv_eqn eqn; // Base object.
   double k0; // Closure parameter.
+  double nu0; // Relaxation parameter.
   bool use_grad_closure; // Should we use gradient-based closure?
   bool use_nn_closure; // Should we use neural network-based closure?
   int poly_order; // Polynomial order of learned DG coefficients.
@@ -440,6 +442,46 @@ wave_roe(
   return fabs(u1) + sqrt(3 * p11 / p0);
 }
 
+/**
+ * Compute the flux of a state in the local frame of a face (wv_flux_t).
+ *
+ * @param eqn Base equation object.
+ * @param qlocal State in the local frame.
+ * @param flux On output, flux in the local frame.
+ */
+GKYL_CU_DH static void
+ten_moment_local_flux(const struct gkyl_wv_eqn *eqn, const double *qlocal, double *flux)
+{
+  gkyl_ten_moment_flux(qlocal, flux);
+}
+
+/**
+ * Split a vector into its parts in the characteristic fields of a state (wv_char_parts_t). The
+ * parts are the waves of the Roe solver for the jump vlocal between two copies of the state,
+ * which projects the vector on the eigenvectors of the flux Jacobian at the state.
+ * There are five parts, with fields of equal speed merged.
+ *
+ * @param eqn Base equation object.
+ * @param qlocal State in the local frame.
+ * @param vlocal Vector to split, in the local frame.
+ * @param parts On output, parts of the vector.
+ * @param speeds On output, speeds of the fields.
+ */
+GKYL_CU_DH static void
+ten_moment_char_parts(
+  const struct gkyl_wv_eqn *eqn, const double *qlocal, const double *vlocal, double *parts,
+  double *speeds
+)
+{
+  for (int i = 0; i < 10 * 10; ++i) {
+    parts[i] = 0.0;
+  }
+  for (int i = 0; i < 10; ++i) {
+    speeds[i] = 0.0;
+  }
+  wave_roe(eqn, vlocal, qlocal, qlocal, parts, speeds);
+}
+
 GKYL_CU_DH static void
 qfluct_roe(
   const struct gkyl_wv_eqn *eqn, const double *ql, const double *qr, const double *waves,
@@ -460,9 +502,24 @@ qfluct_roe(
 }
 
 GKYL_CU_DH static void
+calc_embed_excise(double *q, void *ctx)
+{
+  q[0] = 0.0;
+  q[1] = 0.0;
+  q[2] = 0.0;
+  q[3] = 0.0;
+  q[4] = 0.0;
+  q[5] = 0.0;
+  q[6] = 0.0;
+  q[7] = 0.0;
+  q[8] = 0.0;
+  q[9] = 0.0;
+}
+
+GKYL_CU_DH static void
 wave_embed_absorb(const double *q, double *qphi, double *delta, void *ctx)
 {
-  qphi[0] = 0.0;
+  qphi[0] = DBL_EPSILON;
   qphi[1] = 0.0;
   qphi[2] = 0.0;
   qphi[3] = 0.0;
@@ -505,13 +562,14 @@ wave_embedded(
     double sr = gkyl_ten_moment_max_abs_speed(qr);
     amax = sr;
 
-    eqn->embed_geo->embed_func(qr, qphi, deltaphi, eqn->embed_geo->ctx);
+    eqn->embed_geo->embed_bc(qr, qphi, deltaphi, eqn->embed_geo->ctx);
 
     gkyl_ten_moment_flux(qphi, fl);
     gkyl_ten_moment_flux(qr, fr);
 
     double *w0 = &waves[0], *w1 = &waves[10];
     for (int i = 0; i < 10; ++i) {
+      w0[i] = 0.5 * ((qr[i] - qphi[i]) - (fr[i] - fl[i]) / amax);
       w1[i] = 0.5 * ((qr[i] - qphi[i]) + (fr[i] - fl[i]) / amax);
     }
   }
@@ -520,7 +578,7 @@ wave_embedded(
     double sl = gkyl_ten_moment_max_abs_speed(ql);
     amax = sl;
 
-    eqn->embed_geo->embed_func(ql, qphi, deltaphi, eqn->embed_geo->ctx);
+    eqn->embed_geo->embed_bc(ql, qphi, deltaphi, eqn->embed_geo->ctx);
 
     gkyl_ten_moment_flux(ql, fl);
     gkyl_ten_moment_flux(qphi, fr);
@@ -528,6 +586,7 @@ wave_embedded(
     double *w0 = &waves[0], *w1 = &waves[10];
     for (int i = 0; i < 10; ++i) {
       w0[i] = 0.5 * ((qphi[i] - ql[i]) - (fr[i] - fl[i]) / amax);
+      w1[i] = 0.5 * ((qphi[i] - ql[i]) + (fr[i] - fl[i]) / amax);
     }
   }
 

@@ -137,5 +137,5 @@ void implicit_source_coupling_update(
   const gkyl_moment_em_coupling *mom_em, double t_curr, double dt,
   double *fluid_s[GKYL_MAX_SPECIES], const double *app_accel_s[GKYL_MAX_SPECIES],
   const double *p_rhs_s[GKYL_MAX_SPECIES], double *em, const double *app_current,
-  const double *ext_em, const double *nT_sources_s[GKYL_MAX_SPECIES]
+  const double *ext_em, const double *sigma, const double *nT_sources_s[GKYL_MAX_SPECIES]
 );

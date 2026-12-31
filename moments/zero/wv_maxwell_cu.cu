@@ -29,12 +29,16 @@ wv_maxwell_set_cu_dev_ptrs(struct wv_maxwell *maxwell)
   maxwell->eqn.wall_bc_func = maxwell_wall;
 
   maxwell->eqn.cons_to_diag = maxwell_cons_to_diag;
+
+  maxwell->eqn.flux_func = maxwell_local_flux;
+  maxwell->eqn.char_parts_func = maxwell_char_parts;
 }
 
 struct gkyl_wv_eqn *
 gkyl_wv_maxwell_cu_dev_new(double c, double e_fact, double b_fact)
 {
-  struct wv_maxwell *maxwell = (struct wv_maxwell *)gkyl_malloc(sizeof(struct wv_maxwell));
+  // Zero the object, so that the members not set below are NULL on the host.
+  struct wv_maxwell *maxwell = (struct wv_maxwell *)gkyl_calloc(1, sizeof(struct wv_maxwell));
 
   maxwell->eqn.type = GKYL_EQN_MAXWELL;
   maxwell->eqn.num_equations = 8;
@@ -44,6 +48,10 @@ gkyl_wv_maxwell_cu_dev_new(double c, double e_fact, double b_fact)
   maxwell->c = c;
   maxwell->e_fact = e_fact;
   maxwell->b_fact = b_fact;
+
+  // Set the host copies of the pointers, which the host reads to check for the device functions.
+  maxwell->eqn.flux_func = maxwell_local_flux;
+  maxwell->eqn.char_parts_func = maxwell_char_parts;
 
   maxwell->eqn.flags = 0;
   GKYL_SET_CU_ALLOC(maxwell->eqn.flags);

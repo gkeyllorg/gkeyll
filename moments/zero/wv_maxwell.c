@@ -82,7 +82,7 @@ gkyl_wv_maxwell_new(double c, double e_fact, double b_fact, bool use_gpu)
 struct gkyl_wv_eqn *
 gkyl_wv_maxwell_inew(const struct gkyl_wv_maxwell_inp *inp)
 {
-  struct wv_maxwell *maxwell = gkyl_malloc(sizeof(struct wv_maxwell));
+  struct wv_maxwell *maxwell = gkyl_calloc(1, sizeof(struct wv_maxwell));
 
   maxwell->eqn.type = GKYL_EQN_MAXWELL;
   maxwell->eqn.num_equations = 8;
@@ -118,20 +118,37 @@ gkyl_wv_maxwell_inew(const struct gkyl_wv_maxwell_inp *inp)
 
   maxwell->eqn.source_func = maxwell_source;
 
+  maxwell->eqn.flux_func = maxwell_local_flux;
+  maxwell->eqn.char_parts_func = maxwell_char_parts;
+
   maxwell->eqn.flags = 0;
   GKYL_CLEAR_CU_ALLOC(maxwell->eqn.flags);
   maxwell->eqn.ref_count = gkyl_ref_count_init(gkyl_wv_maxwell_free);
   maxwell->eqn.on_dev = &maxwell->eqn; // On the CPU, the equation object points to itself.
 
+  maxwell->eqn.resistive_layer = inp->resistive_layer;
+
   maxwell->eqn.embed_geo = inp->embed_geo;
   if (maxwell->eqn.embed_geo) {
-    switch (maxwell->eqn.embed_geo->type) {
-      case GKYL_EMBED_COPY_B:
-        maxwell->eqn.embed_geo->embed_func = wave_embed_copy_B;
+    switch (maxwell->eqn.embed_geo->bc_type) {
+      case GKYL_EMBED_BC_COPY_B:
+        maxwell->eqn.embed_geo->embed_bc = wave_embed_copy_B;
         break;
 
-      case GKYL_EMBED_PEC:
-        maxwell->eqn.embed_geo->embed_func = wave_embed_pec;
+      case GKYL_EMBED_BC_PEC:
+        maxwell->eqn.embed_geo->embed_bc = wave_embed_pec;
+        break;
+
+      case GKYL_EMBED_BC_FUNC:
+        break; // already set by gkyl_wv_embed_geo_new
+
+      default:
+        assert(false);
+        break;
+    }
+    switch (maxwell->eqn.embed_geo->type) {
+      case GKYL_EMBED_EXCISE:
+        maxwell->eqn.embed_geo->embed_func = calc_embed_excise;
         break;
 
       case GKYL_EMBED_FUNC:

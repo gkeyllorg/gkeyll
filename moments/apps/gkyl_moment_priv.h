@@ -40,6 +40,7 @@
 #include <gkyl_wv_apply_bc.h>
 #include <gkyl_wv_euler.h>
 #include <gkyl_wv_embed_geo.h>
+#include <gkyl_wv_resistive_layer.h>
 #include <gkyl_wv_iso_euler.h>
 #include <gkyl_wv_maxwell.h>
 #include <gkyl_wv_mhd.h>
@@ -70,6 +71,7 @@ struct moment_species {
   bool update_sources;
 
   double k0; // Closure parameter (default is 0.0, used by 10 moment).
+  double nu0; // Relaxation parameter (default is 0.0, used by 10 moment).
   bool has_grad_closure; // Has gradient-based closure (only for 10 moment).
   bool has_nn_closure; // Has neural network-based closure (only for 10 moment).
   struct gkyl_kann_net *ann; // Neural network architecture.
@@ -151,6 +153,7 @@ struct moment_species {
   bool has_app_accel; // flag to indicate there is applied acceleration
   bool app_accel_evolve; // flag to indicate applied acceleration is time-dependent
   struct gkyl_array *app_accel; // applied acceleration
+  struct gkyl_array *app_accel_host; // applied acceleration host-side for projection and I/O
   gkyl_fv_proj *app_accel_proj; // projector for acceleration
 
   struct gkyl_array *nT_source; // array for num density and temperature sources
@@ -187,6 +190,7 @@ struct moment_species {
     };
   };
   struct gkyl_array *fcurr; // points to current solution (depends on scheme)
+  struct gkyl_array *f_host; // host copy for use IO and initialization
 
   // boundary condition type
   enum gkyl_species_bc_type lower_bct[3], upper_bct[3];
@@ -212,12 +216,14 @@ struct moment_field {
   bool has_ext_em; // flag to indicate there is external electromagnetic field
   bool ext_em_evolve; // flag to indicate external electromagnetic field is time dependent
   struct gkyl_array *ext_em; // external electromagnetic field
+  struct gkyl_array *ext_em_host; // external electromagnetic field host-side for projection and I/O
   gkyl_fv_proj *ext_em_proj; // projector for external electromagnetic field
   double t_ramp_E; // linear ramp for turning on external E field
 
   bool has_app_current; // flag to indicate there is an applied current
   bool app_current_evolve; // flag to indicate applied current is time dependent
   struct gkyl_array *app_current; // applied current
+  struct gkyl_array *app_current_host; // applied current host-side for projection and I/O
   gkyl_fv_proj *app_current_proj; // projector for applied current
   double t_ramp_curr; // linear ramp for turning on applied currents
 
@@ -238,6 +244,9 @@ struct moment_field {
 
   struct gkyl_array *embed_mask;
 
+  struct gkyl_array *conductivity; // conductivity of the resistive layer
+  bool has_resistive_layer; // flag to indicate there is a resistive layer
+
   // scheme to update equations solvers and data to update fluid
   // equations
   enum gkyl_moment_scheme scheme_type;
@@ -253,6 +262,7 @@ struct moment_field {
     };
   };
   struct gkyl_array *fcurr; // points to current solution (depends on scheme)
+  struct gkyl_array *f_host; // host copy for use IO and initialization
 
   // boundary condition type
   enum gkyl_field_bc_type lower_bct[3], upper_bct[3];
@@ -297,6 +307,20 @@ struct mhd_src {
   gkyl_mhd_src *slvr; // source solver function
 };
 
+// Part of a time step that an update covers.
+enum gkyl_moment_step_part {
+  GKYL_MOMENT_STEP_FIRST_HALF = 0,
+  GKYL_MOMENT_STEP_SECOND_HALF,
+  GKYL_MOMENT_STEP_WHOLE
+};
+
+// One directional sweep of the hyperbolic update of a step.
+struct moment_sweep {
+  int dir; // direction
+  int in, out; // the sweep reads the stage array f[in] and writes f[out]
+  double bc_time_frac; // time of the boundary conditions of f[out], as a fraction of the step
+};
+
 // Moment app object: used as opaque pointer in user code
 struct gkyl_moment_app {
   char name[128]; // name of app
@@ -304,8 +328,11 @@ struct gkyl_moment_app {
   double tcurr; // current time
   double cfl; // CFL number
 
+  bool use_gpu; // should we use GPU (if present)
+
   enum gkyl_moment_scheme scheme_type; // scheme to use
   enum gkyl_wave_split_type split_type; // edge splitting to use
+  enum gkyl_moment_source_split source_split; // position of the sources in a step
   //
   enum gkyl_mp_recon mp_recon; // reconstruction scheme to use
   // should shock-hybrid scheme be used when using KEP?
@@ -319,6 +346,14 @@ struct gkyl_moment_app {
   int nghost[3]; // number of ghost-cells in each direction
 
   int is_dir_skipped[3]; // flags to tell if update in direction are skipped
+
+  // Sweeps of the wave-propagation update of a step, in order: a forward and a backward pass over
+  // the updated directions. A step with one updated direction and GKYL_MOMENT_SOURCE_OUTER has a
+  // single sweep (see mom_update_one_step.c). The first sweep reads f[0]. The last sweep writes
+  // the new solution to f[0], or to f[1] if it is the single sweep.
+  int num_sweeps;
+  struct moment_sweep sweeps[2 * GKYL_MAX_CDIM];
+  double sweep_dt_frac; // time step of a sweep, as a fraction of the step
 
   struct gkyl_rect_grid grid; // grid
   struct gkyl_range local, local_ext; // local, local-ext ranges
@@ -403,6 +438,18 @@ bc_copy(
   }
 }
 
+// function for absorb BC
+static inline void
+bc_absorb(
+  const struct gkyl_wv_eqn *eqn, double t, int nc, const double *skin, double *GKYL_RESTRICT ghost,
+  void *ctx
+)
+{
+  for (int c = 0; c < nc; ++c) {
+    ghost[c] = 0.0;
+  }
+}
+
 // function for skip BCs
 static inline void
 bc_skip(
@@ -456,9 +503,41 @@ void moment_species_apply_bc(
 // Maximum stable time-step from species
 double moment_species_max_dt(const gkyl_moment_app *app, const struct moment_species *sp);
 
-// Advance solution of species by time-step dt to tcurr+dt
+/**
+ * Run the sweeps (app->sweeps) of a part of a step for one species or for the field. The
+ * solution is in f[0] before and after a step. Between the two halves of a step it is in the
+ * output array of the last sweep of the first half.
+ *
+ * @param app Moment app.
+ * @param part Part of the step to cover.
+ * @param tcurr Time at the start of the step.
+ * @param dt Size of the step.
+ * @param slvr Wave-propagation solver of each direction.
+ * @param mask Mask of the embedded geometry, passed to the solvers.
+ * @param f Stage arrays of the solution.
+ * @param species Species to update, or NULL to update the field.
+ * @param field Field to update if species is NULL.
+ * @return Status of the sweeps, with the time step suggested for a step and the largest speed.
+ */
+struct gkyl_wave_prop_status moment_wave_prop_sweeps(
+  gkyl_moment_app *app, enum gkyl_moment_step_part part, double tcurr, double dt,
+  gkyl_wave_prop *const slvr[], const struct gkyl_array *mask, struct gkyl_array *const f[],
+  const struct moment_species *species, const struct moment_field *field
+);
+
+/**
+ * Update a species by the sweeps of a part of a step. On output, sp->fcurr points to the result.
+ *
+ * @param app Moment app.
+ * @param part Part of the step to cover.
+ * @param sp Species to update.
+ * @param tcurr Time at the start of the step.
+ * @param dt Size of the step.
+ * @return Status of the update, with the suggested time step.
+ */
 struct gkyl_update_status moment_species_update(
-  gkyl_moment_app *app, struct moment_species *sp, double tcurr, double dt
+  gkyl_moment_app *app, enum gkyl_moment_step_part part, struct moment_species *sp, double tcurr,
+  double dt
 );
 
 // Compute RHS of moment equations
@@ -468,7 +547,7 @@ double moment_species_rhs(
 );
 
 // Free memory allocated by species
-void moment_species_release(const struct moment_species *sp);
+void moment_species_release(const gkyl_moment_app *app, const struct moment_species *sp);
 
 /** moment_field API */
 
@@ -486,9 +565,20 @@ void moment_field_apply_bc(
 // Maximum stable time-step due to EM fields
 double moment_field_max_dt(const gkyl_moment_app *app, const struct moment_field *fld);
 
-// Update EM field from tcurr to tcurr+dt
+/**
+ * Update the EM field by the sweeps of a part of a step. On output, fld->fcurr points to the
+ * result.
+ *
+ * @param app Moment app.
+ * @param part Part of the step to cover.
+ * @param fld Field to update.
+ * @param tcurr Time at the start of the step.
+ * @param dt Size of the step.
+ * @return Status of the update, with the suggested time step.
+ */
 struct gkyl_update_status moment_field_update(
-  gkyl_moment_app *app, const struct moment_field *fld, double tcurr, double dt
+  gkyl_moment_app *app, enum gkyl_moment_step_part part, struct moment_field *fld, double tcurr,
+  double dt
 );
 
 // Compute RHS of EM equations
@@ -498,7 +588,7 @@ double moment_field_rhs(
 );
 
 // Release the EM field object
-void moment_field_release(const struct moment_field *fld);
+void moment_field_release(const gkyl_moment_app *app, const struct moment_field *fld);
 
 /** moment_coupling API */
 
@@ -512,14 +602,28 @@ void mhd_src_init(
   const struct gkyl_moment_app *app, const struct gkyl_moment_species *sp, struct mhd_src *src
 );
 
-// update sources: 'nstrang' is 0 for the first Strang step and 1 for
-// the second step
-void mhd_src_update(gkyl_moment_app *app, struct mhd_src *src, int nstrang, double tcurr, double dt);
+/**
+ * Apply the MHD sources to the solution (fcurr) over a time dt.
+ *
+ * @param app Moment app.
+ * @param src MHD source object.
+ * @param tcurr Current time.
+ * @param dt Time over which to apply the sources.
+ */
+void mhd_src_update(gkyl_moment_app *app, struct mhd_src *src, double tcurr, double dt);
 
 void mhd_src_release(const struct mhd_src *src);
 
-// update sources: 'nstrang' is 0 for the first Strang step and 1 for
-// the second step
+/**
+ * Apply the coupling sources to the solution (fcurr) over a time dt.
+ *
+ * @param app Moment app.
+ * @param src Coupling source object.
+ * @param nstrang 0 for the first source update of a step, 1 for the second.
+ * @param tcurr Current time.
+ * @param dt Time over which to apply the sources.
+ * @return Status of the update, with the suggested time step.
+ */
 struct gkyl_update_status moment_coupling_update(
   gkyl_moment_app *app, struct moment_coupling *src, int nstrang, double tcurr, double dt
 );
@@ -529,7 +633,13 @@ void moment_coupling_release(const struct gkyl_moment_app *app, const struct mom
 
 /** Top-level app API */
 
-// Take a single time-step using a single-step time-stepper
+/**
+ * Take a single time-step of the wave-propagation scheme (Strang split sources and sweeps).
+ *
+ * @param app Moment app.
+ * @param dt0 Suggested time-step.
+ * @return Status of the step, with the time-step taken and the next suggested time-step.
+ */
 struct gkyl_update_status moment_update_one_step(gkyl_moment_app *app, double dt0);
 
 // Take a single time-step using a SSP-RK3 stepper

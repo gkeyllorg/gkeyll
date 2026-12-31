@@ -398,6 +398,20 @@ explicit_reactive_source_update_euler(
 }
 
 void
+explicit_resistive_layer_source_update(
+  const gkyl_moment_em_coupling *mom_em, double t_curr, const double dt, double *em,
+  const double *sigma
+)
+{
+  double epsilon0 = mom_em->epsilon0;
+  double sigma_exp = exp(sigma[0] * dt / epsilon0);
+
+  em[0] = em[0] / sigma_exp;
+  em[1] = em[1] / sigma_exp;
+  em[2] = em[2] / sigma_exp;
+}
+
+void
 explicit_reactive_source_update(
   const gkyl_moment_em_coupling *mom_em, double t_curr, const double dt,
   double *fluid_s[GKYL_MAX_SPECIES]
@@ -4227,6 +4241,35 @@ explicit_higuera_cary_update(
       f[3] = rho * vel[2];
     }
   }
+}
+
+void
+explicit_resistivity_update_maxwell(
+  const gkyl_moment_em_coupling *mom_em, const double U0, const double R0, double t_curr,
+  const double dt, double *em_old, double *em_new, const double *ext_em
+)
+{
+  double a = 1.0 + ((U0 * t_curr) / R0);
+
+  double Ex = em_old[0] + ext_em[0];
+  double Ey = em_old[1] + ext_em[1];
+  double Ez = em_old[2] + ext_em[2];
+
+  double Bx = em_old[3] + ext_em[3];
+  double By = em_old[4] + ext_em[4];
+  double Bz = em_old[5] + ext_em[5];
+
+  for (int i = 0; i < 8; i++) {
+    em_new[i] = em_old[i];
+  }
+
+  em_new[0] -= dt * (U0 / (a * R0)) * 2.0 * Ex;
+  em_new[1] -= dt * (U0 / (a * R0)) * Ey;
+  em_new[2] -= dt * (U0 / (a * R0)) * Ez;
+
+  em_new[3] -= dt * (U0 / (a * R0)) * 2.0 * Bx;
+  em_new[4] -= dt * (U0 / (a * R0)) * By;
+  em_new[5] -= dt * (U0 / (a * R0)) * Bz;
 }
 
 void

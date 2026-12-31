@@ -19,7 +19,7 @@ struct gkyl_wv_eqn *
 gkyl_wv_can_pb_incompress_euler_new()
 {
   struct wv_can_pb_incompress_euler *can_pb_incompress_euler =
-    gkyl_malloc(sizeof(struct wv_can_pb_incompress_euler));
+    gkyl_calloc(1, sizeof(struct wv_can_pb_incompress_euler));
 
   can_pb_incompress_euler->eqn.type = GKYL_EQN_CAN_PB_INCOMPRESS_EULER;
   can_pb_incompress_euler->eqn.num_equations = 1;
@@ -47,7 +47,7 @@ struct gkyl_wv_eqn *
 gkyl_wv_can_pb_hasegawa_mima_new()
 {
   struct wv_can_pb_hasegawa_mima *can_pb_hasegawa_mima =
-    gkyl_malloc(sizeof(struct wv_can_pb_hasegawa_mima));
+    gkyl_calloc(1, sizeof(struct wv_can_pb_hasegawa_mima));
 
   can_pb_hasegawa_mima->eqn.type = GKYL_EQN_CAN_PB_HASEGAWA_MIMA;
   can_pb_hasegawa_mima->eqn.num_equations = 1;
@@ -73,7 +73,7 @@ struct gkyl_wv_eqn *
 gkyl_wv_can_pb_hasegawa_wakatani_new(double alpha, bool is_modified)
 {
   struct wv_can_pb_hasegawa_wakatani *can_pb_hasegawa_wakatani =
-    gkyl_malloc(sizeof(struct wv_can_pb_hasegawa_wakatani));
+    gkyl_calloc(1, sizeof(struct wv_can_pb_hasegawa_wakatani));
 
   can_pb_hasegawa_wakatani->eqn.type = GKYL_EQN_CAN_PB_HASEGAWA_WAKATANI;
   can_pb_hasegawa_wakatani->eqn.num_equations = 2;

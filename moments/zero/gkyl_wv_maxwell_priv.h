@@ -362,6 +362,19 @@ qfluct_lax(
 }
 
 GKYL_CU_DH static void
+calc_embed_excise(double *q, void *ctx)
+{
+  q[0] = 0.0;
+  q[1] = 0.0;
+  q[2] = 0.0;
+  q[3] = 0.0;
+  q[4] = 0.0;
+  q[5] = 0.0;
+  q[6] = 0.0;
+  q[7] = 0.0;
+}
+
+GKYL_CU_DH static void
 wave_embed_copy_B(const double *q, double *qphi, double *delta, void *ctx)
 {
   qphi[0] = 0.0;
@@ -395,23 +408,25 @@ wave_embedded(
 {
   double qphi[8] = {0.0};
   double deltaphi[8] = {0.0};
+  double max_speed = 0.0;
 
   if ((phil < 0.0) && (phir > 0.0)) {
-    eqn->embed_geo->embed_func(qr, qphi, deltaphi, eqn->embed_geo->ctx);
+    eqn->embed_geo->embed_bc(qr, qphi, deltaphi, eqn->embed_geo->ctx);
 
     for (int d = 0; d < 8; ++d) {
       deltaphi[d] = qr[d] - qphi[d];
     }
+    max_speed = wave_lax(eqn, deltaphi, qphi, qr, waves, s);
   }
   if ((phil > 0.0) && (phir < 0.0)) {
-    eqn->embed_geo->embed_func(ql, qphi, deltaphi, eqn->embed_geo->ctx);
+    eqn->embed_geo->embed_bc(ql, qphi, deltaphi, eqn->embed_geo->ctx);
 
     for (int d = 0; d < 8; ++d) {
       deltaphi[d] = qphi[d] - ql[d];
     }
+    max_speed = wave_lax(eqn, deltaphi, ql, qphi, waves, s);
   }
-
-  return wave_lax(eqn, deltaphi, ql, qr, waves, s);
+  return max_speed;
 }
 
 /**
@@ -531,6 +546,47 @@ wave_roe(
   s[5] = c;
 
   return c;
+}
+
+/**
+ * Compute the flux of a state in the local frame of a face (wv_flux_t).
+ *
+ * @param eqn Base equation object.
+ * @param qlocal State in the local frame.
+ * @param flux On output, flux in the local frame.
+ */
+GKYL_CU_DH static void
+maxwell_local_flux(const struct gkyl_wv_eqn *eqn, const double *qlocal, double *flux)
+{
+  const struct wv_maxwell *maxwell = container_of(eqn, struct wv_maxwell, eqn);
+  gkyl_maxwell_flux(maxwell->c, maxwell->e_fact, maxwell->b_fact, qlocal, flux);
+}
+
+/**
+ * Split a vector into its parts in the characteristic fields of a state (wv_char_parts_t). The
+ * parts are the waves of the Roe solver for the jump vlocal between two copies of the state,
+ * which projects the vector on the eigenvectors of the flux Jacobian at the state.
+ * There are six parts, with the two light waves of each direction merged.
+ *
+ * @param eqn Base equation object.
+ * @param qlocal State in the local frame.
+ * @param vlocal Vector to split, in the local frame.
+ * @param parts On output, parts of the vector.
+ * @param speeds On output, speeds of the fields.
+ */
+GKYL_CU_DH static void
+maxwell_char_parts(
+  const struct gkyl_wv_eqn *eqn, const double *qlocal, const double *vlocal, double *parts,
+  double *speeds
+)
+{
+  for (int i = 0; i < 8 * 8; ++i) {
+    parts[i] = 0.0;
+  }
+  for (int i = 0; i < 8; ++i) {
+    speeds[i] = 0.0;
+  }
+  wave_roe(eqn, vlocal, qlocal, qlocal, parts, speeds);
 }
 
 /**

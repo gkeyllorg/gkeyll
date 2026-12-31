@@ -173,6 +173,20 @@ void explicit_reactive_source_update(
 );
 
 /**
+* Integrate the resistive layer source terms in the multi-fluid equation system.
+*
+* @param mom_em Moment-EM coupling object.
+* @param t_curr Current simulation time.
+* @param dt Current stable time-step.
+* @param em Array of field variables.
+* @param sigma Conductivity of the resistive layer in the cell.
+*/
+void explicit_resistive_layer_source_update(
+  const gkyl_moment_em_coupling *mom_em, double t_curr, const double dt, double *em,
+  const double *sigma
+);
+
+/**
 * Integrate the coupled fluid-Einstein source terms in plane-symmetric spacetimes in the multi-fluid equation system within a single cell, using an
 * explicit forcing solver (specifically a simple first-order forward-Euler method).
 *

@@ -136,6 +136,7 @@ struct gkyl_moment_field {
   double t_ramp_E; // linear ramp for turning on external E field
 
   struct gkyl_wv_embed_geo *embed_geo;
+  struct gkyl_wv_resistive_layer *resistive_layer;
 
   void *app_current_ctx; // context for external electromagnetic fields function
   // pointer to external electromagnetic fields function
@@ -164,6 +165,17 @@ enum gkyl_moment_scheme {
   GKYL_MOMENT_KEP // Kinetic-energy preserving scheme
 };
 
+// Position of the sources in a step of the wave-propagation scheme. S is the source update and
+// H_d the sweep along direction d. Both orders are symmetric in time and second order.
+enum gkyl_moment_source_split {
+  // S(dt/2) H_x(dt/2) H_y(dt/2) H_y(dt/2) H_x(dt/2) S(dt/2) (default). In 1D the step is
+  // S(dt/2) H_x(dt) S(dt/2).
+  GKYL_MOMENT_SOURCE_OUTER = 0,
+  // H_x(dt/2) H_y(dt/2) S(dt) H_y(dt/2) H_x(dt/2), with one source update per step. The explicit
+  // field coupling has one part at each end of a step and requires GKYL_MOMENT_SOURCE_OUTER.
+  GKYL_MOMENT_SOURCE_MIDDLE
+};
+
 // Top-level app parameters
 struct gkyl_moment {
   char name[128]; // name of app: used as output prefix
@@ -184,6 +196,7 @@ struct gkyl_moment {
   double cfl_frac; // CFL fraction to use
 
   enum gkyl_moment_scheme scheme_type; // scheme to update fluid and moment eqns
+  enum gkyl_moment_source_split source_split; // position of the sources in a step (wave-prop only)
 
   enum gkyl_mp_recon mp_recon; // reconstruction scheme to use
   bool skip_mp_limiter; // should MP limiter be skipped?
