@@ -275,8 +275,9 @@ stored_to_legendre_1x(const double *stored, double *coef)
   double gamma[3];
   for (int m = 0; m < 3; ++m) {
     double proj[24] = {0.0}, flux[24] = {0.0}, wpsi[1] = {1.0};
+    const double rot[9] = {1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0};
     proj[m * 8] = 1.0;
-    pkpm_remap_flux_store_x_1x1v_ser_p1(wpsi, proj, flux);
+    pkpm_remap_flux_store_x_1x1v_ser_p1(wpsi, rot, proj, flux);
     gamma[m] = flux[m];
   }
   for (int m = 0; m < 3; ++m) {
@@ -1213,20 +1214,17 @@ typedef void (*label_kern_t)(
   double *mom_l, double *mom_r, double *speed
 );
 typedef void (*to_face_kern_t)(
-  const double *psi, const double *fwd, const double *G, double *X, double *Y
+  const double *psi, const double *rot, const double *fwd, const double *G, double *X, double *Y
 );
 typedef void (*face_store_kern_t)(
-  const double *wpsi, const double *bck, const double *P, double *flux
+  const double *wpsi, const double *rot, const double *bck, const double *P, double *flux
 );
-typedef void (*store_kern_t)(const double *wpsi, const double *proj, double *flux);
+typedef void (*store_kern_t)(
+  const double *wpsi, const double *rot, const double *proj, double *flux
+);
 
-static const interval_kern_t interval_kernels[3] = {
-  pkpm_remap_flux_interval_x_1v_p2, pkpm_remap_flux_interval_y_1v_p2,
-  pkpm_remap_flux_interval_z_1v_p2
-};
-static const label_kern_t label_kernels[3] = {
-  pkpm_remap_flux_label_x_1v_p2, pkpm_remap_flux_label_y_1v_p2, pkpm_remap_flux_label_z_1v_p2
-};
+static const interval_kern_t interval_kernel = pkpm_remap_flux_interval_1v_p2;
+static const label_kern_t label_kernel = pkpm_remap_flux_label_1v_p2;
 static const to_face_kern_t to_face_kernels[3] = {
   pkpm_remap_flux_to_face_1x1v_ser_p1, pkpm_remap_flux_to_face_2x1v_ser_p1,
   pkpm_remap_flux_to_face_3x1v_ser_p1
@@ -1263,14 +1261,15 @@ vel_mode_norm(double *norm)
   norm[2] = 0.5 * modes[2];
 }
 
-// Face coefficients of a face of direction dir whose field direction is oblique to the normal,
+// Face coefficients of a node whose field direction is oblique to the normal of its face (the
+// first direction of the frame of the node),
 // with different frames on the two sides: the coupled speed c is positive and the HLL weights of
 // the flux have kinks at kinks[0] < kinks[1], between which both sides contribute.
 static void
-oblique_face_coef(int dir, double *fc, double *kinks)
+oblique_face_coef(double *fc, double *kinks)
 {
   double b_l[3] = {0.62, 0.55, 0.56}, b_r[3] = {0.57, 0.6, 0.56};
-  pkpm_harm_face_coef(dir, 0.3, -0.1, 1.1, 0.9, b_l, b_r, 0.8, 1.2, 1, fc);
+  pkpm_harm_face_coef(0, 0.3, -0.1, 1.1, 0.9, b_l, b_r, 0.8, 1.2, 1, fc);
   double a0 = fc[PKPM_FC_A0], a1 = fc[PKPM_FC_A1], c = fc[PKPM_FC_C];
   TEST_CHECK(c > 0.0 && fabs(a1) > 0.0);
   kinks[0] = fmin((-c - a0) / a1, (c - a0) / a1);
@@ -1282,14 +1281,14 @@ oblique_face_coef(int dir, double *fc, double *kinks)
 // the HLL weights, in each of the three regimes (the lower upwind side, both sides, the upper
 // upwind side): compared with a 5-point rule of pkpm_harm_conf_flux. The shares are those of
 // the 3 Gauss-Legendre points, counted as outside for a side with cell[PKPM_RF_CELL_OUT] = 1.
-static void
-test_interval_kernel_dir(int dir)
+void
+test_interval_kernel(void)
 {
-  srand(31 + dir);
+  srand(31);
   double norm[3];
   vel_mode_norm(norm);
   double fc[PKPM_FC_NUM], kinks[2];
-  oblique_face_coef(dir, fc, kinks);
+  oblique_face_coef(fc, kinks);
   double span = kinks[1] - kinks[0];
   const double ends[3][2] = {
     {kinks[0] - 1.3, kinks[0] - 0.2},
@@ -1323,7 +1322,7 @@ test_interval_kernel_dir(int dir)
       }
     }
     double lo = ends[regime][0], up = ends[regime][1];
-    interval_kernels[dir](
+    interval_kernel(
       fc, lo, up, side[0], side[1], cell[0], cell[1], Y[0], Y[1], P[0], P[1], mom, share
     );
 
@@ -1342,7 +1341,7 @@ test_interval_kernel_dir(int dir)
             X[s][c] = Y[s][c] + Y[s][8 + c] * eta[s] + Y[s][16 + c] * (3.0 * eta[s] * eta[s] - 1.0);
           }
         }
-        pkpm_harm_conf_flux(dir, X[0], X[1], wb, fc, 1, phi_l, phi_r, sb);
+        pkpm_harm_conf_flux(0, X[0], X[1], wb, fc, 1, phi_l, phi_r, sb);
         for (int c = 0; c < 8; ++c) {
           flux[c] = phi_l[c] + phi_r[c];
         }
@@ -1396,21 +1395,11 @@ test_interval_kernel_dir(int dir)
     }
     TEST_CHECK(max_val > 0.1);
     TEST_CHECK(max_err < 1e-13 * max_val);
-    TEST_MSG(
-      "dir %d regime %d: projection and moments off by %g of %g", dir, regime, max_err, max_val
-    );
+    TEST_MSG("regime %d: projection and moments off by %g of %g", regime, max_err, max_val);
     TEST_CHECK(max_share > 0.0);
     TEST_CHECK(max_share_err < 1e-13 * max_share);
-    TEST_MSG("dir %d regime %d: shares off by %g of %g", dir, regime, max_share_err, max_share);
+    TEST_MSG("regime %d: shares off by %g of %g", regime, max_share_err, max_share);
     TEST_CHECK(share[PKPM_RF_SHARE_MOM_OUT + 1] == 0.0 && share[PKPM_RF_SHARE_EN_OUT + 1] == 0.0);
-  }
-}
-
-void
-test_interval_kernel(void)
-{
-  for (int dir = 0; dir < 3; ++dir) {
-    test_interval_kernel_dir(dir);
   }
 }
 
@@ -1418,12 +1407,12 @@ test_interval_kernel(void)
 // identity map on both sides (the same three points, whether or not a kink falls in the cell):
 // the same projection for both sides and the same moments, the sum of the two contributions.
 // Its speeds are the bounds of the flux function at the three points, and are only raised.
-static void
-test_label_kernel_dir(int dir)
+void
+test_label_kernel(void)
 {
-  srand(57 + dir);
+  srand(57);
   double fc[PKPM_FC_NUM], kinks[2];
-  oblique_face_coef(dir, fc, kinks);
+  oblique_face_coef(fc, kinks);
   // a cell that contains the lower kink
   double w_center = kinks[0] + 0.2, dw = 1.5;
   double X[2][24];
@@ -1433,7 +1422,7 @@ test_label_kernel_dir(int dir)
     }
   }
   double proj[24], mom_side[2][PKPM_RF_NUM_MOMS] = {{0.0}}, speed[2] = {0.0, 0.0};
-  label_kernels[dir](fc, w_center, dw, X[0], X[1], proj, mom_side[0], mom_side[1], speed);
+  label_kernel(fc, w_center, dw, X[0], X[1], proj, mom_side[0], mom_side[1], speed);
 
   double side[PKPM_RF_SIDE_NUM] = {0.0};
   side[PKPM_RF_SIDE_R] = 1.0;
@@ -1441,7 +1430,7 @@ test_label_kernel_dir(int dir)
   side[PKPM_RF_SIDE_EG] = 1.0;
   double cell[PKPM_RF_CELL_NUM] = {-2.0 * w_center / dw, 2.0 / dw, 0.0};
   double P[2][24] = {{0.0}}, mom[PKPM_RF_NUM_MOMS] = {0.0}, share[PKPM_RF_SHARE_NUM] = {0.0};
-  interval_kernels[dir](
+  interval_kernel(
     fc, w_center - 0.5 * dw, w_center + 0.5 * dw, side, side, cell, cell, X[0], X[1], P[0], P[1],
     mom, share
   );
@@ -1457,33 +1446,23 @@ test_label_kernel_dir(int dir)
   }
   TEST_CHECK(max_val > 0.1);
   TEST_CHECK(max_err < 1e-13 * max_val);
-  TEST_MSG("dir %d: label-paired kernel off the interval kernel by %g of %g", dir, max_err, max_val);
+  TEST_MSG("label-paired kernel off the interval kernel by %g of %g", max_err, max_val);
 
   double speed_ref[2] = {0.0, 0.0};
   for (int q = 0; q < 3; ++q) {
     double wq = w_center + 0.5 * gkyl_gauss_ordinates[3][q] * dw;
     double x_l[8] = {0.0}, x_r[8] = {0.0}, phi_l[8], phi_r[8], sb[2];
-    pkpm_harm_conf_flux(dir, x_l, x_r, wq, fc, 1, phi_l, phi_r, sb);
+    pkpm_harm_conf_flux(0, x_l, x_r, wq, fc, 1, phi_l, phi_r, sb);
     speed_ref[0] = fmax(speed_ref[0], fmax(-sb[0], sb[1]));
     speed_ref[1] = fmax(speed_ref[1], sb[1] - sb[0]);
   }
   TEST_CHECK(speed_ref[0] > 0.0 && speed_ref[1] > 0.0);
   TEST_CHECK(fabs(speed[0] - speed_ref[0]) < 1e-14 * speed_ref[0]);
   TEST_CHECK(fabs(speed[1] - speed_ref[1]) < 1e-14 * speed_ref[1]);
-  TEST_MSG(
-    "dir %d: speeds %g %g, expected %g %g", dir, speed[0], speed[1], speed_ref[0], speed_ref[1]
-  );
+  TEST_MSG("speeds %g %g, expected %g %g", speed[0], speed[1], speed_ref[0], speed_ref[1]);
   double speed_high[2] = {10.0 * speed_ref[0], 10.0 * speed_ref[1]};
-  label_kernels[dir](fc, w_center, dw, X[0], X[1], proj, mom_side[0], mom_side[1], speed_high);
+  label_kernel(fc, w_center, dw, X[0], X[1], proj, mom_side[0], mom_side[1], speed_high);
   TEST_CHECK(speed_high[0] == 10.0 * speed_ref[0] && speed_high[1] == 10.0 * speed_ref[1]);
-}
-
-void
-test_label_kernel(void)
-{
-  for (int dir = 0; dir < 3; ++dir) {
-    test_label_kernel_dir(dir);
-  }
 }
 
 // 11. The kernels that take one velocity cell of a side to the face frame and back. The blocks
@@ -1493,7 +1472,9 @@ test_label_kernel(void)
 // the store of the blocks themselves: for all blocks when the frames differ in density, thermal
 // speed and flow along the field direction, and for F, G and M0_perp when they also differ in
 // the flow across it (the row of N_perp replaces a second moment by G and closes only to first
-// order in that shift, so it is left out).
+// order in that shift, so it is left out). In the frame of a node the vector blocks are their
+// components along the vectors of the frame, the store takes them back, and the way to the face
+// frame and back does not depend on the frame of the node.
 static void
 test_face_frame_kernels_cdim(int cdim)
 {
@@ -1512,8 +1493,14 @@ test_face_frame_kernels_cdim(int cdim)
 
   double c_zero[3] = {0.0, 0.0, 0.0}, identity[PKPM_FRAME_NUM];
   pkpm_harm_frame_factors(1.0, 1.0, c_zero, identity);
+  const double rot_id[9] = {1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0};
+  // an orthonormal frame oblique to the axes
+  double rot[9] = {0.36, 0.48, 0.8, -0.8, 0.6, 0.0};
+  rot[6] = rot[1] * rot[5] - rot[2] * rot[4];
+  rot[7] = rot[2] * rot[3] - rot[0] * rot[5];
+  rot[8] = rot[0] * rot[4] - rot[1] * rot[3];
   double X[24], Y[24];
-  to_face_kernels[cdim - 1](psi, identity, G, X, Y);
+  to_face_kernels[cdim - 1](psi, rot_id, identity, G, X, Y);
   double max_err = 0.0, max_val = 0.0;
   for (int m = 0; m < 3; ++m) {
     for (int c = 0; c < 8; ++c) {
@@ -1540,7 +1527,30 @@ test_face_frame_kernels_cdim(int cdim)
     double fwd[PKPM_FRAME_NUM], bck[PKPM_FRAME_NUM];
     pkpm_harm_frame_factors(map.K, map.r, map.c_perp, fwd);
     pkpm_harm_frame_factors(map.K_inv, map.r_inv, map.c_perp_inv, bck);
-    to_face_kernels[cdim - 1](psi, fwd, G, X, Y);
+    to_face_kernels[cdim - 1](psi, rot_id, fwd, G, X, Y);
+    // The same in the frame rot, with the vectors of the map by their components in it.
+    double u_s_rot[3], u_bar_rot[3], b_bar_rot[3], X_rot[24], Y_rot[24];
+    pkpm_harm_vec_to_frame(rot, u_s, u_s_rot);
+    pkpm_harm_vec_to_frame(rot, u_bar[shift], u_bar_rot);
+    pkpm_harm_vec_to_frame(rot, b_bar, b_bar_rot);
+    struct pkpm_harm_face_map map_rot;
+    pkpm_harm_face_map(1.3, u_s_rot, 0.9, 1.1, u_bar_rot, 1.2, b_bar_rot, &map_rot);
+    double fwd_rot[PKPM_FRAME_NUM], bck_rot[PKPM_FRAME_NUM];
+    pkpm_harm_frame_factors(map_rot.K, map_rot.r, map_rot.c_perp, fwd_rot);
+    pkpm_harm_frame_factors(map_rot.K_inv, map_rot.r_inv, map_rot.c_perp_inv, bck_rot);
+    to_face_kernels[cdim - 1](psi, rot, fwd_rot, G, X_rot, Y_rot);
+    double rot_err = 0.0;
+    for (int m = 0; m < 3; ++m) {
+      double X_ref[8], Y_ref[8];
+      pkpm_harm_to_frame(rot, &X[8 * m], X_ref);
+      pkpm_harm_to_frame(rot, &Y[8 * m], Y_ref);
+      for (int c = 0; c < 8; ++c) {
+        rot_err = fmax(rot_err, fabs(X_rot[8 * m + c] - X_ref[c]));
+        rot_err = fmax(rot_err, fabs(Y_rot[8 * m + c] - Y_ref[c]));
+      }
+    }
+    TEST_CHECK(rot_err < 1e-14);
+    TEST_MSG("%dx shift %d: blocks in the frame of the node off by %g", cdim, shift, rot_err);
     double frame_diff = 0.0;
     for (int k = 0; k < 24; ++k) {
       frame_diff = fmax(frame_diff, fabs(Y[k] - X[k]));
@@ -1548,8 +1558,20 @@ test_face_frame_kernels_cdim(int cdim)
     TEST_CHECK(frame_diff > 0.01);
     for (int dir = 0; dir < cdim; ++dir) {
       double flux_back[8 * 12] = {0.0}, flux_side[8 * 12] = {0.0};
-      from_face_kernels[cdim - 1][dir](wpsi, bck, Y, flux_back);
-      store_kernels[cdim - 1][dir](wpsi, X, flux_side);
+      from_face_kernels[cdim - 1][dir](wpsi, rot_id, bck, Y, flux_back);
+      store_kernels[cdim - 1][dir](wpsi, rot_id, X, flux_side);
+      double flux_back_rot[8 * 12] = {0.0}, flux_side_rot[8 * 12] = {0.0};
+      from_face_kernels[cdim - 1][dir](wpsi, rot, bck_rot, Y_rot, flux_back_rot);
+      store_kernels[cdim - 1][dir](wpsi, rot, X_rot, flux_side_rot);
+      rot_err = 0.0;
+      for (int k = 0; k < 8 * nt; ++k) {
+        rot_err = fmax(rot_err, fabs(flux_back_rot[k] - flux_back[k]));
+        rot_err = fmax(rot_err, fabs(flux_side_rot[k] - flux_side[k]));
+      }
+      TEST_CHECK(rot_err < 1e-13);
+      TEST_MSG(
+        "%dx dir %d shift %d: store from the frame of the node off by %g", cdim, dir, shift, rot_err
+      );
       max_err = 0.0, max_val = 0.0;
       for (int k = 0; k < num_blocks[shift] * nt; ++k) {
         max_err = fmax(max_err, fabs(flux_back[k] - flux_side[k]));

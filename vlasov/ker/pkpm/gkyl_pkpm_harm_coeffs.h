@@ -148,6 +148,57 @@ pkpm_harm_conf_flux(
   }
 }
 
+/**
+ * Components of a vector along the three unit vectors of a frame, rot[3*a + i] component i of
+ * vector a: out[a] = sum_i rot[3*a + i] v[i] (out must not alias v).
+ */
+GKYL_CU_DH static inline void
+pkpm_harm_vec_to_frame(const double *rot, const double *v, double *out)
+{
+  for (int a = 0; a < 3; ++a) {
+    out[a] = rot[3 * a] * v[0] + rot[3 * a + 1] * v[1] + rot[3 * a + 2] * v[2];
+  }
+}
+
+/**
+ * The vector with the components v along the three unit vectors of an orthonormal frame, rot[3*a +
+ * i] component i of vector a: out[i] = sum_a rot[3*a + i] v[a] (out must not alias v).
+ */
+GKYL_CU_DH static inline void
+pkpm_harm_vec_from_frame(const double *rot, const double *v, double *out)
+{
+  for (int i = 0; i < 3; ++i) {
+    out[i] = rot[i] * v[0] + rot[3 + i] * v[1] + rot[6 + i] * v[2];
+  }
+}
+
+/**
+ * The eight blocks X = [F, G, M0_perp, N_perp] with their vector blocks by their components in a
+ * frame (pkpm_harm_vec_to_frame); Y must not alias X.
+ */
+GKYL_CU_DH static inline void
+pkpm_harm_to_frame(const double *rot, const double *X, double *Y)
+{
+  Y[0] = X[0];
+  Y[1] = X[1];
+  pkpm_harm_vec_to_frame(rot, &X[2], &Y[2]);
+  pkpm_harm_vec_to_frame(rot, &X[5], &Y[5]);
+}
+
+/**
+ * The eight blocks X = [F, G, M0_perp, N_perp], whose vector blocks are held by their components
+ * in an orthonormal frame, with their vector blocks back in the basis of the frame vectors
+ * (pkpm_harm_vec_from_frame); Y must not alias X.
+ */
+GKYL_CU_DH static inline void
+pkpm_harm_from_frame(const double *rot, const double *X, double *Y)
+{
+  Y[0] = X[0];
+  Y[1] = X[1];
+  pkpm_harm_vec_from_frame(rot, &X[2], &Y[2]);
+  pkpm_harm_vec_from_frame(rot, &X[5], &Y[5]);
+}
+
 // The map of one side of a face to the face frame and back (gkyl_dg_pkpm_remap_flux_surf).
 struct pkpm_harm_face_map {
   double r, K, c_par, c_perp[3]; // to the face frame: w_s = r wbar + c_par

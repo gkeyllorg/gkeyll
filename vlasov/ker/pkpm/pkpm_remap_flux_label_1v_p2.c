@@ -1,6 +1,6 @@
 #include <gkyl_pkpm_remap_flux_kernels.h> 
 #include <gkyl_pkpm_harm_coeffs.h> 
-GKYL_CU_DH void pkpm_remap_flux_label_y_1v_p2(const double *fc, double w_center, double dw,
+GKYL_CU_DH void pkpm_remap_flux_label_1v_p2(const double *fc, double w_center, double dw,
   const double *X_l, const double *X_r, double* GKYL_RESTRICT proj, double* GKYL_RESTRICT mom_l,
   double* GKYL_RESTRICT mom_r, double* GKYL_RESTRICT speed) 
 { 
@@ -31,7 +31,7 @@ GKYL_CU_DH void pkpm_remap_flux_label_y_1v_p2(const double *fc, double w_center,
       x_l[c] = X_l[c]+eta[g]*X_l[8+c]+leg2[g]*X_l[16+c]; 
       x_r[c] = X_r[c]+eta[g]*X_r[8+c]+leg2[g]*X_r[16+c]; 
     } 
-    pkpm_harm_conf_flux(1, x_l, x_r, wq, fc, 1, phi_l, phi_r, sb); 
+    pkpm_harm_conf_flux(0, x_l, x_r, wq, fc, 1, phi_l, phi_r, sb); 
     speed[0] = fmax(speed[0], fmax(-sb[0], sb[1])); 
     speed[1] = fmax(speed[1], sb[1]-sb[0]); 
     for (int c = 0; c < 8; ++c) { 

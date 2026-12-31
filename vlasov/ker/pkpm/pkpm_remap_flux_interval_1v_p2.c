@@ -1,6 +1,6 @@
 #include <gkyl_pkpm_remap_flux_kernels.h> 
 #include <gkyl_pkpm_harm_coeffs.h> 
-GKYL_CU_DH void pkpm_remap_flux_interval_flux_x_1v_p2(const double *fc, double w_lo, double w_up,
+GKYL_CU_DH void pkpm_remap_flux_interval_flux_1v_p2(const double *fc, double w_lo, double w_up,
   const double *side_l, const double *side_r, const double *cell_l, const double *cell_r,
   const double *Y_l, const double *Y_r, double* GKYL_RESTRICT flux_pts,
   double* GKYL_RESTRICT mom, double* GKYL_RESTRICT share) 
@@ -64,7 +64,7 @@ GKYL_CU_DH void pkpm_remap_flux_interval_flux_x_1v_p2(const double *fc, double w
   } 
 } 
 
-GKYL_CU_DH void pkpm_remap_flux_interval_x_1v_p2(const double *fc, double w_lo, double w_up,
+GKYL_CU_DH void pkpm_remap_flux_interval_1v_p2(const double *fc, double w_lo, double w_up,
   const double *side_l, const double *side_r, const double *cell_l, const double *cell_r,
   const double *Y_l, const double *Y_r, double* GKYL_RESTRICT P_l, double* GKYL_RESTRICT P_r,
   double* GKYL_RESTRICT mom, double* GKYL_RESTRICT share) 
@@ -80,7 +80,7 @@ GKYL_CU_DH void pkpm_remap_flux_interval_x_1v_p2(const double *fc, double w_lo, 
   // mom:         Accumulated face-frame moments of the flux (PKPM_RF_NUM_MOMS). 
   // share:       Accumulated shares of the flux for the blend (PKPM_RF_SHARE_*). 
   double flux_pts[PKPM_RF_NUM_FLUX_PTS]; 
-  pkpm_remap_flux_interval_flux_x_1v_p2(fc, w_lo, w_up, side_l, side_r, cell_l, cell_r, Y_l, Y_r, flux_pts, mom, share); 
+  pkpm_remap_flux_interval_flux_1v_p2(fc, w_lo, w_up, side_l, side_r, cell_l, cell_r, Y_l, Y_r, flux_pts, mom, share); 
   pkpm_remap_flux_interval_proj_1v_p2(w_lo, w_up, cell_l, flux_pts, P_l); 
   pkpm_remap_flux_interval_proj_1v_p2(w_lo, w_up, cell_r, flux_pts, P_r); 
 } 

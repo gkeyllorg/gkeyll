@@ -218,6 +218,8 @@ gkyl_dg_pkpm_remap_flux_surf_face_cu_kernel(
   }
   const struct gkyl_dg_map_face *face_map =
     gkyl_dg_metric_records_face_map(up->face_map, up->map_stride, nn, dir, cloc[1]);
+  const struct gkyl_gr_face_frame *frame =
+    gkyl_dg_metric_records_face_frames(up->face, up->stride, nn, dir, cloc[1]);
   double rate = 1.5 * (2.0 / up->phase_grid.dx[dir]);
 
   // 1. The modal block traces of this thread's velocity cell on both sides. The remap flux of the
@@ -270,9 +272,10 @@ gkyl_dg_pkpm_remap_flux_surf_face_cu_kernel(
   // thread).
   int node_admissible = 1;
   for (int i = cell; i < nn; i += nv) {
-    node_admissible = pkpm_remap_flux_node_traces(
-                        up, dir, i, bvar_s, fluid_s, u_s, xi_face_s, theta_s, &buf.node[i]
-                      ) &&
+    node_admissible =
+      pkpm_remap_flux_node_traces(
+        up, dir, i, &frame[i], bvar_s, fluid_s, u_s, xi_face_s, theta_s, &buf.node[i]
+      ) &&
                       node_admissible;
   }
   if (!node_admissible) {
@@ -320,7 +323,8 @@ gkyl_dg_pkpm_remap_flux_surf_face_cu_kernel(
       const struct pkpm_remap_flux_side *sd = &nd->side[s];
       double *node_cell = &buf.node_cell[(s * nslot + slot) * PKPM_RF_CELL_NUM];
       up->to_face(
-        psi[s], sd->fwd, block_traces[s], node_X[s], &buf.node_Y[(s * nslot + slot) * ncoef]
+        psi[s], nd->rot, sd->fwd, block_traces[s], node_X[s],
+        &buf.node_Y[(s * nslot + slot) * ncoef]
       );
       // eta = 2 (r wbar + c - w_center)/dw at the face-frame label wbar
       node_cell[PKPM_RF_CELL_ETA0] = (sd->map.c_par - up->vel_center[cell]) * up->vel_rdw2[cell];
@@ -339,7 +343,7 @@ gkyl_dg_pkpm_remap_flux_surf_face_cu_kernel(
     for (int q = cell; q < num_intervals; q += nv) {
       const struct gkyl_supermesh_1d_interval *iv = &mesh[q];
       long slot_l = iv->k_l + 1, slot_r = nslot + iv->k_r + 1;
-      up->interval_flux[dir](
+      up->interval_flux(
         nd->fc, iv->lo, iv->up, nd->side[0].kin, nd->side[1].kin,
         &buf.node_cell[slot_l * PKPM_RF_CELL_NUM], &buf.node_cell[slot_r * PKPM_RF_CELL_NUM],
         &buf.node_Y[slot_l * ncoef], &buf.node_Y[slot_r * ncoef],
@@ -373,16 +377,16 @@ gkyl_dg_pkpm_remap_flux_surf_face_cu_kernel(
       }
     }
     for (int s = 0; s < 2; ++s) {
-      up->from_face[dir](wpsi, nd->side[s].bck, node_P[s], &out[s * nflux]);
+      up->from_face[dir](wpsi, nd->rot, nd->side[s].bck, node_P[s], &out[s * nflux]);
     }
     double proj[PKPM_REMAP_FLUX_NUM_COEFF], speed[2] = {0.0, 0.0};
-    up->label[dir](
+    up->label(
       nd->fc, up->vel_center[cell], up->vel_dw[cell], node_X[0], node_X[1], proj,
       &part[REMAP_FLUX_PART_MOM_L], &part[REMAP_FLUX_PART_MOM_R], speed
     );
     cell_speed[0] = fmax(cell_speed[0], speed_fac * speed[0]);
     cell_speed[1] = fmax(cell_speed[1], speed_fac * speed[1]);
-    up->store[dir](wpsi, proj, label_flux);
+    up->store[dir](wpsi, nd->rot, proj, label_flux);
 
     // The sums over the velocity cells of each warp, in pairs of threads (cell c takes c + stride
     // when c is a multiple of 2 stride); the first thread of the warp ends with them.
@@ -421,15 +425,15 @@ gkyl_dg_pkpm_remap_flux_surf_face_cu_kernel(
     const double *sum = &buf.node_part[i * num_warps * REMAP_FLUX_PART_NUM];
     const struct pkpm_remap_flux_node *nd = &buf.node[i];
     double *node_fluid = &buf.node_fluid[i * REMAP_FLUX_NODE_FLUID_NUM * PKPM_FLUID_NUM_COMP];
-    pkpm_harm_fluid_moment_map(
-      &sum[REMAP_FLUX_PART_MOM], nd->rho_bar, nd->u_bar, nd->xi_bar, nd->b_bar,
+    pkpm_remap_flux_node_fluid(
+      nd, &sum[REMAP_FLUX_PART_MOM], nd->rho_bar, nd->u_bar, nd->xi_bar, nd->b_bar,
       &node_fluid[REMAP_FLUX_NODE_FLUID_REMAP * PKPM_FLUID_NUM_COMP]
     );
     for (int s = 0; s < 2; ++s) {
       const struct pkpm_remap_flux_side *sd = &nd->side[s];
-      pkpm_harm_fluid_moment_map(
-        &sum[s == 0 ? REMAP_FLUX_PART_MOM_L : REMAP_FLUX_PART_MOM_R], sd->rho, sd->u, sd->xi, sd->b,
-        &node_fluid[(REMAP_FLUX_NODE_FLUID_L + s) * PKPM_FLUID_NUM_COMP]
+      pkpm_remap_flux_node_fluid(
+        nd, &sum[s == 0 ? REMAP_FLUX_PART_MOM_L : REMAP_FLUX_PART_MOM_R], sd->rho, sd->u, sd->xi,
+        sd->b, &node_fluid[(REMAP_FLUX_NODE_FLUID_L + s) * PKPM_FLUID_NUM_COMP]
       );
     }
   }
@@ -633,6 +637,7 @@ gkyl_dg_pkpm_remap_flux_surf_cu_dev_inew(const struct gkyl_dg_pkpm_remap_flux_su
   // The device copy holds the device tables and the device array of the terms of the map.
   struct gkyl_dg_pkpm_remap_flux_surf up_dev = *up;
   up_dev.face_map = inp->records->face_map->on_dev;
+  up_dev.face = inp->records->face->on_dev;
   up_dev.psi = up->tables_dev + table_offsets[0];
   up_dev.wpsi = up->tables_dev + table_offsets[1];
   for (int d = 0; d < 3; ++d) {

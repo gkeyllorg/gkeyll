@@ -51,38 +51,32 @@ GKYL_CU_DH static inline void pkpm_remap_flux_interval_proj_1v_p2(double w_lo, d
 
 EXTERN_C_BEG 
 
-GKYL_CU_DH void pkpm_remap_flux_interval_flux_x_1v_p2(const double *fc, double w_lo, double w_up, const double *side_l, const double *side_r, const double *cell_l, const double *cell_r, const double *Y_l, const double *Y_r, double* GKYL_RESTRICT flux_pts, double* GKYL_RESTRICT mom, double* GKYL_RESTRICT share); 
-GKYL_CU_DH void pkpm_remap_flux_interval_x_1v_p2(const double *fc, double w_lo, double w_up, const double *side_l, const double *side_r, const double *cell_l, const double *cell_r, const double *Y_l, const double *Y_r, double* GKYL_RESTRICT P_l, double* GKYL_RESTRICT P_r, double* GKYL_RESTRICT mom, double* GKYL_RESTRICT share); 
-GKYL_CU_DH void pkpm_remap_flux_label_x_1v_p2(const double *fc, double w_center, double dw, const double *X_l, const double *X_r, double* GKYL_RESTRICT proj, double* GKYL_RESTRICT mom_l, double* GKYL_RESTRICT mom_r, double* GKYL_RESTRICT speed); 
-GKYL_CU_DH void pkpm_remap_flux_interval_flux_y_1v_p2(const double *fc, double w_lo, double w_up, const double *side_l, const double *side_r, const double *cell_l, const double *cell_r, const double *Y_l, const double *Y_r, double* GKYL_RESTRICT flux_pts, double* GKYL_RESTRICT mom, double* GKYL_RESTRICT share); 
-GKYL_CU_DH void pkpm_remap_flux_interval_y_1v_p2(const double *fc, double w_lo, double w_up, const double *side_l, const double *side_r, const double *cell_l, const double *cell_r, const double *Y_l, const double *Y_r, double* GKYL_RESTRICT P_l, double* GKYL_RESTRICT P_r, double* GKYL_RESTRICT mom, double* GKYL_RESTRICT share); 
-GKYL_CU_DH void pkpm_remap_flux_label_y_1v_p2(const double *fc, double w_center, double dw, const double *X_l, const double *X_r, double* GKYL_RESTRICT proj, double* GKYL_RESTRICT mom_l, double* GKYL_RESTRICT mom_r, double* GKYL_RESTRICT speed); 
-GKYL_CU_DH void pkpm_remap_flux_interval_flux_z_1v_p2(const double *fc, double w_lo, double w_up, const double *side_l, const double *side_r, const double *cell_l, const double *cell_r, const double *Y_l, const double *Y_r, double* GKYL_RESTRICT flux_pts, double* GKYL_RESTRICT mom, double* GKYL_RESTRICT share); 
-GKYL_CU_DH void pkpm_remap_flux_interval_z_1v_p2(const double *fc, double w_lo, double w_up, const double *side_l, const double *side_r, const double *cell_l, const double *cell_r, const double *Y_l, const double *Y_r, double* GKYL_RESTRICT P_l, double* GKYL_RESTRICT P_r, double* GKYL_RESTRICT mom, double* GKYL_RESTRICT share); 
-GKYL_CU_DH void pkpm_remap_flux_label_z_1v_p2(const double *fc, double w_center, double dw, const double *X_l, const double *X_r, double* GKYL_RESTRICT proj, double* GKYL_RESTRICT mom_l, double* GKYL_RESTRICT mom_r, double* GKYL_RESTRICT speed); 
+GKYL_CU_DH void pkpm_remap_flux_interval_flux_1v_p2(const double *fc, double w_lo, double w_up, const double *side_l, const double *side_r, const double *cell_l, const double *cell_r, const double *Y_l, const double *Y_r, double* GKYL_RESTRICT flux_pts, double* GKYL_RESTRICT mom, double* GKYL_RESTRICT share); 
+GKYL_CU_DH void pkpm_remap_flux_interval_1v_p2(const double *fc, double w_lo, double w_up, const double *side_l, const double *side_r, const double *cell_l, const double *cell_r, const double *Y_l, const double *Y_r, double* GKYL_RESTRICT P_l, double* GKYL_RESTRICT P_r, double* GKYL_RESTRICT mom, double* GKYL_RESTRICT share); 
+GKYL_CU_DH void pkpm_remap_flux_label_1v_p2(const double *fc, double w_center, double dw, const double *X_l, const double *X_r, double* GKYL_RESTRICT proj, double* GKYL_RESTRICT mom_l, double* GKYL_RESTRICT mom_r, double* GKYL_RESTRICT speed); 
 
-GKYL_CU_DH void pkpm_remap_flux_to_face_1x1v_ser_p1(const double *psi, const double *fwd, const double *G, double* GKYL_RESTRICT X, double* GKYL_RESTRICT Y); 
-GKYL_CU_DH void pkpm_remap_flux_from_face_x_1x1v_ser_p1(const double *wpsi, const double *bck, const double *P, double* GKYL_RESTRICT flux); 
+GKYL_CU_DH void pkpm_remap_flux_to_face_1x1v_ser_p1(const double *psi, const double *rot, const double *fwd, const double *G, double* GKYL_RESTRICT X, double* GKYL_RESTRICT Y); 
+GKYL_CU_DH void pkpm_remap_flux_from_face_x_1x1v_ser_p1(const double *wpsi, const double *rot, const double *bck, const double *P, double* GKYL_RESTRICT flux); 
 GKYL_CU_DH void pkpm_remap_flux_trace_x_1x1v_ser_p1(double jvinv, const double *f_l, const double *f_r, double* GKYL_RESTRICT G_l, double* GKYL_RESTRICT G_r); 
-GKYL_CU_DH void pkpm_remap_flux_store_x_1x1v_ser_p1(const double *wpsi, const double *proj, double* GKYL_RESTRICT flux); 
+GKYL_CU_DH void pkpm_remap_flux_store_x_1x1v_ser_p1(const double *wpsi, const double *rot, const double *proj, double* GKYL_RESTRICT flux); 
 
-GKYL_CU_DH void pkpm_remap_flux_to_face_2x1v_ser_p1(const double *psi, const double *fwd, const double *G, double* GKYL_RESTRICT X, double* GKYL_RESTRICT Y); 
-GKYL_CU_DH void pkpm_remap_flux_from_face_x_2x1v_ser_p1(const double *wpsi, const double *bck, const double *P, double* GKYL_RESTRICT flux); 
+GKYL_CU_DH void pkpm_remap_flux_to_face_2x1v_ser_p1(const double *psi, const double *rot, const double *fwd, const double *G, double* GKYL_RESTRICT X, double* GKYL_RESTRICT Y); 
+GKYL_CU_DH void pkpm_remap_flux_from_face_x_2x1v_ser_p1(const double *wpsi, const double *rot, const double *bck, const double *P, double* GKYL_RESTRICT flux); 
 GKYL_CU_DH void pkpm_remap_flux_trace_x_2x1v_ser_p1(double jvinv, const double *f_l, const double *f_r, double* GKYL_RESTRICT G_l, double* GKYL_RESTRICT G_r); 
-GKYL_CU_DH void pkpm_remap_flux_store_x_2x1v_ser_p1(const double *wpsi, const double *proj, double* GKYL_RESTRICT flux); 
-GKYL_CU_DH void pkpm_remap_flux_from_face_y_2x1v_ser_p1(const double *wpsi, const double *bck, const double *P, double* GKYL_RESTRICT flux); 
+GKYL_CU_DH void pkpm_remap_flux_store_x_2x1v_ser_p1(const double *wpsi, const double *rot, const double *proj, double* GKYL_RESTRICT flux); 
+GKYL_CU_DH void pkpm_remap_flux_from_face_y_2x1v_ser_p1(const double *wpsi, const double *rot, const double *bck, const double *P, double* GKYL_RESTRICT flux); 
 GKYL_CU_DH void pkpm_remap_flux_trace_y_2x1v_ser_p1(double jvinv, const double *f_l, const double *f_r, double* GKYL_RESTRICT G_l, double* GKYL_RESTRICT G_r); 
-GKYL_CU_DH void pkpm_remap_flux_store_y_2x1v_ser_p1(const double *wpsi, const double *proj, double* GKYL_RESTRICT flux); 
+GKYL_CU_DH void pkpm_remap_flux_store_y_2x1v_ser_p1(const double *wpsi, const double *rot, const double *proj, double* GKYL_RESTRICT flux); 
 
-GKYL_CU_DH void pkpm_remap_flux_to_face_3x1v_ser_p1(const double *psi, const double *fwd, const double *G, double* GKYL_RESTRICT X, double* GKYL_RESTRICT Y); 
-GKYL_CU_DH void pkpm_remap_flux_from_face_x_3x1v_ser_p1(const double *wpsi, const double *bck, const double *P, double* GKYL_RESTRICT flux); 
+GKYL_CU_DH void pkpm_remap_flux_to_face_3x1v_ser_p1(const double *psi, const double *rot, const double *fwd, const double *G, double* GKYL_RESTRICT X, double* GKYL_RESTRICT Y); 
+GKYL_CU_DH void pkpm_remap_flux_from_face_x_3x1v_ser_p1(const double *wpsi, const double *rot, const double *bck, const double *P, double* GKYL_RESTRICT flux); 
 GKYL_CU_DH void pkpm_remap_flux_trace_x_3x1v_ser_p1(double jvinv, const double *f_l, const double *f_r, double* GKYL_RESTRICT G_l, double* GKYL_RESTRICT G_r); 
-GKYL_CU_DH void pkpm_remap_flux_store_x_3x1v_ser_p1(const double *wpsi, const double *proj, double* GKYL_RESTRICT flux); 
-GKYL_CU_DH void pkpm_remap_flux_from_face_y_3x1v_ser_p1(const double *wpsi, const double *bck, const double *P, double* GKYL_RESTRICT flux); 
+GKYL_CU_DH void pkpm_remap_flux_store_x_3x1v_ser_p1(const double *wpsi, const double *rot, const double *proj, double* GKYL_RESTRICT flux); 
+GKYL_CU_DH void pkpm_remap_flux_from_face_y_3x1v_ser_p1(const double *wpsi, const double *rot, const double *bck, const double *P, double* GKYL_RESTRICT flux); 
 GKYL_CU_DH void pkpm_remap_flux_trace_y_3x1v_ser_p1(double jvinv, const double *f_l, const double *f_r, double* GKYL_RESTRICT G_l, double* GKYL_RESTRICT G_r); 
-GKYL_CU_DH void pkpm_remap_flux_store_y_3x1v_ser_p1(const double *wpsi, const double *proj, double* GKYL_RESTRICT flux); 
-GKYL_CU_DH void pkpm_remap_flux_from_face_z_3x1v_ser_p1(const double *wpsi, const double *bck, const double *P, double* GKYL_RESTRICT flux); 
+GKYL_CU_DH void pkpm_remap_flux_store_y_3x1v_ser_p1(const double *wpsi, const double *rot, const double *proj, double* GKYL_RESTRICT flux); 
+GKYL_CU_DH void pkpm_remap_flux_from_face_z_3x1v_ser_p1(const double *wpsi, const double *rot, const double *bck, const double *P, double* GKYL_RESTRICT flux); 
 GKYL_CU_DH void pkpm_remap_flux_trace_z_3x1v_ser_p1(double jvinv, const double *f_l, const double *f_r, double* GKYL_RESTRICT G_l, double* GKYL_RESTRICT G_r); 
-GKYL_CU_DH void pkpm_remap_flux_store_z_3x1v_ser_p1(const double *wpsi, const double *proj, double* GKYL_RESTRICT flux); 
+GKYL_CU_DH void pkpm_remap_flux_store_z_3x1v_ser_p1(const double *wpsi, const double *rot, const double *proj, double* GKYL_RESTRICT flux); 
 
 EXTERN_C_END 

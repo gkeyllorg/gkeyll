@@ -42,6 +42,8 @@ dg_pkpm_remap_flux_surf_setup(
   up->records = gkyl_dg_metric_records_acquire(inp->records);
   up->face_map = inp->records->face_map;
   up->map_stride = inp->records->map_stride;
+  up->face = inp->records->face;
+  up->stride = inp->records->stride;
 
   int nv = up->num_vel_cells, nn = up->num_nodes, na = up->num_trans_modes;
   // The physical edges of the velocity cells from the (continuous, piecewise-linear) velocity
@@ -294,6 +296,8 @@ remap_flux_face(
 
   const struct gkyl_dg_map_face *face_map =
     gkyl_dg_metric_records_face_map(up->face_map, up->map_stride, nn, dir, cloc[1]);
+  const struct gkyl_gr_face_frame *frame =
+    gkyl_dg_metric_records_face_frames(up->face, up->stride, nn, dir, cloc[1]);
 
   // 1. The modal block traces of both velocity columns, once per face. The stored blocks carry
   // the velocity-space Jacobian of their velocity cell, divided out here; the Jacobian of the grid
@@ -316,7 +320,7 @@ remap_flux_face(
   int admissible = 1;
   for (int i = 0; i < nn; ++i) {
     admissible = pkpm_remap_flux_node_traces(
-                   up, dir, i, bvar_s, fluid_s, u_s, xi_face_s, theta_s, &up->nodes[i]
+                   up, dir, i, &frame[i], bvar_s, fluid_s, u_s, xi_face_s, theta_s, &up->nodes[i]
                  ) &&
                  admissible;
   }
@@ -351,7 +355,7 @@ remap_flux_face(
     double mom[PKPM_RF_NUM_MOMS], node_flux[PKPM_FLUID_NUM_COMP];
     pkpm_remap_flux_node_frame(nd, admissible);
     pkpm_remap_flux_node_remap(up, dir, psi, wpsi, nd, nflux, mom, share);
-    pkpm_harm_fluid_moment_map(mom, nd->rho_bar, nd->u_bar, nd->xi_bar, nd->b_bar, node_flux);
+    pkpm_remap_flux_node_fluid(nd, mom, nd->rho_bar, nd->u_bar, nd->xi_bar, nd->b_bar, node_flux);
     for (int m = 0; m < PKPM_FLUID_NUM_COMP; ++m) {
       for (int a = 0; a < na; ++a) {
         fluid_remap[m * na + a] += wpsi[a] * node_flux[m];

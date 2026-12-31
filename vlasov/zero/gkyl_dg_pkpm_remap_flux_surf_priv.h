@@ -24,7 +24,7 @@ typedef void (*pkpm_remap_flux_trace_t)(
   double *GKYL_RESTRICT G_r
 );
 typedef void (*pkpm_remap_flux_store_t)(
-  const double *wpsi, const double *proj, double *GKYL_RESTRICT flux
+  const double *wpsi, const double *rot, const double *proj, double *GKYL_RESTRICT flux
 );
 
 typedef void (*pkpm_remap_flux_interval_t)(
@@ -41,11 +41,12 @@ typedef void (*pkpm_remap_flux_interval_flux_t)(
 );
 
 typedef void (*pkpm_remap_flux_to_face_t)(
-  const double *psi, const double *fwd, const double *G, double *GKYL_RESTRICT X,
+  const double *psi, const double *rot, const double *fwd, const double *G, double *GKYL_RESTRICT X,
   double *GKYL_RESTRICT Y
 );
 typedef void (*pkpm_remap_flux_from_face_t)(
-  const double *wpsi, const double *bck, const double *P, double *GKYL_RESTRICT flux
+  const double *wpsi, const double *rot, const double *bck, const double *P,
+  double *GKYL_RESTRICT flux
 );
 typedef void (*pkpm_remap_flux_label_t)(
   const double *fc, double w_center, double dw, const double *X_l, const double *X_r,
@@ -99,36 +100,13 @@ GKYL_CU_D static const gkyl_dg_pkpm_remap_flux_from_face_kern_list
      pkpm_remap_flux_from_face_z_3x1v_ser_p1} // 2
 };
 
-// One interval of the velocity supermesh of a transverse node (any cdim; indexed [dir]): the flux
-// at its 3 Gauss-Legendre points (exact, the flux being at most cubic there), projected onto the
-// cell of each side, with its face-frame moments and its shares for the blend.
-GKYL_CU_D static const pkpm_remap_flux_interval_t pkpm_remap_flux_interval_kernels[] = {
-  pkpm_remap_flux_interval_x_1v_p2, pkpm_remap_flux_interval_y_1v_p2,
-  pkpm_remap_flux_interval_z_1v_p2
-};
-
-// The flux part of the interval kernels (any cdim; indexed [dir]): the flux at the 3
-// Gauss-Legendre points of the interval, with its face-frame moments and its shares for the
-// blend. The interval kernel is this followed by pkpm_remap_flux_interval_proj_1v_p2 for the cell
-// of each side; a caller that owns one of the two cells (a device thread) takes the two apart.
-GKYL_CU_D static const pkpm_remap_flux_interval_flux_t pkpm_remap_flux_interval_flux_kernels[] = {
-  pkpm_remap_flux_interval_flux_x_1v_p2, pkpm_remap_flux_interval_flux_y_1v_p2,
-  pkpm_remap_flux_interval_flux_z_1v_p2
-};
-
-// Label-paired flux of one velocity cell at a transverse node (any cdim; indexed [dir]): the flux
-// of the two sides paired at equal w at the 3 Gauss-Legendre points of the cell, and its speed
-// bounds there, for the rates.
-GKYL_CU_D static const pkpm_remap_flux_label_t pkpm_remap_flux_label_kernels[] = {
-  pkpm_remap_flux_label_x_1v_p2, pkpm_remap_flux_label_y_1v_p2, pkpm_remap_flux_label_z_1v_p2
-};
-
 // Legendre coefficients in w of the eight blocks of one velocity cell at a node, [mode][block].
 #define PKPM_REMAP_FLUX_NUM_COEFF (PKPM_NUM_VEL_MODES * PKPM_DIST_NUM_BLOCKS)
 // Largest number of transverse modes of a face (3x).
 #define PKPM_REMAP_FLUX_MAX_TRANS_MODES (PKPM_MAX_CONF_BASIS / 2)
 
 // Traces of the frame at one transverse node of a face, and the map of one side to the face frame.
+// The vectors of a node are held by their components in the frame of the node (rot of the node).
 struct pkpm_remap_flux_side {
   double rho, u[3], xi, b[3], theta; // traces at the node
   struct pkpm_harm_face_map map; // the map to the face frame
@@ -139,6 +117,9 @@ struct pkpm_remap_flux_side {
 
 // The frame and the coefficients of the flux at one transverse node of a face.
 struct pkpm_remap_flux_node {
+  // Frame of the node, the unit normal of the face and its two tangents: rot[3 a + i], component
+  // i of vector a in the basis of the stored state.
+  double rot[9];
   struct pkpm_remap_flux_side side[2];
   double rho_bar, u_bar[3], xi_bar, b_bar[3]; // the face frame
   double fc[PKPM_FC_NUM]; // face coefficients (pkpm_harm_face_coef)
@@ -160,12 +141,23 @@ struct gkyl_dg_pkpm_remap_flux_surf {
   // their cell stride.
   const struct gkyl_array *face_map;
   int map_stride;
+  // Frames of the nodes of the lower faces (struct gkyl_gr_face_frame; borrowed from the records)
+  // and their cell stride.
+  const struct gkyl_array *face;
+  int stride;
   pkpm_remap_flux_trace_t trace[3]; // Block traces in each direction.
   pkpm_remap_flux_to_face_t to_face; // Blocks of a velocity cell at a node, in both frames.
-  pkpm_remap_flux_interval_t interval[3]; // Supermesh interval in each direction.
-  pkpm_remap_flux_interval_flux_t interval_flux[3]; // Flux part of interval, used on the device.
+  // One interval of the velocity supermesh of a transverse node: the flux at its 3 Gauss-Legendre
+  // points (exact, the flux being at most cubic there), projected onto the cell of each side, with
+  // its face-frame moments and its shares for the blend.
+  pkpm_remap_flux_interval_t interval;
+  // The flux part of interval: a caller that owns one of the two cells (a device thread) follows
+  // it with pkpm_remap_flux_interval_proj_1v_p2 for its own cell.
+  pkpm_remap_flux_interval_flux_t interval_flux;
   pkpm_remap_flux_from_face_t from_face[3]; // Face-frame projection back to a side, stored.
-  pkpm_remap_flux_label_t label[3]; // Label-paired flux of a velocity cell in each direction.
+  // Label-paired flux of one velocity cell at a transverse node: the flux of the two sides paired
+  // at equal w at the 3 Gauss-Legendre points of the cell, and its speed bounds there.
+  pkpm_remap_flux_label_t label;
   pkpm_remap_flux_store_t store[3]; // Store of projections in each direction.
 
   double *psi; // Transverse modes at the nodes, [node][mode].
@@ -230,12 +222,12 @@ dg_pkpm_remap_flux_surf_choose_kernels(struct gkyl_dg_pkpm_remap_flux_surf *up)
 {
   int cdim = up->cdim;
   up->to_face = ser_pkpm_remap_flux_to_face_kernels[cdim - 1];
+  up->interval = pkpm_remap_flux_interval_1v_p2;
+  up->interval_flux = pkpm_remap_flux_interval_flux_1v_p2;
+  up->label = pkpm_remap_flux_label_1v_p2;
   for (int d = 0; d < cdim; ++d) {
     up->trace[d] = ser_pkpm_remap_flux_trace_kernels[cdim - 1].kernels[d];
-    up->interval[d] = pkpm_remap_flux_interval_kernels[d];
-    up->interval_flux[d] = pkpm_remap_flux_interval_flux_kernels[d];
     up->from_face[d] = ser_pkpm_remap_flux_from_face_kernels[cdim - 1].kernels[d];
-    up->label[d] = pkpm_remap_flux_label_kernels[d];
     up->store[d] = ser_pkpm_remap_flux_store_kernels[cdim - 1].kernels[d];
   }
   up->conf_to_nodal = dg_conf_nodal_conf_to_nodal_kernels.kernels[cdim - 1];
@@ -329,25 +321,37 @@ pkpm_remap_flux_xi_face(
   up->conf_to_modal(line, xi_face);
 }
 
-// Fill the frame of one transverse node of a face; returns whether both sides admit the frame map.
+// Fill the frame of one transverse node of a face of direction dir, whose frame record is frame:
+// the traces of both sides, their vectors by their components in the frame of the node, and the
+// coefficients of the flux through the first direction of the frame, the normal of the face.
+// Returns whether both sides admit the frame map.
 GKYL_CU_DH static inline int
 pkpm_remap_flux_node_traces(
-  const struct gkyl_dg_pkpm_remap_flux_surf *up, int dir, int node, const double *const *bvar,
-  const double *const *fluid, const double *const *u, const double *const *xi,
-  const double *const *theta, struct pkpm_remap_flux_node *nd
+  const struct gkyl_dg_pkpm_remap_flux_surf *up, int dir, int node,
+  const struct gkyl_gr_face_frame *frame, const double *const *bvar, const double *const *fluid,
+  const double *const *u, const double *const *xi, const double *const *theta,
+  struct pkpm_remap_flux_node *nd
 )
 {
   int nc = up->num_conf_basis, nn = up->num_nodes, admissible = 1;
+  for (int i = 0; i < 3; ++i) {
+    nd->rot[i] = frame->norm[i];
+    nd->rot[3 + i] = frame->tau1[i];
+    nd->rot[6 + i] = frame->tau2[i];
+  }
   for (int s = 0; s < 2; ++s) {
     const double *table = &up->conf_trace[dir][(s * nn + node) * nc];
     struct pkpm_remap_flux_side *sd = &nd->side[s];
     sd->rho = pkpm_remap_flux_trace_at(nc, table, fluid[s]);
     sd->xi = pkpm_remap_flux_trace_at(nc, table, xi[s]);
     sd->theta = pkpm_remap_flux_trace_at(nc, table, theta[s]);
+    double u_node[3], b_node[3];
     for (int k = 0; k < 3; ++k) {
-      sd->u[k] = pkpm_remap_flux_trace_at(nc, table, &u[s][k * nc]);
-      sd->b[k] = pkpm_remap_flux_trace_at(nc, table, &bvar[s][k * nc]);
+      u_node[k] = pkpm_remap_flux_trace_at(nc, table, &u[s][k * nc]);
+      b_node[k] = pkpm_remap_flux_trace_at(nc, table, &bvar[s][k * nc]);
     }
+    pkpm_harm_vec_to_frame(nd->rot, u_node, sd->u);
+    pkpm_harm_vec_to_frame(nd->rot, b_node, sd->b);
     admissible = admissible && sd->rho > 0.0 && sd->xi > 0.0;
   }
   const struct pkpm_remap_flux_side *sl = &nd->side[0], *sr = &nd->side[1];
@@ -355,9 +359,26 @@ pkpm_remap_flux_node_traces(
     nd->fc[k] = 0.0;
   }
   pkpm_harm_face_coef(
-    dir, sl->u[dir], sr->u[dir], sl->xi, sr->xi, sl->b, sr->b, sl->theta, sr->theta, 1, nd->fc
+    0, sl->u[0], sr->u[0], sl->xi, sr->xi, sl->b, sr->b, sl->theta, sr->theta, 1, nd->fc
   );
   return admissible;
+}
+
+// Fluid flux [F_rho, F (3), F_E] of the moments mom of the kinetic flux at a node, in a frame of
+// density rho, flow u, thermal speed xi and field direction b whose vectors are held by their
+// components in the frame of the node (pkpm_harm_fluid_moment_map): the momentum flux is returned
+// in the basis of the stored state.
+GKYL_CU_DH static inline void
+pkpm_remap_flux_node_fluid(
+  const struct pkpm_remap_flux_node *nd, const double *mom, double rho, const double *u, double xi,
+  const double *b, double *flux
+)
+{
+  double flux_frame[PKPM_FLUID_NUM_COMP];
+  pkpm_harm_fluid_moment_map(mom, rho, u, xi, b, flux_frame);
+  flux[0] = flux_frame[0];
+  pkpm_harm_vec_from_frame(nd->rot, &flux_frame[1], &flux[1]);
+  flux[4] = flux_frame[4];
 }
 
 // The face frame of a node and the map of each side to it, and the kinks of the HLL weights. A
@@ -438,8 +459,8 @@ pkpm_remap_flux_node_remap(
     for (int k = 0; k < nv; ++k) {
       long slot = s * nslot + k + 1;
       up->to_face(
-        psi[s], sd->fwd, &up->block_traces[(s * nv + k) * nflux], &up->node_X[(s * nv + k) * ncoef],
-        &up->node_Y[slot * ncoef]
+        psi[s], nd->rot, sd->fwd, &up->block_traces[(s * nv + k) * nflux],
+        &up->node_X[(s * nv + k) * ncoef], &up->node_Y[slot * ncoef]
       );
       // eta = 2 (r wbar + c - w_center)/dw at the face-frame label wbar
       double *cell = &up->node_cell[slot * PKPM_RF_CELL_NUM];
@@ -461,7 +482,7 @@ pkpm_remap_flux_node_remap(
   for (int q = 0; q < num_intervals; ++q) {
     const struct gkyl_supermesh_1d_interval *iv = &up->mesh[q];
     long slot_l = iv->k_l + 1, slot_r = nslot + iv->k_r + 1;
-    up->interval[dir](
+    up->interval(
       nd->fc, iv->lo, iv->up, nd->side[0].kin, nd->side[1].kin,
       &up->node_cell[slot_l * PKPM_RF_CELL_NUM], &up->node_cell[slot_r * PKPM_RF_CELL_NUM],
       &up->node_Y[slot_l * ncoef], &up->node_Y[slot_r * ncoef], &up->node_P[slot_l * ncoef],
@@ -472,7 +493,7 @@ pkpm_remap_flux_node_remap(
   for (int s = 0; s < 2; ++s) {
     for (int k = 0; k < nv; ++k) {
       up->from_face[dir](
-        wpsi, nd->side[s].bck, &up->node_P[(s * nslot + k + 1) * ncoef],
+        wpsi, nd->rot, nd->side[s].bck, &up->node_P[(s * nslot + k + 1) * ncoef],
         &up->remap_flux[(s * nv + k) * nflux]
       );
     }
@@ -501,13 +522,13 @@ pkpm_remap_flux_node_label(
   }
   for (int k = 0; k < nv; ++k) {
     double proj[PKPM_REMAP_FLUX_NUM_COEFF], speed[2] = {0.0, 0.0};
-    up->label[dir](
+    up->label(
       nd->fc, up->vel_center[k], up->vel_dw[k], &up->node_X[k * ncoef],
       &up->node_X[(nv + k) * ncoef], proj, moms[0], moms[1], speed
     );
     up->cell_speed[2 * k] = fmax(up->cell_speed[2 * k], speed_fac * speed[0]);
     up->cell_speed[2 * k + 1] = fmax(up->cell_speed[2 * k + 1], speed_fac * speed[1]);
-    up->store[dir](wpsi, proj, &up->label_flux[k * nflux]);
+    up->store[dir](wpsi, nd->rot, proj, &up->label_flux[k * nflux]);
   }
   for (int m = 0; m < PKPM_FLUID_NUM_COMP; ++m) {
     fluid_flux[m] = 0.0;
@@ -515,7 +536,7 @@ pkpm_remap_flux_node_label(
   for (int s = 0; s < 2; ++s) {
     const struct pkpm_remap_flux_side *sd = &nd->side[s];
     double side_flux[PKPM_FLUID_NUM_COMP];
-    pkpm_harm_fluid_moment_map(moms[s], sd->rho, sd->u, sd->xi, sd->b, side_flux);
+    pkpm_remap_flux_node_fluid(nd, moms[s], sd->rho, sd->u, sd->xi, sd->b, side_flux);
     for (int m = 0; m < PKPM_FLUID_NUM_COMP; ++m) {
       fluid_flux[m] += side_flux[m];
     }
