@@ -61,14 +61,15 @@ struct gkyl_wave_prop_inp {
   enum gkyl_wave_split_type split_type; // type of splitting to use
 
   // Whether the geometry of the faces varies across the cells (a map, or the metric of a
-  // spacetime). The cells of an equation with a flux function are then advanced by the difference
-  // of the fluxes of their two faces (the fluctuations and the flux of the state of the cell
-  // through its own faces), and the second-order correction takes the terms of the variation of
-  // the geometry for every Riemann solver; an equation without a flux function takes none. The
-  // terms need the characteristic fields of the equation (char_parts_func, or flux_jac_vec_func)
-  // and a geometry with one more layer of cells than update_range_ext on the upper side of the
-  // update directions. Without the second-order correction of the solver of the equation
-  // (force_low_order_flux) there are no such terms.
+  // spacetime). The state of a cell is then checked for admissibility in the frames of both of
+  // its faces along the sweep. The cells of an equation with a flux function are then advanced
+  // by the difference of the fluxes of their two faces (the fluctuations and the flux of the
+  // state of the cell through its own faces), and the second-order correction takes the terms of
+  // the variation of the geometry for every Riemann solver; an equation without a flux function
+  // takes none. The terms need the characteristic fields of the equation (char_parts_func, or
+  // flux_jac_vec_func) and a geometry with one more layer of cells than update_range_ext on the
+  // upper side of the update directions. Without the second-order correction of the solver of
+  // the equation (force_low_order_flux) there are no such terms.
   bool is_geom_varying;
   // Whether the ghost cells of the lower and of the upper edge of the grid in each direction hold
   // the mirror image of the cells (a wall) instead of a continuation of the solution. Where the

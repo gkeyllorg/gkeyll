@@ -70,8 +70,9 @@ rot_to_global(
 // Waves and speeds using Roe averaging
 static double
 wave_roe(
-  const struct gkyl_wv_eqn *eqn, enum gkyl_wv_flux_type type, const double *delta, const double *ql,
-  const double *qr, const double phil, const double phir, double *waves, double *s
+  const struct gkyl_wv_eqn *eqn, const struct gkyl_wave_cell_geom *geom, int dir,
+  enum gkyl_wv_flux_type type, const double *delta, const double *ql, const double *qr,
+  const double phil, const double phir, double *waves, double *s
 )
 {
   double f[4];
@@ -130,9 +131,9 @@ wave_roe(
 
 static void
 qfluct_roe(
-  const struct gkyl_wv_eqn *eqn, enum gkyl_wv_flux_type type, const double *ql, const double *qr,
-  const double phil, const double phir, const double *waves, const double *s, double *amdq,
-  double *apdq
+  const struct gkyl_wv_eqn *eqn, const struct gkyl_wave_cell_geom *geom, int dir,
+  enum gkyl_wv_flux_type type, const double *ql, const double *qr, const double phil,
+  const double phir, const double *waves, const double *s, double *amdq, double *apdq
 )
 {
   int meqn = 4, mwaves = 2;
@@ -155,9 +156,9 @@ qfluct_roe(
 
 static void
 ffluct_roe(
-  const struct gkyl_wv_eqn *eqn, enum gkyl_wv_flux_type type, const double *ql, const double *qr,
-  const double phil, const double phir, const double *waves, const double *s, double *amdq,
-  double *apdq
+  const struct gkyl_wv_eqn *eqn, const struct gkyl_wave_cell_geom *geom, int dir,
+  enum gkyl_wv_flux_type type, const double *ql, const double *qr, const double phil,
+  const double phir, const double *waves, const double *s, double *amdq, double *apdq
 )
 {
   int meqn = 4, mwaves = 2;
@@ -182,7 +183,10 @@ ffluct_roe(
 }
 
 static double
-flux_jump(const struct gkyl_wv_eqn *eqn, const double *ql, const double *qr, double *flux_jump)
+flux_jump(
+  const struct gkyl_wv_eqn *eqn, const struct gkyl_wave_cell_geom *geom, int dir, const double *ql,
+  const double *qr, double *flux_jump
+)
 {
   double fr[4], fl[4];
   coldfluid_flux(ql, fl);
@@ -213,13 +217,17 @@ coldfluid_face_flux(
 }
 
 static bool
-check_inv(const struct gkyl_wv_eqn *eqn, const double *q)
+check_inv(
+  const struct gkyl_wv_eqn *eqn, const struct gkyl_wave_cell_geom *geom, int dir, const double *q
+)
 {
   return q[0] > 0.0;
 }
 
 static double
-max_speed(const struct gkyl_wv_eqn *eqn, const double *q)
+max_speed(
+  const struct gkyl_wv_eqn *eqn, const struct gkyl_wave_cell_geom *geom, int dir, const double *q
+)
 {
   const struct wv_coldfluid *coldfluid = container_of(eqn, struct wv_coldfluid, eqn);
   return fabs(q[RHOU] / q[0]);
@@ -257,8 +265,6 @@ gkyl_wv_coldfluid_new(void)
 
   coldfluid->eqn.source_func = coldfluid_source;
   coldfluid->eqn.source_step_func = 0;
-
-  coldfluid->eqn.set_face_geom_func = 0;
 
   coldfluid->eqn.flux_func = coldfluid_face_flux;
 

@@ -64,8 +64,8 @@ gkyl_euler_max_abs_speed(double gas_gamma, const double q[5])
 // (wv_char_parts_t), from one evaluation of the eigensystem.
 GKYL_CU_DH static inline void
 euler_char_parts(
-  const struct gkyl_wv_eqn *eqn, const double *qstate, const double *vlocal, double *parts,
-  double *speeds
+  const struct gkyl_wv_eqn *eqn, const struct gkyl_wave_cell_geom *geom, int dir,
+  const double *qstate, const double *vlocal, double *parts, double *speeds
 )
 {
   const struct wv_euler *euler = container_of(eqn, struct wv_euler, eqn);
@@ -86,8 +86,8 @@ euler_char_parts(
 // Euler perfectly reflecting wall
 GKYL_CU_DH static void
 euler_wall(
-  const struct gkyl_wv_eqn *eqn, double t, int nc, const double *skin, double *GKYL_RESTRICT ghost,
-  void *ctx
+  const struct gkyl_wv_eqn *eqn, const struct gkyl_wave_cell_geom *geom, int dir, double t, int nc,
+  const double *skin, double *GKYL_RESTRICT ghost, void *ctx
 )
 {
   // copy density and pressure
@@ -103,8 +103,8 @@ euler_wall(
 // Euler no-slip wall
 GKYL_CU_DH static void
 euler_no_slip(
-  const struct gkyl_wv_eqn *eqn, double t, int nc, const double *skin, double *GKYL_RESTRICT ghost,
-  void *ctx
+  const struct gkyl_wv_eqn *eqn, const struct gkyl_wave_cell_geom *geom, int dir, double t, int nc,
+  const double *skin, double *GKYL_RESTRICT ghost, void *ctx
 )
 {
   // copy density and pressure
@@ -238,8 +238,9 @@ euler_wave_embedded(
 // euler_wave_embedded.
 GKYL_CU_DH static double
 euler_wave_lax_l(
-  const struct gkyl_wv_eqn *eqn, enum gkyl_wv_flux_type type, const double *delta, const double *ql,
-  const double *qr, double phil, double phir, double *waves, double *s
+  const struct gkyl_wv_eqn *eqn, const struct gkyl_wave_cell_geom *geom, int dir,
+  enum gkyl_wv_flux_type type, const double *delta, const double *ql, const double *qr, double phil,
+  double phir, double *waves, double *s
 )
 {
   if ((phil < 0.0) || (phir < 0.0)) {
@@ -252,8 +253,9 @@ euler_wave_lax_l(
 
 GKYL_CU_DH static void
 euler_qfluct_lax_l(
-  const struct gkyl_wv_eqn *eqn, enum gkyl_wv_flux_type type, const double *ql, const double *qr,
-  double phil, double phir, const double *waves, const double *s, double *amdq, double *apdq
+  const struct gkyl_wv_eqn *eqn, const struct gkyl_wave_cell_geom *geom, int dir,
+  enum gkyl_wv_flux_type type, const double *ql, const double *qr, double phil, double phir,
+  const double *waves, const double *s, double *amdq, double *apdq
 )
 {
   gkyl_euler_frame_qfluct(2, waves, s, amdq, apdq);
@@ -261,8 +263,9 @@ euler_qfluct_lax_l(
 
 GKYL_CU_DH static double
 euler_wave_roe_l(
-  const struct gkyl_wv_eqn *eqn, enum gkyl_wv_flux_type type, const double *delta, const double *ql,
-  const double *qr, double phil, double phir, double *waves, double *s
+  const struct gkyl_wv_eqn *eqn, const struct gkyl_wave_cell_geom *geom, int dir,
+  enum gkyl_wv_flux_type type, const double *delta, const double *ql, const double *qr, double phil,
+  double phir, double *waves, double *s
 )
 {
   const struct wv_euler *euler = container_of(eqn, struct wv_euler, eqn);
@@ -293,8 +296,9 @@ euler_wave_roe_l(
 
 GKYL_CU_DH static void
 euler_qfluct_roe_l(
-  const struct gkyl_wv_eqn *eqn, enum gkyl_wv_flux_type type, const double *ql, const double *qr,
-  double phil, double phir, const double *waves, const double *s, double *amdq, double *apdq
+  const struct gkyl_wv_eqn *eqn, const struct gkyl_wave_cell_geom *geom, int dir,
+  enum gkyl_wv_flux_type type, const double *ql, const double *qr, double phil, double phir,
+  const double *waves, const double *s, double *amdq, double *apdq
 )
 {
   if (type == GKYL_WV_HIGH_ORDER_FLUX && (phil > 0.0) && (phir > 0.0)) {
@@ -306,8 +310,9 @@ euler_qfluct_roe_l(
 
 GKYL_CU_DH static double
 euler_wave_hll_l(
-  const struct gkyl_wv_eqn *eqn, enum gkyl_wv_flux_type type, const double *delta, const double *ql,
-  const double *qr, double phil, double phir, double *waves, double *s
+  const struct gkyl_wv_eqn *eqn, const struct gkyl_wave_cell_geom *geom, int dir,
+  enum gkyl_wv_flux_type type, const double *delta, const double *ql, const double *qr, double phil,
+  double phir, double *waves, double *s
 )
 {
   const struct wv_euler *euler = container_of(eqn, struct wv_euler, eqn);
@@ -322,8 +327,9 @@ euler_wave_hll_l(
 
 GKYL_CU_DH static void
 euler_qfluct_hll_l(
-  const struct gkyl_wv_eqn *eqn, enum gkyl_wv_flux_type type, const double *ql, const double *qr,
-  double phil, double phir, const double *waves, const double *s, double *amdq, double *apdq
+  const struct gkyl_wv_eqn *eqn, const struct gkyl_wave_cell_geom *geom, int dir,
+  enum gkyl_wv_flux_type type, const double *ql, const double *qr, double phil, double phir,
+  const double *waves, const double *s, double *amdq, double *apdq
 )
 {
   gkyl_euler_frame_qfluct(2, waves, s, amdq, apdq);
@@ -331,8 +337,9 @@ euler_qfluct_hll_l(
 
 GKYL_CU_DH static double
 euler_wave_hllc_l(
-  const struct gkyl_wv_eqn *eqn, enum gkyl_wv_flux_type type, const double *delta, const double *ql,
-  const double *qr, const double phil, const double phir, double *waves, double *s
+  const struct gkyl_wv_eqn *eqn, const struct gkyl_wave_cell_geom *geom, int dir,
+  enum gkyl_wv_flux_type type, const double *delta, const double *ql, const double *qr,
+  const double phil, const double phir, double *waves, double *s
 )
 {
   const struct wv_euler *euler = container_of(eqn, struct wv_euler, eqn);
@@ -359,9 +366,9 @@ euler_wave_hllc_l(
 
 GKYL_CU_DH static void
 euler_qfluct_hllc_l(
-  const struct gkyl_wv_eqn *eqn, enum gkyl_wv_flux_type type, const double *ql, const double *qr,
-  const double phil, const double phir, const double *waves, const double *s, double *amdq,
-  double *apdq
+  const struct gkyl_wv_eqn *eqn, const struct gkyl_wave_cell_geom *geom, int dir,
+  enum gkyl_wv_flux_type type, const double *ql, const double *qr, const double phil,
+  const double phir, const double *waves, const double *s, double *amdq, double *apdq
 )
 {
   if (type == GKYL_WV_HIGH_ORDER_FLUX && (phil > 0.0) && (phir > 0.0)) {
@@ -372,7 +379,10 @@ euler_qfluct_hllc_l(
 }
 
 GKYL_CU_DH static double
-euler_flux_jump(const struct gkyl_wv_eqn *eqn, const double *ql, const double *qr, double *flux_jump)
+euler_flux_jump(
+  const struct gkyl_wv_eqn *eqn, const struct gkyl_wave_cell_geom *geom, int dir, const double *ql,
+  const double *qr, double *flux_jump
+)
 {
   const struct wv_euler *euler = container_of(eqn, struct wv_euler, eqn);
 
@@ -391,7 +401,9 @@ euler_flux_jump(const struct gkyl_wv_eqn *eqn, const double *ql, const double *q
 }
 
 GKYL_CU_DH static bool
-euler_check_inv(const struct gkyl_wv_eqn *eqn, const double *q)
+euler_check_inv(
+  const struct gkyl_wv_eqn *eqn, const struct gkyl_wave_cell_geom *geom, int dir, const double *q
+)
 {
   // The comparisons are written so that a NaN fails the check.
   const struct wv_euler *euler = container_of(eqn, struct wv_euler, eqn);
@@ -409,7 +421,9 @@ euler_check_inv(const struct gkyl_wv_eqn *eqn, const double *q)
 }
 
 GKYL_CU_DH static double
-euler_max_speed(const struct gkyl_wv_eqn *eqn, const double *q)
+euler_max_speed(
+  const struct gkyl_wv_eqn *eqn, const struct gkyl_wave_cell_geom *geom, int dir, const double *q
+)
 {
   const struct wv_euler *euler = container_of(eqn, struct wv_euler, eqn);
   return gkyl_euler_max_abs_speed(euler->gas_gamma, q);

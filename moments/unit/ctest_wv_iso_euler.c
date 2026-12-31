@@ -120,7 +120,8 @@ test_iso_euler_waves_ho()
     }
 
     gkyl_wv_eqn_waves(
-      iso_euler, GKYL_WV_HIGH_ORDER_FLUX, delta, ql_local, qr_local, 1.0, 1.0, waves_local, speeds
+      iso_euler, ctest_wv_geom, ctest_wv_dir, GKYL_WV_HIGH_ORDER_FLUX, delta, ql_local, qr_local,
+      1.0, 1.0, waves_local, speeds
     );
 
     // rotate waves back to global frame
@@ -132,7 +133,8 @@ test_iso_euler_waves_ho()
 
     double apdq[4], amdq[4];
     gkyl_wv_eqn_qfluct(
-      iso_euler, GKYL_WV_HIGH_ORDER_FLUX, ql, qr, 1.0, 1.0, waves, speeds, amdq, apdq
+      iso_euler, ctest_wv_geom, ctest_wv_dir, GKYL_WV_HIGH_ORDER_FLUX, ql, qr, 1.0, 1.0, waves,
+      speeds, amdq, apdq
     );
 
     // check if sum of left/right going fluctuations sum to jump in flux
@@ -184,7 +186,8 @@ test_iso_euler_waves_2_ho()
     }
 
     gkyl_wv_eqn_waves(
-      iso_euler, GKYL_WV_HIGH_ORDER_FLUX, delta, ql_local, qr_local, 1.0, 1.0, waves_local, speeds
+      iso_euler, ctest_wv_geom, ctest_wv_dir, GKYL_WV_HIGH_ORDER_FLUX, delta, ql_local, qr_local,
+      1.0, 1.0, waves_local, speeds
     );
 
     // rotate waves back to global frame
@@ -196,7 +199,8 @@ test_iso_euler_waves_2_ho()
 
     double apdq[4], amdq[4];
     gkyl_wv_eqn_qfluct(
-      iso_euler, GKYL_WV_HIGH_ORDER_FLUX, ql, qr, 1.0, 1.0, waves, speeds, amdq, apdq
+      iso_euler, ctest_wv_geom, ctest_wv_dir, GKYL_WV_HIGH_ORDER_FLUX, ql, qr, 1.0, 1.0, waves,
+      speeds, amdq, apdq
     );
 
     // check if sum of left/right going fluctuations sum to jump in flux
@@ -220,6 +224,7 @@ test_iso_euler_waves_2_ho()
 #include <stdlib.h>
 
 #include "ctest_wv_eqn_eval.h"
+#include "ctest_wv_face.h"
 
 // The device copy of the object (every solver) gives the wave functions of the host object on the
 // faces of a cell with a rotated frame.

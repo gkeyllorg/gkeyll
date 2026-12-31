@@ -121,7 +121,6 @@ gkyl_wv_maxwell_inew(const struct gkyl_wv_maxwell_inp *inp)
 
   maxwell->eqn.flags = 0;
   GKYL_CLEAR_CU_ALLOC(maxwell->eqn.flags);
-  maxwell->eqn.set_face_geom_func = 0;
   maxwell->eqn.flux_func = maxwell_face_flux;
   maxwell->eqn.joint_limiter_func = 0;
   maxwell->eqn.limiter_weights_func = 0;
@@ -172,7 +171,8 @@ maxwell_absorb(double c, double s, const double *skin, double *GKYL_RESTRICT gho
 
 void
 gkyl_wv_maxwell_absorb_lower_bc(
-  const struct gkyl_wv_eqn *eqn, double t, int nc, const double *skin, double *ghost, void *ctx
+  const struct gkyl_wv_eqn *eqn, const struct gkyl_wave_cell_geom *geom, int dir, double t, int nc,
+  const double *skin, double *ghost, void *ctx
 )
 {
   const struct wv_maxwell *maxwell = container_of(eqn, struct wv_maxwell, eqn);
@@ -181,7 +181,8 @@ gkyl_wv_maxwell_absorb_lower_bc(
 
 void
 gkyl_wv_maxwell_absorb_upper_bc(
-  const struct gkyl_wv_eqn *eqn, double t, int nc, const double *skin, double *ghost, void *ctx
+  const struct gkyl_wv_eqn *eqn, const struct gkyl_wave_cell_geom *geom, int dir, double t, int nc,
+  const double *skin, double *ghost, void *ctx
 )
 {
   const struct wv_maxwell *maxwell = container_of(eqn, struct wv_maxwell, eqn);
@@ -190,7 +191,8 @@ gkyl_wv_maxwell_absorb_upper_bc(
 
 void
 gkyl_wv_maxwell_sym_wall_bc(
-  const struct gkyl_wv_eqn *eqn, double t, int nc, const double *skin, double *ghost, void *ctx
+  const struct gkyl_wv_eqn *eqn, const struct gkyl_wave_cell_geom *geom, int dir, double t, int nc,
+  const double *skin, double *ghost, void *ctx
 )
 {
   // Zero normal for the electric field.

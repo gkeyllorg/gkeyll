@@ -529,8 +529,8 @@ integ_sq(int nc, const double *qin, double *integ_out)
 // function for copy BC
 static inline void
 bc_copy(
-  const struct gkyl_wv_eqn *eqn, double t, int nc, const double *skin, double *GKYL_RESTRICT ghost,
-  void *ctx
+  const struct gkyl_wv_eqn *eqn, const struct gkyl_wave_cell_geom *geom, int dir, double t, int nc,
+  const double *skin, double *GKYL_RESTRICT ghost, void *ctx
 )
 {
   for (int c = 0; c < nc; ++c) {
@@ -541,8 +541,8 @@ bc_copy(
 // function for skip BCs
 static inline void
 bc_skip(
-  const struct gkyl_wv_eqn *eqn, double t, int nc, const double *skin, double *GKYL_RESTRICT ghost,
-  void *ctx
+  const struct gkyl_wv_eqn *eqn, const struct gkyl_wave_cell_geom *geom, int dir, double t, int nc,
+  const double *skin, double *GKYL_RESTRICT ghost, void *ctx
 )
 {
 }

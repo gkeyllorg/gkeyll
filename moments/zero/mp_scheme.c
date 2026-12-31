@@ -355,12 +355,12 @@ gkyl_mp_scheme_advance(
 
       // compute waves and fluctuations
       gkyl_wv_eqn_waves(
-        mp->equation, GKYL_WV_HIGH_ORDER_FLUX, delta, qlocal_l, qlocal_r, phil[0], phir[0], waves,
-        speeds
+        mp->equation, cg, dir, GKYL_WV_HIGH_ORDER_FLUX, delta, qlocal_l, qlocal_r, phil[0], phir[0],
+        waves, speeds
       );
       gkyl_wv_eqn_qfluct(
-        mp->equation, GKYL_WV_HIGH_ORDER_FLUX, qlocal_l, qlocal_r, phil[0], phir[0], waves, speeds,
-        amdq_local, apdq_local
+        mp->equation, cg, dir, GKYL_WV_HIGH_ORDER_FLUX, qlocal_l, qlocal_r, phil[0], phir[0], waves,
+        speeds, amdq_local, apdq_local
       );
 
       double *amdq_p = gkyl_array_fetch(amdq, loc + offsets[IM]);
@@ -396,7 +396,7 @@ gkyl_mp_scheme_advance(
         mp->equation, cg->tau1[dir], cg->tau2[dir], cg->norm[dir], qr_r, qlocal_r
       );
 
-      double amax = gkyl_wv_eqn_flux_jump(mp->equation, qlocal_l, qlocal_r, deltaf_local);
+      double amax = gkyl_wv_eqn_flux_jump(mp->equation, cg, dir, qlocal_l, qlocal_r, deltaf_local);
 
       // rotate deltaf back to global frame
       mp->equation->rotate_to_local_func(
@@ -432,7 +432,8 @@ gkyl_mp_scheme_max_dt(
       double dx = mp->grid.dx[dir];
 
       const double *q = gkyl_array_cfetch(qin, gkyl_range_idx(update_range, iter.idx));
-      double maxs = gkyl_wv_eqn_max_speed(mp->equation, q);
+      double maxs =
+        gkyl_wv_eqn_max_speed(mp->equation, gkyl_wave_geom_get(mp->geom, iter.idx), dir, q);
       max_dt = fmin(max_dt, mp->cfl * dx / maxs);
     }
   }

@@ -4,6 +4,8 @@
 
 // Wave equation object.
 typedef struct gkyl_wv_eqn gkyl_wv_eqn;
+// Geometry record of a cell of a wave-propagation grid.
+struct gkyl_wave_cell_geom;
 
 /**
  * Type of function to project.
@@ -16,9 +18,12 @@ typedef struct gkyl_wv_eqn gkyl_wv_eqn;
 typedef void (*evalf_t)(double t, const double *xn, double *fout, void *ctx);
 
 /**
- * Type of function to apply BC
+ * Type of function to apply BC: the ghost state of a face of the boundary from the state of its
+ * skin cell, both in the frame of the face.
  *
  * @param eqn Base equation object.
+ * @param geom Geometry record that holds the face.
+ * @param dir Direction of the face.
  * @param t Time at which BC is applied
  * @param ncomp Number of compontents (size of skin and ghost arrays)
  * @param skin Pointer to data in skin-cell
@@ -26,7 +31,8 @@ typedef void (*evalf_t)(double t, const double *xn, double *fout, void *ctx);
  * @param ctx Context for function evaluation. Can be NULL
  */
 typedef void (*wv_bc_func_t)(
-  const struct gkyl_wv_eqn *eqn, double t, int ncomp, const double *skin, double *ghost, void *ctx
+  const struct gkyl_wv_eqn *eqn, const struct gkyl_wave_cell_geom *geom, int dir, double t,
+  int ncomp, const double *skin, double *ghost, void *ctx
 );
 
 /**

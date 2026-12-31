@@ -1021,8 +1021,8 @@ gkyl_gr_twofluid_max_abs_speed(
 
 static void
 gr_twofluid_wall(
-  const struct gkyl_wv_eqn *eqn, double t, int nc, const double *skin, double *GKYL_RESTRICT ghost,
-  void *ctx
+  const struct gkyl_wv_eqn *eqn, const struct gkyl_wave_cell_geom *geom, int dir, double t, int nc,
+  const double *skin, double *GKYL_RESTRICT ghost, void *ctx
 )
 {
   for (int i = 0; i < 84; i++) {
@@ -1035,8 +1035,8 @@ gr_twofluid_wall(
 
 static void
 gr_twofluid_no_slip(
-  const struct gkyl_wv_eqn *eqn, double t, int nc, const double *skin, double *GKYL_RESTRICT ghost,
-  void *ctx
+  const struct gkyl_wv_eqn *eqn, const struct gkyl_wave_cell_geom *geom, int dir, double t, int nc,
+  const double *skin, double *GKYL_RESTRICT ghost, void *ctx
 )
 {
   for (int i = 1; i < 4; i++) {
@@ -1708,8 +1708,9 @@ qfluct_lax(
 
 static double
 wave_lax_l(
-  const struct gkyl_wv_eqn *eqn, enum gkyl_wv_flux_type type, const double *delta, const double *ql,
-  const double *qr, const double phil, const double phir, double *waves, double *s
+  const struct gkyl_wv_eqn *eqn, const struct gkyl_wave_cell_geom *geom, int dir,
+  enum gkyl_wv_flux_type type, const double *delta, const double *ql, const double *qr,
+  const double phil, const double phir, double *waves, double *s
 )
 {
   return wave_lax(eqn, delta, ql, qr, waves, s);
@@ -1717,9 +1718,9 @@ wave_lax_l(
 
 static void
 qfluct_lax_l(
-  const struct gkyl_wv_eqn *eqn, enum gkyl_wv_flux_type type, const double *ql, const double *qr,
-  const double phil, const double phir, const double *waves, const double *s, double *amdq,
-  double *apdq
+  const struct gkyl_wv_eqn *eqn, const struct gkyl_wave_cell_geom *geom, int dir,
+  enum gkyl_wv_flux_type type, const double *ql, const double *qr, const double phil,
+  const double phir, const double *waves, const double *s, double *amdq, double *apdq
 )
 {
   return qfluct_lax(eqn, ql, qr, waves, s, amdq, apdq);
@@ -2243,8 +2244,9 @@ qfluct_hll(
 
 static double
 wave_hll_l(
-  const struct gkyl_wv_eqn *eqn, enum gkyl_wv_flux_type type, const double *delta, const double *ql,
-  const double *qr, const double phil, const double phir, double *waves, double *s
+  const struct gkyl_wv_eqn *eqn, const struct gkyl_wave_cell_geom *geom, int dir,
+  enum gkyl_wv_flux_type type, const double *delta, const double *ql, const double *qr,
+  const double phil, const double phir, double *waves, double *s
 )
 {
   if (type == GKYL_WV_HIGH_ORDER_FLUX) {
@@ -2258,9 +2260,9 @@ wave_hll_l(
 
 static void
 qfluct_hll_l(
-  const struct gkyl_wv_eqn *eqn, enum gkyl_wv_flux_type type, const double *ql, const double *qr,
-  const double phil, const double phir, const double *waves, const double *s, double *amdq,
-  double *apdq
+  const struct gkyl_wv_eqn *eqn, const struct gkyl_wave_cell_geom *geom, int dir,
+  enum gkyl_wv_flux_type type, const double *ql, const double *qr, const double phil,
+  const double phir, const double *waves, const double *s, double *amdq, double *apdq
 )
 {
   if (type == GKYL_WV_HIGH_ORDER_FLUX) {
@@ -2271,7 +2273,10 @@ qfluct_hll_l(
 }
 
 static double
-flux_jump(const struct gkyl_wv_eqn *eqn, const double *ql, const double *qr, double *flux_jump)
+flux_jump(
+  const struct gkyl_wv_eqn *eqn, const struct gkyl_wave_cell_geom *geom, int dir, const double *ql,
+  const double *qr, double *flux_jump
+)
 {
   const struct wv_gr_twofluid *gr_twofluid = container_of(eqn, struct wv_gr_twofluid, eqn);
   double gas_gamma_elc = gr_twofluid->gas_gamma_elc;
@@ -2333,7 +2338,9 @@ gr_twofluid_face_flux(
 }
 
 static bool
-check_inv(const struct gkyl_wv_eqn *eqn, const double *q)
+check_inv(
+  const struct gkyl_wv_eqn *eqn, const struct gkyl_wave_cell_geom *geom, int dir, const double *q
+)
 {
   // A state in the excision region is not evolved. Elsewhere the conserved state must be in
   // the invariant domain of the equations.
@@ -2345,7 +2352,9 @@ check_inv(const struct gkyl_wv_eqn *eqn, const double *q)
 }
 
 static double
-max_speed(const struct gkyl_wv_eqn *eqn, const double *q)
+max_speed(
+  const struct gkyl_wv_eqn *eqn, const struct gkyl_wave_cell_geom *geom, int dir, const double *q
+)
 {
   const struct wv_gr_twofluid *gr_twofluid = container_of(eqn, struct wv_gr_twofluid, eqn);
   double gas_gamma_elc = gr_twofluid->gas_gamma_elc;
@@ -2461,7 +2470,6 @@ gkyl_wv_gr_twofluid_inew(const struct gkyl_wv_gr_twofluid_inp *inp)
 
   gr_twofluid->eqn.flags = 0;
   GKYL_CLEAR_CU_ALLOC(gr_twofluid->eqn.flags);
-  gr_twofluid->eqn.set_face_geom_func = 0;
   gr_twofluid->eqn.flux_func = gr_twofluid_face_flux;
   gr_twofluid->eqn.joint_limiter_func = 0;
   gr_twofluid->eqn.limiter_weights_func = 0;

@@ -2,8 +2,8 @@
 
 void
 five_moment_wall_bc(
-  const struct gkyl_wv_eqn *eqn, double t, int nc, const double *GKYL_RESTRICT skin,
-  double *GKYL_RESTRICT ghost, void *ctx
+  const struct gkyl_wv_eqn *eqn, const struct gkyl_wave_cell_geom *geom, int dir, double t, int nc,
+  const double *GKYL_RESTRICT skin, double *GKYL_RESTRICT ghost, void *ctx
 )
 {
   for (int i = 0; i < 5; i++) {
@@ -15,8 +15,8 @@ five_moment_wall_bc(
 
 void
 ten_moment_wall_bc(
-  const struct gkyl_wv_eqn *eqn, double t, int nc, const double *GKYL_RESTRICT skin,
-  double *GKYL_RESTRICT ghost, void *ctx
+  const struct gkyl_wv_eqn *eqn, const struct gkyl_wave_cell_geom *geom, int dir, double t, int nc,
+  const double *GKYL_RESTRICT skin, double *GKYL_RESTRICT ghost, void *ctx
 )
 {
   for (int i = 0; i < 10; i++) {
@@ -30,8 +30,8 @@ ten_moment_wall_bc(
 
 void
 maxwell_wall_bc(
-  const struct gkyl_wv_eqn *eqn, double t, int nc, const double *GKYL_RESTRICT skin,
-  double *GKYL_RESTRICT ghost, void *ctx
+  const struct gkyl_wv_eqn *eqn, const struct gkyl_wave_cell_geom *geom, int dir, double t, int nc,
+  const double *GKYL_RESTRICT skin, double *GKYL_RESTRICT ghost, void *ctx
 )
 {
   for (int i = 0; i < 8; i++) {
@@ -45,8 +45,8 @@ maxwell_wall_bc(
 
 void
 five_moment_copy_bc(
-  const struct gkyl_wv_eqn *eqn, double t, int nc, const double *GKYL_RESTRICT skin,
-  double *GKYL_RESTRICT ghost, void *ctx
+  const struct gkyl_wv_eqn *eqn, const struct gkyl_wave_cell_geom *geom, int dir, double t, int nc,
+  const double *GKYL_RESTRICT skin, double *GKYL_RESTRICT ghost, void *ctx
 )
 {
   for (int i = 0; i < 5; i++) {
@@ -56,8 +56,8 @@ five_moment_copy_bc(
 
 void
 ten_moment_copy_bc(
-  const struct gkyl_wv_eqn *eqn, double t, int nc, const double *GKYL_RESTRICT skin,
-  double *GKYL_RESTRICT ghost, void *ctx
+  const struct gkyl_wv_eqn *eqn, const struct gkyl_wave_cell_geom *geom, int dir, double t, int nc,
+  const double *GKYL_RESTRICT skin, double *GKYL_RESTRICT ghost, void *ctx
 )
 {
   for (int i = 0; i < 10; i++) {
@@ -67,8 +67,8 @@ ten_moment_copy_bc(
 
 void
 maxwell_copy_bc(
-  const struct gkyl_wv_eqn *eqn, double t, int nc, const double *GKYL_RESTRICT skin,
-  double *GKYL_RESTRICT ghost, void *ctx
+  const struct gkyl_wv_eqn *eqn, const struct gkyl_wave_cell_geom *geom, int dir, double t, int nc,
+  const double *GKYL_RESTRICT skin, double *GKYL_RESTRICT ghost, void *ctx
 )
 {
   for (int i = 0; i < 8; i++) {

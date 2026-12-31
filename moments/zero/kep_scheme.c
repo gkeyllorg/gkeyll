@@ -302,7 +302,8 @@ gkyl_kep_scheme_max_dt(
       double dx = kep->grid.dx[dir];
 
       const double *q = gkyl_array_cfetch(qin, gkyl_range_idx(update_range, iter.idx));
-      double maxs = gkyl_wv_eqn_max_speed(kep->equation, q);
+      double maxs =
+        gkyl_wv_eqn_max_speed(kep->equation, gkyl_wave_geom_get(kep->geom, iter.idx), dir, q);
       max_dt = fmin(max_dt, kep->cfl * dx / maxs);
     }
   }

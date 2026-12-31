@@ -36,8 +36,8 @@ gkyl_advect_flux_deriv(double a, const double *q, double *flux_deriv)
 
 static void
 advect_wall(
-  const struct gkyl_wv_eqn *eqn, double t, int nc, const double *skin, double *GKYL_RESTRICT ghost,
-  void *ctx
+  const struct gkyl_wv_eqn *eqn, const struct gkyl_wave_cell_geom *geom, int dir, double t, int nc,
+  const double *skin, double *GKYL_RESTRICT ghost, void *ctx
 )
 {
   ghost[0] = skin[0];
@@ -45,8 +45,8 @@ advect_wall(
 
 static void
 advect_no_slip(
-  const struct gkyl_wv_eqn *eqn, double t, int nc, const double *skin, double *GKYL_RESTRICT ghost,
-  void *ctx
+  const struct gkyl_wv_eqn *eqn, const struct gkyl_wave_cell_geom *geom, int dir, double t, int nc,
+  const double *skin, double *GKYL_RESTRICT ghost, void *ctx
 )
 {
   ghost[0] = skin[0];
@@ -117,8 +117,9 @@ qfluct_lax(
 
 static double
 wave_lax_l(
-  const struct gkyl_wv_eqn *eqn, enum gkyl_wv_flux_type type, const double *delta, const double *ql,
-  const double *qr, const double phil, const double phir, double *waves, double *s
+  const struct gkyl_wv_eqn *eqn, const struct gkyl_wave_cell_geom *geom, int dir,
+  enum gkyl_wv_flux_type type, const double *delta, const double *ql, const double *qr,
+  const double phil, const double phir, double *waves, double *s
 )
 {
   return wave_lax(eqn, delta, ql, qr, waves, s);
@@ -126,9 +127,9 @@ wave_lax_l(
 
 static void
 qfluct_lax_l(
-  const struct gkyl_wv_eqn *eqn, enum gkyl_wv_flux_type type, const double *ql, const double *qr,
-  const double phil, const double phir, const double *waves, const double *s, double *amdq,
-  double *apdq
+  const struct gkyl_wv_eqn *eqn, const struct gkyl_wave_cell_geom *geom, int dir,
+  enum gkyl_wv_flux_type type, const double *ql, const double *qr, const double phil,
+  const double phir, const double *waves, const double *s, double *amdq, double *apdq
 )
 {
   return qfluct_lax(eqn, ql, qr, waves, s, amdq, apdq);
@@ -180,8 +181,9 @@ qfluct_roe(
 
 static double
 wave(
-  const struct gkyl_wv_eqn *eqn, enum gkyl_wv_flux_type type, const double *delta, const double *ql,
-  const double *qr, const double phil, const double phir, double *waves, double *s
+  const struct gkyl_wv_eqn *eqn, const struct gkyl_wave_cell_geom *geom, int dir,
+  enum gkyl_wv_flux_type type, const double *delta, const double *ql, const double *qr,
+  const double phil, const double phir, double *waves, double *s
 )
 {
   if (type == GKYL_WV_HIGH_ORDER_FLUX) {
@@ -195,9 +197,9 @@ wave(
 
 static void
 qfluct(
-  const struct gkyl_wv_eqn *eqn, enum gkyl_wv_flux_type type, const double *ql, const double *qr,
-  const double phil, const double phir, const double *waves, const double *s, double *amdq,
-  double *apdq
+  const struct gkyl_wv_eqn *eqn, const struct gkyl_wave_cell_geom *geom, int dir,
+  enum gkyl_wv_flux_type type, const double *ql, const double *qr, const double phil,
+  const double phir, const double *waves, const double *s, double *amdq, double *apdq
 )
 {
   if (type == GKYL_WV_HIGH_ORDER_FLUX) {
@@ -208,7 +210,10 @@ qfluct(
 }
 
 static double
-flux_jump(const struct gkyl_wv_eqn *eqn, const double *ql, const double *qr, double *flux_jump)
+flux_jump(
+  const struct gkyl_wv_eqn *eqn, const struct gkyl_wave_cell_geom *geom, int dir, const double *ql,
+  const double *qr, double *flux_jump
+)
 {
   const struct wv_advect *advect = container_of(eqn, struct wv_advect, eqn);
   double a = advect->a; // Advection speed.
@@ -243,13 +248,17 @@ advect_face_flux(
 }
 
 static bool
-check_inv(const struct gkyl_wv_eqn *eqn, const double *q)
+check_inv(
+  const struct gkyl_wv_eqn *eqn, const struct gkyl_wave_cell_geom *geom, int dir, const double *q
+)
 {
   return true; // All states are assumed to be valid.
 }
 
 static double
-max_speed(const struct gkyl_wv_eqn *eqn, const double *q)
+max_speed(
+  const struct gkyl_wv_eqn *eqn, const struct gkyl_wave_cell_geom *geom, int dir, const double *q
+)
 {
   const struct wv_advect *advect = container_of(eqn, struct wv_advect, eqn);
   double a = advect->a; // Advection speed.
@@ -331,7 +340,6 @@ gkyl_wv_advect_inew(const struct gkyl_wv_advect_inp *inp)
 
   advect->eqn.flags = 0;
   GKYL_CLEAR_CU_ALLOC(advect->eqn.flags);
-  advect->eqn.set_face_geom_func = 0;
   advect->eqn.flux_func = advect_face_flux;
   advect->eqn.joint_limiter_func = 0;
   advect->eqn.limiter_weights_func = 0;

@@ -654,11 +654,11 @@ gkyl_moment_app_apply_ic_species(gkyl_moment_app *app, int sidx, double t0)
   );
   gkyl_fv_proj_release(proj);
 
-  // Masked (excised) cells of an equation solved in the frame of each face hold no state: the
-  // projection leaves the average of the part of the cell outside the excision region. Where the
-  // surface of the masked cells takes the state they hold (GKYL_WV_EXCISION_FIXED_FUNC), those
-  // with an unmasked cell across a face keep the initial condition.
-  if (app->species[sidx].equation->set_face_geom_func) {
+  // The cells the spacetime excises (masked) hold no state: the projection leaves the average of
+  // the part of the cell outside the excision region. Where the surface of the masked cells takes
+  // the state they hold (GKYL_WV_EXCISION_FIXED_FUNC), those with an unmasked cell across a face
+  // keep the initial condition.
+  if (app->spacetime.metric && app->spacetime.use_excision) {
     struct gkyl_array *fcurr = app->species[sidx].fcurr;
     const struct gkyl_array *embed_mask = app->species[sidx].embed_mask;
     bool keep_rim = moment_species_excision_bc(app->species[sidx].equation) ==

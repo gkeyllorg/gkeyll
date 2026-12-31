@@ -6,6 +6,7 @@
 #include <gkyl_vacuum_einstein_frame.h>
 #include <gkyl_wv_eqn.h>
 #include <gkyl_wv_vacuum_einstein.h>
+#include "ctest_wv_face.h"
 
 // Uniform numbers in [-1, 1) from a fixed seed (xorshift64).
 static double
@@ -383,7 +384,7 @@ test_wv_vacuum_einstein_roe(void)
   for (int m = 0; m < meqn; ++m) {
     delta[m] = qr[m] - ql[m];
   }
-  gkyl_wv_eqn_flux_jump(eqn, ql, qr, df);
+  gkyl_wv_eqn_flux_jump(eqn, ctest_wv_geom, ctest_wv_dir, ql, qr, df);
   enum gkyl_wv_flux_type types[2] = {GKYL_WV_HIGH_ORDER_FLUX, GKYL_WV_LOW_ORDER_FLUX};
   for (int t = 0; t < 2; ++t) {
     for (int i = 0; i < 10 * meqn; ++i) {
@@ -392,8 +393,10 @@ test_wv_vacuum_einstein_roe(void)
     for (int p = 0; p < 12; ++p) {
       s[p] = 0.0;
     }
-    gkyl_wv_eqn_waves(eqn, types[t], delta, ql, qr, 1.0, 1.0, waves, s);
-    gkyl_wv_eqn_qfluct(eqn, types[t], ql, qr, 1.0, 1.0, waves, s, amdq, apdq);
+    gkyl_wv_eqn_waves(eqn, ctest_wv_geom, ctest_wv_dir, types[t], delta, ql, qr, 1.0, 1.0, waves, s);
+    gkyl_wv_eqn_qfluct(
+      eqn, ctest_wv_geom, ctest_wv_dir, types[t], ql, qr, 1.0, 1.0, waves, s, amdq, apdq
+    );
     double errf = 0.0;
     for (int m = 0; m < meqn; ++m) {
       errf = fmax(errf, fabs(amdq[m] + apdq[m] - df[m]));

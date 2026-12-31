@@ -4,6 +4,7 @@
 #include <gkyl_wv_advect.h>
 #include <gkyl_wv_advect_priv.h>
 #include "ctest_wv_char_speeds.h"
+#include "ctest_wv_face.h"
 
 // Basic structural properties of the linear advection equation object.
 void
@@ -70,8 +71,8 @@ test_advect_max_speed()
   struct gkyl_wv_eqn *eqn = gkyl_wv_advect_new(-4.0, false);
 
   double q1[1] = {1.0}, q2[1] = {-100.0};
-  TEST_CHECK(gkyl_compare(gkyl_wv_eqn_max_speed(eqn, q1), 4.0, 1e-15));
-  TEST_CHECK(gkyl_compare(gkyl_wv_eqn_max_speed(eqn, q2), 4.0, 1e-15));
+  TEST_CHECK(gkyl_compare(gkyl_wv_eqn_max_speed(eqn, ctest_wv_geom, ctest_wv_dir, q1), 4.0, 1e-15));
+  TEST_CHECK(gkyl_compare(gkyl_wv_eqn_max_speed(eqn, ctest_wv_geom, ctest_wv_dir, q2), 4.0, 1e-15));
 
   gkyl_wv_eqn_release(eqn);
 }
@@ -103,7 +104,7 @@ test_advect_flux_jump()
   struct gkyl_wv_eqn *eqn = gkyl_wv_advect_new(a, false);
 
   double ql[1] = {2.0}, qr[1] = {5.0}, fjump[1];
-  double maxs = gkyl_wv_eqn_flux_jump(eqn, ql, qr, fjump);
+  double maxs = gkyl_wv_eqn_flux_jump(eqn, ctest_wv_geom, ctest_wv_dir, ql, qr, fjump);
 
   TEST_CHECK(gkyl_compare(fjump[0], a * (qr[0] - ql[0]), 1e-14));
   TEST_CHECK(gkyl_compare(maxs, fabs(a), 1e-15));
@@ -130,7 +131,7 @@ test_advect_check_inv()
 {
   struct gkyl_wv_eqn *eqn = gkyl_wv_advect_new(1.0, false);
   double q[1] = {-3.0};
-  TEST_CHECK(gkyl_wv_eqn_check_inv(eqn, q) == true);
+  TEST_CHECK(gkyl_wv_eqn_check_inv(eqn, ctest_wv_geom, ctest_wv_dir, q) == true);
   gkyl_wv_eqn_release(eqn);
 }
 
@@ -169,15 +170,20 @@ test_advect_waves_roe()
   double delta[1] = {qr[0] - ql[0]};
   double waves[1], speeds[1];
 
-  double maxs =
-    gkyl_wv_eqn_waves(eqn, GKYL_WV_HIGH_ORDER_FLUX, delta, ql, qr, 0.0, 0.0, waves, speeds);
+  double maxs = gkyl_wv_eqn_waves(
+    eqn, ctest_wv_geom, ctest_wv_dir, GKYL_WV_HIGH_ORDER_FLUX, delta, ql, qr, 0.0, 0.0, waves,
+    speeds
+  );
 
   TEST_CHECK(gkyl_compare(speeds[0], a, 1e-15));
   TEST_CHECK(gkyl_compare(maxs, a, 1e-15));
   TEST_CHECK(gkyl_compare(waves[0], delta[0], 1e-15));
 
   double amdq[1], apdq[1];
-  gkyl_wv_eqn_qfluct(eqn, GKYL_WV_HIGH_ORDER_FLUX, ql, qr, 0.0, 0.0, waves, speeds, amdq, apdq);
+  gkyl_wv_eqn_qfluct(
+    eqn, ctest_wv_geom, ctest_wv_dir, GKYL_WV_HIGH_ORDER_FLUX, ql, qr, 0.0, 0.0, waves, speeds,
+    amdq, apdq
+  );
 
   // a > 0 so all fluctuation is right-going.
   TEST_CHECK(amdq[0] == 0.0);
@@ -185,7 +191,7 @@ test_advect_waves_roe()
 
   // Conservation: amdq + apdq = F(qr) - F(ql).
   double fjump[1];
-  gkyl_wv_eqn_flux_jump(eqn, ql, qr, fjump);
+  gkyl_wv_eqn_flux_jump(eqn, ctest_wv_geom, ctest_wv_dir, ql, qr, fjump);
   TEST_CHECK(gkyl_compare(amdq[0] + apdq[0], fjump[0], 1e-14));
 
   gkyl_wv_eqn_release(eqn);
@@ -201,16 +207,22 @@ test_advect_waves_roe_negative()
   double ql[1] = {5.0}, qr[1] = {2.0};
   double delta[1] = {qr[0] - ql[0]};
   double waves[1], speeds[1];
-  gkyl_wv_eqn_waves(eqn, GKYL_WV_HIGH_ORDER_FLUX, delta, ql, qr, 0.0, 0.0, waves, speeds);
+  gkyl_wv_eqn_waves(
+    eqn, ctest_wv_geom, ctest_wv_dir, GKYL_WV_HIGH_ORDER_FLUX, delta, ql, qr, 0.0, 0.0, waves,
+    speeds
+  );
 
   double amdq[1], apdq[1];
-  gkyl_wv_eqn_qfluct(eqn, GKYL_WV_HIGH_ORDER_FLUX, ql, qr, 0.0, 0.0, waves, speeds, amdq, apdq);
+  gkyl_wv_eqn_qfluct(
+    eqn, ctest_wv_geom, ctest_wv_dir, GKYL_WV_HIGH_ORDER_FLUX, ql, qr, 0.0, 0.0, waves, speeds,
+    amdq, apdq
+  );
 
   TEST_CHECK(apdq[0] == 0.0);
   TEST_CHECK(gkyl_compare(amdq[0], a * delta[0], 1e-14));
 
   double fjump[1];
-  gkyl_wv_eqn_flux_jump(eqn, ql, qr, fjump);
+  gkyl_wv_eqn_flux_jump(eqn, ctest_wv_geom, ctest_wv_dir, ql, qr, fjump);
   TEST_CHECK(gkyl_compare(amdq[0] + apdq[0], fjump[0], 1e-14));
 
   gkyl_wv_eqn_release(eqn);
@@ -231,13 +243,18 @@ test_advect_waves_lax()
   double delta[1] = {qr[0] - ql[0]};
   double waves[2], speeds[2];
 
-  gkyl_wv_eqn_waves(eqn, GKYL_WV_LOW_ORDER_FLUX, delta, ql, qr, 0.0, 0.0, waves, speeds);
+  gkyl_wv_eqn_waves(
+    eqn, ctest_wv_geom, ctest_wv_dir, GKYL_WV_LOW_ORDER_FLUX, delta, ql, qr, 0.0, 0.0, waves, speeds
+  );
 
   TEST_CHECK(gkyl_compare(speeds[0], -fabs(a), 1e-15));
   TEST_CHECK(gkyl_compare(speeds[1], fabs(a), 1e-15));
 
   double amdq[1], apdq[1];
-  gkyl_wv_eqn_qfluct(eqn, GKYL_WV_LOW_ORDER_FLUX, ql, qr, 0.0, 0.0, waves, speeds, amdq, apdq);
+  gkyl_wv_eqn_qfluct(
+    eqn, ctest_wv_geom, ctest_wv_dir, GKYL_WV_LOW_ORDER_FLUX, ql, qr, 0.0, 0.0, waves, speeds, amdq,
+    apdq
+  );
 
   // Conservation: amdq + apdq = F(qr) - F(ql) = a*delta.
   TEST_CHECK(gkyl_compare(amdq[0] + apdq[0], a * delta[0], 1e-13));

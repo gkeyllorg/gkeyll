@@ -96,8 +96,8 @@ iso_euler_riem_speeds(const struct gkyl_wv_eqn *eqn, const double *qlocal, doubl
 // (wv_char_parts_t).
 GKYL_CU_DH static inline void
 iso_euler_char_parts(
-  const struct gkyl_wv_eqn *eqn, const double *qstate, const double *vlocal, double *parts,
-  double *speeds
+  const struct gkyl_wv_eqn *eqn, const struct gkyl_wave_cell_geom *geom, int dir,
+  const double *qstate, const double *vlocal, double *parts, double *speeds
 )
 {
   enum { meqn = 4 };
@@ -117,6 +117,8 @@ iso_euler_char_parts(
 * Boundary condition function for applying wall boundary conditions for the isothermal Euler equations.
 *
 * @param eqn Base equation object.
+* @param geom Geometry record that holds the face.
+* @param dir Direction of the face.
 * @param t Current simulation time.
 * @param nc Number of boundary cells to which to apply wall boundary conditions.
 * @param skin Skin cells in boundary region (from which values are copied).
@@ -125,8 +127,8 @@ iso_euler_char_parts(
 */
 GKYL_CU_DH static inline void
 iso_euler_wall(
-  const struct gkyl_wv_eqn *eqn, double t, int nc, const double *skin, double *GKYL_RESTRICT ghost,
-  void *ctx
+  const struct gkyl_wv_eqn *eqn, const struct gkyl_wave_cell_geom *geom, int dir, double t, int nc,
+  const double *skin, double *GKYL_RESTRICT ghost, void *ctx
 )
 {
   // Copy density.
@@ -142,6 +144,8 @@ iso_euler_wall(
 * Boundary condition function for applying no-slip boundary conditions for the isothermal Euler equations.
 *
 * @param eqn Base equation object.
+* @param geom Geometry record that holds the face.
+* @param dir Direction of the face.
 * @param t Current simulation time.
 * @param nc Number of boundary cells to which to apply no-slip boundary conditions.
 * @param skin Skin cells in boundary region (from which values are copied).
@@ -150,8 +154,8 @@ iso_euler_wall(
 */
 GKYL_CU_DH static inline void
 iso_euler_no_slip(
-  const struct gkyl_wv_eqn *eqn, double t, int nc, const double *skin, double *GKYL_RESTRICT ghost,
-  void *ctx
+  const struct gkyl_wv_eqn *eqn, const struct gkyl_wave_cell_geom *geom, int dir, double t, int nc,
+  const double *skin, double *GKYL_RESTRICT ghost, void *ctx
 )
 {
   // Copy density.
@@ -205,6 +209,8 @@ iso_euler_rot_to_global(
 * Compute waves and speeds using Lax fluxes (with potential fallback).
 *
 * @param eqn Base equation object.
+* @param geom Geometry record that holds the face.
+* @param dir Direction of the face.
 * @param type Type of Riemann-solver flux to use.
 * @param delta Jump across interface to split.
 * @param ql Conserved variables on the left of the interface.
@@ -215,8 +221,9 @@ iso_euler_rot_to_global(
 */
 GKYL_CU_DH static inline double
 iso_euler_wave_lax_l(
-  const struct gkyl_wv_eqn *eqn, enum gkyl_wv_flux_type type, const double *delta, const double *ql,
-  const double *qr, const double phil, const double phir, double *waves, double *s
+  const struct gkyl_wv_eqn *eqn, const struct gkyl_wave_cell_geom *geom, int dir,
+  enum gkyl_wv_flux_type type, const double *delta, const double *ql, const double *qr,
+  const double phil, const double phir, double *waves, double *s
 )
 {
   const struct wv_iso_euler *iso_euler = container_of(eqn, struct wv_iso_euler, eqn);
@@ -227,6 +234,8 @@ iso_euler_wave_lax_l(
 * Compute fluctuations using Lax fluxes (with potential fallback),
 *
 * @param eqn Base equation object.
+* @param geom Geometry record that holds the face.
+* @param dir Direction of the face.
 * @param type Type of Riemann-solver flux to use.
 * @param ql Conserved variable vector on the left of the interface.
 * @param qr Conserved variable vector on the right of the interface.
@@ -237,9 +246,9 @@ iso_euler_wave_lax_l(
 */
 GKYL_CU_DH static inline void
 iso_euler_qfluct_lax_l(
-  const struct gkyl_wv_eqn *eqn, enum gkyl_wv_flux_type type, const double *ql, const double *qr,
-  const double phil, const double phir, const double *waves, const double *s, double *amdq,
-  double *apdq
+  const struct gkyl_wv_eqn *eqn, const struct gkyl_wave_cell_geom *geom, int dir,
+  enum gkyl_wv_flux_type type, const double *ql, const double *qr, const double phil,
+  const double phir, const double *waves, const double *s, double *amdq, double *apdq
 )
 {
   gkyl_iso_euler_frame_qfluct(2, waves, s, amdq, apdq);
@@ -249,6 +258,8 @@ iso_euler_qfluct_lax_l(
 * Compute waves and speeds using Roe fluxes (with potential fallback).
 *
 * @param eqn Base equation object.
+* @param geom Geometry record that holds the face.
+* @param dir Direction of the face.
 * @param type Type of Riemann-solver flux to use.
 * @param delta Jump across interface to split.
 * @param ql Conserved variables on the left of the interface.
@@ -259,8 +270,9 @@ iso_euler_qfluct_lax_l(
 */
 GKYL_CU_DH static inline double
 iso_euler_wave_roe_l(
-  const struct gkyl_wv_eqn *eqn, enum gkyl_wv_flux_type type, const double *delta, const double *ql,
-  const double *qr, const double phil, const double phir, double *waves, double *s
+  const struct gkyl_wv_eqn *eqn, const struct gkyl_wave_cell_geom *geom, int dir,
+  enum gkyl_wv_flux_type type, const double *delta, const double *ql, const double *qr,
+  const double phil, const double phir, double *waves, double *s
 )
 {
   const struct wv_iso_euler *iso_euler = container_of(eqn, struct wv_iso_euler, eqn);
@@ -277,6 +289,8 @@ iso_euler_wave_roe_l(
 * Compute fluctuations using Roe fluxes (with potential fallback),
 *
 * @param eqn Base equation object.
+* @param geom Geometry record that holds the face.
+* @param dir Direction of the face.
 * @param type Type of Riemann-solver flux to use.
 * @param ql Conserved variable vector on the left of the interface.
 * @param qr Conserved variable vector on the right of the interface.
@@ -287,9 +301,9 @@ iso_euler_wave_roe_l(
 */
 GKYL_CU_DH static inline void
 iso_euler_qfluct_roe_l(
-  const struct gkyl_wv_eqn *eqn, enum gkyl_wv_flux_type type, const double *ql, const double *qr,
-  const double phil, const double phir, const double *waves, const double *s, double *amdq,
-  double *apdq
+  const struct gkyl_wv_eqn *eqn, const struct gkyl_wave_cell_geom *geom, int dir,
+  enum gkyl_wv_flux_type type, const double *ql, const double *qr, const double phil,
+  const double phir, const double *waves, const double *s, double *amdq, double *apdq
 )
 {
   if (type == GKYL_WV_HIGH_ORDER_FLUX) {
@@ -303,6 +317,8 @@ iso_euler_qfluct_roe_l(
 * Compute jump in flux given two conserved variable states.
 *
 * @param eqn Base equation object.
+* @param geom Geometry record that holds the face.
+* @param dir Direction of the face.
 * @param ql Conserved variable vector on the left of the interface (input).
 * @param qr Conserved variable vector on the right of the interface (input).
 * @param flux_jump Jump in flux vector (output).
@@ -310,7 +326,8 @@ iso_euler_qfluct_roe_l(
 */
 GKYL_CU_DH static inline double
 iso_euler_flux_jump(
-  const struct gkyl_wv_eqn *eqn, const double *ql, const double *qr, double *flux_jump
+  const struct gkyl_wv_eqn *eqn, const struct gkyl_wave_cell_geom *geom, int dir, const double *ql,
+  const double *qr, double *flux_jump
 )
 {
   const struct wv_iso_euler *iso_euler = container_of(eqn, struct wv_iso_euler, eqn);
@@ -349,11 +366,15 @@ iso_euler_face_flux(
 * Determine whether invariant domain of the isothermal Euler equations is satisfied.
 *
 * @param eqn Base equation object.
+* @param geom Geometry record that holds the face.
+* @param dir Direction of the face.
 * @param q Conserved variable vector.
 * @return Whether the invariant domain is satisfied.
 */
 GKYL_CU_DH static inline bool
-iso_euler_check_inv(const struct gkyl_wv_eqn *eqn, const double *q)
+iso_euler_check_inv(
+  const struct gkyl_wv_eqn *eqn, const struct gkyl_wave_cell_geom *geom, int dir, const double *q
+)
 {
   return q[0] > 0.0; // Density must be positive.
 }
@@ -362,11 +383,15 @@ iso_euler_check_inv(const struct gkyl_wv_eqn *eqn, const double *q)
 * Compute maximum wave speed from a conserved variable vector.
 *
 * @param eqn Base equation object.
+* @param geom Geometry record that holds the face.
+* @param dir Direction of the face.
 * @param q Conserved variable vector.
 * @return Maximum absolute wave speed.
 */
 GKYL_CU_DH static inline double
-iso_euler_max_speed(const struct gkyl_wv_eqn *eqn, const double *q)
+iso_euler_max_speed(
+  const struct gkyl_wv_eqn *eqn, const struct gkyl_wave_cell_geom *geom, int dir, const double *q
+)
 {
   const struct wv_iso_euler *iso_euler = container_of(eqn, struct wv_iso_euler, eqn);
   double vt = iso_euler->vt; // Thermal velocity.
@@ -444,7 +469,6 @@ iso_euler_set_funcs(struct gkyl_wv_eqn *eqn, enum gkyl_wv_iso_euler_rp rp_type)
   eqn->source_func = iso_euler_source;
   eqn->source_step_func = 0;
 
-  eqn->set_face_geom_func = 0;
   eqn->flux_func = iso_euler_face_flux;
   eqn->joint_limiter_func = 0;
   eqn->limiter_weights_func = 0;

@@ -70,7 +70,7 @@ ker_cu_wv_maxwell_test(const struct gkyl_wv_eqn *eqn, int *nfail)
 
     // check that the characteristic parts of a vector add up to it
     double parts[64], speeds[8], q1[8] = {0.0};
-    eqn->char_parts_func(eqn, q_local, q_local, parts, speeds);
+    eqn->char_parts_func(eqn, 0, 0, q_local, q_local, parts, speeds);
     for (int p = 0; p < 8; ++p) {
       for (int m = 0; m < 8; ++m) {
         q1[m] += parts[8 * p + m];

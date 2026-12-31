@@ -8,6 +8,7 @@
 #include <gkyl_wv_sr_ultra_rel_euler.h>
 #include <gkyl_wv_sr_ultra_rel_euler_priv.h>
 #include "ctest_wv_char_speeds.h"
+#include "ctest_wv_face.h"
 
 // Adiabatic indices tested.
 static const double gas_gammas[] = {1.01, 4.0 / 3.0, 5.0 / 3.0, 2.0};
@@ -83,9 +84,9 @@ test_object(void)
 
     // Walls: the normal momentum, or all of it, changes sign.
     double skin[4] = {3.0, 1.0, -0.5, 0.25}, ghost[4];
-    eqn->wall_bc_func(eqn, 0.0, 4, skin, ghost, 0);
+    eqn->wall_bc_func(eqn, ctest_wv_geom, ctest_wv_dir, 0.0, 4, skin, ghost, 0);
     TEST_CHECK(ghost[0] == 3.0 && ghost[1] == -1.0 && ghost[2] == -0.5 && ghost[3] == 0.25);
-    eqn->no_slip_bc_func(eqn, 0.0, 4, skin, ghost, 0);
+    eqn->no_slip_bc_func(eqn, ctest_wv_geom, ctest_wv_dir, 0.0, 4, skin, ghost, 0);
     TEST_CHECK(ghost[0] == 3.0 && ghost[1] == -1.0 && ghost[2] == 0.5 && ghost[3] == -0.25);
     gkyl_wv_eqn_release(eqn);
   }
@@ -108,7 +109,7 @@ test_prim_round_trip(void)
         double e, vel[3], q[4], v[4];
         random_prim(&st, slow, &e, vel);
         gkyl_wv_sr_ultra_rel_euler_cons_vars(eqn, e, vel, q);
-        num_bad += !gkyl_wv_eqn_check_inv(eqn, q);
+        num_bad += !gkyl_wv_eqn_check_inv(eqn, ctest_wv_geom, ctest_wv_dir, q);
         gkyl_wv_sr_ultra_rel_euler_prim_vars(eqn, q, v);
 
         double cond = DBL_EPSILON * q[0] / sr_ultra_rel_euler_q(q);
@@ -156,13 +157,13 @@ test_check_inv(void)
   double zero[4] = {0.0, 0.0, 0.0, 0.0};
   double nan_e[4] = {NAN, 3.0, -4.0, 12.0};
   double nan_s[4] = {13.5, 3.0, NAN, 12.0};
-  TEST_CHECK(gkyl_wv_eqn_check_inv(eqn, good));
-  TEST_CHECK(!gkyl_wv_eqn_check_inv(eqn, on_cone));
-  TEST_CHECK(!gkyl_wv_eqn_check_inv(eqn, outside));
-  TEST_CHECK(!gkyl_wv_eqn_check_inv(eqn, negative));
-  TEST_CHECK(!gkyl_wv_eqn_check_inv(eqn, zero));
-  TEST_CHECK(!gkyl_wv_eqn_check_inv(eqn, nan_e));
-  TEST_CHECK(!gkyl_wv_eqn_check_inv(eqn, nan_s));
+  TEST_CHECK(gkyl_wv_eqn_check_inv(eqn, ctest_wv_geom, ctest_wv_dir, good));
+  TEST_CHECK(!gkyl_wv_eqn_check_inv(eqn, ctest_wv_geom, ctest_wv_dir, on_cone));
+  TEST_CHECK(!gkyl_wv_eqn_check_inv(eqn, ctest_wv_geom, ctest_wv_dir, outside));
+  TEST_CHECK(!gkyl_wv_eqn_check_inv(eqn, ctest_wv_geom, ctest_wv_dir, negative));
+  TEST_CHECK(!gkyl_wv_eqn_check_inv(eqn, ctest_wv_geom, ctest_wv_dir, zero));
+  TEST_CHECK(!gkyl_wv_eqn_check_inv(eqn, ctest_wv_geom, ctest_wv_dir, nan_e));
+  TEST_CHECK(!gkyl_wv_eqn_check_inv(eqn, ctest_wv_geom, ctest_wv_dir, nan_s));
 
   // A state on the cone recovers the pressureless limit, |v| = |S|/E = 1.
   struct sr_ultra_rel_euler_prim prim;
@@ -264,7 +265,11 @@ test_speeds(void)
       sr_ultra_rel_euler_speeds(gas_gamma, &prim, &lm, &lp);
       TEST_CHECK(fabs(lm - (vx - cs) / (1.0 - vx * cs)) <= 1e-12);
       TEST_CHECK(fabs(lp - (vx + cs) / (1.0 + vx * cs)) <= 1e-12);
-      TEST_CHECK(fabs(gkyl_wv_eqn_max_speed(eqn, q) - fmax(fabs(lm), fabs(lp))) <= 1e-12);
+      TEST_CHECK(
+        fabs(
+          gkyl_wv_eqn_max_speed(eqn, ctest_wv_geom, ctest_wv_dir, q) - fmax(fabs(lm), fabs(lp))
+        ) <= 1e-12
+      );
 
       sr_ultra_rel_euler_cons_vars(gas_gamma, 1.7, across, q);
       sr_ultra_rel_euler_prim_vars(gas_gamma, q, &prim);
@@ -534,8 +539,9 @@ solve_rp(
   for (int i = 0; i < 4; ++i) {
     delta[i] = qr[i] - ql[i];
   }
-  double smax = gkyl_wv_eqn_waves(eqn, type, delta, ql, qr, 1.0, 1.0, waves, s);
-  gkyl_wv_eqn_qfluct(eqn, type, ql, qr, 1.0, 1.0, waves, s, amdq, apdq);
+  double smax =
+    gkyl_wv_eqn_waves(eqn, ctest_wv_geom, ctest_wv_dir, type, delta, ql, qr, 1.0, 1.0, waves, s);
+  gkyl_wv_eqn_qfluct(eqn, ctest_wv_geom, ctest_wv_dir, type, ql, qr, 1.0, 1.0, waves, s, amdq, apdq);
   return smax;
 }
 
@@ -564,7 +570,7 @@ test_riemann_identities(void)
           double ql[4], qr[4], fj[4], waves[12], s[3], amdq[4], apdq[4];
           gkyl_wv_eqn_rotate_to_local(eqn, frames[d][1], frames[d][2], frames[d][0], qgl, ql);
           gkyl_wv_eqn_rotate_to_local(eqn, frames[d][1], frames[d][2], frames[d][0], qgr, qr);
-          gkyl_wv_eqn_flux_jump(eqn, ql, qr, fj);
+          gkyl_wv_eqn_flux_jump(eqn, ctest_wv_geom, ctest_wv_dir, ql, qr, fj);
           double scale = fmax(ql[0], qr[0]);
           for (int type = 0; type < 2; ++type) {
             double smax = solve_rp(eqn, type, ql, qr, waves, s, amdq, apdq);
@@ -638,7 +644,7 @@ test_eig_shear(void)
       double vt = vt_max * rnd(&st), ph = 2.0 * M_PI * rnd(&st);
       double vr[3] = {vl[0], vt * cos(ph), vt * sin(ph)}, qr[4], fj[4];
       gkyl_wv_sr_ultra_rel_euler_cons_vars(eqn, e, vr, qr);
-      gkyl_wv_eqn_flux_jump(eqn, ql, qr, fj);
+      gkyl_wv_eqn_flux_jump(eqn, ctest_wv_geom, ctest_wv_dir, ql, qr, fj);
       double scale = fmax(ql[0], qr[0]);
       double cond = DBL_EPSILON * fmax(press_cond(gas_gamma, ql), press_cond(gas_gamma, qr));
       for (int i = 0; i < 4; ++i) {
@@ -698,7 +704,7 @@ test_riem(void)
         amp[i] = (2.0 * rnd(&st) - 1.0) * amp_unit[i];
       }
       sr_ultra_rel_euler_char_recomp(&eig, amp, dq);
-      eqn->char_parts_func(eqn, q, dq, parts, speeds);
+      eqn->char_parts_func(eqn, ctest_wv_geom, ctest_wv_dir, q, dq, parts, speeds);
       sr_ultra_rel_euler_char_amp(&eig, dq, riem_ref);
       for (int p = 0; p < 4; ++p) {
         double unit[4] = {0.0}, part_ref[4];
@@ -799,13 +805,13 @@ test_theta_to_admissible(void)
     for (int i = 1; i < 4; ++i) {
       ut[i] = ua[i] * over * ua[0] / (ua[0] - sr_ultra_rel_euler_q(ua));
     }
-    num_inside += gkyl_wv_eqn_check_inv(eqn, ut);
+    num_inside += gkyl_wv_eqn_check_inv(eqn, ctest_wv_geom, ctest_wv_dir, ut);
     double theta = sr_ultra_rel_euler_theta_to_admissible(uc, ut);
     num_unscaled += !(theta > 0.0 && theta < 1.0);
     for (int i = 0; i < 4; ++i) {
       un[i] = uc[i] + theta * (ut[i] - uc[i]);
     }
-    num_bad += !gkyl_wv_eqn_check_inv(eqn, un);
+    num_bad += !gkyl_wv_eqn_check_inv(eqn, ctest_wv_geom, ctest_wv_dir, un);
     // The scaled state keeps 1e-10 of E - |S|, to the round-off of the two states.
     double shortfall = 1.0e-10 * sr_ultra_rel_euler_q(uc) - sr_ultra_rel_euler_q(un);
     worst_short = fmax(worst_short, shortfall / (DBL_EPSILON * fmax(uc[0], un[0])));
@@ -932,7 +938,7 @@ test_numerical_flux(void)
 void
 test_hllc_contact(void)
 {
-  // An isolated shear wave (equal e and v_x, any tangential velocities) is resolved exactly: zero
+  // An isolated shear wave (equal e and v_x, ctest_wv_geom, ctest_wv_dir, any tangential velocities) is resolved exactly: zero
   // outer waves, middle speed v_x. A trivial problem has no fluctuations; its waves are the
   // round-off of the star states, which carry 1/(lambda - lambda*) (below about 1e-10 of the state
   // with the conditioning factor of sr_ultra_rel_euler_hllc_waves).
@@ -1028,7 +1034,7 @@ test_first_order_positivity(void)
           double e, v[3];
           random_prim(&st, (n + c) % 4 == 0, &e, v);
           gkyl_wv_sr_ultra_rel_euler_cons_vars(eqn, e, v, q[c]);
-          amax = fmax(amax, gkyl_wv_eqn_max_speed(eqn, q[c]));
+          amax = fmax(amax, gkyl_wv_eqn_max_speed(eqn, ctest_wv_geom, ctest_wv_dir, q[c]));
         }
         double waves[12], s[3], amdq_l[4], apdq_l[4], amdq_r[4], apdq_r[4], qn[4];
         solve_rp(eqn, GKYL_WV_HIGH_ORDER_FLUX, q[0], q[1], waves, s, amdq_l, apdq_l);
@@ -1036,7 +1042,7 @@ test_first_order_positivity(void)
         for (int i = 0; i < 4; ++i) {
           qn[i] = q[1][i] - (2.0 / 3.0) / amax * (apdq_l[i] + amdq_r[i]);
         }
-        num_bad += !gkyl_wv_eqn_check_inv(eqn, qn);
+        num_bad += !gkyl_wv_eqn_check_inv(eqn, ctest_wv_geom, ctest_wv_dir, qn);
       }
       TEST_CHECK(num_bad == 0);
       TEST_MSG("gas_gamma %g, %s: %d inadmissible updates", gas_gammas[g], rp_names[r], num_bad);

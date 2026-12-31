@@ -67,8 +67,8 @@ riem_speeds(const struct gkyl_wv_eqn *eqn, const double *qlocal, double *speeds)
 // (wv_char_parts_t).
 GKYL_CU_DH static inline void
 ten_moment_char_parts(
-  const struct gkyl_wv_eqn *eqn, const double *qstate, const double *vlocal, double *parts,
-  double *speeds
+  const struct gkyl_wv_eqn *eqn, const struct gkyl_wave_cell_geom *geom, int dir,
+  const double *qstate, const double *vlocal, double *parts, double *speeds
 )
 {
   enum { meqn = 10 };
@@ -88,7 +88,8 @@ ten_moment_char_parts(
 // largest absolute speed of the two states.
 GKYL_CU_DH static inline double
 ten_moment_flux_jump(
-  const struct gkyl_wv_eqn *eqn, const double *ql, const double *qr, double *flux_jump
+  const struct gkyl_wv_eqn *eqn, const struct gkyl_wave_cell_geom *geom, int dir, const double *ql,
+  const double *qr, double *flux_jump
 )
 {
   double fl[10], fr[10];
@@ -169,8 +170,8 @@ gkyl_ten_moment_flux(const double q[10], double flux[10])
 // Ten moment perfectly reflecting wall
 GKYL_CU_DH static void
 ten_moment_wall(
-  const struct gkyl_wv_eqn *eqn, double t, int nc, const double *skin, double *GKYL_RESTRICT ghost,
-  void *ctx
+  const struct gkyl_wv_eqn *eqn, const struct gkyl_wave_cell_geom *geom, int dir, double t, int nc,
+  const double *skin, double *GKYL_RESTRICT ghost, void *ctx
 )
 {
   // copy density and Pxx, Pyy, and Pzz
@@ -211,8 +212,8 @@ rot_to_global(
 // Waves and speeds using Roe averaging
 GKYL_CU_DH static double
 wave_roe(
-  const struct gkyl_wv_eqn *eqn, const double *delta, const double *ql, const double *qr,
-  double *waves, double *s
+  const struct gkyl_wv_eqn *eqn, const struct gkyl_wave_cell_geom *geom, int dir,
+  const double *delta, const double *ql, const double *qr, double *waves, double *s
 )
 {
   return gkyl_ten_moment_frame_roe_waves(delta, ql, qr, waves, s);
@@ -220,8 +221,8 @@ wave_roe(
 
 GKYL_CU_DH static void
 qfluct_roe(
-  const struct gkyl_wv_eqn *eqn, const double *ql, const double *qr, const double *waves,
-  const double *s, double *amdq, double *apdq
+  const struct gkyl_wv_eqn *eqn, const struct gkyl_wave_cell_geom *geom, int dir, const double *ql,
+  const double *qr, const double *waves, const double *s, double *amdq, double *apdq
 )
 {
   gkyl_ten_moment_frame_qfluct(GKYL_TEN_MOMENT_FRAME_NUM_ROE_WAVES, waves, s, amdq, apdq);
@@ -328,8 +329,9 @@ qfluct_lax(
 
 GKYL_CU_DH static double
 wave(
-  const struct gkyl_wv_eqn *eqn, enum gkyl_wv_flux_type type, const double *delta, const double *ql,
-  const double *qr, const double phil, const double phir, double *waves, double *s
+  const struct gkyl_wv_eqn *eqn, const struct gkyl_wave_cell_geom *geom, int dir,
+  enum gkyl_wv_flux_type type, const double *delta, const double *ql, const double *qr,
+  const double phil, const double phir, double *waves, double *s
 )
 {
   // clear waves and wave speeds
@@ -348,7 +350,7 @@ wave(
     return wave_embedded(eqn, delta, ql, qr, phil, phir, waves, s);
   } else {
     if (is_roe) {
-      return wave_roe(eqn, delta, ql, qr, waves, s);
+      return wave_roe(eqn, geom, dir, delta, ql, qr, waves, s);
     } else {
       return wave_lax(eqn, delta, ql, qr, waves, s);
     }
@@ -359,22 +361,24 @@ wave(
 
 GKYL_CU_DH static void
 qfluct(
-  const struct gkyl_wv_eqn *eqn, enum gkyl_wv_flux_type type, const double *ql, const double *qr,
-  const double phil, const double phir, const double *waves, const double *s, double *amdq,
-  double *apdq
+  const struct gkyl_wv_eqn *eqn, const struct gkyl_wave_cell_geom *geom, int dir,
+  enum gkyl_wv_flux_type type, const double *ql, const double *qr, const double phil,
+  const double phir, const double *waves, const double *s, double *amdq, double *apdq
 )
 {
   const struct wv_ten_moment *ten_moment = container_of(eqn, struct wv_ten_moment, eqn);
   bool is_roe = type == GKYL_WV_HIGH_ORDER_FLUX && ten_moment->rp_type == WV_TEN_MOMENT_RP_ROE;
   if (is_roe && (phil > 0.0) && (phir > 0.0)) {
-    return qfluct_roe(eqn, ql, qr, waves, s, amdq, apdq);
+    return qfluct_roe(eqn, geom, dir, ql, qr, waves, s, amdq, apdq);
   } else {
     return qfluct_lax(eqn, ql, qr, waves, s, amdq, apdq);
   }
 }
 
 GKYL_CU_DH static bool
-check_inv(const struct gkyl_wv_eqn *eqn, const double *q)
+check_inv(
+  const struct gkyl_wv_eqn *eqn, const struct gkyl_wave_cell_geom *geom, int dir, const double *q
+)
 {
   // The comparisons are written so that a NaN fails the check.
   if (!(q[0] >= 0.0)) {
@@ -391,7 +395,9 @@ check_inv(const struct gkyl_wv_eqn *eqn, const double *q)
 }
 
 GKYL_CU_DH static double
-max_speed(const struct gkyl_wv_eqn *eqn, const double *q)
+max_speed(
+  const struct gkyl_wv_eqn *eqn, const struct gkyl_wave_cell_geom *geom, int dir, const double *q
+)
 {
   return gkyl_ten_moment_max_abs_speed(q);
 }

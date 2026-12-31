@@ -75,8 +75,8 @@ gkyl_reactive_euler_flux(
 
 static void
 reactive_euler_wall(
-  const struct gkyl_wv_eqn *eqn, double t, int nc, const double *skin, double *GKYL_RESTRICT ghost,
-  void *ctx
+  const struct gkyl_wv_eqn *eqn, const struct gkyl_wave_cell_geom *geom, int dir, double t, int nc,
+  const double *skin, double *GKYL_RESTRICT ghost, void *ctx
 )
 {
   for (int i = 0; i < 6; i++) {
@@ -88,8 +88,8 @@ reactive_euler_wall(
 
 static void
 reactive_euler_no_slip(
-  const struct gkyl_wv_eqn *eqn, double t, int nc, const double *skin, double *GKYL_RESTRICT ghost,
-  void *ctx
+  const struct gkyl_wv_eqn *eqn, const struct gkyl_wave_cell_geom *geom, int dir, double t, int nc,
+  const double *skin, double *GKYL_RESTRICT ghost, void *ctx
 )
 {
   for (int i = 1; i < 4; i++) {
@@ -177,8 +177,9 @@ qfluct_lax(
 
 static double
 wave_lax_l(
-  const struct gkyl_wv_eqn *eqn, enum gkyl_wv_flux_type type, const double *delta, const double *ql,
-  const double *qr, const double phil, const double phir, double *waves, double *s
+  const struct gkyl_wv_eqn *eqn, const struct gkyl_wave_cell_geom *geom, int dir,
+  enum gkyl_wv_flux_type type, const double *delta, const double *ql, const double *qr,
+  const double phil, const double phir, double *waves, double *s
 )
 {
   return wave_lax(eqn, delta, ql, qr, waves, s);
@@ -186,9 +187,9 @@ wave_lax_l(
 
 static void
 qfluct_lax_l(
-  const struct gkyl_wv_eqn *eqn, enum gkyl_wv_flux_type type, const double *ql, const double *qr,
-  const double phil, const double phir, const double *waves, const double *s, double *amdq,
-  double *apdq
+  const struct gkyl_wv_eqn *eqn, const struct gkyl_wave_cell_geom *geom, int dir,
+  enum gkyl_wv_flux_type type, const double *ql, const double *qr, const double phil,
+  const double phir, const double *waves, const double *s, double *amdq, double *apdq
 )
 {
   return qfluct_lax(eqn, ql, qr, waves, s, amdq, apdq);
@@ -290,8 +291,9 @@ qfluct_roe(
 
 static double
 wave_roe_l(
-  const struct gkyl_wv_eqn *eqn, enum gkyl_wv_flux_type type, const double *delta, const double *ql,
-  const double *qr, const double phil, const double phir, double *waves, double *s
+  const struct gkyl_wv_eqn *eqn, const struct gkyl_wave_cell_geom *geom, int dir,
+  enum gkyl_wv_flux_type type, const double *delta, const double *ql, const double *qr,
+  const double phil, const double phir, double *waves, double *s
 )
 {
   if (type == GKYL_WV_HIGH_ORDER_FLUX) {
@@ -305,9 +307,9 @@ wave_roe_l(
 
 static void
 qfluct_roe_l(
-  const struct gkyl_wv_eqn *eqn, enum gkyl_wv_flux_type type, const double *ql, const double *qr,
-  const double phil, const double phir, const double *waves, const double *s, double *amdq,
-  double *apdq
+  const struct gkyl_wv_eqn *eqn, const struct gkyl_wave_cell_geom *geom, int dir,
+  enum gkyl_wv_flux_type type, const double *ql, const double *qr, const double phil,
+  const double phir, const double *waves, const double *s, double *amdq, double *apdq
 )
 {
   if (type == GKYL_WV_HIGH_ORDER_FLUX) {
@@ -318,7 +320,10 @@ qfluct_roe_l(
 }
 
 static double
-flux_jump(const struct gkyl_wv_eqn *eqn, const double *ql, const double *qr, double *flux_jump)
+flux_jump(
+  const struct gkyl_wv_eqn *eqn, const struct gkyl_wave_cell_geom *geom, int dir, const double *ql,
+  const double *qr, double *flux_jump
+)
 {
   const struct wv_reactive_euler *reactive_euler = container_of(eqn, struct wv_reactive_euler, eqn);
   double gas_gamma = reactive_euler->gas_gamma;
@@ -357,7 +362,9 @@ reactive_euler_face_flux(
 }
 
 static bool
-check_inv(const struct gkyl_wv_eqn *eqn, const double *q)
+check_inv(
+  const struct gkyl_wv_eqn *eqn, const struct gkyl_wave_cell_geom *geom, int dir, const double *q
+)
 {
   // The comparisons are written so that a NaN fails the check.
   const struct wv_reactive_euler *reactive_euler = container_of(eqn, struct wv_reactive_euler, eqn);
@@ -375,7 +382,9 @@ check_inv(const struct gkyl_wv_eqn *eqn, const double *q)
 }
 
 static double
-max_speed(const struct gkyl_wv_eqn *eqn, const double *q)
+max_speed(
+  const struct gkyl_wv_eqn *eqn, const struct gkyl_wave_cell_geom *geom, int dir, const double *q
+)
 {
   const struct wv_reactive_euler *reactive_euler = container_of(eqn, struct wv_reactive_euler, eqn);
   double gas_gamma = reactive_euler->gas_gamma;
@@ -500,7 +509,6 @@ gkyl_wv_reactive_euler_inew(const struct gkyl_wv_reactive_euler_inp *inp)
 
   reactive_euler->eqn.flags = 0;
   GKYL_CLEAR_CU_ALLOC(reactive_euler->eqn.flags);
-  reactive_euler->eqn.set_face_geom_func = 0;
   reactive_euler->eqn.flux_func = reactive_euler_face_flux;
   reactive_euler->eqn.joint_limiter_func = 0;
   reactive_euler->eqn.limiter_weights_func = 0;

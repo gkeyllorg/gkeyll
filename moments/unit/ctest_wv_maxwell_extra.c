@@ -3,6 +3,7 @@
 #include <gkyl_wv_eqn.h>
 #include <gkyl_wv_maxwell.h>
 #include <gkyl_wv_maxwell_priv.h>
+#include "ctest_wv_face.h"
 
 // State layout: q[0..7] = {Ex, Ey, Ez, Bx, By, Bz, phi, psi}.
 
@@ -46,13 +47,15 @@ test_maxwell_extra_max_speed()
   double c = 3.0;
   struct gkyl_wv_eqn *eqn = gkyl_wv_maxwell_new(c, 1.0, 1.0, false);
   double q[8] = {1, 2, 3, 4, 5, 6, 7, 8};
-  TEST_CHECK(gkyl_compare(gkyl_wv_eqn_max_speed(eqn, q), c, 1e-14));
+  TEST_CHECK(gkyl_compare(gkyl_wv_eqn_max_speed(eqn, ctest_wv_geom, ctest_wv_dir, q), c, 1e-14));
   gkyl_wv_eqn_release(eqn);
 
   // With correction factor > 1, max speed scales by the larger factor.
   double e_fact = 2.0, b_fact = 0.5;
   struct gkyl_wv_eqn *eqn2 = gkyl_wv_maxwell_new(c, e_fact, b_fact, false);
-  TEST_CHECK(gkyl_compare(gkyl_wv_eqn_max_speed(eqn2, q), c * e_fact, 1e-14));
+  TEST_CHECK(
+    gkyl_compare(gkyl_wv_eqn_max_speed(eqn2, ctest_wv_geom, ctest_wv_dir, q), c * e_fact, 1e-14)
+  );
   gkyl_wv_eqn_release(eqn2);
 }
 
@@ -118,7 +121,7 @@ test_maxwell_extra_flux_jump()
   double qr[8] = {1.1, -0.9, 0.2, -0.3, 0.8, -0.1, 0.4, 0.5};
 
   double fjump[8];
-  gkyl_wv_eqn_flux_jump(eqn, ql, qr, fjump);
+  gkyl_wv_eqn_flux_jump(eqn, ctest_wv_geom, ctest_wv_dir, ql, qr, fjump);
 
   double fl[8], fr[8];
   gkyl_maxwell_flux(c, e_fact, b_fact, ql, fl);
@@ -146,15 +149,20 @@ test_maxwell_extra_waves_conservation()
   }
 
   double waves[6 * 8], speeds[6];
-  double maxs =
-    gkyl_wv_eqn_waves(eqn, GKYL_WV_HIGH_ORDER_FLUX, delta, ql, qr, 0.0, 0.0, waves, speeds);
+  double maxs = gkyl_wv_eqn_waves(
+    eqn, ctest_wv_geom, ctest_wv_dir, GKYL_WV_HIGH_ORDER_FLUX, delta, ql, qr, 0.0, 0.0, waves,
+    speeds
+  );
   TEST_CHECK(maxs > 0.0);
 
   double amdq[8], apdq[8];
-  gkyl_wv_eqn_qfluct(eqn, GKYL_WV_HIGH_ORDER_FLUX, ql, qr, 0.0, 0.0, waves, speeds, amdq, apdq);
+  gkyl_wv_eqn_qfluct(
+    eqn, ctest_wv_geom, ctest_wv_dir, GKYL_WV_HIGH_ORDER_FLUX, ql, qr, 0.0, 0.0, waves, speeds,
+    amdq, apdq
+  );
 
   double fjump[8];
-  gkyl_wv_eqn_flux_jump(eqn, ql, qr, fjump);
+  gkyl_wv_eqn_flux_jump(eqn, ctest_wv_geom, ctest_wv_dir, ql, qr, fjump);
 
   for (int i = 0; i < 8; ++i) {
     TEST_CHECK(gkyl_compare(amdq[i] + apdq[i], fjump[i], 1e-12));
@@ -178,7 +186,10 @@ test_maxwell_extra_wave_sum()
   }
 
   double waves[6 * 8], speeds[6];
-  gkyl_wv_eqn_waves(eqn, GKYL_WV_HIGH_ORDER_FLUX, delta, ql, qr, 0.0, 0.0, waves, speeds);
+  gkyl_wv_eqn_waves(
+    eqn, ctest_wv_geom, ctest_wv_dir, GKYL_WV_HIGH_ORDER_FLUX, delta, ql, qr, 0.0, 0.0, waves,
+    speeds
+  );
 
   for (int i = 0; i < 8; ++i) {
     double sum = 0.0;
@@ -214,13 +225,18 @@ test_maxwell_extra_waves_lax()
   }
 
   double waves[2 * 8], speeds[2];
-  gkyl_wv_eqn_waves(eqn, GKYL_WV_LOW_ORDER_FLUX, delta, ql, qr, 0.0, 0.0, waves, speeds);
+  gkyl_wv_eqn_waves(
+    eqn, ctest_wv_geom, ctest_wv_dir, GKYL_WV_LOW_ORDER_FLUX, delta, ql, qr, 0.0, 0.0, waves, speeds
+  );
 
   double amdq[8], apdq[8];
-  gkyl_wv_eqn_qfluct(eqn, GKYL_WV_LOW_ORDER_FLUX, ql, qr, 0.0, 0.0, waves, speeds, amdq, apdq);
+  gkyl_wv_eqn_qfluct(
+    eqn, ctest_wv_geom, ctest_wv_dir, GKYL_WV_LOW_ORDER_FLUX, ql, qr, 0.0, 0.0, waves, speeds, amdq,
+    apdq
+  );
 
   double fjump[8];
-  gkyl_wv_eqn_flux_jump(eqn, ql, qr, fjump);
+  gkyl_wv_eqn_flux_jump(eqn, ctest_wv_geom, ctest_wv_dir, ql, qr, fjump);
 
   for (int i = 0; i < 8; ++i) {
     TEST_CHECK(gkyl_compare(amdq[i] + apdq[i], fjump[i], 1e-11));

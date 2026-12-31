@@ -4,6 +4,7 @@
 #include <gkyl_wv_euler.h>
 #include <gkyl_wv_euler_priv.h>
 #include "ctest_wv_char_speeds.h"
+#include "ctest_wv_face.h"
 
 void
 calcq(double gas_gamma, const double pv[5], double q[5])
@@ -76,7 +77,7 @@ test_euler_basic_ho()
     gkyl_euler_frame_eig_state(gas_gamma, q_gas_local, &eig);
     gkyl_euler_frame_char_amp(&eig, q_local, w_ref);
     gkyl_euler_frame_char_speeds(&eig, s_ref);
-    euler->char_parts_func(euler, q_gas_local, q_local, parts, speeds);
+    euler->char_parts_func(euler, ctest_wv_geom, ctest_wv_dir, q_gas_local, q_local, parts, speeds);
 
     double q1[5] = {0.0};
     for (int p = 0; p < 5; ++p) {
@@ -128,11 +129,15 @@ test_euler_waves(enum gkyl_wv_flux_type ftype)
       delta[i] = qr_local[i] - ql_local[i];
     }
 
-    gkyl_wv_eqn_waves(euler, ftype, delta, ql_local, qr_local, 1.0, 1.0, waves_local, speeds);
+    gkyl_wv_eqn_waves(
+      euler, ctest_wv_geom, ctest_wv_dir, ftype, delta, ql_local, qr_local, 1.0, 1.0, waves_local,
+      speeds
+    );
 
     double apdq_local[5], amdq_local[5];
     gkyl_wv_eqn_qfluct(
-      euler, ftype, ql_local, qr_local, 1.0, 1.0, waves_local, speeds, amdq_local, apdq_local
+      euler, ctest_wv_geom, ctest_wv_dir, ftype, ql_local, qr_local, 1.0, 1.0, waves_local, speeds,
+      amdq_local, apdq_local
     );
 
     // rotate waves back to global frame
@@ -207,11 +212,15 @@ test_euler_waves_2(enum gkyl_wv_flux_type ftype, enum gkyl_wv_euler_rp rp_type)
       delta[i] = qr_local[i] - ql_local[i];
     }
 
-    gkyl_wv_eqn_waves(euler, ftype, delta, ql_local, qr_local, 1.0, 1.0, waves_local, speeds);
+    gkyl_wv_eqn_waves(
+      euler, ctest_wv_geom, ctest_wv_dir, ftype, delta, ql_local, qr_local, 1.0, 1.0, waves_local,
+      speeds
+    );
 
     double apdq_local[5], amdq_local[5];
     gkyl_wv_eqn_qfluct(
-      euler, ftype, ql_local, qr_local, 1.0, 1.0, waves_local, speeds, amdq_local, apdq_local
+      euler, ctest_wv_geom, ctest_wv_dir, ftype, ql_local, qr_local, 1.0, 1.0, waves_local, speeds,
+      amdq_local, apdq_local
     );
 
     // rotate waves back to global frame
@@ -321,8 +330,14 @@ test_euler_hll_speeds(enum gkyl_wv_euler_rp rp_type)
     }
 
     double waves[15] = {0.0}, speeds[3] = {0.0}, amdq[5], apdq[5];
-    gkyl_wv_eqn_waves(euler, GKYL_WV_HIGH_ORDER_FLUX, delta, ql, qr, 1.0, 1.0, waves, speeds);
-    gkyl_wv_eqn_qfluct(euler, GKYL_WV_HIGH_ORDER_FLUX, ql, qr, 1.0, 1.0, waves, speeds, amdq, apdq);
+    gkyl_wv_eqn_waves(
+      euler, ctest_wv_geom, ctest_wv_dir, GKYL_WV_HIGH_ORDER_FLUX, delta, ql, qr, 1.0, 1.0, waves,
+      speeds
+    );
+    gkyl_wv_eqn_qfluct(
+      euler, ctest_wv_geom, ctest_wv_dir, GKYL_WV_HIGH_ORDER_FLUX, ql, qr, 1.0, 1.0, waves, speeds,
+      amdq, apdq
+    );
 
     // ordered speeds that bound the characteristic speeds of both sides
     for (int m = 0; m < num_waves; ++m) {
@@ -365,8 +380,14 @@ test_euler_hll_speeds(enum gkyl_wv_euler_rp rp_type)
       delta[i] = qr[i] - ql[i];
     }
     gkyl_euler_frame_flux(gas_gamma, ql, fl);
-    gkyl_wv_eqn_waves(euler, GKYL_WV_HIGH_ORDER_FLUX, delta, ql, qr, 1.0, 1.0, waves, speeds);
-    gkyl_wv_eqn_qfluct(euler, GKYL_WV_HIGH_ORDER_FLUX, ql, qr, 1.0, 1.0, waves, speeds, amdq, apdq);
+    gkyl_wv_eqn_waves(
+      euler, ctest_wv_geom, ctest_wv_dir, GKYL_WV_HIGH_ORDER_FLUX, delta, ql, qr, 1.0, 1.0, waves,
+      speeds
+    );
+    gkyl_wv_eqn_qfluct(
+      euler, ctest_wv_geom, ctest_wv_dir, GKYL_WV_HIGH_ORDER_FLUX, ql, qr, 1.0, 1.0, waves, speeds,
+      amdq, apdq
+    );
     // the contact moves to the right (u = 0.3): the interface flux is that of the left state
     for (int i = 0; i < 5; ++i) {
       TEST_CHECK(gkyl_compare(fl[i] + amdq[i], fl[i], 1e-13));

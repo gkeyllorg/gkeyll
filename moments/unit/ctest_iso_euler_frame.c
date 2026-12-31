@@ -7,6 +7,7 @@
 #include <gkyl_util.h>
 #include <gkyl_wv_eqn.h>
 #include <gkyl_wv_iso_euler.h>
+#include "ctest_wv_face.h"
 
 static const enum gkyl_wv_iso_euler_rp rp_types[] = {WV_ISO_EULER_RP_LAX, WV_ISO_EULER_RP_ROE};
 #define NUM_RP_TYPES ((int)(sizeof(rp_types) / sizeof(rp_types[0])))
@@ -180,10 +181,13 @@ test_wv_iso_euler(void)
       double waves_wv[12] = {0.0}, s_wv[3] = {0.0}, amdq_wv[4], apdq_wv[4];
       double smax = gkyl_iso_euler_frame_waves_func(rp_types[r])(vt, delta, ql, qr, waves, s);
       gkyl_iso_euler_frame_qfluct(num_waves, waves, s, amdq, apdq);
-      double smax_wv =
-        gkyl_wv_eqn_waves(eqn, GKYL_WV_HIGH_ORDER_FLUX, delta, ql, qr, 1.0, 1.0, waves_wv, s_wv);
+      double smax_wv = gkyl_wv_eqn_waves(
+        eqn, ctest_wv_geom, ctest_wv_dir, GKYL_WV_HIGH_ORDER_FLUX, delta, ql, qr, 1.0, 1.0,
+        waves_wv, s_wv
+      );
       gkyl_wv_eqn_qfluct(
-        eqn, GKYL_WV_HIGH_ORDER_FLUX, ql, qr, 1.0, 1.0, waves_wv, s_wv, amdq_wv, apdq_wv
+        eqn, ctest_wv_geom, ctest_wv_dir, GKYL_WV_HIGH_ORDER_FLUX, ql, qr, 1.0, 1.0, waves_wv, s_wv,
+        amdq_wv, apdq_wv
       );
       double qscale = fmax(max_abs(4, ql), max_abs(4, qr));
       double fscale = qscale * smax;

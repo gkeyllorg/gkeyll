@@ -20,8 +20,8 @@ skin_ghost_ranges_init_block(
 
 void
 euler_wall_bc(
-  const struct gkyl_wv_eqn *eqn, double t, int nc, const double *GKYL_RESTRICT skin,
-  double *GKYL_RESTRICT ghost, void *ctx
+  const struct gkyl_wv_eqn *eqn, const struct gkyl_wave_cell_geom *geom, int dir, double t, int nc,
+  const double *GKYL_RESTRICT skin, double *GKYL_RESTRICT ghost, void *ctx
 )
 {
   for (int i = 0; i < 5; i++) {
@@ -33,8 +33,8 @@ euler_wall_bc(
 
 void
 gr_euler_wall_bc(
-  const struct gkyl_wv_eqn *eqn, double t, int nc, const double *GKYL_RESTRICT skin,
-  double *GKYL_RESTRICT ghost, void *ctx
+  const struct gkyl_wv_eqn *eqn, const struct gkyl_wave_cell_geom *geom, int dir, double t, int nc,
+  const double *GKYL_RESTRICT skin, double *GKYL_RESTRICT ghost, void *ctx
 )
 {
   for (int i = 0; i < 29; i++) {
@@ -46,8 +46,8 @@ gr_euler_wall_bc(
 
 void
 euler_mixture_wall_bc(
-  const struct gkyl_wv_eqn *eqn, double t, int nc, const double *GKYL_RESTRICT skin,
-  double *GKYL_RESTRICT ghost, void *ctx
+  const struct gkyl_wv_eqn *eqn, const struct gkyl_wave_cell_geom *geom, int dir, double t, int nc,
+  const double *GKYL_RESTRICT skin, double *GKYL_RESTRICT ghost, void *ctx
 )
 {
   const struct wv_euler_mixture *euler_mixture = container_of(eqn, struct wv_euler_mixture, eqn);
@@ -62,8 +62,8 @@ euler_mixture_wall_bc(
 
 void
 euler_copy_bc(
-  const struct gkyl_wv_eqn *eqn, double t, int nc, const double *GKYL_RESTRICT skin,
-  double *GKYL_RESTRICT ghost, void *ctx
+  const struct gkyl_wv_eqn *eqn, const struct gkyl_wave_cell_geom *geom, int dir, double t, int nc,
+  const double *GKYL_RESTRICT skin, double *GKYL_RESTRICT ghost, void *ctx
 )
 {
   for (int i = 0; i < 5; i++) {
@@ -73,8 +73,8 @@ euler_copy_bc(
 
 void
 gr_euler_copy_bc(
-  const struct gkyl_wv_eqn *eqn, double t, int nc, const double *GKYL_RESTRICT skin,
-  double *GKYL_RESTRICT ghost, void *ctx
+  const struct gkyl_wv_eqn *eqn, const struct gkyl_wave_cell_geom *geom, int dir, double t, int nc,
+  const double *GKYL_RESTRICT skin, double *GKYL_RESTRICT ghost, void *ctx
 )
 {
   for (int i = 0; i < 29; i++) {
@@ -84,8 +84,8 @@ gr_euler_copy_bc(
 
 void
 euler_mixture_copy_bc(
-  const struct gkyl_wv_eqn *eqn, double t, int nc, const double *GKYL_RESTRICT skin,
-  double *GKYL_RESTRICT ghost, void *ctx
+  const struct gkyl_wv_eqn *eqn, const struct gkyl_wave_cell_geom *geom, int dir, double t, int nc,
+  const double *GKYL_RESTRICT skin, double *GKYL_RESTRICT ghost, void *ctx
 )
 {
   const struct wv_euler_mixture *euler_mixture = container_of(eqn, struct wv_euler_mixture, eqn);

@@ -472,8 +472,8 @@ gkyl_vacuum_einstein_conformal_max_abs_speed(
 
 static void
 vacuum_einstein_conformal_wall(
-  const struct gkyl_wv_eqn *eqn, double t, int nc, const double *skin, double *GKYL_RESTRICT ghost,
-  void *ctx
+  const struct gkyl_wv_eqn *eqn, const struct gkyl_wave_cell_geom *geom, int dir, double t, int nc,
+  const double *skin, double *GKYL_RESTRICT ghost, void *ctx
 )
 {
   // Set spatial metric tensor.
@@ -1202,8 +1202,9 @@ qfluct_lax(
 
 static double
 wave_lax_l(
-  const struct gkyl_wv_eqn *eqn, enum gkyl_wv_flux_type type, const double *delta, const double *ql,
-  const double *qr, const double phil, const double phir, double *waves, double *s
+  const struct gkyl_wv_eqn *eqn, const struct gkyl_wave_cell_geom *geom, int dir,
+  enum gkyl_wv_flux_type type, const double *delta, const double *ql, const double *qr,
+  const double phil, const double phir, double *waves, double *s
 )
 {
   return wave_lax(eqn, delta, ql, qr, waves, s);
@@ -1211,9 +1212,9 @@ wave_lax_l(
 
 static void
 qfluct_lax_l(
-  const struct gkyl_wv_eqn *eqn, enum gkyl_wv_flux_type type, const double *ql, const double *qr,
-  const double phil, const double phir, const double *waves, const double *s, double *amdq,
-  double *apdq
+  const struct gkyl_wv_eqn *eqn, const struct gkyl_wave_cell_geom *geom, int dir,
+  enum gkyl_wv_flux_type type, const double *ql, const double *qr, const double phil,
+  const double phir, const double *waves, const double *s, double *amdq, double *apdq
 )
 {
   return qfluct_lax(eqn, ql, qr, waves, s, amdq, apdq);
@@ -1338,8 +1339,9 @@ qfluct_hll(
 
 static double
 wave_hll_l(
-  const struct gkyl_wv_eqn *eqn, enum gkyl_wv_flux_type type, const double *delta, const double *ql,
-  const double *qr, const double phil, const double phir, double *waves, double *s
+  const struct gkyl_wv_eqn *eqn, const struct gkyl_wave_cell_geom *geom, int dir,
+  enum gkyl_wv_flux_type type, const double *delta, const double *ql, const double *qr,
+  const double phil, const double phir, double *waves, double *s
 )
 {
   if (type == GKYL_WV_HIGH_ORDER_FLUX) {
@@ -1353,9 +1355,9 @@ wave_hll_l(
 
 static void
 qfluct_hll_l(
-  const struct gkyl_wv_eqn *eqn, enum gkyl_wv_flux_type type, const double *ql, const double *qr,
-  const double phil, const double phir, const double *waves, const double *s, double *amdq,
-  double *apdq
+  const struct gkyl_wv_eqn *eqn, const struct gkyl_wave_cell_geom *geom, int dir,
+  enum gkyl_wv_flux_type type, const double *ql, const double *qr, const double phil,
+  const double phir, const double *waves, const double *s, double *amdq, double *apdq
 )
 {
   if (type == GKYL_WV_HIGH_ORDER_FLUX) {
@@ -1366,7 +1368,10 @@ qfluct_hll_l(
 }
 
 static double
-flux_jump(const struct gkyl_wv_eqn *eqn, const double *ql, const double *qr, double *flux_jump)
+flux_jump(
+  const struct gkyl_wv_eqn *eqn, const struct gkyl_wave_cell_geom *geom, int dir, const double *ql,
+  const double *qr, double *flux_jump
+)
 {
   const struct wv_vacuum_einstein_conformal *vacuum_einstein_conformal =
     container_of(eqn, struct wv_vacuum_einstein_conformal, eqn);
@@ -1405,7 +1410,9 @@ flux_jump(const struct gkyl_wv_eqn *eqn, const double *ql, const double *qr, dou
 }
 
 static bool
-check_inv(const struct gkyl_wv_eqn *eqn, const double *q)
+check_inv(
+  const struct gkyl_wv_eqn *eqn, const struct gkyl_wave_cell_geom *geom, int dir, const double *q
+)
 {
   // The comparisons are written so that a NaN fails the check.
   if (!(q[9] >= 0.0)) {
@@ -1416,7 +1423,9 @@ check_inv(const struct gkyl_wv_eqn *eqn, const double *q)
 }
 
 static double
-max_speed(const struct gkyl_wv_eqn *eqn, const double *q)
+max_speed(
+  const struct gkyl_wv_eqn *eqn, const struct gkyl_wave_cell_geom *geom, int dir, const double *q
+)
 {
   const struct wv_vacuum_einstein_conformal *vacuum_einstein_conformal =
     container_of(eqn, struct wv_vacuum_einstein_conformal, eqn);
@@ -2247,7 +2256,6 @@ gkyl_wv_vacuum_einstein_conformal_inew(const struct gkyl_wv_vacuum_einstein_conf
 
   vacuum_einstein_conformal->eqn.flags = 0;
   GKYL_CLEAR_CU_ALLOC(vacuum_einstein_conformal->eqn.flags);
-  vacuum_einstein_conformal->eqn.set_face_geom_func = 0;
   vacuum_einstein_conformal->eqn.flux_func = 0;
   vacuum_einstein_conformal->eqn.joint_limiter_func = 0;
   vacuum_einstein_conformal->eqn.limiter_weights_func = 0;

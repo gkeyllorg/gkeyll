@@ -121,12 +121,33 @@ gr_mhd_from_frame(
   }
 }
 
+// Face of the functions of the object, from its geometry record (gr_mhd_face_from_geom).
+struct gr_mhd_face {
+  struct gkyl_sr_mhd_face face; // lenr of the face and the shift through it.
+  struct gr_mhd_frame frame; // Triple of the face, its reciprocal and sqrt(gamma) there.
+};
+
+/**
+ * Face of the functions of the object from the geometry record that holds it.
+ *
+ * @param geom Geometry record that holds the face.
+ * @param dir Direction of the face.
+ * @param fc On output, the face.
+ */
+GKYL_CU_DH static inline void
+gr_mhd_face_from_geom(const struct gkyl_wave_cell_geom *geom, int dir, struct gr_mhd_face *fc)
+{
+  fc->face.lenr = geom->lenr[dir];
+  fc->face.shift = geom->shift[dir][0];
+  gr_mhd_frame_from_triple(geom->norm[dir], geom->tau1[dir], geom->tau2[dir], &fc->frame);
+}
+
 // Type of the fluctuations of the two waves of the divergence scheme, one per scheme: they are
 // added to the fluctuations of the MHD waves. The states are the two sides of the face in its
 // frame, divided by sqrt(gamma); the waves and the fluctuations are not.
 typedef void (*gr_mhd_div_fluct_t)(
-  const struct gkyl_wv_eqn *eqn, const double *qlp, const double *qrp, const double *waves,
-  const double *sf, double *amdq, double *apdq
+  const struct gkyl_wv_eqn *eqn, const struct gr_mhd_face *fc, const double *qlp, const double *qrp,
+  const double *waves, const double *sf, double *amdq, double *apdq
 );
 
 struct wv_gr_mhd {
@@ -139,12 +160,6 @@ struct wv_gr_mhd {
   // waves of the divergence scheme, set with the wave functions (wv_gr_mhd_set_funcs).
   gkyl_sr_mhd_frame_face_waves_t face_waves_func;
   gr_mhd_div_fluct_t div_fluct_func;
-
-  // Face of the next calls of the wave functions, set by gr_mhd_set_face_geom. It is state of the
-  // object, on the host and in the device copy alike: device code that sets the face of the
-  // device copy must not share it between threads.
-  struct gkyl_sr_mhd_face face;
-  struct gr_mhd_frame frame; // Triple of the face, its reciprocal and sqrt(gamma) there.
 };
 
 /**
@@ -153,15 +168,6 @@ struct wv_gr_mhd {
  * @param ref Reference counter of the equation object.
  */
 void gkyl_wv_gr_mhd_free(const struct gkyl_ref_count *ref);
-
-GKYL_CU_DH static inline void
-gr_mhd_set_face_geom(const struct gkyl_wv_eqn *eqn, const struct gkyl_wave_cell_geom *geom, int dir)
-{
-  struct wv_gr_mhd *gr = container_of((struct gkyl_wv_eqn *)eqn, struct wv_gr_mhd, sr.eqn);
-  gr->face.lenr = geom->lenr[dir];
-  gr->face.shift = geom->shift[dir][0];
-  gr_mhd_frame_from_triple(geom->norm[dir], geom->tau1[dir], geom->tau2[dir], &gr->frame);
-}
 
 /**
  * Mirror image of a state in a perfectly conducting wall at rest in the coordinates of the
@@ -225,11 +231,12 @@ gr_mhd_wall_image(
 }
 
 /**
- * The two sides of the current face in its frame, divided by sqrt(gamma) of the face. A masked
+ * The two sides of a face in its frame, divided by sqrt(gamma) of the face. A masked
  * (excised) side (phi < 0) is the image of the live side in a wall at rest in the coordinates of
  * the spacetime (gr_mhd_wall_image).
  *
  * @param gr GR MHD equation object.
+ * @param fc Face.
  * @param ql Left state in the frame of the face.
  * @param qr Right state in the frame of the face.
  * @param phil Mask of the left cell.
@@ -239,15 +246,15 @@ gr_mhd_wall_image(
  */
 GKYL_CU_DH static inline void
 gr_mhd_sides(
-  const struct wv_gr_mhd *gr, const double *ql, const double *qr, double phil, double phir,
-  double *qlp, double *qrp
+  const struct wv_gr_mhd *gr, const struct gr_mhd_face *fc, const double *ql, const double *qr,
+  double phil, double phir, double *qlp, double *qrp
 )
 {
-  double sq = gr->frame.sqrt_det, rsq = 1.0 / sq;
+  double sq = fc->frame.sqrt_det, rsq = 1.0 / sq;
   if (phil < 0.0 || phir < 0.0) {
     double q_image[9];
     const double *q_live = phil < 0.0 ? qr : ql;
-    gr_mhd_wall_image(&gr->sr.eos, gr->face.lenr, gr->face.shift, sq, q_live, q_image);
+    gr_mhd_wall_image(&gr->sr.eos, fc->face.lenr, fc->face.shift, sq, q_live, q_image);
     for (int i = 0; i < 9; ++i) {
       qlp[i] = (phil < 0.0 ? q_image[i] : ql[i]) * rsq;
       qrp[i] = (phir < 0.0 ? q_image[i] : qr[i]) * rsq;
@@ -261,7 +268,7 @@ gr_mhd_sides(
 }
 
 /**
- * Waves and speeds through the current face between two states in its frame: those of the solver
+ * Waves and speeds through a face between two states in its frame: those of the solver
  * of the object (high order) or of the local Lax flux of the full system (low order: gkyl_wave_prop
  * takes two waves, and the others are not written), from the states divided by sqrt(gamma) of the
  * face, scaled back. A masked (excised) side (phi < 0) is, with is_wall, the image of the live side
@@ -270,6 +277,8 @@ gr_mhd_sides(
  * gkyl_wave_prop).
  *
  * @param eqn GR MHD equation object.
+ * @param geom Geometry record that holds the face.
+ * @param dir Direction of the face.
  * @param type Flux type.
  * @param ql Left state in the frame of the face.
  * @param qr Right state in the frame of the face.
@@ -282,8 +291,9 @@ gr_mhd_sides(
  */
 GKYL_CU_DH static inline double
 gr_mhd_wave_side(
-  const struct gkyl_wv_eqn *eqn, enum gkyl_wv_flux_type type, const double *ql, const double *qr,
-  double phil, double phir, bool is_wall, double *waves, double *s
+  const struct gkyl_wv_eqn *eqn, const struct gkyl_wave_cell_geom *geom, int dir,
+  enum gkyl_wv_flux_type type, const double *ql, const double *qr, double phil, double phir,
+  bool is_wall, double *waves, double *s
 )
 {
   const struct wv_gr_mhd *gr = container_of(eqn, struct wv_gr_mhd, sr.eqn);
@@ -300,12 +310,14 @@ gr_mhd_wave_side(
   if ((phil < 0.0 && phir < 0.0) || (masked && !is_wall)) {
     return 0.0;
   }
-  double sq = gr->frame.sqrt_det, qlp[9], qrp[9];
-  gr_mhd_sides(gr, ql, qr, phil, phir, qlp, qrp);
+  struct gr_mhd_face fc;
+  gr_mhd_face_from_geom(geom, dir, &fc);
+  double sq = fc.frame.sqrt_det, qlp[9], qrp[9];
+  gr_mhd_sides(gr, &fc, ql, qr, phil, phir, qlp, qrp);
   double smax =
     is_low ?
-      gkyl_sr_mhd_frame_lax_full(sr->glm.divb, &sr->eos, sr->glm.ch, &gr->face, qlp, qrp, waves, s) :
-      gr->face_waves_func(sr->glm.divb, &sr->eos, sr->glm.ch, &gr->face, qlp, qrp, waves, s);
+      gkyl_sr_mhd_frame_lax_full(sr->glm.divb, &sr->eos, sr->glm.ch, &fc.face, qlp, qrp, waves, s) :
+      gr->face_waves_func(sr->glm.divb, &sr->eos, sr->glm.ch, &fc.face, qlp, qrp, waves, s);
   for (int i = 0; i < 9 * nw; ++i) {
     waves[i] *= sq;
   }
@@ -317,19 +329,19 @@ gr_mhd_wave_side(
 // sqrt(gamma).
 GKYL_CU_DH static void
 gr_mhd_div_fluct_glm(
-  const struct gkyl_wv_eqn *eqn, const double *qlp, const double *qrp, const double *waves,
-  const double *sf, double *amdq, double *apdq
+  const struct gkyl_wv_eqn *eqn, const struct gr_mhd_face *fc, const double *qlp, const double *qrp,
+  const double *waves, const double *sf, double *amdq, double *apdq
 )
 {
   const struct wv_gr_mhd *gr = container_of(eqn, struct wv_gr_mhd, sr.eqn);
   const struct wv_sr_mhd *sr = &gr->sr;
   struct gkyl_sr_mhd_riemann_sides sd;
   gkyl_sr_mhd_frame_riemann_sides(GKYL_MHD_DIVB_GLM, &sr->eos, sr->glm.ch, qlp, qrp, &sd);
-  double am[9], ap[9], sq = gr->frame.sqrt_det;
+  double am[9], ap[9], sq = fc->frame.sqrt_det;
   for (int i = 0; i < 9; ++i) {
     am[i] = ap[i] = 0.0;
   }
-  gkyl_sr_mhd_frame_sides_div_fluct(&sd, &gr->face, qlp, qrp, am, ap);
+  gkyl_sr_mhd_frame_sides_div_fluct(&sd, &fc->face, qlp, qrp, am, ap);
   for (int i = 0; i < 9; ++i) {
     amdq[i] += sq * am[i];
     apdq[i] += sq * ap[i];
@@ -340,8 +352,8 @@ gr_mhd_div_fluct_glm(
 // waves (jumps of the state, at rest in the frame).
 GKYL_CU_DH static void
 gr_mhd_div_fluct_none(
-  const struct gkyl_wv_eqn *eqn, const double *qlp, const double *qrp, const double *waves,
-  const double *sf, double *amdq, double *apdq
+  const struct gkyl_wv_eqn *eqn, const struct gr_mhd_face *fc, const double *qlp, const double *qrp,
+  const double *waves, const double *sf, double *amdq, double *apdq
 )
 {
   int last = eqn->num_waves - 1;
@@ -360,6 +372,8 @@ gr_mhd_div_fluct_none(
  * fluctuation.
  *
  * @param eqn GR MHD equation object.
+ * @param geom Geometry record that holds the face.
+ * @param dir Direction of the face.
  * @param type Flux type.
  * @param ql Left state in the frame of the face.
  * @param qr Right state in the frame of the face.
@@ -373,9 +387,9 @@ gr_mhd_div_fluct_none(
  */
 GKYL_CU_DH static inline void
 gr_mhd_qfluct_side(
-  const struct gkyl_wv_eqn *eqn, enum gkyl_wv_flux_type type, const double *ql, const double *qr,
-  double phil, double phir, bool is_wall, const double *waves, const double *sf, double *amdq,
-  double *apdq
+  const struct gkyl_wv_eqn *eqn, const struct gkyl_wave_cell_geom *geom, int dir,
+  enum gkyl_wv_flux_type type, const double *ql, const double *qr, double phil, double phir,
+  bool is_wall, const double *waves, const double *sf, double *amdq, double *apdq
 )
 {
   const struct wv_gr_mhd *gr = container_of(eqn, struct wv_gr_mhd, sr.eqn);
@@ -389,10 +403,12 @@ gr_mhd_qfluct_side(
   if (type == GKYL_WV_LOW_ORDER_FLUX) {
     gkyl_sr_mhd_frame_qfluct_speeds(2, waves, sf, amdq, apdq);
   } else {
+    struct gr_mhd_face fc;
+    gr_mhd_face_from_geom(geom, dir, &fc);
     double qlp[9], qrp[9];
-    gr_mhd_sides(gr, ql, qr, phil, phir, qlp, qrp);
+    gr_mhd_sides(gr, &fc, ql, qr, phil, phir, qlp, qrp);
     gkyl_sr_mhd_frame_qfluct_speeds(eqn->num_waves - 2, &waves[9], &sf[1], amdq, apdq);
-    gr->div_fluct_func(eqn, qlp, qrp, waves, sf, amdq, apdq);
+    gr->div_fluct_func(eqn, &fc, qlp, qrp, waves, sf, amdq, apdq);
   }
   double keep_l = phil < 0.0 ? 0.0 : 1.0, keep_r = phir < 0.0 ? 0.0 : 1.0;
   for (int i = 0; i < 9; ++i) {
@@ -404,64 +420,70 @@ gr_mhd_qfluct_side(
 // Waves of an object whose excision surface is an outflow boundary.
 GKYL_CU_DH static double
 gr_mhd_waves(
-  const struct gkyl_wv_eqn *eqn, enum gkyl_wv_flux_type type, const double *delta, const double *ql,
-  const double *qr, double phil, double phir, double *waves, double *s
+  const struct gkyl_wv_eqn *eqn, const struct gkyl_wave_cell_geom *geom, int dir,
+  enum gkyl_wv_flux_type type, const double *delta, const double *ql, const double *qr, double phil,
+  double phir, double *waves, double *s
 )
 {
-  return gr_mhd_wave_side(eqn, type, ql, qr, phil, phir, false, waves, s);
+  return gr_mhd_wave_side(eqn, geom, dir, type, ql, qr, phil, phir, false, waves, s);
 }
 
 // Waves of an object whose excision surface is a wall.
 GKYL_CU_DH static double
 gr_mhd_waves_excision_wall(
-  const struct gkyl_wv_eqn *eqn, enum gkyl_wv_flux_type type, const double *delta, const double *ql,
-  const double *qr, double phil, double phir, double *waves, double *s
+  const struct gkyl_wv_eqn *eqn, const struct gkyl_wave_cell_geom *geom, int dir,
+  enum gkyl_wv_flux_type type, const double *delta, const double *ql, const double *qr, double phil,
+  double phir, double *waves, double *s
 )
 {
-  return gr_mhd_wave_side(eqn, type, ql, qr, phil, phir, true, waves, s);
+  return gr_mhd_wave_side(eqn, geom, dir, type, ql, qr, phil, phir, true, waves, s);
 }
 
 // Waves of an object whose masked cells hold a state: the face of a masked and a live cell is that
 // of two live cells, and a face between two masked cells has nothing.
 GKYL_CU_DH static double
 gr_mhd_waves_excision_held(
-  const struct gkyl_wv_eqn *eqn, enum gkyl_wv_flux_type type, const double *delta, const double *ql,
-  const double *qr, double phil, double phir, double *waves, double *s
+  const struct gkyl_wv_eqn *eqn, const struct gkyl_wave_cell_geom *geom, int dir,
+  enum gkyl_wv_flux_type type, const double *delta, const double *ql, const double *qr, double phil,
+  double phir, double *waves, double *s
 )
 {
   double phi = phil < 0.0 && phir < 0.0 ? -1.0 : 1.0;
-  return gr_mhd_wave_side(eqn, type, ql, qr, phi, phi, false, waves, s);
+  return gr_mhd_wave_side(eqn, geom, dir, type, ql, qr, phi, phi, false, waves, s);
 }
 
 // Fluctuations of an object whose excision surface is an outflow boundary.
 GKYL_CU_DH static void
 gr_mhd_qfluct(
-  const struct gkyl_wv_eqn *eqn, enum gkyl_wv_flux_type type, const double *ql, const double *qr,
-  double phil, double phir, const double *waves, const double *s, double *amdq, double *apdq
+  const struct gkyl_wv_eqn *eqn, const struct gkyl_wave_cell_geom *geom, int dir,
+  enum gkyl_wv_flux_type type, const double *ql, const double *qr, double phil, double phir,
+  const double *waves, const double *s, double *amdq, double *apdq
 )
 {
-  gr_mhd_qfluct_side(eqn, type, ql, qr, phil, phir, false, waves, s, amdq, apdq);
+  gr_mhd_qfluct_side(eqn, geom, dir, type, ql, qr, phil, phir, false, waves, s, amdq, apdq);
 }
 
 // Fluctuations of an object whose excision surface is a wall.
 GKYL_CU_DH static void
 gr_mhd_qfluct_excision_wall(
-  const struct gkyl_wv_eqn *eqn, enum gkyl_wv_flux_type type, const double *ql, const double *qr,
-  double phil, double phir, const double *waves, const double *s, double *amdq, double *apdq
+  const struct gkyl_wv_eqn *eqn, const struct gkyl_wave_cell_geom *geom, int dir,
+  enum gkyl_wv_flux_type type, const double *ql, const double *qr, double phil, double phir,
+  const double *waves, const double *s, double *amdq, double *apdq
 )
 {
-  gr_mhd_qfluct_side(eqn, type, ql, qr, phil, phir, true, waves, s, amdq, apdq);
+  gr_mhd_qfluct_side(eqn, geom, dir, type, ql, qr, phil, phir, true, waves, s, amdq, apdq);
 }
 
 // Fluctuations of an object whose masked cells hold a state; a masked cell takes none.
 GKYL_CU_DH static void
 gr_mhd_qfluct_excision_held(
-  const struct gkyl_wv_eqn *eqn, enum gkyl_wv_flux_type type, const double *ql, const double *qr,
-  double phil, double phir, const double *waves, const double *s, double *amdq, double *apdq
+  const struct gkyl_wv_eqn *eqn, const struct gkyl_wave_cell_geom *geom, int dir,
+  enum gkyl_wv_flux_type type, const double *ql, const double *qr, double phil, double phir,
+  const double *waves, const double *s, double *amdq, double *apdq
 )
 {
   double phi = phil < 0.0 && phir < 0.0 ? -1.0 : 1.0;
-  gr_mhd_qfluct_side(eqn, type, ql, qr, phi, phi, false, waves, s, amdq, apdq);
+  gr_mhd_qfluct_side(eqn, geom, dir, type, ql, qr, phi, phi, false, waves, s, amdq, apdq);
   double keep_l = phil < 0.0 ? 0.0 : 1.0, keep_r = phir < 0.0 ? 0.0 : 1.0;
   for (int i = 0; i < 9; ++i) {
     amdq[i] *= keep_l;
@@ -469,10 +491,14 @@ gr_mhd_qfluct_excision_held(
   }
 }
 
-// Flux of a state in the frame of the current face through the face (gkyl_sr_mhd_frame_face_flux
-// of the state divided by sqrt(gamma), scaled back). An empty state has no flux.
+// Flux of a state in the frame of the face through the face (wv_flux_t;
+// gkyl_sr_mhd_frame_face_flux of the state divided by sqrt(gamma), scaled back). An empty state
+// has no flux.
 GKYL_CU_DH static inline void
-gr_mhd_flux(const struct gkyl_wv_eqn *eqn, const double *qlocal, double *flux)
+gr_mhd_flux(
+  const struct gkyl_wv_eqn *eqn, const struct gkyl_wave_cell_geom *geom, int dir,
+  const double *qlocal, double *flux
+)
 {
   const struct wv_gr_mhd *gr = container_of(eqn, struct wv_gr_mhd, sr.eqn);
   for (int i = 0; i < 9; ++i) {
@@ -481,39 +507,33 @@ gr_mhd_flux(const struct gkyl_wv_eqn *eqn, const double *qlocal, double *flux)
   if (!(qlocal[0] > 0.0)) {
     return;
   }
-  double sq = gr->frame.sqrt_det, rsq = 1.0 / sq, qp[9];
+  struct gr_mhd_face fc;
+  gr_mhd_face_from_geom(geom, dir, &fc);
+  double sq = fc.frame.sqrt_det, rsq = 1.0 / sq, qp[9];
   for (int i = 0; i < 9; ++i) {
     qp[i] = qlocal[i] * rsq;
   }
   struct gkyl_sr_mhd_prim p;
   gkyl_sr_mhd_frame_prim(&gr->sr.eos, qp, &p);
-  gkyl_sr_mhd_frame_face_flux(&gr->face, sr_mhd_flux_ch(&gr->sr), qp, &p, flux);
+  gkyl_sr_mhd_frame_face_flux(&fc.face, sr_mhd_flux_ch(&gr->sr), qp, &p, flux);
   for (int i = 0; i < 9; ++i) {
     flux[i] *= sq;
   }
 }
 
-// Flux of a state through the face the equation was given last (wv_flux_t).
-GKYL_CU_DH static inline void
-gr_mhd_face_flux(
-  const struct gkyl_wv_eqn *eqn, const struct gkyl_wave_cell_geom *geom, int dir,
-  const double *qlocal, double *flux
-)
-{
-  gr_mhd_flux(eqn, qlocal, flux);
-}
-
-// Characteristic amplitudes of a vector at a state, both in the frame of the current face. The
+// Characteristic amplitudes of a vector at a state, both in the frame of the face. The
 // flux of a state is sqrt(gamma) times the flat flux of the state divided by sqrt(gamma)
 // (gr_mhd_flux), whose Jacobian is the flat one at that state: the amplitudes are those of the flat
 // object there.
 GKYL_CU_DH static inline void
 gr_mhd_cons_to_riem(
-  const struct gkyl_wv_eqn *eqn, const double *qstate, const double *qin, double *wout
+  const struct gkyl_wv_eqn *eqn, const struct gkyl_wave_cell_geom *geom, int dir,
+  const double *qstate, const double *qin, double *wout
 )
 {
-  const struct wv_gr_mhd *gr = container_of(eqn, struct wv_gr_mhd, sr.eqn);
-  double rsq = 1.0 / gr->frame.sqrt_det, qp[9];
+  struct gr_mhd_face fc;
+  gr_mhd_face_from_geom(geom, dir, &fc);
+  double rsq = 1.0 / fc.frame.sqrt_det, qp[9];
   for (int i = 0; i < 9; ++i) {
     qp[i] = qstate[i] * rsq;
   }
@@ -523,53 +543,61 @@ gr_mhd_cons_to_riem(
 // Vector from its characteristic amplitudes at a state (inverse of gr_mhd_cons_to_riem).
 GKYL_CU_DH static inline void
 gr_mhd_riem_to_cons(
-  const struct gkyl_wv_eqn *eqn, const double *qstate, const double *win, double *qout
+  const struct gkyl_wv_eqn *eqn, const struct gkyl_wave_cell_geom *geom, int dir,
+  const double *qstate, const double *win, double *qout
 )
 {
-  const struct wv_gr_mhd *gr = container_of(eqn, struct wv_gr_mhd, sr.eqn);
-  double rsq = 1.0 / gr->frame.sqrt_det, qp[9];
+  struct gr_mhd_face fc;
+  gr_mhd_face_from_geom(geom, dir, &fc);
+  double rsq = 1.0 / fc.frame.sqrt_det, qp[9];
   for (int i = 0; i < 9; ++i) {
     qp[i] = qstate[i] * rsq;
   }
   sr_mhd_riem_to_cons(eqn, qp, win, qout);
 }
 
-// Product of the Jacobian of the flux in the frame of the current face with a vector
+// Product of the Jacobian of the flux in the frame of the face with a vector
 // (sr_mhd_flux_jac_vec), at the state without its factor sqrt(gamma).
 GKYL_CU_DH static inline void
 gr_mhd_flux_jac_vec(
-  const struct gkyl_wv_eqn *eqn, const double *qlocal, const double *vlocal, double *out
+  const struct gkyl_wv_eqn *eqn, const struct gkyl_wave_cell_geom *geom, int dir,
+  const double *qlocal, const double *vlocal, double *out
 )
 {
-  const struct wv_gr_mhd *gr = container_of(eqn, struct wv_gr_mhd, sr.eqn);
-  double rsq = 1.0 / gr->frame.sqrt_det, qp[9];
+  struct gr_mhd_face fc;
+  gr_mhd_face_from_geom(geom, dir, &fc);
+  double rsq = 1.0 / fc.frame.sqrt_det, qp[9];
   for (int i = 0; i < 9; ++i) {
     qp[i] = qlocal[i] * rsq;
   }
-  sr_mhd_flux_jac_vec(eqn, qp, vlocal, out);
+  sr_mhd_flux_jac_vec(eqn, geom, dir, qp, vlocal, out);
 }
 
-// Speeds of the characteristic fields of a state in the frame of the current face, in the order of
-// the amplitudes of gr_mhd_cons_to_riem (the solver maps them with s -> lenr s - shift).
+// Speeds of the characteristic fields of a state in the frame of the face, in the order of the
+// amplitudes of gr_mhd_cons_to_riem (the solver maps them with s -> lenr s - shift).
 GKYL_CU_DH static inline void
-gr_mhd_riem_speeds(const struct gkyl_wv_eqn *eqn, const double *qlocal, double *speeds)
+gr_mhd_riem_speeds(
+  const struct gkyl_wv_eqn *eqn, const struct gkyl_wave_cell_geom *geom, int dir,
+  const double *qlocal, double *speeds
+)
 {
-  const struct wv_gr_mhd *gr = container_of(eqn, struct wv_gr_mhd, sr.eqn);
-  double rsq = 1.0 / gr->frame.sqrt_det, qp[9];
+  struct gr_mhd_face fc;
+  gr_mhd_face_from_geom(geom, dir, &fc);
+  double rsq = 1.0 / fc.frame.sqrt_det, qp[9];
   for (int i = 0; i < 9; ++i) {
     qp[i] = qlocal[i] * rsq;
   }
   sr_mhd_riem_speeds(eqn, qp, speeds);
 }
 
-// Largest speed through the current face of a state in its frame (divided by sqrt(gamma)): the
-// fast speeds and, with GLM, those of the divergence waves, -+lenr c_h - shift.
+// Largest speed through a face of a state in its frame (divided by sqrt(gamma)): the fast speeds
+// and, with GLM, those of the divergence waves, -+lenr c_h - shift.
 GKYL_CU_DH static inline double
-gr_mhd_face_speed(const struct wv_gr_mhd *gr, const double *qp)
+gr_mhd_face_speed(const struct wv_gr_mhd *gr, const struct gr_mhd_face *fc, const double *qp)
 {
   struct gkyl_sr_mhd_prim p;
   gkyl_sr_mhd_frame_prim(&gr->sr.eos, qp, &p);
-  double lm, lp, lenr = gr->face.lenr, sg = gr->face.shift;
+  double lm, lp, lenr = fc->face.lenr, sg = fc->face.shift;
   gkyl_sr_mhd_frame_fast_speeds(&p, &lm, &lp);
   double amax = fmax(fabs(lenr * lm - sg), fabs(lenr * lp - sg));
   return fmax(amax, lenr * sr_mhd_flux_ch(&gr->sr) + fabs(sg));
@@ -577,17 +605,20 @@ gr_mhd_face_speed(const struct wv_gr_mhd *gr, const double *qp)
 
 GKYL_CU_DH static double
 gr_mhd_flux_jump(
-  const struct gkyl_wv_eqn *eqn, const double *ql, const double *qr, double *flux_jump
+  const struct gkyl_wv_eqn *eqn, const struct gkyl_wave_cell_geom *geom, int dir, const double *ql,
+  const double *qr, double *flux_jump
 )
 {
   const struct wv_gr_mhd *gr = container_of(eqn, struct wv_gr_mhd, sr.eqn);
   double fl[9], fr[9];
-  gr_mhd_flux(eqn, ql, fl);
-  gr_mhd_flux(eqn, qr, fr);
+  gr_mhd_flux(eqn, geom, dir, ql, fl);
+  gr_mhd_flux(eqn, geom, dir, qr, fr);
   for (int i = 0; i < 9; ++i) {
     flux_jump[i] = fr[i] - fl[i];
   }
-  double rsq = 1.0 / gr->frame.sqrt_det, amax = 0.0;
+  struct gr_mhd_face fc;
+  gr_mhd_face_from_geom(geom, dir, &fc);
+  double rsq = 1.0 / fc.frame.sqrt_det, amax = 0.0;
   const double *sides[2] = {ql, qr};
   for (int k = 0; k < 2; ++k) {
     if (sides[k][0] > 0.0) {
@@ -595,20 +626,24 @@ gr_mhd_flux_jump(
       for (int i = 0; i < 9; ++i) {
         qp[i] = sides[k][i] * rsq;
       }
-      amax = fmax(amax, gr_mhd_face_speed(gr, qp));
+      amax = fmax(amax, gr_mhd_face_speed(gr, &fc, qp));
     }
   }
   return amax;
 }
 
-// Invariant domain: D > 0 and a recovery without correction, in the frame of the current face.
+// Invariant domain: D > 0 and a recovery without correction, in the frame of the face.
 GKYL_CU_DH static bool
-gr_mhd_check_inv(const struct gkyl_wv_eqn *eqn, const double *q)
+gr_mhd_check_inv(
+  const struct gkyl_wv_eqn *eqn, const struct gkyl_wave_cell_geom *geom, int dir, const double *q
+)
 {
   const struct wv_gr_mhd *gr = container_of(eqn, struct wv_gr_mhd, sr.eqn);
+  struct gr_mhd_face fc;
+  gr_mhd_face_from_geom(geom, dir, &fc);
   double ql[9];
-  gr_mhd_to_frame(&gr->frame, q, ql);
-  double rsq = 1.0 / gr->frame.sqrt_det;
+  gr_mhd_to_frame(&fc.frame, q, ql);
+  double rsq = 1.0 / fc.frame.sqrt_det;
   for (int i = 0; i < 9; ++i) {
     ql[i] *= rsq;
   }
@@ -620,21 +655,25 @@ gr_mhd_check_inv(const struct gkyl_wv_eqn *eqn, const double *q)
   return !p.corrected;
 }
 
-// Largest speed of a state through the current face.
+// Largest speed of a state through the face.
 GKYL_CU_DH static double
-gr_mhd_max_speed(const struct gkyl_wv_eqn *eqn, const double *q)
+gr_mhd_max_speed(
+  const struct gkyl_wv_eqn *eqn, const struct gkyl_wave_cell_geom *geom, int dir, const double *q
+)
 {
   const struct wv_gr_mhd *gr = container_of(eqn, struct wv_gr_mhd, sr.eqn);
   if (!(q[0] > 0.0)) {
     return 0.0;
   }
+  struct gr_mhd_face fc;
+  gr_mhd_face_from_geom(geom, dir, &fc);
   double ql[9];
-  gr_mhd_to_frame(&gr->frame, q, ql);
-  double rsq = 1.0 / gr->frame.sqrt_det;
+  gr_mhd_to_frame(&fc.frame, q, ql);
+  double rsq = 1.0 / fc.frame.sqrt_det;
   for (int i = 0; i < 9; ++i) {
     ql[i] *= rsq;
   }
-  return gr_mhd_face_speed(gr, ql);
+  return gr_mhd_face_speed(gr, &fc, ql);
 }
 
 // The momentum (index down) goes to the frame with the triple, the field (index up) with its
@@ -677,17 +716,18 @@ gr_mhd_lax_limiter(
   );
 }
 
-// Perfectly conducting reflecting wall at rest in the coordinates of the spacetime, on the face of
-// the last call of gr_mhd_set_face_geom: the image of the state in the wall, in the frame of the
-// face.
+// Perfectly conducting reflecting wall at rest in the coordinates of the spacetime: the image of
+// the state in the wall, in the frame of the face.
 GKYL_CU_DH static void
 gr_mhd_wall(
-  const struct gkyl_wv_eqn *eqn, double t, int nc, const double *skin, double *GKYL_RESTRICT ghost,
-  void *ctx
+  const struct gkyl_wv_eqn *eqn, const struct gkyl_wave_cell_geom *geom, int dir, double t, int nc,
+  const double *skin, double *GKYL_RESTRICT ghost, void *ctx
 )
 {
   const struct wv_gr_mhd *gr = container_of(eqn, struct wv_gr_mhd, sr.eqn);
-  gr_mhd_wall_image(&gr->sr.eos, gr->face.lenr, gr->face.shift, gr->frame.sqrt_det, skin, ghost);
+  struct gr_mhd_face fc;
+  gr_mhd_face_from_geom(geom, dir, &fc);
+  gr_mhd_wall_image(&gr->sr.eos, fc.face.lenr, fc.face.shift, fc.frame.sqrt_det, skin, ghost);
 }
 
 /**
@@ -735,8 +775,7 @@ wv_gr_mhd_set_funcs(struct wv_gr_mhd *gr)
   eqn->cons_to_diag = gkyl_default_cons_to_diag;
   eqn->source_func = sr_mhd_source;
   eqn->source_step_func = sr_mhd_source_step;
-  eqn->set_face_geom_func = gr_mhd_set_face_geom;
-  eqn->flux_func = gr_mhd_face_flux;
+  eqn->flux_func = gr_mhd_flux;
   // The waves of the Lax flux are limited jointly; those of the other solvers one by one.
   eqn->joint_limiter_func = gr->rp_type == WV_GR_MHD_RP_LAX ? gr_mhd_lax_limiter : 0;
   eqn->limiter_weights_func = 0;

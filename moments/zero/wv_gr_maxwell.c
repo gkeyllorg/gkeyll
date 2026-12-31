@@ -12,9 +12,6 @@ struct wv_gr_maxwell {
   double e_fact, b_fact; // Speeds of the correction potentials.
   enum gkyl_maxwell_frame_rp rp_type; // Riemann solver (ROE or LAX).
   enum gkyl_wv_excision_bc excision_bc; // Boundary condition of the surface of the masked cells.
-
-  // Face of the next calls, set by gr_maxwell_set_face_geom.
-  struct gkyl_maxwell_frame_face face;
 };
 
 static void
@@ -25,18 +22,18 @@ gr_maxwell_free(const struct gkyl_ref_count *ref)
   gkyl_free(gr_maxwell);
 }
 
-static void
-gr_maxwell_set_face_geom(
-  const struct gkyl_wv_eqn *eqn, const struct gkyl_wave_cell_geom *geom, int dir
+// Face of the functions of the object from the geometry record that holds it.
+static inline void
+gr_maxwell_face(
+  const struct gkyl_wv_eqn *eqn, const struct gkyl_wave_cell_geom *geom, int dir,
+  struct gkyl_maxwell_frame_face *face
 )
 {
-  // The object is handed the face by the solver that owns it; the face is its only state.
-  struct wv_gr_maxwell *gr_maxwell =
-    container_of((struct gkyl_wv_eqn *)eqn, struct wv_gr_maxwell, eqn);
+  const struct wv_gr_maxwell *gr_maxwell = container_of(eqn, struct wv_gr_maxwell, eqn);
   // The area of the face is taken as 1 (grid without a map).
   gkyl_maxwell_frame_face_init(
     gr_maxwell->e_fact, gr_maxwell->b_fact, 1.0, geom->norm[dir], geom->tau1[dir], geom->tau2[dir],
-    geom->lenr[dir], geom->shift[dir], &gr_maxwell->face
+    geom->lenr[dir], geom->shift[dir], face
   );
 }
 
@@ -58,32 +55,27 @@ gr_maxwell_rot_to_global(
   gkyl_maxwell_frame_rot_to_global(tau1, tau2, norm, qlocal, qglobal);
 }
 
+// Flux of a state through the face (wv_flux_t).
 static void
-gr_maxwell_flux(const struct gkyl_wv_eqn *eqn, const double *qlocal, double *flux)
-{
-  const struct gkyl_maxwell_frame_face *f = &container_of(eqn, struct wv_gr_maxwell, eqn)->face;
-  gkyl_maxwell_frame_flux(f->lenr, f->shift, f->c_phi, f->c_psi, qlocal, flux);
-}
-
-// Flux of a state through the face the equation was given last (wv_flux_t).
-static void
-gr_maxwell_face_flux(
+gr_maxwell_flux(
   const struct gkyl_wv_eqn *eqn, const struct gkyl_wave_cell_geom *geom, int dir,
   const double *qlocal, double *flux
 )
 {
-  gr_maxwell_flux(eqn, qlocal, flux);
+  struct gkyl_maxwell_frame_face face;
+  gr_maxwell_face(eqn, geom, dir, &face);
+  const struct gkyl_maxwell_frame_face *f = &face;
+  gkyl_maxwell_frame_flux(f->lenr, f->shift, f->c_phi, f->c_psi, qlocal, flux);
 }
 
 // Lax waves: two waves of coordinate speeds -+smax. The speeds returned are those the solver maps
 // with s -> lenr s - shift.
 static double
 gr_maxwell_wave_lax(
-  const struct wv_gr_maxwell *gr_maxwell, const double *ql, const double *qr, double *waves,
+  const struct gkyl_maxwell_frame_face *f, const double *ql, const double *qr, double *waves,
   double *s
 )
 {
-  const struct gkyl_maxwell_frame_face *f = &gr_maxwell->face;
   double lenr = f->lenr, shift_n = f->shift[0];
   double fl[8], fr[8];
   gkyl_maxwell_frame_flux(lenr, f->shift, f->c_phi, f->c_psi, ql, fl);
@@ -108,10 +100,9 @@ gr_maxwell_wave_lax(
 // normal pairs move at -+c_psi and -+c_phi, the tangential waves at -+lenr - b_n.
 static double
 gr_maxwell_wave_upwind(
-  const struct wv_gr_maxwell *gr_maxwell, const double *delta, double *waves, double *s
+  const struct gkyl_maxwell_frame_face *f, const double *delta, double *waves, double *s
 )
 {
-  const struct gkyl_maxwell_frame_face *f = &gr_maxwell->face;
   double lenr = f->lenr, shift_n = f->shift[0];
   gkyl_maxwell_frame_waves(1.0, delta, waves);
   s[0] = (-f->c_psi + shift_n) / lenr;
@@ -146,46 +137,55 @@ gr_maxwell_unmasked_states(
 // Waves of the Lax flux (both flux types).
 static double
 gr_maxwell_wave_lax_l(
-  const struct gkyl_wv_eqn *eqn, enum gkyl_wv_flux_type type, const double *delta, const double *ql,
-  const double *qr, const double phil, const double phir, double *waves, double *s
+  const struct gkyl_wv_eqn *eqn, const struct gkyl_wave_cell_geom *geom, int dir,
+  enum gkyl_wv_flux_type type, const double *delta, const double *ql, const double *qr,
+  const double phil, const double phir, double *waves, double *s
 )
 {
   const struct wv_gr_maxwell *gr_maxwell = container_of(eqn, struct wv_gr_maxwell, eqn);
   const double *ql_eff, *qr_eff;
   gr_maxwell_unmasked_states(gr_maxwell, ql, qr, phil, phir, &ql_eff, &qr_eff);
-  return gr_maxwell_wave_lax(gr_maxwell, ql_eff, qr_eff, waves, s);
+  struct gkyl_maxwell_frame_face face;
+  gr_maxwell_face(eqn, geom, dir, &face);
+  return gr_maxwell_wave_lax(&face, ql_eff, qr_eff, waves, s);
 }
 
 // Waves of the upwind flux; the first-order flux takes the Lax waves.
 static double
 gr_maxwell_wave_roe_l(
-  const struct gkyl_wv_eqn *eqn, enum gkyl_wv_flux_type type, const double *delta, const double *ql,
-  const double *qr, const double phil, const double phir, double *waves, double *s
+  const struct gkyl_wv_eqn *eqn, const struct gkyl_wave_cell_geom *geom, int dir,
+  enum gkyl_wv_flux_type type, const double *delta, const double *ql, const double *qr,
+  const double phil, const double phir, double *waves, double *s
 )
 {
   const struct wv_gr_maxwell *gr_maxwell = container_of(eqn, struct wv_gr_maxwell, eqn);
   const double *ql_eff, *qr_eff;
   gr_maxwell_unmasked_states(gr_maxwell, ql, qr, phil, phir, &ql_eff, &qr_eff);
+  struct gkyl_maxwell_frame_face face;
+  gr_maxwell_face(eqn, geom, dir, &face);
   if (type == GKYL_WV_LOW_ORDER_FLUX) {
-    return gr_maxwell_wave_lax(gr_maxwell, ql_eff, qr_eff, waves, s);
+    return gr_maxwell_wave_lax(&face, ql_eff, qr_eff, waves, s);
   }
   double delta_eff[8];
   for (int i = 0; i < 8; ++i) {
     delta_eff[i] = qr_eff[i] - ql_eff[i];
   }
-  return gr_maxwell_wave_upwind(gr_maxwell, delta_eff, waves, s);
+  return gr_maxwell_wave_upwind(&face, delta_eff, waves, s);
 }
 
 // Fluctuations from the flux through the face, amdq = Fhat - F(ql) and apdq = F(qr) - Fhat, with
 // the Lax flux (use_lax) or the upwind flux.
 static inline void
 gr_maxwell_qfluct_flux(
-  const struct gkyl_wv_eqn *eqn, bool use_lax, const double *ql, const double *qr,
-  const double phil, const double phir, double *amdq, double *apdq
+  const struct gkyl_wv_eqn *eqn, const struct gkyl_wave_cell_geom *geom, int dir, bool use_lax,
+  const double *ql, const double *qr, const double phil, const double phir, double *amdq,
+  double *apdq
 )
 {
   const struct wv_gr_maxwell *gr_maxwell = container_of(eqn, struct wv_gr_maxwell, eqn);
-  const struct gkyl_maxwell_frame_face *f = &gr_maxwell->face;
+  struct gkyl_maxwell_frame_face face;
+  gr_maxwell_face(eqn, geom, dir, &face);
+  const struct gkyl_maxwell_frame_face *f = &face;
   double lenr = f->lenr, c_phi = f->c_phi, c_psi = f->c_psi;
   const double *ql_eff, *qr_eff;
   gr_maxwell_unmasked_states(gr_maxwell, ql, qr, phil, phir, &ql_eff, &qr_eff);
@@ -208,34 +208,39 @@ gr_maxwell_qfluct_flux(
 // Fluctuations of the Lax flux (both flux types).
 static void
 gr_maxwell_qfluct_lax_l(
-  const struct gkyl_wv_eqn *eqn, enum gkyl_wv_flux_type type, const double *ql, const double *qr,
-  const double phil, const double phir, const double *waves, const double *s, double *amdq,
-  double *apdq
+  const struct gkyl_wv_eqn *eqn, const struct gkyl_wave_cell_geom *geom, int dir,
+  enum gkyl_wv_flux_type type, const double *ql, const double *qr, const double phil,
+  const double phir, const double *waves, const double *s, double *amdq, double *apdq
 )
 {
-  gr_maxwell_qfluct_flux(eqn, true, ql, qr, phil, phir, amdq, apdq);
+  gr_maxwell_qfluct_flux(eqn, geom, dir, true, ql, qr, phil, phir, amdq, apdq);
 }
 
 // Fluctuations of the upwind flux; the first-order flux is the Lax flux.
 static void
 gr_maxwell_qfluct_roe_l(
-  const struct gkyl_wv_eqn *eqn, enum gkyl_wv_flux_type type, const double *ql, const double *qr,
-  const double phil, const double phir, const double *waves, const double *s, double *amdq,
-  double *apdq
+  const struct gkyl_wv_eqn *eqn, const struct gkyl_wave_cell_geom *geom, int dir,
+  enum gkyl_wv_flux_type type, const double *ql, const double *qr, const double phil,
+  const double phir, const double *waves, const double *s, double *amdq, double *apdq
 )
 {
-  gr_maxwell_qfluct_flux(eqn, type == GKYL_WV_LOW_ORDER_FLUX, ql, qr, phil, phir, amdq, apdq);
+  gr_maxwell_qfluct_flux(
+    eqn, geom, dir, type == GKYL_WV_LOW_ORDER_FLUX, ql, qr, phil, phir, amdq, apdq
+  );
 }
 
 static double
 gr_maxwell_flux_jump(
-  const struct gkyl_wv_eqn *eqn, const double *ql, const double *qr, double *flux_jump
+  const struct gkyl_wv_eqn *eqn, const struct gkyl_wave_cell_geom *geom, int dir, const double *ql,
+  const double *qr, double *flux_jump
 )
 {
-  const struct gkyl_maxwell_frame_face *f = &container_of(eqn, struct wv_gr_maxwell, eqn)->face;
+  struct gkyl_maxwell_frame_face face;
+  gr_maxwell_face(eqn, geom, dir, &face);
+  const struct gkyl_maxwell_frame_face *f = &face;
   double fl[8], fr[8];
-  gr_maxwell_flux(eqn, ql, fl);
-  gr_maxwell_flux(eqn, qr, fr);
+  gr_maxwell_flux(eqn, geom, dir, ql, fl);
+  gr_maxwell_flux(eqn, geom, dir, qr, fr);
   for (int i = 0; i < 8; ++i) {
     flux_jump[i] = fr[i] - fl[i];
   }
@@ -243,28 +248,37 @@ gr_maxwell_flux_jump(
 }
 
 static bool
-gr_maxwell_check_inv(const struct gkyl_wv_eqn *eqn, const double *q)
+gr_maxwell_check_inv(
+  const struct gkyl_wv_eqn *eqn, const struct gkyl_wave_cell_geom *geom, int dir, const double *q
+)
 {
   return true;
 }
 
 static double
-gr_maxwell_max_speed(const struct gkyl_wv_eqn *eqn, const double *q)
+gr_maxwell_max_speed(
+  const struct gkyl_wv_eqn *eqn, const struct gkyl_wave_cell_geom *geom, int dir, const double *q
+)
 {
-  const struct gkyl_maxwell_frame_face *f = &container_of(eqn, struct wv_gr_maxwell, eqn)->face;
+  struct gkyl_maxwell_frame_face face;
+  gr_maxwell_face(eqn, geom, dir, &face);
+  const struct gkyl_maxwell_frame_face *f = &face;
   return gkyl_maxwell_frame_max_speed(f->lenr, f->shift, f->c_phi, f->c_psi);
 }
 
-// Product of the Jacobian of the flux in the frame of the current face with a vector, in the
+// Product of the Jacobian of the flux in the frame of the face with a vector, in the
 // units of the speeds (the solver maps it with lenr and the shift): the flux is linear, so the
 // Jacobian of the flux through the face times the vector is the flux of the vector, with the
 // response of the tangential components to the normal ones through the shift along the face.
 static inline void
 gr_maxwell_flux_jac_vec(
-  const struct gkyl_wv_eqn *eqn, const double *qlocal, const double *vlocal, double *out
+  const struct gkyl_wv_eqn *eqn, const struct gkyl_wave_cell_geom *geom, int dir,
+  const double *qlocal, const double *vlocal, double *out
 )
 {
-  const struct gkyl_maxwell_frame_face *f = &container_of(eqn, struct wv_gr_maxwell, eqn)->face;
+  struct gkyl_maxwell_frame_face face;
+  gr_maxwell_face(eqn, geom, dir, &face);
+  const struct gkyl_maxwell_frame_face *f = &face;
   double flux[8], rlenr = 1.0 / f->lenr;
   gkyl_maxwell_frame_flux(f->lenr, f->shift, f->c_phi, f->c_psi, vlocal, flux);
   for (int i = 0; i < 8; ++i) {
@@ -276,8 +290,8 @@ gr_maxwell_flux_jac_vec(
 // of the boundary face: not written.
 static void
 gr_maxwell_wall(
-  const struct gkyl_wv_eqn *eqn, double t, int nc, const double *skin, double *GKYL_RESTRICT ghost,
-  void *ctx
+  const struct gkyl_wv_eqn *eqn, const struct gkyl_wave_cell_geom *geom, int dir, double t, int nc,
+  const double *skin, double *GKYL_RESTRICT ghost, void *ctx
 )
 {
   assert(false);
@@ -294,7 +308,7 @@ gr_maxwell_source(const struct gkyl_wv_eqn *eqn, const double *qin, double *sout
 struct gkyl_wv_eqn *
 gkyl_wv_gr_maxwell_inew(const struct gkyl_wv_gr_maxwell_inp *inp)
 {
-  // The face of the next calls is state of the object: host only.
+  // Deferred, not fundamental: the device copy of the object.
   assert(!inp->use_gpu);
   struct wv_gr_maxwell *gr_maxwell = gkyl_malloc(sizeof(struct wv_gr_maxwell));
 
@@ -306,13 +320,6 @@ gkyl_wv_gr_maxwell_inew(const struct gkyl_wv_gr_maxwell_inp *inp)
   gr_maxwell->excision_bc = inp->excision_bc;
   gr_maxwell->rp_type = inp->rp_type == GKYL_MAXWELL_FRAME_RP_DEFAULT ? GKYL_MAXWELL_FRAME_RP_LAX :
                                                                         inp->rp_type;
-  // The face of the Cartesian chart of flat space until the solver sets one.
-  const double norm[3] = {1.0, 0.0, 0.0}, tau1[3] = {0.0, 1.0, 0.0}, tau2[3] = {0.0, 0.0, 1.0};
-  const double shift[3] = {0.0, 0.0, 0.0};
-  gkyl_maxwell_frame_face_init(
-    inp->e_fact, inp->b_fact, 1.0, norm, tau1, tau2, 1.0, shift, &gr_maxwell->face
-  );
-
   gr_maxwell->eqn.type = GKYL_EQN_GR_MAXWELL;
   gr_maxwell->eqn.num_equations = 8;
   gr_maxwell->eqn.num_waves = 6;
@@ -344,8 +351,7 @@ gkyl_wv_gr_maxwell_inew(const struct gkyl_wv_gr_maxwell_inp *inp)
   gr_maxwell->eqn.source_func = gr_maxwell_source;
   gr_maxwell->eqn.source_step_func = 0;
 
-  gr_maxwell->eqn.set_face_geom_func = gr_maxwell_set_face_geom;
-  gr_maxwell->eqn.flux_func = gr_maxwell_face_flux;
+  gr_maxwell->eqn.flux_func = gr_maxwell_flux;
   gr_maxwell->eqn.joint_limiter_func = 0;
   gr_maxwell->eqn.limiter_weights_func = 0;
   gr_maxwell->eqn.flux_jac_vec_func = gr_maxwell_flux_jac_vec;

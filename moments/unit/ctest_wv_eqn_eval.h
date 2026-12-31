@@ -14,8 +14,8 @@
 #define WV_EQN_EVAL_NOUT 160
 
 /**
- * Evaluate the wave functions of an object on a pair of states at a face: those of the face
- * geometry (if the object has it), the rotations to the frame of the face and back, the waves and
+ * Evaluate the wave functions of an object on a pair of states at a face: the rotations to the
+ * frame of the face and back, the waves and
  * fluctuations of the high- and low-order fluxes, the flux jump, the flux (if the object has it),
  * the invariant domain, the largest speed, the wall and no-slip images, the parts of the jump in
  * the characteristic fields of the left state with their speeds (if the object has them), the
@@ -38,9 +38,6 @@ wv_eqn_eval_pair(
   for (int i = 0; i < WV_EQN_EVAL_NOUT; ++i) {
     out[i] = 0.0;
   }
-  if (eqn->set_face_geom_func) {
-    eqn->set_face_geom_func(eqn, geom, dir);
-  }
   const double *norm = geom->norm[dir], *tau1 = geom->tau1[dir], *tau2 = geom->tau2[dir];
   double qll[8], qrl[8], delta[8];
   gkyl_wv_eqn_rotate_to_local(eqn, tau1, tau2, norm, ql, qll);
@@ -59,25 +56,25 @@ wv_eqn_eval_pair(
   enum gkyl_wv_flux_type types[2] = {GKYL_WV_HIGH_ORDER_FLUX, GKYL_WV_LOW_ORDER_FLUX};
   for (int t = 0; t < 2; ++t) {
     double *waves = o, *s = waves + meqn * mwaves;
-    s[mwaves] = gkyl_wv_eqn_waves(eqn, types[t], delta, qll, qrl, 1.0, 1.0, waves, s);
+    s[mwaves] = gkyl_wv_eqn_waves(eqn, geom, dir, types[t], delta, qll, qrl, 1.0, 1.0, waves, s);
     o = s + mwaves + 1;
-    gkyl_wv_eqn_qfluct(eqn, types[t], qll, qrl, 1.0, 1.0, waves, s, o, o + meqn);
+    gkyl_wv_eqn_qfluct(eqn, geom, dir, types[t], qll, qrl, 1.0, 1.0, waves, s, o, o + meqn);
     o += 2 * meqn;
   }
-  o[meqn] = gkyl_wv_eqn_flux_jump(eqn, qll, qrl, o);
+  o[meqn] = gkyl_wv_eqn_flux_jump(eqn, geom, dir, qll, qrl, o);
   o += meqn + 1;
   if (eqn->flux_func) {
-    eqn->flux_func(eqn, 0, 0, qll, o);
+    eqn->flux_func(eqn, geom, dir, qll, o);
   }
   o += meqn;
-  *o++ = gkyl_wv_eqn_check_inv(eqn, ql) ? 1.0 : 0.0;
-  *o++ = gkyl_wv_eqn_max_speed(eqn, ql);
-  eqn->wall_bc_func(eqn, 0.0, meqn, qll, o, 0);
+  *o++ = gkyl_wv_eqn_check_inv(eqn, geom, dir, ql) ? 1.0 : 0.0;
+  *o++ = gkyl_wv_eqn_max_speed(eqn, geom, dir, ql);
+  eqn->wall_bc_func(eqn, geom, dir, 0.0, meqn, qll, o, 0);
   o += meqn;
-  eqn->no_slip_bc_func(eqn, 0.0, meqn, qll, o, 0);
+  eqn->no_slip_bc_func(eqn, geom, dir, 0.0, meqn, qll, o, 0);
   o += meqn;
   if (eqn->char_parts_func) {
-    eqn->char_parts_func(eqn, qll, delta, o, o + meqn * meqn);
+    eqn->char_parts_func(eqn, geom, dir, qll, delta, o, o + meqn * meqn);
   }
   o += meqn * (meqn + 1);
   eqn->cons_to_diag(eqn, ql, o);

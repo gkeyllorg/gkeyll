@@ -4,6 +4,7 @@
 #include <gkyl_wv_reactive_euler.h>
 #include <gkyl_wv_reactive_euler_priv.h>
 #include "ctest_wv_char_speeds.h"
+#include "ctest_wv_face.h"
 
 void
 test_reactive_euler_basic_ho()
@@ -145,14 +146,14 @@ test_reactive_euler_waves_ho()
     }
 
     gkyl_wv_eqn_waves(
-      reactive_euler, GKYL_WV_HIGH_ORDER_FLUX, delta, ql_local, qr_local, 1.0, 1.0, waves_local,
-      speeds
+      reactive_euler, ctest_wv_geom, ctest_wv_dir, GKYL_WV_HIGH_ORDER_FLUX, delta, ql_local,
+      qr_local, 1.0, 1.0, waves_local, speeds
     );
 
     double apdq_local[6], amdq_local[6];
     gkyl_wv_eqn_qfluct(
-      reactive_euler, GKYL_WV_HIGH_ORDER_FLUX, ql_local, qr_local, 1.0, 1.0, waves_local, speeds,
-      amdq_local, apdq_local
+      reactive_euler, ctest_wv_geom, ctest_wv_dir, GKYL_WV_HIGH_ORDER_FLUX, ql_local, qr_local, 1.0,
+      1.0, waves_local, speeds, amdq_local, apdq_local
     );
 
     for (int i = 0; i < 2; i++) {
@@ -235,14 +236,14 @@ test_reactive_euler_waves_2_ho()
     }
 
     gkyl_wv_eqn_waves(
-      reactive_euler, GKYL_WV_HIGH_ORDER_FLUX, delta, ql_local, qr_local, 1.0, 1.0, waves_local,
-      speeds
+      reactive_euler, ctest_wv_geom, ctest_wv_dir, GKYL_WV_HIGH_ORDER_FLUX, delta, ql_local,
+      qr_local, 1.0, 1.0, waves_local, speeds
     );
 
     double apdq_local[6], amdq_local[6];
     gkyl_wv_eqn_qfluct(
-      reactive_euler, GKYL_WV_HIGH_ORDER_FLUX, ql_local, qr_local, 1.0, 1.0, waves_local, speeds,
-      amdq_local, apdq_local
+      reactive_euler, ctest_wv_geom, ctest_wv_dir, GKYL_WV_HIGH_ORDER_FLUX, ql_local, qr_local, 1.0,
+      1.0, waves_local, speeds, amdq_local, apdq_local
     );
 
     for (int i = 0; i < 2; i++) {

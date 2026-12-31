@@ -70,7 +70,7 @@ ker_cu_wv_ten_moment_test(const struct gkyl_wv_eqn *eqn, int *nfail)
     }
 
     eqn->waves_func(
-      eqn, GKYL_WV_HIGH_ORDER_FLUX, delta, ql_local, qr_local, 1.0, 1.0, waves_local, speeds
+      eqn, 0, 0, GKYL_WV_HIGH_ORDER_FLUX, delta, ql_local, qr_local, 1.0, 1.0, waves_local, speeds
     );
 
     // rotate waves back to global frame
@@ -81,7 +81,9 @@ ker_cu_wv_ten_moment_test(const struct gkyl_wv_eqn *eqn, int *nfail)
     }
 
     double apdq[10], amdq[10];
-    eqn->qfluct_func(eqn, GKYL_WV_HIGH_ORDER_FLUX, ql, qr, 1.0, 1.0, waves, speeds, amdq, apdq);
+    eqn->qfluct_func(
+      eqn, 0, 0, GKYL_WV_HIGH_ORDER_FLUX, ql, qr, 1.0, 1.0, waves, speeds, amdq, apdq
+    );
 
     // check if sum of left/right going fluctuations sum to jump in flux
     double fl_local[10], fr_local[10];

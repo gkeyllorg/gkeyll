@@ -172,8 +172,8 @@ riem_speeds(const struct gkyl_wv_eqn *eqn, const double *qlocal, double *speeds)
 // (wv_char_parts_t).
 GKYL_CU_DH static inline void
 maxwell_char_parts(
-  const struct gkyl_wv_eqn *eqn, const double *qstate, const double *vlocal, double *parts,
-  double *speeds
+  const struct gkyl_wv_eqn *eqn, const struct gkyl_wave_cell_geom *geom, int dir,
+  const double *qstate, const double *vlocal, double *parts, double *speeds
 )
 {
   enum { meqn = 8 };
@@ -193,6 +193,8 @@ maxwell_char_parts(
 * Boundary condition function for applying wall boundary conditions for the Maxwell equations.
 *
 * @param eqn Base equation object.
+* @param geom Geometry record that holds the face.
+* @param dir Direction of the face.
 * @param t Current simulation time.
 * @param nc Number of boundary cells to which to apply wall boundary conditions.
 * @param skin Skin cells in boundary region (from which values are copied).
@@ -201,8 +203,8 @@ maxwell_char_parts(
 */
 GKYL_CU_DH static void
 maxwell_wall(
-  const struct gkyl_wv_eqn *eqn, double t, int nc, const double *skin, double *GKYL_RESTRICT ghost,
-  void *ctx
+  const struct gkyl_wv_eqn *eqn, const struct gkyl_wave_cell_geom *geom, int dir, double t, int nc,
+  const double *skin, double *GKYL_RESTRICT ghost, void *ctx
 )
 {
   // Zero tangent for electric field.
@@ -224,6 +226,8 @@ maxwell_wall(
 * Boundary condition function for applying no-slip boundary conditions for the Maxwell equations.
 *
 * @param eqn Base equation object.
+* @param geom Geometry record that holds the face.
+* @param dir Direction of the face.
 * @param t Current simulation time.
 * @param nc Number of boundary cells to which to apply no-slip boundary conditions.
 * @param skin Skin cells in boundary region (from which values are copied).
@@ -232,8 +236,8 @@ maxwell_wall(
 */
 GKYL_CU_DH static void
 maxwell_no_slip(
-  const struct gkyl_wv_eqn *eqn, double t, int nc, const double *skin, double *GKYL_RESTRICT ghost,
-  void *ctx
+  const struct gkyl_wv_eqn *eqn, const struct gkyl_wave_cell_geom *geom, int dir, double t, int nc,
+  const double *skin, double *GKYL_RESTRICT ghost, void *ctx
 )
 {
   // Zero tangent for the electric field.
@@ -412,6 +416,8 @@ wave_embedded(
 * Compute waves and speeds using Lax fluxes (with potential fallback).
 *
 * @param eqn Base equation object.
+* @param geom Geometry record that holds the face.
+* @param dir Direction of the face.
 * @param type Type of Riemann-solver flux to use.
 * @param delta Jump across interface to split.
 * @param ql Conserved variables on the left of the interface.
@@ -422,8 +428,9 @@ wave_embedded(
 */
 GKYL_CU_DH static double
 wave_lax_l(
-  const struct gkyl_wv_eqn *eqn, enum gkyl_wv_flux_type type, const double *delta, const double *ql,
-  const double *qr, double phil, double phir, double *waves, double *s
+  const struct gkyl_wv_eqn *eqn, const struct gkyl_wave_cell_geom *geom, int dir,
+  enum gkyl_wv_flux_type type, const double *delta, const double *ql, const double *qr, double phil,
+  double phir, double *waves, double *s
 )
 {
   if ((phil < 0.0) || (phir < 0.0)) {
@@ -437,6 +444,8 @@ wave_lax_l(
 * Compute fluctuations using Lax fluxes (with potential fallback),
 *
 * @param eqn Base equation object.
+* @param geom Geometry record that holds the face.
+* @param dir Direction of the face.
 * @param type Type of Riemann-solver flux to use.
 * @param ql Conserved variable vector on the left of the interface.
 * @param qr Conserved variable vector on the right of the interface.
@@ -447,8 +456,9 @@ wave_lax_l(
 */
 GKYL_CU_DH static void
 qfluct_lax_l(
-  const struct gkyl_wv_eqn *eqn, enum gkyl_wv_flux_type type, const double *ql, const double *qr,
-  double phil, double phir, const double *waves, const double *s, double *amdq, double *apdq
+  const struct gkyl_wv_eqn *eqn, const struct gkyl_wave_cell_geom *geom, int dir,
+  enum gkyl_wv_flux_type type, const double *ql, const double *qr, double phil, double phir,
+  const double *waves, const double *s, double *amdq, double *apdq
 )
 {
   return qfluct_lax(eqn, ql, qr, waves, s, amdq, apdq);
@@ -458,6 +468,8 @@ qfluct_lax_l(
 * Compute waves and speeds using Roe fluxes.
 *
 * @param eqn Base equation object.
+* @param geom Geometry record that holds the face.
+* @param dir Direction of the face.
 * @param delta Jump across interface to split.
 * @param ql Conserved variables on the left of the interface.
 * @param qr Conserved variables on the right of the interface.
@@ -467,8 +479,8 @@ qfluct_lax_l(
 */
 GKYL_CU_DH static double
 wave_roe(
-  const struct gkyl_wv_eqn *eqn, const double *delta, const double *ql, const double *qr,
-  double *waves, double *s
+  const struct gkyl_wv_eqn *eqn, const struct gkyl_wave_cell_geom *geom, int dir,
+  const double *delta, const double *ql, const double *qr, double *waves, double *s
 )
 {
   const struct wv_maxwell *maxwell = container_of(eqn, struct wv_maxwell, eqn);
@@ -491,6 +503,8 @@ wave_roe(
 * Compute fluctuations using Roe fluxes.
 *
 * @param eqn Base equation object.
+* @param geom Geometry record that holds the face.
+* @param dir Direction of the face.
 * @param ql Conserved variable vector on the left of the interface.
 * @param qr Conserved variable vector on the right of the interface.
 * @param waves Waves (input).
@@ -500,8 +514,8 @@ wave_roe(
 */
 GKYL_CU_DH static void
 qfluct_roe(
-  const struct gkyl_wv_eqn *eqn, const double *ql, const double *qr, const double *waves,
-  const double *s, double *amdq, double *apdq
+  const struct gkyl_wv_eqn *eqn, const struct gkyl_wave_cell_geom *geom, int dir, const double *ql,
+  const double *qr, const double *waves, const double *s, double *amdq, double *apdq
 )
 {
   const double *w0 = &waves[0 * 8], *w1 = &waves[1 * 8], *w2 = &waves[2 * 8], *w3 = &waves[3 * 8],
@@ -523,6 +537,8 @@ qfluct_roe(
 * Compute waves and speeds using Roe fluxes (with potential fallback).
 *
 * @param eqn Base equation object.
+* @param geom Geometry record that holds the face.
+* @param dir Direction of the face.
 * @param type Type of Riemann-solver flux to use.
 * @param delta Jump across interface to split.
 * @param ql Conserved variables on the left of the interface.
@@ -533,8 +549,9 @@ qfluct_roe(
 */
 GKYL_CU_DH static double
 wave(
-  const struct gkyl_wv_eqn *eqn, enum gkyl_wv_flux_type type, const double *delta, const double *ql,
-  const double *qr, double phil, double phir, double *waves, double *s
+  const struct gkyl_wv_eqn *eqn, const struct gkyl_wave_cell_geom *geom, int dir,
+  enum gkyl_wv_flux_type type, const double *delta, const double *ql, const double *qr, double phil,
+  double phir, double *waves, double *s
 )
 {
   // clear waves and wave speeds
@@ -552,7 +569,7 @@ wave(
     return wave_embedded(eqn, delta, ql, qr, phil, phir, waves, s);
   } else {
     if (type == GKYL_WV_HIGH_ORDER_FLUX) {
-      return wave_roe(eqn, delta, ql, qr, waves, s);
+      return wave_roe(eqn, geom, dir, delta, ql, qr, waves, s);
     } else {
       return wave_lax(eqn, delta, ql, qr, waves, s);
     }
@@ -565,6 +582,8 @@ wave(
 * Compute fluctuations using Roe fluxes (with potential fallback),
 *
 * @param eqn Base equation object.
+* @param geom Geometry record that holds the face.
+* @param dir Direction of the face.
 * @param type Type of Riemann-solver flux to use.
 * @param ql Conserved variable vector on the left of the interface.
 * @param qr Conserved variable vector on the right of the interface.
@@ -575,12 +594,13 @@ wave(
 */
 GKYL_CU_DH static void
 qfluct(
-  const struct gkyl_wv_eqn *eqn, enum gkyl_wv_flux_type type, const double *ql, const double *qr,
-  double phil, double phir, const double *waves, const double *s, double *amdq, double *apdq
+  const struct gkyl_wv_eqn *eqn, const struct gkyl_wave_cell_geom *geom, int dir,
+  enum gkyl_wv_flux_type type, const double *ql, const double *qr, double phil, double phir,
+  const double *waves, const double *s, double *amdq, double *apdq
 )
 {
   if (type == GKYL_WV_HIGH_ORDER_FLUX) {
-    return qfluct_roe(eqn, ql, qr, waves, s, amdq, apdq);
+    return qfluct_roe(eqn, geom, dir, ql, qr, waves, s, amdq, apdq);
   } else {
     return qfluct_lax(eqn, ql, qr, waves, s, amdq, apdq);
   }
@@ -590,13 +610,18 @@ qfluct(
 * Compute jump in flux given two conserved variable states.
 *
 * @param eqn Base equation object.
+* @param geom Geometry record that holds the face.
+* @param dir Direction of the face.
 * @param ql Conserved variable vector on the left of the interface (input).
 * @param qr Conserved variable vector on the right of the interface (input).
 * @param flux_jump Jump in flux vector (output).
 * @return Maximum wave speeds for states ql and qr.
 */
 GKYL_CU_DH static double
-flux_jump(const struct gkyl_wv_eqn *eqn, const double *ql, const double *qr, double *flux_jump)
+flux_jump(
+  const struct gkyl_wv_eqn *eqn, const struct gkyl_wave_cell_geom *geom, int dir, const double *ql,
+  const double *qr, double *flux_jump
+)
 {
   const struct wv_maxwell *maxwell = container_of(eqn, struct wv_maxwell, eqn);
   double c = maxwell->c; // Speed of light.
@@ -636,11 +661,15 @@ maxwell_face_flux(
 * Determine whether invariant domain of the Maxwell equations is satisfied.
 *
 * @param eqn Base equation object.
+* @param geom Geometry record that holds the face.
+* @param dir Direction of the face.
 * @param q Conserved variable vector.
 * @return Whether the invariant domain is satisfied.
 */
 GKYL_CU_DH static bool
-check_inv(const struct gkyl_wv_eqn *eqn, const double *q)
+check_inv(
+  const struct gkyl_wv_eqn *eqn, const struct gkyl_wave_cell_geom *geom, int dir, const double *q
+)
 {
   return true; // All states are assumed to be valid.
 }
@@ -649,11 +678,15 @@ check_inv(const struct gkyl_wv_eqn *eqn, const double *q)
 * Compute maximum wave speed from a conserved variable vector.
 *
 * @param eqn Base equation object.
+* @param geom Geometry record that holds the face.
+* @param dir Direction of the face.
 * @param q Conserved variable vector.
 * @return Maximum absolute wave speed.
 */
 GKYL_CU_DH static double
-max_speed(const struct gkyl_wv_eqn *eqn, const double *q)
+max_speed(
+  const struct gkyl_wv_eqn *eqn, const struct gkyl_wave_cell_geom *geom, int dir, const double *q
+)
 {
   const struct wv_maxwell *maxwell = container_of(eqn, struct wv_maxwell, eqn);
   double c = maxwell->c; // Speed of light.

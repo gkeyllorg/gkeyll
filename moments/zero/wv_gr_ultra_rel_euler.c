@@ -33,15 +33,6 @@ gkyl_wv_gr_ultra_rel_euler_inew(const struct gkyl_wv_gr_ultra_rel_euler_inp *inp
   gr_ultra_rel_euler->sr.rp_type = WV_SR_ULTRA_REL_EULER_RP_HLLC;
   gr_ultra_rel_euler->rp_type = inp->rp_type;
 
-  // Flat frame until a face is set.
-  gr_ultra_rel_euler->lenr = 1.0;
-  gr_ultra_rel_euler->shift_n = 0.0;
-  for (int i = 0; i < 3; ++i) {
-    gr_ultra_rel_euler->norm[i] = i == 0 ? 1.0 : 0.0;
-    gr_ultra_rel_euler->tau1[i] = i == 1 ? 1.0 : 0.0;
-    gr_ultra_rel_euler->tau2[i] = i == 2 ? 1.0 : 0.0;
-  }
-
   struct gkyl_wv_eqn *eqn = &gr_ultra_rel_euler->sr.eqn;
   eqn->type = GKYL_EQN_GR_ULTRA_REL_EULER;
   eqn->num_equations = 4;

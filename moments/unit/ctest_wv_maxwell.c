@@ -3,6 +3,7 @@
 #include <gkyl_wv_maxwell.h>
 #include <gkyl_wv_maxwell_priv.h>
 #include "ctest_wv_char_speeds.h"
+#include "ctest_wv_face.h"
 
 // Make indexing cleaner with the dir_shuffle
 #define EX 0
@@ -69,7 +70,7 @@ test_maxwell_basic_ho()
     // check the characteristic parts of a vector: each is the vector of one characteristic
     // amplitude of gkyl_maxwell_frame_char_amp, and they add up to the vector
     double parts[64], speeds[8], q1[8] = {0.0}, w_ref[8];
-    maxwell->char_parts_func(maxwell, q_local, q_local, parts, speeds);
+    maxwell->char_parts_func(maxwell, ctest_wv_geom, ctest_wv_dir, q_local, q_local, parts, speeds);
     gkyl_maxwell_frame_char_amp(c, q_local, w_ref);
     for (int p = 0; p < 8; ++p) {
       double amp[8] = {0.0}, part_ref[8];
@@ -127,13 +128,14 @@ test_maxwell_waves_ho()
     }
 
     gkyl_wv_eqn_waves(
-      maxwell, GKYL_WV_HIGH_ORDER_FLUX, delta, ql_local, qr_local, 1.0, 1.0, waves_local, speeds
+      maxwell, ctest_wv_geom, ctest_wv_dir, GKYL_WV_HIGH_ORDER_FLUX, delta, ql_local, qr_local, 1.0,
+      1.0, waves_local, speeds
     );
 
     double apdq_local[8], amdq_local[8];
     gkyl_wv_eqn_qfluct(
-      maxwell, GKYL_WV_HIGH_ORDER_FLUX, ql_local, qr_local, 1.0, 1.0, waves_local, speeds,
-      amdq_local, apdq_local
+      maxwell, ctest_wv_geom, ctest_wv_dir, GKYL_WV_HIGH_ORDER_FLUX, ql_local, qr_local, 1.0, 1.0,
+      waves_local, speeds, amdq_local, apdq_local
     );
 
     // rotate waves back to global frame
@@ -179,9 +181,9 @@ test_maxwell_absorb_bc_ho()
   for (int edge = 0; edge < 2; ++edge) {
     double s = edge == 0 ? -1.0 : 1.0; // Outward direction.
     if (edge == 0) {
-      gkyl_wv_maxwell_absorb_lower_bc(maxwell, 0.0, 8, skin, ghost, 0);
+      gkyl_wv_maxwell_absorb_lower_bc(maxwell, ctest_wv_geom, ctest_wv_dir, 0.0, 8, skin, ghost, 0);
     } else {
-      gkyl_wv_maxwell_absorb_upper_bc(maxwell, 0.0, 8, skin, ghost, 0);
+      gkyl_wv_maxwell_absorb_upper_bc(maxwell, ctest_wv_geom, ctest_wv_dir, 0.0, 8, skin, ghost, 0);
     }
 
     // Outgoing characteristics are those of the skin cell, incoming ones vanish.
@@ -206,9 +208,13 @@ test_maxwell_absorb_bc_ho()
     double wave[8] = {0.3, 0.5, -0.7, 0.4 * s / c, 0.7 * s / c, 0.5 * s / c, 0.3 * s / c, 0.4};
     double wave_ghost[8];
     if (edge == 0) {
-      gkyl_wv_maxwell_absorb_lower_bc(maxwell, 0.0, 8, wave, wave_ghost, 0);
+      gkyl_wv_maxwell_absorb_lower_bc(
+        maxwell, ctest_wv_geom, ctest_wv_dir, 0.0, 8, wave, wave_ghost, 0
+      );
     } else {
-      gkyl_wv_maxwell_absorb_upper_bc(maxwell, 0.0, 8, wave, wave_ghost, 0);
+      gkyl_wv_maxwell_absorb_upper_bc(
+        maxwell, ctest_wv_geom, ctest_wv_dir, 0.0, 8, wave, wave_ghost, 0
+      );
     }
     for (int k = 0; k < 8; ++k) {
       TEST_CHECK(gkyl_compare(wave_ghost[k], wave[k], 1e-15 * fabs(wave[k])));

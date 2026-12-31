@@ -34,8 +34,8 @@ rtheta_map(double t, const double *xc, double *xp, void *ctx)
 
 static void
 bc_copy(
-  const struct gkyl_wv_eqn *eqn, double t, int nc, const double *skin, double *restrict ghost,
-  void *ctx
+  const struct gkyl_wv_eqn *eqn, const struct gkyl_wave_cell_geom *geom, int dir, double t, int nc,
+  const double *skin, double *restrict ghost, void *ctx
 )
 {
   for (int c = 0; c < nc; ++c) {

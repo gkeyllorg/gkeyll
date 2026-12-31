@@ -73,8 +73,9 @@ sr_mhd_wave_solver(
 
 GKYL_CU_DH static double
 sr_mhd_wave_hlld_l(
-  const struct gkyl_wv_eqn *eqn, enum gkyl_wv_flux_type type, const double *delta, const double *ql,
-  const double *qr, double phil, double phir, double *waves, double *s
+  const struct gkyl_wv_eqn *eqn, const struct gkyl_wave_cell_geom *geom, int dir,
+  enum gkyl_wv_flux_type type, const double *delta, const double *ql, const double *qr, double phil,
+  double phir, double *waves, double *s
 )
 {
   return sr_mhd_wave_solver(eqn, gkyl_sr_mhd_frame_waves_hlld, type, ql, qr, waves, s);
@@ -82,8 +83,9 @@ sr_mhd_wave_hlld_l(
 
 GKYL_CU_DH static double
 sr_mhd_wave_hll_l(
-  const struct gkyl_wv_eqn *eqn, enum gkyl_wv_flux_type type, const double *delta, const double *ql,
-  const double *qr, double phil, double phir, double *waves, double *s
+  const struct gkyl_wv_eqn *eqn, const struct gkyl_wave_cell_geom *geom, int dir,
+  enum gkyl_wv_flux_type type, const double *delta, const double *ql, const double *qr, double phil,
+  double phir, double *waves, double *s
 )
 {
   return sr_mhd_wave_solver(eqn, gkyl_sr_mhd_frame_waves_hll, type, ql, qr, waves, s);
@@ -91,8 +93,9 @@ sr_mhd_wave_hll_l(
 
 GKYL_CU_DH static double
 sr_mhd_wave_lax_l(
-  const struct gkyl_wv_eqn *eqn, enum gkyl_wv_flux_type type, const double *delta, const double *ql,
-  const double *qr, double phil, double phir, double *waves, double *s
+  const struct gkyl_wv_eqn *eqn, const struct gkyl_wave_cell_geom *geom, int dir,
+  enum gkyl_wv_flux_type type, const double *delta, const double *ql, const double *qr, double phil,
+  double phir, double *waves, double *s
 )
 {
   return sr_mhd_wave_solver(eqn, gkyl_sr_mhd_frame_waves_lax, type, ql, qr, waves, s);
@@ -102,8 +105,9 @@ sr_mhd_wave_lax_l(
 // first-order flux).
 GKYL_CU_DH static void
 sr_mhd_qfluct_l(
-  const struct gkyl_wv_eqn *eqn, enum gkyl_wv_flux_type type, const double *ql, const double *qr,
-  double phil, double phir, const double *waves, const double *s, double *amdq, double *apdq
+  const struct gkyl_wv_eqn *eqn, const struct gkyl_wave_cell_geom *geom, int dir,
+  enum gkyl_wv_flux_type type, const double *ql, const double *qr, double phil, double phir,
+  const double *waves, const double *s, double *amdq, double *apdq
 )
 {
   int num_waves = type == GKYL_WV_LOW_ORDER_FLUX ? 2 : eqn->num_waves;
@@ -112,7 +116,8 @@ sr_mhd_qfluct_l(
 
 GKYL_CU_DH static double
 sr_mhd_flux_jump(
-  const struct gkyl_wv_eqn *eqn, const double *ql, const double *qr, double *flux_jump
+  const struct gkyl_wv_eqn *eqn, const struct gkyl_wave_cell_geom *geom, int dir, const double *ql,
+  const double *qr, double *flux_jump
 )
 {
   const struct wv_sr_mhd *sr = container_of(eqn, struct wv_sr_mhd, eqn);
@@ -147,7 +152,9 @@ sr_mhd_face_flux(
 
 // Admissible: D > 0 and a recovery without correction (a NaN fails).
 GKYL_CU_DH static bool
-sr_mhd_check_inv(const struct gkyl_wv_eqn *eqn, const double *q)
+sr_mhd_check_inv(
+  const struct gkyl_wv_eqn *eqn, const struct gkyl_wave_cell_geom *geom, int dir, const double *q
+)
 {
   const struct wv_sr_mhd *sr = container_of(eqn, struct wv_sr_mhd, eqn);
   if (!(q[0] > 0.0)) {
@@ -160,7 +167,9 @@ sr_mhd_check_inv(const struct gkyl_wv_eqn *eqn, const double *q)
 
 // Bound of the largest speed in any direction (gkyl_sr_mhd_frame_speed_bound), and c_h with GLM.
 GKYL_CU_DH static double
-sr_mhd_max_speed(const struct gkyl_wv_eqn *eqn, const double *q)
+sr_mhd_max_speed(
+  const struct gkyl_wv_eqn *eqn, const struct gkyl_wave_cell_geom *geom, int dir, const double *q
+)
 {
   const struct wv_sr_mhd *sr = container_of(eqn, struct wv_sr_mhd, eqn);
   struct gkyl_sr_mhd_prim p;
@@ -221,7 +230,8 @@ sr_mhd_riem_to_cons(
 // without the characteristic fields (gkyl_sr_mhd_frame_flux_jac_vec).
 GKYL_CU_DH static inline void
 sr_mhd_flux_jac_vec(
-  const struct gkyl_wv_eqn *eqn, const double *qlocal, const double *vlocal, double *out
+  const struct gkyl_wv_eqn *eqn, const struct gkyl_wave_cell_geom *geom, int dir,
+  const double *qlocal, const double *vlocal, double *out
 )
 {
   const struct wv_sr_mhd *sr = container_of(eqn, struct wv_sr_mhd, eqn);
@@ -247,8 +257,8 @@ sr_mhd_riem_speeds(const struct gkyl_wv_eqn *eqn, const double *qlocal, double *
 // normal field change sign.
 GKYL_CU_DH static void
 sr_mhd_wall(
-  const struct gkyl_wv_eqn *eqn, double t, int nc, const double *skin, double *GKYL_RESTRICT ghost,
-  void *ctx
+  const struct gkyl_wv_eqn *eqn, const struct gkyl_wave_cell_geom *geom, int dir, double t, int nc,
+  const double *skin, double *GKYL_RESTRICT ghost, void *ctx
 )
 {
   for (int i = 0; i < 9; ++i) {
@@ -261,8 +271,8 @@ sr_mhd_wall(
 // Perfectly conducting no-slip wall: the momentum and the normal field change sign.
 GKYL_CU_DH static void
 sr_mhd_no_slip(
-  const struct gkyl_wv_eqn *eqn, double t, int nc, const double *skin, double *GKYL_RESTRICT ghost,
-  void *ctx
+  const struct gkyl_wv_eqn *eqn, const struct gkyl_wave_cell_geom *geom, int dir, double t, int nc,
+  const double *skin, double *GKYL_RESTRICT ghost, void *ctx
 )
 {
   for (int i = 0; i < 9; ++i) {
@@ -338,7 +348,6 @@ wv_sr_mhd_set_funcs(struct wv_sr_mhd *sr)
   sr->eqn.cons_to_diag = sr_mhd_cons_to_diag;
   sr->eqn.source_func = sr_mhd_source;
   sr->eqn.source_step_func = sr_mhd_source_step;
-  sr->eqn.set_face_geom_func = 0;
   sr->eqn.flux_func = sr_mhd_face_flux;
   sr->eqn.joint_limiter_func = 0;
   sr->eqn.limiter_weights_func = 0;

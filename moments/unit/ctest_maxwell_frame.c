@@ -14,6 +14,7 @@
 #include <gkyl_wv_eqn.h>
 #include <gkyl_wv_maxwell.h>
 #include <gkyl_wv_maxwell_priv.h>
+#include "ctest_wv_face.h"
 
 static const double sample_points[][3] = {{1.3, 0.4, 0.7},  {-0.9, 1.1, -0.3}, {0.8, 0.0, 0.0},
                                           {0.2, -0.7, 1.5}, {-1.6, -0.5, 0.4}, {0.45, 0.35, 0.3}};
@@ -411,10 +412,12 @@ check_flat(double c, double e_fact, double b_fact)
       gkyl_maxwell_flux(c, e_fact, b_fact, qr_loc, fr);
       double waves[6 * 8], speeds[6], amdq[8], apdq[8];
       gkyl_wv_eqn_waves(
-        maxwell, GKYL_WV_HIGH_ORDER_FLUX, dq, ql_loc, qr_loc, 1.0, 1.0, waves, speeds
+        maxwell, ctest_wv_geom, ctest_wv_dir, GKYL_WV_HIGH_ORDER_FLUX, dq, ql_loc, qr_loc, 1.0, 1.0,
+        waves, speeds
       );
       gkyl_wv_eqn_qfluct(
-        maxwell, GKYL_WV_HIGH_ORDER_FLUX, ql_loc, qr_loc, 1.0, 1.0, waves, speeds, amdq, apdq
+        maxwell, ctest_wv_geom, ctest_wv_dir, GKYL_WV_HIGH_ORDER_FLUX, ql_loc, qr_loc, 1.0, 1.0,
+        waves, speeds, amdq, apdq
       );
 
       for (int it = 0; it < 3; ++it) {

@@ -70,8 +70,9 @@ struct gkyl_wave_prop {
   struct gkyl_wave_geom *geom; // geometry object
   struct gkyl_comm *comm; // communcator
 
-  // Gives the equation the geometry of a face (does nothing for equations that do not take it).
-  wv_set_face_geom_t set_face_geom;
+  // Number of faces of a cell along the sweep in whose frames its state is checked: both where the
+  // geometry of the faces varies across the cells, the lower one otherwise.
+  int num_admissible_faces;
   // Flux of the state of each cell through its own two faces, and the correction of the update of
   // the cell by it (they do nothing for equations without a flux function).
   wave_prop_geom_flux_t calc_geom_flux;
@@ -132,13 +133,6 @@ struct gkyl_wave_prop {
 };
 
 static void
-wave_prop_set_face_geom_none(
-  const struct gkyl_wv_eqn *eqn, const struct gkyl_wave_cell_geom *geom, int dir
-)
-{
-}
-
-static void
 wave_prop_geom_flux_none(
   struct gkyl_wave_prop *wv, int dir, const int *idx, const struct gkyl_range *update_range,
   const struct gkyl_range *cell_slice, int lower, int upper, const struct gkyl_array *phi,
@@ -173,7 +167,6 @@ wave_prop_face_flux(
   int meqn = eqn->num_equations;
   double qlocal[meqn], flocal[meqn];
 
-  wv->set_face_geom(eqn, cg, dir);
   gkyl_wv_eqn_rotate_to_local(eqn, cg->tau1[dir], cg->tau2[dir], cg->norm[dir], q, qlocal);
   eqn->flux_func(eqn, cg, dir, qlocal, flocal);
   gkyl_wv_eqn_rotate_to_global(eqn, cg->tau1[dir], cg->tau2[dir], cg->norm[dir], flocal, flux);
@@ -525,7 +518,7 @@ wave_prop_face_jac_vec(
   double lenr = cg->lenr[dir], shift = cg->shift[dir][0];
 
   gkyl_wv_eqn_rotate_to_local(eqn, tau1, tau2, norm, vec, vlocal);
-  wv->flux_jac_vec(eqn, qlocal, vlocal, outlocal);
+  wv->flux_jac_vec(eqn, cg, dir, qlocal, vlocal, outlocal);
   for (int m = 0; m < meqn; ++m) {
     outlocal[m] = lenr * outlocal[m] - shift * vlocal[m];
   }
@@ -545,7 +538,6 @@ wave_prop_face_mean_state(
   double ql_local[meqn], qr_local[meqn];
   const double *tau1 = cg->tau1[dir], *tau2 = cg->tau2[dir], *norm = cg->norm[dir];
 
-  wv->set_face_geom(eqn, cg, dir);
   gkyl_wv_eqn_rotate_to_local(eqn, tau1, tau2, norm, ql, ql_local);
   gkyl_wv_eqn_rotate_to_local(eqn, tau1, tau2, norm, qr, qr_local);
   for (int m = 0; m < meqn; ++m) {
@@ -717,7 +709,7 @@ wave_prop_geom_face_corr_flux(
         vec[m] = 0.5 * (gfl[m] + gfr[m]);
       }
       gkyl_wv_eqn_rotate_to_local(eqn, tau1, tau2, norm, vec, vec_local);
-      eqn->char_parts_func(eqn, qavg, vec_local, parts_local, speeds);
+      eqn->char_parts_func(eqn, cg, dir, qavg, vec_local, parts_local, speeds);
       for (int p = 0; p < meqn; ++p) {
         gkyl_wv_eqn_rotate_to_global(
           eqn, tau1, tau2, norm, &parts_local[p * meqn], &parts[p * meqn]
@@ -774,14 +766,10 @@ gkyl_wave_prop_new(const struct gkyl_wave_prop_inp *winp)
   up->limiter = winp->limiter == 0 ? GKYL_MONOTONIZED_CENTERED : winp->limiter;
   up->cfl = winp->cfl;
   up->equation = gkyl_wv_eqn_acquire(winp->equation);
-  // An equation that takes the geometry of the face must also give its flux.
-  assert(!winp->equation->set_face_geom_func || winp->equation->flux_func);
-  up->set_face_geom = winp->equation->set_face_geom_func ? winp->equation->set_face_geom_func :
-                                                           wave_prop_set_face_geom_none;
+  up->num_admissible_faces = winp->is_geom_varying ? 2 : 1;
   // The flux of the state of a cell through its own faces enters where the geometry of the faces
-  // can vary: for an equation that takes the geometry of the face, and on a geometry that varies.
-  bool has_geom_flux = winp->equation->flux_func &&
-                       (winp->equation->set_face_geom_func || winp->is_geom_varying);
+  // varies.
+  bool has_geom_flux = winp->equation->flux_func && winp->is_geom_varying;
   up->calc_geom_flux = has_geom_flux ? wave_prop_geom_flux : wave_prop_geom_flux_none;
   up->geom_flux_update = has_geom_flux ? wave_prop_geom_flux_update :
                                          wave_prop_geom_flux_update_none;
@@ -920,7 +908,6 @@ wave_prop_solve_face(
   const double *phil = gkyl_array_cfetch(phi, lidx), *phir = gkyl_array_cfetch(phi, ridx);
   const double *tau1 = cg->tau1[dir], *tau2 = cg->tau2[dir], *norm = cg->norm[dir];
 
-  wv->set_face_geom(wv->equation, cg, dir);
   gkyl_wv_eqn_rotate_to_local(
     wv->equation, tau1, tau2, norm, gkyl_array_cfetch(qin, lidx), ql_local
   );
@@ -931,7 +918,7 @@ wave_prop_solve_face(
   if (wv->split_type == GKYL_WAVE_QWAVE) {
     calc_jump(meqn, ql_local, qr_local, delta);
   } else {
-    gkyl_wv_eqn_flux_jump(wv->equation, ql_local, qr_local, delta);
+    gkyl_wv_eqn_flux_jump(wv->equation, cg, dir, ql_local, qr_local, delta);
   }
 
   // The low-order flux may have two waves only (the contract of GKYL_WV_LOW_ORDER_FLUX): the
@@ -945,7 +932,7 @@ wave_prop_solve_face(
     }
   }
   double max_speed = gkyl_wv_eqn_waves(
-    wv->equation, ftype, delta, ql_local, qr_local, phil[0], phir[0], waves_local, s
+    wv->equation, cg, dir, ftype, delta, ql_local, qr_local, phil[0], phir[0], waves_local, s
   );
 
   // Speeds through the face: rescaled by the face area (and the lapse of a spacetime), and shifted
@@ -958,13 +945,13 @@ wave_prop_solve_face(
   // compute fluctuations in local coordinates
   if (wv->split_type == GKYL_WAVE_QWAVE) {
     gkyl_wv_eqn_qfluct(
-      wv->equation, ftype, ql_local, qr_local, phil[0], phir[0], waves_local, s, amdq_local,
-      apdq_local
+      wv->equation, cg, dir, ftype, ql_local, qr_local, phil[0], phir[0], waves_local, s,
+      amdq_local, apdq_local
     );
   } else {
     gkyl_wv_eqn_ffluct(
-      wv->equation, ftype, ql_local, qr_local, phil[0], phir[0], waves_local, s, amdq_local,
-      apdq_local
+      wv->equation, cg, dir, ftype, ql_local, qr_local, phil[0], phir[0], waves_local, s,
+      amdq_local, apdq_local
     );
   }
 
@@ -980,20 +967,21 @@ wave_prop_solve_face(
   return max_speed;
 }
 
-// Whether the state of the cell idx is in the invariant domain. An equation that takes the geometry
-// of the face checks the state in the frames of both faces of the cell, whose fluxes its update
-// takes (one face alone would make the check differ between mirror-image cells).
+// Whether the state of the cell idx is in the invariant domain. Where the geometry of the faces
+// varies the state is checked in the frames of both faces of the cell along the sweep, whose
+// fluxes its update takes (for an equation that reads the face, one face alone would make the
+// check differ between mirror-image cells).
 static bool
 wave_prop_is_admissible(const gkyl_wave_prop *wv, int dir, const int *idx, const double *q)
 {
-  wv->set_face_geom(wv->equation, gkyl_wave_geom_get(wv->geom, idx), dir);
-  bool is_admissible = gkyl_wv_eqn_check_inv(wv->equation, q);
-  if (is_admissible && wv->set_face_geom != wave_prop_set_face_geom_none) {
-    int idx_up[GKYL_MAX_DIM];
-    gkyl_copy_int_arr(wv->ndim, idx, idx_up);
-    idx_up[dir] += 1; // cell that owns the upper face
-    wv->set_face_geom(wv->equation, gkyl_wave_geom_get(wv->geom, idx_up), dir);
-    is_admissible = gkyl_wv_eqn_check_inv(wv->equation, q);
+  int idx_face[GKYL_MAX_DIM];
+  gkyl_copy_int_arr(wv->ndim, idx, idx_face);
+  bool is_admissible = true;
+  for (int k = 0; k < wv->num_admissible_faces; ++k) {
+    idx_face[dir] = idx[dir] + k; // the cell, then the cell that owns the upper face
+    is_admissible =
+      is_admissible &&
+      gkyl_wv_eqn_check_inv(wv->equation, gkyl_wave_geom_get(wv->geom, idx_face), dir, q);
   }
   return is_admissible;
 }
@@ -1409,8 +1397,8 @@ gkyl_wave_prop_max_dt(
       double dx = wv->grid.dx[dir];
 
       const double *q = gkyl_array_cfetch(qin, gkyl_range_idx(update_range, iter.idx));
-      wv->set_face_geom(wv->equation, gkyl_wave_geom_get(wv->geom, iter.idx), dir);
-      double maxs = gkyl_wv_eqn_max_speed(wv->equation, q);
+      double maxs =
+        gkyl_wv_eqn_max_speed(wv->equation, gkyl_wave_geom_get(wv->geom, iter.idx), dir, q);
       max_dt = fmin(max_dt, wv->cfl * dx / maxs);
     }
   }

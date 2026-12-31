@@ -44,7 +44,6 @@ gkyl_wv_maxwell_cu_dev_new(double c, double e_fact, double b_fact)
 
   maxwell->eqn.flags = 0;
   GKYL_SET_CU_ALLOC(maxwell->eqn.flags);
-  maxwell->eqn.set_face_geom_func = 0;
   maxwell->eqn.flux_func = maxwell_face_flux;
   maxwell->eqn.joint_limiter_func = 0;
   maxwell->eqn.limiter_weights_func = 0;

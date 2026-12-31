@@ -80,7 +80,6 @@ gkyl_wv_sr_ultra_rel_euler_inew(const struct gkyl_wv_sr_ultra_rel_euler_inp *inp
 
   sr_ultra_rel_euler->eqn.flags = 0;
   GKYL_CLEAR_CU_ALLOC(sr_ultra_rel_euler->eqn.flags);
-  sr_ultra_rel_euler->eqn.set_face_geom_func = 0;
   sr_ultra_rel_euler->eqn.flux_func = sr_ultra_rel_euler_face_flux;
   sr_ultra_rel_euler->eqn.joint_limiter_func = 0;
   sr_ultra_rel_euler->eqn.limiter_weights_func = 0;

@@ -6,6 +6,7 @@
 #include "ctest_wv_char_speeds.h"
 #include <gkyl_gr_minkowski.h>
 #include <gkyl_gr_blackhole.h>
+#include "ctest_wv_face.h"
 
 void
 test_gr_twofluid_basic_minkowski_ho()
@@ -1427,14 +1428,14 @@ test_gr_twofluid_waves_minkowski_ho()
         }
 
         gkyl_wv_eqn_waves(
-          gr_twofluid, GKYL_WV_LOW_ORDER_FLUX, delta, ql_local, qr_local, 1.0, 1.0, waves_local,
-          speeds
+          gr_twofluid, ctest_wv_geom, ctest_wv_dir, GKYL_WV_LOW_ORDER_FLUX, delta, ql_local,
+          qr_local, 1.0, 1.0, waves_local, speeds
         );
 
         double apdq_local[84], amdq_local[84];
         gkyl_wv_eqn_qfluct(
-          gr_twofluid, GKYL_WV_LOW_ORDER_FLUX, ql_local, qr_local, 1.0, 1.0, waves_local, speeds,
-          amdq_local, apdq_local
+          gr_twofluid, ctest_wv_geom, ctest_wv_dir, GKYL_WV_LOW_ORDER_FLUX, ql_local, qr_local, 1.0,
+          1.0, waves_local, speeds, amdq_local, apdq_local
         );
 
         for (int i = 0; i < 3; i++) {
@@ -1857,14 +1858,14 @@ test_gr_twofluid_waves_schwarzschild_ho()
           }
 
           gkyl_wv_eqn_waves(
-            gr_twofluid, GKYL_WV_LOW_ORDER_FLUX, delta, ql_local, qr_local, 1.0, 1.0, waves_local,
-            speeds
+            gr_twofluid, ctest_wv_geom, ctest_wv_dir, GKYL_WV_LOW_ORDER_FLUX, delta, ql_local,
+            qr_local, 1.0, 1.0, waves_local, speeds
           );
 
           double apdq_local[84], amdq_local[84];
           gkyl_wv_eqn_qfluct(
-            gr_twofluid, GKYL_WV_LOW_ORDER_FLUX, ql_local, qr_local, 1.0, 1.0, waves_local, speeds,
-            amdq_local, apdq_local
+            gr_twofluid, ctest_wv_geom, ctest_wv_dir, GKYL_WV_LOW_ORDER_FLUX, ql_local, qr_local,
+            1.0, 1.0, waves_local, speeds, amdq_local, apdq_local
           );
 
           for (int i = 0; i < 3; i++) {
@@ -2288,14 +2289,14 @@ test_gr_twofluid_waves_kerr_ho()
           }
 
           gkyl_wv_eqn_waves(
-            gr_twofluid, GKYL_WV_LOW_ORDER_FLUX, delta, ql_local, qr_local, 1.0, 1.0, waves_local,
-            speeds
+            gr_twofluid, ctest_wv_geom, ctest_wv_dir, GKYL_WV_LOW_ORDER_FLUX, delta, ql_local,
+            qr_local, 1.0, 1.0, waves_local, speeds
           );
 
           double apdq_local[84], amdq_local[84];
           gkyl_wv_eqn_qfluct(
-            gr_twofluid, GKYL_WV_LOW_ORDER_FLUX, ql_local, qr_local, 1.0, 1.0, waves_local, speeds,
-            amdq_local, apdq_local
+            gr_twofluid, ctest_wv_geom, ctest_wv_dir, GKYL_WV_LOW_ORDER_FLUX, ql_local, qr_local,
+            1.0, 1.0, waves_local, speeds, amdq_local, apdq_local
           );
 
           for (int i = 0; i < 3; i++) {

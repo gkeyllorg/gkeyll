@@ -3,6 +3,7 @@
 #include <gkyl_wv_eqn.h>
 #include <gkyl_wv_euler.h>
 #include <gkyl_wv_euler_priv.h>
+#include "ctest_wv_face.h"
 
 // Conserved state q = {rho, rho*u, rho*v, rho*w, E} from primitives, where
 // E = p/(gamma-1) + 0.5*rho*|v|^2.
@@ -72,7 +73,9 @@ test_euler_extra_max_speed()
   double expected = fabs(u) + cs;
 
   struct gkyl_wv_eqn *eqn = gkyl_wv_euler_new(gas_gamma, false);
-  TEST_CHECK(gkyl_compare(gkyl_wv_eqn_max_speed(eqn, q), expected, 1e-13));
+  TEST_CHECK(
+    gkyl_compare(gkyl_wv_eqn_max_speed(eqn, ctest_wv_geom, ctest_wv_dir, q), expected, 1e-13)
+  );
   TEST_CHECK(gkyl_compare(gkyl_euler_max_abs_speed(gas_gamma, q), expected, 1e-13));
   gkyl_wv_eqn_release(eqn);
 }
@@ -180,7 +183,7 @@ test_euler_extra_flux_jump()
   struct gkyl_wv_eqn *eqn = gkyl_wv_euler_new(gas_gamma, false);
 
   double fjump[5];
-  gkyl_wv_eqn_flux_jump(eqn, ql, qr, fjump);
+  gkyl_wv_eqn_flux_jump(eqn, ctest_wv_geom, ctest_wv_dir, ql, qr, fjump);
 
   double fl[5], fr[5];
   gkyl_euler_frame_flux(gas_gamma, ql, fl);
@@ -201,12 +204,12 @@ test_euler_extra_check_inv()
 
   double qgood[5];
   calcq(gas_gamma, 1.0, 0.1, 0.0, 0.0, 1.0, qgood);
-  TEST_CHECK(gkyl_wv_eqn_check_inv(eqn, qgood) == true);
+  TEST_CHECK(gkyl_wv_eqn_check_inv(eqn, ctest_wv_geom, ctest_wv_dir, qgood) == true);
 
   // Energy too small for the kinetic part -> negative pressure -> invalid.
   double qbad[5] = {1.0, 5.0, 0.0, 0.0, 0.1};
   TEST_CHECK(gkyl_euler_frame_pressure(gas_gamma, qbad) < 0.0);
-  TEST_CHECK(gkyl_wv_eqn_check_inv(eqn, qbad) == false);
+  TEST_CHECK(gkyl_wv_eqn_check_inv(eqn, ctest_wv_geom, ctest_wv_dir, qbad) == false);
 
   gkyl_wv_eqn_release(eqn);
 }
@@ -229,8 +232,10 @@ test_euler_extra_wave_sum()
   }
 
   double waves[3 * 5], speeds[3];
-  double maxs =
-    gkyl_wv_eqn_waves(eqn, GKYL_WV_HIGH_ORDER_FLUX, delta, ql, qr, 0.0, 0.0, waves, speeds);
+  double maxs = gkyl_wv_eqn_waves(
+    eqn, ctest_wv_geom, ctest_wv_dir, GKYL_WV_HIGH_ORDER_FLUX, delta, ql, qr, 0.0, 0.0, waves,
+    speeds
+  );
   TEST_CHECK(maxs > 0.0);
 
   for (int i = 0; i < 5; ++i) {
@@ -266,13 +271,18 @@ test_euler_extra_waves_conservation_lax()
   }
 
   double waves[2 * 5], speeds[2];
-  gkyl_wv_eqn_waves(eqn, GKYL_WV_LOW_ORDER_FLUX, delta, ql, qr, 0.0, 0.0, waves, speeds);
+  gkyl_wv_eqn_waves(
+    eqn, ctest_wv_geom, ctest_wv_dir, GKYL_WV_LOW_ORDER_FLUX, delta, ql, qr, 0.0, 0.0, waves, speeds
+  );
 
   double amdq[5], apdq[5];
-  gkyl_wv_eqn_qfluct(eqn, GKYL_WV_LOW_ORDER_FLUX, ql, qr, 0.0, 0.0, waves, speeds, amdq, apdq);
+  gkyl_wv_eqn_qfluct(
+    eqn, ctest_wv_geom, ctest_wv_dir, GKYL_WV_LOW_ORDER_FLUX, ql, qr, 0.0, 0.0, waves, speeds, amdq,
+    apdq
+  );
 
   double fjump[5];
-  gkyl_wv_eqn_flux_jump(eqn, ql, qr, fjump);
+  gkyl_wv_eqn_flux_jump(eqn, ctest_wv_geom, ctest_wv_dir, ql, qr, fjump);
   for (int i = 0; i < 5; ++i) {
     TEST_CHECK(gkyl_compare(amdq[i] + apdq[i], fjump[i], 1e-12));
   }

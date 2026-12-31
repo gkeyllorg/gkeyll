@@ -7,6 +7,7 @@
 #include <gkyl_wv_sr_mhd.h>
 #include <gkyl_wv_sr_mhd_priv.h>
 #include "ctest_wv_char_speeds.h"
+#include "ctest_wv_face.h"
 
 // Constructor: sizes, function pointers and accessors for every solver and divergence scheme; the
 // MHD family accessors serve the SR object.
@@ -33,7 +34,7 @@ test_ctor(void)
       TEST_CHECK(eqn->waves_func && eqn->qfluct_func && eqn->flux_jump && eqn->check_inv_func);
       TEST_CHECK(eqn->max_speed_func && eqn->rotate_to_local_func && eqn->rotate_to_global_func);
       TEST_CHECK(eqn->wall_bc_func && eqn->no_slip_bc_func && eqn->cons_to_diag);
-      TEST_CHECK(eqn->set_face_geom_func == 0 && eqn->flux_func != 0);
+      TEST_CHECK(eqn->flux_func != 0);
       TEST_CHECK(!gkyl_wv_eqn_is_cu_dev(eqn));
       TEST_CHECK(gkyl_wv_sr_mhd_eos_type(eqn) == WV_SR_EULER_EOS_IDEAL);
       TEST_CHECK(gkyl_wv_sr_mhd_gas_gamma(eqn) == 4.0 / 3.0);
@@ -86,8 +87,13 @@ test_waves(void)
 
   double waves[63], s[7], amdq[9], apdq[9];
   double waves_ref[63], s_ref[7], amdq_ref[9], apdq_ref[9];
-  double smax = gkyl_wv_eqn_waves(eqn, GKYL_WV_HIGH_ORDER_FLUX, delta, ql, qr, 1.0, 1.0, waves, s);
-  gkyl_wv_eqn_qfluct(eqn, GKYL_WV_HIGH_ORDER_FLUX, ql, qr, 1.0, 1.0, waves, s, amdq, apdq);
+  double smax = gkyl_wv_eqn_waves(
+    eqn, ctest_wv_geom, ctest_wv_dir, GKYL_WV_HIGH_ORDER_FLUX, delta, ql, qr, 1.0, 1.0, waves, s
+  );
+  gkyl_wv_eqn_qfluct(
+    eqn, ctest_wv_geom, ctest_wv_dir, GKYL_WV_HIGH_ORDER_FLUX, ql, qr, 1.0, 1.0, waves, s, amdq,
+    apdq
+  );
   double smax_ref = gkyl_sr_mhd_frame_waves_func(WV_SR_MHD_RP_HLLD)(
     GKYL_MHD_DIVB_GLM, &eos, ch, ql, qr, waves_ref, s_ref
   );
@@ -117,9 +123,12 @@ test_waves(void)
   for (int i = 0; i < 7; ++i) {
     s[i] = 7.0;
   }
-  double smax_low =
-    gkyl_wv_eqn_waves(eqn, GKYL_WV_LOW_ORDER_FLUX, delta, ql, qr, 1.0, 1.0, waves, s);
-  gkyl_wv_eqn_qfluct(eqn, GKYL_WV_LOW_ORDER_FLUX, ql, qr, 1.0, 1.0, waves, s, amdq, apdq);
+  double smax_low = gkyl_wv_eqn_waves(
+    eqn, ctest_wv_geom, ctest_wv_dir, GKYL_WV_LOW_ORDER_FLUX, delta, ql, qr, 1.0, 1.0, waves, s
+  );
+  gkyl_wv_eqn_qfluct(
+    eqn, ctest_wv_geom, ctest_wv_dir, GKYL_WV_LOW_ORDER_FLUX, ql, qr, 1.0, 1.0, waves, s, amdq, apdq
+  );
   struct gkyl_sr_mhd_prim pl, pr;
   gkyl_sr_mhd_frame_prim(&eos, ql, &pl);
   gkyl_sr_mhd_frame_prim(&eos, qr, &pr);
@@ -139,7 +148,7 @@ test_waves(void)
     TEST_CHECK(s[i] == 7.0);
   }
   double fj[9];
-  gkyl_wv_eqn_flux_jump(eqn, ql, qr, fj);
+  gkyl_wv_eqn_flux_jump(eqn, ctest_wv_geom, ctest_wv_dir, ql, qr, fj);
   for (int i = 0; i < 9; ++i) {
     double sc = fmax(1.0, fabs(fj[i]) + fabs(delta[i]));
     TEST_CHECK(fabs(waves[i] + waves[9 + i] - delta[i]) < 1e-14 * fmax(1.0, fabs(delta[i])));
@@ -166,25 +175,25 @@ test_state_funcs(void)
   }
   TEST_CHECK(q[5] == B[0] && q[6] == B[1] && q[7] == B[2] && q[8] == 0.1);
 
-  TEST_CHECK(gkyl_wv_eqn_check_inv(eqn, q));
+  TEST_CHECK(gkyl_wv_eqn_check_inv(eqn, ctest_wv_geom, ctest_wv_dir, q));
   double qbad[9];
   for (int i = 0; i < 9; ++i) {
     qbad[i] = q[i];
   }
   qbad[4] = 0.1 * q[4];
-  TEST_CHECK(!gkyl_wv_eqn_check_inv(eqn, qbad));
+  TEST_CHECK(!gkyl_wv_eqn_check_inv(eqn, ctest_wv_geom, ctest_wv_dir, qbad));
   TEST_CHECK(!gkyl_wv_sr_mhd_prim_vars(eqn, qbad, v));
   qbad[0] = NAN;
-  TEST_CHECK(!gkyl_wv_eqn_check_inv(eqn, qbad));
+  TEST_CHECK(!gkyl_wv_eqn_check_inv(eqn, ctest_wv_geom, ctest_wv_dir, qbad));
   qbad[0] = -1.0;
-  TEST_CHECK(!gkyl_wv_eqn_check_inv(eqn, qbad));
+  TEST_CHECK(!gkyl_wv_eqn_check_inv(eqn, ctest_wv_geom, ctest_wv_dir, qbad));
 
   double ghost[9];
-  eqn->wall_bc_func(eqn, 0.0, 9, q, ghost, 0);
+  eqn->wall_bc_func(eqn, ctest_wv_geom, ctest_wv_dir, 0.0, 9, q, ghost, 0);
   for (int i = 0; i < 9; ++i) {
     TEST_CHECK(ghost[i] == ((i == 1 || i == 5) ? -q[i] : q[i]));
   }
-  eqn->no_slip_bc_func(eqn, 0.0, 9, q, ghost, 0);
+  eqn->no_slip_bc_func(eqn, ctest_wv_geom, ctest_wv_dir, 0.0, 9, q, ghost, 0);
   for (int i = 0; i < 9; ++i) {
     TEST_CHECK(ghost[i] == ((i >= 1 && i <= 3) || i == 5 ? -q[i] : q[i]));
   }
@@ -198,7 +207,7 @@ test_state_funcs(void)
   // Rotations are inverse to each other, and the bound is at least the fast speeds along any
   // direction (and below the speed of light).
   struct sr_euler_eos eos = sr_euler_eos_init(WV_SR_EULER_EOS_SYNGE, 0.0, 3);
-  double smax = gkyl_wv_eqn_max_speed(eqn, q);
+  double smax = gkyl_wv_eqn_max_speed(eqn, ctest_wv_geom, ctest_wv_dir, q);
   TEST_CHECK(smax < 1.0);
   for (int k = 0; k < 20; ++k) {
     double th = 0.3 * k, ph = 0.7 * k;
@@ -356,14 +365,14 @@ test_flux_jac_vec_zeros(void)
 
     double q_aligned[9] = {1.2, 2.1, 0.0, 0.0, 2.5, 0.5, 0.0, 0.0, 0.05};
     double vec_aligned[9] = {0.3, -0.7, 0.0, 0.0, 0.9, 0.2, 0.0, 0.0, -0.4};
-    eqn->flux_jac_vec_func(eqn, q_aligned, vec_aligned, out);
+    eqn->flux_jac_vec_func(eqn, ctest_wv_geom, ctest_wv_dir, q_aligned, vec_aligned, out);
     TEST_CHECK(out[2] == 0.0 && out[3] == 0.0 && out[6] == 0.0 && out[7] == 0.0);
     TEST_MSG("case %d: transverse components %g %g %g %g", n, out[2], out[3], out[6], out[7]);
     TEST_CHECK(out[1] != 0.0 && out[4] != 0.0);
 
     double q_gas[9] = {1.2, 2.1, -0.6, 0.3, 2.5, 0.0, 0.0, 0.0, 0.0};
     double vec_gas[9] = {0.3, -0.7, 0.5, 0.2, 0.9, 0.0, 0.0, 0.0, 0.0};
-    eqn->flux_jac_vec_func(eqn, q_gas, vec_gas, out);
+    eqn->flux_jac_vec_func(eqn, ctest_wv_geom, ctest_wv_dir, q_gas, vec_gas, out);
     TEST_CHECK(out[5] == 0.0 && out[6] == 0.0 && out[7] == 0.0 && out[8] == 0.0);
     TEST_MSG("case %d: field components %g %g %g %g", n, out[5], out[6], out[7], out[8]);
     TEST_CHECK(out[2] != 0.0 && out[3] != 0.0);

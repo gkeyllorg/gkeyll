@@ -100,6 +100,8 @@ struct five_moment_copy_job_ctx {
 * Boundary condition function for applying wall boundary conditions for the coupled five-moment equations.
 *
 * @param eqn Base equation object.
+* @param geom Geometry record that holds the face.
+* @param dir Direction of the face.
 * @param t Current simulation time.
 * @param nc Number of boundary cells to which to apply wall boundary conditions.
 * @param skin Skin cells in boundary region (from which values are copied).
@@ -107,14 +109,16 @@ struct five_moment_copy_job_ctx {
 * @param ctx Context to pass to the function.
 */
 void five_moment_wall_bc(
-  const struct gkyl_wv_eqn *eqn, double t, int nc, const double *GKYL_RESTRICT skin,
-  double *GKYL_RESTRICT ghost, void *ctx
+  const struct gkyl_wv_eqn *eqn, const struct gkyl_wave_cell_geom *geom, int dir, double t, int nc,
+  const double *GKYL_RESTRICT skin, double *GKYL_RESTRICT ghost, void *ctx
 );
 
 /**
 * Boundary condition function for applying wall boundary conditions for the coupled ten-moment equations.
 *
 * @param eqn Base equation object.
+* @param geom Geometry record that holds the face.
+* @param dir Direction of the face.
 * @param t Current simulation time.
 * @param nc Number of boundary cells to which to apply wall boundary conditions.
 * @param skin Skin cells in boundary region (from which values are copied).
@@ -122,14 +126,16 @@ void five_moment_wall_bc(
 * @param ctx Context to pass to the function.
 */
 void ten_moment_wall_bc(
-  const struct gkyl_wv_eqn *eqn, double t, int nc, const double *GKYL_RESTRICT skin,
-  double *GKYL_RESTRICT ghost, void *ctx
+  const struct gkyl_wv_eqn *eqn, const struct gkyl_wave_cell_geom *geom, int dir, double t, int nc,
+  const double *GKYL_RESTRICT skin, double *GKYL_RESTRICT ghost, void *ctx
 );
 
 /**
 * Boundary condition function for applying wall boundary conditions for the Maxwell equations.
 *
 * @param eqn Base equation object.
+* @param geom Geometry record that holds the face.
+* @param dir Direction of the face.
 * @param t Current simulation time.
 * @param nc Number of boundary cells to which to apply wall boundary conditions.
 * @param skin Skin cells in boundary region (from which values are copied).
@@ -137,14 +143,16 @@ void ten_moment_wall_bc(
 * @param ctx Context to pass to the function.
 */
 void maxwell_wall_bc(
-  const struct gkyl_wv_eqn *eqn, double t, int nc, const double *GKYL_RESTRICT skin,
-  double *GKYL_RESTRICT ghost, void *ctx
+  const struct gkyl_wv_eqn *eqn, const struct gkyl_wave_cell_geom *geom, int dir, double t, int nc,
+  const double *GKYL_RESTRICT skin, double *GKYL_RESTRICT ghost, void *ctx
 );
 
 /**
 * Boundary condition function for applying copy boundary conditions for the coupled five-moment equations.
 *
 * @param eqn Base equation object.
+* @param geom Geometry record that holds the face.
+* @param dir Direction of the face.
 * @param t Current simulation time.
 * @param nc Number of boundary cells to which to apply copy boundary conditions.
 * @param skin Skin cells in boundary region (from which values are copied).
@@ -152,14 +160,16 @@ void maxwell_wall_bc(
 * @param ctx Context to pass to the function.
 */
 void five_moment_copy_bc(
-  const struct gkyl_wv_eqn *eqn, double t, int nc, const double *GKYL_RESTRICT skin,
-  double *GKYL_RESTRICT ghost, void *ctx
+  const struct gkyl_wv_eqn *eqn, const struct gkyl_wave_cell_geom *geom, int dir, double t, int nc,
+  const double *GKYL_RESTRICT skin, double *GKYL_RESTRICT ghost, void *ctx
 );
 
 /**
 * Boundary condition function for applying copy boundary conditions for the coupled ten-moment equations.
 *
 * @param eqn Base equation object.
+* @param geom Geometry record that holds the face.
+* @param dir Direction of the face.
 * @param t Current simulation time.
 * @param nc Number of boundary cells to which to apply copy boundary conditions.
 * @param skin Skin cells in boundary region (from which values are copied).
@@ -167,14 +177,16 @@ void five_moment_copy_bc(
 * @param ctx Context to pass to the function.
 */
 void ten_moment_copy_bc(
-  const struct gkyl_wv_eqn *eqn, double t, int nc, const double *GKYL_RESTRICT skin,
-  double *GKYL_RESTRICT ghost, void *ctx
+  const struct gkyl_wv_eqn *eqn, const struct gkyl_wave_cell_geom *geom, int dir, double t, int nc,
+  const double *GKYL_RESTRICT skin, double *GKYL_RESTRICT ghost, void *ctx
 );
 
 /**
 * Boundary condition function for applying copy boundary conditions for the Maxwell equations.
 *
 * @param eqn Base equation object.
+* @param geom Geometry record that holds the face.
+* @param dir Direction of the face.
 * @param t Current simulation time.
 * @param nc Number of boundary cells to which to apply tranmissive boundary conditions.
 * @param skin Skin cells in boundary region (from which values are copied).
@@ -182,8 +194,8 @@ void ten_moment_copy_bc(
 * @param ctx Context to pass to the function.
 */
 void maxwell_copy_bc(
-  const struct gkyl_wv_eqn *eqn, double t, int nc, const double *GKYL_RESTRICT skin,
-  double *GKYL_RESTRICT ghost, void *ctx
+  const struct gkyl_wv_eqn *eqn, const struct gkyl_wave_cell_geom *geom, int dir, double t, int nc,
+  const double *GKYL_RESTRICT skin, double *GKYL_RESTRICT ghost, void *ctx
 );
 
 /**

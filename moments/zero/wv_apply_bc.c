@@ -17,20 +17,10 @@ struct gkyl_wv_apply_bc {
 
   wv_bc_func_t bcfunc; // function pointer
   void *ctx; // context to pass to function
-  // Gives the equation the geometry of the boundary face (does nothing for equations that do not
-  // take it).
-  wv_set_face_geom_t set_face_geom;
 
   struct gkyl_range ext_range, range; // ranges on grid
   struct gkyl_range skin, ghost; // skin and ghost ranges
 };
-
-static void
-wv_apply_bc_set_face_geom_none(
-  const struct gkyl_wv_eqn *eqn, const struct gkyl_wave_cell_geom *geom, int dir
-)
-{
-}
 
 gkyl_wv_apply_bc *
 gkyl_wv_apply_bc_new(
@@ -51,8 +41,6 @@ gkyl_wv_apply_bc_new(
 
   up->bcfunc = bcfunc;
   up->ctx = ctx;
-  up->set_face_geom = eqn->set_face_geom_func ? eqn->set_face_geom_func :
-                                                wv_apply_bc_set_face_geom_none;
 
   // compute range and extended range over grid ....
   gkyl_create_grid_ranges(grid, nghost, &up->ext_range, &up->range);
@@ -121,7 +109,6 @@ gkyl_wv_apply_bc_advance(
     }
 
     const struct gkyl_wave_cell_geom *wg = gkyl_wave_geom_get(bc->geom, eidx);
-    bc->set_face_geom(bc->eqn, wg, dir);
 
     // rotate skin data to local coordinates
     gkyl_wv_eqn_rotate_to_local(
@@ -129,7 +116,7 @@ gkyl_wv_apply_bc_advance(
     );
 
     // apply boundary condition in local coordinates
-    bc->bcfunc(bc->eqn, tm, ncomp, skin_local, ghost_local, bc->ctx);
+    bc->bcfunc(bc->eqn, wg, dir, tm, ncomp, skin_local, ghost_local, bc->ctx);
 
     // rotate back to global
     gkyl_wv_eqn_rotate_to_global(
@@ -194,7 +181,6 @@ gkyl_wv_apply_bc_to_buff(
     }
 
     const struct gkyl_wave_cell_geom *wgs = gkyl_wave_geom_get(bc->geom, sidx);
-    bc->set_face_geom(bc->eqn, wgs, dir);
 
     // rotate skin data to local coordinates of skin-cell edge
     gkyl_wv_eqn_rotate_to_local(
@@ -203,7 +189,7 @@ gkyl_wv_apply_bc_to_buff(
     );
 
     // apply boundary condition in local coordinates
-    bc->bcfunc(bc->eqn, tm, ncomp, skin_local, ghost_local, bc->ctx);
+    bc->bcfunc(bc->eqn, wgs, dir, tm, ncomp, skin_local, ghost_local, bc->ctx);
 
     // rotate back to global coordinates as defined on ghost cell edge
     const struct gkyl_wave_cell_geom *wgg = gkyl_wave_geom_get(bc->geom, gidx);

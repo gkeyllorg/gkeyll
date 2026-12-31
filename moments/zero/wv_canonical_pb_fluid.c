@@ -54,7 +54,6 @@ gkyl_wv_can_pb_hasegawa_mima_new()
 
   can_pb_hasegawa_mima->eqn.flags = 0;
   GKYL_CLEAR_CU_ALLOC(can_pb_hasegawa_mima->eqn.flags);
-  can_pb_hasegawa_mima->eqn.set_face_geom_func = 0;
   can_pb_hasegawa_mima->eqn.flux_func = 0;
   can_pb_hasegawa_mima->eqn.joint_limiter_func = 0;
   can_pb_hasegawa_mima->eqn.limiter_weights_func = 0;

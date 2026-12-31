@@ -7,6 +7,7 @@
 #include <gkyl_wv_sr_euler.h>
 #include <gkyl_wv_sr_euler_priv.h>
 #include "ctest_wv_char_speeds.h"
+#include "ctest_wv_face.h"
 
 // Equations of state tested: ideal 5/3, ideal 4/3, RC and Synge with vdim 1, 2, 3.
 static const struct gkyl_wv_sr_euler_inp eos_inp[] = {
@@ -191,9 +192,9 @@ test_check_inv(void)
   double good[5] = {D, 2.0, 1.0, 0.0, qb * (1.0 + 1e-12)};
   double bad_q[5] = {D, 2.0, 1.0, 0.0, qb * (1.0 - 1e-12)};
   double bad_d[5] = {-1e-10, 0.0, 0.0, 0.0, 1.0};
-  TEST_CHECK(gkyl_wv_eqn_check_inv(eqn, good));
-  TEST_CHECK(!gkyl_wv_eqn_check_inv(eqn, bad_q));
-  TEST_CHECK(!gkyl_wv_eqn_check_inv(eqn, bad_d));
+  TEST_CHECK(gkyl_wv_eqn_check_inv(eqn, ctest_wv_geom, ctest_wv_dir, good));
+  TEST_CHECK(!gkyl_wv_eqn_check_inv(eqn, ctest_wv_geom, ctest_wv_dir, bad_q));
+  TEST_CHECK(!gkyl_wv_eqn_check_inv(eqn, ctest_wv_geom, ctest_wv_dir, bad_d));
   gkyl_wv_eqn_release(eqn);
 }
 
@@ -249,8 +250,9 @@ solve_rp(
   for (int i = 0; i < 5; ++i) {
     delta[i] = qr[i] - ql[i];
   }
-  double smax = gkyl_wv_eqn_waves(eqn, type, delta, ql, qr, 1.0, 1.0, waves, s);
-  gkyl_wv_eqn_qfluct(eqn, type, ql, qr, 1.0, 1.0, waves, s, amdq, apdq);
+  double smax =
+    gkyl_wv_eqn_waves(eqn, ctest_wv_geom, ctest_wv_dir, type, delta, ql, qr, 1.0, 1.0, waves, s);
+  gkyl_wv_eqn_qfluct(eqn, ctest_wv_geom, ctest_wv_dir, type, ql, qr, 1.0, 1.0, waves, s, amdq, apdq);
   return smax;
 }
 
@@ -274,7 +276,7 @@ test_riemann_properties(void)
         gkyl_wv_sr_euler_cons_vars(eqn, rl, tl, ul, ql);
         gkyl_wv_sr_euler_cons_vars(eqn, rr, tr, ur, qr);
         double fj[5], waves[15], s[3], amdq[5], apdq[5];
-        gkyl_wv_eqn_flux_jump(eqn, ql, qr, fj);
+        gkyl_wv_eqn_flux_jump(eqn, ctest_wv_geom, ctest_wv_dir, ql, qr, fj);
         for (int type = 0; type < 2; ++type) {
           double smax = solve_rp(eqn, type, ql, qr, waves, s, amdq, apdq);
           double scale_q = 0.0, scale_f = 0.0;
@@ -408,7 +410,7 @@ test_first_order_positivity(void)
           double rho, th, u[3];
           random_prim(&st, 1e-4, 10.0, 10.0, &rho, &th, u);
           gkyl_wv_sr_euler_cons_vars(eqn, rho, th, u, q[c]);
-          amax = fmax(amax, gkyl_wv_eqn_max_speed(eqn, q[c]));
+          amax = fmax(amax, gkyl_wv_eqn_max_speed(eqn, ctest_wv_geom, ctest_wv_dir, q[c]));
         }
         double waves[15], s[3], amdq_l[5], apdq_l[5], amdq_r[5], apdq_r[5], qn[5];
         solve_rp(eqn, GKYL_WV_HIGH_ORDER_FLUX, q[0], q[1], waves, s, amdq_l, apdq_l);
@@ -416,7 +418,7 @@ test_first_order_positivity(void)
         for (int i = 0; i < 5; ++i) {
           qn[i] = q[1][i] - (2.0 / 3.0) / amax * (apdq_l[i] + amdq_r[i]);
         }
-        nbad += !gkyl_wv_eqn_check_inv(eqn, qn);
+        nbad += !gkyl_wv_eqn_check_inv(eqn, ctest_wv_geom, ctest_wv_dir, qn);
       }
       TEST_CHECK(nbad == 0);
       TEST_MSG("eos %d, rp %d: %d inadmissible updates", e, r, nbad);
@@ -708,7 +710,7 @@ test_riem(void)
         dq[i] = (2.0 * rnd(&st) - 1.0) * q_unit[i];
       }
       sr_euler_char_amp(&eig, dq, w_ref);
-      eqn->char_parts_func(eqn, q, dq, parts, speeds);
+      eqn->char_parts_func(eqn, ctest_wv_geom, ctest_wv_dir, q, dq, parts, speeds);
       for (int p = 0; p < 5; ++p) {
         double amp[5] = {0.0}, part_ref[5];
         amp[p] = w_ref[p];

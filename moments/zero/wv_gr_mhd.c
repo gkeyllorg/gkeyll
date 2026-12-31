@@ -105,11 +105,6 @@ wv_gr_mhd_init(const struct gkyl_wv_gr_mhd_inp *inp, struct wv_gr_mhd *gr)
   gr->rp_type = inp->rp_type;
   assert(inp->excision_bc != GKYL_WV_EXCISION_ABSORB);
   gr->excision_bc = inp->excision_bc;
-
-  // Until the solver sets a face: the flat face of the coordinate basis.
-  gr->face = gkyl_sr_mhd_frame_face_flat();
-  const double ex[3] = {1.0, 0.0, 0.0}, ey[3] = {0.0, 1.0, 0.0}, ez[3] = {0.0, 0.0, 1.0};
-  gr_mhd_frame_from_triple(ex, ey, ez, &gr->frame);
 }
 
 struct gkyl_wv_eqn *

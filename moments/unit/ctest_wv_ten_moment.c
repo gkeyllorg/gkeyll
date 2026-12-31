@@ -3,6 +3,7 @@
 #include <gkyl_wv_ten_moment_priv.h>
 #include "ctest_wv_char_speeds.h"
 #include <gkyl_ten_moment_frame.h>
+#include "ctest_wv_face.h"
 
 static const int dir_u_shuffle[][3] = {{1, 2, 3}, {2, 3, 1}, {3, 1, 2}};
 
@@ -150,7 +151,8 @@ test_ten_moment_waves_ho()
     }
 
     gkyl_wv_eqn_waves(
-      ten_moment, GKYL_WV_HIGH_ORDER_FLUX, delta, ql_local, qr_local, 1.0, 1.0, waves_local, speeds
+      ten_moment, ctest_wv_geom, ctest_wv_dir, GKYL_WV_HIGH_ORDER_FLUX, delta, ql_local, qr_local,
+      1.0, 1.0, waves_local, speeds
     );
 
     // rotate waves back to global frame
@@ -162,7 +164,8 @@ test_ten_moment_waves_ho()
 
     double apdq[10], amdq[10];
     gkyl_wv_eqn_qfluct(
-      ten_moment, GKYL_WV_HIGH_ORDER_FLUX, ql, qr, 1.0, 1.0, waves, speeds, amdq, apdq
+      ten_moment, ctest_wv_geom, ctest_wv_dir, GKYL_WV_HIGH_ORDER_FLUX, ql, qr, 1.0, 1.0, waves,
+      speeds, amdq, apdq
     );
 
     // check if sum of left/right going fluctuations sum to jump in flux

@@ -4,6 +4,7 @@
 #include <gkyl_eqn_type.h>
 #include <gkyl_wv_ten_moment.h>
 #include "ctest_wv_char_speeds.h"
+#include "ctest_wv_face.h"
 
 // Build a 10-moment conserved state from primitives:
 //   density rho, velocity (u,v,w), pressure tensor (Pxx,Pxy,Pxz,Pyy,Pyz,Pzz).
@@ -82,7 +83,8 @@ test_ten_moment_max_speed()
   calcq(rho, u, 0.3, -0.2, pxx, 0.1, 0.2, 3.0, 0.05, 2.0, q);
 
   double expect = fabs(u) + sqrt(3.0 * pxx / rho);
-  TEST_CHECK(gkyl_compare(gkyl_wv_eqn_max_speed(eqn, q), expect, 1e-13));
+  TEST_CHECK(gkyl_compare(gkyl_wv_eqn_max_speed(eqn, ctest_wv_geom, ctest_wv_dir, q), expect, 1e-13)
+  );
 
   gkyl_wv_eqn_release(eqn);
 }
@@ -95,18 +97,18 @@ test_ten_moment_check_inv()
 
   double qgood[10];
   calcq(1.0, 0.1, 0.2, 0.3, 2.0, 0.1, 0.0, 3.0, 0.0, 1.5, qgood);
-  TEST_CHECK(gkyl_wv_eqn_check_inv(eqn, qgood) == true);
+  TEST_CHECK(gkyl_wv_eqn_check_inv(eqn, ctest_wv_geom, ctest_wv_dir, qgood) == true);
 
   // Negative density.
   double qbad_rho[10];
   calcq(1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0, 1.0, qbad_rho);
   qbad_rho[0] = -1.0;
-  TEST_CHECK(gkyl_wv_eqn_check_inv(eqn, qbad_rho) == false);
+  TEST_CHECK(gkyl_wv_eqn_check_inv(eqn, ctest_wv_geom, ctest_wv_dir, qbad_rho) == false);
 
   // Negative Pyy (set primitive pyy < 0).
   double qbad_p[10];
   calcq(1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, -2.0, 0.0, 1.0, qbad_p);
-  TEST_CHECK(gkyl_wv_eqn_check_inv(eqn, qbad_p) == false);
+  TEST_CHECK(gkyl_wv_eqn_check_inv(eqn, ctest_wv_geom, ctest_wv_dir, qbad_p) == false);
 
   gkyl_wv_eqn_release(eqn);
 }
@@ -184,10 +186,15 @@ test_ten_moment_waves_zero_jump()
   double delta[10] = {0};
   double waves[5 * 10], speeds[5];
 
-  gkyl_wv_eqn_waves(eqn, GKYL_WV_HIGH_ORDER_FLUX, delta, q, q, 0.0, 0.0, waves, speeds);
+  gkyl_wv_eqn_waves(
+    eqn, ctest_wv_geom, ctest_wv_dir, GKYL_WV_HIGH_ORDER_FLUX, delta, q, q, 0.0, 0.0, waves, speeds
+  );
 
   double amdq[10], apdq[10];
-  gkyl_wv_eqn_qfluct(eqn, GKYL_WV_HIGH_ORDER_FLUX, q, q, 0.0, 0.0, waves, speeds, amdq, apdq);
+  gkyl_wv_eqn_qfluct(
+    eqn, ctest_wv_geom, ctest_wv_dir, GKYL_WV_HIGH_ORDER_FLUX, q, q, 0.0, 0.0, waves, speeds, amdq,
+    apdq
+  );
   for (int i = 0; i < 10; ++i) {
     TEST_CHECK(gkyl_compare(amdq[i], 0.0, 1e-12));
     TEST_CHECK(gkyl_compare(apdq[i], 0.0, 1e-12));

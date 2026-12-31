@@ -3,6 +3,7 @@
 #include <gkyl_wv_eqn.h>
 #include <gkyl_wv_coldfluid.h>
 #include "ctest_wv_char_speeds.h"
+#include "ctest_wv_face.h"
 
 // Build conserved state {rho, rho*u, rho*v, rho*w} from primitives.
 static void
@@ -39,7 +40,7 @@ test_coldfluid_max_speed()
 
   double q[4];
   calcq(2.0, -3.0, 1.0, 5.0, q);
-  TEST_CHECK(gkyl_compare(gkyl_wv_eqn_max_speed(eqn, q), 3.0, 1e-15));
+  TEST_CHECK(gkyl_compare(gkyl_wv_eqn_max_speed(eqn, ctest_wv_geom, ctest_wv_dir, q), 3.0, 1e-15));
 
   gkyl_wv_eqn_release(eqn);
 }
@@ -54,8 +55,8 @@ test_coldfluid_check_inv()
   calcq(1.0, 0.1, 0.2, 0.3, qgood);
   double qbad[4] = {-1.0, 0.0, 0.0, 0.0};
 
-  TEST_CHECK(gkyl_wv_eqn_check_inv(eqn, qgood) == true);
-  TEST_CHECK(gkyl_wv_eqn_check_inv(eqn, qbad) == false);
+  TEST_CHECK(gkyl_wv_eqn_check_inv(eqn, ctest_wv_geom, ctest_wv_dir, qgood) == true);
+  TEST_CHECK(gkyl_wv_eqn_check_inv(eqn, ctest_wv_geom, ctest_wv_dir, qbad) == false);
 
   gkyl_wv_eqn_release(eqn);
 }
@@ -143,7 +144,7 @@ test_coldfluid_flux_jump()
   calcq(rr, ur, vr, wr, qr);
 
   double fjump[4];
-  gkyl_wv_eqn_flux_jump(eqn, ql, qr, fjump);
+  gkyl_wv_eqn_flux_jump(eqn, ctest_wv_geom, ctest_wv_dir, ql, qr, fjump);
 
   double fl[4] = {rl * ul, rl * ul * ul, rl * vl * ul, rl * wl * ul};
   double fr[4] = {rr * ur, rr * ur * ur, rr * vr * ur, rr * wr * ur};
@@ -180,8 +181,9 @@ test_coldfluid_waves_zero_jump()
   double delta[4] = {0.0, 0.0, 0.0, 0.0};
   double waves[8], speeds[2];
 
-  double maxs =
-    gkyl_wv_eqn_waves(eqn, GKYL_WV_HIGH_ORDER_FLUX, delta, q, q, 0.0, 0.0, waves, speeds);
+  double maxs = gkyl_wv_eqn_waves(
+    eqn, ctest_wv_geom, ctest_wv_dir, GKYL_WV_HIGH_ORDER_FLUX, delta, q, q, 0.0, 0.0, waves, speeds
+  );
 
   // Both Roe speeds equal u = 2.0; max speed is |u|.
   TEST_CHECK(gkyl_compare(speeds[0], 2.0, 1e-14));
@@ -189,7 +191,10 @@ test_coldfluid_waves_zero_jump()
   TEST_CHECK(gkyl_compare(maxs, 2.0, 1e-14));
 
   double amdq[4], apdq[4];
-  gkyl_wv_eqn_qfluct(eqn, GKYL_WV_HIGH_ORDER_FLUX, q, q, 0.0, 0.0, waves, speeds, amdq, apdq);
+  gkyl_wv_eqn_qfluct(
+    eqn, ctest_wv_geom, ctest_wv_dir, GKYL_WV_HIGH_ORDER_FLUX, q, q, 0.0, 0.0, waves, speeds, amdq,
+    apdq
+  );
   for (int i = 0; i < 4; ++i) {
     TEST_CHECK(gkyl_compare(amdq[i], 0.0, 1e-14));
     TEST_CHECK(gkyl_compare(apdq[i], 0.0, 1e-14));
@@ -214,16 +219,22 @@ test_coldfluid_waves_conservation()
   double delta[4] = {qr[0] - ql[0], qr[1] - ql[1], qr[2] - ql[2], qr[3] - ql[3]};
   double waves[8], speeds[2];
 
-  gkyl_wv_eqn_waves(eqn, GKYL_WV_HIGH_ORDER_FLUX, delta, ql, qr, 0.0, 0.0, waves, speeds);
+  gkyl_wv_eqn_waves(
+    eqn, ctest_wv_geom, ctest_wv_dir, GKYL_WV_HIGH_ORDER_FLUX, delta, ql, qr, 0.0, 0.0, waves,
+    speeds
+  );
 
   TEST_CHECK(speeds[0] > 0.0);
   TEST_CHECK(speeds[1] > 0.0);
 
   double amdq[4], apdq[4];
-  gkyl_wv_eqn_qfluct(eqn, GKYL_WV_HIGH_ORDER_FLUX, ql, qr, 0.0, 0.0, waves, speeds, amdq, apdq);
+  gkyl_wv_eqn_qfluct(
+    eqn, ctest_wv_geom, ctest_wv_dir, GKYL_WV_HIGH_ORDER_FLUX, ql, qr, 0.0, 0.0, waves, speeds,
+    amdq, apdq
+  );
 
   double fjump[4];
-  gkyl_wv_eqn_flux_jump(eqn, ql, qr, fjump);
+  gkyl_wv_eqn_flux_jump(eqn, ctest_wv_geom, ctest_wv_dir, ql, qr, fjump);
 
   for (int i = 0; i < 4; ++i) {
     TEST_CHECK(gkyl_compare(amdq[i], 0.0, 1e-13)); // all right-going
@@ -246,10 +257,16 @@ test_coldfluid_ffluct_conservation()
   double delta[4] = {qr[0] - ql[0], qr[1] - ql[1], qr[2] - ql[2], qr[3] - ql[3]};
   double waves[8], speeds[2];
 
-  gkyl_wv_eqn_waves(eqn, GKYL_WV_HIGH_ORDER_FLUX, delta, ql, qr, 0.0, 0.0, waves, speeds);
+  gkyl_wv_eqn_waves(
+    eqn, ctest_wv_geom, ctest_wv_dir, GKYL_WV_HIGH_ORDER_FLUX, delta, ql, qr, 0.0, 0.0, waves,
+    speeds
+  );
 
   double amdq[4], apdq[4];
-  gkyl_wv_eqn_ffluct(eqn, GKYL_WV_HIGH_ORDER_FLUX, ql, qr, 0.0, 0.0, waves, speeds, amdq, apdq);
+  gkyl_wv_eqn_ffluct(
+    eqn, ctest_wv_geom, ctest_wv_dir, GKYL_WV_HIGH_ORDER_FLUX, ql, qr, 0.0, 0.0, waves, speeds,
+    amdq, apdq
+  );
 
   for (int i = 0; i < 4; ++i) {
     double wsum = waves[i] + waves[4 + i];

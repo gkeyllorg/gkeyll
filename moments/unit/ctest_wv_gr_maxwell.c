@@ -7,6 +7,7 @@
 #include <gkyl_wv_gr_maxwell.h>
 #include "ctest_wv_char_speeds.h"
 #include <gkyl_wave_geom.h>
+#include "ctest_wv_face.h"
 
 // Fluctuations of a face between the states ql and qr with the masks phil and phir.
 static void
@@ -19,8 +20,14 @@ face_fluct(
   for (int i = 0; i < 8; ++i) {
     delta[i] = qr[i] - ql[i];
   }
-  gkyl_wv_eqn_waves(eqn, GKYL_WV_HIGH_ORDER_FLUX, delta, ql, qr, phil, phir, waves, speeds);
-  gkyl_wv_eqn_qfluct(eqn, GKYL_WV_HIGH_ORDER_FLUX, ql, qr, phil, phir, waves, speeds, amdq, apdq);
+  gkyl_wv_eqn_waves(
+    eqn, ctest_wv_geom, ctest_wv_dir, GKYL_WV_HIGH_ORDER_FLUX, delta, ql, qr, phil, phir, waves,
+    speeds
+  );
+  gkyl_wv_eqn_qfluct(
+    eqn, ctest_wv_geom, ctest_wv_dir, GKYL_WV_HIGH_ORDER_FLUX, ql, qr, phil, phir, waves, speeds,
+    amdq, apdq
+  );
 }
 
 // The masked side of a face of the surface of the masked cells is, by the boundary condition of
@@ -105,7 +112,7 @@ test_flux_jac_vec(void)
     .shift = {{0.3, 0.4, -0.2}},
   };
   double lenr = cg.lenr[0], shift = cg.shift[0][0];
-  eqn->set_face_geom_func(eqn, &cg, 0);
+  ctest_wv_set_face(&cg, 0);
   TEST_CHECK(eqn->char_parts_func == 0 && eqn->flux_jac_vec_func != 0);
   unsigned seed = 1;
   for (int n = 0; n < 20; ++n) {

@@ -657,7 +657,9 @@ moment_species_apply_bc(
   app->stat.species_bc_tm += gkyl_time_diff_now_sec(wst);
 }
 
-// largest speed of the equation over the local cells, reduced over the ranks
+// largest speed of the equation over the local cells, reduced over the ranks (for an equation of
+// flat space, whose speed does not depend on the face: it is given the lower face of the cell
+// along the first direction)
 double
 moment_species_max_speed(
   const gkyl_moment_app *app, const struct moment_species *sp, const struct gkyl_array *f
@@ -668,7 +670,9 @@ moment_species_max_speed(
   gkyl_range_iter_init(&iter, &app->local);
   while (gkyl_range_iter_next(&iter)) {
     const double *q = gkyl_array_cfetch(f, gkyl_range_idx(&app->local, iter.idx));
-    max_speed = fmax(max_speed, gkyl_wv_eqn_max_speed(sp->equation, q));
+    max_speed = fmax(
+      max_speed, gkyl_wv_eqn_max_speed(sp->equation, gkyl_wave_geom_get(app->geom, iter.idx), 0, q)
+    );
   }
   double max_speed_global = max_speed;
   gkyl_comm_allreduce(app->comm, GKYL_DOUBLE, GKYL_MAX, 1, &max_speed, &max_speed_global);

@@ -12,25 +12,52 @@
 #include <gkyl_wv_mhd.h>
 #include <gkyl_wv_sr_mhd.h>
 #include "ctest_wv_char_speeds.h"
+#include "ctest_wv_face.h"
 
 static const double gas_gamma = 5.0 / 3.0;
 
 // Uniform deviate in (lo, hi).
-// Fluctuations of the waves of the object with their speeds through the face of its last call of
-// set_face_geom, lenr s - shift, as a solver passes them (gkyl_wave_prop).
+// Fluctuations of the waves of the object with their speeds through the face of the test, lenr s -
+// shift, as a solver passes them (gkyl_wave_prop).
 static void
 face_qfluct(
   const struct gkyl_wv_eqn *eqn, enum gkyl_wv_flux_type type, const double *ql, const double *qr,
   double phil, double phir, const double *waves, const double *s, double *amdq, double *apdq
 )
 {
-  const struct wv_gr_mhd *gr = container_of(eqn, struct wv_gr_mhd, sr.eqn);
   int nw = type == GKYL_WV_LOW_ORDER_FLUX ? 2 : eqn->num_waves;
-  double sf[9];
+  double sf[9], lenr = ctest_wv_geom->lenr[ctest_wv_dir],
+                shift = ctest_wv_geom->shift[ctest_wv_dir][0];
   for (int k = 0; k < nw; ++k) {
-    sf[k] = gr->face.lenr * s[k] - gr->face.shift;
+    sf[k] = lenr * s[k] - shift;
   }
-  gkyl_wv_eqn_qfluct(eqn, type, ql, qr, phil, phir, waves, sf, amdq, apdq);
+  gkyl_wv_eqn_qfluct(
+    eqn, ctest_wv_geom, ctest_wv_dir, type, ql, qr, phil, phir, waves, sf, amdq, apdq
+  );
+}
+
+// Projections of the object on its characteristic fields, and their speeds, at the face of the
+// test.
+static void
+face_cons_to_riem(
+  const struct gkyl_wv_eqn *eqn, const double *qstate, const double *qin, double *wout
+)
+{
+  gr_mhd_cons_to_riem(eqn, ctest_wv_geom, ctest_wv_dir, qstate, qin, wout);
+}
+
+static void
+face_riem_to_cons(
+  const struct gkyl_wv_eqn *eqn, const double *qstate, const double *win, double *qout
+)
+{
+  gr_mhd_riem_to_cons(eqn, ctest_wv_geom, ctest_wv_dir, qstate, win, qout);
+}
+
+static void
+face_riem_speeds(const struct gkyl_wv_eqn *eqn, const double *qlocal, double *speeds)
+{
+  gr_mhd_riem_speeds(eqn, ctest_wv_geom, ctest_wv_dir, qlocal, speeds);
 }
 
 static double
@@ -151,7 +178,7 @@ test_ctor(void)
     TEST_CHECK(eqn->num_equations == 9);
     TEST_CHECK(eqn->num_waves == nwaves[r]);
     TEST_CHECK(eqn->num_diag == 9);
-    TEST_CHECK(eqn->set_face_geom_func && eqn->flux_func && eqn->flux_jump);
+    TEST_CHECK(eqn->flux_func && eqn->flux_jump);
     TEST_CHECK(eqn->waves_func && eqn->qfluct_func && eqn->check_inv_func && eqn->max_speed_func);
     TEST_CHECK(gkyl_wv_mhd_divergence_constraint(eqn) == GKYL_MHD_DIVB_GLM);
     TEST_CHECK(gkyl_wv_mhd_glm_ch_is_adaptive(eqn));
@@ -190,7 +217,7 @@ test_flat(void)
       .divergence_constraint = GKYL_MHD_DIVB_GLM,
       .glm_ch = 0.8,
     });
-    gr->set_face_geom_func(gr, &cg, 0);
+    ctest_wv_set_face(&cg, 0);
     for (int n = 0; n < 50; ++n) {
       double ql[9], qr[9], rho, pr, vel[3], mag[3];
       random_prim(&mp, &rho, &pr, vel, mag);
@@ -210,15 +237,21 @@ test_flat(void)
       }
       // The characteristic amplitudes of the jump at the left state, and back.
       double rg[9], rs[9], back[9];
-      gr_mhd_cons_to_riem(gr, ql, delta, rg);
+      gr_mhd_cons_to_riem(gr, ctest_wv_geom, ctest_wv_dir, ql, delta, rg);
       sr_mhd_cons_to_riem(sr, ql, delta, rs);
-      gr_mhd_riem_to_cons(gr, ql, rg, back);
+      gr_mhd_riem_to_cons(gr, ctest_wv_geom, ctest_wv_dir, ql, rg, back);
       TEST_CHECK(rel_diff(9, rg, rs) < 1.0e-10);
       TEST_CHECK(rel_diff(9, back, delta) < 1.0e-10);
-      double mg = gkyl_wv_eqn_waves(gr, GKYL_WV_HIGH_ORDER_FLUX, delta, ql, qr, 1.0, 1.0, wg, sg);
-      double ms = gkyl_wv_eqn_waves(sr, GKYL_WV_HIGH_ORDER_FLUX, delta, ql, qr, 1.0, 1.0, ws, ss);
+      double mg = gkyl_wv_eqn_waves(
+        gr, ctest_wv_geom, ctest_wv_dir, GKYL_WV_HIGH_ORDER_FLUX, delta, ql, qr, 1.0, 1.0, wg, sg
+      );
+      double ms = gkyl_wv_eqn_waves(
+        sr, ctest_wv_geom, ctest_wv_dir, GKYL_WV_HIGH_ORDER_FLUX, delta, ql, qr, 1.0, 1.0, ws, ss
+      );
       face_qfluct(gr, GKYL_WV_HIGH_ORDER_FLUX, ql, qr, 1.0, 1.0, wg, sg, ag, pg);
-      gkyl_wv_eqn_qfluct(sr, GKYL_WV_HIGH_ORDER_FLUX, ql, qr, 1.0, 1.0, ws, ss, as, ps);
+      gkyl_wv_eqn_qfluct(
+        sr, ctest_wv_geom, ctest_wv_dir, GKYL_WV_HIGH_ORDER_FLUX, ql, qr, 1.0, 1.0, ws, ss, as, ps
+      );
       TEST_CHECK(fabs(mg - ms) < 1.0e-14);
       int last = gr->num_waves - 1;
       TEST_CHECK(rel_diff(9 * (gr->num_waves - 2), &wg[9], &ws[9]) < 1.0e-13);
@@ -254,14 +287,17 @@ test_face(void)
         random_metric(st, xp, &mp);
         int d = n % 3;
         struct gkyl_wave_cell_geom cg = face_geom(&mp, d);
-        eqn->set_face_geom_func(eqn, &cg, d);
+        ctest_wv_set_face(&cg, d);
 
         double ql[9], qr[9], rho, pr, vel[3], mag[3];
         random_prim(&mp, &rho, &pr, vel, mag);
         gkyl_wv_gr_mhd_cons_vars(eqn, &mp, rho, pr, vel, mag, rnd(-0.5, 0.5), ql);
         random_prim(&mp, &rho, &pr, vel, mag);
         gkyl_wv_gr_mhd_cons_vars(eqn, &mp, rho, pr, vel, mag, rnd(-0.5, 0.5), qr);
-        TEST_CHECK(gkyl_wv_eqn_check_inv(eqn, ql) && gkyl_wv_eqn_check_inv(eqn, qr));
+        TEST_CHECK(
+          gkyl_wv_eqn_check_inv(eqn, ctest_wv_geom, ctest_wv_dir, ql) &&
+          gkyl_wv_eqn_check_inv(eqn, ctest_wv_geom, ctest_wv_dir, qr)
+        );
 
         // Invariants of the frame: gamma^ij S_i S_j, gamma_ij B^i B^j, S_i B^i.
         double inv[3][3], qlo[9], qback[9];
@@ -290,12 +326,14 @@ test_face(void)
         for (int i = 0; i < 9; ++i) {
           delta[i] = qrl[i] - qll[i];
         }
-        eqn->flux_func(eqn, 0, 0, qll, fl);
-        eqn->flux_func(eqn, 0, 0, qrl, fr);
+        eqn->flux_func(eqn, ctest_wv_geom, ctest_wv_dir, qll, fl);
+        eqn->flux_func(eqn, ctest_wv_geom, ctest_wv_dir, qrl, fr);
         for (int k = 0; k < 2; ++k) {
           enum gkyl_wv_flux_type ft = k == 0 ? GKYL_WV_HIGH_ORDER_FLUX : GKYL_WV_LOW_ORDER_FLUX;
           double waves[81], s[9], amdq[9], apdq[9], fjump[9], wsum[9] = {0.0};
-          gkyl_wv_eqn_waves(eqn, ft, delta, qll, qrl, 1.0, 1.0, waves, s);
+          gkyl_wv_eqn_waves(
+            eqn, ctest_wv_geom, ctest_wv_dir, ft, delta, qll, qrl, 1.0, 1.0, waves, s
+          );
           // The low-order flux is the local Lax flux of the full system: two waves.
           int nw = k == 0 ? eqn->num_waves : 2;
           for (int mw = 0; mw < nw; ++mw) {
@@ -304,7 +342,9 @@ test_face(void)
               wsum[i] += waves[9 * mw + i];
             }
           }
-          gkyl_wv_eqn_qfluct(eqn, ft, qll, qrl, 1.0, 1.0, waves, s, amdq, apdq);
+          gkyl_wv_eqn_qfluct(
+            eqn, ctest_wv_geom, ctest_wv_dir, ft, qll, qrl, 1.0, 1.0, waves, s, amdq, apdq
+          );
           for (int i = 0; i < 9; ++i) {
             fjump[i] = amdq[i] + apdq[i];
           }
@@ -317,7 +357,9 @@ test_face(void)
           TEST_MSG("rp %d divb %d n %d flux %d", r, g, n, k);
 
           // A masked side: no waves, no fluctuations.
-          double mw_max = gkyl_wv_eqn_waves(eqn, ft, delta, qll, qrl, -1.0, 1.0, waves, s);
+          double mw_max = gkyl_wv_eqn_waves(
+            eqn, ctest_wv_geom, ctest_wv_dir, ft, delta, qll, qrl, -1.0, 1.0, waves, s
+          );
           face_qfluct(eqn, ft, qll, qrl, 1.0, -1.0, waves, s, amdq, apdq);
           double tot = fabs(mw_max);
           for (int i = 0; i < 9; ++i) {
@@ -548,10 +590,10 @@ flat_face(struct gkyl_wv_eqn *eqn, double lenr, double shift)
     cg.tau1[0][i] = i == 1 ? 1.0 : 0.0;
     cg.tau2[0][i] = i == 2 ? 1.0 : 0.0;
   }
-  eqn->set_face_geom_func(eqn, &cg, 0);
+  ctest_wv_set_face(&cg, 0);
 }
 
-// Flux through the face of the last call of set_face_geom between two states in its frame: the
+// Flux through the face of the test between two states in its frame: the
 // flux of the left state through the face plus the left-going fluctuation.
 static void
 face_numerical_flux(struct gkyl_wv_eqn *eqn, const double *ql, const double *qr, double *flux)
@@ -560,9 +602,11 @@ face_numerical_flux(struct gkyl_wv_eqn *eqn, const double *ql, const double *qr,
   for (int i = 0; i < 9; ++i) {
     delta[i] = qr[i] - ql[i];
   }
-  gkyl_wv_eqn_waves(eqn, GKYL_WV_HIGH_ORDER_FLUX, delta, ql, qr, 1.0, 1.0, waves, s);
+  gkyl_wv_eqn_waves(
+    eqn, ctest_wv_geom, ctest_wv_dir, GKYL_WV_HIGH_ORDER_FLUX, delta, ql, qr, 1.0, 1.0, waves, s
+  );
   face_qfluct(eqn, GKYL_WV_HIGH_ORDER_FLUX, ql, qr, 1.0, 1.0, waves, s, amdq, apdq);
-  eqn->flux_func(eqn, 0, 0, ql, flux);
+  eqn->flux_func(eqn, ctest_wv_geom, ctest_wv_dir, ql, flux);
   for (int i = 0; i < 9; ++i) {
     flux[i] += amdq[i];
   }
@@ -619,8 +663,8 @@ test_wall_image(void)
       worst_twice = fmax(worst_twice, fabs(q_twice[i] - q[i]) / scale);
     }
 
-    // The wall boundary condition of the object is the image on the face of its last call of
-    // set_face_geom (sqrt(gamma) = 1 on the flat face), to the rounding of the copy of
+    // The wall boundary condition of the object is the image on the face of the test
+    // (sqrt(gamma) = 1 on the flat face), to the rounding of the copy of
     // gr_mhd_wall_image in the library (products may be contracted differently); without a shift,
     // exactly the reflection of S_n and B_n.
     double ghost[9];
@@ -628,7 +672,7 @@ test_wall_image(void)
       double sh = z == 0 ? shift : 0.0;
       flat_face(eqns[0], lenr, sh);
       gr_mhd_wall_image(eos, lenr, sh, 1.0, q, q_image);
-      eqns[0]->wall_bc_func(eqns[0], 0.0, 9, q, ghost, 0);
+      eqns[0]->wall_bc_func(eqns[0], ctest_wv_geom, ctest_wv_dir, 0.0, 9, q, ghost, 0);
       for (int i = 0; i < 9; ++i) {
         double ref = z == 0 ? q_image[i] : (i == 1 || i == 5 ? -q[i] : q[i]);
         worst_ghost = fmax(worst_ghost, fabs(ghost[i] - ref) / (z == 0 ? scale : 1.0));
@@ -715,7 +759,7 @@ test_excision_wall(void)
         struct gkyl_wave_cell_geom cg = face_geom(&mp, d);
         double lenr = cg.lenr[d], shift = cg.shift[d][0];
         TEST_CHECK(lenr > fabs(shift));
-        eqn->set_face_geom_func(eqn, &cg, d);
+        ctest_wv_set_face(&cg, d);
         num_faces += 1;
         for (int n = 0; n < 20; ++n) {
           double rho, pr, vel[3], mag[3], q[9], q_other[9], q_live[9], q_masked[9], q_image[9];
@@ -728,7 +772,7 @@ test_excision_wall(void)
           gkyl_wv_eqn_rotate_to_local(eqn, cg.tau1[d], cg.tau2[d], cg.norm[d], q_other, q_masked);
           // The image of the library (the wall boundary condition on the face): the copy of
           // gr_mhd_wall_image in this file may round differently (contraction of products).
-          eqn->wall_bc_func(eqn, 0.0, 9, q_live, q_image, 0);
+          eqn->wall_bc_func(eqn, ctest_wv_geom, ctest_wv_dir, 0.0, 9, q_live, q_image, 0);
           // The masked cell is the lower one, then the upper one; its state is not read.
           for (int m = 0; m < 2; ++m) {
             double phil = m == 0 ? -1.0 : 1.0, phir = -phil;
@@ -739,9 +783,13 @@ test_excision_wall(void)
               int nw = k == 0 ? eqn->num_waves : 2;
               double waves[81], s[9], amdq[9], apdq[9], waves_ref[81], s_ref[9], amdq_ref[9],
                 apdq_ref[9];
-              double smax = gkyl_wv_eqn_waves(eqn, ft, delta, ql, qr, phil, phir, waves, s);
-              double smax_ref =
-                gkyl_wv_eqn_waves(eqn, ft, delta, ql_ref, qr_ref, 1.0, 1.0, waves_ref, s_ref);
+              double smax = gkyl_wv_eqn_waves(
+                eqn, ctest_wv_geom, ctest_wv_dir, ft, delta, ql, qr, phil, phir, waves, s
+              );
+              double smax_ref = gkyl_wv_eqn_waves(
+                eqn, ctest_wv_geom, ctest_wv_dir, ft, delta, ql_ref, qr_ref, 1.0, 1.0, waves_ref,
+                s_ref
+              );
               face_qfluct(eqn, ft, ql, qr, phil, phir, waves, s, amdq, apdq);
               face_qfluct(eqn, ft, ql_ref, qr_ref, 1.0, 1.0, waves_ref, s_ref, amdq_ref, apdq_ref);
               double wave_size = 0.0, diff = fabs(smax - smax_ref);
@@ -766,7 +814,8 @@ test_excision_wall(void)
           // Both sides masked: nothing.
           double waves[81], s[9], amdq[9], apdq[9];
           double smax = gkyl_wv_eqn_waves(
-            eqn, GKYL_WV_HIGH_ORDER_FLUX, delta, q_live, q_masked, -1.0, -1.0, waves, s
+            eqn, ctest_wv_geom, ctest_wv_dir, GKYL_WV_HIGH_ORDER_FLUX, delta, q_live, q_masked,
+            -1.0, -1.0, waves, s
           );
           face_qfluct(
             eqn, GKYL_WV_HIGH_ORDER_FLUX, q_live, q_masked, -1.0, -1.0, waves, s, amdq, apdq
@@ -805,8 +854,8 @@ test_excision_held(void)
     TEST_CHECK(gkyl_wv_gr_mhd_excision_bc(held) == GKYL_WV_EXCISION_FIXED_FUNC);
     for (int d = 0; d < 3; ++d) {
       struct gkyl_wave_cell_geom cg = face_geom(&mp, d);
-      held->set_face_geom_func(held, &cg, d);
-      copy->set_face_geom_func(copy, &cg, d);
+      ctest_wv_set_face(&cg, d);
+      ctest_wv_set_face(&cg, d);
       for (int n = 0; n < 20; ++n) {
         double rho, pr, vel[3], mag[3], q[9], ql[9], qr[9], delta[9] = {0.0};
         random_prim(&mp, &rho, &pr, vel, mag);
@@ -819,13 +868,17 @@ test_excision_held(void)
           enum gkyl_wv_flux_type ft = k == 0 ? GKYL_WV_HIGH_ORDER_FLUX : GKYL_WV_LOW_ORDER_FLUX;
           int nw = k == 0 ? held->num_waves : 2;
           double waves_ref[81], s_ref[9], amdq_ref[9], apdq_ref[9];
-          double smax_ref = gkyl_wv_eqn_waves(held, ft, delta, ql, qr, 1.0, 1.0, waves_ref, s_ref);
+          double smax_ref = gkyl_wv_eqn_waves(
+            held, ctest_wv_geom, ctest_wv_dir, ft, delta, ql, qr, 1.0, 1.0, waves_ref, s_ref
+          );
           face_qfluct(held, ft, ql, qr, 1.0, 1.0, waves_ref, s_ref, amdq_ref, apdq_ref);
           // The masked cell is the lower one, the upper one, then both.
           for (int m = 0; m < 3; ++m) {
             double phil = m == 1 ? 1.0 : -1.0, phir = m == 0 ? 1.0 : -1.0;
             double waves[81], s[9], amdq[9], apdq[9];
-            double smax = gkyl_wv_eqn_waves(held, ft, delta, ql, qr, phil, phir, waves, s);
+            double smax = gkyl_wv_eqn_waves(
+              held, ctest_wv_geom, ctest_wv_dir, ft, delta, ql, qr, phil, phir, waves, s
+            );
             face_qfluct(held, ft, ql, qr, phil, phir, waves, s, amdq, apdq);
             bool is_same = m == 2 ? smax == 0.0 : smax == smax_ref;
             for (int i = 0; i < 9 * nw; ++i) {
@@ -842,7 +895,9 @@ test_excision_held(void)
             TEST_MSG("solver %d, direction %d, flux type %d, masked side %d", r, d, k, m);
 
             // Copy: nothing at a face of a masked cell.
-            smax = gkyl_wv_eqn_waves(copy, ft, delta, ql, qr, phil, phir, waves, s);
+            smax = gkyl_wv_eqn_waves(
+              copy, ctest_wv_geom, ctest_wv_dir, ft, delta, ql, qr, phil, phir, waves, s
+            );
             face_qfluct(copy, ft, ql, qr, phil, phir, waves, s, amdq, apdq);
             double tot = fabs(smax);
             for (int i = 0; i < 9 * nw; ++i) {
@@ -942,7 +997,7 @@ test_char_speeds(void)
       .divergence_constraint = is_glm ? GKYL_MHD_DIVB_GLM : GKYL_MHD_DIVB_NONE,
       .glm_ch = 1.0,
     });
-    eqn->set_face_geom_func(eqn, &cg, 0);
+    ctest_wv_set_face(&cg, 0);
     double rho = ctest_wv_rand_in(&seed, 0.5, 1.5), pr = ctest_wv_rand_in(&seed, 0.3, 1.3);
     double vel[3], vel_sq = 0.0;
     for (int i = 0; i < 3; ++i) {
@@ -976,12 +1031,12 @@ test_char_speeds(void)
     }
     TEST_CHECK(eqn->char_parts_func == 0 && eqn->flux_jac_vec_func != 0);
     TEST_CHECK(
-      ctest_wv_proj_round_trip(eqn, gr_mhd_cons_to_riem, gr_mhd_riem_to_cons, q, vec) < 1.0e-12
+      ctest_wv_proj_round_trip(eqn, face_cons_to_riem, face_riem_to_cons, q, vec) < 1.0e-12
     );
     TEST_CHECK(ctest_wv_char_speeds_jac_diff(eqn, 0, lenr, shift, q, vec) < 1.0e-6);
     for (int p = 1; p < 8; ++p) {
       TEST_CHECK(
-        ctest_wv_proj_eig_diff(eqn, gr_mhd_riem_to_cons, gr_mhd_riem_speeds, 0, lenr, shift, q, p) <
+        ctest_wv_proj_eig_diff(eqn, face_riem_to_cons, face_riem_speeds, 0, lenr, shift, q, p) <
         1.0e-6
       );
     }
@@ -1018,19 +1073,19 @@ test_flux_jac_vec_zeros(void)
       .tau2 = {{0.0, 0.0, 1.0 / 1.1}},
       .shift = {{0.3, 0.4, -0.2}},
     };
-    eqn->set_face_geom_func(eqn, &cg, 0);
+    ctest_wv_set_face(&cg, 0);
     double out[9];
 
     double q_aligned[9] = {1.2, 2.1, 0.0, 0.0, 2.5, 0.5, 0.0, 0.0, 0.05};
     double vec_aligned[9] = {0.3, -0.7, 0.0, 0.0, 0.9, 0.2, 0.0, 0.0, -0.4};
-    eqn->flux_jac_vec_func(eqn, q_aligned, vec_aligned, out);
+    eqn->flux_jac_vec_func(eqn, ctest_wv_geom, ctest_wv_dir, q_aligned, vec_aligned, out);
     TEST_CHECK(out[2] == 0.0 && out[3] == 0.0 && out[6] == 0.0 && out[7] == 0.0);
     TEST_MSG("case %d: transverse components %g %g %g %g", n, out[2], out[3], out[6], out[7]);
     TEST_CHECK(out[1] != 0.0 && out[4] != 0.0);
 
     double q_gas[9] = {1.2, 2.1, -0.6, 0.3, 2.5, 0.0, 0.0, 0.0, 0.0};
     double vec_gas[9] = {0.3, -0.7, 0.5, 0.2, 0.9, 0.0, 0.0, 0.0, 0.0};
-    eqn->flux_jac_vec_func(eqn, q_gas, vec_gas, out);
+    eqn->flux_jac_vec_func(eqn, ctest_wv_geom, ctest_wv_dir, q_gas, vec_gas, out);
     TEST_CHECK(out[5] == 0.0 && out[6] == 0.0 && out[7] == 0.0 && out[8] == 0.0);
     TEST_MSG("case %d: field components %g %g %g %g", n, out[5], out[6], out[7], out[8]);
     TEST_CHECK(out[2] != 0.0 && out[3] != 0.0);

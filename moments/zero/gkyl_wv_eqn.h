@@ -22,30 +22,47 @@ enum gkyl_wv_excision_bc {
 
 // Forward declare for use in function pointers
 struct gkyl_wv_eqn;
+struct gkyl_wave_cell_geom;
+
+// The functions of an equation that act at a face take the face as the geometry record that holds
+// it, geom (the record of the cell whose lower face it is), and its direction, dir: its frame
+// (norm, tau1, tau2), its area factor lenr and the shift of a spacetime through it. The states
+// they take are in the frame of the face unless stated otherwise. An equation of flat space reads
+// the face in its flux function only (the area factor).
 
 // Function pointer to compute waves from RP solver
 typedef double (*wv_waves_t)(
-  const struct gkyl_wv_eqn *eqn, enum gkyl_wv_flux_type type, const double *delta, const double *ql,
-  const double *qr, double phil, double phir, double *waves, double *speeds
+  const struct gkyl_wv_eqn *eqn, const struct gkyl_wave_cell_geom *geom, int dir,
+  enum gkyl_wv_flux_type type, const double *delta, const double *ql, const double *qr, double phil,
+  double phir, double *waves, double *speeds
 );
 
 // Function pointer to compute q-fluctuations from waves
 typedef void (*wv_qfluct_t)(
-  const struct gkyl_wv_eqn *eqn, enum gkyl_wv_flux_type type, const double *ql, const double *qr,
-  double phil, double phir, const double *waves, const double *speeds, double *amdq, double *apdq
+  const struct gkyl_wv_eqn *eqn, const struct gkyl_wave_cell_geom *geom, int dir,
+  enum gkyl_wv_flux_type type, const double *ql, const double *qr, double phil, double phir,
+  const double *waves, const double *speeds, double *amdq, double *apdq
 );
 
 // Function pointer to compute jump in flux. Returns absolute maximum
 // wave-speed
 typedef double (*wv_flux_jump_t)(
-  const struct gkyl_wv_eqn *eqn, const double *ql, const double *qr, double *flux_jump
+  const struct gkyl_wv_eqn *eqn, const struct gkyl_wave_cell_geom *geom, int dir, const double *ql,
+  const double *qr, double *flux_jump
 );
 
-// Function pointer to check if invariant domain is preserved
-typedef bool (*wv_check_inv)(const struct gkyl_wv_eqn *eqn, const double *q);
+// Function pointer to check if invariant domain is preserved: the state q is in the global frame,
+// and an equation that uses the geometry of the face checks it in the frame of the face.
+typedef bool (*wv_check_inv)(
+  const struct gkyl_wv_eqn *eqn, const struct gkyl_wave_cell_geom *geom, int dir, const double *q
+);
 
-// Function pointer to compute maximum speed given local state
-typedef double (*wv_max_speed_t)(const struct gkyl_wv_eqn *eqn, const double *q);
+// Function pointer to compute maximum speed given local state: the state q is in the global
+// frame, and an equation that uses the geometry of the face gives the largest speed through the
+// face.
+typedef double (*wv_max_speed_t)(
+  const struct gkyl_wv_eqn *eqn, const struct gkyl_wave_cell_geom *geom, int dir, const double *q
+);
 
 // Function pointer to rotate conserved variables to local
 // tangent-normal frame: tau1 X tau2 = norm
@@ -73,17 +90,9 @@ typedef void (*wv_source_func_t)(const struct gkyl_wv_eqn *eqn, const double *qi
 // solution of dq/dt = source(q) (for solvers that split the source from the transport).
 typedef void (*wv_source_step_t)(const struct gkyl_wv_eqn *eqn, double dt, double *q);
 
-struct gkyl_wave_cell_geom;
-
-// Function pointer to give the equation the geometry of the face of its next calls: the geometry
-// record of the cell that owns the face (its lower face) and the direction of the face.
-typedef void (*wv_set_face_geom_t)(
-  const struct gkyl_wv_eqn *eqn, const struct gkyl_wave_cell_geom *geom, int dir
-);
-
 // Function pointer to compute the flux of a state through the face in direction dir of a geometry
 // record, per unit area of the face in the computational coordinates, in the local frame of the
-// face (for an equation with set_face_geom_func, the face it was given last).
+// face.
 typedef void (*wv_flux_t)(
   const struct gkyl_wv_eqn *eqn, const struct gkyl_wave_cell_geom *geom, int dir,
   const double *qlocal, double *flux
@@ -113,8 +122,8 @@ typedef void (*wv_joint_limiter_t)(
 // constant of the unit system.
 typedef void (*wv_limiter_weights_t)(const struct gkyl_wv_eqn *eqn, double *weights);
 
-// Function to split a vector of the local frame of a face (the face of set_face_geom_func, for an
-// equation that takes it) into its parts in the characteristic fields of a state, and to give
+// Function to split a vector of the local frame of a face into its parts in the characteristic
+// fields of a state, and to give
 // the speeds of the fields in the frame, as the speeds of the waves of the equation (a solver
 // maps them to the speeds through the face). The parts are num_equations vectors of
 // num_equations components, part p at parts + p num_equations: each is an eigenvector of the
@@ -123,15 +132,16 @@ typedef void (*wv_limiter_weights_t)(const struct gkyl_wv_eqn *eqn, double *weig
 // whole flux sets it; one whose fields are those of a part of the flux gives the product with
 // the whole Jacobian instead, flux_jac_vec_func.
 typedef void (*wv_char_parts_t)(
-  const struct gkyl_wv_eqn *eqn, const double *qstate, const double *vlocal, double *parts,
-  double *speeds
+  const struct gkyl_wv_eqn *eqn, const struct gkyl_wave_cell_geom *geom, int dir,
+  const double *qstate, const double *vlocal, double *parts, double *speeds
 );
 
 // Function to give the product of the Jacobian of the flux in the local frame of a face with a
 // vector, as the characteristic speeds: a solver maps it to the product with the Jacobian of the
 // flux through the face, lenr times it minus the shift times the vector.
 typedef void (*wv_flux_jac_vec_t)(
-  const struct gkyl_wv_eqn *eqn, const double *qlocal, const double *vlocal, double *out
+  const struct gkyl_wv_eqn *eqn, const struct gkyl_wave_cell_geom *geom, int dir,
+  const double *qlocal, const double *vlocal, double *out
 );
 
 // Function to correct a cell after a sweep of a solver along the grid direction dir: it adds to the
@@ -175,9 +185,6 @@ struct gkyl_wv_eqn {
   // state by the source of the equation over a time step.
   wv_source_step_t source_step_func;
 
-  // Optional (0 for equations of flat space). An equation whose Riemann problem depends on the
-  // geometry of the face sets it: the solver hands it the face before each solve.
-  wv_set_face_geom_t set_face_geom_func; // function to set the geometry of the face
   // Optional. With it a solver advances a cell by the difference of the fluxes of its two faces
   // where the geometry varies: the fluctuations of a face are measured against the flux of each
   // cell's state at the geometry of that face, and the flux of the cell's state through its own
@@ -315,6 +322,8 @@ gkyl_default_source_func(const struct gkyl_wv_eqn *eqn, const double *qin, doubl
  * waves[m*num_equations].
  *
  * @param eqn Equation object
+ * @param geom Geometry record that holds the face.
+ * @param dir Direction of the face.
  * @param delta Jump across interface to split
  * @param ql Conserved variables on left of interface
  * @param qr Conserved variables on right of interface
@@ -324,11 +333,12 @@ gkyl_default_source_func(const struct gkyl_wv_eqn *eqn, const double *qin, doubl
  */
 GKYL_CU_DH static inline double
 gkyl_wv_eqn_waves(
-  const struct gkyl_wv_eqn *eqn, enum gkyl_wv_flux_type type, const double *delta, const double *ql,
-  const double *qr, const double phil, const double phir, double *waves, double *speeds
+  const struct gkyl_wv_eqn *eqn, const struct gkyl_wave_cell_geom *geom, int dir,
+  enum gkyl_wv_flux_type type, const double *delta, const double *ql, const double *qr,
+  const double phil, const double phir, double *waves, double *speeds
 )
 {
-  return eqn->waves_func(eqn, type, delta, ql, qr, phil, phir, waves, speeds);
+  return eqn->waves_func(eqn, geom, dir, type, delta, ql, qr, phil, phir, waves, speeds);
 }
 
 /**
@@ -338,6 +348,8 @@ gkyl_wv_eqn_waves(
  * waves[m*num_equations].
  *
  * @param eqn Equation object
+ * @param geom Geometry record that holds the face.
+ * @param dir Direction of the face.
  * @param ql Conserved variables on left of interface
  * @param qr Conserved variables on right of interface
  * @param waves Waves computed from waves() method
@@ -347,12 +359,12 @@ gkyl_wv_eqn_waves(
  */
 GKYL_CU_DH static inline void
 gkyl_wv_eqn_qfluct(
-  const struct gkyl_wv_eqn *eqn, enum gkyl_wv_flux_type type, const double *ql, const double *qr,
-  const double phil, const double phir, const double *waves, const double *speeds, double *amdq,
-  double *apdq
+  const struct gkyl_wv_eqn *eqn, const struct gkyl_wave_cell_geom *geom, int dir,
+  enum gkyl_wv_flux_type type, const double *ql, const double *qr, const double phil,
+  const double phir, const double *waves, const double *speeds, double *amdq, double *apdq
 )
 {
-  eqn->qfluct_func(eqn, type, ql, qr, phil, phir, waves, speeds, amdq, apdq);
+  eqn->qfluct_func(eqn, geom, dir, type, ql, qr, phil, phir, waves, speeds, amdq, apdq);
 }
 
 /**
@@ -361,18 +373,20 @@ gkyl_wv_eqn_qfluct(
  */
 GKYL_CU_DH static inline void
 gkyl_wv_eqn_ffluct(
-  const struct gkyl_wv_eqn *eqn, enum gkyl_wv_flux_type type, const double *ql, const double *qr,
-  const double phil, const double phir, const double *waves, const double *speeds, double *amdq,
-  double *apdq
+  const struct gkyl_wv_eqn *eqn, const struct gkyl_wave_cell_geom *geom, int dir,
+  enum gkyl_wv_flux_type type, const double *ql, const double *qr, const double phil,
+  const double phir, const double *waves, const double *speeds, double *amdq, double *apdq
 )
 {
-  eqn->ffluct_func(eqn, type, ql, qr, phil, phir, waves, speeds, amdq, apdq);
+  eqn->ffluct_func(eqn, geom, dir, type, ql, qr, phil, phir, waves, speeds, amdq, apdq);
 }
 
 /**
  * Compute jump in flux given two conserved variable states.
  *
  * @param eqn Equation object
+ * @param geom Geometry record that holds the face.
+ * @param dir Direction of the face.
  * @param ql Conserved variables on left
  * @param qr Conserved variables on right
  * @param flux_jump Jump in flux (F(qr)-F(ql))
@@ -380,23 +394,28 @@ gkyl_wv_eqn_ffluct(
  */
 GKYL_CU_DH static inline double
 gkyl_wv_eqn_flux_jump(
-  const struct gkyl_wv_eqn *eqn, const double *ql, const double *qr, double *flux_jump
+  const struct gkyl_wv_eqn *eqn, const struct gkyl_wave_cell_geom *geom, int dir, const double *ql,
+  const double *qr, double *flux_jump
 )
 {
-  return eqn->flux_jump(eqn, ql, qr, flux_jump);
+  return eqn->flux_jump(eqn, geom, dir, ql, qr, flux_jump);
 }
 
 /**
  * Check invariant domain of equation system (e.g., pressure > 0.0)
  *
  * @param eqn Equation object
+ * @param geom Geometry record that holds the face.
+ * @param dir Direction of the face.
  * @param q Conserved variables
  * @return boolean (true if invariant domain is satisfied, false if not)
  */
 GKYL_CU_DH static inline bool
-gkyl_wv_eqn_check_inv(const struct gkyl_wv_eqn *eqn, const double *q)
+gkyl_wv_eqn_check_inv(
+  const struct gkyl_wv_eqn *eqn, const struct gkyl_wave_cell_geom *geom, int dir, const double *q
+)
 {
-  return eqn->check_inv_func(eqn, q);
+  return eqn->check_inv_func(eqn, geom, dir, q);
 }
 
 /**
@@ -406,13 +425,17 @@ gkyl_wv_eqn_check_inv(const struct gkyl_wv_eqn *eqn, const double *q)
  * waves[m*num_equations].
  *
  * @param eqn Equation object
+ * @param geom Geometry record that holds the face.
+ * @param dir Direction of the face.
  * @param q Conserved variables
  * @return maximum wave-speed in direction 'dir'
  */
 GKYL_CU_DH static inline double
-gkyl_wv_eqn_max_speed(const struct gkyl_wv_eqn *eqn, const double *q)
+gkyl_wv_eqn_max_speed(
+  const struct gkyl_wv_eqn *eqn, const struct gkyl_wave_cell_geom *geom, int dir, const double *q
+)
 {
-  return eqn->max_speed_func(eqn, q);
+  return eqn->max_speed_func(eqn, geom, dir, q);
 }
 
 /**
@@ -485,18 +508,21 @@ gkyl_wv_eqn_source_step(const struct gkyl_wv_eqn *eqn, double dt, double *q)
  * product of wv_flux_jac_vec_t for an equation with char_parts_func.
  *
  * @param eqn Equation object.
+ * @param geom Geometry record that holds the face.
+ * @param dir Direction of the face.
  * @param qlocal State in the local frame.
  * @param vlocal Vector in the local frame.
  * @param out On output, the product in the local frame (not an alias of the inputs).
  */
 GKYL_CU_DH static inline void
 gkyl_wv_eqn_char_jac_vec(
-  const struct gkyl_wv_eqn *eqn, const double *qlocal, const double *vlocal, double *out
+  const struct gkyl_wv_eqn *eqn, const struct gkyl_wave_cell_geom *geom, int dir,
+  const double *qlocal, const double *vlocal, double *out
 )
 {
   int meqn = eqn->num_equations;
   double parts[meqn * meqn], speeds[meqn];
-  eqn->char_parts_func(eqn, qlocal, vlocal, parts, speeds);
+  eqn->char_parts_func(eqn, geom, dir, qlocal, vlocal, parts, speeds);
   for (int m = 0; m < meqn; ++m) {
     out[m] = 0.0;
   }

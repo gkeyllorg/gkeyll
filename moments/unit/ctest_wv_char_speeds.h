@@ -13,6 +13,7 @@
 
 #include <gkyl_wave_geom.h>
 #include <gkyl_wv_eqn.h>
+#include "ctest_wv_face.h"
 
 // Jump of the flux between two states in the local frame (0: flux_jump of the equation object).
 typedef void (*ctest_wv_flux_jump_t)(const double *ql, const double *qr, double *flux_jump);
@@ -64,7 +65,7 @@ ctest_wv_flux_diff(
   if (flux_jump) {
     flux_jump(qm, qp, out);
   } else {
-    eqn->flux_jump(eqn, qm, qp, out);
+    eqn->flux_jump(eqn, ctest_wv_geom, ctest_wv_dir, qm, qp, out);
   }
   for (int i = 0; i < meqn; ++i) {
     out[i] /= 2.0 * step;
@@ -120,7 +121,7 @@ ctest_wv_char_parts_sum(
 {
   int meqn = eqn->num_equations;
   double parts[meqn * meqn], speeds[meqn];
-  eqn->char_parts_func(eqn, q, vec, parts, speeds);
+  eqn->char_parts_func(eqn, ctest_wv_geom, ctest_wv_dir, q, vec, parts, speeds);
   for (int i = 0; i < meqn; ++i) {
     sum[i] = 0.0;
   }
@@ -177,7 +178,7 @@ ctest_wv_face_flux_diff(
   }
   eqn->flux_func(eqn, &cg, 0, q, fl);
   eqn->flux_func(eqn, &cg, 0, qr, fr);
-  eqn->flux_jump(eqn, q, qr, jump);
+  eqn->flux_jump(eqn, ctest_wv_geom, ctest_wv_dir, q, qr, jump);
   for (int i = 0; i < meqn; ++i) {
     jump[i] *= lenr;
     diff[i] = fr[i] - fl[i] - jump[i];
@@ -208,7 +209,7 @@ ctest_wv_char_speeds_jac_diff(
   double jac[meqn], diff[meqn];
   wv_flux_jac_vec_t flux_jac_vec = eqn->flux_jac_vec_func ? eqn->flux_jac_vec_func :
                                                             gkyl_wv_eqn_char_jac_vec;
-  flux_jac_vec(eqn, q, vec, jac);
+  flux_jac_vec(eqn, ctest_wv_geom, ctest_wv_dir, q, vec, jac);
   for (int i = 0; i < meqn; ++i) {
     jac[i] = lenr * jac[i] - shift * vec[i];
   }
@@ -244,7 +245,7 @@ ctest_wv_char_parts_eig_diff(
 {
   int meqn = eqn->num_equations;
   double parts[meqn * meqn], speeds[meqn];
-  eqn->char_parts_func(eqn, q, vec, parts, speeds);
+  eqn->char_parts_func(eqn, ctest_wv_geom, ctest_wv_dir, q, vec, parts, speeds);
   const double *part = &parts[p * meqn];
   if (ctest_wv_norm(meqn, part) < 1.0e-8 * ctest_wv_norm(meqn, vec)) {
     return 0.0;

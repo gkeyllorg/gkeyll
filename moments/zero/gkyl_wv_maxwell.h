@@ -79,6 +79,8 @@ struct gkyl_wv_eqn *gkyl_wv_maxwell_inew(const struct gkyl_wv_maxwell_inp *inp);
  * E_z + c B_y, E_x - c phi and psi - c B_x are kept, their counterparts are zero.
  *
  * @param eqn Maxwell equations object.
+ * @param geom Geometry record that holds the face.
+ * @param dir Direction of the face.
  * @param t Time at which the boundary condition is applied (unused).
  * @param nc Number of components (8).
  * @param skin Skin-cell state in local coordinates.
@@ -86,7 +88,8 @@ struct gkyl_wv_eqn *gkyl_wv_maxwell_inew(const struct gkyl_wv_maxwell_inp *inp);
  * @param ctx Unused, may be NULL.
  */
 void gkyl_wv_maxwell_absorb_lower_bc(
-  const struct gkyl_wv_eqn *eqn, double t, int nc, const double *skin, double *ghost, void *ctx
+  const struct gkyl_wv_eqn *eqn, const struct gkyl_wave_cell_geom *geom, int dir, double t, int nc,
+  const double *skin, double *ghost, void *ctx
 );
 
 /**
@@ -96,6 +99,8 @@ void gkyl_wv_maxwell_absorb_lower_bc(
  * E_x + c phi and psi + c B_x are kept).
  *
  * @param eqn Maxwell equations object.
+ * @param geom Geometry record that holds the face.
+ * @param dir Direction of the face.
  * @param t Time at which the boundary condition is applied (unused).
  * @param nc Number of components (8).
  * @param skin Skin-cell state in local coordinates.
@@ -103,7 +108,8 @@ void gkyl_wv_maxwell_absorb_lower_bc(
  * @param ctx Unused, may be NULL.
  */
 void gkyl_wv_maxwell_absorb_upper_bc(
-  const struct gkyl_wv_eqn *eqn, double t, int nc, const double *skin, double *ghost, void *ctx
+  const struct gkyl_wv_eqn *eqn, const struct gkyl_wave_cell_geom *geom, int dir, double t, int nc,
+  const double *skin, double *ghost, void *ctx
 );
 
 /**
@@ -113,6 +119,8 @@ void gkyl_wv_maxwell_absorb_upper_bc(
  * B_y, B_z and psi change sign, E_y, E_z, B_x and phi do not.
  *
  * @param eqn Maxwell equations object.
+ * @param geom Geometry record that holds the face.
+ * @param dir Direction of the face.
  * @param t Time at which the boundary condition is applied (unused).
  * @param nc Number of components (8).
  * @param skin Skin-cell state in local coordinates.
@@ -120,5 +128,6 @@ void gkyl_wv_maxwell_absorb_upper_bc(
  * @param ctx Unused, may be NULL.
  */
 void gkyl_wv_maxwell_sym_wall_bc(
-  const struct gkyl_wv_eqn *eqn, double t, int nc, const double *skin, double *ghost, void *ctx
+  const struct gkyl_wv_eqn *eqn, const struct gkyl_wave_cell_geom *geom, int dir, double t, int nc,
+  const double *skin, double *ghost, void *ctx
 );

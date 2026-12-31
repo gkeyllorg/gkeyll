@@ -4,6 +4,7 @@
 #include <gkyl_wv_euler_rgfm.h>
 #include <gkyl_wv_euler_rgfm_priv.h>
 #include "ctest_wv_char_speeds.h"
+#include "ctest_wv_face.h"
 
 void
 test_euler_rgfm_twospecies_basic_ho()
@@ -290,13 +291,14 @@ test_euler_rgfm_twospecies_waves_ho()
     }
 
     gkyl_wv_eqn_waves(
-      euler_rgfm, GKYL_WV_HIGH_ORDER_FLUX, delta, ql_local, qr_local, 1.0, 1.0, waves_local, speeds
+      euler_rgfm, ctest_wv_geom, ctest_wv_dir, GKYL_WV_HIGH_ORDER_FLUX, delta, ql_local, qr_local,
+      1.0, 1.0, waves_local, speeds
     );
 
     double apdq_local[9], amdq_local[9];
     gkyl_wv_eqn_qfluct(
-      euler_rgfm, GKYL_WV_HIGH_ORDER_FLUX, ql_local, qr_local, 1.0, 1.0, waves_local, speeds,
-      amdq_local, apdq_local
+      euler_rgfm, ctest_wv_geom, ctest_wv_dir, GKYL_WV_HIGH_ORDER_FLUX, ql_local, qr_local, 1.0,
+      1.0, waves_local, speeds, amdq_local, apdq_local
     );
 
     for (int i = 0; i < 2; i++) {
@@ -394,13 +396,14 @@ test_euler_rgfm_twospecies_waves_2_ho()
     }
 
     gkyl_wv_eqn_waves(
-      euler_rgfm, GKYL_WV_HIGH_ORDER_FLUX, delta, ql_local, qr_local, 1.0, 1.0, waves_local, speeds
+      euler_rgfm, ctest_wv_geom, ctest_wv_dir, GKYL_WV_HIGH_ORDER_FLUX, delta, ql_local, qr_local,
+      1.0, 1.0, waves_local, speeds
     );
 
     double apdq_local[9], amdq_local[9];
     gkyl_wv_eqn_qfluct(
-      euler_rgfm, GKYL_WV_HIGH_ORDER_FLUX, ql_local, qr_local, 1.0, 1.0, waves_local, speeds,
-      amdq_local, apdq_local
+      euler_rgfm, ctest_wv_geom, ctest_wv_dir, GKYL_WV_HIGH_ORDER_FLUX, ql_local, qr_local, 1.0,
+      1.0, waves_local, speeds, amdq_local, apdq_local
     );
 
     for (int i = 0; i < 2; i++) {
@@ -524,13 +527,14 @@ test_euler_rgfm_threespecies_waves_ho()
     }
 
     gkyl_wv_eqn_waves(
-      euler_rgfm, GKYL_WV_HIGH_ORDER_FLUX, delta, ql_local, qr_local, 1.0, 1.0, waves_local, speeds
+      euler_rgfm, ctest_wv_geom, ctest_wv_dir, GKYL_WV_HIGH_ORDER_FLUX, delta, ql_local, qr_local,
+      1.0, 1.0, waves_local, speeds
     );
 
     double apdq_local[11], amdq_local[11];
     gkyl_wv_eqn_qfluct(
-      euler_rgfm, GKYL_WV_HIGH_ORDER_FLUX, ql_local, qr_local, 1.0, 1.0, waves_local, speeds,
-      amdq_local, apdq_local
+      euler_rgfm, ctest_wv_geom, ctest_wv_dir, GKYL_WV_HIGH_ORDER_FLUX, ql_local, qr_local, 1.0,
+      1.0, waves_local, speeds, amdq_local, apdq_local
     );
 
     for (int i = 0; i < 2; i++) {
@@ -654,13 +658,14 @@ test_euler_rgfm_threespecies_waves_2_ho()
     }
 
     gkyl_wv_eqn_waves(
-      euler_rgfm, GKYL_WV_HIGH_ORDER_FLUX, delta, ql_local, qr_local, 1.0, 1.0, waves_local, speeds
+      euler_rgfm, ctest_wv_geom, ctest_wv_dir, GKYL_WV_HIGH_ORDER_FLUX, delta, ql_local, qr_local,
+      1.0, 1.0, waves_local, speeds
     );
 
     double apdq_local[11], amdq_local[11];
     gkyl_wv_eqn_qfluct(
-      euler_rgfm, GKYL_WV_HIGH_ORDER_FLUX, ql_local, qr_local, 1.0, 1.0, waves_local, speeds,
-      amdq_local, apdq_local
+      euler_rgfm, ctest_wv_geom, ctest_wv_dir, GKYL_WV_HIGH_ORDER_FLUX, ql_local, qr_local, 1.0,
+      1.0, waves_local, speeds, amdq_local, apdq_local
     );
 
     for (int i = 0; i < 2; i++) {

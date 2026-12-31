@@ -120,8 +120,8 @@ test_flat(void)
         // The parts of the jump in the characteristic fields of the left state with their speeds,
         // and their sum.
         double rg[16], rs[16], cg[4], cs[4], back[4] = {0.0};
-        gr->char_parts_func(gr, ql, delta, rg, cg);
-        sr->char_parts_func(sr, ql, delta, rs, cs);
+        gr->char_parts_func(gr, ctest_wv_geom, ctest_wv_dir, ql, delta, rg, cg);
+        sr->char_parts_func(sr, ctest_wv_geom, ctest_wv_dir, ql, delta, rs, cs);
         for (int p = 0; p < 4; ++p) {
           TEST_CHECK(fabs(cg[p] - cs[p]) < 1.0e-14);
           for (int i = 0; i < 4; ++i) {
@@ -133,10 +133,20 @@ test_flat(void)
           TEST_CHECK(fabs(back[i] - delta[i]) < 1.0e-12 * (1.0 + fabs(delta[i])));
         }
         double wg[12], ws[12], sg[3], ss[3], amg[4], apg[4], ams[4], aps[4];
-        gkyl_wv_eqn_waves(gr, GKYL_WV_HIGH_ORDER_FLUX, delta, ql, qr, 1.0, 1.0, wg, sg);
-        gkyl_wv_eqn_waves(sr, GKYL_WV_HIGH_ORDER_FLUX, delta, ql, qr, 1.0, 1.0, ws, ss);
-        gkyl_wv_eqn_qfluct(gr, GKYL_WV_HIGH_ORDER_FLUX, ql, qr, 1.0, 1.0, wg, sg, amg, apg);
-        gkyl_wv_eqn_qfluct(sr, GKYL_WV_HIGH_ORDER_FLUX, ql, qr, 1.0, 1.0, ws, ss, ams, aps);
+        gkyl_wv_eqn_waves(
+          gr, ctest_wv_geom, ctest_wv_dir, GKYL_WV_HIGH_ORDER_FLUX, delta, ql, qr, 1.0, 1.0, wg, sg
+        );
+        gkyl_wv_eqn_waves(
+          sr, ctest_wv_geom, ctest_wv_dir, GKYL_WV_HIGH_ORDER_FLUX, delta, ql, qr, 1.0, 1.0, ws, ss
+        );
+        gkyl_wv_eqn_qfluct(
+          gr, ctest_wv_geom, ctest_wv_dir, GKYL_WV_HIGH_ORDER_FLUX, ql, qr, 1.0, 1.0, wg, sg, amg,
+          apg
+        );
+        gkyl_wv_eqn_qfluct(
+          sr, ctest_wv_geom, ctest_wv_dir, GKYL_WV_HIGH_ORDER_FLUX, ql, qr, 1.0, 1.0, ws, ss, ams,
+          aps
+        );
         for (int k = 0; k < gr->num_waves; ++k) {
           worst = fmax(worst, fabs(sg[k] - ss[k]));
         }
@@ -182,7 +192,9 @@ face_waves(
   for (int i = 0; i < 4; ++i) {
     delta[i] = qrl[i] - qll[i];
   }
-  gkyl_wv_eqn_waves(gr, GKYL_WV_HIGH_ORDER_FLUX, delta, qll, qrl, phil, phir, waves, s);
+  gkyl_wv_eqn_waves(
+    gr, ctest_wv_geom, ctest_wv_dir, GKYL_WV_HIGH_ORDER_FLUX, delta, qll, qrl, phil, phir, waves, s
+  );
   for (int k = 0; k < gr->num_waves; ++k) {
     s[k] = lenr * s[k] - shift;
   }
@@ -212,7 +224,7 @@ kerr_faces(double gas_gamma)
         struct gkyl_gr_metric_point mp;
         struct gkyl_wave_cell_geom cg;
         face_geom(spacetime, points[pt], dir, &mp, &cg);
-        gr->set_face_geom_func(gr, &cg, dir);
+        ctest_wv_set_face(&cg, dir);
         const double *norm = cg.norm[dir], *tau1 = cg.tau1[dir], *tau2 = cg.tau2[dir];
         double lenr = cg.lenr[dir], shift = cg.shift[dir][0];
         for (int n = 0; n < 50; ++n) {
@@ -232,12 +244,15 @@ kerr_faces(double gas_gamma)
           // frame); a NaN is outside.
           double mom_len = sqrt(qll[1] * qll[1] + qll[2] * qll[2] + qll[3] * qll[3]);
           double edge[4] = {1.01 * mom_len, ql[1], ql[2], ql[3]};
-          TEST_CHECK(gkyl_wv_eqn_check_inv(gr, ql) && gkyl_wv_eqn_check_inv(gr, qr));
-          TEST_CHECK(gkyl_wv_eqn_check_inv(gr, edge));
+          TEST_CHECK(
+            gkyl_wv_eqn_check_inv(gr, ctest_wv_geom, ctest_wv_dir, ql) &&
+            gkyl_wv_eqn_check_inv(gr, ctest_wv_geom, ctest_wv_dir, qr)
+          );
+          TEST_CHECK(gkyl_wv_eqn_check_inv(gr, ctest_wv_geom, ctest_wv_dir, edge));
           edge[0] = 0.99 * mom_len;
-          TEST_CHECK(!gkyl_wv_eqn_check_inv(gr, edge));
+          TEST_CHECK(!gkyl_wv_eqn_check_inv(gr, ctest_wv_geom, ctest_wv_dir, edge));
           edge[0] = NAN;
-          TEST_CHECK(!gkyl_wv_eqn_check_inv(gr, edge));
+          TEST_CHECK(!gkyl_wv_eqn_check_inv(gr, ctest_wv_geom, ctest_wv_dir, edge));
 
           // Largest speed of each state through the face.
           double lam[4], amax[2];
@@ -245,15 +260,23 @@ kerr_faces(double gas_gamma)
           frame_speeds(sr, qrl, &lam[2], &lam[3]);
           amax[0] = fmax(fabs(lenr * lam[0] - shift), fabs(lenr * lam[1] - shift));
           amax[1] = fmax(fabs(lenr * lam[2] - shift), fabs(lenr * lam[3] - shift));
-          worst_speed = fmax(worst_speed, fabs(gkyl_wv_eqn_max_speed(gr, ql) - amax[0]));
-          worst_speed = fmax(worst_speed, fabs(gkyl_wv_eqn_max_speed(gr, qr) - amax[1]));
+          worst_speed = fmax(
+            worst_speed, fabs(gkyl_wv_eqn_max_speed(gr, ctest_wv_geom, ctest_wv_dir, ql) - amax[0])
+          );
+          worst_speed = fmax(
+            worst_speed, fabs(gkyl_wv_eqn_max_speed(gr, ctest_wv_geom, ctest_wv_dir, qr) - amax[1])
+          );
 
           double waves[12], s[3], amdq[4], apdq[4], fl[4], fr[4], fjump[4];
           face_waves(gr, lenr, shift, qll, qrl, 1.0, 1.0, waves, s);
-          gkyl_wv_eqn_qfluct(gr, GKYL_WV_HIGH_ORDER_FLUX, qll, qrl, 1.0, 1.0, waves, s, amdq, apdq);
-          gr->flux_func(gr, 0, 0, qll, fl);
-          gr->flux_func(gr, 0, 0, qrl, fr);
-          double jump_speed = gkyl_wv_eqn_flux_jump(gr, qll, qrl, fjump);
+          gkyl_wv_eqn_qfluct(
+            gr, ctest_wv_geom, ctest_wv_dir, GKYL_WV_HIGH_ORDER_FLUX, qll, qrl, 1.0, 1.0, waves, s,
+            amdq, apdq
+          );
+          gr->flux_func(gr, ctest_wv_geom, ctest_wv_dir, qll, fl);
+          gr->flux_func(gr, ctest_wv_geom, ctest_wv_dir, qrl, fr);
+          double jump_speed =
+            gkyl_wv_eqn_flux_jump(gr, ctest_wv_geom, ctest_wv_dir, qll, qrl, fjump);
           worst_speed = fmax(worst_speed, fabs(jump_speed - fmax(amax[0], amax[1])));
           if (gr_rps[r] == WV_GR_ULTRA_REL_EULER_RP_LAX) {
             worst_speed = fmax(worst_speed, fabs(s[0] + fmax(amax[0], amax[1])));
@@ -275,7 +298,8 @@ kerr_faces(double gas_gamma)
             double phil = m == 0 ? -1.0 : 1.0, phir = -phil;
             face_waves(gr, lenr, shift, qll, qrl, phil, phir, waves, s);
             gkyl_wv_eqn_qfluct(
-              gr, GKYL_WV_HIGH_ORDER_FLUX, qll, qrl, phil, phir, waves, s, amdq, apdq
+              gr, ctest_wv_geom, ctest_wv_dir, GKYL_WV_HIGH_ORDER_FLUX, qll, qrl, phil, phir, waves,
+              s, amdq, apdq
             );
             double smax = 0.0;
             for (int k = 0; k < gr->num_waves; ++k) {
@@ -658,7 +682,7 @@ test_numerical_flux(void)
         struct gkyl_gr_metric_point mp;
         struct gkyl_wave_cell_geom cg;
         face_geom(spacetime, points[pt], dir, &mp, &cg);
-        gr->set_face_geom_func(gr, &cg, dir);
+        ctest_wv_set_face(&cg, dir);
         const double *norm = cg.norm[dir], *tau1 = cg.tau1[dir], *tau2 = cg.tau2[dir];
         double lenr = cg.lenr[dir], shift = cg.shift[dir][0];
         struct gkyl_gr_node_geom node = {.metric = mp};
@@ -680,12 +704,18 @@ test_numerical_flux(void)
 
           // Flux of the left state plus the left-going fluctuation.
           double waves[3 * 4], s[3], amdq[4], apdq[4], fl[4], flux[4];
-          gkyl_wv_eqn_waves(gr, GKYL_WV_HIGH_ORDER_FLUX, delta, qll, qrl, 1.0, 1.0, waves, s);
+          gkyl_wv_eqn_waves(
+            gr, ctest_wv_geom, ctest_wv_dir, GKYL_WV_HIGH_ORDER_FLUX, delta, qll, qrl, 1.0, 1.0,
+            waves, s
+          );
           for (int k = 0; k < gr->num_waves; ++k) {
             s[k] = lenr * s[k] - shift;
           }
-          gkyl_wv_eqn_qfluct(gr, GKYL_WV_HIGH_ORDER_FLUX, qll, qrl, 1.0, 1.0, waves, s, amdq, apdq);
-          gr->flux_func(gr, 0, 0, qll, fl);
+          gkyl_wv_eqn_qfluct(
+            gr, ctest_wv_geom, ctest_wv_dir, GKYL_WV_HIGH_ORDER_FLUX, qll, qrl, 1.0, 1.0, waves, s,
+            amdq, apdq
+          );
+          gr->flux_func(gr, ctest_wv_geom, ctest_wv_dir, qll, fl);
           gr_ultra_rel_euler_numerical_flux_func(gr_rps[r])(gas_gamma, qll, qrl, lenr, shift, flux);
           for (int i = 0; i < 4; ++i) {
             double scale = 1.0 + fabs(qll[i]) + fabs(qrl[i]);
@@ -915,7 +945,7 @@ excision_bc_case(enum gkyl_wv_excision_bc bc)
         face_geom(spacetime, points[pt], dir, &mp, &cg);
         double lenr = cg.lenr[dir], shift = cg.shift[dir][0];
         TEST_CHECK(lenr > fabs(shift));
-        gr->set_face_geom_func(gr, &cg, dir);
+        ctest_wv_set_face(&cg, dir);
         num_faces += 1;
         for (int n = 0; n < 20; ++n) {
           double e, vel[3], q[4], q_other[4], q_live[4], q_masked[4], q_image[4], delta[4];
@@ -939,17 +969,21 @@ excision_bc_case(enum gkyl_wv_excision_bc bc)
             const double *ql_ref = m == 0 ? q_side : q_live, *qr_ref = m == 0 ? q_live : q_side;
             double waves[12], s[3], amdq[4], apdq[4], waves_ref[12], s_ref[3], amdq_ref[4],
               apdq_ref[4];
-            double smax =
-              gkyl_wv_eqn_waves(gr, GKYL_WV_HIGH_ORDER_FLUX, delta, ql, qr, phil, phir, waves, s);
+            double smax = gkyl_wv_eqn_waves(
+              gr, ctest_wv_geom, ctest_wv_dir, GKYL_WV_HIGH_ORDER_FLUX, delta, ql, qr, phil, phir,
+              waves, s
+            );
             double smax_ref = gkyl_wv_eqn_waves(
-              gr, GKYL_WV_HIGH_ORDER_FLUX, delta, ql_ref, qr_ref, 1.0, 1.0, waves_ref, s_ref
+              gr, ctest_wv_geom, ctest_wv_dir, GKYL_WV_HIGH_ORDER_FLUX, delta, ql_ref, qr_ref, 1.0,
+              1.0, waves_ref, s_ref
             );
             gkyl_wv_eqn_qfluct(
-              gr, GKYL_WV_HIGH_ORDER_FLUX, ql, qr, phil, phir, waves, s, amdq, apdq
+              gr, ctest_wv_geom, ctest_wv_dir, GKYL_WV_HIGH_ORDER_FLUX, ql, qr, phil, phir, waves,
+              s, amdq, apdq
             );
             gkyl_wv_eqn_qfluct(
-              gr, GKYL_WV_HIGH_ORDER_FLUX, ql_ref, qr_ref, 1.0, 1.0, waves_ref, s_ref, amdq_ref,
-              apdq_ref
+              gr, ctest_wv_geom, ctest_wv_dir, GKYL_WV_HIGH_ORDER_FLUX, ql_ref, qr_ref, 1.0, 1.0,
+              waves_ref, s_ref, amdq_ref, apdq_ref
             );
             double wave_size = 0.0, diff = fabs(smax - smax_ref);
             for (int i = 0; i < 4 * gr->num_waves; ++i) {
@@ -997,6 +1031,7 @@ test_excision_held(void)
 
 #ifdef GKYL_HAVE_CUDA
 #include "ctest_wv_eqn_eval.h"
+#include "ctest_wv_face.h"
 
 // The device copy of the object (both adiabatic indices, every solver) gives the wave functions of
 // the host object at the faces of a point of a Kerr spacetime.
@@ -1063,7 +1098,7 @@ test_char_speeds(void)
     .shift = {{0.3, 0.4, -0.2}},
   };
   double lenr = cg.lenr[0], shift = cg.shift[0][0];
-  eqn->set_face_geom_func(eqn, &cg, 0);
+  ctest_wv_set_face(&cg, 0);
   unsigned seed = 1;
   for (int n = 0; n < 20; ++n) {
     double pr = ctest_wv_rand_in(&seed, 0.3, 1.3);

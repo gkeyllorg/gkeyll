@@ -54,6 +54,8 @@ GKYL_CU_D void gkyl_advect_flux_deriv(double a, const double *q, double *flux_de
 * Boundary condition function for applying wall boundary conditions for the linear advection equation.
 *
 * @param eqn Base equation object.
+* @param geom Geometry record that holds the face.
+* @param dir Direction of the face.
 * @param t Current simulation time.
 * @param nc Number of boundary cells to which to apply wall boundary conditions.
 * @param skin Skin cells in boundary region (from which values are copied).
@@ -61,14 +63,16 @@ GKYL_CU_D void gkyl_advect_flux_deriv(double a, const double *q, double *flux_de
 * @param ctx Context to pass to the function.
 */
 GKYL_CU_D static void advect_wall(
-  const struct gkyl_wv_eqn *eqn, double t, int nc, const double *skin, double *GKYL_RESTRICT ghost,
-  void *ctx
+  const struct gkyl_wv_eqn *eqn, const struct gkyl_wave_cell_geom *geom, int dir, double t, int nc,
+  const double *skin, double *GKYL_RESTRICT ghost, void *ctx
 );
 
 /**
 * Boundary condition function for applying no-slip boundary conditions for the linear advection equation.
 *
 * @param eqn Base equation object.
+* @param geom Geometry record that holds the face.
+* @param dir Direction of the face.
 * @param t Current simulation time.
 * @param nc Number of boundary cells to which to apply no-slip boundary conditions.
 * @param skin Skin cells in boundary region (from which values are copied).
@@ -76,8 +80,8 @@ GKYL_CU_D static void advect_wall(
 * @param ctx Context to pass to the function.
 */
 GKYL_CU_D static void advect_no_slip(
-  const struct gkyl_wv_eqn *eqn, double t, int nc, const double *skin, double *GKYL_RESTRICT ghost,
-  void *ctx
+  const struct gkyl_wv_eqn *eqn, const struct gkyl_wave_cell_geom *geom, int dir, double t, int nc,
+  const double *skin, double *GKYL_RESTRICT ghost, void *ctx
 );
 
 /**
@@ -146,6 +150,8 @@ GKYL_CU_D static void qfluct_lax(
 * Compute waves and speeds using Lax fluxes (with potential fallback).
 *
 * @param eqn Base equation object.
+* @param geom Geometry record that holds the face.
+* @param dir Direction of the face.
 * @param type Type of Riemann-solver flux to use.
 * @param delta Jump across interface to split.
 * @param ql Conserved variables on the left of the interface.
@@ -155,14 +161,17 @@ GKYL_CU_D static void qfluct_lax(
 * @return Maximum wave speed.
 */
 GKYL_CU_D static double wave_lax_l(
-  const struct gkyl_wv_eqn *eqn, enum gkyl_wv_flux_type type, const double *delta, const double *ql,
-  const double *qr, const double phil, const double phir, double *waves, double *s
+  const struct gkyl_wv_eqn *eqn, const struct gkyl_wave_cell_geom *geom, int dir,
+  enum gkyl_wv_flux_type type, const double *delta, const double *ql, const double *qr,
+  const double phil, const double phir, double *waves, double *s
 );
 
 /**
 * Compute fluctuations using Lax fluxes (with potential fallback),
 *
 * @param eqn Base equation object.
+* @param geom Geometry record that holds the face.
+* @param dir Direction of the face.
 * @param type Type of Riemann-solver flux to use.
 * @param ql Conserved variable vector on the left of the interface.
 * @param qr Conserved variable vector on the right of the interface.
@@ -172,9 +181,9 @@ GKYL_CU_D static double wave_lax_l(
 * @param apdq Right-moving fluctuations (output).
 */
 GKYL_CU_D static void qfluct_lax_l(
-  const struct gkyl_wv_eqn *eqn, enum gkyl_wv_flux_type type, const double *ql, const double *qr,
-  const double phil, const double phir, const double *waves, const double *s, double *amdq,
-  double *apdq
+  const struct gkyl_wv_eqn *eqn, const struct gkyl_wave_cell_geom *geom, int dir,
+  enum gkyl_wv_flux_type type, const double *ql, const double *qr, const double phil,
+  const double phir, const double *waves, const double *s, double *amdq, double *apdq
 );
 
 /**
@@ -213,6 +222,8 @@ GKYL_CU_D static void qfluct_roe(
 * Compute waves and speeds using Roe fluxes (with potential fallback).
 *
 * @param eqn Base equation object.
+* @param geom Geometry record that holds the face.
+* @param dir Direction of the face.
 * @param type Type of Riemann-solver flux to use.
 * @param delta Jump across interface to split.
 * @param ql Conserved variables on the left of the interface.
@@ -222,14 +233,17 @@ GKYL_CU_D static void qfluct_roe(
 * @return Maximum wave speed.
 */
 GKYL_CU_D static double wave(
-  const struct gkyl_wv_eqn *eqn, enum gkyl_wv_flux_type type, const double *delta, const double *ql,
-  const double *qr, const double phil, const double phir, double *waves, double *s
+  const struct gkyl_wv_eqn *eqn, const struct gkyl_wave_cell_geom *geom, int dir,
+  enum gkyl_wv_flux_type type, const double *delta, const double *ql, const double *qr,
+  const double phil, const double phir, double *waves, double *s
 );
 
 /**
 * Compute fluctuations using Roe fluxes (with potential fallback),
 *
 * @param eqn Base equation object.
+* @param geom Geometry record that holds the face.
+* @param dir Direction of the face.
 * @param type Type of Riemann-solver flux to use.
 * @param ql Conserved variable vector on the left of the interface.
 * @param qr Conserved variable vector on the right of the interface.
@@ -239,41 +253,52 @@ GKYL_CU_D static double wave(
 * @param apdq Right-moving fluctuations (output).
 */
 GKYL_CU_D static void qfluct(
-  const struct gkyl_wv_eqn *eqn, enum gkyl_wv_flux_type type, const double *ql, const double *qr,
-  const double phil, const double phir, const double *waves, const double *s, double *amdq,
-  double *apdq
+  const struct gkyl_wv_eqn *eqn, const struct gkyl_wave_cell_geom *geom, int dir,
+  enum gkyl_wv_flux_type type, const double *ql, const double *qr, const double phil,
+  const double phir, const double *waves, const double *s, double *amdq, double *apdq
 );
 
 /**
 * Compute jump in flux given two conserved variable states.
 *
 * @param eqn Base equation object.
+* @param geom Geometry record that holds the face.
+* @param dir Direction of the face.
 * @param ql Conserved variable vector on the left of the interface (input).
 * @param qr Conserved variable vector on the right of the interface (input).
 * @param flux_jump Jump in flux vector (output).
 * @return Maximum wave speeds for states ql and qr.
 */
 GKYL_CU_D static double flux_jump(
-  const struct gkyl_wv_eqn *eqn, const double *ql, const double *qr, double *flux_jump
+  const struct gkyl_wv_eqn *eqn, const struct gkyl_wave_cell_geom *geom, int dir, const double *ql,
+  const double *qr, double *flux_jump
 );
 
 /**
 * Determine whether invariant domain of the linear advection equation is satisfied.
 *
 * @param eqn Base equation object.
+* @param geom Geometry record that holds the face.
+* @param dir Direction of the face.
 * @param q Conserved variable vector.
 * @return Whether the invariant domain is satisfied.
 */
-GKYL_CU_D static bool check_inv(const struct gkyl_wv_eqn *eqn, const double *q);
+GKYL_CU_D static bool check_inv(
+  const struct gkyl_wv_eqn *eqn, const struct gkyl_wave_cell_geom *geom, int dir, const double *q
+);
 
 /**
 * Compute maximum wave speed from a conserved variable vector.
 *
 * @param eqn Base equation object.
+* @param geom Geometry record that holds the face.
+* @param dir Direction of the face.
 * @param q Conserved variable vector.
 * @return Maximum absolute wave speed.
 */
-GKYL_CU_D static double max_speed(const struct gkyl_wv_eqn *eqn, const double *q);
+GKYL_CU_D static double max_speed(
+  const struct gkyl_wv_eqn *eqn, const struct gkyl_wave_cell_geom *geom, int dir, const double *q
+);
 
 /**
 * Convert conserved variables to diagnostic variables.

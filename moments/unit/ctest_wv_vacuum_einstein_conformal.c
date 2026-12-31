@@ -8,6 +8,7 @@
 #include <gkyl_wv_vacuum_einstein_conformal_priv.h>
 #include <gkyl_gr_minkowski.h>
 #include <gkyl_gr_blackhole.h>
+#include "ctest_wv_face.h"
 
 void
 test_vacuum_einstein_conformal_basic_minkowski_ho()
@@ -1776,14 +1777,14 @@ test_vacuum_einstein_conformal_waves_schwarzschild_ho()
           }
 
           gkyl_wv_eqn_waves(
-            vacuum_einstein_conformal, GKYL_WV_HIGH_ORDER_FLUX, delta, ql_local, qr_local, 1.0, 1.0,
-            waves_local, speeds
+            vacuum_einstein_conformal, ctest_wv_geom, ctest_wv_dir, GKYL_WV_HIGH_ORDER_FLUX, delta,
+            ql_local, qr_local, 1.0, 1.0, waves_local, speeds
           );
 
           double apdq_local[77], amdq_local[77];
           gkyl_wv_eqn_qfluct(
-            vacuum_einstein_conformal, GKYL_WV_HIGH_ORDER_FLUX, ql_local, qr_local, 1.0, 1.0,
-            waves_local, speeds, amdq_local, apdq_local
+            vacuum_einstein_conformal, ctest_wv_geom, ctest_wv_dir, GKYL_WV_HIGH_ORDER_FLUX,
+            ql_local, qr_local, 1.0, 1.0, waves_local, speeds, amdq_local, apdq_local
           );
 
           for (int i = 0; i < 2; i++) {
@@ -2392,14 +2393,14 @@ test_vacuum_einstein_conformal_waves_kerr_ho()
           }
 
           gkyl_wv_eqn_waves(
-            vacuum_einstein_conformal, GKYL_WV_HIGH_ORDER_FLUX, delta, ql_local, qr_local, 1.0, 1.0,
-            waves_local, speeds
+            vacuum_einstein_conformal, ctest_wv_geom, ctest_wv_dir, GKYL_WV_HIGH_ORDER_FLUX, delta,
+            ql_local, qr_local, 1.0, 1.0, waves_local, speeds
           );
 
           double apdq_local[77], amdq_local[77];
           gkyl_wv_eqn_qfluct(
-            vacuum_einstein_conformal, GKYL_WV_HIGH_ORDER_FLUX, ql_local, qr_local, 1.0, 1.0,
-            waves_local, speeds, amdq_local, apdq_local
+            vacuum_einstein_conformal, ctest_wv_geom, ctest_wv_dir, GKYL_WV_HIGH_ORDER_FLUX,
+            ql_local, qr_local, 1.0, 1.0, waves_local, speeds, amdq_local, apdq_local
           );
 
           for (int i = 0; i < 2; i++) {
@@ -2762,20 +2763,23 @@ test_vacuum_einstein_conformal_face_speed()
 
     // Lax and HLL waves of a face carry the speeds along its normal.
     double lax_speed = gkyl_wv_eqn_waves(
-      eqn, GKYL_WV_LOW_ORDER_FLUX, delta, q_local, q_local, 1.0, 1.0, waves, speeds
+      eqn, ctest_wv_geom, ctest_wv_dir, GKYL_WV_LOW_ORDER_FLUX, delta, q_local, q_local, 1.0, 1.0,
+      waves, speeds
     );
     TEST_CHECK(gkyl_compare(lax_speed, face_speed[d], 1.0e-15));
     TEST_CHECK(gkyl_compare(speeds[1], face_speed[d], 1.0e-15));
     TEST_MSG("Lax speed %g along direction %d, expected %g", speeds[1], d, face_speed[d]);
 
     double hll_speed = gkyl_wv_eqn_waves(
-      eqn, GKYL_WV_HIGH_ORDER_FLUX, delta, q_local, q_local, 1.0, 1.0, waves, speeds
+      eqn, ctest_wv_geom, ctest_wv_dir, GKYL_WV_HIGH_ORDER_FLUX, delta, q_local, q_local, 1.0, 1.0,
+      waves, speeds
     );
     TEST_CHECK(gkyl_compare(hll_speed, face_speed[d], 1.0e-15));
   }
 
   // The cell speed is the largest over the directions.
-  TEST_CHECK(gkyl_compare(gkyl_wv_eqn_max_speed(eqn, q), 1.0, 1.0e-15));
+  TEST_CHECK(gkyl_compare(gkyl_wv_eqn_max_speed(eqn, ctest_wv_geom, ctest_wv_dir, q), 1.0, 1.0e-15)
+  );
 
   gkyl_wv_eqn_release(eqn);
 }
@@ -2947,7 +2951,7 @@ test_vacuum_einstein_conformal_excised_states()
       TEST_CHECK(sout[i] == 0.0);
       TEST_MSG("state %d, component %d: flux %g, source %g", n, i, flux[i], sout[i]);
     }
-    TEST_CHECK(gkyl_wv_eqn_max_speed(eqn, q_exc[n]) == 0.1);
+    TEST_CHECK(gkyl_wv_eqn_max_speed(eqn, ctest_wv_geom, ctest_wv_dir, q_exc[n]) == 0.1);
 
     // Faces: excised | excised, excised | live, live | excised.
     const double *face_l[3] = {q_exc[n], q_exc[n], q_live};
@@ -2959,9 +2963,14 @@ test_vacuum_einstein_conformal_excised_states()
         for (int i = 0; i < 77; i++) {
           delta[i] = face_r[f][i] - face_l[f][i];
         }
-        double speed =
-          gkyl_wv_eqn_waves(eqn, types[t], delta, face_l[f], face_r[f], 1.0, 1.0, waves, speeds);
-        gkyl_wv_eqn_qfluct(eqn, types[t], face_l[f], face_r[f], 1.0, 1.0, waves, speeds, amdq, apdq);
+        double speed = gkyl_wv_eqn_waves(
+          eqn, ctest_wv_geom, ctest_wv_dir, types[t], delta, face_l[f], face_r[f], 1.0, 1.0, waves,
+          speeds
+        );
+        gkyl_wv_eqn_qfluct(
+          eqn, ctest_wv_geom, ctest_wv_dir, types[t], face_l[f], face_r[f], 1.0, 1.0, waves, speeds,
+          amdq, apdq
+        );
         TEST_CHECK(isfinite(speed) && isfinite(speeds[0]) && isfinite(speeds[1]));
         TEST_MSG("state %d, face %d, flux type %d: speed %g", n, f, t, speed);
         for (int i = 0; i < 2 * 77; i++) {
@@ -2972,7 +2981,8 @@ test_vacuum_einstein_conformal_excised_states()
         }
       }
       double flux_jump[77];
-      double speed = gkyl_wv_eqn_flux_jump(eqn, face_l[f], face_r[f], flux_jump);
+      double speed =
+        gkyl_wv_eqn_flux_jump(eqn, ctest_wv_geom, ctest_wv_dir, face_l[f], face_r[f], flux_jump);
       TEST_CHECK(isfinite(speed));
       for (int i = 0; i < 77; i++) {
         TEST_CHECK(flux_jump[i] == 0.0);

@@ -40,14 +40,6 @@ struct wv_gr_ultra_rel_euler {
   // Waves of rp_type (set with the wave functions).
   gr_ultra_rel_euler_face_waves_t face_waves_func;
 
-  // Geometry of the face of the next calls of the wave functions, set by
-  // gr_ultra_rel_euler_set_face_geom. It is state of the object, on the host and in the device
-  // copy alike: device code that sets the face of the device copy must not share it between
-  // threads.
-  double lenr; // lenr of the face.
-  double shift_n; // Shift through the face.
-  double norm[3], tau1[3], tau2[3]; // Orthonormal triple of the face.
-
   enum gkyl_wv_excision_bc excision_bc; // Boundary condition of the surface of the masked cells.
 };
 
@@ -446,23 +438,6 @@ gr_ultra_rel_euler_node_prim_out(
   }
 }
 
-GKYL_CU_DH static inline void
-gr_ultra_rel_euler_set_face_geom(
-  const struct gkyl_wv_eqn *eqn, const struct gkyl_wave_cell_geom *geom, int dir
-)
-{
-  // The object is handed the face by the solver that owns it; the face is its only state.
-  struct wv_gr_ultra_rel_euler *gr_ultra_rel_euler =
-    container_of((struct gkyl_wv_eqn *)eqn, struct wv_gr_ultra_rel_euler, sr.eqn);
-  gr_ultra_rel_euler->lenr = geom->lenr[dir];
-  gr_ultra_rel_euler->shift_n = geom->shift[dir][0];
-  for (int i = 0; i < 3; ++i) {
-    gr_ultra_rel_euler->norm[i] = geom->norm[dir][i];
-    gr_ultra_rel_euler->tau1[i] = geom->tau1[dir][i];
-    gr_ultra_rel_euler->tau2[i] = geom->tau2[dir][i];
-  }
-}
-
 // Waves of the Lax flux in the curved coordinates (gr_ultra_rel_euler_lax_waves); a third wave
 // carries nothing.
 GKYL_CU_DH static void
@@ -515,8 +490,9 @@ gr_ultra_rel_euler_face_waves_hllc(
 // state and no waves.
 GKYL_CU_DH static inline double
 gr_ultra_rel_euler_wave_side(
-  const struct gkyl_wv_eqn *eqn, enum gkyl_wv_flux_type type, const double *ql, const double *qr,
-  const double phil, const double phir, bool is_wall, double *waves, double *s
+  const struct gkyl_wv_eqn *eqn, const struct gkyl_wave_cell_geom *geom, int dir,
+  enum gkyl_wv_flux_type type, const double *ql, const double *qr, const double phil,
+  const double phir, bool is_wall, double *waves, double *s
 )
 {
   const struct wv_gr_ultra_rel_euler *gr_ultra_rel_euler =
@@ -532,7 +508,7 @@ gr_ultra_rel_euler_wave_side(
     return 0.0;
   }
 
-  double lenr = gr_ultra_rel_euler->lenr, shift_n = gr_ultra_rel_euler->shift_n;
+  double lenr = geom->lenr[dir], shift_n = geom->shift[dir][0];
   bool masked = phil < 0.0 || phir < 0.0, is_copy = masked && !is_wall;
   const double *q_live = phil < 0.0 ? qr : ql;
   double q_image[4];
@@ -573,42 +549,45 @@ gr_ultra_rel_euler_wave_side(
 // Wave function of an object whose excision surface is an outflow boundary.
 GKYL_CU_DH static inline double
 gr_ultra_rel_euler_wave(
-  const struct gkyl_wv_eqn *eqn, enum gkyl_wv_flux_type type, const double *delta, const double *ql,
-  const double *qr, const double phil, const double phir, double *waves, double *s
+  const struct gkyl_wv_eqn *eqn, const struct gkyl_wave_cell_geom *geom, int dir,
+  enum gkyl_wv_flux_type type, const double *delta, const double *ql, const double *qr,
+  const double phil, const double phir, double *waves, double *s
 )
 {
-  return gr_ultra_rel_euler_wave_side(eqn, type, ql, qr, phil, phir, false, waves, s);
+  return gr_ultra_rel_euler_wave_side(eqn, geom, dir, type, ql, qr, phil, phir, false, waves, s);
 }
 
 // Wave function of an object whose excision surface is a wall.
 GKYL_CU_DH static inline double
 gr_ultra_rel_euler_wave_excision_wall(
-  const struct gkyl_wv_eqn *eqn, enum gkyl_wv_flux_type type, const double *delta, const double *ql,
-  const double *qr, const double phil, const double phir, double *waves, double *s
+  const struct gkyl_wv_eqn *eqn, const struct gkyl_wave_cell_geom *geom, int dir,
+  enum gkyl_wv_flux_type type, const double *delta, const double *ql, const double *qr,
+  const double phil, const double phir, double *waves, double *s
 )
 {
-  return gr_ultra_rel_euler_wave_side(eqn, type, ql, qr, phil, phir, true, waves, s);
+  return gr_ultra_rel_euler_wave_side(eqn, geom, dir, type, ql, qr, phil, phir, true, waves, s);
 }
 
 // Wave function of an object whose masked cells hold a state: the face of two live cells, and
 // nothing between two masked cells.
 GKYL_CU_DH static inline double
 gr_ultra_rel_euler_wave_excision_held(
-  const struct gkyl_wv_eqn *eqn, enum gkyl_wv_flux_type type, const double *delta, const double *ql,
-  const double *qr, const double phil, const double phir, double *waves, double *s
+  const struct gkyl_wv_eqn *eqn, const struct gkyl_wave_cell_geom *geom, int dir,
+  enum gkyl_wv_flux_type type, const double *delta, const double *ql, const double *qr,
+  const double phil, const double phir, double *waves, double *s
 )
 {
   double phi = phil < 0.0 && phir < 0.0 ? -1.0 : 1.0;
-  return gr_ultra_rel_euler_wave_side(eqn, type, ql, qr, phi, phi, false, waves, s);
+  return gr_ultra_rel_euler_wave_side(eqn, geom, dir, type, ql, qr, phi, phi, false, waves, s);
 }
 
 // Fluctuations from the waves and their speeds through the face (none next to a copy of the live
 // side); a masked cell takes none.
 GKYL_CU_DH static inline void
 gr_ultra_rel_euler_qfluct(
-  const struct gkyl_wv_eqn *eqn, enum gkyl_wv_flux_type type, const double *ql, const double *qr,
-  const double phil, const double phir, const double *waves, const double *s, double *amdq,
-  double *apdq
+  const struct gkyl_wv_eqn *eqn, const struct gkyl_wave_cell_geom *geom, int dir,
+  enum gkyl_wv_flux_type type, const double *ql, const double *qr, const double phil,
+  const double phir, const double *waves, const double *s, double *amdq, double *apdq
 )
 {
   sr_ultra_rel_euler_qfluct_waves(eqn->num_waves, waves, s, amdq, apdq);
@@ -624,10 +603,13 @@ gr_ultra_rel_euler_qfluct(
   }
 }
 
-// Flux of a state in the frame of the face through the face, lenr f - shift q. An empty state
-// has no flux.
+// Flux of a state in the frame of the face through the face, lenr f - shift q (wv_flux_t). An
+// empty state has no flux.
 GKYL_CU_DH static inline void
-gr_ultra_rel_euler_flux(const struct gkyl_wv_eqn *eqn, const double *qlocal, double *flux)
+gr_ultra_rel_euler_flux(
+  const struct gkyl_wv_eqn *eqn, const struct gkyl_wave_cell_geom *geom, int dir,
+  const double *qlocal, double *flux
+)
 {
   const struct wv_gr_ultra_rel_euler *gr_ultra_rel_euler =
     container_of(eqn, struct wv_gr_ultra_rel_euler, sr.eqn);
@@ -640,26 +622,17 @@ gr_ultra_rel_euler_flux(const struct gkyl_wv_eqn *eqn, const double *qlocal, dou
     sr_ultra_rel_euler_prim_vars(gr_ultra_rel_euler->sr.gas_gamma, qlocal, &prim);
     sr_ultra_rel_euler_flux(qlocal, &prim, fsr);
     for (int i = 0; i < 4; ++i) {
-      flux[i] = gr_ultra_rel_euler->lenr * fsr[i] - gr_ultra_rel_euler->shift_n * qlocal[i];
+      flux[i] = geom->lenr[dir] * fsr[i] - geom->shift[dir][0] * qlocal[i];
     }
   }
 }
 
-// Flux of a state through the face the equation was given last (wv_flux_t).
-GKYL_CU_DH static inline void
-gr_ultra_rel_euler_face_flux(
-  const struct gkyl_wv_eqn *eqn, const struct gkyl_wave_cell_geom *geom, int dir,
-  const double *qlocal, double *flux
-)
-{
-  gr_ultra_rel_euler_flux(eqn, qlocal, flux);
-}
-
-// Largest speed of a state in the frame of the current face through the face,
-// |lenr lambda - shift|. An empty state has none.
+// Largest speed of a state in the frame of the face through the face, |lenr lambda - shift|. An
+// empty state has none.
 GKYL_CU_DH static inline double
 gr_ultra_rel_euler_frame_max_speed(
-  const struct wv_gr_ultra_rel_euler *gr_ultra_rel_euler, const double *qlocal
+  const struct wv_gr_ultra_rel_euler *gr_ultra_rel_euler, const struct gkyl_wave_cell_geom *geom,
+  int dir, const double *qlocal
 )
 {
   if (!(qlocal[0] > 0.0)) {
@@ -669,63 +642,66 @@ gr_ultra_rel_euler_frame_max_speed(
   double lm, lp;
   sr_ultra_rel_euler_prim_vars(gr_ultra_rel_euler->sr.gas_gamma, qlocal, &prim);
   sr_ultra_rel_euler_speeds(gr_ultra_rel_euler->sr.gas_gamma, &prim, &lm, &lp);
-  return fmax(
-    fabs(gr_ultra_rel_euler->lenr * lm - gr_ultra_rel_euler->shift_n),
-    fabs(gr_ultra_rel_euler->lenr * lp - gr_ultra_rel_euler->shift_n)
-  );
+  double lenr = geom->lenr[dir], shift_n = geom->shift[dir][0];
+  return fmax(fabs(lenr * lm - shift_n), fabs(lenr * lp - shift_n));
 }
 
 GKYL_CU_DH static inline double
 gr_ultra_rel_euler_flux_jump(
-  const struct gkyl_wv_eqn *eqn, const double *ql, const double *qr, double *flux_jump
+  const struct gkyl_wv_eqn *eqn, const struct gkyl_wave_cell_geom *geom, int dir, const double *ql,
+  const double *qr, double *flux_jump
 )
 {
   const struct wv_gr_ultra_rel_euler *gr_ultra_rel_euler =
     container_of(eqn, struct wv_gr_ultra_rel_euler, sr.eqn);
   double fl[4], fr[4];
-  gr_ultra_rel_euler_flux(eqn, ql, fl);
-  gr_ultra_rel_euler_flux(eqn, qr, fr);
+  gr_ultra_rel_euler_flux(eqn, geom, dir, ql, fl);
+  gr_ultra_rel_euler_flux(eqn, geom, dir, qr, fr);
   for (int i = 0; i < 4; ++i) {
     flux_jump[i] = fr[i] - fl[i];
   }
   return fmax(
-    gr_ultra_rel_euler_frame_max_speed(gr_ultra_rel_euler, ql),
-    gr_ultra_rel_euler_frame_max_speed(gr_ultra_rel_euler, qr)
+    gr_ultra_rel_euler_frame_max_speed(gr_ultra_rel_euler, geom, dir, ql),
+    gr_ultra_rel_euler_frame_max_speed(gr_ultra_rel_euler, geom, dir, qr)
   );
 }
 
-// Frame components of a state in the coordinate basis, with the triple of the current face.
+// Frame components of a state in the coordinate basis, with the triple of the face.
 GKYL_CU_DH static inline void
 gr_ultra_rel_euler_to_frame(
-  const struct wv_gr_ultra_rel_euler *gr_ultra_rel_euler, const double *q, double *qlocal
+  const struct gkyl_wave_cell_geom *geom, int dir, const double *q, double *qlocal
 )
 {
   gr_ultra_rel_euler_frame_rot_to_local(
-    gr_ultra_rel_euler->tau1, gr_ultra_rel_euler->tau2, gr_ultra_rel_euler->norm, q, qlocal
+    geom->tau1[dir], geom->tau2[dir], geom->norm[dir], q, qlocal
   );
 }
 
 // Invariant domain: E above the length of the momentum, measured in the orthonormal triple of
-// the current face.
+// the face.
 GKYL_CU_DH static inline bool
-gr_ultra_rel_euler_check_inv(const struct gkyl_wv_eqn *eqn, const double *q)
+gr_ultra_rel_euler_check_inv(
+  const struct gkyl_wv_eqn *eqn, const struct gkyl_wave_cell_geom *geom, int dir, const double *q
+)
 {
   const struct wv_gr_ultra_rel_euler *gr_ultra_rel_euler =
     container_of(eqn, struct wv_gr_ultra_rel_euler, sr.eqn);
   double qlocal[4];
-  gr_ultra_rel_euler_to_frame(gr_ultra_rel_euler, q, qlocal);
+  gr_ultra_rel_euler_to_frame(geom, dir, q, qlocal);
   return sr_ultra_rel_euler_q(qlocal) > 0.0;
 }
 
-// Largest speed of a state through the current face, |lenr lambda - shift|.
+// Largest speed of a state through the face, |lenr lambda - shift|.
 GKYL_CU_DH static inline double
-gr_ultra_rel_euler_max_speed(const struct gkyl_wv_eqn *eqn, const double *q)
+gr_ultra_rel_euler_max_speed(
+  const struct gkyl_wv_eqn *eqn, const struct gkyl_wave_cell_geom *geom, int dir, const double *q
+)
 {
   const struct wv_gr_ultra_rel_euler *gr_ultra_rel_euler =
     container_of(eqn, struct wv_gr_ultra_rel_euler, sr.eqn);
   double qlocal[4];
-  gr_ultra_rel_euler_to_frame(gr_ultra_rel_euler, q, qlocal);
-  return gr_ultra_rel_euler_frame_max_speed(gr_ultra_rel_euler, qlocal);
+  gr_ultra_rel_euler_to_frame(geom, dir, q, qlocal);
+  return gr_ultra_rel_euler_frame_max_speed(gr_ultra_rel_euler, geom, dir, qlocal);
 }
 
 // Joint limiter of the Lax pair: E is a scalar, the momentum is one vector.
@@ -741,19 +717,18 @@ gr_ultra_rel_euler_lax_limiter(
   );
 }
 
-// Reflecting wall at rest in the coordinates of the spacetime, on the face of the last call of
-// gr_ultra_rel_euler_set_face_geom: the image of the state in the wall, in the frame of the face.
+// Reflecting wall at rest in the coordinates of the spacetime: the image of the state in the wall,
+// in the frame of the face.
 GKYL_CU_DH static inline void
 gr_ultra_rel_euler_wall(
-  const struct gkyl_wv_eqn *eqn, double t, int nc, const double *skin, double *GKYL_RESTRICT ghost,
-  void *ctx
+  const struct gkyl_wv_eqn *eqn, const struct gkyl_wave_cell_geom *geom, int dir, double t, int nc,
+  const double *skin, double *GKYL_RESTRICT ghost, void *ctx
 )
 {
   const struct wv_gr_ultra_rel_euler *gr_ultra_rel_euler =
     container_of(eqn, struct wv_gr_ultra_rel_euler, sr.eqn);
   gr_ultra_rel_euler_wall_image(
-    gr_ultra_rel_euler->sr.gas_gamma, gr_ultra_rel_euler->lenr, gr_ultra_rel_euler->shift_n, skin,
-    ghost
+    gr_ultra_rel_euler->sr.gas_gamma, geom->lenr[dir], geom->shift[dir][0], skin, ghost
   );
 }
 
@@ -807,8 +782,7 @@ gr_ultra_rel_euler_set_funcs(
   eqn->source_func = gkyl_default_source_func;
   eqn->source_step_func = 0;
 
-  eqn->set_face_geom_func = gr_ultra_rel_euler_set_face_geom;
-  eqn->flux_func = gr_ultra_rel_euler_face_flux;
+  eqn->flux_func = gr_ultra_rel_euler_flux;
   // The waves of the Lax flux are limited jointly; those of HLLC and HLL one by one.
   eqn->joint_limiter_func =
     rp_type == WV_GR_ULTRA_REL_EULER_RP_LAX ? gr_ultra_rel_euler_lax_limiter : 0;
