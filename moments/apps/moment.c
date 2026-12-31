@@ -250,6 +250,31 @@ gkyl_moment_app_new(struct gkyl_moment *mom)
       }
       gkyl_exit("gkyl_moment_app_new: the cuts do not match the number of ranks.");
     }
+    for (int d = 0; d < ndim; ++d) {
+      int cuts_d = mom->parallelism.cuts[d];
+      char msg[256];
+      // The boundary condition of a wedge copies between the cells of its two edges on one rank.
+      if (cuts_d > 1 && mom->geometry.topology[d].lower == GKYL_TOPOLOGY_WEDGE) {
+        snprintf(
+          msg, sizeof(msg),
+          "gkyl_moment_app_new: %d cuts of the %c direction, whose edges are a wedge; the cells of "
+          "a wedge direction stay on one rank (cuts of 1).",
+          cuts_d, "xyz"[d]
+        );
+        gkyl_exit(msg);
+      }
+      // The ghost cells of a block hold cells of the blocks next to it only.
+      int min_cells = mom->cells[d] / cuts_d;
+      if (cuts_d > 1 && min_cells < ghost[d]) {
+        snprintf(
+          msg, sizeof(msg),
+          "gkyl_moment_app_new: %d cuts of the %d cells of the %c direction leave a block with %d; "
+          "a block of a direction that is cut has at least %d (its layers of ghost cells).",
+          cuts_d, mom->cells[d], "xyz"[d], min_cells, ghost[d]
+        );
+        gkyl_exit(msg);
+      }
+    }
 
     // Create decomp.
     app->decomp = gkyl_rect_decomp_new_from_cuts(app->ndim, mom->parallelism.cuts, &app->global);

@@ -563,6 +563,10 @@ moment_spacetime_source_update(
     double *q = gkyl_array_fetch(st->fcurr, gkyl_range_idx(&app->local, iter.idx));
     success = step(st->equation, dt, q) && success;
   }
+  // A cell that fails on one rank fails the update on every rank.
+  double has_failed = success ? 0.0 : 1.0, has_failed_global = 0.0;
+  gkyl_comm_allreduce(app->comm, GKYL_DOUBLE, GKYL_MAX, 1, &has_failed, &has_failed_global);
+  success = !(has_failed_global > 0.0);
   moment_spacetime_apply_bc(app, tout, st, st->fcurr);
 
   return success;
