@@ -16,7 +16,7 @@
 typedef struct gkyl_dg_metric_records gkyl_dg_metric_records;
 
 // Records of the geometry at the Gauss-Legendre nodes of the cells of a DG grid, num_quad of them
-// per direction. An element of an array holds the records of all the nodes of a cell: one at each
+// per direction in the volume and num_surf_quad per direction of a face. An element of an array holds the records of all the nodes of a cell: one at each
 // volume node (the first direction slowest, as gkyl_ndim_ordinates_weights and gkyl_dg_geom order
 // them), or cdim blocks, direction by direction, of one at each surface node of the lower face of
 // the cell in the direction. Cell loc of the range has element stride*loc of an array, and element
@@ -26,7 +26,8 @@ struct gkyl_dg_metric_records {
   int cdim; // Configuration-space dimensions.
   bool is_mapped; // Whether the grid is mapped by mapc2p (the geometry of a gkyl_dg_geom).
   int num_quad; // Gauss-Legendre nodes per direction.
-  int num_surf_nodes; // Surface nodes of a face: num_quad^(cdim-1).
+  int num_surf_quad; // Gauss-Legendre nodes per direction of a face.
+  int num_surf_nodes; // Surface nodes of a face: num_surf_quad^(cdim-1).
   int num_vol_nodes; // Volume nodes of a cell: num_quad^cdim.
   int stride; // 1: an element per cell; 0: one element for all cells.
   int map_stride; // The same for face_map and vol_map.
@@ -61,6 +62,7 @@ struct gkyl_dg_metric_records_inp {
   const struct gkyl_basis *conf_basis; // Configuration-space basis functions.
   const struct gkyl_range *range; // Range of the cells (that of the arrays the records serve).
   int num_quad; // Nodes per direction (0: those of dg_geom, or p + 1 without one).
+  int num_surf_quad; // Nodes per direction of a face (0: those of dg_geom, or num_quad without one).
   // Geometry of the grid mapped by mapc2p (gkyl_dg_geom_new on the host, over a range that holds
   // range), or 0: the geometry is then that of the map of each coordinate on its own with the
   // Jacobians jacob_pos.

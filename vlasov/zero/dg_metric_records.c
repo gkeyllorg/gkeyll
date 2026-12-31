@@ -33,8 +33,8 @@ static const struct gkyl_gr_metric_point dg_metric_records_flat = {
   .metric = {{1.0, 0.0, 0.0}, {0.0, 1.0, 0.0}, {0.0, 0.0, 1.0}},
 };
 
-// Quadrature nodes of a cell (the volume nodes, and the surface nodes of a face in the coordinates
-// along it), and at them the basis functions: at the volume nodes with their derivatives along
+// Quadrature nodes of a cell (the volume nodes, num_quad per direction, and the surface nodes of a
+// face in the coordinates along it, num_surf_quad per direction), and at them the basis functions: at the volume nodes with their derivatives along
 // each direction, and at the surface nodes of the lower (side 0) and upper (side 1) faces of each
 // direction.
 struct dg_metric_records_quad {
@@ -62,10 +62,10 @@ dg_metric_records_surf_eta(
 }
 
 static struct dg_metric_records_quad
-dg_metric_records_quad_new(const struct gkyl_basis *basis, int num_quad)
+dg_metric_records_quad_new(const struct gkyl_basis *basis, int num_quad, int num_surf_quad)
 {
   int cdim = basis->ndim, nb = basis->num_basis;
-  int nsn = (int)pow(num_quad, cdim - 1), nvn = (int)pow(num_quad, cdim);
+  int nsn = (int)pow(num_surf_quad, cdim - 1), nvn = (int)pow(num_quad, cdim);
   struct dg_metric_records_quad quad = {
     .cdim = cdim,
     .num_basis = nb,
@@ -80,7 +80,7 @@ dg_metric_records_quad_new(const struct gkyl_basis *basis, int num_quad)
     .phi_surf = gkyl_malloc(sizeof(double[cdim * 2 * nsn * nb])),
   };
   gkyl_ndim_ordinates_weights(cdim, quad.vol_ords, quad.vol_weights, num_quad);
-  gkyl_ndim_ordinates_weights(cdim - 1, quad.surf_ords, quad.surf_weights, num_quad);
+  gkyl_ndim_ordinates_weights(cdim - 1, quad.surf_ords, quad.surf_weights, num_surf_quad);
 
   double *unit = gkyl_malloc(sizeof(double[nb]));
   for (int n = 0; n < nvn; ++n) {
@@ -615,7 +615,8 @@ dg_metric_records_fill(
   struct gkyl_dg_metric_records *rec
 )
 {
-  struct dg_metric_records_quad quad = dg_metric_records_quad_new(inp->conf_basis, rec->num_quad);
+  struct dg_metric_records_quad quad =
+    dg_metric_records_quad_new(inp->conf_basis, rec->num_quad, rec->num_surf_quad);
   int cdim = quad.cdim, nb = quad.num_basis;
   int nsn = quad.num_surf_nodes, nvn = quad.num_vol_nodes;
   bool has_press = rec->chart_src || rec->press_fac;
@@ -716,9 +717,14 @@ gkyl_dg_metric_records_new(const struct gkyl_dg_metric_records_inp *inp)
   const struct gkyl_dg_geom *dgg = inp->dg_geom;
   int num_quad_def = dgg ? gkyl_range_shape(&dgg->vol_quad_range, 0) :
                            inp->conf_basis->poly_order + 1;
+  // A face of a 1D grid is a point: its node count per direction is that of the volume.
+  int num_surf_quad_def = dgg && cdim > 1 ? gkyl_range_shape(&dgg->surf_quad_range, 0) : 0;
   if (dgg) {
     assert(dgg->range.ndim == cdim && !inp->jacob_pos);
     assert(inp->num_quad == 0 || inp->num_quad == num_quad_def);
+    assert(
+      inp->num_surf_quad == 0 || num_surf_quad_def == 0 || inp->num_surf_quad == num_surf_quad_def
+    );
     for (int d = 0; d < cdim; ++d) {
       assert(dgg->range.lower[d] <= inp->range->lower[d]);
       assert(dgg->range.upper[d] >= inp->range->upper[d]);
@@ -730,7 +736,10 @@ gkyl_dg_metric_records_new(const struct gkyl_dg_metric_records_inp *inp)
   rec->cdim = cdim;
   rec->is_mapped = dgg != 0;
   rec->num_quad = inp->num_quad > 0 ? inp->num_quad : num_quad_def;
-  rec->num_surf_nodes = (int)pow(rec->num_quad, cdim - 1);
+  rec->num_surf_quad = num_surf_quad_def > 0 ?
+                         num_surf_quad_def :
+                         (inp->num_surf_quad > 0 ? inp->num_surf_quad : rec->num_quad);
+  rec->num_surf_nodes = (int)pow(rec->num_surf_quad, cdim - 1);
   rec->num_vol_nodes = (int)pow(rec->num_quad, cdim);
 
   // One element for all cells where the records are the same in every cell: the terms of the

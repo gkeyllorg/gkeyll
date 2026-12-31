@@ -59,6 +59,8 @@ dg_mhd_setup(struct dg_mhd *mhd, const struct gkyl_dg_mhd_inp *inp)
   // components of the momentum and of the field (no chart).
   const struct gkyl_dg_metric_records *records = inp->records;
   assert(records->cdim == cdim && records->num_quad == inp->cbasis->poly_order + 1);
+  // The kernels read as many nodes per direction of a face as in the volume.
+  assert(records->num_surf_quad == records->num_quad);
   assert(records->chart_src == 0);
   mhd->records = gkyl_dg_metric_records_acquire(records);
   mhd->face_frame = records->face;

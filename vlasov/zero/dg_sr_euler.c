@@ -49,6 +49,8 @@ dg_sr_euler_setup(struct dg_sr_euler *sr_euler, const struct gkyl_dg_sr_euler_in
   // components of the momentum (no chart).
   const struct gkyl_dg_metric_records *records = inp->records;
   assert(records->cdim == cdim && records->num_quad == inp->cbasis->poly_order + 1);
+  // The kernels read as many nodes per direction of a face as in the volume.
+  assert(records->num_surf_quad == records->num_quad);
   assert(records->chart_src == 0);
   sr_euler->records = gkyl_dg_metric_records_acquire(records);
   sr_euler->face_frame = records->face;

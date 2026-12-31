@@ -1100,6 +1100,231 @@ test_mapped_geom_nodes(void)
   }
 }
 
+// A number of surface nodes of its own. With 2 Gauss-Legendre nodes per direction in the volume
+// and 3 or 5 per direction of a face (3 Gauss-Lobatto nodes per direction of the curl form), at
+// p = 1 on the wavy maps, the records hold the triples and area elements of the geometry at its
+// surface nodes and, on each side of a face, the reciprocal of the projection of the Jacobian by
+// the volume nodes of that side's cell, traced to the surface node: the state J Q of a uniform Q
+// over it is Q. The weak divergence of a uniform flux, from J e^a_i at the volume nodes and the
+// normals and areas at the surface nodes, vanishes.
+static void
+test_mapped_surf_quad(void)
+{
+  for (int cdim = 2; cdim <= 3; ++cdim) {
+    for (int num_surf_quad = 3; num_surf_quad <= 5; num_surf_quad += 2) {
+      struct gkyl_rect_grid grid;
+      struct gkyl_range local, local_ext;
+      make_grid_on(
+        cdim, (double[]){0.0, 0.0, 0.0}, (double[]){1.0, 1.0, 1.0}, (int[]){5, 4, 3}, &grid, &local,
+        &local_ext
+      );
+      struct gkyl_basis basis;
+      gkyl_cart_modal_serendip(&basis, cdim, 1);
+      int nb = basis.num_basis;
+      struct gkyl_dg_geom *dgg = gkyl_dg_geom_new(&(struct gkyl_dg_geom_inp){
+        .grid = &grid,
+        .range = &local_ext,
+        .nquad = 2,
+        .nquad_surf = num_surf_quad,
+        .ncurl = 3,
+        .mapc2p = cdim == 2 ? wavy2_map : wavy3_map,
+      });
+      struct gkyl_dg_metric_records *rec =
+        gkyl_dg_metric_records_new(&(struct gkyl_dg_metric_records_inp){
+          .grid = &grid,
+          .conf_basis = &basis,
+          .range = &local_ext,
+          .dg_geom = dgg,
+        });
+      int nsn = (int)pow(num_surf_quad, cdim - 1), nvn = (int)pow(2, cdim);
+      TEST_CHECK(rec->num_quad == 2 && rec->num_surf_quad == num_surf_quad);
+      TEST_CHECK(rec->num_surf_nodes == nsn && rec->num_vol_nodes == nvn);
+      TEST_CHECK(dgg->surf_quad_range.volume == nsn && dgg->vol_quad_range.volume == nvn);
+
+      double *phi_vol = malloc(sizeof(double[nvn * nb]));
+      double *dphi_vol = malloc(sizeof(double[nvn * cdim * nb]));
+      double *phi_surf = malloc(sizeof(double[cdim * 2 * nsn * nb]));
+      basis_at_nodes(&basis, dgg, phi_vol, dphi_vol, phi_surf);
+
+      const double flux[3] = {0.7, -1.3, 0.4};
+      double err_frame = 0.0, err_area = 0.0, err_rjac = 0.0, err_div = 0.0;
+      struct gkyl_range_iter iter;
+      gkyl_range_iter_init(&iter, &local);
+      while (gkyl_range_iter_next(&iter)) {
+        long loc = gkyl_range_idx(&local_ext, iter.idx);
+        const struct gkyl_dg_vol_geom *vg = gkyl_dg_geom_get_vol(dgg, iter.idx);
+        const struct gkyl_dg_map_vol *vmap = gkyl_array_cfetch(rec->vol_map, loc);
+        double res[8] = {0.0}, scale[8] = {0.0};
+        for (int d = 0; d < cdim; ++d) {
+          int idx_l[3], idx_u[3];
+          gkyl_copy_int_arr(cdim, iter.idx, idx_l);
+          gkyl_copy_int_arr(cdim, iter.idx, idx_u);
+          idx_l[d] -= 1;
+          idx_u[d] += 1;
+          long loc_u = gkyl_range_idx(&local_ext, idx_u);
+          const struct gkyl_dg_vol_geom *vg_l = gkyl_dg_geom_get_vol(dgg, idx_l);
+          const struct gkyl_dg_surf_geom *sg = gkyl_dg_geom_get_surf(dgg, d, iter.idx);
+          const struct gkyl_gr_face_frame *frame =
+            gkyl_dg_metric_records_face_frames(rec->face, rec->stride, rec->num_surf_nodes, d, loc);
+          const struct gkyl_gr_face_frame *frame_u = gkyl_dg_metric_records_face_frames(
+            rec->face, rec->stride, rec->num_surf_nodes, d, loc_u
+          );
+          const struct gkyl_dg_map_face *fmap = gkyl_dg_metric_records_face_map(
+            rec->face_map, rec->map_stride, rec->num_surf_nodes, d, loc
+          );
+          for (int s = 0; s < nsn; ++s) {
+            const double *phi_lo = &phi_surf[((d * 2 + 0) * nsn + s) * nb];
+            const double *phi_up = &phi_surf[((d * 2 + 1) * nsn + s) * nb];
+            for (int i = 0; i < 3; ++i) {
+              err_frame = fmax(err_frame, fabs(frame[s].norm[i] - sg[s].norm.x[i]));
+              err_frame = fmax(err_frame, fabs(frame[s].tau1[i] - sg[s].tau1.x[i]));
+              err_frame = fmax(err_frame, fabs(frame[s].tau2[i] - sg[s].tau2.x[i]));
+            }
+            err_area = fmax(err_area, fabs(frame[s].lenr - sg[s].area_elem));
+            err_area = fmax(err_area, fabs(fmap[s].area - sg[s].area_elem));
+
+            // Projection of J by the volume nodes of the cell and of the cell below the face, at
+            // the surface node.
+            double jac_c = 0.0, jac_l = 0.0;
+            for (int n = 0; n < nvn; ++n) {
+              for (int k = 0; k < nb; ++k) {
+                double wphi = dgg->vol_weights[n] * phi_vol[n * nb + k];
+                jac_c += wphi * vg[n].Jc * phi_lo[k];
+                jac_l += wphi * vg_l[n].Jc * phi_up[k];
+              }
+            }
+            err_rjac = fmax(err_rjac, fabs(fmap[s].rjac[1] * jac_c - 1.0));
+            err_rjac = fmax(err_rjac, fabs(fmap[s].rjac[0] * jac_l - 1.0));
+
+            // Flux of the uniform field through the lower face of the cell and through that of
+            // its upper neighbor.
+            double flux_lo = 0.0, flux_up = 0.0;
+            for (int i = 0; i < 3; ++i) {
+              flux_lo += frame[s].lenr * frame[s].norm[i] * flux[i];
+              flux_up += frame_u[s].lenr * frame_u[s].norm[i] * flux[i];
+            }
+            for (int k = 0; k < nb; ++k) {
+              double term_lo = 2.0 / grid.dx[d] * dgg->surf_weights[s] * phi_lo[k] * flux_lo;
+              double term_up = 2.0 / grid.dx[d] * dgg->surf_weights[s] * phi_up[k] * flux_up;
+              res[k] += term_lo - term_up;
+              scale[k] += fabs(term_lo) + fabs(term_up);
+            }
+          }
+          for (int n = 0; n < nvn; ++n) {
+            double flux_a = 0.0;
+            for (int i = 0; i < 3; ++i) {
+              flux_a += vmap[n].jac_dual[d][i] * flux[i];
+            }
+            for (int k = 0; k < nb; ++k) {
+              res[k] +=
+                2.0 / grid.dx[d] * dgg->vol_weights[n] * dphi_vol[(n * cdim + d) * nb + k] * flux_a;
+            }
+          }
+        }
+        for (int k = 0; k < nb; ++k) {
+          err_div = fmax(err_div, fabs(res[k]) / scale[k]);
+        }
+      }
+      TEST_CHECK(err_frame < 1.0e-14);
+      TEST_MSG("%dx, %d surface nodes: triple off by %.3e", cdim, num_surf_quad, err_frame);
+      TEST_CHECK(err_area < 1.0e-14);
+      TEST_MSG("%dx, %d surface nodes: area element off by %.3e", cdim, num_surf_quad, err_area);
+      TEST_CHECK(err_rjac < 1.0e-13);
+      TEST_MSG(
+        "%dx, %d surface nodes: largest |rjac Pi(J) - 1| %.3e", cdim, num_surf_quad, err_rjac
+      );
+      TEST_CHECK(err_div < 1.0e-12);
+      TEST_MSG(
+        "%dx, %d surface nodes: divergence of a uniform flux %.3e", cdim, num_surf_quad, err_div
+      );
+
+      free(phi_surf);
+      free(dphi_vol);
+      free(phi_vol);
+      gkyl_dg_metric_records_release(rec);
+      gkyl_dg_geom_release(dgg);
+    }
+  }
+}
+
+// The records of a position map with a number of surface nodes of its own: with 2 nodes per
+// direction in the volume and 3 per direction of a face they hold, at every surface node of a
+// face, the reciprocal of the Jacobian of the cell on each side and the area element of the face
+// (the product of the Jacobians of the directions along it); in 1x a face is one node.
+static void
+test_pos_map_surf_quad(void)
+{
+  for (int cdim = 1; cdim <= 3; ++cdim) {
+    struct gkyl_rect_grid grid;
+    struct gkyl_range local, local_ext;
+    make_grid_on(
+      cdim, (double[]){0.0, 0.0, 0.0}, (double[]){1.0, 1.0, 1.0}, (int[]){5, 4, 3}, &grid, &local,
+      &local_ext
+    );
+    struct gkyl_basis basis;
+    gkyl_cart_modal_serendip(&basis, cdim, 1);
+    struct sep_map_ctx map = {
+      .ndim = cdim,
+      .shift = {0.3, -0.2, 0.5},
+      .scale = {1.4, 0.8, 1.1},
+      .bend = {0.3, 0.2, -0.1},
+    };
+    struct gkyl_array *jacob = sep_jacob_pos(&map, &grid, &local_ext);
+    struct gkyl_dg_metric_records *rec =
+      gkyl_dg_metric_records_new(&(struct gkyl_dg_metric_records_inp){
+        .grid = &grid,
+        .conf_basis = &basis,
+        .range = &local_ext,
+        .num_surf_quad = 3,
+        .jacob_pos = jacob,
+        .c2p_func = sep_c2p,
+        .c2p_func_ctx = &map,
+      });
+    int nsn = (int)pow(3, cdim - 1);
+    TEST_CHECK(!rec->is_mapped && rec->map_stride == 1);
+    TEST_CHECK(rec->num_quad == 2 && rec->num_surf_quad == 3);
+    TEST_CHECK(rec->num_surf_nodes == nsn && rec->num_vol_nodes == (int)pow(2, cdim));
+
+    double err_rjac = 0.0, err_area = 0.0;
+    struct gkyl_range_iter iter;
+    gkyl_range_iter_init(&iter, &local);
+    while (gkyl_range_iter_next(&iter)) {
+      long loc = gkyl_range_idx(&local_ext, iter.idx);
+      const double *jac_c = gkyl_array_cfetch(jacob, loc);
+      for (int d = 0; d < cdim; ++d) {
+        int idx_l[3];
+        gkyl_copy_int_arr(cdim, iter.idx, idx_l);
+        idx_l[d] -= 1;
+        const double *jac_l = gkyl_array_cfetch(jacob, gkyl_range_idx(&local_ext, idx_l));
+        double tot_c = 1.0, tot_l = 1.0, area = 1.0;
+        for (int k = 0; k < cdim; ++k) {
+          tot_c *= jac_c[2 * k];
+          tot_l *= jac_l[2 * k];
+          area *= k == d ? 1.0 : jac_c[2 * k];
+        }
+        const struct gkyl_gr_face_frame *frame =
+          gkyl_dg_metric_records_face_frames(rec->face, rec->stride, rec->num_surf_nodes, d, loc);
+        const struct gkyl_dg_map_face *fmap = gkyl_dg_metric_records_face_map(
+          rec->face_map, rec->map_stride, rec->num_surf_nodes, d, loc
+        );
+        for (int s = 0; s < nsn; ++s) {
+          err_rjac = fmax(err_rjac, fabs(fmap[s].rjac[1] * tot_c - 1.0));
+          err_rjac = fmax(err_rjac, fabs(fmap[s].rjac[0] * tot_l - 1.0));
+          err_area = fmax(err_area, fabs(fmap[s].area / area - 1.0));
+          err_area = fmax(err_area, fabs(frame[s].lenr / area - 1.0));
+        }
+      }
+    }
+    TEST_CHECK(err_rjac < 1.0e-13);
+    TEST_MSG("%dx: largest |rjac J - 1| %.3e", cdim, err_rjac);
+    TEST_CHECK(err_area < 1.0e-13);
+    TEST_MSG("%dx: area element off by %.3e", cdim, err_area);
+
+    gkyl_dg_metric_records_release(rec);
+    gkyl_array_release(jacob);
+  }
+}
+
 // Largest departure of a frame from orthonormality in a metric, and of its normal, lenr and shift
 // from gamma^{dir,i} / sqrt(gamma^{dir,dir}), alpha sqrt(gamma^{dir,dir}) and beta^dir: the frame of
 // gkyl_gr_metric_point_face_frame for the direction dir.
@@ -1580,6 +1805,8 @@ TEST_LIST = {
   {"mapped_affine_fv", test_mapped_affine_fv},
   {"mapped_free_stream", test_mapped_free_stream},
   {"mapped_geom_nodes", test_mapped_geom_nodes},
+  {"mapped_surf_quad", test_mapped_surf_quad},
+  {"pos_map_surf_quad", test_pos_map_surf_quad},
   {"mapped_center", test_mapped_center},
   {"mask", test_mask},
   {NULL, NULL}

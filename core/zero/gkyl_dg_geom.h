@@ -53,6 +53,8 @@ struct gkyl_dg_geom_inp {
   struct gkyl_range *range; // range of grid: this needs to be extended grid
   bool skip_geometry_creation; // true if only allocation is needed (geom must be computed eleswhere)
   int nquad; // number of quadrature points in each direction (at most 7)
+  // number of quadrature points in each direction of a face (at most 7), or 0 for nquad
+  int nquad_surf;
   // number of Gauss-Lobatto nodes in each direction of the curl form of J e^i in 3D (at most 8),
   // or 0 for nquad + 1
   int ncurl;
@@ -123,8 +125,8 @@ void gkyl_dg_geom_surf_frame(
  * Create a new DG geometry object from mapc2p.
  *
  * Unless skip_geometry_creation is set, the geometry is computed in every cell of the range at
- * the Gauss-Legendre nodes: the volume nodes of the cell and the surface nodes of its lower
- * faces. The map is represented in each cell by the C^1 tensor-product cubic Hermite interpolant
+ * the Gauss-Legendre nodes: the volume nodes of the cell (nquad per direction) and the surface
+ * nodes of its lower faces (nquad_surf per direction of a face). The map is represented in each cell by the C^1 tensor-product cubic Hermite interpolant
  * of vertex data: the first ndim components of mapc2p at the vertices and its first and mixed
  * derivatives, from fourth-order central differences with step 0.1 dx. mapc2p is evaluated up to
  * 0.2 dx beyond the vertices of the range. The position x of a node is the cubic at the node,

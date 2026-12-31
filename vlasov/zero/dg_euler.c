@@ -64,6 +64,8 @@ dg_euler_setup(struct dg_euler *euler, const struct gkyl_dg_euler_inp *inp)
   // The records of the geometry at the nodes of the kernels, poly_order + 1 per direction.
   const struct gkyl_dg_metric_records *records = inp->records;
   assert(records->cdim == cdim && records->num_quad == cbasis->poly_order + 1);
+  // The kernels read as many nodes per direction of a face as in the volume.
+  assert(records->num_surf_quad == records->num_quad);
   euler->records = gkyl_dg_metric_records_acquire(records);
   euler->face_frame = records->face;
   euler->face_map = records->face_map;

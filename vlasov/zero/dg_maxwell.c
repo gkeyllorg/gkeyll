@@ -111,6 +111,8 @@ dg_maxwell_setup(struct dg_maxwell *maxwell, const struct gkyl_dg_maxwell_inp *i
     num_vol_nodes_mapped *= inp->cbasis->poly_order + 2;
   }
   assert(!maxwell->is_mapped || inp->records->num_vol_nodes == num_vol_nodes_mapped);
+  // The kernels read as many nodes per direction of a face as in the volume.
+  assert(inp->records->num_surf_quad == inp->records->num_quad);
 
   double ones[MAXWELL_FLUX_MAX_CONF_BASIS];
   for (int k = 0; k < maxwell->num_basis; ++k) {

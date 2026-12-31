@@ -519,13 +519,15 @@ gkyl_dg_geom_new(const struct gkyl_dg_geom_inp *inp)
   dgg->range = *inp->range;
 
   int ndim = dgg->range.ndim;
-  int shape[GKYL_MAX_CDIM];
+  int nquad_surf = inp->nquad_surf > 0 ? inp->nquad_surf : inp->nquad;
+  int shape[GKYL_MAX_CDIM], shape_surf[GKYL_MAX_CDIM];
   for (int d = 0; d < ndim; ++d) {
     shape[d] = inp->nquad;
+    shape_surf[d] = nquad_surf;
   }
 
   // NOTE: surfaces are ndim-1 objects
-  gkyl_range_init_from_shape(&dgg->surf_quad_range, ndim - 1, shape);
+  gkyl_range_init_from_shape(&dgg->surf_quad_range, ndim - 1, shape_surf);
   gkyl_range_init_from_shape(&dgg->vol_quad_range, ndim, shape);
 
   for (int d = 0; d < ndim; ++d) {
@@ -542,7 +544,7 @@ gkyl_dg_geom_new(const struct gkyl_dg_geom_inp *inp)
   long nsq = dgg->surf_quad_range.volume;
   dgg->surf_weights = gkyl_malloc(sizeof(double) * nsq);
   dgg->surf_ords = gkyl_malloc(sizeof(double) * nsq * (ndim - 1));
-  gkyl_ndim_ordinates_weights(ndim - 1, dgg->surf_ords, dgg->surf_weights, inp->nquad);
+  gkyl_ndim_ordinates_weights(ndim - 1, dgg->surf_ords, dgg->surf_weights, nquad_surf);
 
   long nvq = dgg->vol_quad_range.volume;
   dgg->vol_weights = gkyl_malloc(sizeof(double) * nvq);

@@ -541,6 +541,86 @@ test_dg_geom_free_stream(void)
   );
 }
 
+// A geometry with a number of surface nodes of its own (nquad_surf): its volume records are those
+// of the geometry with the same nquad, its surface records and surface quadrature those of the
+// geometry whose nquad is nquad_surf, with the same Gauss-Lobatto nodes of the curl form, bit for
+// bit, and the discrete metric identity holds between its volume and surface nodes.
+static void
+check_nquad_surf(
+  int ndim, const double *lower, const double *upper, const int *cells,
+  void (*map)(double, const double *, double *, void *), const char *name
+)
+{
+  int nquad = 2, ncurl = 3;
+  for (int nquad_surf = 3; nquad_surf <= 5; nquad_surf += 2) {
+    struct gkyl_rect_grid grid;
+    struct gkyl_range local, local_ext;
+    struct gkyl_dg_geom *dgg_vol =
+      mk_geom(ndim, lower, upper, cells, nquad, ncurl, map, 0, &grid, &local, &local_ext);
+    struct gkyl_dg_geom *dgg_surf =
+      mk_geom(ndim, lower, upper, cells, nquad_surf, ncurl, map, 0, &grid, &local, &local_ext);
+    struct gkyl_dg_geom *dgg = gkyl_dg_geom_new(&(struct gkyl_dg_geom_inp){
+      .grid = &grid,
+      .range = &local_ext,
+      .nquad = nquad,
+      .nquad_surf = nquad_surf,
+      .ncurl = ncurl,
+      .mapc2p = map,
+    });
+
+    long nvn = dgg->vol_quad_range.volume, nsn = dgg->surf_quad_range.volume;
+    TEST_CHECK(nvn == dgg_vol->vol_quad_range.volume && nsn == dgg_surf->surf_quad_range.volume);
+    TEST_CHECK(gkyl_range_shape(&dgg->vol_quad_range, 0) == nquad);
+    TEST_CHECK(gkyl_range_shape(&dgg->surf_quad_range, 0) == nquad_surf);
+    TEST_CHECK(memcmp(dgg->vol_ords, dgg_vol->vol_ords, sizeof(double[nvn * ndim])) == 0);
+    TEST_CHECK(memcmp(dgg->vol_weights, dgg_vol->vol_weights, sizeof(double[nvn])) == 0);
+    TEST_CHECK(memcmp(dgg->surf_ords, dgg_surf->surf_ords, sizeof(double[nsn * (ndim - 1)])) == 0);
+    TEST_CHECK(memcmp(dgg->surf_weights, dgg_surf->surf_weights, sizeof(double[nsn])) == 0);
+
+    long num_diff = 0;
+    struct gkyl_range_iter iter;
+    gkyl_range_iter_init(&iter, &local_ext);
+    while (gkyl_range_iter_next(&iter)) {
+      const void *vol = gkyl_dg_geom_get_vol(dgg, iter.idx);
+      const void *vol_ref = gkyl_dg_geom_get_vol(dgg_vol, iter.idx);
+      num_diff += memcmp(vol, vol_ref, sizeof(struct gkyl_dg_vol_geom[nvn])) != 0;
+      for (int d = 0; d < ndim; ++d) {
+        const void *surf = gkyl_dg_geom_get_surf(dgg, d, iter.idx);
+        const void *surf_ref = gkyl_dg_geom_get_surf(dgg_surf, d, iter.idx);
+        num_diff += memcmp(surf, surf_ref, sizeof(struct gkyl_dg_surf_geom[nsn])) != 0;
+      }
+    }
+    TEST_CHECK(num_diff == 0);
+    TEST_MSG("%s, nquad_surf %d: %ld blocks of records differ", name, nquad_surf, num_diff);
+
+    double res = free_stream_residual(dgg, &grid, &local, 1);
+    TEST_CHECK(res < 1.0e-12);
+    TEST_MSG("%s, nquad_surf %d: free-stream residual %.3e", name, nquad_surf, res);
+
+    gkyl_dg_geom_release(dgg);
+    gkyl_dg_geom_release(dgg_surf);
+    gkyl_dg_geom_release(dgg_vol);
+  }
+}
+
+void
+test_dg_geom_nquad_surf(void)
+{
+  check_nquad_surf(
+    2, (double[]){0.5, 0.0}, (double[]){1.5, 0.5 * M_PI}, (int[]){6, 5}, polar_map, "polar"
+  );
+  check_nquad_surf(
+    2, (double[]){0.0, 0.0}, (double[]){1.0, 1.0}, (int[]){7, 6}, wavy2_map, "wavy 2D"
+  );
+  check_nquad_surf(
+    3, (double[]){1.0, 0.6, 0.0}, (double[]){2.0, 1.4, 1.2}, (int[]){3, 4, 3}, sphere_map,
+    "spherical shell"
+  );
+  check_nquad_surf(
+    3, (double[]){0.0, 0.0, 0.0}, (double[]){1.0, 1.0, 1.0}, (int[]){4, 3, 4}, wavy3_map, "wavy 3D"
+  );
+}
+
 // A map followed by a rigid motion of the physical space: a rotation, then a translation.
 struct rotated_map {
   void (*map)(double t, const double *xc, double *xp, void *ctx);
@@ -983,6 +1063,7 @@ TEST_LIST = {
   {"dg_geom_affine", test_dg_geom_affine},
   {"dg_geom_ordinates", test_dg_geom_ordinates},
   {"dg_geom_free_stream", test_dg_geom_free_stream},
+  {"dg_geom_nquad_surf", test_dg_geom_nquad_surf},
   {"dg_geom_rotation", test_dg_geom_rotation},
   {"dg_geom_convergence", test_dg_geom_convergence},
   {"dg_geom_proj_jac", test_dg_geom_proj_jac},

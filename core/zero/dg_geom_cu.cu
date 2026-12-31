@@ -19,13 +19,15 @@ gkyl_dg_geom_cu_dev_new_from_host(const struct gkyl_dg_geom_inp *inp, struct gky
   dgg->range = *inp->range;
 
   int ndim = dgg->range.ndim;
-  int shape[GKYL_MAX_CDIM];
+  int nquad_surf = inp->nquad_surf > 0 ? inp->nquad_surf : inp->nquad;
+  int shape[GKYL_MAX_CDIM], shape_surf[GKYL_MAX_CDIM];
   for (int d = 0; d < ndim; ++d) {
     shape[d] = inp->nquad;
+    shape_surf[d] = nquad_surf;
   }
 
   // NOTE: surfaces are ndim-1 objects
-  gkyl_range_init_from_shape(&dgg->surf_quad_range, ndim - 1, shape);
+  gkyl_range_init_from_shape(&dgg->surf_quad_range, ndim - 1, shape_surf);
   gkyl_range_init_from_shape(&dgg->vol_quad_range, ndim, shape);
 
   // Copy the host-side initialized geometry object to the device

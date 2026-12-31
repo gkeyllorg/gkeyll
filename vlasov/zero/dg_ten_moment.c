@@ -48,6 +48,8 @@ dg_ten_moment_setup(struct dg_ten_moment *tm, const struct gkyl_dg_ten_moment_in
   // components of the momentum and of the second moment (no chart).
   const struct gkyl_dg_metric_records *records = inp->records;
   assert(records->cdim == cdim && records->num_quad == inp->cbasis->poly_order + 1);
+  // The kernels read as many nodes per direction of a face as in the volume.
+  assert(records->num_surf_quad == records->num_quad);
   assert(records->chart_src == 0);
   tm->records = gkyl_dg_metric_records_acquire(records);
   tm->face_frame = records->face;

@@ -40,6 +40,8 @@ dg_gr_euler_setup(struct dg_gr_euler *gr_euler, const struct gkyl_dg_gr_euler_in
   // direction.
   const struct gkyl_dg_metric_records *rec = inp->records;
   assert(rec->node_geom && rec->press_fac && rec->num_quad == inp->cbasis->poly_order + 1);
+  // The kernels read as many nodes per direction of a face as in the volume.
+  assert(rec->num_surf_quad == rec->num_quad);
   assert(rec->stride == 1 && rec->map_stride == 1);
   int cdim = inp->cbasis->ndim;
   gr_euler->cdim = cdim;
