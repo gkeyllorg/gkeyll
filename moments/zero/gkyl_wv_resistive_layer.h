@@ -23,10 +23,12 @@ struct gkyl_wv_resistive_layer {
  * @param ctx Context to pass to bcfunc.
  * @return New updater pointer.
  */
-gkyl_wv_resistive_layer* gkyl_wv_resistive_layer_new(void *mask_func, void *ctx);
+gkyl_wv_resistive_layer *gkyl_wv_resistive_layer_new(void *mask_func, void *ctx);
 
-void gkyl_wv_resistive_layer_new_profile(struct gkyl_wv_resistive_layer *res,
-  struct gkyl_rect_grid *grid, struct gkyl_range *rng, struct gkyl_array *sigma);
+void gkyl_wv_resistive_layer_new_profile(
+  struct gkyl_wv_resistive_layer *res, struct gkyl_rect_grid *grid, struct gkyl_range *rng,
+  struct gkyl_array *sigma
+);
 
 /**
  * Delete structure.

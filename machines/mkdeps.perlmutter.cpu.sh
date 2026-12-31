@@ -1,4 +1,6 @@
-module unload darshan
-cd install-deps
+. "$(dirname "$0")/module_load.perlmutter-cpu.sh"
+
 : "${PREFIX:=$HOME/gkylsoft}"
-./mkdeps.sh --build-openblas=yes --build-superlu=yes --build-luajit=yes --prefix=$PREFIX
+
+cd install-deps
+./mkdeps.sh --build-superlu=yes --build-luajit=yes --prefix=$PREFIX

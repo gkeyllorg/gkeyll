@@ -1,0 +1,2207 @@
+{
+  "apache-httpcomponents-client-4-api": {
+    "dependencies": [],
+    "excerpt": "Bundles Apache HttpComponents Client 4.x and allows it to be used by Jenkins plugins.",
+    "labels": [
+      "api-plugin"
+    ],
+    "name": "apache-httpcomponents-client-4-api",
+    "releaseTimestamp": "2025-02-07T19:49:45.00Z",
+    "requiredCore": "2.479.1",
+    "sha1": "gfBmjGyyUaWwLkaFXkrr0bsLcPU=",
+    "sha256": "zqL2HMcokLli/Ut2fDF3jGyzABW0qHWLTCa2LlHKlTM=",
+    "size": 1774684,
+    "title": "Apache HttpComponents Client 4.x API",
+    "url": "https://updates.jenkins.io/download/plugins/apache-httpcomponents-client-4-api/4.5.14-269.vfa_2321039a_83/apache-httpcomponents-client-4-api.hpi",
+    "version": "4.5.14-269.vfa_2321039a_83",
+    "wiki": "https://plugins.jenkins.io/apache-httpcomponents-client-4-api"
+  },
+  "asm-api": {
+    "dependencies": [],
+    "excerpt": "This plugin provides the <a href=\"https://asm.ow2.io/\" target=\"_blank\" rel=\"noopener noreferrer nofollow\">ASM</a> APIs (v9.11.1) for other plugins.",
+    "labels": [
+      "api-plugin"
+    ],
+    "name": "asm-api",
+    "releaseTimestamp": "2026-10-19T04:45:29.00Z",
+    "requiredCore": "2.492.3",
+    "sha1": "2xELCnFSSN8nybqvnQXohJ8tIvw=",
+    "sha256": "ujFf5ye+AxHNURUgWgmiq7VQtzKHzE7gevX372UC8fg=",
+    "size": 385654,
+    "title": "ASM API",
+    "url": "https://updates.jenkins.io/download/plugins/asm-api/9.11.1-226.vff833a_e4c58e/asm-api.hpi",
+    "version": "9.11.1-226.vff833a_e4c58e",
+    "wiki": "https://plugins.jenkins.io/asm-api"
+  },
+  "bouncycastle-api": {
+    "dependencies": [],
+    "excerpt": "This plugin provides a stable API to Bouncy Castle related tasks.",
+    "labels": [
+      "api-plugin",
+      "library"
+    ],
+    "name": "bouncycastle-api",
+    "releaseTimestamp": "2026-12-01T00:12:35.00Z",
+    "requiredCore": "2.479.1",
+    "sha1": "XqpceGsMygbyiUv0JZSEyh0/Aec=",
+    "sha256": "S6lSlZMyBnDKqSXOOgzIJviMTAJsqCdBGTBxo3hu1kg=",
+    "size": 8730101,
+    "title": "bouncycastle API",
+    "url": "https://updates.jenkins.io/download/plugins/bouncycastle-api/2.30.1.87-312.v7904f076cdfd/bouncycastle-api.hpi",
+    "version": "2.30.1.87-312.v7904f076cdfd",
+    "wiki": "https://plugins.jenkins.io/bouncycastle-api"
+  },
+  "branch-api": {
+    "compatibleSinceVersion": "2.0.0",
+    "dependencies": [
+      {
+        "name": "caffeine-api",
+        "optional": false,
+        "version": "3.2.3-194.v31a_b_f7a_b_5a_81"
+      },
+      {
+        "name": "commons-lang3-api",
+        "optional": false,
+        "version": "3.19.0-104.v12125f33a_255"
+      },
+      {
+        "name": "ionicons-api",
+        "optional": false,
+        "version": "94.vcc3065403257"
+      },
+      {
+        "name": "cloudbees-folder",
+        "optional": false,
+        "version": "6.1053.vd62fb_b_f7367b_"
+      },
+      {
+        "name": "scm-api",
+        "optional": false,
+        "version": "724.v7d839074eb_5c"
+      }
+    ],
+    "excerpt": "This plugin provides an API for multiple branch based projects.",
+    "labels": [
+      "api-plugin"
+    ],
+    "name": "branch-api",
+    "releaseTimestamp": "2026-09-21T12:36:53.00Z",
+    "requiredCore": "2.504.3",
+    "sha1": "UaYqi6Lob4OX+IXWsNZzx8KuL40=",
+    "sha256": "bs/D0zXOx5EAii0GypM8bMyX2xwUpK7lAwr/67l0guA=",
+    "size": 323407,
+    "title": "Branch API",
+    "url": "https://updates.jenkins.io/download/plugins/branch-api/2.1303.v9f3b_95dc329d/branch-api.hpi",
+    "version": "2.1303.v9f3b_95dc329d",
+    "wiki": "https://plugins.jenkins.io/branch-api"
+  },
+  "caffeine-api": {
+    "dependencies": [],
+    "excerpt": "<a href=\"https://github.com/ben-manes/caffeine/\" target=\"_blank\" rel=\"noopener noreferrer nofollow\">Caffeine</a> api plugin for use by other Jenkins plugins.",
+    "labels": [
+      "api-plugin"
+    ],
+    "name": "caffeine-api",
+    "releaseTimestamp": "2026-10-19T22:05:26.00Z",
+    "requiredCore": "2.479.1",
+    "sha1": "a2bK9gUs7pHonUEYtmP/UAigU6Q=",
+    "sha256": "do7QV3TxLYW/js/11QnwN4ENE1nei0+xOFYk9vVHyQs=",
+    "size": 906539,
+    "title": "Caffeine API",
+    "url": "https://updates.jenkins.io/download/plugins/caffeine-api/3.3.1-214.v18eb_56b_34920/caffeine-api.hpi",
+    "version": "3.3.1-214.v18eb_56b_34920",
+    "wiki": "https://plugins.jenkins.io/caffeine-api"
+  },
+  "cloudbees-folder": {
+    "compatibleSinceVersion": "5.2",
+    "dependencies": [
+      {
+        "name": "ionicons-api",
+        "optional": false,
+        "version": "94.vcc3065403257"
+      },
+      {
+        "name": "credentials",
+        "optional": true,
+        "version": "1447.v4cb_b_539b_5321"
+      }
+    ],
+    "excerpt": "This plugin allows users to create &#34;folders&#34; to organize jobs. Users can define custom taxonomies (like by project type, organization type etc). Folders are nestable and you can define views within folders. Maintained by CloudBees, Inc.",
+    "labels": [
+      "misc",
+      "ui"
+    ],
+    "name": "cloudbees-folder",
+    "releaseTimestamp": "2026-10-29T14:34:33.00Z",
+    "requiredCore": "2.528.1",
+    "sha1": "2GdlkJRF0ikLXaQhqwXnc9JkL90=",
+    "sha256": "5CCipvFeiy4W04x5pPL97KcM7C3/g16OozfzCFtyP0g=",
+    "size": 243090,
+    "title": "Folders",
+    "url": "https://updates.jenkins.io/download/plugins/cloudbees-folder/6.1107.v31f8955765c8/cloudbees-folder.hpi",
+    "version": "6.1107.v31f8955765c8",
+    "wiki": "https://plugins.jenkins.io/cloudbees-folder"
+  },
+  "commons-lang3-api": {
+    "dependencies": [],
+    "excerpt": "Jenkins Api Plugin that Bundles Apache Commons Lang v3.x. <br /> Usage will slim downstream plugin and not require dependency jar being provided by core Jenkins. <br /> Provides org.apache.commons:commons-lang3:3.21.0.",
+    "labels": [
+      "api-plugin"
+    ],
+    "name": "commons-lang3-api",
+    "releaseTimestamp": "2026-10-05T02:56:17.00Z",
+    "requiredCore": "2.479.3",
+    "sha1": "CNyk6YwkL9Se1Fyj39gdTIX20Gk=",
+    "sha256": "TWGU+NOz8raSZPBAP+WlGEYjakH042P2quRfgvd2Flc=",
+    "size": 681225,
+    "title": "commons-lang3 v3.x Jenkins API",
+    "url": "https://updates.jenkins.io/download/plugins/commons-lang3-api/3.21.0-122.v6a_ea_4fd34049/commons-lang3-api.hpi",
+    "version": "3.21.0-122.v6a_ea_4fd34049",
+    "wiki": "https://plugins.jenkins.io/commons-lang3-api"
+  },
+  "commons-text-api": {
+    "dependencies": [
+      {
+        "name": "commons-lang3-api",
+        "optional": false,
+        "version": "3.18.0-98.v3a_674c06072d"
+      }
+    ],
+    "excerpt": "Jenkins Api Plugin that Bundles Apache Commons Text v1.x. <br /> Usage will slim downstream plugin. <br /> Provides org.apache.commons:commons-text:1.15.0.",
+    "labels": [
+      "api-plugin"
+    ],
+    "name": "commons-text-api",
+    "releaseTimestamp": "2026-02-26T03:18:48.00Z",
+    "requiredCore": "2.479.3",
+    "sha1": "bQz95bZ63k3DzlhRCNw+951Xv6M=",
+    "sha256": "riq9+VdpT0qjm5ugtTntq8OE89ondVGHnjT/si+xN2Q=",
+    "size": 242039,
+    "title": "commons-text API",
+    "url": "https://updates.jenkins.io/download/plugins/commons-text-api/1.15.0-218.va_61573470393/commons-text-api.hpi",
+    "version": "1.15.0-218.va_61573470393",
+    "wiki": "https://plugins.jenkins.io/commons-text-api"
+  },
+  "credentials": {
+    "compatibleSinceVersion": "1354",
+    "dependencies": [
+      {
+        "name": "commons-lang3-api",
+        "optional": false,
+        "version": "3.20.0-109.ve43756e2d2b_4"
+      },
+      {
+        "name": "commons-text-api",
+        "optional": false,
+        "version": "1.15.0-218.va_61573470393"
+      },
+      {
+        "name": "ionicons-api",
+        "optional": false,
+        "version": "94.vcc3065403257"
+      },
+      {
+        "name": "configuration-as-code",
+        "optional": true,
+        "version": "2117.vc05a_0b_e6b_f4e"
+      },
+      {
+        "name": "bouncycastle-api",
+        "optional": false,
+        "version": "2.30.1.84-291.v9f17b_21896e2"
+      },
+      {
+        "name": "structs",
+        "optional": false,
+        "version": "362.va_b_695ef4fdf9"
+      }
+    ],
+    "excerpt": "This plugin allows you to store credentials in Jenkins.",
+    "labels": [
+      "api-plugin",
+      "credentials"
+    ],
+    "name": "credentials",
+    "releaseTimestamp": "2026-11-24T21:10:55.00Z",
+    "requiredCore": "2.555.3",
+    "sha1": "CiEc43rPksvHL2S0AXsIG/HolyE=",
+    "sha256": "5u5pBVq+zJ328mF29UgUuMasjNeV/WcvWfMZEyvCwUY=",
+    "size": 506894,
+    "title": "Credentials",
+    "url": "https://updates.jenkins.io/download/plugins/credentials/1521.v1e4763284417/credentials.hpi",
+    "version": "1521.v1e4763284417",
+    "wiki": "https://plugins.jenkins.io/credentials"
+  },
+  "credentials-binding": {
+    "dependencies": [
+      {
+        "name": "workflow-step-api",
+        "optional": false,
+        "version": "704.ve4f0967e98fa_"
+      },
+      {
+        "name": "credentials",
+        "optional": false,
+        "version": "1415.v831096eb_5534"
+      },
+      {
+        "name": "plain-credentials",
+        "optional": false,
+        "version": "199.v9f8e1f741799"
+      },
+      {
+        "name": "ssh-credentials",
+        "optional": false,
+        "version": "359.v2191c4cf635f"
+      },
+      {
+        "name": "structs",
+        "optional": false,
+        "version": "350.v3b_30f09f2363"
+      }
+    ],
+    "excerpt": "Allows credentials to be bound to environment variables for use from miscellaneous build steps.",
+    "labels": [
+      "buildwrapper",
+      "credentials"
+    ],
+    "name": "credentials-binding",
+    "releaseTimestamp": "2026-07-09T20:02:49.00Z",
+    "requiredCore": "2.479.3",
+    "sha1": "Qfvg/ogYpxFyTIG3fyplhTqFu70=",
+    "sha256": "vX0aGH41yOK2YZzVDy+MXSiq/E74/Z3lcvss+kZPRm0=",
+    "size": 91098,
+    "title": "Credentials Binding",
+    "url": "https://updates.jenkins.io/download/plugins/credentials-binding/728.v902a_273b_8947/credentials-binding.hpi",
+    "version": "728.v902a_273b_8947",
+    "wiki": "https://plugins.jenkins.io/credentials-binding"
+  },
+  "dark-theme": {
+    "dependencies": [
+      {
+        "name": "theme-manager",
+        "optional": false,
+        "version": "369.v7cc1d6d0b_601"
+      }
+    ],
+    "excerpt": "Adds a dark theme to Jenkins, respecting browser and OS themes if configured.",
+    "labels": [
+      "theme",
+      "ui"
+    ],
+    "name": "dark-theme",
+    "releaseTimestamp": "2026-12-01T11:50:16.00Z",
+    "requiredCore": "2.555.3",
+    "sha1": "XtimebPqVFFhVlRrZ/Ya/dUWzpA=",
+    "sha256": "XwJQ9SdcaemjFen2PPLZ1xeqmkQ9zz7NOcazPvSx0nA=",
+    "size": 9789,
+    "title": "Dark Theme",
+    "url": "https://updates.jenkins.io/download/plugins/dark-theme/719.v705d3d907c71/dark-theme.hpi",
+    "version": "719.v705d3d907c71",
+    "wiki": "https://plugins.jenkins.io/dark-theme"
+  },
+  "display-url-api": {
+    "dependencies": [],
+    "excerpt": "Provides the DisplayURLProvider extension point to provide alternate URLs for use in notifications.",
+    "labels": [
+      "api-plugin",
+      "ui"
+    ],
+    "name": "display-url-api",
+    "releaseTimestamp": "2026-11-28T17:22:25.00Z",
+    "requiredCore": "2.479.3",
+    "sha1": "5Wkl6wrNRcEKQXr4y8SjyYhVIfE=",
+    "sha256": "6ev/bLiseu499MTF1HnLr3c3/Si3kbnQg0RYsFWGDrg=",
+    "size": 31939,
+    "title": "Display URL API",
+    "url": "https://updates.jenkins.io/download/plugins/display-url-api/2.226.vff1391f4a_9c4/display-url-api.hpi",
+    "version": "2.226.vff1391f4a_9c4",
+    "wiki": "https://plugins.jenkins.io/display-url-api"
+  },
+  "durable-task": {
+    "dependencies": [],
+    "excerpt": "Library offering an extension point for processes which can run outside of Jenkins yet be monitored.",
+    "labels": [
+      "api-plugin",
+      "builder"
+    ],
+    "name": "durable-task",
+    "releaseTimestamp": "2026-07-10T23:03:43.00Z",
+    "requiredCore": "2.504.3",
+    "sha1": "0wWvzLNJRngwVRyEa7/bGUQhk7Q=",
+    "sha256": "H1u5LuV4TuAaTk4DB+gG+h4mDbis66Vv6NJ36Tknjfo=",
+    "size": 7109258,
+    "title": "Durable Task",
+    "url": "https://updates.jenkins.io/download/plugins/durable-task/686.v80ff80875b_82/durable-task.hpi",
+    "version": "686.v80ff80875b_82",
+    "wiki": "https://plugins.jenkins.io/durable-task"
+  },
+  "eddsa-api": {
+    "dependencies": [],
+    "excerpt": "<a href=\"https://github.com/str4d/ed25519-java\" target=\"_blank\" rel=\"noopener noreferrer nofollow\">EDDSA</a> api plugin for use by other Jenkins plugins. <br /> <em>Note:</em>Modern (&gt; 15) JDK variants natively support EdDSA signatures via JCE but some libraries still target JDK 11 and have a need of this library.",
+    "labels": [
+      "library"
+    ],
+    "name": "eddsa-api",
+    "releaseTimestamp": "2026-01-19T17:31:49.00Z",
+    "requiredCore": "2.479.1",
+    "sha1": "2yoShGjyGLMysseT7onLqxFEqsI=",
+    "sha256": "7a79dZvalG5cEjFBvJKLbApdnI9EtNA4kzU3buHRlqM=",
+    "size": 63180,
+    "title": "EDDSA API",
+    "url": "https://updates.jenkins.io/download/plugins/eddsa-api/0.3.0.1-29.v67e9a_1c969b_b_/eddsa-api.hpi",
+    "version": "0.3.0.1-29.v67e9a_1c969b_b_",
+    "wiki": "https://plugins.jenkins.io/eddsa-api"
+  },
+  "file-parameters": {
+    "buildDate": "Aug 26, 2026",
+    "defaultBranch": "master",
+    "dependencies": [
+      {
+        "name": "workflow-api",
+        "optional": false,
+        "version": "1373.v7b_813f10efa_b_"
+      },
+      {
+        "name": "structs",
+        "optional": false,
+        "version": "350.v3b_30f09f2363"
+      }
+    ],
+    "developers": [
+      {
+        "developerId": "jglick",
+        "name": "Jesse Glick"
+      },
+      {
+        "developerId": "olamy",
+        "name": "Olivier Lamy"
+      }
+    ],
+    "excerpt": "Provides an alternative set of file parameters that work with Pipeline, unlike the type built into Jenkins core.",
+    "gav": "io.jenkins.plugins:file-parameters:433.va_0b_80359d54d",
+    "health": 100,
+    "issueTrackers": [
+      {
+        "reportUrl": "https://github.com/jenkinsci/file-parameters-plugin/issues/new/choose",
+        "type": "github",
+        "viewUrl": "https://github.com/jenkinsci/file-parameters-plugin/issues"
+      }
+    ],
+    "labels": [],
+    "name": "file-parameters",
+    "popularity": 9014,
+    "previousTimestamp": "2025-12-30T13:07:35.00Z",
+    "previousVersion": "425.v3fa_801681b_5e",
+    "releaseTimestamp": "2026-08-26T14:34:35.00Z",
+    "requiredCore": "2.479.3",
+    "scm": "https://github.com/jenkinsci/file-parameters-plugin",
+    "sha1": "8tYk1+4xFOqpmpRl3/SOuq6Hkwk=",
+    "sha256": "TRWD1Mm11nks08nX0ICAI7xnGEKMHaoGiyZQwMaNNpY=",
+    "size": 29704,
+    "title": "File Parameter",
+    "url": "https://updates.jenkins.io/download/plugins/file-parameters/433.va_0b_80359d54d/file-parameters.hpi",
+    "version": "433.va_0b_80359d54d",
+    "wiki": "https://plugins.jenkins.io/file-parameters"
+  },
+  "git": {
+    "dependencies": [
+      {
+        "name": "commons-lang3-api",
+        "optional": false,
+        "version": "3.20.0-109.ve43756e2d2b_4"
+      },
+      {
+        "name": "ionicons-api",
+        "optional": false,
+        "version": "94.vcc3065403257"
+      },
+      {
+        "name": "configuration-as-code",
+        "optional": true,
+        "version": "2031.veb_a_fdda_b_3ffd"
+      },
+      {
+        "name": "workflow-scm-step",
+        "optional": false,
+        "version": "466.va_d69e602552b_"
+      },
+      {
+        "name": "workflow-step-api",
+        "optional": false,
+        "version": "710.v3e456cc85233"
+      },
+      {
+        "name": "credentials-binding",
+        "optional": true,
+        "version": "702.vfe613e537e88"
+      },
+      {
+        "name": "credentials",
+        "optional": false,
+        "version": "1480.v2246fd131e83"
+      },
+      {
+        "name": "git-client",
+        "optional": false,
+        "version": "6.5.0"
+      },
+      {
+        "name": "mailer",
+        "optional": false,
+        "version": "525.v2458b_d8a_1a_71"
+      },
+      {
+        "name": "matrix-project",
+        "optional": true,
+        "version": "870.v9db_fcfc2f45b_"
+      },
+      {
+        "name": "parameterized-trigger",
+        "optional": true,
+        "version": "873.v8b_e37dd8418f"
+      },
+      {
+        "name": "promoted-builds",
+        "optional": true,
+        "version": "992.va_00888f21b_74"
+      },
+      {
+        "name": "scm-api",
+        "optional": false,
+        "version": "724.v7d839074eb_5c"
+      },
+      {
+        "name": "script-security",
+        "optional": false,
+        "version": "1385.v7d2d9ec4d909"
+      },
+      {
+        "name": "ssh-credentials",
+        "optional": false,
+        "version": "361.vb_f6760818e8c"
+      },
+      {
+        "name": "structs",
+        "optional": false,
+        "version": "362.va_b_695ef4fdf9"
+      },
+      {
+        "name": "token-macro",
+        "optional": true,
+        "version": "477.vd4f0dc3cb_cf1"
+      }
+    ],
+    "excerpt": "This plugin integrates <a href=\"https://git-scm.com/\" target=\"_blank\" rel=\"noopener noreferrer nofollow\">Git</a> with Jenkins.",
+    "labels": [
+      "git",
+      "scm"
+    ],
+    "name": "git",
+    "releaseTimestamp": "2026-10-11T11:34:36.00Z",
+    "requiredCore": "2.504.3",
+    "sha1": "n05WP6P68Kf3wizo/VouRXy9hBA=",
+    "sha256": "v0Y5q7ZebKIQvQ18ubZXDpNxeJS9zQCLLn5akW3YGPY=",
+    "size": 625223,
+    "title": "Git",
+    "url": "https://updates.jenkins.io/download/plugins/git/5.11.0/git.hpi",
+    "version": "5.11.0",
+    "wiki": "https://plugins.jenkins.io/git"
+  },
+  "git-client": {
+    "dependencies": [
+      {
+        "name": "mina-sshd-api-common",
+        "optional": false,
+        "version": "2.16.0-167.va_269f38cc024"
+      },
+      {
+        "name": "mina-sshd-api-core",
+        "optional": false,
+        "version": "2.16.0-167.va_269f38cc024"
+      },
+      {
+        "name": "commons-lang3-api",
+        "optional": false,
+        "version": "3.20.0-109.ve43756e2d2b_4"
+      },
+      {
+        "name": "gson-api",
+        "optional": false,
+        "version": "2.13.2-173.va_a_092315913c"
+      },
+      {
+        "name": "configuration-as-code",
+        "optional": true,
+        "version": "2036.v0b_c2de701dcb_"
+      },
+      {
+        "name": "apache-httpcomponents-client-4-api",
+        "optional": false,
+        "version": "4.5.14-269.vfa_2321039a_83"
+      },
+      {
+        "name": "credentials",
+        "optional": false,
+        "version": "1487.va_d001ede2c31"
+      },
+      {
+        "name": "script-security",
+        "optional": false,
+        "version": "1399.ve6a_66547f6e1"
+      },
+      {
+        "name": "ssh-credentials",
+        "optional": false,
+        "version": "361.vb_f6760818e8c"
+      },
+      {
+        "name": "structs",
+        "optional": false,
+        "version": "362.va_b_695ef4fdf9"
+      }
+    ],
+    "excerpt": "Utility plugin for Git support in Jenkins",
+    "labels": [
+      "api-plugin",
+      "library"
+    ],
+    "name": "git-client",
+    "releaseTimestamp": "2026-11-12T16:54:00.00Z",
+    "requiredCore": "2.516.3",
+    "sha1": "NeO7+f8lDSKk519DmQmB+30qpA8=",
+    "sha256": "PRkAiAhoNmeWm4V15js3oMYoO/pQs4QJbcmlOa1gtEE=",
+    "size": 4063059,
+    "title": "Git client",
+    "url": "https://updates.jenkins.io/download/plugins/git-client/6.7.1/git-client.hpi",
+    "version": "6.7.1",
+    "wiki": "https://plugins.jenkins.io/git-client"
+  },
+  "github": {
+    "dependencies": [
+      {
+        "name": "caffeine-api",
+        "optional": false,
+        "version": "3.2.3-194.v31a_b_f7a_b_5a_81"
+      },
+      {
+        "name": "commons-lang3-api",
+        "optional": false,
+        "version": "3.20.0-109.ve43756e2d2b_4"
+      },
+      {
+        "name": "okhttp-api",
+        "optional": false,
+        "version": "4.12.0-195.vc02552c04ffd"
+      },
+      {
+        "name": "instance-identity",
+        "optional": false,
+        "version": "203.v15e81a_1b_7a_38"
+      },
+      {
+        "name": "credentials",
+        "optional": false,
+        "version": "1480.v2246fd131e83"
+      },
+      {
+        "name": "display-url-api",
+        "optional": false,
+        "version": "2.217.va_6b_de84cc74b_"
+      },
+      {
+        "name": "git",
+        "optional": false,
+        "version": "5.8.1"
+      },
+      {
+        "name": "github-api",
+        "optional": false,
+        "version": "1.330-492.v3941a_032db_2a_"
+      },
+      {
+        "name": "plain-credentials",
+        "optional": false,
+        "version": "199.v9f8e1f741799"
+      },
+      {
+        "name": "scm-api",
+        "optional": false,
+        "version": "724.v7d839074eb_5c"
+      },
+      {
+        "name": "token-macro",
+        "optional": false,
+        "version": "477.vd4f0dc3cb_cf1"
+      }
+    ],
+    "excerpt": "This plugin integrates <a href=\"http://github.com/\" target=\"_blank\" rel=\"noopener noreferrer nofollow\">GitHub</a> to Jenkins.",
+    "labels": [
+      "external",
+      "github"
+    ],
+    "name": "github",
+    "releaseTimestamp": "2026-12-04T02:16:42.00Z",
+    "requiredCore": "2.504.3",
+    "sha1": "b6SeLYVGmYcCHMsEuFT9PJnbpT4=",
+    "sha256": "1rNE+m7YfRis2x8PbN9htDplDke9x3yOhXwp0Ch/lKE=",
+    "size": 229351,
+    "title": "GitHub",
+    "url": "https://updates.jenkins.io/download/plugins/github/1.48.0/github.hpi",
+    "version": "1.48.0",
+    "wiki": "https://plugins.jenkins.io/github"
+  },
+  "github-api": {
+    "dependencies": [
+      {
+        "name": "commons-lang3-api",
+        "optional": false,
+        "version": "3.18.0-98.v3a_674c06072d"
+      },
+      {
+        "name": "jjwt-api",
+        "optional": true,
+        "version": "0.11.5-120.v0268cf544b_89"
+      },
+      {
+        "name": "okhttp-api",
+        "optional": false,
+        "version": "4.11.0-189.v976fa_d3379d6"
+      },
+      {
+        "name": "jackson2-api",
+        "optional": false,
+        "version": "2.18.3-402.v74c4eb_f122b_2"
+      }
+    ],
+    "excerpt": "This plugin provides <a href=\"http://github-api.kohsuke.org/\" target=\"_blank\" rel=\"noopener noreferrer nofollow\">GitHub API</a> for other plugins.",
+    "labels": [
+      "api-plugin",
+      "github",
+      "library"
+    ],
+    "name": "github-api",
+    "releaseTimestamp": "2025-09-04T23:12:03.00Z",
+    "requiredCore": "2.479.3",
+    "sha1": "+osQmwi9VIkYRk+t8IytlKGctMc=",
+    "sha256": "H4FTQkEABrv8Za20oCe+kb+01+p0YNWawyePZ4GSYbo=",
+    "size": 649770,
+    "title": "GitHub API",
+    "url": "https://updates.jenkins.io/download/plugins/github-api/1.330-492.v3941a_032db_2a_/github-api.hpi",
+    "version": "1.330-492.v3941a_032db_2a_",
+    "wiki": "https://plugins.jenkins.io/github-api"
+  },
+  "github-branch-source": {
+    "compatibleSinceVersion": "2.2.0",
+    "dependencies": [
+      {
+        "name": "github",
+        "optional": false,
+        "version": "1.45.0"
+      },
+      {
+        "name": "caffeine-api",
+        "optional": false,
+        "version": "3.2.3-194.v31a_b_f7a_b_5a_81"
+      },
+      {
+        "name": "commons-lang3-api",
+        "optional": false,
+        "version": "3.20.0-109.ve43756e2d2b_4"
+      },
+      {
+        "name": "ionicons-api",
+        "optional": false,
+        "version": "94.vcc3065403257"
+      },
+      {
+        "name": "jjwt-api",
+        "optional": false,
+        "version": "0.11.5-120.v0268cf544b_89"
+      },
+      {
+        "name": "okhttp-api",
+        "optional": false,
+        "version": "4.12.0-195.vc02552c04ffd"
+      },
+      {
+        "name": "workflow-support",
+        "optional": false,
+        "version": "1010.vb_b_39488a_9841"
+      },
+      {
+        "name": "credentials",
+        "optional": false,
+        "version": "1480.v2246fd131e83"
+      },
+      {
+        "name": "github-api",
+        "optional": false,
+        "version": "1.330-492.v3941a_032db_2a_"
+      },
+      {
+        "name": "jackson2-api",
+        "optional": false,
+        "version": "2.20.1-423.v13951f6b_6532"
+      }
+    ],
+    "excerpt": "Multibranch projects and organization folders from GitHub. Maintained by CloudBees, Inc.",
+    "labels": [
+      "github",
+      "pipeline",
+      "scm"
+    ],
+    "name": "github-branch-source",
+    "releaseTimestamp": "2026-11-19T14:52:17.00Z",
+    "requiredCore": "2.541.1",
+    "sha1": "lSEvm+8jMg5tMJ/Zus2DqqRhFos=",
+    "sha256": "6cVxpDeLncgAtb3tvhPjCxF7ObV3xT7XmNEneHit2UU=",
+    "size": 350104,
+    "title": "GitHub Branch Source",
+    "url": "https://updates.jenkins.io/download/plugins/github-branch-source/1988.v87ea_66346560/github-branch-source.hpi",
+    "version": "1988.v87ea_66346560",
+    "wiki": "https://plugins.jenkins.io/github-branch-source"
+  },
+  "gson-api": {
+    "dependencies": [],
+    "excerpt": "This plugin provides the <a href=\"https://github.com/google/gson\" target=\"_blank\" rel=\"noopener noreferrer nofollow\">Gson</a> APIs (v2.15.0) for other plugins.",
+    "labels": [
+      "api-plugin"
+    ],
+    "name": "gson-api",
+    "releaseTimestamp": "2026-10-24T07:44:14.00Z",
+    "requiredCore": "2.492.3",
+    "sha1": "QCmMQBCMKUolPvE9QyafMcJH52o=",
+    "sha256": "2zkDVhkc0BC+zPn3dceLIGtaXRMtXCztpqSd+rgt1jE=",
+    "size": 287133,
+    "title": "Gson API",
+    "url": "https://updates.jenkins.io/download/plugins/gson-api/2.15.0-212.v085f60a_8093b_/gson-api.hpi",
+    "version": "2.15.0-212.v085f60a_8093b_",
+    "wiki": "https://plugins.jenkins.io/gson-api"
+  },
+  "inline-pipeline": {
+    "dependencies": [
+      {
+        "name": "workflow-multibranch",
+        "optional": false,
+        "version": "806.vb_b_688f609ee9"
+      },
+      {
+        "name": "branch-api",
+        "optional": false,
+        "version": "2.1217.v43d8b_b_d8b_2c7"
+      },
+      {
+        "name": "cloudbees-folder",
+        "optional": false,
+        "version": "6.1012.v79a_86a_1ea_c1f"
+      },
+      {
+        "name": "scm-api",
+        "optional": false,
+        "version": "704.v3ce5c542825a_"
+      },
+      {
+        "name": "structs",
+        "optional": false,
+        "version": "343.vdcf37b_a_c81d5"
+      }
+    ],
+    "excerpt": "Allows you to define a multibranch pipeline directly in Jenkins.",
+    "labels": [],
+    "name": "inline-pipeline",
+    "releaseTimestamp": "2025-05-22T06:39:32.00Z",
+    "requiredCore": "2.479.3",
+    "sha1": "7qhkAM4Ic2UpiE2S9U5rlydo6do=",
+    "sha256": "QSEhX/MEAO1Te4DqCplTwr/cBolbXfJPj7yHOpJb36s=",
+    "size": 12150,
+    "title": "Multibranch Pipeline Inline Definition",
+    "url": "https://updates.jenkins.io/download/plugins/inline-pipeline/1.0.32.vf433f2d57630/inline-pipeline.hpi",
+    "version": "1.0.32.vf433f2d57630",
+    "wiki": "https://plugins.jenkins.io/inline-pipeline"
+  },
+  "instance-identity": {
+    "dependencies": [
+      {
+        "name": "bouncycastle-api",
+        "optional": false,
+        "version": "2.30.1.80-256.vf98926042a_9b_"
+      }
+    ],
+    "excerpt": "Maintains an RSA key pair that can serve as a foundation of authentication when communicating with Jenkins",
+    "labels": [],
+    "name": "instance-identity",
+    "releaseTimestamp": "2025-03-05T21:39:25.00Z",
+    "requiredCore": "2.479.3",
+    "sha1": "RaxOR2vAYytvB5aDJMJWuSh+qBM=",
+    "sha256": "3ysyBaYXckjxKylGUKYEBfZbos1QPKlZmy3LcsHeUBg=",
+    "size": 18485,
+    "title": "Instance Identity",
+    "url": "https://updates.jenkins.io/download/plugins/instance-identity/203.v15e81a_1b_7a_38/instance-identity.hpi",
+    "version": "203.v15e81a_1b_7a_38",
+    "wiki": "https://plugins.jenkins.io/instance-identity"
+  },
+  "ionicons-api": {
+    "dependencies": [
+      {
+        "name": "commons-lang3-api",
+        "optional": false,
+        "version": "3.18.0-98.v3a_674c06072d"
+      }
+    ],
+    "excerpt": "Provides <a href=\"https://ionic.io/ionicons\" target=\"_blank\" rel=\"noopener noreferrer nofollow\">Ionicons</a> for Jenkins Plugins, internally known as &#34;symbols&#34;. <br /> Check out the <a href=\"https://weekly.ci.jenkins.io/design-library/Symbols/\" target=\"_blank\" rel=\"noopener noreferrer nofollow\">design-library</a> how to use ionicons in your plugin.",
+    "labels": [
+      "ui"
+    ],
+    "name": "ionicons-api",
+    "releaseTimestamp": "2025-07-30T17:31:44.00Z",
+    "requiredCore": "2.504.1",
+    "sha1": "594kBrMGiuhTjBe53vJ8P9/9AcY=",
+    "sha256": "lfNQQ3XWKNiHQlzN8y1WBqIwJh7kLcaD8TlY2OlzrD8=",
+    "size": 516540,
+    "title": "Ionicons API",
+    "url": "https://updates.jenkins.io/download/plugins/ionicons-api/94.vcc3065403257/ionicons-api.hpi",
+    "version": "94.vcc3065403257",
+    "wiki": "https://plugins.jenkins.io/ionicons-api"
+  },
+  "jackson-annotations2-api": {
+    "dependencies": [],
+    "excerpt": "This plugin exposes the Jackson Annotation 2 APIs to other Jenkins plugins.",
+    "labels": [
+      "api-plugin"
+    ],
+    "name": "jackson-annotations2-api",
+    "releaseTimestamp": "2026-11-09T06:09:45.00Z",
+    "requiredCore": "2.479.1",
+    "sha1": "/TxAbGNnhyL90e30giHmi+CoMJU=",
+    "sha256": "eRz29TrdtaEbT8UOl33n04ZXlWs9B2qCswAOrmfCsyw=",
+    "size": 75870,
+    "title": "Jackson Annotations 2 API",
+    "url": "https://updates.jenkins.io/download/plugins/jackson-annotations2-api/2.23-28.v3db_d0f5f2387/jackson-annotations2-api.hpi",
+    "version": "2.23-28.v3db_d0f5f2387",
+    "wiki": "https://plugins.jenkins.io/jackson-annotations2-api"
+  },
+  "jackson2-api": {
+    "dependencies": [
+      {
+        "name": "jackson-annotations2-api",
+        "optional": false,
+        "version": "2.22-19.v10a_a_582ea_26e"
+      },
+      {
+        "name": "jakarta-activation-api",
+        "optional": false,
+        "version": "2.1.4-1"
+      },
+      {
+        "name": "jakarta-xml-bind-api",
+        "optional": false,
+        "version": "4.0.9-19.v2b_a_5b_44d9a_1c"
+      },
+      {
+        "name": "javax-activation-api",
+        "optional": false,
+        "version": "1.2.0-8"
+      },
+      {
+        "name": "jaxb",
+        "optional": false,
+        "version": "2.3.9-143.v5979df3304e6"
+      },
+      {
+        "name": "json-api",
+        "optional": false,
+        "version": "20251224-185.v0cc18490c62c"
+      },
+      {
+        "name": "snakeyaml-api",
+        "optional": false,
+        "version": "2.5-149.v72471e9c6371"
+      },
+      {
+        "name": "woodstox-core-api",
+        "optional": false,
+        "version": "7.2.1-6.v3718a_a_11f5c4"
+      }
+    ],
+    "excerpt": "This plugin exposes the Jackson 2 JSON APIs to other Jenkins plugins.",
+    "labels": [
+      "api-plugin"
+    ],
+    "name": "jackson2-api",
+    "releaseTimestamp": "2026-10-26T17:51:39.00Z",
+    "requiredCore": "2.528.3",
+    "sha1": "V4CZChA5PlzAv43m8y1F3MWyxuk=",
+    "sha256": "MzM4DvIRdTJHN5Lb3RwgbWjoosG1NMWlpI0fpZIFA64=",
+    "size": 2768305,
+    "title": "Jackson 2 API",
+    "url": "https://updates.jenkins.io/download/plugins/jackson2-api/2.22.4-449.v4ee9f4ec4123/jackson2-api.hpi",
+    "version": "2.22.4-449.v4ee9f4ec4123",
+    "wiki": "https://plugins.jenkins.io/jackson2-api"
+  },
+  "jackson3-api": {
+    "dependencies": [
+      {
+        "name": "jackson-annotations2-api",
+        "optional": false,
+        "version": "2.22-19.v10a_a_582ea_26e"
+      },
+      {
+        "name": "snakeyaml-engine-api",
+        "optional": false,
+        "version": "3.0.1-5.vd98ea_ff3b_92e"
+      },
+      {
+        "name": "woodstox-core-api",
+        "optional": false,
+        "version": "7.2.1-6.v3718a_a_11f5c4"
+      }
+    ],
+    "excerpt": "This plugin exposes the Jackson 3 APIs to other Jenkins plugins.",
+    "labels": [
+      "api-plugin"
+    ],
+    "name": "jackson3-api",
+    "releaseTimestamp": "2026-11-09T05:54:12.00Z",
+    "requiredCore": "2.528.3",
+    "sha1": "QuvK5rnDo+tDKZ12f5otFacRVDQ=",
+    "sha256": "sA6a65Ya2aZOSyekcu0L39Dun3AKKQWNFMkFyg89fms=",
+    "size": 2757235,
+    "title": "Jackson 3 API",
+    "url": "https://updates.jenkins.io/download/plugins/jackson3-api/3.3.0-106.v7fce5d2b_e547/jackson3-api.hpi",
+    "version": "3.3.0-106.v7fce5d2b_e547",
+    "wiki": "https://plugins.jenkins.io/jackson3-api"
+  },
+  "jakarta-activation-api": {
+    "dependencies": [],
+    "excerpt": "This plugin provides the <a href=\"https://github.com/eclipse-ee4j/jaf\" target=\"_blank\" rel=\"noopener noreferrer nofollow\">Jakarta Activation</a> API for other plugins.",
+    "labels": [
+      "api-plugin"
+    ],
+    "name": "jakarta-activation-api",
+    "releaseTimestamp": "2025-11-22T00:42:20.00Z",
+    "requiredCore": "2.479.1",
+    "sha1": "sHVffpHUv3jZf4Mq9EMI9JIj5Ug=",
+    "sha256": "5iKYNBdC8Us3QEU4e6ZBrYoZN2eTx2va/rtKBbUJlxI=",
+    "size": 89382,
+    "title": "Jakarta Activation API",
+    "url": "https://updates.jenkins.io/download/plugins/jakarta-activation-api/2.1.4-1/jakarta-activation-api.hpi",
+    "version": "2.1.4-1",
+    "wiki": "https://plugins.jenkins.io/jakarta-activation-api"
+  },
+  "jakarta-mail-api": {
+    "dependencies": [
+      {
+        "name": "jakarta-activation-api",
+        "optional": false,
+        "version": "2.1.4-1"
+      }
+    ],
+    "excerpt": "This plugin provides the <a href=\"https://github.com/eclipse-ee4j/mail\" target=\"_blank\" rel=\"noopener noreferrer nofollow\">Jakarta Mail</a> API for other plugins.",
+    "labels": [
+      "api-plugin"
+    ],
+    "name": "jakarta-mail-api",
+    "releaseTimestamp": "2025-11-22T01:01:15.00Z",
+    "requiredCore": "2.479.1",
+    "sha1": "a174F4y3NHhvpIYy8eu1nUphEMg=",
+    "sha256": "JEc16oWlEzLAedI1pXE+cNOBC+piMyiUACrMOZFM4Rs=",
+    "size": 697901,
+    "title": "Jakarta Mail API",
+    "url": "https://updates.jenkins.io/download/plugins/jakarta-mail-api/2.1.5-1/jakarta-mail-api.hpi",
+    "version": "2.1.5-1",
+    "wiki": "https://plugins.jenkins.io/jakarta-mail-api"
+  },
+  "jakarta-xml-bind-api": {
+    "dependencies": [
+      {
+        "name": "jakarta-activation-api",
+        "optional": false,
+        "version": "2.1.3-2"
+      }
+    ],
+    "excerpt": "This plugin provides the <a href=\"https://eclipse-ee4j.github.io/jaxb-ri/\" target=\"_blank\" rel=\"noopener noreferrer nofollow\">Jakarta XML Binding</a> API for other plugins.",
+    "labels": [],
+    "name": "jakarta-xml-bind-api",
+    "releaseTimestamp": "2026-05-30T18:06:08.00Z",
+    "requiredCore": "2.479.1",
+    "sha1": "O0x1Tj//ZIOYKqKwIfNnrkbSTmw=",
+    "sha256": "L1kieTZofsAPfqYrVQ56bpyGzaNCPzVn/+ZrvfI1/7U=",
+    "size": 1134466,
+    "title": "Jakarta XML Binding API",
+    "url": "https://updates.jenkins.io/download/plugins/jakarta-xml-bind-api/4.0.9-19.v2b_a_5b_44d9a_1c/jakarta-xml-bind-api.hpi",
+    "version": "4.0.9-19.v2b_a_5b_44d9a_1c",
+    "wiki": "https://plugins.jenkins.io/jakarta-xml-bind-api"
+  },
+  "javax-activation-api": {
+    "dependencies": [],
+    "excerpt": "This plugin provides the <a href=\"https://github.com/javaee/activation\" target=\"_blank\" rel=\"noopener noreferrer nofollow\">JavaBeans Activation Framework (JAF)</a> API for other plugins.",
+    "labels": [
+      "api-plugin"
+    ],
+    "name": "javax-activation-api",
+    "releaseTimestamp": "2025-02-22T17:18:19.00Z",
+    "requiredCore": "2.479.1",
+    "sha1": "6ApmM1F38rCrQQmh1YFaoQifgqM=",
+    "sha256": "6W6IxS7fB7oA+0WybMQRp6lfo9RJGqoaXTZjdmWIBWA=",
+    "size": 77202,
+    "title": "JavaBeans Activation Framework (JAF) API",
+    "url": "https://updates.jenkins.io/download/plugins/javax-activation-api/1.2.0-8/javax-activation-api.hpi",
+    "version": "1.2.0-8",
+    "wiki": "https://plugins.jenkins.io/javax-activation-api"
+  },
+  "jaxb": {
+    "dependencies": [
+      {
+        "name": "javax-activation-api",
+        "optional": false,
+        "version": "1.2.0-8"
+      }
+    ],
+    "excerpt": "JAXB packaging for more transparent Java 9&#43; compatibility",
+    "labels": [
+      "api-plugin"
+    ],
+    "name": "jaxb",
+    "releaseTimestamp": "2025-12-31T13:34:19.00Z",
+    "requiredCore": "2.479.1",
+    "sha1": "B/CSaXXmf/2Cr06ZpE22g+G+lls=",
+    "sha256": "ON30z122GlkQRBMML3zLK3qpq+vI/NimlT+NpVDQAu0=",
+    "size": 1097519,
+    "title": "JAXB",
+    "url": "https://updates.jenkins.io/download/plugins/jaxb/2.3.9-143.v5979df3304e6/jaxb.hpi",
+    "version": "2.3.9-143.v5979df3304e6",
+    "wiki": "https://plugins.jenkins.io/jaxb"
+  },
+  "jjwt-api": {
+    "dependencies": [
+      {
+        "name": "jackson2-api",
+        "optional": false,
+        "version": "2.18.3-402.v74c4eb_f122b_2"
+      }
+    ],
+    "excerpt": "Bundles the Java JSON Web Token (JJWT) library.",
+    "labels": [],
+    "name": "jjwt-api",
+    "releaseTimestamp": "2026-04-21T16:41:08.00Z",
+    "requiredCore": "2.479.3",
+    "sha1": "pib1tRaiMSBxmho84TPh916JruA=",
+    "sha256": "iZ0oER32yTuTJhbeXG4s+UpRRNL99rXQzN3zAUo329M=",
+    "size": 563053,
+    "title": "Java JSON Web Token (JJWT)",
+    "url": "https://updates.jenkins.io/download/plugins/jjwt-api/0.13.0-141.vd58b_a_9592b_6c/jjwt-api.hpi",
+    "version": "0.13.0-141.vd58b_a_9592b_6c",
+    "wiki": "https://plugins.jenkins.io/jjwt-api"
+  },
+  "json-api": {
+    "dependencies": [],
+    "excerpt": "This plugin provides the <a href=\"https://github.com/stleary/JSON-java\" target=\"_blank\" rel=\"noopener noreferrer nofollow\">JSON</a> APIs (v20260814) for other plugins.",
+    "labels": [
+      "api-plugin"
+    ],
+    "name": "json-api",
+    "releaseTimestamp": "2026-08-15T07:41:56.00Z",
+    "requiredCore": "2.492.1",
+    "sha1": "GmcOsunEoyHfZZwCpkbQAW8UaJY=",
+    "sha256": "xaxez93TXAcIezMzrgXsQWenCrrovw68tzOLa1RUCIk=",
+    "size": 90707,
+    "title": "JSON API",
+    "url": "https://updates.jenkins.io/download/plugins/json-api/20260814-226.v20f9685d642c/json-api.hpi",
+    "version": "20260814-226.v20f9685d642c",
+    "wiki": "https://plugins.jenkins.io/json-api"
+  },
+  "json-path-api": {
+    "dependencies": [
+      {
+        "name": "asm-api",
+        "optional": false,
+        "version": "9.8-163.vb_2a_96d3f9c3c"
+      }
+    ],
+    "excerpt": "This plugin provides the <a href=\"https://github.com/json-path/JsonPath\" target=\"_blank\" rel=\"noopener noreferrer nofollow\">JSON Path</a> APIs (v3.0.0) for other plugins.",
+    "labels": [
+      "api-plugin"
+    ],
+    "name": "json-path-api",
+    "releaseTimestamp": "2026-11-16T06:16:00.00Z",
+    "requiredCore": "2.492.3",
+    "sha1": "LSMN/Oi+CZtXcFUk7andaon9Wz4=",
+    "sha256": "OwesvUZNhEl6RAiVMdgfcxqn2Lu5qRNn2whXq3MFwF4=",
+    "size": 427319,
+    "title": "JSON Path API",
+    "url": "https://updates.jenkins.io/download/plugins/json-path-api/3.0.0-236.v4298487c9d01/json-path-api.hpi",
+    "version": "3.0.0-236.v4298487c9d01",
+    "wiki": "https://plugins.jenkins.io/json-path-api"
+  },
+  "mailer": {
+    "dependencies": [
+      {
+        "name": "jakarta-mail-api",
+        "optional": false,
+        "version": "2.1.3-2"
+      },
+      {
+        "name": "instance-identity",
+        "optional": false,
+        "version": "203.v15e81a_1b_7a_38"
+      },
+      {
+        "name": "display-url-api",
+        "optional": false,
+        "version": "2.217.va_6b_de84cc74b_"
+      }
+    ],
+    "excerpt": "This plugin allows you to configure email notifications for build results.",
+    "labels": [
+      "builder",
+      "email"
+    ],
+    "name": "mailer",
+    "releaseTimestamp": "2026-03-23T18:28:28.00Z",
+    "requiredCore": "2.504.3",
+    "sha1": "qLvy6GQ1yJyRtL4nNBb1uIl1OKc=",
+    "sha256": "VCamaj+HnSX8tLr/Z4ooQir7q/8izW5PD5mPxno9w/o=",
+    "size": 136332,
+    "title": "Mailer",
+    "url": "https://updates.jenkins.io/download/plugins/mailer/534.v1b_36f5864073/mailer.hpi",
+    "version": "534.v1b_36f5864073",
+    "wiki": "https://plugins.jenkins.io/mailer"
+  },
+  "matrix-auth": {
+    "compatibleSinceVersion": "3.2",
+    "dependencies": [
+      {
+        "name": "ionicons-api",
+        "optional": false,
+        "version": "94.vcc3065403257"
+      },
+      {
+        "name": "configuration-as-code",
+        "optional": true,
+        "version": "2036.v0b_c2de701dcb_"
+      },
+      {
+        "name": "cloudbees-folder",
+        "optional": true,
+        "version": "6.1100.ve9eed61d16c4"
+      }
+    ],
+    "excerpt": "Offers matrix-based security authorization strategies (global and per-project).",
+    "labels": [
+      "security",
+      "user"
+    ],
+    "name": "matrix-auth",
+    "releaseTimestamp": "2026-07-14T08:49:45.00Z",
+    "requiredCore": "2.528.3",
+    "sha1": "yn+Sw+hN9t+xbXTDwnTSP8uKLJY=",
+    "sha256": "uPepFvHeCHLUwWJkvPlgT9tbLaGCd2R0WUbHrF9hOUg=",
+    "size": 183653,
+    "title": "Matrix Authorization Strategy",
+    "url": "https://updates.jenkins.io/download/plugins/matrix-auth/3.3/matrix-auth.hpi",
+    "version": "3.3",
+    "wiki": "https://plugins.jenkins.io/matrix-auth"
+  },
+  "mina-sshd-api-common": {
+    "dependencies": [
+      {
+        "name": "eddsa-api",
+        "optional": true,
+        "version": "0.3.0.1-19.vc432d923e5ee"
+      },
+      {
+        "name": "bouncycastle-api",
+        "optional": true,
+        "version": "2.30.1.80-256.vf98926042a_9b_"
+      }
+    ],
+    "excerpt": "Provides the Common module of <a href=\"https://mina.apache.org/sshd-project/\" target=\"_blank\" rel=\"noopener noreferrer nofollow\">Apache Mina SSHD</a> to plugins.",
+    "labels": [],
+    "name": "mina-sshd-api-common",
+    "releaseTimestamp": "2026-11-06T01:02:16.00Z",
+    "requiredCore": "2.479.3",
+    "sha1": "I1NydFe7KxKFpUIJTBIUGyBrabQ=",
+    "sha256": "2dsH/rHwW0byWVzvBtMWf5xjteQ/KmcsYemLKBcpFgY=",
+    "size": 881383,
+    "title": "Mina SSHD API :: Common",
+    "url": "https://updates.jenkins.io/download/plugins/mina-sshd-api-common/2.20.1-199.v8ce76b_c93542/mina-sshd-api-common.hpi",
+    "version": "2.20.1-199.v8ce76b_c93542",
+    "wiki": "https://plugins.jenkins.io/mina-sshd-api-common"
+  },
+  "mina-sshd-api-core": {
+    "dependencies": [
+      {
+        "name": "mina-sshd-api-common",
+        "optional": false,
+        "version": "2.20.1-199.v8ce76b_c93542"
+      },
+      {
+        "name": "ssh-credentials",
+        "optional": true,
+        "version": "355.v9b_e5b_cde5003"
+      }
+    ],
+    "excerpt": "Provides the Core module of <a href=\"https://mina.apache.org/sshd-project/\" target=\"_blank\" rel=\"noopener noreferrer nofollow\">Apache Mina SSHD</a> to plugins.",
+    "labels": [],
+    "name": "mina-sshd-api-core",
+    "releaseTimestamp": "2026-11-06T01:02:17.00Z",
+    "requiredCore": "2.479.3",
+    "sha1": "vO5T4QOAST5JfHmpw4ME0C9MSac=",
+    "sha256": "tHx578DUNXFqbfbF4b3v5z49jujqiEhC4gPuNqxB9TI=",
+    "size": 1572335,
+    "title": "Mina SSHD API :: Core",
+    "url": "https://updates.jenkins.io/download/plugins/mina-sshd-api-core/2.20.1-199.v8ce76b_c93542/mina-sshd-api-core.hpi",
+    "version": "2.20.1-199.v8ce76b_c93542",
+    "wiki": "https://plugins.jenkins.io/mina-sshd-api-core"
+  },
+  "okhttp-api": {
+    "dependencies": [],
+    "excerpt": "This plugin provides <a href=\"https://square.github.io/okhttp/\" target=\"_blank\" rel=\"noopener noreferrer nofollow\">OkHttp</a> for other plugins.",
+    "labels": [],
+    "name": "okhttp-api",
+    "releaseTimestamp": "2026-10-19T23:37:41.00Z",
+    "requiredCore": "2.479.1",
+    "sha1": "3XwwnNTZxOXYRs/LrJ46ROGvdCs=",
+    "sha256": "2HADfUct1s/ctdi/bnAfCiQdaZHsi1rrje1q5uPmy8w=",
+    "size": 3115428,
+    "title": "OkHttp",
+    "url": "https://updates.jenkins.io/download/plugins/okhttp-api/5.5.0-242.v1482d48d3ea_3/okhttp-api.hpi",
+    "version": "5.5.0-242.v1482d48d3ea_3",
+    "wiki": "https://plugins.jenkins.io/okhttp-api"
+  },
+  "pipeline-build-step": {
+    "buildDate": "Dec 04, 2026",
+    "defaultBranch": "master",
+    "dependencies": [
+      {
+        "name": "workflow-api",
+        "optional": false,
+        "version": "1363.v03f731255494"
+      },
+      {
+        "name": "workflow-step-api",
+        "optional": false,
+        "version": "686.v603d058a_e148"
+      },
+      {
+        "name": "workflow-support",
+        "optional": false,
+        "version": "944.v5a_859593b_98a_"
+      },
+      {
+        "name": "script-security",
+        "optional": false,
+        "version": "1369.v9b_98a_4e95b_2d"
+      },
+      {
+        "name": "structs",
+        "optional": false,
+        "version": "338.v848422169819"
+      }
+    ],
+    "developers": [
+      {
+        "developerId": "jglick",
+        "name": "Jesse Glick"
+      },
+      {
+        "developerId": "abayer",
+        "name": "Andrew Bayer"
+      },
+      {
+        "developerId": "dnusbaum",
+        "name": "Devin Nusbaum"
+      },
+      {
+        "developerId": "rsandell",
+        "name": "rsandell"
+      },
+      {
+        "developerId": "carroll",
+        "name": "Carroll Chiou"
+      },
+      {
+        "developerId": "bitwiseman",
+        "name": "Liam Newman"
+      },
+      {
+        "developerId": "kshultz",
+        "name": "Karl Shultz"
+      },
+      {
+        "developerId": "olamy",
+        "name": "Olivier Lamy"
+      }
+    ],
+    "excerpt": "Adds the Pipeline step <code>build</code> to trigger builds of other jobs.",
+    "gav": "org.jenkins-ci.plugins:pipeline-build-step:609.v509153b_3e9ed",
+    "health": 100,
+    "issueTrackers": [
+      {
+        "reportUrl": "https://github.com/jenkinsci/pipeline-build-step-plugin/issues/new/choose",
+        "type": "github",
+        "viewUrl": "https://github.com/jenkinsci/pipeline-build-step-plugin/issues"
+      }
+    ],
+    "labels": [
+      "misc"
+    ],
+    "name": "pipeline-build-step",
+    "popularity": 219603,
+    "previousTimestamp": "2026-11-11T21:52:29.00Z",
+    "previousVersion": "605.v00486e8f4b_3e",
+    "releaseTimestamp": "2026-12-04T19:09:47.00Z",
+    "requiredCore": "2.479.3",
+    "scm": "https://github.com/jenkinsci/pipeline-build-step-plugin",
+    "sha1": "87fA+ttntfWuCI16jvkR2OJrCpQ=",
+    "sha256": "diONGMgsGO7YNpb5vE82JBKAzBa6D21a6WLKQopcqGQ=",
+    "size": 55403,
+    "title": "Pipeline: Build Step",
+    "url": "https://updates.jenkins.io/download/plugins/pipeline-build-step/609.v509153b_3e9ed/pipeline-build-step.hpi",
+    "version": "609.v509153b_3e9ed",
+    "wiki": "https://plugins.jenkins.io/pipeline-build-step"
+  },
+  "pipeline-stage-step": {
+    "dependencies": [
+      {
+        "name": "workflow-api",
+        "optional": false,
+        "version": "1336.vee415d95c521"
+      },
+      {
+        "name": "workflow-step-api",
+        "optional": false,
+        "version": "678.v3ee58b_469476"
+      }
+    ],
+    "excerpt": "Adds the Pipeline step <code>stage</code> to delineate portions of a build.",
+    "labels": [
+      "misc",
+      "pipeline"
+    ],
+    "name": "pipeline-stage-step",
+    "releaseTimestamp": "2026-04-06T16:25:53.00Z",
+    "requiredCore": "2.479.3",
+    "sha1": "LcNPDSmGFOGZDysFnkwCkFr7ll4=",
+    "sha256": "LrpDOyjy38kFGeIzsUJkiQ+XuTt44lxmTVZgcUH82Us=",
+    "size": 14188,
+    "title": "Pipeline: Stage Step",
+    "url": "https://updates.jenkins.io/download/plugins/pipeline-stage-step/345.va_96187909426/pipeline-stage-step.hpi",
+    "version": "345.va_96187909426",
+    "wiki": "https://plugins.jenkins.io/pipeline-stage-step"
+  },
+  "plain-credentials": {
+    "dependencies": [
+      {
+        "name": "credentials",
+        "optional": false,
+        "version": "1408.va_622a_b_f5b_1b_1"
+      }
+    ],
+    "excerpt": "Allows use of plain strings and files as credentials.",
+    "labels": [
+      "api-plugin"
+    ],
+    "name": "plain-credentials",
+    "releaseTimestamp": "2025-06-27T18:01:26.00Z",
+    "requiredCore": "2.479.3",
+    "sha1": "zSZZ7F4ok5k3Yq12tscaUfh4a8g=",
+    "sha256": "teXjXPk607gYqYORbLzfP3hmaZQQpN+SPmopaOzDpEg=",
+    "size": 18078,
+    "title": "Plain Credentials",
+    "url": "https://updates.jenkins.io/download/plugins/plain-credentials/199.v9f8e1f741799/plain-credentials.hpi",
+    "version": "199.v9f8e1f741799",
+    "wiki": "https://plugins.jenkins.io/plain-credentials"
+  },
+  "scm-api": {
+    "compatibleSinceVersion": "2.0.0",
+    "dependencies": [
+      {
+        "name": "asm-api",
+        "optional": false,
+        "version": "9.9-185.va_6c6b_3348b_c3"
+      },
+      {
+        "name": "commons-lang3-api",
+        "optional": false,
+        "version": "3.19.0-104.v12125f33a_255"
+      },
+      {
+        "name": "ionicons-api",
+        "optional": false,
+        "version": "94.vcc3065403257"
+      },
+      {
+        "name": "structs",
+        "optional": false,
+        "version": "353.v261ea_40a_80fb_"
+      }
+    ],
+    "excerpt": "This plugin provides a new enhanced API for interacting with SCM systems.",
+    "labels": [
+      "api-plugin",
+      "scm"
+    ],
+    "name": "scm-api",
+    "releaseTimestamp": "2026-11-22T16:32:15.00Z",
+    "requiredCore": "2.504.3",
+    "sha1": "4mogkrR7t9qTlUMGZjUECPUhues=",
+    "sha256": "nSVMGaoMEIchOtNGDmatJzYAzWvl4zapwirUxEG/ujk=",
+    "size": 229300,
+    "title": "SCM API",
+    "url": "https://updates.jenkins.io/download/plugins/scm-api/732.v830c71a_cfed3/scm-api.hpi",
+    "version": "732.v830c71a_cfed3",
+    "wiki": "https://plugins.jenkins.io/scm-api"
+  },
+  "scm-filter-branch-pr": {
+    "dependencies": [
+      {
+        "name": "commons-lang3-api",
+        "optional": false,
+        "version": "3.20.0-109.ve43756e2d2b_4"
+      },
+      {
+        "name": "scm-api",
+        "optional": false,
+        "version": "724.v7d839074eb_5c"
+      }
+    ],
+    "excerpt": "This plugin provides wildcard and regex filters for multibranch pipelines which include matching the destination branch of PRs with the filters.",
+    "labels": [],
+    "name": "scm-filter-branch-pr",
+    "releaseTimestamp": "2026-01-11T08:51:30.00Z",
+    "requiredCore": "2.516.3",
+    "sha1": "C92bdwkWrvxHy9MfMHUeWXU2SNs=",
+    "sha256": "vadpU7auZXA1uW6YgOEQ9/3ViZIrzTOUpXoG3yf6jQE=",
+    "size": 27558,
+    "title": "SCM Filter Branch PR",
+    "url": "https://updates.jenkins.io/download/plugins/scm-filter-branch-pr/264.v39ce4f34d572/scm-filter-branch-pr.hpi",
+    "version": "264.v39ce4f34d572",
+    "wiki": "https://plugins.jenkins.io/scm-filter-branch-pr"
+  },
+  "script-security": {
+    "dependencies": [
+      {
+        "name": "caffeine-api",
+        "optional": false,
+        "version": "3.1.8-133.v17b_1ff2e0599"
+      }
+    ],
+    "excerpt": "Allows Jenkins administrators to control what in-process scripts can be run by less-privileged users.",
+    "labels": [
+      "api-plugin",
+      "security"
+    ],
+    "name": "script-security",
+    "releaseTimestamp": "2026-11-18T09:34:39.00Z",
+    "requiredCore": "2.479.3",
+    "sha1": "zUSiDjtnPcE7mah/QOpF3frP704=",
+    "sha256": "Fvg3ZC8rB/TZbF0AjTx7tBQbvHqblC4wbxTcyi7qEjM=",
+    "size": 221574,
+    "title": "Script Security",
+    "url": "https://updates.jenkins.io/download/plugins/script-security/1436.1438.v3dc5ef7d16f2/script-security.hpi",
+    "version": "1436.1438.v3dc5ef7d16f2",
+    "wiki": "https://plugins.jenkins.io/script-security"
+  },
+  "snakeyaml-api": {
+    "dependencies": [],
+    "excerpt": "This plugin provides org.yaml:snakeyaml:2.7 for other plugins.",
+    "labels": [
+      "library"
+    ],
+    "name": "snakeyaml-api",
+    "releaseTimestamp": "2026-10-05T21:29:12.00Z",
+    "requiredCore": "2.479.3",
+    "sha1": "k7Wh+uVOrpNMED1e/CaXh7rpBpM=",
+    "sha256": "v6WVooNjTI3WOqjRsDnPPT9S4JUgSAWPwLmkgmygZQg=",
+    "size": 298072,
+    "title": "SnakeYAML API",
+    "url": "https://updates.jenkins.io/download/plugins/snakeyaml-api/2.7-152.vc672728cf536/snakeyaml-api.hpi",
+    "version": "2.7-152.vc672728cf536",
+    "wiki": "https://plugins.jenkins.io/snakeyaml-api"
+  },
+  "snakeyaml-engine-api": {
+    "dependencies": [],
+    "excerpt": "This plugin exposes the SnakeYAML Engine library to other Jenkins plugins.",
+    "labels": [],
+    "name": "snakeyaml-engine-api",
+    "releaseTimestamp": "2026-10-05T05:49:38.00Z",
+    "requiredCore": "2.504.1",
+    "sha1": "8/fQWc3FgFG2yVAfUqH3gaT7OGQ=",
+    "sha256": "icFMCsKBbB78GS3TM7SybZeuWNKrHUkui1L+ykBuIg4=",
+    "size": 274083,
+    "title": "SnakeYAML Engine API",
+    "url": "https://updates.jenkins.io/download/plugins/snakeyaml-engine-api/3.2-18.v885ed7ff698f/snakeyaml-engine-api.hpi",
+    "version": "3.2-18.v885ed7ff698f",
+    "wiki": "https://plugins.jenkins.io/snakeyaml-engine-api"
+  },
+  "ssh-credentials": {
+    "compatibleSinceVersion": "334.v7732563deee1",
+    "dependencies": [
+      {
+        "name": "bouncycastle-api",
+        "optional": false,
+        "version": "2.30.1.79-254.vfdb_814e7791e"
+      },
+      {
+        "name": "credentials",
+        "optional": false,
+        "version": "1405.vb_cda_74a_f8974"
+      },
+      {
+        "name": "trilead-api",
+        "optional": true,
+        "version": "2.147.vb_73cc728a_32e"
+      },
+      {
+        "name": "variant",
+        "optional": false,
+        "version": "60.v7290fc0eb_b_cd"
+      }
+    ],
+    "excerpt": "Allows storage of SSH credentials in Jenkins",
+    "labels": [
+      "api-plugin",
+      "credentials"
+    ],
+    "name": "ssh-credentials",
+    "releaseTimestamp": "2026-04-06T16:38:39.00Z",
+    "requiredCore": "2.479.1",
+    "sha1": "ruwb2mJMdJ07DEyaIgXMCc1izzE=",
+    "sha256": "e00DWwWzMQOPPfqZ3f7wyrus7ejwrSpsqWEfsIRBCKk=",
+    "size": 55874,
+    "title": "SSH Credentials",
+    "url": "https://updates.jenkins.io/download/plugins/ssh-credentials/372.va_250881b_08cd/ssh-credentials.hpi",
+    "version": "372.va_250881b_08cd",
+    "wiki": "https://plugins.jenkins.io/ssh-credentials"
+  },
+  "ssh-slaves": {
+    "compatibleSinceVersion": "3.0.0",
+    "dependencies": [
+      {
+        "name": "commons-lang3-api",
+        "optional": false,
+        "version": "3.18.0-98.v3a_674c06072d"
+      },
+      {
+        "name": "credentials",
+        "optional": false,
+        "version": "1442.v292d4234d1b_f"
+      },
+      {
+        "name": "ssh-credentials",
+        "optional": false,
+        "version": "361.vb_f6760818e8c"
+      },
+      {
+        "name": "trilead-api",
+        "optional": false,
+        "version": "2.209.v0e69b_c43c245"
+      }
+    ],
+    "excerpt": "Allows to launch agents over SSH, using a Java implementation of the SSH protocol.",
+    "labels": [
+      "agent",
+      "slaves"
+    ],
+    "name": "ssh-slaves",
+    "releaseTimestamp": "2026-02-13T05:41:12.00Z",
+    "requiredCore": "2.504.1",
+    "sha1": "h9mwb8MRqE7ObIkX3MbSpBixz4I=",
+    "sha256": "jWxJlqrSPIhZKKDQ3HQiAO2URzGJQ0qTgzuPDeMGWX8=",
+    "size": 92693,
+    "title": "SSH Build Agents",
+    "url": "https://updates.jenkins.io/download/plugins/ssh-slaves/3.1097.v868116049892/ssh-slaves.hpi",
+    "version": "3.1097.v868116049892",
+    "wiki": "https://plugins.jenkins.io/ssh-slaves"
+  },
+  "structs": {
+    "dependencies": [],
+    "excerpt": "Library plugin for DSL plugins that need names for Jenkins objects.",
+    "labels": [
+      "api-plugin"
+    ],
+    "name": "structs",
+    "releaseTimestamp": "2025-11-14T20:41:52.00Z",
+    "requiredCore": "2.479.3",
+    "sha1": "apcJk5M3yS2NOAWn+G2k4+Zu78E=",
+    "sha256": "oKXbRPLLCCqexlcsCINAUh8DP/+MNR/H66nvfwfbv40=",
+    "size": 44685,
+    "title": "Structs",
+    "url": "https://updates.jenkins.io/download/plugins/structs/362.va_b_695ef4fdf9/structs.hpi",
+    "version": "362.va_b_695ef4fdf9",
+    "wiki": "https://plugins.jenkins.io/structs"
+  },
+  "theme-manager": {
+    "dependencies": [
+      {
+        "name": "ionicons-api",
+        "optional": false,
+        "version": "94.vcc3065403257"
+      },
+      {
+        "name": "jackson3-api",
+        "optional": false,
+        "version": "3.2.4-103.vf5a_b_3f4ea_cec"
+      },
+      {
+        "name": "configuration-as-code",
+        "optional": true,
+        "version": "2147.v8a_8d38668c72"
+      },
+      {
+        "name": "variant",
+        "optional": false,
+        "version": "70.va_d9f17f859e0"
+      }
+    ],
+    "excerpt": "Provides an extension point for adding user and global themes, built-in to Jenkins.",
+    "labels": [
+      "theme",
+      "ui"
+    ],
+    "name": "theme-manager",
+    "releaseTimestamp": "2026-11-29T12:47:18.00Z",
+    "requiredCore": "2.555.3",
+    "sha1": "DUGNRdzLRoGl8U/fsa6Aw5cY3fI=",
+    "sha256": "JUed5CM0HzwTFpzotPl35XlEdE3LodPkg7cs6VQockM=",
+    "size": 33014,
+    "title": "Theme Manager",
+    "url": "https://updates.jenkins.io/download/plugins/theme-manager/369.v7cc1d6d0b_601/theme-manager.hpi",
+    "version": "369.v7cc1d6d0b_601",
+    "wiki": "https://plugins.jenkins.io/theme-manager"
+  },
+  "token-macro": {
+    "dependencies": [
+      {
+        "name": "commons-lang3-api",
+        "optional": false,
+        "version": "3.18.0-98.v3a_674c06072d"
+      },
+      {
+        "name": "commons-text-api",
+        "optional": false,
+        "version": "1.13.1-176.v74d88f22034b_"
+      },
+      {
+        "name": "json-path-api",
+        "optional": false,
+        "version": "2.9.0-148.v22a_7ffe323ce"
+      },
+      {
+        "name": "workflow-api",
+        "optional": true,
+        "version": "1373.v7b_813f10efa_b_"
+      },
+      {
+        "name": "workflow-job",
+        "optional": true,
+        "version": "1540.v295eccc9778f"
+      },
+      {
+        "name": "workflow-step-api",
+        "optional": false,
+        "version": "704.ve4f0967e98fa_"
+      },
+      {
+        "name": "structs",
+        "optional": false,
+        "version": "350.v3b_30f09f2363"
+      }
+    ],
+    "excerpt": "This plug-in adds reusable macro expansion capability for other plug-ins to use.",
+    "labels": [],
+    "name": "token-macro",
+    "releaseTimestamp": "2025-07-30T18:18:39.00Z",
+    "requiredCore": "2.492.3",
+    "sha1": "CzxyhrEgK3Mwx9NW6J5YaYt3GR0=",
+    "sha256": "75jke0Z1ceeWiSWs4cQNEQO67+Iw9dTPRCUHabe2tCs=",
+    "size": 105591,
+    "title": "Token Macro",
+    "url": "https://updates.jenkins.io/download/plugins/token-macro/477.vd4f0dc3cb_cf1/token-macro.hpi",
+    "version": "477.vd4f0dc3cb_cf1",
+    "wiki": "https://plugins.jenkins.io/token-macro"
+  },
+  "trilead-api": {
+    "compatibleSinceVersion": "2.0.0",
+    "dependencies": [
+      {
+        "name": "eddsa-api",
+        "optional": false,
+        "version": "0.3.0.1-19.vc432d923e5ee"
+      },
+      {
+        "name": "gson-api",
+        "optional": false,
+        "version": "2.13.2-173.va_a_092315913c"
+      }
+    ],
+    "excerpt": "Trilead API Plugin provides the Trilead library to any dependent plugins in an easily update-able manner.",
+    "labels": [
+      "api-plugin"
+    ],
+    "name": "trilead-api",
+    "releaseTimestamp": "2025-12-04T17:10:18.00Z",
+    "requiredCore": "2.504.1",
+    "sha1": "ZtPuU2kt1E3YqW0RZVTs2s+5TKk=",
+    "sha256": "gE0rqEHyxtXPyjVEUeR9QJxNOnG+G7p031UKvSgQ3+0=",
+    "size": 2735898,
+    "title": "Trilead API",
+    "url": "https://updates.jenkins.io/download/plugins/trilead-api/2.284.v1974ea_324382/trilead-api.hpi",
+    "version": "2.284.v1974ea_324382",
+    "wiki": "https://plugins.jenkins.io/trilead-api"
+  },
+  "variant": {
+    "dependencies": [],
+    "excerpt": "This user-invisible library plugin allows other multi-modal plugins to behave differently depending on where they run.",
+    "labels": [],
+    "name": "variant",
+    "releaseTimestamp": "2025-01-27T16:38:06.00Z",
+    "requiredCore": "2.479.1",
+    "sha1": "Bi4fV/WlPFYFgzr0gbAjIkL0OJ0=",
+    "sha256": "EuIU6mlEaaRGG1WIHstAdK5d+wR5fbwNrTkPb0vHWq8=",
+    "size": 9870,
+    "title": "Variant",
+    "url": "https://updates.jenkins.io/download/plugins/variant/70.va_d9f17f859e0/variant.hpi",
+    "version": "70.va_d9f17f859e0",
+    "wiki": "https://plugins.jenkins.io/variant"
+  },
+  "woodstox-core-api": {
+    "dependencies": [],
+    "excerpt": "This plugin provides <a href=\"https://github.com/FasterXML/woodstox\" target=\"_blank\" rel=\"noopener noreferrer nofollow\">Woodstox</a> (v7.3.0) to other plugins.",
+    "labels": [],
+    "name": "woodstox-core-api",
+    "releaseTimestamp": "2026-10-05T05:52:28.00Z",
+    "requiredCore": "2.479.1",
+    "sha1": "5OfbcCdbF/KxKDbC5aQ+OjBS/U8=",
+    "sha256": "/KDOfNGSdIM98ibNZ0bXHOQCW3hKgb1bhRJzD100qd8=",
+    "size": 1633381,
+    "title": "Woodstox Core API",
+    "url": "https://updates.jenkins.io/download/plugins/woodstox-core-api/7.3.0-16.v017f30ed004c/woodstox-core-api.hpi",
+    "version": "7.3.0-16.v017f30ed004c",
+    "wiki": "https://plugins.jenkins.io/woodstox-core-api"
+  },
+  "workflow-api": {
+    "dependencies": [
+      {
+        "name": "workflow-step-api",
+        "optional": false,
+        "version": "724.v538c2362b_dfb_"
+      },
+      {
+        "name": "scm-api",
+        "optional": false,
+        "version": "728.vc30dcf7a_0df5"
+      }
+    ],
+    "excerpt": "Plugin that defines Pipeline API.",
+    "labels": [
+      "api-plugin",
+      "misc"
+    ],
+    "name": "workflow-api",
+    "releaseTimestamp": "2026-10-22T15:32:33.00Z",
+    "requiredCore": "2.541.3",
+    "sha1": "mtsb8S8lf3LsYE8HTkMJCZ4uYOE=",
+    "sha256": "eQAcN8EX3CnNLeKxloTRnm/neqVDm2CbohEd5agd+fs=",
+    "size": 190509,
+    "title": "Pipeline: API",
+    "url": "https://updates.jenkins.io/download/plugins/workflow-api/1429.v7a_1b_efb_a_f7c5/workflow-api.hpi",
+    "version": "1429.v7a_1b_efb_a_f7c5",
+    "wiki": "https://plugins.jenkins.io/workflow-api"
+  },
+  "workflow-basic-steps": {
+    "dependencies": [
+      {
+        "name": "commons-lang3-api",
+        "optional": false,
+        "version": "3.20.0-109.ve43756e2d2b_4"
+      },
+      {
+        "name": "jakarta-mail-api",
+        "optional": false,
+        "version": "2.1.5-1"
+      },
+      {
+        "name": "workflow-api",
+        "optional": false,
+        "version": "1413.v2ff1a_5e720fa_"
+      },
+      {
+        "name": "workflow-durable-task-step",
+        "optional": false,
+        "version": "1479.v56e587f413a_7"
+      },
+      {
+        "name": "workflow-step-api",
+        "optional": false,
+        "version": "724.v538c2362b_dfb_"
+      },
+      {
+        "name": "apache-httpcomponents-client-4-api",
+        "optional": false,
+        "version": "4.5.14-269.vfa_2321039a_83"
+      },
+      {
+        "name": "mailer",
+        "optional": false,
+        "version": "534.v1b_36f5864073"
+      },
+      {
+        "name": "structs",
+        "optional": false,
+        "version": "362.va_b_695ef4fdf9"
+      }
+    ],
+    "excerpt": "Commonly used steps for Pipelines.",
+    "labels": [
+      "misc",
+      "pipeline"
+    ],
+    "name": "workflow-basic-steps",
+    "releaseTimestamp": "2026-10-26T16:43:11.00Z",
+    "requiredCore": "2.568.3",
+    "sha1": "CqElezPeUNiYNkpKXUwAaCxxAv8=",
+    "sha256": "K/Ad6Ftlnv44JWAjfjxJdgy25TkHTmrzGvzV58J4dSc=",
+    "size": 157753,
+    "title": "Pipeline: Basic Steps",
+    "url": "https://updates.jenkins.io/download/plugins/workflow-basic-steps/1129.v60e3c7e6654d/workflow-basic-steps.hpi",
+    "version": "1129.v60e3c7e6654d",
+    "wiki": "https://plugins.jenkins.io/workflow-basic-steps"
+  },
+  "workflow-cps": {
+    "compatibleSinceVersion": "2.18",
+    "dependencies": [
+      {
+        "name": "ionicons-api",
+        "optional": false,
+        "version": "94.vcc3065403257"
+      },
+      {
+        "name": "workflow-api",
+        "optional": false,
+        "version": "1413.v2ff1a_5e720fa_"
+      },
+      {
+        "name": "workflow-scm-step",
+        "optional": false,
+        "version": "487.v41313a_96b_65d"
+      },
+      {
+        "name": "workflow-step-api",
+        "optional": false,
+        "version": "724.v538c2362b_dfb_"
+      },
+      {
+        "name": "workflow-support",
+        "optional": false,
+        "version": "1015.v785e5a_b_b_8b_22"
+      },
+      {
+        "name": "scm-api",
+        "optional": false,
+        "version": "728.vc30dcf7a_0df5"
+      },
+      {
+        "name": "script-security",
+        "optional": false,
+        "version": "1436.v1082791135e4"
+      },
+      {
+        "name": "structs",
+        "optional": false,
+        "version": "362.va_b_695ef4fdf9"
+      },
+      {
+        "name": "support-core",
+        "optional": true,
+        "version": "1865.v45d40b_778b_cb_"
+      }
+    ],
+    "excerpt": "Pipeline execution engine based on continuation passing style transformation of Groovy scripts.",
+    "labels": [
+      "misc",
+      "pipeline"
+    ],
+    "name": "workflow-cps",
+    "releaseTimestamp": "2026-11-17T20:13:09.00Z",
+    "requiredCore": "2.568.1",
+    "sha1": "uW5L7GmCI51auUijcaHsNiT32gA=",
+    "sha256": "hErA4DVvSPMWesDdCNW+f95r6fFJACfYz+Z1V8de9mE=",
+    "size": 845538,
+    "title": "Pipeline: Groovy",
+    "url": "https://updates.jenkins.io/download/plugins/workflow-cps/4403.4405.va_b_cdb_b_d0b_89f/workflow-cps.hpi",
+    "version": "4403.4405.va_b_cdb_b_d0b_89f",
+    "wiki": "https://plugins.jenkins.io/workflow-cps"
+  },
+  "workflow-durable-task-step": {
+    "compatibleSinceVersion": "2.40",
+    "dependencies": [
+      {
+        "name": "workflow-api",
+        "optional": false,
+        "version": "1363.v03f731255494"
+      },
+      {
+        "name": "workflow-step-api",
+        "optional": false,
+        "version": "686.v603d058a_e148"
+      },
+      {
+        "name": "workflow-support",
+        "optional": false,
+        "version": "944.v5a_859593b_98a_"
+      },
+      {
+        "name": "durable-task",
+        "optional": false,
+        "version": "581.v299a_5609d767"
+      },
+      {
+        "name": "scm-api",
+        "optional": false,
+        "version": "703.v72ff4b_259600"
+      },
+      {
+        "name": "script-security",
+        "optional": false,
+        "version": "1369.v9b_98a_4e95b_2d"
+      },
+      {
+        "name": "structs",
+        "optional": false,
+        "version": "338.v848422169819"
+      }
+    ],
+    "excerpt": "Pipeline steps locking agents and workspaces, and running external processes that may survive a Jenkins restart or agent reconnection.",
+    "labels": [
+      "misc",
+      "pipeline"
+    ],
+    "name": "workflow-durable-task-step",
+    "releaseTimestamp": "2026-05-12T16:21:28.00Z",
+    "requiredCore": "2.479.3",
+    "sha1": "x7NHRypdOEebYQEHMZLQ7st+epc=",
+    "sha256": "oPDxRkzjWS920PAHnOn8LUJyWU+ZW/PRp+3kzVAxRS4=",
+    "size": 146195,
+    "title": "Pipeline: Nodes and Processes",
+    "url": "https://updates.jenkins.io/download/plugins/workflow-durable-task-step/1479.v56e587f413a_7/workflow-durable-task-step.hpi",
+    "version": "1479.v56e587f413a_7",
+    "wiki": "https://plugins.jenkins.io/workflow-durable-task-step"
+  },
+  "workflow-job": {
+    "compatibleSinceVersion": "2.26",
+    "dependencies": [
+      {
+        "name": "ionicons-api",
+        "optional": false,
+        "version": "94.vcc3065403257"
+      },
+      {
+        "name": "workflow-api",
+        "optional": false,
+        "version": "1413.v2ff1a_5e720fa_"
+      },
+      {
+        "name": "workflow-step-api",
+        "optional": false,
+        "version": "724.v538c2362b_dfb_"
+      },
+      {
+        "name": "workflow-support",
+        "optional": false,
+        "version": "1015.v785e5a_b_b_8b_22"
+      }
+    ],
+    "excerpt": "Defines a new job type for pipelines and provides their generic user interface.",
+    "labels": [
+      "misc",
+      "pipeline"
+    ],
+    "name": "workflow-job",
+    "releaseTimestamp": "2026-11-08T22:11:39.00Z",
+    "requiredCore": "2.568.1",
+    "sha1": "XhwgPT/8oQC6Iwxw0W57/b8ypvE=",
+    "sha256": "f7274giNgPsf14BzMheeh5ocToX/CKfnuUW6nURw+7A=",
+    "size": 138581,
+    "title": "Pipeline: Job",
+    "url": "https://updates.jenkins.io/download/plugins/workflow-job/1624.ve973eb_34e031/workflow-job.hpi",
+    "version": "1624.ve973eb_34e031",
+    "wiki": "https://plugins.jenkins.io/workflow-job"
+  },
+  "workflow-multibranch": {
+    "dependencies": [
+      {
+        "name": "ionicons-api",
+        "optional": false,
+        "version": "94.vcc3065403257"
+      },
+      {
+        "name": "workflow-api",
+        "optional": false,
+        "version": "1413.v2ff1a_5e720fa_"
+      },
+      {
+        "name": "workflow-cps",
+        "optional": false,
+        "version": "4362.v9b_991749898e"
+      },
+      {
+        "name": "workflow-job",
+        "optional": false,
+        "version": "1571.1580.v18e46842c125"
+      },
+      {
+        "name": "workflow-scm-step",
+        "optional": false,
+        "version": "466.va_d69e602552b_"
+      },
+      {
+        "name": "workflow-step-api",
+        "optional": false,
+        "version": "724.v538c2362b_dfb_"
+      },
+      {
+        "name": "workflow-support",
+        "optional": false,
+        "version": "1015.v785e5a_b_b_8b_22"
+      },
+      {
+        "name": "branch-api",
+        "optional": false,
+        "version": "2.1280.v0d4e5b_b_460ef"
+      },
+      {
+        "name": "cloudbees-folder",
+        "optional": false,
+        "version": "6.1106.v3a_d9a_6d2465e"
+      },
+      {
+        "name": "scm-api",
+        "optional": false,
+        "version": "728.vc30dcf7a_0df5"
+      },
+      {
+        "name": "script-security",
+        "optional": false,
+        "version": "1412.v7737b_3405f86"
+      }
+    ],
+    "excerpt": "Enhances Pipeline plugin to handle branches better by automatically grouping builds from different branches.",
+    "labels": [
+      "misc",
+      "pipeline",
+      "scm-related"
+    ],
+    "name": "workflow-multibranch",
+    "releaseTimestamp": "2026-09-08T13:02:57.00Z",
+    "requiredCore": "2.555.3",
+    "sha1": "kVax8LEOBPe1TD/y4vUpzcyfZqc=",
+    "sha256": "ryav2Ttdcw0gPY9Y0eEEcSrRp93PaDeIbTJyscAFfkY=",
+    "size": 88863,
+    "title": "Pipeline: Multibranch",
+    "url": "https://updates.jenkins.io/download/plugins/workflow-multibranch/842.v3a_b_59b_57b_e6e/workflow-multibranch.hpi",
+    "version": "842.v3a_b_59b_57b_e6e",
+    "wiki": "https://plugins.jenkins.io/workflow-multibranch"
+  },
+  "workflow-scm-step": {
+    "dependencies": [
+      {
+        "name": "workflow-step-api",
+        "optional": false,
+        "version": "710.v3e456cc85233"
+      },
+      {
+        "name": "scm-api",
+        "optional": false,
+        "version": "712.v8846fdd68c88"
+      }
+    ],
+    "excerpt": "Adds a Pipeline step to check out or update working sources from various SCMs (version control).",
+    "labels": [
+      "misc",
+      "scm",
+      "scm-related"
+    ],
+    "name": "workflow-scm-step",
+    "releaseTimestamp": "2026-09-03T16:12:38.00Z",
+    "requiredCore": "2.504.3",
+    "sha1": "Kt3srS1TG8xFwZ5I+2Ee7csmD/Q=",
+    "sha256": "Uy/CR8uoOEXfPH/Mqr/Dyx9jdymxRSEXKLy5dKOmdVI=",
+    "size": 21275,
+    "title": "Pipeline: SCM Step",
+    "url": "https://updates.jenkins.io/download/plugins/workflow-scm-step/487.v41313a_96b_65d/workflow-scm-step.hpi",
+    "version": "487.v41313a_96b_65d",
+    "wiki": "https://plugins.jenkins.io/workflow-scm-step"
+  },
+  "workflow-step-api": {
+    "dependencies": [
+      {
+        "name": "structs",
+        "optional": false,
+        "version": "338.v848422169819"
+      }
+    ],
+    "excerpt": "API for asynchronous build step primitive.",
+    "labels": [
+      "api-plugin",
+      "misc"
+    ],
+    "name": "workflow-step-api",
+    "releaseTimestamp": "2026-12-03T21:55:08.00Z",
+    "requiredCore": "2.479.3",
+    "sha1": "Gfw1/WpOtMPzlqY3IXxwGbwX8JM=",
+    "sha256": "9vBdZW/Ij7+JvvIKD8mB2m9cveLEhruFibsslRynj98=",
+    "size": 87135,
+    "title": "Pipeline: Step API",
+    "url": "https://updates.jenkins.io/download/plugins/workflow-step-api/730.vdc9cb_b_1ea_43a_/workflow-step-api.hpi",
+    "version": "730.vdc9cb_b_1ea_43a_",
+    "wiki": "https://plugins.jenkins.io/workflow-step-api"
+  },
+  "workflow-support": {
+    "compatibleSinceVersion": "3.0",
+    "dependencies": [
+      {
+        "name": "caffeine-api",
+        "optional": false,
+        "version": "3.2.3-194.v31a_b_f7a_b_5a_81"
+      },
+      {
+        "name": "workflow-api",
+        "optional": false,
+        "version": "1413.v2ff1a_5e720fa_"
+      },
+      {
+        "name": "workflow-step-api",
+        "optional": false,
+        "version": "724.v538c2362b_dfb_"
+      },
+      {
+        "name": "scm-api",
+        "optional": false,
+        "version": "728.vc30dcf7a_0df5"
+      },
+      {
+        "name": "script-security",
+        "optional": false,
+        "version": "1402.1405.vc96e74964250"
+      }
+    ],
+    "excerpt": "Common utility implementations to build Pipeline Plugin",
+    "labels": [
+      "api-plugin",
+      "misc"
+    ],
+    "name": "workflow-support",
+    "releaseTimestamp": "2026-11-12T19:25:35.00Z",
+    "requiredCore": "2.568.3",
+    "sha1": "cTXS9rl5CMF4IZMkrZVB3Y6OMkk=",
+    "sha256": "nihPPMHpeoOZan2xwmQARFgbolQq4UU/SlvPvXuUCjc=",
+    "size": 416931,
+    "title": "Pipeline: Supporting APIs",
+    "url": "https://updates.jenkins.io/download/plugins/workflow-support/1035.v6a_23b_e298a_5d/workflow-support.hpi",
+    "version": "1035.v6a_23b_e298a_5d",
+    "wiki": "https://plugins.jenkins.io/workflow-support"
+  }
+}

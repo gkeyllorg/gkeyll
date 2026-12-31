@@ -12,8 +12,9 @@ typedef struct gkyl_translate_dim gkyl_translate_dim;
  * donor field to those of a target field with a different
  * dimensionality by projecting onto the basis of the target field.
  *
- * For now this is meant for projecting:
- *   - 1x: x -> x,y
+ * This is meant for projecting:
+ *   - 1x:
+ *       x -> x,y
  *   - 2x:
  *       x,y -> x
  *       x,y -> y
@@ -22,9 +23,12 @@ typedef struct gkyl_translate_dim gkyl_translate_dim;
  *       x,y,z -> y,z
  *       x,y,z -> x,z
  *       x,y,z -> x,y
- *   - 1x2v z,vpar,mu -> 2x2v x,z,vpar,mu
- *   - 1x2v z,vpar,mu -> 3x2v x,y,z,vpar,mu
- *   - 2x2v x,z,vpar,mu -> 3x2v x,y,z,vpar,mu
+ *   - 1x2v:
+ *       z,vpar,mu -> 2x2v x,z,vpar,mu
+ *   - 1x2v:
+ *       z,vpar,mu -> 3x2v x,y,z,vpar,mu
+ *   - 2x2v:
+ *       x,z,vpar,mu -> 3x2v x,y,z,vpar,mu
  * In downprojecting cases one must choose which dimension to remove
  * via the 'dir' argument, in which case the (logical) variable in
  * that direction is evaluated at -1,0 or 1 within a cell depending
@@ -39,10 +43,10 @@ typedef struct gkyl_translate_dim gkyl_translate_dim;
  *             cdim_tar < cdim_do (lower boundary, center, or upper boundary).
  * @param use_gpu Whether to run it on the GPU or not.
  */
-struct gkyl_translate_dim*
-gkyl_translate_dim_new(int cdim_do, struct gkyl_basis basis_do,
-  int cdim_tar, struct gkyl_basis basis_tar, int dir,
-  enum gkyl_edge_loc edge, bool use_gpu);
+struct gkyl_translate_dim *gkyl_translate_dim_new(
+  int cdim_do, struct gkyl_basis basis_do, int cdim_tar, struct gkyl_basis basis_tar, int dir,
+  enum gkyl_edge_loc edge, bool use_gpu
+);
 
 /**
  * Run the updater that translates the DG coefficients of a donor
@@ -55,16 +59,14 @@ gkyl_translate_dim_new(int cdim_do, struct gkyl_basis basis_do,
  * @param ncomp Number of scalar fields in fdo/ftar.
  * @param ftar target field.
  */
-void
-gkyl_translate_dim_advance(gkyl_translate_dim* up,
-  const struct gkyl_range *rng_do, const struct gkyl_range *rng_tar,
-  const struct gkyl_array *GKYL_RESTRICT fdo, int ncomp,
-  struct gkyl_array *GKYL_RESTRICT ftar);
+void gkyl_translate_dim_advance(
+  gkyl_translate_dim *up, const struct gkyl_range *rng_do, const struct gkyl_range *rng_tar,
+  const struct gkyl_array *GKYL_RESTRICT fdo, int ncomp, struct gkyl_array *GKYL_RESTRICT ftar
+);
 
 /**
  * Release the memory associated with the translate_dim updater. 
  *
  * @param up translate_dim updater.
  */
-void
-gkyl_translate_dim_release(gkyl_translate_dim* up);
+void gkyl_translate_dim_release(gkyl_translate_dim *up);

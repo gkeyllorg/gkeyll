@@ -24,6 +24,7 @@ struct mpi_comm {
   struct gkyl_comm_priv priv_comm; // base communicator
 
   MPI_Comm mcomm; // MPI communicator to use
+  int tag_ub; // Cached MPI tag upper bound for multiblock transfers.
   bool is_mcomm_allocated; // Is the mcomm allocated?
   struct gkyl_rect_decomp *decomp; // pre-computed decomposition
   long local_range_offset; // offset of the local region
@@ -44,8 +45,10 @@ struct mpi_comm {
   struct comm_buff_stat send[MAX_RECV_NEIGH]; // info for send data
 
   // buffers for for allgather
-  struct comm_buff_stat allgather_buff_local; 
-  struct comm_buff_stat allgather_buff_global; 
+  struct comm_buff_stat allgather_buff_local;
+  struct comm_buff_stat allgather_buff_global;
+  // Bytes each rank contributes to an allgather and where they land in the
+  // gathered buffer (the decomposition need not split the cells evenly).
+  int *allgather_counts;
+  int *allgather_displs;
 };
-
-
