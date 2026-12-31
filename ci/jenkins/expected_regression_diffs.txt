@@ -38,3 +38,60 @@ gyrokinetic/creg/rt_gk_tcv_iwl_adapt_source_num_3x2v_p1
 gyrokinetic/creg/rt_gk_d3d_iwl_2x2v_p1
 gyrokinetic/creg/rt_gk_ltx_iwl_2x2v_p1
 gyrokinetic/creg/rt_gk_tcv_iwl_adapt_source_2x2v_p1
+
+# Wave propagation, 2D and 3D: the sweeps of a step now run as a palindrome (x y y x), and a step
+# is twice the time step of a sweep. Tests in 1D are unchanged.
+moments/creg/rt_10m_burch  # palindromic sweep order
+moments/creg/rt_10m_checkerboard  # palindromic sweep order
+moments/creg/rt_10m_gem  # palindromic sweep order
+moments/creg/rt_10m_gem_grad_closure  # palindromic sweep order
+moments/creg/rt_10m_lhdi  # palindromic sweep order
+moments/creg/rt_10m_lhdi_grad_closure  # palindromic sweep order
+moments/creg/rt_5m_burch  # palindromic sweep order
+moments/creg/rt_5m_gem  # palindromic sweep order
+moments/creg/rt_5m_rt  # palindromic sweep order
+moments/creg/rt_euler_cart_axi_sodshock  # palindromic sweep order
+moments/creg/rt_euler_kh_2d  # palindromic sweep order
+moments/creg/rt_euler_reflect_2d  # palindromic sweep order
+moments/creg/rt_euler_riem_2d_hll  # palindromic sweep order
+moments/creg/rt_euler_riem_2d_hllc  # palindromic sweep order
+moments/creg/rt_euler_riem_2d_lax  # palindromic sweep order
+moments/creg/rt_euler_riem_2d_roe  # palindromic sweep order
+moments/creg/rt_euler_riem_3d  # palindromic sweep order
+moments/creg/rt_euler_rt  # palindromic sweep order
+moments/creg/rt_euler_wave_2d_wv  # palindromic sweep order
+moments/creg/rt_iso_euler_mixture_shock_bubble  # palindromic sweep order
+moments/creg/rt_iso_gem  # palindromic sweep order
+moments/creg/rt_maxwell_expanding_2d  # palindromic sweep order
+moments/creg/rt_maxwell_plane_wave_2d  # palindromic sweep order
+moments/creg/rt_maxwell_reflect_2d  # palindromic sweep order
+moments/creg/rt_maxwell_wg_2d  # palindromic sweep order
+
+# The same, on mapped grids, where the update is now conservative as well.
+moments/creg/rt_10m_expanding_axi_sodshock  # conservative mapped-grid update, palindromic sweep order
+moments/creg/rt_5m_expanding_axi_sodshock  # conservative mapped-grid update, palindromic sweep order
+moments/creg/rt_euler_axi_sodshock  # conservative mapped-grid update, palindromic sweep order
+moments/creg/rt_euler_axi_vac_riem  # conservative mapped-grid update, palindromic sweep order
+moments/creg/rt_euler_bump_in_channel  # conservative mapped-grid update, palindromic sweep order
+moments/creg/rt_euler_superwedge  # conservative mapped-grid update, palindromic sweep order
+moments/creg/rt_euler_wedge_sodshock  # conservative mapped-grid update, palindromic sweep order
+moments/creg/rt_maxwell_annular_wg  # conservative mapped-grid update, palindromic sweep order
+moments/creg/rt_maxwell_annulus  # conservative mapped-grid update, palindromic sweep order
+moments/creg/rt_maxwell_axi_wg  # conservative mapped-grid update, palindromic sweep order
+
+# The same, with the fixes of embedded boundaries.
+moments/creg/rt_euler_embedded_surface  # embedded-boundary fixes, palindromic sweep order
+moments/creg/rt_euler_embedded_surface_mapc2p  # embedded-boundary fixes, palindromic sweep order
+
+# The same, for the general relativistic Maxwell equations in 2D (the count of sweeps that the
+# reinitialization of the spacetime goes by differs too).
+moments/creg/rt_gr_bz_monopole_fast  # palindromic sweep order
+moments/creg/rt_gr_bz_monopole_fast_tetrad  # palindromic sweep order
+moments/creg/rt_gr_bz_monopole_slow  # palindromic sweep order
+moments/creg/rt_gr_bz_monopole_slow_tetrad  # palindromic sweep order
+moments/creg/rt_gr_wald_magnetosphere_spinning  # palindromic sweep order
+moments/creg/rt_gr_wald_magnetosphere_spinning_neutronstar  # palindromic sweep order
+moments/creg/rt_gr_wald_magnetosphere_spinning_tetrad  # palindromic sweep order
+moments/creg/rt_gr_wald_magnetosphere_static  # palindromic sweep order
+moments/creg/rt_gr_wald_magnetosphere_static_neutronstar  # palindromic sweep order
+moments/creg/rt_gr_wald_magnetosphere_static_tetrad  # palindromic sweep order

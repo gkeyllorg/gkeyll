@@ -130,6 +130,10 @@ moment_field_init(
 
     // set current solution so ICs and IO work properly
     fld->fcurr = fld->f0;
+    fld->f_host = fld->f0;
+    if (app->use_gpu) {
+      fld->f_host = mkarr(false, 8, app->local_ext.volume);
+    }
   }
 
   // determine which directions are not periodic
@@ -468,6 +472,9 @@ moment_field_release(const gkyl_moment_app *app, const struct moment_field *fld)
     gkyl_array_release(fld->f1);
     gkyl_array_release(fld->fnew);
     gkyl_array_release(fld->cflrate);
+    if (app->use_gpu) {
+      gkyl_array_release(fld->f_host);
+    }
   }
 
   gkyl_array_release(fld->ext_em);

@@ -281,6 +281,10 @@ moment_species_init(
 
     // set current solution so ICs and IO work properly
     sp->fcurr = sp->f0;
+    sp->f_host = sp->f0;
+    if (app->use_gpu) {
+      sp->f_host = mkarr(false, meqn, app->local_ext.volume);
+    }
   }
 
   // determine which directions are not periodic
@@ -637,6 +641,9 @@ moment_species_release(const gkyl_moment_app *app, const struct moment_species *
     gkyl_array_release(sp->fnew);
     gkyl_array_release(sp->cflrate);
     gkyl_array_release(sp->alpha);
+    if (app->use_gpu) {
+      gkyl_array_release(sp->f_host);
+    }
   }
 
   gkyl_array_release(sp->app_accel);
