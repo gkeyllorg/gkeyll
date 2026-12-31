@@ -1,0 +1,187 @@
+#pragma once
+
+#include <gkyl_array.h>
+#include <gkyl_gyrokinetic.h>
+
+/**
+ * @file gkyl_gk_field_priv.h
+ * @brief Private header for gyrokinetic field solver functions.
+ *
+ * This header contains forward declarations for internal field-related
+ * functions used by the gyrokinetic application. These functions handle
+ * FEM projections, field solves, boundary conditions, energy diagnostics,
+ * FLR corrections and polarization potentials.
+ */
+
+/** FEM Initialization Functions **/
+
+// Check projection support after selecting the parallel field boundary conditions.
+void gk_field_ts_fem_perpproj_check_input(
+  const gkyl_gyrokinetic_app *app, const struct gk_field *field
+);
+
+// Initialize the optional perpendicular FEM projection of the shifted potential boundary field.
+void gk_field_ts_fem_perpproj_new(const gkyl_gyrokinetic_app *app, struct gk_field *field);
+
+// Project and replace only the lower global potential ghost slab; disabled is a no-op.
+void gk_field_ts_fem_perpproj_advance(
+  const gkyl_gyrokinetic_app *app, struct gk_field *field, struct gkyl_array *potential
+);
+
+// Release the optional boundary projection resources.
+void gk_field_ts_fem_perpproj_release(struct gk_field *field);
+
+/**
+ * Initialize the FEM object for the Boltzmann field solver.
+ * Sets up the finite element machinery needed for Boltzmann electron response.
+ *
+ * @param app Gyrokinetic application object.
+ * @param gkf Field object to initialize.
+ */
+void gk_field_fem_new_boltzmann(struct gkyl_gyrokinetic_app *app, struct gk_field *gkf);
+
+/**
+ * Get the Boltzmann reference density and potential, stored as two blocks of
+ * configuration-space modal coefficients in the local lower parallel ghost slab.
+ *
+ * @param field Initialized Boltzmann field object (not NULL).
+ * @return Read-only array owned by the field and valid until its release.
+ */
+const struct gkyl_array *gk_field_boltzmann_nphi_ref(const struct gk_field *field);
+
+/**
+ * Initialize the FEM object for 1D (1x) field solves.
+ * Used for simulations with one configuration space dimension.
+ *
+ * @param app Gyrokinetic application object.
+ * @param gkf Field object to initialize.
+ */
+void gk_field_fem_new_1x(struct gkyl_gyrokinetic_app *app, struct gk_field *gkf);
+
+/**
+ * Initialize the FEM object for 2D or 3D (2x/3x) field solves.
+ * Used for simulations with two or three configuration space dimensions.
+ *
+ * @param app Gyrokinetic application object.
+ * @param gkf Field object to initialize.
+ */
+void gk_field_fem_new_2x3x(struct gkyl_gyrokinetic_app *app, struct gk_field *gkf);
+
+/** FEM Projection Functions **/
+
+/**
+ * Create the projection onto the continuous parallel (z) FEM basis, field->fem_parproj,
+ * optionally weighted. With a weight it solves the 1x field equation.
+ *
+ * @param app Gyrokinetic application object.
+ * @param gkf Field object.
+ * @param weight Weight of the projection (NULL for none), defined on the local range.
+ */
+void gk_field_fem_parproj_new(
+  struct gkyl_gyrokinetic_app *app, struct gk_field *gkf, const struct gkyl_array *weight
+);
+
+/**
+ * Project a DG field onto the parallel FEM basis to enforce continuity
+ * along the parallel (z) direction. This is essential for field solves
+ * that require C0 continuity in the parallel direction.
+ *
+ * @param app Gyrokinetic application object.
+ * @param field Field object containing solver state.
+ * @param arr_dg Input DG array to be projected.
+ * @param arr_fem Output FEM array (projected result with parallel continuity).
+ */
+void gk_field_fem_projection_par(
+  gkyl_gyrokinetic_app *app, struct gk_field *field, struct gkyl_array *arr_dg,
+  struct gkyl_array *arr_fem
+);
+
+/** Charge Density Accumulation Functions **/
+
+/**
+ * Accumulate charge density for a full Poisson solve.
+ * Computes the charge density from all kinetic species for use
+ * in solving the gyrokinetic Poisson equation.
+ *
+ * @param app Gyrokinetic application object.
+ * @param field Field object for storing charge density.
+ * @param gks Species object providing density moments.
+ */
+void gk_field_accumulate_rho_c_poisson(
+  gkyl_gyrokinetic_app *app, struct gk_field *field, struct gk_species *gks
+);
+
+/**
+ * No-op function for parallel boundary conditions (disabled variant).
+ * Used when parallel BCs are not needed or handled elsewhere.
+ *
+ * @param app Gyrokinetic application object.
+ * @param field Field object.
+ * @param finout Array (unchanged).
+ */
+void gk_field_enforce_parallel_bc_disabled(
+  const gkyl_gyrokinetic_app *app, struct gk_field *field, struct gkyl_array *finout
+);
+
+/** Adiabatic Species Functions **/
+
+/**
+ * Set up the response of the adiabatic species: allocate their background charge density and
+ * K, and select the methods for the dimensionality (a weight in the 1x parallel projection, or
+ * a flux-surface average and the Woodbury solver in 2x/3x). Call after the field solver is
+ * initialized. K and the dimension-specific objects are computed by gk_field_adiabatic_init
+ * once the initial conditions are applied.
+ *
+ * @param app Gyrokinetic application object.
+ * @param gkf Field object.
+ */
+void gk_field_adiabatic_new(struct gkyl_gyrokinetic_app *app, struct gk_field *gkf);
+
+/**
+ * Release the resources of the adiabatic species response.
+ *
+ * @param app Gyrokinetic application object.
+ * @param gkf Field object.
+ */
+void gk_field_adiabatic_release(const struct gkyl_gyrokinetic_app *app, struct gk_field *gkf);
+
+/** Finite Larmor Radius (FLR) Correction Functions **/
+
+/**
+ * Initialize FLR correction objects for the field solver.
+ * Sets up machinery for gyroaveraging and FLR effects in the potential.
+ *
+ * @param app Gyrokinetic application object.
+ * @param gkf Field object to initialize FLR corrections for.
+ */
+void gk_field_flr_new(struct gkyl_gyrokinetic_app *app, struct gk_field *gkf);
+
+/**
+ * Release FLR correction resources.
+ *
+ * @param app Gyrokinetic application object.
+ * @param gkf Field object whose FLR resources are to be released.
+ */
+void gk_field_flr_release(const struct gkyl_gyrokinetic_app *app, struct gk_field *gkf);
+
+/**
+ * Apply FLR inversion to obtain the gyroaveraged potential.
+ * Solves the FLR equation to compute the potential seen by particles.
+ *
+ * @param app Gyrokinetic application object.
+ * @param field Field object containing solver state.
+ * @param phi Electrostatic potential array (input/output).
+ */
+void gk_field_invert_flr(gkyl_gyrokinetic_app *app, struct gk_field *field, struct gkyl_array *phi);
+
+/**
+ * No-op function for FLR inversion (when FLR corrections are disabled).
+ * Used when long-wavelength approximation is valid and FLR effects are negligible.
+ *
+ * @param app Gyrokinetic application object.
+ * @param field Field object.
+ * @param phi Electrostatic potential array (unchanged).
+ */
+void gk_field_invert_flr_none(
+  gkyl_gyrokinetic_app *app, struct gk_field *field, struct gkyl_array *phi
+);

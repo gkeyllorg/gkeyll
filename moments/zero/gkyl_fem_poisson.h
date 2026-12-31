@@ -29,17 +29,27 @@ typedef struct gkyl_fem_poisson gkyl_fem_poisson;
  * @param grid Grid object
  * @param basis Basis functions of the DG field.
  * @param bcs Boundary conditions.
- * @param bias List of points (1D), lines (2D), planes (3D) to bias.
+ * @param bias_plane_list List of points (1D), lines (2D), planes (3D) to bias.
  * @param epsilon_var Permittivity tensor. Defined over the extended range.
  * @param kSq Squared wave number (factor multiplying phi in Helmholtz eq).
  * @param is_epsilon_const =true if permittivity is constant in space.
  * @param use_gpu boolean indicating whether to use the GPU.
  * @return New updater pointer.
  */
-struct gkyl_fem_poisson* gkyl_fem_poisson_new(
-  const struct gkyl_range *solve_range, const struct gkyl_rect_grid *grid, const struct gkyl_basis basis,
-  struct gkyl_poisson_bc *bcs, struct gkyl_poisson_bias_plane_list* bias_plane_list, struct gkyl_array *epsilon_var,
-  struct gkyl_array *kSq, bool is_epsilon_const, bool use_gpu);
+struct gkyl_fem_poisson *gkyl_fem_poisson_new(
+  const struct gkyl_range *solve_range, const struct gkyl_rect_grid *grid,
+  const struct gkyl_basis basis, struct gkyl_poisson_bc *bcs,
+  struct gkyl_poisson_bias_plane_list *bias_plane_list, struct gkyl_array *epsilon_var,
+  struct gkyl_array *kSq, bool is_epsilon_const, bool use_gpu
+);
+
+/**
+ * Use SuperLU-managed memory for CPU factorization. Call before the first solve.
+ * This setting has no effect on GPU solves.
+ *
+ * @param up FEM Poisson updater to configure.
+ */
+void gkyl_fem_poisson_set_use_superlu_system_memory(gkyl_fem_poisson *up);
 
 /**
  * Assign the right-side vector with the discontinuous (DG) source field.
@@ -49,14 +59,16 @@ struct gkyl_fem_poisson* gkyl_fem_poisson_new(
  * @param phibc Spatially varying BC as a DG (volume) field, defined in the whole
                 domain but really only applicable to and used in the skin cell.
  */
-void gkyl_fem_poisson_set_rhs(gkyl_fem_poisson* up, struct gkyl_array *rhsin, const struct gkyl_array *phibc);
+void gkyl_fem_poisson_set_rhs(
+  gkyl_fem_poisson *up, struct gkyl_array *rhsin, const struct gkyl_array *phibc
+);
 
 /**
  * Solve the linear problem.
  *
  * @param up FEM project updater to run.
  */
-void gkyl_fem_poisson_solve(gkyl_fem_poisson* up, struct gkyl_array *phiout);
+void gkyl_fem_poisson_solve(gkyl_fem_poisson *up, struct gkyl_array *phiout);
 
 /**
  * Delete updater.

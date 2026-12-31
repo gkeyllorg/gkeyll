@@ -14,6 +14,8 @@ struct gkyl_comm_conn {
   int block_id; // send/recv block ID
   int rank; // send/recv range ID in block
   struct gkyl_range range; // send/recv range
+  int src_dir; // Local face direction, for either a send or a receive record.
+  int tar_dir; // Connected face direction in the other block.
   enum gkyl_oriented_edge src_edge;
   enum gkyl_oriented_edge tar_edge;
 };
@@ -22,7 +24,7 @@ struct gkyl_comm_conn {
 struct gkyl_multib_comm_conn {
   int num_comm_conn; // number of send/recv
   struct gkyl_comm_conn *comm_conn; // communication connections (size num_comm_conn)
-  struct gkyl_ref_count ref_count;  
+  struct gkyl_ref_count ref_count;
 };
 
 /**
@@ -33,38 +35,43 @@ struct gkyl_multib_comm_conn {
  * @param comm_conn List of individual communication connections
  * @return New communication connection object
  */
-struct gkyl_multib_comm_conn *gkyl_multib_comm_conn_new(int num,
-  const struct gkyl_comm_conn *comm_conn);
+struct gkyl_multib_comm_conn *gkyl_multib_comm_conn_new(
+  int num, const struct gkyl_comm_conn *comm_conn
+);
 
 /**
  * Construct the send communication connections for a rank from its
  * local block rank and topology connection.
  *
- * @param block_id ID of block
- * @param block_rank Local rank in block
- * @param block_conn Topological connections for block
- * @param nghost Number of ghost cells in direction d is nghost[d]
+ * Same-side transfers preserve distance from the face for every normal ghost layer.
+ *
+ * @param block_id ID of block.
+ * @param block_rank Local rank in block.
+ * @param nghost Number of ghost cells in each direction.
+ * @param block_conn Topological connections for block.
  * @param decomp List of decomposition objects for each block
  * @return New communication connection object for sends
  */
 struct gkyl_multib_comm_conn *gkyl_multib_comm_conn_new_send(
-  int block_id, int block_rank, const int *nghost,
-  const struct gkyl_block_connections *block_conn, struct gkyl_rect_decomp **decomp);
+  int block_id, int block_rank, const int *nghost, const struct gkyl_block_connections *block_conn,
+  struct gkyl_rect_decomp **decomp
+);
 
 /**
  * Construct the received communication connections for a rank from
  * its local block rank and topology connection.
  *
- * @param block_id ID of block
- * @param block_rank Local rank in block
- * @param block_conn Topological connections for block
- * @param nghost Number of ghost cells in direction d is nghost[d]
+ * @param block_id ID of block.
+ * @param block_rank Local rank in block.
+ * @param nghost Number of ghost cells in each direction.
+ * @param block_conn Topological connections for block.
  * @param decomp List of decomposition objects for each block
  * @return New communication connection object receives
  */
 struct gkyl_multib_comm_conn *gkyl_multib_comm_conn_new_recv(
-  int block_id, int block_rank, const int *nghost,
-  const struct gkyl_block_connections *block_conn, struct gkyl_rect_decomp **decomp);
+  int block_id, int block_rank, const int *nghost, const struct gkyl_block_connections *block_conn,
+  struct gkyl_rect_decomp **decomp
+);
 
 /**
  * Construct the send communication connections for a rank from its
@@ -79,9 +86,9 @@ struct gkyl_multib_comm_conn *gkyl_multib_comm_conn_new_recv(
  * @return New communication connection object for sends
  */
 struct gkyl_multib_comm_conn *gkyl_multib_comm_conn_new_send_from_connections(
-  int block_id, int block_rank, const int *nghost,
-  int nconnected, int* block_list, int dir,
-  struct gkyl_rect_decomp **decomp);
+  int block_id, int block_rank, const int *nghost, int nconnected, int *block_list, int dir,
+  struct gkyl_rect_decomp **decomp
+);
 
 /**
  * Construct the recv communication connections for a rank from its
@@ -96,9 +103,9 @@ struct gkyl_multib_comm_conn *gkyl_multib_comm_conn_new_send_from_connections(
  * @return New communication connection object for sends
  */
 struct gkyl_multib_comm_conn *gkyl_multib_comm_conn_new_recv_from_connections(
-  int block_id, int block_rank, const int *nghost,
-  int nconnected, int* block_list, int dir,
-  struct gkyl_rect_decomp **decomp);
+  int block_id, int block_rank, const int *nghost, int nconnected, int *block_list, int dir,
+  struct gkyl_rect_decomp **decomp
+);
 
 /**
  * Transfer data from 'ain' and to 'aout' according to connections in
@@ -112,10 +119,11 @@ struct gkyl_multib_comm_conn *gkyl_multib_comm_conn_new_recv_from_connections(
  * @param arr_send Array to send from (for each local block). 
  * @param arr_recv Array to receive into (for each local block).
  */
-int gkyl_multib_comm_conn_array_transfer(struct gkyl_comm *comm,
-  int num_blocks_local, const int *local_blocks,
+int gkyl_multib_comm_conn_array_transfer(
+  struct gkyl_comm *comm, int num_blocks_local, const int *local_blocks,
   struct gkyl_multib_comm_conn **mbcc_send, struct gkyl_multib_comm_conn **mbcc_recv,
-  struct gkyl_array **arr_send, struct gkyl_array **arr_recv);
+  struct gkyl_array **arr_send, struct gkyl_array **arr_recv
+);
 
 /**
  * Create a multib range and extended range that spans
@@ -128,9 +136,10 @@ int gkyl_multib_comm_conn_array_transfer(struct gkyl_comm *comm,
  * @param dir direction in which blocks are connected
  * @param decomp List of decomposition objects for each block
  */
-void gkyl_multib_comm_conn_create_multib_ranges_in_dir(struct gkyl_range *multib_range_ext,
-  struct gkyl_range *multib_range, const int *nghost, int nconnected, 
-  int* block_list, int dir, struct gkyl_rect_decomp **decomp);
+void gkyl_multib_comm_conn_create_multib_ranges_in_dir(
+  struct gkyl_range *multib_range_ext, struct gkyl_range *multib_range, const int *nghost,
+  int nconnected, int *block_list, int dir, struct gkyl_rect_decomp **decomp
+);
 
 /**
  * Sort the connections in ascending order according to rank, and block id.

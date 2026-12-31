@@ -15,6 +15,7 @@ struct gkyl_app_restart_status {
   enum gkyl_array_rio_status io_status; // status of the file read
   int frame; // frame number of file read
   double stime; // simulation time at which data was read
+  double dt_suggested; // CFL-suggested next dt at the time this frame was written; -1.0 if absent
 };
 
 // inputs from user for specifying range and communicator to use
@@ -26,7 +27,7 @@ struct gkyl_app_comm_low_inp {
 // BC for blocks
 struct gkyl_block_physical_bcs {
   int bidx; // block index
-  int dir;  // direction in which BC is specified
+  int dir; // direction in which BC is specified
   enum gkyl_edge_loc edge; // which edge this BC is for
   int bc_type; // BC code
 };
@@ -50,9 +51,7 @@ enum gkyl_species_bc_type {
   GKYL_SPECIES_FIXED_FUNC, // Fixed function, time-independent, boundary conditions
   GKYL_SPECIES_EMISSION, // Emission spectrum BCs
   GKYL_SPECIES_ZERO_FLUX, // Zero flux BCs; must be applied on both lower and upper BC
-  GKYL_SPECIES_GK_SHEATH, // Gyrokinetic sheath BCs
-  GKYL_SPECIES_RECYCLE, // Recycling BCs
-  GKYL_SPECIES_GK_IWL, // Gyrokinetic inner wall limited.
+  GKYL_SPECIES_RECYCLE // Recycling BCs
 };
 
 // Boundary conditions on fields
@@ -64,16 +63,16 @@ enum gkyl_field_bc_type {
   GKYL_FIELD_RESERVOIR, // Reservoir Maxwell's BCs for heat flux problem
   GKYL_FIELD_WEDGE, // specialized "wedge" BCs for RZ-theta
   GKYL_FIELD_FUNC, // Function boundary conditions
+  GKYL_FIELD_FIXED_FUNC, // Fixed function, time-independent, boundary conditions
   GKYL_FIELD_DIRICHLET, // Dirichlet boundary conditions
   GKYL_FIELD_NEUMANN, // Nemann boundary conditions
-  GKYL_FIELD_NONE, // Do not apply any boundary conditions
+  GKYL_FIELD_THETA_POLE, // Specialized BCs for theta=0 and theta=pi in spherical and spherical-like coordinates
+  GKYL_FIELD_NONE // Do not apply any boundary conditions
 };
 
 // Type of file import for initial conditions
 enum gkyl_ic_import_type {
   GKYL_IC_IMPORT_NONE = 0,
   GKYL_IC_IMPORT_F, // Import f only.
-  GKYL_IC_IMPORT_AF, // Import f and scale by alpha(x).
-  GKYL_IC_IMPORT_F_B, // Import f and add beta(x,v).
-  GKYL_IC_IMPORT_AF_B, // Import f, scale by alpha(x) and add beta(x,v).
+  GKYL_IC_IMPORT_AF // Import f and scale by alpha(x).
 };

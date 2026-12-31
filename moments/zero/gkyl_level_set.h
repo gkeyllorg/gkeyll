@@ -11,18 +11,6 @@
 #include <gkyl_wave_geom.h>
 #include <gkyl_wave_prop.h>
 
-#include <gkyl_wv_euler_rgfm_priv.h>
-#include <gkyl_wv_gr_maxwell_priv.h>
-#include <gkyl_wv_gr_maxwell_tetrad_priv.h>
-#include <gkyl_wv_gr_euler_priv.h>
-#include <gkyl_wv_gr_euler_tetrad_priv.h>
-#include <gkyl_wv_gr_ultra_rel_euler_priv.h>
-#include <gkyl_wv_gr_ultra_rel_euler_tetrad_priv.h>
-#include <gkyl_wv_gr_twofluid_priv.h>
-#include <gkyl_wv_gr_mhd_priv.h>
-#include <gkyl_wv_gr_mhd_tetrad_priv.h>
-#include <gkyl_gr_blackhole.h>
-
 /**
  * Reinitialize the level set function in the Riemann ghost fluid method for the Euler equations.
  *
@@ -34,9 +22,10 @@
  * @param qout Output array of fluid variables.
  * @param dir Direction in which to perform the update.
  */
-void
-euler_rgfm_reinit_level_set(gkyl_wave_prop *wv, const struct gkyl_range *update_range, int idxl[GKYL_MAX_DIM], int loidx_c, int upidx_c,
-  struct gkyl_array *qout, int dir);
+void euler_rgfm_reinit_level_set(
+  gkyl_wave_prop *wv, const struct gkyl_range *update_range, int idxl[GKYL_MAX_DIM], int loidx_c,
+  int upidx_c, struct gkyl_array *qout, int dir
+);
 
 /**
  * Impose gauge conditions for the general relativistic Maxwell equations.
@@ -49,9 +38,10 @@ euler_rgfm_reinit_level_set(gkyl_wave_prop *wv, const struct gkyl_range *update_
  * @param qout Output array of fluid variables.
  * @param dir Direction in which to perform the update.
  */
-void
-gr_maxwell_impose_gauge(gkyl_wave_prop *wv, const struct gkyl_range *update_range, int idxl[GKYL_MAX_DIM], int loidx_c, int upidx_c,
-  struct gkyl_array *qout, int dir);
+void gr_maxwell_impose_gauge(
+  gkyl_wave_prop *wv, const struct gkyl_range *update_range, int idxl[GKYL_MAX_DIM], int loidx_c,
+  int upidx_c, struct gkyl_array *qout, int dir
+);
 
 /**
  * Impose gauge conditions for the general relativistic Maxwell equations in the tetrad basis.
@@ -64,9 +54,10 @@ gr_maxwell_impose_gauge(gkyl_wave_prop *wv, const struct gkyl_range *update_rang
  * @param qout Output array of fluid variables.
  * @param dir Direction in which to perform the update.
  */
-void
-gr_maxwell_tetrad_impose_gauge(gkyl_wave_prop *wv, const struct gkyl_range *update_range, int idxl[GKYL_MAX_DIM], int loidx_c, int upidx_c,
-  struct gkyl_array *qout, int dir);
+void gr_maxwell_tetrad_impose_gauge(
+  gkyl_wave_prop *wv, const struct gkyl_range *update_range, int idxl[GKYL_MAX_DIM], int loidx_c,
+  int upidx_c, struct gkyl_array *qout, int dir
+);
 
 /**
  * Impose gauge conditions for the general relativistic Euler equations (general equation of state).
@@ -79,9 +70,10 @@ gr_maxwell_tetrad_impose_gauge(gkyl_wave_prop *wv, const struct gkyl_range *upda
  * @param qout Output array of fluid variables.
  * @param dir Direction in which to perform the update.
  */
-void
-gr_euler_impose_gauge(gkyl_wave_prop *wv, const struct gkyl_range *update_range, int idxl[GKYL_MAX_DIM], int loidx_c, int upidx_c,
-  struct gkyl_array *qout, int dir);
+void gr_euler_impose_gauge(
+  gkyl_wave_prop *wv, const struct gkyl_range *update_range, int idxl[GKYL_MAX_DIM], int loidx_c,
+  int upidx_c, struct gkyl_array *qout, int dir
+);
 
 /**
  * Impose gauge conditions for the general relativistic Euler equations in the tetrad basis (general equation of state).
@@ -94,9 +86,10 @@ gr_euler_impose_gauge(gkyl_wave_prop *wv, const struct gkyl_range *update_range,
  * @param qout Output array of fluid variables.
  * @param dir Direction in which to perform the update.
  */
-void
-gr_euler_tetrad_impose_gauge(gkyl_wave_prop *wv, const struct gkyl_range *update_range, int idxl[GKYL_MAX_DIM], int loidx_c, int upidx_c,
-  struct gkyl_array *qout, int dir);
+void gr_euler_tetrad_impose_gauge(
+  gkyl_wave_prop *wv, const struct gkyl_range *update_range, int idxl[GKYL_MAX_DIM], int loidx_c,
+  int upidx_c, struct gkyl_array *qout, int dir
+);
 
 /**
  * Impose gauge conditions for the general relativistic Euler equations (ultra-relativistic equation of state).
@@ -109,9 +102,10 @@ gr_euler_tetrad_impose_gauge(gkyl_wave_prop *wv, const struct gkyl_range *update
  * @param qout Output array of fluid variables.
  * @param dir Direction in which to perform the update.
  */
-void
-gr_ultra_rel_euler_impose_gauge(gkyl_wave_prop *wv, const struct gkyl_range *update_range, int idxl[GKYL_MAX_DIM], int loidx_c, int upidx_c,
-  struct gkyl_array *qout, int dir);
+void gr_ultra_rel_euler_impose_gauge(
+  gkyl_wave_prop *wv, const struct gkyl_range *update_range, int idxl[GKYL_MAX_DIM], int loidx_c,
+  int upidx_c, struct gkyl_array *qout, int dir
+);
 
 /**
  * Impose gauge conditions for the general relativistic Euler equations in the tetrad basis (ultra-relativistic equation of state).
@@ -124,9 +118,10 @@ gr_ultra_rel_euler_impose_gauge(gkyl_wave_prop *wv, const struct gkyl_range *upd
  * @param qout Output array of fluid variables.
  * @param dir Direction in which to perform the update.
  */
-void
-gr_ultra_rel_euler_tetrad_impose_gauge(gkyl_wave_prop *wv, const struct gkyl_range *update_range, int idxl[GKYL_MAX_DIM], int loidx_c, int upidx_c,
-  struct gkyl_array *qout, int dir);
+void gr_ultra_rel_euler_tetrad_impose_gauge(
+  gkyl_wave_prop *wv, const struct gkyl_range *update_range, int idxl[GKYL_MAX_DIM], int loidx_c,
+  int upidx_c, struct gkyl_array *qout, int dir
+);
 
 /**
  * Impose gauge conditions for the general relativistic two-fluid equations.
@@ -139,10 +134,27 @@ gr_ultra_rel_euler_tetrad_impose_gauge(gkyl_wave_prop *wv, const struct gkyl_ran
  * @param qout Output array of fluid variables.
  * @param dir Direction in which to perform the update.
  */
- void
- gr_twofluid_impose_gauge(gkyl_wave_prop *wv, const struct gkyl_range *update_range, int idxl[GKYL_MAX_DIM], int loidx_c, int upidx_c,
-   struct gkyl_array *qout, int dir);
-  
+void gr_twofluid_impose_gauge(
+  gkyl_wave_prop *wv, const struct gkyl_range *update_range, int idxl[GKYL_MAX_DIM], int loidx_c,
+  int upidx_c, struct gkyl_array *qout, int dir
+);
+
+/**
+ * Impose gauge conditions for the general relativistic two-fluid equations in the tetrad basis.
+ *
+ * @param wv Wave propagation object.
+ * @param update_range Range of cells to be updated.
+ * @param idxl Index of cell(s) to update.
+ * @param loidx_c Lower index of cells to update.
+ * @param upidx_c Upper index of cells to update.
+ * @param qout Output array of fluid variables.
+ * @param dir Direction in which to perform the update.
+ */
+void gr_twofluid_tetrad_impose_gauge(
+  gkyl_wave_prop *wv, const struct gkyl_range *update_range, int idxl[GKYL_MAX_DIM], int loidx_c,
+  int upidx_c, struct gkyl_array *qout, int dir
+);
+
 /**
  * Impose gauge conditions for the general relativistic magnetohydrodynamics equations.
  *
@@ -154,9 +166,10 @@ gr_ultra_rel_euler_tetrad_impose_gauge(gkyl_wave_prop *wv, const struct gkyl_ran
  * @param qout Output array of fluid variables.
  * @param dir Direction in which to perform the update.
  */
-void
-gr_mhd_impose_gauge(gkyl_wave_prop *wv, const struct gkyl_range *update_range, int idxl[GKYL_MAX_DIM], int loidx_c, int upidx_c,
-  struct gkyl_array *qout, int dir);
+void gr_mhd_impose_gauge(
+  gkyl_wave_prop *wv, const struct gkyl_range *update_range, int idxl[GKYL_MAX_DIM], int loidx_c,
+  int upidx_c, struct gkyl_array *qout, int dir
+);
 
 /**
  * Impose gauge conditions for the general relativistic magnetohydrodynamics equations in the tetrad basis.
@@ -169,6 +182,7 @@ gr_mhd_impose_gauge(gkyl_wave_prop *wv, const struct gkyl_range *update_range, i
  * @param qout Output array of fluid variables.
  * @param dir Direction in which to perform the update.
  */
-void
-gr_mhd_tetrad_impose_gauge(gkyl_wave_prop *wv, const struct gkyl_range *update_range, int idxl[GKYL_MAX_DIM], int loidx_c, int upidx_c,
-  struct gkyl_array *qout, int dir);
+void gr_mhd_tetrad_impose_gauge(
+  gkyl_wave_prop *wv, const struct gkyl_range *update_range, int idxl[GKYL_MAX_DIM], int loidx_c,
+  int upidx_c, struct gkyl_array *qout, int dir
+);

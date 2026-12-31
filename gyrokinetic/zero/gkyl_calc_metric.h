@@ -13,15 +13,41 @@ typedef struct gkyl_calc_metric gkyl_calc_metric;
  * Create new updater to compute the metric coefficients
  *
  * @param cbasis Basis object (configuration space).
- * @param grid configuration space grid.
- * @param global, _ext computational global Config-space range and extended range.
- * @param local, _ext computational local Config-space range and extended range.
- * @param use_gpu boolean indicating whether to use the GPU.
+ * @param grid Configuration space grid.
+ * @param global, _ext Computational global Config-space range and extended range.
+ * @param local, _ext Computational local Config-space range and extended range.
+ * @param exit_at_checks =true terminates if consistency checks fail, =false just write a warning.
+ * @param use_gpu Boolean indicating whether to use the GPU.
  * @return New updater pointer.
  */
-gkyl_calc_metric* gkyl_calc_metric_new(const struct gkyl_basis *cbasis,
-  const struct gkyl_rect_grid *grid, const struct gkyl_range *global, const struct gkyl_range *global_ext, 
-  const struct gkyl_range *local, const struct gkyl_range *local_ext, bool use_gpu);
+gkyl_calc_metric *gkyl_calc_metric_new(
+  const struct gkyl_basis *cbasis, const struct gkyl_rect_grid *grid,
+  const struct gkyl_range *global, const struct gkyl_range *global_ext,
+  const struct gkyl_range *local, const struct gkyl_range *local_ext, bool exit_at_checks,
+  bool use_gpu
+);
+
+/**
+ * Make signed R-Z Jacobian failures nonfatal while retaining their status.
+ * This is used only by disposable X-point optimizer trial geometries.
+ */
+void gkyl_calc_metric_set_signed_jacobian_guard_nonfatal(gkyl_calc_metric *up, bool nonfatal);
+
+/**
+ * Also report metric-identity residuals that are inside tolerance (residuals
+ * over tolerance are always reported).
+ *
+ * @param up Metric updater.
+ * @param is_verbose Whether to report in-tolerance residuals.
+ */
+void gkyl_calc_metric_set_verbose(gkyl_calc_metric *up, bool is_verbose);
+
+/** Return whether all signed R-Z Jacobians seen so far were finite, nonzero,
+ * and consistently oriented. */
+bool gkyl_calc_metric_signed_jacobian_valid(const gkyl_calc_metric *up);
+
+/** Return the signed R-Z orientation learned from the interior mapping. */
+int gkyl_calc_metric_signed_jacobian_sign(const gkyl_calc_metric *up);
 
 /**
  * Use finite differences to calculate metric coefficients and tangent vectors at nodes
@@ -48,10 +74,11 @@ gkyl_calc_metric* gkyl_calc_metric_new(const struct gkyl_basis *cbasis,
  * @param normFld output field where dual vector modal coefficients will be placed
  * @param update range. Modal range over which metric coefficients and tangent vectors will be calculated
  */
-void gkyl_calc_metric_advance(gkyl_calc_metric *up, struct gkyl_range *nrange, struct gkyl_array *mc2p_nodal_fd, 
-  double *dzc, struct gkyl_array *gFld, struct gkyl_array *tanvecFld, struct gkyl_array *dualFld, 
-  struct gkyl_array *dualmagFld, struct gkyl_array* normFld, const struct gkyl_range *update_range);
-
+void gkyl_calc_metric_advance(
+  gkyl_calc_metric *up, struct gkyl_range *nrange, struct gkyl_array *mc2p_nodal_fd, double *dzc,
+  struct gkyl_array *gFld, struct gkyl_array *tanvecFld, struct gkyl_array *dualFld,
+  struct gkyl_array *dualmagFld, struct gkyl_array *normFld, const struct gkyl_range *update_range
+);
 
 /**
  * Use finite differences to calculate metric coefficients and tangent vectors at 
@@ -69,7 +96,7 @@ void gkyl_calc_metric_advance_interior(gkyl_calc_metric *up, struct gk_geometry 
  * @param up calc_metric updater object.
  * @param dir direction of surface
  * @param nrange nodal range.
- * @param mc2p_nodal_fd nodal array containing cylindrical coordinates at nodes and nearby nodes used for FD
+ * @param mc2p_nodal_fd nodal array containing cartesian coordinates at nodes and nearby nodes used for FD
  * @param bmag_nodal input nodal array containing B at nodes
  * @param dzc epsilons used for FD
  * @param jFld_nodal output field where jacobian nodal valued will be placed
@@ -79,7 +106,6 @@ void gkyl_calc_metric_advance_interior(gkyl_calc_metric *up, struct gk_geometry 
  * @param update range. Modal range over which metric coefficients and tangent vectors will be calculated
  */
 void gkyl_calc_metric_advance_surface(gkyl_calc_metric *up, int dir, struct gk_geometry *gk_geom);
-
 
 /**
  * Use finite differences to calculate metric coefficients and jacobian at nodes
@@ -101,10 +127,13 @@ void gkyl_calc_metric_advance_surface(gkyl_calc_metric *up, int dir, struct gk_g
  * @param bcartFld output field where cartesian compnents of b modal coefficients will be placed
  * @param update range. Modal range over which metric coefficients and tangent vectors will be calculated
  */
-void gkyl_calc_metric_advance_rz(gkyl_calc_metric *up, struct gkyl_range *nrange, struct gkyl_array *mc2p_nodal_fd, 
-  struct gkyl_array *ddtheta_nodal, struct gkyl_array *bmag_nodal, double *dzc, struct gkyl_array *gFld, 
-  struct gkyl_array *tanvecFld, struct gkyl_array *dualFld, struct gkyl_array *dualmagFld, struct gkyl_array *normFld, 
-  struct gkyl_array *jFld, struct gkyl_array* bcartFld, const struct gkyl_range *update_range);
+void gkyl_calc_metric_advance_rz(
+  gkyl_calc_metric *up, struct gkyl_range *nrange, struct gkyl_array *mc2p_nodal_fd,
+  struct gkyl_array *ddtheta_nodal, struct gkyl_array *bmag_nodal, double *dzc,
+  struct gkyl_array *gFld, struct gkyl_array *tanvecFld, struct gkyl_array *dualFld,
+  struct gkyl_array *dualmagFld, struct gkyl_array *normFld, struct gkyl_array *jFld,
+  struct gkyl_array *bcartFld, const struct gkyl_range *update_range
+);
 
 /**
  * Use finite differences to calculate metric coefficients and jacobian at 
@@ -148,7 +177,7 @@ void gkyl_calc_metric_advance_rz_interior(gkyl_calc_metric *up, struct gk_geomet
  * @param jtotinvFld_nodal output field where jtotinv nodal valued will be placed
  * @param update range. Modal range over which metric coefficients and tangent vectors will be calculated
  */
-void gkyl_calc_metric_advance_rz_surface( gkyl_calc_metric *up, int dir, struct gk_geometry* gk_geom);
+void gkyl_calc_metric_advance_rz_surface(gkyl_calc_metric *up, int dir, struct gk_geometry *gk_geom);
 
 /**
  * Use finite differences to calculate metric coefficients and jacobian at interior nodes
@@ -165,7 +194,7 @@ void gkyl_calc_metric_advance_rz_surface( gkyl_calc_metric *up, int dir, struct 
  * @param grFld output field where contravariant metric modal coefficients will be placed
  * @param update range. Modal range over which metric coefficients and tangent vectors will be calculated
  */
-void gkyl_calc_metric_advance_rz_neut_interior( gkyl_calc_metric *up, struct gk_geometry* gk_geom);
+void gkyl_calc_metric_advance_rz_neut_interior(gkyl_calc_metric *up, struct gk_geometry *gk_geom);
 
 /**
  * Use finite differences to calculate metric coefficients and jacobian at nodes
@@ -187,10 +216,13 @@ void gkyl_calc_metric_advance_rz_neut_interior( gkyl_calc_metric *up, struct gk_
  * @param bcartFld output field where cartesian compnents of b modal coefficients will be placed
  * @param update range. Modal range over which metric coefficients and tangent vectors will be calculated
  */
-void gkyl_calc_metric_advance_mirror(gkyl_calc_metric *up, struct gkyl_range *nrange, struct gkyl_array *mc2p_nodal_fd,
-   struct gkyl_array *ddtheta_nodal, struct gkyl_array *bmag_nodal, double *dzc, struct gkyl_array *gFld, 
-   struct gkyl_array *tanvecFld, struct gkyl_array *dualFld, struct gkyl_array *dualmagFld, struct gkyl_array *normFld,
-    struct gkyl_array *jFld, struct gkyl_array* bcartFld, const struct gkyl_range *update_range);
+void gkyl_calc_metric_advance_mirror(
+  gkyl_calc_metric *up, struct gkyl_range *nrange, struct gkyl_array *mc2p_nodal_fd,
+  struct gkyl_array *ddtheta_nodal, struct gkyl_array *bmag_nodal, double *dzc,
+  struct gkyl_array *gFld, struct gkyl_array *tanvecFld, struct gkyl_array *dualFld,
+  struct gkyl_array *dualmagFld, struct gkyl_array *normFld, struct gkyl_array *jFld,
+  struct gkyl_array *bcartFld, const struct gkyl_range *update_range
+);
 
 /**
  * Use finite differences to calculate metric coefficients and jacobian at 
@@ -214,7 +246,13 @@ void gkyl_calc_metric_advance_mirror(gkyl_calc_metric *up, struct gkyl_range *nr
  * @param bcartFld output field where cartesian compnents of b modal coefficients will be placed
  * @param update range. Modal range over which metric coefficients and tangent vectors will be calculated
  */
-void gkyl_calc_metric_advance_mirror_interior(gkyl_calc_metric *up, struct gkyl_range *nrange, struct gkyl_array *mc2p_nodal_fd, struct gkyl_array *ddtheta_nodal, struct gkyl_array *bmag_nodal, double *dzc, struct gkyl_array *gFld, struct gkyl_array *tanvecFld, struct gkyl_array *dualFld, struct gkyl_array *dualmagFld, struct gkyl_array *normFld, struct gkyl_array *jFld, struct gkyl_array* bcartFld, const struct gkyl_range *update_range);
+void gkyl_calc_metric_advance_mirror_interior(
+  gkyl_calc_metric *up, struct gkyl_range *nrange, struct gkyl_array *mc2p_nodal_fd,
+  struct gkyl_array *ddtheta_nodal, struct gkyl_array *bmag_nodal, double *dzc,
+  struct gkyl_array *gFld, struct gkyl_array *tanvecFld, struct gkyl_array *dualFld,
+  struct gkyl_array *dualmagFld, struct gkyl_array *normFld, struct gkyl_array *jFld,
+  struct gkyl_array *bcartFld, const struct gkyl_range *update_range
+);
 
 /**
  * Use finite differences to calculate metric coefficients and jacobian at 
@@ -237,14 +275,11 @@ void gkyl_calc_metric_advance_mirror_interior(gkyl_calc_metric *up, struct gkyl_
  * @param update range. Modal range over which metric coefficients and tangent vectors will be calculated
  */
 void gkyl_calc_metric_advance_mirror_surface(
-  gkyl_calc_metric *up, int dir, struct gkyl_range *nrange,
-  struct gkyl_array *mc2p_nodal_fd, struct gkyl_array *ddtheta_nodal,
-  struct gkyl_array *bmag_nodal, double *dzc,
-  struct gkyl_array *jFld_nodal,
-  struct gkyl_array *biFld_nodal,
-  struct gkyl_array *cmagFld_nodal,
-  struct gkyl_array *jtotinvFld_nodal,
-  const struct gkyl_range *update_range);
+  gkyl_calc_metric *up, int dir, struct gkyl_range *nrange, struct gkyl_array *mc2p_nodal_fd,
+  struct gkyl_array *ddtheta_nodal, struct gkyl_array *bmag_nodal, double *dzc,
+  struct gkyl_array *jFld_nodal, struct gkyl_array *biFld_nodal, struct gkyl_array *cmagFld_nodal,
+  struct gkyl_array *jtotinvFld_nodal, const struct gkyl_range *update_range
+);
 
 /**
  * Calculate cartesian components of bhat
@@ -254,12 +289,14 @@ void gkyl_calc_metric_advance_mirror_surface(
  * @param dualFld input field containing dual vectors DG expansion
  * @param bcartFld output field containing DG expansion of cartesian components of bhat
  */
-void gkyl_calc_metric_advance_bcart(gkyl_calc_metric *up, struct gkyl_range *nrange, struct gkyl_array *biFld,
-   struct gkyl_array *dualFld, struct gkyl_array *bcartFld, const struct gkyl_range *update_range);
+void gkyl_calc_metric_advance_bcart(
+  gkyl_calc_metric *up, struct gkyl_range *nrange, struct gkyl_array *biFld,
+  struct gkyl_array *dualFld, struct gkyl_array *bcartFld, const struct gkyl_range *update_range
+);
 
 /**
  * Delete updater.
  *
  * @param up Updater to delete.
  */
-void gkyl_calc_metric_release(gkyl_calc_metric* up);
+void gkyl_calc_metric_release(gkyl_calc_metric *up);

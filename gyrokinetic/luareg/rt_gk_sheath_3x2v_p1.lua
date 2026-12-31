@@ -80,6 +80,7 @@ gyrokineticApp = Gyrokinetic.App.new {
   upper = { R + 0.5 * Lx, 0.5 * Ly, 0.5 * Lz },
   cells = { Nx, Ny, Nz },
   cflFrac = cfl_frac,
+  diagnostics = { balanceDiags = { G0.Balance.GKParticle, G0.Balance.GKEnergy } },
 
   --basis = basis_type,
   polyOrder = poly_order,
@@ -124,6 +125,7 @@ gyrokineticApp = Gyrokinetic.App.new {
 
   -- Electrons.
   elc = Gyrokinetic.Species.new {
+    balanceDiags = { G0.Balance.GKParticle, G0.Balance.GKEnergy },
     charge = charge_elc, mass = mass_elc,
     
     -- Velocity space grid.
@@ -236,10 +238,10 @@ gyrokineticApp = Gyrokinetic.App.new {
     },
 
     bcs = {
-      { dir = 0, edge = 0, type = G0.SpeciesBc.bcZeroFlux },
-      { dir = 0, edge = 1, type = G0.SpeciesBc.bcZeroFlux },
-      { dir = 2, edge = 0, type = G0.SpeciesBc.bcGkSheath },
-      { dir = 2, edge = 1, type = G0.SpeciesBc.bcGkSheath },
+      { dir = 0, edge = 0, type = G0.GyrokineticBc.speciesZeroFlux },
+      { dir = 0, edge = 1, type = G0.GyrokineticBc.speciesZeroFlux },
+      { dir = 2, edge = 0, type = G0.GyrokineticBc.speciesSheathConducting },
+      { dir = 2, edge = 1, type = G0.GyrokineticBc.speciesSheathConducting },
     },
 
     evolve = true, -- Evolve species?
@@ -248,6 +250,7 @@ gyrokineticApp = Gyrokinetic.App.new {
 
   -- Ions.
   ion = Gyrokinetic.Species.new {
+    balanceDiags = { G0.Balance.GKParticle, G0.Balance.GKEnergy },
     charge = charge_ion, mass = mass_ion,
     
     -- Velocity space grid.
@@ -360,10 +363,10 @@ gyrokineticApp = Gyrokinetic.App.new {
     },
 
     bcs = {
-      { dir = 0, edge = 0, type = G0.SpeciesBc.bcZeroFlux },
-      { dir = 0, edge = 1, type = G0.SpeciesBc.bcZeroFlux },
-      { dir = 2, edge = 0, type = G0.SpeciesBc.bcGkSheath },
-      { dir = 2, edge = 1, type = G0.SpeciesBc.bcGkSheath },
+      { dir = 0, edge = 0, type = G0.GyrokineticBc.speciesZeroFlux },
+      { dir = 0, edge = 1, type = G0.GyrokineticBc.speciesZeroFlux },
+      { dir = 2, edge = 0, type = G0.GyrokineticBc.speciesSheathConducting },
+      { dir = 2, edge = 1, type = G0.GyrokineticBc.speciesSheathConducting },
     },
 
     evolve = true, -- Evolve species?
@@ -375,10 +378,10 @@ gyrokineticApp = Gyrokinetic.App.new {
     femParBc = G0.ParProjBc.None,
 
     poissonBcs = {
-      { dir = 0, edge = 0, type = G0.SpeciesBc.bcDirichlet, value = {0.0} },
-      { dir = 0, edge = 1, type = G0.SpeciesBc.bcDirichlet, value = {0.0} },
-      { dir = 1, edge = 0, type = G0.SpeciesBc.bcPeriodic },
-      { dir = 1, edge = 1, type = G0.SpeciesBc.bcPeriodic },
+      { dir = 0, edge = 0, type = G0.GyrokineticBc.fieldDirichlet, value = {0.0} },
+      { dir = 0, edge = 1, type = G0.GyrokineticBc.fieldDirichlet, value = {0.0} },
+      { dir = 1, edge = 0, type = G0.GyrokineticBc.fieldPeriodic },
+      { dir = 1, edge = 1, type = G0.GyrokineticBc.fieldPeriodic },
     },
   }
 }

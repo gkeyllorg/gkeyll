@@ -1,6 +1,6 @@
-module load intel/2021.1.2 
-module load openmpi/intel-2021.1/4.1.2 
+. "$(dirname "$0")/module_load.stellar-intel.sh"
 
 : "${PREFIX:=$HOME/gkylsoft}"
-./configure CC=cc --prefix=$PREFIX --use-mpi=yes --mpi-inc=$MPI_HOME/include --mpi-lib=$MPI_HOME/lib64 --use-lua=yes
+: "${ARCH_FLAGS:=-march=skylake-avx512}" # The Intel compute nodes are Cascade Lake.
 
+./configure CC=cc ARCH_FLAGS=$ARCH_FLAGS --prefix=$PREFIX --lapack-inc=/usr/include/openblas/ --lapack-lib=/usr/lib64/ --use-mpi=yes --mpi-inc=$MPI_HOME/include --mpi-lib=$MPI_HOME/lib64 --use-lua=yes

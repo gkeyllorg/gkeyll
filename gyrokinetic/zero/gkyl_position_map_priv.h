@@ -1,9 +1,9 @@
 #include <gkyl_array.h>
 #include <gkyl_calc_bmag.h>
+#include <float.h>
 
 // Context for numeric root finding B mapping
-struct opt_Theta_ctx
-{
+struct opt_Theta_ctx {
   struct gkyl_position_map *gpm;
   struct gkyl_bmag_ctx *bmag_ctx;
   double dB_target; // How much B should change in 1 cell
@@ -29,7 +29,9 @@ static void gkyl_position_map_free(const struct gkyl_ref_count *ref);
  * @param bmag_ctx Context for the magnetic field calculation
  */
 static void
-calculate_mirror_throat_location_polynomial(struct gkyl_position_map_const_B_ctx *constB_ctx, struct gkyl_bmag_ctx *bmag_ctx)
+calculate_mirror_throat_location_polynomial(
+  struct gkyl_position_map_const_B_ctx *constB_ctx, struct gkyl_bmag_ctx *bmag_ctx
+)
 {
   // Parameters to use for the midpoint rule root finding algorithm to find the throat of the mirror
   int itterations = 10;
@@ -48,19 +50,16 @@ calculate_mirror_throat_location_polynomial(struct gkyl_position_map_const_B_ctx
   double maximum_Bmag = 0.0;
   double maximum_Bmag_location = 0.0;
   double fout[3];
-  for (int j = 0; j < itterations; j++)
-  {
+  for (int j = 0; j < itterations; j++) {
     double dz = (interval_right - interval_left) / points_per_level;
     maximum_Bmag = 0.0;
     maximum_Bmag_location = 0.0;
-    for (int i = 0; i < points_per_level; i++)
-    {
+    for (int i = 0; i < points_per_level; i++) {
       double z = interval_left + i * dz;
       xp[Z_IDX] = z;
       gkyl_calc_bmag_global(0.0, xp, fout, bmag_ctx);
       double Bmag = fout[0];
-      if (Bmag > maximum_Bmag)
-      {
+      if (Bmag > maximum_Bmag) {
         maximum_Bmag = Bmag;
         maximum_Bmag_location = z;
       }
@@ -95,36 +94,28 @@ position_map_constB_z_polynomial(double t, const double *xn, double *fout, void 
   double uniform_coordinate = xn[0];
   double nonuniform_coordinate, left, right;
   int n;
-  if (uniform_coordinate >= z_min && uniform_coordinate <= z_max)
-  {
-    if (uniform_coordinate <= -z_m)
-    {
+  if (uniform_coordinate >= z_min && uniform_coordinate <= z_max) {
+    if (uniform_coordinate <= -z_m) {
       left = -z_m;
       right = z_min;
       n = n_ex;
-    }
-    else if (uniform_coordinate <= 0.0)
-    {
+    } else if (uniform_coordinate <= 0.0) {
       left = -z_m;
       right = 0.0;
       n = n_ct;
-    }
-    else if (uniform_coordinate <= z_m)
-    {
+    } else if (uniform_coordinate <= z_m) {
       left = z_m;
       right = 0.0;
       n = n_ct;
-    }
-    else
-    {
+    } else {
       left = z_m;
       right = z_max;
       n = n_ex;
     }
-    nonuniform_coordinate = (pow(right - left, 1 - n) * pow(uniform_coordinate - left, n) + left) * frac + uniform_coordinate * (1 - frac);
-  }
-  else
-  {
+    nonuniform_coordinate =
+      (pow(right - left, 1 - n) * pow(uniform_coordinate - left, n) + left) * frac +
+      uniform_coordinate * (1 - frac);
+  } else {
     nonuniform_coordinate = uniform_coordinate;
   }
   fout[0] = nonuniform_coordinate;
@@ -138,7 +129,9 @@ position_map_constB_z_polynomial(double t, const double *xn, double *fout, void 
  * @param bmag_ctx Context for the magnetic field calculation
  */
 static void
-calculate_optimal_mapping_polynomial(struct gkyl_position_map_const_B_ctx *constB_ctx, struct gkyl_bmag_ctx *bmag_ctx)
+calculate_optimal_mapping_polynomial(
+  struct gkyl_position_map_const_B_ctx *constB_ctx, struct gkyl_bmag_ctx *bmag_ctx
+)
 {
   // Could be refined further by doing midpoint root finding for maximum dB/dz
   // Expander region
@@ -158,12 +151,10 @@ calculate_optimal_mapping_polynomial(struct gkyl_position_map_const_B_ctx *const
   double max_dB_dCell_prior = 99999999.99;
   double max_dB_dCell;
   double max_dB_dCell_order1 = 0.0;
-  while (1)
-  {
+  while (1) {
     max_dB_dCell = 0.0;
     constB_ctx->map_order_expander = expander_order;
-    for (int iz = 0; iz < scan_cells; iz++)
-    {
+    for (int iz = 0; iz < scan_cells; iz++) {
       double left_xi = scan_left + iz * scan_dxi;
       double right_xi = scan_left + (iz + 1) * scan_dxi;
       double psi = constB_ctx->psi;
@@ -180,28 +171,21 @@ calculate_optimal_mapping_polynomial(struct gkyl_position_map_const_B_ctx *const
       gkyl_calc_bmag_global(0.0, xp, fout, bmag_ctx);
       double Bmag_right = fout[0];
       double dB_dCell = (Bmag_right - Bmag_left);
-      if (fabs(dB_dCell) > max_dB_dCell)
-      {
+      if (fabs(dB_dCell) > max_dB_dCell) {
         max_dB_dCell = fabs(dB_dCell);
       }
     }
     double improvement = max_dB_dCell_prior - max_dB_dCell;
-    if (improvement > 1e-3)
-    {
+    if (improvement > 1e-3) {
       expander_order++;
       max_dB_dCell_prior = max_dB_dCell;
-    }
-    else if (improvement < 0)
-    {
+    } else if (improvement < 0) {
       expander_order--;
       constB_ctx->map_order_expander = expander_order;
       break;
-    }
-    else
-    {
+    } else {
       break;
     }
-
   }
   double max_dB_dCell_expander = max_dB_dCell;
   //Center region
@@ -210,12 +194,10 @@ calculate_optimal_mapping_polynomial(struct gkyl_position_map_const_B_ctx *const
   scan_dxi = (scan_right - scan_left) / scan_cells;
   int center_order = 1;
   max_dB_dCell_prior = 99999999.99;
-  while (1)
-  {
+  while (1) {
     max_dB_dCell = 0.0;
     constB_ctx->map_order_center = center_order;
-    for (int iz = 0; iz < scan_cells; iz++)
-    {
+    for (int iz = 0; iz < scan_cells; iz++) {
       double left_xi = scan_left + iz * scan_dxi;
       double right_xi = scan_left + (iz + 1) * scan_dxi;
 
@@ -231,36 +213,28 @@ calculate_optimal_mapping_polynomial(struct gkyl_position_map_const_B_ctx *const
       double Bmag_right = fout[0];
 
       double dB_dCell = (Bmag_right - Bmag_left);
-      if (fabs(dB_dCell) > max_dB_dCell)
-      {
+      if (fabs(dB_dCell) > max_dB_dCell) {
         max_dB_dCell = fabs(dB_dCell);
       }
     }
     double improvement = max_dB_dCell_prior - max_dB_dCell;
-    if (improvement > 1e-3)
-    {
+    if (improvement > 1e-3) {
       center_order++;
       max_dB_dCell_prior = max_dB_dCell;
-    }
-    else if (improvement < 0)
-    {
+    } else if (improvement < 0) {
       center_order--;
       constB_ctx->map_order_center = center_order;
       break;
-    }
-    else
-    {
+    } else {
       break;
     }
   }
 }
 
-
 // Utility functions for numeric root finding B mapping
 
 /**
- * Calculates dB/dTheta numerically at a given xn value. Calculates
- * the derivative to the left of the point.
+ * Calculates dB/dTheta at theta with a second-order centered difference.
  * 
  * @param theta The theta value to calculate the derivative at
  * @param ctx The context for the position map
@@ -270,19 +244,31 @@ calc_bmag_global_derivative(double theta, void *ctx)
 {
   struct gkyl_position_map *gpm = ctx;
   struct gkyl_bmag_ctx *bmag_ctx = gpm->bmag_ctx;
-  double dtheta_cell = (gpm->constB_ctx->theta_max - gpm->constB_ctx->theta_min)/gpm->constB_ctx->N_theta_boundaries;
+  double dtheta_cell =
+    (gpm->constB_ctx->theta_max - gpm->constB_ctx->theta_min) / gpm->constB_ctx->N_theta_boundaries;
   double h = 1e-2 * dtheta_cell;
   double xh[3];
   double fout[3];
   xh[0] = gpm->constB_ctx->psi;
   xh[1] = gpm->constB_ctx->alpha;
-  xh[2] = theta - h;
+  xh[2] = theta + h;
   gkyl_calc_bmag_global(0.0, xh, fout, bmag_ctx);
   double Bmag_plus = fout[0];
-  xh[2] = theta - 2*h;
+  xh[2] = theta - h;
   gkyl_calc_bmag_global(0.0, xh, fout, bmag_ctx);
   double Bmag_minus = fout[0];
-  return (Bmag_plus - Bmag_minus) / (h);
+  return (Bmag_plus - Bmag_minus) / (2 * h);
+}
+
+/**
+ * Return true when dB/dtheta is small relative to the local field variation
+ * scale B/dtheta_sample. This dimensionless comparison remains meaningful if
+ * the magnetic-field units or normalization change.
+ */
+static bool
+bmag_derivative_is_small(double dbmag, double bmag, double dtheta_sample)
+{
+  return fabs(dbmag) * dtheta_sample < 1e-10 * fabs(bmag);
 }
 
 /**
@@ -314,46 +300,76 @@ find_B_field_extrema(struct gkyl_position_map *gpm)
   double *theta_extrema = gkyl_malloc(sizeof(double) * (npts + 1));
   double *bmag_extrema = gkyl_malloc(sizeof(double) * (npts + 1));
 
-  for (int i = 0; i <= npts; i++){
+  // Seed the previous sample used by the first sign-change comparison.
+  xp[Z_IDX] = theta_lo;
+  gkyl_calc_bmag_global(0.0, xp, &bmag_vals[0], bmag_ctx);
+  dbmag_vals[0] = calc_bmag_global_derivative(theta_lo, gpm);
+  xp[Z_IDX] = theta_hi;
+  gkyl_calc_bmag_global(0.0, xp, &bmag_vals[npts], bmag_ctx);
+  // Include both endpoints even when there is only one interior sample.
+  double bmag_min = fmin(bmag_vals[0], bmag_vals[npts]);
+  double bmag_max = fmax(bmag_vals[0], bmag_vals[npts]);
+
+  for (int i = 1; i < npts; i++) {
     double theta = theta_lo + i * theta_dxi;
     xp[Z_IDX] = theta;
     gkyl_calc_bmag_global(0.0, xp, &bmag_vals[i], bmag_ctx);
+    bmag_min = fmin(bmag_min, bmag_vals[i]);
+    bmag_max = fmax(bmag_max, bmag_vals[i]);
     dbmag_vals[i] = calc_bmag_global_derivative(theta, gpm);
-    if (i==0) continue;
 
-    // Minima
-    if (dbmag_vals[i] > 0 && dbmag_vals[i-1] < 0){
-      if (bmag_vals[i] < bmag_vals[i-1])
-      {
+    // A near-stationary sample is an extrema candidate. Classification as a
+    // minimum or maximum occurs below after all candidates are collected.
+    if (bmag_derivative_is_small(dbmag_vals[i], bmag_vals[i], theta_dxi)) {
+      theta_extrema[extrema] = theta;
+      bmag_extrema[extrema] = bmag_vals[i];
+      extrema++;
+      continue;
+    }
+
+    // Minima via sign change. Guard on |dbmag[i-1]| to avoid a double-record if the
+    // previous point was already captured by the near-zero branch above.
+    if (dbmag_vals[i] > 0 && dbmag_vals[i - 1] < 0 &&
+        !bmag_derivative_is_small(dbmag_vals[i - 1], bmag_vals[i - 1], theta_dxi)) {
+      if (bmag_vals[i] < bmag_vals[i - 1]) {
         theta_extrema[extrema] = theta;
         bmag_extrema[extrema] = bmag_vals[i];
         extrema++;
-      }
-      else
-      {
+      } else {
         theta_extrema[extrema] = theta - theta_dxi;
-        bmag_extrema[extrema] = bmag_vals[i-1];
+        bmag_extrema[extrema] = bmag_vals[i - 1];
         extrema++;
       }
     }
 
-    // Maxima
-    if (dbmag_vals[i] < 0 && dbmag_vals[i-1] > 0){
-      if (bmag_vals[i] > bmag_vals[i-1])
-      {
+    // Maxima via sign change. Guard on |dbmag[i-1]| for the same reason.
+    if (dbmag_vals[i] < 0 && dbmag_vals[i - 1] > 0 &&
+        !bmag_derivative_is_small(dbmag_vals[i - 1], bmag_vals[i - 1], theta_dxi)) {
+      if (bmag_vals[i] > bmag_vals[i - 1]) {
         theta_extrema[extrema] = theta;
         bmag_extrema[extrema] = bmag_vals[i];
         extrema++;
-      }
-      else
-      {
+      } else {
         theta_extrema[extrema] = theta - theta_dxi;
-        bmag_extrema[extrema] = bmag_vals[i-1];
+        bmag_extrema[extrema] = bmag_vals[i - 1];
         extrema++;
       }
     }
   }
-  
+
+  // A field constant to roundoff has no isolated extrema. Keep only the
+  // domain endpoints with equal B so refinement gives dB_cell = 0 and the
+  // numeric map uses its identity branch. Use the map's relative tolerance.
+  double bscale = fmax(fabs(bmag_min), fabs(bmag_max));
+  if (bmag_max - bmag_min <= 64.0 * DBL_EPSILON * bscale) {
+    constB_ctx->num_extrema = 2;
+    constB_ctx->theta_extrema[0] = theta_lo;
+    constB_ctx->theta_extrema[1] = theta_hi;
+    constB_ctx->bmag_extrema[0] = constB_ctx->bmag_extrema[1] = bmag_vals[0];
+    constB_ctx->min_or_max[0] = constB_ctx->min_or_max[1] = false;
+    goto cleanup;
+  }
+
   // Set final extrema after the loop. MR April 22 2025
   theta_extrema[0] = constB_ctx->theta_min;
   xp[Z_IDX] = constB_ctx->theta_min;
@@ -365,8 +381,7 @@ find_B_field_extrema(struct gkyl_position_map *gpm)
   extrema++;
 
   gpm->constB_ctx->num_extrema = extrema;
-  for (int i = 0; i < extrema; i++)
-  {
+  for (int i = 0; i < extrema; i++) {
     gpm->constB_ctx->theta_extrema[i] = theta_extrema[i];
     gpm->constB_ctx->bmag_extrema[i] = bmag_extrema[i];
   }
@@ -374,33 +389,44 @@ find_B_field_extrema(struct gkyl_position_map *gpm)
   // Identify 1 for maxima, 0 for minima
 
   // Left edge
-  if (bmag_extrema[0] > bmag_extrema[1])
-  {    gpm->constB_ctx->min_or_max[0] = 1;  } // Maximum
-  else if (bmag_extrema[0] < bmag_extrema[1])
-  {    gpm->constB_ctx->min_or_max[0] = 0;  } // Minimum
-  else
-  {    printf("Error: Extrema is not an extrema. Position_map optimization failed\n");  }
+  if (bmag_extrema[0] > bmag_extrema[1]) {
+    gpm->constB_ctx->min_or_max[0] = 1;
+  } // Maximum
+  else if (bmag_extrema[0] < bmag_extrema[1]) {
+    gpm->constB_ctx->min_or_max[0] = 0;
+  } // Minimum
+  else {
+    gpm->constB_ctx->min_or_max[0] = false;
+    printf("Error: Extrema is not an extrema. Position_map optimization failed\n");
+  }
 
   // Middle points
-  for (int i = 1; i < extrema - 1; i++)
-  {
-    if (bmag_extrema[i] > bmag_extrema[i-1] && bmag_extrema[i] > bmag_extrema[i+1])
-    {      gpm->constB_ctx->min_or_max[i] = 1;    } // Maximum
-    else if (bmag_extrema[i] < bmag_extrema[i-1] && bmag_extrema[i] < bmag_extrema[i+1])
-    {      gpm->constB_ctx->min_or_max[i] = 0;    } // Minimum
-    else
-    {      printf("Error: Extrema is not an extrema. Position_map optimization failed\n");  }
+  for (int i = 1; i < extrema - 1; i++) {
+    if (bmag_extrema[i] > bmag_extrema[i - 1] && bmag_extrema[i] > bmag_extrema[i + 1]) {
+      gpm->constB_ctx->min_or_max[i] = 1;
+    } // Maximum
+    else if (bmag_extrema[i] < bmag_extrema[i - 1] && bmag_extrema[i] < bmag_extrema[i + 1]) {
+      gpm->constB_ctx->min_or_max[i] = 0;
+    } // Minimum
+    else {
+      gpm->constB_ctx->min_or_max[i] = false;
+      printf("Error: Extrema is not an extrema. Position_map optimization failed\n");
+    }
   }
 
   // Right edge
-  if (bmag_extrema[extrema-1] > bmag_extrema[extrema-2])
-  {    gpm->constB_ctx->min_or_max[extrema-1] = 1; } // Maximum
-  else if (bmag_extrema[extrema-1] < bmag_extrema[extrema-2])
-  {    gpm->constB_ctx->min_or_max[extrema-1] = 0; } // Minimum
-  else  
-  {    printf("Error: Extrema is not an extrema. Position_map optimization failed\n");  }
+  if (bmag_extrema[extrema - 1] > bmag_extrema[extrema - 2]) {
+    gpm->constB_ctx->min_or_max[extrema - 1] = 1;
+  } // Maximum
+  else if (bmag_extrema[extrema - 1] < bmag_extrema[extrema - 2]) {
+    gpm->constB_ctx->min_or_max[extrema - 1] = 0;
+  } // Minimum
+  else {
+    gpm->constB_ctx->min_or_max[extrema - 1] = false;
+    printf("Error: Extrema is not an extrema. Position_map optimization failed\n");
+  }
 
-  // Free mallocs
+cleanup:
   gkyl_free(bmag_vals);
   gkyl_free(dbmag_vals);
   gkyl_free(theta_extrema);
@@ -432,8 +458,7 @@ refine_B_field_extrema(struct gkyl_position_map *gpm)
   double theta_hi = constB_ctx->theta_max;
   double theta_dxi = (theta_hi - theta_lo) / npts;
 
-  for (int i = 1; i < gpm->constB_ctx->num_extrema - 1; i++)
-  {
+  for (int i = 1; i < gpm->constB_ctx->num_extrema - 1; i++) {
     double theta = gpm->constB_ctx->theta_extrema[i];
     xp[Z_IDX] = theta;
     double bmag_cent, bmag_left, bmag_right;
@@ -449,38 +474,36 @@ refine_B_field_extrema(struct gkyl_position_map *gpm)
     double extrema_Bmag_location;
     double bmag_out;
     bool is_maximum;
-    if (bmag_cent > bmag_left && bmag_cent > bmag_right)
-    { is_maximum = true; } // Local maxima
-    else if (bmag_cent < bmag_left && bmag_cent < bmag_right)
-    { is_maximum = false; } // Local minima
-    else
-    { printf("Error: Extrema is not an extrema. Position_map optimization failed\n");
+    if (bmag_cent > bmag_left && bmag_cent > bmag_right) {
+      is_maximum = true;
+    } // Local maxima
+    else if (bmag_cent < bmag_left && bmag_cent < bmag_right) {
+      is_maximum = false;
+    } // Local minima
+    else {
+      printf("Error: Extrema is not an extrema. Position_map optimization failed\n");
       break;
     }
 
-    // Midpoint rule refinement
-    for (int j = 0; j < num_iterations; j++)
-    {
+    // Midpoint rule prolongation
+    for (int j = 0; j < num_iterations; j++) {
       double dz = (interval_right - interval_left) / num_points_per_level;
 
-      if (is_maximum)
-      { extrema_Bmag = 0.0; }
-      else
-      { extrema_Bmag = 99999999999999999.; }
+      if (is_maximum) {
+        extrema_Bmag = 0.0;
+      } else {
+        extrema_Bmag = 99999999999999999.;
+      }
 
       extrema_Bmag_location = 0.0;
-      for (int k = 0; k <= num_points_per_level; k++)
-      {
+      for (int k = 0; k <= num_points_per_level; k++) {
         double z = interval_left + k * dz;
         xp[Z_IDX] = z;
         gkyl_calc_bmag_global(0.0, xp, &bmag_out, bmag_ctx);
-        if (is_maximum && bmag_out > extrema_Bmag)
-        {
+        if (is_maximum && bmag_out > extrema_Bmag) {
           extrema_Bmag = bmag_out;
           extrema_Bmag_location = z;
-        }
-        else if (!is_maximum && bmag_out < extrema_Bmag)
-        {
+        } else if (!is_maximum && bmag_out < extrema_Bmag) {
           extrema_Bmag = bmag_out;
           extrema_Bmag_location = z;
         }
@@ -494,9 +517,8 @@ refine_B_field_extrema(struct gkyl_position_map *gpm)
 
   // Find the change in B over each cell
   double B_total_change = 0.0; // Total change in magnetic field
-  for (int i = 1; i < gpm->constB_ctx->num_extrema; i++)
-  {
-    B_total_change += fabs(gpm->constB_ctx->bmag_extrema[i] - gpm->constB_ctx->bmag_extrema[i-1]);
+  for (int i = 1; i < gpm->constB_ctx->num_extrema; i++) {
+    B_total_change += fabs(gpm->constB_ctx->bmag_extrema[i] - gpm->constB_ctx->bmag_extrema[i - 1]);
   }
   gpm->constB_ctx->dB_cell = B_total_change / (gpm->constB_ctx->N_theta_boundaries);
 }
@@ -533,6 +555,73 @@ position_map_numeric_optimization_function(double theta, void *ctx)
 }
 
 /**
+ * Invert the cumulative field variation between two consecutive field extrema.
+ *
+ * @param ctx Field and target cumulative variation along the reference line.
+ * @param lo Physical coordinate of the left extremum.
+ * @param hi Physical coordinate of the right extremum.
+ * @param bscale Largest absolute field strength at the extrema.
+ * @return Physical coordinate that attains the target, or exit on an invalid map.
+ */
+static double
+position_map_invert_dB(struct opt_Theta_ctx *ctx, double lo, double hi, double bscale)
+{
+  double flo = position_map_numeric_optimization_function(lo, ctx);
+  double fhi = position_map_numeric_optimization_function(hi, ctx);
+  double field_tol = 1e-10 * bscale;
+
+  if (gkyl_is_dfinite(flo) && gkyl_is_dfinite(fhi) && lo < hi) {
+    if (flo < 0.0 && fhi > 0.0) {
+      struct gkyl_qr_res res =
+        gkyl_ridders(position_map_numeric_optimization_function, ctx, lo, hi, flo, fhi, 100, 1e-12);
+      if (res.status == 0 && gkyl_is_dfinite(res.res) && res.res >= lo && res.res <= hi) {
+        double f = position_map_numeric_optimization_function(res.res, ctx);
+        if (gkyl_is_dfinite(f) && fabs(f) <= field_tol) {
+          return res.res;
+        }
+      }
+
+      // A slow Ridders solve can still have a reachable target. Keep its original
+      // bracket and bisect to adjacent coordinates for accurate map derivatives.
+      double mid = lo + 0.5 * (hi - lo);
+      while (mid > lo && mid < hi) {
+        double f = position_map_numeric_optimization_function(mid, ctx);
+        if (!gkyl_is_dfinite(f)) {
+          gkyl_exit("Nonfinite field in the numerical constant-dB position map.");
+        }
+        if (f == 0.0) {
+          return mid;
+        }
+        if (f < 0.0) {
+          lo = mid;
+          flo = f;
+        } else {
+          hi = mid;
+          fhi = f;
+        }
+        mid = lo + 0.5 * (hi - lo);
+      }
+      if (fmin(fabs(flo), fabs(fhi)) <= field_tol) {
+        return fabs(flo) <= fabs(fhi) ? lo : hi;
+      }
+    } else if (fmin(fabs(flo), fabs(fhi)) <= 16.0 * DBL_EPSILON * bscale) {
+      // The target can coincide with an extremum to roundoff.
+      return fabs(flo) <= fabs(fhi) ? lo : hi;
+    }
+  }
+
+  char msg[256];
+  snprintf(
+    msg, sizeof msg,
+    "Numerical constant-dB position map cannot reach cumulative dB %.17g "
+    "in theta [%.17g, %.17g] (field residuals %.17g, %.17g).",
+    ctx->dB_target, lo, hi, flo, fhi
+  );
+  gkyl_exit(msg);
+  return 0.0;
+}
+
+/**
  * Maps the uniform computational coordinate to a non-uniform coordinate
  * according to the numeric constant B mapping.
  * 
@@ -544,7 +633,6 @@ position_map_numeric_optimization_function(double theta, void *ctx)
 static void
 position_map_constB_z_numeric(double t, const double *xn, double *fout, void *ctx)
 {
-
   struct gkyl_position_map *gpm = ctx;
   int num_boundaries = gpm->constB_ctx->N_theta_boundaries;
   double *theta_extrema = gpm->constB_ctx->theta_extrema;
@@ -560,148 +648,95 @@ position_map_constB_z_numeric(double t, const double *xn, double *fout, void *ct
   // Set strict floor and ceiling limits for theta
   // This is to prevent the root finding algorithm from going out of bounds
   // Not fout[0] = theta because of the finite differences and can lead to jumps
-  if (it <= 0 || it >= num_boundaries)
-  {
+  if (it <= 0 || it >= num_boundaries) {
     fout[0] = (it <= 0) ? theta_lo : theta_hi;
     return;
   }
 
-  // Determine which region theta is in
-  // Regions start at 0 and count up to num_extrema-1
-  // Initial guess is not accurate because the theta_extrema are not Theta_extrema
-  // We use itteration to further refine this, but it's a good initial guess
-  int region = 0;
-  for (int i = 1; i <= num_extrema-2; i++)
-  {
-    if (theta >= theta_extrema[i])
-    {
-      region = i;
-    }
-    else
-    {
-      break;
-    }
+  // A constant field has no preferred redistribution. Also preserve the
+  // identity exactly when the requested mapping strength is zero.
+  double bscale = 0.0;
+  for (int i = 0; i < num_extrema; ++i) {
+    bscale = fmax(bscale, fabs(gpm->constB_ctx->bmag_extrema[i]));
+  }
+  if (gpm->constB_ctx->map_strength == 0.0 ||
+      dB_cell * num_boundaries <= 64.0 * DBL_EPSILON * bscale) {
+    fout[0] = theta;
+    return;
   }
 
-  double dB_target, dB_global_lower, B_lower_region;
-  double interval_lower, interval_upper, interval_lower_eval, interval_upper_eval;
+  // Locate the target in cumulative |dB|, which increases through both
+  // rising and falling portions of the field line.
+  const double *bmag_extrema = gpm->constB_ctx->bmag_extrema;
+  double dB_target = dB_cell * it, dB_global_lower = 0.0;
+  int region = 0;
+  for (; region < num_extrema - 2; ++region) {
+    double next = dB_global_lower + fabs(bmag_extrema[region + 1] - bmag_extrema[region]);
+    if (dB_target <= next) {
+      break;
+    }
+    dB_global_lower = next;
+  }
+  double B_lower_region = bmag_extrema[region];
+  double interval_lower = theta_extrema[region], interval_upper = theta_extrema[region + 1];
   struct opt_Theta_ctx ridders_ctx = {
     .gpm = gpm,
     .bmag_ctx = gpm->bmag_ctx,
+    .dB_target = dB_target,
+    .dB_global_lower = dB_global_lower,
+    .B_lower_region = B_lower_region,
   };
-  dB_target = dB_cell * it;
-
-  bool outside_region = true; // Asuume that we identified the region incorrectly
-  while (outside_region)
-  {
-    dB_global_lower = 0.0;
-    for (int i = 0; i < region; i++)
-    {
-      dB_global_lower += fabs(gpm->constB_ctx->bmag_extrema[i+1] - gpm->constB_ctx->bmag_extrema[i]);
-    }
-    B_lower_region = gpm->constB_ctx->bmag_extrema[region];
-
-    ridders_ctx.dB_target = dB_target;
-    ridders_ctx.dB_global_lower = dB_global_lower;
-    ridders_ctx.B_lower_region = B_lower_region;
-
-    interval_lower = theta_extrema[region];
-    interval_upper = theta_extrema[region+1];
-    interval_lower_eval = position_map_numeric_optimization_function(interval_lower, &ridders_ctx);
-    interval_upper_eval = position_map_numeric_optimization_function(interval_upper, &ridders_ctx);
-
-    if (interval_lower_eval * interval_upper_eval < 0) {
-      // If the interval changes sign, then there is a zero in between. We can find the root and are in the correct region
-      outside_region = false;
-    }
-    else {
-      // It means we are in the wrong region
-      if (interval_lower_eval > 0.0 && interval_upper_eval > 0.0) {
-        // If the bounds on the interval are both positive, we should move down a region to make it pass through zero
-        region--;
-        if (region < 0) {
-          // If we can't move down any regions and leave the simulation domain, we are likely on the lower limit of the domain and should just return the input theta
-          fout[0] = theta_lo;
-          return;
-        }
-      }
-      else if (interval_lower_eval < 0.0 && interval_upper_eval < 0.0) {
-        // If the bounds on the interval are both negative, we should move up a region to make it pass through zero
-        region++;
-        if (region > num_extrema-2) {
-          // If we can't move up any regions and leave the simulation domain, we are likely on the upper limit of the domain and should just return the input theta
-          fout[0] = theta_hi;
-          return;
-        }
-      }
-    }
-  }
-
-  struct gkyl_qr_res res = gkyl_ridders(position_map_numeric_optimization_function, &ridders_ctx,
-    interval_lower, interval_upper, interval_lower_eval, interval_upper_eval, 10, 1e-6);
-  double Theta = res.res;
-  fout[0] = Theta*gpm->constB_ctx->map_strength + theta*(1-gpm->constB_ctx->map_strength); 
+  double Theta = position_map_invert_dB(&ridders_ctx, interval_lower, interval_upper, bscale);
+  fout[0] = Theta * gpm->constB_ctx->map_strength + theta * (1 - gpm->constB_ctx->map_strength);
 
   bool enable_limits_min_B = gpm->constB_ctx->enable_maximum_slope_limits_at_min_B;
   bool enable_limits_max_B = gpm->constB_ctx->enable_maximum_slope_limits_at_max_B;
 
-  if (enable_limits_min_B || enable_limits_max_B)
-  {
-    // Set a minimum cell size on the edges
-    // Assume that at inflection points, Theta = theta. This should be true
-    double Theta_left  = interval_lower;
-    double Theta_right = interval_upper;
-    double theta_middle = 0.5 * (interval_lower + interval_upper);
+  if (enable_limits_min_B || enable_limits_max_B) {
+    // An extremum generally moves under the constant-dB map. Anchor the
+    // limiting lines at its computational preimage, not its physical
+    // coordinate, or the map jumps when root finding changes regions.
+    double total_change = dB_cell * num_boundaries;
+    double theta_left = theta_lo + theta_range * dB_global_lower / total_change;
+    double region_change = fabs(gpm->constB_ctx->bmag_extrema[region + 1] - B_lower_region);
+    double theta_right = theta_lo + theta_range * (dB_global_lower + region_change) / total_change;
+    double strength = gpm->constB_ctx->map_strength;
+    double Theta_left = strength * interval_lower + (1.0 - strength) * theta_left;
+    double Theta_right = strength * interval_upper + (1.0 - strength) * theta_right;
+    double theta_middle = 0.5 * (theta_left + theta_right);
 
     bool left_is_maximum = gpm->constB_ctx->min_or_max[region];
-    bool right_is_maximum = gpm->constB_ctx->min_or_max[region+1];
+    bool right_is_maximum = gpm->constB_ctx->min_or_max[region + 1];
 
-    if (theta > theta_middle && left_is_maximum)
-    {
+    if (theta > theta_middle && left_is_maximum) {
       enable_limits_max_B = false;
     }
-    if (theta < theta_middle && right_is_maximum)
-    {
+    if (theta < theta_middle && right_is_maximum) {
       enable_limits_max_B = false;
     }
 
     double max_slope_min_B = gpm->constB_ctx->maximum_slope_at_min_B;
     double max_slope_max_B = gpm->constB_ctx->maximum_slope_at_max_B;
 
-    double right_straight_line_value, left_straight_line_value;
-    if (left_is_maximum){
-      left_straight_line_value = max_slope_max_B * theta + (1-max_slope_max_B) * Theta_left;
-    }
-    else {
-      left_straight_line_value = max_slope_min_B * theta + (1-max_slope_min_B) * Theta_left;
-    }
+    double left_slope = left_is_maximum ? max_slope_max_B : max_slope_min_B;
+    double right_slope = right_is_maximum ? max_slope_max_B : max_slope_min_B;
+    double left_straight_line_value = Theta_left + left_slope * (theta - theta_left);
+    double right_straight_line_value = Theta_right + right_slope * (theta - theta_right);
 
-    if (right_is_maximum){
-      right_straight_line_value = max_slope_max_B * theta + (1-max_slope_max_B) * Theta_right;
-    }
-    else {
-      right_straight_line_value = max_slope_min_B * theta + (1-max_slope_min_B) * Theta_right;
-    }
-
-    if ( fout[0] < right_straight_line_value && 
-      ((right_is_maximum && enable_limits_max_B) || 
-      ((!right_is_maximum) && enable_limits_min_B))) 
-    {
+    if (fout[0] < right_straight_line_value && ((right_is_maximum && enable_limits_max_B) ||
+                                                ((!right_is_maximum) && enable_limits_min_B))) {
       fout[0] = right_straight_line_value;
     }
 
-    if (fout[0] > left_straight_line_value && 
-      ((left_is_maximum && enable_limits_max_B) ||
-      ((!left_is_maximum) && enable_limits_min_B))) 
-    {
+    if (fout[0] > left_straight_line_value &&
+        ((left_is_maximum && enable_limits_max_B) || ((!left_is_maximum) && enable_limits_min_B))) {
       fout[0] = left_straight_line_value;
     }
   }
 }
 
 // Context for Gaussian-weighted integration
-struct gaussian_weight_ctx
-{
+struct gaussian_weight_ctx {
   struct gkyl_position_map *gpm;
   double theta_c; // Center point for Gaussian
   double wd2; // Half-width of averaging window
@@ -714,11 +749,11 @@ position_map_constB_z_numeric_dbl_exp_wrapper(double z, void *ctx)
   struct gaussian_weight_ctx *gw_ctx = ctx;
   double fout[3];
   position_map_constB_z_numeric(0.0, &z, fout, gw_ctx->gpm);
-  
+
   // Apply Gaussian weight: exp(-(z-theta_c)^2 / (2*sigma^2))
   double dz = z - gw_ctx->theta_c;
   double weight = exp(-dz * dz / (2.0 * gw_ctx->sigma * gw_ctx->sigma));
-  
+
   return fout[0] * weight;
 }
 
@@ -726,11 +761,11 @@ double
 gaussian_norm_wrapper(double z, void *ctx)
 {
   struct gaussian_weight_ctx *gw_ctx = ctx;
-  
+
   // Return just the Gaussian weight for normalization
   double dz = z - gw_ctx->theta_c;
   double weight = exp(-dz * dz / (2.0 * gw_ctx->sigma * gw_ctx->sigma));
-  
+
   return weight;
 }
 
@@ -747,53 +782,127 @@ static void
 position_map_constB_z_numeric_moving_average(double t, const double *xn, double *fout, void *ctx)
 {
   struct gkyl_position_map *gpm = ctx;
-  if (gpm->constB_ctx->moving_average_width == 0.0)
-  {
+  if (gpm->constB_ctx->gaussian_std == 0.0) {
     position_map_constB_z_numeric(t, xn, fout, ctx);
+    return;
   }
-  else
-  {
-    const double theta_c = xn[0];
-    double wd2 = gpm->constB_ctx->moving_average_width / 2.0;
-    const double tmin = gpm->grid.lower[0];
-    const double tmax = gpm->grid.upper[0];
-    double rng_lo = theta_c - wd2;
-    double rng_up = theta_c + wd2;
 
-    if (rng_lo < tmin || rng_up > tmax)
-    {
-      wd2 = fmin(fabs(theta_c - tmin), fabs(theta_c - tmax));
-      rng_lo = theta_c - wd2;
-      rng_up = theta_c + wd2;
-      if (wd2 <= 1e-6)
-      {
-        position_map_constB_z_numeric(t, xn, fout, ctx);
-        return;
-      }
-    }
-    double rng_len = rng_up - rng_lo;
+  const double theta_c = xn[0];
+  const double sigma = gpm->constB_ctx->gaussian_std;
+  const double max_width = gpm->constB_ctx->gaussian_max_integration_width;
+  const double tmin = gpm->constB_ctx->theta_min;
+  const double tmax = gpm->constB_ctx->theta_max;
 
-    // Create Gaussian weight context
-    // Gaussian standard deviation (sigma = width/2 gives ~95% of weight within the window)
-    double sigma = wd2 / 2.0;
-    struct gaussian_weight_ctx gw_ctx = {
-      .gpm = gpm,
-      .theta_c = theta_c,
-      .wd2 = wd2,
-      .sigma = sigma,
-    };
+  // Shrink the half-width symmetrically to stay within bounds
+  // This ensures the integration window is always centered at theta_c
+  double dist_to_min = theta_c - tmin;
+  double dist_to_max = tmax - theta_c;
+  double wd2 = fmin(fmin(dist_to_min, dist_to_max) * 0.99, max_width / 2);
 
-    struct gkyl_qr_res res = gkyl_dbl_exp(
-      position_map_constB_z_numeric_dbl_exp_wrapper, &gw_ctx,
-      rng_lo, rng_up, 7, 1e-16);
-
-    // Normalize by the integral of the Gaussian weight over the range
-    // For a Gaussian, we need to divide by the normalization factor
-    struct gkyl_qr_res norm_res = gkyl_dbl_exp(
-      gaussian_norm_wrapper, &gw_ctx,
-      rng_lo, rng_up, 7, 1e-16);
-
-    double theta_avg = res.res / norm_res.res;
-    fout[0] = theta_avg;
+  // If the symmetric window is too small, fall back to unsmoothed
+  if (wd2 < 1e-6) {
+    position_map_constB_z_numeric(t, xn, fout, ctx);
+    return;
   }
+
+  double rng_lo = theta_c - wd2;
+  double rng_up = theta_c + wd2;
+
+  // Keep sigma fixed at the original gaussian_std
+  // This maintains consistent smoothing behavior even at boundaries
+  struct gaussian_weight_ctx gw_ctx = {.gpm = gpm, .theta_c = theta_c, .wd2 = wd2, .sigma = sigma};
+
+  struct gkyl_qr_res res =
+    gkyl_dbl_exp(position_map_constB_z_numeric_dbl_exp_wrapper, &gw_ctx, rng_lo, rng_up, 7, 1e-16);
+
+  // Normalize by the integral of the Gaussian weight over the symmetric range
+  struct gkyl_qr_res norm_res =
+    gkyl_dbl_exp(gaussian_norm_wrapper, &gw_ctx, rng_lo, rng_up, 7, 1e-16);
+
+  double theta_avg = res.res / norm_res.res;
+  fout[0] = theta_avg;
+}
+
+/**
+ * Converts our uniform coordinate along field line length to a non-uniform coordinate
+ * according to a sinusoidal mapping with a specified compression factor at the ends
+ * 
+ * @param t Time
+ * @param xn Uniform coordinate
+ * @param fout Non-uniform coordinate
+ * @param ctx position_map_constB_ctx context for the constant B mapping
+ */
+static void
+position_map_xpt_compression(double t, const double *xn, double *fout, void *ctx)
+{
+  struct gkyl_position_map_xpt_ctx *app = ctx;
+  double uniform_coordinate = xn[0];
+  double zcut = app->zcut;
+  double zshift = uniform_coordinate - app->zcenter;
+  double nonuniform_coordinate =
+    zshift + (1.0 - app->compression_factor) * sin(M_PI * zshift / zcut) * zcut / M_PI +
+    app->zcenter;
+  fout[0] = nonuniform_coordinate;
+}
+
+/**
+ * Converts our uniform coordinate psi to a non-uniform coordinate
+ * according to a sinusoidal mapping with a specified compression factor at the ends
+ * 
+ * @param t Time
+ * @param xn Uniform coordinate
+ * @param fout Non-uniform coordinate
+ * @param ctx position_map_constB_ctx context for the constant B mapping
+ */
+static void
+position_map_sep_compression(double t, const double *xn, double *fout, void *ctx)
+{
+  struct gkyl_position_map_xpt_ctx *app = ctx;
+  double uniform_coordinate = xn[0];
+  double w = app->w;
+  double xshift = uniform_coordinate - app->psisep;
+  double nonuniform_coordinate =
+    xshift - (1.0 - app->radial_compression_factor) * sin(M_PI * xshift / w) * w / M_PI +
+    app->psisep;
+  fout[0] = nonuniform_coordinate;
+}
+
+/**
+ * Evaluates the derivative of the nonuniform coordinate wrt the uniform coordinate 
+ * according to a sinusoidal mapping with a specified compression factor at the ends
+ * 
+ * @param t Time
+ * @param xn Uniform coordinate
+ * @param fout Non-uniform coordinate
+ * @param ctx position_map_constB_ctx context for the constant B mapping
+ */
+static void
+position_map_deriv_xpt_compression(double t, const double *xn, double *fout, void *ctx)
+{
+  struct gkyl_position_map_xpt_ctx *app = ctx;
+  double uniform_coordinate = xn[0];
+  double zcut = app->zcut;
+  double zshift = uniform_coordinate - app->zcenter;
+  double deriv = 1.0 + (1.0 - app->compression_factor) * cos(M_PI * zshift / zcut);
+  fout[0] = deriv;
+}
+
+/**
+ * Evaluates the derivative of the nonuniform coordinate wrt the uniform coordinate 
+ * according to a sinusoidal mapping with a specified compression factor at the ends
+ * 
+ * @param t Time
+ * @param xn Uniform coordinate
+ * @param fout Non-uniform coordinate
+ * @param ctx position_map_constB_ctx context for the constant B mapping
+ */
+static void
+position_map_deriv_sep_compression(double t, const double *xn, double *fout, void *ctx)
+{
+  struct gkyl_position_map_xpt_ctx *app = ctx;
+  double uniform_coordinate = xn[0];
+  double w = app->w;
+  double xshift = uniform_coordinate - app->psisep;
+  double deriv = 1.0 - (1.0 - app->radial_compression_factor) * cos(M_PI * xshift / w);
+  fout[0] = deriv;
 }

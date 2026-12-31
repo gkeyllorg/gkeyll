@@ -4,6 +4,7 @@ import os
 import numpy
 
 adas_data_dir = "."
+ADAS_REQUEST_TIMEOUT = 30
 
 ADAS_FILES = {
     "H":  {"acd": "acd12_h.dat",  "scd": "scd12_h.dat",  "plt": "plt12_h.dat",  "prb": "prb12_h.dat", "zmax": 1},
@@ -22,7 +23,7 @@ def fetch_file_urllib(filename, loc):
     filename_mod = filename.split("_")[0] + "/" + filename
     full_url = f"{base_url}/{filename_mod}"
     try:
-        with urllib.request.urlopen(full_url) as response:
+        with urllib.request.urlopen(full_url, timeout=ADAS_REQUEST_TIMEOUT) as response:
             if response.status != 200:
                 raise urllib.error.HTTPError(full_url, response.status, "Failed to download", response.headers, None)
             content_bytes = response.read()

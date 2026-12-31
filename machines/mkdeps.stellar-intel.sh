@@ -1,5 +1,6 @@
-module load intel/2021.1.2 
-module load openmpi/intel-2021.1/4.1.2 
-cd install-deps
+. "$(dirname "$0")/module_load.stellar-intel.sh"
+
 : "${PREFIX:=$HOME/gkylsoft}"
-./mkdeps.sh --build-openblas=yes --build-superlu=yes --prefix=$PREFIX --build-luajit=yes
+
+cd install-deps
+./mkdeps.sh --build-superlu=yes --prefix=$PREFIX --build-luajit=yes --build-adas=yes
