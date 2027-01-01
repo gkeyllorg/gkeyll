@@ -13,16 +13,16 @@
 #include <gkyl_ref_count.h>
 
 // Object type
-typedef struct gkyl_dg_metric_records gkyl_dg_metric_records;
+typedef struct gkyl_dg_node_geom gkyl_dg_node_geom;
 
-// Records of the geometry at the Gauss-Legendre nodes of the cells of a DG grid, num_quad of them
-// per direction in the volume and num_surf_quad per direction of a face. An element of an array holds the records of all the nodes of a cell: one at each
+// Node geometry at the Gauss-Legendre nodes of the cells of a DG grid, num_quad of them
+// per direction in the volume and num_surf_quad per direction of a face. An element of an array holds the node geometry of all the nodes of a cell: one at each
 // volume node (the first direction slowest, as gkyl_ndim_ordinates_weights and gkyl_dg_geom order
 // them), or cdim blocks, direction by direction, of one at each surface node of the lower face of
 // the cell in the direction. Cell loc of the range has element stride*loc of an array, and element
-// map_stride*loc of the terms of the map: all cells share the first element where the records are
+// map_stride*loc of the terms of the map: all cells share the first element where the node geometry is
 // the same in every cell (the stride is then 0).
-struct gkyl_dg_metric_records {
+struct gkyl_dg_node_geom {
   int cdim; // Configuration-space dimensions.
   bool is_mapped; // Whether the grid is mapped by mapc2p (the geometry of a gkyl_dg_geom).
   int num_quad; // Gauss-Legendre nodes per direction.
@@ -31,7 +31,7 @@ struct gkyl_dg_metric_records {
   int num_vol_nodes; // Volume nodes of a cell: num_quad^cdim.
   int stride; // 1: an element per cell; 0: one element for all cells.
   int map_stride; // The same for face_map and vol_map.
-  // All arrays are device arrays on the GPU, and 0 where the records do not hold them.
+  // All arrays are device arrays on the GPU, and 0 where the node geometry does not hold them.
   struct gkyl_array *face; // Frames of the lower faces: struct gkyl_gr_face_frame.
   struct gkyl_array *vol; // Metric at the volume nodes: struct gkyl_gr_node_metric.
   struct gkyl_array *face_map; // Terms of the map on the lower faces: struct gkyl_dg_map_face.
@@ -39,7 +39,7 @@ struct gkyl_dg_metric_records {
   // With with_fluid_terms: at the volume nodes, the metric with the gradient of the slab with cdim
   // coordinates (gkyl_gr_metric_point_slab) and the frame of the coordinate directions, struct
   // gkyl_gr_node_geom.
-  struct gkyl_array *node_geom;
+  struct gkyl_array *vol_gr_geom;
   // With with_center: frames of the center of a cell, cdim + 1 struct gkyl_gr_face_frame: one per
   // direction of the grid, then that of the coordinate directions.
   struct gkyl_array *center;
@@ -57,10 +57,10 @@ struct gkyl_dg_metric_records {
 };
 
 // Input packaged as a struct
-struct gkyl_dg_metric_records_inp {
+struct gkyl_dg_node_geom_inp {
   const struct gkyl_rect_grid *grid; // Configuration-space grid.
   const struct gkyl_basis *conf_basis; // Configuration-space basis functions.
-  const struct gkyl_range *range; // Range of the cells (that of the arrays the records serve).
+  const struct gkyl_range *range; // Range of the cells (that of the arrays the node geometry serves).
   int num_quad; // Nodes per direction (0: those of dg_geom, or p + 1 without one).
   int num_surf_quad; // Nodes per direction of a face (0: those of dg_geom, or num_quad without one).
   // Geometry of the grid mapped by mapc2p (gkyl_dg_geom_new on the host, over a range that holds
@@ -84,18 +84,18 @@ struct gkyl_dg_metric_records_inp {
   // live cells; the other nodes take the Minkowski metric, so that no point inside of a block
   // of excised cells is read.
   struct gkyl_dg_array_mask *mask;
-  bool with_center; // Whether the records hold the frames of the cell centers.
-  // Whether the state of the fluid the records serve carries sqrt(det gamma_ij) (metric_func is
+  bool with_center; // Whether the node geometry holds the frames of the cell centers.
+  // Whether the state of the fluid the node geometry serves carries sqrt(det gamma_ij) (metric_func is
   // required): J is then everywhere the Jacobian of the map times sqrt(det gamma_ij) at the node.
   // map_with_sqrt_det: a Newtonian fluid in a chart of flat space (chart_src).
-  // with_fluid_terms: a relativistic fluid (node_geom and press_fac).
+  // with_fluid_terms: a relativistic fluid (vol_gr_geom and press_fac).
   bool map_with_sqrt_det;
   bool with_fluid_terms;
-  bool use_gpu; // Whether the records are read on the GPU.
+  bool use_gpu; // Whether the node geometry is read on the GPU.
 };
 
 /**
- * Create the records of the geometry at the nodes of the cells of a range. The geometry of the map
+ * Create the geometry at the nodes of the cells of a range. The geometry of the map
  * at the nodes (position, dual vectors, Jacobian, and the triple and area element of each face) is
  * that of dg_geom, or that of the position map with one Jacobian per direction in each cell, the
  * identity without one. The metric is that of metric_func at the physical position of each node.
@@ -111,7 +111,7 @@ struct gkyl_dg_metric_records_inp {
  * - The frame of the center of a cell in a direction is that of the metric at the mean position of
  *   its volume nodes and of the triple of the mean J e^d and tangent vectors, without an area. The
  *   last frame of the center is that of the metric there and of the coordinate directions, as the
- *   frames of node_geom at the volume nodes.
+ *   frames of vol_gr_geom at the volume nodes.
  *
  * For a state that carries sqrt(det gamma_ij) (map_with_sqrt_det, with_fluid_terms), J is the
  * Jacobian of the map times sqrt(det gamma_ij) at the node: in J e^a_i, in the projection, and in
@@ -120,25 +120,23 @@ struct gkyl_dg_metric_records_inp {
  * formed there. The pressure factors are computed in the cells that have an upper neighbor in the
  * range in every direction (0 in the others).
  *
- * @param inp Input parameters defined in gkyl_dg_metric_records_inp struct.
- * @return New records.
+ * @param inp Input parameters defined in gkyl_dg_node_geom_inp struct.
+ * @return New node geometry.
  */
-struct gkyl_dg_metric_records *gkyl_dg_metric_records_new(
-  const struct gkyl_dg_metric_records_inp *inp
-);
+struct gkyl_dg_node_geom *gkyl_dg_node_geom_new(const struct gkyl_dg_node_geom_inp *inp);
 
 /**
  * Frames of the surface nodes of the lower face of a cell in a direction.
  *
- * @param face Frames of the lower faces (face of the records; a device array on the GPU).
- * @param stride Cell stride of the frames (stride of the records).
- * @param num_surf_nodes Surface nodes of a face (num_surf_nodes of the records).
+ * @param face Frames of the lower faces (face of the node geometry; a device array on the GPU).
+ * @param stride Cell stride of the frames (stride of the node geometry).
+ * @param num_surf_nodes Surface nodes of a face (num_surf_nodes of the node geometry).
  * @param dir Direction of the face.
- * @param loc Linear index of the cell in the range of the records.
+ * @param loc Linear index of the cell in the range of the node geometry.
  * @return Frames of the nodes of the face.
  */
 GKYL_CU_DH static inline const struct gkyl_gr_face_frame *
-gkyl_dg_metric_records_face_frames(
+gkyl_dg_node_geom_face_frames(
   const struct gkyl_array *face, int stride, int num_surf_nodes, int dir, long loc
 )
 {
@@ -150,16 +148,16 @@ gkyl_dg_metric_records_face_frames(
 /**
  * Terms of the map at the surface nodes of the lower face of a cell in a direction.
  *
- * @param face_map Terms of the map at the nodes of the lower faces (face_map of the records; a
+ * @param face_map Terms of the map at the nodes of the lower faces (face_map of the node geometry; a
  *   device array on the GPU).
- * @param map_stride Cell stride of the terms of the map (map_stride of the records).
- * @param num_surf_nodes Surface nodes of a face (num_surf_nodes of the records).
+ * @param map_stride Cell stride of the terms of the map (map_stride of the node geometry).
+ * @param num_surf_nodes Surface nodes of a face (num_surf_nodes of the node geometry).
  * @param dir Direction of the face.
- * @param loc Linear index of the cell in the range of the records.
+ * @param loc Linear index of the cell in the range of the node geometry.
  * @return Terms of the map at the nodes of the face.
  */
 GKYL_CU_DH static inline const struct gkyl_dg_map_face *
-gkyl_dg_metric_records_face_map(
+gkyl_dg_node_geom_face_map(
   const struct gkyl_array *face_map, int map_stride, int num_surf_nodes, int dir, long loc
 )
 {
@@ -177,27 +175,25 @@ gkyl_dg_metric_records_face_map(
  * @param side Face of the boundary cell: -1 for its lower face, +1 for its upper face.
  * @param loc_skin Linear index of the boundary cell.
  * @param loc_ghost Linear index of its neighbor beyond the edge, in the same range.
- * @return Linear index of the cell that holds the records of the face.
+ * @return Linear index of the cell that holds the node geometry of the face.
  */
 GKYL_CU_DH static inline long
-gkyl_dg_metric_records_skin_face_loc(int edge, int side, long loc_skin, long loc_ghost)
+gkyl_dg_node_geom_skin_face_loc(int edge, int side, long loc_skin, long loc_ghost)
 {
   return side < 0 ? loc_skin : loc_skin + edge * (loc_ghost - loc_skin);
 }
 
 /**
- * Acquire a pointer to the records.
+ * Acquire a pointer to the node geometry.
  *
- * @param rec Records.
+ * @param ng Node geometry.
  * @return Acquired pointer.
  */
-struct gkyl_dg_metric_records *gkyl_dg_metric_records_acquire(
-  const struct gkyl_dg_metric_records *rec
-);
+struct gkyl_dg_node_geom *gkyl_dg_node_geom_acquire(const struct gkyl_dg_node_geom *ng);
 
 /**
- * Release the records.
+ * Release the node geometry.
  *
- * @param rec Records to release.
+ * @param ng Node geometry to release.
  */
-void gkyl_dg_metric_records_release(const struct gkyl_dg_metric_records *rec);
+void gkyl_dg_node_geom_release(const struct gkyl_dg_node_geom *ng);

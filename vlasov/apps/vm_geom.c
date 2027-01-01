@@ -482,6 +482,9 @@ vm_geom_init(struct gkyl_vm *vm_app_inp, struct gkyl_vlasov_app *app, struct vm_
     vmg->chart_ctx.is_held[c] = vm_app_inp->geometry.is_held[c];
     vmg->chart_ctx.held[c] = vm_app_inp->geometry.held[c];
   }
+  vmg->chart_ctx_flat = vmg->chart_ctx;
+  vmg->chart_ctx_flat.spacetime = 0;
+  vmg->chart_ctx_flat.frame_rotation = 0.0;
   vmg->metric_func = 0;
   vmg->metric_ctx = 0;
   if (vmg->spacetime || vmg->has_gr_fields) {
@@ -503,9 +506,105 @@ vm_geom_init(struct gkyl_vm *vm_app_inp, struct gkyl_vlasov_app *app, struct vm_
   }
 }
 
+struct gkyl_dg_geom *
+vm_geom_dg_geom_acquire(struct gkyl_vlasov_app *app, int nquad, int nquad_surf, int ncurl)
+{
+  struct vm_geom *vmg = app->vm_geom;
+  int nodes[3] = {nquad, nquad_surf > 0 ? nquad_surf : nquad, ncurl};
+  for (int i = 0; i < vmg->num_dg_geom; ++i) {
+    const int *have = vmg->dg_geom_nodes[i];
+    if (have[0] == nodes[0] && have[1] == nodes[1] && have[2] == nodes[2]) {
+      return gkyl_dg_geom_acquire(vmg->dg_geom[i]);
+    }
+  }
+  assert(vmg->num_dg_geom < VM_GEOM_MAX_DG_GEOM);
+  int idx = vmg->num_dg_geom++;
+  vmg->dg_geom[idx] = gkyl_dg_geom_new(&(struct gkyl_dg_geom_inp){
+    .grid = &app->grid,
+    .range = &app->local_ext,
+    .nquad = nquad,
+    .nquad_surf = nquad_surf,
+    .ncurl = ncurl,
+    .mapc2p = app->mapc2p,
+    .ctx = app->c2p_ctx,
+  });
+  for (int k = 0; k < 3; ++k) {
+    vmg->dg_geom_nodes[idx][k] = nodes[k];
+  }
+  return gkyl_dg_geom_acquire(vmg->dg_geom[idx]);
+}
+
+// Whether two inputs of the node geometry ask for the same one (inputs in the form of
+// vm_geom_node_geom_acquire: nquad_surf set, and the members that their source of the map does
+// not read cleared).
+static bool
+vm_geom_node_geom_inp_is_same(
+  const struct vm_geom_node_geom_inp *inp_a, const struct vm_geom_node_geom_inp *inp_b
+)
+{
+  return inp_a->nquad == inp_b->nquad && inp_a->nquad_surf == inp_b->nquad_surf &&
+         inp_a->ncurl == inp_b->ncurl && inp_a->use_map_geom == inp_b->use_map_geom &&
+         inp_a->with_pos_jacob == inp_b->with_pos_jacob &&
+         inp_a->metric_func == inp_b->metric_func && inp_a->metric_ctx == inp_b->metric_ctx &&
+         inp_a->mask == inp_b->mask && inp_a->with_center == inp_b->with_center &&
+         inp_a->map_with_sqrt_det == inp_b->map_with_sqrt_det &&
+         inp_a->with_fluid_terms == inp_b->with_fluid_terms;
+}
+
+struct gkyl_dg_node_geom *
+vm_geom_node_geom_acquire(struct gkyl_vlasov_app *app, const struct vm_geom_node_geom_inp *inp)
+{
+  struct vm_geom *vmg = app->vm_geom;
+  // What the input asks for: the Jacobian of the position map enters only without the geometry
+  // of the map and on a map that is not the identity, the curl nodes only with that geometry.
+  struct vm_geom_node_geom_inp ask = *inp;
+  ask.nquad_surf = inp->nquad_surf > 0 ? inp->nquad_surf : inp->nquad;
+  ask.ncurl = inp->use_map_geom ? inp->ncurl : 0;
+  ask.with_pos_jacob = inp->with_pos_jacob && !inp->use_map_geom && !app->pos_map->is_identity;
+  for (int i = 0; i < vmg->num_node_geom; ++i) {
+    if (vm_geom_node_geom_inp_is_same(&vmg->node_geom_inp[i], &ask)) {
+      return gkyl_dg_node_geom_acquire(vmg->node_geom[i]);
+    }
+  }
+  assert(vmg->num_node_geom < VM_GEOM_MAX_NODE_GEOM);
+  int idx = vmg->num_node_geom++;
+  struct gkyl_dg_geom *dg_geom =
+    inp->use_map_geom ? vm_geom_dg_geom_acquire(app, inp->nquad, inp->nquad_surf, inp->ncurl) : 0;
+  bool with_pos_jacob = inp->with_pos_jacob && !app->pos_map->is_identity;
+  vmg->node_geom[idx] = gkyl_dg_node_geom_new(&(struct gkyl_dg_node_geom_inp){
+    .grid = &app->grid,
+    .conf_basis = &app->basis,
+    .range = &app->local_ext,
+    .num_quad = inp->nquad,
+    .num_surf_quad = inp->nquad_surf,
+    .dg_geom = dg_geom,
+    .jacob_pos = with_pos_jacob ? app->pos_map->jacob_pos_host : 0,
+    .c2p_func = vm_pos_c2p,
+    .c2p_func_ctx = app->pos_map,
+    .metric_func = inp->metric_func,
+    .metric_ctx = inp->metric_ctx,
+    .mask = inp->mask,
+    .with_center = inp->with_center,
+    .map_with_sqrt_det = inp->map_with_sqrt_det,
+    .with_fluid_terms = inp->with_fluid_terms,
+    .use_gpu = app->use_gpu,
+  });
+  vmg->node_geom_inp[idx] = ask;
+  if (dg_geom) {
+    gkyl_dg_geom_release(dg_geom);
+  }
+  return gkyl_dg_node_geom_acquire(vmg->node_geom[idx]);
+}
+
 void
 vm_geom_release(const gkyl_vlasov_app *app, const struct vm_geom *vmg)
 {
+  for (int i = 0; i < vmg->num_node_geom; ++i) {
+    gkyl_dg_node_geom_release(vmg->node_geom[i]);
+  }
+  for (int i = 0; i < vmg->num_dg_geom; ++i) {
+    gkyl_dg_geom_release(vmg->dg_geom[i]);
+  }
   vm_excision_release(vmg);
   // Release all variables associated with vm geom for dg-gr-maxwells
   if (vmg->has_gr_fields) {

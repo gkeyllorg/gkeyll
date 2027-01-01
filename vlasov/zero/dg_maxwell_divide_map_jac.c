@@ -7,14 +7,13 @@
 void
 gkyl_dg_maxwell_divide_map_jac(
   const struct gkyl_basis *conf_basis, const struct gkyl_range *conf_range,
-  const struct gkyl_dg_metric_records *records, const struct gkyl_array *em,
-  struct gkyl_array *em_no_J
+  const struct gkyl_dg_node_geom *node_geom, const struct gkyl_array *em, struct gkyl_array *em_no_J
 )
 {
-  assert(records->is_mapped);
+  assert(node_geom->is_mapped);
 #ifdef GKYL_HAVE_CUDA
   if (gkyl_array_is_cu_dev(em_no_J)) {
-    gkyl_dg_maxwell_divide_map_jac_cu(conf_basis, conf_range, records, em, em_no_J);
+    gkyl_dg_maxwell_divide_map_jac_cu(conf_basis, conf_range, node_geom, em, em_no_J);
     return;
   }
 #endif
@@ -28,7 +27,7 @@ gkyl_dg_maxwell_divide_map_jac(
   while (gkyl_range_iter_next(&iter)) {
     long loc = gkyl_range_idx(conf_range, iter.idx);
     divide_map_jac(
-      gkyl_array_cfetch(records->vol_map, loc), gkyl_array_cfetch(em, loc),
+      gkyl_array_cfetch(node_geom->vol_map, loc), gkyl_array_cfetch(em, loc),
       gkyl_array_fetch(em_no_J, loc)
     );
   }
@@ -39,8 +38,7 @@ gkyl_dg_maxwell_divide_map_jac(
 void
 gkyl_dg_maxwell_divide_map_jac_cu(
   const struct gkyl_basis *conf_basis, const struct gkyl_range *conf_range,
-  const struct gkyl_dg_metric_records *records, const struct gkyl_array *em,
-  struct gkyl_array *em_no_J
+  const struct gkyl_dg_node_geom *node_geom, const struct gkyl_array *em, struct gkyl_array *em_no_J
 )
 {
   assert(false);

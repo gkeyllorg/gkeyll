@@ -1601,7 +1601,7 @@ struct vm_fluid_species {
   double wall_loss_rate; // particle loss rate through the absorbing walls (stage), all ranks
 
   // Position map: the state carries the position-map Jacobian J (constant in a cell) on a
-  // non-identity map, and the solvers take it with the records of the map (map_records). On the
+  // non-identity map, and the solvers take it with the node geometry of the map (node_geom). On the
   // identity map the state is the physical one (fluid_no_J is NULL).
   bool weight_by_pos_jacob; // the state carries the position-map Jacobian
   struct gkyl_array *fluid_no_J; // physical state (NULL on the identity map)
@@ -1611,24 +1611,26 @@ struct vm_fluid_species {
 
   // Mapping mapc2p (an Euler or isothermal Euler fluid): the state is J times the physical state,
   // with J the Jacobian of the map, and the solver reads it with the geometry of the map at the
-  // p + 1 Gauss-Legendre nodes per direction (dg_geom, on the host) through its records. The
+  // p + 1 Gauss-Legendre nodes per direction (dg_geom, on the host) through its node geometry. The
   // physical state of the output is the state times the reciprocal of the projection of J at
   // those nodes (fluid_no_J, with its host array fluid_no_J_host).
   // In a chart of flat space other than the Cartesian one (geometry.chart; with or without mapc2p,
   // whose map then gives the coordinates of the chart) the solve is the same with the metric of
-  // the chart in the records: the state is J sqrt(gamma) [rho, S_i, E], with the momentum
+  // the chart in the node geometry: the state is J sqrt(gamma) [rho, S_i, E], with the momentum
   // covariant in the basis of the chart and sqrt(gamma) its volume element.
   bool is_mapped; // the grid is mapped by mapc2p or has a chart of flat space
   bool is_chart; // the coordinates are those of a chart of flat space other than the Cartesian
   struct gkyl_chart_metric_ctx chart_ctx; // context of the metric of the chart
-  struct gkyl_dg_geom *dg_geom; // geometry of the map (0 without the map)
+  // geometry of the map (acquired from the geometry of the app; 0 without the map)
+  struct gkyl_dg_geom *dg_geom;
   // Stationary state of the initial condition (0 unless the species takes one).
   struct gkyl_gr_stationary_cons *stationary;
-  // Records of the geometry of the grid for the Euler-family fluids (0 for the other fluids): those
-  // of mapc2p, of the position map or of the identity, for a general relativistic fluid in the
-  // spacetime of the app. The solvers of the Euler, isothermal Euler and general relativistic fluids
-  // read them, and the slope limiter of every one of them, with the frames of the cell centers.
-  struct gkyl_dg_metric_records *map_records;
+  // Node geometry of the grid for the Euler-family fluids (0 for the other fluids), acquired from
+  // the geometry of the app: that of mapc2p, of the position map or of the identity, for a general
+  // relativistic fluid in the spacetime of the app. The solvers of the Euler, isothermal Euler and
+  // general relativistic fluids read it, and the slope limiter of every one of them, with the
+  // frames of the cell centers.
+  struct gkyl_dg_node_geom *node_geom;
   struct gkyl_array *fluid_no_J_host; // host array of fluid_no_J (0 without the map)
   // The physical state of a state for the output and its primitive variables: the state itself on
   // the identity map, or its division by J into fluid_no_J (on the mapping mapc2p over the local
@@ -4382,16 +4384,16 @@ void vm_pkpm_species_lbo_release(
 /** vm_pkpm_species API */
 
 /**
- * Records of the geometry of the grid of the app for the PKPM solver, those of the position
- * map: 2 nodes per direction in the volume, at which the flow, the thermal speed and the field
- * direction are formed.
+ * Node geometry of the grid of the app for the PKPM solver, from the geometry of the app
+ * (vm_geom_node_geom_acquire): 2 nodes per direction in the volume, at which the flow, the
+ * thermal speed and the field direction are formed, with the Jacobian of the map in its terms.
  *
  * @param app Vlasov app object
  * @param num_surf_quad Nodes per direction of a face (0: those of the volume)
- * @return New records
+ * @return Acquired pointer to the node geometry
  */
-struct gkyl_dg_metric_records *vm_pkpm_species_records_new(
-  const struct gkyl_vlasov_app *app, int num_surf_quad
+struct gkyl_dg_node_geom *vm_pkpm_species_node_geom_acquire(
+  struct gkyl_vlasov_app *app, int num_surf_quad
 );
 
 /**

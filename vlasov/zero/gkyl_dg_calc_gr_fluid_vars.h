@@ -3,7 +3,7 @@
 #include <gkyl_dg_array_mask.h>
 #include <gkyl_array.h>
 #include <gkyl_basis.h>
-#include <gkyl_dg_metric_records.h>
+#include <gkyl_dg_node_geom.h>
 #include <gkyl_range.h>
 #include <gkyl_wv_eqn.h>
 
@@ -16,15 +16,15 @@ struct gkyl_dg_calc_gr_fluid_vars_inp {
   // selects the system.
   const struct gkyl_wv_eqn *wv_eqn;
   const struct gkyl_basis *cbasis; // Configuration-space basis functions (polynomial order 1).
-  // Records of the geometry of the grid in the spacetime (gkyl_dg_metric_records with metric_func
+  // Node geometry of the grid in the spacetime (gkyl_dg_node_geom with metric_func
   // and with_fluid_terms): the metric, its gradient and an orthonormal frame at the 2^cdim interior
-  // Gauss-Legendre nodes of each cell (node_geom) and the terms of the map there (vol_map).
-  const struct gkyl_dg_metric_records *records;
+  // Gauss-Legendre nodes of each cell (vol_gr_geom) and the terms of the map there (vol_map).
+  const struct gkyl_dg_node_geom *node_geom;
   // Mask of the live cells (true: live, false: excised), or 0: every cell is live. An excised
   // cell keeps its primitive variables, gets zero output, integrated quantities and largest speed,
   // and takes no damping of psi.
   struct gkyl_dg_array_mask *mask;
-  // Whether the updater runs on the device: the records are then device records, and the wave
+  // Whether the updater runs on the device: the node geometry is then on the device, and the wave
   // equation object must have been created with use_gpu (its equation of state on the device).
   bool use_gpu;
 };

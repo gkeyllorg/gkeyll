@@ -2,7 +2,7 @@
 
 #include <gkyl_dg_eqn.h>
 #include <gkyl_dg_euler.h>
-#include <gkyl_dg_metric_records.h>
+#include <gkyl_dg_node_geom.h>
 #include <gkyl_eqn_type.h>
 #include <gkyl_euler_kernels.h>
 #include <gkyl_iso_euler_kernels.h>
@@ -86,15 +86,15 @@ struct dg_euler {
   // opposite to the edge. A wall does not use the exterior state (its ext_side is that of the edge).
   enum gkyl_fluid_edge_type edge_type[2 * GKYL_MAX_CDIM];
   int ext_side[2 * GKYL_MAX_CDIM];
-  // Records of the geometry (acquired; host pointer, 0 on the device copy), their arrays (borrowed
-  // from the records; device pointers on the device copy), their cell strides and the surface nodes
+  // Node geometry (acquired; host pointer, 0 on the device copy), its arrays (borrowed
+  // from the node geometry; device pointers on the device copy), their cell strides and the surface nodes
   // of a face.
-  const struct gkyl_dg_metric_records *records;
+  const struct gkyl_dg_node_geom *node_geom;
   const struct gkyl_array *face_frame;
   const struct gkyl_array *face_map;
   const struct gkyl_array *metric_vol;
   const struct gkyl_array *vol_map;
-  // Gradient of the metric and pressure factor of a chart whose metric varies (records made with
+  // Gradient of the metric and pressure factor of a chart whose metric varies (node geometry made with
   // map_with_sqrt_det; 0 otherwise).
   const struct gkyl_array *chart_src;
   int stride;
@@ -168,7 +168,7 @@ void gkyl_dg_euler_free(const struct gkyl_ref_count *ref);
 /**
  * Set the members of the equation object that are the same on the host and on the device: the
  * sizes, the range, the parameters of the wave equation object, the flux boundary conditions, and
- * the stored fluxes and the records of the geometry, which are acquired (their host handles).
+ * the stored fluxes and the node geometry, which are acquired (their host handles).
  *
  * @param euler Equation object (host struct).
  * @param inp Input parameters.
@@ -252,7 +252,7 @@ surf(
 GKYL_CU_D static inline const struct gkyl_gr_face_frame *
 dg_euler_face_frames(const struct dg_euler *euler, int dir, long loc)
 {
-  return gkyl_dg_metric_records_face_frames(
+  return gkyl_dg_node_geom_face_frames(
     euler->face_frame, euler->stride, euler->num_surf_nodes, dir, loc
   );
 }
@@ -260,7 +260,7 @@ dg_euler_face_frames(const struct dg_euler *euler, int dir, long loc)
 GKYL_CU_D static inline const struct gkyl_dg_map_face *
 dg_euler_face_map(const struct dg_euler *euler, int dir, long loc)
 {
-  return gkyl_dg_metric_records_face_map(
+  return gkyl_dg_node_geom_face_map(
     euler->face_map, euler->map_stride, euler->num_surf_nodes, dir, loc
   );
 }
@@ -322,8 +322,8 @@ dg_euler_edge_face_flux(
   const struct dg_euler *euler = container_of(eqn, struct dg_euler, eqn);
   int e = edge < 0 ? dir : dir + euler->cdim;
   int ext_side = euler->ext_side[e];
-  long loc_face = gkyl_dg_metric_records_skin_face_loc(edge, edge, loc_skin, loc_ghost);
-  long loc_ext = gkyl_dg_metric_records_skin_face_loc(edge, ext_side, loc_skin, loc_ghost);
+  long loc_face = gkyl_dg_node_geom_skin_face_loc(edge, edge, loc_skin, loc_ghost);
+  long loc_ext = gkyl_dg_node_geom_skin_face_loc(edge, ext_side, loc_skin, loc_ghost);
   const struct gkyl_gr_face_frame *frame = dg_euler_face_frames(euler, dir, loc_face);
   return euler->edge_flux_surf[dir](
     &euler->euler_par, dx, frame, dg_euler_face_map(euler, dir, loc_face), frame,
@@ -341,8 +341,8 @@ dg_iso_euler_edge_face_flux(
   const struct dg_euler *euler = container_of(eqn, struct dg_euler, eqn);
   int e = edge < 0 ? dir : dir + euler->cdim;
   int ext_side = euler->ext_side[e];
-  long loc_face = gkyl_dg_metric_records_skin_face_loc(edge, edge, loc_skin, loc_ghost);
-  long loc_ext = gkyl_dg_metric_records_skin_face_loc(edge, ext_side, loc_skin, loc_ghost);
+  long loc_face = gkyl_dg_node_geom_skin_face_loc(edge, edge, loc_skin, loc_ghost);
+  long loc_ext = gkyl_dg_node_geom_skin_face_loc(edge, ext_side, loc_skin, loc_ghost);
   const struct gkyl_gr_face_frame *frame = dg_euler_face_frames(euler, dir, loc_face);
   return euler->iso_edge_flux_surf[dir](
     &euler->iso_euler_par, dx, frame, dg_euler_face_map(euler, dir, loc_face), frame,
@@ -363,8 +363,8 @@ dg_euler_chart_copy_face_flux(
   const struct dg_euler *euler = container_of(eqn, struct dg_euler, eqn);
   int e = edge < 0 ? dir : dir + euler->cdim;
   int ext_side = euler->ext_side[e];
-  long loc_face = gkyl_dg_metric_records_skin_face_loc(edge, edge, loc_skin, loc_ghost);
-  long loc_ext = gkyl_dg_metric_records_skin_face_loc(edge, ext_side, loc_skin, loc_ghost);
+  long loc_face = gkyl_dg_node_geom_skin_face_loc(edge, edge, loc_skin, loc_ghost);
+  long loc_ext = gkyl_dg_node_geom_skin_face_loc(edge, ext_side, loc_skin, loc_ghost);
   struct gkyl_gr_face_frame frame_ext[DG_EULER_MAX_SURF_NODES];
   dg_euler_carry_frames(euler, dir, loc_face, loc_ext, frame_ext);
   return euler->edge_flux_surf[dir](
@@ -384,8 +384,8 @@ dg_iso_euler_chart_copy_face_flux(
   const struct dg_euler *euler = container_of(eqn, struct dg_euler, eqn);
   int e = edge < 0 ? dir : dir + euler->cdim;
   int ext_side = euler->ext_side[e];
-  long loc_face = gkyl_dg_metric_records_skin_face_loc(edge, edge, loc_skin, loc_ghost);
-  long loc_ext = gkyl_dg_metric_records_skin_face_loc(edge, ext_side, loc_skin, loc_ghost);
+  long loc_face = gkyl_dg_node_geom_skin_face_loc(edge, edge, loc_skin, loc_ghost);
+  long loc_ext = gkyl_dg_node_geom_skin_face_loc(edge, ext_side, loc_skin, loc_ghost);
   struct gkyl_gr_face_frame frame_ext[DG_EULER_MAX_SURF_NODES];
   dg_euler_carry_frames(euler, dir, loc_face, loc_ext, frame_ext);
   return euler->iso_edge_flux_surf[dir](

@@ -28,10 +28,10 @@ gkyl_dg_sr_ultra_rel_euler_cu_dev_inew(const struct gkyl_dg_sr_ultra_rel_euler_i
   sr_ultra_rel_euler->eqn.flags = 0;
   GKYL_SET_CU_ALLOC(sr_ultra_rel_euler->eqn.flags);
 
-  // The device copy holds the device pointers of the arrays and of the arrays of the records; the
+  // The device copy holds the device pointers of the arrays and of the arrays of the node geometry; the
   // host object keeps the handles it acquired.
   struct dg_sr_ultra_rel_euler sr_ultra_rel_euler_dev = *sr_ultra_rel_euler;
-  sr_ultra_rel_euler_dev.records = 0;
+  sr_ultra_rel_euler_dev.node_geom = 0;
   sr_ultra_rel_euler_dev.prim = sr_ultra_rel_euler->prim->on_dev;
   sr_ultra_rel_euler_dev.conf_flux_surf = sr_ultra_rel_euler->conf_flux_surf->on_dev;
   sr_ultra_rel_euler_dev.face_frame = sr_ultra_rel_euler->face_frame->on_dev;

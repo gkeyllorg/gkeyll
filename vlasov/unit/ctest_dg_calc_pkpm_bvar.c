@@ -26,14 +26,14 @@ mkarr(long nc, long size)
   return gkyl_array_new(GKYL_DOUBLE, nc, size);
 }
 
-// Records of the geometry of a grid without a map (the updaters always take them).
-static struct gkyl_dg_metric_records *
-identity_records(
+// Node geometry of a grid without a map (the updaters always take one).
+static struct gkyl_dg_node_geom *
+identity_node_geom(
   const struct gkyl_rect_grid *cgrid, const struct gkyl_range *clocal_ext,
   const struct gkyl_basis *cbasis
 )
 {
-  return gkyl_dg_metric_records_new(&(struct gkyl_dg_metric_records_inp){
+  return gkyl_dg_node_geom_new(&(struct gkyl_dg_node_geom_inp){
     .grid = cgrid,
     .conf_basis = cbasis,
     .range = clocal_ext,
@@ -90,7 +90,7 @@ test_bvar(int cdim)
 
   struct gkyl_range local, local_ext;
   gkyl_create_grid_ranges(&grid, ghost, &local_ext, &local);
-  struct gkyl_dg_metric_records *rec = identity_records(&grid, &local_ext, &basis);
+  struct gkyl_dg_node_geom *ng = identity_node_geom(&grid, &local_ext, &basis);
 
   struct gkyl_array *em = mkarr(8 * nb, local_ext.volume);
   struct gkyl_array *bvar = mkarr(3 * nb, local_ext.volume);
@@ -102,7 +102,7 @@ test_bvar(int cdim)
   struct gkyl_dg_calc_pkpm_bvar *up = gkyl_dg_calc_pkpm_bvar_inew(&(struct gkyl_dg_calc_pkpm_bvar_inp){
     .conf_grid = &grid,
     .conf_basis = &basis,
-    .records = rec,
+    .node_geom = ng,
     .use_gpu = false,
   });
   gkyl_dg_calc_pkpm_bvar_advance(up, &local_ext, em, bvar);
@@ -150,7 +150,7 @@ test_bvar(int cdim)
   }
 
   gkyl_dg_calc_pkpm_bvar_release(up);
-  gkyl_dg_metric_records_release(rec);
+  gkyl_dg_node_geom_release(ng);
   gkyl_array_release(bvar);
   gkyl_array_release(em);
 }
@@ -184,7 +184,7 @@ test_dtB_over_magB(int cdim)
   int nb = basis.num_basis;
   struct gkyl_range local, local_ext;
   gkyl_create_grid_ranges(&grid, ghost, &local_ext, &local);
-  struct gkyl_dg_metric_records *rec = identity_records(&grid, &local_ext, &basis);
+  struct gkyl_dg_node_geom *ng = identity_node_geom(&grid, &local_ext, &basis);
 
   struct gkyl_array *em = mkarr(8 * nb, local_ext.volume), *dt_em = mkarr(8 * nb, local_ext.volume);
   struct gkyl_array *out = mkarr(3 * nb, local_ext.volume), *bvar = mkarr(3 * nb, local_ext.volume);
@@ -200,7 +200,7 @@ test_dtB_over_magB(int cdim)
   struct gkyl_dg_calc_pkpm_bvar *up = gkyl_dg_calc_pkpm_bvar_inew(&(struct gkyl_dg_calc_pkpm_bvar_inp){
     .conf_grid = &grid,
     .conf_basis = &basis,
-    .records = rec,
+    .node_geom = ng,
     .use_gpu = false,
   });
   TEST_CHECK(gkyl_dg_calc_pkpm_bvar_dtB_over_magB(up, &local, em, dt_em, out) == 0);
@@ -250,7 +250,7 @@ test_dtB_over_magB(int cdim)
     gkyl_array_release(arrs[i]);
   }
   gkyl_dg_calc_pkpm_bvar_release(up);
-  gkyl_dg_metric_records_release(rec);
+  gkyl_dg_node_geom_release(ng);
 }
 
 // A map that is not orthogonal: the dual vectors differ from node to node and from direction to
@@ -324,7 +324,7 @@ test_grad_map(int cdim)
     .mapc2p = wavy_map,
     .ctx = &cdim,
   });
-  struct gkyl_dg_metric_records *rec = gkyl_dg_metric_records_new(&(struct gkyl_dg_metric_records_inp){
+  struct gkyl_dg_node_geom *ng = gkyl_dg_node_geom_new(&(struct gkyl_dg_node_geom_inp){
     .grid = &grid,
     .conf_basis = &basis,
     .range = &local_ext,
@@ -333,14 +333,14 @@ test_grad_map(int cdim)
   struct gkyl_dg_calc_pkpm_bvar *up = gkyl_dg_calc_pkpm_bvar_inew(&(struct gkyl_dg_calc_pkpm_bvar_inp){
     .conf_grid = &grid,
     .conf_basis = &basis,
-    .records = rec,
+    .node_geom = ng,
     .use_gpu = false,
   });
-  struct gkyl_dg_metric_records *rec_grid = identity_records(&grid, &local_ext, &basis);
+  struct gkyl_dg_node_geom *ng_grid = identity_node_geom(&grid, &local_ext, &basis);
   struct gkyl_dg_calc_pkpm_bvar *up_grid = gkyl_dg_calc_pkpm_bvar_inew(&(struct gkyl_dg_calc_pkpm_bvar_inp){
     .conf_grid = &grid,
     .conf_basis = &basis,
-    .records = rec_grid,
+    .node_geom = ng_grid,
     .use_gpu = false,
   });
 
@@ -430,8 +430,8 @@ test_grad_map(int cdim)
   gkyl_array_release(q);
   gkyl_dg_calc_pkpm_bvar_release(up_grid);
   gkyl_dg_calc_pkpm_bvar_release(up);
-  gkyl_dg_metric_records_release(rec_grid);
-  gkyl_dg_metric_records_release(rec);
+  gkyl_dg_node_geom_release(ng_grid);
+  gkyl_dg_node_geom_release(ng);
   gkyl_dg_geom_release(dgg);
 }
 

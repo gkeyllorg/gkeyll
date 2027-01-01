@@ -43,15 +43,15 @@ gkyl_dg_calc_fluid_vars_inew(const struct gkyl_dg_calc_fluid_vars_inp *inp)
 
   fluid_vars_set_kernels(up, cdim);
 
-  // Grid mapped by mapc2p: the records have the nodes of the updater, in every cell.
-  up->records = 0;
+  // Grid mapped by mapc2p: the node geometry has the nodes of the updater, in every cell.
+  up->node_geom = 0;
   up->vol_map = 0;
   up->metric_vol = 0;
-  if (inp->records) {
-    assert(inp->records->is_mapped && inp->records->num_vol_nodes == up->num_nodes);
-    up->records = gkyl_dg_metric_records_acquire(inp->records);
-    up->vol_map = inp->records->vol_map;
-    up->metric_vol = inp->records->vol;
+  if (inp->node_geom) {
+    assert(inp->node_geom->is_mapped && inp->node_geom->num_vol_nodes == up->num_nodes);
+    up->node_geom = gkyl_dg_node_geom_acquire(inp->node_geom);
+    up->vol_map = inp->node_geom->vol_map;
+    up->metric_vol = inp->node_geom->vol;
   }
 
   up->flags = 0;
@@ -196,7 +196,7 @@ gkyl_dg_calc_fluid_vars_advance_chart(
   const struct gkyl_array *fluid, struct gkyl_array *u, struct gkyl_array *p
 )
 {
-  assert(up->records);
+  assert(up->node_geom);
 #ifdef GKYL_HAVE_CUDA
   if (gkyl_array_is_cu_dev(u)) {
     return gkyl_dg_calc_fluid_vars_advance_chart_cu(up, conf_range, fluid, u, p);
@@ -218,7 +218,7 @@ gkyl_dg_calc_fluid_vars_physical(
   const struct gkyl_array *fluid, struct gkyl_array *phys
 )
 {
-  assert(up->records);
+  assert(up->node_geom);
 #ifdef GKYL_HAVE_CUDA
   if (gkyl_array_is_cu_dev(phys)) {
     return gkyl_dg_calc_fluid_vars_physical_cu(up, conf_range, fluid, phys);
@@ -235,8 +235,8 @@ gkyl_dg_calc_fluid_vars_physical(
 void
 gkyl_dg_calc_fluid_vars_release(gkyl_dg_calc_fluid_vars *up)
 {
-  if (up->records) {
-    gkyl_dg_metric_records_release(up->records);
+  if (up->node_geom) {
+    gkyl_dg_node_geom_release(up->node_geom);
   }
 
   if (GKYL_IS_CU_ALLOC(up->flags)) {

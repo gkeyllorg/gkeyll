@@ -4,7 +4,7 @@
 #include <gkyl_basis.h>
 #include <gkyl_dg_eqn.h>
 #include <gkyl_dg_euler.h>
-#include <gkyl_dg_metric_records.h>
+#include <gkyl_dg_node_geom.h>
 #include <gkyl_range.h>
 #include <gkyl_wv_eqn.h>
 
@@ -12,8 +12,8 @@
 // updater (aux_inp of gkyl_dg_updater_fluid_inp).
 struct gkyl_dg_gr_euler_auxfields {
   const struct gkyl_array *prim; // Node primitive variables (see gkyl_dg_gr_euler_inp).
-  // Records of the geometry (see gkyl_dg_gr_euler_inp).
-  const struct gkyl_dg_metric_records *records;
+  // Node geometry (see gkyl_dg_gr_euler_inp).
+  const struct gkyl_dg_node_geom *node_geom;
 };
 
 // Input packaged as a struct
@@ -24,14 +24,14 @@ struct gkyl_dg_gr_euler_inp {
   // Wave equation object: gkyl_wv_gr_euler or gkyl_wv_gr_ultra_rel_euler, which selects the
   // system.
   const struct gkyl_wv_eqn *wv_eqn;
-  // Records of the geometry of the grid in the spacetime (gkyl_dg_metric_records with metric_func,
+  // Node geometry of the grid in the spacetime (gkyl_dg_node_geom with metric_func,
   // with_fluid_terms and 2 nodes per direction; required): at the 2^cdim interior Gauss-Legendre
-  // nodes of each cell the metric, its gradient and an orthonormal frame (node_geom), the terms of
+  // nodes of each cell the metric, its gradient and an orthonormal frame (vol_gr_geom), the terms of
   // the map of the grid, which carry sqrt(gamma) (vol_map), and the pressure factor (press_fac); at
   // the surface Gauss-Legendre nodes of the lower faces of each cell the frames of the face (face)
   // and the terms of the map (face_map). The map is that of mapc2p, a position map or the
   // identity.
-  const struct gkyl_dg_metric_records *records;
+  const struct gkyl_dg_node_geom *node_geom;
   // Primitive variables at the interior nodes, in the node order of gkyl_dg_conf_nodal and in
   // blocks [v^x, v^y, v^z, J p, cs^2, 1/W^2], as computed by gkyl_dg_calc_gr_fluid_vars_advance
   // from the node values of the state (required); J is the factor of the state, the Jacobian of the
@@ -70,7 +70,7 @@ struct gkyl_dg_gr_euler_inp {
  * rjac J e^a_i (lapse f^i - shift^i q) of the node value q of the state, with e^a the dual vectors
  * of the map and rjac the reciprocal of the projection of J there. The pressure terms of the
  * momentum source are those of the weak divergence of alpha J e^a_i taken with the nodes of the
- * fluxes (press_fac of the records): a uniform pressure at rest gives no rate of change of the
+ * fluxes (press_fac of the node geometry): a uniform pressure at rest gives no rate of change of the
  * momentum, to round-off.
  *
  * The surface term reads the numerical fluxes stored on the faces, which gkyl_dg_conf_flux_surf

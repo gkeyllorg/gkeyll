@@ -15,7 +15,7 @@ gkyl_dg_ten_moment_free(const struct gkyl_ref_count *ref)
   struct gkyl_dg_eqn *base = container_of(ref, struct gkyl_dg_eqn, ref_count);
   struct dg_ten_moment *tm = container_of(base, struct dg_ten_moment, eqn);
   gkyl_array_release(tm->conf_flux_surf);
-  gkyl_dg_metric_records_release(tm->records);
+  gkyl_dg_node_geom_release(tm->node_geom);
   if (gkyl_dg_eqn_is_cu_dev(base)) {
     // free inner on_dev object
     gkyl_cu_free(container_of(base->on_dev, struct dg_ten_moment, eqn));
@@ -33,7 +33,7 @@ dg_ten_moment_setup(struct dg_ten_moment *tm, const struct gkyl_dg_ten_moment_in
     inp->cbasis->b_type == GKYL_BASIS_MODAL_SERENDIPITY ||
     inp->cbasis->b_type == GKYL_BASIS_MODAL_TENSOR
   );
-  assert(inp->conf_flux_surf && inp->records);
+  assert(inp->conf_flux_surf && inp->node_geom);
   int cdim = inp->cbasis->ndim;
   tm->cdim = cdim;
 
@@ -44,20 +44,20 @@ dg_ten_moment_setup(struct dg_ten_moment *tm, const struct gkyl_dg_ten_moment_in
   tm->eqn.num_face_flux = tm->eqn.num_equations * tm->num_surf;
   tm->par = (gkyl_ten_moment_inp){.rp_type = gkyl_wv_ten_moment_rp_type(wv)};
 
-  // The records of the geometry at the nodes of the kernels, 2 per direction, with the Cartesian
+  // The geometry at the nodes of the kernels, 2 per direction, with the Cartesian
   // components of the momentum and of the second moment (no chart).
-  const struct gkyl_dg_metric_records *records = inp->records;
-  assert(records->cdim == cdim && records->num_quad == inp->cbasis->poly_order + 1);
+  const struct gkyl_dg_node_geom *node_geom = inp->node_geom;
+  assert(node_geom->cdim == cdim && node_geom->num_quad == inp->cbasis->poly_order + 1);
   // The kernels read as many nodes per direction of a face as in the volume.
-  assert(records->num_surf_quad == records->num_quad);
-  assert(records->chart_src == 0);
-  tm->records = gkyl_dg_metric_records_acquire(records);
-  tm->face_frame = records->face;
-  tm->face_map = records->face_map;
-  tm->vol_map = records->vol_map;
-  tm->stride = records->stride;
-  tm->map_stride = records->map_stride;
-  tm->num_surf_nodes = records->num_surf_nodes;
+  assert(node_geom->num_surf_quad == node_geom->num_quad);
+  assert(node_geom->chart_src == 0);
+  tm->node_geom = gkyl_dg_node_geom_acquire(node_geom);
+  tm->face_frame = node_geom->face;
+  tm->face_map = node_geom->face_map;
+  tm->vol_map = node_geom->vol_map;
+  tm->stride = node_geom->stride;
+  tm->map_stride = node_geom->map_stride;
+  tm->num_surf_nodes = node_geom->num_surf_nodes;
 
   // Flux boundary conditions of the edges: copy and reflecting edges.
   for (int e = 0; e < 2 * GKYL_MAX_CDIM; ++e) {

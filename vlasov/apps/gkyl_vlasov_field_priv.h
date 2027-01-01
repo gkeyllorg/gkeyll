@@ -14,7 +14,7 @@
 #include <gkyl_dg_eqn.h>
 #include <gkyl_dg_maxwell.h>
 #include <gkyl_dg_maxwell_divide_map_jac.h>
-#include <gkyl_dg_metric_records.h>
+#include <gkyl_dg_node_geom.h>
 #include <gkyl_dg_gr_maxwell_geom_source.h>
 #include <gkyl_dynvec.h>
 #include <gkyl_eqn_type.h>
@@ -254,11 +254,11 @@ struct vm_field {
     // and with PKPM species: em stores J*E, J*B; em_no_J holds the physical E, B for force/I/O.
   struct gkyl_array *em_no_J; // EM field without its Jacobian weight (GR: det_h; mapped E_B: J)
   struct gkyl_array *em_no_J_host; // host copy for I/O
-  // Records of the geometry at the nodes: the frames of the faces and the metric of the volume
-  // nodes.
-  struct gkyl_dg_metric_records *records;
+  // Geometry at the nodes, acquired from the geometry of the app: the frames of the faces and the
+  // metric of the volume nodes.
+  struct gkyl_dg_node_geom *node_geom;
   // The standard field on the grid mapped by gkyl_vm.mapc2p: the geometry of the grid at the
-  // nodes (host object, 0 without the map). em holds the fields in the Cartesian components of
+  // nodes (host object, acquired from the geometry of the app; 0 without the map). em holds the fields in the Cartesian components of
   // the physical space times the Jacobian of the map, em_no_J the fields divided by the
   // projection of the Jacobian at the nodes.
   bool is_mapped;

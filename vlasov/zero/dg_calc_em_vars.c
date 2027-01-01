@@ -21,14 +21,14 @@ gkyl_dg_calc_em_vars_inew(const struct gkyl_dg_calc_em_vars_inp *inp)
 
   int nc = cbasis->num_basis;
   int cdim = cbasis->ndim;
-  assert(cbasis->poly_order == 1 && inp->records->center);
+  assert(cbasis->poly_order == 1 && inp->node_geom->center);
   assert(8 * nc <= DG_CALC_EM_VARS_LIMITER_MAX_NCOMP);
   up->cdim = cdim;
   up->mem_range = *mem_range;
 
   up->c = inp->c;
-  up->center_frame = gkyl_array_acquire(inp->records->center);
-  up->center_stride = inp->records->stride;
+  up->center_frame = gkyl_array_acquire(inp->node_geom->center);
+  up->center_stride = inp->node_geom->stride;
   for (int d = 0; d < cdim; ++d) {
     up->em_limiter[d] = em_limiter_kernels[d][cdim - 1];
   }

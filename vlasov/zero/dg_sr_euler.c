@@ -14,7 +14,7 @@ gkyl_dg_sr_euler_free(const struct gkyl_ref_count *ref)
   struct dg_sr_euler *sr_euler = container_of(base, struct dg_sr_euler, eqn);
   gkyl_array_release(sr_euler->prim);
   gkyl_array_release(sr_euler->conf_flux_surf);
-  gkyl_dg_metric_records_release(sr_euler->records);
+  gkyl_dg_node_geom_release(sr_euler->node_geom);
   if (gkyl_dg_eqn_is_cu_dev(base)) {
     // free inner on_dev object
     gkyl_cu_free(container_of(base->on_dev, struct dg_sr_euler, eqn));
@@ -45,20 +45,20 @@ dg_sr_euler_setup(struct dg_sr_euler *sr_euler, const struct gkyl_dg_sr_euler_in
   sr_euler->par =
     (gkyl_sr_euler_inp){.rp_type = gkyl_wv_sr_euler_rp_type(inp->wv_eqn), .eos = wv_sr_euler->eos};
 
-  // The records of the geometry at the nodes of the kernels, 2 per direction, with the Cartesian
+  // The geometry at the nodes of the kernels, 2 per direction, with the Cartesian
   // components of the momentum (no chart).
-  const struct gkyl_dg_metric_records *records = inp->records;
-  assert(records->cdim == cdim && records->num_quad == inp->cbasis->poly_order + 1);
+  const struct gkyl_dg_node_geom *node_geom = inp->node_geom;
+  assert(node_geom->cdim == cdim && node_geom->num_quad == inp->cbasis->poly_order + 1);
   // The kernels read as many nodes per direction of a face as in the volume.
-  assert(records->num_surf_quad == records->num_quad);
-  assert(records->chart_src == 0);
-  sr_euler->records = gkyl_dg_metric_records_acquire(records);
-  sr_euler->face_frame = records->face;
-  sr_euler->face_map = records->face_map;
-  sr_euler->vol_map = records->vol_map;
-  sr_euler->stride = records->stride;
-  sr_euler->map_stride = records->map_stride;
-  sr_euler->num_surf_nodes = records->num_surf_nodes;
+  assert(node_geom->num_surf_quad == node_geom->num_quad);
+  assert(node_geom->chart_src == 0);
+  sr_euler->node_geom = gkyl_dg_node_geom_acquire(node_geom);
+  sr_euler->face_frame = node_geom->face;
+  sr_euler->face_map = node_geom->face_map;
+  sr_euler->vol_map = node_geom->vol_map;
+  sr_euler->stride = node_geom->stride;
+  sr_euler->map_stride = node_geom->map_stride;
+  sr_euler->num_surf_nodes = node_geom->num_surf_nodes;
   assert(sr_euler->num_surf_nodes <= DG_SR_EULER_MAX_SURF_NODES);
 
   // Flux boundary conditions of the edges: copy and reflecting edges.

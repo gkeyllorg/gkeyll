@@ -1,7 +1,7 @@
 // Tests of the DG equation objects of the special relativistic Euler equations, the gas with a
 // rest-mass density (gkyl_dg_sr_euler) and the ultra-relativistic gas (gkyl_dg_sr_ultra_rel_euler),
 // on grids with a map, against the general relativistic object (gkyl_dg_gr_euler) in Minkowski
-// space: the records of the geometry at the nodes (that of mapc2p in a gkyl_dg_geom with 2 nodes
+// space: the geometry at the nodes (that of mapc2p in a gkyl_dg_geom with 2 nodes
 // per direction, or that of a position map), the face fluxes through gkyl_dg_conf_flux_surf and the
 // volume and surface terms through gkyl_hyper_dg, at p = 1 in 1x, 2x and 3x, with every Riemann
 // solver. The evolved state of both objects is J [D, S_x, S_y, S_z, tau] (J [E, S_x, S_y, S_z] for
@@ -48,7 +48,7 @@
 #include <gkyl_dg_conf_nodal_kernels.h>
 #include <gkyl_dg_geom.h>
 #include <gkyl_dg_gr_euler.h>
-#include <gkyl_dg_metric_records.h>
+#include <gkyl_dg_node_geom.h>
 #include <gkyl_dg_sr_euler.h>
 #include <gkyl_dg_sr_ultra_rel_euler.h>
 #include <gkyl_gr_minkowski.h>
@@ -144,7 +144,7 @@ position_map_c2p(const double *xcomp, double *xphys, void *ctx)
 }
 
 // The solve of a p = 1 grid of the unit cube with the special relativistic object, or with the
-// general relativistic one in Minkowski space: mapped by mapc2p (the records of the geometry of the
+// general relativistic one in Minkowski space: mapped by mapc2p (the node geometry of the
 // map with 2 nodes per direction) or by a position map, with the primitive variables, the face
 // fluxes, the equation object and the solver of the volume and surface terms.
 struct sr_solve {
@@ -157,7 +157,7 @@ struct sr_solve {
   struct gkyl_gr_spacetime *spacetime;
   struct gkyl_gr_spacetime_eval_ctx eval_ctx;
   struct gkyl_dg_geom *dg_geom;
-  struct gkyl_dg_metric_records *records;
+  struct gkyl_dg_node_geom *node_geom;
   struct gkyl_wv_eqn *wv;
   struct gkyl_array *prim, *conf_flux_surf, *rate_surf, *cflrate;
   struct gkyl_dg_calc_sr_fluid_vars *calc_sr;
@@ -207,7 +207,7 @@ sr_solve_init(
       .ctx = map_ctx,
     });
   }
-  s->records = gkyl_dg_metric_records_new(&(struct gkyl_dg_metric_records_inp){
+  s->node_geom = gkyl_dg_node_geom_new(&(struct gkyl_dg_node_geom_inp){
     .grid = &s->grid,
     .conf_basis = &s->basis,
     .range = &s->local_ext,
@@ -257,7 +257,7 @@ sr_solve_init(
       .cbasis = &s->basis,
       .conf_range = &s->local_ext,
       .wv_eqn = s->wv,
-      .records = s->records,
+      .node_geom = s->node_geom,
       .prim = s->prim,
       .conf_flux_surf = s->conf_flux_surf,
     };
@@ -268,7 +268,7 @@ sr_solve_init(
     s->calc_gr = gkyl_dg_calc_gr_fluid_vars_inew(&(struct gkyl_dg_calc_gr_fluid_vars_inp){
       .wv_eqn = s->wv,
       .cbasis = &s->basis,
-      .records = s->records,
+      .node_geom = s->node_geom,
     });
   } else if (is_ultra_rel) {
     enum gkyl_wv_sr_ultra_rel_euler_rp rps[3] = {
@@ -282,7 +282,7 @@ sr_solve_init(
       .cbasis = &s->basis,
       .conf_range = &s->local_ext,
       .wv_eqn = s->wv,
-      .records = s->records,
+      .node_geom = s->node_geom,
       .prim = s->prim,
       .conf_flux_surf = s->conf_flux_surf,
     };
@@ -294,7 +294,7 @@ sr_solve_init(
       gkyl_dg_calc_sr_ultra_rel_fluid_vars_inew(&(struct gkyl_dg_calc_sr_ultra_rel_fluid_vars_inp){
         .wv_eqn = s->wv,
         .cbasis = &s->basis,
-        .records = s->records,
+        .node_geom = s->node_geom,
       });
   } else {
     enum gkyl_wv_sr_euler_rp rps[3] = {WV_SR_EULER_RP_HLLC, WV_SR_EULER_RP_HLL, WV_SR_EULER_RP_LAX};
@@ -307,7 +307,7 @@ sr_solve_init(
       .cbasis = &s->basis,
       .conf_range = &s->local_ext,
       .wv_eqn = s->wv,
-      .records = s->records,
+      .node_geom = s->node_geom,
       .prim = s->prim,
       .conf_flux_surf = s->conf_flux_surf,
     };
@@ -318,7 +318,7 @@ sr_solve_init(
     s->calc_sr = gkyl_dg_calc_sr_fluid_vars_inew(&(struct gkyl_dg_calc_sr_fluid_vars_inp){
       .wv_eqn = s->wv,
       .cbasis = &s->basis,
-      .records = s->records,
+      .node_geom = s->node_geom,
     });
   }
   s->calc_flux = gkyl_dg_conf_flux_surf_new(&s->grid, s->eqn, false);
@@ -367,7 +367,7 @@ sr_solve_release(struct sr_solve *s)
   gkyl_array_release(s->rate_surf);
   gkyl_array_release(s->cflrate);
   gkyl_wv_eqn_release(s->wv);
-  gkyl_dg_metric_records_release(s->records);
+  gkyl_dg_node_geom_release(s->node_geom);
   if (s->dg_geom) {
     gkyl_dg_geom_release(s->dg_geom);
   }
@@ -394,7 +394,7 @@ cons_state(
 }
 
 // A state with a different value in every coefficient of every cell of the local range: the cell
-// average J of the first volume node of the records times that of random primitive variables
+// average J of the first volume node of the node geometry times that of random primitive variables
 // (density in [0.5, 1.5], temperature in [0.1, 1.1], |v|^2 below 0.6), plus slopes of relative size
 // amp.
 static void
@@ -410,7 +410,7 @@ random_fill(
   while (gkyl_range_iter_next(&iter)) {
     long loc = gkyl_range_idx(&s->local_ext, iter.idx);
     const struct gkyl_dg_map_vol *map =
-      gkyl_array_cfetch(s->records->vol_map, s->records->map_stride * loc);
+      gkyl_array_cfetch(s->node_geom->vol_map, s->node_geom->map_stride * loc);
     double jac = 1.0 / map[0].rjac;
     double vel[3], vel_sq = 0.0, q0[5];
     for (int i = 0; i < 3; ++i) {
@@ -679,7 +679,7 @@ test_mass_flux_case(int cdim)
   while (gkyl_range_iter_next(&iter)) {
     long loc = gkyl_range_idx(&s.local_ext, iter.idx);
     const struct gkyl_dg_map_vol *map =
-      gkyl_array_cfetch(s.records->vol_map, s.records->map_stride * loc);
+      gkyl_array_cfetch(s.node_geom->vol_map, s.node_geom->map_stride * loc);
     double *ref_d = gkyl_array_fetch(ref, loc);
     double qn[5 * 8];
     for (int n = 0; n < nb; ++n) {
@@ -794,9 +794,12 @@ test_sources_case(int cdim, int kind)
   struct sr_solve s;
   sr_solve_init(&s, cdim, false, false, 0, cells, box_map_func(cdim), &bm, 0, 0);
   struct gkyl_wv_eqn *wv = sources_wv(kind);
-  struct gkyl_dg_calc_sr_fluid_vars *calc = gkyl_dg_calc_sr_fluid_vars_inew(
-    &(struct gkyl_dg_calc_sr_fluid_vars_inp){.wv_eqn = wv, .cbasis = &s.basis, .records = s.records}
-  );
+  struct gkyl_dg_calc_sr_fluid_vars *calc =
+    gkyl_dg_calc_sr_fluid_vars_inew(&(struct gkyl_dg_calc_sr_fluid_vars_inp){
+      .wv_eqn = wv,
+      .cbasis = &s.basis,
+      .node_geom = s.node_geom,
+    });
   int nb = s.num_basis;
   long vol = s.local_ext.volume;
   struct gkyl_array *fluid = gkyl_array_new(GKYL_DOUBLE, 5 * nb, vol);
@@ -825,7 +828,7 @@ test_sources_case(int cdim, int kind)
   while (gkyl_range_iter_next(&iter)) {
     long loc = gkyl_range_idx(&s.local_ext, iter.idx);
     const struct gkyl_dg_map_vol *map =
-      gkyl_array_cfetch(s.records->vol_map, s.records->map_stride * loc);
+      gkyl_array_cfetch(s.node_geom->vol_map, s.node_geom->map_stride * loc);
     double *ref_d = gkyl_array_fetch(ref, loc);
     double *rate_d = gkyl_array_fetch(rate, loc), *theta_q_d = gkyl_array_fetch(theta_q, loc);
     double qn[5 * 8], an[3 * 8];

@@ -5,7 +5,7 @@
 
 #include <gkyl_array.h>
 #include <gkyl_basis.h>
-#include <gkyl_dg_metric_records.h>
+#include <gkyl_dg_node_geom.h>
 #include <gkyl_dg_pkpm_map_grad_priv.h>
 #include <gkyl_maxwell_kernels.h>
 #include <gkyl_pkpm_vars_kernels.h>
@@ -24,10 +24,10 @@ struct gkyl_dg_calc_pkpm_bvar {
   // gradient of b along each direction of the grid (taken at blend = 1: the weak gradient)
   pkpm_in_cell_grad_t pkpm_grad[3];
   double dx[GKYL_MAX_CDIM]; // configuration-space cell spacing (for the gradient)
-  // Records of the geometry (acquired; host pointer, 0 on the device copy), their terms of the map
+  // Node geometry (acquired; host pointer, 0 on the device copy), its terms of the map
   // at the volume nodes (struct gkyl_dg_map_vol; borrowed, device pointer on the device copy) and
   // the cell stride of those.
-  const struct gkyl_dg_metric_records *records;
+  const struct gkyl_dg_node_geom *node_geom;
   const struct gkyl_array *vol_map;
   int map_stride;
   int num_nodes; // Gauss-Legendre nodes of a cell (those of gkyl_dg_conf_nodal).
@@ -48,12 +48,12 @@ dg_calc_pkpm_bvar_set_geom(
 )
 {
   up->num_nodes = inp->conf_basis->num_basis;
-  assert(inp->records);
-  assert(inp->records->cdim == up->cdim && inp->records->num_quad == 2);
-  assert(inp->records->num_vol_nodes == up->num_nodes);
-  up->records = gkyl_dg_metric_records_acquire(inp->records);
-  up->vol_map = inp->records->vol_map;
-  up->map_stride = inp->records->map_stride;
+  assert(inp->node_geom);
+  assert(inp->node_geom->cdim == up->cdim && inp->node_geom->num_quad == 2);
+  assert(inp->node_geom->num_vol_nodes == up->num_nodes);
+  up->node_geom = gkyl_dg_node_geom_acquire(inp->node_geom);
+  up->vol_map = inp->node_geom->vol_map;
+  up->map_stride = inp->node_geom->map_stride;
   up->conf_to_nodal = dg_conf_nodal_conf_to_nodal_kernels.kernels[up->cdim - 1];
   up->conf_to_modal = dg_conf_nodal_conf_to_modal_kernels.kernels[up->cdim - 1];
 }

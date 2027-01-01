@@ -21,7 +21,7 @@
 #include <gkyl_basis.h>
 #include <gkyl_dg_fluid_limiter.h>
 #include <gkyl_dg_limiter_ghost.h>
-#include <gkyl_dg_metric_records.h>
+#include <gkyl_dg_node_geom.h>
 #include <gkyl_range.h>
 #include <gkyl_rect_decomp.h>
 #include <gkyl_rect_grid.h>
@@ -145,13 +145,12 @@ test_linear(int cdim)
   gkyl_rect_grid_init(&grid, cdim, lower, upper, cells);
   struct gkyl_range local, local_ext;
   gkyl_create_grid_ranges(&grid, nghost, &local_ext, &local);
-  struct gkyl_dg_metric_records *records =
-    gkyl_dg_metric_records_new(&(struct gkyl_dg_metric_records_inp){
-      .grid = &grid,
-      .conf_basis = &basis,
-      .range = &local_ext,
-      .with_center = true,
-    });
+  struct gkyl_dg_node_geom *node_geom = gkyl_dg_node_geom_new(&(struct gkyl_dg_node_geom_inp){
+    .grid = &grid,
+    .conf_basis = &basis,
+    .range = &local_ext,
+    .with_center = true,
+  });
   struct gkyl_wv_eqn *eqn = gkyl_wv_euler_inew(&(struct gkyl_wv_euler_inp){
     .gas_gamma = 5.0 / 3.0,
     .rp_type = WV_EULER_RP_ROE,
@@ -162,7 +161,7 @@ test_linear(int cdim)
       .wv_eqn = eqn,
       .cbasis = &basis,
       .range = &local_ext,
-      .records = records,
+      .node_geom = node_geom,
     });
 
   // State q_c(x) = a_c + sum_d b_{c,d} x_d: cell average c0 q_c(x_center), slope along d
@@ -266,7 +265,7 @@ test_linear(int cdim)
   gkyl_array_release(ref);
   gkyl_dg_fluid_limiter_release(limiter);
   gkyl_wv_eqn_release(eqn);
-  gkyl_dg_metric_records_release(records);
+  gkyl_dg_node_geom_release(node_geom);
 }
 
 static void

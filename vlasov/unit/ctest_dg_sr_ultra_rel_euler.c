@@ -13,7 +13,7 @@
 #include <gkyl_basis.h>
 #include <gkyl_dg_calc_sr_ultra_rel_fluid_vars.h>
 #include <gkyl_dg_conf_flux_surf.h>
-#include <gkyl_dg_metric_records.h>
+#include <gkyl_dg_node_geom.h>
 #include <gkyl_dg_sr_ultra_rel_euler.h>
 #include <gkyl_dg_sr_ultra_rel_euler_priv.h>
 #include <gkyl_dg_updater_fluid.h>
@@ -35,13 +35,13 @@ rnd(uint64_t *s)
   return (*s >> 11) * 0x1.0p-53;
 }
 
-// An equation object on a grid with the records of the identity map and its own node primitive
+// An equation object on a grid with the node geometry of the identity map and its own node primitive
 // array, with the updater that fills that array.
 struct ur_eqn_test {
   struct gkyl_basis basis;
   struct gkyl_rect_grid grid;
   struct gkyl_range local, local_ext;
-  struct gkyl_dg_metric_records *records; // records of the identity map
+  struct gkyl_dg_node_geom *node_geom; // node geometry of the identity map
   struct gkyl_wv_eqn *wv;
   struct gkyl_array *prim;
   struct gkyl_array *conf_flux_surf; // numerical fluxes on the lower faces of each cell
@@ -58,7 +58,7 @@ ur_eqn_test_new(int cdim, const int *cells, enum gkyl_wv_sr_ultra_rel_euler_rp r
   gkyl_rect_grid_init(&et.grid, cdim, lower, upper, cells);
   int ghost[3] = {1, 1, 1};
   gkyl_create_grid_ranges(&et.grid, ghost, &et.local_ext, &et.local);
-  et.records = gkyl_dg_metric_records_new(&(struct gkyl_dg_metric_records_inp){
+  et.node_geom = gkyl_dg_node_geom_new(&(struct gkyl_dg_node_geom_inp){
     .grid = &et.grid,
     .conf_basis = &et.basis,
     .range = &et.local_ext,
@@ -74,7 +74,7 @@ ur_eqn_test_new(int cdim, const int *cells, enum gkyl_wv_sr_ultra_rel_euler_rp r
     .cbasis = &et.basis,
     .conf_range = &et.local_ext,
     .wv_eqn = et.wv,
-    .records = et.records,
+    .node_geom = et.node_geom,
     .prim = et.prim,
     .conf_flux_surf = et.conf_flux_surf,
   });
@@ -82,7 +82,7 @@ ur_eqn_test_new(int cdim, const int *cells, enum gkyl_wv_sr_ultra_rel_euler_rp r
     gkyl_dg_calc_sr_ultra_rel_fluid_vars_inew(&(struct gkyl_dg_calc_sr_ultra_rel_fluid_vars_inp){
       .wv_eqn = et.wv,
       .cbasis = &et.basis,
-      .records = et.records,
+      .node_geom = et.node_geom,
     });
   return et;
 }
@@ -95,7 +95,7 @@ ur_eqn_test_release(struct ur_eqn_test *et)
   gkyl_array_release(et->prim);
   gkyl_array_release(et->conf_flux_surf);
   gkyl_wv_eqn_release(et->wv);
-  gkyl_dg_metric_records_release(et->records);
+  gkyl_dg_node_geom_release(et->node_geom);
 }
 
 // Random cell: an admissible average (e in [0.5, 1.5], |v| below 0.9) plus slopes of size amp
@@ -227,11 +227,11 @@ test_surf(int cdim, enum gkyl_wv_sr_ultra_rel_euler_rp rp_type)
       // The fluxes of the two faces of the cell, stored on its lower face and on that of its
       // upper neighbor as the face-flux updater does, then the surface term that reads them.
       long loc_c = gkyl_range_idx(&et.local_ext, idxc), loc_r = gkyl_range_idx(&et.local_ext, idxr);
-      const struct gkyl_dg_metric_records *rec = et.records;
+      const struct gkyl_dg_node_geom *ng = et.node_geom;
       const struct gkyl_gr_face_frame *fr_c =
-        gkyl_dg_metric_records_face_frames(rec->face, rec->stride, nsurf, dir, loc_c);
+        gkyl_dg_node_geom_face_frames(ng->face, ng->stride, nsurf, dir, loc_c);
       const struct gkyl_gr_face_frame *fr_r =
-        gkyl_dg_metric_records_face_frames(rec->face, rec->stride, nsurf, dir, loc_r);
+        gkyl_dg_node_geom_face_frames(ng->face, ng->stride, nsurf, dir, loc_r);
       struct gkyl_gr_face_frame g_lo[4], g_up[4];
       struct gkyl_dg_map_face map_lo[4], map_up[4];
       for (int n = 0; n < nsurf; ++n) {
@@ -412,7 +412,7 @@ test_updater(int cdim, enum gkyl_wv_sr_ultra_rel_euler_rp rp_type)
   int cells[3] = {6, 5, 4};
   struct ur_eqn_test et = ur_eqn_test_new(cdim, cells, rp_type);
   int nb = et.basis.num_basis;
-  struct gkyl_dg_sr_ultra_rel_euler_auxfields aux = {.records = et.records, .prim = et.prim};
+  struct gkyl_dg_sr_ultra_rel_euler_auxfields aux = {.node_geom = et.node_geom, .prim = et.prim};
   struct gkyl_dg_updater_fluid *up = gkyl_dg_updater_fluid_inew(&(struct gkyl_dg_updater_fluid_inp){
     .grid = &et.grid,
     .cbasis = &et.basis,

@@ -15,7 +15,7 @@ gkyl_dg_mhd_free(const struct gkyl_ref_count *ref)
   struct gkyl_dg_eqn *base = container_of(ref, struct gkyl_dg_eqn, ref_count);
   struct dg_mhd *mhd = container_of(base, struct dg_mhd, eqn);
   gkyl_array_release(mhd->conf_flux_surf);
-  gkyl_dg_metric_records_release(mhd->records);
+  gkyl_dg_node_geom_release(mhd->node_geom);
   if (gkyl_dg_eqn_is_cu_dev(base)) {
     // free inner on_dev object
     gkyl_cu_free(container_of(base->on_dev, struct dg_mhd, eqn));
@@ -33,7 +33,7 @@ dg_mhd_setup(struct dg_mhd *mhd, const struct gkyl_dg_mhd_inp *inp)
     inp->cbasis->b_type == GKYL_BASIS_MODAL_SERENDIPITY ||
     inp->cbasis->b_type == GKYL_BASIS_MODAL_TENSOR
   );
-  assert(inp->conf_flux_surf && inp->records);
+  assert(inp->conf_flux_surf && inp->node_geom);
   enum gkyl_wv_mhd_div_constraint divb = gkyl_wv_mhd_divergence_constraint(wv);
   // The eight-wave scheme is a finite-volume scheme (its source is that of the jumps of B_n).
   assert(divb == GKYL_MHD_DIVB_NONE || divb == GKYL_MHD_DIVB_GLM);
@@ -55,20 +55,20 @@ dg_mhd_setup(struct dg_mhd *mhd, const struct gkyl_dg_mhd_inp *inp)
     .rsqrt_mu0 = 1.0 / sqrt_mu0,
   };
 
-  // The records of the geometry at the nodes of the kernels, 2 per direction, with the Cartesian
+  // The geometry at the nodes of the kernels, 2 per direction, with the Cartesian
   // components of the momentum and of the field (no chart).
-  const struct gkyl_dg_metric_records *records = inp->records;
-  assert(records->cdim == cdim && records->num_quad == inp->cbasis->poly_order + 1);
+  const struct gkyl_dg_node_geom *node_geom = inp->node_geom;
+  assert(node_geom->cdim == cdim && node_geom->num_quad == inp->cbasis->poly_order + 1);
   // The kernels read as many nodes per direction of a face as in the volume.
-  assert(records->num_surf_quad == records->num_quad);
-  assert(records->chart_src == 0);
-  mhd->records = gkyl_dg_metric_records_acquire(records);
-  mhd->face_frame = records->face;
-  mhd->face_map = records->face_map;
-  mhd->vol_map = records->vol_map;
-  mhd->stride = records->stride;
-  mhd->map_stride = records->map_stride;
-  mhd->num_surf_nodes = records->num_surf_nodes;
+  assert(node_geom->num_surf_quad == node_geom->num_quad);
+  assert(node_geom->chart_src == 0);
+  mhd->node_geom = gkyl_dg_node_geom_acquire(node_geom);
+  mhd->face_frame = node_geom->face;
+  mhd->face_map = node_geom->face_map;
+  mhd->vol_map = node_geom->vol_map;
+  mhd->stride = node_geom->stride;
+  mhd->map_stride = node_geom->map_stride;
+  mhd->num_surf_nodes = node_geom->num_surf_nodes;
 
   // Flux boundary conditions of the edges: copy and reflecting edges.
   for (int e = 0; e < 2 * GKYL_MAX_CDIM; ++e) {

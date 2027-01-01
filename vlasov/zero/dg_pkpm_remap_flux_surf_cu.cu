@@ -217,9 +217,9 @@ gkyl_dg_pkpm_remap_flux_surf_face_cu_kernel(
     ploc[s] = gkyl_range_idx(&phase_range_ext, idx[s]);
   }
   const struct gkyl_dg_map_face *face_map =
-    gkyl_dg_metric_records_face_map(up->face_map, up->map_stride, nn, dir, cloc[1]);
+    gkyl_dg_node_geom_face_map(up->face_map, up->map_stride, nn, dir, cloc[1]);
   const struct gkyl_gr_face_frame *frame =
-    gkyl_dg_metric_records_face_frames(up->face, up->stride, nn, dir, cloc[1]);
+    gkyl_dg_node_geom_face_frames(up->face, up->stride, nn, dir, cloc[1]);
   double rate = 1.5 * (2.0 / up->phase_grid.dx[dir]);
 
   // 1. The modal block traces of this thread's velocity cell on both sides. The remap flux of the
@@ -636,8 +636,8 @@ gkyl_dg_pkpm_remap_flux_surf_cu_dev_inew(const struct gkyl_dg_pkpm_remap_flux_su
 
   // The device copy holds the device tables and the device array of the terms of the map.
   struct gkyl_dg_pkpm_remap_flux_surf up_dev = *up;
-  up_dev.face_map = inp->records->face_map->on_dev;
-  up_dev.face = inp->records->face->on_dev;
+  up_dev.face_map = inp->node_geom->face_map->on_dev;
+  up_dev.face = inp->node_geom->face->on_dev;
   up_dev.psi = up->tables_dev + table_offsets[0];
   up_dev.wpsi = up->tables_dev + table_offsets[1];
   for (int d = 0; d < 3; ++d) {

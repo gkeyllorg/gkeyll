@@ -34,16 +34,16 @@ dg_pkpm_remap_flux_surf_setup(
   for (int d = 1; d < cdim; ++d) {
     up->num_nodes *= n_face;
   }
-  // The records hold the terms of the map at the nodes of the faces of this updater (a face of a
+  // The node geometry holds the terms of the map at the nodes of the faces of this updater (a face of a
   // 1x grid is one node).
-  assert(inp->records && inp->records->cdim == cdim && inp->records->num_quad == 2);
-  assert(inp->records->num_surf_nodes == up->num_nodes);
-  assert(cdim == 1 || inp->records->num_surf_quad == n_face);
-  up->records = gkyl_dg_metric_records_acquire(inp->records);
-  up->face_map = inp->records->face_map;
-  up->map_stride = inp->records->map_stride;
-  up->face = inp->records->face;
-  up->stride = inp->records->stride;
+  assert(inp->node_geom && inp->node_geom->cdim == cdim && inp->node_geom->num_quad == 2);
+  assert(inp->node_geom->num_surf_nodes == up->num_nodes);
+  assert(cdim == 1 || inp->node_geom->num_surf_quad == n_face);
+  up->node_geom = gkyl_dg_node_geom_acquire(inp->node_geom);
+  up->face_map = inp->node_geom->face_map;
+  up->map_stride = inp->node_geom->map_stride;
+  up->face = inp->node_geom->face;
+  up->stride = inp->node_geom->stride;
 
   int nv = up->num_vel_cells, nn = up->num_nodes, na = up->num_trans_modes;
   // The physical edges of the velocity cells from the (continuous, piecewise-linear) velocity
@@ -295,9 +295,9 @@ remap_flux_face(
   }
 
   const struct gkyl_dg_map_face *face_map =
-    gkyl_dg_metric_records_face_map(up->face_map, up->map_stride, nn, dir, cloc[1]);
+    gkyl_dg_node_geom_face_map(up->face_map, up->map_stride, nn, dir, cloc[1]);
   const struct gkyl_gr_face_frame *frame =
-    gkyl_dg_metric_records_face_frames(up->face, up->stride, nn, dir, cloc[1]);
+    gkyl_dg_node_geom_face_frames(up->face, up->stride, nn, dir, cloc[1]);
 
   // 1. The modal block traces of both velocity columns, once per face. The stored blocks carry
   // the velocity-space Jacobian of their velocity cell, divided out here; the Jacobian of the grid
@@ -495,7 +495,7 @@ gkyl_dg_pkpm_remap_flux_surf_num_surf_basis_fluid(const struct gkyl_dg_pkpm_rema
 void
 gkyl_dg_pkpm_remap_flux_surf_release(struct gkyl_dg_pkpm_remap_flux_surf *up)
 {
-  gkyl_dg_metric_records_release(up->records);
+  gkyl_dg_node_geom_release(up->node_geom);
   gkyl_free(up->vel_edges);
   gkyl_free(up->vel_center);
   gkyl_free(up->vel_dw);

@@ -28,10 +28,10 @@ gkyl_dg_sr_mhd_cu_dev_inew(const struct gkyl_dg_sr_mhd_inp *inp)
   sr_mhd->eqn.flags = 0;
   GKYL_SET_CU_ALLOC(sr_mhd->eqn.flags);
 
-  // The device copy holds the device pointers of the arrays and of the arrays of the records; the
+  // The device copy holds the device pointers of the arrays and of the arrays of the node geometry; the
   // host object keeps the handles it acquired.
   struct dg_sr_mhd sr_mhd_dev = *sr_mhd;
-  sr_mhd_dev.records = 0;
+  sr_mhd_dev.node_geom = 0;
   sr_mhd_dev.prim = sr_mhd->prim->on_dev;
   sr_mhd_dev.conf_flux_surf = sr_mhd->conf_flux_surf->on_dev;
   sr_mhd_dev.face_frame = sr_mhd->face_frame->on_dev;

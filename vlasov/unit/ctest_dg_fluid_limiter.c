@@ -83,7 +83,7 @@
 #include <gkyl_dg_fluid_limiter.h>
 #include <gkyl_dg_geom.h>
 #include <gkyl_dg_limiter_ghost.h>
-#include <gkyl_dg_metric_records.h>
+#include <gkyl_dg_node_geom.h>
 #include <gkyl_gr_blackhole.h>
 #include <gkyl_gr_metric_point.h>
 #include <gkyl_gr_spacetime_eval.h>
@@ -359,7 +359,7 @@ struct lim_test {
   struct gkyl_wave_geom *geom;
   struct gkyl_dg_geom *dg_geom; // 0 without mapc2p.
   struct gkyl_array *jacob_pos; // 0 without a position map.
-  struct gkyl_dg_metric_records *records;
+  struct gkyl_dg_node_geom *node_geom;
   struct gkyl_dg_fluid_limiter *up;
   struct gkyl_dg_limiter_ghost *lim_ghost[2];
   struct gkyl_dg_array_mask *mask; // 0 without excised cells.
@@ -413,7 +413,7 @@ lim_test_init(struct lim_test *lt, const struct lim_test_inp *inp)
       }
     }
   }
-  lt->records = gkyl_dg_metric_records_new(&(struct gkyl_dg_metric_records_inp){
+  lt->node_geom = gkyl_dg_node_geom_new(&(struct gkyl_dg_node_geom_inp){
     .grid = &lt->grid,
     .conf_basis = &lt->basis,
     .range = &lt->local_ext,
@@ -444,7 +444,7 @@ lim_test_init(struct lim_test *lt, const struct lim_test_inp *inp)
     .wv_eqn = lt->eqn,
     .cbasis = &lt->basis,
     .range = &lt->local_ext,
-    .records = lt->records,
+    .node_geom = lt->node_geom,
     .limiter_fac = inp->limiter_fac,
     .mask = lt->mask,
     .excision_bc = inp->excision_bc,
@@ -479,7 +479,7 @@ lim_test_release(struct lim_test *lt)
   if (lt->mask) {
     gkyl_dg_array_mask_release(lt->mask);
   }
-  gkyl_dg_metric_records_release(lt->records);
+  gkyl_dg_node_geom_release(lt->node_geom);
   if (lt->jacob_pos) {
     gkyl_array_release(lt->jacob_pos);
   }
@@ -511,7 +511,7 @@ lim_set_cell(
 {
   int nb = lt->num_basis;
   const struct gkyl_dg_map_vol *map =
-    gkyl_array_cfetch(lt->records->vol_map, lt->records->map_stride * loc);
+    gkyl_array_cfetch(lt->node_geom->vol_map, lt->node_geom->map_stride * loc);
   for (int m = 0; m < lt->num_eq; ++m) {
     for (int k = 0; k < nb; ++k) {
       fluid[m * nb + k] = 0.0;
@@ -641,7 +641,7 @@ test_waves_case(enum lim_system sys, int cdim)
   );
   struct gkyl_array *fluid = lim_array_new(&lt);
   // Frames of the directions (one element for all cells of a grid without a map).
-  const struct gkyl_gr_face_frame *frame = gkyl_array_cfetch(lt.records->center, 0);
+  const struct gkyl_gr_face_frame *frame = gkyl_array_cfetch(lt.node_geom->center, 0);
 
   int ne = lt.num_eq, n_kept = 0, n_cases = 0;
   uint64_t st = 17 + cdim;
@@ -1079,7 +1079,7 @@ test_average_case(enum lim_system sys, int comp)
   double avg[8], jac[8][2]; // by the index of the cell: 0 to 7 with the ghost cells
   for (int i = 0; i < 8; ++i) {
     long loc = gkyl_range_idx(&lt.local_ext, &i);
-    const struct gkyl_dg_map_vol *map = gkyl_array_cfetch(lt.records->vol_map, loc);
+    const struct gkyl_dg_map_vol *map = gkyl_array_cfetch(lt.node_geom->vol_map, loc);
     double base = 5.0 + 0.3 * i + 0.1 * sin(2.0 * i), phys[8][5];
     for (int n = 0; n < 2; ++n) {
       struct lim_prim w = {.dens = 1.0, .p = 0.5};
@@ -1143,7 +1143,7 @@ test_no_waves_case(enum lim_system sys, int cdim)
   lim_apply(&lt, &lt.local, fluid);
 
   // The physical state at the nodes of the cell.
-  const struct gkyl_dg_map_vol *map = gkyl_array_cfetch(lt.records->vol_map, loc);
+  const struct gkyl_dg_map_vol *map = gkyl_array_cfetch(lt.node_geom->vol_map, loc);
   double spread = 0.0, scale = max_abs(before), val[8][5] = {{0.0}};
   for (int n = 0; n < nb; ++n) {
     for (int k = 0; k < ne * nb; ++k) {
@@ -1369,7 +1369,7 @@ test_polar_case(enum lim_system sys)
     for (int c = 0; c < 2; ++c) {
       int idx[2] = {iter.idx[0], c == 0 ? lt.local.lower[1] : iter.idx[1]};
       long loc = gkyl_range_idx(&lt.local, idx);
-      const struct gkyl_dg_map_vol *map = gkyl_array_cfetch(lt.records->vol_map, loc);
+      const struct gkyl_dg_map_vol *map = gkyl_array_cfetch(lt.node_geom->vol_map, loc);
       const double *f = gkyl_array_cfetch(fluid, loc);
       gkyl_rect_grid_cell_center(&lt.grid, idx, xc);
       for (int n = 0; n < nb; ++n) {
@@ -1419,7 +1419,7 @@ static const char *pos_grid_names[POS_NUM_GRIDS] = {
 // Largest number of points of a cell.
 #define POS_MAX_NPOINT 32
 
-// The grid, the records of its geometry and the updater.
+// The grid, the node geometry of its map and the updater.
 struct pos_test {
   enum lim_system sys;
   int cdim, num_eq;
@@ -1434,7 +1434,7 @@ struct pos_test {
   struct gkyl_gr_spacetime *spacetime; // 0 in flat space.
   struct gkyl_wv_eqn *eqn;
   struct gkyl_dg_geom *dg_geom; // 0 without mapc2p.
-  struct gkyl_dg_metric_records *records;
+  struct gkyl_dg_node_geom *node_geom;
   struct gkyl_dg_fluid_limiter *up;
 };
 
@@ -1495,7 +1495,7 @@ pos_test_init(
                 });
   }
   pt->num_eq = pt->eqn->num_equations;
-  pt->records = gkyl_dg_metric_records_new(&(struct gkyl_dg_metric_records_inp){
+  pt->node_geom = gkyl_dg_node_geom_new(&(struct gkyl_dg_node_geom_inp){
     .grid = &pt->grid,
     .conf_basis = &pt->basis,
     .range = &pt->local_ext,
@@ -1510,7 +1510,7 @@ pos_test_init(
     .wv_eqn = pt->eqn,
     .cbasis = &pt->basis,
     .range = &pt->local_ext,
-    .records = pt->records,
+    .node_geom = pt->node_geom,
     .positivity_eps = eps,
     .use_gpu = use_gpu,
   };
@@ -1524,7 +1524,7 @@ static void
 pos_test_release(struct pos_test *pt)
 {
   gkyl_dg_fluid_limiter_release(pt->up);
-  gkyl_dg_metric_records_release(pt->records);
+  gkyl_dg_node_geom_release(pt->node_geom);
   gkyl_wv_eqn_release(pt->eqn);
   if (pt->dg_geom) {
     gkyl_dg_geom_release(pt->dg_geom);
@@ -2012,7 +2012,7 @@ struct mhd_lim {
   double vert[8][8]; // Basis functions at the vertices.
   struct gkyl_wv_eqn *eqn;
   struct sr_euler_eos eos; // SR MHD.
-  struct gkyl_dg_metric_records *records;
+  struct gkyl_dg_node_geom *node_geom;
   struct gkyl_dg_fluid_limiter *up;
 };
 
@@ -2058,7 +2058,7 @@ mhd_lim_init_mu0(
     });
     ml->eos = container_of(ml->eqn, struct wv_sr_mhd, eqn)->eos;
   }
-  ml->records = gkyl_dg_metric_records_new(&(struct gkyl_dg_metric_records_inp){
+  ml->node_geom = gkyl_dg_node_geom_new(&(struct gkyl_dg_node_geom_inp){
     .grid = &ml->grid,
     .conf_basis = &ml->basis,
     .range = &ml->local_ext,
@@ -2068,7 +2068,7 @@ mhd_lim_init_mu0(
     .wv_eqn = ml->eqn,
     .cbasis = &ml->basis,
     .range = &ml->local_ext,
-    .records = ml->records,
+    .node_geom = ml->node_geom,
   });
 }
 
@@ -2084,7 +2084,7 @@ static void
 mhd_lim_release(struct mhd_lim *ml)
 {
   gkyl_dg_fluid_limiter_release(ml->up);
-  gkyl_dg_metric_records_release(ml->records);
+  gkyl_dg_node_geom_release(ml->node_geom);
   gkyl_wv_eqn_release(ml->eqn);
 }
 

@@ -60,11 +60,11 @@ struct dg_gr_mhd {
   gr_mhd_edge_flux_surf_t edge_flux_surf[3]; // Fluxes of the faces of a copy or reflecting edge.
   // Riemann solver, divergence scheme, equation of state and speed c_h.
   gkyl_gr_mhd_inp par;
-  // Records of the geometry (acquired), as in struct dg_gr_euler.
+  // Node geometry (acquired), as in struct dg_gr_euler.
   const struct gkyl_array *face_frame;
   const struct gkyl_array *face_map;
   int num_surf_nodes;
-  const struct gkyl_array *node_geom;
+  const struct gkyl_array *vol_gr_geom;
   const struct gkyl_array *vol_map;
   const struct gkyl_array *press_fac;
   const struct gkyl_array *prim; // Node primitive variables [v^x, v^y, v^z, J p, cs^2, 1/W^2].
@@ -133,7 +133,8 @@ dg_gr_mhd_vol(
   struct dg_gr_mhd *gr_mhd = container_of(eqn, struct dg_gr_mhd, eqn);
   long cidx = gkyl_range_idx(&gr_mhd->conf_range, idx);
   gr_mhd->vol(
-    &gr_mhd->par, dx, (const struct gkyl_gr_node_geom *)gkyl_array_cfetch(gr_mhd->node_geom, cidx),
+    &gr_mhd->par, dx,
+    (const struct gkyl_gr_node_geom *)gkyl_array_cfetch(gr_mhd->vol_gr_geom, cidx),
     (const struct gkyl_dg_map_vol *)gkyl_array_cfetch(gr_mhd->vol_map, cidx),
     (const double *)gkyl_array_cfetch(gr_mhd->press_fac, cidx),
     (const double *)gkyl_array_cfetch(gr_mhd->prim, cidx), qIn, qRhsOut
@@ -166,16 +167,14 @@ dg_gr_mhd_surf(
 GKYL_CU_D static inline const struct gkyl_gr_face_frame *
 dg_gr_mhd_face_frames(const struct dg_gr_mhd *gr_mhd, int dir, long loc_r)
 {
-  return gkyl_dg_metric_records_face_frames(
-    gr_mhd->face_frame, 1, gr_mhd->num_surf_nodes, dir, loc_r
-  );
+  return gkyl_dg_node_geom_face_frames(gr_mhd->face_frame, 1, gr_mhd->num_surf_nodes, dir, loc_r);
 }
 
 // Terms of the map at the surface nodes of the same face.
 GKYL_CU_D static inline const struct gkyl_dg_map_face *
 dg_gr_mhd_face_map(const struct dg_gr_mhd *gr_mhd, int dir, long loc_r)
 {
-  return gkyl_dg_metric_records_face_map(gr_mhd->face_map, 1, gr_mhd->num_surf_nodes, dir, loc_r);
+  return gkyl_dg_node_geom_face_map(gr_mhd->face_map, 1, gr_mhd->num_surf_nodes, dir, loc_r);
 }
 
 // Riemann flux of an interface in the frames of its surface nodes.
@@ -216,7 +215,7 @@ dg_gr_mhd_wall_face_flux(
 )
 {
   const struct dg_gr_mhd *gr_mhd = container_of(eqn, struct dg_gr_mhd, eqn);
-  long loc_face = gkyl_dg_metric_records_skin_face_loc(edge, edge, loc_skin, loc_ghost);
+  long loc_face = gkyl_dg_node_geom_skin_face_loc(edge, edge, loc_skin, loc_ghost);
   const struct gkyl_gr_face_frame *frame = dg_gr_mhd_face_frames(gr_mhd, dir, loc_face);
   const struct gkyl_dg_map_face *map = dg_gr_mhd_face_map(gr_mhd, dir, loc_face);
   return gr_mhd->edge_flux_surf[dir](
@@ -237,8 +236,8 @@ dg_gr_mhd_copy_face_flux(
 )
 {
   const struct dg_gr_mhd *gr_mhd = container_of(eqn, struct dg_gr_mhd, eqn);
-  long loc_face = gkyl_dg_metric_records_skin_face_loc(edge, edge, loc_skin, loc_ghost);
-  long loc_ext = gkyl_dg_metric_records_skin_face_loc(edge, -edge, loc_skin, loc_ghost);
+  long loc_face = gkyl_dg_node_geom_skin_face_loc(edge, edge, loc_skin, loc_ghost);
+  long loc_ext = gkyl_dg_node_geom_skin_face_loc(edge, -edge, loc_skin, loc_ghost);
   const struct gkyl_gr_face_frame *frame = dg_gr_mhd_face_frames(gr_mhd, dir, loc_face);
   const struct gkyl_gr_face_frame *frame_to = dg_gr_mhd_face_frames(gr_mhd, dir, loc_ext);
   struct gkyl_gr_face_frame frame_ext[DG_GR_MHD_MAX_SURF_NODES];

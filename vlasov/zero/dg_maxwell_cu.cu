@@ -20,36 +20,35 @@ __global__ void static dg_maxwell_set_cu_dev_ptrs(
   dg_maxwell_set_kernels(maxwell, b_type, cdim, poly_order, is_mapped);
 }
 
-// Prepare the faces of the Maxwell solve: one thread per record.
+// Prepare the faces of the Maxwell solve: one thread per face node.
 __global__ static void
 dg_maxwell_prepare_faces_cu_kernel(
-  double e_fact, double b_fact, int num_rec, const struct gkyl_array *frames,
+  double e_fact, double b_fact, int num_face_nodes, const struct gkyl_array *frames,
   const struct gkyl_array *face_map, int map_stride, struct gkyl_array *faces
 )
 {
-  unsigned long num = frames->size * num_rec;
+  unsigned long num = frames->size * num_face_nodes;
   for (unsigned long linc = threadIdx.x + blockIdx.x * blockDim.x; linc < num;
        linc += gridDim.x * blockDim.x) {
     dg_maxwell_prepare_face(
-      e_fact, b_fact, frames, face_map, map_stride, faces, (long)(linc / num_rec),
-      (int)(linc % num_rec)
+      e_fact, b_fact, frames, face_map, map_stride, faces, (long)(linc / num_face_nodes),
+      (int)(linc % num_face_nodes)
     );
   }
 }
 
 void
 dg_maxwell_prepare_faces_cu(
-  double e_fact, double b_fact, const struct gkyl_dg_metric_records *records,
-  struct gkyl_array *faces
+  double e_fact, double b_fact, const struct gkyl_dg_node_geom *node_geom, struct gkyl_array *faces
 )
 {
-  const struct gkyl_array *frames = records->face;
-  int num_rec = records->cdim * records->num_surf_nodes;
+  const struct gkyl_array *frames = node_geom->face;
+  int num_face_nodes = node_geom->cdim * node_geom->num_surf_nodes;
   int nthreads = GKYL_DEFAULT_NUM_THREADS;
-  int nblocks = gkyl_int_div_up(frames->size * num_rec, nthreads);
+  int nblocks = gkyl_int_div_up(frames->size * num_face_nodes, nthreads);
   dg_maxwell_prepare_faces_cu_kernel<<<nblocks, nthreads>>>(
-    e_fact, b_fact, num_rec, frames->on_dev, records->face_map->on_dev, records->map_stride,
-    faces->on_dev
+    e_fact, b_fact, num_face_nodes, frames->on_dev, node_geom->face_map->on_dev,
+    node_geom->map_stride, faces->on_dev
   );
 }
 
@@ -58,7 +57,7 @@ gkyl_dg_maxwell_cu_dev_inew(const struct gkyl_dg_maxwell_inp *inp)
 {
   struct dg_maxwell *maxwell = (struct dg_maxwell *)gkyl_malloc(sizeof(struct dg_maxwell));
 
-  // Sizes, parameters, flux boundary conditions and the acquired records, held field and geometry
+  // Sizes, parameters, flux boundary conditions and the acquired node geometry, held field and geometry
   // of the theta-pole faces (host function: uses the basis functions).
   dg_maxwell_setup(maxwell, inp);
 
@@ -73,12 +72,12 @@ gkyl_dg_maxwell_cu_dev_inew(const struct gkyl_dg_maxwell_inp *inp)
   struct gkyl_array *conf_flux_surf_ho = gkyl_array_acquire(inp->conf_flux_surf);
   maxwell->conf_flux_surf = conf_flux_surf_ho->on_dev;
 
-  // Records of the geometry (device arrays): the metric and the terms of the map at the volume
+  // Node geometry (device arrays): the metric and the terms of the map at the volume
   // nodes, the terms of the map at the nodes of the faces, and the prepared faces.
   struct gkyl_array *face_ho = dg_maxwell_faces_new(inp);
-  maxwell->metric_vol = inp->records->vol->on_dev;
-  maxwell->vol_map = inp->records->vol_map->on_dev;
-  maxwell->face_map = inp->records->face_map->on_dev;
+  maxwell->metric_vol = inp->node_geom->vol->on_dev;
+  maxwell->vol_map = inp->node_geom->vol_map->on_dev;
+  maxwell->face_map = inp->node_geom->face_map->on_dev;
   maxwell->face = face_ho->on_dev;
 
   // The held field and the geometry of the theta-pole faces (acquired by the setup).
@@ -99,7 +98,7 @@ gkyl_dg_maxwell_cu_dev_inew(const struct gkyl_dg_maxwell_inp *inp)
   gkyl_cu_memcpy(maxwell_cu, maxwell, sizeof(struct dg_maxwell), GKYL_CU_MEMCPY_H2D);
   dg_maxwell_set_cu_dev_ptrs<<<1, 1>>>(
     maxwell_cu, inp->cbasis->b_type, inp->cbasis->ndim, inp->cbasis->poly_order,
-    inp->records->is_mapped
+    inp->node_geom->is_mapped
   );
 
   // set parent on_dev pointer
@@ -108,9 +107,9 @@ gkyl_dg_maxwell_cu_dev_inew(const struct gkyl_dg_maxwell_inp *inp)
   // Host-side equation object should store host pointers.
   maxwell->jacob_pos = inp->jacob_pos;
   maxwell->conf_flux_surf = conf_flux_surf_ho;
-  maxwell->metric_vol = inp->records->vol;
-  maxwell->vol_map = inp->records->vol_map;
-  maxwell->face_map = inp->records->face_map;
+  maxwell->metric_vol = inp->node_geom->vol;
+  maxwell->vol_map = inp->node_geom->vol_map;
+  maxwell->face_map = inp->node_geom->face_map;
   maxwell->face = face_ho;
   maxwell->held = held_ho;
   for (int d = 0; d < GKYL_MAX_CDIM; ++d) {

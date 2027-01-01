@@ -396,17 +396,19 @@ vm_pkpm_kinetic_species_check_proj(const struct gkyl_vlasov_projection *proj)
   return true;
 }
 
-struct gkyl_dg_metric_records *
-vm_pkpm_species_records_new(const struct gkyl_vlasov_app *app, int num_surf_quad)
+struct gkyl_dg_node_geom *
+vm_pkpm_species_node_geom_acquire(struct gkyl_vlasov_app *app, int num_surf_quad)
 {
-  return gkyl_dg_metric_records_new(&(struct gkyl_dg_metric_records_inp){
-    .grid = &app->grid,
-    .conf_basis = &app->basis,
-    .range = &app->local_ext,
-    .num_surf_quad = num_surf_quad,
-    .jacob_pos = app->pos_map->is_identity ? 0 : app->pos_map->jacob_pos_host,
-    .use_gpu = app->use_gpu,
-  });
+  return vm_geom_node_geom_acquire(
+    app,
+    &(struct vm_geom_node_geom_inp){
+      .nquad = 2,
+      .nquad_surf = num_surf_quad,
+      .ncurl = 3,
+      .use_map_geom = app->has_mapc2p,
+      .with_pos_jacob = true,
+    }
+  );
 }
 
 void
@@ -645,13 +647,13 @@ vm_pkpm_species_init(struct gkyl_vm *pkpm, struct gkyl_vlasov_app *app, struct v
   // primitive variables, their gradients, the sources and the diagnostics, the kinetic one the
   // closures, the constraints and the transverse projection. Every method takes the range it acts
   // on.
-  // Records of the geometry of the species: 2 nodes per direction in the volume and, on a face,
+  // Node geometry of the species: 2 nodes per direction in the volume and, on a face,
   // the nodes of the face flux.
-  s->fluid->map_records = vm_pkpm_species_records_new(app, s->kinetic->pkpm.num_face_nodes);
+  s->fluid->node_geom = vm_pkpm_species_node_geom_acquire(app, s->kinetic->pkpm.num_face_nodes);
   struct gkyl_dg_calc_pkpm_vars_inp calc_pkpm_vars_inp = {
     .conf_grid = &app->grid,
     .conf_basis = &app->basis,
-    .records = s->fluid->map_records,
+    .node_geom = s->fluid->node_geom,
     .use_gpu = app->use_gpu,
   };
   s->fluid->pkpm.calc_pkpm_vars = gkyl_dg_calc_pkpm_vars_inew(&calc_pkpm_vars_inp);
@@ -667,7 +669,7 @@ vm_pkpm_species_init(struct gkyl_vm *pkpm, struct gkyl_vlasov_app *app, struct v
     .wv_eqn = euler,
     .cbasis = &app->basis,
     .range = &app->local_ext,
-    .records = s->fluid->map_records,
+    .node_geom = s->fluid->node_geom,
     .positivity_eps = s->fluid->info.positivity_eps,
     .use_gpu = app->use_gpu,
   });
@@ -708,7 +710,7 @@ vm_pkpm_species_init(struct gkyl_vm *pkpm, struct gkyl_vlasov_app *app, struct v
     .phase_grid = &s->kinetic->grid,
     .conf_basis = &app->basis,
     .phase_basis = &s->kinetic->basis,
-    .records = s->fluid->map_records,
+    .node_geom = s->fluid->node_geom,
     .num_face_nodes = s->kinetic->pkpm.num_face_nodes,
     .use_gpu = app->use_gpu,
   };
@@ -2718,7 +2720,7 @@ vm_pkpm_species_release(const gkyl_vlasov_app *app, struct vlasov_species *s)
     gkyl_array_release(s->fluid->pkpm.pos_io_host);
   }
   gkyl_dg_fluid_limiter_release(s->fluid->limiter);
-  gkyl_dg_metric_records_release(s->fluid->map_records);
+  gkyl_dg_node_geom_release(s->fluid->node_geom);
   gkyl_dg_calc_pkpm_vars_release(s->fluid->pkpm.calc_pkpm_vars);
   gkyl_dg_calc_pkpm_vars_release(s->kinetic->pkpm.calc_pkpm_vars);
   gkyl_dg_pkpm_remap_flux_surf_release(s->kinetic->pkpm.calc_face_flux);

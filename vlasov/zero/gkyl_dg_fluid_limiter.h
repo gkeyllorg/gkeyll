@@ -5,7 +5,7 @@
 #include <gkyl_basis.h>
 #include <gkyl_dg_euler.h>
 #include <gkyl_dg_limiter_ghost.h>
-#include <gkyl_dg_metric_records.h>
+#include <gkyl_dg_node_geom.h>
 #include <gkyl_range.h>
 #include <gkyl_wv_eqn.h>
 
@@ -19,14 +19,14 @@ struct gkyl_dg_fluid_limiter_inp {
   // gkyl_wv_mhd or gkyl_wv_sr_mhd (identity and position maps).
   const struct gkyl_wv_eqn *wv_eqn;
   const struct gkyl_basis *cbasis; // Configuration-space basis functions (polynomial order 1).
-  const struct gkyl_range *range; // Range of the state array, that of the records.
-  // Records of the geometry of the grid, at 2 Gauss-Legendre nodes per direction. The slope limiter
+  const struct gkyl_range *range; // Range of the state array, that of the node geometry.
+  // Node geometry of the grid, at 2 Gauss-Legendre nodes per direction. The slope limiter
   // needs the frames of the cell centers (with_center).
-  const struct gkyl_dg_metric_records *records;
+  const struct gkyl_dg_node_geom *node_geom;
   // Floor of the positivity limiter, relative to the values of the constant physical state with the
   // cell averages of the cell (0: the default, 1e-2).
   double positivity_eps;
-  // Edges of the range of the positivity limiter on an axis of the chart of the records, [dir] lower
+  // Edges of the range of the positivity limiter on an axis of the chart of the node geometry, [dir] lower
   // and [dir + cdim] upper. A face there has no area (to round-off) and no state is formed on it.
   bool axis[2 * GKYL_MAX_CDIM];
   // Factor of the differences of the coefficients of the neighboring cell averages (0: the
@@ -52,7 +52,7 @@ struct gkyl_dg_fluid_limiter_inp {
  * characteristic slope limiter (Cockburn & Shu 1998) and the positivity limiter (Zhang & Shu 2010).
  * The evolved state is J times the state of the system, [rho, S_i, E], [rho, S_i], [D, S_i, tau],
  * [E, S_i], [rho, S_i, E, B_i, psi] or [D, S_i, tau, B_i, psi], with J the Jacobian of the map of
- * the grid, times sqrt(det gamma_ij) where the records carry it, and the momentum S_i with its
+ * the grid, times sqrt(det gamma_ij) where the node geometry carries it, and the momentum S_i with its
  * index down in the basis of the chart (the magnetic field B_i of Newtonian and SR MHD takes the
  * frames as S_i does; that of GR MHD, B^i with its index up, takes them by their reciprocals,
  * B^i e^a_i, and GR MHD has the eigensystem of SR MHD). Both limiters
@@ -81,7 +81,7 @@ struct gkyl_dg_fluid_limiter_inp {
  * - the 2^cdim vertices of the cell in a Cartesian basis (uniform and mapped grids), where the
  *   state is multilinear: it is then admissible everywhere in the cell;
  * - the volume and surface Gauss-Legendre nodes of the cell, where the scheme forms states, in a
- *   chart (the records carry sqrt(det gamma_ij)): the admissible set depends on the metric there.
+ *   chart (the node geometry carries sqrt(det gamma_ij)): the admissible set depends on the metric there.
  *
  * At the volume nodes the constant physical state is admissible wherever it is at one of them. At
  * the other points its evolved state is a polynomial of the cell, which for a cold fast gas can be
@@ -124,11 +124,11 @@ struct gkyl_dg_fluid_limiter *gkyl_dg_fluid_limiter_cu_dev_inew(
 
 /**
  * Limit the slopes of the evolved state in the cells of a range with the characteristic limiter
- * (the records hold the frames of the cell centers). The cells next to the range are read only
+ * (the node geometry holds the frames of the cell centers). The cells next to the range are read only
  * through differences of cell averages.
  *
  * @param up Updater.
- * @param conf_range Configuration-space range: a sub-range of the range of the records, with one
+ * @param conf_range Configuration-space range: a sub-range of the range of the node geometry, with one
  *   layer of cells beyond it in every direction.
  * @param num_ghost Number of ghost rules.
  * @param ghost Ghost rules of the edges of conf_range whose ghost cells do not hold neighbors:
@@ -146,7 +146,7 @@ void gkyl_dg_fluid_limiter_slope(
  * limiter.
  *
  * @param up Updater.
- * @param conf_range Configuration-space range: a sub-range of the range of the records, with the
+ * @param conf_range Configuration-space range: a sub-range of the range of the node geometry, with the
  *   cells beyond its upper edges in it, whose edges are those of the axis entries of the input.
  * @param fluid In/out evolved state.
  * @param count If not 0, three values per cell, increased by one where the limiter scaled the

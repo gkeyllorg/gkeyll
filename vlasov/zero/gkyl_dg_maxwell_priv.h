@@ -5,7 +5,7 @@
 #include <gkyl_dg_gr_maxwell_divide_Jc_priv.h>
 #include <gkyl_dg_gr_maxwell_kernels.h>
 #include <gkyl_dg_maxwell.h>
-#include <gkyl_dg_metric_records.h>
+#include <gkyl_dg_node_geom.h>
 #include <gkyl_gr_metric_point.h>
 #include <gkyl_maxwell_kernels.h>
 #include <gkyl_range.h>
@@ -108,11 +108,11 @@ struct dg_maxwell {
     *conf_flux_surf; // Modal expansion of fluxes at configuration space surfaces.
   maxwell_surf_from_flux_t surf_from_flux[3]; // Surface terms from the stored face fluxes.
 
-  // Records of the geometry (acquired; host pointer) and their metric at the volume nodes (host
+  // Node geometry (acquired; host pointer) and their metric at the volume nodes (host
   // pointer on the host struct, device pointer on the device copy): a cell takes element
   // metric_stride*cidx. On a grid mapped by mapc2p (metric_stride 1), the terms of the map at the
   // volume nodes of the cell are element cidx of vol_map (host or device pointer, as metric_vol).
-  const struct gkyl_dg_metric_records *records;
+  const struct gkyl_dg_node_geom *node_geom;
   const struct gkyl_array *metric_vol;
   int metric_stride;
   const struct gkyl_array *vol_map;
@@ -120,12 +120,12 @@ struct dg_maxwell {
   // Whether the grid is mapped by mapc2p: the fluxes read the fields without the Jacobian of the
   // map, and the walls are flux boundary conditions.
   bool is_mapped;
-  // Prepared faces of the Maxwell solve (struct gkyl_maxwell_frame_face; owned), one per record of
-  // the face frames: a cell takes element metric_stride*loc of face, and the node i of its lower
+  // Prepared faces of the Maxwell solve (struct gkyl_maxwell_frame_face; owned), one per frame of
+  // the face nodes: a cell takes element metric_stride*loc of face, and the node i of its lower
   // face in direction d the face d*num_surf_nodes + i of the element.
   struct gkyl_array *face;
   // Terms of the map of the grid at the nodes of the lower faces (struct gkyl_dg_map_face of the
-  // records; host or device pointer, as metric_vol), in the order of face: a cell takes element
+  // node geometry; host or device pointer, as metric_vol), in the order of face: a cell takes element
   // map_stride*loc of face_map.
   const struct gkyl_array *face_map;
   int map_stride;
@@ -182,7 +182,7 @@ struct dg_maxwell {
 // First boundary of the exterior states that belongs to the surface of the excised cells.
 #define DG_MAXWELL_EXCISION_SLOT (2 * GKYL_MAX_CDIM)
 
-// Stride from one node to the next in the records of a cell, as the kernels of a grid without a map
+// Stride from one node to the next in the node geometry of a cell, as the kernels of a grid without a map
 // take it.
 #define DG_MAXWELL_NODE_STRIDE 1
 
@@ -595,9 +595,9 @@ void gkyl_maxwell_free(const struct gkyl_ref_count *ref);
 
 /**
  * Set the members of the equation object that do not depend on where it lives: the sizes, the
- * range, the parameters of the kernels, the layout of the records, the flux boundary conditions
+ * range, the parameters of the kernels, the layout of the node geometry, the flux boundary conditions
  * with their exterior weights, the edges whose held field relaxes, the reflection signs of the
- * basis functions, and the records, the held field and the geometry of the theta-pole faces, which
+ * basis functions, and the node geometry, the held field and the geometry of the theta-pole faces, which
  * are acquired (their host handles; host function).
  *
  * @param maxwell Equation object (host struct).
@@ -606,7 +606,7 @@ void gkyl_maxwell_free(const struct gkyl_ref_count *ref);
 void dg_maxwell_setup(struct dg_maxwell *maxwell, const struct gkyl_dg_maxwell_inp *inp);
 
 /**
- * Prepared faces of the Maxwell solve, from the frames of the records: an array of the layout of
+ * Prepared faces of the Maxwell solve, from the frames of the node geometry: an array of the layout of
  * the frames (struct gkyl_maxwell_frame_face), on the device when the object lives there (host
  * function).
  *
@@ -616,21 +616,20 @@ void dg_maxwell_setup(struct dg_maxwell *maxwell, const struct gkyl_dg_maxwell_i
 struct gkyl_array *dg_maxwell_faces_new(const struct gkyl_dg_maxwell_inp *inp);
 
 /**
- * Prepare the faces of the Maxwell solve on the device from the frames of the records (device
+ * Prepare the faces of the Maxwell solve on the device from the frames of the node geometry (device
  * arrays): element loc of faces holds the faces of the frames of element loc of the frames, with
  * the areas of the faces of the terms of the map.
  *
  * @param e_fact Speed of the electric correction potential (in units of the speed of light).
  * @param b_fact Speed of the magnetic correction potential (in units of the speed of light).
- * @param records Records of the geometry (host struct of device arrays).
+ * @param node_geom Node geometry of the geometry (host struct of device arrays).
  * @param faces On output, the prepared faces (struct gkyl_maxwell_frame_face).
  */
 void dg_maxwell_prepare_faces_cu(
-  double e_fact, double b_fact, const struct gkyl_dg_metric_records *records,
-  struct gkyl_array *faces
+  double e_fact, double b_fact, const struct gkyl_dg_node_geom *node_geom, struct gkyl_array *faces
 );
 
-// Prepare the face of the Maxwell solve of record r of element loc from its frame and the area of
+// Prepare the face of the Maxwell solve of face node r of element loc from its frame and the area of
 // the face in the terms of the map, whose cell stride is map_stride.
 GKYL_CU_DH static inline void
 dg_maxwell_prepare_face(
@@ -690,7 +689,7 @@ dg_maxwell_faces(const struct dg_maxwell *maxwell, int dir, long loc)
 GKYL_CU_DH static inline const struct gkyl_dg_map_face *
 dg_maxwell_face_map(const struct dg_maxwell *maxwell, int dir, long loc)
 {
-  return gkyl_dg_metric_records_face_map(
+  return gkyl_dg_node_geom_face_map(
     maxwell->face_map, maxwell->map_stride, maxwell->num_surf_nodes, dir, loc
   );
 }

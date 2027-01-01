@@ -1,6 +1,6 @@
 #pragma once
 
-// Terms of the map of a DG grid at its Gauss-Legendre nodes (gkyl_dg_metric_records), in the
+// Terms of the map of a DG grid at its Gauss-Legendre nodes (gkyl_dg_node_geom), in the
 // components of the chart.
 
 // At a volume node of a cell: jac_dual[a][i] = J e^a_i, the Jacobian J of the map times the dual

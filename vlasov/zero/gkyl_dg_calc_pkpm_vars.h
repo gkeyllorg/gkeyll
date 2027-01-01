@@ -2,7 +2,7 @@
 
 #include <gkyl_array.h>
 #include <gkyl_basis.h>
-#include <gkyl_dg_metric_records.h>
+#include <gkyl_dg_node_geom.h>
 #include <gkyl_range.h>
 #include <gkyl_rect_grid.h>
 #include <gkyl_vlasov_velocity_map.h>
@@ -14,10 +14,10 @@ typedef struct gkyl_dg_calc_pkpm_vars gkyl_dg_calc_pkpm_vars;
 struct gkyl_dg_calc_pkpm_vars_inp {
   const struct gkyl_rect_grid *conf_grid; // Configuration-space grid.
   const struct gkyl_basis *conf_basis; // Configuration-space basis functions (p=1 serendipity).
-  // Records of the geometry of the configuration-space grid, with 2 nodes per direction in the
+  // Node geometry of the configuration-space grid, with 2 nodes per direction in the
   // volume (the terms of the map at the volume nodes), which gkyl_dg_calc_pkpm_vars_in_cell_grad,
   // gkyl_dg_calc_pkpm_vars_contra and gkyl_dg_calc_pkpm_vars_dual read.
-  const struct gkyl_dg_metric_records *records;
+  const struct gkyl_dg_node_geom *node_geom;
   bool use_gpu; // bool to determine if on GPU.
 };
 
@@ -59,7 +59,7 @@ struct gkyl_dg_calc_pkpm_vars *gkyl_dg_calc_pkpm_vars_cu_dev_inew(
  * which is the plain in-cell gradient at blend = 0 and the weak (surface-averaged) gradient at
  * blend = 1, and at the 2^cdim Gauss-Legendre nodes of the cell
  *   d q_j / d x_i = sum_a e^a_i d_a q_j
- * with the dual vectors e^a of the records, interpolated to p=1. It needs q in the neighbors of
+ * with the dual vectors e^a of the node geometry, interpolated to p=1. It needs q in the neighbors of
  * every cell of conf_range (the ghost cells). It is the gradient the kinetic sources are formed
  * from. p=1 serendipity only.
  *
@@ -130,7 +130,7 @@ int gkyl_dg_calc_pkpm_vars_closure(
 /**
  * Compute the components of a vector along the dual vectors of the grid, e^a . v for each
  * direction a of the grid: at the 2^cdim Gauss-Legendre nodes of a cell, the dual vectors of the
- * records (J e^a times the reciprocal of the projection of J, struct gkyl_dg_map_vol) contracted
+ * node geometry (J e^a times the reciprocal of the projection of J, struct gkyl_dg_map_vol) contracted
  * with the node values of v, interpolated to p=1. These are the components that the volume terms
  * of the blocks and of the fluid take of the flow and of the field direction.
  *
@@ -147,7 +147,7 @@ void gkyl_dg_calc_pkpm_vars_contra(
 /**
  * Compute the dual vectors of the grid, e^a for each direction a of the grid: their Cartesian
  * components at the 2^cdim Gauss-Legendre nodes of a cell (J e^a times the reciprocal of the
- * projection of J of the records, struct gkyl_dg_map_vol), interpolated to p=1. A vector with
+ * projection of J of the node geometry, struct gkyl_dg_map_vol), interpolated to p=1. A vector with
  * Cartesian components v_i has the component sum_i e^a_i v_i along direction a. These are the
  * vectors that the configuration-flux couplings of the stored first-harmonic operator take
  * (gkyl_dg_pkpm_harm_vol_coef).

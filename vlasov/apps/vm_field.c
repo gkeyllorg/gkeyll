@@ -60,7 +60,9 @@ vm_field_maxwell_rhs(
   // terms. On the grid mapped by mapc2p both read the fields without the Jacobian of the map.
   const struct gkyl_array *em_flux = em;
   if (field->is_mapped) {
-    gkyl_dg_maxwell_divide_map_jac(&app->basis, &app->local_ext, field->records, em, field->em_no_J);
+    gkyl_dg_maxwell_divide_map_jac(
+      &app->basis, &app->local_ext, field->node_geom, em, field->em_no_J
+    );
     em_flux = field->em_no_J;
   }
   gkyl_dg_conf_flux_surf_advance(
@@ -441,7 +443,7 @@ vm_field_new(struct gkyl_vm *vm, struct gkyl_vlasov_app *app)
   struct gkyl_dg_eqn *eqn;
 
   // The geometry of the grid mapped by mapc2p at the p + 2 Gauss-Legendre nodes per direction of
-  // the solve, with the curl form of J e^i in 3D on 4 Gauss-Lobatto nodes per direction: these
+  // the solve (of the geometry of the app), with the curl form of J e^i in 3D on 4 Gauss-Lobatto nodes per direction: these
   // interpolate the derivatives of the cubic of the map exactly, so that the geometry of a map
   // moved rigidly (the ghost cells of a wedge edge) is the moved geometry, and the quadrature of
   // the solve stays exact for J e^i times the square of the fields at p = 1 and 2.
@@ -502,14 +504,7 @@ vm_field_new(struct gkyl_vm *vm, struct gkyl_vlasov_app *app)
     }
   }
   if (f->is_mapped) {
-    f->dg_geom = gkyl_dg_geom_new(&(struct gkyl_dg_geom_inp){
-      .grid = &app->grid,
-      .range = &app->local_ext,
-      .nquad = app->poly_order + 2,
-      .ncurl = 4,
-      .mapc2p = app->mapc2p,
-      .ctx = app->c2p_ctx,
-    });
+    f->dg_geom = vm_geom_dg_geom_acquire(app, app->poly_order + 2, 0, 4);
   }
   // The Jacobian of the state: on the mapping mapc2p the projection of the Jacobian of the map with
   // the quadrature of the geometry of the field, whose quotient is the argument of its fluxes
@@ -536,8 +531,8 @@ vm_field_new(struct gkyl_vm *vm, struct gkyl_vlasov_app *app)
   } else {
     f->jacob_nodes = gkyl_array_acquire(app->pos_map->jacob_pos_gauss);
   }
-  // Records of the geometry at the nodes: the metric of the spacetime (Minkowski for the standard
-  // Maxwell field) on the mapping mapc2p, or at the physical positions of the position map, whose
+  // Geometry at the nodes, of the geometry of the app: the metric of the spacetime (Minkowski for
+  // the standard Maxwell field) on the mapping mapc2p, or at the physical positions of the position map, whose
   // Jacobian the kernels take themselves; with the frames of the cell centers for the limiter of
   // the field (limit_em).
   bool is_gr = f->field_id == GKYL_FIELD_GR_D_B;
@@ -548,19 +543,18 @@ vm_field_new(struct gkyl_vm *vm, struct gkyl_vlasov_app *app)
     gkyl_exit("vm_field: the limiter of the fields (limit_em) does not take excision "
               "(spacetime.use_excision).");
   }
-  f->records = gkyl_dg_metric_records_new(&(struct gkyl_dg_metric_records_inp){
-    .grid = &app->grid,
-    .conf_basis = &app->basis,
-    .range = &app->local_ext,
-    .dg_geom = f->dg_geom,
-    .metric_func = is_gr ? app->vm_geom->metric_func : 0,
-    .metric_ctx = is_gr ? app->vm_geom->metric_ctx : 0,
-    .mask = is_gr ? app->vm_geom->excision_geom_mask : 0,
-    .c2p_func = vm_pos_c2p,
-    .c2p_func_ctx = app->pos_map,
-    .with_center = f->limit_em,
-    .use_gpu = app->use_gpu,
-  });
+  f->node_geom = vm_geom_node_geom_acquire(
+    app,
+    &(struct vm_geom_node_geom_inp){
+      .nquad = f->is_mapped ? app->poly_order + 2 : app->poly_order + 1,
+      .ncurl = 4,
+      .use_map_geom = f->is_mapped,
+      .metric_func = is_gr ? app->vm_geom->metric_func : 0,
+      .metric_ctx = is_gr ? app->vm_geom->metric_ctx : 0,
+      .mask = is_gr ? app->vm_geom->excision_geom_mask : 0,
+      .with_center = f->limit_em,
+    }
+  );
 
   // Face fluxes of the solve, stored on the lower face of each cell, and the CFL rates of the
   // faces. The Riemann problem of each interface: the Roe flux with upwind_tau of the upwind
@@ -603,7 +597,7 @@ vm_field_new(struct gkyl_vm *vm, struct gkyl_vlasov_app *app)
     .crange = &app->local,
     .jacob_pos =
       app->pos_map->jacob_pos, // position-map Jacobian for the mapped curl (identity => no effect)
-    .records = f->records,
+    .node_geom = f->node_geom,
     .lightSpeed = c,
     .field_id = f->field_id,
     .elcErrorSpeedFactor = ef,
@@ -765,7 +759,7 @@ vm_field_new(struct gkyl_vm *vm, struct gkyl_vlasov_app *app)
       .cbasis = &app->basis,
       .mem_range = &app->local_ext,
       .c = c,
-      .records = f->records,
+      .node_geom = f->node_geom,
       .vol_nodal = vol_nodal,
       .limiter_fac = limiter_fac,
       .use_gpu = app->use_gpu,
@@ -820,14 +814,14 @@ vm_field_new(struct gkyl_vm *vm, struct gkyl_vlasov_app *app)
     gkyl_array_clear(f->dt_em_no_J, 0.0);
     f->dtB_over_magB = mkarr(app->use_gpu, 3 * num_basis, num_cells);
     gkyl_array_clear(f->dtB_over_magB, 0.0);
-    struct gkyl_dg_metric_records *bvar_records = vm_pkpm_species_records_new(app, 0);
+    struct gkyl_dg_node_geom *bvar_node_geom = vm_pkpm_species_node_geom_acquire(app, 0);
     f->calc_bvar = gkyl_dg_calc_pkpm_bvar_inew(&(struct gkyl_dg_calc_pkpm_bvar_inp){
       .conf_grid = &app->grid,
       .conf_basis = &app->basis,
-      .records = bvar_records,
+      .node_geom = bvar_node_geom,
       .use_gpu = app->use_gpu,
     });
-    gkyl_dg_metric_records_release(bvar_records);
+    gkyl_dg_node_geom_release(bvar_node_geom);
   }
 
   f->use_geom_sources = false;
@@ -1169,7 +1163,7 @@ vm_field_physical(
 )
 {
   if (field->is_mapped) {
-    gkyl_dg_maxwell_divide_map_jac(&app->basis, range, field->records, em, em_no_J);
+    gkyl_dg_maxwell_divide_map_jac(&app->basis, range, field->node_geom, em, em_no_J);
   } else {
     gkyl_vlasov_position_map_divide_jacobpos_conf(app->pos_map, range, em->ncomp, em, em_no_J);
   }
@@ -1572,7 +1566,7 @@ vm_field_write(gkyl_vlasov_app *app, double tm, int frame, const struct gkyl_arr
     // Write the fields in the Cartesian components of the physical space: the evolved fields
     // without the Jacobian of the map.
     gkyl_dg_maxwell_divide_map_jac(
-      &app->basis, &app->local, app->field->records, app->field->em, app->field->em_no_J
+      &app->basis, &app->local, app->field->node_geom, app->field->em, app->field->em_no_J
     );
     if (app->use_gpu) {
       gkyl_array_copy(app->field->em_host, app->field->em);
@@ -1650,7 +1644,7 @@ vm_field_energy_local_of(
     // those of the evolved fields (times the Jacobian of the map) times the fields without the
     // Jacobian, over the computational volume: the quadratic form that the central flux
     // conserves.
-    gkyl_dg_maxwell_divide_map_jac(&app->basis, &app->local, field->records, em, field->em_no_J);
+    gkyl_dg_maxwell_divide_map_jac(&app->basis, &app->local, field->node_geom, em, field->em_no_J);
     for (int i = 0; i < 6; ++i) {
       gkyl_dg_calc_prod_op_range(
         app->basis, i, field->em_energy, i, field->em_no_J, i, em, app->local
@@ -1851,7 +1845,7 @@ vm_field_release(const gkyl_vlasov_app *app, struct vm_field *f)
     gkyl_dg_conf_flux_surf_release(f->calc_flux_surf);
     gkyl_dg_eqn_release(f->eqn_maxwell);
   }
-  gkyl_dg_metric_records_release(f->records);
+  gkyl_dg_node_geom_release(f->node_geom);
 
   gkyl_array_release(f->bc_buffer);
   gkyl_array_release(f->cflrate);

@@ -14,7 +14,7 @@
 #include <gkyl_dg_calc_pkpm_bvar.h>
 #include <gkyl_dg_calc_pkpm_vars.h>
 #include <gkyl_dg_geom.h>
-#include <gkyl_dg_metric_records.h>
+#include <gkyl_dg_node_geom.h>
 #include <gkyl_dg_pkpm_fluid.h>
 #include <gkyl_dg_pkpm_remap_flux_surf.h>
 #include <gkyl_hyper_dg.h>
@@ -175,7 +175,7 @@ static const double gl4_w[4] = {0.3478548451374538, 0.6521451548625461, 0.652145
   0.3478548451374538};
 
 struct test_setup {
-  struct gkyl_dg_metric_records *records; // geometry of the grid (no map)
+  struct gkyl_dg_node_geom *node_geom; // geometry of the grid (no map)
   int cdim;
   struct gkyl_rect_grid grid;
   struct gkyl_basis basis;
@@ -197,7 +197,7 @@ setup(struct test_setup *s, struct field_ctx *ctx)
   gkyl_rect_grid_init(&s->grid, cdim, lower, upper, cells);
   gkyl_cart_modal_serendip(&s->basis, cdim, 1);
   gkyl_create_grid_ranges(&s->grid, ghost, &s->local_ext, &s->local);
-  s->records = gkyl_dg_metric_records_new(&(struct gkyl_dg_metric_records_inp){
+  s->node_geom = gkyl_dg_node_geom_new(&(struct gkyl_dg_node_geom_inp){
     .grid = &s->grid,
     .conf_basis = &s->basis,
     .range = &s->local_ext,
@@ -237,7 +237,7 @@ setup(struct test_setup *s, struct field_ctx *ctx)
   s->calc_b = gkyl_dg_calc_pkpm_bvar_inew(&(struct gkyl_dg_calc_pkpm_bvar_inp){
     .conf_grid = &s->grid,
     .conf_basis = &s->basis,
-    .records = s->records,
+    .node_geom = s->node_geom,
     .use_gpu = false,
   });
   gkyl_dg_calc_pkpm_bvar_advance(s->calc_b, &s->local_ext, em, s->bvar);
@@ -246,7 +246,7 @@ setup(struct test_setup *s, struct field_ctx *ctx)
   s->vars = gkyl_dg_calc_pkpm_vars_inew(&(struct gkyl_dg_calc_pkpm_vars_inp){
     .conf_grid = &s->grid,
     .conf_basis = &s->basis,
-    .records = s->records,
+    .node_geom = s->node_geom,
     .use_gpu = false,
   });
   // the flow M/rho by the nodal quotient (the weak division at p=1)
@@ -258,7 +258,7 @@ setup(struct test_setup *s, struct field_ctx *ctx)
 static void
 teardown(struct test_setup *s)
 {
-  gkyl_dg_metric_records_release(s->records);
+  gkyl_dg_node_geom_release(s->node_geom);
   gkyl_dg_calc_pkpm_bvar_release(s->calc_b);
   gkyl_dg_calc_pkpm_vars_release(s->vars);
   gkyl_array_release(s->u);
@@ -416,7 +416,7 @@ wavy_map(double t, const double *xc, double *xp, void *ctx)
 
 // The volume term of a uniform state on a mapped grid. The stored state and coupling moments are
 // the uniform values times the Jacobian at the 2^cdim nodes of the geometry, and the dual vectors
-// and the components along them come from the records (gkyl_dg_calc_pkpm_vars_dual, _contra).
+// and the components along them come from the node geometry (gkyl_dg_calc_pkpm_vars_dual, _contra).
 // The term is then the sum over those nodes of the test-function gradient times J e^d . F, with F
 // the Cartesian fluxes of the uniform state: what the face fluxes of that state cancel.
 static void
@@ -439,8 +439,8 @@ test_vol_uniform_map(int cdim)
     .mapc2p = wavy_map,
     .ctx = &cdim,
   });
-  struct gkyl_dg_metric_records *rec =
-    gkyl_dg_metric_records_new(&(struct gkyl_dg_metric_records_inp){
+  struct gkyl_dg_node_geom *ng =
+    gkyl_dg_node_geom_new(&(struct gkyl_dg_node_geom_inp){
       .grid = &grid,
       .conf_basis = &basis,
       .range = &local_ext,
@@ -450,7 +450,7 @@ test_vol_uniform_map(int cdim)
     gkyl_dg_calc_pkpm_vars_inew(&(struct gkyl_dg_calc_pkpm_vars_inp){
       .conf_grid = &grid,
       .conf_basis = &basis,
-      .records = rec,
+      .node_geom = ng,
       .use_gpu = false,
     });
 
@@ -579,7 +579,7 @@ test_vol_uniform_map(int cdim)
   gkyl_array_release(cmoms);
   gkyl_array_release(fluid);
   gkyl_dg_calc_pkpm_vars_release(vars);
-  gkyl_dg_metric_records_release(rec);
+  gkyl_dg_node_geom_release(ng);
   gkyl_dg_geom_release(dgg);
 }
 
@@ -811,9 +811,9 @@ test_kinetic_flux(int cdim)
 
   struct gkyl_range vlocal;
   struct gkyl_vlasov_velocity_map *vel_map = identity_vel_map(&pgrid, &vlocal);
-  // Records of the geometry of the grid (no map), with the nodes of the face flux.
-  struct gkyl_dg_metric_records *face_records =
-    gkyl_dg_metric_records_new(&(struct gkyl_dg_metric_records_inp){
+  // Node geometry of the grid (no map), with the nodes of the face flux.
+  struct gkyl_dg_node_geom *face_node_geom =
+    gkyl_dg_node_geom_new(&(struct gkyl_dg_node_geom_inp){
       .grid = &cgrid,
       .conf_basis = &cbasis,
       .range = &clocal_ext,
@@ -824,14 +824,14 @@ test_kinetic_flux(int cdim)
     .phase_grid = &pgrid,
     .conf_basis = &cbasis,
     .phase_basis = &pbasis,
-    .records = face_records,
+    .node_geom = face_node_geom,
     .vel_range = &vlocal,
     .vel_map = vel_map,
     .num_face_nodes = 3,
     .use_gpu = false,
   };
   struct gkyl_dg_pkpm_remap_flux_surf *up = gkyl_dg_pkpm_remap_flux_surf_inew(&inp);
-  gkyl_dg_metric_records_release(face_records);
+  gkyl_dg_node_geom_release(face_node_geom);
   gkyl_vlasov_velocity_map_release(vel_map);
   int ns = gkyl_dg_pkpm_remap_flux_surf_num_surf_basis_fluid(up);
   TEST_CHECK(ns == nc / 2);

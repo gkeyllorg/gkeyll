@@ -24,7 +24,7 @@ gkyl_maxwell_free(const struct gkyl_ref_count *ref)
   struct dg_maxwell *maxwell = container_of(base, struct dg_maxwell, eqn);
 
   gkyl_array_release(maxwell->conf_flux_surf);
-  gkyl_dg_metric_records_release(maxwell->records);
+  gkyl_dg_node_geom_release(maxwell->node_geom);
   gkyl_array_release(maxwell->face);
   if (maxwell->held) {
     gkyl_array_release(maxwell->held);
@@ -44,20 +44,20 @@ gkyl_maxwell_free(const struct gkyl_ref_count *ref)
 struct gkyl_array *
 dg_maxwell_faces_new(const struct gkyl_dg_maxwell_inp *inp)
 {
-  const struct gkyl_dg_metric_records *rec = inp->records;
-  const struct gkyl_array *frames = rec->face;
-  int num_rec = inp->cbasis->ndim * rec->num_surf_nodes;
-  size_t esz = num_rec * sizeof(struct gkyl_maxwell_frame_face);
+  const struct gkyl_dg_node_geom *ng = inp->node_geom;
+  const struct gkyl_array *frames = ng->face;
+  int num_face_nodes = inp->cbasis->ndim * ng->num_surf_nodes;
+  size_t esz = num_face_nodes * sizeof(struct gkyl_maxwell_frame_face);
   if (inp->use_gpu) {
     struct gkyl_array *faces = gkyl_array_cu_dev_new(GKYL_USER, esz, frames->size);
-    dg_maxwell_prepare_faces_cu(inp->elcErrorSpeedFactor, inp->mgnErrorSpeedFactor, rec, faces);
+    dg_maxwell_prepare_faces_cu(inp->elcErrorSpeedFactor, inp->mgnErrorSpeedFactor, ng, faces);
     return faces;
   }
   struct gkyl_array *faces = gkyl_array_new(GKYL_USER, esz, frames->size);
   for (long loc = 0; loc < frames->size; ++loc) {
-    for (int r = 0; r < num_rec; ++r) {
+    for (int r = 0; r < num_face_nodes; ++r) {
       dg_maxwell_prepare_face(
-        inp->elcErrorSpeedFactor, inp->mgnErrorSpeedFactor, frames, rec->face_map, rec->map_stride,
+        inp->elcErrorSpeedFactor, inp->mgnErrorSpeedFactor, frames, ng->face_map, ng->map_stride,
         faces, loc, r
       );
     }
@@ -98,21 +98,21 @@ dg_maxwell_setup(struct dg_maxwell *maxwell, const struct gkyl_dg_maxwell_inp *i
   maxwell->params_bc.rp_type = GKYL_MAXWELL_FRAME_RP_ROE;
   maxwell->params_bc.tau = 1.0;
 
-  // Records of the geometry (acquired) and their layout.
-  assert(inp->records->cdim == cdim);
-  maxwell->records = gkyl_dg_metric_records_acquire(inp->records);
-  maxwell->metric_stride = inp->records->stride;
-  maxwell->map_stride = inp->records->map_stride;
-  maxwell->num_surf_nodes = inp->records->num_surf_nodes;
-  maxwell->is_mapped = inp->records->is_mapped;
+  // Node geometry (acquired) and their layout.
+  assert(inp->node_geom->cdim == cdim);
+  maxwell->node_geom = gkyl_dg_node_geom_acquire(inp->node_geom);
+  maxwell->metric_stride = inp->node_geom->stride;
+  maxwell->map_stride = inp->node_geom->map_stride;
+  maxwell->num_surf_nodes = inp->node_geom->num_surf_nodes;
+  maxwell->is_mapped = inp->node_geom->is_mapped;
   // The kernels of a mapped grid read poly_order + 2 nodes per direction.
   int num_vol_nodes_mapped = 1;
   for (int d = 0; d < cdim; ++d) {
     num_vol_nodes_mapped *= inp->cbasis->poly_order + 2;
   }
-  assert(!maxwell->is_mapped || inp->records->num_vol_nodes == num_vol_nodes_mapped);
+  assert(!maxwell->is_mapped || inp->node_geom->num_vol_nodes == num_vol_nodes_mapped);
   // The kernels read as many nodes per direction of a face as in the volume.
-  assert(inp->records->num_surf_quad == inp->records->num_quad);
+  assert(inp->node_geom->num_surf_quad == inp->node_geom->num_quad);
 
   double ones[MAXWELL_FLUX_MAX_CONF_BASIS];
   for (int k = 0; k < maxwell->num_basis; ++k) {
@@ -285,9 +285,9 @@ gkyl_dg_maxwell_inew(const struct gkyl_dg_maxwell_inp *inp)
   maxwell->jacob_pos = inp->jacob_pos;
   maxwell->conf_flux_surf = gkyl_array_acquire(inp->conf_flux_surf);
 
-  maxwell->metric_vol = inp->records->vol;
-  maxwell->vol_map = inp->records->vol_map;
-  maxwell->face_map = inp->records->face_map;
+  maxwell->metric_vol = inp->node_geom->vol;
+  maxwell->vol_map = inp->node_geom->vol_map;
+  maxwell->face_map = inp->node_geom->face_map;
   maxwell->face = dg_maxwell_faces_new(inp);
 
   dg_maxwell_set_kernels(maxwell, inp->cbasis->b_type, cdim, poly_order, maxwell->is_mapped);
@@ -336,8 +336,7 @@ gkyl_dg_maxwell_cu_dev_inew(const struct gkyl_dg_maxwell_inp *inp)
 
 void
 dg_maxwell_prepare_faces_cu(
-  double e_fact, double b_fact, const struct gkyl_dg_metric_records *records,
-  struct gkyl_array *faces
+  double e_fact, double b_fact, const struct gkyl_dg_node_geom *node_geom, struct gkyl_array *faces
 )
 {
   assert(false);

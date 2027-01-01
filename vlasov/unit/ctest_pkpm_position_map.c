@@ -190,7 +190,7 @@ struct sim {
   struct gkyl_basis cbasis, pbasis;
   struct gkyl_range clocal, clocal_ext, plocal, plocal_ext, plocal_ext_conf, vlocal, vlocal_ext;
   struct gkyl_vlasov_position_map *pos_map;
-  struct gkyl_dg_metric_records *records; // records of the geometry of the position map
+  struct gkyl_dg_node_geom *node_geom; // node geometry of the position map
   struct gkyl_vlasov_velocity_map *vel_map; // identity velocity map
   // intensive fields
   struct gkyl_array *em, *dtb, *bvar, *grad_b, *u, *grad_u, *xi, *grad_xi, *rho, *rho3, *grad_rho, *grad_ln_n, *theta;
@@ -368,8 +368,8 @@ setup(struct sim *s, int cdim, enum map_kind kind)
   gkyl_vlasov_position_map_rescale_jacobpos_conf(s->pos_map, &s->clocal_ext, s->cmoms, s->cmoms);
   gkyl_vlasov_position_map_rescale_jacobpos(s->pos_map, &s->pbasis, &s->plocal_ext_conf, s->f, s->f);
 
-  // Records of the geometry of the position map, with the nodes of the face flux.
-  s->records = gkyl_dg_metric_records_new(&(struct gkyl_dg_metric_records_inp){
+  // Node geometry of the position map, with the nodes of the face flux.
+  s->node_geom = gkyl_dg_node_geom_new(&(struct gkyl_dg_node_geom_inp){
     .grid = &s->cgrid,
     .conf_basis = &s->cbasis,
     .range = &s->clocal_ext,
@@ -381,7 +381,7 @@ setup(struct sim *s, int cdim, enum map_kind kind)
   s->calc_b = gkyl_dg_calc_pkpm_bvar_inew(&(struct gkyl_dg_calc_pkpm_bvar_inp){
     .conf_grid = &s->cgrid,
     .conf_basis = &s->cbasis,
-    .records = s->records,
+    .node_geom = s->node_geom,
     .use_gpu = false,
   });
   gkyl_dg_calc_pkpm_bvar_advance(s->calc_b, &s->clocal_ext, s->em, s->bvar);
@@ -389,7 +389,7 @@ setup(struct sim *s, int cdim, enum map_kind kind)
   s->vars = gkyl_dg_calc_pkpm_vars_inew(&(struct gkyl_dg_calc_pkpm_vars_inp){
     .conf_grid = &s->cgrid,
     .conf_basis = &s->cbasis,
-    .records = s->records,
+    .node_geom = s->node_geom,
     .use_gpu = false,
   });
   weak_grad(s->vars, &s->clocal, s->u, s->grad_u);
@@ -419,7 +419,7 @@ advance(struct sim *s)
     .phase_grid = &s->pgrid,
     .conf_basis = &s->cbasis,
     .phase_basis = &s->pbasis,
-    .records = s->records,
+    .node_geom = s->node_geom,
     .num_face_nodes = 3,
     .use_gpu = false,
   };
@@ -511,7 +511,7 @@ teardown(struct sim *s)
 {
   gkyl_dg_pkpm_remap_flux_surf_release(s->flux_up);
   gkyl_dg_calc_pkpm_vars_release(s->vars);
-  gkyl_dg_metric_records_release(s->records);
+  gkyl_dg_node_geom_release(s->node_geom);
   gkyl_dg_calc_pkpm_bvar_release(s->calc_b);
   gkyl_vlasov_position_map_release(s->pos_map);
   gkyl_vlasov_velocity_map_release(s->vel_map);

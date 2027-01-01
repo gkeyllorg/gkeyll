@@ -83,13 +83,13 @@ struct dg_gr_euler {
   gr_ultra_rel_euler_edge_flux_surf_t ultra_rel_edge_flux_surf[3];
   gkyl_gr_euler_inp par;
   gkyl_gr_ultra_rel_euler_inp ultra_rel_par;
-  // Records of the geometry (acquired): the frames and the terms of the map at the surface nodes of
+  // Node geometry (acquired): the frames and the terms of the map at the surface nodes of
   // the lower faces of each cell, num_surf_nodes per face, and at the volume nodes the geometry,
   // the terms of the map and the pressure factor.
   const struct gkyl_array *face_frame;
   const struct gkyl_array *face_map;
   int num_surf_nodes;
-  const struct gkyl_array *node_geom;
+  const struct gkyl_array *vol_gr_geom;
   const struct gkyl_array *vol_map;
   const struct gkyl_array *press_fac;
   // Flux boundary condition of each edge ([d] lower, [d + cdim] upper), and that of the surface of
@@ -185,7 +185,7 @@ dg_gr_euler_vol(
   struct dg_gr_euler *gr_euler = container_of(eqn, struct dg_gr_euler, eqn);
   long cidx = gkyl_range_idx(&gr_euler->conf_range, idx);
   gr_euler->vol(
-    dx, (const struct gkyl_gr_node_geom *)gkyl_array_cfetch(gr_euler->node_geom, cidx),
+    dx, (const struct gkyl_gr_node_geom *)gkyl_array_cfetch(gr_euler->vol_gr_geom, cidx),
     (const struct gkyl_dg_map_vol *)gkyl_array_cfetch(gr_euler->vol_map, cidx),
     (const double *)gkyl_array_cfetch(gr_euler->press_fac, cidx),
     (const double *)gkyl_array_cfetch(gr_euler->prim, cidx), qIn, qRhsOut
@@ -218,7 +218,7 @@ dg_gr_euler_surf(
 GKYL_CU_D static inline const struct gkyl_gr_face_frame *
 dg_gr_euler_face_frames(const struct dg_gr_euler *gr_euler, int dir, long loc_r)
 {
-  return gkyl_dg_metric_records_face_frames(
+  return gkyl_dg_node_geom_face_frames(
     gr_euler->face_frame, 1, gr_euler->num_surf_nodes, dir, loc_r
   );
 }
@@ -227,9 +227,7 @@ dg_gr_euler_face_frames(const struct dg_gr_euler *gr_euler, int dir, long loc_r)
 GKYL_CU_D static inline const struct gkyl_dg_map_face *
 dg_gr_euler_face_map(const struct dg_gr_euler *gr_euler, int dir, long loc_r)
 {
-  return gkyl_dg_metric_records_face_map(
-    gr_euler->face_map, 1, gr_euler->num_surf_nodes, dir, loc_r
-  );
+  return gkyl_dg_node_geom_face_map(gr_euler->face_map, 1, gr_euler->num_surf_nodes, dir, loc_r);
 }
 
 // Riemann flux of an interface in the frames of its surface nodes (the gas with a rest-mass
@@ -301,7 +299,7 @@ dg_gr_euler_wall_face_flux(
 )
 {
   const struct dg_gr_euler *gr_euler = container_of(eqn, struct dg_gr_euler, eqn);
-  long loc_face = gkyl_dg_metric_records_skin_face_loc(edge, edge, loc_skin, loc_ghost);
+  long loc_face = gkyl_dg_node_geom_skin_face_loc(edge, edge, loc_skin, loc_ghost);
   const struct gkyl_gr_face_frame *frame = dg_gr_euler_face_frames(gr_euler, dir, loc_face);
   const struct gkyl_dg_map_face *map = dg_gr_euler_face_map(gr_euler, dir, loc_face);
   return gr_euler->edge_flux_surf[dir](
@@ -317,7 +315,7 @@ dg_gr_ultra_rel_euler_wall_face_flux(
 )
 {
   const struct dg_gr_euler *gr_euler = container_of(eqn, struct dg_gr_euler, eqn);
-  long loc_face = gkyl_dg_metric_records_skin_face_loc(edge, edge, loc_skin, loc_ghost);
+  long loc_face = gkyl_dg_node_geom_skin_face_loc(edge, edge, loc_skin, loc_ghost);
   const struct gkyl_gr_face_frame *frame = dg_gr_euler_face_frames(gr_euler, dir, loc_face);
   const struct gkyl_dg_map_face *map = dg_gr_euler_face_map(gr_euler, dir, loc_face);
   return gr_euler->ultra_rel_edge_flux_surf[dir](
@@ -338,8 +336,8 @@ dg_gr_euler_copy_face_flux(
 )
 {
   const struct dg_gr_euler *gr_euler = container_of(eqn, struct dg_gr_euler, eqn);
-  long loc_face = gkyl_dg_metric_records_skin_face_loc(edge, edge, loc_skin, loc_ghost);
-  long loc_ext = gkyl_dg_metric_records_skin_face_loc(edge, -edge, loc_skin, loc_ghost);
+  long loc_face = gkyl_dg_node_geom_skin_face_loc(edge, edge, loc_skin, loc_ghost);
+  long loc_ext = gkyl_dg_node_geom_skin_face_loc(edge, -edge, loc_skin, loc_ghost);
   const struct gkyl_gr_face_frame *frame = dg_gr_euler_face_frames(gr_euler, dir, loc_face);
   struct gkyl_gr_face_frame frame_ext[DG_GR_EULER_MAX_SURF_NODES];
   dg_gr_euler_carry_frames(gr_euler, dir, loc_face, loc_ext, frame_ext);
@@ -357,8 +355,8 @@ dg_gr_ultra_rel_euler_copy_face_flux(
 )
 {
   const struct dg_gr_euler *gr_euler = container_of(eqn, struct dg_gr_euler, eqn);
-  long loc_face = gkyl_dg_metric_records_skin_face_loc(edge, edge, loc_skin, loc_ghost);
-  long loc_ext = gkyl_dg_metric_records_skin_face_loc(edge, -edge, loc_skin, loc_ghost);
+  long loc_face = gkyl_dg_node_geom_skin_face_loc(edge, edge, loc_skin, loc_ghost);
+  long loc_ext = gkyl_dg_node_geom_skin_face_loc(edge, -edge, loc_skin, loc_ghost);
   const struct gkyl_gr_face_frame *frame = dg_gr_euler_face_frames(gr_euler, dir, loc_face);
   struct gkyl_gr_face_frame frame_ext[DG_GR_EULER_MAX_SURF_NODES];
   dg_gr_euler_carry_frames(gr_euler, dir, loc_face, loc_ext, frame_ext);

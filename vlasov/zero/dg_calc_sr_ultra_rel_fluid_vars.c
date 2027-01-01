@@ -29,8 +29,8 @@ gkyl_dg_calc_sr_ultra_rel_fluid_vars_inew(const struct gkyl_dg_calc_sr_ultra_rel
   up->to_modal = sr_ultra_rel_fluid_vars_to_modal_kernels[cdim - 1];
   up->flags = 0;
   GKYL_CLEAR_CU_ALLOC(up->flags);
-  up->vol_map = gkyl_array_acquire(inp->records->vol_map);
-  up->map_stride = inp->records->map_stride;
+  up->vol_map = gkyl_array_acquire(inp->node_geom->vol_map);
+  up->map_stride = inp->node_geom->map_stride;
   up->on_dev = up; // self-reference on host
   return up;
 }

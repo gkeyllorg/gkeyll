@@ -1,5 +1,5 @@
-// Tests of the DG Euler equation object (Euler and isothermal Euler) with the records of a uniform
-// grid and of grids mapped by mapc2p: the records of a gkyl_dg_geom with p + 1 nodes per direction,
+// Tests of the DG Euler equation object (Euler and isothermal Euler) with the node geometry of a uniform
+// grid and of grids mapped by mapc2p: the node geometry of a gkyl_dg_geom with p + 1 nodes per direction,
 // the face fluxes through gkyl_dg_conf_flux_surf and the volume and surface terms through
 // gkyl_hyper_dg, at p = 1 in 1x, 2x and 3x. The evolved state is J [rho, S_i, E], with J the
 // Jacobian of the map.
@@ -27,8 +27,8 @@
 //                   whose state at the nodes of the edge is the state of the boundary cell at the
 //                   same nodes of its opposite face, to round-off, with every Riemann solver. The
 //                   ghost cells of the copy edges hold NaN.
-//   chart         : the kernels read the inverse metric and the frames of the records. With the
-//                   records of a wavy map rewritten in the chart y = A x of a constant matrix A
+//   chart         : the kernels read the inverse metric and the frames of the node geometry. With the
+//                   node geometry of a wavy map rewritten in the chart y = A x of a constant matrix A
 //                   (metric A^-T A^-1, frames A n, J e^a and lenr times det A, reciprocals of J
 //                   over det A) and the momentum with the index down in that chart, A^-T S, the
 //                   right side is that of the Cartesian chart with the momentum rows times A^-T.
@@ -40,11 +40,11 @@
 //                   sectors with periodic ghost cells and the state of each sector rotated: the
 //                   right sides and the CFL rates of the cells of the sector are equal.
 //   flat_chart_*  : the solve in the cylindrical (r, z, phi) and spherical (r, theta, phi) charts
-//                   of flat space (gkyl_chart), with the records of the chart whose terms of
+//                   of flat space (gkyl_chart), with the node geometry of the chart whose terms of
 //                   the map carry sqrt(gamma), the momentum source of the chart and axis edges.
 //                   rest: a gas at rest with a uniform pressure has a right side that vanishes
 //                   to round-off, on affine and curved maps, with an axis, the origin and poles.
-//                   press_fac: the pressure factor of the records is J d_i sqrt(gamma), to
+//                   press_fac: the pressure factor of the node geometry is J d_i sqrt(gamma), to
 //                   round-off in the cylindrical chart and at second order in the spherical one.
 //                   conserve: a flow between walls, an axis and poles conserves mass, energy and
 //                   the angular momentum about the axis to round-off. rotation: the rotating
@@ -86,7 +86,7 @@
 #include <gkyl_dg_euler.h>
 #include <gkyl_dg_fluid_limiter.h>
 #include <gkyl_dg_geom.h>
-#include <gkyl_dg_metric_records.h>
+#include <gkyl_dg_node_geom.h>
 #include <gkyl_euler_frame.h>
 #include <gkyl_eval_on_nodes.h>
 #include <gkyl_gr_metric_point.h>
@@ -194,7 +194,7 @@ rand_unit(unsigned long long *state)
   return (double)(*state >> 11) / 9007199254740992.0;
 }
 
-// The Euler or isothermal Euler solve of a p = 1 grid: the records of its geometry with p + 1 nodes
+// The Euler or isothermal Euler solve of a p = 1 grid: the node geometry of its map with p + 1 nodes
 // per direction (that of the map mapc2p, or the identity without it), the face fluxes, the equation
 // object and the solver of the volume and surface terms.
 struct fluid_solve {
@@ -204,7 +204,7 @@ struct fluid_solve {
   struct gkyl_rect_grid grid;
   struct gkyl_range local, local_ext;
   struct gkyl_dg_geom *dg_geom; // geometry of the map (0 without it)
-  struct gkyl_dg_metric_records *records;
+  struct gkyl_dg_node_geom *node_geom;
   struct gkyl_array *conf_flux_surf, *rate_surf, *cflrate;
   struct gkyl_dg_conf_flux_surf *calc_flux;
   struct gkyl_dg_eqn *eqn;
@@ -212,7 +212,7 @@ struct fluid_solve {
 };
 
 // The geometry of a solve on a grid of the given cells: the grid, the ranges, with a map its
-// geometry, and the records.
+// geometry, and the node geometry.
 static void
 fluid_solve_geom_init_cells(
   struct fluid_solve *s, int cdim, const double *lower, const double *upper, const int *cells,
@@ -237,7 +237,7 @@ fluid_solve_geom_init_cells(
       .ctx = map_ctx,
     });
   }
-  s->records = gkyl_dg_metric_records_new(&(struct gkyl_dg_metric_records_inp){
+  s->node_geom = gkyl_dg_node_geom_new(&(struct gkyl_dg_node_geom_inp){
     .grid = &s->grid,
     .conf_basis = &s->basis,
     .range = &s->local_ext,
@@ -257,11 +257,11 @@ fluid_solve_geom_init(
 }
 
 // The solver of a geometry, for the system of the wave equation object and the flux boundary
-// conditions bc (0: none), with the records of the geometry or with those given.
+// conditions bc (0: none), with its node geometry or with the one given.
 static void
 fluid_solve_eqn_init(
   struct fluid_solve *s, const struct gkyl_wv_eqn *wv_eqn, const enum gkyl_dg_fluid_flux_bc *bc,
-  const struct gkyl_dg_metric_records *records, bool use_gpu
+  const struct gkyl_dg_node_geom *node_geom, bool use_gpu
 )
 {
   int cdim = s->cdim;
@@ -278,7 +278,7 @@ fluid_solve_eqn_init(
     .cbasis = &s->basis,
     .conf_range = &s->local,
     .wv_eqn = wv_eqn,
-    .records = records,
+    .node_geom = node_geom,
     .conf_flux_surf = s->conf_flux_surf,
     .use_gpu = use_gpu,
   };
@@ -319,7 +319,7 @@ fluid_solve_eqn_release(struct fluid_solve *s)
 static void
 fluid_solve_geom_release(struct fluid_solve *s)
 {
-  gkyl_dg_metric_records_release(s->records);
+  gkyl_dg_node_geom_release(s->node_geom);
   if (s->is_mapped) {
     gkyl_dg_geom_release(s->dg_geom);
   }
@@ -440,19 +440,19 @@ fill_ghost(const struct fluid_solve *s, const enum ghost_kind *kind, struct gkyl
 
 // Fill the ghost cells of the edges of direction 0 marked in edges (lower, upper) with the exterior
 // state of a copy edge: at each surface node of the edge, the trace of the ghost cell over its trace
-// of the projection of J (that of the records rec) is the state of the boundary cell at the same
+// of the projection of J (that of the node geometry ng) is the state of the boundary cell at the same
 // node of its face opposite to the edge (the trace there over the trace there of the projection of
 // J). With carry, the momentum (components 1 to 3, index down) takes at the edge the components in
 // the frame of the coordinate directions that it has in that frame at the opposite face
-// (gkyl_gr_metric_point_coord_frame of the frames of the records at the two faces). The state of a
+// (gkyl_gr_metric_point_coord_frame of the frames of the node geometry at the two faces). The state of a
 // ghost cell does not depend on the coordinate of direction 0.
 static void
-copy_edge_ghost_records(
-  const struct fluid_solve *s, const struct gkyl_dg_metric_records *rec, bool carry,
-  const bool *edges, struct gkyl_array *fluid
+copy_edge_ghost_node_geom(
+  const struct fluid_solve *s, const struct gkyl_dg_node_geom *ng, bool carry, const bool *edges,
+  struct gkyl_array *fluid
 )
 {
-  int cdim = s->cdim, nb = s->num_basis, nsn = rec->num_surf_nodes;
+  int cdim = s->cdim, nb = s->num_basis, nsn = ng->num_surf_nodes;
   struct gkyl_range_iter iter;
   gkyl_range_iter_init(&iter, &s->local);
   while (gkyl_range_iter_next(&iter)) {
@@ -473,9 +473,9 @@ copy_edge_ghost_records(
       long loc_edge = gkyl_range_idx(&s->local_ext, idx_edge);
       long loc_opp = gkyl_range_idx(&s->local_ext, idx_opp);
       const struct gkyl_dg_map_face *map_edge =
-        gkyl_dg_metric_records_face_map(rec->face_map, rec->map_stride, nsn, 0, loc_edge);
+        gkyl_dg_node_geom_face_map(ng->face_map, ng->map_stride, nsn, 0, loc_edge);
       const struct gkyl_dg_map_face *map_opp =
-        gkyl_dg_metric_records_face_map(rec->face_map, rec->map_stride, nsn, 0, loc_opp);
+        gkyl_dg_node_geom_face_map(ng->face_map, ng->map_stride, nsn, 0, loc_opp);
       const double *in = gkyl_array_cfetch(fluid, gkyl_range_idx(&s->local_ext, iter.idx));
       double *out = gkyl_array_fetch(fluid, gkyl_range_idx(&s->local_ext, idx_ghost));
       for (int k = 0; k < fluid->ncomp; ++k) {
@@ -503,9 +503,9 @@ copy_edge_ghost_records(
           // with c_a, c'_a the legs of the frames of the coordinate directions at the edge and at
           // the opposite face, and e^a the reciprocals of c_a.
           const struct gkyl_gr_face_frame *frame_edge =
-            gkyl_dg_metric_records_face_frames(rec->face, rec->stride, nsn, 0, loc_edge);
+            gkyl_dg_node_geom_face_frames(ng->face, ng->stride, nsn, 0, loc_edge);
           const struct gkyl_gr_face_frame *frame_opp =
-            gkyl_dg_metric_records_face_frames(rec->face, rec->stride, nsn, 0, loc_opp);
+            gkyl_dg_node_geom_face_frames(ng->face, ng->stride, nsn, 0, loc_opp);
           struct gkyl_gr_face_frame coord_edge, coord_opp;
           gkyl_gr_metric_point_coord_frame(&frame_edge[n], &coord_edge);
           gkyl_gr_metric_point_coord_frame(&frame_opp[n], &coord_opp);
@@ -540,11 +540,11 @@ copy_edge_ghost_records(
   }
 }
 
-// The same on both edges with the records of the solve and the momentum copied.
+// The same on both edges with the node geometry of the solve and the momentum copied.
 static void
 copy_edge_ghost(const struct fluid_solve *s, struct gkyl_array *fluid)
 {
-  copy_edge_ghost_records(s, s->records, false, (const bool[]){true, true}, fluid);
+  copy_edge_ghost_node_geom(s, s->node_geom, false, (const bool[]){true, true}, fluid);
 }
 
 // Largest absolute value of the components of an array over the cells of a range.
@@ -571,9 +571,9 @@ test_uniform_case(int cdim, bool is_iso, int rp, bool use_gpu)
   double lower[] = {0.0, 0.0, 0.0}, upper[] = {1.0, 1.0, 1.0};
   fluid_solve_geom_init(&s, cdim, lower, upper, wavy_map(cdim), 0);
   struct gkyl_wv_eqn *wv_eqn = fluid_wv_eqn_new(is_iso, rp);
-  struct gkyl_dg_metric_records *records = s.records;
+  struct gkyl_dg_node_geom *node_geom = s.node_geom;
   if (use_gpu) {
-    records = gkyl_dg_metric_records_new(&(struct gkyl_dg_metric_records_inp){
+    node_geom = gkyl_dg_node_geom_new(&(struct gkyl_dg_node_geom_inp){
       .grid = &s.grid,
       .conf_basis = &s.basis,
       .range = &s.local_ext,
@@ -581,7 +581,7 @@ test_uniform_case(int cdim, bool is_iso, int rp, bool use_gpu)
       .use_gpu = true,
     });
   }
-  fluid_solve_eqn_init(&s, wv_eqn, 0, records, use_gpu);
+  fluid_solve_eqn_init(&s, wv_eqn, 0, node_geom, use_gpu);
   int ncomp = s.num_eq * s.num_basis;
   struct gkyl_array *fluid = gkyl_array_new(GKYL_DOUBLE, ncomp, s.local_ext.volume);
   struct gkyl_array *rhs = gkyl_array_new(GKYL_DOUBLE, ncomp, s.local_ext.volume);
@@ -634,7 +634,7 @@ test_uniform_case(int cdim, bool is_iso, int rp, bool use_gpu)
   gkyl_array_release(cflrate);
   fluid_solve_eqn_release(&s);
   if (use_gpu) {
-    gkyl_dg_metric_records_release(records);
+    gkyl_dg_node_geom_release(node_geom);
   }
   gkyl_wv_eqn_release(wv_eqn);
   fluid_solve_geom_release(&s);
@@ -683,7 +683,7 @@ node_state(
   }
 }
 
-// The right side of one cell from the basis functions, the records of the geometry and the states
+// The right side of one cell from the basis functions, the node geometry and the states
 // of the cell and of its neighbors, in the Cartesian chart. The nodes are the points
 // -+1/sqrt(3) of each direction, the first direction slowest, with weights of 1.
 static void
@@ -693,7 +693,7 @@ reference_rhs(
 )
 {
   int cdim = s->cdim, nb = s->num_basis, num_eq = s->num_eq;
-  const struct gkyl_dg_metric_records *rec = s->records;
+  const struct gkyl_dg_node_geom *ng = s->node_geom;
   const double xi = 1.0 / sqrt(3.0);
   long loc = gkyl_range_idx(&s->local_ext, idx);
   for (int k = 0; k < num_eq * nb; ++k) {
@@ -702,8 +702,8 @@ reference_rhs(
 
   // Volume term: the gradient of each basis function along direction a (2/dx_a times that in the
   // reference coordinate) times sum_i J e^a_i F^i.
-  const struct gkyl_dg_map_vol *vol_map = gkyl_array_cfetch(rec->vol_map, rec->map_stride * loc);
-  for (int n = 0; n < rec->num_vol_nodes; ++n) {
+  const struct gkyl_dg_map_vol *vol_map = gkyl_array_cfetch(ng->vol_map, ng->map_stride * loc);
+  for (int n = 0; n < ng->num_vol_nodes; ++n) {
     double eta[3] = {0.0}, q[5], flux[3][5];
     for (int d = 0, m = n; d < cdim; ++d, m /= 2) {
       eta[cdim - 1 - d] = m % 2 == 0 ? -xi : xi;
@@ -737,11 +737,10 @@ reference_rhs(
       long loc_l = gkyl_range_idx(&s->local_ext, idx_l);
       long loc_r = gkyl_range_idx(&s->local_ext, idx_r);
       const struct gkyl_gr_face_frame *frame =
-        gkyl_dg_metric_records_face_frames(rec->face, rec->stride, rec->num_surf_nodes, dir, loc_r);
-      const struct gkyl_dg_map_face *map = gkyl_dg_metric_records_face_map(
-        rec->face_map, rec->map_stride, rec->num_surf_nodes, dir, loc_r
-      );
-      for (int n = 0; n < rec->num_surf_nodes; ++n) {
+        gkyl_dg_node_geom_face_frames(ng->face, ng->stride, ng->num_surf_nodes, dir, loc_r);
+      const struct gkyl_dg_map_face *map =
+        gkyl_dg_node_geom_face_map(ng->face_map, ng->map_stride, ng->num_surf_nodes, dir, loc_r);
+      for (int n = 0; n < ng->num_surf_nodes; ++n) {
         double eta[3] = {0.0}, q[2][5], q_frame[2][5], flux_frame[5], flux[5];
         for (int d = cdim - 1, m = n; d >= 0; --d) {
           if (d != dir) {
@@ -802,7 +801,7 @@ test_terms_case(int cdim, bool is_mapped, bool is_iso, int rp)
   struct gkyl_wv_eqn *wv_eqn = fluid_wv_eqn_new(is_iso, rp);
   struct fluid_solve s;
   fluid_solve_geom_init(&s, cdim, lower, upper, is_mapped ? wavy_map(cdim) : 0, 0);
-  fluid_solve_eqn_init(&s, wv_eqn, 0, s.records, false);
+  fluid_solve_eqn_init(&s, wv_eqn, 0, s.node_geom, false);
   int ncomp = s.num_eq * s.num_basis;
   struct gkyl_array *fluid = gkyl_array_new(GKYL_DOUBLE, ncomp, s.local_ext.volume);
   struct gkyl_array *rhs = gkyl_array_new(GKYL_DOUBLE, ncomp, s.local_ext.volume);
@@ -864,9 +863,9 @@ test_copy_edge_case(int cdim, bool is_iso, int rp)
   bc[0] = bc[cdim] = GKYL_DG_FLUID_FLUX_BC_COPY;
   struct fluid_solve s, ref;
   fluid_solve_geom_init(&s, cdim, lower, upper, wavy_map(cdim), 0);
-  fluid_solve_eqn_init(&s, wv_eqn, bc, s.records, false);
+  fluid_solve_eqn_init(&s, wv_eqn, bc, s.node_geom, false);
   fluid_solve_geom_init(&ref, cdim, lower, upper, wavy_map(cdim), 0);
-  fluid_solve_eqn_init(&ref, wv_eqn, 0, ref.records, false);
+  fluid_solve_eqn_init(&ref, wv_eqn, 0, ref.node_geom, false);
   int ncomp = s.num_eq * s.num_basis;
   struct gkyl_array *fluid = gkyl_array_new(GKYL_DOUBLE, ncomp, s.local_ext.volume);
   struct gkyl_array *rhs = gkyl_array_new(GKYL_DOUBLE, ncomp, s.local_ext.volume);
@@ -958,9 +957,9 @@ test_affine_case(int cdim, bool is_iso, int rp, enum gkyl_dg_fluid_flux_bc edge_
 
   struct fluid_solve ref, map;
   fluid_solve_geom_init(&ref, cdim, lower_ref, upper_ref, 0, 0);
-  fluid_solve_eqn_init(&ref, wv_eqn, bc_ref, ref.records, false);
+  fluid_solve_eqn_init(&ref, wv_eqn, bc_ref, ref.node_geom, false);
   fluid_solve_geom_init(&map, cdim, lower, upper, affine_map, &am);
-  fluid_solve_eqn_init(&map, wv_eqn, bc_map, map.records, false);
+  fluid_solve_eqn_init(&map, wv_eqn, bc_map, map.node_geom, false);
   int nb = ref.num_basis, num_eq = ref.num_eq, ncomp = num_eq * nb;
   long ncells = ref.local_ext.volume;
   struct gkyl_array *fluid_ref = gkyl_array_new(GKYL_DOUBLE, ncomp, ncells);
@@ -1087,24 +1086,24 @@ test_affine(void)
   }
 }
 
-// Rewrite the records of a mapped grid in the Cartesian chart as those of the chart y = a x:
+// Rewrite the node geometry of a mapped grid in the Cartesian chart as that of the chart y = a x:
 // inverse metric a a^T, frames a n with lenr times det a, J e^a_i times det a with the index in
 // the chart, and reciprocals of the projection of J over det a.
 static void
-records_to_chart(
-  struct gkyl_dg_metric_records *rec, const struct gkyl_range *range, const double a[3][3],
+node_geom_to_chart(
+  struct gkyl_dg_node_geom *ng, const struct gkyl_range *range, const double a[3][3],
   const double a_inv[3][3], double det_a
 )
 {
-  int cdim = rec->cdim, nsn = rec->num_surf_nodes, nvn = rec->num_vol_nodes;
+  int cdim = ng->cdim, nsn = ng->num_surf_nodes, nvn = ng->num_vol_nodes;
   // gamma^ij = sum_k a_ik a_jk, in the order xx, xy, xz, yy, yz, zz.
   int sym_row[6] = {0, 0, 0, 1, 1, 2}, sym_col[6] = {0, 1, 2, 1, 2, 2};
   struct gkyl_range_iter iter;
   gkyl_range_iter_init(&iter, range);
   while (gkyl_range_iter_next(&iter)) {
     long loc = gkyl_range_idx(range, iter.idx);
-    struct gkyl_gr_face_frame *frame = gkyl_array_fetch(rec->face, loc);
-    struct gkyl_dg_map_face *fmap = gkyl_array_fetch(rec->face_map, loc);
+    struct gkyl_gr_face_frame *frame = gkyl_array_fetch(ng->face, loc);
+    struct gkyl_dg_map_face *fmap = gkyl_array_fetch(ng->face_map, loc);
     for (int r = 0; r < cdim * nsn; ++r) {
       double *vecs[3] = {frame[r].norm, frame[r].tau1, frame[r].tau2};
       for (int v = 0; v < 3; ++v) {
@@ -1117,8 +1116,8 @@ records_to_chart(
       fmap[r].rjac[0] /= det_a;
       fmap[r].rjac[1] /= det_a;
     }
-    struct gkyl_gr_node_metric *metric = gkyl_array_fetch(rec->vol, loc);
-    struct gkyl_dg_map_vol *vmap = gkyl_array_fetch(rec->vol_map, loc);
+    struct gkyl_gr_node_metric *metric = gkyl_array_fetch(ng->vol, loc);
+    struct gkyl_dg_map_vol *vmap = gkyl_array_fetch(ng->vol_map, loc);
     for (int n = 0; n < nvn; ++n) {
       for (int m = 0; m < 6; ++m) {
         int i = sym_row[m], j = sym_col[m];
@@ -1139,7 +1138,7 @@ records_to_chart(
   }
 }
 
-// The solve on a wavy map with the records and the momentum of the chart y = a x against the
+// The solve on a wavy map with the node geometry and the momentum of the chart y = a x against the
 // solve in the Cartesian chart.
 static void
 test_chart_case(int cdim, bool is_iso, int rp)
@@ -1160,10 +1159,10 @@ test_chart_case(int cdim, bool is_iso, int rp)
   double lower[] = {0.0, 0.0, 0.0}, upper[] = {1.0, 1.0, 1.0};
   struct gkyl_wv_eqn *wv_eqn = fluid_wv_eqn_new(is_iso, rp);
   fluid_solve_geom_init(&cart, cdim, lower, upper, wavy_map(cdim), 0);
-  fluid_solve_eqn_init(&cart, wv_eqn, 0, cart.records, false);
+  fluid_solve_eqn_init(&cart, wv_eqn, 0, cart.node_geom, false);
   fluid_solve_geom_init(&chart, cdim, lower, upper, wavy_map(cdim), 0);
-  records_to_chart(chart.records, &chart.local_ext, a, a_inv, det_a);
-  fluid_solve_eqn_init(&chart, wv_eqn, 0, chart.records, false);
+  node_geom_to_chart(chart.node_geom, &chart.local_ext, a, a_inv, det_a);
+  fluid_solve_eqn_init(&chart, wv_eqn, 0, chart.node_geom, false);
 
   int nb = cart.num_basis, num_eq = cart.num_eq, ncomp = num_eq * nb;
   long ncells = cart.local_ext.volume;
@@ -1272,12 +1271,12 @@ sector_map(double t, const double *xc, double *xp, void *ctx)
 
 // Rotation that takes the frame of the lower face of direction 1 of a cell of the lower edge to
 // that of the upper edge (the lower face of the ghost cell beyond it), node by node, from the
-// records: R = sum_a f_up^a (f_lo^a)^T over the vectors (norm, tau1, tau2). Returns the largest
+// node geometry: R = sum_a f_up^a (f_lo^a)^T over the vectors (norm, tau1, tau2). Returns the largest
 // difference from the rotation of the first node over the nodes and the cells of the edge.
 static double
 sector_rotation(const struct fluid_solve *s, double rot[3][3])
 {
-  const struct gkyl_dg_metric_records *rec = s->records;
+  const struct gkyl_dg_node_geom *ng = s->node_geom;
   double max_diff = 0.0;
   bool is_first = true;
   struct gkyl_range_iter iter;
@@ -1289,13 +1288,13 @@ sector_rotation(const struct fluid_solve *s, double rot[3][3])
     int idx_up[GKYL_MAX_DIM];
     gkyl_copy_int_arr(s->cdim, iter.idx, idx_up);
     idx_up[1] = s->local.upper[1] + 1;
-    const struct gkyl_gr_face_frame *f_lo = gkyl_dg_metric_records_face_frames(
-      rec->face, rec->stride, rec->num_surf_nodes, 1, gkyl_range_idx(&s->local_ext, iter.idx)
+    const struct gkyl_gr_face_frame *f_lo = gkyl_dg_node_geom_face_frames(
+      ng->face, ng->stride, ng->num_surf_nodes, 1, gkyl_range_idx(&s->local_ext, iter.idx)
     );
-    const struct gkyl_gr_face_frame *f_up = gkyl_dg_metric_records_face_frames(
-      rec->face, rec->stride, rec->num_surf_nodes, 1, gkyl_range_idx(&s->local_ext, idx_up)
+    const struct gkyl_gr_face_frame *f_up = gkyl_dg_node_geom_face_frames(
+      ng->face, ng->stride, ng->num_surf_nodes, 1, gkyl_range_idx(&s->local_ext, idx_up)
     );
-    for (int n = 0; n < rec->num_surf_nodes; ++n) {
+    for (int n = 0; n < ng->num_surf_nodes; ++n) {
       const double *lo[3] = {f_lo[n].norm, f_lo[n].tau1, f_lo[n].tau2};
       const double *up[3] = {f_up[n].norm, f_up[n].tau1, f_up[n].tau2};
       for (int i = 0; i < 3; ++i) {
@@ -1328,9 +1327,9 @@ test_wedge_case(int cdim, bool is_iso, int rp)
 
   struct fluid_solve sec, full;
   fluid_solve_geom_init_cells(&sec, cdim, lower, upper_sec, cells_sec, sector_map, &cdim);
-  fluid_solve_eqn_init(&sec, wv_eqn, bc, sec.records, false);
+  fluid_solve_eqn_init(&sec, wv_eqn, bc, sec.node_geom, false);
   fluid_solve_geom_init_cells(&full, cdim, lower, upper_full, cells_full, sector_map, &cdim);
-  fluid_solve_eqn_init(&full, wv_eqn, bc, full.records, false);
+  fluid_solve_eqn_init(&full, wv_eqn, bc, full.node_geom, false);
   int nb = sec.num_basis, num_eq = sec.num_eq, ncomp = num_eq * nb;
   struct gkyl_array *phys_sec = gkyl_array_new(GKYL_DOUBLE, ncomp, sec.local_ext.volume);
   struct gkyl_array *fluid_sec = gkyl_array_new(GKYL_DOUBLE, ncomp, sec.local_ext.volume);
@@ -1501,7 +1500,7 @@ test_positive_nodes_case(int cdim, bool is_iso, int rp)
   double lower[] = {0.0, 0.0, 0.0}, upper[] = {1.0, 1.0, 1.0};
   fluid_solve_geom_init(&s, cdim, lower, upper, wavy_map(cdim), 0);
   struct gkyl_wv_eqn *wv_eqn = fluid_wv_eqn_new(is_iso, rp);
-  fluid_solve_eqn_init(&s, wv_eqn, 0, s.records, false);
+  fluid_solve_eqn_init(&s, wv_eqn, 0, s.node_geom, false);
   int ncomp = s.num_eq * s.num_basis;
   struct gkyl_array *fluid = gkyl_array_new(GKYL_DOUBLE, ncomp, s.local_ext.volume);
   struct gkyl_array *rhs = gkyl_array_new(GKYL_DOUBLE, ncomp, s.local_ext.volume);
@@ -1578,18 +1577,17 @@ test_wavy_dev_case(int cdim, int rp, enum gkyl_dg_fluid_flux_bc edge_bc)
 
   struct fluid_solve s_ho, s_dev;
   fluid_solve_geom_init(&s_ho, cdim, lower, upper, wavy_map(cdim), 0);
-  fluid_solve_eqn_init(&s_ho, wv_eqn, bc, s_ho.records, false);
-  // The device solve: the records of the geometry on the device.
+  fluid_solve_eqn_init(&s_ho, wv_eqn, bc, s_ho.node_geom, false);
+  // The device solve: the node geometry on the device.
   fluid_solve_geom_init(&s_dev, cdim, lower, upper, wavy_map(cdim), 0);
-  struct gkyl_dg_metric_records *records_dev =
-    gkyl_dg_metric_records_new(&(struct gkyl_dg_metric_records_inp){
-      .grid = &s_dev.grid,
-      .conf_basis = &s_dev.basis,
-      .range = &s_dev.local_ext,
-      .dg_geom = s_dev.dg_geom,
-      .use_gpu = true,
-    });
-  fluid_solve_eqn_init(&s_dev, wv_eqn, bc, records_dev, true);
+  struct gkyl_dg_node_geom *node_geom_dev = gkyl_dg_node_geom_new(&(struct gkyl_dg_node_geom_inp){
+    .grid = &s_dev.grid,
+    .conf_basis = &s_dev.basis,
+    .range = &s_dev.local_ext,
+    .dg_geom = s_dev.dg_geom,
+    .use_gpu = true,
+  });
+  fluid_solve_eqn_init(&s_dev, wv_eqn, bc, node_geom_dev, true);
 
   int ncomp = s_ho.num_eq * s_ho.num_basis;
   long ncells = s_ho.local_ext.volume;
@@ -1643,7 +1641,7 @@ test_wavy_dev_case(int cdim, int rp, enum gkyl_dg_fluid_flux_bc edge_bc)
   gkyl_array_release(rhs_dev);
   fluid_solve_eqn_release(&s_ho);
   fluid_solve_eqn_release(&s_dev);
-  gkyl_dg_metric_records_release(records_dev);
+  gkyl_dg_node_geom_release(node_geom_dev);
   gkyl_wv_eqn_release(wv_eqn);
   fluid_solve_geom_release(&s_ho);
   fluid_solve_geom_release(&s_dev);
@@ -1669,19 +1667,19 @@ test_wavy_dev(void)
 #endif
 
 // The solve in a chart of flat space (gkyl_chart): the geometry of a map into the
-// coordinates of the chart, and the records of the chart with the terms of the map times
+// coordinates of the chart, and the node geometry of the chart with the terms of the map times
 // sqrt(gamma) (map_with_sqrt_det).
 struct chart_solve {
   struct fluid_solve s;
   struct gkyl_chart_metric_ctx chart_ctx;
-  struct gkyl_dg_metric_records *records;
+  struct gkyl_dg_node_geom *node_geom;
 };
 
 static void
 chart_solve_release(struct chart_solve *c)
 {
   fluid_solve_eqn_release(&c->s);
-  gkyl_dg_metric_records_release(c->records);
+  gkyl_dg_node_geom_release(c->node_geom);
   fluid_solve_geom_release(&c->s);
 }
 
@@ -1691,7 +1689,7 @@ chart_solve_release(struct chart_solve *c)
 // which keeps u = 0 on the origin with r_min = 0, and theta = pi v + a sin(2 pi v) sin(pi u),
 // which keeps v = 0 and 1 on the poles.
 struct chart_map_ctx {
-  struct gkyl_chart_metric_ctx chart_ctx; // first member: the context of the records
+  struct gkyl_chart_metric_ctx chart_ctx; // first member: the context of the node geometry
   double amp; // amplitude a
   double r_min; // inner radius of the spherical shell
 };
@@ -1762,7 +1760,7 @@ chart_state(const double *x, double *q, const struct chart_state_ctx *sc)
 }
 
 // The evolved state of a physical state in the chart: its values at the volume nodes times
-// J sqrt(gamma) there (the reciprocal of rjac of the records), on the basis by the quadrature of
+// J sqrt(gamma) there (the reciprocal of rjac of the node geometry), on the basis by the quadrature of
 // the nodes; the ghost cells take NaN.
 static void
 chart_project(
@@ -1771,14 +1769,14 @@ chart_project(
 {
   const struct fluid_solve *s = &c->s;
   const struct gkyl_dg_geom *dgg = s->dg_geom;
-  int cdim = s->cdim, nb = s->num_basis, nvn = c->records->num_vol_nodes;
+  int cdim = s->cdim, nb = s->num_basis, nvn = c->node_geom->num_vol_nodes;
   gkyl_array_clear(fluid, NAN);
   struct gkyl_range_iter iter;
   gkyl_range_iter_init(&iter, &s->local);
   while (gkyl_range_iter_next(&iter)) {
     long loc = gkyl_range_idx(&s->local_ext, iter.idx);
     const struct gkyl_dg_vol_geom *vg = gkyl_dg_geom_get_vol(dgg, iter.idx);
-    const struct gkyl_dg_map_vol *vmap = gkyl_array_cfetch(c->records->vol_map, loc);
+    const struct gkyl_dg_map_vol *vmap = gkyl_array_cfetch(c->node_geom->vol_map, loc);
     double *f = gkyl_array_fetch(fluid, loc);
     for (int k = 0; k < s->num_eq * nb; ++k) {
       f[k] = 0.0;
@@ -1816,7 +1814,7 @@ chart_edges(int cdim, bool has_axis, bool has_poles, enum gkyl_dg_fluid_flux_bc 
 }
 
 // The solve of a chart configuration with the flux boundary conditions bc: the geometry of the map,
-// the records of the chart and the solver.
+// the node geometry of the chart and the solver.
 static void
 chart_solve_init(
   struct chart_solve *c, enum gkyl_chart_kind chart, int cdim, double amp, double r_min,
@@ -1833,7 +1831,7 @@ chart_solve_init(
   };
   c->chart_ctx = mc.chart_ctx;
   fluid_solve_geom_init_cells(&c->s, cdim, lower, upper, cells, chart_map, &mc);
-  c->records = gkyl_dg_metric_records_new(&(struct gkyl_dg_metric_records_inp){
+  c->node_geom = gkyl_dg_node_geom_new(&(struct gkyl_dg_node_geom_inp){
     .grid = &c->s.grid,
     .conf_basis = &c->s.basis,
     .range = &c->s.local_ext,
@@ -1843,7 +1841,7 @@ chart_solve_init(
     .map_with_sqrt_det = true,
     .with_center = true,
   });
-  fluid_solve_eqn_init(&c->s, wv_eqn, bc, c->records, false);
+  fluid_solve_eqn_init(&c->s, wv_eqn, bc, c->node_geom, false);
 }
 
 // One chart configuration: the solve of a state, with the right side and the largest speed scale
@@ -1874,7 +1872,7 @@ chart_rhs_case(
 }
 
 // A gas at rest with a uniform pressure in a chart stays at rest: the pressure factor of the
-// records cancels the pressure fluxes to round-off, with an axis (cylindrical chart, and the
+// node geometry cancels the pressure fluxes to round-off, with an axis (cylindrical chart, and the
 // spherical chart from the origin) and poles (spherical chart), on affine and curved maps.
 static void
 test_flat_chart_rest_case(
@@ -1916,7 +1914,7 @@ test_flat_chart_rest(void)
   }
 }
 
-// The pressure factor of the records against J d_i sqrt(gamma): equal to round-off in the
+// The pressure factor of the node geometry against J d_i sqrt(gamma): equal to round-off in the
 // cylindrical chart with an affine map, where the quadrature of the fluxes is exact (d_r
 // sqrt(gamma) = 1), and converging with the square of the cell length in the spherical chart.
 static double
@@ -1933,8 +1931,8 @@ flat_chart_press_fac_err(enum gkyl_chart_kind chart, int num_cells)
   while (gkyl_range_iter_next(&iter)) {
     long loc = gkyl_range_idx(&c.s.local_ext, iter.idx);
     const struct gkyl_dg_vol_geom *vg = gkyl_dg_geom_get_vol(dgg, iter.idx);
-    const struct gkyl_dg_chart_source *src = gkyl_array_cfetch(c.records->chart_src, loc);
-    for (int n = 0; n < c.records->num_vol_nodes; ++n) {
+    const struct gkyl_dg_chart_source *src = gkyl_array_cfetch(c.node_geom->chart_src, loc);
+    for (int n = 0; n < c.node_geom->num_vol_nodes; ++n) {
       double r = vg[n].x.x[0], th = vg[n].x.x[1];
       // J d_i sqrt(gamma): sqrt(gamma) = r (cylindrical), r^2 sin(theta) (spherical).
       double exact[3] = {vg[n].Jc, 0.0, 0.0};
@@ -2082,7 +2080,7 @@ test_flat_chart_positivity_case(enum gkyl_chart_kind chart, int cdim, double amp
     .wv_eqn = wv_eqn,
     .cbasis = &s->basis,
     .range = &s->local_ext,
-    .records = c.records,
+    .node_geom = c.node_geom,
   };
   for (int e = 0; e < 2 * cdim; ++e) {
     limiter_inp.axis[e] = bc[e] == GKYL_DG_FLUID_FLUX_BC_AXIS;
@@ -2154,19 +2152,19 @@ test_flat_chart_vars_case(enum gkyl_chart_kind chart, int cdim, double amp, doub
   chart_rhs_case(chart, cdim, amp, r_min, cells, false, WV_EULER_RP_HLLC, 0, &c, &fluid, &rhs);
   const struct fluid_solve *s = &c.s;
   const struct gkyl_dg_geom *dgg = s->dg_geom;
-  const struct gkyl_dg_metric_records *rec = c.records;
-  int nb = s->num_basis, ncomp = 5 * nb, nvn = rec->num_vol_nodes;
+  const struct gkyl_dg_node_geom *ng = c.node_geom;
+  int nb = s->num_basis, ncomp = 5 * nb, nvn = ng->num_vol_nodes;
 
   struct gkyl_wv_eqn *wv_eqn = fluid_wv_eqn_new(false, WV_EULER_RP_HLLC);
   struct gkyl_dg_calc_fluid_vars *up = gkyl_dg_calc_fluid_vars_inew(
-    &(struct gkyl_dg_calc_fluid_vars_inp){.wv_eqn = wv_eqn, .cbasis = &s->basis, .records = rec}
+    &(struct gkyl_dg_calc_fluid_vars_inp){.wv_eqn = wv_eqn, .cbasis = &s->basis, .node_geom = ng}
   );
   struct gkyl_dg_fluid_limiter *limiter =
     gkyl_dg_fluid_limiter_inew(&(struct gkyl_dg_fluid_limiter_inp){
       .wv_eqn = wv_eqn,
       .cbasis = &s->basis,
       .range = &s->local_ext,
-      .records = rec,
+      .node_geom = ng,
     });
 
   // The state, in every cell of the extended range.
@@ -2176,8 +2174,8 @@ test_flat_chart_vars_case(enum gkyl_chart_kind chart, int cdim, double amp, doub
   gkyl_range_iter_init(&iter, &s->local_ext);
   while (gkyl_range_iter_next(&iter)) {
     long loc = gkyl_range_idx(&s->local_ext, iter.idx);
-    const struct gkyl_dg_map_vol *vmap = gkyl_array_cfetch(rec->vol_map, loc);
-    const struct gkyl_gr_node_metric *metric = gkyl_array_cfetch(rec->vol, loc);
+    const struct gkyl_dg_map_vol *vmap = gkyl_array_cfetch(ng->vol_map, loc);
+    const struct gkyl_gr_node_metric *metric = gkyl_array_cfetch(ng->vol, loc);
     double *f = gkyl_array_fetch(fluid, loc);
     for (int k = 0; k < ncomp; ++k) {
       f[k] = 0.0;
@@ -2207,8 +2205,8 @@ test_flat_chart_vars_case(enum gkyl_chart_kind chart, int cdim, double amp, doub
   gkyl_range_iter_init(&iter, &s->local);
   while (gkyl_range_iter_next(&iter)) {
     long loc = gkyl_range_idx(&s->local_ext, iter.idx);
-    const struct gkyl_dg_map_vol *vmap = gkyl_array_cfetch(rec->vol_map, loc);
-    const struct gkyl_gr_node_metric *metric = gkyl_array_cfetch(rec->vol, loc);
+    const struct gkyl_dg_map_vol *vmap = gkyl_array_cfetch(ng->vol_map, loc);
+    const struct gkyl_gr_node_metric *metric = gkyl_array_cfetch(ng->vol, loc);
     const double *u_d = gkyl_array_cfetch(u, loc), *p_d = gkyl_array_cfetch(p, loc);
     const double *q_d = gkyl_array_cfetch(phys, loc);
     for (int n = 0; n < nvn; ++n) {
@@ -2348,7 +2346,7 @@ test_flat_chart_vars(void)
 }
 
 // Copy edges of the radius (direction 0) in a chart on a curved map, against the interface fluxes
-// with the ghost cells of copy_edge_ghost_records with the momentum carried. The lower edge of the
+// with the ghost cells of copy_edge_ghost_node_geom with the momentum carried. The lower edge of the
 // cylindrical chart stays an axis; the other edges are those of chart_edges.
 static void
 test_flat_chart_copy_edge_case(
@@ -2380,7 +2378,7 @@ test_flat_chart_copy_edge_case(
   struct chart_state_ctx sc = {.chart = chart, .kind = 1, .num_eq = c.s.num_eq, .gas_gamma = 1.4};
   chart_project(&c, &sc, fluid); // ghost cells NaN
   fluid_solve_rhs(&c.s, fluid, rhs);
-  copy_edge_ghost_records(&ref.s, ref.records, true, copy, fluid);
+  copy_edge_ghost_node_geom(&ref.s, ref.node_geom, true, copy, fluid);
   fluid_solve_rhs(&ref.s, fluid, rhs_ref);
 
   double scale = max_abs(rhs_ref, &c.s.local), max_err = 0.0;

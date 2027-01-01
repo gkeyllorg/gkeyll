@@ -1,5 +1,5 @@
 // Tests of the DG equation object of the GR Euler equations (the gas with a rest-mass density and
-// the ultra-relativistic gas) on grids with a map: the records of the geometry at the nodes (that
+// the ultra-relativistic gas) on grids with a map: the geometry at the nodes (that
 // of mapc2p in a gkyl_dg_geom with 2 nodes per direction, or that of a position map) and of the
 // metric of a spacetime at the mapped positions, the face fluxes through gkyl_dg_conf_flux_surf
 // and the volume and surface terms through gkyl_hyper_dg, at p = 1 in 1x, 2x and 3x, with every
@@ -58,7 +58,7 @@
 #include <gkyl_dg_fluid_limiter_priv.h>
 #include <gkyl_dg_geom.h>
 #include <gkyl_dg_gr_euler.h>
-#include <gkyl_dg_metric_records.h>
+#include <gkyl_dg_node_geom.h>
 #include <gkyl_gr_blackhole.h>
 #include <gkyl_gr_minkowski.h>
 #include <gkyl_gr_spacetime_eval.h>
@@ -153,8 +153,8 @@ mkarr(bool use_gpu, long ncomp, long size)
                    gkyl_array_new(GKYL_DOUBLE, ncomp, size);
 }
 
-// The GR solve of a p = 1 grid in a spacetime: mapped by mapc2p (the records of the geometry of
-// the map with 2 nodes per direction) or not (the records of the position map, the identity
+// The GR solve of a p = 1 grid in a spacetime: mapped by mapc2p (the node geometry of
+// the map with 2 nodes per direction) or not (the node geometry of the position map, the identity
 // without one), with the primitive variables, the face fluxes, the equation object and the solver
 // of the volume and surface terms.
 struct gr_solve {
@@ -167,7 +167,7 @@ struct gr_solve {
   struct gkyl_gr_spacetime *spacetime;
   struct gkyl_gr_spacetime_eval_ctx eval_ctx;
   struct gkyl_dg_geom *dg_geom;
-  struct gkyl_dg_metric_records *records;
+  struct gkyl_dg_node_geom *node_geom;
   struct gkyl_wv_eqn *wv;
   struct gkyl_array *prim, *conf_flux_surf, *rate_surf, *cflrate;
   struct gkyl_dg_calc_gr_fluid_vars *calc;
@@ -181,7 +181,7 @@ struct gr_solve {
 // of mass 1 and spin 0.5 at the origin (Kerr-Schild coordinates). The grid of the given cells
 // spans [lower, upper]; map is the mapping mapc2p (0: none) and pmap the position map of each
 // direction (0: none). The flux boundary conditions bc of the edges (0: none). With use_gpu the
-// records, the objects and the arrays of the solve are on the device.
+// node geometry, the objects and the arrays of the solve are on the device.
 static void
 gr_solve_init(
   struct gr_solve *s, int cdim, bool is_ultra_rel, int rp, bool is_curved, const double *lower,
@@ -219,7 +219,7 @@ gr_solve_init(
       .ctx = map_ctx,
     });
   }
-  s->records = gkyl_dg_metric_records_new(&(struct gkyl_dg_metric_records_inp){
+  s->node_geom = gkyl_dg_node_geom_new(&(struct gkyl_dg_node_geom_inp){
     .grid = &s->grid,
     .conf_basis = &s->basis,
     .range = &s->local_ext,
@@ -263,7 +263,7 @@ gr_solve_init(
     .cbasis = &s->basis,
     .conf_range = &s->local_ext,
     .wv_eqn = s->wv,
-    .records = s->records,
+    .node_geom = s->node_geom,
     .prim = s->prim,
     .conf_flux_surf = s->conf_flux_surf,
     .use_gpu = use_gpu,
@@ -275,14 +275,14 @@ gr_solve_init(
   s->calc = gkyl_dg_calc_gr_fluid_vars_inew(&(struct gkyl_dg_calc_gr_fluid_vars_inp){
     .wv_eqn = s->wv,
     .cbasis = &s->basis,
-    .records = s->records,
+    .node_geom = s->node_geom,
     .use_gpu = use_gpu,
   });
   s->limiter = gkyl_dg_fluid_limiter_inew(&(struct gkyl_dg_fluid_limiter_inp){
     .wv_eqn = s->wv,
     .cbasis = &s->basis,
     .range = &s->local_ext,
-    .records = s->records,
+    .node_geom = s->node_geom,
     .use_gpu = use_gpu,
   });
   s->calc_flux = gkyl_dg_conf_flux_surf_new(&s->grid, s->eqn, use_gpu);
@@ -318,7 +318,7 @@ gr_solve_release(struct gr_solve *s)
   gkyl_array_release(s->rate_surf);
   gkyl_array_release(s->cflrate);
   gkyl_wv_eqn_release(s->wv);
-  gkyl_dg_metric_records_release(s->records);
+  gkyl_dg_node_geom_release(s->node_geom);
   if (s->dg_geom) {
     gkyl_dg_geom_release(s->dg_geom);
   }
@@ -442,7 +442,7 @@ nan_ghost(const struct gr_solve *s, int dir, struct gkyl_array *fluid)
 static void
 copy_edge_ghost(const struct gr_solve *s, struct gkyl_array *fluid)
 {
-  int cdim = s->cdim, nb = s->num_basis, nsn = s->records->num_surf_nodes;
+  int cdim = s->cdim, nb = s->num_basis, nsn = s->node_geom->num_surf_nodes;
   struct gkyl_range_iter iter;
   gkyl_range_iter_init(&iter, &s->local);
   while (gkyl_range_iter_next(&iter)) {
@@ -461,14 +461,14 @@ copy_edge_ghost(const struct gr_solve *s, struct gkyl_array *fluid)
       idx_edge[0] += side == 0 ? 0 : 1;
       idx_opp[0] += side == 0 ? 1 : 0;
       const struct gkyl_dg_map_face *map_edge =
-        gkyl_array_cfetch(s->records->face_map, gkyl_range_idx(&s->local_ext, idx_edge));
+        gkyl_array_cfetch(s->node_geom->face_map, gkyl_range_idx(&s->local_ext, idx_edge));
       const struct gkyl_dg_map_face *map_opp =
-        gkyl_array_cfetch(s->records->face_map, gkyl_range_idx(&s->local_ext, idx_opp));
-      const struct gkyl_gr_face_frame *frame_edge = gkyl_dg_metric_records_face_frames(
-        s->records->face, s->records->stride, nsn, 0, gkyl_range_idx(&s->local_ext, idx_edge)
+        gkyl_array_cfetch(s->node_geom->face_map, gkyl_range_idx(&s->local_ext, idx_opp));
+      const struct gkyl_gr_face_frame *frame_edge = gkyl_dg_node_geom_face_frames(
+        s->node_geom->face, s->node_geom->stride, nsn, 0, gkyl_range_idx(&s->local_ext, idx_edge)
       );
-      const struct gkyl_gr_face_frame *frame_opp = gkyl_dg_metric_records_face_frames(
-        s->records->face, s->records->stride, nsn, 0, gkyl_range_idx(&s->local_ext, idx_opp)
+      const struct gkyl_gr_face_frame *frame_opp = gkyl_dg_node_geom_face_frames(
+        s->node_geom->face, s->node_geom->stride, nsn, 0, gkyl_range_idx(&s->local_ext, idx_opp)
       );
       const double *in = gkyl_array_cfetch(fluid, gkyl_range_idx(&s->local_ext, iter.idx));
       double *out = gkyl_array_fetch(fluid, gkyl_range_idx(&s->local_ext, idx_ghost));
@@ -763,7 +763,7 @@ test_balance_case(int cdim, bool is_ultra_rel, int rp)
     long loc = gkyl_range_idx(&s.local, iter.idx);
     const double *f = gkyl_array_cfetch(fluid, loc), *r = gkyl_array_cfetch(rhs, loc);
     const double *prim = gkyl_array_cfetch(s.prim, loc);
-    const struct gkyl_gr_node_geom *geom = gkyl_array_cfetch(s.records->node_geom, loc);
+    const struct gkyl_gr_node_geom *geom = gkyl_array_cfetch(s.node_geom->vol_gr_geom, loc);
     double energy[8], dens[8] = {0.0};
     to_nodal(&f[(is_ultra_rel ? 0 : 4) * nb], energy);
     if (!is_ultra_rel) {
@@ -996,7 +996,7 @@ test_wall_case(int cdim, bool is_ultra_rel, int rp)
       const double *flux =
         gkyl_array_cfetch(s.conf_flux_surf, gkyl_range_idx(&s.local_ext, idx_face));
       const struct gkyl_dg_surf_geom *sg = gkyl_dg_geom_get_surf(s.dg_geom, 0, idx_face);
-      for (int n = 0; n < s.records->num_surf_nodes; ++n) {
+      for (int n = 0; n < s.node_geom->num_surf_nodes; ++n) {
         // In 1x the stored flux is the value at the face.
         double phi[4] = {1.0}, fn[5] = {0.0};
         if (cdim > 1) {
@@ -1070,7 +1070,7 @@ test_limiter_case(int cdim, bool is_ultra_rel)
   gkyl_range_iter_init(&iter, &s.local);
   while (gkyl_range_iter_next(&iter)) {
     long loc = gkyl_range_idx(&s.local, iter.idx);
-    const struct gkyl_gr_face_frame *center = gkyl_array_cfetch(s.records->center, loc);
+    const struct gkyl_gr_face_frame *center = gkyl_array_cfetch(s.node_geom->center, loc);
     const struct gkyl_wave_cell_geom *frame = gkyl_array_cfetch(s.limiter->frame, loc);
     const double *coord[3] = {center[cdim].norm, center[cdim].tau1, center[cdim].tau2};
     for (int d = 0; d < cdim; ++d) {
@@ -1106,8 +1106,8 @@ test_limiter_case(int cdim, bool is_ultra_rel)
   gkyl_range_iter_init(&iter, &s.local_ext);
   while (gkyl_range_iter_next(&iter)) {
     long loc = gkyl_range_idx(&s.local_ext, iter.idx);
-    const struct gkyl_gr_node_geom *geom = gkyl_array_cfetch(s.records->node_geom, loc);
-    const struct gkyl_dg_map_vol *map = gkyl_array_cfetch(s.records->vol_map, loc);
+    const struct gkyl_gr_node_geom *geom = gkyl_array_cfetch(s.node_geom->vol_gr_geom, loc);
+    const struct gkyl_dg_map_vol *map = gkyl_array_cfetch(s.node_geom->vol_map, loc);
     double *f = gkyl_array_fetch(fluid, loc), xc[3], nodal[5][8];
     gkyl_rect_grid_cell_center(&s.grid, iter.idx, xc);
     for (int n = 0; n < nb; ++n) {

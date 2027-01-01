@@ -611,14 +611,14 @@ vp_field_new(struct gkyl_vm *vm, struct gkyl_vlasov_app *app)
     gkyl_array_clear(vpf->dt_em_no_J, 0.0);
     vpf->dtB_over_magB = mkarr(app->use_gpu, 3 * nb, num_cells);
     gkyl_array_clear(vpf->dtB_over_magB, 0.0);
-    struct gkyl_dg_metric_records *bvar_records = vm_pkpm_species_records_new(app, 0);
+    struct gkyl_dg_node_geom *bvar_node_geom = vm_pkpm_species_node_geom_acquire(app, 0);
     vpf->calc_bvar = gkyl_dg_calc_pkpm_bvar_inew(&(struct gkyl_dg_calc_pkpm_bvar_inp){
       .conf_grid = &app->grid,
       .conf_basis = &app->basis,
-      .records = bvar_records,
+      .node_geom = bvar_node_geom,
       .use_gpu = app->use_gpu,
     });
-    gkyl_dg_metric_records_release(bvar_records);
+    gkyl_dg_node_geom_release(bvar_node_geom);
   }
 
   // Set the type-specific dispatch methods (Vlasov-Poisson). The potentials are

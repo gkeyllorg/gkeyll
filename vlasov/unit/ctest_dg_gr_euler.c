@@ -30,7 +30,7 @@
 #include <gkyl_dg_fluid_limiter_priv.h>
 #include <gkyl_dg_gr_euler.h>
 #include <gkyl_dg_gr_euler_priv.h>
-#include <gkyl_dg_metric_records.h>
+#include <gkyl_dg_node_geom.h>
 #include <gkyl_dg_limiter_ghost.h>
 #include <gkyl_dg_sr_euler.h>
 #include <gkyl_dg_sr_ultra_rel_euler.h>
@@ -69,9 +69,9 @@ struct gr_eqn_test {
   struct gkyl_range local, local_ext;
   struct gkyl_vlasov_position_map *pos_map;
   struct gkyl_gr_spacetime *spacetime;
-  // Records of the spacetime with the frames of the cell centers, and their arrays.
-  struct gkyl_dg_metric_records *records;
-  const struct gkyl_array *node_geom, *face_frame, *center_frame;
+  // Node geometry of the spacetime with the frames of the cell centers, and their arrays.
+  struct gkyl_dg_node_geom *node_geom;
+  const struct gkyl_array *vol_gr_geom, *face_frame, *center_frame;
   struct gkyl_wv_eqn *wv, *wv_flat;
   struct gkyl_array *prim, *prim_flat;
   struct gkyl_array *conf_flux_surf, *conf_flux_surf_flat;
@@ -79,8 +79,8 @@ struct gr_eqn_test {
   struct gkyl_dg_calc_gr_fluid_vars *calc;
   struct gkyl_dg_calc_sr_fluid_vars *calc_flat;
   struct gkyl_dg_calc_sr_ultra_rel_fluid_vars *calc_flat_ultra_rel;
-  // Limiters of the two objects, the flat one with records of the grid without a metric.
-  struct gkyl_dg_metric_records *records_flat;
+  // Limiters of the two objects, the flat one with node geometry of the grid without a metric.
+  struct gkyl_dg_node_geom *node_geom_flat;
   struct gkyl_dg_fluid_limiter *limiter, *limiter_flat;
 };
 
@@ -103,7 +103,7 @@ gr_eqn_test_new(int cdim, bool is_ultra_rel, int rp, bool is_curved)
                              gkyl_gr_minkowski_new(false);
 
   struct gkyl_gr_spacetime_eval_ctx eval_ctx = {.spacetime = et.spacetime, .ndim = cdim};
-  et.records = gkyl_dg_metric_records_new(&(struct gkyl_dg_metric_records_inp){
+  et.node_geom = gkyl_dg_node_geom_new(&(struct gkyl_dg_node_geom_inp){
     .grid = &et.grid,
     .conf_basis = &et.basis,
     .range = &et.local_ext,
@@ -113,9 +113,9 @@ gr_eqn_test_new(int cdim, bool is_ultra_rel, int rp, bool is_curved)
     .with_fluid_terms = true,
     .jacob_pos = et.pos_map->jacob_pos_host,
   });
-  et.node_geom = et.records->node_geom;
-  et.face_frame = et.records->face;
-  et.center_frame = et.records->center;
+  et.vol_gr_geom = et.node_geom->vol_gr_geom;
+  et.face_frame = et.node_geom->face;
+  et.center_frame = et.node_geom->center;
 
   if (is_ultra_rel) {
     enum gkyl_wv_gr_ultra_rel_euler_rp gr_rps[3] = {
@@ -162,16 +162,16 @@ gr_eqn_test_new(int cdim, bool is_ultra_rel, int rp, bool is_curved)
     .cbasis = &et.basis,
     .conf_range = &et.local_ext,
     .wv_eqn = et.wv,
-    .records = et.records,
+    .node_geom = et.node_geom,
     .prim = et.prim,
     .conf_flux_surf = et.conf_flux_surf,
   });
   et.calc = gkyl_dg_calc_gr_fluid_vars_inew(&(struct gkyl_dg_calc_gr_fluid_vars_inp){
     .wv_eqn = et.wv,
     .cbasis = &et.basis,
-    .records = et.records,
+    .node_geom = et.node_geom,
   });
-  et.records_flat = gkyl_dg_metric_records_new(&(struct gkyl_dg_metric_records_inp){
+  et.node_geom_flat = gkyl_dg_node_geom_new(&(struct gkyl_dg_node_geom_inp){
     .grid = &et.grid,
     .conf_basis = &et.basis,
     .range = &et.local_ext,
@@ -182,7 +182,7 @@ gr_eqn_test_new(int cdim, bool is_ultra_rel, int rp, bool is_curved)
       .cbasis = &et.basis,
       .conf_range = &et.local_ext,
       .wv_eqn = et.wv_flat,
-      .records = et.records_flat,
+      .node_geom = et.node_geom_flat,
       .prim = et.prim_flat,
       .conf_flux_surf = et.conf_flux_surf_flat,
     });
@@ -190,34 +190,34 @@ gr_eqn_test_new(int cdim, bool is_ultra_rel, int rp, bool is_curved)
       gkyl_dg_calc_sr_ultra_rel_fluid_vars_inew(&(struct gkyl_dg_calc_sr_ultra_rel_fluid_vars_inp){
         .wv_eqn = et.wv_flat,
         .cbasis = &et.basis,
-        .records = et.records_flat,
+        .node_geom = et.node_geom_flat,
       });
   } else {
     et.eqn_flat = gkyl_dg_sr_euler_inew(&(struct gkyl_dg_sr_euler_inp){
       .cbasis = &et.basis,
       .conf_range = &et.local_ext,
       .wv_eqn = et.wv_flat,
-      .records = et.records_flat,
+      .node_geom = et.node_geom_flat,
       .prim = et.prim_flat,
       .conf_flux_surf = et.conf_flux_surf_flat,
     });
     et.calc_flat = gkyl_dg_calc_sr_fluid_vars_inew(&(struct gkyl_dg_calc_sr_fluid_vars_inp){
       .wv_eqn = et.wv_flat,
       .cbasis = &et.basis,
-      .records = et.records_flat,
+      .node_geom = et.node_geom_flat,
     });
   }
   et.limiter = gkyl_dg_fluid_limiter_inew(&(struct gkyl_dg_fluid_limiter_inp){
     .wv_eqn = et.wv,
     .cbasis = &et.basis,
     .range = &et.local_ext,
-    .records = et.records,
+    .node_geom = et.node_geom,
   });
   et.limiter_flat = gkyl_dg_fluid_limiter_inew(&(struct gkyl_dg_fluid_limiter_inp){
     .wv_eqn = et.wv_flat,
     .cbasis = &et.basis,
     .range = &et.local_ext,
-    .records = et.records_flat,
+    .node_geom = et.node_geom_flat,
   });
   return et;
 }
@@ -239,8 +239,8 @@ gr_eqn_test_release(struct gr_eqn_test *et)
   gkyl_array_release(et->conf_flux_surf_flat);
   gkyl_dg_fluid_limiter_release(et->limiter);
   gkyl_dg_fluid_limiter_release(et->limiter_flat);
-  gkyl_dg_metric_records_release(et->records);
-  gkyl_dg_metric_records_release(et->records_flat);
+  gkyl_dg_node_geom_release(et->node_geom);
+  gkyl_dg_node_geom_release(et->node_geom_flat);
   gkyl_wv_eqn_release(et->wv);
   gkyl_wv_eqn_release(et->wv_flat);
   gkyl_gr_spacetime_release(et->spacetime);
@@ -573,8 +573,8 @@ test_curved_flux(int cdim, bool is_ultra_rel)
         metric_at(&et, idxc, zc, &mp);
         random_state(&et, &mp, &st, q);
         double sqrt_det_c = sqrt(gkyl_gr_metric_point_inv(&mp, inv));
-        const struct gkyl_gr_node_metric *metric_l = gkyl_array_cfetch(et.records->vol, locl);
-        const struct gkyl_gr_node_metric *metric_c = gkyl_array_cfetch(et.records->vol, locc);
+        const struct gkyl_gr_node_metric *metric_l = gkyl_array_cfetch(et.node_geom->vol, locl);
+        const struct gkyl_gr_node_metric *metric_c = gkyl_array_cfetch(et.node_geom->vol, locc);
         for (int m = 0; m < ne; ++m) {
           double nodal_l[8], nodal_c[8];
           for (int k = 0; k < nb; ++k) {
@@ -676,7 +676,7 @@ test_curved_balance(int cdim, bool is_ultra_rel)
   gkyl_range_iter_init(&iter, &et.local_ext);
   while (gkyl_range_iter_next(&iter)) {
     long loc = gkyl_range_idx(&et.local_ext, iter.idx);
-    const struct gkyl_gr_node_metric *metric = gkyl_array_cfetch(et.records->vol, loc);
+    const struct gkyl_gr_node_metric *metric = gkyl_array_cfetch(et.node_geom->vol, loc);
     double *f = gkyl_array_fetch(fluid, loc);
     for (int m = 0; m < ne; ++m) {
       double nodal[8];
@@ -711,7 +711,7 @@ test_curved_balance(int cdim, bool is_ultra_rel)
   TEST_CHECK(nsurf * ne <= 40);
 
   // The rest of the source at the nodes: -sqrt(gamma) (E + p) d_i alpha.
-  const struct gkyl_gr_node_geom *geom = gkyl_array_cfetch(et.node_geom, locc);
+  const struct gkyl_gr_node_geom *geom = gkyl_array_cfetch(et.vol_gr_geom, locc);
   const double *prim = gkyl_array_cfetch(et.prim, locc);
   double energy[8], dens[8] = {0.0}, worst = 0.0, scale = 0.0;
   to_nodal(&fc[(is_ultra_rel ? 0 : 4) * nb], energy);
@@ -1157,7 +1157,7 @@ test_curved_limiter_q(int cdim, bool is_ultra_rel)
   gkyl_range_iter_init(&iter, &et.local_ext);
   while (gkyl_range_iter_next(&iter)) {
     long loc = gkyl_range_idx(&et.local_ext, iter.idx);
-    const struct gkyl_gr_node_geom *geom = gkyl_array_cfetch(et.node_geom, loc);
+    const struct gkyl_gr_node_geom *geom = gkyl_array_cfetch(et.vol_gr_geom, loc);
     double *f = gkyl_array_fetch(fluid, loc), xc[3], wn[5][8];
     gkyl_rect_grid_cell_center(&et.grid, iter.idx, xc);
     for (int n = 0; n < nb; ++n) {
@@ -1249,7 +1249,7 @@ test_curved_limiter_q(int cdim, bool is_ultra_rel)
   gkyl_range_iter_init(&iter, &et.local_ext);
   while (gkyl_range_iter_next(&iter)) {
     long loc = gkyl_range_idx(&et.local_ext, iter.idx);
-    const struct gkyl_gr_node_geom *geom = gkyl_array_cfetch(et.node_geom, loc);
+    const struct gkyl_gr_node_geom *geom = gkyl_array_cfetch(et.vol_gr_geom, loc);
     test_limiter_q_modal(&et, geom, gkyl_array_cfetch(fluid, loc), gkyl_array_fetch(q, loc));
   }
   gkyl_dg_fluid_limiter_slope(et.limiter, &et.local, 0, 0, fluid);
@@ -1284,7 +1284,7 @@ test_curved_limiter_q(int cdim, bool is_ultra_rel)
   gkyl_range_iter_init(&iter, &et.local);
   while (gkyl_range_iter_next(&iter)) {
     long loc = gkyl_range_idx(&et.local, iter.idx);
-    const struct gkyl_gr_node_geom *geom = gkyl_array_cfetch(et.node_geom, loc);
+    const struct gkyl_gr_node_geom *geom = gkyl_array_cfetch(et.vol_gr_geom, loc);
     const double *f = gkyl_array_cfetch(fluid, loc), *f0 = gkyl_array_cfetch(fluid0, loc);
     const double *qc = gkyl_array_cfetch(q_lim, loc);
     double qwn[5][8];
@@ -1364,7 +1364,7 @@ test_excision_terms(void)
         .cbasis = &et.basis,
         .conf_range = &et.local_ext,
         .wv_eqn = et.wv,
-        .records = et.records,
+        .node_geom = et.node_geom,
         .prim = et.prim,
         .conf_flux_surf = et.conf_flux_surf,
         .excision_bc = bcs[b],

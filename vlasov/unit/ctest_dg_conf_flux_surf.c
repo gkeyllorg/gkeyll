@@ -43,7 +43,7 @@
 #include <gkyl_dg_eqn.h>
 #include <gkyl_dg_euler.h>
 #include <gkyl_dg_euler_priv.h>
-#include <gkyl_dg_metric_records.h>
+#include <gkyl_dg_node_geom.h>
 #include <gkyl_dg_updater_fluid.h>
 #include <gkyl_range.h>
 #include <gkyl_rect_decomp.h>
@@ -668,12 +668,12 @@ test_mock_3x()
   test_mock(3, true);
 }
 
-// Records of the geometry of a test at p = 1, with the Jacobian jacob of a position map in every
+// Node geometry of a test at p = 1, with the Jacobian jacob of a position map in every
 // cell and direction (0: the identity map).
-static struct gkyl_dg_metric_records *
-flux_records_new(const struct flux_test *ft, const struct gkyl_array *jacob)
+static struct gkyl_dg_node_geom *
+flux_node_geom_new(const struct flux_test *ft, const struct gkyl_array *jacob)
 {
-  return gkyl_dg_metric_records_new(&(struct gkyl_dg_metric_records_inp){
+  return gkyl_dg_node_geom_new(&(struct gkyl_dg_node_geom_inp){
     .grid = &ft->grid,
     .conf_basis = &ft->basis,
     .range = &ft->local_ext,
@@ -686,14 +686,14 @@ flux_records_new(const struct flux_test *ft, const struct gkyl_array *jacob)
 // CFL rate of the face.
 static double
 euler_face_kernel(
-  const struct flux_test *ft, const struct gkyl_dg_metric_records *rec, const gkyl_euler_inp *par,
+  const struct flux_test *ft, const struct gkyl_dg_node_geom *ng, const gkyl_euler_inp *par,
   int dir, long loc_l, long loc_r, const struct gkyl_array *fluid, double *flux
 )
 {
   return dg_euler_flux_surf_kernels[dir][ft->cdim - 1](
     par, ft->grid.dx,
-    gkyl_dg_metric_records_face_frames(rec->face, rec->stride, rec->num_surf_nodes, dir, loc_r),
-    gkyl_dg_metric_records_face_map(rec->face_map, rec->map_stride, rec->num_surf_nodes, dir, loc_r),
+    gkyl_dg_node_geom_face_frames(ng->face, ng->stride, ng->num_surf_nodes, dir, loc_r),
+    gkyl_dg_node_geom_face_map(ng->face_map, ng->map_stride, ng->num_surf_nodes, dir, loc_r),
     gkyl_array_cfetch(fluid, loc_l), gkyl_array_cfetch(fluid, loc_r), flux
   );
 }
@@ -710,7 +710,7 @@ test_euler_faces(int cdim)
   });
   struct gkyl_array *jacob = gkyl_array_new(GKYL_DOUBLE, cdim * 2, ft.local_ext.volume);
   flux_jacob_fill(&ft, jacob);
-  struct gkyl_dg_metric_records *rec = flux_records_new(&ft, jacob);
+  struct gkyl_dg_node_geom *ng = flux_node_geom_new(&ft, jacob);
   struct gkyl_array *fluid = gkyl_array_new(GKYL_DOUBLE, 5 * nb, ft.local_ext.volume);
   struct gkyl_array *flux =
     gkyl_array_new(GKYL_DOUBLE, gkyl_dg_conf_flux_surf_num_comp(&ft.basis, 5), ft.local_ext.volume);
@@ -718,7 +718,7 @@ test_euler_faces(int cdim)
     .cbasis = &ft.basis,
     .conf_range = &ft.local,
     .wv_eqn = wv,
-    .records = rec,
+    .node_geom = ng,
     .conf_flux_surf = flux,
   });
   TEST_CHECK(eqn->num_face_flux == ncd);
@@ -753,7 +753,7 @@ test_euler_faces(int cdim)
       idx_r[dir] += 1;
       long loc_l = gkyl_range_idx(&ft.local, idx_l), loc_r = gkyl_range_idx(&ft.local, idx_r);
       double ref[20];
-      double ref_rate = euler_face_kernel(&ft, rec, &par, dir, loc_l, loc, fluid, ref);
+      double ref_rate = euler_face_kernel(&ft, ng, &par, dir, loc_l, loc, fluid, ref);
       const double *fc = gkyl_array_cfetch(flux, loc);
       const double *rc = gkyl_array_cfetch(rate_surf, loc);
       for (int k = 0; k < ncd; ++k) {
@@ -762,7 +762,7 @@ test_euler_faces(int cdim)
       TEST_CHECK(rc[dir] == ref_rate);
       num_faces += 1;
       if (iter.idx[dir] == ft.local.upper[dir]) {
-        ref_rate = euler_face_kernel(&ft, rec, &par, dir, loc, loc_r, fluid, ref);
+        ref_rate = euler_face_kernel(&ft, ng, &par, dir, loc, loc_r, fluid, ref);
         const double *fr = gkyl_array_cfetch(flux, loc_r);
         const double *rr = gkyl_array_cfetch(rate_surf, loc_r);
         for (int k = 0; k < ncd; ++k) {
@@ -856,7 +856,7 @@ test_euler_faces(int cdim)
   gkyl_array_release(cflrate);
   gkyl_dg_conf_flux_surf_release(up);
   gkyl_dg_eqn_release(eqn);
-  gkyl_dg_metric_records_release(rec);
+  gkyl_dg_node_geom_release(ng);
   gkyl_array_release(jacob);
   gkyl_wv_eqn_release(wv);
 }
@@ -891,7 +891,7 @@ test_euler_walls_2x()
     .gas_gamma = gas_gamma,
     .rp_type = WV_EULER_RP_HLLC,
   });
-  struct gkyl_dg_metric_records *rec = flux_records_new(&ft, 0);
+  struct gkyl_dg_node_geom *ng = flux_node_geom_new(&ft, 0);
   struct gkyl_array *fluid = gkyl_array_new(GKYL_DOUBLE, 5 * nb, ft.local_ext.volume);
   struct gkyl_array *rhs = gkyl_array_new(GKYL_DOUBLE, 5 * nb, ft.local_ext.volume);
   struct gkyl_array *cflrate = gkyl_array_new(GKYL_DOUBLE, 1, ft.local_ext.volume);
@@ -899,7 +899,7 @@ test_euler_walls_2x()
     gkyl_array_new(GKYL_DOUBLE, gkyl_dg_conf_flux_surf_num_comp(&ft.basis, 5), ft.local_ext.volume);
   struct gkyl_array *flux_int = gkyl_array_new(GKYL_DOUBLE, 5, ft.local_ext.volume);
 
-  struct gkyl_dg_euler_auxfields aux = {.records = rec};
+  struct gkyl_dg_euler_auxfields aux = {.node_geom = ng};
   struct gkyl_dg_updater_fluid_inp up_inp = {
     .grid = &ft.grid,
     .cbasis = &ft.basis,
@@ -941,9 +941,9 @@ test_euler_walls_2x()
   };
   euler_edge_flux_surf_t edge_kernel = dg_euler_edge_flux_surf_kernels[0][cdim - 1];
   const struct gkyl_gr_face_frame *frame =
-    gkyl_dg_metric_records_face_frames(rec->face, rec->stride, rec->num_surf_nodes, 0, 0);
+    gkyl_dg_node_geom_face_frames(ng->face, ng->stride, ng->num_surf_nodes, 0, 0);
   const struct gkyl_dg_map_face *map =
-    gkyl_dg_metric_records_face_map(rec->face_map, rec->map_stride, rec->num_surf_nodes, 0, 0);
+    gkyl_dg_node_geom_face_map(ng->face_map, ng->map_stride, ng->num_surf_nodes, 0, 0);
   struct gkyl_range_iter iter;
   for (int e = 0; e < 2; ++e) {
     gkyl_range_iter_init(&iter, e == 0 ? &skin_lo[0] : &skin_up[0]);
@@ -981,14 +981,14 @@ test_euler_walls_2x()
           &par, ft.grid.dx, frame, map, frame, map, -1, -1, GKYL_FLUID_EDGE_ABSORB, fc, buffer
         );
       } else {
-        rate_lo = euler_face_kernel(&ft, rec, &par, dir, loc_l, loc, fluid, buffer);
+        rate_lo = euler_face_kernel(&ft, ng, &par, dir, loc_l, loc, fluid, buffer);
       }
       if (dir == 0 && iter.idx[0] == ft.local.upper[0]) {
         rate_up = edge_kernel(
           &par, ft.grid.dx, frame, map, frame, map, 1, 1, GKYL_FLUID_EDGE_ABSORB, fc, buffer
         );
       } else {
-        rate_up = euler_face_kernel(&ft, rec, &par, dir, loc, loc_r, fluid, buffer);
+        rate_up = euler_face_kernel(&ft, ng, &par, dir, loc, loc_r, fluid, buffer);
       }
       TEST_CHECK(rate_lo > 0.0 && rate_up > 0.0);
       expected += fmax(rate_lo, rate_up);
@@ -1039,7 +1039,7 @@ test_euler_walls_2x()
   gkyl_array_release(cflrate);
   gkyl_array_release(flux);
   gkyl_array_release(flux_int);
-  gkyl_dg_metric_records_release(rec);
+  gkyl_dg_node_geom_release(ng);
   gkyl_wv_eqn_release(wv);
 }
 

@@ -1,5 +1,5 @@
 // Tests of the DG equation object of the ten-moment equations (gkyl_dg_ten_moment) on grids with the
-// mapping mapc2p: the records of the geometry at the nodes (that of the map in a gkyl_dg_geom with 2
+// mapping mapc2p: the geometry at the nodes (that of the map in a gkyl_dg_geom with 2
 // nodes per direction), the face fluxes through gkyl_dg_conf_flux_surf and the volume and surface
 // terms through gkyl_hyper_dg, at p = 1, with both Riemann solvers. The evolved state is
 // J [rho, rho u_x, rho u_y, rho u_z, P_xx, P_xy, P_xz, P_yy, P_yz, P_zz], with J the Jacobian of the
@@ -25,7 +25,7 @@
 #include <gkyl_basis.h>
 #include <gkyl_dg_conf_flux_surf.h>
 #include <gkyl_dg_geom.h>
-#include <gkyl_dg_metric_records.h>
+#include <gkyl_dg_node_geom.h>
 #include <gkyl_dg_ten_moment.h>
 #include <gkyl_hyper_dg.h>
 #include <gkyl_range.h>
@@ -124,7 +124,7 @@ position_map_c2p(const double *xcomp, double *xphys, void *ctx)
 }
 
 // The solve of a p = 1 grid of the unit cube with the ten-moment object on the mapping mapc2p (the
-// records of the geometry of the map with 2 nodes per direction): the face fluxes, the equation
+// node geometry of the map with 2 nodes per direction): the face fluxes, the equation
 // object and the solver of the volume and surface terms.
 struct tm_solve {
   int cdim, num_basis;
@@ -133,7 +133,7 @@ struct tm_solve {
   struct gkyl_range local, local_ext;
   struct gkyl_vlasov_position_map *pos_map;
   struct gkyl_dg_geom *dg_geom;
-  struct gkyl_dg_metric_records *records;
+  struct gkyl_dg_node_geom *node_geom;
   struct gkyl_wv_eqn *wv;
   struct gkyl_array *conf_flux_surf, *rate_surf, *cflrate;
   struct gkyl_dg_conf_flux_surf *calc_flux;
@@ -167,7 +167,7 @@ tm_solve_init(
     .mapc2p = box_map,
     .ctx = bm,
   });
-  s->records = gkyl_dg_metric_records_new(&(struct gkyl_dg_metric_records_inp){
+  s->node_geom = gkyl_dg_node_geom_new(&(struct gkyl_dg_node_geom_inp){
     .grid = &s->grid,
     .conf_basis = &s->basis,
     .range = &s->local_ext,
@@ -185,7 +185,7 @@ tm_solve_init(
     .cbasis = &s->basis,
     .conf_range = &s->local_ext,
     .wv_eqn = s->wv,
-    .records = s->records,
+    .node_geom = s->node_geom,
     .conf_flux_surf = s->conf_flux_surf,
   };
   for (int e = 0; e < 2 * GKYL_MAX_CDIM; ++e) {
@@ -221,7 +221,7 @@ tm_solve_release(struct tm_solve *s)
   gkyl_array_release(s->rate_surf);
   gkyl_array_release(s->cflrate);
   gkyl_wv_eqn_release(s->wv);
-  gkyl_dg_metric_records_release(s->records);
+  gkyl_dg_node_geom_release(s->node_geom);
   gkyl_dg_geom_release(s->dg_geom);
   gkyl_vlasov_position_map_release(s->pos_map);
 }
@@ -240,7 +240,7 @@ cons_state(double rho, const double *u, const double *p, double *q)
 }
 
 // A state with a different value in every coefficient of every cell of the local range: the cell
-// average J of the first volume node of the records times that of a random state (density in
+// average J of the first volume node of the node geometry times that of a random state (density in
 // [0.5, 1.5], velocity components in [-0.5, 0.5], pressure tensor A A^T + c I with c in [0.1,
 // 0.4]), plus slopes of relative size amp (of the smallest eigenvalue of p for the second moment).
 static void
@@ -253,7 +253,7 @@ random_fill(const struct tm_solve *s, double amp, uint64_t *st, struct gkyl_arra
   while (gkyl_range_iter_next(&iter)) {
     long loc = gkyl_range_idx(&s->local_ext, iter.idx);
     const struct gkyl_dg_map_vol *map =
-      gkyl_array_cfetch(s->records->vol_map, s->records->map_stride * loc);
+      gkyl_array_cfetch(s->node_geom->vol_map, s->node_geom->map_stride * loc);
     double jac = 1.0 / map[0].rjac;
     double rho = 0.5 + rnd(st), u[3], a[3][3], p[6], q0[10];
     for (int i = 0; i < 3; ++i) {

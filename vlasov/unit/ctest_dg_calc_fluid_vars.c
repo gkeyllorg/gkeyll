@@ -27,7 +27,7 @@
 #include <gkyl_dg_calc_fluid_vars.h>
 #include <gkyl_dg_calc_fluid_vars_priv.h>
 #include <gkyl_dg_euler.h>
-#include <gkyl_dg_metric_records.h>
+#include <gkyl_dg_node_geom.h>
 #include <gkyl_dg_euler_priv.h>
 #include <gkyl_range.h>
 #include <gkyl_rect_decomp.h>
@@ -232,18 +232,17 @@ test_lax_flux_1x()
   int nb = ft.basis.num_basis;
   double c0 = avg_coeff(1), gas_gamma = 5.0 / 3.0;
 
-  struct gkyl_dg_metric_records *records =
-    gkyl_dg_metric_records_new(&(struct gkyl_dg_metric_records_inp){
-      .grid = &ft.grid,
-      .conf_basis = &ft.basis,
-      .range = &ft.local_ext,
-    });
+  struct gkyl_dg_node_geom *node_geom = gkyl_dg_node_geom_new(&(struct gkyl_dg_node_geom_inp){
+    .grid = &ft.grid,
+    .conf_basis = &ft.basis,
+    .range = &ft.local_ext,
+  });
   struct gkyl_array *conf_flux_surf = gkyl_array_new(GKYL_DOUBLE, 5, ft.local_ext.volume);
   struct gkyl_dg_eqn *eqn = gkyl_dg_euler_inew(&(struct gkyl_dg_euler_inp){
     .cbasis = &ft.basis,
     .conf_range = &ft.local,
     .wv_eqn = ft.wv_eqn,
-    .records = records,
+    .node_geom = node_geom,
     .conf_flux_surf = conf_flux_surf,
     .use_gpu = false,
   });
@@ -260,9 +259,9 @@ test_lax_flux_1x()
   }
   double xc[1] = {0.5}, dx[1] = {0.25};
   const struct gkyl_gr_face_frame *frame =
-    gkyl_dg_metric_records_face_frames(records->face, records->stride, 1, 0, 0);
+    gkyl_dg_node_geom_face_frames(node_geom->face, node_geom->stride, 1, 0, 0);
   const struct gkyl_dg_map_face *map =
-    gkyl_dg_metric_records_face_map(records->face_map, records->map_stride, 1, 0, 0);
+    gkyl_dg_node_geom_face_map(node_geom->face_map, node_geom->map_stride, 1, 0, 0);
 
   // Fluxes of the interfaces l | l, l | r and r | r.
   double fhat_ll[5], fhat_lr[5], fhat_rr[5];
@@ -314,7 +313,7 @@ test_lax_flux_1x()
 
   gkyl_dg_eqn_release(eqn);
   gkyl_array_release(conf_flux_surf);
-  gkyl_dg_metric_records_release(records);
+  gkyl_dg_node_geom_release(node_geom);
   fluid_vars_test_release(&ft);
 }
 

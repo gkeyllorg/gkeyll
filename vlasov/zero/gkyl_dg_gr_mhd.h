@@ -4,7 +4,7 @@
 #include <gkyl_basis.h>
 #include <gkyl_dg_eqn.h>
 #include <gkyl_dg_euler.h>
-#include <gkyl_dg_metric_records.h>
+#include <gkyl_dg_node_geom.h>
 #include <gkyl_range.h>
 #include <gkyl_wv_eqn.h>
 
@@ -12,8 +12,8 @@
 // (aux_inp of gkyl_dg_updater_fluid_inp).
 struct gkyl_dg_gr_mhd_auxfields {
   const struct gkyl_array *prim; // Node primitive variables (see gkyl_dg_gr_mhd_inp).
-  // Records of the geometry (see gkyl_dg_gr_mhd_inp).
-  const struct gkyl_dg_metric_records *records;
+  // Node geometry (see gkyl_dg_gr_mhd_inp).
+  const struct gkyl_dg_node_geom *node_geom;
 };
 
 // Input packaged as a struct
@@ -24,9 +24,9 @@ struct gkyl_dg_gr_mhd_inp {
   // Wave equation object (gkyl_wv_gr_mhd), with the GLM correction or no divergence scheme (the
   // eight-wave scheme is finite-volume only).
   const struct gkyl_wv_eqn *wv_eqn;
-  // Records of the geometry of the grid in the spacetime (gkyl_dg_metric_records with metric_func,
+  // Node geometry of the grid in the spacetime (gkyl_dg_node_geom with metric_func,
   // with_fluid_terms and 2 nodes per direction; required), as for gkyl_dg_gr_euler_inp.
-  const struct gkyl_dg_metric_records *records;
+  const struct gkyl_dg_node_geom *node_geom;
   // Primitive variables at the interior nodes, in the node order of gkyl_dg_conf_nodal and in
   // blocks [v^x, v^y, v^z, J p, cs^2, 1/W^2], as computed by gkyl_dg_calc_gr_fluid_vars_advance
   // from the node values of the state (required); J is the factor of the state, the Jacobian of the
@@ -65,7 +65,7 @@ struct gkyl_dg_gr_mhd_inp {
  * the map, rjac the reciprocal of the projection of J there and F^i the flux of the frame of the
  * Eulerian observer (the induction flux without the term shift^i B^j, as in the finite-volume
  * solver, whose source terms are those of gkyl_gr_mhd_source.h). The isotropic momentum flux p +
- * b^2/2 enters the momentum source with the pressure factor of the records: a uniform total
+ * b^2/2 enters the momentum source with the pressure factor of the node geometry: a uniform total
  * pressure at rest gives no rate of change of the momentum, to round-off.
  *
  * The surface term reads the numerical fluxes stored on the faces, which gkyl_dg_conf_flux_surf

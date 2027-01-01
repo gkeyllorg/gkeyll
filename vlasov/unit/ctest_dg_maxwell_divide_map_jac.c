@@ -15,7 +15,7 @@
 #include <gkyl_basis.h>
 #include <gkyl_dg_geom.h>
 #include <gkyl_dg_maxwell_divide_map_jac.h>
-#include <gkyl_dg_metric_records.h>
+#include <gkyl_dg_node_geom.h>
 #include <gkyl_range.h>
 #include <gkyl_rect_decomp.h>
 #include <gkyl_rect_grid.h>
@@ -86,8 +86,8 @@ check_divide(int cdim, int poly_order, bool use_tensor)
     .mapc2p = wavy_map,
     .ctx = &cdim,
   });
-  struct gkyl_dg_metric_records *records =
-    gkyl_dg_metric_records_new(&(struct gkyl_dg_metric_records_inp){
+  struct gkyl_dg_node_geom *node_geom =
+    gkyl_dg_node_geom_new(&(struct gkyl_dg_node_geom_inp){
       .grid = &grid,
       .conf_basis = &basis,
       .range = &local_ext,
@@ -102,8 +102,8 @@ check_divide(int cdim, int poly_order, bool use_tensor)
   fill_state(qa, 1.0, 1.3);
   fill_state(qb, 0.4, 2.1);
 
-  gkyl_dg_maxwell_divide_map_jac(&basis, &local_ext, records, qa, qa_no_J);
-  gkyl_dg_maxwell_divide_map_jac(&basis, &local_ext, records, qb, qb_no_J);
+  gkyl_dg_maxwell_divide_map_jac(&basis, &local_ext, node_geom, qa, qa_no_J);
+  gkyl_dg_maxwell_divide_map_jac(&basis, &local_ext, node_geom, qb, qb_no_J);
   gkyl_dg_geom_divide_jac(dg_geom, &basis, &local_ext, 8, qa, qa_ref);
 
   double err_ref = 0.0, max_ref = 0.0, err_sym = 0.0, max_sym = 0.0;
@@ -140,7 +140,7 @@ check_divide(int cdim, int poly_order, bool use_tensor)
   // The quotient of the projection of a uniform field times the Jacobian.
   double q0[8] = {0.7, -0.4, 0.25, 0.3, 0.55, -0.6, 0.2, -0.35};
   gkyl_dg_geom_proj_jac(dg_geom, &basis, &local_ext, 0.0, uniform_field, q0, 8, qa);
-  gkyl_dg_maxwell_divide_map_jac(&basis, &local_ext, records, qa, qa_no_J);
+  gkyl_dg_maxwell_divide_map_jac(&basis, &local_ext, node_geom, qa, qa_no_J);
   double phi0 = 1.0 / pow(sqrt(2.0), cdim); // the constant basis function
   double err_uni = 0.0;
   gkyl_range_iter_init(&iter, &local_ext);
@@ -161,7 +161,7 @@ check_divide(int cdim, int poly_order, bool use_tensor)
   gkyl_array_release(qa_no_J);
   gkyl_array_release(qb_no_J);
   gkyl_array_release(qa_ref);
-  gkyl_dg_metric_records_release(records);
+  gkyl_dg_node_geom_release(node_geom);
   gkyl_dg_geom_release(dg_geom);
 }
 

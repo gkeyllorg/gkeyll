@@ -7,7 +7,7 @@
 #include <gkyl_basis.h>
 #include <gkyl_dg_conf_nodal_kernels.h>
 #include <gkyl_dg_map.h>
-#include <gkyl_dg_metric_records.h>
+#include <gkyl_dg_node_geom.h>
 #include <gkyl_eqn_type.h>
 #include <gkyl_euler_kernels.h>
 #include <gkyl_iso_euler_kernels.h>
@@ -56,12 +56,12 @@ struct gkyl_dg_calc_fluid_vars {
   fluid_source_t fluid_source; // kernel for computing fluid source update
   fluid_em_source_t fluid_em_source; // kernel for the source update with the Lorentz force
 
-  // Grid mapped by mapc2p: the records of the geometry (acquired; host pointer, 0 on the device
+  // Grid mapped by mapc2p: the node geometry (acquired; host pointer, 0 on the device
   // copy and on a grid without the map) and the terms of the map at the volume nodes (borrowed from
-  // the records; a device pointer on the device copy).
-  const struct gkyl_dg_metric_records *records;
+  // the node geometry; a device pointer on the device copy).
+  const struct gkyl_dg_node_geom *node_geom;
   const struct gkyl_array *vol_map;
-  // The metric at the volume nodes (borrowed from the records; a device pointer on the device
+  // The metric at the volume nodes (borrowed from the node geometry; a device pointer on the device
   // copy), for the primitive variables in a chart.
   const struct gkyl_array *metric_vol;
 
@@ -172,7 +172,7 @@ fluid_vars_iso_energy_cell(
  * of the state times the reciprocal of the projection of the Jacobian of the map at the nodes.
  *
  * @param up Updater.
- * @param loc Linear index of the cell in the range of the records.
+ * @param loc Linear index of the cell in the range of the node geometry.
  * @param fluid State of the cell.
  * @param phys On output, the physical state of the cell.
  */
@@ -239,7 +239,7 @@ fluid_vars_prim_cell(
  * those node values.
  *
  * @param up Updater.
- * @param loc Linear index of the cell in the range of the records.
+ * @param loc Linear index of the cell in the range of the node geometry.
  * @param fluid State of the cell [rho, S_1, S_2, S_3(, E)].
  * @param u On output, the expansions [u^1, u^2, u^3].
  * @param p On output, the expansion of the pressure.

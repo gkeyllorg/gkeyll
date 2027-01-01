@@ -29,7 +29,7 @@ gkyl_dg_calc_gr_fluid_vars_advance_cu_kernel(
     }
     long loc = gkyl_range_idx(&conf_range, idx);
     gr_fluid_vars_advance_cell(
-      up, (const struct gkyl_gr_node_geom *)gkyl_array_cfetch(up->node_geom, loc),
+      up, (const struct gkyl_gr_node_geom *)gkyl_array_cfetch(up->vol_gr_geom, loc),
       (const struct gkyl_dg_map_vol *)gkyl_array_cfetch(up->vol_map, loc),
       (const double *)gkyl_array_cfetch(fluid, loc), (double *)gkyl_array_fetch(prim, loc)
     );
@@ -63,7 +63,7 @@ gkyl_dg_calc_gr_fluid_vars_prim_out_cu_kernel(
       continue;
     }
     gr_fluid_vars_prim_out_cell(
-      up, (const struct gkyl_gr_node_geom *)gkyl_array_cfetch(up->node_geom, loc),
+      up, (const struct gkyl_gr_node_geom *)gkyl_array_cfetch(up->vol_gr_geom, loc),
       (const double *)gkyl_array_cfetch(fluid, loc), (double *)gkyl_array_fetch(prim_out, loc)
     );
   }
@@ -96,7 +96,7 @@ gkyl_dg_calc_gr_fluid_vars_integrated_cu_kernel(
       continue;
     }
     gr_fluid_vars_integrated_cell(
-      up, (const struct gkyl_gr_node_geom *)gkyl_array_cfetch(up->node_geom, loc),
+      up, (const struct gkyl_gr_node_geom *)gkyl_array_cfetch(up->vol_gr_geom, loc),
       (const double *)gkyl_array_cfetch(fluid, loc), (double *)gkyl_array_fetch(integ, loc)
     );
   }
@@ -130,7 +130,7 @@ gkyl_dg_calc_gr_fluid_vars_max_speed_cu_kernel(
       continue;
     }
     s[0] = gr_fluid_vars_max_speed_cell(
-      up, (const struct gkyl_gr_node_geom *)gkyl_array_cfetch(up->node_geom, loc),
+      up, (const struct gkyl_gr_node_geom *)gkyl_array_cfetch(up->vol_gr_geom, loc),
       (const struct gkyl_dg_map_vol *)gkyl_array_cfetch(up->vol_map, loc),
       (const double *)gkyl_array_cfetch(fluid, loc)
     );
@@ -194,7 +194,7 @@ gkyl_dg_calc_gr_fluid_vars_cu_dev_inew(const struct gkyl_dg_calc_gr_fluid_vars_i
   up->flags = 0;
   GKYL_SET_CU_ALLOC(up->flags);
 
-  // The device copy holds the device pointers of the arrays of the records and the equation of
+  // The device copy holds the device pointers of the arrays of the node geometry and the equation of
   // state of the device copy of the equation object (its tables in device memory).
   assert(gkyl_wv_eqn_is_cu_dev(inp->wv_eqn));
   struct gkyl_dg_calc_gr_fluid_vars up_dev = *up;
@@ -204,7 +204,7 @@ gkyl_dg_calc_gr_fluid_vars_cu_dev_inew(const struct gkyl_dg_calc_gr_fluid_vars_i
   } else if (up->sys == DG_CALC_GR_FLUID_VARS_MHD) {
     up_dev.eos = container_of(inp->wv_eqn, struct wv_gr_mhd, sr.eqn)->sr.eos_dev;
   }
-  up_dev.node_geom = up->node_geom->on_dev;
+  up_dev.vol_gr_geom = up->vol_gr_geom->on_dev;
   up_dev.vol_map = up->vol_map->on_dev;
   struct gkyl_dg_array_mask_inp mask_inp = {GKYL_DG_ARRAY_MASK_NONE, true};
   mask_inp.use_gpu = true;

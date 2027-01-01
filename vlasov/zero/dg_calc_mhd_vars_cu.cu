@@ -142,8 +142,8 @@ gkyl_dg_calc_mhd_vars_cu_dev_inew(const struct gkyl_dg_calc_mhd_vars_inp *inp)
   up->to_modal = 0;
   up->speed_func = 0;
   up->prim_func = 0;
-  up->vol_map = gkyl_array_acquire(inp->records->vol_map);
-  up->map_stride = inp->records->map_stride;
+  up->vol_map = gkyl_array_acquire(inp->node_geom->vol_map);
+  up->map_stride = inp->node_geom->map_stride;
   up->flags = 0;
   GKYL_SET_CU_ALLOC(up->flags);
 

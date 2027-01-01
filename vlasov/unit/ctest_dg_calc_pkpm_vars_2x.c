@@ -23,14 +23,14 @@ mkarr(long nc, long size)
   return gkyl_array_new(GKYL_DOUBLE, nc, size);
 }
 
-// Records of the geometry of a grid without a map (the updaters always take them).
-static struct gkyl_dg_metric_records *
-identity_records(
+// Node geometry of a grid without a map (the updaters always take one).
+static struct gkyl_dg_node_geom *
+identity_node_geom(
   const struct gkyl_rect_grid *cgrid, const struct gkyl_range *clocal_ext,
   const struct gkyl_basis *cbasis
 )
 {
-  return gkyl_dg_metric_records_new(&(struct gkyl_dg_metric_records_inp){
+  return gkyl_dg_node_geom_new(&(struct gkyl_dg_node_geom_inp){
     .grid = cgrid,
     .conf_basis = cbasis,
     .range = clocal_ext,
@@ -66,14 +66,14 @@ test_u_2x_p1()
   struct gkyl_basis cbasis;
   struct gkyl_range local, local_ext;
   mk_setup(&grid, &cbasis, &local, &local_ext);
-  struct gkyl_dg_metric_records *rec = identity_records(&grid, &local_ext, &cbasis);
+  struct gkyl_dg_node_geom *ng = identity_node_geom(&grid, &local_ext, &cbasis);
   int nb = cbasis.num_basis;
 
   struct gkyl_dg_calc_pkpm_vars *up =
     gkyl_dg_calc_pkpm_vars_inew(&(struct gkyl_dg_calc_pkpm_vars_inp){
       .conf_grid = &grid,
       .conf_basis = &cbasis,
-      .records = rec,
+      .node_geom = ng,
       .use_gpu = false,
     });
 
@@ -108,7 +108,7 @@ test_u_2x_p1()
   gkyl_array_release(pkpm_u);
   gkyl_array_release(fluid);
   gkyl_dg_calc_pkpm_vars_release(up);
-  gkyl_dg_metric_records_release(rec);
+  gkyl_dg_node_geom_release(ng);
 }
 
 TEST_LIST = {

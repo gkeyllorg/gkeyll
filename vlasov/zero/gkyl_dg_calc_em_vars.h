@@ -3,7 +3,7 @@
 #include <gkyl_array.h>
 #include <gkyl_range.h>
 #include <gkyl_basis.h>
-#include <gkyl_dg_metric_records.h>
+#include <gkyl_dg_node_geom.h>
 
 // Object type
 typedef struct gkyl_dg_calc_em_vars gkyl_dg_calc_em_vars;
@@ -14,10 +14,10 @@ struct gkyl_dg_calc_em_vars_inp {
   // Range of the field arrays: the limited cells and their neighbors.
   const struct gkyl_range *mem_range;
   double c; // Speed of light.
-  // Records of the geometry over mem_range with the frames of the cell centers (with_center), in
+  // Node geometry over mem_range with the frames of the cell centers (with_center), in
   // which the limiter decomposes the field: in flat space the triples of the faces, in a curved
   // spacetime the frames of the spatial metric.
-  const struct gkyl_dg_metric_records *records;
+  const struct gkyl_dg_node_geom *node_geom;
   // Volume element of the evolved field at the interior Gauss-Legendre nodes (2^cdim values per
   // cell of mem_range, positive, x slowest), or NULL. With it the limiter limits the field divided
   // by the volume element (see gkyl_dg_calc_em_vars_limiter).
@@ -53,7 +53,7 @@ struct gkyl_dg_calc_em_vars *gkyl_dg_calc_em_vars_cu_dev_inew(
 
 /**
  * Limit slopes for EM variables: the characteristic limiter of each direction, in the frame of the
- * cell center for the direction (the records).
+ * cell center for the direction (the node geometry).
  *
  * With vol_nodal the limiter limits q = W/vol, the field W divided by the volume element at the
  * nodes, and adds to W the change vol (q_lim - q - beta) at the nodes, where the constant beta of

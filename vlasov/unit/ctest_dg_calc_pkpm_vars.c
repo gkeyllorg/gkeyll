@@ -25,7 +25,7 @@
 #include <gkyl_dg_bin_ops.h>
 #include <gkyl_dg_calc_pkpm_vars.h>
 #include <gkyl_dg_geom.h>
-#include <gkyl_dg_metric_records.h>
+#include <gkyl_dg_node_geom.h>
 #include <gkyl_gauss_quad_data.h>
 #include <gkyl_proj_on_basis.h>
 #include <gkyl_range.h>
@@ -51,14 +51,14 @@ mkarr(long nc, long size)
   return gkyl_array_new(GKYL_DOUBLE, nc, size);
 }
 
-// Records of the geometry of a grid without a map (the updaters always take them).
-static struct gkyl_dg_metric_records *
-identity_records(
+// Node geometry of a grid without a map (the updaters always take one).
+static struct gkyl_dg_node_geom *
+identity_node_geom(
   const struct gkyl_rect_grid *cgrid, const struct gkyl_range *clocal_ext,
   const struct gkyl_basis *cbasis
 )
 {
-  return gkyl_dg_metric_records_new(&(struct gkyl_dg_metric_records_inp){
+  return gkyl_dg_node_geom_new(&(struct gkyl_dg_node_geom_inp){
     .grid = cgrid,
     .conf_basis = cbasis,
     .range = clocal_ext,
@@ -103,12 +103,12 @@ test_quotients(int cdim)
   int nb = cbasis.num_basis;
   struct gkyl_range local, local_ext;
   gkyl_create_grid_ranges(&grid, ghost, &local_ext, &local);
-  struct gkyl_dg_metric_records *rec = identity_records(&grid, &local_ext, &cbasis);
+  struct gkyl_dg_node_geom *ng = identity_node_geom(&grid, &local_ext, &cbasis);
   struct gkyl_dg_calc_pkpm_vars *up =
     gkyl_dg_calc_pkpm_vars_inew(&(struct gkyl_dg_calc_pkpm_vars_inp){
       .conf_grid = &grid,
       .conf_basis = &cbasis,
-      .records = rec,
+      .node_geom = ng,
       .use_gpu = false,
     });
 
@@ -170,7 +170,7 @@ test_quotients(int cdim)
   gkyl_array_release(u);
   gkyl_array_release(fluid);
   gkyl_dg_calc_pkpm_vars_release(up);
-  gkyl_dg_metric_records_release(rec);
+  gkyl_dg_node_geom_release(ng);
 }
 
 // A map that is not orthogonal: the dual vectors differ from node to node and from direction to
@@ -214,18 +214,17 @@ test_contra(int cdim)
     .mapc2p = wavy_map,
     .ctx = &cdim,
   });
-  struct gkyl_dg_metric_records *rec =
-    gkyl_dg_metric_records_new(&(struct gkyl_dg_metric_records_inp){
-      .grid = &grid,
-      .conf_basis = &cbasis,
-      .range = &local_ext,
-      .dg_geom = dgg,
-    });
+  struct gkyl_dg_node_geom *ng = gkyl_dg_node_geom_new(&(struct gkyl_dg_node_geom_inp){
+    .grid = &grid,
+    .conf_basis = &cbasis,
+    .range = &local_ext,
+    .dg_geom = dgg,
+  });
   struct gkyl_dg_calc_pkpm_vars *up =
     gkyl_dg_calc_pkpm_vars_inew(&(struct gkyl_dg_calc_pkpm_vars_inp){
       .conf_grid = &grid,
       .conf_basis = &cbasis,
-      .records = rec,
+      .node_geom = ng,
       .use_gpu = false,
     });
 
@@ -281,7 +280,7 @@ test_contra(int cdim)
   gkyl_array_release(vec_contra);
   gkyl_array_release(vec);
   gkyl_dg_calc_pkpm_vars_release(up);
-  gkyl_dg_metric_records_release(rec);
+  gkyl_dg_node_geom_release(ng);
   gkyl_dg_geom_release(dgg);
 }
 
@@ -339,22 +338,21 @@ test_grad_map(int cdim)
     .mapc2p = wavy_map,
     .ctx = &cdim,
   });
-  struct gkyl_dg_metric_records *rec =
-    gkyl_dg_metric_records_new(&(struct gkyl_dg_metric_records_inp){
-      .grid = &grid,
-      .conf_basis = &cbasis,
-      .range = &local_ext,
-      .dg_geom = dgg,
-    });
-  struct gkyl_dg_metric_records *rec_grid = identity_records(&grid, &local_ext, &cbasis);
+  struct gkyl_dg_node_geom *ng = gkyl_dg_node_geom_new(&(struct gkyl_dg_node_geom_inp){
+    .grid = &grid,
+    .conf_basis = &cbasis,
+    .range = &local_ext,
+    .dg_geom = dgg,
+  });
+  struct gkyl_dg_node_geom *ng_grid = identity_node_geom(&grid, &local_ext, &cbasis);
   struct gkyl_dg_calc_pkpm_vars_inp inp = {
     .conf_grid = &grid,
     .conf_basis = &cbasis,
-    .records = rec,
+    .node_geom = ng,
     .use_gpu = false,
   };
   struct gkyl_dg_calc_pkpm_vars *up = gkyl_dg_calc_pkpm_vars_inew(&inp);
-  inp.records = rec_grid;
+  inp.node_geom = ng_grid;
   struct gkyl_dg_calc_pkpm_vars *up_grid = gkyl_dg_calc_pkpm_vars_inew(&inp);
 
   struct gkyl_array *q = mkarr(3 * nb, local_ext.volume);
@@ -450,8 +448,8 @@ test_grad_map(int cdim)
   gkyl_array_release(q);
   gkyl_dg_calc_pkpm_vars_release(up_grid);
   gkyl_dg_calc_pkpm_vars_release(up);
-  gkyl_dg_metric_records_release(rec_grid);
-  gkyl_dg_metric_records_release(rec);
+  gkyl_dg_node_geom_release(ng_grid);
+  gkyl_dg_node_geom_release(ng);
   gkyl_dg_geom_release(dgg);
 }
 
@@ -525,13 +523,13 @@ test_source_1x_p1()
   int ghost[] = {1};
   struct gkyl_range local, local_ext;
   gkyl_create_grid_ranges(&grid, ghost, &local_ext, &local);
-  struct gkyl_dg_metric_records *rec = identity_records(&grid, &local_ext, &cbasis);
+  struct gkyl_dg_node_geom *ng = identity_node_geom(&grid, &local_ext, &cbasis);
 
   struct gkyl_dg_calc_pkpm_vars *up =
     gkyl_dg_calc_pkpm_vars_inew(&(struct gkyl_dg_calc_pkpm_vars_inp){
       .conf_grid = &grid,
       .conf_basis = &cbasis,
-      .records = rec,
+      .node_geom = ng,
       .use_gpu = false,
     });
 
@@ -631,7 +629,7 @@ test_source_1x_p1()
   gkyl_array_release(euler);
   gkyl_array_release(qmem);
   gkyl_dg_calc_pkpm_vars_release(up);
-  gkyl_dg_metric_records_release(rec);
+  gkyl_dg_node_geom_release(ng);
 }
 
 // Coefficients of an arbitrary p=1 expansion in every block of every cell.
@@ -663,12 +661,12 @@ test_diag(int cdim)
   int nb = cbasis.num_basis;
   struct gkyl_range local, local_ext;
   gkyl_create_grid_ranges(&grid, ghost, &local_ext, &local);
-  struct gkyl_dg_metric_records *rec = identity_records(&grid, &local_ext, &cbasis);
+  struct gkyl_dg_node_geom *ng = identity_node_geom(&grid, &local_ext, &cbasis);
   struct gkyl_dg_calc_pkpm_vars *up =
     gkyl_dg_calc_pkpm_vars_inew(&(struct gkyl_dg_calc_pkpm_vars_inp){
       .conf_grid = &grid,
       .conf_basis = &cbasis,
-      .records = rec,
+      .node_geom = ng,
       .use_gpu = false,
     });
 
@@ -784,7 +782,7 @@ test_diag(int cdim)
   gkyl_array_release(bvar);
   gkyl_array_release(moms);
   gkyl_dg_calc_pkpm_vars_release(up);
-  gkyl_dg_metric_records_release(rec);
+  gkyl_dg_node_geom_release(ng);
 }
 
 void

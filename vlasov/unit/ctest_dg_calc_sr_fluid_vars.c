@@ -11,7 +11,7 @@
 #include <gkyl_dg_calc_sr_fluid_vars.h>
 #include <gkyl_dg_calc_sr_fluid_vars_priv.h>
 #include <gkyl_dg_conf_nodal_kernels.h>
-#include <gkyl_dg_metric_records.h>
+#include <gkyl_dg_node_geom.h>
 #include <gkyl_range.h>
 #include <gkyl_rect_decomp.h>
 #include <gkyl_rect_grid.h>
@@ -41,10 +41,10 @@ node_coord(int cdim, int n, double *z)
   }
 }
 
-// Records of the identity map of a grid of the cells of range (one entry shared by all cells),
+// Node geometry of the identity map of a grid of the cells of range (one entry shared by all cells),
 // on the device with use_gpu.
-static struct gkyl_dg_metric_records *
-identity_records(const struct gkyl_basis *basis, const struct gkyl_range *range, bool use_gpu)
+static struct gkyl_dg_node_geom *
+identity_node_geom(const struct gkyl_basis *basis, const struct gkyl_range *range, bool use_gpu)
 {
   int cdim = basis->ndim, cells[3];
   double lower[3] = {0.0, 0.0, 0.0}, upper[3] = {1.0, 1.0, 1.0};
@@ -53,7 +53,7 @@ identity_records(const struct gkyl_basis *basis, const struct gkyl_range *range,
   }
   struct gkyl_rect_grid grid;
   gkyl_rect_grid_init(&grid, cdim, lower, upper, cells);
-  return gkyl_dg_metric_records_new(&(struct gkyl_dg_metric_records_inp){
+  return gkyl_dg_node_geom_new(&(struct gkyl_dg_node_geom_inp){
     .grid = &grid,
     .conf_basis = basis,
     .range = range,
@@ -90,9 +90,9 @@ test_prim(int cdim)
 
   struct gkyl_wv_eqn *eqn = mk_eqn(cdim);
   const struct sr_euler_eos *eos = &container_of(eqn, struct wv_sr_euler, eqn)->eos;
-  struct gkyl_dg_metric_records *rec = identity_records(&basis, &range, false);
+  struct gkyl_dg_node_geom *ng = identity_node_geom(&basis, &range, false);
   struct gkyl_dg_calc_sr_fluid_vars *up = gkyl_dg_calc_sr_fluid_vars_inew(
-    &(struct gkyl_dg_calc_sr_fluid_vars_inp){.wv_eqn = eqn, .cbasis = &basis, .records = rec}
+    &(struct gkyl_dg_calc_sr_fluid_vars_inp){.wv_eqn = eqn, .cbasis = &basis, .node_geom = ng}
   );
   struct gkyl_array *fluid = gkyl_array_new(GKYL_DOUBLE, 5 * nb, range.volume);
   struct gkyl_array *prim = gkyl_array_new(GKYL_DOUBLE, 5 * nb, range.volume);
@@ -165,7 +165,7 @@ test_prim(int cdim)
   gkyl_array_release(prim_out);
   gkyl_array_release(ref);
   gkyl_dg_calc_sr_fluid_vars_release(up);
-  gkyl_dg_metric_records_release(rec);
+  gkyl_dg_node_geom_release(ng);
   gkyl_wv_eqn_release(eqn);
 }
 
@@ -241,20 +241,20 @@ test_bc_inflow(int cdim, bool use_gpu)
     struct gkyl_wv_eqn *eqn = gkyl_wv_sr_euler_inew(&eqn_inp);
     eqn_inp.use_gpu = use_gpu;
     struct gkyl_wv_eqn *eqn_run = gkyl_wv_sr_euler_inew(&eqn_inp);
-    struct gkyl_dg_metric_records *rec_run = identity_records(&basis, &local_ext, use_gpu);
-    struct gkyl_dg_metric_records *rec_ho = identity_records(&basis, &local_ext, false);
+    struct gkyl_dg_node_geom *ng_run = identity_node_geom(&basis, &local_ext, use_gpu);
+    struct gkyl_dg_node_geom *ng_ho = identity_node_geom(&basis, &local_ext, false);
     struct gkyl_dg_calc_sr_fluid_vars *up =
       gkyl_dg_calc_sr_fluid_vars_inew(&(struct gkyl_dg_calc_sr_fluid_vars_inp){
         .wv_eqn = eqn_run,
         .cbasis = &basis,
-        .records = rec_run,
+        .node_geom = ng_run,
         .use_gpu = use_gpu,
       });
     struct gkyl_dg_calc_sr_fluid_vars *up_ho =
       gkyl_dg_calc_sr_fluid_vars_inew(&(struct gkyl_dg_calc_sr_fluid_vars_inp){
         .wv_eqn = eqn,
         .cbasis = &basis,
-        .records = rec_ho,
+        .node_geom = ng_ho,
         .use_gpu = false,
       });
 
@@ -341,8 +341,8 @@ test_bc_inflow(int cdim, bool use_gpu)
     gkyl_array_release(before);
     gkyl_dg_calc_sr_fluid_vars_release(up);
     gkyl_dg_calc_sr_fluid_vars_release(up_ho);
-    gkyl_dg_metric_records_release(rec_run);
-    gkyl_dg_metric_records_release(rec_ho);
+    gkyl_dg_node_geom_release(ng_run);
+    gkyl_dg_node_geom_release(ng_ho);
     gkyl_wv_eqn_release(eqn);
     gkyl_wv_eqn_release(eqn_run);
   }
@@ -375,20 +375,20 @@ test_bc_open(int cdim, bool use_gpu)
   struct gkyl_wv_eqn *eqn = gkyl_wv_sr_euler_inew(&eqn_inp);
   eqn_inp.use_gpu = use_gpu;
   struct gkyl_wv_eqn *eqn_run = gkyl_wv_sr_euler_inew(&eqn_inp);
-  struct gkyl_dg_metric_records *rec_run = identity_records(&basis, &local_ext, use_gpu);
-  struct gkyl_dg_metric_records *rec_ho = identity_records(&basis, &local_ext, false);
+  struct gkyl_dg_node_geom *ng_run = identity_node_geom(&basis, &local_ext, use_gpu);
+  struct gkyl_dg_node_geom *ng_ho = identity_node_geom(&basis, &local_ext, false);
   struct gkyl_dg_calc_sr_fluid_vars *up =
     gkyl_dg_calc_sr_fluid_vars_inew(&(struct gkyl_dg_calc_sr_fluid_vars_inp){
       .wv_eqn = eqn_run,
       .cbasis = &basis,
-      .records = rec_run,
+      .node_geom = ng_run,
       .use_gpu = use_gpu,
     });
   struct gkyl_dg_calc_sr_fluid_vars *up_ho =
     gkyl_dg_calc_sr_fluid_vars_inew(&(struct gkyl_dg_calc_sr_fluid_vars_inp){
       .wv_eqn = eqn,
       .cbasis = &basis,
-      .records = rec_ho,
+      .node_geom = ng_ho,
       .use_gpu = false,
     });
 
@@ -498,8 +498,8 @@ test_bc_open(int cdim, bool use_gpu)
   gkyl_array_release(before);
   gkyl_dg_calc_sr_fluid_vars_release(up);
   gkyl_dg_calc_sr_fluid_vars_release(up_ho);
-  gkyl_dg_metric_records_release(rec_run);
-  gkyl_dg_metric_records_release(rec_ho);
+  gkyl_dg_node_geom_release(ng_run);
+  gkyl_dg_node_geom_release(ng_ho);
   gkyl_wv_eqn_release(eqn);
   gkyl_wv_eqn_release(eqn_run);
 }
@@ -627,20 +627,20 @@ test_device(int cdim)
     struct gkyl_wv_eqn *eqn = gkyl_wv_sr_euler_inew(&eqn_inp);
     eqn_inp.use_gpu = true;
     struct gkyl_wv_eqn *eqn_dev = gkyl_wv_sr_euler_inew(&eqn_inp);
-    struct gkyl_dg_metric_records *rec = identity_records(&basis, &range, false);
-    struct gkyl_dg_metric_records *rec_dev = identity_records(&basis, &range, true);
+    struct gkyl_dg_node_geom *ng = identity_node_geom(&basis, &range, false);
+    struct gkyl_dg_node_geom *ng_dev = identity_node_geom(&basis, &range, true);
     struct gkyl_dg_calc_sr_fluid_vars *up =
       gkyl_dg_calc_sr_fluid_vars_inew(&(struct gkyl_dg_calc_sr_fluid_vars_inp){
         .wv_eqn = eqn,
         .cbasis = &basis,
-        .records = rec,
+        .node_geom = ng,
         .use_gpu = false,
       });
     struct gkyl_dg_calc_sr_fluid_vars *up_dev =
       gkyl_dg_calc_sr_fluid_vars_inew(&(struct gkyl_dg_calc_sr_fluid_vars_inp){
         .wv_eqn = eqn_dev,
         .cbasis = &basis,
-        .records = rec_dev,
+        .node_geom = ng_dev,
         .use_gpu = true,
       });
 
@@ -729,8 +729,8 @@ test_device(int cdim)
     }
     gkyl_dg_calc_sr_fluid_vars_release(up);
     gkyl_dg_calc_sr_fluid_vars_release(up_dev);
-    gkyl_dg_metric_records_release(rec);
-    gkyl_dg_metric_records_release(rec_dev);
+    gkyl_dg_node_geom_release(ng);
+    gkyl_dg_node_geom_release(ng_dev);
     gkyl_wv_eqn_release(eqn);
     gkyl_wv_eqn_release(eqn_dev);
   }

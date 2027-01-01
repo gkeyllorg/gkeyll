@@ -338,7 +338,7 @@ dg_fluid_limiter_ten_moment_root(
 }
 
 // Geometry of a cell between the evolved state [s, S_i] (s a scalar density) and the physical state
-// [s/J, S_i e_a^i/J] at its nodes, with J the Jacobian of the records, e_a the legs of the frame of
+// [s/J, S_i e_a^i/J] at its nodes, with J the Jacobian of the node geometry, e_a the legs of the frame of
 // the node and e^a their reciprocals: an array of num_nodes values per entry and node, and the
 // reciprocals of the sums of jac and of the triple coleg over the nodes, which give the constant
 // physical state of a cell average of the evolved state. The coefficients k >= 1 of the evolved
@@ -384,7 +384,7 @@ struct gkyl_dg_fluid_limiter {
   double positivity_eps; // Floor relative to the values of the constant physical state.
   int num_points; // Points of a cell: its vertices, or its volume nodes and those of its faces.
   int num_face_dirs; // Directions whose faces have points (0: none).
-  struct gkyl_array *face; // Frames of the lower faces (acquired from the records).
+  struct gkyl_array *face; // Frames of the lower faces (acquired from the node geometry).
   bool axis[2 * GKYL_MAX_CDIM]; // Edges on an axis of the chart ([dir] lower, [dir + cdim] upper).
   // Geometry of the grid, with element stride*loc that of cell loc: the values of a struct
   // dg_fluid_limiter_geom (dg_fluid_limiter_geom_num of them).
@@ -392,7 +392,7 @@ struct gkyl_dg_fluid_limiter {
   struct gkyl_array *geom;
   // Slope limiter (0 without it): the frames of the center of the cell for each direction (norm,
   // tau1, tau2 of a struct gkyl_wave_cell_geom), by their components along the legs of the frame of
-  // the coordinate directions at the center, and the physical state in the range of the records.
+  // the coordinate directions at the center, and the physical state in the range of the node geometry.
   struct gkyl_array *frame;
   struct gkyl_array *phys;
   // Mask of the live cells (host pointer on the host struct, device pointer on the device copy;
@@ -631,7 +631,7 @@ dg_fluid_limiter_geom_at(int num_nodes, bool contra_b, const double *vals)
  * momentum, and the magnetic field of MHD) and the others are scalars (dg_fluid_limiter_is_scalar).
  *
  * @param up Updater.
- * @param loc Linear index of the cell in the range of the records.
+ * @param loc Linear index of the cell in the range of the node geometry.
  * @param fluid Evolved state of the cell.
  * @param phys On output, physical state of the cell.
  */
@@ -883,9 +883,8 @@ dg_fluid_limiter_point_states(
       int idx_face[GKYL_MAX_DIM];
       gkyl_copy_int_arr(cdim, idx, idx_face);
       idx_face[d] = idx[d] + side;
-      const struct gkyl_gr_face_frame *frame = gkyl_dg_metric_records_face_frames(
-        up->face, up->stride, ns, d, gkyl_range_idx(range, idx_face)
-      );
+      const struct gkyl_gr_face_frame *frame =
+        gkyl_dg_node_geom_face_frames(up->face, up->stride, ns, d, gkyl_range_idx(range, idx_face));
       const double *face_vals = &vals[nn + (2 * d + side) * ns];
       bool is_axis = up->axis[d + side * cdim] &&
                      idx[d] == (side == 0 ? range->lower[d] : range->upper[d]);
@@ -1152,7 +1151,7 @@ dg_fluid_limiter_ext_range(const struct gkyl_range *conf_range, struct gkyl_rang
   gkyl_range_extend(ext_range, conf_range, ext, ext);
 }
 
-// Host copy of an array of the records (of the array itself on the host).
+// Host copy of an array of the node geometry (of the array itself on the host).
 static inline struct gkyl_array *
 dg_fluid_limiter_host_copy(const struct gkyl_array *arr)
 {
@@ -1271,12 +1270,12 @@ dg_fluid_limiter_center_frames(int cdim, const struct gkyl_gr_face_frame *center
   return frame;
 }
 
-// Geometry of the nodes and, where the records hold them, frames of the centers of the cells (host
-// arrays of the updater) from the records.
+// Geometry of the nodes and, where the node geometry holds them, frames of the centers of the cells (host
+// arrays of the updater) from the node geometry.
 static inline void
 dg_fluid_limiter_set_geom(
   struct gkyl_dg_fluid_limiter *up, const struct gkyl_basis *cbasis,
-  const struct gkyl_dg_metric_records *records
+  const struct gkyl_dg_node_geom *node_geom
 )
 {
   // The basis functions at the interior Gauss-Legendre nodes (row-major).
@@ -1299,15 +1298,15 @@ dg_fluid_limiter_set_geom(
     }
   }
 
-  struct gkyl_array *vol = dg_fluid_limiter_host_copy(records->vol);
-  struct gkyl_array *vol_map = dg_fluid_limiter_host_copy(records->vol_map);
+  struct gkyl_array *vol = dg_fluid_limiter_host_copy(node_geom->vol);
+  struct gkyl_array *vol_map = dg_fluid_limiter_host_copy(node_geom->vol_map);
   long num_elem = vol->size;
   up->geom = gkyl_array_new(GKYL_DOUBLE, dg_fluid_limiter_geom_num(nn, up->contra_b), num_elem);
   for (long loc = 0; loc < num_elem; ++loc) {
     dg_fluid_limiter_geom_set(
       nn, up->contra_b, basis_at_nodes,
       (const struct gkyl_gr_node_metric *)gkyl_array_cfetch(vol, loc),
-      (const struct gkyl_dg_map_vol *)gkyl_array_cfetch(vol_map, records->map_stride * loc),
+      (const struct gkyl_dg_map_vol *)gkyl_array_cfetch(vol_map, node_geom->map_stride * loc),
       (double *)gkyl_array_fetch(up->geom, loc)
     );
   }
@@ -1315,8 +1314,8 @@ dg_fluid_limiter_set_geom(
   gkyl_array_release(vol_map);
 
   up->frame = 0;
-  if (records->center) {
-    struct gkyl_array *center = dg_fluid_limiter_host_copy(records->center);
+  if (node_geom->center) {
+    struct gkyl_array *center = dg_fluid_limiter_host_copy(node_geom->center);
     up->frame = gkyl_array_new(GKYL_USER, sizeof(struct gkyl_wave_cell_geom), num_elem);
     for (long loc = 0; loc < num_elem; ++loc) {
       *(struct gkyl_wave_cell_geom *)gkyl_array_fetch(up->frame, loc) =
@@ -1350,10 +1349,10 @@ static inline void
 dg_fluid_limiter_set(struct gkyl_dg_fluid_limiter *up, const struct gkyl_dg_fluid_limiter_inp *inp)
 {
   const struct gkyl_wv_eqn *eqn = inp->wv_eqn;
-  const struct gkyl_dg_metric_records *records = inp->records;
+  const struct gkyl_dg_node_geom *node_geom = inp->node_geom;
   assert(inp->cbasis->poly_order == 1);
-  assert(records->num_quad == 2);
-  assert(eqn->num_equations * records->num_vol_nodes <= DG_FLUID_LIMITER_MAX_NCOMP);
+  assert(node_geom->num_quad == 2);
+  assert(eqn->num_equations * node_geom->num_vol_nodes <= DG_FLUID_LIMITER_MAX_NCOMP);
 
   up->wv_eqn = gkyl_wv_eqn_acquire(eqn);
   up->system = dg_fluid_limiter_system_of(eqn->type);
@@ -1382,27 +1381,27 @@ dg_fluid_limiter_set(struct gkyl_dg_fluid_limiter *up, const struct gkyl_dg_flui
   }
   up->cdim = inp->cbasis->ndim;
   up->num_equations = eqn->num_equations;
-  up->num_nodes = records->num_vol_nodes;
+  up->num_nodes = node_geom->num_vol_nodes;
   up->limiter_fac = inp->limiter_fac == 0.0 ? 1.0 / sqrt(3.0) : inp->limiter_fac;
-  up->stride = records->stride;
-  dg_fluid_limiter_set_geom(up, inp->cbasis, records);
+  up->stride = node_geom->stride;
+  dg_fluid_limiter_set_geom(up, inp->cbasis, node_geom);
 
   // The points are the nodes of the cell and of its faces where the basis of the momentum varies in
-  // a cell: in a chart, whose states carry sqrt(det gamma_ij) (gkyl_dg_metric_records).
-  bool is_chart = records->chart_src || records->node_geom;
+  // a cell: in a chart, whose states carry sqrt(det gamma_ij) (gkyl_dg_node_geom).
+  bool is_chart = node_geom->chart_src || node_geom->vol_gr_geom;
   up->positivity_eps = inp->positivity_eps == 0.0 ? 1.0e-2 : inp->positivity_eps;
   up->num_face_dirs = is_chart ? up->cdim : 0;
   // The kernels of the face points read as many nodes per direction of a face as in the volume.
-  assert(!is_chart || records->num_surf_quad == records->num_quad);
+  assert(!is_chart || node_geom->num_surf_quad == node_geom->num_quad);
   // The states of the face points carry the Jacobian (dg_fluid_limiter_point_states), which the
   // margin of MHD does not take as a factor.
   assert(!(is_chart && up->system == DG_FLUID_LIMITER_MHD));
   // The second moment of the ten-moment system is a tensor that the frames of a chart (or of
   // mapc2p) rotate: the system has its components as scalars, along the coordinate axes.
-  assert(!(up->system == DG_FLUID_LIMITER_TEN_MOMENT && (is_chart || records->is_mapped)));
-  up->num_points = up->num_nodes + 2 * up->num_face_dirs * records->num_surf_nodes;
+  assert(!(up->system == DG_FLUID_LIMITER_TEN_MOMENT && (is_chart || node_geom->is_mapped)));
+  up->num_points = up->num_nodes + 2 * up->num_face_dirs * node_geom->num_surf_nodes;
   assert(up->num_points <= DG_FLUID_LIMITER_MAX_NPOINT);
-  up->face = gkyl_array_acquire(records->face);
+  up->face = gkyl_array_acquire(node_geom->face);
   for (int e = 0; e < 2 * GKYL_MAX_CDIM; ++e) {
     up->axis[e] = inp->axis[e];
   }

@@ -5,7 +5,7 @@
 #include <gkyl_basis.h>
 #include <gkyl_dg_eqn.h>
 #include <gkyl_dg_gr_maxwell_surf_and_vol_nodes.h>
-#include <gkyl_dg_metric_records.h>
+#include <gkyl_dg_node_geom.h>
 #include <gkyl_eqn_type.h>
 #include <gkyl_maxwell_frame.h>
 #include <gkyl_range.h>
@@ -31,7 +31,7 @@ enum gkyl_dg_maxwell_flux_bc {
 // Input packaged as a struct
 struct gkyl_dg_maxwell_inp {
   const struct gkyl_basis *cbasis; // Configuration-space basis functions.
-  // Configuration-space range for indexing the face fluxes, the Jacobian and the records.
+  // Configuration-space range for indexing the face fluxes, the Jacobian and the node geometry.
   const struct gkyl_range *crange;
   const struct gkyl_array
     *jacob_pos; // Configuration-space (position-map) Jacobian, per conf cell (required).
@@ -44,10 +44,10 @@ struct gkyl_dg_maxwell_inp {
   // Modal expansions of the numerical fluxes on the lower faces of the cells, filled by
   // gkyl_dg_conf_flux_surf before the surface terms are evaluated.
   const struct gkyl_array *conf_flux_surf;
-  // Records of the geometry at the nodes (the frames of the faces, the metric at the volume nodes,
+  // Geometry at the nodes (the frames of the faces, the metric at the volume nodes,
   // and on a grid mapped by mapc2p the terms of the map), on the range of the arrays crange
   // indexes.
-  const struct gkyl_dg_metric_records *records;
+  const struct gkyl_dg_node_geom *node_geom;
   // Riemann solver of the interfaces (GKYL_MAXWELL_FRAME_RP_DEFAULT: the Roe flux).
   enum gkyl_maxwell_frame_rp rp_type;
   double tau; // Fraction of the Roe dissipation on the interfaces (0: central, 1: upwind).
@@ -75,7 +75,7 @@ struct gkyl_dg_maxwell_inp {
 };
 
 /**
- * Create a new Maxwell equation object. On a grid mapped by mapc2p (records of a gkyl_dg_geom) the
+ * Create a new Maxwell equation object. On a grid mapped by mapc2p (node geometry of a gkyl_dg_geom) the
  * volume terms of the state, the fields times the Jacobian of the map, read the fields without the
  * Jacobian (gkyl_dg_maxwell_divide_map_jac): the input of the volume terms is those fields.
  *
@@ -85,13 +85,13 @@ struct gkyl_dg_maxwell_inp {
  * mapped grid the fields without the Jacobian of the map.
  *
  * The flux of an interface is computed at the surface Gauss-Legendre nodes, in the frame of the
- * face at each node (the records), by the Riemann solver rp_type of gkyl_maxwell_frame_face_flux:
+ * face at each node (the node geometry), by the Riemann solver rp_type of gkyl_maxwell_frame_face_flux:
  * the Roe flux Fhat = (F_l + F_r)/2 - tau (A^+ dq - A^- dq)/2 (the central flux for tau = 0 and
  * the upwind, exact Riemann, flux for tau = 1) or the Lax flux. Each face has a CFL rate,
  * (2p+1) smax max(1/J_l, 1/J_r)/dx, with smax the largest wave speed through the face and J the
  * position-map Jacobian of the cells along the direction of the face; a cell takes, in each
  * direction, the larger of the rates of its two faces, and the rates of the directions add. On a
- * grid mapped by mapc2p (records of a gkyl_dg_geom, with p + 2 nodes per direction) the states are
+ * grid mapped by mapc2p (node geometry of a gkyl_dg_geom, with p + 2 nodes per direction) the states are
  * the fields without the Jacobian of the map (gkyl_dg_maxwell_divide_map_jac), the frames of the
  * faces carry the area of the face, and the CFL rate of a face is the largest over its nodes of
  * (2p+1) s max(r_l, r_r)/dx, with s the wave speed through the node and r_l, r_r the reciprocals

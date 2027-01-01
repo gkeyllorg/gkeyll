@@ -195,7 +195,7 @@ phase_ranges(
 
 struct test_setup {
   // geometry of the grid (no map), with the nodes of the face flux
-  struct gkyl_dg_metric_records *records;
+  struct gkyl_dg_node_geom *node_geom;
   struct gkyl_vlasov_velocity_map *vel_map; // identity velocity map
   int cdim, pdim;
   struct gkyl_rect_grid cgrid, pgrid;
@@ -236,7 +236,7 @@ compute_grad_u(struct test_setup *s)
     gkyl_dg_calc_pkpm_vars_inew(&(struct gkyl_dg_calc_pkpm_vars_inp){
       .conf_grid = &s->cgrid,
       .conf_basis = &s->cbasis,
-      .records = s->records,
+      .node_geom = s->node_geom,
       .use_gpu = false,
     });
   weak_grad(vars, &s->clocal, s->u, s->grad_u);
@@ -264,7 +264,7 @@ setup(struct test_setup *s, int cdim)
   gkyl_cart_modal_serendip(&s->cbasis, cdim, 1);
   gkyl_cart_modal_ser_hybrid(&s->pbasis, cdim, 1);
   gkyl_create_grid_ranges(&s->cgrid, cghost, &s->clocal_ext, &s->clocal);
-  s->records = gkyl_dg_metric_records_new(&(struct gkyl_dg_metric_records_inp){
+  s->node_geom = gkyl_dg_node_geom_new(&(struct gkyl_dg_node_geom_inp){
     .grid = &s->cgrid,
     .conf_basis = &s->cbasis,
     .range = &s->clocal_ext,
@@ -314,7 +314,7 @@ setup(struct test_setup *s, int cdim)
   s->calc_b = gkyl_dg_calc_pkpm_bvar_inew(&(struct gkyl_dg_calc_pkpm_bvar_inp){
     .conf_grid = &s->cgrid,
     .conf_basis = &s->cbasis,
-    .records = s->records,
+    .node_geom = s->node_geom,
     .use_gpu = false,
   });
   gkyl_dg_calc_pkpm_bvar_advance(s->calc_b, &s->clocal_ext, em, s->bvar);
@@ -328,7 +328,7 @@ setup(struct test_setup *s, int cdim)
     gkyl_dg_calc_pkpm_vars_inew(&(struct gkyl_dg_calc_pkpm_vars_inp){
       .conf_grid = &s->cgrid,
       .conf_basis = &s->cbasis,
-      .records = s->records,
+      .node_geom = s->node_geom,
       .use_gpu = false,
     });
   gkyl_dg_calc_pkpm_vars_transverse(vars, &s->clocal_ext, &s->plocal_ext_conf, s->bvar, s->f);
@@ -338,7 +338,7 @@ setup(struct test_setup *s, int cdim)
 static void
 teardown(struct test_setup *s)
 {
-  gkyl_dg_metric_records_release(s->records);
+  gkyl_dg_node_geom_release(s->node_geom);
   gkyl_vlasov_velocity_map_release(s->vel_map);
   gkyl_dg_calc_pkpm_bvar_release(s->calc_b);
   gkyl_array_release(s->grad_b);
@@ -774,7 +774,7 @@ test_closure(int cdim)
     .phase_grid = &s.pgrid,
     .conf_basis = &s.cbasis,
     .phase_basis = &s.pbasis,
-    .records = s.records,
+    .node_geom = s.node_geom,
     .num_face_nodes = 3,
     .use_gpu = false,
   };
@@ -848,7 +848,7 @@ test_closure(int cdim)
     gkyl_dg_calc_pkpm_vars_inew(&(struct gkyl_dg_calc_pkpm_vars_inp){
       .conf_grid = &s.cgrid,
       .conf_basis = &s.cbasis,
-      .records = s.records,
+      .node_geom = s.node_geom,
       .use_gpu = false,
     });
   struct gkyl_array *a_P = mkarr(nc, s.clocal_ext.volume);

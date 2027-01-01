@@ -1,7 +1,7 @@
 #pragma once
 
 #include <gkyl_dg_eqn.h>
-#include <gkyl_dg_metric_records.h>
+#include <gkyl_dg_node_geom.h>
 #include <gkyl_dg_ten_moment.h>
 #include <gkyl_range.h>
 #include <gkyl_ref_count.h>
@@ -51,10 +51,10 @@ struct dg_ten_moment {
   // ext_side (-1 lower, +1 upper), the one opposite to the edge. A wall does not use the exterior
   // state (its ext_side is that of the edge).
   int ext_side[2 * GKYL_MAX_CDIM];
-  // Records of the geometry (acquired; host pointer, 0 on the device copy), their arrays (borrowed
-  // from the records; device pointers on the device copy), their cell strides and the surface nodes
+  // Node geometry (acquired; host pointer, 0 on the device copy), its arrays (borrowed
+  // from the node geometry; device pointers on the device copy), their cell strides and the surface nodes
   // of a face.
-  const struct gkyl_dg_metric_records *records;
+  const struct gkyl_dg_node_geom *node_geom;
   const struct gkyl_array *face_frame;
   const struct gkyl_array *face_map;
   const struct gkyl_array *vol_map;
@@ -106,7 +106,7 @@ void gkyl_dg_ten_moment_free(const struct gkyl_ref_count *ref);
 /**
  * Set the members of the equation object that are the same on the host and on the device: the
  * sizes, the range, the parameters of the wave equation object, the flux boundary conditions, and
- * the arrays and the records of the geometry, which are acquired (their host handles).
+ * the arrays and the node geometry, which are acquired (their host handles).
  *
  * @param tm Equation object (host struct).
  * @param inp Input parameters.
@@ -156,15 +156,13 @@ dg_ten_moment_surf(
 GKYL_CU_D static inline const struct gkyl_gr_face_frame *
 dg_ten_moment_face_frames(const struct dg_ten_moment *tm, int dir, long loc)
 {
-  return gkyl_dg_metric_records_face_frames(
-    tm->face_frame, tm->stride, tm->num_surf_nodes, dir, loc
-  );
+  return gkyl_dg_node_geom_face_frames(tm->face_frame, tm->stride, tm->num_surf_nodes, dir, loc);
 }
 
 GKYL_CU_D static inline const struct gkyl_dg_map_face *
 dg_ten_moment_face_map(const struct dg_ten_moment *tm, int dir, long loc)
 {
-  return gkyl_dg_metric_records_face_map(tm->face_map, tm->map_stride, tm->num_surf_nodes, dir, loc);
+  return gkyl_dg_node_geom_face_map(tm->face_map, tm->map_stride, tm->num_surf_nodes, dir, loc);
 }
 
 // Riemann flux of an interface, in the frames of its surface nodes: the frames and the terms of
@@ -195,8 +193,8 @@ dg_ten_moment_edge_face_flux(
   const struct dg_ten_moment *tm = container_of(eqn, struct dg_ten_moment, eqn);
   int e = edge < 0 ? dir : dir + tm->cdim;
   int ext_side = tm->ext_side[e];
-  long loc_face = gkyl_dg_metric_records_skin_face_loc(edge, edge, loc_skin, loc_ghost);
-  long loc_ext = gkyl_dg_metric_records_skin_face_loc(edge, ext_side, loc_skin, loc_ghost);
+  long loc_face = gkyl_dg_node_geom_skin_face_loc(edge, edge, loc_skin, loc_ghost);
+  long loc_ext = gkyl_dg_node_geom_skin_face_loc(edge, ext_side, loc_skin, loc_ghost);
   const struct gkyl_gr_face_frame *frame = dg_ten_moment_face_frames(tm, dir, loc_face);
   return tm->edge_flux_surf[dir](
     &tm->par, dx, frame, dg_ten_moment_face_map(tm, dir, loc_face), frame,

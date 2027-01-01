@@ -95,8 +95,8 @@ gkyl_dg_calc_sr_ultra_rel_fluid_vars_cu_dev_inew(
   up->to_modal = 0;
   up->flags = 0;
   GKYL_SET_CU_ALLOC(up->flags);
-  up->vol_map = gkyl_array_acquire(inp->records->vol_map);
-  up->map_stride = inp->records->map_stride;
+  up->vol_map = gkyl_array_acquire(inp->node_geom->vol_map);
+  up->map_stride = inp->node_geom->map_stride;
 
   // The device copy holds the device pointer of the terms of the map.
   struct gkyl_dg_calc_sr_ultra_rel_fluid_vars up_dev = *up;

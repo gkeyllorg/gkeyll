@@ -23,9 +23,9 @@ gkyl_dg_euler_cu_dev_inew(const struct gkyl_dg_euler_inp *inp)
   GKYL_SET_CU_ALLOC(euler->eqn.flags);
 
   // The device struct holds the device pointers of the stored fluxes and of the arrays of the
-  // records.
+  // node geometry.
   struct dg_euler euler_dev = *euler;
-  euler_dev.records = 0;
+  euler_dev.node_geom = 0;
   euler_dev.conf_flux_surf = euler->conf_flux_surf->on_dev;
   euler_dev.face_frame = euler->face_frame->on_dev;
   euler_dev.face_map = euler->face_map->on_dev;

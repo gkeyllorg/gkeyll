@@ -35,13 +35,12 @@ gkyl_dg_maxwell_divide_map_jac_cu_kernel(
 void
 gkyl_dg_maxwell_divide_map_jac_cu(
   const struct gkyl_basis *conf_basis, const struct gkyl_range *conf_range,
-  const struct gkyl_dg_metric_records *records, const struct gkyl_array *em,
-  struct gkyl_array *em_no_J
+  const struct gkyl_dg_node_geom *node_geom, const struct gkyl_array *em, struct gkyl_array *em_no_J
 )
 {
   int nblocks = conf_range->nblocks, nthreads = conf_range->nthreads;
   gkyl_dg_maxwell_divide_map_jac_cu_kernel<<<nblocks, nthreads>>>(
     conf_basis->b_type, conf_basis->ndim, conf_basis->poly_order, *conf_range,
-    records->vol_map->on_dev, em->on_dev, em_no_J->on_dev
+    node_geom->vol_map->on_dev, em->on_dev, em_no_J->on_dev
   );
 }

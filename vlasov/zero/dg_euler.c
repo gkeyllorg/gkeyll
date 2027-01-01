@@ -15,7 +15,7 @@ gkyl_dg_euler_free(const struct gkyl_ref_count *ref)
   struct gkyl_dg_eqn *base = container_of(ref, struct gkyl_dg_eqn, ref_count);
   struct dg_euler *euler = container_of(base, struct dg_euler, eqn);
   gkyl_array_release(euler->conf_flux_surf);
-  gkyl_dg_metric_records_release(euler->records);
+  gkyl_dg_node_geom_release(euler->node_geom);
 
   if (gkyl_dg_eqn_is_cu_dev(base)) {
     // free inner on_dev object
@@ -61,20 +61,20 @@ dg_euler_setup(struct dg_euler *euler, const struct gkyl_dg_euler_inp *inp)
     euler->param = euler->euler_par.gas_gamma;
   }
 
-  // The records of the geometry at the nodes of the kernels, poly_order + 1 per direction.
-  const struct gkyl_dg_metric_records *records = inp->records;
-  assert(records->cdim == cdim && records->num_quad == cbasis->poly_order + 1);
+  // The geometry at the nodes of the kernels, poly_order + 1 per direction.
+  const struct gkyl_dg_node_geom *node_geom = inp->node_geom;
+  assert(node_geom->cdim == cdim && node_geom->num_quad == cbasis->poly_order + 1);
   // The kernels read as many nodes per direction of a face as in the volume.
-  assert(records->num_surf_quad == records->num_quad);
-  euler->records = gkyl_dg_metric_records_acquire(records);
-  euler->face_frame = records->face;
-  euler->face_map = records->face_map;
-  euler->metric_vol = records->vol;
-  euler->vol_map = records->vol_map;
-  euler->chart_src = records->chart_src;
-  euler->stride = records->stride;
-  euler->map_stride = records->map_stride;
-  euler->num_surf_nodes = records->num_surf_nodes;
+  assert(node_geom->num_surf_quad == node_geom->num_quad);
+  euler->node_geom = gkyl_dg_node_geom_acquire(node_geom);
+  euler->face_frame = node_geom->face;
+  euler->face_map = node_geom->face_map;
+  euler->metric_vol = node_geom->vol;
+  euler->vol_map = node_geom->vol_map;
+  euler->chart_src = node_geom->chart_src;
+  euler->stride = node_geom->stride;
+  euler->map_stride = node_geom->map_stride;
+  euler->num_surf_nodes = node_geom->num_surf_nodes;
   assert(euler->num_surf_nodes <= DG_EULER_MAX_SURF_NODES);
 
   // Flux boundary conditions of the edges.

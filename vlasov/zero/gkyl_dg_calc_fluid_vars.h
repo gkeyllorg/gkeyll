@@ -2,7 +2,7 @@
 
 #include <gkyl_array.h>
 #include <gkyl_basis.h>
-#include <gkyl_dg_metric_records.h>
+#include <gkyl_dg_node_geom.h>
 #include <gkyl_range.h>
 #include <gkyl_rect_grid.h>
 #include <gkyl_wv_eqn.h>
@@ -15,10 +15,10 @@ struct gkyl_dg_calc_fluid_vars_inp {
   // Wave equation object: gkyl_wv_euler or gkyl_wv_iso_euler, which selects the system.
   const struct gkyl_wv_eqn *wv_eqn;
   const struct gkyl_basis *cbasis; // Configuration-space basis functions (polynomial order 1).
-  // Records of the geometry of a grid mapped by mapc2p, of a gkyl_dg_geom with 2 nodes per
+  // Node geometry of a grid mapped by mapc2p, of a gkyl_dg_geom with 2 nodes per
   // direction, or 0 on a grid without that map: the physical state, and in a chart the primitive
   // variables, read the geometry at the nodes.
-  const struct gkyl_dg_metric_records *records;
+  const struct gkyl_dg_node_geom *node_geom;
   bool use_gpu; // bool to determine if on GPU
 };
 
@@ -141,13 +141,13 @@ void gkyl_dg_calc_fluid_vars_em_source(
 );
 
 /**
- * Flow velocity and pressure in a chart (records made with map_with_sqrt_det), where the momentum
+ * Flow velocity and pressure in a chart (node geometry made with map_with_sqrt_det), where the momentum
  * S_i of the state is covariant in the basis of the chart: u^i = gamma^ij S_j / rho and the
  * pressure (Euler: (gas_gamma - 1) (E - S_i u^i / 2); isothermal Euler: vt^2 rho) at the interior
  * Gauss-Legendre nodes of each cell, with the inverse metric of the nodes. Of the evolved state
  * J sqrt(gamma) Q the velocity is that of Q and the pressure J sqrt(gamma) times it.
  *
- * @param up         Updater for computing fluid variables (made with records)
+ * @param up         Updater for computing fluid variables (made with node geometry)
  * @param conf_range Configuration space range
  * @param fluid      Input array of fluid variables [rho, S_1, S_2, S_3, ...]
  * @param u          Output array of the flow velocity [u^1, u^2, u^3]
@@ -163,8 +163,8 @@ void gkyl_dg_calc_fluid_vars_advance_chart(
  * of the state times the reciprocal of the projection of J at the interior Gauss-Legendre nodes,
  * with J the Jacobian of the map (times sqrt(gamma) in a chart), as the solver reads the state.
  *
- * @param up         Updater for computing fluid variables (made with records)
- * @param conf_range Configuration space range (a sub-range of the range of the records)
+ * @param up         Updater for computing fluid variables (made with node geometry)
+ * @param conf_range Configuration space range (a sub-range of the range of the node geometry)
  * @param fluid      Input array of fluid variables J [rho, rho ux, rho uy, rho uz, ...]
  * @param phys       Output array of the physical state
  */

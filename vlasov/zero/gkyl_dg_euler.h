@@ -4,7 +4,7 @@
 #include <gkyl_array_ops.h>
 #include <gkyl_basis.h>
 #include <gkyl_dg_eqn.h>
-#include <gkyl_dg_metric_records.h>
+#include <gkyl_dg_node_geom.h>
 #include <gkyl_eqn_type.h>
 #include <gkyl_range.h>
 #include <gkyl_rect_grid.h>
@@ -26,7 +26,7 @@ enum gkyl_dg_fluid_flux_bc {
   // reflection, the trace with the momentum along the normal of the face reversed (in a spacetime,
   // in the rest frame of the wall).
   GKYL_DG_FLUID_FLUX_BC_REFLECT,
-  // Axis of the chart of the records (in records whose terms of the map carry sqrt(gamma)): an edge
+  // Axis of the chart of the node geometry (in node geometry whose terms of the map carry sqrt(gamma)): an edge
   // whose faces have no area. Its flux and its CFL rate are zero, and no state is formed there.
   GKYL_DG_FLUID_FLUX_BC_AXIS
 };
@@ -34,24 +34,24 @@ enum gkyl_dg_fluid_flux_bc {
 // Auxiliary arrays of the Euler equations as passed through the fluid updater (aux_inp of
 // gkyl_dg_updater_fluid_inp).
 struct gkyl_dg_euler_auxfields {
-  const struct gkyl_dg_metric_records *records; // Records of the geometry (see gkyl_dg_euler_inp).
+  const struct gkyl_dg_node_geom *node_geom; // Node geometry (see gkyl_dg_euler_inp).
 };
 
 // Input packaged as a struct
 struct gkyl_dg_euler_inp {
   const struct gkyl_basis *cbasis; // Configuration-space basis functions (polynomial order 1).
-  // Configuration-space range for indexing the stored fluxes and the records.
+  // Configuration-space range for indexing the stored fluxes and the node geometry.
   const struct gkyl_range *conf_range;
   // Wave equation object (Euler or isothermal Euler): the system, its adiabatic index or thermal
   // speed, and the Riemann solver of its interfaces.
   const struct gkyl_wv_eqn *wv_eqn;
-  // Records of the geometry of the grid (gkyl_dg_metric_records with poly_order + 1 nodes per
+  // Node geometry of the grid (gkyl_dg_node_geom with poly_order + 1 nodes per
   // direction on the range of the arrays; REQUIRED): the metric and the terms of the map at the
   // volume nodes, the frames and the terms of the map at the surface nodes of the faces. The map is
-  // that of mapc2p, a position map or the identity. With records made with map_with_sqrt_det (a
+  // that of mapc2p, a position map or the identity. With node geometry made with map_with_sqrt_det (a
   // chart of flat space whose metric varies) the volume term adds the momentum source of the
-  // chart, from the gradient of the metric and the pressure factor of the records.
-  const struct gkyl_dg_metric_records *records;
+  // chart, from the gradient of the metric and the pressure factor of the node geometry.
+  const struct gkyl_dg_node_geom *node_geom;
   // Numerical fluxes on the lower faces of each cell, filled by gkyl_dg_conf_flux_surf before the
   // surface terms are evaluated (REQUIRED).
   const struct gkyl_array *conf_flux_surf;
@@ -65,11 +65,11 @@ struct gkyl_dg_euler_inp {
  * Create a new Euler equation object: Euler, J [rho, S_x, S_y, S_z, E], or isothermal Euler,
  * J [rho, S_x, S_y, S_z], by the type of the wave equation object, with J the Jacobian of the map
  * of the grid (times sqrt(gamma) in a chart whose metric varies) and S the momentum in the basis
- * of the chart of the records (the Cartesian components rho u in the Cartesian chart). Its surface
+ * of the chart of the node geometry (the Cartesian components rho u in the Cartesian chart). Its surface
  * term reads the numerical fluxes stored on the faces, which gkyl_dg_conf_flux_surf fills with
  * the face-flux terms of the object, so it has no boundary surface term.
  *
- * The volume term and the fluxes are evaluated at the nodes of the records. At a volume node the
+ * The volume term and the fluxes are evaluated at the nodes of the node geometry. At a volume node the
  * state is that of the expansion times the reciprocal of the projection of J at the node; at a
  * node of a face each cell divides its trace by its own trace of the projection of J, the two
  * states are taken to the frame of the node, and the flux of the Riemann solver of the wave

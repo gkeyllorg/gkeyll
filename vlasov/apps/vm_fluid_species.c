@@ -6,7 +6,7 @@
 #include <math.h>
 
 // Whether a fluid is general relativistic: it takes the metric of the spacetime of the app with
-// the records of the map of the grid (GR Euler, ultra-relativistic GR Euler and GR MHD).
+// the node geometry of the map of the grid (GR Euler, ultra-relativistic GR Euler and GR MHD).
 static inline bool
 vm_fluid_species_is_gr(enum gkyl_eqn_type eqn_type)
 {
@@ -312,13 +312,13 @@ vm_fluid_species_euler_init(
   f->calc_fluid_vars = gkyl_dg_calc_fluid_vars_inew(&(struct gkyl_dg_calc_fluid_vars_inp){
     .wv_eqn = f->equation,
     .cbasis = &app->basis,
-    .records = f->is_mapped ? f->map_records : 0,
+    .node_geom = f->is_mapped ? f->node_geom : 0,
     .use_gpu = app->use_gpu,
   });
 
-  // The solver reads the records of the geometry of the grid. The faces of the edges this rank
+  // The solver reads the node geometry of the grid. The faces of the edges this rank
   // holds with a flux boundary condition take its flux.
-  struct gkyl_dg_euler_auxfields aux_inp = {.records = f->map_records};
+  struct gkyl_dg_euler_auxfields aux_inp = {.node_geom = f->node_geom};
   struct gkyl_dg_updater_fluid_inp up_inp = {
     .grid = &app->grid,
     .cbasis = &app->basis,
@@ -479,13 +479,13 @@ vm_fluid_species_sr_euler_init(
   f->calc_sr_fluid_vars = gkyl_dg_calc_sr_fluid_vars_inew(&(struct gkyl_dg_calc_sr_fluid_vars_inp){
     .wv_eqn = f->equation,
     .cbasis = &app->basis,
-    .records = f->map_records,
+    .node_geom = f->node_geom,
     .use_gpu = app->use_gpu,
   });
 
-  // The solver reads the records of the geometry of the grid. The faces of the edges this rank
+  // The solver reads the node geometry of the grid. The faces of the edges this rank
   // holds with a flux boundary condition take its flux.
-  struct gkyl_dg_sr_euler_auxfields aux_inp = {.records = f->map_records, .prim = f->sr_prim};
+  struct gkyl_dg_sr_euler_auxfields aux_inp = {.node_geom = f->node_geom, .prim = f->sr_prim};
   struct gkyl_dg_updater_fluid_inp up_inp = {
     .grid = &app->grid,
     .cbasis = &app->basis,
@@ -856,9 +856,9 @@ vm_fluid_species_ten_moment_init(
     });
   f->ten_moment_k0 = gkyl_wv_ten_moment_k0(f->equation);
 
-  // The solver takes the evolved state with the records of the map, and the flux boundary
+  // The solver takes the evolved state with the node geometry of the map, and the flux boundary
   // conditions of the edges.
-  struct gkyl_dg_ten_moment_auxfields aux_inp = {.records = f->map_records};
+  struct gkyl_dg_ten_moment_auxfields aux_inp = {.node_geom = f->node_geom};
   struct gkyl_dg_updater_fluid_inp up_inp = {
     .grid = &app->grid,
     .cbasis = &app->basis,
@@ -948,14 +948,14 @@ vm_fluid_species_mhd_init(
   f->calc_mhd_vars = gkyl_dg_calc_mhd_vars_inew(&(struct gkyl_dg_calc_mhd_vars_inp){
     .wv_eqn = f->equation,
     .cbasis = &app->basis,
-    .records = f->map_records,
+    .node_geom = f->node_geom,
     .use_gpu = app->use_gpu,
   });
 
-  // The solver reads the records of the geometry of the grid. The faces of the edges this rank
+  // The solver reads the node geometry of the grid. The faces of the edges this rank
   // holds with a flux boundary condition take its flux.
-  struct gkyl_dg_mhd_auxfields aux_inp = {.records = f->map_records};
-  struct gkyl_dg_sr_mhd_auxfields sr_aux_inp = {.records = f->map_records, .prim = f->sr_mhd_prim};
+  struct gkyl_dg_mhd_auxfields aux_inp = {.node_geom = f->node_geom};
+  struct gkyl_dg_sr_mhd_auxfields sr_aux_inp = {.node_geom = f->node_geom, .prim = f->sr_mhd_prim};
   struct gkyl_dg_updater_fluid_inp up_inp = {
     .grid = &app->grid,
     .cbasis = &app->basis,
@@ -1129,14 +1129,14 @@ vm_fluid_species_sr_ultra_rel_euler_init(
     gkyl_dg_calc_sr_ultra_rel_fluid_vars_inew(&(struct gkyl_dg_calc_sr_ultra_rel_fluid_vars_inp){
       .wv_eqn = f->equation,
       .cbasis = &app->basis,
-      .records = f->map_records,
+      .node_geom = f->node_geom,
       .use_gpu = app->use_gpu,
     });
 
-  // The solver reads the records of the geometry of the grid. The faces of the edges this rank
+  // The solver reads the node geometry of the grid. The faces of the edges this rank
   // holds with a flux boundary condition take its flux.
   struct gkyl_dg_sr_ultra_rel_euler_auxfields aux_inp = {
-    .records = f->map_records,
+    .node_geom = f->node_geom,
     .prim = f->sr_ultra_rel_prim,
   };
   struct gkyl_dg_updater_fluid_inp up_inp = {
@@ -1280,9 +1280,9 @@ vm_fluid_species_gr_euler_check_walls(
   const struct gkyl_vlasov_app *app, const struct vm_fluid_species *f
 )
 {
-  const struct gkyl_dg_metric_records *rec = f->map_records;
-  struct gkyl_array *face = gkyl_array_new(GKYL_USER, rec->face->esznc, rec->face->size);
-  gkyl_array_copy(face, rec->face);
+  const struct gkyl_dg_node_geom *ng = f->node_geom;
+  struct gkyl_array *face = gkyl_array_new(GKYL_USER, ng->face->esznc, ng->face->size);
+  gkyl_array_copy(face, ng->face);
   int cdim = app->cdim;
   for (int e = 0; e < 2 * cdim; ++e) {
     if (f->flux_bc[e] != GKYL_DG_FLUID_FLUX_BC_REFLECT) {
@@ -1295,10 +1295,10 @@ vm_fluid_species_gr_euler_check_walls(
       int idx[GKYL_MAX_DIM];
       gkyl_copy_int_arr(cdim, iter.idx, idx);
       idx[d] += is_upper; // the upper face of a cell is the lower face of the next
-      const struct gkyl_gr_face_frame *frame = gkyl_dg_metric_records_face_frames(
-        face, rec->stride, rec->num_surf_nodes, d, gkyl_range_idx(&app->local_ext, idx)
+      const struct gkyl_gr_face_frame *frame = gkyl_dg_node_geom_face_frames(
+        face, ng->stride, ng->num_surf_nodes, d, gkyl_range_idx(&app->local_ext, idx)
       );
-      for (int s = 0; s < rec->num_surf_nodes; ++s) {
+      for (int s = 0; s < ng->num_surf_nodes; ++s) {
         if (!(frame[s].lenr > fabs(frame[s].shift[0]))) {
           gkyl_exit("vm_fluid_species: a reflecting edge of a general relativistic fluid is a wall "
                     "at rest in the coordinates of the spacetime, which must lie outside of the "
@@ -1322,9 +1322,9 @@ vm_fluid_species_gr_euler_check_excision_wall(
   if (!mask || !is_wall) {
     return;
   }
-  const struct gkyl_dg_metric_records *rec = f->map_records;
-  struct gkyl_array *face = gkyl_array_new(GKYL_USER, rec->face->esznc, rec->face->size);
-  gkyl_array_copy(face, rec->face);
+  const struct gkyl_dg_node_geom *ng = f->node_geom;
+  struct gkyl_array *face = gkyl_array_new(GKYL_USER, ng->face->esznc, ng->face->size);
+  gkyl_array_copy(face, ng->face);
   int cdim = app->cdim;
   // The faces of the local cells and the upper faces of the last ones: every cell of the range
   // extended by one cell upward owns its lower faces.
@@ -1344,10 +1344,10 @@ vm_fluid_species_gr_euler_check_excision_wall(
       if (is_live == is_live_l) {
         continue;
       }
-      const struct gkyl_gr_face_frame *frame = gkyl_dg_metric_records_face_frames(
-        face, rec->stride, rec->num_surf_nodes, d, gkyl_range_idx(&app->local_ext, iter.idx)
+      const struct gkyl_gr_face_frame *frame = gkyl_dg_node_geom_face_frames(
+        face, ng->stride, ng->num_surf_nodes, d, gkyl_range_idx(&app->local_ext, iter.idx)
       );
-      for (int s = 0; s < rec->num_surf_nodes; ++s) {
+      for (int s = 0; s < ng->num_surf_nodes; ++s) {
         if (!(frame[s].lenr > fabs(frame[s].shift[0]))) {
           gkyl_exit("vm_fluid_species: the surface of the excised cells of a general relativistic "
                     "fluid for which it is a wall (bc_excision GKYL_SPECIES_REFLECT) is at rest in "
@@ -1361,7 +1361,7 @@ vm_fluid_species_gr_euler_check_excision_wall(
 
 // Initialize the necessary pieces to solve the general relativistic Euler equations (the gas with
 // a rest-mass density or the ultra-relativistic gas) with DG on the spacetime of the app, with the
-// records of the map of the grid in it (map_records). The kernels are those of polynomial order 1.
+// node geometry of the map of the grid in it (node_geom). The kernels are those of polynomial order 1.
 static void
 vm_fluid_species_gr_euler_init(
   struct gkyl_vm *vm, struct gkyl_vlasov_app *app, struct vm_fluid_species *f
@@ -1396,13 +1396,13 @@ vm_fluid_species_gr_euler_init(
   f->calc_gr_fluid_vars = gkyl_dg_calc_gr_fluid_vars_inew(&(struct gkyl_dg_calc_gr_fluid_vars_inp){
     .wv_eqn = f->equation,
     .cbasis = &app->basis,
-    .records = f->map_records,
+    .node_geom = f->node_geom,
     .mask = app->vm_geom->excision_mask,
     .use_gpu = app->use_gpu,
   });
 
   // The faces of the edges this rank holds with a flux boundary condition take its flux.
-  struct gkyl_dg_gr_euler_auxfields aux_inp = {.prim = f->gr_prim, .records = f->map_records};
+  struct gkyl_dg_gr_euler_auxfields aux_inp = {.prim = f->gr_prim, .node_geom = f->node_geom};
   struct gkyl_dg_updater_fluid_inp up_inp = {
     .grid = &app->grid,
     .cbasis = &app->basis,
@@ -1484,7 +1484,7 @@ vm_fluid_species_gr_mhd_release(const gkyl_vlasov_app *app, struct vm_fluid_spec
 }
 
 // Initialize the necessary pieces to solve the general relativistic ideal MHD equations with DG on
-// the spacetime of the app, with the records of the map of the grid in it (map_records), with the
+// the spacetime of the app, with the node geometry of the map of the grid in it (node_geom), with the
 // GLM correction or no divergence scheme. With glm_ch = 0 in the equation object c_h of each step
 // is the largest characteristic speed of the domain at the start of the step, in the frame of the
 // Eulerian observer; the damping of psi is a source of the RHS with the rate alpha c_h/dx_min. The
@@ -1525,7 +1525,7 @@ vm_fluid_species_gr_mhd_init(
   f->calc_gr_fluid_vars = gkyl_dg_calc_gr_fluid_vars_inew(&(struct gkyl_dg_calc_gr_fluid_vars_inp){
     .wv_eqn = f->equation,
     .cbasis = &app->basis,
-    .records = f->map_records,
+    .node_geom = f->node_geom,
     .mask = app->vm_geom->excision_mask,
     .use_gpu = app->use_gpu,
   });
@@ -1537,7 +1537,7 @@ vm_fluid_species_gr_mhd_init(
   f->red_mhd_speed = app->use_gpu ? gkyl_cu_malloc(sizeof(double)) : gkyl_malloc(sizeof(double));
 
   // The faces of the edges this rank holds with a flux boundary condition take its flux.
-  struct gkyl_dg_gr_mhd_auxfields aux_inp = {.prim = f->gr_prim, .records = f->map_records};
+  struct gkyl_dg_gr_mhd_auxfields aux_inp = {.prim = f->gr_prim, .node_geom = f->node_geom};
   struct gkyl_dg_updater_fluid_inp up_inp = {
     .grid = &app->grid,
     .cbasis = &app->basis,
@@ -2710,7 +2710,7 @@ vm_fluid_species_init_static(struct gkyl_vlasov_app *app, struct vm_fluid_specie
   f->write_integrated_mom_func = vm_fluid_species_write_integrated_mom_static;
 }
 
-// Limiters of an Euler-family fluid, with the geometry of the grid of the records: the positivity
+// Limiters of an Euler-family fluid, with the node geometry of the grid: the positivity
 // limiter, and the characteristic slope limiter (limit_fluid), which compares the constant physical
 // states that have the cell averages of the evolved state.
 // The slope limiter reads ghost cell averages at the edges of the global domain this rank holds
@@ -2740,7 +2740,7 @@ vm_fluid_species_limiter_init(
     .wv_eqn = f->equation,
     .cbasis = &app->basis,
     .range = &app->local_ext,
-    .records = f->map_records,
+    .node_geom = f->node_geom,
     .positivity_eps = f->info.positivity_eps,
     .limiter_fac = f->info.limiter_fac,
     .mask = is_gr_fluid ? app->vm_geom->excision_mask : 0,
@@ -3004,21 +3004,21 @@ vm_fluid_species_chart_edge(
   }
 }
 
-// Check the physical and mirror edges this rank holds of a fluid with records of the map: the projection on the
+// Check the physical and mirror edges this rank holds of a fluid with node geometry of the map: the projection on the
 // basis of the factor of the evolved state, the Jacobian of the map times the volume element of the
-// chart or of the spacetime (1/rjac at the nodes of the records), must be positive on them, or no
+// chart or of the spacetime (1/rjac at the nodes of the node geometry), must be positive on them, or no
 // positive state has a positive trace there (that of r^2 of the spherical chart on a cell from
 // r_min is not for r_min below 0.41 cells). Deferred, not fundamental: a state divided by the factor
 // at the nodes before it is taken to the faces has no such limit.
 static void
 vm_fluid_species_check_edges(const struct gkyl_vlasov_app *app, const struct vm_fluid_species *f)
 {
-  const struct gkyl_dg_metric_records *rec = f->map_records;
-  struct gkyl_array *vol_map = gkyl_array_new(GKYL_USER, rec->vol_map->esznc, rec->vol_map->size);
-  gkyl_array_copy(vol_map, rec->vol_map);
-  int cdim = app->cdim, nb = app->basis.num_basis, num_nodes = rec->num_vol_nodes;
+  const struct gkyl_dg_node_geom *ng = f->node_geom;
+  struct gkyl_array *vol_map = gkyl_array_new(GKYL_USER, ng->vol_map->esznc, ng->vol_map->size);
+  gkyl_array_copy(vol_map, ng->vol_map);
+  int cdim = app->cdim, nb = app->basis.num_basis, num_nodes = ng->num_vol_nodes;
   double ords[cdim * num_nodes], weights[num_nodes], phi[nb], jac_c[nb];
-  gkyl_ndim_ordinates_weights(cdim, ords, weights, rec->num_quad);
+  gkyl_ndim_ordinates_weights(cdim, ords, weights, ng->num_quad);
   for (int e = 0; e < 2 * cdim; ++e) {
     int d = e % cdim, is_upper = e / cdim;
     bool holds_edge = is_upper ? app->local.upper[d] == app->global.upper[d] :
@@ -3033,7 +3033,7 @@ vm_fluid_species_check_edges(const struct gkyl_vlasov_app *app, const struct vm_
     gkyl_range_iter_init(&iter, is_upper ? &app->upper_skin[d] : &app->lower_skin[d]);
     while (gkyl_range_iter_next(&iter)) {
       const struct gkyl_dg_map_vol *map =
-        gkyl_array_cfetch(vol_map, rec->map_stride * gkyl_range_idx(&app->local_ext, iter.idx));
+        gkyl_array_cfetch(vol_map, ng->map_stride * gkyl_range_idx(&app->local_ext, iter.idx));
       for (int k = 0; k < nb; ++k) {
         jac_c[k] = 0.0;
       }
@@ -3278,9 +3278,7 @@ vm_fluid_species_init(struct gkyl_vm *vm, struct gkyl_vlasov_app *app, struct vm
   }
   // The chart of the app with the coordinates of its directions and its held coordinates, in flat
   // space.
-  f->chart_ctx = app->vm_geom->chart_ctx;
-  f->chart_ctx.spacetime = 0;
-  f->chart_ctx.frame_rotation = 0.0;
+  f->chart_ctx = app->vm_geom->chart_ctx_flat;
   if (f->is_chart) {
     vm_geom_check_chart_symmetry(app, &f->chart_ctx, 3);
   }
@@ -3332,7 +3330,7 @@ vm_fluid_species_init(struct gkyl_vm *vm, struct gkyl_vlasov_app *app, struct vm
   // Position map: an Euler, isothermal Euler, SR Euler, ultra-relativistic SR Euler, general
   // relativistic, MHD or ten-moment fluid evolves J times its state (the map is separable and J
   // constant in a cell), with the physical state in fluid_no_J. The solvers take the evolved state
-  // with the records of the map. Not available for the advection and canonical Poisson-bracket
+  // with the node geometry of the map. Not available for the advection and canonical Poisson-bracket
   // fluids (their kernels and the canonical-PB Poisson solve have no metric) or with fluid
   // diffusion (its kernels take the computational cell size and need the metric of the second
   // derivative).
@@ -3353,30 +3351,24 @@ vm_fluid_species_init(struct gkyl_vm *vm, struct gkyl_vlasov_app *app, struct vm
     f->physical_out_func = vm_fluid_species_physical_mapped;
   }
 
-  // The records of the geometry of the grid at the p + 1 Gauss-Legendre nodes per direction of the
-  // solve (Euler, isothermal Euler and general relativistic fluids): those of the map mapc2p, or
-  // without it of the position map or the identity. The solver takes the state (J times the
+  // The node geometry of the grid at the p + 1 Gauss-Legendre nodes per direction of the
+  // solve (Euler, isothermal Euler and general relativistic fluids), from the geometry of the app
+  // (the fluids that ask for the same one share it): that of the map mapc2p, or without it of
+  // the position map or the identity. The solver takes the state (J times the
   // physical state) as it is. The geometry of mapc2p has the curl form of J e^i in 3D on p + 2
   // Gauss-Lobatto nodes per direction (at the 2 Gauss-Legendre nodes per direction of p = 1 the
   // geometry of a map moved rigidly is then the moved geometry, as the ghost cells of a wedge edge
   // need), and the output divides the state by the projection of J. In a chart of flat space the
-  // map gives the coordinates of the chart (the identity without mapc2p) and the records hold the
+  // map gives the coordinates of the chart (the identity without mapc2p) and the node geometry holds the
   // metric of the chart at the nodes, with its volume element in the terms of the map. A general
   // relativistic fluid takes the metric of the spacetime of the app at the coordinates the map
   // gives, with the terms of a state that carries sqrt(gamma): the volume element in the terms of
   // the map, the geometry of the volume nodes and the pressure factor.
   f->dg_geom = 0;
-  f->map_records = 0;
+  f->node_geom = 0;
   f->fluid_no_J_host = 0;
   if (f->is_mapped) {
-    f->dg_geom = gkyl_dg_geom_new(&(struct gkyl_dg_geom_inp){
-      .grid = &app->grid,
-      .range = &app->local_ext,
-      .nquad = app->poly_order + 1,
-      .ncurl = app->poly_order + 2,
-      .mapc2p = app->mapc2p,
-      .ctx = app->c2p_ctx,
-    });
+    f->dg_geom = vm_geom_dg_geom_acquire(app, app->poly_order + 1, 0, app->poly_order + 2);
     f->fluid_no_J =
       mkarr(app->use_gpu, f->num_equations * app->basis.num_basis, app->local_ext.volume);
     f->fluid_no_J_host =
@@ -3387,24 +3379,23 @@ vm_fluid_species_init(struct gkyl_vm *vm, struct gkyl_vlasov_app *app, struct vm
                                          vm_fluid_species_physical_mapc2p;
   }
   if (is_euler_family) {
-    f->map_records = gkyl_dg_metric_records_new(&(struct gkyl_dg_metric_records_inp){
-      .grid = &app->grid,
-      .conf_basis = &app->basis,
-      .range = &app->local_ext,
-      .dg_geom = f->dg_geom,
-      .jacob_pos = f->weight_by_pos_jacob ? app->pos_map->jacob_pos_host : 0,
-      .c2p_func = vm_pos_c2p,
-      .c2p_func_ctx = app->pos_map,
-      .metric_func = is_gr_fluid ? app->vm_geom->metric_func :
-                     f->is_chart ? gkyl_chart_eval_metric_point :
-                                   0,
-      .metric_ctx = is_gr_fluid ? app->vm_geom->metric_ctx : &f->chart_ctx,
-      .mask = is_gr_fluid ? app->vm_geom->excision_geom_mask : 0,
-      .with_center = f->info.limit_fluid,
-      .map_with_sqrt_det = f->is_chart,
-      .with_fluid_terms = is_gr_fluid,
-      .use_gpu = app->use_gpu,
-    });
+    f->node_geom = vm_geom_node_geom_acquire(
+      app,
+      &(struct vm_geom_node_geom_inp){
+        .nquad = app->poly_order + 1,
+        .ncurl = app->poly_order + 2,
+        .use_map_geom = f->is_mapped,
+        .with_pos_jacob = true,
+        .metric_func = is_gr_fluid ? app->vm_geom->metric_func :
+                       f->is_chart ? gkyl_chart_eval_metric_point :
+                                     0,
+        .metric_ctx = is_gr_fluid ? app->vm_geom->metric_ctx : &app->vm_geom->chart_ctx_flat,
+        .mask = is_gr_fluid ? app->vm_geom->excision_geom_mask : 0,
+        .with_center = f->info.limit_fluid,
+        .map_with_sqrt_det = f->is_chart,
+        .with_fluid_terms = is_gr_fluid,
+      }
+    );
   }
   // The state of the file is the physical one; in a chart of flat space, the physical one times
   // the volume element of the chart (the state without the Jacobian of the map), as the functions
@@ -4240,8 +4231,8 @@ vm_fluid_species_release(const gkyl_vlasov_app *app, struct vm_fluid_species *f)
     gkyl_array_release(f->fluid_no_J_host);
     gkyl_dg_geom_release(f->dg_geom);
   }
-  if (f->map_records) {
-    gkyl_dg_metric_records_release(f->map_records);
+  if (f->node_geom) {
+    gkyl_dg_node_geom_release(f->node_geom);
   }
   vm_fluid_species_temp_source_release(app, &f->tsrc);
   gkyl_array_release(f->app_accel);

@@ -61,9 +61,9 @@ struct gkyl_dg_calc_gr_fluid_vars {
   // rest_fac times its component 0 (tau + D, or E).
   int energy_comp;
   double rest_fac;
-  // Geometry of the interior nodes in the records and the terms of the map there, an element per
+  // Geometry of the interior nodes in the node geometry and the terms of the map there, an element per
   // cell (acquired).
-  const struct gkyl_array *node_geom;
+  const struct gkyl_array *vol_gr_geom;
   const struct gkyl_array *vol_map;
   // Mask of the live cells (host pointer on the host struct, device pointer on the device copy);
   // a mask of no type, true everywhere, without excised cells.
@@ -311,7 +311,7 @@ gr_fluid_vars_eqn_source_cell(
 }
 
 /**
- * Fill the updater (host object, with the host handles of the arrays of the records, acquired)
+ * Fill the updater (host object, with the host handles of the arrays of the node geometry, acquired)
  * from the input; the kernels are set by gr_fluid_vars_set_kernels where the object lives.
  *
  * @param up Updater to fill.

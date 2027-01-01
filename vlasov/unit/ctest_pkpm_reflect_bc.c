@@ -314,9 +314,9 @@ pkpm_reflect_wall_flux(double angle, int image, bool absorb, double *out)
 
   struct gkyl_range vlocal;
   struct gkyl_vlasov_velocity_map *vel_map = identity_vel_map(&pgrid, &vlocal);
-  // Records of the geometry of the position map, with the nodes of the face flux.
-  struct gkyl_dg_metric_records *face_records =
-    gkyl_dg_metric_records_new(&(struct gkyl_dg_metric_records_inp){
+  // Node geometry of the position map, with the nodes of the face flux.
+  struct gkyl_dg_node_geom *face_node_geom =
+    gkyl_dg_node_geom_new(&(struct gkyl_dg_node_geom_inp){
       .grid = &cgrid,
       .conf_basis = &cbasis,
       .range = &clocal_ext,
@@ -329,13 +329,13 @@ pkpm_reflect_wall_flux(double angle, int image, bool absorb, double *out)
       .phase_grid = &pgrid,
       .conf_basis = &cbasis,
       .phase_basis = &pbasis,
-      .records = face_records,
+      .node_geom = face_node_geom,
       .vel_range = &vlocal,
       .vel_map = vel_map,
       .num_face_nodes = 3,
       .use_gpu = false,
     });
-  gkyl_dg_metric_records_release(face_records);
+  gkyl_dg_node_geom_release(face_node_geom);
   gkyl_vlasov_velocity_map_release(vel_map);
   int nk = gkyl_dg_pkpm_remap_flux_surf_num_surf_basis(up);
   struct gkyl_array *flux = mkarr(5, clocal_ext.volume), *cfl = mkarr(1, clocal_ext.volume);

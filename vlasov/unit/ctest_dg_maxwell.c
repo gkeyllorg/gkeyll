@@ -18,7 +18,7 @@
 #include <gkyl_dg_maxwell.h>
 #include <gkyl_dg_maxwell_divide_map_jac.h>
 #include <gkyl_dg_maxwell_priv.h>
-#include <gkyl_dg_metric_records.h>
+#include <gkyl_dg_node_geom.h>
 #include <gkyl_gr_metric_point.h>
 #include <gkyl_hyper_dg.h>
 #include <gkyl_range.h>
@@ -45,9 +45,11 @@ test_dg_max_ho()
     gkyl_vlasov_position_map_new(&grid, &crange, &crange_ext, &basis, inp_pmap, false);
   struct gkyl_array *conf_flux_surf =
     gkyl_array_new(GKYL_DOUBLE, gkyl_dg_conf_flux_surf_num_comp(&basis, 8), crange_ext.volume);
-  struct gkyl_dg_metric_records *records = gkyl_dg_metric_records_new(
-    &(struct gkyl_dg_metric_records_inp){.grid = &grid, .conf_basis = &basis, .range = &crange_ext}
-  );
+  struct gkyl_dg_node_geom *node_geom = gkyl_dg_node_geom_new(&(struct gkyl_dg_node_geom_inp){
+    .grid = &grid,
+    .conf_basis = &basis,
+    .range = &crange_ext,
+  });
 
   // Input structure for building the dg eqn object
   struct gkyl_dg_maxwell_inp inp_dg_maxwell = {
@@ -55,7 +57,7 @@ test_dg_max_ho()
     .crange = &crange,
     .jacob_pos = pos_map->jacob_pos,
     .conf_flux_surf = conf_flux_surf,
-    .records = records,
+    .node_geom = node_geom,
     .lightSpeed = 1.0,
     .field_id = GKYL_FIELD_E_B,
     .elcErrorSpeedFactor = 0.5,
@@ -81,7 +83,7 @@ test_dg_max_ho()
   TEST_CHECK(m_on_dev->maxwell_data.gamma == 0.25);
 
   gkyl_dg_eqn_release(eqn);
-  gkyl_dg_metric_records_release(records);
+  gkyl_dg_node_geom_release(node_geom);
   gkyl_array_release(conf_flux_surf);
   gkyl_vlasov_position_map_release(pos_map);
 }
@@ -134,9 +136,11 @@ test_dg_maxwell_energy(int cdim, int poly_order, bool use_tensor, double tau)
     gkyl_vlasov_position_map_new(&grid, &crange, &crange_ext, &basis, inp_pmap, false);
 
   double light_speed = 1.5, chi = 0.75, gamma = 1.25;
-  struct gkyl_dg_metric_records *records = gkyl_dg_metric_records_new(
-    &(struct gkyl_dg_metric_records_inp){.grid = &grid, .conf_basis = &basis, .range = &crange_ext}
-  );
+  struct gkyl_dg_node_geom *node_geom = gkyl_dg_node_geom_new(&(struct gkyl_dg_node_geom_inp){
+    .grid = &grid,
+    .conf_basis = &basis,
+    .range = &crange_ext,
+  });
   struct gkyl_array *conf_flux_surf =
     gkyl_array_new(GKYL_DOUBLE, gkyl_dg_conf_flux_surf_num_comp(&basis, 8), crange_ext.volume);
   struct gkyl_dg_maxwell_inp inp_dg_maxwell = {
@@ -144,7 +148,7 @@ test_dg_maxwell_energy(int cdim, int poly_order, bool use_tensor, double tau)
     .crange = &crange,
     .jacob_pos = pos_map->jacob_pos,
     .conf_flux_surf = conf_flux_surf,
-    .records = records,
+    .node_geom = node_geom,
     .lightSpeed = light_speed,
     .field_id = GKYL_FIELD_E_B,
     .elcErrorSpeedFactor = chi,
@@ -285,7 +289,7 @@ test_dg_maxwell_energy(int cdim, int poly_order, bool use_tensor, double tau)
   gkyl_dg_eqn_release(eqn);
   gkyl_dg_conf_flux_surf_release(calc_flux);
   gkyl_array_release(conf_flux_surf);
-  gkyl_dg_metric_records_release(records);
+  gkyl_dg_node_geom_release(node_geom);
   gkyl_vlasov_position_map_release(pos_map);
 }
 
@@ -361,7 +365,7 @@ uniform_field(double t, const double *xn, double *fout, void *ctx)
 
 // The Maxwell solve of a grid mapped by a periodic map (wavy1_map, wavy2_map or wavy3_map), every
 // direction periodic: the geometry of the map with p + 2 nodes per direction (and 4
-// Gauss-Lobatto nodes per direction of the curl form in 3D), its records, the face fluxes and the
+// Gauss-Lobatto nodes per direction of the curl form in 3D), its node geometry, the face fluxes and the
 // equation object, with the speed of light 1.5 and the correction speeds 0.75 and 1.25 (in units
 // of the speed of light).
 struct mapped_solve {
@@ -372,7 +376,7 @@ struct mapped_solve {
   double light_speed, chi, gamma;
   struct gkyl_vlasov_position_map *pos_map;
   struct gkyl_dg_geom *dg_geom;
-  struct gkyl_dg_metric_records *records;
+  struct gkyl_dg_node_geom *node_geom;
   struct gkyl_array *conf_flux_surf, *rate_surf, *cflrate, *em_no_J;
   struct gkyl_dg_conf_flux_surf *calc_flux;
   struct gkyl_dg_eqn *eqn;
@@ -393,7 +397,7 @@ mapped_solve_mkarr(bool use_gpu, int ncomp, long size)
 
 // The solve on the grid of the given extents and cells mapped by mapc2p, with the flux boundary
 // conditions bc of the edges ([dir + edge * cdim]; 0 for ghost cells), on the host or, with
-// use_gpu, on the device (the geometry of the map stays on the host; its records, the position
+// use_gpu, on the device (the geometry of the map stays on the host; its node geometry, the position
 // map, the arrays and the updaters live on the device).
 static void
 mapped_solve_init_grid_on(
@@ -427,7 +431,7 @@ mapped_solve_init_grid_on(
     .mapc2p = mapc2p,
     .ctx = ctx,
   });
-  s->records = gkyl_dg_metric_records_new(&(struct gkyl_dg_metric_records_inp){
+  s->node_geom = gkyl_dg_node_geom_new(&(struct gkyl_dg_node_geom_inp){
     .grid = &s->grid,
     .conf_basis = &s->basis,
     .range = &s->crange_ext,
@@ -446,7 +450,7 @@ mapped_solve_init_grid_on(
     .crange = &s->crange,
     .jacob_pos = s->pos_map->jacob_pos,
     .conf_flux_surf = s->conf_flux_surf,
-    .records = s->records,
+    .node_geom = s->node_geom,
     .lightSpeed = s->light_speed,
     .field_id = GKYL_FIELD_E_B,
     .elcErrorSpeedFactor = s->chi,
@@ -506,7 +510,7 @@ mapped_solve_init(
 static void
 mapped_solve_rhs(struct mapped_solve *s, const struct gkyl_array *em, struct gkyl_array *rhs)
 {
-  gkyl_dg_maxwell_divide_map_jac(&s->basis, &s->crange_ext, s->records, em, s->em_no_J);
+  gkyl_dg_maxwell_divide_map_jac(&s->basis, &s->crange_ext, s->node_geom, em, s->em_no_J);
   gkyl_array_clear(rhs, 0.0);
   gkyl_array_clear(s->cflrate, 0.0);
   gkyl_dg_conf_flux_surf_advance(
@@ -525,7 +529,7 @@ mapped_solve_release(struct mapped_solve *s)
   gkyl_dg_eqn_release(s->eqn);
   gkyl_dg_conf_flux_surf_release(s->calc_flux);
   gkyl_array_release(s->conf_flux_surf);
-  gkyl_dg_metric_records_release(s->records);
+  gkyl_dg_node_geom_release(s->node_geom);
   gkyl_dg_geom_release(s->dg_geom);
   gkyl_vlasov_position_map_release(s->pos_map);
 }
@@ -891,7 +895,7 @@ test_dg_maxwell_mapped_wedge_all(void)
 
 // The mapped solve on the device against the same solve on the host: the right side and the CFL
 // rates of a state with a different value in every coefficient of every cell (the ghost cells hold
-// the periodic image) agree to round-off. The records of the geometry, the prepared faces, the
+// the periodic image) agree to round-off. The node geometry, the prepared faces, the
 // fields without the Jacobian of the map, the face fluxes and the volume and surface terms are
 // those of the device. With with_walls the edges of direction 0 are perfect electrical conductors
 // and, in 2x and 3x, those of direction 1 symmetry planes (flux boundary conditions).
@@ -1024,13 +1028,13 @@ test_dg_max_dev()
   struct gkyl_array *conf_flux_surf = gkyl_array_cu_dev_new(
     GKYL_DOUBLE, gkyl_dg_conf_flux_surf_num_comp(&basis, 8), crange_ext.volume
   );
-  struct gkyl_dg_metric_records_inp records_inp = {
+  struct gkyl_dg_node_geom_inp node_geom_inp = {
     .grid = &grid,
     .conf_basis = &basis,
     .range = &crange_ext,
     .use_gpu = true,
   };
-  struct gkyl_dg_metric_records *records = gkyl_dg_metric_records_new(&records_inp);
+  struct gkyl_dg_node_geom *node_geom = gkyl_dg_node_geom_new(&node_geom_inp);
 
   // Input structure for building the dg eqn object
   struct gkyl_dg_maxwell_inp inp_dg_maxwell = {
@@ -1038,7 +1042,7 @@ test_dg_max_dev()
     .crange = &crange,
     .jacob_pos = pos_map->jacob_pos,
     .conf_flux_surf = conf_flux_surf,
-    .records = records,
+    .node_geom = node_geom,
     .lightSpeed = 1.0,
     .field_id = GKYL_FIELD_E_B,
     .elcErrorSpeedFactor = 0.5,
@@ -1061,7 +1065,7 @@ test_dg_max_dev()
   /* TEST_CHECK( nfail == 0 ); */
 
   gkyl_dg_eqn_release(eqn);
-  gkyl_dg_metric_records_release(records);
+  gkyl_dg_node_geom_release(node_geom);
   gkyl_array_release(conf_flux_surf);
   gkyl_vlasov_position_map_release(pos_map);
 }
@@ -1124,10 +1128,10 @@ test_dg_maxwell_p1_tensor_kernels(void)
 //     fraction towards the mirror image of the boundary cells, nothing else changed, and fully
 //     relaxed a zero-gradient flux of the tangential fields;
 //   * the equation object and the updater on the device pass the same checks;
-//   * on the identity map (the records of a gkyl_dg_geom without mapc2p) the wall fluxes are the
+//   * on the identity map (the node geometry of a gkyl_dg_geom without mapc2p) the wall fluxes are the
 //     interface fluxes with the mirror images of the boundary cells in the ghost cells
 //     (gkyl_bc_basic).
-// With GR fields (the records of a metric at the nodes, c = 1):
+// With GR fields (the node geometry of a metric at the nodes, c = 1):
 //   * the Lax flux in the frame of each face is the Lax flux of the coordinate fluxes and speeds
 //     at the nodes, with the same rate, for random states, metrics and Jacobians (Serendipity and
 //     Tensor, p = 1 and p = 2);
@@ -1250,13 +1254,12 @@ test_dg_maxwell_flux(
     }
   }
 
-  struct gkyl_dg_metric_records *records =
-    gkyl_dg_metric_records_new(&(struct gkyl_dg_metric_records_inp){
-      .grid = &grid,
-      .conf_basis = &basis,
-      .range = &local_ext,
-      .use_gpu = use_gpu,
-    });
+  struct gkyl_dg_node_geom *node_geom = gkyl_dg_node_geom_new(&(struct gkyl_dg_node_geom_inp){
+    .grid = &grid,
+    .conf_basis = &basis,
+    .range = &local_ext,
+    .use_gpu = use_gpu,
+  });
 
   struct gkyl_array *em_run = em, *held_run = held, *jacob_run = jacob, *flux_run = flux;
   struct gkyl_array *rate_surf_run = rate_surf, *cflrate_run = cflrate;
@@ -1277,7 +1280,7 @@ test_dg_maxwell_flux(
   struct gkyl_dg_maxwell_inp inp = {
     .cbasis = &basis,
     .crange = &local,
-    .records = records,
+    .node_geom = node_geom,
     .jacob_pos = jacob_run,
     .rp_type = rp_type,
     .tau = tau,
@@ -1438,7 +1441,7 @@ test_dg_maxwell_flux(
   TEST_CHECK(held_run->ref_count.count == 1);
   TEST_CHECK(jacob_run->ref_count.count == 1);
 
-  gkyl_dg_metric_records_release(records);
+  gkyl_dg_node_geom_release(node_geom);
 #ifdef GKYL_HAVE_CUDA
   if (use_gpu) {
     gkyl_array_release(em_run);
@@ -1493,13 +1496,12 @@ test_dg_maxwell_relax(int cdim, int poly_order, bool use_gpu)
   gkyl_array_copy(held_old, held);
   gkyl_array_clear(jacob, 1.0);
 
-  struct gkyl_dg_metric_records *records =
-    gkyl_dg_metric_records_new(&(struct gkyl_dg_metric_records_inp){
-      .grid = &grid,
-      .conf_basis = &basis,
-      .range = &local_ext,
-      .use_gpu = use_gpu,
-    });
+  struct gkyl_dg_node_geom *node_geom = gkyl_dg_node_geom_new(&(struct gkyl_dg_node_geom_inp){
+    .grid = &grid,
+    .conf_basis = &basis,
+    .range = &local_ext,
+    .use_gpu = use_gpu,
+  });
   struct gkyl_array *rate_surf = gkyl_array_new(GKYL_DOUBLE, cdim, local_ext.volume);
   struct gkyl_array *cflrate = gkyl_array_new(GKYL_DOUBLE, 1, local_ext.volume);
 
@@ -1522,7 +1524,7 @@ test_dg_maxwell_relax(int cdim, int poly_order, bool use_gpu)
   struct gkyl_dg_maxwell_inp inp = {
     .cbasis = &basis,
     .crange = &local,
-    .records = records,
+    .node_geom = node_geom,
     .jacob_pos = jacob_run,
     .rp_type = GKYL_MAXWELL_FRAME_RP_DEFAULT,
     .tau = 0.0,
@@ -1651,7 +1653,7 @@ test_dg_maxwell_relax(int cdim, int poly_order, bool use_gpu)
   maxwell_flux_release(&mf);
   TEST_CHECK(held_run->ref_count.count == 1);
 
-  gkyl_dg_metric_records_release(records);
+  gkyl_dg_node_geom_release(node_geom);
 #ifdef GKYL_HAVE_CUDA
   if (use_gpu) {
     gkyl_array_release(em_run);
@@ -1705,7 +1707,7 @@ test_dg_maxwell_flux_3x(void)
   test_dg_maxwell_flux_all(3, false);
 }
 
-// GR fields: the geometry of a metric at the nodes (the records and, at the theta poles, the node
+// GR fields: the geometry of a metric at the nodes (the node geometry and, at the theta poles, the node
 // arrays), with c = 1.
 #define GR_MAX_NODES MAXWELL_POLE_MAX_SURF_NODES
 #define GR_MAX_COEFF (8 * MAXWELL_FLUX_MAX_CONF_BASIS)
@@ -2083,13 +2085,12 @@ test_dg_maxwell_gr_cfl_face_max(void)
   struct gkyl_basis basis;
   gkyl_cart_modal_serendip(&basis, cdim, poly_order);
 
-  struct gkyl_dg_metric_records *records =
-    gkyl_dg_metric_records_new(&(struct gkyl_dg_metric_records_inp){
-      .grid = &grid,
-      .conf_basis = &basis,
-      .range = &local_ext,
-      .metric_func = gr_cfl_metric,
-    });
+  struct gkyl_dg_node_geom *node_geom = gkyl_dg_node_geom_new(&(struct gkyl_dg_node_geom_inp){
+    .grid = &grid,
+    .conf_basis = &basis,
+    .range = &local_ext,
+    .metric_func = gr_cfl_metric,
+  });
 
   struct gkyl_array *em = gkyl_array_new(GKYL_DOUBLE, 8 * basis.num_basis, local_ext.volume);
   struct gkyl_array *jacob = gkyl_array_new(GKYL_DOUBLE, cdim * num_nodes, local_ext.volume);
@@ -2108,7 +2109,7 @@ test_dg_maxwell_gr_cfl_face_max(void)
     struct gkyl_dg_maxwell_inp inp = {
       .cbasis = &basis,
       .crange = &local,
-      .records = records,
+      .node_geom = node_geom,
       .jacob_pos = jacob,
       .rp_type = rp_types[r],
       .tau = 1.0,
@@ -2151,7 +2152,7 @@ test_dg_maxwell_gr_cfl_face_max(void)
   gkyl_array_release(rate_surf);
   gkyl_array_release(jacob);
   gkyl_array_release(em);
-  gkyl_dg_metric_records_release(records);
+  gkyl_dg_node_geom_release(node_geom);
 }
 
 // A theta-pole face (both edges of the theta direction, the second one) takes the Lax flux of the
@@ -2161,7 +2162,7 @@ test_dg_maxwell_gr_cfl_face_max(void)
 // that owns it: the boundary cell on the lower edge, the ghost cell beyond it on the upper edge)
 // and the position-map Jacobian of the boundary cell on both sides. Every cell has its own
 // geometry and Jacobian, and the ghost cells of the fields hold large values that must not enter.
-// The records of the other faces, not read here, are those of flat space.
+// The node geometry of the other faces, not read here, is that of flat space.
 static void
 test_dg_maxwell_gr_theta_pole(int bidx, int poly_order, bool use_gpu)
 {
@@ -2204,13 +2205,12 @@ test_dg_maxwell_gr_theta_pole(int bidx, int poly_order, bool use_gpu)
       gr_store_geom(arrs, loc, nn, &gg);
     }
   }
-  struct gkyl_dg_metric_records *records =
-    gkyl_dg_metric_records_new(&(struct gkyl_dg_metric_records_inp){
-      .grid = &grid,
-      .conf_basis = &basis,
-      .range = &local_ext,
-      .use_gpu = use_gpu,
-    });
+  struct gkyl_dg_node_geom *node_geom = gkyl_dg_node_geom_new(&(struct gkyl_dg_node_geom_inp){
+    .grid = &grid,
+    .conf_basis = &basis,
+    .range = &local_ext,
+    .use_gpu = use_gpu,
+  });
 
   struct gkyl_array *em = gkyl_array_new(GKYL_DOUBLE, 8 * nb, local_ext.volume);
   struct gkyl_array *jacob = gkyl_array_new(GKYL_DOUBLE, cdim * np, local_ext.volume);
@@ -2269,7 +2269,7 @@ test_dg_maxwell_gr_theta_pole(int bidx, int poly_order, bool use_gpu)
   struct gkyl_dg_maxwell_inp inp = {
     .cbasis = &basis,
     .crange = &local,
-    .records = records,
+    .node_geom = node_geom,
     .jacob_pos = jacob_run,
     .rp_type = GKYL_MAXWELL_FRAME_RP_LAX,
     .tau = 1.0,
@@ -2385,7 +2385,7 @@ test_dg_maxwell_gr_theta_pole(int bidx, int poly_order, bool use_gpu)
   gkyl_array_release(flux);
   gkyl_array_release(jacob);
   gkyl_array_release(em);
-  gkyl_dg_metric_records_release(records);
+  gkyl_dg_node_geom_release(node_geom);
   for (int k = 0; k < 5; ++k) {
     for (int g = 0; g < cdim + 1; ++g) {
       gkyl_array_release(geo[g][k]);
@@ -2401,7 +2401,7 @@ test_dg_maxwell_gr_theta_pole_all(void)
   test_dg_maxwell_gr_theta_pole(1, 2, false);
 }
 
-// On the identity map (the records of a gkyl_dg_geom without mapc2p, p + 2 nodes per direction)
+// On the identity map (the node geometry of a gkyl_dg_geom without mapc2p, p + 2 nodes per direction)
 // the wall fluxes (GKYL_DG_MAXWELL_FLUX_BC_PEC_WALL and _SYM_WALL) of the faces of the edges are
 // the interface fluxes with ghost cells that hold the mirror image of the boundary cells
 // (gkyl_bc_basic, GKYL_BC_MAXWELL_PEC and GKYL_BC_MAXWELL_SYM), with the same rates, to
@@ -2475,13 +2475,12 @@ test_dg_maxwell_wall_vs_ghost(int cdim, int poly_order, bool use_tensor, bool is
     .nquad = poly_order + 2,
     .ncurl = poly_order + 2,
   });
-  struct gkyl_dg_metric_records *records =
-    gkyl_dg_metric_records_new(&(struct gkyl_dg_metric_records_inp){
-      .grid = &grid,
-      .conf_basis = &basis,
-      .range = &local_ext,
-      .dg_geom = dg_geom,
-    });
+  struct gkyl_dg_node_geom *node_geom = gkyl_dg_node_geom_new(&(struct gkyl_dg_node_geom_inp){
+    .grid = &grid,
+    .conf_basis = &basis,
+    .range = &local_ext,
+    .dg_geom = dg_geom,
+  });
 
   enum gkyl_maxwell_frame_rp rps[4] = {
     GKYL_MAXWELL_FRAME_RP_ROE, GKYL_MAXWELL_FRAME_RP_ROE, GKYL_MAXWELL_FRAME_RP_ROE,
@@ -2494,7 +2493,7 @@ test_dg_maxwell_wall_vs_ghost(int cdim, int poly_order, bool use_tensor, bool is
       struct gkyl_dg_maxwell_inp inp = {
         .cbasis = &basis,
         .crange = &local,
-        .records = records,
+        .node_geom = node_geom,
         .jacob_pos = jacob,
         .rp_type = rps[c],
         .tau = taus[c],
@@ -2547,7 +2546,7 @@ test_dg_maxwell_wall_vs_ghost(int cdim, int poly_order, bool use_tensor, bool is
     TEST_MSG("largest rate difference %.3e of %.3e", max_rate_err, max_rate);
   }
 
-  gkyl_dg_metric_records_release(records);
+  gkyl_dg_node_geom_release(node_geom);
   gkyl_dg_geom_release(dg_geom);
   for (int w = 0; w < 2; ++w) {
     gkyl_array_release(flux[w]);
@@ -2648,14 +2647,16 @@ test_dg_maxwell_excision(int cdim, int poly_order, enum gkyl_dg_maxwell_flux_bc 
   });
   gkyl_dg_array_mask_advance(mask, indicator);
 
-  struct gkyl_dg_metric_records *records = gkyl_dg_metric_records_new(
-    &(struct gkyl_dg_metric_records_inp){.grid = &grid, .conf_basis = &basis, .range = &local_ext}
-  );
+  struct gkyl_dg_node_geom *node_geom = gkyl_dg_node_geom_new(&(struct gkyl_dg_node_geom_inp){
+    .grid = &grid,
+    .conf_basis = &basis,
+    .range = &local_ext,
+  });
   // The interfaces take a part of the upwind penalty; the absorbing faces all of it.
   struct gkyl_dg_maxwell_inp inp = {
     .cbasis = &basis,
     .crange = &local,
-    .records = records,
+    .node_geom = node_geom,
     .jacob_pos = jacob,
     .rp_type = GKYL_MAXWELL_FRAME_RP_ROE,
     .tau = 0.3,
@@ -2818,7 +2819,7 @@ test_dg_maxwell_excision(int cdim, int poly_order, enum gkyl_dg_maxwell_flux_bc 
   maxwell_flux_release(&mf);
   maxwell_flux_release(&mf_ext);
   maxwell_flux_release(&mf_excision);
-  gkyl_dg_metric_records_release(records);
+  gkyl_dg_node_geom_release(node_geom);
   gkyl_dg_array_mask_release(mask);
   gkyl_array_release(indicator);
   gkyl_array_release(em);

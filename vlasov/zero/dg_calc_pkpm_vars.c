@@ -436,7 +436,7 @@ gkyl_dg_calc_pkpm_vars_source(
 void
 gkyl_dg_calc_pkpm_vars_release(gkyl_dg_calc_pkpm_vars *up)
 {
-  gkyl_dg_metric_records_release(up->records);
+  gkyl_dg_node_geom_release(up->node_geom);
 
   if (GKYL_IS_CU_ALLOC(up->flags)) {
     gkyl_cu_free(up->num_null_rho_dev);

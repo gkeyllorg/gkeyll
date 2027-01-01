@@ -36,6 +36,8 @@
 #include <gkyl_util.h>
 #include <gkyl_vlasov.h>
 #include <gkyl_vlasov_position_map.h>
+#include <gkyl_dg_geom.h>
+#include <gkyl_dg_node_geom.h>
 #include <gkyl_wave_geom.h>
 
 // The field and species objects and their private APIs.
@@ -82,8 +84,46 @@ struct vlasov_output_meta {
   int num_cdim, num_vdim;
 };
 
+// Largest numbers of node sets of the geometry of the map and of node geometries that the DG
+// solvers of an app ask for (a node geometry for each species, the field and the field direction
+// of the PKPM species at most).
+#define VM_GEOM_MAX_DG_GEOM 8
+#define VM_GEOM_MAX_NODE_GEOM (GKYL_MAX_SPECIES + 2)
+
+// What a DG solver asks of the geometry of the app (vm_geom_node_geom_acquire): its nodes, the
+// source of the map, and the options of gkyl_dg_node_geom_inp that depend on the solver.
+struct vm_geom_node_geom_inp {
+  int nquad; // Gauss-Legendre nodes per direction in the volume.
+  int nquad_surf; // Gauss-Legendre nodes per direction of a face (0: nquad).
+  // Gauss-Lobatto nodes per direction of the curl form of J e^i of the geometry of the map.
+  int ncurl;
+  // Whether the geometry is that of the map of the app (gkyl_dg_geom: the mapping mapc2p, or the
+  // identity without one); otherwise it is that of the position map.
+  bool use_map_geom;
+  // Without the geometry of the map: whether the terms of the map carry the Jacobian of the
+  // position map (otherwise the kernels of the solver take it themselves).
+  bool with_pos_jacob;
+  // The members of the same name of gkyl_dg_node_geom_inp.
+  evalf_t metric_func;
+  void *metric_ctx;
+  struct gkyl_dg_array_mask *mask;
+  bool with_center;
+  bool map_with_sqrt_det;
+  bool with_fluid_terms;
+};
+
 // geometry data
 struct vm_geom {
+  // Geometry of the grid for the DG solvers of the app, built when a solver first asks for it and
+  // shared by the solvers that ask for the same one (each holds a reference): the geometry of the
+  // map of the app at a set of nodes (vm_geom_dg_geom_acquire), and the node geometry the kernels
+  // read, with the input each was made from (vm_geom_node_geom_acquire).
+  int num_dg_geom;
+  struct gkyl_dg_geom *dg_geom[VM_GEOM_MAX_DG_GEOM];
+  int dg_geom_nodes[VM_GEOM_MAX_DG_GEOM][3]; // [nquad, nquad_surf, ncurl] of each.
+  int num_node_geom;
+  struct gkyl_dg_node_geom *node_geom[VM_GEOM_MAX_NODE_GEOM];
+  struct vm_geom_node_geom_inp node_geom_inp[VM_GEOM_MAX_NODE_GEOM];
   const struct gkyl_gr_spacetime *spacetime; // Spacetime of the app (0 for none).
   // With spacetime.use_excision (0 without): the mask of the live cells over the extended
   // range, and the same as a host array, 1 in a live cell and 0 in an excised one. A cell of the
@@ -124,7 +164,7 @@ struct vm_geom {
   struct gkyl_surf_and_vol_node_arrays *vierb_con; // Contravariant vierbein components
 
   // Metric of the GR geometry at a physical position, in the values of struct
-  // gkyl_gr_metric_point, and its context (the metric_func of gkyl_dg_metric_records): that of the
+  // gkyl_gr_metric_point, and its context (the metric_func of gkyl_dg_node_geom): that of the
   // spacetime of the app in its chart (flat space without a spacetime), with a spacetime or GR
   // fields; 0 otherwise.
   evalf_t metric_func;
@@ -132,6 +172,9 @@ struct vm_geom {
   struct gkyl_gr_spacetime_eval_ctx spacetime_ctx; // Context of the metric of the spacetime.
   // Chart and spacetime of the app: context of the metric of the spacetime in the chart.
   struct gkyl_chart_metric_ctx chart_ctx;
+  // The chart of the app in flat space, without a rotation of the frame: context of the metric of
+  // a Newtonian fluid in the chart.
+  struct gkyl_chart_metric_ctx chart_ctx_flat;
 
   // Geometry copy for initialization (for GPU only)
   struct gkyl_surf_and_vol_node_arrays *lapse_init; // lapse scalar (ADM \alpha)
@@ -1067,6 +1110,35 @@ double vm_geom_wall_mixing(
 double vm_geom_triad_wall_mixing(
   const struct gkyl_vlasov_app *app, const struct gkyl_vlasov_chart_geom_ctx *geom_ctx, int dir,
   int edge
+);
+
+/**
+ * Geometry of the map of the app (the mapping mapc2p, or the identity without one) at a set of
+ * nodes, over the extended range (a host object). Built at the first call for a set of nodes; the
+ * calls for the same set share it.
+ *
+ * @param app Vlasov app object
+ * @param nquad Gauss-Legendre nodes per direction in the volume
+ * @param nquad_surf Gauss-Legendre nodes per direction of a face (0: nquad)
+ * @param ncurl Gauss-Lobatto nodes per direction of the curl form of J e^i in 3D
+ * @return Acquired pointer to the geometry (release it with gkyl_dg_geom_release)
+ */
+struct gkyl_dg_geom *vm_geom_dg_geom_acquire(
+  struct gkyl_vlasov_app *app, int nquad, int nquad_surf, int ncurl
+);
+
+/**
+ * Node geometry of the grid of the app over the extended range, at the nodes and with the options
+ * a solver asks for: that of the geometry of the map of the app (vm_geom_dg_geom_acquire) or of
+ * the position map, on the device of the app. Built at the first call with an input; the calls
+ * with the same input share it.
+ *
+ * @param app Vlasov app object
+ * @param inp Nodes, source of the map and options
+ * @return Acquired pointer to the node geometry (release it with gkyl_dg_node_geom_release)
+ */
+struct gkyl_dg_node_geom *vm_geom_node_geom_acquire(
+  struct gkyl_vlasov_app *app, const struct vm_geom_node_geom_inp *inp
 );
 
 /**

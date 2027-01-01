@@ -1,4 +1,4 @@
-// Tests of the ideal MHD DG equation objects (Newtonian and special relativistic) on the records of
+// Tests of the ideal MHD DG equation objects (Newtonian and special relativistic) on the node geometry of
 // the geometry of the grid: constructor; surface term against direct numerical fluxes of the frame
 // solvers and the CFL rates of the faces, with terms of the map that differ on the two sides of
 // each face and an area element other than 1; the fluxes of the faces of copy and reflecting edges
@@ -17,7 +17,7 @@
 #include <gkyl_basis.h>
 #include <gkyl_dg_calc_mhd_vars.h>
 #include <gkyl_dg_conf_flux_surf.h>
-#include <gkyl_dg_metric_records.h>
+#include <gkyl_dg_node_geom.h>
 #include <gkyl_dg_mhd.h>
 #include <gkyl_dg_mhd_priv.h>
 #include <gkyl_dg_sr_mhd.h>
@@ -41,13 +41,13 @@ rnd(uint64_t *s)
   return (*s >> 11) * 0x1.0p-53;
 }
 
-// An MHD equation object on a grid with the records of the identity map.
+// An MHD equation object on a grid with the node geometry of the identity map.
 struct mhd_eqn_test {
   bool is_sr;
   struct gkyl_basis basis;
   struct gkyl_rect_grid grid;
   struct gkyl_range local, local_ext;
-  struct gkyl_dg_metric_records *records; // records of the identity map
+  struct gkyl_dg_node_geom *node_geom; // node geometry of the identity map
   struct gkyl_wv_eqn *wv;
   struct gkyl_array *conf_flux_surf; // numerical fluxes on the lower faces of each cell
   struct gkyl_dg_eqn *eqn;
@@ -66,7 +66,7 @@ mhd_eqn_test_new_mu0(bool is_sr, int cdim, const int *cells, int rp, double glm_
   gkyl_rect_grid_init(&et.grid, cdim, lower, upper, cells);
   int ghost[3] = {1, 1, 1};
   gkyl_create_grid_ranges(&et.grid, ghost, &et.local_ext, &et.local);
-  et.records = gkyl_dg_metric_records_new(&(struct gkyl_dg_metric_records_inp){
+  et.node_geom = gkyl_dg_node_geom_new(&(struct gkyl_dg_node_geom_inp){
     .grid = &et.grid,
     .conf_basis = &et.basis,
     .range = &et.local_ext,
@@ -97,7 +97,7 @@ mhd_eqn_test_new_mu0(bool is_sr, int cdim, const int *cells, int rp, double glm_
       .cbasis = &et.basis,
       .conf_range = &et.local_ext,
       .wv_eqn = et.wv,
-      .records = et.records,
+      .node_geom = et.node_geom,
       .prim = et.prim,
       .conf_flux_surf = et.conf_flux_surf,
     });
@@ -106,14 +106,14 @@ mhd_eqn_test_new_mu0(bool is_sr, int cdim, const int *cells, int rp, double glm_
       .cbasis = &et.basis,
       .conf_range = &et.local_ext,
       .wv_eqn = et.wv,
-      .records = et.records,
+      .node_geom = et.node_geom,
       .conf_flux_surf = et.conf_flux_surf,
     });
   }
   et.calc = gkyl_dg_calc_mhd_vars_inew(&(struct gkyl_dg_calc_mhd_vars_inp){
     .wv_eqn = et.wv,
     .cbasis = &et.basis,
-    .records = et.records,
+    .node_geom = et.node_geom,
   });
   return et;
 }
@@ -132,7 +132,7 @@ mhd_eqn_test_release(struct mhd_eqn_test *et)
   gkyl_array_release(et->conf_flux_surf);
   gkyl_array_release(et->prim);
   gkyl_wv_eqn_release(et->wv);
-  gkyl_dg_metric_records_release(et->records);
+  gkyl_dg_node_geom_release(et->node_geom);
 }
 
 // Random admissible state: density, pressure, velocity (u the four-velocity in SR), field and psi.
@@ -376,7 +376,7 @@ test_ctor(bool is_sr, int cdim)
     gkyl_dg_sr_mhd_set_glm_ch(et.eqn, 0.75);
     TEST_CHECK(sr_mhd->par.ch == 0.75);
     TEST_CHECK(sr_mhd->conf_flux_surf == et.conf_flux_surf && sr_mhd->prim == et.prim);
-    TEST_CHECK(sr_mhd->records == et.records);
+    TEST_CHECK(sr_mhd->node_geom == et.node_geom);
   } else {
     struct dg_mhd *mhd = container_of(et.eqn, struct dg_mhd, eqn);
     TEST_CHECK(mhd->vol == dg_mhd_vol_kernels[cdim - 1]);
@@ -397,7 +397,7 @@ test_ctor(bool is_sr, int cdim)
     gkyl_dg_mhd_set_glm_ch(et.eqn, 0.75);
     TEST_CHECK(mhd->par.ch == 0.75);
     TEST_CHECK(mhd->conf_flux_surf == et.conf_flux_surf);
-    TEST_CHECK(mhd->records == et.records);
+    TEST_CHECK(mhd->node_geom == et.node_geom);
   }
   mhd_eqn_test_release(&et);
 }
@@ -437,11 +437,11 @@ test_surf(bool is_sr, int cdim, int rp, double glm_ch)
       // The fluxes of the two faces of the cell, stored on its lower face and on that of its
       // upper neighbor as the face-flux updater does, then the surface term that reads them.
       long loc_c = gkyl_range_idx(&et.local_ext, idxc), loc_r = gkyl_range_idx(&et.local_ext, idxr);
-      const struct gkyl_dg_metric_records *rec = et.records;
+      const struct gkyl_dg_node_geom *ng = et.node_geom;
       const struct gkyl_gr_face_frame *fr_c =
-        gkyl_dg_metric_records_face_frames(rec->face, rec->stride, nsurf, dir, loc_c);
+        gkyl_dg_node_geom_face_frames(ng->face, ng->stride, nsurf, dir, loc_c);
       const struct gkyl_gr_face_frame *fr_r =
-        gkyl_dg_metric_records_face_frames(rec->face, rec->stride, nsurf, dir, loc_r);
+        gkyl_dg_node_geom_face_frames(ng->face, ng->stride, nsurf, dir, loc_r);
       struct gkyl_gr_face_frame g_lo[4], g_up[4];
       struct gkyl_dg_map_face map_lo[4], map_up[4];
       for (int n = 0; n < nsurf; ++n) {
@@ -534,14 +534,14 @@ test_edge(bool is_sr, int cdim, int rp, double glm_ch)
     gkyl_cart_modal_serendip(&sbasis, cdim - 1, 1);
   }
   const double lenr = 1.3, rjac = 0.8, rjac_ext = 1.25, ang = 0.3;
-  const struct gkyl_dg_metric_records *rec = et.records;
+  const struct gkyl_dg_node_geom *ng = et.node_geom;
   long loc = gkyl_range_idx(&et.local_ext, (const int[]){1, 1, 1});
   uint64_t st = 7;
   double worst = 0.0, worst_rate = 0.0;
   for (int trial = 0; trial < 20; ++trial) {
     for (int dir = 0; dir < cdim; ++dir) {
       const struct gkyl_gr_face_frame *fr0 =
-        gkyl_dg_metric_records_face_frames(rec->face, rec->stride, nsurf, dir, loc);
+        gkyl_dg_node_geom_face_frames(ng->face, ng->stride, nsurf, dir, loc);
       for (int e = 0; e < 2; ++e) {
         int edge = 2 * e - 1;
         for (int is_wall = 0; is_wall < 2; ++is_wall) {
@@ -722,8 +722,8 @@ test_updater(bool is_sr, int cdim, int rp, double glm_ch, bool has_wall)
   int cells[3] = {6, 5, 4};
   struct mhd_eqn_test et = mhd_eqn_test_new(is_sr, cdim, cells, rp, glm_ch);
   int nb = et.basis.num_basis;
-  struct gkyl_dg_mhd_auxfields aux = {.records = et.records};
-  struct gkyl_dg_sr_mhd_auxfields sr_aux = {.records = et.records, .prim = et.prim};
+  struct gkyl_dg_mhd_auxfields aux = {.node_geom = et.node_geom};
+  struct gkyl_dg_sr_mhd_auxfields sr_aux = {.node_geom = et.node_geom, .prim = et.prim};
   struct gkyl_dg_updater_fluid_inp up_inp = {
     .grid = &et.grid,
     .cbasis = &et.basis,
@@ -953,7 +953,7 @@ test_mu0(int cdim, int rp, double glm_ch)
   struct gkyl_dg_mhd_auxfields aux[2];
   for (int k = 0; k < 2; ++k) {
     ets[k] = mhd_eqn_test_new_mu0(false, cdim, cells, rp, glm_ch, k == 0 ? 1.0 : 4.0);
-    aux[k] = (struct gkyl_dg_mhd_auxfields){.records = ets[k].records};
+    aux[k] = (struct gkyl_dg_mhd_auxfields){.node_geom = ets[k].node_geom};
     ups[k] = gkyl_dg_updater_fluid_inew(&(struct gkyl_dg_updater_fluid_inp){
       .grid = &ets[k].grid,
       .cbasis = &ets[k].basis,

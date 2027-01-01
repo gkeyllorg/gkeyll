@@ -46,7 +46,7 @@ gkyl_dg_gr_mhd_cu_dev_inew(const struct gkyl_dg_gr_mhd_inp *inp)
   gr_mhd_dev.par.eos = container_of(inp->wv_eqn, struct wv_gr_mhd, sr.eqn)->sr.eos_dev;
   gr_mhd_dev.face_frame = gr_mhd->face_frame->on_dev;
   gr_mhd_dev.face_map = gr_mhd->face_map->on_dev;
-  gr_mhd_dev.node_geom = gr_mhd->node_geom->on_dev;
+  gr_mhd_dev.vol_gr_geom = gr_mhd->vol_gr_geom->on_dev;
   gr_mhd_dev.vol_map = gr_mhd->vol_map->on_dev;
   gr_mhd_dev.press_fac = gr_mhd->press_fac->on_dev;
   gr_mhd_dev.prim = gr_mhd->prim->on_dev;

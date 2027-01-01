@@ -315,17 +315,17 @@ gkyl_dg_calc_fluid_vars_cu_dev_inew(const struct gkyl_dg_calc_fluid_vars_inp *in
   up->num_equations = inp->wv_eqn->num_equations;
   assert(up->num_nodes == nc);
 
-  // Grid mapped by mapc2p: the records have the nodes of the updater, in every cell (device
+  // Grid mapped by mapc2p: the node geometry has the nodes of the updater, in every cell (device
   // pointers of their terms of the map in the device struct).
-  const struct gkyl_dg_metric_records *records_ho = 0;
-  up->records = 0;
+  const struct gkyl_dg_node_geom *node_geom_ho = 0;
+  up->node_geom = 0;
   up->vol_map = 0;
   up->metric_vol = 0;
-  if (inp->records) {
-    assert(inp->records->is_mapped && inp->records->num_vol_nodes == up->num_nodes);
-    records_ho = gkyl_dg_metric_records_acquire(inp->records);
-    up->vol_map = records_ho->vol_map->on_dev;
-    up->metric_vol = records_ho->vol->on_dev;
+  if (inp->node_geom) {
+    assert(inp->node_geom->is_mapped && inp->node_geom->num_vol_nodes == up->num_nodes);
+    node_geom_ho = gkyl_dg_node_geom_acquire(inp->node_geom);
+    up->vol_map = node_geom_ho->vol_map->on_dev;
+    up->metric_vol = node_geom_ho->vol->on_dev;
   }
 
   up->flags = 0;
@@ -340,9 +340,9 @@ gkyl_dg_calc_fluid_vars_cu_dev_inew(const struct gkyl_dg_calc_fluid_vars_inp *in
   // set parent on_dev pointer
   up->on_dev = up_cu;
 
-  up->records = records_ho;
-  up->vol_map = records_ho ? records_ho->vol_map : 0;
-  up->metric_vol = records_ho ? records_ho->vol : 0;
+  up->node_geom = node_geom_ho;
+  up->vol_map = node_geom_ho ? node_geom_ho->vol_map : 0;
+  up->metric_vol = node_geom_ho ? node_geom_ho->vol : 0;
 
   return up;
 }

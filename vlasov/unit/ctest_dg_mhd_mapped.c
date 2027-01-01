@@ -1,5 +1,5 @@
 // Tests of the DG equation objects of the ideal MHD equations, Newtonian (gkyl_dg_mhd) and special
-// relativistic (gkyl_dg_sr_mhd), on grids with a map: the records of the geometry at the nodes (that
+// relativistic (gkyl_dg_sr_mhd), on grids with a map: the geometry at the nodes (that
 // of mapc2p in a gkyl_dg_geom with 2 nodes per direction, or that of a position map), the face
 // fluxes through gkyl_dg_conf_flux_surf and the volume and surface terms through gkyl_hyper_dg, at
 // p = 1 in 1x, 2x and 3x, with every Riemann solver. The evolved state is
@@ -35,7 +35,7 @@
 #include <gkyl_dg_conf_flux_surf.h>
 #include <gkyl_dg_geom.h>
 #include <gkyl_dg_gr_mhd.h>
-#include <gkyl_dg_metric_records.h>
+#include <gkyl_dg_node_geom.h>
 #include <gkyl_dg_mhd.h>
 #include <gkyl_dg_sr_mhd.h>
 #include <gkyl_gr_minkowski.h>
@@ -145,7 +145,7 @@ enum mhd_system {
   SYS_GR_MHD // general relativistic in Minkowski space (gkyl_dg_gr_mhd)
 };
 
-// The solve of a p = 1 grid of the unit cube with an MHD object: mapped by mapc2p (the records of
+// The solve of a p = 1 grid of the unit cube with an MHD object: mapped by mapc2p (the node geometry of
 // the geometry of the map with 2 nodes per direction) or by a position map, with the primitive
 // variables of the relativistic objects, the face fluxes, the equation object and the solver of
 // the volume and surface terms.
@@ -159,7 +159,7 @@ struct mhd_solve {
   struct gkyl_gr_spacetime *spacetime;
   struct gkyl_gr_spacetime_eval_ctx eval_ctx;
   struct gkyl_dg_geom *dg_geom;
-  struct gkyl_dg_metric_records *records;
+  struct gkyl_dg_node_geom *node_geom;
   struct gkyl_wv_eqn *wv;
   struct gkyl_array *prim, *conf_flux_surf, *rate_surf, *cflrate;
   struct gkyl_dg_calc_mhd_vars *calc_mhd;
@@ -209,7 +209,7 @@ mhd_solve_init(
       .ctx = map_ctx,
     });
   }
-  s->records = gkyl_dg_metric_records_new(&(struct gkyl_dg_metric_records_inp){
+  s->node_geom = gkyl_dg_node_geom_new(&(struct gkyl_dg_node_geom_inp){
     .grid = &s->grid,
     .conf_basis = &s->basis,
     .range = &s->local_ext,
@@ -247,7 +247,7 @@ mhd_solve_init(
       .cbasis = &s->basis,
       .conf_range = &s->local_ext,
       .wv_eqn = s->wv,
-      .records = s->records,
+      .node_geom = s->node_geom,
       .prim = s->prim,
       .conf_flux_surf = s->conf_flux_surf,
     };
@@ -258,7 +258,7 @@ mhd_solve_init(
     s->calc_gr = gkyl_dg_calc_gr_fluid_vars_inew(&(struct gkyl_dg_calc_gr_fluid_vars_inp){
       .wv_eqn = s->wv,
       .cbasis = &s->basis,
-      .records = s->records,
+      .node_geom = s->node_geom,
     });
   } else if (sys == SYS_SR_MHD) {
     s->wv = gkyl_wv_sr_mhd_inew(&(struct gkyl_wv_sr_mhd_inp){
@@ -272,7 +272,7 @@ mhd_solve_init(
       .cbasis = &s->basis,
       .conf_range = &s->local_ext,
       .wv_eqn = s->wv,
-      .records = s->records,
+      .node_geom = s->node_geom,
       .prim = s->prim,
       .conf_flux_surf = s->conf_flux_surf,
     };
@@ -283,7 +283,7 @@ mhd_solve_init(
     s->calc_mhd = gkyl_dg_calc_mhd_vars_inew(&(struct gkyl_dg_calc_mhd_vars_inp){
       .wv_eqn = s->wv,
       .cbasis = &s->basis,
-      .records = s->records,
+      .node_geom = s->node_geom,
     });
   } else {
     s->wv = gkyl_wv_mhd_inew(&(struct gkyl_wv_mhd_inp){
@@ -297,7 +297,7 @@ mhd_solve_init(
       .cbasis = &s->basis,
       .conf_range = &s->local_ext,
       .wv_eqn = s->wv,
-      .records = s->records,
+      .node_geom = s->node_geom,
       .conf_flux_surf = s->conf_flux_surf,
     };
     for (int e = 0; e < 2 * GKYL_MAX_CDIM; ++e) {
@@ -348,7 +348,7 @@ mhd_solve_release(struct mhd_solve *s)
   gkyl_array_release(s->rate_surf);
   gkyl_array_release(s->cflrate);
   gkyl_wv_eqn_release(s->wv);
-  gkyl_dg_metric_records_release(s->records);
+  gkyl_dg_node_geom_release(s->node_geom);
   if (s->dg_geom) {
     gkyl_dg_geom_release(s->dg_geom);
   }
@@ -382,7 +382,7 @@ cons_state(
 }
 
 // A state with a different value in every coefficient of every cell of the local range: the cell
-// average J of the first volume node of the records times that of random primitive variables
+// average J of the first volume node of the node geometry times that of random primitive variables
 // (density in [0.5, 1.5], pressure in [0.2, 1.2], |v|^2 below 0.6, field components in
 // [-0.75, 0.75], psi in [-0.1, 0.1]), plus slopes of relative size amp (of the internal energy for
 // the energy).
@@ -399,7 +399,7 @@ random_fill(
   while (gkyl_range_iter_next(&iter)) {
     long loc = gkyl_range_idx(&s->local_ext, iter.idx);
     const struct gkyl_dg_map_vol *map =
-      gkyl_array_cfetch(s->records->vol_map, s->records->map_stride * loc);
+      gkyl_array_cfetch(s->node_geom->vol_map, s->node_geom->map_stride * loc);
     double jac = 1.0 / map[0].rjac;
     double vel[3], B[3], vel_sq = 0.0, q0[9];
     for (int i = 0; i < 3; ++i) {

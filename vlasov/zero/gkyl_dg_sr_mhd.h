@@ -4,30 +4,30 @@
 #include <gkyl_basis.h>
 #include <gkyl_dg_eqn.h>
 #include <gkyl_dg_euler.h>
-#include <gkyl_dg_metric_records.h>
+#include <gkyl_dg_node_geom.h>
 #include <gkyl_range.h>
 #include <gkyl_wv_eqn.h>
 
 // Auxiliary arrays of the SR MHD equations as passed through the fluid updater (aux_inp of
 // gkyl_dg_updater_fluid_inp).
 struct gkyl_dg_sr_mhd_auxfields {
-  const struct gkyl_dg_metric_records *records; // Records of the geometry (see gkyl_dg_sr_mhd_inp).
+  const struct gkyl_dg_node_geom *node_geom; // Node geometry (see gkyl_dg_sr_mhd_inp).
   const struct gkyl_array *prim; // Node primitive variables (see gkyl_dg_sr_mhd_inp).
 };
 
 // Input packaged as a struct
 struct gkyl_dg_sr_mhd_inp {
   const struct gkyl_basis *cbasis; // Configuration-space basis functions (polynomial order 1).
-  // Configuration-space range for indexing the arrays and the records.
+  // Configuration-space range for indexing the arrays and the node geometry.
   const struct gkyl_range *conf_range;
   // SR MHD wave equation object (gkyl_wv_sr_mhd), with the GLM correction or no divergence scheme
   // (the eight-wave scheme is finite-volume only).
   const struct gkyl_wv_eqn *wv_eqn;
-  // Records of the geometry of the grid (gkyl_dg_metric_records with 2 nodes per direction on the
+  // Node geometry of the grid (gkyl_dg_node_geom with 2 nodes per direction on the
   // range of the arrays, without the source of a chart; REQUIRED): the terms of the map at the
   // volume nodes, the frames and the terms of the map at the surface nodes of the faces. The map is
   // that of mapc2p, a position map or the identity.
-  const struct gkyl_dg_metric_records *records;
+  const struct gkyl_dg_node_geom *node_geom;
   // Primitive variables at the 2^cdim interior Gauss-Legendre nodes of each cell, in the node order
   // of gkyl_dg_conf_nodal and in blocks [v_x, v_y, v_z, p, 1/W^2], as computed by
   // gkyl_dg_calc_mhd_vars_advance from the physical state, the state times the reciprocal of the
@@ -47,7 +47,7 @@ struct gkyl_dg_sr_mhd_inp {
  * Create a new special relativistic ideal MHD equation object, J [D, S_i, tau, B_i, psi]
  * (gkyl_wv_sr_mhd.h), at polynomial order 1, with J the Jacobian of the map of the grid and the
  * Cartesian components of the momentum and of the field. The volume term is the Gauss-Legendre
- * quadrature of the flux at the volume nodes of the records, with the primitive variables recovered
+ * quadrature of the flux at the volume nodes of the node geometry, with the primitive variables recovered
  * there; the surface term reads the numerical fluxes stored on the faces, which
  * gkyl_dg_conf_flux_surf fills with the face-flux terms of the object, so it has no boundary
  * surface term.
@@ -73,7 +73,7 @@ struct gkyl_dg_eqn *gkyl_dg_sr_mhd_inew(const struct gkyl_dg_sr_mhd_inp *inp);
 
 /**
  * Create a new SR MHD equation object that lives on NV-GPU: the arrays of the input and of the
- * records are on the device.
+ * node geometry is on the device.
  *
  * @param inp Input parameters defined in gkyl_dg_sr_mhd_inp struct.
  * @return Pointer to the SR MHD equation object.

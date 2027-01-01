@@ -2,7 +2,7 @@
 
 #include <gkyl_array.h>
 #include <gkyl_basis.h>
-#include <gkyl_dg_metric_records.h>
+#include <gkyl_dg_node_geom.h>
 #include <gkyl_range.h>
 #include <gkyl_wv_eqn.h>
 
@@ -14,9 +14,9 @@ struct gkyl_dg_calc_mhd_vars_inp {
   // Newtonian (gkyl_wv_mhd) or special relativistic (gkyl_wv_sr_mhd) MHD wave equation object.
   const struct gkyl_wv_eqn *wv_eqn;
   const struct gkyl_basis *cbasis; // Configuration-space basis functions (polynomial order 1).
-  // Records of the geometry of the grid (those of the equation object): the terms of the map at
+  // Node geometry of the grid (that of the equation object): the terms of the map at
   // the 2^cdim interior Gauss-Legendre nodes of each cell (vol_map).
-  const struct gkyl_dg_metric_records *records;
+  const struct gkyl_dg_node_geom *node_geom;
   bool use_gpu; // bool to determine if on GPU.
 };
 
@@ -26,7 +26,7 @@ struct gkyl_dg_calc_mhd_vars_inp {
  * [D, S_i, tau, B_i, psi], from the values of the state at the 2^cdim interior Gauss-Legendre
  * nodes of each cell (one primitive recovery per node in SR). The evolved state is J times the
  * physical state, J the Jacobian of the map of the grid: the physical state of a node is the node
- * value of the evolved state times the rjac of the records there.
+ * value of the evolved state times the rjac of the node geometry there.
  *
  * @param inp Input parameters defined in gkyl_dg_calc_mhd_vars_inp struct.
  * @return New updater pointer.

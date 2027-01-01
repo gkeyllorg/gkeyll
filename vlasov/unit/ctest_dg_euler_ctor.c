@@ -8,7 +8,7 @@
 #include <gkyl_dg_conf_flux_surf.h>
 #include <gkyl_dg_euler.h>
 #include <gkyl_dg_euler_priv.h>
-#include <gkyl_dg_metric_records.h>
+#include <gkyl_dg_node_geom.h>
 #include <gkyl_wv_euler.h>
 #include <gkyl_wv_iso_euler.h>
 
@@ -22,9 +22,9 @@ mk_grid(
   gkyl_range_init_from_shape(range, ndim, cells);
 }
 
-// An Euler equation object on the grid, with the records of its geometry (the identity map).
+// An Euler equation object on the grid, with the node geometry of its map (the identity map).
 struct euler_eqn_test {
-  struct gkyl_dg_metric_records *records;
+  struct gkyl_dg_node_geom *node_geom;
   struct gkyl_array *conf_flux_surf; // numerical fluxes on the lower faces of each cell
   struct gkyl_dg_eqn *eqn;
 };
@@ -37,7 +37,7 @@ mk_eqn(
 )
 {
   struct euler_eqn_test et;
-  et.records = gkyl_dg_metric_records_new(&(struct gkyl_dg_metric_records_inp){
+  et.node_geom = gkyl_dg_node_geom_new(&(struct gkyl_dg_node_geom_inp){
     .grid = grid,
     .conf_basis = cbasis,
     .range = crange,
@@ -49,7 +49,7 @@ mk_eqn(
     .cbasis = cbasis,
     .conf_range = crange,
     .wv_eqn = wv,
-    .records = et.records,
+    .node_geom = et.node_geom,
     .conf_flux_surf = et.conf_flux_surf,
     .use_gpu = false,
   };
@@ -65,7 +65,7 @@ release_eqn(struct euler_eqn_test *et)
 {
   gkyl_dg_eqn_release(et->eqn);
   gkyl_array_release(et->conf_flux_surf);
-  gkyl_dg_metric_records_release(et->records);
+  gkyl_dg_node_geom_release(et->node_geom);
 }
 
 void
@@ -100,10 +100,10 @@ test_euler_1x_p1()
   TEST_CHECK(euler->surf[0] != 0);
 
   // the arrays of the input and the kernels of the volume and surface terms
-  TEST_CHECK(euler->face_frame == et.records->face);
-  TEST_CHECK(euler->face_map == et.records->face_map);
-  TEST_CHECK(euler->metric_vol == et.records->vol);
-  TEST_CHECK(euler->vol_map == et.records->vol_map);
+  TEST_CHECK(euler->face_frame == et.node_geom->face);
+  TEST_CHECK(euler->face_map == et.node_geom->face_map);
+  TEST_CHECK(euler->metric_vol == et.node_geom->vol);
+  TEST_CHECK(euler->vol_map == et.node_geom->vol_map);
   TEST_CHECK(euler->chart_src == 0);
   TEST_CHECK(euler->conf_flux_surf == et.conf_flux_surf);
   TEST_CHECK(euler->num_surf == 1);

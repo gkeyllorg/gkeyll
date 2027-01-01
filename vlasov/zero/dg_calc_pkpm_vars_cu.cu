@@ -849,11 +849,11 @@ gkyl_dg_calc_pkpm_vars_cu_dev_inew(const struct gkyl_dg_calc_pkpm_vars_inp *inp)
   enum gkyl_basis_type b_type = inp->conf_basis->b_type;
   up->cdim = cdim;
   up->poly_order = poly_order;
-  // The device copy takes the device array of the terms of the map and no records.
+  // The device copy takes the device array of the terms of the map and no node geometry.
   dg_calc_pkpm_vars_set_geom(up, inp);
-  const struct gkyl_dg_metric_records *records = up->records;
-  up->records = 0;
-  up->vol_map = inp->records->vol_map->on_dev;
+  const struct gkyl_dg_node_geom *node_geom = up->node_geom;
+  up->node_geom = 0;
+  up->vol_map = inp->node_geom->vol_map->on_dev;
 
   up->num_null_rho_dev = (int *)gkyl_cu_malloc(sizeof(int));
   up->closure_cond_min = 1.0;
@@ -877,8 +877,8 @@ gkyl_dg_calc_pkpm_vars_cu_dev_inew(const struct gkyl_dg_calc_pkpm_vars_inp *inp)
 
   // set parent on_dev pointer
   up->on_dev = up_cu;
-  up->records = records;
-  up->vol_map = inp->records->vol_map;
+  up->node_geom = node_geom;
+  up->vol_map = inp->node_geom->vol_map;
 
   return up;
 }

@@ -35,7 +35,7 @@ gkyl_dg_gr_euler_cu_dev_inew(const struct gkyl_dg_gr_euler_inp *inp)
   }
   gr_euler_dev.face_frame = gr_euler->face_frame->on_dev;
   gr_euler_dev.face_map = gr_euler->face_map->on_dev;
-  gr_euler_dev.node_geom = gr_euler->node_geom->on_dev;
+  gr_euler_dev.vol_gr_geom = gr_euler->vol_gr_geom->on_dev;
   gr_euler_dev.vol_map = gr_euler->vol_map->on_dev;
   gr_euler_dev.press_fac = gr_euler->press_fac->on_dev;
   gr_euler_dev.prim = gr_euler->prim->on_dev;

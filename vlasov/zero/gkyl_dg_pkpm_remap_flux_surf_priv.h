@@ -8,7 +8,7 @@
 #include <gkyl_basis.h>
 #include <gkyl_dg_conf_nodal_priv.h>
 #include <gkyl_dg_map.h>
-#include <gkyl_dg_metric_records.h>
+#include <gkyl_dg_node_geom.h>
 #include <gkyl_dg_pkpm_remap_flux_surf.h>
 #include <gkyl_pkpm_harm_coeffs.h>
 #include <gkyl_pkpm_layout.h>
@@ -136,12 +136,12 @@ struct gkyl_dg_pkpm_remap_flux_surf {
   int num_trans_modes; // Transverse modes of a face, the surface modes of the fluid flux.
   int num_nodes; // Transverse nodes of a face.
   int num_cell_nodes; // Gauss-Legendre nodes of a cell.
-  const struct gkyl_dg_metric_records *records; // Records of the geometry (acquired).
-  // Terms of the map on the lower faces (struct gkyl_dg_map_face; borrowed from the records) and
+  const struct gkyl_dg_node_geom *node_geom; // Node geometry (acquired).
+  // Terms of the map on the lower faces (struct gkyl_dg_map_face; borrowed from the node geometry) and
   // their cell stride.
   const struct gkyl_array *face_map;
   int map_stride;
-  // Frames of the nodes of the lower faces (struct gkyl_gr_face_frame; borrowed from the records)
+  // Frames of the nodes of the lower faces (struct gkyl_gr_face_frame; borrowed from the node geometry)
   // and their cell stride.
   const struct gkyl_array *face;
   int stride;
@@ -321,7 +321,7 @@ pkpm_remap_flux_xi_face(
   up->conf_to_modal(line, xi_face);
 }
 
-// Fill the frame of one transverse node of a face of direction dir, whose frame record is frame:
+// Fill the frame of one transverse node of a face of direction dir, whose frame is frame:
 // the traces of both sides, their vectors by their components in the frame of the node, and the
 // coefficients of the flux through the first direction of the frame, the normal of the face.
 // Returns whether both sides admit the frame map.

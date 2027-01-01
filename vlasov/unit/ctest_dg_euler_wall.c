@@ -20,7 +20,7 @@
 #include <gkyl_basis.h>
 #include <gkyl_dg_conf_flux_surf.h>
 #include <gkyl_dg_euler.h>
-#include <gkyl_dg_metric_records.h>
+#include <gkyl_dg_node_geom.h>
 #include <gkyl_euler_frame.h>
 #include <gkyl_range.h>
 #include <gkyl_rect_decomp.h>
@@ -54,7 +54,7 @@ euler_state(double gas_gamma, double rho, double un, double ut1, double ut2, dou
 }
 
 // Grid, ranges and geometry of a p = 1 test, an equation object on a position map (identity where
-// pmap is NULL), the records of the geometry of the map and the updater of the face fluxes its surface term reads, with absorbing walls
+// pmap is NULL), the node geometry of the map and the updater of the face fluxes its surface term reads, with absorbing walls
 // on the lower and upper edges of direction 0.
 struct wall_test {
   struct gkyl_basis basis;
@@ -62,7 +62,7 @@ struct wall_test {
   struct gkyl_range local, local_ext;
   struct gkyl_wv_eqn *wv_eqn;
   struct gkyl_vlasov_position_map *pos_map;
-  struct gkyl_dg_metric_records *records;
+  struct gkyl_dg_node_geom *node_geom;
   struct gkyl_array *conf_flux_surf; // numerical fluxes on the lower faces of each cell
   struct gkyl_array *rate_surf, *cflrate; // CFL rates of the lower faces and of the cells
   struct gkyl_dg_conf_flux_surf *flux_slvr;
@@ -88,7 +88,7 @@ wall_test_new(int cdim, const int *cells, evalf_t pmap[GKYL_MAX_CDIM])
   }
   wt.pos_map =
     gkyl_vlasov_position_map_new(&wt.grid, &wt.local, &wt.local_ext, &wt.basis, inp_pmap, false);
-  wt.records = gkyl_dg_metric_records_new(&(struct gkyl_dg_metric_records_inp){
+  wt.node_geom = gkyl_dg_node_geom_new(&(struct gkyl_dg_node_geom_inp){
     .grid = &wt.grid,
     .conf_basis = &wt.basis,
     .range = &wt.local_ext,
@@ -102,7 +102,7 @@ wall_test_new(int cdim, const int *cells, evalf_t pmap[GKYL_MAX_CDIM])
     .cbasis = &wt.basis,
     .conf_range = &wt.local,
     .wv_eqn = wt.wv_eqn,
-    .records = wt.records,
+    .node_geom = wt.node_geom,
     .conf_flux_surf = wt.conf_flux_surf,
     .use_gpu = false,
   };
@@ -120,7 +120,7 @@ wall_test_release(struct wall_test *wt)
   gkyl_array_release(wt->conf_flux_surf);
   gkyl_array_release(wt->rate_surf);
   gkyl_array_release(wt->cflrate);
-  gkyl_dg_metric_records_release(wt->records);
+  gkyl_dg_node_geom_release(wt->node_geom);
   gkyl_vlasov_position_map_release(wt->pos_map);
   gkyl_wv_eqn_release(wt->wv_eqn);
 }

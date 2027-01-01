@@ -2,7 +2,7 @@
 
 #include <gkyl_array.h>
 #include <gkyl_basis.h>
-#include <gkyl_dg_metric_records.h>
+#include <gkyl_dg_node_geom.h>
 #include <gkyl_range.h>
 #include <gkyl_wv_eqn.h>
 
@@ -13,9 +13,9 @@ typedef struct gkyl_dg_calc_sr_fluid_vars gkyl_dg_calc_sr_fluid_vars;
 struct gkyl_dg_calc_sr_fluid_vars_inp {
   const struct gkyl_wv_eqn *wv_eqn; // SR Euler wave equation object (its equation of state).
   const struct gkyl_basis *cbasis; // Configuration-space basis functions (polynomial order 1).
-  // Records of the geometry of the grid (those of the equation object): the terms of the map at
+  // Node geometry of the grid (that of the equation object): the terms of the map at
   // the 2^cdim interior Gauss-Legendre nodes of each cell (vol_map).
-  const struct gkyl_dg_metric_records *records;
+  const struct gkyl_dg_node_geom *node_geom;
   bool use_gpu; // bool to determine if on GPU.
 };
 
@@ -42,7 +42,7 @@ struct gkyl_dg_calc_sr_fluid_vars *gkyl_dg_calc_sr_fluid_vars_inew(
  * @param conf_range Configuration-space range.
  * @param fluid Input state J [D, S_x, S_y, S_z, tau], J the Jacobian of the map of the grid
  *   (admissible at the nodes): the physical state of a node is its node value times the rjac of
- *   the records there.
+ *   the node geometry there.
  * @param prim Output node primitive variables (5*2^cdim components).
  */
 void gkyl_dg_calc_sr_fluid_vars_advance(
@@ -160,7 +160,7 @@ void gkyl_dg_calc_sr_fluid_vars_mass_flux(
 
 /**
  * Mass flux D v of the physical state, from its node values: the node value of D of the state
- * times the rjac of the node (the records of the updater), times v. On a grid mapped by mapc2p the
+ * times the rjac of the node (the node geometry of the updater), times v. On a grid mapped by mapc2p the
  * state is J times the physical state.
  *
  * @param up Updater.

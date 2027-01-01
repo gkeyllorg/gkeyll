@@ -16,9 +16,9 @@ gr_fluid_vars_set(
     type == GKYL_EQN_GR_EULER || type == GKYL_EQN_GR_ULTRA_REL_EULER || type == GKYL_EQN_GR_MHD
   );
   assert(inp->cbasis->poly_order == 1);
-  // The records of a relativistic fluid, an element per cell, at the nodes of the kernels.
-  assert(inp->records->node_geom && inp->records->num_quad == inp->cbasis->poly_order + 1);
-  assert(inp->records->stride == 1 && inp->records->map_stride == 1);
+  // The node geometry of a relativistic fluid, an element per cell, at the nodes of the kernels.
+  assert(inp->node_geom->vol_gr_geom && inp->node_geom->num_quad == inp->cbasis->poly_order + 1);
+  assert(inp->node_geom->stride == 1 && inp->node_geom->map_stride == 1);
   int cdim = inp->cbasis->ndim;
   up->wv_eqn = gkyl_wv_eqn_acquire(inp->wv_eqn);
   bool is_ultra_rel = type == GKYL_EQN_GR_ULTRA_REL_EULER;
@@ -35,9 +35,9 @@ gr_fluid_vars_set(
   }
   up->energy_comp = is_ultra_rel ? 0 : 4;
   up->rest_fac = is_ultra_rel ? 0.0 : 1.0;
-  const struct gkyl_dg_metric_records *rec = inp->records;
-  up->node_geom = gkyl_array_acquire(rec->node_geom);
-  up->vol_map = gkyl_array_acquire(rec->vol_map);
+  const struct gkyl_dg_node_geom *ng = inp->node_geom;
+  up->vol_gr_geom = gkyl_array_acquire(ng->vol_gr_geom);
+  up->vol_map = gkyl_array_acquire(ng->vol_map);
   up->eos = (struct sr_euler_eos){0};
   up->gas_gamma = 0.0;
   if (up->sys == DG_CALC_GR_FLUID_VARS_MHD) {
@@ -102,7 +102,7 @@ gkyl_dg_calc_gr_fluid_vars_advance(
     }
     long loc = gkyl_range_idx(conf_range, iter.idx);
     gr_fluid_vars_advance_cell(
-      up, gkyl_array_cfetch(up->node_geom, loc), gkyl_array_cfetch(up->vol_map, loc),
+      up, gkyl_array_cfetch(up->vol_gr_geom, loc), gkyl_array_cfetch(up->vol_map, loc),
       gkyl_array_cfetch(fluid, loc), gkyl_array_fetch(prim, loc)
     );
   }
@@ -128,7 +128,7 @@ gkyl_dg_calc_gr_fluid_vars_prim_out(
       continue;
     }
     gr_fluid_vars_prim_out_cell(
-      up, gkyl_array_cfetch(up->node_geom, loc), gkyl_array_cfetch(fluid, loc),
+      up, gkyl_array_cfetch(up->vol_gr_geom, loc), gkyl_array_cfetch(fluid, loc),
       gkyl_array_fetch(prim_out, loc)
     );
   }
@@ -154,7 +154,7 @@ gkyl_dg_calc_gr_fluid_vars_integrated(
       continue;
     }
     gr_fluid_vars_integrated_cell(
-      up, gkyl_array_cfetch(up->node_geom, loc), gkyl_array_cfetch(fluid, loc),
+      up, gkyl_array_cfetch(up->vol_gr_geom, loc), gkyl_array_cfetch(fluid, loc),
       gkyl_array_fetch(integ, loc)
     );
   }
@@ -182,7 +182,7 @@ gkyl_dg_calc_gr_fluid_vars_max_speed(
       continue;
     }
     s[0] = gr_fluid_vars_max_speed_cell(
-      up, gkyl_array_cfetch(up->node_geom, loc), gkyl_array_cfetch(up->vol_map, loc),
+      up, gkyl_array_cfetch(up->vol_gr_geom, loc), gkyl_array_cfetch(up->vol_map, loc),
       gkyl_array_cfetch(fluid, loc)
     );
   }
@@ -213,7 +213,7 @@ gkyl_dg_calc_gr_fluid_vars_eqn_source(
 void
 gkyl_dg_calc_gr_fluid_vars_release(struct gkyl_dg_calc_gr_fluid_vars *up)
 {
-  gkyl_array_release(up->node_geom);
+  gkyl_array_release(up->vol_gr_geom);
   gkyl_array_release(up->vol_map);
   gkyl_dg_array_mask_release(up->mask);
   if (GKYL_IS_CU_ALLOC(up->flags)) {

@@ -2,7 +2,7 @@
 
 #include <gkyl_array.h>
 #include <gkyl_basis.h>
-#include <gkyl_dg_metric_records.h>
+#include <gkyl_dg_node_geom.h>
 #include <gkyl_range.h>
 #include <gkyl_rect_grid.h>
 #include <gkyl_vlasov_velocity_map.h>
@@ -16,9 +16,9 @@ struct gkyl_dg_pkpm_remap_flux_surf_inp {
   const struct gkyl_basis *conf_basis; // Configuration-space basis functions (p=1 serendipity).
   const struct gkyl_basis
     *phase_basis; // Phase-space basis functions (p=1 hybrid, one velocity dimension).
-  // Records of the geometry of the configuration-space grid, with 2 nodes per direction in the
+  // Node geometry of the configuration-space grid, with 2 nodes per direction in the
   // volume and num_face_nodes per direction of a face (the terms of the map on the faces).
-  const struct gkyl_dg_metric_records *records;
+  const struct gkyl_dg_node_geom *node_geom;
   const struct gkyl_range *vel_range; // Velocity-space range of the velocity map.
   const struct gkyl_vlasov_velocity_map
     *vel_map; // Velocity map of the normalized velocity (the identity map on a uniform grid).

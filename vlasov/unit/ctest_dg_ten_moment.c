@@ -1,5 +1,5 @@
 // Tests of the ten-moment DG equation object and of its variables, sources, boundary condition and
-// limiters: constructor; on the records of the geometry of the grid, surface term against direct
+// limiters: constructor; on the node geometry of the grid, surface term against direct
 // numerical fluxes of the frame solvers and the CFL rates of the faces, with terms of the map that
 // differ on the two sides of each face and an area element other than 1; the fluxes of the faces of
 // copy and reflecting edges against the numerical fluxes of the trace of the boundary cell and its
@@ -24,7 +24,7 @@
 #include <gkyl_dg_conf_flux_surf.h>
 #include <gkyl_dg_fluid_limiter.h>
 #include <gkyl_dg_fluid_limiter_priv.h>
-#include <gkyl_dg_metric_records.h>
+#include <gkyl_dg_node_geom.h>
 #include <gkyl_dg_ten_moment.h>
 #include <gkyl_dg_ten_moment_priv.h>
 #include <gkyl_dg_updater_fluid.h>
@@ -43,12 +43,12 @@ rnd(uint64_t *s)
   return (*s >> 11) * 0x1.0p-53;
 }
 
-// A ten-moment equation object on a grid with the records of the identity map.
+// A ten-moment equation object on a grid with the node geometry of the identity map.
 struct tm_eqn_test {
   struct gkyl_basis basis;
   struct gkyl_rect_grid grid;
   struct gkyl_range local, local_ext;
-  struct gkyl_dg_metric_records *records; // records of the identity map
+  struct gkyl_dg_node_geom *node_geom; // node geometry of the identity map
   struct gkyl_wv_eqn *wv;
   struct gkyl_array *conf_flux_surf; // numerical fluxes on the lower faces of each cell
   struct gkyl_dg_eqn *eqn;
@@ -64,7 +64,7 @@ tm_eqn_test_new(int cdim, const int *cells, enum gkyl_wv_ten_moment_rp rp)
   gkyl_rect_grid_init(&et.grid, cdim, lower, upper, cells);
   int ghost[3] = {1, 1, 1};
   gkyl_create_grid_ranges(&et.grid, ghost, &et.local_ext, &et.local);
-  et.records = gkyl_dg_metric_records_new(&(struct gkyl_dg_metric_records_inp){
+  et.node_geom = gkyl_dg_node_geom_new(&(struct gkyl_dg_node_geom_inp){
     .grid = &et.grid,
     .conf_basis = &et.basis,
     .range = &et.local_ext,
@@ -77,7 +77,7 @@ tm_eqn_test_new(int cdim, const int *cells, enum gkyl_wv_ten_moment_rp rp)
     .cbasis = &et.basis,
     .conf_range = &et.local_ext,
     .wv_eqn = et.wv,
-    .records = et.records,
+    .node_geom = et.node_geom,
     .conf_flux_surf = et.conf_flux_surf,
   });
   et.calc = gkyl_dg_calc_ten_moment_vars_inew(&(struct gkyl_dg_calc_ten_moment_vars_inp){
@@ -94,7 +94,7 @@ tm_eqn_test_release(struct tm_eqn_test *et)
   gkyl_dg_calc_ten_moment_vars_release(et->calc);
   gkyl_array_release(et->conf_flux_surf);
   gkyl_wv_eqn_release(et->wv);
-  gkyl_dg_metric_records_release(et->records);
+  gkyl_dg_node_geom_release(et->node_geom);
 }
 
 // Axes (0-based) of the tensor components 11, 12, 13, 22, 23, 33.
@@ -308,7 +308,7 @@ test_ctor(int cdim)
   TEST_CHECK(tm->par.waves != 0);
   TEST_CHECK(tm->par.num_waves == gkyl_ten_moment_frame_num_waves(WV_TEN_MOMENT_RP_LAX));
   TEST_CHECK(tm->conf_flux_surf == et.conf_flux_surf);
-  TEST_CHECK(tm->records == et.records);
+  TEST_CHECK(tm->node_geom == et.node_geom);
   tm_eqn_test_release(&et);
 }
 
@@ -348,11 +348,11 @@ test_surf(int cdim, enum gkyl_wv_ten_moment_rp rp)
       // The fluxes of the two faces of the cell, stored on its lower face and on that of its
       // upper neighbor as the face-flux updater does, then the surface term that reads them.
       long loc_c = gkyl_range_idx(&et.local_ext, idxc), loc_r = gkyl_range_idx(&et.local_ext, idxr);
-      const struct gkyl_dg_metric_records *rec = et.records;
+      const struct gkyl_dg_node_geom *ng = et.node_geom;
       const struct gkyl_gr_face_frame *fr_c =
-        gkyl_dg_metric_records_face_frames(rec->face, rec->stride, nsurf, dir, loc_c);
+        gkyl_dg_node_geom_face_frames(ng->face, ng->stride, nsurf, dir, loc_c);
       const struct gkyl_gr_face_frame *fr_r =
-        gkyl_dg_metric_records_face_frames(rec->face, rec->stride, nsurf, dir, loc_r);
+        gkyl_dg_node_geom_face_frames(ng->face, ng->stride, nsurf, dir, loc_r);
       struct gkyl_gr_face_frame g_lo[4], g_up[4];
       struct gkyl_dg_map_face map_lo[4], map_up[4];
       for (int n = 0; n < nsurf; ++n) {
@@ -441,14 +441,14 @@ test_edge(int cdim, enum gkyl_wv_ten_moment_rp rp)
     gkyl_cart_modal_serendip(&sbasis, cdim - 1, 1);
   }
   const double lenr = 1.3, rjac = 0.8, rjac_ext = 1.25, ang = 0.3;
-  const struct gkyl_dg_metric_records *rec = et.records;
+  const struct gkyl_dg_node_geom *ng = et.node_geom;
   long loc = gkyl_range_idx(&et.local_ext, (const int[]){1, 1, 1});
   uint64_t st = 7;
   double worst = 0.0, worst_rate = 0.0;
   for (int trial = 0; trial < 20; ++trial) {
     for (int dir = 0; dir < cdim; ++dir) {
       const struct gkyl_gr_face_frame *fr0 =
-        gkyl_dg_metric_records_face_frames(rec->face, rec->stride, nsurf, dir, loc);
+        gkyl_dg_node_geom_face_frames(ng->face, ng->stride, nsurf, dir, loc);
       for (int e = 0; e < 2; ++e) {
         int edge = 2 * e - 1;
         for (int is_wall = 0; is_wall < 2; ++is_wall) {
@@ -607,7 +607,7 @@ test_updater(int cdim, enum gkyl_wv_ten_moment_rp rp, bool has_wall)
   int cells[3] = {6, 5, 4};
   struct tm_eqn_test et = tm_eqn_test_new(cdim, cells, rp);
   int nb = et.basis.num_basis;
-  struct gkyl_dg_ten_moment_auxfields aux = {.records = et.records};
+  struct gkyl_dg_ten_moment_auxfields aux = {.node_geom = et.node_geom};
   struct gkyl_dg_updater_fluid_inp up_inp = {
     .grid = &et.grid,
     .cbasis = &et.basis,
@@ -1082,8 +1082,8 @@ test_reflect(int cdim)
           }
         }
         // The wall flux at the surface nodes of the lower face of the skin cell.
-        const struct gkyl_gr_face_frame *fr = gkyl_dg_metric_records_face_frames(
-          et.records->face, et.records->stride, et.records->num_surf_nodes, dir,
+        const struct gkyl_gr_face_frame *fr = gkyl_dg_node_geom_face_frames(
+          et.node_geom->face, et.node_geom->stride, et.node_geom->num_surf_nodes, dir,
           gkyl_range_idx(&et.local_ext, iter.idx)
         );
         double zt = 1.0 / sqrt(3.0);
@@ -1117,10 +1117,10 @@ test_reflect(int cdim)
   }
 }
 
-// Limiters of the ten-moment system on a periodic grid with the records of the identity map.
+// Limiters of the ten-moment system on a periodic grid with the node geometry of the identity map.
 struct tm_limiter_test {
   struct tm_eqn_test et;
-  struct gkyl_dg_metric_records *records;
+  struct gkyl_dg_node_geom *node_geom;
   struct gkyl_dg_fluid_limiter *lim;
 };
 
@@ -1129,7 +1129,7 @@ tm_limiter_test_new(int cdim, const int *cells)
 {
   struct tm_limiter_test lt;
   lt.et = tm_eqn_test_new(cdim, cells, WV_TEN_MOMENT_RP_ROE);
-  lt.records = gkyl_dg_metric_records_new(&(struct gkyl_dg_metric_records_inp){
+  lt.node_geom = gkyl_dg_node_geom_new(&(struct gkyl_dg_node_geom_inp){
     .grid = &lt.et.grid,
     .conf_basis = &lt.et.basis,
     .range = &lt.et.local_ext,
@@ -1139,7 +1139,7 @@ tm_limiter_test_new(int cdim, const int *cells)
     .wv_eqn = lt.et.wv,
     .cbasis = &lt.et.basis,
     .range = &lt.et.local_ext,
-    .records = lt.records,
+    .node_geom = lt.node_geom,
   });
   return lt;
 }
@@ -1148,7 +1148,7 @@ static void
 tm_limiter_test_release(struct tm_limiter_test *lt)
 {
   gkyl_dg_fluid_limiter_release(lt->lim);
-  gkyl_dg_metric_records_release(lt->records);
+  gkyl_dg_node_geom_release(lt->node_geom);
   tm_eqn_test_release(&lt->et);
 }
 
