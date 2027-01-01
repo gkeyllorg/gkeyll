@@ -4382,6 +4382,19 @@ void vm_pkpm_species_lbo_release(
 /** vm_pkpm_species API */
 
 /**
+ * Records of the geometry of the grid of the app for the PKPM solver, those of the position
+ * map: 2 nodes per direction in the volume, at which the flow, the thermal speed and the field
+ * direction are formed.
+ *
+ * @param app Vlasov app object
+ * @param num_surf_quad Nodes per direction of a face (0: those of the volume)
+ * @return New records
+ */
+struct gkyl_dg_metric_records *vm_pkpm_species_records_new(
+  const struct gkyl_vlasov_app *app, int num_surf_quad
+);
+
+/**
  * Initialize species.
  *
  * @param pkpm App input

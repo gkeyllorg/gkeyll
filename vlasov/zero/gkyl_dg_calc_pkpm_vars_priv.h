@@ -8,6 +8,7 @@
 #include <gkyl_dg_conf_nodal_priv.h>
 #include <gkyl_dg_map.h>
 #include <gkyl_dg_metric_records.h>
+#include <gkyl_dg_pkpm_map_grad_priv.h>
 #include <gkyl_euler_kernels.h>
 #include <gkyl_pkpm_layout.h>
 #include <gkyl_pkpm_vars_kernels.h>
@@ -16,15 +17,6 @@
 #include <gkyl_range.h>
 #include <gkyl_util.h>
 #include <assert.h>
-
-typedef void (*pkpm_in_cell_grad_t)(
-  const double *dxv, const double *jacob_pos, double blend_lo, double blend_up, const double *q_l,
-  const double *q_c, const double *q_r, double *GKYL_RESTRICT grad
-);
-
-typedef struct {
-  pkpm_in_cell_grad_t kernels[3];
-} gkyl_dg_pkpm_in_cell_grad_kern_list;
 
 typedef void (*pkpm_diag_t)(
   const double *vlasov_pkpm_moms, const double *bvar, const double *grad_b, const double *u,
@@ -84,10 +76,6 @@ struct gkyl_dg_calc_pkpm_vars {
   struct gkyl_rect_grid conf_grid; // Configuration space grid for cell spacing and cell center
   int cdim; // Configuration space dimensionality
   int poly_order; // polynomial order (p=1 serendipity only)
-  const struct gkyl_vlasov_position_map
-    *pos_map; // Position map (acquired; host pointer, 0 on the device copy)
-  const struct gkyl_array
-    *jacob_pos; // Per-direction Jacobians (borrowed from pos_map; device pointer on device)
   // Records of the geometry (acquired; host pointer, 0 on the device copy), their terms of the map
   // at the volume nodes (struct gkyl_dg_map_vol; borrowed, device pointer on the device copy) and
   // the cell stride of those.
@@ -98,7 +86,8 @@ struct gkyl_dg_calc_pkpm_vars {
   dg_conf_nodal_kern_t conf_to_nodal; // Expansion to node values.
   dg_conf_nodal_kern_t conf_to_modal; // Node values to expansion.
 
-  pkpm_in_cell_grad_t pkpm_in_cell_grad[3]; // in-cell gradient of a 3-vector in each direction
+  // in-cell gradient of a 3-vector along each direction of the grid
+  pkpm_in_cell_grad_t pkpm_in_cell_grad[3];
   // closures c_0, a_P/xi, c, a_perp from the configuration-pass rhs moments (host updater only)
   pkpm_closure_t pkpm_closure;
   pkpm_prim_t pkpm_prim; // nodal flow and thermal speed [xi, xi^2, p] of the fluid state
@@ -169,16 +158,12 @@ dg_calc_pkpm_vars_set_geom(
 )
 {
   up->num_nodes = inp->conf_basis->num_basis;
-  up->records = 0;
-  up->vol_map = 0;
-  up->map_stride = 0;
-  if (inp->records) {
-    assert(inp->records->cdim == up->cdim && inp->records->num_quad == 2);
-    assert(inp->records->num_vol_nodes == up->num_nodes);
-    up->records = gkyl_dg_metric_records_acquire(inp->records);
-    up->vol_map = inp->records->vol_map;
-    up->map_stride = inp->records->map_stride;
-  }
+  assert(inp->records);
+  assert(inp->records->cdim == up->cdim && inp->records->num_quad == 2);
+  assert(inp->records->num_vol_nodes == up->num_nodes);
+  up->records = gkyl_dg_metric_records_acquire(inp->records);
+  up->vol_map = inp->records->vol_map;
+  up->map_stride = inp->records->map_stride;
   up->conf_to_nodal = dg_conf_nodal_conf_to_nodal_kernels.kernels[up->cdim - 1];
   up->conf_to_modal = dg_conf_nodal_conf_to_modal_kernels.kernels[up->cdim - 1];
 }
@@ -188,24 +173,6 @@ dg_calc_pkpm_vars_set_geom(
 static const pkpm_diag_t ser_pkpm_diag_kernels[] = {
   pkpm_vars_diag_1x_ser_p1, pkpm_vars_diag_2x_ser_p1, pkpm_vars_diag_3x_ser_p1
 };
-
-// In-cell gradient of a 3-vector (p=1 serendipity only; indexed [cdim-1].kernels[dir])
-GKYL_CU_D static const gkyl_dg_pkpm_in_cell_grad_kern_list ser_pkpm_in_cell_grad_kernels[] = {
-  {pkpm_vars_in_cell_grad_x_1x_ser_p1, NULL, NULL}, // 0
-  {pkpm_vars_in_cell_grad_x_2x_ser_p1, pkpm_vars_in_cell_grad_y_2x_ser_p1, NULL}, // 1
-  {pkpm_vars_in_cell_grad_x_3x_ser_p1, pkpm_vars_in_cell_grad_y_3x_ser_p1,
-   pkpm_vars_in_cell_grad_z_3x_ser_p1} // 2
-};
-
-GKYL_CU_D static pkpm_in_cell_grad_t
-choose_pkpm_in_cell_grad_kern(enum gkyl_basis_type b_type, int cdim, int poly_order, int dir)
-{
-  if (poly_order == 1 &&
-      (b_type == GKYL_BASIS_MODAL_SERENDIPITY || b_type == GKYL_BASIS_MODAL_TENSOR)) {
-    return ser_pkpm_in_cell_grad_kernels[cdim - 1].kernels[dir];
-  }
-  return 0;
-}
 
 static inline pkpm_diag_t
 choose_pkpm_diag_kern(enum gkyl_basis_type b_type, int cdim, int poly_order)

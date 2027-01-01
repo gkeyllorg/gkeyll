@@ -47,17 +47,6 @@ mkarr(long nc, long size)
   return gkyl_array_new(GKYL_DOUBLE, nc, size);
 }
 
-// Identity configuration-space position map (the updaters always take one).
-static struct gkyl_vlasov_position_map *
-identity_pos_map(
-  const struct gkyl_rect_grid *cgrid, const struct gkyl_range *clocal, const struct gkyl_range *clocal_ext,
-  const struct gkyl_basis *cbasis
-)
-{
-  struct gkyl_vlasov_position_map_inp inp[GKYL_MAX_CDIM] = {0};
-  return gkyl_vlasov_position_map_new(cgrid, clocal, clocal_ext, cbasis, inp, false);
-}
-
 struct field_ctx {
   int cdim;
 };
@@ -186,7 +175,7 @@ static const double gl4_w[4] = {0.3478548451374538, 0.6521451548625461, 0.652145
   0.3478548451374538};
 
 struct test_setup {
-  struct gkyl_vlasov_position_map *pos_map; // identity configuration-space map
+  struct gkyl_dg_metric_records *records; // geometry of the grid (no map)
   int cdim;
   struct gkyl_rect_grid grid;
   struct gkyl_basis basis;
@@ -208,7 +197,11 @@ setup(struct test_setup *s, struct field_ctx *ctx)
   gkyl_rect_grid_init(&s->grid, cdim, lower, upper, cells);
   gkyl_cart_modal_serendip(&s->basis, cdim, 1);
   gkyl_create_grid_ranges(&s->grid, ghost, &s->local_ext, &s->local);
-  s->pos_map = identity_pos_map(&s->grid, &s->local, &s->local_ext, &s->basis);
+  s->records = gkyl_dg_metric_records_new(&(struct gkyl_dg_metric_records_inp){
+    .grid = &s->grid,
+    .conf_basis = &s->basis,
+    .range = &s->local_ext,
+  });
   int nc = s->basis.num_basis;
 
   s->cmoms = mkarr(10 * nc, s->local_ext.volume);
@@ -244,7 +237,7 @@ setup(struct test_setup *s, struct field_ctx *ctx)
   s->calc_b = gkyl_dg_calc_pkpm_bvar_inew(&(struct gkyl_dg_calc_pkpm_bvar_inp){
     .conf_grid = &s->grid,
     .conf_basis = &s->basis,
-    .pos_map = s->pos_map,
+    .records = s->records,
     .use_gpu = false,
   });
   gkyl_dg_calc_pkpm_bvar_advance(s->calc_b, &s->local_ext, em, s->bvar);
@@ -253,7 +246,7 @@ setup(struct test_setup *s, struct field_ctx *ctx)
   s->vars = gkyl_dg_calc_pkpm_vars_inew(&(struct gkyl_dg_calc_pkpm_vars_inp){
     .conf_grid = &s->grid,
     .conf_basis = &s->basis,
-    .pos_map = s->pos_map,
+    .records = s->records,
     .use_gpu = false,
   });
   // the flow M/rho by the nodal quotient (the weak division at p=1)
@@ -265,7 +258,7 @@ setup(struct test_setup *s, struct field_ctx *ctx)
 static void
 teardown(struct test_setup *s)
 {
-  gkyl_vlasov_position_map_release(s->pos_map);
+  gkyl_dg_metric_records_release(s->records);
   gkyl_dg_calc_pkpm_bvar_release(s->calc_b);
   gkyl_dg_calc_pkpm_vars_release(s->vars);
   gkyl_array_release(s->u);
@@ -453,12 +446,10 @@ test_vol_uniform_map(int cdim)
       .range = &local_ext,
       .dg_geom = dgg,
     });
-  struct gkyl_vlasov_position_map *pm = identity_pos_map(&grid, &local, &local_ext, &basis);
   struct gkyl_dg_calc_pkpm_vars *vars =
     gkyl_dg_calc_pkpm_vars_inew(&(struct gkyl_dg_calc_pkpm_vars_inp){
       .conf_grid = &grid,
       .conf_basis = &basis,
-      .pos_map = pm,
       .records = rec,
       .use_gpu = false,
     });
@@ -588,7 +579,6 @@ test_vol_uniform_map(int cdim)
   gkyl_array_release(cmoms);
   gkyl_array_release(fluid);
   gkyl_dg_calc_pkpm_vars_release(vars);
-  gkyl_vlasov_position_map_release(pm);
   gkyl_dg_metric_records_release(rec);
   gkyl_dg_geom_release(dgg);
 }
@@ -792,7 +782,6 @@ test_kinetic_flux(int cdim)
   gkyl_cart_modal_ser_hybrid(&pbasis, cdim, 1);
   struct gkyl_range clocal, clocal_ext, plocal, plocal_ext;
   gkyl_create_grid_ranges(&cgrid, ghost, &clocal_ext, &clocal);
-  struct gkyl_vlasov_position_map *pm = identity_pos_map(&cgrid, &clocal, &clocal_ext, &cbasis);
   gkyl_create_grid_ranges(&pgrid, ghost, &plocal_ext, &plocal);
   int nc = cbasis.num_basis;
 
@@ -822,14 +811,13 @@ test_kinetic_flux(int cdim)
 
   struct gkyl_range vlocal;
   struct gkyl_vlasov_velocity_map *vel_map = identity_vel_map(&pgrid, &vlocal);
-  // Records of the geometry of the position map, with the nodes of the face flux.
+  // Records of the geometry of the grid (no map), with the nodes of the face flux.
   struct gkyl_dg_metric_records *face_records =
     gkyl_dg_metric_records_new(&(struct gkyl_dg_metric_records_inp){
       .grid = &cgrid,
       .conf_basis = &cbasis,
       .range = &clocal_ext,
       .num_surf_quad = 3,
-      .jacob_pos = pm->is_identity ? 0 : pm->jacob_pos_host,
       .use_gpu = false,
     });
   struct gkyl_dg_pkpm_remap_flux_surf_inp inp = {
@@ -1039,7 +1027,6 @@ test_kinetic_flux(int cdim)
   gkyl_array_release(kin_rate);
   gkyl_array_release(rate);
   gkyl_dg_pkpm_remap_flux_surf_release(up);
-  gkyl_vlasov_position_map_release(pm);
   gkyl_array_release(f);
   gkyl_array_release(theta);
   gkyl_array_release(xi);

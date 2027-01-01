@@ -1,13 +1,12 @@
 #include <gkyl_pkpm_vars_kernels.h> 
-GKYL_CU_DH void pkpm_vars_in_cell_grad_z_3x_ser_p1(const double *dxv, const double *jacob_pos, double blend_lo, double blend_up,
+GKYL_CU_DH void pkpm_vars_in_cell_grad_z_3x_ser_p1(const double *dxv, double blend_lo, double blend_up,
   const double *q_l, const double *q_c, const double *q_r, double* GKYL_RESTRICT grad) 
 { 
   // dxv[NDIM]: Cell spacing (computational). 
-  // jacob_pos: Position-map Jacobian per configuration direction (cdim blocks of 2 equal entries). 
   // blend_lo/up: Weight of the label-paired flux in the lower/upper face of direction z. 
   // q_l/q_c/q_r: Three-component field in the left/current/right cell in direction z. 
-  // grad:      Output gradient, block of direction z: [d_z qx, d_z qy, d_z qz]. 
-  const double dx1 = 2.0/(dxv[2]*jacob_pos[4]); 
+  // grad:      Output gradient along the grid, block of direction z: [d_z qx, d_z qy, d_z qz]. 
+  const double dx1 = 2.0/dxv[2]; 
   const double *qx_l = &q_l[0]; 
   const double *qx_c = &q_c[0]; 
   const double *qx_r = &q_r[0]; 

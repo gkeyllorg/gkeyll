@@ -11,6 +11,9 @@
 //   source : Lorentz force q/m (rho E + M x B) momentum source and M.E work.
 //   diag : the pressure tensor, the heat flux and the pkpm variables of the output are the p=1
 //            projections of their expressions in the coupling moments, b and the closures.
+//   contra, dual, in_cell_grad : on a grid mapped by mapc2p, the components along the dual
+//            vectors, the dual vectors and the gradients along the Cartesian directions take the
+//            dual vectors of the geometry at the Gauss-Legendre nodes.
 //
 #include <acutest.h>
 #include <math.h>
@@ -48,15 +51,18 @@ mkarr(long nc, long size)
   return gkyl_array_new(GKYL_DOUBLE, nc, size);
 }
 
-// Identity configuration-space position map (the updaters always take one).
-static struct gkyl_vlasov_position_map *
-identity_pos_map(
-  const struct gkyl_rect_grid *cgrid, const struct gkyl_range *clocal,
-  const struct gkyl_range *clocal_ext, const struct gkyl_basis *cbasis
+// Records of the geometry of a grid without a map (the updaters always take them).
+static struct gkyl_dg_metric_records *
+identity_records(
+  const struct gkyl_rect_grid *cgrid, const struct gkyl_range *clocal_ext,
+  const struct gkyl_basis *cbasis
 )
 {
-  struct gkyl_vlasov_position_map_inp inp[GKYL_MAX_CDIM] = {0};
-  return gkyl_vlasov_position_map_new(cgrid, clocal, clocal_ext, cbasis, inp, false);
+  return gkyl_dg_metric_records_new(&(struct gkyl_dg_metric_records_inp){
+    .grid = cgrid,
+    .conf_basis = cbasis,
+    .range = clocal_ext,
+  });
 }
 
 // Set the cell-average (physical) value of block `blk` (each block has
@@ -97,12 +103,12 @@ test_quotients(int cdim)
   int nb = cbasis.num_basis;
   struct gkyl_range local, local_ext;
   gkyl_create_grid_ranges(&grid, ghost, &local_ext, &local);
-  struct gkyl_vlasov_position_map *pm = identity_pos_map(&grid, &local, &local_ext, &cbasis);
+  struct gkyl_dg_metric_records *rec = identity_records(&grid, &local_ext, &cbasis);
   struct gkyl_dg_calc_pkpm_vars *up =
     gkyl_dg_calc_pkpm_vars_inew(&(struct gkyl_dg_calc_pkpm_vars_inp){
       .conf_grid = &grid,
       .conf_basis = &cbasis,
-      .pos_map = pm,
+      .records = rec,
       .use_gpu = false,
     });
 
@@ -164,7 +170,7 @@ test_quotients(int cdim)
   gkyl_array_release(u);
   gkyl_array_release(fluid);
   gkyl_dg_calc_pkpm_vars_release(up);
-  gkyl_vlasov_position_map_release(pm);
+  gkyl_dg_metric_records_release(rec);
 }
 
 // A map that is not orthogonal: the dual vectors differ from node to node and from direction to
@@ -215,12 +221,10 @@ test_contra(int cdim)
       .range = &local_ext,
       .dg_geom = dgg,
     });
-  struct gkyl_vlasov_position_map *pm = identity_pos_map(&grid, &local, &local_ext, &cbasis);
   struct gkyl_dg_calc_pkpm_vars *up =
     gkyl_dg_calc_pkpm_vars_inew(&(struct gkyl_dg_calc_pkpm_vars_inp){
       .conf_grid = &grid,
       .conf_basis = &cbasis,
-      .pos_map = pm,
       .records = rec,
       .use_gpu = false,
     });
@@ -277,9 +281,196 @@ test_contra(int cdim)
   gkyl_array_release(vec_contra);
   gkyl_array_release(vec);
   gkyl_dg_calc_pkpm_vars_release(up);
-  gkyl_vlasov_position_map_release(pm);
   gkyl_dg_metric_records_release(rec);
   gkyl_dg_geom_release(dgg);
+}
+
+// Coefficients of a field with three components, each a product of linear functions of the
+// coordinates of the grid: continuous, and a p=1 expansion in every cell.
+static const double lin_a[3][3] = {{0.7, -0.4, 1.1}, {-0.3, 0.9, 0.5}, {1.3, 0.6, -0.8}};
+static const double lin_b[3][3] = {{0.5, 1.2, -0.7}, {0.8, -0.6, 0.4}, {-0.9, 0.3, 1.5}};
+
+static void
+eval_multilinear(double t, const double *xn, double *restrict fout, void *ctx)
+{
+  int cdim = *(int *)ctx;
+  for (int j = 0; j < 3; ++j) {
+    fout[j] = 1.0;
+    for (int d = 0; d < cdim; ++d) {
+      fout[j] *= lin_a[j][d] + lin_b[j][d] * xn[d];
+    }
+  }
+}
+
+// Derivative of component j of the field of eval_multilinear along coordinate a of the grid.
+static double
+multilinear_deriv(int cdim, int j, int a, const double *xn)
+{
+  double deriv = lin_b[j][a];
+  for (int d = 0; d < cdim; ++d) {
+    deriv *= d == a ? 1.0 : lin_a[j][d] + lin_b[j][d] * xn[d];
+  }
+  return deriv;
+}
+
+// The gradient on a mapped grid: at every Gauss-Legendre node of a cell the expansions of
+// gkyl_dg_calc_pkpm_vars_in_cell_grad take the gradients along the grid contracted with the dual
+// vectors of the geometry at that node, d q_j / d x_i = sum_a e^a_i d_a q_j. For a continuous
+// field that is a p=1 expansion in the coordinates of the grid, the gradients along the grid are
+// its derivatives; for any field and any blend they are the gradients of the updater on the
+// grid without the map.
+static void
+test_grad_map(int cdim)
+{
+  double lower[3] = {0.0, 0.0, 0.0}, upper[3] = {1.0, 1.0, 1.0};
+  int cells[3] = {5, 4, 3}, ghost[3] = {1, 1, 1};
+  struct gkyl_rect_grid grid;
+  gkyl_rect_grid_init(&grid, cdim, lower, upper, cells);
+  struct gkyl_basis cbasis;
+  gkyl_cart_modal_serendip(&cbasis, cdim, 1);
+  int nb = cbasis.num_basis;
+  struct gkyl_range local, local_ext;
+  gkyl_create_grid_ranges(&grid, ghost, &local_ext, &local);
+  struct gkyl_dg_geom *dgg = gkyl_dg_geom_new(&(struct gkyl_dg_geom_inp){
+    .grid = &grid,
+    .range = &local_ext,
+    .nquad = 2,
+    .ncurl = 3,
+    .mapc2p = wavy_map,
+    .ctx = &cdim,
+  });
+  struct gkyl_dg_metric_records *rec =
+    gkyl_dg_metric_records_new(&(struct gkyl_dg_metric_records_inp){
+      .grid = &grid,
+      .conf_basis = &cbasis,
+      .range = &local_ext,
+      .dg_geom = dgg,
+    });
+  struct gkyl_dg_metric_records *rec_grid = identity_records(&grid, &local_ext, &cbasis);
+  struct gkyl_dg_calc_pkpm_vars_inp inp = {
+    .conf_grid = &grid,
+    .conf_basis = &cbasis,
+    .records = rec,
+    .use_gpu = false,
+  };
+  struct gkyl_dg_calc_pkpm_vars *up = gkyl_dg_calc_pkpm_vars_inew(&inp);
+  inp.records = rec_grid;
+  struct gkyl_dg_calc_pkpm_vars *up_grid = gkyl_dg_calc_pkpm_vars_inew(&inp);
+
+  struct gkyl_array *q = mkarr(3 * nb, local_ext.volume);
+  struct gkyl_array *blend = mkarr(3, local_ext.volume);
+  struct gkyl_array *grad = mkarr(cdim * 3 * nb, local_ext.volume);
+  struct gkyl_array *grad_grid = mkarr(cdim * 3 * nb, local_ext.volume);
+  long num_nodes = dgg->vol_quad_range.volume;
+  TEST_CHECK(num_nodes == nb);
+
+  // The continuous field: the jumps vanish, so the blend does not enter.
+  gkyl_proj_on_basis *proj = gkyl_proj_on_basis_new(&grid, &cbasis, 2, 3, eval_multilinear, &cdim);
+  gkyl_proj_on_basis_advance(proj, 0.0, &local_ext, q);
+  gkyl_proj_on_basis_release(proj);
+  gkyl_array_clear(blend, 0.3);
+  gkyl_dg_calc_pkpm_vars_in_cell_grad(up, &local, blend, q, grad);
+  double err_lin = 0.0, size_lin = 0.0, dual_skew = 0.0;
+  struct gkyl_range_iter iter;
+  gkyl_range_iter_init(&iter, &local);
+  while (gkyl_range_iter_next(&iter)) {
+    const double *grad_c = gkyl_array_cfetch(grad, gkyl_range_idx(&local_ext, iter.idx));
+    const struct gkyl_dg_vol_geom *vg = gkyl_dg_geom_get_vol(dgg, iter.idx);
+    double xc[3];
+    gkyl_rect_grid_cell_center(&grid, iter.idx, xc);
+    for (long n = 0; n < num_nodes; ++n) {
+      const double *eta = &dgg->vol_ords[cdim * n];
+      double xn[3];
+      for (int d = 0; d < cdim; ++d) {
+        xn[d] = xc[d] + 0.5 * grid.dx[d] * eta[d];
+      }
+      for (int i = 0; i < cdim; ++i) {
+        for (int j = 0; j < 3; ++j) {
+          double ref = 0.0;
+          for (int a = 0; a < cdim; ++a) {
+            ref += vg[n].dual[a].x[i] * multilinear_deriv(cdim, j, a, xn);
+          }
+          double val = cbasis.eval_expand(eta, &grad_c[(3 * i + j) * nb]);
+          err_lin = fmax(err_lin, fabs(val - ref));
+          size_lin = fmax(size_lin, fabs(ref));
+        }
+        for (int a = 0; a < i; ++a) {
+          dual_skew = fmax(dual_skew, fabs(vg[n].dual[a].x[i] - vg[n].dual[i].x[a]));
+        }
+      }
+    }
+  }
+  TEST_CHECK(cdim == 1 || dual_skew > 1.0e-3);
+  TEST_CHECK(err_lin < 1.0e-12 * size_lin);
+  TEST_MSG("%dx: gradient of the continuous field off by %g of %g", cdim, err_lin, size_lin);
+
+  // Any field and any blend.
+  srand(29 + cdim);
+  gkyl_range_iter_init(&iter, &local_ext);
+  while (gkyl_range_iter_next(&iter)) {
+    long loc = gkyl_range_idx(&local_ext, iter.idx);
+    double *q_c = gkyl_array_fetch(q, loc), *blend_c = gkyl_array_fetch(blend, loc);
+    for (int k = 0; k < 3 * nb; ++k) {
+      q_c[k] = 2.0 * rand() / RAND_MAX - 1.0;
+    }
+    for (int d = 0; d < 3; ++d) {
+      blend_c[d] = 1.0 * rand() / RAND_MAX;
+    }
+  }
+  gkyl_dg_calc_pkpm_vars_in_cell_grad(up, &local, blend, q, grad);
+  gkyl_dg_calc_pkpm_vars_in_cell_grad(up_grid, &local, blend, q, grad_grid);
+  double err_any = 0.0, size_any = 0.0;
+  gkyl_range_iter_init(&iter, &local);
+  while (gkyl_range_iter_next(&iter)) {
+    long loc = gkyl_range_idx(&local_ext, iter.idx);
+    const double *grad_c = gkyl_array_cfetch(grad, loc);
+    const double *grad_grid_c = gkyl_array_cfetch(grad_grid, loc);
+    const struct gkyl_dg_vol_geom *vg = gkyl_dg_geom_get_vol(dgg, iter.idx);
+    for (long n = 0; n < num_nodes; ++n) {
+      const double *eta = &dgg->vol_ords[cdim * n];
+      for (int i = 0; i < cdim; ++i) {
+        for (int j = 0; j < 3; ++j) {
+          double ref = 0.0;
+          for (int a = 0; a < cdim; ++a) {
+            ref += vg[n].dual[a].x[i] * cbasis.eval_expand(eta, &grad_grid_c[(3 * a + j) * nb]);
+          }
+          double val = cbasis.eval_expand(eta, &grad_c[(3 * i + j) * nb]);
+          err_any = fmax(err_any, fabs(val - ref));
+          size_any = fmax(size_any, fabs(ref));
+        }
+      }
+    }
+  }
+  TEST_CHECK(err_any < 1.0e-12 * size_any);
+  TEST_MSG("%dx: gradient of the random field off by %g of %g", cdim, err_any, size_any);
+
+  gkyl_array_release(grad_grid);
+  gkyl_array_release(grad);
+  gkyl_array_release(blend);
+  gkyl_array_release(q);
+  gkyl_dg_calc_pkpm_vars_release(up_grid);
+  gkyl_dg_calc_pkpm_vars_release(up);
+  gkyl_dg_metric_records_release(rec_grid);
+  gkyl_dg_metric_records_release(rec);
+  gkyl_dg_geom_release(dgg);
+}
+
+void
+test_grad_map_1x()
+{
+  test_grad_map(1);
+}
+
+void
+test_grad_map_2x()
+{
+  test_grad_map(2);
+}
+
+void
+test_grad_map_3x()
+{
+  test_grad_map(3);
 }
 
 void
@@ -334,13 +525,13 @@ test_source_1x_p1()
   int ghost[] = {1};
   struct gkyl_range local, local_ext;
   gkyl_create_grid_ranges(&grid, ghost, &local_ext, &local);
-  struct gkyl_vlasov_position_map *pm = identity_pos_map(&grid, &local, &local_ext, &cbasis);
+  struct gkyl_dg_metric_records *rec = identity_records(&grid, &local_ext, &cbasis);
 
   struct gkyl_dg_calc_pkpm_vars *up =
     gkyl_dg_calc_pkpm_vars_inew(&(struct gkyl_dg_calc_pkpm_vars_inp){
       .conf_grid = &grid,
       .conf_basis = &cbasis,
-      .pos_map = pm,
+      .records = rec,
       .use_gpu = false,
     });
 
@@ -440,7 +631,7 @@ test_source_1x_p1()
   gkyl_array_release(euler);
   gkyl_array_release(qmem);
   gkyl_dg_calc_pkpm_vars_release(up);
-  gkyl_vlasov_position_map_release(pm);
+  gkyl_dg_metric_records_release(rec);
 }
 
 // Coefficients of an arbitrary p=1 expansion in every block of every cell.
@@ -472,12 +663,12 @@ test_diag(int cdim)
   int nb = cbasis.num_basis;
   struct gkyl_range local, local_ext;
   gkyl_create_grid_ranges(&grid, ghost, &local_ext, &local);
-  struct gkyl_vlasov_position_map *pm = identity_pos_map(&grid, &local, &local_ext, &cbasis);
+  struct gkyl_dg_metric_records *rec = identity_records(&grid, &local_ext, &cbasis);
   struct gkyl_dg_calc_pkpm_vars *up =
     gkyl_dg_calc_pkpm_vars_inew(&(struct gkyl_dg_calc_pkpm_vars_inp){
       .conf_grid = &grid,
       .conf_basis = &cbasis,
-      .pos_map = pm,
+      .records = rec,
       .use_gpu = false,
     });
 
@@ -593,7 +784,7 @@ test_diag(int cdim)
   gkyl_array_release(bvar);
   gkyl_array_release(moms);
   gkyl_dg_calc_pkpm_vars_release(up);
-  gkyl_vlasov_position_map_release(pm);
+  gkyl_dg_metric_records_release(rec);
 }
 
 void
@@ -612,16 +803,10 @@ test_diag_3x()
   test_diag(3);
 }
 
-TEST_LIST = {
-  {"test_quotients_1x", test_quotients_1x},
-  {"test_quotients_2x", test_quotients_2x},
-  {"test_quotients_3x", test_quotients_3x},
-  {"source_1x_p1", test_source_1x_p1},
-  {"test_diag_1x", test_diag_1x},
-  {"test_diag_2x", test_diag_2x},
-  {"test_diag_3x", test_diag_3x},
-  {"test_contra_1x", test_contra_1x},
-  {"test_contra_2x", test_contra_2x},
-  {"test_contra_3x", test_contra_3x},
-  {NULL, NULL}
-};
+TEST_LIST = {{"test_quotients_1x", test_quotients_1x}, {"test_quotients_2x", test_quotients_2x},
+             {"test_quotients_3x", test_quotients_3x}, {"source_1x_p1", test_source_1x_p1},
+             {"test_diag_1x", test_diag_1x},           {"test_diag_2x", test_diag_2x},
+             {"test_diag_3x", test_diag_3x},           {"test_contra_1x", test_contra_1x},
+             {"test_contra_2x", test_contra_2x},       {"test_contra_3x", test_contra_3x},
+             {"test_grad_map_1x", test_grad_map_1x},   {"test_grad_map_2x", test_grad_map_2x},
+             {"test_grad_map_3x", test_grad_map_3x},   {NULL, NULL}};

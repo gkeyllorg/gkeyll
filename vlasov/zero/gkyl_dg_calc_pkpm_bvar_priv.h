@@ -5,6 +5,8 @@
 
 #include <gkyl_array.h>
 #include <gkyl_basis.h>
+#include <gkyl_dg_metric_records.h>
+#include <gkyl_dg_pkpm_map_grad_priv.h>
 #include <gkyl_maxwell_kernels.h>
 #include <gkyl_pkpm_vars_kernels.h>
 #include <gkyl_range.h>
@@ -15,25 +17,22 @@ typedef int (*pkpm_dtB_over_magB_t)(
   const double *em, const double *dt_em, double *GKYL_RESTRICT out
 );
 
-typedef void (*pkpm_bvar_grad_t)(
-  const double *dxv, const double *jacob_pos, const double *b_l, const double *b_c,
-  const double *b_r, double *GKYL_RESTRICT grad_b
-);
-
-typedef struct {
-  pkpm_bvar_grad_t kernels[3];
-} gkyl_dg_pkpm_bvar_grad_kern_list;
-
 struct gkyl_dg_calc_pkpm_bvar {
   int cdim; // Configuration space dimensionality
   pkpm_bvar_t pkpm_bvar; // kernel computing b = B/|B| at the Gauss-Legendre nodes
   pkpm_dtB_over_magB_t pkpm_dtB_over_magB; // kernel computing d_t B/|B| at the same nodes
-  pkpm_bvar_grad_t pkpm_grad[3]; // weak (surface-averaged) gradient of b in each direction
+  // gradient of b along each direction of the grid (taken at blend = 1: the weak gradient)
+  pkpm_in_cell_grad_t pkpm_grad[3];
   double dx[GKYL_MAX_CDIM]; // configuration-space cell spacing (for the gradient)
-  const struct gkyl_vlasov_position_map
-    *pos_map; // Position map (acquired; host pointer, 0 on the device copy)
-  const struct gkyl_array
-    *jacob_pos; // Per-direction Jacobians (borrowed from pos_map; device pointer on device)
+  // Records of the geometry (acquired; host pointer, 0 on the device copy), their terms of the map
+  // at the volume nodes (struct gkyl_dg_map_vol; borrowed, device pointer on the device copy) and
+  // the cell stride of those.
+  const struct gkyl_dg_metric_records *records;
+  const struct gkyl_array *vol_map;
+  int map_stride;
+  int num_nodes; // Gauss-Legendre nodes of a cell (those of gkyl_dg_conf_nodal).
+  dg_conf_nodal_kern_t conf_to_nodal; // Expansion to node values.
+  dg_conf_nodal_kern_t conf_to_modal; // Node values to expansion.
   int num_null_b; // number of null-field nodes in the last advance (host copy)
   int *num_null_b_dev; // device counter (0 on host)
 
@@ -41,21 +40,22 @@ struct gkyl_dg_calc_pkpm_bvar {
   struct gkyl_dg_calc_pkpm_bvar *on_dev; // pointer to itself or device data
 };
 
-// Weak gradient of b (indexed [cdim-1].kernels[dir])
-GKYL_CU_D static const gkyl_dg_pkpm_bvar_grad_kern_list ser_pkpm_bvar_grad_kernels[] = {
-  {pkpm_bvar_grad_x_1x_ser_p1, NULL, NULL}, // 0
-  {pkpm_bvar_grad_x_2x_ser_p1, pkpm_bvar_grad_y_2x_ser_p1, NULL}, // 1
-  {pkpm_bvar_grad_x_3x_ser_p1, pkpm_bvar_grad_y_3x_ser_p1, pkpm_bvar_grad_z_3x_ser_p1} // 2
-};
-
-GKYL_CU_D static pkpm_bvar_grad_t
-choose_pkpm_bvar_grad_kern(enum gkyl_basis_type b_type, int cdim, int poly_order, int dir)
+// Set the geometry and the nodal kernels of the updater from its input (shared by the host and
+// device constructors; the device copy takes the device array of the terms of the map).
+static inline void
+dg_calc_pkpm_bvar_set_geom(
+  struct gkyl_dg_calc_pkpm_bvar *up, const struct gkyl_dg_calc_pkpm_bvar_inp *inp
+)
 {
-  if (poly_order == 1 &&
-      (b_type == GKYL_BASIS_MODAL_SERENDIPITY || b_type == GKYL_BASIS_MODAL_TENSOR)) {
-    return ser_pkpm_bvar_grad_kernels[cdim - 1].kernels[dir];
-  }
-  return 0;
+  up->num_nodes = inp->conf_basis->num_basis;
+  assert(inp->records);
+  assert(inp->records->cdim == up->cdim && inp->records->num_quad == 2);
+  assert(inp->records->num_vol_nodes == up->num_nodes);
+  up->records = gkyl_dg_metric_records_acquire(inp->records);
+  up->vol_map = inp->records->vol_map;
+  up->map_stride = inp->records->map_stride;
+  up->conf_to_nodal = dg_conf_nodal_conf_to_nodal_kernels.kernels[up->cdim - 1];
+  up->conf_to_modal = dg_conf_nodal_conf_to_modal_kernels.kernels[up->cdim - 1];
 }
 
 // Direct nodal normalization kernels (p=1 serendipity only; indexed by cdim-1)

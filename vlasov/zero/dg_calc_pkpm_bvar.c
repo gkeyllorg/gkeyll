@@ -22,13 +22,11 @@ gkyl_dg_calc_pkpm_bvar_inew(const struct gkyl_dg_calc_pkpm_bvar_inp *inp)
   for (int d = 0; d < inp->conf_basis->ndim; ++d) {
     up->dx[d] = inp->conf_grid->dx[d];
   }
-  assert(inp->pos_map);
-  up->pos_map = gkyl_vlasov_position_map_acquire(inp->pos_map);
-  up->jacob_pos = inp->pos_map->jacob_pos;
+  dg_calc_pkpm_bvar_set_geom(up, inp);
   up->pkpm_bvar = choose_pkpm_bvar_kern(inp->conf_basis->b_type, inp->conf_basis->ndim, inp->conf_basis->poly_order);
   up->pkpm_dtB_over_magB = choose_pkpm_dtB_over_magB_kern(inp->conf_basis->b_type, inp->conf_basis->ndim, inp->conf_basis->poly_order);
   for (int d = 0; d < inp->conf_basis->ndim; ++d) {
-    up->pkpm_grad[d] = choose_pkpm_bvar_grad_kern(inp->conf_basis->b_type, inp->conf_basis->ndim, inp->conf_basis->poly_order, d);
+    up->pkpm_grad[d] = choose_pkpm_in_cell_grad_kern(inp->conf_basis->b_type, inp->conf_basis->ndim, inp->conf_basis->poly_order, d);
   }
   // every kernel exists for the basis (p=1 serendipity)
   assert(up->pkpm_bvar && up->pkpm_dtB_over_magB);
@@ -108,29 +106,35 @@ gkyl_dg_calc_pkpm_bvar_grad(
 #endif
   int cdim = up->cdim;
   int idx_l[GKYL_MAX_DIM], idx_r[GKYL_MAX_DIM];
+  // Gradients along the directions of the grid: [direction][component][mode].
+  double grad_grid[3 * 3 * PKPM_MAX_CONF_BASIS];
   struct gkyl_range_iter iter;
   gkyl_range_iter_init(&iter, conf_range);
   while (gkyl_range_iter_next(&iter)) {
     long loc = gkyl_range_idx(conf_range, iter.idx);
     const double *b_c = gkyl_array_cfetch(bvar, loc);
-    double *gb = gkyl_array_fetch(grad_b, loc);
     for (int d = 0; d < cdim; ++d) {
       gkyl_copy_int_arr(cdim, iter.idx, idx_l);
       gkyl_copy_int_arr(cdim, iter.idx, idx_r);
       idx_l[d] = idx_l[d] - 1;
       idx_r[d] = idx_r[d] + 1;
       up->pkpm_grad[d](
-        up->dx, gkyl_array_cfetch(up->jacob_pos, loc), gkyl_array_cfetch(bvar, gkyl_range_idx(conf_range, idx_l)), b_c,
-        gkyl_array_cfetch(bvar, gkyl_range_idx(conf_range, idx_r)), gb
+        up->dx, 1.0, 1.0, gkyl_array_cfetch(bvar, gkyl_range_idx(conf_range, idx_l)), b_c,
+        gkyl_array_cfetch(bvar, gkyl_range_idx(conf_range, idx_r)), grad_grid
       );
     }
+    dg_pkpm_map_grad_cell(
+      cdim, up->num_nodes, up->conf_to_nodal, up->conf_to_modal,
+      gkyl_array_cfetch(up->vol_map, up->map_stride * loc), grad_grid,
+      gkyl_array_fetch(grad_b, loc)
+    );
   }
 }
 
 void
 gkyl_dg_calc_pkpm_bvar_release(gkyl_dg_calc_pkpm_bvar *up)
 {
-  gkyl_vlasov_position_map_release(up->pos_map);
+  gkyl_dg_metric_records_release(up->records);
   if (GKYL_IS_CU_ALLOC(up->flags)) {
     gkyl_cu_free(up->num_null_b_dev);
     gkyl_cu_free(up->on_dev);

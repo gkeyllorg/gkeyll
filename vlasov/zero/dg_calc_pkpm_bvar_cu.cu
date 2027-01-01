@@ -90,7 +90,8 @@ gkyl_dg_calc_pkpm_bvar_dtB_over_magB_cu(
   return num_null;
 }
 
-// One thread per interior cell: the weak gradient of b in every direction.
+// One thread per interior cell: the weak gradient of b along every direction of the grid, then
+// along the Cartesian directions with the dual vectors of the grid.
 __global__ void
 gkyl_dg_calc_pkpm_bvar_grad_cu_kernel(
   struct gkyl_dg_calc_pkpm_bvar *up, struct gkyl_range conf_range, const struct gkyl_array *bvar,
@@ -99,23 +100,29 @@ gkyl_dg_calc_pkpm_bvar_grad_cu_kernel(
 {
   int cdim = up->cdim;
   int idx[GKYL_MAX_DIM], idx_l[GKYL_MAX_DIM], idx_r[GKYL_MAX_DIM];
+  // Gradients along the directions of the grid: [direction][component][mode].
+  double grad_grid[3 * 3 * PKPM_MAX_CONF_BASIS];
   for (unsigned long linc1 = threadIdx.x + blockIdx.x * blockDim.x; linc1 < conf_range.volume;
        linc1 += gridDim.x * blockDim.x) {
     gkyl_sub_range_inv_idx(&conf_range, linc1, idx);
     long loc = gkyl_range_idx(&conf_range, idx);
     const double *b_c = (const double *)gkyl_array_cfetch(bvar, loc);
-    double *gb = (double *)gkyl_array_fetch(grad_b, loc);
     for (int d = 0; d < cdim; ++d) {
       gkyl_copy_int_arr(cdim, idx, idx_l);
       gkyl_copy_int_arr(cdim, idx, idx_r);
       idx_l[d] = idx_l[d] - 1;
       idx_r[d] = idx_r[d] + 1;
       up->pkpm_grad[d](
-        up->dx, (const double *)gkyl_array_cfetch(up->jacob_pos, loc),
+        up->dx, 1.0, 1.0,
         (const double *)gkyl_array_cfetch(bvar, gkyl_range_idx(&conf_range, idx_l)), b_c,
-        (const double *)gkyl_array_cfetch(bvar, gkyl_range_idx(&conf_range, idx_r)), gb
+        (const double *)gkyl_array_cfetch(bvar, gkyl_range_idx(&conf_range, idx_r)), grad_grid
       );
     }
+    dg_pkpm_map_grad_cell(
+      cdim, up->num_nodes, up->conf_to_nodal, up->conf_to_modal,
+      (const struct gkyl_dg_map_vol *)gkyl_array_cfetch(up->vol_map, up->map_stride * loc),
+      grad_grid, (double *)gkyl_array_fetch(grad_b, loc)
+    );
   }
 }
 
@@ -139,8 +146,10 @@ dg_calc_pkpm_bvar_set_cu_dev_ptrs(
   up->pkpm_bvar = choose_pkpm_bvar_kern(b_type, cdim, poly_order);
   up->pkpm_dtB_over_magB = choose_pkpm_dtB_over_magB_kern(b_type, cdim, poly_order);
   for (int d = 0; d < cdim; ++d) {
-    up->pkpm_grad[d] = choose_pkpm_bvar_grad_kern(b_type, cdim, poly_order, d);
+    up->pkpm_grad[d] = choose_pkpm_in_cell_grad_kern(b_type, cdim, poly_order, d);
   }
+  up->conf_to_nodal = dg_conf_nodal_conf_to_nodal_kernels.kernels[cdim - 1];
+  up->conf_to_modal = dg_conf_nodal_conf_to_modal_kernels.kernels[cdim - 1];
 }
 
 gkyl_dg_calc_pkpm_bvar *
@@ -155,9 +164,11 @@ gkyl_dg_calc_pkpm_bvar_cu_dev_inew(const struct gkyl_dg_calc_pkpm_bvar_inp *inp)
   }
   up->num_null_b = 0;
   up->num_null_b_dev = (int *)gkyl_cu_malloc(sizeof(int));
-  assert(inp->pos_map);
-  up->pos_map = 0; // host pointer set after the device memcpy below
-  up->jacob_pos = inp->pos_map->jacob_pos->on_dev;
+  // The device copy takes the device array of the terms of the map and no records.
+  dg_calc_pkpm_bvar_set_geom(up, inp);
+  const struct gkyl_dg_metric_records *records = up->records;
+  up->records = 0;
+  up->vol_map = inp->records->vol_map->on_dev;
 
   up->flags = 0;
   GKYL_SET_CU_ALLOC(up->flags);
@@ -172,8 +183,8 @@ gkyl_dg_calc_pkpm_bvar_cu_dev_inew(const struct gkyl_dg_calc_pkpm_bvar_inp *inp)
 
   // set parent on_dev pointer
   up->on_dev = up_cu;
-  up->pos_map = gkyl_vlasov_position_map_acquire(inp->pos_map);
-  up->jacob_pos = inp->pos_map->jacob_pos;
+  up->records = records;
+  up->vol_map = inp->records->vol_map;
 
   return up;
 }

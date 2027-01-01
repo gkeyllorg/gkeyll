@@ -23,15 +23,18 @@ mkarr(long nc, long size)
   return gkyl_array_new(GKYL_DOUBLE, nc, size);
 }
 
-// Identity configuration-space position map (the updaters always take one).
-static struct gkyl_vlasov_position_map *
-identity_pos_map(
-  const struct gkyl_rect_grid *cgrid, const struct gkyl_range *clocal, const struct gkyl_range *clocal_ext,
+// Records of the geometry of a grid without a map (the updaters always take them).
+static struct gkyl_dg_metric_records *
+identity_records(
+  const struct gkyl_rect_grid *cgrid, const struct gkyl_range *clocal_ext,
   const struct gkyl_basis *cbasis
 )
 {
-  struct gkyl_vlasov_position_map_inp inp[GKYL_MAX_CDIM] = {0};
-  return gkyl_vlasov_position_map_new(cgrid, clocal, clocal_ext, cbasis, inp, false);
+  return gkyl_dg_metric_records_new(&(struct gkyl_dg_metric_records_inp){
+    .grid = cgrid,
+    .conf_basis = cbasis,
+    .range = clocal_ext,
+  });
 }
 
 // set cell-average physical value `val` of block `blk` for cdim=2 (factor 2).
@@ -63,14 +66,14 @@ test_u_2x_p1()
   struct gkyl_basis cbasis;
   struct gkyl_range local, local_ext;
   mk_setup(&grid, &cbasis, &local, &local_ext);
-  struct gkyl_vlasov_position_map *pm = identity_pos_map(&grid, &local, &local_ext, &cbasis);
+  struct gkyl_dg_metric_records *rec = identity_records(&grid, &local_ext, &cbasis);
   int nb = cbasis.num_basis;
 
   struct gkyl_dg_calc_pkpm_vars *up =
     gkyl_dg_calc_pkpm_vars_inew(&(struct gkyl_dg_calc_pkpm_vars_inp){
       .conf_grid = &grid,
       .conf_basis = &cbasis,
-      .pos_map = pm,
+      .records = rec,
       .use_gpu = false,
     });
 
@@ -105,7 +108,7 @@ test_u_2x_p1()
   gkyl_array_release(pkpm_u);
   gkyl_array_release(fluid);
   gkyl_dg_calc_pkpm_vars_release(up);
-  gkyl_vlasov_position_map_release(pm);
+  gkyl_dg_metric_records_release(rec);
 }
 
 TEST_LIST = {

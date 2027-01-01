@@ -806,8 +806,9 @@ vm_field_new(struct gkyl_vm *vm, struct gkyl_vlasov_app *app)
     }
   }
 
-  // The magnetic unit vector b = B/|B| (p=1) by nodal normalization, its weak gradient, and the
-  // physical time derivative of the fields of the stage with d_t B/|B| (zero for a static field).
+  // The magnetic unit vector b = B/|B| (p=1) by nodal normalization, its weak gradient with the
+  // geometry of the PKPM species at the nodes of b, and the physical time derivative of the fields
+  // of the stage with d_t B/|B| (zero for a static field).
   if (f->has_bvar) {
     int num_basis = app->basis.num_basis;
     long num_cells = app->local_ext.volume;
@@ -819,12 +820,14 @@ vm_field_new(struct gkyl_vm *vm, struct gkyl_vlasov_app *app)
     gkyl_array_clear(f->dt_em_no_J, 0.0);
     f->dtB_over_magB = mkarr(app->use_gpu, 3 * num_basis, num_cells);
     gkyl_array_clear(f->dtB_over_magB, 0.0);
+    struct gkyl_dg_metric_records *bvar_records = vm_pkpm_species_records_new(app, 0);
     f->calc_bvar = gkyl_dg_calc_pkpm_bvar_inew(&(struct gkyl_dg_calc_pkpm_bvar_inp){
       .conf_grid = &app->grid,
       .conf_basis = &app->basis,
-      .pos_map = app->pos_map,
+      .records = bvar_records,
       .use_gpu = app->use_gpu,
     });
+    gkyl_dg_metric_records_release(bvar_records);
   }
 
   f->use_geom_sources = false;

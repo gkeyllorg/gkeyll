@@ -5,7 +5,6 @@
 #include <gkyl_dg_metric_records.h>
 #include <gkyl_range.h>
 #include <gkyl_rect_grid.h>
-#include <gkyl_vlasov_position_map.h>
 #include <gkyl_vlasov_velocity_map.h>
 
 // Object type
@@ -15,12 +14,9 @@ typedef struct gkyl_dg_calc_pkpm_vars gkyl_dg_calc_pkpm_vars;
 struct gkyl_dg_calc_pkpm_vars_inp {
   const struct gkyl_rect_grid *conf_grid; // Configuration-space grid.
   const struct gkyl_basis *conf_basis; // Configuration-space basis functions (p=1 serendipity).
-  const struct gkyl_vlasov_position_map
-    *pos_map; // Configuration-space position map (REQUIRED; the gradients carry 1/J_d).
   // Records of the geometry of the configuration-space grid, with 2 nodes per direction in the
-  // volume (the terms of the map at the volume nodes), which gkyl_dg_calc_pkpm_vars_contra and
-  // gkyl_dg_calc_pkpm_vars_dual read;
-  // 0 for an updater that does not call it.
+  // volume (the terms of the map at the volume nodes), which gkyl_dg_calc_pkpm_vars_in_cell_grad,
+  // gkyl_dg_calc_pkpm_vars_contra and gkyl_dg_calc_pkpm_vars_dual read.
   const struct gkyl_dg_metric_records *records;
   bool use_gpu; // bool to determine if on GPU.
 };
@@ -51,17 +47,21 @@ struct gkyl_dg_calc_pkpm_vars *gkyl_dg_calc_pkpm_vars_cu_dev_inew(
 
 /**
  * Compute the in-cell gradient of a three-component frame variable (u, or [rho, 0, 0] and [xi, ...]),
- * with the share blend of each face jump lifted into the volume: the p=1 expansions of d_i q_j for
- * every configuration direction i and component j, stored per cell as [direction][component][mode]
- * (cdim * 3 * num_basis entries).
+ * with the share blend of each face jump lifted into the volume: the p=1 expansions of d q_j / d x_i
+ * for each of the first cdim Cartesian directions i and each component j, stored per cell as
+ * [direction][component][mode] (cdim * 3 * num_basis entries).
  *
  * The remap face flux maps the frame jumps exactly, so its share (1 - blend) of a jump belongs to
- * the face. The label-paired flux does not, so its share is lifted into the volume:
- *   <psi_k, d_i q_j> = dx1 [psi_k(+1) qhat_up - psi_k(-1) qhat_lo - <d_xi psi_k, q>],
+ * the face. The label-paired flux does not, so its share is lifted into the volume. Along
+ * coordinate a of the grid
+ *   <psi_k, d_a q_j> = dx1 [psi_k(+1) qhat_up - psi_k(-1) qhat_lo - <d_xi psi_k, q>],
  *   qhat_up = q(+1) + blend_up/2 [q]_up,  qhat_lo = q(-1) - blend_lo/2 [q]_lo,
  * which is the plain in-cell gradient at blend = 0 and the weak (surface-averaged) gradient at
- * blend = 1. It needs q in the neighbors of every cell of conf_range (the ghost cells). It is the
- * gradient the kinetic sources are formed from. p=1 serendipity only.
+ * blend = 1, and at the 2^cdim Gauss-Legendre nodes of the cell
+ *   d q_j / d x_i = sum_a e^a_i d_a q_j
+ * with the dual vectors e^a of the records, interpolated to p=1. It needs q in the neighbors of
+ * every cell of conf_range (the ghost cells). It is the gradient the kinetic sources are formed
+ * from. p=1 serendipity only.
  *
  * @param up         Updater for computing pkpm variables
  * @param conf_range Configuration space range (interior cells)

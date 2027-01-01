@@ -368,15 +368,6 @@ setup(struct sim *s, int cdim, enum map_kind kind)
   gkyl_vlasov_position_map_rescale_jacobpos_conf(s->pos_map, &s->clocal_ext, s->cmoms, s->cmoms);
   gkyl_vlasov_position_map_rescale_jacobpos(s->pos_map, &s->pbasis, &s->plocal_ext_conf, s->f, s->f);
 
-  // Intensive derived fields: b and the weak gradients of b, u, xi and ln n.
-  s->calc_b = gkyl_dg_calc_pkpm_bvar_inew(&(struct gkyl_dg_calc_pkpm_bvar_inp){
-    .conf_grid = &s->cgrid,
-    .conf_basis = &s->cbasis,
-    .pos_map = s->pos_map,
-    .use_gpu = false,
-  });
-  gkyl_dg_calc_pkpm_bvar_advance(s->calc_b, &s->clocal_ext, s->em, s->bvar);
-  gkyl_dg_calc_pkpm_bvar_grad(s->calc_b, &s->clocal, s->bvar, s->grad_b);
   // Records of the geometry of the position map, with the nodes of the face flux.
   s->records = gkyl_dg_metric_records_new(&(struct gkyl_dg_metric_records_inp){
     .grid = &s->cgrid,
@@ -386,10 +377,18 @@ setup(struct sim *s, int cdim, enum map_kind kind)
     .jacob_pos = s->pos_map->is_identity ? 0 : s->pos_map->jacob_pos_host,
     .use_gpu = false,
   });
+  // Intensive derived fields: b and the weak gradients of b, u, xi and ln n.
+  s->calc_b = gkyl_dg_calc_pkpm_bvar_inew(&(struct gkyl_dg_calc_pkpm_bvar_inp){
+    .conf_grid = &s->cgrid,
+    .conf_basis = &s->cbasis,
+    .records = s->records,
+    .use_gpu = false,
+  });
+  gkyl_dg_calc_pkpm_bvar_advance(s->calc_b, &s->clocal_ext, s->em, s->bvar);
+  gkyl_dg_calc_pkpm_bvar_grad(s->calc_b, &s->clocal, s->bvar, s->grad_b);
   s->vars = gkyl_dg_calc_pkpm_vars_inew(&(struct gkyl_dg_calc_pkpm_vars_inp){
     .conf_grid = &s->cgrid,
     .conf_basis = &s->cbasis,
-    .pos_map = s->pos_map,
     .records = s->records,
     .use_gpu = false,
   });

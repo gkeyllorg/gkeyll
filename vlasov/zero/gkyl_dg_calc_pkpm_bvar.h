@@ -2,9 +2,9 @@
 
 #include <gkyl_array.h>
 #include <gkyl_basis.h>
+#include <gkyl_dg_metric_records.h>
 #include <gkyl_range.h>
 #include <gkyl_rect_grid.h>
-#include <gkyl_vlasov_position_map.h>
 
 // Object type
 typedef struct gkyl_dg_calc_pkpm_bvar gkyl_dg_calc_pkpm_bvar;
@@ -13,8 +13,9 @@ typedef struct gkyl_dg_calc_pkpm_bvar gkyl_dg_calc_pkpm_bvar;
 struct gkyl_dg_calc_pkpm_bvar_inp {
   const struct gkyl_rect_grid *conf_grid; // Configuration-space grid.
   const struct gkyl_basis *conf_basis; // Configuration-space basis functions (p=1 serendipity).
-  const struct gkyl_vlasov_position_map
-    *pos_map; // Configuration-space position map (REQUIRED; the weak gradients carry 1/J_d).
+  // Records of the geometry of the configuration-space grid, with 2 nodes per direction in the
+  // volume (the terms of the map at the volume nodes), which gkyl_dg_calc_pkpm_bvar_grad reads.
+  const struct gkyl_dg_metric_records *records;
   bool use_gpu; // bool to determine if on GPU.
 };
 
@@ -92,10 +93,12 @@ int gkyl_dg_calc_pkpm_bvar_dtB_over_magB_cu(
 int gkyl_dg_calc_pkpm_bvar_num_null_b(const struct gkyl_dg_calc_pkpm_bvar *up);
 
 /**
- * Compute the weak (surface-averaged) gradient of b, the p=1 expansions of d_i b_j for
- * every configuration direction i and component j, stored per cell as
- * [direction][component][mode] (cdim * 3 * num_basis entries), with the average of the two
- * traces at each face. The gradients of u, xi and rho are computed by
+ * Compute the weak (surface-averaged) gradient of b, the p=1 expansions of d b_j / d x_i for
+ * each of the first cdim Cartesian directions i and each component j, stored per cell as
+ * [direction][component][mode] (cdim * 3 * num_basis entries): the weak gradient along each
+ * coordinate a of the grid with the average of the two traces at each face, d_a b_j, and at the
+ * 2^cdim Gauss-Legendre nodes of the cell d b_j / d x_i = sum_a e^a_i d_a b_j with the dual
+ * vectors e^a of the records, interpolated to p=1. The gradients of u, xi and rho are computed by
  * gkyl_dg_calc_pkpm_vars_in_cell_grad. It needs b in the neighbors of every cell of
  * conf_range. The kinetic mirror terms form div b from it.
  *

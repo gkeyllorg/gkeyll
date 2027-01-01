@@ -396,6 +396,19 @@ vm_pkpm_kinetic_species_check_proj(const struct gkyl_vlasov_projection *proj)
   return true;
 }
 
+struct gkyl_dg_metric_records *
+vm_pkpm_species_records_new(const struct gkyl_vlasov_app *app, int num_surf_quad)
+{
+  return gkyl_dg_metric_records_new(&(struct gkyl_dg_metric_records_inp){
+    .grid = &app->grid,
+    .conf_basis = &app->basis,
+    .range = &app->local_ext,
+    .num_surf_quad = num_surf_quad,
+    .jacob_pos = app->pos_map->is_identity ? 0 : app->pos_map->jacob_pos_host,
+    .use_gpu = app->use_gpu,
+  });
+}
+
 void
 vm_pkpm_species_init(struct gkyl_vm *pkpm, struct gkyl_vlasov_app *app, struct vlasov_species *s)
 {
@@ -632,20 +645,12 @@ vm_pkpm_species_init(struct gkyl_vm *pkpm, struct gkyl_vlasov_app *app, struct v
   // primitive variables, their gradients, the sources and the diagnostics, the kinetic one the
   // closures, the constraints and the transverse projection. Every method takes the range it acts
   // on.
-  // Records of the geometry of the species, those of the position map: 2 nodes per direction in
-  // the volume and, on a face, the nodes of the face flux.
-  s->fluid->map_records = gkyl_dg_metric_records_new(&(struct gkyl_dg_metric_records_inp){
-    .grid = &app->grid,
-    .conf_basis = &app->basis,
-    .range = &app->local_ext,
-    .num_surf_quad = s->kinetic->pkpm.num_face_nodes,
-    .jacob_pos = app->pos_map->is_identity ? 0 : app->pos_map->jacob_pos_host,
-    .use_gpu = app->use_gpu,
-  });
+  // Records of the geometry of the species: 2 nodes per direction in the volume and, on a face,
+  // the nodes of the face flux.
+  s->fluid->map_records = vm_pkpm_species_records_new(app, s->kinetic->pkpm.num_face_nodes);
   struct gkyl_dg_calc_pkpm_vars_inp calc_pkpm_vars_inp = {
     .conf_grid = &app->grid,
     .conf_basis = &app->basis,
-    .pos_map = app->pos_map,
     .records = s->fluid->map_records,
     .use_gpu = app->use_gpu,
   };
