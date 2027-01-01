@@ -9,6 +9,20 @@ extern "C" {
 
 #include <cassert>
 
+#include <gkyl_wave_prop_cu_priv.h>
+
+// Functions of the equations for the device sweep of gkyl_wave_prop (see
+// gkyl_wave_prop_cu_priv.h).
+struct wv_ten_moment_sweep_funcs {
+  static constexpr int num_equations = 10, num_waves = 5;
+  static constexpr wv_fuse_waves_qfluct_t waves_qfluct = fused_rotate_waves_qfluct;
+  static constexpr wv_check_inv check_inv = ::check_inv;
+  static constexpr wv_rotate_to_local rotate_to_local = rot_to_local;
+  static constexpr wv_rotate_to_global rotate_to_global = rot_to_global;
+  static constexpr wv_flux_t flux = ten_moment_local_flux;
+  static constexpr wv_char_parts_t char_parts = ten_moment_char_parts;
+};
+
 // CUDA kernel to set device pointers to ten moment kernel functions
 // Doing function pointer stuff in here avoids troublesome cudaMemcpyFromSymbol
 __global__ static void
@@ -47,7 +61,6 @@ gkyl_wv_ten_moment_cu_dev_inew(const struct gkyl_wv_ten_moment_inp *inp)
   double nu0 = (use_grad_closure) ? inp->nu0 : inp->k0;
   int poly_order = inp->poly_order;
   struct gkyl_kann_net *ann = inp->ann;
-  bool use_gpu = inp->use_gpu;
 
   struct wv_ten_moment *ten_moment =
     (struct wv_ten_moment *)gkyl_calloc(1, sizeof(struct wv_ten_moment));
@@ -67,8 +80,8 @@ gkyl_wv_ten_moment_cu_dev_inew(const struct gkyl_wv_ten_moment_inp *inp)
   // Set the host copies of the pointers, which the host reads to check for the device functions.
   ten_moment->eqn.flux_func = ten_moment_local_flux;
   ten_moment->eqn.char_parts_func = ten_moment_char_parts;
-  ten_moment->eqn.fuse_waves_qfluct_func = fused_rotate_waves_qfluct;
-  ten_moment->eqn.fuse_check_inv_func = fuse_check_inv;
+  // device sweep of gkyl_wave_prop for these equations
+  ten_moment->eqn.wave_prop_sweep_cu_func = gkyl_wave_prop_sweep_cu<wv_ten_moment_sweep_funcs>;
 
   ten_moment->eqn.flags = 0;
   GKYL_SET_CU_ALLOC(ten_moment->eqn.flags);

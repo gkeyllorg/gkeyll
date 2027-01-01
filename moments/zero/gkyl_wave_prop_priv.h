@@ -14,10 +14,12 @@
 // (is_geom_varying). It sets the size of their work arrays.
 #define GKYL_WAVE_PROP_MAX_GEOM_EQN 10
 
-// Largest numbers of equations and waves of the fused cell update of the device. They set the
-// size of the work arrays of each thread.
-#define GKYL_WAVE_PROP_FUSED_MAX_EQN 10
-#define GKYL_WAVE_PROP_FUSED_MAX_WAVES 6
+// Shared memory of a block of the device sweep, in bytes. A block has this much on every device
+// without a request for more.
+#define GKYL_WAVE_PROP_TILE_MEM (48 * 1024)
+// Largest number of cells of a tile of the device sweep along the sweep. With the three more
+// faces that the tile solves, a line of the tile fills one warp.
+#define GKYL_WAVE_PROP_TILE_MAX_CELLS 29
 
 struct gkyl_wave_prop {
   struct gkyl_rect_grid grid; // grid object
@@ -49,9 +51,8 @@ struct gkyl_wave_prop {
   bool is_wall_edge[GKYL_MAX_DIM][2];
   bool is_physical_edge[GKYL_MAX_DIM][2];
 
-  // Waves, speeds, fluctuations and second-order correction flux of the faces. The host arrays
-  // hold one 1D slice. The device arrays hold all the cells, with a face at the index of the cell
-  // above it.
+  // Host buffers for one 1D slice: waves, speeds, fluctuations and second-order correction flux
+  // of the faces. The device update keeps them in the shared memory of its kernel and has none.
   struct gkyl_array *waves, *apdq, *amdq, *speeds, *flux2;
   // flux of each cell state through the two faces of the cell, upper minus lower
   struct gkyl_array *geom_flux;
@@ -60,22 +61,23 @@ struct gkyl_wave_prop {
   // of the fields through the face (geom_speeds).
   struct gkyl_array *geom_waves, *geom_speeds;
 
-  // Invariant-domain flags of the sweep along one direction: 0 for a cell inside the domain, or
-  // the number of the pass that found the cell outside (from 1). The faces of a flagged cell take
-  // the low-order flux. The ghost layers hold the flags of the neighbouring ranks and of the other
+  // Invariant-domain flags of the sweep along one direction: 0 for a cell inside the domain. A
+  // cell found outside holds the number of the pass that found it (from 1) on the host and 1 on
+  // the device. The faces of a flagged cell take the low-order flux. The ghost layers hold the flags of the neighbouring ranks and of the other
   // side of a periodic direction, so that both copies of a shared face take the same flux.
   struct gkyl_array *cell_flags;
   bool is_flag_synced; // whether the flags are synced by the communicator
   bool is_flag_periodic[GKYL_MAX_DIM]; // directions whose two edges are the same faces
 
-  // Device arrays: CFL number of each face and new flag of each cell, with their reductions.
-  struct gkyl_array *cfla, *new_flags;
-  double *cfla_ptr, *new_flags_ptr;
+  // Device array with three numbers for each cell (see gkyl_wave_prop_sweep_cu_inp), and the
+  // device buffer for its reductions.
+  struct gkyl_array *cfla;
+  double *cfla_ptr;
 
   bool use_gpu; // are we using GPUs?
-  // The device update computes each cell in one kernel and stores no face array (see
-  // fuse_cell_update in gkyl_wave_prop_inp).
-  bool is_cell_update_fused;
+  // Tiles of the device sweep (see gkyl_wave_prop_cu_priv.h): number of doubles of a face, cells
+  // of a tile along the sweep, and lines of cells of a tile.
+  int face_size, tile_cells, tile_pencils;
 
   // some stats
   long n_calls; // number of calls to updater
@@ -83,6 +85,87 @@ struct gkyl_wave_prop {
   long n_bad_cells; // number  of cells fixed
   long n_max_bad_cells; // maximum number of cells fixed in a call
 };
+
+// Edges of the grid along the direction of a sweep, as the update uses them with the geometry
+// terms. The cells below phys_lo or above phys_up lie beyond a physical boundary. The cells below
+// wall_lo or above wall_up lie beyond a wall. An edge without a boundary has INT_MIN or INT_MAX.
+struct gkyl_wave_prop_edges {
+  int phys_lo, phys_up; // lowest and highest cell inside the physical boundaries
+  int wall_lo, wall_up; // lowest and highest cell inside the walls
+};
+
+// Input of one pass of the device sweep (see gkyl_wave_prop_cu_priv.h).
+struct gkyl_wave_prop_sweep_cu_inp {
+  const struct gkyl_wv_eqn *eqn; // equation object on the device
+  enum gkyl_wave_limiter limiter; // limiter to use
+  enum gkyl_wv_flux_type ftype; // flux type of the faces without a flagged cell
+  int dir; // direction of the sweep
+  int mwaves; // number of waves of the flux of ftype
+  int pass; // pass number, from 0
+  double dtdx; // time step over the cell size along dir
+  bool check_inv_domain; // check the invariant domain of the updated cells
+
+  struct gkyl_range update_range; // range of the cells to update
+  struct gkyl_range pencil_range; // one layer of update_range across dir, with a cell per line
+  bool is_dir_fastest; // dir is the last dimension, along which the arrays are contiguous
+
+  const struct gkyl_wave_geom *geom; // geometry on the device
+  struct gkyl_wave_prop_edges edges; // edges of the grid along dir
+  bool has_geom_flux, has_geom_face_corr; // as in gkyl_wave_prop
+  int num_geom_flux_ghost; // number of ghost layers that need geom_flux
+
+  int face_size; // number of doubles of a face (see wave_prop_sweep_face_size)
+  int tile_cells, tile_pencils; // cells of a tile along dir, lines of cells of a tile
+  long num_tiles; // number of tiles along dir
+
+  const struct gkyl_array *phi; // mask of the embedded geometry
+  const struct gkyl_array *qin; // input state
+  // Flags of the cells found outside the invariant domain in the earlier passes. Pass 0 does not
+  // read them.
+  const struct gkyl_array *cell_flags;
+  struct gkyl_array *qout; // on output, updated state
+  // On output, three numbers for each updated cell: the largest CFL number and the largest speed
+  // of the faces of its stencil, and 1 if the update moved the cell out of the invariant domain.
+  struct gkyl_array *cfla;
+};
+
+/**
+ * Count the doubles that the device sweep stores for one face: the waves, speeds, two
+ * fluctuations and second-order correction flux, three numbers, and with has_geom_face_corr the
+ * geometry parts and their speeds.
+ *
+ * @param meqn Number of equations.
+ * @param mwaves Number of waves of the equation.
+ * @param has_geom_face_corr If true, the face stores the geometry terms.
+ * @return Number of doubles of a face.
+ */
+GKYL_CU_DH static inline int
+wave_prop_sweep_face_size(int meqn, int mwaves, bool has_geom_face_corr)
+{
+  int size = meqn * mwaves + mwaves + 3 * meqn + 3;
+  return has_geom_face_corr ? size + meqn * meqn + meqn : size;
+}
+
+/**
+ * Count the doubles in the shared memory of one tile of the device sweep: one flag, the faces,
+ * and with has_geom_flux the flux difference of each cell of the stencil.
+ *
+ * @param meqn Number of equations.
+ * @param face_size Number of doubles of a face.
+ * @param has_geom_flux If true, the tile stores geom_flux of its cells.
+ * @param num_pencils Number of lines of cells of the tile.
+ * @param num_cells Number of cells of the tile along the sweep.
+ * @return Number of doubles of the tile.
+ */
+GKYL_CU_DH static inline long
+wave_prop_sweep_tile_size(
+  int meqn, int face_size, bool has_geom_flux, int num_pencils, int num_cells
+)
+{
+  int num_faces = num_cells + 3;
+  long size = 1 + (long)num_pencils * num_faces * face_size;
+  return has_geom_flux ? size + (long)num_pencils * (num_faces + 1) * meqn : size;
+}
 
 GKYL_CU_DH static inline double
 fmax3(double a, double b, double c)

@@ -47,7 +47,6 @@ struct wp_prob_inp {
   bool is_wall_edge; // the x edges are walls, with the mirror image of the cells in the ghost cells
   bool check_inv_domain;
   bool no_comm; // create the updaters without ranges and without a communicator
-  bool fuse_cell_update; // flag passed to the updaters
   // function that sets the state of the cell idx with center xc
   void (*state)(double gas_gamma, const int *idx, const double *xc, double *q);
 };
@@ -281,7 +280,6 @@ wp_prob_init(struct wp_prob *p, const struct wp_prob_inp *inp)
       .geom = p->geom,
       .comm = inp->no_comm ? 0 : p->comm,
       .use_gpu = p->use_gpu,
-      .fuse_cell_update = inp->fuse_cell_update,
       .work_src = d > 0 ? p->slvr[0] : 0,
     };
     slvr_inp.is_physical_edge[0][0] = slvr_inp.is_physical_edge[0][1] = inp->is_physical_edge;
@@ -733,11 +731,10 @@ test_geom_terms_wall_conservation(void)
  *
  * @param use_gpu Run on the device.
  * @param mapc2p Map, or 0 for a uniform grid.
- * @param fuse_cell_update The device uses the fused cell update.
  * @param dt_suggested On output, suggested time step of each direction.
  */
 static void
-cfl_failure(bool use_gpu, evalf_t mapc2p, bool fuse_cell_update, double *dt_suggested)
+cfl_failure(bool use_gpu, evalf_t mapc2p, double *dt_suggested)
 {
   struct wp_prob p;
   wp_prob_init(
@@ -749,7 +746,6 @@ cfl_failure(bool use_gpu, evalf_t mapc2p, bool fuse_cell_update, double *dt_sugg
       .rp_type = WV_EULER_RP_ROE,
       .is_geom_varying = mapc2p != 0,
       .check_inv_domain = true,
-      .fuse_cell_update = fuse_cell_update,
       .state = smooth_state,
     }
   );
@@ -768,7 +764,7 @@ static void
 test_cfl_failure(void)
 {
   double dt_suggested[2];
-  cfl_failure(false, wavy_mapc2p, false, dt_suggested);
+  cfl_failure(false, wavy_mapc2p, dt_suggested);
 }
 
 #ifdef GKYL_HAVE_CUDA
@@ -778,6 +774,7 @@ test_cfl_failure(void)
  * cells that took the low-order update. On a periodic grid and between walls the device update
  * conserves mass and energy.
  *
+ * @param cells Number of cells in x and y.
  * @param mapc2p Map, or 0 for a uniform grid.
  * @param rp_type Riemann solver.
  * @param is_physical_edge The x edges are physical boundaries.
@@ -787,13 +784,12 @@ test_cfl_failure(void)
  * @param dt Time step of a sweep.
  * @param has_bad_cells Expect cells that take the low-order update.
  * @param tol Largest difference of host and device, relative to the largest component.
- * @param fuse_cell_update The device uses the fused cell update.
  */
 static void
-dev_matches_host_with(
-  evalf_t mapc2p, enum gkyl_wv_euler_rp rp_type, bool is_physical_edge, bool is_wall_edge,
-  void (*state)(double gas_gamma, const int *idx, const double *xc, double *q), int num_sweeps,
-  double dt, bool has_bad_cells, double tol, bool fuse_cell_update
+dev_matches_host_on(
+  const int *cells, evalf_t mapc2p, enum gkyl_wv_euler_rp rp_type, bool is_physical_edge,
+  bool is_wall_edge, void (*state)(double gas_gamma, const int *idx, const double *xc, double *q),
+  int num_sweeps, double dt, bool has_bad_cells, double tol
 )
 {
   struct wp_prob p[2];
@@ -804,14 +800,13 @@ dev_matches_host_with(
       &p[i],
       &(struct wp_prob_inp){
         .use_gpu = i == 1,
-        .cells = {24, 32},
+        .cells = {cells[0], cells[1]},
         .mapc2p = mapc2p,
         .rp_type = rp_type,
         .is_geom_varying = mapc2p != 0,
         .is_physical_edge = is_physical_edge,
         .is_wall_edge = is_wall_edge,
         .check_inv_domain = true,
-        .fuse_cell_update = fuse_cell_update,
         .state = state,
       }
     );
@@ -835,8 +830,8 @@ dev_matches_host_with(
 }
 
 /**
- * Check the device update that stores the faces against the host update (see
- * dev_matches_host_with).
+ * Check the device update against the host update on a grid of 24 x 32 cells (see
+ * dev_matches_host_on).
  *
  * @param mapc2p Map, or 0 for a uniform grid.
  * @param rp_type Riemann solver.
@@ -855,30 +850,30 @@ dev_matches_host(
   double dt, bool has_bad_cells, double tol
 )
 {
-  dev_matches_host_with(
-    mapc2p, rp_type, is_physical_edge, is_wall_edge, state, num_sweeps, dt, has_bad_cells, tol,
-    false
+  dev_matches_host_on(
+    (int[]){24, 32}, mapc2p, rp_type, is_physical_edge, is_wall_edge, state, num_sweeps, dt,
+    has_bad_cells, tol
   );
 }
 
 static void
 test_dev_matches_host(void)
 {
-  dev_matches_host(0, WV_EULER_RP_ROE, false, false, smooth_state, 8, 0.004, false, 1e-11);
-  dev_matches_host(0, WV_EULER_RP_HLLC, false, false, smooth_state, 8, 0.004, false, 1e-11);
-  dev_matches_host(0, WV_EULER_RP_LAX, false, false, smooth_state, 8, 0.004, false, 1e-11);
-  dev_matches_host(0, WV_EULER_RP_HLL, false, false, smooth_state, 8, 0.004, false, 1e-11);
+  dev_matches_host(0, WV_EULER_RP_ROE, false, false, smooth_state, 8, 0.004, false, 1e-14);
+  dev_matches_host(0, WV_EULER_RP_HLLC, false, false, smooth_state, 8, 0.004, false, 1e-14);
+  dev_matches_host(0, WV_EULER_RP_LAX, false, false, smooth_state, 8, 0.004, false, 1e-14);
+  dev_matches_host(0, WV_EULER_RP_HLL, false, false, smooth_state, 8, 0.004, false, 1e-14);
 }
 
 static void
 test_dev_matches_host_mapped(void)
 {
-  dev_matches_host(wavy_mapc2p, WV_EULER_RP_ROE, false, false, smooth_state, 8, 0.004, false, 1e-11);
+  dev_matches_host(wavy_mapc2p, WV_EULER_RP_ROE, false, false, smooth_state, 8, 0.004, false, 1e-14);
   dev_matches_host(
-    wavy_mapc2p, WV_EULER_RP_HLLC, false, false, smooth_state, 8, 0.004, false, 1e-11
+    wavy_mapc2p, WV_EULER_RP_HLLC, false, false, smooth_state, 8, 0.004, false, 1e-14
   );
-  dev_matches_host(wavy_mapc2p, WV_EULER_RP_LAX, false, false, smooth_state, 8, 0.004, false, 1e-11);
-  dev_matches_host(wavy_mapc2p, WV_EULER_RP_HLL, false, false, smooth_state, 8, 0.004, false, 1e-11);
+  dev_matches_host(wavy_mapc2p, WV_EULER_RP_LAX, false, false, smooth_state, 8, 0.004, false, 1e-14);
+  dev_matches_host(wavy_mapc2p, WV_EULER_RP_HLL, false, false, smooth_state, 8, 0.004, false, 1e-14);
 }
 
 // On a mapped grid the x edges are physical boundaries, open or walls. The device update gives
@@ -890,16 +885,16 @@ static void
 test_dev_matches_host_edges(void)
 {
   dev_matches_host(
-    rippled_mapc2p, WV_EULER_RP_ROE, true, false, smooth_state, 8, 0.004, false, 1e-11
+    rippled_mapc2p, WV_EULER_RP_ROE, true, false, smooth_state, 8, 0.004, false, 1e-14
   );
   dev_matches_host(
-    rippled_mapc2p, WV_EULER_RP_HLLC, true, false, smooth_state, 8, 0.004, false, 1e-11
+    rippled_mapc2p, WV_EULER_RP_HLLC, true, false, smooth_state, 8, 0.004, false, 1e-14
   );
   dev_matches_host(
-    rippled_mapc2p, WV_EULER_RP_ROE, true, true, smooth_state, 8, 0.004, false, 1e-11
+    rippled_mapc2p, WV_EULER_RP_ROE, true, true, smooth_state, 8, 0.004, false, 1e-14
   );
   dev_matches_host(
-    rippled_mapc2p, WV_EULER_RP_HLLC, true, true, smooth_state, 8, 0.004, false, 1e-11
+    rippled_mapc2p, WV_EULER_RP_HLLC, true, true, smooth_state, 8, 0.004, false, 1e-14
   );
   dev_matches_host(
     rippled_mapc2p, WV_EULER_RP_ROE, true, false, blocks_state, 24, 1.5e-4, true, 1e-10
@@ -913,6 +908,33 @@ test_dev_matches_host_edges(void)
   dev_matches_host(
     rippled_mapc2p, WV_EULER_RP_ROE, true, true, blocks_state, 1, 1.5e-4, true, 1e-14
   );
+}
+
+// The host update reads the geometry of each cell, with or without the geometry terms of
+// is_geom_varying. The device update does the same. Here the grid is mapped and the flag is off.
+static void
+test_dev_cell_geom(void)
+{
+  struct wp_prob p[2];
+  for (int i = 0; i < 2; ++i) {
+    wp_prob_init(
+      &p[i],
+      &(struct wp_prob_inp){
+        .use_gpu = i == 1,
+        .cells = {67, 35},
+        .mapc2p = wavy_mapc2p,
+        .rp_type = WV_EULER_RP_ROE,
+        .check_inv_domain = true,
+        .state = smooth_state,
+      }
+    );
+    wp_prob_advance(&p[i], 8, 0.004);
+  }
+  double diff = wp_prob_diff(&p[0], &p[1], 0);
+  TEST_CHECK(diff < 1e-14);
+  TEST_MSG("largest relative difference of host and device: %g", diff);
+  wp_prob_release(&p[0]);
+  wp_prob_release(&p[1]);
 }
 
 static void
@@ -931,93 +953,50 @@ test_dev_periodic_conservation(void)
   periodic_conservation(true, wavy_mapc2p);
 }
 
+// A rejected time step on a uniform and on a mapped grid.
 static void
 test_dev_cfl_failure(void)
 {
-  double dt_host[2], dt_dev[2];
-  cfl_failure(false, wavy_mapc2p, false, dt_host);
-  cfl_failure(true, wavy_mapc2p, false, dt_dev);
-  for (int d = 0; d < 2; ++d) {
-    TEST_CHECK(fabs(dt_host[d] - dt_dev[d]) < 1e-12 * dt_host[d]);
-    TEST_MSG(
-      "direction %d: time step suggested: host %.16g, device %.16g", d, dt_host[d], dt_dev[d]
-    );
-  }
-}
-
-/**
- * Check that the fused cell update gives the solution of the device update that stores the
- * faces, with the same count of cells that took the low-order update.
- *
- * @param rp_type Riemann solver.
- * @param state Function that sets the state of a cell.
- * @param num_sweeps Number of sweeps.
- * @param dt Time step of a sweep.
- * @param has_bad_cells Expect cells that take the low-order update.
- * @param tol Largest difference of the two updates, relative to the largest component.
- */
-static void
-dev_fused_matches_stored(
-  enum gkyl_wv_euler_rp rp_type,
-  void (*state)(double gas_gamma, const int *idx, const double *xc, double *q), int num_sweeps,
-  double dt, bool has_bad_cells, double tol
-)
-{
-  struct wp_prob p[2];
-  long num_bad[2];
+  evalf_t maps[2] = {0, wavy_mapc2p};
   for (int i = 0; i < 2; ++i) {
-    wp_prob_init(
-      &p[i],
-      &(struct wp_prob_inp){
-        .use_gpu = true,
-        .cells = {24, 32},
-        .rp_type = rp_type,
-        .check_inv_domain = true,
-        .fuse_cell_update = i == 1,
-        .state = state,
-      }
-    );
-    num_bad[i] = wp_prob_advance(&p[i], num_sweeps, dt);
+    double dt_host[2], dt_dev[2];
+    cfl_failure(false, maps[i], dt_host);
+    cfl_failure(true, maps[i], dt_dev);
+    for (int d = 0; d < 2; ++d) {
+      TEST_CHECK(fabs(dt_host[d] - dt_dev[d]) < 1e-12 * dt_host[d]);
+      TEST_MSG(
+        "direction %d: time step suggested: host %.16g, device %.16g", d, dt_host[d], dt_dev[d]
+      );
+    }
   }
-  TEST_CHECK(has_bad_cells ? num_bad[0] > 0 : num_bad[0] == 0);
-  TEST_CHECK(num_bad[0] == num_bad[1]);
-  TEST_MSG("cells that took the update of low order: stored %ld, fused %ld", num_bad[0], num_bad[1]);
-  double diff = wp_prob_diff(&p[0], &p[1], 0);
-  TEST_CHECK(diff < tol);
-  TEST_MSG("largest relative difference of the two device updates: %g", diff);
-  wp_prob_release(&p[0]);
-  wp_prob_release(&p[1]);
 }
 
+// The device sweep updates tiles of up to 29 cells along the sweep and two lines of cells across
+// it. On 67 x 35 cells a line has several tiles in both directions, the last one shorter, and
+// the last tile across the sweep has one line. The state with blocks gives low-order faces on
+// the edges of the tiles. It amplifies the round-off differences of host and device, which reach
+// 3e-10 after 24 sweeps, so the check of two sweeps has the tight tolerance.
 static void
-test_dev_fused_cell_update(void)
+test_dev_tiles(void)
 {
+  int cells[2] = {67, 35};
   for (int r = 0; r < 4; ++r) {
-    dev_matches_host_with(0, rp_types[r], false, false, smooth_state, 8, 0.004, false, 1e-11, true);
-    dev_fused_matches_stored(rp_types[r], smooth_state, 8, 0.004, false, 1e-14);
+    dev_matches_host_on(cells, 0, rp_types[r], false, false, smooth_state, 8, 0.004, false, 1e-14);
   }
-  // Cells that take the low-order update. The state with blocks amplifies the round-off
-  // differences over many sweeps, so the check of one sweep has the tight tolerance.
-  dev_matches_host_with(
-    0, WV_EULER_RP_ROE, false, false, blocks_state, 24, 1.5e-4, true, 1e-11, true
+  dev_matches_host_on(
+    cells, wavy_mapc2p, WV_EULER_RP_ROE, false, false, smooth_state, 8, 0.004, false, 1e-14
   );
-  dev_fused_matches_stored(WV_EULER_RP_ROE, blocks_state, 1, 1.5e-4, true, 1e-14);
-  dev_fused_matches_stored(WV_EULER_RP_ROE, blocks_state, 24, 1.5e-4, true, 1e-11);
-  // an updater with a map stores the faces
-  dev_matches_host_with(
-    wavy_mapc2p, WV_EULER_RP_ROE, false, false, smooth_state, 8, 0.004, false, 1e-11, true
+  dev_matches_host_on(
+    cells, rippled_mapc2p, WV_EULER_RP_ROE, true, true, smooth_state, 8, 0.004, false, 1e-14
   );
-
-  // a rejected time step
-  double dt_host[2], dt_dev[2];
-  cfl_failure(false, 0, false, dt_host);
-  cfl_failure(true, 0, true, dt_dev);
-  for (int d = 0; d < 2; ++d) {
-    TEST_CHECK(fabs(dt_host[d] - dt_dev[d]) < 1e-12 * dt_host[d]);
-    TEST_MSG(
-      "direction %d: time step suggested: host %.16g, device %.16g", d, dt_host[d], dt_dev[d]
-    );
-  }
+  dev_matches_host_on(cells, 0, WV_EULER_RP_ROE, false, false, blocks_state, 2, 1e-4, true, 1e-14);
+  dev_matches_host_on(cells, 0, WV_EULER_RP_ROE, false, false, blocks_state, 24, 1e-4, true, 1e-8);
+  dev_matches_host_on(
+    cells, rippled_mapc2p, WV_EULER_RP_ROE, true, false, blocks_state, 2, 1e-4, true, 1e-13
+  );
+  dev_matches_host_on(
+    cells, rippled_mapc2p, WV_EULER_RP_ROE, true, false, blocks_state, 24, 1e-4, true, 1e-8
+  );
 }
 
 #endif
@@ -1036,10 +1015,11 @@ TEST_LIST = {
   {"dev_matches_host", test_dev_matches_host},
   {"dev_matches_host_mapped", test_dev_matches_host_mapped},
   {"dev_matches_host_edges", test_dev_matches_host_edges},
+  {"dev_cell_geom", test_dev_cell_geom},
   {"dev_matches_host_low_order", test_dev_matches_host_low_order},
   {"dev_periodic_conservation", test_dev_periodic_conservation},
   {"dev_cfl_failure", test_dev_cfl_failure},
-  {"dev_fused_cell_update", test_dev_fused_cell_update},
+  {"dev_tiles", test_dev_tiles},
 #endif
   {NULL, NULL}
 };

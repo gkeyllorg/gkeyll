@@ -9,6 +9,20 @@ extern "C" {
 
 #include <cassert>
 
+#include <gkyl_wave_prop_cu_priv.h>
+
+// Functions of the equations for the device sweep of gkyl_wave_prop (see
+// gkyl_wave_prop_cu_priv.h).
+struct wv_maxwell_sweep_funcs {
+  static constexpr int num_equations = 8, num_waves = 6;
+  static constexpr wv_fuse_waves_qfluct_t waves_qfluct = fused_rotate_waves_qfluct;
+  static constexpr wv_check_inv check_inv = ::check_inv;
+  static constexpr wv_rotate_to_local rotate_to_local = rot_to_local;
+  static constexpr wv_rotate_to_global rotate_to_global = rot_to_global;
+  static constexpr wv_flux_t flux = maxwell_local_flux;
+  static constexpr wv_char_parts_t char_parts = maxwell_char_parts;
+};
+
 // CUDA kernel to set device pointers to maxwell kernel functions
 // Doing function pointer stuff in here avoids troublesome cudaMemcpyFromSymbol
 __global__ static void
@@ -61,8 +75,8 @@ gkyl_wv_maxwell_cu_dev_inew(const struct gkyl_wv_maxwell_inp *inp)
   // Set the host copies of the pointers, which the host reads to check for the device functions.
   maxwell->eqn.flux_func = maxwell_local_flux;
   maxwell->eqn.char_parts_func = maxwell_char_parts;
-  maxwell->eqn.fuse_waves_qfluct_func = fused_rotate_waves_qfluct;
-  maxwell->eqn.fuse_check_inv_func = fuse_check_inv;
+  // device sweep of gkyl_wave_prop for these equations
+  maxwell->eqn.wave_prop_sweep_cu_func = gkyl_wave_prop_sweep_cu<wv_maxwell_sweep_funcs>;
 
   maxwell->eqn.flags = 0;
   GKYL_SET_CU_ALLOC(maxwell->eqn.flags);

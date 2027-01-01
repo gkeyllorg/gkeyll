@@ -5217,7 +5217,6 @@ mom_app_new(lua_State *L)
   }
 
   mom.cfl_frac = glua_tbl_get_number(L, "cflFrac", 0.95);
-  mom.fuse_cell_update = glua_tbl_get_bool(L, "fuseCellUpdate", false);
 
   mom.scheme_type = glua_tbl_get_integer(L, "schemeType", 0);
   mom.source_split = glua_tbl_get_integer(L, "sourceSplit", GKYL_MOMENT_SOURCE_OUTER);

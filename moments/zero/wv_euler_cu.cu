@@ -9,6 +9,25 @@ extern "C" {
 
 #include <cassert>
 
+#include <gkyl_wave_prop_cu_priv.h>
+
+/**
+ * Functions of the Euler equations for the device sweep of gkyl_wave_prop (see
+ * gkyl_wave_prop_cu_priv.h).
+ *
+ * @tparam WAVES_QFLUCT Fused wave and fluctuation function of the Riemann solver.
+ * @tparam NUM_WAVES Number of waves of the Riemann solver.
+ */
+template <wv_fuse_waves_qfluct_t WAVES_QFLUCT, int NUM_WAVES> struct wv_euler_sweep_funcs {
+  static constexpr int num_equations = 5, num_waves = NUM_WAVES;
+  static constexpr wv_fuse_waves_qfluct_t waves_qfluct = WAVES_QFLUCT;
+  static constexpr wv_check_inv check_inv = ::check_inv;
+  static constexpr wv_rotate_to_local rotate_to_local = rot_to_local;
+  static constexpr wv_rotate_to_global rotate_to_global = rot_to_global;
+  static constexpr wv_flux_t flux = euler_local_flux;
+  static constexpr wv_char_parts_t char_parts = euler_char_parts;
+};
+
 // CUDA kernel to set device pointers to euler kernel functions
 // Doing function pointer stuff in here avoids troublesome cudaMemcpyFromSymbol
 __global__ static void
@@ -77,31 +96,33 @@ gkyl_wv_euler_cu_dev_inew(const struct gkyl_wv_euler_inp *inp)
 
   euler->gas_gamma = inp->gas_gamma;
 
-  // Set the number of waves on the host, which sizes the wave arrays, and the fused functions,
-  // which the host reads to check for the device functions.
+  // Set the number of waves and the device sweep of the Riemann solver on the host.
   switch (inp->rp_type) {
     case WV_EULER_RP_ROE:
       euler->eqn.num_waves = 3;
-      euler->eqn.fuse_waves_qfluct_func = fused_rotate_waves_qfluct_roe_l;
+      euler->eqn.wave_prop_sweep_cu_func =
+        gkyl_wave_prop_sweep_cu<wv_euler_sweep_funcs<fused_rotate_waves_qfluct_roe_l, 3>>;
       break;
 
     case WV_EULER_RP_HLLC:
       euler->eqn.num_waves = 3;
-      euler->eqn.fuse_waves_qfluct_func = fused_rotate_waves_qfluct_hllc_l;
+      euler->eqn.wave_prop_sweep_cu_func =
+        gkyl_wave_prop_sweep_cu<wv_euler_sweep_funcs<fused_rotate_waves_qfluct_hllc_l, 3>>;
       break;
 
     case WV_EULER_RP_LAX:
       euler->eqn.num_waves = 2;
-      euler->eqn.fuse_waves_qfluct_func = fused_rotate_waves_qfluct_lax_l;
+      euler->eqn.wave_prop_sweep_cu_func =
+        gkyl_wave_prop_sweep_cu<wv_euler_sweep_funcs<fused_rotate_waves_qfluct_lax_l, 2>>;
       break;
 
     case WV_EULER_RP_HLL:
       euler->eqn.num_waves = 2;
-      euler->eqn.fuse_waves_qfluct_func = fused_rotate_waves_qfluct_hll_l;
+      euler->eqn.wave_prop_sweep_cu_func =
+        gkyl_wave_prop_sweep_cu<wv_euler_sweep_funcs<fused_rotate_waves_qfluct_hll_l, 2>>;
       break;
   }
 
-  euler->eqn.fuse_check_inv_func = fuse_check_inv;
   // Set the host copies of the pointers, which the host reads to check for the device functions.
   euler->eqn.flux_func = euler_local_flux;
   euler->eqn.char_parts_func = euler_char_parts;

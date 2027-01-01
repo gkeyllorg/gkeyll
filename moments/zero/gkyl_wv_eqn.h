@@ -93,6 +93,13 @@ typedef void (*wv_char_parts_t)(
   double *speeds
 );
 
+// Input of one pass of the device sweep of gkyl_wave_prop (see gkyl_wave_prop_priv.h).
+struct gkyl_wave_prop_sweep_cu_inp;
+
+// Host function pointer to launch one pass of the device sweep of gkyl_wave_prop. The device file
+// of an equation compiles the sweep kernel with the functions of the equation inlined.
+typedef void (*wv_wave_prop_sweep_cu_t)(const struct gkyl_wave_prop_sweep_cu_inp *inp);
+
 struct gkyl_wv_eqn {
   enum gkyl_eqn_type type; // Equation type
   int num_equations; // number of equations in system
@@ -129,6 +136,10 @@ struct gkyl_wv_eqn {
   // mapped grid (see is_geom_varying in gkyl_wave_prop.h).
   wv_flux_t flux_func;
   wv_char_parts_t char_parts_func;
+
+  // Launcher of the device sweep of gkyl_wave_prop. The host object of a device equation holds
+  // it, and gkyl_wave_prop needs it to run on the device.
+  wv_wave_prop_sweep_cu_t wave_prop_sweep_cu_func;
 
   struct gkyl_wv_embed_geo *embed_geo; // embedded geometry object
   struct gkyl_wv_resistive_layer *resistive_layer; // resistive layer object
