@@ -92,12 +92,10 @@ vm_pkpm_species_source_init(
   gkyl_array_copy(src->n_src, n_src_host);
   gkyl_array_release(moms_host);
   gkyl_array_release(n_src_host);
-  // The evolved fluid carries the position-map Jacobian.
+  // The evolved fluid carries the Jacobian of the grid.
   src->fluid_src = mkarr(app->use_gpu, 5 * nc, app->local_ext.volume);
   gkyl_array_copy(src->fluid_src, src->fluid_src_host);
-  gkyl_vlasov_position_map_rescale_jacobpos_conf(
-    app->pos_map, &app->local_ext, src->fluid_src, src->fluid_src
-  );
+  vlasov_conf_mul_jacob(app, &app->local_ext, src->fluid_src, src->fluid_src);
   // The fluid aspect adds the fluid image of the profile, scaled by the rate of the stage.
   s->fluid->pkpm.src_fluid = src->fluid_src;
   s->fluid->pkpm.src_scale = src->scale;
@@ -205,9 +203,7 @@ vm_pkpm_species_source_calc_dist(
     src->proj_lte, &app->local, &s->kinetic->local, src->moms_lte, s->fluid->pkpm.rho,
     s->fluid->pkpm.u, s->fluid->pkpm.xi, app->field->bvar, src->f_src
   );
-  gkyl_vlasov_position_map_rescale_jacobpos(
-    app->pos_map, &s->kinetic->basis, &s->kinetic->local, src->f_src, src->f_src
-  );
+  vlasov_phase_mul_jacob(app, &app->local, &s->kinetic->local, src->f_src, src->f_src);
   gkyl_dg_div_op_range(
     src->div_mem, &app->basis, 0, src->n_ratio, 0, src->n_src, 0, s->fluid->pkpm.rho, &app->local
   );

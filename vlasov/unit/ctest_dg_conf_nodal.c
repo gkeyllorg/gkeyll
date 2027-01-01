@@ -1,6 +1,8 @@
 // The conversions between modal expansions and the configuration-nodal, velocity-modal form:
 // they must agree with the basis functions, invert each other, act block by block, and turn
-// p=1 weak products into pointwise products at the nodes.
+// p=1 weak products into pointwise products at the nodes. The scaling by a factor given at the
+// nodes must scale the node values, and multiply every coefficient by the factor where it is the
+// same at every node of a cell.
 #include <math.h>
 #include <stdlib.h>
 
@@ -262,6 +264,138 @@ test_phase_3x1v(void)
   test_phase(3);
 }
 
+// A factor at the nodes of the cells of a range: different at every node in the even cells, the
+// same at every node in the odd ones, and 1 in the first cell.
+static struct gkyl_array *
+node_factor(const struct gkyl_range *crange, int num_nodes)
+{
+  struct gkyl_array *factor = gkyl_array_new(GKYL_DOUBLE, num_nodes, crange->volume);
+  for (long loc = 0; loc < crange->volume; ++loc) {
+    double *factor_d = gkyl_array_fetch(factor, loc);
+    double uniform = 1.0 + 0.5 * rnd();
+    for (int q = 0; q < num_nodes; ++q) {
+      factor_d[q] = loc == 0 ? 1.0 : (loc % 2 ? uniform : 1.0 + 0.5 * rnd());
+    }
+  }
+  return factor;
+}
+
+// The scaling by a factor at the nodes: the node values of the output (the velocity-space
+// expansions at the nodes, in phase space) are those of the input times the factor; where the
+// factor is the same at every node of a cell every coefficient is the input coefficient times
+// that value, to the last bit (the input itself where the factor is 1); and the scaling in place
+// gives the same array.
+static void
+test_scale(int cdim)
+{
+  struct gkyl_basis cbasis, pbasis;
+  gkyl_cart_modal_serendip(&cbasis, cdim, 1);
+  gkyl_cart_modal_ser_hybrid(&pbasis, cdim, 1);
+  int np = pbasis.num_basis, nc = cbasis.num_basis;
+  int lower[GKYL_MAX_DIM], upper[GKYL_MAX_DIM];
+  for (int d = 0; d < cdim + 1; ++d) {
+    lower[d] = 1;
+    upper[d] = NUM_CELLS;
+  }
+  struct gkyl_range crange, prange;
+  gkyl_range_init(&crange, cdim, lower, upper);
+  gkyl_range_init(&prange, cdim + 1, lower, upper);
+  struct gkyl_dg_conf_nodal *up = gkyl_dg_conf_nodal_inew(&(struct gkyl_dg_conf_nodal_inp){
+    .conf_basis = &cbasis,
+    .phase_basis = &pbasis,
+    .use_gpu = false,
+  });
+  struct gkyl_array *factor = node_factor(&crange, nc);
+
+  for (int is_phase = 0; is_phase < 2; ++is_phase) {
+    const struct gkyl_range *range = is_phase ? &prange : &crange;
+    int nb = is_phase ? np : nc, num_vel = nb / nc;
+    struct gkyl_array *fin = gkyl_array_new(GKYL_DOUBLE, NUM_BLOCKS * nb, range->volume);
+    struct gkyl_array *fout = gkyl_array_new(GKYL_DOUBLE, NUM_BLOCKS * nb, range->volume);
+    struct gkyl_array *in_place = gkyl_array_new(GKYL_DOUBLE, NUM_BLOCKS * nb, range->volume);
+    struct gkyl_array *nodal_in = gkyl_array_new(GKYL_DOUBLE, NUM_BLOCKS * nb, range->volume);
+    struct gkyl_array *nodal_out = gkyl_array_new(GKYL_DOUBLE, NUM_BLOCKS * nb, range->volume);
+    fill_random(fin);
+    gkyl_array_copy(in_place, fin);
+    if (is_phase) {
+      gkyl_dg_conf_nodal_phase_scale(up, &crange, &prange, factor, fin, fout);
+      gkyl_dg_conf_nodal_phase_scale(up, &crange, &prange, factor, in_place, in_place);
+      gkyl_dg_conf_nodal_phase_to_nodal(up, &prange, fin, nodal_in);
+      gkyl_dg_conf_nodal_phase_to_nodal(up, &prange, fout, nodal_out);
+    } else {
+      gkyl_dg_conf_nodal_conf_scale(up, &crange, factor, fin, fout);
+      gkyl_dg_conf_nodal_conf_scale(up, &crange, factor, in_place, in_place);
+      gkyl_dg_conf_nodal_conf_to_nodal(up, &crange, fin, nodal_in);
+      gkyl_dg_conf_nodal_conf_to_nodal(up, &crange, fout, nodal_out);
+    }
+
+    double err_node = 0.0;
+    long num_uniform = 0, num_exact = 0, num_same = 0, num_unit = 0;
+    struct gkyl_range_iter iter;
+    gkyl_range_iter_init(&iter, range);
+    while (gkyl_range_iter_next(&iter)) {
+      long loc = gkyl_range_idx(range, iter.idx), conf_loc = gkyl_range_idx(&crange, iter.idx);
+      const double *factor_d = gkyl_array_cfetch(factor, conf_loc);
+      const double *fin_d = gkyl_array_cfetch(fin, loc), *fout_d = gkyl_array_cfetch(fout, loc);
+      const double *in_place_d = gkyl_array_cfetch(in_place, loc);
+      const double *nodal_in_d = gkyl_array_cfetch(nodal_in, loc);
+      const double *nodal_out_d = gkyl_array_cfetch(nodal_out, loc);
+      bool is_uniform = true;
+      for (int q = 1; q < nc; ++q) {
+        is_uniform = is_uniform && factor_d[q] == factor_d[0];
+      }
+      for (int b = 0; b < NUM_BLOCKS; ++b) {
+        for (int q = 0; q < nc; ++q) {
+          for (int j = 0; j < num_vel; ++j) {
+            int k = b * nb + q * num_vel + j;
+            err_node = fmax(err_node, fabs(nodal_out_d[k] - factor_d[q] * nodal_in_d[k]));
+          }
+        }
+        for (int k = b * nb; k < (b + 1) * nb; ++k) {
+          num_same += fout_d[k] == in_place_d[k];
+          if (is_uniform) {
+            num_uniform += 1;
+            num_exact += fout_d[k] == factor_d[0] * fin_d[k];
+            num_unit += factor_d[0] == 1.0 && fout_d[k] == fin_d[k];
+          }
+        }
+      }
+    }
+    TEST_CHECK(err_node < 1.0e-14);
+    TEST_MSG("%dx %s: node values off by %g", cdim, is_phase ? "phase" : "conf", err_node);
+    TEST_CHECK(num_uniform > 0 && num_exact == num_uniform);
+    TEST_MSG("%dx: %ld of %ld coefficients of uniform cells exact", cdim, num_exact, num_uniform);
+    TEST_CHECK(num_unit > 0);
+    TEST_CHECK(num_same == (long)range->volume * NUM_BLOCKS * nb);
+
+    gkyl_array_release(fin);
+    gkyl_array_release(fout);
+    gkyl_array_release(in_place);
+    gkyl_array_release(nodal_in);
+    gkyl_array_release(nodal_out);
+  }
+  gkyl_array_release(factor);
+  gkyl_dg_conf_nodal_release(up);
+}
+
+static void
+test_scale_1x(void)
+{
+  test_scale(1);
+}
+
+static void
+test_scale_2x(void)
+{
+  test_scale(2);
+}
+
+static void
+test_scale_3x(void)
+{
+  test_scale(3);
+}
+
 #ifdef GKYL_HAVE_CUDA
 
 // Largest difference between two host arrays, against the largest value of the first.
@@ -340,6 +474,38 @@ test_device(int cdim)
     gkyl_array_release(fin_dev);
     gkyl_array_release(fout_dev);
   }
+  // The scaling by a factor at the nodes, in configuration space and in phase space.
+  struct gkyl_array *factor = node_factor(&crange, cbasis.num_basis);
+  struct gkyl_array *factor_dev =
+    gkyl_array_cu_dev_new(GKYL_DOUBLE, cbasis.num_basis, crange.volume);
+  gkyl_array_copy(factor_dev, factor);
+  for (int is_phase = 0; is_phase < 2; ++is_phase) {
+    const struct gkyl_range *range = is_phase ? &prange : &crange;
+    int num_comp = NUM_BLOCKS * (is_phase ? pbasis.num_basis : cbasis.num_basis);
+    struct gkyl_array *fin = gkyl_array_new(GKYL_DOUBLE, num_comp, range->volume);
+    struct gkyl_array *fout_ho = gkyl_array_new(GKYL_DOUBLE, num_comp, range->volume);
+    struct gkyl_array *fout = gkyl_array_new(GKYL_DOUBLE, num_comp, range->volume);
+    struct gkyl_array *fin_dev = gkyl_array_cu_dev_new(GKYL_DOUBLE, num_comp, range->volume);
+    struct gkyl_array *fout_dev = gkyl_array_cu_dev_new(GKYL_DOUBLE, num_comp, range->volume);
+    fill_random(fin);
+    gkyl_array_copy(fin_dev, fin);
+    if (is_phase) {
+      gkyl_dg_conf_nodal_phase_scale(up_ho, &crange, &prange, factor, fin, fout_ho);
+      gkyl_dg_conf_nodal_phase_scale(up_dev, &crange, &prange, factor_dev, fin_dev, fout_dev);
+    } else {
+      gkyl_dg_conf_nodal_conf_scale(up_ho, &crange, factor, fin, fout_ho);
+      gkyl_dg_conf_nodal_conf_scale(up_dev, &crange, factor_dev, fin_dev, fout_dev);
+    }
+    gkyl_array_copy(fout, fout_dev);
+    check_same(is_phase ? "phase_scale" : "conf_scale", cdim, fout_ho, fout);
+    gkyl_array_release(fin);
+    gkyl_array_release(fout_ho);
+    gkyl_array_release(fout);
+    gkyl_array_release(fin_dev);
+    gkyl_array_release(fout_dev);
+  }
+  gkyl_array_release(factor);
+  gkyl_array_release(factor_dev);
   gkyl_dg_conf_nodal_release(up_ho);
   gkyl_dg_conf_nodal_release(up_dev);
 }
@@ -371,6 +537,9 @@ TEST_LIST = {
   {"phase_1x1v", test_phase_1x1v},
   {"phase_2x1v", test_phase_2x1v},
   {"phase_3x1v", test_phase_3x1v},
+  {"scale_1x", test_scale_1x},
+  {"scale_2x", test_scale_2x},
+  {"scale_3x", test_scale_3x},
 #ifdef GKYL_HAVE_CUDA
   {"device_1x", test_device_1x},
   {"device_2x", test_device_2x},

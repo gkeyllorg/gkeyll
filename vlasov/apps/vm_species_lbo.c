@@ -156,7 +156,7 @@ static void
 vmlbo_other_moms_pkpm(gkyl_vlasov_app *app, struct vm_lbo_collisions *lbo, int coll_idx)
 {
   gkyl_pkpm_coll_cross_kinetic_moms(
-    lbo->pkpm_conv, &app->local, app->pos_map->jacob_pos_gauss,
+    lbo->pkpm_conv, &app->local, app->jacob_nodes,
     lbo->pkpm_partner[coll_idx]->coll_cross->prim_fluid, lbo->other_moms[coll_idx],
     lbo->other_prim_moms[coll_idx]
   );
@@ -206,8 +206,7 @@ static void
 vmlbo_prim_nodal_calc(gkyl_vlasov_app *app, struct vm_lbo_collisions *lbo)
 {
   gkyl_pkpm_coll_cross_kinetic_prim(
-    lbo->pkpm_conv, &app->local, app->pos_map->jacob_pos_gauss, lbo->moms.marr, lbo->prim_moms,
-    lbo->prim_nodal
+    lbo->pkpm_conv, &app->local, app->jacob_nodes, lbo->moms.marr, lbo->prim_moms, lbo->prim_nodal
   );
 }
 

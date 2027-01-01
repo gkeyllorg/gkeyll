@@ -77,8 +77,8 @@ vm_pkpm_species_bgk_kinetic_rhs_explicit(
 )
 {
   gkyl_pkpm_bgk_collisions_advance(
-    bgk->up_bgk, &app->local, &kin->local_vel, &kin->local, bgk->rate,
-    app->pos_map->jacob_pos_gauss, bgk->f_lte, fin, rhs, kin->cflrate
+    bgk->up_bgk, &app->local, &kin->local_vel, &kin->local, bgk->rate, app->jacob_nodes, bgk->f_lte,
+    fin, rhs, kin->cflrate
   );
 }
 
@@ -185,7 +185,7 @@ vm_pkpm_species_bgk_implicit_advance(
   struct timespec tm = gkyl_wall_clock();
   gkyl_pkpm_bgk_collisions_implicit_advance(
     bgk->up_bgk, &app->local, &s->kinetic->local_vel, &s->kinetic->local, bgk->shape,
-    app->pos_map->jacob_pos_gauss, bgk->f_lte, f
+    app->jacob_nodes, bgk->f_lte, f
   );
   app->stat.species_coll_tm += gkyl_time_diff_now_sec(tm);
 }

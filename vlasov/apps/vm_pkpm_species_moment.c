@@ -63,10 +63,8 @@ vm_pkpm_species_moment_diag_calc(
   int num_mom = gkyl_dg_updater_moment_pkpm_num_mom(s->kinetic->pkpm.moms_diag.mcalc);
   static const int xi_pow[8] = {0, 1, 2, 2, 3, 3, 4, 4};
   // n = rho/m from the PHYSICAL density; the moments of the evolved J [F, G] carry one factor
-  // of the position-map Jacobian, divided out at the end.
-  gkyl_vlasov_position_map_divide_jacobpos_conf(
-    app->pos_map, &conf_rng, fluid->ncomp, fluid, s->fluid->pkpm.fluid_no_J
-  );
+  // of the Jacobian of the grid, divided out at the end.
+  vlasov_conf_div_jacob(app, &conf_rng, fluid, s->fluid->pkpm.fluid_no_J);
   gkyl_array_set_offset(s->fluid->pkpm.rho, 1.0 / s->mass, s->fluid->pkpm.fluid_no_J, 0);
   gkyl_dg_updater_moment_pkpm_advance(
     s->kinetic->pkpm.moms_diag.mcalc, &phase_rng, &conf_rng, fin, s->fluid->pkpm.prim_io
@@ -86,9 +84,8 @@ vm_pkpm_species_moment_diag_calc(
       );
     }
   }
-  gkyl_vlasov_position_map_divide_jacobpos_conf(
-    app->pos_map, &conf_rng, s->kinetic->pkpm.moms_diag.marr->ncomp,
-    s->kinetic->pkpm.moms_diag.marr, s->kinetic->pkpm.moms_diag.marr
+  vlasov_conf_div_jacob(
+    app, &conf_rng, s->kinetic->pkpm.moms_diag.marr, s->kinetic->pkpm.moms_diag.marr
   );
 }
 

@@ -446,28 +446,30 @@ vlasov_check_basis_support(const struct gkyl_vm *vm, bool has_field)
   }
 }
 
-// The Jacobian of the grid at the configuration-space nodes of each cell and the reciprocal of its
-// cell average (struct gkyl_vlasov_app): on the mapping mapc2p from the geometry of a fluid species
-// (the fluid species share the map), none without one; otherwise from the position map, whose
-// Jacobian is constant in a cell.
+// The Jacobian of the grid at the configuration-space nodes of each cell, its reciprocal there
+// and the reciprocal of its cell average (struct gkyl_vlasov_app): on the mapping mapc2p from the
+// geometry of the app at the nodes of the fluid and PKPM species (none without such species);
+// otherwise from the position map, whose Jacobian is constant in a cell.
 static void
-vlasov_jacob_nodes_init(gkyl_vlasov_app *app)
+vlasov_jacob_nodes_init(const struct gkyl_vm *vm, gkyl_vlasov_app *app)
 {
   long num_cells = app->local_ext.volume;
-  app->jacob_nodes = 0;
+  app->jacob_nodes = app->jacob_nodes_host = 0;
+  app->jacob_inv_nodes = app->jacob_inv_nodes_host = 0;
   app->jacob_inv_avg = 0;
-  const struct gkyl_dg_geom *dgg = 0;
-  for (int i = 0; i < app->num_species; ++i) {
-    const struct vlasov_species *s = &app->species[i];
-    dgg = s->type == GKYL_SPECIES_FLUID && s->fluid->dg_geom ? s->fluid->dg_geom : dgg;
+  bool has_node_species = false;
+  for (int i = 0; i < vm->num_species; ++i) {
+    enum gkyl_species_type type = vm->species[i].type;
+    has_node_species = has_node_species || type == GKYL_SPECIES_FLUID || type == GKYL_SPECIES_PKPM;
   }
-  if (app->has_mapc2p && !dgg) {
+  if (app->has_mapc2p && !has_node_species) {
     return;
   }
   struct gkyl_array *inv_avg_ho = mkarr(false, 1, num_cells);
   gkyl_array_clear(inv_avg_ho, 0.0);
   if (!app->has_mapc2p) {
     app->jacob_nodes = gkyl_array_acquire(app->pos_map->jacob_pos_gauss);
+    app->jacob_nodes_host = gkyl_array_acquire(app->pos_map->jacob_pos_gauss_host);
     struct gkyl_range_iter iter;
     gkyl_range_iter_init(&iter, &app->local_ext);
     while (gkyl_range_iter_next(&iter)) {
@@ -477,6 +479,8 @@ vlasov_jacob_nodes_init(gkyl_vlasov_app *app)
       inv_avg[0] = 1.0 / jac[0];
     }
   } else {
+    struct gkyl_dg_geom *dgg =
+      vm_geom_dg_geom_acquire(app, app->poly_order + 1, 0, app->poly_order + 2);
     long num_nodes = dgg->vol_quad_range.volume;
     struct gkyl_array *jacob_ho = mkarr(false, num_nodes, num_cells);
     int nquad = gkyl_range_shape(&dgg->vol_quad_range, 0);
@@ -499,11 +503,72 @@ vlasov_jacob_nodes_init(gkyl_vlasov_app *app)
     }
     app->jacob_nodes = mkarr(app->use_gpu, num_nodes, num_cells);
     gkyl_array_copy(app->jacob_nodes, jacob_ho);
-    gkyl_array_release(jacob_ho);
+    app->jacob_nodes_host = jacob_ho;
+    gkyl_dg_geom_release(dgg);
   }
   app->jacob_inv_avg = mkarr(app->use_gpu, 1, num_cells);
   gkyl_array_copy(app->jacob_inv_avg, inv_avg_ho);
   gkyl_array_release(inv_avg_ho);
+  // The reciprocal at the nodes.
+  long num_nodes = app->jacob_nodes_host->ncomp, num_elem = app->jacob_nodes_host->size;
+  app->jacob_inv_nodes_host = mkarr(false, num_nodes, num_elem);
+  for (long loc = 0; loc < num_elem; ++loc) {
+    const double *jac = gkyl_array_cfetch(app->jacob_nodes_host, loc);
+    double *inv_nodes = gkyl_array_fetch(app->jacob_inv_nodes_host, loc);
+    for (long n = 0; n < num_nodes; ++n) {
+      inv_nodes[n] = 1.0 / jac[n];
+    }
+  }
+  app->jacob_inv_nodes = gkyl_array_acquire(app->jacob_inv_nodes_host);
+  if (app->use_gpu) {
+    gkyl_array_release(app->jacob_inv_nodes);
+    app->jacob_inv_nodes = mkarr(true, num_nodes, num_elem);
+    gkyl_array_copy(app->jacob_inv_nodes, app->jacob_inv_nodes_host);
+  }
+}
+
+void
+vlasov_conf_mul_jacob(
+  const struct gkyl_vlasov_app *app, const struct gkyl_range *conf_range,
+  const struct gkyl_array *fin, struct gkyl_array *fout
+)
+{
+  const struct gkyl_array *jacob = gkyl_array_is_cu_dev(fout) ? app->jacob_nodes :
+                                                                app->jacob_nodes_host;
+  gkyl_dg_conf_nodal_conf_scale(app->conf_nodal, conf_range, jacob, fin, fout);
+}
+
+void
+vlasov_conf_div_jacob(
+  const struct gkyl_vlasov_app *app, const struct gkyl_range *conf_range,
+  const struct gkyl_array *fin, struct gkyl_array *fout
+)
+{
+  const struct gkyl_array *jacob_inv = gkyl_array_is_cu_dev(fout) ? app->jacob_inv_nodes :
+                                                                    app->jacob_inv_nodes_host;
+  gkyl_dg_conf_nodal_conf_scale(app->conf_nodal, conf_range, jacob_inv, fin, fout);
+}
+
+void
+vlasov_phase_mul_jacob(
+  const struct gkyl_vlasov_app *app, const struct gkyl_range *conf_range,
+  const struct gkyl_range *phase_range, const struct gkyl_array *fin, struct gkyl_array *fout
+)
+{
+  const struct gkyl_array *jacob = gkyl_array_is_cu_dev(fout) ? app->jacob_nodes :
+                                                                app->jacob_nodes_host;
+  gkyl_dg_conf_nodal_phase_scale(app->conf_nodal, conf_range, phase_range, jacob, fin, fout);
+}
+
+void
+vlasov_phase_div_jacob(
+  const struct gkyl_vlasov_app *app, const struct gkyl_range *conf_range,
+  const struct gkyl_range *phase_range, const struct gkyl_array *fin, struct gkyl_array *fout
+)
+{
+  const struct gkyl_array *jacob_inv = gkyl_array_is_cu_dev(fout) ? app->jacob_inv_nodes :
+                                                                    app->jacob_inv_nodes_host;
+  gkyl_dg_conf_nodal_phase_scale(app->conf_nodal, conf_range, phase_range, jacob_inv, fin, fout);
 }
 
 gkyl_vlasov_app *
@@ -799,6 +864,7 @@ gkyl_vlasov_app_new(struct gkyl_vm *vm)
   // allocate space to store vlasov-maxwell geometry objects
   app->vm_geom = gkyl_malloc(sizeof(struct vm_geom));
   vm_geom_init(vm, app, app->vm_geom);
+  vlasov_jacob_nodes_init(vm, app);
 
   // A chart other than the Cartesian one takes the field (D, B) without species, in flat space or
   // in the spacetime of the app; general relativistic fluid species in the spacetime of the app,
@@ -1005,7 +1071,6 @@ gkyl_vlasov_app_new(struct gkyl_vm *vm)
   }
   app->coll_exchange.num_iters = vm->coll_exchange_iters > 0 ? vm->coll_exchange_iters : 1;
   app->coll_exchange.iters_inp = vm->coll_exchange_iters;
-  vlasov_jacob_nodes_init(app);
   vm_coll_exchange_init(app);
   app->coll_exchange.num_rates_inp = 0;
   app->coll_exchange.rates_inp = 0;
@@ -2252,6 +2317,9 @@ gkyl_vlasov_app_release(gkyl_vlasov_app *app)
   vm_coll_exchange_release(app);
   if (app->jacob_nodes) {
     gkyl_array_release(app->jacob_nodes);
+    gkyl_array_release(app->jacob_nodes_host);
+    gkyl_array_release(app->jacob_inv_nodes);
+    gkyl_array_release(app->jacob_inv_nodes_host);
     gkyl_array_release(app->jacob_inv_avg);
   }
   if (app->conf_nodal) {

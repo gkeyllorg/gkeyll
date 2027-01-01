@@ -91,6 +91,68 @@ dg_conf_nodal_op_num_basis(const struct gkyl_dg_conf_nodal *up, enum dg_conf_nod
            up->num_phase_basis;
 }
 
+// Largest numbers of nodes of a configuration cell and of functions of a phase-space basis (the
+// hybrid basis with one velocity dimension in 3x).
+#define DG_CONF_NODAL_MAX_NODES 8
+#define DG_CONF_NODAL_MAX_PHASE_BASIS 24
+
+// Mean over the nodes of a cell of a factor given there, and its differences from the mean
+// (zero at every node when the factor is the same at every node).
+GKYL_CU_DH static inline double
+dg_conf_nodal_factor_mean(int num_nodes, const double *factor, double *GKYL_RESTRICT diff)
+{
+  double mean = 0.0;
+  for (int n = 0; n < num_nodes; ++n) {
+    mean += factor[n];
+  }
+  mean *= 1.0 / num_nodes;
+  for (int n = 0; n < num_nodes; ++n) {
+    diff[n] = factor[n] - mean;
+  }
+  return mean;
+}
+
+// A configuration-space expansion scaled by a factor at the nodes, from the mean of the factor
+// and its differences from the mean: the expansion times the mean plus the expansion of the node
+// values times the differences. fout may be fin.
+GKYL_CU_DH static inline void
+dg_conf_nodal_conf_scale_block(
+  const struct gkyl_dg_conf_nodal *up, double mean, const double *diff, const double *fin,
+  double *fout
+)
+{
+  double nodal[DG_CONF_NODAL_MAX_NODES], vary[DG_CONF_NODAL_MAX_NODES];
+  up->conf_to_nodal(fin, nodal);
+  for (int n = 0; n < up->num_conf_basis; ++n) {
+    nodal[n] *= diff[n];
+  }
+  up->conf_to_modal(nodal, vary);
+  for (int k = 0; k < up->num_conf_basis; ++k) {
+    fout[k] = mean * fin[k] + vary[k];
+  }
+}
+
+// The same for a phase-space expansion and a factor at the configuration-space nodes.
+GKYL_CU_DH static inline void
+dg_conf_nodal_phase_scale_block(
+  const struct gkyl_dg_conf_nodal *up, double mean, const double *diff, const double *fin,
+  double *fout
+)
+{
+  double nodal[DG_CONF_NODAL_MAX_PHASE_BASIS];
+  int num_vel_basis = up->num_phase_basis / up->num_conf_basis;
+  up->phase_to_nodal(fin, nodal);
+  for (int n = 0; n < up->num_conf_basis; ++n) {
+    for (int j = 0; j < num_vel_basis; ++j) {
+      nodal[n * num_vel_basis + j] *= diff[n];
+    }
+  }
+  for (int k = 0; k < up->num_phase_basis; ++k) {
+    fout[k] = mean * fin[k];
+  }
+  up->phase_to_modal(nodal, fout);
+}
+
 // Set the kernels of the updater (the device copy sets its own in a device kernel).
 GKYL_CU_D static void
 dg_conf_nodal_choose_kernels(struct gkyl_dg_conf_nodal *up)
@@ -124,5 +186,37 @@ void dg_conf_nodal_setup(struct gkyl_dg_conf_nodal *up, const struct gkyl_dg_con
  */
 void dg_conf_nodal_apply_cu(
   const struct gkyl_dg_conf_nodal *up, enum dg_conf_nodal_op op, const struct gkyl_range *range,
+  const struct gkyl_array *fin, struct gkyl_array *fout
+);
+
+/**
+ * Scale configuration-space expansions by a factor at the nodes, on the device. See
+ * gkyl_dg_conf_nodal_conf_scale for documentation.
+ *
+ * @param up Updater.
+ * @param conf_range Configuration-space range.
+ * @param factor Factor at the nodes (on the device).
+ * @param fin Input array (on the device).
+ * @param fout Output array (on the device).
+ */
+void dg_conf_nodal_conf_scale_cu(
+  const struct gkyl_dg_conf_nodal *up, const struct gkyl_range *conf_range,
+  const struct gkyl_array *factor, const struct gkyl_array *fin, struct gkyl_array *fout
+);
+
+/**
+ * Scale phase-space expansions by a factor at the configuration-space nodes, on the device. See
+ * gkyl_dg_conf_nodal_phase_scale for documentation.
+ *
+ * @param up Updater.
+ * @param conf_range Configuration-space range.
+ * @param phase_range Phase-space range.
+ * @param factor Factor at the configuration-space nodes (on the device).
+ * @param fin Input array (on the device).
+ * @param fout Output array (on the device).
+ */
+void dg_conf_nodal_phase_scale_cu(
+  const struct gkyl_dg_conf_nodal *up, const struct gkyl_range *conf_range,
+  const struct gkyl_range *phase_range, const struct gkyl_array *factor,
   const struct gkyl_array *fin, struct gkyl_array *fout
 );

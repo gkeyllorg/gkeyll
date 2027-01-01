@@ -239,8 +239,8 @@ vm_pkpm_species_accumulate_poisson_sources(
 }
 
 // The square of a rate set by the density of the species: weight times the cell average of the
-// mass density of its fluid aspect, whose state carries the position-map Jacobian (divided out
-// here: it is constant in a cell).
+// mass density of its fluid aspect, whose state carries the Jacobian of the grid: the cell average
+// of the state over that of the Jacobian.
 static void
 vm_pkpm_species_accumulate_omega_sq(
   gkyl_vlasov_app *app, struct vlasov_species *sp, const struct gkyl_array *fin,
@@ -249,7 +249,7 @@ vm_pkpm_species_accumulate_omega_sq(
 )
 {
   gkyl_dg_calc_average_range(&app->basis, 0, buffer, 0, fluidin, app->local);
-  gkyl_vlasov_position_map_divide_jacobpos_conf(app->pos_map, &app->local, 1, buffer, buffer);
+  gkyl_array_comp_op_range(buffer, GKYL_PROD, 1.0, buffer, 0.0, app->jacob_inv_avg, &app->local);
   gkyl_array_accumulate_range(omega_sq, weight, buffer, &app->local);
 }
 
@@ -298,7 +298,7 @@ vm_pkpm_fluid_species_rhs_force_app_accel(
 
 // The Lorentz force of the explicit fluid-EM coupling, with the applied acceleration: qmem = q/m
 // (E + E_ext) + app_accel, q/m (B + B_ext), from the physical fields of the stage (em, the evolved
-// field, carries the position-map Jacobian).
+// field, carries the Jacobian of the grid).
 static void
 vm_pkpm_fluid_species_rhs_force_em(
   gkyl_vlasov_app *app, struct vm_fluid_species *fl, const struct gkyl_array *fluidin,
@@ -1279,11 +1279,9 @@ vm_pkpm_kinetic_species_project(
     kin->pkpm.calc_pkpm_vars, &app->local_ext, &kin->local_ext, kin->pkpm.nmoms.marr, kin->f1,
     kin->f
   );
-  // The evolved distributions carry the position-map Jacobian, J [F, G] (identity map: no
+  // The evolved distributions carry the Jacobian of the grid, J [F, G] (a grid without a map: no
   // change). The velocity ghost row of f stays empty.
-  gkyl_vlasov_position_map_rescale_jacobpos(
-    app->pos_map, &kin->basis, &kin->pkpm.local_ext_conf, kin->f, kin->f
-  );
+  vlasov_phase_mul_jacob(app, &app->local_ext, &kin->pkpm.local_ext_conf, kin->f, kin->f);
   if (app->use_gpu) {
     gkyl_array_copy(kin->f_host, kin->f);
   }
@@ -1310,7 +1308,7 @@ vm_pkpm_kinetic_species_apply_ic(gkyl_vlasov_app *app, struct vm_species *kin, d
 
 // A fluid state [rho, rho ux, rho uy, rho uz, E] (the initial condition or the background) into the
 // state of the fluid aspect, sampled at the physical coordinates of the position map: projected on
-// the basis or, with eval_on_nodes, evaluated at its nodes; with the position-map Jacobian.
+// the basis or, with eval_on_nodes, evaluated at its nodes; with the Jacobian of the grid.
 void
 vm_pkpm_fluid_species_project(
   gkyl_vlasov_app *app, struct vm_fluid_species *fl, evalf_t func, void *ctx, double t0
@@ -1348,10 +1346,8 @@ vm_pkpm_fluid_species_project(
   if (app->use_gpu) {
     gkyl_array_copy(fl->fluid, fl->fluid_host);
   }
-  // The evolved state carries the position-map Jacobian, J [rho, M, E] (identity map: no change).
-  gkyl_vlasov_position_map_rescale_jacobpos_conf(
-    app->pos_map, &app->local_ext, fl->fluid, fl->fluid
-  );
+  // The evolved state carries the Jacobian of the grid, J [rho, M, E] (a grid without a map: no change).
+  vlasov_conf_mul_jacob(app, &app->local_ext, fl->fluid, fl->fluid);
   if (app->use_gpu) {
     gkyl_array_copy(fl->fluid_host, fl->fluid);
   }
@@ -1421,9 +1417,8 @@ vm_pkpm_species_coupling_moms(gkyl_vlasov_app *app, struct vlasov_species *speci
     species->kinetic->pkpm.cmoms
   );
   // the constraints of the physical distributions ([1, 0, 1]): the moments of J [F, G] carry J
-  gkyl_vlasov_position_map_divide_jacobpos_conf(
-    app->pos_map, &app->local_ext, species->kinetic->pkpm.cmoms->ncomp,
-    species->kinetic->pkpm.cmoms, species->kinetic->pkpm.cmoms
+  vlasov_conf_div_jacob(
+    app, &app->local_ext, species->kinetic->pkpm.cmoms, species->kinetic->pkpm.cmoms
   );
 }
 
@@ -1437,11 +1432,9 @@ vm_pkpm_species_calc_pkpm_vars(
   int nc = app->basis.num_basis;
 
   // Raw normalized moments of the blocks over the extended range, the primitive variables of
-  // the physical fluid state (position-map Jacobian divided out), then the coupling moments,
+  // the physical fluid state (the Jacobian of the grid divided out at the nodes), then the coupling moments,
   // which carry J through the moments of J [F, G]. theta = T_perp/T is M0(G).
-  gkyl_vlasov_position_map_divide_jacobpos_conf(
-    app->pos_map, &app->local_ext, fluidin->ncomp, fluidin, species->fluid->pkpm.fluid_no_J
-  );
+  vlasov_conf_div_jacob(app, &app->local_ext, fluidin, species->fluid->pkpm.fluid_no_J);
   vm_pkpm_species_moment_calc(
     &species->kinetic->pkpm.nmoms, species->kinetic->pkpm.local_ext_conf, app->local_ext, fin
   );
@@ -1470,8 +1463,8 @@ vm_pkpm_species_calc_pkpm_vars(
   gkyl_array_set_offset(
     species->kinetic->pkpm.theta, 1.0, species->kinetic->pkpm.nmoms.marr, 2 * nc
   );
-  gkyl_vlasov_position_map_divide_jacobpos_conf(
-    app->pos_map, &app->local_ext, nc, species->kinetic->pkpm.theta, species->kinetic->pkpm.theta
+  vlasov_conf_div_jacob(
+    app, &app->local_ext, species->kinetic->pkpm.theta, species->kinetic->pkpm.theta
   );
   // The face fluxes average u, xi and theta across every face. At absorbing walls u and xi of
   // the mirrored fluid ghost are the mirror image of the skin values already; theta, the
@@ -1864,8 +1857,8 @@ vm_pkpm_fluid_species_rhs(
   // here, with the pressure gradient it may balance).
   fl->rhs_force_func(app, fl, fluidin, em, rhs);
   // Collisions with static species, with explicit sources (the fluid state and its right-hand
-  // side carry the position-map Jacobian).
-  vm_coll_static_rhs(app, fl->species, fluidin, app->pos_map->jacob_pos_gauss, rhs);
+  // side carry the Jacobian of the grid).
+  vm_coll_static_rhs(app, fl->species, fluidin, app->jacob_nodes, rhs);
   app->stat.fluid_species_rhs_tm += gkyl_time_diff_now_sec(tm);
 
   tm = gkyl_wall_clock();
@@ -2084,7 +2077,7 @@ vm_pkpm_kinetic_species_calc_L2(gkyl_vlasov_app *app, struct vm_species *kin, do
   // The evolved f carries the position-map and velocity-map Jacobians J:
   // int f^2 dx dw = int (f/J) f dxi dzeta, with f/J in fnew (free scratch between time steps).
   struct gkyl_array *f_no_J = kin->fnew;
-  gkyl_vlasov_position_map_divide_jacobpos(app->pos_map, &kin->basis, &kin->local, kin->f, f_no_J);
+  vlasov_phase_div_jacob(app, &app->local, &kin->local, kin->f, f_no_J);
   vm_pkpm_species_scale_jacobvel(kin, &kin->local, true, f_no_J, f_no_J);
   gkyl_dg_calc_prod_op_range(kin->basis, 0, kin->L2_f, 0, f_no_J, 0, kin->f, kin->local);
   gkyl_array_scale_range(kin->L2_f, kin->grid.cellVolume, &kin->local);
@@ -2130,9 +2123,7 @@ vm_pkpm_species_write(gkyl_vlasov_app *app, struct vlasov_species *s, double tm,
   // The evolved distributions carry the position-map and velocity-map Jacobians; write the
   // physical ones, computed in fnew (free scratch between time steps).
   struct gkyl_array *f_no_J = s->kinetic->fnew;
-  gkyl_vlasov_position_map_divide_jacobpos(
-    app->pos_map, &s->kinetic->basis, &s->kinetic->local, s->kinetic->f, f_no_J
-  );
+  vlasov_phase_div_jacob(app, &app->local, &s->kinetic->local, s->kinetic->f, f_no_J);
   vm_pkpm_species_scale_jacobvel(s->kinetic, &s->kinetic->local, true, f_no_J, f_no_J);
   if (app->use_gpu) {
     // copy data from device to host before writing it out
@@ -2160,9 +2151,7 @@ vm_pkpm_species_write(gkyl_vlasov_app *app, struct vlasov_species *s, double tm,
   char fileNm_fluid[sz_fluid + 1]; // ensures no buffer overflow
   snprintf(fileNm_fluid, sizeof fileNm_fluid, fmt_fluid, app->name, s->name, frame);
 
-  gkyl_vlasov_position_map_divide_jacobpos_conf(
-    app->pos_map, &app->local, s->fluid->fluid->ncomp, s->fluid->fluid, s->fluid->pkpm.fluid_no_J
-  );
+  vlasov_conf_div_jacob(app, &app->local, s->fluid->fluid, s->fluid->pkpm.fluid_no_J);
   if (app->use_gpu) {
     // copy data from device to host before writing it out
     gkyl_array_copy(s->fluid->pkpm.fluid_no_J_host, s->fluid->pkpm.fluid_no_J);
@@ -2238,10 +2227,7 @@ vm_pkpm_species_write_mom(gkyl_vlasov_app *app, struct vlasov_species *s, double
   );
   // Physical coupling moments for the diagnostics (the evolved ones carry the position-map
   // Jacobian).
-  gkyl_vlasov_position_map_divide_jacobpos_conf(
-    app->pos_map, &app->local, s->fluid->pkpm.moms->ncomp, s->fluid->pkpm.moms,
-    s->fluid->pkpm.moms_no_J
-  );
+  vlasov_conf_div_jacob(app, &app->local, s->fluid->pkpm.moms, s->fluid->pkpm.moms_no_J);
   gkyl_dg_calc_pkpm_vars_diag(
     s->fluid->pkpm.calc_pkpm_vars, &app->local, s->fluid->pkpm.moms_no_J, app->field->bvar,
     app->field->grad_b, s->fluid->pkpm.u, s->kinetic->pkpm.grad_u, s->kinetic->pkpm.theta,
@@ -2459,7 +2445,7 @@ vm_pkpm_kinetic_species_write_L2(gkyl_vlasov_app *app, struct vm_species *kin)
 }
 
 // Read the distributions of a PKPM species from a file (the physical ones; the evolved ones carry
-// the position-map Jacobian), with their boundary conditions.
+// the Jacobian of the grid), with their boundary conditions.
 static struct gkyl_app_restart_status
 vm_pkpm_kinetic_species_from_file(gkyl_vlasov_app *app, struct vm_species *kin, const char *fname)
 {
@@ -2472,9 +2458,7 @@ vm_pkpm_kinetic_species_from_file(gkyl_vlasov_app *app, struct vm_species *kin, 
     }
     if (GKYL_ARRAY_RIO_SUCCESS == rstat.io_status) {
       // The file holds the physical distributions; the evolved ones carry the Jacobians.
-      gkyl_vlasov_position_map_rescale_jacobpos(
-        app->pos_map, &kin->basis, &kin->local, kin->f, kin->f
-      );
+      vlasov_phase_mul_jacob(app, &app->local, &kin->local, kin->f, kin->f);
       vm_pkpm_species_scale_jacobvel(kin, &kin->local, false, kin->f, kin->f);
       vm_pkpm_species_apply_bc(app, kin, kin->f);
     }
@@ -2484,7 +2468,7 @@ vm_pkpm_kinetic_species_from_file(gkyl_vlasov_app *app, struct vm_species *kin, 
 }
 
 // Read the fluid state of a PKPM species from a file (the physical one; the evolved one carries
-// the position-map Jacobian), with its boundary conditions.
+// the Jacobian of the grid), with its boundary conditions.
 static struct gkyl_app_restart_status
 vm_pkpm_fluid_species_from_file(gkyl_vlasov_app *app, struct vm_fluid_species *fl, const char *fname)
 {
@@ -2498,9 +2482,7 @@ vm_pkpm_fluid_species_from_file(gkyl_vlasov_app *app, struct vm_fluid_species *f
     }
     if (GKYL_ARRAY_RIO_SUCCESS == rstat.io_status) {
       // The file holds the physical state; the evolved one carries the Jacobian.
-      gkyl_vlasov_position_map_rescale_jacobpos_conf(
-        app->pos_map, &app->local, fl->fluid, fl->fluid
-      );
+      vlasov_conf_mul_jacob(app, &app->local, fl->fluid, fl->fluid);
       vm_pkpm_fluid_species_apply_bc(app, fl, fl->fluid);
     }
   }

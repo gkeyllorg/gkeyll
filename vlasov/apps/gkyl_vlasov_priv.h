@@ -411,11 +411,17 @@ struct gkyl_vlasov_app {
   struct gkyl_vlasov_position_map *
     pos_map; // Configuration-space mapping object (owns all position map arrays); shared by all species.
   // The Jacobian of the grid at the (p + 1)^cdim Gauss-Legendre nodes of each cell (in the order
-  // of gkyl_dg_conf_nodal), which the fluid states and the Maxwell field carry: that of the
-  // position map, or on the mapping mapc2p the node values of the projection of the Jacobian of
-  // the map (gkyl_dg_geom_proj_jac_nodal; NULL without fluid species). jacob_inv_avg: the
-  // reciprocal of its cell average, one value per cell.
+  // of gkyl_dg_conf_nodal), which the fluid states, the states of the PKPM species and the Maxwell
+  // field carry: that of the position map, or on the mapping mapc2p the node values of the
+  // projection of the Jacobian of the map of the geometry of the app at those nodes
+  // (gkyl_dg_geom_proj_jac_nodal; NULL without fluid or PKPM species). jacob_inv_nodes: its
+  // reciprocal at the nodes (a state over the Jacobian is the expansion through the node values
+  // of the state times it). The _host arrays are their host copies (the arrays themselves
+  // without a device). jacob_inv_avg: the reciprocal of its cell average, one value per cell.
   struct gkyl_array *jacob_nodes;
+  struct gkyl_array *jacob_nodes_host;
+  struct gkyl_array *jacob_inv_nodes;
+  struct gkyl_array *jacob_inv_nodes_host;
   struct gkyl_array *jacob_inv_avg;
 
   bool has_field; // has field
@@ -703,6 +709,47 @@ int vm_find_species_idx(const gkyl_vlasov_app *app, const char *nm);
  * @param ctx Position map (const struct gkyl_vlasov_position_map *)
  */
 void vm_pos_c2p(const double *xcomp, double *xphys, void *ctx);
+
+/**
+ * Multiply configuration-space expansions by the Jacobian of the grid, or divide them by it: the
+ * expansion through the node values of the input times the Jacobian at the nodes of the cell
+ * (jacob_nodes of the app) or times its reciprocal there (jacob_inv_nodes), by
+ * gkyl_dg_conf_nodal_conf_scale. The arrays are on the device of the app or on the host.
+ *
+ * @param app Vlasov app object
+ * @param conf_range Configuration-space range (a sub-range of the extended range)
+ * @param fin Input expansions (any number of blocks)
+ * @param fout Output expansions (may be the input array)
+ */
+void vlasov_conf_mul_jacob(
+  const struct gkyl_vlasov_app *app, const struct gkyl_range *conf_range,
+  const struct gkyl_array *fin, struct gkyl_array *fout
+);
+void vlasov_conf_div_jacob(
+  const struct gkyl_vlasov_app *app, const struct gkyl_range *conf_range,
+  const struct gkyl_array *fin, struct gkyl_array *fout
+);
+
+/**
+ * Multiply phase-space expansions of the PKPM species by the Jacobian of the grid, or divide them
+ * by it, at the nodes of the configuration cell (gkyl_dg_conf_nodal_phase_scale). The arrays are
+ * on the device of the app or on the host.
+ *
+ * @param app Vlasov app object
+ * @param conf_range Configuration-space range (a sub-range of the extended range) whose cells are
+ *   those of the phase-space range
+ * @param phase_range Phase-space range
+ * @param fin Input expansions (any number of blocks)
+ * @param fout Output expansions (may be the input array)
+ */
+void vlasov_phase_mul_jacob(
+  const struct gkyl_vlasov_app *app, const struct gkyl_range *conf_range,
+  const struct gkyl_range *phase_range, const struct gkyl_array *fin, struct gkyl_array *fout
+);
+void vlasov_phase_div_jacob(
+  const struct gkyl_vlasov_app *app, const struct gkyl_range *conf_range,
+  const struct gkyl_range *phase_range, const struct gkyl_array *fin, struct gkyl_array *fout
+);
 
 /**
  * Whether the mapping mapc2p repeats up to a translation over the period of a direction: the

@@ -105,6 +105,44 @@ void gkyl_dg_conf_nodal_phase_to_modal_accumulate(
 );
 
 /**
+ * Scale configuration-space expansions by a factor given at the nodes of each cell: the output
+ * is the expansion whose node values are those of the input times the factor there (the weak
+ * product with the expansion through the node values of the factor). It is computed as the
+ * input times the mean of the factor over the nodes plus the expansion of the node values times
+ * the differences of the factor from its mean, so that in a cell where the factor is the same at
+ * every node every coefficient is multiplied by that value.
+ *
+ * @param up Updater.
+ * @param conf_range Configuration-space range (a sub-range of the range of the factor).
+ * @param factor Factor at the nodes (as many values per cell as the basis has functions).
+ * @param fin Input expansions (any number of blocks).
+ * @param fout Output expansions (may be the input array).
+ */
+void gkyl_dg_conf_nodal_conf_scale(
+  const struct gkyl_dg_conf_nodal *up, const struct gkyl_range *conf_range,
+  const struct gkyl_array *factor, const struct gkyl_array *fin, struct gkyl_array *fout
+);
+
+/**
+ * Scale phase-space expansions by a factor given at the configuration-space nodes of each cell:
+ * the output is the expansion whose velocity-space expansion at each node is that of the input
+ * times the factor there, computed as gkyl_dg_conf_nodal_conf_scale computes it.
+ *
+ * @param up Updater.
+ * @param conf_range Configuration-space range (a sub-range of the range of the factor) whose
+ *   cells are those of the phase-space range.
+ * @param phase_range Phase-space range.
+ * @param factor Factor at the configuration-space nodes.
+ * @param fin Input expansions (any number of blocks).
+ * @param fout Output expansions (may be the input array).
+ */
+void gkyl_dg_conf_nodal_phase_scale(
+  const struct gkyl_dg_conf_nodal *up, const struct gkyl_range *conf_range,
+  const struct gkyl_range *phase_range, const struct gkyl_array *factor,
+  const struct gkyl_array *fin, struct gkyl_array *fout
+);
+
+/**
  * Delete updater.
  *
  * @param up Updater to delete.

@@ -54,6 +54,8 @@ dg_conf_nodal_setup(struct gkyl_dg_conf_nodal *up, const struct gkyl_dg_conf_nod
     up->vdim = inp->phase_basis->ndim - up->cdim;
     up->num_phase_basis = inp->phase_basis->num_basis;
   }
+  assert(up->num_conf_basis <= DG_CONF_NODAL_MAX_NODES);
+  assert(up->num_phase_basis <= DG_CONF_NODAL_MAX_PHASE_BASIS);
   dg_conf_nodal_choose_kernels(up);
   assert(up->vdim == 0 || (up->phase_to_nodal && up->phase_to_modal));
 }
@@ -111,6 +113,70 @@ gkyl_dg_conf_nodal_phase_to_modal_accumulate(
 }
 
 void
+gkyl_dg_conf_nodal_conf_scale(
+  const struct gkyl_dg_conf_nodal *up, const struct gkyl_range *conf_range,
+  const struct gkyl_array *factor, const struct gkyl_array *fin, struct gkyl_array *fout
+)
+{
+  int num_basis = up->num_conf_basis;
+  assert(fin->ncomp == fout->ncomp && fin->ncomp % num_basis == 0);
+  assert(factor->ncomp == num_basis);
+#ifdef GKYL_HAVE_CUDA
+  if (gkyl_array_is_cu_dev(fout)) {
+    return dg_conf_nodal_conf_scale_cu(up, conf_range, factor, fin, fout);
+  }
+#endif
+  int num_blocks = fin->ncomp / num_basis;
+  double diff[DG_CONF_NODAL_MAX_NODES];
+
+  struct gkyl_range_iter iter;
+  gkyl_range_iter_init(&iter, conf_range);
+  while (gkyl_range_iter_next(&iter)) {
+    long loc = gkyl_range_idx(conf_range, iter.idx);
+    double mean = dg_conf_nodal_factor_mean(num_basis, gkyl_array_cfetch(factor, loc), diff);
+    const double *fin_d = gkyl_array_cfetch(fin, loc);
+    double *fout_d = gkyl_array_fetch(fout, loc);
+    for (int b = 0; b < num_blocks; ++b) {
+      dg_conf_nodal_conf_scale_block(up, mean, diff, &fin_d[b * num_basis], &fout_d[b * num_basis]);
+    }
+  }
+}
+
+void
+gkyl_dg_conf_nodal_phase_scale(
+  const struct gkyl_dg_conf_nodal *up, const struct gkyl_range *conf_range,
+  const struct gkyl_range *phase_range, const struct gkyl_array *factor,
+  const struct gkyl_array *fin, struct gkyl_array *fout
+)
+{
+  int num_basis = up->num_phase_basis;
+  assert(up->phase_to_nodal && up->phase_to_modal);
+  assert(fin->ncomp == fout->ncomp && fin->ncomp % num_basis == 0);
+  assert(factor->ncomp == up->num_conf_basis);
+#ifdef GKYL_HAVE_CUDA
+  if (gkyl_array_is_cu_dev(fout)) {
+    return dg_conf_nodal_phase_scale_cu(up, conf_range, phase_range, factor, fin, fout);
+  }
+#endif
+  int num_blocks = fin->ncomp / num_basis;
+  double diff[DG_CONF_NODAL_MAX_NODES];
+
+  struct gkyl_range_iter iter;
+  gkyl_range_iter_init(&iter, phase_range);
+  while (gkyl_range_iter_next(&iter)) {
+    long conf_loc = gkyl_range_idx(conf_range, iter.idx);
+    long loc = gkyl_range_idx(phase_range, iter.idx);
+    double mean =
+      dg_conf_nodal_factor_mean(up->num_conf_basis, gkyl_array_cfetch(factor, conf_loc), diff);
+    const double *fin_d = gkyl_array_cfetch(fin, loc);
+    double *fout_d = gkyl_array_fetch(fout, loc);
+    for (int b = 0; b < num_blocks; ++b) {
+      dg_conf_nodal_phase_scale_block(up, mean, diff, &fin_d[b * num_basis], &fout_d[b * num_basis]);
+    }
+  }
+}
+
+void
 gkyl_dg_conf_nodal_release(struct gkyl_dg_conf_nodal *up)
 {
   if (GKYL_IS_CU_ALLOC(up->flags)) {
@@ -131,6 +197,25 @@ gkyl_dg_conf_nodal_cu_dev_inew(const struct gkyl_dg_conf_nodal_inp *inp)
 void
 dg_conf_nodal_apply_cu(
   const struct gkyl_dg_conf_nodal *up, enum dg_conf_nodal_op op, const struct gkyl_range *range,
+  const struct gkyl_array *fin, struct gkyl_array *fout
+)
+{
+  assert(false);
+}
+
+void
+dg_conf_nodal_conf_scale_cu(
+  const struct gkyl_dg_conf_nodal *up, const struct gkyl_range *conf_range,
+  const struct gkyl_array *factor, const struct gkyl_array *fin, struct gkyl_array *fout
+)
+{
+  assert(false);
+}
+
+void
+dg_conf_nodal_phase_scale_cu(
+  const struct gkyl_dg_conf_nodal *up, const struct gkyl_range *conf_range,
+  const struct gkyl_range *phase_range, const struct gkyl_array *factor,
   const struct gkyl_array *fin, struct gkyl_array *fout
 )
 {

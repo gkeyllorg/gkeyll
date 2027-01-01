@@ -45,6 +45,82 @@ dg_conf_nodal_apply_cu(
   );
 }
 
+// One thread per configuration cell: every block of the cell scaled by the factor at its nodes.
+__global__ static void
+dg_conf_nodal_conf_scale_cu_kernel(
+  const struct gkyl_dg_conf_nodal *up, struct gkyl_range conf_range,
+  const struct gkyl_array *factor, const struct gkyl_array *fin, struct gkyl_array *fout
+)
+{
+  int num_basis = up->num_conf_basis;
+  int num_blocks = fin->ncomp / num_basis;
+  int idx[GKYL_MAX_DIM];
+  double diff[DG_CONF_NODAL_MAX_NODES];
+  for (unsigned long linc = threadIdx.x + blockIdx.x * blockDim.x; linc < conf_range.volume;
+       linc += gridDim.x * blockDim.x) {
+    gkyl_sub_range_inv_idx(&conf_range, linc, idx);
+    long loc = gkyl_range_idx(&conf_range, idx);
+    double mean =
+      dg_conf_nodal_factor_mean(num_basis, (const double *)gkyl_array_cfetch(factor, loc), diff);
+    const double *fin_d = (const double *)gkyl_array_cfetch(fin, loc);
+    double *fout_d = (double *)gkyl_array_fetch(fout, loc);
+    for (int b = 0; b < num_blocks; ++b) {
+      dg_conf_nodal_conf_scale_block(up, mean, diff, &fin_d[b * num_basis], &fout_d[b * num_basis]);
+    }
+  }
+}
+
+void
+dg_conf_nodal_conf_scale_cu(
+  const struct gkyl_dg_conf_nodal *up, const struct gkyl_range *conf_range,
+  const struct gkyl_array *factor, const struct gkyl_array *fin, struct gkyl_array *fout
+)
+{
+  dg_conf_nodal_conf_scale_cu_kernel<<<conf_range->nblocks, conf_range->nthreads>>>(
+    up->on_dev, *conf_range, factor->on_dev, fin->on_dev, fout->on_dev
+  );
+}
+
+// One thread per phase-space cell: every block of the cell scaled by the factor at the nodes of
+// its configuration cell.
+__global__ static void
+dg_conf_nodal_phase_scale_cu_kernel(
+  const struct gkyl_dg_conf_nodal *up, struct gkyl_range conf_range, struct gkyl_range phase_range,
+  const struct gkyl_array *factor, const struct gkyl_array *fin, struct gkyl_array *fout
+)
+{
+  int num_basis = up->num_phase_basis;
+  int num_blocks = fin->ncomp / num_basis;
+  int idx[GKYL_MAX_DIM];
+  double diff[DG_CONF_NODAL_MAX_NODES];
+  for (unsigned long linc = threadIdx.x + blockIdx.x * blockDim.x; linc < phase_range.volume;
+       linc += gridDim.x * blockDim.x) {
+    gkyl_sub_range_inv_idx(&phase_range, linc, idx);
+    long conf_loc = gkyl_range_idx(&conf_range, idx);
+    long loc = gkyl_range_idx(&phase_range, idx);
+    double mean = dg_conf_nodal_factor_mean(
+      up->num_conf_basis, (const double *)gkyl_array_cfetch(factor, conf_loc), diff
+    );
+    const double *fin_d = (const double *)gkyl_array_cfetch(fin, loc);
+    double *fout_d = (double *)gkyl_array_fetch(fout, loc);
+    for (int b = 0; b < num_blocks; ++b) {
+      dg_conf_nodal_phase_scale_block(up, mean, diff, &fin_d[b * num_basis], &fout_d[b * num_basis]);
+    }
+  }
+}
+
+void
+dg_conf_nodal_phase_scale_cu(
+  const struct gkyl_dg_conf_nodal *up, const struct gkyl_range *conf_range,
+  const struct gkyl_range *phase_range, const struct gkyl_array *factor,
+  const struct gkyl_array *fin, struct gkyl_array *fout
+)
+{
+  dg_conf_nodal_phase_scale_cu_kernel<<<phase_range->nblocks, phase_range->nthreads>>>(
+    up->on_dev, *conf_range, *phase_range, factor->on_dev, fin->on_dev, fout->on_dev
+  );
+}
+
 __global__ static void
 dg_conf_nodal_set_cu_dev_ptrs(struct gkyl_dg_conf_nodal *up)
 {
