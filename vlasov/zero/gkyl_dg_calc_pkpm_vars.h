@@ -131,8 +131,8 @@ int gkyl_dg_calc_pkpm_vars_closure(
  * Compute the components of a vector along the dual vectors of the grid, e^a . v for each
  * direction a of the grid: at the 2^cdim Gauss-Legendre nodes of a cell, the dual vectors of the
  * records (J e^a times the reciprocal of the projection of J, struct gkyl_dg_map_vol) contracted
- * with the node values of v, interpolated to p=1. These are the components that the streaming of
- * the configuration-space pass takes of the flow and of the field direction.
+ * with the node values of v, interpolated to p=1. These are the components that the volume terms
+ * of the blocks and of the fluid take of the flow and of the field direction.
  *
  * @param up         Updater for computing pkpm variables
  * @param conf_range Configuration space range

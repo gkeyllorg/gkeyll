@@ -1027,11 +1027,13 @@ struct vm_pkpm_kinetic {
   // (vm_pkpm_species_calc_pkpm_vars).
   struct gkyl_array *u, *xi;
   // Components of the flow velocity and of the magnetic field unit vector along the dual vectors
-  // of the grid, e^d . u and e^d . b (cdim expansions each), which the streaming takes.
+  // of the grid, e^d . u and e^d . b (cdim expansions each), set with the flow
+  // (vm_pkpm_species_calc_pkpm_vars): the volume terms of the blocks and of the fluid take them.
   struct gkyl_array *u_contra;
   struct gkyl_array *b_contra;
   // Dual vectors of the grid, [e^d_x, e^d_y, e^d_z] per direction d (3 cdim expansions), which
-  // the configuration-flux couplings of the stored first-harmonic operator take with e^d . b.
+  // the configuration-flux couplings of the stored first-harmonic operator and the volume term
+  // of the fluid take.
   struct gkyl_array *dual;
   struct gkyl_dg_calc_pkpm_vars *calc_pkpm_vars; // Updater for the closures and the constraints
   struct gkyl_array *grad_xi; // gradient of [xi, ...] (grad_u layout; blocks (d, 0) hold d_d xi)

@@ -1,5 +1,7 @@
-// Tests of the PKPM fluid equations [rho, rho u, E]: the exact modal volume kernel (with
-// the first-harmonic stress and heat flux) against quadrature, and the face flux
+// Tests of the PKPM fluid equations [rho, rho u, E]: the exact volume kernel (with the
+// first-harmonic stress and heat flux, on dual vectors of the grid that vary in the cell) against
+// quadrature, the volume term of a uniform state on a map that is not orthogonal against the sum
+// over the nodes of the geometry, and the face flux
 // (the fluid flux of dg_pkpm_remap_flux_surf, the moments of the eight-block kinetic HLL flux)
 // against an independent reference at interior faces, an absorbing wall and a reflecting wall.
 #include <math.h>
@@ -11,6 +13,8 @@
 #include <gkyl_basis.h>
 #include <gkyl_dg_calc_pkpm_bvar.h>
 #include <gkyl_dg_calc_pkpm_vars.h>
+#include <gkyl_dg_geom.h>
+#include <gkyl_dg_metric_records.h>
 #include <gkyl_dg_pkpm_fluid.h>
 #include <gkyl_dg_pkpm_remap_flux_surf.h>
 #include <gkyl_hyper_dg.h>
@@ -137,6 +141,45 @@ eval_cmoms(double t, const double *xn, double *restrict fout, void *ctx)
 }
 
 
+// Dual vectors that vary over the grid and differ in every component (3 cdim values), and
+// components of the field direction and of the flow along them that are not those of b and u
+// (cdim values each): the volume term takes all three as given fields.
+static void
+eval_dual(double t, const double *xn, double *restrict fout, void *ctx)
+{
+  struct field_ctx *c = ctx;
+  int cdim = c->cdim;
+  double x = xn[0], y = cdim > 1 ? xn[1] : 0.3, z = cdim > 2 ? xn[2] : -0.2;
+  for (int d = 0; d < cdim; ++d) {
+    for (int i = 0; i < 3; ++i) {
+      fout[3 * d + i] = (i == d ? 1.0 : 0.0) + 0.1 * (1 + d) * sin(x + 0.7 * i) +
+                        0.15 * cos(y - 0.4 * d + 0.3 * i) * cos(z + 0.5 * i);
+    }
+  }
+}
+
+static void
+eval_b_contra(double t, const double *xn, double *restrict fout, void *ctx)
+{
+  struct field_ctx *c = ctx;
+  int cdim = c->cdim;
+  double x = xn[0], y = cdim > 1 ? xn[1] : 0.3, z = cdim > 2 ? xn[2] : -0.2;
+  for (int d = 0; d < cdim; ++d) {
+    fout[d] = 0.5 * cos(x + d) + 0.3 * sin(y - 0.6 * d) - 0.2 * sin(z + 0.2 * d);
+  }
+}
+
+static void
+eval_u_contra(double t, const double *xn, double *restrict fout, void *ctx)
+{
+  struct field_ctx *c = ctx;
+  int cdim = c->cdim;
+  double x = xn[0], y = cdim > 1 ? xn[1] : 0.3, z = cdim > 2 ? xn[2] : -0.2;
+  for (int d = 0; d < cdim; ++d) {
+    fout[d] = 0.8 - 0.3 * d + 0.4 * sin(x - 0.5 * d) + 0.25 * cos(y + 0.3 * d) * cos(z - 0.4 * d);
+  }
+}
+
 static const double gl4_x[4] = {-0.8611363115940526, -0.3399810435848563, 0.3399810435848563,
   0.8611363115940526};
 static const double gl4_w[4] = {0.3478548451374538, 0.6521451548625461, 0.6521451548625461,
@@ -148,7 +191,8 @@ struct test_setup {
   struct gkyl_rect_grid grid;
   struct gkyl_basis basis;
   struct gkyl_range local, local_ext;
-  struct gkyl_array *moms, *cmoms, *fluid, *bvar, *u;
+  struct gkyl_array *cmoms, *fluid, *bvar, *u;
+  struct gkyl_array *dual, *b_contra, *u_contra; // dual vectors of the grid, e^d . b and e^d . u
   struct gkyl_dg_calc_pkpm_vars *vars;
   struct gkyl_dg_calc_pkpm_bvar *calc_b;
 };
@@ -167,16 +211,25 @@ setup(struct test_setup *s, struct field_ctx *ctx)
   s->pos_map = identity_pos_map(&s->grid, &s->local, &s->local_ext, &s->basis);
   int nc = s->basis.num_basis;
 
-  s->moms = mkarr(6 * nc, s->local_ext.volume);
   s->cmoms = mkarr(10 * nc, s->local_ext.volume);
   s->fluid = mkarr(5 * nc, s->local_ext.volume);
 
   s->bvar = mkarr(3 * nc, s->local_ext.volume);
   s->u = mkarr(3 * nc, s->local_ext.volume);
+  s->dual = mkarr(3 * cdim * nc, s->local_ext.volume);
+  s->b_contra = mkarr(cdim * nc, s->local_ext.volume);
+  s->u_contra = mkarr(cdim * nc, s->local_ext.volume);
   struct gkyl_array *em = mkarr(8 * nc, s->local_ext.volume);
 
-  gkyl_proj_on_basis *proj = gkyl_proj_on_basis_new(&s->grid, &s->basis, 8, 6, eval_moms, ctx);
-  gkyl_proj_on_basis_advance(proj, 0.0, &s->local_ext, s->moms);
+  gkyl_proj_on_basis *proj =
+    gkyl_proj_on_basis_new(&s->grid, &s->basis, 8, 3 * cdim, eval_dual, ctx);
+  gkyl_proj_on_basis_advance(proj, 0.0, &s->local_ext, s->dual);
+  gkyl_proj_on_basis_release(proj);
+  proj = gkyl_proj_on_basis_new(&s->grid, &s->basis, 8, cdim, eval_b_contra, ctx);
+  gkyl_proj_on_basis_advance(proj, 0.0, &s->local_ext, s->b_contra);
+  gkyl_proj_on_basis_release(proj);
+  proj = gkyl_proj_on_basis_new(&s->grid, &s->basis, 8, cdim, eval_u_contra, ctx);
+  gkyl_proj_on_basis_advance(proj, 0.0, &s->local_ext, s->u_contra);
   gkyl_proj_on_basis_release(proj);
   proj = gkyl_proj_on_basis_new(&s->grid, &s->basis, 8, 10, eval_cmoms, ctx);
   gkyl_proj_on_basis_advance(proj, 0.0, &s->local_ext, s->cmoms);
@@ -217,7 +270,9 @@ teardown(struct test_setup *s)
   gkyl_dg_calc_pkpm_vars_release(s->vars);
   gkyl_array_release(s->u);
   gkyl_array_release(s->bvar);
-  gkyl_array_release(s->moms);
+  gkyl_array_release(s->dual);
+  gkyl_array_release(s->b_contra);
+  gkyl_array_release(s->u_contra);
   gkyl_array_release(s->cmoms);
   gkyl_array_release(s->fluid);
 }
@@ -228,40 +283,54 @@ make_eqn(struct test_setup *s, const struct gkyl_array *flux)
   struct gkyl_dg_pkpm_fluid_inp inp = {
     .conf_basis = &s->basis,
     .conf_range = &s->local,
-    .vlasov_pkpm_moms = s->cmoms, .bvar = s->bvar, .u = s->u, .fluid_flux_surf = flux,
-    .pos_map = s->pos_map, .use_gpu = false,
+    .dual = s->dual, .vlasov_pkpm_moms = s->cmoms, .bvar = s->bvar, .b_contra = s->b_contra,
+    .u = s->u, .u_contra = s->u_contra, .fluid_flux_surf = flux, .use_gpu = false,
   };
   return gkyl_dg_pkpm_fluid_inew(&inp);
 }
 
-// Pressure tensor P = p_perp I + (p_par - p_perp) b b + s b + b s, heat flux
-// q = b (q_par + 2 q_perp)/2 + r, density and energy at reference point z of cell cidx from the p=1
-// factors.
+// The fluxes of [rho, M (3), E] through direction d of the grid at reference point z of cell
+// cidx, from the p=1 factors: with the dual vector e^d and the components b^d, u^d along it,
+// e^d . M, M u^d + P . e^d and u^d E + u . P . e^d + q . e^d, where
+// P . e^d = p_perp e^d + (p_par - p_perp) b b^d + s b^d + b (e^d . s) and
+// q . e^d = b^d (q_par + 2 q_perp)/2 + e^d . r.
 static void
-pressure_at(
-  const struct test_setup *s, long cidx, const double *z, double P[3][3], double q[3], double *rho,
-  double *E
-)
+flux_at(const struct test_setup *s, long cidx, int d, const double *z, double flux[5])
 {
   int nc = s->basis.num_basis;
-  const double *m = gkyl_array_cfetch(s->moms, cidx), *b = gkyl_array_cfetch(s->bvar, cidx);
+  const double *b = gkyl_array_cfetch(s->bvar, cidx), *u = gkyl_array_cfetch(s->u, cidx);
   const double *fl = gkyl_array_cfetch(s->fluid, cidx), *cm = gkyl_array_cfetch(s->cmoms, cidx);
-  double bq[3], sq[3], rq[3];
+  const double *dual = gkyl_array_cfetch(s->dual, cidx);
+  const double *b_contra = gkyl_array_cfetch(s->b_contra, cidx);
+  const double *u_contra = gkyl_array_cfetch(s->u_contra, cidx);
+  double bq[3], uq[3], Mq[3], sq[3], rq[3], eq[3];
   for (int i = 0; i < 3; ++i) {
     bq[i] = s->basis.eval_expand(z, &b[i * nc]);
+    uq[i] = s->basis.eval_expand(z, &u[i * nc]);
+    Mq[i] = s->basis.eval_expand(z, &fl[(1 + i) * nc]);
     sq[i] = s->basis.eval_expand(z, &cm[(4 + i) * nc]);
     rq[i] = s->basis.eval_expand(z, &cm[(7 + i) * nc]);
+    eq[i] = s->basis.eval_expand(z, &dual[(3 * d + i) * nc]);
   }
-  *rho = s->basis.eval_expand(z, &fl[0]);
-  *E = s->basis.eval_expand(z, &fl[4 * nc]);
-  double ppar = s->basis.eval_expand(z, &m[nc]), pperp = s->basis.eval_expand(z, &m[2 * nc]);
-  double h = s->basis.eval_expand(z, &m[4 * nc]) + 2.0 * s->basis.eval_expand(z, &m[5 * nc]);
+  double bd = s->basis.eval_expand(z, &b_contra[d * nc]);
+  double ud = s->basis.eval_expand(z, &u_contra[d * nc]);
+  double E = s->basis.eval_expand(z, &fl[4 * nc]);
+  double ppar = s->basis.eval_expand(z, &cm[0]), pperp = s->basis.eval_expand(z, &cm[nc]);
+  double h = s->basis.eval_expand(z, &cm[2 * nc]) + 2.0 * s->basis.eval_expand(z, &cm[3 * nc]);
+  double sd = 0.0, rd = 0.0, Pu = 0.0;
+  flux[0] = 0.0;
   for (int i = 0; i < 3; ++i) {
-    for (int j = 0; j < 3; ++j) {
-      P[i][j] = (ppar - pperp) * bq[i] * bq[j] + (i == j ? pperp : 0.0) + sq[i] * bq[j] + bq[i] * sq[j];
-    }
-    q[i] = 0.5 * bq[i] * h + rq[i];
+    sd += sq[i] * eq[i];
+    rd += rq[i] * eq[i];
+    flux[0] += Mq[i] * eq[i];
   }
+  for (int i = 0; i < 3; ++i) {
+    // P . e^d without its isotropic part p_perp e^d, whose work is p_perp u^d
+    double Pb = (ppar - pperp) * bq[i] * bd + sq[i] * bd + bq[i] * sd;
+    flux[1 + i] = Mq[i] * ud + pperp * eq[i] + Pb;
+    Pu += uq[i] * Pb;
+  }
+  flux[4] = ud * (E + pperp) + Pu + 0.5 * bd * h + rd;
 }
 
 static void
@@ -275,15 +344,23 @@ test_vol(int cdim)
   struct gkyl_array *flux = mkarr(5 * cdim * nc / 2, s.local_ext.volume);
   struct gkyl_dg_eqn *eqn = make_eqn(&s, flux);
 
-  double max_err = 0.0, max_ref = 0.0;
+  double max_err = 0.0, max_ref = 0.0, max_cfl_err = 0.0;
   struct gkyl_range_iter iter;
   gkyl_range_iter_init(&iter, &s.local);
   while (gkyl_range_iter_next(&iter)) {
     long cidx = gkyl_range_idx(&s.local_ext, iter.idx);
-    const double *M = gkyl_array_cfetch(s.fluid, cidx), *u = gkyl_array_cfetch(s.u, cidx);
+    const double *fl = gkyl_array_cfetch(s.fluid, cidx);
     double xc[3], out[64] = {0.0}, ref[64] = {0.0};
     gkyl_rect_grid_cell_center(&s.grid, iter.idx, xc);
-    eqn->vol_term(eqn, xc, s.grid.dx, iter.idx, M, out);
+    double cfl = eqn->vol_term(eqn, xc, s.grid.dx, iter.idx, fl, out);
+
+    // the rate of the flow along the grid at the cell center
+    const double *u_contra = gkyl_array_cfetch(s.u_contra, cidx);
+    double zero[3] = {0.0}, cfl_ref = 0.0;
+    for (int d = 0; d < cdim; ++d) {
+      cfl_ref += 1.5 * 2.0 / s.grid.dx[d] * fabs(s.basis.eval_expand(zero, &u_contra[d * nc]));
+    }
+    max_cfl_err = fmax(max_cfl_err, fabs(cfl - cfl_ref));
 
     int nnodes = 1;
     for (int d = 0; d < cdim; ++d) {
@@ -297,25 +374,16 @@ test_vol(int cdim)
         w *= gl4_w[m % 4];
         m /= 4;
       }
-      double P[3][3], q[3], rho, E;
-      pressure_at(&s, cidx, z, P, q, &rho, &E);
-      double Mq[3], uq[3];
-      for (int i = 0; i < 3; ++i) {
-        Mq[i] = s.basis.eval_expand(z, &M[(1 + i) * nc]);
-        uq[i] = s.basis.eval_expand(z, &u[i * nc]);
-      }
-      for (int k = 0; k < nc; ++k) {
-        double unit[8] = {0.0};
-        unit[k] = 1.0;
-        for (int d = 0; d < cdim; ++d) {
+      for (int d = 0; d < cdim; ++d) {
+        double fq[5];
+        flux_at(&s, cidx, d, z, fq);
+        for (int k = 0; k < nc; ++k) {
+          double unit[8] = {0.0};
+          unit[k] = 1.0;
           double dphi = 2.0 / s.grid.dx[d] * s.basis.eval_grad_expand(d, z, unit);
-          double Pu = 0.0;
-          for (int i = 0; i < 3; ++i) {
-            ref[(1 + i) * nc + k] += w * dphi * (Mq[i] * uq[d] + P[i][d]);
-            Pu += P[i][d] * uq[i];
+          for (int c = 0; c < 5; ++c) {
+            ref[c * nc + k] += w * dphi * fq[c];
           }
-          ref[0 * nc + k] += w * dphi * Mq[d];
-          ref[4 * nc + k] += w * dphi * (uq[d] * E + Pu + q[d]);
         }
       }
     }
@@ -328,10 +396,201 @@ test_vol(int cdim)
   TEST_CHECK(max_ref > 0.0);
   TEST_CHECK(max_err < 1e-12 * max_ref);
   TEST_MSG("cdim=%d: max volume error %g (max reference %g)", cdim, max_err, max_ref);
+  TEST_CHECK(max_cfl_err < 1e-13);
+  TEST_MSG("cdim=%d: max error of the returned rate %g", cdim, max_cfl_err);
 
   gkyl_dg_eqn_release(eqn);
   gkyl_array_release(flux);
   teardown(&s);
+}
+
+// A map that is not orthogonal: the dual vectors differ from node to node and from direction to
+// direction.
+static void
+wavy_map(double t, const double *xc, double *xp, void *ctx)
+{
+  int cdim = *(int *)ctx;
+  double u = xc[0], v = cdim > 1 ? xc[1] : 0.25, w = cdim > 2 ? xc[2] : 0.25, a = 0.04;
+  double su = sin(2.0 * M_PI * u), sv = sin(2.0 * M_PI * v), sw = sin(2.0 * M_PI * w);
+  xp[0] = u + a * su * sv * sw;
+  if (cdim > 1) {
+    xp[1] = v + a * su * sin(4.0 * M_PI * v) * sw;
+  }
+  if (cdim > 2) {
+    xp[2] = w + a * su * sv * sin(4.0 * M_PI * w);
+  }
+}
+
+// The volume term of a uniform state on a mapped grid. The stored state and coupling moments are
+// the uniform values times the Jacobian at the 2^cdim nodes of the geometry, and the dual vectors
+// and the components along them come from the records (gkyl_dg_calc_pkpm_vars_dual, _contra).
+// The term is then the sum over those nodes of the test-function gradient times J e^d . F, with F
+// the Cartesian fluxes of the uniform state: what the face fluxes of that state cancel.
+static void
+test_vol_uniform_map(int cdim)
+{
+  double lower[3] = {0.0, 0.0, 0.0}, upper[3] = {1.0, 1.0, 1.0};
+  int cells[3] = {5, 4, 3}, ghost[3] = {1, 1, 1};
+  struct gkyl_rect_grid grid;
+  gkyl_rect_grid_init(&grid, cdim, lower, upper, cells);
+  struct gkyl_basis basis;
+  gkyl_cart_modal_serendip(&basis, cdim, 1);
+  int nc = basis.num_basis;
+  struct gkyl_range local, local_ext;
+  gkyl_create_grid_ranges(&grid, ghost, &local_ext, &local);
+  struct gkyl_dg_geom *dgg = gkyl_dg_geom_new(&(struct gkyl_dg_geom_inp){
+    .grid = &grid,
+    .range = &local_ext,
+    .nquad = 2,
+    .ncurl = 3,
+    .mapc2p = wavy_map,
+    .ctx = &cdim,
+  });
+  struct gkyl_dg_metric_records *rec =
+    gkyl_dg_metric_records_new(&(struct gkyl_dg_metric_records_inp){
+      .grid = &grid,
+      .conf_basis = &basis,
+      .range = &local_ext,
+      .dg_geom = dgg,
+    });
+  struct gkyl_vlasov_position_map *pm = identity_pos_map(&grid, &local, &local_ext, &basis);
+  struct gkyl_dg_calc_pkpm_vars *vars =
+    gkyl_dg_calc_pkpm_vars_inew(&(struct gkyl_dg_calc_pkpm_vars_inp){
+      .conf_grid = &grid,
+      .conf_basis = &basis,
+      .pos_map = pm,
+      .records = rec,
+      .use_gpu = false,
+    });
+
+  // the uniform state: [rho, rho u, E] and [p_par, p_perp, q_par, q_perp, s (3), r (3)]
+  double rho = 1.7, uv[3] = {0.6, -0.4, 0.3}, bv[3] = {0.48, 0.6, 0.64};
+  double cm0[10] = {1.1, 0.8, 0.25, -0.15, 0.07, -0.05, 0.04, 0.09, 0.03, -0.06};
+  double fl0[5] = {rho, rho * uv[0], rho * uv[1], rho * uv[2], 0.0};
+  fl0[4] = 0.5 * rho * (uv[0] * uv[0] + uv[1] * uv[1] + uv[2] * uv[2]) + 0.5 * (cm0[0] + 2.0 * cm0[1]);
+  // its Cartesian fluxes F[c][j] of [rho, M (3), E]
+  double F[5][3], ub = 0.0, us = 0.0;
+  for (int i = 0; i < 3; ++i) {
+    ub += uv[i] * bv[i];
+    us += uv[i] * cm0[4 + i];
+  }
+  for (int j = 0; j < 3; ++j) {
+    F[0][j] = fl0[1 + j];
+    double Pu = cm0[1] * uv[j] + (cm0[0] - cm0[1]) * ub * bv[j] + us * bv[j] + ub * cm0[4 + j];
+    for (int i = 0; i < 3; ++i) {
+      double P = (i == j ? cm0[1] : 0.0) + (cm0[0] - cm0[1]) * bv[i] * bv[j] + cm0[4 + i] * bv[j] +
+                 bv[i] * cm0[4 + j];
+      F[1 + i][j] = fl0[1 + i] * uv[j] + P;
+    }
+    F[4][j] = fl0[4] * uv[j] + Pu + 0.5 * bv[j] * (cm0[2] + 2.0 * cm0[3]) + cm0[7 + j];
+  }
+
+  struct gkyl_array *fluid = mkarr(5 * nc, local_ext.volume);
+  struct gkyl_array *cmoms = mkarr(10 * nc, local_ext.volume);
+  struct gkyl_array *u = mkarr(3 * nc, local_ext.volume);
+  struct gkyl_array *bvar = mkarr(3 * nc, local_ext.volume);
+  struct gkyl_array *u_contra = mkarr(cdim * nc, local_ext.volume);
+  struct gkyl_array *b_contra = mkarr(cdim * nc, local_ext.volume);
+  struct gkyl_array *dual = mkarr(3 * cdim * nc, local_ext.volume);
+  gkyl_array_clear(fluid, 0.0);
+  gkyl_array_clear(cmoms, 0.0);
+  gkyl_array_clear(u, 0.0);
+  gkyl_array_clear(bvar, 0.0);
+  for (int i = 0; i < 3; ++i) {
+    // the expansion of a constant: its first coefficient is 2^(cdim/2) times it
+    gkyl_array_shiftc(u, pow(2.0, 0.5 * cdim) * uv[i], i * nc);
+    gkyl_array_shiftc(bvar, pow(2.0, 0.5 * cdim) * bv[i], i * nc);
+  }
+  long num_nodes = dgg->vol_quad_range.volume;
+  TEST_CHECK(num_nodes == nc);
+  struct gkyl_range_iter iter;
+  gkyl_range_iter_init(&iter, &local);
+  while (gkyl_range_iter_next(&iter)) {
+    long loc = gkyl_range_idx(&local_ext, iter.idx);
+    const struct gkyl_dg_vol_geom *vg = gkyl_dg_geom_get_vol(dgg, iter.idx);
+    double *fl = gkyl_array_fetch(fluid, loc), *cm = gkyl_array_fetch(cmoms, loc);
+    // the p=1 interpolant of the node values J_n times the uniform value
+    for (long n = 0; n < num_nodes; ++n) {
+      const double *eta = &dgg->vol_ords[cdim * n];
+      double phi[8];
+      basis.eval(eta, phi);
+      for (int k = 0; k < nc; ++k) {
+        double wjphi = dgg->vol_weights[n] * vg[n].Jc * phi[k];
+        for (int c = 0; c < 5; ++c) {
+          fl[c * nc + k] += wjphi * fl0[c];
+        }
+        for (int c = 0; c < 10; ++c) {
+          cm[c * nc + k] += wjphi * cm0[c];
+        }
+      }
+    }
+  }
+  gkyl_dg_calc_pkpm_vars_dual(vars, &local, dual);
+  gkyl_dg_calc_pkpm_vars_contra(vars, &local, u, u_contra);
+  gkyl_dg_calc_pkpm_vars_contra(vars, &local, bvar, b_contra);
+
+  // only the volume term is called: the stored fluxes are not read
+  struct gkyl_array *flux = mkarr(5 * cdim * nc / 2, local_ext.volume);
+  struct gkyl_dg_eqn *eqn = gkyl_dg_pkpm_fluid_inew(&(struct gkyl_dg_pkpm_fluid_inp){
+    .conf_basis = &basis,
+    .conf_range = &local_ext,
+    .dual = dual,
+    .vlasov_pkpm_moms = cmoms,
+    .bvar = bvar,
+    .b_contra = b_contra,
+    .u = u,
+    .u_contra = u_contra,
+    .fluid_flux_surf = flux,
+    .use_gpu = false,
+  });
+
+  double max_err = 0.0, max_ref = 0.0;
+  gkyl_range_iter_init(&iter, &local);
+  while (gkyl_range_iter_next(&iter)) {
+    long loc = gkyl_range_idx(&local_ext, iter.idx);
+    const struct gkyl_dg_vol_geom *vg = gkyl_dg_geom_get_vol(dgg, iter.idx);
+    double xc[3], out[64] = {0.0}, ref[64] = {0.0};
+    gkyl_rect_grid_cell_center(&grid, iter.idx, xc);
+    eqn->vol_term(eqn, xc, grid.dx, iter.idx, gkyl_array_cfetch(fluid, loc), out);
+    for (long n = 0; n < num_nodes; ++n) {
+      const double *eta = &dgg->vol_ords[cdim * n];
+      for (int k = 0; k < nc; ++k) {
+        double unit[8] = {0.0};
+        unit[k] = 1.0;
+        for (int d = 0; d < cdim; ++d) {
+          double dphi = 2.0 / grid.dx[d] * basis.eval_grad_expand(d, eta, unit);
+          for (int c = 0; c < 5; ++c) {
+            double Fd = 0.0;
+            for (int j = 0; j < 3; ++j) {
+              Fd += vg[n].Jc * vg[n].dual[d].x[j] * F[c][j];
+            }
+            ref[c * nc + k] += dgg->vol_weights[n] * dphi * Fd;
+          }
+        }
+      }
+    }
+    for (int k = 0; k < 5 * nc; ++k) {
+      max_err = fmax(max_err, fabs(out[k] - ref[k]));
+      max_ref = fmax(max_ref, fabs(ref[k]));
+    }
+  }
+  TEST_CHECK(max_ref > 0.0);
+  TEST_CHECK(max_err < 1e-12 * max_ref);
+  TEST_MSG("cdim=%d: max volume error %g (max reference %g)", cdim, max_err, max_ref);
+
+  gkyl_dg_eqn_release(eqn);
+  gkyl_array_release(flux);
+  gkyl_array_release(dual);
+  gkyl_array_release(b_contra);
+  gkyl_array_release(u_contra);
+  gkyl_array_release(bvar);
+  gkyl_array_release(u);
+  gkyl_array_release(cmoms);
+  gkyl_array_release(fluid);
+  gkyl_dg_calc_pkpm_vars_release(vars);
+  gkyl_vlasov_position_map_release(pm);
+  gkyl_dg_metric_records_release(rec);
+  gkyl_dg_geom_release(dgg);
 }
 
 // Uniform state of the face-flux tests.
@@ -794,11 +1053,17 @@ void test_kinetic_flux_2x() { test_kinetic_flux(2); }
 void test_vol_1x() { test_vol(1); }
 void test_vol_2x() { test_vol(2); }
 void test_vol_3x() { test_vol(3); }
+void test_vol_uniform_map_1x() { test_vol_uniform_map(1); }
+void test_vol_uniform_map_2x() { test_vol_uniform_map(2); }
+void test_vol_uniform_map_3x() { test_vol_uniform_map(3); }
 
 TEST_LIST = {
   {"test_vol_1x", test_vol_1x},
   {"test_vol_2x", test_vol_2x},
   {"test_vol_3x", test_vol_3x},
+  {"test_vol_uniform_map_1x", test_vol_uniform_map_1x},
+  {"test_vol_uniform_map_2x", test_vol_uniform_map_2x},
+  {"test_vol_uniform_map_3x", test_vol_uniform_map_3x},
   {"test_kinetic_flux_1x", test_kinetic_flux_1x},
   {"test_kinetic_flux_2x", test_kinetic_flux_2x},
   {NULL, NULL},

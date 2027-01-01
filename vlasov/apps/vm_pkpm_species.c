@@ -805,10 +805,12 @@ vm_pkpm_species_init(struct gkyl_vm *pkpm, struct gkyl_vlasov_app *app, struct v
   struct gkyl_dg_pkpm_fluid_inp fluid_inp = {
     .conf_basis = &app->basis,
     .conf_range = &app->local,
-    .pos_map = app->pos_map,
+    .dual = s->kinetic->pkpm.dual,
     .vlasov_pkpm_moms = s->fluid->pkpm.moms,
     .bvar = app->field->bvar,
+    .b_contra = s->kinetic->pkpm.b_contra,
     .u = s->fluid->pkpm.u,
+    .u_contra = s->kinetic->pkpm.u_contra,
     .fluid_flux_surf = s->fluid->pkpm.fluid_flux_surf,
     .use_gpu = app->use_gpu,
   };
@@ -1445,6 +1447,17 @@ vm_pkpm_species_calc_pkpm_vars(
   // the kinetic aspect reads its own copies of the flow and the thermal speed
   gkyl_array_copy(species->kinetic->pkpm.u, species->fluid->pkpm.u);
   gkyl_array_copy(species->kinetic->pkpm.xi, species->fluid->pkpm.xi);
+  // The components of the flow and of the field direction along the dual vectors of the grid,
+  // which the volume terms of the blocks, of the stored first-harmonic operator and of the fluid
+  // take.
+  gkyl_dg_calc_pkpm_vars_contra(
+    species->kinetic->pkpm.calc_pkpm_vars, &app->local, species->kinetic->pkpm.u,
+    species->kinetic->pkpm.u_contra
+  );
+  gkyl_dg_calc_pkpm_vars_contra(
+    species->kinetic->pkpm.calc_pkpm_vars, &app->local, app->field->bvar,
+    species->kinetic->pkpm.b_contra
+  );
   vm_pkpm_species_coupling_moms(app, species);
   // theta = M0(G) of the physical G: M0(J G)/J.
   gkyl_array_set_offset(
@@ -1561,25 +1574,20 @@ vm_pkpm_species_face_flux(
 // terms with the stored face fluxes into rhs (cleared here), then the first-harmonic w fluxes and
 // sources. The closures are computed from the moments of this partial right-hand side, after
 // the sources and collision operators have been accumulated into it. The streaming takes the
-// components of the flow and of the field direction along the dual vectors of the grid.
+// components of the flow and of the field direction along the dual vectors of the grid
+// (vm_pkpm_species_calc_pkpm_vars).
 static void
 vm_pkpm_species_kinetic_streaming(
   gkyl_vlasov_app *app, struct vm_species *kin, const struct gkyl_array *fin, struct gkyl_array *rhs
 )
 {
-  gkyl_dg_calc_pkpm_vars_contra(
-    kin->pkpm.calc_pkpm_vars, &app->local, kin->pkpm.u, kin->pkpm.u_contra
-  );
-  gkyl_dg_calc_pkpm_vars_contra(
-    kin->pkpm.calc_pkpm_vars, &app->local, app->field->bvar, kin->pkpm.b_contra
-  );
   gkyl_array_clear(rhs, 0.0);
   gkyl_hyper_dg_advance(kin->pkpm.slvr_kinetic_conf, &kin->local, fin, kin->cflrate, rhs);
 }
 
 // The known first-harmonic w fluxes and sources of the eight blocks (modal, exact), added to rhs.
 // The configuration-flux couplings take the components of the field direction along the dual
-// vectors of the grid that the streaming has formed (vm_pkpm_species_kinetic_streaming).
+// vectors of the grid (vm_pkpm_species_calc_pkpm_vars).
 static void
 vm_pkpm_species_kinetic_harm_vol(
   gkyl_vlasov_app *app, struct vm_species *kin, const struct gkyl_array *fin, struct gkyl_array *rhs
@@ -1823,7 +1831,9 @@ vm_pkpm_fluid_species_rhs(
   gkyl_array_clear(rhs, 0.0);
 
   // The energy relaxation of the explicit temperature source of the stage (staged with the
-  // species), then the volume and surface terms from the stored face fluxes and the source.
+  // species), then the volume term (with the components of the flow and of the field direction
+  // along the dual vectors of the grid, vm_pkpm_species_calc_pkpm_vars), the surface terms from
+  // the stored face fluxes and the source.
   if (fl->pkpm.has_src_bgk_rhs) {
     gkyl_array_accumulate_range(rhs, 1.0, fl->pkpm.src_bgk_rhs, &app->local);
   }

@@ -21,10 +21,12 @@ gkyl_dg_pkpm_fluid_free(const struct gkyl_ref_count *ref)
   }
 
   struct dg_pkpm_fluid *pkpm = container_of(base, struct dg_pkpm_fluid, eqn);
-  gkyl_vlasov_position_map_release(pkpm->pos_map);
+  gkyl_array_release(pkpm->dual);
   gkyl_array_release(pkpm->vlasov_pkpm_moms);
   gkyl_array_release(pkpm->bvar);
+  gkyl_array_release(pkpm->b_contra);
   gkyl_array_release(pkpm->u);
+  gkyl_array_release(pkpm->u_contra);
   gkyl_array_release(pkpm->fluid_flux_surf);
   gkyl_free(pkpm);
 }
@@ -52,14 +54,14 @@ gkyl_dg_pkpm_fluid_inew(const struct gkyl_dg_pkpm_fluid_inp *inp)
 
   choose_pkpm_fluid_kerns(pkpm, inp->conf_basis->b_type, cdim, poly_order);
 
+  pkpm->dual = gkyl_array_acquire(inp->dual);
   pkpm->vlasov_pkpm_moms = gkyl_array_acquire(inp->vlasov_pkpm_moms);
   pkpm->bvar = gkyl_array_acquire(inp->bvar);
+  pkpm->b_contra = gkyl_array_acquire(inp->b_contra);
   pkpm->u = gkyl_array_acquire(inp->u);
+  pkpm->u_contra = gkyl_array_acquire(inp->u_contra);
   pkpm->fluid_flux_surf = gkyl_array_acquire(inp->fluid_flux_surf);
   pkpm->conf_range = *inp->conf_range;
-  assert(inp->pos_map);
-  pkpm->pos_map = gkyl_vlasov_position_map_acquire(inp->pos_map);
-  pkpm->jacob_pos = inp->pos_map->jacob_pos;
 
   pkpm->eqn.flags = 0;
   GKYL_CLEAR_CU_ALLOC(pkpm->eqn.flags);

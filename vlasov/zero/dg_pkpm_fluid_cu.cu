@@ -31,17 +31,20 @@ gkyl_dg_pkpm_fluid_cu_dev_inew(const struct gkyl_dg_pkpm_fluid_inp *inp)
   pkpm->eqn.num_equations = PKPM_FLUID_NUM_COMP;
   pkpm->conf_range = *inp->conf_range;
   // Acquire the host arrays and store their on_dev pointers for copying over to device.
+  struct gkyl_array *dual_ho = gkyl_array_acquire(inp->dual);
   struct gkyl_array *vlasov_pkpm_moms_ho = gkyl_array_acquire(inp->vlasov_pkpm_moms);
   struct gkyl_array *bvar_ho = gkyl_array_acquire(inp->bvar);
+  struct gkyl_array *b_contra_ho = gkyl_array_acquire(inp->b_contra);
   struct gkyl_array *u_ho = gkyl_array_acquire(inp->u);
+  struct gkyl_array *u_contra_ho = gkyl_array_acquire(inp->u_contra);
   struct gkyl_array *fluid_flux_surf_ho = gkyl_array_acquire(inp->fluid_flux_surf);
+  pkpm->dual = dual_ho->on_dev;
   pkpm->vlasov_pkpm_moms = vlasov_pkpm_moms_ho->on_dev;
   pkpm->bvar = bvar_ho->on_dev;
+  pkpm->b_contra = b_contra_ho->on_dev;
   pkpm->u = u_ho->on_dev;
+  pkpm->u_contra = u_contra_ho->on_dev;
   pkpm->fluid_flux_surf = fluid_flux_surf_ho->on_dev;
-  assert(inp->pos_map);
-  pkpm->pos_map = 0; // host pointer set after the device memcpy below
-  pkpm->jacob_pos = inp->pos_map->jacob_pos->on_dev;
 
   pkpm->eqn.flags = 0;
   GKYL_SET_CU_ALLOC(pkpm->eqn.flags);
@@ -57,11 +60,12 @@ gkyl_dg_pkpm_fluid_cu_dev_inew(const struct gkyl_dg_pkpm_fluid_inp *inp)
   pkpm->eqn.on_dev = &pkpm_cu->eqn;
 
   // Host-side equation object should store host pointers.
+  pkpm->dual = dual_ho;
   pkpm->vlasov_pkpm_moms = vlasov_pkpm_moms_ho;
   pkpm->bvar = bvar_ho;
+  pkpm->b_contra = b_contra_ho;
   pkpm->u = u_ho;
+  pkpm->u_contra = u_contra_ho;
   pkpm->fluid_flux_surf = fluid_flux_surf_ho;
-  pkpm->pos_map = gkyl_vlasov_position_map_acquire(inp->pos_map);
-  pkpm->jacob_pos = inp->pos_map->jacob_pos;
   return &pkpm->eqn;
 }
