@@ -2,6 +2,60 @@
 #include <gkyl_util.h>
 #include <gkyl_wv_euler.h>
 
+/**
+ * Create the updater that applies the boundary condition of one edge of a species on the device.
+ * The device has the copy, absorbing, reflecting wall and no-slip wall conditions.
+ *
+ * @param app Moment app.
+ * @param eqn Equation object of the species on the device.
+ * @param dir Direction of the edge.
+ * @param edge Edge of the boundary.
+ * @param nghost Number of ghost cells in each direction.
+ * @param bc Boundary condition of the edge.
+ * @return New updater.
+ */
+static gkyl_wv_apply_bc *
+species_bc_dev_new(
+  const gkyl_moment_app *app, const struct gkyl_wv_eqn *eqn, int dir, enum gkyl_edge_loc edge,
+  const int *nghost, enum gkyl_species_bc_type bc
+)
+{
+#ifdef GKYL_HAVE_CUDA
+  bool is_avail = true;
+  enum gkyl_wv_apply_bc_type bc_type = GKYL_WV_APPLY_BC_COPY;
+  switch (bc) {
+    case GKYL_SPECIES_COPY:
+      bc_type = GKYL_WV_APPLY_BC_COPY;
+      break;
+
+    case GKYL_SPECIES_ABSORB:
+      bc_type = GKYL_WV_APPLY_BC_ABSORB;
+      break;
+
+    case GKYL_SPECIES_REFLECT:
+      bc_type = GKYL_WV_APPLY_BC_WALL;
+      break;
+
+    case GKYL_SPECIES_NO_SLIP:
+      bc_type = GKYL_WV_APPLY_BC_NO_SLIP;
+      is_avail = eqn->type == GKYL_EQN_EULER;
+      break;
+
+    default:
+      is_avail = false;
+      break;
+  }
+  if (is_avail) {
+    return gkyl_wv_apply_bc_cu_dev_new(&app->grid, eqn, app->geom, dir, edge, nghost, bc_type);
+  }
+#endif
+  gkyl_exit(
+    "moment_species_init: a species on GPUs has periodic, copy, absorbing and reflecting wall "
+    "boundary conditions only, with no-slip walls for the Euler equations."
+  );
+  return 0;
+}
+
 // initialize species
 void
 moment_species_init(
@@ -23,18 +77,20 @@ moment_species_init(
 
   // Do we need to update source terms for this fluid?
   // Sources can be electromagnetic fields, closure-related, applied accelerations
-  // volume expansion, friction, reactivity, etc.
+  // volume expansion, reactivity, etc.
   sp->update_sources = false;
   if (app->has_field) {
     sp->update_sources = true;
   }
 
   sp->k0 = 0.0;
+  sp->nu0 = 0.0;
   sp->has_grad_closure = false;
   sp->has_nn_closure = false;
   if (mom_sp->equation->type == GKYL_EQN_TEN_MOMENT) {
     sp->update_sources = true;
     sp->k0 = gkyl_wv_ten_moment_k0(mom_sp->equation);
+    sp->nu0 = gkyl_wv_ten_moment_nu0(mom_sp->equation);
     sp->has_grad_closure = gkyl_wv_ten_moment_use_grad_closure(mom_sp->equation);
     sp->has_nn_closure = gkyl_wv_ten_moment_use_nn_closure(mom_sp->equation);
     sp->poly_order = gkyl_wv_ten_moment_poly_order(mom_sp->equation);
@@ -45,19 +101,6 @@ moment_species_init(
   if (app->has_braginskii) {
     sp->update_sources = true;
     sp->type_brag = mom_sp->type_brag;
-  }
-
-  if (mom_sp->has_friction) {
-    sp->update_sources = true;
-    sp->has_friction = true;
-    sp->use_explicit_friction = mom_sp->use_explicit_friction;
-
-    sp->friction_Z = mom_sp->friction_Z;
-    sp->friction_T_elc = mom_sp->friction_T_elc;
-    sp->friction_Lambda_ee = mom_sp->friction_Lambda_ee;
-  } else {
-    sp->has_friction = false;
-    sp->use_explicit_friction = false;
   }
 
   sp->has_volume_sources = false;
@@ -165,10 +208,25 @@ moment_species_init(
 
   if (sp->scheme_type == GKYL_MOMENT_WAVE_PROP) {
     // create updaters for each directional update
+    const enum gkyl_species_bc_type *edge_bcs[3] = {mom_sp->bcx, mom_sp->bcy, mom_sp->bcz};
     for (int d = 0; d < ndim; ++d) {
-      sp->slvr[d] = gkyl_wave_prop_new(&(struct gkyl_wave_prop_inp){
+      bool is_periodic = false;
+      for (int i = 0; i < app->num_periodic_dir; ++i) {
+        is_periodic = is_periodic || app->periodic_dirs[i] == d;
+      }
+      // The two edges of a wedge are the same faces, like those of a periodic direction. The
+      // other edges are physical boundaries, where the grid and its geometry end. The ghost cells
+      // of a wall hold the mirror image of the cells.
+      enum gkyl_species_bc_type bc_lo = edge_bcs[d][0], bc_up = edge_bcs[d][1];
+      bool is_physical_lo = !is_periodic && bc_lo != GKYL_SPECIES_WEDGE;
+      bool is_physical_up = !is_periodic && bc_up != GKYL_SPECIES_WEDGE;
+      struct gkyl_wave_prop_inp slvr_inp = {
         .grid = &app->grid,
         .equation = mom_sp->equation,
+        .update_range = &app->local,
+        .update_range_ext = &app->local_ext,
+        .num_periodic_dir = is_periodic ? 1 : 0,
+        .periodic_dirs = {d},
         .split_type = split_type,
         .limiter = limiter,
         .num_up_dirs = app->is_dir_skipped[d] ? 0 : 1,
@@ -176,19 +234,32 @@ moment_species_init(
         .check_inv_domain = true,
         .update_dirs = {d},
         .cfl = app->cfl,
+        .is_geom_varying = app->has_mapc2p,
         .geom = app->geom,
         .comm = app->comm,
-      });
+        .use_gpu = app->use_gpu,
+      };
+      slvr_inp.is_physical_edge[d][0] = is_physical_lo;
+      slvr_inp.is_physical_edge[d][1] = is_physical_up;
+      slvr_inp.is_wall_edge[d][0] =
+        is_physical_lo && (bc_lo == GKYL_SPECIES_REFLECT || bc_lo == GKYL_SPECIES_NO_SLIP);
+      slvr_inp.is_wall_edge[d][1] =
+        is_physical_up && (bc_up == GKYL_SPECIES_REFLECT || bc_up == GKYL_SPECIES_NO_SLIP);
+      sp->slvr[d] = gkyl_wave_prop_new(&slvr_inp);
     }
 
-    sp->fdup = mkarr(false, meqn, app->local_ext.volume);
+    sp->fdup = mkarr(app->use_gpu, meqn, app->local_ext.volume);
     // allocate arrays
     for (int d = 0; d < ndim + 1; ++d) {
-      sp->f[d] = mkarr(false, meqn, app->local_ext.volume);
+      sp->f[d] = mkarr(app->use_gpu, meqn, app->local_ext.volume);
     }
 
     // set current solution so ICs and IO work properly
     sp->fcurr = sp->f[0];
+    sp->f_host = sp->f[0];
+    if (app->use_gpu) {
+      sp->f_host = mkarr(false, meqn, app->local_ext.volume);
+    }
   } else if (sp->scheme_type == GKYL_MOMENT_MP || sp->scheme_type == GKYL_MOMENT_KEP) {
     // determine directions to update
     int num_up_dirs = 0, update_dirs[GKYL_MAX_CDIM] = {0};
@@ -225,14 +296,18 @@ moment_species_init(
     }
 
     // allocate arrays
-    sp->f0 = mkarr(false, meqn, app->local_ext.volume);
-    sp->f1 = mkarr(false, meqn, app->local_ext.volume);
-    sp->fnew = mkarr(false, meqn, app->local_ext.volume);
-    sp->cflrate = mkarr(false, 1, app->local_ext.volume);
-    sp->alpha = mkarr(false, 1, app->local_ext.volume);
+    sp->f0 = mkarr(app->use_gpu, meqn, app->local_ext.volume);
+    sp->f1 = mkarr(app->use_gpu, meqn, app->local_ext.volume);
+    sp->fnew = mkarr(app->use_gpu, meqn, app->local_ext.volume);
+    sp->cflrate = mkarr(app->use_gpu, 1, app->local_ext.volume);
+    sp->alpha = mkarr(app->use_gpu, 1, app->local_ext.volume);
 
     // set current solution so ICs and IO work properly
     sp->fcurr = sp->f0;
+    sp->f_host = sp->f0;
+    if (app->use_gpu) {
+      sp->f_host = mkarr(false, meqn, app->local_ext.volume);
+    }
   }
 
   // determine which directions are not periodic
@@ -279,6 +354,14 @@ moment_species_init(
       sp->lower_bct[dir] = bc[0];
       sp->upper_bct[dir] = bc[1];
 
+      if (app->use_gpu) {
+        sp->lower_bc[dir] =
+          species_bc_dev_new(app, mom_sp->equation, dir, GKYL_LOWER_EDGE, nghost, bc[0]);
+        sp->upper_bc[dir] =
+          species_bc_dev_new(app, mom_sp->equation, dir, GKYL_UPPER_EDGE, nghost, bc[1]);
+        continue;
+      }
+
       // lower BCs
       switch (bc[0]) {
         case GKYL_SPECIES_REFLECT:
@@ -306,6 +389,12 @@ moment_species_init(
         case GKYL_SPECIES_WEDGE: // wedge also uses bc_copy
           sp->lower_bc[dir] = gkyl_wv_apply_bc_new(
             &app->grid, mom_sp->equation, app->geom, dir, GKYL_LOWER_EDGE, nghost, bc_copy, 0
+          );
+          break;
+
+        case GKYL_SPECIES_ABSORB:
+          sp->lower_bc[dir] = gkyl_wv_apply_bc_new(
+            &app->grid, mom_sp->equation, app->geom, dir, GKYL_LOWER_EDGE, nghost, bc_absorb, 0
           );
           break;
 
@@ -350,6 +439,12 @@ moment_species_init(
           );
           break;
 
+        case GKYL_SPECIES_ABSORB:
+          sp->upper_bc[dir] = gkyl_wv_apply_bc_new(
+            &app->grid, mom_sp->equation, app->geom, dir, GKYL_UPPER_EDGE, nghost, bc_absorb, 0
+          );
+          break;
+
         case GKYL_SPECIES_SKIP:
           sp->upper_bc[dir] = gkyl_wv_apply_bc_new(
             &app->grid, mom_sp->equation, app->geom, dir, GKYL_UPPER_EDGE, nghost, bc_skip, 0
@@ -364,7 +459,11 @@ moment_species_init(
   }
 
   // allocate array for applied acceleration/forces for each species
-  sp->app_accel = mkarr(false, 3, app->local_ext.volume);
+  sp->app_accel = mkarr(app->use_gpu, 3, app->local_ext.volume);
+  sp->app_accel_host = sp->app_accel;
+  if (app->use_gpu) {
+    sp->app_accel_host = mkarr(false, 3, app->local_ext.volume);
+  }
   gkyl_array_clear(sp->app_accel, 0.0);
   sp->has_app_accel = false;
   sp->app_accel_evolve = false;
@@ -379,14 +478,16 @@ moment_species_init(
     );
   }
 
-  sp->embed_mask = mkarr(false, 1, app->local_ext.volume);
+  sp->embed_mask = mkarr(app->use_gpu, 1, app->local_ext.volume);
   gkyl_array_clear(sp->embed_mask, 1.0);
 
   if (mom_sp->equation->embed_geo) {
-    gkyl_wv_embed_geo_new_mask(mom_sp->equation->embed_geo, &app->grid, &app->local, sp->embed_mask);
+    gkyl_wv_embed_geo_new_mask(
+      mom_sp->equation->embed_geo, &app->grid, &app->local_ext, sp->embed_mask
+    );
   }
 
-  sp->nT_source = mkarr(false, 2, app->local_ext.volume);
+  sp->nT_source = mkarr(app->use_gpu, 2, app->local_ext.volume);
   sp->nT_source_is_set = false;
   sp->proj_nT_source = 0;
   if (mom_sp->nT_source_func) {
@@ -408,7 +509,7 @@ moment_species_init(
     long vol = app->skin_ghost.lower_skin[d].volume;
     buff_sz = buff_sz > vol ? buff_sz : vol;
   }
-  sp->bc_buffer = mkarr(false, meqn, buff_sz);
+  sp->bc_buffer = mkarr(app->use_gpu, meqn, buff_sz);
 
   // Diagnostics need not have the same size as the evolved state (e.g. GR equations).
   sp->integ_q = gkyl_dynvec_new(GKYL_DOUBLE, mom_sp->equation->num_diag);
@@ -476,44 +577,29 @@ moment_species_max_dt(const gkyl_moment_app *app, const struct moment_species *s
   return max_dt;
 }
 
-// update solution: initial solution is in sp->f[0] and updated
-// solution in sp->f[ndim]
 struct gkyl_update_status
-moment_species_update(gkyl_moment_app *app, struct moment_species *sp, double tcurr, double dt)
+moment_species_update(
+  gkyl_moment_app *app, enum gkyl_moment_step_part part, struct moment_species *sp, double tcurr,
+  double dt
+)
 {
-  int ndim = sp->ndim;
-  double dt_suggested = DBL_MAX;
-  double max_speed = 0.0;
-  struct gkyl_wave_prop_status stat;
-
-  for (int d = 0; d < ndim; ++d) {
-    stat = gkyl_wave_prop_advance(
-      sp->slvr[d], tcurr, dt, &app->local, sp->embed_mask, sp->f[d], sp->f[d + 1]
-    );
-
-    double my_max_speed = stat.max_speed;
-    max_speed = max_speed > my_max_speed ? max_speed : my_max_speed;
-
-    if (!stat.success) {
-      return (struct gkyl_update_status){.success = false, .dt_suggested = stat.dt_suggested};
-    }
-
-    dt_suggested = fmin(dt_suggested, stat.dt_suggested);
-    moment_species_apply_bc(app, tcurr, sp, sp->f[d + 1]);
+  struct gkyl_wave_prop_status stat =
+    moment_wave_prop_sweeps(app, part, tcurr, dt, sp->slvr, sp->embed_mask, sp->f, sp, 0);
+  if (!stat.success) {
+    return (struct gkyl_update_status){.success = false, .dt_suggested = stat.dt_suggested};
   }
+  sp->fcurr = sp->f[part == GKYL_MOMENT_STEP_FIRST_HALF ? app->num_sweeps / 2 : 0];
 
-  for (int d = 0; d < ndim; ++d) {
-    struct gkyl_wv_eqn *eqn = sp->equation;
-    if (eqn->type == GKYL_EQN_MHD) {
-      gkyl_wv_mhd_set_glm_ch(eqn, max_speed);
-    }
+  struct gkyl_wv_eqn *eqn = sp->equation;
+  if (eqn->type == GKYL_EQN_MHD) {
+    gkyl_wv_mhd_set_glm_ch(eqn, stat.max_speed);
   }
   if (app->update_mhd_source) {
     // app->mhd_source.slvr->glm_ch = max_speed;
     // gkyl_mhd_src_set_glm_ch(app->mhd_source.slvr, max_speed);
   }
 
-  return (struct gkyl_update_status){.success = true, .dt_suggested = dt_suggested};
+  return (struct gkyl_update_status){.success = true, .dt_suggested = stat.dt_suggested};
 }
 
 // Compute RHS of moment equations
@@ -549,7 +635,7 @@ moment_species_rhs(
 
 // free species
 void
-moment_species_release(const struct moment_species *sp)
+moment_species_release(const gkyl_moment_app *app, const struct moment_species *sp)
 {
   gkyl_wv_eqn_release(sp->equation);
 
@@ -571,6 +657,9 @@ moment_species_release(const struct moment_species *sp)
     for (int d = 0; d < sp->ndim + 1; ++d) {
       gkyl_array_release(sp->f[d]);
     }
+    if (app->use_gpu) {
+      gkyl_array_release(sp->f_host);
+    }
   } else if (sp->scheme_type == GKYL_MOMENT_MP || sp->scheme_type == GKYL_MOMENT_KEP) {
     if (sp->scheme_type == GKYL_MOMENT_MP) {
       gkyl_mp_scheme_release(sp->mp_slvr);
@@ -583,11 +672,17 @@ moment_species_release(const struct moment_species *sp)
     gkyl_array_release(sp->fnew);
     gkyl_array_release(sp->cflrate);
     gkyl_array_release(sp->alpha);
+    if (app->use_gpu) {
+      gkyl_array_release(sp->f_host);
+    }
   }
 
   gkyl_array_release(sp->app_accel);
   if (sp->has_app_accel) {
     gkyl_fv_proj_release(sp->app_accel_proj);
+  }
+  if (app->use_gpu) {
+    gkyl_array_release(sp->app_accel_host);
   }
 
   gkyl_array_release(sp->nT_source);
@@ -626,14 +721,11 @@ mhd_src_init(
   src->slvr = gkyl_mhd_src_new(src_inp, &app->local_ext);
 }
 
-// update sources: 'nstrang' is 0 for the first Strang step and 1 for
-// the second step
 void
-mhd_src_update(gkyl_moment_app *app, struct mhd_src *src, int nstrang, double tcurr, double dt)
+mhd_src_update(gkyl_moment_app *app, struct mhd_src *src, double tcurr, double dt)
 {
-  int sidx[] = {0, app->ndim};
   int i = 0; // mhd has only one 'species'
-  struct gkyl_array *fluid = app->species[i].f[sidx[nstrang]];
+  struct gkyl_array *fluid = app->species[i].fcurr;
 
   if (app->species[i].app_accel_proj) {
     gkyl_fv_proj_advance(

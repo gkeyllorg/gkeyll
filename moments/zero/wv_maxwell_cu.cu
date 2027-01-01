@@ -16,9 +16,11 @@ wv_maxwell_set_cu_dev_ptrs(struct wv_maxwell *maxwell)
 {
   maxwell->eqn.waves_func = wave;
   maxwell->eqn.qfluct_func = qfluct;
+  maxwell->eqn.fuse_waves_qfluct_func = fused_rotate_waves_qfluct;
 
   maxwell->eqn.flux_jump = flux_jump;
   maxwell->eqn.check_inv_func = check_inv;
+  maxwell->eqn.fuse_check_inv_func = fuse_check_inv;
   maxwell->eqn.max_speed_func = max_speed;
   maxwell->eqn.rotate_to_local_func = rot_to_local;
   maxwell->eqn.rotate_to_global_func = rot_to_global;
@@ -27,23 +29,40 @@ wv_maxwell_set_cu_dev_ptrs(struct wv_maxwell *maxwell)
   maxwell->eqn.riem_to_cons = riem_to_cons;
 
   maxwell->eqn.wall_bc_func = maxwell_wall;
+  maxwell->eqn.no_slip_bc_func = maxwell_no_slip;
 
   maxwell->eqn.cons_to_diag = maxwell_cons_to_diag;
+
+  maxwell->eqn.flux_func = maxwell_local_flux;
+  maxwell->eqn.char_parts_func = maxwell_char_parts;
 }
 
 struct gkyl_wv_eqn *
-gkyl_wv_maxwell_cu_dev_new(double c, double e_fact, double b_fact)
+gkyl_wv_maxwell_cu_dev_inew(const struct gkyl_wv_maxwell_inp *inp)
 {
-  struct wv_maxwell *maxwell = (struct wv_maxwell *)gkyl_malloc(sizeof(struct wv_maxwell));
+  assert(inp->rp_type == WV_MAXWELL_RP_ROE);
+  assert(inp->embed_geo == 0);
+
+  // Zero the object, so that the members not set below are NULL on the host.
+  struct wv_maxwell *maxwell = (struct wv_maxwell *)gkyl_calloc(1, sizeof(struct wv_maxwell));
 
   maxwell->eqn.type = GKYL_EQN_MAXWELL;
   maxwell->eqn.num_equations = 8;
   maxwell->eqn.num_waves = 6;
   maxwell->eqn.num_diag = 6; // Ex^2, Ey^2, Ez^2, Bx^2, By^2, Bz^2
 
-  maxwell->c = c;
-  maxwell->e_fact = e_fact;
-  maxwell->b_fact = b_fact;
+  maxwell->c = inp->c;
+  maxwell->e_fact = inp->e_fact;
+  maxwell->b_fact = inp->b_fact;
+
+  // The host reads the resistive layer to compute its conductivity profile.
+  maxwell->eqn.resistive_layer = inp->resistive_layer;
+
+  // Set the host copies of the pointers, which the host reads to check for the device functions.
+  maxwell->eqn.flux_func = maxwell_local_flux;
+  maxwell->eqn.char_parts_func = maxwell_char_parts;
+  maxwell->eqn.fuse_waves_qfluct_func = fused_rotate_waves_qfluct;
+  maxwell->eqn.fuse_check_inv_func = fuse_check_inv;
 
   maxwell->eqn.flags = 0;
   GKYL_SET_CU_ALLOC(maxwell->eqn.flags);
@@ -57,4 +76,17 @@ gkyl_wv_maxwell_cu_dev_new(double c, double e_fact, double b_fact)
 
   maxwell->eqn.on_dev = &maxwell_cu->eqn; // CPU eqn obj points to itself
   return &maxwell->eqn;
+}
+
+struct gkyl_wv_eqn *
+gkyl_wv_maxwell_cu_dev_new(double c, double e_fact, double b_fact)
+{
+  struct gkyl_wv_maxwell_inp inp = {
+    .c = c,
+    .e_fact = e_fact,
+    .b_fact = b_fact,
+    .rp_type = WV_MAXWELL_RP_ROE,
+    .use_gpu = true,
+  };
+  return gkyl_wv_maxwell_cu_dev_inew(&inp);
 }

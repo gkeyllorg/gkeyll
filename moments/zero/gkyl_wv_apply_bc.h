@@ -10,6 +10,14 @@
 // Object type
 typedef struct gkyl_wv_apply_bc gkyl_wv_apply_bc;
 
+// Boundary conditions that an updater on the device can apply.
+enum gkyl_wv_apply_bc_type {
+  GKYL_WV_APPLY_BC_COPY, // ghost cells copy the skin cells
+  GKYL_WV_APPLY_BC_ABSORB, // ghost cells are zero
+  GKYL_WV_APPLY_BC_WALL, // wall condition of the equation
+  GKYL_WV_APPLY_BC_NO_SLIP // no-slip condition of the equation
+};
+
 /**
  * Create new updater to apply set of boundary conditions.
  *
@@ -27,6 +35,24 @@ gkyl_wv_apply_bc *gkyl_wv_apply_bc_new(
   const struct gkyl_rect_grid *grid, const struct gkyl_wv_eqn *eqn,
   const struct gkyl_wave_geom *geom, int dir, enum gkyl_edge_loc edge, const int *nghost,
   wv_bc_func_t bcfunc, void *ctx
+);
+
+/**
+ * Create a new updater that applies a boundary condition on the device.
+ *
+ * @param grid Grid object.
+ * @param eqn Equation object on the device.
+ * @param geom Wave geometry to use in the boundary condition.
+ * @param dir Direction in which to apply the boundary condition.
+ * @param edge Edge at which to apply the boundary condition.
+ * @param nghost Number of ghost cells in each direction.
+ * @param bc_type Boundary condition to apply.
+ * @return New updater pointer.
+ */
+gkyl_wv_apply_bc *gkyl_wv_apply_bc_cu_dev_new(
+  const struct gkyl_rect_grid *grid, const struct gkyl_wv_eqn *eqn,
+  const struct gkyl_wave_geom *geom, int dir, enum gkyl_edge_loc edge, const int *nghost,
+  enum gkyl_wv_apply_bc_type bc_type
 );
 
 /**

@@ -194,7 +194,7 @@ sr_euler_source(const struct gkyl_wv_eqn *eqn, const double *qin, double *sout)
 struct gkyl_wv_eqn *
 gkyl_wv_sr_euler_new(double gas_gamma)
 {
-  struct wv_sr_euler *sr_euler = gkyl_malloc(sizeof(struct wv_sr_euler));
+  struct wv_sr_euler *sr_euler = gkyl_calloc(1, sizeof(struct wv_sr_euler));
 
   sr_euler->eqn.type = GKYL_EQN_SR_EULER;
   sr_euler->eqn.num_equations = 5;

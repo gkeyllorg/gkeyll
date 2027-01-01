@@ -1,3 +1,17 @@
+// Friction between electron and ion Euler fluids in 1x, with a uniform state, periodic boundaries
+// and a static field (E = B = 0). The collisions of the implicit source solve (has_collision,
+// nu_base) exchange momentum and equilibrate the temperatures. The electrons (m_i/m_e = 200) and
+// the ions have density 1 and p/rho = 1, so T_e = 1/200 and T_i = 1. Their velocities are +/- 0.1
+// along x. The momentum exchange -K (u_e - u_i), with K = nu_base rho_e rho_i = nu_ei rho_e and
+// nu_ei = 0.15, damps the relative velocity at the rate nu_ei (1 + rho_e/rho_i) = 0.15075.
+//
+// Figures of merit at the final time t = 5.00149 (128 cells, 1057 steps, nu_ei dt = 8e-4). The
+// relative velocity falls from 0.2 to 0.0940986, within 1e-9 of 0.2 exp(-0.15075 t). The total
+// momentum and the total energy change by less than 1e-13, and the densities do not change. The
+// temperatures relax from T_e = 0.005 and T_i = 1 to 0.012424 and 0.992628. T_i - T_e decays at
+// the rate 0.002995. The equilibration gives 4 K/(n (m_e + m_i)) = 0.002985 of it, and the
+// frictional heating of the electrons the rest.
+
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -13,6 +27,9 @@
 #ifdef GKYL_HAVE_MPI
 #include <mpi.h>
 #include <gkyl_mpi_comm.h>
+#ifdef GKYL_HAVE_NCCL
+#include <gkyl_nccl_comm.h>
+#endif
 #endif
 
 #include <rt_arg_parse.h>
@@ -33,8 +50,7 @@ struct friction_ctx {
   double u_elc; // Electron velocity (x-direction).
   double u_ion; // Ion velocity (x-direction).
 
-  double friction_Z; // Ionization number for frictional sources.
-  double friction_Lambda_ee; // Electron-electron collisional term for frictional sources.
+  double nu_ei; // Electron-ion collision frequency (that of the momentum of the electrons).
 
   // Derived physical quantities (using normalized code units).
   double rho_elc; // Electron mass density.
@@ -53,6 +69,8 @@ struct friction_ctx {
 
   double t_end; // Final simulation time.
   int num_frames; // Number of output frames.
+  int field_energy_calcs; // Number of times to calculate field energy.
+  int integrated_mom_calcs; // Number of times to calculate integrated moments.
   double dt_failure_tol; // Minimum allowable fraction of initial time-step.
   int num_failures_max; // Maximum allowable number of consecutive small time-steps.
 };
@@ -71,15 +89,11 @@ create_ctx(void)
 
   double n_elc = 1.0; // Electron number density.
   double n_ion = 1.0; // Ion number density.
-  double T_elc = 1.0; // Electron temperature.
-  double T_ion = 1.0; // Ion temperature.
 
   double u_elc = 0.1; // Electron velocity (x-direction).
   double u_ion = -0.1; // Ion velocity (x-direction).
 
-  double friction_Z = 1.0; // Ionization number for frictional sources.
-  double friction_Lambda_ee =
-    exp(1.0); // Electron-electron collisional term for frictional sources.
+  double nu_ei = 0.15; // Electron-ion collision frequency (that of the momentum of the electrons).
 
   // Derived physical quantities (using normalized code units).
   double rho_elc = n_elc * mass_elc; // Electron mass density.
@@ -88,9 +102,9 @@ create_ctx(void)
   double mom_elc = (n_elc * mass_elc) * u_elc; // Electron momentum (x-direction).
   double mom_ion = (n_ion * mass_ion) * u_ion; // Ion momenutm (x-direction).
 
-  double E_elc = ((n_elc * T_elc) / (gas_gamma - 1.0)) +
+  double E_elc = ((n_elc * mass_elc) / (gas_gamma - 1.0)) +
                  (0.5 * (n_elc * mass_elc) * (u_elc * u_elc)); // Electron total energy density.
-  double E_ion = ((n_ion * T_ion) / (gas_gamma - 1.0)) +
+  double E_ion = ((n_ion * mass_ion) / (gas_gamma - 1.0)) +
                  (0.5 * (n_ion * mass_ion) * (u_ion * u_ion)); // Ion total energy density.
 
   // Simulation parameters.
@@ -98,8 +112,10 @@ create_ctx(void)
   double Lx = 1.0; // Domain size (x-direction).
   double cfl_frac = 1.0; // CFL coefficient.
 
-  double t_end = 50.0; // Final simulation time.
+  double t_end = 5.0; // Final simulation time.
   int num_frames = 1; // Number of output frames.
+  int field_energy_calcs = INT_MAX; // Number of times to calculate field energy.
+  int integrated_mom_calcs = INT_MAX; // Number of times to calculate integrated moments.
   double dt_failure_tol = 1.0e-4; // Minimum allowable fraction of initial time-step.
   int num_failures_max = 20; // Maximum allowable number of consecutive small time-steps.
 
@@ -115,8 +131,7 @@ create_ctx(void)
     .n_ion = n_ion,
     .u_elc = u_elc,
     .u_ion = u_ion,
-    .friction_Z = friction_Z,
-    .friction_Lambda_ee = friction_Lambda_ee,
+    .nu_ei = nu_ei,
     .rho_elc = rho_elc,
     .rho_ion = rho_ion,
     .mom_elc = mom_elc,
@@ -128,6 +143,8 @@ create_ctx(void)
     .cfl_frac = cfl_frac,
     .t_end = t_end,
     .num_frames = num_frames,
+    .field_energy_calcs = field_energy_calcs,
+    .integrated_mom_calcs = integrated_mom_calcs,
     .dt_failure_tol = dt_failure_tol,
     .num_failures_max = num_failures_max,
   };
@@ -199,6 +216,17 @@ write_data(struct gkyl_tm_trigger *iot, gkyl_moment_app *app, double t_curr, boo
     }
 
     gkyl_moment_app_write(app, t_curr, frame);
+    gkyl_moment_app_write_integrated_mom(app);
+  }
+}
+
+void
+calc_integrated_mom(
+  struct gkyl_tm_trigger *imt, gkyl_moment_app *app, double t_curr, bool force_calc
+)
+{
+  if (gkyl_tm_trigger_check_and_bump(imt, t_curr) || force_calc) {
+    gkyl_moment_app_calc_integrated_mom(app, t_curr);
   }
 }
 
@@ -234,11 +262,6 @@ main(int argc, char **argv)
 
     .init = evalElcInit,
     .ctx = &ctx,
-
-    .has_friction = true,
-    .use_explicit_friction = true,
-    .friction_Z = ctx.friction_Z,
-    .friction_Lambda_ee = ctx.friction_Lambda_ee,
   };
 
   struct gkyl_moment_species ion = {
@@ -249,11 +272,6 @@ main(int argc, char **argv)
 
     .init = evalIonInit,
     .ctx = &ctx,
-
-    .has_friction = true,
-    .use_explicit_friction = true,
-    .friction_Z = ctx.friction_Z,
-    .friction_Lambda_ee = ctx.friction_Lambda_ee,
   };
 
   // Field.
@@ -295,7 +313,14 @@ main(int argc, char **argv)
   // Construct communicator for use in app.
   struct gkyl_comm *comm;
 #ifdef GKYL_HAVE_MPI
-  if (app_args.use_mpi) {
+  if (app_args.use_gpu && app_args.use_mpi) {
+#ifdef GKYL_HAVE_NCCL
+    comm = gkyl_nccl_comm_new(&(struct gkyl_nccl_comm_inp){.mpi_comm = MPI_COMM_WORLD});
+#else
+    printf(" Using -g and -M together requires NCCL.\n");
+    assert(0 == 1);
+#endif
+  } else if (app_args.use_mpi) {
     comm = gkyl_mpi_comm_new(&(struct gkyl_mpi_comm_inp){.mpi_comm = MPI_COMM_WORLD});
   } else {
     comm = gkyl_null_comm_inew(&(struct gkyl_null_comm_inp){.use_gpu = app_args.use_gpu});
@@ -338,6 +363,10 @@ main(int argc, char **argv)
 
     .field = field,
 
+    // K = nu_base rho_elc rho_ion = nu_ei rho_elc.
+    .has_collision = true,
+    .nu_base = {{0.0, ctx.nu_ei / ctx.rho_ion}, {ctx.nu_ei / ctx.rho_ion, 0.0}},
+
     .parallelism = {.use_gpu = app_args.use_gpu, .cuts = {app_args.cuts[0]}, .comm = comm},
   };
 
@@ -355,6 +384,12 @@ main(int argc, char **argv)
 
   // Initialize simulation.
   gkyl_moment_app_apply_ic(app, t_curr);
+
+  // Create trigger for integrated moments.
+  int integrated_mom_calcs = ctx.integrated_mom_calcs;
+  struct gkyl_tm_trigger im_trig = {.dt = t_end / integrated_mom_calcs};
+  calc_integrated_mom(&im_trig, app, t_curr, false);
+
   write_data(&io_trig, app, t_curr, false);
 
   // Compute estimate of maximum stable time-step.
@@ -378,6 +413,7 @@ main(int argc, char **argv)
     t_curr += status.dt_actual;
     dt = status.dt_suggested;
 
+    calc_integrated_mom(&im_trig, app, t_curr, false);
     write_data(&io_trig, app, t_curr, false);
 
     if (dt_init < 0.0) {
@@ -402,6 +438,7 @@ main(int argc, char **argv)
     step += 1;
   }
 
+  calc_integrated_mom(&im_trig, app, t_curr, false);
   write_data(&io_trig, app, t_curr, false);
   gkyl_moment_app_stat_write(app);
 

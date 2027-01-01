@@ -2160,7 +2160,7 @@ gkyl_wv_gr_euler_tetrad_new(
 struct gkyl_wv_eqn *
 gkyl_wv_gr_euler_tetrad_inew(const struct gkyl_wv_gr_euler_tetrad_inp *inp)
 {
-  struct wv_gr_euler_tetrad *gr_euler_tetrad = gkyl_malloc(sizeof(struct wv_gr_euler_tetrad));
+  struct wv_gr_euler_tetrad *gr_euler_tetrad = gkyl_calloc(1, sizeof(struct wv_gr_euler_tetrad));
 
   gr_euler_tetrad->eqn.type = GKYL_EQN_GR_EULER_TETRAD;
   gr_euler_tetrad->eqn.num_equations = 71;

@@ -1,6 +1,7 @@
 -- Geospace Environmental Modeling (GEM) magnetic reconnection test for the 5-moment equations.
--- Test includes explicit resistivity with input parameter collisionFactor setting the ratio of the
--- collision time, tau_ei, to the inverse electron plasma frequency, omega_pe^{-1}. 
+-- The electrons and the ions collide at the Spitzer frequency of the local densities and
+-- temperatures, which gives the resistivity. The input parameter collisionFactor multiplies the
+-- Spitzer collision time of a unit Coulomb logarithm.
 -- Input parameters match the equilibrium and initial conditions in Section 2, from the article:
 -- J. Birn et al. (2001), "Geospace Environmental Modeling (GEM) Magnetic Reconnection Challenge",
 -- Journal of Geophysical Research: Space Physics, Volume 106 (A3): 3715-3719.
@@ -32,8 +33,7 @@ B0 = 0.5 -- Reference magnetic field strength. Sets ratio of vAe/c.
 beta = 1.0 -- Total plasma beta.
 omega_ci = charge_ion * B0 / mass_ion -- Ion cyclotron frequency. 
 
-friction_Z = 1.0; -- Ionization number for frictional sources.
-friction_Lambda_ee = 1.0e4; -- Electron-electron plasma parameter for computing Coulomb logarithm.
+coll_fac = 1.0e4 -- Multiplicative factor of the Spitzer collision time.
 
 -- Derived physical quantities (using normalized code units).
 lambda = 0.5 * di -- Current sheet width.
@@ -70,12 +70,10 @@ momentApp = Moments.App.new {
   cells = { Nx, Ny },
   cflFrac = cfl_frac,
 
-  -- Collision time is Lambda_ee/log(Lambda_ee) bigger than 
-  -- normalized time scale (inverse electron plasma frequency). 
-  collisionFactor = friction_Lambda_ee, 
-  -- Set reference electron temperature to get Te^{3/2} scaling 
-  -- correct for collision time.
-  referenceElcTemp = Te_frac * T_tot, 
+  -- Electron-ion collisions at the Spitzer frequency.
+  hasCollision = true,
+  hasSpitzerCollision = true,
+  collisionFactor = coll_fac,
 
   -- Boundary conditions for configuration space.
   periodicDirs = { 1 }, -- Periodic directions (x-direction only).
@@ -103,11 +101,6 @@ momentApp = Moments.App.new {
       return rhoe, mome_x, mome_y, mome_z, Ee_tot
     end,
 
-    hasFriction = true, 
-    useExplicitFriction = true, 
-    frictionZ = friction_Z, 
-    frictionLambdaee = friction_Lambda_ee, 
-
     evolve = true, -- Evolve species?
     bcy = { G0.SpeciesBc.bcWall, G0.SpeciesBc.bcWall } -- Wall boundary conditions (y-direction).
   },
@@ -134,11 +127,6 @@ momentApp = Moments.App.new {
 
       return rhoi, momi_x, momi_y, momi_z, Ei_tot
     end,
-
-    hasFriction = true, 
-    useExplicitFriction = true, 
-    frictionZ = friction_Z, 
-    frictionLambdaee = friction_Lambda_ee, 
 
     evolve = true, -- Evolve species?
     bcy = { G0.SpeciesBc.bcWall, G0.SpeciesBc.bcWall } -- Wall boundary conditions (y-direction).

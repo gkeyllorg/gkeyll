@@ -47,6 +47,7 @@ struct gkyl_wv_maxwell_inp {
   double b_fact; // Factor of speed of light for magnetic field correction.
 
   struct gkyl_wv_embed_geo *embed_geo; // embedded geometry
+  struct gkyl_wv_resistive_layer *resistive_layer; // resistive layer
   enum gkyl_wv_maxwell_rp rp_type; // Type of Riemann-solver to use.
   bool use_gpu; // Whether the wave equation object is on the host (false) or the device (true).
 };
@@ -67,6 +68,15 @@ struct gkyl_wv_eqn *gkyl_wv_maxwell_new(double c, double e_fact, double b_fact, 
  * see new() method above for documentation.
  */
 struct gkyl_wv_eqn *gkyl_wv_maxwell_cu_dev_new(double c, double e_fact, double b_fact);
+
+/**
+ * Create a new Maxwell equations object on the device from an input context struct. The device
+ * object uses the Roe solver and has no embedded geometry.
+ *
+ * @param inp Input context struct.
+ * @return Pointer to the Maxwell equations object.
+ */
+struct gkyl_wv_eqn *gkyl_wv_maxwell_cu_dev_inew(const struct gkyl_wv_maxwell_inp *inp);
 
 /**
 * Create a new Maxwell equations object, from an input context struct.

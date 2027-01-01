@@ -362,6 +362,19 @@ qfluct_lax(
 }
 
 GKYL_CU_DH static void
+calc_embed_excise(double *q, void *ctx)
+{
+  q[0] = 0.0;
+  q[1] = 0.0;
+  q[2] = 0.0;
+  q[3] = 0.0;
+  q[4] = 0.0;
+  q[5] = 0.0;
+  q[6] = 0.0;
+  q[7] = 0.0;
+}
+
+GKYL_CU_DH static void
 wave_embed_copy_B(const double *q, double *qphi, double *delta, void *ctx)
 {
   qphi[0] = 0.0;
@@ -395,23 +408,25 @@ wave_embedded(
 {
   double qphi[8] = {0.0};
   double deltaphi[8] = {0.0};
+  double max_speed = 0.0;
 
   if ((phil < 0.0) && (phir > 0.0)) {
-    eqn->embed_geo->embed_func(qr, qphi, deltaphi, eqn->embed_geo->ctx);
+    eqn->embed_geo->embed_bc(qr, qphi, deltaphi, eqn->embed_geo->ctx);
 
     for (int d = 0; d < 8; ++d) {
       deltaphi[d] = qr[d] - qphi[d];
     }
+    max_speed = wave_lax(eqn, deltaphi, qphi, qr, waves, s);
   }
   if ((phil > 0.0) && (phir < 0.0)) {
-    eqn->embed_geo->embed_func(ql, qphi, deltaphi, eqn->embed_geo->ctx);
+    eqn->embed_geo->embed_bc(ql, qphi, deltaphi, eqn->embed_geo->ctx);
 
     for (int d = 0; d < 8; ++d) {
       deltaphi[d] = qphi[d] - ql[d];
     }
+    max_speed = wave_lax(eqn, deltaphi, ql, qphi, waves, s);
   }
-
-  return wave_lax(eqn, deltaphi, ql, qr, waves, s);
+  return max_speed;
 }
 
 /**
@@ -534,6 +549,47 @@ wave_roe(
 }
 
 /**
+ * Compute the flux of a state in the local frame of a face (wv_flux_t).
+ *
+ * @param eqn Base equation object.
+ * @param qlocal State in the local frame.
+ * @param flux On output, flux in the local frame.
+ */
+GKYL_CU_DH static void
+maxwell_local_flux(const struct gkyl_wv_eqn *eqn, const double *qlocal, double *flux)
+{
+  const struct wv_maxwell *maxwell = container_of(eqn, struct wv_maxwell, eqn);
+  gkyl_maxwell_flux(maxwell->c, maxwell->e_fact, maxwell->b_fact, qlocal, flux);
+}
+
+/**
+ * Split a vector into its parts in the characteristic fields of a state (wv_char_parts_t). The
+ * parts are the waves of the Roe solver for the jump vlocal between two copies of the state,
+ * which projects the vector on the eigenvectors of the flux Jacobian at the state.
+ * There are six parts, with the two light waves of each direction merged.
+ *
+ * @param eqn Base equation object.
+ * @param qlocal State in the local frame.
+ * @param vlocal Vector to split, in the local frame.
+ * @param parts On output, parts of the vector.
+ * @param speeds On output, speeds of the fields.
+ */
+GKYL_CU_DH static void
+maxwell_char_parts(
+  const struct gkyl_wv_eqn *eqn, const double *qlocal, const double *vlocal, double *parts,
+  double *speeds
+)
+{
+  for (int i = 0; i < 8 * 8; ++i) {
+    parts[i] = 0.0;
+  }
+  for (int i = 0; i < 8; ++i) {
+    speeds[i] = 0.0;
+  }
+  wave_roe(eqn, vlocal, qlocal, qlocal, parts, speeds);
+}
+
+/**
 * Compute fluctuations using Roe fluxes.
 *
 * @param eqn Base equation object.
@@ -633,6 +689,64 @@ qfluct(
 }
 
 /**
+ * Compute the waves, speeds and fluctuations of a face from the states on its two sides in global
+ * coordinates. The function rotates the states to the frame of the face, solves the Riemann
+ * problem there and rotates the waves and fluctuations back.
+ *
+ * @param eqn Base equation object.
+ * @param type Type of Riemann-solver flux to use.
+ * @param tau1 First tangent vector of the face.
+ * @param tau2 Second tangent vector of the face.
+ * @param norm Normal vector of the face.
+ * @param lenr Ratio of the area of the face in physical space to its area in computational
+ *   space, which scales the speeds.
+ * @param ql Conserved variables on the left of the face.
+ * @param qr Conserved variables on the right of the face.
+ * @param phil Embedding mask on the left of the face.
+ * @param phir Embedding mask on the right of the face.
+ * @param waves On output, waves in global coordinates. The low-order flux sets two waves and
+ *   zeroes the others.
+ * @param s On output, scaled wave speeds.
+ * @param amdq On output, left-going fluctuations in global coordinates.
+ * @param apdq On output, right-going fluctuations in global coordinates.
+ * @return Largest wave speed of the face, scaled by lenr.
+ */
+GKYL_CU_DH static double
+fused_rotate_waves_qfluct(
+  const struct gkyl_wv_eqn *eqn, enum gkyl_wv_flux_type type, const double *tau1,
+  const double *tau2, const double *norm, double lenr, const double *ql, const double *qr,
+  const double phil, const double phir, double *waves, double *s, double *amdq, double *apdq
+)
+{
+  enum { MEQN = 8, MWAVES = 6 };
+  double ql_local[MEQN], qr_local[MEQN], delta[MEQN];
+  double waves_local[MEQN * MWAVES], amdq_local[MEQN], apdq_local[MEQN];
+
+  rot_to_local(eqn, tau1, tau2, norm, ql, ql_local);
+  rot_to_local(eqn, tau1, tau2, norm, qr, qr_local);
+  for (int m = 0; m < MEQN; ++m) {
+    delta[m] = qr_local[m] - ql_local[m];
+  }
+
+  int mwaves = type == GKYL_WV_HIGH_ORDER_FLUX ? MWAVES : 2;
+  double my_max_speed = wave(eqn, type, delta, ql_local, qr_local, phil, phir, waves_local, s);
+  for (int mw = 0; mw < mwaves; ++mw) {
+    s[mw] *= lenr;
+  }
+  qfluct(eqn, type, ql_local, qr_local, phil, phir, waves_local, s, amdq_local, apdq_local);
+
+  for (int mw = 0; mw < mwaves; ++mw) {
+    rot_to_global(eqn, tau1, tau2, norm, &waves_local[mw * MEQN], &waves[mw * MEQN]);
+  }
+  for (int i = mwaves * MEQN; i < MWAVES * MEQN; ++i) {
+    waves[i] = 0.0;
+  }
+  rot_to_global(eqn, tau1, tau2, norm, amdq_local, amdq);
+  rot_to_global(eqn, tau1, tau2, norm, apdq_local, apdq);
+  return my_max_speed * lenr;
+}
+
+/**
 * Compute jump in flux given two conserved variable states.
 *
 * @param eqn Base equation object.
@@ -690,6 +804,20 @@ GKYL_CU_DH static bool
 check_inv(const struct gkyl_wv_eqn *eqn, const double *q)
 {
   return true; // All states are assumed to be valid.
+}
+
+/**
+ * Check that the states on the two sides of a face lie in the invariant domain.
+ *
+ * @param eqn Base equation object.
+ * @param ql Conserved variables on the left of the face.
+ * @param qr Conserved variables on the right of the face.
+ * @return True if both states lie in the invariant domain.
+ */
+GKYL_CU_DH static bool
+fuse_check_inv(const struct gkyl_wv_eqn *eqn, const double *ql, const double *qr)
+{
+  return check_inv(eqn, ql) && check_inv(eqn, qr);
 }
 
 /**

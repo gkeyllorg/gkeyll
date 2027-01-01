@@ -11,6 +11,8 @@
 #include <gkyl_wv_burgers.h>
 #include <gkyl_wv_eqn.h>
 #include <gkyl_wv_euler.h>
+#include <gkyl_wv_maxwell.h>
+#include <gkyl_wv_ten_moment.h>
 
 static void
 nomapc2p(double t, const double *xc, double *xp, void *ctx)
@@ -430,10 +432,177 @@ test_apply_bc_buff_rtheta_ho()
   gkyl_array_release(bc_buffer);
 }
 
+#ifdef GKYL_HAVE_CUDA
+
+/**
+ * Absorbing boundary condition of the host, which zeroes the ghost cell.
+ *
+ * @param eqn Equation object.
+ * @param t Time.
+ * @param nc Number of components.
+ * @param skin State of the skin cell.
+ * @param ghost On output, state of the ghost cell.
+ * @param ctx Context of the function, which is not read.
+ */
+static void
+bc_absorb(
+  const struct gkyl_wv_eqn *eqn, double t, int nc, const double *skin, double *restrict ghost,
+  void *ctx
+)
+{
+  for (int c = 0; c < nc; ++c) {
+    ghost[c] = 0.0;
+  }
+}
+
+/**
+ * Check that the device updater fills the ghost cells of a polar grid as the host updater does.
+ *
+ * @param eqn_ho Equation object on the host.
+ * @param eqn_dev Object of the same equation on the device.
+ * @param bc_type Boundary condition.
+ */
+static void
+dev_matches_host(
+  const struct gkyl_wv_eqn *eqn_ho, const struct gkyl_wv_eqn *eqn_dev,
+  enum gkyl_wv_apply_bc_type bc_type
+)
+{
+  int ndim = 2;
+  double lower[] = {0.5, 0.0}, upper[] = {1.5, 1.0};
+  int cells[] = {8, 6};
+  struct gkyl_rect_grid grid;
+  gkyl_rect_grid_init(&grid, ndim, lower, upper, cells);
+
+  int nghost[] = {2, 2};
+  struct gkyl_range ext_range, range;
+  gkyl_create_grid_ranges(&grid, nghost, &ext_range, &range);
+
+  struct gkyl_wave_geom *wg_ho = gkyl_wave_geom_new(&grid, &ext_range, rtheta_map, 0, false);
+  struct gkyl_wave_geom *wg_dev = gkyl_wave_geom_new(&grid, &ext_range, rtheta_map, 0, true);
+
+  wv_bc_func_t bc_funcs[] = {
+    [GKYL_WV_APPLY_BC_COPY] = bc_copy,
+    [GKYL_WV_APPLY_BC_ABSORB] = bc_absorb,
+    [GKYL_WV_APPLY_BC_WALL] = eqn_ho->wall_bc_func,
+    [GKYL_WV_APPLY_BC_NO_SLIP] = eqn_ho->no_slip_bc_func,
+  };
+
+  // The state differs in every cell and component.
+  int meqn = eqn_ho->num_equations;
+  struct gkyl_array *q_ho = gkyl_array_new(GKYL_DOUBLE, meqn, ext_range.volume);
+  gkyl_array_clear(q_ho, 0.0);
+  struct gkyl_range_iter iter;
+  gkyl_range_iter_init(&iter, &range);
+  while (gkyl_range_iter_next(&iter)) {
+    double *q = gkyl_array_fetch(q_ho, gkyl_range_idx(&range, iter.idx));
+    for (int c = 0; c < meqn; ++c) {
+      q[c] = 1.0 + 0.1 * c + 0.01 * iter.idx[0] + 0.003 * (c + 1) * iter.idx[1];
+    }
+  }
+  struct gkyl_array *q_dev = gkyl_array_cu_dev_new(GKYL_DOUBLE, meqn, ext_range.volume);
+  gkyl_array_copy(q_dev, q_ho);
+
+  for (int dir = 0; dir < ndim; ++dir) {
+    for (int e = 0; e < 2; ++e) {
+      enum gkyl_edge_loc edge = e == 0 ? GKYL_LOWER_EDGE : GKYL_UPPER_EDGE;
+      gkyl_wv_apply_bc *bc_ho =
+        gkyl_wv_apply_bc_new(&grid, eqn_ho, wg_ho, dir, edge, nghost, bc_funcs[bc_type], 0);
+      gkyl_wv_apply_bc *bc_dev =
+        gkyl_wv_apply_bc_cu_dev_new(&grid, eqn_dev, wg_dev, dir, edge, nghost, bc_type);
+      gkyl_wv_apply_bc_advance(bc_ho, 0.0, &range, q_ho);
+      gkyl_wv_apply_bc_advance(bc_dev, 0.0, &range, q_dev);
+      gkyl_wv_apply_bc_release(bc_ho);
+      gkyl_wv_apply_bc_release(bc_dev);
+    }
+  }
+
+  struct gkyl_array *q_back = gkyl_array_new(GKYL_DOUBLE, meqn, ext_range.volume);
+  gkyl_array_copy(q_back, q_dev);
+  double ghost_sum = 0.0;
+  gkyl_range_iter_init(&iter, &ext_range);
+  while (gkyl_range_iter_next(&iter)) {
+    long loc = gkyl_range_idx(&ext_range, iter.idx);
+    const double *q0 = gkyl_array_cfetch(q_ho, loc), *q1 = gkyl_array_cfetch(q_back, loc);
+    bool is_ghost = false;
+    for (int d = 0; d < ndim; ++d) {
+      is_ghost = is_ghost || iter.idx[d] < range.lower[d] || iter.idx[d] > range.upper[d];
+    }
+    for (int c = 0; c < meqn; ++c) {
+      // The states are of order one, and the rotations leave differences of round-off size.
+      TEST_CHECK(fabs(q0[c] - q1[c]) < 1e-14);
+      TEST_MSG(
+        "cell (%d, %d) component %d: host %.16g, device %.16g", iter.idx[0], iter.idx[1], c, q0[c],
+        q1[c]
+      );
+      ghost_sum += is_ghost ? fabs(q0[c]) : 0.0;
+    }
+  }
+  // Every condition but the absorbing one fills the ghost cells.
+  TEST_CHECK((ghost_sum > 0.0) == (bc_type != GKYL_WV_APPLY_BC_ABSORB));
+
+  gkyl_array_release(q_ho);
+  gkyl_array_release(q_dev);
+  gkyl_array_release(q_back);
+  gkyl_wave_geom_release(wg_ho);
+  gkyl_wave_geom_release(wg_dev);
+}
+
+/**
+ * Check the four boundary conditions of the device for the Euler equations.
+ */
+void
+test_apply_bc_dev_euler()
+{
+  struct gkyl_wv_eqn *eqn_ho = gkyl_wv_euler_new(1.4, false);
+  struct gkyl_wv_eqn *eqn_dev = gkyl_wv_euler_new(1.4, true);
+  dev_matches_host(eqn_ho, eqn_dev, GKYL_WV_APPLY_BC_COPY);
+  dev_matches_host(eqn_ho, eqn_dev, GKYL_WV_APPLY_BC_ABSORB);
+  dev_matches_host(eqn_ho, eqn_dev, GKYL_WV_APPLY_BC_WALL);
+  dev_matches_host(eqn_ho, eqn_dev, GKYL_WV_APPLY_BC_NO_SLIP);
+  gkyl_wv_eqn_release(eqn_ho);
+  gkyl_wv_eqn_release(eqn_dev);
+}
+
+/**
+ * Check the copy and wall conditions of the device for the Maxwell equations.
+ */
+void
+test_apply_bc_dev_maxwell()
+{
+  struct gkyl_wv_eqn *eqn_ho = gkyl_wv_maxwell_new(1.0, 1.0, 1.0, false);
+  struct gkyl_wv_eqn *eqn_dev = gkyl_wv_maxwell_new(1.0, 1.0, 1.0, true);
+  dev_matches_host(eqn_ho, eqn_dev, GKYL_WV_APPLY_BC_COPY);
+  dev_matches_host(eqn_ho, eqn_dev, GKYL_WV_APPLY_BC_WALL);
+  gkyl_wv_eqn_release(eqn_ho);
+  gkyl_wv_eqn_release(eqn_dev);
+}
+
+/**
+ * Check the copy and wall conditions of the device for the ten-moment equations.
+ */
+void
+test_apply_bc_dev_ten_moment()
+{
+  struct gkyl_wv_eqn *eqn_ho = gkyl_wv_ten_moment_new(0.0, false, false, 1, 0, false);
+  struct gkyl_wv_eqn *eqn_dev = gkyl_wv_ten_moment_new(0.0, false, false, 1, 0, true);
+  dev_matches_host(eqn_ho, eqn_dev, GKYL_WV_APPLY_BC_COPY);
+  dev_matches_host(eqn_ho, eqn_dev, GKYL_WV_APPLY_BC_WALL);
+  gkyl_wv_eqn_release(eqn_ho);
+  gkyl_wv_eqn_release(eqn_dev);
+}
+
+#endif
+
 TEST_LIST = {
   {"test_apply_bc_1_ho", test_apply_bc_1_ho},
   {"test_apply_bc_2_ho", test_apply_bc_2_ho},
   {"test_apply_bc_3_ho", test_apply_bc_3_ho},
   {"test_apply_bc_buff_rtheta_ho", test_apply_bc_buff_rtheta_ho},
+#ifdef GKYL_HAVE_CUDA
+  {"test_apply_bc_dev_euler", test_apply_bc_dev_euler},
+  {"test_apply_bc_dev_maxwell", test_apply_bc_dev_maxwell},
+  {"test_apply_bc_dev_ten_moment", test_apply_bc_dev_ten_moment},
+#endif
   {NULL, NULL}
 };

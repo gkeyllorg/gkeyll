@@ -4,23 +4,8 @@
 #include <gkyl_rect_decomp.h>
 #include <gkyl_wave_geom.h>
 #include <gkyl_wv_apply_bc.h>
+#include <gkyl_wv_apply_bc_priv.h>
 #include <gkyl_wv_eqn.h>
-
-struct gkyl_wv_apply_bc {
-  struct gkyl_rect_grid grid;
-  int dir; // direction to apply BC
-  enum gkyl_edge_loc edge; // edge to apply BC
-  int nghost[GKYL_MAX_DIM]; // number of ghost cells
-
-  const struct gkyl_wv_eqn *eqn; // equation
-  const struct gkyl_wave_geom *geom; // geometry needed for BCs
-
-  wv_bc_func_t bcfunc; // function pointer
-  void *ctx; // context to pass to function
-
-  struct gkyl_range ext_range, range; // ranges on grid
-  struct gkyl_range skin, ghost; // skin and ghost ranges
-};
 
 gkyl_wv_apply_bc *
 gkyl_wv_apply_bc_new(
@@ -41,6 +26,7 @@ gkyl_wv_apply_bc_new(
 
   up->bcfunc = bcfunc;
   up->ctx = ctx;
+  up->use_gpu = false;
 
   // compute range and extended range over grid ....
   gkyl_create_grid_ranges(grid, nghost, &up->ext_range, &up->range);
@@ -55,6 +41,13 @@ gkyl_wv_apply_bc_advance(
   const gkyl_wv_apply_bc *bc, double tm, const struct gkyl_range *update_rng, struct gkyl_array *out
 )
 {
+#ifdef GKYL_HAVE_CUDA
+  if (bc->use_gpu) {
+    gkyl_wv_apply_bc_advance_cu(bc, tm, update_rng, out);
+    return;
+  }
+#endif
+
   enum gkyl_edge_loc edge = bc->edge;
   int dir = bc->dir, ndim = bc->grid.ndim, ncomp = out->ncomp;
   int meqn = bc->eqn->num_equations;

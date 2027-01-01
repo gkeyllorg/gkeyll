@@ -148,6 +148,79 @@ test_maxwell_waves_ho()
   gkyl_wv_eqn_release(maxwell);
 }
 
+/**
+ * Check that the fused function returns the waves, speeds and fluctuations of the separate
+ * rotation, wave and fluctuation functions.
+ */
+void
+test_maxwell_fused_ho()
+{
+  enum { MEQN = 8, MWAVES = 6 };
+  struct gkyl_wv_eqn *eqn = gkyl_wv_maxwell_new(299792458.0, 2.0, 2.5, false);
+
+  // The fields are in SI units, with E of the size of c B.
+  double ql[MEQN] = {0.3, 1.0, -0.2, 1.0e-9, -0.75e-9, 0.4e-9, 0.1, 0.2e-9};
+  double qr[MEQN] = {-0.1, -1.0, 0.5, 2.0e-9, 0.75e-9, -0.3e-9, -0.2, 0.1e-9};
+
+  double norm[3][3] = {{1.0, 0.0, 0.0}, {0.0, 1.0, 0.0}, {0.0, 0.0, 1.0}};
+  double tau1[3][3] = {{0.0, 1.0, 0.0}, {1.0, 0.0, 0.0}, {1.0, 0.0, 0.0}};
+  double tau2[3][3] = {{0.0, 0.0, 1.0}, {0.0, 0.0, -1.0}, {0.0, 1.0, 0.0}};
+  double lenr = 1.3;
+  enum gkyl_wv_flux_type types[2] = {GKYL_WV_HIGH_ORDER_FLUX, GKYL_WV_LOW_ORDER_FLUX};
+
+  for (int t = 0; t < 2; ++t) {
+    // The low-order flux has two waves.
+    int mwaves = t == 0 ? MWAVES : 2;
+    for (int d = 0; d < 3; ++d) {
+      double ql_local[MEQN], qr_local[MEQN], delta[MEQN];
+      gkyl_wv_eqn_rotate_to_local(eqn, tau1[d], tau2[d], norm[d], ql, ql_local);
+      gkyl_wv_eqn_rotate_to_local(eqn, tau1[d], tau2[d], norm[d], qr, qr_local);
+      for (int i = 0; i < MEQN; ++i) {
+        delta[i] = qr_local[i] - ql_local[i];
+      }
+
+      double s[MWAVES], waves_local[MWAVES * MEQN], amdq_local[MEQN], apdq_local[MEQN];
+      double max_speed =
+        gkyl_wv_eqn_waves(eqn, types[t], delta, ql_local, qr_local, 1.0, 1.0, waves_local, s);
+      for (int mw = 0; mw < mwaves; ++mw) {
+        s[mw] *= lenr;
+      }
+      gkyl_wv_eqn_qfluct(
+        eqn, types[t], ql_local, qr_local, 1.0, 1.0, waves_local, s, amdq_local, apdq_local
+      );
+
+      double waves[MWAVES * MEQN] = {0.0}, amdq[MEQN], apdq[MEQN];
+      for (int mw = 0; mw < mwaves; ++mw) {
+        gkyl_wv_eqn_rotate_to_global(
+          eqn, tau1[d], tau2[d], norm[d], &waves_local[mw * MEQN], &waves[mw * MEQN]
+        );
+      }
+      gkyl_wv_eqn_rotate_to_global(eqn, tau1[d], tau2[d], norm[d], amdq_local, amdq);
+      gkyl_wv_eqn_rotate_to_global(eqn, tau1[d], tau2[d], norm[d], apdq_local, apdq);
+
+      double s_fused[MWAVES], waves_fused[MWAVES * MEQN], amdq_fused[MEQN], apdq_fused[MEQN];
+      double max_speed_fused = gkyl_wv_eqn_fused_rotate_waves_qfluct(
+        eqn, types[t], tau1[d], tau2[d], norm[d], lenr, ql, qr, 1.0, 1.0, waves_fused, s_fused,
+        amdq_fused, apdq_fused
+      );
+
+      TEST_CHECK(gkyl_compare(max_speed_fused, lenr * max_speed, 1e-14));
+      for (int mw = 0; mw < mwaves; ++mw) {
+        TEST_CHECK(gkyl_compare(s_fused[mw], s[mw], 1e-14));
+      }
+      for (int i = 0; i < MWAVES * MEQN; ++i) {
+        TEST_CHECK(gkyl_compare(waves_fused[i], waves[i], 1e-14));
+      }
+      for (int i = 0; i < MEQN; ++i) {
+        TEST_CHECK(gkyl_compare(amdq_fused[i], amdq[i], 1e-14));
+        TEST_CHECK(gkyl_compare(apdq_fused[i], apdq[i], 1e-14));
+      }
+    }
+  }
+
+  gkyl_wv_eqn_release(eqn);
+}
+
 #ifdef GKYL_HAVE_CUDA
 
 int cu_wv_maxwell_test(const struct gkyl_wv_eqn *eqn);
@@ -169,13 +242,29 @@ test_wv_maxwell_dev()
   gkyl_wv_eqn_release(eqn);
 }
 
+int cu_wv_maxwell_fused_test(const struct gkyl_wv_eqn *eqn);
+
+/**
+ * Check the fused function of the device equation object against its separate functions.
+ */
+void
+test_wv_maxwell_fused_dev()
+{
+  struct gkyl_wv_eqn *eqn = gkyl_wv_maxwell_new(299792458.0, 2.0, 2.5, true);
+  int nfail = cu_wv_maxwell_fused_test(eqn->on_dev);
+  TEST_CHECK(nfail == 0);
+  gkyl_wv_eqn_release(eqn);
+}
+
 #endif
 
 TEST_LIST = {
   {"maxwell_basic_ho", test_maxwell_basic_ho},
   {"maxwell_waves_ho", test_maxwell_waves_ho},
+  {"maxwell_fused_ho", test_maxwell_fused_ho},
 #ifdef GKYL_HAVE_CUDA
   {"wv_maxwell_dev", test_wv_maxwell_dev},
+  {"wv_maxwell_fused_dev", test_wv_maxwell_fused_dev},
 #endif
   {NULL, NULL}
 };

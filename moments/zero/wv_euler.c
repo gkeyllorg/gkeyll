@@ -29,7 +29,7 @@ gkyl_wv_euler_inew(const struct gkyl_wv_euler_inp *inp)
     return gkyl_wv_euler_cu_dev_inew(inp);
   }
 #endif
-  struct wv_euler *euler = gkyl_malloc(sizeof(struct wv_euler));
+  struct wv_euler *euler = gkyl_calloc(1, sizeof(struct wv_euler));
 
   euler->eqn.type = GKYL_EQN_EULER;
   euler->eqn.num_equations = 5;
@@ -42,12 +42,14 @@ gkyl_wv_euler_inew(const struct gkyl_wv_euler_inp *inp)
       euler->eqn.num_waves = 3;
       euler->eqn.waves_func = wave_roe_l;
       euler->eqn.qfluct_func = qfluct_roe_l;
+      euler->eqn.fuse_waves_qfluct_func = fused_rotate_waves_qfluct_roe_l;
       break;
 
     case WV_EULER_RP_HLLC:
       euler->eqn.num_waves = 3;
       euler->eqn.waves_func = wave_hllc_l;
       euler->eqn.qfluct_func = qfluct_hllc_l;
+      euler->eqn.fuse_waves_qfluct_func = fused_rotate_waves_qfluct_hllc_l;
       break;
 
     case WV_EULER_RP_LAX:
@@ -65,6 +67,7 @@ gkyl_wv_euler_inew(const struct gkyl_wv_euler_inp *inp)
 
   euler->eqn.flux_jump = flux_jump;
   euler->eqn.check_inv_func = check_inv;
+  euler->eqn.fuse_check_inv_func = fuse_check_inv;
   euler->eqn.max_speed_func = max_speed;
   euler->eqn.rotate_to_local_func = rot_to_local;
   euler->eqn.rotate_to_global_func = rot_to_global;
@@ -79,6 +82,9 @@ gkyl_wv_euler_inew(const struct gkyl_wv_euler_inp *inp)
 
   euler->eqn.source_func = euler_source;
 
+  euler->eqn.flux_func = euler_local_flux;
+  euler->eqn.char_parts_func = euler_char_parts;
+
   euler->eqn.flags = 0;
   GKYL_CLEAR_CU_ALLOC(euler->eqn.flags);
   euler->eqn.ref_count = gkyl_ref_count_init(gkyl_euler_free);
@@ -86,13 +92,25 @@ gkyl_wv_euler_inew(const struct gkyl_wv_euler_inp *inp)
 
   euler->eqn.embed_geo = inp->embed_geo;
   if (euler->eqn.embed_geo) {
-    switch (euler->eqn.embed_geo->type) {
-      case GKYL_EMBED_ABSORB:
-        euler->eqn.embed_geo->embed_func = wave_embed_absorb;
+    switch (euler->eqn.embed_geo->bc_type) {
+      case GKYL_EMBED_BC_ABSORB:
+        euler->eqn.embed_geo->embed_bc = wave_embed_absorb;
         break;
 
-      case GKYL_EMBED_REFLECT:
-        euler->eqn.embed_geo->embed_func = wave_embed_reflect;
+      case GKYL_EMBED_BC_REFLECT:
+        euler->eqn.embed_geo->embed_bc = wave_embed_reflect;
+        break;
+
+      case GKYL_EMBED_BC_FUNC:
+        break; // already set by gkyl_wv_embed_geo_new
+
+      default:
+        assert(false);
+        break;
+    }
+    switch (euler->eqn.embed_geo->type) {
+      case GKYL_EMBED_EXCISE:
+        euler->eqn.embed_geo->embed_func = calc_embed_excise;
         break;
 
       case GKYL_EMBED_FUNC:

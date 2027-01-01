@@ -12,7 +12,7 @@ struct gkyl_moment_em_coupling {
   int nfluids; // Number of fluid species.
   struct gkyl_moment_em_coupling_data param[GKYL_MAX_SPECIES]; // Data for each fluid species.
 
-  bool is_charged_species; // Does the fluid species carry a charge?
+  double qbym[GKYL_MAX_SPECIES]; // Charge to mass ratio of each species (0 for a neutral one).
   double epsilon0; // Permittivity of free space.
   double mu0; // Permeability of free space.
 
@@ -26,29 +26,28 @@ struct gkyl_moment_em_coupling {
   bool has_collision; // Run with collisions switched on.
   bool use_rel; // Assume special relativistic fluid species.
 
-  // Matrix of scaling factors for collision frequencies. Should be symmetric (i.e. nu_base_sr = nu_base_rs).
-  // These are defined such that nu_sr = nu_base_sr / rho_s, and nu_rs = nu_base_rs / rho_r.
+  // Matrix of scaling factors for collision frequencies, symmetric (nu_base_sr = nu_base_rs) and
+  // not negative. The frequencies are nu_sr = nu_base_sr rho_r and nu_rs = nu_base_rs rho_s.
   double nu_base[GKYL_MAX_SPECIES][GKYL_MAX_SPECIES];
+  // Pairs with Spitzer frequencies. The frequencies of such a pair are those of nu_base divided
+  // by (vtsq_s + vtsq_r)^(3/2), with vtsq = p/rho of the local state.
+  bool nu_is_spitzer[GKYL_MAX_SPECIES][GKYL_MAX_SPECIES];
+  // Heat capacity per particle c of each colliding species, with internal energy e = c n T. An
+  // ideal gas has c = 1/(gas_gamma - 1).
+  double coll_cv[GKYL_MAX_SPECIES];
 
   bool
     use_explicit_em_coupling; // Use the explicit source-solver for handling moment-EM coupling (not operational yet).
 
   bool has_nT_sources; // Run with number density and temperature sources.
 
-  bool has_frictional_sources; // Run with frictional sources.
-  bool use_explicit_friction; // Use an explicit (SSP-RK3) solver for integrating frictional sources.
-  double friction_Z; // Ionization number for frictional sources.
-  double friction_Lambda_ee; // Electron-electron collisional terms for frictional sources.
-  double T_elc_ref; // Reference electron temperature for normalized collision time computation.
-  double
-    coll_fac; // Friction scaling factor (needed in normalized units for ratio of collisional time to normalized time).
-  bool no_mag_fit; // Use the fit for the friction coefficient in the unmagnetized limit.
-
   bool has_volume_sources; // Run with volume-based geometrical sources.
   double volume_gas_gamma; // Adiabatic index for volume-based geometrical sources.
   double volume_U0; // Initial comoving plasma velocity for volume-based geometrical sources.
   double
     volume_R0; // Initial radial distance from expansion/contraction center for volume-based geometrical sources.
+
+  bool has_resistive_layer_sources; // Run with resistive layer sources.
 
   bool has_reactive_sources; // Run with reactive sources.
   double reactivity_gas_gamma; // Adiabatic index for reactive sources.
@@ -107,4 +106,60 @@ struct gkyl_moment_em_coupling {
   bool
     has_gr_mhd_sources; // Run with general relativistic source terms (general relativistic magnetohydrodynamics equations).
   double gr_mhd_gas_gamma; // Adiabatic index for general relativistic magnetohydrodynamics equations.
+
+  bool use_gpu; // True if the updater runs on the device.
+  struct gkyl_moment_em_coupling *on_dev; // Copy of the object on the device, or the object itself.
 };
+
+/**
+ * Copy a moment-EM coupling object to the device and store the copy in on_dev. The object must
+ * have no sources other than the solve of the fluids with the field.
+ *
+ * @param mom_em Moment-EM coupling object on the host.
+ */
+void gkyl_moment_em_coupling_cu_dev_init(gkyl_moment_em_coupling *mom_em);
+
+/**
+ * Device version of gkyl_moment_em_coupling_implicit_advance. The arrays live on the device.
+ *
+ * @param mom_em Moment-EM coupling object.
+ * @param t_curr Time at the start of the part of the step.
+ * @param dt Size of the part of the step.
+ * @param update_range Range of the cells to update.
+ * @param fluid Fluid variables of each species, updated in place.
+ * @param app_accel Applied acceleration of each species.
+ * @param p_rhs Rate of change of the fluid variables of each species by the transport terms.
+ * @param sigma Conductivity of the resistive layer (NULL for none).
+ * @param em Electromagnetic field, updated in place (NULL for fluids without a field).
+ * @param app_current Applied current (NULL without a field).
+ * @param ext_em External electromagnetic field (NULL without a field).
+ * @param coll_share Share of the sweeps on each species, updated in place (NULL for none).
+ * @param part Part of the step.
+ */
+void gkyl_moment_em_coupling_implicit_advance_cu(
+  const gkyl_moment_em_coupling *mom_em, double t_curr, double dt,
+  const struct gkyl_range *update_range, struct gkyl_array *fluid[GKYL_MAX_SPECIES],
+  const struct gkyl_array *app_accel[GKYL_MAX_SPECIES],
+  const struct gkyl_array *p_rhs[GKYL_MAX_SPECIES], const struct gkyl_array *sigma,
+  struct gkyl_array *em, const struct gkyl_array *app_current, const struct gkyl_array *ext_em,
+  struct gkyl_array *const *coll_share, enum gkyl_moment_step_part part
+);
+
+/**
+ * Device version of gkyl_moment_em_coupling_take_share. The arrays live on the device.
+ *
+ * @param mom_em Moment-EM coupling object, with collisions.
+ * @param update_range Range of the cells.
+ * @param dt_share Step of the weights of the share.
+ * @param dt_sweep Time of the sweep.
+ * @param is_trial True for a trial sweep.
+ * @param fluid Fluid variables of each species after the sweep, updated in place.
+ * @param fluid_old Density and momentum of each species before the sweep.
+ * @param coll_share Share of each species, updated in place.
+ */
+void gkyl_moment_em_coupling_take_share_cu(
+  const gkyl_moment_em_coupling *mom_em, const struct gkyl_range *update_range, double dt_share,
+  double dt_sweep, bool is_trial, struct gkyl_array *fluid[GKYL_MAX_SPECIES],
+  const struct gkyl_array *fluid_old[GKYL_MAX_SPECIES],
+  struct gkyl_array *coll_share[GKYL_MAX_SPECIES]
+);
