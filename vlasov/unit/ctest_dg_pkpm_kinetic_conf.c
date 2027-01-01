@@ -359,21 +359,37 @@ teardown(struct test_setup *s)
   gkyl_array_release(s->bvar);
 }
 
+// Components of a vector along the dual vectors of the grid on the identity map: its first cdim
+// Cartesian components.
+static struct gkyl_array *
+contra_identity(int cdim, int nc, const struct gkyl_array *vec)
+{
+  struct gkyl_array *out = mkarr(cdim * nc, vec->size);
+  gkyl_array_set_offset(out, 1.0, vec, 0);
+  return out;
+}
+
 static struct gkyl_dg_eqn *
 make_eqn(struct test_setup *s, const struct gkyl_array *flux)
 {
+  int cdim = s->cbasis.ndim, nc = s->cbasis.num_basis;
+  struct gkyl_array *b_contra = contra_identity(cdim, nc, s->bvar);
+  struct gkyl_array *u_contra = contra_identity(cdim, nc, s->u);
   struct gkyl_dg_pkpm_kinetic_conf_inp inp = {
     .conf_basis = &s->cbasis,
     .phase_basis = &s->pbasis, .vel_range = &s->vlocal, .vel_map = s->vel_map,
     .conf_range = &s->clocal,
     .phase_range = &s->plocal,
-    .bvar = s->bvar,
-    .u = s->u,
+    .b_contra = b_contra,
+    .u_contra = u_contra,
     .xi = s->xi,
     .conf_flux_surf = flux,
-    .pos_map = s->pos_map, .use_gpu = false,
+    .use_gpu = false,
   };
-  return gkyl_dg_pkpm_kinetic_conf_inew(&inp);
+  struct gkyl_dg_eqn *eqn = gkyl_dg_pkpm_kinetic_conf_inew(&inp);
+  gkyl_array_release(u_contra);
+  gkyl_array_release(b_contra);
+  return eqn;
 }
 
 // Independent evaluation of the first-harmonic volume terms of one phase cell: the 6-point rule

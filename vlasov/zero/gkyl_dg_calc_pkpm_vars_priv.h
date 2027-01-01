@@ -5,7 +5,11 @@
 
 #include <gkyl_array.h>
 #include <gkyl_basis.h>
+#include <gkyl_dg_conf_nodal_priv.h>
+#include <gkyl_dg_map.h>
+#include <gkyl_dg_metric_records.h>
 #include <gkyl_euler_kernels.h>
+#include <gkyl_pkpm_layout.h>
 #include <gkyl_pkpm_vars_kernels.h>
 #include <gkyl_pkpm_kinetic_kernels.h>
 #include <gkyl_pkpm_vel_map_priv.h>
@@ -84,6 +88,15 @@ struct gkyl_dg_calc_pkpm_vars {
     *pos_map; // Position map (acquired; host pointer, 0 on the device copy)
   const struct gkyl_array
     *jacob_pos; // Per-direction Jacobians (borrowed from pos_map; device pointer on device)
+  // Records of the geometry (acquired; host pointer, 0 on the device copy), their terms of the map
+  // at the volume nodes (struct gkyl_dg_map_vol; borrowed, device pointer on the device copy) and
+  // the cell stride of those.
+  const struct gkyl_dg_metric_records *records;
+  const struct gkyl_array *vol_map;
+  int map_stride;
+  int num_nodes; // Gauss-Legendre nodes of a cell (those of gkyl_dg_conf_nodal).
+  dg_conf_nodal_kern_t conf_to_nodal; // Expansion to node values.
+  dg_conf_nodal_kern_t conf_to_modal; // Node values to expansion.
 
   pkpm_in_cell_grad_t pkpm_in_cell_grad[3]; // in-cell gradient of a 3-vector in each direction
   // closures c_0, a_P/xi, c, a_perp from the configuration-pass rhs moments (host updater only)
@@ -102,6 +115,52 @@ struct gkyl_dg_calc_pkpm_vars {
   uint32_t flags;
   struct gkyl_dg_calc_pkpm_vars *on_dev; // pointer to itself or device data
 };
+
+// Components of a vector along the dual vectors of the grid in one cell: at each Gauss-Legendre
+// node the dual vector e^a = J e^a rjac of the terms of the map contracted with the node value
+// of the vector, for each direction a of the grid, as the expansion through the node values.
+GKYL_CU_DH static inline void
+dg_calc_pkpm_vars_contra_cell(
+  const struct gkyl_dg_calc_pkpm_vars *up, const struct gkyl_dg_map_vol *map, const double *vec,
+  double *GKYL_RESTRICT vec_contra
+)
+{
+  int num_nodes = up->num_nodes;
+  double node_vec[3][PKPM_MAX_CONF_BASIS], node_contra[PKPM_MAX_CONF_BASIS];
+  for (int i = 0; i < 3; ++i) {
+    up->conf_to_nodal(&vec[i * num_nodes], node_vec[i]);
+  }
+  for (int a = 0; a < up->cdim; ++a) {
+    for (int n = 0; n < num_nodes; ++n) {
+      const double *jac_dual = map[n].jac_dual[a];
+      node_contra[n] = map[n].rjac * (jac_dual[0] * node_vec[0][n] + jac_dual[1] * node_vec[1][n] +
+                                      jac_dual[2] * node_vec[2][n]);
+    }
+    up->conf_to_modal(node_contra, &vec_contra[a * num_nodes]);
+  }
+}
+
+// Set the geometry and the nodal kernels of the updater from its input (shared by the host and
+// device constructors; the device copy takes the device array of the terms of the map).
+static inline void
+dg_calc_pkpm_vars_set_geom(
+  struct gkyl_dg_calc_pkpm_vars *up, const struct gkyl_dg_calc_pkpm_vars_inp *inp
+)
+{
+  up->num_nodes = inp->conf_basis->num_basis;
+  up->records = 0;
+  up->vol_map = 0;
+  up->map_stride = 0;
+  if (inp->records) {
+    assert(inp->records->cdim == up->cdim && inp->records->num_quad == 2);
+    assert(inp->records->num_vol_nodes == up->num_nodes);
+    up->records = gkyl_dg_metric_records_acquire(inp->records);
+    up->vol_map = inp->records->vol_map;
+    up->map_stride = inp->records->map_stride;
+  }
+  up->conf_to_nodal = dg_conf_nodal_conf_to_nodal_kernels.kernels[up->cdim - 1];
+  up->conf_to_modal = dg_conf_nodal_conf_to_modal_kernels.kernels[up->cdim - 1];
+}
 
 // Diagnostic arrays (p=1 serendipity). Host updater only: the device kernel takes the diagnostic
 // kernel as a template argument (dg_calc_pkpm_vars_cu.cu).

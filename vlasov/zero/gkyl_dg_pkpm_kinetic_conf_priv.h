@@ -13,8 +13,8 @@
 #include <gkyl_util.h>
 
 typedef double (*pkpm_kinetic_conf_vol_t)(
-  const double *w, const double *dxv, const double *vmap, const double *jacob_pos,
-  const double *bvar, const double *u, const double *xi, const double *f, double *GKYL_RESTRICT out
+  const double *w, const double *dxv, const double *vmap, const double *b_contra,
+  const double *u_contra, const double *xi, const double *f, double *GKYL_RESTRICT out
 );
 
 typedef double (*pkpm_stream_surf_t)(
@@ -36,14 +36,10 @@ struct dg_pkpm_kinetic_conf {
   pkpm_stream_surf_t stream_surf[3]; // Surface kernels scattering stored fluxes
   struct gkyl_range conf_range; // Configuration-space range
   struct gkyl_range phase_range; // Phase-space range
-  const struct gkyl_vlasov_position_map
-    *pos_map; // Position map (acquired; host pointer, 0 on the device copy)
-  const struct gkyl_array
-    *jacob_pos; // Per-direction Jacobians (borrowed from pos_map; device pointer on device)
   struct pkpm_vel_map vel_map; // Velocity map of the normalized velocity.
   // Arrays the terms read (acquired; device pointers on the device copy).
-  const struct gkyl_array *bvar;
-  const struct gkyl_array *u;
+  const struct gkyl_array *b_contra;
+  const struct gkyl_array *u_contra;
   const struct gkyl_array *xi;
   const struct gkyl_array *conf_flux_surf;
 };
@@ -111,9 +107,8 @@ vol(
   long cidx = gkyl_range_idx(&pkpm->conf_range, idx);
   return pkpm->vol_kern(
     xc, dx, pkpm_vel_map_vmap(&pkpm->vel_map, idx[pkpm->cdim]),
-    (const double *)gkyl_array_cfetch(pkpm->jacob_pos, cidx),
-    (const double *)gkyl_array_cfetch(pkpm->bvar, cidx),
-    (const double *)gkyl_array_cfetch(pkpm->u, cidx),
+    (const double *)gkyl_array_cfetch(pkpm->b_contra, cidx),
+    (const double *)gkyl_array_cfetch(pkpm->u_contra, cidx),
     (const double *)gkyl_array_cfetch(pkpm->xi, cidx), qIn, qRhsOut
   );
 }

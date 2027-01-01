@@ -2,6 +2,7 @@
 
 #include <gkyl_array.h>
 #include <gkyl_basis.h>
+#include <gkyl_dg_metric_records.h>
 #include <gkyl_range.h>
 #include <gkyl_rect_grid.h>
 #include <gkyl_vlasov_position_map.h>
@@ -16,6 +17,10 @@ struct gkyl_dg_calc_pkpm_vars_inp {
   const struct gkyl_basis *conf_basis; // Configuration-space basis functions (p=1 serendipity).
   const struct gkyl_vlasov_position_map
     *pos_map; // Configuration-space position map (REQUIRED; the gradients carry 1/J_d).
+  // Records of the geometry of the configuration-space grid, with 2 nodes per direction in the
+  // volume (the terms of the map at the volume nodes), which gkyl_dg_calc_pkpm_vars_contra reads;
+  // 0 for an updater that does not call it.
+  const struct gkyl_dg_metric_records *records;
   bool use_gpu; // bool to determine if on GPU.
 };
 
@@ -119,6 +124,23 @@ int gkyl_dg_calc_pkpm_vars_closure(
   const struct gkyl_array *fin, struct gkyl_array *c_0, struct gkyl_array *alpha_0,
   struct gkyl_array *c_h, struct gkyl_array *a_perp, struct gkyl_array *vel_flux_surf,
   struct gkyl_array *cflrate
+);
+
+/**
+ * Compute the components of a vector along the dual vectors of the grid, e^a . v for each
+ * direction a of the grid: at the 2^cdim Gauss-Legendre nodes of a cell, the dual vectors of the
+ * records (J e^a times the reciprocal of the projection of J, struct gkyl_dg_map_vol) contracted
+ * with the node values of v, interpolated to p=1. These are the components that the streaming of
+ * the configuration-space pass takes of the flow and of the field direction.
+ *
+ * @param up         Updater for computing pkpm variables
+ * @param conf_range Configuration space range
+ * @param vec        Input vector (3 expansions per cell)
+ * @param vec_contra Output components along the dual vectors (cdim expansions per cell)
+ */
+void gkyl_dg_calc_pkpm_vars_contra(
+  struct gkyl_dg_calc_pkpm_vars *up, const struct gkyl_range *conf_range,
+  const struct gkyl_array *vec, struct gkyl_array *vec_contra
 );
 
 /**
@@ -341,6 +363,10 @@ void gkyl_dg_calc_pkpm_vars_transverse_cu(
 int gkyl_dg_calc_pkpm_vars_prim_cu(
   struct gkyl_dg_calc_pkpm_vars *up, const struct gkyl_range *conf_range,
   const struct gkyl_array *fluid, struct gkyl_array *u, struct gkyl_array *xi
+);
+void gkyl_dg_calc_pkpm_vars_contra_cu(
+  struct gkyl_dg_calc_pkpm_vars *up, const struct gkyl_range *conf_range,
+  const struct gkyl_array *vec, struct gkyl_array *vec_contra
 );
 void gkyl_dg_calc_pkpm_vars_int_cu(
   struct gkyl_dg_calc_pkpm_vars *up, const struct gkyl_range *conf_range,

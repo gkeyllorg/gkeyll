@@ -22,10 +22,9 @@ gkyl_dg_pkpm_kinetic_conf_free(const struct gkyl_ref_count *ref)
   }
 
   struct dg_pkpm_kinetic_conf *pkpm = container_of(base, struct dg_pkpm_kinetic_conf, eqn);
-  gkyl_vlasov_position_map_release(pkpm->pos_map);
   pkpm_vel_map_release(&pkpm->vel_map);
-  gkyl_array_release(pkpm->bvar);
-  gkyl_array_release(pkpm->u);
+  gkyl_array_release(pkpm->b_contra);
+  gkyl_array_release(pkpm->u_contra);
   gkyl_array_release(pkpm->xi);
   gkyl_array_release(pkpm->conf_flux_surf);
   gkyl_free(pkpm);
@@ -60,15 +59,14 @@ gkyl_dg_pkpm_kinetic_conf_inew(const struct gkyl_dg_pkpm_kinetic_conf_inp *inp)
       choose_pkpm_stream_surf_kern(inp->conf_basis->b_type, cdim, poly_order, d);
   }
 
-  pkpm->bvar = gkyl_array_acquire(inp->bvar);
-  pkpm->u = gkyl_array_acquire(inp->u);
+  assert(inp->b_contra->ncomp == cdim * inp->conf_basis->num_basis);
+  assert(inp->u_contra->ncomp == cdim * inp->conf_basis->num_basis);
+  pkpm->b_contra = gkyl_array_acquire(inp->b_contra);
+  pkpm->u_contra = gkyl_array_acquire(inp->u_contra);
   pkpm->xi = gkyl_array_acquire(inp->xi);
   pkpm->conf_flux_surf = gkyl_array_acquire(inp->conf_flux_surf);
   pkpm->conf_range = *inp->conf_range;
   pkpm->phase_range = *inp->phase_range;
-  assert(inp->pos_map);
-  pkpm->pos_map = gkyl_vlasov_position_map_acquire(inp->pos_map);
-  pkpm->jacob_pos = inp->pos_map->jacob_pos;
   pkpm->vel_map = pkpm_vel_map_host(inp->vel_range, inp->vel_map);
 
   pkpm->eqn.flags = 0;

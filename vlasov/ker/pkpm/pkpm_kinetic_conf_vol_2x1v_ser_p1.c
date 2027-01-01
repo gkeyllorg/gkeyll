@@ -11,7 +11,6 @@ GKYL_CU_DH static inline void pkpm_kinetic_conf_vol_2x1v_ser_p1_block(const doub
   const double *xby = &xb[9]; 
   const double *ux = &u[0]; 
   const double *uy = &u[4]; 
-  const double *uz = &u[8]; 
   out[1] += (0.8660254037844386*X[4]*xbx[4]+0.8660254037844386*X[2]*xbx[3]+0.8660254037844386*X[1]*xbx[1]+0.8660254037844386*X[0]*xbx[0])*dx10*wvpar+(0.25*xbx[4]*X[8]+0.25*xbx[3]*X[6]+0.25*xbx[1]*X[5]+0.25*xbx[0]*X[3])*dvpar*dx10+(0.8660254037844386*ux[3]*X[4]+0.8660254037844386*X[2]*ux[2]+0.8660254037844386*X[1]*ux[1]+0.8660254037844386*X[0]*ux[0])*dx10; 
   out[2] += (0.8660254037844386*X[4]*xby[4]+0.8660254037844386*X[2]*xby[3]+0.8660254037844386*X[1]*xby[1]+0.8660254037844386*X[0]*xby[0])*dx11*wvpar+(0.25*xby[4]*X[8]+0.25*xby[3]*X[6]+0.25*xby[1]*X[5]+0.25*xby[0]*X[3])*dvpar*dx11+(0.8660254037844386*uy[3]*X[4]+0.8660254037844386*X[2]*uy[2]+0.8660254037844386*X[1]*uy[1]+0.8660254037844386*X[0]*uy[0])*dx11; 
   out[4] += (0.7745966692414833*X[4]*xby[5]+0.8660254037844386*X[2]*xby[4]+0.8660254037844386*xby[3]*X[4]+0.7745966692414833*X[1]*xby[2]+0.8660254037844386*X[0]*xby[1]+0.8660254037844386*xby[0]*X[1])*dx11*wvpar+(0.7745966692414833*X[4]*xbx[7]+0.7745966692414833*X[2]*xbx[6]+0.8660254037844386*X[1]*xbx[4]+0.8660254037844386*xbx[1]*X[4]+0.8660254037844386*X[0]*xbx[3]+0.8660254037844386*xbx[0]*X[2])*dx10*wvpar+(0.22360679774997896*xby[5]*X[8]+0.25*xby[3]*X[8]+0.25*xby[4]*X[6]+0.22360679774997896*xby[2]*X[5]+0.25*xby[0]*X[5]+0.25*xby[1]*X[3])*dvpar*dx11+(0.8660254037844386*uy[2]*X[4]+0.8660254037844386*X[2]*uy[3]+0.8660254037844386*X[0]*uy[1]+0.8660254037844386*uy[0]*X[1])*dx11+(0.22360679774997896*xbx[7]*X[8]+0.25*xbx[1]*X[8]+0.22360679774997896*X[6]*xbx[6]+0.25*xbx[0]*X[6]+0.25*xbx[4]*X[5]+0.25*X[3]*xbx[3])*dvpar*dx10+(0.8660254037844386*ux[1]*X[4]+0.8660254037844386*X[1]*ux[3]+0.8660254037844386*X[0]*ux[2]+0.8660254037844386*ux[0]*X[2])*dx10; 
@@ -24,26 +23,25 @@ GKYL_CU_DH static inline void pkpm_kinetic_conf_vol_2x1v_ser_p1_block(const doub
 } 
 
 GKYL_CU_DH double pkpm_kinetic_conf_vol_2x1v_ser_p1(const double *w, const double *dxv, const double *vmap,
-  const double *jacob_pos, const double *bvar, const double *u, const double *xi, const double *f,
+  const double *b_contra, const double *u_contra, const double *xi, const double *f,
   double* GKYL_RESTRICT out) 
 { 
   // w[NDIM]:      Cell-center coordinates (computational). 
   // dxv[NDIM]:    Cell spacing (computational). 
   // vmap:         Velocity map of the cell (linear: w = vmap[0]/sqrt(2) + sqrt(3/2) vmap[1] eta). 
-  // jacob_pos:    Position-map Jacobian per configuration direction (cdim blocks of 2 equal 
-  //               entries); the streaming divergence in direction d carries 1/J_d. 
-  // bvar:         Magnetic field unit vector [bx, by, bz]. 
-  // u:            Flow velocity [ux, uy, uz]. 
+  // b_contra:     Components of the magnetic field unit vector along the dual vectors of the 
+  //               grid, e^d . b (2 expansions). 
+  // u_contra:     Components of the flow velocity along the dual vectors of the grid, 
+  //               e^d . u (2 expansions). 
   // xi:           Thermal speed [xi, xi^2, p] (the first expansion is used). 
   // f:            Input Jacobian-weighted normalized distributions J [F, G, M0_perp, N_perp]. 
   // out:          Incremented output for J [F, G, M0_perp, N_perp]. 
   // Returns 0 (the streaming speeds are accumulated by the surface-flux updaters). 
   double dx1[2]; 
-  dx1[0] = 2.0/(dxv[0]*jacob_pos[0]); 
-  dx1[1] = 2.0/(dxv[1]*jacob_pos[2]); 
-  const double *bx = &bvar[0]; 
-  const double *by = &bvar[4]; 
-  const double *bz = &bvar[8]; 
+  dx1[0] = 2.0/dxv[0]; 
+  dx1[1] = 2.0/dxv[1]; 
+  const double *bx = &b_contra[0]; 
+  const double *by = &b_contra[4]; 
   const double *xi_1 = &xi[0]; 
   // xi b_d in the tensor basis of degree <= 2 (exact) 
   double xb[18]; 
@@ -67,7 +65,7 @@ GKYL_CU_DH double pkpm_kinetic_conf_vol_2x1v_ser_p1(const double *w, const doubl
   xb[17] = 0.4*by[3]*xi_1[3]; 
   const double wvpar = 0.7071067811865475*vmap[0], dvpar = 2.449489742783178*vmap[1]; 
   for (int c = 0; c < 8; ++c) { 
-    pkpm_kinetic_conf_vol_2x1v_ser_p1_block(dx1, wvpar, dvpar, xb, u, &f[c*12], &out[c*12]); 
+    pkpm_kinetic_conf_vol_2x1v_ser_p1_block(dx1, wvpar, dvpar, xb, u_contra, &f[c*12], &out[c*12]); 
   } 
   return 0.0; 
 } 

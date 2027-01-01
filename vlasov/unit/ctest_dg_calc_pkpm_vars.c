@@ -21,6 +21,8 @@
 #include <gkyl_basis.h>
 #include <gkyl_dg_bin_ops.h>
 #include <gkyl_dg_calc_pkpm_vars.h>
+#include <gkyl_dg_geom.h>
+#include <gkyl_dg_metric_records.h>
 #include <gkyl_gauss_quad_data.h>
 #include <gkyl_proj_on_basis.h>
 #include <gkyl_range.h>
@@ -163,6 +165,130 @@ test_quotients(int cdim)
   gkyl_array_release(fluid);
   gkyl_dg_calc_pkpm_vars_release(up);
   gkyl_vlasov_position_map_release(pm);
+}
+
+// A map that is not orthogonal: the dual vectors differ from node to node and from direction to
+// direction.
+static void
+wavy_map(double t, const double *xc, double *xp, void *ctx)
+{
+  int cdim = *(int *)ctx;
+  double u = xc[0], v = cdim > 1 ? xc[1] : 0.25, w = cdim > 2 ? xc[2] : 0.25, a = 0.04;
+  double su = sin(2.0 * M_PI * u), sv = sin(2.0 * M_PI * v), sw = sin(2.0 * M_PI * w);
+  xp[0] = u + a * su * sv * sw;
+  if (cdim > 1) {
+    xp[1] = v + a * su * sin(4.0 * M_PI * v) * sw;
+  }
+  if (cdim > 2) {
+    xp[2] = w + a * su * sv * sin(4.0 * M_PI * w);
+  }
+}
+
+// The components of a vector along the dual vectors of a mapped grid: at every Gauss-Legendre
+// node of a cell the expansions of gkyl_dg_calc_pkpm_vars_contra take the value of the dual
+// vector of the geometry at that node contracted with the vector there.
+static void
+test_contra(int cdim)
+{
+  double lower[3] = {0.0, 0.0, 0.0}, upper[3] = {1.0, 1.0, 1.0};
+  int cells[3] = {5, 4, 3}, ghost[3] = {1, 1, 1};
+  struct gkyl_rect_grid grid;
+  gkyl_rect_grid_init(&grid, cdim, lower, upper, cells);
+  struct gkyl_basis cbasis;
+  gkyl_cart_modal_serendip(&cbasis, cdim, 1);
+  int nb = cbasis.num_basis;
+  struct gkyl_range local, local_ext;
+  gkyl_create_grid_ranges(&grid, ghost, &local_ext, &local);
+  struct gkyl_dg_geom *dgg = gkyl_dg_geom_new(&(struct gkyl_dg_geom_inp){
+    .grid = &grid,
+    .range = &local_ext,
+    .nquad = 2,
+    .ncurl = 3,
+    .mapc2p = wavy_map,
+    .ctx = &cdim,
+  });
+  struct gkyl_dg_metric_records *rec =
+    gkyl_dg_metric_records_new(&(struct gkyl_dg_metric_records_inp){
+      .grid = &grid,
+      .conf_basis = &cbasis,
+      .range = &local_ext,
+      .dg_geom = dgg,
+    });
+  struct gkyl_vlasov_position_map *pm = identity_pos_map(&grid, &local, &local_ext, &cbasis);
+  struct gkyl_dg_calc_pkpm_vars *up =
+    gkyl_dg_calc_pkpm_vars_inew(&(struct gkyl_dg_calc_pkpm_vars_inp){
+      .conf_grid = &grid,
+      .conf_basis = &cbasis,
+      .pos_map = pm,
+      .records = rec,
+      .use_gpu = false,
+    });
+
+  struct gkyl_array *vec = mkarr(3 * nb, local_ext.volume);
+  struct gkyl_array *vec_contra = mkarr(cdim * nb, local_ext.volume);
+  srand(17 + cdim);
+  struct gkyl_range_iter iter;
+  gkyl_range_iter_init(&iter, &local_ext);
+  while (gkyl_range_iter_next(&iter)) {
+    double *v = gkyl_array_fetch(vec, gkyl_range_idx(&local_ext, iter.idx));
+    for (int k = 0; k < 3 * nb; ++k) {
+      v[k] = 2.0 * rand() / RAND_MAX - 1.0;
+    }
+  }
+  gkyl_dg_calc_pkpm_vars_contra(up, &local, vec, vec_contra);
+
+  long num_nodes = dgg->vol_quad_range.volume;
+  TEST_CHECK(num_nodes == nb);
+  double err = 0.0, dual_spread = 0.0;
+  gkyl_range_iter_init(&iter, &local);
+  while (gkyl_range_iter_next(&iter)) {
+    long loc = gkyl_range_idx(&local_ext, iter.idx);
+    const double *v = gkyl_array_cfetch(vec, loc), *vc = gkyl_array_cfetch(vec_contra, loc);
+    const struct gkyl_dg_vol_geom *vg = gkyl_dg_geom_get_vol(dgg, iter.idx);
+    for (long n = 0; n < num_nodes; ++n) {
+      const double *eta = &dgg->vol_ords[cdim * n];
+      double v_node[3];
+      for (int i = 0; i < 3; ++i) {
+        v_node[i] = cbasis.eval_expand(eta, &v[i * nb]);
+      }
+      for (int a = 0; a < cdim; ++a) {
+        double ref = 0.0;
+        for (int i = 0; i < 3; ++i) {
+          ref += vg[n].dual[a].x[i] * v_node[i];
+        }
+        err = fmax(err, fabs(cbasis.eval_expand(eta, &vc[a * nb]) - ref));
+        dual_spread = fmax(dual_spread, fabs(vg[n].dual[a].x[a] - vg[0].dual[a].x[a]));
+      }
+    }
+  }
+  TEST_CHECK(dual_spread > 1.0e-3);
+  TEST_CHECK(err < 1.0e-13);
+  TEST_MSG("%dx: components along the dual vectors off by %g at the nodes", cdim, err);
+
+  gkyl_array_release(vec_contra);
+  gkyl_array_release(vec);
+  gkyl_dg_calc_pkpm_vars_release(up);
+  gkyl_vlasov_position_map_release(pm);
+  gkyl_dg_metric_records_release(rec);
+  gkyl_dg_geom_release(dgg);
+}
+
+void
+test_contra_1x()
+{
+  test_contra(1);
+}
+
+void
+test_contra_2x()
+{
+  test_contra(2);
+}
+
+void
+test_contra_3x()
+{
+  test_contra(3);
 }
 
 void
@@ -477,7 +603,16 @@ test_diag_3x()
   test_diag(3);
 }
 
-TEST_LIST = {{"test_quotients_1x", test_quotients_1x}, {"test_quotients_2x", test_quotients_2x},
-             {"test_quotients_3x", test_quotients_3x}, {"source_1x_p1", test_source_1x_p1},
-             {"test_diag_1x", test_diag_1x},           {"test_diag_2x", test_diag_2x},
-             {"test_diag_3x", test_diag_3x},           {NULL, NULL}};
+TEST_LIST = {
+  {"test_quotients_1x", test_quotients_1x},
+  {"test_quotients_2x", test_quotients_2x},
+  {"test_quotients_3x", test_quotients_3x},
+  {"source_1x_p1", test_source_1x_p1},
+  {"test_diag_1x", test_diag_1x},
+  {"test_diag_2x", test_diag_2x},
+  {"test_diag_3x", test_diag_3x},
+  {"test_contra_1x", test_contra_1x},
+  {"test_contra_2x", test_contra_2x},
+  {"test_contra_3x", test_contra_3x},
+  {NULL, NULL}
+};

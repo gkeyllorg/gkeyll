@@ -584,6 +584,8 @@ vm_pkpm_species_init(struct gkyl_vm *pkpm, struct gkyl_vlasov_app *app, struct v
   // Configuration-space variables of the update (p=1).
   s->fluid->pkpm.u = mkarr(app->use_gpu, 3 * nc, app->local_ext.volume);
   s->kinetic->pkpm.u = mkarr(app->use_gpu, 3 * nc, app->local_ext.volume);
+  s->kinetic->pkpm.u_contra = mkarr(app->use_gpu, cdim * nc, app->local_ext.volume);
+  s->kinetic->pkpm.b_contra = mkarr(app->use_gpu, cdim * nc, app->local_ext.volume);
   s->kinetic->pkpm.grad_u = mkarr(app->use_gpu, cdim * 3 * nc, app->local_ext.volume);
   gkyl_array_clear(s->kinetic->pkpm.grad_u, 0.0);
   s->kinetic->pkpm.theta = mkarr(app->use_gpu, nc, app->local_ext.volume);
@@ -629,15 +631,6 @@ vm_pkpm_species_init(struct gkyl_vm *pkpm, struct gkyl_vlasov_app *app, struct v
   // primitive variables, their gradients, the sources and the diagnostics, the kinetic one the
   // closures, the constraints and the transverse projection. Every method takes the range it acts
   // on.
-  struct gkyl_dg_calc_pkpm_vars_inp calc_pkpm_vars_inp = {
-    .conf_grid = &app->grid,
-    .conf_basis = &app->basis,
-    .pos_map = app->pos_map,
-    .use_gpu = app->use_gpu,
-  };
-  s->fluid->pkpm.calc_pkpm_vars = gkyl_dg_calc_pkpm_vars_inew(&calc_pkpm_vars_inp);
-  s->kinetic->pkpm.calc_pkpm_vars = gkyl_dg_calc_pkpm_vars_inew(&calc_pkpm_vars_inp);
-
   // Records of the geometry of the species, those of the position map: 2 nodes per direction in
   // the volume and, on a face, the nodes of the face flux.
   s->fluid->map_records = gkyl_dg_metric_records_new(&(struct gkyl_dg_metric_records_inp){
@@ -648,6 +641,16 @@ vm_pkpm_species_init(struct gkyl_vm *pkpm, struct gkyl_vlasov_app *app, struct v
     .jacob_pos = app->pos_map->is_identity ? 0 : app->pos_map->jacob_pos_host,
     .use_gpu = app->use_gpu,
   });
+  struct gkyl_dg_calc_pkpm_vars_inp calc_pkpm_vars_inp = {
+    .conf_grid = &app->grid,
+    .conf_basis = &app->basis,
+    .pos_map = app->pos_map,
+    .records = s->fluid->map_records,
+    .use_gpu = app->use_gpu,
+  };
+  s->fluid->pkpm.calc_pkpm_vars = gkyl_dg_calc_pkpm_vars_inew(&calc_pkpm_vars_inp);
+  s->kinetic->pkpm.calc_pkpm_vars = gkyl_dg_calc_pkpm_vars_inew(&calc_pkpm_vars_inp);
+
   // Positivity limiter of the fluid state [rho, M, E], that of an Euler fluid whose thermal energy
   // 3 rho xi^2 / 2 has the adiabatic index 5/3.
   struct gkyl_wv_eqn *euler = gkyl_wv_euler_new(5.0 / 3.0, app->use_gpu);
@@ -735,11 +738,10 @@ vm_pkpm_species_init(struct gkyl_vm *pkpm, struct gkyl_vlasov_app *app, struct v
     .phase_basis = &s->kinetic->basis,
     .conf_range = &app->local,
     .phase_range = &s->kinetic->local,
-    .pos_map = app->pos_map,
     .vel_range = &s->kinetic->local_vel,
     .vel_map = s->kinetic->vel_map,
-    .bvar = app->field->bvar,
-    .u = s->kinetic->pkpm.u,
+    .b_contra = s->kinetic->pkpm.b_contra,
+    .u_contra = s->kinetic->pkpm.u_contra,
     .xi = s->kinetic->pkpm.xi,
     .conf_flux_surf = s->kinetic->pkpm.conf_flux_surf,
     .use_gpu = app->use_gpu,
@@ -1555,12 +1557,19 @@ vm_pkpm_species_face_flux(
 // Collisionless configuration-space pass of the kinetic update, in its two parts: the streaming
 // terms with the stored face fluxes into rhs (cleared here), then the first-harmonic w fluxes and
 // sources. The closures are computed from the moments of this partial right-hand side, after
-// the sources and collision operators have been accumulated into it.
+// the sources and collision operators have been accumulated into it. The streaming takes the
+// components of the flow and of the field direction along the dual vectors of the grid.
 static void
 vm_pkpm_species_kinetic_streaming(
   gkyl_vlasov_app *app, struct vm_species *kin, const struct gkyl_array *fin, struct gkyl_array *rhs
 )
 {
+  gkyl_dg_calc_pkpm_vars_contra(
+    kin->pkpm.calc_pkpm_vars, &app->local, kin->pkpm.u, kin->pkpm.u_contra
+  );
+  gkyl_dg_calc_pkpm_vars_contra(
+    kin->pkpm.calc_pkpm_vars, &app->local, app->field->bvar, kin->pkpm.b_contra
+  );
   gkyl_array_clear(rhs, 0.0);
   gkyl_hyper_dg_advance(kin->pkpm.slvr_kinetic_conf, &kin->local, fin, kin->cflrate, rhs);
 }
@@ -2639,6 +2648,8 @@ vm_pkpm_species_release(const gkyl_vlasov_app *app, struct vlasov_species *s)
   // release pkpm arrays data and updaters
   gkyl_array_release(s->fluid->pkpm.u);
   gkyl_array_release(s->kinetic->pkpm.u);
+  gkyl_array_release(s->kinetic->pkpm.u_contra);
+  gkyl_array_release(s->kinetic->pkpm.b_contra);
   gkyl_array_release(s->kinetic->pkpm.grad_u);
   gkyl_array_release(s->kinetic->pkpm.theta);
   gkyl_array_release(s->kinetic->pkpm.alpha_0);

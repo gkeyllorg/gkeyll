@@ -38,27 +38,27 @@ GKYL_CU_DH static inline void pkpm_kinetic_conf_vol_3x1v_ser_p1_block(const doub
 } 
 
 GKYL_CU_DH double pkpm_kinetic_conf_vol_3x1v_ser_p1(const double *w, const double *dxv, const double *vmap,
-  const double *jacob_pos, const double *bvar, const double *u, const double *xi, const double *f,
+  const double *b_contra, const double *u_contra, const double *xi, const double *f,
   double* GKYL_RESTRICT out) 
 { 
   // w[NDIM]:      Cell-center coordinates (computational). 
   // dxv[NDIM]:    Cell spacing (computational). 
   // vmap:         Velocity map of the cell (linear: w = vmap[0]/sqrt(2) + sqrt(3/2) vmap[1] eta). 
-  // jacob_pos:    Position-map Jacobian per configuration direction (cdim blocks of 2 equal 
-  //               entries); the streaming divergence in direction d carries 1/J_d. 
-  // bvar:         Magnetic field unit vector [bx, by, bz]. 
-  // u:            Flow velocity [ux, uy, uz]. 
+  // b_contra:     Components of the magnetic field unit vector along the dual vectors of the 
+  //               grid, e^d . b (3 expansions). 
+  // u_contra:     Components of the flow velocity along the dual vectors of the grid, 
+  //               e^d . u (3 expansions). 
   // xi:           Thermal speed [xi, xi^2, p] (the first expansion is used). 
   // f:            Input Jacobian-weighted normalized distributions J [F, G, M0_perp, N_perp]. 
   // out:          Incremented output for J [F, G, M0_perp, N_perp]. 
   // Returns 0 (the streaming speeds are accumulated by the surface-flux updaters). 
   double dx1[3]; 
-  dx1[0] = 2.0/(dxv[0]*jacob_pos[0]); 
-  dx1[1] = 2.0/(dxv[1]*jacob_pos[2]); 
-  dx1[2] = 2.0/(dxv[2]*jacob_pos[4]); 
-  const double *bx = &bvar[0]; 
-  const double *by = &bvar[8]; 
-  const double *bz = &bvar[16]; 
+  dx1[0] = 2.0/dxv[0]; 
+  dx1[1] = 2.0/dxv[1]; 
+  dx1[2] = 2.0/dxv[2]; 
+  const double *bx = &b_contra[0]; 
+  const double *by = &b_contra[8]; 
+  const double *bz = &b_contra[16]; 
   const double *xi_1 = &xi[0]; 
   // xi b_d in the tensor basis of degree <= 2 (exact) 
   double xb[81]; 
@@ -145,7 +145,7 @@ GKYL_CU_DH double pkpm_kinetic_conf_vol_3x1v_ser_p1(const double *w, const doubl
   xb[80] = 0.2529822128134704*bz[7]*xi_1[7]; 
   const double wvpar = 0.7071067811865475*vmap[0], dvpar = 2.449489742783178*vmap[1]; 
   for (int c = 0; c < 8; ++c) { 
-    pkpm_kinetic_conf_vol_3x1v_ser_p1_block(dx1, wvpar, dvpar, xb, u, &f[c*24], &out[c*24]); 
+    pkpm_kinetic_conf_vol_3x1v_ser_p1_block(dx1, wvpar, dvpar, xb, u_contra, &f[c*24], &out[c*24]); 
   } 
   return 0.0; 
 } 

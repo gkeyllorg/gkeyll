@@ -190,6 +190,7 @@ struct sim {
   struct gkyl_basis cbasis, pbasis;
   struct gkyl_range clocal, clocal_ext, plocal, plocal_ext, plocal_ext_conf, vlocal, vlocal_ext;
   struct gkyl_vlasov_position_map *pos_map;
+  struct gkyl_dg_metric_records *records; // records of the geometry of the position map
   struct gkyl_vlasov_velocity_map *vel_map; // identity velocity map
   // intensive fields
   struct gkyl_array *em, *dtb, *bvar, *grad_b, *u, *grad_u, *xi, *grad_xi, *rho, *rho3, *grad_rho, *grad_ln_n, *theta;
@@ -376,10 +377,20 @@ setup(struct sim *s, int cdim, enum map_kind kind)
   });
   gkyl_dg_calc_pkpm_bvar_advance(s->calc_b, &s->clocal_ext, s->em, s->bvar);
   gkyl_dg_calc_pkpm_bvar_grad(s->calc_b, &s->clocal, s->bvar, s->grad_b);
+  // Records of the geometry of the position map, with the nodes of the face flux.
+  s->records = gkyl_dg_metric_records_new(&(struct gkyl_dg_metric_records_inp){
+    .grid = &s->cgrid,
+    .conf_basis = &s->cbasis,
+    .range = &s->clocal_ext,
+    .num_surf_quad = 3,
+    .jacob_pos = s->pos_map->is_identity ? 0 : s->pos_map->jacob_pos_host,
+    .use_gpu = false,
+  });
   s->vars = gkyl_dg_calc_pkpm_vars_inew(&(struct gkyl_dg_calc_pkpm_vars_inp){
     .conf_grid = &s->cgrid,
     .conf_basis = &s->cbasis,
     .pos_map = s->pos_map,
+    .records = s->records,
     .use_gpu = false,
   });
   weak_grad(s->vars, &s->clocal, s->u, s->grad_u);
@@ -403,28 +414,17 @@ advance(struct sim *s)
 
   // Face fluxes of the eight blocks and of the fluid, which take the physical fluid state and the
   // weighted distribution.
-  // Records of the geometry of the position map, with the nodes of the face flux.
-  struct gkyl_dg_metric_records *face_records =
-    gkyl_dg_metric_records_new(&(struct gkyl_dg_metric_records_inp){
-      .grid = &s->cgrid,
-      .conf_basis = &s->cbasis,
-      .range = &s->clocal_ext,
-      .num_surf_quad = 3,
-      .jacob_pos = s->pos_map->is_identity ? 0 : s->pos_map->jacob_pos_host,
-      .use_gpu = false,
-    });
   struct gkyl_dg_pkpm_remap_flux_surf_inp flux_inp = {
     .vel_range = &s->vlocal,
     .vel_map = s->vel_map,
     .phase_grid = &s->pgrid,
     .conf_basis = &s->cbasis,
     .phase_basis = &s->pbasis,
-    .records = face_records,
+    .records = s->records,
     .num_face_nodes = 3,
     .use_gpu = false,
   };
   s->flux_up = gkyl_dg_pkpm_remap_flux_surf_inew(&flux_inp);
-  gkyl_dg_metric_records_release(face_records);
   int nkc = gkyl_dg_pkpm_remap_flux_surf_num_surf_basis(s->flux_up);
   int nkf = gkyl_dg_pkpm_remap_flux_surf_num_surf_basis_fluid(s->flux_up);
   s->kin_flux = mkarr(2 * 8 * cdim * nkc, pvol);
@@ -448,19 +448,26 @@ advance(struct sim *s)
     s->u, s->xi, s->theta, s->f, s->kin_flux, s->fl_flux, s->kin_rate, s->fl_rate, s->kin_cfl,
     s->fl_cfl, s->blend
   );
+  // The streaming takes the components of the flow and of the field direction along the dual
+  // vectors of the grid.
+  struct gkyl_array *b_contra = mkarr(cdim * s->cbasis.num_basis, s->clocal_ext.volume);
+  struct gkyl_array *u_contra = mkarr(cdim * s->cbasis.num_basis, s->clocal_ext.volume);
+  gkyl_dg_calc_pkpm_vars_contra(s->vars, &s->clocal, s->bvar, b_contra);
+  gkyl_dg_calc_pkpm_vars_contra(s->vars, &s->clocal, s->u, u_contra);
   struct gkyl_dg_pkpm_kinetic_conf_inp kin_eqn_inp = {
     .conf_basis = &s->cbasis,
     .phase_basis = &s->pbasis, .vel_range = &s->vlocal, .vel_map = s->vel_map,
     .conf_range = &s->clocal,
     .phase_range = &s->plocal,
-    .bvar = s->bvar,
-    .u = s->u,
+    .b_contra = b_contra,
+    .u_contra = u_contra,
     .xi = s->xi,
     .conf_flux_surf = s->kin_flux,
-    .pos_map = s->pos_map,
     .use_gpu = false,
   };
   struct gkyl_dg_eqn *kin_eqn = gkyl_dg_pkpm_kinetic_conf_inew(&kin_eqn_inp);
+  gkyl_array_release(u_contra);
+  gkyl_array_release(b_contra);
   int up_dirs[GKYL_MAX_DIM] = {0, 1, 2}, zero_flux[2 * GKYL_MAX_DIM] = {0};
   gkyl_hyper_dg *kin_slvr = gkyl_hyper_dg_new(&s->pgrid, &s->pbasis, kin_eqn, cdim, up_dirs, zero_flux, 1, false);
   gkyl_hyper_dg_advance(kin_slvr, &s->plocal, s->f, s->kin_cfl, s->kin_rhs);
@@ -501,6 +508,7 @@ teardown(struct sim *s)
 {
   gkyl_dg_pkpm_remap_flux_surf_release(s->flux_up);
   gkyl_dg_calc_pkpm_vars_release(s->vars);
+  gkyl_dg_metric_records_release(s->records);
   gkyl_dg_calc_pkpm_bvar_release(s->calc_b);
   gkyl_vlasov_position_map_release(s->pos_map);
   gkyl_vlasov_velocity_map_release(s->vel_map);

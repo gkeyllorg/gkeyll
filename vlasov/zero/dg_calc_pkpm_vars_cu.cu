@@ -387,6 +387,37 @@ gkyl_dg_calc_pkpm_vars_prim_cu(
 }
 
 __global__ void
+gkyl_dg_calc_pkpm_vars_contra_cu_kernel(
+  struct gkyl_dg_calc_pkpm_vars *up, struct gkyl_range conf_range, const struct gkyl_array *vec,
+  struct gkyl_array *vec_contra
+)
+{
+  int idx[GKYL_MAX_DIM];
+  for (unsigned long linc1 = threadIdx.x + blockIdx.x * blockDim.x; linc1 < conf_range.volume;
+       linc1 += gridDim.x * blockDim.x) {
+    gkyl_sub_range_inv_idx(&conf_range, linc1, idx);
+    long loc = gkyl_range_idx(&conf_range, idx);
+    dg_calc_pkpm_vars_contra_cell(
+      up, (const struct gkyl_dg_map_vol *)gkyl_array_cfetch(up->vol_map, up->map_stride * loc),
+      (const double *)gkyl_array_cfetch(vec, loc), (double *)gkyl_array_fetch(vec_contra, loc)
+    );
+  }
+}
+
+// Host-side wrapper for the components of a vector along the dual vectors of the grid
+void
+gkyl_dg_calc_pkpm_vars_contra_cu(
+  struct gkyl_dg_calc_pkpm_vars *up, const struct gkyl_range *conf_range,
+  const struct gkyl_array *vec, struct gkyl_array *vec_contra
+)
+{
+  assert(up->vol_map);
+  gkyl_dg_calc_pkpm_vars_contra_cu_kernel<<<conf_range->nblocks, conf_range->nthreads>>>(
+    up->on_dev, *conf_range, vec->on_dev, vec_contra->on_dev
+  );
+}
+
+__global__ void
 gkyl_dg_calc_pkpm_vars_int_cu_kernel(
   struct gkyl_dg_calc_pkpm_vars *up, struct gkyl_range conf_range, const struct gkyl_array *fluid,
   const struct gkyl_array *vlasov_pkpm_moms, const struct gkyl_array *u,
@@ -768,6 +799,8 @@ dg_calc_pkpm_vars_set_cu_dev_ptrs(
   up->pkpm_normalize = choose_pkpm_normalize_kern(b_type, cdim, poly_order);
   up->pkpm_transverse = choose_pkpm_transverse_kern(b_type, cdim, poly_order);
   up->pkpm_source = choose_pkpm_source_kern(b_type, cdim, poly_order);
+  up->conf_to_nodal = dg_conf_nodal_conf_to_nodal_kernels.kernels[cdim - 1];
+  up->conf_to_modal = dg_conf_nodal_conf_to_modal_kernels.kernels[cdim - 1];
 }
 
 gkyl_dg_calc_pkpm_vars *
@@ -785,6 +818,11 @@ gkyl_dg_calc_pkpm_vars_cu_dev_inew(const struct gkyl_dg_calc_pkpm_vars_inp *inp)
   assert(inp->pos_map);
   up->pos_map = 0; // host pointer set after the device memcpy below
   up->jacob_pos = inp->pos_map->jacob_pos->on_dev;
+  // The device copy takes the device array of the terms of the map and no records.
+  dg_calc_pkpm_vars_set_geom(up, inp);
+  const struct gkyl_dg_metric_records *records = up->records;
+  up->records = 0;
+  up->vol_map = inp->records ? inp->records->vol_map->on_dev : 0;
 
   up->num_null_rho_dev = (int *)gkyl_cu_malloc(sizeof(int));
   up->closure_cond_min = 1.0;
@@ -810,6 +848,8 @@ gkyl_dg_calc_pkpm_vars_cu_dev_inew(const struct gkyl_dg_calc_pkpm_vars_inp *inp)
   up->on_dev = up_cu;
   up->pos_map = gkyl_vlasov_position_map_acquire(inp->pos_map);
   up->jacob_pos = inp->pos_map->jacob_pos;
+  up->records = records;
+  up->vol_map = inp->records ? inp->records->vol_map : 0;
 
   return up;
 }

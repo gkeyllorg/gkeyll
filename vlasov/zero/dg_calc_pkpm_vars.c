@@ -28,6 +28,7 @@ gkyl_dg_calc_pkpm_vars_inew(const struct gkyl_dg_calc_pkpm_vars_inp *inp)
   assert(inp->pos_map);
   up->pos_map = gkyl_vlasov_position_map_acquire(inp->pos_map);
   up->jacob_pos = inp->pos_map->jacob_pos;
+  dg_calc_pkpm_vars_set_geom(up, inp);
 
   for (int d = 0; d < cdim; ++d) {
     up->pkpm_in_cell_grad[d] = choose_pkpm_in_cell_grad_kern(b_type, cdim, poly_order, d);
@@ -123,6 +124,29 @@ gkyl_dg_calc_pkpm_vars_closure(
   }
   up->closure_cond_min = cond_min;
   return num_null;
+}
+
+void
+gkyl_dg_calc_pkpm_vars_contra(
+  struct gkyl_dg_calc_pkpm_vars *up, const struct gkyl_range *conf_range,
+  const struct gkyl_array *vec, struct gkyl_array *vec_contra
+)
+{
+#ifdef GKYL_HAVE_CUDA
+  if (gkyl_array_is_cu_dev(vec_contra)) {
+    return gkyl_dg_calc_pkpm_vars_contra_cu(up, conf_range, vec, vec_contra);
+  }
+#endif
+  assert(up->vol_map);
+  struct gkyl_range_iter iter;
+  gkyl_range_iter_init(&iter, conf_range);
+  while (gkyl_range_iter_next(&iter)) {
+    long loc = gkyl_range_idx(conf_range, iter.idx);
+    dg_calc_pkpm_vars_contra_cell(
+      up, gkyl_array_cfetch(up->vol_map, up->map_stride * loc), gkyl_array_cfetch(vec, loc),
+      gkyl_array_fetch(vec_contra, loc)
+    );
+  }
 }
 
 int
@@ -392,6 +416,9 @@ void
 gkyl_dg_calc_pkpm_vars_release(gkyl_dg_calc_pkpm_vars *up)
 {
   gkyl_vlasov_position_map_release(up->pos_map);
+  if (up->records) {
+    gkyl_dg_metric_records_release(up->records);
+  }
 
   if (GKYL_IS_CU_ALLOC(up->flags)) {
     gkyl_cu_free(up->num_null_rho_dev);

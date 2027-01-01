@@ -1048,18 +1048,26 @@ test_m1_invariant_vmap(int cdim, evalf_t vmap)
     calc_cflux, &s.clocal, &s.clocal_ext, &s.plocal, &s.plocal_ext, s.bvar, fluid, s.u, s.xi,
     s.theta, s.f, cflux, fluid_flux, rate_surf, rate_surf_fluid, cflrate, cflrate_fluid, blend
   );
+  // On the identity map the components of a vector along the dual vectors of the grid are its
+  // first cdim Cartesian components.
+  struct gkyl_array *b_contra = mkarr(cdim * s.cbasis.num_basis, s.bvar->size);
+  struct gkyl_array *u_contra = mkarr(cdim * s.cbasis.num_basis, s.u->size);
+  gkyl_array_set_offset(b_contra, 1.0, s.bvar, 0);
+  gkyl_array_set_offset(u_contra, 1.0, s.u, 0);
   struct gkyl_dg_pkpm_kinetic_conf_inp ainp = {
     .conf_basis = &s.cbasis,
     .phase_basis = &s.pbasis, .vel_range = &s.vlocal, .vel_map = s.vel_map,
     .conf_range = &s.clocal,
     .phase_range = &s.plocal,
-    .bvar = s.bvar,
-    .u = s.u,
+    .b_contra = b_contra,
+    .u_contra = u_contra,
     .xi = s.xi,
     .conf_flux_surf = cflux,
-    .pos_map = s.pos_map, .use_gpu = false,
+    .use_gpu = false,
   };
   struct gkyl_dg_eqn *eqn_a = gkyl_dg_pkpm_kinetic_conf_inew(&ainp);
+  gkyl_array_release(u_contra);
+  gkyl_array_release(b_contra);
   int up_dirs_a[GKYL_MAX_DIM] = {0, 1, 2}, zero_flux_a[2 * GKYL_MAX_DIM] = {0};
   gkyl_hyper_dg *slvr_a =
     gkyl_hyper_dg_new(&s.pgrid, &s.pbasis, eqn_a, cdim, up_dirs_a, zero_flux_a, 1, false);
