@@ -227,20 +227,48 @@ struct test_setup {
   struct gkyl_dg_calc_pkpm_bvar *calc_b;
 };
 
+// Dual vectors of the grid on the identity map, [e^d_x, e^d_y, e^d_z] per direction d: the unit
+// vectors of the first cdim Cartesian directions.
+static struct gkyl_array *
+dual_identity(const struct test_setup *s)
+{
+  int cdim = s->cdim, nc = s->cbasis.num_basis;
+  struct gkyl_array *out = mkarr(cdim * 3 * nc, s->clocal_ext.volume);
+  gkyl_array_clear(out, 0.0);
+  for (int d = 0; d < cdim; ++d) {
+    // the expansion of 1: its first coefficient is 2^(cdim/2)
+    gkyl_array_shiftc(out, pow(2.0, 0.5 * cdim), (3 * d + d) * nc);
+  }
+  return out;
+}
+
+// Components of b along the dual vectors of the grid on the identity map: its first cdim
+// Cartesian components.
+static struct gkyl_array *
+b_contra_identity(const struct test_setup *s)
+{
+  struct gkyl_array *out = mkarr(s->cdim * s->cbasis.num_basis, s->bvar->size);
+  gkyl_array_set_offset(out, 1.0, s->bvar, 0);
+  return out;
+}
+
 // The stored first-harmonic operator and the raw w-flux node values of the current fields
 // (gkyl_dg_pkpm_harm_vol_coef).
 static void
 build_coef(struct test_setup *s)
 {
   struct gkyl_dg_pkpm_harm_vol_inp hinp = {.phase_grid = &s->pgrid, .conf_basis = &s->cbasis,
-    .phase_basis = &s->pbasis, .vel_range = &s->vlocal, .vel_map = s->vel_map, .qbym = qbym_test, .pos_map = s->pos_map, .use_gpu = false};
+    .phase_basis = &s->pbasis, .vel_range = &s->vlocal, .vel_map = s->vel_map, .qbym = qbym_test, .use_gpu = false};
   struct gkyl_dg_pkpm_harm_vol *harm = gkyl_dg_pkpm_harm_vol_inew(&hinp);
   if (!s->hcoef) {
     s->hcoef = mkarr(gkyl_dg_pkpm_harm_vol_num_coef(harm), s->clocal_ext.volume);
     s->hwn = mkarr(gkyl_dg_pkpm_harm_vol_num_wnode(harm), s->clocal_ext.volume);
   }
-  gkyl_dg_pkpm_harm_vol_coef(harm, &s->clocal, s->bvar, s->grad_b, s->u, s->grad_u, s->xi, s->grad_xi,
-    s->grad_ln_n, s->theta, s->dtb, s->em, s->hcoef, s->hwn);
+  struct gkyl_array *dual = dual_identity(s), *b_contra = b_contra_identity(s);
+  gkyl_dg_pkpm_harm_vol_coef(harm, &s->clocal, dual, s->bvar, b_contra, s->grad_b, s->u, s->grad_u,
+    s->xi, s->grad_xi, s->grad_ln_n, s->theta, s->dtb, s->em, s->hcoef, s->hwn);
+  gkyl_array_release(dual);
+  gkyl_array_release(b_contra);
   gkyl_dg_pkpm_harm_vol_release(harm);
 }
 
@@ -1073,7 +1101,7 @@ test_m1_invariant_vmap(int cdim, evalf_t vmap)
     gkyl_hyper_dg_new(&s.pgrid, &s.pbasis, eqn_a, cdim, up_dirs_a, zero_flux_a, 1, false);
   gkyl_hyper_dg_advance(slvr_a, &s.plocal, s.f, cflrate, rhs);
   struct gkyl_dg_pkpm_harm_vol_inp hinp = {
-    .phase_grid = &s.pgrid, .conf_basis = &s.cbasis, .phase_basis = &s.pbasis, .vel_range = &s.vlocal, .vel_map = s.vel_map, .qbym = qbym_test, .pos_map = s.pos_map, .use_gpu = false};
+    .phase_grid = &s.pgrid, .conf_basis = &s.cbasis, .phase_basis = &s.pbasis, .vel_range = &s.vlocal, .vel_map = s.vel_map, .qbym = qbym_test, .use_gpu = false};
   struct gkyl_dg_pkpm_harm_vol *harm = gkyl_dg_pkpm_harm_vol_inew(&hinp);
   {
     gkyl_dg_pkpm_harm_vol_advance(harm, &s.clocal, &s.plocal, s.hcoef, s.f, cflrate, rhs);
@@ -1571,16 +1599,21 @@ test_vel_pass_dev(int cdim, evalf_t vmap)
   // the stored operator, its volume terms and their rate (s.hcoef, s.hwn: the host build)
   struct gkyl_dg_pkpm_harm_vol_inp hinp = {.phase_grid = &s.pgrid, .conf_basis = &s.cbasis,
     .phase_basis = &s.pbasis, .vel_range = &s.vlocal, .vel_map = s.vel_map, .qbym = qbym_test,
-    .pos_map = s.pos_map, .use_gpu = false};
+    .use_gpu = false};
   struct gkyl_dg_pkpm_harm_vol *harm_ho = gkyl_dg_pkpm_harm_vol_inew(&hinp);
   hinp.vel_map = vel_map_dev;
-  hinp.pos_map = pos_map_dev;
   hinp.use_gpu = true;
   struct gkyl_dg_pkpm_harm_vol *harm_dev = gkyl_dg_pkpm_harm_vol_inew(&hinp);
   struct gkyl_array *hcoef = gkyl_array_cu_dev_new(GKYL_DOUBLE, s.hcoef->ncomp, s.hcoef->size);
   struct gkyl_array *hwn = gkyl_array_cu_dev_new(GKYL_DOUBLE, s.hwn->ncomp, s.hwn->size);
-  gkyl_dg_pkpm_harm_vol_coef(harm_dev, &s.clocal, bvar, grad_b, u, grad_u, xi, grad_xi, grad_ln_n,
-    theta, dtb, em, hcoef, hwn);
+  struct gkyl_array *dual_ho = dual_identity(&s), *b_contra_ho = b_contra_identity(&s);
+  struct gkyl_array *dual = dev_copy(dual_ho), *b_contra = dev_copy(b_contra_ho);
+  gkyl_dg_pkpm_harm_vol_coef(harm_dev, &s.clocal, dual, bvar, b_contra, grad_b, u, grad_u, xi,
+    grad_xi, grad_ln_n, theta, dtb, em, hcoef, hwn);
+  gkyl_array_release(dual_ho);
+  gkyl_array_release(b_contra_ho);
+  gkyl_array_release(dual);
+  gkyl_array_release(b_contra);
   double diff_coef = rel_diff_dev(s.hcoef, hcoef, &s.clocal);
   double diff_wn = rel_diff_dev(s.hwn, hwn, &s.clocal);
 

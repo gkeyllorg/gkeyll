@@ -344,6 +344,8 @@ GKYL_CU_DH void pkpm_harm_vol_1x1v_ser_p1(const double *w, const double *dxv, co
   pkpm_harm_vol_1x1v_ser_p1_blk0(&acc[0], &mat[444], vF4_1, 1.0); 
   pkpm_harm_vol_1x1v_ser_p1_blk1(&acc[0], &mat[500], fc4, 1.0); 
   pkpm_harm_vol_1x1v_ser_p1_blk2(&acc[0], &mat[604], fc2, 1.0); 
+  pkpm_harm_vol_1x1v_ser_p1_blk2(&acc[0], &mat[608], fc3, 1.0); 
+  pkpm_harm_vol_1x1v_ser_p1_blk2(&acc[0], &mat[612], fc4, 1.0); 
   pkpm_harm_vol_1x1v_ser_p1_blk0(&acc[6], &mat[8], vF1_1, 1.0); 
   pkpm_harm_vol_1x1v_ser_p1_blk0(&acc[6], &mat[12], vF1_2, 1.0); 
   pkpm_harm_vol_1x1v_ser_p1_blk0(&acc[6], &mat[20], vF1_0, 1.0); 
@@ -365,7 +367,9 @@ GKYL_CU_DH void pkpm_harm_vol_1x1v_ser_p1(const double *w, const double *dxv, co
   pkpm_harm_vol_1x1v_ser_p1_blk1(&acc[6], &mat[504], fc7, 1.0); 
   pkpm_harm_vol_1x1v_ser_p1_blk1(&acc[6], &mat[520], vS4_1, 1.0); 
   pkpm_harm_vol_1x1v_ser_p1_blk1(&acc[6], &mat[532], vS4_2, 1.0); 
-  pkpm_harm_vol_1x1v_ser_p1_blk2(&acc[6], &mat[608], fc5, 1.0); 
+  pkpm_harm_vol_1x1v_ser_p1_blk2(&acc[6], &mat[616], fc5, 1.0); 
+  pkpm_harm_vol_1x1v_ser_p1_blk2(&acc[6], &mat[620], fc6, 1.0); 
+  pkpm_harm_vol_1x1v_ser_p1_blk2(&acc[6], &mat[624], fc7, 1.0); 
   pkpm_harm_vol_1x1v_ser_p1_blk0(&acc[12], &mat[40], vF2_1, 1.0); 
   pkpm_harm_vol_1x1v_ser_p1_blk0(&acc[12], &mat[44], vF2_2, 1.0); 
   pkpm_harm_vol_1x1v_ser_p1_blk0(&acc[12], &mat[96], vF1_0, 1.0); 
@@ -384,7 +388,7 @@ GKYL_CU_DH void pkpm_harm_vol_1x1v_ser_p1(const double *w, const double *dxv, co
   pkpm_harm_vol_1x1v_ser_p1_blk1(&acc[12], &mat[248], vS4_1, 1.0); 
   pkpm_harm_vol_1x1v_ser_p1_blk1(&acc[12], &mat[600], fc3, 1.0); 
   pkpm_harm_vol_1x1v_ser_p1_blk1(&acc[12], &mat[596], fc4, -1.0); 
-  pkpm_harm_vol_1x1v_ser_p1_blk2(&acc[12], &mat[612], fc1, 1.0); 
+  pkpm_harm_vol_1x1v_ser_p1_blk2(&acc[12], &mat[628], fc1, 1.0); 
   pkpm_harm_vol_1x1v_ser_p1_blk0(&acc[18], &mat[48], vF3_1, 1.0); 
   pkpm_harm_vol_1x1v_ser_p1_blk0(&acc[18], &mat[52], vF3_2, 1.0); 
   pkpm_harm_vol_1x1v_ser_p1_blk0(&acc[18], &mat[264], vF1_0, 1.0); 
@@ -403,7 +407,7 @@ GKYL_CU_DH void pkpm_harm_vol_1x1v_ser_p1(const double *w, const double *dxv, co
   pkpm_harm_vol_1x1v_ser_p1_blk1(&acc[18], &mat[416], vS4_1, 1.0); 
   pkpm_harm_vol_1x1v_ser_p1_blk1(&acc[18], &mat[592], fc4, 1.0); 
   pkpm_harm_vol_1x1v_ser_p1_blk1(&acc[18], &mat[600], fc2, -1.0); 
-  pkpm_harm_vol_1x1v_ser_p1_blk2(&acc[18], &mat[616], fc1, 1.0); 
+  pkpm_harm_vol_1x1v_ser_p1_blk2(&acc[18], &mat[632], fc1, 1.0); 
   pkpm_harm_vol_1x1v_ser_p1_blk0(&acc[24], &mat[56], vF4_1, 1.0); 
   pkpm_harm_vol_1x1v_ser_p1_blk0(&acc[24], &mat[60], vF4_2, 1.0); 
   pkpm_harm_vol_1x1v_ser_p1_blk0(&acc[24], &mat[432], vF1_0, 1.0); 
@@ -422,7 +426,7 @@ GKYL_CU_DH void pkpm_harm_vol_1x1v_ser_p1(const double *w, const double *dxv, co
   pkpm_harm_vol_1x1v_ser_p1_blk1(&acc[24], &mat[584], vS4_1, 1.0); 
   pkpm_harm_vol_1x1v_ser_p1_blk1(&acc[24], &mat[596], fc2, 1.0); 
   pkpm_harm_vol_1x1v_ser_p1_blk1(&acc[24], &mat[592], fc3, -1.0); 
-  pkpm_harm_vol_1x1v_ser_p1_blk2(&acc[24], &mat[620], fc1, 1.0); 
+  pkpm_harm_vol_1x1v_ser_p1_blk2(&acc[24], &mat[636], fc1, 1.0); 
   pkpm_harm_vol_1x1v_ser_p1_blk0(&acc[30], &mat[64], vF5_1, 1.0); 
   pkpm_harm_vol_1x1v_ser_p1_blk0(&acc[30], &mat[68], vF5_2, 1.0); 
   pkpm_harm_vol_1x1v_ser_p1_blk0(&acc[30], &mat[100], vF1_0, 1.0); 
@@ -447,8 +451,8 @@ GKYL_CU_DH void pkpm_harm_vol_1x1v_ser_p1(const double *w, const double *dxv, co
   pkpm_harm_vol_1x1v_ser_p1_blk1(&acc[30], &mat[252], vS7_1, 1.0); 
   pkpm_harm_vol_1x1v_ser_p1_blk1(&acc[30], &mat[600], fc6, 1.0); 
   pkpm_harm_vol_1x1v_ser_p1_blk1(&acc[30], &mat[596], fc7, -1.0); 
-  pkpm_harm_vol_1x1v_ser_p1_blk2(&acc[30], &mat[624], fc1, 1.0); 
-  pkpm_harm_vol_1x1v_ser_p1_blk2(&acc[30], &mat[636], fc0, 1.0); 
+  pkpm_harm_vol_1x1v_ser_p1_blk2(&acc[30], &mat[640], fc1, 1.0); 
+  pkpm_harm_vol_1x1v_ser_p1_blk2(&acc[30], &mat[652], fc0, 1.0); 
   pkpm_harm_vol_1x1v_ser_p1_blk0(&acc[36], &mat[72], vF6_1, 1.0); 
   pkpm_harm_vol_1x1v_ser_p1_blk0(&acc[36], &mat[76], vF6_2, 1.0); 
   pkpm_harm_vol_1x1v_ser_p1_blk0(&acc[36], &mat[268], vF1_0, 1.0); 
@@ -473,8 +477,8 @@ GKYL_CU_DH void pkpm_harm_vol_1x1v_ser_p1(const double *w, const double *dxv, co
   pkpm_harm_vol_1x1v_ser_p1_blk1(&acc[36], &mat[420], vS7_1, 1.0); 
   pkpm_harm_vol_1x1v_ser_p1_blk1(&acc[36], &mat[592], fc7, 1.0); 
   pkpm_harm_vol_1x1v_ser_p1_blk1(&acc[36], &mat[600], fc5, -1.0); 
-  pkpm_harm_vol_1x1v_ser_p1_blk2(&acc[36], &mat[628], fc1, 1.0); 
-  pkpm_harm_vol_1x1v_ser_p1_blk2(&acc[36], &mat[640], fc0, 1.0); 
+  pkpm_harm_vol_1x1v_ser_p1_blk2(&acc[36], &mat[644], fc1, 1.0); 
+  pkpm_harm_vol_1x1v_ser_p1_blk2(&acc[36], &mat[656], fc0, 1.0); 
   pkpm_harm_vol_1x1v_ser_p1_blk0(&acc[42], &mat[80], vF7_1, 1.0); 
   pkpm_harm_vol_1x1v_ser_p1_blk0(&acc[42], &mat[84], vF7_2, 1.0); 
   pkpm_harm_vol_1x1v_ser_p1_blk0(&acc[42], &mat[436], vF1_0, 1.0); 
@@ -499,8 +503,8 @@ GKYL_CU_DH void pkpm_harm_vol_1x1v_ser_p1(const double *w, const double *dxv, co
   pkpm_harm_vol_1x1v_ser_p1_blk1(&acc[42], &mat[588], vS7_1, 1.0); 
   pkpm_harm_vol_1x1v_ser_p1_blk1(&acc[42], &mat[596], fc5, 1.0); 
   pkpm_harm_vol_1x1v_ser_p1_blk1(&acc[42], &mat[592], fc6, -1.0); 
-  pkpm_harm_vol_1x1v_ser_p1_blk2(&acc[42], &mat[632], fc1, 1.0); 
-  pkpm_harm_vol_1x1v_ser_p1_blk2(&acc[42], &mat[644], fc0, 1.0); 
+  pkpm_harm_vol_1x1v_ser_p1_blk2(&acc[42], &mat[648], fc1, 1.0); 
+  pkpm_harm_vol_1x1v_ser_p1_blk2(&acc[42], &mat[660], fc0, 1.0); 
   out[0] += acc[0]; 
   out[1] += acc[1]; 
   out[2] += acc[2]; 

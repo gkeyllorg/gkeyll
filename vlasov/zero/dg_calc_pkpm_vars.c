@@ -149,6 +149,27 @@ gkyl_dg_calc_pkpm_vars_contra(
   }
 }
 
+void
+gkyl_dg_calc_pkpm_vars_dual(
+  struct gkyl_dg_calc_pkpm_vars *up, const struct gkyl_range *conf_range, struct gkyl_array *dual
+)
+{
+#ifdef GKYL_HAVE_CUDA
+  if (gkyl_array_is_cu_dev(dual)) {
+    return gkyl_dg_calc_pkpm_vars_dual_cu(up, conf_range, dual);
+  }
+#endif
+  assert(up->vol_map);
+  struct gkyl_range_iter iter;
+  gkyl_range_iter_init(&iter, conf_range);
+  while (gkyl_range_iter_next(&iter)) {
+    long loc = gkyl_range_idx(conf_range, iter.idx);
+    dg_calc_pkpm_vars_dual_cell(
+      up, gkyl_array_cfetch(up->vol_map, up->map_stride * loc), gkyl_array_fetch(dual, loc)
+    );
+  }
+}
+
 int
 gkyl_dg_calc_pkpm_vars_prim(
   struct gkyl_dg_calc_pkpm_vars *up, const struct gkyl_range *conf_range,

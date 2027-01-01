@@ -186,7 +186,8 @@ wavy_map(double t, const double *xc, double *xp, void *ctx)
 
 // The components of a vector along the dual vectors of a mapped grid: at every Gauss-Legendre
 // node of a cell the expansions of gkyl_dg_calc_pkpm_vars_contra take the value of the dual
-// vector of the geometry at that node contracted with the vector there.
+// vector of the geometry at that node contracted with the vector there, and the expansions of
+// gkyl_dg_calc_pkpm_vars_dual the components of the dual vector itself.
 static void
 test_contra(int cdim)
 {
@@ -236,14 +237,17 @@ test_contra(int cdim)
     }
   }
   gkyl_dg_calc_pkpm_vars_contra(up, &local, vec, vec_contra);
+  struct gkyl_array *dual = mkarr(cdim * 3 * nb, local_ext.volume);
+  gkyl_dg_calc_pkpm_vars_dual(up, &local, dual);
 
   long num_nodes = dgg->vol_quad_range.volume;
   TEST_CHECK(num_nodes == nb);
-  double err = 0.0, dual_spread = 0.0;
+  double err = 0.0, err_dual = 0.0, dual_spread = 0.0;
   gkyl_range_iter_init(&iter, &local);
   while (gkyl_range_iter_next(&iter)) {
     long loc = gkyl_range_idx(&local_ext, iter.idx);
     const double *v = gkyl_array_cfetch(vec, loc), *vc = gkyl_array_cfetch(vec_contra, loc);
+    const double *dual_c = gkyl_array_cfetch(dual, loc);
     const struct gkyl_dg_vol_geom *vg = gkyl_dg_geom_get_vol(dgg, iter.idx);
     for (long n = 0; n < num_nodes; ++n) {
       const double *eta = &dgg->vol_ords[cdim * n];
@@ -255,6 +259,8 @@ test_contra(int cdim)
         double ref = 0.0;
         for (int i = 0; i < 3; ++i) {
           ref += vg[n].dual[a].x[i] * v_node[i];
+          double dual_node = cbasis.eval_expand(eta, &dual_c[(3 * a + i) * nb]);
+          err_dual = fmax(err_dual, fabs(dual_node - vg[n].dual[a].x[i]));
         }
         err = fmax(err, fabs(cbasis.eval_expand(eta, &vc[a * nb]) - ref));
         dual_spread = fmax(dual_spread, fabs(vg[n].dual[a].x[a] - vg[0].dual[a].x[a]));
@@ -264,7 +270,10 @@ test_contra(int cdim)
   TEST_CHECK(dual_spread > 1.0e-3);
   TEST_CHECK(err < 1.0e-13);
   TEST_MSG("%dx: components along the dual vectors off by %g at the nodes", cdim, err);
+  TEST_CHECK(err_dual < 1.0e-13);
+  TEST_MSG("%dx: dual vectors off by %g at the nodes", cdim, err_dual);
 
+  gkyl_array_release(dual);
   gkyl_array_release(vec_contra);
   gkyl_array_release(vec);
   gkyl_dg_calc_pkpm_vars_release(up);

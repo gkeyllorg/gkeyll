@@ -4,7 +4,6 @@
 #include <gkyl_basis.h>
 #include <gkyl_range.h>
 #include <gkyl_rect_grid.h>
-#include <gkyl_vlasov_position_map.h>
 #include <gkyl_vlasov_velocity_map.h>
 
 // Object type
@@ -16,8 +15,6 @@ struct gkyl_dg_pkpm_harm_vol_inp {
   const struct gkyl_basis *conf_basis; // Configuration-space basis (p=1 serendipity).
   const struct gkyl_basis *phase_basis; // Phase-space basis (p=1 hybrid, one velocity dimension).
   double qbym; // Charge to mass ratio of the species (gyration of the first harmonic).
-  const struct gkyl_vlasov_position_map
-    *pos_map; // Configuration-space position map (REQUIRED; the flux divergence carries 1/J_d).
   const struct gkyl_range *vel_range; // Velocity-space range of the velocity map.
   const struct gkyl_vlasov_velocity_map
     *vel_map; // Velocity map of the normalized velocity (the identity map on a uniform grid).
@@ -28,8 +25,9 @@ struct gkyl_dg_pkpm_harm_vol_inp {
  * Create a new updater for the volume integrals of the known velocity-space terms of the
  * configuration-space pass of the normalized PKPM kinetic update, on the eight blocks
  * [F, G, M0_perp (x, y, z), N_perp (x, y, z)]: the w-flux volume terms int d_w phi Phi, the
- * sources int phi S and the configuration-space flux couplings int d_x phi . T of the first
- * harmonic (the streaming of all eight blocks is in gkyl_dg_pkpm_kinetic_conf).
+ * sources int phi S and the configuration-space flux couplings int d_d phi e^d . T of the first
+ * harmonic, d_d the derivative along direction d of the grid and e^d its dual vector (the
+ * streaming of all eight blocks is in gkyl_dg_pkpm_kinetic_conf).
  *
  * The stored operator (gkyl_pkpm_harm_ops.h) is built once per stage into a configuration-space
  * array (the coef method): every coefficient is a product of the precomputed p=1 fields, stored
@@ -80,7 +78,11 @@ int gkyl_dg_pkpm_harm_vol_num_wnode(const struct gkyl_dg_pkpm_harm_vol *up);
  *
  * @param up Updater.
  * @param conf_range Configuration-space range of the cells to build.
+ * @param dual Dual vectors of the grid, [e^d_x, e^d_y, e^d_z] per direction d
+ *   (gkyl_dg_calc_pkpm_vars_dual).
  * @param bvar Magnetic field unit vector [bx, by, bz].
+ * @param b_contra Components of b along the dual vectors, cdim expansions
+ *   (gkyl_dg_calc_pkpm_vars_contra).
  * @param grad_b Weak gradient of b, [d_i bx, d_i by, d_i bz] per direction i.
  * @param u Flow velocity [ux, uy, uz].
  * @param grad_u Gradient of u of the sources (in-cell plus the blended face lift).
@@ -96,11 +98,11 @@ int gkyl_dg_pkpm_harm_vol_num_wnode(const struct gkyl_dg_pkpm_harm_vol *up);
  */
 void gkyl_dg_pkpm_harm_vol_coef(
   const struct gkyl_dg_pkpm_harm_vol *up, const struct gkyl_range *conf_range,
-  const struct gkyl_array *bvar, const struct gkyl_array *grad_b, const struct gkyl_array *u,
-  const struct gkyl_array *grad_u, const struct gkyl_array *xi, const struct gkyl_array *grad_xi,
-  const struct gkyl_array *grad_ln_n, const struct gkyl_array *theta,
-  const struct gkyl_array *dtB_over_magB, const struct gkyl_array *em, struct gkyl_array *coef,
-  struct gkyl_array *wnode
+  const struct gkyl_array *dual, const struct gkyl_array *bvar, const struct gkyl_array *b_contra,
+  const struct gkyl_array *grad_b, const struct gkyl_array *u, const struct gkyl_array *grad_u,
+  const struct gkyl_array *xi, const struct gkyl_array *grad_xi, const struct gkyl_array *grad_ln_n,
+  const struct gkyl_array *theta, const struct gkyl_array *dtB_over_magB,
+  const struct gkyl_array *em, struct gkyl_array *coef, struct gkyl_array *wnode
 );
 
 /**
@@ -108,11 +110,11 @@ void gkyl_dg_pkpm_harm_vol_coef(
  */
 void gkyl_dg_pkpm_harm_vol_coef_cu(
   const struct gkyl_dg_pkpm_harm_vol *up, const struct gkyl_range *conf_range,
-  const struct gkyl_array *bvar, const struct gkyl_array *grad_b, const struct gkyl_array *u,
-  const struct gkyl_array *grad_u, const struct gkyl_array *xi, const struct gkyl_array *grad_xi,
-  const struct gkyl_array *grad_ln_n, const struct gkyl_array *theta,
-  const struct gkyl_array *dtB_over_magB, const struct gkyl_array *em, struct gkyl_array *coef,
-  struct gkyl_array *wnode
+  const struct gkyl_array *dual, const struct gkyl_array *bvar, const struct gkyl_array *b_contra,
+  const struct gkyl_array *grad_b, const struct gkyl_array *u, const struct gkyl_array *grad_u,
+  const struct gkyl_array *xi, const struct gkyl_array *grad_xi, const struct gkyl_array *grad_ln_n,
+  const struct gkyl_array *theta, const struct gkyl_array *dtB_over_magB,
+  const struct gkyl_array *em, struct gkyl_array *coef, struct gkyl_array *wnode
 );
 
 /**

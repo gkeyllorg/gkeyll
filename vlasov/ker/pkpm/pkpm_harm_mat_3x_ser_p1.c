@@ -1,13 +1,11 @@
 #include <gkyl_pkpm_kinetic_kernels.h> 
-GKYL_CU_DH void pkpm_harm_mat_3x_ser_p1(int e, const double *dxv, const double *jacob_pos, const double *ho,
-  double* GKYL_RESTRICT mat) 
+GKYL_CU_DH void pkpm_harm_mat_3x_ser_p1(int e, const double *dxv, const double *ho, double* GKYL_RESTRICT mat) 
 { 
-  // e:         Entry of the stored operator (0 <= e < 184). 
+  // e:         Entry of the stored operator (0 <= e < 196). 
   // dxv[NDIM]: Cell spacing (computational). 
-  // jacob_pos: Position-map Jacobian per configuration direction (cdim blocks of 2 equal entries). 
-  // ho:        Stored operator of the configuration cell (gkyl_pkpm_harm_ops.h): 184 entries of 27 modes. 
+  // ho:        Stored operator of the configuration cell (gkyl_pkpm_harm_ops.h): 196 entries of 27 modes. 
   // mat:       Output 8 x 8 matrices of the entries, of which entry e is written: int phi_m Q_k phi_l ho[e][k] 
-  //            (the couplings of direction d: (2/(dx_d J_d)) int d_d phi_m Q_k phi_l ho[e][k]); structural 
+  //            (the couplings of direction d: (2/dx_d) int d_d phi_m Q_k phi_l ho[e][k]); structural 
   //            zeros are not written. 
   const double *ho_e = &ho[27*e]; 
   double *mat_e = &mat[64*e]; 
@@ -76,8 +74,8 @@ GKYL_CU_DH void pkpm_harm_mat_3x_ser_p1(int e, const double *dxv, const double *
     mat_e[61] = 0.28284271247461906*ho_e[23]+0.3162277660168379*ho_e[21]+0.3162277660168379*ho_e[5]+0.3535533905932737*ho_e[3]; 
     mat_e[62] = 0.28284271247461906*ho_e[25]+0.3162277660168379*ho_e[19]+0.3162277660168379*ho_e[7]+0.3535533905932737*ho_e[1]; 
     mat_e[63] = 0.2529822128134704*ho_e[26]+0.28284271247461906*ho_e[24]+0.28284271247461906*ho_e[20]+0.3162277660168379*ho_e[18]+0.28284271247461906*ho_e[8]+0.3162277660168379*ho_e[6]+0.3162277660168379*ho_e[2]+0.3535533905932737*ho_e[0]; 
-  } else if (e < 162) { 
-    const double dx10 = 2.0/(dxv[0]*jacob_pos[0]); 
+  } else if (e < 166) { 
+    const double dx10 = 2.0/dxv[0]; 
     mat_e[8] = 0.6123724356957944*ho_e[0]*dx10; 
     mat_e[9] = 0.6123724356957944*ho_e[1]*dx10; 
     mat_e[10] = 0.6123724356957944*ho_e[3]*dx10; 
@@ -110,8 +108,8 @@ GKYL_CU_DH void pkpm_harm_mat_3x_ser_p1(int e, const double *dxv, const double *
     mat_e[61] = (0.5477225575051661*ho_e[22]+0.6123724356957944*ho_e[4])*dx10; 
     mat_e[62] = (0.4898979485566357*ho_e[24]+0.5477225575051661*ho_e[18]+0.5477225575051661*ho_e[6]+0.6123724356957944*ho_e[0])*dx10; 
     mat_e[63] = (0.4898979485566357*ho_e[25]+0.5477225575051661*ho_e[19]+0.5477225575051661*ho_e[7]+0.6123724356957944*ho_e[1])*dx10; 
-  } else if (e < 173) { 
-    const double dx11 = 2.0/(dxv[1]*jacob_pos[2]); 
+  } else if (e < 181) { 
+    const double dx11 = 2.0/dxv[1]; 
     mat_e[16] = 0.6123724356957944*ho_e[0]*dx11; 
     mat_e[17] = 0.6123724356957944*ho_e[1]*dx11; 
     mat_e[18] = 0.6123724356957944*ho_e[3]*dx11; 
@@ -145,7 +143,7 @@ GKYL_CU_DH void pkpm_harm_mat_3x_ser_p1(int e, const double *dxv, const double *
     mat_e[62] = (0.5477225575051661*ho_e[22]+0.6123724356957944*ho_e[4])*dx11; 
     mat_e[63] = (0.4898979485566357*ho_e[23]+0.5477225575051661*ho_e[21]+0.5477225575051661*ho_e[5]+0.6123724356957944*ho_e[3])*dx11; 
   } else { 
-    const double dx12 = 2.0/(dxv[2]*jacob_pos[4]); 
+    const double dx12 = 2.0/dxv[2]; 
     mat_e[24] = 0.6123724356957944*ho_e[0]*dx12; 
     mat_e[25] = 0.6123724356957944*ho_e[1]*dx12; 
     mat_e[26] = 0.6123724356957944*ho_e[3]*dx12; 

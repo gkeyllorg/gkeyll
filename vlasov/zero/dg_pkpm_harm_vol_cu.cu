@@ -22,10 +22,11 @@ template <pkpm_harm_node_t node_kern>
 __global__ static void
 gkyl_dg_pkpm_harm_vol_coef_cu_kernel(
   const struct gkyl_dg_pkpm_harm_vol *up, struct gkyl_range conf_range,
-  const struct gkyl_array *bvar, const struct gkyl_array *grad_b, const struct gkyl_array *u,
-  const struct gkyl_array *grad_u, const struct gkyl_array *xi, const struct gkyl_array *grad_xi,
-  const struct gkyl_array *grad_ln_n, const struct gkyl_array *theta, const struct gkyl_array *dtb,
-  const struct gkyl_array *em, struct gkyl_array *coef, struct gkyl_array *wnode
+  const struct gkyl_array *dual, const struct gkyl_array *bvar, const struct gkyl_array *b_contra,
+  const struct gkyl_array *grad_b, const struct gkyl_array *u, const struct gkyl_array *grad_u,
+  const struct gkyl_array *xi, const struct gkyl_array *grad_xi, const struct gkyl_array *grad_ln_n,
+  const struct gkyl_array *theta, const struct gkyl_array *dtb, const struct gkyl_array *em,
+  struct gkyl_array *coef, struct gkyl_array *wnode
 )
 {
   extern __shared__ double harm_vol_stage[]; // node values of a chunk, and the projections
@@ -43,7 +44,9 @@ gkyl_dg_pkpm_harm_vol_coef_cu_kernel(
       gkyl_sub_range_inv_idx(&conf_range, lin0 + cell, idx);
       cidx = gkyl_range_idx(&conf_range, idx);
       node_kern(
-        up->qbym, (const double *)gkyl_array_cfetch(bvar, cidx),
+        up->qbym, (const double *)gkyl_array_cfetch(dual, cidx),
+        (const double *)gkyl_array_cfetch(bvar, cidx),
+        (const double *)gkyl_array_cfetch(b_contra, cidx),
         (const double *)gkyl_array_cfetch(grad_b, cidx), (const double *)gkyl_array_cfetch(u, cidx),
         (const double *)gkyl_array_cfetch(grad_u, cidx),
         (const double *)gkyl_array_cfetch(xi, cidx),
@@ -102,9 +105,8 @@ gkyl_dg_pkpm_harm_vol_advance_cu_kernel(
     gkyl_sub_range_inv_idx(&conf_range, linc, idx);
     long cidx = gkyl_range_idx(&conf_range, idx);
     const double *ho = (const double *)gkyl_array_cfetch(coef, cidx);
-    const double *jacob_pos = (const double *)gkyl_array_cfetch(up->jacob_pos, cidx);
     for (int e = threadIdx.x; e < nop; e += blockDim.x) {
-      mat_kern(e, up->phase_grid.dx, jacob_pos, ho, harm_vol_mat);
+      mat_kern(e, up->phase_grid.dx, ho, harm_vol_mat);
     }
     __syncthreads();
     double rate = ho[PKPM_HM_RATE(up)];
@@ -127,10 +129,11 @@ gkyl_dg_pkpm_harm_vol_advance_cu_kernel(
 
 typedef void (*harm_vol_coef_cu_kernel_t)(
   const struct gkyl_dg_pkpm_harm_vol *up, struct gkyl_range conf_range,
-  const struct gkyl_array *bvar, const struct gkyl_array *grad_b, const struct gkyl_array *u,
-  const struct gkyl_array *grad_u, const struct gkyl_array *xi, const struct gkyl_array *grad_xi,
-  const struct gkyl_array *grad_ln_n, const struct gkyl_array *theta, const struct gkyl_array *dtb,
-  const struct gkyl_array *em, struct gkyl_array *coef, struct gkyl_array *wnode
+  const struct gkyl_array *dual, const struct gkyl_array *bvar, const struct gkyl_array *b_contra,
+  const struct gkyl_array *grad_b, const struct gkyl_array *u, const struct gkyl_array *grad_u,
+  const struct gkyl_array *xi, const struct gkyl_array *grad_xi, const struct gkyl_array *grad_ln_n,
+  const struct gkyl_array *theta, const struct gkyl_array *dtb, const struct gkyl_array *em,
+  struct gkyl_array *coef, struct gkyl_array *wnode
 );
 typedef void (*harm_vol_advance_cu_kernel_t)(
   const struct gkyl_dg_pkpm_harm_vol *up, struct gkyl_range conf_range,
@@ -160,11 +163,11 @@ harm_vol_mat_bytes(const struct gkyl_dg_pkpm_harm_vol *up)
 void
 gkyl_dg_pkpm_harm_vol_coef_cu(
   const struct gkyl_dg_pkpm_harm_vol *up, const struct gkyl_range *conf_range,
-  const struct gkyl_array *bvar, const struct gkyl_array *grad_b, const struct gkyl_array *u,
-  const struct gkyl_array *grad_u, const struct gkyl_array *xi, const struct gkyl_array *grad_xi,
-  const struct gkyl_array *grad_ln_n, const struct gkyl_array *theta,
-  const struct gkyl_array *dtB_over_magB, const struct gkyl_array *em, struct gkyl_array *coef,
-  struct gkyl_array *wnode
+  const struct gkyl_array *dual, const struct gkyl_array *bvar, const struct gkyl_array *b_contra,
+  const struct gkyl_array *grad_b, const struct gkyl_array *u, const struct gkyl_array *grad_u,
+  const struct gkyl_array *xi, const struct gkyl_array *grad_xi, const struct gkyl_array *grad_ln_n,
+  const struct gkyl_array *theta, const struct gkyl_array *dtB_over_magB,
+  const struct gkyl_array *em, struct gkyl_array *coef, struct gkyl_array *wnode
 )
 {
   // one block per cells_per_block cells (at least one block), a thread per node of each (whole
@@ -174,9 +177,9 @@ gkyl_dg_pkpm_harm_vol_coef_cu(
   int num_threads = (up->cells_per_block * up->num_nodes + 31) / 32 * 32;
   size_t stage_bytes = sizeof(double) * up->cells_per_block * up->chunk * pkpm_hm_stage_len(up);
   harm_vol_coef_cu_kernels[up->cdim - 1]<<<num_blocks, num_threads, stage_bytes>>>(
-    up->on_dev, *conf_range, bvar->on_dev, grad_b->on_dev, u->on_dev, grad_u->on_dev, xi->on_dev,
-    grad_xi->on_dev, grad_ln_n->on_dev, theta->on_dev, dtB_over_magB->on_dev, em->on_dev,
-    coef->on_dev, wnode->on_dev
+    up->on_dev, *conf_range, dual->on_dev, bvar->on_dev, b_contra->on_dev, grad_b->on_dev,
+    u->on_dev, grad_u->on_dev, xi->on_dev, grad_xi->on_dev, grad_ln_n->on_dev, theta->on_dev,
+    dtB_over_magB->on_dev, em->on_dev, coef->on_dev, wnode->on_dev
   );
 }
 
@@ -208,16 +211,11 @@ gkyl_dg_pkpm_harm_vol_cu_dev_inew(const struct gkyl_dg_pkpm_harm_vol_inp *inp)
   pkpm_block_launch_set_shared(
     (const void *)harm_vol_advance_cu_kernels[up->cdim - 1], harm_vol_mat_bytes(up)
   );
-  // The device copy needs the device pointer of the Jacobian array; the host object keeps the
-  // acquired map for its own lifetime management.
-  up->jacob_pos = inp->pos_map->jacob_pos->on_dev;
   up->vel_map = pkpm_vel_map_dev(inp->vel_range, inp->vel_map);
   struct gkyl_dg_pkpm_harm_vol *up_cu =
     (struct gkyl_dg_pkpm_harm_vol *)gkyl_cu_malloc(sizeof(*up_cu));
   gkyl_cu_memcpy(up_cu, up, sizeof(*up), GKYL_CU_MEMCPY_H2D);
   up->on_dev = up_cu;
-  up->pos_map = gkyl_vlasov_position_map_acquire(inp->pos_map);
-  up->jacob_pos = inp->pos_map->jacob_pos;
   up->vel_map = pkpm_vel_map_host(inp->vel_range, inp->vel_map);
   return up;
 }

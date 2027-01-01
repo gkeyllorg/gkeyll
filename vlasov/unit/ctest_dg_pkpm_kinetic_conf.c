@@ -369,6 +369,46 @@ contra_identity(int cdim, int nc, const struct gkyl_array *vec)
   return out;
 }
 
+// Dual vectors of the grid on the identity map, [e^d_x, e^d_y, e^d_z] per direction d: the unit
+// vectors of the first cdim Cartesian directions.
+static struct gkyl_array *
+dual_identity(int cdim, int nc, long size)
+{
+  struct gkyl_array *out = mkarr(cdim * 3 * nc, size);
+  gkyl_array_clear(out, 0.0);
+  for (int d = 0; d < cdim; ++d) {
+    // the expansion of 1: its first coefficient is 2^(cdim/2)
+    gkyl_array_shiftc(out, pow(2.0, 0.5 * cdim), (3 * d + d) * nc);
+  }
+  return out;
+}
+
+// Dual vectors that vary over the grid and differ in every component (3 cdim values), and
+// components of b along them that are not those of b (cdim values): the stored operator takes
+// both as given fields.
+static void
+eval_dual(double t, const double *xn, double *restrict fout, void *ctx)
+{
+  int cdim = *(int *)ctx;
+  double x = xn[0], y = cdim > 1 ? xn[1] : 0.3, z = cdim > 2 ? xn[2] : -0.2;
+  for (int d = 0; d < cdim; ++d) {
+    for (int i = 0; i < 3; ++i) {
+      fout[3 * d + i] = (i == d ? 1.0 : 0.0) + 0.1 * (1 + d) * sin(x + 0.7 * i) +
+                        0.15 * cos(y - 0.4 * d + 0.3 * i) * cos(z + 0.5 * i);
+    }
+  }
+}
+
+static void
+eval_b_contra(double t, const double *xn, double *restrict fout, void *ctx)
+{
+  int cdim = *(int *)ctx;
+  double x = xn[0], y = cdim > 1 ? xn[1] : 0.3, z = cdim > 2 ? xn[2] : -0.2;
+  for (int d = 0; d < cdim; ++d) {
+    fout[d] = 0.5 * cos(x + d) + 0.3 * sin(y - 0.6 * d) - 0.2 * sin(z + 0.2 * d);
+  }
+}
+
 static struct gkyl_dg_eqn *
 make_eqn(struct test_setup *s, const struct gkyl_array *flux)
 {
@@ -395,9 +435,12 @@ make_eqn(struct test_setup *s, const struct gkyl_array *flux)
 // Independent evaluation of the first-harmonic volume terms of one phase cell: the 6-point rule
 // in every phase direction (exact for them) applied to the pointwise coefficients of
 // ctest_pkpm_harm_ref.h (whose definitions ctest_pkpm_harm_coeffs checks) from the fields
-// evaluated at the nodes.
+// evaluated at the nodes, with the dual vectors dual and the components b_contra of b along them.
 static void
-reference_harm_vol(struct test_setup *s, const int *idx, double *out_ref)
+reference_harm_vol(
+  struct test_setup *s, const struct gkyl_array *dual, const struct gkyl_array *b_contra,
+  const int *idx, double *out_ref
+)
 {
   int cdim = s->cdim, pdim = s->pdim;
   int nc = s->cbasis.num_basis, np = s->pbasis.num_basis;
@@ -407,6 +450,7 @@ reference_harm_vol(struct test_setup *s, const int *idx, double *out_ref)
   const double *gln = gkyl_array_cfetch(s->grad_ln_n, cidx), *gxi = gkyl_array_cfetch(s->grad_xi, cidx);
   const double *xi = gkyl_array_cfetch(s->xi, cidx), *th = gkyl_array_cfetch(s->theta, cidx);
   const double *dtb = gkyl_array_cfetch(s->dtb, cidx), *em = gkyl_array_cfetch(s->em, cidx);
+  const double *dual_c = gkyl_array_cfetch(dual, cidx), *bc = gkyl_array_cfetch(b_contra, cidx);
   const double *f = gkyl_array_cfetch(s->f, pidx);
   double xc[4];
   gkyl_rect_grid_cell_center(&s->pgrid, idx, xc);
@@ -447,14 +491,21 @@ reference_harm_vol(struct test_setup *s, const int *idx, double *out_ref)
     }
     pkpm_harm_flux_known(&hc, v, Uq, flux);
     pkpm_harm_source(&hc, v, Uq, src);
-    // configuration-space flux couplings in direction d (written out): xi M0_d, xi N_d,
-    // xi G (e_d - b b_d), xi (4 theta G - 2 theta^2 F) (e_d - b b_d)
+    // configuration-space flux couplings in direction d of the grid (written out), with e^d its
+    // dual vector and b^d the component of b along it: xi e^d . M0, xi e^d . N,
+    // xi G (e^d - b b^d), xi (4 theta G - 2 theta^2 F) (e^d - b b^d)
     double xiq = s->cbasis.eval_expand(z, xi), thq = s->cbasis.eval_expand(z, th), T[3][8];
     for (int d = 0; d < cdim; ++d) {
-      T[d][0] = xiq * Uq[2 + d];
-      T[d][1] = xiq * Uq[5 + d];
+      double bcq = s->cbasis.eval_expand(z, &bc[d * nc]), eq[3];
+      T[d][0] = 0.0;
+      T[d][1] = 0.0;
       for (int a = 0; a < 3; ++a) {
-        double pn = (a == d ? 1.0 : 0.0) - bq[a] * bq[d];
+        eq[a] = s->cbasis.eval_expand(z, &dual_c[(3 * d + a) * nc]);
+        T[d][0] += xiq * eq[a] * Uq[2 + a];
+        T[d][1] += xiq * eq[a] * Uq[5 + a];
+      }
+      for (int a = 0; a < 3; ++a) {
+        double pn = eq[a] - bq[a] * bcq;
         T[d][2 + a] = xiq * Uq[1] * pn;
         T[d][5 + a] = xiq * (4.0 * thq * Uq[1] - 2.0 * thq * thq * Uq[0]) * pn;
       }
@@ -571,15 +622,25 @@ test_vol(int cdim)
 }
 
 // The modal first-harmonic volume integrals against the exact quadrature of the pointwise
-// coefficients, every block of every phase cell.
+// coefficients, every block of every phase cell. The dual vectors vary in the cell and differ in
+// every component, so that each configuration-flux coupling is seen with its own coefficient.
 static void
 test_harm_vol(int cdim)
 {
   struct test_setup s;
   setup(&s, cdim);
-  int np = s.pbasis.num_basis;
+  int nc = s.cbasis.num_basis, np = s.pbasis.num_basis;
+  struct gkyl_array *dual = mkarr(cdim * 3 * nc, s.clocal_ext.volume);
+  struct gkyl_array *b_contra = mkarr(cdim * nc, s.clocal_ext.volume);
+  gkyl_proj_on_basis *proj =
+    gkyl_proj_on_basis_new(&s.cgrid, &s.cbasis, 8, 3 * cdim, eval_dual, &cdim);
+  gkyl_proj_on_basis_advance(proj, 0.0, &s.clocal_ext, dual);
+  gkyl_proj_on_basis_release(proj);
+  proj = gkyl_proj_on_basis_new(&s.cgrid, &s.cbasis, 8, cdim, eval_b_contra, &cdim);
+  gkyl_proj_on_basis_advance(proj, 0.0, &s.clocal_ext, b_contra);
+  gkyl_proj_on_basis_release(proj);
   struct gkyl_dg_pkpm_harm_vol_inp hinp = {
-    .phase_grid = &s.pgrid, .conf_basis = &s.cbasis, .phase_basis = &s.pbasis, .vel_range = &s.vlocal, .vel_map = s.vel_map, .qbym = qbym_test, .pos_map = s.pos_map, .use_gpu = false};
+    .phase_grid = &s.pgrid, .conf_basis = &s.cbasis, .phase_basis = &s.pbasis, .vel_range = &s.vlocal, .vel_map = s.vel_map, .qbym = qbym_test, .use_gpu = false};
   struct gkyl_dg_pkpm_harm_vol *harm = gkyl_dg_pkpm_harm_vol_inew(&hinp);
   struct gkyl_array *rhs = mkarr(8 * np, s.plocal_ext.volume), *cflrate = mkarr(1, s.plocal_ext.volume);
   gkyl_array_clear(rhs, 0.0);
@@ -587,8 +648,8 @@ test_harm_vol(int cdim)
   {
     struct gkyl_array *hcoef = mkarr(gkyl_dg_pkpm_harm_vol_num_coef(harm), s.clocal_ext.volume);
     struct gkyl_array *hwn = mkarr(gkyl_dg_pkpm_harm_vol_num_wnode(harm), s.clocal_ext.volume);
-    gkyl_dg_pkpm_harm_vol_coef(harm, &s.clocal, s.bvar, s.grad_b, s.u, s.grad_u, s.xi,
-      s.grad_xi, s.grad_ln_n, s.theta, s.dtb, s.em, hcoef, hwn);
+    gkyl_dg_pkpm_harm_vol_coef(harm, &s.clocal, dual, s.bvar, b_contra, s.grad_b, s.u, s.grad_u,
+      s.xi, s.grad_xi, s.grad_ln_n, s.theta, s.dtb, s.em, hcoef, hwn);
     gkyl_dg_pkpm_harm_vol_advance(harm, &s.clocal, &s.plocal, hcoef, s.f, cflrate, rhs);
     // the column source bound against the Gershgorin row sums of the stored source entries plus
     // |Omega| from the gyration entries, sampled over the cell (corners included) and over
@@ -663,7 +724,7 @@ test_harm_vol(int cdim)
     for (int k = 0; k < 8 * np; ++k) {
       out_ref[k] = 0.0;
     }
-    reference_harm_vol(&s, iter.idx, out_ref);
+    reference_harm_vol(&s, dual, b_contra, iter.idx, out_ref);
     for (int c = 0; c < 8; ++c) {
       for (int k = 0; k < np; ++k) {
         max_err[c] = fmax(max_err[c], fabs(out[c * np + k] - out_ref[c * np + k]));
@@ -684,6 +745,8 @@ test_harm_vol(int cdim)
   TEST_CHECK(min_cfl > 0.0);
   gkyl_array_release(rhs);
   gkyl_array_release(cflrate);
+  gkyl_array_release(dual);
+  gkyl_array_release(b_contra);
   gkyl_dg_pkpm_harm_vol_release(harm);
   teardown(&s);
 }
@@ -764,12 +827,16 @@ test_closure(int cdim)
   gkyl_array_clear(rhs, 0.0);
   gkyl_hyper_dg_advance(slvr, &s.plocal, s.f, cflrate, rhs);
   struct gkyl_dg_pkpm_harm_vol_inp hinp = {
-    .phase_grid = &s.pgrid, .conf_basis = &s.cbasis, .phase_basis = &s.pbasis, .vel_range = &s.vlocal, .vel_map = s.vel_map, .qbym = qbym_test, .pos_map = s.pos_map, .use_gpu = false};
+    .phase_grid = &s.pgrid, .conf_basis = &s.cbasis, .phase_basis = &s.pbasis, .vel_range = &s.vlocal, .vel_map = s.vel_map, .qbym = qbym_test, .use_gpu = false};
   struct gkyl_dg_pkpm_harm_vol *harm = gkyl_dg_pkpm_harm_vol_inew(&hinp);
   struct gkyl_array *hcoef = mkarr(gkyl_dg_pkpm_harm_vol_num_coef(harm), s.clocal_ext.volume);
   struct gkyl_array *hwn = mkarr(gkyl_dg_pkpm_harm_vol_num_wnode(harm), s.clocal_ext.volume);
-  gkyl_dg_pkpm_harm_vol_coef(harm, &s.clocal, s.bvar, s.grad_b, s.u, s.grad_u, s.xi, s.grad_xi, s.grad_ln_n,
-    s.theta, s.dtb, s.em, hcoef, hwn);
+  struct gkyl_array *dual = dual_identity(cdim, s.cbasis.num_basis, s.clocal_ext.volume);
+  struct gkyl_array *b_contra = contra_identity(cdim, s.cbasis.num_basis, s.bvar);
+  gkyl_dg_pkpm_harm_vol_coef(harm, &s.clocal, dual, s.bvar, b_contra, s.grad_b, s.u, s.grad_u, s.xi,
+    s.grad_xi, s.grad_ln_n, s.theta, s.dtb, s.em, hcoef, hwn);
+  gkyl_array_release(dual);
+  gkyl_array_release(b_contra);
   gkyl_dg_pkpm_harm_vol_advance(harm, &s.clocal, &s.plocal, hcoef, s.f, cflrate, rhs);
   gkyl_dg_pkpm_harm_vol_release(harm);
 

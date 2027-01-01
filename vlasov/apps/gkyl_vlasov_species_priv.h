@@ -1030,6 +1030,9 @@ struct vm_pkpm_kinetic {
   // of the grid, e^d . u and e^d . b (cdim expansions each), which the streaming takes.
   struct gkyl_array *u_contra;
   struct gkyl_array *b_contra;
+  // Dual vectors of the grid, [e^d_x, e^d_y, e^d_z] per direction d (3 cdim expansions), which
+  // the configuration-flux couplings of the stored first-harmonic operator take with e^d . b.
+  struct gkyl_array *dual;
   struct gkyl_dg_calc_pkpm_vars *calc_pkpm_vars; // Updater for the closures and the constraints
   struct gkyl_array *grad_xi; // gradient of [xi, ...] (grad_u layout; blocks (d, 0) hold d_d xi)
   struct gkyl_array *grad_ln_n; // grad(ln n), cdim expansions

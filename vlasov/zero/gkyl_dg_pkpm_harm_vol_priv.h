@@ -13,7 +13,6 @@
 #include <gkyl_range.h>
 #include <gkyl_rect_grid.h>
 #include <gkyl_util.h>
-#include <gkyl_vlasov_position_map.h>
 
 // Tensor Legendre modes of degree <= 2 per configuration direction (3^cdim, k0 + 3 k1 + 9 k2).
 #define PKPM_HM_N2 27
@@ -28,7 +27,7 @@
 // Gauss-Legendre nodes per direction of the stored operator (the w-face nodes).
 #define PKPM_HM_NQ 5
 // Largest number of distinct coefficients of the stored operator (pkpm_harm_node_tables_*).
-#define PKPM_HM_NU_MAX 138
+#define PKPM_HM_NU_MAX 155
 // Shared memory of a block of the device coef kernel (the default limit: no opt-in).
 #define PKPM_HM_STAGE_BYTES 49152
 
@@ -36,13 +35,14 @@
 // one node from the p=1 fields (with the raw w-flux values there), the tables of their projection,
 // the matrices of the stored operator, and the volume terms of a phase cell from them.
 typedef void (*pkpm_harm_node_t)(
-  double qbym, const double *bvar, const double *grad_b, const double *u, const double *grad_u,
-  const double *xi, const double *grad_xi, const double *grad_ln_n, const double *theta,
-  const double *dtb, const double *em, int node, double *GKYL_RESTRICT c, double *GKYL_RESTRICT wn
+  double qbym, const double *dual, const double *bvar, const double *b_contra, const double *grad_b,
+  const double *u, const double *grad_u, const double *xi, const double *grad_xi,
+  const double *grad_ln_n, const double *theta, const double *dtb, const double *em, int node,
+  double *GKYL_RESTRICT c, double *GKYL_RESTRICT wn
 );
 typedef int (*pkpm_harm_node_tables_t)(int *uidx, double *wq);
 typedef void (*pkpm_harm_mat_t)(
-  int e, const double *dxv, const double *jacob_pos, const double *ho, double *GKYL_RESTRICT mat
+  int e, const double *dxv, const double *ho, double *GKYL_RESTRICT mat
 );
 typedef void (*pkpm_harm_vol_t)(
   const double *w, const double *dxv, const double *vmap, const double *mat, const double *f,
@@ -72,10 +72,6 @@ struct gkyl_dg_pkpm_harm_vol {
   pkpm_harm_node_t node_kern; // distinct coefficients of a configuration cell at a node
   pkpm_harm_mat_t mat_kern; // matrix of an entry of the stored operator of a configuration cell
   pkpm_harm_vol_t vol_kern; // volume terms of a phase cell
-  const struct gkyl_vlasov_position_map
-    *pos_map; // Position map (acquired; host pointer, 0 on the device copy).
-  const struct gkyl_array
-    *jacob_pos; // Per-direction Jacobians (borrowed from pos_map; device pointer on device).
   struct pkpm_vel_map vel_map; // Velocity map of the normalized velocity.
   bool use_gpu; // Whether the updater runs on the GPU.
   uint32_t flags;

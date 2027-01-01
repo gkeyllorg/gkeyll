@@ -1,11 +1,14 @@
 #include <gkyl_pkpm_kinetic_kernels.h> 
 
-GKYL_CU_DH void pkpm_harm_node_2x_ser_p1(double qbym, const double *bvar, const double *grad_b, const double *u,
-  const double *grad_u, const double *xi, const double *grad_xi, const double *grad_ln_n, const double *theta,
-  const double *dtb, const double *em, int node, double* GKYL_RESTRICT c, double* GKYL_RESTRICT wn) 
+GKYL_CU_DH void pkpm_harm_node_2x_ser_p1(double qbym, const double *dual, const double *bvar, const double *b_contra,
+  const double *grad_b, const double *u, const double *grad_u, const double *xi, const double *grad_xi,
+  const double *grad_ln_n, const double *theta, const double *dtb, const double *em, int node,
+  double* GKYL_RESTRICT c, double* GKYL_RESTRICT wn) 
 { 
   // qbym:      Charge to mass ratio (the gyration entries qbym B). 
+  // dual:      Dual vectors of the grid, [e^d_x, e^d_y, e^d_z] per direction d. 
   // bvar:      Magnetic field unit vector [bx, by, bz]. 
+  // b_contra:  Components of b along the dual vectors, cdim expansions. 
   // grad_b:    Weak gradient of b, [d_i bx, d_i by, d_i bz] per direction i. 
   // u:         Flow velocity [ux, uy, uz]. 
   // grad_u:    Gradient of u of the sources (in-cell, plus the blended face lift), [d_i ux, d_i uy, d_i uz] per direction i. 
@@ -16,7 +19,7 @@ GKYL_CU_DH void pkpm_harm_node_2x_ser_p1(double qbym, const double *bvar, const 
   // dtb:       d_t B/|B|. 
   // em:        Electromagnetic field (B for the gyration). 
   // node:      Gauss-Legendre node of the cell (5 per direction), i0 + 5 i1 (direction 0 fastest). 
-  // c:         Output values at the node of the 134 distinct coefficients of the 173 entries of the 
+  // c:         Output values at the node of the 142 distinct coefficients of the 181 entries of the 
   //            stored operator (gkyl_pkpm_harm_ops.h; pkpm_harm_node_tables_2x_ser_p1 gives the distinct coefficient of each 
   //            entry), of degree <= 7 per direction: 5-point Gauss-Legendre quadrature projects them exactly. 
   // wn:        Output raw w-flux values at the 25 w-face nodes [node][PKPM_HS_W_END] (row-major nodes, 
@@ -63,6 +66,14 @@ GKYL_CU_DH void pkpm_harm_node_2x_ser_p1(double qbym, const double *bvar, const 
   const double gx1 = hb_b0*grad_xi[12]+hb_b1*grad_xi[13]+hb_b2*grad_xi[14]+hb_b3*grad_xi[15]; 
   const double gl0 = hb_b0*grad_ln_n[0]+hb_b1*grad_ln_n[1]+hb_b2*grad_ln_n[2]+hb_b3*grad_ln_n[3]; 
   const double gl1 = hb_b0*grad_ln_n[4]+hb_b1*grad_ln_n[5]+hb_b2*grad_ln_n[6]+hb_b3*grad_ln_n[7]; 
+  const double ed0_0 = hb_b0*dual[0]+hb_b1*dual[1]+hb_b2*dual[2]+hb_b3*dual[3]; 
+  const double ed0_1 = hb_b0*dual[4]+hb_b1*dual[5]+hb_b2*dual[6]+hb_b3*dual[7]; 
+  const double ed0_2 = hb_b0*dual[8]+hb_b1*dual[9]+hb_b2*dual[10]+hb_b3*dual[11]; 
+  const double ed1_0 = hb_b0*dual[12]+hb_b1*dual[13]+hb_b2*dual[14]+hb_b3*dual[15]; 
+  const double ed1_1 = hb_b0*dual[16]+hb_b1*dual[17]+hb_b2*dual[18]+hb_b3*dual[19]; 
+  const double ed1_2 = hb_b0*dual[20]+hb_b1*dual[21]+hb_b2*dual[22]+hb_b3*dual[23]; 
+  const double bc0 = hb_b0*b_contra[0]+hb_b1*b_contra[1]+hb_b2*b_contra[2]+hb_b3*b_contra[3]; 
+  const double bc1 = hb_b0*b_contra[4]+hb_b1*b_contra[5]+hb_b2*b_contra[6]+hb_b3*b_contra[7]; 
   // the pointwise definitions and the distinct coefficients 
   const double pdtb_bdot = b2*d2+b1*d1+b0*d0; 
   const double pdtb_0 = d0-1.0*b0*pdtb_bdot; 
@@ -290,22 +301,30 @@ GKYL_CU_DH void pkpm_harm_node_2x_ser_p1(double qbym, const double *bvar, const 
   const double hb_c115 = qB0; 
   const double hb_c116 = qB1; 
   const double hb_c117 = qB2; 
-  const double hb_c118 = xi; 
-  const double hb_c119 = xi-1.0*pow(b0,2)*xi; 
-  const double hb_c120 = -(1.0*b0*b1*xi); 
-  const double hb_c121 = -(1.0*b0*b2*xi); 
-  const double hb_c122 = 4.0*th*xi-4.0*pow(b0,2)*th*xi; 
-  const double hb_c123 = -(4.0*b0*b1*th*xi); 
-  const double hb_c124 = -(4.0*b0*b2*th*xi); 
-  const double hb_c125 = 2.0*pow(b0,2)*pow(th,2)*xi-2.0*pow(th,2)*xi; 
-  const double hb_c126 = 2.0*b0*b1*pow(th,2)*xi; 
-  const double hb_c127 = 2.0*b0*b2*pow(th,2)*xi; 
-  const double hb_c128 = xi-1.0*pow(b1,2)*xi; 
-  const double hb_c129 = -(1.0*b1*b2*xi); 
-  const double hb_c130 = 4.0*th*xi-4.0*pow(b1,2)*th*xi; 
-  const double hb_c131 = -(4.0*b1*b2*th*xi); 
-  const double hb_c132 = 2.0*pow(b1,2)*pow(th,2)*xi-2.0*pow(th,2)*xi; 
-  const double hb_c133 = 2.0*b1*b2*pow(th,2)*xi; 
+  const double hb_c118 = ed0_0*xi; 
+  const double hb_c119 = ed0_1*xi; 
+  const double hb_c120 = ed0_2*xi; 
+  const double hb_c121 = ed0_0*xi-1.0*b0*bc0*xi; 
+  const double hb_c122 = ed0_1*xi-1.0*b1*bc0*xi; 
+  const double hb_c123 = ed0_2*xi-1.0*b2*bc0*xi; 
+  const double hb_c124 = 4.0*ed0_0*th*xi-4.0*b0*bc0*th*xi; 
+  const double hb_c125 = 4.0*ed0_1*th*xi-4.0*b1*bc0*th*xi; 
+  const double hb_c126 = 4.0*ed0_2*th*xi-4.0*b2*bc0*th*xi; 
+  const double hb_c127 = 2.0*b0*bc0*pow(th,2)*xi-2.0*ed0_0*pow(th,2)*xi; 
+  const double hb_c128 = 2.0*b1*bc0*pow(th,2)*xi-2.0*ed0_1*pow(th,2)*xi; 
+  const double hb_c129 = 2.0*b2*bc0*pow(th,2)*xi-2.0*ed0_2*pow(th,2)*xi; 
+  const double hb_c130 = ed1_0*xi; 
+  const double hb_c131 = ed1_1*xi; 
+  const double hb_c132 = ed1_2*xi; 
+  const double hb_c133 = ed1_0*xi-1.0*b0*bc1*xi; 
+  const double hb_c134 = ed1_1*xi-1.0*b1*bc1*xi; 
+  const double hb_c135 = ed1_2*xi-1.0*b2*bc1*xi; 
+  const double hb_c136 = 4.0*ed1_0*th*xi-4.0*b0*bc1*th*xi; 
+  const double hb_c137 = 4.0*ed1_1*th*xi-4.0*b1*bc1*th*xi; 
+  const double hb_c138 = 4.0*ed1_2*th*xi-4.0*b2*bc1*th*xi; 
+  const double hb_c139 = 2.0*b0*bc1*pow(th,2)*xi-2.0*ed1_0*pow(th,2)*xi; 
+  const double hb_c140 = 2.0*b1*bc1*pow(th,2)*xi-2.0*ed1_1*pow(th,2)*xi; 
+  const double hb_c141 = 2.0*b2*bc1*pow(th,2)*xi-2.0*ed1_2*pow(th,2)*xi; 
   // the raw w-flux values 
   wn[hb_n*62 + 0] = hb_c0; 
   wn[hb_n*62 + 1] = hb_c1; 
@@ -504,19 +523,27 @@ GKYL_CU_DH void pkpm_harm_node_2x_ser_p1(double qbym, const double *bvar, const 
   c[131] = hb_c131; 
   c[132] = hb_c132; 
   c[133] = hb_c133; 
+  c[134] = hb_c134; 
+  c[135] = hb_c135; 
+  c[136] = hb_c136; 
+  c[137] = hb_c137; 
+  c[138] = hb_c138; 
+  c[139] = hb_c139; 
+  c[140] = hb_c140; 
+  c[141] = hb_c141; 
   } 
 } 
 
 int pkpm_harm_node_tables_2x_ser_p1(int *uidx, double *wq) 
 { 
-  // uidx: Output distinct coefficient (the index into the c of pkpm_harm_node_2x_ser_p1) of each of the 173 
+  // uidx: Output distinct coefficient (the index into the c of pkpm_harm_node_2x_ser_p1) of each of the 181 
   //       entries of the stored operator. 
   // wq:   Output projection weights w_i Q_m(x_i) [m][i] of the 5 nodes per direction on the orthonormal 
   //       Legendre polynomials Q_m of degree m <= 2. 
   // Returns the number of distinct coefficients. 
-  static const int hb_uidx[173] = {0, 1, 0, 1, 2, 3, 4, 5, 6, 7, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 8, 8, 8, 9, 10, 11, 11, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 28, 29, 30, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 44, 44, 45, 46, 47, 47, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 64, 65, 66, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 80, 80, 81, 82, 83, 83, 83, 84, 85, 86, 87, 88, 89, 90, 91, 92, 93, 94, 95, 95, 96, 97, 98, 99, 99, 100, 101, 101, 102, 103, 104, 105, 106, 107, 108, 109, 110, 111, 112, 113, 114, 115, 116, 117, 118, 118, 119, 120, 121, 122, 123, 124, 125, 126, 127, 118, 118, 120, 128, 129, 123, 130, 131, 126, 132, 133}; 
+  static const int hb_uidx[181] = {0, 1, 0, 1, 2, 3, 4, 5, 6, 7, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 8, 8, 8, 9, 10, 11, 11, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 28, 29, 30, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 44, 44, 45, 46, 47, 47, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 64, 65, 66, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 80, 80, 81, 82, 83, 83, 83, 84, 85, 86, 87, 88, 89, 90, 91, 92, 93, 94, 95, 95, 96, 97, 98, 99, 99, 100, 101, 101, 102, 103, 104, 105, 106, 107, 108, 109, 110, 111, 112, 113, 114, 115, 116, 117, 118, 119, 120, 118, 119, 120, 121, 122, 123, 124, 125, 126, 127, 128, 129, 130, 131, 132, 130, 131, 132, 133, 134, 135, 136, 137, 138, 139, 140, 141}; 
   static const double hb_wq[15] = {0.16753260706863699, 0.33844157858040363, 0.4022651910750137, 0.33844157858040363, 0.16753260706863699, -0.26295072534780084, -0.31564963775813704, 0.0, 0.31564963775813704, 0.26295072534780084, 0.27412134137104505, -0.04924826331462717, -0.44974615611283614, -0.04924826331462717, 0.27412134137104505}; 
-  for (int hb_e = 0; hb_e < 173; ++hb_e) uidx[hb_e] = hb_uidx[hb_e]; 
+  for (int hb_e = 0; hb_e < 181; ++hb_e) uidx[hb_e] = hb_uidx[hb_e]; 
   for (int hb_k = 0; hb_k < 15; ++hb_k) wq[hb_k] = hb_wq[hb_k]; 
-  return 134; 
+  return 142; 
 } 

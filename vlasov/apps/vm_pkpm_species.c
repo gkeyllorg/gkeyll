@@ -586,6 +586,7 @@ vm_pkpm_species_init(struct gkyl_vm *pkpm, struct gkyl_vlasov_app *app, struct v
   s->kinetic->pkpm.u = mkarr(app->use_gpu, 3 * nc, app->local_ext.volume);
   s->kinetic->pkpm.u_contra = mkarr(app->use_gpu, cdim * nc, app->local_ext.volume);
   s->kinetic->pkpm.b_contra = mkarr(app->use_gpu, cdim * nc, app->local_ext.volume);
+  s->kinetic->pkpm.dual = mkarr(app->use_gpu, cdim * 3 * nc, app->local_ext.volume);
   s->kinetic->pkpm.grad_u = mkarr(app->use_gpu, cdim * 3 * nc, app->local_ext.volume);
   gkyl_array_clear(s->kinetic->pkpm.grad_u, 0.0);
   s->kinetic->pkpm.theta = mkarr(app->use_gpu, nc, app->local_ext.volume);
@@ -650,6 +651,9 @@ vm_pkpm_species_init(struct gkyl_vm *pkpm, struct gkyl_vlasov_app *app, struct v
   };
   s->fluid->pkpm.calc_pkpm_vars = gkyl_dg_calc_pkpm_vars_inew(&calc_pkpm_vars_inp);
   s->kinetic->pkpm.calc_pkpm_vars = gkyl_dg_calc_pkpm_vars_inew(&calc_pkpm_vars_inp);
+  gkyl_dg_calc_pkpm_vars_dual(
+    s->kinetic->pkpm.calc_pkpm_vars, &app->local_ext, s->kinetic->pkpm.dual
+  );
 
   // Positivity limiter of the fluid state [rho, M, E], that of an Euler fluid whose thermal energy
   // 3 rho xi^2 / 2 has the adiabatic index 5/3.
@@ -752,7 +756,6 @@ vm_pkpm_species_init(struct gkyl_vm *pkpm, struct gkyl_vlasov_app *app, struct v
     .conf_basis = &app->basis,
     .phase_basis = &s->kinetic->basis,
     .qbym = s->charge / s->mass,
-    .pos_map = app->pos_map,
     .vel_range = &s->kinetic->local_vel,
     .vel_map = s->kinetic->vel_map,
     .use_gpu = app->use_gpu,
@@ -1575,15 +1578,18 @@ vm_pkpm_species_kinetic_streaming(
 }
 
 // The known first-harmonic w fluxes and sources of the eight blocks (modal, exact), added to rhs.
+// The configuration-flux couplings take the components of the field direction along the dual
+// vectors of the grid that the streaming has formed (vm_pkpm_species_kinetic_streaming).
 static void
 vm_pkpm_species_kinetic_harm_vol(
   gkyl_vlasov_app *app, struct vm_species *kin, const struct gkyl_array *fin, struct gkyl_array *rhs
 )
 {
   gkyl_dg_pkpm_harm_vol_coef(
-    kin->pkpm.harm_vol, &app->local, app->field->bvar, app->field->grad_b, kin->pkpm.u,
-    kin->pkpm.grad_u, kin->pkpm.xi, kin->pkpm.grad_xi, kin->pkpm.grad_ln_n, kin->pkpm.theta,
-    app->field->dtB_over_magB, app->field->tot_em, kin->pkpm.harm_coef, kin->pkpm.harm_wnode
+    kin->pkpm.harm_vol, &app->local, kin->pkpm.dual, app->field->bvar, kin->pkpm.b_contra,
+    app->field->grad_b, kin->pkpm.u, kin->pkpm.grad_u, kin->pkpm.xi, kin->pkpm.grad_xi,
+    kin->pkpm.grad_ln_n, kin->pkpm.theta, app->field->dtB_over_magB, app->field->tot_em,
+    kin->pkpm.harm_coef, kin->pkpm.harm_wnode
   );
   gkyl_dg_pkpm_harm_vol_advance(
     kin->pkpm.harm_vol, &app->local, &kin->local, kin->pkpm.harm_coef, fin, kin->cflrate, rhs
@@ -2650,6 +2656,7 @@ vm_pkpm_species_release(const gkyl_vlasov_app *app, struct vlasov_species *s)
   gkyl_array_release(s->kinetic->pkpm.u);
   gkyl_array_release(s->kinetic->pkpm.u_contra);
   gkyl_array_release(s->kinetic->pkpm.b_contra);
+  gkyl_array_release(s->kinetic->pkpm.dual);
   gkyl_array_release(s->kinetic->pkpm.grad_u);
   gkyl_array_release(s->kinetic->pkpm.theta);
   gkyl_array_release(s->kinetic->pkpm.alpha_0);

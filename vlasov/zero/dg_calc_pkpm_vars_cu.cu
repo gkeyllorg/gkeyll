@@ -418,6 +418,35 @@ gkyl_dg_calc_pkpm_vars_contra_cu(
 }
 
 __global__ void
+gkyl_dg_calc_pkpm_vars_dual_cu_kernel(
+  struct gkyl_dg_calc_pkpm_vars *up, struct gkyl_range conf_range, struct gkyl_array *dual
+)
+{
+  int idx[GKYL_MAX_DIM];
+  for (unsigned long linc1 = threadIdx.x + blockIdx.x * blockDim.x; linc1 < conf_range.volume;
+       linc1 += gridDim.x * blockDim.x) {
+    gkyl_sub_range_inv_idx(&conf_range, linc1, idx);
+    long loc = gkyl_range_idx(&conf_range, idx);
+    dg_calc_pkpm_vars_dual_cell(
+      up, (const struct gkyl_dg_map_vol *)gkyl_array_cfetch(up->vol_map, up->map_stride * loc),
+      (double *)gkyl_array_fetch(dual, loc)
+    );
+  }
+}
+
+// Host-side wrapper for the dual vectors of the grid
+void
+gkyl_dg_calc_pkpm_vars_dual_cu(
+  struct gkyl_dg_calc_pkpm_vars *up, const struct gkyl_range *conf_range, struct gkyl_array *dual
+)
+{
+  assert(up->vol_map);
+  gkyl_dg_calc_pkpm_vars_dual_cu_kernel<<<conf_range->nblocks, conf_range->nthreads>>>(
+    up->on_dev, *conf_range, dual->on_dev
+  );
+}
+
+__global__ void
 gkyl_dg_calc_pkpm_vars_int_cu_kernel(
   struct gkyl_dg_calc_pkpm_vars *up, struct gkyl_range conf_range, const struct gkyl_array *fluid,
   const struct gkyl_array *vlasov_pkpm_moms, const struct gkyl_array *u,

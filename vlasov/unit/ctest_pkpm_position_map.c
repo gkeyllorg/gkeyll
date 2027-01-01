@@ -467,25 +467,29 @@ advance(struct sim *s)
   };
   struct gkyl_dg_eqn *kin_eqn = gkyl_dg_pkpm_kinetic_conf_inew(&kin_eqn_inp);
   gkyl_array_release(u_contra);
-  gkyl_array_release(b_contra);
   int up_dirs[GKYL_MAX_DIM] = {0, 1, 2}, zero_flux[2 * GKYL_MAX_DIM] = {0};
   gkyl_hyper_dg *kin_slvr = gkyl_hyper_dg_new(&s->pgrid, &s->pbasis, kin_eqn, cdim, up_dirs, zero_flux, 1, false);
   gkyl_hyper_dg_advance(kin_slvr, &s->plocal, s->f, s->kin_cfl, s->kin_rhs);
   gkyl_hyper_dg_release(kin_slvr);
   gkyl_dg_eqn_release(kin_eqn);
-  // the first-harmonic terms of the pass (their configuration-flux couplings carry 1/J_d)
+  // the first-harmonic terms of the pass (their configuration-flux couplings take the dual
+  // vectors of the grid, e_d / J_d on the position map, and the components of b along them)
   struct gkyl_dg_pkpm_harm_vol *harm = gkyl_dg_pkpm_harm_vol_inew(&(struct gkyl_dg_pkpm_harm_vol_inp){
     .phase_grid = &s->pgrid, .conf_basis = &s->cbasis, .phase_basis = &s->pbasis, .vel_range = &s->vlocal, .vel_map = s->vel_map, .qbym = 1.0,
-    .pos_map = s->pos_map, .use_gpu = false});
+    .use_gpu = false});
   {
     struct gkyl_array *hcoef = mkarr(gkyl_dg_pkpm_harm_vol_num_coef(harm), s->clocal_ext.volume);
     struct gkyl_array *hwn = mkarr(gkyl_dg_pkpm_harm_vol_num_wnode(harm), s->clocal_ext.volume);
-    gkyl_dg_pkpm_harm_vol_coef(harm, &s->clocal, s->bvar, s->grad_b, s->u, s->grad_u, s->xi,
-      s->grad_xi, s->grad_ln_n, s->theta, s->dtb, s->em, hcoef, hwn);
+    struct gkyl_array *dual = mkarr(cdim * 3 * s->cbasis.num_basis, s->clocal_ext.volume);
+    gkyl_dg_calc_pkpm_vars_dual(s->vars, &s->clocal, dual);
+    gkyl_dg_pkpm_harm_vol_coef(harm, &s->clocal, dual, s->bvar, b_contra, s->grad_b, s->u, s->grad_u,
+      s->xi, s->grad_xi, s->grad_ln_n, s->theta, s->dtb, s->em, hcoef, hwn);
     gkyl_dg_pkpm_harm_vol_advance(harm, &s->clocal, &s->plocal, hcoef, s->f, s->kin_cfl, s->kin_rhs);
+    gkyl_array_release(dual);
     gkyl_array_release(hcoef);
     gkyl_array_release(hwn);
   }
+  gkyl_array_release(b_contra);
   gkyl_dg_pkpm_harm_vol_release(harm);
 
   // Fluid.

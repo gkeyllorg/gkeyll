@@ -19,9 +19,6 @@ gkyl_dg_pkpm_harm_vol_setup(
   up->cdim = cdim;
   up->qbym = inp->qbym;
   up->use_gpu = inp->use_gpu;
-  assert(inp->pos_map);
-  up->pos_map = 0;
-  up->jacob_pos = inp->pos_map->jacob_pos;
   up->nop = PKPM_HO_NOP(cdim);
   // the largest |value| over the cell of the degree <= 2 modes k = k0 + 3 k1 + 9 k2, products of
   // the orthonormal Legendre polynomials, whose largest values are at the cell edges:
@@ -94,7 +91,6 @@ gkyl_dg_pkpm_harm_vol_inew(const struct gkyl_dg_pkpm_harm_vol_inp *inp)
   up->buffer = gkyl_malloc(sizeof(double) * up->nu * pkpm_hm_stage_len(up));
   up->mat_kern = ser_pkpm_harm_mat_kernels[up->cdim - 1];
   up->vol_kern = ser_pkpm_harm_vol_kernels[up->cdim - 1];
-  up->pos_map = gkyl_vlasov_position_map_acquire(inp->pos_map);
   up->vel_map = pkpm_vel_map_host(inp->vel_range, inp->vel_map);
   up->flags = 0;
   GKYL_CLEAR_CU_ALLOC(up->flags);
@@ -121,18 +117,18 @@ gkyl_dg_pkpm_harm_vol_num_wnode(const struct gkyl_dg_pkpm_harm_vol *up)
 void
 gkyl_dg_pkpm_harm_vol_coef(
   const struct gkyl_dg_pkpm_harm_vol *up, const struct gkyl_range *conf_range,
-  const struct gkyl_array *bvar, const struct gkyl_array *grad_b, const struct gkyl_array *u,
-  const struct gkyl_array *grad_u, const struct gkyl_array *xi, const struct gkyl_array *grad_xi,
-  const struct gkyl_array *grad_ln_n, const struct gkyl_array *theta,
-  const struct gkyl_array *dtB_over_magB, const struct gkyl_array *em, struct gkyl_array *coef,
-  struct gkyl_array *wnode
+  const struct gkyl_array *dual, const struct gkyl_array *bvar, const struct gkyl_array *b_contra,
+  const struct gkyl_array *grad_b, const struct gkyl_array *u, const struct gkyl_array *grad_u,
+  const struct gkyl_array *xi, const struct gkyl_array *grad_xi, const struct gkyl_array *grad_ln_n,
+  const struct gkyl_array *theta, const struct gkyl_array *dtB_over_magB,
+  const struct gkyl_array *em, struct gkyl_array *coef, struct gkyl_array *wnode
 )
 {
 #ifdef GKYL_HAVE_CUDA
   if (gkyl_array_is_cu_dev(coef)) {
     gkyl_dg_pkpm_harm_vol_coef_cu(
-      up, conf_range, bvar, grad_b, u, grad_u, xi, grad_xi, grad_ln_n, theta, dtB_over_magB, em,
-      coef, wnode
+      up, conf_range, dual, bvar, b_contra, grad_b, u, grad_u, xi, grad_xi, grad_ln_n, theta,
+      dtB_over_magB, em, coef, wnode
     );
     return;
   }
@@ -145,7 +141,9 @@ gkyl_dg_pkpm_harm_vol_coef(
   gkyl_range_iter_init(&citer, conf_range);
   while (gkyl_range_iter_next(&citer)) {
     long cidx = gkyl_range_idx(conf_range, citer.idx);
+    const double *dual_c = gkyl_array_cfetch(dual, cidx);
     const double *bvar_c = gkyl_array_cfetch(bvar, cidx),
+                 *b_contra_c = gkyl_array_cfetch(b_contra, cidx),
                  *grad_b_c = gkyl_array_cfetch(grad_b, cidx);
     const double *u_c = gkyl_array_cfetch(u, cidx), *grad_u_c = gkyl_array_cfetch(grad_u, cidx);
     const double *xi_c = gkyl_array_cfetch(xi, cidx), *grad_xi_c = gkyl_array_cfetch(grad_xi, cidx);
@@ -156,8 +154,8 @@ gkyl_dg_pkpm_harm_vol_coef(
     double *ho = gkyl_array_fetch(coef, cidx), *wn = gkyl_array_fetch(wnode, cidx);
     for (int node = 0; node < num_nodes; ++node) {
       up->node_kern(
-        up->qbym, bvar_c, grad_b_c, u_c, grad_u_c, xi_c, grad_xi_c, grad_ln_n_c, theta_c, dtb_c,
-        em_c, node, c, wn
+        up->qbym, dual_c, bvar_c, b_contra_c, grad_b_c, u_c, grad_u_c, xi_c, grad_xi_c, grad_ln_n_c,
+        theta_c, dtb_c, em_c, node, c, wn
       );
       for (int k = 0; k < nu; ++k) {
         nodal[k * num_nodes + node] = c[k];
@@ -191,9 +189,8 @@ gkyl_dg_pkpm_harm_vol_advance(
     long cidx = gkyl_range_idx(conf_range, citer.idx);
     // the matrices of the stored operator of the configuration cell and the source rate of its column
     const double *ho = gkyl_array_cfetch(coef, cidx);
-    const double *jacob_pos = gkyl_array_cfetch(up->jacob_pos, cidx);
     for (int e = 0; e < up->nop; ++e) {
-      up->mat_kern(e, up->phase_grid.dx, jacob_pos, ho, mat);
+      up->mat_kern(e, up->phase_grid.dx, ho, mat);
     }
     double rate = ho[PKPM_HM_RATE(up)];
     gkyl_copy_int_arr(cdim, citer.idx, idx);
@@ -215,7 +212,6 @@ gkyl_dg_pkpm_harm_vol_advance(
 void
 gkyl_dg_pkpm_harm_vol_release(struct gkyl_dg_pkpm_harm_vol *up)
 {
-  gkyl_vlasov_position_map_release(up->pos_map);
   pkpm_vel_map_release(&up->vel_map);
   if (GKYL_IS_CU_ALLOC(up->flags)) {
     gkyl_cu_free(up->on_dev);
@@ -238,11 +234,11 @@ gkyl_dg_pkpm_harm_vol_cu_dev_inew(const struct gkyl_dg_pkpm_harm_vol_inp *inp)
 void
 gkyl_dg_pkpm_harm_vol_coef_cu(
   const struct gkyl_dg_pkpm_harm_vol *up, const struct gkyl_range *conf_range,
-  const struct gkyl_array *bvar, const struct gkyl_array *grad_b, const struct gkyl_array *u,
-  const struct gkyl_array *grad_u, const struct gkyl_array *xi, const struct gkyl_array *grad_xi,
-  const struct gkyl_array *grad_ln_n, const struct gkyl_array *theta,
-  const struct gkyl_array *dtB_over_magB, const struct gkyl_array *em, struct gkyl_array *coef,
-  struct gkyl_array *wnode
+  const struct gkyl_array *dual, const struct gkyl_array *bvar, const struct gkyl_array *b_contra,
+  const struct gkyl_array *grad_b, const struct gkyl_array *u, const struct gkyl_array *grad_u,
+  const struct gkyl_array *xi, const struct gkyl_array *grad_xi, const struct gkyl_array *grad_ln_n,
+  const struct gkyl_array *theta, const struct gkyl_array *dtB_over_magB,
+  const struct gkyl_array *em, struct gkyl_array *coef, struct gkyl_array *wnode
 )
 {
   assert(false);

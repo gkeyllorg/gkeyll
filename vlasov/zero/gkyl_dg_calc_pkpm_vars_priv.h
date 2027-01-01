@@ -140,6 +140,27 @@ dg_calc_pkpm_vars_contra_cell(
   }
 }
 
+// Dual vectors of the grid in one cell: the Cartesian components of e^a = J e^a rjac of the terms
+// of the map at the Gauss-Legendre nodes, for each direction a of the grid, as the expansions
+// through the node values.
+GKYL_CU_DH static inline void
+dg_calc_pkpm_vars_dual_cell(
+  const struct gkyl_dg_calc_pkpm_vars *up, const struct gkyl_dg_map_vol *map,
+  double *GKYL_RESTRICT dual
+)
+{
+  int num_nodes = up->num_nodes;
+  double node_dual[PKPM_MAX_CONF_BASIS];
+  for (int a = 0; a < up->cdim; ++a) {
+    for (int i = 0; i < 3; ++i) {
+      for (int n = 0; n < num_nodes; ++n) {
+        node_dual[n] = map[n].rjac * map[n].jac_dual[a][i];
+      }
+      up->conf_to_modal(node_dual, &dual[(3 * a + i) * num_nodes]);
+    }
+  }
+}
+
 // Set the geometry and the nodal kernels of the updater from its input (shared by the host and
 // device constructors; the device copy takes the device array of the terms of the map).
 static inline void

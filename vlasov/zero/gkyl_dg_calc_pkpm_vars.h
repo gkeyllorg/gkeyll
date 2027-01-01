@@ -18,7 +18,8 @@ struct gkyl_dg_calc_pkpm_vars_inp {
   const struct gkyl_vlasov_position_map
     *pos_map; // Configuration-space position map (REQUIRED; the gradients carry 1/J_d).
   // Records of the geometry of the configuration-space grid, with 2 nodes per direction in the
-  // volume (the terms of the map at the volume nodes), which gkyl_dg_calc_pkpm_vars_contra reads;
+  // volume (the terms of the map at the volume nodes), which gkyl_dg_calc_pkpm_vars_contra and
+  // gkyl_dg_calc_pkpm_vars_dual read;
   // 0 for an updater that does not call it.
   const struct gkyl_dg_metric_records *records;
   bool use_gpu; // bool to determine if on GPU.
@@ -141,6 +142,23 @@ int gkyl_dg_calc_pkpm_vars_closure(
 void gkyl_dg_calc_pkpm_vars_contra(
   struct gkyl_dg_calc_pkpm_vars *up, const struct gkyl_range *conf_range,
   const struct gkyl_array *vec, struct gkyl_array *vec_contra
+);
+
+/**
+ * Compute the dual vectors of the grid, e^a for each direction a of the grid: their Cartesian
+ * components at the 2^cdim Gauss-Legendre nodes of a cell (J e^a times the reciprocal of the
+ * projection of J of the records, struct gkyl_dg_map_vol), interpolated to p=1. A vector with
+ * Cartesian components v_i has the component sum_i e^a_i v_i along direction a. These are the
+ * vectors that the configuration-flux couplings of the stored first-harmonic operator take
+ * (gkyl_dg_pkpm_harm_vol_coef).
+ *
+ * @param up         Updater for computing pkpm variables
+ * @param conf_range Configuration space range
+ * @param dual       Output dual vectors ([e^a_x, e^a_y, e^a_z] per direction a: 3 cdim expansions
+ *                   per cell)
+ */
+void gkyl_dg_calc_pkpm_vars_dual(
+  struct gkyl_dg_calc_pkpm_vars *up, const struct gkyl_range *conf_range, struct gkyl_array *dual
 );
 
 /**
@@ -367,6 +385,9 @@ int gkyl_dg_calc_pkpm_vars_prim_cu(
 void gkyl_dg_calc_pkpm_vars_contra_cu(
   struct gkyl_dg_calc_pkpm_vars *up, const struct gkyl_range *conf_range,
   const struct gkyl_array *vec, struct gkyl_array *vec_contra
+);
+void gkyl_dg_calc_pkpm_vars_dual_cu(
+  struct gkyl_dg_calc_pkpm_vars *up, const struct gkyl_range *conf_range, struct gkyl_array *dual
 );
 void gkyl_dg_calc_pkpm_vars_int_cu(
   struct gkyl_dg_calc_pkpm_vars *up, const struct gkyl_range *conf_range,

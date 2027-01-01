@@ -3,14 +3,17 @@
 // configuration cell. Entry e = [o, i, kind, j] is the coefficient of w^j of the source (kind 0) or 
 // w flux (kind 1) of output block o from input block i, blocks [F, G, M0_perp (x, y, z), 
 // N_perp (x, y, z)]; then the gyration entries qbym B_e and the configuration-flux couplings of 
-// direction d (q = 0 F <- M0_d, 1 G <- N_d, 2 + a M0_a <- G, 5 + a N_a <- G, 8 + a N_a <- F). Each 
-// entry holds the 3^cdim tensor Legendre modes of degree <= 2 (k = k0 + 3 k1 + 9 k2). 
+// direction d of the grid, with e^d its dual vector and b^d = e^d.b (q = j F <- M0_j and 3 + j 
+// G <- N_j: xi e^d_j; 6 + a M0_a <- G: xi (e^d_a - b_a b^d); 9 + a N_a <- G and 12 + a N_a <- F: 
+// 4 theta and -2 theta^2 times it). Each entry holds the 3^cdim tensor Legendre modes of 
+// degree <= 2 (k = k0 + 3 k1 + 9 k2). 
 #include <gkyl_util.h> 
 #define PKPM_HO_NENT 148 
 #define PKPM_HO_GYR(e) (148 + (e)) 
-#define PKPM_HO_CF(d, q) (151 + 11 * (d) + (q)) 
-#define PKPM_HO_NOP(cdim) (151 + 11 * (cdim)) 
-#define PKPM_HO_NOP_MAX 184 
+#define PKPM_HO_NUM_CF 15 
+#define PKPM_HO_CF(d, q) (151 + 15 * (d) + (q)) 
+#define PKPM_HO_NOP(cdim) (151 + 15 * (cdim)) 
+#define PKPM_HO_NOP_MAX 196 
 GKYL_CU_TABLE __attribute__((unused)) static const int pkpm_ho_ent[148][4] = { 
   {0, 0, 1, 1}, 
   {0, 0, 1, 2}, 
