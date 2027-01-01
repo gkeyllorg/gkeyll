@@ -225,9 +225,37 @@ struct coll_source_state {
 };
 
 /**
- * Collect the densities and the exchange coefficients of the fluids of a cell. The coefficient of
- * a pair is K_sr = nu_base_sr rho_s rho_r. A Spitzer pair divides it by (vtsq_s + vtsq_r)^(3/2)
- * with vtsq = p/rho of the state.
+ * Compute the exchange coefficients of the fluids of a cell. The coefficient of a pair is
+ * K_sr = nu_base_sr rho_s rho_r. A Spitzer pair divides it by (vtsq_s + vtsq_r)^(3/2).
+ *
+ * @param mom_em Moment-EM coupling object.
+ * @param rho Mass density of each species.
+ * @param vtsq Temperature over mass of each species.
+ * @param K Exchange coefficient of each pair (output).
+ */
+GKYL_CU_DH static inline void
+coll_source_exchange_coeff(
+  const gkyl_moment_em_coupling *mom_em, const double *rho, const double *vtsq,
+  double K[][GKYL_MAX_SPECIES]
+)
+{
+  int nfluids = mom_em->nfluids;
+  for (int i = 0; i < nfluids; ++i) {
+    for (int j = 0; j < nfluids; ++j) {
+      // A species does not exchange momentum with itself.
+      double coeff = i == j ? 0.0 : mom_em->nu_base[i][j] * rho[i] * rho[j];
+      if (coeff > 0.0 && mom_em->nu_is_spitzer[i][j]) {
+        double vtsq_sum = vtsq[i] + vtsq[j];
+        coeff = vtsq_sum > 0.0 ? coeff / (vtsq_sum * sqrt(vtsq_sum)) : 0.0;
+      }
+      K[i][j] = coeff;
+    }
+  }
+}
+
+/**
+ * Collect the densities and the exchange coefficients of the fluids of a cell. A Spitzer pair
+ * takes the temperatures of the state (coll_source_exchange_coeff).
  *
  * @param mom_em Moment-EM coupling object.
  * @param has_field Does the app evolve a field?
@@ -251,17 +279,7 @@ coll_source_state_new(
     double eint = f[4] - 0.5 * (f[1] * f[1] + f[2] * f[2] + f[3] * f[3]) / f[0];
     vtsq[i] = eint / (mom_em->coll_cv[i] * f[0]);
   }
-  for (int i = 0; i < nfluids; ++i) {
-    for (int j = 0; j < nfluids; ++j) {
-      // A species does not exchange momentum with itself.
-      double K = i == j ? 0.0 : mom_em->nu_base[i][j] * st->rho[i] * st->rho[j];
-      if (K > 0.0 && mom_em->nu_is_spitzer[i][j]) {
-        double vtsq_sum = vtsq[i] + vtsq[j];
-        K = vtsq_sum > 0.0 ? K / (vtsq_sum * sqrt(vtsq_sum)) : 0.0;
-      }
-      st->K[i][j] = K;
-    }
-  }
+  coll_source_exchange_coeff(mom_em, st->rho, vtsq, st->K);
 }
 
 /**
@@ -427,14 +445,36 @@ coll_source_solve(
   double avg[GKYL_MAX_SPECIES][FLUID_EM_COUPLING_COLL_NUM_AVG];
   double share[GKYL_MAX_SPECIES][FLUID_EM_COUPLING_COLL_NUM_SHARE];
   const double no_force[3 * GKYL_MAX_SPECIES] = {0.0};
-  for (int d = 0; d < 3; ++d) {
-    E[d] = fl->E[d];
+  // The rate of a Spitzer pair changes with the temperatures during the step. A second solve
+  // with the rates of the time-centered temperatures of the first keeps the step second order.
+  bool has_spitzer = false;
+  for (int i = 0; i < nfluids; ++i) {
+    for (int j = 0; j < nfluids; ++j) {
+      has_spitzer = has_spitzer || (st.K[i][j] > 0.0 && mom_em->nu_is_spitzer[i][j]);
+    }
   }
-  fluid_em_coupling_coll_node_solve(
-    nfluids, st.mass, mom_em->coll_cv, st.qbym, fl->epsilon0, fl->is_static, dt, 0.0, fl->g2,
-    fl->phi, fl->phi2, st.rho, st.accel, st.fric, K, no_force, fl->ext_E, fl->B, fl->current, mom,
-    eint, E, avg, share
-  );
+  for (int pass = 0; pass < (has_spitzer ? 2 : 1); ++pass) {
+    if (pass > 0) {
+      double vtsq[GKYL_MAX_SPECIES];
+      for (int i = 0; i < nfluids; ++i) {
+        // avg holds (3/2) n T of the time-centered state.
+        vtsq[i] = avg[i][4] / (1.5 * st.rho[i]);
+        for (int d = 0; d < 3; ++d) {
+          mom[3 * i + d] = mom_in[3 * i + d];
+        }
+        eint[i] = eint_old[i];
+      }
+      coll_source_exchange_coeff(mom_em, st.rho, vtsq, st.K);
+    }
+    for (int d = 0; d < 3; ++d) {
+      E[d] = fl->E[d];
+    }
+    fluid_em_coupling_coll_node_solve(
+      nfluids, st.mass, mom_em->coll_cv, st.qbym, fl->epsilon0, fl->is_static, dt, 0.0, fl->g2,
+      fl->phi, fl->phi2, st.rho, st.accel, st.fric, K, no_force, fl->ext_E, fl->B, fl->current, mom,
+      eint, E, avg, share
+    );
+  }
 
   double energy[GKYL_MAX_SPECIES];
   bool is_positive = true;

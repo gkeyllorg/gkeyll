@@ -56,6 +56,9 @@
 #ifdef GKYL_HAVE_MPI
 #include <mpi.h>
 #include <gkyl_mpi_comm.h>
+#ifdef GKYL_HAVE_NCCL
+#include <gkyl_nccl_comm.h>
+#endif
 #endif
 
 // Moment scheme type -> enum map.
@@ -329,6 +332,40 @@ wv_eqn_get(lua_State *L)
   return wv_lw->eqn;
 }
 
+/**
+ * Report whether the simulation runs on a GPU. The -g flag of the gkeyll executable requests a
+ * GPU in a build with CUDA. With MPI this call also selects the device of the calling rank, so
+ * the objects an input file creates before the app live on the device of the app.
+ *
+ * @param L Lua state.
+ * @return True if the simulation runs on a GPU.
+ */
+static bool
+mom_lw_use_gpu(lua_State *L)
+{
+  bool use_gpu = false;
+#ifdef GKYL_HAVE_CUDA
+  with_lua_global(L, "GKYL_USE_GPU")
+  {
+    use_gpu = lua_toboolean(L, -1);
+  }
+#ifdef GKYL_HAVE_NCCL
+  if (use_gpu) {
+    with_lua_global(L, "GKYL_MPI_COMM")
+    {
+      if (lua_islightuserdata(L, -1)) {
+        struct {
+          MPI_Comm comm;
+        } *lw_mpi_comm_world = lua_touserdata(L, -1);
+        gkyl_nccl_comm_set_device(lw_mpi_comm_world->comm);
+      }
+    }
+  }
+#endif
+#endif
+  return use_gpu;
+}
+
 /* *************** */
 /* Euler Equations */
 /* *************** */
@@ -347,7 +384,7 @@ eqn_euler_lw_new(lua_State *L)
   euler_lw->eqn = gkyl_wv_euler_inew(&(struct gkyl_wv_euler_inp){
     .gas_gamma = gas_gamma,
     .rp_type = rp_type,
-    .use_gpu = false,
+    .use_gpu = mom_lw_use_gpu(L),
   });
   euler_lw->has_nn = false;
   euler_lw->ann = 0;
@@ -484,6 +521,7 @@ eqn_tenmoment_lw_new(lua_State *L)
   int poly_order = glua_tbl_get_integer(L, "polyOrder", 1);
   const char *nn_species_name = glua_tbl_get_string(L, "NNSpeciesName", "");
   const char *nn_closure_file = glua_tbl_get_string(L, "NNClosureFile", "");
+  bool use_gpu = mom_lw_use_gpu(L);
 
   struct gkyl_kann_net *ann = 0;
   if (has_nn_closure) {
@@ -493,7 +531,7 @@ eqn_tenmoment_lw_new(lua_State *L)
     snprintf(fileNm, sizeof fileNm, fmt, nn_closure_file, nn_species_name);
     FILE *file = fopen(fileNm, "r");
     if (file != NULL) {
-      ann = gkyl_kann_net_load(fileNm, false);
+      ann = gkyl_kann_net_load(fileNm, use_gpu);
       fclose(file);
     } else {
       ann = 0;
@@ -507,7 +545,7 @@ eqn_tenmoment_lw_new(lua_State *L)
 
   tenm_lw->magic = MOMENT_EQN_DEFAULT;
   tenm_lw->eqn =
-    gkyl_wv_ten_moment_new(k0, has_grad_closure, has_nn_closure, poly_order, ann, false);
+    gkyl_wv_ten_moment_new(k0, has_grad_closure, has_nn_closure, poly_order, ann, use_gpu);
   tenm_lw->has_nn = has_nn_closure;
   tenm_lw->ann = ann;
   tenm_lw->has_spacetime = false;
@@ -5179,6 +5217,7 @@ mom_app_new(lua_State *L)
   }
 
   mom.cfl_frac = glua_tbl_get_number(L, "cflFrac", 0.95);
+  mom.fuse_cell_update = glua_tbl_get_bool(L, "fuseCellUpdate", false);
 
   mom.scheme_type = glua_tbl_get_integer(L, "schemeType", 0);
   mom.source_split = glua_tbl_get_integer(L, "sourceSplit", GKYL_MOMENT_SOURCE_OUTER);
@@ -5305,6 +5344,7 @@ mom_app_new(lua_State *L)
   // Create parallelism.
   struct gkyl_comm *comm = 0;
   bool has_mpi = false;
+  bool use_gpu = mom_lw_use_gpu(L);
 
   for (int d = 0; d < cdim; d++) {
     mom.parallelism.cuts[d] = cuts[d];
@@ -5314,23 +5354,37 @@ mom_app_new(lua_State *L)
   with_lua_global(L, "GKYL_MPI_COMM")
   {
     if (lua_islightuserdata(L, -1)) {
-      has_mpi = true;
       struct {
         MPI_Comm comm;
       } *lw_mpi_comm_world = lua_touserdata(L, -1);
       MPI_Comm mpi_comm = lw_mpi_comm_world->comm;
-      comm =
-        gkyl_mpi_comm_new(&(struct gkyl_mpi_comm_inp){.mpi_comm = mpi_comm, .sync_corners = true});
+#ifdef GKYL_HAVE_NCCL
+      if (use_gpu) {
+        has_mpi = true;
+        comm = gkyl_nccl_comm_new(&(struct gkyl_nccl_comm_inp){
+          .mpi_comm = mpi_comm,
+          .sync_corners = true,
+        });
+      }
+#endif
+      if (!use_gpu) {
+        has_mpi = true;
+        comm = gkyl_mpi_comm_new(&(struct gkyl_mpi_comm_inp){
+          .mpi_comm = mpi_comm,
+          .sync_corners = true,
+        });
+      }
     }
   }
 #endif
 
   if (!has_mpi) {
-    // If there is no proper MPI_Comm specifed, then assume we are a
-    // serial sim.
-    comm = gkyl_null_comm_inew(&(struct gkyl_null_comm_inp){.sync_corners = true});
+    // Without an MPI communicator the simulation is serial.
+    comm =
+      gkyl_null_comm_inew(&(struct gkyl_null_comm_inp){.use_gpu = use_gpu, .sync_corners = true});
   }
   mom.parallelism.comm = comm;
+  mom.parallelism.use_gpu = use_gpu;
 
   int rank;
   gkyl_comm_get_rank(comm, &rank);

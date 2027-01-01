@@ -5,10 +5,10 @@
 // along x. The momentum exchange -K (u_e - u_i), with K = nu_base rho_e rho_i = nu_ei rho_e and
 // nu_ei = 0.15, damps the relative velocity at the rate nu_ei (1 + rho_e/rho_i) = 0.15075.
 //
-// Figures of merit at the final time t = 5.00149 (128 cells, 1057 steps, nu_ei dt = 8e-4). The
-// relative velocity falls from 0.2 to 0.0940986, within 1e-9 of 0.2 exp(-0.15075 t). The total
-// momentum and the total energy change by less than 1e-13, and the densities do not change. The
-// temperatures relax from T_e = 0.005 and T_i = 1 to 0.012424 and 0.992628. T_i - T_e decays at
+// Figures of merit at the final time t = 5.00050 (128 cells, 1057 steps, nu_ei dt = 8e-4). The
+// relative velocity falls from 0.2 to 0.0941126, within 1e-9 of 0.2 exp(-0.15075 t). The total
+// momentum and the total energy change by less than 2e-13, and the densities do not change. The
+// temperatures relax from T_e = 0.005 and T_i = 1 to 0.012422 and 0.992630. T_i - T_e decays at
 // the rate 0.002995. The equilibration gives 4 K/(n (m_e + m_i)) = 0.002985 of it, and the
 // frictional heating of the electrons the rest.
 
@@ -209,14 +209,23 @@ evalFieldInit(double t, const double *GKYL_RESTRICT xn, double *GKYL_RESTRICT fo
 void
 write_data(struct gkyl_tm_trigger *iot, gkyl_moment_app *app, double t_curr, bool force_write)
 {
-  if (gkyl_tm_trigger_check_and_bump(iot, t_curr)) {
+  if (gkyl_tm_trigger_check_and_bump(iot, t_curr) || force_write) {
     int frame = iot->curr - 1;
     if (force_write) {
       frame = iot->curr;
     }
 
     gkyl_moment_app_write(app, t_curr, frame);
+    gkyl_moment_app_write_field_energy(app);
     gkyl_moment_app_write_integrated_mom(app);
+  }
+}
+
+void
+calc_field_energy(struct gkyl_tm_trigger *fet, gkyl_moment_app *app, double t_curr, bool force_calc)
+{
+  if (gkyl_tm_trigger_check_and_bump(fet, t_curr) || force_calc) {
+    gkyl_moment_app_calc_field_energy(app, t_curr);
   }
 }
 
@@ -378,22 +387,61 @@ main(int argc, char **argv)
   // Initial and final simulation times.
   double t_curr = 0.0, t_end = ctx.t_end;
 
-  // Create trigger for IO.
-  int num_frames = ctx.num_frames;
-  struct gkyl_tm_trigger io_trig = {.dt = t_end / num_frames};
-
   // Initialize simulation.
-  gkyl_moment_app_apply_ic(app, t_curr);
+  int frame_curr = 0;
+  if (app_args.is_restart) {
+    struct gkyl_app_restart_status status =
+      gkyl_moment_app_read_from_frame(app, app_args.restart_frame);
+
+    if (status.io_status != GKYL_ARRAY_RIO_SUCCESS) {
+      gkyl_moment_app_cout(
+        app, stderr, "*** Failed to read restart file! (%s)\n",
+        gkyl_array_rio_status_msg(status.io_status)
+      );
+      goto freeresources;
+    }
+
+    frame_curr = status.frame;
+    t_curr = status.stime;
+
+    gkyl_moment_app_cout(app, stdout, "Restarting from frame %d", frame_curr);
+    gkyl_moment_app_cout(app, stdout, " at time = %g\n", t_curr);
+  } else {
+    gkyl_moment_app_apply_ic(app, t_curr);
+  }
+
+  // Create trigger for field energy.
+  int field_energy_calcs = ctx.field_energy_calcs;
+  struct gkyl_tm_trigger fe_trig = {
+    .dt = t_end / field_energy_calcs,
+    .tcurr = t_curr,
+    .curr = frame_curr,
+  };
+
+  calc_field_energy(&fe_trig, app, t_curr, false);
 
   // Create trigger for integrated moments.
   int integrated_mom_calcs = ctx.integrated_mom_calcs;
-  struct gkyl_tm_trigger im_trig = {.dt = t_end / integrated_mom_calcs};
+  struct gkyl_tm_trigger im_trig = {
+    .dt = t_end / integrated_mom_calcs,
+    .tcurr = t_curr,
+    .curr = frame_curr,
+  };
+
   calc_integrated_mom(&im_trig, app, t_curr, false);
+
+  // Create trigger for IO.
+  int num_frames = ctx.num_frames;
+  struct gkyl_tm_trigger io_trig = {
+    .dt = t_end / num_frames,
+    .tcurr = gkyl_tm_trigger_anchor(t_end / num_frames, t_curr),
+    .curr = frame_curr,
+  };
 
   write_data(&io_trig, app, t_curr, false);
 
-  // Compute estimate of maximum stable time-step.
-  double dt = gkyl_moment_app_max_dt(app);
+  // Compute initial guess of maximum stable time-step.
+  double dt = t_end - t_curr;
 
   // Initialize small time-step check.
   double dt_init = -1.0, dt_failure_tol = ctx.dt_failure_tol;
@@ -413,6 +461,7 @@ main(int argc, char **argv)
     t_curr += status.dt_actual;
     dt = status.dt_suggested;
 
+    calc_field_energy(&fe_trig, app, t_curr, false);
     calc_integrated_mom(&im_trig, app, t_curr, false);
     write_data(&io_trig, app, t_curr, false);
 
@@ -429,6 +478,11 @@ main(int argc, char **argv)
         gkyl_moment_app_cout(
           app, stdout, "%d consecutive times. Aborting simulation ....\n", num_failures_max
         );
+
+        calc_field_energy(&fe_trig, app, t_curr, true);
+        calc_integrated_mom(&im_trig, app, t_curr, true);
+        write_data(&io_trig, app, t_curr, true);
+
         break;
       }
     } else {
@@ -438,6 +492,7 @@ main(int argc, char **argv)
     step += 1;
   }
 
+  calc_field_energy(&fe_trig, app, t_curr, false);
   calc_integrated_mom(&im_trig, app, t_curr, false);
   write_data(&io_trig, app, t_curr, false);
   gkyl_moment_app_stat_write(app);
@@ -452,6 +507,7 @@ main(int argc, char **argv)
   gkyl_moment_app_cout(app, stdout, "Source updates took %g secs\n", stat.sources_tm);
   gkyl_moment_app_cout(app, stdout, "Total updates took %g secs\n", stat.total_tm);
 
+freeresources:
   // Free resources after simulation completion.
   gkyl_wv_eqn_release(elc_euler);
   gkyl_wv_eqn_release(ion_euler);

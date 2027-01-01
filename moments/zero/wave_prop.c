@@ -100,46 +100,65 @@ gkyl_wave_prop_new(const struct gkyl_wave_prop_inp *winp)
     up->is_flag_periodic[winp->periodic_dirs[i]] = true;
   }
 
-  up->waves_scaled = up->geom_waves_scaled = 0;
   up->cfla = up->new_flags = 0;
   up->cfla_ptr = up->new_flags_ptr = 0;
   up->cell_flags = 0;
+  up->is_cell_update_fused = up->use_gpu && winp->fuse_cell_update && !winp->is_geom_varying &&
+                             meqn <= GKYL_WAVE_PROP_FUSED_MAX_EQN &&
+                             mwaves <= GKYL_WAVE_PROP_FUSED_MAX_WAVES;
   if (up->use_gpu) {
     // The device update needs one direction per updater, q-wave splitting and a device equation
-    // object with the fused wave and fluctuation function. It has no embedded geometry and no
-    // physical boundaries.
+    // object with the fused wave and fluctuation function. It has no embedded geometry.
     assert(winp->num_up_dirs <= 1);
     assert(winp->split_type == GKYL_WAVE_QWAVE);
     assert(gkyl_wv_eqn_is_cu_dev(winp->equation));
     assert(winp->equation->fuse_waves_qfluct_func);
     assert(!winp->check_inv_domain || winp->equation->fuse_check_inv_func);
     assert(winp->equation->embed_geo == 0);
-    for (int d = 0; d < GKYL_MAX_DIM; ++d) {
-      assert(!up->is_wall_edge[d][0] && !up->is_wall_edge[d][1]);
-      assert(!up->is_physical_edge[d][0] && !up->is_physical_edge[d][1]);
-    }
 
-    // The device update stores the waves, speeds, fluctuations and second-order correction flux
-    // of every face.
     long tot_vol = ext_range.volume;
-    up->waves = gkyl_array_cu_dev_new(GKYL_DOUBLE, meqn * mwaves, tot_vol);
-    up->waves_scaled = gkyl_array_cu_dev_new(GKYL_DOUBLE, meqn * mwaves, tot_vol);
-    up->apdq = gkyl_array_cu_dev_new(GKYL_DOUBLE, meqn, tot_vol);
-    up->amdq = gkyl_array_cu_dev_new(GKYL_DOUBLE, meqn, tot_vol);
-    up->speeds = gkyl_array_cu_dev_new(GKYL_DOUBLE, mwaves, tot_vol);
-    up->flux2 = gkyl_array_cu_dev_new(GKYL_DOUBLE, meqn, tot_vol);
-    // The geometry arrays have one element if the update does not use them.
-    long geom_vol = up->has_geom_flux ? tot_vol : 1;
-    long geom_corr_vol = up->has_geom_face_corr ? tot_vol : 1;
-    up->geom_flux = gkyl_array_cu_dev_new(GKYL_DOUBLE, meqn, geom_vol);
-    up->geom_waves = gkyl_array_cu_dev_new(GKYL_DOUBLE, meqn * meqn, geom_corr_vol);
-    up->geom_waves_scaled = gkyl_array_cu_dev_new(GKYL_DOUBLE, meqn * meqn, geom_corr_vol);
-    up->geom_speeds = gkyl_array_cu_dev_new(GKYL_DOUBLE, meqn, geom_corr_vol);
+    const struct gkyl_wave_prop *src = winp->work_src;
+    if (src) {
+      // An advance writes every element of the work arrays it reads, so the updaters of a
+      // dimensionally split update can share one set.
+      assert(src->use_gpu);
+      assert(src->equation->num_equations == meqn && src->equation->num_waves == mwaves);
+      assert(src->update_range_ext.volume == tot_vol);
+      assert(src->has_geom_flux == up->has_geom_flux);
+      assert(src->has_geom_face_corr == up->has_geom_face_corr);
+      assert(src->is_cell_update_fused == up->is_cell_update_fused);
+      up->waves = gkyl_array_acquire(src->waves);
+      up->apdq = gkyl_array_acquire(src->apdq);
+      up->amdq = gkyl_array_acquire(src->amdq);
+      up->speeds = gkyl_array_acquire(src->speeds);
+      up->flux2 = gkyl_array_acquire(src->flux2);
+      up->geom_flux = gkyl_array_acquire(src->geom_flux);
+      up->geom_waves = gkyl_array_acquire(src->geom_waves);
+      up->geom_speeds = gkyl_array_acquire(src->geom_speeds);
+      up->cell_flags = gkyl_array_acquire(src->cell_flags);
+      up->new_flags = gkyl_array_acquire(src->new_flags);
+      up->cfla = gkyl_array_acquire(src->cfla);
+    } else {
+      // The device update stores the waves, speeds, fluctuations and second-order correction
+      // flux of every face. The fused cell update stores none, and the arrays have one element.
+      long face_vol = up->is_cell_update_fused ? 1 : tot_vol;
+      up->waves = gkyl_array_cu_dev_new(GKYL_DOUBLE, meqn * mwaves, face_vol);
+      up->apdq = gkyl_array_cu_dev_new(GKYL_DOUBLE, meqn, face_vol);
+      up->amdq = gkyl_array_cu_dev_new(GKYL_DOUBLE, meqn, face_vol);
+      up->speeds = gkyl_array_cu_dev_new(GKYL_DOUBLE, mwaves, face_vol);
+      up->flux2 = gkyl_array_cu_dev_new(GKYL_DOUBLE, meqn, face_vol);
+      // The geometry arrays have one element if the update does not use them.
+      long geom_vol = up->has_geom_flux ? tot_vol : 1;
+      long geom_corr_vol = up->has_geom_face_corr ? tot_vol : 1;
+      up->geom_flux = gkyl_array_cu_dev_new(GKYL_DOUBLE, meqn, geom_vol);
+      up->geom_waves = gkyl_array_cu_dev_new(GKYL_DOUBLE, meqn * meqn, geom_corr_vol);
+      up->geom_speeds = gkyl_array_cu_dev_new(GKYL_DOUBLE, meqn, geom_corr_vol);
 
-    up->cell_flags = gkyl_array_cu_dev_new(GKYL_DOUBLE, 1, tot_vol);
-    up->new_flags = gkyl_array_cu_dev_new(GKYL_DOUBLE, 1, tot_vol);
-    // CFL number and largest speed of each face
-    up->cfla = gkyl_array_cu_dev_new(GKYL_DOUBLE, 2, tot_vol);
+      up->cell_flags = gkyl_array_cu_dev_new(GKYL_DOUBLE, 1, tot_vol);
+      up->new_flags = gkyl_array_cu_dev_new(GKYL_DOUBLE, 1, tot_vol);
+      // CFL number and largest speed of each face
+      up->cfla = gkyl_array_cu_dev_new(GKYL_DOUBLE, 2, tot_vol);
+    }
     up->cfla_ptr = gkyl_cu_malloc(2 * sizeof(double));
     up->new_flags_ptr = gkyl_cu_malloc(sizeof(double));
   } else {
@@ -948,8 +967,6 @@ gkyl_wave_prop_release(gkyl_wave_prop *up)
   }
   gkyl_comm_release(up->comm);
   if (up->use_gpu) {
-    gkyl_array_release(up->waves_scaled);
-    gkyl_array_release(up->geom_waves_scaled);
     gkyl_array_release(up->cfla);
     gkyl_array_release(up->new_flags);
     gkyl_cu_free(up->cfla_ptr);

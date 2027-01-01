@@ -25,9 +25,6 @@ Bx = 0.75e-2 -- Total magnetic field (x-direction).
 Bzl = 1.0e-2 -- Left total magneic field (z-direction).
 Bzr = -1.0e-2 -- Right total magnetic field (z-direction).
 
-has_collision = false -- Whether to include collisions.
-nu_base_ei = 0.5 -- Base electron-ion collision frequency.
-
 -- Derived physical quantities (using normalized code units).
 rhol_elc = rhol_ion * mass_elc / mass_ion -- Left electron mass density.
 rhor_elc = rhor_ion * mass_elc / mass_ion -- Right electron mass density.
@@ -56,12 +53,6 @@ momentApp = Moments.App.new {
   upper = { Lx },
   cells = { Nx },
   cflFrac = cfl_frac,
-
-  hasCollision = has_collision,
-  nuBase = {
-    { 0.0, nu_base_ei },
-    { nu_base_ei, 0.0 }
-  },
 
   -- Decomposition for configuration space.
   decompCuts = { 1 }, -- Cuts in each coodinate direction (x-direction only).

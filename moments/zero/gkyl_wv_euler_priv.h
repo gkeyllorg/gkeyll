@@ -732,6 +732,128 @@ qfluct_hll_l(
   }
 }
 
+/**
+ * Compute the waves, speeds and fluctuations of a face for a flux of two waves. The function
+ * rotates the two states to the frame of the face, solves the Riemann problem there and rotates
+ * the waves and the fluctuations back to the global frame.
+ *
+ * @param eqn Equation object.
+ * @param is_hll True for the HLL flux. Otherwise the face takes the Lax flux, or the waves of the
+ *   embedded geometry if one of its cells is masked.
+ * @param tau1 First tangent of the face.
+ * @param tau2 Second tangent of the face.
+ * @param norm Normal of the face.
+ * @param lenr Area factor of the face, which scales the speeds.
+ * @param ql State of the cell below the face, in the global frame.
+ * @param qr State of the cell above the face, in the global frame.
+ * @param phil Mask of the embedded geometry in the cell below the face.
+ * @param phir Mask of the embedded geometry in the cell above the face.
+ * @param waves On output, the two waves in the global frame.
+ * @param s On output, the two wave speeds, scaled by lenr.
+ * @param amdq On output, left-going fluctuations in the global frame.
+ * @param apdq On output, right-going fluctuations in the global frame.
+ * @return Largest wave speed of the face, scaled by lenr.
+ */
+GKYL_CU_DH static inline double
+fused_rotate_two_waves_qfluct(
+  const struct gkyl_wv_eqn *eqn, bool is_hll, const double *tau1, const double *tau2,
+  const double *norm, double lenr, const double *ql, const double *qr, const double phil,
+  const double phir, double *waves, double *s, double *amdq, double *apdq
+)
+{
+  double ql_local[5], qr_local[5], delta[5];
+  rot_to_local(eqn, tau1, tau2, norm, ql, ql_local);
+  rot_to_local(eqn, tau1, tau2, norm, qr, qr_local);
+  for (int m = 0; m < 5; ++m) {
+    delta[m] = qr_local[m] - ql_local[m];
+  }
+
+  double waves_local[10], amdq_local[5], apdq_local[5];
+  double my_max_speed = 0.0;
+  if (is_hll) {
+    my_max_speed = wave_hll(eqn, delta, ql_local, qr_local, waves_local, s);
+  } else if ((phil < 0.0) || (phir < 0.0)) {
+    my_max_speed = wave_embedded(eqn, delta, ql_local, qr_local, phil, phir, waves_local, s);
+  } else {
+    my_max_speed = wave_lax(eqn, delta, ql_local, qr_local, waves_local, s);
+  }
+  s[0] *= lenr;
+  s[1] *= lenr;
+  if (is_hll) {
+    qfluct_hll(eqn, ql_local, qr_local, waves_local, s, amdq_local, apdq_local);
+  } else {
+    qfluct_lax(eqn, ql_local, qr_local, waves_local, s, amdq_local, apdq_local);
+  }
+  rot_to_global(eqn, tau1, tau2, norm, &waves_local[0], &waves[0]);
+  rot_to_global(eqn, tau1, tau2, norm, &waves_local[5], &waves[5]);
+  rot_to_global(eqn, tau1, tau2, norm, amdq_local, amdq);
+  rot_to_global(eqn, tau1, tau2, norm, apdq_local, apdq);
+  return my_max_speed * lenr;
+}
+
+/**
+ * Compute the waves, speeds and fluctuations of a face with the Lax flux.
+ *
+ * @param eqn Equation object.
+ * @param type Flux type. Both types take the Lax flux.
+ * @param tau1 First tangent of the face.
+ * @param tau2 Second tangent of the face.
+ * @param norm Normal of the face.
+ * @param lenr Area factor of the face, which scales the speeds.
+ * @param ql State of the cell below the face, in the global frame.
+ * @param qr State of the cell above the face, in the global frame.
+ * @param phil Mask of the embedded geometry in the cell below the face.
+ * @param phir Mask of the embedded geometry in the cell above the face.
+ * @param waves On output, the two waves in the global frame.
+ * @param s On output, the two wave speeds, scaled by lenr.
+ * @param amdq On output, left-going fluctuations in the global frame.
+ * @param apdq On output, right-going fluctuations in the global frame.
+ * @return Largest wave speed of the face, scaled by lenr.
+ */
+GKYL_CU_DH static double
+fused_rotate_waves_qfluct_lax_l(
+  const struct gkyl_wv_eqn *eqn, enum gkyl_wv_flux_type type, const double *tau1,
+  const double *tau2, const double *norm, double lenr, const double *ql, const double *qr,
+  const double phil, const double phir, double *waves, double *s, double *amdq, double *apdq
+)
+{
+  return fused_rotate_two_waves_qfluct(
+    eqn, false, tau1, tau2, norm, lenr, ql, qr, phil, phir, waves, s, amdq, apdq
+  );
+}
+
+/**
+ * Compute the waves, speeds and fluctuations of a face with the HLL flux.
+ *
+ * @param eqn Equation object.
+ * @param type Flux type. The low-order type takes the Lax flux.
+ * @param tau1 First tangent of the face.
+ * @param tau2 Second tangent of the face.
+ * @param norm Normal of the face.
+ * @param lenr Area factor of the face, which scales the speeds.
+ * @param ql State of the cell below the face, in the global frame.
+ * @param qr State of the cell above the face, in the global frame.
+ * @param phil Mask of the embedded geometry in the cell below the face.
+ * @param phir Mask of the embedded geometry in the cell above the face.
+ * @param waves On output, the two waves in the global frame.
+ * @param s On output, the two wave speeds, scaled by lenr.
+ * @param amdq On output, left-going fluctuations in the global frame.
+ * @param apdq On output, right-going fluctuations in the global frame.
+ * @return Largest wave speed of the face, scaled by lenr.
+ */
+GKYL_CU_DH static double
+fused_rotate_waves_qfluct_hll_l(
+  const struct gkyl_wv_eqn *eqn, enum gkyl_wv_flux_type type, const double *tau1,
+  const double *tau2, const double *norm, double lenr, const double *ql, const double *qr,
+  const double phil, const double phir, double *waves, double *s, double *amdq, double *apdq
+)
+{
+  return fused_rotate_two_waves_qfluct(
+    eqn, type == GKYL_WV_HIGH_ORDER_FLUX, tau1, tau2, norm, lenr, ql, qr, phil, phir, waves, s,
+    amdq, apdq
+  );
+}
+
 // HLLC
 GKYL_CU_DH static void
 states_hllc(

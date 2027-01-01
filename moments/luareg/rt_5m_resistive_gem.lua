@@ -1,11 +1,16 @@
--- Geospace Environmental Modeling (GEM) magnetic reconnection test for the 5-moment equations.
--- The electrons and the ions collide at the Spitzer frequency of the local densities and
--- temperatures, which gives the resistivity. The input parameter collisionFactor multiplies the
--- Spitzer collision time of a unit Coulomb logarithm.
--- Input parameters match the equilibrium and initial conditions in Section 2, from the article:
--- J. Birn et al. (2001), "Geospace Environmental Modeling (GEM) Magnetic Reconnection Challenge",
--- Journal of Geophysical Research: Space Physics, Volume 106 (A3): 3715-3719.
--- https://agupubs.onlinelibrary.wiley.com/doi/10.1029/1999JA900449
+-- Geospace Environmental Modeling (GEM) magnetic reconnection test for the 5-moment equations with
+-- collisions between the electrons and the ions. The equilibrium and the perturbation are those of
+-- rt_5m_gem.c. The species collide at the Spitzer frequency of the local densities and temperatures
+-- (hasSpitzerCollision, collisionFactor = 1e5), and their friction is the resistivity of the
+-- plasma, eta = m_e nu_ei/(n e^2). The temperatures are uniform at t = 0, so eta = 1.39e-3 = 0.0139
+-- mu0 v_A d_i is uniform and nu_ei = 0.035 n (the electron cyclotron frequency is 2.5). The field
+-- starts at E_z = eta J_z, whose force on each species balances the friction.
+--
+-- Figures of merit at t = 25/omega_ci (128 x 64 cells, 625 steps). The internal energy of the
+-- electrons rises from 0.1139 to 0.2433, and to 0.1266 without collisions (rt_5m_gem.c). The field
+-- energy falls from 1.5098 to 1.3652 (1.4113 without collisions). The reconnected flux int |B_y(x,
+-- y = 0)| dx/2 grows from 0.0200 to 0.0901 (0.0937 without collisions). The sum of the fluid and
+-- field energies changes by 1.2e-9 of its value and the masses by less than 1e-13.
 
 local Moments = G0.Moments
 local Euler = G0.Moments.Eq.Euler
@@ -18,9 +23,9 @@ gas_gamma = 5.0 / 3.0 -- Adiabatic index.
 epsilon0 = 1.0 -- Permittivity of free space.
 mu0 = 1.0 -- Permeability of free space.
 light_speed = 1.0/math.sqrt(epsilon0*mu0) -- Speed of light. 
-mass_ion = 25.0 -- Ion mass.
+mass_ion = 1.0 -- Ion mass.
 charge_ion = 1.0 -- Ion charge.
-mass_elc = 1.0 -- Electron mass.
+mass_elc = 1.0 / 25.0 -- Electron mass.
 charge_elc = -1.0 -- Electron charge.
 Ti_over_Te = 5.0 -- Ion temperature / electron temperature.
 n0 = 1.0 -- Reference in-plane number density.
@@ -29,11 +34,9 @@ wpi = math.sqrt(charge_ion^2 * n0 / (epsilon0 * mass_ion)) -- Ion plasma frequen
 wpe = math.sqrt(charge_ion^2 * n0 / (epsilon0 * mass_elc)) -- Electron plasma frequency. 
 di = light_speed/wpi -- Ion inertial length. 
 de = light_speed/wpe -- Electron inertial length. 
-B0 = 0.5 -- Reference magnetic field strength. Sets ratio of vAe/c. 
+B0 = 0.1 -- Reference magnetic field strength.
 beta = 1.0 -- Total plasma beta.
-omega_ci = charge_ion * B0 / mass_ion -- Ion cyclotron frequency. 
-
-coll_fac = 1.0e4 -- Multiplicative factor of the Spitzer collision time.
+coll_fac = 1.0e5 -- Multiplicative factor of the Spitzer collision time.
 
 -- Derived physical quantities (using normalized code units).
 lambda = 0.5 * di -- Current sheet width.
@@ -43,6 +46,12 @@ Ti_frac = Ti_over_Te / (1.0 + Ti_over_Te) -- Fraction of total temperature from 
 Te_frac = 1.0 / (1.0 + Ti_over_Te) -- Fraction of total temperature from electrons.
 T_tot = beta * (B0 * B0) / 2.0 / n0 -- Total temperature.
 
+omega_ci = math.abs(charge_ion * B0 / mass_ion) -- Ion cyclotron frequency.
+
+mu_ei = mass_elc * mass_ion / (mass_elc + mass_ion) -- Reduced mass.
+vtsq_sum = T_tot * Te_frac / mass_elc + T_tot * Ti_frac / mass_ion -- Sum of T / m.
+eta = charge_ion * charge_ion / (coll_fac * 3.0 * math.pow(2.0 * pi, 1.5) * epsilon0 * epsilon0 * mu_ei * math.pow(vtsq_sum, 1.5)) -- Resistivity at the initial temperatures.
+
 -- Simulation parameters.
 Nx = 128 -- Cell count (x-direction).
 Ny = 64 -- Cell count (y-direction).
@@ -50,7 +59,7 @@ Lx = 25.6 * di -- Domain size (x-direction).
 Ly = 12.8 * di -- Domain size (y-direction).
 cfl_frac = 1.0 -- CFL coefficient.
 
-t_end = 25.0/omega_ci -- Final simulation time.
+t_end = 25.0 / omega_ci -- Final simulation time.
 num_frames = 1 -- Number of output frames.
 field_energy_calcs = GKYL_MAX_INT -- Number of times to calculate field energy.
 integrated_mom_calcs = GKYL_MAX_INT -- Number of times to calculate integrated moments.
@@ -70,13 +79,16 @@ momentApp = Moments.App.new {
   cells = { Nx, Ny },
   cflFrac = cfl_frac,
 
+  -- Decomposition for configuration space.
+  decompCuts = { 1, 1 }, -- Cuts in each coodinate direction (x- and y-directions).
+
+  -- Boundary conditions for configuration space.
+  periodicDirs = { 1 }, -- Periodic directions (x-direction only).
+
   -- Electron-ion collisions at the Spitzer frequency.
   hasCollision = true,
   hasSpitzerCollision = true,
   collisionFactor = coll_fac,
-
-  -- Boundary conditions for configuration space.
-  periodicDirs = { 1 }, -- Periodic directions (x-direction only).
 
   -- Electrons.
   elc = Moments.Species.new {
@@ -141,11 +153,14 @@ momentApp = Moments.App.new {
     init = function (t, xn)
       local x, y = xn[1], xn[2]
 
+      local sech_sq = (1.0 / math.cosh(y / lambda)) * (1.0 / math.cosh(y / lambda)) -- Hyperbolic secant squared.
+
       local Bxb = B0 * math.tanh(y / lambda) -- Total magnetic field strength.
+      local Jz = -(B0 / lambda) * sech_sq -- Total current density (z-direction).
 
       local Ex = 0.0 -- Total electric field (x-direction).
       local Ey = 0.0 -- Total electric field (y-direction).
-      local Ez = 0.0 -- Total electric field (z-direction).
+      local Ez = eta * Jz -- Total electric field (z-direction). Its force balances the friction.
 
       local Bx = Bxb - psi0 * (pi / Ly) * math.cos(2.0 * pi * x / Lx) * math.sin(pi * y / Ly) -- Total magnetic field (x-direction).
       local By = psi0 * (2.0 * pi / Lx) * math.sin(2.0 * pi * x / Lx) * math.cos(pi * y / Ly) -- Total magnetic field (y-direction).

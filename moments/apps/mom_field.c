@@ -100,6 +100,9 @@ moment_field_init(
         .geom = app->geom,
         .comm = app->comm,
         .use_gpu = use_gpu,
+        .fuse_cell_update = mom->fuse_cell_update,
+        // The sweeps run one direction at a time, so the directions share the work arrays.
+        .work_src = d > 0 ? fld->slvr[0] : 0,
       };
       slvr_inp.is_physical_edge[d][0] = is_physical_lo;
       slvr_inp.is_physical_edge[d][1] = is_physical_up;

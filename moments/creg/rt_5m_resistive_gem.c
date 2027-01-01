@@ -1,11 +1,16 @@
-// Geospace Environmental Modeling (GEM) magnetic reconnection test for the 5-moment equations.
-// The electrons and the ions collide at the Spitzer frequency of the local densities and
-// temperatures, which gives the resistivity. The input parameter coll_fac multiplies the Spitzer
-// collision time of a unit Coulomb logarithm.
-// Input parameters match the equilibrium and initial conditions in Section 2, from the article:
-// J. Birn et al. (2001), "Geospace Environmental Modeling (GEM) Magnetic Reconnection Challenge",
-// Journal of Geophysical Research: Space Physics, Volume 106 (A3): 3715-3719.
-// https://agupubs.onlinelibrary.wiley.com/doi/10.1029/1999JA900449
+// Geospace Environmental Modeling (GEM) magnetic reconnection test for the 5-moment equations
+// with collisions between the electrons and the ions. The equilibrium and the perturbation are
+// those of rt_5m_gem.c. The species collide at the Spitzer frequency of the local densities and
+// temperatures (has_spitzer_collision, coll_fac = 1e5), and their friction is the resistivity of
+// the plasma, eta = m_e nu_ei/(n e^2). The temperatures are uniform at t = 0, so eta = 1.39e-3 =
+// 0.0139 mu0 v_A d_i is uniform and nu_ei = 0.035 n (the electron cyclotron frequency is 2.5).
+// The field starts at E_z = eta J_z, whose force on each species balances the friction.
+//
+// Figures of merit at t = 25/omega_ci (128 x 64 cells, 625 steps). The internal energy of the
+// electrons rises from 0.1139 to 0.2433, and to 0.1266 without collisions (rt_5m_gem.c). The
+// field energy falls from 1.5098 to 1.3652 (1.4113 without collisions). The reconnected flux
+// int |B_y(x, y = 0)| dx/2 grows from 0.0200 to 0.0901 (0.0937 without collisions). The sum of
+// the fluid and field energies changes by 1.2e-9 of its value and the masses by less than 1e-13.
 
 #include <math.h>
 #include <stdio.h>
@@ -41,20 +46,25 @@ struct gem_ctx {
   double charge_ion; // Ion charge.
   double mass_elc; // Electron mass.
   double charge_elc; // Electron charge.
-  double Ti_over_Te; // Ion temperature / electron temperature.
-  double lambda; // Wavelength.
-  double n0; // Reference number density.
+
+  double di; // Ion skin depth.
+  double n0; // Reference in-plane number density.
   double nb_over_n0; // Background number density / reference number density.
   double B0; // Reference magnetic field strength.
-  double beta; // Plasma beta.
+  double Ti_over_Te; // Ion temperature / electron temperature.
+  double beta; // Total plasma beta.
   double coll_fac; // Multiplicative factor of the Spitzer collision time.
 
   // Derived physical quantities (using normalized code units).
+  double lambda; // Current sheet width.
   double psi0; // Reference magnetic scalar potential.
 
   double Ti_frac; // Fraction of total temperature from ions.
   double Te_frac; // Fraction of total temperature from electrons.
   double T_tot; // Total temperature.
+
+  double omega_ci; // Ion cyclotron frequency.
+  double eta; // Resistivity at the initial temperatures.
 
   // Simulation parameters.
   int Nx; // Cell count (x-direction).
@@ -85,30 +95,39 @@ create_ctx(void)
   double charge_ion = 1.0; // Ion charge.
   double mass_elc = 1.0 / 25.0; // Electron mass.
   double charge_elc = -1.0; // Electron charge.
-  double Ti_over_Te = 5.0; // Ion temperature / electron temperature.
-  double lambda = 0.5; // Wavelength
-  double n0 = 1.0; // Reference number density.
+
+  double di = 1.0; // Ion skin depth.
+  double n0 = 1.0; // Reference in-plane number density.
   double nb_over_n0 = 0.2; // Background number density / reference number density.
   double B0 = 0.1; // Reference magnetic field strength.
-  double beta = 1.0; // Plasma beta.
-
-  double coll_fac = 1.0e6; // Multiplicative factor of the Spitzer collision time.
+  double Ti_over_Te = 5.0; // Ion temperature / electron temperature.
+  double beta = 1.0; // Total plasma beta.
+  double coll_fac = 1.0e5; // Multiplicative factor of the Spitzer collision time.
 
   // Derived physical quantities (using normalized code units).
-  double psi0 = 0.1 * B0; // Reference magnetic scalar potential.
+  double lambda = 0.5 * di; // Current sheet width.
+  double psi0 = 0.1 * B0 * di; // Reference magnetic scalar potential.
 
   double Ti_frac = Ti_over_Te / (1.0 + Ti_over_Te); // Fraction of total temperature from ions.
   double Te_frac = 1.0 / (1.0 + Ti_over_Te); // Fraction of total temperature from electrons.
-  double T_tot = beta * (B0 * B0) / 2.0 / n0; // Total temperature;
+  double T_tot = beta * (B0 * B0) / 2.0 / n0; // Total temperature.
+
+  double omega_ci = fabs(charge_ion * B0 / mass_ion); // Ion cyclotron frequency.
+
+  double mu_ei = mass_elc * mass_ion / (mass_elc + mass_ion); // Reduced mass.
+  double vtsq_sum = T_tot * Te_frac / mass_elc + T_tot * Ti_frac / mass_ion; // Sum of T / m.
+  double eta = charge_ion * charge_ion /
+               (coll_fac * 3.0 * pow(2.0 * pi, 1.5) * epsilon0 * epsilon0 * mu_ei *
+                pow(vtsq_sum, 1.5)); // Resistivity at the initial temperatures.
 
   // Simulation parameters.
   int Nx = 128; // Cell count (x-direction).
   int Ny = 64; // Cell count (y-direction).
-  double Lx = 25.6; // Domain size (x-direction).
-  double Ly = 12.8; // Domain size (y-direction).
+  double Lx = 25.6 * di; // Domain size (x-direction).
+  double Ly = 12.8 * di; // Domain size (y-direction).
   double cfl_frac = 1.0; // CFL coefficient.
 
-  double t_end = 250.0; // Final simulation time.
+  double t_end = 25.0 / omega_ci; // Final simulation time.
   int num_frames = 1; // Number of output frames.
   int field_energy_calcs = INT_MAX; // Number of times to calculate field energy.
   int integrated_mom_calcs = INT_MAX; // Number of times to calculate integrated moments.
@@ -124,17 +143,20 @@ create_ctx(void)
     .charge_ion = charge_ion,
     .mass_elc = mass_elc,
     .charge_elc = charge_elc,
-    .Ti_over_Te = Ti_over_Te,
-    .lambda = lambda,
+    .di = di,
     .n0 = n0,
     .nb_over_n0 = nb_over_n0,
     .B0 = B0,
+    .Ti_over_Te = Ti_over_Te,
     .beta = beta,
     .coll_fac = coll_fac,
+    .lambda = lambda,
     .psi0 = psi0,
     .Ti_frac = Ti_frac,
     .Te_frac = Te_frac,
     .T_tot = T_tot,
+    .omega_ci = omega_ci,
+    .eta = eta,
     .Nx = Nx,
     .Ny = Ny,
     .Lx = Lx,
@@ -246,15 +268,20 @@ evalFieldInit(double t, const double *GKYL_RESTRICT xn, double *GKYL_RESTRICT fo
   double B0 = app->B0;
 
   double psi0 = app->psi0;
+  double eta = app->eta;
 
   double Lx = app->Lx;
   double Ly = app->Ly;
 
+  double sech_sq =
+    (1.0 / cosh(y / lambda)) * (1.0 / cosh(y / lambda)); // Hyperbolic secant squared.
+
   double Bxb = B0 * tanh(y / lambda); // Total magnetic field strength.
+  double Jz = -(B0 / lambda) * sech_sq; // Total current density (z-direction).
 
   double Ex = 0.0; // Total electric field (x-direction).
   double Ey = 0.0; // Total electric field (y-direction).
-  double Ez = 0.0; // Total electric field (z-direction).
+  double Ez = eta * Jz; // Total electric field (z-direction). Its force balances the friction.
 
   double Bx = Bxb - psi0 * (pi / Ly) * cos(2.0 * pi * x / Lx) *
                       sin(pi * y / Ly); // Total magnetic field (x-direction).
@@ -430,7 +457,6 @@ main(int argc, char **argv)
 
   // Moment app.
   struct gkyl_moment app_inp = {
-    .name = "5m_resistive_gem",
 
     .ndim = 2,
     .lower = {-0.5 * ctx.Lx, -0.5 * ctx.Ly},
@@ -441,20 +467,23 @@ main(int argc, char **argv)
     .periodic_dirs = {0},
     .cfl_frac = ctx.cfl_frac,
 
-    .has_collision = true,
-    .has_spitzer_collision = true,
-    .coll_fac = ctx.coll_fac,
-
     .num_species = 2,
     .species = {elc, ion},
 
     .field = field,
+
+    // Electron-ion collisions at the Spitzer frequency.
+    .has_collision = true,
+    .has_spitzer_collision = true,
+    .coll_fac = ctx.coll_fac,
 
     .parallelism =
       {.use_gpu = app_args.use_gpu, .cuts = {app_args.cuts[0], app_args.cuts[1]}, .comm = comm},
   };
 
   // Create app object.
+  // Set app output name from the executable name (argv[0]).
+  snprintf(app_inp.name, sizeof(app_inp.name), "%s", app_args.app_name);
   gkyl_moment_app *app = gkyl_moment_app_new(&app_inp);
 
   // Initial and final simulation times.
@@ -505,7 +534,11 @@ main(int argc, char **argv)
 
   // Create trigger for IO.
   int num_frames = ctx.num_frames;
-  struct gkyl_tm_trigger io_trig = {.dt = t_end / num_frames, .tcurr = t_curr, .curr = frame_curr};
+  struct gkyl_tm_trigger io_trig = {
+    .dt = t_end / num_frames,
+    .tcurr = gkyl_tm_trigger_anchor(t_end / num_frames, t_curr),
+    .curr = frame_curr,
+  };
 
   write_data(&io_trig, app, t_curr, false);
 

@@ -107,6 +107,9 @@ gkyl_moment_app_new(struct gkyl_moment *mom)
   } else if (app->scheme_type == GKYL_MOMENT_KEP) {
     app->update_func = moment_update_ssp_rk3;
   }
+  if (mom->parallelism.use_gpu && app->scheme_type != GKYL_MOMENT_WAVE_PROP) {
+    gkyl_exit("gkyl_moment_app_new: a GPU app takes the wave-propagation scheme only.");
+  }
 
   int ghost[3] = {2, 2, 2}; // 2 ghost-cells for wave
   if (mom->scheme_type != GKYL_MOMENT_WAVE_PROP) {

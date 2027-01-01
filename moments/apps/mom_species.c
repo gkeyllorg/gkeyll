@@ -74,6 +74,12 @@ moment_species_init(
   sp->eqn_type = mom_sp->equation->type;
   sp->num_equations = mom_sp->equation->num_equations;
   sp->equation = gkyl_wv_eqn_acquire(mom_sp->equation);
+  if (app->use_gpu && !gkyl_wv_eqn_is_cu_dev(sp->equation)) {
+    gkyl_exit(
+      "moment_species_init: a species on GPUs takes Euler or ten-moment equations created on "
+      "the device."
+    );
+  }
 
   // Do we need to update source terms for this fluid?
   // Sources can be electromagnetic fields, closure-related, applied accelerations
@@ -238,6 +244,9 @@ moment_species_init(
         .geom = app->geom,
         .comm = app->comm,
         .use_gpu = app->use_gpu,
+        .fuse_cell_update = mom->fuse_cell_update,
+        // The sweeps run one direction at a time, so the directions share the work arrays.
+        .work_src = d > 0 ? sp->slvr[0] : 0,
       };
       slvr_inp.is_physical_edge[d][0] = is_physical_lo;
       slvr_inp.is_physical_edge[d][1] = is_physical_up;

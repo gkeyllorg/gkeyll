@@ -46,9 +46,6 @@ struct riem_ctx {
   double Bzl; // Left total magneic field (z-direction).
   double Bzr; // Right total magnetic field (z-direction).
 
-  bool has_collision; // Whether to include collisions.
-  double nu_base_ei; // Base electron-ion collision frequency.
-
   // Derived physical quantities (using normalized code units).
   double rhol_elc; // Left electron mass density.
   double rhor_elc; // Right electron mass density.
@@ -92,9 +89,6 @@ create_ctx(void)
   double Bzl = 1.0e-2; // Left total magneic field (z-direction).
   double Bzr = -1.0e-2; // Right total magnetic field (z-direction).
 
-  bool has_collision = false; // Whether to include collisions.
-  double nu_base_ei = 0.5; // Base electron-ion collision frequency.
-
   // Derived physical quantities (using normalized code units).
   double rhol_elc = rhol_ion * mass_elc / mass_ion; // Left electron mass density.
   double rhor_elc = rhor_ion * mass_elc / mass_ion; // Right electron mass density.
@@ -132,8 +126,6 @@ create_ctx(void)
     .Bx = Bx,
     .Bzl = Bzl,
     .Bzr = Bzr,
-    .has_collision = has_collision,
-    .nu_base_ei = nu_base_ei,
     .rhol_elc = rhol_elc,
     .rhor_elc = rhor_elc,
     .Nx = Nx,
@@ -481,9 +473,6 @@ main(int argc, char **argv)
 
     .num_species = 2,
     .species = {elc, ion},
-
-    .has_collision = ctx.has_collision,
-    .nu_base = {{0.0, ctx.nu_base_ei}, {ctx.nu_base_ei, 0.0}},
 
     .field = field,
 

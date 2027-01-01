@@ -56,12 +56,14 @@ gkyl_wv_euler_inew(const struct gkyl_wv_euler_inp *inp)
       euler->eqn.num_waves = 2;
       euler->eqn.waves_func = wave_lax_l;
       euler->eqn.qfluct_func = qfluct_lax_l;
+      euler->eqn.fuse_waves_qfluct_func = fused_rotate_waves_qfluct_lax_l;
       break;
 
     case WV_EULER_RP_HLL:
       euler->eqn.num_waves = 2;
       euler->eqn.waves_func = wave_hll_l;
       euler->eqn.qfluct_func = qfluct_hll_l;
+      euler->eqn.fuse_waves_qfluct_func = fused_rotate_waves_qfluct_hll_l;
       break;
   }
 

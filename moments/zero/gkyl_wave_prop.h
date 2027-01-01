@@ -85,6 +85,17 @@ struct gkyl_wave_prop_inp {
   const struct gkyl_comm *comm; // communcator
 
   bool use_gpu; // are we using GPUs?
+  // Set to update each cell of a device sweep in one kernel. The kernel reads the five cell
+  // states of the stencil of a cell and solves the Riemann problems of four faces, in place of
+  // one Riemann problem per face with the waves of all the faces stored. The solution is the
+  // same. The fused update needs the same geometry in every cell, so an updater with
+  // is_geom_varying stores the faces. The host update ignores this flag.
+  bool fuse_cell_update;
+  // A device updater whose work arrays this updater uses in place of its own, or NULL. The two
+  // updaters need equations with the same number of equations and waves, the same extended
+  // range and the same force_low_order_flux and is_geom_varying. The caller must not advance
+  // them at the same time. The host update has small work arrays and ignores work_src.
+  const struct gkyl_wave_prop *work_src;
 };
 
 // Some statics from update calls

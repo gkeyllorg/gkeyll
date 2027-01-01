@@ -50,7 +50,8 @@ struct gkyl_moment_em_coupling_inp {
   // not negative. The frequencies are nu_sr = nu_base_sr rho_r and nu_rs = nu_base_rs rho_s.
   double nu_base[GKYL_MAX_SPECIES][GKYL_MAX_SPECIES];
   // Pairs with Spitzer frequencies, symmetric. The frequencies of such a pair are those of
-  // nu_base divided by (vtsq_s + vtsq_r)^(3/2), with vtsq = p/rho of the local state.
+  // nu_base divided by (vtsq_s + vtsq_r)^(3/2), with vtsq = p/rho of the local state at the
+  // middle of the step.
   bool nu_is_spitzer[GKYL_MAX_SPECIES][GKYL_MAX_SPECIES];
 
   bool

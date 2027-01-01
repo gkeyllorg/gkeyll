@@ -1266,72 +1266,130 @@ test_collision_sweep_ramp(void)
   }
 }
 
+// Two colliding Euler species of the Spitzer test.
+static const double spitzer_mass[2] = {0.01, 1.0}, spitzer_dens[2] = {2.0, 0.5};
+static const double spitzer_u[2] = {0.3, -0.05}, spitzer_gas_gamma[2] = {5.0 / 3.0, 1.4};
+
+/**
+ * Take one source step of the two species of the Spitzer test, with a static field.
+ *
+ * @param temp Temperature of each species at the start of the step.
+ * @param nu_base Scaling factor of the collision frequencies.
+ * @param is_spitzer True if the pair has Spitzer frequencies.
+ * @param dt Time step.
+ * @param fluid On output, fluid variables of each species after the step.
+ * @return Total energy after the step minus total energy before it.
+ */
+static double
+spitzer_step(const double *temp, double nu_base, bool is_spitzer, double dt, double fluid[2][5])
+{
+  struct cell c;
+  cell_init(&c, 0.0);
+  struct gkyl_moment_em_coupling_inp inp = {
+    .grid = &c.grid,
+    .nfluids = 2,
+    .epsilon0 = 1.0,
+    .mu0 = 1.0,
+    .static_field = true,
+    .has_collision = true,
+  };
+  struct gkyl_wv_eqn *eqn[2];
+  for (int s = 0; s < 2; ++s) {
+    eqn[s] = gkyl_wv_euler_new(spitzer_gas_gamma[s], false);
+    inp.param[s] = (struct gkyl_moment_em_coupling_data){
+      .type = GKYL_EQN_EULER,
+      .charge = s == 0 ? -1.0 : 1.0,
+      .mass = spitzer_mass[s],
+      .equation = eqn[s],
+    };
+    double rho = spitzer_mass[s] * spitzer_dens[s];
+    double en = spitzer_dens[s] * temp[s] / (spitzer_gas_gamma[s] - 1.0) +
+                0.5 * rho * spitzer_u[s] * spitzer_u[s];
+    cell_set(c.fluid[s], 5, (double[]){rho, rho * spitzer_u[s], 0.0, 0.0, en});
+  }
+  inp.nu_base[0][1] = inp.nu_base[1][0] = nu_base;
+  inp.nu_is_spitzer[0][1] = inp.nu_is_spitzer[1][0] = is_spitzer;
+  gkyl_moment_em_coupling *slvr = gkyl_moment_em_coupling_new(inp);
+  double en0 = total_energy(&c, 1.0);
+  advance(slvr, &c, 0.0, dt, 0, GKYL_MOMENT_STEP_FIRST_HALF);
+  double en1 = total_energy(&c, 1.0);
+  for (int s = 0; s < 2; ++s) {
+    memcpy(fluid[s], gkyl_array_cfetch(c.fluid[s], 0), sizeof(double[5]));
+    gkyl_wv_eqn_release(eqn[s]);
+  }
+  gkyl_moment_em_coupling_release(slvr);
+  cell_release(&c);
+  return en1 - en0;
+}
+
+/**
+ * Compute the Spitzer factor 1/(vtsq_0 + vtsq_1)^(3/2) of the two species of the Spitzer test,
+ * with vtsq = T/m.
+ *
+ * @param temp Temperature of each species.
+ * @return Spitzer factor, or 0 without thermal speed.
+ */
+static double
+spitzer_factor(const double *temp)
+{
+  double vtsq_sum = temp[0] / spitzer_mass[0] + temp[1] / spitzer_mass[1];
+  return vtsq_sum > 0.0 ? 1.0 / (vtsq_sum * sqrt(vtsq_sum)) : 0.0;
+}
+
 /**
  * Check the Spitzer scaling of the exchange coefficient of two colliding Euler species. With
  * nu_is_spitzer the coefficient is K = nu_base rho_0 rho_1/(vtsq_0 + vtsq_1)^(3/2), with
- * vtsq = p/rho of the state at the start of the step. A step with nu dt < 1 is time centered, so
- * the relative velocity changes by the factor (1 - x/2)/(1 + x/2), x = K (1/rho_0 + 1/rho_1) dt.
- * The collisions conserve the momentum and the energy.
+ * vtsq = T/m at the middle of the step. A first solve with the temperatures at the start of the
+ * step gives the temperatures at the middle. The step with Spitzer frequencies equals a step with
+ * the constant coefficient of those temperatures. The collisions conserve the momentum and the
+ * energy.
  */
 static void
 test_collision_spitzer(void)
 {
-  const double mass[2] = {0.01, 1.0}, dens[2] = {2.0, 0.5}, u[2] = {0.3, -0.05};
-  const double gas_gamma[2] = {5.0 / 3.0, 1.4};
   const double nu_base = 0.9, dt = 0.25;
   for (int k = 0; k < 4; ++k) {
     // Temperatures of the two species. The last case has no thermal speed and no collisions.
     const double temp[4][2] = {{0.02, 0.5}, {0.08, 2.0}, {0.5, 0.02}, {0.0, 0.0}};
-    struct cell c;
-    cell_init(&c, 0.0);
-    struct gkyl_moment_em_coupling_inp inp = {
-      .grid = &c.grid,
-      .nfluids = 2,
-      .epsilon0 = 1.0,
-      .mu0 = 1.0,
-      .static_field = true,
-      .has_collision = true,
-    };
-    struct gkyl_wv_eqn *eqn[2];
-    double rho[2], vtsq_sum = 0.0, mom0 = 0.0;
-    for (int s = 0; s < 2; ++s) {
-      eqn[s] = gkyl_wv_euler_new(gas_gamma[s], false);
-      inp.param[s] = (struct gkyl_moment_em_coupling_data){
-        .type = GKYL_EQN_EULER,
-        .charge = s == 0 ? -1.0 : 1.0,
-        .mass = mass[s],
-        .equation = eqn[s],
-      };
-      rho[s] = mass[s] * dens[s];
-      double pressure = dens[s] * temp[k][s];
-      double en = pressure / (gas_gamma[s] - 1.0) + 0.5 * rho[s] * u[s] * u[s];
-      cell_set(c.fluid[s], 5, (double[]){rho[s], rho[s] * u[s], 0.0, 0.0, en});
-      vtsq_sum += pressure / rho[s];
-      mom0 += rho[s] * u[s];
-    }
-    inp.nu_base[0][1] = inp.nu_base[1][0] = nu_base;
-    inp.nu_is_spitzer[0][1] = inp.nu_is_spitzer[1][0] = true;
-    gkyl_moment_em_coupling *slvr = gkyl_moment_em_coupling_new(inp);
-    double en0 = total_energy(&c, 1.0);
-    advance(slvr, &c, 0.0, dt, 0, GKYL_MOMENT_STEP_FIRST_HALF);
+    double fluid[2][5], fluid_first[2][5], fluid_ref[2][5];
+    double en_change = spitzer_step(temp[k], nu_base, true, dt, fluid);
 
-    double K = vtsq_sum > 0.0 ? nu_base * rho[0] * rho[1] / (vtsq_sum * sqrt(vtsq_sum)) : 0.0;
+    // The first solve and the step at the temperatures of the middle, with constant coefficients.
+    spitzer_step(temp[k], nu_base * spitzer_factor(temp[k]), false, dt, fluid_first);
+    double temp_mid[2], rho[2], mom0 = 0.0, en0 = 0.0;
+    for (int s = 0; s < 2; ++s) {
+      const double *f = fluid_first[s];
+      double pressure = (spitzer_gas_gamma[s] - 1.0) * (f[4] - 0.5 * f[1] * f[1] / f[0]);
+      temp_mid[s] = 0.5 * (temp[k][s] + pressure / spitzer_dens[s]);
+      rho[s] = spitzer_mass[s] * spitzer_dens[s];
+      mom0 += rho[s] * spitzer_u[s];
+      en0 += spitzer_dens[s] * temp[k][s] / (spitzer_gas_gamma[s] - 1.0) +
+             0.5 * rho[s] * spitzer_u[s] * spitzer_u[s];
+    }
+    double K = nu_base * spitzer_factor(temp_mid) * rho[0] * rho[1];
+    spitzer_step(temp[k], nu_base * spitzer_factor(temp_mid), false, dt, fluid_ref);
+
+    // The step is time centered for x < 1.
     double x = K * (1.0 / rho[0] + 1.0 / rho[1]) * dt;
-    double du_exact = (u[0] - u[1]) * (1.0 - 0.5 * x) / (1.0 + 0.5 * x);
-    const double *fe = gkyl_array_cfetch(c.fluid[0], 0), *fi = gkyl_array_cfetch(c.fluid[1], 0);
-    double du = fe[1] / fe[0] - fi[1] / fi[0];
+    double du_exact = (spitzer_u[0] - spitzer_u[1]) * (1.0 - 0.5 * x) / (1.0 + 0.5 * x);
+    double du = fluid[0][1] / fluid[0][0] - fluid[1][1] / fluid[1][0];
     TEST_CHECK(x < 1.0);
     TEST_CHECK(gkyl_compare(du, du_exact, 1e-12));
     TEST_MSG("case %d: velocity difference %.16g, not %.16g (x = %g)", k, du, du_exact, x);
-    TEST_CHECK(gkyl_compare(fe[1] + fi[1], mom0, 1e-13));
-    TEST_CHECK(gkyl_compare(total_energy(&c, 1.0), en0, 1e-13));
-    TEST_MSG("case %d: energy %.16g, not %.16g", k, total_energy(&c, 1.0), en0);
-
-    gkyl_moment_em_coupling_release(slvr);
     for (int s = 0; s < 2; ++s) {
-      gkyl_wv_eqn_release(eqn[s]);
+      TEST_CHECK(gkyl_compare(fluid[s][1], fluid_ref[s][1], 1e-12));
+      TEST_CHECK(gkyl_compare(fluid[s][4], fluid_ref[s][4], 1e-12));
+      TEST_MSG("case %d, species %d: energy %.16g, not %.16g", k, s, fluid[s][4], fluid_ref[s][4]);
     }
-    cell_release(&c);
+    // The rates of the middle differ from those of the start of the step.
+    if (k == 0) {
+      double du_first =
+        fluid_first[0][1] / fluid_first[0][0] - fluid_first[1][1] / fluid_first[1][0];
+      TEST_CHECK(fabs(du - du_first) > 1e-5);
+    }
+    TEST_CHECK(gkyl_compare(fluid[0][1] + fluid[1][1], mom0, 1e-13));
+    TEST_CHECK(fabs(en_change) < 1e-13 * en0);
+    TEST_MSG("case %d: energy changes by %g of %g", k, en_change, en0);
   }
 }
 

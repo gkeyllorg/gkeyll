@@ -14,6 +14,11 @@
 // (is_geom_varying). It sets the size of their work arrays.
 #define GKYL_WAVE_PROP_MAX_GEOM_EQN 10
 
+// Largest numbers of equations and waves of the fused cell update of the device. They set the
+// size of the work arrays of each thread.
+#define GKYL_WAVE_PROP_FUSED_MAX_EQN 10
+#define GKYL_WAVE_PROP_FUSED_MAX_WAVES 6
+
 struct gkyl_wave_prop {
   struct gkyl_rect_grid grid; // grid object
   int ndim; // number of dimensions
@@ -47,13 +52,13 @@ struct gkyl_wave_prop {
   // Waves, speeds, fluctuations and second-order correction flux of the faces. The host arrays
   // hold one 1D slice. The device arrays hold all the cells, with a face at the index of the cell
   // above it.
-  struct gkyl_array *waves, *waves_scaled, *apdq, *amdq, *speeds, *flux2;
+  struct gkyl_array *waves, *apdq, *amdq, *speeds, *flux2;
   // flux of each cell state through the two faces of the cell, upper minus lower
   struct gkyl_array *geom_flux;
   // Geometry terms of each face: the parts of the mean of geom_flux of the two cells in the
-  // characteristic fields of their mean state, in the global frame (geom_waves), the limited
-  // parts (geom_waves_scaled) and the speeds of the fields through the face (geom_speeds).
-  struct gkyl_array *geom_waves, *geom_waves_scaled, *geom_speeds;
+  // characteristic fields of their mean state, in the global frame (geom_waves), and the speeds
+  // of the fields through the face (geom_speeds).
+  struct gkyl_array *geom_waves, *geom_speeds;
 
   // Invariant-domain flags of the sweep along one direction: 0 for a cell inside the domain, or
   // the number of the pass that found the cell outside (from 1). The faces of a flagged cell take
@@ -68,6 +73,9 @@ struct gkyl_wave_prop {
   double *cfla_ptr, *new_flags_ptr;
 
   bool use_gpu; // are we using GPUs?
+  // The device update computes each cell in one kernel and stores no face array (see
+  // fuse_cell_update in gkyl_wave_prop_inp).
+  bool is_cell_update_fused;
 
   // some stats
   long n_calls; // number of calls to updater

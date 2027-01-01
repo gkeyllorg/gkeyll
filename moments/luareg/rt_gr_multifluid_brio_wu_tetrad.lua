@@ -21,9 +21,6 @@ Bx = 0.5 -- Total magnetic field (x-direction).
 Byl = 1.0 -- Left total magneic field (y-direction).
 Byr = -1.0 -- Right total magnetic field (y-direction).
 
-has_collision = false -- Whether to include collisions.
-nu_base_ei = 0.5 -- Base electron-ion collision frequency.
-
 light_speed = 1.0 -- Speed of light.
 e_fact = 0.0 -- Factor of speed of light for electric field correction.
 b_fact = 0.0 -- Factor of speed of light for magnetic field correction.

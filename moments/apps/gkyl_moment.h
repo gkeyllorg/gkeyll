@@ -191,6 +191,9 @@ struct gkyl_moment {
 
   enum gkyl_moment_scheme scheme_type; // scheme to update fluid and moment eqns
   enum gkyl_moment_source_split source_split; // position of the sources in a step (wave-prop only)
+  // On GPUs, update each cell of a wave-propagation sweep in one kernel that stores no face
+  // array (see fuse_cell_update in gkyl_wave_prop.h). A grid with mapc2p stores the faces.
+  bool fuse_cell_update;
 
   enum gkyl_mp_recon mp_recon; // reconstruction scheme to use
   bool skip_mp_limiter; // should MP limiter be skipped?

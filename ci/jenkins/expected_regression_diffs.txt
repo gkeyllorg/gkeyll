@@ -105,6 +105,9 @@ moments/creg/rt_10m_riem_grad_closure  # fluid-field source solve
 moments/creg/rt_5m_riem  # round-off of the fluid-field source solve
 moments/creg/rt_5m_mom_beach  # applied current at the middle of its part of the step
 
+# Collisions between the species are part of the fluid-field source solve.
+moments/creg/rt_5m_friction  # collisions in the fluid-field source solve
+
 # Expanding box: the second half of a step used the time of the start of the step.
 moments/creg/rt_10m_expanding  # expanding-box source at the time of its part
 moments/creg/rt_10m_expanding_sodshock  # expanding-box source at the time of its part

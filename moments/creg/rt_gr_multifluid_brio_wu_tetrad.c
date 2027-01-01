@@ -38,9 +38,6 @@ struct multifluid_brio_wu_ctx {
   double Byl; // Left total magneic field (y-direction).
   double Byr; // Right total magnetic field (y-direction).
 
-  bool has_collision; // Whether to include collisions.
-  double nu_base_ei; // Base electron-ion collision frequency.
-
   double light_speed; // Speed of light.
   double e_fact; // Factor of speed of light for electric field correction.
   double b_fact; // Factor of speed of light for magnetic field correction.
@@ -90,9 +87,6 @@ create_ctx(void)
   double Byl = 1.0; // Left total magneic field (y-direction).
   double Byr = -1.0; // Right total magnetic field (y-direction).
 
-  bool has_collision = false; // Whether to include collisions.
-  double nu_base_ei = 0.5; // Base electron-ion collision frequency.
-
   double light_speed = 1.0; // Speed of light.
   double e_fact = 0.0; // Factor of speed of light for electric field correction.
   double b_fact = 0.0; // Factor of speed of light for magnetic field correction.
@@ -135,8 +129,6 @@ create_ctx(void)
     .Bx = Bx,
     .Byl = Byl,
     .Byr = Byr,
-    .has_collision = has_collision,
-    .nu_base_ei = nu_base_ei,
     .light_speed = light_speed,
     .e_fact = e_fact,
     .b_fact = b_fact,
