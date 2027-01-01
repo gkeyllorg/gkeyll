@@ -23,6 +23,13 @@ typedef void (*wv_qfluct_t)(
   double phil, double phir, const double *waves, const double *speeds, double *amdq, double *apdq
 );
 
+// Function pointer to compute wave, q-fluctuations from waves, and necessary rotations in fused function.
+typedef double (*wv_fuse_waves_qfluct_t)(
+  const struct gkyl_wv_eqn *eqn, enum gkyl_wv_flux_type type, const double *tau1,
+  const double *tau2, const double *norm, double lenr, const double *ql, const double *qr,
+  const double phil, const double phir, double *waves, double *s, double *amdq, double *apdq
+);
+
 // Function pointer to compute jump in flux. Returns absolute maximum
 // wave-speed
 typedef double (*wv_flux_jump_t)(
@@ -31,6 +38,9 @@ typedef double (*wv_flux_jump_t)(
 
 // Function pointer to check if invariant domain is preserved
 typedef bool (*wv_check_inv)(const struct gkyl_wv_eqn *eqn, const double *q);
+
+// Function pointer to check if invariant domain is preserved interface-wise
+typedef bool (*wv_fuse_check_inv)(const struct gkyl_wv_eqn *eqn, const double *ql, const double *qr);
 
 // Function pointer to compute maximum speed given local state
 typedef double (*wv_max_speed_t)(const struct gkyl_wv_eqn *eqn, const double *q);
@@ -68,6 +78,21 @@ typedef void (*wv_cons_to_diag)(const struct gkyl_wv_eqn *eqn, const double *qin
 // Function pointer to compute the forcing/source term vector.
 typedef void (*wv_source_func_t)(const struct gkyl_wv_eqn *eqn, const double *qin, double *sout);
 
+// Function pointer to compute the flux of a state per unit area of a face. The state and the flux
+// are in the local frame of the face.
+typedef void (*wv_flux_t)(const struct gkyl_wv_eqn *eqn, const double *qlocal, double *flux);
+
+// Function pointer to split a vector into its parts in the characteristic fields of the flux
+// Jacobian at a state, and to compute the speeds of the fields. The state, the vector and the
+// parts are in the local frame of a face. Part p is at parts + p*num_equations and has the speed
+// speeds[p], for p below num_equations. Each part is an eigenvector of the Jacobian with its
+// speed as eigenvalue, and the parts sum to the vector. An equation may merge fields of equal
+// speed into one part. The unused parts and their speeds are zero.
+typedef void (*wv_char_parts_t)(
+  const struct gkyl_wv_eqn *eqn, const double *qlocal, const double *vlocal, double *parts,
+  double *speeds
+);
+
 struct gkyl_wv_eqn {
   enum gkyl_eqn_type type; // Equation type
   int num_equations; // number of equations in system
@@ -77,10 +102,14 @@ struct gkyl_wv_eqn {
   wv_waves_t waves_func; // function to compute waves and speeds
   wv_qfluct_t qfluct_func; // function to compute q-fluctuations
   wv_qfluct_t ffluct_func; // function to compute f-fluctuations
+  wv_fuse_waves_qfluct_t
+    fuse_waves_qfluct_func; // function to compute both waves and q-fluctuations, including rotations
 
   wv_flux_jump_t flux_jump; // function to compute jump in flux
 
   wv_check_inv check_inv_func; // function to check invariant domains
+  wv_fuse_check_inv
+    fuse_check_inv_func; // function to check invariant domains on either side of an interface
   wv_max_speed_t max_speed_func; // function to compute max-speed
   wv_rotate_to_local rotate_to_local_func; // function to rotate to local frame
   wv_rotate_to_global rotate_to_global_func; // function to rotate to global frame
@@ -95,7 +124,14 @@ struct gkyl_wv_eqn {
 
   wv_source_func_t source_func; // function for computing the forcing/source term vector.
 
-  struct gkyl_wv_embed_geo *embed_geo;
+  // Optional functions (0 if the equation has none) for the flux of a state and for the
+  // characteristic parts of a vector. gkyl_wave_prop needs both for its geometry terms on a
+  // mapped grid (see is_geom_varying in gkyl_wave_prop.h).
+  wv_flux_t flux_func;
+  wv_char_parts_t char_parts_func;
+
+  struct gkyl_wv_embed_geo *embed_geo; // embedded geometry object
+  struct gkyl_wv_resistive_layer *resistive_layer; // resistive layer object
 
   uint32_t flags;
   struct gkyl_ref_count ref_count; // reference count
@@ -109,6 +145,27 @@ struct gkyl_wv_eqn {
  * @return true if eqn on device, false otherwise
  */
 bool gkyl_wv_eqn_is_cu_dev(const struct gkyl_wv_eqn *eqn);
+
+struct gkyl_array;
+struct gkyl_range;
+struct gkyl_wave_geom;
+
+/**
+ * Compute the diagnostic variables of the cells of a range on the device, weighted by the volume
+ * of each cell. The sum of the output over the range is the integral of the diagnostics.
+ *
+ * @param eqn Equation object on the device.
+ * @param vol Volume of a cell in computational space.
+ * @param geom Wave geometry, which holds the volume factor of each cell.
+ * @param update_rng Range of the cells.
+ * @param q Conserved variables on the device.
+ * @param diag On output, weighted diagnostics of each cell (eqn->num_diag components) on the
+ *   device.
+ */
+void gkyl_wv_eqn_cons_to_diag_cu(
+  const struct gkyl_wv_eqn *eqn, double vol, const struct gkyl_wave_geom *geom,
+  const struct gkyl_range *update_rng, const struct gkyl_array *q, struct gkyl_array *diag
+);
 
 /**
  * Acquire pointer to equation object. Delete using the release()
@@ -210,6 +267,37 @@ gkyl_wv_eqn_ffluct(
 }
 
 /**
+ * Compute waves, speeds, and qfluctuations in the local coordinate system
+ * in a single function, and then rotate the waves and qfluctuations back
+ * to the global coordinate system.
+ *
+ * @param eqn Equation object
+ * @param type Flux type (e.g. high order Roe vs. low order Lax)
+ * @param tau1 Tangent vector
+ * @param tau2 Tangent vector
+ * @param norm Normal vector such that norm = tau1 x tau2
+ * @param ql Conserved variables on left of interface
+ * @param qr Conserved variables on right of interface
+ * @param phil Embedding mask on left of interface
+ * @param phir Embedding mask on right of interface
+ * @param waves On output, waves computed from Riemann solve
+ * @param speeds On output, wave speeds[num_wave]
+ * @param amdq On output, the left-going fluctuations.
+ * @param apdq On output, the right-going fluctuations.
+ */
+GKYL_CU_DH static inline double
+gkyl_wv_eqn_fused_rotate_waves_qfluct(
+  const struct gkyl_wv_eqn *eqn, enum gkyl_wv_flux_type type, const double *tau1,
+  const double *tau2, const double *norm, double lenr, const double *ql, const double *qr,
+  const double phil, const double phir, double *waves, double *s, double *amdq, double *apdq
+)
+{
+  return eqn->fuse_waves_qfluct_func(
+    eqn, type, tau1, tau2, norm, lenr, ql, qr, phil, phir, waves, s, amdq, apdq
+  );
+}
+
+/**
  * Compute jump in flux given two conserved variable states.
  *
  * @param eqn Equation object
@@ -224,6 +312,21 @@ gkyl_wv_eqn_flux_jump(
 )
 {
   return eqn->flux_jump(eqn, ql, qr, flux_jump);
+}
+
+/**
+ * Check invariant domain of equation system (e.g., pressure > 0.0)
+ * by checking cell values on either side of an interface
+ *
+ * @param eqn Equation object
+ * @param ql Conserved variables to the left (lower) of interface
+ * @param qr Conserved variables to the right (upper) of interface
+ * @return boolean (true if invariant domain is satisfied, false if not)
+ */
+GKYL_CU_DH static inline bool
+gkyl_wv_eqn_fuse_check_inv(const struct gkyl_wv_eqn *eqn, const double *ql, const double *qr)
+{
+  return eqn->fuse_check_inv_func(eqn, ql, qr);
 }
 
 /**

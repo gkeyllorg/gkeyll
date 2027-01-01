@@ -1248,9 +1248,12 @@ five_moment_update_block_job_func_source(void *ctx)
   nT_source[0] = bdata->nT_source_elc;
   nT_source[1] = bdata->nT_source_ion;
 
+  // The first source update of a step covers its first half and the second one its second half.
+  enum gkyl_moment_step_part part = nstrang == 0 ? GKYL_MOMENT_STEP_FIRST_HALF :
+                                                   GKYL_MOMENT_STEP_SECOND_HALF;
   gkyl_moment_em_coupling_implicit_advance(
-    bdata->src_slvr, t_curr, dt, &bdata->range, fluids, app_accel, rhs_source,
-    bdata->f_maxwell[nstrang], bdata->app_current, bdata->ext_em, nT_source
+    bdata->src_slvr, t_curr, dt, &bdata->range, fluids, app_accel, rhs_source, NULL,
+    bdata->f_maxwell[nstrang], bdata->app_current, bdata->ext_em, nT_source, NULL, part
   );
 
   five_moment_block_bc_updaters_apply(

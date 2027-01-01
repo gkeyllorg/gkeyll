@@ -38,3 +38,82 @@ gyrokinetic/creg/rt_gk_tcv_iwl_adapt_source_num_3x2v_p1
 gyrokinetic/creg/rt_gk_d3d_iwl_2x2v_p1
 gyrokinetic/creg/rt_gk_ltx_iwl_2x2v_p1
 gyrokinetic/creg/rt_gk_tcv_iwl_adapt_source_2x2v_p1
+
+# Wave propagation in 2D and 3D: a step runs its sweeps as a palindrome (x y y x) and is twice
+# the time step of a sweep. The 1D tests are unchanged.
+moments/creg/rt_10m_burch  # palindromic sweep order, fluid-field source solve
+moments/creg/rt_10m_checkerboard  # palindromic sweep order, round-off of the fluid-field source solve
+moments/creg/rt_10m_gem  # palindromic sweep order, fluid-field source solve
+moments/creg/rt_10m_gem_grad_closure  # palindromic sweep order, fluid-field source solve
+moments/creg/rt_10m_lhdi  # palindromic sweep order, fluid-field source solve
+moments/creg/rt_10m_lhdi_grad_closure  # palindromic sweep order, fluid-field source solve
+moments/creg/rt_5m_burch  # palindromic sweep order, round-off of the fluid-field source solve
+moments/creg/rt_5m_gem  # palindromic sweep order, round-off of the fluid-field source solve
+moments/creg/rt_5m_rt  # palindromic sweep order, round-off of the fluid-field source solve
+moments/creg/rt_euler_cart_axi_sodshock  # palindromic sweep order
+moments/creg/rt_euler_kh_2d  # palindromic sweep order
+moments/creg/rt_euler_reflect_2d  # palindromic sweep order
+moments/creg/rt_euler_riem_2d_hll  # palindromic sweep order
+moments/creg/rt_euler_riem_2d_hllc  # palindromic sweep order
+moments/creg/rt_euler_riem_2d_lax  # palindromic sweep order
+moments/creg/rt_euler_riem_2d_roe  # palindromic sweep order
+moments/creg/rt_euler_riem_3d  # palindromic sweep order
+moments/creg/rt_euler_rt  # palindromic sweep order, round-off of the energy update under gravity
+moments/creg/rt_euler_wave_2d_wv  # palindromic sweep order
+moments/creg/rt_iso_euler_mixture_shock_bubble  # palindromic sweep order
+moments/creg/rt_iso_gem  # palindromic sweep order, round-off of the fluid-field source solve
+moments/creg/rt_maxwell_expanding_2d  # palindromic sweep order, expanding-box source at the time of its part
+moments/creg/rt_maxwell_plane_wave_2d  # palindromic sweep order
+moments/creg/rt_maxwell_reflect_2d  # palindromic sweep order
+moments/creg/rt_maxwell_wg_2d  # palindromic sweep order
+
+# Mapped grids: palindromic sweeps and the conservative update.
+moments/creg/rt_10m_expanding_axi_sodshock  # conservative mapped-grid update, palindromic sweep order, expanding-box source at the time of its part
+moments/creg/rt_5m_expanding_axi_sodshock  # conservative mapped-grid update, palindromic sweep order, expanding-box source at the time of its part
+moments/creg/rt_euler_axi_sodshock  # conservative mapped-grid update, palindromic sweep order
+moments/creg/rt_euler_axi_vac_riem  # conservative mapped-grid update, palindromic sweep order
+moments/creg/rt_euler_bump_in_channel  # conservative mapped-grid update, palindromic sweep order
+moments/creg/rt_euler_superwedge  # conservative mapped-grid update, palindromic sweep order
+moments/creg/rt_euler_wedge_sodshock  # conservative mapped-grid update, palindromic sweep order
+moments/creg/rt_maxwell_annular_wg  # conservative mapped-grid update, palindromic sweep order
+moments/creg/rt_maxwell_annulus  # conservative mapped-grid update, palindromic sweep order
+moments/creg/rt_maxwell_axi_wg  # conservative mapped-grid update, palindromic sweep order
+
+# Embedded boundaries: palindromic sweeps and the embedded-boundary fixes.
+moments/creg/rt_euler_embedded_surface  # embedded-boundary fixes, palindromic sweep order
+moments/creg/rt_euler_embedded_surface_mapc2p  # embedded-boundary fixes, palindromic sweep order
+
+# General relativistic Maxwell equations in 2D: palindromic sweeps. The sweep count that
+# triggers the reinitialization of the spacetime also differs.
+moments/creg/rt_gr_bz_monopole_fast  # palindromic sweep order
+moments/creg/rt_gr_bz_monopole_fast_tetrad  # palindromic sweep order
+moments/creg/rt_gr_bz_monopole_slow  # palindromic sweep order
+moments/creg/rt_gr_bz_monopole_slow_tetrad  # palindromic sweep order
+moments/creg/rt_gr_wald_magnetosphere_spinning  # palindromic sweep order
+moments/creg/rt_gr_wald_magnetosphere_spinning_neutronstar  # palindromic sweep order
+moments/creg/rt_gr_wald_magnetosphere_spinning_tetrad  # palindromic sweep order
+moments/creg/rt_gr_wald_magnetosphere_static  # palindromic sweep order
+moments/creg/rt_gr_wald_magnetosphere_static_neutronstar  # palindromic sweep order
+moments/creg/rt_gr_wald_magnetosphere_static_tetrad  # palindromic sweep order
+
+# Fluid-field source solve: the sources of a step form a palindrome and each source uses the time
+# of its part of the step. The ten-moment pressure tensor turns and relaxes in one frame update.
+moments/creg/rt_10m_par_firehose  # fluid-field source solve
+moments/creg/rt_10m_par_firehose_grad_closure  # fluid-field source solve
+moments/creg/rt_10m_riem  # fluid-field source solve
+moments/creg/rt_10m_riem_grad_closure  # fluid-field source solve
+moments/creg/rt_5m_riem  # round-off of the fluid-field source solve
+moments/creg/rt_5m_mom_beach  # applied current at the middle of its part of the step
+
+# Expanding box: the second half of a step used the time of the start of the step.
+moments/creg/rt_10m_expanding  # expanding-box source at the time of its part
+moments/creg/rt_10m_expanding_sodshock  # expanding-box source at the time of its part
+moments/creg/rt_5m_expanding  # expanding-box source at the time of its part
+moments/creg/rt_5m_expanding_sodshock  # expanding-box source at the time of its part
+moments/creg/rt_maxwell_expanding  # expanding-box source at the time of its part
+
+# Static field: the fluid no longer feels the field of its own current within a step, which
+# damped the current at the rate omega_p^2 dt / 4. The external field uses the middle of its
+# part of the step. The error against the test-particle solution falls from 1.3e-1 to 6e-5.
+moments/creg/rt_5m_em_advect  # static field without self-field damping
+moments/creg/rt_5m_em_advect_resonant  # static field without self-field damping

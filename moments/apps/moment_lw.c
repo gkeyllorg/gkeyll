@@ -62,6 +62,10 @@
 static const struct gkyl_str_int_pair moment_scheme_type[] =
   {{"WaveProp", GKYL_MOMENT_WAVE_PROP}, {"MP", GKYL_MOMENT_MP}, {"KEP", GKYL_MOMENT_KEP}, {0, 0}};
 
+// Source split type -> enum map.
+static const struct gkyl_str_int_pair moment_source_split[] =
+  {{"Outer", GKYL_MOMENT_SOURCE_OUTER}, {"Middle", GKYL_MOMENT_SOURCE_MIDDLE}, {0, 0}};
+
 // Wave limiter -> enum map.
 static const struct gkyl_str_int_pair wave_limiter[] = {
   {"NoLimiter", GKYL_NO_LIMITER},
@@ -120,15 +124,18 @@ static const struct gkyl_str_int_pair spacetime_evolution_type[] =
   {{"Ricci", GKYL_RICCI_EVOLUTION}, {"Einstein", GKYL_EINSTEIN_EVOLUTION}, {0, 0}};
 
 // Embedded boundary type -> enum map.
-static const struct gkyl_str_int_pair embed_geo_type[] = {
-  {"Absorb", GKYL_EMBED_ABSORB}, {"Reflect", GKYL_EMBED_REFLECT}, {"CopyB", GKYL_EMBED_COPY_B},
-  {"PEC", GKYL_EMBED_PEC},       {"Func", GKYL_EMBED_FUNC},       {0, 0}
-};
+static const struct gkyl_str_int_pair embed_geo_bc_type[] = {{"Absorb", GKYL_EMBED_BC_ABSORB},
+                                                             {"Reflect", GKYL_EMBED_BC_REFLECT},
+                                                             {"CopyB", GKYL_EMBED_BC_COPY_B},
+                                                             {"PEC", GKYL_EMBED_BC_PEC},
+                                                             {"Func", GKYL_EMBED_BC_FUNC},
+                                                             {0, 0}};
 
 void
 gkyl_register_moment_scheme_types(lua_State *L)
 {
   register_types(L, moment_scheme_type, "SchemeType");
+  register_types(L, moment_source_split, "SourceSplit");
 }
 
 void
@@ -180,9 +187,9 @@ gkyl_register_spacetime_evolution_types(lua_State *L)
 }
 
 void
-gkyl_register_embed_geo_types(lua_State *L)
+gkyl_register_embed_geo_bc_types(lua_State *L)
 {
-  register_types(L, embed_geo_type, "EmbedBC");
+  register_types(L, embed_geo_bc_type, "EmbedBC");
 }
 
 // Magic IDs for use in distinguishing various species and field types.
@@ -4827,12 +4834,6 @@ moment_species_lw_new(lua_State *L)
     mom_species.gr_mhd_gas_gamma = glua_tbl_get_number(L, "GRMHDGasGamma", 5.0 / 3.0);
   }
 
-  mom_species.has_friction = glua_tbl_get_bool(L, "hasFriction", false);
-  if (mom_species.has_friction) {
-    mom_species.use_explicit_friction = glua_tbl_get_bool(L, "useExplicitFriction", false);
-    mom_species.friction_Z = glua_tbl_get_number(L, "frictionZ", 1.0);
-    mom_species.friction_Lambda_ee = glua_tbl_get_number(L, "frictionLambdaee", exp(1.0));
-  }
   mom_species.type_brag = glua_tbl_get_integer(L, "braginskiiType", 0);
 
   struct moment_species_lw *moms_lw = lua_newuserdata(L, sizeof(*moms_lw));
@@ -5180,6 +5181,7 @@ mom_app_new(lua_State *L)
   mom.cfl_frac = glua_tbl_get_number(L, "cflFrac", 0.95);
 
   mom.scheme_type = glua_tbl_get_integer(L, "schemeType", 0);
+  mom.source_split = glua_tbl_get_integer(L, "sourceSplit", GKYL_MOMENT_SOURCE_OUTER);
 
   mom.num_periodic_dir = 0;
   if (glua_tbl_has_key(L, "periodicDirs")) {
@@ -5196,8 +5198,6 @@ mom_app_new(lua_State *L)
 
   mom.has_braginskii = glua_tbl_get_bool(L, "hasBraginskii", false);
   mom.coll_fac = glua_tbl_get_number(L, "collisionFactor", 0.0);
-  mom.T_elc_ref = glua_tbl_get_number(L, "referenceElcTemp", 0.0);
-  mom.no_mag_fit = glua_tbl_get_bool(L, "noMagFit", false);
 
   // mapc2p function.
   mom.c2p_ctx = 0;
@@ -5248,6 +5248,7 @@ mom_app_new(lua_State *L)
   }
 
   mom.has_collision = glua_tbl_get_bool(L, "hasCollision", false);
+  mom.has_spitzer_collision = glua_tbl_get_bool(L, "hasSpitzerCollision", false);
   with_lua_tbl_tbl(L, "nuBase")
   {
     for (int s = 0; s < mom.num_species; s++) {
@@ -6243,7 +6244,7 @@ gkyl_moment_lw_openlibs(lua_State *L)
   gkyl_register_spacetime_gauge_types(L);
   gkyl_register_spacetime_slicing_types(L);
   gkyl_register_spacetime_evolution_types(L);
-  gkyl_register_embed_geo_types(L);
+  gkyl_register_embed_geo_bc_types(L);
 
   eqn_openlibs(L);
   spacetime_openlibs(L);

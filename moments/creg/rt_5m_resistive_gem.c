@@ -1,6 +1,7 @@
 // Geospace Environmental Modeling (GEM) magnetic reconnection test for the 5-moment equations.
-// Test includes explicit resistivity with input parameter coll_fac setting the ratio of the
-// collision time, tau_ei, to the inverse ion plasma frequency, omega_pi^{-1}.
+// The electrons and the ions collide at the Spitzer frequency of the local densities and
+// temperatures, which gives the resistivity. The input parameter coll_fac multiplies the Spitzer
+// collision time of a unit Coulomb logarithm.
 // Input parameters match the equilibrium and initial conditions in Section 2, from the article:
 // J. Birn et al. (2001), "Geospace Environmental Modeling (GEM) Magnetic Reconnection Challenge",
 // Journal of Geophysical Research: Space Physics, Volume 106 (A3): 3715-3719.
@@ -21,6 +22,9 @@
 #ifdef GKYL_HAVE_MPI
 #include <mpi.h>
 #include <gkyl_mpi_comm.h>
+#ifdef GKYL_HAVE_NCCL
+#include <gkyl_nccl_comm.h>
+#endif
 #endif
 
 #include <rt_arg_parse.h>
@@ -43,9 +47,7 @@ struct gem_ctx {
   double nb_over_n0; // Background number density / reference number density.
   double B0; // Reference magnetic field strength.
   double beta; // Plasma beta.
-  double friction_Z; // Ionization number for frictional sources.
-  double friction_Lambda_ee; // Electron-electron collisional term for frictional sources.
-  double coll_fac; // Ratio of collision time, tau_ei, to inverse ion plasma frequency.
+  double coll_fac; // Multiplicative factor of the Spitzer collision time.
 
   // Derived physical quantities (using normalized code units).
   double psi0; // Reference magnetic scalar potential.
@@ -90,10 +92,7 @@ create_ctx(void)
   double B0 = 0.1; // Reference magnetic field strength.
   double beta = 1.0; // Plasma beta.
 
-  double friction_Z = 1.0; // Ionization number for frictional sources.
-  double friction_Lambda_ee =
-    exp(1.0); // Electron-electron collisional term for frictional sources.
-  double coll_fac = 1.0e6; // Ratio of collision time, tau_ei, to inverse ion plasma frequency.
+  double coll_fac = 1.0e6; // Multiplicative factor of the Spitzer collision time.
 
   // Derived physical quantities (using normalized code units).
   double psi0 = 0.1 * B0; // Reference magnetic scalar potential.
@@ -131,8 +130,6 @@ create_ctx(void)
     .nb_over_n0 = nb_over_n0,
     .B0 = B0,
     .beta = beta,
-    .friction_Z = friction_Z,
-    .friction_Lambda_ee = friction_Lambda_ee,
     .coll_fac = coll_fac,
     .psi0 = psi0,
     .Ti_frac = Ti_frac,
@@ -343,11 +340,6 @@ main(int argc, char **argv)
     .init = evalElcInit,
     .ctx = &ctx,
 
-    .has_friction = true,
-    .use_explicit_friction = true,
-    .friction_Z = ctx.friction_Z,
-    .friction_Lambda_ee = ctx.friction_Lambda_ee,
-
     .bcy = {GKYL_SPECIES_REFLECT, GKYL_SPECIES_REFLECT},
   };
 
@@ -359,11 +351,6 @@ main(int argc, char **argv)
 
     .init = evalIonInit,
     .ctx = &ctx,
-
-    .has_friction = true,
-    .use_explicit_friction = true,
-    .friction_Z = ctx.friction_Z,
-    .friction_Lambda_ee = ctx.friction_Lambda_ee,
 
     .bcy = {GKYL_SPECIES_REFLECT, GKYL_SPECIES_REFLECT},
   };
@@ -408,7 +395,14 @@ main(int argc, char **argv)
   // Construct communicator for use in app.
   struct gkyl_comm *comm;
 #ifdef GKYL_HAVE_MPI
-  if (app_args.use_mpi) {
+  if (app_args.use_gpu && app_args.use_mpi) {
+#ifdef GKYL_HAVE_NCCL
+    comm = gkyl_nccl_comm_new(&(struct gkyl_nccl_comm_inp){.mpi_comm = MPI_COMM_WORLD});
+#else
+    printf(" Using -g and -M together requires NCCL.\n");
+    assert(0 == 1);
+#endif
+  } else if (app_args.use_mpi) {
     comm = gkyl_mpi_comm_new(&(struct gkyl_mpi_comm_inp){.mpi_comm = MPI_COMM_WORLD});
   } else {
     comm = gkyl_null_comm_inew(&(struct gkyl_null_comm_inp){.use_gpu = app_args.use_gpu});
@@ -447,6 +441,8 @@ main(int argc, char **argv)
     .periodic_dirs = {0},
     .cfl_frac = ctx.cfl_frac,
 
+    .has_collision = true,
+    .has_spitzer_collision = true,
     .coll_fac = ctx.coll_fac,
 
     .num_species = 2,

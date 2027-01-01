@@ -3,6 +3,7 @@
 // Private header, not for direct use in user code
 
 #include <math.h>
+#include <float.h>
 #include <gkyl_array.h>
 #include <gkyl_wv_eqn.h>
 #include <gkyl_wv_embed_geo.h>
@@ -165,9 +166,19 @@ rot_to_global(
 }
 
 GKYL_CU_DH static void
+calc_embed_excise(double *q, void *ctx)
+{
+  q[0] = 0.0;
+  q[1] = 0.0;
+  q[2] = 0.0;
+  q[3] = 0.0;
+  q[4] = 0.0;
+}
+
+GKYL_CU_DH static void
 wave_embed_absorb(const double *q, double *qphi, double *delta, void *ctx)
 {
-  qphi[0] = 0.0;
+  qphi[0] = DBL_EPSILON;
   qphi[1] = 0.0;
   qphi[2] = 0.0;
   qphi[3] = 0.0;
@@ -206,13 +217,14 @@ wave_embedded(
     double sr = fabs(ur) + sqrt(gas_gamma * pr / rhor);
     amax = sr;
 
-    eqn->embed_geo->embed_func(qr, qphi, deltaphi, eqn->embed_geo->ctx);
+    eqn->embed_geo->embed_bc(qr, qphi, deltaphi, eqn->embed_geo->ctx);
 
     gkyl_euler_flux(gas_gamma, qphi, fl);
     gkyl_euler_flux(gas_gamma, qr, fr);
 
     double *w0 = &waves[0], *w1 = &waves[5];
     for (int i = 0; i < 5; ++i) {
+      w0[i] = 0.5 * ((qr[i] - qphi[i]) - (fr[i] - fl[i]) / amax);
       w1[i] = 0.5 * ((qr[i] - qphi[i]) + (fr[i] - fl[i]) / amax);
     }
   }
@@ -224,7 +236,7 @@ wave_embedded(
     double sl = fabs(ul) + sqrt(gas_gamma * pl / rhol);
     amax = sl;
 
-    eqn->embed_geo->embed_func(ql, qphi, deltaphi, eqn->embed_geo->ctx);
+    eqn->embed_geo->embed_bc(ql, qphi, deltaphi, eqn->embed_geo->ctx);
 
     gkyl_euler_flux(gas_gamma, ql, fl);
     gkyl_euler_flux(gas_gamma, qphi, fr);
@@ -232,6 +244,7 @@ wave_embedded(
     double *w0 = &waves[0], *w1 = &waves[5];
     for (int i = 0; i < 5; ++i) {
       w0[i] = 0.5 * ((qphi[i] - ql[i]) - (fr[i] - fl[i]) / amax);
+      w1[i] = 0.5 * ((qphi[i] - ql[i]) + (fr[i] - fl[i]) / amax);
     }
   }
 
@@ -295,6 +308,16 @@ wave_lax_l(
   const double *qr, double phil, double phir, double *waves, double *s
 )
 {
+  // clear waves and wave speeds
+  int mwaves = (type == GKYL_WV_HIGH_ORDER_FLUX) ? eqn->num_waves : 2;
+  int meqn = eqn->num_equations;
+  for (int i = 0; i < mwaves; ++i) {
+    double *w = &waves[i * meqn];
+    for (int j = 0; j < meqn; ++j) {
+      w[j] = 0.0;
+    }
+    s[i] = 0.0;
+  }
   if ((phil < 0.0) || (phir < 0.0)) {
     return wave_embedded(eqn, delta, ql, qr, phil, phir, waves, s);
   } else {
@@ -405,6 +428,47 @@ wave_roe(
   return proj_onto_euler_eigvect(eqn, delta, avg, waves, s);
 }
 
+/**
+ * Compute the flux of a state in the local frame of a face (wv_flux_t).
+ *
+ * @param eqn Base equation object.
+ * @param qlocal State in the local frame.
+ * @param flux On output, flux in the local frame.
+ */
+GKYL_CU_DH static void
+euler_local_flux(const struct gkyl_wv_eqn *eqn, const double *qlocal, double *flux)
+{
+  const struct wv_euler *euler = container_of(eqn, struct wv_euler, eqn);
+  gkyl_euler_flux(euler->gas_gamma, qlocal, flux);
+}
+
+/**
+ * Split a vector into its parts in the characteristic fields of a state (wv_char_parts_t). The
+ * parts are the waves of the Roe solver for the jump vlocal between two copies of the state,
+ * which projects the vector on the eigenvectors of the flux Jacobian at the state.
+ * There are three parts: the two sound fields, and the entropy and shear fields merged.
+ *
+ * @param eqn Base equation object.
+ * @param qlocal State in the local frame.
+ * @param vlocal Vector to split, in the local frame.
+ * @param parts On output, parts of the vector.
+ * @param speeds On output, speeds of the fields.
+ */
+GKYL_CU_DH static void
+euler_char_parts(
+  const struct gkyl_wv_eqn *eqn, const double *qlocal, const double *vlocal, double *parts,
+  double *speeds
+)
+{
+  for (int i = 0; i < 5 * 5; ++i) {
+    parts[i] = 0.0;
+  }
+  for (int i = 0; i < 5; ++i) {
+    speeds[i] = 0.0;
+  }
+  wave_roe(eqn, vlocal, qlocal, qlocal, parts, speeds);
+}
+
 GKYL_CU_DH static void
 qfluct_roe(
   const struct gkyl_wv_eqn *eqn, const double *ql, const double *qr, const double *waves,
@@ -462,6 +526,59 @@ qfluct_roe_l(
   } else {
     return qfluct_lax(eqn, ql, qr, waves, s, amdq, apdq);
   }
+}
+
+GKYL_CU_DH static double
+fused_rotate_waves_qfluct_roe_l(
+  const struct gkyl_wv_eqn *eqn, enum gkyl_wv_flux_type type, const double *tau1,
+  const double *tau2, const double *norm, double lenr, const double *ql, const double *qr,
+  const double phil, const double phir, double *waves, double *s, double *amdq, double *apdq
+)
+{
+  double ql_local[5], qr_local[5];
+  rot_to_local(eqn, tau1, tau2, norm, ql, ql_local);
+  rot_to_local(eqn, tau1, tau2, norm, qr, qr_local);
+
+  double delta[5];
+  delta[0] = qr_local[0] - ql_local[0];
+  delta[1] = qr_local[1] - ql_local[1];
+  delta[2] = qr_local[2] - ql_local[2];
+  delta[3] = qr_local[3] - ql_local[3];
+  delta[4] = qr_local[4] - ql_local[4];
+
+  double amdq_local[5], apdq_local[5];
+
+  double my_max_speed = 0.0;
+  if (type == GKYL_WV_HIGH_ORDER_FLUX && (phil > 0.0) && (phir > 0.0)) {
+    double waves_local[15];
+    my_max_speed = wave_roe(eqn, delta, ql_local, qr_local, waves_local, s);
+    // Rescale speeds (3 waves)
+    s[0] *= lenr;
+    s[1] *= lenr;
+    s[2] *= lenr;
+    qfluct_roe(eqn, ql_local, qr_local, waves_local, s, amdq_local, apdq_local);
+    // Rotate the waves back to global coordinates.
+    rot_to_global(eqn, tau1, tau2, norm, &waves_local[0], &waves[0]);
+    rot_to_global(eqn, tau1, tau2, norm, &waves_local[5], &waves[5]);
+    rot_to_global(eqn, tau1, tau2, norm, &waves_local[10], &waves[10]);
+  } else {
+    double waves_local[10];
+    if ((phil < 0.0) || (phir < 0.0)) {
+      my_max_speed = wave_embedded(eqn, delta, ql_local, qr_local, phil, phir, waves_local, s);
+    } else {
+      my_max_speed = wave_lax(eqn, delta, ql_local, qr_local, waves_local, s);
+    }
+    // Rescale speeds (2 waves)
+    s[0] *= lenr;
+    s[1] *= lenr;
+    qfluct_lax(eqn, ql_local, qr_local, waves_local, s, amdq_local, apdq_local);
+    // Rotate the waves back to global coordinates.
+    rot_to_global(eqn, tau1, tau2, norm, &waves_local[0], &waves[0]);
+    rot_to_global(eqn, tau1, tau2, norm, &waves_local[5], &waves[5]);
+  }
+  rot_to_global(eqn, tau1, tau2, norm, amdq_local, amdq);
+  rot_to_global(eqn, tau1, tau2, norm, apdq_local, apdq);
+  return my_max_speed * lenr;
 }
 
 // HLL
@@ -704,9 +821,11 @@ wave_hllc_l(
 )
 {
   // clear waves and wave speeds
-  for (int i = 0; i < 3; ++i) { // mwaves
-    double *w = &waves[5 * i];
-    for (int j = 0; j < 5; ++j) { // meqn
+  int mwaves = (type == GKYL_WV_HIGH_ORDER_FLUX) ? eqn->num_waves : 2;
+  int meqn = eqn->num_equations;
+  for (int i = 0; i < mwaves; ++i) {
+    double *w = &waves[i * meqn];
+    for (int j = 0; j < meqn; ++j) {
       w[j] = 0.0;
     }
     s[i] = 0.0;
@@ -759,6 +878,59 @@ qfluct_hllc_direct(
 }
 
 GKYL_CU_DH static double
+fused_rotate_waves_qfluct_hllc_l(
+  const struct gkyl_wv_eqn *eqn, enum gkyl_wv_flux_type type, const double *tau1,
+  const double *tau2, const double *norm, double lenr, const double *ql, const double *qr,
+  const double phil, const double phir, double *waves, double *s, double *amdq, double *apdq
+)
+{
+  double ql_local[5], qr_local[5];
+  rot_to_local(eqn, tau1, tau2, norm, ql, ql_local);
+  rot_to_local(eqn, tau1, tau2, norm, qr, qr_local);
+
+  double delta[5];
+  delta[0] = qr_local[0] - ql_local[0];
+  delta[1] = qr_local[1] - ql_local[1];
+  delta[2] = qr_local[2] - ql_local[2];
+  delta[3] = qr_local[3] - ql_local[3];
+  delta[4] = qr_local[4] - ql_local[4];
+
+  double amdq_local[5], apdq_local[5];
+
+  double my_max_speed = 0.0;
+  if (type == GKYL_WV_HIGH_ORDER_FLUX && (phil > 0.0) && (phir > 0.0)) {
+    double waves_local[15];
+    my_max_speed = wave_hllc(eqn, delta, ql_local, qr_local, waves_local, s);
+    // Rescale speeds (3 waves)
+    s[0] *= lenr;
+    s[1] *= lenr;
+    s[2] *= lenr;
+    qfluct_hllc(eqn, ql_local, qr_local, waves_local, s, amdq_local, apdq_local);
+    // Rotate the waves back to global coordinates.
+    rot_to_global(eqn, tau1, tau2, norm, &waves_local[0], &waves[0]);
+    rot_to_global(eqn, tau1, tau2, norm, &waves_local[5], &waves[5]);
+    rot_to_global(eqn, tau1, tau2, norm, &waves_local[10], &waves[10]);
+  } else {
+    double waves_local[10];
+    if ((phil < 0.0) || (phir < 0.0)) {
+      my_max_speed = wave_embedded(eqn, delta, ql_local, qr_local, phil, phir, waves_local, s);
+    } else {
+      my_max_speed = wave_lax(eqn, delta, ql_local, qr_local, waves_local, s);
+    }
+    // Rescale speeds (2 waves)
+    s[0] *= lenr;
+    s[1] *= lenr;
+    qfluct_lax(eqn, ql_local, qr_local, waves_local, s, amdq_local, apdq_local);
+    // Rotate the waves back to global coordinates.
+    rot_to_global(eqn, tau1, tau2, norm, &waves_local[0], &waves[0]);
+    rot_to_global(eqn, tau1, tau2, norm, &waves_local[5], &waves[5]);
+  }
+  rot_to_global(eqn, tau1, tau2, norm, amdq_local, amdq);
+  rot_to_global(eqn, tau1, tau2, norm, apdq_local, apdq);
+  return my_max_speed * lenr;
+}
+
+GKYL_CU_DH static double
 flux_jump(const struct gkyl_wv_eqn *eqn, const double *ql, const double *qr, double *flux_jump)
 {
   const struct wv_euler *euler = container_of(eqn, struct wv_euler, eqn);
@@ -788,6 +960,24 @@ check_inv(const struct gkyl_wv_eqn *eqn, const double *q)
 
   double pr = gkyl_euler_pressure(euler->gas_gamma, q);
   if (pr < 0.0) {
+    return false;
+  }
+
+  return true;
+}
+
+GKYL_CU_DH static bool
+fuse_check_inv(const struct gkyl_wv_eqn *eqn, const double *ql, const double *qr)
+{
+  const struct wv_euler *euler = container_of(eqn, struct wv_euler, eqn);
+
+  if (ql[0] < 0.0 || qr[0] < 0.0) {
+    return false;
+  }
+
+  double pr_l = gkyl_euler_pressure(euler->gas_gamma, ql);
+  double pr_r = gkyl_euler_pressure(euler->gas_gamma, qr);
+  if (pr_l < 0.0 || pr_r < 0.0) {
     return false;
   }
 

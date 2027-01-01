@@ -26,12 +26,6 @@ struct gkyl_moment_species {
 
   enum gkyl_braginskii_type type_brag; // which Braginskii equations
 
-  bool has_friction; // Run with frictional sources.
-  bool use_explicit_friction; // Use an explicit (SSP-RK3) solver for integrating frictional sources.
-  double friction_Z; // Ionization number for frictional sources.
-  double friction_T_elc; // Electron temperature for frictional sources.
-  double friction_Lambda_ee; // Electron-electron collisional term for frictional sources.
-
   bool has_volume_sources; // Run with volume-based geometrical sources.
   double volume_gas_gamma; // Adiabatic index for volume-based geometrical sources.
   double volume_U0; // Initial comoving plasma velocity for volume-based geometrical sources.
@@ -136,6 +130,7 @@ struct gkyl_moment_field {
   double t_ramp_E; // linear ramp for turning on external E field
 
   struct gkyl_wv_embed_geo *embed_geo;
+  struct gkyl_wv_resistive_layer *resistive_layer;
 
   void *app_current_ctx; // context for external electromagnetic fields function
   // pointer to external electromagnetic fields function
@@ -164,6 +159,17 @@ enum gkyl_moment_scheme {
   GKYL_MOMENT_KEP // Kinetic-energy preserving scheme
 };
 
+// Position of the sources in a step of the wave-propagation scheme. S is the source update and
+// H_d the sweep along direction d. Both orders are symmetric in time and second order.
+enum gkyl_moment_source_split {
+  // S(dt/2) H_x(dt/2) H_y(dt/2) H_y(dt/2) H_x(dt/2) S(dt/2) (default). In 1D the step is
+  // S(dt/2) H_x(dt) S(dt/2).
+  GKYL_MOMENT_SOURCE_OUTER = 0,
+  // H_x(dt/2) H_y(dt/2) S(dt) H_y(dt/2) H_x(dt/2), with one source update per step. The explicit
+  // field coupling has one part at each end of a step and requires GKYL_MOMENT_SOURCE_OUTER.
+  GKYL_MOMENT_SOURCE_MIDDLE
+};
+
 // Top-level app parameters
 struct gkyl_moment {
   char name[128]; // name of app: used as output prefix
@@ -184,6 +190,7 @@ struct gkyl_moment {
   double cfl_frac; // CFL fraction to use
 
   enum gkyl_moment_scheme scheme_type; // scheme to update fluid and moment eqns
+  enum gkyl_moment_source_split source_split; // position of the sources in a step (wave-prop only)
 
   enum gkyl_mp_recon mp_recon; // reconstruction scheme to use
   bool skip_mp_limiter; // should MP limiter be skipped?
@@ -199,17 +206,22 @@ struct gkyl_moment {
   struct gkyl_moment_species species[GKYL_MAX_SPECIES]; // species objects
   struct gkyl_moment_field field; // field object
 
-  bool has_collision; // has collisions
-  // scaling factors for collision frequencies so that nu_sr=nu_base_sr/rho_s
-  // nu_rs=nu_base_rs/rho_r, and nu_base_sr=nu_base_rs
+  // Collisions between Euler species (friction, frictional heating and temperature relaxation).
+  // They are part of the implicit source solve of the wave-propagation scheme.
+  bool has_collision;
+  // Scaling factors for the collision frequencies, nu_sr = nu_base_sr * rho_r and
+  // nu_rs = nu_base_rs * rho_s. The app exits if nu_base_sr and nu_base_rs differ.
   double nu_base[GKYL_MAX_SPECIES][GKYL_MAX_SPECIES];
+  // Pairs of charged species collide at the Spitzer frequency of the local densities and
+  // temperatures, with a unit Coulomb logarithm. coll_fac multiplies the collision times. These
+  // pairs take no nu_base.
+  bool has_spitzer_collision;
 
   bool has_nT_sources;
 
   bool has_braginskii; // has Braginskii transport
-  double coll_fac; // Multiplicative collisionality factor for Braginskii and friction/resistivity.
-  double T_elc_ref; // Reference electron temperature for normalized collision time computation.
-  bool no_mag_fit; // Use the fit for the friction coefficient in the unmagnetized limit.
+  // Multiplicative factor of the collision times of Braginskii and of the Spitzer collisions.
+  double coll_fac;
 
   struct gkyl_app_parallelism_inp parallelism; // Parallelism-related inputs.
 };

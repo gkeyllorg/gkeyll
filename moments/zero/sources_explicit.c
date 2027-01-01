@@ -3,8 +3,6 @@
 #include <gkyl_fv_proj.h>
 #include <gkyl_sources_explicit_priv.h>
 #include <gkyl_moment_em_coupling_priv.h>
-#include <gkyl_moment_non_ideal_priv.h>
-#include <gkyl_wv_euler_priv.h>
 #include <gkyl_mat.h>
 
 void
@@ -47,178 +45,6 @@ explicit_nT_source_update(
     double mass = mom_em->param[i].mass;
 
     explicit_nT_source_update_euler(mass, dt, f, f, nT_sources);
-  }
-}
-
-void
-explicit_frictional_source_update_euler(
-  const gkyl_moment_em_coupling *mom_em, double Z, double Lambda_ee, double t_curr, double dt,
-  double *f_elc_old, double *f_ion_old, double *f_elc_new, double *f_ion_new
-)
-{
-  int nfluids = mom_em->nfluids;
-  double pi = M_PI;
-  double coll_fac = mom_em->coll_fac;
-  double alpha_par = 1.0;
-  if (mom_em->no_mag_fit) {
-    alpha_par =
-      1.0 - (pow(Z, 2.0 / 3.0) / ((1.46 * pow(Z, 2.0 / 3.0)) - (0.33 * pow(Z, 1.0 / 3.0)) + 0.888));
-  }
-
-  if (nfluids == 2) {
-    // Grab indices of electron and ion fluid arrays
-    int ELC = mom_em->param[0].charge < 0.0 ? 0 : 1;
-    int ION = (ELC + 1) % 2;
-
-    double charge_elc = mom_em->param[ELC].charge;
-    double mass_elc = mom_em->param[ELC].mass;
-    double charge_ion = mom_em->param[ION].charge;
-    double mass_ion = mom_em->param[ION].mass;
-    double epsilon0 = mom_em->epsilon0;
-
-    double rho_elc = f_elc_old[0];
-    double rho_ion = f_ion_old[0];
-
-    double u_elc = f_elc_old[1], v_elc = f_elc_old[2], w_elc = f_elc_old[3];
-    double u_ion = f_ion_old[1], v_ion = f_ion_old[2], w_ion = f_ion_old[3];
-
-    double n_elc = rho_elc / mass_elc;
-    double n_ion = rho_ion / mass_ion;
-    // Pressure information is different for each equation type
-    // Euler needs to divide out gas_gamma factor to obtain pressure
-    // isothermal Euler input is vth, pressure = rho*vth^2
-    double p_elc;
-    if (mom_em->param[ELC].type == GKYL_EQN_EULER) {
-      p_elc = gkyl_euler_pressure(mom_em->param[ELC].p_fac, f_elc_old);
-    } else if (mom_em->param[ELC].type == GKYL_EQN_ISO_EULER) {
-      p_elc = rho_elc * mom_em->param[ELC].p_fac * mom_em->param[ELC].p_fac;
-    }
-    double p_ion;
-    if (mom_em->param[ION].type == GKYL_EQN_EULER) {
-      p_ion = gkyl_euler_pressure(mom_em->param[ION].p_fac, f_ion_old);
-    } else if (mom_em->param[ION].type == GKYL_EQN_ISO_EULER) {
-      p_ion = rho_ion * mom_em->param[ION].p_fac * mom_em->param[ION].p_fac;
-    }
-
-    double T_elc = p_elc / n_elc;
-    double T_ion = p_ion / n_ion;
-    double T_elc_norm =
-      T_elc / mom_em->T_elc_ref; // Normalize electron temperature to reference value.
-    double tau_ei = calc_tau(
-      log(Lambda_ee), mom_em->coll_fac, epsilon0, charge_elc, charge_ion, mass_elc, mass_ion,
-      rho_ion, T_elc_norm
-    );
-
-    double mom_src_x = -(rho_elc / tau_ei) * (alpha_par * (u_elc - u_ion));
-    double mom_src_y = -(rho_elc / tau_ei) * (alpha_par * (v_elc - v_ion));
-    double mom_src_z = -(rho_elc / tau_ei) * (alpha_par * (w_elc - w_ion));
-
-    double E_src = (mom_src_x * u_ion) + (mom_src_y * v_ion) + (mom_src_z * w_ion) -
-                   3.0 * rho_elc / (mass_ion * tau_ei) * (T_elc - T_ion);
-
-    f_elc_new[1] = f_elc_old[1] + (dt * mom_src_x);
-    f_elc_new[2] = f_elc_old[2] + (dt * mom_src_y);
-    f_elc_new[3] = f_elc_old[3] + (dt * mom_src_z);
-
-    f_ion_new[1] = f_ion_old[1] - (dt * mom_src_x);
-    f_ion_new[2] = f_ion_old[2] - (dt * mom_src_y);
-    f_ion_new[3] = f_ion_old[3] - (dt * mom_src_z);
-
-    if (mom_em->param[0].type == GKYL_EQN_EULER) {
-      f_elc_new[4] = f_elc_old[4] + (dt * E_src);
-    }
-    if (mom_em->param[1].type == GKYL_EQN_EULER) {
-      f_ion_new[4] = f_ion_old[4] - (dt * E_src);
-    }
-
-    f_elc_new[0] = f_elc_old[0];
-    f_ion_new[0] = f_ion_old[0];
-  }
-}
-
-void
-explicit_frictional_source_update(
-  const gkyl_moment_em_coupling *mom_em, double t_curr, const double dt,
-  double *fluid_s[GKYL_MAX_SPECIES]
-)
-{
-  int nfluids = mom_em->nfluids;
-
-  if (nfluids == 2) {
-    // Grab indices of electron and ion fluid arrays
-    int ELC = mom_em->param[0].charge < 0.0 ? 0 : 1;
-    int ION = (ELC + 1) % 2;
-
-    double *f_elc = fluid_s[ELC];
-    double *f_ion = fluid_s[ION];
-
-    double Z = mom_em->friction_Z;
-    double Lambda_ee = mom_em->friction_Lambda_ee;
-
-    int elc_num_equations = 0;
-    int ion_num_equations = 0;
-
-    if (mom_em->param[ELC].type == GKYL_EQN_EULER) {
-      elc_num_equations = 5;
-    } else if (mom_em->param[ELC].type == GKYL_EQN_ISO_EULER) {
-      elc_num_equations = 4;
-    }
-
-    // Right now, we allocate these arrays on the stack with size 5 (current maximum supported number of equations).
-    double f_elc_new[5];
-    double f_elc_stage1[5];
-    double f_elc_stage2[5];
-    double f_elc_old[5];
-
-    if (mom_em->param[ION].type == GKYL_EQN_EULER) {
-      ion_num_equations = 5;
-    } else if (mom_em->param[ION].type == GKYL_EQN_ISO_EULER) {
-      ion_num_equations = 4;
-    }
-
-    // Right now, we allocate these arrays on the stack with size 5 (current maximum supported number of equations).
-    double f_ion_new[5];
-    double f_ion_stage1[5];
-    double f_ion_stage2[5];
-    double f_ion_old[5];
-
-    for (int i = 0; i < elc_num_equations; i++) {
-      f_elc_old[i] = f_elc[i];
-    }
-    for (int i = 0; i < ion_num_equations; i++) {
-      f_ion_old[i] = f_ion[i];
-    }
-
-    explicit_frictional_source_update_euler(
-      mom_em, Z, Lambda_ee, t_curr, dt, f_elc_old, f_ion_old, f_elc_new, f_ion_new
-    );
-    for (int i = 0; i < elc_num_equations; i++) {
-      f_elc_stage1[i] = f_elc_new[i];
-    }
-    for (int i = 0; i < ion_num_equations; i++) {
-      f_ion_stage1[i] = f_ion_new[i];
-    }
-
-    explicit_frictional_source_update_euler(
-      mom_em, Z, Lambda_ee, t_curr + dt, dt, f_elc_stage1, f_ion_stage1, f_elc_new, f_ion_new
-    );
-    for (int i = 0; i < elc_num_equations; i++) {
-      f_elc_stage2[i] = (0.75 * f_elc_old[i]) + (0.25 * f_elc_new[i]);
-    }
-    for (int i = 0; i < ion_num_equations; i++) {
-      f_ion_stage2[i] = (0.75 * f_ion_old[i]) + (0.25 * f_ion_new[i]);
-    }
-
-    explicit_frictional_source_update_euler(
-      mom_em, Z, Lambda_ee, t_curr + (0.5 * dt), dt, f_elc_stage2, f_ion_stage2, f_elc_new,
-      f_ion_new
-    );
-    for (int i = 0; i < elc_num_equations; i++) {
-      f_elc[i] = ((1.0 / 3.0) * f_elc_old[i]) + ((2.0 / 3.0) * f_elc_new[i]);
-    }
-    for (int i = 0; i < ion_num_equations; i++) {
-      f_ion[i] = ((1.0 / 3.0) * f_ion_old[i]) + ((2.0 / 3.0) * f_ion_new[i]);
-    }
   }
 }
 
@@ -4263,6 +4089,35 @@ explicit_higuera_cary_update(
       f[3] = rho * vel[2];
     }
   }
+}
+
+void
+explicit_resistivity_update_maxwell(
+  const gkyl_moment_em_coupling *mom_em, const double U0, const double R0, double t_curr,
+  const double dt, double *em_old, double *em_new, const double *ext_em
+)
+{
+  double a = 1.0 + ((U0 * t_curr) / R0);
+
+  double Ex = em_old[0] + ext_em[0];
+  double Ey = em_old[1] + ext_em[1];
+  double Ez = em_old[2] + ext_em[2];
+
+  double Bx = em_old[3] + ext_em[3];
+  double By = em_old[4] + ext_em[4];
+  double Bz = em_old[5] + ext_em[5];
+
+  for (int i = 0; i < 8; i++) {
+    em_new[i] = em_old[i];
+  }
+
+  em_new[0] -= dt * (U0 / (a * R0)) * 2.0 * Ex;
+  em_new[1] -= dt * (U0 / (a * R0)) * Ey;
+  em_new[2] -= dt * (U0 / (a * R0)) * Ez;
+
+  em_new[3] -= dt * (U0 / (a * R0)) * 2.0 * Bx;
+  em_new[4] -= dt * (U0 / (a * R0)) * By;
+  em_new[5] -= dt * (U0 / (a * R0)) * Bz;
 }
 
 void

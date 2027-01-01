@@ -14,6 +14,17 @@ calc_integ_quant(
     integ_q[i] = 0.0;
   }
 
+#ifdef GKYL_HAVE_CUDA
+  if (gkyl_wv_eqn_is_cu_dev(eqn)) {
+    // The device computes the diagnostics of each cell and sums them.
+    struct gkyl_array *diag = gkyl_array_cu_dev_new(GKYL_DOUBLE, nc, q->size);
+    gkyl_wv_eqn_cons_to_diag_cu(eqn, vol, geom, &update_rng, q, diag);
+    gkyl_array_reduce_range(integ_q, diag, GKYL_SUM, &update_rng);
+    gkyl_array_release(diag);
+    return;
+  }
+#endif
+
   struct gkyl_range_iter iter;
   gkyl_range_iter_init(&iter, &update_rng);
   while (gkyl_range_iter_next(&iter)) {

@@ -6,43 +6,37 @@
 #include <gkyl_alloc.h>
 #include <gkyl_moment.h>
 #include <gkyl_util.h>
-#include <gkyl_wv_iso_euler.h>
+#include <gkyl_wv_euler.h>
+#include <gkyl_wv_resistive_layer.h>
 
 #include <gkyl_null_comm.h>
 
 #ifdef GKYL_HAVE_MPI
 #include <mpi.h>
 #include <gkyl_mpi_comm.h>
+#ifdef GKYL_HAVE_NCCL
+#include <gkyl_nccl_comm.h>
+#endif
 #endif
 
 #include <rt_arg_parse.h>
 
-struct friction_ctx {
+struct plane_wave_1d_ctx {
+  // Mathematical constants (dimensionless).
+  double pi;
+
   // Physical constants (using normalized code units).
   double epsilon0; // Permittivity of free space.
   double mu0; // Permeability of free space.
-  double mass_ion; // Ion mass.
-  double charge_ion; // Ion charge.
-  double mass_elc; // Electron mass.
-  double charge_elc; // Electron charge.
 
-  double n_elc; // Electron number density.
-  double n_ion; // Ion number density.
-  double vt_elc; // Electron thermal velocity.
-  double vt_ion; // Ion thermal velocity.
-
-  double u_elc; // Electron velocity (x-direction).
-  double u_ion; // Ion velocity (x-direction).
-
-  double friction_Z; // Ionization number for frictional sources.
-  double friction_Lambda_ee; // Electron-electron collisional term for frictional sources.
+  double E0; // Reference electric field strength.
+  double k_wave_x; // Wave number (x-direction).
 
   // Derived physical quantities (using normalized code units).
-  double rho_elc; // Electron mass density.
-  double rho_ion; // Ion mass density.
+  double k_norm; // Wave number normalization factor.
+  double k_xn; // Normalized wave number (x-direction).
 
-  double mom_elc; // Electron momentum (x-direction).
-  double mom_ion; // Ion momentum (x-direction).
+  double sigma0;
 
   // Simulation parameters.
   int Nx; // Cell count (x-direction).
@@ -51,76 +45,59 @@ struct friction_ctx {
 
   double t_end; // Final simulation time.
   int num_frames; // Number of output frames.
+  int field_energy_calcs; // Number of times to calculate field energy.
+  int integrated_mom_calcs; // Number of times to calculate integrated moments.
   double dt_failure_tol; // Minimum allowable fraction of initial time-step.
   int num_failures_max; // Maximum allowable number of consecutive small time-steps.
 };
 
-struct friction_ctx
+struct plane_wave_1d_ctx
 create_ctx(void)
 {
+  // Mathematical constants (dimensionless).
+  double pi = M_PI;
+
   // Physical constants (using normalized code units).
   double epsilon0 = 1.0; // Permittivity of free space.
   double mu0 = 1.0; // Permeability of free space.
-  double mass_ion = 1.0; // Ion mass.
-  double charge_ion = 1.0; // Ion charge.
-  double mass_elc = 1.0 / 200.0; // Electron mass.
-  double charge_elc = -1.0; // Electron charge.
 
-  double n_elc = 1.0; // Electron number density.
-  double n_ion = 1.0; // Ion number density.
-  double T_elc = 1.0; // Electron temperature.
-  double T_ion = 1.0; // Ion temperature.
-  double vt_elc = sqrt(T_elc / mass_elc); // Electron thermal velocity.
-  double vt_ion = sqrt(T_ion / mass_ion); // Electron thermal velocity.
-
-  double u_elc = 0.1; // Electron velocity (x-direction).
-  double u_ion = -0.1; // Ion velocity (x-direction).
-
-  double friction_Z = 1.0; // Ionization number for frictional sources.
-  double friction_Lambda_ee =
-    exp(1.0); // Electron-electron collisional term for frictional sources.
+  double E0 = 1.0 / sqrt(2.0); // Reference electric field strength.
+  double k_wave_x = 2.0; // Wave number (x-direction).
 
   // Derived physical quantities (using normalized code units).
-  double rho_elc = n_elc * mass_elc; // Electron mass density.
-  double rho_ion = n_ion * mass_ion; // Ion mass density;
+  double k_norm = sqrt(k_wave_x * k_wave_x); // Wave number normalization factor.
+  double k_xn = k_wave_x / k_norm; // Normalized wave number (x-direction).
 
-  double mom_elc = (n_elc * mass_elc) * u_elc; // Electron momentum (x-direction).
-  double mom_ion = (n_ion * mass_ion) * u_ion; // Ion momenutm (x-direction).
+  double sigma0 = 1.0;
 
   // Simulation parameters.
   int Nx = 128; // Cell count (x-direction).
   double Lx = 1.0; // Domain size (x-direction).
-  double cfl_frac = 1.0; // CFL coefficient.
+  double cfl_frac = 0.8; // CFL coefficient.
 
-  double t_end = 50.0; // Final simulation time.
+  double t_end = 2.0; // Final simulation time.
   int num_frames = 1; // Number of output frames.
+  int field_energy_calcs = INT_MAX; // Number of times to calculate field energy.
+  int integrated_mom_calcs = INT_MAX; // Number of times to calculate integrated moments.
   double dt_failure_tol = 1.0e-4; // Minimum allowable fraction of initial time-step.
   int num_failures_max = 20; // Maximum allowable number of consecutive small time-steps.
 
-  struct friction_ctx ctx = {
+  struct plane_wave_1d_ctx ctx = {
+    .pi = pi,
     .epsilon0 = epsilon0,
     .mu0 = mu0,
-    .mass_ion = mass_ion,
-    .charge_ion = charge_ion,
-    .mass_elc = mass_elc,
-    .charge_elc = charge_elc,
-    .n_elc = n_elc,
-    .n_ion = n_ion,
-    .vt_elc = vt_elc,
-    .vt_ion = vt_ion,
-    .u_elc = u_elc,
-    .u_ion = u_ion,
-    .friction_Z = friction_Z,
-    .friction_Lambda_ee = friction_Lambda_ee,
-    .rho_elc = rho_elc,
-    .rho_ion = rho_ion,
-    .mom_elc = mom_elc,
-    .mom_ion = mom_ion,
+    .E0 = E0,
+    .k_wave_x = k_wave_x,
+    .k_norm = k_norm,
+    .k_xn = k_xn,
     .Nx = Nx,
     .Lx = Lx,
+    .sigma0 = sigma0,
     .cfl_frac = cfl_frac,
     .t_end = t_end,
     .num_frames = num_frames,
+    .field_energy_calcs = field_energy_calcs,
+    .integrated_mom_calcs = integrated_mom_calcs,
     .dt_failure_tol = dt_failure_tol,
     .num_failures_max = num_failures_max,
   };
@@ -129,48 +106,46 @@ create_ctx(void)
 }
 
 void
-evalElcInit(double t, const double *GKYL_RESTRICT xn, double *GKYL_RESTRICT fout, void *ctx)
+evalSigmaInit(double t, const double *GKYL_RESTRICT xn, double *GKYL_RESTRICT sigma, void *ctx)
 {
-  double x = xn[0];
-  struct friction_ctx *app = ctx;
+  double x = xn[0], y = xn[1];
+  struct plane_wave_1d_ctx *app = ctx;
 
-  double rho_elc = app->rho_elc;
-  double mom_elc = app->mom_elc;
+  double sigma0 = app->sigma0;
 
-  // Set electron mass density.
-  fout[0] = rho_elc;
-  // Set electron momentum density.
-  fout[1] = mom_elc;
-  fout[2] = 0.0;
-  fout[3] = 0.0;
-}
-
-void
-evalIonInit(double t, const double *GKYL_RESTRICT xn, double *GKYL_RESTRICT fout, void *ctx)
-{
-  double x = xn[0];
-  struct friction_ctx *app = ctx;
-
-  double rho_ion = app->rho_ion;
-  double mom_ion = app->mom_ion;
-
-  // Set ion mass density.
-  fout[0] = rho_ion;
-  // Set ion momentum density.
-  fout[1] = mom_ion;
-  fout[2] = 0.0;
-  fout[3] = 0.0;
+  sigma[0] = sigma0;
 }
 
 void
 evalFieldInit(double t, const double *GKYL_RESTRICT xn, double *GKYL_RESTRICT fout, void *ctx)
 {
+  double x = xn[0];
+  struct plane_wave_1d_ctx *app = ctx;
+
+  double pi = app->pi;
+
+  double E0 = app->E0;
+  double k_wave_x = app->k_wave_x;
+  double k_xn = app->k_xn;
+
+  double Lx = app->Lx;
+
+  double phi = ((2.0 * pi) / Lx) * (k_wave_x * x);
+
+  double Ex = 0.0; // Total electric field (x-direction).
+  double Ey = E0 * cos(phi); // Total electric field (y-direction).
+  double Ez = E0 * cos(phi); // Total electric field (z-direction).
+
+  double Bx = 0.0; // Total magnetic field (x-direction).
+  double By = -E0 * cos(phi) * k_xn; // Total magnetic field (y-direction).
+  double Bz = E0 * cos(phi) * k_xn; // Total magnetic field (z-direction).
+
   // Set electric field.
-  fout[0] = 0.0, fout[1] = 0.0;
-  fout[2] = 0.0;
+  fout[0] = Ex, fout[1] = Ey;
+  fout[2] = Ez;
   // Set magnetic field.
-  fout[3] = 0.0, fout[4] = 0.0;
-  fout[5] = 0.0;
+  fout[3] = Bx, fout[4] = By;
+  fout[5] = Bz;
   // Set correction potentials.
   fout[6] = 0.0;
   fout[7] = 0.0;
@@ -179,13 +154,33 @@ evalFieldInit(double t, const double *GKYL_RESTRICT xn, double *GKYL_RESTRICT fo
 void
 write_data(struct gkyl_tm_trigger *iot, gkyl_moment_app *app, double t_curr, bool force_write)
 {
-  if (gkyl_tm_trigger_check_and_bump(iot, t_curr)) {
+  if (gkyl_tm_trigger_check_and_bump(iot, t_curr) || force_write) {
     int frame = iot->curr - 1;
     if (force_write) {
       frame = iot->curr;
     }
 
     gkyl_moment_app_write(app, t_curr, frame);
+    gkyl_moment_app_write_field_energy(app);
+    gkyl_moment_app_write_integrated_mom(app);
+  }
+}
+
+void
+calc_field_energy(struct gkyl_tm_trigger *fet, gkyl_moment_app *app, double t_curr, bool force_calc)
+{
+  if (gkyl_tm_trigger_check_and_bump(fet, t_curr) || force_calc) {
+    gkyl_moment_app_calc_field_energy(app, t_curr);
+  }
+}
+
+void
+calc_integrated_mom(
+  struct gkyl_tm_trigger *imt, gkyl_moment_app *app, double t_curr, bool force_calc
+)
+{
+  if (gkyl_tm_trigger_check_and_bump(imt, t_curr) || force_calc) {
+    gkyl_moment_app_calc_integrated_mom(app, t_curr);
   }
 }
 
@@ -205,51 +200,20 @@ main(int argc, char **argv)
     gkyl_mem_debug_set(true);
   }
 
-  struct friction_ctx ctx = create_ctx(); // Context for initialization functions.
+  struct plane_wave_1d_ctx ctx = create_ctx(); // Context for initialization functions.
 
   int NX = APP_ARGS_CHOOSE(app_args.xcells[0], ctx.Nx);
 
-  // Electron/ion equations.
-  struct gkyl_wv_eqn *elc_iso_euler = gkyl_wv_iso_euler_new(ctx.vt_elc, false);
-  struct gkyl_wv_eqn *ion_iso_euler = gkyl_wv_iso_euler_new(ctx.vt_ion, false);
-
-  struct gkyl_moment_species elc = {
-    .name = "elc",
-    .charge = ctx.charge_elc,
-    .mass = ctx.mass_elc,
-    .equation = elc_iso_euler,
-
-    .init = evalElcInit,
-    .ctx = &ctx,
-
-    .has_friction = true,
-    .use_explicit_friction = true,
-    .friction_Z = ctx.friction_Z,
-    .friction_Lambda_ee = ctx.friction_Lambda_ee,
-  };
-
-  struct gkyl_moment_species ion = {
-    .name = "ion",
-    .charge = ctx.charge_ion,
-    .mass = ctx.mass_ion,
-    .equation = ion_iso_euler,
-
-    .init = evalIonInit,
-    .ctx = &ctx,
-
-    .has_friction = true,
-    .use_explicit_friction = true,
-    .friction_Z = ctx.friction_Z,
-    .friction_Lambda_ee = ctx.friction_Lambda_ee,
-  };
+  struct gkyl_wv_resistive_layer *resistive_layer =
+    gkyl_wv_resistive_layer_new(evalSigmaInit, &ctx);
 
   // Field.
   struct gkyl_moment_field field = {
     .epsilon0 = ctx.epsilon0,
     .mu0 = ctx.mu0,
-    .mag_error_speed_fact = 1.0,
 
-    .is_static = true,
+    .resistive_layer = resistive_layer,
+
     .init = evalFieldInit,
     .ctx = &ctx,
   };
@@ -264,10 +228,7 @@ main(int argc, char **argv)
   // Create global range.
   int cells[] = {NX};
   int dim = sizeof(cells) / sizeof(cells[0]);
-  struct gkyl_range global_r;
-  gkyl_create_global_range(dim, cells, &global_r);
 
-  // Create decomposition.
   int cuts[dim];
 #ifdef GKYL_HAVE_MPI
   for (int d = 0; d < dim; d++) {
@@ -283,25 +244,23 @@ main(int argc, char **argv)
   }
 #endif
 
-  struct gkyl_rect_decomp *decomp = gkyl_rect_decomp_new_from_cuts(dim, cuts, &global_r);
-
   // Construct communicator for use in app.
   struct gkyl_comm *comm;
 #ifdef GKYL_HAVE_MPI
-  if (app_args.use_mpi) {
-    comm =
-      gkyl_mpi_comm_new(&(struct gkyl_mpi_comm_inp){.mpi_comm = MPI_COMM_WORLD, .decomp = decomp});
+  if (app_args.use_gpu && app_args.use_mpi) {
+#ifdef GKYL_HAVE_NCCL
+    comm = gkyl_nccl_comm_new(&(struct gkyl_nccl_comm_inp){.mpi_comm = MPI_COMM_WORLD});
+#else
+    printf(" Using -g and -M together requires NCCL.\n");
+    assert(0 == 1);
+#endif
+  } else if (app_args.use_mpi) {
+    comm = gkyl_mpi_comm_new(&(struct gkyl_mpi_comm_inp){.mpi_comm = MPI_COMM_WORLD});
   } else {
-    comm = gkyl_null_comm_inew(&(struct gkyl_null_comm_inp){
-      .decomp = decomp,
-      .use_gpu = app_args.use_gpu,
-    });
+    comm = gkyl_null_comm_inew(&(struct gkyl_null_comm_inp){.use_gpu = app_args.use_gpu});
   }
 #else
-  comm = gkyl_null_comm_inew(&(struct gkyl_null_comm_inp){
-    .decomp = decomp,
-    .use_gpu = app_args.use_gpu,
-  });
+  comm = gkyl_null_comm_inew(&(struct gkyl_null_comm_inp){.use_gpu = app_args.use_gpu});
 #endif
 
   int my_rank;
@@ -320,21 +279,17 @@ main(int argc, char **argv)
     }
     goto mpifinalize;
   }
-
   // Moment app.
   struct gkyl_moment app_inp = {
 
     .ndim = 1,
-    .lower = {-0.5 * ctx.Lx},
-    .upper = {0.5 * ctx.Lx},
+    .lower = {0.0},
+    .upper = {ctx.Lx},
     .cells = {NX},
 
     .num_periodic_dir = 1,
     .periodic_dirs = {0},
     .cfl_frac = ctx.cfl_frac,
-
-    .num_species = 2,
-    .species = {elc, ion},
 
     .field = field,
 
@@ -349,16 +304,57 @@ main(int argc, char **argv)
   // Initial and final simulation times.
   double t_curr = 0.0, t_end = ctx.t_end;
 
+  // Initialize simulation.
+  int frame_curr = 0;
+  if (app_args.is_restart) {
+    struct gkyl_app_restart_status status =
+      gkyl_moment_app_read_from_frame(app, app_args.restart_frame);
+
+    if (status.io_status != GKYL_ARRAY_RIO_SUCCESS) {
+      gkyl_moment_app_cout(
+        app, stderr, "*** Failed to read restart file! (%s)\n",
+        gkyl_array_rio_status_msg(status.io_status)
+      );
+      goto freeresources;
+    }
+
+    frame_curr = status.frame;
+    t_curr = status.stime;
+
+    gkyl_moment_app_cout(app, stdout, "Restarting from frame %d", frame_curr);
+    gkyl_moment_app_cout(app, stdout, " at time = %g\n", t_curr);
+  } else {
+    gkyl_moment_app_apply_ic(app, t_curr);
+  }
+
+  // Create trigger for field energy.
+  int field_energy_calcs = ctx.field_energy_calcs;
+  struct gkyl_tm_trigger fe_trig = {
+    .dt = t_end / field_energy_calcs,
+    .tcurr = t_curr,
+    .curr = frame_curr,
+  };
+
+  calc_field_energy(&fe_trig, app, t_curr, false);
+
+  // Create trigger for integrated moments.
+  int integrated_mom_calcs = ctx.integrated_mom_calcs;
+  struct gkyl_tm_trigger im_trig = {
+    .dt = t_end / integrated_mom_calcs,
+    .tcurr = t_curr,
+    .curr = frame_curr,
+  };
+
+  calc_integrated_mom(&im_trig, app, t_curr, false);
+
   // Create trigger for IO.
   int num_frames = ctx.num_frames;
-  struct gkyl_tm_trigger io_trig = {.dt = t_end / num_frames};
+  struct gkyl_tm_trigger io_trig = {.dt = t_end / num_frames, .tcurr = t_curr, .curr = frame_curr};
 
-  // Initialize simulation.
-  gkyl_moment_app_apply_ic(app, t_curr);
   write_data(&io_trig, app, t_curr, false);
 
-  // Compute estimate of maximum stable time-step.
-  double dt = gkyl_moment_app_max_dt(app);
+  // Compute initial guess of maximum stable time-step.
+  double dt = t_end - t_curr;
 
   // Initialize small time-step check.
   double dt_init = -1.0, dt_failure_tol = ctx.dt_failure_tol;
@@ -378,6 +374,8 @@ main(int argc, char **argv)
     t_curr += status.dt_actual;
     dt = status.dt_suggested;
 
+    calc_field_energy(&fe_trig, app, t_curr, false);
+    calc_integrated_mom(&im_trig, app, t_curr, false);
     write_data(&io_trig, app, t_curr, false);
 
     if (dt_init < 0.0) {
@@ -393,6 +391,11 @@ main(int argc, char **argv)
         gkyl_moment_app_cout(
           app, stdout, "%d consecutive times. Aborting simulation ....\n", num_failures_max
         );
+
+        calc_field_energy(&fe_trig, app, t_curr, true);
+        calc_integrated_mom(&im_trig, app, t_curr, true);
+        write_data(&io_trig, app, t_curr, true);
+
         break;
       }
     } else {
@@ -402,6 +405,8 @@ main(int argc, char **argv)
     step += 1;
   }
 
+  calc_field_energy(&fe_trig, app, t_curr, false);
+  calc_integrated_mom(&im_trig, app, t_curr, false);
   write_data(&io_trig, app, t_curr, false);
   gkyl_moment_app_stat_write(app);
 
@@ -415,10 +420,8 @@ main(int argc, char **argv)
   gkyl_moment_app_cout(app, stdout, "Source updates took %g secs\n", stat.sources_tm);
   gkyl_moment_app_cout(app, stdout, "Total updates took %g secs\n", stat.total_tm);
 
+freeresources:
   // Free resources after simulation completion.
-  gkyl_wv_eqn_release(elc_iso_euler);
-  gkyl_wv_eqn_release(ion_iso_euler);
-  gkyl_rect_decomp_release(decomp);
   gkyl_comm_release(comm);
   gkyl_moment_app_release(app);
 

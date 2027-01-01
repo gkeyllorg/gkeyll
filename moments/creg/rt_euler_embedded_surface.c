@@ -141,12 +141,6 @@ evalEulerInit(double t, const double *GKYL_RESTRICT xn, double *GKYL_RESTRICT fo
     p = app->p1;
   }
 
-  if (((x - xc) * (x - xc) + (y - yc) * (y - yc)) < r * r) {
-    rho = 0.01;
-    u = 0.0;
-    p = 0.01;
-  }
-
   double mom_x = rho * u; // Fluid momentum density (x-direction).
   double mom_y = 0.0; // Fluid momentum density (y-direction).
   double mom_z = 0.0; // Fluid momentum density (z-direction).
@@ -217,7 +211,7 @@ main(int argc, char **argv)
   int NY = APP_ARGS_CHOOSE(app_args.xcells[1], ctx.Ny);
 
   struct gkyl_wv_embed_geo *embed_geo =
-    gkyl_wv_embed_geo_new(GKYL_EMBED_REFLECT, evalPhiInit, NULL, &ctx);
+    gkyl_wv_embed_geo_new(GKYL_EMBED_BC_REFLECT, GKYL_EMBED_EXCISE, evalPhiInit, NULL, NULL, &ctx);
 
   // Fluid equations.
   struct gkyl_wv_eqn *euler = gkyl_wv_euler_inew(&(struct gkyl_wv_euler_inp){
