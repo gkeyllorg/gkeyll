@@ -44,6 +44,25 @@ dg_pkpm_remap_flux_surf_setup(
   up->map_stride = inp->node_geom->map_stride;
   up->face = inp->node_geom->face;
   up->stride = inp->node_geom->stride;
+  // The exterior side of each edge: the boundary cell on its opposite face with its distributions
+  // (copy), or on the edge without them (absorbing).
+  for (int e = 0; e < 2 * GKYL_MAX_CDIM; ++e) {
+    up->edge_ext_side[e] = 0;
+    up->edge_has_dist[e] = 1;
+  }
+  for (int e = 0; e < 2 * cdim; ++e) {
+    int edge = e < cdim ? -1 : 1;
+    assert(
+      inp->bc[e] == GKYL_DG_FLUID_FLUX_BC_NONE || inp->bc[e] == GKYL_DG_FLUID_FLUX_BC_COPY ||
+      inp->bc[e] == GKYL_DG_FLUID_FLUX_BC_ABSORB
+    );
+    if (inp->bc[e] == GKYL_DG_FLUID_FLUX_BC_COPY) {
+      up->edge_ext_side[e] = -edge;
+    } else if (inp->bc[e] == GKYL_DG_FLUID_FLUX_BC_ABSORB) {
+      up->edge_ext_side[e] = edge;
+      up->edge_has_dist[e] = 0;
+    }
+  }
 
   int nv = up->num_vel_cells, nn = up->num_nodes, na = up->num_trans_modes;
   // The physical edges of the velocity cells from the (continuous, piecewise-linear) velocity
@@ -181,6 +200,7 @@ dg_pkpm_remap_flux_surf_setup(
   }
 
   up->column = 0;
+  up->owner_column = 0;
   up->block_traces = 0;
   up->remap_flux = 0;
   up->label_flux = 0;
@@ -216,6 +236,7 @@ gkyl_dg_pkpm_remap_flux_surf_inew(const struct gkyl_dg_pkpm_remap_flux_surf_inp 
   int nflux = PKPM_DIST_NUM_BLOCKS * up->num_surf_basis, nslot = nv + 1;
   int ncoef = PKPM_REMAP_FLUX_NUM_COEFF;
   up->column = gkyl_malloc(2 * nv * sizeof(long));
+  up->owner_column = gkyl_malloc(nv * sizeof(long));
   up->block_traces = gkyl_malloc(2 * nv * nflux * sizeof(double));
   up->remap_flux = gkyl_malloc(2 * nv * nflux * sizeof(double));
   up->label_flux = gkyl_malloc(nv * nflux * sizeof(double));
@@ -249,13 +270,14 @@ gkyl_dg_pkpm_remap_flux_surf_inew(const struct gkyl_dg_pkpm_remap_flux_surf_inp 
   return up;
 }
 
-// The face between the configuration cells idx_l (lower) and idx_r (upper) in direction dir. The
-// fluxes, the blend and the rates of the face are stored on idx_r, which holds its terms of the
-// map. Every face runs the same operations: the remap flux and
+// The face between the configuration cells idx_l (lower) and idx_r (upper) in direction dir;
+// edge = -1 (+1) on a face of the lower (upper) edge of the direction with a flux boundary
+// condition, 0 on every other face. The fluxes, the blend and the rates of the face are stored on
+// idx_r, which holds its terms of the map. Every face runs the same operations: the remap flux and
 // the label-paired flux of every node, combined with the blend weight of the face.
 static void
 remap_flux_face(
-  struct gkyl_dg_pkpm_remap_flux_surf *up, int dir, const int *idx_l, const int *idx_r,
+  struct gkyl_dg_pkpm_remap_flux_surf *up, int dir, int edge, const int *idx_l, const int *idx_r,
   const struct gkyl_range *conf_range_ext, const struct gkyl_range *phase_range,
   const struct gkyl_range *phase_range_ext, const struct gkyl_array *bvar,
   const struct gkyl_array *fluid, const struct gkyl_array *u, const struct gkyl_array *xi,
@@ -276,15 +298,25 @@ remap_flux_face(
   }
   for (int s = 0; s < 2; ++s) {
     cloc[s] = gkyl_range_idx(conf_range_ext, idx[s]);
+  }
+  // The cell of each side (its own, or the boundary cell for the exterior side of an edge with a
+  // flux boundary condition), the face of that cell its traces are taken on, and the terms of the
+  // map of that face. The field direction of each side is that of its own cell.
+  struct pkpm_remap_flux_sides sides;
+  pkpm_remap_flux_face_sides(up, dir, edge, cloc[0], cloc[1], &sides);
+  const struct gkyl_dg_map_face *side_map[2];
+  for (int s = 0; s < 2; ++s) {
+    long side_loc = cloc[sides.cell[s]];
     bvar_s[s] = gkyl_array_cfetch(bvar, cloc[s]);
-    fluid_s[s] = gkyl_array_cfetch(fluid, cloc[s]);
-    u_s[s] = gkyl_array_cfetch(u, cloc[s]);
-    xi_s[s] = gkyl_array_cfetch(xi, cloc[s]);
-    theta_s[s] = gkyl_array_cfetch(theta, cloc[s]);
+    fluid_s[s] = gkyl_array_cfetch(fluid, side_loc);
+    u_s[s] = gkyl_array_cfetch(u, side_loc);
+    xi_s[s] = gkyl_array_cfetch(xi, side_loc);
+    theta_s[s] = gkyl_array_cfetch(theta, side_loc);
+    side_map[s] = gkyl_dg_node_geom_face_map(up->face_map, up->map_stride, nn, dir, sides.map[s]);
 
     int col_idx[GKYL_MAX_DIM] = {0};
     for (int d = 0; d < cdim; ++d) {
-      col_idx[d] = idx[s][d];
+      col_idx[d] = idx[sides.cell[s]][d];
     }
     struct gkyl_range column;
     gkyl_range_deflate(&column, phase_range_ext, rem_dir, col_idx);
@@ -292,6 +324,16 @@ remap_flux_face(
       int jv = phase_range->lower[cdim] + k;
       up->column[s * nv + k] = gkyl_range_idx(&column, &jv);
     }
+  }
+  int owner_idx[GKYL_MAX_DIM] = {0};
+  for (int d = 0; d < cdim; ++d) {
+    owner_idx[d] = idx_r[d];
+  }
+  struct gkyl_range owner_range;
+  gkyl_range_deflate(&owner_range, phase_range_ext, rem_dir, owner_idx);
+  for (int k = 0; k < nv; ++k) {
+    int jv = phase_range->lower[cdim] + k;
+    up->owner_column[k] = gkyl_range_idx(&owner_range, &jv);
   }
 
   const struct gkyl_dg_map_face *face_map =
@@ -301,13 +343,21 @@ remap_flux_face(
 
   // 1. The modal block traces of both velocity columns, once per face. The stored blocks carry
   // the velocity-space Jacobian of their velocity cell, divided out here; the Jacobian of the grid
-  // is divided out at the nodes.
+  // is divided out at the nodes. A side with distributions takes them on its own side of the
+  // face (the cell of side 0 on its upper face, that of side 1 on its lower face); the traces of
+  // an empty side are zero.
   for (int k = 0; k < nv; ++k) {
     double jvinv = 1.0 / up->vel_jacob[k];
     up->trace[dir](
       jvinv, gkyl_array_cfetch(fin, up->column[k]), gkyl_array_cfetch(fin, up->column[nv + k]),
       &up->block_traces[k * nflux], &up->block_traces[(nv + k) * nflux]
     );
+    for (int s = 0; s < 2; ++s) {
+      double *side_traces = &up->block_traces[(s * nv + k) * nflux];
+      for (int m = 0; m < nflux; ++m) {
+        side_traces[m] = sides.has_dist[s] ? side_traces[m] : 0.0;
+      }
+    }
   }
 
   // 2. The traces of the frame and the face coefficients of every node. The thermal speed of each
@@ -315,14 +365,17 @@ remap_flux_face(
   double xi_face[2][PKPM_MAX_CONF_BASIS];
   const double *xi_face_s[2] = {xi_face[0], xi_face[1]};
   for (int s = 0; s < 2; ++s) {
-    pkpm_remap_flux_xi_face(up, dir, s == 0 ? 1.0 : -1.0, fluid_s[s], xi_s[s], xi_face[s]);
+    pkpm_remap_flux_xi_face(
+      up, dir, sides.trace[s] == 0 ? 1.0 : -1.0, fluid_s[s], xi_s[s], xi_face[s]
+    );
   }
   int admissible = 1;
   for (int i = 0; i < nn; ++i) {
-    admissible = pkpm_remap_flux_node_traces(
-                   up, dir, i, &frame[i], bvar_s, fluid_s, u_s, xi_face_s, theta_s, &up->nodes[i]
-                 ) &&
-                 admissible;
+    admissible =
+      pkpm_remap_flux_node_traces(
+        up, dir, i, &frame[i], sides.trace, bvar_s, fluid_s, u_s, xi_face_s, theta_s, &up->nodes[i]
+      ) &&
+      admissible;
   }
 
   // 3. The remap flux and the label-paired flux of every node, kinetic and fluid, the shares of
@@ -346,12 +399,14 @@ remap_flux_face(
     // and the weight of the node times the area element of the face and the transverse modes.
     double psi_side[2][PKPM_REMAP_FLUX_MAX_TRANS_MODES], wpsi[PKPM_REMAP_FLUX_MAX_TRANS_MODES];
     const double *psi[2] = {psi_side[0], psi_side[1]};
+    double rjac[2] = {side_map[0][i].rjac[sides.trace[0]], side_map[1][i].rjac[sides.trace[1]]};
     for (int a = 0; a < na; ++a) {
-      psi_side[0][a] = face_map[i].rjac[0] * up->psi[i * na + a];
-      psi_side[1][a] = face_map[i].rjac[1] * up->psi[i * na + a];
+      psi_side[0][a] = rjac[0] * up->psi[i * na + a];
+      psi_side[1][a] = rjac[1] * up->psi[i * na + a];
       wpsi[a] = face_map[i].area * up->wpsi[i * na + a];
     }
-    double speed_fac = face_map[i].area * fmax(face_map[i].rjac[0], face_map[i].rjac[1]);
+    double speed_fac =
+      face_map[i].area * fmax(face_map[i].rjac[sides.recv[0]], face_map[i].rjac[sides.recv[1]]);
     double mom[PKPM_RF_NUM_MOMS], node_flux[PKPM_FLUID_NUM_COMP];
     pkpm_remap_flux_node_frame(nd, admissible);
     pkpm_remap_flux_node_remap(up, dir, psi, wpsi, nd, nflux, mom, share);
@@ -374,7 +429,7 @@ remap_flux_face(
   double rate = 1.5 * (2.0 / up->phase_grid.dx[dir]);
   double alpha_fluid = 0.0;
   for (int k = 0; k < nv; ++k) {
-    ((double *)gkyl_array_fetch(rate_surf_f, up->column[nv + k]))[dir] =
+    ((double *)gkyl_array_fetch(rate_surf_f, up->owner_column[k]))[dir] =
       rate * up->cell_speed[2 * k];
     alpha_fluid = fmax(alpha_fluid, up->cell_speed[2 * k + 1]);
   }
@@ -392,7 +447,7 @@ remap_flux_face(
   }
   for (int k = 0; k < nv; ++k) {
     double *out =
-      &((double *)gkyl_array_fetch(conf_flux_surf, up->column[nv + k]))[2 * dir * nflux];
+      &((double *)gkyl_array_fetch(conf_flux_surf, up->owner_column[k]))[2 * dir * nflux];
     const double *label = &up->label_flux[k * nflux];
     for (int s = 0; s < 2; ++s) {
       const double *remap = &up->remap_flux[(s * nv + k) * nflux];
@@ -430,21 +485,27 @@ gkyl_dg_pkpm_remap_flux_surf_advance(
   gkyl_range_iter_init(&iter, conf_range);
   while (gkyl_range_iter_next(&iter)) {
     for (int dir = 0; dir < cdim; ++dir) {
-      // Lower face: the lower neighbor (interior or ghost) is the l side.
+      // Lower face: the lower neighbor (interior or ghost) is the l side. On the lower edge of
+      // the range with a flux boundary condition the face takes its exterior side from this cell.
       gkyl_copy_int_arr(cdim, iter.idx, idx_l);
       idx_l[dir] = idx_l[dir] - 1;
+      int edge_lo = (iter.idx[dir] == conf_range->lower[dir] && up->edge_ext_side[dir] != 0) ? -1 :
+                                                                                               0;
       remap_flux_face(
-        up, dir, idx_l, iter.idx, conf_range_ext, phase_range, phase_range_ext, bvar, fluid, u, xi,
-        theta, fin, conf_flux_surf, fluid_flux_surf, rate_surf_f, rate_surf_fluid, blend
+        up, dir, edge_lo, idx_l, iter.idx, conf_range_ext, phase_range, phase_range_ext, bvar,
+        fluid, u, xi, theta, fin, conf_flux_surf, fluid_flux_surf, rate_surf_f, rate_surf_fluid,
+        blend
       );
       // Upper end of the range: the face owned by the upper neighbor, with the current cell as
       // the l side.
       if (iter.idx[dir] == conf_range->upper[dir]) {
         gkyl_copy_int_arr(cdim, iter.idx, idx_r);
         idx_r[dir] = idx_r[dir] + 1;
+        int edge_up = up->edge_ext_side[dir + cdim] != 0 ? 1 : 0;
         remap_flux_face(
-          up, dir, iter.idx, idx_r, conf_range_ext, phase_range, phase_range_ext, bvar, fluid, u,
-          xi, theta, fin, conf_flux_surf, fluid_flux_surf, rate_surf_f, rate_surf_fluid, blend
+          up, dir, edge_up, iter.idx, idx_r, conf_range_ext, phase_range, phase_range_ext, bvar,
+          fluid, u, xi, theta, fin, conf_flux_surf, fluid_flux_surf, rate_surf_f, rate_surf_fluid,
+          blend
         );
       }
     }
@@ -514,6 +575,7 @@ gkyl_dg_pkpm_remap_flux_surf_release(struct gkyl_dg_pkpm_remap_flux_surf *up)
     gkyl_cu_free(up->on_dev);
   } else {
     gkyl_free(up->column);
+    gkyl_free(up->owner_column);
     gkyl_free(up->block_traces);
     gkyl_free(up->remap_flux);
     gkyl_free(up->label_flux);

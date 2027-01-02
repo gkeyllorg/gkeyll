@@ -127,6 +127,19 @@ struct pkpm_remap_flux_node {
   int num_kinks;
 };
 
+// The cells that give the two sides of a face. On a face between two cells each side is its own
+// cell on its own face. On a face of an edge with a flux boundary condition the exterior side is
+// the boundary cell on one of its two faces, with or without its distributions.
+struct pkpm_remap_flux_sides {
+  int cell[2]; // Cell of the state of side s: 0 the lower cell of the face, 1 the upper.
+  int trace[2]; // Face of that cell its traces are taken on: 0 its upper face, 1 its lower.
+  long map[2]; // Cell that owns that face: the Jacobian of side s is its rjac[trace[s]].
+  int has_dist[2]; // Whether the side has distributions (0: an empty side).
+  // Side of the face of the cell that receives the flux of side s, whose Jacobian on the face the
+  // rate takes: its own, or that of the boundary cell for the exterior side of an edge.
+  int recv[2];
+};
+
 struct gkyl_dg_pkpm_remap_flux_surf {
   struct gkyl_rect_grid phase_grid; // Phase-space grid.
   int cdim; // Configuration-space dimensions.
@@ -145,6 +158,12 @@ struct gkyl_dg_pkpm_remap_flux_surf {
   // and their cell stride.
   const struct gkyl_array *face;
   int stride;
+  // Flux boundary condition of each edge ([d] the lower edge of direction d, [d + cdim] the upper):
+  // the face of the boundary cell that gives the exterior side (-1 its lower face, +1 its upper, 0
+  // an edge without one, whose faces take the ghost cell), and whether the exterior side has the
+  // distributions of the boundary cell.
+  int edge_ext_side[2 * GKYL_MAX_CDIM];
+  int edge_has_dist[2 * GKYL_MAX_CDIM];
   pkpm_remap_flux_trace_t trace[3]; // Block traces in each direction.
   pkpm_remap_flux_to_face_t to_face; // Blocks of a velocity cell at a node, in both frames.
   // One interval of the velocity supermesh of a transverse node: the flux at its 3 Gauss-Legendre
@@ -177,7 +196,8 @@ struct gkyl_dg_pkpm_remap_flux_surf {
   double node_to_face; // Distance from the midpoint of a line's nodes to a face over their spacing.
 
   // Workspace for one face.
-  long *column; // Phase index of each velocity cell, [side][cell].
+  long *column; // Phase index of each velocity cell of the cell of each side, [side][cell].
+  long *owner_column; // Phase index of each velocity cell of the owning cell of the face, [cell].
   double *block_traces; // Modal block traces, [side][cell][block][mode].
   double *remap_flux; // Remap flux of the face, [side][cell][block][mode].
   double *label_flux; // Label-paired flux of the face (both sides receive it), [cell][block][mode].
@@ -243,6 +263,36 @@ pkpm_remap_flux_trace_at(int num_basis, const double *table, const double *coeff
     val += table[m] * coeff[m];
   }
   return val;
+}
+
+// The sides of the face of direction dir between the cells at the linear indices loc_l (lower) and
+// loc_r (upper). edge = 0: a face between two cells. edge = -1 (+1): a face of the lower (upper)
+// edge of the direction, which has a flux boundary condition; its exterior side is the boundary
+// cell on the face of the condition.
+GKYL_CU_DH static inline void
+pkpm_remap_flux_face_sides(
+  const struct gkyl_dg_pkpm_remap_flux_surf *up, int dir, int edge, long loc_l, long loc_r,
+  struct pkpm_remap_flux_sides *sides
+)
+{
+  for (int s = 0; s < 2; ++s) {
+    sides->cell[s] = s;
+    sides->trace[s] = s;
+    sides->map[s] = loc_r;
+    sides->has_dist[s] = 1;
+    sides->recv[s] = s;
+  }
+  if (edge != 0) {
+    int e = edge < 0 ? dir : dir + up->cdim;
+    int ext = edge < 0 ? 0 : 1, skin = 1 - ext;
+    long loc_skin = edge < 0 ? loc_r : loc_l, loc_ghost = edge < 0 ? loc_l : loc_r;
+    sides->cell[ext] = skin;
+    sides->trace[ext] = up->edge_ext_side[e] > 0 ? 0 : 1;
+    sides->map[ext] =
+      gkyl_dg_node_geom_skin_face_loc(edge, up->edge_ext_side[e], loc_skin, loc_ghost);
+    sides->has_dist[ext] = up->edge_has_dist[e];
+    sides->recv[ext] = skin;
+  }
 }
 
 // The largest share of the flux outside the receiving side's velocity grid.
@@ -324,13 +374,15 @@ pkpm_remap_flux_xi_face(
 // Fill the frame of one transverse node of a face of direction dir, whose frame is frame:
 // the traces of both sides, their vectors by their components in the frame of the node, and the
 // coefficients of the flux through the first direction of the frame, the normal of the face.
-// Returns whether both sides admit the frame map.
+// The fluid state, the flow, the thermal speed and theta of side s are traced on the face trace[s]
+// of their cell (0 its upper face, 1 its lower), the field direction on the face itself. Returns
+// whether both sides admit the frame map.
 GKYL_CU_DH static inline int
 pkpm_remap_flux_node_traces(
   const struct gkyl_dg_pkpm_remap_flux_surf *up, int dir, int node,
-  const struct gkyl_gr_face_frame *frame, const double *const *bvar, const double *const *fluid,
-  const double *const *u, const double *const *xi, const double *const *theta,
-  struct pkpm_remap_flux_node *nd
+  const struct gkyl_gr_face_frame *frame, const int *trace, const double *const *bvar,
+  const double *const *fluid, const double *const *u, const double *const *xi,
+  const double *const *theta, struct pkpm_remap_flux_node *nd
 )
 {
   int nc = up->num_conf_basis, nn = up->num_nodes, admissible = 1;
@@ -340,7 +392,8 @@ pkpm_remap_flux_node_traces(
     nd->rot[6 + i] = frame->tau2[i];
   }
   for (int s = 0; s < 2; ++s) {
-    const double *table = &up->conf_trace[dir][(s * nn + node) * nc];
+    const double *table = &up->conf_trace[dir][(trace[s] * nn + node) * nc];
+    const double *table_b = &up->conf_trace[dir][(s * nn + node) * nc];
     struct pkpm_remap_flux_side *sd = &nd->side[s];
     sd->rho = pkpm_remap_flux_trace_at(nc, table, fluid[s]);
     sd->xi = pkpm_remap_flux_trace_at(nc, table, xi[s]);
@@ -348,7 +401,7 @@ pkpm_remap_flux_node_traces(
     double u_node[3], b_node[3];
     for (int k = 0; k < 3; ++k) {
       u_node[k] = pkpm_remap_flux_trace_at(nc, table, &u[s][k * nc]);
-      b_node[k] = pkpm_remap_flux_trace_at(nc, table, &bvar[s][k * nc]);
+      b_node[k] = pkpm_remap_flux_trace_at(nc, table_b, &bvar[s][k * nc]);
     }
     pkpm_harm_vec_to_frame(nd->rot, u_node, sd->u);
     pkpm_harm_vec_to_frame(nd->rot, b_node, sd->b);

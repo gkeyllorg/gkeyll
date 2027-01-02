@@ -87,6 +87,40 @@ vm_pkpm_species_bc_is_supported(enum gkyl_species_bc_type bc_type)
          bc_type == GKYL_SPECIES_REFLECT || bc_type == GKYL_SPECIES_FIXED_FUNC;
 }
 
+// The flux boundary condition of the face fluxes on the lower (edge = 0) or upper (edge = 1) edge
+// of direction dir: on an edge of the domain this rank holds, where the distributions and the
+// fluid state both take a copy or both an absorbing boundary condition, the faces take their
+// exterior side from the boundary cell. The faces of every other edge take the ghost cell.
+static enum gkyl_dg_fluid_flux_bc
+vm_pkpm_species_flux_bc(
+  const gkyl_vlasov_app *app, const struct vlasov_species *s, int dir, int edge
+)
+{
+  for (int p = 0; p < app->num_periodic_dir; ++p) {
+    if (app->periodic_dirs[p] == dir) {
+      return GKYL_DG_FLUID_FLUX_BC_NONE;
+    }
+  }
+  bool holds_edge = edge == 0 ? app->local.lower[dir] == app->global.lower[dir] :
+                                app->local.upper[dir] == app->global.upper[dir];
+  const struct gkyl_vlasov_bcs *bcs[3] = {
+    &s->kinetic->info.bcx, &s->kinetic->info.bcy, &s->kinetic->info.bcz
+  };
+  const struct gkyl_vlasov_bcs *bcs_fluid[3] = {
+    &s->fluid->info.bcx, &s->fluid->info.bcy, &s->fluid->info.bcz
+  };
+  enum gkyl_species_bc_type bc = edge == 0 ? bcs[dir]->lower.type : bcs[dir]->upper.type;
+  enum gkyl_species_bc_type bc_fluid = edge == 0 ? bcs_fluid[dir]->lower.type :
+                                                   bcs_fluid[dir]->upper.type;
+  if (holds_edge && bc == GKYL_SPECIES_COPY && bc_fluid == GKYL_SPECIES_COPY) {
+    return GKYL_DG_FLUID_FLUX_BC_COPY;
+  }
+  if (holds_edge && bc == GKYL_SPECIES_ABSORB && bc_fluid == GKYL_SPECIES_ABSORB) {
+    return GKYL_DG_FLUID_FLUX_BC_ABSORB;
+  }
+  return GKYL_DG_FLUID_FLUX_BC_NONE;
+}
+
 // The basic boundary condition of the distributions for a kinetic BC type. A reflecting wall
 // uses the field-aligned reflection updater instead; the basic updater is not applied there.
 static enum gkyl_bc_basic_type
@@ -714,6 +748,10 @@ vm_pkpm_species_init(struct gkyl_vm *pkpm, struct gkyl_vlasov_app *app, struct v
     .num_face_nodes = s->kinetic->pkpm.num_face_nodes,
     .use_gpu = app->use_gpu,
   };
+  for (int d = 0; d < cdim; ++d) {
+    face_flux_inp.bc[d] = vm_pkpm_species_flux_bc(app, s, d, 0);
+    face_flux_inp.bc[d + cdim] = vm_pkpm_species_flux_bc(app, s, d, 1);
+  }
   s->kinetic->pkpm.calc_face_flux = gkyl_dg_pkpm_remap_flux_surf_inew(&face_flux_inp);
   int nkc = gkyl_dg_pkpm_remap_flux_surf_num_surf_basis(s->kinetic->pkpm.calc_face_flux);
   s->kinetic->pkpm.conf_flux_surf =

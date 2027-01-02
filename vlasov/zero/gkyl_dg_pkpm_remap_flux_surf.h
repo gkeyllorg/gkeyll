@@ -2,6 +2,7 @@
 
 #include <gkyl_array.h>
 #include <gkyl_basis.h>
+#include <gkyl_dg_euler.h>
 #include <gkyl_dg_node_geom.h>
 #include <gkyl_range.h>
 #include <gkyl_rect_grid.h>
@@ -23,6 +24,10 @@ struct gkyl_dg_pkpm_remap_flux_surf_inp {
   const struct gkyl_vlasov_velocity_map
     *vel_map; // Velocity map of the normalized velocity (the identity map on a uniform grid).
   int num_face_nodes; // Gauss-Legendre nodes per transverse direction of a face (>= 3).
+  // Flux boundary condition of each edge of the range the updater is advanced on: [d] the lower
+  // edge of direction d, [d + cdim] the upper one. GKYL_DG_FLUID_FLUX_BC_NONE (the face flux with
+  // the ghost cell), GKYL_DG_FLUID_FLUX_BC_COPY or GKYL_DG_FLUID_FLUX_BC_ABSORB.
+  enum gkyl_dg_fluid_flux_bc bc[2 * GKYL_MAX_CDIM];
   bool use_gpu; // bool to determine if on GPU.
 };
 
@@ -55,6 +60,15 @@ struct gkyl_dg_pkpm_remap_flux_surf_inp {
  * node (rjac of struct gkyl_dg_map_face), and the fluxes of the node carry the area element of
  * the face. The rate of a face is the largest over its nodes of the speed times the area element
  * and the larger of the two reciprocals.
+ *
+ * A face of an edge with a flux boundary condition takes its exterior side from the boundary cell
+ * and does not read the fluid state, the flow, the thermal speed, theta or the distributions of
+ * the ghost cell; the field direction of the exterior side is that of the ghost cell. At a copy
+ * edge the exterior side is the plasma of the boundary cell on its opposite face, at the same
+ * transverse nodes (its blocks and fluid state there over its Jacobian there). At an absorbing
+ * edge the exterior side has no distributions, and its fluid state, flow, thermal speed and theta
+ * are the traces of the boundary cell on the edge. The rate of such a face takes the reciprocal of
+ * the Jacobian of the boundary cell on the edge alone.
  *
  * @param inp Input parameters defined in gkyl_dg_pkpm_remap_flux_surf_inp struct.
  * @return Pointer to the updater.
