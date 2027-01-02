@@ -6,6 +6,33 @@
 #include <gkyl_sources_explicit_priv.h>
 #include <gkyl_gr_spacetime.h>
 
+// Arrays of a device update. A pointer is NULL if the update has no such array.
+struct gkyl_moment_em_coupling_cu_arrays {
+  struct gkyl_array *fluid[GKYL_MAX_SPECIES]; // Fluid variables of each species.
+  const struct gkyl_array *fluid_old[GKYL_MAX_SPECIES]; // Fluids before a sweep.
+  const struct gkyl_array *app_accel[GKYL_MAX_SPECIES]; // Applied accelerations.
+  const struct gkyl_array *p_rhs[GKYL_MAX_SPECIES]; // Sources of the transport terms.
+  struct gkyl_array *coll_share[GKYL_MAX_SPECIES]; // Share of the sweeps.
+  struct gkyl_array *em; // Electromagnetic field.
+  const struct gkyl_array *app_current; // Applied current.
+  const struct gkyl_array *ext_em; // External electromagnetic field.
+  const struct gkyl_array *sigma; // Conductivity of the resistive layer.
+  bool has_coll_share; // True if the update applies the share of the sweeps.
+};
+
+// Launch of the device kernel that solves the fluids with the field in the cells of a range.
+typedef void (*moment_em_coupling_advance_cu_t)(
+  const gkyl_moment_em_coupling *mom_em, double t_curr, double dt, enum gkyl_moment_step_part part,
+  const struct gkyl_range *update_range, const struct gkyl_moment_em_coupling_cu_arrays *arr
+);
+
+// Launch of the device kernel that takes the share of a sweep off the fluids in the cells of a
+// range.
+typedef void (*moment_em_coupling_take_share_cu_t)(
+  const gkyl_moment_em_coupling *mom_em, double dt_share, double dt_sweep, bool is_trial,
+  const struct gkyl_range *update_range, const struct gkyl_moment_em_coupling_cu_arrays *arr
+);
+
 struct gkyl_moment_em_coupling {
   struct gkyl_rect_grid grid; // Grid over which the equations are solved.
   int ndim; // Number of grid dimensions.
@@ -109,11 +136,16 @@ struct gkyl_moment_em_coupling {
 
   bool use_gpu; // True if the updater runs on the device.
   struct gkyl_moment_em_coupling *on_dev; // Copy of the object on the device, or the object itself.
+  // Launches of the device kernels, compiled for the number of fluid species and for the solve
+  // with or without collisions. The host object of a device updater holds them.
+  moment_em_coupling_advance_cu_t advance_cu_func;
+  moment_em_coupling_take_share_cu_t take_share_cu_func;
 };
 
 /**
- * Copy a moment-EM coupling object to the device and store the copy in on_dev. The object must
- * have no sources other than the solve of the fluids with the field.
+ * Copy a moment-EM coupling object to the device and store the copy in on_dev. The function
+ * chooses the device kernels of the object. The object must have no sources other than the solve
+ * of the fluids with the field.
  *
  * @param mom_em Moment-EM coupling object on the host.
  */

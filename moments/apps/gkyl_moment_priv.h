@@ -331,6 +331,10 @@ struct gkyl_moment_app {
 
   bool use_gpu; // should we use GPU (if present)
 
+  // Work space of the integrated diagnostics on the device. Both are null on the host.
+  struct gkyl_array *integ_diag; // diagnostics of each cell
+  double *integ_red; // sums of the diagnostics over the cells
+
   enum gkyl_moment_scheme scheme_type; // scheme to use
   enum gkyl_wave_split_type split_type; // edge splitting to use
   enum gkyl_moment_source_split source_split; // position of the sources in a step
@@ -472,10 +476,17 @@ bc_skip(
 {
 }
 
-// Compute integrated quantities specified by i_func
+/**
+ * Integrate the diagnostic variables of an equation over the local range.
+ *
+ * @param app Moment app.
+ * @param eqn Equation object.
+ * @param q Conserved variables.
+ * @param integ_q On output, integrals of the diagnostics (eqn->num_diag components).
+ */
 void calc_integ_quant(
-  const struct gkyl_wv_eqn *eqn, double vol, const struct gkyl_array *q,
-  const struct gkyl_wave_geom *geom, struct gkyl_range update_rng, double *integ_q
+  const gkyl_moment_app *app, const struct gkyl_wv_eqn *eqn, const struct gkyl_array *q,
+  double *integ_q
 );
 
 // Check array "q" for nans

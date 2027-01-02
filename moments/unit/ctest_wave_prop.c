@@ -260,7 +260,7 @@ wp_prob_init(struct wp_prob *p, const struct wp_prob_inp *inp)
     &range_geom, 2, p->range_ext.lower,
     (int[]){p->range_ext.upper[0] + 1, p->range_ext.upper[1] + 1}
   );
-  p->geom = gkyl_wave_geom_new(&p->grid, &range_geom, inp->mapc2p, 0, p->use_gpu);
+  p->geom = gkyl_wave_geom_dir_new(&p->grid, &range_geom, inp->mapc2p, 0, p->use_gpu);
   p->geom_host = gkyl_wave_geom_new(&p->grid, &range_geom, inp->mapc2p, 0, false);
 
   for (int d = 0; d < 2; ++d) {

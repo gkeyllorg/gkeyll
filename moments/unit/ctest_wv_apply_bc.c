@@ -479,7 +479,7 @@ dev_matches_host(
   gkyl_create_grid_ranges(&grid, nghost, &ext_range, &range);
 
   struct gkyl_wave_geom *wg_ho = gkyl_wave_geom_new(&grid, &ext_range, rtheta_map, 0, false);
-  struct gkyl_wave_geom *wg_dev = gkyl_wave_geom_new(&grid, &ext_range, rtheta_map, 0, true);
+  struct gkyl_wave_geom *wg_dev = gkyl_wave_geom_dir_new(&grid, &ext_range, rtheta_map, 0, true);
 
   wv_bc_func_t bc_funcs[] = {
     [GKYL_WV_APPLY_BC_COPY] = bc_copy,

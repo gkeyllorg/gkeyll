@@ -113,6 +113,10 @@ gkyl_wave_prop_new(const struct gkyl_wave_prop_inp *winp)
     assert(gkyl_wv_eqn_is_cu_dev(winp->equation));
     assert(winp->equation->wave_prop_sweep_cu_func);
     assert(winp->equation->embed_geo == 0);
+    // The sweep reads the geometry by direction (gkyl_wave_geom_dir_new).
+    for (int i = 0; i < winp->num_up_dirs; ++i) {
+      assert(winp->geom->dir_geom[winp->update_dirs[i]]);
+    }
 
     // Choose the longest tile whose faces fit in the shared memory of a block, then two lines of
     // cells if they fit.

@@ -195,7 +195,8 @@ gkyl_moment_app_new(struct gkyl_moment *mom)
     geom_upper[d] = app->local_ext.upper[d] + 1;
   }
   gkyl_range_init(&geom_range, ndim, app->local_ext.lower, geom_upper);
-  app->geom = gkyl_wave_geom_new(&app->grid, &geom_range, app->mapc2p, app->c2p_ctx, app->use_gpu);
+  app->geom =
+    gkyl_wave_geom_dir_new(&app->grid, &geom_range, app->mapc2p, app->c2p_ctx, app->use_gpu);
 
   double cfl_frac = mom->cfl_frac == 0 ? 0.95 : mom->cfl_frac;
   app->cfl = 1.0 * cfl_frac;
@@ -329,6 +330,25 @@ gkyl_moment_app_new(struct gkyl_moment *mom)
     app->amdq = mkarr(app->use_gpu, max_eqn, app->local_ext.volume);
     app->apdq = mkarr(app->use_gpu, max_eqn, app->local_ext.volume);
   }
+
+  // The device work space of the integrated diagnostics holds the largest set of diagnostics. The
+  // sum over the cells reads every component, so all of them start at zero.
+  app->integ_diag = 0;
+  app->integ_red = 0;
+#ifdef GKYL_HAVE_CUDA
+  if (app->use_gpu) {
+    int max_diag = 0;
+    for (int i = 0; i < ns; ++i) {
+      max_diag = int_max(max_diag, app->species[i].equation->num_diag);
+    }
+    if (app->has_field) {
+      max_diag = int_max(max_diag, app->field.maxwell->num_diag);
+    }
+    app->integ_diag = mkarr(true, max_diag, app->local_ext.volume);
+    gkyl_array_clear(app->integ_diag, 0.0);
+    app->integ_red = gkyl_cu_malloc(max_diag * sizeof(double));
+  }
+#endif
 
   // initialize stat object to all zeros
   app->stat = (struct gkyl_moment_stat){};
@@ -631,9 +651,7 @@ gkyl_moment_app_get_field_energy(gkyl_moment_app *app, double *vals)
   double energy_global[6] = {0.0};
   if (app->has_field) {
     double energy[6];
-    calc_integ_quant(
-      app->field.maxwell, app->grid.cellVolume, app->field.fcurr, app->geom, app->local, energy
-    );
+    calc_integ_quant(app, app->field.maxwell, app->field.fcurr, energy);
 
     gkyl_comm_allreduce_host(app->comm, GKYL_DOUBLE, GKYL_SUM, 6, energy, energy_global);
   }
@@ -659,10 +677,7 @@ gkyl_moment_app_calc_integrated_mom(gkyl_moment_app *app, double tm)
     int num_diag = app->species[sidx].equation->num_diag;
     double q_integ[num_diag];
 
-    calc_integ_quant(
-      app->species[sidx].equation, app->grid.cellVolume, app->species[sidx].fcurr, app->geom,
-      app->local, q_integ
-    );
+    calc_integ_quant(app, app->species[sidx].equation, app->species[sidx].fcurr, q_integ);
 
     double q_integ_global[num_diag];
     gkyl_comm_allreduce_host(app->comm, GKYL_DOUBLE, GKYL_SUM, num_diag, q_integ, q_integ_global);
@@ -1123,6 +1138,13 @@ gkyl_moment_app_release(gkyl_moment_app *app)
     gkyl_array_release(app->amdq);
     gkyl_array_release(app->apdq);
   }
+
+#ifdef GKYL_HAVE_CUDA
+  if (app->use_gpu) {
+    gkyl_array_release(app->integ_diag);
+    gkyl_cu_free(app->integ_red);
+  }
+#endif
 
   gkyl_free(app);
 }

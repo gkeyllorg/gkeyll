@@ -50,12 +50,13 @@ implicit_source_coupling_update(
       case SOURCE_PART_FLUID_EM:
         if (mom_em->has_collision) {
           implicit_fluid_em_coll_source_update(
-            mom_em, t_curr, dt, fluid_s, app_accel_s, p_rhs_s, em, app_current, ext_em, sigma,
-            coll_share_s, part
+            mom_em, mom_em->nfluids, t_curr, dt, fluid_s, app_accel_s, p_rhs_s, em, app_current,
+            ext_em, sigma, coll_share_s, part
           );
         } else {
           implicit_fluid_em_source_update(
-            mom_em, t_curr, dt, fluid_s, app_accel_s, p_rhs_s, em, app_current, ext_em, sigma
+            mom_em, mom_em->nfluids, t_curr, dt, fluid_s, app_accel_s, p_rhs_s, em, app_current,
+            ext_em, sigma
           );
         }
         break;

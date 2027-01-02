@@ -31,11 +31,12 @@ gkyl_wv_eqn_cons_to_diag_cu_ker(
     gkyl_sub_range_inv_idx(&update_rng, tid, idx);
     long loc = gkyl_range_idx(&update_rng, idx);
 
-    const struct gkyl_wave_cell_geom *cg = gkyl_wave_geom_get(geom, idx);
+    // The geometry along each direction holds the volume factor of the cell.
+    double kappa = gkyl_wave_geom_dir_get(geom, 0, idx)->kappa;
     double *diag_d = (double *)gkyl_array_fetch(diag, loc);
     eqn->cons_to_diag(eqn, (const double *)gkyl_array_cfetch(q, loc), diag_d);
     for (int i = 0; i < num_diag; ++i) {
-      diag_d[i] *= vol * cg->kappa;
+      diag_d[i] *= vol * kappa;
     }
   }
 }

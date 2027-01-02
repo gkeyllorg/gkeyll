@@ -116,6 +116,7 @@ source_field_new(
  * of its nu0.
  *
  * @param mom_em Moment-EM coupling object.
+ * @param nfluids Number of fluid species.
  * @param t_curr Time at the start of the step.
  * @param dt Time step.
  * @param fluid_s Fluid variables of each species, updated in place.
@@ -132,14 +133,12 @@ source_field_new(
  */
 GKYL_CU_DH static inline void
 implicit_fluid_em_source_update(
-  const gkyl_moment_em_coupling *mom_em, double t_curr, double dt,
+  const gkyl_moment_em_coupling *mom_em, int nfluids, double t_curr, double dt,
   double *fluid_s[GKYL_MAX_SPECIES], const double *app_accel_s[GKYL_MAX_SPECIES],
   const double *p_rhs_s[GKYL_MAX_SPECIES], double *em, const double *app_current,
   const double *ext_em, const double *sigma
 )
 {
-  int nfluids = mom_em->nfluids;
-
   struct source_field fl = source_field_new(mom_em, t_curr, dt, em, app_current, ext_em, sigma);
   bool is_field_static = fl.is_static;
   double epsilon0 = fl.epsilon0;
@@ -229,17 +228,17 @@ struct coll_source_state {
  * K_sr = nu_base_sr rho_s rho_r. A Spitzer pair divides it by (vtsq_s + vtsq_r)^(3/2).
  *
  * @param mom_em Moment-EM coupling object.
+ * @param nfluids Number of fluid species.
  * @param rho Mass density of each species.
  * @param vtsq Temperature over mass of each species.
  * @param K Exchange coefficient of each pair (output).
  */
 GKYL_CU_DH static inline void
 coll_source_exchange_coeff(
-  const gkyl_moment_em_coupling *mom_em, const double *rho, const double *vtsq,
+  const gkyl_moment_em_coupling *mom_em, int nfluids, const double *rho, const double *vtsq,
   double K[][GKYL_MAX_SPECIES]
 )
 {
-  int nfluids = mom_em->nfluids;
   for (int i = 0; i < nfluids; ++i) {
     for (int j = 0; j < nfluids; ++j) {
       // A species does not exchange momentum with itself.
@@ -258,17 +257,17 @@ coll_source_exchange_coeff(
  * takes the temperatures of the state (coll_source_exchange_coeff).
  *
  * @param mom_em Moment-EM coupling object.
+ * @param nfluids Number of fluid species.
  * @param has_field Does the app evolve a field?
  * @param fluid_s Fluid variables of each species.
  * @param st State of the collisions (output). The accelerations are not set.
  */
 GKYL_CU_DH static inline void
 coll_source_state_new(
-  const gkyl_moment_em_coupling *mom_em, bool has_field, double *const fluid_s[GKYL_MAX_SPECIES],
-  struct coll_source_state *st
+  const gkyl_moment_em_coupling *mom_em, int nfluids, bool has_field,
+  double *const fluid_s[GKYL_MAX_SPECIES], struct coll_source_state *st
 )
 {
-  int nfluids = mom_em->nfluids;
   double vtsq[GKYL_MAX_SPECIES];
   for (int i = 0; i < nfluids; ++i) {
     const double *f = fluid_s[i];
@@ -279,7 +278,7 @@ coll_source_state_new(
     double eint = f[4] - 0.5 * (f[1] * f[1] + f[2] * f[2] + f[3] * f[3]) / f[0];
     vtsq[i] = eint / (mom_em->coll_cv[i] * f[0]);
   }
-  coll_source_exchange_coeff(mom_em, st->rho, vtsq, st->K);
+  coll_source_exchange_coeff(mom_em, nfluids, st->rho, vtsq, st->K);
 }
 
 /**
@@ -320,6 +319,7 @@ coll_source_mass_velocity(
  * gkyl_moment_em_coupling_take_share).
  *
  * @param mom_em Moment-EM coupling object, with collisions.
+ * @param nfluids Number of fluid species.
  * @param dt_share Step of the weights of the share.
  * @param dt_sweep Time of the sweep.
  * @param is_trial True for a trial sweep, which stores the force of the sweep and takes no share.
@@ -330,12 +330,11 @@ coll_source_mass_velocity(
  */
 GKYL_CU_DH static inline void
 implicit_fluid_em_coll_take_share(
-  const gkyl_moment_em_coupling *mom_em, double dt_share, double dt_sweep, bool is_trial,
-  double *fluid_s[GKYL_MAX_SPECIES], const double *fluid_old_s[GKYL_MAX_SPECIES],
+  const gkyl_moment_em_coupling *mom_em, int nfluids, double dt_share, double dt_sweep,
+  bool is_trial, double *fluid_s[GKYL_MAX_SPECIES], const double *fluid_old_s[GKYL_MAX_SPECIES],
   double *share_s[GKYL_MAX_SPECIES]
 )
 {
-  int nfluids = mom_em->nfluids;
   // The force of the sweep is the acceleration form of the change of the momentum. The momentum
   // that the mass moved by the sweep carries at the old velocity is no force.
   double force[3 * GKYL_MAX_SPECIES], shared[3 * GKYL_MAX_SPECIES], vel[3];
@@ -354,7 +353,7 @@ implicit_fluid_em_coll_take_share(
     return;
   }
   struct coll_source_state st;
-  coll_source_state_new(mom_em, false, fluid_s, &st);
+  coll_source_state_new(mom_em, nfluids, false, fluid_s, &st);
   const double(*K)[GKYL_MAX_SPECIES] = (const double(*)[GKYL_MAX_SPECIES])st.K;
   struct fluid_em_coupling_coll_motions mot;
   fluid_em_coupling_coll_motions_new(nfluids, st.rho, st.fric, K, &mot);
@@ -400,6 +399,7 @@ implicit_fluid_em_coll_take_share(
  * of the center of mass, in place of the work of the force at the flows of the solve.
  *
  * @param mom_em Moment-EM coupling object.
+ * @param nfluids Number of fluid species.
  * @param dt Time step.
  * @param st_in State of the collisions, with the accelerations of the species.
  * @param fl Field of the cell.
@@ -413,12 +413,12 @@ implicit_fluid_em_coll_take_share(
  */
 GKYL_CU_DH static inline bool
 coll_source_solve(
-  const gkyl_moment_em_coupling *mom_em, double dt, const struct coll_source_state *st_in,
-  const struct source_field *fl, const double give_s[][3], const double vel[3],
-  const double *p_rhs_s[GKYL_MAX_SPECIES], double *fluid_s[GKYL_MAX_SPECIES], double E[3]
+  const gkyl_moment_em_coupling *mom_em, int nfluids, double dt,
+  const struct coll_source_state *st_in, const struct source_field *fl, const double give_s[][3],
+  const double vel[3], const double *p_rhs_s[GKYL_MAX_SPECIES], double *fluid_s[GKYL_MAX_SPECIES],
+  double E[3]
 )
 {
-  int nfluids = mom_em->nfluids;
   struct coll_source_state st = *st_in;
   const double(*K)[GKYL_MAX_SPECIES] = (const double(*)[GKYL_MAX_SPECIES])st.K;
   // The share given back acts as an acceleration of the solve.
@@ -464,7 +464,7 @@ coll_source_solve(
         }
         eint[i] = eint_old[i];
       }
-      coll_source_exchange_coeff(mom_em, st.rho, vtsq, st.K);
+      coll_source_exchange_coeff(mom_em, nfluids, st.rho, vtsq, st.K);
     }
     for (int d = 0; d < 3; ++d) {
       E[d] = fl->E[d];
@@ -520,6 +520,7 @@ coll_source_solve(
  * frequency.
  *
  * @param mom_em Moment-EM coupling object.
+ * @param nfluids Number of fluid species.
  * @param t_curr Time at the start of the step.
  * @param dt Time step.
  * @param fluid_s Fluid variables of each species, updated in place.
@@ -539,18 +540,17 @@ coll_source_solve(
  */
 GKYL_CU_DH static inline void
 implicit_fluid_em_coll_source_update(
-  const gkyl_moment_em_coupling *mom_em, double t_curr, double dt,
+  const gkyl_moment_em_coupling *mom_em, int nfluids, double t_curr, double dt,
   double *fluid_s[GKYL_MAX_SPECIES], const double *app_accel_s[GKYL_MAX_SPECIES],
   const double *p_rhs_s[GKYL_MAX_SPECIES], double *em, const double *app_current,
   const double *ext_em, const double *sigma, double *const *coll_share_s,
   enum gkyl_moment_step_part part
 )
 {
-  int nfluids = mom_em->nfluids;
   struct source_field fl = source_field_new(mom_em, t_curr, dt, em, app_current, ext_em, sigma);
 
   struct coll_source_state st;
-  coll_source_state_new(mom_em, fl.has_field, fluid_s, &st);
+  coll_source_state_new(mom_em, nfluids, fl.has_field, fluid_s, &st);
   for (int i = 0; i < nfluids; ++i) {
     for (int d = 0; d < 3; ++d) {
       st.accel[3 * i + d] = app_accel_s[i][d] + p_rhs_s[i][1 + d] / st.rho[i];
@@ -587,7 +587,7 @@ implicit_fluid_em_coll_source_update(
   coll_source_mass_velocity(nfluids, &st, fluid_s, vel);
   double E[3];
   bool is_done = coll_share_s &&
-                 coll_source_solve(mom_em, dt, &st, &fl, give, vel, p_rhs_s, fluid_s, E);
+                 coll_source_solve(mom_em, nfluids, dt, &st, &fl, give, vel, p_rhs_s, fluid_s, E);
   if (!is_done) {
     // At a strong shock the share given back in the solve can take most of the internal energy
     // of a species. We then return the share as a kick before a solve without it. The kick
@@ -605,7 +605,7 @@ implicit_fluid_em_coll_source_update(
       double eint = f[4] - ke_old;
       f[4] += eint + ke_old + work - ke_new > 0.5 * eint ? work : ke_new - ke_old;
     }
-    coll_source_solve(mom_em, dt, &st, &fl, 0, vel, p_rhs_s, fluid_s, E);
+    coll_source_solve(mom_em, nfluids, dt, &st, &fl, 0, vel, p_rhs_s, fluid_s, E);
   }
   for (int d = 0; d < 3 && !fl.is_static; ++d) {
     em[d] = E[d];

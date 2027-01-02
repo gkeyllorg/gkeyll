@@ -149,6 +149,8 @@ gkyl_moment_em_coupling_new(struct gkyl_moment_em_coupling_inp inp)
 
   mom_em->use_gpu = false;
   mom_em->on_dev = mom_em;
+  mom_em->advance_cu_func = 0;
+  mom_em->take_share_cu_func = 0;
 #ifdef GKYL_HAVE_CUDA
   if (inp.use_gpu) {
     gkyl_moment_em_coupling_cu_dev_init(mom_em);
@@ -243,7 +245,7 @@ gkyl_moment_em_coupling_take_share(
       share_s[i] = gkyl_array_fetch(coll_share[i], loc);
     }
     implicit_fluid_em_coll_take_share(
-      mom_em, dt_share, dt_sweep, is_trial, fluid_s, fluid_old_s, share_s
+      mom_em, nfluids, dt_share, dt_sweep, is_trial, fluid_s, fluid_old_s, share_s
     );
   }
 }

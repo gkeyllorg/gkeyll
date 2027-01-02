@@ -488,8 +488,59 @@ test_wv_geom_3d_dev()
 
   struct gkyl_wave_geom *wg = gkyl_wave_geom_new(&grid, &range, mapc2p_cylind, &ndim, true);
 
-  cu_wave_geom_test(wg->on_dev);
+  TEST_CHECK(cu_wave_geom_test(wg->on_dev) == 0);
 
+  gkyl_wave_geom_release(wg);
+}
+
+// The device object of gkyl_wave_geom_dir_new holds the geometry of the host object by direction.
+void
+test_wv_geom_dir_dev()
+{
+  int ndim = 2;
+  double lower[] = {0.25, 0.0}, upper[] = {1.25, M_PI / 2.0};
+  int cells[] = {6, 5};
+  struct gkyl_rect_grid grid;
+  gkyl_rect_grid_init(&grid, ndim, lower, upper, cells);
+
+  int nghost[GKYL_MAX_DIM] = {2, 2};
+  struct gkyl_range range, ext_range;
+  gkyl_create_grid_ranges(&grid, nghost, &ext_range, &range);
+
+  struct gkyl_wave_geom *wg_ho =
+    gkyl_wave_geom_dir_new(&grid, &ext_range, mapc2p_polar, &ndim, false);
+  struct gkyl_wave_geom *wg = gkyl_wave_geom_dir_new(&grid, &ext_range, mapc2p_polar, &ndim, true);
+  TEST_CHECK(wg_ho->geom && !wg_ho->dir_geom[0]);
+  TEST_CHECK(!wg->geom && wg->dir_geom[0] && wg->dir_geom[1] && !wg->dir_geom[2]);
+
+  for (int dir = 0; dir < ndim; ++dir) {
+    struct gkyl_array *dir_geom =
+      gkyl_array_new(GKYL_USER, sizeof(struct gkyl_wave_dir_geom), ext_range.volume);
+    gkyl_array_copy(dir_geom, wg->dir_geom[dir]);
+
+    struct gkyl_range_iter iter;
+    gkyl_range_iter_init(&iter, &ext_range);
+    while (gkyl_range_iter_next(&iter)) {
+      const struct gkyl_wave_cell_geom *cg = gkyl_wave_geom_get(wg_ho, iter.idx);
+      const struct gkyl_wave_dir_geom *dg =
+        gkyl_array_cfetch(dir_geom, gkyl_range_idx(&ext_range, iter.idx));
+      // The lowest cell along the direction has no cell below.
+      int idx_lo[GKYL_MAX_DIM] = {iter.idx[0], iter.idx[1]};
+      idx_lo[dir] -= iter.idx[dir] > ext_range.lower[dir] ? 1 : 0;
+
+      TEST_CHECK(dg->kappa == cg->kappa);
+      TEST_CHECK(dg->kappa_lo == gkyl_wave_geom_get(wg_ho, idx_lo)->kappa);
+      TEST_CHECK(dg->lenr == cg->lenr[dir]);
+      for (int d = 0; d < GKYL_MAX_CDIM; ++d) {
+        TEST_CHECK(dg->norm[d] == cg->norm[dir][d]);
+        TEST_CHECK(dg->tau1[d] == cg->tau1[dir][d]);
+        TEST_CHECK(dg->tau2[d] == cg->tau2[dir][d]);
+      }
+    }
+    gkyl_array_release(dir_geom);
+  }
+
+  gkyl_wave_geom_release(wg_ho);
   gkyl_wave_geom_release(wg);
 }
 #endif
@@ -504,6 +555,7 @@ TEST_LIST = {
   {"wv_geom_3d_2_ho", test_wv_geom_3d_2_ho},
 #ifdef GKYL_HAVE_CUDA
   {"wv_geom_3d_dev", test_wv_geom_3d_dev},
+  {"wv_geom_dir_dev", test_wv_geom_dir_dev},
 #endif
   {NULL, NULL}
 };

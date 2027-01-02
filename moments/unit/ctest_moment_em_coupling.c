@@ -1576,12 +1576,14 @@ dev_check_release(int num, struct gkyl_array *const *ho, struct gkyl_array **dev
  * Check that the device updater advances a block of cells with distinct states as the host
  * updater does, in the two halves of a step and with a resistive layer.
  *
- * @param has_collision True for two Euler species with collisions and the share of the sweeps.
- *   False for two Euler species and a ten-moment species without collisions.
+ * @param has_collision True for Euler species with collisions and the share of the sweeps. False
+ *   for species without collisions, of which the third is a ten-moment species.
+ * @param nfluids Number of fluid species, at most 5.
  */
 static void
-dev_matches_host(bool has_collision)
+dev_matches_host(bool has_collision, int nfluids)
 {
+  TEST_CASE_("%d species", nfluids);
   enum { NCELL = 24 };
   double lower[1] = {0.0}, upper[1] = {1.0};
   int cells[1] = {NCELL}, lo[1] = {1}, up[1] = {NCELL};
@@ -1590,8 +1592,9 @@ dev_matches_host(bool has_collision)
   gkyl_rect_grid_init(&grid, 1, lower, upper, cells);
   gkyl_range_init(&range, 1, lo, up);
 
-  int nfluids = has_collision ? 2 : 3;
-  const double mass[3] = {0.04, 1.0, 2.0}, charge[3] = {-1.0, 1.0, 1.0};
+  // The last of five species is neutral.
+  const double mass[5] = {0.04, 1.0, 2.0, 4.0, 0.5}, charge[5] = {-1.0, 1.0, 1.0, 2.0, 0.0};
+  bool is_ten_moment[5] = {false, false, !has_collision, false, false};
   struct gkyl_moment_em_coupling_inp inp = {
     .grid = &grid,
     .nfluids = nfluids,
@@ -1604,15 +1607,18 @@ dev_matches_host(bool has_collision)
   };
   for (int s = 0; s < nfluids; ++s) {
     inp.param[s] = (struct gkyl_moment_em_coupling_data){
-      .type = s < 2 ? GKYL_EQN_EULER : GKYL_EQN_TEN_MOMENT,
+      .type = is_ten_moment[s] ? GKYL_EQN_TEN_MOMENT : GKYL_EQN_EULER,
       .charge = charge[s],
       .mass = mass[s],
       .nu0 = 0.3,
     };
   }
-  if (has_collision) {
-    inp.nu_base[0][1] = inp.nu_base[1][0] = 0.7;
-    inp.nu_is_spitzer[0][1] = inp.nu_is_spitzer[1][0] = true;
+  // Every pair collides. The first pair has a Spitzer frequency.
+  for (int s = 0; s < (has_collision ? nfluids : 0); ++s) {
+    for (int r = 0; r < s; ++r) {
+      inp.nu_base[s][r] = inp.nu_base[r][s] = 0.7 / (s + r);
+      inp.nu_is_spitzer[s][r] = inp.nu_is_spitzer[r][s] = s == 1;
+    }
   }
   gkyl_moment_em_coupling *slvr_ho = gkyl_moment_em_coupling_new(inp);
   inp.use_gpu = true;
@@ -1627,10 +1633,10 @@ dev_matches_host(bool has_collision)
   struct gkyl_array *ext_em = gkyl_array_new(GKYL_DOUBLE, 6, NCELL);
   struct gkyl_array *sigma = gkyl_array_new(GKYL_DOUBLE, 1, NCELL);
   for (int s = 0; s < nfluids; ++s) {
-    fluid[s] = gkyl_array_new(GKYL_DOUBLE, s < 2 ? 5 : 10, NCELL);
-    fluid_old[s] = gkyl_array_new(GKYL_DOUBLE, s < 2 ? 5 : 10, NCELL);
+    fluid[s] = gkyl_array_new(GKYL_DOUBLE, is_ten_moment[s] ? 10 : 5, NCELL);
+    fluid_old[s] = gkyl_array_new(GKYL_DOUBLE, is_ten_moment[s] ? 10 : 5, NCELL);
     accel[s] = gkyl_array_new(GKYL_DOUBLE, 3, NCELL);
-    p_rhs[s] = gkyl_array_new(GKYL_DOUBLE, s < 2 ? 5 : 10, NCELL);
+    p_rhs[s] = gkyl_array_new(GKYL_DOUBLE, is_ten_moment[s] ? 10 : 5, NCELL);
     share[s] = gkyl_array_new(GKYL_DOUBLE, 6, NCELL);
     nT[s] = gkyl_array_new(GKYL_DOUBLE, 2, NCELL);
     gkyl_array_clear(p_rhs[s], 0.0);
@@ -1651,7 +1657,7 @@ dev_matches_host(bool has_collision)
       for (int d = 0; d < 3; ++d) {
         f[1 + d] = rho * v[d];
       }
-      if (s < 2) {
+      if (!is_ten_moment[s]) {
         f[4] = 1.5 * pr + 0.5 * rho * (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);
       } else {
         // An anisotropic pressure tensor with small off-diagonal entries.
@@ -1761,21 +1767,27 @@ dev_matches_host(bool has_collision)
 }
 
 /**
- * Check the device updater without collisions against the host updater.
+ * Check the device updater without collisions against the host updater. The device has kernels
+ * compiled for one to four species and a kernel for any number, which five species take.
  */
 static void
 test_dev_matches_host(void)
 {
-  dev_matches_host(false);
+  for (int nfluids = 1; nfluids <= 5; ++nfluids) {
+    dev_matches_host(false, nfluids);
+  }
 }
 
 /**
- * Check the device updater with collisions and the share of the sweeps against the host updater.
+ * Check the device updater with collisions and the share of the sweeps against the host updater,
+ * for the numbers of species of test_dev_matches_host.
  */
 static void
 test_dev_matches_host_collision(void)
 {
-  dev_matches_host(true);
+  for (int nfluids = 1; nfluids <= 5; ++nfluids) {
+    dev_matches_host(true, nfluids);
+  }
 }
 
 #endif

@@ -170,8 +170,8 @@ struct gkyl_wave_geom;
  * @param geom Wave geometry, which holds the volume factor of each cell.
  * @param update_rng Range of the cells.
  * @param q Conserved variables on the device.
- * @param diag On output, weighted diagnostics of each cell (eqn->num_diag components) on the
- *   device.
+ * @param diag On output, weighted diagnostics of each cell on the device, in its first
+ *   eqn->num_diag components.
  */
 void gkyl_wv_eqn_cons_to_diag_cu(
   const struct gkyl_wv_eqn *eqn, double vol, const struct gkyl_wave_geom *geom,

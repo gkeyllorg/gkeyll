@@ -1,13 +1,14 @@
 #include <gkyl_moment_priv.h>
 
-// Compute the nc intergated values over the update_rgn, storing the
-// result in the integ_q
 void
 calc_integ_quant(
-  const struct gkyl_wv_eqn *eqn, double vol, const struct gkyl_array *q,
-  const struct gkyl_wave_geom *geom, struct gkyl_range update_rng, double *integ_q
+  const gkyl_moment_app *app, const struct gkyl_wv_eqn *eqn, const struct gkyl_array *q,
+  double *integ_q
 )
 {
+  double vol = app->grid.cellVolume;
+  const struct gkyl_wave_geom *geom = app->geom;
+  struct gkyl_range update_rng = app->local;
   int nc = eqn->num_diag;
   double integ_out[nc];
   for (int i = 0; i < nc; ++i) {
@@ -16,14 +17,11 @@ calc_integ_quant(
 
 #ifdef GKYL_HAVE_CUDA
   if (gkyl_wv_eqn_is_cu_dev(eqn)) {
-    // The device computes the diagnostics of each cell and sums them into device memory.
-    struct gkyl_array *diag = gkyl_array_cu_dev_new(GKYL_DOUBLE, nc, q->size);
-    double *integ_dev = gkyl_cu_malloc(nc * sizeof(double));
-    gkyl_wv_eqn_cons_to_diag_cu(eqn, vol, geom, &update_rng, q, diag);
-    gkyl_array_reduce_range(integ_dev, diag, GKYL_SUM, &update_rng);
-    gkyl_cu_memcpy(integ_q, integ_dev, nc * sizeof(double), GKYL_CU_MEMCPY_D2H);
-    gkyl_cu_free(integ_dev);
-    gkyl_array_release(diag);
+    // The device computes the diagnostics of each cell and sums them into device memory. The work
+    // space holds the diagnostics of the equation in its first nc components.
+    gkyl_wv_eqn_cons_to_diag_cu(eqn, vol, geom, &update_rng, q, app->integ_diag);
+    gkyl_array_reduce_range(app->integ_red, app->integ_diag, GKYL_SUM, &update_rng);
+    gkyl_cu_memcpy(integ_q, app->integ_red, nc * sizeof(double), GKYL_CU_MEMCPY_D2H);
     return;
   }
 #endif

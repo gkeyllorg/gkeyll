@@ -37,74 +37,48 @@ extern "C" {
 // computes the second-order correction flux of its face from the stored waves, and updates one
 // cell. The block solves each of its faces once, and a thread writes no cell but its own.
 
-/**
- * Fetch the geometry of a face. A face beyond a physical boundary takes the geometry of the
- * boundary face.
- *
- * @param wg Geometry on the device.
- * @param dir Direction normal to the face.
- * @param edges Edges of the grid along dir.
- * @param idx Index of the cell above the face. The function restores idx[dir] on return.
- * @return Geometry of the cell that holds the geometry of the face.
- */
-__device__ static inline const struct gkyl_wave_cell_geom *
-wave_prop_sweep_face_geom(
-  const struct gkyl_wave_geom *wg, int dir, struct gkyl_wave_prop_edges edges, int *idx
-)
-{
-  int i = idx[dir];
-  idx[dir] = i < edges.phys_lo ? edges.phys_lo : (i - 1 > edges.phys_up ? edges.phys_up + 1 : i);
-  const struct gkyl_wave_cell_geom *cg = gkyl_wave_geom_get(wg, idx);
-  idx[dir] = i;
-  return cg;
-}
-
-// Geometry of one face. A thread reads it from the geometry array once and keeps the copy.
+// Geometry of one face with the volume factors of its two cells. A thread reads it from the
+// geometry array once and keeps the copy.
 struct wave_prop_sweep_face {
+  // ratios of the volumes of the two cells in physical space to those in computational space
+  double kappal, kappar;
   double lenr; // ratio of the face area in physical space to that in computational space
   double norm[GKYL_MAX_CDIM], tau1[GKYL_MAX_CDIM], tau2[GKYL_MAX_CDIM]; // normal and tangents
 };
 
 /**
- * Copy the geometry of a face from the cell that holds it.
+ * Read the geometry of a face and the volume factors of its two cells. A face beyond a physical
+ * boundary takes the geometry of the boundary face, and a cell beyond a physical boundary takes
+ * the volume factor of the edge cell.
  *
- * @param cg Geometry of the cell above the face.
+ * @param wg Geometry on the device, by direction.
  * @param dir Direction normal to the face.
+ * @param edges Edges of the grid along dir.
+ * @param idx Index of the cell above the face. The function restores idx[dir] on return.
  * @return Geometry of the face.
  */
 __device__ static inline struct wave_prop_sweep_face
-wave_prop_sweep_face_copy(const struct gkyl_wave_cell_geom *cg, int dir)
-{
-  struct wave_prop_sweep_face face;
-  face.lenr = cg->lenr[dir];
-  for (int d = 0; d < GKYL_MAX_CDIM; ++d) {
-    face.norm[d] = cg->norm[dir][d];
-    face.tau1[d] = cg->tau1[dir][d];
-    face.tau2[d] = cg->tau2[dir][d];
-  }
-  return face;
-}
-
-/**
- * Fetch the volume factor of a cell. A cell beyond a physical boundary takes the factor of the
- * edge cell.
- *
- * @param wg Geometry on the device.
- * @param dir Direction of the sweep.
- * @param edges Edges of the grid along dir.
- * @param idx Index of the cell. The function restores idx[dir] on return.
- * @return Volume factor of the cell.
- */
-__device__ static inline double
-wave_prop_sweep_cell_kappa(
+wave_prop_sweep_face_read(
   const struct gkyl_wave_geom *wg, int dir, struct gkyl_wave_prop_edges edges, int *idx
 )
 {
   int i = idx[dir];
-  idx[dir] = i < edges.phys_lo ? edges.phys_lo : (i > edges.phys_up ? edges.phys_up : i);
-  double kappa = gkyl_wave_geom_get(wg, idx)->kappa;
+  idx[dir] = i < edges.phys_lo ? edges.phys_lo : (i - 1 > edges.phys_up ? edges.phys_up + 1 : i);
+  const struct gkyl_wave_dir_geom *dg = gkyl_wave_geom_dir_get(wg, dir, idx);
   idx[dir] = i;
-  return kappa;
+
+  struct wave_prop_sweep_face face;
+  // The edge cell lies above the boundary face of the lower edge and below that of the upper
+  // edge. It replaces the cell beyond the boundary.
+  face.kappal = i - 1 < edges.phys_lo ? dg->kappa : dg->kappa_lo;
+  face.kappar = i > edges.phys_up ? dg->kappa_lo : dg->kappa;
+  face.lenr = dg->lenr;
+  for (int d = 0; d < GKYL_MAX_CDIM; ++d) {
+    face.norm[d] = dg->norm[d];
+    face.tau1[d] = dg->tau1[d];
+    face.tau2[d] = dg->tau2[d];
+  }
+  return face;
 }
 
 /**
@@ -307,24 +281,21 @@ gkyl_wave_prop_sweep_cu_ker(struct gkyl_wave_prop_sweep_cu_inp inp)
   double *geom_flux =
     tile_mem + 1 + num_pencils * num_faces * face_size + (pencil * (num_faces + 1) + jf) * meqn;
 
-  // Cells, geometry and volume factors of the face. A thread without a face takes those of the
-  // first cell.
+  // Cells and geometry of the face. A thread without a face takes the geometry of the first cell.
   int idx[GKYL_MAX_DIM];
   long linl = 0, linr = 0;
-  const struct gkyl_wave_cell_geom *cg = gkyl_wave_geom_get(inp.geom, inp.update_range.lower);
-  double kappal = cg->kappa, kappar = cg->kappa;
+  for (int d = 0; d < inp.update_range.ndim; ++d) {
+    idx[d] = inp.update_range.lower[d];
+  }
   if (has_face) {
     gkyl_range_inv_idx(&inp.pencil_range, lin_pencil, idx);
     idx[dir] = ic - 1;
     linl = gkyl_range_idx(&inp.update_range, idx);
-    kappal = wave_prop_sweep_cell_kappa(inp.geom, dir, edges, idx);
     idx[dir] = ic;
     linr = gkyl_range_idx(&inp.update_range, idx);
-    kappar = wave_prop_sweep_cell_kappa(inp.geom, dir, edges, idx);
-    cg = wave_prop_sweep_face_geom(inp.geom, dir, edges, idx);
   }
-  const struct wave_prop_sweep_face face = wave_prop_sweep_face_copy(cg, dir);
-  double dtdxl = inp.dtdx / kappal, dtdxr = inp.dtdx / kappar;
+  const struct wave_prop_sweep_face face = wave_prop_sweep_face_read(inp.geom, dir, edges, idx);
+  double dtdxl = inp.dtdx / face.kappal, dtdxr = inp.dtdx / face.kappar;
 
   // A later pass leaves the tile as it is unless a face of one of its cells is a face of a
   // flagged cell.
@@ -365,7 +336,7 @@ gkyl_wave_prop_sweep_cu_ker(struct gkyl_wave_prop_sweep_cu_inp inp)
             (const double *)gkyl_array_cfetch(inp.qin, gkyl_range_idx(&inp.update_range, idx));
           idx[dir] = k == 0 ? ic - 1 : ic + 1;
           const struct wave_prop_sweep_face other =
-            wave_prop_sweep_face_copy(gkyl_wave_geom_get(inp.geom, idx), dir);
+            wave_prop_sweep_face_read(inp.geom, dir, edges, idx);
           wave_prop_sweep_cell_geom_flux<EQN>(
             inp.eqn, k == 0 ? other : face, k == 0 ? face : other, q, geom_flux + k * meqn
           );
@@ -423,7 +394,7 @@ gkyl_wave_prop_sweep_cu_ker(struct gkyl_wave_prop_sweep_cu_inp inp)
       flux2_f[m] = 0.0;
     }
     if (!is_low && ic - 1 >= edges.wall_lo && ic <= edges.wall_up) {
-      double dtdxk = inp.dtdx / (0.5 * (kappal + kappar));
+      double dtdxk = inp.dtdx / (0.5 * (face.kappal + face.kappar));
       for (int mw = 0; mw < mwaves; ++mw) {
         const double *w = &waves[mw * meqn];
         double theta = wave_prop_sweep_limit_wave(

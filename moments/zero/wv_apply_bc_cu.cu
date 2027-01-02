@@ -55,11 +55,10 @@ gkyl_wv_apply_bc_advance_cu_ker(
     // The geometry is that of the face on the boundary.
     gkyl_copy_int_arr(ndim, sidx, eidx);
     eidx[dir] = (edge == GKYL_LOWER_EDGE) ? edge_idx : edge_idx + 1;
-    const struct gkyl_wave_cell_geom *wg = gkyl_wave_geom_get(geom, eidx);
+    const struct gkyl_wave_dir_geom *wg = gkyl_wave_geom_dir_get(geom, dir, eidx);
 
     gkyl_wv_eqn_rotate_to_local(
-      eqn, wg->tau1[dir], wg->tau2[dir], wg->norm[dir],
-      (const double *)gkyl_array_cfetch(out, sloc), skin_local
+      eqn, wg->tau1, wg->tau2, wg->norm, (const double *)gkyl_array_cfetch(out, sloc), skin_local
     );
 
     switch (bc_type) {
@@ -85,8 +84,7 @@ gkyl_wv_apply_bc_advance_cu_ker(
     }
 
     gkyl_wv_eqn_rotate_to_global(
-      eqn, wg->tau1[dir], wg->tau2[dir], wg->norm[dir], ghost_local,
-      (double *)gkyl_array_fetch(out, gloc)
+      eqn, wg->tau1, wg->tau2, wg->norm, ghost_local, (double *)gkyl_array_fetch(out, gloc)
     );
   }
 }
@@ -100,6 +98,8 @@ gkyl_wv_apply_bc_cu_dev_new(
 {
   assert(gkyl_wv_eqn_is_cu_dev(eqn));
   assert(eqn->num_equations <= GKYL_WV_APPLY_BC_MAX_EQN);
+  // The kernel reads the geometry by direction (gkyl_wave_geom_dir_new).
+  assert(geom->dir_geom[dir]);
 
   gkyl_wv_apply_bc *up = (gkyl_wv_apply_bc *)gkyl_malloc(sizeof(gkyl_wv_apply_bc));
 

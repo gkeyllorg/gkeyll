@@ -19,7 +19,14 @@ void
 gkyl_wave_geom_free(const struct gkyl_ref_count *ref)
 {
   struct gkyl_wave_geom *wg = container_of(ref, struct gkyl_wave_geom, ref_count);
-  gkyl_array_release(wg->geom);
+  if (wg->geom) {
+    gkyl_array_release(wg->geom);
+  }
+  for (int d = 0; d < GKYL_MAX_CDIM; ++d) {
+    if (wg->dir_geom[d]) {
+      gkyl_array_release(wg->dir_geom[d]);
+    }
+  }
   if (wave_geom_is_cu_dev(wg)) {
     gkyl_cu_free(wg->on_dev);
   }
@@ -43,6 +50,9 @@ gkyl_wave_geom_new(
 
   wg->range = *range;
   wg->geom = gkyl_array_new(GKYL_USER, sizeof(struct gkyl_wave_cell_geom), range->volume);
+  for (int d = 0; d < GKYL_MAX_CDIM; ++d) {
+    wg->dir_geom[d] = 0;
+  }
 
   double xc[GKYL_MAX_CDIM];
 
@@ -75,6 +85,20 @@ gkyl_wave_geom_new(
   wg->on_dev = wg; // CPU eqn obj points to itself
 
   return wg;
+}
+
+struct gkyl_wave_geom *
+gkyl_wave_geom_dir_new(
+  const struct gkyl_rect_grid *grid, struct gkyl_range *range, evalf_t mapc2p, void *ctx,
+  bool use_gpu
+)
+{
+#ifdef GKYL_HAVE_CUDA
+  if (use_gpu) {
+    return gkyl_wave_geom_dir_cu_dev_new(grid, range, mapc2p, ctx);
+  }
+#endif
+  return gkyl_wave_geom_new(grid, range, mapc2p, ctx, false);
 }
 
 struct gkyl_wave_geom *
