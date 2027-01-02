@@ -646,8 +646,9 @@ wave(
 )
 {
   // clear waves and wave speeds
-  int mwaves = (type == GKYL_WV_HIGH_ORDER_FLUX) ? eqn->num_waves : 2;
-  int meqn = eqn->num_equations;
+  // The sizes are constants, so the compiler can unroll the loops.
+  const int mwaves = (type == GKYL_WV_HIGH_ORDER_FLUX) ? 5 : 2;
+  const int meqn = 10;
   for (int i = 0; i < mwaves; ++i) {
     double *w = &waves[i * meqn];
     for (int j = 0; j < meqn; ++j) {
@@ -722,18 +723,37 @@ fused_rotate_waves_qfluct(
     delta[m] = qr_local[m] - ql_local[m];
   }
 
-  int mwaves = type == GKYL_WV_HIGH_ORDER_FLUX ? MWAVES : 2;
-  double my_max_speed = wave(eqn, type, delta, ql_local, qr_local, phil, phir, waves_local, s);
-  for (int mw = 0; mw < mwaves; ++mw) {
-    s[mw] *= lenr;
-  }
-  qfluct(eqn, type, ql_local, qr_local, phil, phir, waves_local, s, amdq_local, apdq_local);
-
-  for (int mw = 0; mw < mwaves; ++mw) {
-    rot_to_global(eqn, tau1, tau2, norm, &waves_local[mw * MEQN], &waves[mw * MEQN]);
-  }
-  for (int i = mwaves * MEQN; i < MWAVES * MEQN; ++i) {
-    waves[i] = 0.0;
+  double my_max_speed;
+  if (type == GKYL_WV_HIGH_ORDER_FLUX && phil > 0.0 && phir > 0.0) {
+    // The high-order flux of a face away from an embedded boundary takes the Roe solver. This
+    // branch calls it with fixed loop counts.
+    for (int i = 0; i < MEQN * MWAVES; ++i) {
+      waves_local[i] = 0.0;
+    }
+    for (int mw = 0; mw < MWAVES; ++mw) {
+      s[mw] = 0.0;
+    }
+    my_max_speed = wave_roe(eqn, delta, ql_local, qr_local, waves_local, s);
+    for (int mw = 0; mw < MWAVES; ++mw) {
+      s[mw] *= lenr;
+    }
+    qfluct_roe(eqn, ql_local, qr_local, waves_local, s, amdq_local, apdq_local);
+    for (int mw = 0; mw < MWAVES; ++mw) {
+      rot_to_global(eqn, tau1, tau2, norm, &waves_local[mw * MEQN], &waves[mw * MEQN]);
+    }
+  } else {
+    int mwaves = type == GKYL_WV_HIGH_ORDER_FLUX ? MWAVES : 2;
+    my_max_speed = wave(eqn, type, delta, ql_local, qr_local, phil, phir, waves_local, s);
+    for (int mw = 0; mw < mwaves; ++mw) {
+      s[mw] *= lenr;
+    }
+    qfluct(eqn, type, ql_local, qr_local, phil, phir, waves_local, s, amdq_local, apdq_local);
+    for (int mw = 0; mw < mwaves; ++mw) {
+      rot_to_global(eqn, tau1, tau2, norm, &waves_local[mw * MEQN], &waves[mw * MEQN]);
+    }
+    for (int i = mwaves * MEQN; i < MWAVES * MEQN; ++i) {
+      waves[i] = 0.0;
+    }
   }
   rot_to_global(eqn, tau1, tau2, norm, amdq_local, amdq);
   rot_to_global(eqn, tau1, tau2, norm, apdq_local, apdq);
