@@ -2366,8 +2366,8 @@ vm_fluid_species_rhs_enabled(
   fluid_species->rhs_eqn_source_func(app, fluid_species, fluid, rhs);
 
   // Collisions with static species, with explicit sources (Euler and isothermal Euler: the
-  // right-hand side is that of the evolved state).
-  vm_coll_static_rhs(app, fluid_species->species, fluid, app->pos_map->jacob_pos_gauss, rhs);
+  // right-hand side is that of the evolved state, which carries the Jacobian of the grid).
+  vm_coll_static_rhs(app, fluid_species->species, fluid, app->jacob_nodes, rhs);
 
   // Explicit temperature source (Euler).
   vm_fluid_species_temp_source_rhs(app, fluid_species, fluid, rhs);

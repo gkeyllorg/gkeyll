@@ -80,13 +80,15 @@ gkyl_fluid_coll_static_rhs(
     return gkyl_fluid_coll_static_rhs_cu(up, conf_range, jacob, fric, state, cflrate, rhs);
   }
 #endif
+  // the Jacobian of a right-hand side that carries none: 1 at every node
+  const double jacob_unit[FLUID_COLL_STATIC_MAX_NODES] = {1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0};
   struct gkyl_range_iter iter;
   gkyl_range_iter_init(&iter, conf_range);
   while (gkyl_range_iter_next(&iter)) {
     long loc = gkyl_range_idx(conf_range, iter.idx);
-    const double *jacob_d = jacob ? gkyl_array_cfetch(jacob, loc) : 0;
+    const double *jacob_d = jacob ? gkyl_array_cfetch(jacob, loc) : jacob_unit;
     fluid_coll_static_rhs_cell(
-      up, jacob_d ? jacob_d[0] : 1.0, gkyl_array_cfetch(fric, loc), gkyl_array_fetch(state, loc),
+      up, jacob_d, gkyl_array_cfetch(fric, loc), gkyl_array_fetch(state, loc),
       gkyl_array_fetch(cflrate, loc), gkyl_array_fetch(rhs, loc), loc
     );
   }
@@ -109,7 +111,7 @@ gkyl_fluid_coll_static_transfer(
     long loc = gkyl_range_idx(conf_range, iter.idx);
     const double *jacob_d = gkyl_array_cfetch(jacob, loc);
     fluid_coll_static_transfer_cell(
-      up, dt, jacob_d[0], gkyl_array_cfetch(avg, loc), gkyl_array_fetch(transfer, loc), loc
+      up, dt, jacob_d, gkyl_array_cfetch(avg, loc), gkyl_array_fetch(transfer, loc), loc
     );
   }
 }

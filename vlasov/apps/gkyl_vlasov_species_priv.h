@@ -4720,7 +4720,7 @@ void vm_coll_static_source_commit(gkyl_vlasov_app *app);
  * @param app Vlasov app object.
  * @param s Species.
  * @param fluid Fluid state of the stage.
- * @param jacob Position-map Jacobian the right-hand side carries (NULL: none).
+ * @param jacob Jacobian of the grid at the nodes that the right-hand side carries (NULL: none).
  * @param rhs Right-hand side of the fluid state, incremented.
  */
 void vm_coll_static_rhs(

@@ -83,7 +83,8 @@ test_setup_new(int cdim, double coef_scale, unsigned seed)
   int nn = set.num_nodes = set.basis.num_basis;
   long vol = set.local_ext.volume;
   set.prim = test_array_new(false, 5 * nn, vol);
-  set.jacob = test_array_new(false, 1, vol);
+  // the Jacobian at the nodes (the same at every node of a cell)
+  set.jacob = test_array_new(false, nn, vol);
   gkyl_array_clear(set.jacob, 1.0);
   for (int i = 0; i < NUM_STATIC; ++i) {
     set.partner_prim[i] = test_array_new(false, 5 * nn, vol);
@@ -94,7 +95,10 @@ test_setup_new(int cdim, double coef_scale, unsigned seed)
   while (gkyl_range_iter_next(&iter)) {
     long loc = gkyl_range_idx(&set.local, iter.idx);
     double *jacob_d = gkyl_array_fetch(set.jacob, loc);
-    jacob_d[0] = 0.5 + 2.0 * test_rand(&seed);
+    double jacob_cell = 0.5 + 2.0 * test_rand(&seed);
+    for (int q = 0; q < nn; ++q) {
+      jacob_d[q] = jacob_cell;
+    }
     for (int i = -1; i < NUM_STATIC; ++i) {
       // (i = -1: the species)
       double *prim_d = gkyl_array_fetch(i < 0 ? set.prim : set.partner_prim[i], loc);
@@ -238,12 +242,24 @@ test_rhs(int cdim)
   struct gkyl_array *cflrate_jacob = test_array_new(false, 1, vol);
   gkyl_array_clear(cflrate, 0.25);
 
+  // a Jacobian that differs from node to node
+  unsigned seed_jacob = 977u + cdim;
+  struct gkyl_range_iter iter_jacob;
+  gkyl_range_iter_init(&iter_jacob, &set.local);
+  while (gkyl_range_iter_next(&iter_jacob)) {
+    double *jacob_d = gkyl_array_fetch(set.jacob, gkyl_range_idx(&set.local, iter_jacob.idx));
+    for (int q = 0; q < nn; ++q) {
+      jacob_d[q] = 0.5 + 2.0 * test_rand(&seed_jacob);
+    }
+  }
+
   gkyl_fluid_coll_static_coefs(set.up, &set.local, fric);
   gkyl_fluid_coll_static_rhs(set.up, &set.local, 0, fric, state, cflrate, rhs);
   gkyl_fluid_coll_static_rhs(set.up, &set.local, set.jacob, fric, state, cflrate_jacob, rhs_jacob);
   gkyl_fluid_coll_static_transfer(set.up, &set.local, 1.0, set.jacob, state, transfer);
 
   double err_src = 0.0, err_rate = 0.0, err_jacob = 0.0, err_gain = 0.0, err_sum = 0.0;
+  double mag_jacob = 0.0;
   double err_state = 0.0, err_dens = 0.0;
   struct gkyl_range_iter iter;
   gkyl_range_iter_init(&iter, &set.local);
@@ -266,8 +282,17 @@ test_rhs(int cdim)
       // the density is not changed
       err_dens = fmax(err_dens, fabs(rhs_d[i]));
     }
-    for (int i = 0; i < 5 * nn; ++i) {
-      err_jacob = fmax(err_jacob, fabs(rhs_jacob_d[i] - jacob_d[0] * rhs_d[i]));
+    // with the Jacobian the source at a node is the source there times the Jacobian there
+    for (int c = 0; c < 4; ++c) {
+      double src_jacob[FLUID_COLL_STATIC_MAX_NODES];
+      to_nodal(&rhs_jacob_d[(1 + c) * nn], src_jacob);
+      for (int q = 0; q < nn; ++q) {
+        err_jacob = fmax(err_jacob, fabs(src_jacob[q] - jacob_d[q] * src[c][q]));
+        mag_jacob = fmax(mag_jacob, fabs(jacob_d[q] * src[c][q]));
+      }
+    }
+    for (int i = 0; i < nn; ++i) {
+      err_dens = fmax(err_dens, fabs(rhs_jacob_d[i]));
     }
     for (int q = 0; q < nn; ++q) {
       double flow[3] = {prim_d[nn + q], prim_d[2 * nn + q], prim_d[3 * nn + q]};
@@ -278,12 +303,12 @@ test_rhs(int cdim)
         for (int c = 0; c < 4; ++c) {
           total[c] += rates[c];
           mag = fmax(mag, fabs(rates[c]));
-          gain_ref[i][c] += jacob_d[0] * rates[c] / nn;
+          gain_ref[i][c] += jacob_d[q] * rates[c] / nn;
         }
       }
       for (int c = 0; c < 4; ++c) {
         err_cell = fmax(err_cell, fabs(src[c][q] - total[c]));
-        src_avg[c] += jacob_d[0] * src[c][q] / nn;
+        src_avg[c] += jacob_d[q] * src[c][q] / nn;
       }
       rate = fmax(rate, fmax(fric_d[NUM_COEF * q], fric_d[NUM_COEF * q + 4]));
       for (int k = 0; k < 3; ++k) {
@@ -309,8 +334,10 @@ test_rhs(int cdim)
   TEST_MSG("%dx: largest error of the source at a node %g", cdim, err_src);
   TEST_CHECK(err_rate < 1e-15);
   TEST_MSG("%dx: largest error of the rate of the step bound %g", cdim, err_rate);
-  TEST_CHECK(err_jacob < 1e-15);
-  TEST_MSG("%dx: largest error of the source with the Jacobian %g", cdim, err_jacob);
+  TEST_CHECK(err_jacob < 5e-15 * mag_jacob);
+  TEST_MSG(
+    "%dx: largest error of the source with the Jacobian %g of %g", cdim, err_jacob, mag_jacob
+  );
   TEST_CHECK(err_state < 1e-15);
   TEST_MSG("%dx: largest error of the node values of the species %g", cdim, err_state);
   TEST_CHECK(err_gain < 1e-15);

@@ -84,8 +84,9 @@ void gkyl_fluid_coll_static_coefs(
  *
  * @param up Updater.
  * @param conf_range Configuration-space range.
- * @param jacob Position-map Jacobian the right-hand side carries (first component, constant in a
- *   cell); NULL: none (the right-hand side of the physical state).
+ * @param jacob Jacobian of the grid that the right-hand side carries, at the nodes of each cell
+ *   (the source at a node times the Jacobian there); NULL: none (the right-hand side of the
+ *   physical state).
  * @param fric The coefficients (gkyl_fluid_coll_static_coefs).
  * @param state Output: the 5 values per node [u (3), 0, e] of the species, node after node,
  *   the input of gkyl_fluid_coll_static_transfer for the gains per unit time.
@@ -116,7 +117,7 @@ void gkyl_fluid_coll_static_rhs(
  * @param up Updater.
  * @param conf_range Configuration-space range.
  * @param dt Time the averages are taken over.
- * @param jacob Position-map Jacobian (first component, constant in a cell).
+ * @param jacob Jacobian of the grid at the nodes of each cell.
  * @param avg The time averages (5 values per node, node after node).
  * @param transfer Output: four components for each static species (in their order in the
  *   input), the cell averages of the Jacobian times the momentum (3) and the energy gained.

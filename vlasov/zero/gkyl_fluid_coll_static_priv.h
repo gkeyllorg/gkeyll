@@ -65,7 +65,7 @@ void gkyl_fluid_coll_static_coefs_cu(
  *
  * @param up Updater.
  * @param conf_range Configuration-space range.
- * @param jacob Position-map Jacobian the right-hand side carries (NULL: none).
+ * @param jacob Jacobian of the grid at the nodes that the right-hand side carries (NULL: none).
  * @param fric The coefficients.
  * @param state Output: node values [u (3), 0, e] of the species.
  * @param cflrate Rate of the step bound of the species, incremented.
@@ -83,7 +83,7 @@ void gkyl_fluid_coll_static_rhs_cu(
  * @param up Updater.
  * @param conf_range Configuration-space range.
  * @param dt Time the averages are taken over.
- * @param jacob Position-map Jacobian (first component, constant in a cell).
+ * @param jacob Jacobian of the grid at the nodes.
  * @param avg The time averages.
  * @param transfer Output: four components for each static species.
  */
@@ -149,10 +149,11 @@ fluid_coll_static_coefs_cell(const struct gkyl_fluid_coll_static *up, double *fr
   }
 }
 
-// The explicit source of the cell at the linear index loc (see gkyl_fluid_coll_static_rhs).
+// The explicit source of the cell at the linear index loc (see gkyl_fluid_coll_static_rhs), with
+// the Jacobian jacob at its nodes.
 GKYL_CU_DH static inline void
 fluid_coll_static_rhs_cell(
-  const struct gkyl_fluid_coll_static *up, double jacob, const double *fric, double *state,
+  const struct gkyl_fluid_coll_static *up, const double *jacob, const double *fric, double *state,
   double *cflrate, double *rhs, long loc
 )
 {
@@ -182,23 +183,26 @@ fluid_coll_static_rhs_cell(
   }
   for (int c = 0; c < 4; ++c) {
     double src_modal[FLUID_COLL_STATIC_MAX_NODES];
+    for (int q = 0; q < num_nodes; ++q) {
+      src[c][q] *= jacob[q];
+    }
     up->conf_to_modal(src[c], src_modal);
     for (int i = 0; i < num_nodes; ++i) {
-      rhs[(1 + c) * num_nodes + i] += jacob * src_modal[i];
+      rhs[(1 + c) * num_nodes + i] += src_modal[i];
     }
   }
   cflrate[0] += rate;
 }
 
-// The gains of the cell at the linear index loc (see gkyl_fluid_coll_static_transfer).
+// The gains of the cell at the linear index loc (see gkyl_fluid_coll_static_transfer), with the
+// Jacobian jacob at its nodes.
 GKYL_CU_DH static inline void
 fluid_coll_static_transfer_cell(
-  const struct gkyl_fluid_coll_static *up, double dt, double jacob, const double *avg,
+  const struct gkyl_fluid_coll_static *up, double dt, const double *jacob, const double *avg,
   double *transfer, long loc
 )
 {
   int num_nodes = up->num_nodes;
-  double node_wgt = jacob / num_nodes;
   const double *prim_d = (const double *)gkyl_array_cfetch(up->prim, loc);
   for (int i = 0; i < up->num_partners; ++i) {
     const double *partner_d = (const double *)gkyl_array_cfetch(up->partner_prim[i], loc);
@@ -210,6 +214,7 @@ fluid_coll_static_transfer_cell(
     }
     for (int q = 0; q < num_nodes; ++q) {
       const double *av = &avg[FLUID_EM_COUPLING_NUM_FRIC_AVG * q];
+      double node_wgt = jacob[q] / num_nodes;
       double rate = dt * coef_d[q];
       double work = 0.0, du_sq = 0.0;
       for (int k = 0; k < 3; ++k) {

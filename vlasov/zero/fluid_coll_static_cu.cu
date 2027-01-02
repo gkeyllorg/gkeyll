@@ -45,13 +45,15 @@ gkyl_fluid_coll_static_rhs_cu_kernel(
 )
 {
   int idx[GKYL_MAX_DIM];
+  // the Jacobian of a right-hand side that carries none: 1 at every node
+  const double jacob_unit[FLUID_COLL_STATIC_MAX_NODES] = {1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0};
   for (unsigned long linc = threadIdx.x + blockIdx.x * blockDim.x; linc < conf_range.volume;
        linc += gridDim.x * blockDim.x) {
     gkyl_sub_range_inv_idx(&conf_range, linc, idx);
     long loc = gkyl_range_idx(&conf_range, idx);
-    const double *jacob_d = jacob ? (const double *)gkyl_array_cfetch(jacob, loc) : 0;
+    const double *jacob_d = jacob ? (const double *)gkyl_array_cfetch(jacob, loc) : jacob_unit;
     fluid_coll_static_rhs_cell(
-      up, jacob_d ? jacob_d[0] : 1.0, (const double *)gkyl_array_cfetch(fric, loc),
+      up, jacob_d, (const double *)gkyl_array_cfetch(fric, loc),
       (double *)gkyl_array_fetch(state, loc), (double *)gkyl_array_fetch(cflrate, loc),
       (double *)gkyl_array_fetch(rhs, loc), loc
     );
@@ -85,7 +87,7 @@ gkyl_fluid_coll_static_transfer_cu_kernel(
     long loc = gkyl_range_idx(&conf_range, idx);
     const double *jacob_d = (const double *)gkyl_array_cfetch(jacob, loc);
     fluid_coll_static_transfer_cell(
-      up, dt, jacob_d[0], (const double *)gkyl_array_cfetch(avg, loc),
+      up, dt, jacob_d, (const double *)gkyl_array_cfetch(avg, loc),
       (double *)gkyl_array_fetch(transfer, loc), loc
     );
   }
