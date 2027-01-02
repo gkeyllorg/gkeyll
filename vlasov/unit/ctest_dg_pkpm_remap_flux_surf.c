@@ -10,6 +10,7 @@
 #include <gkyl_array.h>
 #include <gkyl_array_ops.h>
 #include <gkyl_basis.h>
+#include <gkyl_bc_pkpm_species_reflect.h>
 #include <gkyl_dg_geom.h>
 #include <gkyl_dg_map.h>
 #include <gkyl_dg_pkpm_remap_flux_surf.h>
@@ -2349,6 +2350,323 @@ test_edge_map_rate(void)
   test_edge_map_rate_type(GKYL_DG_FLUID_FLUX_BC_ABSORB);
 }
 
+// ---- Reflecting walls: the exterior side is the image of the boundary cell in the face frame.
+
+// The direction of the walls of a test, and the sign of the component along it of the image of
+// the field direction: -1 where the wall mirrors the field, +1 where the field goes through.
+static int wall_dir = 0;
+static double wall_b_sign = -1.0;
+
+// Ghost cell of a wall of direction wall_dir with the image of the frame of its boundary cell: the
+// mirror image of the density, the thermal speed, theta and the flow with its component along the
+// normal reversed, and of the field direction with that component times wall_b_sign.
+static void
+ghost_wall_frame(struct test_setup *s, int dir, const int *idx_skin, const int *idx_ghost)
+{
+  if (dir != wall_dir) {
+    return;
+  }
+  long loc_skin = gkyl_range_idx(&s->clocal_ext, idx_skin);
+  long loc = gkyl_range_idx(&s->clocal_ext, idx_ghost);
+  struct gkyl_array *arrs[5] = {s->fluid, s->u, s->xi, s->theta, s->bvar};
+  for (int a = 0; a < 5; ++a) {
+    const double *in = gkyl_array_cfetch(arrs[a], loc_skin);
+    double *out = gkyl_array_fetch(arrs[a], loc);
+    for (int c = 0; c < arrs[a]->ncomp / s->nc; ++c) {
+      s->cbasis.flip_odd_sign(dir, &in[c * s->nc], &out[c * s->nc]);
+      double sign = (a == 1 && c == dir) ? -1.0 : ((a == 4 && c == dir) ? wall_b_sign : 1.0);
+      for (int k = 0; k < s->nc; ++k) {
+        out[c * s->nc + k] *= sign;
+      }
+    }
+  }
+}
+
+// Ghost cells of the walls of direction wall_dir with the image of the distributions of their
+// boundary cells (gkyl_bc_pkpm_species_reflect, from the field direction of both).
+static void
+fill_wall_ghost_dist(struct test_setup *s)
+{
+  int num_ghost[GKYL_MAX_DIM] = {0};
+  for (int d = 0; d < s->cdim; ++d) {
+    num_ghost[d] = 1;
+  }
+  for (int e = 0; e < 2; ++e) {
+    enum gkyl_edge_loc edge = e == 0 ? GKYL_LOWER_EDGE : GKYL_UPPER_EDGE;
+    struct gkyl_range skin, ghost;
+    gkyl_skin_ghost_ranges(&skin, &ghost, wall_dir, edge, &s->plocal_ext, num_ghost);
+    struct gkyl_bc_pkpm_species_reflect *reflect =
+      gkyl_bc_pkpm_species_reflect_inew(&(struct gkyl_bc_pkpm_species_reflect_inp){
+        .dir = wall_dir,
+        .edge = edge,
+        .cdim = s->cdim,
+        .phase_grid = &s->pgrid,
+        .phase_basis = &s->pbasis,
+        .phase_basis_on_dev = &s->pbasis,
+        .conf_num_basis = s->nc,
+        .num_blocks = 8,
+        .skin_r = &skin,
+        .ghost_r = &ghost,
+        .phase_range_ext = &s->plocal_ext,
+        .conf_range_ext = &s->clocal_ext,
+        .use_gpu = false,
+      });
+    gkyl_bc_pkpm_species_reflect_advance(reflect, s->bvar, s->f);
+    gkyl_bc_pkpm_species_reflect_release(reflect);
+  }
+}
+
+static void
+ghost_b_edge_wall(struct test_setup *s, int dir, const int *idx_skin, const int *idx_ghost)
+{
+  if (dir == wall_dir) {
+    ghost_b_edge(s, dir, idx_skin, idx_ghost);
+  }
+}
+
+static void
+ghost_nan_wall(struct test_setup *s, int dir, const int *idx_skin, const int *idx_ghost)
+{
+  if (dir == wall_dir) {
+    ghost_nan(s, dir, idx_skin, idx_ghost);
+  }
+}
+
+// Clear the kinetic flux the exterior side of each face of the walls receives, which nothing
+// reads: side 0 of the lower face of a boundary cell on the lower edge, side 1 of the lower face
+// of the ghost cell beyond the upper edge.
+static void
+clear_wall_exterior_flux(struct test_setup *s)
+{
+  int nflux = 8 * s->nk;
+  struct gkyl_range_iter iter;
+  gkyl_range_iter_init(&iter, &s->plocal);
+  while (gkyl_range_iter_next(&iter)) {
+    int idx[GKYL_MAX_DIM];
+    gkyl_copy_int_arr(s->pdim, iter.idx, idx);
+    if (iter.idx[wall_dir] == s->plocal.lower[wall_dir]) {
+      double *flux = gkyl_array_fetch(s->flux, gkyl_range_idx(&s->plocal_ext, idx));
+      for (int m = 0; m < nflux; ++m) {
+        flux[2 * wall_dir * nflux + m] = 0.0;
+      }
+    }
+    if (iter.idx[wall_dir] == s->plocal.upper[wall_dir]) {
+      idx[wall_dir] += 1;
+      double *flux = gkyl_array_fetch(s->flux, gkyl_range_idx(&s->plocal_ext, idx));
+      for (int m = 0; m < nflux; ++m) {
+        flux[(2 * wall_dir + 1) * nflux + m] = 0.0;
+      }
+    }
+  }
+}
+
+// Largest fluid mass flux through the faces of the walls of direction wall_dir, and the largest
+// fluid flux of any component there.
+static void
+wall_mass_flux(const struct test_setup *s, double *mass, double *size)
+{
+  *mass = *size = 0.0;
+  struct gkyl_range_iter iter;
+  gkyl_range_iter_init(&iter, &s->clocal);
+  while (gkyl_range_iter_next(&iter)) {
+    for (int e = 0; e < 2; ++e) {
+      int idx[GKYL_MAX_DIM];
+      gkyl_copy_int_arr(s->cdim, iter.idx, idx);
+      if (iter.idx[wall_dir] != (e == 0 ? s->clocal.lower[wall_dir] : s->clocal.upper[wall_dir])) {
+        continue;
+      }
+      idx[wall_dir] += e; // the face is the lower face of the upper one of the two cells
+      const double *flux = gkyl_array_cfetch(s->fluid_flux, gkyl_range_idx(&s->clocal_ext, idx));
+      for (int m = 0; m < 5; ++m) {
+        for (int a = 0; a < s->na; ++a) {
+          double val = fabs(flux[(wall_dir * 5 + m) * s->na + a]);
+          *size = fmax(*size, val);
+          if (m == 0) {
+            *mass = fmax(*mass, val);
+          }
+        }
+      }
+    }
+  }
+}
+
+// 17. A reflecting edge gives the fluxes and rates of ghost cells that hold the image of the
+// boundary cells, where that image is exact: a wall that mirrors the field (the field direction of
+// the image is the reflection of that of the boundary cell, at any angle and varying in space), and
+// a field along the normal that goes through the wall, where the image reverses w. The ghost
+// cells of the run with the reflecting edges hold no state, and no mass crosses the walls.
+static void
+test_edge_wall_image(int cdim, int dir, bool through)
+{
+  const int nx[3] = {3, 2, 2};
+  enum gkyl_dg_fluid_flux_bc bc[2 * GKYL_MAX_CDIM];
+  for (int e = 0; e < 2 * GKYL_MAX_CDIM; ++e) {
+    bc[e] = GKYL_DG_FLUID_FLUX_BC_NONE;
+  }
+  bc[dir] = bc[dir + cdim] = GKYL_DG_FLUID_FLUX_BC_REFLECT;
+  wall_dir = dir;
+  wall_b_sign = through ? 1.0 : -1.0;
+  struct test_setup ref, edge;
+  setup_cells_geom(&ref, cdim, 6, 6.0, nx, NULL, NULL, NULL, NULL);
+  setup_cells_geom(&edge, cdim, 6, 6.0, nx, NULL, NULL, NULL, bc);
+  srand(2718 + 10 * cdim + dir + (through ? 100 : 0));
+  randomize_state(&ref);
+  if (through) {
+    // a field along the normal, and vector blocks across it
+    double c0 = sqrt(pow(2.0, cdim));
+    struct gkyl_range_iter iter;
+    gkyl_range_iter_init(&iter, &ref.clocal_ext);
+    while (gkyl_range_iter_next(&iter)) {
+      double *bl = gkyl_array_fetch(ref.bvar, gkyl_range_idx(&ref.clocal_ext, iter.idx));
+      for (int k = 0; k < 3 * ref.nc; ++k) {
+        bl[k] = 0.0;
+      }
+      bl[dir * ref.nc] = c0;
+    }
+    gkyl_range_iter_init(&iter, &ref.plocal_ext);
+    while (gkyl_range_iter_next(&iter)) {
+      double *f = gkyl_array_fetch(ref.f, gkyl_range_idx(&ref.plocal_ext, iter.idx));
+      for (int k = 0; k < ref.np; ++k) {
+        f[(2 + dir) * ref.np + k] = f[(5 + dir) * ref.np + k] = 0.0;
+      }
+    }
+  }
+  for_edge_cells(&ref, ghost_wall_frame);
+  fill_wall_ghost_dist(&ref);
+  copy_state(&edge, &ref);
+  for_edge_cells(&edge, ghost_b_edge_wall);
+  for_edge_cells(&edge, ghost_nan_wall);
+  advance(&ref);
+  advance(&edge);
+  clear_wall_exterior_flux(&ref);
+  clear_wall_exterior_flux(&edge);
+  bool same_bytes, finite;
+  double diff = compare_outputs(&ref, &edge, true, &same_bytes, &finite);
+  TEST_CHECK(finite && diff < 1e-11);
+  TEST_MSG(
+    "%dx dir %d through %d: finite %d, largest relative difference %g", cdim, dir, through, finite,
+    diff
+  );
+  double mass, size;
+  wall_mass_flux(&edge, &mass, &size);
+  TEST_CHECK(size > 0.1 && mass < 1e-12 * size);
+  TEST_MSG(
+    "%dx dir %d through %d: mass flux %g, largest fluid flux %g", cdim, dir, through, mass, size
+  );
+  teardown(&ref);
+  teardown(&edge);
+}
+
+static void
+test_edge_wall(void)
+{
+  for (int cdim = 1; cdim <= 3; ++cdim) {
+    for (int dir = 0; dir < cdim; ++dir) {
+      test_edge_wall_image(cdim, dir, false);
+      test_edge_wall_image(cdim, dir, true);
+    }
+  }
+}
+
+// 18. A wall the field goes through at an angle, with a field direction beyond it that differs
+// from that of the boundary cell (an external field through a conductor, plus the image of the
+// evolved field): the image reverses w. The blocks are random, their vector blocks not across the
+// field. With a uniform frame no mass crosses any face of the wall, with or without a flow along
+// the normal (un). Without one the face flux is the remap flux alone (no blend), and its energy
+// flux is the flow along the wall times the momentum flux: the face frame moves along the wall
+// with the flow, and in it the wall returns the energy it receives.
+static void
+test_edge_wall_oblique_cdim(int cdim, int dir, double un)
+{
+  const int nx[3] = {3, 2, 2};
+  enum gkyl_dg_fluid_flux_bc bc[2 * GKYL_MAX_CDIM];
+  for (int e = 0; e < 2 * GKYL_MAX_CDIM; ++e) {
+    bc[e] = GKYL_DG_FLUID_FLUX_BC_NONE;
+  }
+  bc[dir] = bc[dir + cdim] = GKYL_DG_FLUID_FLUX_BC_REFLECT;
+  wall_dir = dir;
+  struct test_setup s;
+  setup_cells_geom(&s, cdim, 8, 6.0, nx, NULL, NULL, NULL, bc);
+  srand(1618 + 10 * cdim + dir);
+  randomize_f(&s);
+  // uniform frame: a flow with a part along the normal and a part along the wall, a field at an
+  // angle to the wall
+  double u[3] = {0.3, -0.2, 0.25}, b[3] = {0.5, 0.6, -0.4}, b_ext[3] = {0.4, -0.3, 0.7};
+  u[dir] = un;
+  double b_mag = sqrt(b[0] * b[0] + b[1] * b[1] + b[2] * b[2]);
+  double b_ext_mag = sqrt(b_ext[0] * b_ext[0] + b_ext[1] * b_ext[1] + b_ext[2] * b_ext[2]);
+  for (int k = 0; k < 3; ++k) {
+    b[k] /= b_mag;
+    b_ext[k] /= b_ext_mag;
+  }
+  // the field goes through: the components along the normal have the same sign
+  b_ext[dir] = fabs(b_ext[dir]) * (b[dir] > 0.0 ? 1.0 : -1.0);
+  set_uniform_frame(&s, 1.3, u, 0.9, b, 1.1);
+  // the field direction beyond the walls, the same vector at every point of a face
+  double face_c0 = sqrt(pow(2.0, cdim - 1));
+  struct gkyl_range_iter iter;
+  gkyl_range_iter_init(&iter, &s.clocal_ext);
+  while (gkyl_range_iter_next(&iter)) {
+    double *b_edge = gkyl_array_fetch(s.bvar_edge, gkyl_range_idx(&s.clocal_ext, iter.idx));
+    for (int k = 0; k < 3; ++k) {
+      b_edge[k * s.na] = face_c0 * b_ext[k];
+    }
+  }
+  for_edge_cells(&s, ghost_nan_wall);
+  advance(&s);
+
+  double u_wall[3] = {u[0], u[1], u[2]};
+  u_wall[dir] = 0.0;
+  double worst_mass = 0.0, worst_energy = 0.0, size = 0.0, size_energy = 0.0, blend_max = 0.0;
+  gkyl_range_iter_init(&iter, &s.clocal);
+  while (gkyl_range_iter_next(&iter)) {
+    for (int e = 0; e < 2; ++e) {
+      int idx[GKYL_MAX_DIM];
+      gkyl_copy_int_arr(cdim, iter.idx, idx);
+      if (iter.idx[dir] != (e == 0 ? s.clocal.lower[dir] : s.clocal.upper[dir])) {
+        continue;
+      }
+      idx[dir] += e;
+      long loc = gkyl_range_idx(&s.clocal_ext, idx);
+      const double *flux = &((const double *)gkyl_array_cfetch(s.fluid_flux, loc))[dir * 5 * s.na];
+      blend_max = fmax(blend_max, ((const double *)gkyl_array_cfetch(s.blend, loc))[dir]);
+      for (int a = 0; a < s.na; ++a) {
+        double work = 0.0;
+        for (int k = 0; k < 3; ++k) {
+          work += u_wall[k] * flux[(1 + k) * s.na + a];
+          size = fmax(size, fabs(flux[(1 + k) * s.na + a]));
+        }
+        worst_mass = fmax(worst_mass, fabs(flux[a]));
+        worst_energy = fmax(worst_energy, fabs(flux[4 * s.na + a] - work));
+        size_energy = fmax(size_energy, fabs(flux[4 * s.na + a]));
+      }
+    }
+  }
+  TEST_CHECK(size > 0.1 && size_energy > 0.1 && worst_mass < 1e-12 * size);
+  TEST_MSG("%dx dir %d un %g: mass flux %g, momentum flux %g", cdim, dir, un, worst_mass, size);
+  if (un == 0.0) {
+    TEST_CHECK(blend_max == 0.0 && worst_energy < 1e-12 * size);
+    TEST_MSG(
+      "%dx dir %d: blend %g, energy flux %g differs from the work of the flow along the wall by %g",
+      cdim, dir, blend_max, size_energy, worst_energy
+    );
+  } else {
+    TEST_CHECK(blend_max > 0.0);
+  }
+  teardown(&s);
+}
+
+static void
+test_edge_wall_oblique(void)
+{
+  for (int cdim = 1; cdim <= 3; ++cdim) {
+    for (int dir = 0; dir < cdim; ++dir) {
+      test_edge_wall_oblique_cdim(cdim, dir, 0.0);
+      test_edge_wall_oblique_cdim(cdim, dir, 0.35);
+    }
+  }
+}
+
 TEST_LIST = {
   {"test_identity_1x", test_identity_1x},
   {"test_identity_2x", test_identity_2x},
@@ -2368,6 +2686,8 @@ TEST_LIST = {
   {"test_edge_absorb", test_edge_absorb},
   {"test_edge_copy_map", test_edge_copy_map},
   {"test_edge_map_rate", test_edge_map_rate},
+  {"test_edge_wall", test_edge_wall},
+  {"test_edge_wall_oblique", test_edge_wall_oblique},
   {"test_interval_kernel", test_interval_kernel},
   {"test_label_kernel", test_label_kernel},
   {"test_face_frame_kernels", test_face_frame_kernels},

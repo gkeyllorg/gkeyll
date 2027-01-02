@@ -45,22 +45,30 @@ dg_pkpm_remap_flux_surf_setup(
   up->face = inp->node_geom->face;
   up->stride = inp->node_geom->stride;
   // The exterior side of each edge: the boundary cell on its opposite face with its distributions
-  // (copy), or on the edge without them (absorbing).
+  // (copy), on the edge without them (absorbing), or its image in the wall (reflecting), which
+  // takes its traces on the edge and its distributions from the image in the face frame.
   for (int e = 0; e < 2 * GKYL_MAX_CDIM; ++e) {
     up->edge_ext_side[e] = 0;
     up->edge_has_dist[e] = 1;
+    up->edge_wall[e] = 0;
   }
+  bool has_wall = false;
   for (int e = 0; e < 2 * cdim; ++e) {
     int edge = e < cdim ? -1 : 1;
     assert(
       inp->bc[e] == GKYL_DG_FLUID_FLUX_BC_NONE || inp->bc[e] == GKYL_DG_FLUID_FLUX_BC_COPY ||
-      inp->bc[e] == GKYL_DG_FLUID_FLUX_BC_ABSORB
+      inp->bc[e] == GKYL_DG_FLUID_FLUX_BC_ABSORB || inp->bc[e] == GKYL_DG_FLUID_FLUX_BC_REFLECT
     );
     if (inp->bc[e] == GKYL_DG_FLUID_FLUX_BC_COPY) {
       up->edge_ext_side[e] = -edge;
     } else if (inp->bc[e] == GKYL_DG_FLUID_FLUX_BC_ABSORB) {
       up->edge_ext_side[e] = edge;
       up->edge_has_dist[e] = 0;
+    } else if (inp->bc[e] == GKYL_DG_FLUID_FLUX_BC_REFLECT) {
+      up->edge_ext_side[e] = edge;
+      up->edge_has_dist[e] = 0;
+      up->edge_wall[e] = 1;
+      has_wall = true;
     }
   }
 
@@ -92,6 +100,11 @@ dg_pkpm_remap_flux_surf_setup(
     dw_min = fmin(dw_min, up->vel_dw[k]);
   }
   up->vel_tol = 1e-13 * dw_min;
+  // The image in a wall that reverses w takes the mirrored velocity cell: the edges of the cells
+  // are mirrored about zero.
+  for (int k = 0; k <= nv; ++k) {
+    assert(!has_wall || fabs(up->vel_edges[k] + up->vel_edges[nv - k]) <= 1e-12 * dw_min * nv);
+  }
 
   // The kernels take the velocity modes of the basis to be the p=2 Legendre functions
   // [1, eta, 3 eta^2 - 1] times the factors pkpmRemapFluxVelNorm of their generator: checked
@@ -374,8 +387,8 @@ remap_flux_face(
   int admissible = 1;
   for (int i = 0; i < nn; ++i) {
     admissible = pkpm_remap_flux_node_traces(
-                   up, dir, i, &frame[i], sides.trace, sides.b_edge, bvar_s, fluid_s, u_s,
-                   xi_face_s, theta_s, &up->nodes[i]
+                   up, dir, i, &frame[i], sides.trace, sides.b_edge, sides.wall, bvar_s, fluid_s,
+                   u_s, xi_face_s, theta_s, &up->nodes[i]
                  ) &&
                  admissible;
   }

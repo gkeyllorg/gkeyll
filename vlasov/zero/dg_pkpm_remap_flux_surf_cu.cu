@@ -252,6 +252,23 @@ gkyl_dg_pkpm_remap_flux_surf_face_cu_kernel(
       block_traces[s][m] = sides.has_dist[s] ? block_traces[s][m] : 0.0;
     }
   }
+  // At a wall, the traces of the mirrored velocity cell of the boundary cell, which the image
+  // takes at the nodes where it reverses w.
+  int wall_side = sides.wall[0] ? 0 : (sides.wall[1] ? 1 : -1);
+  double mirror_traces[REMAP_FLUX_MAX_FLUX];
+  if (wall_side >= 0) {
+    int source = 1 - wall_side, cell_mirror = nv - 1 - cell;
+    int idx_mirror[GKYL_MAX_DIM];
+    gkyl_copy_int_arr(cdim, idx[sides.cell[source]], idx_mirror);
+    idx_mirror[cdim] = phase_range.lower[cdim] + cell_mirror;
+    const double *f_mirror =
+      (const double *)gkyl_array_cfetch(fin, gkyl_range_idx(&phase_range_ext, idx_mirror));
+    double unused_traces[REMAP_FLUX_MAX_FLUX];
+    up->trace[dir](
+      1.0 / up->vel_jacob[cell_mirror], f_mirror, f_mirror,
+      source == 0 ? mirror_traces : unused_traces, source == 0 ? unused_traces : mirror_traces
+    );
+  }
   double *out = &((double *)gkyl_array_fetch(conf_flux_surf, ploc[1]))[2 * dir * nflux];
   for (int m = 0; m < 2 * nflux; ++m) {
     out[m] = 0.0;
@@ -298,7 +315,7 @@ gkyl_dg_pkpm_remap_flux_surf_face_cu_kernel(
   for (int i = cell; i < nn; i += nv) {
     node_admissible =
       pkpm_remap_flux_node_traces(
-        up, dir, i, &frame[i], sides.trace, sides.b_edge, bvar_s, fluid_s, u_s, xi_face_s, theta_s,
+        up, dir, i, &frame[i], sides.trace, sides.b_edge, sides.wall, bvar_s, fluid_s, u_s, xi_face_s, theta_s,
         &buf.node[i]
       ) &&
                       node_admissible;
@@ -349,14 +366,29 @@ gkyl_dg_pkpm_remap_flux_surf_face_cu_kernel(
     for (int s = 0; s < 2; ++s) {
       const struct pkpm_remap_flux_side *sd = &nd->side[s];
       double *node_cell = &buf.node_cell[(s * nslot + slot) * PKPM_RF_CELL_NUM];
-      up->to_face(
-        psi[s], nd->rot, sd->fwd, block_traces[s], node_X[s],
-        &buf.node_Y[(s * nslot + slot) * ncoef]
-      );
+      if (s != nd->image_side) {
+        up->to_face(
+          psi[s], nd->rot, sd->fwd, block_traces[s], node_X[s],
+          &buf.node_Y[(s * nslot + slot) * ncoef]
+        );
+      }
       // eta = 2 (r wbar + c - w_center)/dw at the face-frame label wbar
       node_cell[PKPM_RF_CELL_ETA0] = (sd->map.c_par - up->vel_center[cell]) * up->vel_rdw2[cell];
       node_cell[PKPM_RF_CELL_ETA1] = sd->map.r * up->vel_rdw2[cell];
       node_cell[PKPM_RF_CELL_OUT] = 0.0;
+    }
+    // The image side of a node of a wall: the image, in the face frame, of this thread's cell of
+    // the other side, or of its mirrored cell where the image reverses w.
+    if (nd->image_side >= 0) {
+      int image = nd->image_side, source = 1 - image;
+      double X_source[PKPM_REMAP_FLUX_NUM_COEFF], Y_source[PKPM_REMAP_FLUX_NUM_COEFF];
+      up->to_face(
+        psi[source], nd->rot, nd->side[source].fwd,
+        nd->image_flip ? mirror_traces : block_traces[source], X_source, Y_source
+      );
+      pkpm_remap_flux_cell_image(
+        nd, X_source, Y_source, node_X[image], &buf.node_Y[(image * nslot + slot) * ncoef]
+      );
     }
     __syncthreads();
 

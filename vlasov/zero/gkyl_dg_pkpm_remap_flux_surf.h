@@ -26,7 +26,9 @@ struct gkyl_dg_pkpm_remap_flux_surf_inp {
   int num_face_nodes; // Gauss-Legendre nodes per transverse direction of a face (>= 3).
   // Flux boundary condition of each edge of the range the updater is advanced on: [d] the lower
   // edge of direction d, [d + cdim] the upper one. GKYL_DG_FLUID_FLUX_BC_NONE (the face flux with
-  // the ghost cell), GKYL_DG_FLUID_FLUX_BC_COPY or GKYL_DG_FLUID_FLUX_BC_ABSORB.
+  // the ghost cell), GKYL_DG_FLUID_FLUX_BC_COPY, GKYL_DG_FLUID_FLUX_BC_ABSORB or
+  // GKYL_DG_FLUID_FLUX_BC_REFLECT (a wall; the cell edges of the velocity grid are then mirrored
+  // about zero).
   enum gkyl_dg_fluid_flux_bc bc[2 * GKYL_MAX_CDIM];
   bool use_gpu; // bool to determine if on GPU.
 };
@@ -69,6 +71,17 @@ struct gkyl_dg_pkpm_remap_flux_surf_inp {
  * edge the exterior side has no distributions, and its fluid state, flow, thermal speed and theta
  * are the traces of the boundary cell on the edge. The rate of such a face takes the reciprocal of
  * the Jacobian of the boundary cell on the edge alone.
+ *
+ * At a reflecting edge the exterior side is the image of the boundary cell in the wall. Its frame
+ * is that of the boundary cell on the edge with the component of the flow along the normal of each
+ * node reversed and the field direction the field gives (bvar_edge), so the face frame is at rest
+ * along the normal. Its blocks are the image of those of the boundary cell in the face frame: F
+ * and G kept and the vector blocks reflected, within the plane across the field direction of the
+ * face frame, along the normal; at the label w where the field is mirrored by the wall (the
+ * components of the field direction along the normal have opposite signs on the two sides), and at
+ * -w where the field goes through it. The flux of the face is then the flux of the boundary cell
+ * through the face with nothing beyond it, returned at the image: no mass crosses the wall at any
+ * node.
  *
  * @param inp Input parameters defined in gkyl_dg_pkpm_remap_flux_surf_inp struct.
  * @return Pointer to the updater.

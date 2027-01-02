@@ -125,6 +125,16 @@ struct pkpm_remap_flux_node {
   double fc[PKPM_FC_NUM]; // face coefficients (pkpm_harm_face_coef)
   double kinks[3]; // sorted face-frame labels where the HLL weights have kinks
   int num_kinks;
+  // A node of a wall: the side that is the image of the other side in the face frame (-1: none),
+  // whether the image reverses the label w (the field goes through the wall) or keeps it (the
+  // field is mirrored), and the two directions along which the image reflects the vector blocks,
+  // in the frame of the node: the unit vector of the normal of the face across the field
+  // direction of the face frame (zero where that direction is along the normal), and that field
+  // direction where the image reverses w (zero where it keeps w).
+  int image_side;
+  int image_flip;
+  double image_dir[3];
+  double image_par[3];
 };
 
 // The cells that give the two sides of a face. On a face between two cells each side is its own
@@ -141,6 +151,9 @@ struct pkpm_remap_flux_sides {
   // Whether the field direction of side s is the one the field gives on the face, an expansion
   // over the face (the exterior side of an edge), and not the trace of its cell.
   int b_edge[2];
+  // Whether side s is the image of the other side in a wall (the exterior side of a reflecting
+  // edge): its flow is the flow of the boundary cell with the component along the normal reversed.
+  int wall[2];
 };
 
 struct gkyl_dg_pkpm_remap_flux_surf {
@@ -167,6 +180,7 @@ struct gkyl_dg_pkpm_remap_flux_surf {
   // distributions of the boundary cell.
   int edge_ext_side[2 * GKYL_MAX_CDIM];
   int edge_has_dist[2 * GKYL_MAX_CDIM];
+  int edge_wall[2 * GKYL_MAX_CDIM]; // Whether the edge is a reflecting wall.
   pkpm_remap_flux_trace_t trace[3]; // Block traces in each direction.
   pkpm_remap_flux_to_face_t to_face; // Blocks of a velocity cell at a node, in both frames.
   // One interval of the velocity supermesh of a transverse node: the flux at its 3 Gauss-Legendre
@@ -285,6 +299,7 @@ pkpm_remap_flux_face_sides(
     sides->has_dist[s] = 1;
     sides->recv[s] = s;
     sides->b_edge[s] = 0;
+    sides->wall[s] = 0;
   }
   if (edge != 0) {
     int e = edge < 0 ? dir : dir + up->cdim;
@@ -297,6 +312,7 @@ pkpm_remap_flux_face_sides(
     sides->has_dist[ext] = up->edge_has_dist[e];
     sides->recv[ext] = skin;
     sides->b_edge[ext] = 1;
+    sides->wall[ext] = up->edge_wall[e];
   }
 }
 
@@ -387,7 +403,7 @@ pkpm_remap_flux_xi_face(
 GKYL_CU_DH static inline int
 pkpm_remap_flux_node_traces(
   const struct gkyl_dg_pkpm_remap_flux_surf *up, int dir, int node,
-  const struct gkyl_gr_face_frame *frame, const int *trace, const int *b_edge,
+  const struct gkyl_gr_face_frame *frame, const int *trace, const int *b_edge, const int *wall,
   const double *const *bvar, const double *const *fluid, const double *const *u,
   const double *const *xi, const double *const *theta, struct pkpm_remap_flux_node *nd
 )
@@ -413,9 +429,19 @@ pkpm_remap_flux_node_traces(
     }
     pkpm_harm_vec_to_frame(nd->rot, u_node, sd->u);
     pkpm_harm_vec_to_frame(nd->rot, b_node, sd->b);
+    // the image of the flow in a wall: its component along the normal of the face reversed
+    sd->u[0] = wall[s] ? -sd->u[0] : sd->u[0];
     admissible = admissible && sd->rho > 0.0 && sd->xi > 0.0;
   }
   const struct pkpm_remap_flux_side *sl = &nd->side[0], *sr = &nd->side[1];
+  // At a wall the image reverses the label w where the field goes through the wall, its
+  // components along the normal on the two sides of the same sign, and where the two field
+  // directions are opposite images of each other (which decides for a field along the wall); it
+  // keeps the label where the field is mirrored.
+  double b_normal = sl->b[0] * sr->b[0];
+  double b_image = -sl->b[0] * sr->b[0] + sl->b[1] * sr->b[1] + sl->b[2] * sr->b[2];
+  nd->image_side = wall[0] ? 0 : (wall[1] ? 1 : -1);
+  nd->image_flip = (b_normal > 0.0 || b_image < 0.0) ? 1 : 0;
   for (int k = 0; k < PKPM_FC_NUM; ++k) {
     nd->fc[k] = 0.0;
   }
@@ -440,6 +466,120 @@ pkpm_remap_flux_node_fluid(
   flux[0] = flux_frame[0];
   pkpm_harm_vec_from_frame(nd->rot, &flux_frame[1], &flux[1]);
   flux[4] = flux_frame[4];
+}
+
+// The image of the eight blocks of one velocity mode in a wall, in the face frame: F and G kept,
+// the vector blocks reflected along dir and along par (orthogonal unit vectors, or zero), all
+// times parity.
+GKYL_CU_DH static inline void
+pkpm_remap_flux_image_blocks(
+  const double *dir, const double *par, double parity, const double *in, double *GKYL_RESTRICT out
+)
+{
+  out[0] = parity * in[0];
+  out[1] = parity * in[1];
+  for (int v = 2; v < 8; v += 3) {
+    double along_dir = dir[0] * in[v] + dir[1] * in[v + 1] + dir[2] * in[v + 2];
+    double along_par = par[0] * in[v] + par[1] * in[v + 1] + par[2] * in[v + 2];
+    for (int k = 0; k < 3; ++k) {
+      out[v + k] = parity * (in[v + k] - 2.0 * dir[k] * along_dir - 2.0 * par[k] * along_par);
+    }
+  }
+}
+
+// At a node of a wall, the map of the image side to the face frame and the directions of its
+// reflection. The image of the boundary cell in the face frame is, at the label wbar, the blocks
+// of the boundary cell at s wbar (s = -1 where the image reverses the label), with the vector
+// blocks reflected, within the plane across the field direction of the face frame, along the
+// normal of the face, and for s = -1 also along that field direction: the component of a vector
+// block along the normal then changes sign whatever its direction, and with it the flux of F and G
+// it carries through the face. On a velocity grid whose cell edges are mirrored about zero the image with
+// s = -1 has the grid of the boundary cell with the opposite shift along the field direction, and
+// in each cell the expansion of the mirrored cell with its odd modes reversed.
+GKYL_CU_DH static inline void
+pkpm_remap_flux_node_image_map(struct pkpm_remap_flux_node *nd)
+{
+  for (int k = 0; k < 3; ++k) {
+    nd->image_dir[k] = 0.0;
+    nd->image_par[k] = 0.0;
+  }
+  if (nd->image_side < 0) {
+    return;
+  }
+  // normal of the face (the first direction of the frame of the node) across the field direction
+  double across[3], mag_sq = 0.0;
+  for (int k = 0; k < 3; ++k) {
+    across[k] = (k == 0 ? 1.0 : 0.0) - nd->b_bar[k] * nd->b_bar[0];
+    mag_sq += across[k] * across[k];
+  }
+  double mag_inv = mag_sq > 1.0e-24 ? 1.0 / sqrt(mag_sq) : 0.0;
+  for (int k = 0; k < 3; ++k) {
+    nd->image_dir[k] = mag_inv * across[k];
+    nd->image_par[k] = nd->image_flip ? nd->b_bar[k] : 0.0;
+  }
+  struct pkpm_remap_flux_side *image = &nd->side[nd->image_side];
+  const struct pkpm_remap_flux_side *source = &nd->side[1 - nd->image_side];
+  double shift_sign = nd->image_flip ? -1.0 : 1.0;
+  image->map.r = source->map.r;
+  image->map.c_par = shift_sign * source->map.c_par;
+  image->kin[PKPM_RF_SIDE_R] = source->kin[PKPM_RF_SIDE_R];
+  image->kin[PKPM_RF_SIDE_C] = shift_sign * source->kin[PKPM_RF_SIDE_C];
+  image->kin[PKPM_RF_SIDE_KINV] = source->kin[PKPM_RF_SIDE_KINV];
+  image->kin[PKPM_RF_SIDE_EG] = source->kin[PKPM_RF_SIDE_EG];
+  image->kin[PKPM_RF_SIDE_CC] = source->kin[PKPM_RF_SIDE_CC];
+  double along = 0.0;
+  for (int k = 0; k < 3; ++k) {
+    along += nd->image_dir[k] * source->kin[PKPM_RF_SIDE_CPERP + k];
+  }
+  for (int k = 0; k < 3; ++k) {
+    image->kin[PKPM_RF_SIDE_CPERP + k] =
+      source->kin[PKPM_RF_SIDE_CPERP + k] - 2.0 * nd->image_dir[k] * along;
+  }
+}
+
+// The blocks of one velocity cell of the image side of a node of a wall, [mode][block], in the
+// face frame (Y_image) and as the image side holds them for the label-paired flux (X_image), from
+// those of its source cell on the other side (the same cell, or the mirrored one where the image
+// reverses the label): the image of every mode, the odd mode reversed where the label is.
+GKYL_CU_DH static inline void
+pkpm_remap_flux_cell_image(
+  const struct pkpm_remap_flux_node *nd, const double *X_source, const double *Y_source,
+  double *GKYL_RESTRICT X_image, double *GKYL_RESTRICT Y_image
+)
+{
+  for (int m = 0; m < PKPM_NUM_VEL_MODES; ++m) {
+    double parity = (nd->image_flip && m == 1) ? -1.0 : 1.0;
+    pkpm_remap_flux_image_blocks(
+      nd->image_dir, nd->image_par, parity, &X_source[m * PKPM_DIST_NUM_BLOCKS],
+      &X_image[m * PKPM_DIST_NUM_BLOCKS]
+    );
+    pkpm_remap_flux_image_blocks(
+      nd->image_dir, nd->image_par, parity, &Y_source[m * PKPM_DIST_NUM_BLOCKS],
+      &Y_image[m * PKPM_DIST_NUM_BLOCKS]
+    );
+  }
+}
+
+// The blocks of the image side of a node of a wall, in the face frame (node_Y) and as the image
+// side holds them for the label-paired flux (node_X), from those of the other side: velocity cell
+// k of the image is cell k of the other side, or its mirrored cell with the odd mode reversed
+// where the image reverses the label. node_X is [side][cell][mode][block], node_Y
+// [side][slot][mode][block] with slot = cell + 1.
+GKYL_CU_DH static inline void
+pkpm_remap_flux_node_image(
+  int num_vel_cells, const struct pkpm_remap_flux_node *nd, double *node_X, double *node_Y
+)
+{
+  int nv = num_vel_cells, nslot = nv + 1, ncoef = PKPM_REMAP_FLUX_NUM_COEFF;
+  int image = nd->image_side, source = 1 - image;
+  for (int k = 0; k < nv; ++k) {
+    int k_source = nd->image_flip ? nv - 1 - k : k;
+    pkpm_remap_flux_cell_image(
+      nd, &node_X[(source * nv + k_source) * ncoef],
+      &node_Y[(source * nslot + k_source + 1) * ncoef], &node_X[(image * nv + k) * ncoef],
+      &node_Y[(image * nslot + k + 1) * ncoef]
+    );
+  }
 }
 
 // The face frame of a node and the map of each side to it, and the kinks of the HLL weights. A
@@ -483,6 +623,7 @@ pkpm_remap_flux_node_frame(struct pkpm_remap_flux_node *nd, int admissible)
       sd->kin[PKPM_RF_SIDE_CPERP + k] = sd->map.c_perp_inv[k];
     }
   }
+  pkpm_remap_flux_node_image_map(nd);
   double a0 = nd->fc[PKPM_FC_A0], a1 = nd->fc[PKPM_FC_A1], c = nd->fc[PKPM_FC_C];
   nd->num_kinks = 0;
   if (fabs(a1) > 0.0) {
@@ -519,10 +660,12 @@ pkpm_remap_flux_node_remap(
     const struct pkpm_remap_flux_side *sd = &nd->side[s];
     for (int k = 0; k < nv; ++k) {
       long slot = s * nslot + k + 1;
-      up->to_face(
-        psi[s], nd->rot, sd->fwd, &up->block_traces[(s * nv + k) * nflux],
-        &up->node_X[(s * nv + k) * ncoef], &up->node_Y[slot * ncoef]
-      );
+      if (s != nd->image_side) {
+        up->to_face(
+          psi[s], nd->rot, sd->fwd, &up->block_traces[(s * nv + k) * nflux],
+          &up->node_X[(s * nv + k) * ncoef], &up->node_Y[slot * ncoef]
+        );
+      }
       // eta = 2 (r wbar + c - w_center)/dw at the face-frame label wbar
       double *cell = &up->node_cell[slot * PKPM_RF_CELL_NUM];
       cell[PKPM_RF_CELL_ETA0] = (sd->map.c_par - up->vel_center[k]) * up->vel_rdw2[k];
@@ -531,6 +674,11 @@ pkpm_remap_flux_node_remap(
         up->node_P[slot * ncoef + m] = 0.0;
       }
     }
+  }
+
+  // The image side of a node of a wall: the image of the other side in the face frame.
+  if (nd->image_side >= 0) {
+    pkpm_remap_flux_node_image(nv, nd, up->node_X, up->node_Y);
   }
 
   int num_intervals = gkyl_supermesh_1d_merge(

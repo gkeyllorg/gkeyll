@@ -89,8 +89,9 @@ vm_pkpm_species_bc_is_supported(enum gkyl_species_bc_type bc_type)
 
 // The flux boundary condition of the face fluxes on the lower (edge = 0) or upper (edge = 1) edge
 // of direction dir: on an edge of the domain this rank holds, where the distributions and the
-// fluid state both take a copy or both an absorbing boundary condition, the faces take their
-// exterior side from the boundary cell. The faces of every other edge take the ghost cell.
+// fluid state both take a copy, both an absorbing or both a reflecting boundary condition, the
+// faces take their exterior side from the boundary cell. The faces of every other edge take the
+// ghost cell.
 static enum gkyl_dg_fluid_flux_bc
 vm_pkpm_species_flux_bc(
   const gkyl_vlasov_app *app, const struct vlasov_species *s, int dir, int edge
@@ -117,6 +118,9 @@ vm_pkpm_species_flux_bc(
   }
   if (holds_edge && bc == GKYL_SPECIES_ABSORB && bc_fluid == GKYL_SPECIES_ABSORB) {
     return GKYL_DG_FLUID_FLUX_BC_ABSORB;
+  }
+  if (holds_edge && bc == GKYL_SPECIES_REFLECT && bc_fluid == GKYL_SPECIES_REFLECT) {
+    return GKYL_DG_FLUID_FLUX_BC_REFLECT;
   }
   return GKYL_DG_FLUID_FLUX_BC_NONE;
 }
