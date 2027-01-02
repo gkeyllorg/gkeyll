@@ -1050,8 +1050,9 @@ dg_maxwell_set_kernels(
   }
 
   // The face-flux terms: the interfaces, and the faces of each edge with a flux boundary
-  // condition (the theta pole, the walls of a mapped grid, or the upwind flux with an exterior
-  // state, which reads the held field when the object has one).
+  // condition: the theta pole, the walls of a mapped grid (the reflection in the frame of each node
+  // of the face), or the flux with an exterior state (the walls of a grid without a map among
+  // them), which reads the held field when the object has one.
   maxwell->eqn.face_flux_term = is_mapped ? dg_maxwell_mapped_face_flux : dg_maxwell_face_flux;
   // The faces of the surface of the excised cells: the interface flux with the state the excised
   // cell holds, or the flux with the exterior state of their flux boundary condition.
@@ -1068,7 +1069,8 @@ dg_maxwell_set_kernels(
     enum gkyl_dg_maxwell_flux_bc bc = maxwell->bc[e];
     if (bc == GKYL_DG_MAXWELL_FLUX_BC_THETA_POLE) {
       maxwell->eqn.boundary_face_flux_term[e] = dg_maxwell_pole_face_flux;
-    } else if (bc == GKYL_DG_MAXWELL_FLUX_BC_PEC_WALL || bc == GKYL_DG_MAXWELL_FLUX_BC_SYM_WALL) {
+    } else if (is_mapped &&
+               (bc == GKYL_DG_MAXWELL_FLUX_BC_PEC_WALL || bc == GKYL_DG_MAXWELL_FLUX_BC_SYM_WALL)) {
       maxwell->eqn.boundary_face_flux_term[e] = dg_maxwell_mapped_wall_face_flux;
     } else if (bc != GKYL_DG_MAXWELL_FLUX_BC_NONE) {
       maxwell->eqn.boundary_face_flux_term[e] = exterior_term;

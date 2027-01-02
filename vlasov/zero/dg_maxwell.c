@@ -65,6 +65,28 @@ dg_maxwell_faces_new(const struct gkyl_dg_maxwell_inp *inp)
   return faces;
 }
 
+// Exterior state of a wall of a grid without a map in the boundary slot, whose faces have the
+// direction dir: the mirror image of the boundary cell across the face, each component times the
+// sign of the wall, wall_sign = [D^(n), D^(1), D^(2), B^(n), B^(1), B^(2), phi, psi] in the frame
+// of the face (its normal and its two tangents). Its flux is that of the interfaces.
+static void
+dg_maxwell_wall_exterior(struct dg_maxwell *maxwell, int slot, int dir, const double *wall_sign)
+{
+  for (int k = 0; k < maxwell->num_basis; ++k) {
+    maxwell->ext_sign[slot][k] = maxwell->mirror_sign[dir][k];
+  }
+  for (int i = 0; i < 3; ++i) {
+    // Components of D and B along direction i: normal to the face or one of the tangents.
+    int frame_comp = i == dir ? 0 : 1;
+    maxwell->ext_mirror[slot][i] = wall_sign[frame_comp];
+    maxwell->ext_mirror[slot][3 + i] = wall_sign[3 + frame_comp];
+  }
+  for (int c = 6; c < 8; ++c) {
+    maxwell->ext_mirror[slot][c] = wall_sign[c];
+  }
+  maxwell->ext_is_interface[slot] = 1;
+}
+
 void
 dg_maxwell_setup(struct dg_maxwell *maxwell, const struct gkyl_dg_maxwell_inp *inp)
 {
@@ -150,12 +172,17 @@ dg_maxwell_setup(struct dg_maxwell *maxwell, const struct gkyl_dg_maxwell_inp *i
     maxwell->has_pole = maxwell->has_pole || bc == GKYL_DG_MAXWELL_FLUX_BC_THETA_POLE;
     bool is_pec = bc == GKYL_DG_MAXWELL_FLUX_BC_PEC_WALL;
     bool is_wall = is_pec || bc == GKYL_DG_MAXWELL_FLUX_BC_SYM_WALL;
-    assert(!is_wall || maxwell->is_mapped);
     for (int c = 0; c < 8; ++c) {
       maxwell->wall_sign[e][c] = is_pec ? pec_sign[c] : sym_sign[c];
     }
     for (int k = 0; k < maxwell->num_basis; ++k) {
       maxwell->ext_sign[e][k] = maxwell->mirror_sign[dir][k];
+    }
+    if (is_wall && !maxwell->is_mapped) {
+      // A wall of a grid without a map: the mirror image of the boundary cell, with the signs of
+      // the components of D and B along the direction of the face and across it, and the flux of
+      // the interfaces.
+      dg_maxwell_wall_exterior(maxwell, e, dir, maxwell->wall_sign[e]);
     }
     if (bc == GKYL_DG_MAXWELL_FLUX_BC_OPEN_RELAX) {
       int r = maxwell->num_relax;
@@ -209,20 +236,12 @@ dg_maxwell_setup(struct dg_maxwell *maxwell, const struct gkyl_dg_maxwell_inp *i
     for (int k = 0; k < maxwell->num_basis; ++k) {
       maxwell->ext_sign[slot][k] = is_excision_copy ? 1.0 : maxwell->mirror_sign[dir][k];
     }
-    maxwell->ext_is_interface[slot] = is_excision_copy || is_excision_wall;
-    const double *wall = is_excision_pec ? pec_sign : sym_sign;
-    for (int i = 0; i < 3; ++i) {
-      // Components of D and B along direction i: normal to the face or one of the tangents.
-      int frame_comp = i == dir ? 0 : 1;
-      maxwell->ext_mirror[slot][i] = is_excision_copy ? 1.0 :
-                                     is_excision_wall ? wall[frame_comp] :
-                                                        0.0;
-      maxwell->ext_mirror[slot][3 + i] = is_excision_copy ? 1.0 :
-                                         is_excision_wall ? wall[3 + frame_comp] :
-                                                            0.0;
+    maxwell->ext_is_interface[slot] = is_excision_copy;
+    for (int c = 0; c < 8; ++c) {
+      maxwell->ext_mirror[slot][c] = is_excision_copy ? 1.0 : 0.0;
     }
-    for (int c = 6; c < 8; ++c) {
-      maxwell->ext_mirror[slot][c] = is_excision_copy ? 1.0 : is_excision_wall ? wall[c] : 0.0;
+    if (is_excision_wall) {
+      dg_maxwell_wall_exterior(maxwell, slot, dir, is_excision_pec ? pec_sign : sym_sign);
     }
   }
   assert(!has_open || inp->held);

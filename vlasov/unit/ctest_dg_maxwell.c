@@ -2603,8 +2603,8 @@ test_dg_maxwell_flux_device_3x(void)
 // the expansion of the neighbor across the face (copy); its mirror image with the signs of a wall
 // on the components along the direction of the face and across it (conducting and symmetry
 // walls); all with the flux of the interfaces; or nothing, with the Roe flux at tau = 1
-// (absorbing). The other faces have the fluxes of the grid without a mask. The copy is also checked
-// as the condition of an edge.
+// (absorbing). The other faces have the fluxes of the grid without a mask. The copy and the walls
+// are also checked as the condition of an edge, whose ghost cells then hold no state.
 static void
 test_dg_maxwell_excision(int cdim, int poly_order, enum gkyl_dg_maxwell_flux_bc bc)
 {
@@ -2762,12 +2762,15 @@ test_dg_maxwell_excision(int cdim, int poly_order, enum gkyl_dg_maxwell_flux_bc 
     "%dx p%d, condition %d: other faces, largest difference %g", cdim, poly_order, bc, worst_other
   );
 
-  if (bc == GKYL_DG_MAXWELL_FLUX_BC_COPY) {
+  if (bc == GKYL_DG_MAXWELL_FLUX_BC_COPY || is_wall) {
     // The same condition on the two edges of the first direction, without a mask: the faces of
-    // the edges take the interface flux with ghost cells that repeat the boundary cells.
+    // the edges take the interface flux with ghost cells that repeat the boundary cells (copy) or
+    // hold their image in the wall, and do not read the ghost cells of those edges.
     struct gkyl_dg_maxwell_inp inp_edge = inp;
-    inp_edge.bc[0] = inp_edge.bc[cdim] = GKYL_DG_MAXWELL_FLUX_BC_COPY;
+    inp_edge.bc[0] = inp_edge.bc[cdim] = bc;
     struct maxwell_flux mf_edge = maxwell_flux_new(&grid, &inp_edge, flux_mask);
+    struct gkyl_array *em_edge = gkyl_array_new(GKYL_DOUBLE, em->ncomp, em->size);
+    gkyl_array_copy(em_edge, em);
     gkyl_array_copy(em_ext, em);
     double worst_edge = 0.0, size_edge = 0.0;
     for (int pass = 0; pass < 2; ++pass) {
@@ -2784,10 +2787,18 @@ test_dg_maxwell_excision(int cdim, int poly_order, enum gkyl_dg_maxwell_flux_bc 
           long loc_skin = gkyl_range_idx(&local_ext, iter.idx);
           long loc_ghost = gkyl_range_idx(&local_ext, idx_ghost);
           if (pass == 0) {
-            memcpy(
-              gkyl_array_fetch(em_ext, loc_ghost), gkyl_array_cfetch(em, loc_skin),
-              8 * nb * sizeof(double)
-            );
+            const double *em_skin = gkyl_array_cfetch(em, loc_skin);
+            double *ext = gkyl_array_fetch(em_ext, loc_ghost);
+            double *unset = gkyl_array_fetch(em_edge, loc_ghost);
+            for (int c = 0; c < 8; ++c) {
+              int sign_idx = c < 3 ? (c == 0 ? 0 : 1) : c < 6 ? (c - 3 == 0 ? 2 : 3) : c - 2;
+              double mirror[MAXWELL_FLUX_MAX_CONF_BASIS];
+              basis.flip_odd_sign(0, &em_skin[c * nb], mirror);
+              for (int k = 0; k < nb; ++k) {
+                ext[c * nb + k] = is_wall ? wall_sign[sign_idx] * mirror[k] : em_skin[c * nb + k];
+                unset[c * nb + k] = NAN;
+              }
+            }
           } else {
             // The face is the lower face of the upper one of the two cells.
             long loc_face = side < 0 ? loc_skin : loc_ghost;
@@ -2803,16 +2814,17 @@ test_dg_maxwell_excision(int cdim, int poly_order, enum gkyl_dg_maxwell_flux_bc 
       if (pass == 0) {
         gkyl_array_clear(flux_mask, 0.0);
         gkyl_array_clear(flux_ext, 0.0);
-        gkyl_dg_conf_flux_surf_advance(mf_edge.up, &local, em, rate_surf, cflrate, flux_mask);
+        gkyl_dg_conf_flux_surf_advance(mf_edge.up, &local, em_edge, rate_surf, cflrate, flux_mask);
         gkyl_dg_conf_flux_surf_advance(mf.up, &local, em_ext, rate_surf, cflrate, flux_ext);
       }
     }
-    TEST_CHECK(worst_edge < 1.0e-13 && size_edge > 0.1);
+    TEST_CHECK(worst_edge == 0.0 && size_edge > 0.1);
     TEST_MSG(
-      "%dx p%d: faces of copy edges, largest difference %g of %g", cdim, poly_order, worst_edge,
-      size_edge
+      "%dx p%d, condition %d: faces of the edges, largest difference %g of %g", cdim, poly_order,
+      bc, worst_edge, size_edge
     );
     maxwell_flux_release(&mf_edge);
+    gkyl_array_release(em_edge);
   }
 
   gkyl_dg_conf_flux_surf_release(up_mask);

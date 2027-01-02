@@ -20,9 +20,13 @@ enum gkyl_dg_maxwell_flux_bc {
   // the mirror image of the boundary cells.
   GKYL_DG_MAXWELL_FLUX_BC_OPEN_RELAX,
   GKYL_DG_MAXWELL_FLUX_BC_THETA_POLE, // A theta pole of GR fields: the reflection of the field outside.
-  // A perfect electrical conductor (zero tangential E, normal B) of a mapped grid.
+  // A perfect electrical conductor (zero tangential E, normal B): the flux between the boundary
+  // cell and its image in the wall. On a mapped grid the image is the reflection of the trace of
+  // the boundary cell in the frame of each node of the face; on a grid without a map it is the
+  // mirror image of the boundary cell across the face.
   GKYL_DG_MAXWELL_FLUX_BC_PEC_WALL,
-  GKYL_DG_MAXWELL_FLUX_BC_SYM_WALL, // A symmetry plane (zero normal E, tangential B) of a mapped grid.
+  // A symmetry plane (zero normal E, tangential B): the same with the signs of that wall.
+  GKYL_DG_MAXWELL_FLUX_BC_SYM_WALL,
   // Copy: the flux of the interfaces between the boundary cell and its expansion repeated in the
   // exterior (the flux with the boundary cell copied into the ghost cell).
   GKYL_DG_MAXWELL_FLUX_BC_COPY

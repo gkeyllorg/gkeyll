@@ -636,12 +636,13 @@ vm_field_new(struct gkyl_vm *vm, struct gkyl_vlasov_app *app)
         flux_bc = GKYL_DG_MAXWELL_FLUX_BC_OPEN_RELAX;
         has_open = true;
       }
-      // On the mapped grid the walls are flux boundary conditions, the reflection in the frame of
-      // each node of the face (the ghost cells reflect across faces along the Cartesian axes).
-      if (!is_periodic && f->is_mapped && bc[e] == GKYL_FIELD_PEC_WALL) {
+      // The walls are flux boundary conditions: the flux between the boundary cell and its image
+      // in the wall, which on the mapped grid is the reflection in the frame of each node of the
+      // face. Their faces do not read the ghost cells.
+      if (!is_periodic && bc[e] == GKYL_FIELD_PEC_WALL) {
         flux_bc = GKYL_DG_MAXWELL_FLUX_BC_PEC_WALL;
       }
-      if (!is_periodic && f->is_mapped && bc[e] == GKYL_FIELD_SYM_WALL) {
+      if (!is_periodic && bc[e] == GKYL_FIELD_SYM_WALL) {
         flux_bc = GKYL_DG_MAXWELL_FLUX_BC_SYM_WALL;
       }
       if (!is_periodic && bc[e] == GKYL_FIELD_THETA_POLE && is_gr) {
