@@ -1577,11 +1577,12 @@ vm_pkpm_species_face_flux(
 {
   gkyl_dg_pkpm_remap_flux_surf_advance(
     species->kinetic->pkpm.calc_face_flux, &app->local, &app->local_ext, &species->kinetic->local,
-    &species->kinetic->local_ext, app->field->bvar, species->fluid->pkpm.fluid_no_J,
-    species->fluid->pkpm.u, species->fluid->pkpm.xi, species->kinetic->pkpm.theta, fin,
-    species->kinetic->pkpm.conf_flux_surf, species->fluid->pkpm.fluid_flux_surf,
-    species->kinetic->pkpm.rate_surf, species->fluid->pkpm.rate_surf, species->kinetic->cflrate,
-    species->fluid->cflrate, species->kinetic->pkpm.flux_blend
+    &species->kinetic->local_ext, app->field->bvar, app->field->bvar_edge,
+    species->fluid->pkpm.fluid_no_J, species->fluid->pkpm.u, species->fluid->pkpm.xi,
+    species->kinetic->pkpm.theta, fin, species->kinetic->pkpm.conf_flux_surf,
+    species->fluid->pkpm.fluid_flux_surf, species->kinetic->pkpm.rate_surf,
+    species->fluid->pkpm.rate_surf, species->kinetic->cflrate, species->fluid->cflrate,
+    species->kinetic->pkpm.flux_blend
   );
   // The gradient of u for the kinetic sources (bb:grad u); needs u in the ghost cells (at
   // absorbing boundaries that of the mirrored fluid state).

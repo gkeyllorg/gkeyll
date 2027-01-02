@@ -864,7 +864,7 @@ test_kinetic_flux(int cdim)
   // (a) uniform interior faces in every direction: the exact flux, P = rho xi^2 I
   gkyl_array_clear(flux, 0.0);
   gkyl_dg_pkpm_remap_flux_surf_advance(
-    up, &clocal, &clocal_ext, &plocal, &plocal_ext, bvar, fluid, u, xi, theta, f, kin_flux, flux,
+    up, &clocal, &clocal_ext, &plocal, &plocal_ext, bvar, NULL, fluid, u, xi, theta, f, kin_flux, flux,
     kin_rate, rate, kin_cfl, cfl, blend
   );
   {
@@ -902,7 +902,7 @@ test_kinetic_flux(int cdim)
   }
   gkyl_array_clear(flux, 0.0);
   gkyl_dg_pkpm_remap_flux_surf_advance(
-    up, &clocal, &clocal_ext, &plocal, &plocal_ext, bvar, fluid, u, xi, theta, f, kin_flux, flux,
+    up, &clocal, &clocal_ext, &plocal, &plocal_ext, bvar, NULL, fluid, u, xi, theta, f, kin_flux, flux,
     kin_rate, rate, kin_cfl, cfl, blend
   );
   struct ref_side empty = in;
@@ -968,7 +968,7 @@ test_kinetic_flux(int cdim)
   }
   gkyl_array_clear(flux, 0.0);
   gkyl_dg_pkpm_remap_flux_surf_advance(
-    up, &clocal, &clocal_ext, &plocal, &plocal_ext, bvar, fluid, u, xi, theta, f, kin_flux, flux,
+    up, &clocal, &clocal_ext, &plocal, &plocal_ext, bvar, NULL, fluid, u, xi, theta, f, kin_flux, flux,
     kin_rate, rate, kin_cfl, cfl, blend
   );
   // Normal momentum flux of the wall. The face frame is at rest along the normal, and the two

@@ -612,13 +612,32 @@ vp_field_new(struct gkyl_vm *vm, struct gkyl_vlasov_app *app)
     vpf->dtB_over_magB = mkarr(app->use_gpu, 3 * nb, num_cells);
     gkyl_array_clear(vpf->dtB_over_magB, 0.0);
     struct gkyl_dg_node_geom *bvar_node_geom = vm_pkpm_species_node_geom_acquire(app, 0);
-    vpf->calc_bvar = gkyl_dg_calc_pkpm_bvar_inew(&(struct gkyl_dg_calc_pkpm_bvar_inp){
+    struct gkyl_dg_calc_pkpm_bvar_inp bvar_inp = {
       .conf_grid = &app->grid,
       .conf_basis = &app->basis,
       .node_geom = bvar_node_geom,
       .use_gpu = app->use_gpu,
-    });
+    };
+    // The magnetic field is the external one, which is not evolved and has no image in a wall: it
+    // continues through every edge of the domain. On the exterior side of the edges this rank
+    // holds the field direction is that of the boundary cell on the edge. A periodic direction has
+    // no exterior side.
+    for (int d = 0; d < cdim; ++d) {
+      bool is_periodic = false;
+      for (int p = 0; p < app->num_periodic_dir; ++p) {
+        is_periodic = is_periodic || app->periodic_dirs[p] == d;
+      }
+      bool holds_lower = app->local.lower[d] == app->global.lower[d];
+      bool holds_upper = app->local.upper[d] == app->global.upper[d];
+      bvar_inp.edge[d] = (!is_periodic && holds_lower) ? GKYL_DG_PKPM_BVAR_EDGE_SKIN :
+                                                         GKYL_DG_PKPM_BVAR_EDGE_NONE;
+      bvar_inp.edge[d + cdim] = (!is_periodic && holds_upper) ? GKYL_DG_PKPM_BVAR_EDGE_SKIN :
+                                                                GKYL_DG_PKPM_BVAR_EDGE_NONE;
+    }
+    vpf->calc_bvar = gkyl_dg_calc_pkpm_bvar_inew(&bvar_inp);
     gkyl_dg_node_geom_release(bvar_node_geom);
+    vpf->bvar_edge = mkarr(app->use_gpu, 3 * (nb / 2), num_cells);
+    gkyl_array_clear(vpf->bvar_edge, 0.0);
   }
 
   // Set the type-specific dispatch methods (Vlasov-Poisson). The potentials are
@@ -675,6 +694,9 @@ static void
 vp_field_calc_bvar(gkyl_vlasov_app *app, struct vm_field *field)
 {
   gkyl_dg_calc_pkpm_bvar_advance(field->calc_bvar, &app->local_ext, field->tot_em, field->bvar);
+  gkyl_dg_calc_pkpm_bvar_edge(
+    field->calc_bvar, &app->local, field->tot_em, field->tot_em, field->bvar, field->bvar_edge
+  );
   gkyl_dg_calc_pkpm_bvar_grad(field->calc_bvar, &app->local, field->bvar, field->grad_b);
 }
 
@@ -1152,6 +1174,7 @@ vp_field_release(const gkyl_vlasov_app *app, struct vm_field *vpf)
   if (vpf->has_bvar) {
     gkyl_array_release(vpf->tot_em);
     gkyl_array_release(vpf->bvar);
+    gkyl_array_release(vpf->bvar_edge);
     gkyl_array_release(vpf->grad_b);
     gkyl_array_release(vpf->dt_em_no_J);
     gkyl_array_release(vpf->dtB_over_magB);

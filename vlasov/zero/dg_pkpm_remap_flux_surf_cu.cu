@@ -178,7 +178,8 @@ __global__ static void
 gkyl_dg_pkpm_remap_flux_surf_face_cu_kernel(
   const struct gkyl_dg_pkpm_remap_flux_surf *up, int dir, long face_offset, int faces_per_block,
   struct gkyl_range face_range, struct gkyl_range conf_range_ext, struct gkyl_range phase_range,
-  struct gkyl_range phase_range_ext, const struct gkyl_array *bvar, const struct gkyl_array *fluid,
+  struct gkyl_range phase_range_ext, const struct gkyl_array *bvar,
+  const struct gkyl_array *bvar_edge, const struct gkyl_array *fluid,
   const struct gkyl_array *u, const struct gkyl_array *xi, const struct gkyl_array *theta,
   const struct gkyl_array *fin, struct gkyl_array *conf_flux_surf,
   struct gkyl_array *fluid_flux_surf, struct gkyl_array *rate_surf_f,
@@ -218,7 +219,8 @@ gkyl_dg_pkpm_remap_flux_surf_face_cu_kernel(
   }
   // The cell of each side (its own, or the boundary cell for the exterior side of an edge with a
   // flux boundary condition), the face of that cell its traces are taken on, and the terms of the
-  // map of that face. The field direction of each side is that of its own cell.
+  // map of that face. The field direction of each side is that of its own cell, or for the
+  // exterior side of such an edge the one the field gives on the face.
   int edge = 0;
   edge = (idx[1][dir] == face_range.lower[dir] && up->edge_ext_side[dir] != 0) ? -1 : edge;
   edge = (idx[1][dir] == face_range.upper[dir] && up->edge_ext_side[dir + cdim] != 0) ? 1 : edge;
@@ -263,7 +265,8 @@ gkyl_dg_pkpm_remap_flux_surf_face_cu_kernel(
   const double *bvar_s[2], *fluid_s[2], *u_s[2], *xi_face_s[2], *theta_s[2];
   for (int s = 0; s < 2; ++s) {
     long side_loc = cloc[sides.cell[s]];
-    bvar_s[s] = (const double *)gkyl_array_cfetch(bvar, cloc[s]);
+    bvar_s[s] = sides.b_edge[s] ? (const double *)gkyl_array_cfetch(bvar_edge, cloc[s]) :
+                                  (const double *)gkyl_array_cfetch(bvar, cloc[s]);
     fluid_s[s] = (const double *)gkyl_array_cfetch(fluid, side_loc);
     u_s[s] = (const double *)gkyl_array_cfetch(u, side_loc);
     theta_s[s] = (const double *)gkyl_array_cfetch(theta, side_loc);
@@ -295,7 +298,8 @@ gkyl_dg_pkpm_remap_flux_surf_face_cu_kernel(
   for (int i = cell; i < nn; i += nv) {
     node_admissible =
       pkpm_remap_flux_node_traces(
-        up, dir, i, &frame[i], sides.trace, bvar_s, fluid_s, u_s, xi_face_s, theta_s, &buf.node[i]
+        up, dir, i, &frame[i], sides.trace, sides.b_edge, bvar_s, fluid_s, u_s, xi_face_s, theta_s,
+        &buf.node[i]
       ) &&
                       node_admissible;
   }
@@ -538,6 +542,7 @@ gkyl_dg_pkpm_remap_flux_surf_advance_cu(
   struct gkyl_dg_pkpm_remap_flux_surf *up, const struct gkyl_range *conf_range,
   const struct gkyl_range *conf_range_ext, const struct gkyl_range *phase_range,
   const struct gkyl_range *phase_range_ext, const struct gkyl_array *bvar,
+  const struct gkyl_array *bvar_edge,
   const struct gkyl_array *fluid, const struct gkyl_array *u, const struct gkyl_array *xi,
   const struct gkyl_array *theta, const struct gkyl_array *fin, struct gkyl_array *conf_flux_surf,
   struct gkyl_array *fluid_flux_surf, struct gkyl_array *rate_surf_f,
@@ -568,7 +573,8 @@ gkyl_dg_pkpm_remap_flux_surf_advance_cu(
         if (num_blocks[k] > 0) {
           gkyl_dg_pkpm_remap_flux_surf_face_cu_kernel<<<num_blocks[k], fpb * up->num_vel_cells>>>(
             up->on_dev, dir, block_offset[k], fpb, face_range, *conf_range_ext, *phase_range,
-            *phase_range_ext, bvar->on_dev, fluid->on_dev, u->on_dev, xi->on_dev, theta->on_dev,
+            *phase_range_ext, bvar->on_dev, bvar_edge ? bvar_edge->on_dev : 0, fluid->on_dev,
+            u->on_dev, xi->on_dev, theta->on_dev,
             fin->on_dev, conf_flux_surf->on_dev, fluid_flux_surf->on_dev, rate_surf_f->on_dev,
             rate_surf_fluid->on_dev, blend->on_dev
           );

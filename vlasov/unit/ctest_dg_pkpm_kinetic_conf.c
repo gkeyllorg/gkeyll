@@ -800,7 +800,7 @@ test_closure(int cdim)
   gkyl_array_clear(cflrate_fluid, 0.0);
   gkyl_array_clear(blend, 0.0);
   gkyl_dg_pkpm_remap_flux_surf_advance(
-    calc_flux, &s.clocal, &s.clocal_ext, &s.plocal, &s.plocal_ext, s.bvar, fluid, s.u, s.xi,
+    calc_flux, &s.clocal, &s.clocal_ext, &s.plocal, &s.plocal_ext, s.bvar, NULL, fluid, s.u, s.xi,
     s.theta, s.f, flux, fluid_flux, rate_surf, rate_surf_fluid, cflrate, cflrate_fluid, blend
   );
 

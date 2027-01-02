@@ -1,5 +1,5 @@
-// Tests of the nodal magnetic field unit vector (dg_calc_pkpm_bvar), of d_t B/|B| at its nodes and
-// of its weak gradient on a grid mapped by mapc2p.
+// Tests of the nodal magnetic field unit vector (dg_calc_pkpm_bvar), of d_t B/|B| at its nodes, of
+// its weak gradient on a grid mapped by mapc2p and of its exterior side on the edges.
 #include <math.h>
 
 #include <acutest.h>
@@ -435,6 +435,392 @@ test_grad_map(int cdim)
   gkyl_dg_geom_release(dgg);
 }
 
+// ---- The field direction on the exterior side of the edges (gkyl_dg_calc_pkpm_bvar_edge).
+
+// Value of the expansion over a face, [mode], at the point z_face of the face.
+static double
+face_eval(int cdim, const double *coef, const double *z_face)
+{
+  if (cdim == 1) {
+    return coef[0];
+  }
+  struct gkyl_basis face_basis;
+  gkyl_cart_modal_serendip(&face_basis, cdim - 1, 1);
+  double modes[4], val = 0.0;
+  face_basis.eval(z_face, modes);
+  for (int a = 0; a < face_basis.num_basis; ++a) {
+    val += modes[a] * coef[a];
+  }
+  return val;
+}
+
+// Value of the expansion of a cell, [mode], on its upper (z_dir = 1) or lower (z_dir = -1) face of
+// direction dir at the point z_face of the face.
+static double
+cell_face_eval(
+  const struct gkyl_basis *basis, int dir, double z_dir, const double *z_face, const double *coef
+)
+{
+  double z[3], modes[8], val = 0.0;
+  z[dir] = z_dir;
+  for (int t = 0, dt = 0; dt < basis->ndim; ++dt) {
+    if (dt != dir) {
+      z[dt] = z_face[t++];
+    }
+  }
+  basis->eval(z, modes);
+  for (int m = 0; m < basis->num_basis; ++m) {
+    val += modes[m] * coef[m];
+  }
+  return val;
+}
+
+// Set a field [E, B, phi, psi] whose B is the same vector everywhere.
+static void
+set_uniform_b(struct gkyl_array *em, int nb, const double *b_field)
+{
+  double c0 = sqrt((double)nb);
+  gkyl_array_clear(em, 0.0);
+  for (long i = 0; i < (long)em->size; ++i) {
+    double *em_d = gkyl_array_fetch(em, i);
+    for (int k = 0; k < 3; ++k) {
+      em_d[(3 + k) * nb] = c0 * b_field[k];
+    }
+  }
+}
+
+// A map whose edges are curved: the normal of a wall differs from node to node of a face.
+static void
+curved_wall_map(double t, const double *xc, double *xp, void *ctx)
+{
+  int cdim = *(int *)ctx;
+  double u = xc[0], v = cdim > 1 ? xc[1] : 0.25, w = cdim > 2 ? xc[2] : 0.25, a = 0.08;
+  xp[0] = u + a * cos(1.3 * v + 0.4) * cos(0.9 * w);
+  if (cdim > 1) {
+    xp[1] = v + a * sin(1.7 * u + 0.2) * cos(w);
+  }
+  if (cdim > 2) {
+    xp[2] = w + a * sin(u) * sin(1.1 * v + 0.3);
+  }
+}
+
+// Unit normal of the surface of constant coordinate dir of curved_wall_map at the computational
+// point xc: the gradient of that coordinate, row dir of the inverse of d x_i / d u_j (central
+// differences), normalized.
+static void
+curved_wall_normal(int cdim, int dir, const double *xc, double *normal)
+{
+  double jac[3][3] = {{1.0, 0.0, 0.0}, {0.0, 1.0, 0.0}, {0.0, 0.0, 1.0}}, step = 1e-5;
+  for (int j = 0; j < cdim; ++j) {
+    double xc_p[3] = {0.0}, xc_m[3] = {0.0}, xp_p[3] = {0.0}, xp_m[3] = {0.0};
+    for (int k = 0; k < cdim; ++k) {
+      xc_p[k] = xc_m[k] = xc[k];
+    }
+    xc_p[j] += step;
+    xc_m[j] -= step;
+    curved_wall_map(0.0, xc_p, xp_p, &cdim);
+    curved_wall_map(0.0, xc_m, xp_m, &cdim);
+    for (int i = 0; i < cdim; ++i) {
+      jac[i][j] = (xp_p[i] - xp_m[i]) / (2.0 * step);
+    }
+  }
+  // row dir of the inverse: the cross product of the other two columns over the determinant
+  int c1 = (dir + 1) % 3, c2 = (dir + 2) % 3;
+  double row[3], mag = 0.0;
+  for (int i = 0; i < 3; ++i) {
+    int i1 = (i + 1) % 3, i2 = (i + 2) % 3;
+    row[i] = jac[i1][c1] * jac[i2][c2] - jac[i2][c1] * jac[i1][c2];
+    mag += row[i] * row[i];
+  }
+  mag = sqrt(mag);
+  for (int i = 0; i < 3; ++i) {
+    normal[i] = row[i] / mag;
+  }
+}
+
+// On a mapped grid, at the Gauss-Legendre nodes of the faces of a wall, the exterior field direction
+// of uniform evolved and external fields B_e and B_x is the unit vector along B_x + B_e', with
+// B_e' the image of B_e in the wall of unit normal n (the frame of the node):
+// B_e - 2 n (n . B_e) for a perfect electrical conductor, 2 n (n . B_e) - B_e for a symmetry
+// plane. Without an external field that is the image of the field direction; without an evolved
+// field it is the field direction itself. The lower edges are conductors, the upper ones symmetry
+// planes.
+static void
+test_edge_wall(int cdim)
+{
+  double lower[3] = {0.0, 0.0, 0.0}, upper[3] = {1.0, 1.0, 1.0};
+  int cells[3] = {5, 4, 3}, ghost[3] = {1, 1, 1};
+  struct gkyl_rect_grid grid;
+  gkyl_rect_grid_init(&grid, cdim, lower, upper, cells);
+  struct gkyl_basis basis;
+  gkyl_cart_modal_serendip(&basis, cdim, 1);
+  int nb = basis.num_basis, na = nb / 2;
+  struct gkyl_range local, local_ext;
+  gkyl_create_grid_ranges(&grid, ghost, &local_ext, &local);
+  struct gkyl_dg_geom *dgg = gkyl_dg_geom_new(&(struct gkyl_dg_geom_inp){
+    .grid = &grid,
+    .range = &local_ext,
+    .nquad = 2,
+    .ncurl = 3,
+    .mapc2p = curved_wall_map,
+    .ctx = &cdim,
+  });
+  struct gkyl_dg_node_geom *ng = gkyl_dg_node_geom_new(&(struct gkyl_dg_node_geom_inp){
+    .grid = &grid,
+    .conf_basis = &basis,
+    .range = &local_ext,
+    .dg_geom = dgg,
+  });
+  struct gkyl_dg_calc_pkpm_bvar_inp inp = {
+    .conf_grid = &grid,
+    .conf_basis = &basis,
+    .node_geom = ng,
+    .use_gpu = false,
+  };
+  for (int d = 0; d < cdim; ++d) {
+    inp.edge[d] = GKYL_DG_PKPM_BVAR_EDGE_PEC_WALL;
+    inp.edge[d + cdim] = GKYL_DG_PKPM_BVAR_EDGE_SYM_WALL;
+  }
+  struct gkyl_dg_calc_pkpm_bvar *up = gkyl_dg_calc_pkpm_bvar_inew(&inp);
+
+  struct gkyl_array *em = mkarr(8 * nb, local_ext.volume);
+  struct gkyl_array *tot_em = mkarr(8 * nb, local_ext.volume);
+  struct gkyl_array *bvar = mkarr(3 * nb, local_ext.volume);
+  struct gkyl_array *bvar_edge = mkarr(3 * na, local_ext.volume);
+
+  const double fields[3][2][3] = {
+    {{0.7, -0.4, 0.5}, {0.3, 0.9, -0.6}}, // evolved and external
+    {{0.7, -0.4, 0.5}, {0.0, 0.0, 0.0}}, // evolved alone
+    {{0.0, 0.0, 0.0}, {0.3, 0.9, -0.6}} // external alone
+  };
+  double worst = 0.0, worst_image = 0.0, worst_same = 0.0, normal_spread = 0.0, worst_normal = 0.0;
+  long num_checked = 0;
+  for (int c = 0; c < 3; ++c) {
+    const double *evolved = fields[c][0], *external = fields[c][1];
+    double total[3], total_mag = 0.0;
+    for (int k = 0; k < 3; ++k) {
+      total[k] = evolved[k] + external[k];
+      total_mag += total[k] * total[k];
+    }
+    total_mag = sqrt(total_mag);
+    set_uniform_b(em, nb, evolved);
+    set_uniform_b(tot_em, nb, total);
+    gkyl_dg_calc_pkpm_bvar_advance(up, &local_ext, tot_em, bvar);
+    gkyl_array_clear(bvar_edge, 0.0);
+    gkyl_dg_calc_pkpm_bvar_edge(up, &local, em, tot_em, bvar, bvar_edge);
+
+    struct gkyl_range_iter iter;
+    gkyl_range_iter_init(&iter, &local);
+    while (gkyl_range_iter_next(&iter)) {
+      for (int d = 0; d < cdim; ++d) {
+        for (int edge = -1; edge <= 1; edge += 2) {
+          if (iter.idx[d] != (edge < 0 ? local.lower[d] : local.upper[d])) {
+            continue;
+          }
+          int idx_ghost[3];
+          gkyl_copy_int_arr(cdim, iter.idx, idx_ghost);
+          idx_ghost[d] += edge;
+          long loc = gkyl_range_idx(&local_ext, iter.idx);
+          long loc_ghost = gkyl_range_idx(&local_ext, idx_ghost);
+          const struct gkyl_gr_face_frame *frame = gkyl_dg_node_geom_face_frames(
+            ng->face, ng->stride, ng->num_surf_nodes, d, edge < 0 ? loc : loc_ghost
+          );
+          const double *b_edge = gkyl_array_cfetch(bvar_edge, loc_ghost);
+          int node_lower[3] = {0, 0, 0}, node_upper[3] = {0, 0, 0};
+          for (int t = 0; t < cdim - 1; ++t) {
+            node_upper[t] = 1;
+          }
+          struct gkyl_range node_range;
+          gkyl_range_init(&node_range, cdim > 1 ? cdim - 1 : 1, node_lower, node_upper);
+          struct gkyl_range_iter node_iter;
+          gkyl_range_iter_init(&node_iter, &node_range);
+          while (gkyl_range_iter_next(&node_iter)) {
+            long i = gkyl_range_idx(&node_range, node_iter.idx);
+            double z_face[3] = {0.0};
+            for (int t = 0; t < cdim - 1; ++t) {
+              z_face[t] = gkyl_gauss_ordinates_2[node_iter.idx[t]];
+            }
+            const double *normal = frame[i].norm;
+            // the frame of the node is that of its position on the wall
+            double xc[3] = {0.0}, cell_center[3], map_normal[3], along = 0.0;
+            gkyl_rect_grid_cell_center(&grid, iter.idx, cell_center);
+            xc[d] = edge < 0 ? grid.lower[d] : grid.upper[d];
+            for (int t = 0, dt = 0; dt < cdim; ++dt) {
+              if (dt != d) {
+                xc[dt] = cell_center[dt] + 0.5 * grid.dx[dt] * z_face[t++];
+              }
+            }
+            curved_wall_normal(cdim, d, xc, map_normal);
+            for (int k = 0; k < 3; ++k) {
+              along += normal[k] * map_normal[k];
+            }
+            for (int k = 0; k < 3; ++k) {
+              worst_normal =
+                fmax(worst_normal, fabs(normal[k] - (along < 0.0 ? -1.0 : 1.0) * map_normal[k]));
+            }
+            double evolved_normal = 0.0;
+            for (int k = 0; k < 3; ++k) {
+              evolved_normal += normal[k] * evolved[k];
+              normal_spread = fmax(normal_spread, fabs(normal[k] - frame[0].norm[k]));
+            }
+            double expected[3], expected_mag = 0.0, image_b[3], b_normal = 0.0;
+            for (int k = 0; k < 3; ++k) {
+              double image = edge < 0 ? evolved[k] - 2.0 * normal[k] * evolved_normal :
+                                        2.0 * normal[k] * evolved_normal - evolved[k];
+              expected[k] = external[k] + image;
+              expected_mag += expected[k] * expected[k];
+              b_normal += normal[k] * total[k] / total_mag;
+            }
+            expected_mag = sqrt(expected_mag);
+            for (int k = 0; k < 3; ++k) {
+              double b = total[k] / total_mag;
+              // the image of the field direction in the wall
+              image_b[k] = edge < 0 ? b - 2.0 * normal[k] * b_normal : 2.0 * normal[k] * b_normal - b;
+              double val = face_eval(cdim, &b_edge[k * na], z_face);
+              worst = fmax(worst, fabs(val - expected[k] / expected_mag));
+              if (c == 1) {
+                worst_image = fmax(worst_image, fabs(val - image_b[k]));
+              }
+              if (c == 2) {
+                worst_same = fmax(worst_same, fabs(val - b));
+              }
+            }
+            num_checked += 1;
+          }
+        }
+      }
+    }
+  }
+  TEST_CHECK(num_checked > 0 && worst < 1e-13);
+  TEST_MSG("%dx: %ld nodes, largest difference from the unit vector of B_x + B_e' %g", cdim, num_checked, worst);
+  TEST_CHECK(worst_image < 1e-13 && worst_same < 1e-13);
+  TEST_MSG("%dx: evolved alone %g from the image of b, external alone %g from b", cdim, worst_image, worst_same);
+  // the normals of the nodes of a face differ on the map (a face of a 1x grid is one node), and
+  // each is the normal of the wall at the position of its node
+  TEST_CHECK(cdim == 1 || (normal_spread > 1e-3 && worst_normal < 0.1 * normal_spread));
+  TEST_MSG(
+    "%dx: normals of a face spread by %g, largest difference from the normal of the map %g", cdim,
+    normal_spread, worst_normal
+  );
+
+  gkyl_array_release(em);
+  gkyl_array_release(tot_em);
+  gkyl_array_release(bvar);
+  gkyl_array_release(bvar_edge);
+  gkyl_dg_calc_pkpm_bvar_release(up);
+  gkyl_dg_node_geom_release(ng);
+  gkyl_dg_geom_release(dgg);
+}
+
+// On the lower edges (the boundary cell repeated) the exterior field direction is, at every point
+// of the face, the field direction of the boundary cell on its opposite face; on the upper edges
+// (a held field) it is that of the ghost cell on the face. The ghost cells beyond the lower edges
+// hold no field direction. With through: on every edge (a field that continues through it) the
+// exterior field direction is that of the boundary cell on the face, and no ghost cell holds one.
+static void
+test_edge_cells(int cdim, bool through)
+{
+  double lower[3] = {-1.0, -1.0, -1.0}, upper[3] = {1.0, 1.0, 1.0};
+  int cells[3] = {6, 4, 3}, ghost[3] = {1, 1, 1};
+  struct gkyl_rect_grid grid;
+  gkyl_rect_grid_init(&grid, cdim, lower, upper, cells);
+  struct gkyl_basis basis;
+  gkyl_cart_modal_serendip(&basis, cdim, 1);
+  int nb = basis.num_basis, na = nb / 2;
+  struct gkyl_range local, local_ext;
+  gkyl_create_grid_ranges(&grid, ghost, &local_ext, &local);
+  struct gkyl_dg_node_geom *ng = identity_node_geom(&grid, &local_ext, &basis);
+  struct gkyl_dg_calc_pkpm_bvar_inp inp = {
+    .conf_grid = &grid,
+    .conf_basis = &basis,
+    .node_geom = ng,
+    .use_gpu = false,
+  };
+  for (int d = 0; d < cdim; ++d) {
+    inp.edge[d] = through ? GKYL_DG_PKPM_BVAR_EDGE_SKIN : GKYL_DG_PKPM_BVAR_EDGE_COPY;
+    inp.edge[d + cdim] = through ? GKYL_DG_PKPM_BVAR_EDGE_SKIN : GKYL_DG_PKPM_BVAR_EDGE_GHOST;
+  }
+  struct gkyl_dg_calc_pkpm_bvar *up = gkyl_dg_calc_pkpm_bvar_inew(&inp);
+
+  struct gkyl_array *em = mkarr(8 * nb, local_ext.volume);
+  struct gkyl_array *bvar = mkarr(3 * nb, local_ext.volume);
+  struct gkyl_array *bvar_edge = mkarr(3 * na, local_ext.volume);
+  gkyl_proj_on_basis *proj = gkyl_proj_on_basis_new(&grid, &basis, 8, 8, eval_em, &cdim);
+  gkyl_proj_on_basis_advance(proj, 0.0, &local_ext, em);
+  gkyl_proj_on_basis_release(proj);
+  gkyl_dg_calc_pkpm_bvar_advance(up, &local_ext, em, bvar);
+
+  // expected values first: the ghost cells of the lower edges then lose their field direction
+  const double points[2][2] = {{0.3, -0.7}, {-0.55, 0.9}};
+  double worst = 0.0, size = 0.0;
+  long num_checked = 0;
+  for (int pass = 0; pass < 2; ++pass) {
+    struct gkyl_range_iter iter;
+    gkyl_range_iter_init(&iter, &local);
+    while (gkyl_range_iter_next(&iter)) {
+      for (int d = 0; d < cdim; ++d) {
+        for (int edge = -1; edge <= 1; edge += 2) {
+          if (iter.idx[d] != (edge < 0 ? local.lower[d] : local.upper[d])) {
+            continue;
+          }
+          int idx_ghost[3];
+          gkyl_copy_int_arr(cdim, iter.idx, idx_ghost);
+          idx_ghost[d] += edge;
+          long loc = gkyl_range_idx(&local_ext, iter.idx);
+          long loc_ghost = gkyl_range_idx(&local_ext, idx_ghost);
+          if (pass == 0) {
+            if (edge < 0 || through) {
+              double *b_ghost = gkyl_array_fetch(bvar, loc_ghost);
+              for (int k = 0; k < 3 * nb; ++k) {
+                b_ghost[k] = NAN;
+              }
+            }
+            continue;
+          }
+          const double *b_edge = gkyl_array_cfetch(bvar_edge, loc_ghost);
+          for (int p = 0; p < 2; ++p) {
+            for (int k = 0; k < 3; ++k) {
+              // lower edge: the boundary cell on its upper face; upper edge: the ghost cell on
+              // its lower face; through: the boundary cell on the face of the edge
+              const double *source = gkyl_array_cfetch(bvar, (edge < 0 || through) ? loc : loc_ghost);
+              double z_dir = through ? (double)edge : (edge < 0 ? 1.0 : -1.0);
+              double expected = cell_face_eval(&basis, d, z_dir, points[p], &source[k * nb]);
+              double val = face_eval(cdim, &b_edge[k * na], points[p]);
+              worst = fmax(worst, fabs(val - expected));
+              size = fmax(size, fabs(expected));
+            }
+            num_checked += 1;
+          }
+        }
+      }
+    }
+    if (pass == 0) {
+      gkyl_array_clear(bvar_edge, 0.0);
+      gkyl_dg_calc_pkpm_bvar_edge(up, &local, em, em, bvar, bvar_edge);
+    }
+  }
+  TEST_CHECK(num_checked > 0 && size > 0.1 && worst < 1e-14);
+  TEST_MSG("%dx: %ld points, largest difference %g of %g", cdim, num_checked, worst, size);
+
+  gkyl_array_release(em);
+  gkyl_array_release(bvar);
+  gkyl_array_release(bvar_edge);
+  gkyl_dg_calc_pkpm_bvar_release(up);
+  gkyl_dg_node_geom_release(ng);
+}
+
+void test_edge_wall_1x() { test_edge_wall(1); }
+void test_edge_wall_2x() { test_edge_wall(2); }
+void test_edge_wall_3x() { test_edge_wall(3); }
+
+void test_edge_copy_ghost_1x() { test_edge_cells(1, false); }
+void test_edge_copy_ghost_2x() { test_edge_cells(2, false); }
+void test_edge_copy_ghost_3x() { test_edge_cells(3, false); }
+
+void test_edge_through_1x() { test_edge_cells(1, true); }
+void test_edge_through_2x() { test_edge_cells(2, true); }
+void test_edge_through_3x() { test_edge_cells(3, true); }
+
 void test_grad_map_1x() { test_grad_map(1); }
 void test_grad_map_2x() { test_grad_map(2); }
 void test_grad_map_3x() { test_grad_map(3); }
@@ -457,5 +843,14 @@ TEST_LIST = {
   {"test_dtB_over_magB_1x", test_dtB_over_magB_1x},
   {"test_dtB_over_magB_2x", test_dtB_over_magB_2x},
   {"test_dtB_over_magB_3x", test_dtB_over_magB_3x},
+  {"test_edge_wall_1x", test_edge_wall_1x},
+  {"test_edge_wall_2x", test_edge_wall_2x},
+  {"test_edge_wall_3x", test_edge_wall_3x},
+  {"test_edge_copy_ghost_1x", test_edge_copy_ghost_1x},
+  {"test_edge_copy_ghost_2x", test_edge_copy_ghost_2x},
+  {"test_edge_copy_ghost_3x", test_edge_copy_ghost_3x},
+  {"test_edge_through_1x", test_edge_through_1x},
+  {"test_edge_through_2x", test_edge_through_2x},
+  {"test_edge_through_3x", test_edge_through_3x},
   {NULL, NULL},
 };

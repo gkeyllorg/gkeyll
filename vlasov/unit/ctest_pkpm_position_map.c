@@ -443,7 +443,7 @@ advance(struct sim *s)
   gkyl_array_clear(s->fl_rhs, 0.0);
   gkyl_array_clear(s->blend, 0.0);
   gkyl_dg_pkpm_remap_flux_surf_advance(
-    s->flux_up, &s->clocal, &s->clocal_ext, &s->plocal, &s->plocal_ext, s->bvar, s->fluid_phys,
+    s->flux_up, &s->clocal, &s->clocal_ext, &s->plocal, &s->plocal_ext, s->bvar, NULL, s->fluid_phys,
     s->u, s->xi, s->theta, s->f, s->kin_flux, s->fl_flux, s->kin_rate, s->fl_rate, s->kin_cfl,
     s->fl_cfl, s->blend
   );

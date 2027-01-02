@@ -62,8 +62,8 @@ struct gkyl_dg_pkpm_remap_flux_surf_inp {
  * and the larger of the two reciprocals.
  *
  * A face of an edge with a flux boundary condition takes its exterior side from the boundary cell
- * and does not read the fluid state, the flow, the thermal speed, theta or the distributions of
- * the ghost cell; the field direction of the exterior side is that of the ghost cell. At a copy
+ * and does not read the ghost cell: its field direction on the exterior side is the one the
+ * field gives on the face (bvar_edge), evaluated at the nodes of the face. At a copy
  * edge the exterior side is the plasma of the boundary cell on its opposite face, at the same
  * transverse nodes (its blocks and fluid state there over its Jacobian there). At an absorbing
  * edge the exterior side has no distributions, and its fluid state, flow, thermal speed and theta
@@ -97,6 +97,9 @@ struct gkyl_dg_pkpm_remap_flux_surf *gkyl_dg_pkpm_remap_flux_surf_cu_dev_inew(
  * @param phase_range Phase-space range of the interior cells.
  * @param phase_range_ext Extended phase-space range (indexes the phase-space arrays).
  * @param bvar Input magnetic field unit vector [bx, by, bz].
+ * @param bvar_edge Input field direction on the exterior side of the faces of the edges with a flux
+ *   boundary condition: in the ghost cell beyond the face, its expansion over the face,
+ *   [component][surface mode] (gkyl_dg_calc_pkpm_bvar_edge). Not read without such edges.
  * @param fluid Input physical fluid state [rho, rho ux, rho uy, rho uz, E] (first component used).
  * @param u Input flow velocity [ux, uy, uz].
  * @param xi Input thermal speed [xi, xi^2, p] (first component used).
@@ -119,10 +122,10 @@ void gkyl_dg_pkpm_remap_flux_surf_advance(
   struct gkyl_dg_pkpm_remap_flux_surf *up, const struct gkyl_range *conf_range,
   const struct gkyl_range *conf_range_ext, const struct gkyl_range *phase_range,
   const struct gkyl_range *phase_range_ext, const struct gkyl_array *bvar,
-  const struct gkyl_array *fluid, const struct gkyl_array *u, const struct gkyl_array *xi,
-  const struct gkyl_array *theta, const struct gkyl_array *fin, struct gkyl_array *conf_flux_surf,
-  struct gkyl_array *fluid_flux_surf, struct gkyl_array *rate_surf_f,
-  struct gkyl_array *rate_surf_fluid, struct gkyl_array *cflrate_f,
+  const struct gkyl_array *bvar_edge, const struct gkyl_array *fluid, const struct gkyl_array *u,
+  const struct gkyl_array *xi, const struct gkyl_array *theta, const struct gkyl_array *fin,
+  struct gkyl_array *conf_flux_surf, struct gkyl_array *fluid_flux_surf,
+  struct gkyl_array *rate_surf_f, struct gkyl_array *rate_surf_fluid, struct gkyl_array *cflrate_f,
   struct gkyl_array *cflrate_fluid, struct gkyl_array *blend
 );
 
@@ -136,6 +139,7 @@ void gkyl_dg_pkpm_remap_flux_surf_advance(
  * @param phase_range Phase-space range of the interior cells.
  * @param phase_range_ext Extended phase-space range.
  * @param bvar Input magnetic field unit vector.
+ * @param bvar_edge Input field direction on the exterior side of the edge faces.
  * @param fluid Input physical fluid state.
  * @param u Input flow velocity.
  * @param xi Input thermal speed.
@@ -153,10 +157,10 @@ void gkyl_dg_pkpm_remap_flux_surf_advance_cu(
   struct gkyl_dg_pkpm_remap_flux_surf *up, const struct gkyl_range *conf_range,
   const struct gkyl_range *conf_range_ext, const struct gkyl_range *phase_range,
   const struct gkyl_range *phase_range_ext, const struct gkyl_array *bvar,
-  const struct gkyl_array *fluid, const struct gkyl_array *u, const struct gkyl_array *xi,
-  const struct gkyl_array *theta, const struct gkyl_array *fin, struct gkyl_array *conf_flux_surf,
-  struct gkyl_array *fluid_flux_surf, struct gkyl_array *rate_surf_f,
-  struct gkyl_array *rate_surf_fluid, struct gkyl_array *cflrate_f,
+  const struct gkyl_array *bvar_edge, const struct gkyl_array *fluid, const struct gkyl_array *u,
+  const struct gkyl_array *xi, const struct gkyl_array *theta, const struct gkyl_array *fin,
+  struct gkyl_array *conf_flux_surf, struct gkyl_array *fluid_flux_surf,
+  struct gkyl_array *rate_surf_f, struct gkyl_array *rate_surf_fluid, struct gkyl_array *cflrate_f,
   struct gkyl_array *cflrate_fluid, struct gkyl_array *blend
 );
 

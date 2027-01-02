@@ -23,6 +23,8 @@ gkyl_dg_calc_pkpm_bvar_inew(const struct gkyl_dg_calc_pkpm_bvar_inp *inp)
     up->dx[d] = inp->conf_grid->dx[d];
   }
   dg_calc_pkpm_bvar_set_geom(up, inp);
+  dg_calc_pkpm_bvar_set_edges(up, inp);
+  up->face_to_modal = choose_pkpm_bvar_face_to_modal(up->cdim);
   up->pkpm_bvar = choose_pkpm_bvar_kern(inp->conf_basis->b_type, inp->conf_basis->ndim, inp->conf_basis->poly_order);
   up->pkpm_dtB_over_magB = choose_pkpm_dtB_over_magB_kern(inp->conf_basis->b_type, inp->conf_basis->ndim, inp->conf_basis->poly_order);
   for (int d = 0; d < inp->conf_basis->ndim; ++d) {
@@ -132,6 +134,49 @@ gkyl_dg_calc_pkpm_bvar_grad(
 }
 
 void
+gkyl_dg_calc_pkpm_bvar_edge(
+  struct gkyl_dg_calc_pkpm_bvar *up, const struct gkyl_range *conf_range,
+  const struct gkyl_array *em, const struct gkyl_array *tot_em, const struct gkyl_array *bvar,
+  struct gkyl_array *bvar_edge
+)
+{
+#ifdef GKYL_HAVE_CUDA
+  if (gkyl_array_is_cu_dev(bvar_edge)) {
+    return gkyl_dg_calc_pkpm_bvar_edge_cu(up, conf_range, em, tot_em, bvar, bvar_edge);
+  }
+#endif
+  int cdim = up->cdim;
+  int idx_ghost[GKYL_MAX_DIM];
+  struct gkyl_range_iter iter;
+  gkyl_range_iter_init(&iter, conf_range);
+  while (gkyl_range_iter_next(&iter)) {
+    long loc = gkyl_range_idx(conf_range, iter.idx);
+    for (int d = 0; d < cdim; ++d) {
+      for (int edge = -1; edge <= 1; edge += 2) {
+        int e = edge < 0 ? d : d + cdim;
+        int idx_edge = edge < 0 ? conf_range->lower[d] : conf_range->upper[d];
+        if (iter.idx[d] != idx_edge || up->edge_type[e] == GKYL_DG_PKPM_BVAR_EDGE_NONE) {
+          continue;
+        }
+        gkyl_copy_int_arr(cdim, iter.idx, idx_ghost);
+        idx_ghost[d] = idx_ghost[d] + edge;
+        long loc_ghost = gkyl_range_idx(conf_range, idx_ghost);
+        // The face is the lower face of the upper one of the two cells.
+        long loc_face = edge < 0 ? loc : loc_ghost;
+        dg_calc_pkpm_bvar_edge_face(
+          up, d, edge, gkyl_array_cfetch(em, loc), gkyl_array_cfetch(tot_em, loc),
+          gkyl_array_cfetch(bvar, loc), gkyl_array_cfetch(bvar, loc_ghost),
+          gkyl_dg_node_geom_face_frames(
+            up->face_frames, up->frame_stride, up->num_face_nodes, d, loc_face
+          ),
+          gkyl_array_fetch(bvar_edge, loc_ghost)
+        );
+      }
+    }
+  }
+}
+
+void
 gkyl_dg_calc_pkpm_bvar_release(gkyl_dg_calc_pkpm_bvar *up)
 {
   gkyl_dg_node_geom_release(up->node_geom);
@@ -174,6 +219,16 @@ void
 gkyl_dg_calc_pkpm_bvar_grad_cu(
   struct gkyl_dg_calc_pkpm_bvar *up, const struct gkyl_range *conf_range,
   const struct gkyl_array *bvar, struct gkyl_array *grad_b
+)
+{
+  assert(false);
+}
+
+void
+gkyl_dg_calc_pkpm_bvar_edge_cu(
+  struct gkyl_dg_calc_pkpm_bvar *up, const struct gkyl_range *conf_range,
+  const struct gkyl_array *em, const struct gkyl_array *tot_em, const struct gkyl_array *bvar,
+  struct gkyl_array *bvar_edge
 )
 {
   assert(false);

@@ -137,6 +137,58 @@ gkyl_dg_calc_pkpm_bvar_grad_cu(
   );
 }
 
+__global__ void
+gkyl_dg_calc_pkpm_bvar_edge_cu_kernel(
+  const struct gkyl_dg_calc_pkpm_bvar *up, struct gkyl_range conf_range,
+  const struct gkyl_array *em, const struct gkyl_array *tot_em, const struct gkyl_array *bvar,
+  struct gkyl_array *bvar_edge
+)
+{
+  int cdim = up->cdim;
+  int idx[GKYL_MAX_DIM], idx_ghost[GKYL_MAX_DIM];
+  for (unsigned long linc1 = threadIdx.x + blockIdx.x * blockDim.x; linc1 < conf_range.volume;
+       linc1 += gridDim.x * blockDim.x) {
+    gkyl_sub_range_inv_idx(&conf_range, linc1, idx);
+    long loc = gkyl_range_idx(&conf_range, idx);
+    for (int d = 0; d < cdim; ++d) {
+      for (int edge = -1; edge <= 1; edge += 2) {
+        int e = edge < 0 ? d : d + cdim;
+        int idx_edge = edge < 0 ? conf_range.lower[d] : conf_range.upper[d];
+        if (idx[d] != idx_edge || up->edge_type[e] == GKYL_DG_PKPM_BVAR_EDGE_NONE) {
+          continue;
+        }
+        gkyl_copy_int_arr(cdim, idx, idx_ghost);
+        idx_ghost[d] = idx_ghost[d] + edge;
+        long loc_ghost = gkyl_range_idx(&conf_range, idx_ghost);
+        // The face is the lower face of the upper one of the two cells.
+        long loc_face = edge < 0 ? loc : loc_ghost;
+        dg_calc_pkpm_bvar_edge_face(
+          up, d, edge, (const double *)gkyl_array_cfetch(em, loc),
+          (const double *)gkyl_array_cfetch(tot_em, loc),
+          (const double *)gkyl_array_cfetch(bvar, loc),
+          (const double *)gkyl_array_cfetch(bvar, loc_ghost),
+          gkyl_dg_node_geom_face_frames(
+            up->face_frames, up->frame_stride, up->num_face_nodes, d, loc_face
+          ),
+          (double *)gkyl_array_fetch(bvar_edge, loc_ghost)
+        );
+      }
+    }
+  }
+}
+
+void
+gkyl_dg_calc_pkpm_bvar_edge_cu(
+  struct gkyl_dg_calc_pkpm_bvar *up, const struct gkyl_range *conf_range,
+  const struct gkyl_array *em, const struct gkyl_array *tot_em, const struct gkyl_array *bvar,
+  struct gkyl_array *bvar_edge
+)
+{
+  gkyl_dg_calc_pkpm_bvar_edge_cu_kernel<<<conf_range->nblocks, conf_range->nthreads>>>(
+    up->on_dev, *conf_range, em->on_dev, tot_em->on_dev, bvar->on_dev, bvar_edge->on_dev
+  );
+}
+
 // CUDA kernel to set device function pointers
 __global__ static void
 dg_calc_pkpm_bvar_set_cu_dev_ptrs(
@@ -150,6 +202,7 @@ dg_calc_pkpm_bvar_set_cu_dev_ptrs(
   }
   up->conf_to_nodal = dg_conf_nodal_conf_to_nodal_kernels.kernels[cdim - 1];
   up->conf_to_modal = dg_conf_nodal_conf_to_modal_kernels.kernels[cdim - 1];
+  up->face_to_modal = choose_pkpm_bvar_face_to_modal(cdim);
 }
 
 gkyl_dg_calc_pkpm_bvar *
@@ -166,9 +219,11 @@ gkyl_dg_calc_pkpm_bvar_cu_dev_inew(const struct gkyl_dg_calc_pkpm_bvar_inp *inp)
   up->num_null_b_dev = (int *)gkyl_cu_malloc(sizeof(int));
   // The device copy takes the device array of the terms of the map and no node geometry.
   dg_calc_pkpm_bvar_set_geom(up, inp);
+  dg_calc_pkpm_bvar_set_edges(up, inp);
   const struct gkyl_dg_node_geom *node_geom = up->node_geom;
   up->node_geom = 0;
   up->vol_map = inp->node_geom->vol_map->on_dev;
+  up->face_frames = inp->node_geom->face->on_dev;
 
   up->flags = 0;
   GKYL_SET_CU_ALLOC(up->flags);
@@ -185,6 +240,7 @@ gkyl_dg_calc_pkpm_bvar_cu_dev_inew(const struct gkyl_dg_calc_pkpm_bvar_inp *inp)
   up->on_dev = up_cu;
   up->node_geom = node_geom;
   up->vol_map = inp->node_geom->vol_map;
+  up->face_frames = inp->node_geom->face;
 
   return up;
 }

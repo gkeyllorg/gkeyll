@@ -280,10 +280,10 @@ remap_flux_face(
   struct gkyl_dg_pkpm_remap_flux_surf *up, int dir, int edge, const int *idx_l, const int *idx_r,
   const struct gkyl_range *conf_range_ext, const struct gkyl_range *phase_range,
   const struct gkyl_range *phase_range_ext, const struct gkyl_array *bvar,
-  const struct gkyl_array *fluid, const struct gkyl_array *u, const struct gkyl_array *xi,
-  const struct gkyl_array *theta, const struct gkyl_array *fin, struct gkyl_array *conf_flux_surf,
-  struct gkyl_array *fluid_flux_surf, struct gkyl_array *rate_surf_f,
-  struct gkyl_array *rate_surf_fluid, struct gkyl_array *blend
+  const struct gkyl_array *bvar_edge, const struct gkyl_array *fluid, const struct gkyl_array *u,
+  const struct gkyl_array *xi, const struct gkyl_array *theta, const struct gkyl_array *fin,
+  struct gkyl_array *conf_flux_surf, struct gkyl_array *fluid_flux_surf,
+  struct gkyl_array *rate_surf_f, struct gkyl_array *rate_surf_fluid, struct gkyl_array *blend
 )
 {
   int cdim = up->cdim, nv = up->num_vel_cells, nk = up->num_surf_basis;
@@ -301,13 +301,15 @@ remap_flux_face(
   }
   // The cell of each side (its own, or the boundary cell for the exterior side of an edge with a
   // flux boundary condition), the face of that cell its traces are taken on, and the terms of the
-  // map of that face. The field direction of each side is that of its own cell.
+  // map of that face. The field direction of each side is that of its own cell, or for the
+  // exterior side of such an edge the one the field gives on the face.
   struct pkpm_remap_flux_sides sides;
   pkpm_remap_flux_face_sides(up, dir, edge, cloc[0], cloc[1], &sides);
   const struct gkyl_dg_map_face *side_map[2];
   for (int s = 0; s < 2; ++s) {
     long side_loc = cloc[sides.cell[s]];
-    bvar_s[s] = gkyl_array_cfetch(bvar, cloc[s]);
+    bvar_s[s] = sides.b_edge[s] ? gkyl_array_cfetch(bvar_edge, cloc[s]) :
+                                  gkyl_array_cfetch(bvar, cloc[s]);
     fluid_s[s] = gkyl_array_cfetch(fluid, side_loc);
     u_s[s] = gkyl_array_cfetch(u, side_loc);
     xi_s[s] = gkyl_array_cfetch(xi, side_loc);
@@ -371,11 +373,11 @@ remap_flux_face(
   }
   int admissible = 1;
   for (int i = 0; i < nn; ++i) {
-    admissible =
-      pkpm_remap_flux_node_traces(
-        up, dir, i, &frame[i], sides.trace, bvar_s, fluid_s, u_s, xi_face_s, theta_s, &up->nodes[i]
-      ) &&
-      admissible;
+    admissible = pkpm_remap_flux_node_traces(
+                   up, dir, i, &frame[i], sides.trace, sides.b_edge, bvar_s, fluid_s, u_s,
+                   xi_face_s, theta_s, &up->nodes[i]
+                 ) &&
+                 admissible;
   }
 
   // 3. The remap flux and the label-paired flux of every node, kinetic and fluid, the shares of
@@ -464,18 +466,19 @@ gkyl_dg_pkpm_remap_flux_surf_advance(
   struct gkyl_dg_pkpm_remap_flux_surf *up, const struct gkyl_range *conf_range,
   const struct gkyl_range *conf_range_ext, const struct gkyl_range *phase_range,
   const struct gkyl_range *phase_range_ext, const struct gkyl_array *bvar,
-  const struct gkyl_array *fluid, const struct gkyl_array *u, const struct gkyl_array *xi,
-  const struct gkyl_array *theta, const struct gkyl_array *fin, struct gkyl_array *conf_flux_surf,
-  struct gkyl_array *fluid_flux_surf, struct gkyl_array *rate_surf_f,
-  struct gkyl_array *rate_surf_fluid, struct gkyl_array *cflrate_f,
+  const struct gkyl_array *bvar_edge, const struct gkyl_array *fluid, const struct gkyl_array *u,
+  const struct gkyl_array *xi, const struct gkyl_array *theta, const struct gkyl_array *fin,
+  struct gkyl_array *conf_flux_surf, struct gkyl_array *fluid_flux_surf,
+  struct gkyl_array *rate_surf_f, struct gkyl_array *rate_surf_fluid, struct gkyl_array *cflrate_f,
   struct gkyl_array *cflrate_fluid, struct gkyl_array *blend
 )
 {
 #ifdef GKYL_HAVE_CUDA
   if (gkyl_array_is_cu_dev(conf_flux_surf)) {
     return gkyl_dg_pkpm_remap_flux_surf_advance_cu(
-      up, conf_range, conf_range_ext, phase_range, phase_range_ext, bvar, fluid, u, xi, theta, fin,
-      conf_flux_surf, fluid_flux_surf, rate_surf_f, rate_surf_fluid, cflrate_f, cflrate_fluid, blend
+      up, conf_range, conf_range_ext, phase_range, phase_range_ext, bvar, bvar_edge, fluid, u, xi,
+      theta, fin, conf_flux_surf, fluid_flux_surf, rate_surf_f, rate_surf_fluid, cflrate_f,
+      cflrate_fluid, blend
     );
   }
 #endif
@@ -493,8 +496,8 @@ gkyl_dg_pkpm_remap_flux_surf_advance(
                                                                                                0;
       remap_flux_face(
         up, dir, edge_lo, idx_l, iter.idx, conf_range_ext, phase_range, phase_range_ext, bvar,
-        fluid, u, xi, theta, fin, conf_flux_surf, fluid_flux_surf, rate_surf_f, rate_surf_fluid,
-        blend
+        bvar_edge, fluid, u, xi, theta, fin, conf_flux_surf, fluid_flux_surf, rate_surf_f,
+        rate_surf_fluid, blend
       );
       // Upper end of the range: the face owned by the upper neighbor, with the current cell as
       // the l side.
@@ -504,8 +507,8 @@ gkyl_dg_pkpm_remap_flux_surf_advance(
         int edge_up = up->edge_ext_side[dir + cdim] != 0 ? 1 : 0;
         remap_flux_face(
           up, dir, edge_up, iter.idx, idx_r, conf_range_ext, phase_range, phase_range_ext, bvar,
-          fluid, u, xi, theta, fin, conf_flux_surf, fluid_flux_surf, rate_surf_f, rate_surf_fluid,
-          blend
+          bvar_edge, fluid, u, xi, theta, fin, conf_flux_surf, fluid_flux_surf, rate_surf_f,
+          rate_surf_fluid, blend
         );
       }
     }
@@ -604,10 +607,10 @@ gkyl_dg_pkpm_remap_flux_surf_advance_cu(
   struct gkyl_dg_pkpm_remap_flux_surf *up, const struct gkyl_range *conf_range,
   const struct gkyl_range *conf_range_ext, const struct gkyl_range *phase_range,
   const struct gkyl_range *phase_range_ext, const struct gkyl_array *bvar,
-  const struct gkyl_array *fluid, const struct gkyl_array *u, const struct gkyl_array *xi,
-  const struct gkyl_array *theta, const struct gkyl_array *fin, struct gkyl_array *conf_flux_surf,
-  struct gkyl_array *fluid_flux_surf, struct gkyl_array *rate_surf_f,
-  struct gkyl_array *rate_surf_fluid, struct gkyl_array *cflrate_f,
+  const struct gkyl_array *bvar_edge, const struct gkyl_array *fluid, const struct gkyl_array *u,
+  const struct gkyl_array *xi, const struct gkyl_array *theta, const struct gkyl_array *fin,
+  struct gkyl_array *conf_flux_surf, struct gkyl_array *fluid_flux_surf,
+  struct gkyl_array *rate_surf_f, struct gkyl_array *rate_surf_fluid, struct gkyl_array *cflrate_f,
   struct gkyl_array *cflrate_fluid, struct gkyl_array *blend
 )
 {

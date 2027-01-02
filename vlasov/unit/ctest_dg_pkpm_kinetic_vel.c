@@ -1057,7 +1057,7 @@ test_m1_invariant_vmap(int cdim, evalf_t vmap)
   gkyl_array_clear(blend, 0.0);
   gkyl_array_clear(rhs, 0.0);
   gkyl_dg_pkpm_remap_flux_surf_advance(
-    calc_cflux, &s.clocal, &s.clocal_ext, &s.plocal, &s.plocal_ext, s.bvar, fluid, s.u, s.xi,
+    calc_cflux, &s.clocal, &s.clocal_ext, &s.plocal, &s.plocal_ext, s.bvar, NULL, fluid, s.u, s.xi,
     s.theta, s.f, cflux, fluid_flux, rate_surf, rate_surf_fluid, cflrate, cflrate_fluid, blend
   );
   // On the identity map the components of a vector along the dual vectors of the grid are its

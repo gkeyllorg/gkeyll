@@ -306,6 +306,9 @@ struct vm_field {
   struct gkyl_array *tot_em; // total electromagnetic field
 
   struct gkyl_array *bvar; // magnetic field unit vector b = B/|B| [bx, by, bz] (p=1)
+  // Field direction on the exterior side of the faces of the edges of the domain, in the ghost
+  // cells beyond them: its expansion over the face, [component][surface mode].
+  struct gkyl_array *bvar_edge;
   struct gkyl_array *grad_b; // weak (surface-averaged) gradient of b, cdim x 3 expansions
   // physical time derivative [E, B, phi, psi] of the stage fields, the Maxwell right-hand side
   // divided by the position-map Jacobian (computed first in each stage; zero for a static field;

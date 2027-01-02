@@ -349,7 +349,7 @@ pkpm_reflect_wall_flux(double angle, int image, bool absorb, double *out)
   gkyl_array_clear(kin_cfl, 0.0);
   gkyl_array_clear(blend, 0.0);
   gkyl_dg_pkpm_remap_flux_surf_advance(
-    up, &clocal, &clocal_ext, &plocal, &plocal_ext, bvar, fluid, uarr, xiarr, theta, f, kin_flux,
+    up, &clocal, &clocal_ext, &plocal, &plocal_ext, bvar, NULL, fluid, uarr, xiarr, theta, f, kin_flux,
     flux, kin_rate, rate, kin_cfl, cfl, blend
   );
   int gidx[1] = {clocal.upper[0] + 1};

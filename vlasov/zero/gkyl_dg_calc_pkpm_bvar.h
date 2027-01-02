@@ -9,6 +9,24 @@
 // Object type
 typedef struct gkyl_dg_calc_pkpm_bvar gkyl_dg_calc_pkpm_bvar;
 
+// Field direction on the exterior side of the faces of an edge of the range the updater is advanced
+// on (gkyl_dg_calc_pkpm_bvar_edge).
+enum gkyl_dg_pkpm_bvar_edge {
+  GKYL_DG_PKPM_BVAR_EDGE_NONE = 0, // None: the edge has no exterior side.
+  // The field direction of the boundary cell on the face: a field that continues through the edge.
+  GKYL_DG_PKPM_BVAR_EDGE_SKIN,
+  // The field direction of the boundary cell on its opposite face, at the same nodes: what a
+  // boundary cell repeated beyond the edge has on the edge.
+  GKYL_DG_PKPM_BVAR_EDGE_COPY,
+  GKYL_DG_PKPM_BVAR_EDGE_GHOST, // The field direction of the ghost cell on the face (a held field).
+  // A perfect electrical conductor: the direction of the total field with the image of the evolved
+  // field in the wall, whose component along the normal of the face is reversed.
+  GKYL_DG_PKPM_BVAR_EDGE_PEC_WALL,
+  // A symmetry plane: the same with the components of the evolved field across the normal
+  // reversed.
+  GKYL_DG_PKPM_BVAR_EDGE_SYM_WALL
+};
+
 // Input packaged as a struct
 struct gkyl_dg_calc_pkpm_bvar_inp {
   const struct gkyl_rect_grid *conf_grid; // Configuration-space grid.
@@ -16,6 +34,10 @@ struct gkyl_dg_calc_pkpm_bvar_inp {
   // Node geometry of the configuration-space grid, with 2 nodes per direction in the
   // volume (the terms of the map at the volume nodes), which gkyl_dg_calc_pkpm_bvar_grad reads.
   const struct gkyl_dg_node_geom *node_geom;
+  // Field direction on the exterior side of each edge: [d] the lower edge of direction d,
+  // [d + cdim] the upper one. With an edge that is not GKYL_DG_PKPM_BVAR_EDGE_NONE the node
+  // geometry has 2 nodes per direction of a face.
+  enum gkyl_dg_pkpm_bvar_edge edge[2 * GKYL_MAX_CDIM];
   bool use_gpu; // bool to determine if on GPU.
 };
 
@@ -118,6 +140,43 @@ void gkyl_dg_calc_pkpm_bvar_grad(
 void gkyl_dg_calc_pkpm_bvar_grad_cu(
   struct gkyl_dg_calc_pkpm_bvar *up, const struct gkyl_range *conf_range,
   const struct gkyl_array *bvar, struct gkyl_array *grad_b
+);
+
+/**
+ * Compute the field direction on the exterior side of the faces of the edges of a range, for the
+ * edges the updater has one on: the p=1 expansion over the face of its values at the 2^(cdim-1)
+ * Gauss-Legendre nodes of the face (in 1x the value itself), stored in the ghost cell beyond the
+ * face as [component][mode of the face], 3 * num_basis / 2 entries.
+ *
+ * At a node of a wall whose unit normal is n (the frame of the node), with b the trace of the field
+ * direction of the boundary cell, B_e the trace of its evolved field and |B| the magnitude of the
+ * trace of its total field, the exterior direction is the unit vector along |B| b + (B_e' - B_e):
+ * B_e' is the image of the evolved field in the wall, B_e - 2 n (n . B_e) for a perfect electrical
+ * conductor and 2 n (n . B_e) - B_e for a symmetry plane. A field that is not evolved (the
+ * external field) has no image: it continues through the wall. Zero where that vector vanishes.
+ *
+ * @param up         Updater for computing the magnetic field unit vector.
+ * @param conf_range Configuration space range (interior cells), a sub-range of the extended range
+ *                   the arrays are defined on.
+ * @param em         Input physical evolved electromagnetic field [Ex, Ey, Ez, Bx, By, Bz, phi, psi].
+ * @param tot_em     Input physical total electromagnetic field (evolved plus external).
+ * @param bvar       Input magnetic field unit vector, defined on the extended range.
+ * @param bvar_edge  Output field direction on the exterior side of the edge faces, in the ghost
+ *                   cells beyond them.
+ */
+void gkyl_dg_calc_pkpm_bvar_edge(
+  struct gkyl_dg_calc_pkpm_bvar *up, const struct gkyl_range *conf_range,
+  const struct gkyl_array *em, const struct gkyl_array *tot_em, const struct gkyl_array *bvar,
+  struct gkyl_array *bvar_edge
+);
+
+/**
+ * Host-side wrapper for computing the exterior field direction of the edges on device.
+ */
+void gkyl_dg_calc_pkpm_bvar_edge_cu(
+  struct gkyl_dg_calc_pkpm_bvar *up, const struct gkyl_range *conf_range,
+  const struct gkyl_array *em, const struct gkyl_array *tot_em, const struct gkyl_array *bvar,
+  struct gkyl_array *bvar_edge
 );
 
 /**

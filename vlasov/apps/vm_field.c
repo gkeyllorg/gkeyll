@@ -72,6 +72,42 @@ vm_field_maxwell_rhs(
   gkyl_hyper_dg_advance(field->slvr, &app->local, em_flux, field->cflrate, rhs);
 }
 
+// The field direction on the exterior side of the lower (edge = 0) or upper (edge = 1) edge of
+// direction dir, by the boundary condition of the field there, on the edges of the domain this
+// rank holds: the image of the evolved field in a conducting or symmetry wall; the boundary cell
+// repeated at a copy edge; the boundary cell on the edge at absorbing and open edges, through
+// which the field continues; and the ghost cell at every other edge (a held field). A periodic or
+// wedge direction has no exterior side.
+static enum gkyl_dg_pkpm_bvar_edge
+vm_field_bvar_edge(const struct gkyl_vlasov_app *app, int dir, int edge)
+{
+  for (int p = 0; p < app->num_periodic_dir; ++p) {
+    if (app->periodic_dirs[p] == dir) {
+      return GKYL_DG_PKPM_BVAR_EDGE_NONE;
+    }
+  }
+  bool holds_edge = edge == 0 ? app->local.lower[dir] == app->global.lower[dir] :
+                                app->local.upper[dir] == app->global.upper[dir];
+  enum gkyl_field_bc_type bc = app->field_bc[dir][edge];
+  if (!holds_edge || bc == GKYL_FIELD_WEDGE) {
+    return GKYL_DG_PKPM_BVAR_EDGE_NONE;
+  }
+  switch (bc) {
+    case GKYL_FIELD_PEC_WALL:
+      return GKYL_DG_PKPM_BVAR_EDGE_PEC_WALL;
+    case GKYL_FIELD_SYM_WALL:
+      return GKYL_DG_PKPM_BVAR_EDGE_SYM_WALL;
+    case GKYL_FIELD_COPY:
+      return GKYL_DG_PKPM_BVAR_EDGE_COPY;
+    case GKYL_FIELD_ABSORB:
+    case GKYL_FIELD_OPEN:
+    case GKYL_FIELD_OPEN_RELAX:
+      return GKYL_DG_PKPM_BVAR_EDGE_SKIN;
+    default:
+      return GKYL_DG_PKPM_BVAR_EDGE_GHOST;
+  }
+}
+
 // Is the BC an open one (an upwind flux with the incoming waves of a held field)?
 static bool
 vm_field_bc_is_open(enum gkyl_field_bc_type bc)
@@ -816,13 +852,20 @@ vm_field_new(struct gkyl_vm *vm, struct gkyl_vlasov_app *app)
     f->dtB_over_magB = mkarr(app->use_gpu, 3 * num_basis, num_cells);
     gkyl_array_clear(f->dtB_over_magB, 0.0);
     struct gkyl_dg_node_geom *bvar_node_geom = vm_pkpm_species_node_geom_acquire(app, 0);
-    f->calc_bvar = gkyl_dg_calc_pkpm_bvar_inew(&(struct gkyl_dg_calc_pkpm_bvar_inp){
+    struct gkyl_dg_calc_pkpm_bvar_inp bvar_inp = {
       .conf_grid = &app->grid,
       .conf_basis = &app->basis,
       .node_geom = bvar_node_geom,
       .use_gpu = app->use_gpu,
-    });
+    };
+    for (int d = 0; d < app->cdim; ++d) {
+      bvar_inp.edge[d] = vm_field_bvar_edge(app, d, 0);
+      bvar_inp.edge[d + app->cdim] = vm_field_bvar_edge(app, d, 1);
+    }
+    f->calc_bvar = gkyl_dg_calc_pkpm_bvar_inew(&bvar_inp);
     gkyl_dg_node_geom_release(bvar_node_geom);
+    f->bvar_edge = mkarr(app->use_gpu, 3 * (num_basis / 2), num_cells);
+    gkyl_array_clear(f->bvar_edge, 0.0);
   }
 
   f->use_geom_sources = false;
@@ -1198,6 +1241,11 @@ vm_field_calc_bvar(gkyl_vlasov_app *app, struct vm_field *field, const struct gk
   // Assumes magnetic field boundary conditions applied so the unit vector is
   // defined everywhere in the extended domain.
   gkyl_dg_calc_pkpm_bvar_advance(field->calc_bvar, &app->local_ext, field->tot_em, field->bvar);
+  // The field direction on the exterior side of the edges of the domain, by the boundary condition
+  // of the field on each: what the face fluxes of the PKPM species read beyond an edge.
+  gkyl_dg_calc_pkpm_bvar_edge(
+    field->calc_bvar, &app->local, field->em_no_J, field->tot_em, field->bvar, field->bvar_edge
+  );
   // Weak gradient of b for the mirror terms (div b), from b in the ghost cells.
   gkyl_dg_calc_pkpm_bvar_grad(field->calc_bvar, &app->local, field->bvar, field->grad_b);
 
@@ -1871,6 +1919,7 @@ vm_field_release(const gkyl_vlasov_app *app, struct vm_field *f)
   if (f->has_bvar) {
     gkyl_array_release(f->tot_em);
     gkyl_array_release(f->bvar);
+    gkyl_array_release(f->bvar_edge);
     gkyl_array_release(f->grad_b);
     gkyl_array_release(f->dt_em_no_J);
     gkyl_array_release(f->dtB_over_magB);

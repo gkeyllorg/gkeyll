@@ -65,6 +65,8 @@ struct test_setup {
   struct gkyl_dg_node_geom *node_geom; // Node geometry of the face flux.
   struct gkyl_array *bvar, *fluid, *u, *xi, *theta, *f, *flux, *fluid_flux, *rate_f, *rate_fluid,
     *cfl_f, *cfl_fluid, *blend;
+  // Field direction on the exterior side of the edge faces, in the ghost cells beyond them.
+  struct gkyl_array *bvar_edge;
   struct gkyl_dg_pkpm_remap_flux_surf *up;
 };
 
@@ -113,6 +115,8 @@ setup_cells_geom(
   s->np = s->pbasis.num_basis;
   long cvol = s->clocal_ext.volume, pvol = s->plocal_ext.volume;
   s->bvar = mkarr(3 * s->nc, cvol);
+  s->bvar_edge = mkarr(3 * (s->nc / 2), cvol);
+  gkyl_array_clear(s->bvar_edge, 0.0);
   s->fluid = mkarr(5 * s->nc, cvol);
   s->u = mkarr(3 * s->nc, cvol);
   s->xi = mkarr(3 * s->nc, cvol);
@@ -224,6 +228,7 @@ teardown(struct test_setup *s)
   gkyl_vlasov_position_map_release(s->pos_map);
   gkyl_vlasov_velocity_map_release(s->vel_map);
   gkyl_array_release(s->bvar);
+  gkyl_array_release(s->bvar_edge);
   gkyl_array_release(s->fluid);
   gkyl_array_release(s->u);
   gkyl_array_release(s->xi);
@@ -296,9 +301,9 @@ static void
 advance(struct test_setup *s)
 {
   gkyl_dg_pkpm_remap_flux_surf_advance(
-    s->up, &s->clocal, &s->clocal_ext, &s->plocal, &s->plocal_ext, s->bvar, s->fluid, s->u, s->xi,
-    s->theta, s->f, s->flux, s->fluid_flux, s->rate_f, s->rate_fluid, s->cfl_f, s->cfl_fluid,
-    s->blend
+    s->up, &s->clocal, &s->clocal_ext, &s->plocal, &s->plocal_ext, s->bvar, s->bvar_edge, s->fluid,
+    s->u, s->xi, s->theta, s->f, s->flux, s->fluid_flux, s->rate_f, s->rate_fluid, s->cfl_f,
+    s->cfl_fluid, s->blend
   );
 }
 
@@ -1146,8 +1151,8 @@ test_rate_decomposition(int cdim, int split_dir)
     gkyl_sub_range_init(&crange, &s.clocal, clo, cup);
     gkyl_sub_range_init(&prange, &s.plocal, plo, pup);
     gkyl_dg_pkpm_remap_flux_surf_advance(
-      s.up, &crange, &s.clocal_ext, &prange, &s.plocal_ext, s.bvar, s.fluid, s.u, s.xi, s.theta,
-      s.f, s.flux, s.fluid_flux, s.rate_f, s.rate_fluid, s.cfl_f, s.cfl_fluid, s.blend
+      s.up, &crange, &s.clocal_ext, &prange, &s.plocal_ext, s.bvar, s.bvar_edge, s.fluid, s.u, s.xi,
+      s.theta, s.f, s.flux, s.fluid_flux, s.rate_f, s.rate_fluid, s.cfl_f, s.cfl_fluid, s.blend
     );
   }
 
@@ -1767,8 +1772,8 @@ test_device_cdim(int cdim)
     gkyl_array_clear(out_dev[i], 0.0);
   }
   gkyl_dg_pkpm_remap_flux_surf_advance(
-    up_dev, &s.clocal, &s.clocal_ext, &s.plocal, &s.plocal_ext, bvar, fluid, flow, xi, theta, f,
-    flux, fluid_flux, rate_f, rate_fluid, cfl_f, cfl_fluid, blend
+    up_dev, &s.clocal, &s.clocal_ext, &s.plocal, &s.plocal_ext, bvar, NULL, fluid, flow, xi, theta,
+    f, flux, fluid_flux, rate_f, rate_fluid, cfl_f, cfl_fluid, blend
   );
 
   const struct gkyl_array *out_ho[] = {s.flux,  s.fluid_flux, s.rate_f, s.rate_fluid,
@@ -1928,11 +1933,12 @@ ghost_nan(struct test_setup *s, int dir, const int *idx_skin, const int *idx_gho
   long loc = gkyl_range_idx(&s->clocal_ext, idx_ghost);
   double *fl = gkyl_array_fetch(s->fluid, loc), *ul = gkyl_array_fetch(s->u, loc);
   double *xl = gkyl_array_fetch(s->xi, loc), *tl = gkyl_array_fetch(s->theta, loc);
+  double *bl = gkyl_array_fetch(s->bvar, loc);
   for (int k = 0; k < 5 * s->nc; ++k) {
     fl[k] = NAN;
   }
   for (int k = 0; k < 3 * s->nc; ++k) {
-    ul[k] = xl[k] = NAN;
+    ul[k] = xl[k] = bl[k] = NAN;
   }
   for (int k = 0; k < s->nc; ++k) {
     tl[k] = NAN;
@@ -1941,6 +1947,57 @@ ghost_nan(struct test_setup *s, int dir, const int *idx_skin, const int *idx_gho
     double *f = column_cell(s, idx_ghost, j);
     for (int k = 0; k < 8 * s->np; ++k) {
       f[k] = NAN;
+    }
+  }
+}
+
+// The field direction on the exterior side of the face between a boundary cell and its ghost cell,
+// from the field direction of the ghost cell: the expansion over the face of its values at the
+// Gauss-Legendre nodes of the face, in the ghost cell of bvar_edge.
+static void
+ghost_b_edge(struct test_setup *s, int dir, const int *idx_skin, const int *idx_ghost)
+{
+  int cdim = s->cdim, na = s->nc / 2;
+  long loc = gkyl_range_idx(&s->clocal_ext, idx_ghost);
+  const double *b_ghost = gkyl_array_cfetch(s->bvar, loc);
+  double *b_edge = gkyl_array_fetch(s->bvar_edge, loc);
+  for (int k = 0; k < 3 * na; ++k) {
+    b_edge[k] = 0.0;
+  }
+  struct gkyl_basis face_basis;
+  if (cdim > 1) {
+    gkyl_cart_modal_serendip(&face_basis, cdim - 1, 1);
+  }
+  int node_lower[3] = {0, 0, 0}, node_upper[3] = {0, 0, 0};
+  for (int t = 0; t < cdim - 1; ++t) {
+    node_upper[t] = 1;
+  }
+  struct gkyl_range node_range;
+  gkyl_range_init(&node_range, cdim > 1 ? cdim - 1 : 1, node_lower, node_upper);
+  struct gkyl_range_iter node_iter;
+  gkyl_range_iter_init(&node_iter, &node_range);
+  while (gkyl_range_iter_next(&node_iter)) {
+    // the face of the ghost cell toward the boundary cell
+    double z[3], z_face[3], modes[8], face_modes[4] = {1.0};
+    z[dir] = idx_ghost[dir] < idx_skin[dir] ? 1.0 : -1.0;
+    for (int t = 0, dt = 0; dt < cdim; ++dt) {
+      if (dt != dir) {
+        z_face[t] = gkyl_gauss_ordinates_2[node_iter.idx[t]];
+        z[dt] = z_face[t++];
+      }
+    }
+    s->cbasis.eval(z, modes);
+    if (cdim > 1) {
+      face_basis.eval(z_face, face_modes);
+    }
+    for (int k = 0; k < 3; ++k) {
+      double val = 0.0;
+      for (int m = 0; m < s->nc; ++m) {
+        val += modes[m] * b_ghost[k * s->nc + m];
+      }
+      for (int a = 0; a < na; ++a) {
+        b_edge[k * na + a] += face_modes[a] * val;
+      }
     }
   }
 }
@@ -2020,11 +2077,12 @@ compare_outputs(
   return worst;
 }
 
-// 14. A copy or an absorbing edge gives, byte for byte, the fluxes and rates of the ghost cells of
-// that edge: the expansions of the boundary cell (copy), or no distributions with the mirror image
-// of the boundary cell's fluid state, flow, thermal speed and theta (absorbing). The ghost cells
-// of the run with the flux boundary conditions hold no state. With a position map a ghost cell has
-// the Jacobian of its boundary cell.
+// 14. A copy or an absorbing edge gives the fluxes and rates of the ghost cells of that edge: the
+// expansions of the boundary cell (copy), or no distributions with the mirror image of the
+// boundary cell's fluid state, flow, thermal speed and theta (absorbing). The run with the flux
+// boundary conditions takes the field direction of the exterior side as an expansion over the
+// face (here that of the ghost cells of the other run), and its ghost cells hold no state. With a
+// position map a ghost cell has the Jacobian of its boundary cell.
 static void
 test_edge_ghost(int cdim, enum gkyl_dg_fluid_flux_bc type, evalf_t pmap)
 {
@@ -2040,12 +2098,13 @@ test_edge_ghost(int cdim, enum gkyl_dg_fluid_flux_bc type, evalf_t pmap)
   randomize_state(&ref);
   copy_state(&edge, &ref);
   for_edge_cells(&ref, type == GKYL_DG_FLUID_FLUX_BC_COPY ? ghost_copy : ghost_mirror_empty);
+  for_edge_cells(&edge, ghost_b_edge);
   for_edge_cells(&edge, ghost_nan);
   advance(&ref);
   advance(&edge);
   bool same_bytes, finite;
   double diff = compare_outputs(&ref, &edge, true, &same_bytes, &finite);
-  TEST_CHECK(finite && same_bytes);
+  TEST_CHECK(finite && diff < 1e-12);
   TEST_MSG(
     "%dx type %d: finite %d, same bytes %d, largest relative difference %g", cdim, type, finite,
     same_bytes, diff
@@ -2202,6 +2261,7 @@ test_edge_copy_map_cdim(int cdim)
   fill_uniform_plasma(&ref);
   fill_uniform_plasma(&edge);
   for_edge_cells(&ref, ghost_uniform);
+  for_edge_cells(&edge, ghost_b_edge);
   for_edge_cells(&edge, ghost_nan);
 
   // The Jacobian differs between the two faces of a boundary cell.
@@ -2252,6 +2312,7 @@ test_edge_map_rate_type(enum gkyl_dg_fluid_flux_bc type)
   struct test_setup s;
   setup_cells_geom(&s, 1, 6, 6.0, nx, NULL, NULL, edge_map, bc);
   fill_uniform_plasma(&s);
+  for_edge_cells(&s, ghost_b_edge);
   for_edge_cells(&s, ghost_nan);
   advance(&s);
 
