@@ -2,6 +2,7 @@
 
 #include <gkyl_array.h>
 #include <gkyl_basis.h>
+#include <gkyl_dg_euler.h>
 #include <gkyl_dg_node_geom.h>
 #include <gkyl_range.h>
 #include <gkyl_rect_grid.h>
@@ -18,6 +19,13 @@ struct gkyl_dg_calc_pkpm_vars_inp {
   // volume (the terms of the map at the volume nodes), which gkyl_dg_calc_pkpm_vars_in_cell_grad,
   // gkyl_dg_calc_pkpm_vars_contra and gkyl_dg_calc_pkpm_vars_dual read.
   const struct gkyl_dg_node_geom *node_geom;
+  // Flux boundary condition of each edge of the range gkyl_dg_calc_pkpm_vars_in_cell_grad is
+  // advanced on, that of the face fluxes: [d] the lower edge of direction d, [d + cdim] the upper
+  // one; GKYL_DG_FLUID_FLUX_BC_NONE (the gradient reads the ghost cell),
+  // GKYL_DG_FLUID_FLUX_BC_COPY, GKYL_DG_FLUID_FLUX_BC_ABSORB or GKYL_DG_FLUID_FLUX_BC_REFLECT.
+  // With an edge that is not GKYL_DG_FLUID_FLUX_BC_NONE the node geometry has 2 nodes per
+  // direction of a face.
+  enum gkyl_dg_fluid_flux_bc bc[2 * GKYL_MAX_CDIM];
   bool use_gpu; // bool to determine if on GPU.
 };
 
@@ -59,20 +67,29 @@ struct gkyl_dg_calc_pkpm_vars *gkyl_dg_calc_pkpm_vars_cu_dev_inew(
  * which is the plain in-cell gradient at blend = 0 and the weak (surface-averaged) gradient at
  * blend = 1, and at the 2^cdim Gauss-Legendre nodes of the cell
  *   d q_j / d x_i = sum_a e^a_i d_a q_j
- * with the dual vectors e^a of the node geometry, interpolated to p=1. It needs q in the neighbors of
- * every cell of conf_range (the ghost cells). It is the gradient the kinetic sources are formed
- * from. p=1 serendipity only.
+ * with the dual vectors e^a of the node geometry, interpolated to p=1. It is the gradient the
+ * kinetic sources are formed from. p=1 serendipity only.
+ *
+ * On a face of an edge of conf_range with a flux boundary condition the trace of q beyond the
+ * face is that of the exterior side of the face flux, at the 2^(cdim-1) Gauss-Legendre nodes of
+ * the face, and the ghost cell is not read: the trace of the boundary cell on its opposite face
+ * (copy) or on the edge (absorbing, reflecting), and for a vector at a reflecting wall its image
+ * q - 2 n (n . q) with the unit normal n of the node. On every other face it is the trace of the
+ * neighbor of the cell (the ghost cell on an edge).
  *
  * @param up         Updater for computing pkpm variables
  * @param conf_range Configuration space range (interior cells)
  * @param blend      Input weight of the label-paired flux of each lower face per direction
  *                   (gkyl_dg_pkpm_remap_flux_surf_advance), including the upper ghost-owned faces
  * @param q          Input three-component field, defined on the extended range
+ * @param is_vector  Whether q is a vector (the flow), which has an image in a reflecting wall; else
+ *                   its components are three scalars
  * @param grad       Output gradient
  */
 void gkyl_dg_calc_pkpm_vars_in_cell_grad(
   struct gkyl_dg_calc_pkpm_vars *up, const struct gkyl_range *conf_range,
-  const struct gkyl_array *blend, const struct gkyl_array *q, struct gkyl_array *grad
+  const struct gkyl_array *blend, const struct gkyl_array *q, bool is_vector,
+  struct gkyl_array *grad
 );
 
 /**
@@ -421,7 +438,8 @@ void gkyl_dg_calc_pkpm_vars_diag_cu(
 
 void gkyl_dg_calc_pkpm_vars_in_cell_grad_cu(
   struct gkyl_dg_calc_pkpm_vars *up, const struct gkyl_range *conf_range,
-  const struct gkyl_array *blend, const struct gkyl_array *q, struct gkyl_array *grad
+  const struct gkyl_array *blend, const struct gkyl_array *q, bool is_vector,
+  struct gkyl_array *grad
 );
 
 void gkyl_dg_calc_pkpm_vars_source_cu(

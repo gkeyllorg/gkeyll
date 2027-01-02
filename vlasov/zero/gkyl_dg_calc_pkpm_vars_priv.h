@@ -7,6 +7,7 @@
 #include <gkyl_basis.h>
 #include <gkyl_dg_conf_nodal_priv.h>
 #include <gkyl_dg_map.h>
+#include <gkyl_dg_euler.h>
 #include <gkyl_dg_node_geom.h>
 #include <gkyl_dg_pkpm_map_grad_priv.h>
 #include <gkyl_euler_kernels.h>
@@ -85,6 +86,19 @@ struct gkyl_dg_calc_pkpm_vars {
   int num_nodes; // Gauss-Legendre nodes of a cell (those of gkyl_dg_conf_nodal).
   dg_conf_nodal_kern_t conf_to_nodal; // Expansion to node values.
   dg_conf_nodal_kern_t conf_to_modal; // Node values to expansion.
+  // Flux boundary condition of each edge ([d] the lower edge of direction d, [d + cdim] the
+  // upper one), for the side of the gradients beyond the edge: whether the edge has one, whether
+  // that side is the boundary cell on its opposite face (else on the edge), and the factor of the
+  // component of a vector along the normal of the face that its image in the edge removes (2 at a
+  // reflecting wall, else 0).
+  int edge_has_bc[2 * GKYL_MAX_CDIM];
+  int edge_opposite[2 * GKYL_MAX_CDIM];
+  double edge_image[2 * GKYL_MAX_CDIM];
+  struct dg_pkpm_map_grad_faces faces; // Tables of the faces of a cell.
+  // Frames of the nodes of the lower faces (struct gkyl_gr_face_frame; borrowed from the node
+  // geometry, device pointer on the device copy) and their cell stride.
+  const struct gkyl_array *face_frames;
+  int frame_stride;
 
   // in-cell gradient of a 3-vector along each direction of the grid
   pkpm_in_cell_grad_t pkpm_in_cell_grad[3];
@@ -166,6 +180,74 @@ dg_calc_pkpm_vars_set_geom(
   up->map_stride = inp->node_geom->map_stride;
   up->conf_to_nodal = dg_conf_nodal_conf_to_nodal_kernels.kernels[up->cdim - 1];
   up->conf_to_modal = dg_conf_nodal_conf_to_modal_kernels.kernels[up->cdim - 1];
+}
+
+// Set the side of the gradients beyond the edges from the input (shared by the host and device
+// constructors; the device copy takes the device array of the frames): the flux boundary
+// conditions and the tables of the faces of a cell.
+static inline void
+dg_calc_pkpm_vars_set_edges(
+  struct gkyl_dg_calc_pkpm_vars *up, const struct gkyl_dg_calc_pkpm_vars_inp *inp
+)
+{
+  bool has_edge = false;
+  for (int e = 0; e < 2 * GKYL_MAX_CDIM; ++e) {
+    up->edge_has_bc[e] = up->edge_opposite[e] = 0;
+    up->edge_image[e] = 0.0;
+  }
+  for (int e = 0; e < 2 * up->cdim; ++e) {
+    enum gkyl_dg_fluid_flux_bc bc = inp->bc[e];
+    assert(
+      bc == GKYL_DG_FLUID_FLUX_BC_NONE || bc == GKYL_DG_FLUID_FLUX_BC_COPY ||
+      bc == GKYL_DG_FLUID_FLUX_BC_ABSORB || bc == GKYL_DG_FLUID_FLUX_BC_REFLECT
+    );
+    up->edge_has_bc[e] = bc != GKYL_DG_FLUID_FLUX_BC_NONE;
+    up->edge_opposite[e] = bc == GKYL_DG_FLUID_FLUX_BC_COPY;
+    up->edge_image[e] = bc == GKYL_DG_FLUID_FLUX_BC_REFLECT ? 2.0 : 0.0;
+    has_edge = has_edge || up->edge_has_bc[e];
+  }
+  dg_pkpm_map_grad_faces_set(&up->faces, inp->conf_basis);
+  assert(!has_edge || inp->node_geom->num_surf_nodes == up->faces.num_nodes);
+  up->face_frames = inp->node_geom->face;
+  up->frame_stride = inp->node_geom->stride;
+}
+
+// The side of a three-component field beyond the face of direction dir of a boundary cell on the
+// lower (side = 0) or the upper (side = 1) edge of that direction, which has a flux boundary
+// condition: q_skin is the field in the boundary cell and frame the frames of the nodes of the
+// face. At the Gauss-Legendre nodes of the face the side is the trace of the boundary cell on the
+// face of the condition, less image times its component along the normal of the node (for a vector
+// 2 at a reflecting wall, its image in the wall; else 0). Fills q_ext with the expansion of a cell,
+// uniform along dir, whose trace on the face is the expansion over the face through those values.
+GKYL_CU_DH static inline void
+dg_calc_pkpm_vars_edge_ext(
+  const struct gkyl_dg_calc_pkpm_vars *up, int dir, int side, double image, const double *q_skin,
+  const struct gkyl_gr_face_frame *frame, double *GKYL_RESTRICT q_ext
+)
+{
+  int num_basis = up->num_nodes, num_face_nodes = up->faces.num_nodes;
+  int num_face_basis = num_basis / 2;
+  // The face of the boundary cell on the edge and the one that is traced (0 the upper face of a
+  // cell, 1 its lower).
+  int face_on = side == 0 ? 1 : 0;
+  int face = up->edge_opposite[dir + side * up->cdim] ? 1 - face_on : face_on;
+  double node_q[3][PKPM_MAP_GRAD_MAX_FACE_NODES], surf[3 * PKPM_MAP_GRAD_MAX_FACE_BASIS];
+  for (int i = 0; i < num_face_nodes; ++i) {
+    const double *table = up->faces.trace[dir][face][i];
+    const double *normal = frame[i].norm;
+    double val[3], along = 0.0;
+    for (int k = 0; k < 3; ++k) {
+      val[k] = dg_pkpm_map_grad_trace_at(num_basis, table, &q_skin[k * num_basis]);
+      along += normal[k] * val[k];
+    }
+    for (int k = 0; k < 3; ++k) {
+      node_q[k][i] = val[k] - image * normal[k] * along;
+    }
+  }
+  for (int k = 0; k < 3; ++k) {
+    up->faces.to_modal(node_q[k], &surf[k * num_face_basis]);
+  }
+  dg_pkpm_map_grad_ext_cell(num_basis, up->faces.cell_mode[dir], surf, q_ext);
 }
 
 // Diagnostic arrays (p=1 serendipity). Host updater only: the device kernel takes the diagnostic

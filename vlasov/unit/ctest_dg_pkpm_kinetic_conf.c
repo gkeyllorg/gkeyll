@@ -45,7 +45,7 @@ weak_grad(
 {
   struct gkyl_array *blend = gkyl_array_new(GKYL_DOUBLE, 3, grad->size);
   gkyl_array_clear(blend, 1.0);
-  gkyl_dg_calc_pkpm_vars_in_cell_grad(vars, range, blend, q, grad);
+  gkyl_dg_calc_pkpm_vars_in_cell_grad(vars, range, blend, q, true, grad);
   gkyl_array_release(blend);
 }
 
@@ -320,7 +320,7 @@ setup(struct test_setup *s, int cdim)
   gkyl_dg_calc_pkpm_bvar_advance(s->calc_b, &s->clocal_ext, em, s->bvar);
   s->grad_b = mkarr(cdim * 3 * nc, s->clocal_ext.volume);
   gkyl_array_clear(s->grad_b, 0.0);
-  gkyl_dg_calc_pkpm_bvar_grad(s->calc_b, &s->clocal, s->bvar, s->grad_b);
+  gkyl_dg_calc_pkpm_bvar_grad(s->calc_b, &s->clocal, s->bvar, NULL, s->grad_b);
   gkyl_array_release(scal);
   compute_grad_u(s);
   // the stage state is transverse at the nodes of b (as at the start of every app stage)

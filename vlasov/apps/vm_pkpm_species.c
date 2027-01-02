@@ -688,14 +688,22 @@ vm_pkpm_species_init(struct gkyl_vm *pkpm, struct gkyl_vlasov_app *app, struct v
   // Node geometry of the species: 2 nodes per direction in the volume and, on a face,
   // the nodes of the face flux.
   s->fluid->node_geom = vm_pkpm_species_node_geom_acquire(app, s->kinetic->pkpm.num_face_nodes);
+  // The gradients take the side beyond an edge by the flux boundary condition of the face
+  // fluxes, at 2 nodes per direction of a face.
+  struct gkyl_dg_node_geom *grad_node_geom = vm_pkpm_species_node_geom_acquire(app, 0);
   struct gkyl_dg_calc_pkpm_vars_inp calc_pkpm_vars_inp = {
     .conf_grid = &app->grid,
     .conf_basis = &app->basis,
-    .node_geom = s->fluid->node_geom,
+    .node_geom = grad_node_geom,
     .use_gpu = app->use_gpu,
   };
+  for (int d = 0; d < cdim; ++d) {
+    calc_pkpm_vars_inp.bc[d] = vm_pkpm_species_flux_bc(app, s, d, 0);
+    calc_pkpm_vars_inp.bc[d + cdim] = vm_pkpm_species_flux_bc(app, s, d, 1);
+  }
   s->fluid->pkpm.calc_pkpm_vars = gkyl_dg_calc_pkpm_vars_inew(&calc_pkpm_vars_inp);
   s->kinetic->pkpm.calc_pkpm_vars = gkyl_dg_calc_pkpm_vars_inew(&calc_pkpm_vars_inp);
+  gkyl_dg_node_geom_release(grad_node_geom);
   gkyl_dg_calc_pkpm_vars_dual(
     s->kinetic->pkpm.calc_pkpm_vars, &app->local_ext, s->kinetic->pkpm.dual
   );
@@ -1588,17 +1596,17 @@ vm_pkpm_species_face_flux(
     species->fluid->pkpm.rate_surf, species->kinetic->cflrate, species->fluid->cflrate,
     species->kinetic->pkpm.flux_blend
   );
-  // The gradient of u for the kinetic sources (bb:grad u); needs u in the ghost cells (at
-  // absorbing boundaries that of the mirrored fluid state).
+  // The gradient of u for the kinetic sources (bb:grad u). Beyond an edge with a flux boundary
+  // condition u is that of the exterior side of the face flux (at a reflecting wall its image).
   gkyl_dg_calc_pkpm_vars_in_cell_grad(
     species->fluid->pkpm.calc_pkpm_vars, &app->local, species->kinetic->pkpm.flux_blend,
-    species->fluid->pkpm.u, species->kinetic->pkpm.grad_u
+    species->fluid->pkpm.u, true, species->kinetic->pkpm.grad_u
   );
   // grad(ln n) for the density-gradient source: the gradient of [rho, 0, 0] divided by rho.
   gkyl_array_set_offset(species->fluid->pkpm.rho3, 1.0, species->fluid->pkpm.rho, 0);
   gkyl_dg_calc_pkpm_vars_in_cell_grad(
     species->fluid->pkpm.calc_pkpm_vars, &app->local, species->kinetic->pkpm.flux_blend,
-    species->fluid->pkpm.rho3, species->fluid->pkpm.grad_rho
+    species->fluid->pkpm.rho3, false, species->fluid->pkpm.grad_rho
   );
   gkyl_dg_calc_pkpm_vars_grad_ln_n(
     species->fluid->pkpm.calc_pkpm_vars, &app->local, species->fluid->pkpm.rho,
@@ -1609,7 +1617,7 @@ vm_pkpm_species_face_flux(
   gkyl_array_set_offset(species->fluid->pkpm.xi3, 1.0, species->fluid->pkpm.xi, 0);
   gkyl_dg_calc_pkpm_vars_in_cell_grad(
     species->fluid->pkpm.calc_pkpm_vars, &app->local, species->kinetic->pkpm.flux_blend,
-    species->fluid->pkpm.xi3, species->kinetic->pkpm.grad_xi
+    species->fluid->pkpm.xi3, false, species->kinetic->pkpm.grad_xi
   );
 }
 

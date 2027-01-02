@@ -15,9 +15,6 @@
 #include <gkyl_range.h>
 #include <gkyl_util.h>
 
-// Largest number of Gauss-Legendre nodes of a face (3x).
-#define PKPM_BVAR_MAX_FACE_NODES 4
-
 typedef int (*pkpm_bvar_t)(const double *em, double *GKYL_RESTRICT b);
 typedef int (*pkpm_dtB_over_magB_t)(
   const double *em, const double *dt_em, double *GKYL_RESTRICT out
@@ -44,11 +41,7 @@ struct gkyl_dg_calc_pkpm_bvar {
   // evolved field along the normal and across it in the difference between its image and itself.
   enum gkyl_dg_pkpm_bvar_edge edge_type[2 * GKYL_MAX_CDIM];
   double edge_wall[2 * GKYL_MAX_CDIM][2];
-  int num_face_nodes; // Gauss-Legendre nodes of a face, 2^(cdim-1).
-  // Configuration basis at the Gauss-Legendre nodes of the upper (0) and the lower (1) face of a
-  // cell in each direction, [direction][face][node][basis].
-  double face_trace[GKYL_MAX_CDIM][2][PKPM_BVAR_MAX_FACE_NODES][PKPM_MAX_CONF_BASIS];
-  dg_conf_nodal_kern_t face_to_modal; // Node values of a face to its p=1 expansion.
+  struct dg_pkpm_map_grad_faces faces; // Tables of the faces of a cell.
   // Frames of the nodes of the lower faces (struct gkyl_gr_face_frame; borrowed from the node
   // geometry, device pointer on the device copy) and their cell stride.
   const struct gkyl_array *face_frames;
@@ -78,31 +71,15 @@ dg_calc_pkpm_bvar_set_geom(
   up->conf_to_modal = dg_conf_nodal_conf_to_modal_kernels.kernels[up->cdim - 1];
 }
 
-// The p=1 expansion of a face of a 1x grid, a point: the value itself.
-GKYL_CU_DH static void
-dg_calc_pkpm_bvar_point_to_modal(const double *in, double *GKYL_RESTRICT out)
-{
-  out[0] = in[0];
-}
-
-// Node values of a face to its p=1 expansion (the kernel of a grid of cdim - 1 dimensions).
-GKYL_CU_D static dg_conf_nodal_kern_t
-choose_pkpm_bvar_face_to_modal(int cdim)
-{
-  return cdim > 1 ? dg_conf_nodal_conf_to_modal_kernels.kernels[cdim - 2] :
-                    dg_calc_pkpm_bvar_point_to_modal;
-}
-
 // Set the exterior field direction of the edges from the input (shared by the host and device
 // constructors; the device copy takes the device array of the frames): the kinds, the factors of
-// the walls, and the configuration basis at the Gauss-Legendre nodes of the two faces of a cell in
-// each direction, in row-major order of the directions across the face.
+// the walls, and the tables of the faces of a cell.
 static inline void
 dg_calc_pkpm_bvar_set_edges(
   struct gkyl_dg_calc_pkpm_bvar *up, const struct gkyl_dg_calc_pkpm_bvar_inp *inp
 )
 {
-  int cdim = up->cdim, num_basis = inp->conf_basis->num_basis;
+  int cdim = up->cdim;
   bool has_edge = false;
   for (int e = 0; e < 2 * GKYL_MAX_CDIM; ++e) {
     up->edge_type[e] = GKYL_DG_PKPM_BVAR_EDGE_NONE;
@@ -119,51 +96,10 @@ dg_calc_pkpm_bvar_set_edges(
       up->edge_wall[e][1] = -2.0;
     }
   }
-  up->num_face_nodes = 1;
-  for (int d = 1; d < cdim; ++d) {
-    up->num_face_nodes *= 2;
-  }
-  assert(up->num_face_nodes <= PKPM_BVAR_MAX_FACE_NODES && num_basis <= PKPM_MAX_CONF_BASIS);
-  assert(!has_edge || inp->node_geom->num_surf_nodes == up->num_face_nodes);
+  dg_pkpm_map_grad_faces_set(&up->faces, inp->conf_basis);
+  assert(!has_edge || inp->node_geom->num_surf_nodes == up->faces.num_nodes);
   up->face_frames = inp->node_geom->face;
   up->frame_stride = inp->node_geom->stride;
-
-  int node_lower[GKYL_MAX_CDIM] = {0}, node_upper[GKYL_MAX_CDIM] = {0};
-  for (int t = 0; t < cdim - 1; ++t) {
-    node_upper[t] = 1;
-  }
-  struct gkyl_range node_range;
-  gkyl_range_init(&node_range, cdim > 1 ? cdim - 1 : 1, node_lower, node_upper);
-  assert(node_range.volume == up->num_face_nodes);
-  const double ordinate[2] = {-0.5773502691896258, 0.5773502691896258};
-  struct gkyl_range_iter node_iter;
-  gkyl_range_iter_init(&node_iter, &node_range);
-  while (gkyl_range_iter_next(&node_iter)) {
-    long node = gkyl_range_idx(&node_range, node_iter.idx);
-    for (int d = 0; d < cdim; ++d) {
-      for (int face = 0; face < 2; ++face) {
-        double z[GKYL_MAX_CDIM];
-        z[d] = face == 0 ? 1.0 : -1.0;
-        for (int t = 0, dt = 0; dt < cdim; ++dt) {
-          if (dt != d) {
-            z[dt] = ordinate[node_iter.idx[t++]];
-          }
-        }
-        inp->conf_basis->eval(z, up->face_trace[d][face][node]);
-      }
-    }
-  }
-}
-
-// Value at a node of a face of a p=1 field from its modal coefficients.
-GKYL_CU_DH static inline double
-dg_calc_pkpm_bvar_trace_at(int num_basis, const double *table, const double *coeff)
-{
-  double val = 0.0;
-  for (int m = 0; m < num_basis; ++m) {
-    val += table[m] * coeff[m];
-  }
-  return val;
 }
 
 // The field direction on the exterior side of the face of direction dir of a boundary cell on the
@@ -178,36 +114,36 @@ dg_calc_pkpm_bvar_edge_face(
   const struct gkyl_gr_face_frame *frame, double *GKYL_RESTRICT b_edge
 )
 {
-  int num_basis = up->num_nodes, num_face_nodes = up->num_face_nodes;
+  int num_basis = up->num_nodes, num_face_nodes = up->faces.num_nodes;
   int e = edge < 0 ? dir : dir + up->cdim;
   enum gkyl_dg_pkpm_bvar_edge type = up->edge_type[e];
   // The face of the boundary cell on the edge, and its opposite face, which is also the face of
   // the ghost cell on the edge (0 the upper face of a cell, 1 its lower).
   int face_on = edge < 0 ? 1 : 0, face_opp = 1 - face_on;
-  double node_b[3][PKPM_BVAR_MAX_FACE_NODES];
+  double node_b[3][PKPM_MAP_GRAD_MAX_FACE_NODES];
   for (int i = 0; i < num_face_nodes; ++i) {
-    const double *table_on = up->face_trace[dir][face_on][i];
-    const double *table_opp = up->face_trace[dir][face_opp][i];
+    const double *table_on = up->faces.trace[dir][face_on][i];
+    const double *table_opp = up->faces.trace[dir][face_opp][i];
     if (type == GKYL_DG_PKPM_BVAR_EDGE_SKIN) {
       for (int k = 0; k < 3; ++k) {
-        node_b[k][i] = dg_calc_pkpm_bvar_trace_at(num_basis, table_on, &b_skin[k * num_basis]);
+        node_b[k][i] = dg_pkpm_map_grad_trace_at(num_basis, table_on, &b_skin[k * num_basis]);
       }
     } else if (type == GKYL_DG_PKPM_BVAR_EDGE_COPY) {
       for (int k = 0; k < 3; ++k) {
-        node_b[k][i] = dg_calc_pkpm_bvar_trace_at(num_basis, table_opp, &b_skin[k * num_basis]);
+        node_b[k][i] = dg_pkpm_map_grad_trace_at(num_basis, table_opp, &b_skin[k * num_basis]);
       }
     } else if (type == GKYL_DG_PKPM_BVAR_EDGE_GHOST) {
       for (int k = 0; k < 3; ++k) {
-        node_b[k][i] = dg_calc_pkpm_bvar_trace_at(num_basis, table_opp, &b_ghost[k * num_basis]);
+        node_b[k][i] = dg_pkpm_map_grad_trace_at(num_basis, table_opp, &b_ghost[k * num_basis]);
       }
     } else {
       const double *normal = frame[i].norm;
       double b[3], evolved[3], total[3], evolved_normal = 0.0, mag_sq = 0.0;
       for (int k = 0; k < 3; ++k) {
-        b[k] = dg_calc_pkpm_bvar_trace_at(num_basis, table_on, &b_skin[k * num_basis]);
-        evolved[k] = dg_calc_pkpm_bvar_trace_at(num_basis, table_on, &em_skin[(3 + k) * num_basis]);
+        b[k] = dg_pkpm_map_grad_trace_at(num_basis, table_on, &b_skin[k * num_basis]);
+        evolved[k] = dg_pkpm_map_grad_trace_at(num_basis, table_on, &em_skin[(3 + k) * num_basis]);
         total[k] =
-          dg_calc_pkpm_bvar_trace_at(num_basis, table_on, &tot_em_skin[(3 + k) * num_basis]);
+          dg_pkpm_map_grad_trace_at(num_basis, table_on, &tot_em_skin[(3 + k) * num_basis]);
         evolved_normal += normal[k] * evolved[k];
         mag_sq += total[k] * total[k];
       }
@@ -225,7 +161,7 @@ dg_calc_pkpm_bvar_edge_face(
   }
   int num_face_basis = num_basis / 2;
   for (int k = 0; k < 3; ++k) {
-    up->face_to_modal(node_b[k], &b_edge[k * num_face_basis]);
+    up->faces.to_modal(node_b[k], &b_edge[k * num_face_basis]);
   }
 }
 

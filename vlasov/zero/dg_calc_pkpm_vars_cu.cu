@@ -725,13 +725,15 @@ gkyl_dg_calc_pkpm_vars_diag_cu(
 __global__ void
 gkyl_dg_calc_pkpm_vars_in_cell_grad_cu_kernel(
   struct gkyl_dg_calc_pkpm_vars *up, struct gkyl_range conf_range, const struct gkyl_array *blend,
-  const struct gkyl_array *q, struct gkyl_array *grad
+  const struct gkyl_array *q, bool is_vector, struct gkyl_array *grad
 )
 {
   int cdim = up->cdim;
-  int idx[GKYL_MAX_DIM], idx_l[GKYL_MAX_DIM], idx_r[GKYL_MAX_DIM];
+  int idx[GKYL_MAX_DIM], idx_side[2][GKYL_MAX_DIM];
   // Gradients along the directions of the grid: [direction][component][mode].
   double grad_grid[3 * 3 * PKPM_MAX_CONF_BASIS];
+  // The side beyond an edge with a flux boundary condition, [lower, upper].
+  double q_ext[2][3 * PKPM_MAX_CONF_BASIS];
   for (unsigned long linc1 = threadIdx.x + blockIdx.x * blockDim.x; linc1 < conf_range.volume;
        linc1 += gridDim.x * blockDim.x) {
     gkyl_sub_range_inv_idx(&conf_range, linc1, idx);
@@ -739,16 +741,31 @@ gkyl_dg_calc_pkpm_vars_in_cell_grad_cu_kernel(
     const double *q_c = (const double *)gkyl_array_cfetch(q, loc);
     const double *blend_c = (const double *)gkyl_array_cfetch(blend, loc);
     for (int d = 0; d < cdim; ++d) {
-      gkyl_copy_int_arr(cdim, idx, idx_l);
-      gkyl_copy_int_arr(cdim, idx, idx_r);
-      idx_l[d] = idx_l[d] - 1;
-      idx_r[d] = idx_r[d] + 1;
-      long loc_r = gkyl_range_idx(&conf_range, idx_r);
-      const double *blend_r = (const double *)gkyl_array_cfetch(blend, loc_r);
+      const double *q_side[2];
+      long loc_side[2];
+      for (int s = 0; s < 2; ++s) {
+        gkyl_copy_int_arr(cdim, idx, idx_side[s]);
+        idx_side[s][d] = idx_side[s][d] + 2 * s - 1;
+        loc_side[s] = gkyl_range_idx(&conf_range, idx_side[s]);
+        q_side[s] = (const double *)gkyl_array_cfetch(q, loc_side[s]);
+        int e = d + s * cdim;
+        int idx_edge = s == 0 ? conf_range.lower[d] : conf_range.upper[d];
+        if (idx[d] == idx_edge && up->edge_has_bc[e]) {
+          // The face is the lower face of the upper one of the two cells.
+          long loc_face = s == 0 ? loc : loc_side[s];
+          dg_calc_pkpm_vars_edge_ext(
+            up, d, s, is_vector ? up->edge_image[e] : 0.0, q_c,
+            gkyl_dg_node_geom_face_frames(
+              up->face_frames, up->frame_stride, up->faces.num_nodes, d, loc_face
+            ),
+            q_ext[s]
+          );
+          q_side[s] = q_ext[s];
+        }
+      }
+      const double *blend_r = (const double *)gkyl_array_cfetch(blend, loc_side[1]);
       up->pkpm_in_cell_grad[d](
-        up->conf_grid.dx, blend_c[d], blend_r[d],
-        (const double *)gkyl_array_cfetch(q, gkyl_range_idx(&conf_range, idx_l)), q_c,
-        (const double *)gkyl_array_cfetch(q, loc_r), grad_grid
+        up->conf_grid.dx, blend_c[d], blend_r[d], q_side[0], q_c, q_side[1], grad_grid
       );
     }
     dg_pkpm_map_grad_cell(
@@ -762,11 +779,12 @@ gkyl_dg_calc_pkpm_vars_in_cell_grad_cu_kernel(
 void
 gkyl_dg_calc_pkpm_vars_in_cell_grad_cu(
   struct gkyl_dg_calc_pkpm_vars *up, const struct gkyl_range *conf_range,
-  const struct gkyl_array *blend, const struct gkyl_array *q, struct gkyl_array *grad
+  const struct gkyl_array *blend, const struct gkyl_array *q, bool is_vector,
+  struct gkyl_array *grad
 )
 {
   gkyl_dg_calc_pkpm_vars_in_cell_grad_cu_kernel<<<conf_range->nblocks, conf_range->nthreads>>>(
-    up->on_dev, *conf_range, blend->on_dev, q->on_dev, grad->on_dev
+    up->on_dev, *conf_range, blend->on_dev, q->on_dev, is_vector, grad->on_dev
   );
 }
 
@@ -835,6 +853,7 @@ dg_calc_pkpm_vars_set_cu_dev_ptrs(
   up->pkpm_source = choose_pkpm_source_kern(b_type, cdim, poly_order);
   up->conf_to_nodal = dg_conf_nodal_conf_to_nodal_kernels.kernels[cdim - 1];
   up->conf_to_modal = dg_conf_nodal_conf_to_modal_kernels.kernels[cdim - 1];
+  up->faces.to_modal = dg_pkpm_map_grad_choose_face_to_modal(cdim);
 }
 
 gkyl_dg_calc_pkpm_vars *
@@ -851,9 +870,11 @@ gkyl_dg_calc_pkpm_vars_cu_dev_inew(const struct gkyl_dg_calc_pkpm_vars_inp *inp)
   up->poly_order = poly_order;
   // The device copy takes the device array of the terms of the map and no node geometry.
   dg_calc_pkpm_vars_set_geom(up, inp);
+  dg_calc_pkpm_vars_set_edges(up, inp);
   const struct gkyl_dg_node_geom *node_geom = up->node_geom;
   up->node_geom = 0;
   up->vol_map = inp->node_geom->vol_map->on_dev;
+  up->face_frames = inp->node_geom->face->on_dev;
 
   up->num_null_rho_dev = (int *)gkyl_cu_malloc(sizeof(int));
   up->closure_cond_min = 1.0;
@@ -879,6 +900,7 @@ gkyl_dg_calc_pkpm_vars_cu_dev_inew(const struct gkyl_dg_calc_pkpm_vars_inp *inp)
   up->on_dev = up_cu;
   up->node_geom = node_geom;
   up->vol_map = inp->node_geom->vol_map;
+  up->face_frames = inp->node_geom->face;
 
   return up;
 }

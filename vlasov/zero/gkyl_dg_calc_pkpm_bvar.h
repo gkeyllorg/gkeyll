@@ -121,17 +121,23 @@ int gkyl_dg_calc_pkpm_bvar_num_null_b(const struct gkyl_dg_calc_pkpm_bvar *up);
  * coordinate a of the grid with the average of the two traces at each face, d_a b_j, and at the
  * 2^cdim Gauss-Legendre nodes of the cell d b_j / d x_i = sum_a e^a_i d_a b_j with the dual
  * vectors e^a of the node geometry, interpolated to p=1. The gradients of u, xi and rho are computed by
- * gkyl_dg_calc_pkpm_vars_in_cell_grad. It needs b in the neighbors of every cell of
- * conf_range. The kinetic mirror terms form div b from it.
+ * gkyl_dg_calc_pkpm_vars_in_cell_grad. The kinetic mirror terms form div b from it.
+ *
+ * On a face of an edge of conf_range the updater has an exterior field direction on, the trace
+ * beyond the face is that direction (gkyl_dg_calc_pkpm_bvar_edge) and the cell beyond the edge is
+ * not read. On every other face it is the trace of the neighbor of the cell.
  *
  * @param up         Updater for computing the magnetic field unit vector.
  * @param conf_range Configuration space range (interior cells).
  * @param bvar       Input magnetic field unit vector, defined on the extended range.
+ * @param bvar_edge  Input field direction on the exterior side of the edge faces, in the ghost
+ *                   cells beyond them (gkyl_dg_calc_pkpm_bvar_edge). NULL is accepted where the
+ *                   updater has no exterior field direction on any edge.
  * @param grad_b     Output weak gradient of b.
  */
 void gkyl_dg_calc_pkpm_bvar_grad(
   struct gkyl_dg_calc_pkpm_bvar *up, const struct gkyl_range *conf_range,
-  const struct gkyl_array *bvar, struct gkyl_array *grad_b
+  const struct gkyl_array *bvar, const struct gkyl_array *bvar_edge, struct gkyl_array *grad_b
 );
 
 /**
@@ -139,7 +145,7 @@ void gkyl_dg_calc_pkpm_bvar_grad(
  */
 void gkyl_dg_calc_pkpm_bvar_grad_cu(
   struct gkyl_dg_calc_pkpm_bvar *up, const struct gkyl_range *conf_range,
-  const struct gkyl_array *bvar, struct gkyl_array *grad_b
+  const struct gkyl_array *bvar, const struct gkyl_array *bvar_edge, struct gkyl_array *grad_b
 );
 
 /**

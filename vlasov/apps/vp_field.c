@@ -697,7 +697,9 @@ vp_field_calc_bvar(gkyl_vlasov_app *app, struct vm_field *field)
   gkyl_dg_calc_pkpm_bvar_edge(
     field->calc_bvar, &app->local, field->tot_em, field->tot_em, field->bvar, field->bvar_edge
   );
-  gkyl_dg_calc_pkpm_bvar_grad(field->calc_bvar, &app->local, field->bvar, field->grad_b);
+  gkyl_dg_calc_pkpm_bvar_grad(
+    field->calc_bvar, &app->local, field->bvar, field->bvar_edge, field->grad_b
+  );
 }
 
 // The total field of PKPM species, [E + E_ext, B_ext], with the E of the kick (zero before the

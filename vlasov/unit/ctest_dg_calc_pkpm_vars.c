@@ -13,7 +13,8 @@
 //            projections of their expressions in the coupling moments, b and the closures.
 //   contra, dual, in_cell_grad : on a grid mapped by mapc2p, the components along the dual
 //            vectors, the dual vectors and the gradients along the Cartesian directions take the
-//            dual vectors of the geometry at the Gauss-Legendre nodes.
+//            dual vectors of the geometry at the Gauss-Legendre nodes. On an edge with a flux
+//            boundary condition the gradient takes the side beyond the edge from the boundary cell.
 //
 #include <acutest.h>
 #include <math.h>
@@ -41,7 +42,7 @@ weak_grad(
 {
   struct gkyl_array *blend = gkyl_array_new(GKYL_DOUBLE, 3, grad->size);
   gkyl_array_clear(blend, 1.0);
-  gkyl_dg_calc_pkpm_vars_in_cell_grad(vars, range, blend, q, grad);
+  gkyl_dg_calc_pkpm_vars_in_cell_grad(vars, range, blend, q, true, grad);
   gkyl_array_release(blend);
 }
 
@@ -367,7 +368,7 @@ test_grad_map(int cdim)
   gkyl_proj_on_basis_advance(proj, 0.0, &local_ext, q);
   gkyl_proj_on_basis_release(proj);
   gkyl_array_clear(blend, 0.3);
-  gkyl_dg_calc_pkpm_vars_in_cell_grad(up, &local, blend, q, grad);
+  gkyl_dg_calc_pkpm_vars_in_cell_grad(up, &local, blend, q, true, grad);
   double err_lin = 0.0, size_lin = 0.0, dual_skew = 0.0;
   struct gkyl_range_iter iter;
   gkyl_range_iter_init(&iter, &local);
@@ -415,8 +416,8 @@ test_grad_map(int cdim)
       blend_c[d] = 1.0 * rand() / RAND_MAX;
     }
   }
-  gkyl_dg_calc_pkpm_vars_in_cell_grad(up, &local, blend, q, grad);
-  gkyl_dg_calc_pkpm_vars_in_cell_grad(up_grid, &local, blend, q, grad_grid);
+  gkyl_dg_calc_pkpm_vars_in_cell_grad(up, &local, blend, q, true, grad);
+  gkyl_dg_calc_pkpm_vars_in_cell_grad(up_grid, &local, blend, q, true, grad_grid);
   double err_any = 0.0, size_any = 0.0;
   gkyl_range_iter_init(&iter, &local);
   while (gkyl_range_iter_next(&iter)) {
@@ -469,6 +470,277 @@ void
 test_grad_map_3x()
 {
   test_grad_map(3);
+}
+
+// A map whose edges are curved: the normal of an edge differs from node to node of a face.
+static void
+curved_wall_map(double t, const double *xc, double *xp, void *ctx)
+{
+  int cdim = *(int *)ctx;
+  double u = xc[0], v = cdim > 1 ? xc[1] : 0.25, w = cdim > 2 ? xc[2] : 0.25, a = 0.08;
+  xp[0] = u + a * cos(1.3 * v + 0.4) * cos(0.9 * w);
+  if (cdim > 1) {
+    xp[1] = v + a * sin(1.7 * u + 0.2) * cos(w);
+  }
+  if (cdim > 2) {
+    xp[2] = w + a * sin(u) * sin(1.1 * v + 0.3);
+  }
+}
+
+// Value of the expansion of a cell, [mode], on its upper (z_dir = 1) or lower (z_dir = -1) face of
+// direction dir at the point z_face of the face.
+static double
+cell_face_eval(
+  const struct gkyl_basis *basis, int dir, double z_dir, const double *z_face, const double *coef
+)
+{
+  double z[3], modes[8], val = 0.0;
+  z[dir] = z_dir;
+  for (int t = 0, dt = 0; dt < basis->ndim; ++dt) {
+    if (dt != dir) {
+      z[dt] = z_face[t++];
+    }
+  }
+  basis->eval(z, modes);
+  for (int m = 0; m < basis->num_basis; ++m) {
+    val += modes[m] * coef[m];
+  }
+  return val;
+}
+
+// The expansion of a cell, uniform along direction dir, through the values node_val of a field at
+// the Gauss-Legendre nodes of a face of that direction (in row-major order of the directions
+// across the face): its projection by the 2-point rule of the cell.
+static void
+uniform_cell_from_face(const struct gkyl_basis *basis, int dir, const double *node_val, double *coef)
+{
+  int cdim = basis->ndim, node_lower[3] = {0, 0, 0}, node_upper[3] = {0, 0, 0};
+  for (int d = 0; d < cdim; ++d) {
+    node_upper[d] = 1;
+  }
+  for (int m = 0; m < basis->num_basis; ++m) {
+    coef[m] = 0.0;
+  }
+  struct gkyl_range node_range;
+  gkyl_range_init(&node_range, cdim, node_lower, node_upper);
+  struct gkyl_range_iter node_iter;
+  gkyl_range_iter_init(&node_iter, &node_range);
+  while (gkyl_range_iter_next(&node_iter)) {
+    double z[3], modes[8];
+    int face_node = 0;
+    for (int d = 0; d < cdim; ++d) {
+      z[d] = gkyl_gauss_ordinates_2[node_iter.idx[d]];
+      face_node = d == dir ? face_node : 2 * face_node + node_iter.idx[d];
+    }
+    basis->eval(z, modes);
+    for (int m = 0; m < basis->num_basis; ++m) {
+      coef[m] += modes[m] * node_val[face_node];
+    }
+  }
+}
+
+// Set every cell of the extended range outside the range to NaN.
+static void
+ghost_nan(const struct gkyl_range *local, const struct gkyl_range *local_ext, struct gkyl_array *arr)
+{
+  struct gkyl_range_iter iter;
+  gkyl_range_iter_init(&iter, local_ext);
+  while (gkyl_range_iter_next(&iter)) {
+    bool inside = true;
+    for (int d = 0; d < local->ndim; ++d) {
+      inside = inside && iter.idx[d] >= local->lower[d] && iter.idx[d] <= local->upper[d];
+    }
+    if (!inside) {
+      double *arr_c = gkyl_array_fetch(arr, gkyl_range_idx(local_ext, iter.idx));
+      for (int k = 0; k < (int)arr->ncomp; ++k) {
+        arr_c[k] = NAN;
+      }
+    }
+  }
+}
+
+// On an edge with a flux boundary condition the gradient takes the side beyond the edge from the
+// boundary cell and does not read the ghost cell: on a mapped grid whose edges are curved, with
+// NaN in the ghost cells, it is the gradient of an updater without edge conditions whose ghost
+// cell has on the edge, at the Gauss-Legendre nodes of the face, the trace of the boundary cell
+// on its opposite face (copy), its trace on the edge (absorbing, reflecting), and for a vector at
+// a reflecting wall the image q - 2 n (n . q) in the wall of unit normal n (the frame of the
+// node). Each edge takes each condition in turn, for a vector and for three scalars.
+static void
+test_grad_edge(int cdim)
+{
+  double lower[3] = {0.0, 0.0, 0.0}, upper[3] = {1.0, 1.0, 1.0};
+  int cells[3] = {5, 4, 3}, ghost[3] = {1, 1, 1};
+  struct gkyl_rect_grid grid;
+  gkyl_rect_grid_init(&grid, cdim, lower, upper, cells);
+  struct gkyl_basis cbasis;
+  gkyl_cart_modal_serendip(&cbasis, cdim, 1);
+  int nb = cbasis.num_basis, num_face_nodes = nb / 2;
+  struct gkyl_range local, local_ext;
+  gkyl_create_grid_ranges(&grid, ghost, &local_ext, &local);
+  struct gkyl_dg_geom *dgg = gkyl_dg_geom_new(&(struct gkyl_dg_geom_inp){
+    .grid = &grid,
+    .range = &local_ext,
+    .nquad = 2,
+    .ncurl = 3,
+    .mapc2p = curved_wall_map,
+    .ctx = &cdim,
+  });
+  struct gkyl_dg_node_geom *ng = gkyl_dg_node_geom_new(&(struct gkyl_dg_node_geom_inp){
+    .grid = &grid,
+    .conf_basis = &cbasis,
+    .range = &local_ext,
+    .dg_geom = dgg,
+  });
+  TEST_CHECK(ng->num_surf_nodes == num_face_nodes);
+  struct gkyl_dg_calc_pkpm_vars_inp inp = {
+    .conf_grid = &grid,
+    .conf_basis = &cbasis,
+    .node_geom = ng,
+    .use_gpu = false,
+  };
+  struct gkyl_dg_calc_pkpm_vars *up_ghost = gkyl_dg_calc_pkpm_vars_inew(&inp);
+
+  struct gkyl_array *q = mkarr(3 * nb, local_ext.volume);
+  struct gkyl_array *q_ghost = mkarr(3 * nb, local_ext.volume);
+  struct gkyl_array *blend = mkarr(3, local_ext.volume);
+  struct gkyl_array *grad = mkarr(cdim * 3 * nb, local_ext.volume);
+  struct gkyl_array *grad_ghost = mkarr(cdim * 3 * nb, local_ext.volume);
+
+  const enum gkyl_dg_fluid_flux_bc kinds[3] = {
+    GKYL_DG_FLUID_FLUX_BC_COPY, GKYL_DG_FLUID_FLUX_BC_ABSORB, GKYL_DG_FLUID_FLUX_BC_REFLECT
+  };
+  double worst = 0.0, size = 0.0, normal_spread = 0.0, image_size = 0.0;
+  bool finite = true;
+  srand(41 + cdim);
+  for (int pattern = 0; pattern < 3; ++pattern) {
+    for (int d = 0; d < cdim; ++d) {
+      inp.bc[d] = kinds[(d + pattern) % 3];
+      inp.bc[d + cdim] = kinds[(d + pattern + 1) % 3];
+    }
+    struct gkyl_dg_calc_pkpm_vars *up = gkyl_dg_calc_pkpm_vars_inew(&inp);
+    for (int is_vector = 0; is_vector < 2; ++is_vector) {
+      struct gkyl_range_iter iter;
+      gkyl_range_iter_init(&iter, &local_ext);
+      while (gkyl_range_iter_next(&iter)) {
+        long loc = gkyl_range_idx(&local_ext, iter.idx);
+        double *q_c = gkyl_array_fetch(q, loc), *blend_c = gkyl_array_fetch(blend, loc);
+        for (int k = 0; k < 3 * nb; ++k) {
+          q_c[k] = 2.0 * rand() / RAND_MAX - 1.0;
+        }
+        for (int d = 0; d < 3; ++d) {
+          blend_c[d] = 1.0 * rand() / RAND_MAX;
+        }
+      }
+      gkyl_array_copy(q_ghost, q);
+      gkyl_range_iter_init(&iter, &local);
+      while (gkyl_range_iter_next(&iter)) {
+        long loc = gkyl_range_idx(&local_ext, iter.idx);
+        const double *q_c = gkyl_array_cfetch(q, loc);
+        for (int d = 0; d < cdim; ++d) {
+          for (int edge = -1; edge <= 1; edge += 2) {
+            if (iter.idx[d] != (edge < 0 ? local.lower[d] : local.upper[d])) {
+              continue;
+            }
+            enum gkyl_dg_fluid_flux_bc bc = inp.bc[edge < 0 ? d : d + cdim];
+            int idx_ghost[3];
+            gkyl_copy_int_arr(cdim, iter.idx, idx_ghost);
+            idx_ghost[d] += edge;
+            long loc_ghost = gkyl_range_idx(&local_ext, idx_ghost);
+            const struct gkyl_gr_face_frame *frame = gkyl_dg_node_geom_face_frames(
+              ng->face, ng->stride, ng->num_surf_nodes, d, edge < 0 ? loc : loc_ghost
+            );
+            // the boundary cell is traced on the edge, and for a copy on its opposite face
+            double z_edge = edge < 0 ? -1.0 : 1.0;
+            double z_trace = bc == GKYL_DG_FLUID_FLUX_BC_COPY ? -z_edge : z_edge;
+            double node_val[3][4];
+            int node_lower[3] = {0, 0, 0}, node_upper[3] = {0, 0, 0};
+            for (int t = 0; t < cdim - 1; ++t) {
+              node_upper[t] = 1;
+            }
+            struct gkyl_range node_range;
+            gkyl_range_init(&node_range, cdim > 1 ? cdim - 1 : 1, node_lower, node_upper);
+            struct gkyl_range_iter node_iter;
+            gkyl_range_iter_init(&node_iter, &node_range);
+            while (gkyl_range_iter_next(&node_iter)) {
+              long i = gkyl_range_idx(&node_range, node_iter.idx);
+              double z_face[3] = {0.0}, val[3], along = 0.0;
+              for (int t = 0; t < cdim - 1; ++t) {
+                z_face[t] = gkyl_gauss_ordinates_2[node_iter.idx[t]];
+              }
+              const double *normal = frame[i].norm;
+              for (int k = 0; k < 3; ++k) {
+                val[k] = cell_face_eval(&cbasis, d, z_trace, z_face, &q_c[k * nb]);
+                along += normal[k] * val[k];
+                normal_spread = fmax(normal_spread, fabs(normal[k] - frame[0].norm[k]));
+              }
+              bool image = is_vector && bc == GKYL_DG_FLUID_FLUX_BC_REFLECT;
+              for (int k = 0; k < 3; ++k) {
+                node_val[k][i] = image ? val[k] - 2.0 * normal[k] * along : val[k];
+                image_size = fmax(image_size, fabs(node_val[k][i] - val[k]));
+              }
+            }
+            double *ghost_c = gkyl_array_fetch(q_ghost, loc_ghost);
+            for (int k = 0; k < 3; ++k) {
+              uniform_cell_from_face(&cbasis, d, node_val[k], &ghost_c[k * nb]);
+            }
+          }
+        }
+      }
+      ghost_nan(&local, &local_ext, q);
+      gkyl_dg_calc_pkpm_vars_in_cell_grad(up, &local, blend, q, is_vector, grad);
+      gkyl_dg_calc_pkpm_vars_in_cell_grad(up_ghost, &local, blend, q_ghost, is_vector, grad_ghost);
+      gkyl_range_iter_init(&iter, &local);
+      while (gkyl_range_iter_next(&iter)) {
+        long loc = gkyl_range_idx(&local_ext, iter.idx);
+        const double *grad_c = gkyl_array_cfetch(grad, loc);
+        const double *grad_ghost_c = gkyl_array_cfetch(grad_ghost, loc);
+        for (int k = 0; k < cdim * 3 * nb; ++k) {
+          finite = finite && isfinite(grad_c[k]);
+          worst = fmax(worst, fabs(grad_c[k] - grad_ghost_c[k]));
+          size = fmax(size, fabs(grad_ghost_c[k]));
+        }
+      }
+    }
+    gkyl_dg_calc_pkpm_vars_release(up);
+  }
+  TEST_CHECK(finite && worst < 1.0e-13 * size);
+  TEST_MSG(
+    "%dx: gradient with edge conditions off by %g of %g (finite: %d)", cdim, worst, size, finite
+  );
+  // the image changes the flow, and the normals of the nodes of a face differ on the map (a face
+  // of a 1x grid is one node)
+  TEST_CHECK(image_size > 0.1 && (cdim == 1 || normal_spread > 1.0e-3));
+  TEST_MSG(
+    "%dx: image changes the vector by %g, normals differ by %g", cdim, image_size, normal_spread
+  );
+
+  gkyl_array_release(grad_ghost);
+  gkyl_array_release(grad);
+  gkyl_array_release(blend);
+  gkyl_array_release(q_ghost);
+  gkyl_array_release(q);
+  gkyl_dg_calc_pkpm_vars_release(up_ghost);
+  gkyl_dg_node_geom_release(ng);
+  gkyl_dg_geom_release(dgg);
+}
+
+void
+test_grad_edge_1x()
+{
+  test_grad_edge(1);
+}
+
+void
+test_grad_edge_2x()
+{
+  test_grad_edge(2);
+}
+
+void
+test_grad_edge_3x()
+{
+  test_grad_edge(3);
 }
 
 void
@@ -801,10 +1073,22 @@ test_diag_3x()
   test_diag(3);
 }
 
-TEST_LIST = {{"test_quotients_1x", test_quotients_1x}, {"test_quotients_2x", test_quotients_2x},
-             {"test_quotients_3x", test_quotients_3x}, {"source_1x_p1", test_source_1x_p1},
-             {"test_diag_1x", test_diag_1x},           {"test_diag_2x", test_diag_2x},
-             {"test_diag_3x", test_diag_3x},           {"test_contra_1x", test_contra_1x},
-             {"test_contra_2x", test_contra_2x},       {"test_contra_3x", test_contra_3x},
-             {"test_grad_map_1x", test_grad_map_1x},   {"test_grad_map_2x", test_grad_map_2x},
-             {"test_grad_map_3x", test_grad_map_3x},   {NULL, NULL}};
+TEST_LIST = {
+  {"test_quotients_1x", test_quotients_1x},
+  {"test_quotients_2x", test_quotients_2x},
+  {"test_quotients_3x", test_quotients_3x},
+  {"source_1x_p1", test_source_1x_p1},
+  {"test_diag_1x", test_diag_1x},
+  {"test_diag_2x", test_diag_2x},
+  {"test_diag_3x", test_diag_3x},
+  {"test_contra_1x", test_contra_1x},
+  {"test_contra_2x", test_contra_2x},
+  {"test_contra_3x", test_contra_3x},
+  {"test_grad_map_1x", test_grad_map_1x},
+  {"test_grad_map_2x", test_grad_map_2x},
+  {"test_grad_map_3x", test_grad_map_3x},
+  {"test_grad_edge_1x", test_grad_edge_1x},
+  {"test_grad_edge_2x", test_grad_edge_2x},
+  {"test_grad_edge_3x", test_grad_edge_3x},
+  {NULL, NULL}
+};

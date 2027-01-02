@@ -26,6 +26,8 @@ gkyl_dg_calc_pkpm_vars_inew(const struct gkyl_dg_calc_pkpm_vars_inp *inp)
   up->cdim = cdim;
   up->poly_order = poly_order;
   dg_calc_pkpm_vars_set_geom(up, inp);
+  dg_calc_pkpm_vars_set_edges(up, inp);
+  up->faces.to_modal = dg_pkpm_map_grad_choose_face_to_modal(up->cdim);
 
   for (int d = 0; d < cdim; ++d) {
     up->pkpm_in_cell_grad[d] = choose_pkpm_in_cell_grad_kern(b_type, cdim, poly_order, d);
@@ -369,18 +371,21 @@ gkyl_dg_calc_pkpm_vars_diag(
 void
 gkyl_dg_calc_pkpm_vars_in_cell_grad(
   struct gkyl_dg_calc_pkpm_vars *up, const struct gkyl_range *conf_range,
-  const struct gkyl_array *blend, const struct gkyl_array *q, struct gkyl_array *grad
+  const struct gkyl_array *blend, const struct gkyl_array *q, bool is_vector,
+  struct gkyl_array *grad
 )
 {
 #ifdef GKYL_HAVE_CUDA
   if (gkyl_array_is_cu_dev(grad)) {
-    return gkyl_dg_calc_pkpm_vars_in_cell_grad_cu(up, conf_range, blend, q, grad);
+    return gkyl_dg_calc_pkpm_vars_in_cell_grad_cu(up, conf_range, blend, q, is_vector, grad);
   }
 #endif
   int cdim = up->cdim;
-  int idx_l[GKYL_MAX_DIM], idx_r[GKYL_MAX_DIM];
+  int idx_side[2][GKYL_MAX_DIM];
   // Gradients along the directions of the grid: [direction][component][mode].
   double grad_grid[3 * 3 * PKPM_MAX_CONF_BASIS];
+  // The side beyond an edge with a flux boundary condition, [lower, upper].
+  double q_ext[2][3 * PKPM_MAX_CONF_BASIS];
   struct gkyl_range_iter iter;
   gkyl_range_iter_init(&iter, conf_range);
   while (gkyl_range_iter_next(&iter)) {
@@ -388,16 +393,31 @@ gkyl_dg_calc_pkpm_vars_in_cell_grad(
     const double *q_c = gkyl_array_cfetch(q, loc);
     const double *blend_c = gkyl_array_cfetch(blend, loc);
     for (int d = 0; d < cdim; ++d) {
-      gkyl_copy_int_arr(cdim, iter.idx, idx_l);
-      gkyl_copy_int_arr(cdim, iter.idx, idx_r);
-      idx_l[d] = idx_l[d] - 1;
-      idx_r[d] = idx_r[d] + 1;
-      long loc_r = gkyl_range_idx(conf_range, idx_r);
-      const double *blend_r = gkyl_array_cfetch(blend, loc_r);
+      const double *q_side[2];
+      long loc_side[2];
+      for (int s = 0; s < 2; ++s) {
+        gkyl_copy_int_arr(cdim, iter.idx, idx_side[s]);
+        idx_side[s][d] = idx_side[s][d] + 2 * s - 1;
+        loc_side[s] = gkyl_range_idx(conf_range, idx_side[s]);
+        q_side[s] = gkyl_array_cfetch(q, loc_side[s]);
+        int e = d + s * cdim;
+        int idx_edge = s == 0 ? conf_range->lower[d] : conf_range->upper[d];
+        if (iter.idx[d] == idx_edge && up->edge_has_bc[e]) {
+          // The face is the lower face of the upper one of the two cells.
+          long loc_face = s == 0 ? loc : loc_side[s];
+          dg_calc_pkpm_vars_edge_ext(
+            up, d, s, is_vector ? up->edge_image[e] : 0.0, q_c,
+            gkyl_dg_node_geom_face_frames(
+              up->face_frames, up->frame_stride, up->faces.num_nodes, d, loc_face
+            ),
+            q_ext[s]
+          );
+          q_side[s] = q_ext[s];
+        }
+      }
+      const double *blend_r = gkyl_array_cfetch(blend, loc_side[1]);
       up->pkpm_in_cell_grad[d](
-        up->conf_grid.dx, blend_c[d], blend_r[d],
-        gkyl_array_cfetch(q, gkyl_range_idx(conf_range, idx_l)), q_c, gkyl_array_cfetch(q, loc_r),
-        grad_grid
+        up->conf_grid.dx, blend_c[d], blend_r[d], q_side[0], q_c, q_side[1], grad_grid
       );
     }
     dg_pkpm_map_grad_cell(

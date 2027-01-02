@@ -1246,8 +1246,10 @@ vm_field_calc_bvar(gkyl_vlasov_app *app, struct vm_field *field, const struct gk
   gkyl_dg_calc_pkpm_bvar_edge(
     field->calc_bvar, &app->local, field->em_no_J, field->tot_em, field->bvar, field->bvar_edge
   );
-  // Weak gradient of b for the mirror terms (div b), from b in the ghost cells.
-  gkyl_dg_calc_pkpm_bvar_grad(field->calc_bvar, &app->local, field->bvar, field->grad_b);
+  // Weak gradient of b for the mirror terms (div b); beyond an edge b is the exterior direction.
+  gkyl_dg_calc_pkpm_bvar_grad(
+    field->calc_bvar, &app->local, field->bvar, field->bvar_edge, field->grad_b
+  );
 
   app->stat.field_em_vars_tm += gkyl_time_diff_now_sec(tm);
 }
